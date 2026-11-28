@@ -100,7 +100,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				regs[i.A+1] = v
 				n := &fp.Code[pc]
 				if n.Op == bytecode.OpCall && n.B == i.A {
-					if result, ok := cx.quietCall(value.O, v, regs, int(n.B)+2, int(n.C), pc+1); ok {
+					if result, ok, _ := cx.quietCall(value.O, v, regs, int(n.B)+2, int(n.C), pc+1); ok {
 						regs[n.A] = result
 						pc++
 						continue
@@ -312,7 +312,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			if i.Op == bytecode.OpCallUndef {
 				this = storage.Undefined
 			}
-			result, ok := cx.quietCall(regs[b].O, this, regs, b+2, int(i.C), pc)
+			result, ok, _ := cx.quietCall(regs[b].O, this, regs, b+2, int(i.C), pc)
 			if !ok {
 				goto retry
 			}
@@ -383,45 +383,49 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 	}
 }
 
-// quietCall runs a fixed-arity native kernel on arguments already in place.
-func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, args []storage.Value, first, argc, pc int) (storage.Value, bool) {
+// quietCall runs a fixed-arity native kernel on arguments already in place. declined reports
+// that a method kernel of f ran and turned the call down.
+func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, args []storage.Value, first, argc, pc int) (result storage.Value, ok, declined bool) {
 	if argc > 2 || f == nil || f.Fn == nil || cx.InterruptFlag.Load() {
-		return storage.Value{}, false
+		return storage.Value{}, false, false
 	}
 	info := f.Fn.Info
 	if info == nil || !info.Native.HasFast() || info.Realm != cx.realmPart || info.Extremum != ExtremumNone ||
 		f == cx.realm.Intrinsics[storage.IntrinsicArrayPrototypePush] || f == cx.realm.Intrinsics[storage.IntrinsicArrayPrototypePop] {
-		return storage.Value{}, false
+		return storage.Value{}, false, false
 	}
 	k := nativeFastOf(info.Native)
 	if k.contract.Frame != FrameUnobservable || (k.contract.Pace != PaceShort && k.contract.Pace != PacePolled) {
-		return storage.Value{}, false
+		return storage.Value{}, false, false
 	}
 	// A polled kernel needs the continuation PC of the call itself.
 	cx.frames[len(cx.frames)-1].pc = pc
 	switch argc {
 	case 0:
 		if k.method0 != nil {
-			return k.method0(cx.Quiet(), this)
+			result, ok = k.method0(cx.Quiet(), this)
+			return result, ok, !ok
 		}
 	case 1:
 		x := args[first]
 		if k.number1 != nil && x.O == storage.NumberObject {
-			return storage.Number(k.number1(x.N)), true
+			return storage.Number(k.number1(x.N)), true, false
 		}
 		if k.method1 != nil {
-			return k.method1(cx.Quiet(), this, x)
+			result, ok = k.method1(cx.Quiet(), this, x)
+			return result, ok, !ok
 		}
 	case 2:
 		x, y := args[first], args[first+1]
 		if k.number2 != nil && x.O == storage.NumberObject && y.O == storage.NumberObject {
-			return storage.Number(k.number2(x.N, y.N)), true
+			return storage.Number(k.number2(x.N, y.N)), true, false
 		}
 		if k.method2 != nil {
-			return k.method2(cx.Quiet(), this, x, y)
+			result, ok = k.method2(cx.Quiet(), this, x, y)
+			return result, ok, !ok
 		}
 	}
-	return storage.Value{}, false
+	return storage.Value{}, false, false
 }
 
 // concatPrimitive concatenates two strings or formats a number next to an empty string.

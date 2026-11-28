@@ -139,12 +139,8 @@ func StringReplaceKernel(q Context, this, pattern, replacement storage.Value) (s
 	}
 	text := this.Str()
 	ascii := this.IsASCII() && replacement.IsASCII()
-	if !ascii && (!this.IsWellFormed() || !replacement.IsWellFormed()) {
-		// Removing a match or inserting replacement text can join lone surrogates.
-		return storage.Undefined, false
-	}
 	if pattern.IsString() {
-		if pattern.StringByteLength() > maxRegExpKernelBytes || !pattern.IsWellFormed() {
+		if pattern.StringByteLength() > maxRegExpKernelBytes || !pattern.IsWellFormed() || !ascii && !wellFormedReplace(this, replacement) {
 			return storage.Undefined, false
 		}
 		literal := pattern.Str()
@@ -182,7 +178,7 @@ func StringReplaceKernel(q Context, this, pattern, replacement storage.Value) (s
 		if global {
 			maxMatches = len(text) / len(literal)
 		}
-		if !shortReplacement(len(text), len(literal), len(rep), maxMatches) {
+		if !shortReplacement(len(text), len(literal), len(rep), maxMatches) || !ascii && !wellFormedReplace(this, replacement) {
 			return storage.Undefined, false
 		}
 		return replaceLiteralRegExp(q, r, this, text, literal, rep, ascii, global, sticky), true
@@ -198,6 +194,12 @@ func StringReplaceKernel(q Context, this, pattern, replacement storage.Value) (s
 		return storage.Undefined, false
 	}
 	return replaceShortRegExp(q, r, re, this, text, rep, global), true
+}
+
+// wellFormedReplace reports whether s and its replacement text are well formed. Removing a match
+// or inserting replacement text can join lone surrogates.
+func wellFormedReplace(s, replacement storage.Value) bool {
+	return s.IsWellFormed() && replacement.IsWellFormed()
 }
 
 // Limit the output before setting lastIndex or recording matches. Larger results and any

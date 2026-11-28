@@ -38,8 +38,8 @@ type frame struct {
 	// isNew is set when the function was called as a constructor that creates its own this.
 	isNew bool
 
-	// plainReturn permits a fast pop in the caller's realm. The frame has no construction or
-	// generator state and has opened no dynamic scopes.
+	// plainReturn permits a fast pop in the caller's realm. The frame has no generator state,
+	// has opened no dynamic scopes, and creates its own this if it constructs.
 	plainReturn bool
 
 	argc int
@@ -210,7 +210,7 @@ func (ag *agent) pushFrame(f *storage.Object, this storage.Value, base, argc int
 	fr.fp, fr.cl, fr.this, fr.newTarget, fr.gen, fr.scopes = fp, f, this, newTarget, nil, nil
 	fr.pc, fr.base, fr.ret, fr.isNew, fr.argc, fr.extraBase = 0, base, ret, isNew, argc, extraBase
 	n := len(ag.frames) - 1
-	fr.plainReturn = n > 0 && !isNew && newTarget == nil && ag.frames[n-1].fp.Realm == fp.Realm
+	fr.plainReturn = n > 0 && (isNew || newTarget == nil) && ag.frames[n-1].fp.Realm == fp.Realm
 	ag.sp = base + fp.Nregs + 1
 	return base
 }
@@ -606,90 +606,105 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// The destination is read first, so that the instruction need not stay in
 			// registers across the tests of the cache.
 			if a, o := i.A, regs[i.B].O; o != nil {
-				if o == storage.NumberObject {
-					o = ag.active.realm.Intrinsics[storage.IntrinsicNumberPrototype]
-				}
-				c := &fp.Caches[i.C]
-				e := &c.CacheEntry
-				if o.Shape() != e.Shape {
-					e = &c.Second
-					if o.Shape() != e.Shape {
-						break
-					}
-				}
-				if e.Kind != storage.CacheOwn {
-					if e.Kind != storage.CacheProto || e.Epoch != ag.ProtoEpoch {
-						break
-					}
-					if validateExec {
-						ag.active.checkEntryRead(fp, pc-1, regs[i.B], o, fp.Keys[i.C], e)
-					}
-					regs[a] = *e.Ref
-					goto tryAddLoaded
-				}
-				if validateExec {
-					ag.active.checkEntryRead(fp, pc-1, regs[i.B], o, fp.Keys[i.C], e)
-				}
-				regs[a] = o.Raw().Slot(int(e.Slot))
-				goto tryAddLoaded
-			}
-		case bytecode.OpGetPropChain:
-			if a, o := i.A, regs[i.B].O; o != nil {
-				if o == storage.NumberObject {
-					o = ag.active.realm.Intrinsics[storage.IntrinsicNumberPrototype]
-				}
-				c := &fp.Caches[i.C]
-				e := &c.CacheEntry
-				if o.Shape() != e.Shape {
-					e = &c.Second
-					if o.Shape() != e.Shape {
-						break
-					}
-				}
-				var w storage.Value
-				if e.Kind != storage.CacheOwn {
-					if e.Kind != storage.CacheProto || e.Epoch != ag.ProtoEpoch {
-						break
-					}
-					w = *e.Ref
-				} else {
-					w = o.Raw().Slot(int(e.Slot))
-				}
-				if validateExec {
-					ag.active.checkEntryRead(fp, pc-1, regs[i.B], o, fp.Keys[i.C], e)
-				}
-				regs[a] = w
-				// Consume the next named read of w if its cache supplies a data property.
-				if o := w.O; o != nil {
-					if o == storage.NumberObject {
-						o = ag.active.realm.Intrinsics[storage.IntrinsicNumberPrototype]
-					}
-					n := &fp.Code[pc]
-					c := &fp.Caches[n.C]
+			getProp:
+				{
+					c := &fp.Caches[i.C]
 					e := &c.CacheEntry
 					if o.Shape() != e.Shape {
 						e = &c.Second
 						if o.Shape() != e.Shape {
-							continue
+							goto getPropMiss
 						}
 					}
 					if e.Kind != storage.CacheOwn {
 						if e.Kind != storage.CacheProto || e.Epoch != ag.ProtoEpoch {
-							continue
+							goto getPropMiss
 						}
 						if validateExec {
-							ag.active.checkEntryRead(fp, pc, w, o, fp.Keys[n.C], e)
+							ag.active.checkEntryRead(fp, pc-1, regs[i.B], o, fp.Keys[i.C], e)
 						}
-						regs[n.A] = *e.Ref
-					} else {
-						if validateExec {
-							ag.active.checkEntryRead(fp, pc, w, o, fp.Keys[n.C], e)
+						regs[a] = *e.Ref
+						if i.FuseNext {
+							goto addLoaded
 						}
-						regs[n.A] = o.Raw().Slot(int(e.Slot))
+						continue
 					}
-					pc++
+					if validateExec {
+						ag.active.checkEntryRead(fp, pc-1, regs[i.B], o, fp.Keys[i.C], e)
+					}
+					regs[a] = o.Raw().Slot(int(e.Slot))
+					if i.FuseNext {
+						goto addLoaded
+					}
+					continue
 				}
-				continue
+			getPropMiss:
+				// A number reads through the caches as Number.prototype, whose shape they hold.
+				if o == storage.NumberObject {
+					o = ag.active.realm.Intrinsics[storage.IntrinsicNumberPrototype]
+					goto getProp
+				}
+			}
+		case bytecode.OpGetPropChain:
+			if a, o := i.A, regs[i.B].O; o != nil {
+			getPropChain:
+				{
+					c := &fp.Caches[i.C]
+					e := &c.CacheEntry
+					if o.Shape() != e.Shape {
+						e = &c.Second
+						if o.Shape() != e.Shape {
+							goto getPropChainMiss
+						}
+					}
+					var w storage.Value
+					if e.Kind != storage.CacheOwn {
+						if e.Kind != storage.CacheProto || e.Epoch != ag.ProtoEpoch {
+							goto getPropChainMiss
+						}
+						w = *e.Ref
+					} else {
+						w = o.Raw().Slot(int(e.Slot))
+					}
+					if validateExec {
+						ag.active.checkEntryRead(fp, pc-1, regs[i.B], o, fp.Keys[i.C], e)
+					}
+					regs[a] = w
+					// Consume the next named read of w if its cache supplies a data property.
+					// The next instruction reads a number on its own.
+					if o := w.O; o != nil {
+						n := &fp.Code[pc]
+						c := &fp.Caches[n.C]
+						e := &c.CacheEntry
+						if o.Shape() != e.Shape {
+							e = &c.Second
+							if o.Shape() != e.Shape {
+								continue
+							}
+						}
+						if e.Kind != storage.CacheOwn {
+							if e.Kind != storage.CacheProto || e.Epoch != ag.ProtoEpoch {
+								continue
+							}
+							if validateExec {
+								ag.active.checkEntryRead(fp, pc, w, o, fp.Keys[n.C], e)
+							}
+							regs[n.A] = *e.Ref
+						} else {
+							if validateExec {
+								ag.active.checkEntryRead(fp, pc, w, o, fp.Keys[n.C], e)
+							}
+							regs[n.A] = o.Raw().Slot(int(e.Slot))
+						}
+						pc++
+					}
+					continue
+				}
+			getPropChainMiss:
+				if o == storage.NumberObject {
+					o = ag.active.realm.Intrinsics[storage.IntrinsicNumberPrototype]
+					goto getPropChain
+				}
 			}
 		case bytecode.OpSetProp, bytecode.OpSetPropStrict:
 			if o := regs[i.A].O; o != nil {
@@ -755,7 +770,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// the length of the object, as in OpGetLength.
 			if a := &regs[i.A]; regs[i.B].O == nil {
 				storage.SetNumber(a, float64(ag.frames[len(ag.frames)-1].argc))
-				goto tryAddLoaded
+				if i.FuseNext {
+					goto addLoaded
+				}
+				continue
 			}
 			fallthrough
 		case bytecode.OpGetLength:
@@ -764,7 +782,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					ag.active.checkLengthHit(fp, pc-1, regs[i.B], float64(o.Length()))
 				}
 				storage.SetNumber(&regs[i.A], float64(o.Length()))
-				goto tryAddLoaded
+				if i.FuseNext {
+					goto addLoaded
+				}
+				continue
 			}
 			// The destination and the cache are read first, so that the instruction need not
 			// stay in registers across the tests, as in OpGetProp.
@@ -779,7 +800,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							ag.active.checkLengthHit(fp, pc-1, regs[i.B], float64(length))
 						}
 						storage.SetNumber(&regs[a], float64(length))
-						goto tryAddLoaded
+						if i.FuseNext {
+							goto addLoaded
+						}
+						continue
 					}
 				}
 				// The length of a fixed-length typed array in the bounds of its buffer, when the
@@ -792,7 +816,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							ag.active.checkTypedArrayLengthHit(fp, pc-1, regs[i.B], float64(t.FixedLength))
 						}
 						storage.SetNumber(&regs[a], float64(t.FixedLength))
-						goto tryAddLoaded
+						if i.FuseNext {
+							goto addLoaded
+						}
+						continue
 					}
 				}
 				// A length data property that the cache locates, as in OpGetProp.
@@ -806,14 +833,20 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							ag.active.checkEntryRead(fp, pc-1, regs[i.B], o, ag.Key(storage.KeyLength), e)
 						}
 						regs[a] = o.Raw().Slot(int(e.Slot))
-						goto tryAddLoaded
+						if i.FuseNext {
+							goto addLoaded
+						}
+						continue
 					}
 					if e.Kind == storage.CacheProto && e.Epoch == ag.ProtoEpoch {
 						if validateExec {
 							ag.active.checkEntryRead(fp, pc-1, regs[i.B], o, ag.Key(storage.KeyLength), e)
 						}
 						regs[a] = *e.Ref
-						goto tryAddLoaded
+						if i.FuseNext {
+							goto addLoaded
+						}
+						continue
 					}
 				}
 			}
@@ -824,11 +857,17 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					if uint(j) < uint(o.Raw().ElemCount()) {
 						if e := o.Raw().Elem(j); e.O != storage.HoleObject {
 							regs[i.A] = e
-							goto tryAddLoaded
+							if i.FuseNext {
+								goto addLoaded
+							}
+							continue
 						}
 					} else if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
 						storage.SetNumber(&regs[i.A], nums[j])
-						goto tryAddLoaded
+						if i.FuseNext {
+							goto addLoaded
+						}
+						continue
 					}
 				}
 				// A unit of a string known to be ASCII, as in asciiUnitAt. An index in its range is an
@@ -879,7 +918,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56)
 							}
 							storage.SetNumber(r, x)
-							goto tryAddLoaded
+							if i.FuseNext {
+								goto addLoaded
+							}
+							continue
 						}
 					}
 				}
@@ -890,11 +932,17 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				if uint(j) < uint(o.Raw().ElemCount()) {
 					if e := o.Raw().Elem(j); e.O != storage.HoleObject {
 						regs[i.A] = e
-						goto tryAddLoaded
+						if i.FuseNext {
+							goto addLoaded
+						}
+						continue
 					}
 				} else if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
 					storage.SetNumber(&regs[i.A], nums[j])
-					goto tryAddLoaded
+					if i.FuseNext {
+						goto addLoaded
+					}
+					continue
 				}
 				// The same as OpGetIndex for typed arrays.
 				if t, ok := o.Ext.(*storage.TypedArray); ok && t.Type < element.BigInt64 && t.Type != element.Float16 && !t.Tracking && uint(i.C) < uint(t.FixedLength) {
@@ -927,7 +975,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56)
 						}
 						storage.SetNumber(r, x)
-						goto tryAddLoaded
+						if i.FuseNext {
+							goto addLoaded
+						}
+						continue
 					}
 				}
 				// The same as OpGetIndex for a string.
@@ -1807,20 +1858,27 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					break
 				}
 				c := &fp.Caches[i.C]
+			getMethod:
 				e := &c.CacheEntry
-				if o == storage.NumberObject {
-					o = ag.active.realm.Intrinsics[storage.IntrinsicNumberPrototype]
-				}
 				if o.Shape() != e.Shape {
 					e = &c.Second
 					if o.Shape() != e.Shape {
-						break
+						// A number reads through the cache as Number.prototype, as in OpGetProp.
+						if o != storage.NumberObject {
+							break
+						}
+						o = ag.active.realm.Intrinsics[storage.IntrinsicNumberPrototype]
+						goto getMethod
 					}
 				}
 				var m storage.Value
 				if e.Kind != storage.CacheOwn {
 					if e.Kind != storage.CacheProto || e.Epoch != ag.ProtoEpoch {
-						break
+						if o != storage.NumberObject {
+							break
+						}
+						o = ag.active.realm.Intrinsics[storage.IntrinsicNumberPrototype]
+						goto getMethod
 					}
 					m = *e.Ref
 				} else {
@@ -2000,6 +2058,13 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 			n := len(ag.frames) - 1
 			if done := &ag.frames[n]; done.plainReturn && n != stop && (len(ag.openUpvals) == 0 || ag.openUpvals[len(ag.openUpvals)-1].Index < done.base) {
+				if done.isNew {
+					if r.O == nil || r.O.Kind < storage.KindFirstObject {
+						r = done.this
+					}
+					// Unused frames keep no construction state.
+					done.isNew, done.newTarget = false, nil
+				}
 				ret := done.ret
 				ag.frames = ag.frames[:n]
 				fr := &ag.frames[n-1]
@@ -2049,12 +2114,18 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					if e := o.Raw().Elem(int(j)); e.O != storage.HoleObject {
 						regs[i.B].N = idx.N + 1
 						regs[i.A] = e
-						goto tryAddLoaded
+						if i.FuseNext {
+							goto addLoaded
+						}
+						continue
 					}
 				} else if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
 					regs[i.B].N = idx.N + 1
 					storage.SetNumber(&regs[i.A], nums[j])
-					goto tryAddLoaded
+					if i.FuseNext {
+						goto addLoaded
+					}
+					continue
 				}
 			}
 		case bytecode.OpIterElision:
@@ -2100,12 +2171,18 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						} else {
 							*a = ag.stack[fr.extraBase+j-n]
 						}
-						goto tryAddLoaded
+						if i.FuseNext {
+							goto addLoaded
+						}
+						continue
 					}
 				} else if j := int(k.N); float64(j) == k.N && uint(j) < uint(o.Raw().ElemCount()) {
 					if e := o.Raw().Elem(j); e.O != storage.HoleObject {
 						*a = e
-						goto tryAddLoaded
+						if i.FuseNext {
+							goto addLoaded
+						}
+						continue
 					}
 				}
 			}
@@ -2119,12 +2196,18 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					} else {
 						regs[i.A] = ag.stack[fr.extraBase+j-n]
 					}
-					goto tryAddLoaded
+					if i.FuseNext {
+						goto addLoaded
+					}
+					continue
 				}
 			} else if j := int(i.C); uint(j) < uint(o.Raw().ElemCount()) {
 				if e := o.Raw().Elem(j); e.O != storage.HoleObject {
 					regs[i.A] = e
-					goto tryAddLoaded
+					if i.FuseNext {
+						goto addLoaded
+					}
+					continue
 				}
 			}
 		case bytecode.OpSetIndexInt, bytecode.OpSetIndexIntStrict:
@@ -2377,13 +2460,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 		ag.sp = ag.frames[len(ag.frames)-1].top()
 		return fp, pc, regs[:len(regs):len(regs)], i
 
-	tryAddLoaded:
-		// Cached global reads and multiplication check the hint in their opcode cases.
-		// Their ordinary path branches directly back to dispatch.
-		if !i.FuseNext {
-			continue
-		}
 	addLoaded:
+		// Each instruction that can fuse with an addition checks the hint in its own case,
+		// so that its ordinary path branches directly back to dispatch.
 		// Read both operands after the first write. The destination can also be the
 		// accumulator, or alias a source, an iterator slot or an open upvalue.
 		{
@@ -4264,11 +4343,14 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				}
 				if info.Native.HasFast() {
 					if !fp.HeapRegs && !methodDeclined && (i.Op == bytecode.OpCall || i.Op == bytecode.OpCallUndef) {
-						if v, ok := ag.active.quietCall(f, callThis, ag.stack, argBase, argc, pc); ok {
+						v, ok, declined := ag.active.quietCall(f, callThis, ag.stack, argBase, argc, pc)
+						if ok {
 							regs[ret] = v
 							pc = ag.execQuiet(ag.active, fp, pc, regs)
 							continue
 						}
+						// The method kernel below is the same one.
+						methodDeclined = declined
 					}
 					k := nativeFastOf(info.Native)
 					if argc == 1 && k.number1 != nil {
