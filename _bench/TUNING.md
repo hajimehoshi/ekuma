@@ -5,10 +5,11 @@ These notes measure Ekuma alone, to find where it spends its time and to check a
 
 ## CPU profiling
 
-On 2026-11-28, Ekuma's interpreter loop (`(*agent).exec`) accounted for 48.8% of CPU
-samples directly and 74.0% including its callees. The profile covers all ten V8 benchmarks at
-`5a36a064fec5` on an Apple M3 Pro running macOS 27.2 and go1.27.4. It includes parsing,
-setup, benchmark calibration, and garbage collection. See the
+On 2026-11-28, Ekuma's fast interpreter loop (`(*agent).execFast`) accounted for 44.5% of
+CPU samples directly. The interpreter (`(*agent).exec`) accounted for 63.4% including its
+callees. The profile covers all ten V8 benchmarks at `6d286989d8bf` on an Apple M3 Pro
+running macOS 27.2 and go1.27.4. It includes parsing, setup, benchmark calibration, and
+garbage collection. See the
 [profile summary](results/darwin_arm64/ekuma-v8-cpu.txt).
 
 For setup requirements, see [Running](README.md#running). To capture another profile, run
@@ -23,29 +24,28 @@ go tool pprof -top -nodecount=15 /tmp/ekuma-v8-profile.test /tmp/ekuma-v8-cpu.pp
 
 Run profiling separately from engine comparisons to keep its overhead out of the timings.
 
-## Instruction counts and the loop head of exec
+## Instruction counts and the dispatch loop
 
-A change to `(*agent).exec` can speed up one architecture and slow down another. Go's register
+A change to the interpreter can speed up one architecture and slow down another. Go's register
 allocator stores a value that the dispatch loop carries in the block that dominates all of its
-reloads. When a fast path of the first switch runs out of registers and reloads such a value, the
-store moves to the loop head and runs before every instruction. arm64 has registers enough that
-its loop head stores nothing; amd64 has fewer, so check a change to exec on both.
+reloads. When a fast path runs out of registers and reloads such a value, the store can move to the
+loop head and run before every instruction.
 
-The stores show in the disassembly of exec, from the start of `i := &fp.Code[pc]`, where the loop
-jumps back to, to the jump through the table of the first switch: `JMP 0(R10)(DX*8)` or similar on
-amd64, `JMP (R27)` on arm64. From the repository root:
+Inspect `(*agent).execFast` from `i := &fp.Code[pc]`, where the loop jumps back to, through the
+jump table for `switch i.Op`. The jump might be `JMP 0(R10)(DX*8)` on amd64 or `JMP (R27)` on arm64.
+Run these commands from the repository root.
 
 ```sh
 GOARCH=amd64 go test -c -o /tmp/ekuma-amd64.test . && \
-  go tool objdump -s 'engine\.\(\*agent\)\.exec$' /tmp/ekuma-amd64.test
+  go tool objdump -s 'engine\.\(\*agent\)\.execFast$' /tmp/ekuma-amd64.test
 GOARCH=arm64 go test -c -o /tmp/ekuma-arm64.test . && \
-  go tool objdump -s 'engine\.\(\*agent\)\.exec$' /tmp/ekuma-arm64.test
+  go tool objdump -s 'engine\.\(\*agent\)\.execFast$' /tmp/ekuma-arm64.test
 ```
 
-At `be32cfd`, amd64 stores two values there, pc and the address of the code, and only for the
-instructions of the first switch; arm64 stores none. A store that leaves the loop head can come
-back as more work in the fast paths, so judge a change by the instructions it executes, not by
-the loop head alone.
+At `be32cfd`, when the dispatch loop was in `exec`, amd64 stored pc and the address of the code
+at the loop head before dispatch through the first switch. arm64 stored neither. A store moved
+out of the loop head can still run on fast paths, so measure the instruction count of the whole
+workload.
 
 A virtual machine often has no hardware counters. On Linux, cachegrind of
 [Valgrind](https://valgrind.org/) counts the instructions that a test binary executes, and the
