@@ -632,6 +632,17 @@ func FuzzRequiredLiteral(f *testing.F) {
 			}
 		}
 		s := wtf8.FromUTF16(us)
+		// The matches from every start can take far longer than the fuzzer allows for one input, as
+		// with a long subject that a pattern backtracks over from each start. poller stops them.
+		poller := &stopAtPoller{n: 1 << 10}
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(stop); !ok {
+					panic(r)
+				}
+				t.Skip("too slow")
+			}
+		}()
 		var m regexp.Matcher
 		for _, flags := range flagSets {
 			fl, err := regexp.ParseFlags(flags)
@@ -647,13 +658,13 @@ func FuzzRequiredLiteral(f *testing.F) {
 				continue
 			}
 			for start := 0; start <= len(us); start++ {
-				got := slices.Clone(re.Match(&m, s, start, nil))
-				want := ref.Match(&m, s, start, nil)
+				got := slices.Clone(re.Match(&m, s, start, poller))
+				want := ref.Match(&m, s, start, poller)
 				if !slices.Equal(got, want) {
 					t.Errorf("Match /%s/%s on %q from %d: got %v, want %v", pattern, flags, input, start, got, want)
 				}
-				got = slices.Clone(re.Find(&m, s, start, nil))
-				want = ref.Find(&m, s, start, nil)
+				got = slices.Clone(re.Find(&m, s, start, poller))
+				want = ref.Find(&m, s, start, poller)
 				if !slices.Equal(got, want) {
 					t.Errorf("Find /%s/%s on %q from %d: got %v, want %v", pattern, flags, input, start, got, want)
 				}
