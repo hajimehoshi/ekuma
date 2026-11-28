@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
+	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -50,15 +51,12 @@ func RegExpExecKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 		if stateful {
 			q.SetRegExpLastIndex(r, storage.Number(float64(end)))
 		}
-		q.RecordRegExpMatch(r, s, []int{start, end})
+		q.RecordRegExpMatch2(r, s, start, end)
 		return storage.ObjectValue(q.Realm.NewLiteralMatchResult(matched, storage.Number(float64(start)), s)), true
-	}
-	if !re.CanMatchShort(text) {
-		return storage.Undefined, false
 	}
 	m := &q.Realm.RegExpMatcher
 	m.SetASCII(text, s.IsASCII())
-	caps := re.Match(m, text, from, nil)
+	caps := re.Match(m, text, from, q)
 	if caps == nil {
 		if stateful {
 			q.SetRegExpLastIndex(r, storage.Number(0))
@@ -68,12 +66,13 @@ func RegExpExecKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 	if stateful {
 		q.SetRegExpLastIndex(r, storage.Number(float64(caps[1])))
 	}
-	q.RecordRegExpMatch(r, s, caps)
 	index := storage.Number(float64(caps[0]))
 	n := re.GroupCount()
 	if n == 0 {
+		q.RecordRegExpMatch2(r, s, caps[0], caps[1])
 		return storage.ObjectValue(q.Realm.NewLiteralMatchResult(q.MatchCapture(s, caps, 0), index, s)), true
 	}
+	q.RecordRegExpMatch(r, s, caps)
 	a := q.Realm.NewArrayWithRoom(n+1, 3)
 	for i := 0; i <= n; i++ {
 		a.SetElement(int64(i), q.MatchCapture(s, caps, i))
@@ -83,7 +82,7 @@ func RegExpExecKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 }
 
 func plainMatchResult(re *regexp.Regexp) bool {
-	return re.GroupCount() <= 5 && len(re.Names()) == 0 && re.Flags()&regexp.FlagHasIndices == 0
+	return len(re.Names()) == 0 && re.Flags()&regexp.FlagHasIndices == 0
 }
 
 // findLiteral returns the UTF-16 span of the match or -1, -1 on a miss.
@@ -151,11 +150,7 @@ func StringReplaceKernel(q Context, this, pattern, replacement storage.Value) (s
 		if start < 0 {
 			return this, true
 		}
-		var buf [256]byte
-		out := append(buf[:0], text[:start]...)
-		out = append(out, rep...)
-		out = append(out, text[start+len(literal):]...)
-		return replacedString(q, out, ascii), true
+		return replaceOnce(q, text, start, start+len(literal), rep, ascii), true
 	}
 	if !pattern.IsObject() {
 		return storage.Undefined, false
@@ -183,7 +178,7 @@ func StringReplaceKernel(q Context, this, pattern, replacement storage.Value) (s
 		}
 		return replaceLiteralRegExp(q, r, this, text, literal, rep, ascii, global, sticky), true
 	}
-	if !ascii || !re.CanMatchShort(text) {
+	if !ascii {
 		return storage.Undefined, false
 	}
 	maxMatches := 1
@@ -193,7 +188,7 @@ func StringReplaceKernel(q Context, this, pattern, replacement storage.Value) (s
 	if !shortReplacement(len(text), 0, len(rep), maxMatches) {
 		return storage.Undefined, false
 	}
-	return replaceShortRegExp(q, r, re, this, text, rep, global), true
+	return replaceRegExp(q, r, re, this, text, rep, global), true
 }
 
 // wellFormedReplace reports whether s and its replacement text are well formed. Removing a match
@@ -216,70 +211,167 @@ func replacedString(q Context, b []byte, ascii bool) storage.Value {
 	return q.NewString(wtf8.String(b))
 }
 
+func replacedText(q Context, s wtf8.String, ascii bool) storage.Value {
+	if ascii {
+		return q.NewASCIIString(s)
+	}
+	return q.NewString(s)
+}
+
+func replaceOnce(q Context, text wtf8.String, start, end int, rep wtf8.String, ascii bool) storage.Value {
+	n := len(text) - (end - start) + len(rep)
+	if n <= shortstrings.MaxBytes {
+		var buf [shortstrings.MaxBytes]byte
+		out := append(buf[:0], text[:start]...)
+		out = append(out, rep...)
+		out = append(out, text[end:]...)
+		return replacedString(q, out, ascii)
+	}
+	var b strings.Builder
+	b.Grow(n)
+	b.WriteString(string(text[:start]))
+	b.WriteString(string(rep))
+	b.WriteString(string(text[end:]))
+	return replacedText(q, wtf8.String(b.String()), ascii)
+}
+
+func literalReplaceCapacity(textLen, litLen, repLen int) int {
+	if repLen <= litLen {
+		return textLen
+	}
+	maxOut := textLen + (repLen-litLen)*(textLen/litLen)
+	if maxOut <= 2*textLen {
+		return maxOut
+	}
+	return textLen + 2*(repLen-litLen)
+}
+
+func recordLiteralMatch(q Context, r *storage.Object, s storage.Value, text wtf8.String, byteStart, byteEnd int) {
+	start, end := byteStart, byteEnd
+	if !s.IsASCII() {
+		start = wtf8.Len(text[:byteStart])
+		end = start + wtf8.Len(text[byteStart:byteEnd])
+	}
+	q.RecordRegExpMatch2(r, s, start, end)
+}
+
 func replaceLiteralRegExp(q Context, r *storage.Object, s storage.Value, text, literal, rep wtf8.String, ascii, global, sticky bool) storage.Value {
-	var buf [512]byte
-	out := buf[:0]
-	next, last := 0, -1
+	gap := literalByteIndex(text, literal, sticky)
+	if gap < 0 {
+		if global {
+			q.SetRegExpLastIndex(r, storage.Number(0))
+		}
+		return s
+	}
+	firstStart, firstEnd := gap, gap+len(literal)
+	if !global {
+		recordLiteralMatch(q, r, s, text, firstStart, firstEnd)
+		return replaceOnce(q, text, firstStart, firstEnd, rep, ascii)
+	}
+	lastStart, next := firstStart, firstEnd
+	gap = literalByteIndex(text[next:], literal, sticky)
+	if gap < 0 {
+		q.SetRegExpLastIndex(r, storage.Number(0))
+		recordLiteralMatch(q, r, s, text, lastStart, next)
+		return replaceOnce(q, text, firstStart, firstEnd, rep, ascii)
+	}
+	var b strings.Builder
+	b.Grow(literalReplaceCapacity(len(text), len(literal), len(rep)))
+	b.WriteString(string(text[:firstStart]))
+	b.WriteString(string(rep))
 	for {
-		gap := literalByteIndex(text[next:], literal, sticky)
+		lastStart = next + gap
+		b.WriteString(string(text[next:lastStart]))
+		b.WriteString(string(rep))
+		next = lastStart + len(literal)
+		gap = literalByteIndex(text[next:], literal, sticky)
 		if gap < 0 {
 			break
 		}
-		last = next + gap
-		out = append(out, text[next:last]...)
-		out = append(out, rep...)
-		next = last + len(literal)
-		if !global {
-			break
-		}
 	}
-	if global {
-		q.SetRegExpLastIndex(r, storage.Number(0))
-	}
-	if last < 0 {
-		return s
-	}
-	start, end := last, next
-	if !s.IsASCII() {
-		start = wtf8.Len(text[:last])
-		end = start + wtf8.Len(literal)
-	}
-	q.RecordRegExpMatch(r, s, []int{start, end})
-	return replacedString(q, append(out, text[next:]...), ascii)
+	b.WriteString(string(text[next:]))
+	q.SetRegExpLastIndex(r, storage.Number(0))
+	recordLiteralMatch(q, r, s, text, lastStart, next)
+	return replacedText(q, wtf8.String(b.String()), ascii)
 }
 
-func replaceShortRegExp(q Context, r *storage.Object, re *regexp.Regexp, s storage.Value, text, rep wtf8.String, global bool) storage.Value {
-	var buf [512]byte
-	out := buf[:0]
-	var last [12]int
-	var n, next int
+func recordRegExpMatch(q Context, r *storage.Object, s storage.Value, groupCount int, caps []int, start, end int) {
+	if groupCount == 0 {
+		q.RecordRegExpMatch2(r, s, start, end)
+		return
+	}
+	q.RecordRegExpMatch(r, s, caps)
+}
+
+func replaceRegExp(q Context, r *storage.Object, re *regexp.Regexp, s storage.Value, text, rep wtf8.String, global bool) storage.Value {
 	m := &q.Realm.RegExpMatcher
 	m.SetASCII(text, true)
-	for pos := 0; pos <= len(text); {
-		caps := re.Match(m, text, pos, nil)
+	caps := re.Match(m, text, 0, q)
+	if caps == nil {
+		if global {
+			q.SetRegExpLastIndex(r, storage.Number(0))
+		}
+		return s
+	}
+	firstStart, firstEnd := caps[0], caps[1]
+	groupCount := re.GroupCount()
+	if !global {
+		recordRegExpMatch(q, r, s, groupCount, caps, firstStart, firstEnd)
+		return replaceOnce(q, text, firstStart, firstEnd, rep, true)
+	}
+	var lastBuf [12]int
+	var last []int
+	if groupCount > 0 {
+		if len(caps) <= len(lastBuf) {
+			last = lastBuf[:len(caps)]
+		} else {
+			last = make([]int, len(caps))
+		}
+		copy(last, caps)
+	}
+	lastStart, next := firstStart, firstEnd
+	pos := next
+	if firstStart == next {
+		pos++
+	}
+	if pos <= len(text) {
+		caps = re.Match(m, text, pos, q)
+	} else {
+		caps = nil
+	}
+	if caps == nil {
+		q.SetRegExpLastIndex(r, storage.Number(0))
+		recordRegExpMatch(q, r, s, groupCount, last, lastStart, next)
+		return replaceOnce(q, text, firstStart, firstEnd, rep, true)
+	}
+	var b strings.Builder
+	b.Grow(max(len(text), len(text)-(firstEnd-firstStart)-(caps[1]-caps[0])+2*len(rep)))
+	b.WriteString(string(text[:firstStart]))
+	b.WriteString(string(rep))
+	for {
+		if groupCount > 0 {
+			copy(last, caps)
+		}
+		lastStart = caps[0]
+		b.WriteString(string(text[next:lastStart]))
+		b.WriteString(string(rep))
+		next = caps[1]
+		pos = next
+		if lastStart == next {
+			pos++
+		}
+		if pos > len(text) {
+			break
+		}
+		caps = re.Match(m, text, pos, q)
 		if caps == nil {
 			break
 		}
-		n = copy(last[:], caps)
-		out = append(out, text[next:caps[0]]...)
-		out = append(out, rep...)
-		next = caps[1]
-		if !global {
-			break
-		}
-		pos = next
-		if caps[0] == next {
-			pos++
-		}
 	}
-	if global {
-		q.SetRegExpLastIndex(r, storage.Number(0))
-	}
-	if n == 0 {
-		return s
-	}
-	q.RecordRegExpMatch(r, s, last[:n])
-	return q.NewASCIIStringBytes(append(out, text[next:]...))
+	b.WriteString(string(text[next:]))
+	q.SetRegExpLastIndex(r, storage.Number(0))
+	recordRegExpMatch(q, r, s, groupCount, last, lastStart, next)
+	return q.NewASCIIString(wtf8.String(b.String()))
 }
 
 // regExpPattern is the pattern that a RegExp object had.

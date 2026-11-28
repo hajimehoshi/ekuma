@@ -141,11 +141,6 @@ func (re *Regexp) WholeLiteral() (wtf8.String, bool) {
 	return p.prefix, true
 }
 
-// CanMatchShort reports whether re can match s in a bounded amount of work without polling.
-func (re *Regexp) CanMatchShort(s wtf8.String) bool {
-	return len(s) <= 256 && re.prog.straightLine
-}
-
 // GroupCount returns the number of capturing groups of re, not counting the whole match.
 func (re *Regexp) GroupCount() int {
 	return re.groupCount

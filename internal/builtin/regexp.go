@@ -428,7 +428,7 @@ var (
 	nativeRegExpConstructor = engine.RegisterNative(regExpConstructor)
 	nativeRegExpExecMethod  = engine.RegisterNativeWithKernels(regExpExecMethod, engine.Kernels{
 		Method1:  quiet.RegExpExecKernel,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeRegExpTest          = engine.RegisterNative(regExpTest)
 	nativeRegExpToString      = engine.RegisterNative(regExpToString)

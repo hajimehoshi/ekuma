@@ -64,7 +64,35 @@ func (q Context) RecordRegExpMatch(r *storage.Object, s storage.Value, caps []in
 		q.UpdateLegacyRegExpStaticProperties(s, caps)
 		return
 	}
-	// This is InvalidateLegacyRegExpStaticProperties.
+	q.invalidateLegacyRegExpStaticProperties()
+}
+
+// RecordRegExpMatch2 is like [Context.RecordRegExpMatch] for a match without capturing groups
+// whose span is from start to end.
+func (q Context) RecordRegExpMatch2(r *storage.Object, s storage.Value, start, end int) {
+	st := r.ExtState().(*storage.RegExpState)
+	if st.Realm != q.Realm {
+		return
+	}
+	if st.Legacy {
+		q.setLegacyRegExpSubject(s)
+		q.Realm.LegacyRegExp.Caps = append(q.Realm.LegacyRegExp.Caps[:0], start, end)
+		return
+	}
+	q.invalidateLegacyRegExpStaticProperties()
+}
+
+func (q Context) setLegacyRegExpSubject(s storage.Value) {
+	l := &q.Realm.LegacyRegExp
+	if l.Input.O != s.O || math.Float64bits(l.Input.N) != math.Float64bits(s.N) {
+		l.Input = s
+	}
+	if l.Str.O != s.O || math.Float64bits(l.Str.N) != math.Float64bits(s.N) {
+		l.Str = s
+	}
+}
+
+func (q Context) invalidateLegacyRegExpStaticProperties() {
 	l := &q.Realm.LegacyRegExp
 	l.Input = storage.Undefined
 	l.Str = storage.Undefined
@@ -74,14 +102,8 @@ func (q Context) RecordRegExpMatch(r *storage.Object, s storage.Value, caps []in
 // UpdateLegacyRegExpStaticProperties implements UpdateLegacyRegExpStaticProperties for %RegExp%
 // after a match against s with the capture indices caps.
 func (q Context) UpdateLegacyRegExpStaticProperties(s storage.Value, caps []int) {
-	l := &q.Realm.LegacyRegExp
-	if l.Input.O != s.O || math.Float64bits(l.Input.N) != math.Float64bits(s.N) {
-		l.Input = s
-	}
-	if l.Str.O != s.O || math.Float64bits(l.Str.N) != math.Float64bits(s.N) {
-		l.Str = s
-	}
-	l.Caps = append(l.Caps[:0], caps...)
+	q.setLegacyRegExpSubject(s)
+	q.Realm.LegacyRegExp.Caps = append(q.Realm.LegacyRegExp.Caps[:0], caps...)
 }
 
 // RegExpLastIndex returns the value of the own lastIndex property of o, or false when o may not

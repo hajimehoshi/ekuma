@@ -463,7 +463,8 @@ func (k *kernelTest) testPace(t *testing.T, s *engine.Shortcut, form string, sho
 		return
 	}
 	var polled bool
-	f := k.eval(t, "(site, f, keys) => site(f, ...keys.map(k => large[k]))")
+	// Array.prototype.pop adds a length property to a RegExp receiver, so give each call a fresh RegExp.
+	f := k.eval(t, `(site, f, keys) => site(f, ...keys.map(k => k === "RegExp" ? largeOperands[k]() : large[k]))`)
 	for _, keys := range operandLists(k.keys(t, "large"), formArgs[form], strings.HasPrefix(form, "method")) {
 		got := k.interrupted(t, s, f, shortcut, k.array(keys))
 		started, left := slices.Contains(k.events, form+" start"), slices.Contains(k.events, form+" declined")

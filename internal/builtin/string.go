@@ -642,7 +642,7 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 var (
 	nativeStringReplace = engine.RegisterNativeWithKernels(stringReplaceNative("replace", false), engine.Kernels{
 		Method2:  quiet.StringReplaceKernel,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeStringReplaceAll = engine.RegisterNative(stringReplaceNative("replaceAll", true))
 )

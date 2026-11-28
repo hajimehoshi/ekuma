@@ -126,6 +126,20 @@ func (r *RealmPart) builtString(b *shortstrings.Builder) Value {
 	}
 }
 
+// NewASCIIString returns the string value for the ASCII string s.
+func (r *RealmPart) NewASCIIString(s wtf8.String) Value {
+	switch len(s) {
+	case 0:
+		return r.Strings.Empty
+	case 1:
+		return r.Strings.Character(s[0])
+	}
+	if len(s) <= shortstrings.MaxBytes {
+		return r.ShortString(s)
+	}
+	return r.newLongASCIIString(s)
+}
+
 // NewASCIIStringBytes returns the string value for the ASCII bytes b.
 func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 	switch len(b) {
@@ -137,7 +151,7 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 	if len(b) <= shortstrings.MaxBytes {
 		return r.shortStringBytes(b)
 	}
-	return r.newLongASCIIString(b)
+	return r.newLongASCIIString(wtf8.String(b))
 }
 
 func (r *RealmPart) shortStringBytes(b []byte) Value {
@@ -149,13 +163,13 @@ func (r *RealmPart) shortStringBytes(b []byte) Value {
 	}
 }
 
-func (r *RealmPart) newLongASCIIString(b []byte) Value {
+func (r *RealmPart) newLongASCIIString(s wtf8.String) Value {
 	return Value{
 		O: newText(&textObject{
 			Kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
 			shape:      r.Shapes.String,
-			text:       wtf8.String(b),
+			text:       s,
 			objectTail: &zeroTail,
 		}),
 	}
@@ -195,7 +209,7 @@ func (r *RealmPart) NumberToString(n float64) Value {
 	if len(b) <= shortstrings.MaxBytes {
 		return r.shortStringBytes(b)
 	}
-	return r.newLongASCIIString(b)
+	return r.newLongASCIIString(wtf8.String(b))
 }
 
 func (v Value) ShortText() wtf8.String {
