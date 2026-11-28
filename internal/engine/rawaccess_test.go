@@ -36,13 +36,19 @@ var unguardedUses = map[string]map[string]int{
 		"ExecutionContext.definePublicField": 1,
 	},
 	"CacheEntry.OwnValue": {
-		"ExecutionContext.GetVCached": 2,
+		"ExecutionContext.GetVCached": 1,
 		"agent.execQuiet":             1,
 	},
 	"GlobalCache.Remember": {
 		"ExecutionContext.getGlobal":        1,
 		"ExecutionContext.getGlobalLexical": 1,
 		"ExecutionContext.setGlobal":        2,
+	},
+	"Object.AccessorAt": {
+		"ExecutionContext.GetVCached":     1,
+		"ExecutionContext.getOwnProperty": 1,
+		"ExecutionContext.setNamed":       1,
+		"agent.exec":                      1,
 	},
 	"Object.AppendElem": {
 		"agent.exec": 1,
@@ -78,7 +84,6 @@ var unguardedUses = map[string]map[string]int{
 		"ExecutionContext.getPrivate":         1,
 		"ExecutionContext.readPendingGlobal":  1,
 		"ExecutionContext.setGlobal":          1,
-		"ExecutionContext.setNamed":           1,
 		"ExecutionContext.setPrivate":         1,
 	},
 	"Object.StoreElement": {

@@ -5,6 +5,8 @@ package storage
 
 import (
 	"math/bits"
+
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // Fields of a property descriptor that are present.
@@ -310,6 +312,57 @@ func NewAccessor(getter, setter *Object) Value {
 			},
 		}).Init(),
 	}
+}
+
+type deferredNativeAccessor struct {
+	getName wtf8.String
+	setName wtf8.String
+	getter  Native
+	setter  Native
+	state   any
+}
+
+// NewDeferredNativeAccessor returns an accessor slot template with shared internal state.
+// A zero setter denotes a getter-only property.
+func NewDeferredNativeAccessor(name wtf8.String, getter, setter Native, state any) Value {
+	a := &deferredNativeAccessor{
+		getName: "get " + name,
+		getter:  getter,
+		setter:  setter,
+		state:   state,
+	}
+	if setter != (Native{}) {
+		a.setName = "set " + name
+	}
+	return Value{
+		O: (&PropertyObject{
+			Kind:  KindAccessor,
+			Class: classDeferredAccessor,
+			Ext:   a,
+		}).Init(),
+	}
+}
+
+// AccessorAt returns the accessors of the given own property slot.
+func (o *Object) AccessorAt(slot int32) *accessorPair {
+	v := o.slots[slot]
+	if v.O.Class == classDeferredAccessor {
+		v = o.materializeAccessor(slot, v.O.Ext.(*deferredNativeAccessor))
+	}
+	return v.Accessor()
+}
+
+func (o *Object) materializeAccessor(slot int32, a *deferredNativeAccessor) Value {
+	r := o.shape.Realm
+	get := r.NewNativeWithState(a.getName, 0, a.getter, a.state)
+	var set *Object
+	if a.setter != (Native{}) {
+		set = r.NewNativeWithState(a.setName, 1, a.setter, a.state)
+	}
+	// Only the slot changes. The property and its attributes are already present.
+	v := NewAccessor(get, set)
+	o.slots[slot] = v
+	return v
 }
 
 type accessorPair struct {

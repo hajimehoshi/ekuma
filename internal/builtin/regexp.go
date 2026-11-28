@@ -477,7 +477,10 @@ func initRegExp(cx *engine.ExecutionContext) {
 
 	method(cx, ctor, "escape", 1, nativeRegExpEscapeMethod)
 
-	initLegacyStatics(cx, ctor)
+	cx.Quiet().UpdateLegacyRegExpStaticProperties(cx.NewString(""), nil)
+	for _, p := range legacyStatics {
+		cx.Define(ctor, cx.Intern(p.name), p.accessor, storage.FlagConfigurable|storage.FlagAccessor)
+	}
 
 	// The fast paths read these properties of an unmodified RegExp object without a lookup:
 	// the flag accessors, exec, constructor and @@species for SpeciesConstructor, and @@match
@@ -1285,7 +1288,7 @@ func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) wtf8.String {
 
 // legacyStatic is a legacy static property of RegExp. Its accessors share it as their state.
 type legacyStatic struct {
-	name string
+	name wtf8.String
 
 	// span returns the range of the value in the subject s of the last match, whose capture
 	// indices are caps. The start is -1 for an empty value. span is nil for input.
@@ -1293,6 +1296,8 @@ type legacyStatic struct {
 
 	// group is the capturing group that span gets.
 	group int
+
+	accessor storage.Value
 }
 
 func lastMatchSpan(s storage.Value, caps []int, group int) (start, end int) {
@@ -1319,11 +1324,11 @@ func groupSpan(s storage.Value, caps []int, group int) (start, end int) {
 }
 
 func throwIncompatibleLegacyStatic(cx *engine.ExecutionContext, p *legacyStatic, what string) {
-	cx.ThrowTypeError("RegExp." + p.name + " " + what + " called on an incompatible receiver")
+	cx.ThrowTypeError("RegExp." + string(p.name) + " " + what + " called on an incompatible receiver")
 }
 
 func throwUnavailableLegacyStatic(cx *engine.ExecutionContext, p *legacyStatic) {
-	cx.ThrowTypeError("RegExp." + p.name + " is not available after a match of a subclass instance")
+	cx.ThrowTypeError("RegExp." + string(p.name) + " is not available after a match of a subclass instance")
 }
 
 func legacyInputGetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -1373,21 +1378,8 @@ var (
 	nativeLegacyMatchGetter = engine.RegisterNative(legacyMatchGetter)
 )
 
-// initLegacyStatics defines the legacy static properties of RegExp.
-func initLegacyStatics(cx *engine.ExecutionContext, ctor *storage.Object) {
-	cx.Quiet().UpdateLegacyRegExpStaticProperties(cx.NewString(""), nil)
-	define := func(p legacyStatic) {
-		name := wtf8.String(p.name)
-		getter := nativeLegacyMatchGetter
-		var set *storage.Object
-		if p.span == nil {
-			getter = nativeLegacyInputGetter
-			set = cx.NewNativeWithState("set "+name, 1, nativeLegacyInputSetter, &p)
-		}
-		get := cx.NewNativeWithState("get "+name, 0, getter, &p)
-		cx.DefineAccessor(ctor, cx.Intern(name), get, set, storage.FlagConfigurable)
-	}
-	for _, p := range []legacyStatic{
+var legacyStatics = func() []legacyStatic {
+	properties := []legacyStatic{
 		{
 			name: "input",
 		},
@@ -1426,14 +1418,23 @@ func initLegacyStatics(cx *engine.ExecutionContext, ctor *storage.Object) {
 			name: "$'",
 			span: rightContextSpan,
 		},
-	} {
-		define(p)
 	}
 	for i := 1; i <= 9; i++ {
-		define(legacyStatic{
-			name:  "$" + strconv.Itoa(i),
+		properties = append(properties, legacyStatic{
+			name:  wtf8.String("$" + strconv.Itoa(i)),
 			span:  groupSpan,
 			group: i,
 		})
 	}
-}
+	for i := range properties {
+		p := &properties[i]
+		get := nativeLegacyMatchGetter
+		var set storage.Native
+		if p.span == nil {
+			get = nativeLegacyInputGetter
+			set = nativeLegacyInputSetter
+		}
+		p.accessor = storage.NewDeferredNativeAccessor(p.name, get, set, p)
+	}
+	return properties
+}()

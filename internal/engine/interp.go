@@ -2681,7 +2681,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 						if validateExec {
 							ag.active.checkOwnGetterHit(fp, pc-1, v, fp.Keys[i.C], o, e.Slot)
 						}
-						g := o.Raw().Slot(int(e.Slot)).Accessor().Getter
+						g := o.AccessorAt(e.Slot).Getter
 						if g == nil {
 							regs[i.A] = storage.Undefined
 							continue

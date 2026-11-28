@@ -115,6 +115,9 @@ const (
 	// ClassEvalScope is the scope of OpEvalScope, whose properties are the variables that
 	// direct evals declare in a function.
 	ClassEvalScope
+
+	// classDeferredAccessor marks an internal accessor template.
+	classDeferredAccessor
 )
 
 // Object is every heap value: plain objects, arrays, functions, strings, symbols, and the singletons.

@@ -46,6 +46,27 @@ type NativeInfo struct {
 	Realm *RealmPart
 }
 
+// nativeObject keeps a native function and its metadata in one allocation.
+type nativeObject struct {
+	PropertyObject
+	state Function
+	info  NativeInfo
+}
+
+// NewNativeWithState returns a native function of r with the given internal state.
+func (r *RealmPart) NewNativeWithState(name wtf8.String, length int, f Native, state any) *Object {
+	n := &nativeObject{
+		info: NativeInfo{
+			Native: f,
+			Name:   name,
+			Length: int32(length),
+			Realm:  r,
+		},
+	}
+	n.state.Info = &n.info
+	return n.InitFunction(r.Shapes.Function, &n.state, state)
+}
+
 // ProxyInfo describes every callable proxy. It must not be modified.
 var ProxyInfo NativeInfo
 

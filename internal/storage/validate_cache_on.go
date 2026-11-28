@@ -56,7 +56,11 @@ func (p *Peeked) String() string {
 	case PeekData:
 		return fmt.Sprintf("a data property in slot %d of the object %p with the attributes %#x", p.Prop.Slot, p.Holder, p.Prop.Flags)
 	case PeekAccessor:
-		a := p.Slot().Accessor()
+		v := p.Slot()
+		if v.O.Class == classDeferredAccessor {
+			return fmt.Sprintf("a deferred accessor property in slot %d of the object %p", p.Prop.Slot, p.Holder)
+		}
+		a := v.Accessor()
 		return fmt.Sprintf("an accessor property in slot %d of the object %p with the getter %p and the setter %p", p.Prop.Slot, p.Holder, a.Getter, a.Setter)
 	case PeekLength:
 		return fmt.Sprintf("the length %v", p.Length)

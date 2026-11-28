@@ -1290,16 +1290,7 @@ func (cx *ExecutionContext) NewNative(name wtf8.String, length int, f storage.Na
 // NewNativeWithState returns a function object of the native function f whose internal slots are state.
 // f finds them with [agent.ActiveNativeState].
 func (cx *ExecutionContext) NewNativeWithState(name wtf8.String, length int, f storage.Native, state any) *storage.Object {
-	n := &nativeObject{
-		info: storage.NativeInfo{
-			Native: f,
-			Name:   name,
-			Length: int32(length),
-			Realm:  cx.realmPart,
-		},
-	}
-	n.state.Info = &n.info
-	return n.InitFunction(cx.realm.Shapes.Function, &n.state, state)
+	return cx.realmPart.NewNativeWithState(name, length, f, state)
 }
 
 // ShortcutFrame states how a shortcut accounts for the frame that calls of its function show.
@@ -1373,14 +1364,6 @@ type (
 	MethodKernel1 func(q quiet.Context, this, x storage.Value) (storage.Value, bool)
 	MethodKernel2 func(q quiet.Context, this, x, y storage.Value) (storage.Value, bool)
 )
-
-// nativeObject is a native function object together with its function state and description,
-// so that creating one is a single allocation.
-type nativeObject struct {
-	propertyObject
-	state storage.Function
-	info  storage.NativeInfo
-}
 
 // NewNativeConstructor returns a function object of the native function f that can be called with new.
 // f learns the constructor it is constructing for from [agent.GetNewTarget].

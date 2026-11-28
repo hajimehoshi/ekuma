@@ -333,7 +333,7 @@ func (cx *ExecutionContext) GetVCached(v storage.Value, k storage.PropKey, c *Pr
 				if validateExec {
 					cx.checkOwnGetterHit(nil, 0, v, k.Key, o, e.Slot)
 				}
-				if g := e.OwnValue(o).Accessor().Getter; g != nil {
+				if g := o.AccessorAt(e.Slot).Getter; g != nil {
 					return cx.Call(g, v)
 				}
 				return storage.Undefined
@@ -475,10 +475,10 @@ func (cx *ExecutionContext) getOwnProperty(o *storage.Object, k storage.PropKey,
 	if !ok {
 		return storage.PropDesc{}, false
 	}
-	val := o.SlotValue(p)
 	if p.Flags&storage.FlagAccessor != 0 {
-		return storage.AccessorDesc(val.Accessor(), p.Flags), true
+		return storage.AccessorDesc(o.AccessorAt(p.Slot), p.Flags), true
 	}
+	val := o.SlotValue(p)
 	if resolvePending && val.IsPendingGlobal() {
 		val = cx.readPendingGlobal(o, p)
 	}
@@ -662,7 +662,7 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 	if r.Kind == storage.LookupSlot {
 		p := r.Prop
 		if p.Flags&storage.FlagAccessor != 0 {
-			setter := r.Holder.SlotValue(p).Accessor().Setter
+			setter := r.Holder.AccessorAt(p.Slot).Setter
 			if setter != nil && c != nil && r.Holder != o && !o.Shape().Private {
 				c.SetInherited(o.Shape(), storage.CacheSetter, cx.ProtoEpoch)
 				c.Holder = setter

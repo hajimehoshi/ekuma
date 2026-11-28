@@ -245,7 +245,7 @@ func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val
 			c.Kind = CacheOwnGetter
 			c.Slot = p.Slot
 		}
-		g := val.Accessor().Getter
+		g := holder.AccessorAt(p.Slot).Getter
 		if g == nil {
 			return Undefined, nil
 		}
