@@ -70,17 +70,6 @@ var fastPathCalls = map[string]bool{
 	"math.Float64frombits":  true,
 	"math.Float64bits":      true,
 	"pushSample":            true,
-	"unsafe.SliceData":      true,
-	"execInstrAt":           true,
-	"execInstrBefore":       true,
-	"execInstrOffset":       true,
-	"execRegAt":             true,
-	"execReadLE16":          true,
-	"execReadLE32":          true,
-	"execReadLE64":          true,
-	"execWriteLE16":         true,
-	"execWriteLE32":         true,
-	"execWriteLE64":         true,
 
 	// Packed numeric array truncation.
 	"ag.Key":                        true,

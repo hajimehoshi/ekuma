@@ -114,15 +114,6 @@ func (p *FuncProto) FirstCleared(argc int) int {
 // Prepare allocates the inline caches of p, which a frame of p needs.
 func (p *FuncProto) Prepare() {
 	if p.Caches == nil {
-		// Ensure a zeroed spare trailing slot in p.Code so execFast can pre-advance
-		// its instruction pointer and speculatively read the next slot safely.
-		if cap(p.Code) == len(p.Code) {
-			code := make([]bytecode.Instr, len(p.Code), len(p.Code)+1)
-			copy(code, p.Code)
-			p.Code = code
-		} else {
-			p.Code[:len(p.Code)+1][len(p.Code)] = bytecode.Instr{}
-		}
 		p.Caches = make([]PropCache, p.NumCaches)
 		p.Globals = make([]GlobalCache, p.NumGlobalCaches)
 		p.InlineFrames = !p.HeapRegs && !p.IsClassConstructor
