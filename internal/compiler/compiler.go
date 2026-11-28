@@ -756,6 +756,7 @@ func (f *fn) finish() *bytecode.Func {
 		f.presizeNewObjects()
 	}
 	f.settleAccums()
+	f.pruneDeadOps()
 
 	b.MarkFusions()
 

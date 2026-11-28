@@ -388,6 +388,91 @@ func (f *fn) insertAccumSeals(regs []int32, seals []uint64, refused uint64) {
 	b.Code = code
 }
 
+// pruneDeadOps removes no-op instructions (self-OpMove, and OpSeal when no instruction in the
+// function produces an unsealed exclusive value) and remaps all jump targets, handlers, and
+// positions.
+func (f *fn) pruneDeadOps() {
+	b := f.f
+	code := b.Code
+	hasExclusive := false
+	hasDead := false
+	for pc, in := range code {
+		if in.Accumulate || in.Op == bytecode.OpAppend || in.Op == bytecode.OpAppendK ||
+			in.Op == bytecode.OpPrepend || (in.Op == bytecode.OpPrependK && in.C == 0) {
+			hasExclusive = true
+		}
+		if in.Op == bytecode.OpMove && in.A == in.B {
+			if pc == 0 || opFlows[code[pc-1].Op].flow != bytecode.FlowNextOrSkip {
+				hasDead = true
+			}
+		} else if in.Op == bytecode.OpSeal {
+			if pc == 0 || opFlows[code[pc-1].Op].flow != bytecode.FlowNextOrSkip {
+				hasDead = true
+			}
+		}
+	}
+	if !hasDead {
+		return
+	}
+	newPCs := make([]int32, len(code)+1)
+	out := make([]bytecode.Instr, 0, len(code))
+	removed := 0
+	for pc, in := range code {
+		newPCs[pc] = int32(len(out))
+		canDrop := pc == 0 || opFlows[code[pc-1].Op].flow != bytecode.FlowNextOrSkip
+		if canDrop && ((in.Op == bytecode.OpMove && in.A == in.B) || (!hasExclusive && in.Op == bytecode.OpSeal)) {
+			removed++
+			continue
+		}
+		out = append(out, in)
+	}
+	if removed == 0 {
+		return
+	}
+	newPCs[len(code)] = int32(len(out))
+	for pc := range out {
+		in := &out[pc]
+		mask := opFlows[in.Op].targets
+		for ; mask != 0; mask &= mask - 1 {
+			switch flowFields[bits.TrailingZeros8(mask)] {
+			case bytecode.FieldA:
+				in.A = newPCs[in.A]
+			case bytecode.FieldB:
+				in.B = newPCs[in.B]
+			case bytecode.FieldC:
+				in.C = newPCs[in.C]
+			case bytecode.FieldXA:
+				x := &out[pc+1]
+				x.A = newPCs[x.A]
+			case bytecode.FieldXB:
+				x := &out[pc+1]
+				x.B = newPCs[x.B]
+			}
+		}
+	}
+	for i := range b.Handlers {
+		h := &b.Handlers[i]
+		h.Start, h.End, h.Target = newPCs[h.Start], newPCs[h.End], newPCs[h.Target]
+	}
+	if len(b.Positions) > 0 {
+		dst := b.Positions[:0]
+		for _, pos := range b.Positions {
+			npc := newPCs[pos.PC]
+			if int(npc) >= len(out) {
+				continue
+			}
+			pos.PC = npc
+			if len(dst) > 0 && dst[len(dst)-1].PC == npc {
+				dst[len(dst)-1] = pos
+			} else {
+				dst = append(dst, pos)
+			}
+		}
+		b.Positions = dst
+	}
+	b.Code = out
+}
+
 // readsByName reports whether the code of f can reach its variables by name, through a direct
 // eval or a with statement.
 func (f *fn) readsByName() bool {

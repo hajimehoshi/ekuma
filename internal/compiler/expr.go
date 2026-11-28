@@ -2120,6 +2120,25 @@ func (f *fn) presizeNewObjects() {
 			}
 		}
 		in.C = int32(count)
+		// Look ahead up to 12 instructions for indexed writes on reg so OpNewObject allocates
+		// an inline objectTail upfront.
+		limit := min(next+12, len(code))
+		for k := next; k < limit; k++ {
+			st := code[k]
+			switch st.Op {
+			case bytecode.OpSetIndex, bytecode.OpSetIndexStrict, bytecode.OpSetIndexInt, bytecode.OpSetIndexIntStrict:
+				if st.A == reg {
+					in.B = 1
+					k = limit
+				}
+			case bytecode.OpReturn, bytecode.OpReturnUndef, bytecode.OpReturnDerived, bytecode.OpThrow:
+				k = limit
+			default:
+				if bytecode.MayWrite(code, k, int(reg)) {
+					k = limit
+				}
+			}
+		}
 	}
 }
 
@@ -2323,11 +2342,10 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 			old := f.newReg()
 			f.loadTarget(t, old)
 			r := f.immediateOperand(n.Value)
-			v := f.newReg()
-			f.emit(compoundOp(n.Op), v, old, r)
-			f.storeTarget(t, v)
+			f.emit(compoundOp(n.Op), old, old, r)
+			f.storeTarget(t, old)
 			if dst >= 0 {
-				f.emit(bytecode.OpMove, dst, v, 0)
+				f.emit(bytecode.OpMove, dst, old, 0)
 			}
 		}
 	case *ast.CallExpr:
