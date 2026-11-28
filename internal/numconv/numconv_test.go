@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"math/bits"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -468,5 +469,177 @@ func TestStringToNumberPolls(t *testing.T) {
 		if polls == 0 {
 			t.Errorf("%s: no polls", tc.name)
 		}
+	}
+}
+
+func TestStringToNumberClingerExact(t *testing.T) {
+	cases := []string{
+		"0", "-0", "+0", "0.0", "-0.0", "-0e5", "+0e-5",
+		".5", "-.5", "5.", "-5.", "12345.6789", "-1.5e-3", "1e22", "1e23",
+		"9007199254740991", "9007199254740992", "9007199254740993",
+		"123456789012345e10", "123456789012345e-10", "1e-22", "1e-23",
+		"1e308", "1e309", "5e-324", "2.2250738585072014e-308",
+		"0000000000000000000000000000001", "1.7976931348623157e+308",
+	}
+	for _, s := range cases {
+		got := numconv.StringToNumber(wtf8.String(s), nil)
+		want, _ := strconv.ParseFloat(s, 64)
+		if math.Float64bits(got) != math.Float64bits(want) {
+			t.Errorf("StringToNumber(%q) = %v (%#x), want %v (%#x)", s, got, math.Float64bits(got), want, math.Float64bits(want))
+		}
+	}
+	r := rand.New(rand.NewPCG(14, 14))
+	for range 10000 {
+		var sb strings.Builder
+		switch r.IntN(3) {
+		case 0:
+			sb.WriteByte('-')
+		case 1:
+			sb.WriteByte('+')
+		}
+		intDigits := r.IntN(16)
+		fracDigits := r.IntN(16)
+		if intDigits == 0 && fracDigits == 0 {
+			intDigits = 1
+		}
+		for range intDigits {
+			sb.WriteByte(byte('0' + r.IntN(10)))
+		}
+		if fracDigits > 0 || r.IntN(4) == 0 {
+			sb.WriteByte('.')
+			for range fracDigits {
+				sb.WriteByte(byte('0' + r.IntN(10)))
+			}
+		}
+		if r.IntN(2) == 0 {
+			sb.WriteByte('e')
+			exp := r.IntN(80) - 40
+			sb.WriteString(strconv.Itoa(exp))
+		}
+		s := sb.String()
+		got := numconv.StringToNumber(wtf8.String(s), nil)
+		want, err := strconv.ParseFloat(s, 64)
+		if err != nil && !errors.Is(err, strconv.ErrRange) {
+			continue
+		}
+		if math.Float64bits(got) != math.Float64bits(want) {
+			t.Fatalf("StringToNumber(%q) = %v (%#x), want %v (%#x)", s, got, math.Float64bits(got), want, math.Float64bits(want))
+		}
+	}
+}
+
+func refNumberToString(n float64) string {
+	switch {
+	case n != n:
+		return "NaN"
+	case math.IsInf(n, 1):
+		return "Infinity"
+	case math.IsInf(n, -1):
+		return "-Infinity"
+	case n == 0:
+		return "0"
+	}
+	b := strconv.AppendFloat(nil, n, 'e', -1, 64)
+	neg := b[0] == '-'
+	if neg {
+		b = b[1:]
+	}
+	e := len(b) - 1
+	for b[e] != 'e' {
+		e--
+	}
+	exp, _ := strconv.Atoi(string(b[e+1:]))
+	var digits []byte
+	for _, c := range b[:e] {
+		if c != '.' {
+			digits = append(digits, c)
+		}
+	}
+	k := len(digits)
+	pos := exp + 1
+	var out []byte
+	if neg {
+		out = append(out, '-')
+	}
+	switch {
+	case k <= pos && pos <= 21:
+		out = append(out, digits...)
+		for i := k; i < pos; i++ {
+			out = append(out, '0')
+		}
+	case 0 < pos && pos <= 21:
+		out = append(out, digits[:pos]...)
+		out = append(out, '.')
+		out = append(out, digits[pos:]...)
+	case -6 < pos && pos <= 0:
+		out = append(out, '0', '.')
+		for i := pos; i < 0; i++ {
+			out = append(out, '0')
+		}
+		out = append(out, digits...)
+	default:
+		out = append(out, digits[0])
+		if k > 1 {
+			out = append(out, '.')
+			out = append(out, digits[1:]...)
+		}
+		out = append(out, 'e')
+		if pos-1 >= 0 {
+			out = append(out, '+')
+		}
+		out = strconv.AppendInt(out, int64(pos-1), 10)
+	}
+	return string(out)
+}
+
+func TestAppendNumberSchubfachExhaustive(t *testing.T) {
+	check := func(f float64) {
+		t.Helper()
+		got := string(numconv.AppendNumber(nil, f))
+		want := refNumberToString(f)
+		if got != want {
+			t.Fatalf("AppendNumber(%g / %#x) = %q, want %q", f, math.Float64bits(f), got, want)
+		}
+	}
+	for _, f := range []float64{
+		0, math.Copysign(0, -1), math.NaN(), math.Inf(1), math.Inf(-1),
+		math.SmallestNonzeroFloat64, -math.SmallestNonzeroFloat64,
+		math.MaxFloat64, -math.MaxFloat64,
+		2.225073858507201e-308, 2.2250738585072014e-308,
+		8e-323, 1e-322, 1e16, 1e20, 1e21, 1e-6, 1e-7,
+		float64(numconv.MaxSafeInteger), -float64(numconv.MaxSafeInteger),
+	} {
+		check(f)
+	}
+	for i := uint64(1); i <= 2000; i++ {
+		check(math.Float64frombits(i))
+		check(math.Float64frombits(i | (1 << 63)))
+	}
+	for exp := -1074; exp <= 1023; exp++ {
+		f := math.Ldexp(1, exp)
+		check(f)
+		if u := math.Float64bits(f); u > 1 {
+			check(math.Float64frombits(u - 1))
+		}
+		if u := math.Float64bits(f); u < math.Float64bits(math.MaxFloat64) {
+			check(math.Float64frombits(u + 1))
+		}
+	}
+	for exp := -324; exp <= 308; exp++ {
+		f, err := strconv.ParseFloat("1e"+strconv.Itoa(exp), 64)
+		if err != nil && !errors.Is(err, strconv.ErrRange) {
+			continue
+		}
+		check(f)
+		if u := math.Float64bits(f); u > 1 {
+			check(math.Float64frombits(u - 1))
+		}
+		if u := math.Float64bits(f); u < math.Float64bits(math.MaxFloat64) {
+			check(math.Float64frombits(u + 1))
+		}
+	}
+	r := rand.New(rand.NewPCG(18, 18))
+	for range 100000 {
+		check(math.Float64frombits(r.Uint64()))
 	}
 }

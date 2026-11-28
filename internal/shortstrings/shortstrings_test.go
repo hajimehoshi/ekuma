@@ -677,3 +677,74 @@ func TestRepeat(t *testing.T) {
 		})
 	}
 }
+
+func TestParseSignedDecimal(t *testing.T) {
+	for _, tc := range []struct {
+		in   wtf8.String
+		want int32
+		ok   bool
+	}{
+		{"", 0, false},
+		{"-", 0, false},
+		{"+", 0, false},
+		{"0", 0, true},
+		{"-0", 0, true},
+		{"5", 5, true},
+		{"-5", -5, true},
+		{"12345678", 12345678, true},
+		{"-1234567", -1234567, true},
+		{"+12", 0, false},
+		{" 12", 0, false},
+		{"12 ", 0, false},
+		{"1.2", 0, false},
+		{"0x10", 0, false},
+		{"\x80", 0, false},
+		{"1\x00", 0, false},
+	} {
+		got, ok := shortstrings.ParseSignedDecimal(shortstrings.Pack(tc.in), len(tc.in))
+		if ok != tc.ok || (ok && got != tc.want) {
+			t.Errorf("ParseSignedDecimal(%q) = (%d, %t), want (%d, %t)", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestParseShortFloat(t *testing.T) {
+	for _, tc := range []struct {
+		in   wtf8.String
+		want float64
+		ok   bool
+	}{
+		{"", 0, false},
+		{"-", 0, false},
+		{"+", 0, false},
+		{".", 0, false},
+		{"-.", 0, false},
+		{"+.", 0, false},
+		{"1..2", 0, false},
+		{"..5", 0, false},
+		{"0", 0, true},
+		{"-0", math.Copysign(0, -1), true},
+		{"-0.0", math.Copysign(0, -1), true},
+		{"+0.0", 0, true},
+		{".5", 0.5, true},
+		{"-.5", -0.5, true},
+		{"+.5", 0.5, true},
+		{"5.", 5, true},
+		{"-5.", -5, true},
+		{"12345.67", 12345.67, true},
+		{"-1234.56", -1234.56, true},
+		{".1234567", 0.1234567, true},
+		{"12345678", 12345678, true},
+		{" 1.5", 0, false},
+		{"1.5 ", 0, false},
+		{"1e5", 0, false},
+		{"0x10", 0, false},
+		{"\xc3\xa9", 0, false},
+	} {
+		got, ok := shortstrings.ParseShortFloat(shortstrings.Pack(tc.in), len(tc.in))
+		if ok != tc.ok || (ok && math.Float64bits(got) != math.Float64bits(tc.want)) {
+			t.Errorf("ParseShortFloat(%q) = (%v [%#x], %t), want (%v [%#x], %t)",
+				tc.in, got, math.Float64bits(got), ok, tc.want, math.Float64bits(tc.want), tc.ok)
+		}
+	}
+}

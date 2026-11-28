@@ -48,7 +48,7 @@ func AppendExponentialAuto(b []byte, n float64) []byte {
 	if n == 0 {
 		n = 0
 	}
-	return fixExponent(strconv.AppendFloat(b, n, 'e', -1, 64), len(b))
+	return appendSchubfachExp(b, n)
 }
 
 // AppendExponential appends the result of toExponential for finite n and 0 <= digits <= 100.
@@ -145,11 +145,7 @@ func appendHalfUpFixed(b []byte, n float64, prec int) ([]byte, bool) {
 	if math.Signbit(n) {
 		b = append(b, '-')
 	}
-	if i < 10 {
-		b = append(b, byte('0'+i))
-	} else {
-		b = appendDigits(b, i, decimalDigits(i))
-	}
+	b = appendUintFast(b, i)
 	if prec > 0 {
 		b = append(b, '.')
 		b = appendDigits(b, d, prec)
@@ -170,16 +166,20 @@ func appendPrecisionFast(b []byte, n float64, p int) ([]byte, bool) {
 	if e < -6 || e >= p {
 		return appendScientific(b, d, p, e), true
 	}
+	var buf [20]byte
+	start := formatDigitsU64(&buf, d)
+	digits := buf[start:]
 	if e < 0 {
 		// "0." and -e-1 zeros.
 		b = append(b, "0.00000"[:1-e]...)
-		return appendDigits(b, d, p), true
+		return append(b, digits...), true
 	}
-	b = appendDigits(b, d, p)
 	if e+1 < p {
-		b = insertPoint(b, len(b)-p+e+1)
+		b = append(b, digits[:e+1]...)
+		b = append(b, '.')
+		return append(b, digits[e+1:]...), true
 	}
-	return b, true
+	return append(b, digits...), true
 }
 
 // appendExponentialFast appends the finite nonzero number n as Number.prototype.toExponential formats
@@ -209,9 +209,13 @@ func significand(n float64, p int) (d uint64, e int, ok bool) {
 // appendScientific appends the p digits of d with a point after the first one, then e as the
 // exponent, in the form of Number.prototype.toExponential.
 func appendScientific(b []byte, d uint64, p, e int) []byte {
-	b = appendDigits(b, d, p)
+	var buf [20]byte
+	start := formatDigitsU64(&buf, d)
+	digits := buf[start:]
+	b = append(b, digits[0])
 	if p > 1 {
-		b = insertPoint(b, len(b)-p+1)
+		b = append(b, '.')
+		b = append(b, digits[1:]...)
 	}
 	if e < 0 {
 		b = append(b, 'e', '-')
@@ -219,15 +223,7 @@ func appendScientific(b []byte, d uint64, p, e int) []byte {
 	} else {
 		b = append(b, 'e', '+')
 	}
-	return strconv.AppendInt(b, int64(e), 10)
-}
-
-// insertPoint inserts a decimal point into b at the index i.
-func insertPoint(b []byte, i int) []byte {
-	b = append(b, 0)
-	copy(b[i+1:], b[i:])
-	b[i] = '.'
-	return b
+	return appendUintFast(b, uint64(e))
 }
 
 // fixedPoint returns the finite non-negative number x as its integer part i and its fraction
@@ -352,19 +348,19 @@ const digitPairs = "00010203040506070809" +
 // appendDigits appends d as exactly n decimal digits, with leading zeros, for n <= 20 and
 // d < 10^n.
 func appendDigits(b []byte, d uint64, n int) []byte {
-	b = append(b, "00000000000000000000"[:n]...)
-	a := b[len(b)-n:]
-	for n >= 2 && d > 0 {
-		q := d / 100
-		r := (d - q*100) * 2
-		a[n-1], a[n-2] = digitPairs[r+1], digitPairs[r]
-		d = q
-		n -= 2
+	if n == 1 {
+		return append(b, byte('0'+d))
 	}
-	if d > 0 {
-		a[0] = byte('0' + d)
+	if n == 2 {
+		return append(b, digitPairs[d*2], digitPairs[d*2+1])
 	}
-	return b
+	var buf [20]byte
+	start := formatDigitsU64(&buf, d)
+	k := 20 - start
+	if k < n {
+		b = append(b, "00000000000000000000"[:n-k]...)
+	}
+	return append(b, buf[start:]...)
 }
 
 // precisionFixed rewrites p rounded exponential digits in fixed notation for -6 <= e < p.

@@ -30,8 +30,12 @@ func NumberToString(n float64) wtf8.String {
 
 // AppendNumber appends the result of Number::toString for radix 10 to dst.
 func AppendNumber(dst []byte, n float64) []byte {
-	if i := int64(n); float64(i) == n && i > -1e15 && i < 1e15 {
-		return strconv.AppendInt(dst, i, 10)
+	if i := int64(n); float64(i) == n && i > -MaxSafeInteger && i < MaxSafeInteger {
+		if i < 0 {
+			dst = append(dst, '-')
+			return appendUintFast(dst, uint64(-i))
+		}
+		return appendUintFast(dst, uint64(i))
 	}
 	switch {
 	case n != n:
@@ -41,76 +45,7 @@ func AppendNumber(dst []byte, n float64) []byte {
 	case math.IsInf(n, -1):
 		return append(dst, "-Infinity"...)
 	}
-	if a := math.Abs(n); a >= 1e-6 && a < 1e21 {
-		// In this range the result is the shortest decimal digits without an exponent.
-		return strconv.AppendFloat(dst, n, 'f', -1, 64)
-	}
-
-	var buf [32]byte
-	b := strconv.AppendFloat(buf[:0], n, 'e', -1, 64)
-	neg := b[0] == '-'
-	if neg {
-		b = b[1:]
-	}
-
-	// b is d[.ddd]e±xx. Collect the digits and the decimal exponent.
-	e := len(b) - 1
-	for b[e] != 'e' {
-		e--
-	}
-	exp := 0
-	for _, c := range b[e+2:] {
-		exp = exp*10 + int(c-'0')
-	}
-	if b[e+1] == '-' {
-		exp = -exp
-	}
-	var digits [24]byte
-	k := 0
-	for _, c := range b[:e] {
-		if c != '.' {
-			digits[k] = c
-			k++
-		}
-	}
-	d := digits[:k]
-
-	// The value is 0.d1d2...dk * 10**pos.
-	pos := exp + 1
-
-	out := dst
-	if neg {
-		out = append(out, '-')
-	}
-	switch {
-	case k <= pos && pos <= 21:
-		out = append(out, d...)
-		for i := k; i < pos; i++ {
-			out = append(out, '0')
-		}
-	case 0 < pos && pos <= 21:
-		out = append(out, d[:pos]...)
-		out = append(out, '.')
-		out = append(out, d[pos:]...)
-	case -6 < pos && pos <= 0:
-		out = append(out, '0', '.')
-		for i := pos; i < 0; i++ {
-			out = append(out, '0')
-		}
-		out = append(out, d...)
-	default:
-		out = append(out, d[0])
-		if k > 1 {
-			out = append(out, '.')
-			out = append(out, d[1:]...)
-		}
-		out = append(out, 'e')
-		if pos-1 >= 0 {
-			out = append(out, '+')
-		}
-		out = strconv.AppendInt(out, int64(pos-1), 10)
-	}
-	return out
+	return appendSchubfach(dst, n)
 }
 
 // DigitValue returns the base-36 value of an ASCII digit (0-9) or letter (A-Z or a-z).
@@ -192,23 +127,141 @@ func isDecimalLiteral(s string, poll func()) bool {
 	return i == len(s)
 }
 
-// StringToNumber implements StringToNumber. poll, which may be nil, is called now and then during
-// the conversion of a long string, and may stop it by panicking.
-func StringToNumber(str wtf8.String, poll func()) float64 {
-	// The common case is a short run of digits.
-	if len(str) > 0 && len(str) <= 15 {
-		var n int64
-		i := 0
-		for ; i < len(str); i++ {
+// exactPow10 holds the 23 powers of ten that are exact in IEEE 754 binary64 (10**0..10**22).
+var exactPow10 = [23]float64{
+	1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7,
+	1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+	1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+}
+
+// parseClingerFast parses a short ASCII decimal/exponent literal in a single pass when
+// the conversion is guaranteed to be exact with a single IEEE 754 rounding.
+func parseClingerFast(str wtf8.String) (float64, bool) {
+	n := len(str)
+	if n == 0 || n > 32 {
+		return 0, false
+	}
+	i := 0
+	neg := false
+	switch str[0] {
+	case '-':
+		neg = true
+		i = 1
+	case '+':
+		i = 1
+	}
+	var mant uint64
+	digits := 0
+	for i < n {
+		c := str[i]
+		if c < '0' || c > '9' {
+			break
+		}
+		d := uint64(c - '0')
+		if mant > (MaxSafeInteger-d)/10 {
+			return 0, false
+		}
+		mant = mant*10 + d
+		digits++
+		i++
+	}
+	frac := 0
+	if i < n && str[i] == '.' {
+		i++
+		for i < n {
 			c := str[i]
 			if c < '0' || c > '9' {
 				break
 			}
-			n = n*10 + int64(c-'0')
+			d := uint64(c - '0')
+			if mant > (MaxSafeInteger-d)/10 {
+				return 0, false
+			}
+			mant = mant*10 + d
+			digits++
+			frac++
+			i++
 		}
-		if i == len(str) {
-			return float64(n)
+	}
+	if digits == 0 {
+		return 0, false
+	}
+	exp := 0
+	if i < n && (str[i] == 'e' || str[i] == 'E') {
+		i++
+		expNeg := false
+		if i < n {
+			if str[i] == '-' {
+				expNeg = true
+				i++
+			} else if str[i] == '+' {
+				i++
+			}
 		}
+		expDigits := 0
+		for i < n {
+			c := str[i]
+			if c < '0' || c > '9' {
+				break
+			}
+			if exp < 1000 {
+				exp = exp*10 + int(c-'0')
+			}
+			expDigits++
+			i++
+		}
+		if expDigits == 0 {
+			return 0, false
+		}
+		if expNeg {
+			exp = -exp
+		}
+	}
+	if i != n {
+		return 0, false
+	}
+	if mant == 0 {
+		f := 0.0
+		if neg {
+			f = -f
+		}
+		return f, true
+	}
+	exp10 := exp - frac
+	var f float64
+	switch {
+	case exp10 == 0:
+		f = float64(mant)
+	case exp10 > 0 && exp10 <= 22:
+		f = float64(mant) * exactPow10[exp10]
+	case exp10 > 22:
+		for exp10 > 22 && mant <= MaxSafeInteger/10 {
+			mant *= 10
+			exp10--
+		}
+		if exp10 > 22 {
+			return 0, false
+		}
+		f = float64(mant) * exactPow10[exp10]
+	case exp10 >= -22:
+		f = float64(mant) / exactPow10[-exp10]
+	default:
+		return 0, false
+	}
+	if neg {
+		f = -f
+	}
+	return f, true
+}
+
+// StringToNumber implements StringToNumber. poll, which may be nil, is called now and then during
+// the conversion of a long string, and may stop it by panicking.
+func StringToNumber(str wtf8.String, poll func()) float64 {
+	if len(str) == 0 {
+		return 0
+	}
+	if f, ok := parseClingerFast(str); ok {
+		return f
 	}
 
 	s := string(trimWhiteSpace(str, true, true, poll))
