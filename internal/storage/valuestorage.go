@@ -5,6 +5,14 @@ package storage
 
 import (
 	"slices"
+	"unsafe"
+)
+
+// Packed numeric elements share the slice header of [objectTail.elems].
+const (
+	_ = -uint(unsafe.Sizeof([]float64(nil)) ^ unsafe.Sizeof([]Value(nil)))
+	_ = -uint(unsafe.Alignof([]float64(nil)) ^ unsafe.Alignof([]Value(nil)))
+	_ = -uint(unsafe.Sizeof(objectTail{}) ^ (6 * unsafe.Sizeof(uintptr(0))))
 )
 
 // Truncated returns the first n values of s, and clears the others.
@@ -133,9 +141,22 @@ func newPackedNums(n int) []float64 {
 	return make([]float64, n)
 }
 
+func (o *Object) isPackedNums() bool {
+	return o.Pinned&PackedNums != 0
+}
+
+// nums returns the packed numeric elements stored in the slice header of [objectTail.elems].
+// The caller must ensure [Object.isPackedNums] is true or set [PackedNums] immediately after.
+func (o *Object) nums() *[]float64 {
+	return (*[]float64)(unsafe.Pointer(&o.elems))
+}
+
 func (o *Object) packNums(nums []float64) {
+	if ValidateExec && o.isPackedNums() {
+		panic("storage: packNums on a packed array")
+	}
 	o.replaceElems(nil)
-	o.ownTail().nums = nums
+	*o.nums() = nums
 	o.Pinned |= PackedNums
 }
 
@@ -146,7 +167,7 @@ func (o *Object) setElems(elems []Value) {
 
 // InitElems makes storage the elements of an object that has none.
 func (o *Object) InitElems(storage []Value) {
-	if ValidateExec && (len(o.elems) != 0 || o.Pinned&PackedNums != 0) {
+	if ValidateExec && (o.isPackedNums() || len(o.elems) != 0) {
 		panic("storage: InitElems on an object with elements")
 	}
 	o.setElems(storage)
@@ -154,7 +175,7 @@ func (o *Object) InitElems(storage []Value) {
 
 // ReserveElems gives the elements of o room for n more elements.
 func (o *Object) ReserveElems(n int) {
-	if o.Pinned&PackedNums != 0 {
+	if o.isPackedNums() {
 		o.unpackNums(n)
 	}
 	if cap(o.elems)-len(o.elems) < n {
@@ -179,7 +200,7 @@ func (o *Object) moveElems(n int) {
 // AppendElem appends v to the elements of o.
 func (o *Object) AppendElem(v Value) {
 	o.touchProtoElems()
-	if o.Pinned&PackedNums != 0 {
+	if o.isPackedNums() {
 		if v.O == NumberObject {
 			o.appendNum(v.N)
 			return
@@ -203,19 +224,21 @@ func (o *Object) AppendElem(v Value) {
 }
 
 func (o *Object) appendNum(v float64) {
-	n := len(o.nums)
-	if n == cap(o.nums) {
+	p := o.nums()
+	nums := *p
+	n := len(nums)
+	if n == cap(nums) {
 		switch {
 		case n >= PollChunk:
-			o.nums = appendPolled(&o.shape.Space.Poller, o.nums, []float64{v})
+			*p = appendPolled(&o.shape.Space.Poller, nums, []float64{v})
 			return
 		case n >= packedGrowthThreshold && n < MaxPresizedElems:
-			nums := make([]float64, n, min(2*n, MaxPresizedElems))
-			copy(nums, o.nums)
-			o.nums = nums
+			grown := make([]float64, n, min(2*n, MaxPresizedElems))
+			copy(grown, nums)
+			nums = grown
 		}
 	}
-	o.nums = append(o.nums, v)
+	*p = append(nums, v)
 }
 
 // tryPackNums replaces a full buffer with room for one more numeric element.
@@ -262,11 +285,12 @@ func writeNums(p *Poller, dst []float64, vals []Value) {
 
 // appendNumericValues appends numeric values to an array, packing its own numeric elements on growth.
 func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
-	if o.Pinned&PackedNums != 0 {
+	if o.isPackedNums() {
 		if !allNumeric(p, vals) {
 			return false
 		}
-		nums := o.nums
+		np := o.nums()
+		nums := *np
 		n, newLen := len(nums), len(nums)+len(vals)
 		if newLen > cap(nums) {
 			room := cap(nums)
@@ -276,7 +300,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 		}
 		nums = nums[:newLen]
 		writeNums(p, nums[n:], vals)
-		o.nums = nums
+		*np = nums
 		return true
 	}
 	elems := o.elems
@@ -293,14 +317,14 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 }
 
 func (o *Object) ensureUnpacked() {
-	if o.Pinned&PackedNums != 0 {
+	if o.isPackedNums() {
 		o.unpackNums(0)
 	}
 }
 
 //go:noinline
 func (o *Object) unpackNums(extra int) {
-	nums := o.nums
+	nums := *o.nums()
 	n := len(nums)
 	room := max(cap(nums), MinElems)
 	if room-n < extra {
@@ -308,10 +332,10 @@ func (o *Object) unpackNums(extra int) {
 	}
 	elems := make([]Value, n, room)
 	boxNums(&o.shape.Space.Poller, elems, nums)
-	// Clear nums so the array does not keep its old backing storage reachable.
-	o.ownTail().nums = nil
+	// Overwrite the shared slice header with the boxed elements so the old float64 storage is released.
 	o.Pinned &^= PackedNums
-	o.replaceElems(elems)
+	o.setElems(elems)
+	o.clearShiftedElems()
 }
 
 func boxNums(p *Poller, dst []Value, nums []float64) {
@@ -346,11 +370,13 @@ func ElemsStorageOversized(count, room int) bool {
 
 // reallocElems moves the elements of o to new storage with room for as many elements again.
 func (p *Poller) reallocElems(o *Object) {
-	if o.Pinned&PackedNums != 0 {
-		n := len(o.nums)
+	if o.isPackedNums() {
+		np := o.nums()
+		old := *np
+		n := len(old)
 		nums := make([]float64, n, max(2*n, MinElems))
-		CopyPolled(p, nums, o.nums)
-		o.nums = nums
+		CopyPolled(p, nums, old)
+		*np = nums
 		o.clearShiftedElems()
 		return
 	}
@@ -361,10 +387,12 @@ func (p *Poller) reallocElems(o *Object) {
 
 // MoveElemsTo moves the elements of o to new storage with room for room elements in all.
 func (o *Object) MoveElemsTo(room int) {
-	if o.Pinned&PackedNums != 0 {
-		nums := make([]float64, len(o.nums), room)
-		copy(nums, o.nums)
-		o.nums = nums
+	if o.isPackedNums() {
+		np := o.nums()
+		old := *np
+		nums := make([]float64, len(old), room)
+		copy(nums, old)
+		*np = nums
 		o.clearShiftedElems()
 		return
 	}
@@ -375,6 +403,9 @@ func (o *Object) MoveElemsTo(room int) {
 
 // replaceElems makes elems, which holds the values that remain, the elements of o.
 func (o *Object) replaceElems(elems []Value) {
+	if ValidateExec && o.isPackedNums() {
+		panic("storage: replaceElems on a packed array")
+	}
 	o.leaveElems(o.elems)
 	o.setElems(elems)
 	o.clearShiftedElems()
@@ -415,8 +446,9 @@ func (o *Object) recordShift(room int) {
 // clipElems keeps the storage after the elements out of reach of later growth.
 func (o *Object) clipElems() {
 	old := o.ElemRoom()
-	if o.Pinned&PackedNums != 0 {
-		o.nums = slices.Clip(o.nums)
+	if o.isPackedNums() {
+		np := o.nums()
+		*np = slices.Clip(*np)
 	} else if old != 0 {
 		// An object without elements may share zeroTail.
 		o.elems = slices.Clip(o.elems)

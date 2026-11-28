@@ -46,14 +46,15 @@ func NewArray(s *Shape, elems []Value) *Object {
 }
 
 func (r *RealmPart) newPackedNumArray(nums []float64) *Object {
-	return (&PropertyObject{
+	a := (&PropertyObject{
 		Kind:   KindArray,
 		Class:  ClassArray,
 		Pinned: PackedNums,
 		shape:  r.Shapes.Array,
-		nums:   nums,
 		length: uint32(len(nums)),
 	}).Init()
+	*a.nums() = nums
+	return a
 }
 
 // ArrayCreate implements ArrayCreate.
@@ -174,15 +175,12 @@ func (o *Object) ElemsResizable() bool {
 	if o.Kind != KindArray || o.flags&(ObjSparse|ObjNotExtensible|ObjFrozenLength) != 0 {
 		return false
 	}
-	if o.Pinned&PackedNums != 0 {
-		return int(o.length) == len(o.nums)
-	}
-	return int(o.length) == len(o.elems)
+	return int(o.length) == o.ElemCount()
 }
 
 // ElementsPlain reports whether o is an array with an own data property at every index below its length.
 func (o *Object) ElementsPlain() bool {
-	return o != nil && o.elemsComplete() && !containsHole(o.elems)
+	return o != nil && o.elemsComplete() && (o.isPackedNums() || !containsHole(o.elems))
 }
 
 // PlainElems returns the elements of o, which the caller must not modify, when o is an array
@@ -198,14 +196,14 @@ func (o *Object) PlainElems() ([]Value, bool) {
 // isDense reports whether o is an array whose elements are all present in elems
 // and that accepts changes to its elements and its length.
 func (o *Object) isDense() bool {
-	return o.ElemsResizable() && !containsHole(o.elems)
+	return o.ElemsResizable() && (o.isPackedNums() || !containsHole(o.elems))
 }
 
 // elemsMovable reports whether moving the elements of the array o by index, holes included,
 // does what moving them one by one with HasProperty, Set and DeletePropertyOrThrow does, and
 // whether o accepts changes to its elements and its length.
 func (o *Object) elemsMovable() bool {
-	return o.ElemsResizable() && (o.InheritsNoIndex() || !containsHole(o.elems))
+	return o.ElemsResizable() && (o.isPackedNums() || o.InheritsNoIndex() || !containsHole(o.elems))
 }
 
 // containsHole reports whether elems has a hole.
@@ -221,9 +219,10 @@ func containsHole(elems []Value) bool {
 // Element returns the own property of o with the integer index i when reading it
 // cannot run any JavaScript. It reports false when that is not known.
 func Element(o *Object, i int64) (Value, bool) {
-	if o.Pinned&PackedNums != 0 {
-		if uint64(i) < uint64(len(o.nums)) {
-			return Number(o.nums[i]), true
+	if o.isPackedNums() {
+		nums := *o.nums()
+		if uint64(i) < uint64(len(nums)) {
+			return Number(nums[i]), true
 		}
 		return Value{}, false
 	}
@@ -245,8 +244,8 @@ func Element(o *Object, i int64) (Value, bool) {
 // Element returns that property, o is not a typed array and its elements are not shared
 // (see [SharedElems]), and reports whether it did.
 func (o *Object) SetElement(i int64, v Value) bool {
-	if o.Pinned&PackedNums != 0 {
-		if uint64(i) < uint64(len(o.nums)) {
+	if o.isPackedNums() {
+		if uint64(i) < uint64(len(*o.nums())) {
 			o.storeElem(uint32(i), v)
 			return true
 		}
@@ -271,11 +270,14 @@ func ElementCount(v Value) int {
 // ElementList returns a copy of the elements of the array o
 // when reading them cannot run any JavaScript.
 func (o *Object) ElementList() ([]Value, bool) {
-	if o == nil || !o.elemsComplete() || containsHole(o.elems) {
+	if o == nil || !o.elemsComplete() {
 		return nil, false
 	}
-	if o.Pinned&PackedNums != 0 {
+	if o.isPackedNums() {
 		return o.shape.Space.CopyDenseElements(o)
+	}
+	if containsHole(o.elems) {
+		return nil, false
 	}
 	return append([]Value(nil), o.elems...), true
 }
@@ -343,7 +345,7 @@ func (r *RealmPart) AppendElements(o *Object, vals []Value) (uint32, bool) {
 	}
 	o.touchProtoElems()
 	if !o.appendNumericValues(&r.Poller, vals) {
-		if o.Pinned&PackedNums != 0 {
+		if o.isPackedNums() {
 			var extra int
 			if len(vals) <= PollChunk {
 				extra = len(vals)
@@ -414,8 +416,9 @@ func (o *Object) removeLastElement(resize bool) (Value, bool) {
 	if o.length == 0 {
 		return Undefined, true
 	}
-	if o.Pinned&PackedNums != 0 {
-		nums := o.nums
+	if o.isPackedNums() {
+		np := o.nums()
+		nums := *np
 		if int(o.length) != len(nums) {
 			return Value{}, false
 		}
@@ -425,7 +428,7 @@ func (o *Object) removeLastElement(resize bool) (Value, bool) {
 			return Value{}, false
 		}
 		v := Number(nums[n])
-		o.nums = nums[:n]
+		*np = nums[:n]
 		o.length = uint32(n)
 		if oversized {
 			o.shape.Space.reallocElems(o)
@@ -465,16 +468,17 @@ func (o *Object) RemoveFirstElement() (Value, bool) {
 	if !o.ElemsResizable() || o.ElemCount() == 0 {
 		return Value{}, false
 	}
-	if o.Pinned&PackedNums != 0 {
-		nums := o.nums
+	if o.isPackedNums() {
+		np := o.nums()
+		nums := *np
 		n := len(nums) - 1
 		v := Number(nums[0])
 		if n < shiftCopyElems {
 			copy(nums, nums[1:])
-			o.nums = nums[:n]
+			*np = nums[:n]
 		} else {
 			o.recordShift(cap(nums))
-			o.nums = nums[1:]
+			*np = nums[1:]
 		}
 		o.length = uint32(n)
 		if o.elemsOversized() {
@@ -519,16 +523,17 @@ func (r *RealmPart) FillElements(o *Object, n, start, end int64, v Value) bool {
 	if start >= end {
 		return true
 	}
-	if o.Pinned&PackedNums == 0 || v.O != NumberObject {
+	if !o.isPackedNums() || v.O != NumberObject {
 		o.ownElems()
 	}
 	for i := start; i < end; i++ {
 		if r.InterruptFlag.Load() {
 			r.Poll()
 		}
-		if o.Pinned&PackedNums != 0 {
-			if i < int64(len(o.nums)) {
-				o.nums[i] = v.N
+		if o.isPackedNums() {
+			nums := *o.nums()
+			if i < int64(len(nums)) {
+				nums[i] = v.N
 			} else {
 				o.AppendElem(v)
 			}
@@ -543,8 +548,8 @@ func (r *RealmPart) FillElements(o *Object, n, start, end int64, v Value) bool {
 
 // SearchElements is quiet.Context.SearchElements.
 func (r *RealmPart) SearchElements(o *Object, i, end int64, target Value, sameValueZero bool) (found, next int64) {
-	if o.Pinned&PackedNums != 0 {
-		return r.searchNums(o.nums, i, end, target, sameValueZero)
+	if o.isPackedNums() {
+		return r.searchNums(*o.nums(), i, end, target, sameValueZero)
 	}
 	// Only strings and BigInts can take long to compare.
 	if t := target.O; t != nil && t.Kind < KindFirstObject && (len(t.Text()) > maxQuickCompare || t.Kind == KindBigInt) {
@@ -643,7 +648,7 @@ func (r *RealmPart) searchElementsSlow(o *Object, i, end int64, target Value) (f
 
 // JoinStrings is quiet.Context.JoinStrings.
 func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value, bool) {
-	if o.Kind != KindArray || int64(o.length) != length || int64(len(o.elems)) != length || !wtf8.IsASCII(sep) {
+	if o.Kind != KindArray || o.isPackedNums() || int64(o.length) != length || int64(len(o.elems)) != length || !wtf8.IsASCII(sep) {
 		return Value{}, false
 	}
 	elems := o.elems
@@ -768,8 +773,8 @@ func (r *RealmPart) ReverseElements(o *Object) bool {
 	if !o.isDense() {
 		return false
 	}
-	if o.Pinned&PackedNums != 0 {
-		nums := o.nums
+	if o.isPackedNums() {
+		nums := *o.nums()
 		for i, j := 0, len(nums)-1; i < j; i, j = i+1, j-1 {
 			r.PollAtIndex(int64(i))
 			nums[i], nums[j] = nums[j], nums[i]
@@ -792,14 +797,14 @@ func (r *RealmPart) CopyElementRange(o *Object, start, end int64) (*Object, bool
 	if start < 0 || end > int64(o.ElemCount()) {
 		return nil, false
 	}
-	if o.Pinned&PackedNums != 0 {
+	if o.isPackedNums() {
 		if !r.ArrayCtorPlain(o) {
 			return nil, false
 		}
 		if start >= end {
 			return r.NewArray(nil), true
 		}
-		return r.newPackedNumArray(appendPolled(&r.Poller, nil, o.nums[start:end])), true
+		return r.newPackedNumArray(appendPolled(&r.Poller, nil, (*o.nums())[start:end])), true
 	}
 	var elems []Value
 	if start < end {
@@ -826,12 +831,12 @@ func (r *RealmPart) SpliceElements(o *Object, length, start, del int64, items []
 	if len(items) != 0 {
 		o.touchProtoElems()
 	}
-	if o.Pinned&PackedNums != 0 {
+	if o.isPackedNums() {
 		var removed *Object
 		if del == 0 {
 			removed = r.NewArray(nil)
 		} else {
-			removed = r.newPackedNumArray(appendPolled(&r.Poller, nil, o.nums[start:start+del]))
+			removed = r.newPackedNumArray(appendPolled(&r.Poller, nil, (*o.nums())[start:start+del]))
 		}
 		if allNumeric(&r.Poller, items) {
 			r.spliceNums(o, int(start), int(del), items)
@@ -847,7 +852,8 @@ func (r *RealmPart) SpliceElements(o *Object, length, start, del int64, items []
 }
 
 func (r *RealmPart) spliceNums(o *Object, start, del int, items []Value) {
-	nums := o.nums
+	np := o.nums()
+	nums := *np
 	end, newEnd := start+del, start+len(items)
 	tail := nums[end:]
 	newLen := newEnd + len(tail)
@@ -873,7 +879,7 @@ func (r *RealmPart) spliceNums(o *Object, start, del int, items []Value) {
 		}
 		writeNums(&r.Poller, nums[start:newEnd], items)
 	}
-	o.nums = nums[:newLen]
+	*np = nums[:newLen]
 	o.length = uint32(newLen)
 	if o.elemsOversized() {
 		r.reallocElems(o)
@@ -920,13 +926,14 @@ func (r *RealmPart) AppendNumericSpread(dst, src *Object) bool {
 	if n > MaxArrayIndex+1 || int64(int(n)) != n {
 		return false
 	}
-	if src.Pinned&PackedNums != 0 {
-		srcNums := src.nums
+	if src.isPackedNums() {
+		srcNums := *src.nums()
 		if len(srcNums) == 0 {
 			return true
 		}
-		if dst.Pinned&PackedNums != 0 {
-			dst.nums = appendPolled(&r.Poller, dst.nums, srcNums)
+		if dst.isPackedNums() {
+			dp := dst.nums()
+			*dp = appendPolled(&r.Poller, *dp, srcNums)
 		} else {
 			elems := dst.elems
 			if !allNumeric(&r.Poller, elems) {
@@ -948,7 +955,7 @@ func (r *RealmPart) AppendNumericSpread(dst, src *Object) bool {
 
 // ReserveElementsForIteration gives dst room to collect the elements of src.
 func (r *RealmPart) ReserveElementsForIteration(dst, src *Object) {
-	if dst.Pinned&PackedNums != 0 {
+	if dst.isPackedNums() {
 		// Appending grows the numeric storage or unpacks it according to the values read.
 		return
 	}
@@ -960,14 +967,15 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 	if !dst.ElemsResizable() || int64(dst.length) != n || dst.shape != r.Shapes.Array {
 		return false
 	}
-	if src.Pinned&PackedNums != 0 && src.elemsComplete() {
-		nums := src.nums
-		if dst.Pinned&PackedNums != 0 {
+	if src.isPackedNums() && src.elemsComplete() {
+		nums := *src.nums()
+		if dst.isPackedNums() {
 			if len(nums) != 0 {
 				dst.touchProtoElems()
 			}
-			dst.nums = appendPolled(&r.Poller, dst.nums, nums)
-			dst.length = uint32(len(dst.nums))
+			dp := dst.nums()
+			*dp = appendPolled(&r.Poller, *dp, nums)
+			dst.length = uint32(len(*dp))
 			return true
 		}
 		if n == 0 && dst.flags == 0 {
@@ -1000,12 +1008,11 @@ func (r *RealmPart) SkipHoles(o *Object, i, end int64) int64 {
 	if i < 0 || i >= end {
 		return i
 	}
-	elems := o.elems
-	if o.Pinned&PackedNums != 0 {
-		if i < int64(len(o.nums)) {
+	if o.isPackedNums() {
+		if i < int64(len(*o.nums())) {
 			return i
 		}
-	} else if i < int64(len(elems)) && !elems[i].IsHole() {
+	} else if i < int64(len(o.elems)) && !o.elems[i].IsHole() {
 		return i
 	}
 	// The callers check for an interruption only at some of the elements, which holes may separate,
@@ -1024,6 +1031,10 @@ func (r *RealmPart) SkipHoles(o *Object, i, end int64) int64 {
 			end = min(end, int64(idxs[p]))
 		}
 	}
+	if o.isPackedNums() {
+		return end
+	}
+	elems := o.elems
 	j, n := end, min(end, int64(len(elems)))
 	if stop := i + PollInterval; n > stop {
 		// The caller continues from there.
@@ -1042,12 +1053,11 @@ func (r *RealmPart) SkipHolesBackward(o *Object, i, end int64) int64 {
 	if i <= end || i < 0 || i > MaxArrayIndex {
 		return i
 	}
-	elems := o.elems
-	if o.Pinned&PackedNums != 0 {
-		if i < int64(len(o.nums)) {
+	if o.isPackedNums() {
+		if i < int64(len(*o.nums())) {
 			return i
 		}
-	} else if i < int64(len(elems)) && !elems[i].IsHole() {
+	} else if i < int64(len(o.elems)) && !o.elems[i].IsHole() {
 		return i
 	}
 	// See [RealmPart.SkipHoles].
@@ -1068,9 +1078,10 @@ func (r *RealmPart) SkipHolesBackward(o *Object, i, end int64) int64 {
 			end = max(end, int64(idxs[p-1]))
 		}
 	}
-	if o.Pinned&PackedNums != 0 {
-		return max(end, int64(len(o.nums))-1)
+	if o.isPackedNums() {
+		return max(end, int64(len(*o.nums()))-1)
 	}
+	elems := o.elems
 	k := min(i, int64(len(elems))-1)
 	j := max(end, k-PollInterval, -1)
 	for ; k > j; k-- {
@@ -1083,25 +1094,26 @@ func (r *RealmPart) SkipHolesBackward(o *Object, i, end int64) int64 {
 
 // ElemCount returns how many elements o holds in memory, holes included.
 func (o *Object) ElemCount() int {
-	if o.Pinned&PackedNums != 0 {
-		return len(o.nums)
+	if o.isPackedNums() {
+		return len(*o.nums())
 	}
 	return len(o.elems)
 }
 
 // ElemRoom returns how many elements the storage of the elements of o has room for.
 func (o *Object) ElemRoom() int {
-	if o.Pinned&PackedNums != 0 {
-		return cap(o.nums)
+	if o.isPackedNums() {
+		return cap(*o.nums())
 	}
 	return cap(o.elems)
 }
 
 // ElementAt returns the element i of o, and reports whether o holds it.
 func (o *Object) ElementAt(i uint32) (Value, bool) {
-	if o.Pinned&PackedNums != 0 {
-		if uint(i) < uint(len(o.nums)) {
-			return Number(o.nums[i]), true
+	if o.isPackedNums() {
+		nums := *o.nums()
+		if uint(i) < uint(len(nums)) {
+			return Number(nums[i]), true
 		}
 		return Value{}, false
 	}
@@ -1115,8 +1127,8 @@ func (o *Object) ElementAt(i uint32) (Value, bool) {
 
 // HasElementAt reports whether o, which must have property storage, holds the element i.
 func (o *Object) HasElementAt(i uint32) bool {
-	if o.Pinned&PackedNums != 0 {
-		return uint(i) < uint(len(o.nums))
+	if o.isPackedNums() {
+		return uint(i) < uint(len(*o.nums()))
 	}
 	return int64(i) < int64(len(o.elems)) && !o.elems[i].IsHole()
 }
@@ -1131,8 +1143,8 @@ func (o *Object) StoreElement(i uint32, v Value) {
 }
 
 func (o *Object) storeElem(i uint32, v Value) {
-	if o.Pinned&PackedNums != 0 && v.O == NumberObject {
-		o.nums[i] = v.N
+	if o.isPackedNums() && v.O == NumberObject {
+		(*o.nums())[i] = v.N
 		return
 	}
 	o.ownElems()
@@ -1142,8 +1154,8 @@ func (o *Object) storeElem(i uint32, v Value) {
 // HasElement reports whether o holds an element, checking for an interruption while it looks at
 // many.
 func (o *Object) HasElement() bool {
-	if o.Pinned&PackedNums != 0 {
-		return len(o.nums) != 0
+	if o.isPackedNums() {
+		return len(*o.nums()) != 0
 	}
 	for i, e := range o.elems {
 		if !e.IsHole() {
@@ -1158,7 +1170,7 @@ func (o *Object) HasElement() bool {
 
 // HasHole reports whether one of the elements of o is a hole.
 func (o *Object) HasHole() bool {
-	return containsHole(o.elems)
+	return !o.isPackedNums() && containsHole(o.elems)
 }
 
 // PushElement appends v to the elements of the array o and sets its length.
@@ -1169,10 +1181,11 @@ func (o *Object) PushElement(v Value) {
 
 // CopyDenseElements returns a copy of the elements of the array o when none of them is missing.
 func (p *Poller) CopyDenseElements(o *Object) ([]Value, bool) {
-	if o.Pinned&PackedNums != 0 {
-		if uint64(o.length) <= uint64(len(o.nums)) {
+	if o.isPackedNums() {
+		nums := *o.nums()
+		if uint64(o.length) <= uint64(len(nums)) {
 			elems := make([]Value, o.length)
-			boxNums(p, elems, o.nums[:o.length])
+			boxNums(p, elems, nums[:o.length])
 			return elems, true
 		}
 		return nil, false
@@ -1185,8 +1198,8 @@ func (p *Poller) CopyDenseElements(o *Object) ([]Value, bool) {
 
 // CopyElementsTo copies the elements of o into dst, which must have room for all of them.
 func (p *Poller) CopyElementsTo(dst []Value, o *Object) {
-	if o.Pinned&PackedNums != 0 {
-		boxNums(p, dst, o.nums)
+	if o.isPackedNums() {
+		boxNums(p, dst, *o.nums())
 	} else {
 		CopyPolled(p, dst, o.elems)
 	}
@@ -1194,13 +1207,15 @@ func (p *Poller) CopyElementsTo(dst []Value, o *Object) {
 
 // TruncateElements removes the elements of the array o from n on and sets its length to n.
 func (p *Poller) TruncateElements(o *Object, n uint32) {
-	if o.Pinned&PackedNums != 0 {
-		if uint64(n) < uint64(len(o.nums)) {
-			removed := len(o.nums) - int(n)
+	if o.isPackedNums() {
+		np := o.nums()
+		nums := *np
+		if uint64(n) < uint64(len(nums)) {
+			removed := len(nums) - int(n)
 			if removed >= PollChunk {
 				p.Poll()
 			}
-			o.nums = o.nums[:n]
+			*np = nums[:n]
 			o.length = n
 			if o.elemsOversized() {
 				p.reallocElems(o)
@@ -1263,11 +1278,12 @@ func (r *RealmPart) NewArraySlice(o *Object, from uint32) (*Object, bool) {
 	if o.Kind != KindArray || o.shape != r.Shapes.Array || o.flags != 0 || !r.ArrayProtoPlain() {
 		return nil, false
 	}
-	if o.Pinned&PackedNums != 0 {
-		if uint64(end) > uint64(len(o.nums)) {
+	if o.isPackedNums() {
+		nums := *o.nums()
+		if uint64(end) > uint64(len(nums)) {
 			return nil, false
 		}
-		suffix := o.nums[from:end]
+		suffix := nums[from:end]
 		if len(suffix) <= MaxInlineObjectValues {
 			a := r.NewArrayWithRoom(len(suffix), 0)
 			boxNums(&r.Poller, a.elems, suffix)

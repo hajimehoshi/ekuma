@@ -70,7 +70,7 @@ const (
 const SharedElems = PinnedGlobalSlots << 1
 
 // PackedNums is the bit of [Object.Pinned] that marks arrays whose elements are stored as
-// float64 values in [objectTail.nums] instead of [objectTail.elems].
+// float64 values in the slice header of [objectTail.elems].
 const PackedNums = SharedElems << 1
 
 // class distinguishes the built-in objects that have internal state or exotic behavior.
@@ -231,11 +231,9 @@ func (t *textTailObject) Init() *Object {
 // objectTail holds the fields of an object that plain objects do not use.
 type objectTail struct {
 	// elems holds the properties whose keys are array indices, by index, when [PackedNums] is
-	// clear. An element that does not exist holds Hole.
+	// clear. An element that does not exist holds Hole. When [PackedNums] is set on
+	// [Object.Pinned], its slice header holds the []float64 elements instead.
 	elems []Value
-
-	// nums holds the elements as unboxed numbers when [PackedNums] is set on [Object.Pinned].
-	nums []float64
 
 	// Fn is set for a callable object. A closure must call OwnFunction before changing its state.
 	Fn *Function
@@ -649,7 +647,7 @@ func (sp *Space) markPrototype(o *Object) {
 		return
 	}
 	o.flags |= ObjIsProto
-	if len(o.elems) != 0 || len(o.nums) != 0 || o.flags&ObjSparse != 0 {
+	if o.ElemCount() != 0 || o.flags&ObjSparse != 0 {
 		sp.ProtoElemsDirty = true
 	}
 }

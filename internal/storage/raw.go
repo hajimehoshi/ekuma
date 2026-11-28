@@ -22,21 +22,33 @@ func (r Raw) ElemsShared() bool {
 
 // ElemCount returns the number of boxed elements.
 func (r Raw) ElemCount() int {
+	if r.o.Pinned&PackedNums != 0 {
+		return 0
+	}
 	return len(r.o.elems)
 }
 
 // ElemRoom returns the capacity of the boxed elements.
 func (r Raw) ElemRoom() int {
+	if r.o.Pinned&PackedNums != 0 {
+		return 0
+	}
 	return cap(r.o.elems)
 }
 
 // Elem returns the element i, which can be a hole.
 func (r Raw) Elem(i int) Value {
+	if ValidateExec && r.o.Pinned&PackedNums != 0 {
+		panic("storage: reading boxed element on a packed array")
+	}
 	return r.o.elems[i]
 }
 
 // SetElem makes v the element i.
 func (r Raw) SetElem(i int, v Value) {
+	if ValidateExec && r.o.Pinned&PackedNums != 0 {
+		panic("storage: writing boxed element on a packed array")
+	}
 	r.o.elems[i] = v
 }
 
@@ -51,27 +63,43 @@ func (r Raw) ExtendElems(n int) {
 
 // NumCount returns the number of packed numeric elements.
 func (r Raw) NumCount() int {
-	return len(r.o.nums)
+	if r.o.Pinned&PackedNums == 0 {
+		return 0
+	}
+	return len(r.o.elems)
 }
 
 // NumRoom returns the capacity of the packed numeric elements.
 func (r Raw) NumRoom() int {
-	return cap(r.o.nums)
+	if r.o.Pinned&PackedNums == 0 {
+		return 0
+	}
+	return cap(r.o.elems)
 }
 
 // Nums returns the packed numeric elements, which the caller must not change.
 func (r Raw) Nums() []float64 {
-	return r.o.nums
+	if r.o.Pinned&PackedNums == 0 {
+		return nil
+	}
+	return *r.o.nums()
 }
 
 // SetNum sets the packed numeric element at i.
 func (r Raw) SetNum(i int, n float64) {
-	r.o.nums[i] = n
+	if ValidateExec && r.o.Pinned&PackedNums == 0 {
+		panic("storage: writing packed element on a boxed array")
+	}
+	(*r.o.nums())[i] = n
 }
 
 // ExtendNums sets the number of packed elements within their existing capacity.
 func (r Raw) ExtendNums(n int) {
-	r.o.nums = r.o.nums[:n]
+	if ValidateExec && r.o.Pinned&PackedNums == 0 {
+		panic("storage: extending packed storage on a boxed array")
+	}
+	p := r.o.nums()
+	*p = (*p)[:n]
 }
 
 // SlotCount returns the number of slots.
