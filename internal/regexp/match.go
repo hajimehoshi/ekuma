@@ -168,7 +168,11 @@ func (re *Regexp) match(m *Matcher, s wtf8.String, start int, sticky bool, polle
 				return m.results()
 			}
 		}
-		if m.run(prog, pos) {
+		if m.ascii {
+			if m.runASCII(prog, pos) {
+				return m.results()
+			}
+		} else if m.run(prog, pos) {
 			return m.results()
 		}
 		if sticky || pos >= len(s) {
@@ -569,7 +573,7 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			} else {
 				r, p = m.next(pos, uni)
 			}
-			if p < 0 || r != in.r {
+			if p < 0 || r != rune(in.n) {
 				goto fail
 			}
 			pos = p
@@ -590,18 +594,19 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			pos = p
 			pc++
 		case iStr:
-			if !strings.HasPrefix(string(s[pos:]), string(in.str)) {
+			lit := prog.strs[in.n]
+			if !strings.HasPrefix(string(s[pos:]), string(lit)) {
 				goto fail
 			}
-			pos += len(in.str)
+			pos += len(lit)
 			pc++
 		case iJmp:
-			pc = in.x
+			pc = int(in.x)
 		case iSplit:
-			m.push(frame{kind: fChoice, pc: int32(in.y), pos: pos})
-			pc = in.x
+			m.push(frame{kind: fChoice, pc: in.y, pos: pos})
+			pc = int(in.x)
 		case iSave:
-			m.setCap(in.n, pos)
+			m.setCap(int(in.n), pos)
 			pc++
 		case iLineStart:
 			if pos != 0 {
@@ -636,7 +641,7 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			}
 			pc++
 		case iBackref:
-			p, ok := m.backref(in, pos, uni)
+			p, ok := m.backref(prog, in, pos, uni)
 			if !ok {
 				goto fail
 			}
@@ -665,34 +670,34 @@ func (m *Matcher) run(prog *program, pos int) bool {
 				}
 			}
 			m.stack = m.stack[:out]
-			pc = start.x
+			pc = int(start.x)
 		case iRepStart:
-			m.setReg(in.n, 0)
+			m.setReg(int(in.n), 0)
 			pc++
 		case iRepCheck:
 			c := m.regs[in.n]
 			switch {
-			case in.max != unbounded && c >= in.max:
-				pc = in.x
-			case c < in.min:
+			case in.z != unbounded && c >= int(in.z):
+				pc = int(in.x)
+			case c < int(in.y):
 				pc++
 			case in.greedy:
-				m.push(frame{kind: fChoice, pc: int32(in.x), pos: pos})
+				m.push(frame{kind: fChoice, pc: in.x, pos: pos})
 				pc++
 			default:
 				m.push(frame{kind: fChoice, pc: int32(pc + 1), pos: pos})
-				pc = in.x
+				pc = int(in.x)
 			}
 		case iRepBody:
 			m.markIteration(in, pos)
 			pc++
 		case iRepEnd:
 			c := m.regs[in.n]
-			if c >= in.min && pos == m.iterationStart(in.n) {
+			if c >= int(in.y) && pos == m.iterationStart(int(in.n)) {
 				goto fail
 			}
-			m.setReg(in.n, c+1)
-			pc = in.x
+			m.setReg(int(in.n), c+1)
+			pc = int(in.x)
 		case iStar:
 			var pos2 int
 			var ok bool
@@ -736,7 +741,7 @@ func (m *Matcher) run(prog *program, pos int) bool {
 					continue
 				}
 				// The negative lookaround did not match, so it succeeds.
-				pc, pos = start.x, f.pos
+				pc, pos = int(start.x), f.pos
 			case fStar:
 				// Give back one character.
 				var p int
@@ -756,7 +761,365 @@ func (m *Matcher) run(prog *program, pos int) bool {
 				if !ok {
 					continue
 				}
-				if in.max == unbounded || f.n+1 < in.max {
+				if in.y == unbounded || f.n+1 < int(in.y) {
+					m.push(frame{kind: fLazyStar, pc: f.pc, pos: p, n: f.n + 1})
+				}
+				pc, pos = int(f.pc)+1, p
+			}
+			if m.steps--; m.steps <= 0 {
+				m.poll()
+			}
+			break
+		}
+	}
+}
+
+func nextLiteralByte(prog *program, next *inst) (byte, bool) {
+	if next.back || next.fold {
+		return 0, false
+	}
+	if next.op == iChar && next.n < 0x80 {
+		return byte(next.n), true
+	}
+	if next.op == iStr {
+		if lit := prog.strs[next.n]; len(lit) > 0 && lit[0] < 0x80 {
+			return lit[0], true
+		}
+	}
+	return 0, false
+}
+
+// starASCIIScan advances pos up to limit while bytes match the iStar in on an ASCII subject.
+func starASCIIScan(in *inst, s wtf8.String, pos, limit int) int {
+	if in.cls != nil {
+		cls := in.cls
+		switch cls.negCount {
+		case 255:
+			return limit
+		case 1:
+			if idx := strings.IndexByte(string(s[pos:limit]), cls.neg0); idx >= 0 {
+				return pos + idx
+			}
+			return limit
+		case 2:
+			b0, b1 := cls.neg0, cls.neg1
+			m0 := uint64(b0) * 0x0101010101010101
+			m1 := uint64(b1) * 0x0101010101010101
+			for pos+8 <= limit {
+				w := uint64(s[pos]) | uint64(s[pos+1])<<8 | uint64(s[pos+2])<<16 | uint64(s[pos+3])<<24 |
+					uint64(s[pos+4])<<32 | uint64(s[pos+5])<<40 | uint64(s[pos+6])<<48 | uint64(s[pos+7])<<56
+				x0 := w ^ m0
+				z0 := (x0 - 0x0101010101010101) &^ x0 & 0x8080808080808080
+				x1 := w ^ m1
+				z1 := (x1 - 0x0101010101010101) &^ x1 & 0x8080808080808080
+				if z := z0 | z1; z != 0 {
+					return pos + bits.TrailingZeros64(z)>>3
+				}
+				pos += 8
+			}
+			for pos < limit && s[pos] != b0 && s[pos] != b1 {
+				pos++
+			}
+			return pos
+		default:
+			for pos < limit {
+				b := s[pos]
+				if cls.ascii[b>>6]&(1<<(b&63)) == 0 {
+					break
+				}
+				pos++
+			}
+			return pos
+		}
+	}
+	if in.n >= 0x80 {
+		return pos
+	}
+	ch := byte(in.n)
+	for pos < limit && s[pos] == ch {
+		pos++
+	}
+	return pos
+}
+
+// runASCII is run specialized for pure-ASCII subjects.
+func (m *Matcher) runASCII(prog *program, pos int) bool {
+	c := m.caps[:m.dirty]
+	for i := range c {
+		c[i] = -1
+	}
+	m.dirty = len(m.caps)
+	m.stack = m.stack[:0]
+	m.looks = m.looks[:0]
+	insts := prog.insts
+	uni := prog.unicode
+	s := m.s
+	m.caps[0] = pos
+	pc := 1
+	for {
+		if m.steps--; m.steps <= 0 {
+			m.poll()
+		}
+		in := &insts[pc]
+		switch in.op {
+		case iMatch:
+			return true
+		case iChar:
+			if in.back {
+				if pos <= 0 || int32(s[pos-1]) != in.n {
+					goto fail
+				}
+				pos--
+			} else {
+				if pos >= len(s) || int32(s[pos]) != in.n {
+					goto fail
+				}
+				pos++
+			}
+			pc++
+		case iSet:
+			if in.back {
+				if pos <= 0 {
+					goto fail
+				}
+				b := s[pos-1]
+				if in.cls.ascii[b>>6]&(1<<(b&63)) == 0 {
+					goto fail
+				}
+				pos--
+			} else {
+				if pos >= len(s) {
+					goto fail
+				}
+				b := s[pos]
+				if in.cls.ascii[b>>6]&(1<<(b&63)) == 0 {
+					goto fail
+				}
+				pos++
+			}
+			pc++
+		case iStr:
+			lit := prog.strs[in.n]
+			if len(s)-pos < len(lit) || s[pos:pos+len(lit)] != lit {
+				goto fail
+			}
+			pos += len(lit)
+			pc++
+		case iJmp:
+			pc = int(in.x)
+		case iSplit:
+			m.push(frame{kind: fChoice, pc: in.y, pos: pos})
+			pc = int(in.x)
+		case iSave:
+			m.setCap(int(in.n), pos)
+			pc++
+		case iLineStart:
+			if pos != 0 {
+				if in.n == 0 {
+					goto fail
+				}
+				b := s[pos-1]
+				if b != '\n' && b != '\r' {
+					goto fail
+				}
+			}
+			pc++
+		case iLineEnd:
+			if pos != len(s) {
+				if in.n == 0 {
+					goto fail
+				}
+				b := s[pos]
+				if b != '\n' && b != '\r' {
+					goto fail
+				}
+			}
+			pc++
+		case iWordB:
+			a := pos > 0 && wordASCII[s[pos-1]>>6]&(1<<(s[pos-1]&63)) != 0
+			b := pos < len(s) && wordASCII[s[pos]>>6]&(1<<(s[pos]&63)) != 0
+			if (a != b) == in.neg {
+				goto fail
+			}
+			pc++
+		case iBackref:
+			p, ok := m.backref(prog, in, pos, uni)
+			if !ok {
+				goto fail
+			}
+			pos = p
+			pc++
+		case iLookStart:
+			m.looks = append(m.looks, len(m.stack))
+			m.push(frame{kind: fLook, pc: int32(pc), pos: pos})
+			pc++
+		case iLookEnd:
+			mark := m.looks[len(m.looks)-1]
+			m.looks = m.looks[:len(m.looks)-1]
+			start := &insts[in.x]
+			pos = m.stack[mark].pos
+			if start.neg {
+				m.unwind(mark)
+				goto fail
+			}
+			out := mark
+			for _, f := range m.stack[mark+1:] {
+				if f.kind == fCap || f.kind == fReg {
+					m.stack[out] = f
+					out++
+				}
+			}
+			m.stack = m.stack[:out]
+			pc = int(start.x)
+		case iRepStart:
+			m.setReg(int(in.n), 0)
+			pc++
+		case iRepCheck:
+			c := m.regs[in.n]
+			switch {
+			case in.z != unbounded && c >= int(in.z):
+				pc = int(in.x)
+			case c < int(in.y):
+				pc++
+			case in.greedy:
+				m.push(frame{kind: fChoice, pc: in.x, pos: pos})
+				pc++
+			default:
+				m.push(frame{kind: fChoice, pc: int32(pc + 1), pos: pos})
+				pc = int(in.x)
+			}
+		case iRepBody:
+			m.markIteration(in, pos)
+			pc++
+		case iRepEnd:
+			c := m.regs[in.n]
+			if c >= int(in.y) && pos == m.iterationStart(int(in.n)) {
+				goto fail
+			}
+			m.setReg(int(in.n), c+1)
+			pc = int(in.x)
+		case iStar:
+			if len(s)-pos > scanChunk || !in.greedy {
+				var pos2 int
+				var ok bool
+				if len(s)-pos > scanChunk {
+					pos2, ok = m.starLong(in, pc, pos, uni)
+				} else {
+					pos2, ok = m.star(in, pc, s, pos, uni)
+				}
+				if pos2-pos > quickScan {
+					m.steps -= pos2 - pos
+				}
+				if !ok {
+					goto fail
+				}
+				pos = pos2
+				pc++
+				continue
+			}
+			minCount, maxCount := int(in.x), int(in.y)
+			limit := len(s)
+			if maxCount != unbounded && pos+maxCount < limit {
+				limit = pos + maxCount
+			}
+			hi := starASCIIScan(in, s, pos, limit)
+			if hi-pos > quickScan {
+				m.steps -= hi - pos
+			}
+			if hi-pos < minCount {
+				goto fail
+			}
+			minPos := pos + minCount
+			if maxCount != unbounded && maxCount == minCount {
+				pos = minPos
+				pc++
+				continue
+			}
+			if target, ok := nextLiteralByte(prog, &insts[pc+1]); ok {
+				searchEnd := min(hi+1, len(s))
+				if minPos >= searchEnd {
+					goto fail
+				}
+				idx := strings.LastIndexByte(string(s[minPos:searchEnd]), target)
+				if idx < 0 {
+					goto fail
+				}
+				p := minPos + idx
+				if p > minPos {
+					m.push(frame{kind: fStar, pc: int32(pc), pos: p, n: minPos})
+				}
+				pos = p
+				pc++
+				continue
+			}
+			if hi > minPos {
+				m.push(frame{kind: fStar, pc: int32(pc), pos: hi, n: minPos})
+			}
+			pos = hi
+			pc++
+		}
+		continue
+
+	fail:
+		for {
+			if len(m.stack) == 0 {
+				m.dirty = 0
+				return false
+			}
+			f := m.stack[len(m.stack)-1]
+			m.stack = m.stack[:len(m.stack)-1]
+			switch f.kind {
+			case fChoice:
+				pc, pos = int(f.pc), f.pos
+			case fCap:
+				m.caps[f.n] = f.pos
+				continue
+			case fReg:
+				m.regs[f.n] = f.pos
+				continue
+			case fLook:
+				m.looks = m.looks[:len(m.looks)-1]
+				start := &insts[f.pc]
+				if !start.neg {
+					continue
+				}
+				pc, pos = int(start.x), f.pos
+			case fStar:
+				if target, ok := nextLiteralByte(prog, &insts[f.pc+1]); ok {
+					if f.pos <= f.n {
+						continue
+					}
+					idx := strings.LastIndexByte(string(s[f.n:f.pos]), target)
+					if idx < 0 {
+						continue
+					}
+					p := f.n + idx
+					if p > f.n {
+						m.push(frame{kind: fStar, pc: f.pc, pos: p, n: f.n})
+					}
+					pc, pos = int(f.pc)+1, p
+				} else {
+					p := f.pos - 1
+					if p > f.n {
+						m.push(frame{kind: fStar, pc: f.pc, pos: p, n: f.n})
+					}
+					pc, pos = int(f.pc)+1, p
+				}
+			case fLazyStar:
+				in := &insts[f.pc]
+				if f.pos >= len(s) {
+					continue
+				}
+				b := s[f.pos]
+				if in.cls != nil {
+					if in.cls.ascii[b>>6]&(1<<(b&63)) == 0 {
+						continue
+					}
+				} else if int32(b) != in.n {
+					continue
+				}
+				p := f.pos + 1
+				if in.y == unbounded || f.n+1 < int(in.y) {
 					m.push(frame{kind: fLazyStar, pc: f.pc, pos: p, n: f.n + 1})
 				}
 				pc, pos = int(f.pc)+1, p
@@ -773,8 +1136,8 @@ func (m *Matcher) run(prog *program, pos int) bool {
 // in the frames: markIteration records it in a register allocated after all the counts.
 
 func (m *Matcher) markIteration(in *inst, pos int) {
-	m.setReg(len(m.regs)/2+in.n, pos)
-	for i := in.y; i < in.z; i++ {
+	m.setReg(len(m.regs)/2+int(in.n), pos)
+	for i := int(in.y); i < int(in.z); i++ {
 		if m.caps[i] >= 0 {
 			m.setCap(i, -1)
 		}
@@ -816,11 +1179,11 @@ func (m *Matcher) oneChar(in *inst, pos int, uni bool) (int, bool) {
 			return 0, false
 		}
 	}
-	if in.n == 1 {
+	if in.cls != nil {
 		if !in.cls.has(r) {
 			return 0, false
 		}
-	} else if r != in.r {
+	} else if r != rune(in.n) {
 		return 0, false
 	}
 	return p, true
@@ -830,35 +1193,36 @@ func (m *Matcher) oneChar(in *inst, pos int, uni bool) (int, bool) {
 // fails. s is the subject, or a part from its start that the characters that in can give back
 // must start in.
 func (m *Matcher) star(in *inst, pc int, s wtf8.String, pos int, uni bool) (int, bool) {
-	for range in.min {
+	minCount, maxCount := int(in.x), int(in.y)
+	for range minCount {
 		p, ok := m.oneChar(in, pos, uni)
 		if !ok {
 			return pos, false
 		}
 		pos = p
 	}
-	if in.max != unbounded && in.max == in.min {
+	if maxCount != unbounded && maxCount == minCount {
 		return pos, true
 	}
 	if !in.greedy {
-		m.push(frame{kind: fLazyStar, pc: int32(pc), pos: pos, n: in.min})
+		m.push(frame{kind: fLazyStar, pc: int32(pc), pos: pos, n: minCount})
 		return pos, true
 	}
 	minPos := pos
-	n := in.min
-	if m.ascii && in.n == 1 {
-		cls := in.cls
-		for pos < len(s) && (in.max == unbounded || n < in.max) && cls.has(rune(s[pos])) {
-			pos++
-			n++
+	n := minCount
+	if m.ascii {
+		limit := len(s)
+		if maxCount != unbounded && pos+(maxCount-n) < limit {
+			limit = pos + (maxCount - n)
 		}
-	} else if in.n == 1 {
+		pos = starASCIIScan(in, s, pos, limit)
+	} else if in.cls != nil {
 		cls := in.cls
 		set := cls.set
 		// lo and hi bound the range of the set that held the last character. Consecutive
 		// characters are usually in the same range.
 		lo, hi := rune(1), rune(0)
-		for pos < len(s) && (in.max == unbounded || n < in.max) {
+		for pos < len(s) && (maxCount == unbounded || n < maxCount) {
 			b := s[pos]
 			if b < 0x80 {
 				if cls.ascii[b>>6]&(1<<(b&63)) == 0 {
@@ -891,7 +1255,7 @@ func (m *Matcher) star(in *inst, pc int, s wtf8.String, pos int, uni bool) (int,
 			n++
 		}
 	} else {
-		for pos < len(s) && (in.max == unbounded || n < in.max) {
+		for pos < len(s) && (maxCount == unbounded || n < maxCount) {
 			p, ok := m.oneChar(in, pos, uni)
 			if !ok {
 				break
@@ -906,21 +1270,20 @@ func (m *Matcher) star(in *inst, pc int, s wtf8.String, pos int, uni bool) (int,
 	return pos, true
 }
 
-// backref matches the backreference in at pos.
 // starLong is star for a long rest of the subject. It checks for an interruption now and then.
 func (m *Matcher) starLong(in *inst, pc, pos int, uni bool) (int, bool) {
 	s := m.s
-	if in.min > scanChunk || in.max != unbounded && in.max > scanChunk {
+	if int(in.x) > scanChunk || in.y != unbounded && int(in.y) > scanChunk {
 		return m.starCounted(in, pc, pos, uni)
 	}
-	if in.max != unbounded || !in.greedy {
+	if in.y != unbounded || !in.greedy {
 		return m.star(in, pc, s, pos, uni)
 	}
 	stop := min(len(s), pos+scanChunk)
 	pos, ok := m.star(in, pc, s[:stop], pos, uni)
 	// Each part has a frame of its own, which gives back the characters of the part.
 	rest := *in
-	rest.min = 0
+	rest.x = 0
 	for ok && pos >= stop && pos < len(s) {
 		m.poll()
 		stop = min(len(s), pos+scanChunk)
@@ -931,9 +1294,10 @@ func (m *Matcher) starLong(in *inst, pc, pos int, uni bool) (int, bool) {
 
 // starCounted is star for large bounds. It counts each character as a step.
 func (m *Matcher) starCounted(in *inst, pc, pos int, uni bool) (int, bool) {
+	minCount, maxCount := int(in.x), int(in.y)
 	minPos := pos
-	for n := 0; in.max == unbounded || n < in.max; n++ {
-		if n == in.min {
+	for n := 0; maxCount == unbounded || n < maxCount; n++ {
+		if n == minCount {
 			minPos = pos
 			if !in.greedy {
 				m.push(frame{kind: fLazyStar, pc: int32(pc), pos: pos, n: n})
@@ -945,22 +1309,22 @@ func (m *Matcher) starCounted(in *inst, pc, pos int, uni bool) (int, bool) {
 		}
 		p, ok := m.oneChar(in, pos, uni)
 		if !ok {
-			if n < in.min {
+			if n < minCount {
 				return pos, false
 			}
 			break
 		}
 		pos = p
 	}
-	if in.max != in.min && pos > minPos {
+	if maxCount != minCount && pos > minPos {
 		m.push(frame{kind: fStar, pc: int32(pc), pos: pos, n: minPos})
 	}
 	return pos, true
 }
 
-func (m *Matcher) backref(in *inst, pos int, uni bool) (int, bool) {
+func (m *Matcher) backref(prog *program, in *inst, pos int, uni bool) (int, bool) {
 	start, end := -1, -1
-	for _, g := range in.refs {
+	for _, g := range prog.refs[in.n] {
 		if a, b := m.caps[2*g], m.caps[2*g+1]; a >= 0 && b >= 0 {
 			start, end = a, b
 			break

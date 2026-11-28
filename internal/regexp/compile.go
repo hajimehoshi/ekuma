@@ -4,6 +4,7 @@
 package regexp
 
 import (
+	"math/bits"
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -33,20 +34,16 @@ const (
 )
 
 type inst struct {
+	cls    *class
+	n      int32
+	x      int32
+	y      int32
+	z      int32
 	op     instOp
 	back   bool
 	neg    bool
 	greedy bool
 	fold   bool
-	n      int
-	x, y   int
-	z      int
-	min    int
-	max    int
-	r      rune
-	cls    *class
-	str    wtf8.String
-	refs   []int
 }
 
 // class is a compiled character class.
@@ -54,6 +51,9 @@ type class struct {
 	ascii    [2]uint64
 	set      charSet
 	nonASCII bool
+	negCount uint8
+	neg0     byte
+	neg1     byte
 }
 
 func newClass(s charSet) *class {
@@ -64,6 +64,24 @@ func newClass(s charSet) *class {
 		}
 		if s[i+1] >= 0x80 {
 			c.nonASCII = true
+		}
+	}
+	missing := 128 - (bits.OnesCount64(c.ascii[0]) + bits.OnesCount64(c.ascii[1]))
+	switch missing {
+	case 0:
+		c.negCount = 255
+	case 1, 2:
+		c.negCount = uint8(missing)
+		found := 0
+		for b := range 128 {
+			if c.ascii[b>>6]&(1<<(b&63)) == 0 {
+				if found == 0 {
+					c.neg0 = byte(b)
+				} else {
+					c.neg1 = byte(b)
+				}
+				found++
+			}
 		}
 	}
 	return c
@@ -78,6 +96,8 @@ func (c *class) has(r rune) bool {
 
 type program struct {
 	insts   []inst
+	strs    []wtf8.String
+	refs    [][]int
 	nregs   int
 	ncaps   int
 	unicode bool
@@ -176,7 +196,7 @@ func (c *compiler) charInst(n *node, r rune, back bool) inst {
 			return inst{op: iSet, cls: cls, back: back}
 		}
 	}
-	return inst{op: iChar, r: r, back: back}
+	return inst{op: iChar, n: int32(r), back: back}
 }
 
 // literal reports whether the character r of a node with the flags matches only r.
@@ -229,39 +249,41 @@ func (c *compiler) node(n *node, back bool) {
 				break
 			}
 			split := c.emit(inst{op: iSplit})
-			c.prog.insts[split].x = c.pc()
+			c.prog.insts[split].x = int32(c.pc())
 			c.node(s, back)
 			jumps = append(jumps, c.emit(inst{op: iJmp}))
-			c.prog.insts[split].y = c.pc()
+			c.prog.insts[split].y = int32(c.pc())
 		}
 		for _, j := range jumps {
-			c.prog.insts[j].x = c.pc()
+			c.prog.insts[j].x = int32(c.pc())
 		}
 	case opCapture:
 		open, close := 2*n.cap, 2*n.cap+1
 		if back {
 			open, close = close, open
 		}
-		c.emit(inst{op: iSave, n: open})
+		c.emit(inst{op: iSave, n: int32(open)})
 		c.node(n.subs[0], back)
-		c.emit(inst{op: iSave, n: close})
+		c.emit(inst{op: iSave, n: int32(close)})
 	case opGroup:
 		c.node(n.subs[0], back)
 	case opRepeat:
 		c.repeat(n, back)
 	case opLineStart:
-		c.emit(inst{op: iLineStart, n: boolInt(n.flags&FlagMultiline != 0)})
+		c.emit(inst{op: iLineStart, n: int32(boolInt(n.flags&FlagMultiline != 0))})
 	case opLineEnd:
-		c.emit(inst{op: iLineEnd, n: boolInt(n.flags&FlagMultiline != 0)})
+		c.emit(inst{op: iLineEnd, n: int32(boolInt(n.flags&FlagMultiline != 0))})
 	case opWordB:
-		c.emit(inst{op: iWordB, neg: n.neg, n: boolInt(c.unicode && n.flags&FlagIgnoreCase != 0)})
+		c.emit(inst{op: iWordB, neg: n.neg, n: int32(boolInt(c.unicode && n.flags&FlagIgnoreCase != 0))})
 	case opLook:
 		start := c.emit(inst{op: iLookStart, neg: n.neg, back: n.behind})
 		c.node(n.subs[0], n.behind)
-		c.emit(inst{op: iLookEnd, x: start})
-		c.prog.insts[start].x = c.pc()
+		c.emit(inst{op: iLookEnd, x: int32(start)})
+		c.prog.insts[start].x = int32(c.pc())
 	case opBackref:
-		c.emit(inst{op: iBackref, refs: n.refs, fold: n.flags&FlagIgnoreCase != 0, back: back})
+		idx := len(c.prog.refs)
+		c.prog.refs = append(c.prog.refs, n.refs)
+		c.emit(inst{op: iBackref, n: int32(idx), fold: n.flags&FlagIgnoreCase != 0, back: back})
 	}
 }
 
@@ -307,9 +329,11 @@ func (c *compiler) literalRun(run []rune) {
 		switch nchars {
 		case 0:
 		case 1:
-			c.emit(inst{op: iChar, r: first})
+			c.emit(inst{op: iChar, n: int32(first)})
 		default:
-			c.emit(inst{op: iStr, str: wtf8.String(b)})
+			idx := len(c.prog.strs)
+			c.prog.strs = append(c.prog.strs, wtf8.String(b))
+			c.emit(inst{op: iStr, n: int32(idx)})
 		}
 		b = b[:0]
 		nchars = 0
@@ -329,7 +353,7 @@ func (c *compiler) literalRun(run []rune) {
 		}
 		if r >= 0xD800 && r <= 0xDFFF {
 			flush()
-			c.emit(inst{op: iChar, r: r})
+			c.emit(inst{op: iChar, n: int32(r)})
 			continue
 		}
 		if nchars == 0 {
@@ -366,12 +390,11 @@ func (c *compiler) repeat(n *node, back bool) {
 	}
 	if !back {
 		if ch, ok := c.singleChar(sub); ok {
-			i := inst{op: iStar, min: n.min, max: n.max, greedy: n.greedy}
+			i := inst{op: iStar, x: int32(n.min), y: int32(n.max), greedy: n.greedy}
 			if ch.op == iChar {
-				i.r = ch.r
+				i.n = ch.n
 			} else {
 				i.cls = ch.cls
-				i.n = 1
 			}
 			c.emit(i)
 			return
@@ -393,7 +416,7 @@ func (c *compiler) repeat(n *node, back bool) {
 			if n.min == 0 {
 				split := c.emit(inst{op: iSplit})
 				c.node(sub, back)
-				c.emit(inst{op: iJmp, x: split})
+				c.emit(inst{op: iJmp, x: int32(split)})
 				c.choose(split, split+1, c.pc(), n.greedy)
 				return
 			}
@@ -404,13 +427,13 @@ func (c *compiler) repeat(n *node, back bool) {
 			return
 		}
 	}
-	r := c.newReg()
+	r := int32(c.newReg())
 	c.emit(inst{op: iRepStart, n: r})
-	check := c.emit(inst{op: iRepCheck, n: r, min: n.min, max: n.max, greedy: n.greedy})
-	c.emit(inst{op: iRepBody, n: r, y: 2 * n.cap, z: 2 * n.capEnd})
+	check := c.emit(inst{op: iRepCheck, n: r, y: int32(n.min), z: int32(n.max), greedy: n.greedy})
+	c.emit(inst{op: iRepBody, n: r, y: int32(2 * n.cap), z: int32(2 * n.capEnd)})
 	c.node(sub, back)
-	c.emit(inst{op: iRepEnd, n: r, min: n.min, x: check})
-	c.prog.insts[check].x = c.pc()
+	c.emit(inst{op: iRepEnd, n: r, y: int32(n.min), x: int32(check)})
+	c.prog.insts[check].x = int32(c.pc())
 }
 
 // choose makes the iSplit at pc try more, the next iteration of a loop, before less when greedy,
@@ -418,9 +441,9 @@ func (c *compiler) repeat(n *node, back bool) {
 func (c *compiler) choose(pc, more, less int, greedy bool) {
 	in := &c.prog.insts[pc]
 	if greedy {
-		in.x, in.y = more, less
+		in.x, in.y = int32(more), int32(less)
 	} else {
-		in.x, in.y = less, more
+		in.x, in.y = int32(less), int32(more)
 	}
 }
 
@@ -526,7 +549,7 @@ func (c *compiler) analyze(root *node) {
 		c.prog.first = t
 		// A literal prefix.
 		if i := c.prog.insts[1]; i.op == iStr {
-			c.prog.prefix = i.str
+			c.prog.prefix = c.prog.strs[i.n]
 		}
 	}
 	c.analyzeNeed(root)
@@ -544,9 +567,9 @@ func (c *compiler) analyze(root *node) {
 	if insts := c.prog.insts; c.prog.prefix != "" && len(insts) == 4 && c.prog.ncaps == 2 {
 		switch i := insts[1]; i.op {
 		case iStr:
-			c.prog.whole = i.str == c.prog.prefix
+			c.prog.whole = c.prog.strs[i.n] == c.prog.prefix
 		case iChar:
-			c.prog.whole = wtf8.String(wtf8.AppendRune(nil, i.r)) == c.prog.prefix
+			c.prog.whole = wtf8.String(wtf8.AppendRune(nil, rune(i.n))) == c.prog.prefix
 		}
 	}
 }
