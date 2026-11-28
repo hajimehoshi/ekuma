@@ -33,17 +33,18 @@ func (cx *ExecutionContext) indexString(i uint32) storage.Value {
 	}
 	t := cx.IndexStrings
 	if int(i) >= len(t) {
-		t = append(t, make([]*storage.Object, int(i)+1-len(t))...)
+		t = append(t, make([]storage.Value, int(i)+1-len(t))...)
 		t = t[:cap(t)]
 		cx.IndexStrings = t
 	}
-	if o := t[i]; o != nil {
-		return storage.ObjectValue(o)
+	if v := t[i]; v.O != nil {
+		return v
 	}
 	v := cx.newIndexString(i)
 	o := v.StringObject()
 	o.SetArrayIndex(i)
-	t[i] = o
+	v = storage.ObjectValue(o)
+	t[i] = v
 	return v
 }
 

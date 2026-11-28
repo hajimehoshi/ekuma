@@ -17,6 +17,38 @@ const (
 	LeafStepUpval
 )
 
+type CtorFieldKind uint8
+
+const (
+	CtorFieldParam CtorFieldKind = iota
+	CtorFieldConst
+	CtorFieldParamOrDefault
+)
+
+type CtorField struct {
+	Key   *Object
+	Kind  CtorFieldKind
+	Param int32
+	Val   Value
+}
+
+// SimpleCtor describes a plain constructor that only assigns parameters or constants to own
+// properties of this and returns this.
+type SimpleCtor struct {
+	Fields      []CtorField
+	CachedRoot  *Shape
+	CachedOut   *Shape
+	CachedEpoch uint32
+}
+
+// ForwardCtor describes a constructor whose body is `this.<MethodKey>.apply(this, arguments)`
+// followed by returning `this` (or `undefined`).
+type ForwardCtor struct {
+	MethodKey *Object
+	ApplyKey  *Object
+	ApplyRef  *Value
+}
+
 // FuncProto is the compiled code of a function in the form the interpreter runs,
 // shared by all closures made from it.
 type FuncProto struct {
@@ -84,6 +116,12 @@ type FuncProto struct {
 	// ReturnedProperty is the cache for x when the function starts with return this.x.
 	ReturnedProperty *PropCache
 
+	// SimpleCtor is non-nil when the function is a simple field-initializing constructor.
+	SimpleCtor *SimpleCtor
+
+	// ForwardCtor is non-nil when the function forwards construction to this.<method>.apply(this, arguments).
+	ForwardCtor *ForwardCtor
+
 	LeafKind  LeafKind
 	LeafIndex int32
 	LeafValue Value
@@ -124,6 +162,152 @@ func (p *FuncProto) Prepare() {
 				p.ReturnedProperty = &p.Caches[get.C]
 			}
 		}
+		if p.InlineFrames && p.ThisReg >= 0 && p.IsConstructor && !p.IsDerived && len(p.Handlers) == 0 && p.ReturnedProperty == nil {
+			p.SimpleCtor = p.detectSimpleCtor()
+			if p.SimpleCtor == nil {
+				p.ForwardCtor = p.detectForwardCtor()
+			}
+		}
+	}
+}
+
+func (p *FuncProto) loadConstValue(in bytecode.Instr) (Value, bool) {
+	switch in.Op {
+	case bytecode.OpLoadNull:
+		return Null, true
+	case bytecode.OpLoadTrue:
+		return True, true
+	case bytecode.OpLoadFalse:
+		return False, true
+	case bytecode.OpLoadUndef:
+		return Undefined, true
+	case bytecode.OpLoadInt:
+		return Number(float64(in.B)), true
+	case bytecode.OpLoadK:
+		return p.Consts[in.B], true
+	}
+	return Undefined, false
+}
+
+func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
+	code := p.Code
+	thisReg := p.ThisReg
+	var fields []CtorField
+	var hasDefault [MaxInlineObjectValues]bool
+	var paramDefaults [MaxInlineObjectValues]Value
+	pc := 1
+	for pc < len(code) {
+		in := code[pc]
+		switch in.Op {
+		case bytecode.OpReturnUndef:
+			if len(fields) == 0 {
+				return nil
+			}
+			return &SimpleCtor{Fields: fields}
+		case bytecode.OpReturn:
+			if in.A != thisReg || len(fields) == 0 {
+				return nil
+			}
+			return &SimpleCtor{Fields: fields}
+		case bytecode.OpJumpIfNotUndef:
+			if in.A != int32(pc+2) || in.B < 0 || int(in.B) >= p.Nparams || int(in.B) >= len(hasDefault) || hasDefault[in.B] || pc+1 >= len(code) {
+				return nil
+			}
+			load := code[pc+1]
+			if load.A != in.B {
+				return nil
+			}
+			val, ok := p.loadConstValue(load)
+			if !ok {
+				return nil
+			}
+			hasDefault[in.B] = true
+			paramDefaults[in.B] = val
+			pc += 2
+		case bytecode.OpSetProp, bytecode.OpSetPropStrict:
+			if in.A != thisReg || in.C < 0 || int(in.C) >= p.Nparams || in.C == thisReg || len(fields) >= MaxInlineObjectValues {
+				return nil
+			}
+			key := p.Keys[in.B]
+			if _, isIdx := key.ArrayIndex(); isIdx {
+				return nil
+			}
+			for _, f := range fields {
+				if f.Key == key {
+					return nil
+				}
+			}
+			cf := CtorField{
+				Key:   key,
+				Kind:  CtorFieldParam,
+				Param: in.C,
+			}
+			if int(in.C) < len(hasDefault) && hasDefault[in.C] {
+				cf.Kind = CtorFieldParamOrDefault
+				cf.Val = paramDefaults[in.C]
+			}
+			fields = append(fields, cf)
+			pc++
+		case bytecode.OpLoadNull, bytecode.OpLoadTrue, bytecode.OpLoadFalse, bytecode.OpLoadUndef, bytecode.OpLoadInt, bytecode.OpLoadK:
+			if int(in.A) < p.Nparams || in.A == thisReg || pc+1 >= len(code) || len(fields) >= MaxInlineObjectValues {
+				return nil
+			}
+			set := code[pc+1]
+			if (set.Op != bytecode.OpSetProp && set.Op != bytecode.OpSetPropStrict) || set.A != thisReg || set.C != in.A {
+				return nil
+			}
+			key := p.Keys[set.B]
+			if _, isIdx := key.ArrayIndex(); isIdx {
+				return nil
+			}
+			for _, f := range fields {
+				if f.Key == key {
+					return nil
+				}
+			}
+			val, _ := p.loadConstValue(in)
+			fields = append(fields, CtorField{
+				Key:  key,
+				Kind: CtorFieldConst,
+				Val:  val,
+			})
+			pc += 2
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+func (p *FuncProto) detectForwardCtor() *ForwardCtor {
+	code := p.Code
+	if len(code) != 6 {
+		return nil
+	}
+	thisReg := p.ThisReg
+	get := code[1]
+	if (get.Op != bytecode.OpGetProp && get.Op != bytecode.OpGetPropChain) || get.B != thisReg {
+		return nil
+	}
+	gm := code[2]
+	if gm.Op != bytecode.OpGetMethod || gm.B != get.A {
+		return nil
+	}
+	ap := code[3]
+	if ap.Op != bytecode.OpApplyFwd || ap.B != gm.A || ap.C != thisReg {
+		return nil
+	}
+	ex := code[4]
+	if ex.Op != bytecode.OpExtra || ex.A == thisReg || ex.A == get.A || ex.A == gm.A || ex.A == gm.A+1 {
+		return nil
+	}
+	ret := code[5]
+	if ret.Op != bytecode.OpReturnUndef && (ret.Op != bytecode.OpReturn || ret.A != thisReg) {
+		return nil
+	}
+	return &ForwardCtor{
+		MethodKey: p.Keys[get.C],
+		ApplyKey:  p.Keys[gm.C],
 	}
 }
 

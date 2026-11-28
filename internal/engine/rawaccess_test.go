@@ -15,19 +15,23 @@ import (
 var rawStoreCalls = map[string]map[string]int{
 	"ExtendElems": {"agent.execFast": 8},
 	"ExtendNums":  {"agent.execFast": 6},
+	"ExtendInts":  {"agent.execFast": 6},
 	"ExtendSlots": {"agent.execFast": 2},
-	"SetElem":     {"agent.execFast": 10},
-	"SetNum":      {"agent.execFast": 6},
+	"ElemRef":     {"agent.execFast": 2},
+	"SetElem":     {"agent.execFast": 11},
+	"SetNum":      {"agent.execFast": 8},
+	"SetInt":      {"agent.execFast": 6},
 	"SetFlags":    {"agent.exec": 1},
-	"SetLength":   {"agent.exec": 1, "agent.execFast": 12},
+	"SetLength":   {"agent.exec": 1, "agent.execFast": 15},
 	"SetShape":    {"agent.exec": 6, "agent.execFast": 2},
-	"SetSlot":     {"agent.execFast": 3},
+	"SetSlot":     {"agent.execFast": 4},
 	"Nums":        {"agent.execFast": 6},
-	"SlotRef":     nil,
+	"Ints":        {"agent.execFast": 6},
+	"SlotRef":     {"agent.execFast": 3},
 }
 
 // rawLoadMethods are the other methods.
-var rawLoadMethods = []string{"Elem", "ElemCount", "ElemRoom", "ElemsShared", "NumCount", "NumRoom", "Slot", "SlotCount", "SlotRoom"}
+var rawLoadMethods = []string{"Elem", "ElemCount", "ElemRoom", "ElemsShared", "Int", "IsPacked", "IsPackedInts", "IsPackedNums", "NumCount", "NumRoom", "Slot", "SlotCount", "SlotRoom"}
 
 // unguardedUses are the operations of storage that skip the checks of the property operations,
 // with the functions outside storage that use them and how often they do.
@@ -51,7 +55,7 @@ var unguardedUses = map[string]map[string]int{
 		"agent.exec":                      1,
 	},
 	"Object.AppendElem": {
-		"agent.exec": 1,
+		"agent.exec": 2,
 	},
 	"Object.AppendSlot": {
 		"agent.exec": 2,
@@ -90,6 +94,7 @@ var unguardedUses = map[string]map[string]int{
 		"ExecutionContext.DeleteProp": 1,
 		"ExecutionContext.setIndex":   1,
 		"ExecutionContext.storeValue": 1,
+		"agent.execQuiet":             1,
 	},
 	"Object.StoreMapped": {
 		"ExecutionContext.defineMappedArgument": 3,

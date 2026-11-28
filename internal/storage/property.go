@@ -302,15 +302,73 @@ func (dst *Object) TakeDataProperties(from *Object) bool {
 	}
 	// The keys of the elements come first, in index order, so the elements of dst are those of
 	// from.
-	switch n := len(from.elems); {
-	case n > PollChunk:
+	ne := len(from.elems)
+	ns := int(s.Count)
+	if ne > 0 && ne <= PollChunk && cap(dst.slots) < ns {
+		buf := make([]Value, ne+ns)
+		copy(buf[:ne], from.elems)
+		copy(buf[ne:], from.slots[:ns])
+		dst.InitElems(buf[:ne:ne])
+		dst.shape = s
+		dst.replaceSlots(buf[ne : ne+ns : ne+ns])
+		return true
+	}
+	switch {
+	case ne > PollChunk:
 		dst.InitElems(appendPolled(&s.Space.Poller, nil, from.elems))
-	case n > 0:
+	case ne > 0:
 		dst.InitElems(slices.Clone(from.elems))
 	}
 	dst.shape = s
-	dst.fillSlots(from.slots[:s.Count])
+	dst.fillSlots(from.slots[:ns])
 	return true
+}
+
+// CloneOrdinaryObject creates a fresh ordinary object in r with the same own enumerable data
+// properties as from when possible in a single allocation.
+func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
+	if from.Kind != KindObject || from.Class != ClassObject || from.flags&(ObjExotic|ObjSparse) != 0 || from.Pinned&PinnedGlobalSlots != 0 {
+		return nil, false
+	}
+	s := from.shape
+	if s.Private || s.flatBased || s.Count == 0 || !s.plainData || s.root != r.Shapes.Object {
+		return nil, false
+	}
+	ne := len(from.elems)
+	if ne > PollChunk || containsHole(from.elems) {
+		return nil, false
+	}
+	ns := int(s.Count)
+	if ne == 0 {
+		o, buf := NewObjectWithStorage(ns)
+		o.Kind = KindObject
+		o.shape = s
+		copy(buf[:ns], from.slots[:ns])
+		o.InitSlots(buf[:ns])
+		return o, true
+	}
+	total := ne + ns
+	var o *Object
+	var buf []Value
+	switch {
+	case total <= MaxInlineObjectValues:
+		o, buf = NewTailObjectWithStorage(total)
+	case total <= 24:
+		w := &tailObjectWith[[24]Value]{}
+		o = w.Init()
+		o.Pinned = PinnedSlots | PinnedElems
+		buf = w.storage[:total]
+	default:
+		o = (&PropertyObject{}).Init()
+		buf = make([]Value, total)
+	}
+	o.Kind = KindObject
+	o.shape = s
+	copy(buf[:ne], from.elems)
+	copy(buf[ne:total], from.slots[:ns])
+	o.InitElems(buf[:ne:ne])
+	o.InitSlots(buf[ne:total:total])
+	return o, true
 }
 
 // AssignDataProperties is quiet.Context.AssignDataProperties.
@@ -355,18 +413,7 @@ func takenShape(dst, from *Object) *Shape {
 	}
 	// Global slots can hold pending values that must be resolved individually.
 	s := from.shape
-	if s.Private || s.flatBased || s.Count == 0 || from.Pinned&PinnedGlobalSlots != 0 {
-		return nil
-	}
-	t := s
-	for ; t.Parent != nil; t = t.Parent {
-		if t.Flags != FlagsData || t.Key.Kind != KindString {
-			return nil
-		}
-	}
-	// The root fixes the prototype, so the shape of dst would be reached through the same
-	// transitions.
-	if t != dst.shape {
+	if s.Private || s.flatBased || s.Count == 0 || from.Pinned&PinnedGlobalSlots != 0 || !s.plainData || s.root != dst.shape {
 		return nil
 	}
 	return s
@@ -618,4 +665,117 @@ func (sp *Space) Remove(o, key *Object) {
 	o.replaceSlots(slots)
 	o.shape = s
 	sp.TouchProto(o)
+}
+
+// DeletePlainNamed deletes an own named property key from a non-exotic object o when possible,
+// returning (deleted, handled). key must be an interned non-array-index string or symbol.
+func (sp *Space) DeletePlainNamed(o, key *Object) (deleted, handled bool) {
+	if o.flags&ObjExotic != 0 {
+		return false, false
+	}
+	old := o.shape
+	if !old.Private {
+		if d := old.deletion; d != nil && d.key == key && d.configurable {
+			o.removeSlot(int(d.slot))
+			o.shape = d.shape
+			sp.TouchProto(o)
+			return true, true
+		}
+	}
+	p, ok := old.Lookup(key)
+	if !ok {
+		return true, true
+	}
+	if p.Flags&FlagConfigurable == 0 {
+		return false, true
+	}
+	if !old.Private {
+		if s := old.Without(key); s != nil {
+			o.removeSlot(int(p.Slot))
+			o.shape = s
+			sp.TouchProto(o)
+			return true, true
+		}
+	}
+	sp.Remove(o, key)
+	return true, true
+}
+
+// ResolveSimpleCtor validates that assigning sc.Fields onto a fresh instance with root shape and
+// prototype proto cannot invoke prototype setters or fail on non-writable prototype properties,
+// and returns the final shared shape (cached on sc for the current epoch).
+func ResolveSimpleCtor(sc *SimpleCtor, root *Shape, proto *Object, epoch uint32) *Shape {
+	if root.Family != OrdinaryRoot || root.Private {
+		return nil
+	}
+	r := root.Realm
+	for _, f := range sc.Fields {
+		switch l := r.Lookup(proto, f.Key); l.Kind {
+		case LookupAbsent:
+		case LookupSlot:
+			if l.Prop.Flags&(FlagAccessor|FlagWritable) != FlagWritable {
+				return nil
+			}
+		default:
+			return nil
+		}
+	}
+	s := root
+	for _, f := range sc.Fields {
+		s = s.With(f.Key, FlagsData)
+		if s.Private {
+			return nil
+		}
+	}
+	sc.CachedRoot = root
+	sc.CachedOut = s
+	sc.CachedEpoch = epoch
+	return s
+}
+
+// ForwardCtorTarget returns the cached forwarding method for proto and fc, or resolves and caches
+// it in c.Second. It returns nil if the lookup is not a plain JS function using the original
+// Function.prototype.apply.
+func (c *PropCache) ForwardCtorTarget(proto *Object, fc *ForwardCtor, applyFn *Object, epoch uint32) *Object {
+	if c.Second.Epoch == epoch && c.Second.Holder != nil && c.Second.Ref != nil &&
+		c.Second.Ref.O == c.Second.Holder && c.Second.Holder.Shape() == c.Second.Shape &&
+		fc.ApplyRef != nil && fc.ApplyRef.O == applyFn {
+		return c.Second.Holder
+	}
+	return c.resolveForwardCtor(proto, fc, applyFn, epoch)
+}
+
+func (c *PropCache) resolveForwardCtor(proto *Object, fc *ForwardCtor, applyFn *Object, epoch uint32) *Object {
+	r := proto.shape.Realm
+	lm := r.Lookup(proto, fc.MethodKey)
+	if lm.Kind != LookupSlot || lm.Prop.Flags&FlagAccessor != 0 {
+		return nil
+	}
+	methodRef := &lm.Holder.slots[lm.Prop.Slot]
+	m := methodRef.O
+	if m == nil || m.Fn == nil || m.Fn.Code == nil || m.Fn.Bound != nil {
+		return nil
+	}
+	if m.Fn.Code.Caches == nil {
+		m.Fn.Code.Prepare()
+	}
+	if !m.Fn.Code.InlineFrames {
+		return nil
+	}
+	la := r.Lookup(m, fc.ApplyKey)
+	if la.Kind != LookupSlot || la.Prop.Flags&FlagAccessor != 0 {
+		return nil
+	}
+	applyRef := &la.Holder.slots[la.Prop.Slot]
+	if applyRef.O != applyFn {
+		return nil
+	}
+	fc.ApplyRef = applyRef
+	c.Second = CacheEntry{
+		Shape:  m.Shape(),
+		Holder: m,
+		Ref:    methodRef,
+		Epoch:  epoch,
+	}
+	return m
 }

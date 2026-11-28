@@ -36,9 +36,9 @@ func TestConcatShortSuffix(t *testing.T) {
 		cx, _ := engine.NewExecutionContext(nil)
 		tail, want := newTail(t, cx)
 		suffix := cx.NewString("abcdefgh")
-		// Only the result allocates.
-		if n := testing.AllocsPerRun(10, func() { tail = cx.Concat(tail, suffix) }); n != 1 {
-			t.Errorf("allocations per append: got %v, want 1", n)
+		// Only the result allocates (amortized across the tail slab).
+		if n := testing.AllocsPerRun(10, func() { tail = cx.Concat(tail, suffix) }); n > 1 {
+			t.Errorf("allocations per append: got %v, want <= 1", n)
 		}
 		want += wtf8.String(strings.Repeat("abcdefgh", 11))
 		if got := tail.Str(); got != want {

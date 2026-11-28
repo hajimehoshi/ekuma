@@ -51,11 +51,12 @@ func (e *CacheEntry) SetInherited(s *Shape, kind uint8, epoch uint32) {
 	}
 }
 
-// PropCache holds two inline entries for a property access site and records additional
-// receiver shapes for named reads.
+// PropCache holds two inline entries plus an optional 4-slot polymorphic cache for a property
+// access site, and records additional receiver shapes for named reads.
 type PropCache struct {
 	CacheEntry
 	Second CacheEntry
+	Poly   *[4]CacheEntry
 	Reads  *namedReads
 }
 
@@ -66,6 +67,31 @@ func (c *PropCache) Entry(s *Shape) *CacheEntry {
 	}
 	if c.Second.Shape == s {
 		return &c.Second
+	}
+	return nil
+}
+
+// EntryPoly returns the inline or polymorphic entry for s, or nil on a miss.
+func (c *PropCache) EntryPoly(s *Shape) *CacheEntry {
+	if c.Shape == s {
+		return &c.CacheEntry
+	}
+	if c.Second.Shape == s {
+		return &c.Second
+	}
+	if p := c.Poly; p != nil {
+		if p[0].Shape == s {
+			return &p[0]
+		}
+		if p[1].Shape == s {
+			return &p[1]
+		}
+		if p[2].Shape == s {
+			return &p[2]
+		}
+		if p[3].Shape == s {
+			return &p[3]
+		}
 	}
 	return nil
 }
@@ -106,6 +132,25 @@ func (c *PropCache) Keep(shape *Shape) bool {
 		return false
 	}
 	previous := c.Second.Shape
+	if previous != nil && previous != shape && previous != c.Shape {
+		p := c.Poly
+		if p == nil {
+			p = new([4]CacheEntry)
+			c.Poly = p
+		}
+		// Keep Poly deduplicated and shift displaced entry to front.
+		idx := 3
+		for j := range 4 {
+			if p[j].Shape == shape || p[j].Shape == previous {
+				idx = j
+				break
+			}
+		}
+		for j := idx; j > 0; j-- {
+			p[j] = p[j-1]
+		}
+		p[0] = c.Second
+	}
 	c.Second = c.CacheEntry
 	return previous != nil && previous != shape && previous != c.Shape
 }

@@ -27,9 +27,13 @@ type stringTable struct {
 // stringShape. The table must be keeping new strings alive.
 func (t *stringTable) Init(stringShape *Shape) {
 	t.Interned.Entries = make(map[wtf8.String]sweptRef[Object], internedInitialSize)
-	t.Empty = ObjectValue(t.add("", stringShape))
+	empty := t.add("", stringShape)
+	empty.flags |= ObjASCIIKnown | ObjASCII
+	t.Empty = ObjectValue(empty)
 	for i := range t.Ascii {
-		t.Ascii[i] = ObjectValue(t.add(wtf8.String(rune(i)), stringShape))
+		o := t.add(wtf8.String(rune(i)), stringShape)
+		o.flags |= ObjASCIIKnown | ObjASCII
+		t.Ascii[i] = ObjectValue(o)
 	}
 }
 

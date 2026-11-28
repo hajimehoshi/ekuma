@@ -8,6 +8,7 @@ import (
 	"math"
 	"strings"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
@@ -140,16 +141,79 @@ func (r *RealmPart) NewASCIIString(s wtf8.String) Value {
 	return r.newLongASCIIString(s)
 }
 
+type asciiText32 struct {
+	textObject
+	buf [32]byte
+}
+
+type asciiText64 struct {
+	textObject
+	buf [64]byte
+}
+
+type asciiText128 struct {
+	textObject
+	buf [128]byte
+}
+
+type asciiText256 struct {
+	textObject
+	buf [256]byte
+}
+
 // NewASCIIStringBytes returns the string value for the ASCII bytes b.
 func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
-	switch len(b) {
+	n := len(b)
+	switch n {
 	case 0:
 		return r.Strings.Empty
 	case 1:
 		return r.Strings.Character(b[0])
 	}
-	if len(b) <= shortstrings.MaxBytes {
+	if n <= shortstrings.MaxBytes {
 		return r.shortStringBytes(b)
+	}
+	switch {
+	case n <= 32:
+		a := &asciiText32{
+			Kind:       KindString,
+			flags:      ObjASCIIKnown | ObjASCII,
+			shape:      r.Shapes.String,
+			objectTail: &zeroTail,
+		}
+		copy(a.buf[:], b)
+		a.text = wtf8.String(unsafe.String(&a.buf[0], n))
+		return Value{O: newText(&a.textObject)}
+	case n <= 64:
+		a := &asciiText64{
+			Kind:       KindString,
+			flags:      ObjASCIIKnown | ObjASCII,
+			shape:      r.Shapes.String,
+			objectTail: &zeroTail,
+		}
+		copy(a.buf[:], b)
+		a.text = wtf8.String(unsafe.String(&a.buf[0], n))
+		return Value{O: newText(&a.textObject)}
+	case n <= 128:
+		a := &asciiText128{
+			Kind:       KindString,
+			flags:      ObjASCIIKnown | ObjASCII,
+			shape:      r.Shapes.String,
+			objectTail: &zeroTail,
+		}
+		copy(a.buf[:], b)
+		a.text = wtf8.String(unsafe.String(&a.buf[0], n))
+		return Value{O: newText(&a.textObject)}
+	case n <= 256:
+		a := &asciiText256{
+			Kind:       KindString,
+			flags:      ObjASCIIKnown | ObjASCII,
+			shape:      r.Shapes.String,
+			objectTail: &zeroTail,
+		}
+		copy(a.buf[:], b)
+		a.text = wtf8.String(unsafe.String(&a.buf[0], n))
+		return Value{O: newText(&a.textObject)}
 	}
 	return r.newLongASCIIString(wtf8.String(b))
 }

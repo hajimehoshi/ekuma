@@ -25,13 +25,21 @@ func ClampSystemTime(t time.Time) time.Time {
 	return t
 }
 
+const maxTimeMillis = 8.64e15
+
 // SystemUTCEpochMilliseconds is agent.SystemUTCEpochMilliseconds without a host clock. It
 // reports false with one.
 func (q Context) SystemUTCEpochMilliseconds() (float64, bool) {
 	if q.Realm.HasHostClock {
 		return 0, false
 	}
-	return EpochMilliseconds(ClampSystemTime(time.Now())), true
+	ms := time.Now().UnixMilli()
+	if ms > maxTimeMillis {
+		ms = maxTimeMillis
+	} else if ms < -maxTimeMillis {
+		ms = -maxTimeMillis
+	}
+	return float64(ms), true
 }
 
 // DefaultTimeZone returns the local time zone when it can be used without running host code.

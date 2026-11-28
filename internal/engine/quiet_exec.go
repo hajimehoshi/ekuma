@@ -6,15 +6,28 @@ package engine
 import (
 	"math"
 	"slices"
+	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/collection"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
+
+func stringToNumberFast(v storage.Value, poll func()) float64 {
+	if n := len(v.O.Text()); n > 0 && n <= shortstrings.MaxBytes {
+		if f, ok := shortstrings.ParseShortFloat(math.Float64bits(v.N), n); ok {
+			return f
+		}
+	}
+	return numconv.StringToNumber(v.Str(), poll)
+}
 
 // execQuiet continues an eligible frame after a non-reentering operation succeeds.
 // It returns the PC of the first instruction it leaves to regular dispatch.
 func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, regs []storage.Value) int {
+	curFr := &ag.frames[len(ag.frames)-1]
 	for {
 		if validateExec {
 			ag.checkStep(fp, pc, slices.Clip(regs))
@@ -39,7 +52,27 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 		case bytecode.OpSeal:
 			regs[i.A].Seal()
 		case bytecode.OpNewObject:
+			if pc < len(fp.Code) && !ag.InterruptFlag.Load() {
+				if next := &fp.Code[pc]; next.Op == bytecode.OpCopyProps && next.A == i.A {
+					if src := regs[next.B]; src.IsObject() {
+						if clone, ok := cx.CloneOrdinaryObject(src.O); ok {
+							regs[i.A] = storage.Value{O: clone}
+							pc++
+							continue
+						}
+					}
+				}
+			}
+			if i.B != 0 {
+				regs[i.A] = storage.Value{O: cx.NewOrdinaryObjectWithTailRoom(int(i.C))}
+				continue
+			}
 			regs[i.A] = storage.Value{O: cx.NewEmptyObjectWithRoom(int(i.C))}
+		case bytecode.OpCopyProps:
+			src := regs[i.B]
+			if !src.IsObject() || !regs[i.A].O.TakeDataProperties(src.O) {
+				goto retry
+			}
 		case bytecode.OpGetGlobal, bytecode.OpGetGlobalStrict, bytecode.OpGetGlobalOrUndef, bytecode.OpGetGlobalOrUndefStrict:
 			c := &fp.Globals[i.C]
 			if c.Holder == nil || c.Holder.Shape() != c.Shape {
@@ -49,6 +82,19 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				cx.checkGlobalHit(fp, pc-1, fp.Keys[i.B], c, false)
 			}
 			regs[i.A] = *c.Ref
+		case bytecode.OpSetGlobal, bytecode.OpSetGlobalStrict, bytecode.OpPutGlobal, bytecode.OpPutGlobalStrict:
+			c := &fp.Globals[i.C]
+			if c.Holder == nil || c.Holder.Shape() != c.Shape {
+				goto retry
+			}
+			if validateExec {
+				cx.checkGlobalHit(fp, pc-1, fp.Keys[i.B], c, true)
+			}
+			*c.Ref = regs[i.A]
+		case bytecode.OpGetUpval:
+			regs[i.A] = *curFr.cl.Fn.Upvals[i.B].P
+		case bytecode.OpSetUpval:
+			*curFr.cl.Fn.Upvals[i.B].P = regs[i.A]
 		case bytecode.OpGetProp, bytecode.OpGetPropChain, bytecode.OpGetMethod, bytecode.OpGetLength:
 			v := regs[i.B]
 			o := v.O
@@ -75,7 +121,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			if o == storage.NumberObject {
 				o = cx.realm.Intrinsics[storage.IntrinsicNumberPrototype]
 			}
-			e := fp.Caches[i.C].Entry(o.Shape())
+			e := fp.Caches[i.C].EntryPoly(o.Shape())
 			if e == nil {
 				goto retry
 			}
@@ -113,10 +159,30 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			j := int64(i.C)
 			if i.Op == bytecode.OpGetIndex {
 				k := regs[i.C]
-				if k.O != storage.NumberObject || !numconv.InInt64Range(k.N) || float64(int64(k.N)) != k.N {
+				if k.O == storage.NumberObject {
+					if !numconv.InInt64Range(k.N) || float64(int64(k.N)) != k.N {
+						goto retry
+					}
+					j = int64(k.N)
+				} else if k.IsString() {
+					if idx, ok := k.O.KnownArrayIndex(); ok {
+						j = int64(idx)
+					} else if n := len(k.O.Text()); n > 0 && n <= shortstrings.MaxBytes {
+						data := math.Float64bits(k.N)
+						if n != 1 && byte(data) == '0' {
+							goto retry
+						}
+						idx, ok := shortstrings.ParseDecimal(data, n)
+						if !ok {
+							goto retry
+						}
+						j = int64(idx)
+					} else {
+						goto retry
+					}
+				} else {
 					goto retry
 				}
-				j = int64(k.N)
 			}
 			v := regs[i.B]
 			if v.IsString() {
@@ -131,6 +197,16 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			if result, ok := storage.Element(v.O, j); ok {
 				regs[i.A] = result
+				if i.FuseNext && result.O == storage.NumberObject {
+					n := &fp.Code[pc]
+					if x, y := regs[n.B], regs[n.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
+						if validateExec {
+							ag.checkStep(fp, pc, slices.Clip(regs))
+						}
+						storage.SetNumber(&regs[n.A], x.N+y.N)
+						pc++
+					}
+				}
 				continue
 			}
 			goto retry
@@ -149,7 +225,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			v := regs[i.C]
 			// Changing the element storage can poll while copying existing elements.
-			ag.frames[len(ag.frames)-1].pc = pc
+			curFr.pc = pc
 			if o.SetElement(j, v) {
 				continue
 			}
@@ -166,7 +242,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				continue
 			}
 			if x.IsBigInt() && y.IsBigInt() {
-				ag.frames[len(ag.frames)-1].pc = pc
+				curFr.pc = pc
 				regs[i.A] = cx.addSubBigInts(x, y, false, i.Accumulate)
 				continue
 			}
@@ -178,7 +254,11 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 		case bytecode.OpConcatK:
 			x, suffix := regs[i.B], fp.Consts[i.C]
 			if x.IsString() {
-				ag.frames[len(ag.frames)-1].pc = pc
+				if v, ok := cx.ExtendTailASCII(x.O, suffix, false); ok {
+					regs[i.A] = v
+					continue
+				}
+				curFr.pc = pc
 				regs[i.A] = cx.Concat(x, suffix)
 				continue
 			}
@@ -200,6 +280,25 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			bytecode.OpSub, bytecode.OpMul, bytecode.OpDiv, bytecode.OpMod:
 			x := regs[i.B]
 			if x.O != storage.NumberObject {
+				if (i.Op == bytecode.OpSub || i.Op == bytecode.OpSubK) && x.IsString() {
+					var y float64
+					if i.Op == bytecode.OpSubK {
+						y = fp.Consts[i.C].N
+					} else {
+						v := regs[i.C]
+						if v.O == storage.NumberObject {
+							y = v.N
+						} else if v.IsString() {
+							curFr.pc = pc
+							y = stringToNumberFast(v, cx.Poll)
+						} else {
+							goto retry
+						}
+					}
+					curFr.pc = pc
+					storage.SetNumber(&regs[i.A], stringToNumberFast(x, cx.Poll)-y)
+					continue
+				}
 				goto retry
 			}
 			var y float64
@@ -209,6 +308,11 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			default:
 				v := regs[i.C]
 				if v.O != storage.NumberObject {
+					if i.Op == bytecode.OpSub && v.IsString() {
+						curFr.pc = pc
+						storage.SetNumber(&regs[i.A], x.N-stringToNumberFast(v, cx.Poll))
+						continue
+					}
 					goto retry
 				}
 				y = v.N
@@ -231,10 +335,42 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				}
 			}
 			storage.SetNumber(&regs[i.A], result)
+		case bytecode.OpPlus:
+			x := regs[i.B]
+			if x.O == storage.NumberObject {
+				regs[i.A] = x
+				continue
+			}
+			if x.IsString() {
+				curFr.pc = pc
+				storage.SetNumber(&regs[i.A], stringToNumberFast(x, cx.Poll))
+				continue
+			}
+			goto retry
 		case bytecode.OpBitAnd, bytecode.OpBitOr, bytecode.OpBitXor, bytecode.OpShl, bytecode.OpShr, bytecode.OpUShr,
 			bytecode.OpBitAndK, bytecode.OpBitOrK, bytecode.OpShlK, bytecode.OpShrK, bytecode.OpUShrK:
 			x := regs[i.B]
 			if x.O != storage.NumberObject || !numconv.InInt64Range(x.N) {
+				if (i.Op == bytecode.OpBitOr || i.Op == bytecode.OpBitOrK) && x.IsString() {
+					var b int32
+					if i.Op == bytecode.OpBitOrK {
+						b = int32(fp.Consts[i.C].N)
+					} else {
+						v := regs[i.C]
+						if v.O == storage.NumberObject {
+							b = numconv.ToInt32(v.N)
+						} else if v.IsString() {
+							curFr.pc = pc
+							b = numconv.ToInt32(stringToNumberFast(v, cx.Poll))
+						} else {
+							goto retry
+						}
+					}
+					curFr.pc = pc
+					a := numconv.ToInt32(stringToNumberFast(x, cx.Poll))
+					storage.SetNumber(&regs[i.A], float64(a|b))
+					continue
+				}
 				goto retry
 			}
 			var y float64
@@ -244,6 +380,12 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			default:
 				v := regs[i.C]
 				if v.O != storage.NumberObject || !numconv.InInt64Range(v.N) {
+					if i.Op == bytecode.OpBitOr && v.IsString() {
+						curFr.pc = pc
+						b := numconv.ToInt32(stringToNumberFast(v, cx.Poll))
+						storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))|b))
+						continue
+					}
 					goto retry
 				}
 				y = v.N
@@ -320,6 +462,143 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				regs[b+1] = this
 			}
 			regs[i.A] = result
+		case bytecode.OpDeleteProp, bytecode.OpDeletePropStrict:
+			o := regs[i.B].O
+			if o == nil || o.Kind < storage.KindFirstObject || o.Flags()&storage.ObjExotic != 0 {
+				goto retry
+			}
+			k := regs[i.C]
+			if k.O == storage.NumberObject {
+				if idx := uint32(k.N); float64(idx) == k.N && idx <= storage.MaxArrayIndex && o.Flags()&storage.ObjSparse == 0 {
+					if o.HasElementAt(idx) {
+						o.StoreElement(idx, storage.Hole)
+					}
+					regs[i.A] = storage.True
+					continue
+				}
+				goto retry
+			}
+			if k.O != nil && k.O.Kind == storage.KindString && k.O.Flags()&storage.ObjInterned != 0 {
+				if _, isIdx := k.O.ArrayIndex(); !isIdx {
+					if deleted, handled := ag.DeletePlainNamed(o, k.O); handled {
+						if !deleted && i.Op == bytecode.OpDeletePropStrict {
+							goto retry
+						}
+						regs[i.A] = storage.Bool(deleted)
+						continue
+					}
+				}
+			}
+			goto retry
+		case bytecode.OpConcat:
+			curFr.pc = pc
+			regs[i.A] = cx.ConcatStrings(slices.Clip(regs)[i.B : i.B+i.C])
+		case bytecode.OpForInNext:
+			it := regs[i.B].O.ExtState().(*forIn)
+			if it.obj != nil && it.index < it.indices && it.obj.HasElementAt(it.index) {
+				idx := it.index
+				it.index++
+				regs[i.A] = cx.indexString(idx)
+				continue
+			}
+			goto retry
+		case bytecode.OpRequireCoercible:
+			if regs[i.A].IsNullish() {
+				goto retry
+			}
+		case bytecode.OpNewArrayK:
+			regs[i.A] = storage.Value{O: cx.NewArrayOfConstants(fp.Consts[i.B : i.B+i.C])}
+		case bytecode.OpGetIterator:
+			if i.C == bytecode.IterSync {
+				if v := regs[i.B]; v.O != nil && v.O.Kind == storage.KindArray && cx.ArrayIterationPlain(v.O) {
+					regs[i.A] = storage.Number(0)
+					regs[i.A+1] = v
+					continue
+				}
+			}
+			goto retry
+		case bytecode.OpIterNext:
+			it := regs[i.B]
+			if it.O == nil {
+				regs[i.A] = storage.Undefined
+				pc = int(i.C)
+				continue
+			}
+			if it.O == storage.NumberObject {
+				o := regs[i.B+1].O
+				j := uint32(it.N)
+				if j >= o.Length() {
+					regs[i.A] = storage.Undefined
+					regs[i.B] = storage.Undefined
+					regs[i.B+1] = storage.Undefined
+					pc = int(i.C)
+					continue
+				}
+				if e, ok := o.ElementAt(j); ok {
+					regs[i.A] = e
+					storage.SetNumber(&regs[i.B], float64(j+1))
+					if i.FuseNext && e.O == storage.NumberObject {
+						n := &fp.Code[pc]
+						if x, y := regs[n.B], regs[n.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
+							if validateExec {
+								ag.checkStep(fp, pc, slices.Clip(regs))
+							}
+							storage.SetNumber(&regs[n.A], x.N+y.N)
+							pc++
+						}
+					}
+					continue
+				}
+			}
+			goto retry
+		case bytecode.OpIterElision:
+			it := regs[i.A]
+			if it.O == nil {
+				continue
+			}
+			if it.O == storage.NumberObject {
+				o := regs[i.A+1].O
+				j := uint32(it.N)
+				if j >= o.Length() {
+					regs[i.A] = storage.Undefined
+					regs[i.A+1] = storage.Undefined
+					continue
+				}
+				if _, ok := o.ElementAt(j); ok {
+					storage.SetNumber(&regs[i.A], float64(j+1))
+					continue
+				}
+			}
+			goto retry
+		case bytecode.OpIterRest:
+			if ag.InterruptFlag.Load() {
+				goto retry
+			}
+			it := regs[i.B]
+			if it.O == nil {
+				regs[i.B] = storage.Undefined
+				regs[i.B+1] = storage.Undefined
+				regs[i.A] = storage.Value{O: cx.NewArray(nil)}
+				continue
+			}
+			if it.O == storage.NumberObject {
+				o := regs[i.B+1].O
+				j := uint32(it.N)
+				if o.Length() > j+storage.PollChunk {
+					curFr.pc = pc
+				}
+				if a, ok := cx.NewArraySlice(o, j); ok {
+					regs[i.B] = storage.Undefined
+					regs[i.B+1] = storage.Undefined
+					regs[i.A] = storage.Value{O: a}
+					continue
+				}
+			}
+			goto retry
+		case bytecode.OpIterClose:
+			if regs[i.A].O != nil {
+				goto retry
+			}
 		case bytecode.OpRegExpArg:
 			site := &fp.RegExps[i.B]
 			if site.State == nil {
@@ -389,6 +668,83 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 	if argc > 2 || f == nil || f.Fn == nil || cx.InterruptFlag.Load() {
 		return storage.Value{}, false, false
 	}
+	if argc == 2 && f == cx.realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] && this.O == cx.realm.Intrinsics[storage.IntrinsicStringPrototypeConcat] {
+		arg0, arg1 := args[first], args[first+1]
+		if arg0.IsString() && arg1.IsObject() {
+			if v, ok := cx.ConcatASCIIStringsFromArray(arg0, arg1.O); ok {
+				return v, true, false
+			}
+		}
+		return storage.Value{}, false, false
+	}
+	switch argc {
+	case 0:
+		if f == cx.realm.Intrinsics[storage.IntrinsicDateNow] && !cx.realmPart.HasHostClock {
+			const maxTimeMillis = 8.64e15
+			ms := time.Now().UnixMilli()
+			if ms > maxTimeMillis {
+				ms = maxTimeMillis
+			} else if ms < -maxTimeMillis {
+				ms = -maxTimeMillis
+			}
+			return storage.Number(float64(ms)), true, false
+		}
+	case 1:
+		if this.IsObject() {
+			if this.O.Class == storage.ClassMap {
+				if t, ok := this.O.Ext.(*collection.Table); ok {
+					switch f {
+					case cx.realm.Intrinsics[storage.IntrinsicMapPrototypeGet]:
+						v, _ := t.Get(args[first])
+						return v, true, false
+					case cx.realm.Intrinsics[storage.IntrinsicMapPrototypeHas]:
+						return storage.Bool(t.Has(args[first])), true, false
+					case cx.realm.Intrinsics[storage.IntrinsicMapPrototypeDelete]:
+						return storage.Bool(t.Delete(args[first])), true, false
+					}
+				}
+			} else if this.O.Class == storage.ClassWeakMap {
+				if t, ok := this.O.Ext.(*storage.WeakTable); ok {
+					k := args[first]
+					switch f {
+					case cx.realm.Intrinsics[storage.IntrinsicWeakMapPrototypeGet]:
+						if !k.IsObject() && !cx.realmPart.CanBeHeldWeakly(k) {
+							return storage.Undefined, true, false
+						}
+						v, _ := t.Get(k)
+						return v, true, false
+					case cx.realm.Intrinsics[storage.IntrinsicWeakMapPrototypeHas]:
+						if !k.IsObject() && !cx.realmPart.CanBeHeldWeakly(k) {
+							return storage.False, true, false
+						}
+						return storage.Bool(t.Has(k)), true, false
+					case cx.realm.Intrinsics[storage.IntrinsicWeakMapPrototypeDelete]:
+						if !k.IsObject() && !cx.realmPart.CanBeHeldWeakly(k) {
+							return storage.False, true, false
+						}
+						return storage.Bool(t.Delete(k)), true, false
+					}
+				}
+			}
+		}
+	case 2:
+		if this.IsObject() {
+			if this.O.Class == storage.ClassMap && f == cx.realm.Intrinsics[storage.IntrinsicMapPrototypeSet] {
+				if t, ok := this.O.Ext.(*collection.Table); ok {
+					t.Set(args[first], args[first+1])
+					return this, true, false
+				}
+			} else if this.O.Class == storage.ClassWeakMap && f == cx.realm.Intrinsics[storage.IntrinsicWeakMapPrototypeSet] {
+				if t, ok := this.O.Ext.(*storage.WeakTable); ok {
+					k := args[first]
+					if k.IsObject() || cx.realmPart.CanBeHeldWeakly(k) {
+						t.Set(k, args[first+1])
+						return this, true, false
+					}
+				}
+			}
+		}
+	}
 	info := f.Fn.Info
 	if info == nil || !info.Native.HasFast() || info.Realm != cx.realmPart || info.Extremum != ExtremumNone ||
 		f == cx.realm.Intrinsics[storage.IntrinsicArrayPrototypePush] || f == cx.realm.Intrinsics[storage.IntrinsicArrayPrototypePop] {
@@ -432,6 +788,9 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 func (cx *ExecutionContext) concatPrimitive(x, y storage.Value, pc int) (storage.Value, bool) {
 	if x.IsString() {
 		if y.IsString() {
+			if v, ok := cx.ExtendTailASCII(x.O, y, false); ok {
+				return v, true
+			}
 			// A concatenation that exceeds the string length limit throws at this instruction.
 			cx.frames[len(cx.frames)-1].pc = pc
 			return cx.Concat(x, y), true

@@ -52,6 +52,7 @@ type Shape struct {
 
 	Proto  *Object
 	Parent *Shape
+	root   *Shape
 
 	// Key is the property this shape adds to Parent, stored in slot Count-1.
 	// It is an interned string or a symbol.
@@ -88,6 +89,10 @@ type Shape struct {
 	// more than smallShapeSize properties keeps a table from the start.
 	flatBased bool
 
+	// plainData is set when every transition from root to this shape added a string-keyed
+	// property with FlagsData.
+	plainData bool
+
 	// branchSlots is, for a shared shape with more than one transition, the largest number of
 	// properties that objects were given after its own, up to maxInstanceSlots.
 	branchSlots uint8
@@ -106,8 +111,10 @@ type Shape struct {
 
 // deletion is the shared shape that deleting the property key from a shared shape gives.
 type deletion struct {
-	key   *Object
-	shape *Shape
+	key          *Object
+	shape        *Shape
+	slot         int32
+	configurable bool
 }
 
 // ShapeEntry is a property of a shape and where it is.
@@ -317,14 +324,16 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 		return t
 	}
 	t := &Shape{
-		Space:  s.Space,
-		Realm:  s.Realm,
-		Proto:  s.Proto,
-		Family: s.Family,
-		Parent: s,
-		Key:    key,
-		Flags:  flags,
-		Count:  s.Count + 1,
+		Space:     s.Space,
+		Realm:     s.Realm,
+		Proto:     s.Proto,
+		Family:    s.Family,
+		Parent:    s,
+		root:      s.root,
+		Key:       key,
+		Flags:     flags,
+		Count:     s.Count + 1,
+		plainData: s.plainData && flags == FlagsData && key.Kind == KindString,
 	}
 	if t.Count <= smallShapeSize {
 		t.Small = append(make([]ShapeEntry, 0, t.Count), s.Small...)
@@ -406,7 +415,10 @@ func (s *Shape) Without(key *Object) *Shape {
 	if s.deletion == nil {
 		s.deletion = &deletion{}
 	}
-	s.deletion.key, s.deletion.shape = key, t
+	s.deletion.key = key
+	s.deletion.shape = t
+	s.deletion.slot = p.Count - 1
+	s.deletion.configurable = p.Flags&FlagConfigurable != 0
 	return t
 }
 
@@ -492,13 +504,16 @@ func (sp *Space) NewShape(proto *Object, r *RealmPart, family shapeFamily) *Shap
 	if proto != nil {
 		sp.markPrototype(proto)
 	}
-	return &Shape{
-		Space:  sp,
-		Realm:  r,
-		Proto:  proto,
-		Family: family,
-		Small:  []ShapeEntry{},
+	s := &Shape{
+		Space:     sp,
+		Realm:     r,
+		Proto:     proto,
+		Family:    family,
+		Small:     []ShapeEntry{},
+		plainData: true,
 	}
+	s.root = s
+	return s
 }
 
 // ShapeFor returns the ordinary root shape in r for prototype proto, which may be nil.

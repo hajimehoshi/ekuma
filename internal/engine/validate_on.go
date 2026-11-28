@@ -326,13 +326,24 @@ func (ag *agent) checkInstr(s *execStep, pc int, regs []storage.Value) {
 	if reached && bad < 0 {
 		return
 	}
-	if second := bytecode.NextPC(code, s.pc); second < len(code) && canFuse(code[s.pc], code[second]) {
-		b, r := ag.fits(s, regs, pc, s.pc, second)
-		if r && b < 0 {
-			return
+	if second := bytecode.NextPC(code, s.pc); second < len(code) {
+		if canFuse(code[s.pc], code[second]) {
+			b, r := ag.fits(s, regs, pc, s.pc, second)
+			if r && b < 0 {
+				return
+			}
+			if r && !reached {
+				bad, reached = b, r
+			}
 		}
-		if r && !reached {
-			bad, reached = b, r
+		if third := bytecode.NextPC(code, second); third < len(code) && canFuse3(code[s.pc], code[second], code[third]) {
+			b, r := ag.fits3(s, regs, pc, s.pc, second, third)
+			if r && b < 0 {
+				return
+			}
+			if r && !reached {
+				bad, reached = b, r
+			}
 		}
 	}
 	switch {
@@ -361,8 +372,48 @@ func canFuse(first, second bytecode.Instr) bool {
 		return second.Op == bytecode.OpCall && second.B == first.A
 	case bytecode.OpIterNextPair:
 		return second.Op == bytecode.OpIterNext && second.B == first.B
+	case bytecode.OpNewObject:
+		return second.Op == bytecode.OpCopyProps && second.A == first.A
+	case bytecode.OpSetIndexInt, bytecode.OpSetIndexIntStrict:
+		return (second.Op == bytecode.OpSetIndexInt || second.Op == bytecode.OpSetIndexIntStrict) && second.A == first.A
+	case bytecode.OpInstanceof:
+		return (second.Op == bytecode.OpJumpIf || second.Op == bytecode.OpJumpIfNot) && second.B == first.A
 	}
 	return false
+}
+
+// canFuse3 reports whether the interpreter can consume three consecutive instructions as a
+// compound update without checking their intermediate state.
+func canFuse3(first, second, third bytecode.Instr) bool {
+	if second.Op != bytecode.OpAdd || second.B != first.A || second.C == first.A {
+		return false
+	}
+	switch first.Op {
+	case bytecode.OpGetIndexInt:
+		return (third.Op == bytecode.OpSetIndexInt || third.Op == bytecode.OpSetIndexIntStrict) &&
+			third.A == first.B && third.B == first.C && third.C == second.A
+	case bytecode.OpGetIndex:
+		return (third.Op == bytecode.OpSetIndex || third.Op == bytecode.OpSetIndexStrict) &&
+			third.A == first.B && third.B == first.C && third.C == second.A
+	case bytecode.OpGetProp:
+		return (third.Op == bytecode.OpSetProp || third.Op == bytecode.OpSetPropStrict) &&
+			third.A == first.B && third.C == second.A
+	}
+	return false
+}
+
+func (ag *agent) fits3(s *execStep, regs []storage.Value, to, first, second, third int) (bad int, reached bool) {
+	code := s.fp.Code
+	if to != bytecode.NextPC(code, third) {
+		return -1, false
+	}
+	for r := range regs {
+		if sameBits(s.regs[r], regs[r]) || bytecode.MayWrite(code, first, r) || bytecode.MayWrite(code, second, r) || bytecode.MayWrite(code, third, r) || ag.hasOpenUpval(s, r) {
+			continue
+		}
+		return r, true
+	}
+	return -1, true
 }
 
 // fits reports whether the instructions at first and second of the frame of s, or the one at
@@ -376,7 +427,7 @@ func (ag *agent) fits(s *execStep, regs []storage.Value, to, first, second int) 
 		continues = bytecode.CanContinueAt(code, first, to)
 	} else {
 		last = second
-		continues = to == bytecode.NextPC(code, second)
+		continues = bytecode.CanContinueAt(code, second, to)
 	}
 	handlerReg := -1
 	if !continues {

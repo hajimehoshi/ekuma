@@ -258,6 +258,185 @@ func (r *RealmPart) NewConcatenatedString(s wtf8.String, count ConcatCount) Valu
 	}
 }
 
+// NewTailString allocates a builder tail textObject from the realm's chunked slab.
+func (r *RealmPart) NewTailString(s wtf8.String, flags uint8, sb *strings.Builder) Value {
+	if len(r.tailSlab) == 0 {
+		r.tailSlab = make([]textObject, 64)
+	}
+	t := &r.tailSlab[0]
+	r.tailSlab = r.tailSlab[1:]
+	*t = textObject{
+		Kind:       KindString,
+		flags:      flags,
+		shape:      r.Shapes.String,
+		text:       s,
+		builder:    unsafe.Pointer(sb),
+		objectTail: &zeroTail,
+	}
+	return Value{O: newText(t)}
+}
+
+// ExtendTailASCII appends the unreversed ASCII string b to the builder tail a, updating a in place
+// when exclusive and ObjExclusive, or returning a new slab-allocated prefix-sharing tail view.
+func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, bool) {
+	if a.flags&(ObjASCIIKnown|ObjASCII|ObjReversed) != ObjASCIIKnown|ObjASCII {
+		return Value{}, false
+	}
+	sb := TailBuilder(a)
+	if sb == nil {
+		return Value{}, false
+	}
+	bo := b.O
+	if bo == nil || bo.Kind != KindString || bo.flags&ObjReversed != 0 {
+		return Value{}, false
+	}
+	bLen := len(bo.Text())
+	if bLen == 0 {
+		return Value{O: a}, true
+	}
+	if bLen > MaxStringLength-len(a.Text()) {
+		return Value{}, false
+	}
+	switch {
+	case bLen == 1:
+		data := math.Float64bits(b.N)
+		if data >= 0x80 {
+			return Value{}, false
+		}
+		sb.WriteByte(byte(data))
+	case bLen <= shortstrings.MaxBytes:
+		data := math.Float64bits(b.N)
+		if !shortstrings.IsASCII(data) {
+			return Value{}, false
+		}
+		bytes := shortstrings.Bytes(data)
+		sb.Write(bytes[:bLen])
+	default:
+		if bo.flags&(ObjASCIIKnown|ObjASCII) != ObjASCIIKnown|ObjASCII {
+			return Value{}, false
+		}
+		sb.WriteString(string(bo.Text()))
+	}
+	if exclusive && a.flags&ObjExclusive != 0 {
+		a.SetText(wtf8.String(sb.String()))
+		return Value{O: a}, true
+	}
+	a.ClearBuilder()
+	return r.NewTailString(wtf8.String(sb.String()), ObjASCIIKnown|ObjASCII, sb), true
+}
+
+// ConcatASCIIStringsFromArray joins first and the elements of the plain dense array arr when all
+// parts are unreversed ASCII strings, using a single-pass stack buffer for results <= 256 bytes.
+func (r *RealmPart) ConcatASCIIStringsFromArray(first Value, arr *Object) (Value, bool) {
+	if arr.Kind != KindArray || arr.flags&(ObjSparse|ObjExotic) != 0 || arr.isPacked() || int(arr.length) != len(arr.elems) {
+		return Value{}, false
+	}
+	return r.concatASCIIParts(first, true, arr.elems)
+}
+
+func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) (Value, bool) {
+	var buf [256]byte
+	written := 0
+	appendPart := func(v Value) (int, bool) {
+		o := v.O
+		if o == nil || o.Kind != KindString || o.flags&ObjReversed != 0 {
+			return -1, false
+		}
+		m := len(o.Text())
+		if m == 0 {
+			return 0, true
+		}
+		if m <= shortstrings.MaxBytes {
+			data := math.Float64bits(v.N)
+			if !shortstrings.IsASCII(data) {
+				return -1, false
+			}
+			if written+m > len(buf) {
+				return m, false
+			}
+			if m == 1 {
+				buf[written] = byte(data)
+			} else if written+8 <= len(buf) {
+				binary.LittleEndian.PutUint64(buf[written:], data)
+			} else {
+				b := shortstrings.Bytes(data)
+				copy(buf[written:], b[:m])
+			}
+			written += m
+			return m, true
+		}
+		if o.flags&(ObjASCIIKnown|ObjASCII) != ObjASCIIKnown|ObjASCII {
+			return -1, false
+		}
+		if written+m > len(buf) {
+			return m, false
+		}
+		copy(buf[written:], o.Text())
+		written += m
+		return m, true
+	}
+
+	overflowIdx := -1
+	if hasFirst {
+		m, ok := appendPart(first)
+		if !ok {
+			if m < 0 {
+				return Value{}, false
+			}
+			overflowIdx = -2
+		}
+	}
+	if overflowIdx == -1 {
+		for i, e := range elems {
+			m, ok := appendPart(e)
+			if !ok {
+				if m < 0 {
+					return Value{}, false
+				}
+				overflowIdx = i
+				break
+			}
+		}
+	}
+	if overflowIdx == -1 {
+		return r.NewASCIIStringBytes(buf[:written]), true
+	}
+	// Overflowed 256-byte stack buffer: validate remaining parts and build into exact-sized slice.
+	total := int64(written)
+	startIdx := overflowIdx
+	if overflowIdx == -2 {
+		total += int64(len(first.O.Text()))
+		startIdx = 0
+	}
+	for _, e := range elems[startIdx:] {
+		if !flatASCIIString(e) {
+			return Value{}, false
+		}
+		total += int64(len(e.O.Text()))
+		if total > MaxStringLength {
+			return Value{}, false
+		}
+	}
+	out := make([]byte, total)
+	pos := copy(out, buf[:written])
+	if overflowIdx == -2 {
+		pos += copy(out[pos:], first.O.Text())
+	}
+	for _, e := range elems[startIdx:] {
+		m := len(e.O.Text())
+		if m == 0 {
+			continue
+		}
+		if m <= shortstrings.MaxBytes {
+			b := shortstrings.Bytes(math.Float64bits(e.N))
+			pos += copy(out[pos:], b[:m])
+		} else {
+			pos += copy(out[pos:], e.O.Text())
+		}
+	}
+	return r.newLongASCIIString(wtf8.String(unsafe.String(&out[0], len(out)))), true
+}
+
 // NewBufferedString returns a string with its builder, a *strings.Builder or, for a string
 // marked ObjReversed, a *ReversedBuilder, and optional UTF-16 metadata.
 func (r *RealmPart) NewBufferedString(s wtf8.String, flags uint8, builder any, meta *ObjectMeta) Value {

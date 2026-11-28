@@ -363,7 +363,11 @@ func (p *weakPrims) rebuild(recent int, shrink bool) {
 	size := len(p.slots)
 	switch {
 	case live*2 >= size:
-		size = max(minWeakPrimSlots, 2*size)
+		if size <= 256 {
+			size = max(minWeakPrimSlots, 4*size)
+		} else {
+			size = 2 * size
+		}
 	case shrink && p.oversized(live+recent):
 		// The smallest power of two above twice the entries and insertions.
 		size = max(minWeakPrimSlots, 1<<bits.Len(uint(2*(live+recent))))
@@ -421,18 +425,41 @@ func (p *weakPrims) check() {
 	}
 }
 
+// grow rehashes the entries into a larger slot array without sweeping weak keys.
+// Callers use it only for small tables with no deleted entries.
+func (p *weakPrims) grow() {
+	size := 2 * len(p.slots)
+	if len(p.slots) <= 256 {
+		size = 4 * len(p.slots)
+	}
+	p.slots = make([]int, size)
+	mask := size - 1
+	for index := range p.count {
+		entry := p.at(index)
+		slot := int(entry.hash) & mask
+		for p.slots[slot] != 0 {
+			slot = (slot + 1) & mask
+		}
+		p.slots[slot] = index + 1
+	}
+}
+
 func (p *weakPrims) set(ex *weakExtra, v Value) {
 	if len(p.slots) == 0 {
 		p.rebuild(0, false)
 	}
 	slot, found := p.probe(ex.key, ex.keyHash)
 	if !found && p.slots[slot] == 0 && p.count >= weakPrimRoom(len(p.slots)) {
-		var recent int
-		var shrink bool
-		if len(p.slots) > minShrinkWeakPrimSlots {
-			recent, shrink = p.usage.recentInserts()
+		if len(p.slots) < 2048 && p.deleted == 0 {
+			p.grow()
+		} else {
+			var recent int
+			var shrink bool
+			if len(p.slots) > minShrinkWeakPrimSlots {
+				recent, shrink = p.usage.recentInserts()
+			}
+			p.rebuild(recent, shrink)
 		}
-		p.rebuild(recent, shrink)
 		slot, _ = p.probe(ex.key, ex.keyHash)
 	}
 	kind := KindUndefined

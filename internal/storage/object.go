@@ -73,6 +73,13 @@ const SharedElems = PinnedGlobalSlots << 1
 // float64 values in the slice header of [objectTail.elems].
 const PackedNums = SharedElems << 1
 
+// PackedInts is the bit of [Object.Pinned] that marks arrays whose elements are stored as
+// int32 values in the slice header of [objectTail.elems].
+const PackedInts = PackedNums << 1
+
+// PackedMask matches either packed numeric array representation.
+const PackedMask = PackedNums | PackedInts
+
 // class distinguishes the built-in objects that have internal state or exotic behavior.
 type class uint8
 
@@ -490,11 +497,92 @@ func NewInstance(s *Shape) *Object {
 	return o
 }
 
+func ctorFieldVal(f CtorField, args []Value) Value {
+	switch f.Kind {
+	case CtorFieldParam:
+		if int(f.Param) < len(args) {
+			return args[f.Param]
+		}
+		return Undefined
+	case CtorFieldParamOrDefault:
+		if int(f.Param) < len(args) && args[f.Param].O != nil {
+			return args[f.Param]
+		}
+		return f.Val
+	}
+	return f.Val
+}
+
+// NewSimpleInstance creates an instance directly at finalShape with fields populated from args.
+func NewSimpleInstance(finalShape *Shape, fields []CtorField, args []Value) *Object {
+	nf := len(fields)
+	if finalShape.Transitions.only == nil && finalShape.Transitions.empty() {
+		if nf == 2 {
+			w := &objectWith[[2]Value]{
+				storage: [2]Value{
+					ctorFieldVal(fields[0], args),
+					ctorFieldVal(fields[1], args),
+				},
+			}
+			o := w.Init()
+			o.Kind = KindObject
+			o.Pinned = PinnedSlots | PinnedElems
+			o.shape = finalShape
+			o.InitSlots(w.storage[:])
+			return o
+		}
+		if nf == 3 {
+			w := &objectWith[[3]Value]{
+				storage: [3]Value{
+					ctorFieldVal(fields[0], args),
+					ctorFieldVal(fields[1], args),
+					ctorFieldVal(fields[2], args),
+				},
+			}
+			o := w.Init()
+			o.Kind = KindObject
+			o.Pinned = PinnedSlots | PinnedElems
+			o.shape = finalShape
+			o.InitSlots(w.storage[:])
+			return o
+		}
+	}
+	room := nf
+	for t := finalShape; room < maxInstanceSlots; t = t.Transitions.only {
+		if t.Transitions.only == nil {
+			if !t.Transitions.empty() {
+				room += int(t.branchSlots)
+			}
+			break
+		}
+		room++
+	}
+	o, slots := NewObjectWithStorage(min(max(room, nf), maxInstanceSlots))
+	o.Kind = KindObject
+	o.shape = finalShape
+	for i, f := range fields {
+		slots[i] = ctorFieldVal(f, args)
+	}
+	o.InitSlots(slots[:nf])
+	return o
+}
+
 // NewEmptyObjectWithRoom returns a new empty ordinary object whose prototype is %Object.prototype%,
 // with room for n properties.
 func (r *RealmPart) NewEmptyObjectWithRoom(n int) *Object {
 	o, slots := NewObjectWithStorage(n)
 	o.Kind = KindObject
+	o.shape = r.Shapes.Object
+	o.InitSlots(slots[:0])
+	return o
+}
+
+// NewOrdinaryObjectWithTailRoom returns a new empty ordinary object with an inline objectTail
+// and inline room for n named properties, avoiding a second allocation when elements are added.
+func (r *RealmPart) NewOrdinaryObjectWithTailRoom(n int) *Object {
+	o, slots := NewTailObjectWithStorage(n)
+	o.Kind = KindObject
+	o.Pinned &^= PinnedElems
 	o.shape = r.Shapes.Object
 	o.InitSlots(slots[:0])
 	return o

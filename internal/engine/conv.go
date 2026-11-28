@@ -90,9 +90,9 @@ func (cx *ExecutionContext) ToNumber(v storage.Value) float64 {
 	case storage.KindTrue:
 		return 1
 	case storage.KindString:
-		if len(o.Text()) <= shortstrings.MaxBytes {
-			if n, ok := shortstrings.ParseDecimal(math.Float64bits(v.N), len(o.Text())); ok {
-				return float64(n)
+		if n := len(o.Text()); n > 0 && n <= shortstrings.MaxBytes {
+			if f, ok := shortstrings.ParseShortFloat(math.Float64bits(v.N), n); ok {
+				return f
 			}
 		}
 		return numconv.StringToNumber(v.Str(), cx.Poll)

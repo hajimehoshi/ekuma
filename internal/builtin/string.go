@@ -135,7 +135,7 @@ func initString(cx *engine.ExecutionContext) {
 	method(cx, proto, "slice", 2, nativeStringSlice)
 	method(cx, proto, "substring", 2, nativeStringSubstring)
 	method(cx, proto, "substr", 2, nativeStringSubstr)
-	method(cx, proto, "concat", 1, nativeStringConcat)
+	cx.SetIntrinsic(storage.IntrinsicStringPrototypeConcat, method(cx, proto, "concat", 1, nativeStringConcat))
 	method(cx, proto, "repeat", 1, nativeStringRepeat)
 	method(cx, proto, "padStart", 1, nativeStringPadStart)
 	method(cx, proto, "padEnd", 1, nativeStringPadEnd)

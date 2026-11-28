@@ -209,6 +209,61 @@ func (cx *ExecutionContext) concatReversed(a storage.Value, x wtf8.String, b sto
 
 // ConcatStrings returns the concatenation of the strings parts.
 func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
+	if len(parts) >= 2 && storage.TailBuilder(parts[0].O) == nil {
+		var buf [storage.MaxStackConcatBytes]byte
+		var written, nonEmpty int
+		last := -1
+		fast := true
+		for idx, p := range parts {
+			o := p.O
+			nbytes := len(o.Text())
+			if nbytes == 0 {
+				continue
+			}
+			if o.Flags()&storage.ObjReversed != 0 || written+nbytes > len(buf) {
+				fast = false
+				break
+			}
+			if nbytes == 1 {
+				buf[written] = byte(math.Float64bits(p.N))
+				written++
+			} else if nbytes <= shortstrings.MaxBytes {
+				data := math.Float64bits(p.N)
+				if nbytes >= 3 && !shortstrings.IsASCII(data) {
+					fast = false
+					break
+				}
+				b := shortstrings.Bytes(data)
+				copy(buf[written:], b[:nbytes])
+				written += nbytes
+			} else {
+				if o.Flags()&(storage.ObjASCIIKnown|storage.ObjASCII) != storage.ObjASCIIKnown|storage.ObjASCII {
+					fast = false
+					break
+				}
+				copy(buf[written:], o.Text())
+				written += nbytes
+			}
+			nonEmpty++
+			last = idx
+		}
+		if fast {
+			switch nonEmpty {
+			case 0:
+				return cx.Strings.Empty
+			case 1:
+				return parts[last]
+			}
+			if written <= shortstrings.MaxBytes {
+				return cx.ShortString(wtf8.String(buf[:written]))
+			}
+			ca := parts[0].O.ExtConcatCount()
+			cb := parts[len(parts)-1].O.ExtConcatCount()
+			if written < storage.MinBufferedLength || ca.Appends() < storage.BufferAfter && cb.Prepends() < storage.BufferAfter {
+				return cx.memoizedConcat(&buf, written, storage.NextCount(ca, cb))
+			}
+		}
+	}
 	var n, nonEmpty, previousBytes int
 	var needsUnpacking bool
 	var flags uint8
@@ -302,7 +357,12 @@ func (cx *ExecutionContext) concatSmall(parts []storage.Value, n int, count stor
 	var written int
 	if needsUnpacking {
 		for _, p := range parts {
-			written += copy(buf[written:], p.RawString())
+			if nbytes := len(p.O.Text()); nbytes <= shortstrings.MaxBytes {
+				b := shortstrings.Bytes(math.Float64bits(p.N))
+				written += copy(buf[written:], b[:nbytes])
+			} else {
+				written += copy(buf[written:], p.O.Text())
+			}
 		}
 	} else {
 		for _, p := range parts {
@@ -406,7 +466,7 @@ func (cx *ExecutionContext) newTail(sb *strings.Builder, ascii bool) storage.Val
 	if ascii {
 		flags |= storage.ObjASCII
 	}
-	return cx.NewBufferedString(wtf8.String(sb.String()), flags, sb, nil)
+	return cx.NewTailString(wtf8.String(sb.String()), flags, sb)
 }
 
 // extendTail returns the contents of sb as the string that becomes its tail in place of the
@@ -428,6 +488,9 @@ func (cx *ExecutionContext) extendTail(a *storage.Object, sb *strings.Builder, a
 		if m.Length != 0 {
 			meta.Length = m.Length + int32(wtf8.Len(s[len(a.Text()):]))
 		}
+	}
+	if meta == nil {
+		return cx.NewTailString(s, flags, sb)
 	}
 	return cx.NewBufferedString(s, flags, sb, meta)
 }

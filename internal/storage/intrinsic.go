@@ -136,6 +136,7 @@ const (
 	// The initial values of these functions are what the engine treats specially.
 	IntrinsicFunctionPrototypeCall
 	IntrinsicFunctionPrototypeApply
+	IntrinsicStringPrototypeConcat
 	IntrinsicEval
 	IntrinsicFunctionPrototypeHasInstance
 	IntrinsicArrayPrototypeValues
@@ -149,6 +150,9 @@ const (
 	IntrinsicArrayPrototypeToString
 	IntrinsicRegExpPrototypeExec
 	IntrinsicMapPrototypeSet
+	IntrinsicMapPrototypeGet
+	IntrinsicMapPrototypeHas
+	IntrinsicMapPrototypeDelete
 	IntrinsicMapPrototypeEntries
 	IntrinsicMapIteratorPrototypeNext
 	IntrinsicSetPrototypeAdd
@@ -156,10 +160,14 @@ const (
 	IntrinsicSetPrototypeValues
 	IntrinsicSetIteratorPrototypeNext
 	IntrinsicWeakMapPrototypeSet
+	IntrinsicWeakMapPrototypeGet
+	IntrinsicWeakMapPrototypeHas
+	IntrinsicWeakMapPrototypeDelete
 	IntrinsicWeakSetPrototypeAdd
 
 	// The functions that the engine calls.
 	IntrinsicJSONParse
+	IntrinsicDateNow
 
 	intrinsicCount
 )

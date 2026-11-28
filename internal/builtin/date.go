@@ -131,7 +131,8 @@ func initDate(cx *engine.ExecutionContext) {
 
 	ctor := constructor(cx, "Date", 7, storage.IntrinsicDatePrototype, nativeDateConstructor)
 
-	method(cx, ctor, "now", 0, nativeDateNow)
+	now := method(cx, ctor, "now", 0, nativeDateNow)
+	cx.SetIntrinsic(storage.IntrinsicDateNow, now)
 	method(cx, ctor, "parse", 1, nativeDateParse)
 	method(cx, ctor, "UTC", 7, nativeDateUTC)
 

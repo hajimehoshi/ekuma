@@ -40,9 +40,9 @@ type Space struct {
 
 	sparseIndices sparseIndexCache
 
-	// IndexStrings holds the strings of the smallest array indices that were made, by index,
-	// and nil for the others.
-	IndexStrings []*Object
+	// IndexStrings holds the pre-packed strings of the smallest array indices that were made, by
+	// index, and zero values for the others.
+	IndexStrings []Value
 
 	// SymbolShape is the shape of the symbols of the agent. It records the space that they belong
 	// to, and no lookup starts from it.

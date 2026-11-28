@@ -50,10 +50,11 @@ var protoReads = useCounts{
 		"agent.execFast": 5,
 	},
 	protoKnown: {
-		"ExecutionContext.getNamedAtSite": 1,
-		"propCache.rememberRead":          1,
-		"realmPart.arrayProtoPlain":       2,
-		"realmPart.newElementsPlain":      1,
+		"ExecutionContext.getNamedAtSite":  1,
+		"propCache.rememberRead":           1,
+		"realmPart.arrayProtoPlain":        2,
+		"realmPart.newElementsPlain":       1,
+		"realmPart.newObjectElementsPlain": 1,
 	},
 	protoRaw: {
 		"diagnosticDataProperty": 1,
