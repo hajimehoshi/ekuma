@@ -467,7 +467,10 @@ type Instr struct {
 
 	// Accumulate allows an OpAdd with a == b to grow a BigInt owned by a in place.
 	Accumulate bool
-	A, B, C    int32
+
+	// FuseCompound allows the interpreter to fuse a 3-instruction sequence starting here.
+	FuseCompound bool
+	A, B, C      int32
 }
 
 // Handler is a region of code whose exceptions are caught.

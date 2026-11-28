@@ -15,18 +15,18 @@ import (
 var rawStoreCalls = map[string]map[string]int{
 	"ExtendElems": {"agent.execFast": 8},
 	"ExtendNums":  {"agent.execFast": 6},
-	"ExtendInts":  {"agent.execFast": 6},
+	"ExtendInts":  {"agent.execFast": 5},
 	"ExtendSlots": {"agent.execFast": 2},
 	"ElemRef":     {"agent.execFast": 2},
 	"SetElem":     {"agent.execFast": 11},
 	"SetNum":      {"agent.execFast": 8},
-	"SetInt":      {"agent.execFast": 6},
+	"SetInt":      {"agent.execFast": 5},
 	"SetFlags":    {"agent.exec": 1},
-	"SetLength":   {"agent.exec": 1, "agent.execFast": 15},
+	"SetLength":   {"agent.exec": 1, "agent.execFast": 14},
 	"SetShape":    {"agent.exec": 6, "agent.execFast": 2},
 	"SetSlot":     {"agent.execFast": 4},
-	"Nums":        {"agent.execFast": 6},
-	"Ints":        {"agent.execFast": 6},
+	"Nums":        {"agent.execFast": 9},
+	"Ints":        {"agent.execFast": 9},
 	"SlotRef":     {"agent.execFast": 3},
 }
 

@@ -112,6 +112,7 @@ func (f *Func) MarkFusions() {
 	for pc := range f.Code {
 		first := &f.Code[pc]
 		first.FuseNext = pc+1 < len(f.Code) && fusionPair(*first, f.Code[pc+1], pc)
+		first.FuseCompound = pc+2 < len(f.Code) && fusionTriple(*first, f.Code[pc+1], f.Code[pc+2])
 	}
 }
 
@@ -124,6 +125,28 @@ func fusionPair(first, second Instr, pc int) bool {
 			(second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A)
 	case OpInc, OpDec, OpPostInc, OpPostDec, OpIncUpval, OpDecUpval, OpAddK, OpSubK:
 		return (second.Op == OpJump || second.Op >= OpLoopIf && second.Op <= OpLoopGeK) && int(second.A) <= pc
+	case OpSetIndexInt, OpSetIndexIntStrict:
+		return (second.Op == OpSetIndexInt || second.Op == OpSetIndexIntStrict) && second.A == first.A
+	}
+	return false
+}
+
+func fusionTriple(first, second, third Instr) bool {
+	switch first.Op {
+	case OpGetProp:
+		return second.Op == OpAdd && second.B == first.A && second.C != first.A &&
+			second.A != first.B && first.A != first.B &&
+			(third.Op == OpSetProp || third.Op == OpSetPropStrict) && third.A == first.B && third.C == second.A
+	case OpGetIndex:
+		return second.Op == OpAdd && second.B == first.A && second.C != first.A &&
+			second.A != first.B && first.A != first.B && second.A != first.C && first.A != first.C &&
+			(third.Op == OpSetIndex || third.Op == OpSetIndexStrict) && third.A == first.B && third.B == first.C && third.C == second.A
+	case OpGetIndexInt:
+		return second.Op == OpAdd && second.B == first.A && second.C != first.A &&
+			second.A != first.B && first.A != first.B &&
+			(third.Op == OpSetIndexInt || third.Op == OpSetIndexIntStrict) && third.A == first.B && third.B == first.C && third.C == second.A
+	case OpInstanceof:
+		return second.Op == OpExtra && (third.Op == OpJumpIf || third.Op == OpJumpIfNot) && third.B == first.A
 	}
 	return false
 }

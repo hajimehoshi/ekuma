@@ -51,12 +51,11 @@ func (e *CacheEntry) SetInherited(s *Shape, kind uint8, epoch uint32) {
 	}
 }
 
-// PropCache holds two inline entries plus an optional 4-slot polymorphic cache for a property
-// access site, and records additional receiver shapes for named reads.
+// PropCache holds two inline entries for a property access site and records additional
+// receiver shapes (including a 4-slot polymorphic cache) in Reads.
 type PropCache struct {
 	CacheEntry
 	Second CacheEntry
-	Poly   *[4]CacheEntry
 	Reads  *namedReads
 }
 
@@ -79,7 +78,8 @@ func (c *PropCache) EntryPoly(s *Shape) *CacheEntry {
 	if c.Second.Shape == s {
 		return &c.Second
 	}
-	if p := c.Poly; p != nil {
+	if r := c.Reads; r != nil && r.Poly != nil {
+		p := r.Poly
 		if p[0].Shape == s {
 			return &p[0]
 		}
@@ -99,6 +99,7 @@ func (c *PropCache) EntryPoly(s *Shape) *CacheEntry {
 // namedReads holds the locations of properties read at a site with several receiver shapes.
 // Its entries do not keep the shapes, their prototypes or their property values alive.
 type namedReads struct {
+	Poly   *[4]CacheEntry
 	Space  *Space
 	Epoch  uint32
 	Shapes map[uint32]namedRead
@@ -133,10 +134,15 @@ func (c *PropCache) Keep(shape *Shape) bool {
 	}
 	previous := c.Second.Shape
 	if previous != nil && previous != shape && previous != c.Shape {
-		p := c.Poly
+		r := c.Reads
+		if r == nil {
+			r = &namedReads{}
+			c.Reads = r
+		}
+		p := r.Poly
 		if p == nil {
 			p = new([4]CacheEntry)
-			c.Poly = p
+			r.Poly = p
 		}
 		// Keep Poly deduplicated and shift displaced entry to front.
 		idx := 3
@@ -171,6 +177,8 @@ func (c *PropCache) RememberRead(sp *Space, start, holder *Object, p Prop) {
 			Shapes: make(map[uint32]namedRead),
 		}
 		c.Reads = r
+	} else if r.Shapes == nil {
+		r.Shapes = make(map[uint32]namedRead)
 	}
 	if r.Space != sp || r.Epoch != sp.ProtoEpoch || len(r.Shapes) >= 64 {
 		clear(r.Shapes)

@@ -235,11 +235,14 @@ func (v *validator) instr(pc int, in Instr) error {
 	if in.FuseNext && (pc+1 >= len(v.f.Code) || !fusionPair(in, v.f.Code[pc+1], pc)) {
 		return v.errorf(pc, ErrSequence, "invalid instruction for fusion")
 	}
+	if in.FuseCompound && (pc+2 >= len(v.f.Code) || !fusionTriple(in, v.f.Code[pc+1], v.f.Code[pc+2])) {
+		return v.errorf(pc, ErrSequence, "invalid instruction for compound fusion")
+	}
 	ops := &opcodes[in.Op].operands
 	var x Instr
 	if ops.Extra {
 		x = v.f.Code[pc+1]
-		if x.FuseNext {
+		if x.FuseNext || x.FuseCompound {
 			return v.errorf(pc, ErrSequence, "extra word has a fusion hint")
 		}
 		if x.C != 0 {
