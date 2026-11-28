@@ -123,17 +123,27 @@ func (t *Table) checkIndex() error {
 	for i := range slotOfEntry {
 		slotOfEntry[i] = -1
 	}
+	used, tombs := 0, 0
 	for s, sl := range t.slots {
-		if sl.index < 0 {
+		if sl.index == 0 {
 			continue
 		}
-		if int(sl.index) >= t.n {
-			return fmt.Errorf("slot %d locates the entry %d of %d", s, sl.index, t.n)
+		used++
+		if sl.index < 0 {
+			tombs++
+			continue
 		}
-		if o := slotOfEntry[sl.index]; o >= 0 {
-			return fmt.Errorf("slots %d and %d locate the entry %d", o, s, sl.index)
+		idx := int(sl.index - 1)
+		if idx >= t.n {
+			return fmt.Errorf("slot %d locates the entry %d of %d", s, idx, t.n)
 		}
-		slotOfEntry[sl.index] = s
+		if o := slotOfEntry[idx]; o >= 0 {
+			return fmt.Errorf("slots %d and %d locate the entry %d", o, s, idx)
+		}
+		slotOfEntry[idx] = s
+	}
+	if t.slotUsed != used || t.tombs != tombs {
+		return fmt.Errorf("slotUsed = %d and tombs = %d, want %d and %d", t.slotUsed, t.tombs, used, tombs)
 	}
 
 	strs, objs := 0, 0
@@ -173,7 +183,7 @@ func (t *Table) checkIndex() error {
 		}
 		mask := len(t.slots) - 1
 		for p := int(h) & mask; p != s; p = (p + 1) & mask {
-			if t.slots[p].index < 0 {
+			if t.slots[p].index == 0 {
 				return fmt.Errorf("the empty slot %d cuts the entry %d off", p, i)
 			}
 		}

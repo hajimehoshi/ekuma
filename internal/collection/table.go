@@ -29,14 +29,19 @@ const minDeleted = 8
 const minShrinkEntries = 64
 
 // blockShift is the base-2 logarithm of blockSize.
-const blockShift = 6
+const blockShift = 7
 
 // blockSize is the number of entries of a block. A table that has room for at most blockSize
 // entries keeps them in one slice instead of blocks.
 const blockSize = 1 << blockShift
 
 // minSlots is the smallest number of slots of an indexed table.
-const minSlots = 8
+const minSlots = 32
+
+const (
+	slotEmpty   int32 = 0
+	slotDeleted int32 = -1
+)
 
 // shortKeyBytes is the length in bytes up to which the slots locate a string key.
 const shortKeyBytes = 16
@@ -75,9 +80,11 @@ type Table struct {
 
 	// slots is an open-addressing table of the entries whose keys are numbers, strings of at
 	// most shortKeyBytes bytes or BigInts, probed linearly from the hash of a key. Its length
-	// is a power of two of at least twice the capacity of the storage of the entries. The slot
-	// of a deleted entry stays until the slots are rebuilt.
-	slots []slot
+	// is a power of two of at least twice the capacity of the storage of the entries. Live
+	// entries store index+1; 0 is empty and -1 is deleted.
+	slots    []slot
+	slotUsed int
+	tombs    int
 
 	// strs maps the longer strings to the indices of their entries by their contents, and objs
 	// every other key by identity.
@@ -135,7 +142,11 @@ func (t *Table) capacity() int {
 // grow adds room for at least one more entry.
 func (t *Table) grow() {
 	if t.blocks == nil && len(t.small) < blockSize {
-		t.resizeSmall(min(max(2*len(t.small), 1), blockSize))
+		next := 4 * len(t.small)
+		if next == 0 {
+			next = 1
+		}
+		t.resizeSmall(min(next, blockSize))
 		return
 	}
 	t.toBlocks()
@@ -352,22 +363,36 @@ func hashKey(k storage.Value) uint32 {
 }
 
 // probeNumber looks for the live entry with the number key whose [numberKey] is n and whose
-// hash is h. It returns the index of the entry, or -1 and the empty slot where the probe ended.
+// hash is h. It returns the index of the entry and its slot, or -1 and the slot where an
+// insertion should place it.
 func (t *Table) probeNumber(n uint64, h uint32) (int, uint32) {
 	slots, small, blocks := t.slots, t.small, t.blocks
 	mask := uint32(len(slots) - 1)
+	var firstTomb uint32
+	hasTomb := false
 	// The hash is compared first, so that a probe reads the entries only for a likely match.
 	// The number keys are stored as numberKey returns them.
 	for s := h & mask; ; s = (s + 1) & mask {
 		sl := slots[s]
-		if sl.index < 0 {
+		if sl.index == 0 {
+			if hasTomb {
+				return -1, firstTomb
+			}
 			return -1, s
+		}
+		if sl.index < 0 {
+			if !hasTomb {
+				firstTomb = s
+				hasTomb = true
+			}
+			continue
 		}
 		if sl.hash != h {
 			continue
 		}
-		if a := entryAt(small, blocks, int(sl.index)).key; a.IsNumber() && math.Float64bits(a.Number()) == n {
-			return int(sl.index), 0
+		idx := int(sl.index - 1)
+		if a := entryAt(small, blocks, idx).key; a.IsNumber() && math.Float64bits(a.Number()) == n {
+			return idx, s
 		}
 	}
 }
@@ -376,16 +401,29 @@ func (t *Table) probeNumber(n uint64, h uint32) (int, uint32) {
 func (t *Table) probeShortString(data uint64, n int, h uint32) (int, uint32) {
 	slots, small, blocks := t.slots, t.small, t.blocks
 	mask := uint32(len(slots) - 1)
+	var firstTomb uint32
+	hasTomb := false
 	for s := h & mask; ; s = (s + 1) & mask {
 		sl := slots[s]
-		if sl.index < 0 {
+		if sl.index == 0 {
+			if hasTomb {
+				return -1, firstTomb
+			}
 			return -1, s
+		}
+		if sl.index < 0 {
+			if !hasTomb {
+				firstTomb = s
+				hasTomb = true
+			}
+			continue
 		}
 		if sl.hash != h {
 			continue
 		}
-		if b, length, ok := entryAt(small, blocks, int(sl.index)).key.PackedShortString(); ok && b == data && length == n {
-			return int(sl.index), 0
+		idx := int(sl.index - 1)
+		if b, length, ok := entryAt(small, blocks, idx).key.PackedShortString(); ok && b == data && length == n {
+			return idx, s
 		}
 	}
 }
@@ -394,16 +432,29 @@ func (t *Table) probeShortString(data uint64, n int, h uint32) (int, uint32) {
 func (t *Table) probeBigInt64(x int64, h uint32) (int, uint32) {
 	slots, small, blocks := t.slots, t.small, t.blocks
 	mask := uint32(len(slots) - 1)
+	var firstTomb uint32
+	hasTomb := false
 	for s := h & mask; ; s = (s + 1) & mask {
 		sl := slots[s]
-		if sl.index < 0 {
+		if sl.index == 0 {
+			if hasTomb {
+				return -1, firstTomb
+			}
 			return -1, s
+		}
+		if sl.index < 0 {
+			if !hasTomb {
+				firstTomb = s
+				hasTomb = true
+			}
+			continue
 		}
 		if sl.hash != h {
 			continue
 		}
-		if y, ok := entryAt(small, blocks, int(sl.index)).key.BigInt64(); ok && y == x {
-			return int(sl.index), 0
+		idx := int(sl.index - 1)
+		if y, ok := entryAt(small, blocks, idx).key.BigInt64(); ok && y == x {
+			return idx, s
 		}
 	}
 }
@@ -412,16 +463,29 @@ func (t *Table) probeBigInt64(x int64, h uint32) (int, uint32) {
 func (t *Table) probe(k storage.Value, h uint32) (int, uint32) {
 	slots, small, blocks := t.slots, t.small, t.blocks
 	mask := uint32(len(slots) - 1)
+	var firstTomb uint32
+	hasTomb := false
 	for s := h & mask; ; s = (s + 1) & mask {
 		sl := slots[s]
-		if sl.index < 0 {
+		if sl.index == 0 {
+			if hasTomb {
+				return -1, firstTomb
+			}
 			return -1, s
+		}
+		if sl.index < 0 {
+			if !hasTomb {
+				firstTomb = s
+				hasTomb = true
+			}
+			continue
 		}
 		if sl.hash != h {
 			continue
 		}
-		if storage.IsStrictlyEqual(entryAt(small, blocks, int(sl.index)).key, k) {
-			return int(sl.index), 0
+		idx := int(sl.index - 1)
+		if storage.IsStrictlyEqual(entryAt(small, blocks, idx).key, k) {
+			return idx, s
 		}
 	}
 }
@@ -476,6 +540,8 @@ func (t *Table) reindex() {
 	clear(t.strs)
 	clear(t.objs)
 	t.slots = emptySlots(t.slots, slotCount(t.capacity()))
+	t.slotUsed = 0
+	t.tombs = 0
 	mask := uint32(len(t.slots) - 1)
 	for i := range t.n {
 		e := t.at(i)
@@ -484,13 +550,14 @@ func (t *Table) reindex() {
 		case hashed(e.key):
 			h := hashKey(e.key)
 			s := h & mask
-			for t.slots[s].index >= 0 {
+			for t.slots[s].index != 0 {
 				s = (s + 1) & mask
 			}
 			t.slots[s] = slot{
 				hash:  h,
-				index: int32(i),
+				index: int32(i + 1),
 			}
+			t.slotUsed++
 		default:
 			t.mapIndex(e.key, i)
 		}
@@ -502,17 +569,24 @@ func (t *Table) reindex() {
 // calls for.
 func (t *Table) growSlots() {
 	old := t.slots
-	t.slots = emptySlots(nil, slotCount(t.capacity()))
+	want := slotCount(t.capacity())
+	if len(old) > 0 && len(old) <= 256 && want < 4*len(old) {
+		want = 4 * len(old)
+	}
+	t.slots = emptySlots(nil, want)
+	t.slotUsed = 0
+	t.tombs = 0
 	mask := uint32(len(t.slots) - 1)
 	for _, sl := range old {
-		if sl.index < 0 || t.at(int(sl.index)).deleted() {
+		if sl.index <= 0 || t.at(int(sl.index-1)).deleted() {
 			continue
 		}
 		s := sl.hash & mask
-		for t.slots[s].index >= 0 {
+		for t.slots[s].index != 0 {
 			s = (s + 1) & mask
 		}
 		t.slots[s] = sl
+		t.slotUsed++
 	}
 }
 
@@ -521,15 +595,10 @@ func (t *Table) growSlots() {
 func emptySlots(slots []slot, n int) []slot {
 	if cap(slots) >= n && cap(slots) <= 2*n {
 		slots = slots[:n]
-	} else {
-		slots = make([]slot, n)
+		clear(slots)
+		return slots
 	}
-	for i := range slots {
-		slots[i] = slot{
-			index: -1,
-		}
-	}
-	return slots
+	return make([]slot, n)
 }
 
 // Get returns the value of the entry with the key k.
@@ -605,9 +674,14 @@ func (t *Table) appendHashed(k, v storage.Value, h, s uint32) {
 		key:   k,
 		value: v,
 	}
+	if t.slots[s].index < 0 {
+		t.tombs--
+	} else {
+		t.slotUsed++
+	}
 	t.slots[s] = slot{
 		hash:  h,
-		index: int32(t.n),
+		index: int32(t.n + 1),
 	}
 	t.n++
 	t.live++
@@ -633,12 +707,37 @@ func (t *Table) makeRoom() bool {
 
 // Delete deletes the entry with the key k and reports whether there was one.
 func (t *Table) Delete(k storage.Value) bool {
+	if t.indexed && hashed(k) {
+		_, i, s := t.locate(k)
+		if i < 0 {
+			return false
+		}
+		t.deleteSlot(s)
+		t.deleteAt(i)
+		return true
+	}
 	i := t.find(k)
 	if i < 0 {
 		return false
 	}
 	t.deleteAt(i)
 	return true
+}
+
+func (t *Table) deleteSlot(s uint32) {
+	mask := uint32(len(t.slots) - 1)
+	if t.slots[(s+1)&mask].index == 0 {
+		t.slots[s] = slot{}
+		t.slotUsed--
+		for p := (s - 1) & mask; t.slots[p].index < 0; p = (p - 1) & mask {
+			t.slots[p] = slot{}
+			t.slotUsed--
+			t.tombs--
+		}
+	} else {
+		t.slots[s] = slot{index: slotDeleted}
+		t.tombs++
+	}
 }
 
 // deleteAt deletes the live entry at the index i.
@@ -649,6 +748,10 @@ func (t *Table) deleteAt(i int) {
 	}
 	*e = deletedEntry
 	t.live--
+	if t.live == 0 && t.gen == nil && t.oversized() {
+		t.Clear()
+		return
+	}
 	if i == t.head {
 		for t.head < t.n && t.at(t.head).deleted() {
 			t.head++
@@ -745,6 +848,7 @@ func (t *Table) Clear() {
 	t.head = 0
 	t.indexed = false
 	t.slots, t.strs, t.objs = nil, nil, nil
+	t.slotUsed, t.tombs = 0, 0
 	if t.gen != nil {
 		next := &generation{}
 		t.gen.cleared = true
