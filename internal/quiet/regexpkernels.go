@@ -156,6 +156,10 @@ func StringReplaceKernel(q Context, this, pattern, replacement storage.Value) (s
 		return storage.Undefined, false
 	}
 	r := pattern.Object()
+	literal, _, hasLiteral := r.RegExpLiteral()
+	if !ascii && !hasLiteral {
+		return storage.Undefined, false
+	}
 	re := q.UnmodifiedRegExpMatcher(r)
 	if re == nil || !plainMatchResult(re) {
 		return storage.Undefined, false
@@ -168,7 +172,7 @@ func StringReplaceKernel(q Context, this, pattern, replacement storage.Value) (s
 	if sticky && !global {
 		return storage.Undefined, false
 	}
-	if literal, _, ok := r.RegExpLiteral(); ok && len(literal) <= maxRegExpKernelBytes {
+	if hasLiteral && len(literal) <= maxRegExpKernelBytes {
 		maxMatches := 1
 		if global {
 			maxMatches = len(text) / len(literal)

@@ -61,6 +61,9 @@ func (o *Object) RegExpOriginal() (source, flags wtf8.String) {
 
 // RegExpLiteral returns the text and string value of the whole literal pattern of o, if any.
 func (o *Object) RegExpLiteral() (wtf8.String, Value, bool) {
+	if o.Class != ClassRegExp {
+		return "", Value{}, false
+	}
 	st := o.ExtState().(*RegExpState)
 	return st.Literal, st.LiteralValue, st.Literal != ""
 }
