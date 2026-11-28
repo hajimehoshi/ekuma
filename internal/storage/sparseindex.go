@@ -135,17 +135,17 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 		return false
 	}
 	o.touchProtoElems()
-	if p := o.packedNums(); p != nil {
+	if o.Pinned&PackedNums != 0 {
 		var extra int
-		if flags == FlagsData && uint(i) == uint(len(p.values)) {
+		if flags == FlagsData && uint(i) == uint(len(o.nums)) {
 			if val.O == NumberObject {
-				o.appendNum(p, val.N)
+				o.appendNum(val.N)
 				o.length = max(o.length, i+1)
 				return true
 			}
 			extra = 1
 		}
-		o.unpackNums(p, extra)
+		o.unpackNums(extra)
 	}
 	if o.Kind == KindArray && i >= o.length {
 		if o.flags&ObjFrozenLength != 0 {

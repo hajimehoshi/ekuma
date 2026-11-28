@@ -104,12 +104,11 @@ var fastPathMethods = map[string]bool{
 	"SetSlot":       true,
 
 	// Packed numeric array storage.
-	"NumCount":       true,
-	"NumRoom":        true,
-	"Nums":           true,
-	"SetNum":         true,
-	"HasNumSideData": true,
-	"ExtendNums":     true,
+	"NumCount":   true,
+	"NumRoom":    true,
+	"Nums":       true,
+	"SetNum":     true,
+	"ExtendNums": true,
 
 	// The text of a string, in the words of its slots.
 	"Text": true,

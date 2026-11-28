@@ -43,7 +43,7 @@ func (r Raw) SetElem(i int, v Value) {
 // ExtendElems makes the first n values of the storage of the elements the elements. The storage
 // must have room for them, and the caller must store each new element before reading it.
 func (r Raw) ExtendElems(n int) {
-	if ValidateExec && r.o.packedNums() != nil {
+	if ValidateExec && r.o.Pinned&PackedNums != 0 {
 		panic("storage: extending boxed storage on a packed array")
 	}
 	r.o.elems = r.o.elems[:n]
@@ -51,42 +51,27 @@ func (r Raw) ExtendElems(n int) {
 
 // NumCount returns the number of packed numeric elements.
 func (r Raw) NumCount() int {
-	if p, ok := r.o.Ext.(*packedNumElems); ok {
-		return len(p.values)
-	}
-	return 0
+	return len(r.o.nums)
 }
 
 // NumRoom returns the capacity of the packed numeric elements.
 func (r Raw) NumRoom() int {
-	if p, ok := r.o.Ext.(*packedNumElems); ok {
-		return cap(p.values)
-	}
-	return 0
+	return cap(r.o.nums)
 }
 
 // Nums returns the packed numeric elements, which the caller must not change.
 func (r Raw) Nums() []float64 {
-	if p, ok := r.o.Ext.(*packedNumElems); ok {
-		return p.values
-	}
-	return nil
+	return r.o.nums
 }
 
 // SetNum sets the packed numeric element at i.
 func (r Raw) SetNum(i int, n float64) {
-	r.o.Ext.(*packedNumElems).values[i] = n
+	r.o.nums[i] = n
 }
 
 // ExtendNums sets the number of packed elements within their existing capacity.
 func (r Raw) ExtendNums(n int) {
-	p := r.o.Ext.(*packedNumElems)
-	p.values = p.values[:n]
-}
-
-// HasNumSideData reports whether the packed array keeps state beside its elements.
-func (r Raw) HasNumSideData() bool {
-	return r.o.Ext.(*packedNumElems).ext != nil
+	r.o.nums = r.o.nums[:n]
 }
 
 // SlotCount returns the number of slots.

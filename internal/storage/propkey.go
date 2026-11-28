@@ -169,7 +169,7 @@ func AppendIndexRun(keys []PropKey, i, j int) []PropKey {
 
 // AppendElemRun appends the keys of the elements of o from start to end to keys.
 func AppendElemRun(keys []PropKey, o *Object, start, end int) []PropKey {
-	if o.packedNums() != nil {
+	if o.Pinned&PackedNums != 0 {
 		return AppendIndexRun(keys, start, end)
 	}
 	for i, e := range o.elems[start:end] {

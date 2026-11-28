@@ -69,6 +69,10 @@ const (
 // elements.
 const SharedElems = PinnedGlobalSlots << 1
 
+// PackedNums is the bit of [Object.Pinned] that marks arrays whose elements are stored as
+// float64 values in [objectTail.nums] instead of [objectTail.elems].
+const PackedNums = SharedElems << 1
+
 // class distinguishes the built-in objects that have internal state or exotic behavior.
 type class uint8
 
@@ -126,8 +130,9 @@ type Object struct {
 	Class class
 	flags uint8
 
-	// Pinned holds the pinned bits of the storage of slots and elems, and [SharedElems]. A string,
-	// which has neither, holds its [ConcatCount] there instead.
+	// Pinned holds the pinned bits of the storage of slots and elems, [SharedElems], and
+	// [PackedNums]. A string, which has none of these, holds its [ConcatCount] in the low bits
+	// instead.
 	Pinned uint8
 
 	// length is the length of an array, which is at least its element count. For a string it is 0,
@@ -225,9 +230,12 @@ func (t *textTailObject) Init() *Object {
 
 // objectTail holds the fields of an object that plain objects do not use.
 type objectTail struct {
-	// elems holds the properties whose keys are array indices, by index.
-	// An element that does not exist holds Hole.
+	// elems holds the properties whose keys are array indices, by index, when [PackedNums] is
+	// clear. An element that does not exist holds Hole.
 	elems []Value
+
+	// nums holds the elements as unboxed numbers when [PackedNums] is set on [Object.Pinned].
+	nums []float64
 
 	// Fn is set for a callable object. A closure must call OwnFunction before changing its state.
 	Fn *Function
@@ -236,8 +244,9 @@ type objectTail struct {
 	// For a string that is not interned it is the interned string with the same content,
 	// once that was looked up, or the builder that the string is the tail or the head of (see
 	// concat.go).
-	// For packed numeric arrays, Ext holds the element storage as well as any other state.
-	// See [Object.ExtState] and [Object.Meta].
+	// When the object has side data, Ext is its *ObjectMeta, or *weakEntries when it only has
+	// weak collection entries, which holds the internal state instead. See [Object.ExtState]
+	// and [Object.Meta].
 	Ext any
 }
 
@@ -322,26 +331,9 @@ type ObjectMeta struct {
 	Ext any
 }
 
-func (o *Object) auxiliaryState() any {
-	if p := o.packedNums(); p != nil {
-		return p.ext
-	}
-	return o.Ext
-}
-
-func (o *Object) setAuxiliaryState(v any) {
-	if p := o.packedNums(); p != nil {
-		p.ext = v
-		return
-	}
-	if v != nil || o.objectTail != &zeroTail {
-		o.ownTail().Ext = v
-	}
-}
-
 // ExtState returns the internal state of o.
 func (o *Object) ExtState() any {
-	switch ext := o.auxiliaryState().(type) {
+	switch ext := o.Ext.(type) {
 	case *ObjectMeta:
 		return ext.Ext
 	case *weakEntries:
@@ -353,20 +345,22 @@ func (o *Object) ExtState() any {
 
 // SetExtState sets the internal state of o to v.
 func (o *Object) SetExtState(v any) {
-	switch ext := o.auxiliaryState().(type) {
+	switch ext := o.Ext.(type) {
 	case *ObjectMeta:
 		ext.Ext = v
 		return
 	case *weakEntries:
 		if v != nil {
-			o.setAuxiliaryState(&ObjectMeta{
+			o.ownTail().Ext = &ObjectMeta{
 				weak: ext,
 				Ext:  v,
-			})
+			}
 		}
 		return
 	}
-	o.setAuxiliaryState(v)
+	if v != nil || o.objectTail != &zeroTail {
+		o.ownTail().Ext = v
+	}
 }
 
 // ExtConcatCount returns the concatenation count of the string o, or 0.
@@ -376,11 +370,10 @@ func (o *Object) ExtConcatCount() ConcatCount {
 
 // ExtObject returns the object in the internal state of o, and reports whether there is one.
 func (o *Object) ExtObject() (*Object, bool) {
-	ext := o.auxiliaryState()
-	if k, ok := ext.(*Object); ok {
+	if k, ok := o.Ext.(*Object); ok {
 		return k, true
 	}
-	if m, ok := ext.(*ObjectMeta); ok {
+	if m, ok := o.Ext.(*ObjectMeta); ok {
 		k, ok := m.Ext.(*Object)
 		return k, ok
 	}
@@ -389,7 +382,7 @@ func (o *Object) ExtObject() (*Object, bool) {
 
 // Meta returns the side data of o, or nil when it has none.
 func (o *Object) Meta() *ObjectMeta {
-	m, _ := o.auxiliaryState().(*ObjectMeta)
+	m, _ := o.Ext.(*ObjectMeta)
 	return m
 }
 
@@ -398,19 +391,18 @@ func (o *Object) ensureMeta() *ObjectMeta {
 	if m := o.Meta(); m != nil {
 		return m
 	}
-	ext := o.auxiliaryState()
 	m := &ObjectMeta{}
-	if w, ok := ext.(*weakEntries); ok {
+	if w, ok := o.Ext.(*weakEntries); ok {
 		m.weak = w
 	} else {
-		m.Ext = ext
+		m.Ext = o.Ext
 	}
-	o.setAuxiliaryState(m)
+	o.ownTail().Ext = m
 	return m
 }
 
 func (o *Object) weak() *weakEntries {
-	switch ext := o.auxiliaryState().(type) {
+	switch ext := o.Ext.(type) {
 	case *weakEntries:
 		return ext
 	case *ObjectMeta:
@@ -421,7 +413,7 @@ func (o *Object) weak() *weakEntries {
 }
 
 func (o *Object) ensureWeak() *weakEntries {
-	switch ext := o.auxiliaryState().(type) {
+	switch ext := o.Ext.(type) {
 	case *weakEntries:
 		return ext
 	case nil:
@@ -432,7 +424,7 @@ func (o *Object) ensureWeak() *weakEntries {
 			return &t.entries
 		}
 		w := &weakEntries{}
-		o.setAuxiliaryState(w)
+		o.ownTail().Ext = w
 		return w
 	default:
 		m := o.ensureMeta()
@@ -657,7 +649,7 @@ func (sp *Space) markPrototype(o *Object) {
 		return
 	}
 	o.flags |= ObjIsProto
-	if len(o.elems) != 0 || o.flags&ObjSparse != 0 || len(o.numericElements()) != 0 {
+	if len(o.elems) != 0 || len(o.nums) != 0 || o.flags&ObjSparse != 0 {
 		sp.ProtoElemsDirty = true
 	}
 }

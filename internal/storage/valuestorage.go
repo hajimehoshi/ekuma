@@ -119,12 +119,6 @@ func (o *Object) removeSlot(i int) {
 	o.slots = o.slots[:n]
 }
 
-// packedNumElems holds a hole-free numeric prefix and the array's other state.
-type packedNumElems struct {
-	values []float64
-	ext    any
-}
-
 const (
 	packElemsThreshold = MaxInlineObjectValues
 
@@ -132,42 +126,17 @@ const (
 	packedGrowthThreshold = 256
 )
 
-type packedNumBlock struct {
-	packedNumElems
-	storage [2 * packElemsThreshold]float64
-}
-
-func newPackedNumBlock(n, room int) *packedNumElems {
-	p := &packedNumBlock{}
-	p.values = p.storage[:n:room]
-	return &p.packedNumElems
-}
-
-func newPackedNums(n int) *packedNumElems {
+func newPackedNums(n int) []float64 {
 	if n <= 2*packElemsThreshold {
-		return newPackedNumBlock(n, 2*packElemsThreshold)
+		return make([]float64, n, 2*packElemsThreshold)
 	}
-	return &packedNumElems{
-		values: make([]float64, n),
-	}
+	return make([]float64, n)
 }
 
-func (o *Object) packedNums() *packedNumElems {
-	p, _ := o.Ext.(*packedNumElems)
-	return p
-}
-
-func (o *Object) numericElements() []float64 {
-	if p := o.packedNums(); p != nil {
-		return p.values
-	}
-	return nil
-}
-
-func (o *Object) packElems(p *packedNumElems) {
+func (o *Object) packNums(nums []float64) {
 	o.replaceElems(nil)
-	p.ext = o.Ext
-	o.ownTail().Ext = p
+	o.ownTail().nums = nums
+	o.Pinned |= PackedNums
 }
 
 // setElems makes elems the elements of o, which may not have a tail of its own yet.
@@ -177,7 +146,7 @@ func (o *Object) setElems(elems []Value) {
 
 // InitElems makes storage the elements of an object that has none.
 func (o *Object) InitElems(storage []Value) {
-	if ValidateExec && (len(o.elems) != 0 || o.packedNums() != nil) {
+	if ValidateExec && (len(o.elems) != 0 || o.Pinned&PackedNums != 0) {
 		panic("storage: InitElems on an object with elements")
 	}
 	o.setElems(storage)
@@ -185,8 +154,8 @@ func (o *Object) InitElems(storage []Value) {
 
 // ReserveElems gives the elements of o room for n more elements.
 func (o *Object) ReserveElems(n int) {
-	if p := o.packedNums(); p != nil {
-		o.unpackNums(p, n)
+	if o.Pinned&PackedNums != 0 {
+		o.unpackNums(n)
 	}
 	if cap(o.elems)-len(o.elems) < n {
 		o.moveElems(n)
@@ -210,17 +179,14 @@ func (o *Object) moveElems(n int) {
 // AppendElem appends v to the elements of o.
 func (o *Object) AppendElem(v Value) {
 	o.touchProtoElems()
-	elems := o.elems
-	if cap(elems) == 0 {
-		if p := o.packedNums(); p != nil {
-			if v.O == NumberObject {
-				o.appendNum(p, v.N)
-				return
-			}
-			o.unpackNums(p, 1)
-			elems = o.elems
+	if o.Pinned&PackedNums != 0 {
+		if v.O == NumberObject {
+			o.appendNum(v.N)
+			return
 		}
+		o.unpackNums(1)
 	}
+	elems := o.elems
 	// Keep small arrays in their inline storage until they need a new allocation.
 	if len(elems) == cap(elems) && len(elems) == packElemsThreshold && v.O == NumberObject && o.tryPackNums(v.N) {
 		return
@@ -236,20 +202,20 @@ func (o *Object) AppendElem(v Value) {
 	}
 }
 
-func (o *Object) appendNum(p *packedNumElems, v float64) {
-	n := len(p.values)
-	if n == cap(p.values) {
+func (o *Object) appendNum(v float64) {
+	n := len(o.nums)
+	if n == cap(o.nums) {
 		switch {
 		case n >= PollChunk:
-			p.values = appendPolled(&o.shape.Space.Poller, p.values, []float64{v})
+			o.nums = appendPolled(&o.shape.Space.Poller, o.nums, []float64{v})
 			return
 		case n >= packedGrowthThreshold && n < MaxPresizedElems:
-			values := make([]float64, n, min(2*n, MaxPresizedElems))
-			copy(values, p.values)
-			p.values = values
+			nums := make([]float64, n, min(2*n, MaxPresizedElems))
+			copy(nums, o.nums)
+			o.nums = nums
 		}
 	}
-	p.values = append(p.values, v)
+	o.nums = append(o.nums, v)
 }
 
 // tryPackNums replaces a full buffer with room for one more numeric element.
@@ -264,12 +230,12 @@ func (o *Object) tryPackNums(v float64) bool {
 			return false
 		}
 	}
-	p := newPackedNumBlock(n+1, 2*n)
+	nums := make([]float64, n+1, 2*n)
 	for i, e := range elems {
-		p.values[i] = e.N
+		nums[i] = e.N
 	}
-	p.values[n] = v
-	o.packElems(p)
+	nums[n] = v
+	o.packNums(nums)
 	return true
 }
 
@@ -296,11 +262,11 @@ func writeNums(p *Poller, dst []float64, vals []Value) {
 
 // appendNumericValues appends numeric values to an array, packing its own numeric elements on growth.
 func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
-	if packed := o.packedNums(); packed != nil {
+	if o.Pinned&PackedNums != 0 {
 		if !allNumeric(p, vals) {
 			return false
 		}
-		nums := packed.values
+		nums := o.nums
 		n, newLen := len(nums), len(nums)+len(vals)
 		if newLen > cap(nums) {
 			room := cap(nums)
@@ -310,7 +276,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 		}
 		nums = nums[:newLen]
 		writeNums(p, nums[n:], vals)
-		packed.values = nums
+		o.nums = nums
 		return true
 	}
 	elems := o.elems
@@ -319,31 +285,32 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 		!allNumeric(p, vals) || !allNumeric(p, elems) {
 		return false
 	}
-	packed := newPackedNums(n)
-	writeNums(p, packed.values, elems)
-	writeNums(p, packed.values[len(elems):], vals)
-	o.packElems(packed)
+	nums := newPackedNums(n)
+	writeNums(p, nums, elems)
+	writeNums(p, nums[len(elems):], vals)
+	o.packNums(nums)
 	return true
 }
 
 func (o *Object) ensureUnpacked() {
-	if p := o.packedNums(); p != nil {
-		o.unpackNums(p, 0)
+	if o.Pinned&PackedNums != 0 {
+		o.unpackNums(0)
 	}
 }
 
 //go:noinline
-func (o *Object) unpackNums(p *packedNumElems, extra int) {
-	n := len(p.values)
-	room := max(cap(p.values), MinElems)
+func (o *Object) unpackNums(extra int) {
+	nums := o.nums
+	n := len(nums)
+	room := max(cap(nums), MinElems)
 	if room-n < extra {
 		room = max(n+extra, room+room/4)
 	}
 	elems := make([]Value, n, room)
-	boxNums(&o.shape.Space.Poller, elems, p.values)
-	o.ownTail().Ext = p.ext
-	// p can be part of the allocation of o, which must not keep the numbers reachable.
-	*p = packedNumElems{}
+	boxNums(&o.shape.Space.Poller, elems, nums)
+	// Clear nums so the array does not keep its old backing storage reachable.
+	o.ownTail().nums = nil
+	o.Pinned &^= PackedNums
 	o.replaceElems(elems)
 }
 
@@ -379,11 +346,11 @@ func ElemsStorageOversized(count, room int) bool {
 
 // reallocElems moves the elements of o to new storage with room for as many elements again.
 func (p *Poller) reallocElems(o *Object) {
-	if packed := o.packedNums(); packed != nil {
-		n := len(packed.values)
+	if o.Pinned&PackedNums != 0 {
+		n := len(o.nums)
 		nums := make([]float64, n, max(2*n, MinElems))
-		CopyPolled(p, nums, packed.values)
-		packed.values = nums
+		CopyPolled(p, nums, o.nums)
+		o.nums = nums
 		o.clearShiftedElems()
 		return
 	}
@@ -394,10 +361,10 @@ func (p *Poller) reallocElems(o *Object) {
 
 // MoveElemsTo moves the elements of o to new storage with room for room elements in all.
 func (o *Object) MoveElemsTo(room int) {
-	if packed := o.packedNums(); packed != nil {
-		nums := make([]float64, len(packed.values), room)
-		copy(nums, packed.values)
-		packed.values = nums
+	if o.Pinned&PackedNums != 0 {
+		nums := make([]float64, len(o.nums), room)
+		copy(nums, o.nums)
+		o.nums = nums
 		o.clearShiftedElems()
 		return
 	}
@@ -448,8 +415,8 @@ func (o *Object) recordShift(room int) {
 // clipElems keeps the storage after the elements out of reach of later growth.
 func (o *Object) clipElems() {
 	old := o.ElemRoom()
-	if packed := o.packedNums(); packed != nil {
-		packed.values = slices.Clip(packed.values)
+	if o.Pinned&PackedNums != 0 {
+		o.nums = slices.Clip(o.nums)
 	} else if old != 0 {
 		// An object without elements may share zeroTail.
 		o.elems = slices.Clip(o.elems)

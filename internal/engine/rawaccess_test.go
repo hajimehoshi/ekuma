@@ -19,7 +19,7 @@ var rawStoreCalls = map[string]map[string]int{
 	"SetElem":     {"agent.execFast": 10},
 	"SetNum":      {"agent.execFast": 6},
 	"SetFlags":    {"agent.exec": 1},
-	"SetLength":   {"agent.exec": 1, "agent.execFast": 9},
+	"SetLength":   {"agent.exec": 1, "agent.execFast": 12},
 	"SetShape":    {"agent.exec": 6, "agent.execFast": 2},
 	"SetSlot":     {"agent.execFast": 3},
 	"Nums":        {"agent.execFast": 6},
@@ -27,7 +27,7 @@ var rawStoreCalls = map[string]map[string]int{
 }
 
 // rawLoadMethods are the other methods.
-var rawLoadMethods = []string{"Elem", "ElemCount", "ElemRoom", "ElemsShared", "NumCount", "NumRoom", "HasNumSideData", "Slot", "SlotCount", "SlotRoom"}
+var rawLoadMethods = []string{"Elem", "ElemCount", "ElemRoom", "ElemsShared", "NumCount", "NumRoom", "Slot", "SlotCount", "SlotRoom"}
 
 // unguardedUses are the operations of storage that skip the checks of the property operations,
 // with the functions outside storage that use them and how often they do.
