@@ -61,6 +61,30 @@ func mapCase(s string, start, end int, upper bool, poll func()) string {
 		if n++; poll != nil && n%pollRunes == 0 {
 			poll()
 		}
+		if r < utf8.RuneSelf {
+			var mapped byte
+			if upper {
+				if r >= 'a' && r <= 'z' {
+					mapped = byte(r - ('a' - 'A'))
+				} else {
+					continue
+				}
+			} else {
+				if r >= 'A' && r <= 'Z' {
+					mapped = byte(r + ('a' - 'A'))
+				} else {
+					continue
+				}
+			}
+			i := start + k
+			if b.Cap() == 0 {
+				b.Grow(end - start)
+			}
+			b.WriteString(s[copied:i])
+			b.WriteByte(mapped)
+			copied = i + 1
+			continue
+		}
 		m := ranges.lookup(r)
 		if m == nil {
 			continue

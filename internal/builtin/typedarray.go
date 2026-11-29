@@ -509,32 +509,43 @@ func searchElements(b []byte, typ element.Type, x storage.Value, from, to int, b
 	if typ.IsBigInt() != x.IsBigInt() || !typ.IsBigInt() && !x.IsNumber() {
 		return -1
 	}
-	if !typ.IsBigInt() {
-		isFloat := typ == element.Float16 || typ == element.Float32 || typ == element.Float64
-		// A number other than NaN, and other than a zero for a floating-point type, has at
-		// most one encoding, which the elements equal to it have.
-		if f := x.Number(); f == f && (f != 0 || !isFloat) {
-			bits := storage.ElementBits(typ, x)
-			if element.DecodeNumber(typ, bits) != f {
+	if typ.IsBigInt() {
+		var bits uint64
+		if typ == element.BigInt64 {
+			v, ok := x.BigInt64()
+			if !ok {
 				return -1
 			}
-			return searchBits(b, typ, bits, from, to, backward)
+			bits = uint64(v)
+		} else {
+			if v, ok := x.BigInt64(); ok {
+				if v < 0 {
+					return -1
+				}
+				bits = uint64(v)
+			} else {
+				v := x.BigInt()
+				if !v.IsUint64() {
+					return -1
+				}
+				bits = v.Uint64()
+			}
 		}
+		return searchBits(b, typ, bits, from, to, backward)
+	}
+	isFloat := typ == element.Float16 || typ == element.Float32 || typ == element.Float64
+	// A number other than NaN, and other than a zero for a floating-point type, has at
+	// most one encoding, which the elements equal to it have.
+	if f := x.Number(); f == f && (f != 0 || !isFloat) {
+		bits := storage.ElementBits(typ, x)
+		if element.DecodeNumber(typ, bits) != f {
+			return -1
+		}
+		return searchBits(b, typ, bits, from, to, backward)
 	}
 	size := typ.Size()
 	match := func(i int) bool {
 		bits := element.Load(b[i*size:], typ)
-		switch {
-		case typ == element.BigInt64:
-			v, ok := x.BigInt64()
-			return ok && v == int64(bits)
-		case typ == element.BigUint64:
-			if v, ok := x.BigInt64(); ok {
-				return v >= 0 && uint64(v) == bits
-			}
-			v := x.BigInt()
-			return v.IsUint64() && v.Uint64() == bits
-		}
 		f := element.DecodeNumber(typ, bits)
 		return f == x.Number() || sameValueZero && f != f && x.Number() != x.Number()
 	}

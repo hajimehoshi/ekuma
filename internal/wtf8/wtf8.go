@@ -381,12 +381,7 @@ func compareUnits(a, b String) int {
 
 // IsWellFormed reports whether s contains no lone surrogate.
 func IsWellFormed(s String) bool {
-	for i := 0; i+2 < len(s); i++ {
-		if s[i] == 0xED && s[i+1] >= 0xA0 {
-			return false
-		}
-	}
-	return true
+	return loneSurrogateIndex(s) == len(s)
 }
 
 // ToValidUTF8 returns s with every lone surrogate replaced by U+FFFD.

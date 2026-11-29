@@ -479,13 +479,15 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 			cx.ThrowRangeError("invalid string length")
 		}
 		var b wtf8.Buffer
+		if !atStart {
+			b.WriteString(s.Str())
+		}
 		writeRepeated(cx, &b, text, int(reps))
 		b.WriteString(rem)
 		if atStart {
 			b.WriteString(s.Str())
-			return cx.NewString(b.String())
 		}
-		return cx.NewString(wtf8.Concat(s.Str(), b.String()))
+		return cx.NewString(b.String())
 	}
 }
 

@@ -8,16 +8,26 @@ import "strings"
 // MapWellFormed applies f to each maximal run without lone surrogates, preserving the lone surrogates.
 // f must return valid UTF-8.
 func MapWellFormed(s String, f func(string) string) String {
+	if len(s) == 0 {
+		return ""
+	}
+	i := loneSurrogateIndex(s)
+	if i == len(s) {
+		return String(f(string(s)))
+	}
 	var b Buffer
+	b.WriteString(String(f(string(s[:i]))))
+	s = s[i:]
 	for len(s) > 0 {
-		i := loneSurrogateIndex(s)
+		r, size := DecodeRune(s)
+		b.WriteRune(r)
+		s = s[size:]
+		if len(s) == 0 {
+			break
+		}
+		i = loneSurrogateIndex(s)
 		b.WriteString(String(f(string(s[:i]))))
 		s = s[i:]
-		if len(s) > 0 {
-			r, size := DecodeRune(s)
-			b.WriteRune(r)
-			s = s[size:]
-		}
 	}
 	return b.String()
 }
