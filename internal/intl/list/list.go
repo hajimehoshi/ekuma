@@ -31,7 +31,16 @@ type Formatter struct {
 // NewFormatter returns a formatter for the available locale l, the type ("conjunction",
 // "disjunction" or "unit") and the style ("long", "short" or "narrow").
 func NewFormatter(l, typ, style string) *Formatter {
-	prefix := map[string]string{"conjunction": "c", "disjunction": "d", "unit": "u"}[typ] + style[:1]
+	var typeCode string
+	switch typ {
+	case "conjunction":
+		typeCode = "c"
+	case "disjunction":
+		typeCode = "d"
+	case "unit":
+		typeCode = "u"
+	}
+	prefix := typeCode + style[:1]
 	get := func(k string) string {
 		v, _ := locale.LookupField(cldr.ListPatterns, l, prefix+k)
 		return v

@@ -33,7 +33,12 @@ type subpattern struct {
 }
 
 func (s subpattern) has(kind tokenKind) bool {
-	for _, t := range append(s.prefix[:len(s.prefix):len(s.prefix)], s.suffix...) {
+	for _, t := range s.prefix {
+		if t.kind == kind {
+			return true
+		}
+	}
+	for _, t := range s.suffix {
 		if t.kind == kind {
 			return true
 		}

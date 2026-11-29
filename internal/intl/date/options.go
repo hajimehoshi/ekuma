@@ -102,24 +102,92 @@ func replaceHourCycle(p, hc string) string {
 // skeletonFor returns the skeleton for the components c with the hour cycle hc.
 func skeletonFor(c Components, hc string) string {
 	var b strings.Builder
-	add := func(v string, values map[string]string) {
-		b.WriteString(values[v])
+	switch c.Weekday {
+	case "narrow":
+		b.WriteString("EEEEE")
+	case "long":
+		b.WriteString("EEEE")
+	case "short":
+		b.WriteString("EEE")
 	}
-	add(c.Weekday, map[string]string{"narrow": "EEEEE", "long": "EEEE", "short": "EEE"})
-	add(c.Era, map[string]string{"narrow": "GGGGG", "long": "GGGG", "short": "GGG"})
-	add(c.Year, map[string]string{"2-digit": "yy", "numeric": "y"})
-	add(c.Month, map[string]string{"narrow": "MMMMM", "long": "MMMM", "short": "MMM", "2-digit": "MM", "numeric": "M"})
-	add(c.Day, map[string]string{"2-digit": "dd", "numeric": "d"})
-	add(c.DayPeriod, map[string]string{"narrow": "BBBBB", "long": "BBBB", "short": "B"})
-	if h := string(hourLetters[hc]); c.Hour != "" {
-		add(c.Hour, map[string]string{"2-digit": h + h, "numeric": h})
+	switch c.Era {
+	case "narrow":
+		b.WriteString("GGGGG")
+	case "long":
+		b.WriteString("GGGG")
+	case "short":
+		b.WriteString("GGG")
 	}
-	add(c.Minute, map[string]string{"2-digit": "mm", "numeric": "m"})
-	add(c.Second, map[string]string{"2-digit": "ss", "numeric": "s"})
+	switch c.Year {
+	case "2-digit":
+		b.WriteString("yy")
+	case "numeric":
+		b.WriteByte('y')
+	}
+	switch c.Month {
+	case "narrow":
+		b.WriteString("MMMMM")
+	case "long":
+		b.WriteString("MMMM")
+	case "short":
+		b.WriteString("MMM")
+	case "2-digit":
+		b.WriteString("MM")
+	case "numeric":
+		b.WriteByte('M')
+	}
+	switch c.Day {
+	case "2-digit":
+		b.WriteString("dd")
+	case "numeric":
+		b.WriteByte('d')
+	}
+	switch c.DayPeriod {
+	case "narrow":
+		b.WriteString("BBBBB")
+	case "long":
+		b.WriteString("BBBB")
+	case "short":
+		b.WriteByte('B')
+	}
+	if h := hourLetters[hc]; h != 0 {
+		switch c.Hour {
+		case "2-digit":
+			b.WriteByte(h)
+			b.WriteByte(h)
+		case "numeric":
+			b.WriteByte(h)
+		}
+	}
+	switch c.Minute {
+	case "2-digit":
+		b.WriteString("mm")
+	case "numeric":
+		b.WriteByte('m')
+	}
+	switch c.Second {
+	case "2-digit":
+		b.WriteString("ss")
+	case "numeric":
+		b.WriteByte('s')
+	}
 	for range c.FractionalSecondDigits {
 		b.WriteByte('S')
 	}
-	add(c.TimeZoneName, map[string]string{"long": "zzzz", "short": "z", "longOffset": "OOOO", "shortOffset": "O", "longGeneric": "vvvv", "shortGeneric": "v"})
+	switch c.TimeZoneName {
+	case "long":
+		b.WriteString("zzzz")
+	case "short":
+		b.WriteByte('z')
+	case "longOffset":
+		b.WriteString("OOOO")
+	case "shortOffset":
+		b.WriteByte('O')
+	case "longGeneric":
+		b.WriteString("vvvv")
+	case "shortGeneric":
+		b.WriteByte('v')
+	}
 	return b.String()
 }
 

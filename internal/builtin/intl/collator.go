@@ -528,7 +528,13 @@ func joinLocaleStrings(cx *engine.ExecutionContext, o *storage.Object, n int64, 
 		if k > 0 {
 			b.WriteString(",")
 		}
-		e := cx.Get(o, cx.ToPropertyKey(storage.Number(float64(k))))
+		var key storage.PropKey
+		if k <= storage.MaxArrayIndex {
+			key = storage.IndexKey(uint32(k))
+		} else {
+			key = cx.ToPropertyKey(storage.Number(float64(k)))
+		}
+		e := cx.Get(o, key)
 		if !e.IsNullish() {
 			b.WriteString(cx.ToString(cx.CallValue(cx.GetV(e, cx.Key(storage.KeyToLocaleString)), e, locales, options)))
 		}

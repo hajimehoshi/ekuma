@@ -147,6 +147,12 @@ func NewFormatter(o *Options) *Formatter {
 	return f
 }
 
+type middleKey struct {
+	sign          signType
+	compactMag    int
+	approximately bool
+}
+
 // formatted is a number formatted into the layers that a range collapses separately.
 type formatted struct {
 	// number are the parts of the number with its notation.
@@ -156,7 +162,7 @@ type formatted struct {
 	// middle is the affix of the pattern: signs, currency, percent and compact symbols.
 	middlePrefix, middleSuffix []Part
 	// middleKey identifies the affix of the pattern regardless of plural forms.
-	middleKey string
+	middleKey middleKey
 	// compactMag is the magnitude of the compact pattern, or -1.
 	compactMag int
 	sign       signType
@@ -346,7 +352,11 @@ func (f *Formatter) setMiddle(r *formatted, approximately bool, compactPattern s
 	}
 	r.middlePrefix = f.affixParts(p.affix(true, r.sign, approximately), useCompact)
 	r.middleSuffix = f.affixParts(p.affix(false, r.sign, approximately), useCompact)
-	r.middleKey = strconv.Itoa(int(r.sign)) + "/" + strconv.Itoa(r.compactMag) + "/" + strconv.FormatBool(approximately)
+	r.middleKey = middleKey{
+		sign:          r.sign,
+		compactMag:    r.compactMag,
+		approximately: approximately,
+	}
 	return p.hasNumber
 }
 

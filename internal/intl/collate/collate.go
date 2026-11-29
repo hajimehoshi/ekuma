@@ -386,6 +386,7 @@ func tailoringOf(l, typ string) *tailoring {
 		if t := find(l, "search"); t != nil {
 			return t
 		}
+		return tailoringOf(l, "standard")
 	}
 	if t := find(l, typ); t != nil {
 		return t

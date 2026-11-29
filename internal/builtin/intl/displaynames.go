@@ -80,9 +80,8 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, code string) storage
 		if !valid || t.HasUnicode || t.HasTransformed || len(t.Others) > 0 || t.PrivateUse != "" {
 			invalid()
 		}
-		c, _ := locale.Canonicalize(code, cx.Poll)
-		ct, _ := locale.Parse(c)
-		code = c
+		ct := t.CanonicalizePolled(cx.Poll)
+		code = ct.String()
 		name, ok = dn.names.Language(ct.LanguageID, dn.languageDisplay == "dialect")
 	case "region":
 		if !isASCII(code) || !localetag.IsRegionSubtag(strings.ToLower(code)) {
