@@ -549,6 +549,37 @@ func TestResolveFields(t *testing.T) {
 			wantErr: temporal.RangeError,
 			err:     true,
 		},
+		// A nonexistent leap monthCode conflicts with an explicit month.
+		{
+			cal: "hebrew",
+			f: temporal.CalendarFields{
+				Year:         5783,
+				HasYear:      true,
+				MonthCode:    "M05L",
+				HasMonthCode: true,
+				Month:        6,
+				HasMonth:     true,
+				Day:          1,
+				HasDay:       true,
+			},
+			wantErr: temporal.RangeError,
+			err:     true,
+		},
+		{
+			cal: "chinese",
+			f: temporal.CalendarFields{
+				Year:         2024,
+				HasYear:      true,
+				MonthCode:    "M02L",
+				HasMonthCode: true,
+				Month:        2,
+				HasMonth:     true,
+				Day:          1,
+				HasDay:       true,
+			},
+			wantErr: temporal.RangeError,
+			err:     true,
+		},
 	} {
 		f := tc.f
 		err := calendar.Temporal.Lookup(tc.cal).ResolveFields(&f, temporal.FieldsDate)
@@ -783,10 +814,14 @@ func TestDateUntil(t *testing.T) {
 			t.Errorf("CalendarDateUntil(%v): got %+v, want %+v", tc.unit, got, tc.want)
 		}
 	}
-	// A difference over the whole range counts its months without overflowing.
-	got := temporal.CalendarDateUntil("chinese", isoDate(-271821, 4, 19), isoDate(275760, 9, 13), temporal.UnitMonth)
+	// A difference over the whole range counts its months without overflowing and roundtrips.
+	minDate, maxDate := isoDate(-271821, 4, 19), isoDate(275760, 9, 13)
+	got := temporal.CalendarDateUntil("chinese", minDate, maxDate, temporal.UnitMonth)
 	if got.Months < 6700000 || got.Months > 6800000 {
 		t.Errorf("CalendarDateUntil over the range: got %+v", got)
+	}
+	if back, err := temporal.CalendarDateAdd("chinese", minDate, got, temporal.OverflowConstrain); err != nil || back != maxDate {
+		t.Errorf("CalendarDateAdd roundtrip over the range: got %v, %v; want %v", back, err, maxDate)
 	}
 }
 

@@ -141,6 +141,9 @@ func (t temporalCalendar) ResolveFields(f *temporal.CalendarFields, typ temporal
 			y := int(f.Year)
 			m, ok := c.Ordinal(y, mc)
 			if !ok {
+				if f.HasMonth {
+					return rangeError("month and monthCode differ")
+				}
 				m, _ = c.Ordinal(y, c.ConstrainMonthCode(mc))
 			}
 			if f.HasMonth && f.Month != float64(m) {
@@ -387,18 +390,18 @@ func (c *Calendar) balanceMonths(y int, m int64) (int, int, bool) {
 func (t temporalCalendar) DateAdd(d temporal.ISODate, dd temporal.DateDuration, overflow temporal.Overflow) (temporal.ISODate, error) {
 	c := t.c
 	parts := c.Date(d.EpochDays())
-	if dd.Years < -maxYear || dd.Years > maxYear || dd.Months < -13*maxYear || dd.Months > 13*maxYear {
+	if dd.Years < -2*maxYear || dd.Years > 2*maxYear || dd.Months < -2*13*maxYear || dd.Months > 2*13*maxYear {
 		return temporal.ISODate{}, errOutOfRange
 	}
-	y0 := parts.Year + int(dd.Years)
-	if !yearInRange(float64(y0)) {
+	y0 := int64(parts.Year) + dd.Years
+	if y0 < -maxYear || y0 > maxYear {
 		return temporal.ISODate{}, errOutOfRange
 	}
-	m0, err := t.constrainMonthCode(y0, parts.MonthCode, overflow)
+	m0, err := t.constrainMonthCode(int(y0), parts.MonthCode, overflow)
 	if err != nil {
 		return temporal.ISODate{}, err
 	}
-	y, m, ok := c.balanceMonths(y0, int64(m0)+dd.Months)
+	y, m, ok := c.balanceMonths(int(y0), int64(m0)+dd.Months)
 	if !ok {
 		return temporal.ISODate{}, errOutOfRange
 	}
@@ -409,8 +412,12 @@ func (t temporalCalendar) DateAdd(d temporal.ISODate, dd temporal.DateDuration, 
 		}
 		day = days
 	}
+	const maxDayDelta int64 = 1_000_000_000
+	if dd.Weeks < -maxDayDelta/7 || dd.Weeks > maxDayDelta/7 || dd.Days < -maxDayDelta || dd.Days > maxDayDelta {
+		return temporal.ISODate{}, errOutOfRange
+	}
 	extra := dd.Days + 7*dd.Weeks
-	if extra < -1e9 || extra > 1e9 {
+	if extra < -maxDayDelta || extra > maxDayDelta {
 		return temporal.ISODate{}, errOutOfRange
 	}
 	return toISODate(c.EpochDays(y, m, day) + extra)
