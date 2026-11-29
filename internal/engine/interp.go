@@ -820,11 +820,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					if validateExec {
 						ag.active.checkStoreHit(fp, pc-1, regs[fp.Code[pc-1].A], fp.Keys[keyIdx], o, e.Slot)
 					}
-					if v := regs[rhsReg]; v.O == storage.NumberObject {
-						storage.SetNumber(o.Raw().SlotRef(int(e.Slot)), v.N)
-					} else {
-						o.Raw().SetSlot(int(e.Slot), v)
-					}
+					o.Raw().SetSlot(int(e.Slot), regs[rhsReg])
 					continue
 				}
 				if e.Kind == storage.CacheAdd && o.HasProperties() && e.Epoch == ag.ProtoEpoch && o.Flags()&storage.ObjIsProto == 0 {
@@ -834,11 +830,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						}
 						o.Raw().SetShape(e.Next)
 						o.Raw().ExtendSlots(n + 1)
-						if v := regs[rhsReg]; v.O == storage.NumberObject {
-							storage.SetNumber(o.Raw().SlotRef(n), v.N)
-						} else {
-							o.Raw().SetSlot(n, v)
-						}
+						o.Raw().SetSlot(n, regs[rhsReg])
 						continue
 					}
 				}
@@ -1973,18 +1965,18 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpArrayPush:
-			if o := regs[i.A].O; o.Pinned&storage.PackedNums != 0 {
-				if v := regs[i.B]; v.O == storage.NumberObject {
-					if nums := o.Raw().Nums(); len(nums) < cap(nums) {
-						n := len(nums)
-						o.Raw().ExtendNums(n + 1)
-						o.Raw().SetNum(n, v.N)
-						o.Raw().SetLength(uint32(n + 1))
-						continue
+			if o := regs[i.A].O; o.Pinned&storage.PackedMask != 0 {
+				if o.Pinned&storage.PackedNums != 0 {
+					if v := regs[i.B]; v.O == storage.NumberObject {
+						if nums := o.Raw().Nums(); len(nums) < cap(nums) {
+							n := len(nums)
+							o.Raw().ExtendNums(n + 1)
+							o.Raw().SetNum(n, v.N)
+							o.Raw().SetLength(uint32(n + 1))
+							continue
+						}
 					}
-				}
-			} else if o.Pinned&storage.PackedInts != 0 {
-				if v := regs[i.B]; v.O == storage.NumberObject {
+				} else if v := regs[i.B]; v.O == storage.NumberObject {
 					if iv := int32(v.N); float64(iv) == v.N && (iv != 0 || math.Float64bits(v.N) == 0) {
 						if ints := o.Raw().Ints(); len(ints) < cap(ints) {
 							n := len(ints)

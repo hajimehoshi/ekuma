@@ -27,7 +27,7 @@ var rawStoreCalls = map[string]map[string]int{
 	"SetSlot":     {"agent.execFast": 3},
 	"Nums":        {"agent.execFast": 9},
 	"Ints":        {"agent.execFast": 9},
-	"SlotRef":     {"agent.execFast": 3},
+	"SlotRef":     {"agent.execFast": 1},
 }
 
 // rawLoadMethods are the other methods.
