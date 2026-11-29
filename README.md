@@ -67,17 +67,20 @@ the suite. Lower is faster.
 ```
                      V8 benchmark    QuickJS
                      suite v7        microbench      Version
-Ekuma                 1.00            1.00           v0.3.0-alpha.0.20261129071104-fed839d221df
-goja                  8.78           11.2            v0.0.0-20261127213540-516d13cfa287
-Sobek                 8.69           11.1            v0.0.0-20261125131616-0e687e3d4abf
-moejs                 1.12            2.34           v0.1.1
-otto                 43.9    (9/10)    n/a           v0.5.1
-modernc.org/quickjs   5.95            7.55           v0.27.0
+Ekuma                 1.00            1.00           v0.3.0-alpha.0.20261129105739-1b9e8ea0073b
+goja                  8.57           11.5            v0.0.0-20261127213540-516d13cfa287
+Sobek                 8.57           11.4            v0.0.0-20261125131616-0e687e3d4abf
+moejs                 1.10            2.33           v0.1.1
+Paserati              5.38            8.99  (72/74)  v0.10.1
+otto                 42.2    (9/10)    n/a           v0.5.1
+go-quickjs            0.822           1.16           v0.45.2
+go-quickjs JIT        0.342           0.679          v0.45.2
+modernc.org/quickjs   5.86            7.36           v0.27.0
 BeastJS               1.02            1.34           v0.33.6
-QJS                   7.85   (6/10)  11.9   (69/74)  v0.0.6
-QuickJS (C)           1.82            1.99           v0.0.0-20260604125329-3d5e064e9dd6
-v8go --jitless        1.00            1.35           v0.44.0
-v8go                  0.0516          0.255          v0.44.0
+QJS                   7.64   (6/10)  11.6   (69/74)  v0.0.6
+QuickJS (C)           1.81            1.96           v0.0.0-20260604125329-3d5e064e9dd6
+v8go --jitless        0.981           1.31           v0.44.0
+v8go                  0.0518          0.246          v0.44.0
 ```
 
 Measured on 2026-11-29: Apple M3 Pro, macOS 27.2, go1.27.4.
@@ -87,7 +90,6 @@ Measured on 2026-11-29: Apple M3 Pro, macOS 27.2, go1.27.4.
 `(k/n)` means that the engine and Ekuma both completed k of n benchmarks. The mean covers
 those paired results. See the [benchmark method](_bench/README.md#method),
 [individual results](_bench/RESULTS.md), and [Ekuma CPU profile](_bench/TUNING.md#cpu-profiling).
-The published timings predate the addition of go-quickjs and Paserati to the benchmark harness.
 
 ## Host API
 

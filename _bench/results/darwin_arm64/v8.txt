@@ -1,11 +1,13 @@
-date: 2026-11-29T16:14:11+09:00
+date: 2026-11-29T20:23:33+09:00
 os: macOS 27.2
 go: go1.27.4
-github.com/hajimehoshi/ekuma: v0.3.0-alpha.0.20261129071104-fed839d221df
+github.com/hajimehoshi/ekuma: v0.3.0-alpha.0.20261129105739-1b9e8ea0073b
 github.com/dop251/goja: v0.0.0-20261127213540-516d13cfa287
 github.com/grafana/sobek: v0.0.0-20261125131616-0e687e3d4abf
 github.com/MoeForge/moejs: v0.1.1
+github.com/nooga/paserati: v0.10.1
 github.com/robertkrimen/otto: v0.5.1
+github.com/go-quickjs/go-quickjs: v0.45.2
 modernc.org/quickjs: v0.27.0
 github.com/liustack/beastjs: v0.33.6
 github.com/fastschema/qjs: v0.0.6
@@ -13,119 +15,149 @@ github.com/bellard/quickjs: v0.0.0-20260604125329-3d5e064e9dd6
 github.com/tommie/v8go: v0.44.0
 rounds: 1
 benchtime: 1s
-load-start: 7.51 8.15 7.68
-load-end: 4.73 6.51 7.07
+load-start: 4.12 4.29 3.70
+load-end: 3.64 4.06 3.73
 goos: darwin
 goarch: arm64
 pkg: github.com/hajimehoshi/ekuma/_bench
 cpu: Apple M3 Pro
-BenchmarkV8/Richards/ekuma-2   	     717	   1582231 ns/op
-BenchmarkV8/Richards/goja-2    	     132	   9302533 ns/op
-BenchmarkV8/Richards/sobek-2   	     128	   9272889 ns/op
-BenchmarkV8/Richards/moejs-2   	     738	   1670732 ns/op
-BenchmarkV8/Richards/otto-2    	      19	  60638204 ns/op
-BenchmarkV8/Richards/quickjs-2 	     148	   7900732 ns/op
-BenchmarkV8/Richards/beastjs-2 	     816	   1490129 ns/op
-BenchmarkV8/Richards/qjs-2     	     157	   7601950 ns/op
-BenchmarkV8/Richards/quickjs-c-2         	     524	   2311141 ns/op
-BenchmarkV8/Richards/v8go-jitless-2         	     714	   1695842 ns/op
-BenchmarkV8/Richards/v8go-2    	   18696	     63212 ns/op
-BenchmarkV8/DeltaBlue/goja-2    	      84	  14834967 ns/op
-BenchmarkV8/DeltaBlue/sobek-2   	      82	  14583954 ns/op
-BenchmarkV8/DeltaBlue/moejs-2   	     397	   3127371 ns/op
-BenchmarkV8/DeltaBlue/otto-2    	       8	 133049016 ns/op
-BenchmarkV8/DeltaBlue/quickjs-2 	      79	  14679619 ns/op
-BenchmarkV8/DeltaBlue/beastjs-2 	     385	   3141885 ns/op
-BenchmarkV8/DeltaBlue/qjs-2     	      87	  13565169 ns/op
-BenchmarkV8/DeltaBlue/quickjs-c-2         	     285	   4182258 ns/op
-BenchmarkV8/DeltaBlue/v8go-jitless-2         	     399	   3065322 ns/op
-BenchmarkV8/DeltaBlue/v8go-2    	   30619	     37777 ns/op
-BenchmarkV8/DeltaBlue/ekuma-2   	     447	   2666855 ns/op
-BenchmarkV8/Encrypt/sobek-2   	      46	  24700389 ns/op
-BenchmarkV8/Encrypt/moejs-2   	     398	   2934132 ns/op
-BenchmarkV8/Encrypt/otto-2    	      10	 113699758 ns/op
-BenchmarkV8/Encrypt/quickjs-2 	      84	  14115493 ns/op
-BenchmarkV8/Encrypt/beastjs-2 	     544	   2253349 ns/op
+BenchmarkV8/Richards/ekuma-2   	     740	   1565343 ns/op
+BenchmarkV8/Richards/goja-2    	     132	   9068856 ns/op
+BenchmarkV8/Richards/sobek-2   	     132	   9115601 ns/op
+BenchmarkV8/Richards/moejs-2   	     721	   1633458 ns/op
+BenchmarkV8/Richards/paserati-2         	     132	   9102935 ns/op
+BenchmarkV8/Richards/otto-2    	      19	  57320719 ns/op
+BenchmarkV8/Richards/go-quickjs-2         	     841	   1443613 ns/op
+BenchmarkV8/Richards/go-quickjs-jit-2         	    3736	    317184 ns/op
+BenchmarkV8/Richards/quickjs-2 	     153	   7764381 ns/op
+BenchmarkV8/Richards/beastjs-2 	     813	   1465541 ns/op
+BenchmarkV8/Richards/qjs-2     	     158	   7590408 ns/op
+BenchmarkV8/Richards/quickjs-c-2         	     529	   2232648 ns/op
+BenchmarkV8/Richards/v8go-jitless-2         	     704	   1704811 ns/op
+BenchmarkV8/Richards/v8go-2    	   22498	     67204 ns/op
+BenchmarkV8/DeltaBlue/goja-2    	      82	  14416324 ns/op
+BenchmarkV8/DeltaBlue/sobek-2   	      79	  14744421 ns/op
+BenchmarkV8/DeltaBlue/moejs-2   	     394	   3559523 ns/op
+BenchmarkV8/DeltaBlue/paserati-2         	      80	  15014651 ns/op
+BenchmarkV8/DeltaBlue/otto-2    	       9	 126618926 ns/op
+BenchmarkV8/DeltaBlue/go-quickjs-2         	     466	   2469486 ns/op
+BenchmarkV8/DeltaBlue/go-quickjs-jit-2         	    1670	    657389 ns/op
+BenchmarkV8/DeltaBlue/quickjs-2 	      64	  16334414 ns/op
+BenchmarkV8/DeltaBlue/beastjs-2 	     325	   3145658 ns/op
+BenchmarkV8/DeltaBlue/qjs-2     	      90	  15448091 ns/op
+BenchmarkV8/DeltaBlue/quickjs-c-2         	     280	   4257133 ns/op
+BenchmarkV8/DeltaBlue/v8go-jitless-2         	     397	   3053113 ns/op
+BenchmarkV8/DeltaBlue/v8go-2    	   29166	     40829 ns/op
+BenchmarkV8/DeltaBlue/ekuma-2   	     432	   3229613 ns/op
+BenchmarkV8/Encrypt/sobek-2   	      38	  28337312 ns/op
+BenchmarkV8/Encrypt/moejs-2   	     398	   2953088 ns/op
+BenchmarkV8/Encrypt/paserati-2         	     100	  11097021 ns/op
+BenchmarkV8/Encrypt/otto-2    	      10	 106995383 ns/op
+BenchmarkV8/Encrypt/go-quickjs-2         	     697	   1720480 ns/op
+BenchmarkV8/Encrypt/go-quickjs-jit-2         	    2182	    484565 ns/op
+BenchmarkV8/Encrypt/quickjs-2 	      86	  13494364 ns/op
+BenchmarkV8/Encrypt/beastjs-2 	     555	   2188450 ns/op
 --- SKIP: BenchmarkV8/Encrypt/qjs: ReferenceError: setupEngine is not defined
-BenchmarkV8/Encrypt/quickjs-c-2         	     318	   3720928 ns/op
-BenchmarkV8/Encrypt/v8go-jitless-2         	     374	   3225786 ns/op
-BenchmarkV8/Encrypt/v8go-2    	   16010	     75731 ns/op
-BenchmarkV8/Encrypt/ekuma-2   	     528	   2677003 ns/op
-BenchmarkV8/Encrypt/goja-2    	      44	  25703930 ns/op
-BenchmarkV8/Decrypt/moejs-2   	      21	  56040060 ns/op
-BenchmarkV8/Decrypt/otto-2    	       1	2014514500 ns/op
-BenchmarkV8/Decrypt/quickjs-2 	       4	 256121177 ns/op
-BenchmarkV8/Decrypt/beastjs-2 	      28	  41276537 ns/op
+BenchmarkV8/Encrypt/quickjs-c-2         	     291	   4475393 ns/op
+BenchmarkV8/Encrypt/v8go-jitless-2         	     354	   3212883 ns/op
+BenchmarkV8/Encrypt/v8go-2    	   13474	     83517 ns/op
+BenchmarkV8/Encrypt/ekuma-2   	     525	   2234091 ns/op
+BenchmarkV8/Encrypt/goja-2    	      45	  24353619 ns/op
+BenchmarkV8/Decrypt/moejs-2   	      21	  53920155 ns/op
+BenchmarkV8/Decrypt/paserati-2         	       5	 207225483 ns/op
+BenchmarkV8/Decrypt/otto-2    	       1	2016824583 ns/op
+BenchmarkV8/Decrypt/go-quickjs-2         	      36	  32120543 ns/op
+BenchmarkV8/Decrypt/go-quickjs-jit-2         	     134	   8834845 ns/op
+BenchmarkV8/Decrypt/quickjs-2 	       4	 255944562 ns/op
+BenchmarkV8/Decrypt/beastjs-2 	      27	  41138767 ns/op
 --- SKIP: BenchmarkV8/Decrypt/qjs: ReferenceError: setupEngine is not defined
-BenchmarkV8/Decrypt/quickjs-c-2         	      16	  68617786 ns/op
-BenchmarkV8/Decrypt/v8go-jitless-2         	      19	  60319542 ns/op
-BenchmarkV8/Decrypt/v8go-2    	     852	   1312867 ns/op
-BenchmarkV8/Decrypt/ekuma-2   	      28	  41094232 ns/op
-BenchmarkV8/Decrypt/goja-2    	       3	 457846514 ns/op
-BenchmarkV8/Decrypt/sobek-2   	       3	 458492805 ns/op
-BenchmarkV8/RayTrace/otto-2    	       3	 438326208 ns/op
-BenchmarkV8/RayTrace/quickjs-2 	      14	  78702012 ns/op
-BenchmarkV8/RayTrace/beastjs-2 	      88	  13627730 ns/op
-BenchmarkV8/RayTrace/qjs-2     	      12	  98760944 ns/op
-BenchmarkV8/RayTrace/quickjs-c-2         	      54	  20811023 ns/op
-BenchmarkV8/RayTrace/v8go-jitless-2         	      98	  11402230 ns/op
-BenchmarkV8/RayTrace/v8go-2    	    3136	    379764 ns/op
-BenchmarkV8/RayTrace/ekuma-2   	      91	  12283330 ns/op
-BenchmarkV8/RayTrace/goja-2    	       8	 128971536 ns/op
-BenchmarkV8/RayTrace/sobek-2   	       8	 134515432 ns/op
-BenchmarkV8/RayTrace/moejs-2   	      79	  14045777 ns/op
-BenchmarkV8/Earley/quickjs-2 	      93	  13784306 ns/op
-BenchmarkV8/Earley/beastjs-2 	     411	   3073607 ns/op
+BenchmarkV8/Decrypt/quickjs-c-2         	      16	  68232516 ns/op
+BenchmarkV8/Decrypt/v8go-jitless-2         	      19	  59208432 ns/op
+BenchmarkV8/Decrypt/v8go-2    	     888	   1292560 ns/op
+BenchmarkV8/Decrypt/ekuma-2   	      27	  41407589 ns/op
+BenchmarkV8/Decrypt/goja-2    	       3	 486159903 ns/op
+BenchmarkV8/Decrypt/sobek-2   	       3	 478722042 ns/op
+BenchmarkV8/RayTrace/paserati-2         	      10	 105840325 ns/op
+BenchmarkV8/RayTrace/otto-2    	       3	 494096750 ns/op
+BenchmarkV8/RayTrace/go-quickjs-2         	     123	  10320148 ns/op
+BenchmarkV8/RayTrace/go-quickjs-jit-2         	     282	   3616151 ns/op
+BenchmarkV8/RayTrace/quickjs-2 	      14	  78022661 ns/op
+BenchmarkV8/RayTrace/beastjs-2 	      85	  13560977 ns/op
+BenchmarkV8/RayTrace/qjs-2     	      12	 105003517 ns/op
+BenchmarkV8/RayTrace/quickjs-c-2         	      55	  21294411 ns/op
+BenchmarkV8/RayTrace/v8go-jitless-2         	      96	  11850943 ns/op
+BenchmarkV8/RayTrace/v8go-2    	    3168	    391169 ns/op
+BenchmarkV8/RayTrace/ekuma-2   	      94	  13874230 ns/op
+BenchmarkV8/RayTrace/goja-2    	       8	 126988891 ns/op
+BenchmarkV8/RayTrace/sobek-2   	       8	 140952698 ns/op
+BenchmarkV8/RayTrace/moejs-2   	      76	  14244625 ns/op
+BenchmarkV8/Earley/otto-2    	      13	  87503821 ns/op
+BenchmarkV8/Earley/go-quickjs-2         	     475	   2622511 ns/op
+BenchmarkV8/Earley/go-quickjs-jit-2         	     403	   2925309 ns/op
+BenchmarkV8/Earley/quickjs-2 	      87	  15009757 ns/op
+BenchmarkV8/Earley/beastjs-2 	     374	   4109968 ns/op
 --- SKIP: BenchmarkV8/Earley/qjs: SyntaxError: Octal escape sequences are not allowed in strict mode
-BenchmarkV8/Earley/quickjs-c-2         	     280	   3820511 ns/op
-BenchmarkV8/Earley/v8go-jitless-2         	     775	   1540910 ns/op
-BenchmarkV8/Earley/v8go-2    	   10492	     96868 ns/op
-BenchmarkV8/Earley/ekuma-2   	     565	   2121831 ns/op
-BenchmarkV8/Earley/goja-2    	      66	  16998626 ns/op
-BenchmarkV8/Earley/sobek-2   	      66	  17165912 ns/op
-BenchmarkV8/Earley/moejs-2   	     490	   2466113 ns/op
-BenchmarkV8/Earley/otto-2    	      13	  93210638 ns/op
-BenchmarkV8/Boyer/beastjs-2 	      34	  31470898 ns/op
+BenchmarkV8/Earley/quickjs-c-2         	     303	   3913663 ns/op
+BenchmarkV8/Earley/v8go-jitless-2         	     734	   1550130 ns/op
+BenchmarkV8/Earley/v8go-2    	   12130	     97386 ns/op
+BenchmarkV8/Earley/ekuma-2   	     565	   2325274 ns/op
+BenchmarkV8/Earley/goja-2    	      75	  19332081 ns/op
+BenchmarkV8/Earley/sobek-2   	      72	  16257730 ns/op
+BenchmarkV8/Earley/moejs-2   	     504	   2443340 ns/op
+BenchmarkV8/Earley/paserati-2         	     100	  11737075 ns/op
+BenchmarkV8/Boyer/go-quickjs-2         	      36	  29065358 ns/op
+BenchmarkV8/Boyer/go-quickjs-jit-2         	      80	  16235884 ns/op
+BenchmarkV8/Boyer/quickjs-2 	       5	 247786192 ns/op
+BenchmarkV8/Boyer/beastjs-2 	      36	  30717062 ns/op
 --- SKIP: BenchmarkV8/Boyer/qjs: SyntaxError: Octal escape sequences are not allowed in strict mode
-BenchmarkV8/Boyer/quickjs-c-2         	      19	  56602270 ns/op
-BenchmarkV8/Boyer/v8go-jitless-2         	      37	  30418741 ns/op
-BenchmarkV8/Boyer/v8go-2    	     506	   2066436 ns/op
-BenchmarkV8/Boyer/ekuma-2   	      32	  35270926 ns/op
-BenchmarkV8/Boyer/goja-2    	       4	 314216771 ns/op
-BenchmarkV8/Boyer/sobek-2   	       4	 319936531 ns/op
-BenchmarkV8/Boyer/moejs-2   	      27	  39553716 ns/op
-BenchmarkV8/Boyer/otto-2    	       1	1853499959 ns/op
-BenchmarkV8/Boyer/quickjs-2 	       5	 244322100 ns/op
-BenchmarkV8/RegExp/qjs-2     	       2	 570260271 ns/op
-BenchmarkV8/RegExp/quickjs-c-2         	       8	 142546135 ns/op
-BenchmarkV8/RegExp/v8go-jitless-2         	      99	  11690949 ns/op
-BenchmarkV8/RegExp/v8go-2    	     271	   4346060 ns/op
-BenchmarkV8/RegExp/ekuma-2   	      64	  18512682 ns/op
-BenchmarkV8/RegExp/goja-2    	       5	 222168075 ns/op
-BenchmarkV8/RegExp/sobek-2   	       5	 224833758 ns/op
-BenchmarkV8/RegExp/moejs-2   	      52	  22135054 ns/op
+BenchmarkV8/Boyer/quickjs-c-2         	      19	  56303978 ns/op
+BenchmarkV8/Boyer/v8go-jitless-2         	      36	  30574066 ns/op
+BenchmarkV8/Boyer/v8go-2    	     540	   2052844 ns/op
+BenchmarkV8/Boyer/ekuma-2   	      33	  34005270 ns/op
+BenchmarkV8/Boyer/goja-2    	       4	 305640802 ns/op
+BenchmarkV8/Boyer/sobek-2   	       4	 309083250 ns/op
+BenchmarkV8/Boyer/moejs-2   	      28	  38169177 ns/op
+BenchmarkV8/Boyer/paserati-2         	       5	 215679042 ns/op
+BenchmarkV8/Boyer/otto-2    	       1	1825863042 ns/op
+BenchmarkV8/RegExp/go-quickjs-jit-2         	      94	  11046056 ns/op
+BenchmarkV8/RegExp/quickjs-2 	       5	 225977600 ns/op
+BenchmarkV8/RegExp/beastjs-2 	      48	  24508162 ns/op
+BenchmarkV8/RegExp/qjs-2     	       2	 573876438 ns/op
+BenchmarkV8/RegExp/quickjs-c-2         	       8	 140440625 ns/op
+BenchmarkV8/RegExp/v8go-jitless-2         	      96	  11899124 ns/op
+BenchmarkV8/RegExp/v8go-2    	     270	   4404186 ns/op
+BenchmarkV8/RegExp/ekuma-2   	      60	  18600227 ns/op
+BenchmarkV8/RegExp/goja-2    	       5	 217244208 ns/op
+BenchmarkV8/RegExp/sobek-2   	       5	 218138467 ns/op
+BenchmarkV8/RegExp/moejs-2   	      52	  22530846 ns/op
+BenchmarkV8/RegExp/paserati-2         	       9	 120332574 ns/op
 --- SKIP: BenchmarkV8/RegExp/otto: regexp.js: Line 1096:7 Invalid regular expression: re2: Invalid (?=) <lookahead> (and 1 more errors)
-BenchmarkV8/RegExp/quickjs-2 	       5	 230732225 ns/op
-BenchmarkV8/RegExp/beastjs-2 	      48	  24632091 ns/op
-BenchmarkV8/Splay/quickjs-c-2         	    1122	   1104904 ns/op
-BenchmarkV8/Splay/v8go-jitless-2         	    2031	    629359 ns/op
-BenchmarkV8/Splay/v8go-2    	   10120	    111300 ns/op
-BenchmarkV8/Splay/ekuma-2   	    1362	    955829 ns/op
-BenchmarkV8/Splay/goja-2    	     234	   5386122 ns/op
-BenchmarkV8/Splay/sobek-2   	     219	   5049668 ns/op
-BenchmarkV8/Splay/moejs-2   	    1488	    845969 ns/op
-BenchmarkV8/Splay/otto-2    	      66	  25895932 ns/op
-BenchmarkV8/Splay/quickjs-2 	     340	   3401260 ns/op
-BenchmarkV8/Splay/beastjs-2 	    1743	    686846 ns/op
-BenchmarkV8/Splay/qjs-2     	     306	   3954025 ns/op
-BenchmarkV8/NavierStokes/v8go-jitless-2         	      22	  48777233 ns/op
-BenchmarkV8/NavierStokes/v8go-2    	     397	   2961880 ns/op
-BenchmarkV8/NavierStokes/ekuma-2   	      45	  25352245 ns/op
-BenchmarkV8/NavierStokes/goja-2    	       3	 387837722 ns/op
-BenchmarkV8/NavierStokes/sobek-2   	       3	 364617500 ns/op
-BenchmarkV8/NavierStokes/moejs-2   	      44	  27224506 ns/op
-BenchmarkV8/NavierStokes/otto-2    	       1	1732650083 ns/op
-BenchmarkV8/NavierStokes/quickjs-2 	       9	 122963241 ns/op
-BenchmarkV8/NavierStokes/beastjs-2 	      46	  24615658 ns/op
-BenchmarkV8/NavierStokes/qjs-2     	       5	 237499225 ns/op
-BenchmarkV8/NavierStokes/quickjs-c-2         	      25	  43403193 ns/op
+BenchmarkV8/RegExp/go-quickjs-2         	      84	  14090895 ns/op
+BenchmarkV8/Splay/quickjs-2 	     369	   3245642 ns/op
+BenchmarkV8/Splay/beastjs-2 	    1770	    671544 ns/op
+BenchmarkV8/Splay/qjs-2     	     319	   3911547 ns/op
+BenchmarkV8/Splay/quickjs-c-2         	    1069	   1114978 ns/op
+BenchmarkV8/Splay/v8go-jitless-2         	    2112	    624101 ns/op
+BenchmarkV8/Splay/v8go-2    	   10345	    110221 ns/op
+BenchmarkV8/Splay/ekuma-2   	    1179	    950932 ns/op
+BenchmarkV8/Splay/goja-2    	     229	   5000836 ns/op
+BenchmarkV8/Splay/sobek-2   	     252	   5034633 ns/op
+BenchmarkV8/Splay/moejs-2   	    1521	    839011 ns/op
+BenchmarkV8/Splay/paserati-2         	     367	   3376550 ns/op
+BenchmarkV8/Splay/otto-2    	      45	  24791324 ns/op
+BenchmarkV8/Splay/go-quickjs-2         	    1548	    781446 ns/op
+BenchmarkV8/Splay/go-quickjs-jit-2         	    2062	    593880 ns/op
+BenchmarkV8/NavierStokes/beastjs-2 	      44	  25032352 ns/op
+BenchmarkV8/NavierStokes/qjs-2     	       5	 236015792 ns/op
+BenchmarkV8/NavierStokes/quickjs-c-2         	      26	  43194013 ns/op
+BenchmarkV8/NavierStokes/v8go-jitless-2         	      24	  47849528 ns/op
+BenchmarkV8/NavierStokes/v8go-2    	     404	   2972991 ns/op
+BenchmarkV8/NavierStokes/ekuma-2   	      43	  26434927 ns/op
+BenchmarkV8/NavierStokes/goja-2    	       3	 407550153 ns/op
+BenchmarkV8/NavierStokes/sobek-2   	       3	 363174181 ns/op
+BenchmarkV8/NavierStokes/moejs-2   	      44	  26597117 ns/op
+BenchmarkV8/NavierStokes/paserati-2         	       8	 141909453 ns/op
+BenchmarkV8/NavierStokes/otto-2    	       1	1804860792 ns/op
+BenchmarkV8/NavierStokes/go-quickjs-2         	      58	  19846407 ns/op
+BenchmarkV8/NavierStokes/go-quickjs-jit-2         	     229	   5214692 ns/op
+BenchmarkV8/NavierStokes/quickjs-2 	       9	 122001130 ns/op
