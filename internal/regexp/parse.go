@@ -143,7 +143,7 @@ func (p *parser) init(source wtf8.String, flags Flags) {
 	// A WTF-8 string has at least as many bytes as code units.
 	p.src = make([]rune, 0, len(source))
 	for i := 0; i < len(source); {
-		p.step()
+		p.step(1)
 		r, size := wtf8.DecodeRune(source[i:])
 		i += size
 		if !p.unicode && r >= 0x10000 {
@@ -164,6 +164,7 @@ func (p *parser) prescan() (int, bool) {
 	named := false
 	depth := 0
 	for i := 0; i < len(p.src); i++ {
+		p.step(1)
 		switch p.src[i] {
 		case '\\':
 			i++
@@ -192,9 +193,9 @@ func (p *parser) prescan() (int, bool) {
 	return n, named
 }
 
-// step counts a step of the parser, and calls the poller every pollSteps steps.
-func (p *parser) step() {
-	p.steps++
+// step counts n steps of the parser, and calls the poller every pollSteps steps.
+func (p *parser) step(n int) {
+	p.steps += n
 	if p.steps >= pollSteps {
 		p.steps = 0
 		if p.poller != nil {
@@ -253,6 +254,7 @@ func (p *parser) parsePattern() (t *tree, err error) {
 	byName := map[wtf8.String][]int{}
 	var names []wtf8.String
 	for i, n := range p.groupNames {
+		p.step(1)
 		if n == "" {
 			continue
 		}
@@ -262,6 +264,7 @@ func (p *parser) parsePattern() (t *tree, err error) {
 		byName[n] = append(byName[n], i)
 	}
 	for _, r := range p.namedRefs {
+		p.step(1)
 		refs, ok := byName[r.name]
 		if !ok {
 			p.fail("invalid named capture referenced")
@@ -278,12 +281,14 @@ func (p *parser) parsePattern() (t *tree, err error) {
 		if len(list) < 2 {
 			continue
 		}
+		p.step(len(list))
 		paths = paths[:0]
 		for _, g := range list {
 			paths = append(paths, p.groupPaths[g])
 		}
 		slices.SortFunc(paths, comparePaths)
 		for i := 1; i < len(paths); i++ {
+			p.step(1)
 			if mightBothParticipate(paths[i-1], paths[i]) {
 				p.fail("duplicate capture group name")
 			}
@@ -357,6 +362,7 @@ func (p *parser) parseDisjunction() *node {
 	p.path = append(p.path, pathStep{disj: id})
 	var alts []*node
 	for i := 0; ; i++ {
+		p.step(1)
 		p.path[len(p.path)-1].alt = i
 		alt := p.parseAlternative()
 		if !p.validateOnly {
@@ -382,7 +388,7 @@ func (p *parser) parseDisjunction() *node {
 func (p *parser) parseAlternative() *node {
 	var terms []*node
 	for !p.eof() && p.peek() != '|' && p.peek() != ')' {
-		p.step()
+		p.step(1)
 		term := p.parseTerm()
 		if p.validateOnly {
 			continue
@@ -561,6 +567,7 @@ func (p *parser) decimal(i int) (int, int, bool) {
 	start := i
 	v := 0
 	for i < len(p.src) && p.src[i] >= '0' && p.src[i] <= '9' {
+		p.step(1)
 		v = int(min(int64(v)*10+int64(p.src[i]-'0'), countLimit))
 		i++
 	}
@@ -776,6 +783,7 @@ func (p *parser) parseGroupName() wtf8.String {
 	var b wtf8.Buffer
 	first := true
 	for {
+		p.step(1)
 		c := p.peek()
 		if c == '>' && !first {
 			p.pos++
@@ -857,6 +865,7 @@ func (p *parser) unicodeEscape(unicodeMode bool) (rune, bool) {
 		v := rune(0)
 		digits := 0
 		for {
+			p.step(1)
 			d := hexVal(p.peek())
 			if d < 0 {
 				break
@@ -1067,6 +1076,7 @@ func (p *parser) propertyExpression() (string, string) {
 	word := func() string {
 		start := p.pos
 		for c := p.peek(); isASCIILetter(c) || c >= '0' && c <= '9' || c == '_'; c = p.peek() {
+			p.step(1)
 			p.pos++
 		}
 		return string(p.src[start:p.pos])
@@ -1207,6 +1217,7 @@ func (p *parser) parseClass() *node {
 	}
 	var set charSet
 	for {
+		p.step(1)
 		if p.eof() {
 			p.fail("unterminated character class")
 		}
@@ -1238,8 +1249,10 @@ func (p *parser) parseClass() *node {
 	if p.validateOnly {
 		return nil
 	}
+	p.step(len(set) + 1)
 	set = set.normalize()
 	if p.flags&FlagIgnoreCase != 0 {
+		p.step(len(set) + 1)
 		set = foldClosure(set, p.unicode)
 	}
 	if neg {
@@ -1267,6 +1280,7 @@ func (p *parser) addClassAtom(set charSet, a classAtomValue) charSet {
 		return set
 	}
 	if a.isClass {
+		p.step(len(a.set) + 1)
 		return append(set, a.set...)
 	}
 	return append(set, a.c, a.c)
@@ -1364,6 +1378,7 @@ func (p *parser) parseClassSetExpression() classValue {
 		}
 		acc := first
 		for p.lookingAt("&&") {
+			p.step(1)
 			p.pos += 2
 			if p.peek() == '&' {
 				p.fail("invalid set operation in character class")
@@ -1379,6 +1394,7 @@ func (p *parser) parseClassSetExpression() classValue {
 		}
 		acc := first
 		for p.lookingAt("--") {
+			p.step(1)
 			p.pos += 2
 			b := p.classSetOperand()
 			acc = p.subtractValues(acc, b)
@@ -1393,6 +1409,7 @@ func (p *parser) parseClassSetExpression() classValue {
 		acc.strs = maps.Clone(acc.strs)
 	}
 	for p.peek() != ']' {
+		p.step(1)
 		if p.eof() {
 			p.fail("unterminated character class")
 		}
@@ -1402,13 +1419,16 @@ func (p *parser) parseClassSetExpression() classValue {
 		b, _ := p.classSetOperandOrRange()
 		acc.mayContainStrings = acc.mayContainStrings || b.mayContainStrings
 		if !p.validateOnly {
+			p.step(len(b.set) + 1)
 			acc.set = append(acc.set, b.set...)
 			for _, s := range b.strs {
+				p.step(1)
 				acc.addString(s)
 			}
 		}
 	}
 	p.pos++
+	p.step(len(acc.set) + 1)
 	acc.set = acc.set.normalize()
 	return acc
 }
@@ -1427,8 +1447,10 @@ func (p *parser) intersectValues(a, b classValue) classValue {
 	if p.validateOnly {
 		return out
 	}
+	p.step(len(a.set) + len(b.set) + 1)
 	out.set = a.set.normalize().intersect(b.set.normalize())
 	for k, s := range a.strs {
+		p.step(1)
 		if _, ok := b.strs[k]; ok {
 			out.addString(s)
 		}
@@ -1443,8 +1465,10 @@ func (p *parser) subtractValues(a, b classValue) classValue {
 	if p.validateOnly {
 		return out
 	}
+	p.step(len(a.set) + len(b.set) + 1)
 	out.set = a.set.normalize().subtract(b.set.normalize())
 	for k, s := range a.strs {
+		p.step(1)
 		if _, ok := b.strs[k]; !ok {
 			out.addString(s)
 		}
@@ -1491,11 +1515,13 @@ func (p *parser) foldValue(v classValue) classValue {
 	if !p.fold() || p.validateOnly {
 		return v
 	}
+	p.step(len(v.set) + 1)
 	v.set = foldClosure(v.set.normalize(), true)
 	if len(v.strs) > 0 {
 		strs := v.strs
 		v.strs = nil
 		for _, s := range strs {
+			p.step(len(s) + 1)
 			f := make([]rune, len(s))
 			for i, c := range s {
 				f[i] = canonUnicode(c)
@@ -1544,6 +1570,7 @@ func (p *parser) classSetOperand() classValue {
 					return v
 				}
 				for _, s := range strs {
+					p.step(1)
 					v.addString(s)
 				}
 				v.set = v.set.normalize()
@@ -1552,6 +1579,7 @@ func (p *parser) classSetOperand() classValue {
 		}
 		if s, ok := p.classEscape(); ok {
 			if p.fold() && !p.validateOnly {
+				p.step(len(s) + 1)
 				s = foldClosure(s, true)
 			}
 			return classValue{set: s}
@@ -1577,6 +1605,7 @@ func (p *parser) classStringDisjunction() classValue {
 	var cur []rune
 	var n int
 	for {
+		p.step(1)
 		if p.eof() {
 			p.fail("unterminated class string disjunction")
 		}
@@ -1689,6 +1718,7 @@ func (p *parser) classValueNode(v classValue) *node {
 func (p *parser) classNodeFromStrings(strs [][]rune) *node {
 	v := classValue{}
 	for _, s := range strs {
+		p.step(1)
 		v.addString(s)
 	}
 	v = p.foldValue(v)
@@ -1698,6 +1728,7 @@ func (p *parser) classNodeFromStrings(strs [][]rune) *node {
 // stringsNode returns an alternation of the strings, longest first, then of the characters of
 // set, then of the empty string when it is one of the strings.
 func (p *parser) stringsNode(strs [][]rune, set charSet) *node {
+	p.step(len(strs) + 1)
 	slices.SortStableFunc(strs, func(a, b []rune) int {
 		if len(a) != len(b) {
 			return len(b) - len(a)
@@ -1707,6 +1738,7 @@ func (p *parser) stringsNode(strs [][]rune, set charSet) *node {
 	alt := p.newNode(opAlt)
 	hasEmpty := false
 	for _, s := range strs {
+		p.step(len(s) + 1)
 		if len(s) == 0 {
 			hasEmpty = true
 			continue

@@ -4,7 +4,9 @@
 package regexp
 
 import (
+	"cmp"
 	"math/bits"
+	"slices"
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -27,6 +29,7 @@ const (
 	fLook                      // the start of a lookaround: the iLookStart at pc, at pos
 	fStar                      // a greedy iStar at pc that can give back characters down to n
 	fLazyStar                  // a lazy iStar at pc that can take more characters, n so far
+	fRepSkip                   // a fast-forwarded zero-width mandatory repeat at pc (iRepCheck), pos, next count n
 )
 
 type frame struct {
@@ -44,6 +47,7 @@ type Matcher struct {
 	stack []frame
 	looks []int
 	out   []int
+	order []int
 
 	// dirty is the number of the first captures in the capacity of caps that may hold anything but
 	// -1. The others hold -1, but for the start of the match.
@@ -449,15 +453,39 @@ func (m *Matcher) unitIndex(pos int) int {
 	var u int
 	switch {
 	case q >= p.Byte:
-		u = p.Unit + countUnits(s[p.Byte:q])
+		u = p.Unit + m.countUnitsPolled(s[p.Byte:q])
 	case q < p.Byte/2:
-		u = countUnits(s[:q])
+		u = m.countUnitsPolled(s[:q])
 	default:
-		u = p.Unit - countUnits(s[q:p.Byte])
+		u = p.Unit - m.countUnitsPolled(s[q:p.Byte])
 	}
 	m.lastS, m.last = s, wtf8.Pos{Unit: u, Byte: q}
 	if middle {
 		return u + 1
+	}
+	return u
+}
+
+// countUnitsPolled returns the number of UTF-16 code units of s, polling periodically on long slices.
+func (m *Matcher) countUnitsPolled(s wtf8.String) int {
+	if len(s) <= scanChunk {
+		if len(s) > quickScan {
+			m.steps -= len(s)
+			if m.steps <= 0 {
+				m.poll()
+			}
+		}
+		return countUnits(s)
+	}
+	u := 0
+	for len(s) > 0 {
+		n := min(len(s), scanChunk)
+		for n < len(s) && s[n]&0xC0 == 0x80 {
+			n++
+		}
+		u += countUnits(s[:n])
+		s = s[n:]
+		m.poll()
 	}
 	return u
 }
@@ -498,6 +526,9 @@ func (m *Matcher) results() []int {
 	if m.ascii {
 		// A position is a code unit index.
 		for i := 0; i < n; i += 2 {
+			if i > 0 && i&(pollInterval-1) == 0 {
+				m.poll()
+			}
 			a, b := m.caps[i], m.caps[i+1]
 			if a < 0 || b < 0 {
 				a, b = -1, -1
@@ -506,20 +537,67 @@ func (m *Matcher) results() []int {
 		}
 		return m.out
 	}
-	// Each conversion counts from the position of the one before, so a match costs as much as
-	// the distances between its captures.
-	for i, p := range m.caps {
-		if p < 0 || i%2 == 1 && m.caps[i-1] < 0 {
-			m.out[i] = -1
+	if n == 2 {
+		if m.caps[0] < 0 || m.caps[1] < 0 {
+			m.out[0], m.out[1] = -1, -1
+			return m.out
+		}
+		m.out[0] = m.unitIndex(m.caps[0])
+		m.out[1] = m.unitIndex(m.caps[1])
+		return m.out
+	}
+	// Sort participating capture endpoints by byte offset and sweep once so converting many
+	// nested or out-of-order captures scans the subject at most once.
+	m.order = m.order[:0]
+	for i := 0; i < n; i += 2 {
+		if i > 0 && i&(pollInterval-1) == 0 {
+			m.poll()
+		}
+		if m.caps[i] < 0 || m.caps[i+1] < 0 {
+			m.out[i], m.out[i+1] = -1, -1
 			continue
 		}
-		m.out[i] = m.unitIndex(p)
+		m.order = append(m.order, i, i+1)
 	}
-	for i := 0; i < n; i += 2 {
-		if m.out[i] < 0 || m.out[i+1] < 0 {
-			m.out[i], m.out[i+1] = -1, -1
+	if len(m.order) == 0 {
+		return m.out
+	}
+	slices.SortFunc(m.order, func(a, b int) int {
+		return cmp.Compare(m.caps[a], m.caps[b])
+	})
+	idx0 := m.order[0]
+	p0 := m.caps[idx0]
+	u0 := m.unitIndex(p0)
+	m.out[idx0] = u0
+	prevP, prevOut := p0, u0
+	curByte, curUnit := m.last.Byte, m.last.Unit
+	s := m.s
+	for k := 1; k < len(m.order); k++ {
+		if k&(pollInterval-1) == 0 {
+			m.poll()
 		}
+		idx := m.order[k]
+		p := m.caps[idx]
+		if p == prevP {
+			m.out[idx] = prevOut
+			continue
+		}
+		q, middle := p, m.isMiddle(p)
+		if middle {
+			q -= 2
+		}
+		if q > curByte {
+			curUnit += m.countUnitsPolled(s[curByte:q])
+			curByte = q
+		}
+		out := curUnit
+		if middle {
+			out++
+		}
+		m.out[idx] = out
+		prevP, prevOut = p, out
 	}
+	m.lastS, m.last = s, wtf8.Pos{Unit: curUnit, Byte: curByte}
 	return m.out
 }
 
@@ -795,11 +873,9 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			m.markIteration(in, pos)
 			pc++
 		case iRepEnd:
-			c := m.regs[in.n]
-			if c >= int(in.y) && pos == m.iterationStart(int(in.n)) {
+			if !m.repEnd(in, pos) {
 				goto fail
 			}
-			m.setReg(int(in.n), c+1)
 			pc = int(in.x)
 		case iStar:
 			var pos2 int
@@ -868,6 +944,12 @@ func (m *Matcher) run(prog *program, pos int) bool {
 					m.push(frame{kind: fLazyStar, pc: f.pc, pos: p, n: f.n + 1})
 				}
 				pc, pos = int(f.pc)+1, p
+			case fRepSkip:
+				nextPC, nextPos, ok := m.repSkipBacktrack(f)
+				if !ok {
+					continue
+				}
+				pc, pos = nextPC, nextPos
 			}
 			if m.steps--; m.steps <= 0 {
 				m.poll()
@@ -1095,11 +1177,9 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			m.markIteration(in, pos)
 			pc++
 		case iRepEnd:
-			c := m.regs[in.n]
-			if c >= int(in.y) && pos == m.iterationStart(int(in.n)) {
+			if !m.repEnd(in, pos) {
 				goto fail
 			}
-			m.setReg(int(in.n), c+1)
 			pc = int(in.x)
 		case iStar:
 			if len(s)-pos > scanChunk || !in.greedy {
@@ -1226,6 +1306,12 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 					m.push(frame{kind: fLazyStar, pc: f.pc, pos: p, n: f.n + 1})
 				}
 				pc, pos = int(f.pc)+1, p
+			case fRepSkip:
+				nextPC, nextPos, ok := m.repSkipBacktrack(f)
+				if !ok {
+					continue
+				}
+				pc, pos = nextPC, nextPos
 			}
 			if m.steps--; m.steps <= 0 {
 				m.poll()
@@ -1236,19 +1322,89 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 }
 
 // The registers of a loop: regs[n] is the count. The start of the current iteration is kept
-// in the frames: markIteration records it in a register allocated after all the counts.
+// in regs[nregs+n] encoded as:
+//   - pos << 1 (>= 0): first outcome O_1 of the current iteration has not reached iRepEnd yet;
+//   - ^(pos << 1) (< 0, bit 0 of ^raw == 0): O_1 has already reached iRepEnd;
+//   - ^((pos << 1) | 1) (< 0, bit 0 of ^raw == 1): skip O_1 once during fRepSkip replay.
 
 func (m *Matcher) markIteration(in *inst, pos int) {
-	m.setReg(len(m.regs)/2+int(in.n), pos)
 	for i := int(in.y); i < int(in.z); i++ {
 		if m.caps[i] >= 0 {
 			m.setCap(i, -1)
 		}
 	}
+	m.setReg(len(m.regs)/2+int(in.n), pos<<1)
 }
 
-func (m *Matcher) iterationStart(n int) int {
-	return m.regs[len(m.regs)/2+n]
+func (m *Matcher) repEnd(in *inst, pos int) bool {
+	r := int(in.n)
+	startReg := len(m.regs)/2 + r
+	raw := m.regs[startReg]
+	var startPos int
+	first := raw >= 0
+	if first {
+		startPos = raw >> 1
+	} else {
+		inv := ^raw
+		if inv&1 != 0 {
+			// Replaying a skipped mandatory iteration: discard the duplicate first outcome O_1.
+			m.regs[startReg] = ^(inv &^ 1)
+			return false
+		}
+		startPos = inv >> 1
+	}
+	c := m.regs[r]
+	if c >= int(in.y) && pos == startPos {
+		return false
+	}
+	if first {
+		m.regs[startReg] = ^(startPos << 1)
+		if c < int(in.y)-1 && pos == startPos {
+			// Scan back to markIteration's fReg(startReg) to see whether sub left any choices.
+			bodyMark := len(m.stack)
+			hasChoice := false
+			for i, f := range slices.Backward(m.stack) {
+				if f.kind == fReg && f.n == startReg {
+					bodyMark = i + 1
+					break
+				}
+				if f.kind != fCap && f.kind != fReg {
+					hasChoice = true
+				}
+			}
+			if !hasChoice {
+				// sub has only this single zero-width outcome; remaining mandatory iterations repeat it identically.
+				m.setReg(r, int(in.y))
+				return true
+			}
+			// sub has backtracking choices: fast-forward the mandatory count to min and splice a
+			// compact fRepSkip frame below sub's own frames so backtracking replays iterations
+			// min-1..c+1 (skipping O_1) before unwinding iteration c.
+			tailLen := len(m.stack) - bodyMark
+			m.stack = append(m.stack, frame{}, frame{})
+			copy(m.stack[bodyMark+2:], m.stack[bodyMark:bodyMark+tailLen])
+			m.stack[bodyMark] = frame{kind: fReg, n: r, pos: c}
+			m.stack[bodyMark+1] = frame{kind: fRepSkip, pc: in.x, pos: startPos, n: int(in.y) - 1}
+			m.regs[r] = int(in.y) - 1
+			m.setReg(r, int(in.y))
+			return true
+		}
+	}
+	m.setReg(r, c+1)
+	return true
+}
+
+func (m *Matcher) repSkipBacktrack(f frame) (pc, pos int, ok bool) {
+	base := m.stack[len(m.stack)-1]
+	r, lo := base.n, base.pos
+	if f.n <= lo {
+		return 0, 0, false
+	}
+	nextN := f.n - 1
+	m.push(frame{kind: fRepSkip, pc: f.pc, pos: f.pos, n: nextN})
+	m.regs[r] = nextN
+	m.regs[len(m.regs)/2+r] = ^((f.pos << 1) | 1)
+	return int(f.pc) + 2, f.pos, true
 }
 
 // unwind pops the frames down to and including the frame at mark, undoing their effects.
@@ -1308,7 +1464,9 @@ func (m *Matcher) star(in *inst, pc int, s wtf8.String, pos int, uni bool) (int,
 		return pos, true
 	}
 	if !in.greedy {
-		m.push(frame{kind: fLazyStar, pc: int32(pc), pos: pos, n: minCount})
+		if pos < len(s) {
+			m.push(frame{kind: fLazyStar, pc: int32(pc), pos: pos, n: minCount})
+		}
 		return pos, true
 	}
 	minPos := pos
@@ -1403,7 +1561,9 @@ func (m *Matcher) starCounted(in *inst, pc, pos int, uni bool) (int, bool) {
 		if n == minCount {
 			minPos = pos
 			if !in.greedy {
-				m.push(frame{kind: fLazyStar, pc: int32(pc), pos: pos, n: n})
+				if pos < len(m.s) {
+					m.push(frame{kind: fLazyStar, pc: int32(pc), pos: pos, n: n})
+				}
 				return pos, true
 			}
 		}

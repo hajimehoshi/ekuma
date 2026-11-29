@@ -99,6 +99,7 @@ func groupsObject(cx *engine.ExecutionContext, re *regexp.Regexp, vals func(i in
 	g := cx.NewObject(nil)
 	matched := map[wtf8.String]bool{}
 	for i := 1; i <= re.GroupCount(); i++ {
+		cx.PollAt(int64(i))
 		name := re.GroupName(i)
 		if name == "" || matched[name] {
 			continue
@@ -135,12 +136,14 @@ func builtinExec(cx *engine.ExecutionContext, r *storage.Object, s storage.Value
 	}
 	a := cx.NewArrayWithRoom(n+1, nprops)
 	for i := 0; i <= n; i++ {
+		cx.PollAt(int64(i))
 		a.SetElement(int64(i), cx.Quiet().MatchCapture(s, caps, i))
 	}
 	var pairs []storage.Value
 	if re.Flags()&regexp.FlagHasIndices != 0 {
 		pairs = make([]storage.Value, n+1)
 		for i := range pairs {
+			cx.PollAt(int64(i))
 			if caps[2*i] >= 0 {
 				pairs[i] = storage.ObjectValue(cx.NewArrayPair(
 					storage.Number(float64(caps[2*i])),
@@ -277,16 +280,18 @@ func speciesConstructor(cx *engine.ExecutionContext, o *storage.Object, def *sto
 }
 
 // escapeRegExpPattern implements EscapeRegExpPattern.
-func escapeRegExpPattern(src wtf8.String) wtf8.String {
+func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.String {
 	if src == "" {
 		return "(?:)"
 	}
-	if !strings.ContainsAny(string(src), "/\n\r  ") {
+	if !strings.ContainsAny(string(src), "/\n\r\u2028\u2029") {
 		return src
 	}
 	var b strings.Builder
+	var pacer engine.Pacer
 	inClass := false
 	for i := 0; i < len(src); i++ {
+		pacer.Step(cx)
 		c := src[i]
 		switch c {
 		case '\\':
@@ -615,7 +620,7 @@ func regExpSource(cx *engine.ExecutionContext, this storage.Value, args []storag
 		cx.ThrowTypeError("RegExp.prototype.source getter called on non-RegExp object")
 	}
 	src, _ := o.RegExpOriginal()
-	escaped := escapeRegExpPattern(src)
+	escaped := escapeRegExpPattern(cx, src)
 	checkStringLength(cx, len(escaped))
 	return cx.NewString(escaped)
 }
@@ -1181,7 +1186,10 @@ func writeSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched wtf
 func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched wtf8.String, str storage.Value, position int, captures substCaptures, named storage.Value, template wtf8.String) bool {
 	length := str.StringLength()
 	ncaps := captures.count()
+	var pacer engine.Pacer
+	noGT := false
 	for i := 0; i < len(template); {
+		pacer.Step(cx)
 		c := template[i]
 		if c != '$' || i+1 >= len(template) {
 			j := strings.IndexByte(string(template[i+1:]), '$')
@@ -1191,7 +1199,9 @@ func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched 
 				}
 				break
 			}
-			if !tryWrite(b, template[i:i+1+j]) {
+			chunk := template[i : i+1+j]
+			pacer.Steps(cx, len(chunk))
+			if !tryWrite(b, chunk) {
 				return false
 			}
 			i += 1 + j
@@ -1222,10 +1232,11 @@ func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched 
 			i += 2
 		case next >= '0' && next <= '9':
 			digits := 1
+			index := int(next - '0')
 			if i+2 < len(template) && template[i+2] >= '0' && template[i+2] <= '9' {
 				digits = 2
+				index = index*10 + int(template[i+2]-'0')
 			}
-			index, _ := strconv.Atoi(string(template[i+1 : i+1+digits]))
 			if index > ncaps && digits == 2 {
 				digits = 1
 				index = int(next - '0')
@@ -1244,8 +1255,16 @@ func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched 
 			}
 			i += len(ref)
 		case next == '<':
+			if named.IsUndefined() || noGT {
+				if !tryWrite(b, "$<") {
+					return false
+				}
+				i += 2
+				continue
+			}
 			gt := strings.IndexByte(string(template[i:]), '>')
-			if gt < 0 || named.IsUndefined() {
+			if gt < 0 {
+				noGT = true
 				if !tryWrite(b, "$<") {
 					return false
 				}

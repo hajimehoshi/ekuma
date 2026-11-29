@@ -2388,7 +2388,38 @@ func TestCancelRegExp(t *testing.T) {
 	if _, err := runScript(ctx, &vm, "escape", `RegExp.escape(",".repeat(1 << 26))`); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("escape: got %v, want context.DeadlineExceeded", err)
 	}
-	v, err := runScript(t.Context(), &vm, "after", `"a1b22".replace(/\d+/g, function(m) { return "<" + m + ">"; })`)
+	// Character class /v set operations, empty disjunctions, GetSubstitution, and quiet replace kernel.
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{"v-set-union", `new RegExp("[" + "\\p{RGI_Emoji}".repeat(15000) + "]", "v")`},
+		{"v-set-sub", `new RegExp("[\\p{RGI_Emoji}" + "--\\q{x}".repeat(10000) + "]", "v")`},
+		{"empty-disj", `new RegExp("|".repeat(1 << 23))`},
+		{"subst-template", `RegExp.prototype[Symbol.replace].call({ flags: "", exec: () => ({ 0: "a", index: 0, length: 1 }) }, "a", "$1".repeat(1 << 23))`},
+		{"quiet-subst", `"a".repeat(16384).replace(/()a/g, "$1".repeat(8192))`},
+	} {
+		ctx, cancel = context.WithTimeout(t.Context(), 30*time.Millisecond)
+		_, err := runScript(ctx, &vm, tc.name, tc.src)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s: got %v, want context.DeadlineExceeded", tc.name, err)
+		}
+	}
+	// Empty-match huge-min repeat and "$<" template without '>' must complete quickly.
+	v, err := runScript(t.Context(), &vm, "fast-cases", `
+		const r1 = /(?:){2147483647}/.exec("");
+		const r2 = "a".replace(/a/, "$<".repeat(1 << 16));
+		const r3 = new RegExp("(".repeat(1000) + ".+" + ")".repeat(1000)).exec("α" + "a".repeat(50000));
+		[r1.length, r1[0], r2.length, r3[0].length, r3[1000].length].join(",");
+	`)
+	if err != nil {
+		t.Fatalf("fast-cases: %v", err)
+	}
+	if got, want := v.String(), "1,,131072,50001,50001"; got != want {
+		t.Errorf("fast-cases: got %q, want %q", got, want)
+	}
+	v, err = runScript(t.Context(), &vm, "after", `"a1b22".replace(/\d+/g, function(m) { return "<" + m + ">"; })`)
 	if err != nil {
 		t.Fatalf("runScript: %v", err)
 	}

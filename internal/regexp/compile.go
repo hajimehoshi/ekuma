@@ -615,6 +615,7 @@ func (c *compiler) analyzeFoldPrefix(root *node) {
 	var b []byte
 	allConsumed := len(nodes) > 0
 	for _, n := range nodes {
+		c.step(1)
 		rs, ok := chars(n)
 		if !ok {
 			allConsumed = false
@@ -622,6 +623,7 @@ func (c *compiler) analyzeFoldPrefix(root *node) {
 		}
 		ignoreCase := n.flags&FlagIgnoreCase != 0
 		for _, r := range rs {
+			c.step(1)
 			if r >= 0x80 {
 				allConsumed = false
 				goto done
@@ -698,6 +700,7 @@ func (c *compiler) analyzeNeed(root *node) {
 		b = b[:0]
 	}
 	for _, n := range nodes {
+		c.step(1)
 		rs, ok := chars(n)
 		if !ok {
 			end()

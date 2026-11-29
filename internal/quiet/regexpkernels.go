@@ -145,7 +145,7 @@ func RegExpTestKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 }
 
 func plainMatchResult(re *regexp.Regexp) bool {
-	return len(re.Names()) == 0 && re.Flags()&regexp.FlagHasIndices == 0
+	return len(re.Names()) == 0 && re.Flags()&regexp.FlagHasIndices == 0 && re.GroupCount() <= maxRegExpKernelBytes
 }
 
 // findLiteral returns the UTF-16 span of the match or -1, -1 on a miss.
@@ -259,6 +259,9 @@ func StringReplaceKernel(q Context, this, pattern, replacement storage.Value) (s
 		return storage.Undefined, false
 	}
 	if hasDollar {
+		if global && len(text)*len(rep) > maxRegExpKernelBytes*4 {
+			return storage.Undefined, false
+		}
 		return replaceRegExpSubst(q, r, re, this, text, rep, global)
 	}
 	maxMatches := 1

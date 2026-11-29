@@ -348,9 +348,18 @@ func (p *countPoller) Poll() {
 // TestCompilePoll checks that the compilation and the validation of a long pattern can be
 // stopped.
 func TestCompilePoll(t *testing.T) {
-	for _, pattern := range []wtf8.String{
-		wtf8.String(strings.Repeat("a", 1<<20)),
-		wtf8.String(strings.Repeat("(?:a|b)", 1<<17)),
+	for _, tc := range []struct {
+		pattern wtf8.String
+		flags   regexp.Flags
+	}{
+		{wtf8.String(strings.Repeat("a", 1<<20)), 0},
+		{wtf8.String(strings.Repeat("(?:a|b)", 1<<17)), 0},
+		{wtf8.String(strings.Repeat("|", 1<<20)), 0},
+		{wtf8.String("[" + strings.Repeat("a", 1<<20) + "]"), 0},
+		{wtf8.String("[" + strings.Repeat(`\p{RGI_Emoji}`, 200) + "]"), regexp.FlagUnicodeSets},
+		{wtf8.String(`[\p{RGI_Emoji}` + strings.Repeat(`--\q{x}`, 50) + "]"), regexp.FlagUnicodeSets},
+		{wtf8.String(`[\p{RGI_Emoji}` + strings.Repeat(`&&\p{RGI_Emoji}`, 50) + "]"), regexp.FlagUnicodeSets},
+		{wtf8.String(`[\q{` + strings.Repeat("a|", 1<<18) + `a}]`), regexp.FlagUnicodeSets},
 	} {
 		p := &countPoller{}
 		func() {
@@ -361,10 +370,10 @@ func TestCompilePoll(t *testing.T) {
 					}
 				}
 			}()
-			regexp.Compile(pattern, 0, p)
+			regexp.Compile(tc.pattern, tc.flags, p)
 		}()
 		if p.n != 1 {
-			t.Errorf("/%.20s.../: Poll was called %d times, want 1", pattern, p.n)
+			t.Errorf("/%.24s.../: Poll was called %d times, want 1", tc.pattern, p.n)
 		}
 	}
 	p := &countPoller{}
@@ -671,4 +680,76 @@ func FuzzRequiredLiteral(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestEmptyRepeatLargeMin(t *testing.T) {
+	var m regexp.Matcher
+	for _, tc := range []struct {
+		pattern wtf8.String
+		flags   wtf8.String
+		input   wtf8.String
+		want    []int
+	}{
+		{`(?:){2147483647}`, "", "", []int{0, 0}},
+		{`(?:){2147483647}`, "", "abc", []int{0, 0}},
+		{`(?:){2147483647}?`, "", "", []int{0, 0}},
+		{`(?:){2147483647,}?`, "", "abc", []int{0, 0}},
+		{`(a?){2147483647}`, "", "", []int{0, 0, 0, 0}},
+		{`(?:|a){2147483647}`, "", "", []int{0, 0}},
+		{`(a??){2147483647}`, "", "", []int{0, 0, 0, 0}},
+		{`(a??){2147483647}b`, "", "", nil},
+		{`(?:(?:){2147483647}){2147483647}`, "", "", []int{0, 0}},
+		{`(?<=(?:){2147483647})a`, "", "a", []int{0, 1}},
+		{`(?:){2147483647}`, "u", "α", []int{0, 0}},
+		// Subtle ECMA-262 RepeatMatcher edge cases with backtracking choices.
+		{`(|a){2}b`, "", "ab", []int{0, 2, 0, 1}},
+		{`(|a){2}b`, "", "aab", []int{0, 3, 1, 2}},
+		{`^(a?){2}\1$`, "", "aa", []int{0, 2, 0, 1}},
+		{`(?:(?=(a))|){2}\1a`, "", "a", []int{0, 1, -1, -1}},
+		{`(|a){2147483647}b`, "", "ab", []int{0, 2, 0, 1}},
+		{`(|a){2147483647}b`, "", "aab", []int{0, 3, 1, 2}},
+	} {
+		re := mustCompile(t, tc.pattern, tc.flags)
+		got := re.Match(&m, tc.input, 0, nil)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("/%s/%s on %q: got %v, want %v", tc.pattern, tc.flags, tc.input, got, tc.want)
+		}
+	}
+
+	// Failing huge-min pattern with backtracking choices must stay O(1) stack and poll.
+	re := mustCompile(t, `^(?:|a){2147483647}b$`, "")
+	p := &countPoller{}
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(stop); !ok {
+					panic(r)
+				}
+			}
+		}()
+		re.Match(&m, "xb", 0, p)
+	}()
+	if p.n != 1 {
+		t.Errorf("failing huge-min repeat: Poll called %d times, want 1", p.n)
+	}
+}
+
+func TestResultsNonASCIIOrderAndPoll(t *testing.T) {
+	var m regexp.Matcher
+	// Nested, out-of-order (lookbehind), duplicate, and middle-of-surrogate-pair captures.
+	re := mustCompile(t, `((?:(?<=(α))(.)))`, "")
+	got := re.Match(&m, "α😀", 0, nil)
+	// "α" is 1 unit (0..1), "😀" without /u is 2 units; '.' matches high surrogate (1..2).
+	want := []int{1, 2, 1, 2, 0, 1, 1, 2}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	// Many nested captures on a long non-ASCII subject must run in linear scan time.
+	const depth = 1000
+	nested := mustCompile(t, wtf8.String(strings.Repeat("(", depth)+".+"+strings.Repeat(")", depth)), "")
+	subj := wtf8.String("α" + strings.Repeat("a", 50000))
+	got = nested.Match(&m, subj, 0, nil)
+	if len(got) != 2*(depth+1) || got[0] != 0 || got[1] != 50001 || got[2*depth] != 0 || got[2*depth+1] != 50001 {
+		t.Fatalf("nested non-ASCII match unexpected: len=%d first=%v last=%v", len(got), got[:2], got[len(got)-2:])
+	}
 }
