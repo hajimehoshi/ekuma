@@ -743,6 +743,11 @@ var opcodes = [...]struct {
 		operands: getPropOperands,
 		flow:     FlowNext,
 	},
+	OpGetPropAdd: {
+		name:     "OpGetPropAdd",
+		operands: getPropOperands,
+		flow:     FlowNext,
+	},
 	OpGetPropChain: {
 		name:     "OpGetPropChain",
 		operands: getPropOperands,

@@ -133,10 +133,6 @@ func fusionPair(first, second Instr, pc int) bool {
 
 func fusionTriple(first, second, third Instr) bool {
 	switch first.Op {
-	case OpGetProp:
-		return second.Op == OpAdd && second.B == first.A && second.C != first.A &&
-			second.A != first.B && first.A != first.B &&
-			(third.Op == OpSetProp || third.Op == OpSetPropStrict) && third.A == first.B && third.C == second.A
 	case OpGetIndex:
 		return second.Op == OpAdd && second.B == first.A && second.C != first.A &&
 			second.A != first.B && first.A != first.B && second.A != first.C && first.A != first.C &&

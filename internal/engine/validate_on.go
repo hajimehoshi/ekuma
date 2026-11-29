@@ -395,7 +395,7 @@ func canFuse3(first, second, third bytecode.Instr) bool {
 	case bytecode.OpGetIndex:
 		return (third.Op == bytecode.OpSetIndex || third.Op == bytecode.OpSetIndexStrict) &&
 			third.A == first.B && third.B == first.C && third.C == second.A
-	case bytecode.OpGetProp:
+	case bytecode.OpGetPropAdd:
 		return (third.Op == bytecode.OpSetProp || third.Op == bytecode.OpSetPropStrict) &&
 			third.A == first.B && third.C == second.A
 	}

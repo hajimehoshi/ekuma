@@ -45,7 +45,7 @@ func (ag *agent) calleeName(fp *storage.FuncProto, pc int) wtf8.String {
 			continue
 		}
 		switch in.Op {
-		case bytecode.OpGetProp, bytecode.OpGetPropChain, bytecode.OpGetMethod:
+		case bytecode.OpGetProp, bytecode.OpGetPropChain, bytecode.OpGetPropAdd, bytecode.OpGetMethod:
 			return fp.Keys[in.C].Text()
 		case bytecode.OpGetGlobal, bytecode.OpGetGlobalStrict:
 			return fp.Keys[in.B].Text()

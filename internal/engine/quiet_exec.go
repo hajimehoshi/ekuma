@@ -95,7 +95,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			regs[i.A] = *curFr.cl.Fn.Upvals[i.B].P
 		case bytecode.OpSetUpval:
 			*curFr.cl.Fn.Upvals[i.B].P = regs[i.A]
-		case bytecode.OpGetProp, bytecode.OpGetPropChain, bytecode.OpGetMethod, bytecode.OpGetLength:
+		case bytecode.OpGetProp, bytecode.OpGetPropChain, bytecode.OpGetPropAdd, bytecode.OpGetMethod, bytecode.OpGetLength:
 			v := regs[i.B]
 			o := v.O
 			if o == nil {

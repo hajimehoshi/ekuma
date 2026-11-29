@@ -606,7 +606,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 		case bytecode.OpGetProp:
 			// The destination, cache, and fusion flag are read first, so that the instruction
 			// need not stay in registers across the tests of the cache.
-			if a, c, fuse, fuse3, o := i.A, &fp.Caches[i.C], i.FuseNext, i.FuseCompound, regs[i.B].O; o != nil {
+			if a, c, fuse, o := i.A, &fp.Caches[i.C], i.FuseNext, regs[i.B].O; o != nil {
 			getProp:
 				{
 					e := &c.CacheEntry
@@ -635,45 +635,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						cur := &fp.Code[pc-1]
 						ag.active.checkEntryRead(fp, pc-1, regs[cur.B], o, fp.Keys[cur.C], e)
 					}
-					if !fuse3 {
-						regs[a] = o.Raw().Slot(int(e.Slot))
-						if fuse {
-							goto addLoaded
-						}
-						continue
+					regs[a] = o.Raw().Slot(int(e.Slot))
+					if fuse {
+						goto addLoaded
 					}
-					{
-						v := o.Raw().Slot(int(e.Slot))
-						if v.O == storage.NumberObject {
-							n := &fp.Code[pc]
-							curB := fp.Code[pc-1].B
-							if regs[curB].O == o {
-								n2 := &fp.Code[pc+1]
-								c2 := &fp.Caches[n2.B]
-								if c2.Shape == o.Shape() && c2.Kind == storage.CacheOwn {
-									if y := regs[n.C]; y.O == storage.NumberObject {
-										if validateExec {
-											ag.active.checkStoreHit(fp, pc+1, regs[curB], fp.Keys[n2.B], o, c2.Slot)
-										}
-										res := v.N + y.N
-										if n.A != a {
-											regs[a] = v
-										}
-										storage.SetNumber(&regs[n.A], res)
-										if c2.Slot == e.Slot {
-											storage.SetNumber(o.Raw().SlotRef(int(e.Slot)), res)
-										} else {
-											o.Raw().SetSlot(int(c2.Slot), storage.Number(res))
-										}
-										pc += 2
-										continue
-									}
-								}
-							}
-						}
-						regs[a] = v
-						continue
-					}
+					continue
 				getPropPoly:
 					if rd := c.Reads; rd != nil && rd.Poly != nil {
 						p := rd.Poly
@@ -2814,6 +2780,39 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				pc = int(i.A)
 				continue
 			}
+		case bytecode.OpGetPropAdd:
+			// OpGetPropAdd + OpAdd + OpSetProp compound += fast path. Reading all instruction
+			// operands up front while fp.Code is still in registers keeps amd64 from spilling the
+			// code slice pointer at the dispatch loop head.
+			a, b, keyIdx := i.A, i.B, i.C
+			n := &fp.Code[pc]
+			nA, nC := n.A, n.C
+			n2 := &fp.Code[pc+1]
+			n2B := n2.B
+			if o := regs[b].O; o != nil {
+				c := &fp.Caches[keyIdx]
+				if o.Shape() == c.Shape && c.Kind == storage.CacheOwn {
+					if v := o.Raw().Slot(int(c.Slot)); v.O == storage.NumberObject {
+						c2 := &fp.Caches[n2B]
+						if c2.Shape == o.Shape() && c2.Kind == storage.CacheOwn {
+							if y := regs[nC]; y.O == storage.NumberObject {
+								if validateExec {
+									ag.active.checkEntryRead(fp, pc-1, regs[b], o, fp.Keys[keyIdx], c.Entry(o.Shape()))
+									ag.active.checkStoreHit(fp, pc+1, regs[b], fp.Keys[n2B], o, c2.Slot)
+								}
+								res := v.N + y.N
+								if nA != a {
+									regs[a] = v
+								}
+								storage.SetNumber(&regs[nA], res)
+								storage.SetNumber(o.Raw().SlotRef(int(c2.Slot)), res)
+								pc += 2
+								continue
+							}
+						}
+					}
+				}
+			}
 		}
 	slow:
 		// The fast loop may have pushed or popped stack frames since the last slow dispatch.
@@ -3088,7 +3087,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			// The this value is in place before a getter runs.
 			regs[i.A+1] = regs[i.B]
 			fallthrough
-		case bytecode.OpGetProp, bytecode.OpGetPropChain:
+		case bytecode.OpGetProp, bytecode.OpGetPropChain, bytecode.OpGetPropAdd:
 			// Data properties in the cache take the fast path above. After an OpGetPropChain
 			// that ends up here, the next instruction runs on its own.
 			v := regs[i.B]
@@ -4782,7 +4781,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			var val storage.Value
 			var getter *storage.Object
 			switch i.Op {
-			case bytecode.OpGetProp, bytecode.OpGetPropChain, bytecode.OpGetMethod, bytecode.OpGetLength, bytecode.OpGetArgsLength:
+			case bytecode.OpGetProp, bytecode.OpGetPropChain, bytecode.OpGetPropAdd, bytecode.OpGetMethod, bytecode.OpGetLength, bytecode.OpGetArgsLength:
 				val, getter = ag.active.getNamedAtSite(receiver, name, site)
 			case bytecode.OpGetIndex, bytecode.OpGetArgsIndex:
 				val, getter = ag.active.getValue(receiver, key)
