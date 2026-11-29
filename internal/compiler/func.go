@@ -366,7 +366,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 				f.emit(bytecode.OpInitFields, callee.reg, this.reg, 0)
 			}
 		}
-		if node.UsesArguments || node.HasDirectEval && !node.FieldInit {
+		if node.UsesArguments || node.HasDirectEval && !node.FieldInit && !node.StaticBlock {
 			if f.scope.lookup("arguments") == nil && !paramNames["arguments"] {
 				forwards := false
 				if !node.Scope.ContainsDirectEval {

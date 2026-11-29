@@ -232,7 +232,7 @@ func (f *fn) evalSite() int32 {
 			es.NewTarget = true
 			es.SuperProperty = n.Method || n.FieldInit || n.StaticBlock
 			es.SuperCall = n.DerivedConstructor
-			es.InFieldInit = n.FieldInit
+			es.InFieldInit = n.FieldInit || n.StaticBlock
 			break
 		}
 	}
