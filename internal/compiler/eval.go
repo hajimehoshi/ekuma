@@ -42,6 +42,10 @@ type evalOuter struct {
 	// binds holds the bindings that stand for the variables of the call site.
 	binds map[string]*binding
 
+	// varBinds holds bindings for variable-environment slots that differ from binds because a
+	// catch parameter shadows them.
+	varBinds map[string]*binding
+
 	// hoisted holds the names of the block-level functions that are also var-scoped.
 	hoisted map[string]bool
 }
@@ -94,6 +98,41 @@ func (e *evalOuter) resolve(f *fn, name string) (ref, bool) {
 		index: f.addUpval(b, bytecode.UpvalDesc{
 			Local: v.Local,
 			Index: v.Index,
+		}),
+	}, true
+}
+
+// resolveVarEnv finds the variable-environment binding for name at the call site as an upvalue of f.
+func (e *evalOuter) resolveVarEnv(f *fn, name string) (ref, bool) {
+	v, ok := e.vars[name]
+	if !ok || !v.InVarEnv {
+		return ref{}, false
+	}
+	if v.VarLocal == v.Local && v.VarIndex == v.Index {
+		return e.resolve(f, name)
+	}
+	b := e.varBinds[name]
+	if b == nil {
+		b = &binding{
+			name: name,
+			kind: bindVar,
+			tdz:  v.VarCheck,
+		}
+		e.varBinds[name] = b
+	}
+	if i, ok := f.upvalIndex(b); ok {
+		return ref{
+			kind:  refUpval,
+			b:     b,
+			index: i,
+		}, true
+	}
+	return ref{
+		kind: refUpval,
+		b:    b,
+		index: f.addUpval(b, bytecode.UpvalDesc{
+			Local: v.VarLocal,
+			Index: v.VarIndex,
 		}),
 	}, true
 }
@@ -198,19 +237,27 @@ func (f *fn) evalSite() int32 {
 		}
 	}
 
+	if f.eval != nil {
+		if f.eval.scope.LazyArguments && f.resolve("arguments").kind == refUpval {
+			es.LazyArguments = true
+		}
+	} else if f.lazyArgs != nil {
+		if r := f.resolve("arguments"); r.kind == refLocal && r.b == f.lazyArgs {
+			es.LazyArguments = true
+		}
+	}
+
 	// The scope of the function f that is the variable environment of non-strict eval code,
 	// which is nil for the code of the parameters.
 	var varEnv *scope
 	switch {
 	case es.Strict:
 	case f.eval != nil:
-		es.LazyArguments = f.eval.scope.LazyArguments
 		if f.eval.scope.VarDepth > 0 {
 			es.VarDepth = int32(f.withDepth) + f.eval.scope.VarDepth
 		}
 	case f.isScript:
 	default:
-		es.LazyArguments = f.lazyArgs
 		// A non-strict function has the scope of OpEvalScope when it contains a direct eval.
 		if f.evalLevel == 0 {
 			f.c.fail(f.node, "direct eval without a variable scope")
@@ -224,10 +271,17 @@ func (f *fn) evalSite() int32 {
 	}
 
 	evalVarIndex := map[string]int{}
-	add := func(name string, kind bindKind, inVarEnv, blocksVar bool) {
+	add := func(name string, kind bindKind, inVarEnv, blocksVar bool, varLocal bool, varIndex int32, varCheck bool) {
 		if i, ok := evalVarIndex[name]; ok {
-			// References use the innermost binding, but a hidden lexical binding can still block a declaration.
+			// References use the innermost binding, but a hidden lexical binding can still block a declaration,
+			// and a variable-environment binding shadowed by a catch parameter is still updated by var/function declarations.
 			es.Vars[i].BlocksVar = es.Vars[i].BlocksVar || blocksVar
+			if inVarEnv {
+				es.Vars[i].InVarEnv = true
+				es.Vars[i].VarLocal = varLocal
+				es.Vars[i].VarIndex = varIndex
+				es.Vars[i].VarCheck = varCheck
+			}
 			return
 		}
 		evalVarIndex[name] = len(es.Vars)
@@ -247,6 +301,11 @@ func (f *fn) evalSite() int32 {
 		case refUpval:
 			v.Index = r.index
 		}
+		if inVarEnv {
+			v.VarLocal = varLocal
+			v.VarIndex = varIndex
+			v.VarCheck = varCheck
+		}
 		es.Vars = append(es.Vars, v)
 	}
 	inner := true
@@ -258,7 +317,7 @@ func (f *fn) evalSite() int32 {
 			for _, b := range s.sortedBinds() {
 				inVarEnv := g == f && s == varEnv && b.kind == bindVar
 				blocksVar := g == f && inner && !inVarEnv && !b.catch && b.kind != bindFuncName
-				add(b.name, b.kind, inVarEnv, blocksVar)
+				add(b.name, b.kind, inVarEnv, blocksVar, true, b.reg, b.tdz || b.alwaysCheck)
 			}
 			if s == varEnv {
 				inner = false
@@ -267,7 +326,16 @@ func (f *fn) evalSite() int32 {
 		if g.eval != nil {
 			for _, name := range slices.Sorted(maps.Keys(g.eval.vars)) {
 				v := g.eval.vars[name]
-				add(name, evalBindKinds[v.Kind], g == f && v.InVarEnv, g == f && v.BlocksVar)
+				inVarEnv := !es.Strict && g == f && v.InVarEnv
+				blocksVar := !es.Strict && g == f && v.BlocksVar
+				var varIndex int32
+				var varCheck bool
+				if inVarEnv {
+					vr, _ := g.eval.resolveVarEnv(f, name)
+					varIndex = vr.index
+					varCheck = v.VarCheck
+				}
+				add(name, evalBindKinds[v.Kind], inVarEnv, blocksVar, false, varIndex, varCheck)
 			}
 		}
 	}
@@ -282,10 +350,11 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 	prog := c.prog
 	f := c.newFn(nil, nil, "")
 	ev := &evalOuter{
-		scope:   es,
-		vars:    map[string]*bytecode.EvalVar{},
-		binds:   map[string]*binding{},
-		hoisted: map[string]bool{},
+		scope:    es,
+		vars:     map[string]*bytecode.EvalVar{},
+		binds:    map[string]*binding{},
+		varBinds: map[string]*binding{},
+		hoisted:  map[string]bool{},
 	}
 	for i := range es.Vars {
 		ev.vars[es.Vars[i].Name] = &es.Vars[i]
@@ -333,10 +402,6 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 				varNames = append(varNames, d.Name)
 			}
 		case ast.DeclFunction:
-			if _, ok := funcs[d.Name]; !ok {
-				funcOrder = append(funcOrder, d.Name)
-			}
-			funcs[d.Name] = d.Func
 		case ast.DeclLet, ast.DeclConst, ast.DeclClass:
 			kind := bindLet
 			switch d.Kind {
@@ -348,6 +413,14 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 			lb := f.declare(d.Name, kind)
 			lb.tdz = true
 			lexicals = append(lexicals, lb)
+		}
+	}
+	for _, d := range slices.Backward(prog.Scope.Decls) {
+		if d.Kind == ast.DeclFunction {
+			if _, ok := funcs[d.Name]; !ok {
+				funcOrder = append(funcOrder, d.Name)
+				funcs[d.Name] = d.Func
+			}
 		}
 	}
 	if !strict {
@@ -363,6 +436,7 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 
 	switch {
 	case strict:
+		slices.Reverse(funcOrder)
 		for _, name := range funcOrder {
 			f.declare(name, bindVar)
 		}
@@ -382,14 +456,10 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 		for _, name := range funcOrder {
 			f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(name)), bytecode.DeclFunction, 0)
 		}
+		slices.Reverse(funcOrder)
 		for _, name := range varNames {
 			if funcs[name] == nil && !annexBOnly[name] {
 				f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(name)), bytecode.DeclVar, 0)
-			}
-		}
-		for _, name := range varNames {
-			if funcs[name] == nil && annexBOnly[name] {
-				f.declareAnnexBGlobal(name, bytecode.GlobalVarDeletable)
 			}
 		}
 		for _, lb := range lexicals {
@@ -406,7 +476,13 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 				f.emit(bytecode.OpDeclareGlobalVar, f.key(wtf8.String(name)), bytecode.GlobalVarDeletable, -1)
 			}
 		}
+		for _, name := range varNames {
+			if funcs[name] == nil && annexBOnly[name] {
+				f.declareAnnexBGlobal(name, bytecode.GlobalVarDeletable)
+			}
+		}
 	default:
+		slices.Reverse(funcOrder)
 		f.f.NumClear = int(f.top)
 		for _, lb := range lexicals {
 			f.emit(bytecode.OpLoadTDZ, lb.reg, 0, 0)
@@ -437,8 +513,10 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 // environment of the non-strict eval code f, which a scope of OpEvalScope holds unless the
 // variable is one of the call site, and declares the variable when it is not.
 func (f *fn) storeEvalVar(name string, src int32) {
-	if v := f.eval.vars[name]; v != nil && v.InVarEnv {
-		r, _ := f.eval.resolve(f, name)
+	if r, ok := f.eval.resolveVarEnv(f, name); ok {
+		if r.needsCheck() {
+			f.checkTDZ(r, name)
+		}
 		f.emit(bytecode.OpSetUpval, src, r.index, 0)
 		return
 	}

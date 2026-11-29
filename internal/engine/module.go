@@ -985,13 +985,10 @@ func (m *Module) readyForSyncExecution() bool {
 			continue
 		}
 		seen[mod] = true
-		switch mod.status {
-		case moduleEvaluated:
+		if mod.isSCCEvaluated() {
 			continue
-		case moduleEvaluating, moduleEvaluatingAsync:
-			return false
 		}
-		if mod.node.Code.HasTLA {
+		if mod.status != moduleLinked || mod.node.Code.HasTLA {
 			return false
 		}
 		work = append(work, mod.node.Requested...)
@@ -1001,7 +998,7 @@ func (m *Module) readyForSyncExecution() bool {
 
 // evaluateModuleSync implements EvaluateModuleSync.
 func (cx *ExecutionContext) evaluateModuleSync(m *Module) {
-	if m.isCyclic() && m.status != moduleEvaluated && !m.readyForSyncExecution() {
+	if m.isCyclic() && !m.isSCCEvaluated() && !m.readyForSyncExecution() {
 		cx.ThrowTypeError("the deferred module cannot be evaluated synchronously")
 	}
 	p := cx.evaluateModule(m).O

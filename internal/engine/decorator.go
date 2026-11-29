@@ -247,18 +247,6 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 		f.OwnFunction().Fields = &fields
 	}
 
-	// InitializePrivateMethods(F, staticElements).
-	for _, e := range st.elements {
-		if !e.static {
-			continue
-		}
-		for _, c := range e.appendElements(nil) {
-			if c.Kind != bytecode.ElemField {
-				cx.defineClassElement(storage.Value{O: f}, &c)
-			}
-		}
-	}
-
 	newF := cx.applyDecoratorsToClassDefinition(st, storage.Value{O: f})
 	cx.DefinePropertyOrThrow(newF.O, storage.NamedKey(cx.WellKnownSymbol(storage.SymbolMetadata)), storage.DataDesc(storage.Value{O: st.metadata}, storage.FlagsHidden))
 	return newF
@@ -418,9 +406,20 @@ func (cx *ExecutionContext) applyDecoratorsToClassDefinition(st *classDecoration
 	return classDef
 }
 
-// finishClass performs the last steps of ClassDefinitionEvaluation for the class f: the
-// initializers of the static methods, the static elements, and the initializers of the class.
+// finishClass performs the last steps of ClassDefinitionEvaluation for the class f: installing
+// static private methods and accessors, the initializers of the static methods, the static
+// elements, and the initializers of the class.
 func (cx *ExecutionContext) finishClass(st *classDecoration, f storage.Value) {
+	for _, e := range st.elements {
+		if !e.static {
+			continue
+		}
+		for _, c := range e.appendElements(nil) {
+			if c.Kind != bytecode.ElemField {
+				cx.defineClassElement(f, &c)
+			}
+		}
+	}
 	for _, init := range st.staticMethodInitializers {
 		cx.Call(init, f)
 	}

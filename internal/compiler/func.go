@@ -381,7 +381,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 					// which the first of them that needs it creates.
 					args := f.declare("arguments", bindVar)
 					f.emit(bytecode.OpLoadTDZ, args.reg, 0, 0)
-					f.lazyArgs = true
+					f.lazyArgs = args
 				default:
 					args := f.declare("arguments", bindVar)
 					f.emit(bytecode.OpArguments, args.reg, mappedArguments(node), 0)

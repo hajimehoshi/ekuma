@@ -1425,3 +1425,62 @@ func TestLargeModuleGraphs(t *testing.T) {
 		})
 	}
 }
+
+func TestImportDeferEvaluatingAsyncSCC(t *testing.T) {
+	var vm ekuma.VM
+	sources := map[string]string{
+		"b.js": `
+			import "a.js";
+			export const bVal = 1;
+		`,
+		"e.js": `
+			import { bVal } from "b.js";
+			export var eVal = 99 + bVal;
+		`,
+		"a.js": `
+			import "b.js";
+			import defer * as e from "e.js";
+			import defer * as b from "b.js";
+			let resolve;
+			const p = new Promise(r => { resolve = r; });
+			globalThis.log = [];
+			Promise.resolve().then(() => {
+				try { globalThis.log.push("e:" + e.eVal); }
+				catch (err) { globalThis.log.push("e:" + err.name); }
+				try { globalThis.log.push("b:" + b.bVal); }
+				catch (err) { globalThis.log.push("b:" + err.name); }
+				resolve();
+			});
+			await p;
+			globalThis.after = () => e.eVal + ":" + b.bVal;
+		`,
+	}
+	loaded := map[string]*ekuma.Module{}
+	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+		if m, ok := loaded[req.Specifier]; ok {
+			return m, nil
+		}
+		m, err := vm.ParseModule(req.Specifier, sources[req.Specifier])
+		if err != nil {
+			return nil, err
+		}
+		loaded[req.Specifier] = m
+		return m, nil
+	})
+	root, err := vm.ParseModule("a.js", sources["a.js"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded["a.js"] = root
+	p, err := root.Evaluate(t.Context())
+	if err != nil {
+		t.Fatalf("Evaluate: %v", err)
+	}
+	if state, reason := p.PromiseState(); state != ekuma.PromiseFulfilled {
+		t.Fatalf("Evaluate: promise %v: %v", state, reason)
+	}
+	got := run(t, &vm, `globalThis.log.join(",") + "|" + globalThis.after()`)
+	if want := "e:TypeError,b:TypeError|100:1"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

@@ -3932,3 +3932,248 @@ func TestStringPadMaxByteLength(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestDirectEvalInClassLazyArguments(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		function f1(a) {
+			let v;
+			class C extends (v = eval("arguments[0]"), Object) {}
+			return v;
+		}
+		function f2(a) {
+			class C { [eval("arguments")]() { return "ok"; } }
+			return new C()["[object Arguments]"]();
+		}
+		function f3(a) {
+			let got;
+			class C extends (got = eval("arguments"), Object) {}
+			return typeof got + ":" + got.length + ":" + got[0];
+		}
+		function f4(a) {
+			class C extends (eval("arguments[0] = 99"), Object) {}
+			return a;
+		}
+		function f5(a) {
+			let res;
+			class C {
+				@eval("res = arguments[0], () => {}")
+				m() {}
+			}
+			return res;
+		}
+		function f6(a) {
+			let err = "no-throw";
+			{
+				try { eval("arguments"); } catch (e) { err = e.name; }
+				let arguments = 1;
+			}
+			return err;
+		}
+		function f7(a) {
+			let err = "no-throw";
+			{
+				try {
+					class C extends (eval("arguments"), Object) {}
+				} catch (e) {
+					err = e.name;
+				}
+				let arguments = 1;
+			}
+			return err;
+		}
+		[f1(42), f2(42), f3(42), f4(42), f5(42), f6(42), f7(42)].join("|");
+	`)
+	if want := "42|ok|object:1:42|99|42|ReferenceError|ReferenceError"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestDecoratorDirectEval(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		// #16: @eval(...) direct eval in class & member decorators (local, super.x, this, new.target).
+		function withLocal() {
+			let x = 10;
+			@eval("x += 5, () => {}")
+			class C {}
+			return x;
+		}
+		const rSuper = ({
+			m() {
+				var r;
+				class C {
+					@eval("r = super.x, () => {}")
+					n() {}
+				}
+				return r;
+			},
+			__proto__: { x: 99 }
+		}).m();
+		function WithCtor() {
+			let seen;
+			@eval("seen = (this instanceof WithCtor) + ':' + (new.target === WithCtor), () => {}")
+			class C {}
+			this.seen = seen;
+		}
+		[withLocal(), rSuper, new WithCtor().seen].join("|");
+	`)
+	if want := "15|99|true:true"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestEvalInCatchUpdatesOuterVar(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		function throws(fn) {
+			try { fn(); return "no-throw"; }
+			catch (e) { return e.name; }
+		}
+		// #18: catch (e) + non-strict direct eval.
+		function c1() {
+			var e = 1;
+			let inner;
+			try { throw 2; } catch (e) {
+				eval("function e() { return 99; }");
+				inner = e;
+			}
+			return inner + ":" + typeof e + ":" + e();
+		}
+		function c2() {
+			var e = 1;
+			try { throw 2; } catch (e) {
+				eval("{ function e() { return 88; } }");
+			}
+			return typeof e + ":" + e();
+		}
+		function c3(e) {
+			try { throw 2; } catch (e) {
+				eval("function e() { return 77; }");
+			}
+			return typeof e + ":" + e();
+		}
+		function c4() {
+			var e = 1;
+			let inner;
+			try { throw 2; } catch (e) {
+				eval("var e = 3; inner = e;");
+			}
+			return inner + ":" + e;
+		}
+		function c5() {
+			var e = 1;
+			try { throw 2; } catch (e) {
+				eval("eval('function e() { return 66; }')");
+			}
+			return typeof e + ":" + e();
+		}
+		function c6() {
+			var e = 1;
+			try { throw 2; } catch (e) {
+				try { throw 3; } catch (e) {
+					eval("function e() { return 55; }");
+				}
+			}
+			return typeof e + ":" + e();
+		}
+		function c7() {
+			try { throw { e: 1 }; } catch ({ e }) {
+				eval("function e() {}");
+			}
+		}
+		function c8() {
+			{
+				let e = 1;
+				try { throw 2; } catch (e) {
+					eval("function e() {}");
+				}
+			}
+		}
+
+		[
+			c1(), c2(), c3(1), c4(), c5(), c6(), throws(c7), throws(c8),
+		].join("|");
+	`)
+	if want := "2:function:99|function:88|function:77|3:1|function:66|function:55|SyntaxError|SyntaxError"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestGlobalDeclarationPropertyOrder(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		function f() { return 1; }
+		function g() { return 2; }
+		function f() { return 3; }
+		{ function annex() {} }
+		var v = 1;
+		function topFn() {}
+		const ks = Object.getOwnPropertyNames(globalThis);
+		const scriptOrder = [
+			ks.indexOf("g") < ks.indexOf("f"),
+			ks.indexOf("topFn") < ks.indexOf("v"),
+			ks.indexOf("v") < ks.indexOf("annex"),
+			f(),
+		].join(",");
+
+		(0, eval)('function ef() { return 10; } function eg() { return 20; } function ef() { return 30; } { function eAnnex() {} } var ev = 1; function eTopFn() {}');
+		const ke = Object.getOwnPropertyNames(globalThis);
+		const evalOrder = [
+			ke.indexOf("eg") < ke.indexOf("ef"),
+			ke.indexOf("eTopFn") < ke.indexOf("ev"),
+			ke.indexOf("ev") < ke.indexOf("eAnnex"),
+			ef(),
+		].join(",");
+
+		scriptOrder + "|" + evalOrder;
+	`)
+	if want := "true,true,true,3|true,true,true,30"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestClassReplacementDecoratorStaticPrivate(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		let origF, newF, hasDuringDec, accessGet, accessHas;
+		function classDec(v) {
+			origF = v;
+			hasDuringDec = accessHas(v);
+			newF = class Sub extends v {};
+			return newF;
+		}
+		function pmDec(v, ctx) {
+			accessHas = ctx.access.has;
+		}
+		function accDec(v, ctx) {
+			accessGet = ctx.access.get;
+		}
+		let rOrig, rNew, rBlock, rPub;
+		@classDec
+		class C {
+			@pmDec static #pm() { return "OK"; }
+			@accDec static accessor #a = 42;
+			static accessor pub = 7;
+			static {
+				try { rOrig = origF.#a; } catch (e) { rOrig = e.name; }
+				try { rNew = newF.#a; } catch (e) { rNew = e.name; }
+				try { rBlock = this.#pm(); } catch (e) { rBlock = e.name; }
+				rPub = this.pub;
+			}
+		}
+		[
+			hasDuringDec,
+			accessHas(origF),
+			accessHas(C),
+			rOrig,
+			rNew,
+			accessGet(C),
+			rBlock,
+			rPub,
+		].join("|");
+	`)
+	if want := "false|false|true|TypeError|42|42|OK|7"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

@@ -300,9 +300,9 @@ type fn struct {
 	// classDepth is the number of class bodies around the code being compiled, within the function.
 	classDepth int
 
-	// lazyArgs is set when the variable arguments holds the TDZ marker until a direct eval
+	// lazyArgs is the arguments binding when it holds the TDZ marker until a direct eval
 	// creates the mapped arguments object.
-	lazyArgs bool
+	lazyArgs *binding
 
 	// anyMutated is set when a direct eval can assign to any variable of the function.
 	anyMutated bool
@@ -1799,16 +1799,20 @@ func (c *compiler) compileScript() *bytecode.Func {
 		switch d.Kind {
 		case ast.DeclLet, ast.DeclConst, ast.DeclClass:
 			f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(d.Name)), bytecode.DeclLexical, 0)
-		case ast.DeclFunction:
+		}
+	}
+	for _, d := range slices.Backward(prog.Scope.Decls) {
+		if d.Kind == ast.DeclFunction {
 			if _, ok := funcs[d.Name]; !ok {
 				funcOrder = append(funcOrder, d.Name)
+				funcs[d.Name] = d.Func
 			}
-			funcs[d.Name] = d.Func
 		}
 	}
 	for _, name := range funcOrder {
 		f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(name)), bytecode.DeclFunction, 0)
 	}
+	slices.Reverse(funcOrder)
 	vars := map[string]bool{}
 	for _, d := range prog.Scope.Decls {
 		if d.Kind == ast.DeclVar {
@@ -1816,11 +1820,6 @@ func (c *compiler) compileScript() *bytecode.Func {
 			if _, ok := funcs[d.Name]; !ok {
 				f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(d.Name)), bytecode.DeclVar, 0)
 			}
-		}
-	}
-	for _, d := range prog.Scope.Decls {
-		if d.Kind == ast.DeclAnnexBVar && funcs[d.Name] == nil && !vars[d.Name] {
-			f.declareAnnexBGlobal(d.Name, 0)
 		}
 	}
 	for _, d := range prog.Scope.Decls {
@@ -1842,6 +1841,11 @@ func (c *compiler) compileScript() *bytecode.Func {
 			if _, ok := funcs[d.Name]; !ok {
 				f.emit(bytecode.OpDeclareGlobalVar, f.key(wtf8.String(d.Name)), 0, -1)
 			}
+		}
+	}
+	for _, d := range prog.Scope.Decls {
+		if d.Kind == ast.DeclAnnexBVar && funcs[d.Name] == nil && !vars[d.Name] {
+			f.declareAnnexBGlobal(d.Name, 0)
 		}
 	}
 

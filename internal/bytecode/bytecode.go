@@ -680,6 +680,13 @@ type EvalVar struct {
 	Local bool
 	Index int32
 
+	// VarLocal, [EvalVar.VarIndex], and [EvalVar.VarCheck] locate the binding in the
+	// variable environment when InVarEnv is set. They differ from Local, Index, and Check
+	// when a catch parameter shadows a binding of the variable environment.
+	VarLocal bool
+	VarIndex int32
+	VarCheck bool
+
 	// Depth is the number of dynamic scopes that a reference searches before the variable.
 	Depth int32
 }
