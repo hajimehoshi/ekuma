@@ -681,16 +681,28 @@ func (r *RealmPart) SearchElements(o *Object, i, end int64, target Value, sameVa
 	return -1, i
 }
 
+func clampSearchEnd(length int, i, end int64) int64 {
+	if uint64(i) >= uint64(length) || i == end {
+		return i
+	}
+	if end < i {
+		return max(end, -1)
+	}
+	return min(end, int64(length))
+}
+
 func (r *RealmPart) searchNums(nums []float64, i, end int64, target Value, sameValueZero bool) (int64, int64) {
+	if target.O != NumberObject {
+		return -1, clampSearchEnd(len(nums), i, end)
+	}
 	step := int64(1)
 	if end < i {
 		step = -1
 	}
-	isNumber := target.O == NumberObject
 	isNaN := sameValueZero && math.IsNaN(target.N)
 	for ; i != end && uint64(i) < uint64(len(nums)); i += step {
 		n := nums[i]
-		if isNumber && (n == target.N || isNaN && math.IsNaN(n)) {
+		if n == target.N || isNaN && math.IsNaN(n) {
 			return i, i
 		}
 		if (i+step)&(PollInterval-1) == 0 {
@@ -730,22 +742,19 @@ func (r *RealmPart) searchElementsSlow(o *Object, i, end int64, target Value) (f
 }
 
 func (r *RealmPart) searchInts(ints []int32, i, end int64, target Value) (int64, int64) {
+	if target.O != NumberObject {
+		return -1, clampSearchEnd(len(ints), i, end)
+	}
+	iv := int32(target.N)
+	if float64(iv) != target.N {
+		return -1, clampSearchEnd(len(ints), i, end)
+	}
 	step := int64(1)
 	if end < i {
 		step = -1
 	}
-	if target.O != NumberObject {
-		for ; i != end && uint64(i) < uint64(len(ints)); i += step {
-			if (i+step)&(PollInterval-1) == 0 {
-				r.Poll()
-			}
-		}
-		return -1, i
-	}
-	iv := int32(target.N)
-	match := float64(iv) == target.N
 	for ; i != end && uint64(i) < uint64(len(ints)); i += step {
-		if match && ints[i] == iv {
+		if ints[i] == iv {
 			return i, i
 		}
 		if (i+step)&(PollInterval-1) == 0 {

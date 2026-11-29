@@ -87,6 +87,7 @@ type finalizationQueue struct {
 
 	mu   sync.Mutex
 	dead []deadCell
+	head int
 }
 
 // deadCell identifies a cell without keeping its registry alive.
@@ -105,12 +106,17 @@ func (q *finalizationQueue) push(d deadCell) {
 func (q *finalizationQueue) pop() (deadCell, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if len(q.dead) == 0 {
+	if q.head == len(q.dead) {
 		q.pending.Store(false)
 		return deadCell{}, false
 	}
-	d := q.dead[0]
-	q.dead = q.dead[1:]
+	d := q.dead[q.head]
+	q.dead[q.head] = deadCell{}
+	q.head++
+	if q.head == len(q.dead) {
+		q.dead = q.dead[:0]
+		q.head = 0
+	}
 	return d, true
 }
 

@@ -399,7 +399,8 @@ func (f *fn) pruneDeadOps() {
 	b := f.f
 	code := b.Code
 	hasExclusive := false
-	hasDead := false
+	hasSelfMove := false
+	hasSeal := false
 	for pc, in := range code {
 		if in.Accumulate || in.Op == bytecode.OpAppend || in.Op == bytecode.OpAppendK ||
 			in.Op == bytecode.OpPrepend || (in.Op == bytecode.OpPrependK && in.C == 0) {
@@ -407,15 +408,15 @@ func (f *fn) pruneDeadOps() {
 		}
 		if in.Op == bytecode.OpMove && in.A == in.B {
 			if pc == 0 || opFlows[code[pc-1].Op].flow != bytecode.FlowNextOrSkip {
-				hasDead = true
+				hasSelfMove = true
 			}
 		} else if in.Op == bytecode.OpSeal {
 			if pc == 0 || opFlows[code[pc-1].Op].flow != bytecode.FlowNextOrSkip {
-				hasDead = true
+				hasSeal = true
 			}
 		}
 	}
-	if !hasDead {
+	if !hasSelfMove && (hasExclusive || !hasSeal) {
 		return
 	}
 	newPCs := make([]int32, len(code)+1)
