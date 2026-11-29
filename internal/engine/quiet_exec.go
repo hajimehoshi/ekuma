@@ -28,11 +28,12 @@ func stringToNumberFast(v storage.Value, poll func()) float64 {
 // It returns the PC of the first instruction it leaves to regular dispatch.
 func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, regs []storage.Value) int {
 	curFr := &ag.frames[len(ag.frames)-1]
+	code := fp.Code
 	for {
 		if validateExec {
 			ag.checkStep(fp, pc, slices.Clip(regs))
 		}
-		i := &fp.Code[pc]
+		i := &code[pc]
 		pc++
 		switch i.Op {
 		case bytecode.OpLoadK:
@@ -52,8 +53,8 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 		case bytecode.OpSeal:
 			regs[i.A].Seal()
 		case bytecode.OpNewObject:
-			if pc < len(fp.Code) && !ag.InterruptFlag.Load() {
-				if next := &fp.Code[pc]; next.Op == bytecode.OpCopyProps && next.A == i.A {
+			if pc < len(code) && !ag.InterruptFlag.Load() {
+				if next := &code[pc]; next.Op == bytecode.OpCopyProps && next.A == i.A {
 					if src := regs[next.B]; src.IsObject() {
 						if clone, ok := cx.CloneOrdinaryObject(src.O); ok {
 							regs[i.A] = storage.Value{O: clone}
@@ -144,9 +145,23 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			regs[i.A] = value
 			if i.Op == bytecode.OpGetMethod {
 				regs[i.A+1] = v
-				n := &fp.Code[pc]
+				n := &code[pc]
 				if n.Op == bytecode.OpCall && n.B == i.A {
-					if result, ok, _ := cx.quietCall(value.O, v, regs, int(n.B)+2, int(n.C), pc+1); ok {
+					f := value.O
+					argc := int(n.C)
+					if argc == 0 && !ag.InterruptFlag.Load() && f == cx.realm.Intrinsics[storage.IntrinsicDateNow] && !cx.realmPart.HasHostClock {
+						const maxTimeMillis = 8.64e15
+						ms := time.Now().UnixMilli()
+						if ms > maxTimeMillis {
+							ms = maxTimeMillis
+						} else if ms < -maxTimeMillis {
+							ms = -maxTimeMillis
+						}
+						storage.SetNumber(&regs[n.A], float64(ms))
+						pc++
+						continue
+					}
+					if result, ok, _ := cx.quietCall(f, v, regs, int(n.B)+2, argc, pc+1); ok {
 						regs[n.A] = result
 						pc++
 						continue
@@ -198,7 +213,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			if result, ok := storage.Element(v.O, j); ok {
 				regs[i.A] = result
 				if i.FuseNext && result.O == storage.NumberObject {
-					n := &fp.Code[pc]
+					n := &code[pc]
 					if x, y := regs[n.B], regs[n.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
 						if validateExec {
 							ag.checkStep(fp, pc, slices.Clip(regs))
@@ -268,8 +283,28 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			goto retry
 		case bytecode.OpMulAdd:
-			if regs[i.B].IsBigInt() {
-				if !cx.tryMulAddBigInts(regs, fp.Code, pc-1) {
+			x, y := regs[i.B], regs[i.C]
+			if x.O == storage.NumberObject && y.O == storage.NumberObject {
+				prod := float64(x.N * y.N)
+				n := &code[pc]
+				if n.B == i.A {
+					if z := regs[n.C]; z.O == storage.NumberObject {
+						storage.SetNumber(&regs[i.A], prod)
+						storage.SetNumber(&regs[n.A], prod+z.N)
+						pc++
+						continue
+					}
+				} else if z := regs[n.B]; z.O == storage.NumberObject {
+					storage.SetNumber(&regs[i.A], prod)
+					storage.SetNumber(&regs[n.A], z.N+prod)
+					pc++
+					continue
+				}
+				storage.SetNumber(&regs[i.A], prod)
+				continue
+			}
+			if x.IsBigInt() {
+				if !cx.tryMulAddBigInts(regs, code, pc-1) {
 					goto retry
 				}
 				pc++
@@ -423,7 +458,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				storage.SetNumber(&regs[i.A], x.N+delta)
 			}
 			if i.FuseNext {
-				n := &fp.Code[pc]
+				n := &code[pc]
 				if bytecode.OpLoopLt <= n.Op && n.Op <= bytecode.OpLoopGeK {
 					if validateExec {
 						ag.checkStep(fp, pc, slices.Clip(regs))
@@ -450,11 +485,79 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			goto loopCompare
 		case bytecode.OpCall, bytecode.OpCallUndef:
 			b := int(i.B)
+			argc := int(i.C)
+			f := regs[b].O
 			this := regs[b+1]
 			if i.Op == bytecode.OpCallUndef {
 				this = storage.Undefined
+			} else if !ag.InterruptFlag.Load() && this.IsObject() {
+				first := b + 2
+				switch argc {
+				case 1:
+					if this.O.Class == storage.ClassMap {
+						if t, ok := this.O.Ext.(*collection.Table); ok {
+							switch f {
+							case cx.realm.Intrinsics[storage.IntrinsicMapPrototypeGet]:
+								res, _ := t.Get(regs[first])
+								regs[i.A] = res
+								continue
+							case cx.realm.Intrinsics[storage.IntrinsicMapPrototypeHas]:
+								regs[i.A] = storage.Bool(t.Has(regs[first]))
+								continue
+							case cx.realm.Intrinsics[storage.IntrinsicMapPrototypeDelete]:
+								regs[i.A] = storage.Bool(t.Delete(regs[first]))
+								continue
+							}
+						}
+					} else if this.O.Class == storage.ClassWeakMap {
+						if t, ok := this.O.Ext.(*storage.WeakTable); ok {
+							k := regs[first]
+							switch f {
+							case cx.realm.Intrinsics[storage.IntrinsicWeakMapPrototypeGet]:
+								if !k.IsObject() && !cx.realmPart.CanBeHeldWeakly(k) {
+									regs[i.A] = storage.Undefined
+								} else {
+									res, _ := t.Get(k)
+									regs[i.A] = res
+								}
+								continue
+							case cx.realm.Intrinsics[storage.IntrinsicWeakMapPrototypeHas]:
+								if !k.IsObject() && !cx.realmPart.CanBeHeldWeakly(k) {
+									regs[i.A] = storage.False
+								} else {
+									regs[i.A] = storage.Bool(t.Has(k))
+								}
+								continue
+							case cx.realm.Intrinsics[storage.IntrinsicWeakMapPrototypeDelete]:
+								if !k.IsObject() && !cx.realmPart.CanBeHeldWeakly(k) {
+									regs[i.A] = storage.False
+								} else {
+									regs[i.A] = storage.Bool(t.Delete(k))
+								}
+								continue
+							}
+						}
+					}
+				case 2:
+					if this.O.Class == storage.ClassMap && f == cx.realm.Intrinsics[storage.IntrinsicMapPrototypeSet] {
+						if t, ok := this.O.Ext.(*collection.Table); ok {
+							t.Set(regs[first], regs[first+1])
+							regs[i.A] = this
+							continue
+						}
+					} else if this.O.Class == storage.ClassWeakMap && f == cx.realm.Intrinsics[storage.IntrinsicWeakMapPrototypeSet] {
+						if t, ok := this.O.Ext.(*storage.WeakTable); ok {
+							k := regs[first]
+							if k.IsObject() || cx.realmPart.CanBeHeldWeakly(k) {
+								t.Set(k, regs[first+1])
+								regs[i.A] = this
+								continue
+							}
+						}
+					}
+				}
 			}
-			result, ok, _ := cx.quietCall(regs[b].O, this, regs, b+2, int(i.C), pc)
+			result, ok, _ := cx.quietCall(f, this, regs, b+2, argc, pc)
 			if !ok {
 				goto retry
 			}
@@ -538,7 +641,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					regs[i.A] = e
 					storage.SetNumber(&regs[i.B], float64(j+1))
 					if i.FuseNext && e.O == storage.NumberObject {
-						n := &fp.Code[pc]
+						n := &code[pc]
 						if x, y := regs[n.B], regs[n.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
 							if validateExec {
 								ag.checkStep(fp, pc, slices.Clip(regs))

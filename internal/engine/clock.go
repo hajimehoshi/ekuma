@@ -54,6 +54,17 @@ func (ag *agent) Now() time.Time {
 
 // SystemUTCEpochMilliseconds returns the current time as a time value.
 func (ag *agent) SystemUTCEpochMilliseconds() float64 {
+	if !ag.HasHostClock {
+		const maxTimeMillis = 8.64e15
+		ms := time.Now().UnixMilli()
+		if ms > maxTimeMillis {
+			return maxTimeMillis
+		}
+		if ms < -maxTimeMillis {
+			return -maxTimeMillis
+		}
+		return float64(ms)
+	}
 	return quiet.EpochMilliseconds(ag.Now())
 }
 

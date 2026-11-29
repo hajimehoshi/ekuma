@@ -392,19 +392,27 @@ func (f *fn) insertAccumSeals(regs []int32, seals []uint64, refused uint64) {
 	b.Code = code
 }
 
-// pruneDeadOps removes no-op instructions (self-OpMove, and OpSeal when no instruction in the
-// function produces an unsealed exclusive value) and remaps all jump targets, handlers, and
-// positions.
+// pruneDeadOps removes no-op instructions (self-OpMove, and OpSeal on registers for which no
+// instruction in the function produces an exclusive value) and remaps all jump targets, handlers,
+// and positions.
 func (f *fn) pruneDeadOps() {
 	b := f.f
 	code := b.Code
-	hasExclusive := false
+	var exclusiveMask uint64
+	var exclusiveHigh map[int32]bool
 	hasSelfMove := false
 	hasSeal := false
 	for pc, in := range code {
 		if in.Accumulate || in.Op == bytecode.OpAppend || in.Op == bytecode.OpAppendK ||
 			in.Op == bytecode.OpPrepend || (in.Op == bytecode.OpPrependK && in.C == 0) {
-			hasExclusive = true
+			if uint32(in.A) < 64 {
+				exclusiveMask |= 1 << uint(in.A)
+			} else {
+				if exclusiveHigh == nil {
+					exclusiveHigh = make(map[int32]bool)
+				}
+				exclusiveHigh[in.A] = true
+			}
 		}
 		if in.Op == bytecode.OpMove && in.A == in.B {
 			if pc == 0 || opFlows[code[pc-1].Op].flow != bytecode.FlowNextOrSkip {
@@ -416,8 +424,27 @@ func (f *fn) pruneDeadOps() {
 			}
 		}
 	}
-	if !hasSelfMove && (hasExclusive || !hasSeal) {
-		return
+	isExclusive := func(reg int32) bool {
+		if uint32(reg) < 64 {
+			return exclusiveMask&(1<<uint(reg)) != 0
+		}
+		return exclusiveHigh[reg]
+	}
+	if !hasSelfMove {
+		if !hasSeal {
+			return
+		}
+		anyDeadSeal := false
+		for pc, in := range code {
+			if in.Op == bytecode.OpSeal && !isExclusive(in.A) &&
+				(pc == 0 || opFlows[code[pc-1].Op].flow != bytecode.FlowNextOrSkip) {
+				anyDeadSeal = true
+				break
+			}
+		}
+		if !anyDeadSeal {
+			return
+		}
 	}
 	newPCs := make([]int32, len(code)+1)
 	out := make([]bytecode.Instr, 0, len(code))
@@ -425,7 +452,7 @@ func (f *fn) pruneDeadOps() {
 	for pc, in := range code {
 		newPCs[pc] = int32(len(out))
 		canDrop := pc == 0 || opFlows[code[pc-1].Op].flow != bytecode.FlowNextOrSkip
-		if canDrop && ((in.Op == bytecode.OpMove && in.A == in.B) || (!hasExclusive && in.Op == bytecode.OpSeal)) {
+		if canDrop && ((in.Op == bytecode.OpMove && in.A == in.B) || (in.Op == bytecode.OpSeal && !isExclusive(in.A))) {
 			removed++
 			continue
 		}

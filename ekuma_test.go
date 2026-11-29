@@ -4333,3 +4333,43 @@ func TestRegExpMatchResultAndDollarReplaceKernel(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestPackedIntsCompoundAndLeafStackLimit(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		// PackedInts (>128 int32s): compound +=, overflow widening, and constant-index append.
+		const arr = [];
+		for (let i = 0; i < 160; i++) arr.push(i);
+		for (let i = 0; i < 160; i++) arr[i] += 2;
+		arr[10] += 0.5;
+		arr[159] += 2147483647;
+		const a2 = [];
+		for (let i = 0; i < 160; i++) a2.push(i);
+		a2[160] = 999;
+
+		// Framed OpReturn + OpAdd fusion.
+		function helper(x) { let y = x + 1; return y * 2; }
+		let sum = 0;
+		for (let i = 0; i < 10; i++) sum += helper(i);
+
+		// Leaf call at maximum recursion depth still throws RangeError.
+		function leaf() { return 1; }
+		let leafErr = "";
+		function deep(n) {
+			if (n === 0) return leaf();
+			try {
+				return deep(n - 1) + leaf();
+			} catch (e) {
+				leafErr = e.name;
+				return 0;
+			}
+		}
+		deep(100000);
+
+		[arr[0], arr[10], arr[159], a2.length, a2[160], sum, leafErr].join(",");
+	`)
+	want := "2,12.5,2147483808,161,999,110,RangeError"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

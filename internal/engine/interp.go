@@ -954,10 +954,28 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							continue
 						}
 					} else if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {
-						storage.SetNumber(&regs[a], float64(ints[j]))
-						if fuse {
-							goto addLoaded
+						if !fuse3 {
+							storage.SetNumber(&regs[a], float64(ints[j]))
+							if fuse {
+								goto addLoaded
+							}
+							continue
 						}
+						n := &fp.Code[pc]
+						x := float64(ints[j])
+						if y := regs[n.C]; y.O == storage.NumberObject {
+							res := x + y.N
+							if iv := int32(res); float64(iv) == res && (iv != 0 || math.Float64bits(res) == 0) {
+								if n.A != a {
+									storage.SetNumber(&regs[a], x)
+								}
+								storage.SetNumber(&regs[n.A], res)
+								o.Raw().SetInt(j, iv)
+								pc += 2
+								continue
+							}
+						}
+						storage.SetNumber(&regs[a], x)
 						continue
 					}
 					break
@@ -1058,10 +1076,28 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							continue
 						}
 					} else if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {
-						storage.SetNumber(&regs[a], float64(ints[j]))
-						if fuse {
-							goto addLoaded
+						if !fuse3 {
+							storage.SetNumber(&regs[a], float64(ints[j]))
+							if fuse {
+								goto addLoaded
+							}
+							continue
 						}
+						n := &fp.Code[pc]
+						x := float64(ints[j])
+						if y := regs[n.C]; y.O == storage.NumberObject {
+							res := x + y.N
+							if iv := int32(res); float64(iv) == res && (iv != 0 || math.Float64bits(res) == 0) {
+								if n.A != a {
+									storage.SetNumber(&regs[a], x)
+								}
+								storage.SetNumber(&regs[n.A], res)
+								o.Raw().SetInt(j, iv)
+								pc += 2
+								continue
+							}
+						}
+						storage.SetNumber(&regs[a], x)
 						continue
 					}
 					break
@@ -1083,7 +1119,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									regs[a] = e
 								}
 								storage.SetNumber(&regs[n.A], res)
-								o.Raw().SetElem(j, storage.Number(res))
+								storage.SetNumber(o.Raw().ElemRef(j), res)
 								pc += 2
 								continue
 							}
@@ -2177,8 +2213,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 			if !fp.HeapRegs && f != nil && f.Fn != nil {
 				if c := f.Fn.Code; c != nil && c.InlineFrames && c.Realm == fp.Realm {
+					n := len(ag.frames)
 					// Validation steps through the callee's instructions.
-					if !validateExec {
+					if !validateExec && n < cap(ag.frames) {
 						switch c.LeafKind {
 						case storage.LeafReturnConst, storage.LeafReturnParam:
 							v := c.LeafValue
@@ -2198,7 +2235,6 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							}
 						}
 					}
-					n := len(ag.frames)
 					base := ag.frames[n-1].base + first
 					if argc > c.Nparams && c.NeedsExtra {
 						// The callee's registers start above the arguments it needs to keep.
@@ -2409,6 +2445,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					regs = ag.stack[fr.base : fr.base+fp.Nregs+1]
 				}
 				regs[ret] = r
+				if r.O == storage.NumberObject && pc > 0 {
+					if caller := &fp.Code[pc-1]; caller.Op == bytecode.OpCallUndef && caller.FuseNext {
+						goto addLoaded
+					}
+				}
 				continue
 			}
 		case bytecode.OpGetIterator:
@@ -2592,6 +2633,19 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						if v := regs[rhsReg]; v.O == storage.NumberObject {
 							if iv := int32(v.N); float64(iv) == v.N && (iv != 0 || math.Float64bits(v.N) == 0) {
 								o.Raw().SetInt(j, iv)
+								continue
+							}
+						}
+					} else if j == len(ints) && j < cap(ints) && o.Flags() == 0 && !ag.ProtoElemsDirty &&
+						uint(j) <= storage.MaxArrayIndex && uint32(j) == o.Length() && o.Shape() == ag.active.realm.Shapes.Array {
+						if v := regs[rhsReg]; v.O == storage.NumberObject {
+							if iv := int32(v.N); float64(iv) == v.N && (iv != 0 || math.Float64bits(v.N) == 0) {
+								if validateExec {
+									ag.active.checkAppend(o)
+								}
+								o.Raw().ExtendInts(j + 1)
+								o.Raw().SetInt(j, iv)
+								o.Raw().SetLength(uint32(j + 1))
 								continue
 							}
 						}
