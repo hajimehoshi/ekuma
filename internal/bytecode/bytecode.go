@@ -140,18 +140,19 @@ const (
 	OpShr    // a = b >> c
 	OpUShr   // a = b >>> c
 
-	// Arithmetic with a constant number Consts[c], which is an int32 for a bitwise operator and
-	// below 32 for a shift. [Opcode.RegOperand] gives the opcode that takes a register instead.
+	// Arithmetic with a constant number Consts[c] ([OpAddK] through [OpModK]) or an immediate
+	// int32 c ([OpBitOrK] through [OpUShrK], where shifts hold a count below 32).
+	// [Opcode.RegOperand] gives the opcode that takes a register instead.
 	OpAddK    // a = b + Consts[c]
 	OpSubK    // a = b - Consts[c]
 	OpMulK    // a = b * Consts[c]
 	OpDivK    // a = b / Consts[c]
 	OpModK    // a = b % Consts[c]
-	OpBitOrK  // a = b | Consts[c]
-	OpBitAndK // a = b & Consts[c]
-	OpShlK    // a = b << Consts[c]
-	OpShrK    // a = b >> Consts[c]
-	OpUShrK   // a = b >>> Consts[c]
+	OpBitOrK  // a = b | c
+	OpBitAndK // a = b & c
+	OpShlK    // a = b << c
+	OpShrK    // a = b >> c
+	OpUShrK   // a = b >>> c
 
 	// Unary operators and conversions.
 	OpNeg             // a = -b

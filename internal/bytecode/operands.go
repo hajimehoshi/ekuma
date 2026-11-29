@@ -236,6 +236,13 @@ var (
 		Reads:  regB,
 		Writes: regA,
 	}
+	binaryIntOperands = Operands{
+		A:      OperandReg,
+		B:      OperandReg,
+		C:      OperandInt,
+		Reads:  regB,
+		Writes: regA,
+	}
 	getGlobalOperands = Operands{
 		A:      OperandReg,
 		B:      OperandKey,
@@ -994,27 +1001,27 @@ var opcodes = [...]struct {
 	},
 	OpBitOrK: {
 		name:     "OpBitOrK",
-		operands: binaryKOperands,
+		operands: binaryIntOperands,
 		flow:     FlowNext,
 	},
 	OpBitAndK: {
 		name:     "OpBitAndK",
-		operands: binaryKOperands,
+		operands: binaryIntOperands,
 		flow:     FlowNext,
 	},
 	OpShlK: {
 		name:     "OpShlK",
-		operands: binaryKOperands,
+		operands: binaryIntOperands,
 		flow:     FlowNext,
 	},
 	OpShrK: {
 		name:     "OpShrK",
-		operands: binaryKOperands,
+		operands: binaryIntOperands,
 		flow:     FlowNext,
 	},
 	OpUShrK: {
 		name:     "OpUShrK",
-		operands: binaryKOperands,
+		operands: binaryIntOperands,
 		flow:     FlowNext,
 	},
 

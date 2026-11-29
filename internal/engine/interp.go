@@ -1487,13 +1487,13 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpBitAndK:
 			if x := regs[i.B]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-				storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))&int32(fp.Consts[i.C].N)))
+				storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))&i.C))
 				continue
 			}
 		case bytecode.OpBitOrK:
 			x := regs[i.B]
 			if x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-				storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))|int32(fp.Consts[i.C].N)))
+				storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))|i.C))
 				continue
 			}
 			if x.O != nil && x.O.Kind == storage.KindString {
@@ -1505,24 +1505,24 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						v = (v*10 + (v >> 8)) & 0x00FF00FF00FF00FF
 						v = (v*100 + (v >> 16)) & 0x0000FFFF0000FFFF
 						u := uint32(v)*10000 + uint32(v>>32)
-						storage.SetNumber(&regs[i.A], float64(int32(u)|int32(fp.Consts[i.C].N)))
+						storage.SetNumber(&regs[i.A], float64(int32(u)|i.C))
 						continue
 					}
 				}
 			}
 		case bytecode.OpShlK:
 			if x := regs[i.B]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-				storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))<<(uint32(fp.Consts[i.C].N)&31)))
+				storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))<<(uint32(i.C)&31)))
 				continue
 			}
 		case bytecode.OpShrK:
 			if x := regs[i.B]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-				storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))>>(uint32(fp.Consts[i.C].N)&31)))
+				storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))>>(uint32(i.C)&31)))
 				continue
 			}
 		case bytecode.OpUShrK:
 			if x := regs[i.B]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-				storage.SetNumber(&regs[i.A], float64(uint32(int64(x.N))>>(uint32(fp.Consts[i.C].N)&31)))
+				storage.SetNumber(&regs[i.A], float64(uint32(int64(x.N))>>(uint32(i.C)&31)))
 				continue
 			}
 		case bytecode.OpNeg:
@@ -3508,7 +3508,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if x := regs[i.B]; x.IsString() {
 				ag.frames[len(ag.frames)-1].pc = pc
 				a := stringToNumberFast(x, ag.active.Poll)
-				storage.SetNumber(&regs[i.A], float64(numconv.ToInt32(a)|int32(fp.Consts[i.C].N)))
+				storage.SetNumber(&regs[i.A], float64(numconv.ToInt32(a)|i.C))
 				if !fp.HeapRegs {
 					pc = ag.execQuiet(ag.active, fp, pc, regs)
 				}
@@ -4759,7 +4759,13 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 	arithK:
 		{
 			ag.frames[len(ag.frames)-1].pc = pc
-			v := ag.active.arith(i.Op.RegOperand(), regs[i.B], fp.Consts[i.C])
+			var rhs storage.Value
+			if i.Op >= bytecode.OpBitOrK {
+				rhs = storage.Number(float64(i.C))
+			} else {
+				rhs = fp.Consts[i.C]
+			}
+			v := ag.active.arith(i.Op.RegOperand(), regs[i.B], rhs)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
 			continue

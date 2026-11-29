@@ -354,7 +354,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				if (i.Op == bytecode.OpBitOr || i.Op == bytecode.OpBitOrK) && x.IsString() {
 					var b int32
 					if i.Op == bytecode.OpBitOrK {
-						b = int32(fp.Consts[i.C].N)
+						b = i.C
 					} else {
 						v := regs[i.C]
 						if v.O == storage.NumberObject {
@@ -373,10 +373,10 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				}
 				goto retry
 			}
-			var y float64
+			var b int32
 			switch i.Op {
 			case bytecode.OpBitAndK, bytecode.OpBitOrK, bytecode.OpShlK, bytecode.OpShrK, bytecode.OpUShrK:
-				y = fp.Consts[i.C].N
+				b = i.C
 			default:
 				v := regs[i.C]
 				if v.O != storage.NumberObject || !numconv.InInt64Range(v.N) {
@@ -388,9 +388,9 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					}
 					goto retry
 				}
-				y = v.N
+				b = int32(int64(v.N))
 			}
-			a, b := int32(int64(x.N)), int32(int64(y))
+			a := int32(int64(x.N))
 			var result float64
 			switch i.Op {
 			case bytecode.OpBitAnd, bytecode.OpBitAndK:

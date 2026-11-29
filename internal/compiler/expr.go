@@ -53,17 +53,16 @@ var constOps = map[ast.Op]bytecode.Opcode{
 	ast.OpUShr:   bytecode.OpUShrK,
 }
 
-// constOperand returns the constant that the operator op takes for the right operand k: the
-// operand as the operator converts it, so that the constant of a bitwise operator is an int32
-// and that of a shift is a count below 32.
-func constOperand(op bytecode.Opcode, k float64) float64 {
+// constArg returns the C operand for op with the constant right operand k: an immediate int32
+// for bitwise and shift operators (masked below 32 for shifts), or a Consts index otherwise.
+func (f *fn) constArg(op bytecode.Opcode, k float64) int32 {
 	switch op {
 	case bytecode.OpBitOrK, bytecode.OpBitAndK:
-		return float64(numconv.ToInt32(k))
+		return numconv.ToInt32(k)
 	case bytecode.OpShlK, bytecode.OpShrK, bytecode.OpUShrK:
-		return float64(numconv.ToUint32(k) & 31)
+		return int32(numconv.ToUint32(k) & 31)
 	}
-	return k
+	return f.constNum(k)
 }
 
 // numberLit returns the value of e when it is a numeric literal, possibly negated.
@@ -438,7 +437,7 @@ func (f *fn) binary(n *ast.BinaryExpr, dst int32) {
 	}
 	if k, ok := numberLit(n.Right); ok {
 		if op, ok := constOps[n.Op]; ok {
-			f.emit(op, dst, l, f.constNum(constOperand(op, k)))
+			f.emit(op, dst, l, f.constArg(op, k))
 			f.free(mark)
 			return
 		}
@@ -2285,7 +2284,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 				f.seal(lb)
 				if k, ok := numberLit(n.Value); ok {
 					if op, ok := constOps[n.Op]; ok {
-						f.emit(op, local, local, f.constNum(constOperand(op, k)))
+						f.emit(op, local, local, f.constArg(op, k))
 						if dst >= 0 && dst != local {
 							f.emit(bytecode.OpMove, dst, local, 0)
 						}
