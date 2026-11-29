@@ -212,7 +212,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			if result, ok := storage.Element(v.O, j); ok {
 				regs[i.A] = result
-				if i.FuseNext && result.O == storage.NumberObject {
+				if i.FuseNext && result.O == storage.NumberObject && code[pc].Op == bytecode.OpAdd {
 					n := &code[pc]
 					if x, y := regs[n.B], regs[n.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
 						if validateExec {

@@ -2343,6 +2343,16 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 		default:
 			old := f.newReg()
 			f.loadTarget(t, old)
+			if op, ok := constOps[n.Op]; ok {
+				if k, ok := numberLit(n.Value); ok {
+					f.emit(op, old, old, f.constArg(op, k))
+					f.storeTarget(t, old)
+					if dst >= 0 {
+						f.emit(bytecode.OpMove, dst, old, 0)
+					}
+					break
+				}
+			}
 			r := f.immediateOperand(n.Value)
 			f.emit(compoundOp(n.Op), old, old, r)
 			f.storeTarget(t, old)

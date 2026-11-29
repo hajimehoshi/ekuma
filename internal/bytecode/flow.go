@@ -119,10 +119,17 @@ func (f *Func) MarkFusions() {
 func fusionPair(first, second Instr, pc int) bool {
 	switch first.Op {
 	case OpGetGlobal, OpGetGlobalStrict, OpGetGlobalOrUndef, OpGetGlobalOrUndefStrict,
-		OpGetProp, OpGetLength, OpGetArgsLength, OpGetIndex, OpGetIndexInt, OpGetArgsIndex, OpGetArgsIndexInt,
-		OpMul, OpMulAdd, OpMulK, OpIterNext, OpCallUndef:
+		OpGetProp, OpGetLength, OpGetArgsLength, OpGetIndexInt, OpGetArgsIndex, OpGetArgsIndexInt,
+		OpMul, OpMulAdd, OpMulK, OpShlK, OpShrK, OpIterNext, OpCallUndef:
 		return second.Op == OpAdd &&
 			(second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A)
+	case OpGetIndex:
+		return (second.Op == OpAdd && (second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A)) ||
+			((second.Op == OpBitAndK || second.Op == OpShrK) && second.B == first.A)
+	case OpBitAndK:
+		return (second.Op == OpShlK && second.B == first.A) ||
+			((second.Op == OpSetIndex || second.Op == OpSetIndexStrict) && second.C == first.A && second.A != first.A && second.B != first.A) ||
+			(second.Op == OpAdd && (second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A))
 	case OpInc, OpDec, OpPostInc, OpPostDec, OpIncUpval, OpDecUpval, OpAddK, OpSubK:
 		return (second.Op == OpJump || second.Op >= OpLoopIf && second.Op <= OpLoopGeK) && int(second.A) <= pc
 	case OpSetIndexInt, OpSetIndexIntStrict:
@@ -132,18 +139,26 @@ func fusionPair(first, second Instr, pc int) bool {
 }
 
 func fusionTriple(first, second, third Instr) bool {
+	isAddStep := second.Op == OpAdd && second.B == first.A && second.C != first.A ||
+		(second.Op == OpAddK || second.Op == OpInc || second.Op == OpDec) && second.B == first.A
 	switch first.Op {
 	case OpGetIndex:
-		return second.Op == OpAdd && second.B == first.A && second.C != first.A &&
+		return isAddStep &&
 			second.A != first.B && first.A != first.B && second.A != first.C && first.A != first.C &&
 			(third.Op == OpSetIndex || third.Op == OpSetIndexStrict) && third.A == first.B && third.B == first.C && third.C == second.A
 	case OpGetIndexInt:
-		return second.Op == OpAdd && second.B == first.A && second.C != first.A &&
+		return isAddStep &&
 			second.A != first.B && first.A != first.B &&
 			(third.Op == OpSetIndexInt || third.Op == OpSetIndexIntStrict) && third.A == first.B && third.B == first.C && third.C == second.A
+	case OpInc:
+		return second.Op == OpGetUpval && (third.Op == OpLoopLt || third.Op == OpLoopLe) &&
+			third.B == first.A && third.C == second.A && second.A != first.A
 	case OpIncGetIndex:
 		return second.Op == OpGetIndex && second.C == first.A &&
 			third.Op == OpAdd && (third.B == second.A) != (third.C == second.A)
+	case OpPostIncGetIndex:
+		return second.Op == OpGetIndex && second.C == first.A &&
+			(third.Op == OpShrK || third.Op == OpBitAndK) && third.B == second.A
 	case OpInstanceof:
 		return second.Op == OpExtra && (third.Op == OpJumpIf || third.Op == OpJumpIfNot) && third.B == first.A
 	}

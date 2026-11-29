@@ -15,6 +15,13 @@ const (
 	LeafReturnConst
 	LeafReturnParam
 	LeafStepUpval
+	LeafBinaryNum
+	LeafParamProp
+	LeafThisPropLength
+	LeafThisPropIndex
+	LeafCompareParamProp
+	LeafThisPropSetGlobal
+	LeafThisPropBitGlobal
 )
 
 type CtorFieldKind uint8
@@ -142,10 +149,15 @@ type FuncProto struct {
 	// ForwardCtor is non-nil when the function forwards construction to this.<method>.apply(this, arguments).
 	ForwardCtor *ForwardCtor
 
-	LeafKind  LeafKind
-	LeafIndex int32
-	LeafValue Value
-	LeafStep  float64
+	LeafKind   LeafKind
+	LeafOp     bytecode.Opcode
+	LeafIndex  int32
+	LeafIndex2 int32
+	LeafCache  *PropCache
+	LeafCache2 *PropCache
+	LeafGlobal *GlobalCache
+	LeafValue  Value
+	LeafStep   float64
 
 	// Globals holds the inline caches of global variables, which Prepare allocates with
 	// Caches. It comes after the fields that calls read.
@@ -427,7 +439,51 @@ func (p *FuncProto) detectForwardCtor() *ForwardCtor {
 func (p *FuncProto) prepareLeaf() {
 	// These prefixes cannot expose the running frame through the legacy arguments property.
 	// Any parameter initialization that runs code precedes the body in the instruction stream.
-	if !p.InlineFrames || p.Func.NeedsExtra || p.ThisReg >= 0 || len(p.Code) == 0 {
+	if !p.InlineFrames || p.Func.NeedsExtra || len(p.Code) == 0 {
+		return
+	}
+	if p.ThisReg >= 0 {
+		if len(p.Code) >= 4 {
+			get, second, ret := p.Code[1], p.Code[2], p.Code[3]
+			if get.Op == bytecode.OpGetProp && get.B == p.ThisReg && ret.Op == bytecode.OpReturn && ret.A == second.A {
+				switch second.Op {
+				case bytecode.OpGetLength:
+					if second.B == get.A {
+						p.LeafKind, p.LeafCache = LeafThisPropLength, &p.Caches[get.C]
+						return
+					}
+				case bytecode.OpGetIndex:
+					if second.B == get.A && uint(second.C) < uint(p.Nparams) {
+						p.LeafKind, p.LeafCache, p.LeafIndex = LeafThisPropIndex, &p.Caches[get.C], second.C
+						return
+					}
+				}
+			}
+			if (get.Op == bytecode.OpGetGlobal || get.Op == bytecode.OpGetGlobalStrict) &&
+				(second.Op == bytecode.OpSetProp || second.Op == bytecode.OpSetPropStrict) &&
+				second.A == p.ThisReg && second.C == get.A &&
+				ret.Op == bytecode.OpReturnUndef {
+				p.LeafKind, p.LeafGlobal, p.LeafCache = LeafThisPropSetGlobal, &p.Globals[get.C], &p.Caches[second.B]
+				return
+			}
+		}
+		if len(p.Code) >= 6 {
+			get, g, bit, set, ret := p.Code[1], p.Code[2], p.Code[3], p.Code[4], p.Code[5]
+			if get.Op == bytecode.OpGetProp && get.B == p.ThisReg &&
+				(g.Op == bytecode.OpGetGlobal || g.Op == bytecode.OpGetGlobalStrict) && g.A != get.A &&
+				(bit.Op == bytecode.OpBitAnd || bit.Op == bytecode.OpBitOr || bit.Op == bytecode.OpBitXor) &&
+				((bit.B == get.A && bit.C == g.A) || (bit.B == g.A && bit.C == get.A)) &&
+				(set.Op == bytecode.OpSetProp || set.Op == bytecode.OpSetPropStrict) &&
+				set.A == p.ThisReg && set.C == bit.A &&
+				ret.Op == bytecode.OpReturnUndef {
+				p.LeafKind = LeafThisPropBitGlobal
+				p.LeafOp = bit.Op
+				p.LeafCache = &p.Caches[get.C]
+				p.LeafGlobal = &p.Globals[g.C]
+				p.LeafCache2 = &p.Caches[set.B]
+				return
+			}
+		}
 		return
 	}
 	first := p.Code[0]
@@ -440,6 +496,21 @@ func (p *FuncProto) prepareLeaf() {
 			p.LeafKind, p.LeafIndex = LeafReturnParam, first.A
 		}
 		return
+	}
+	if len(p.Code) >= 4 {
+		g1, g2, cmp, ret := p.Code[0], p.Code[1], p.Code[2], p.Code[3]
+		if g1.Op == bytecode.OpGetProp && g2.Op == bytecode.OpGetProp &&
+			uint(g1.B) < uint(p.Nparams) && uint(g2.B) < uint(p.Nparams) &&
+			g1.A != g2.B &&
+			(cmp.Op == bytecode.OpLt || cmp.Op == bytecode.OpGt || cmp.Op == bytecode.OpLe || cmp.Op == bytecode.OpGe) &&
+			cmp.B == g1.A && cmp.C == g2.A &&
+			ret.Op == bytecode.OpReturn && ret.A == cmp.A {
+			p.LeafKind = LeafCompareParamProp
+			p.LeafOp = cmp.Op
+			p.LeafIndex, p.LeafIndex2 = g1.B, g2.B
+			p.LeafCache, p.LeafCache2 = &p.Caches[g1.C], &p.Caches[g2.C]
+			return
+		}
 	}
 	if len(p.Code) < 2 {
 		return
@@ -473,6 +544,16 @@ func (p *FuncProto) prepareLeaf() {
 	case bytecode.OpMove:
 		if uint(first.B) < uint(p.Nparams) {
 			p.LeafKind, p.LeafIndex = LeafReturnParam, first.B
+		}
+		return
+	case bytecode.OpAdd, bytecode.OpSub, bytecode.OpMul:
+		if uint(first.B) < uint(p.Nparams) && uint(first.C) < uint(p.Nparams) {
+			p.LeafKind, p.LeafOp, p.LeafIndex, p.LeafIndex2 = LeafBinaryNum, first.Op, first.B, first.C
+		}
+		return
+	case bytecode.OpGetProp:
+		if uint(first.B) < uint(p.Nparams) {
+			p.LeafKind, p.LeafIndex, p.LeafCache = LeafParamProp, first.B, &p.Caches[first.C]
 		}
 		return
 	default:

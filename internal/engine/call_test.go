@@ -90,77 +90,81 @@ func TestSurplusArgumentsAcrossInlineCalls(t *testing.T) {
 	}
 }
 
-func TestRegExpDiscardAndFastPaths(t *testing.T) {
+func TestExtendedLeafCalls(t *testing.T) {
 	cx := newTestContext(t)
-	v, err := runScript(cx, "regexp_discard", `
-		function runExec(discard) {
-			var re = /(a+)(b+)/g;
-			var s = "xxaabbb yyab zz";
-			var indices = [];
-			var statics = [];
-			for (var i = 0; i < 3; i++) {
-				if (discard) {
-					re.exec(s);
-				} else {
-					var _ = re.exec(s);
-				}
-				indices.push(re.lastIndex);
-				statics.push([RegExp.$1, RegExp.$2, RegExp.lastMatch, RegExp.leftContext, RegExp.rightContext].join(":"));
-			}
-			return indices.join(",") + "/" + statics.join(";");
-		}
+	v, err := runScript(cx, "extended_leaf", `
+		function add(a, b) { return a + b; }
+		function sub(a, b) { return a - b; }
+		function mul(a, b) { return a * b; }
+		function getVal(o) { return o.v; }
+		function cmpLt(a, b) { return a.v < b.v; }
+		function cmpGe(a, b) { return a.v >= b.v; }
 
-		function runReplace(discard) {
-			var re1 = /(foo)/g;
-			var re2 = /BAR/gi;
-			re1.lastIndex = 5;
-			if (discard) {
-				"xx foo yy foo".replace(re1, "[$1-$$-$&-$\x60-$']");
-				"abc bar def BAR".replace(re2, "X");
-				"hello world".replace("world", "js");
-			} else {
-				var a = "xx foo yy foo".replace(re1, "[$1-$$-$&-$\x60-$']");
-				var b = "abc bar def BAR".replace(re2, "X");
-				var c = "hello world".replace("world", "js");
-			}
-			return [re1.lastIndex, re2.lastIndex, RegExp.lastMatch, RegExp.leftContext, RegExp.rightContext].join(":");
-		}
+		var STATE_A = 1;
+		var STATE_B = 4;
+		var STATE_NOT_B = ~STATE_B;
+		var proto = { v: 99 };
+		var obj1 = Object.create(proto);
+		var obj2 = { v: 10 };
+		var obj3 = { v: 20 };
+		var getterObj = { get v() { return 77; } };
 
-		function runMatchSplit(discard) {
-			var reG = /([0-9]+)/g;
-			reG.lastIndex = 3;
-			var reS = /(,)/;
-			if (discard) {
-				"a12b34c".match(reG);
-				"a,b,c".split(reS);
-			} else {
-				var m = "a12b34c".match(reG);
-				var sp = "a,b,c".split(reS);
-			}
-			return [reG.lastIndex, RegExp.$1, RegExp.lastMatch, RegExp.input].join(":");
+		function Box(list, state) {
+			this.list = list;
+			this.state = state;
 		}
+		Box.prototype.size = function() { return this.list.length; };
+		Box.prototype.at = function(i) { return this.list[i]; };
+		Box.prototype.reset = function() { this.state = STATE_A; };
+		Box.prototype.mark = function() { this.state = this.state | STATE_B; };
+		Box.prototype.unmark = function() { this.state = this.state & STATE_NOT_B; };
 
-		// Case-insensitive ASCII literal and 1-byte / 2-byte first-byte skip.
-		const fold = [
-			/hello/i.test("xxxHeLLoyyy"),
-			/hello/i.exec("xxxHeLLoyyy").index,
-			"aAbB".replace(/ab/gi, "X"),
-			/[xy]123/.exec("zzzz y123")[0],
-			/[xy]123/.test("zzzz w123"),
-			"café HELLO".match(/hello/i)[0],
-		].join(",");
+		var bInts = new Box([10, 20, 30], 0);
+		var bNums = new Box([1.5, 2.5], 0);
+		var bMixed = new Box(["a", , "c"], 0);
+
+		let acc = 0;
+		for (let i = 0; i < 4; i++) {
+			acc += add(2, 3);
+			acc += sub(10, 4);
+			acc += mul(2, 3);
+			acc += getVal(obj2);
+			acc += bInts.size();
+			acc += bInts.at(1);
+			acc += bNums.at(0);
+		}
+		bInts.reset();
+		const s1 = bInts.state;
+		bInts.mark();
+		const s2 = bInts.state;
+		bInts.unmark();
+		const s3 = bInts.state;
+		STATE_B = 8;
+		bInts.mark();
+		const s4 = bInts.state;
+
+		const frozen = Object.freeze({ state: 1 });
+		Box.prototype.mark.call(frozen);
 
 		[
-			runExec(true) === runExec(false),
-			runReplace(true) === runReplace(false),
-			runMatchSplit(true) === runMatchSplit(false),
-			fold,
+			acc,
+			add("a", "b"),
+			getVal(obj1),
+			getVal(getterObj),
+			bMixed.at(0),
+			bMixed.at(1) === undefined,
+			cmpLt(obj2, obj3),
+			cmpLt(obj3, obj2),
+			cmpGe(obj2, obj2),
+			cmpLt({ v: NaN }, obj2),
+			s1, s2, s3, s4,
+			frozen.state,
 		].join("|");
 	`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := cx.ToString(v), "true|true|true|true,3,aXB,y123,false,HELLO"; string(got) != want {
+	if got, want := cx.ToString(v), "206|ab|99|77|a|true|true|false|true|false|1|5|1|9|1"; string(got) != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
@@ -245,6 +249,183 @@ func TestForwardCtor(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := cx.ToString(v), "1,0,3|0.5,2,0.5|4,6|55|50|7|2"; string(got) != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestFusedArithmeticAndBitwise(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "fused_arith", `
+		// Compound member updates with OpInc/OpDec/OpAddK/OpAdd.
+		function bumpObj(o, d) {
+			o.x += 1;
+			o.x -= 1;
+			o.x += 5;
+			o.x += d;
+			return o.x;
+		}
+		var o1 = { x: 10 }, o2 = { y: 0, x: 20 };
+		const rObj = [bumpObj(o1, 3), bumpObj(o2, 4), bumpObj(o1, 2)];
+
+		// Compound index updates (PackedInts, PackedNums, overflow, boxed, constant index).
+		function bumpArr(a, i, d) {
+			a[i] += 1;
+			a[i] -= 1;
+			a[i] += 5;
+			a[i] += d;
+			a[0] += 1;
+			return a[i];
+		}
+		var ai = [1, 10, 20];
+		var af = [1.5, 2.5];
+		var ao = [1, 0x7fffffff];
+		const rArr = [bumpArr(ai, 1, 2), ai[0], bumpArr(af, 1, 0.5), af[0], bumpArr(ao, 1, 1)];
+
+		// Bitwise fusions (Crypto am3 patterns + TypedArray + self-add).
+		function bitOps(src, dst, n) {
+			var acc = 0;
+			var i = 0, j = 0;
+			while (--n >= 0) {
+				var lo = src[i] & 0x3fff;
+				var hi = src[i++] >> 14;
+				var m = ((lo & 0x3fff) << 14) + hi;
+				dst[j++] = m & 0xfffffff;
+				acc += m & 0xff;
+				acc += (hi << 2);
+				acc += (lo >> 1);
+			}
+			return acc;
+		}
+		var srcInt = [0x12345, 0x23456, 0x34567];
+		var dstInt = [0, 0, 0];
+		var rBit1 = bitOps(srcInt, dstInt, 3);
+		var srcFloat = [0x12345 + 0.0, 0x23456 + 0.5, 0x34567 + 0.0];
+		var dstFloat = [0.5, 0.5, 0.5];
+		var rBit2 = bitOps(srcFloat, dstFloat, 3);
+		var ta = new Int32Array([0x12345, 0x23456, 0x34567]);
+		var dstTa = [0, 0, 0];
+		var rBit3 = bitOps(ta, dstTa, 3);
+
+		// Self-add after OpGetIndex on PackedNums.
+		function selfAdd(a, i) {
+			var x = a[i];
+			return x + x;
+		}
+		const rSelf = selfAdd([1.25, 2.5], 1);
+
+		// Modulo with +0 and -0.
+		function modK(x) { return x % 5; }
+		function modV(x, y) { return x % y; }
+		const rNegZeroK = Object.is(modK(-0), -0);
+		const rPosZeroK = Object.is(modK(0), 0);
+		const rNegZeroV = Object.is(modV(-0, 5), -0);
+		const rPosZeroV = Object.is(modV(0, 5), 0);
+
+		// Upvalue loop bound fusion (OpInc + OpGetUpval + OpLoopLt/OpLoopLe).
+		function makeLoop(limit) {
+			return function() {
+				var s = 0;
+				for (var i = 1; i <= limit; i++) {
+					s += i;
+					if (i === 3) limit = 5;
+				}
+				for (var j = 0; j < limit; j++) {
+					s += j;
+				}
+				return s;
+			};
+		}
+		const rUpval = makeLoop(10)();
+
+		[
+			rObj.join(","),
+			rArr.join(","),
+			rBit1 === rBit2 && rBit2 === rBit3,
+			dstInt.join(",") === dstFloat.join(",") && dstFloat.join(",") === dstTa.join(","),
+			rSelf,
+			rNegZeroK, rPosZeroK, rNegZeroV, rPosZeroV,
+			rUpval,
+		].join("|");
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cx.ToString(v), "18,29,25|17,2,8,2.5,2147483653|true|true|5|true|true|true|true|25"; string(got) != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestRegExpDiscardAndFastPaths(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "regexp_discard", `
+		function runExec(discard) {
+			var re = /(a+)(b+)/g;
+			var s = "xxaabbb yyab zz";
+			var indices = [];
+			var statics = [];
+			for (var i = 0; i < 3; i++) {
+				if (discard) {
+					re.exec(s);
+				} else {
+					var _ = re.exec(s);
+				}
+				indices.push(re.lastIndex);
+				statics.push([RegExp.$1, RegExp.$2, RegExp.lastMatch, RegExp.leftContext, RegExp.rightContext].join(":"));
+			}
+			return indices.join(",") + "/" + statics.join(";");
+		}
+
+		function runReplace(discard) {
+			var re1 = /(foo)/g;
+			var re2 = /BAR/gi;
+			re1.lastIndex = 5;
+			if (discard) {
+				"xx foo yy foo".replace(re1, "[$1-$$-$&-$\x60-$']");
+				"abc bar def BAR".replace(re2, "X");
+				"hello world".replace("world", "js");
+			} else {
+				var a = "xx foo yy foo".replace(re1, "[$1-$$-$&-$\x60-$']");
+				var b = "abc bar def BAR".replace(re2, "X");
+				var c = "hello world".replace("world", "js");
+			}
+			return [re1.lastIndex, re2.lastIndex, RegExp.lastMatch, RegExp.leftContext, RegExp.rightContext].join(":");
+		}
+
+		function runMatchSplit(discard) {
+			var reG = /([0-9]+)/g;
+			reG.lastIndex = 3;
+			var reS = /(,)/;
+			if (discard) {
+				"a12b34c".match(reG);
+				"a,b,c".split(reS);
+			} else {
+				var m = "a12b34c".match(reG);
+				var sp = "a,b,c".split(reS);
+			}
+			return [reG.lastIndex, RegExp.$1, RegExp.lastMatch, RegExp.input].join(":");
+		}
+
+		// Case-insensitive ASCII literal and 1-byte / 2-byte first-byte skip.
+		const fold = [
+			/hello/i.test("xxxHeLLoyyy"),
+			/hello/i.exec("xxxHeLLoyyy").index,
+			"aAbB".replace(/ab/gi, "X"),
+			/[xy]123/.exec("zzzz y123")[0],
+			/[xy]123/.test("zzzz w123"),
+			"café HELLO".match(/hello/i)[0],
+		].join(",");
+
+		[
+			runExec(true) === runExec(false),
+			runReplace(true) === runReplace(false),
+			runMatchSplit(true) === runMatchSplit(false),
+			fold,
+		].join("|");
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cx.ToString(v), "true|true|true|true,3,aXB,y123,false,HELLO"; string(got) != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

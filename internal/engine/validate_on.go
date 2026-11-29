@@ -376,6 +376,11 @@ func canFuse(first, second bytecode.Instr) bool {
 		return second.Op == bytecode.OpCopyProps && second.A == first.A
 	case bytecode.OpSetIndexInt, bytecode.OpSetIndexIntStrict:
 		return (second.Op == bytecode.OpSetIndexInt || second.Op == bytecode.OpSetIndexIntStrict) && second.A == first.A
+	case bytecode.OpGetIndex:
+		return (second.Op == bytecode.OpBitAndK || second.Op == bytecode.OpShrK) && second.B == first.A
+	case bytecode.OpBitAndK:
+		return (second.Op == bytecode.OpShlK && second.B == first.A) ||
+			((second.Op == bytecode.OpSetIndex || second.Op == bytecode.OpSetIndexStrict) && second.C == first.A && second.A != first.A && second.B != first.A)
 	case bytecode.OpInstanceof:
 		return (second.Op == bytecode.OpJumpIf || second.Op == bytecode.OpJumpIfNot) && second.B == first.A
 	}
@@ -385,11 +390,21 @@ func canFuse(first, second bytecode.Instr) bool {
 // canFuse3 reports whether the interpreter can consume three consecutive instructions as a
 // compound update without checking their intermediate state.
 func canFuse3(first, second, third bytecode.Instr) bool {
+	if first.Op == bytecode.OpInc {
+		return second.Op == bytecode.OpGetUpval && (third.Op == bytecode.OpLoopLt || third.Op == bytecode.OpLoopLe) &&
+			third.B == first.A && third.C == second.A && second.A != first.A
+	}
 	if first.Op == bytecode.OpIncGetIndex {
 		return second.Op == bytecode.OpGetIndex && second.C == first.A &&
 			third.Op == bytecode.OpAdd && (third.B == second.A) != (third.C == second.A)
 	}
-	if second.Op != bytecode.OpAdd || second.B != first.A || second.C == first.A {
+	if first.Op == bytecode.OpPostIncGetIndex {
+		return second.Op == bytecode.OpGetIndex && second.C == first.A &&
+			(third.Op == bytecode.OpShrK || third.Op == bytecode.OpBitAndK) && third.B == second.A
+	}
+	isAddStep := second.Op == bytecode.OpAdd && second.B == first.A && second.C != first.A ||
+		(second.Op == bytecode.OpAddK || second.Op == bytecode.OpInc || second.Op == bytecode.OpDec) && second.B == first.A
+	if !isAddStep {
 		return false
 	}
 	switch first.Op {
@@ -408,7 +423,7 @@ func canFuse3(first, second, third bytecode.Instr) bool {
 
 func (ag *agent) fits3(s *execStep, regs []storage.Value, to, first, second, third int) (bad int, reached bool) {
 	code := s.fp.Code
-	if to != bytecode.NextPC(code, third) {
+	if !bytecode.CanContinueAt(code, third, to) {
 		return -1, false
 	}
 	for r := range regs {

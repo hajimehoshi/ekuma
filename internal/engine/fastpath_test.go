@@ -79,6 +79,7 @@ var fastPathCalls = map[string]bool{
 
 // fastPathMethods are the methods that the fast paths may call on a value of any name.
 var fastPathMethods = map[string]bool{
+	"Entry":        true,
 	"IsNullish":    true,
 	"FirstCleared": true,
 	"IsHTMLDDA":    true,

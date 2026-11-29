@@ -761,7 +761,8 @@ func (f *fn) finish() *bytecode.Func {
 		first, second, third := &b.Code[pc], b.Code[pc+1], b.Code[pc+2]
 		if first.Op == bytecode.OpGetProp &&
 			(pc == 0 || b.Code[pc-1].Op != bytecode.OpGetPropChain && b.Code[pc-1].Op != bytecode.OpCopyPropToGlobal) &&
-			second.Op == bytecode.OpAdd && second.B == first.A && second.C != first.A &&
+			(second.Op == bytecode.OpAdd && second.B == first.A && second.C != first.A ||
+				(second.Op == bytecode.OpAddK || second.Op == bytecode.OpInc || second.Op == bytecode.OpDec) && second.B == first.A) &&
 			second.A != first.B && first.A != first.B &&
 			(third.Op == bytecode.OpSetProp || third.Op == bytecode.OpSetPropStrict) && third.A == first.B && third.C == second.A {
 			first.Op = bytecode.OpGetPropAdd
