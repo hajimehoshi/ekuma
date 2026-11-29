@@ -6,6 +6,7 @@ package temporal
 import (
 	"math/big"
 	"math/bits"
+	"strconv"
 )
 
 // Int128 is a signed 128-bit integer in two's complement.
@@ -205,7 +206,7 @@ func Int128FromBig(b *big.Int) (Int128, bool) {
 // String returns x in decimal.
 func (x Int128) String() string {
 	if v, ok := x.Int64(); ok {
-		return big.NewInt(v).String()
+		return strconv.FormatInt(v, 10)
 	}
 	return x.Big().String()
 }

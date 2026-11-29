@@ -146,8 +146,7 @@ func (s *Stringifier) Stringify(cx *engine.ExecutionContext, value, replacer, sp
 			w.gap = wtf8.String(strings.Repeat(" ", int(n)))
 		}
 	} else if space.IsString() {
-		s := space.Object()
-		w.gap = s.Substring(0, min(10, s.StringLength()))
+		w.gap = space.Substring(0, min(10, space.StringLength()))
 		w.gapJoins = wtf8.JoinsPair(w.gap, w.gap)
 	}
 

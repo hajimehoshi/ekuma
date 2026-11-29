@@ -569,7 +569,14 @@ func ParseFloat(str wtf8.String, poll func()) float64 {
 			i = k
 		}
 	}
-	return StringToNumber(wtf8.String(s[:i]), poll)
+	return parseValidatedDecimal(s[:i], poll)
+}
+
+func parseValidatedDecimal(s string, poll func()) float64 {
+	if f, ok := parseClingerFast(wtf8.String(s)); ok {
+		return f
+	}
+	return ParseDecimal(s, poll)
 }
 
 // ParseInt implements parseInt. poll is as for [StringToNumber].
@@ -600,7 +607,7 @@ func ParseInt(str wtf8.String, radix int, poll func()) float64 {
 	var n float64
 	if radix == 10 {
 		// The decimal parser rounds correctly for any number of digits.
-		n = StringToNumber(wtf8.String(s[:end]), poll)
+		n = parseValidatedDecimal(s[:end], poll)
 	} else {
 		n, _ = ParseRadixDigits(s[:end], radix, poll)
 	}
