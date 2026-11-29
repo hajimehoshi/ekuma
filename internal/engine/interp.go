@@ -1322,12 +1322,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpAppend, bytecode.OpAppendK, bytecode.OpPrepend, bytecode.OpPrependK:
-			x := regs[i.A]
-			if x.O == nil || x.O.Kind != storage.KindString {
+			if i.Op == bytecode.OpPrependK && i.C != 0 {
 				break
 			}
-			xLen := len(x.O.Text())
-			if xLen > shortstrings.MaxBytes {
+			x := regs[i.A]
+			ao := x.O
+			if ao == nil || ao.Kind != storage.KindString {
 				break
 			}
 			var y storage.Value
@@ -1336,10 +1336,71 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			} else {
 				y = regs[i.B]
 			}
-			if y.O == nil || y.O.Kind != storage.KindString {
+			bo := y.O
+			if bo == nil || bo.Kind != storage.KindString {
 				break
 			}
-			yLen := len(y.O.Text())
+			if ao.Flags()&(storage.ObjExclusive|storage.ObjASCIIKnown|storage.ObjASCII) == storage.ObjExclusive|storage.ObjASCIIKnown|storage.ObjASCII {
+				n := len(bo.Text())
+				if n == 0 {
+					continue
+				}
+				isPrepend := i.Op == bytecode.OpPrepend || i.Op == bytecode.OpPrependK
+				if (ao.Flags()&storage.ObjReversed != 0) == isPrepend {
+					if sb := ao.Raw().StringBuf(); sb != nil {
+						old := sb.Len()
+						if old == len(ao.Text()) && old+n <= sb.Room() && old+n <= storage.MaxStringLength {
+							if n <= shortstrings.MaxBytes {
+								if data := math.Float64bits(y.N); shortstrings.IsASCII(data) {
+									if isPrepend {
+										data = bits.ReverseBytes64(data) >> (8 * (8 - uint(n)))
+									}
+									dst := sb.Extend(old + n)
+									if old+8 <= sb.Room() {
+										p := dst[old : old+8]
+										_ = p[7]
+										p[0] = byte(data)
+										p[1] = byte(data >> 8)
+										p[2] = byte(data >> 16)
+										p[3] = byte(data >> 24)
+										p[4] = byte(data >> 32)
+										p[5] = byte(data >> 40)
+										p[6] = byte(data >> 48)
+										p[7] = byte(data >> 56)
+									} else {
+										for k := range n {
+											dst[old+k] = byte(data)
+											data >>= 8
+										}
+									}
+									ao.Raw().SetBufLen(old + n)
+									continue
+								}
+							} else if bo.Flags()&(storage.ObjASCIIKnown|storage.ObjASCII|storage.ObjReversed) == storage.ObjASCIIKnown|storage.ObjASCII && n <= 16 {
+								ys := bo.Text()
+								dst := sb.Extend(old + n)
+								if isPrepend {
+									for k := range n {
+										dst[old+k] = ys[n-1-k]
+									}
+								} else {
+									for k := range n {
+										dst[old+k] = ys[k]
+									}
+								}
+								ao.Raw().SetBufLen(old + n)
+								continue
+							}
+						}
+					}
+				}
+				break
+			}
+			xLen := len(ao.Text())
+			if xLen > shortstrings.MaxBytes {
+				break
+			}
+			yLen := len(bo.Text())
 			length := xLen + yLen
 			if length > shortstrings.MaxBytes {
 				break

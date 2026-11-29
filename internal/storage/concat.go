@@ -6,7 +6,7 @@ package storage
 import (
 	"encoding/binary"
 	"math"
-	"strings"
+	"slices"
 	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
@@ -45,10 +45,53 @@ func (c ConcatCount) Prepends() ConcatCount {
 	return c >> PrependShift
 }
 
+// StringBuf is an append-only byte buffer shared by a chain of concatenated strings.
+type StringBuf struct {
+	Buf []byte
+}
+
+func (b *StringBuf) Len() int {
+	return len(b.Buf)
+}
+
+func (b *StringBuf) Room() int {
+	return cap(b.Buf)
+}
+
+func (b *StringBuf) Extend(n int) []byte {
+	b.Buf = b.Buf[:n]
+	return b.Buf
+}
+
+func (b *StringBuf) Grow(n int) {
+	if cap(b.Buf)-len(b.Buf) < n {
+		b.Buf = slices.Grow(b.Buf, n)
+	}
+}
+
+func (b *StringBuf) WriteString(s string) {
+	b.Buf = append(b.Buf, s...)
+}
+
+func (b *StringBuf) Write(p []byte) {
+	b.Buf = append(b.Buf, p...)
+}
+
+func (b *StringBuf) WriteByte(c byte) error {
+	b.Buf = append(b.Buf, c)
+	return nil
+}
+
+func (b *StringBuf) String() string {
+	return unsafe.String(unsafe.SliceData(b.Buf), len(b.Buf))
+}
+
 // ReversedBuilder holds the reversed contents of the reversed strings made from it.
 type ReversedBuilder struct {
-	Sb strings.Builder
+	Sb StringBuf
 }
+
+const _ = -uint(unsafe.Offsetof(ReversedBuilder{}.Sb))
 
 // ShortStringsJoinPair reports whether the unreversed strings form a surrogate pair at their join.
 func ShortStringsJoinPair(a Value, aN int, b Value, bN int) bool {
@@ -66,9 +109,9 @@ func NextCount(ca, cb ConcatCount) ConcatCount {
 }
 
 // TailBuilder returns the builder whose tail the string o is, or nil.
-func TailBuilder(o *Object) *strings.Builder {
+func TailBuilder(o *Object) *StringBuf {
 	if p := o.stringBuilder(); p != nil && o.flags&ObjReversed == 0 {
-		if sb := (*strings.Builder)(p); sb.Len() == len(o.Text()) {
+		if sb := (*StringBuf)(p); len(sb.Buf) == len(o.Text()) {
 			return sb
 		}
 	}
@@ -78,7 +121,7 @@ func TailBuilder(o *Object) *strings.Builder {
 // HeadBuilder returns the builder whose head the string o is, or nil.
 func HeadBuilder(o *Object) *ReversedBuilder {
 	if p := o.stringBuilder(); p != nil && o.flags&ObjReversed != 0 {
-		if rb := (*ReversedBuilder)(p); rb.Sb.Len() == len(o.Text()) {
+		if rb := (*ReversedBuilder)(p); len(rb.Sb.Buf) == len(o.Text()) {
 			return rb
 		}
 	}
@@ -105,7 +148,7 @@ func (v Value) Seal() {
 // ExtendExclusive makes the string o, which is marked [ObjExclusive] and was the tail of sb, hold
 // the contents of sb after strings were appended to them. ascii reports whether the appended
 // strings are ASCII.
-func (o *Object) ExtendExclusive(sb *strings.Builder, ascii bool) {
+func (o *Object) ExtendExclusive(sb *StringBuf, ascii bool) {
 	if ValidateExec && (o.flags&(ObjExclusive|ObjInterned|ObjReversed|ObjASCIIKnown) != ObjExclusive|ObjASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(sb)) {
 		panic("storage: ExtendExclusive of a string that is not an exclusive tail")
 	}
@@ -138,7 +181,7 @@ func (o *Object) extendExclusive(s wtf8.String, ascii bool) {
 
 // Unreverse makes the reversed string o hold its contents in order.
 func (o *Object) Unreverse() {
-	var sb strings.Builder
+	var sb StringBuf
 	sb.Grow(len(o.Text()))
 	WriteReversed(&sb, o.Text())
 	o.SetText(wtf8.String(sb.String()))
@@ -177,7 +220,7 @@ func JoinsPair(x wtf8.String, xr bool, y wtf8.String, yr bool) bool {
 }
 
 // WriteReversed appends the bytes of s to sb in reverse order.
-func WriteReversed(sb *strings.Builder, s wtf8.String) {
+func WriteReversed(sb *StringBuf, s wtf8.String) {
 	var buf [256]byte
 	for len(s) > 0 {
 		n := min(len(s), len(buf))
@@ -259,7 +302,7 @@ func (r *RealmPart) NewConcatenatedString(s wtf8.String, count ConcatCount) Valu
 }
 
 // NewTailString allocates a builder tail textObject from the realm's chunked slab.
-func (r *RealmPart) NewTailString(s wtf8.String, flags uint8, sb *strings.Builder) Value {
+func (r *RealmPart) NewTailString(s wtf8.String, flags uint8, sb *StringBuf) Value {
 	if len(r.tailSlab) == 0 {
 		r.tailSlab = make([]textObject, 64)
 	}
@@ -294,7 +337,8 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 	if bLen == 0 {
 		return Value{O: a}, true
 	}
-	if bLen > MaxStringLength-len(a.Text()) {
+	old := len(sb.Buf)
+	if bLen > MaxStringLength-old {
 		return Value{}, false
 	}
 	switch {
@@ -309,8 +353,14 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 		if !shortstrings.IsASCII(data) {
 			return Value{}, false
 		}
-		bytes := shortstrings.Bytes(data)
-		sb.Write(bytes[:bLen])
+		if old+8 <= cap(sb.Buf) {
+			dst := sb.Buf[:old+bLen]
+			binary.LittleEndian.PutUint64(dst[old:old+8], data)
+			sb.Buf = dst
+		} else {
+			bytes := shortstrings.Bytes(data)
+			sb.Write(bytes[:bLen])
+		}
 	default:
 		if bo.flags&(ObjASCIIKnown|ObjASCII) != ObjASCIIKnown|ObjASCII {
 			return Value{}, false
@@ -437,12 +487,12 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	return r.newLongASCIIString(wtf8.String(unsafe.String(&out[0], len(out)))), true
 }
 
-// NewBufferedString returns a string with its builder, a *strings.Builder or, for a string
+// NewBufferedString returns a string with its builder, a *StringBuf or, for a string
 // marked ObjReversed, a *ReversedBuilder, and optional UTF-16 metadata.
 func (r *RealmPart) NewBufferedString(s wtf8.String, flags uint8, builder any, meta *ObjectMeta) Value {
 	var b unsafe.Pointer
 	switch x := builder.(type) {
-	case *strings.Builder:
+	case *StringBuf:
 		b = unsafe.Pointer(x)
 	case *ReversedBuilder:
 		b = unsafe.Pointer(x)

@@ -92,7 +92,7 @@ func TestConcatShortSuffixLengthLimit(t *testing.T) {
 	// The memory of the tail goes back before the tests that follow.
 	t.Cleanup(runtime.GC)
 	cx := newTestContext(t)
-	sb := new(strings.Builder)
+	sb := new(storage.StringBuf)
 	sb.Grow(storage.MaxStringLength)
 	chunk := strings.Repeat("a", 1<<20)
 	for n := storage.MaxStringLength - 4; sb.Len() < n; {

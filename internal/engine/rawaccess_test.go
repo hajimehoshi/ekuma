@@ -28,6 +28,8 @@ var rawStoreCalls = map[string]map[string]int{
 	"Nums":        {"agent.execFast": 9},
 	"Ints":        {"agent.execFast": 9},
 	"SlotRef":     {"agent.execFast": 1},
+	"StringBuf":   {"agent.execFast": 1},
+	"SetBufLen":   {"agent.execFast": 2},
 }
 
 // rawLoadMethods are the other methods.

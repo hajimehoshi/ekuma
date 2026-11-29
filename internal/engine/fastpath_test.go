@@ -61,6 +61,7 @@ var fastPathCalls = map[string]bool{
 	"storage.Add64":         true,
 	"storage.Sub64":         true,
 	"bits.Mul64":            true,
+	"bits.ReverseBytes64":   true,
 	"numconv.InInt64Range":  true,
 	"shortstrings.IsASCII":  true,
 	"ag.InterruptFlag.Load": true,
@@ -120,7 +121,12 @@ var fastPathMethods = map[string]bool{
 	"ExtendInts":   true,
 
 	// The text of a string, in the words of its slots.
-	"Text": true,
+	"Text":      true,
+	"StringBuf": true,
+	"SetBufLen": true,
+	"Len":       true,
+	"Room":      true,
+	"Extend":    true,
 
 	// The flag of a string that an append can grow in place.
 	"Share": true,

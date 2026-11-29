@@ -193,7 +193,7 @@ type textObject struct {
 	text   wtf8.String
 
 	// builder is the builder that the string is the tail or the head of: a *ReversedBuilder when
-	// the string is marked ObjReversed, and a *strings.Builder otherwise. See concat.go.
+	// the string is marked ObjReversed, and a *StringBuf otherwise. See concat.go.
 	builder unsafe.Pointer
 
 	*objectTail
@@ -202,6 +202,7 @@ type textObject struct {
 // The layouts of textObject and Object must agree.
 const (
 	_ = -uint(unsafe.Sizeof(textObject{}) ^ unsafe.Sizeof(Object{}))
+	_ = -uint(unsafe.Sizeof(wtf8.String("")) ^ (2 * unsafe.Sizeof(uintptr(0))))
 	_ = -uint(unsafe.Offsetof(textObject{}.text) ^ unsafe.Offsetof(Object{}.slots))
 	_ = -uint(unsafe.Offsetof(textObject{}.shape) ^ unsafe.Offsetof(Object{}.shape))
 	_ = -uint(unsafe.Offsetof(textObject{}.objectTail) ^ unsafe.Offsetof(Object{}.objectTail))
@@ -212,6 +213,13 @@ const (
 // stringBuilder returns the builder word of the string o.
 func (o *Object) stringBuilder() unsafe.Pointer {
 	return (*textObject)(unsafe.Pointer(o)).builder
+}
+
+// setBufLen updates only the byte length word of an exclusive string's text header,
+// avoiding a write barrier when the backing buffer pointer did not change.
+func (o *Object) setBufLen(n int) {
+	t := (*textObject)(unsafe.Pointer(o))
+	*(*int)(unsafe.Add(unsafe.Pointer(&t.text), unsafe.Sizeof(uintptr(0)))) = n
 }
 
 // ClearBuilder records that the string o is no longer the tail or the head of a builder.

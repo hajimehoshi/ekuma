@@ -150,7 +150,7 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 	}
 	if n >= storage.MinBufferedLength {
 		if ca.Appends() >= storage.BufferAfter {
-			sb := new(strings.Builder)
+			sb := new(storage.StringBuf)
 			sb.Grow(n)
 			sb.WriteString(string(x))
 			sb.WriteString(string(y))
@@ -399,7 +399,7 @@ func (cx *ExecutionContext) concatReversedStrings(parts []storage.Value) storage
 func (cx *ExecutionContext) newBuffered(parts []storage.Value, n int, tail bool) storage.Value {
 	ascii := true
 	if tail {
-		sb := new(strings.Builder)
+		sb := new(storage.StringBuf)
 		sb.Grow(n)
 		for _, p := range parts {
 			s := p.RawString()
@@ -461,7 +461,7 @@ func (cx *ExecutionContext) concatenated(s wtf8.String, count storage.ConcatCoun
 
 // newTail returns the contents of sb as a string that is the tail of sb.
 // ascii reports whether the contents are ASCII.
-func (cx *ExecutionContext) newTail(sb *strings.Builder, ascii bool) storage.Value {
+func (cx *ExecutionContext) newTail(sb *storage.StringBuf, ascii bool) storage.Value {
 	flags := storage.ObjASCIIKnown
 	if ascii {
 		flags |= storage.ObjASCII
@@ -472,7 +472,7 @@ func (cx *ExecutionContext) newTail(sb *strings.Builder, ascii bool) storage.Val
 // extendTail returns the contents of sb as the string that becomes its tail in place of the
 // string a, after strings were appended to the contents of a. ascii reports whether the
 // appended strings are ASCII.
-func (cx *ExecutionContext) extendTail(a *storage.Object, sb *strings.Builder, ascii bool) storage.Value {
+func (cx *ExecutionContext) extendTail(a *storage.Object, sb *storage.StringBuf, ascii bool) storage.Value {
 	a.ClearBuilder()
 	s := wtf8.String(sb.String())
 	flags := storage.ObjASCIIKnown
@@ -531,7 +531,7 @@ func (cx *ExecutionContext) Append(a, b storage.Value) storage.Value {
 		aLen, bLen := a.StringByteLength(), b.StringByteLength()
 		if bLen > 0 && bLen <= storage.MaxStringLength-aLen &&
 			b.O.Flags()&storage.ObjReversed == 0 && a.IsASCII() && b.IsASCII() {
-			sb := new(strings.Builder)
+			sb := new(storage.StringBuf)
 			sb.Grow(max(minExclusiveCapacity, aLen+bLen))
 			sb.WriteString(string(a.O.Text()))
 			sb.WriteString(string(b.Str()))

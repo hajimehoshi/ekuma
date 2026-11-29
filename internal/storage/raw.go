@@ -189,6 +189,19 @@ func (r Raw) ExtendSlots(n int) {
 	r.o.slots = r.o.slots[:n]
 }
 
+// StringBuf returns the underlying append-only buffer of a tail or reversed-head builder string, or nil.
+func (r Raw) StringBuf() *StringBuf {
+	return (*StringBuf)(r.o.stringBuilder())
+}
+
+// SetBufLen updates the byte length of an exclusive ASCII builder string without a write barrier.
+func (r Raw) SetBufLen(n int) {
+	if ValidateExec && (r.o.Kind != KindString || r.o.flags&(ObjExclusive|ObjInterned|ObjASCIIKnown|ObjASCII) != ObjExclusive|ObjASCIIKnown|ObjASCII || r.o.length != 0) {
+		panic("storage: SetBufLen on a string that is not an exclusive ASCII builder")
+	}
+	r.o.setBufLen(n)
+}
+
 // SetShape makes s the shape.
 func (r Raw) SetShape(s *Shape) {
 	r.o.shape = s
