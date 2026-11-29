@@ -2853,6 +2853,75 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										}
 									}
 								}
+							case storage.LeafThisPropSetConst:
+								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
+									if to := regs[first-1].O; to != nil && to.Kind >= storage.KindFirstObject {
+										if e := c.LeafCache.Entry(to.Shape()); e != nil && e.Kind == storage.CacheOwn {
+											to.Raw().SetSlot(int(e.Slot), c.LeafValue)
+											regs[a] = storage.Undefined
+											continue
+										}
+									}
+								}
+							case storage.LeafThisPropBitOrEqGlobal:
+								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
+									if to := regs[first-1].O; to != nil && to.Kind >= storage.KindFirstObject {
+										gc1, gc2 := c.LeafGlobal, c.LeafGlobal2
+										if h1, h2 := gc1.Holder, gc2.Holder; h1 != nil && h1.Shape() == gc1.Shape && h2 != nil && h2.Shape() == gc2.Shape {
+											if y1, y2 := *gc1.Ref, *gc2.Ref; y1.O == storage.NumberObject && y2.O == storage.NumberObject && numconv.InInt64Range(y1.N) {
+												if e := c.LeafCache.Entry(to.Shape()); e != nil && e.Kind == storage.CacheOwn {
+													if x := to.Raw().Slot(int(e.Slot)); x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
+														regs[a] = storage.Bool((int32(int64(x.N))&int32(int64(y1.N))) != 0 || x.N == y2.N)
+														continue
+													}
+												}
+											}
+										}
+									}
+								}
+							case storage.LeafThisPropCmpGlobalProp:
+								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
+									if to := regs[first-1].O; to != nil && to.Kind >= storage.KindFirstObject {
+										gc := c.LeafGlobal
+										if h := gc.Holder; h != nil && h.Shape() == gc.Shape {
+											if goObj := (*gc.Ref).O; goObj != nil && goObj.Kind >= storage.KindFirstObject {
+												if e1, e2 := c.LeafCache.Entry(to.Shape()), c.LeafCache2.Entry(goObj.Shape()); e1 != nil && e1.Kind == storage.CacheOwn && e2 != nil && e2.Kind == storage.CacheOwn {
+													if v1, v2 := to.Raw().Slot(int(e1.Slot)), goObj.Raw().Slot(int(e2.Slot)); v1.O == storage.NumberObject && v2.O == storage.NumberObject {
+														cond := v1.N == v2.N
+														if c.LeafOp == bytecode.OpNe || c.LeafOp == bytecode.OpStrictNe {
+															cond = !cond
+														}
+														regs[a] = storage.Bool(cond)
+														continue
+													}
+												}
+											}
+										}
+									}
+								}
+							case storage.LeafThisPropSelect:
+								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
+									if to := regs[first-1].O; to != nil && to.Kind >= storage.KindFirstObject {
+										gc := c.LeafGlobal
+										if h := gc.Holder; h != nil && h.Shape() == gc.Shape {
+											if goObj := (*gc.Ref).O; goObj != nil && goObj.Kind >= storage.KindFirstObject {
+												s := to.Shape()
+												if e1, e2 := c.LeafCache.Entry(s), c.LeafCache2.Entry(goObj.Shape()); e1 != nil && e1.Kind == storage.CacheOwn && e2 != nil && e2.Kind == storage.CacheOwn {
+													if v1, v2 := to.Raw().Slot(int(e1.Slot)), goObj.Raw().Slot(int(e2.Slot)); v1.O == storage.NumberObject && v2.O == storage.NumberObject {
+														ec := c.LeafCache4
+														if v1.N == v2.N {
+															ec = c.LeafCache3
+														}
+														if e3 := ec.Entry(s); e3 != nil && e3.Kind == storage.CacheOwn {
+															regs[a] = to.Raw().Slot(int(e3.Slot))
+															continue
+														}
+													}
+												}
+											}
+										}
+									}
+								}
 							}
 						}
 					}

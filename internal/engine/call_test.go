@@ -429,3 +429,90 @@ func TestRegExpDiscardAndFastPaths(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestExtendedLeafCallsAndSimpleCtor(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "ext-leaf-ctor", `
+		var MASK_HELD = 4;
+		var STATE_SUSP = 2;
+		var Dir = { NONE: 0, FWD: 1, BWD: 2 };
+
+		function Item(state, dir, v1, v2) {
+			this.state = state;
+			this.dir = dir;
+			this.v1 = v1;
+			this.v2 = v2;
+			this.satisfied = true;
+		}
+		Item.prototype.markUnsatisfied = function() { this.satisfied = false; };
+		Item.prototype.isHeldOrSusp = function() {
+			return (this.state & MASK_HELD) != 0 || (this.state == STATE_SUSP);
+		};
+		Item.prototype.isSatisfied = function() { return this.dir != Dir.NONE; };
+		Item.prototype.select = function() {
+			return (this.dir == Dir.FWD) ? this.v1 : this.v2;
+		};
+
+		// Warm up caches then exercise hot leaf paths and edge cases.
+		const a = new Item(0, Dir.FWD, "L", "R");
+		const b = new Item(MASK_HELD, Dir.BWD, "L2", "R2");
+		const c = new Item(STATE_SUSP, Dir.NONE, "L3", "R3");
+		for (let i = 0; i < 4; i++) {
+			a.markUnsatisfied();
+			a.isHeldOrSusp(); b.isHeldOrSusp(); c.isHeldOrSusp();
+			a.isSatisfied(); b.isSatisfied(); c.isSatisfied();
+			a.select(); b.select();
+		}
+
+		// Non-writable property must not be overwritten by LeafThisPropSetConst.
+		const ro = new Item(0, Dir.FWD, "x", "y");
+		Object.defineProperty(ro, "satisfied", { value: true, writable: false });
+		ro.markUnsatisfied();
+
+		// NaN / non-number fallback.
+		const nanItem = new Item(NaN, NaN, "n1", "n2");
+		const resLeaf = [
+			a.satisfied, ro.satisfied,
+			a.isHeldOrSusp(), b.isHeldOrSusp(), c.isHeldOrSusp(), nanItem.isHeldOrSusp(),
+			a.isSatisfied(), c.isSatisfied(), nanItem.isSatisfied(),
+			a.select(), b.select(), nanItem.select(),
+		].join(",");
+
+		// Global mutation invalidation.
+		Dir.FWD = 99;
+		const afterMut = [a.select(), b.select()].join(",");
+
+		// SimpleCtor fast paths (direct params, falsy defaults, OpNew->OpReturn, chained OpNew).
+		function Pair(a, b) { this.a = a; this.b = b; }
+		function Vec(x, y, z) {
+			this.x = (x ? x : 0);
+			this.y = (y ? y : 0);
+			this.z = (z ? z : 0);
+		}
+		function makeVec(x, y, z) { return new Vec(x, y, z); }
+		function makeTree(x) { return new Pair(new Pair(x, x + 1), new Pair(x + 2, x + 3)); }
+
+		let v0, v1, v2, tr;
+		for (let i = 0; i < 4; i++) {
+			v0 = makeVec(0, NaN, "");
+			v1 = makeVec(1.5, -2.5, 3.5);
+			v2 = makeVec(true);
+			tr = makeTree(i);
+		}
+		const resCtor = [
+			v0.x, v0.y, v0.z,
+			v1.x, v1.y, v1.z,
+			v2.x, v2.y, v2.z,
+			tr.a.a, tr.a.b, tr.b.a, tr.b.b,
+		].join(",");
+
+		[resLeaf, afterMut, resCtor].join(" | ");
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "false,true,false,true,true,false,true,false,true,L,R2,n2 | R,R2 | 0,0,0,1.5,-2.5,3.5,true,0,0,3,4,5,6"
+	if got := cx.ToString(v); string(got) != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}

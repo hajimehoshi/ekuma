@@ -22,6 +22,10 @@ const (
 	LeafCompareParamProp
 	LeafThisPropSetGlobal
 	LeafThisPropBitGlobal
+	LeafThisPropBitOrEqGlobal
+	LeafThisPropCmpGlobalProp
+	LeafThisPropSelect
+	LeafThisPropSetConst
 )
 
 type CtorFieldKind uint8
@@ -182,15 +186,18 @@ type FuncProto struct {
 	// ForwardCtor is non-nil when the function forwards construction to this.<method>.apply(this, arguments).
 	ForwardCtor *ForwardCtor
 
-	LeafKind   LeafKind
-	LeafOp     bytecode.Opcode
-	LeafIndex  int32
-	LeafIndex2 int32
-	LeafCache  *PropCache
-	LeafCache2 *PropCache
-	LeafGlobal *GlobalCache
-	LeafValue  Value
-	LeafStep   float64
+	LeafKind    LeafKind
+	LeafOp      bytecode.Opcode
+	LeafIndex   int32
+	LeafIndex2  int32
+	LeafCache   *PropCache
+	LeafCache2  *PropCache
+	LeafCache3  *PropCache
+	LeafCache4  *PropCache
+	LeafGlobal  *GlobalCache
+	LeafGlobal2 *GlobalCache
+	LeafValue   Value
+	LeafStep    float64
 
 	// Globals holds the inline caches of global variables, which Prepare allocates with
 	// Caches. It comes after the fields that calls read.
@@ -499,6 +506,13 @@ func (p *FuncProto) prepareLeaf() {
 				p.LeafKind, p.LeafGlobal, p.LeafCache = LeafThisPropSetGlobal, &p.Globals[get.C], &p.Caches[second.B]
 				return
 			}
+			if val, ok := p.loadConstValue(get); ok &&
+				(second.Op == bytecode.OpSetProp || second.Op == bytecode.OpSetPropStrict) &&
+				second.A == p.ThisReg && second.C == get.A &&
+				ret.Op == bytecode.OpReturnUndef {
+				p.LeafKind, p.LeafValue, p.LeafCache = LeafThisPropSetConst, val, &p.Caches[second.B]
+				return
+			}
 		}
 		if len(p.Code) >= 6 {
 			get, g, bit, set, ret := p.Code[1], p.Code[2], p.Code[3], p.Code[4], p.Code[5]
@@ -514,6 +528,61 @@ func (p *FuncProto) prepareLeaf() {
 				p.LeafCache = &p.Caches[get.C]
 				p.LeafGlobal = &p.Globals[g.C]
 				p.LeafCache2 = &p.Caches[set.B]
+				return
+			}
+			if get.Op == bytecode.OpGetProp && get.B == p.ThisReg &&
+				(g.Op == bytecode.OpGetGlobal || g.Op == bytecode.OpGetGlobalStrict) && g.A != get.A &&
+				bit.Op == bytecode.OpGetProp && bit.B == g.A && bit.A != get.A &&
+				(set.Op == bytecode.OpEq || set.Op == bytecode.OpNe || set.Op == bytecode.OpStrictEq || set.Op == bytecode.OpStrictNe) &&
+				((set.B == get.A && set.C == bit.A) || (set.B == bit.A && set.C == get.A)) &&
+				ret.Op == bytecode.OpReturn && ret.A == set.A {
+				p.LeafKind = LeafThisPropCmpGlobalProp
+				p.LeafOp = set.Op
+				p.LeafCache = &p.Caches[get.C]
+				p.LeafGlobal = &p.Globals[g.C]
+				p.LeafCache2 = &p.Caches[bit.C]
+				return
+			}
+		}
+		if len(p.Code) >= 9 {
+			get, g, gp, jmp, p1, jend, p2, ret := p.Code[1], p.Code[2], p.Code[3], p.Code[4], p.Code[5], p.Code[6], p.Code[7], p.Code[8]
+			if get.Op == bytecode.OpGetProp && get.B == p.ThisReg &&
+				(g.Op == bytecode.OpGetGlobal || g.Op == bytecode.OpGetGlobalStrict) && g.A != get.A &&
+				gp.Op == bytecode.OpGetProp && gp.B == g.A && gp.A != get.A &&
+				(jmp.Op == bytecode.OpJumpNotEq || jmp.Op == bytecode.OpJumpNotSEq) && jmp.A == 7 &&
+				((jmp.B == get.A && jmp.C == gp.A) || (jmp.B == gp.A && jmp.C == get.A)) &&
+				p1.Op == bytecode.OpGetProp && p1.B == p.ThisReg &&
+				jend.Op == bytecode.OpJump && jend.A == 8 &&
+				p2.Op == bytecode.OpGetProp && p2.B == p.ThisReg && p2.A == p1.A &&
+				ret.Op == bytecode.OpReturn && ret.A == p1.A {
+				p.LeafKind = LeafThisPropSelect
+				p.LeafCache = &p.Caches[get.C]
+				p.LeafGlobal = &p.Globals[g.C]
+				p.LeafCache2 = &p.Caches[gp.C]
+				p.LeafCache3 = &p.Caches[p1.C]
+				p.LeafCache4 = &p.Caches[p2.C]
+				return
+			}
+		}
+		if len(p.Code) >= 11 {
+			get1, g1, bit, zero, ne, jif, get2, g2, eq, ret := p.Code[1], p.Code[2], p.Code[3], p.Code[4], p.Code[5], p.Code[6], p.Code[7], p.Code[8], p.Code[9], p.Code[10]
+			if get1.Op == bytecode.OpGetProp && get1.B == p.ThisReg &&
+				(g1.Op == bytecode.OpGetGlobal || g1.Op == bytecode.OpGetGlobalStrict) && g1.A != get1.A &&
+				bit.Op == bytecode.OpBitAnd &&
+				((bit.B == get1.A && bit.C == g1.A) || (bit.B == g1.A && bit.C == get1.A)) &&
+				zero.Op == bytecode.OpLoadInt && zero.B == 0 && zero.A != bit.A &&
+				(ne.Op == bytecode.OpNe || ne.Op == bytecode.OpStrictNe) &&
+				((ne.B == bit.A && ne.C == zero.A) || (ne.B == zero.A && ne.C == bit.A)) &&
+				jif.Op == bytecode.OpJumpIf && jif.A == 10 && jif.B == ne.A &&
+				get2.Op == bytecode.OpGetProp && get2.B == p.ThisReg && p.Keys[get2.C] == p.Keys[get1.C] &&
+				(g2.Op == bytecode.OpGetGlobal || g2.Op == bytecode.OpGetGlobalStrict) && g2.A != get2.A &&
+				(eq.Op == bytecode.OpEq || eq.Op == bytecode.OpStrictEq) && eq.A == ne.A &&
+				((eq.B == get2.A && eq.C == g2.A) || (eq.B == g2.A && eq.C == get2.A)) &&
+				ret.Op == bytecode.OpReturn && ret.A == ne.A {
+				p.LeafKind = LeafThisPropBitOrEqGlobal
+				p.LeafCache = &p.Caches[get1.C]
+				p.LeafGlobal = &p.Globals[g1.C]
+				p.LeafGlobal2 = &p.Globals[g2.C]
 				return
 			}
 		}
