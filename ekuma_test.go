@@ -3967,6 +3967,65 @@ func TestCrossRealmTailCallProxy(t *testing.T) {
 	}
 }
 
+func TestDecoratorsStrictOrderAndParenLHS(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		// 3.1 Class decorators are strict mode code.
+		let octalErr = "";
+		try { new Function("@(010, () => {}) class C {}"); } catch (e) { octalErr = e.name; }
+		let reservedErr = "";
+		try { new Function("@implements class C {}"); } catch (e) { reservedErr = e.name; }
+		function sloppyWrap() {
+			let strictThis;
+			let leakErr = "";
+			@((() => {
+				strictThis = (function() { return this; })();
+				try { __sloppy_leak = 1; } catch (e) { leakErr = e.name; }
+				return () => {};
+			})())
+			@eval("var __eval_leak = 42; () => {}")
+			class C {}
+			return [strictThis === undefined, leakErr, "__sloppy_leak" in globalThis, typeof __eval_leak];
+		}
+
+		// 3.2 Field and auto-accessor initializer execution order (outer to inner),
+		// while addInitializer remains inner to outer.
+		const extraLog = [];
+		class Order {
+			@((_, ctx) => { ctx.addInitializer(() => extraLog.push("f-outer")); return x => x + 1; })
+			@((_, ctx) => { ctx.addInitializer(() => extraLog.push("f-inner")); return x => x * 3; })
+			f = 2;
+
+			@((_, ctx) => { ctx.addInitializer(() => extraLog.push("a-outer")); return { init: x => x + 100 }; })
+			@((_, ctx) => { ctx.addInitializer(() => extraLog.push("a-inner")); return { init: x => x * 2 }; })
+			accessor a = 1;
+		}
+		const inst = new Order();
+
+		// 3.3 Parenthesized LHS does not perform NamedEvaluation.
+		let a, b;
+		const names = [];
+		const rec = (v, ctx) => { names.push(ctx.name === undefined ? "UNDEF" : JSON.stringify(ctx.name)); };
+		(a) = @rec class {};
+		(b) ??= @rec class {};
+		(globalThis_paren_target) = @rec class {};
+		let c = @rec class {};
+
+		JSON.stringify({
+			octalErr,
+			reservedErr,
+			sloppy: sloppyWrap(),
+			vals: [inst.f, inst.a],
+			extraLog,
+			names,
+		});
+	`)
+	want := `{"octalErr":"SyntaxError","reservedErr":"SyntaxError","sloppy":[true,"ReferenceError",false,"undefined"],"vals":[9,202],"extraLog":["f-inner","f-outer","a-inner","a-outer"],"names":["UNDEF","UNDEF","UNDEF","\"c\""]}`
+	if got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
 func TestCancelTailCallApply(t *testing.T) {
 	var vm ekuma.VM
 	for _, tc := range []struct {

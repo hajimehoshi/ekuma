@@ -1986,15 +1986,24 @@ func isAnonymousFunction(e ast.Expr) bool {
 }
 
 // assignLocal publishes the value of e to local after evaluation succeeds.
-func (f *fn) assignLocal(e ast.Expr, local int32, name wtf8.String) {
+func (f *fn) assignLocal(e ast.Expr, local int32, name wtf8.String, hasName bool) {
 	if f.singleWrite(e) {
-		f.named(e, local, name)
+		f.maybeNamed(e, local, name, hasName)
 		return
 	}
 	t := f.newReg()
-	f.named(e, t, name)
+	f.maybeNamed(e, t, name, hasName)
 	f.emit(bytecode.OpMove, local, t, 0)
 	f.free(t)
+}
+
+// maybeNamed compiles e into dst, applying NamedEvaluation with name when hasName is true.
+func (f *fn) maybeNamed(e ast.Expr, dst int32, name wtf8.String, hasName bool) {
+	if hasName {
+		f.named(e, dst, name)
+		return
+	}
+	f.expr(e, dst)
 }
 
 // named compiles e into dst. When e is an anonymous function or class, it gets the name name.
@@ -2254,10 +2263,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 	switch target := n.Target.(type) {
 	case *ast.Identifier:
 		name := target.Name
-		inferred := ""
-		if !target.Parenthesized {
-			inferred = name
-		}
+		hasName := !target.Parenthesized
 		lb := f.assignableLocal(name)
 		local := int32(-1)
 		if lb != nil {
@@ -2289,7 +2295,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 					}
 					return
 				}
-				f.assignLocal(n.Value, local, wtf8.String(inferred))
+				f.assignLocal(n.Value, local, wtf8.String(name), hasName)
 				f.result(dst, local)
 				return
 			}
@@ -2306,7 +2312,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 			if t < 0 {
 				t = f.newReg()
 			}
-			f.named(n.Value, t, wtf8.String(inferred))
+			f.maybeNamed(n.Value, t, wtf8.String(name), hasName)
 			f.storeVarTo(n, name, t, false, scope)
 		case logical:
 			t := dst
@@ -2315,7 +2321,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 			}
 			scope := f.readAssignment(name, t)
 			skip := shortCircuit(t)
-			f.named(n.Value, t, wtf8.String(inferred))
+			f.maybeNamed(n.Value, t, wtf8.String(name), hasName)
 			f.storeVarTo(n, name, t, false, scope)
 			f.patch(skip)
 		default:

@@ -181,8 +181,8 @@ per-VM resource controls.
 
 ## Status
 
-53,791 of the 53,795 tests of [test262](https://github.com/tc39/test262) pass (99.99%). The other
-4 fail for known reasons, which [`test262-failures.txt`](internal/jstest/testdata/test262-failures.txt) lists.
+53,785 of the 53,795 tests of [test262](https://github.com/tc39/test262) pass (99.98%). The other
+10 fail for known reasons, which [`test262-failures.txt`](internal/jstest/testdata/test262-failures.txt) lists.
 
 Ekuma checks its pure Go implementation of `Intl` (ECMA-402) against ICU’s own tests for
 collation, segmentation, and locale-aware formatting. The suite also checks Unicode normalization

@@ -20,3 +20,17 @@ test/staging/sm/Math/sinh-approx.js
 # test/annexB/language/function-code/block-decl-func-skip-arguments.js.
 test/staging/sm/lexical-environment/block-scoped-functions-annex-b-arguments.js
 test/staging/sm/regress/regress-602621.js
+
+# Ekuma follows ECMA-262 §11.2.2 ("All parts of a ClassDeclaration or a
+# ClassExpression are strict mode code") together with TC39 proposal-decorators,
+# under which DecoratorList is part of ClassDeclaration and ClassExpression
+# (see tc39/proposal-decorators#204 and #545), so yield is a strict-mode early
+# SyntaxError in a class decorator list. These generated noStrict tests do not
+# reflect §11.2.2 as written and expect yield to be a valid IdentifierReference
+# there. Remove these entries when test262 updates the tests.
+test/language/expressions/class/decorator/syntax/valid/decorator-call-expr-identifier-reference-yield.js
+test/language/expressions/class/decorator/syntax/valid/decorator-member-expr-identifier-reference-yield.js
+test/language/expressions/class/decorator/syntax/valid/decorator-parenthesized-expr-identifier-reference-yield.js
+test/language/statements/class/decorator/syntax/valid/decorator-call-expr-identifier-reference-yield.js
+test/language/statements/class/decorator/syntax/valid/decorator-member-expr-identifier-reference-yield.js
+test/language/statements/class/decorator/syntax/valid/decorator-parenthesized-expr-identifier-reference-yield.js

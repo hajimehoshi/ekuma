@@ -57,6 +57,10 @@ func (c *compiler) defaultConstructor(name wtf8.String, derived bool) *bytecode.
 func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, nameKey int32) {
 	mark := f.top
 	defer f.free(mark)
+	f.classDepth++
+	defer func() {
+		f.classDepth--
+	}()
 	if n.Name != nil {
 		name = wtf8.String(n.Name.Name)
 		hasName = true
@@ -64,7 +68,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 	}
 
 	// state holds the state of the evaluation of a class with decorators. The decorators of
-	// the class are outside the class body.
+	// the class are outside the class body, though still strict mode code.
 	state := int32(-1)
 	if n.Decorators != nil || n.MemberDecorators {
 		state = f.newReg()
@@ -86,10 +90,6 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 		f.emit(bytecode.OpDecorateClass, state, 0, 0)
 	}
 
-	f.classDepth++
-	defer func() {
-		f.classDepth--
-	}()
 	sc := f.pushScope()
 	f.control = append(f.control, &ctl{
 		kind: ctlScope,

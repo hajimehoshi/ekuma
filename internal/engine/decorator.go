@@ -369,6 +369,7 @@ func (cx *ExecutionContext) applyDecoratorsToElementDefinition(e *elementDef, ex
 			}
 		}
 	}
+	slices.Reverse(e.dec.Initializers)
 	e.decorators = nil
 }
 

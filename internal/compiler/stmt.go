@@ -103,7 +103,7 @@ func (f *fn) varDecl(n *ast.VarDecl) {
 				break
 			}
 			if r := f.localReg(id.Name); r >= 0 {
-				f.assignLocal(d.Init, r, wtf8.String(id.Name))
+				f.assignLocal(d.Init, r, wtf8.String(id.Name), true)
 				break
 			}
 			scope := f.assignmentScope(id, id.Name, f.inert(d.Init))
@@ -131,7 +131,7 @@ func (f *fn) varDecl(n *ast.VarDecl) {
 				b.tdz = false
 				b.initialized = true
 			default:
-				f.assignLocal(d.Init, b.reg, wtf8.String(id.Name))
+				f.assignLocal(d.Init, b.reg, wtf8.String(id.Name), true)
 				b.tdz = false
 				b.initialized = true
 			}
