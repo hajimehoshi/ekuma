@@ -1601,7 +1601,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpMul, bytecode.OpMulAdd:
-			op, a, fuse := i.Op, i.A, i.FuseNext
+			op, a, fuse, fuse3 := i.Op, i.A, i.FuseNext, i.FuseCompound
 			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
 				prod := float64(x.N * y.N)
 				if op == bytecode.OpMulAdd {
@@ -1611,13 +1611,45 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						addend = next.B
 					}
 					if z := regs[addend]; z.O == storage.NumberObject {
-						storage.SetNumber(&regs[next.A], prod+z.N)
+						sum := prod + z.N
+						storage.SetNumber(&regs[next.A], sum)
+						if fuse3 {
+							n2 := &fp.Code[pc+1]
+							if ao, ak := regs[n2.A].O, regs[n2.B]; ao != nil && ak.O == storage.NumberObject {
+								if j := int(ak.N); float64(j) == ak.N && ao.Pinned&storage.PackedNums != 0 {
+									if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
+										if validateExec {
+											ag.checkStep(fp, pc+1, slices.Clip(regs))
+										}
+										ao.Raw().SetNum(j, sum)
+										pc += 2
+										continue
+									}
+								}
+							}
+						}
 						pc++
 						continue
 					}
 				}
 				storage.SetNumber(&regs[a], prod)
 				if fuse {
+					n := &fp.Code[pc]
+					if n.Op == bytecode.OpSetIndex || n.Op == bytecode.OpSetIndexStrict {
+						if ao, ak := regs[n.A].O, regs[n.B]; ao != nil && ak.O == storage.NumberObject {
+							if j := int(ak.N); float64(j) == ak.N && ao.Pinned&storage.PackedNums != 0 {
+								if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
+									if validateExec {
+										ag.checkStep(fp, pc, slices.Clip(regs))
+									}
+									ao.Raw().SetNum(j, prod)
+									pc++
+									continue
+								}
+							}
+						}
+						continue
+					}
 					goto addLoaded
 				}
 				continue
@@ -1737,6 +1769,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						}
 						storage.SetNumber(&regs[nA], float64(v<<(uint32(nC)&31)))
 						pc++
+						if n.FuseNext {
+							goto addLoaded
+						}
 						continue
 					case bytecode.OpSetIndex, bytecode.OpSetIndexStrict:
 						storage.SetNumber(&regs[a], float64(v))
@@ -1972,6 +2007,49 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				k := x.N
 				storage.SetNumber(&regs[i.A], k)
 				x.N = k + 1
+				if i.FuseCompound {
+					if j := int(k); float64(j) == k {
+						n := &fp.Code[pc]
+						if bv := regs[n.B]; bv.O == storage.NumberObject && numconv.InInt64Range(bv.N) {
+							v := int32(int64(bv.N)) & n.C
+							if validateExec {
+								ag.checkStep(fp, pc, slices.Clip(regs))
+							}
+							storage.SetNumber(&regs[n.A], float64(v))
+							n2 := &fp.Code[pc+1]
+							if ao := regs[n2.A].O; ao != nil {
+								if ao.Pinned&storage.PackedMask != 0 {
+									if ao.Pinned&storage.PackedNums != 0 {
+										if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
+											if validateExec {
+												ag.checkStep(fp, pc+1, slices.Clip(regs))
+											}
+											ao.Raw().SetNum(j, float64(v))
+											pc += 2
+											continue
+										}
+									} else if ints := ao.Raw().Ints(); uint(j) < uint(len(ints)) {
+										if validateExec {
+											ag.checkStep(fp, pc+1, slices.Clip(regs))
+										}
+										ao.Raw().SetInt(j, v)
+										pc += 2
+										continue
+									}
+								} else if uint(j) < uint(ao.Raw().ElemCount()) && ao.Raw().Elem(j).O != storage.HoleObject && !ao.Raw().ElemsShared() {
+									if validateExec {
+										ag.checkStep(fp, pc+1, slices.Clip(regs))
+									}
+									storage.SetNumber(ao.Raw().ElemRef(j), float64(v))
+									pc += 2
+									continue
+								}
+							}
+							pc++
+							continue
+						}
+					}
+				}
 				if i.FuseNext {
 					goto loopStep
 				}
@@ -2029,11 +2107,48 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										if n2.A != n.A {
 											storage.SetNumber(&regs[n.A], val)
 										}
-										if n2.A == other {
-											regs[n2.A].N = y.N + val
-										} else {
-											storage.SetNumber(&regs[n2.A], y.N+val)
+										acc := y.N + val
+										accReg := n2.A
+										if !validateExec && pc+7 < len(fp.Code) {
+											m1 := &fp.Code[pc+2]
+											m2 := &fp.Code[pc+5]
+											if m1.Op == bytecode.OpIncGetIndex && m1.FuseCompound && m1.A == m1.B &&
+												m2.Op == bytecode.OpIncGetIndex && m2.FuseCompound && m2.A == m2.B &&
+												m1.B != m2.B {
+												mn1, ma1 := &fp.Code[pc+3], &fp.Code[pc+4]
+												mn2, ma2 := &fp.Code[pc+6], &fp.Code[pc+7]
+												if mn1.B == n.B && mn2.B == n.B &&
+													accReg != n.B && mn1.A != n.B &&
+													ma1.A == accReg && ma1.B == accReg && ma1.C == mn1.A &&
+													ma2.B == accReg && ma2.C == mn2.A &&
+													m1.B != accReg && m2.B != accReg &&
+													mn1.A != accReg && mn2.A != accReg &&
+													mn1.A != m1.B && mn1.A != m2.B &&
+													mn2.A != m1.B && mn2.A != m2.B &&
+													ma2.A != m1.B && ma2.A != m2.B {
+													x1, x2 := &regs[m1.B], &regs[m2.B]
+													if x1.O == storage.NumberObject && x2.O == storage.NumberObject {
+														k1, k2 := x1.N+1, x2.N+1
+														j1, j2 := int(k1), int(k2)
+														if float64(j1) == k1 && float64(j2) == k2 && uint(j1) < uint(len(nums)) && uint(j2) < uint(len(nums)) {
+															x1.N = k1
+															x2.N = k2
+															v1, v2 := nums[j1], nums[j2]
+															acc1 := acc + v1
+															storage.SetNumber(&regs[mn1.A], v1)
+															storage.SetNumber(&regs[mn2.A], v2)
+															if ma2.A != accReg {
+																storage.SetNumber(&regs[accReg], acc1)
+															}
+															storage.SetNumber(&regs[ma2.A], acc1+v2)
+															pc += 8
+															continue
+														}
+													}
+												}
+											}
 										}
+										storage.SetNumber(&regs[accReg], acc)
 										pc += 2
 										continue
 									}

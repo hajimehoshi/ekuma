@@ -5,6 +5,7 @@ package compiler
 
 import (
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
@@ -424,17 +425,14 @@ func (f *fn) number(n float64, dst int32) {
 
 // binary compiles n after stringChain has ruled out concatenating it in one instruction.
 func (f *fn) binary(n *ast.BinaryExpr, dst int32) {
-	mark := f.top
-	var l int32
-	if left, ok := n.Left.(*ast.BinaryExpr); ok && n.Op == ast.OpAdd && left.Op == ast.OpAdd {
-		// Every addition on the left has the same head. Compile the prefix without
-		// walking it again to check for a string literal.
-		l = f.newReg()
-		f.c.step()
-		f.binary(left, l)
-	} else {
-		l = f.operandBefore(n.Left, n.Right)
+	if n.Op == ast.OpAdd {
+		if left, ok := n.Left.(*ast.BinaryExpr); ok && left.Op == ast.OpAdd {
+			f.binaryAddChain(n, dst)
+			return
+		}
 	}
+	mark := f.top
+	l := f.operandBefore(n.Left, n.Right)
 	if k, ok := numberLit(n.Right); ok {
 		if op, ok := constOps[n.Op]; ok {
 			f.emit(op, dst, l, f.constArg(op, k))
@@ -453,6 +451,52 @@ func (f *fn) binary(n *ast.BinaryExpr, dst int32) {
 	f.emit(binaryOps[n.Op], dst, l, r)
 	if n.Op == ast.OpInstanceof {
 		f.emit(bytecode.OpExtra, f.site("prototype"), 0, 0)
+	}
+	f.free(mark)
+}
+
+// binaryAddChain compiles a left-nested chain of additions (((e0 + e1) + e2) + ... + ek)
+// reusing a single accumulator register so intermediate additions accumulate in place and
+// trigger OpAdd fusions without allocating a register per nesting level.
+func (f *fn) binaryAddChain(n *ast.BinaryExpr, dst int32) {
+	var rights []ast.Expr
+	cur := ast.Expr(n)
+	for {
+		b, ok := cur.(*ast.BinaryExpr)
+		if !ok || b.Op != ast.OpAdd {
+			break
+		}
+		f.c.step()
+		rights = append(rights, b.Right)
+		cur = b.Left
+	}
+	// cur is e0; rights holds [ek, ..., e2, e1] in reverse order.
+	mark := f.top
+	acc := f.newReg()
+	firstRight := rights[len(rights)-1]
+	var l int32
+	if _, isIdent := cur.(*ast.Identifier); isIdent {
+		l = f.operandBefore(cur, firstRight)
+	} else {
+		f.expr(cur, acc)
+		l = acc
+	}
+	for i, rhs := range slices.Backward(rights) {
+
+		out := acc
+		if i == 0 {
+			out = dst
+		}
+		rhsMark := f.top
+		if k, ok := numberLit(rhs); ok {
+			f.emit(bytecode.OpAddK, out, l, f.constArg(bytecode.OpAddK, k))
+		} else {
+			r := f.immediateOperand(rhs)
+			f.markMulAdd(rhsMark, l, r)
+			f.emit(bytecode.OpAdd, out, l, r)
+		}
+		f.free(rhsMark)
+		l = acc
 	}
 	f.free(mark)
 }

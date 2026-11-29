@@ -120,9 +120,12 @@ func fusionPair(first, second Instr, pc int) bool {
 	switch first.Op {
 	case OpGetGlobal, OpGetGlobalStrict, OpGetGlobalOrUndef, OpGetGlobalOrUndefStrict,
 		OpGetProp, OpGetLength, OpGetArgsLength, OpGetIndexInt, OpGetArgsIndex, OpGetArgsIndexInt,
-		OpMul, OpMulAdd, OpMulK, OpShlK, OpShrK, OpIterNext, OpCallUndef:
+		OpMulAdd, OpMulK, OpShlK, OpShrK, OpIterNext, OpCallUndef:
 		return second.Op == OpAdd &&
 			(second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A)
+	case OpMul:
+		return (second.Op == OpAdd && (second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A)) ||
+			((second.Op == OpSetIndex || second.Op == OpSetIndexStrict) && second.C == first.A)
 	case OpGetIndex:
 		return (second.Op == OpAdd && (second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A)) ||
 			((second.Op == OpBitAndK || second.Op == OpShrK) && second.B == first.A)
@@ -156,11 +159,20 @@ func fusionTriple(first, second, third Instr) bool {
 	case OpIncGetIndex:
 		return second.Op == OpGetIndex && second.C == first.A &&
 			third.Op == OpAdd && (third.B == second.A) != (third.C == second.A)
+	case OpPostInc:
+		return first.A != first.B &&
+			second.Op == OpBitAndK && second.A != first.A && second.B != first.A &&
+			(third.Op == OpSetIndex || third.Op == OpSetIndexStrict) &&
+			third.B == first.A && third.C == second.A &&
+			third.A != first.A && third.A != second.A
 	case OpPostIncGetIndex:
 		return second.Op == OpGetIndex && second.C == first.A &&
 			(third.Op == OpShrK || third.Op == OpBitAndK) && third.B == second.A
 	case OpInstanceof:
 		return second.Op == OpExtra && (third.Op == OpJumpIf || third.Op == OpJumpIfNot) && third.B == first.A
+	case OpMulAdd:
+		return second.Op == OpAdd &&
+			(third.Op == OpSetIndex || third.Op == OpSetIndexStrict) && third.C == second.A
 	}
 	return false
 }

@@ -333,3 +333,84 @@ func TestSharedTailConstantArrayMutations(t *testing.T) {
 		t.Errorf("got %q, want ok", got)
 	}
 }
+
+func TestArrayAndArithmeticFusions(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "fusions", `
+		// Left-nested addition chains with side effects, strings, and aliasing.
+		function addChainSideEffect() {
+			let x = 1;
+			const r1 = x + (x = 10, 2) + 3 + x; // 1 + 2 + 3 + 10 = 16
+			let a = 2;
+			a = a + 3 + 4 + 5; // 14
+			const s = 1 + 2 + "x" + 4 + 5; // "3x45"
+			let order = "";
+			const mk = (tag, v) => ({ valueOf() { order += tag; return v; } });
+			const r2 = mk("a", 1) + mk("b", 2) + mk("c", 3) + mk("d", 4);
+			return [r1, a, s, r2, order].join("|");
+		}
+
+		// Post-increment masked store: w[j++] = x & mask.
+		function maskedStore(w, j, x) {
+			"use strict";
+			w[j++] = x & 0xff;
+			return j;
+		}
+		function testMaskedStore() {
+			const packedF = [0.5, 1.5, 2.5];
+			const packedI = new Array(200).fill(0);
+			const boxed = [{}, "a", true];
+			const lit = () => [1, 2, 3];
+			const j1 = maskedStore(packedF, 1, 0x123);
+			const j2 = maskedStore(packedI, 10, 0x2ab);
+			const j3 = maskedStore(boxed, 1, 0x3cd);
+			const l = lit();
+			const j4 = maskedStore(l, 0, 0x4ef);
+			const fresh = lit();
+			const frozen = Object.freeze([1, 2, 3]);
+			let threw = false;
+			try { maskedStore(frozen, 0, 5); } catch (e) { threw = e instanceof TypeError; }
+			return [j1, packedF[1], j2, packedI[10], j3, boxed[1], j4, l[0], fresh[0], threw].join(",");
+		}
+
+		// 3-term stencil fusion: last + x[++i] + x[++j] + x[++k].
+		function stencil(x, i, j, k, last) {
+			let sum = last + x[++i] + x[++j] + x[++k];
+			return [sum, i, j, k].join(":");
+		}
+		function testStencil() {
+			const f = [1.5, 2.5, 3.5, 4.5, 5.5, 6.5];
+			const r1 = stencil(f, 0, 1, 2, 10); // 10 + 2.5 + 3.5 + 4.5 = 20.5
+			const r2 = stencil(f, 0, 1, 5, 10); // out of bounds on k=6 -> NaN
+			const r3 = stencil(f, 0, 1, 2, "s"); // string concat: "s2.53.54.5"
+			// Same index variable reused must not mis-fuse.
+			let idx = 0;
+			const same = 10 + f[++idx] + f[++idx] + f[++idx]; // 10 + 2.5 + 3.5 + 4.5 = 20.5, idx=3
+			return [r1, r2, r3, same, idx].join("|");
+		}
+
+		// OpMul / OpMulAdd + OpSetIndex fusion.
+		function mulStore(a, i, x, y, z) {
+			"use strict";
+			a[i] = x * y;
+			a[i + 1] = x * y + z;
+		}
+		function testMulStore() {
+			const f = [0.5, 0.5, 0.5];
+			mulStore(f, 0, 2.5, 4, 1.25);
+			const frozen = Object.freeze([0.5, 0.5]);
+			let threw = false;
+			try { mulStore(frozen, 0, 2, 3, 4); } catch (e) { threw = e instanceof TypeError; }
+			return [f[0], f[1], threw].join(",");
+		}
+
+		[addChainSideEffect(), testMaskedStore(), testStencil(), testMulStore()].join(" || ");
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "16|14|3x45|10|abcd || 2,35,11,171,2,205,1,239,1,true || 20.5:1:2:3|NaN:1:2:6|s2.53.54.5:1:2:3|20.5|3 || 10,11.25,true"
+	if got := cx.ToString(v); string(got) != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
