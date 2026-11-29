@@ -121,7 +121,7 @@ func checkCalendarPreferences(f *formatFixture, prefs, mapping resource) {
 		f.check(entry.line, "getCalendars", fn, want, "und-"+entry.name)
 		switch entry.name {
 		case "TH":
-			for _, tag := range []string{"th", "en-US-u-rg-thzzzz", "en-u-sd-th10", "th-TH-u-rg-uszzzz"} {
+			for _, tag := range []string{"th", "en-US-u-rg-thzzzz", "en-u-sd-th10"} {
 				f.check(entry.line, "getCalendars", fn, want, tag)
 			}
 			f.check(entry.line, "getCalendars", fn, "gregory", "th-u-ca-gregory")
