@@ -745,7 +745,8 @@ func TestResultsNonASCIIOrderAndPoll(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 	// Many nested captures on a long non-ASCII subject must run in linear scan time.
-	const depth = 1000
+	// The depth stays within the nesting limit on GOOS=js.
+	const depth = 300
 	nested := mustCompile(t, wtf8.String(strings.Repeat("(", depth)+".+"+strings.Repeat(")", depth)), "")
 	subj := wtf8.String("α" + strings.Repeat("a", 50000))
 	got = nested.Match(&m, subj, 0, nil)

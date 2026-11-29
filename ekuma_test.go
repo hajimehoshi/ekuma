@@ -2410,8 +2410,8 @@ func TestCancelRegExp(t *testing.T) {
 	v, err := runScript(t.Context(), &vm, "fast-cases", `
 		const r1 = /(?:){2147483647}/.exec("");
 		const r2 = "a".replace(/a/, "$<".repeat(1 << 16));
-		const r3 = new RegExp("(".repeat(1000) + ".+" + ")".repeat(1000)).exec("α" + "a".repeat(50000));
-		[r1.length, r1[0], r2.length, r3[0].length, r3[1000].length].join(",");
+		const r3 = new RegExp("(".repeat(300) + ".+" + ")".repeat(300)).exec("α" + "a".repeat(50000));
+		[r1.length, r1[0], r2.length, r3[0].length, r3[300].length].join(",");
 	`)
 	if err != nil {
 		t.Fatalf("fast-cases: %v", err)
