@@ -3908,3 +3908,101 @@ func TestGlobalThisInvariants(t *testing.T) {
 		}
 	})
 }
+
+func TestArgumentsLexicalShadowing(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		function catchName(fn) {
+			try { fn(); return "ok"; } catch (e) { return e.name; }
+		}
+		function fConst() { const arguments = 1; arguments = 2; return arguments; }
+		function fUsing() { using arguments = { [Symbol.dispose]() {} }; arguments = 2; }
+		function fEvalTDZ(a) { eval("arguments[0] = 999"); let arguments = "local"; return a; }
+		function fEvalRedecl() { let arguments = 2; eval("var arguments = 1;"); return arguments; }
+		function fVar(a) { var arguments; return arguments[0]; }
+		function fParamDefault(a = arguments[0]) { let arguments = 10; return a + arguments; }
+		JSON.stringify([
+			catchName(fConst),
+			catchName(fUsing),
+			catchName(() => fEvalTDZ(55)),
+			catchName(fEvalRedecl),
+			fVar(7),
+			fParamDefault(5),
+		]);
+	`)
+	want := `["TypeError","TypeError","ReferenceError","SyntaxError",7,15]`
+	if got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestCrossRealmTailCallProxy(t *testing.T) {
+	var vm ekuma.VM
+	if err := vm.Global().Set(t.Context(), "other", vm.NewRealm().Global()); err != nil {
+		t.Fatal(err)
+	}
+	got := run(t, &vm, `
+		"use strict";
+		const p = new Proxy(() => {}, { apply(t, th, args) { return args instanceof other.Array; } });
+		function tReflect() { return other.Reflect.apply(p, null, [1]); }
+		function tCall()    { return other.Function.prototype.call.call(p, null, 1); }
+		function tApply()   { return other.Function.prototype.apply.call(p, null, [1]); }
+
+		const badTrap = new Proxy(() => {}, { apply: 123 });
+		function tBadTrap() { return other.Reflect.apply(badTrap, null, []); }
+		let badTrapOther = false;
+		try { tBadTrap(); } catch (e) { badTrapOther = e instanceof other.TypeError; }
+
+		const rev = Proxy.revocable(() => {}, {});
+		rev.revoke();
+		function tRevoked() { return other.Function.prototype.call.call(rev.proxy, null); }
+		let revokedOther = false;
+		try { tRevoked(); } catch (e) { revokedOther = e instanceof other.TypeError; }
+
+		JSON.stringify([tReflect(), tCall(), tApply(), badTrapOther, revokedOther]);
+	`)
+	want := `[true,true,true,true,true]`
+	if got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestCancelTailCallApply(t *testing.T) {
+	var vm ekuma.VM
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "function-apply",
+			src: `
+				"use strict";
+				function f() {
+					const a = [Function.prototype.apply];
+					a[1] = a;
+					return Function.prototype.apply.apply(Function.prototype.apply, a);
+				}
+				f();
+			`,
+		},
+		{
+			name: "reflect-apply",
+			src: `
+				"use strict";
+				function f() {
+					const a = [Reflect.apply, null];
+					a[2] = a;
+					return Reflect.apply(Reflect.apply, null, a);
+				}
+				f();
+			`,
+		},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+		_, err := runScript(ctx, &vm, tc.name, tc.src)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s: got %v, want context.DeadlineExceeded", tc.name, err)
+		}
+	}
+}

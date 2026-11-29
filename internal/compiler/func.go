@@ -231,7 +231,8 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	b.Source = c.prog.Text(node)
 	f.setPos(node.Start())
 
-	if node.UsesArguments && mappedArguments(node) != 0 {
+	needsArgs := !node.SimpleParams || !bodyDeclaresArguments(node)
+	if needsArgs && node.UsesArguments && mappedArguments(node) != 0 {
 		// The arguments object can change the parameters.
 		for _, p := range node.Params {
 			if id, ok := p.(*ast.Identifier); ok {
@@ -366,7 +367,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 				f.emit(bytecode.OpInitFields, callee.reg, this.reg, 0)
 			}
 		}
-		if node.UsesArguments || node.HasDirectEval && !node.FieldInit && !node.StaticBlock {
+		if needsArgs && (node.UsesArguments || node.HasDirectEval && !node.FieldInit && !node.StaticBlock) {
 			if f.scope.lookup("arguments") == nil && !paramNames["arguments"] {
 				forwards := false
 				if !node.Scope.ContainsDirectEval {
@@ -628,6 +629,25 @@ func bodyNodes(node *ast.Function) []ast.Node {
 		nodes = append(nodes, node.ExprBody)
 	}
 	return nodes
+}
+
+// bodyDeclaresArguments reports whether the top-level body of node declares "arguments"
+// lexically or as a function declaration, which suppresses the implicit arguments object
+// (ECMA-262 §10.2.11 Steps 16 and 21).
+func bodyDeclaresArguments(node *ast.Function) bool {
+	if node.Scope == nil {
+		return false
+	}
+	for _, d := range node.Scope.Decls {
+		if d.Name != "arguments" {
+			continue
+		}
+		switch d.Kind {
+		case ast.DeclFunction, ast.DeclLet, ast.DeclConst, ast.DeclClass, ast.DeclUsing, ast.DeclAwaitUsing:
+			return true
+		}
+	}
+	return false
 }
 
 // earlyCaptures returns the names of the parameters in params that a function nested in

@@ -6033,7 +6033,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 // passes its arguments to, following bound functions without bound arguments.
 func (ag *agent) unbindPlain(f *storage.Object) (*storage.Object, storage.Value) {
 	var this storage.Value
-	for b := f.Fn.Bound; b != nil && len(b.Args) == 0; b = f.Fn.Bound {
+	for i, b := int64(0), f.Fn.Bound; b != nil && len(b.Args) == 0; i, b = i+1, f.Fn.Bound {
+		ag.PollAt(i)
 		f, this = b.Target, b.This
 	}
 	return f, this
@@ -6045,7 +6046,15 @@ func (ag *agent) unbindPlain(f *storage.Object) (*storage.Object, storage.Value)
 // Function.prototype.call, Function.prototype.apply, and Reflect.apply from any realm.
 func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBase, argc int) (*storage.Object, storage.Value, int, int) {
 	hops := 0
+	var steps int64
 	for f != nil && f.Fn != nil {
+		if steps&15 == 15 {
+			cx.PollStep()
+			if steps&(storage.PollInterval-1) == storage.PollInterval-1 {
+				cx.Poll()
+			}
+		}
+		steps++
 		if b := f.Fn.Bound; b != nil {
 			if k := len(b.Args); k > 0 {
 				dst := max(argBase, cx.sp)
@@ -6061,13 +6070,17 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 		if f.Class == storage.ClassProxy {
 			st := f.ExtState().(*storage.ProxyState)
 			if st.Handler == nil {
-				break
+				cx.Run(func() {
+					cx.throwRevoked("apply")
+				})
 			}
 			if cx.InterruptFlag.Load() {
 				cx.Poll()
 			}
 			if hops >= maxDepth {
-				cx.ThrowRangeError("maximum call stack size exceeded")
+				cx.Run(func() {
+					cx.ThrowRangeError("maximum call stack size exceeded")
+				})
 			}
 			hops++
 			target, handler := st.Target, st.Handler
@@ -6076,13 +6089,19 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 				cx.ensureStack(argBase + argc)
 				cx.sp = argBase + argc
 			}
-			trap := cx.proxyTrap(handler, storage.KeyApply)
+			var trap *storage.Object
+			cx.Run(func() {
+				trap = cx.proxyTrap(handler, storage.KeyApply)
+			})
 			cx.sp = prevSP
 			if trap == nil {
 				f = target
 				continue
 			}
-			argArray := cx.NewArray(append([]storage.Value(nil), cx.stack[argBase:argBase+argc]...))
+			var argArray *storage.Object
+			cx.Run(func() {
+				argArray = cx.NewArray(append([]storage.Value(nil), cx.stack[argBase:argBase+argc]...))
+			})
 			argBase = cx.sp
 			cx.ensureStack(argBase + 3)
 			cx.stack[argBase] = storage.Value{O: target}
@@ -6101,6 +6120,9 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 		case r.Intrinsics[storage.IntrinsicFunctionPrototypeCall]:
 			if !this.IsCallable() {
 				return f, this, argBase, argc
+			}
+			if r != cx.realmPart {
+				cx = cx.contextOf(r)
 			}
 			f, this = this.O, storage.Undefined
 			if argc > 0 {
@@ -6131,6 +6153,9 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 					}
 				}
 			}
+			if r != cx.realmPart {
+				cx = cx.contextOf(r)
+			}
 			f, this = this.O, storage.Undefined
 			if argc > 0 {
 				this = cx.stack[argBase]
@@ -6138,7 +6163,11 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			argBase = cx.sp
 			argc = len(list)
 			cx.ensureStack(argBase + argc)
-			copy(cx.stack[argBase:], list)
+			if argc > storage.PollChunk {
+				CopyPolled(cx, cx.stack[argBase:argBase+argc], list)
+			} else {
+				copy(cx.stack[argBase:], list)
+			}
 			continue
 		case r.Intrinsics[storage.IntrinsicReflectApply]:
 			if argc < 3 {
@@ -6160,11 +6189,18 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 				list = cx.tailArrayLike(r, a)
 				cx.sp = prevSP
 			}
+			if r != cx.realmPart {
+				cx = cx.contextOf(r)
+			}
 			f, this = target.O, thisArg
 			argBase = cx.sp
 			argc = len(list)
 			cx.ensureStack(argBase + argc)
-			copy(cx.stack[argBase:], list)
+			if argc > storage.PollChunk {
+				CopyPolled(cx, cx.stack[argBase:argBase+argc], list)
+			} else {
+				copy(cx.stack[argBase:], list)
+			}
 			continue
 		}
 		break

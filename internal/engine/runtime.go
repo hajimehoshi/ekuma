@@ -1212,7 +1212,8 @@ func (cx *ExecutionContext) callSlow(f *storage.Object, this storage.Value, args
 func (cx *ExecutionContext) callBound(f *storage.Object, args []storage.Value) storage.Value {
 	var this storage.Value
 	base := cx.sp
-	for b := f.Fn.Bound; b != nil; b = f.Fn.Bound {
+	for i, b := int64(0), f.Fn.Bound; b != nil; i, b = i+1, f.Fn.Bound {
+		cx.PollAt(i)
 		if k := len(b.Args); k > 0 {
 			// The combined arguments go on the stack above its top. args may start at the top,
 			// so it moves up before the bound arguments are written.
@@ -1244,7 +1245,8 @@ func (cx *ExecutionContext) Construct(f *storage.Object, args []storage.Value, n
 		cx.Poll()
 	}
 	fn := f.Fn
-	for b := fn.Bound; b != nil; b = fn.Bound {
+	for i, b := int64(0), fn.Bound; b != nil; i, b = i+1, fn.Bound {
+		cx.PollAt(i)
 		if len(b.Args) > 0 {
 			args = append(append(make([]storage.Value, 0, len(b.Args)+len(args)), b.Args...), args...)
 		}
