@@ -32,35 +32,184 @@ func WithoutLast[T any](s []T) []T {
 	return s[:n]
 }
 
+// slotCapOverflow is the sentinel in [Object.length] meaning the object's slot length and
+// capacity overflow uint16 and are stored in [ObjectMeta]. Because non-overflowed objects satisfy
+// slotLen <= slotCap < slotCapOverflow, length == slotCapOverflow (slotCap=0, slotLen=0xffff) is
+// unique and automatically makes Raw.SlotCount() < Raw.SlotRoom() false.
+const slotCapOverflow = 0xffff
+
+func shapeSlotCount(s *Shape) int {
+	if s == nil {
+		return 0
+	}
+	if s.Private {
+		return len(s.Order)
+	}
+	return int(s.Count)
+}
+
+// slotAt returns a pointer to slot i of o.
+func (o *Object) slotAt(i int) *Value {
+	if ValidateExec && (i < 0 || i >= o.SlotCount()) {
+		panic("storage: slot index out of range")
+	}
+	return (*Value)(unsafe.Add(unsafe.Pointer(o.slots), uintptr(i)*unsafe.Sizeof(Value{})))
+}
+
+// slotCount returns the number of active named property slots of o.
+func (o *Object) slotCount() int {
+	if o.slots == nil {
+		return 0
+	}
+	if o.Kind == KindArray {
+		if m := o.Meta(); m != nil && m.slotCap != 0 {
+			return m.slotLen
+		}
+		return shapeSlotCount(o.shape)
+	}
+	if o.length == slotCapOverflow {
+		return o.Meta().slotLen
+	}
+	return int(uint16(o.length))
+}
+
+// slotRoom returns the allocated slot capacity of o.
+func (o *Object) slotRoom() int {
+	if o.slots == nil {
+		return 0
+	}
+	if o.Kind == KindArray {
+		if m := o.Meta(); m != nil && m.slotCap != 0 {
+			return m.slotCap
+		}
+		return shapeSlotCount(o.shape)
+	}
+	if o.length == slotCapOverflow {
+		return o.Meta().slotCap
+	}
+	return int(o.length >> 16)
+}
+
+// slotsSlice returns the current slots of o as a slice with accurate len and cap.
+func (o *Object) slotsSlice() []Value {
+	if o.slots == nil {
+		return nil
+	}
+	if o.Kind == KindArray {
+		if m := o.Meta(); m != nil && m.slotCap != 0 {
+			return unsafe.Slice(o.slots, m.slotCap)[:m.slotLen]
+		}
+		n := shapeSlotCount(o.shape)
+		return unsafe.Slice(o.slots, n)
+	}
+	if o.length == slotCapOverflow {
+		m := o.Meta()
+		return unsafe.Slice(o.slots, m.slotCap)[:m.slotLen]
+	}
+	return unsafe.Slice(o.slots, int(o.length>>16))[:int(uint16(o.length))]
+}
+
+// setSlots stores s as the slots of o.
+func (o *Object) setSlots(s []Value) {
+	n, c := len(s), cap(s)
+	if c == 0 {
+		o.slots = nil
+	} else {
+		o.slots = unsafe.SliceData(s)
+	}
+	if o.Kind == KindArray {
+		if c == 0 {
+			if m := o.Meta(); m != nil && m.slotCap != 0 {
+				m.slotLen, m.slotCap = 0, 0
+			}
+			return
+		}
+		if o.Meta() == nil && o.Pinned&PinnedSlots != 0 && n == c && n == shapeSlotCount(o.shape) {
+			return
+		}
+		m := o.ensureMeta()
+		m.slotLen, m.slotCap = n, c
+		return
+	}
+	if c < slotCapOverflow {
+		if o.length == slotCapOverflow {
+			if m := o.Meta(); m != nil {
+				m.slotLen, m.slotCap = 0, 0
+			}
+		}
+		o.length = uint32(n) | uint32(c)<<16
+		return
+	}
+	o.length = slotCapOverflow
+	m := o.ensureMeta()
+	m.slotLen, m.slotCap = n, c
+}
+
+// initInlineSlots sets inline slots on a newly created non-array object with n <= c < slotCapOverflow.
+func (o *Object) initInlineSlots(ptr *Value, n, c int) {
+	if ValidateExec && (o.Kind == KindArray || n < 0 || n > c || c >= slotCapOverflow) {
+		panic("storage: invalid initInlineSlots")
+	}
+	o.slots = ptr
+	o.length = uint32(n) | uint32(c)<<16
+}
+
+// initArraySlotRoom attaches preallocated inline slot storage to a newly created match-result array
+// whose properties will be filled by DefineMatchResultProperties before any shape change.
+func (o *Object) initArraySlotRoom(storage []Value) {
+	if ValidateExec && (o.Kind != KindArray || o.slots != nil) {
+		panic("storage: invalid initArraySlotRoom")
+	}
+	if cap(storage) != 0 {
+		o.slots = unsafe.SliceData(storage)
+	}
+}
+
+// ensureArraySlotMeta records slotLen and slotCap in ObjectMeta for an array with exact-fit inline
+// slots before its shape changes.
+func (o *Object) ensureArraySlotMeta() {
+	if o.Kind == KindArray && o.slots != nil {
+		if m := o.Meta(); m == nil || m.slotCap == 0 {
+			n := shapeSlotCount(o.shape)
+			if n != 0 {
+				m = o.ensureMeta()
+				m.slotLen, m.slotCap = n, n
+			}
+		}
+	}
+}
+
 // InitSlots makes storage the slots of an object that has none.
 func (o *Object) InitSlots(storage []Value) {
-	if ValidateExec && len(o.slots) != 0 {
+	if ValidateExec && o.SlotCount() != 0 {
 		panic("storage: InitSlots on an object with slots")
 	}
-	o.slots = storage
+	o.setSlots(storage)
 }
 
 // fillSlots copies vals to the slots of an object that has none.
 func (o *Object) fillSlots(vals []Value) {
-	if ValidateExec && len(o.slots) != 0 {
+	if ValidateExec && o.SlotCount() != 0 {
 		panic("storage: fillSlots on an object with slots")
 	}
-	o.slots = append(o.slots[:0], vals...)
+	old := o.slotsSlice()
+	o.setSlots(append(old[:0], vals...))
 }
 
 // AppendSlot appends v to the slots of o.
 func (o *Object) AppendSlot(v Value) {
-	old := o.slots
-	o.slots = append(old, v)
-	if cap(o.slots) != cap(old) {
+	old := o.slotsSlice()
+	next := append(old, v)
+	o.setSlots(next)
+	if cap(next) != cap(old) {
 		o.leaveSlots(old)
 	}
 }
 
 // ReserveSlots gives the slots of o room for n more values.
 func (o *Object) ReserveSlots(n int) {
-	if old := o.slots; cap(old)-len(old) < n {
-		o.slots = slices.Grow(old, n)
+	if old := o.slotsSlice(); cap(old)-len(old) < n {
+		o.setSlots(slices.Grow(old, n))
 		o.leaveSlots(old)
 	}
 }
@@ -98,36 +247,37 @@ func (o *Object) ownElems() {
 //
 //go:noinline
 func (o *Object) copySharedElems() {
-	o.elems = slices.Clone(o.elems)
+	o.ownTail().elems = slices.Clone(o.elems)
 	o.Pinned &^= SharedElems
 }
 
 // replaceSlots makes slots, which holds the values that remain, the slots of o.
 func (o *Object) replaceSlots(slots []Value) {
-	o.leaveSlots(o.slots)
-	o.slots = slots
+	o.leaveSlots(o.slotsSlice())
+	o.setSlots(slots)
 }
 
 // detachSlots moves the first n slots of o to new storage with room for room values, and returns
 // the old storage with all the slots. The caller must call leaveSlots with it after reading the
 // others.
 func (o *Object) detachSlots(n, room int) []Value {
-	old := o.slots
-	o.slots = append(make([]Value, 0, room), old[:n]...)
+	old := o.slotsSlice()
+	o.setSlots(append(make([]Value, 0, room), old[:n]...))
 	return old
 }
 
 // truncateSlots removes the slots beyond the first n.
 func (o *Object) truncateSlots(n int) {
-	o.slots = Truncated(o.slots, n)
+	o.setSlots(Truncated(o.slotsSlice(), n))
 }
 
 // removeSlot removes the slot i, moving the later ones down.
 func (o *Object) removeSlot(i int) {
-	n := len(o.slots) - 1
-	copy(o.slots[i:], o.slots[i+1:])
-	o.slots[n] = Value{}
-	o.slots = o.slots[:n]
+	s := o.slotsSlice()
+	n := len(s) - 1
+	copy(s[i:], s[i+1:])
+	s[n] = Value{}
+	o.setSlots(s[:n])
 }
 
 const (
@@ -239,7 +389,7 @@ func (o *Object) moveElems(n int) {
 		o.setElems(make([]Value, 0, max(n, MinElems)))
 		return
 	}
-	o.elems = slices.Grow(elems, n)
+	o.ownTail().elems = slices.Grow(elems, n)
 	o.leaveElems(elems)
 }
 
@@ -267,7 +417,7 @@ func (o *Object) AppendElem(v Value) {
 		o.setElems(make([]Value, 0, initCap))
 		elems = o.elems
 	}
-	o.elems = append(elems, v)
+	o.ownTail().elems = append(elems, v)
 	if cap(o.elems) != cap(elems) {
 		o.leaveElems(elems)
 	}
@@ -589,8 +739,8 @@ func (o *Object) clipElems() {
 	} else if o.isPackedNums() {
 		np := o.nums()
 		*np = slices.Clip(*np)
-	} else if old != 0 {
-		// An object without elements may share zeroTail.
+	} else if old != 0 && o.Pinned&SharedTail == 0 {
+		// An object without elements may share zeroTail, and a SharedTail array's template is already clipped.
 		o.elems = slices.Clip(o.elems)
 	}
 	m := o.Meta()

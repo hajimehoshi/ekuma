@@ -80,6 +80,11 @@ const PackedInts = PackedNums << 1
 // PackedMask matches either packed numeric array representation.
 const PackedMask = PackedNums | PackedInts
 
+// SharedTail is the bit of [Object.Pinned] that marks an object sharing another object's
+// read-only [objectTail] (in particular [RealmPart.NewArrayOfConstants] sharing the template's
+// tail). Any write to the tail must give the object a tail of its own first via [Object.ownTail].
+const SharedTail = PackedInts << 1
+
 // class distinguishes the built-in objects that have internal state or exotic behavior.
 type class uint8
 
@@ -138,51 +143,52 @@ type Object struct {
 	flags uint8
 
 	// Pinned holds the pinned bits of the storage of slots and elems, [SharedElems],
-	// [PackedNums], and [PackedInts]. A string, which has none of these, holds its
+	// [PackedNums], [PackedInts], and [SharedTail]. A string, which has none of these, holds its
 	// [ConcatCount] in the low bits instead.
 	Pinned uint8
 
-	// length is the length of an array, which is at least its element count. For a string it is 0,
-	// or the array index that the string stands for plus one. See [Object.ArrayIndex].
+	// length is the length of an array (which is at least its element count), 0 or the array index
+	// plus one for a string (see [Object.ArrayIndex]), or packed slotLen | slotCap<<16 for objects
+	// with properties other than arrays (when slotCap < slotCapOverflow; larger capacities and
+	// array slot counts live in [ObjectMeta]).
 	length uint32
 
 	// shape is the layout of slots. Only the singletons and internal values have none.
 	shape *Shape
 
-	// slots holds the values of the named properties in the order of the shape. Primitive values
-	// have none: a string or a symbol holds its text in the first two words instead. See
-	// [Object.Text].
-	slots []Value
-
 	// objectTail holds what plain objects and most strings do not need. It is never nil: such an
-	// object shares zeroTail, which is never written. See [Object.ownTail].
+	// object shares zeroTail (or a shared template tail when [SharedTail] is set), which is never
+	// written. See [Object.ownTail].
 	*objectTail
+
+	// slots points to the values of the named properties in the order of the shape. Primitive
+	// values have none: a string or a symbol is a [textObject] whose text begins at this offset.
+	// See [Object.Text].
+	slots *Value
 }
 
 // Text returns the content of a string or the description of a symbol. A string marked
 // ObjReversed holds its bytes in reverse order. Packed-string sentinels use zero bytes to carry
-// only the byte length. Text is empty for the other primitive values, and o must not be an object.
+// only the byte length. o must be a string or a symbol.
 func (o *Object) Text() wtf8.String {
-	return *o.text()
+	if ValidateExec && o.Kind != KindString && o.Kind != KindSymbol {
+		panic("storage: Text on non-string/symbol object")
+	}
+	return (*textObject)(unsafe.Pointer(o)).text
 }
 
 // SetText makes s the text of the string or the symbol o.
 func (o *Object) SetText(s wtf8.String) {
-	*o.text() = s
+	if ValidateExec && o.Kind != KindString && o.Kind != KindSymbol {
+		panic("storage: SetText on non-string/symbol object")
+	}
+	(*textObject)(unsafe.Pointer(o)).text = s
 }
 
-// text returns the text of a string or a symbol, which has no slots, in the words of slots: the
-// pointer to the bytes takes the place of the pointer to the values, and the length that of the
-// number of values. The capacity of slots stays zero.
-func (o *Object) text() *wtf8.String {
-	return (*wtf8.String)(unsafe.Pointer(&o.slots))
-}
-
-// textObject is an Object of a string or a symbol, with its text in place of its slots. A
-// composite literal of it makes such an object in one go. Its layout is that of Object, with the
-// same pointers at the same offsets, and a pointer in the word of the capacity of slots, which a
-// string never reads. Every string that can have a builder is allocated as a textObject, so that
-// the collector sees that pointer.
+// textObject is an Object of a string or a symbol, with its text starting at the offset of
+// [Object.slots]. Its prefix layout matches [Object] with the same pointers at the same offsets,
+// followed by the length word of text and builder. Every string and symbol is allocated as a
+// textObject (or [textTailObject]), so that the collector sees its pointers.
 type textObject struct {
 	Kind   Kind
 	Class  class
@@ -190,24 +196,23 @@ type textObject struct {
 	Pinned uint8
 	length uint32
 	shape  *Shape
-	text   wtf8.String
+	*objectTail
+	text wtf8.String
 
 	// builder is the builder that the string is the tail or the head of: a *ReversedBuilder when
 	// the string is marked ObjReversed, and a *StringBuf otherwise. See concat.go.
 	builder unsafe.Pointer
-
-	*objectTail
 }
 
-// The layouts of textObject and Object must agree.
+// The prefix layouts of textObject and Object must agree.
 const (
-	_ = -uint(unsafe.Sizeof(textObject{}) ^ unsafe.Sizeof(Object{}))
+	_ = -uint(unsafe.Sizeof(Object{}) ^ (8 + 3*unsafe.Sizeof(uintptr(0))))
 	_ = -uint(unsafe.Sizeof(wtf8.String("")) ^ (2 * unsafe.Sizeof(uintptr(0))))
-	_ = -uint(unsafe.Offsetof(textObject{}.text) ^ unsafe.Offsetof(Object{}.slots))
+	_ = -uint(unsafe.Sizeof(textObject{}) ^ (unsafe.Sizeof(Object{}) + 2*unsafe.Sizeof(uintptr(0))))
+	_ = -uint(unsafe.Offsetof(textObject{}.length) ^ unsafe.Offsetof(Object{}.length))
 	_ = -uint(unsafe.Offsetof(textObject{}.shape) ^ unsafe.Offsetof(Object{}.shape))
 	_ = -uint(unsafe.Offsetof(textObject{}.objectTail) ^ unsafe.Offsetof(Object{}.objectTail))
-	_ = -uint(unsafe.Offsetof(textObject{}.length) ^ unsafe.Offsetof(Object{}.length))
-	_ = -uint(unsafe.Offsetof(textObject{}.builder) ^ (unsafe.Offsetof(Object{}.slots) + 2*unsafe.Sizeof(uintptr(0))))
+	_ = -uint(unsafe.Offsetof(textObject{}.text) ^ unsafe.Offsetof(Object{}.slots))
 )
 
 // stringBuilder returns the builder word of the string o.
@@ -289,9 +294,9 @@ type objectTail struct {
 // zeroTail is the tail of the objects that have no elements, function state or internal state.
 var zeroTail objectTail
 
-// ownTail returns the tail of o, which it gives o first if o shares zeroTail.
+// ownTail returns the tail of o, which it gives o first if o shares zeroTail or a shared tail.
 func (o *Object) ownTail() *objectTail {
-	if o.objectTail == &zeroTail {
+	if o.objectTail == &zeroTail || o.Pinned&SharedTail != 0 {
 		o.newTail()
 	}
 	return o.objectTail
@@ -301,7 +306,12 @@ func (o *Object) ownTail() *objectTail {
 //
 //go:noinline
 func (o *Object) newTail() {
-	o.objectTail = &objectTail{}
+	var elems []Value
+	if o.Pinned&SharedTail != 0 {
+		elems = o.elems
+		o.Pinned &^= SharedTail
+	}
+	o.objectTail = &objectTail{elems: elems}
 }
 
 // PropertyObject keeps an object's header and its tail in one allocation, for the objects that
@@ -362,6 +372,12 @@ type ObjectMeta struct {
 	// make it smaller keep the two in step. See [Object.ElemsStorage].
 	shiftedElems int
 	shiftedCap   int
+
+	// slotLen and slotCap hold the length and capacity of [Object.slots] for arrays with named
+	// properties (other than exact-fit match results) and for objects whose slot capacity reaches
+	// slotCapOverflow.
+	slotLen int
+	slotCap int
 
 	// Ext is the internal state of the object that has this side data.
 	Ext any
@@ -556,45 +572,49 @@ func NewSimpleInstance(finalShape *Shape, fields []CtorField, args []Value) *Obj
 		switch nf {
 		case 1:
 			w := &objectWith[[1]Value]{
+				Kind:       KindObject,
+				Pinned:     PinnedSlots | PinnedElems,
+				shape:      finalShape,
+				objectTail: &zeroTail,
 				storage: [1]Value{
 					ctorFieldVal(fields[0], args),
 				},
 			}
-			o := w.Init()
-			o.Kind = KindObject
-			o.Pinned = PinnedSlots | PinnedElems
-			o.shape = finalShape
-			o.InitSlots(w.storage[:])
-			return o
+			w.initInlineSlots(&w.storage[0], 1, 1)
+			return &w.Object
 		case 2:
 			w := &objectWith[[2]Value]{
+				Kind:       KindObject,
+				Pinned:     PinnedSlots | PinnedElems,
+				shape:      finalShape,
+				objectTail: &zeroTail,
 				storage: [2]Value{
 					ctorFieldVal(fields[0], args),
 					ctorFieldVal(fields[1], args),
 				},
 			}
-			o := w.Init()
-			o.Kind = KindObject
-			o.Pinned = PinnedSlots | PinnedElems
-			o.shape = finalShape
-			o.InitSlots(w.storage[:])
-			return o
+			w.initInlineSlots(&w.storage[0], 2, 2)
+			return &w.Object
 		case 3:
 			w := &objectWith[[3]Value]{
+				Kind:       KindObject,
+				Pinned:     PinnedSlots | PinnedElems,
+				shape:      finalShape,
+				objectTail: &zeroTail,
 				storage: [3]Value{
 					ctorFieldVal(fields[0], args),
 					ctorFieldVal(fields[1], args),
 					ctorFieldVal(fields[2], args),
 				},
 			}
-			o := w.Init()
-			o.Kind = KindObject
-			o.Pinned = PinnedSlots | PinnedElems
-			o.shape = finalShape
-			o.InitSlots(w.storage[:])
-			return o
+			w.initInlineSlots(&w.storage[0], 3, 3)
+			return &w.Object
 		case 4:
 			w := &objectWith[[4]Value]{
+				Kind:       KindObject,
+				Pinned:     PinnedSlots | PinnedElems,
+				shape:      finalShape,
+				objectTail: &zeroTail,
 				storage: [4]Value{
 					ctorFieldVal(fields[0], args),
 					ctorFieldVal(fields[1], args),
@@ -602,12 +622,8 @@ func NewSimpleInstance(finalShape *Shape, fields []CtorField, args []Value) *Obj
 					ctorFieldVal(fields[3], args),
 				},
 			}
-			o := w.Init()
-			o.Kind = KindObject
-			o.Pinned = PinnedSlots | PinnedElems
-			o.shape = finalShape
-			o.InitSlots(w.storage[:])
-			return o
+			w.initInlineSlots(&w.storage[0], 4, 4)
+			return &w.Object
 		}
 	}
 	room := nf
@@ -686,21 +702,27 @@ func NewObjectWithStorage(n int) (*Object, []Value) {
 	case 8:
 		w := &objectWith[[8]Value]{}
 		o, storage = w.Init(), w.storage[:]
-	// The capacities of the larger storage fill an allocation size class.
 	case 9:
 		w := &objectWith[[9]Value]{}
 		o, storage = w.Init(), w.storage[:]
-	case 10, 11:
+	case 10:
+		w := &objectWith[[10]Value]{}
+		o, storage = w.Init(), w.storage[:]
+	case 11:
 		w := &objectWith[[11]Value]{}
-		o, storage = w.Init(), w.storage[:n]
-	case 12, 13:
+		o, storage = w.Init(), w.storage[:]
+	case 12:
+		w := &objectWith[[12]Value]{}
+		o, storage = w.Init(), w.storage[:]
+	case 13:
 		w := &objectWith[[13]Value]{}
-		o, storage = w.Init(), w.storage[:n]
-	case 14, 15:
-		w := &objectWith[[15]Value]{}
-		o, storage = w.Init(), w.storage[:n]
-	case MaxInlineObjectValues:
-		w := &objectWith[[MaxInlineObjectValues + 1]Value]{}
+		o, storage = w.Init(), w.storage[:]
+	case 14:
+		w := &objectWith[[14]Value]{}
+		o, storage = w.Init(), w.storage[:]
+	// The capacities of the larger storage fill an allocation size class.
+	case 15, MaxInlineObjectValues:
+		w := &objectWith[[MaxInlineObjectValues]Value]{}
 		o, storage = w.Init(), w.storage[:n]
 	default:
 		return (&plainObject{}).Init(), make([]Value, n)
@@ -749,13 +771,16 @@ func NewTailObjectWithStorage(n int) (*Object, []Value) {
 	case 8:
 		w := &tailObjectWith[[8]Value]{}
 		o, storage = w.Init(), w.storage[:]
-	// The capacities of the larger storage fill an allocation size class.
 	case 9:
 		w := &tailObjectWith[[9]Value]{}
 		o, storage = w.Init(), w.storage[:]
-	case 10, 11:
+	case 10:
+		w := &tailObjectWith[[10]Value]{}
+		o, storage = w.Init(), w.storage[:]
+	case 11:
 		w := &tailObjectWith[[11]Value]{}
-		o, storage = w.Init(), w.storage[:n]
+		o, storage = w.Init(), w.storage[:]
+	// The capacities of the larger storage fill an allocation size class.
 	case 12, 13:
 		w := &tailObjectWith[[13]Value]{}
 		o, storage = w.Init(), w.storage[:n]

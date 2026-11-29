@@ -4,6 +4,8 @@
 package storage
 
 import (
+	"unsafe"
+
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 )
 
@@ -14,8 +16,8 @@ func NewRegExpObject(s *Shape, state *RegExpState) *Object {
 	o.Kind = KindObject
 	o.Class = ClassRegExp
 	o.shape = s
+	slots[0] = Number(0)
 	o.InitSlots(slots)
-	o.slots[0] = Number(0)
 	o.Ext = state
 	return o
 }
@@ -46,7 +48,7 @@ func (r *RealmPart) RegExpLastIndex(o *Object) (Value, bool) {
 	if !r.hasRegExpShape(o) {
 		return Undefined, false
 	}
-	return o.slots[0], true
+	return *o.slotAt(0), true
 }
 
 // SetRegExpLastIndex is quiet.Context.SetRegExpLastIndex.
@@ -55,9 +57,9 @@ func (r *RealmPart) SetRegExpLastIndex(o *Object, v Value) bool {
 		return false
 	}
 	if v.O == NumberObject {
-		SetNumber(&o.slots[0], v.N)
+		SetNumber(o.slotAt(0), v.N)
 	} else {
-		o.slots[0] = v
+		*o.slotAt(0) = v
 	}
 	r.TouchProto(o)
 	return true
@@ -70,7 +72,7 @@ func (o *Object) RenewRegExp(s *Shape) {
 	if o.shape != s {
 		o.shape = s
 	}
-	SetNumber(&o.slots[0], 0)
+	SetNumber(o.slotAt(0), 0)
 }
 
 // regExpOriginals is what quiet.Context.UnmodifiedRegExpMatcher compares against.
@@ -116,7 +118,7 @@ func (p *originalProp) find() bool {
 	}
 	p.slot = q.Slot
 	if q.Flags&FlagAccessor != 0 {
-		return p.holder.slots[q.Slot].Accessor().Getter == p.value
+		return p.holder.slotAt(int(q.Slot)).Accessor().Getter == p.value
 	}
 	return true
 }
@@ -137,7 +139,7 @@ func (r *RealmPart) RecordRegExpOriginals(protoKeys, ctorKeys []*Object) {
 			if !ok || p.Slot < 0 {
 				panic("storage: RecordRegExpOriginals: missing property " + k.Text())
 			}
-			v := holder.slots[p.Slot]
+			v := *holder.slotAt(int(p.Slot))
 			var val *Object
 			if p.Flags&FlagAccessor != 0 {
 				val = v.Accessor().Getter
@@ -185,7 +187,7 @@ func (r *RealmPart) UnmodifiedRegExpMatcher(o *Object) *regexp.Regexp {
 			}
 			if p.flags&FlagAccessor == 0 {
 				rec.data = append(rec.data, originalData{
-					ref:   &p.holder.slots[p.slot],
+					ref:   p.holder.slotAt(int(p.slot)),
 					value: p.value,
 				})
 			}
@@ -278,19 +280,21 @@ func (r *RealmPart) NewMatchResultStorage(elemCount int, index, input Value) (*O
 // result on a, in that order, as CreateDataPropertyOrThrow does. a must be an array from
 // [RealmPart.NewArrayWithRoom] that has no named properties.
 func (r *RealmPart) DefineMatchResultProperties(a *Object, index, input, groups Value) {
-	if a.shape != r.Shapes.Array || len(a.slots) != 0 {
+	if a.shape != r.Shapes.Array || a.SlotCount() != 0 || a.slots == nil {
 		panic("storage: DefineMatchResultProperties on an array that is not new")
 	}
 	a.shape = r.matchResultShapesFor(a.shape).plain
-	a.slots = append(a.slots, index, input, groups)
+	s := unsafe.Slice(a.slots, 3)
+	s[0], s[1], s[2] = index, input, groups
 }
 
 // DefineMatchResultPropertiesWithIndices is like [RealmPart.DefineMatchResultProperties] and creates
 // the data property indices after groups.
 func (r *RealmPart) DefineMatchResultPropertiesWithIndices(a *Object, index, input, groups, indices Value) {
-	if a.shape != r.Shapes.Array || len(a.slots) != 0 {
+	if a.shape != r.Shapes.Array || a.SlotCount() != 0 || a.slots == nil {
 		panic("storage: DefineMatchResultPropertiesWithIndices on an array that is not new")
 	}
 	a.shape = r.matchResultShapesFor(a.shape).withIndices
-	a.slots = append(a.slots, index, input, groups, indices)
+	s := unsafe.Slice(a.slots, 4)
+	s[0], s[1], s[2], s[3] = index, input, groups, indices
 }

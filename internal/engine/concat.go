@@ -107,7 +107,7 @@ func (cx *ExecutionContext) concatShort(a storage.Value, aN int, b storage.Value
 	}
 	return storage.Value{
 		N: math.Float64frombits(data),
-		O: &cx.realm.Shapes.ShortStrings[n],
+		O: cx.realm.Shapes.ShortStrings[n],
 	}, true
 }
 
@@ -350,7 +350,7 @@ func (cx *ExecutionContext) concatSmall(parts []storage.Value, n int, count stor
 		}
 		return storage.Value{
 			N: math.Float64frombits(data),
-			O: &cx.realm.Shapes.ShortStrings[n],
+			O: cx.realm.Shapes.ShortStrings[n],
 		}
 	}
 	var buf [storage.MaxStackConcatBytes]byte

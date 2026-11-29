@@ -245,8 +245,9 @@ func (r *RealmPart) densify(o *Object) {
 	for int64(len(o.elems)) < end {
 		o.pushElem(Hole)
 	}
+	o.ensureArraySlotMeta()
 	o.shape = root
-	slots := o.detachSlots(base, len(o.slots)-int(count))
+	slots := o.detachSlots(base, o.SlotCount()-int(count))
 	for _, k := range keys[base:] {
 		p, _ := s.Lookup(k)
 		if k.Kind == KindString {

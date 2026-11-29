@@ -51,7 +51,7 @@ func (sp *Space) ArrayIterationUnmodified(r *RealmPart) bool {
 			sp.markPrototype(arrayProto)
 			c.IterRef = &uninitializedArrayIterNext
 		} else if iter := r.LookupDataSlot(arrayProto, sp.WellKnownSymbol(SymbolIterator)); iter.Holder != nil && r.Intrinsics[IntrinsicArrayPrototypeValues] != nil {
-			c.IterRef = &iter.Holder.slots[iter.slot]
+			c.IterRef = iter.Holder.slotAt(int(iter.slot))
 		}
 		if arrayIterProto == nil {
 			if c.IterRef != nil {
@@ -60,7 +60,7 @@ func (sp *Space) ArrayIterationUnmodified(r *RealmPart) bool {
 			c.NoReturn = sp.NoArrayIteratorReturn(r.Intrinsics[IntrinsicObjectPrototype])
 		} else {
 			if next := r.LookupDataSlot(arrayIterProto, sp.Key(KeyNext)); next.Holder != nil && c.IterRef != nil {
-				c.NextRef = &next.Holder.slots[next.slot]
+				c.NextRef = next.Holder.slotAt(int(next.slot))
 			} else {
 				c.IterRef = nil
 			}

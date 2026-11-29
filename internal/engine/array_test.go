@@ -292,3 +292,44 @@ func TestUnpackedSliceReleasesNumbers(t *testing.T) {
 	}
 	runtime.KeepAlive(v)
 }
+
+func TestSharedTailConstantArrayMutations(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "shared-tail", `
+		function makeLit() {
+			return [10, 20, 30];
+		}
+		const wm = new WeakMap();
+		function checkFresh(label) {
+			const fresh = makeLit();
+			if (fresh.length !== 3 || fresh[0] !== 10 || fresh[1] !== 20 || fresh[2] !== 30 || "extra" in fresh || wm.has(fresh)) {
+				throw new Error("template corrupted after " + label);
+			}
+		}
+
+		// Populate template on first call, then mutate separate instances in every way.
+		checkFresh("init");
+
+		{ const a = makeLit(); a[0] = 99; if (a[0] !== 99) throw Error("index"); checkFresh("index"); }
+		{ const a = makeLit(); a.push(40); if (a.length !== 4 || a[3] !== 40) throw Error("push"); checkFresh("push"); }
+		{ const a = makeLit(); if (a.pop() !== 30 || a.length !== 2) throw Error("pop"); checkFresh("pop"); }
+		{ const a = makeLit(); if (a.shift() !== 10 || a.length !== 2 || a[0] !== 20) throw Error("shift"); checkFresh("shift"); }
+		{ const a = makeLit(); a.unshift(5); if (a.length !== 4 || a[0] !== 5 || a[1] !== 10) throw Error("unshift"); checkFresh("unshift"); }
+		{ const a = makeLit(); a.unshift(); if (a.length !== 3 || a[0] !== 10) throw Error("unshift0"); checkFresh("unshift0"); }
+		{ const a = makeLit(); a.splice(1, 1, 21, 22); if (a.join(",") !== "10,21,22,30") throw Error("splice"); checkFresh("splice"); }
+		{ const a = makeLit(); a.length = 1; if (a.length !== 1 || a[1] !== undefined) throw Error("trunc"); checkFresh("trunc"); }
+		{ const a = makeLit(); a.length = 5; if (a.length !== 5 || (3 in a)) throw Error("grow"); checkFresh("grow"); }
+		{ const a = makeLit(); delete a[1]; if ((1 in a) || a[0] !== 10 || a[2] !== 30) throw Error("delete"); checkFresh("delete"); }
+		{ const a = makeLit(); a.extra = 7; if (a.extra !== 7 || a[0] !== 10) throw Error("named"); checkFresh("named"); }
+		{ const a = makeLit(); wm.set(a, 123); if (wm.get(a) !== 123) throw Error("weakmap"); checkFresh("weakmap"); }
+		{ const a = makeLit(); Object.freeze(a); if (!Object.isFrozen(a) || a[2] !== 30) throw Error("freeze"); checkFresh("freeze"); }
+		{ const a = makeLit(); a.push(...[40, 50]); if (a.join(",") !== "10,20,30,40,50") throw Error("append"); checkFresh("append"); }
+		"ok";
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cx.ToString(v); got != "ok" {
+		t.Errorf("got %q, want ok", got)
+	}
+}

@@ -328,15 +328,15 @@ func (r *RealmPart) ArrayCtorPlain(o *Object) bool {
 	ctor := r.Intrinsic(IntrinsicArray)
 	if c := &r.arrayCtor; c.protoShape == proto.shape && c.ctorShape == ctor.shape {
 		// Values can change without changing either shape.
-		return proto.slots[c.ctorSlot].O == ctor &&
-			ctor.slots[c.speciesSlot].Accessor().Getter == r.Intrinsic(IntrinsicArraySpeciesGetter)
+		return proto.slotAt(int(c.ctorSlot)).O == ctor &&
+			ctor.slotAt(int(c.speciesSlot)).Accessor().Getter == r.Intrinsic(IntrinsicArraySpeciesGetter)
 	}
 	c := r.LookupDataSlot(proto, r.Key(KeyConstructor))
 	if c.Holder == nil || c.Value().O != ctor {
 		return false
 	}
 	p, found := ctor.getOwn(r.WellKnownSymbol(SymbolSpecies))
-	if !found || p.Flags&FlagAccessor == 0 || ctor.slots[p.Slot].Accessor().Getter != r.Intrinsic(IntrinsicArraySpeciesGetter) {
+	if !found || p.Flags&FlagAccessor == 0 || ctor.slotAt(int(p.Slot)).Accessor().Getter != r.Intrinsic(IntrinsicArraySpeciesGetter) {
 		return false
 	}
 	if c.Holder == proto {
@@ -411,9 +411,10 @@ func (r *RealmPart) PrependElements(o *Object, vals []Value) (uint32, bool) {
 	}
 	o.ensureUnpacked()
 	n, k := len(o.elems), len(vals)
-	if k != 0 {
-		o.touchProtoElems()
+	if k == 0 {
+		return o.length, true
 	}
+	o.touchProtoElems()
 	if n > PollChunk {
 		r.Poll()
 	}
@@ -424,7 +425,7 @@ func (r *RealmPart) PrependElements(o *Object, vals []Value) (uint32, bool) {
 		elems := make([]Value, n+k, n+k+max((n+k)/2, MinElems))
 		copy(elems[k:], o.elems)
 		o.leaveElems(o.elems)
-		o.elems = elems
+		o.ownTail().elems = elems
 	}
 	copy(o.elems, vals)
 	o.length = uint32(len(o.elems))
@@ -636,7 +637,7 @@ func (r *RealmPart) SearchElements(o *Object, i, end int64, target Value, sameVa
 		return r.searchNums(*o.nums(), i, end, target, sameValueZero)
 	}
 	// Only strings and BigInts can take long to compare.
-	if t := target.O; t != nil && t.Kind < KindFirstObject && (len(t.Text()) > maxQuickCompare || t.Kind == KindBigInt) {
+	if t := target.O; t != nil && (t.Kind == KindString && len(t.Text()) > maxQuickCompare || t.Kind == KindBigInt) {
 		return r.searchElementsSlow(o, i, end, target)
 	}
 	eq := IsStrictlyEqual
@@ -1228,7 +1229,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 	}
 	dst.ensureUnpacked()
 	old := dst.elems
-	dst.elems = appendPolled(&r.Poller, old, elems)
+	dst.ownTail().elems = appendPolled(&r.Poller, old, elems)
 	if cap(dst.elems) != cap(old) {
 		dst.leaveElems(old)
 	}
@@ -1611,14 +1612,14 @@ func (r *RealmPart) NewArrayOfConstants(run []Value) *Object {
 		run[0] = Value{O: t}
 		clear(run[1:])
 	}
-	return (&PropertyObject{
-		Kind:   KindArray,
-		Class:  ClassArray,
-		Pinned: SharedElems,
-		shape:  r.Shapes.Array,
-		elems:  t.elems,
-		length: t.length,
-	}).Init()
+	return &Object{
+		Kind:       KindArray,
+		Class:      ClassArray,
+		Pinned:     SharedElems | SharedTail,
+		length:     t.length,
+		shape:      r.Shapes.Array,
+		objectTail: t.objectTail,
+	}
 }
 
 // NewEmptyArrayWithRoom returns a new empty array with room for n elements.
@@ -1650,7 +1651,7 @@ func (r *RealmPart) NewArrayWithRoom(length, n int) *Object {
 	a.Class = ClassArray
 	a.shape = r.Shapes.Array
 	a.length = uint32(length)
-	a.InitSlots(values[:0])
+	a.initArraySlotRoom(values[:0])
 	return a
 }
 

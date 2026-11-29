@@ -225,7 +225,7 @@ func (o *PropertyObject) InitMaterializedFunction(s *Shape, fn *Function, room [
 	o.Class = ClassFunction
 	o.shape = s
 	o.Fn = fn
-	o.slots = room[:0]
+	o.InitSlots(room[:0])
 	o.Pinned = PinnedSlots
 	return o.Init()
 }
@@ -316,7 +316,7 @@ func (r *RealmPart) OwnFunctionPrototypeSlot(ctor *Object, site *PropCache) *Val
 	if !ok {
 		return nil
 	}
-	slot := &ctor.slots[p.Slot]
+	slot := ctor.slotAt(int(p.Slot))
 	if site != nil && ctor.flags&ObjExotic == 0 && slot.IsObject() {
 		// Caching the constructor's own prototype slot also relies on @@hasInstance staying inherited.
 		site.SetInherited(ctor.shape, CacheOwn, r.ProtoEpoch)

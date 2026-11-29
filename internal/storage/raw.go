@@ -158,35 +158,43 @@ func (r Raw) ExtendInts(n int) {
 	*p = (*p)[:n]
 }
 
-// SlotCount returns the number of slots.
+// SlotCount returns the number of slots. Only meaningful on non-array, non-overflowed objects
+// when checked against [Raw.SlotRoom].
 func (r Raw) SlotCount() int {
-	return len(r.o.slots)
+	return int(uint16(r.o.length))
 }
 
-// SlotRoom returns how many slots the storage of the slots has room for.
+// SlotRoom returns how many slots the storage of the slots has room for, or 0 for arrays and
+// objects with overflowed slot capacity so the fast path falls back to the slow path.
 func (r Raw) SlotRoom() int {
-	return cap(r.o.slots)
+	if r.o.Kind == KindArray {
+		return 0
+	}
+	return int(r.o.length >> 16)
 }
 
 // Slot returns the value of the slot i.
 func (r Raw) Slot(i int) Value {
-	return r.o.slots[i]
+	return *r.o.slotAt(i)
 }
 
 // SlotRef returns a pointer to the slot i, which the caller must not store to.
 func (r Raw) SlotRef(i int) *Value {
-	return &r.o.slots[i]
+	return r.o.slotAt(i)
 }
 
 // SetSlot makes v the value of the slot i.
 func (r Raw) SetSlot(i int, v Value) {
-	r.o.slots[i] = v
+	*r.o.slotAt(i) = v
 }
 
 // ExtendSlots makes the first n values of the storage of the slots the slots. The storage must
 // have room for them.
 func (r Raw) ExtendSlots(n int) {
-	r.o.slots = r.o.slots[:n]
+	if ValidateExec && (r.o.Kind == KindArray || r.o.length == slotCapOverflow || n > int(r.o.length>>16)) {
+		panic("storage: ExtendSlots on array or full/overflowed slots")
+	}
+	r.o.length = (r.o.length & 0xffff0000) | uint32(n)
 }
 
 // TailBuf returns the underlying append-only buffer of a tail builder string, or nil.
@@ -209,6 +217,13 @@ func (r Raw) SetBufText(sb *StringBuf) {
 
 // SetShape makes s the shape.
 func (r Raw) SetShape(s *Shape) {
+	if ValidateExec && r.o.Kind == KindArray && r.o.slots != nil {
+		if m := r.o.Meta(); m == nil || m.slotCap == 0 {
+			if shapeSlotCount(r.o.shape) != shapeSlotCount(s) {
+				panic("storage: SetShape on array with unrecorded slot metadata")
+			}
+		}
+	}
 	r.o.shape = s
 }
 

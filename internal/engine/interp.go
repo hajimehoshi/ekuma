@@ -1474,7 +1474,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 					regs[i.A] = storage.Value{
 						N: math.Float64frombits(data),
-						O: &r.Shapes.ShortStrings[length],
+						O: r.Shapes.ShortStrings[length],
 					}
 					continue
 				}
@@ -1587,7 +1587,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 			regs[i.A] = storage.Value{
 				N: math.Float64frombits(data),
-				O: &ag.active.realm.Shapes.ShortStrings[length],
+				O: ag.active.realm.Shapes.ShortStrings[length],
 			}
 			continue
 		case bytecode.OpSub:
@@ -3839,8 +3839,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 							if validateExec {
 								ag.active.checkAddHit(fp, pc-1, o, fp.Keys[i.B], e.Next)
 							}
-							o.Raw().SetShape(e.Next)
 							o.AppendSlot(regs[i.C])
+							o.Raw().SetShape(e.Next)
 							continue
 						}
 					case storage.CacheSetter:
@@ -5056,8 +5056,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				if validateExec {
 					ag.active.checkDefineHit(fp, pc-1, o, fp.Keys[i.B], c.Next)
 				}
-				o.Raw().SetShape(c.Next)
 				o.AppendSlot(regs[i.C])
+				o.Raw().SetShape(c.Next)
 				continue
 			}
 			ag.frames[len(ag.frames)-1].pc = pc

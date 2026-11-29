@@ -34,7 +34,7 @@ func (r *RealmPart) ShortString(s wtf8.String) Value {
 	// The immutable sentinel carries the byte length and the originating realm.
 	return Value{
 		N: math.Float64frombits(shortstrings.Pack(s)),
-		O: &r.Shapes.ShortStrings[len(s)],
+		O: r.Shapes.ShortStrings[len(s)],
 	}
 }
 
@@ -123,7 +123,7 @@ func (r *RealmPart) builtString(b *shortstrings.Builder) Value {
 	}
 	return Value{
 		N: math.Float64frombits(data),
-		O: &r.Shapes.ShortStrings[n],
+		O: r.Shapes.ShortStrings[n],
 	}
 }
 
@@ -223,7 +223,7 @@ func (r *RealmPart) shortStringBytes(b []byte) Value {
 	copy(data[:], b)
 	return Value{
 		N: math.Float64frombits(binary.LittleEndian.Uint64(data[:])),
-		O: &r.Shapes.ShortStrings[len(b)],
+		O: r.Shapes.ShortStrings[len(b)],
 	}
 }
 
@@ -262,7 +262,7 @@ func (r *RealmPart) NumberToString(n float64) Value {
 		}
 		return Value{
 			N: math.Float64frombits(data),
-			O: &r.Shapes.ShortStrings[length],
+			O: r.Shapes.ShortStrings[length],
 		}
 	}
 	var buf [32]byte
@@ -409,7 +409,7 @@ func (r *RealmPart) Substring(s Value, start, end int) Value {
 	}
 	return Value{
 		N: math.Float64frombits(data),
-		O: &r.Shapes.ShortStrings[n],
+		O: r.Shapes.ShortStrings[n],
 	}
 }
 
@@ -502,13 +502,15 @@ func IsASCII(v Value, s wtf8.String) bool {
 
 // InitShortStrings creates the sentinels of short strings with the shape of strings.
 func (r *RealmPart) InitShortStrings() {
-	r.Shapes.ShortStrings = new([shortstrings.MaxBytes + 1]Object)
-	for i := range r.Shapes.ShortStrings {
-		r.Shapes.ShortStrings[i] = Object{
+	sentinels := new([shortstrings.MaxBytes + 1]textObject)
+	r.Shapes.ShortStrings = new([shortstrings.MaxBytes + 1]*Object)
+	for i := range sentinels {
+		sentinels[i] = textObject{
 			Kind:       KindString,
 			shape:      r.Shapes.String,
 			objectTail: &zeroTail,
+			text:       wtf8.String("\x00\x00\x00\x00\x00\x00\x00\x00")[:i],
 		}
-		r.Shapes.ShortStrings[i].SetText(wtf8.String("\x00\x00\x00\x00\x00\x00\x00\x00")[:i])
+		r.Shapes.ShortStrings[i] = newText(&sentinels[i])
 	}
 }

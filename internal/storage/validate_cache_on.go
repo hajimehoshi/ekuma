@@ -44,7 +44,7 @@ type Peeked struct {
 
 // Slot returns the slot of a data property or an accessor property.
 func (p *Peeked) Slot() *Value {
-	return &p.Holder.slots[p.Prop.Slot]
+	return p.Holder.slotAt(int(p.Prop.Slot))
 }
 
 func (p *Peeked) String() string {

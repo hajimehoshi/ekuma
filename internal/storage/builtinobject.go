@@ -73,7 +73,7 @@ func NewGlobalObject(s *Shape, n int) *Object {
 // iterResult is an iterator result object together with the storage of its two properties,
 // so that creating one is a single allocation.
 type iterResult struct {
-	PropertyObject
+	plainObject
 	props [2]Value
 }
 
@@ -85,13 +85,14 @@ func (r *RealmPart) CreateIterResultObject(v Value, done bool) Value {
 		r.Shapes.IterResult = s
 	}
 	result := &iterResult{
-		Kind:   KindObject,
-		Pinned: PinnedSlots,
-		shape:  s,
-		props:  [2]Value{v, Bool(done)},
+		Kind:       KindObject,
+		Pinned:     PinnedSlots,
+		shape:      s,
+		objectTail: &zeroTail,
+		props:      [2]Value{v, Bool(done)},
 	}
-	result.slots = result.props[:]
-	return Value{O: result.Init()}
+	result.initInlineSlots(&result.props[0], 2, 2)
+	return Value{O: &result.Object}
 }
 
 // NewArgumentsObject returns an arguments object of args followed by extra, without its callee.
@@ -127,7 +128,7 @@ func (r *RealmPart) NewArgumentsObject(args, extra []Value) *Object {
 	o := a.initWithClass(s, ClassArguments)
 	a.elems = elems
 	a.storage = [3]Value{Number(float64(argc)), {O: r.Intrinsic(IntrinsicArrayPrototypeValues)}}
-	a.slots = a.storage[:2]
+	a.initInlineSlots(&a.storage[0], 2, 3)
 	a.Pinned = PinnedSlots | PinnedElems
 	return o
 }

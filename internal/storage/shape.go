@@ -479,7 +479,7 @@ func (r *RealmPart) DateShape() *Shape {
 // shapeTable holds the shapes that new objects start with.
 type shapeTable struct {
 	// ShortStrings are immutable sentinels. Per-string caches belong to materialized objects.
-	ShortStrings         *[shortstrings.MaxBytes + 1]Object
+	ShortStrings         *[shortstrings.MaxBytes + 1]*Object
 	NullProto            [DelegatedRoot]*Shape
 	Object               *Shape
 	Array                *Shape
@@ -595,6 +595,8 @@ func (o *Object) compact() {
 	if !s.Private || len(s.Order) == int(s.Count) {
 		return
 	}
+	o.ensureArraySlotMeta()
+	slots := o.slotsSlice()
 	n := 0
 	for i, k := range s.Order {
 		if k == nil {
@@ -604,7 +606,7 @@ func (o *Object) compact() {
 		p.Slot = int32(n)
 		s.Table[k] = p
 		s.Order[n] = k
-		o.slots[n] = o.slots[i]
+		slots[n] = slots[i]
 		n++
 	}
 	clear(s.Order[n:])

@@ -199,14 +199,14 @@ func (c *PropCache) RememberRead(sp *Space, start, holder *Object, p Prop) {
 // OwnValue returns the value or the accessors that e, an entry for an own property, remembers
 // of o, whose shape is that of e.
 func (e *CacheEntry) OwnValue(o *Object) Value {
-	return o.slots[e.Slot]
+	return *o.slotAt(int(e.Slot))
 }
 
 // RememberAbsent records that a receiver with the shape s has no property of the name.
 func (c *PropCache) RememberAbsent(sp *Space, s *Shape) {
 	c.Keep(s)
 	c.SetInherited(s, CacheProto, sp.ProtoEpoch)
-	c.Ref = &sp.MissHolder.slots[0]
+	c.Ref = sp.MissHolder.slotAt(0)
 }
 
 // Remember records that a binding of the realm with the global object global is p of holder,
@@ -214,12 +214,13 @@ func (c *PropCache) RememberAbsent(sp *Space, s *Shape) {
 func (c *GlobalCache) Remember(global, holder *Object, p Prop) {
 	c.Holder = global
 	c.Shape = global.shape
-	c.Ref = &holder.slots[p.Slot]
+	c.Ref = holder.slotAt(int(p.Slot))
 }
 
 // AddTo adds the property that e, an entry that adds one, remembers to o, whose shape is that of
 // e, with the value v.
 func (e *CacheEntry) AddTo(o *Object, v Value) {
+	o.ensureArraySlotMeta()
 	o.shape = e.Next
 	o.AppendSlot(v)
 }

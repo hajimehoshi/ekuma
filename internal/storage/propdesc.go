@@ -345,7 +345,7 @@ func NewDeferredNativeAccessor(name wtf8.String, getter, setter Native, state an
 
 // AccessorAt returns the accessors of the given own property slot.
 func (o *Object) AccessorAt(slot int32) *accessorPair {
-	v := o.slots[slot]
+	v := *o.slotAt(int(slot))
 	if v.O.Class == classDeferredAccessor {
 		v = o.materializeAccessor(slot, v.O.Ext.(*deferredNativeAccessor))
 	}
@@ -361,7 +361,7 @@ func (o *Object) materializeAccessor(slot int32, a *deferredNativeAccessor) Valu
 	}
 	// Only the slot changes. The property and its attributes are already present.
 	v := NewAccessor(get, set)
-	o.slots[slot] = v
+	*o.slotAt(int(slot)) = v
 	return v
 }
 

@@ -99,9 +99,11 @@ func (sp *Space) Owns(o *Object) bool {
 
 // InitMissHolder creates the object that MissHolder describes, with the shape s.
 func (sp *Space) InitMissHolder(s *Shape) {
-	sp.MissHolder = (&PropertyObject{
-		Kind:  KindObject,
-		shape: s,
-		slots: []Value{Undefined},
-	}).Init()
+	w := &tailObjectWith[[1]Value]{}
+	o := w.Init()
+	o.Kind = KindObject
+	o.shape = s
+	o.Pinned = PinnedSlots
+	o.InitSlots(w.storage[:])
+	sp.MissHolder = o
 }

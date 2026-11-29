@@ -32,7 +32,7 @@ func (cx *ExecutionContext) toWellFormedShort(s storage.Value, data uint64, n in
 	}
 	return storage.Value{
 		N: math.Float64frombits(repaired),
-		O: &cx.realm.Shapes.ShortStrings[n],
+		O: cx.realm.Shapes.ShortStrings[n],
 	}
 }
 
@@ -66,7 +66,7 @@ func (cx *ExecutionContext) mapASCII(s storage.Value, upper bool) (storage.Value
 	}
 	return storage.Value{
 		N: math.Float64frombits(mapped),
-		O: &cx.realm.Shapes.ShortStrings[n],
+		O: cx.realm.Shapes.ShortStrings[n],
 	}, true
 }
 
@@ -110,7 +110,7 @@ func (cx *ExecutionContext) trimShortString(s storage.Value, start, end bool) st
 	}
 	return storage.Value{
 		N: math.Float64frombits(trimmed),
-		O: &cx.realm.Shapes.ShortStrings[trimmedN],
+		O: cx.realm.Shapes.ShortStrings[trimmedN],
 	}
 }
 
@@ -145,7 +145,7 @@ func (cx *ExecutionContext) repeatShort(s storage.Value, count int) (storage.Val
 	}
 	return storage.Value{
 		N: math.Float64frombits(repeated),
-		O: &cx.realm.Shapes.ShortStrings[repeatedN],
+		O: cx.realm.Shapes.ShortStrings[repeatedN],
 	}, true
 }
 
@@ -215,7 +215,7 @@ func (cx *ExecutionContext) padShort(s, fill storage.Value, need int, atStart bo
 	}
 	return storage.Value{
 		N: math.Float64frombits(data),
-		O: &cx.realm.Shapes.ShortStrings[n],
+		O: cx.realm.Shapes.ShortStrings[n],
 	}, true
 }
 
