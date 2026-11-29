@@ -18,7 +18,7 @@ var (
 
 func initJSON(cx *engine.ExecutionContext) {
 	j := cx.NewOrdinaryObject()
-	cx.Define(cx.GlobalObject().Object(), cx.Intern("JSON"), storage.ObjectValue(j), storage.FlagsHidden)
+	cx.FillBuiltinGlobal("JSON", storage.ObjectValue(j))
 	cx.Define(j, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("JSON"), storage.FlagConfigurable)
 
 	parse := methodWithState(cx, j, "parse", 2, nativeJsonParse, &json.Parser{})

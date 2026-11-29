@@ -50,7 +50,7 @@ var (
 
 func initReflect(cx *engine.ExecutionContext) {
 	r := cx.NewLazyObject(cx.Intrinsic(storage.IntrinsicObjectPrototype), initReflectProperties)
-	cx.Define(cx.GlobalObject().Object(), cx.Intern("Reflect"), storage.ObjectValue(r), storage.FlagsHidden)
+	cx.FillBuiltinGlobal("Reflect", storage.ObjectValue(r))
 }
 
 func initReflectProperties(cx *engine.ExecutionContext, r *storage.Object) {

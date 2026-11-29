@@ -35,5 +35,15 @@ func init() {
 	temporal.SetCalendars(calendar.Temporal)
 	builtin.SetDateTimeZoneName(intlbuiltin.DateTimeZoneName)
 	builtin.SetTypedArrayToLocaleString(engine.RegisterNative(intlbuiltin.TypedArrayToLocaleString))
-	builtin.RegisterExtension(intlbuiltin.Install)
+	builtin.SetIntlHooks(builtin.IntlHooks{
+		InitNamespace:          intlbuiltin.InstallNamespace,
+		NumberToLocaleString:   intlbuiltin.NumberToLocaleString,
+		BigIntToLocaleString:   intlbuiltin.BigIntToLocaleString,
+		ArrayToLocaleString:    intlbuiltin.ArrayToLocaleString,
+		DateToLocaleString:     intlbuiltin.DateToLocaleString,
+		DateToLocaleDateString: intlbuiltin.DateToLocaleDateString,
+		DateToLocaleTimeString: intlbuiltin.DateToLocaleTimeString,
+		InitStringLocale:       intlbuiltin.InitStringLocale,
+		InitTemporalLocale:     intlbuiltin.InitTemporalToLocaleString,
+	})
 }

@@ -225,10 +225,18 @@ func (st *localeCompareState) defaultCollator(cx *engine.ExecutionContext) *coll
 
 var nativeStringLocaleCompare = engine.RegisterNative(stringLocaleCompare)
 
-// initLocaleCompare replaces String.prototype.localeCompare with the version of ECMA-402.
-func initLocaleCompare(cx *engine.ExecutionContext) {
+// InitStringLocale installs the ECMA-402 String.prototype locale methods on proto.
+func InitStringLocale(cx *engine.ExecutionContext, proto *storage.Object) {
 	f := cx.NewNativeWithState("localeCompare", 1, nativeStringLocaleCompare, &localeCompareState{})
-	cx.Define(cx.Intrinsic(storage.IntrinsicStringPrototype), cx.Intern("localeCompare"), storage.ObjectValue(f), storage.FlagsHidden)
+	cx.Define(proto, cx.Intern("localeCompare"), storage.ObjectValue(f), storage.FlagsHidden)
+	define := func(name string, fn storage.Native) {
+		key := cx.Intern(wtf8.String(name))
+		// The state of the method is that of the base, which maps the case without a language.
+		wrapped := cx.NewNativeWithState(wtf8.String(name), 0, fn, cx.Get(proto, storage.NamedKey(key)).Object())
+		cx.Define(proto, key, storage.ObjectValue(wrapped), storage.FlagsHidden)
+	}
+	define("toLocaleUpperCase", nativeStringToLocaleUpperCase)
+	define("toLocaleLowerCase", nativeStringToLocaleLowerCase)
 }
 
 func stringLocaleCompare(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -249,20 +257,6 @@ func stringLocaleCompare(cx *engine.ExecutionContext, this storage.Value, args [
 
 // caseLocales are the languages that have language-sensitive case mappings.
 var caseLocales = []string{"az", "el", "hy", "lt", "tr"}
-
-// initLocaleCase replaces String.prototype.toLocaleUpperCase and toLocaleLowerCase with the
-// versions of ECMA-402.
-func initLocaleCase(cx *engine.ExecutionContext) {
-	proto := cx.Intrinsic(storage.IntrinsicStringPrototype)
-	define := func(name string, f storage.Native) {
-		key := cx.Intern(wtf8.String(name))
-		// The state of the method is that of the base, which maps the case without a language.
-		fn := cx.NewNativeWithState(wtf8.String(name), 0, f, cx.Get(proto, storage.NamedKey(key)).Object())
-		cx.Define(proto, key, storage.ObjectValue(fn), storage.FlagsHidden)
-	}
-	define("toLocaleUpperCase", nativeStringToLocaleUpperCase)
-	define("toLocaleLowerCase", nativeStringToLocaleLowerCase)
-}
 
 var (
 	nativeStringToLocaleUpperCase = engine.RegisterNative(stringLocaleCaseNative("toLocaleUpperCase", true))
@@ -547,9 +541,8 @@ func joinLocaleStrings(cx *engine.ExecutionContext, o *storage.Object, n int64, 
 
 var nativeArrayToLocaleString = engine.RegisterNative(arrayToLocaleString)
 
-func initArrayToLocaleString(cx *engine.ExecutionContext) {
-	method(cx, cx.Intrinsic(storage.IntrinsicArrayPrototype), "toLocaleString", 0, nativeArrayToLocaleString)
-}
+// ArrayToLocaleString implements ECMA-402 Array.prototype.toLocaleString.
+var ArrayToLocaleString = nativeArrayToLocaleString
 
 func arrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	o := cx.ToObject(this)

@@ -558,12 +558,11 @@ var (
 	nativeBigIntToLocaleString = engine.RegisterNative(bigIntToLocaleString)
 )
 
-// initToLocaleString replaces Number.prototype.toLocaleString and
-// BigInt.prototype.toLocaleString with the versions of ECMA-402.
-func initToLocaleString(cx *engine.ExecutionContext) {
-	method(cx, cx.Intrinsic(storage.IntrinsicNumberPrototype), "toLocaleString", 0, nativeNumberToLocaleString)
-	method(cx, cx.Intrinsic(storage.IntrinsicBigIntPrototype), "toLocaleString", 0, nativeBigIntToLocaleString)
-}
+// NumberToLocaleString implements ECMA-402 Number.prototype.toLocaleString.
+var NumberToLocaleString = nativeNumberToLocaleString
+
+// BigIntToLocaleString implements ECMA-402 BigInt.prototype.toLocaleString.
+var BigIntToLocaleString = nativeBigIntToLocaleString
 
 func numberToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	x, ok := storage.ThisNumberValue(this)

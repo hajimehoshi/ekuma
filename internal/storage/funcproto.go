@@ -468,15 +468,15 @@ func (p *FuncProto) prepareLeaf() {
 	p.LeafKind, p.LeafValue = LeafReturnConst, v
 }
 
-// ClosurePrototype returns the prototype of the closures of p, which is a generator or async function.
-func (p *FuncProto) ClosurePrototype() *Object {
+// ClosurePrototypeIntrinsic returns the intrinsic prototype of closures of p.
+func (p *FuncProto) ClosurePrototypeIntrinsic() Intrinsic {
 	switch {
 	case p.IsGenerator && p.IsAsync:
-		return p.Realm.Intrinsics[IntrinsicAsyncGeneratorFunctionPrototype]
+		return IntrinsicAsyncGeneratorFunctionPrototype
 	case p.IsGenerator:
-		return p.Realm.Intrinsics[IntrinsicGeneratorFunctionPrototype]
+		return IntrinsicGeneratorFunctionPrototype
 	case p.IsAsync:
-		return p.Realm.Intrinsics[IntrinsicAsyncFunctionPrototype]
+		return IntrinsicAsyncFunctionPrototype
 	}
-	return p.Realm.Intrinsics[IntrinsicFunctionPrototype]
+	return IntrinsicFunctionPrototype
 }

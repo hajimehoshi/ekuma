@@ -114,14 +114,23 @@ type mailbox struct {
 	count atomic.Int32
 
 	// wake holds a token when the agent may have something to do: a waiter was posted or an
-	// interruption was requested. A blocked agent waits for it.
-	wake chan struct{}
+	// interruption was requested. A blocked agent waits for it. It is created on first wait.
+	wake atomic.Pointer[chan struct{}]
 }
 
-func newMailbox() *mailbox {
-	return &mailbox{
-		wake: make(chan struct{}, 1),
+// wakeChan returns the wakeup channel of m, creating it on first use.
+func (m *mailbox) wakeChan() <-chan struct{} {
+	if ch := m.wake.Load(); ch != nil {
+		return *ch
 	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ch := m.wake.Load(); ch != nil {
+		return *ch
+	}
+	ch := make(chan struct{}, 1)
+	m.wake.Store(&ch)
+	return ch
 }
 
 // isEmpty reports whether there are no notified waiters.
@@ -131,9 +140,11 @@ func (m *mailbox) isEmpty() bool {
 
 // poke wakes the agent if it is blocked.
 func (m *mailbox) poke() {
-	select {
-	case m.wake <- struct{}{}:
-	default:
+	if ch := m.wake.Load(); ch != nil {
+		select {
+		case *ch <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -271,6 +282,10 @@ func (cx *ExecutionContext) suspend(w *waiter, timeout float64) storage.Value {
 		defer timer.Stop()
 		expired = timer.C
 	}
+	wake := cx.mailbox.wakeChan()
+	if cx.InterruptCause.Load() != nil {
+		cx.Poll()
+	}
 	for {
 		select {
 		case <-w.Data.done:
@@ -286,7 +301,7 @@ func (cx *ExecutionContext) suspend(w *waiter, timeout float64) storage.Value {
 			}
 			// A notification came first.
 			return cx.NewString("ok")
-		case <-cx.mailbox.wake:
+		case <-wake:
 			// The posted waiters wait for the end of the wait.
 			if cx.InterruptCause.Load() != nil {
 				cx.Poll()
@@ -350,6 +365,7 @@ func (ag *agent) receiveNotifications() bool {
 // AwaitJobs waits for pending jobs, a waiter notification or a timeout. It returns
 // false if there are no jobs or waiters, or an InterruptedError if interrupted.
 func (ag *agent) AwaitJobs() (bool, error) {
+	var wake <-chan struct{}
 	for {
 		if cause := ag.InterruptCause.Load(); cause != nil {
 			return false, &InterruptedError{
@@ -362,7 +378,12 @@ func (ag *agent) AwaitJobs() (bool, error) {
 		if ag.asyncWaiters.isEmpty() {
 			return false, nil
 		}
-		if ag.awaitWake() {
+		if wake == nil {
+			// Ensure the wakeup channel exists before re-checking interrupt/mailbox state.
+			wake = ag.mailbox.wakeChan()
+			continue
+		}
+		if ag.awaitWake(wake) {
 			return true, nil
 		}
 	}
@@ -370,7 +391,7 @@ func (ag *agent) AwaitJobs() (bool, error) {
 
 // awaitWake blocks until the mailbox of ag is poked or the earliest timeout of its waiters
 // passes, and reports whether the timeout passed.
-func (ag *agent) awaitWake() bool {
+func (ag *agent) awaitWake(wake <-chan struct{}) bool {
 	var expired <-chan time.Time
 	deadline, ok := ag.asyncWaiters.earliestDeadline()
 	if ok {
@@ -386,7 +407,7 @@ func (ag *agent) awaitWake() bool {
 	case <-expired:
 		// The timer measures real time, which the clock may run behind.
 		return !deadline.After(ag.Now())
-	case <-ag.mailbox.wake:
+	case <-wake:
 		return false
 	}
 }

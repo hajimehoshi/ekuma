@@ -27,6 +27,11 @@ type RealmPart struct {
 	// GlobalLex holds the top-level let, const and class declarations.
 	GlobalLex *Object
 
+	// pendingGlobals marks built-in globals not yet materialized as slots on Global.
+	// canonicalGlobals marks built-in globals still occupying their canonical OwnKeys positions.
+	pendingGlobals   [2]uint64
+	canonicalGlobals [2]uint64
+
 	// ObjectTagStrings are results of Object.prototype.toString, by tag.
 	ObjectTagStrings map[wtf8.String]Value
 

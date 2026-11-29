@@ -30,19 +30,30 @@ var (
 )
 
 func initAsync(cx *engine.ExecutionContext) {
-	functionKindConstructor(cx, "AsyncFunction", nativeAsyncFunctionConstructor, cx.Intrinsic(storage.IntrinsicAsyncFunctionPrototype))
-	functionKindConstructor(cx, "AsyncGeneratorFunction", nativeAsyncGeneratorFunctionConstructor, cx.Intrinsic(storage.IntrinsicAsyncGeneratorFunctionPrototype))
+	objectProto := cx.Intrinsic(storage.IntrinsicObjectPrototype)
+	functionProto := cx.Intrinsic(storage.IntrinsicFunctionPrototype)
 
-	gp := cx.Intrinsic(storage.IntrinsicAsyncGeneratorPrototype)
+	asyncIterProto := cx.NewObject(objectProto)
+	cx.SetIntrinsic(storage.IntrinsicAsyncIteratorPrototype, asyncIterProto)
+	symMethod(cx, asyncIterProto, cx.WellKnownSymbol(storage.SymbolAsyncIterator), "[Symbol.asyncIterator]", 0, nativeReturnThis)
+	symMethod(cx, asyncIterProto, cx.WellKnownSymbol(storage.SymbolAsyncDispose), "[Symbol.asyncDispose]", 0, nativeAsyncIteratorAsyncDispose)
+
+	gp := cx.NewObject(asyncIterProto)
+	cx.SetIntrinsic(storage.IntrinsicAsyncGeneratorPrototype, gp)
+	af := cx.NewObject(functionProto)
+	cx.SetIntrinsic(storage.IntrinsicAsyncFunctionPrototype, af)
+	gf := cx.NewObject(functionProto)
+	cx.SetIntrinsic(storage.IntrinsicAsyncGeneratorFunctionPrototype, gf)
+
+	functionKindConstructor(cx, "AsyncFunction", nativeAsyncFunctionConstructor, af)
+	functionKindConstructor(cx, "AsyncGeneratorFunction", nativeAsyncGeneratorFunctionConstructor, gf)
+
 	method(cx, gp, "next", 1, nativeAsyncGeneratorNext)
 	method(cx, gp, "return", 1, nativeAsyncGeneratorReturn)
 	method(cx, gp, "throw", 1, nativeAsyncGeneratorThrow)
 	cx.Define(gp, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("AsyncGenerator"), storage.FlagConfigurable)
-	gf := cx.Intrinsic(storage.IntrinsicAsyncGeneratorFunctionPrototype)
 	cx.Define(gf, cx.Key(storage.KeyPrototype), storage.ObjectValue(gp), storage.FlagConfigurable)
 	cx.Define(gp, cx.Key(storage.KeyConstructor), storage.ObjectValue(gf), storage.FlagConfigurable)
-
-	method(cx, cx.Intrinsic(storage.IntrinsicArray), "fromAsync", 1, nativeArrayFromAsync)
 }
 
 func asyncFunctionConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

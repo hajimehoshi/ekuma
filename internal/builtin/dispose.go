@@ -19,8 +19,6 @@ var nativeAsyncIteratorAsyncDispose = engine.RegisterNative(asyncIteratorAsyncDi
 func initDisposableStacks(cx *engine.ExecutionContext) {
 	initDisposableStack(cx)
 	initAsyncDisposableStack(cx)
-
-	symMethod(cx, cx.Intrinsic(storage.IntrinsicAsyncIteratorPrototype), cx.WellKnownSymbol(storage.SymbolAsyncDispose), "[Symbol.asyncDispose]", 0, nativeAsyncIteratorAsyncDispose)
 }
 
 func asyncIteratorAsyncDispose(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -105,7 +103,7 @@ var nativeDisposableStackDispose = engine.RegisterNative(disposableStackDispose)
 func initDisposableStack(cx *engine.ExecutionContext) {
 	proto := cx.NewOrdinaryObject()
 	cx.SetIntrinsic(storage.IntrinsicDisposableStackPrototype, proto)
-	constructor(cx, "DisposableStack", 0, storage.IntrinsicDisposableStackPrototype, nativeDisposableStackConstructor)
+	lazyConstructor(cx, "DisposableStack", 0, storage.IntrinsicDisposableStackPrototype, nativeDisposableStackConstructor)
 
 	method(cx, proto, "adopt", 2, nativeDisposableStackAdopt)
 	method(cx, proto, "defer", 1, nativeDisposableStackDefer)
@@ -148,7 +146,7 @@ var nativeAsyncDisposableStackDisposeAsync = engine.RegisterNative(asyncDisposab
 func initAsyncDisposableStack(cx *engine.ExecutionContext) {
 	proto := cx.NewOrdinaryObject()
 	cx.SetIntrinsic(storage.IntrinsicAsyncDisposableStackPrototype, proto)
-	constructor(cx, "AsyncDisposableStack", 0, storage.IntrinsicAsyncDisposableStackPrototype, nativeAsyncDisposableStackConstructor)
+	lazyConstructor(cx, "AsyncDisposableStack", 0, storage.IntrinsicAsyncDisposableStackPrototype, nativeAsyncDisposableStackConstructor)
 
 	method(cx, proto, "adopt", 2, nativeAsyncDisposableStackAdopt)
 	method(cx, proto, "defer", 1, nativeAsyncDisposableStackDefer)

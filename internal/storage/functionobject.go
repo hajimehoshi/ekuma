@@ -291,12 +291,25 @@ func (sp *Space) IsLazyKey(key *Object) bool {
 	return key == sp.Key(KeyPrototype) || key == sp.Key(KeyName) || key == sp.Key(KeyLength) || key == sp.Key(KeyCaller) || key == sp.Key(KeyArguments)
 }
 
+// NeedsFunctionIntrinsics reports whether Materialize(o) needs %Function% intrinsics
+// that are not initialized yet.
+func (o *Object) NeedsFunctionIntrinsics() bool {
+	if o.Fn == nil || o.Fn.Materialized || o.Fn.Code == nil {
+		return false
+	}
+	c := o.Fn.Code
+	return c.LegacyCallerArguments && c.Realm.Intrinsics[IntrinsicFunctionArgumentsGetter] == nil
+}
+
 // OwnFunctionPrototypeSlot returns the own prototype slot of an ordinary function, or nil.
 func (r *RealmPart) OwnFunctionPrototypeSlot(ctor *Object, site *PropCache) *Value {
 	if ctor.Class != ClassFunction {
 		return nil
 	}
 	if ctor.flags&ObjExotic != 0 {
+		if ctor.IsLazyPrototype() || ctor.NeedsFunctionIntrinsics() {
+			return nil
+		}
 		r.Materialize(ctor)
 	}
 	p, ok := ctor.shape.Lookup(r.Key(KeyPrototype))

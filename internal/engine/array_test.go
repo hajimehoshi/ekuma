@@ -16,6 +16,9 @@ import (
 // end keeps every element in the storage of the elements, which needs no key for an index.
 func TestArrayWithLengthFilledFromEnd(t *testing.T) {
 	cx := newTestContext(t)
+	if _, err := runScript(cx, "warm", `Array`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
 	before := engine.InternedCount(cx)
 	if _, err := runScript(cx, "fill", `o = new Array(500); for (i = 499; i >= 0; i--) o[i] = i;`); err != nil {
 		t.Fatalf("runScript: %v", err)

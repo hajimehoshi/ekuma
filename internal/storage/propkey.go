@@ -42,10 +42,10 @@ func (r *RealmPart) KeyOfString(s wtf8.String) PropKey {
 	if i, ok := StringIndex(s); ok {
 		return PropKey{Idx: i}
 	}
-	if o := r.Strings.lookup(s); o != nil {
+	if o := r.lookupInterned(s); o != nil {
 		return PropKey{Key: o}
 	}
-	return PropKey{Key: r.Intern(wtf8.String(strings.Clone(string(s))))}
+	return PropKey{Key: r.Strings.add(wtf8.String(strings.Clone(string(s))), r.Shapes.String)}
 }
 
 // IndexName returns the key under which the array index i is stored in a shape.
@@ -84,7 +84,7 @@ func (sp *Space) ShortQueryKey(v Value) QueryKey {
 	if i, ok := StringIndex(s); ok {
 		return QueryKey{Idx: i}
 	}
-	if o := sp.Strings.lookup(s); o != nil {
+	if o := sp.lookupInterned(s); o != nil {
 		return QueryKey{Key: o}
 	}
 	return QueryKey{
@@ -107,7 +107,7 @@ func (sp *Space) QueryStringKey(o *Object) QueryKey {
 	if k, ok := o.ExtObject(); ok {
 		return QueryKey{Key: k}
 	}
-	if k := sp.Strings.lookup(c); k != nil {
+	if k := sp.lookupInterned(c); k != nil {
 		o.SetExtState(k)
 		return QueryKey{Key: k}
 	}

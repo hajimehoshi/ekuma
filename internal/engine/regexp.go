@@ -15,6 +15,11 @@ import (
 // regExpCacheLimit bounds the number of compiled patterns that an agent keeps.
 const regExpCacheLimit = 1024
 
+func (cx *ExecutionContext) regExpShape() *storage.Shape {
+	cx.Intrinsic(storage.IntrinsicRegExpPrototype)
+	return cx.RegExpShape()
+}
+
 // RegExpAlloc implements RegExpAlloc: it returns a RegExp object for the constructor
 // newTarget, with an own lastIndex property and no matcher yet.
 func (cx *ExecutionContext) RegExpAlloc(newTarget *storage.Object) *storage.Object {
@@ -22,7 +27,7 @@ func (cx *ExecutionContext) RegExpAlloc(newTarget *storage.Object) *storage.Obje
 	var s *storage.Shape
 	if legacy {
 		// The prototype property of %RegExp% is neither writable nor configurable.
-		s = cx.RegExpShape()
+		s = cx.regExpShape()
 	} else {
 		proto := cx.GetPrototypeFromConstructor(newTarget, storage.IntrinsicRegExpPrototype)
 		s = cx.ShapeFor(proto).With(cx.Key(storage.KeyLastIndex), storage.FlagWritable)
@@ -87,7 +92,7 @@ func (cx *ExecutionContext) compileRegExp(r bytecode.RegExp) *regexp.Regexp {
 
 // newRegExpLiteral evaluates the regular expression literal site: it returns a new RegExp object.
 func (cx *ExecutionContext) newRegExpLiteral(site *storage.RegExpSite) *storage.Object {
-	return storage.NewRegExpObject(cx.RegExpShape(), cx.regExpLiteralState(site))
+	return storage.NewRegExpObject(cx.regExpShape(), cx.regExpLiteralState(site))
 }
 
 // regExpLiteralState returns the state that the RegExp objects of the literal site share.
@@ -149,12 +154,12 @@ func (cx *ExecutionContext) resetLentRegExp(site *storage.RegExpSite) *storage.O
 	if o == nil {
 		lent := *cx.regExpLiteralState(site)
 		lent.Lent = true
-		o = storage.NewRegExpObject(cx.RegExpShape(), &lent)
+		o = storage.NewRegExpObject(cx.regExpShape(), &lent)
 		site.Lent = o
 		return o
 	}
 	// A borrower that runs script code may still hold o, but no longer uses it.
-	o.RenewRegExp(cx.RegExpShape())
+	o.RenewRegExp(cx.regExpShape())
 	return o
 }
 
@@ -184,7 +189,7 @@ func (cx *ExecutionContext) OwnRegExp(v storage.Value) storage.Value {
 		if st := o.ExtState().(*storage.RegExpState); st.Lent {
 			own := *st
 			own.Lent = false
-			return storage.Value{O: storage.NewRegExpObject(cx.RegExpShape(), &own)}
+			return storage.Value{O: storage.NewRegExpObject(cx.regExpShape(), &own)}
 		}
 	}
 	return v

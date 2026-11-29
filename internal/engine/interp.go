@@ -2211,7 +2211,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// takes no registers while the frame is checked.
 			f, first, argc := regs[b].O, int(b)+2, int(cArg)
 			if op == bytecode.OpCallCall {
-				if f != ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeCall] {
+				if f == nil || f != ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeCall] {
 					f = nil
 				} else {
 					f, first, argc = regs[b+1].O, int(b)+3, max(argc-1, 0)
@@ -3150,7 +3150,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			o.Raw().SetFlags(storage.ObjExotic)
 			o.Raw().SetShape(ag.active.realm.Shapes.Function)
 			if p.IsGenerator || p.IsAsync {
-				o.Raw().SetShape(ag.active.FunctionShapeFor(p.ClosurePrototype()))
+				o.Raw().SetShape(ag.active.FunctionShapeFor(ag.active.contextOf(p.Realm).Intrinsic(p.ClosurePrototypeIntrinsic())))
 			}
 			cur := &ag.frames[len(ag.frames)-1]
 			for j, d := range p.Upvals {
@@ -3976,7 +3976,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			goto callRegs
 		case bytecode.OpCallCall:
 			b := int(i.B)
-			if regs[b].O == ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeCall] {
+			if regs[b].O != nil && regs[b].O == ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeCall] {
 				f, callThis, firstArgReg, argc, ret, isNew, newTarget = regs[b+1].O, regs[b+2], b+3, int(i.C)-1, i.A, false, nil
 				if argc < 0 {
 					callThis, argc = storage.Undefined, 0
@@ -3989,7 +3989,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			argsReg := fp.Code[pc].A
 			pc++
 			b := int(i.B)
-			if !regs[argsReg].IsUndefined() || regs[b].O != ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] {
+			if !regs[argsReg].IsUndefined() || regs[b].O == nil || regs[b].O != ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] {
 				// Once exposed, the arguments object's length and indexed properties can change.
 				regs[b+2] = regs[i.C]
 				regs[b+3] = ag.active.forwardedArguments(argsReg)
@@ -4164,7 +4164,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 							continue
 						}
 					}
-					if fc := fnCode.ForwardCtor; fc != nil && fnCode.Realm == fp.Realm && !ag.InterruptFlag.Load() && len(ag.frames)+1 < maxFrames {
+					if fc := fnCode.ForwardCtor; fc != nil && fnCode.Realm == fp.Realm && fp.Realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] != nil && !ag.InterruptFlag.Load() && len(ag.frames)+1 < maxFrames {
 						applyFn := fp.Realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply]
 						if target, finalShape := c.ResolveForwardCtor(fc, shape, proto.O, applyFn, ag.ProtoEpoch); target != nil {
 							tCode := target.Fn.Code
@@ -5080,7 +5080,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				if validateExec && (isNew || newTarget != nil) {
 					panic("engine: construction in a call of a native function")
 				}
-				if argc == 2 && f == ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] && callThis.O == ag.active.realm.Intrinsics[storage.IntrinsicStringPrototypeConcat] {
+				if argc == 2 && f == ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] && callThis.O != nil && callThis.O == ag.active.realm.Intrinsics[storage.IntrinsicStringPrototypeConcat] {
 					arg0, arg1 := ag.stack[argBase], ag.stack[argBase+1]
 					if arg0.IsString() && arg1.IsObject() {
 						if v, ok := ag.active.ConcatASCIIStringsFromArray(arg0, arg1.O); ok {

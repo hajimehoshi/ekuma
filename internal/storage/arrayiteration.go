@@ -33,19 +33,39 @@ func (r *RealmPart) ArrayIterationPlain(o *Object) bool {
 	return o.shape == r.Shapes.Array && r.ArrayIterationUnmodified(r)
 }
 
+// uninitializedArrayIterNext is the zero Value pointed to by arrayIterCache.NextRef while
+// %ArrayIteratorPrototype% has not been initialized yet (so IntrinsicArrayIteratorPrototypeNext
+// is also nil). Once %ArrayIteratorPrototype% initializes, the intrinsic becomes non-nil and
+// cached pointer comparisons fail immediately.
+var uninitializedArrayIterNext Value
+
 // ArrayIterationUnmodified reports whether %Array.prototype%[@@iterator] and
 // %ArrayIteratorPrototype%.next are the original functions.
 func (sp *Space) ArrayIterationUnmodified(r *RealmPart) bool {
 	c := &r.ArrayIter
 	if c.Epoch != sp.ProtoEpoch || !c.checked {
-		iter := r.LookupDataSlot(r.Intrinsics[IntrinsicArrayPrototype], sp.WellKnownSymbol(SymbolIterator))
-		next := r.LookupDataSlot(r.Intrinsics[IntrinsicArrayIteratorPrototype], sp.Key(KeyNext))
+		arrayProto := r.Intrinsics[IntrinsicArrayPrototype]
+		arrayIterProto := r.Intrinsics[IntrinsicArrayIteratorPrototype]
 		c.IterRef, c.NextRef = nil, nil
-		if iter.Holder != nil && next.Holder != nil {
+		if arrayProto.IsLazyPrototype() {
+			sp.markPrototype(arrayProto)
+			c.IterRef = &uninitializedArrayIterNext
+		} else if iter := r.LookupDataSlot(arrayProto, sp.WellKnownSymbol(SymbolIterator)); iter.Holder != nil && r.Intrinsics[IntrinsicArrayPrototypeValues] != nil {
 			c.IterRef = &iter.Holder.slots[iter.slot]
-			c.NextRef = &next.Holder.slots[next.slot]
 		}
-		c.NoReturn = sp.NoArrayIteratorReturn(r.Intrinsics[IntrinsicArrayIteratorPrototype])
+		if arrayIterProto == nil {
+			if c.IterRef != nil {
+				c.NextRef = &uninitializedArrayIterNext
+			}
+			c.NoReturn = sp.NoArrayIteratorReturn(r.Intrinsics[IntrinsicObjectPrototype])
+		} else {
+			if next := r.LookupDataSlot(arrayIterProto, sp.Key(KeyNext)); next.Holder != nil && c.IterRef != nil {
+				c.NextRef = &next.Holder.slots[next.slot]
+			} else {
+				c.IterRef = nil
+			}
+			c.NoReturn = sp.NoArrayIteratorReturn(arrayIterProto)
+		}
 		c.checked = true
 		c.Epoch = sp.ProtoEpoch
 	}
@@ -62,7 +82,7 @@ func (sp *Space) NoArrayIteratorReturn(proto *Object) bool {
 	key := sp.Key(KeyReturn)
 	for p := proto; p != nil; p = p.shape.Proto {
 		sp.markPrototype(p)
-		if _, ok := p.getOwn(key); ok || p.flags&ObjExotic != 0 {
+		if _, ok := p.getOwn(key); ok || p.flags&ObjExotic != 0 && !p.IsLazyPrototype() {
 			return false
 		}
 	}

@@ -267,8 +267,16 @@ func CorruptCaches(f storage.Value) {
 
 // BuiltinHolders returns the objects that have got a property since the creation of the built-in
 // objects of cx started. It is empty once their creation has ended.
+// BuiltinHolders returns the built-in objects created so far in the current StartBuiltins block.
 func BuiltinHolders(cx *ExecutionContext) []*storage.Object {
 	return slices.Clone(cx.Builtins.Objects)
+}
+
+// InitAllBuiltins initializes all lazy built-in families of cx.
+func InitAllBuiltins(cx *ExecutionContext) {
+	for f := storage.BuiltinFamily(1); f < storage.FamilyCount; f++ {
+		cx.initBuiltinFamily(f)
+	}
 }
 
 // RunningFunction returns the innermost running function written in JavaScript, or undefined.

@@ -87,6 +87,9 @@ func TestStackReleased(t *testing.T) {
 		return
 	}
 	fresh, _ := engine.NewExecutionContext(nil)
+	if _, err := runScript(fresh, "fresh", `1`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
 	if want := engine.StackSize(fresh); got < want {
 		t.Errorf("got %d stack slots, want at least %d as a new stack has", got, want)
 	}

@@ -111,12 +111,6 @@ func appendToGroup(cx *engine.ExecutionContext, g *storage.Object, v storage.Val
 	cx.CreateDataPropertyOrThrow(g, bigKey(cx, cx.LengthOfArrayLike(g)), v)
 }
 
-func initMapAndSet(cx *engine.ExecutionContext) {
-	initMap(cx)
-	initSet(cx)
-	initObjectGroupBy(cx)
-}
-
 // The kernels of the methods are the methods for a Map object.
 var (
 	nativeMapConstructor = engine.RegisterNative(mapConstructor)
@@ -152,8 +146,9 @@ var (
 )
 
 func initMap(cx *engine.ExecutionContext) {
-	proto := cx.Intrinsic(storage.IntrinsicMapPrototype)
-	ctor := constructor(cx, "Map", 0, storage.IntrinsicMapPrototype, nativeMapConstructor)
+	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(storage.IntrinsicMapPrototype, proto)
+	ctor := lazyConstructor(cx, "Map", 0, storage.IntrinsicMapPrototype, nativeMapConstructor)
 	speciesGetter(cx, ctor)
 	method(cx, ctor, "groupBy", 2, nativeMapGroupBy)
 
@@ -438,8 +433,9 @@ var (
 )
 
 func initSet(cx *engine.ExecutionContext) {
-	proto := cx.Intrinsic(storage.IntrinsicSetPrototype)
-	ctor := constructor(cx, "Set", 0, storage.IntrinsicSetPrototype, nativeSetConstructor)
+	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(storage.IntrinsicSetPrototype, proto)
+	ctor := lazyConstructor(cx, "Set", 0, storage.IntrinsicSetPrototype, nativeSetConstructor)
 	speciesGetter(cx, ctor)
 
 	add := method(cx, proto, "add", 1, nativeSetAdd)
@@ -714,10 +710,6 @@ func setIterationNative(name string, kind quiet.IterationKind) engine.NativeFunc
 
 // nativeObjectGroupBy is Object.groupBy.
 var nativeObjectGroupBy = engine.RegisterNative(objectGroupBy)
-
-func initObjectGroupBy(cx *engine.ExecutionContext) {
-	method(cx, cx.Intrinsic(storage.IntrinsicObject), "groupBy", 2, nativeObjectGroupBy)
-}
 
 func objectGroupBy(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	var keys []storage.PropKey

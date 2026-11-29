@@ -142,7 +142,7 @@ func initIteratorHelpers(cx *engine.ExecutionContext) {
 	ctor := cx.NewNativeConstructor("Iterator", 0, nativeIteratorConstructor)
 	cx.SetIntrinsic(storage.IntrinsicIterator, ctor)
 	cx.DefineConstructorPrototype(ctor, storage.IntrinsicIteratorPrototype)
-	cx.Define(cx.GlobalObject().Object(), cx.Intern("Iterator"), storage.ObjectValue(ctor), storage.FlagsHidden)
+	cx.FillBuiltinGlobal("Iterator", storage.ObjectValue(ctor))
 
 	// The properties that Iterator.prototype had in earlier editions are accessors whose setters
 	// ignore the prototype.

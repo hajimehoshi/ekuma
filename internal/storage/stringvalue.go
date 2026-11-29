@@ -64,7 +64,7 @@ func (r *RealmPart) NewString(s wtf8.String) Value {
 // SharedString returns the string s as a value that may be the same object as a property key
 // with the same contents.
 func (r *RealmPart) SharedString(s wtf8.String) Value {
-	if o := r.Strings.lookup(s); o != nil {
+	if o := r.lookupInterned(s); o != nil {
 		return ObjectValue(o)
 	}
 	return r.NewString(s)

@@ -444,8 +444,9 @@ var (
 )
 
 func initRegExp(cx *engine.ExecutionContext) {
-	proto := cx.Intrinsic(storage.IntrinsicRegExpPrototype)
-	ctor := constructor(cx, "RegExp", 2, storage.IntrinsicRegExpPrototype, nativeRegExpConstructor)
+	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(storage.IntrinsicRegExpPrototype, proto)
+	ctor := lazyConstructor(cx, "RegExp", 2, storage.IntrinsicRegExpPrototype, nativeRegExpConstructor)
 	cx.SetIntrinsic(storage.IntrinsicRegExp, ctor)
 	cx.DefineAccessor(ctor, cx.WellKnownSymbol(storage.SymbolSpecies), cx.NewNative("get [Symbol.species]", 0, nativeReturnThis), nil, storage.FlagConfigurable)
 

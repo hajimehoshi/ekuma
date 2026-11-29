@@ -15,17 +15,11 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// Install defines the Intl namespace in the realm of cx.
-func Install(cx *engine.ExecutionContext) {
+// InstallNamespace defines the lazy Intl namespace in the realm of cx.
+func InstallNamespace(cx *engine.ExecutionContext) {
 	ns := cx.NewLazyObject(cx.Intrinsic(storage.IntrinsicObjectPrototype), initNamespace)
 	cx.SetIntrinsic(storage.IntrinsicIntl, ns)
-	cx.Define(cx.GlobalObject().Object(), cx.Intern("Intl"), storage.ObjectValue(ns), storage.FlagsHidden)
-	initToLocaleString(cx)
-	initDateToLocaleString(cx)
-	initTemporalToLocaleString(cx)
-	initLocaleCompare(cx)
-	initLocaleCase(cx)
-	initArrayToLocaleString(cx)
+	cx.FillBuiltinGlobal("Intl", storage.ObjectValue(ns))
 }
 
 var (

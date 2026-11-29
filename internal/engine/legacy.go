@@ -53,6 +53,7 @@ func (cx *ExecutionContext) callArguments(i int) *storage.Object {
 	for _, v := range params {
 		v.Seal()
 	}
+	cx.Intrinsic(storage.IntrinsicArrayPrototypeValues)
 	o := cx.NewArgumentsObject(params, cx.extraArgs(fr))
 	cx.Add(o, cx.Key(storage.KeyCallee), storage.Value{O: fr.cl}, storage.FlagsHidden)
 	return o

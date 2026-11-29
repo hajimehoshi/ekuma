@@ -66,6 +66,8 @@ var protoReads = useCounts{
 		"realmPart.regExpShape":       1,
 		"realmPart.densify":           1,
 		"space.endLazy":               1,
+		"space.endLazyPrototype":      1,
+		"space.markLazyPrototype":     1,
 		"space.setProto":              1,
 	},
 }

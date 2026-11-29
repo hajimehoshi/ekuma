@@ -338,7 +338,7 @@ var (
 
 func initArray(cx *engine.ExecutionContext) {
 	proto := cx.Intrinsic(storage.IntrinsicArrayPrototype)
-	ctor := constructor(cx, "Array", 1, storage.IntrinsicArrayPrototype, nativeArrayConstructor)
+	ctor := lazyConstructor(cx, "Array", 1, storage.IntrinsicArrayPrototype, nativeArrayConstructor)
 	cx.SetIntrinsic(storage.IntrinsicArray, ctor)
 	speciesGetter := cx.NewNative("get [Symbol.species]", 0, nativeReturnThis)
 	cx.SetIntrinsic(storage.IntrinsicArraySpeciesGetter, speciesGetter)
@@ -347,6 +347,7 @@ func initArray(cx *engine.ExecutionContext) {
 	method(cx, ctor, "isArray", 1, nativeArrayIsArray)
 	method(cx, ctor, "of", 0, nativeArrayOf)
 	method(cx, ctor, "from", 1, nativeArrayFrom)
+	method(cx, ctor, "fromAsync", 1, nativeArrayFromAsync)
 
 	cx.SetIntrinsic(storage.IntrinsicArrayPrototypePush, method(cx, proto, "push", 1, nativeArrayPush))
 	cx.SetIntrinsic(storage.IntrinsicArrayPrototypePop, method(cx, proto, "pop", 0, nativeArrayPop))
@@ -1209,7 +1210,11 @@ var (
 // and Symbol.unscopables on Array.prototype.
 func initArrayAdditions(cx *engine.ExecutionContext, proto *storage.Object) {
 	method(cx, proto, "copyWithin", 2, nativeArrayCopyWithin)
-	method(cx, proto, "toLocaleString", 0, nativeArrayToLocaleString)
+	toLocaleString := nativeArrayToLocaleString
+	if intlHooks.ArrayToLocaleString != (storage.Native{}) {
+		toLocaleString = intlHooks.ArrayToLocaleString
+	}
+	method(cx, proto, "toLocaleString", 0, toLocaleString)
 	method(cx, proto, "toReversed", 0, nativeArrayToReversed)
 	method(cx, proto, "toSorted", 1, nativeArrayToSorted)
 	method(cx, proto, "toSpliced", 2, nativeArrayToSpliced)

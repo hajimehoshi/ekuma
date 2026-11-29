@@ -12,6 +12,22 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
+// SetBuiltinInitializer registers the lazy initializer for built-in families of cx.
+// The initializer must run without calling guest or host code.
+func (cx *ExecutionContext) SetBuiltinInitializer(init func(*ExecutionContext, storage.BuiltinFamily)) {
+	cx.realm.builtinInit = init
+}
+
+// ReserveBuiltinGlobal reserves the position of a global property belonging to family.
+func (cx *ExecutionContext) ReserveBuiltinGlobal(name wtf8.String, family storage.BuiltinFamily) {
+	cx.ReserveGlobal(cx.Intern(name), family)
+}
+
+// FillBuiltinGlobal installs a built-in global value if the reserved property is still pending.
+func (cx *ExecutionContext) FillBuiltinGlobal(name wtf8.String, v storage.Value) {
+	cx.FillPendingGlobal(cx.Intern(name), v)
+}
+
 // SetBinaryInitializer registers the initializer for the binary built-ins of cx.
 // The initializer must run without calling guest or host code.
 func (cx *ExecutionContext) SetBinaryInitializer(init func(*ExecutionContext)) {
@@ -20,7 +36,7 @@ func (cx *ExecutionContext) SetBinaryInitializer(init func(*ExecutionContext)) {
 
 // ReserveBinaryGlobal reserves the position of a binary constructor on the global object.
 func (cx *ExecutionContext) ReserveBinaryGlobal(name wtf8.String) {
-	cx.ReserveGlobal(cx.Intern(name))
+	cx.ReserveGlobal(cx.Intern(name), storage.FamilyBinary)
 }
 
 // FillBinaryGlobal installs a binary constructor if the reserved property is still pending.
@@ -28,16 +44,91 @@ func (cx *ExecutionContext) FillBinaryGlobal(name wtf8.String, ctor *storage.Obj
 	cx.FillPendingGlobal(cx.Intern(name), storage.ObjectValue(ctor))
 }
 
-func (cx *ExecutionContext) initializeBinaryBuiltins() {
-	if init := cx.realm.initBinaryBuiltins; init != nil {
+// EnableLazyGlobals marks all standard built-in globals of cx's realm for on-demand creation.
+func (cx *ExecutionContext) EnableLazyGlobals(includeIntl bool) {
+	cx.realmPart.EnableLazyGlobals(includeIntl)
+}
+
+// MarkCorePrototypesLazy marks the core built-in prototypes of cx's realm as lazy so their
+// own methods are populated on first property access or constructor use.
+func (cx *ExecutionContext) MarkCorePrototypesLazy() {
+	r := cx.realm
+	cx.MarkLazyPrototype(r.Intrinsics[storage.IntrinsicObjectPrototype])
+	cx.MarkLazyPrototype(r.Intrinsics[storage.IntrinsicFunctionPrototype])
+	cx.MarkLazyPrototype(r.Intrinsics[storage.IntrinsicArrayPrototype])
+	cx.MarkLazyPrototype(r.Intrinsics[storage.IntrinsicStringPrototype])
+	if np := r.Intrinsics[storage.IntrinsicNumberPrototype]; np != nil {
+		cx.MarkLazyPrototype(np)
+	}
+}
+
+func (cx *ExecutionContext) endLazyPrototypeForFamily(f storage.BuiltinFamily) {
+	r := cx.realm
+	switch f {
+	case storage.FamilyObject:
+		cx.EndLazyPrototype(r.Intrinsics[storage.IntrinsicObjectPrototype], storage.OrdinaryRoot)
+	case storage.FamilyFunction:
+		cx.EndLazyPrototype(r.Intrinsics[storage.IntrinsicFunctionPrototype], storage.LazyFunctionRoot)
+	case storage.FamilyArray:
+		cx.EndLazyPrototype(r.Intrinsics[storage.IntrinsicArrayPrototype], storage.ArrayRoot)
+	case storage.FamilyString:
+		cx.EndLazyPrototype(r.Intrinsics[storage.IntrinsicStringPrototype], storage.OrdinaryRoot)
+	case storage.FamilyNumber:
+		if np := r.Intrinsics[storage.IntrinsicNumberPrototype]; np != nil {
+			cx.EndLazyPrototype(np, storage.OrdinaryRoot)
+		}
+	}
+}
+
+func (cx *ExecutionContext) initLazyPrototype(o *storage.Object) {
+	rcx := cx.contextOf(o.CreationRealm())
+	r := rcx.realm
+	switch o {
+	case r.Intrinsics[storage.IntrinsicObjectPrototype]:
+		rcx.initBuiltinFamily(storage.FamilyObject)
+	case r.Intrinsics[storage.IntrinsicFunctionPrototype]:
+		rcx.initBuiltinFamily(storage.FamilyFunction)
+	case r.Intrinsics[storage.IntrinsicArrayPrototype]:
+		rcx.initBuiltinFamily(storage.FamilyArray)
+	case r.Intrinsics[storage.IntrinsicStringPrototype]:
+		rcx.initBuiltinFamily(storage.FamilyString)
+	case r.Intrinsics[storage.IntrinsicNumberPrototype]:
+		rcx.initBuiltinFamily(storage.FamilyNumber)
+	}
+}
+
+func (cx *ExecutionContext) initBuiltinFamily(f storage.BuiltinFamily) {
+	if f == storage.FamilyNone {
+		return
+	}
+	bit := uint64(1) << f
+	if cx.realm.builtinInited&bit != 0 {
+		return
+	}
+	if f == storage.FamilyBinary && cx.realm.initBinaryBuiltins != nil {
+		init := cx.realm.initBinaryBuiltins
 		cx.realm.initBinaryBuiltins = nil
+		cx.realm.builtinInited |= bit
 		if cx.StartBuiltins() {
 			defer cx.FinishBuiltins()
 		}
 		cx.Run(func() {
 			init(cx)
 		})
+		return
 	}
+	init := cx.realm.builtinInit
+	if init == nil {
+		return
+	}
+	cx.realm.builtinInited |= bit
+	cx.endLazyPrototypeForFamily(f)
+	if cx.StartBuiltins() {
+		defer cx.FinishBuiltins()
+	}
+	cx.Run(func() {
+		init(cx, f)
+	})
 }
 
 // Intrinsic returns the intrinsic object identified by id in cx's realm, or nil if unavailable.
@@ -45,12 +136,12 @@ func (cx *ExecutionContext) Intrinsic(id storage.Intrinsic) *storage.Object {
 	if o := cx.realmPart.Intrinsic(id); o != nil {
 		return o
 	}
-	return cx.initializeBinaryIntrinsic(id)
+	return cx.initIntrinsic(id)
 }
 
-func (cx *ExecutionContext) initializeBinaryIntrinsic(id storage.Intrinsic) *storage.Object {
-	if id.IsBinary() {
-		cx.initializeBinaryBuiltins()
+func (cx *ExecutionContext) initIntrinsic(id storage.Intrinsic) *storage.Object {
+	if f := id.Family(); f != storage.FamilyNone {
+		cx.initBuiltinFamily(f)
 		return cx.realmPart.Intrinsic(id)
 	}
 	return nil

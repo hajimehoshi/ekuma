@@ -112,7 +112,7 @@ var (
 
 func initAtomics(cx *engine.ExecutionContext) {
 	atomics := cx.NewLazyObject(cx.Intrinsic(storage.IntrinsicObjectPrototype), initAtomicsProperties)
-	cx.Define(cx.GlobalObject().Object(), cx.Intern("Atomics"), storage.ObjectValue(atomics), storage.FlagsHidden)
+	cx.FillBuiltinGlobal("Atomics", storage.ObjectValue(atomics))
 }
 
 func initAtomicsProperties(cx *engine.ExecutionContext, atomics *storage.Object) {

@@ -131,7 +131,8 @@ func (o *Object) FreezeLength() {
 // looking for one runs no JavaScript. It says nothing about o itself.
 func (o *Object) InheritsNoIndex() bool {
 	for h := o.shape.Proto; h != nil; h = h.shape.Proto {
-		if h.ElemCount() != 0 || h.flags&(ObjSparse|ObjExotic) != 0 || h.Class != ClassObject && h.Class != ClassArray && h.Class != ClassFunction {
+		if h.ElemCount() != 0 || h.flags&ObjSparse != 0 || (h.flags&ObjExotic != 0 && !h.IsLazyPrototype()) ||
+			h.Class != ClassObject && h.Class != ClassArray && h.Class != ClassFunction {
 			return false
 		}
 	}

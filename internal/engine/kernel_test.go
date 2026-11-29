@@ -98,6 +98,7 @@ func newKernelTest(t *testing.T) *kernelTest {
 	k := &kernelTest{}
 	var holders []*storage.Object
 	recordBuiltins = func(cx *engine.ExecutionContext) {
+		engine.InitAllBuiltins(cx)
 		holders = engine.BuiltinHolders(cx)
 	}
 	defer func() {

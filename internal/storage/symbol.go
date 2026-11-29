@@ -41,6 +41,9 @@ func (sp *Space) RegisteredSymbol(key wtf8.String) *Object {
 	if s, ok := sp.SymbolRegistry[key]; ok {
 		return s
 	}
+	if sp.SymbolRegistry == nil {
+		sp.SymbolRegistry = map[wtf8.String]*Object{}
+	}
 	s := sp.NewSymbol(key, true)
 	sp.SymbolRegistry[key] = s
 	return s

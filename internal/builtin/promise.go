@@ -379,8 +379,9 @@ var (
 )
 
 func initPromise(cx *engine.ExecutionContext) {
-	proto := cx.Intrinsic(storage.IntrinsicPromisePrototype)
-	ctor := constructor(cx, "Promise", 1, storage.IntrinsicPromisePrototype, nativePromiseConstructor)
+	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(storage.IntrinsicPromisePrototype, proto)
+	ctor := lazyConstructor(cx, "Promise", 1, storage.IntrinsicPromisePrototype, nativePromiseConstructor)
 	cx.SetIntrinsic(storage.IntrinsicPromise, ctor)
 	speciesGetter(cx, ctor)
 

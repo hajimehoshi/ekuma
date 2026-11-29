@@ -96,11 +96,25 @@ func (cx *ExecutionContext) queryMissing(o *storage.Object, k storage.QueryKey) 
 func (cx *ExecutionContext) QueryOwnProperty(o *storage.Object, k storage.QueryKey) bool {
 	if k.Missing() {
 		if !o.DelegatesPropertyAccess() {
+			if o.Pinned&storage.PinnedGlobalSlots != 0 {
+				if r := o.CreationRealm(); r != nil && o == r.Global {
+					_, _, ok := r.PendingBuiltinGlobal(k.Key)
+					return ok
+				}
+			}
 			return false
 		}
 	} else if k.Key != nil && o.Shape().Family == storage.OrdinaryRoot {
-		_, ok := o.Shape().Lookup(k.Key)
-		return ok
+		if _, ok := o.Shape().Lookup(k.Key); ok {
+			return true
+		}
+		if o.Pinned&storage.PinnedGlobalSlots != 0 {
+			if r := o.CreationRealm(); r != nil && o == r.Global {
+				_, _, ok := r.PendingBuiltinGlobal(k.Key)
+				return ok
+			}
+		}
+		return false
 	}
 	return cx.HasOwnProperty(o, cx.propKey(k))
 }
@@ -114,26 +128,46 @@ func (cx *ExecutionContext) getMissing(v storage.Value, k storage.QueryKey) (sto
 	return cx.getNamed(v, cx.propKey(k).Key, nil)
 }
 
+// materializeFunction materializes the initial properties of function o, initializing %Function%
+// intrinsics first if o is a sloppy function that needs caller/arguments getters.
+func (cx *ExecutionContext) materializeFunction(o *storage.Object) {
+	if o.NeedsFunctionIntrinsics() {
+		cx.contextOf(o.Fn.Code.Realm).initBuiltinFamily(storage.FamilyFunction)
+	}
+	cx.Materialize(o)
+}
+
 // resolve prepares the exotic object o for an operation on its named properties.
 func (cx *ExecutionContext) resolve(o *storage.Object) {
-	if o.Fn != nil && !o.Fn.Materialized {
-		cx.Materialize(o)
-		return
-	}
 	if o.Class == storage.ClassLazy {
 		cx.InitLazyObject(o)
+		return
+	}
+	if o.IsLazyPrototype() {
+		cx.initLazyPrototype(o)
+		return
+	}
+	if o.Fn != nil && !o.Fn.Materialized {
+		cx.materializeFunction(o)
 	}
 }
 
 // resolveForKey materializes the own properties needed for key.
 func (cx *ExecutionContext) resolveForKey(o *storage.Object, key *storage.Object) {
-	if o.Class != storage.ClassLazy {
-		if o.Fn != nil && key != nil && cx.IsLazyKey(key) {
-			cx.Materialize(o)
-		}
+	if o.Class == storage.ClassLazy {
+		cx.InitLazyObject(o)
 		return
 	}
-	cx.InitLazyObject(o)
+	if o.IsLazyPrototype() {
+		if r := o.CreationRealm(); r != nil && o == r.Intrinsics[storage.IntrinsicObjectPrototype] && !storage.IsObjectPrototypeKey(key) {
+			return
+		}
+		cx.initLazyPrototype(o)
+		return
+	}
+	if o.Fn != nil && key != nil && cx.IsLazyKey(key) {
+		cx.materializeFunction(o)
+	}
 }
 
 // NewLazyObject returns an ordinary object with prototype proto. The first operation that
@@ -260,14 +294,14 @@ func (cx *ExecutionContext) getNamed(v storage.Value, key *storage.Object, c *st
 func (cx *ExecutionContext) readNamedSlot(start, holder *storage.Object, p storage.Prop, c *storage.PropCache) (storage.Value, *storage.Object) {
 	val, getter := cx.space.ReadNamedSlot(start, holder, p, c)
 	if val.IsPendingGlobal() {
-		cx.contextOf(holder.CreationRealm()).initializeBinaryBuiltins()
+		cx.contextOf(holder.CreationRealm()).initBuiltinFamily(val.PendingGlobalFamily())
 		return cx.space.ReadNamedSlot(start, holder, p, c)
 	}
 	return val, getter
 }
 
-func (cx *ExecutionContext) readPendingGlobal(holder *storage.Object, p storage.Prop) storage.Value {
-	cx.contextOf(holder.CreationRealm()).initializeBinaryBuiltins()
+func (cx *ExecutionContext) readPendingGlobal(holder *storage.Object, p storage.Prop, family storage.BuiltinFamily) storage.Value {
+	cx.contextOf(holder.CreationRealm()).initBuiltinFamily(family)
 	return holder.SlotValue(p)
 }
 
@@ -473,6 +507,20 @@ func (cx *ExecutionContext) getOwnProperty(o *storage.Object, k storage.PropKey,
 	}
 	p, ok := o.Shape().Lookup(name)
 	if !ok {
+		if o.Pinned&storage.PinnedGlobalSlots != 0 {
+			if r := o.CreationRealm(); r != nil && o == r.Global {
+				if spec, id, pending := r.PendingBuiltinGlobal(name); pending {
+					if !resolvePending {
+						return storage.DataDesc(r.BuiltinGlobalInitialValue(id), spec.Flags), true
+					}
+					p, val := r.MaterializePendingGlobalSlot(id, name)
+					if val.IsPendingGlobal() {
+						val = cx.readPendingGlobal(o, p, spec.Family)
+					}
+					return storage.DataDesc(val, p.Flags), true
+				}
+			}
+		}
 		return storage.PropDesc{}, false
 	}
 	if p.Flags&storage.FlagAccessor != 0 {
@@ -480,7 +528,7 @@ func (cx *ExecutionContext) getOwnProperty(o *storage.Object, k storage.PropKey,
 	}
 	val := o.SlotValue(p)
 	if resolvePending && val.IsPendingGlobal() {
-		val = cx.readPendingGlobal(o, p)
+		val = cx.readPendingGlobal(o, p, val.PendingGlobalFamily())
 	}
 	return storage.DataDesc(val, p.Flags), true
 }
@@ -492,8 +540,16 @@ func (cx *ExecutionContext) HasOwnProperty(o *storage.Object, k storage.PropKey)
 			return o.HasElementAt(k.Idx)
 		}
 	} else if o.Shape().Family == storage.OrdinaryRoot {
-		_, ok := o.Shape().Lookup(k.Key)
-		return ok
+		if _, ok := o.Shape().Lookup(k.Key); ok {
+			return true
+		}
+		if o.Pinned&storage.PinnedGlobalSlots != 0 {
+			if r := o.CreationRealm(); r != nil && o == r.Global {
+				_, _, ok := r.PendingBuiltinGlobal(k.Key)
+				return ok
+			}
+		}
+		return false
 	}
 	_, ok := cx.getOwnProperty(o, k, false)
 	return ok
@@ -542,7 +598,9 @@ func (cx *ExecutionContext) getProp(o *storage.Object, k storage.PropKey, receiv
 				}
 				return v
 			}
-			continue
+			if h.Pinned&storage.PinnedGlobalSlots == 0 {
+				continue
+			}
 		}
 		if h.Class == storage.ClassProxy {
 			return cx.proxyGet(h, k, receiver)
@@ -638,7 +696,7 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 		c = nil
 	} else if o.Shape().Family == storage.LazyFunctionRoot {
 		// The initial properties of a function precede every property that a store adds.
-		cx.Materialize(o)
+		cx.materializeFunction(o)
 	}
 	r := cx.Lookup(start, key)
 	switch r.Kind {
@@ -840,9 +898,9 @@ func (cx *ExecutionContext) defineOwnProperty(o *storage.Object, k storage.PropK
 		if o.Kind == storage.KindArray && k.Key == nil && k.Idx >= o.Length() && o.Flags()&storage.ObjFrozenLength != 0 {
 			return false
 		}
-		if o.Flags()&storage.ObjExotic != 0 && o.Fn != nil {
-			// The initial properties of a function precede every property that is defined later.
-			cx.Materialize(o)
+		if o.Flags()&storage.ObjExotic != 0 {
+			// The initial properties of a function or lazy prototype precede every property that is defined later.
+			cx.resolve(o)
 		}
 		var val storage.Value
 		var flags uint8
@@ -960,7 +1018,29 @@ func (cx *ExecutionContext) DeleteProp(o *storage.Object, k storage.PropKey) boo
 		return false
 	}
 	p, ok := o.Shape().Lookup(k.Key)
-	return !ok || cx.deleteOwnSlot(o, k.Key, p)
+	if !ok {
+		if o.Pinned&storage.PinnedGlobalSlots != 0 {
+			if r := o.CreationRealm(); r != nil && o == r.Global {
+				if spec, id, pending := r.PendingBuiltinGlobal(k.Key); pending {
+					if spec.Flags&storage.FlagConfigurable == 0 {
+						return false
+					}
+					r.ClearCanonicalGlobalID(id)
+					return true
+				}
+			}
+		}
+		return true
+	}
+	if !cx.deleteOwnSlot(o, k.Key, p) {
+		return false
+	}
+	if o.Pinned&storage.PinnedGlobalSlots != 0 {
+		if r := o.CreationRealm(); r != nil && o == r.Global {
+			r.ClearCanonicalGlobal(k.Key)
+		}
+	}
+	return true
 }
 
 func (cx *ExecutionContext) deleteOwnSlot(o *storage.Object, key *storage.Object, p storage.Prop) bool {
@@ -1014,6 +1094,13 @@ func (cx *ExecutionContext) OwnKeys(o *storage.Object) []storage.PropKey {
 	if o.Kind == storage.KindArray {
 		keys = append(keys, storage.NamedKey(cx.Key(storage.KeyLength)))
 	}
+	var globalRealm *storage.RealmPart
+	if o.Pinned&storage.PinnedGlobalSlots != 0 {
+		if r := o.CreationRealm(); r != nil && o == r.Global && r.HasCanonicalGlobals() {
+			globalRealm = r
+			keys = r.AppendCanonicalGlobalKeys(keys)
+		}
+	}
 	for j, k := range names {
 		cx.pollAt(j)
 		if k.Kind != storage.KindString {
@@ -1023,6 +1110,9 @@ func (cx *ExecutionContext) OwnKeys(o *storage.Object) []storage.PropKey {
 			if _, ok := k.KnownArrayIndex(); ok {
 				continue
 			}
+		}
+		if globalRealm != nil && globalRealm.IsCanonicalBuiltinGlobal(k) {
+			continue
 		}
 		keys = append(keys, storage.NamedKey(k))
 	}
@@ -1095,6 +1185,11 @@ func (cx *ExecutionContext) PreventExtensions(o *storage.Object) bool {
 	if o.Flags()&storage.ObjNotExtensible == 0 {
 		if o.Flags()&storage.ObjExotic != 0 {
 			cx.resolve(o)
+		}
+		if o.Pinned&storage.PinnedGlobalSlots != 0 {
+			if r := o.CreationRealm(); r != nil && o == r.Global {
+				r.FlushPendingGlobals()
+			}
 		}
 		o.MakeNonExtensible()
 	}
@@ -1201,7 +1296,7 @@ func (cx *ExecutionContext) appendElemKeys(keys []storage.PropKey, o *storage.Ob
 // EnumerableOwnKeys implements EnumerableOwnProperties with the kind key.
 // It appends the keys to keys and returns the extended slice.
 func (cx *ExecutionContext) EnumerableOwnKeys(o *storage.Object, keys []storage.PropKey) []storage.PropKey {
-	if o.Flags()&storage.ObjExotic != 0 && (o.Fn != nil || o.Class == storage.ClassLazy) {
+	if o.Flags()&storage.ObjExotic != 0 {
 		cx.resolve(o)
 	}
 	if cx.InterruptFlag.Load() {

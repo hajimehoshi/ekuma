@@ -648,8 +648,8 @@ func compareResult(c int) storage.Value {
 	return storage.Number(float64(c))
 }
 
-// initTemporal defines the Temporal namespace and Date.prototype.toTemporalInstant. The
-// contents of the namespace are created when they are first needed.
+// initTemporal defines the Temporal namespace. The contents of the namespace are created
+// when they are first needed.
 func initTemporal(cx *engine.ExecutionContext) {
 	ns := cx.NewLazyObject(cx.Intrinsic(storage.IntrinsicObjectPrototype), func(cx *engine.ExecutionContext, ns *storage.Object) {
 		cx.Define(ns, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Temporal"), storage.FlagConfigurable)
@@ -662,11 +662,12 @@ func initTemporal(cx *engine.ExecutionContext) {
 		initTemporalPlainMonthDay(cx, ns)
 		initTemporalZonedDateTime(cx, ns)
 		initTemporalNow(cx, ns)
+		if intlHooks.InitTemporalLocale != nil {
+			intlHooks.InitTemporalLocale(cx, ns)
+		}
 	})
 	cx.SetIntrinsic(storage.IntrinsicTemporal, ns)
-	cx.Define(cx.GlobalObject().Object(), cx.Intern("Temporal"), storage.ObjectValue(ns), storage.FlagsHidden)
-
-	method(cx, cx.Intrinsic(storage.IntrinsicDatePrototype), "toTemporalInstant", 0, nativeDateToTemporalInstant)
+	cx.FillBuiltinGlobal("Temporal", storage.ObjectValue(ns))
 }
 
 var nativeDateToTemporalInstant = engine.RegisterNative(temporalNative(dateToTemporalInstant))

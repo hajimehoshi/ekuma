@@ -18,25 +18,43 @@ const (
 	FlagsHidden = FlagWritable | FlagConfigurable
 )
 
-var pendingGlobal = Value{
-	O: NewMarker(nil),
+var pendingGlobalMarker = NewMarker(nil)
+
+// PendingGlobal returns a marker value for an uninitialized global property of family.
+func PendingGlobal(family BuiltinFamily) Value {
+	return Value{
+		N: float64(family),
+		O: pendingGlobalMarker,
+	}
 }
 
 // IsPendingGlobal reports whether v marks an uninitialized global property.
 func (v Value) IsPendingGlobal() bool {
-	return v.O == pendingGlobal.O
+	return v.O == pendingGlobalMarker
+}
+
+// PendingGlobalFamily returns the built-in family of a pending global marker.
+func (v Value) PendingGlobalFamily() BuiltinFamily {
+	return BuiltinFamily(v.N)
 }
 
 // ReserveGlobal creates the global property key before its value is available.
-func (r *RealmPart) ReserveGlobal(key *Object) {
-	r.Add(r.Global, key, pendingGlobal, FlagsHidden)
+func (r *RealmPart) ReserveGlobal(key *Object, family BuiltinFamily) {
+	r.Add(r.Global, key, PendingGlobal(family), FlagsHidden)
 }
 
 // FillPendingGlobal supplies the value of the global property key if it is still pending.
 func (r *RealmPart) FillPendingGlobal(key *Object, v Value) {
 	g := r.Global
-	if p, ok := g.shape.Lookup(key); ok && g.IsPendingGlobalSlot(p) {
-		g.slots[p.Slot] = v
+	if p, ok := g.shape.Lookup(key); ok {
+		if g.IsPendingGlobalSlot(p) {
+			g.slots[p.Slot] = v
+		}
+		return
+	}
+	if spec, id, ok := r.PendingBuiltinGlobal(key); ok {
+		r.ClearPendingGlobal(id)
+		r.Add(g, key, v, spec.Flags)
 	}
 }
 
@@ -62,8 +80,8 @@ func (sp *Space) Add(o *Object, key *Object, val Value, flags uint8) {
 	}
 	if s.Private {
 		// Growing the slots moves the addresses held by global variable caches, which
-		// rely on the shape. No code runs while the built-ins are created.
-		if s.renewOnAdd || len(o.slots) == cap(o.slots) && !sp.Builtins.building {
+		// rely on the shape.
+		if s.renewOnAdd || len(o.slots) == cap(o.slots) {
 			s = s.handOver()
 			o.shape = s
 		}
@@ -89,6 +107,11 @@ func (r *RealmPart) Define(o *Object, key *Object, val Value, flags uint8) {
 	}
 	if o.flags&ObjExotic != 0 && o.Fn != nil {
 		r.Materialize(o)
+	}
+	if o.Pinned&PinnedGlobalSlots != 0 && o == r.Global {
+		if _, id, ok := r.PendingBuiltinGlobal(key); ok {
+			r.ClearPendingGlobal(id)
+		}
 	}
 	p, ok := o.shape.Lookup(key)
 	if !ok {
@@ -194,6 +217,9 @@ func (r *RealmPart) Lookup(o *Object, key *Object) NamedLookup {
 	for h := o; h != nil; h = h.shape.Proto {
 		switch h.shape.Family {
 		case DelegatedRoot:
+			if h.IsLazyPrototype() && h == h.shape.Realm.Intrinsics[IntrinsicObjectPrototype] && !IsObjectPrototypeKey(key) {
+				continue
+			}
 			return NamedLookup{
 				Kind:   LookupDelegate,
 				Holder: h,
@@ -214,6 +240,12 @@ func (r *RealmPart) Lookup(o *Object, key *Object) NamedLookup {
 			}
 		case LazyFunctionRoot:
 			if r.IsLazyKey(key) {
+				if h.NeedsFunctionIntrinsics() {
+					return NamedLookup{
+						Kind:   LookupDelegate,
+						Holder: h,
+					}
+				}
 				r.Materialize(h)
 			}
 		}
@@ -222,6 +254,14 @@ func (r *RealmPart) Lookup(o *Object, key *Object) NamedLookup {
 				Kind:   LookupSlot,
 				Holder: h,
 				Prop:   p,
+			}
+		}
+		if h.Pinned&PinnedGlobalSlots != 0 && h == h.shape.Realm.Global {
+			if _, _, ok := h.shape.Realm.PendingBuiltinGlobal(key); ok {
+				return NamedLookup{
+					Kind:   LookupDelegate,
+					Holder: h,
+				}
 			}
 		}
 	}
@@ -426,6 +466,9 @@ func (r *RealmPart) InheritsHasInstance(c *Object) bool {
 	// The property of %Function.prototype% is neither writable nor configurable, so only the
 	// objects before it on the chain can hide it.
 	fp := r.Intrinsic(IntrinsicFunctionPrototype)
+	if fp.flags&ObjExotic != 0 {
+		return false
+	}
 	key := r.WellKnownSymbol(SymbolHasInstance)
 	for h := c; h != fp; h = h.shape.Proto {
 		// The properties that an unmaterialized function lacks have string keys.
@@ -456,6 +499,9 @@ func (r *RealmPart) GetVWithoutCall(v Value, key *Object, c *PropCache) (val Val
 	case v.IsString() && key != r.Key(KeyLength):
 		start = r.Intrinsic(IntrinsicStringPrototype)
 	default:
+		return Undefined, false
+	}
+	if start == nil {
 		return Undefined, false
 	}
 	l := r.Lookup(start, key)
@@ -577,16 +623,31 @@ func (r *RealmPart) HasOwnPropertyPlain(o *Object, k Value) (has, ok bool) {
 		}
 	case LazyFunctionRoot:
 		if r.IsLazyKey(key.Key) {
+			if o.NeedsFunctionIntrinsics() {
+				return false, false
+			}
 			r.Materialize(o)
 		}
 	default:
 		return false, false
 	}
 	if key.Missing() {
+		if o.Pinned&PinnedGlobalSlots != 0 && o == o.shape.Realm.Global {
+			if _, _, ok := o.shape.Realm.PendingBuiltinGlobal(key.Key); ok {
+				return true, true
+			}
+		}
 		return false, true
 	}
-	_, has = o.shape.Lookup(key.Key)
-	return has, true
+	if _, has = o.shape.Lookup(key.Key); has {
+		return true, true
+	}
+	if o.Pinned&PinnedGlobalSlots != 0 && o == o.shape.Realm.Global {
+		if _, _, ok := o.shape.Realm.PendingBuiltinGlobal(key.Key); ok {
+			return true, true
+		}
+	}
+	return false, true
 }
 
 // SlotValue returns the value or the accessors of p, an own property of o.

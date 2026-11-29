@@ -30,6 +30,9 @@ type realm struct {
 	// context is shared by jobs bound to this realm.
 	context ExecutionContext
 
+	builtinInit   func(*ExecutionContext, storage.BuiltinFamily)
+	builtinInited uint64
+
 	initBinaryBuiltins func(*ExecutionContext)
 
 	exceptionReporter func(storage.Value, ExceptionLocation)
@@ -120,8 +123,6 @@ func (cx *ExecutionContext) initRealmGlobals() {
 	stringProto.Class = storage.ClassString
 	stringProto.SetExtState(cx.Strings.Empty.O)
 	cx.Add(stringProto, cx.Key(storage.KeyLength), storage.Number(0), 0)
-	r.Shapes.IterResult = r.Shapes.Object.With(cx.Key(storage.KeyValue), storage.FlagsData).With(cx.Key(storage.KeyDone), storage.FlagsData)
-	r.Shapes.Arguments = r.Shapes.Object.With(cx.Key(storage.KeyLength), storage.FlagsHidden).With(cx.WellKnownSymbol(storage.SymbolIterator), storage.FlagsHidden)
 	// Deleting a property can restore a shared shape and its cached global slot pointers.
 	// Keep the slots in place until adding a property gives the global object a private shape.
 	r.Global = storage.NewGlobalObject(cx.ShapeFor(r.Intrinsics[storage.IntrinsicObjectPrototype]), storage.PrivateShapeThreshold)

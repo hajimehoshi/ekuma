@@ -667,6 +667,7 @@ func (sp *Space) FinishBuiltins() {
 	}
 	sp.Builtins = builtinLayout{}
 	sp.Strings.EndKeeping()
+	sp.ProtoEpoch++
 }
 
 // shareShape turns the private shape of o into a shared shape without parent that holds all

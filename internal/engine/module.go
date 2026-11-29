@@ -713,7 +713,7 @@ func (cx *ExecutionContext) newClosure(p *storage.FuncProto, upvals []*storage.U
 	}
 	s := cx.realm.Shapes.Function
 	if p.IsGenerator || p.IsAsync {
-		s = cx.FunctionShapeFor(p.ClosurePrototype())
+		s = cx.FunctionShapeFor(cx.contextOf(p.Realm).Intrinsic(p.ClosurePrototypeIntrinsic()))
 	}
 	o := storage.NewFunctionObject(s, fn)
 	if n := len(p.Upvals); n > 0 {

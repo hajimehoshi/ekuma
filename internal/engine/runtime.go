@@ -88,10 +88,14 @@ func (cx *ExecutionContext) getGlobal(key *storage.Object, c *storage.GlobalCach
 	if p, ok := g.Shape().Lookup(key); ok && p.Flags&storage.FlagAccessor == 0 {
 		v := g.SlotValue(p)
 		if v.IsPendingGlobal() {
-			v = cx.readPendingGlobal(g, p)
+			v = cx.readPendingGlobal(g, p, v.PendingGlobalFamily())
 		}
 		c.Remember(g, g, p)
 		return v
+	}
+	if _, id, ok := r.PendingBuiltinGlobal(key); ok {
+		r.MaterializePendingGlobalSlot(id, key)
+		return cx.getGlobal(key, c, orUndef, strict)
 	}
 	switch l := quiet.ContextOf(r).LookupNamed(g, key); l.Kind {
 	case storage.LookupAbsent, storage.LookupNumericMiss:
@@ -153,6 +157,9 @@ func (cx *ExecutionContext) resolveGlobal(key *storage.Object, c *storage.Global
 		}
 		return storage.Undefined
 	}
+	if _, _, ok := cx.realmPart.PendingBuiltinGlobal(key); ok {
+		return storage.Undefined
+	}
 	if cx.HasProperty(g, storage.NamedKey(key)) {
 		return storage.Undefined
 	}
@@ -174,8 +181,20 @@ func (cx *ExecutionContext) setGlobal(key *storage.Object, val storage.Value, c 
 		c.Remember(g, r.GlobalLex, p)
 		return
 	}
-	if p, ok := g.Shape().Lookup(key); ok && g.StoreData(p, val) {
-		c.Remember(g, g, p)
+	if p, ok := g.Shape().Lookup(key); ok {
+		if g.StoreData(p, val) {
+			c.Remember(g, g, p)
+			return
+		}
+	} else if spec, id, pending := cx.realmPart.PendingBuiltinGlobal(key); pending {
+		if spec.Flags&storage.FlagWritable == 0 {
+			if strict {
+				cx.throwReadOnly(storage.Value{O: g}, storage.NamedKey(key))
+			}
+			return
+		}
+		cx.realmPart.ClearPendingGlobal(id)
+		cx.Add(g, key, val, spec.Flags)
 		return
 	}
 	k := storage.NamedKey(key)
@@ -1005,7 +1024,7 @@ func (cx *ExecutionContext) setFuncName(f, k storage.Value, prefix int) {
 	}
 	// The name is part of the code of an unmaterialized function, which closures share,
 	// so give this one its properties now.
-	cx.Materialize(o)
+	cx.materializeFunction(o)
 	cx.Define(o, cx.Key(storage.KeyName), cx.NewString(name), storage.FlagConfigurable)
 }
 
@@ -1268,9 +1287,9 @@ func (cx *ExecutionContext) GetPrototypeFromConstructor(ctor *storage.Object, de
 		r = cx.FunctionContext(ctor).realm
 	}
 	if storage.IntrinsicTemporalInstantPrototype <= defaultProto && defaultProto <= storage.IntrinsicIntlSegmenterPrototype {
-		ns := r.Intrinsics[storage.IntrinsicTemporal]
+		ns := r.context.Intrinsic(storage.IntrinsicTemporal)
 		if defaultProto >= storage.IntrinsicIntlCollatorPrototype {
-			ns = r.Intrinsics[storage.IntrinsicIntl]
+			ns = r.context.Intrinsic(storage.IntrinsicIntl)
 		}
 		if ns != nil {
 			cx.InitLazyObject(ns)
@@ -1478,7 +1497,18 @@ func (cx *ExecutionContext) deleteName(key *storage.Object) bool {
 	}
 	g := r.Global
 	if p, ok := g.Shape().Lookup(key); ok {
-		return cx.deleteOwnSlot(g, key, p)
+		if !cx.deleteOwnSlot(g, key, p) {
+			return false
+		}
+		cx.realmPart.ClearCanonicalGlobal(key)
+		return true
+	}
+	if spec, id, pending := cx.realmPart.PendingBuiltinGlobal(key); pending {
+		if spec.Flags&storage.FlagConfigurable == 0 {
+			return false
+		}
+		cx.realmPart.ClearCanonicalGlobalID(id)
+		return true
 	}
 	// An inherited HasBinding check can create a lexical binding or an own global property.
 	k := storage.NamedKey(key)

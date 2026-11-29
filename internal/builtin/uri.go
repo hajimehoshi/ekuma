@@ -48,13 +48,12 @@ var (
 // initURIFunctions defines the URI handling functions and the Annex B functions escape and
 // unescape on the global object.
 func initURIFunctions(cx *engine.ExecutionContext) {
-	g := cx.GlobalObject().Object()
-	method(cx, g, "decodeURI", 1, nativeGlobalDecodeURI)
-	method(cx, g, "decodeURIComponent", 1, nativeGlobalDecodeURIComponent)
-	method(cx, g, "encodeURI", 1, nativeGlobalEncodeURI)
-	method(cx, g, "encodeURIComponent", 1, nativeGlobalEncodeURIComponent)
-	method(cx, g, "escape", 1, nativeGlobalEscape)
-	method(cx, g, "unescape", 1, nativeGlobalUnescape)
+	lazyGlobalMethod(cx, "decodeURI", 1, nativeGlobalDecodeURI)
+	lazyGlobalMethod(cx, "decodeURIComponent", 1, nativeGlobalDecodeURIComponent)
+	lazyGlobalMethod(cx, "encodeURI", 1, nativeGlobalEncodeURI)
+	lazyGlobalMethod(cx, "encodeURIComponent", 1, nativeGlobalEncodeURIComponent)
+	lazyGlobalMethod(cx, "escape", 1, nativeGlobalEscape)
+	lazyGlobalMethod(cx, "unescape", 1, nativeGlobalUnescape)
 }
 
 func globalDecodeURI(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

@@ -169,12 +169,136 @@ const (
 	IntrinsicJSONParse
 	IntrinsicDateNow
 
+	// The global parse functions shared with Number.
+	IntrinsicParseFloat
+	IntrinsicParseInt
+
 	intrinsicCount
+)
+
+// BuiltinFamily identifies a group of built-in objects that are initialized together on first use.
+type BuiltinFamily uint8
+
+const (
+	FamilyNone BuiltinFamily = iota
+	FamilyObject
+	FamilyFunction
+	FamilyThrowTypeError
+	FamilyError
+	FamilyArray
+	FamilyString
+	FamilyRegExp
+	FamilyNumber
+	FamilyBoolean
+	FamilySymbol
+	FamilyBigInt
+	FamilyMath
+	FamilyIterators
+	FamilyJSON
+	FamilyReflect
+	FamilyProxy
+	FamilyMap
+	FamilySet
+	FamilyWeakMap
+	FamilyWeakSet
+	FamilyWeakRef
+	FamilyFinalizationRegistry
+	FamilyDate
+	FamilyTemporal
+	FamilyShadowRealm
+	FamilyAbstractModuleSource
+	FamilyPromise
+	FamilyAsync
+	FamilyDisposableStacks
+	FamilyBinary
+	FamilyAtomics
+	FamilyParseFunctions
+	FamilyGlobalFunctions
+	FamilyIntl
+	FamilyCount
 )
 
 // IsBinary reports whether i belongs to the binary built-in family.
 func (i Intrinsic) IsBinary() bool {
 	return IntrinsicArrayBuffer <= i && i <= IntrinsicBigUint64ArrayPrototype
+}
+
+// Family returns the built-in family that initializes intrinsic i, or FamilyNone.
+func (i Intrinsic) Family() BuiltinFamily {
+	switch {
+	case i == IntrinsicObject:
+		return FamilyObject
+	case i == IntrinsicFunction || i == IntrinsicFunctionPrototypeCall || i == IntrinsicFunctionPrototypeApply ||
+		i == IntrinsicFunctionPrototypeHasInstance || i == IntrinsicFunctionCallerGetter || i == IntrinsicFunctionArgumentsGetter:
+		return FamilyFunction
+	case i == IntrinsicThrowTypeError:
+		return FamilyThrowTypeError
+	case IntrinsicErrorPrototype <= i && i <= IntrinsicSuppressedErrorPrototype:
+		return FamilyError
+	case i == IntrinsicArray || i == IntrinsicArrayPrototypeValues || i == IntrinsicArrayPrototypePush ||
+		i == IntrinsicArrayPrototypePop || i == IntrinsicArraySpeciesGetter || i == IntrinsicArrayPrototypeToString:
+		return FamilyArray
+	case i == IntrinsicStringPrototypeConcat:
+		return FamilyString
+	case i == IntrinsicRegExp || i == IntrinsicRegExpPrototype || i == IntrinsicRegExpPrototypeExec ||
+		i == IntrinsicRegExpStringIteratorPrototype:
+		return FamilyRegExp
+	case i == IntrinsicNumberPrototype:
+		return FamilyNumber
+	case i == IntrinsicBooleanPrototype:
+		return FamilyBoolean
+	case i == IntrinsicSymbolPrototype:
+		return FamilySymbol
+	case i == IntrinsicBigIntPrototype:
+		return FamilyBigInt
+	case i == IntrinsicIterator || i == IntrinsicIteratorPrototype || i == IntrinsicArrayIteratorPrototype ||
+		i == IntrinsicStringIteratorPrototype || i == IntrinsicIteratorHelperPrototype ||
+		i == IntrinsicWrapForValidIteratorPrototype || i == IntrinsicGeneratorPrototype ||
+		i == IntrinsicGeneratorFunctionPrototype || i == IntrinsicArrayIteratorPrototypeNext ||
+		i == IntrinsicGeneratorPrototypeNext:
+		return FamilyIterators
+	case i == IntrinsicJSONParse:
+		return FamilyJSON
+	case i == IntrinsicMapPrototype || i == IntrinsicMapIteratorPrototype ||
+		(IntrinsicMapPrototypeSet <= i && i <= IntrinsicMapIteratorPrototypeNext):
+		return FamilyMap
+	case i == IntrinsicSetPrototype || i == IntrinsicSetIteratorPrototype ||
+		(IntrinsicSetPrototypeAdd <= i && i <= IntrinsicSetIteratorPrototypeNext):
+		return FamilySet
+	case i == IntrinsicWeakMapPrototype || (IntrinsicWeakMapPrototypeSet <= i && i <= IntrinsicWeakMapPrototypeDelete):
+		return FamilyWeakMap
+	case i == IntrinsicWeakSetPrototype || i == IntrinsicWeakSetPrototypeAdd:
+		return FamilyWeakSet
+	case i == IntrinsicWeakRefPrototype:
+		return FamilyWeakRef
+	case i == IntrinsicFinalizationRegistryPrototype:
+		return FamilyFinalizationRegistry
+	case i == IntrinsicDatePrototype || i == IntrinsicDateNow:
+		return FamilyDate
+	case i == IntrinsicTemporal || (IntrinsicTemporalInstantPrototype <= i && i <= IntrinsicTemporalZonedDateTimePrototype):
+		return FamilyTemporal
+	case i == IntrinsicShadowRealmPrototype:
+		return FamilyShadowRealm
+	case i == IntrinsicAbstractModuleSource || i == IntrinsicAbstractModuleSourcePrototype:
+		return FamilyAbstractModuleSource
+	case i == IntrinsicPromise || i == IntrinsicPromisePrototype:
+		return FamilyPromise
+	case i == IntrinsicAsyncIteratorPrototype || i == IntrinsicAsyncGeneratorPrototype ||
+		i == IntrinsicAsyncFunctionPrototype || i == IntrinsicAsyncGeneratorFunctionPrototype:
+		return FamilyAsync
+	case i == IntrinsicDisposableStackPrototype || i == IntrinsicAsyncDisposableStackPrototype:
+		return FamilyDisposableStacks
+	case i.IsBinary():
+		return FamilyBinary
+	case i == IntrinsicParseFloat || i == IntrinsicParseInt:
+		return FamilyParseFunctions
+	case i == IntrinsicEval:
+		return FamilyGlobalFunctions
+	case i == IntrinsicIntl || (IntrinsicIntlDateTimeFormat <= i && i <= IntrinsicIntlSegmentIteratorPrototype) ||
+		(IntrinsicIntlCollatorPrototype <= i && i <= IntrinsicIntlSegmenterPrototype):
+		return FamilyIntl
+	}
+	return FamilyNone
 }
 
 // Intrinsic returns the intrinsic object id of r, or nil before it is set.

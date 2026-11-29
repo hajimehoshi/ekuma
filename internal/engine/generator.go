@@ -174,9 +174,10 @@ func (ag *agent) pushGenerator(f *storage.Object, this storage.Value, args []sto
 // newGeneratorObject creates the generator object of g, whose parameters are instantiated.
 func (cx *ExecutionContext) newGeneratorObject(g *generator) *storage.Object {
 	r := g.fp.Realm
-	proto := r.Intrinsics[storage.IntrinsicGeneratorPrototype]
+	rcx := cx.contextOf(r)
+	proto := rcx.Intrinsic(storage.IntrinsicGeneratorPrototype)
 	if g.async != nil {
-		proto = r.Intrinsics[storage.IntrinsicAsyncGeneratorPrototype]
+		proto = rcx.Intrinsic(storage.IntrinsicAsyncGeneratorPrototype)
 	}
 	if p := cx.GetV(storage.Value{O: g.f}, cx.Key(storage.KeyPrototype)); p.IsObject() {
 		proto = p.O

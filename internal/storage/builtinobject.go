@@ -79,10 +79,15 @@ type iterResult struct {
 
 // CreateIterResultObject creates an iterator result in the realm r.
 func (r *RealmPart) CreateIterResultObject(v Value, done bool) Value {
+	s := r.Shapes.IterResult
+	if s == nil {
+		s = r.Shapes.Object.With(r.Key(KeyValue), FlagsData).With(r.Key(KeyDone), FlagsData)
+		r.Shapes.IterResult = s
+	}
 	result := &iterResult{
 		Kind:   KindObject,
 		Pinned: PinnedSlots,
-		shape:  r.Shapes.IterResult,
+		shape:  s,
 		props:  [2]Value{v, Bool(done)},
 	}
 	result.slots = result.props[:]
@@ -114,7 +119,12 @@ func (r *RealmPart) NewArgumentsObject(args, extra []Value) *Object {
 	}
 	elems = append(elems, args...)
 	elems = append(elems, extra...)
-	o := a.initWithClass(r.Shapes.Arguments, ClassArguments)
+	s := r.Shapes.Arguments
+	if s == nil {
+		s = r.Shapes.Object.With(r.Key(KeyLength), FlagsHidden).With(r.WellKnownSymbol(SymbolIterator), FlagsHidden)
+		r.Shapes.Arguments = s
+	}
+	o := a.initWithClass(s, ClassArguments)
 	a.elems = elems
 	a.storage = [3]Value{Number(float64(argc)), {O: r.Intrinsic(IntrinsicArrayPrototypeValues)}}
 	a.slots = a.storage[:2]

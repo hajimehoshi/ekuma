@@ -125,6 +125,11 @@ func (sp *Space) PeekOwn(h, key *Object) (p Peeked, why string) {
 		return Peeked{}, "a module namespace"
 	case h.Class == ClassLazy:
 		return Peeked{}, "an object whose properties are not defined yet"
+	case h.IsLazyPrototype():
+		if h == h.shape.Realm.Intrinsics[IntrinsicObjectPrototype] && !IsObjectPrototypeKey(key) {
+			return Peeked{Kind: PeekMiss}, ""
+		}
+		return Peeked{}, "a prototype whose properties are not defined yet"
 	case h.Fn != nil && !h.Fn.Materialized && sp.IsLazyKey(key):
 		return Peeked{}, "a function whose initial properties are not stored yet"
 	case h.Kind == KindArray && key == sp.Key(KeyLength):
@@ -141,6 +146,11 @@ func (sp *Space) PeekOwn(h, key *Object) (p Peeked, why string) {
 	}
 	q, ok := h.shape.Lookup(key)
 	if !ok {
+		if h.Pinned&PinnedGlobalSlots != 0 && h == h.shape.Realm.Global {
+			if _, _, pending := h.shape.Realm.PendingBuiltinGlobal(key); pending {
+				return Peeked{}, "an unmaterialized built-in global"
+			}
+		}
 		return Peeked{}, ""
 	}
 	p = Peeked{
@@ -174,8 +184,12 @@ func (r *RealmPart) checkArrayIteration() {
 	values := r.Intrinsics[IntrinsicArrayPrototypeValues]
 	next := r.Intrinsics[IntrinsicArrayIteratorPrototypeNext]
 	if c.hasOriginalMethods(r) {
-		r.checkOriginal(r.Intrinsics[IntrinsicArrayPrototype], r.WellKnownSymbol(SymbolIterator), values)
-		r.checkOriginal(r.Intrinsics[IntrinsicArrayIteratorPrototype], r.Key(KeyNext), next)
+		if ap := r.Intrinsics[IntrinsicArrayPrototype]; !ap.IsLazyPrototype() {
+			r.checkOriginal(ap, r.WellKnownSymbol(SymbolIterator), values)
+		}
+		if proto := r.Intrinsics[IntrinsicArrayIteratorPrototype]; proto != nil {
+			r.checkOriginal(proto, r.Key(KeyNext), next)
+		}
 	}
 	if c.NoReturn {
 		r.CheckNoIteratorReturn()
@@ -185,7 +199,14 @@ func (r *RealmPart) checkArrayIteration() {
 // CheckNoIteratorReturn checks that the array iterators of r have no return method.
 func (r *RealmPart) CheckNoIteratorReturn() {
 	key := r.Key(KeyReturn)
-	if p := r.PeekFrom(r.Intrinsics[IntrinsicArrayIteratorPrototype], key); p.Kind != PeekMiss {
+	proto := r.Intrinsics[IntrinsicArrayIteratorPrototype]
+	if proto == nil {
+		proto = r.Intrinsics[IntrinsicObjectPrototype]
+		if proto.IsLazyPrototype() {
+			return
+		}
+	}
+	if p := r.PeekFrom(proto, key); p.Kind != PeekMiss {
 		panic(originalFailure("the array iteration cache", key, "no property", p.String()))
 	}
 }
@@ -193,6 +214,9 @@ func (r *RealmPart) CheckNoIteratorReturn() {
 // CheckPlainArrayIteration checks the array iteration cache for o.
 func (r *RealmPart) CheckPlainArrayIteration(o *Object) {
 	if o.shape != r.Shapes.Array || !r.ArrayIterationUnmodified(r) {
+		return
+	}
+	if r.Intrinsics[IntrinsicArrayPrototype].IsLazyPrototype() {
 		return
 	}
 	r.checkOriginal(o, r.WellKnownSymbol(SymbolIterator), r.Intrinsic(IntrinsicArrayPrototypeValues))

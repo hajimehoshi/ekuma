@@ -76,6 +76,22 @@ func constructor(cx *engine.ExecutionContext, name wtf8.String, length int, prot
 	return c
 }
 
+// lazyConstructor creates the constructor function name with the intrinsic prototype protoID,
+// and installs it in the reserved global property if still pending.
+func lazyConstructor(cx *engine.ExecutionContext, name wtf8.String, length int, protoID storage.Intrinsic, f storage.Native) *storage.Object {
+	c := newConstructor(cx, name, length, protoID, f)
+	cx.FillBuiltinGlobal(name, storage.ObjectValue(c))
+	return c
+}
+
+// lazyGlobalMethod creates the native function name and installs it in the reserved global
+// property if still pending.
+func lazyGlobalMethod(cx *engine.ExecutionContext, name wtf8.String, length int, f storage.Native) *storage.Object {
+	fn := cx.NewNative(name, length, f)
+	cx.FillBuiltinGlobal(name, storage.ObjectValue(fn))
+	return fn
+}
+
 func newConstructor(cx *engine.ExecutionContext, name wtf8.String, length int, protoID storage.Intrinsic, f storage.Native) *storage.Object {
 	c := cx.NewNativeConstructor(name, length, f)
 	cx.DefineConstructorPrototype(c, protoID)
@@ -108,6 +124,27 @@ func setterThatIgnoresPrototypeProperties(cx *engine.ExecutionContext, this stor
 	cx.Set(o, key, v)
 }
 
+// IntlHooks provides the ECMA-402 built-in methods and namespace initializer.
+type IntlHooks struct {
+	InitNamespace          func(*engine.ExecutionContext)
+	NumberToLocaleString   storage.Native
+	BigIntToLocaleString   storage.Native
+	ArrayToLocaleString    storage.Native
+	DateToLocaleString     storage.Native
+	DateToLocaleDateString storage.Native
+	DateToLocaleTimeString storage.Native
+	InitStringLocale       func(*engine.ExecutionContext, *storage.Object)
+	InitTemporalLocale     func(*engine.ExecutionContext, *storage.Object)
+}
+
+var intlHooks IntlHooks
+
+// SetIntlHooks registers the ECMA-402 hooks used when built-in families initialize.
+// It must be called before any VM is created, typically from an init function.
+func SetIntlHooks(h IntlHooks) {
+	intlHooks = h
+}
+
 // extensions are the functions that [RegisterExtension] registers.
 var extensions []func(cx *engine.ExecutionContext)
 
@@ -120,76 +157,104 @@ func RegisterExtension(install func(cx *engine.ExecutionContext)) {
 
 var nativeThrowRestrictedProperty = engine.RegisterNative(throwRestrictedProperty)
 
-// Install creates the standard built-in objects of the realm of cx, and those of the registered extensions.
-func Install(cx *engine.ExecutionContext) {
-	if cx.StartBuiltins() {
-		defer cx.FinishBuiltins()
-	}
-	objectProto := cx.Intrinsic(storage.IntrinsicObjectPrototype)
-	cx.SetIntrinsic(storage.IntrinsicNumberPrototype, cx.NewNumberObject(0, objectProto))
-	cx.SetIntrinsic(storage.IntrinsicBooleanPrototype, cx.NewBooleanObject(false, objectProto))
-	for _, id := range []storage.Intrinsic{
-		storage.IntrinsicSymbolPrototype, storage.IntrinsicBigIntPrototype, storage.IntrinsicErrorPrototype,
-		storage.IntrinsicIteratorPrototype, storage.IntrinsicAsyncIteratorPrototype, storage.IntrinsicRegExpPrototype,
-		storage.IntrinsicPromisePrototype, storage.IntrinsicMapPrototype, storage.IntrinsicSetPrototype,
-		storage.IntrinsicDatePrototype,
-	} {
-		cx.SetIntrinsic(id, cx.NewObject(objectProto))
-	}
-	iteratorProto := cx.Intrinsic(storage.IntrinsicIteratorPrototype)
-	for _, id := range []storage.Intrinsic{
-		storage.IntrinsicArrayIteratorPrototype, storage.IntrinsicStringIteratorPrototype, storage.IntrinsicGeneratorPrototype,
-	} {
-		cx.SetIntrinsic(id, cx.NewObject(iteratorProto))
-	}
-	cx.SetIntrinsic(storage.IntrinsicAsyncGeneratorPrototype, cx.NewObject(cx.Intrinsic(storage.IntrinsicAsyncIteratorPrototype)))
-	functionProto := cx.Intrinsic(storage.IntrinsicFunctionPrototype)
-	for _, id := range []storage.Intrinsic{
-		storage.IntrinsicGeneratorFunctionPrototype, storage.IntrinsicAsyncFunctionPrototype, storage.IntrinsicAsyncGeneratorFunctionPrototype,
-	} {
-		cx.SetIntrinsic(id, cx.NewObject(functionProto))
-	}
-
-	g := cx.GlobalObject().Object()
-	cx.Define(g, cx.Intern("globalThis"), storage.ObjectValue(g), storage.FlagsHidden)
-	constant(cx, g, "undefined", storage.Undefined)
-	constant(cx, g, "NaN", storage.Number(math.NaN()))
-	constant(cx, g, "Infinity", storage.Number(math.Inf(1)))
-
+func initThrowTypeError(cx *engine.ExecutionContext) {
 	throwTypeError := cx.NewNative("", 0, nativeThrowRestrictedProperty)
 	setIntegrity(cx, throwTypeError, true)
 	cx.SetIntrinsic(storage.IntrinsicThrowTypeError, throwTypeError)
+}
 
-	initObject(cx)
-	initFunction(cx)
-	initError(cx)
-	initArray(cx)
-	initString(cx)
-	initRegExp(cx)
-	parseFloat, parseInt := newParseFunctions(cx)
-	initNumber(cx, parseFloat, parseInt)
-	initSymbol(cx)
-	initBigInt(cx)
-	initMath(cx)
-	initIterators(cx)
-	initIteratorHelpers(cx)
-	initJSON(cx)
-	initReflect(cx)
-	initProxy(cx)
-	initMapAndSet(cx)
-	initWeak(cx)
-	initDate(cx)
-	initTemporal(cx)
-	initShadowRealm(cx)
-	initAbstractModuleSource(cx)
-	initPromise(cx)
-	initAsync(cx)
-	initDisposableStacks(cx)
-	reserveBinary(cx)
-	initAtomics(cx)
-	initGlobalFunctions(cx, parseFloat, parseInt)
-	for _, install := range extensions {
-		install(cx)
+func initFamily(cx *engine.ExecutionContext, f storage.BuiltinFamily) {
+	switch f {
+	case storage.FamilyObject:
+		initObject(cx)
+	case storage.FamilyFunction:
+		initFunction(cx)
+	case storage.FamilyThrowTypeError:
+		initThrowTypeError(cx)
+	case storage.FamilyError:
+		initError(cx)
+	case storage.FamilyArray:
+		initArray(cx)
+	case storage.FamilyString:
+		initString(cx)
+	case storage.FamilyRegExp:
+		initRegExp(cx)
+	case storage.FamilyNumber:
+		initNumber(cx)
+	case storage.FamilyBoolean:
+		initBoolean(cx)
+	case storage.FamilySymbol:
+		initSymbol(cx)
+	case storage.FamilyBigInt:
+		initBigInt(cx)
+	case storage.FamilyMath:
+		initMath(cx)
+	case storage.FamilyIterators:
+		initIterators(cx)
+		initIteratorHelpers(cx)
+	case storage.FamilyJSON:
+		initJSON(cx)
+	case storage.FamilyReflect:
+		initReflect(cx)
+	case storage.FamilyProxy:
+		initProxy(cx)
+	case storage.FamilyMap:
+		initMap(cx)
+	case storage.FamilySet:
+		initSet(cx)
+	case storage.FamilyWeakMap:
+		initWeakMap(cx)
+	case storage.FamilyWeakSet:
+		initWeakSet(cx)
+	case storage.FamilyWeakRef:
+		initWeakRef(cx)
+	case storage.FamilyFinalizationRegistry:
+		initFinalizationRegistry(cx)
+	case storage.FamilyDate:
+		initDate(cx)
+	case storage.FamilyTemporal:
+		initTemporal(cx)
+	case storage.FamilyShadowRealm:
+		initShadowRealm(cx)
+	case storage.FamilyAbstractModuleSource:
+		initAbstractModuleSource(cx)
+	case storage.FamilyPromise:
+		initPromise(cx)
+	case storage.FamilyAsync:
+		initAsync(cx)
+	case storage.FamilyDisposableStacks:
+		initDisposableStacks(cx)
+	case storage.FamilyBinary:
+		initBinary(cx)
+	case storage.FamilyAtomics:
+		initAtomics(cx)
+	case storage.FamilyParseFunctions:
+		initParseFunctions(cx)
+	case storage.FamilyGlobalFunctions:
+		initGlobalFunctions(cx)
+	case storage.FamilyIntl:
+		if intlHooks.InitNamespace != nil {
+			intlHooks.InitNamespace(cx)
+		}
+	}
+}
+
+// Install creates the standard built-in objects of the realm of cx, and those of the registered extensions.
+func Install(cx *engine.ExecutionContext) {
+	cx.SetBuiltinInitializer(initFamily)
+
+	objectProto := cx.Intrinsic(storage.IntrinsicObjectPrototype)
+	cx.SetIntrinsic(storage.IntrinsicNumberPrototype, cx.NewNumberObject(0, objectProto))
+	cx.MarkCorePrototypesLazy()
+	cx.EnableLazyGlobals(intlHooks.InitNamespace != nil)
+
+	if len(extensions) > 0 {
+		if cx.StartBuiltins() {
+			defer cx.FinishBuiltins()
+		}
+		for _, install := range extensions {
+			install(cx)
+		}
 	}
 }
 
@@ -372,7 +437,7 @@ var (
 
 func initObject(cx *engine.ExecutionContext) {
 	proto := cx.Intrinsic(storage.IntrinsicObjectPrototype)
-	ctor := constructor(cx, "Object", 1, storage.IntrinsicObjectPrototype, nativeObjectConstructor)
+	ctor := lazyConstructor(cx, "Object", 1, storage.IntrinsicObjectPrototype, nativeObjectConstructor)
 	cx.SetIntrinsic(storage.IntrinsicObject, ctor)
 
 	method(cx, proto, "hasOwnProperty", 1, nativeObjectHasOwnProperty)
@@ -414,6 +479,7 @@ func initObject(cx *engine.ExecutionContext) {
 	method(cx, ctor, "is", 2, nativeObjectIs)
 	method(cx, ctor, "fromEntries", 1, nativeObjectFromEntries)
 	method(cx, ctor, "hasOwn", 2, nativeObjectHasOwn)
+	method(cx, ctor, "groupBy", 2, nativeObjectGroupBy)
 }
 
 func objectConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -804,7 +870,7 @@ var (
 
 func initFunction(cx *engine.ExecutionContext) {
 	proto := cx.Intrinsic(storage.IntrinsicFunctionPrototype)
-	ctor := constructor(cx, "Function", 1, storage.IntrinsicFunctionPrototype, nativeFunctionConstructor)
+	ctor := lazyConstructor(cx, "Function", 1, storage.IntrinsicFunctionPrototype, nativeFunctionConstructor)
 	cx.SetIntrinsic(storage.IntrinsicFunction, ctor)
 
 	call := method(cx, proto, "call", 1, nativeFunctionCall)
@@ -911,6 +977,8 @@ var (
 )
 
 func initError(cx *engine.ExecutionContext) {
+	errorProto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(storage.IntrinsicErrorPrototype, errorProto)
 	names := [engine.ErrorKindCount]string{
 		engine.ErrorKindError:      "Error",
 		engine.ErrorKindType:       "TypeError",
@@ -926,9 +994,9 @@ func initError(cx *engine.ExecutionContext) {
 	for kind, name := range names {
 		kind := engine.ErrorKind(kind)
 		protoID := engine.ErrorPrototypeIntrinsic(kind)
-		proto := cx.Intrinsic(storage.IntrinsicErrorPrototype)
+		proto := errorProto
 		if kind != engine.ErrorKindError {
-			proto = cx.NewObject(proto)
+			proto = cx.NewObject(errorProto)
 			cx.SetIntrinsic(protoID, proto)
 		}
 		length := 1
@@ -938,7 +1006,7 @@ func initError(cx *engine.ExecutionContext) {
 		case engine.ErrorKindSuppressed:
 			length = 3
 		}
-		ctor := constructor(cx, wtf8.String(name), length, protoID, errorConstructors[kind])
+		ctor := lazyConstructor(cx, wtf8.String(name), length, protoID, errorConstructors[kind])
 		cx.Define(proto, cx.Key(storage.KeyName), cx.SharedString(wtf8.String(name)), storage.FlagsHidden)
 		cx.Define(proto, cx.Key(storage.KeyMessage), cx.NewString(""), storage.FlagsHidden)
 		if kind == engine.ErrorKindError {
@@ -948,11 +1016,11 @@ func initError(cx *engine.ExecutionContext) {
 		}
 	}
 	method(cx, base, "isError", 1, nativeErrorIsError)
-	cx.DefineAccessor(cx.Intrinsic(storage.IntrinsicErrorPrototype), cx.Key(storage.KeyStack),
+	cx.DefineAccessor(errorProto, cx.Key(storage.KeyStack),
 		cx.NewNative("get stack", 0, nativeErrorStackGetter),
 		cx.NewNative("set stack", 1, nativeErrorStackSetter),
 		storage.FlagConfigurable)
-	method(cx, cx.Intrinsic(storage.IntrinsicErrorPrototype), "toString", 0, nativeErrorToString)
+	method(cx, errorProto, "toString", 0, nativeErrorToString)
 }
 
 var errorConstructors = [engine.ErrorKindCount]storage.Native{
@@ -1057,11 +1125,14 @@ var (
 	nativeGlobalParseInt   = engine.RegisterNative(globalParseInt)
 )
 
-// newParseFunctions creates the functions parseFloat and parseInt.
-func newParseFunctions(cx *engine.ExecutionContext) (parseFloat, parseInt *storage.Object) {
-	parseFloat = cx.NewNative("parseFloat", 1, nativeGlobalParseFloat)
-	parseInt = cx.NewNative("parseInt", 2, nativeGlobalParseInt)
-	return parseFloat, parseInt
+// initParseFunctions creates the functions parseFloat and parseInt shared by globalThis and Number.
+func initParseFunctions(cx *engine.ExecutionContext) {
+	parseFloat := cx.NewNative("parseFloat", 1, nativeGlobalParseFloat)
+	parseInt := cx.NewNative("parseInt", 2, nativeGlobalParseInt)
+	cx.SetIntrinsic(storage.IntrinsicParseFloat, parseFloat)
+	cx.SetIntrinsic(storage.IntrinsicParseInt, parseInt)
+	cx.FillBuiltinGlobal("parseFloat", storage.ObjectValue(parseFloat))
+	cx.FillBuiltinGlobal("parseInt", storage.ObjectValue(parseInt))
 }
 
 func globalParseFloat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -1080,15 +1151,11 @@ var (
 )
 
 // initGlobalFunctions defines the function properties of the global object.
-// parseFloat and parseInt are the functions to define under those names.
-func initGlobalFunctions(cx *engine.ExecutionContext, parseFloat, parseInt *storage.Object) {
-	g := cx.GlobalObject().Object()
-	eval := method(cx, g, "eval", 1, nativeGlobalEval)
+func initGlobalFunctions(cx *engine.ExecutionContext) {
+	eval := lazyGlobalMethod(cx, "eval", 1, nativeGlobalEval)
 	cx.SetIntrinsic(storage.IntrinsicEval, eval)
-	method(cx, g, "isNaN", 1, nativeGlobalIsNaN)
-	method(cx, g, "isFinite", 1, nativeGlobalIsFinite)
-	cx.Define(g, cx.Intern("parseFloat"), storage.ObjectValue(parseFloat), storage.FlagsHidden)
-	cx.Define(g, cx.Intern("parseInt"), storage.ObjectValue(parseInt), storage.FlagsHidden)
+	lazyGlobalMethod(cx, "isNaN", 1, nativeGlobalIsNaN)
+	lazyGlobalMethod(cx, "isFinite", 1, nativeGlobalIsFinite)
 	initURIFunctions(cx)
 }
 

@@ -809,6 +809,44 @@ func (sp *Space) EndLazy(o *Object) {
 	sp.rebuildShape(o, o.shape.Proto, OrdinaryRoot)
 }
 
+// MarkLazyPrototype marks a core built-in prototype whose own methods are populated on first use.
+func (sp *Space) MarkLazyPrototype(o *Object) {
+	o.flags |= ObjExotic
+	sp.rebuildShape(o, o.shape.Proto, DelegatedRoot)
+}
+
+// IsLazyPrototype reports whether o is an uninitialized lazy core built-in prototype.
+func (o *Object) IsLazyPrototype() bool {
+	return o.flags&ObjExotic != 0 && o.shape.Family == DelegatedRoot &&
+		o.Class != ClassProxy && o.Class != ClassModuleNamespace && o.Class != ClassLazy
+}
+
+// IsObjectPrototypeKey reports whether key is one of the 12 own properties defined on
+// %Object.prototype% by initialization.
+func IsObjectPrototypeKey(key *Object) bool {
+	if key == nil || key.Kind != KindString {
+		return false
+	}
+	switch key.Text() {
+	case "constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable",
+		"toString", "toLocaleString", "valueOf", "__proto__",
+		"__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__":
+		return true
+	}
+	return false
+}
+
+// EndLazyPrototype restores a lazy core built-in prototype to its normal shape family.
+func (sp *Space) EndLazyPrototype(o *Object, family shapeFamily) {
+	if !o.IsLazyPrototype() {
+		return
+	}
+	if family != LazyFunctionRoot {
+		o.flags &^= ObjExotic
+	}
+	sp.rebuildShape(o, o.shape.Proto, family)
+}
+
 // HasProperties reports whether o has property storage, which primitive values lack.
 func (o *Object) HasProperties() bool {
 	return o.Kind >= KindFirstObject

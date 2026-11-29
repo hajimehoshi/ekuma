@@ -116,7 +116,7 @@ var (
 
 func initString(cx *engine.ExecutionContext) {
 	proto := cx.Intrinsic(storage.IntrinsicStringPrototype)
-	ctor := constructor(cx, "String", 1, storage.IntrinsicStringPrototype, nativeStringConstructor)
+	ctor := lazyConstructor(cx, "String", 1, storage.IntrinsicStringPrototype, nativeStringConstructor)
 	method(cx, ctor, "fromCharCode", 1, nativeStringFromCharCode)
 	method(cx, ctor, "fromCodePoint", 1, nativeStringFromCodePoint)
 	method(cx, ctor, "raw", 1, nativeStringRaw)
@@ -164,6 +164,9 @@ func initString(cx *engine.ExecutionContext) {
 	method(cx, proto, "toLocaleUpperCase", 0, nativeStringToLocaleUpperCase)
 	method(cx, proto, "toLocaleLowerCase", 0, nativeStringToLocaleLowerCase)
 	method(cx, proto, "localeCompare", 1, nativeStringLocaleCompare)
+	if intlHooks.InitStringLocale != nil {
+		intlHooks.InitStringLocale(cx, proto)
+	}
 	method(cx, proto, "normalize", 0, nativeStringNormalize)
 	method(cx, proto, "isWellFormed", 0, nativeStringIsWellFormed)
 	method(cx, proto, "toWellFormed", 0, nativeStringToWellFormed)

@@ -672,34 +672,21 @@ func (dtf *dateTimeFormatData) resolvedOptions(cx *engine.ExecutionContext) stor
 
 var nativeDurationToLocaleString = engine.RegisterNative(durationToLocaleString)
 
-// initTemporalToLocaleString installs the ECMA-402 toLocaleString methods on the Temporal prototypes.
-func initTemporalToLocaleString(cx *engine.ExecutionContext) {
-	global := cx.GlobalObject().Object()
-	orig := cx.Intrinsic(storage.IntrinsicTemporal)
-	if orig == nil {
-		return
+// InitTemporalToLocaleString installs the ECMA-402 toLocaleString methods on the Temporal prototypes.
+func InitTemporalToLocaleString(cx *engine.ExecutionContext, ns *storage.Object) {
+	define := func(name string, f storage.Native) {
+		ctor := cx.Get(ns, storage.NamedKey(cx.Intern(wtf8.String(name))))
+		proto := cx.Get(ctor.Object(), storage.NamedKey(cx.Key(storage.KeyPrototype))).Object()
+		method(cx, proto, "toLocaleString", 0, f)
 	}
-	ns := cx.NewLazyObject(cx.Intrinsic(storage.IntrinsicObjectPrototype), func(cx *engine.ExecutionContext, ns *storage.Object) {
-		for _, k := range cx.OwnKeys(orig) {
-			d, _ := cx.GetOwnProperty(orig, k)
-			cx.DefineOwnProperty(ns, k, d)
-		}
-		define := func(name string, f storage.Native) {
-			ctor := cx.Get(ns, storage.NamedKey(cx.Intern(wtf8.String(name))))
-			proto := cx.Get(ctor.Object(), storage.NamedKey(cx.Key(storage.KeyPrototype))).Object()
-			method(cx, proto, "toLocaleString", 0, f)
-		}
-		define("Instant", nativeInstantToLocaleString)
-		define("PlainDate", nativePlainDateToLocaleString)
-		define("PlainDateTime", nativePlainDateTimeToLocaleString)
-		define("PlainMonthDay", nativePlainMonthDayToLocaleString)
-		define("PlainTime", nativePlainTimeToLocaleString)
-		define("PlainYearMonth", nativePlainYearMonthToLocaleString)
-		define("ZonedDateTime", nativeZonedDateTimeToLocaleString)
-		define("Duration", nativeDurationToLocaleString)
-	})
-	cx.SetIntrinsic(storage.IntrinsicTemporal, ns)
-	cx.Define(global, cx.Intern("Temporal"), storage.ObjectValue(ns), storage.FlagsHidden)
+	define("Instant", nativeInstantToLocaleString)
+	define("PlainDate", nativePlainDateToLocaleString)
+	define("PlainDateTime", nativePlainDateTimeToLocaleString)
+	define("PlainMonthDay", nativePlainMonthDayToLocaleString)
+	define("PlainTime", nativePlainTimeToLocaleString)
+	define("PlainYearMonth", nativePlainYearMonthToLocaleString)
+	define("ZonedDateTime", nativeZonedDateTimeToLocaleString)
+	define("Duration", nativeDurationToLocaleString)
 }
 
 var (
@@ -753,14 +740,13 @@ func formatTemporalLocaleString(cx *engine.ExecutionContext, tv temporalValue, l
 	return dtf.formatDateTime(cx, formattable{temporal: tv, isTemporal: true})
 }
 
-// initDateToLocaleString replaces the toLocaleString, toLocaleDateString and
-// toLocaleTimeString of Date.prototype with the versions of ECMA-402.
-func initDateToLocaleString(cx *engine.ExecutionContext) {
-	proto := cx.Intrinsic(storage.IntrinsicDatePrototype)
-	method(cx, proto, "toLocaleString", 0, nativeDateToLocaleString)
-	method(cx, proto, "toLocaleDateString", 0, nativeDateToLocaleDateString)
-	method(cx, proto, "toLocaleTimeString", 0, nativeDateToLocaleTimeString)
-}
+// DateToLocaleString, DateToLocaleDateString, and DateToLocaleTimeString implement the ECMA-402
+// Date.prototype locale formatting methods.
+var (
+	DateToLocaleString     = nativeDateToLocaleString
+	DateToLocaleDateString = nativeDateToLocaleDateString
+	DateToLocaleTimeString = nativeDateToLocaleTimeString
+)
 
 var (
 	nativeDateToLocaleString     = engine.RegisterNative(dateToLocaleStringNative("toLocaleString", date.Any, date.All))

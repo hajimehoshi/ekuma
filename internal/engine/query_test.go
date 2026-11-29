@@ -38,6 +38,9 @@ func TestQueryOfMissingKeyNotInterned(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cx := newTestContext(t)
+			if _, err := runScript(cx, "warm", `o = {}; var k = "warm"; `+tc.query); err != nil {
+				t.Fatalf("runScript: %v", err)
+			}
 			before := engine.InternedCount(cx)
 			if _, err := runScript(cx, "query", `
 				o = {};

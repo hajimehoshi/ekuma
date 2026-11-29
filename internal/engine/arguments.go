@@ -29,6 +29,7 @@ func (cx *ExecutionContext) forwardedArguments(argsReg int32) storage.Value {
 // newArguments returns the arguments object of the frame fr.
 // A mapped object links the indices below both the argument count and the parameter count to the parameters.
 func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *storage.Object {
+	cx.Intrinsic(storage.IntrinsicArrayPrototypeValues)
 	o := cx.NewArgumentsObject(cx.frameRegs(fr)[:min(fr.argc, fr.fp.Nparams)], cx.extraArgs(fr))
 	if !mapped {
 		if cx.realm.StrictCallee.O == nil {

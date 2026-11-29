@@ -62,13 +62,18 @@ var (
 
 // initBigInt defines BigInt.
 func initBigInt(cx *engine.ExecutionContext) {
-	proto := cx.Intrinsic(storage.IntrinsicBigIntPrototype)
-	ctor := constructor(cx, "BigInt", 1, storage.IntrinsicBigIntPrototype, nativeBigIntConstructor)
+	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(storage.IntrinsicBigIntPrototype, proto)
+	ctor := lazyConstructor(cx, "BigInt", 1, storage.IntrinsicBigIntPrototype, nativeBigIntConstructor)
 	method(cx, ctor, "asIntN", 2, nativeBigIntAsIntN)
 	method(cx, ctor, "asUintN", 2, nativeBigIntAsUintN)
 
 	method(cx, proto, "toString", 0, nativeBigIntToString)
-	method(cx, proto, "toLocaleString", 0, nativeBigIntToLocaleString)
+	toLocaleString := nativeBigIntToLocaleString
+	if intlHooks.BigIntToLocaleString != (storage.Native{}) {
+		toLocaleString = intlHooks.BigIntToLocaleString
+	}
+	method(cx, proto, "toLocaleString", 0, toLocaleString)
 	method(cx, proto, "valueOf", 0, nativeBigIntValueOf)
 	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("BigInt"), storage.FlagConfigurable)
 }

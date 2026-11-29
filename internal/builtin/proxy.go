@@ -15,7 +15,7 @@ var (
 
 func initProxy(cx *engine.ExecutionContext) {
 	ctor := cx.NewNativeConstructor("Proxy", 2, nativeProxyConstructor)
-	cx.Define(cx.GlobalObject().Object(), cx.Intern("Proxy"), storage.ObjectValue(ctor), storage.FlagsHidden)
+	cx.FillBuiltinGlobal("Proxy", storage.ObjectValue(ctor))
 
 	method(cx, ctor, "revocable", 2, nativeProxyRevocable)
 }

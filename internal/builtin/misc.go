@@ -74,11 +74,10 @@ var (
 	nativeBooleanToString    = engine.RegisterNative(booleanToString)
 )
 
-// initNumber defines Number and Boolean.
-// parseFloat and parseInt are the functions to define as properties of Number.
-func initNumber(cx *engine.ExecutionContext, parseFloat, parseInt *storage.Object) {
+// initNumber defines Number.
+func initNumber(cx *engine.ExecutionContext) {
 	proto := cx.Intrinsic(storage.IntrinsicNumberPrototype)
-	ctor := constructor(cx, "Number", 1, storage.IntrinsicNumberPrototype, nativeNumberConstructor)
+	ctor := lazyConstructor(cx, "Number", 1, storage.IntrinsicNumberPrototype, nativeNumberConstructor)
 	constant(cx, ctor, "MAX_SAFE_INTEGER", storage.Number(numconv.MaxSafeInteger))
 	constant(cx, ctor, "MIN_SAFE_INTEGER", storage.Number(-numconv.MaxSafeInteger))
 	constant(cx, ctor, "MAX_VALUE", storage.Number(math.MaxFloat64))
@@ -91,18 +90,25 @@ func initNumber(cx *engine.ExecutionContext, parseFloat, parseInt *storage.Objec
 	method(cx, ctor, "isSafeInteger", 1, nativeNumberIsSafeInteger)
 	method(cx, ctor, "isFinite", 1, nativeNumberIsFinite)
 	method(cx, ctor, "isNaN", 1, nativeNumberIsNaN)
-	cx.Define(ctor, cx.Intern("parseFloat"), storage.ObjectValue(parseFloat), storage.FlagsHidden)
-	cx.Define(ctor, cx.Intern("parseInt"), storage.ObjectValue(parseInt), storage.FlagsHidden)
+	cx.Define(ctor, cx.Intern("parseFloat"), storage.ObjectValue(cx.Intrinsic(storage.IntrinsicParseFloat)), storage.FlagsHidden)
+	cx.Define(ctor, cx.Intern("parseInt"), storage.ObjectValue(cx.Intrinsic(storage.IntrinsicParseInt)), storage.FlagsHidden)
 
 	method(cx, proto, "valueOf", 0, nativeNumberValueOf)
 	method(cx, proto, "toString", 1, nativeNumberToString)
-	method(cx, proto, "toLocaleString", 0, nativeNumberToLocaleString)
+	toLocaleString := nativeNumberToLocaleString
+	if intlHooks.NumberToLocaleString != (storage.Native{}) {
+		toLocaleString = intlHooks.NumberToLocaleString
+	}
+	method(cx, proto, "toLocaleString", 0, toLocaleString)
 	method(cx, proto, "toFixed", 1, nativeNumberToFixed)
 	method(cx, proto, "toPrecision", 1, nativeNumberToPrecision)
 	method(cx, proto, "toExponential", 1, nativeNumberToExponential)
+}
 
-	bproto := cx.Intrinsic(storage.IntrinsicBooleanPrototype)
-	constructor(cx, "Boolean", 1, storage.IntrinsicBooleanPrototype, nativeBooleanConstructor)
+func initBoolean(cx *engine.ExecutionContext) {
+	bproto := cx.NewBooleanObject(false, cx.Intrinsic(storage.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(storage.IntrinsicBooleanPrototype, bproto)
+	lazyConstructor(cx, "Boolean", 1, storage.IntrinsicBooleanPrototype, nativeBooleanConstructor)
 	method(cx, bproto, "valueOf", 0, nativeBooleanValueOf)
 	method(cx, bproto, "toString", 0, nativeBooleanToString)
 }
@@ -252,8 +258,9 @@ var (
 )
 
 func initSymbol(cx *engine.ExecutionContext) {
-	proto := cx.Intrinsic(storage.IntrinsicSymbolPrototype)
-	ctor := constructor(cx, "Symbol", 0, storage.IntrinsicSymbolPrototype, nativeSymbolConstructor)
+	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(storage.IntrinsicSymbolPrototype, proto)
+	ctor := lazyConstructor(cx, "Symbol", 0, storage.IntrinsicSymbolPrototype, nativeSymbolConstructor)
 	for sym, name := range [...]string{
 		storage.SymbolIterator: "iterator", storage.SymbolAsyncIterator: "asyncIterator", storage.SymbolHasInstance: "hasInstance",
 		storage.SymbolToPrimitive: "toPrimitive", storage.SymbolToStringTag: "toStringTag", storage.SymbolSpecies: "species",
@@ -348,7 +355,7 @@ var (
 
 func initMath(cx *engine.ExecutionContext) {
 	m := cx.NewLazyObject(cx.Intrinsic(storage.IntrinsicObjectPrototype), initMathProperties)
-	cx.Define(cx.GlobalObject().Object(), cx.Intern("Math"), storage.ObjectValue(m), storage.FlagsHidden)
+	cx.FillBuiltinGlobal("Math", storage.ObjectValue(m))
 }
 
 func initMathProperties(cx *engine.ExecutionContext, m *storage.Object) {
@@ -592,25 +599,34 @@ var nativeStringIteratorNext = engine.RegisterPlainIteratorNext(engine.IteratorC
 var nativeGeneratorFunctionConstructor = engine.RegisterNative(generatorFunctionConstructor)
 
 func initIterators(cx *engine.ExecutionContext) {
-	symMethod(cx, cx.Intrinsic(storage.IntrinsicIteratorPrototype), cx.WellKnownSymbol(storage.SymbolIterator), "[Symbol.iterator]", 0, nativeReturnThis)
-	symMethod(cx, cx.Intrinsic(storage.IntrinsicAsyncIteratorPrototype), cx.WellKnownSymbol(storage.SymbolAsyncIterator), "[Symbol.asyncIterator]", 0, nativeReturnThis)
+	objectProto := cx.Intrinsic(storage.IntrinsicObjectPrototype)
+	iterProto := cx.NewObject(objectProto)
+	cx.SetIntrinsic(storage.IntrinsicIteratorPrototype, iterProto)
+	arrayIterProto := cx.NewObject(iterProto)
+	cx.SetIntrinsic(storage.IntrinsicArrayIteratorPrototype, arrayIterProto)
+	stringIterProto := cx.NewObject(iterProto)
+	cx.SetIntrinsic(storage.IntrinsicStringIteratorPrototype, stringIterProto)
+	gp := cx.NewObject(iterProto)
+	cx.SetIntrinsic(storage.IntrinsicGeneratorPrototype, gp)
+	gf := cx.NewObject(cx.Intrinsic(storage.IntrinsicFunctionPrototype))
+	cx.SetIntrinsic(storage.IntrinsicGeneratorFunctionPrototype, gf)
+
+	symMethod(cx, iterProto, cx.WellKnownSymbol(storage.SymbolIterator), "[Symbol.iterator]", 0, nativeReturnThis)
 
 	arrayIterNext := cx.NewArrayIteratorNext()
-	cx.Define(cx.Intrinsic(storage.IntrinsicArrayIteratorPrototype), cx.Intern("next"), storage.ObjectValue(arrayIterNext), storage.FlagsHidden)
+	cx.Define(arrayIterProto, cx.Intern("next"), storage.ObjectValue(arrayIterNext), storage.FlagsHidden)
 	cx.SetIntrinsic(storage.IntrinsicArrayIteratorPrototypeNext, arrayIterNext)
-	cx.Define(cx.Intrinsic(storage.IntrinsicArrayIteratorPrototype), cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Array Iterator"), storage.FlagConfigurable)
+	cx.Define(arrayIterProto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Array Iterator"), storage.FlagConfigurable)
 
-	method(cx, cx.Intrinsic(storage.IntrinsicStringIteratorPrototype), "next", 0, nativeStringIteratorNext)
-	cx.Define(cx.Intrinsic(storage.IntrinsicStringIteratorPrototype), cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("String Iterator"), storage.FlagConfigurable)
+	method(cx, stringIterProto, "next", 0, nativeStringIteratorNext)
+	cx.Define(stringIterProto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("String Iterator"), storage.FlagConfigurable)
 
-	gp := cx.Intrinsic(storage.IntrinsicGeneratorPrototype)
 	cx.SetIntrinsic(storage.IntrinsicGeneratorPrototypeNext, method(cx, gp, "next", 1, nativeGeneratorNext))
 	method(cx, gp, "return", 1, nativeGeneratorReturn)
 	method(cx, gp, "throw", 1, nativeGeneratorThrow)
 	cx.Define(gp, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Generator"), storage.FlagConfigurable)
 
 	// The prototype chain of generator functions.
-	gf := cx.Intrinsic(storage.IntrinsicGeneratorFunctionPrototype)
 	cx.Define(gf, cx.Key(storage.KeyPrototype), storage.ObjectValue(gp), storage.FlagConfigurable)
 	cx.Define(gp, cx.Key(storage.KeyConstructor), storage.ObjectValue(gf), storage.FlagConfigurable)
 	functionKindConstructor(cx, "GeneratorFunction", nativeGeneratorFunctionConstructor, gf)

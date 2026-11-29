@@ -24,7 +24,7 @@ func init() {
 func initShadowRealm(cx *engine.ExecutionContext) {
 	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
 	cx.SetIntrinsic(storage.IntrinsicShadowRealmPrototype, proto)
-	constructor(cx, "ShadowRealm", 0, storage.IntrinsicShadowRealmPrototype, nativeShadowRealmConstructor)
+	lazyConstructor(cx, "ShadowRealm", 0, storage.IntrinsicShadowRealmPrototype, nativeShadowRealmConstructor)
 	method(cx, proto, "evaluate", 1, nativeShadowRealmEvaluate)
 	method(cx, proto, "importValue", 2, nativeShadowRealmImportValueMethod)
 	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("ShadowRealm"), storage.FlagConfigurable)

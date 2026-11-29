@@ -242,7 +242,7 @@ func (cx *ExecutionContext) iterNext(it, next storage.Value) (storage.Value, int
 	}
 	var r storage.Value
 	switch {
-	case f != nil && f == cx.Intrinsic(storage.IntrinsicGeneratorPrototypeNext) && isSyncGenerator(it):
+	case f != nil && f == cx.realmPart.Intrinsic(storage.IntrinsicGeneratorPrototypeNext) && isSyncGenerator(it):
 		if cx.InterruptFlag.Load() {
 			cx.Poll()
 		}

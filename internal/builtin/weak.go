@@ -9,13 +9,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
-func initWeak(cx *engine.ExecutionContext) {
-	initWeakMap(cx)
-	initWeakSet(cx)
-	initWeakRef(cx)
-	initFinalizationRegistry(cx)
-}
-
 // requireHoldable throws a TypeError when v cannot be held weakly.
 func requireHoldable(cx *engine.ExecutionContext, v storage.Value, what string) {
 	if !cx.CanBeHeldWeakly(v) {
@@ -56,7 +49,7 @@ var (
 func initWeakMap(cx *engine.ExecutionContext) {
 	proto := cx.NewOrdinaryObject()
 	cx.SetIntrinsic(storage.IntrinsicWeakMapPrototype, proto)
-	constructor(cx, "WeakMap", 0, storage.IntrinsicWeakMapPrototype, nativeWeakMapConstructor)
+	lazyConstructor(cx, "WeakMap", 0, storage.IntrinsicWeakMapPrototype, nativeWeakMapConstructor)
 
 	del := method(cx, proto, "delete", 1, nativeWeakMapDelete)
 	cx.SetIntrinsic(storage.IntrinsicWeakMapPrototypeDelete, del)
@@ -181,7 +174,7 @@ var (
 func initWeakSet(cx *engine.ExecutionContext) {
 	proto := cx.NewOrdinaryObject()
 	cx.SetIntrinsic(storage.IntrinsicWeakSetPrototype, proto)
-	constructor(cx, "WeakSet", 0, storage.IntrinsicWeakSetPrototype, nativeWeakSetConstructor)
+	lazyConstructor(cx, "WeakSet", 0, storage.IntrinsicWeakSetPrototype, nativeWeakSetConstructor)
 
 	add := method(cx, proto, "add", 1, nativeWeakSetAdd)
 	cx.SetIntrinsic(storage.IntrinsicWeakSetPrototypeAdd, add)
@@ -243,7 +236,7 @@ var (
 func initWeakRef(cx *engine.ExecutionContext) {
 	proto := cx.NewOrdinaryObject()
 	cx.SetIntrinsic(storage.IntrinsicWeakRefPrototype, proto)
-	constructor(cx, "WeakRef", 1, storage.IntrinsicWeakRefPrototype, nativeWeakRefConstructor)
+	lazyConstructor(cx, "WeakRef", 1, storage.IntrinsicWeakRefPrototype, nativeWeakRefConstructor)
 	method(cx, proto, "deref", 0, nativeWeakRefDeref)
 	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("WeakRef"), storage.FlagConfigurable)
 }
@@ -285,7 +278,7 @@ var (
 func initFinalizationRegistry(cx *engine.ExecutionContext) {
 	proto := cx.NewOrdinaryObject()
 	cx.SetIntrinsic(storage.IntrinsicFinalizationRegistryPrototype, proto)
-	constructor(cx, "FinalizationRegistry", 1, storage.IntrinsicFinalizationRegistryPrototype, nativeFinalizationRegistryConstructor)
+	lazyConstructor(cx, "FinalizationRegistry", 1, storage.IntrinsicFinalizationRegistryPrototype, nativeFinalizationRegistryConstructor)
 
 	method(cx, proto, "register", 2, nativeFinalizationRegistryRegister)
 	method(cx, proto, "unregister", 1, nativeFinalizationRegistryUnregister)

@@ -9,18 +9,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/storage"
-	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
-
-func reserveBinary(cx *engine.ExecutionContext) {
-	cx.SetBinaryInitializer(initBinary)
-	cx.ReserveBinaryGlobal("ArrayBuffer")
-	cx.ReserveBinaryGlobal("SharedArrayBuffer")
-	for _, name := range typedArrayNames {
-		cx.ReserveBinaryGlobal(wtf8.String(name))
-	}
-	cx.ReserveBinaryGlobal("DataView")
-}
 
 func initBinary(cx *engine.ExecutionContext) {
 	initArrayBuffer(cx)

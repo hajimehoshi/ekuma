@@ -127,9 +127,10 @@ var (
 )
 
 func initDate(cx *engine.ExecutionContext) {
-	proto := cx.Intrinsic(storage.IntrinsicDatePrototype)
+	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicObjectPrototype))
+	cx.SetIntrinsic(storage.IntrinsicDatePrototype, proto)
 
-	ctor := constructor(cx, "Date", 7, storage.IntrinsicDatePrototype, nativeDateConstructor)
+	ctor := lazyConstructor(cx, "Date", 7, storage.IntrinsicDatePrototype, nativeDateConstructor)
 
 	now := method(cx, ctor, "now", 0, nativeDateNow)
 	cx.SetIntrinsic(storage.IntrinsicDateNow, now)
@@ -179,14 +180,27 @@ func initDate(cx *engine.ExecutionContext) {
 	method(cx, proto, "toTimeString", 0, nativeDateToTimeString)
 	toUTCString := method(cx, proto, "toUTCString", 0, nativeDateToUTCString)
 	cx.Define(proto, cx.Intern("toGMTString"), storage.ObjectValue(toUTCString), storage.FlagsHidden)
-	method(cx, proto, "toLocaleString", 0, nativeDateToLocaleString)
-	method(cx, proto, "toLocaleDateString", 0, nativeDateToLocaleDateString)
-	method(cx, proto, "toLocaleTimeString", 0, nativeDateToLocaleTimeString)
+	toLocaleString := nativeDateToLocaleString
+	if intlHooks.DateToLocaleString != (storage.Native{}) {
+		toLocaleString = intlHooks.DateToLocaleString
+	}
+	toLocaleDateString := nativeDateToLocaleDateString
+	if intlHooks.DateToLocaleDateString != (storage.Native{}) {
+		toLocaleDateString = intlHooks.DateToLocaleDateString
+	}
+	toLocaleTimeString := nativeDateToLocaleTimeString
+	if intlHooks.DateToLocaleTimeString != (storage.Native{}) {
+		toLocaleTimeString = intlHooks.DateToLocaleTimeString
+	}
+	method(cx, proto, "toLocaleString", 0, toLocaleString)
+	method(cx, proto, "toLocaleDateString", 0, toLocaleDateString)
+	method(cx, proto, "toLocaleTimeString", 0, toLocaleTimeString)
 	method(cx, proto, "toISOString", 0, nativeDateToISOString)
 	method(cx, proto, "toJSON", 1, nativeDateToJSON)
 
 	toPrimitive := cx.NewNative("[Symbol.toPrimitive]", 1, nativeDateToPrimitive)
 	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToPrimitive), storage.ObjectValue(toPrimitive), storage.FlagConfigurable)
+	method(cx, proto, "toTemporalInstant", 0, nativeDateToTemporalInstant)
 }
 
 func dateConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

@@ -83,47 +83,6 @@ func iteratorPairStepOf(f *storage.Function, r *storage.RealmPart) IteratorPairS
 	return nativeFastOf(info.Native).pairStep
 }
 
-func (cx *ExecutionContext) initKeys() {
-	for k, name := range [storage.CommonKeyCount]wtf8.String{
-		storage.KeyLength: "length", storage.KeyPrototype: "prototype", storage.KeyConstructor: "constructor", storage.KeyName: "name",
-		storage.KeyMessage: "message", storage.KeyStack: "stack", storage.KeyCause: "cause", storage.KeyErrors: "errors",
-		storage.KeyError: "error", storage.KeySuppressed: "suppressed",
-		storage.KeyToString: "toString", storage.KeyValueOf: "valueOf", storage.KeyToJSON: "toJSON",
-		storage.KeyCall: "call", storage.KeyApply: "apply", storage.KeyBind: "bind",
-		storage.KeyGet: "get", storage.KeySet: "set", storage.KeyValue: "value", storage.KeyWritable: "writable",
-		storage.KeyEnumerable: "enumerable", storage.KeyConfigurable: "configurable",
-		storage.KeyNext: "next", storage.KeyDone: "done", storage.KeyReturn: "return", storage.KeyThrow: "throw", storage.KeyThen: "then",
-		storage.KeyCallee: "callee", storage.KeyCaller: "caller", storage.KeyArguments: "arguments",
-		storage.KeyIndex: "index", storage.KeyInput: "input", storage.KeyGroups: "groups", storage.KeyLastIndex: "lastIndex",
-		storage.KeyRaw: "raw", storage.KeySource: "source", storage.KeyFlags: "flags", storage.KeyDefault: "default",
-		storage.KeyGetPrototypeOf: "getPrototypeOf", storage.KeySetPrototypeOf: "setPrototypeOf",
-		storage.KeyIsExtensible: "isExtensible", storage.KeyPreventExtensions: "preventExtensions",
-		storage.KeyGetOwnPropertyDescriptor: "getOwnPropertyDescriptor", storage.KeyDefineProperty: "defineProperty",
-		storage.KeyHas: "has", storage.KeyDeleteProperty: "deleteProperty", storage.KeyOwnKeys: "ownKeys", storage.KeyConstruct: "construct",
-		storage.KeyAdd: "add", storage.KeyKeys: "keys", storage.KeySize: "size", storage.KeyStatus: "status", storage.KeyReason: "reason",
-		storage.KeyMode: "mode", storage.KeyPadding: "padding",
-		storage.KeyToLocaleString: "toLocaleString", storage.KeyToISOString: "toISOString",
-		storage.KeyHasIndices: "hasIndices", storage.KeyGlobal: "global", storage.KeyIgnoreCase: "ignoreCase",
-		storage.KeyMultiline: "multiline", storage.KeyDotAll: "dotAll", storage.KeyUnicode: "unicode",
-		storage.KeyUnicodeSets: "unicodeSets", storage.KeySticky: "sticky",
-		storage.KeyExec: "exec",
-	} {
-		cx.Keys.Common[k] = cx.Intern(name)
-	}
-	for s, name := range [storage.WellKnownSymbolCount]wtf8.String{
-		storage.SymbolIterator: "Symbol.iterator", storage.SymbolAsyncIterator: "Symbol.asyncIterator",
-		storage.SymbolHasInstance: "Symbol.hasInstance", storage.SymbolToPrimitive: "Symbol.toPrimitive",
-		storage.SymbolToStringTag: "Symbol.toStringTag", storage.SymbolSpecies: "Symbol.species",
-		storage.SymbolIsConcatSpreadable: "Symbol.isConcatSpreadable", storage.SymbolUnscopables: "Symbol.unscopables",
-		storage.SymbolMatch: "Symbol.match", storage.SymbolMatchAll: "Symbol.matchAll", storage.SymbolReplace: "Symbol.replace",
-		storage.SymbolSearch: "Symbol.search", storage.SymbolSplit: "Symbol.split",
-		storage.SymbolDispose: "Symbol.dispose", storage.SymbolAsyncDispose: "Symbol.asyncDispose",
-		storage.SymbolMetadata: "Symbol.metadata",
-	} {
-		cx.Keys.WellKnown[s] = cx.NewSymbol(name, true)
-	}
-}
-
 // InterruptedError reports the cause of an interruption by [agent.Interrupt].
 type InterruptedError struct {
 	Cause error
@@ -362,7 +321,7 @@ type agent struct {
 	asyncWaiters asyncWaiters
 
 	// mailbox receives the notifications of other agents.
-	mailbox *mailbox
+	mailbox mailbox
 
 	// canSuspend is AgentCanSuspend.
 	canSuspend bool
@@ -413,10 +372,7 @@ const initialStackSize = 1 << 11 // On 64-bit Go, the 32 KiB backing array gets 
 func NewExecutionContext(hostDefined any) (*ExecutionContext, *Host) {
 	host := &Host{
 		HostDefinedValue:    hostDefined,
-		stack:               make([]storage.Value, initialStackSize),
-		SymbolRegistry:      map[wtf8.String]*storage.Object{},
 		thrown:              storage.Undefined,
-		mailbox:             newMailbox(),
 		MaxBigIntResultBits: MaxBigIntBits,
 	}
 	r := host.newRealm()
@@ -428,15 +384,9 @@ func NewExecutionContext(hostDefined any) (*ExecutionContext, *Host) {
 	}
 	cx.initRealmPrototypes()
 
-	cx.Strings.StartKeeping()
-	cx.Strings.Init(r.Shapes.String)
-	cx.initKeys()
-	for t, name := range typeofNames {
-		cx.Typeofs[t] = storage.ObjectValue(cx.Intern(name))
-	}
+	cx.InitFixedInterns(r.Shapes.String)
 	cx.InitMissHolder(r.Shapes.NullProto[storage.OrdinaryRoot])
 	cx.initRealmGlobals()
-	cx.Strings.EndKeeping()
 	return cx, host
 }
 

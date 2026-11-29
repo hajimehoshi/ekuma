@@ -149,7 +149,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				if n.Op == bytecode.OpCall && n.B == i.A {
 					f := value.O
 					argc := int(n.C)
-					if argc == 0 && !ag.InterruptFlag.Load() && f == cx.realm.Intrinsics[storage.IntrinsicDateNow] && !cx.realmPart.HasHostClock {
+					if argc == 0 && f != nil && !ag.InterruptFlag.Load() && f == cx.realm.Intrinsics[storage.IntrinsicDateNow] && !cx.realmPart.HasHostClock {
 						const maxTimeMillis = 8.64e15
 						ms := time.Now().UnixMilli()
 						if ms > maxTimeMillis {
@@ -490,7 +490,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			this := regs[b+1]
 			if i.Op == bytecode.OpCallUndef {
 				this = storage.Undefined
-			} else if !ag.InterruptFlag.Load() && this.IsObject() {
+			} else if f != nil && !ag.InterruptFlag.Load() && this.IsObject() {
 				first := b + 2
 				switch argc {
 				case 1:
@@ -771,7 +771,7 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 	if argc > 2 || f == nil || f.Fn == nil || cx.InterruptFlag.Load() {
 		return storage.Value{}, false, false
 	}
-	if argc == 2 && f == cx.realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] && this.O == cx.realm.Intrinsics[storage.IntrinsicStringPrototypeConcat] {
+	if argc == 2 && f == cx.realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] && this.O != nil && this.O == cx.realm.Intrinsics[storage.IntrinsicStringPrototypeConcat] {
 		arg0, arg1 := args[first], args[first+1]
 		if arg0.IsString() && arg1.IsObject() {
 			if v, ok := cx.ConcatASCIIStringsFromArray(arg0, arg1.O); ok {
