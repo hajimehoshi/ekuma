@@ -78,18 +78,17 @@ func loadZone(name string) (string, string, Zone, bool) {
 
 // findZone looks name up in the time zones of the JavaScript host.
 func findZone(name string) loadedZone {
-	primary := hostZoneID(name)
-	if primary == "" || primary == "Local" {
-		return loadedZone{}
-	}
 	// The host resolves a name to its own primary identifier, which can be another name, so the
 	// identifier keeps the given name in the case of the database.
 	id, ok := zoneIDByLowerCase()[strings.ToLower(name)]
 	if !ok {
-		id = name
-		if strings.EqualFold(primary, name) {
-			id = primary
-		}
+		// Intl.DateTimeFormat also accepts names that are not time zone identifiers, such as
+		// Factory.
+		return loadedZone{}
+	}
+	primary := hostZoneID(id)
+	if primary == "" || primary == "Local" {
+		return loadedZone{}
 	}
 	// Offsets and the boundaries of their periods must come from the same rules.
 	loc, err := time.LoadLocation(primary)
@@ -108,10 +107,13 @@ func findZone(name string) loadedZone {
 	}
 }
 
-// zoneIDByLowerCase maps the lower-case form of each time zone identifier that the IANA link
-// table or the JavaScript host lists to the identifier.
+// zoneIDByLowerCase maps the lower-case form of each time zone identifier that the IANA time
+// zone database or the JavaScript host lists to the identifier.
 var zoneIDByLowerCase = sync.OnceValue(func() map[string]string {
 	m := map[string]string{}
+	for _, e := range zoneTab {
+		m[strings.ToLower(e.zone)] = e.zone
+	}
 	for link, zone := range zoneLinks {
 		m[strings.ToLower(link)] = link
 		m[strings.ToLower(zone)] = zone
