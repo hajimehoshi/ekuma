@@ -1378,7 +1378,20 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 		case bytecode.OpMul, bytecode.OpMulAdd:
 			op, a, fuse := i.Op, i.A, i.FuseNext
 			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				storage.SetNumber(&regs[a], float64(x.N*y.N))
+				prod := float64(x.N * y.N)
+				if op == bytecode.OpMulAdd {
+					next := &fp.Code[pc]
+					addend := next.C
+					if addend == a {
+						addend = next.B
+					}
+					if z := regs[addend]; z.O == storage.NumberObject {
+						storage.SetNumber(&regs[next.A], prod+z.N)
+						pc++
+						continue
+					}
+				}
+				storage.SetNumber(&regs[a], prod)
 				if fuse {
 					goto addLoaded
 				}
@@ -1608,6 +1621,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				goto loopStep
 			}
 		case bytecode.OpIncGetIndex:
+			fuse3 := i.FuseCompound
 			if x := regs[i.B]; x.O == storage.NumberObject {
 				k := x.N + 1
 				storage.SetNumber(&regs[i.A], k)
@@ -1619,6 +1633,18 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						if o.Pinned&storage.PackedNums != 0 {
 							if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
 								storage.SetNumber(&regs[n.A], nums[j])
+								if fuse3 {
+									n2 := &fp.Code[pc+1]
+									other := n2.B
+									if other == n.A {
+										other = n2.C
+									}
+									if y := regs[other]; y.O == storage.NumberObject {
+										storage.SetNumber(&regs[n2.A], y.N+regs[n.A].N)
+										pc += 2
+										continue
+									}
+								}
 								pc++
 							}
 						} else if o.Pinned&storage.PackedInts != 0 {

@@ -385,6 +385,10 @@ func canFuse(first, second bytecode.Instr) bool {
 // canFuse3 reports whether the interpreter can consume three consecutive instructions as a
 // compound update without checking their intermediate state.
 func canFuse3(first, second, third bytecode.Instr) bool {
+	if first.Op == bytecode.OpIncGetIndex {
+		return second.Op == bytecode.OpGetIndex && second.C == first.A &&
+			third.Op == bytecode.OpAdd && (third.B == second.A) != (third.C == second.A)
+	}
 	if second.Op != bytecode.OpAdd || second.B != first.A || second.C == first.A {
 		return false
 	}

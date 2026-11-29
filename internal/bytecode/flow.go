@@ -141,6 +141,9 @@ func fusionTriple(first, second, third Instr) bool {
 		return second.Op == OpAdd && second.B == first.A && second.C != first.A &&
 			second.A != first.B && first.A != first.B &&
 			(third.Op == OpSetIndexInt || third.Op == OpSetIndexIntStrict) && third.A == first.B && third.B == first.C && third.C == second.A
+	case OpIncGetIndex:
+		return second.Op == OpGetIndex && second.C == first.A &&
+			third.Op == OpAdd && (third.B == second.A) != (third.C == second.A)
 	case OpInstanceof:
 		return second.Op == OpExtra && (third.Op == OpJumpIf || third.Op == OpJumpIfNot) && third.B == first.A
 	}
