@@ -14,7 +14,10 @@ profiling Ekuma and checking a change to its interpreter.
 | goja | [github.com/dop251/goja](https://github.com/dop251/goja), written in Go |
 | Sobek | [github.com/grafana/sobek](https://github.com/grafana/sobek), the fork of goja that k6 uses |
 | moejs | [github.com/MoeForge/moejs](https://github.com/MoeForge/moejs), written in Go |
+| Paserati | [github.com/nooga/paserati](https://github.com/nooga/paserati), a TypeScript runtime written in Go |
 | otto | [github.com/robertkrimen/otto](https://github.com/robertkrimen/otto), written in Go |
+| go-quickjs | [github.com/go-quickjs/go-quickjs](https://github.com/go-quickjs/go-quickjs), a register-based interpreter written in Go with native handlers |
+| go-quickjs JIT | The same engine with its experimental JIT enabled |
 | modernc.org/quickjs | [modernc.org/quickjs](https://pkg.go.dev/modernc.org/quickjs), QuickJS translated from C to Go |
 | BeastJS | [github.com/liustack/beastjs](https://github.com/liustack/beastjs), QuickJS compiled to Go assembly |
 | QJS | [github.com/fastschema/qjs](https://github.com/fastschema/qjs), QuickJS-ng compiled to WebAssembly and run by wazero |
@@ -24,6 +27,10 @@ profiling Ekuma and checking a change to its interpreter.
 
 - moejs runs with `MutableIntrinsics: true` so DeltaBlue and RayTrace can extend built-ins during
   setup.
+- Paserati runs with TypeScript type checking disabled for the JavaScript suites.
+- go-quickjs runs in its default interpreter mode. `go-quickjs-jit` compiles hot functions
+  synchronously and may fall back to the interpreter for unsupported code or when the host
+  denies executable memory.
 - QuickJS (C) is the commit that modernc.org/quickjs translates, the release 2026-06-04, built
   with its Makefile (`-O2`). It runs as a `qjs` process that evaluates the scripts that it reads
   from its standard input, so the benchmarks time it as they time the other engines.
@@ -128,6 +135,8 @@ and the default round counts would take about 30 minutes. Use
   come from runs of all the engines.
 - `-engine '^(ekuma|beastjs)$' -results results/ekuma-beastjs` compares Ekuma with BeastJS and
   writes those results to a separate directory.
+- Selecting `go-quickjs-jit` adds the `quickjs_jit` build tag automatically. The JIT variant
+  runs on Linux (amd64 and arm64), macOS (arm64), and Windows (amd64).
 - `-report` makes the tables from the results files without running the benchmarks, and
   `-update README.md,RESULTS.md,../README.md` writes them between the markers of these files.
 - `-setup` only fetches the programs and builds QuickJS in C. Then `go test` runs the benchmarks
@@ -137,4 +146,5 @@ and the default round counts would take about 30 minutes. Use
   CGO_CXXFLAGS="$(go env CGO_CXXFLAGS) -nostdinc++" go test -run '^$' -bench '^BenchmarkV8$/^Richards$/^(ekuma|goja)$'
   ```
 
-  V8's flags apply to a whole process, so `v8go` and `v8go-jitless` need separate runs.
+  For `go-quickjs-jit`, pass `-tags quickjs_jit` to `go test`. V8's flags apply to a whole
+  process, so `v8go` and `v8go-jitless` need separate runs.

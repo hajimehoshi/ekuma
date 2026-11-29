@@ -38,7 +38,9 @@ The zero value of `ekuma.VM` is ready to use. A `VM` must not be copied after fi
 | [goja](https://github.com/dop251/goja) | None | Written in Go | Bytecode interpreter | ✅ | Go targets | ES5.1, and much of ES2015 and later | ❌ | ❌ | ❌ |
 | [Sobek](https://github.com/grafana/sobek) | None | Written in Go | Bytecode interpreter | ✅ | Go targets | ES5.1, and much of ES2015 and later | ⚠️ Experimental | ❌ | ❌ |
 | [moejs](https://github.com/MoeForge/moejs) | v0.1.1 (2026-11-15) | Written in Go | Bytecode interpreter | ✅ | Go targets | Much of modern ECMAScript | ✅ | ⚠️ Partial | ❌ |
+| [Paserati](https://github.com/nooga/paserati) | v0.10.1 (2026-10-23) | TypeScript runtime written in Go | Register-based bytecode interpreter | ✅ | Go targets | Much of modern ECMAScript | ✅ | ⚠️ Partial | ⚠️ ISO calendar only |
 | [otto](https://github.com/robertkrimen/otto) | v0.5.1 (2024-11-05) | Written in Go | AST interpreter | ✅ | Go targets | ES5 | ❌ | ❌ | ❌ |
+| [go-quickjs](https://github.com/go-quickjs/go-quickjs) | v0.45.2 (2026-11-26) | Written in Go with native assembly handlers | Register-based bytecode interpreter with an optional JIT | ✅ | Go targets | Most of ES2026 | ✅ | ✅ | ✅ |
 | [modernc.org/jit/js](https://pkg.go.dev/modernc.org/jit/js) | v0.5.0 (2026-11-22) | QuickJS, translated from C to Go | Bytecode interpreter with a JIT | ✅ | `linux/amd64` | ES2023 | ✅ | ⚠️ `DateTimeFormat` and `NumberFormat` in en-US | ❌ |
 | [modernc.org/quickjs](https://pkg.go.dev/modernc.org/quickjs) | v0.27.0 (2026-10-24) | QuickJS, translated from C to Go | Bytecode interpreter | ✅ | macOS, FreeBSD, Windows (`amd64`, `arm64`)<br>Linux (`386`, `amd64`, `arm`, `arm64`, `loong64`, `ppc64le`, `riscv64`, `s390x`) | ES2023 | ✅ | ⚠️ `DateTimeFormat` and `NumberFormat` in en-US | ❌ |
 | [BeastJS](https://github.com/liustack/beastjs) | v0.33.6 (2026-11-29) | QuickJS, compiled to Go assembly | Bytecode interpreter | ✅ | Linux, macOS, Windows (`amd64`, `arm64`) | ES2023 | ✅ | ✅ Opt-in | ✅ Opt-in |
@@ -85,6 +87,7 @@ Measured on 2026-11-29: Apple M3 Pro, macOS 27.2, go1.27.4.
 `(k/n)` means that the engine and Ekuma both completed k of n benchmarks. The mean covers
 those paired results. See the [benchmark method](_bench/README.md#method),
 [individual results](_bench/RESULTS.md), and [Ekuma CPU profile](_bench/TUNING.md#cpu-profiling).
+The published timings predate the addition of go-quickjs and Paserati to the benchmark harness.
 
 ## Host API
 

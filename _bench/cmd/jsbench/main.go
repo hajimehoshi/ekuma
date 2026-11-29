@@ -184,7 +184,7 @@ func runSuites(ctx context.Context, suites []suite, filter *regexp.Regexp, engin
 		return err
 	}
 	defer os.RemoveAll(dir)
-	bin, err := buildTest(ctx, dir)
+	bin, err := buildTest(ctx, dir, engines)
 	if err != nil {
 		return err
 	}

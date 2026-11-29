@@ -19,8 +19,10 @@ import (
 	"github.com/MoeForge/moejs"
 	"github.com/dop251/goja"
 	"github.com/fastschema/qjs"
+	goquickjs "github.com/go-quickjs/go-quickjs"
 	"github.com/grafana/sobek"
 	"github.com/liustack/beastjs"
+	"github.com/nooga/paserati/pkg/driver"
 	"github.com/robertkrimen/otto"
 	"github.com/tommie/v8go"
 	"modernc.org/quickjs"
@@ -60,10 +62,22 @@ func newVM(engine string) (vm, error) {
 				MutableIntrinsics: true,
 			}),
 		}, nil
+	case "paserati":
+		rt := driver.NewPaserati()
+		rt.SetSkipTypeCheck(true)
+		return &paseratiVM{
+			rt: rt,
+		}, nil
 	case "otto":
 		return &ottoVM{
 			vm: otto.New(),
 		}, nil
+	case "go-quickjs":
+		return &goQuickJSVM{
+			rt: goquickjs.New(),
+		}, nil
+	case "go-quickjs-jit":
+		return newGoQuickJSJITVM()
 	case "quickjs":
 		m, err := quickjs.NewVM()
 		if err != nil {
@@ -150,6 +164,22 @@ func (v *moejsVM) eval(name, src string) error {
 
 func (v *moejsVM) close() {}
 
+type paseratiVM struct {
+	rt *driver.Paserati
+}
+
+func (v *paseratiVM) eval(name, src string) error {
+	_, errs := v.rt.RunScript(src, name)
+	if len(errs) != 0 {
+		return errs[0]
+	}
+	return nil
+}
+
+func (v *paseratiVM) close() {
+	v.rt.Cleanup()
+}
+
 type ottoVM struct {
 	vm *otto.Otto
 }
@@ -164,6 +194,19 @@ func (v *ottoVM) eval(name, src string) error {
 }
 
 func (v *ottoVM) close() {}
+
+type goQuickJSVM struct {
+	rt *goquickjs.Runtime
+}
+
+func (v *goQuickJSVM) eval(name, src string) error {
+	_, err := v.rt.EvalFile(name, src)
+	return err
+}
+
+func (v *goQuickJSVM) close() {
+	v.rt.Close()
+}
 
 type quickjsVM struct {
 	vm *quickjs.VM

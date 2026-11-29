@@ -30,8 +30,11 @@ var engineModules = map[string]string{
 	comparison.Baseline: ekumaModule,
 	"goja":              "github.com/dop251/goja",
 	"moejs":             "github.com/MoeForge/moejs",
+	"paserati":          "github.com/nooga/paserati",
 	"sobek":             "github.com/grafana/sobek",
 	"otto":              "github.com/robertkrimen/otto",
+	"go-quickjs":        "github.com/go-quickjs/go-quickjs",
+	"go-quickjs-jit":    "github.com/go-quickjs/go-quickjs",
 	"quickjs":           "modernc.org/quickjs",
 	"beastjs":           "github.com/liustack/beastjs",
 	"qjs":               "github.com/fastschema/qjs",
@@ -46,7 +49,7 @@ const runTimeout = 10 * time.Minute
 var errBaselineFailed = errors.New("Ekuma benchmark failed")
 
 // buildTest builds the test binary of the module into dir and returns its path.
-func buildTest(ctx context.Context, dir string) (string, error) {
+func buildTest(ctx context.Context, dir string, engines []string) (string, error) {
 	flags, err := goEnv(ctx, "CGO_CXXFLAGS")
 	if err != nil {
 		return "", err
@@ -57,7 +60,16 @@ func buildTest(ctx context.Context, dir string) (string, error) {
 		flags = strings.TrimSpace(flags + " -nostdinc++")
 	}
 	bin := filepath.Join(dir, "bench.test")
-	cmd := exec.CommandContext(ctx, "go", "test", "-c", "-o", bin, ".")
+	args := []string{"test", "-c", "-o", bin}
+	if slices.Contains(engines, "go-quickjs-jit") {
+		// The command-line -tags flag replaces the tags in GOFLAGS.
+		out, err := exec.CommandContext(ctx, "go", "list", "-f", `{{range context.BuildTags}}{{.}},{{end}}quickjs_jit`, "errors").Output()
+		if err != nil {
+			return "", fmt.Errorf("reading Go build tags: %w", err)
+		}
+		args = append(args, "-tags", strings.TrimSpace(string(out)))
+	}
+	cmd := exec.CommandContext(ctx, "go", append(args, ".")...)
 	cmd.Env = append(os.Environ(), "CGO_CXXFLAGS="+flags)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr

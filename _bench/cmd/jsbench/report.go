@@ -20,17 +20,20 @@ import (
 
 // engineTitles holds the names of the engines in the report.
 var engineTitles = map[string]string{
-	"ekuma":        "Ekuma",
-	"goja":         "goja",
-	"moejs":        "moejs",
-	"sobek":        "Sobek",
-	"otto":         "otto",
-	"quickjs":      "modernc.org/quickjs",
-	"beastjs":      "BeastJS",
-	"qjs":          "QJS",
-	"quickjs-c":    "QuickJS (C)",
-	"v8go-jitless": "v8go --jitless",
-	"v8go":         "v8go",
+	"ekuma":          "Ekuma",
+	"goja":           "goja",
+	"moejs":          "moejs",
+	"paserati":       "Paserati",
+	"sobek":          "Sobek",
+	"otto":           "otto",
+	"go-quickjs":     "go-quickjs",
+	"go-quickjs-jit": "go-quickjs JIT",
+	"quickjs":        "modernc.org/quickjs",
+	"beastjs":        "BeastJS",
+	"qjs":            "QJS",
+	"quickjs-c":      "QuickJS (C)",
+	"v8go-jitless":   "v8go --jitless",
+	"v8go":           "v8go",
 }
 
 // A key identifies the runs of a benchmark on an engine.
