@@ -4045,7 +4045,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					}
 					if fc := fnCode.ForwardCtor; fc != nil && fnCode.Realm == fp.Realm && !ag.InterruptFlag.Load() && len(ag.frames)+1 < maxFrames {
 						applyFn := fp.Realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply]
-						if target := fc.Target(proto.O, applyFn, ag.ProtoEpoch); target != nil && target.Fn.Code.Realm == fp.Realm {
+						if target := fc.Target(fp.Realm, proto.O, applyFn, ag.ProtoEpoch); target != nil && target.Fn.Code.Realm == fp.Realm {
 							tCode := target.Fn.Code
 							if sc := tCode.SimpleCtor; sc != nil {
 								finalShape := sc.CachedOut
@@ -4061,6 +4061,10 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 								n := len(ag.frames)
 								outerBase := ag.frames[n-1].base + b + 2
 								tBase := outerBase + max(argc, fnCode.Nregs+1)
+								if argc > fnCode.Nparams && fnCode.LegacyCallerArguments {
+									outerBase += argc
+									tBase = outerBase + fnCode.Nregs + 1
+								}
 								if argc > tCode.Nparams && tCode.NeedsExtra {
 									tBase += argc
 								}
@@ -4069,7 +4073,14 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 									callThis = storage.Value{O: storage.NewInstance(shape)}
 									ag.frames[n-1].pc = pc
 									ag.stackHigh = max(ag.stackHigh, end)
-									argSrc := outerBase
+									argSrc := ag.frames[n-1].base + b + 2
+									outerExtraBase := -1
+									if outerBase != argSrc {
+										outerExtraBase = argSrc + fnCode.Nparams
+										for j := range fnCode.Nparams {
+											ag.stack[outerBase+j] = ag.stack[argSrc+j]
+										}
+									}
 									tExtraBase := -1
 									if argc > tCode.Nparams && tCode.NeedsExtra {
 										tArgStart := tBase - argc
@@ -4092,7 +4103,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 									ag.framesHigh = max(ag.framesHigh, n+2)
 									outerFr := &ag.frames[n]
 									outerFr.fp, outerFr.cl, outerFr.this = fnCode, f, callThis
-									outerFr.pc, outerFr.base, outerFr.ret, outerFr.isNew, outerFr.newTarget, outerFr.plainReturn, outerFr.argc, outerFr.extraBase = len(fnCode.Code)-1, outerBase, ret, true, f, true, argc, -1
+									outerFr.pc, outerFr.base, outerFr.ret, outerFr.isNew, outerFr.newTarget, outerFr.plainReturn, outerFr.argc, outerFr.extraBase = len(fnCode.Code)-1, outerBase, ret, true, f, true, argc, outerExtraBase
 									if fnCode.ThisReg >= 0 {
 										ag.stack[outerBase+int(fnCode.ThisReg)] = callThis
 									}

@@ -469,7 +469,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			k := regs[i.C]
 			if k.O == storage.NumberObject {
-				if idx := uint32(k.N); float64(idx) == k.N && idx <= storage.MaxArrayIndex && o.Flags()&storage.ObjSparse == 0 {
+				if idx := uint32(k.N); float64(idx) == k.N && idx <= storage.MaxArrayIndex && o.Flags()&storage.ObjSparse == 0 && o.Class != storage.ClassString {
 					if o.HasElementAt(idx) {
 						o.StoreElement(idx, storage.Hole)
 					}

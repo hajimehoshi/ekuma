@@ -673,6 +673,9 @@ func (sp *Space) DeletePlainNamed(o, key *Object) (deleted, handled bool) {
 	if o.flags&ObjExotic != 0 {
 		return false, false
 	}
+	if o.Kind == KindArray && key == sp.Key(KeyLength) {
+		return false, true
+	}
 	old := o.shape
 	if !old.Private {
 		if d := old.deletion; d != nil && d.key == key && d.configurable {
@@ -736,18 +739,17 @@ func ResolveSimpleCtor(sc *SimpleCtor, root *Shape, proto *Object, epoch uint32)
 // Target returns the cached forwarding method for proto and fc, or resolves and caches it on fc.
 // It returns nil if the lookup is not a plain JS function using the original
 // Function.prototype.apply.
-func (fc *ForwardCtor) Target(proto *Object, applyFn *Object, epoch uint32) *Object {
+func (fc *ForwardCtor) Target(r *RealmPart, proto *Object, applyFn *Object, epoch uint32) *Object {
 	if fc.CachedProto == proto && fc.CachedEpoch == epoch && fc.CachedTarget != nil &&
 		fc.CachedRef != nil && fc.CachedRef.O == fc.CachedTarget &&
 		fc.CachedTarget.Shape() == fc.CachedShape &&
 		fc.ApplyRef != nil && fc.ApplyRef.O == applyFn {
 		return fc.CachedTarget
 	}
-	return fc.resolveTarget(proto, applyFn, epoch)
+	return fc.resolveTarget(r, proto, applyFn, epoch)
 }
 
-func (fc *ForwardCtor) resolveTarget(proto *Object, applyFn *Object, epoch uint32) *Object {
-	r := proto.shape.Realm
+func (fc *ForwardCtor) resolveTarget(r *RealmPart, proto *Object, applyFn *Object, epoch uint32) *Object {
 	lm := r.Lookup(proto, fc.MethodKey)
 	if lm.Kind != LookupSlot || lm.Prop.Flags&FlagAccessor != 0 {
 		return nil

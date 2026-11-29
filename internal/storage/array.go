@@ -1162,7 +1162,27 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 			dst.length = uint32(len(*dp))
 			return true
 		}
-		if n == 0 && dst.flags == 0 {
+		if dst.isPackedNums() {
+			if len(ints) != 0 {
+				dst.touchProtoElems()
+				dp := dst.nums()
+				oldLen := len(*dp)
+				newLen := oldLen + len(ints)
+				if cap(*dp) < newLen {
+					grown := make([]float64, newLen)
+					CopyPolled(&r.Poller, grown, *dp)
+					*dp = grown
+				} else {
+					*dp = (*dp)[:newLen]
+				}
+				for i, v := range ints {
+					(*dp)[oldLen+i] = float64(v)
+				}
+				dst.length = uint32(newLen)
+			}
+			return true
+		}
+		if n == 0 && !dst.isPacked() && dst.flags == 0 {
 			if len(ints) != 0 {
 				dst.packInts(appendPolled(&r.Poller, nil, ints))
 				dst.length = uint32(len(ints))
@@ -1187,7 +1207,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 			dst.length = uint32(len(*dp))
 			return true
 		}
-		if n == 0 && dst.flags == 0 {
+		if n == 0 && !dst.isPacked() && dst.flags == 0 {
 			if len(nums) != 0 {
 				dst.packNums(appendPolled(&r.Poller, nil, nums))
 				dst.length = uint32(len(nums))

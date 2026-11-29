@@ -161,3 +161,46 @@ func TestQuietRegExpLiteralAfterPrototypeChange(t *testing.T) {
 		t.Errorf("got %s, want true", cx.DisplayString(v))
 	}
 }
+
+func TestQuietDeleteNonConfigurableArrayAndString(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "quiet-delete.js", `
+		function sloppyProp(o, x, y) { let s = x + y; return delete o.length; }
+		function strictProp(o, x, y) { "use strict"; let s = x + y; return delete o.length; }
+		function sloppyKey(o, k, x, y) { let s = x + y; return delete o[k]; }
+		function strictKey(o, k, x, y) { "use strict"; let s = x + y; return delete o[k]; }
+		function throwsTypeError(fn) {
+			try { fn(); return "no-throw"; }
+			catch (e) { return e.name; }
+		}
+
+		const arr = [1, 2];
+		const str = new String("abc");
+		str[3] = "extra";
+		const out = [
+			sloppyProp(arr, "a", "b"),
+			throwsTypeError(() => strictProp(arr, "a", "b")),
+			sloppyKey(arr, "length", "a", "b"),
+			throwsTypeError(() => strictKey(arr, "length", "a", "b")),
+			sloppyProp(Array.prototype, "a", "b"),
+			throwsTypeError(() => strictProp(Array.prototype, "a", "b")),
+			arr.length,
+			sloppyKey(str, 0, "a", "b"),
+			throwsTypeError(() => strictKey(str, 0, "a", "b")),
+			sloppyKey(str, -0, "a", "b"),
+			throwsTypeError(() => strictKey(str, 2, "a", "b")),
+			sloppyProp(str, "a", "b"),
+			throwsTypeError(() => strictProp(str, "a", "b")),
+			sloppyKey(str, 3, "a", "b"),
+			str[3] === undefined,
+		];
+		out.join(",");
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "false,TypeError,false,TypeError,false,TypeError,2,false,TypeError,false,TypeError,false,TypeError,true,true"
+	if got := cx.ToString(v); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

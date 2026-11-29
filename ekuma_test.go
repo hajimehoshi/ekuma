@@ -3741,9 +3741,132 @@ func TestForwardCtorEdgeCases(t *testing.T) {
 		const inst = new RetThis(99);
 		const r6 = (inst instanceof RetThis) + ":" + inst.v + ":" + ("wrong" in inst);
 
-		[r1, r2, r3, r4, r5, r6].join("|");
+		// 5. Many arguments with init using arguments and ...rest (NeedsExtra == true).
+		function ManyExtra() { this.init.apply(this, arguments); }
+		ManyExtra.prototype.init = function(a, b, ...rest) {
+			this.res = arguments.length + ":" + a + ":" + b + ":" + rest.join(",");
+		};
+		new ManyExtra(0, 1);
+		const r7 = new ManyExtra(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11).res;
+
+		// 6. Sloppy C.arguments preserved across 2-frame fast path (0 params, 1 param, 12 args).
+		function Legacy0() { this.init.apply(this, arguments); }
+		Legacy0.prototype.init = function() {
+			this.res = [Legacy0.arguments.length, Legacy0.arguments[0], Legacy0.arguments[1]].join(",");
+		};
+		function makeL0(x, y) { return new Legacy0(x, y); }
+		makeL0(10, 20);
+		const r8 = makeL0(30, 40).res;
+
+		function Legacy1(a) { this.init.apply(this, arguments); }
+		Legacy1.prototype.init = function() {
+			this.res = [Legacy1.arguments.length, Legacy1.arguments[0], Legacy1.arguments[1], Legacy1.arguments[2]].join(",");
+		};
+		function makeL1(a, b, c) { return new Legacy1(a, b, c); }
+		makeL1(1, 2, 3);
+		const r9 = makeL1(4, 5, 6).res;
+
+		function LegacyMany() { this.init.apply(this, arguments); }
+		LegacyMany.prototype.init = function() {
+			this.res = LegacyMany.arguments.length + ":" + LegacyMany.arguments[0] + ":" + LegacyMany.arguments[11];
+		};
+		new LegacyMany(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11);
+		const r10 = new LegacyMany(10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21).res;
+
+		// 7. Strict ForwardCtor still throws TypeError for C.arguments.
+		function StrictC() { "use strict"; this.init.apply(this, arguments); }
+		StrictC.prototype.init = function() {
+			try { void StrictC.arguments; this.res = "no-throw"; }
+			catch (e) { this.res = e.name; }
+		};
+		new StrictC(1, 2);
+		const r11 = new StrictC(3, 4).res;
+
+		// 8. prototype = null, Proxy prototype, init mutation/deletion/getter, apply mutation.
+		function NullProto() { this.init.apply(this, arguments); }
+		NullProto.prototype.init = function(x) { this.x = x; };
+		new NullProto(1);
+		NullProto.prototype = null;
+		let r12 = "no-throw";
+		try { new NullProto(2); } catch (e) { r12 = e.name; }
+
+		let proxyGets = 0;
+		function ProxyProto() { this.init.apply(this, arguments); }
+		ProxyProto.prototype.init = function(x) { this.x = x; };
+		new ProxyProto(1);
+		ProxyProto.prototype = new Proxy({ init(x) { this.x = "p:" + x; } }, {
+			get(t, k, r) { if (k === "init") proxyGets++; return Reflect.get(t, k, r); }
+		});
+		const r13 = new ProxyProto(2).x + ":" + proxyGets;
+
+		function MutInit() { this.init.apply(this, arguments); }
+		MutInit.prototype.init = function(x) { this.x = "a:" + x; };
+		new MutInit(1);
+		MutInit.prototype.init = function(x) { this.x = "b:" + x; };
+		const r14a = new MutInit(2).x;
+		Object.defineProperty(MutInit.prototype, "init", {
+			get() { return function(x) { this.x = "g:" + x; }; }
+		});
+		const r14b = new MutInit(3).x;
+
+		[r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14a, r14b].join("|");
 	`)
-	if want := "1|2|10|20|1,2,3,4,5,6,7,8,9,10,11,12|true:99:false"; got != want {
+	if want := "1|2|10|20|1,2,3,4,5,6,7,8,9,10,11,12|true:99:false|12:0:1:2,3,4,5,6,7,8,9,10,11|2,30,40|3,4,5,6|12:10:21|TypeError|TypeError|p:2:1|b:2|g:3"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestArrayConcatPackedNumsAndInts(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		// Empty PackedNums destination + PackedInts (>128) source via Symbol.species.
+		let dst1 = [];
+		for (let i = 0; i < 200; i++) dst1.push(i + 0.5);
+		dst1.length = 0;
+
+		let srcInts = [];
+		for (let i = 0; i < 200; i++) srcInts.push(i);
+
+		class A1 extends Array {
+			static get [Symbol.species]() { return function() { return dst1; }; }
+		}
+		let a1 = new A1();
+		for (let i = 0; i < 200; i++) a1.push(i);
+		let r1 = a1.concat();
+		r1[50] = 50.5;
+
+		// Direct Array[Symbol.species] override (exact reproducer).
+		let dst2 = [];
+		for (let i = 0; i < 200; i++) dst2.push(i + 0.5);
+		dst2.length = 0;
+		const origSpecies = Object.getOwnPropertyDescriptor(Array, Symbol.species);
+		Object.defineProperty(Array, Symbol.species, { value: function() { return dst2; }, configurable: true });
+		let r2 = srcInts.concat();
+
+		// Non-empty PackedNums destination (first operand) + PackedInts source (second operand).
+		let srcNums150 = [];
+		for (let i = 0; i < 150; i++) srcNums150.push(i + 0.5);
+		Object.defineProperty(Array, Symbol.species, origSpecies);
+		let r3 = srcNums150.concat(srcInts);
+
+		// Empty PackedInts destination + PackedNums source.
+		let dst4 = [];
+		for (let i = 0; i < 200; i++) dst4.push(i);
+		dst4.length = 0;
+		let srcNums = [];
+		for (let i = 0; i < 200; i++) srcNums.push(i + 0.25);
+		Object.defineProperty(Array, Symbol.species, { value: function() { return dst4; }, configurable: true });
+		let r4 = srcNums.concat();
+		Object.defineProperty(Array, Symbol.species, origSpecies);
+
+		[
+			r1.length, r1[0], r1[50], r1[199],
+			r2.length, r2[0], r2[1], r2[199],
+			r3.length, r3[0], r3[149], r3[150], r3[349],
+			r4.length, r4[0], r4[199],
+		].join(",");
+	`)
+	if want := "200,0,50.5,199,200,0,1,199,350,0.5,149.5,0,199,200,0.25,199.25"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
@@ -3752,24 +3875,44 @@ func TestTypedArrayFusedStoreBounds(t *testing.T) {
 	var vm ekuma.VM
 	got := run(t, &vm, `
 		const i32 = new Int32Array(4);
+		const u32 = new Uint32Array(4);
 		const f64 = new Float64Array(4);
-		function writeI32(a) {
-			a[0] = 42;
-			a[1073741824] = 99;
-			a[1] = 7;
-			a[-1] = 88;
+		// Parameter registers keep the two OpSetIndexInt instructions adjacent so FuseNext fires.
+		function writeI32(a, x, y) {
+			a[0] = x;
+			a[1073741824] = y;
 		}
-		function writeF64(a) {
-			a[0] = 3.5;
-			a[536870912] = 9.5;
-			a[1] = 2.5;
-			a[-1] = 8.5;
+		function writeI32NearWrap(a, x, y) {
+			a[1] = x;
+			a[1073741823] = y;
 		}
-		writeI32(i32);
-		writeF64(f64);
-		[i32[0], i32[1], f64[0], f64[1]].join(",");
+		function writeI32Neg(a, x, y) {
+			a[2] = x;
+			a[-1] = y;
+		}
+		function writeF64(a, x, y) {
+			a[0] = x;
+			a[536870912] = y;
+		}
+		function writeF64NearWrap(a, x, y) {
+			a[1] = x;
+			a[536870911] = y;
+		}
+		function writeF64Neg(a, x, y) {
+			a[2] = x;
+			a[-1] = y;
+		}
+		writeI32(i32, 42, 99);
+		writeI32NearWrap(i32, 7, 88);
+		writeI32Neg(i32, 13, 77);
+		writeI32(u32, 42, 99);
+		writeI32NearWrap(u32, 7, 88);
+		writeF64(f64, 3.5, 9.5);
+		writeF64NearWrap(f64, 2.5, 8.5);
+		writeF64Neg(f64, 1.5, 7.5);
+		[i32[0], i32[1], i32[2], u32[0], u32[1], f64[0], f64[1], f64[2]].join(",");
 	`)
-	if want := "42,7,3.5,2.5"; got != want {
+	if want := "42,7,13,42,7,3.5,2.5,1.5"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
