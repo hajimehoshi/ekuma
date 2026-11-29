@@ -410,12 +410,17 @@ func (cx *ExecutionContext) applyDecoratorsToClassDefinition(st *classDecoration
 // static private methods and accessors, the initializers of the static methods, the static
 // elements, and the initializers of the class.
 func (cx *ExecutionContext) finishClass(st *classDecoration, f storage.Value) {
+	checked := false
 	for _, e := range st.elements {
 		if !e.static {
 			continue
 		}
 		for _, c := range e.appendElements(nil) {
 			if c.Kind != bytecode.ElemField {
+				if !checked {
+					cx.ensureCanAddPrivate(f, c.Key.O)
+					checked = true
+				}
 				cx.defineClassElement(f, &c)
 			}
 		}
@@ -467,19 +472,19 @@ func (cx *ExecutionContext) createDecoratorContextObject(kind int, name storage.
 	}
 	def("kind", cx.NewString(kindStr))
 	if !isClass {
-		def("access", cx.createDecoratorAccessObject(kind, name))
-		def("static", storage.Bool(static))
-		if name.O != nil && name.O.Class == storage.ClassPrivateName {
-			def("private", storage.True)
+		private := name.O != nil && name.O.Class == storage.ClassPrivateName
+		if private {
 			def("name", cx.NewString("#"+name.O.Text()))
 		} else {
-			def("private", storage.False)
 			def("name", name)
 		}
+		def("static", storage.Bool(static))
+		def("private", storage.Bool(private))
+		def("access", cx.createDecoratorAccessObject(kind, name))
 	} else {
 		def("name", name)
 	}
-	def("addInitializer", storage.Value{O: cx.NewNativeWithState("addInitializer", 1, nativeAddInitializerFunction, &addInitializerState{
+	def("addInitializer", storage.Value{O: cx.NewNativeWithState("", 1, nativeAddInitializerFunction, &addInitializerState{
 		initializers: initializers,
 		decoration:   state,
 	})})
@@ -514,6 +519,8 @@ func (cx *ExecutionContext) createDecoratorAccessObject(kind int, name storage.V
 	st := &decoratorAccess{
 		name: name,
 	}
+	has := cx.NewNativeWithState("", 1, nativeDecoratorAccessHas, st)
+	cx.CreateDataPropertyOrThrow(access, storage.NamedKey(cx.Intern("has")), storage.Value{O: has})
 	if kind != bytecode.ElemSetter {
 		getter := cx.NewNativeWithState("", 1, nativeDecoratorAccessGetter, st)
 		cx.CreateDataPropertyOrThrow(access, storage.NamedKey(cx.Key(storage.KeyGet)), storage.Value{O: getter})
@@ -522,8 +529,6 @@ func (cx *ExecutionContext) createDecoratorAccessObject(kind int, name storage.V
 		setter := cx.NewNativeWithState("", 2, nativeDecoratorAccessSetter, st)
 		cx.CreateDataPropertyOrThrow(access, storage.NamedKey(cx.Key(storage.KeySet)), storage.Value{O: setter})
 	}
-	has := cx.NewNativeWithState("has", 1, nativeDecoratorAccessHas, st)
-	cx.CreateDataPropertyOrThrow(access, storage.NamedKey(cx.Intern("has")), storage.Value{O: has})
 	return storage.Value{O: access}
 }
 

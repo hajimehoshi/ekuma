@@ -20,4 +20,4 @@ acc.y.set(p, 20);
 out.push(p.x, acc.y.get(p), acc.x.get.length, acc.x.set.length, acc.x.has.name);
 try { acc.y.get({}); } catch (e) { out.push(e.constructor.name); }
 try { acc.x.get(1); } catch (e) { out.push(e.constructor.name); }
-assert.sameValue(String(out.join()), "1,2,true,true,false,2,10,20,1,2,has,TypeError,TypeError");
+assert.sameValue(String(out.join()), "1,2,true,true,false,2,10,20,1,2,,TypeError,TypeError");

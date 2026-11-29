@@ -348,7 +348,7 @@ func (f *fn) exprInto(e ast.Expr, dst int32, fresh bool) {
 		}
 		f.closure(e, dst, wtf8.String(name))
 	case *ast.Class:
-		f.class(e, dst, "", -1)
+		f.class(e, dst, "", false, -1)
 	case *ast.UnaryExpr:
 		f.unary(e, dst)
 	case *ast.UpdateExpr:
@@ -1960,7 +1960,7 @@ func (f *fn) named(e ast.Expr, dst int32, name wtf8.String) {
 		}
 	case *ast.Class:
 		if e.Name == nil {
-			f.class(e, dst, name, -1)
+			f.class(e, dst, name, true, -1)
 			return
 		}
 	}
@@ -1979,7 +1979,7 @@ func (f *fn) namedByKey(e ast.Expr, dst, key int32) {
 		}
 	case *ast.Class:
 		if e.Name == nil {
-			f.class(e, dst, "", key)
+			f.class(e, dst, "", false, key)
 			return
 		}
 	}

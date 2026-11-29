@@ -51,13 +51,15 @@ func (c *compiler) defaultConstructor(name wtf8.String, derived bool) *bytecode.
 	return b
 }
 
-// class compiles the class n into dst. name is the value of the name property. When the
-// register nameKey is not -1 and n has no name, the name is that of the property key in it.
-func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, nameKey int32) {
+// class compiles the class n into dst. When hasName is true, name is the value of the name
+// property. When the register nameKey is not -1 and n has no name, the name is that of the
+// property key in it.
+func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, nameKey int32) {
 	mark := f.top
 	defer f.free(mark)
 	if n.Name != nil {
 		name = wtf8.String(n.Name.Name)
+		hasName = true
 		nameKey = -1
 	}
 
@@ -70,7 +72,11 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, nameKey int32) {
 			f.emit(bytecode.OpDecorateBegin, state, nameKey, 0)
 		} else {
 			r := f.newReg()
-			f.emit(bytecode.OpLoadK, r, f.constStr(name), 0)
+			if hasName {
+				f.emit(bytecode.OpLoadK, r, f.constStr(name), 0)
+			} else {
+				f.emit(bytecode.OpLoadUndef, r, 0, 0)
+			}
 			f.emit(bytecode.OpDecorateBegin, state, r, 0)
 			f.free(r)
 		}

@@ -18,4 +18,4 @@ function dec(value, ctx) {
 	@dec accessor #a;
 	@dec 1 = 0;
 }
-assert.sameValue(String(out.join(" ")), "kind/access/static/private/name/addInitializer/metadata:method:#m:true:true:get/has kind/access/static/private/name/addInitializer/metadata:getter:g:false:false:get/has kind/access/static/private/name/addInitializer/metadata:setter:Symbol(s):false:false:set/has kind/access/static/private/name/addInitializer/metadata:accessor:#a:false:true:get/set/has kind/access/static/private/name/addInitializer/metadata:field:1:false:false:get/set/has kind/name/addInitializer/metadata:class:C:undefined:undefined:");
+assert.sameValue(String(out.join(" ")), "kind/name/static/private/access/addInitializer/metadata:method:#m:true:true:has/get kind/name/static/private/access/addInitializer/metadata:getter:g:false:false:has/get kind/name/static/private/access/addInitializer/metadata:setter:Symbol(s):false:false:has/set kind/name/static/private/access/addInitializer/metadata:accessor:#a:false:true:has/get/set kind/name/static/private/access/addInitializer/metadata:field:1:false:false:has/get/set kind/name/addInitializer/metadata:class:C:undefined:undefined:");

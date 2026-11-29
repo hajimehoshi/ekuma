@@ -450,7 +450,7 @@ func (f *fn) stmt(s ast.Stmt, labels []string) {
 	case *ast.ClassDecl:
 		name := s.Class.Name.Name
 		t := f.newReg()
-		f.class(s.Class, t, wtf8.String(name), -1)
+		f.class(s.Class, t, wtf8.String(name), true, -1)
 		f.initBinding(s, name, t)
 	case *ast.ImportDecl, *ast.ExportAllDecl:
 	case *ast.ExportNamedDecl:
