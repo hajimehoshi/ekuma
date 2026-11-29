@@ -109,4 +109,9 @@ func TestLoadZone(t *testing.T) {
 	if _, _, _, ok := datetime.LoadZone("Asia/Nowhere"); ok {
 		t.Errorf("LoadZone(Asia/Nowhere): got true, want false")
 	}
+	for _, bad := range []string{"Factory", "factory"} {
+		if _, _, _, ok := datetime.LoadZone(bad); ok {
+			t.Errorf("LoadZone(%q): got true, want false", bad)
+		}
+	}
 }

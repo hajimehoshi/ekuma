@@ -4026,6 +4026,39 @@ func TestDecoratorsStrictOrderAndParenLHS(t *testing.T) {
 	}
 }
 
+func TestTemporalAndTimeZoneFixes(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		// 3.4 UTC Z ignores { offset: "ignore" }.
+		const z1 = Temporal.ZonedDateTime.from("2020-01-01T00:00:00Z[America/New_York]", { offset: "ignore" }).toString();
+		const z2 = Temporal.ZonedDateTime.from("2020-03-08T02:30:00Z[America/New_York]", { offset: "ignore", disambiguation: "reject" }).toString();
+
+		// 3.5 "Factory" rejected consistently with Intl.supportedValuesOf("timeZone").
+		let factoryErr = "";
+		try { Temporal.ZonedDateTime.from("2020-01-01T00:00:00[Factory]"); } catch (e) { factoryErr = e.name; }
+		const factorySupported = Intl.supportedValuesOf("timeZone").includes("Factory");
+
+		// 3.6 DST fallback additionalShift & Pacific/Apia 24h dateline jump.
+		const ny1 = Temporal.ZonedDateTime.from("2020-10-31T01:45:00-04:00[America/New_York]");
+		const ny2 = Temporal.ZonedDateTime.from("2020-11-01T01:30:00-05:00[America/New_York]");
+		const dstTrunc = ny1.until(ny2, { largestUnit: "day", smallestUnit: "day", roundingMode: "trunc" }).toString();
+		const dstCeil = ny1.until(ny2, { largestUnit: "day", smallestUnit: "day", roundingMode: "ceil" }).toString();
+		const dstTotal = Temporal.Duration.from({ hours: 24, minutes: 45 }).total({ unit: "days", relativeTo: ny1 });
+
+		const a1 = Temporal.ZonedDateTime.from("2011-12-31T12:00:00[Pacific/Apia]");
+		const a2 = Temporal.ZonedDateTime.from("2011-12-31T10:30:00[Pacific/Apia]");
+		const apiaHour = a1.until(a2, { largestUnit: "day", smallestUnit: "hour" }).toString();
+		const a3 = Temporal.ZonedDateTime.from("2012-01-01T12:00:00[Pacific/Apia]");
+		const apiaDay = a3.until(a1, { largestUnit: "day", smallestUnit: "day" }).toString();
+
+		JSON.stringify({ z1, z2, factoryErr, factorySupported, dstTrunc, dstCeil, dstTotal, apiaHour, apiaDay });
+	`)
+	want := `{"z1":"2019-12-31T19:00:00-05:00[America/New_York]","z2":"2020-03-07T21:30:00-05:00[America/New_York]","factoryErr":"RangeError","factorySupported":false,"dstTrunc":"P1D","dstCeil":"P2D","dstTotal":1.03,"apiaHour":"-PT1H","apiaDay":"-P1D"}`
+	if got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
 func TestCancelTailCallApply(t *testing.T) {
 	var vm ekuma.VM
 	for _, tc := range []struct {

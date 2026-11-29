@@ -225,7 +225,10 @@ func computeNudgeWindow(sign int, d InternalDuration, originEpochNs Int128, dt I
 		until := CalendarDateUntil(cal, weeksStart, weeksEnd, UnitWeek)
 		weeks := RoundNumberToIncrement(d.Date.Weeks+until.Weeks, increment, RoundTrunc)
 		w.r1 = weeks
-		w.r2 = weeks + increment*s
+		if additionalShift {
+			w.r1 = weeks + increment*s
+		}
+		w.r2 = w.r1 + increment*s
 		if w.startDuration, err = AdjustDateDurationRecord(d.Date, 0, w.r1, keep); err != nil {
 			return w, err
 		}
@@ -235,7 +238,10 @@ func computeNudgeWindow(sign int, d InternalDuration, originEpochNs Int128, dt I
 	case UnitDay:
 		days := RoundNumberToIncrement(d.Date.Days, increment, RoundTrunc)
 		w.r1 = days
-		w.r2 = days + increment*s
+		if additionalShift {
+			w.r1 = days + increment*s
+		}
+		w.r2 = w.r1 + increment*s
 		if w.startDuration, err = AdjustDateDurationRecord(d.Date, w.r1, keep, keep); err != nil {
 			return w, err
 		}
@@ -298,29 +304,34 @@ func nudgeToCalendarUnit(sign int, d InternalDuration, originEpochNs, destEpochN
 		}
 		didExpand = true
 	}
-	if w.endEpochNs.Cmp(w.startEpochNs) == 0 {
-		return nudgeResult{}, 0, rangeErrorf("the calendar unit has no length")
-	}
 	numerator := destEpochNs.Sub(w.startEpochNs)
 	denominator := w.endEpochNs.Sub(w.startEpochNs)
-	cmp := numerator.Add(numerator).Abs().Cmp(denominator.Abs())
 	ar1, ar2 := abs64(w.r1), abs64(w.r2)
-	even := (ar1/increment)%2 == 0
 	var rounded int64
-	switch {
-	case numerator.IsZero():
-		rounded = ar1
-	case numerator.Cmp(denominator) == 0:
-		rounded = ar2
-	case mode.unsigned(sign < 0).apply(cmp, even):
-		rounded = ar2
-	default:
-		rounded = ar1
-	}
 	var total float64
-	if increment == 1 {
-		fake := denominator.MulInt64(w.r1).Add(numerator.MulInt64(int64(sign)))
-		total = DivToFloat64(fake, denominator)
+	if numerator.IsZero() {
+		rounded = ar1
+		if increment == 1 {
+			total = float64(w.r1)
+		}
+	} else {
+		if denominator.IsZero() {
+			return nudgeResult{}, 0, rangeErrorf("the calendar unit has no length")
+		}
+		cmp := numerator.Add(numerator).Abs().Cmp(denominator.Abs())
+		even := (ar1/increment)%2 == 0
+		switch {
+		case numerator.Cmp(denominator) == 0:
+			rounded = ar2
+		case mode.unsigned(sign < 0).apply(cmp, even):
+			rounded = ar2
+		default:
+			rounded = ar1
+		}
+		if increment == 1 {
+			fake := denominator.MulInt64(w.r1).Add(numerator.MulInt64(int64(sign)))
+			total = DivToFloat64(fake, denominator)
+		}
 	}
 	didExpand = didExpand || rounded == ar2
 	r := nudgeResult{
@@ -357,8 +368,9 @@ func nudgeToZonedTime(sign int, d InternalDuration, dt ISODateTime, cal string, 
 		Date: start,
 		Time: dt.Time,
 	}
+	dayStep := int64(sign)
 	endDT := ISODateTime{
-		Date: AddDaysToISODate(start, int64(sign)),
+		Date: AddDaysToISODate(start, dayStep),
 		Time: dt.Time,
 	}
 	startNs, err := tz.EpochNanosecondsFor(startDT, DisambiguationCompatible)
@@ -370,6 +382,17 @@ func nudgeToZonedTime(sign int, d InternalDuration, dt ISODateTime, cal string, 
 		return nudgeResult{}, err
 	}
 	daySpan := endNs.Sub(startNs)
+	if daySpan.IsZero() {
+		// A 24-hour forward UTC shift (e.g. Pacific/Apia skipping 2011-12-30) can cause
+		// start + sign to disambiguate back to startNs. Step past the skipped calendar day.
+		dayStep = int64(2 * sign)
+		endDT.Date = AddDaysToISODate(start, dayStep)
+		endNs, err = tz.EpochNanosecondsFor(endDT, DisambiguationCompatible)
+		if err != nil {
+			return nudgeResult{}, err
+		}
+		daySpan = endNs.Sub(startNs)
+	}
 	if daySpan.Sign() != sign {
 		return nudgeResult{}, rangeErrorf("the time zone has inconsistent offsets")
 	}
@@ -383,7 +406,7 @@ func nudgeToZonedTime(sign int, d InternalDuration, dt ISODateTime, cal string, 
 	var dayDelta int64
 	var nudged Int128
 	if didRoundBeyondDay {
-		dayDelta = int64(sign)
+		dayDelta = dayStep
 		rounded = RoundInt128ToIncrement(beyond, unitIncrement, mode)
 		if err := checkTimeDuration(rounded); err != nil {
 			return nudgeResult{}, err
@@ -621,10 +644,10 @@ func InterpretISODateTimeOffset(d ISODate, t Time, startOfDay bool, behaviour Of
 		Date: d,
 		Time: t,
 	}
-	if behaviour == OffsetBehaviourWall || option == OffsetIgnore {
+	if behaviour == OffsetBehaviourWall || behaviour == OffsetBehaviourOption && option == OffsetIgnore {
 		return tz.EpochNanosecondsFor(dt, disambiguation)
 	}
-	if behaviour == OffsetBehaviourExact || option == OffsetUse {
+	if behaviour == OffsetBehaviourExact || behaviour == OffsetBehaviourOption && option == OffsetUse {
 		balanced := BalanceISODateTime(d, int64(t.Hour), int64(t.Minute), int64(t.Second), int64(t.Millisecond), int64(t.Microsecond), int64(t.Nanosecond)-offsetNs)
 		if err := CheckISODaysRange(balanced.Date); err != nil {
 			return Int128{}, err

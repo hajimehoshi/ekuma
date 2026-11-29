@@ -36,9 +36,7 @@ var loadedZones sync.Map
 
 // zoneIDByLowerCase maps IANA zone and link names to their database spelling.
 var zoneIDByLowerCase = sync.OnceValue(func() map[string]string {
-	ids := map[string]string{
-		"factory": "Factory", // zoneTab omits Factory.
-	}
+	ids := map[string]string{}
 	for _, e := range zoneTab {
 		ids[strings.ToLower(e.zone)] = e.zone
 	}
