@@ -74,7 +74,7 @@ those paired results. See the [benchmark method](_bench/README.md#method),
 | [moejs](https://github.com/MoeForge/moejs) | v0.1.1 (2026-11-15) | Written in Go | Bytecode interpreter | ✅ | Go targets | Much of modern ECMAScript | ✅ | ⚠️ Partial | ❌ |
 | [Paserati](https://github.com/nooga/paserati) | v0.10.1 (2026-10-23) | TypeScript runtime written in Go | Register-based bytecode interpreter | ✅ | Go targets | Much of modern ECMAScript | ✅ | ⚠️ Partial | ⚠️ ISO calendar only |
 | [otto](https://github.com/robertkrimen/otto) | v0.5.1 (2024-11-05) | Written in Go | AST interpreter | ✅ | Go targets | ES5 | ❌ | ❌ | ❌ |
-| [go-quickjs](https://github.com/go-quickjs/go-quickjs) | v0.45.2 (2026-11-26) | Written in Go with native assembly handlers | Register-based bytecode interpreter with an optional JIT | ✅ | Go targets | Most of ES2026 | ✅ | ✅ | ✅ |
+| [go-quickjs](https://github.com/go-quickjs/go-quickjs) | v0.45.2 (2026-11-26) | Written in Go with native assembly handlers | Register-based bytecode interpreter with an optional JIT | ✅ | Go targets<br>Native interpreter handlers by default on `amd64` and `arm64`<br>JIT on `linux/amd64`, `linux/arm64`, `darwin/arm64`, `windows/amd64` | Most of ES2026 | ✅ | ✅ | ✅ |
 | [modernc.org/jit/js](https://pkg.go.dev/modernc.org/jit/js) | v0.5.0 (2026-11-22) | QuickJS, translated from C to Go | Bytecode interpreter with a JIT | ✅ | `linux/amd64` | ES2023 | ✅ | ⚠️ `DateTimeFormat` and `NumberFormat` in en-US | ❌ |
 | [modernc.org/quickjs](https://pkg.go.dev/modernc.org/quickjs) | v0.27.0 (2026-10-24) | QuickJS, translated from C to Go | Bytecode interpreter | ✅ | macOS, FreeBSD, Windows (`amd64`, `arm64`)<br>Linux (`386`, `amd64`, `arm`, `arm64`, `loong64`, `ppc64le`, `riscv64`, `s390x`) | ES2023 | ✅ | ⚠️ `DateTimeFormat` and `NumberFormat` in en-US | ❌ |
 | [BeastJS](https://github.com/liustack/beastjs) | v0.33.6 (2026-11-29) | QuickJS, compiled to Go assembly | Bytecode interpreter | ✅ | Linux, macOS, Windows (`amd64`, `arm64`) | ES2023 | ✅ | ✅ Opt-in | ✅ Opt-in |
@@ -84,6 +84,11 @@ those paired results. See the [benchmark method](_bench/README.md#method),
 “Go targets” indicates that the core engine has no explicit OS or architecture allowlist.
 Ekuma's [CI](.github/workflows/test.yml) covers Linux, macOS, Windows, `386` on Linux and Windows,
 and browser WebAssembly (`js/wasm`).
+
+The go-quickjs interpreter uses Go handlers on other architectures and when started with
+`QJS_NONATIVE=1`. The optional JIT requires `-tags quickjs_jit` and `quickjs.WithJIT()`
+(or `qjs --jit`). See the [interpreter](https://github.com/go-quickjs/go-quickjs/blob/v0.45.2/docs/register-interpreter.md#where-it-runs)
+and [JIT](https://pkg.go.dev/github.com/go-quickjs/go-quickjs@v0.45.2/internal/jit) documentation.
 
 Ekuma uses a register-based interpreter, hidden classes, inline property caches, and dense
 array storage. JavaScript calls reuse interpreter stack space, including proper tail calls.
