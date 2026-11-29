@@ -3738,6 +3738,72 @@ func TestLazyPrototypePropertyStore(t *testing.T) {
 	})
 }
 
+func TestShadowRealmIsolation(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		const sr = new ShadowRealm();
+		globalThis.OUTER_SECRET = "OUTER";
+		sr.evaluate('globalThis.INNER_SECRET = "INNER";');
+
+		// 1. Inner -> Outer escape via apply trap argArray.
+		const p = sr.evaluate(`+"`"+`
+			new Proxy(() => {}, {
+				apply(t, th, args) {
+					return args.constructor.constructor("return globalThis.OUTER_SECRET")();
+				}
+			});
+		`+"`"+`);
+		const r1 = String(p());
+
+		// 2. Outer -> Inner escape via caller Proxy argument's nested Proxy trap.
+		const f = sr.evaluate("x => 1");
+		let leaked;
+		const outerProxy = new Proxy(() => {}, {
+			getOwnPropertyDescriptor: new Proxy(() => {}, {
+				apply(t, th, args) { leaked = args; return undefined; }
+			})
+		});
+		f(outerProxy);
+		const r2 = String(leaked.constructor.constructor("return globalThis.INNER_SECRET")());
+
+		// 3. Inner -> Outer escape via evaluate() wrapping a ShadowRealm Proxy with nested trap.
+		let evalLeaked = "none";
+		sr.evaluate(`+"`"+`
+			globalThis.probe = "none";
+			new Proxy(() => {}, {
+				getOwnPropertyDescriptor: new Proxy(() => {}, {
+					apply(t, th, args) {
+						globalThis.probe = String(args.constructor.constructor("return globalThis.OUTER_SECRET")());
+						return undefined;
+					}
+				})
+			});
+		`+"`"+`);
+		evalLeaked = sr.evaluate("globalThis.probe");
+
+		// 4. Inner -> Outer escape via wrapped function return value wrapping a ShadowRealm Proxy.
+		const retFn = sr.evaluate(`+"`"+`
+			globalThis.retProbe = "none";
+			() => new Proxy(() => {}, {
+				getOwnPropertyDescriptor: new Proxy(() => {}, {
+					apply(t, th, args) {
+						globalThis.retProbe = String(args.constructor.constructor("return globalThis.OUTER_SECRET")());
+						return undefined;
+					}
+				})
+			});
+		`+"`"+`);
+		retFn();
+		const retLeaked = sr.evaluate("globalThis.retProbe");
+
+		JSON.stringify([r1, r2, evalLeaked, retLeaked]);
+	`)
+	want := `["undefined","undefined","undefined","undefined"]`
+	if got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
 func TestGlobalThisInvariants(t *testing.T) {
 	t.Run("class-fields-and-ic-poisoning", func(t *testing.T) {
 		var vm ekuma.VM
