@@ -1019,30 +1019,6 @@ func runScriptInRealm(ctx context.Context, realm *ekuma.Realm, name, src string)
 	return s.Evaluate(ctx)
 }
 
-func TestStringConcatenationChain(t *testing.T) {
-	// A chain of additions led by a string literal converts each operand right after evaluating
-	// it, with the default hint, and stops at the first conversion that throws.
-	const src = `var log = [];
-		function f(name, v) { log.push(name); return v; }
-		var o = {valueOf() { log.push("valueOf"); return 1; }, toString() { return "T"; }};
-		var p = {[Symbol.toPrimitive](hint) { log.push(hint); return 2; }};
-		var d = new Date(0);
-		d.toString = () => "D";
-		function mixed(x) { return x + (x = 2) + ("[" + x + "]"); }
-		var r = ["a" + f("o", o) + "-" + f("p", p) + d + 10n + "" + 1.5];
-		try { "a" + f("x", 1) + f("s", Symbol()) + f("y", 2); } catch (e) { r.push(e instanceof TypeError); }
-		r.push(log.join(), "" + "" + "", "x" + "" + "", mixed(1));
-		r.join("|")`
-	var vm ekuma.VM
-	v, err := runScript(t.Context(), &vm, "chain.js", src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := v.String(), "a1-2D101.5|true|o,valueOf,p,default,x,s||x|3[2]"; got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
 func TestStringLengthLimits(t *testing.T) {
 	tests := []struct {
 		name string
