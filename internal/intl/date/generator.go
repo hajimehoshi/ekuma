@@ -374,7 +374,7 @@ func (g *generator) bestAppending(req *skeleton, mask int, usesJ bool, opts matc
 			if format == "" {
 				format = "{0} ├{2}: {1}┤"
 			}
-			result = formatPattern(format, result, tmp, "'"+g.fieldNames[top]+"'")
+			result = formatPattern(format, result, tmp, quoteLiteral(g.fieldNames[top]))
 		}
 		last = info.missing
 	}

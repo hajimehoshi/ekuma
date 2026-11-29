@@ -30,11 +30,7 @@ func (pr *pluralRulesData) resolvePlural(n number.Decimal) (string, string) {
 	if n.IsNaN() || n.IsInf() {
 		return "other", ""
 	}
-	s, rounded := pr.digits.FormatToString(n)
-	e := 0
-	if pr.notation == "compact" {
-		e = number.CompactExponent(pr.dataLocale, pr.compactDisplay == "long", rounded)
-	}
+	s, e := number.FormatForPlural(pr.dataLocale, pr.notation, pr.compactDisplay == "long", pr.digits, n)
 	return plural.Select(pr.dataLocale, pr.ordinal, s, e), s
 }
 

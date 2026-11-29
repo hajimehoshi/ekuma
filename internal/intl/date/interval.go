@@ -397,11 +397,7 @@ func adjustWidths(input, best, p string, diff int) string {
 	in := skeletonWidths(input)
 	bw := skeletonWidths(best)
 	if diff == 2 {
-		for _, r := range [][2]string{{"z", "v"}, {"K", "h"}, {"k", "H"}, {"b", "a"}} {
-			if strings.Contains(input, r[0]) {
-				p = strings.ReplaceAll(p, r[1], r[0])
-			}
-		}
+		p = replaceUnquotedFields(p, input)
 	}
 	if strings.Contains(p, "a") && bw['a'] == 0 {
 		bw['a'] = 1
@@ -444,6 +440,49 @@ func adjustWidths(input, best, p string, diff int) string {
 	if count > 0 {
 		flush()
 	}
+	return b.String()
+}
+
+// replaceUnquotedFields replaces unquoted field letters in p when diff == 2 and input requests
+// the corresponding replacement letter.
+func replaceUnquotedFields(p, input string) string {
+	var repl [128]byte
+	hasRepl := false
+	for _, r := range [][2]byte{{'z', 'v'}, {'K', 'h'}, {'k', 'H'}, {'b', 'a'}} {
+		if strings.IndexByte(input, r[0]) >= 0 {
+			repl[r[1]] = r[0]
+			hasRepl = true
+		}
+	}
+	if !hasRepl {
+		return p
+	}
+	var b strings.Builder
+	inQuote := false
+	copied := 0
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		if c == '\'' {
+			if i+1 < len(p) && p[i+1] == '\'' {
+				i++
+			} else {
+				inQuote = !inQuote
+			}
+			continue
+		}
+		if !inQuote && c < 128 && repl[c] != 0 {
+			if b.Cap() == 0 {
+				b.Grow(len(p))
+			}
+			b.WriteString(p[copied:i])
+			b.WriteByte(repl[c])
+			copied = i + 1
+		}
+	}
+	if copied == 0 {
+		return p
+	}
+	b.WriteString(p[copied:])
 	return b.String()
 }
 

@@ -154,8 +154,10 @@ func (d *localeData) numberSymbol(nu, key string) string {
 
 // region returns the region of the locale tag t, or the region of its likely subtags.
 func region(t locale.Tag) string {
-	if r, ok := t.Keyword("rg"); ok && len(r) >= 2 {
-		return strings.ToUpper(r[:2])
+	if r, ok := t.Keyword("rg"); ok {
+		if reg, ok := locale.RegionOfSubdivision(r); ok {
+			return reg
+		}
 	}
 	if t.Region != "" {
 		return t.Region

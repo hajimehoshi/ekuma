@@ -162,6 +162,38 @@ func positiveSubpattern(p string) string {
 	return splitUnquoted(p, ';')[0]
 }
 
+// FormatForPlural formats the finite decimal x according to notation and digits, returning the
+// decimal string for plural rule selection and the compact exponent (0 for other notations).
+func FormatForPlural(dataLocale, notation string, compactLong bool, digits Digits, x Decimal) (string, int) {
+	if notation == "" || notation == "standard" {
+		s, _ := digits.FormatToString(x)
+		return s, 0
+	}
+	var cp *compact
+	if notation == "compact" {
+		d := newLocaleData(dataLocale, locale.NumberingSystemOf(locale.DataLocale(dataLocale)))
+		kind := "s"
+		if compactLong {
+			kind = "l"
+		}
+		c := d.compactOf(kind)
+		cp = &c
+	}
+	f := Formatter{
+		o:       &Options{Notation: notation, Digits: digits},
+		compact: cp,
+	}
+	exp, _ := f.computeExponent(x)
+	s, _ := digits.FormatToString(x.scale(-exp))
+	if exp != 0 {
+		s = shiftPoint(s, exp)
+	}
+	if notation == "compact" {
+		return s, exp
+	}
+	return s, 0
+}
+
 // CompactExponent returns the exponent of compact decimal notation for the absolute value
 // of the finite x, in the available locale l with its default numbering system. long selects
 // the long form.

@@ -182,3 +182,19 @@ func TestSetLocaleHostFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestLocaleRGOverrideWorldFallback(t *testing.T) {
+	var vm ekuma.VM
+	got := evalLocale(t, vm.InitialRealm(), `
+		[
+			new Intl.Locale("th-TH-u-rg-uszzzz").getCalendars().join(","),
+			new Intl.Locale("en-US-u-rg-ugzzzz").getWeekInfo().weekend.join(","),
+			new Intl.PluralRules("en", { notation: "scientific", maximumFractionDigits: 0 }).select(0.9),
+			new Intl.PluralRules("en", { notation: "scientific", maximumFractionDigits: 0 }).selectRange(0.9, 1.0),
+			new Intl.PluralRules("en", { notation: "compact", minimumFractionDigits: 4 }).select(1000),
+		].join("|")
+	`)
+	if want := "gregory|7|other|other|other"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

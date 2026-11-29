@@ -100,7 +100,7 @@ func getDurationUnitOptions(cx *engine.ExecutionContext, unit string, options *s
 	case (prevStyle == "numeric" || prevStyle == "2-digit") && style != "fractional" && style != "numeric" && style != "2-digit":
 		cx.ThrowRangeError(unit + " must be numeric after a numeric unit")
 	}
-	if unit == "hours" && twoDigitHours {
+	if unit == "hours" && twoDigitHours && style == "numeric" {
 		style = "2-digit"
 	}
 	if (unit == "minutes" || unit == "seconds") && (prevStyle == "numeric" || prevStyle == "2-digit") {

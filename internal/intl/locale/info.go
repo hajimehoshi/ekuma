@@ -33,9 +33,9 @@ var Calendars = []string{
 	"roc",
 }
 
-// regionOfSubdivision returns the region of the Unicode subdivision value v of the keyword
+// RegionOfSubdivision returns the region of the Unicode subdivision value v of the keyword
 // "rg" or "sd", and reports whether v is one.
-func regionOfSubdivision(v string) (string, bool) {
+func RegionOfSubdivision(v string) (string, bool) {
 	if len(v) < 3 || len(v) > 7 {
 		return "", false
 	}
@@ -54,7 +54,7 @@ func regionPreference(t Tag) (region, override string) {
 	region = t.Region
 	if region == "" {
 		if v, ok := t.Keyword("sd"); ok {
-			region, _ = regionOfSubdivision(v)
+			region, _ = RegionOfSubdivision(v)
 		}
 	}
 	if region == "" {
@@ -66,19 +66,17 @@ func regionPreference(t Tag) (region, override string) {
 		}
 	}
 	if v, ok := t.Keyword("rg"); ok {
-		override, _ = regionOfSubdivision(v)
+		override, _ = RegionOfSubdivision(v)
 	}
 	return region, override
 }
 
-// lookupRegion returns the region whose data in m applies to t: the region override of t if
-// m has data for it, or else the region of t.
-func lookupRegion(t Tag, m cldr.Map) string {
+// effectiveRegion returns the region whose regional preferences apply to t: the region override
+// of t if present, or else the region of t.
+func effectiveRegion(t Tag) string {
 	region, override := regionPreference(t)
 	if override != "" {
-		if _, ok := m.Lookup(override); ok {
-			return override
-		}
+		return override
 	}
 	return region
 }
@@ -98,7 +96,7 @@ func CalendarsOf(t Tag) []string {
 		return []string{v}
 	}
 	var cals []string
-	for c := range strings.FieldsSeq(regionData(cldr.CalendarPreferences, lookupRegion(t, cldr.CalendarPreferences))) {
+	for c := range strings.FieldsSeq(regionData(cldr.CalendarPreferences, effectiveRegion(t))) {
 		if _, ok := slices.BinarySearch(Calendars, c); ok {
 			cals = append(cals, c)
 		}
@@ -260,15 +258,16 @@ func firstDayOfWeek(t Tag, region string) int {
 // WeekRules returns the first weekday (1 for Monday) and the minimum number of days
 // in the first week of the year.
 func WeekRules(t Tag) (firstDay, minDays int) {
-	days := regionData(cldr.MinDays, lookupRegion(t, cldr.MinDays))
-	return firstDayOfWeek(t, lookupRegion(t, cldr.FirstDays)), int(days[0] - '0')
+	region := effectiveRegion(t)
+	days := regionData(cldr.MinDays, region)
+	return firstDayOfWeek(t, region), int(days[0] - '0')
 }
 
 // WeekInfoOf implements WeekInfoOfLocale of ECMA-402 for t, which is in canonical form. It
 // returns the first day of the week and the days of the weekend, sorted, numbered from 1 for
 // Monday to 7 for Sunday.
 func WeekInfoOf(t Tag) (firstDay int, weekend []int) {
-	region := lookupRegion(t, cldr.FirstDays)
+	region := effectiveRegion(t)
 	firstDay = firstDayOfWeek(t, region)
 	start := Weekday(regionData(cldr.WeekendStarts, region))
 	end := Weekday(regionData(cldr.WeekendEnds, region))
