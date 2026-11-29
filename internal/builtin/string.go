@@ -12,6 +12,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
+	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -103,14 +104,17 @@ var (
 		Method2:  quiet.StringSubstringKernel2,
 		Contract: shortContract,
 	})
-	nativeStringSubstr         = engine.RegisterNative(stringSubstr)
-	nativeStringConcat         = engine.RegisterNative(stringConcat)
-	nativeStringRepeat         = engine.RegisterNative(stringRepeat)
-	nativeStringLocaleCompare  = engine.RegisterNative(stringLocaleCompare)
-	nativeStringNormalize      = engine.RegisterNative(stringNormalize)
-	nativeStringIsWellFormed   = engine.RegisterNative(stringIsWellFormed)
-	nativeStringToWellFormed   = engine.RegisterNative(stringToWellFormed)
-	nativeStringSplit          = engine.RegisterNative(stringSplit)
+	nativeStringSubstr        = engine.RegisterNative(stringSubstr)
+	nativeStringConcat        = engine.RegisterNative(stringConcat)
+	nativeStringRepeat        = engine.RegisterNative(stringRepeat)
+	nativeStringLocaleCompare = engine.RegisterNative(stringLocaleCompare)
+	nativeStringNormalize     = engine.RegisterNative(stringNormalize)
+	nativeStringIsWellFormed  = engine.RegisterNative(stringIsWellFormed)
+	nativeStringToWellFormed  = engine.RegisterNative(stringToWellFormed)
+	nativeStringSplit         = engine.RegisterNativeWithKernels(stringSplit, engine.Kernels{
+		Method1:  quiet.StringSplitKernel,
+		Contract: polledContract,
+	})
 	nativeStringIteratorMethod = engine.RegisterNative(stringIteratorMethod)
 )
 
@@ -604,6 +608,13 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 		sepArg = cx.OwnRegExp(sepArg)
 	}
 	if sepArg.IsObject() {
+		if this.IsString() && limArg.IsUndefined() && this.StringByteLength() <= storage.PollInterval {
+			if re := cx.Quiet().UnmodifiedRegExpMatcher(sepArg.Object()); re != nil {
+				if v, ok := quiet.SplitUnmodified(cx.Quiet(), sepArg.Object(), re, this, math.MaxUint32, re.Flags()&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0); ok {
+					return v
+				}
+			}
+		}
 		if m := cx.GetMethod(sepArg, cx.WellKnownSymbol(storage.SymbolSplit)); m != nil {
 			return cx.Call(m, sepArg, this, limArg)
 		}
@@ -737,7 +748,10 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 }
 
 var (
-	nativeStringMatch    = engine.RegisterNative(stringMatchNative("match", storage.SymbolMatch))
+	nativeStringMatch = engine.RegisterNativeWithKernels(stringMatchNative("match", storage.SymbolMatch), engine.Kernels{
+		Method1:  quiet.StringMatchKernel,
+		Contract: polledContract,
+	})
 	nativeStringMatchAll = engine.RegisterNative(stringMatchNative("matchAll", storage.SymbolMatchAll))
 	nativeStringSearch   = engine.RegisterNative(stringMatchNative("search", storage.SymbolSearch))
 )
@@ -757,6 +771,13 @@ func stringMatchNative(name string, key storage.WellKnownSymbol) engine.NativeFu
 		if pat.IsObject() {
 			if name == "matchAll" {
 				requireGlobalRegExp(cx, pat.Object(), "matchAll")
+			}
+			if name == "match" && this.IsString() && this.StringByteLength() <= storage.PollInterval {
+				if re := cx.Quiet().UnmodifiedRegExpMatcher(pat.Object()); re != nil {
+					if v, ok := matchUnmodified(cx, pat.Object(), re, this); ok {
+						return v
+					}
+				}
 			}
 			if m := cx.GetMethod(pat, cx.WellKnownSymbol(key)); m != nil {
 				return cx.Call(m, pat, this)

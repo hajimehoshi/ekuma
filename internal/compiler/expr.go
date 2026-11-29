@@ -1640,7 +1640,10 @@ func (f *fn) call(n *ast.CallExpr, dst int32) {
 	if receiver >= 0 {
 		f.emit(bytecode.OpRegExpArg, base+1, receiver, base)
 	}
-	f.emit(op, callDst(dst, base), base, int32(len(n.Args)))
+	callPC := f.emit(op, callDst(dst, base), base, int32(len(n.Args)))
+	if dst < 0 && (op == bytecode.OpCall || op == bytecode.OpCallUndef || op == bytecode.OpCallCall) {
+		f.f.Code[callPC].Flags |= bytecode.FlagDiscard
+	}
 	if site >= 0 {
 		f.emit(bytecode.OpExtra, site, 0, 0)
 	}
@@ -2297,7 +2300,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 				}
 				pc := f.emit(compoundOp(n.Op), local, local, r)
 				if n.Op == ast.OpAdd && !stringValued(n.Value) && f.canAccumulate(local) {
-					f.f.Code[pc].Accumulate = true
+					f.f.Code[pc].Flags |= bytecode.FlagAccumulate
 				}
 				if dst >= 0 && dst != local {
 					f.emit(bytecode.OpMove, dst, local, 0)

@@ -14,6 +14,14 @@ func (cx *ExecutionContext) Quiet() quiet.Context {
 	}
 }
 
+// QuietDiscard returns the quiet context of the realm of cx with the given Discard flag.
+func (cx *ExecutionContext) QuietDiscard(discard bool) quiet.Context {
+	return quiet.Context{
+		Realm:   cx.realmPart,
+		Discard: discard,
+	}
+}
+
 // quietJobs provides the promise operations that run no script or host code. Their context stays
 // behind it, as they need the jobs of the agent.
 type quietJobs struct {

@@ -3467,8 +3467,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 			ag.frames[len(ag.frames)-1].pc = pc
 			if x.IsBigInt() && y.IsBigInt() {
-				regs[i.A] = ag.active.addSubBigInts(x, y, false, i.Accumulate)
-				if i.Accumulate && !fp.HeapRegs {
+				regs[i.A] = ag.active.addSubBigInts(x, y, false, i.Accumulate())
+				if i.Accumulate() && !fp.HeapRegs {
 					pc = ag.execQuiet(ag.active, fp, pc, regs)
 				}
 				continue
@@ -3589,7 +3589,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			x, y := regs[i.B], regs[i.C]
 			if x.IsBigInt() && y.IsBigInt() {
 				if i.Op == bytecode.OpMulAdd && ag.active.tryMulAddBigInts(regs, fp.Code, pc-1) {
-					accumulate := fp.Code[pc].Accumulate
+					accumulate := fp.Code[pc].Accumulate()
 					pc++
 					if accumulate && !fp.HeapRegs {
 						pc = ag.execQuiet(ag.active, fp, pc, regs)
@@ -5119,7 +5119,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					// Numeric kernels cannot observe the frame. Record the call for the other paths.
 					ag.frames[len(ag.frames)-1].pc = pc
 					if !methodDeclined && info.Realm == ag.active.realmPart {
-						if v, ok := k.callMethod(info.Realm, callThis, ag.stack[argBase:argBase+argc:argBase+argc]); ok {
+						discard := (i.Op == bytecode.OpCall || i.Op == bytecode.OpCallUndef || i.Op == bytecode.OpCallCall) && i.Discard()
+						if v, ok := k.callMethod(info.Realm, callThis, ag.stack[argBase:argBase+argc:argBase+argc], discard); ok {
 							regs[ret] = v
 							if canQuiet {
 								pc = ag.execQuiet(ag.active, fp, pc, regs)

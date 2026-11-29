@@ -18,7 +18,7 @@ func (q Context) MatchRegExp(re *regexp.Regexp, s storage.Value, start int) []in
 	m := &q.Realm.RegExpMatcher
 	str := s.Str()
 	m.SetASCII(str, s.IsASCII())
-	return re.Match(m, str, start, q)
+	return re.Match(m, str, start, q.Realm)
 }
 
 // FindRegExp is like [Context.MatchRegExp], but it finds the first match at start or after it
@@ -27,7 +27,7 @@ func (q Context) FindRegExp(re *regexp.Regexp, s storage.Value, start int) []int
 	m := &q.Realm.RegExpMatcher
 	str := s.Str()
 	m.SetASCII(str, s.IsASCII())
-	return re.Find(m, str, start, q)
+	return re.Find(m, str, start, q.Realm)
 }
 
 // RegExpMatchSpan returns the positions in the subject of the capture i of the last match, which

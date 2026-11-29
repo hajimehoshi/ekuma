@@ -89,3 +89,78 @@ func TestSurplusArgumentsAcrossInlineCalls(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestRegExpDiscardAndFastPaths(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "regexp_discard", `
+		function runExec(discard) {
+			var re = /(a+)(b+)/g;
+			var s = "xxaabbb yyab zz";
+			var indices = [];
+			var statics = [];
+			for (var i = 0; i < 3; i++) {
+				if (discard) {
+					re.exec(s);
+				} else {
+					var _ = re.exec(s);
+				}
+				indices.push(re.lastIndex);
+				statics.push([RegExp.$1, RegExp.$2, RegExp.lastMatch, RegExp.leftContext, RegExp.rightContext].join(":"));
+			}
+			return indices.join(",") + "/" + statics.join(";");
+		}
+
+		function runReplace(discard) {
+			var re1 = /(foo)/g;
+			var re2 = /BAR/gi;
+			re1.lastIndex = 5;
+			if (discard) {
+				"xx foo yy foo".replace(re1, "[$1-$$-$&-$\x60-$']");
+				"abc bar def BAR".replace(re2, "X");
+				"hello world".replace("world", "js");
+			} else {
+				var a = "xx foo yy foo".replace(re1, "[$1-$$-$&-$\x60-$']");
+				var b = "abc bar def BAR".replace(re2, "X");
+				var c = "hello world".replace("world", "js");
+			}
+			return [re1.lastIndex, re2.lastIndex, RegExp.lastMatch, RegExp.leftContext, RegExp.rightContext].join(":");
+		}
+
+		function runMatchSplit(discard) {
+			var reG = /([0-9]+)/g;
+			reG.lastIndex = 3;
+			var reS = /(,)/;
+			if (discard) {
+				"a12b34c".match(reG);
+				"a,b,c".split(reS);
+			} else {
+				var m = "a12b34c".match(reG);
+				var sp = "a,b,c".split(reS);
+			}
+			return [reG.lastIndex, RegExp.$1, RegExp.lastMatch, RegExp.input].join(":");
+		}
+
+		// Case-insensitive ASCII literal and 1-byte / 2-byte first-byte skip.
+		const fold = [
+			/hello/i.test("xxxHeLLoyyy"),
+			/hello/i.exec("xxxHeLLoyyy").index,
+			"aAbB".replace(/ab/gi, "X"),
+			/[xy]123/.exec("zzzz y123")[0],
+			/[xy]123/.test("zzzz w123"),
+			"café HELLO".match(/hello/i)[0],
+		].join(",");
+
+		[
+			runExec(true) === runExec(false),
+			runReplace(true) === runReplace(false),
+			runMatchSplit(true) === runMatchSplit(false),
+			fold,
+		].join("|");
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cx.ToString(v), "true|true|true|true,3,aXB,y123,false,HELLO"; string(got) != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

@@ -331,8 +331,8 @@ func (f *fn) settleAccums() {
 	if allRefused || refused != 0 {
 		for pc := range f.f.Code {
 			in := &f.f.Code[pc]
-			if in.Accumulate && (allRefused || refused&(1<<slices.Index(regs, in.A)) != 0) {
-				in.Accumulate = false
+			if in.Accumulate() && (allRefused || refused&(1<<slices.Index(regs, in.A)) != 0) {
+				in.Flags &^= bytecode.FlagAccumulate
 			}
 		}
 	}
@@ -403,7 +403,7 @@ func (f *fn) pruneDeadOps() {
 	hasSelfMove := false
 	hasSeal := false
 	for pc, in := range code {
-		if in.Accumulate || in.Op == bytecode.OpAppend || in.Op == bytecode.OpAppendK ||
+		if in.Accumulate() || in.Op == bytecode.OpAppend || in.Op == bytecode.OpAppendK ||
 			in.Op == bytecode.OpPrepend || (in.Op == bytecode.OpPrependK && in.C == 0) {
 			if uint32(in.A) < 64 {
 				exclusiveMask |= 1 << uint(in.A)
@@ -592,7 +592,7 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 		grows := inst.Op == bytecode.OpAppend || inst.Op == bytecode.OpAppendK ||
 			inst.Op == bytecode.OpPrepend || inst.Op == bytecode.OpPrependK && inst.C == 0
 		if bigint {
-			grows = inst.Accumulate
+			grows = inst.Accumulate()
 		}
 		before := in[pc]
 		after := before

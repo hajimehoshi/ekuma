@@ -402,8 +402,11 @@ func (v *validator) regs(pc int, in, x Instr, ops *Operands, r Regs) error {
 // special validates what is particular to the instruction in at pc.
 func (v *validator) special(pc int, in Instr) error {
 	code := v.f.Code
-	if in.Accumulate && (in.Op != OpAdd || in.A != in.B) {
+	if in.Accumulate() && (in.Op != OpAdd || in.A != in.B) {
 		return v.errorf(pc, ErrValue, "accumulation requires an OpAdd with a == b")
+	}
+	if in.Discard() && (in.Op != OpCall && in.Op != OpCallUndef && in.Op != OpCallCall || in.A != in.B) {
+		return v.errorf(pc, ErrValue, "discard requires an OpCall, OpCallUndef, or OpCallCall with a == b")
 	}
 	switch in.Op {
 	case OpGetArgsIndex, OpGetArgsIndexInt:
@@ -432,7 +435,9 @@ func (v *validator) special(pc int, in Instr) error {
 			return v.errorf(pc, ErrSequence, "not followed by OpAdd and OpSetProp")
 		}
 		second, third := code[pc+1], code[pc+2]
-		if second.Op != OpAdd || second.B != in.A || second.C == in.A ||
+		isAddStep := second.Op == OpAdd && second.B == in.A && second.C != in.A ||
+			(second.Op == OpAddK || second.Op == OpInc || second.Op == OpDec) && second.B == in.A
+		if !isAddStep ||
 			second.A == in.B || in.A == in.B ||
 			(third.Op != OpSetProp && third.Op != OpSetPropStrict) || third.A != in.B || third.C != second.A {
 			return v.errorf(pc, ErrSequence, "not followed by an OpAdd and OpSetProp on b")

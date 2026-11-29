@@ -57,14 +57,14 @@ type nativeFast struct {
 
 // callMethod calls the method kernel in the realm r for this and the arguments args. It reports false when
 // there is none for as many arguments or the kernel declines.
-func (k *nativeFast) callMethod(r *storage.RealmPart, this storage.Value, args []storage.Value) (storage.Value, bool) {
+func (k *nativeFast) callMethod(r *storage.RealmPart, this storage.Value, args []storage.Value, discard bool) (storage.Value, bool) {
 	switch {
 	case len(args) == 0 && k.method0 != nil:
-		return k.method0(quiet.ContextOf(r), this)
+		return k.method0(quiet.ContextOfDiscard(r, discard), this)
 	case len(args) == 1 && k.method1 != nil:
-		return k.method1(quiet.ContextOf(r), this, args[0])
+		return k.method1(quiet.ContextOfDiscard(r, discard), this, args[0])
 	case len(args) == 2 && k.method2 != nil:
-		return k.method2(quiet.ContextOf(r), this, args[0], args[1])
+		return k.method2(quiet.ContextOfDiscard(r, discard), this, args[0], args[1])
 	}
 	return storage.Value{}, false
 }

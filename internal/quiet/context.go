@@ -15,12 +15,24 @@ import (
 // A shortcut must preserve the ordinary result and effects or decline before changing observable state.
 type Context struct {
 	Realm *storage.RealmPart
+
+	// Discard says that the caller discards the return value of a method kernel, so the kernel
+	// may return Undefined after performing all observable effects.
+	Discard bool
 }
 
 // ContextOf returns the quiet context of the realm that embeds r.
 func ContextOf(r *storage.RealmPart) Context {
 	return Context{
 		Realm: r,
+	}
+}
+
+// ContextOfDiscard returns the quiet context of the realm that embeds r with the given Discard flag.
+func ContextOfDiscard(r *storage.RealmPart, discard bool) Context {
+	return Context{
+		Realm:   r,
+		Discard: discard,
 	}
 }
 

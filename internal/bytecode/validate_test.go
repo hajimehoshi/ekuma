@@ -86,11 +86,23 @@ func TestValidate(t *testing.T) {
 			name: "accumulation with distinct destination",
 			breakFunc: func(f *bytecode.Func) {
 				f.Code[0] = bytecode.Instr{
-					Op:         bytecode.OpAdd,
-					Accumulate: true,
-					A:          0,
-					B:          1,
-					C:          2,
+					Op:    bytecode.OpAdd,
+					Flags: bytecode.FlagAccumulate,
+					A:     0,
+					B:     1,
+					C:     2,
+				}
+			},
+			err: bytecode.ErrValue,
+		},
+		{
+			name: "discard on non-call",
+			breakFunc: func(f *bytecode.Func) {
+				f.Code[0] = bytecode.Instr{
+					Op:    bytecode.OpMove,
+					Flags: bytecode.FlagDiscard,
+					A:     0,
+					B:     0,
 				}
 			},
 			err: bytecode.ErrValue,

@@ -161,7 +161,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 						pc++
 						continue
 					}
-					if result, ok, _ := cx.quietCall(f, v, regs, int(n.B)+2, argc, pc+1); ok {
+					if result, ok, _ := cx.quietCall(f, v, regs, int(n.B)+2, argc, pc+1, n.Discard()); ok {
 						regs[n.A] = result
 						pc++
 						continue
@@ -258,7 +258,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			if x.IsBigInt() && y.IsBigInt() {
 				curFr.pc = pc
-				regs[i.A] = cx.addSubBigInts(x, y, false, i.Accumulate)
+				regs[i.A] = cx.addSubBigInts(x, y, false, i.Accumulate())
 				continue
 			}
 			if result, ok := cx.concatPrimitive(x, y, pc); ok {
@@ -557,7 +557,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					}
 				}
 			}
-			result, ok, _ := cx.quietCall(f, this, regs, b+2, argc, pc)
+			result, ok, _ := cx.quietCall(f, this, regs, b+2, argc, pc, i.Discard())
 			if !ok {
 				goto retry
 			}
@@ -767,7 +767,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 
 // quietCall runs a fixed-arity native kernel on arguments already in place. declined reports
 // that a method kernel of f ran and turned the call down.
-func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, args []storage.Value, first, argc, pc int) (result storage.Value, ok, declined bool) {
+func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, args []storage.Value, first, argc, pc int, discard bool) (result storage.Value, ok, declined bool) {
 	if argc > 2 || f == nil || f.Fn == nil || cx.InterruptFlag.Load() {
 		return storage.Value{}, false, false
 	}
@@ -862,7 +862,7 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 	switch argc {
 	case 0:
 		if k.method0 != nil {
-			result, ok = k.method0(cx.Quiet(), this)
+			result, ok = k.method0(cx.QuietDiscard(discard), this)
 			return result, ok, !ok
 		}
 	case 1:
@@ -871,7 +871,7 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 			return storage.Number(k.number1(x.N)), true, false
 		}
 		if k.method1 != nil {
-			result, ok = k.method1(cx.Quiet(), this, x)
+			result, ok = k.method1(cx.QuietDiscard(discard), this, x)
 			return result, ok, !ok
 		}
 	case 2:
@@ -880,7 +880,7 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 			return storage.Number(k.number2(x.N, y.N)), true, false
 		}
 		if k.method2 != nil {
-			result, ok = k.method2(cx.Quiet(), this, x, y)
+			result, ok = k.method2(cx.QuietDiscard(discard), this, x, y)
 			return result, ok, !ok
 		}
 	}

@@ -54,7 +54,11 @@ func (r *RealmPart) SetRegExpLastIndex(o *Object, v Value) bool {
 	if !r.hasRegExpShape(o) {
 		return false
 	}
-	o.slots[0] = v
+	if v.O == NumberObject {
+		SetNumber(&o.slots[0], v.N)
+	} else {
+		o.slots[0] = v
+	}
 	r.TouchProto(o)
 	return true
 }

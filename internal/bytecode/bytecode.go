@@ -460,6 +460,18 @@ const (
 	IterSyncNext        // a sync iterator whose next method can be called directly
 )
 
+// InstrFlags are optional per-instruction hints set by the compiler.
+type InstrFlags uint8
+
+const (
+	// FlagAccumulate allows an OpAdd with a == b to grow a BigInt owned by a in place.
+	FlagAccumulate InstrFlags = 1 << iota
+
+	// FlagDiscard says that the result register of an OpCall, OpCallUndef, or OpCallCall
+	// is never read after the call.
+	FlagDiscard
+)
+
 // Instr is one instruction.
 type Instr struct {
 	Op Opcode
@@ -467,12 +479,22 @@ type Instr struct {
 	// FuseNext allows the interpreter to consume the next instruction as part of this one.
 	FuseNext bool
 
-	// Accumulate allows an OpAdd with a == b to grow a BigInt owned by a in place.
-	Accumulate bool
+	// Flags holds optional per-instruction hints.
+	Flags InstrFlags
 
 	// FuseCompound allows the interpreter to fuse a 3-instruction sequence starting here.
 	FuseCompound bool
 	A, B, C      int32
+}
+
+// Accumulate reports whether FlagAccumulate is set on i.
+func (i Instr) Accumulate() bool {
+	return i.Flags&FlagAccumulate != 0
+}
+
+// Discard reports whether FlagDiscard is set on i.
+func (i Instr) Discard() bool {
+	return i.Flags&FlagDiscard != 0
 }
 
 // Handler is a region of code whose exceptions are caught.

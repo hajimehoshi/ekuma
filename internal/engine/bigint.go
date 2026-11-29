@@ -241,11 +241,11 @@ func (cx *ExecutionContext) tryMulAddBigInts(regs []storage.Value, code []byteco
 		addend = add.B
 	}
 	x, y, z := regs[mul.B], regs[mul.C], regs[addend]
-	if !x.IsBigInt() || !y.IsBigInt() || !z.IsBigInt() || add.Accumulate && add.A != addend {
+	if !x.IsBigInt() || !y.IsBigInt() || !z.IsBigInt() || add.Accumulate() && add.A != addend {
 		return false
 	}
 	cx.frames[len(cx.frames)-1].pc = pc + 1
-	result, ok := cx.mulAddBigInts(x, y, z, pc+2, add.Accumulate)
+	result, ok := cx.mulAddBigInts(x, y, z, pc+2, add.Accumulate())
 	if ok {
 		regs[add.A] = result
 	}

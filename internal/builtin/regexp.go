@@ -430,7 +430,10 @@ var (
 		Method1:  quiet.RegExpExecKernel,
 		Contract: polledContract,
 	})
-	nativeRegExpTest          = engine.RegisterNative(regExpTest)
+	nativeRegExpTest = engine.RegisterNativeWithKernels(regExpTest, engine.Kernels{
+		Method1:  quiet.RegExpTestKernel,
+		Contract: polledContract,
+	})
 	nativeRegExpToString      = engine.RegisterNative(regExpToString)
 	nativeRegExpCompile       = engine.RegisterNative(regExpCompile)
 	nativeRegExpFlags         = engine.RegisterNative(regExpFlags)
@@ -615,6 +618,38 @@ func regExpSource(cx *engine.ExecutionContext, this storage.Value, args []storag
 	escaped := escapeRegExpPattern(src)
 	checkStringLength(cx, len(escaped))
 	return cx.NewString(escaped)
+}
+
+func matchUnmodified(cx *engine.ExecutionContext, rx *storage.Object, re *regexp.Regexp, s storage.Value) (storage.Value, bool) {
+	if lastIndex, ok := cx.Quiet().RegExpLastIndex(rx); !ok || !lastIndex.IsNumber() {
+		return storage.Undefined, false
+	}
+	flags := re.Flags()
+	if flags&regexp.FlagGlobal == 0 {
+		return builtinExec(cx, rx, s), true
+	}
+	setLastIndex(cx, rx, 0)
+	fullUnicode := flags&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
+	size := s.StringLength()
+	var out []storage.Value
+	for pos := 0; pos <= size; {
+		caps := cx.Quiet().MatchRegExp(re, s, pos)
+		if caps == nil {
+			break
+		}
+		cx.Quiet().RecordRegExpMatch(rx, s, caps)
+		out = append(out, quiet.Capture(cx.Quiet(), s, caps, 0))
+		pos = caps[1]
+		if caps[0] == pos {
+			pos = int(quiet.AdvanceStringIndex(s, int64(pos), fullUnicode))
+		}
+		setLastIndex(cx, rx, int64(pos))
+	}
+	setLastIndex(cx, rx, 0)
+	if len(out) == 0 {
+		return storage.Null, true
+	}
+	return storage.ObjectValue(cx.NewArray(out)), true
 }
 
 func regExpMatch(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

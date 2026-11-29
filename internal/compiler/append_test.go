@@ -267,7 +267,7 @@ func TestCompoundBigIntAccumulation(t *testing.T) {
 	f := findFunc(s, "local")
 	var accumulations, seals int
 	for pc, in := range f.Code {
-		if in.Accumulate {
+		if in.Accumulate() {
 			accumulations++
 			if pc == 0 || f.Code[pc-1].Op != bytecode.OpMulAdd {
 				t.Errorf("accumulating add at %d has no annotated multiply", pc)
@@ -284,7 +284,7 @@ func TestCompoundBigIntAccumulation(t *testing.T) {
 		t.Errorf("got %d accumulating adds and %d seals, want one of each", accumulations, seals)
 	}
 	for pc, in := range findFunc(s, "captured").Code {
-		if in.Accumulate {
+		if in.Accumulate() {
 			t.Errorf("add at %d can mutate a captured variable", pc)
 		}
 	}
