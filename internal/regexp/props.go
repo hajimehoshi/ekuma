@@ -106,6 +106,7 @@ var binaryAliases = map[string]string{
 	"Variation_Selector":           "Variation_Selector",
 	"VS":                           "Variation_Selector",
 	"White_Space":                  "White_Space",
+	"WSpace":                       "White_Space",
 	"space":                        "White_Space",
 	"XID_Continue":                 "XID_Continue",
 	"XIDC":                         "XID_Continue",

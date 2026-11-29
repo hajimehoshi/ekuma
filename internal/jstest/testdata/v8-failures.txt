@@ -298,9 +298,6 @@ test/mjsunit/regress/regress-crbug-808192.js
 # The generated expression exceeds Ekuma's parser nesting limit.
 test/mjsunit/compiler/conditional-chain.js
 
-# The regular expression uses a Unicode property name Ekuma rejects.
-test/mjsunit/harmony/regexp-property-binary.js
-
 # The test expects d8 to ignore an unrecognized import attribute.
 test/mjsunit/harmony/modules-import-attributes-4.mjs
 
