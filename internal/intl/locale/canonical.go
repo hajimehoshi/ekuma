@@ -174,6 +174,9 @@ func canonicalValue(key, v string) string {
 	case "rg", "sd":
 		if r, ok := cldr.SubdivisionAliases.Lookup(v); ok {
 			v, _, _ = strings.Cut(r, " ")
+			if len(v) == 2 || len(v) == 3 {
+				v = strings.ToLower(v) + "zzzz"
+			}
 		}
 	}
 	return v

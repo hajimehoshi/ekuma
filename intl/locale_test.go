@@ -188,13 +188,61 @@ func TestLocaleRGOverrideWorldFallback(t *testing.T) {
 	got := evalLocale(t, vm.InitialRealm(), `
 		[
 			new Intl.Locale("th-TH-u-rg-uszzzz").getCalendars().join(","),
-			new Intl.Locale("en-US-u-rg-ugzzzz").getWeekInfo().weekend.join(","),
+			new Intl.Locale("en-US-u-rg-ugzzzz").getWeekInfo().firstDay + ":" + new Intl.Locale("en-US-u-rg-ugzzzz").getWeekInfo().weekend.join(","),
+			new Intl.Locale("en-US-u-rg-aqzzzz").getWeekInfo().firstDay + ":" + new Intl.Locale("en-US-u-rg-aqzzzz").getWeekInfo().weekend.join(","),
+			new Intl.Locale("en-US-u-rg-aqzzzz").getHourCycles().join(","),
 			new Intl.PluralRules("en", { notation: "scientific", maximumFractionDigits: 0 }).select(0.9),
 			new Intl.PluralRules("en", { notation: "scientific", maximumFractionDigits: 0 }).selectRange(0.9, 1.0),
 			new Intl.PluralRules("en", { notation: "compact", minimumFractionDigits: 4 }).select(1000),
 		].join("|")
 	`)
-	if want := "gregory|7|other|other|other"; got != want {
+	if want := "gregory|1:7|1:6,7|h23|other|other|other"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestLocaleSubdivisionAndLikelySubtags(t *testing.T) {
+	var vm ekuma.VM
+	got := evalLocale(t, vm.InitialRealm(), `
+		[
+			// #27: reject invalid subdivision suffixes; canonicalize UN M.49 and legacy region aliases.
+			new Intl.Locale("en-GB-u-rg-usd-abc").getWeekInfo().firstDay,
+			new Intl.Locale("en-GB-u-rg-us12345").getWeekInfo().firstDay,
+			new Intl.Locale("en-u-sd-jp13456").getCalendars().join(","),
+			new Intl.Locale("en-GB-u-rg-840zzzz").getWeekInfo().firstDay,
+			new Intl.Locale("en-u-sd-764zzzz").getCalendars().join(","),
+			new Intl.Locale("en-US-u-rg-ukzzzz").getWeekInfo().firstDay,
+			new Intl.Locale("en-US-u-rg-cn71").toString(),
+			// #28: Zzzz / ZZ placeholders in maximize and minimize (getTextInfo keeps Zzzz as unknown).
+			new Intl.Locale("und-Zzzz-ZZ").maximize().toString(),
+			new Intl.Locale("en-Zzzz").maximize().toString(),
+			new Intl.Locale("en-ZZ").maximize().toString(),
+			new Intl.Locale("ja-Zzzz").minimize().toString(),
+			String(new Intl.Locale("ar-Zzzz").getTextInfo().direction),
+			String(new Intl.Locale("en-Zzzz").getTextInfo().direction),
+			new Intl.Locale("xyz-Zzzz-ZZ").maximize().toString(),
+		].join("|")
+	`)
+	if want := "1|1|gregory|7|buddhist,gregory|1|en-US-u-rg-twzzzz|en-Latn-US|en-Latn-US|en-Latn-US|ja|undefined|undefined|xyz-Zzzz-ZZ"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestDurationFormatTwoDigitHours(t *testing.T) {
+	var vm ekuma.VM
+	got := evalLocale(t, vm.InitialRealm(), `
+		[
+			// #25: TwoDigitHours locales only promote hours to "2-digit" when style is "numeric".
+			new Intl.DurationFormat("lt").format({ hours: 1, minutes: 2, seconds: 3 }),
+			new Intl.DurationFormat("lt", { style: "long" }).resolvedOptions().hours,
+			new Intl.DurationFormat("lt", { hours: "long", minutes: "long" }).resolvedOptions().hours,
+			new Intl.DurationFormat("lt", { style: "digital" }).resolvedOptions().hours,
+			new Intl.DurationFormat("be", { style: "long" }).resolvedOptions().hours,
+			new Intl.DurationFormat("af", { style: "long" }).resolvedOptions().hours,
+			new Intl.DurationFormat("mn", { style: "long" }).resolvedOptions().hours,
+		].join("|")
+	`)
+	if want := "1 val. 2 min. 3 sek.|long|long|2-digit|long|long|long"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

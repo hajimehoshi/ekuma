@@ -33,52 +33,57 @@ var Calendars = []string{
 	"roc",
 }
 
-// RegionOfSubdivision returns the region of the Unicode subdivision value v of the keyword
-// "rg" or "sd", and reports whether v is one.
+func isSubdivisionSuffix(s string) bool {
+	if len(s) < 1 || len(s) > 4 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if !('a' <= c && c <= 'z' || '0' <= c && c <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// RegionOfSubdivision returns the canonical region of the Unicode subdivision value v of the
+// keyword "rg" or "sd", and reports whether v is a valid unicode_subdivision_id.
 func RegionOfSubdivision(v string) (string, bool) {
-	if len(v) < 3 || len(v) > 7 {
+	var reg, suffix string
+	switch {
+	case len(v) >= 3 && len(v) <= 6 && localetag.IsRegionSubtag(v[:2]):
+		reg, suffix = strings.ToUpper(v[:2]), v[2:]
+	case len(v) >= 4 && len(v) <= 7 && localetag.IsRegionSubtag(v[:3]):
+		reg, suffix = v[:3], v[3:]
+	default:
 		return "", false
 	}
-	if localetag.IsRegionSubtag(v[:2]) {
-		return strings.ToUpper(v[:2]), true
+	if !isSubdivisionSuffix(suffix) {
+		return "", false
 	}
-	if len(v) >= 4 && localetag.IsRegionSubtag(v[:3]) {
-		return v[:3], true
-	}
-	return "", false
+	return canonicalizeLanguageID(LanguageID{Language: "und", Region: reg}).Region, true
 }
 
-// regionPreference implements RegionPreference of ECMA-402 for t, which is in canonical form.
-// It returns the region of t and the region override of the keyword "rg", if any.
-func regionPreference(t Tag) (region, override string) {
-	region = t.Region
-	if region == "" {
-		if v, ok := t.Keyword("sd"); ok {
-			region, _ = RegionOfSubdivision(v)
-		}
-	}
-	if region == "" {
-		if max, ok := AddLikelySubtags(t.LanguageID); ok {
-			region = max.Region
-		}
-		if region == "" {
-			region = "001"
-		}
-	}
-	if v, ok := t.Keyword("rg"); ok {
-		override, _ = RegionOfSubdivision(v)
-	}
-	return region, override
-}
-
-// effectiveRegion returns the region whose regional preferences apply to t: the region override
-// of t if present, or else the region of t.
+// effectiveRegion implements RegionPreference of ECMA-402 for t, which is in canonical form,
+// returning the region whose regional preferences apply to t.
 func effectiveRegion(t Tag) string {
-	region, override := regionPreference(t)
-	if override != "" {
-		return override
+	if v, ok := t.Keyword("rg"); ok {
+		if r, ok := RegionOfSubdivision(v); ok {
+			return r
+		}
 	}
-	return region
+	if t.Region != "" {
+		return t.Region
+	}
+	if v, ok := t.Keyword("sd"); ok {
+		if r, ok := RegionOfSubdivision(v); ok {
+			return r
+		}
+	}
+	if max, ok := AddLikelySubtags(t.LanguageID); ok && max.Region != "" {
+		return max.Region
+	}
+	return "001"
 }
 
 // regionData returns the value of m for region, or for the world when m has none.
@@ -157,22 +162,12 @@ func HourCyclesOf(t Tag) []string {
 	if v, ok := t.Keyword("hc"); ok {
 		return []string{v}
 	}
-	region, override := regionPreference(t)
-	var h string
-	for _, r := range []string{override, region} {
-		if r == "" {
-			continue
-		}
-		if v, ok := cldr.PreferredHours.Lookup(t.Language + "-" + r); ok {
-			h = v
-			break
-		}
-		if v, ok := cldr.PreferredHours.Lookup(r); ok {
-			h = v
-			break
-		}
+	r := effectiveRegion(t)
+	h, ok := cldr.PreferredHours.Lookup(t.Language + "-" + r)
+	if !ok {
+		h, ok = cldr.PreferredHours.Lookup(r)
 	}
-	if h == "" {
+	if !ok {
 		h, _ = cldr.PreferredHours.Lookup("001")
 	}
 	switch h {

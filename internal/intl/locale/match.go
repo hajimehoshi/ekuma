@@ -156,10 +156,10 @@ const (
 
 func explicitSubtags(id LanguageID) subtagMask {
 	var mask subtagMask
-	if id.Script != "" {
+	if id.Script != "" && id.Script != "Zzzz" {
 		mask |= explicitScript
 	}
-	if id.Region != "" {
+	if id.Region != "" && id.Region != "ZZ" {
 		mask |= explicitRegion
 	}
 	return mask
@@ -324,14 +324,14 @@ func (m Matcher) matchingLocale(t Tag, bestFit bool) (string, int) {
 	}
 	lookup := prefix
 	if t.Language == "und" {
-		if t.Script == "" && t.Region == "" {
+		if (t.Script == "" || t.Script == "Zzzz") && (t.Region == "" || t.Region == "ZZ") {
 			return prefix, 0
 		}
 		// Only the explicit script or region identifies a language here.
 		prefix = ""
 	}
 	want, ok := AddLikelySubtags(t.LanguageID)
-	if !ok && t.Script != "" {
+	if !ok && t.Script != "" && t.Script != "Zzzz" {
 		// Best-fit matching can use the script's likely region to find a related language.
 		want, ok = lookupLikelySubtags(t.LanguageID, "und-"+t.Script)
 	}
