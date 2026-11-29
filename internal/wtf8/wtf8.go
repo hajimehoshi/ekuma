@@ -437,6 +437,11 @@ func (b *Buffer) Len() int {
 	return len(b.buf)
 }
 
+// Cap returns the capacity of the buffer's underlying byte slice.
+func (b *Buffer) Cap() int {
+	return cap(b.buf)
+}
+
 // Reset empties the buffer.
 func (b *Buffer) Reset() {
 	b.buf = b.buf[:0]

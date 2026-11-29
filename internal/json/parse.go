@@ -122,7 +122,7 @@ func (p *Parser) release() {
 		p.frames = nil
 	}
 	p.frames = p.frames[:0]
-	if p.buf.Len() > maxRetainedBuffer {
+	if p.buf.Cap() > maxRetainedBuffer {
 		p.buf = wtf8.Buffer{}
 	}
 	p.buf.Reset()
