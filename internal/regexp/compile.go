@@ -108,8 +108,19 @@ type program struct {
 	// first, when not nil, tells by the byte at a position whether a match can start there.
 	first *[256]bool
 
+	// firstASCIICount is 1 or 2 when only 1 or 2 ASCII bytes can start a match in an ASCII subject.
+	firstASCIICount uint8
+	firstB0         byte
+	firstB1         byte
+
 	// prefix, when not empty, is a literal that every match starts with.
 	prefix wtf8.String
+
+	// foldPrefix, when not empty, is a lowercase ASCII literal that every match in an ASCII
+	// subject starts with under ignoreCase (ASCII letters match both cases, other bytes literally).
+	foldPrefix    wtf8.String
+	foldPrefixKey int
+	foldWhole     bool
 
 	// need, when not empty, is a literal that every match contains, starting at least
 	// needMin and at most needMax characters after the start of the match. needMax is
@@ -547,6 +558,26 @@ func (c *compiler) analyze(root *node) {
 			markLeads(t, lo, hi, c.unicode)
 		}
 		c.prog.first = t
+		var cnt int
+		var b0, b1 byte
+		for b := range 128 {
+			if t[b] {
+				if cnt == 0 {
+					b0 = byte(b)
+				} else if cnt == 1 {
+					b1 = byte(b)
+				}
+				cnt++
+				if cnt > 2 {
+					break
+				}
+			}
+		}
+		if cnt == 1 || cnt == 2 {
+			c.prog.firstASCIICount = uint8(cnt)
+			c.prog.firstB0 = b0
+			c.prog.firstB1 = b1
+		}
 		// A literal prefix.
 		if i := c.prog.insts[1]; i.op == iStr {
 			c.prog.prefix = c.prog.strs[i.n]
@@ -571,6 +602,50 @@ func (c *compiler) analyze(root *node) {
 		case iChar:
 			c.prog.whole = wtf8.String(wtf8.AppendRune(nil, rune(i.n))) == c.prog.prefix
 		}
+	}
+	if !c.prog.whole {
+		c.analyzeFoldPrefix(root)
+	}
+}
+
+// analyzeFoldPrefix extracts a leading ASCII case-insensitive literal for ASCII subjects when
+// ignoreCase prevented exact literal prefix extraction.
+func (c *compiler) analyzeFoldPrefix(root *node) {
+	nodes := appendSeq(nil, root)
+	var b []byte
+	allConsumed := len(nodes) > 0
+	for _, n := range nodes {
+		rs, ok := chars(n)
+		if !ok {
+			allConsumed = false
+			break
+		}
+		ignoreCase := n.flags&FlagIgnoreCase != 0
+		for _, r := range rs {
+			if r >= 0x80 {
+				allConsumed = false
+				goto done
+			}
+			isLetter := r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z'
+			if isLetter {
+				if !ignoreCase {
+					allConsumed = false
+					goto done
+				}
+				b = append(b, byte(r|0x20))
+			} else {
+				b = append(b, byte(r))
+			}
+		}
+	}
+done:
+	if len(b) <= len(c.prog.prefix) {
+		return
+	}
+	c.prog.foldPrefix = wtf8.String(b)
+	c.prog.foldPrefixKey = rareByte(c.prog.foldPrefix)
+	if allConsumed && c.prog.ncaps == 2 {
+		c.prog.foldWhole = true
 	}
 }
 

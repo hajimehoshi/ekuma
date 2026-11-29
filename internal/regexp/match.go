@@ -167,6 +167,14 @@ func (re *Regexp) match(m *Matcher, s wtf8.String, start int, sticky bool, polle
 				m.caps[0], m.caps[1] = pos, pos+len(prog.prefix)
 				return m.results()
 			}
+			if m.ascii && prog.foldWhole {
+				if m.steps--; m.steps <= 0 {
+					m.poll()
+				}
+				m.dirty = max(m.dirty, 2)
+				m.caps[0], m.caps[1] = pos, pos+len(prog.foldPrefix)
+				return m.results()
+			}
 		}
 		if m.ascii {
 			if m.runASCII(prog, pos) {
@@ -185,6 +193,14 @@ func (re *Regexp) match(m *Matcher, s wtf8.String, start int, sticky bool, polle
 // skip returns the first position from pos where a match can start, or -1.
 func (m *Matcher) skip(prog *program, pos int) int {
 	s := m.s
+	if m.ascii && prog.foldPrefix != "" {
+		i := indexFoldASCII(s[pos:], prog.foldPrefix, prog.foldPrefixKey, m.searchPoll())
+		if i < 0 {
+			return -1
+		}
+		m.steps -= i
+		return pos + i
+	}
 	if prog.prefix != "" {
 		i := index(s[pos:], prog.prefix, prog.prefixKey, m.searchPoll())
 		if i < 0 {
@@ -202,8 +218,23 @@ func (m *Matcher) skip(prog *program, pos int) int {
 	}
 	start := pos
 	if m.ascii {
-		for pos < len(s) && !t[s[pos]] {
-			pos++
+		switch prog.firstASCIICount {
+		case 1:
+			j := strings.IndexByte(string(s[pos:]), prog.firstB0)
+			if j < 0 {
+				return -1
+			}
+			pos += j
+		case 2:
+			j := indexByte2(string(s[pos:]), prog.firstB0, prog.firstB1)
+			if j < 0 {
+				return -1
+			}
+			pos += j
+		default:
+			for pos < len(s) && !t[s[pos]] {
+				pos++
+			}
 		}
 	} else {
 		for pos < len(s) && !t[s[pos]] {
@@ -217,6 +248,78 @@ func (m *Matcher) skip(prog *program, pos int) int {
 		m.steps -= pos - start
 	}
 	return pos
+}
+
+func indexByte2(s string, b0, b1 byte) int {
+	i0 := strings.IndexByte(s, b0)
+	if i0 < 0 {
+		return strings.IndexByte(s, b1)
+	}
+	if i0 == 0 {
+		return 0
+	}
+	if i1 := strings.IndexByte(s[:i0], b1); i1 >= 0 {
+		return i1
+	}
+	return i0
+}
+
+func equalFoldASCII(s, lower wtf8.String) bool {
+	for i := range len(lower) {
+		c := lower[i]
+		b := s[i]
+		if b == c {
+			continue
+		}
+		if c >= 'a' && c <= 'z' && b == c-32 {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func indexFoldASCII(s, lower wtf8.String, key int, poll func()) int {
+	n := len(lower)
+	if n > len(s) {
+		return -1
+	}
+	c := lower[key]
+	isLetter := c >= 'a' && c <= 'z'
+	steps := 0
+	for i := key; i < len(s); i++ {
+		if steps >= scanChunk {
+			if poll != nil {
+				poll()
+			}
+			steps = 0
+		}
+		end := min(len(s), i+scanChunk)
+		var j int
+		if isLetter {
+			j = indexByte2(string(s[i:end]), c, c-32)
+		} else {
+			j = strings.IndexByte(string(s[i:end]), c)
+		}
+		if j < 0 {
+			if end >= len(s) {
+				return -1
+			}
+			steps += end - i
+			i = end - 1
+			continue
+		}
+		i += j
+		start := i - key
+		if start+n > len(s) {
+			return -1
+		}
+		if equalFoldASCII(s[start:start+n], lower) {
+			return start
+		}
+		steps += j + n
+	}
+	return -1
 }
 
 // skipLong is skip for the first characters of prog in a long rest of the subject.
