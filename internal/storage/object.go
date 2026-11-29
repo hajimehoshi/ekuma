@@ -553,7 +553,20 @@ func ctorFieldVal(f CtorField, args []Value) Value {
 func NewSimpleInstance(finalShape *Shape, fields []CtorField, args []Value) *Object {
 	nf := len(fields)
 	if finalShape.Transitions.only == nil && finalShape.Transitions.empty() {
-		if nf == 2 {
+		switch nf {
+		case 1:
+			w := &objectWith[[1]Value]{
+				storage: [1]Value{
+					ctorFieldVal(fields[0], args),
+				},
+			}
+			o := w.Init()
+			o.Kind = KindObject
+			o.Pinned = PinnedSlots | PinnedElems
+			o.shape = finalShape
+			o.InitSlots(w.storage[:])
+			return o
+		case 2:
 			w := &objectWith[[2]Value]{
 				storage: [2]Value{
 					ctorFieldVal(fields[0], args),
@@ -566,13 +579,27 @@ func NewSimpleInstance(finalShape *Shape, fields []CtorField, args []Value) *Obj
 			o.shape = finalShape
 			o.InitSlots(w.storage[:])
 			return o
-		}
-		if nf == 3 {
+		case 3:
 			w := &objectWith[[3]Value]{
 				storage: [3]Value{
 					ctorFieldVal(fields[0], args),
 					ctorFieldVal(fields[1], args),
 					ctorFieldVal(fields[2], args),
+				},
+			}
+			o := w.Init()
+			o.Kind = KindObject
+			o.Pinned = PinnedSlots | PinnedElems
+			o.shape = finalShape
+			o.InitSlots(w.storage[:])
+			return o
+		case 4:
+			w := &objectWith[[4]Value]{
+				storage: [4]Value{
+					ctorFieldVal(fields[0], args),
+					ctorFieldVal(fields[1], args),
+					ctorFieldVal(fields[2], args),
+					ctorFieldVal(fields[3], args),
 				},
 			}
 			o := w.Init()

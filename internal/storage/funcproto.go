@@ -42,6 +42,16 @@ type SimpleCtor struct {
 	CachedEpoch uint32
 }
 
+// ForwardCtorEntry caches one resolved forwarding target and optional SimpleCtor final shape
+// keyed by the instance root shape.
+type ForwardCtorEntry struct {
+	Root   *Shape
+	Final  *Shape
+	Target *Object
+	Ref    *Value
+	Epoch  uint32
+}
+
 // ForwardCtor describes a constructor whose body is `this.<MethodKey>.apply(this, arguments)`
 // followed by returning `this` (or `undefined`).
 type ForwardCtor struct {
@@ -49,9 +59,10 @@ type ForwardCtor struct {
 	ApplyKey     *Object
 	ApplyRef     *Value
 	ApplyEpoch   uint32
+	Entries      [8]ForwardCtorEntry
+	EntryCount   int
+	NextSlot     int
 	CachedProto  *Object
-	CachedRoot   *Shape
-	CachedFinal  *Shape
 	CachedTarget *Object
 	CachedRef    *Value
 	CachedShape  *Shape
@@ -392,7 +403,7 @@ func (p *FuncProto) detectForwardCtor() *ForwardCtor {
 		return nil
 	}
 	gm := code[2]
-	if gm.Op != bytecode.OpGetMethod || gm.B != get.A {
+	if gm.B != get.A || (gm.Op != bytecode.OpGetMethod && (gm.Op != bytecode.OpGetProp || get.A != gm.A+1)) {
 		return nil
 	}
 	ap := code[3]

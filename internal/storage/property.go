@@ -801,16 +801,22 @@ func ResolveSimpleCtor(sc *SimpleCtor, root *Shape, proto *Object, epoch uint32)
 // root shape. It returns the target method and, when the target is a SimpleCtor, its resolved
 // final instance shape.
 func (fc *ForwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint32) (*Object, *Shape) {
-	r := root.Realm
-	if fc.CachedRoot == root && fc.CachedEpoch == epoch && fc.CachedTarget != nil &&
-		fc.CachedRef != nil && fc.CachedRef.O == fc.CachedTarget &&
-		fc.CachedTarget.shape == r.Shapes.Function &&
-		fc.ApplyEpoch == epoch && fc.ApplyRef != nil && fc.ApplyRef.O == applyFn {
-		return fc.CachedTarget, fc.CachedFinal
+	if fc.ApplyEpoch == epoch && fc.ApplyRef != nil && fc.ApplyRef.O == applyFn {
+		fnShape := root.Realm.Shapes.Function
+		for i := range fc.EntryCount {
+			e := &fc.Entries[i]
+			if e.Root == root && e.Epoch == epoch && e.Target != nil &&
+				e.Ref.O == e.Target && e.Target.shape == fnShape {
+				return e.Target, e.Final
+			}
+		}
 	}
-	fc.CachedRoot = nil
-	fc.CachedFinal = nil
-	m, _ := fc.resolveTarget(r, proto, applyFn, epoch)
+	return fc.resolveSlow(root, proto, applyFn, epoch)
+}
+
+func (fc *ForwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch uint32) (*Object, *Shape) {
+	r := root.Realm
+	m, methodRef := fc.resolveTarget(r, proto, applyFn, epoch)
 	if m == nil || m.Fn.Code.Realm != r {
 		return nil, nil
 	}
@@ -823,8 +829,29 @@ func (fc *ForwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint32
 	}
 	if m.shape == r.Shapes.Function {
 		fc.ApplyEpoch = epoch
-		fc.CachedRoot = root
-		fc.CachedFinal = finalShape
+		slot := -1
+		for i := range fc.EntryCount {
+			if fc.Entries[i].Root == root {
+				slot = i
+				break
+			}
+		}
+		if slot < 0 {
+			if fc.EntryCount < len(fc.Entries) {
+				slot = fc.EntryCount
+				fc.EntryCount++
+			} else {
+				slot = fc.NextSlot
+				fc.NextSlot = (fc.NextSlot + 1) % len(fc.Entries)
+			}
+		}
+		fc.Entries[slot] = ForwardCtorEntry{
+			Root:   root,
+			Final:  finalShape,
+			Target: m,
+			Ref:    methodRef,
+			Epoch:  epoch,
+		}
 	}
 	return m, finalShape
 }

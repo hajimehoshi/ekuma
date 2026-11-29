@@ -164,3 +164,87 @@ func TestRegExpDiscardAndFastPaths(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestForwardCtor(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "forward_ctor", `
+		var Class = {
+			create: function() {
+				return function() {
+					this.initialize.apply(this, arguments);
+				};
+			}
+		};
+
+		var Vec = Class.create();
+		Vec.prototype = {
+			x: 0, y: 0, z: 0,
+			initialize: function(x, y, z) {
+				this.x = (x ? x : 0);
+				this.y = (y ? y : 0);
+				this.z = (z ? z : 0);
+			}
+		};
+
+		var Col = Class.create();
+		Col.prototype = {
+			r: 0, g: 0, b: 0,
+			initialize: function(r, g, b) {
+				if (!r) r = 0.5;
+				if (!g) g = 0.5;
+				if (!b) b = 0.5;
+				this.r = r;
+				this.g = g;
+				this.b = b;
+			}
+		};
+
+		var Holder = Class.create();
+		Holder.prototype = {
+			initialize: function(v) {
+				this.inner = new Vec(v, v + 1, v + 2);
+			}
+		};
+
+		// Also create >8 distinct classes sharing the same FuncProto to exercise cache eviction.
+		var extras = [];
+		for (var k = 0; k < 10; k++) {
+			var C = Class.create();
+			C.prototype = { initialize: function(a) { this.a = a; } };
+			extras.push(C);
+		}
+
+		var out = [];
+		for (var i = 0; i < 3; i++) {
+			var v1 = new Vec(1, 0, 3);
+			var c1 = new Col(0, 2, 0);
+			var h1 = new Holder(4);
+			out.push(v1.x + "," + v1.y + "," + v1.z);
+			out.push(c1.r + "," + c1.g + "," + c1.b);
+			out.push(h1.inner.x + "," + h1.inner.z);
+		}
+		var sum = 0;
+		for (var k = 0; k < extras.length; k++) {
+			sum += new extras[k](k + 1).a;
+		}
+		// Mutate prototype initialize and verify invalidation.
+		Vec.prototype.initialize = function(x) { this.x = x * 10; };
+		var v2 = new Vec(5);
+		// Add setter on prototype and verify SimpleCtor falls back.
+		var setterHit = 0;
+		Object.defineProperty(Col.prototype, "r", {
+			set: function(val) { setterHit += val; },
+			get: function() { return setterHit; },
+			configurable: true,
+		});
+		var c2 = new Col(7, 2, 3);
+
+		[out[0], out[1], out[2], sum, v2.x, setterHit, c2.g].join("|");
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cx.ToString(v), "1,0,3|0.5,2,0.5|4,6|55|50|7|2"; string(got) != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
