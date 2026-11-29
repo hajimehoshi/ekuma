@@ -565,62 +565,106 @@ func ctorFieldVal(f CtorField, args []Value) Value {
 	return f.Val
 }
 
+func ctorFalsyDefault(v, def Value) Value {
+	if v.O == NumberObject {
+		if v.N != 0 && v.N == v.N {
+			return v
+		}
+		return def
+	}
+	if ToBoolean(v) {
+		return v
+	}
+	return def
+}
+
 // NewSimpleInstance creates an instance directly at finalShape with fields populated from args.
-func NewSimpleInstance(finalShape *Shape, fields []CtorField, args []Value) *Object {
+func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object {
+	fields := sc.Fields
 	nf := len(fields)
 	if finalShape.Transitions.only == nil && finalShape.Transitions.empty() {
 		switch nf {
 		case 1:
+			var v0 Value
+			if sc.FastKind == simpleCtorDirectParams && len(args) >= 1 {
+				v0 = args[0]
+			} else if sc.FastKind == simpleCtorFalsyDefaultParams && len(args) >= 1 {
+				v0 = ctorFalsyDefault(args[0], fields[0].Val)
+			} else {
+				v0 = ctorFieldVal(fields[0], args)
+			}
 			w := &objectWith[[1]Value]{
 				Kind:       KindObject,
 				Pinned:     PinnedSlots | PinnedElems,
 				shape:      finalShape,
 				objectTail: &zeroTail,
-				storage: [1]Value{
-					ctorFieldVal(fields[0], args),
-				},
+				storage:    [1]Value{v0},
 			}
 			w.initInlineSlots(&w.storage[0], 1, 1)
 			return &w.Object
 		case 2:
+			var v0, v1 Value
+			if sc.FastKind == simpleCtorDirectParams && len(args) >= 2 {
+				v0, v1 = args[0], args[1]
+			} else if sc.FastKind == simpleCtorFalsyDefaultParams && len(args) >= 2 {
+				v0 = ctorFalsyDefault(args[0], fields[0].Val)
+				v1 = ctorFalsyDefault(args[1], fields[1].Val)
+			} else {
+				v0 = ctorFieldVal(fields[0], args)
+				v1 = ctorFieldVal(fields[1], args)
+			}
 			w := &objectWith[[2]Value]{
 				Kind:       KindObject,
 				Pinned:     PinnedSlots | PinnedElems,
 				shape:      finalShape,
 				objectTail: &zeroTail,
-				storage: [2]Value{
-					ctorFieldVal(fields[0], args),
-					ctorFieldVal(fields[1], args),
-				},
+				storage:    [2]Value{v0, v1},
 			}
 			w.initInlineSlots(&w.storage[0], 2, 2)
 			return &w.Object
 		case 3:
+			var v0, v1, v2 Value
+			if sc.FastKind == simpleCtorDirectParams && len(args) >= 3 {
+				v0, v1, v2 = args[0], args[1], args[2]
+			} else if sc.FastKind == simpleCtorFalsyDefaultParams && len(args) >= 3 {
+				v0 = ctorFalsyDefault(args[0], fields[0].Val)
+				v1 = ctorFalsyDefault(args[1], fields[1].Val)
+				v2 = ctorFalsyDefault(args[2], fields[2].Val)
+			} else {
+				v0 = ctorFieldVal(fields[0], args)
+				v1 = ctorFieldVal(fields[1], args)
+				v2 = ctorFieldVal(fields[2], args)
+			}
 			w := &objectWith[[3]Value]{
 				Kind:       KindObject,
 				Pinned:     PinnedSlots | PinnedElems,
 				shape:      finalShape,
 				objectTail: &zeroTail,
-				storage: [3]Value{
-					ctorFieldVal(fields[0], args),
-					ctorFieldVal(fields[1], args),
-					ctorFieldVal(fields[2], args),
-				},
+				storage:    [3]Value{v0, v1, v2},
 			}
 			w.initInlineSlots(&w.storage[0], 3, 3)
 			return &w.Object
 		case 4:
+			var v0, v1, v2, v3 Value
+			if sc.FastKind == simpleCtorDirectParams && len(args) >= 4 {
+				v0, v1, v2, v3 = args[0], args[1], args[2], args[3]
+			} else if sc.FastKind == simpleCtorFalsyDefaultParams && len(args) >= 4 {
+				v0 = ctorFalsyDefault(args[0], fields[0].Val)
+				v1 = ctorFalsyDefault(args[1], fields[1].Val)
+				v2 = ctorFalsyDefault(args[2], fields[2].Val)
+				v3 = ctorFalsyDefault(args[3], fields[3].Val)
+			} else {
+				v0 = ctorFieldVal(fields[0], args)
+				v1 = ctorFieldVal(fields[1], args)
+				v2 = ctorFieldVal(fields[2], args)
+				v3 = ctorFieldVal(fields[3], args)
+			}
 			w := &objectWith[[4]Value]{
 				Kind:       KindObject,
 				Pinned:     PinnedSlots | PinnedElems,
 				shape:      finalShape,
 				objectTail: &zeroTail,
-				storage: [4]Value{
-					ctorFieldVal(fields[0], args),
-					ctorFieldVal(fields[1], args),
-					ctorFieldVal(fields[2], args),
-					ctorFieldVal(fields[3], args),
-				},
+				storage:    [4]Value{v0, v1, v2, v3},
 			}
 			w.initInlineSlots(&w.storage[0], 4, 4)
 			return &w.Object

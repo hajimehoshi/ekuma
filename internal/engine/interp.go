@@ -4675,6 +4675,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			argc = ag.placeSpreadArgs(regs[b+2].O, argBase, pc)
 			goto tailCall
 		case bytecode.OpNew:
+		opNew:
 			b := int(i.B)
 			site := fp.Code[pc].A
 			pc++
@@ -4719,8 +4720,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 							finalShape = storage.ResolveSimpleCtor(sc, shape, proto.O, ag.ProtoEpoch)
 						}
 						if finalShape != nil {
-							regs[ret] = storage.Value{O: storage.NewSimpleInstance(finalShape, sc.Fields, regs[b+2:b+2+argc])}
-							continue
+							regs[ret] = storage.Value{O: storage.NewSimpleInstance(finalShape, sc, regs[b+2:b+2+argc])}
+							goto afterSimpleNew
 						}
 					}
 					if fc := fnCode.ForwardCtor; fc != nil && fnCode.Realm == fp.Realm && fp.Realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] != nil && !ag.InterruptFlag.Load() && len(ag.frames)+1 < maxFrames {
@@ -4728,8 +4729,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 						if target, finalShape := fc.Resolve(shape, proto.O, applyFn, ag.ProtoEpoch); target != nil {
 							tCode := target.Fn.Code
 							if finalShape != nil {
-								regs[ret] = storage.Value{O: storage.NewSimpleInstance(finalShape, tCode.SimpleCtor.Fields, regs[b+2:b+2+argc])}
-								continue
+								regs[ret] = storage.Value{O: storage.NewSimpleInstance(finalShape, tCode.SimpleCtor, regs[b+2:b+2+argc])}
+								goto afterSimpleNew
 							}
 							if !fp.HeapRegs && tCode.InlineFrames {
 								n := len(ag.frames)
@@ -4840,6 +4841,43 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 			argBase = ag.placeCallArgs(b+2, argc)
 			goto construct
+		afterSimpleNew:
+			for !validateExec && pc < len(fp.Code) {
+				next := &fp.Code[pc]
+				if next.Op == bytecode.OpReturn {
+					n := len(ag.frames) - 1
+					done := &ag.frames[n]
+					if !done.plainReturn || n == stop || (len(ag.openUpvals) != 0 && ag.openUpvals[len(ag.openUpvals)-1].Index >= done.base) {
+						break
+					}
+					r := regs[next.A]
+					if done.isNew {
+						if r.O == nil || r.O.Kind < storage.KindFirstObject {
+							r = done.this
+						}
+						done.isNew, done.newTarget = false, nil
+					}
+					callerRet := done.ret
+					ag.frames = ag.frames[:n]
+					fr := &ag.frames[n-1]
+					fp, pc = fr.fp, fr.pc
+					if fp.HeapRegs {
+						regs = fr.gen.regs
+					} else {
+						regs = ag.stack[fr.base : fr.base+fp.Nregs+1]
+					}
+					ag.sp = fr.top()
+					regs[callerRet] = r
+					continue
+				}
+				if next.Op == bytecode.OpNew {
+					i = next
+					pc++
+					goto opNew
+				}
+				break
+			}
+			continue
 		case bytecode.OpSuperCall:
 			b := int(i.B)
 			f, newTarget, argc, ret = regs[b].O, regs[b+1].O, int(i.C), i.A

@@ -40,13 +40,46 @@ type CtorField struct {
 	Val   Value
 }
 
+const (
+	simpleCtorGeneral uint8 = iota
+	simpleCtorDirectParams
+	simpleCtorFalsyDefaultParams
+)
+
 // SimpleCtor describes a plain constructor that only assigns parameters or constants to own
 // properties of this and returns this.
 type SimpleCtor struct {
 	Fields      []CtorField
+	FastKind    uint8
 	CachedRoot  *Shape
 	CachedOut   *Shape
 	CachedEpoch uint32
+}
+
+func newSimpleCtor(fields []CtorField) *SimpleCtor {
+	sc := &SimpleCtor{Fields: fields}
+	if len(fields) >= 1 && len(fields) <= 4 {
+		allDirect, allFalsy := true, true
+		for i, f := range fields {
+			if f.Param != int32(i) {
+				allDirect, allFalsy = false, false
+				break
+			}
+			if f.Kind != CtorFieldParam {
+				allDirect = false
+			}
+			if f.Kind != CtorFieldParamOrFalsyDefault {
+				allFalsy = false
+			}
+		}
+		switch {
+		case allDirect:
+			sc.FastKind = simpleCtorDirectParams
+		case allFalsy:
+			sc.FastKind = simpleCtorFalsyDefaultParams
+		}
+	}
+	return sc
 }
 
 // ForwardCtorEntry caches one resolved forwarding target and optional SimpleCtor final shape
@@ -247,12 +280,12 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 			if len(fields) == 0 {
 				return nil
 			}
-			return &SimpleCtor{Fields: fields}
+			return newSimpleCtor(fields)
 		case bytecode.OpReturn:
 			if in.A != thisReg || len(fields) == 0 {
 				return nil
 			}
-			return &SimpleCtor{Fields: fields}
+			return newSimpleCtor(fields)
 		case bytecode.OpJumpIfNotUndef:
 			if in.A != int32(pc+2) || in.B < 0 || int(in.B) >= p.Nparams || int(in.B) >= len(defaultKind) || defaultKind[in.B] != 0 || pc+1 >= len(code) {
 				return nil
