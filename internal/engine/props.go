@@ -882,6 +882,13 @@ func (cx *ExecutionContext) defineOwnProperty(o *storage.Object, k storage.PropK
 	if o.Class == storage.ClassTypedArray && isNumericKey(k) {
 		return k.Key == nil && cx.typedArrayDefine(o, k.Idx, d)
 	}
+	if o.Class == storage.ClassString && k.Key == nil {
+		s := o.ExtState().(*storage.Object)
+		if uint(k.Idx) < uint(s.StringLength()) {
+			cur := storage.DataDesc(cx.UnitString(s.UnitAt(int(k.Idx))), storage.FlagEnumerable)
+			return storage.NonConfigurableCompatible(&cur, &d)
+		}
+	}
 	if o.Kind == storage.KindArray && k.Key == cx.Key(storage.KeyLength) {
 		return cx.defineArrayLength(o, d)
 	}
