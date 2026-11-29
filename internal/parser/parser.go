@@ -82,6 +82,30 @@ func ParseModule(src wtf8.String, opts Options) (*ast.Program, error) {
 	return parseProgram(src, &opts, true)
 }
 
+// IsComputedPropertyName reports whether src is a syntactically valid ComputedPropertyName.
+func IsComputedPropertyName(src wtf8.String) (ok bool) {
+	if len(src) < 2 || src[0] != '[' || src[len(src)-1] != ']' {
+		return false
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			_ = recovered(r)
+			ok = false
+		}
+	}()
+	var p parser
+	var opts Options
+	p.init(string(src), &opts, false)
+	defer p.release()
+	p.scan()
+	p.pushScope(ast.ScopeScript, true)
+	p.expect(tLBrack)
+	p.parseAssignIn()
+	p.expect(tRBrack)
+	p.popScope()
+	return p.t.kind == tEOF
+}
+
 // ParseFunction parses a function given as separate parameter text and body text,
 // as the Function constructor and its generator and async variants require.
 //

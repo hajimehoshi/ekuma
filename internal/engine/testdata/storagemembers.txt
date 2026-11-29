@@ -75,7 +75,6 @@ Object.RegExpOriginal
 Object.RemoveFirstElement
 Object.RemoveLastElement
 Object.SetElement
-Object.SourceText
 Object.Str
 Object.StringLength
 Object.Substring

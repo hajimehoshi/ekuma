@@ -4,9 +4,6 @@
 package storage
 
 import (
-	"strings"
-
-	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -78,24 +75,6 @@ func (f *Function) CapturedScopes() []*Object {
 		return nil
 	}
 	return *f.Scopes
-}
-
-// SourceText returns the result of Function.prototype.toString for the function f.
-func (f *Object) SourceText() wtf8.String {
-	fn := f.Fn
-	if fn.Code != nil && fn.Code.Source != "" {
-		return fn.Code.Source
-	}
-	name := fn.NativeName()
-	if fn.Code != nil {
-		name = fn.Code.Name
-	}
-	// The name is a PropertyName after an optional accessor word, and is left out when it is not.
-	n := strings.TrimPrefix(strings.TrimPrefix(string(name), "get "), "set ")
-	if !parser.IsIdentifierName(n) && !strings.HasPrefix(n, "[") {
-		name = ""
-	}
-	return "function " + name + "() { [native code] }"
 }
 
 type BoundFunc struct {

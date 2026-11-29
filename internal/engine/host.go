@@ -4,9 +4,35 @@
 package engine
 
 import (
+	"strings"
+
+	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
+
+// FunctionSourceText returns the result of Function.prototype.toString for the callable object f.
+func FunctionSourceText(f *storage.Object) wtf8.String {
+	fn := f.Fn
+	if fn.Code != nil && fn.Code.Source != "" {
+		return fn.Code.Source
+	}
+	name := fn.NativeName()
+	if fn.Code != nil {
+		name = fn.Code.Name
+	}
+	// The name is a PropertyName after at most one accessor word, and is left out when it is not.
+	n := string(name)
+	if rest, ok := strings.CutPrefix(n, "get "); ok {
+		n = rest
+	} else if rest, ok := strings.CutPrefix(n, "set "); ok {
+		n = rest
+	}
+	if !parser.IsIdentifierName(n) && !parser.IsComputedPropertyName(wtf8.String(n)) {
+		name = ""
+	}
+	return "function " + name + "() { [native code] }"
+}
 
 // This file holds the operations for Go code outside the engine. Unlike the rest of the engine,
 // they report a JavaScript exception as an error.
@@ -58,7 +84,7 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 		return storage.Undefined
 	}
 	if o.Fn != nil {
-		src := cx.NewString(o.SourceText())
+		src := cx.NewString(FunctionSourceText(o))
 		if n := src.StringLength(); n > 128 {
 			return cx.NewString(src.Substring(0, 111) + "...<omitted>..." + src.Substring(n-2, n))
 		}
