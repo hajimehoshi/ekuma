@@ -122,6 +122,20 @@ func hasExpression(p ast.Pattern) bool {
 
 // parseFormalParams parses formal parameters up to, and not including, the token end.
 func (p *parser) parseFormalParams(fn *ast.Function, end tokKind) {
+	if fn.Setter {
+		if p.t.kind == end {
+			p.failTok("setter must have exactly one parameter")
+		}
+		if p.t.kind == tEllipsis {
+			p.failTok("setter parameter must not be a rest parameter")
+		}
+		fn.Params = append(fn.Params, p.parseBindingElement())
+		if p.t.kind != end {
+			p.failTok("setter must have exactly one parameter")
+		}
+		setParamInfo(fn)
+		return
+	}
 	for p.t.kind != end {
 		start := p.t.start
 		if p.t.kind == tEllipsis {
@@ -378,8 +392,14 @@ func (p *parser) parseClass(decl, anonymous bool) *ast.Class {
 		})
 	}
 	if p.eat(tExtends) {
+		savedCover, savedCoverNode := p.cover, p.coverNode
+		p.cover, p.coverNode = 0, nil
 		deferred := len(p.deferred)
 		cls.Super = p.parseLeftHandSide()
+		if p.cover != 0 {
+			p.fail(int(p.cover-1), "invalid shorthand property initializer")
+		}
+		p.cover, p.coverNode = savedCover, savedCoverNode
 		p.commitDeferred(deferred)
 	}
 	p.expect(tLBrace)
@@ -459,7 +479,9 @@ func (p *parser) parseDecorator() ast.Expr {
 	}
 	p.next()
 	var e ast.Expr = id
+	links := p.links
 	for p.t.kind == tDot {
+		p.enterLink()
 		p.next()
 		prop := p.parseMemberName()
 		node := alloc(&p.nodes.member)
@@ -469,13 +491,19 @@ func (p *parser) parseDecorator() ast.Expr {
 		e = node
 	}
 	if p.t.kind == tLParen {
+		p.enterLink()
 		args := p.parseArguments()
+		if id, ok := e.(*ast.Identifier); ok && id.Name == "eval" {
+			p.f.use |= useDirectEval
+			p.scope.ast.ContainsDirectEval = true
+		}
 		node := alloc(&p.nodes.call)
 		node.Span = span(start, p.prevEnd)
 		node.Callee = e
 		node.Args = args
 		e = node
 	}
+	p.links = links
 	return e
 }
 

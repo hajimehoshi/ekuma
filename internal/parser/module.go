@@ -16,6 +16,7 @@ func (p *parser) parseModuleName() ast.ModuleName {
 	}
 	switch {
 	case p.t.kind == tString:
+		p.checkOctal()
 		if hasLoneSurrogate(p.t.str) {
 			p.failTok("module export name must not contain a lone surrogate")
 		}
@@ -65,7 +66,9 @@ func (p *parser) parseImportAttributes() []ast.ImportAttribute {
 	p.expect(tLBrace)
 	attrs := []ast.ImportAttribute{}
 	for p.t.kind != tRBrace {
-		if p.t.kind != tString && !p.t.kind.isWord() {
+		if p.t.kind == tString {
+			p.checkOctal()
+		} else if !p.t.kind.isWord() {
 			p.unexpected()
 		}
 		a := ast.ImportAttribute{

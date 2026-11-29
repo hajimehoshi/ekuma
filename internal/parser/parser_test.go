@@ -1625,6 +1625,8 @@ func TestDeepNesting(t *testing.T) {
 		"a" + strings.Repeat(".a", parser.MaxLinks+1),
 		"new a" + strings.Repeat(".a", parser.MaxLinks+1),
 		"a+(a" + strings.Repeat("()", parser.MaxLinks) + ")",
+		"@a" + strings.Repeat(".a", parser.MaxLinks+1) + " class C {}",
+		"class C { @a" + strings.Repeat(".a", parser.MaxLinks+1) + " m() {} }",
 	} {
 		_, err := parse(wtf8.String(src), script)
 		if _, ok := errors.AsType[*parser.Error](err); !ok {
@@ -2741,6 +2743,105 @@ func TestListCapacity(t *testing.T) {
 	} {
 		if l.cap != l.len {
 			t.Errorf("%s: got capacity %d, want %d", l.name, l.cap, l.len)
+		}
+	}
+}
+
+func TestSpecParserFixes(t *testing.T) {
+	// #10: await /regex/ in statement and for-init positions.
+	for _, tc := range []struct {
+		src string
+		m   mode
+	}{
+		{`async function f() { await /\d/; }`, script},
+		{`async function f() { await /'/; }`, script},
+		{`async function f() { await /"/; }`, script},
+		{`async function f() { await /a\/b/; }`, script},
+		{`async function f() { await /=/; }`, script},
+		{"async function f() { await\n/'/; }", script},
+		{`async function f() { for (await /\d/; false; ) {} }`, script},
+		{`async function f() { for (await /'/; false; ) {} }`, script},
+		{`await /"/;`, module},
+		{`async function f() { await using x = y; }`, script},
+		{`async function f() { for (await using x of y) {} }`, script},
+		{`async function f() { await using / 2; }`, script},
+		// #11: valid aw\u0061it => 1 outside [+Await].
+		{`aw\u0061it => 1`, script},
+		{`async function f() { x => aw\u0061it => 1; }`, script},
+		// #12: valid setters.
+		{`({ set a(x) {}, set b(x = 1) {}, set c({x}) {}, set d([x]) {} })`, script},
+		{`class C { set a(x) {} static set b(x = 1) {} set #c({x}) {} }`, script},
+		// #13: valid \0 in module string names / import attributes.
+		{`let a = 1; export { a as "\0" };`, module},
+		{`import "m" with { "\0": "json" };`, module},
+	} {
+		mustParse(t, wtf8.String(tc.src), tc.m)
+	}
+
+	// #11, #12, #13, #14, #15: Early SyntaxErrors.
+	for _, tc := range []struct {
+		src string
+		m   mode
+	}{
+		// #11: escaped aw\u0061it => 1 in [+Await].
+		{`async function f() { aw\u0061it => 1; }`, script},
+		{`async function g(x = aw\u0061it => 1) {}`, script},
+		{`let h = async () => { aw\u0061it => 1; };`, script},
+		{`async function* g() { aw\u0061it => 1; }`, script},
+		{`({ async m() { aw\u0061it => 1; } })`, script},
+		{`class C { async m() { aw\u0061it => 1; } }`, script},
+		// #12: trailing comma in setter formal parameter list.
+		{`({ set a(x,) {} })`, script},
+		{`({ set a(x = 1,) {} })`, script},
+		{`({ set a({x},) {} })`, script},
+		{`({ set a([x],) {} })`, script},
+		{`class C { set a(x,) {} }`, script},
+		{`class C { static set a(x,) {} }`, script},
+		{`class C { set #a(x,) {} }`, script},
+		// #13: legacy octal / non-octal decimal escapes in module names and import attribute keys.
+		{`let a = 1; export { a as "\1" };`, module},
+		{`let a = 1; export { a as "\8" };`, module},
+		{`let a = 1; export { a as "\9" };`, module},
+		{`let a = 1; export { a as "\00" };`, module},
+		{`let a = 1; export { a as "\08" };`, module},
+		{`import { "\1" as b } from "m";`, module},
+		{`export * as "\1" from "m";`, module},
+		{`export { "\1" } from "m";`, module},
+		{`import "m" with { "\1": "json" };`, module},
+		{`import "m" with { "\8": "json" };`, module},
+		{`export * from "m" with { "\00": "json" };`, module},
+		// #14: cover grammar errors in class extends heritage.
+		{`class C extends { a = Object }.a {}`, script},
+		{`class C extends { a = 1 } {}`, script},
+		{`class C extends { __proto__: 1, __proto__: 2 } {}`, script},
+		{`class C extends [{ a = 1 }] {}`, script},
+		{`class C extends new { a = 1 } {}`, script},
+		{`let C = class extends { a = 1 } {};`, script},
+		{`export default class extends { a = 1 } {}`, module},
+	} {
+		if _, err := parse(wtf8.String(tc.src), tc.m); err == nil {
+			t.Errorf("parse(%q): succeeded, want SyntaxError", tc.src)
+		}
+	}
+
+	// #16: @eval(...) and @ev\u0061l(...) mark direct eval; @a.eval(...) and @eval do not.
+	for _, tc := range []struct {
+		src        string
+		wantDirect bool
+	}{
+		{`function f() { @eval("d") class C {} }`, true},
+		{`function f() { @ev\u0061l("d") class C {} }`, true},
+		{`function f() { class C { @eval("d") m() {} } }`, true},
+		{`function f() { @a.eval("d") class C {} }`, false},
+		{`function f() { @eval class C {} }`, false},
+	} {
+		prog := mustParse(t, wtf8.String(tc.src), script)
+		fn := prog.Body[0].(*ast.FuncDecl).Func
+		if fn.HasDirectEval != tc.wantDirect {
+			t.Errorf("%q: HasDirectEval = %v, want %v", tc.src, fn.HasDirectEval, tc.wantDirect)
+		}
+		if fn.Scope.ContainsDirectEval != tc.wantDirect {
+			t.Errorf("%q: ContainsDirectEval = %v, want %v", tc.src, fn.Scope.ContainsDirectEval, tc.wantDirect)
 		}
 	}
 }

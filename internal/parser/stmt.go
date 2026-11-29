@@ -318,8 +318,12 @@ func (p *parser) atUsingDecl(await bool) bool {
 	if !p.f.await {
 		return false
 	}
-	u, pk := p.peek2()
-	return u.kind == tIdent && !u.esc && u.str == "using" && !u.nl && pk.kind == tIdent && !pk.nl
+	u := p.peek()
+	if u.kind != tIdent || u.esc || u.str != "using" || u.nl {
+		return false
+	}
+	_, pk := p.peek2()
+	return pk.kind == tIdent && !pk.nl
 }
 
 // checkUsingAllowed fails when a using declaration is not allowed in the statement position ctx.

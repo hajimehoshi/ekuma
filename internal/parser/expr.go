@@ -880,7 +880,7 @@ func (p *parser) parseArrow(start int32, params []ast.Pattern, async bool, use u
 // function whose state is outer as far as await and yield are concerned.
 func (p *parser) declareArrowParams(fn *ast.Function, outer fnState) {
 	reserved, yield := p.f.awaitReserved, p.f.yield
-	p.f.awaitReserved, p.f.yield = outer.awaitReserved, outer.yield
+	p.f.awaitReserved, p.f.yield = outer.await || outer.awaitReserved, outer.yield
 	p.declareParams(fn)
 	p.f.awaitReserved, p.f.yield = reserved, yield
 }
