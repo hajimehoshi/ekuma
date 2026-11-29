@@ -189,17 +189,22 @@ func (r Raw) ExtendSlots(n int) {
 	r.o.slots = r.o.slots[:n]
 }
 
-// StringBuf returns the underlying append-only buffer of a tail or reversed-head builder string, or nil.
-func (r Raw) StringBuf() *StringBuf {
-	return (*StringBuf)(r.o.stringBuilder())
+// TailBuf returns the underlying append-only buffer of a tail builder string, or nil.
+func (r Raw) TailBuf() *StringBuf {
+	return r.o.tailBuf()
 }
 
-// SetBufLen updates the byte length of an exclusive ASCII builder string without a write barrier.
-func (r Raw) SetBufLen(n int) {
-	if ValidateExec && (r.o.Kind != KindString || r.o.flags&(ObjExclusive|ObjInterned|ObjASCIIKnown|ObjASCII) != ObjExclusive|ObjASCIIKnown|ObjASCII || r.o.length != 0) {
-		panic("storage: SetBufLen on a string that is not an exclusive ASCII builder")
+// HeadBuf returns the underlying append-only buffer of a reversed-head builder string, or nil.
+func (r Raw) HeadBuf() *StringBuf {
+	return r.o.headBuf()
+}
+
+// SetBufText updates the text of an exclusive ASCII builder string to sb's current contents.
+func (r Raw) SetBufText(sb *StringBuf) {
+	if ValidateExec {
+		r.o.checkSetBufText(sb)
 	}
-	r.o.setBufLen(n)
+	r.o.setBufText(sb)
 }
 
 // SetShape makes s the shape.

@@ -91,8 +91,6 @@ type ReversedBuilder struct {
 	Sb StringBuf
 }
 
-const _ = -uint(unsafe.Offsetof(ReversedBuilder{}.Sb))
-
 // ShortStringsJoinPair reports whether the unreversed strings form a surrogate pair at their join.
 func ShortStringsJoinPair(a Value, aN int, b Value, bN int) bool {
 	if aN < 3 || bN < 3 {

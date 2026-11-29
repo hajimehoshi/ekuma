@@ -215,11 +215,34 @@ func (o *Object) stringBuilder() unsafe.Pointer {
 	return (*textObject)(unsafe.Pointer(o)).builder
 }
 
-// setBufLen updates only the byte length word of an exclusive string's text header,
-// avoiding a write barrier when the backing buffer pointer did not change.
-func (o *Object) setBufLen(n int) {
-	t := (*textObject)(unsafe.Pointer(o))
-	*(*int)(unsafe.Add(unsafe.Pointer(&t.text), unsafe.Sizeof(uintptr(0)))) = n
+// tailBuf returns the append-only buffer of a tail builder string, or nil.
+func (o *Object) tailBuf() *StringBuf {
+	return (*StringBuf)((*textObject)(unsafe.Pointer(o)).builder)
+}
+
+// headBuf returns the append-only buffer of a reversed-head builder string, or nil.
+func (o *Object) headBuf() *StringBuf {
+	if p := (*textObject)(unsafe.Pointer(o)).builder; p != nil {
+		return &(*ReversedBuilder)(p).Sb
+	}
+	return nil
+}
+
+// setBufText updates the text of an exclusive builder string to sb's current contents.
+func (o *Object) setBufText(sb *StringBuf) {
+	(*textObject)(unsafe.Pointer(o)).text = wtf8.String(unsafe.String(unsafe.SliceData(sb.Buf), len(sb.Buf)))
+}
+
+func (o *Object) checkSetBufText(sb *StringBuf) {
+	var want *StringBuf
+	if o.flags&ObjReversed != 0 {
+		want = o.headBuf()
+	} else {
+		want = o.tailBuf()
+	}
+	if o.Kind != KindString || o.flags&(ObjExclusive|ObjInterned|ObjASCIIKnown|ObjASCII) != ObjExclusive|ObjASCIIKnown|ObjASCII || o.length != 0 || want != sb {
+		panic("storage: SetBufText on a string that is not an exclusive ASCII builder")
+	}
 }
 
 // ClearBuilder records that the string o is no longer the tail or the head of a builder.

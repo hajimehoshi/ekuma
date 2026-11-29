@@ -1383,7 +1383,13 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 				isPrepend := i.Op == bytecode.OpPrepend || i.Op == bytecode.OpPrependK
 				if (ao.Flags()&storage.ObjReversed != 0) == isPrepend {
-					if sb := ao.Raw().StringBuf(); sb != nil {
+					var sb *storage.StringBuf
+					if isPrepend {
+						sb = ao.Raw().HeadBuf()
+					} else {
+						sb = ao.Raw().TailBuf()
+					}
+					if sb != nil {
 						old := sb.Len()
 						if old == len(ao.Text()) && old+n <= sb.Room() && old+n <= storage.MaxStringLength {
 							if n <= shortstrings.MaxBytes {
@@ -1409,7 +1415,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 											data >>= 8
 										}
 									}
-									ao.Raw().SetBufLen(old + n)
+									ao.Raw().SetBufText(sb)
 									continue
 								}
 							} else if bo.Flags()&(storage.ObjASCIIKnown|storage.ObjASCII|storage.ObjReversed) == storage.ObjASCIIKnown|storage.ObjASCII && n <= 16 {
@@ -1424,7 +1430,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										dst[old+k] = ys[k]
 									}
 								}
-								ao.Raw().SetBufLen(old + n)
+								ao.Raw().SetBufText(sb)
 								continue
 							}
 						}

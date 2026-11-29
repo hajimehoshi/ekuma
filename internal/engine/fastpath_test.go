@@ -121,12 +121,13 @@ var fastPathMethods = map[string]bool{
 	"ExtendInts":   true,
 
 	// The text of a string, in the words of its slots.
-	"Text":      true,
-	"StringBuf": true,
-	"SetBufLen": true,
-	"Len":       true,
-	"Room":      true,
-	"Extend":    true,
+	"Text":       true,
+	"TailBuf":    true,
+	"HeadBuf":    true,
+	"SetBufText": true,
+	"Len":        true,
+	"Room":       true,
+	"Extend":     true,
 
 	// The flag of a string that an append can grow in place.
 	"Share": true,
