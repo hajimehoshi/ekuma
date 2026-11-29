@@ -653,7 +653,7 @@ func (p *parser) scanNumber(start int) {
 				pos++
 			}
 			if octal {
-				t.num, _ = numconv.ParseRadixDigits(src[start:pos], 8, nil)
+				t.num, _ = numconv.ParseRadixDigits(src[start:pos], 8, p.opts.Poll)
 				p.finishNumber(pos)
 				return
 			}
@@ -710,7 +710,7 @@ func (p *parser) scanNumber(start int) {
 		if sep {
 			text = strings.ReplaceAll(text, "_", "")
 		}
-		t.num = numconv.ParseDecimal(text, nil)
+		t.num = numconv.ParseDecimal(text, p.opts.Poll)
 	}
 	p.finishNumber(pos)
 }
@@ -770,7 +770,7 @@ func (p *parser) scanRadix(start int, base int) {
 		}
 		t.num = float64(v)
 	} else {
-		t.num, _ = numconv.ParseRadixDigits(digits, base, nil)
+		t.num, _ = numconv.ParseRadixDigits(digits, base, p.opts.Poll)
 	}
 	p.finishNumber(pos)
 }

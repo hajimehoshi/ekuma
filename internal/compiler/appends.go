@@ -300,13 +300,17 @@ func (f *fn) settleAppends() {
 
 func (f *fn) canAccumulate(reg int32) bool {
 	// Legacy function.arguments can read parameters even when the function never uses arguments.
-	if len(f.accumRegs) > 64 || int(reg) < f.f.NumParams || f.node == nil || f.eval != nil ||
+	if int(reg) < f.f.NumParams || f.node == nil || f.eval != nil ||
 		f.anyMutated || f.withsAround() > 0 || !f.inLoop() {
 		return false
 	}
-	if !slices.Contains(f.accumRegs, reg) {
-		f.accumRegs = append(f.accumRegs, reg)
+	if slices.Contains(f.accumRegs, reg) {
+		return true
 	}
+	if len(f.accumRegs) >= 64 {
+		return false
+	}
+	f.accumRegs = append(f.accumRegs, reg)
 	return true
 }
 
