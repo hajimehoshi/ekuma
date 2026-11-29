@@ -201,8 +201,10 @@ func composeCanonically(chars []normChar, poll func()) []normChar {
 		}
 		if c.ccc() == 0 {
 			starter = n
+			lastCCC = 0
+		} else if lastCCC != 256 {
+			lastCCC = int(c.ccc())
 		}
-		lastCCC = int(c.ccc())
 		chars[n] = c
 		n++
 	}

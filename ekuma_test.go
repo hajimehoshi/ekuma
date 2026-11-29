@@ -3774,3 +3774,18 @@ func TestTypedArrayFusedStoreBounds(t *testing.T) {
 	}
 }
 
+func TestStringPadMaxByteLength(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		let err = "";
+		try {
+			"".padStart(1 << 29, "\u4e00");
+		} catch (e) {
+			err = e.name;
+		}
+		err;
+	`)
+	if want := "RangeError"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
