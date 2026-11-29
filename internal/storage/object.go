@@ -137,9 +137,9 @@ type Object struct {
 	Class class
 	flags uint8
 
-	// Pinned holds the pinned bits of the storage of slots and elems, [SharedElems], and
-	// [PackedNums]. A string, which has none of these, holds its [ConcatCount] in the low bits
-	// instead.
+	// Pinned holds the pinned bits of the storage of slots and elems, [SharedElems],
+	// [PackedNums], and [PackedInts]. A string, which has none of these, holds its
+	// [ConcatCount] in the low bits instead.
 	Pinned uint8
 
 	// length is the length of an array, which is at least its element count. For a string it is 0,
@@ -237,9 +237,10 @@ func (t *textTailObject) Init() *Object {
 
 // objectTail holds the fields of an object that plain objects do not use.
 type objectTail struct {
-	// elems holds the properties whose keys are array indices, by index, when [PackedNums] is
-	// clear. An element that does not exist holds Hole. When [PackedNums] is set on
-	// [Object.Pinned], its slice header holds the []float64 elements instead.
+	// elems holds the properties whose keys are array indices, by index, when neither
+	// [PackedNums] nor [PackedInts] is set. An element that does not exist holds Hole.
+	// When [PackedNums] or [PackedInts] is set on [Object.Pinned], its slice header holds
+	// the []float64 or []int32 elements instead.
 	elems []Value
 
 	// Fn is set for a callable object. A closure must call OwnFunction before changing its state.
@@ -247,8 +248,7 @@ type objectTail struct {
 
 	// Ext is the internal state of a built-in object or the push size hint of a closure.
 	// For a string that is not interned it is the interned string with the same content,
-	// once that was looked up, or the builder that the string is the tail or the head of (see
-	// concat.go).
+	// once that was looked up.
 	// When the object has side data, Ext is its *ObjectMeta, or *weakEntries when it only has
 	// weak collection entries, which holds the internal state instead. See [Object.ExtState]
 	// and [Object.Meta].

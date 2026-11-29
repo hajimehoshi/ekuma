@@ -108,7 +108,8 @@ type entry struct {
 	value storage.Value
 }
 
-// slot locates the entry at index, whose key has the hash hash. An empty slot has the index -1.
+// slot locates the entry at index-1, whose key has the hash hash. An empty slot has index 0
+// ([slotEmpty]) and a deleted slot has index -1 ([slotDeleted]).
 type slot struct {
 	hash  uint32
 	index int32
