@@ -241,6 +241,35 @@ func (r *RealmPart) NewLiteralMatchResult(matched, index, input Value) *Object {
 	return a
 }
 
+// NewMatchResultStorage creates a match result array with elemCount element slots and
+// index, input, groups properties, returning the object and its element slice for the caller to
+// populate. Small results share inline storage; larger results keep elements separate so shrinking
+// releases the element backing array.
+func (r *RealmPart) NewMatchResultStorage(elemCount int, index, input Value) (*Object, []Value) {
+	if elemCount+3 <= MaxInlineObjectValues {
+		a, values := NewTailObjectWithStorage(elemCount + 3)
+		a.Kind = KindArray
+		a.Class = ClassArray
+		a.shape = r.matchResultShapesFor(r.Shapes.Array).plain
+		a.length = uint32(elemCount)
+		values[elemCount], values[elemCount+1], values[elemCount+2] = index, input, Undefined
+		a.InitElems(values[:elemCount:elemCount])
+		a.InitSlots(values[elemCount : elemCount+3 : elemCount+3])
+		return a, values[:elemCount]
+	}
+	a, slots := NewTailObjectWithStorage(3)
+	a.Pinned = PinnedSlots
+	elems := make([]Value, elemCount)
+	a.Kind = KindArray
+	a.Class = ClassArray
+	a.shape = r.matchResultShapesFor(r.Shapes.Array).plain
+	a.length = uint32(elemCount)
+	slots[0], slots[1], slots[2] = index, input, Undefined
+	a.InitElems(elems)
+	a.InitSlots(slots)
+	return a, elems
+}
+
 // DefineMatchResultProperties creates the data properties index, input and groups of a match
 // result on a, in that order, as CreateDataPropertyOrThrow does. a must be an array from
 // [RealmPart.NewArrayWithRoom] that has no named properties.

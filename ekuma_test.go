@@ -4208,3 +4208,29 @@ func TestTemporalPlainYearMonthStringLimits(t *testing.T) {
 		t.Errorf("unexpectedly accepted out-of-range PlainYearMonth strings: %s", got)
 	}
 }
+
+func TestRegExpMatchResultAndDollarReplaceKernel(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		// Multi-group match result array with disjoint elems/slots.
+		const re = /(\w+)-(\d+)?-(\w+)/;
+		const m = re.exec("xx foo--bar yy");
+		m.push("extra");
+		m.extraProp = 7;
+
+		// Dollar substitutions on string, literal RegExp, and non-literal RegExp.
+		const r1 = "abc def".replace("def", "[$&|$$|$\x60|$'|$1|$<x>]");
+		const r2 = "foo bar foo".replace(/foo/g, "($&)");
+		const r3 = "a12 b34".replace(/([a-z])(\d)(\d)/g, "$3$2$1-$0-$00-$01-$12-$99-$$");
+		const r4 = "ab".replace(/(a)?(b)/, "[$1:$2]");
+
+		[
+			m[0], String(m[1]), String(m[2]), String(m[3]), m[4], m.index, m.input, m.extraProp,
+			r1, r2, r3, r4,
+		].join("|");
+	`)
+	want := "foo--bar|foo|undefined|bar|extra|3|xx foo--bar yy|7|abc [def|$|abc ||$1|$<x>]|(foo) bar (foo)|21a-$0-$00-a-a2-$99-$ 43b-$0-$00-b-b2-$99-$|[a:b]"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

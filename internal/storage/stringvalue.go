@@ -267,13 +267,7 @@ func (r *RealmPart) NumberToString(n float64) Value {
 	}
 	var buf [32]byte
 	b := numconv.AppendNumber(buf[:0], n)
-	if len(b) == 1 {
-		return r.Strings.Character(b[0])
-	}
-	if len(b) <= shortstrings.MaxBytes {
-		return r.shortStringBytes(b)
-	}
-	return r.newLongASCIIString(wtf8.String(b))
+	return r.NewASCIIStringBytes(b)
 }
 
 func (v Value) ShortText() wtf8.String {
@@ -401,6 +395,9 @@ func (v Value) WriteShortString(b *strings.Builder) {
 // Substring returns the code units of s from start up to end, which must be in range and in order.
 func (r *RealmPart) Substring(s Value, start, end int) Value {
 	if !s.IsShortString() {
+		if s.O.IsASCII() {
+			return r.NewASCIIString(s.O.Substring(start, end))
+		}
 		return r.NewString(s.O.Substring(start, end))
 	}
 	if start == end {
