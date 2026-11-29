@@ -39,7 +39,7 @@ func newProbeRealm(t *testing.T, generic bool) *probeRealm {
 		cx:     newTestContext(t),
 		starts: map[string]int{},
 	}
-	r.eval(t, "var generic = "+strconv.FormatBool(generic)+", setWatching")
+	r.eval(t, "var generic = "+strconv.FormatBool(generic)+", setWatching, wrapFrameless")
 	set := r.cx.NewFunction("setWatching", func(cx *engine.ExecutionContext, _ storage.Value, args []storage.Value) storage.Value {
 		old := r.watching
 		r.watching = storage.ToBoolean(args[0])
@@ -47,6 +47,22 @@ func newProbeRealm(t *testing.T, generic bool) *probeRealm {
 	})
 	if _, err := r.cx.HostCall(r.eval(t, "f => { setWatching = f; }"), storage.Undefined, []storage.Value{set}); err != nil {
 		t.Fatal(err)
+	}
+	if generic {
+		wrap := r.cx.NewFunction("wrapFrameless", func(cx *engine.ExecutionContext, _ storage.Value, args []storage.Value) storage.Value {
+			target := args[0].Object()
+			name := cx.ToString(cx.Get(target, storage.NamedKey(cx.Key(storage.KeyName))))
+			length := cx.Get(target, storage.NamedKey(cx.Key(storage.KeyLength)))
+			w := cx.NewFunction(string(name), func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+				return cx.Call(target, this, args...)
+			})
+			cx.Define(w.Object(), cx.Key(storage.KeyLength), length, storage.FlagConfigurable)
+			cx.SetFrameless(w.Object())
+			return w
+		})
+		if _, err := r.cx.HostCall(r.eval(t, "f => { wrapFrameless = f; }"), storage.Undefined, []storage.Value{wrap}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, src := range []string{kernelProbes, shortcutProbes} {
 		if _, err := runScript(r.cx, "probes.js", src); err != nil {

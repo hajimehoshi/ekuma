@@ -5259,28 +5259,67 @@ func (ag *agent) unbindPlain(f *storage.Object) (*storage.Object, storage.Value)
 
 // unbind returns the function that a tail call of f ends up calling, with its this value and
 // the stack index and count of its arguments, for the argc arguments at argBase on the stack.
-// A bound function stands for its target, with the bound arguments inserted before the others,
-// Function.prototype.call of the running realm for its callable this value, and
-// Function.prototype.apply of the running realm for its callable this value when its argument
-// list can be made without running JavaScript.
+// It unwraps bound functions, callable proxies (with or without an apply trap), and
+// Function.prototype.call, Function.prototype.apply, and Reflect.apply from any realm.
 func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBase, argc int) (*storage.Object, storage.Value, int, int) {
+	hops := 0
 	for f != nil && f.Fn != nil {
 		if b := f.Fn.Bound; b != nil {
 			if k := len(b.Args); k > 0 {
-				cx.ensureStack(argBase + argc + k)
-				copy(cx.stack[argBase+k:], cx.stack[argBase:argBase+argc])
-				copy(cx.stack[argBase:], b.Args)
+				dst := max(argBase, cx.sp)
+				cx.ensureStack(dst + argc + k)
+				copy(cx.stack[dst+k:], cx.stack[argBase:argBase+argc])
+				copy(cx.stack[dst:], b.Args)
+				argBase = dst
 				argc += k
 			}
 			f, this = b.Target, b.This
 			continue
 		}
-		if this.O == nil || this.O.Fn == nil {
+		if f.Class == storage.ClassProxy {
+			st := f.ExtState().(*storage.ProxyState)
+			if st.Handler == nil {
+				break
+			}
+			if cx.InterruptFlag.Load() {
+				cx.Poll()
+			}
+			if hops >= maxDepth {
+				cx.ThrowRangeError("maximum call stack size exceeded")
+			}
+			hops++
+			target, handler := st.Target, st.Handler
+			prevSP := cx.sp
+			if argBase+argc > cx.sp {
+				cx.ensureStack(argBase + argc)
+				cx.sp = argBase + argc
+			}
+			trap := cx.proxyTrap(handler, storage.KeyApply)
+			cx.sp = prevSP
+			if trap == nil {
+				f = target
+				continue
+			}
+			argArray := cx.NewArray(append([]storage.Value(nil), cx.stack[argBase:argBase+argc]...))
+			argBase = cx.sp
+			cx.ensureStack(argBase + 3)
+			cx.stack[argBase] = storage.Value{O: target}
+			cx.stack[argBase+1] = this
+			cx.stack[argBase+2] = storage.Value{O: argArray}
+			argc = 3
+			f, this = trap, storage.Value{O: handler}
+			continue
+		}
+		info := f.Fn.Info
+		if info == nil || info.Realm == nil {
 			break
 		}
-		// Function.prototype.call and apply end in a tail call of their this value.
+		r := info.Realm
 		switch f {
-		case cx.Intrinsic(storage.IntrinsicFunctionPrototypeCall):
+		case r.Intrinsics[storage.IntrinsicFunctionPrototypeCall]:
+			if !this.IsCallable() {
+				return f, this, argBase, argc
+			}
 			f, this = this.O, storage.Undefined
 			if argc > 0 {
 				this = cx.stack[argBase]
@@ -5288,13 +5327,25 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 				argc--
 			}
 			continue
-		case cx.Intrinsic(storage.IntrinsicFunctionPrototypeApply):
+		case r.Intrinsics[storage.IntrinsicFunctionPrototypeApply]:
+			if !this.IsCallable() {
+				return f, this, argBase, argc
+			}
 			var list []storage.Value
 			if argc > 1 {
 				if a := cx.stack[argBase+1]; !a.IsNullish() {
+					if !a.IsObject() {
+						return f, this, argBase, argc
+					}
 					var ok bool
 					if list, ok = a.O.PlainElems(); !ok {
-						return f, this, argBase, argc
+						prevSP := cx.sp
+						if argBase+argc > cx.sp {
+							cx.ensureStack(argBase + argc)
+							cx.sp = argBase + argc
+						}
+						list = cx.tailArrayLike(r, a)
+						cx.sp = prevSP
 					}
 				}
 			}
@@ -5302,8 +5353,33 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			if argc > 0 {
 				this = cx.stack[argBase]
 			}
-			// The list goes above the arguments, which may be in the registers of the running frame.
-			argBase = max(cx.sp, argBase+argc)
+			argBase = cx.sp
+			argc = len(list)
+			cx.ensureStack(argBase + argc)
+			copy(cx.stack[argBase:], list)
+			continue
+		case r.Intrinsics[storage.IntrinsicReflectApply]:
+			if argc < 3 {
+				return f, this, argBase, argc
+			}
+			target := cx.stack[argBase]
+			thisArg := cx.stack[argBase+1]
+			a := cx.stack[argBase+2]
+			if !target.IsCallable() || !a.IsObject() {
+				return f, this, argBase, argc
+			}
+			list, ok := a.O.PlainElems()
+			if !ok {
+				prevSP := cx.sp
+				if argBase+argc > cx.sp {
+					cx.ensureStack(argBase + argc)
+					cx.sp = argBase + argc
+				}
+				list = cx.tailArrayLike(r, a)
+				cx.sp = prevSP
+			}
+			f, this = target.O, thisArg
+			argBase = cx.sp
 			argc = len(list)
 			cx.ensureStack(argBase + argc)
 			copy(cx.stack[argBase:], list)
@@ -5312,6 +5388,25 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 		break
 	}
 	return f, this, argBase, argc
+}
+
+// tailArrayLike implements CreateListFromArrayLike for an object v in the realm r during tail call
+// unwrapping.
+func (cx *ExecutionContext) tailArrayLike(r *storage.RealmPart, v storage.Value) []storage.Value {
+	rcx := cx.contextOf(r)
+	if prev := rcx.activate(); prev != rcx {
+		defer prev.activate()
+	}
+	n := numconv.ToLength(rcx.ToNumber(rcx.GetV(v, rcx.Key(storage.KeyLength))))
+	if n > 1<<24 {
+		rcx.ThrowRangeError("too many arguments")
+	}
+	list := make([]storage.Value, n)
+	for i := range list {
+		rcx.PollStep()
+		list[i] = rcx.Index(v, uint32(i))
+	}
+	return list
 }
 
 // replaceFrame replaces the running frame with a frame of f for the argc arguments at argBase on

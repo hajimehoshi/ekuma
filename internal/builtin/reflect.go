@@ -58,6 +58,7 @@ func initReflectProperties(cx *engine.ExecutionContext, r *storage.Object) {
 
 	// Reflect.apply and Reflect.construct show no frame, as Function.prototype.call and apply.
 	apply := method(cx, r, "apply", 3, nativeReflectApply)
+	cx.SetIntrinsic(storage.IntrinsicReflectApply, apply)
 	cx.SetFrameless(apply)
 	construct := method(cx, r, "construct", 2, nativeReflectConstruct)
 	cx.SetFrameless(construct)

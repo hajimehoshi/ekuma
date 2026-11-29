@@ -136,6 +136,7 @@ const (
 	// The initial values of these functions are what the engine treats specially.
 	IntrinsicFunctionPrototypeCall
 	IntrinsicFunctionPrototypeApply
+	IntrinsicReflectApply
 	IntrinsicStringPrototypeConcat
 	IntrinsicEval
 	IntrinsicFunctionPrototypeHasInstance

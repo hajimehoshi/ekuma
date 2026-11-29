@@ -11,7 +11,9 @@ if (generic) {
     var d = Object.getOwnPropertyDescriptor(o, key);
     for (var field of ["value", "get"]) {
       if (typeof d[field] !== "function") continue;
-      var p = new Proxy(d[field], {});
+      var p = o === Function.prototype && (key === "call" || key === "apply")
+        ? wrapFrameless(d[field])
+        : new Proxy(d[field], {});
       originals.set(p, d[field]);
       d[field] = p;
     }
@@ -447,7 +449,7 @@ var probes = {
   apply: {
     watch: () => [Function.prototype.apply],
     operands: applied,
-    declined: / of object|(?:string|symbol|number|object|hole|proxy|arguments|typed array)$/,
+    declined: / of object|(?:string|symbol|number)$/,
     sites: {tail: function (v) { "use strict"; return v[0].apply({p: 1}, v[1]); }},
   },
   "bound function": {

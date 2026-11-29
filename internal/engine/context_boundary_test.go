@@ -39,7 +39,7 @@ func TestExecutionContextBoundary(t *testing.T) {
 			owners: []string{
 				"NewExecutionContext", "ExecutionContext.Run", "ExecutionContext.enter", "ExecutionContext.enterJob",
 				"ExecutionContext.enterBoundary", "ExecutionContext.runFrame", "ExecutionContext.callNative",
-				"ExecutionContext.protect",
+				"ExecutionContext.protect", "ExecutionContext.tailArrayLike",
 			},
 		},
 		useRule{
