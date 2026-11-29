@@ -50,6 +50,8 @@ type ForwardCtor struct {
 	ApplyRef     *Value
 	ApplyEpoch   uint32
 	CachedProto  *Object
+	CachedRoot   *Shape
+	CachedFinal  *Shape
 	CachedTarget *Object
 	CachedRef    *Value
 	CachedShape  *Shape

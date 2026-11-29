@@ -4166,7 +4166,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					}
 					if fc := fnCode.ForwardCtor; fc != nil && fnCode.Realm == fp.Realm && fp.Realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] != nil && !ag.InterruptFlag.Load() && len(ag.frames)+1 < maxFrames {
 						applyFn := fp.Realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply]
-						if target, finalShape := c.ResolveForwardCtor(fc, shape, proto.O, applyFn, ag.ProtoEpoch); target != nil {
+						if target, finalShape := fc.Resolve(shape, proto.O, applyFn, ag.ProtoEpoch); target != nil {
 							tCode := target.Fn.Code
 							if finalShape != nil {
 								regs[ret] = storage.Value{O: storage.NewSimpleInstance(finalShape, tCode.SimpleCtor.Fields, regs[b+2:b+2+argc])}

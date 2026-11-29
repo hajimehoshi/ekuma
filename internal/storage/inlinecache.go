@@ -22,9 +22,6 @@ const (
 
 	// CacheAdd: a store adds the property and moves the receiver to the shape Next.
 	CacheAdd
-
-	// CacheForward: Second entry of an OpNew site caching a resolved ForwardCtor target.
-	CacheForward
 )
 
 // CacheEntry is what an inline cache remembers about one receiver shape.
@@ -136,7 +133,7 @@ func (c *PropCache) Keep(shape *Shape) bool {
 		return false
 	}
 	previous := c.Second.Shape
-	if previous != nil && c.Second.Kind != CacheForward && previous != shape && previous != c.Shape {
+	if previous != nil && previous != shape && previous != c.Shape {
 		r := c.Reads
 		if r == nil {
 			r = &namedReads{}

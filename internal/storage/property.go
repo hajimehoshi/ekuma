@@ -797,17 +797,20 @@ func ResolveSimpleCtor(sc *SimpleCtor, root *Shape, proto *Object, epoch uint32)
 	return s
 }
 
-// ResolveForwardCtor resolves and caches the forwarding method of fc for an OpNew site in
-// c.Second, keyed by the instance root shape. It returns the target method and, when the target
-// is a SimpleCtor, its resolved final instance shape.
-func (c *PropCache) ResolveForwardCtor(fc *ForwardCtor, root *Shape, proto, applyFn *Object, epoch uint32) (*Object, *Shape) {
+// Resolve resolves and caches the forwarding method of fc on fc itself, keyed by the instance
+// root shape. It returns the target method and, when the target is a SimpleCtor, its resolved
+// final instance shape.
+func (fc *ForwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint32) (*Object, *Shape) {
 	r := root.Realm
-	if e := &c.Second; e.Kind == CacheForward && e.Shape == root && e.Epoch == epoch &&
-		e.Ref != nil && e.Ref.O == e.Holder && e.Holder.shape == r.Shapes.Function &&
+	if fc.CachedRoot == root && fc.CachedEpoch == epoch && fc.CachedTarget != nil &&
+		fc.CachedRef != nil && fc.CachedRef.O == fc.CachedTarget &&
+		fc.CachedTarget.shape == r.Shapes.Function &&
 		fc.ApplyEpoch == epoch && fc.ApplyRef != nil && fc.ApplyRef.O == applyFn {
-		return e.Holder, e.Next
+		return fc.CachedTarget, fc.CachedFinal
 	}
-	m, methodRef := fc.resolveTarget(r, proto, applyFn, epoch)
+	fc.CachedRoot = nil
+	fc.CachedFinal = nil
+	m, _ := fc.resolveTarget(r, proto, applyFn, epoch)
 	if m == nil || m.Fn.Code.Realm != r {
 		return nil, nil
 	}
@@ -820,14 +823,8 @@ func (c *PropCache) ResolveForwardCtor(fc *ForwardCtor, root *Shape, proto, appl
 	}
 	if m.shape == r.Shapes.Function {
 		fc.ApplyEpoch = epoch
-		c.Second = CacheEntry{
-			Shape:  root,
-			Kind:   CacheForward,
-			Holder: m,
-			Epoch:  epoch,
-			Next:   finalShape,
-			Ref:    methodRef,
-		}
+		fc.CachedRoot = root
+		fc.CachedFinal = finalShape
 	}
 	return m, finalShape
 }
