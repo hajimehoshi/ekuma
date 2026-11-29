@@ -70,6 +70,9 @@ func (o *Object) getOwn(key *Object) (Prop, bool) {
 
 // Add gives o the new own property key. The caller has checked that o has no such property.
 func (sp *Space) Add(o *Object, key *Object, val Value, flags uint8) {
+	if ValidateExec && o.IsLazyPrototype() && key.Class != ClassPrivateName {
+		panic("storage: property addition on an uninitialized lazy prototype")
+	}
 	o.ensureArraySlotMeta()
 	s := o.shape
 	if !s.Private && (s.Count >= PrivateShapeThreshold || sp.Builtins.building) {
@@ -103,15 +106,17 @@ func (sp *Space) Add(o *Object, key *Object, val Value, flags uint8) {
 // without any of the checks of the JavaScript operations. An object of
 // ExecutionContext.NewLazyObject must be initialized already.
 func (r *RealmPart) Define(o *Object, key *Object, val Value, flags uint8) {
-	if ValidateExec && o.Class == ClassLazy {
+	if ValidateExec && (o.Class == ClassLazy || o.IsLazyPrototype()) {
 		panic("storage: property definition on an uninitialized lazy object")
 	}
 	if o.flags&ObjExotic != 0 && o.Fn != nil {
 		r.Materialize(o)
 	}
-	if o.Pinned&PinnedGlobalSlots != 0 && o == r.Global {
-		if _, id, ok := r.PendingBuiltinGlobal(key); ok {
-			r.ClearPendingGlobal(id)
+	if o.Pinned&PinnedGlobalSlots != 0 {
+		if or := o.CreationRealm(); or != nil && o == or.Global {
+			if _, id, ok := or.PendingBuiltinGlobal(key); ok {
+				or.ClearPendingGlobal(id)
+			}
 		}
 	}
 	p, ok := o.shape.Lookup(key)
@@ -736,7 +741,7 @@ func (sp *Space) Remove(o, key *Object) {
 // DeletePlainNamed deletes an own named property key from a non-exotic object o when possible,
 // returning (deleted, handled). key must be an interned non-array-index string or symbol.
 func (sp *Space) DeletePlainNamed(o, key *Object) (deleted, handled bool) {
-	if o.flags&ObjExotic != 0 {
+	if o.flags&ObjExotic != 0 || o.Pinned&PinnedGlobalSlots != 0 {
 		return false, false
 	}
 	if o.Kind == KindArray && key == sp.Key(KeyLength) {

@@ -3694,3 +3694,151 @@ func TestPackedIntsCompoundAndLeafStackLimit(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestLazyPrototypePropertyStore(t *testing.T) {
+	// Fresh VM per subtest so %Object.prototype% starts unmaterialized.
+	t.Run("double-store-ownKeys", func(t *testing.T) {
+		var vm ekuma.VM
+		got := run(t, &vm, `
+			const op = Reflect.getPrototypeOf({});
+			op.foo = 123;
+			op.foo = 456;
+			const keys = Reflect.ownKeys(op);
+			const forInKeys = [];
+			for (const k in {}) forInKeys.push(k);
+			JSON.stringify([op.foo, ({}).foo, Object.hasOwn(op, "foo"), keys.indexOf("foo") >= 12, forInKeys]);
+		`)
+		if want := `[456,456,true,true,["foo"]]`; got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	})
+	t.Run("single-store-read-order", func(t *testing.T) {
+		var vm ekuma.VM
+		got := run(t, &vm, `
+			const op = Reflect.getPrototypeOf({});
+			op.foo = 123;
+			JSON.stringify([op.foo, ({}).foo, Object.hasOwn(op, "foo"), Reflect.ownKeys(op).indexOf("foo") >= 12]);
+		`)
+		if want := `[123,123,true,true]`; got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	})
+	t.Run("store-then-access-prototype", func(t *testing.T) {
+		var vm ekuma.VM
+		got := run(t, &vm, `
+			const op = Reflect.getPrototypeOf({});
+			op.foo = 1;
+			op.foo = 2;
+			Object.prototype;
+			String(op.foo);
+		`)
+		if got != "2" {
+			t.Errorf("got %q, want 2", got)
+		}
+	})
+}
+
+func TestGlobalThisInvariants(t *testing.T) {
+	t.Run("class-fields-and-ic-poisoning", func(t *testing.T) {
+		var vm ekuma.VM
+		got := run(t, &vm, `
+			const g = (function() { return this; })();
+			// Warm CacheProto and CacheAdd on plain {} before touching globalThis.
+			function readMap(o) { return o.Map; }
+			function writeUndef(o) { "use strict"; o.undefined = 1; }
+			readMap({});
+			writeUndef({});
+			const mapType = typeof readMap(g);
+			let writeUndefErr = "";
+			try { writeUndef(g); } catch (e) { writeUndefErr = e.name; }
+
+			// Public class fields on globalThis.
+			class Base { constructor() { return globalThis; } }
+			class SubUndef extends Base { undefined = 123; }
+			let fieldUndefErr = "";
+			try { new SubUndef(); } catch (e) { fieldUndefErr = e.name; }
+
+			class SubMap extends Base { Map = 123; }
+			new SubMap();
+			const delMap = delete globalThis.Map;
+			const afterDelMap = [delMap, typeof globalThis.Map, Object.hasOwn(globalThis, "Map")];
+
+			JSON.stringify({ mapType, writeUndefErr, fieldUndefErr, afterDelMap });
+		`)
+		want := `{"mapType":"function","writeUndefErr":"TypeError","fieldUndefErr":"TypeError","afterDelMap":[true,"undefined",false]}`
+		if got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	})
+
+	t.Run("cross-realm-define-delete-preventExtensions", func(t *testing.T) {
+		var vm ekuma.VM
+		if err := vm.Global().Set(t.Context(), "g1", vm.NewRealm().Global()); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(t.Context(), "g2", vm.NewRealm().Global()); err != nil {
+			t.Fatal(err)
+		}
+		got := run(t, &vm, `
+			g1.Math = 42;
+			const r1 = [delete g1.Math, Object.hasOwn(g1, "Math"), typeof g1.Math];
+			Object.defineProperty(g2, "Math", { value: 42, writable: false, configurable: false });
+			Object.preventExtensions(g2);
+			const r2 = [g2.Math === 42, typeof g2.Math, Object.getOwnPropertyDescriptor(g2, "Math").configurable];
+			JSON.stringify({ r1, r2 });
+		`)
+		want := `{"r1":[true,false,"undefined"],"r2":[true,"number",false]}`
+		if got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	})
+
+	t.Run("execQuiet-delete-globalThis", func(t *testing.T) {
+		var vm ekuma.VM
+		got := run(t, &vm, `
+			function testPending(g) {
+				"use strict";
+				Math.abs(1);
+				let nanErr = "";
+				try { delete g.NaN; } catch (e) { nanErr = e.name; }
+				const delSet = delete g.Set;
+				return [nanErr, delSet, Object.hasOwn(g, "Set")];
+			}
+			function testMat(g) {
+				g.Map;
+				Math.abs(1);
+				return [delete g.Map, Object.getOwnPropertyNames(g).includes("Map"), Object.hasOwn(g, "Map")];
+			}
+			JSON.stringify([testPending(globalThis), testMat(globalThis)]);
+		`)
+		want := `[["TypeError",true,false],[true,false,false]]`
+		if got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	})
+
+	t.Run("enumerable-own-keys-and-for-in", func(t *testing.T) {
+		var vm ekuma.VM
+		got := run(t, &vm, `
+			Object.prototype.WeakSet = 123;
+			const leaked = [];
+			for (const k in globalThis) {
+				if (k === "WeakSet") leaked.push(k);
+			}
+			globalThis.aaaCustom = 1;
+			Object.defineProperty(globalThis, "Set", { enumerable: true, value: 99 });
+			const keys = Object.keys(globalThis).filter(k => k === "Set" || k === "aaaCustom");
+			const forInOrder = [];
+			for (const k in globalThis) {
+				if (k === "Set" || k === "aaaCustom") forInOrder.push(k);
+			}
+			const json = JSON.stringify(globalThis);
+			const jsonOrder = json.indexOf('"Set"') < json.indexOf('"aaaCustom"');
+			JSON.stringify({ hasWeakSet: Object.hasOwn(globalThis, "WeakSet"), leaked, keys, forInOrder, jsonOrder });
+		`)
+		want := `{"hasWeakSet":true,"leaked":[],"keys":["Set","aaaCustom"],"forInOrder":["Set","aaaCustom"],"jsonOrder":true}`
+		if got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	})
+}

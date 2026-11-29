@@ -694,9 +694,15 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 		}
 		start = cx.protoStart(v, storage.NamedKey(key))
 		c = nil
-	} else if o.Shape().Family == storage.LazyFunctionRoot {
-		// The initial properties of a function precede every property that a store adds.
-		cx.materializeFunction(o)
+	} else {
+		if o.IsLazyPrototype() {
+			// The initial properties of a lazy prototype precede every property that a store adds.
+			cx.initLazyPrototype(o)
+		}
+		if o.Shape().Family == storage.LazyFunctionRoot {
+			// The initial properties of a function precede every property that a store adds.
+			cx.materializeFunction(o)
+		}
 	}
 	r := cx.Lookup(start, key)
 	switch r.Kind {
@@ -1309,13 +1315,13 @@ func (cx *ExecutionContext) EnumerableOwnKeys(o *storage.Object, keys []storage.
 	if cx.InterruptFlag.Load() {
 		cx.Poll()
 	}
-	if (o.Class != storage.ClassObject && o.Class != storage.ClassArray && o.Class != storage.ClassFunction) || o.Flags()&(storage.ObjSparse|storage.ObjExotic) != 0 {
+	if (o.Class != storage.ClassObject && o.Class != storage.ClassArray && o.Class != storage.ClassFunction) || o.Flags()&(storage.ObjSparse|storage.ObjExotic) != 0 || o.Pinned&storage.PinnedGlobalSlots != 0 {
 		for i, k := range cx.OwnKeys(o) {
 			cx.pollAt(i)
 			if k.IsSymbol() {
 				continue
 			}
-			if d, ok := cx.GetOwnProperty(o, k); ok && d.Enumerable() {
+			if d, ok := cx.getOwnProperty(o, k, false); ok && d.Enumerable() {
 				keys = append(keys, k)
 			}
 		}

@@ -625,7 +625,7 @@ func (cx *ExecutionContext) forInOwnKeys(o *storage.Object) (indices uint32, len
 	}
 	// The own keys of any other object are its elements, the length of an array, and the
 	// keys of its shape.
-	if o.Flags()&(storage.ObjExotic|storage.ObjSparse) != 0 || o.Class == storage.ClassString || o.HasHole() {
+	if o.Flags()&(storage.ObjExotic|storage.ObjSparse) != 0 || o.Pinned&storage.PinnedGlobalSlots != 0 || o.Class == storage.ClassString || o.HasHole() {
 		return 0, false, cx.OwnKeys(o)
 	}
 	return uint32(o.ElemCount()), o.Kind == storage.KindArray, o.Shape().StringKeys()
@@ -664,7 +664,7 @@ func (cx *ExecutionContext) forInNext(o *storage.Object) (storage.Value, bool) {
 			}
 			// A property that was deleted in the meantime is skipped, and one that is not
 			// enumerable still hides the properties of the same name further up.
-			d, ok := cx.GetOwnProperty(it.obj, k)
+			d, ok := cx.getOwnProperty(it.obj, k, false)
 			if !ok {
 				if it.visited == nil {
 					it.missing = append(it.missing, k)
