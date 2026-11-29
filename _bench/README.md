@@ -81,18 +81,18 @@ sums.
 
 ```
                      V8 benchmark    QuickJS
-                     suite v7        microbench     Version
-Ekuma                 1.00           1.00           v0.3.0-alpha.0.20261128182147-b8db9f773c4b
-goja                  8.58           9.27           v0.0.0-20261118204651-8dfece3d1e1d
-Sobek                 8.53           9.34           v0.0.0-20261119094010-6eceb967bb5b
-moejs                 1.09           1.94           v0.1.1
-otto                 40.2    (9/10)   n/a           v0.5.1
-modernc.org/quickjs   5.63           6.20           v0.27.0
-BeastJS               0.984          1.12           v0.33.3
-QJS                   7.54   (6/10)  9.80  (69/74)  v0.0.6
-QuickJS (C)           1.73           1.66           v0.0.0-20260604125329-3d5e064e9dd6
-v8go --jitless        0.966          1.14           v0.44.0
-v8go                  0.0473         0.211          v0.44.0
+                     suite v7        microbench      Version
+Ekuma                 1.00            1.00           v0.3.0-alpha.0.20261129071104-fed839d221df
+goja                  8.78           11.2            v0.0.0-20261127213540-516d13cfa287
+Sobek                 8.69           11.1            v0.0.0-20261125131616-0e687e3d4abf
+moejs                 1.12            2.34           v0.1.1
+otto                 43.9    (9/10)    n/a           v0.5.1
+modernc.org/quickjs   5.95            7.55           v0.27.0
+BeastJS               1.02            1.34           v0.33.6
+QJS                   7.85   (6/10)  11.9   (69/74)  v0.0.6
+QuickJS (C)           1.82            1.99           v0.0.0-20260604125329-3d5e064e9dd6
+v8go --jitless        1.00            1.35           v0.44.0
+v8go                  0.0516          0.255          v0.44.0
 ```
 
 Measured on 2026-11-29: Apple M3 Pro, macOS 27.2, go1.27.4.
