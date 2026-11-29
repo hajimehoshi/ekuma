@@ -936,7 +936,8 @@ func (m *Module) isSCCEvaluated() bool {
 	return m.status == moduleEvaluated
 }
 
-// asyncTransitiveDependencies implements GatherAsynchronousTransitiveDependencies.
+// asyncTransitiveDependencies implements GatherAsynchronousTransitiveDependencies as amended by
+// https://github.com/tc39/proposal-defer-import-eval/pull/97.
 func (m *Module) asyncTransitiveDependencies() []*Module {
 	type frame struct {
 		m *Module
@@ -950,10 +951,16 @@ func (m *Module) asyncTransitiveDependencies() []*Module {
 			return
 		}
 		seen[m] = true
-		if !m.isCyclic() || m.status == moduleEvaluating || m.isSCCEvaluated() {
+		if !m.isCyclic() {
 			return
 		}
-		if m.node.Code.HasTLA {
+		if m.isSCCEvaluated() && (!m.node.Code.HasTLA || !m.hasError) {
+			return
+		}
+		// A module that is not linked was already visited by InnerModuleEvaluation, so the
+		// importer evaluates it like a non-deferred import: it joins the module's SCC or waits
+		// for its cycle root, and gets the error of a failed asynchronous module.
+		if m.status != moduleLinked || m.node.Code.HasTLA {
 			// seen keeps m from being added twice.
 			result = append(result, m)
 			return
@@ -974,7 +981,8 @@ func (m *Module) asyncTransitiveDependencies() []*Module {
 	return result
 }
 
-// readyForSyncExecution implements ReadyForSyncExecution.
+// readyForSyncExecution implements ReadyForSyncExecution as amended by
+// https://github.com/tc39/proposal-defer-import-eval/pull/97.
 func (m *Module) readyForSyncExecution() bool {
 	seen := map[*Module]bool{}
 	work := []*modulegraph.Node[*Module]{&m.node}

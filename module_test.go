@@ -1484,3 +1484,33 @@ func TestImportDeferEvaluatingAsyncSCC(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// TestImportDeferFailedAsyncDependency checks that a deferred import reports the error of an
+// asynchronous dependency whose evaluation failed before the importer's.
+func TestImportDeferFailedAsyncDependency(t *testing.T) {
+	var vm ekuma.VM
+	l := newMemoryModules(&vm, map[string]string{
+		"a": `await 0; throw new Error("a");`,
+		"d": `import "a";`,
+		"y": `import defer * as d from "d";`,
+	})
+	var reasons []ekuma.Value
+	for _, name := range []string{"a", "y"} {
+		m, err := l.load(ekuma.ModuleRequest{Specifier: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := m.Evaluate(t.Context())
+		if err != nil {
+			t.Fatalf("Evaluate %s: %v", name, err)
+		}
+		st, r := p.PromiseState()
+		if st != ekuma.PromiseRejected {
+			t.Fatalf("%s: got %v, want rejected", name, st)
+		}
+		reasons = append(reasons, r)
+	}
+	if !reasons[1].Equal(reasons[0]) {
+		t.Errorf("y: got reason %v, want the error of a", reasons[1])
+	}
+}
