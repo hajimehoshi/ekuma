@@ -44,9 +44,14 @@ type SimpleCtor struct {
 // ForwardCtor describes a constructor whose body is `this.<MethodKey>.apply(this, arguments)`
 // followed by returning `this` (or `undefined`).
 type ForwardCtor struct {
-	MethodKey *Object
-	ApplyKey  *Object
-	ApplyRef  *Value
+	MethodKey    *Object
+	ApplyKey     *Object
+	ApplyRef     *Value
+	CachedProto  *Object
+	CachedTarget *Object
+	CachedRef    *Value
+	CachedShape  *Shape
+	CachedEpoch  uint32
 }
 
 // FuncProto is the compiled code of a function in the form the interpreter runs,

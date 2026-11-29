@@ -3707,3 +3707,70 @@ func TestTemporalNudgeRounding(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestForwardCtorEdgeCases(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		// 1. Reassigned .prototype after warming cache.
+		function C() { this.init.apply(this, arguments); }
+		C.prototype = { init() { this.x = 1; } };
+		const r1 = new C().x;
+		C.prototype = { init() { this.x = 2; } };
+		const r2 = new C().x;
+
+		// 2. Polymorphic new C() site with two forwarding constructors.
+		function C1() { this.init.apply(this, arguments); }
+		C1.prototype.init = function() { this.x = 10; };
+		function C2() { this.init.apply(this, arguments); }
+		C2.prototype.init = function() { this.x = 20; };
+		new C2();
+		function make(K) { return new K(); }
+		const r3 = make(C1).x;
+		const r4 = make(C2).x;
+
+		// 3. More arguments than outer frame registers (stack overlap check).
+		function Many() { this.init.apply(this, arguments); }
+		Many.prototype.init = function(a, b, c, d, e, f, g, h, i, j, k, l) {
+			this.sum = [a, b, c, d, e, f, g, h, i, j, k, l].join(",");
+		};
+		const r5 = new Many(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12).sum;
+
+		// 4. Forwarding constructor ending with "return this" when init returns an object.
+		function RetThis() { this.init.apply(this, arguments); return this; }
+		RetThis.prototype.init = function(v) { this.v = v; return { wrong: true }; };
+		const inst = new RetThis(99);
+		const r6 = (inst instanceof RetThis) + ":" + inst.v + ":" + ("wrong" in inst);
+
+		[r1, r2, r3, r4, r5, r6].join("|");
+	`)
+	if want := "1|2|10|20|1,2,3,4,5,6,7,8,9,10,11,12|true:99:false"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestTypedArrayFusedStoreBounds(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		const i32 = new Int32Array(4);
+		const f64 = new Float64Array(4);
+		function writeI32(a) {
+			a[0] = 42;
+			a[1073741824] = 99;
+			a[1] = 7;
+			a[-1] = 88;
+		}
+		function writeF64(a) {
+			a[0] = 3.5;
+			a[536870912] = 9.5;
+			a[1] = 2.5;
+			a[-1] = 8.5;
+		}
+		writeI32(i32);
+		writeF64(f64);
+		[i32[0], i32[1], f64[0], f64[1]].join(",");
+	`)
+	if want := "42,7,3.5,2.5"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+

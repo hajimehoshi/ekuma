@@ -2579,10 +2579,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								b[3] = byte(u >> 24)
 								if fuse {
 									n := &fp.Code[pc]
-									if off := uint(n.B) * 4; off+4 <= uint(len(data)) {
+									if uint(n.B) < uint(len(data))>>2 {
 										if y := regs[n.C]; y.O == storage.NumberObject && numconv.InInt64Range(y.N) {
 											u2 := uint64(int64(y.N))
-											b2 := data[off:]
+											b2 := data[uint(n.B)*4:]
 											_ = b2[3]
 											b2[0] = byte(u2)
 											b2[1] = byte(u2 >> 8)
@@ -2605,10 +2605,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								b[7] = byte(bits >> 56)
 								if fuse {
 									n := &fp.Code[pc]
-									if off := uint(n.B) * 8; off+8 <= uint(len(data)) {
+									if uint(n.B) < uint(len(data))>>3 {
 										if y := regs[n.C]; y.O == storage.NumberObject {
 											bits2 := math.Float64bits(y.N)
-											b2 := data[off:]
+											b2 := data[uint(n.B)*8:]
 											_ = b2[7]
 											b2[0] = byte(bits2)
 											b2[1] = byte(bits2 >> 8)
@@ -4028,7 +4028,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					}
 					if fc := fnCode.ForwardCtor; fc != nil && fnCode.Realm == fp.Realm && !ag.InterruptFlag.Load() && len(ag.frames)+1 < maxFrames {
 						applyFn := fp.Realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply]
-						if target := c.ForwardCtorTarget(proto.O, fc, applyFn, ag.ProtoEpoch); target != nil && target.Fn.Code.Realm == fp.Realm {
+						if target := fc.Target(proto.O, applyFn, ag.ProtoEpoch); target != nil && target.Fn.Code.Realm == fp.Realm {
 							tCode := target.Fn.Code
 							if sc := tCode.SimpleCtor; sc != nil {
 								finalShape := sc.CachedOut
@@ -4043,7 +4043,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 							if !fp.HeapRegs && tCode.InlineFrames {
 								n := len(ag.frames)
 								outerBase := ag.frames[n-1].base + b + 2
-								tBase := outerBase + fnCode.Nregs + 1
+								tBase := outerBase + max(argc, fnCode.Nregs+1)
 								if argc > tCode.Nparams && tCode.NeedsExtra {
 									tBase += argc
 								}
@@ -4081,7 +4081,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 									}
 									innerFr := &ag.frames[n+1]
 									innerFr.fp, innerFr.cl, innerFr.this = tCode, target, callThis
-									innerFr.pc, innerFr.base, innerFr.ret, innerFr.isNew, innerFr.newTarget, innerFr.plainReturn, innerFr.argc, innerFr.extraBase = 0, tBase, 0, false, nil, true, argc, tExtraBase
+									innerFr.pc, innerFr.base, innerFr.ret, innerFr.isNew, innerFr.newTarget, innerFr.plainReturn, innerFr.argc, innerFr.extraBase = 0, tBase, int32(fnCode.Nregs), false, nil, true, argc, tExtraBase
 									ag.sp = end
 									fp, pc = tCode, 0
 									regs = ag.stack[tBase:end]

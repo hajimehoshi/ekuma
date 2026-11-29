@@ -733,19 +733,20 @@ func ResolveSimpleCtor(sc *SimpleCtor, root *Shape, proto *Object, epoch uint32)
 	return s
 }
 
-// ForwardCtorTarget returns the cached forwarding method for proto and fc, or resolves and caches
-// it in c.Second. It returns nil if the lookup is not a plain JS function using the original
+// Target returns the cached forwarding method for proto and fc, or resolves and caches it on fc.
+// It returns nil if the lookup is not a plain JS function using the original
 // Function.prototype.apply.
-func (c *PropCache) ForwardCtorTarget(proto *Object, fc *ForwardCtor, applyFn *Object, epoch uint32) *Object {
-	if c.Second.Epoch == epoch && c.Second.Holder != nil && c.Second.Ref != nil &&
-		c.Second.Ref.O == c.Second.Holder && c.Second.Holder.Shape() == c.Second.Shape &&
+func (fc *ForwardCtor) Target(proto *Object, applyFn *Object, epoch uint32) *Object {
+	if fc.CachedProto == proto && fc.CachedEpoch == epoch && fc.CachedTarget != nil &&
+		fc.CachedRef != nil && fc.CachedRef.O == fc.CachedTarget &&
+		fc.CachedTarget.Shape() == fc.CachedShape &&
 		fc.ApplyRef != nil && fc.ApplyRef.O == applyFn {
-		return c.Second.Holder
+		return fc.CachedTarget
 	}
-	return c.resolveForwardCtor(proto, fc, applyFn, epoch)
+	return fc.resolveTarget(proto, applyFn, epoch)
 }
 
-func (c *PropCache) resolveForwardCtor(proto *Object, fc *ForwardCtor, applyFn *Object, epoch uint32) *Object {
+func (fc *ForwardCtor) resolveTarget(proto *Object, applyFn *Object, epoch uint32) *Object {
 	r := proto.shape.Realm
 	lm := r.Lookup(proto, fc.MethodKey)
 	if lm.Kind != LookupSlot || lm.Prop.Flags&FlagAccessor != 0 {
@@ -771,11 +772,10 @@ func (c *PropCache) resolveForwardCtor(proto *Object, fc *ForwardCtor, applyFn *
 		return nil
 	}
 	fc.ApplyRef = applyRef
-	c.Second = CacheEntry{
-		Shape:  m.Shape(),
-		Holder: m,
-		Ref:    methodRef,
-		Epoch:  epoch,
-	}
+	fc.CachedProto = proto
+	fc.CachedTarget = m
+	fc.CachedRef = methodRef
+	fc.CachedShape = m.Shape()
+	fc.CachedEpoch = epoch
 	return m
 }

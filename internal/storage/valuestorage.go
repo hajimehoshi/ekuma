@@ -201,6 +201,7 @@ func (o *Object) widenIntsToNums() {
 	for i, v := range ints {
 		nums[i] = float64(v)
 	}
+	o.clearShiftedElems()
 	*o.nums() = nums
 	o.Pinned = o.Pinned&^PackedInts | PackedNums
 }
