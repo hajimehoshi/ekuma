@@ -736,6 +736,41 @@ func ResolveSimpleCtor(sc *SimpleCtor, root *Shape, proto *Object, epoch uint32)
 	return s
 }
 
+// ResolveForwardCtor resolves and caches the forwarding method of fc for an OpNew site in
+// c.Second, keyed by the instance root shape. It returns the target method and, when the target
+// is a SimpleCtor, its resolved final instance shape.
+func (c *PropCache) ResolveForwardCtor(fc *ForwardCtor, root *Shape, proto, applyFn *Object, epoch uint32) (*Object, *Shape) {
+	r := root.Realm
+	if e := &c.Second; e.Kind == CacheForward && e.Shape == root && e.Epoch == epoch &&
+		e.Ref != nil && e.Ref.O == e.Holder && e.Holder.shape == r.Shapes.Function &&
+		fc.ApplyEpoch == epoch && fc.ApplyRef != nil && fc.ApplyRef.O == applyFn {
+		return e.Holder, e.Next
+	}
+	m, methodRef := fc.resolveTarget(r, proto, applyFn, epoch)
+	if m == nil || m.Fn.Code.Realm != r {
+		return nil, nil
+	}
+	var finalShape *Shape
+	if sc := m.Fn.Code.SimpleCtor; sc != nil {
+		finalShape = sc.CachedOut
+		if sc.CachedRoot != root || sc.CachedEpoch != epoch {
+			finalShape = ResolveSimpleCtor(sc, root, proto, epoch)
+		}
+	}
+	if m.shape == r.Shapes.Function {
+		fc.ApplyEpoch = epoch
+		c.Second = CacheEntry{
+			Shape:  root,
+			Kind:   CacheForward,
+			Holder: m,
+			Epoch:  epoch,
+			Next:   finalShape,
+			Ref:    methodRef,
+		}
+	}
+	return m, finalShape
+}
+
 // Target returns the cached forwarding method for proto and fc, or resolves and caches it on fc.
 // It returns nil if the lookup is not a plain JS function using the original
 // Function.prototype.apply.
@@ -746,32 +781,33 @@ func (fc *ForwardCtor) Target(r *RealmPart, proto *Object, applyFn *Object, epoc
 		fc.ApplyRef != nil && fc.ApplyRef.O == applyFn {
 		return fc.CachedTarget
 	}
-	return fc.resolveTarget(r, proto, applyFn, epoch)
+	m, _ := fc.resolveTarget(r, proto, applyFn, epoch)
+	return m
 }
 
-func (fc *ForwardCtor) resolveTarget(r *RealmPart, proto *Object, applyFn *Object, epoch uint32) *Object {
+func (fc *ForwardCtor) resolveTarget(r *RealmPart, proto *Object, applyFn *Object, epoch uint32) (*Object, *Value) {
 	lm := r.Lookup(proto, fc.MethodKey)
 	if lm.Kind != LookupSlot || lm.Prop.Flags&FlagAccessor != 0 {
-		return nil
+		return nil, nil
 	}
 	methodRef := &lm.Holder.slots[lm.Prop.Slot]
 	m := methodRef.O
 	if m == nil || m.Fn == nil || m.Fn.Code == nil || m.Fn.Bound != nil {
-		return nil
+		return nil, nil
 	}
 	if m.Fn.Code.Caches == nil {
 		m.Fn.Code.Prepare()
 	}
 	if !m.Fn.Code.InlineFrames {
-		return nil
+		return nil, nil
 	}
 	la := r.Lookup(m, fc.ApplyKey)
 	if la.Kind != LookupSlot || la.Prop.Flags&FlagAccessor != 0 {
-		return nil
+		return nil, nil
 	}
 	applyRef := &la.Holder.slots[la.Prop.Slot]
 	if applyRef.O != applyFn {
-		return nil
+		return nil, nil
 	}
 	fc.ApplyRef = applyRef
 	fc.CachedProto = proto
@@ -779,5 +815,5 @@ func (fc *ForwardCtor) resolveTarget(r *RealmPart, proto *Object, applyFn *Objec
 	fc.CachedRef = methodRef
 	fc.CachedShape = m.Shape()
 	fc.CachedEpoch = epoch
-	return m
+	return m, methodRef
 }

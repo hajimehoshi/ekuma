@@ -509,6 +509,11 @@ func ctorFieldVal(f CtorField, args []Value) Value {
 			return args[f.Param]
 		}
 		return f.Val
+	case CtorFieldParamOrFalsyDefault:
+		if int(f.Param) < len(args) && ToBoolean(args[f.Param]) {
+			return args[f.Param]
+		}
+		return f.Val
 	}
 	return f.Val
 }

@@ -23,6 +23,7 @@ const (
 	CtorFieldParam CtorFieldKind = iota
 	CtorFieldConst
 	CtorFieldParamOrDefault
+	CtorFieldParamOrFalsyDefault
 )
 
 type CtorField struct {
@@ -47,6 +48,7 @@ type ForwardCtor struct {
 	MethodKey    *Object
 	ApplyKey     *Object
 	ApplyRef     *Value
+	ApplyEpoch   uint32
 	CachedProto  *Object
 	CachedTarget *Object
 	CachedRef    *Value
@@ -198,8 +200,20 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 	code := p.Code
 	thisReg := p.ThisReg
 	var fields []CtorField
-	var hasDefault [MaxInlineObjectValues]bool
+	var defaultKind [MaxInlineObjectValues]CtorFieldKind
 	var paramDefaults [MaxInlineObjectValues]Value
+	addField := func(key *Object, cf CtorField) bool {
+		if _, isIdx := key.ArrayIndex(); isIdx {
+			return false
+		}
+		for _, f := range fields {
+			if f.Key == key {
+				return false
+			}
+		}
+		fields = append(fields, cf)
+		return true
+	}
 	pc := 1
 	for pc < len(code) {
 		in := code[pc]
@@ -215,7 +229,7 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 			}
 			return &SimpleCtor{Fields: fields}
 		case bytecode.OpJumpIfNotUndef:
-			if in.A != int32(pc+2) || in.B < 0 || int(in.B) >= p.Nparams || int(in.B) >= len(hasDefault) || hasDefault[in.B] || pc+1 >= len(code) {
+			if in.A != int32(pc+2) || in.B < 0 || int(in.B) >= p.Nparams || int(in.B) >= len(defaultKind) || defaultKind[in.B] != 0 || pc+1 >= len(code) {
 				return nil
 			}
 			load := code[pc+1]
@@ -226,32 +240,119 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 			if !ok {
 				return nil
 			}
-			hasDefault[in.B] = true
+			defaultKind[in.B] = CtorFieldParamOrDefault
 			paramDefaults[in.B] = val
 			pc += 2
+		case bytecode.OpJumpIf:
+			// Leading `if (!param) param = const`.
+			if in.A != int32(pc+2) || in.B < 0 || int(in.B) >= p.Nparams || int(in.B) >= len(defaultKind) || defaultKind[in.B] != 0 || pc+1 >= len(code) {
+				return nil
+			}
+			load := code[pc+1]
+			if load.A != in.B {
+				return nil
+			}
+			val, ok := p.loadConstValue(load)
+			if !ok {
+				return nil
+			}
+			defaultKind[in.B] = CtorFieldParamOrFalsyDefault
+			paramDefaults[in.B] = val
+			pc += 2
+		case bytecode.OpMove:
+			// Inline `this.k = param || const`:
+			// OpMove tmp, param; OpJumpIf pc+3, tmp; OpLoad* tmp, const; OpSetProp* this, k, tmp.
+			if pc+3 >= len(code) || len(fields) >= MaxInlineObjectValues {
+				return nil
+			}
+			tmp, param := in.A, in.B
+			if int(tmp) < p.Nparams || tmp == thisReg || param < 0 || int(param) >= p.Nparams {
+				return nil
+			}
+			if int(param) < len(defaultKind) && defaultKind[param] != 0 {
+				return nil
+			}
+			jmp := code[pc+1]
+			load := code[pc+2]
+			set := code[pc+3]
+			if jmp.Op != bytecode.OpJumpIf || jmp.A != int32(pc+3) || jmp.B != tmp || load.A != tmp {
+				return nil
+			}
+			val, ok := p.loadConstValue(load)
+			if !ok {
+				return nil
+			}
+			if (set.Op != bytecode.OpSetProp && set.Op != bytecode.OpSetPropStrict) || set.A != thisReg || set.C != tmp {
+				return nil
+			}
+			key := p.Keys[set.B]
+			if !addField(key, CtorField{
+				Key:   key,
+				Kind:  CtorFieldParamOrFalsyDefault,
+				Param: param,
+				Val:   val,
+			}) {
+				return nil
+			}
+			pc += 4
+		case bytecode.OpJumpIfNot:
+			// Inline `this.k = param ? param : const`:
+			// OpJumpIfNot pc+3, param; OpMove tmp, param; OpJump pc+4; OpLoad* tmp, const; OpSetProp* this, k, tmp.
+			if pc+4 >= len(code) || len(fields) >= MaxInlineObjectValues {
+				return nil
+			}
+			param := in.B
+			if in.A != int32(pc+3) || param < 0 || int(param) >= p.Nparams {
+				return nil
+			}
+			if int(param) < len(defaultKind) && defaultKind[param] != 0 {
+				return nil
+			}
+			mv := code[pc+1]
+			jmp := code[pc+2]
+			load := code[pc+3]
+			set := code[pc+4]
+			tmp := mv.A
+			if mv.Op != bytecode.OpMove || mv.B != param || int(tmp) < p.Nparams || tmp == thisReg {
+				return nil
+			}
+			if jmp.Op != bytecode.OpJump || jmp.A != int32(pc+4) || load.A != tmp {
+				return nil
+			}
+			val, ok := p.loadConstValue(load)
+			if !ok {
+				return nil
+			}
+			if (set.Op != bytecode.OpSetProp && set.Op != bytecode.OpSetPropStrict) || set.A != thisReg || set.C != tmp {
+				return nil
+			}
+			key := p.Keys[set.B]
+			if !addField(key, CtorField{
+				Key:   key,
+				Kind:  CtorFieldParamOrFalsyDefault,
+				Param: param,
+				Val:   val,
+			}) {
+				return nil
+			}
+			pc += 5
 		case bytecode.OpSetProp, bytecode.OpSetPropStrict:
 			if in.A != thisReg || in.C < 0 || int(in.C) >= p.Nparams || in.C == thisReg || len(fields) >= MaxInlineObjectValues {
 				return nil
 			}
 			key := p.Keys[in.B]
-			if _, isIdx := key.ArrayIndex(); isIdx {
-				return nil
-			}
-			for _, f := range fields {
-				if f.Key == key {
-					return nil
-				}
-			}
 			cf := CtorField{
 				Key:   key,
 				Kind:  CtorFieldParam,
 				Param: in.C,
 			}
-			if int(in.C) < len(hasDefault) && hasDefault[in.C] {
-				cf.Kind = CtorFieldParamOrDefault
+			if int(in.C) < len(defaultKind) && defaultKind[in.C] != 0 {
+				cf.Kind = defaultKind[in.C]
 				cf.Val = paramDefaults[in.C]
 			}
-			fields = append(fields, cf)
+			if !addField(key, cf) {
+				return nil
+			}
 			pc++
 		case bytecode.OpLoadNull, bytecode.OpLoadTrue, bytecode.OpLoadFalse, bytecode.OpLoadUndef, bytecode.OpLoadInt, bytecode.OpLoadK:
 			if int(in.A) < p.Nparams || in.A == thisReg || pc+1 >= len(code) || len(fields) >= MaxInlineObjectValues {
@@ -262,20 +363,14 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 				return nil
 			}
 			key := p.Keys[set.B]
-			if _, isIdx := key.ArrayIndex(); isIdx {
-				return nil
-			}
-			for _, f := range fields {
-				if f.Key == key {
-					return nil
-				}
-			}
 			val, _ := p.loadConstValue(in)
-			fields = append(fields, CtorField{
+			if !addField(key, CtorField{
 				Key:  key,
 				Kind: CtorFieldConst,
 				Val:  val,
-			})
+			}) {
+				return nil
+			}
 			pc += 2
 		default:
 			return nil

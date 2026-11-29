@@ -4045,17 +4045,11 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					}
 					if fc := fnCode.ForwardCtor; fc != nil && fnCode.Realm == fp.Realm && !ag.InterruptFlag.Load() && len(ag.frames)+1 < maxFrames {
 						applyFn := fp.Realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply]
-						if target := fc.Target(fp.Realm, proto.O, applyFn, ag.ProtoEpoch); target != nil && target.Fn.Code.Realm == fp.Realm {
+						if target, finalShape := c.ResolveForwardCtor(fc, shape, proto.O, applyFn, ag.ProtoEpoch); target != nil {
 							tCode := target.Fn.Code
-							if sc := tCode.SimpleCtor; sc != nil {
-								finalShape := sc.CachedOut
-								if sc.CachedRoot != shape || sc.CachedEpoch != ag.ProtoEpoch {
-									finalShape = storage.ResolveSimpleCtor(sc, shape, proto.O, ag.ProtoEpoch)
-								}
-								if finalShape != nil {
-									regs[ret] = storage.Value{O: storage.NewSimpleInstance(finalShape, sc.Fields, regs[b+2:b+2+argc])}
-									continue
-								}
+							if finalShape != nil {
+								regs[ret] = storage.Value{O: storage.NewSimpleInstance(finalShape, tCode.SimpleCtor.Fields, regs[b+2:b+2+argc])}
+								continue
 							}
 							if !fp.HeapRegs && tCode.InlineFrames {
 								n := len(ag.frames)

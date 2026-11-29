@@ -4209,6 +4209,69 @@ func TestTemporalPlainYearMonthStringLimits(t *testing.T) {
 	}
 }
 
+func TestSimpleCtorFalsyDefaultsAndForwardCtorCache(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		function makeClass() {
+			return function() { this.initialize.apply(this, arguments); };
+		}
+		const Vector = makeClass();
+		Vector.prototype = {
+			initialize(x, y, z) {
+				this.x = (x ? x : 0);
+				this.y = (y ? y : 0);
+				this.z = (z ? z : 0);
+			}
+		};
+		const Color = makeClass();
+		Color.prototype = {
+			initialize(r, g, b) {
+				if (!r) r = 0.5;
+				if (!g) g = 0.5;
+				if (!b) b = 0.5;
+				this.r = r;
+				this.g = g;
+				this.b = b;
+			}
+		};
+		const Item = makeClass();
+		Item.prototype = {
+			initialize(a, b) {
+				this.a = a || 10;
+				this.b = b || "d";
+			}
+		};
+
+		// Alternate constructors sharing the same ForwardCtor FuncProto.
+		const out = [];
+		for (let i = 0; i < 4; i++) {
+			const v = new Vector(0, -0, NaN);
+			const c = new Color("", false, null);
+			const it = new Item(undefined, 0n);
+			if (i === 3) {
+				out.push([v.x, Object.is(v.y, 0), v.z, c.r, c.g, c.b, it.a, it.b].join(","));
+			}
+		}
+		const v2 = new Vector(1, 2, 3);
+		const c2 = new Color(0.1, 0.2, 0.3);
+		const it2 = new Item(7, "ok");
+		out.push([v2.x, v2.y, v2.z, c2.r, c2.g, c2.b, it2.a, it2.b].join(","));
+
+		// Invalidation: overwrite initialize in place, reassign prototype, and shadow apply.
+		Vector.prototype.initialize = function(x) { this.x = x + 100; };
+		out.push(String(new Vector(5).x));
+		let applyCalled = 0;
+		Vector.prototype.initialize.apply = function(t, args) { applyCalled++; t.x = args[0] + 200; };
+		out.push(new Vector(5).x + ":" + applyCalled);
+
+		out.join("|");
+	`)
+	want := "0,true,0,0.5,0.5,0.5,10,d|1,2,3,0.1,0.2,0.3,7,ok|105|205:1"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestRegExpMatchResultAndDollarReplaceKernel(t *testing.T) {
 	var vm ekuma.VM
 	got := run(t, &vm, `
