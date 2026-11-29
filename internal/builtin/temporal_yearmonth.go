@@ -72,6 +72,9 @@ func toTemporalYearMonth(cx *engine.ExecutionContext, item, options storage.Valu
 	cal := canonicalizeParsedCalendar(cx, p.Calendar)
 	getOverflowOption(cx, getOptionsObject(cx, options))
 	d := temporal.ISODate{Year: p.Year, Month: p.Month, Day: p.Day}
+	if !temporal.ISOYearMonthWithinLimits(d) {
+		cx.ThrowRangeError("year and month are out of range")
+	}
 	f := temporal.ISODateToFields(cal, d, temporal.FieldsYearMonth)
 	d = must(temporal.CalendarYearMonthFromFields(cal, f, temporal.OverflowConstrain))
 	return plainYearMonthSlots{

@@ -4177,3 +4177,34 @@ func TestClassReplacementDecoratorStaticPrivate(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestTemporalPlainYearMonthStringLimits(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		const cals = [
+			"iso8601", "hebrew", "chinese", "dangi", "persian",
+			"islamic-civil", "islamic-tbla", "islamic-umalqura",
+			"coptic", "ethiopic", "ethioaa", "indian",
+		];
+		const failures = [];
+		for (const cal of cals) {
+			for (const s of [
+				"+275760-10-01[u-ca=" + cal + "]",
+				"-271821-03-31[u-ca=" + cal + "]",
+			]) {
+				try {
+					const ym = Temporal.PlainYearMonth.from(s);
+					failures.push(s + " -> " + ym.toString());
+				} catch (e) {
+					if (e.name !== "RangeError") {
+						failures.push(s + " -> " + e.name);
+					}
+				}
+			}
+		}
+		failures.join(",");
+	`)
+	if got != "" {
+		t.Errorf("unexpectedly accepted out-of-range PlainYearMonth strings: %s", got)
+	}
+}
