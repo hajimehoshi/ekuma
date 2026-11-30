@@ -388,9 +388,16 @@ func (cx *ExecutionContext) decoratorResultFunction(o storage.Value, key *storag
 
 // applyDecoratorsToClassDefinition implements ApplyDecoratorsToClassDefinition.
 func (cx *ExecutionContext) applyDecoratorsToClassDefinition(st *classDecoration, classDef storage.Value) storage.Value {
+	if len(st.classDecorators) == 0 {
+		return classDef
+	}
+	name := st.name
+	if name.IsSymbol() {
+		name = cx.NewString(cx.funcNameOfKey(name))
+	}
 	for _, d := range slices.Backward(st.classDecorators) {
 		state := &decorationState{}
-		ctx := cx.createDecoratorContextObject(0, st.name, &st.classInitializers, state, st.metadata, false, true)
+		ctx := cx.createDecoratorContextObject(0, name, &st.classInitializers, state, st.metadata, false, true)
 		nd := func() storage.Value {
 			defer func() {
 				state.finished = true
