@@ -250,7 +250,9 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 			continue
 		}
 		if r, ok := namespaces[e.local]; ok {
-			// A re-export of an imported namespace object.
+			// Per ECMA-262 ParseModule (tc39/ecma262#3710), re-exporting an imported
+			// namespace object is an indirect export (unambiguous across export *), even
+			// though older engines such as Node/V8 or QuickJS may treat it as a local export.
 			m.IndirectExports = append(m.IndirectExports, bytecode.IndirectExport{
 				Name:    e.name,
 				Request: r,
@@ -259,7 +261,8 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 			continue
 		}
 		if r, ok := sources[e.local]; ok {
-			// A re-export of an imported module source.
+			// Per ECMA-262 Source Phase Imports and tc39/ecma262#3710, re-exporting an
+			// imported module source is an indirect export (unambiguous across export *).
 			m.IndirectExports = append(m.IndirectExports, bytecode.IndirectExport{
 				Name:    e.name,
 				Request: r,

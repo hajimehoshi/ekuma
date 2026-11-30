@@ -439,6 +439,9 @@ func nudgeToDayOrTime(d InternalDuration, destEpochNs Int128, largestUnit Unit, 
 	diff := rounded.Sub(t)
 	wholeDays, _ := t.QuoRemInt64(NsPerDay)
 	roundedWholeDays, _ := rounded.QuoRemInt64(NsPerDay)
+	// Per ECMA-262 NudgeToDayOrTime steps 8-9, dayDeltaSign == TimeDurationSign(t) is
+	// true when both are 0 (t == 0). V8 and temporal-polyfill deviate from the spec text
+	// here to avoid bubbling at ISO date boundaries, whereas Ekuma follows the specification.
 	didExpandDays := roundedWholeDays.Sub(wholeDays).Sign() == t.Sign()
 	nudged := destEpochNs.Add(diff)
 	var days int64

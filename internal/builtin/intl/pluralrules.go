@@ -146,6 +146,10 @@ func pluralRulesSelectRange(cx *engine.ExecutionContext, this storage.Value, arg
 	}
 	xc, xs := pr.resolvePlural(x)
 	yc, ys := pr.resolvePlural(y)
+	// Per ECMA-402 ResolvePluralRange step 8, xp.[[FormattedString]] and yp.[[FormattedString]]
+	// come from FormatNumericToString without a sign, so opposite-sign endpoints with the same
+	// magnitude (e.g. -1 and 1, or -0 and 0) compare equal. V8/ICU4X compares signed values
+	// instead, whereas Ekuma follows the specification.
 	if xs == ys && !x.IsInf() && !y.IsInf() {
 		return cx.NewString(wtf8.String(xc))
 	}

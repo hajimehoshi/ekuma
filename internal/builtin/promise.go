@@ -512,6 +512,10 @@ func promiseTry(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	if !this.IsObject() {
 		cx.ThrowTypeError("Promise.try called on non-object")
 	}
+	// Follow ECMA-262 #3883: invoke the callback before constructing a capability and
+	// use PromiseResolve on normal completion to avoid wrapping an existing promise.
+	// Engines that have not adopted #3883 yet (e.g. older V8/Node or QuickJS) allocate
+	// the capability first.
 	var status storage.Value
 	e, ok := cx.Completion(func() {
 		status = cx.CallValue(arg(args, 0), storage.Undefined, args[min(1, len(args)):]...)
