@@ -34,3 +34,13 @@ func TestLoadZoneIdentifier(t *testing.T) {
 		}
 	}
 }
+
+// TestLoadZoneRejectsUnlisted checks that non-IANA / auxiliary zone names are rejected on
+// both native and GOOS=js builds.
+func TestLoadZoneRejectsUnlisted(t *testing.T) {
+	for _, bad := range []string{"Factory", "factory", "US/Pacific-New", "SystemV/AST4", "posixrules", "localtime"} {
+		if id, _, _, ok := datetime.LoadZone(bad); ok {
+			t.Errorf("LoadZone(%q): got (%q, true), want false", bad, id)
+		}
+	}
+}
