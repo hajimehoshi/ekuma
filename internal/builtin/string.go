@@ -482,17 +482,18 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		fl := int64(fo.StringLength())
 		reps := need / fl
 		rem := fo.Substring(0, int(need%fl))
-		if int64(s.StringByteLength())+reps*int64(len(text))+int64(len(rem)) > storage.MaxStringLength {
+		b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
+		if !atStart && !b.TryWriteString(s.Str()) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		var b wtf8.Buffer
-		if !atStart {
-			b.WriteString(s.Str())
+		if int64(int(reps)) != reps || !b.TryWriteRepeated(text, int(reps), cx.Poll) {
+			cx.ThrowRangeError("invalid string length")
 		}
-		writeRepeated(cx, &b, text, int(reps))
-		b.WriteString(rem)
-		if atStart {
-			b.WriteString(s.Str())
+		if !b.TryWriteString(rem) {
+			cx.ThrowRangeError("invalid string length")
+		}
+		if atStart && !b.TryWriteString(s.Str()) {
+			cx.ThrowRangeError("invalid string length")
 		}
 		return cx.NewString(b.String())
 	}

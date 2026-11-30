@@ -122,10 +122,7 @@ func (p *Parser) release() {
 		p.frames = nil
 	}
 	p.frames = p.frames[:0]
-	if p.buf.Cap() > maxRetainedBuffer {
-		p.buf = wtf8.Buffer{}
-	}
-	p.buf.Reset()
+	p.buf.Release(maxRetainedBuffer)
 }
 
 // maxRetainedScratch is the largest number of elements that a scratch slice of the parser keeps for the next call.

@@ -442,6 +442,16 @@ func (b *Buffer) Reset() {
 	b.buf = b.buf[:0]
 }
 
+// Release empties the buffer for reuse, discarding its backing slice when its capacity
+// exceeds maxCap so oversized allocations are not retained across calls.
+func (b *Buffer) Release(maxCap int) {
+	if cap(b.buf) > maxCap {
+		b.buf = nil
+		return
+	}
+	b.buf = b.buf[:0]
+}
+
 func (b *Buffer) endsWithHigh() (rune, bool) {
 	if endsWithHigh(b.buf) {
 		return decodeSurrogate(b.buf[len(b.buf)-2], b.buf[len(b.buf)-1]), true
@@ -533,6 +543,72 @@ func (b *Buffer) WriteRepeated(s String, count int) {
 // String returns the built string.
 func (b *Buffer) String() String {
 	return String(b.buf)
+}
+
+// LimitedBuffer wraps [Buffer] with a hard WTF-8 byte limit so callers cannot allocate past
+// the limit or confuse UTF-16 code unit counts with WTF-8 byte lengths.
+type LimitedBuffer struct {
+	Buffer
+	Limit int
+}
+
+// TryWriteString appends s to b when the resulting WTF-8 byte length does not exceed b.Limit.
+func (b *LimitedBuffer) TryWriteString(s String) bool {
+	add := len(s)
+	if startsWithLow(s) && endsWithHigh(b.buf) {
+		add -= 2
+	}
+	if add > b.Limit-len(b.buf) {
+		return false
+	}
+	b.WriteString(s)
+	return true
+}
+
+// TryWriteRepeated appends count copies of s to b when the resulting WTF-8 byte length does
+// not exceed b.Limit, calling poll periodically on large repetitions when poll is non-nil.
+func (b *LimitedBuffer) TryWriteRepeated(s String, count int, poll func()) bool {
+	if count <= 0 || len(s) == 0 {
+		return true
+	}
+	first := int64(len(s))
+	if startsWithLow(s) && endsWithHigh(b.buf) {
+		first -= 2
+	}
+	step := int64(len(s))
+	joins := JoinsPair(s, s)
+	if joins {
+		step -= 2
+	}
+	room := int64(b.Limit - len(b.buf))
+	if first > room || (count > 1 && int64(count-1) > (room-first)/step) {
+		return false
+	}
+	const pollChunk = 1 << 16
+	if joins {
+		for i := range count {
+			if poll != nil && i > 0 && i&4095 == 0 {
+				poll()
+			}
+			b.WriteString(s)
+		}
+		return true
+	}
+	b.WriteString(s)
+	n := (count - 1) * len(s)
+	if n == 0 {
+		return true
+	}
+	b.Grow(n)
+	start := len(b.buf)
+	b.buf = append(b.buf, s...)
+	for w := len(s); w < n; w = len(b.buf) - start {
+		if poll != nil && w >= pollChunk {
+			poll()
+		}
+		b.buf = append(b.buf, b.buf[start:start+min(w, n-w, pollChunk)]...)
+	}
+	return true
 }
 
 // Builder builds a string from code points and strings. [Builder.String] avoids copying the

@@ -211,3 +211,55 @@ func TestWriteStringBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestBufferRelease(t *testing.T) {
+	var b wtf8.Buffer
+	b.Grow(1024)
+	b.WriteString("short")
+	b.Reset()
+	if b.Len() != 0 || b.Cap() < 1024 {
+		t.Fatalf("unexpected pre-Release state: len=%d cap=%d", b.Len(), b.Cap())
+	}
+	b.Release(256)
+	if b.Len() != 0 || b.Cap() != 0 {
+		t.Errorf("Release(256) retained oversized cap: len=%d cap=%d", b.Len(), b.Cap())
+	}
+	b.Grow(64)
+	b.WriteString("keep")
+	b.Release(256)
+	if b.Len() != 0 || b.Cap() < 64 {
+		t.Errorf("Release(256) dropped small buffer: len=%d cap=%d", b.Len(), b.Cap())
+	}
+}
+
+func TestLimitedBuffer(t *testing.T) {
+	// Multi-byte fill that exceeds byte limit even when code-unit count is small.
+	b := wtf8.LimitedBuffer{Limit: 10}
+	if !b.TryWriteString("ab") {
+		t.Fatal("TryWriteString failed within limit")
+	}
+	if b.TryWriteRepeated("😀", 3, nil) {
+		t.Fatal("TryWriteRepeated succeeded past byte limit")
+	}
+	if got := b.String(); got != "ab" {
+		t.Errorf("buffer modified on rejected write: %q", got)
+	}
+	if !b.TryWriteRepeated("😀", 2, nil) {
+		t.Fatal("TryWriteRepeated failed at exact byte limit")
+	}
+	if got := b.String(); got != "ab😀😀" {
+		t.Errorf("got %q, want %q", got, "ab😀😀")
+	}
+
+	// Surrogate pair merge across boundary reduces length by 2 bytes (3+3 -> 4).
+	b2 := wtf8.LimitedBuffer{Limit: 4}
+	if !b2.TryWriteString("\xed\xa0\xbd") {
+		t.Fatal("writing high surrogate failed")
+	}
+	if !b2.TryWriteString("\xed\xb8\x80") {
+		t.Fatal("writing joining low surrogate failed at exact limit")
+	}
+	if got := b2.String(); got != "😀" {
+		t.Errorf("got %q, want %q", got, "😀")
+	}
+}
