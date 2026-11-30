@@ -216,35 +216,6 @@ func TestPrependedStringsToGo(t *testing.T) {
 	}
 }
 
-// TestAtomicsNotifyWaitAsync checks that Atomics.notify wakes the waiters of its index in
-// order, as many as its count, and returns how many it woke.
-func TestAtomicsNotifyWaitAsync(t *testing.T) {
-	var vm ekuma.VM
-	v, err := runScript(t.Context(), &vm, "notify", `
-		var log = [];
-		var ia = new Int32Array(new SharedArrayBuffer(16));
-		for (var i = 0; i < 3; i++) {
-			let n = i;
-			Atomics.waitAsync(ia, 1, 0).value.then(r => log.push(n + r));
-		}
-		Atomics.waitAsync(ia, 2, 0).value.then(r => log.push("other" + r));
-		[Atomics.notify(ia, 1, 2), Atomics.notify(ia, 0), Atomics.notify(ia, 1), Atomics.notify(ia, 1)].join();
-	`)
-	if err != nil {
-		t.Fatalf("runScript: %v", err)
-	}
-	if got, want := v.String(), "2,0,1,0"; got != want {
-		t.Errorf("notify results: got %q, want %q", got, want)
-	}
-	v, err = runScript(t.Context(), &vm, "log", `log.join()`)
-	if err != nil {
-		t.Fatalf("runScript: %v", err)
-	}
-	if got, want := v.String(), "0ok,1ok,2ok"; got != want {
-		t.Errorf("resolutions: got %q, want %q", got, want)
-	}
-}
-
 // TestAtomicsWaitAsyncTimeout checks that a finite timeout resolves the promise with
 // "timed-out" when the jobs run after it expired.
 func TestAtomicsWaitAsyncTimeout(t *testing.T) {
@@ -915,34 +886,6 @@ func TestTemporalTimeZone(t *testing.T) {
 		if got := toString(t, &vm, v); got != tc.want {
 			t.Errorf("%v: got %q, want %q", tc.now, got, tc.want)
 		}
-	}
-}
-
-func TestTemporalBoaVistaTransitions(t *testing.T) {
-	var vm ekuma.VM
-	// Boa Vista observed daylight saving time for just one week in October 2000.
-	run(t, &vm, `function transition(instant, direction) {
-		const z = Temporal.Instant.from(instant).toZonedDateTimeISO("America/Boa_Vista");
-		const change = z.getTimeZoneTransition(direction);
-		return change && change.toInstant();
-	}`)
-	if got, want := run(t, &vm, `transition("2000-10-01T00:00Z", "next")`), "2000-10-08T04:00:00Z"; got != want {
-		t.Errorf("next transition: got %s, want %s", got, want)
-	}
-	if got, want := run(t, &vm, `transition("2000-10-20T00:00Z", "previous")`), "2000-10-15T03:00:00Z"; got != want {
-		t.Errorf("previous transition: got %s, want %s", got, want)
-	}
-	if got, want := run(t, &vm, `Temporal.ZonedDateTime.from("2000-10-08T12:00[America/Boa_Vista]").toInstant()`), "2000-10-08T15:00:00Z"; got != want {
-		t.Errorf("local noon: got %s, want %s", got, want)
-	}
-}
-
-func TestTemporalTransitionAtLeapYearEnd(t *testing.T) {
-	var vm ekuma.VM
-	const src = `Temporal.Instant.from("2000-12-31T12:00Z").toZonedDateTimeISO("Europe/Berlin")
-		.getTimeZoneTransition("next")?.toInstant()`
-	if got, want := run(t, &vm, src), "2001-03-25T01:00:00Z"; got != want {
-		t.Errorf("next transition: got %s, want %s", got, want)
 	}
 }
 

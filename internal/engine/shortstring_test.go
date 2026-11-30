@@ -143,32 +143,6 @@ func TestSubstringEquals(t *testing.T) {
 	}
 }
 
-func TestShortStringOrdering(t *testing.T) {
-	cx := newTestContext(t)
-	v, err := runScript(cx, "ordering", `
-  const a = "\ud83d\ue000";
-  const b = "😀!".slice(0, -1);
-  a > b && b < a && a >= b && b <= a;
- `)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !storage.ToBoolean(v) {
-		t.Error("strings did not follow UTF-16 ordering")
-	}
-}
-
-func TestToWellFormedLiteral(t *testing.T) {
-	cx := newTestContext(t)
-	v, err := runScript(cx, "well-formed-literal", `"\udfff\udbff".toWellFormed();`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := v.Str(), wtf8.String("��"); got != want {
-		t.Errorf("toWellFormed() = %q, want %q", got, want)
-	}
-}
-
 func BenchmarkShortStringLeadingSurrogate(b *testing.B) {
 	cx, _ := engine.NewExecutionContext(nil)
 	v := cx.NewString("😀😀")

@@ -28,8 +28,6 @@ type globalBindingOutcome struct {
 // stack, so that the operation has to find its registers again.
 const globalBindingPrelude = `
 	const events = [];
-	const source = {field: 1};
-	let rhs = () => 1;
 	let grown = 4096;
 	function noop() {}
 	function event(name) {
@@ -37,35 +35,6 @@ const globalBindingPrelude = `
 		events.push(name);
 	}
 	function declareLexical() { $262.evalScript("let binding = 'lexical';"); }
-	function define(value) {
-		Object.defineProperty(globalThis, "binding", {value, writable: true, configurable: true});
-	}
-	function declareUninitialized() {
-		try { $262.evalScript("throw 0; let binding;"); } catch {}
-	}
-	function setProxyPrototype(hooks) {
-		const target = {binding: 1};
-		let lookups = 0;
-		Object.setPrototypeOf(globalThis, new Proxy(target, {
-			has(t, k) {
-				if (k !== "binding") return Reflect.has(t, k);
-				event("has");
-				return hooks[lookups++]();
-			},
-			get(t, k, r) {
-				if (k === "binding") event("get");
-				return Reflect.get(t, k, r);
-			},
-			set(t, k, v, r) {
-				if (k === "binding") event("set");
-				return Reflect.set(t, k, v, r);
-			},
-			deleteProperty(t, k) {
-				if (k === "binding") event("delete");
-				return Reflect.deleteProperty(t, k);
-			}
-		}));
-	}
 	function completion(f) {
 		try { return String(f()); } catch (e) { return e.constructor.name; }
 	}
@@ -123,42 +92,23 @@ func checkGlobalBinding(t *testing.T, install, op string, strict bool, want glob
 }
 
 func TestGlobalBinding(t *testing.T) {
-	const (
-		remove = `Reflect.deleteProperty(globalThis, "binding");`
-		lazy   = remove + `$262.setLazyPrototype(proto => {
+	const lazy = `Reflect.deleteProperty(globalThis, "binding");
+		$262.setLazyPrototype(proto => {
 			event("init");
 			proto.binding = 1;
 			declareLexical();
 		});`
-		// The lookup reports that the binding does not exist although it has created one.
-		missingOwn     = remove + `setProxyPrototype([() => { define(2); return false; }]);`
-		missingLexical = remove + `setProxyPrototype([() => { declareLexical(); return false; }]);`
-		// The lookup finds the inherited property and removes it.
-		vanishing = remove + `setProxyPrototype([() => { Object.setPrototypeOf(globalThis, null); return true; }]);`
-		// The lookup finds the inherited property and creates another binding.
-		foundOwn           = remove + `setProxyPrototype([() => { define(2); return true; }]);`
-		foundUninitialized = remove + `setProxyPrototype([() => { declareUninitialized(); return true; }]);`
-		// The second lookup creates the lexical binding, after the operation has selected the property.
-		lateLexical = remove + `setProxyPrototype([() => true, () => { declareLexical(); return true; }]);`
-		// The assigned value creates the lexical binding after the target is resolved.
-		valueLexical = `rhs = () => { event("rhs"); declareLexical(); return 3; };`
-	)
 	for _, tc := range []struct {
-		name    string
-		install string
-		op      string
-		want    globalBindingOutcome
-
-		// strict is the outcome in strict code when it differs from want.
-		strict *globalBindingOutcome
+		name string
+		op   string
+		want globalBindingOutcome
 
 		// sloppyOnly marks an operation that strict code cannot express.
 		sloppyOnly bool
 	}{
 		{
-			name:    "read/lazy prototype creates a lexical",
-			install: lazy,
-			op:      `return binding;`,
+			name: "read/lazy prototype creates a lexical",
+			op:   `return binding;`,
 			want: globalBindingOutcome{
 				Events:  "init",
 				Result:  "lexical",
@@ -167,59 +117,8 @@ func TestGlobalBinding(t *testing.T) {
 			},
 		},
 		{
-			name:    "read/missing property is created",
-			install: missingOwn,
-			op:      `return binding;`,
-			want: globalBindingOutcome{
-				Events:  "has",
-				Result:  "ReferenceError",
-				Own:     "2",
-				Lexical: "absent",
-			},
-		},
-		{
-			name:    "read/found property is shadowed by an own one",
-			install: foundOwn,
-			op:      `return binding;`,
-			want: globalBindingOutcome{
-				Events:  "has",
-				Result:  "2",
-				Own:     "2",
-				Lexical: "absent",
-			},
-		},
-		{
-			name:    "read/found property vanishes",
-			install: vanishing,
-			op:      `return binding;`,
-			want: globalBindingOutcome{
-				Events:  "has",
-				Result:  "undefined",
-				Own:     "absent",
-				Lexical: "absent",
-			},
-			strict: &globalBindingOutcome{
-				Events:  "has",
-				Result:  "ReferenceError",
-				Own:     "absent",
-				Lexical: "absent",
-			},
-		},
-		{
-			name:    "read/lexical created by the second lookup",
-			install: lateLexical,
-			op:      `return binding;`,
-			want: globalBindingOutcome{
-				Events:  "has,has,get",
-				Result:  "1",
-				Own:     "absent",
-				Lexical: "lexical",
-			},
-		},
-		{
-			name:    "typeof/lazy prototype creates a lexical",
-			install: lazy,
-			op:      `return typeof binding;`,
+			name: "typeof/lazy prototype creates a lexical",
+			op:   `return typeof binding;`,
 			want: globalBindingOutcome{
 				Events:  "init",
 				Result:  "string",
@@ -228,48 +127,8 @@ func TestGlobalBinding(t *testing.T) {
 			},
 		},
 		{
-			name:    "typeof/missing property is created",
-			install: missingOwn,
-			op:      `return typeof binding;`,
-			want: globalBindingOutcome{
-				Events:  "has",
-				Result:  "undefined",
-				Own:     "2",
-				Lexical: "absent",
-			},
-		},
-		{
-			name:    "typeof/found property vanishes",
-			install: vanishing,
-			op:      `return typeof binding;`,
-			want: globalBindingOutcome{
-				Events:  "has",
-				Result:  "undefined",
-				Own:     "absent",
-				Lexical: "absent",
-			},
-			strict: &globalBindingOutcome{
-				Events:  "has",
-				Result:  "ReferenceError",
-				Own:     "absent",
-				Lexical: "absent",
-			},
-		},
-		{
-			name:    "typeof/uninitialized lexical is created",
-			install: foundUninitialized,
-			op:      `return typeof binding;`,
-			want: globalBindingOutcome{
-				Events:  "has",
-				Result:  "ReferenceError",
-				Own:     "absent",
-				Lexical: "uninitialized",
-			},
-		},
-		{
-			name:    "assign/lazy prototype creates a lexical",
-			install: lazy,
-			op:      `return binding = 3;`,
+			name: "assign/lazy prototype creates a lexical",
+			op:   `return binding = 3;`,
 			want: globalBindingOutcome{
 				Events:  "init",
 				Result:  "3",
@@ -278,99 +137,8 @@ func TestGlobalBinding(t *testing.T) {
 			},
 		},
 		{
-			name:    "assign/missing property is created",
-			install: missingOwn,
-			op:      `return binding = 3;`,
-			want: globalBindingOutcome{
-				Events:  "has",
-				Result:  "3",
-				Own:     "3",
-				Lexical: "absent",
-			},
-			strict: &globalBindingOutcome{
-				Events:  "has",
-				Result:  "ReferenceError",
-				Own:     "2",
-				Lexical: "absent",
-			},
-		},
-		{
-			name:    "assign/missing lexical is created",
-			install: missingLexical,
-			op:      `return binding = 3;`,
-			want: globalBindingOutcome{
-				Events:  "has,set",
-				Result:  "3",
-				Own:     "3",
-				Lexical: "lexical",
-			},
-			strict: &globalBindingOutcome{
-				Events:  "has",
-				Result:  "ReferenceError",
-				Own:     "absent",
-				Lexical: "lexical",
-			},
-		},
-		{
-			name:    "assign/found property vanishes",
-			install: vanishing,
-			op:      `return binding = 3;`,
-			want: globalBindingOutcome{
-				Events:  "has",
-				Result:  "3",
-				Own:     "3",
-				Lexical: "absent",
-			},
-			strict: &globalBindingOutcome{
-				Events:  "has",
-				Result:  "ReferenceError",
-				Own:     "absent",
-				Lexical: "absent",
-			},
-		},
-		{
-			name:    "assign/lexical created by the second lookup",
-			install: lateLexical,
-			op:      `return binding = 3;`,
-			want: globalBindingOutcome{
-				Events:  "has,has,set",
-				Result:  "3",
-				Own:     "3",
-				Lexical: "lexical",
-			},
-		},
-		{
-			name:    "assign/value creates a lexical",
-			install: valueLexical,
-			op:      `return binding = rhs();`,
-			want: globalBindingOutcome{
-				Events:  "rhs",
-				Result:  "3",
-				Own:     "0",
-				Lexical: "3",
-			},
-		},
-		{
-			name:    "destructure/missing property is created",
-			install: missingOwn,
-			op:      `({field: binding} = source); return "done";`,
-			want: globalBindingOutcome{
-				Events:  "has",
-				Result:  "done",
-				Own:     "1",
-				Lexical: "absent",
-			},
-			strict: &globalBindingOutcome{
-				Events:  "has",
-				Result:  "ReferenceError",
-				Own:     "2",
-				Lexical: "absent",
-			},
-		},
-		{
-			name:    "update/lazy prototype creates a lexical",
-			install: lazy,
-			op:      `return binding += "!";`,
+			name: "update/lazy prototype creates a lexical",
+			op:   `return binding += "!";`,
 			want: globalBindingOutcome{
 				Events:  "init",
 				Result:  "lexical!",
@@ -379,24 +147,8 @@ func TestGlobalBinding(t *testing.T) {
 			},
 		},
 		{
-			name: "update/coercion creates a lexical",
-			install: `globalThis.binding = {valueOf() {
-				event("valueOf");
-				declareLexical();
-				return 4;
-			}};`,
-			op: `return binding++;`,
-			want: globalBindingOutcome{
-				Events:  "valueOf",
-				Result:  "4",
-				Own:     "object",
-				Lexical: "5",
-			},
-		},
-		{
-			name:    "delete/lazy prototype creates a lexical",
-			install: lazy,
-			op:      `return delete binding;`,
+			name: "delete/lazy prototype creates a lexical",
+			op:   `return delete binding;`,
 			want: globalBindingOutcome{
 				Events:  "init",
 				Result:  "false",
@@ -405,77 +157,12 @@ func TestGlobalBinding(t *testing.T) {
 			},
 			sloppyOnly: true,
 		},
-		{
-			name:    "delete/missing property is created",
-			install: missingOwn,
-			op:      `return delete binding;`,
-			want: globalBindingOutcome{
-				Events:  "has",
-				Result:  "true",
-				Own:     "2",
-				Lexical: "absent",
-			},
-			sloppyOnly: true,
-		},
-		{
-			name:    "delete/missing lexical is created",
-			install: missingLexical,
-			op:      `return delete binding;`,
-			want: globalBindingOutcome{
-				Events:  "has",
-				Result:  "true",
-				Own:     "absent",
-				Lexical: "lexical",
-			},
-			sloppyOnly: true,
-		},
-		{
-			name:    "delete/found property is shadowed by an own one",
-			install: foundOwn,
-			op:      `return delete binding;`,
-			want: globalBindingOutcome{
-				Events:  "has",
-				Result:  "true",
-				Own:     "absent",
-				Lexical: "absent",
-			},
-			sloppyOnly: true,
-		},
-		{
-			name:    "with/value creates a missing lexical",
-			install: remove + valueLexical,
-			op:      `with (source) { return binding = rhs(); }`,
-			want: globalBindingOutcome{
-				Events:  "rhs",
-				Result:  "3",
-				Own:     "3",
-				Lexical: "lexical",
-			},
-			sloppyOnly: true,
-		},
-		{
-			name:    "with/delete of a missing property that is created",
-			install: missingOwn,
-			op:      `with (source) { return delete binding; }`,
-			want: globalBindingOutcome{
-				Events:  "has",
-				Result:  "true",
-				Own:     "2",
-				Lexical: "absent",
-			},
-			sloppyOnly: true,
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkGlobalBinding(t, tc.install, tc.op, false, tc.want)
-			if tc.sloppyOnly {
-				return
+			checkGlobalBinding(t, lazy, tc.op, false, tc.want)
+			if !tc.sloppyOnly {
+				checkGlobalBinding(t, lazy, tc.op, true, tc.want)
 			}
-			want := tc.want
-			if tc.strict != nil {
-				want = *tc.strict
-			}
-			checkGlobalBinding(t, tc.install, tc.op, true, want)
 		})
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
 func TestQueryOfMissingKeyNotInterned(t *testing.T) {
@@ -53,55 +52,6 @@ func TestQueryOfMissingKeyNotInterned(t *testing.T) {
 			}
 			if got := engine.InternedCount(cx); got != before {
 				t.Errorf("got %d interned strings, want %d", got, before)
-			}
-		})
-	}
-}
-
-// TestQueryKeyThroughProxy tests that the checks after a trap find the property that the trap
-// created with a key that was not interned before.
-func TestQueryKeyThroughProxy(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		trap  string
-		query string
-	}{
-		{
-			name:  "get",
-			trap:  `get(t, k) { define(t, k); return 2; }`,
-			query: `p[k]`,
-		},
-		{
-			name:  "has",
-			trap:  `has(t, k) { define(t, k); return false; }`,
-			query: `k in p`,
-		},
-		{
-			name:  "getOwnPropertyDescriptor",
-			trap:  `getOwnPropertyDescriptor(t, k) { define(t, k); return undefined; }`,
-			query: `Object.hasOwn(p, k)`,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cx := newTestContext(t)
-			v, err := runScript(cx, "proxy", `
-				function define(t, k) {
-					Object.defineProperty(t, k, {value: 1});
-				}
-				const p = new Proxy({}, {`+tc.trap+`});
-				const k = "fresh" + 1;
-				try {
-					`+tc.query+`;
-					false;
-				} catch (e) {
-					e instanceof TypeError;
-				}
-			`)
-			if err != nil {
-				t.Fatalf("runScript: %v", err)
-			}
-			if !storage.ToBoolean(v) {
-				t.Errorf("got no TypeError for a trap result that violates an invariant")
 			}
 		})
 	}

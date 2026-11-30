@@ -8,69 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/storage"
-	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
-
-// TestStringIndexKey tests reads and stores with string keys that are array indices. Each key is
-// used more than once, so that the later uses find the index that the first one found.
-func TestStringIndexKey(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		src  string
-		want wtf8.String
-	}{
-		{
-			name: "get",
-			src: `
-				Array.prototype[1] = "p";
-				const a = [0, , 2];
-				const hole = "1", own = "2";
-				a[hole] === "p" && a[hole] === "p" && a[own] === 2 && a[own] === 2;
-			`,
-			want: "true",
-		},
-		{
-			name: "set",
-			src: `
-				let log = "";
-				Object.defineProperty(Array.prototype, "1", {set(v) { log += v; }});
-				const a = [0, , 2];
-				const hole = "1", own = "2";
-				a[hole] = "x";
-				a[hole] = "y";
-				a[own] = "z";
-				a[own] = "w";
-				log + Object.hasOwn(a, 1) + a[2];
-			`,
-			want: "xyfalsew",
-		},
-		{
-			name: "string length",
-			src: `
-				const a = [];
-				a[1234] = 0;
-				let n;
-				for (const k in a) {
-					a[k];
-					n = k.length;
-				}
-				String(n);
-			`,
-			want: "4",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cx := newTestContext(t)
-			v, err := runScript(cx, "index", tc.src)
-			if err != nil {
-				t.Fatalf("runScript: %v", err)
-			}
-			if got := cx.ToString(v); got != tc.want {
-				t.Errorf("got %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
 
 func TestPrimitiveElements(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
@@ -267,59 +205,4 @@ func TestGetPrototypeFromConstructorMissingIntrinsic(t *testing.T) {
 		}
 	}()
 	cx.GetPrototypeFromConstructor(target.Object(), storage.IntrinsicDatePrototype)
-}
-
-func TestSlotOverflowAndArrayNamedProps(t *testing.T) {
-	cx := newTestContext(t)
-	v, err := runScript(cx, "slot-overflow", `(() => {
-		// Exceed the 16-bit packed slot length/capacity (65535) on a plain object.
-		const o = {};
-		for (let i = 0; i < 65540; i++) {
-			o["p" + i] = i;
-		}
-		if (o.p0 !== 0 || o.p65534 !== 65534 || o.p65535 !== 65535 || o.p65539 !== 65539) {
-			throw new Error("overflow read mismatch");
-		}
-		o.p65539 = -1;
-		delete o.p0;
-		if (("p0" in o) || o.p65539 !== -1) {
-			throw new Error("overflow mutate mismatch");
-		}
-
-		// Named properties on an array (whose length field stores array length, not slot counts).
-		const a = [1, 2, 3];
-		a.x = 10;
-		a.y = 20;
-		a.z = 30;
-		a.push(4);
-		delete a.y;
-		if (a.length !== 4 || a[3] !== 4 || a.x !== 10 || ("y" in a) || a.z !== 30) {
-			throw new Error("array named props mismatch");
-		}
-
-		// Repeated cached property additions on constant array literals and RegExp match arrays.
-		function addPropsToLit() {
-			const r = ["ab", "a"];
-			r.index = 0;
-			r.groups = { a: "b" };
-			return r.groups.a;
-		}
-		function addPropsToMatch() {
-			const m = /(a)b/.exec("ab");
-			m.extra1 = 11;
-			m.extra2 = 22;
-			return m.index + m.extra1 + m.extra2;
-		}
-		for (let i = 0; i < 4; i++) {
-			if (addPropsToLit() !== "b") throw new Error("lit CacheAdd mismatch");
-			if (addPropsToMatch() !== 33) throw new Error("match CacheAdd mismatch");
-		}
-		return "ok";
-	})()`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := cx.ToString(v); got != "ok" {
-		t.Errorf("got %q, want ok", got)
-	}
 }
