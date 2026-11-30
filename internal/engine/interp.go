@@ -86,6 +86,9 @@ var primObjects = [...]*storage.Object{
 // maxFrames is the call depth at which a RangeError is thrown.
 const maxFrames = 10000
 
+// maxCallArgs is the maximum number of arguments passed to a call before a RangeError is thrown.
+const maxCallArgs = 1 << 24
+
 var tdzObject = storage.NewMarker(nil)
 
 // tdz is the content of a binding that is not initialized yet.
@@ -6056,15 +6059,53 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 		}
 		steps++
 		if b := f.Fn.Bound; b != nil {
-			if k := len(b.Args); k > 0 {
-				dst := max(argBase, cx.sp)
-				cx.ensureStack(dst + argc + k)
-				copy(cx.stack[dst+k:], cx.stack[argBase:argBase+argc])
-				copy(cx.stack[dst:], b.Args)
-				argBase = dst
-				argc += k
+			head := f
+			boundTotal := 0
+			for {
+				if k := len(b.Args); k > maxCallArgs-boundTotal {
+					cx.Run(func() {
+						cx.ThrowRangeError("too many arguments")
+					})
+				} else {
+					boundTotal += k
+				}
+				f, this = b.Target, b.This
+				if f == nil || f.Fn == nil {
+					break
+				}
+				b = f.Fn.Bound
+				if b == nil {
+					break
+				}
+				if steps&15 == 15 {
+					cx.PollStep()
+					if steps&(storage.PollInterval-1) == storage.PollInterval-1 {
+						cx.Poll()
+					}
+				}
+				steps++
 			}
-			f, this = b.Target, b.This
+			if boundTotal > 0 {
+				if argc > maxCallArgs-boundTotal {
+					cx.Run(func() {
+						cx.ThrowRangeError("too many arguments")
+					})
+				}
+				dst := max(argBase, cx.sp)
+				cx.ensureStack(dst + argc + boundTotal)
+				copy(cx.stack[dst+boundTotal:], cx.stack[argBase:argBase+argc])
+				pos := boundTotal
+				for cur := head; cur != f; {
+					cb := cur.Fn.Bound
+					if k := len(cb.Args); k > 0 {
+						pos -= k
+						copy(cx.stack[dst+pos:], cb.Args)
+					}
+					cur = cb.Target
+				}
+				argBase = dst
+				argc += boundTotal
+			}
 			continue
 		}
 		if f.Class == storage.ClassProxy {
@@ -6216,7 +6257,7 @@ func (cx *ExecutionContext) tailArrayLike(r *storage.RealmPart, v storage.Value)
 		defer prev.activate()
 	}
 	n := numconv.ToLength(rcx.ToNumber(rcx.GetV(v, rcx.Key(storage.KeyLength))))
-	if n > 1<<24 {
+	if n > maxCallArgs {
 		rcx.ThrowRangeError("too many arguments")
 	}
 	list := make([]storage.Value, n)

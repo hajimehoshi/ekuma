@@ -1210,28 +1210,45 @@ func (cx *ExecutionContext) callSlow(f *storage.Object, this storage.Value, args
 
 // callBound calls the bound function f, unwrapping a chain of bound functions without recursion.
 func (cx *ExecutionContext) callBound(f *storage.Object, args []storage.Value) storage.Value {
+	head := f
 	var this storage.Value
-	base := cx.sp
+	boundTotal := 0
 	for i, b := int64(0), f.Fn.Bound; b != nil; i, b = i+1, f.Fn.Bound {
 		cx.PollAt(i)
-		if k := len(b.Args); k > 0 {
-			// The combined arguments go on the stack above its top. args may start at the top,
-			// so it moves up before the bound arguments are written.
-			top := cx.sp
-			n := k + len(args)
-			cx.ensureStack(top + n)
-			s := cx.stack[top : top+n : top+n]
-			copy(s[k:], args)
-			copy(s, b.Args)
-			cx.sp = top + n
-			args = s
-			if validateExec {
-				defer cx.releaseArgs(cx.holdArgs(args))
-			}
+		if k := len(b.Args); k > maxCallArgs-boundTotal {
+			cx.ThrowRangeError("too many arguments")
+		} else {
+			boundTotal += k
 		}
 		f, this = b.Target, b.This
 	}
-	r := cx.callSlow(f, this, args, false, nil)
+	if boundTotal == 0 {
+		return cx.callSlow(f, this, args, false, nil)
+	}
+	if len(args) > maxCallArgs-boundTotal {
+		cx.ThrowRangeError("too many arguments")
+	}
+	// The combined arguments go on the stack above its top in a single allocation.
+	// args may start at base, so move it up before the bound arguments are written.
+	base := cx.sp
+	total := boundTotal + len(args)
+	cx.ensureStack(base + total)
+	s := cx.stack[base : base+total : base+total]
+	copy(s[boundTotal:], args)
+	pos := boundTotal
+	for cur := head; cur != f; {
+		b := cur.Fn.Bound
+		if k := len(b.Args); k > 0 {
+			pos -= k
+			copy(s[pos:], b.Args)
+		}
+		cur = b.Target
+	}
+	cx.sp = base + total
+	if validateExec {
+		defer cx.releaseArgs(cx.holdArgs(s))
+	}
+	r := cx.callSlow(f, this, s, false, nil)
 	cx.sp = base
 	return r
 }
@@ -1244,17 +1261,38 @@ func (cx *ExecutionContext) Construct(f *storage.Object, args []storage.Value, n
 	if cx.InterruptFlag.Load() {
 		cx.Poll()
 	}
+	head := f
 	fn := f.Fn
+	boundTotal := 0
 	for i, b := int64(0), fn.Bound; b != nil; i, b = i+1, fn.Bound {
 		cx.PollAt(i)
-		if len(b.Args) > 0 {
-			args = append(append(make([]storage.Value, 0, len(b.Args)+len(args)), b.Args...), args...)
+		if k := len(b.Args); k > maxCallArgs-boundTotal {
+			cx.ThrowRangeError("too many arguments")
+		} else {
+			boundTotal += k
 		}
 		if newTarget == f {
 			newTarget = b.Target
 		}
 		f = b.Target
 		fn = f.Fn
+	}
+	if boundTotal > 0 {
+		if len(args) > maxCallArgs-boundTotal {
+			cx.ThrowRangeError("too many arguments")
+		}
+		combined := make([]storage.Value, boundTotal+len(args))
+		copy(combined[boundTotal:], args)
+		pos := boundTotal
+		for cur := head; cur != f; {
+			b := cur.Fn.Bound
+			if k := len(b.Args); k > 0 {
+				pos -= k
+				copy(combined[pos:], b.Args)
+			}
+			cur = b.Target
+		}
+		args = combined
 	}
 	if fn.Info != nil {
 		r := cx.callNative(f, storage.Undefined, args, newTarget)
