@@ -67,8 +67,7 @@ func (p *parser) parseAssign() ast.Expr {
 // assigns to.
 func (p *parser) parseAssignCover(inPattern bool) (result ast.Expr, cover int32) {
 	p.enter()
-	savedCover, savedCoverNode := p.cover, p.coverNode
-	p.cover, p.coverNode = 0, nil
+	savedCover := p.pushCover()
 
 	if p.f.yield && p.isWord("yield") {
 		result = p.parseYield()
@@ -109,7 +108,7 @@ func (p *parser) parseAssignCover(inPattern bool) (result ast.Expr, cover int32)
 	if cover != 0 && p.coverNode != result {
 		p.fail(int(cover-1), "invalid shorthand property initializer")
 	}
-	p.cover, p.coverNode = savedCover, savedCoverNode
+	p.popCover(savedCover)
 	p.leave()
 	return result, cover
 }
@@ -880,7 +879,7 @@ func (p *parser) parseArrow(start int32, params []ast.Pattern, async bool, use u
 // function whose state is outer as far as await and yield are concerned.
 func (p *parser) declareArrowParams(fn *ast.Function, outer fnState) {
 	reserved, yield := p.f.awaitReserved, p.f.yield
-	p.f.awaitReserved, p.f.yield = outer.await || outer.awaitReserved, outer.yield
+	p.f.awaitReserved, p.f.yield = outer.awaitIsReserved(), outer.yield
 	p.declareParams(fn)
 	p.f.awaitReserved, p.f.yield = reserved, yield
 }
@@ -1086,12 +1085,11 @@ func (p *parser) checkOctal() {
 }
 
 func (p *parser) parseStringLit() *ast.StringLit {
-	p.checkOctal()
+	start, end := p.t.start, p.t.end
 	lit := newNode(&p.nodes.str, ast.StringLit{
-		Span:  span(p.t.start, p.t.end),
-		Value: wtf8.String(p.t.str),
+		Span:  span(start, end),
+		Value: wtf8.String(p.consumeString()),
 	})
-	p.next()
 	return lit
 }
 

@@ -215,6 +215,46 @@ type label struct {
 	loop bool
 }
 
+type coverState struct {
+	cover     int32
+	coverNode ast.Expr
+}
+
+// pushCover saves and clears the active cover-grammar error state for a nested expression.
+func (p *parser) pushCover() coverState {
+	saved := coverState{cover: p.cover, coverNode: p.coverNode}
+	p.cover, p.coverNode = 0, nil
+	return saved
+}
+
+// popCover restores the saved cover-grammar error state without validating the inner state.
+func (p *parser) popCover(saved coverState) {
+	p.cover, p.coverNode = saved.cover, saved.coverNode
+}
+
+// popCoverCheck rejects any pending cover-grammar error from the nested expression and
+// restores the outer state.
+func (p *parser) popCoverCheck(saved coverState) {
+	if p.cover != 0 {
+		p.fail(int(p.cover-1), "invalid shorthand property initializer")
+	}
+	p.cover, p.coverNode = saved.cover, saved.coverNode
+}
+
+// awaitIsReserved reports whether await is reserved as an identifier in this function state.
+func (f fnState) awaitIsReserved() bool {
+	return f.await || f.awaitReserved
+}
+
+// consumeString validates strict-mode octal escapes on the current tString token, returns
+// its string value, and advances to the next token.
+func (p *parser) consumeString() string {
+	p.checkOctal()
+	s := p.t.str
+	p.next()
+	return s
+}
+
 type parser struct {
 	src    string
 	pos    int

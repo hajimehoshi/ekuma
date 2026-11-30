@@ -392,14 +392,10 @@ func (p *parser) parseClass(decl, anonymous bool) *ast.Class {
 		})
 	}
 	if p.eat(tExtends) {
-		savedCover, savedCoverNode := p.cover, p.coverNode
-		p.cover, p.coverNode = 0, nil
+		savedCover := p.pushCover()
 		deferred := len(p.deferred)
 		cls.Super = p.parseLeftHandSide()
-		if p.cover != 0 {
-			p.fail(int(p.cover-1), "invalid shorthand property initializer")
-		}
-		p.cover, p.coverNode = savedCover, savedCoverNode
+		p.popCoverCheck(savedCover)
 		p.commitDeferred(deferred)
 	}
 	p.expect(tLBrace)

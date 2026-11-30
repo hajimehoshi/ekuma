@@ -12,20 +12,21 @@ import (
 func (p *parser) parseModuleName() ast.ModuleName {
 	n := ast.ModuleName{
 		Span: span(p.t.start, p.t.end),
-		Name: p.t.str,
 	}
 	switch {
 	case p.t.kind == tString:
-		p.checkOctal()
 		if hasLoneSurrogate(p.t.str) {
+			p.checkOctal()
 			p.failTok("module export name must not contain a lone surrogate")
 		}
+		n.Name = p.consumeString()
 		n.IsString = true
 	case p.t.kind.isWord():
+		n.Name = p.t.str
+		p.next()
 	default:
 		p.unexpected()
 	}
-	p.next()
 	return n
 }
 
@@ -66,21 +67,25 @@ func (p *parser) parseImportAttributes() []ast.ImportAttribute {
 	p.expect(tLBrace)
 	attrs := []ast.ImportAttribute{}
 	for p.t.kind != tRBrace {
+		startOff := p.t.start
+		var key string
 		if p.t.kind == tString {
-			p.checkOctal()
-		} else if !p.t.kind.isWord() {
+			key = p.consumeString()
+		} else if p.t.kind.isWord() {
+			key = p.t.str
+			p.next()
+		} else {
 			p.unexpected()
 		}
 		a := ast.ImportAttribute{
-			Key:      wtf8.String(p.t.str),
-			StartOff: p.t.start,
+			Key:      wtf8.String(key),
+			StartOff: startOff,
 		}
 		for i := range attrs {
 			if attrs[i].Key == a.Key {
-				p.failTok("duplicate import attribute '" + wtf8.ToValidUTF8(a.Key) + "'")
+				p.fail(int(startOff), "duplicate import attribute '"+wtf8.ToValidUTF8(a.Key)+"'")
 			}
 		}
-		p.next()
 		p.expect(tColon)
 		if p.t.kind != tString {
 			p.unexpected()
