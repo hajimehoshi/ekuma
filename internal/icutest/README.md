@@ -95,8 +95,10 @@ cases also check the effects of default date fields and locale negotiation.
 `cdateintervalformattest.c` and `dtifmtts.cpp` check localized range text and
 parts, including collapsed ranges. ICU's UTF-16 field positions give each
 part its type. Interval spans identify the start, end, and shared text.
-Known differences include English spacing and the field type of German
-`Uhr`. ICU4J also checks exact French same-month and cross-month ranges. [Known results](testdata/icu-failures.txt)
+Known differences include English spacing, the field type of German
+`Uhr`, and cases where ECMA-402 derives the interval skeleton from the
+resolved single-date pattern rather than ICU's raw input skeleton. ICU4J
+also checks exact French same-month and cross-month ranges. [Known results](testdata/icu-failures.txt)
 
 ## Single-number formatting parts
 

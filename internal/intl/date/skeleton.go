@@ -188,8 +188,12 @@ type skeleton struct {
 
 // newSkeleton returns the skeleton of the pattern or skeleton p.
 func newSkeleton(p string) *skeleton {
+	return newSkeletonItems(parsePattern(p))
+}
+
+func newSkeletonItems(items []item) *skeleton {
 	s := &skeleton{}
-	for _, it := range parsePattern(p) {
+	for _, it := range items {
 		if it.ch == 0 {
 			continue
 		}
@@ -322,21 +326,4 @@ func abs(x int) int {
 		return -x
 	}
 	return x
-}
-
-// rangeSkeleton returns the fields for selecting localized interval patterns.
-func (f *Format) rangeSkeleton() string {
-	if f.requestedSkeleton == "" {
-		return newSkeleton(f.pattern).String()
-	}
-	s := newSkeleton(f.requestedSkeleton)
-	// A calendar can render the year option as a related, cyclic, or week-based
-	// year. Those fields also determine the year parts of an interval.
-	for _, it := range f.items {
-		switch it.ch {
-		case 'r', 'U', 'u', 'Y':
-			s.set(fieldYear, it.ch, it.n)
-		}
-	}
-	return s.String()
 }

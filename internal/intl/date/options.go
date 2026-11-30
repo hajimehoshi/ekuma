@@ -33,9 +33,6 @@ type Format struct {
 	hourCycle string
 	pattern   string
 	items     []item
-	// A localized date pattern can lose the requested month width or add an era.
-	// Component-based intervals use the original request to select their patterns.
-	requestedSkeleton string
 	// numbers is the pattern's field-specific numbering override, if any.
 	numbers string
 }
@@ -195,12 +192,10 @@ func skeletonFor(c Components, hc string) string {
 // extension keywords apply, and the calendar cal, with the hour cycle hc.
 func NewFormat(l, cal, hc string, c Components) *Format {
 	g := generatorFor(l, cal)
-	skeleton := skeletonFor(c, hc)
-	p := g.bestPattern(skeleton, matchOptions{
+	p := g.bestPattern(skeletonFor(c, hc), matchOptions{
 		hourLength: true,
 	})
 	f := newFormat(l, cal, replaceHourCycle(p, hc))
-	f.requestedSkeleton = skeleton
 	f.numbers = f.patternNumbers(f.pattern)
 	return f
 }

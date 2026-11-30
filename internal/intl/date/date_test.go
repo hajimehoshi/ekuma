@@ -673,3 +673,133 @@ func TestNegativeYearsAndMinusSign(t *testing.T) {
 		t.Errorf("FormatSkeleton sv buddhist yyy (-5): got %q, want %q", got, want)
 	}
 }
+
+func TestFormatRangeResolvedPattern(t *testing.T) {
+	day := func(y, m, d int) int64 {
+		return time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC).UnixMilli()
+	}
+	joinRange := func(parts []date.RangePart) string {
+		var b strings.Builder
+		for _, p := range parts {
+			b.WriteString(p.Value)
+		}
+		return b.String()
+	}
+	for _, tc := range []struct {
+		locale string
+		cal    string
+		c      date.Components
+		x, y   int64
+		want   string
+	}{
+		{
+			locale: "en-US",
+			cal:    "gregory",
+			c:      date.Components{Month: "2-digit"},
+			x:      day(2024, 1, 5),
+			y:      day(2024, 2, 9),
+			want:   "01 – 02",
+		},
+		{
+			locale: "en-US",
+			cal:    "gregory",
+			c:      date.Components{Month: "2-digit"},
+			x:      day(2024, 1, 5),
+			y:      day(2025, 3, 9),
+			want:   "01 – 03",
+		},
+		{
+			locale: "de-DE",
+			cal:    "gregory",
+			c:      date.Components{Month: "numeric"},
+			x:      day(2024, 1, 5),
+			y:      day(2024, 2, 9),
+			want:   "1\u2009–\u20092",
+		},
+		{
+			locale: "de-DE",
+			cal:    "gregory",
+			c:      date.Components{Month: "short"},
+			x:      day(2024, 1, 5),
+			y:      day(2024, 2, 9),
+			want:   "Jan\u2009–\u2009Feb",
+		},
+		{
+			locale: "fi-FI",
+			cal:    "gregory",
+			c:      date.Components{Month: "short"},
+			x:      day(2024, 1, 5),
+			y:      day(2024, 3, 9),
+			want:   "tammi–maalis",
+		},
+		{
+			locale: "cs-CZ",
+			cal:    "gregory",
+			c:      date.Components{Month: "long"},
+			x:      day(2024, 1, 5),
+			y:      day(2025, 3, 9),
+			want:   "leden\u2009–\u2009březen",
+		},
+		{
+			locale: "th-TH",
+			cal:    "buddhist",
+			c:      date.Components{Year: "numeric"},
+			x:      day(2020, 1, 15),
+			y:      day(2024, 3, 20),
+			want:   "พ.ศ. 2563–2567",
+		},
+		{
+			locale: "he-IL",
+			cal:    "japanese",
+			c:      date.Components{Year: "numeric"},
+			x:      day(2020, 1, 15),
+			y:      day(2024, 3, 20),
+			want:   "Reiwa 2–6",
+		},
+		{
+			locale: "ja-JP",
+			cal:    "buddhist",
+			c:      date.Components{Year: "numeric"},
+			x:      day(2020, 1, 15),
+			y:      day(2024, 3, 20),
+			want:   "仏暦2563年～2567年",
+		},
+		{
+			locale: "en-US",
+			cal:    "japanese",
+			c:      date.Components{Year: "numeric", Month: "numeric", Day: "numeric"},
+			x:      day(2020, 1, 15),
+			y:      day(2024, 3, 20),
+			want:   "1/15/2 – 3/20/6 R",
+		},
+		{
+			locale: "zh-CN",
+			cal:    "gregory",
+			c:      date.Components{Month: "long", Day: "numeric"},
+			x:      day(2024, 1, 5),
+			y:      day(2025, 3, 9),
+			want:   "2024/1/5 – 2025/3/9",
+		},
+		{
+			locale: "ja-JP",
+			cal:    "gregory",
+			c:      date.Components{Month: "narrow", Day: "numeric"},
+			x:      day(2024, 1, 5),
+			y:      day(2025, 3, 9),
+			want:   "2024/01/05～2025/03/09",
+		},
+		{
+			locale: "zh-CN",
+			cal:    "gregory",
+			c:      date.Components{Month: "narrow", Day: "numeric"},
+			x:      day(2024, 1, 5),
+			y:      day(2025, 3, 9),
+			want:   "2024/1/5 – 2025/3/9",
+		},
+	} {
+		f := date.NewFormat(tc.locale, tc.cal, "h23", tc.c)
+		if got := joinRange(date.NewFormatter(f, "latn", temporal.UTC).FormatRange(tc.x, tc.y, false)); got != tc.want {
+			t.Errorf("%s %s %+v: got %q, want %q", tc.locale, tc.cal, tc.c, got, tc.want)
+		}
+	}
+}

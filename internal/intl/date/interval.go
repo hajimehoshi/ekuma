@@ -743,7 +743,7 @@ func (fm *Formatter) rangeFormat() *rangeFormat {
 		if hc := fm.f.hourCycle; hc != "" {
 			l = withKeyword(l, "hc", hc)
 		}
-		fm.ranges = newRangeFormat(generatorFor(l, fm.f.calendar), fm.f.rangeSkeleton())
+		fm.ranges = newRangeFormat(generatorFor(l, fm.f.calendar), newSkeletonItems(fm.f.items).String())
 	}
 	return fm.ranges
 }
