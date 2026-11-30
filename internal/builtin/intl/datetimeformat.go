@@ -52,10 +52,11 @@ func DateTimeZoneName(cx *engine.ExecutionContext, tz datetime.TimeZone, t, offs
 // calendarsOf returns the calendars that DateTimeFormat supports for the available locale l,
 // its default first.
 func calendarsOf(l string) []string {
-	t, _ := locale.Parse(l)
 	def := "gregory"
-	if cals := locale.CalendarsOf(t); len(cals) > 0 {
-		def = cals[0]
+	if t, ok := locale.Parse(l); ok {
+		if cals := locale.CalendarsOf(t); len(cals) > 0 {
+			def = cals[0]
+		}
 	}
 	// "islamic" stands for "islamic-tbla".
 	return append(append([]string{def}, locale.Calendars...), "islamic")

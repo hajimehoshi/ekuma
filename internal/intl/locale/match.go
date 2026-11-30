@@ -207,7 +207,10 @@ type likelyIndex map[string]*languageLocales
 var paradigmLocales = sync.OnceValue(func() map[string]bool {
 	locales := map[string]bool{}
 	for i := range cldr.ParadigmLocales.Len() {
-		t, _ := Parse(cldr.ParadigmLocales.At(i))
+		t, ok := Parse(cldr.ParadigmLocales.At(i))
+		if !ok {
+			continue
+		}
 		max, _ := AddLikelySubtags(t.LanguageID)
 		locales[max.String()] = true
 	}
@@ -280,22 +283,23 @@ func (index likelyIndex) matchLanguage(want LanguageID, explicit subtagMask, lan
 	bestDistance := cldr.DefaultScriptDistance
 	var best regionalLocale
 	if prefix != "" {
-		p, _ := Parse(prefix)
-		have, ok := AddLikelySubtags(p.LanguageID)
-		if ok && have.Language == language {
-			candidate := scriptRegion{
-				script: have.Script,
-				region: have.Region,
-			}
-			distance := candidate.distance(want, language)
-			if distance == 0 {
-				equivalentPrefix = localeForm{
-					name:     prefix,
-					explicit: explicitSubtags(p.LanguageID),
+		if p, ok := Parse(prefix); ok {
+			have, ok := AddLikelySubtags(p.LanguageID)
+			if ok && have.Language == language {
+				candidate := scriptRegion{
+					script: have.Script,
+					region: have.Region,
 				}
-			} else if distance < bestDistance {
-				best = newRegionalLocale(prefix, have)
-				bestDistance = distance
+				distance := candidate.distance(want, language)
+				if distance == 0 {
+					equivalentPrefix = localeForm{
+						name:     prefix,
+						explicit: explicitSubtags(p.LanguageID),
+					}
+				} else if distance < bestDistance {
+					best = newRegionalLocale(prefix, have)
+					bestDistance = distance
+				}
 			}
 		}
 	}
@@ -404,7 +408,10 @@ func (m Matcher) Match(requested []string, defaultLocale string, bestFit bool) (
 	if best != "" {
 		return best, request
 	}
-	t, _ := Parse(defaultLocale)
+	t, ok := Parse(defaultLocale)
+	if !ok {
+		return defaultLocale, Tag{Language: "und"}
+	}
 	return defaultLocale, t
 }
 
@@ -498,8 +505,11 @@ func LookupField(m cldr.Map, l, key string) (string, bool) {
 		if !ok {
 			continue
 		}
-		if v, ok := cldr.Field(r, key); ok {
+		switch v, st := cldr.Field(r, key); st {
+		case cldr.FieldPresent:
 			return v, true
+		case cldr.FieldBlocked:
+			return "", false
 		}
 	}
 	return "", false

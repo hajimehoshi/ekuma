@@ -6,8 +6,11 @@ package cldr_test
 import (
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"sync"
 	"testing"
+
+	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
 
 func TestRecords(t *testing.T) {
@@ -51,4 +54,27 @@ func TestRecordsConcurrently(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestFieldThreeStateLookup(t *testing.T) {
+	rec := "\x1epresent\x1fhello\x1eblocked\x1f" + cldr.Absent + "\x1eempty\x1f"
+	if v, st := cldr.Field(rec, "present"); st != cldr.FieldPresent || v != "hello" {
+		t.Errorf("Field(present) = (%q, %v), want (hello, FieldPresent)", v, st)
+	}
+	if v, st := cldr.Field(rec, "blocked"); st != cldr.FieldBlocked || v != "" {
+		t.Errorf("Field(blocked) = (%q, %v), want (\"\", FieldBlocked)", v, st)
+	}
+	if v, st := cldr.Field(rec, "empty"); st != cldr.FieldPresent || v != "" {
+		t.Errorf("Field(empty) = (%q, %v), want (\"\", FieldPresent)", v, st)
+	}
+	if v, st := cldr.Field(rec, "missing"); st != cldr.FieldMissing || v != "" {
+		t.Errorf("Field(missing) = (%q, %v), want (\"\", FieldMissing)", v, st)
+	}
+
+	got := maps.Collect(cldr.RecordFields(rec))
+	if got["present"] != (cldr.FieldValue{Value: "hello"}) ||
+		got["blocked"] != (cldr.FieldValue{Blocked: true}) ||
+		got["empty"] != (cldr.FieldValue{Value: ""}) {
+		t.Errorf("RecordFields = %+v", got)
+	}
 }

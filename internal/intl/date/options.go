@@ -5,7 +5,17 @@ package date
 
 import (
 	"strings"
+
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 )
+
+// parseLocale parses l as a BCP 47 locale tag, falling back to "und" if invalid.
+func parseLocale(l string) locale.Tag {
+	if t, ok := locale.Parse(l); ok {
+		return t
+	}
+	return locale.Tag{Language: "und"}
+}
 
 // Components are the date and time components of a format, with the values of the options
 // of Intl.DateTimeFormat. An empty string or a zero FractionalSecondDigits is an absent
@@ -26,13 +36,12 @@ type Components struct {
 
 // Format is a pattern for formatting dates and times in a locale and a calendar.
 type Format struct {
-	// locale is the available locale, with its Unicode extension keywords.
-	locale   string
+	// tag is the parsed available locale, with its Unicode extension keywords.
+	tag      locale.Tag
 	calendar string
 	// hourCycle is the hour cycle of the pattern, or empty when it has no hour.
 	hourCycle string
-	pattern   string
-	items     []item
+	items     pattern
 	// numbers is the pattern's field-specific numbering override, if any.
 	numbers string
 }
@@ -45,9 +54,9 @@ var hourLetters = map[string]byte{
 	"h24": 'k',
 }
 
-// hourCycleOf returns the hour cycle of the first hour field of the pattern p, or an empty
-// string when p has none.
-func hourCycleOf(items []item) string {
+// hourCycleOf returns the hour cycle of the first hour field of the pattern items, or an empty
+// string when it has none.
+func hourCycleOf(items pattern) string {
 	for _, it := range items {
 		switch it.ch {
 		case 'K':
@@ -65,35 +74,27 @@ func hourCycleOf(items []item) string {
 
 // replaceHourCycle replaces the hour letters of the pattern p with that of the hour cycle hc,
 // putting a space between a day and an hour that follows it immediately.
-func replaceHourCycle(p, hc string) string {
+func replaceHourCycle(p pattern, hc string) pattern {
 	c, ok := hourLetters[hc]
 	if !ok {
 		return p
 	}
-	var b strings.Builder
-	replace := true
+	out := make(pattern, 0, len(p))
 	var last byte
-	for i := 0; i < len(p); i++ {
-		ch := p[i]
-		switch ch {
-		case '\'':
-			replace = !replace
-			b.WriteByte(ch)
+	for _, it := range p {
+		switch it.ch {
 		case 'H', 'h', 'K', 'k':
-			if replace && last == 'd' {
-				b.WriteByte(' ')
+			if last == 'd' {
+				out = appendItem(out, item{lit: " "})
 			}
-			if replace {
-				b.WriteByte(c)
-			} else {
-				b.WriteByte(ch)
-			}
+			it.ch = c
+			out = appendItem(out, it)
 		default:
-			b.WriteByte(ch)
+			out = appendItem(out, it)
 		}
-		last = ch
+		last = it.ch
 	}
-	return b.String()
+	return out
 }
 
 // skeletonFor returns the skeleton for the components c with the hour cycle hc.
@@ -191,32 +192,32 @@ func skeletonFor(c Components, hc string) string {
 // NewFormat returns the format for the components c in the available locale l, whose Unicode
 // extension keywords apply, and the calendar cal, with the hour cycle hc.
 func NewFormat(l, cal, hc string, c Components) *Format {
-	g := generatorFor(l, cal)
+	return newFormatForTag(parseLocale(l), cal, hc, c)
+}
+
+func newFormatForTag(t locale.Tag, cal, hc string, c Components) *Format {
+	g := generatorFor(t, cal)
 	p := g.bestPattern(skeletonFor(c, hc), matchOptions{
 		hourLength: true,
 	})
-	f := newFormat(l, cal, replaceHourCycle(p, hc))
-	f.numbers = f.patternNumbers(f.pattern)
+	f := newFormat(t, cal, replaceHourCycle(p, hc))
+	f.numbers = f.patternNumbers(f.items)
 	return f
 }
 
 // patternNumbers returns the numbering override for a component or interval pattern.
-func (f *Format) patternNumbers(p string) string {
-	if f.calendar == "japanese" && strings.ContainsRune(p, '年') {
-		if lang, _, _ := strings.Cut(f.locale, "-"); lang == "ja" {
-			return "y=jpanyear"
-		}
+func (f *Format) patternNumbers(p pattern) string {
+	if f.calendar == "japanese" && f.tag.Language == "ja" && p.hasLiteralRune('年') {
+		return "y=jpanyear"
 	}
 	return ""
 }
 
-func newFormat(l, cal, p string) *Format {
-	items := parsePattern(p)
+func newFormat(t locale.Tag, cal string, items pattern) *Format {
 	return &Format{
-		locale:    l,
+		tag:       t,
 		calendar:  cal,
 		hourCycle: hourCycleOf(items),
-		pattern:   p,
 		items:     items,
 	}
 }
@@ -238,9 +239,10 @@ func styleLetter(s string) string {
 // timeStyle, either of which may be empty, in the available locale l and the calendar cal,
 // with the hour cycle hc.
 func NewStyleFormat(l, cal, hc, dateStyle, timeStyle string) *Format {
-	g := generatorFor(l, cal)
+	t := parseLocale(l)
+	g := generatorFor(t, cal)
 	d := g.data
-	var p string
+	var p pattern
 	switch {
 	case dateStyle != "" && timeStyle != "":
 		dp, _ := d.calendar("F" + styleLetter(dateStyle))
@@ -249,14 +251,16 @@ func NewStyleFormat(l, cal, hc, dateStyle, timeStyle string) *Format {
 		if !ok {
 			glue, _ = d.calendar("C" + styleLetter(dateStyle))
 		}
-		p = formatPattern(glue, tp, dp)
+		p = substituteMessage(glue, parsePattern(tp), parsePattern(dp))
 	case dateStyle != "":
-		p, _ = d.calendar("F" + styleLetter(dateStyle))
+		raw, _ := d.calendar("F" + styleLetter(dateStyle))
+		p = parsePattern(raw)
 	default:
-		p, _ = d.calendar("T" + styleLetter(timeStyle))
+		raw, _ := d.calendar("T" + styleLetter(timeStyle))
+		p = parsePattern(raw)
 	}
-	if timeStyle != "" && hourCycleOf(parsePattern(p)) != hc {
-		s := newSkeleton(p).String()
+	if timeStyle != "" && hourCycleOf(p) != hc {
+		s := newSkeletonItems(p).String()
 		c := hourLetters[hc]
 		var b strings.Builder
 		for i := range len(s) {
@@ -272,7 +276,7 @@ func NewStyleFormat(l, cal, hc, dateStyle, timeStyle string) *Format {
 			hourLength: true,
 		}), hc)
 	}
-	f := newFormat(l, cal, p)
+	f := newFormat(t, cal, p)
 	if dateStyle != "" {
 		f.numbers, _ = d.calendar("N" + styleLetter(dateStyle))
 	}
@@ -281,7 +285,7 @@ func NewStyleFormat(l, cal, hc, dateStyle, timeStyle string) *Format {
 
 // Pattern returns the pattern of f.
 func (f *Format) Pattern() string {
-	return f.pattern
+	return f.items.String()
 }
 
 // Components returns the components of f.

@@ -17,7 +17,7 @@ import (
 type genPattern struct {
 	skel    *skeleton
 	base    string
-	pattern string
+	pattern pattern
 	// specified is the skeleton that the pattern was given with, or nil when the skeleton
 	// is that of the pattern.
 	specified *skeleton
@@ -40,6 +40,16 @@ type generator struct {
 	fieldNames [fieldCount]string
 	// decimal is the decimal separator.
 	decimal string
+	// intervals is the lazily loaded interval formats of the locale and calendar.
+	intervalsOnce sync.Once
+	intervals     *intervalInfo
+}
+
+func (g *generator) intervalInfo() *intervalInfo {
+	g.intervalsOnce.Do(func() {
+		g.intervals = newIntervalInfo(g.data)
+	})
+	return g.intervals
 }
 
 // generatorKey is the key of the cache of generators.
@@ -52,19 +62,19 @@ var (
 	generators   = map[generatorKey]*generator{}
 )
 
-// generatorFor returns the generator of the available locale l, whose Unicode extension
+// generatorFor returns the generator of the available locale tag t, whose Unicode extension
 // keywords other than "hc", "rg" and "nu" are ignored, for the calendar cal.
-func generatorFor(l, cal string) *generator {
+func generatorFor(t locale.Tag, cal string) *generator {
 	generatorsMu.Lock()
 	defer generatorsMu.Unlock()
 	k := generatorKey{
-		locale:   l,
+		locale:   t.String(),
 		calendar: cal,
 	}
 	if g, ok := generators[k]; ok {
 		return g
 	}
-	g := newGenerator(l, cal)
+	g := newGenerator(t, cal)
 	generators[k] = g
 	return g
 }
@@ -82,8 +92,7 @@ var (
 // styleLetters are the letters of the records for the styles from full to short.
 var styleLetters = [4]string{"f", "l", "m", "s"}
 
-func newGenerator(l, cal string) *generator {
-	t, _ := locale.Parse(l)
+func newGenerator(t locale.Tag, cal string) *generator {
 	d := newLocaleData(t.BaseName(), cal)
 	g := &generator{
 		data: d,
@@ -156,11 +165,12 @@ func newGenerator(l, cal string) *generator {
 // empty. A pattern whose skeleton the generator already has replaces it only when override
 // is true.
 func (g *generator) add(p, skel string, override bool) {
+	parsed := parsePattern(p)
 	var s *skeleton
 	if skel != "" {
 		s = newSkeleton(skel)
 	} else {
-		s = newSkeleton(p)
+		s = newSkeletonItems(parsed)
 	}
 	base := s.base()
 	for _, e := range g.patterns {
@@ -176,7 +186,7 @@ func (g *generator) add(p, skel string, override bool) {
 			if !override || (skel != "" && e.specified != nil) {
 				return
 			}
-			e.pattern = p
+			e.pattern = parsed
 			if skel != "" {
 				e.specified = s
 			} else {
@@ -188,7 +198,7 @@ func (g *generator) add(p, skel string, override bool) {
 	e := &genPattern{
 		skel:    s,
 		base:    base,
-		pattern: p,
+		pattern: parsed,
 	}
 	if skel != "" {
 		e.specified = s
@@ -224,28 +234,17 @@ func (g *generator) bestRaw(req *skeleton, mask int, info *distanceInfo) *genPat
 
 // mapHourLetters replaces the hour letters "j", "C" and "J" of the skeleton s, and reports
 // whether s has "J".
-func (g *generator) mapHourLetters(s string) (string, bool) {
-	var b strings.Builder
+func (g *generator) mapHourLetters(s string) (pattern, bool) {
+	items := parsePattern(s)
+	out := make(pattern, 0, len(items))
 	usesJ := false
-	inQuote := false
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '\'' {
-			inQuote = !inQuote
-			b.WriteByte(c)
+	for _, it := range items {
+		if it.ch == 0 {
 			continue
 		}
-		if inQuote {
-			b.WriteByte(c)
-			continue
-		}
-		switch c {
+		switch it.ch {
 		case 'j', 'C':
-			extra := 0
-			for i+1 < len(s) && s[i+1] == c {
-				extra++
-				i++
-			}
+			extra := it.n - 1
 			hourLen := 1 + extra&1
 			periodLen := 1
 			if extra >= 2 {
@@ -253,7 +252,7 @@ func (g *generator) mapHourLetters(s string) (string, bool) {
 			}
 			hour := byte('h')
 			period := byte('a')
-			if c == 'j' {
+			if it.ch == 'j' {
 				hour = g.defaultHour
 			} else {
 				best := g.allowedHours[0]
@@ -275,27 +274,25 @@ func (g *generator) mapHourLetters(s string) (string, bool) {
 			if hour == 'H' || hour == 'k' {
 				periodLen = 0
 			}
-			for range periodLen {
-				b.WriteByte(period)
+			if periodLen > 0 {
+				out = append(out, item{ch: period, n: periodLen})
 			}
-			for range hourLen {
-				b.WriteByte(hour)
-			}
+			out = append(out, item{ch: hour, n: hourLen})
 		case 'J':
-			b.WriteByte('H')
+			out = append(out, item{ch: 'H', n: it.n})
 			usesJ = true
 		default:
-			b.WriteByte(c)
+			out = append(out, it)
 		}
 	}
-	return b.String(), usesJ
+	return out, usesJ
 }
 
 // PatternForSkeleton returns the locale's pattern for an ICU skeleton, optionally matching the requested hour width.
 func PatternForSkeleton(l, cal, skeleton string, matchHourWidth bool) string {
-	return generatorFor(l, cal).bestPattern(skeleton, matchOptions{
+	return generatorFor(parseLocale(l), cal).bestPattern(skeleton, matchOptions{
 		hourLength: matchHourWidth,
-	})
+	}).String()
 }
 
 // matchOptions are the options of the adjustment of field lengths.
@@ -305,9 +302,9 @@ type matchOptions struct {
 }
 
 // bestPattern returns the pattern for the skeleton s.
-func (g *generator) bestPattern(s string, opts matchOptions) string {
+func (g *generator) bestPattern(s string, opts matchOptions) pattern {
 	mapped, usesJ := g.mapHourLetters(s)
-	req := newSkeleton(mapped)
+	req := newSkeletonItems(mapped)
 	var info distanceInfo
 	best := g.bestRaw(req, -1, &info)
 	if info.missing == 0 && info.extra == 0 {
@@ -316,10 +313,10 @@ func (g *generator) bestPattern(s string, opts matchOptions) string {
 	needed := req.fieldMask()
 	datePattern := g.bestAppending(req, needed&dateFieldMask, usesJ, opts)
 	timePattern := g.bestAppending(req, needed&timeFieldMask, usesJ, opts)
-	if datePattern == "" {
+	if len(datePattern) == 0 {
 		return timePattern
 	}
-	if timePattern == "" {
+	if len(timePattern) == 0 {
 		return datePattern
 	}
 	style := 3
@@ -333,7 +330,7 @@ func (g *generator) bestPattern(s string, opts matchOptions) string {
 	case 3:
 		style = 2
 	}
-	return formatPattern(g.dateTime[style], timePattern, datePattern)
+	return substituteMessage(g.dateTime[style], timePattern, datePattern)
 }
 
 // Masks of the seconds and fractional seconds fields.
@@ -344,9 +341,9 @@ const (
 
 // bestAppending returns the pattern for the fields of mask of req, appending the fields that
 // no pattern has.
-func (g *generator) bestAppending(req *skeleton, mask int, usesJ bool, opts matchOptions) string {
+func (g *generator) bestAppending(req *skeleton, mask int, usesJ bool, opts matchOptions) pattern {
 	if mask == 0 {
-		return ""
+		return nil
 	}
 	var info distanceInfo
 	e := g.bestRaw(req, mask, &info)
@@ -374,7 +371,7 @@ func (g *generator) bestAppending(req *skeleton, mask int, usesJ bool, opts matc
 			if format == "" {
 				format = "{0} ├{2}: {1}┤"
 			}
-			result = formatPattern(format, result, tmp, quoteLiteral(g.fieldNames[top]))
+			result = substituteMessage(format, result, tmp, pattern{{lit: g.fieldNames[top]}})
 		}
 		last = info.missing
 	}
@@ -384,28 +381,31 @@ func (g *generator) bestAppending(req *skeleton, mask int, usesJ bool, opts matc
 // adjust adjusts the field letters and lengths of the pattern p, found for the request req,
 // to those of req. specified is the skeleton that p was given with, or nil. fixFractional
 // appends the fractional seconds of req to the seconds.
-func (g *generator) adjust(p string, specified, req *skeleton, usesJ, fixFractional bool, opts matchOptions) string {
-	items := parsePattern(p)
-	for i, it := range items {
+func (g *generator) adjust(p pattern, specified, req *skeleton, usesJ, fixFractional bool, opts matchOptions) pattern {
+	out := make(pattern, 0, len(p))
+	for _, it := range p {
 		if it.ch == 0 {
+			out = appendItem(out, it)
 			continue
 		}
 		ci := canonicalIndex(it.ch, it.n)
 		if ci < 0 {
+			out = appendItem(out, it)
 			continue
 		}
 		row := fieldTypes[ci]
 		f := row.field
 		if fixFractional && f == fieldSecond {
-			var s strings.Builder
-			s.WriteString(patternString([]item{it}) + quoteLiteral(g.decimal))
-			for range req.lens[fieldFractionalSecond] {
-				s.WriteString(string(req.chars[fieldFractionalSecond]))
-			}
-			items[i] = item{lit: "\x00" + s.String()}
+			out = appendItem(out, it)
+			out = appendItem(out, item{lit: g.decimal})
+			out = appendItem(out, item{
+				ch: req.chars[fieldFractionalSecond],
+				n:  req.lens[fieldFractionalSecond],
+			})
 			continue
 		}
 		if req.types[f] == 0 {
+			out = appendItem(out, it)
 			continue
 		}
 		reqChar := req.chars[f]
@@ -446,18 +446,10 @@ func (g *generator) adjust(p string, specified, req *skeleton, usesJ, fixFractio
 				c = 'h'
 			}
 		}
-		items[i] = item{
+		out = appendItem(out, item{
 			ch: c,
 			n:  adjLen,
-		}
+		})
 	}
-	var b strings.Builder
-	for _, it := range items {
-		if s, ok := strings.CutPrefix(it.lit, "\x00"); ok {
-			b.WriteString(s)
-			continue
-		}
-		b.WriteString(patternString([]item{it}))
-	}
-	return b.String()
+	return out
 }

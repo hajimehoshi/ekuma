@@ -70,18 +70,25 @@ func newLocaleData(l, cal string) *localeData {
 	}
 }
 
-// lookup returns the field key of the records in m for the locale.
-func (d *localeData) lookup(m cldr.Map, key string) (string, bool) {
+// lookupStatus returns the field key of the records in m for the locale and its three-state
+// status.
+func (d *localeData) lookupStatus(m cldr.Map, key string) (string, cldr.FieldStatus) {
 	for _, l := range d.chain {
 		r, ok := m.Lookup(l)
 		if !ok {
 			continue
 		}
-		if v, ok := cldr.Field(r, key); ok {
-			return v, true
+		if v, st := cldr.Field(r, key); st != cldr.FieldMissing {
+			return v, st
 		}
 	}
-	return "", false
+	return "", cldr.FieldMissing
+}
+
+// lookup returns the field key of the records in m for the locale.
+func (d *localeData) lookup(m cldr.Map, key string) (string, bool) {
+	v, st := d.lookupStatus(m, key)
+	return v, st == cldr.FieldPresent
 }
 
 // tables returns the calendar tables supplying the field key or prefix.
@@ -96,8 +103,11 @@ func (d *localeData) tables(key string) []cldr.Map {
 // calendar returns the field key of the calendar data.
 func (d *localeData) calendar(key string) (string, bool) {
 	for _, m := range d.tables(key) {
-		if v, ok := d.lookup(m, key); ok {
-			return v, v != cldr.Absent
+		switch v, st := d.lookupStatus(m, key); st {
+		case cldr.FieldPresent:
+			return v, true
+		case cldr.FieldBlocked:
+			return "", false
 		}
 	}
 	return "", false
@@ -107,26 +117,30 @@ func (d *localeData) calendar(key string) (string, bool) {
 // their keys without the prefix.
 func (d *localeData) calendarFields(prefix string) map[string]string {
 	out := map[string]string{}
+	var blocked map[string]bool
 	for _, m := range d.tables(prefix) {
 		for _, l := range d.chain {
 			r, ok := m.Lookup(l)
 			if !ok {
 				continue
 			}
-			for k, v := range cldr.Fields(r) {
+			for k, fv := range cldr.RecordFields(r) {
 				k, ok := strings.CutPrefix(k, prefix)
-				if !ok {
+				if !ok || blocked[k] {
 					continue
 				}
-				if _, ok := out[k]; !ok {
-					out[k] = v
+				if _, ok := out[k]; ok {
+					continue
+				}
+				if fv.Blocked {
+					if blocked == nil {
+						blocked = map[string]bool{}
+					}
+					blocked[k] = true
+				} else {
+					out[k] = fv.Value
 				}
 			}
-		}
-	}
-	for k, v := range out {
-		if v == cldr.Absent {
-			delete(out, k)
 		}
 	}
 	return out

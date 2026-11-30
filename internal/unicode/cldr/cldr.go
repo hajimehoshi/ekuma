@@ -181,15 +181,32 @@ func (b *blocks) inflate(j int, dict string) (string, error) {
 // the tables that it falls back to have one.
 const Absent = "\x00"
 
+// FieldStatus reports the result of looking up a field in a CLDR record.
+type FieldStatus uint8
+
+const (
+	// FieldMissing means the record does not contain the key; callers should continue inheritance.
+	FieldMissing FieldStatus = iota
+	// FieldBlocked means the record explicitly blocks inheritance of the key (encoded as [Absent]).
+	FieldBlocked
+	// FieldPresent means the record contains a concrete value for the key.
+	FieldPresent
+)
+
+// FieldValue is a field entry yielded by [RecordFields].
+type FieldValue struct {
+	Value   string
+	Blocked bool
+}
+
 // Field returns the value of the field key in record, a sequence of fields that each start
-// with U+001E and hold a key and a value separated by U+001F, and reports whether record
-// has the field.
-func Field(record, key string) (string, bool) {
+// with U+001E and hold a key and a value separated by U+001F, and its [FieldStatus].
+func Field(record, key string) (string, FieldStatus) {
 	i := 0
 	for {
 		j := strings.Index(record[i:], key)
 		if j < 0 {
-			return "", false
+			return "", FieldMissing
 		}
 		j += i
 		end := j + len(key)
@@ -198,9 +215,34 @@ func Field(record, key string) (string, bool) {
 			if k := strings.IndexByte(v, '\x1e'); k >= 0 {
 				v = v[:k]
 			}
-			return v, true
+			if v == Absent {
+				return "", FieldBlocked
+			}
+			return v, FieldPresent
 		}
 		i = j + 1
+	}
+}
+
+// RecordFields returns the keys and structured values of the fields of record, separating
+// blocked ([Absent]) fields from present values.
+func RecordFields(record string) iter.Seq2[string, FieldValue] {
+	return func(yield func(string, FieldValue) bool) {
+		for f := range strings.SplitSeq(record, "\x1e") {
+			k, v, ok := strings.Cut(f, "\x1f")
+			if !ok {
+				continue
+			}
+			var fv FieldValue
+			if v == Absent {
+				fv.Blocked = true
+			} else {
+				fv.Value = v
+			}
+			if !yield(k, fv) {
+				return
+			}
+		}
 	}
 }
 

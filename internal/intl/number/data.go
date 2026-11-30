@@ -37,8 +37,11 @@ func (d *localeData) lookup(m cldr.Map, key string) (string, bool) {
 		if !ok {
 			continue
 		}
-		if v, ok := cldr.Field(r, key); ok {
+		switch v, st := cldr.Field(r, key); st {
+		case cldr.FieldPresent:
 			return v, true
+		case cldr.FieldBlocked:
+			return "", false
 		}
 	}
 	return "", false

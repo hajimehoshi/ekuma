@@ -46,7 +46,10 @@ func lookupLikelySubtags(id LanguageID, key string) (LanguageID, bool) {
 	if !ok {
 		return id, false
 	}
-	t, _ := Parse(v)
+	t, ok := Parse(v)
+	if !ok {
+		return id, false
+	}
 	if id.Language == "und" {
 		id.Language = t.Language
 	}

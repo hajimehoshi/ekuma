@@ -83,10 +83,11 @@ func ResolveLocale(requested []string, defaultLocale string, bestFit bool, keys 
 		r.Values = append(r.Values, value)
 	}
 	if len(supported) > 0 {
-		t, _ := Parse(found)
-		t.HasUnicode = true
-		t.Keywords = supported
-		found = t.Canonicalize().String()
+		if t, ok := Parse(found); ok {
+			t.HasUnicode = true
+			t.Keywords = supported
+			found = t.Canonicalize().String()
+		}
 	}
 	r.Locale = found
 	return r

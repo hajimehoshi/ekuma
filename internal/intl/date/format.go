@@ -173,7 +173,7 @@ type Formatter struct {
 
 // NewFormatter returns a formatter of f with the numbering system nu in the time zone tz.
 func NewFormatter(f *Format, nu string, tz temporal.TimeZone) *Formatter {
-	t, _ := locale.Parse(f.locale)
+	t := f.tag
 	d := newLocaleData(t.BaseName(), f.calendar)
 	digits := number.DigitsOf(nu)
 	return &Formatter{
@@ -195,9 +195,9 @@ func NewFormatter(f *Format, nu string, tz temporal.TimeZone) *Formatter {
 // FormatSkeleton formats t (Unix milliseconds) with ICU's default skeleton
 // matching and the locale's original spacing.
 func FormatSkeleton(l, cal, nu, skeleton string, tz temporal.TimeZone, t int64) string {
-	l = withKeyword(l, "nu", nu)
-	p := PatternForSkeleton(l, cal, skeleton, false)
-	f := newFormat(l, cal, p)
+	tag := parseLocale(l).WithKeyword("nu", nu)
+	p := generatorFor(tag, cal).bestPattern(skeleton, matchOptions{})
+	f := newFormat(tag, cal, p)
 	f.numbers = f.patternNumbers(p)
 	return NewFormatter(f, nu, tz).FormatLocaleText(t)
 }
@@ -234,7 +234,7 @@ func (fm *Formatter) zoneAt(t int64, plain bool) zoneAt {
 	}
 }
 
-func (fm *Formatter) formatItems(items []item, t int64, plain bool, numbers string) []Part {
+func (fm *Formatter) formatItems(items pattern, t int64, plain bool, numbers string) []Part {
 	za := fm.zoneAt(t, plain)
 	lt := fm.localTime(t + za.offset)
 	hasMinute, hasSecond := false, false
@@ -267,6 +267,44 @@ func (fm *Formatter) formatItems(items []item, t int64, plain bool, numbers stri
 		parts = append(parts, Part{Type: typ, Value: v})
 	}
 	return parts
+}
+
+func (fm *Formatter) formatFieldParts(items pattern, t int64, plain bool, numbers string) []fieldPart {
+	za := fm.zoneAt(t, plain)
+	lt := fm.localTime(t + za.offset)
+	hasMinute, hasSecond := false, false
+	for _, it := range items {
+		switch it.ch {
+		case 'm':
+			hasMinute = true
+		case 's':
+			hasSecond = true
+		}
+	}
+	out := make([]fieldPart, 0, len(items))
+	lit := func(s string) {
+		if n := len(out); n > 0 && out[n-1].Type == "literal" {
+			out[n-1].Value += s
+			return
+		}
+		out = append(out, fieldPart{Type: "literal", Value: s})
+	}
+	for _, it := range items {
+		if it.ch == 0 {
+			lit(it.lit)
+			continue
+		}
+		typ, v := fm.field(it, lt, za, hasMinute, hasSecond, numbers)
+		if typ == "literal" {
+			lit(v)
+			continue
+		}
+		out = append(out, fieldPart{
+			Type: typ, Value: v,
+			letter: it.ch,
+		})
+	}
+	return out
 }
 
 // webCompatible returns s with the narrow no-break spaces that CLDR puts between times and
@@ -308,8 +346,7 @@ func (fm *Formatter) weekYear(t int64, weekday int) int64 {
 		_, y := temporal.EpochDaysToISODate(day).WeekOfYear()
 		return int64(y)
 	}
-	tag, _ := locale.Parse(fm.f.locale)
-	firstDay, minDays := locale.WeekRules(tag)
+	firstDay, minDays := locale.WeekRules(fm.f.tag)
 	// Count back from the last day of the week so that at least minDays
 	// of the first week fall in the new year.
 	daysSinceStart := (weekday - firstDay + 7) % 7

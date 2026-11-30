@@ -52,17 +52,17 @@ func calendarFieldOfLetter(c byte) int {
 type intervalPattern struct {
 	// first and second are the parts of the pattern that format the start and the end. An
 	// empty first means a fallback to the full pattern second.
-	first, second string
+	first, second pattern
 }
 
 func (p intervalPattern) isEmpty() bool {
-	return p.first == "" && p.second == ""
+	return len(p.first) == 0 && len(p.second) == 0
 }
 
 // intervalInfo is the interval formats of a locale.
 type intervalInfo struct {
 	// formats maps skeletons to their interval patterns by calendar field.
-	formats map[string]*[calCount]string
+	formats map[string]*[calCount]pattern
 	// skeletons are the skeletons of formats, sorted.
 	skeletons []string
 	fallback  string
@@ -70,18 +70,18 @@ type intervalInfo struct {
 
 func newIntervalInfo(d *localeData) *intervalInfo {
 	info := &intervalInfo{
-		formats: map[string]*[calCount]string{},
+		formats: map[string]*[calCount]pattern{},
 	}
 	fields := d.calendarFields("I")
 	lang, _, _ := strings.Cut(d.chain[0], "-")
 	for _, k := range sortedKeys(fields) {
-		pattern := fields[k]
+		raw := fields[k]
 		if lang == "en" {
 			// English date ranges use ordinary spaces around the en dash for web compatibility.
-			pattern = strings.ReplaceAll(pattern, "\u2009–\u2009", " – ")
+			raw = strings.ReplaceAll(raw, "\u2009–\u2009", " – ")
 		}
 		if k == "" {
-			info.fallback = pattern
+			info.fallback = raw
 			continue
 		}
 		skel, letter, ok := strings.Cut(k, "/")
@@ -94,12 +94,12 @@ func newIntervalInfo(d *localeData) *intervalInfo {
 		}
 		ps, ok := info.formats[skel]
 		if !ok {
-			ps = &[calCount]string{}
+			ps = &[calCount]pattern{}
 			info.formats[skel] = ps
 			info.skeletons = append(info.skeletons, skel)
 		}
-		if ps[f] == "" {
-			ps[f] = pattern
+		if len(ps[f]) == 0 {
+			ps[f] = parsePattern(raw)
 		}
 	}
 	if info.fallback == "" {
@@ -109,11 +109,11 @@ func newIntervalInfo(d *localeData) *intervalInfo {
 }
 
 // pattern returns the interval pattern of the skeleton for the calendar field.
-func (info *intervalInfo) pattern(skel string, field int) string {
+func (info *intervalInfo) pattern(skel string, field int) pattern {
 	if ps, ok := info.formats[skel]; ok {
 		return ps[field]
 	}
-	return ""
+	return nil
 }
 
 // skeletonWidths returns the number of each letter in the skeleton s.
@@ -186,12 +186,12 @@ type rangeFormat struct {
 	gen  *generator
 	info *intervalInfo
 	// full is the pattern for an entire endpoint.
-	full     string
+	full     pattern
 	patterns [calCount]intervalPattern
 	// datePattern and timePattern are the patterns of the date and time parts for a fallback
 	// that formats the date once, or empty.
-	datePattern string
-	timePattern string
+	datePattern pattern
+	timePattern pattern
 	// dateTime combines a date and a time.
 	dateTime string
 }
@@ -227,26 +227,19 @@ scan:
 		return s
 	}
 	converted := r.gen.bestPattern(string(hourChar), matchOptions{})
-	var letters strings.Builder
-	for _, it := range parsePattern(converted) {
-		if it.ch != 0 {
-			letters.WriteString(strings.Repeat(string(it.ch), it.n))
-		}
-	}
-	cp := letters.String()
 	h := byte('H')
 	switch {
-	case strings.Contains(cp, "h"):
+	case converted.hasField('h'):
 		h = 'h'
-	case strings.Contains(cp, "K"):
+	case converted.hasField('K'):
 		h = 'K'
-	case strings.Contains(cp, "k"):
+	case converted.hasField('k'):
 		h = 'k'
 	}
 	switch {
-	case strings.Contains(cp, "B"):
+	case converted.hasField('B'):
 		periodChar = 'B'
-	case strings.Contains(cp, "b"):
+	case converted.hasField('b'):
 		periodChar = 'b'
 	case periodChar == 0:
 		periodChar = 'a'
@@ -352,100 +345,58 @@ func splitSkeleton(s string) (date, normDate, time, normTime string) {
 }
 
 // splitInterval splits the interval pattern p at the first field whose letter repeats.
-func splitInterval(p string) intervalPattern {
+func splitInterval(p pattern) intervalPattern {
 	var seen [128]bool
-	inQuote := false
-	var prev byte
-	count := 0
-	found := false
-	i := 0
-	for ; i < len(p); i++ {
-		c := p[i]
-		if c != prev && count > 0 {
-			if !seen[prev] {
-				seen[prev] = true
-			} else {
-				found = true
-				break
-			}
-			count = 0
+	for i, it := range p {
+		if it.ch == 0 {
+			continue
 		}
-		if c == '\'' {
-			if i+1 < len(p) && p[i+1] == '\'' {
-				i++
-			} else {
-				inQuote = !inQuote
+		if seen[it.ch] {
+			return intervalPattern{
+				first:  p[:i],
+				second: p[i:],
 			}
-		} else if !inQuote && isLetter(c) {
-			prev = c
-			count++
 		}
+		seen[it.ch] = true
 	}
-	if count > 0 && !found && !seen[prev] {
-		count = 0
-	}
-	at := i - count
 	return intervalPattern{
-		first:  p[:at],
-		second: p[at:],
+		first: p,
 	}
 }
 
 // adjustWidths lengthens the fields of the interval pattern p, found for the skeleton best, to
 // those of the skeleton input.
-func adjustWidths(input, best, p string, diff int) string {
+func adjustWidths(input, best string, p pattern, diff int) pattern {
 	in := skeletonWidths(input)
 	bw := skeletonWidths(best)
+	out := p.clone()
 	if diff == 2 {
-		p = replaceUnquotedFields(p, input)
+		out = replaceUnquotedFields(out, input)
 	}
-	if strings.Contains(p, "a") && bw['a'] == 0 {
+	if out.hasField('a') && bw['a'] == 0 {
 		bw['a'] = 1
 	}
-	if strings.Contains(p, "b") && bw['b'] == 0 {
+	if out.hasField('b') && bw['b'] == 0 {
 		bw['b'] = 1
 	}
-	var b strings.Builder
-	inQuote := false
-	var prev byte
-	count := 0
-	flush := func() {
-		sc := prev
+	for i, it := range out {
+		if it.ch == 0 {
+			continue
+		}
+		sc := it.ch
 		if sc == 'L' {
 			sc = 'M'
 		}
-		if n, w := bw[sc], in[sc]; n == count && w > n {
-			b.WriteString(strings.Repeat(string(prev), w-n))
-		}
-		count = 0
-	}
-	for i := 0; i < len(p); i++ {
-		c := p[i]
-		if c != prev && count > 0 {
-			flush()
-		}
-		b.WriteByte(c)
-		if c == '\'' {
-			if i+1 < len(p) && p[i+1] == '\'' {
-				i++
-				b.WriteByte('\'')
-			} else {
-				inQuote = !inQuote
-			}
-		} else if !inQuote && isLetter(c) {
-			prev = c
-			count++
+		if n, w := bw[sc], in[sc]; n == it.n && w > n {
+			out[i].n = w
 		}
 	}
-	if count > 0 {
-		flush()
-	}
-	return b.String()
+	return out
 }
 
-// replaceUnquotedFields replaces unquoted field letters in p when diff == 2 and input requests
-// the corresponding replacement letter.
-func replaceUnquotedFields(p, input string) string {
+// replaceUnquotedFields replaces field letters in p when diff == 2 and input requests the
+// corresponding replacement letter.
+func replaceUnquotedFields(p pattern, input string) pattern {
 	var repl [128]byte
 	hasRepl := false
 	for _, r := range [][2]byte{{'z', 'v'}, {'K', 'h'}, {'k', 'H'}, {'b', 'a'}} {
@@ -457,33 +408,12 @@ func replaceUnquotedFields(p, input string) string {
 	if !hasRepl {
 		return p
 	}
-	var b strings.Builder
-	inQuote := false
-	copied := 0
-	for i := 0; i < len(p); i++ {
-		c := p[i]
-		if c == '\'' {
-			if i+1 < len(p) && p[i+1] == '\'' {
-				i++
-			} else {
-				inQuote = !inQuote
-			}
-			continue
-		}
-		if !inQuote && c < 128 && repl[c] != 0 {
-			if b.Cap() == 0 {
-				b.Grow(len(p))
-			}
-			b.WriteString(p[copied:i])
-			b.WriteByte(repl[c])
-			copied = i + 1
+	for i, it := range p {
+		if it.ch != 0 && repl[it.ch] != 0 {
+			p[i].ch = repl[it.ch]
 		}
 	}
-	if copied == 0 {
-		return p
-	}
-	b.WriteString(p[copied:])
-	return b.String()
+	return p
 }
 
 // fieldInSkeleton reports whether the skeleton s has the calendar field.
@@ -495,7 +425,7 @@ func fieldInSkeleton(field int, s string) bool {
 func newRangeFormat(g *generator, skeleton string) *rangeFormat {
 	r := &rangeFormat{
 		gen:  g,
-		info: newIntervalInfo(g.data),
+		info: g.intervalInfo(),
 	}
 	r.full = g.bestPattern(skeleton, matchOptions{})
 	skel := r.normalizeHours(skeleton)
@@ -534,10 +464,10 @@ func newRangeFormat(g *generator, skeleton string) *rangeFormat {
 		datePattern := g.bestPattern(date, matchOptions{})
 		for _, f := range []int{calAmPm, calHour, calMinute} {
 			ip := r.patterns[f]
-			if ip.first == "" {
+			if len(ip.first) == 0 {
 				continue
 			}
-			r.patterns[f] = splitInterval(formatPattern(r.dateTime, ip.first+ip.second, datePattern))
+			r.patterns[f] = splitInterval(substituteMessage(r.dateTime, appendItems(ip.first.clone(), ip.second), datePattern))
 		}
 	}
 	return r
@@ -581,8 +511,8 @@ func (r *rangeFormat) setSeparate(normDate, normTime, date, time string) bool {
 
 // isFieldIgnored reports whether the pattern p has no field smaller than or equal to the
 // calendar field.
-func isFieldIgnored(p string, field int) bool {
-	for _, it := range parsePattern(p) {
+func isFieldIgnored(p pattern, field int) bool {
+	for _, it := range p {
 		if it.ch == 0 {
 			continue
 		}
@@ -625,12 +555,12 @@ func calendarFieldOfPattern(c byte) int {
 func (r *rangeFormat) setInterval(field int, skel, best string, diff int, extend bool) (string, string, bool) {
 	p := r.info.pattern(best, field)
 	var extSkel, extBest string
-	if p == "" {
-		if isFieldIgnored(best, field) {
+	if len(p) == 0 {
+		if isFieldIgnored(parsePattern(best), field) {
 			return "", "", false
 		}
 		if field == calAmPm {
-			if p = r.info.pattern(best, calHour); p != "" {
+			if p = r.info.pattern(best, calHour); len(p) > 0 {
 				r.patterns[field] = splitInterval(adjustWidths(skel, best, p, diff))
 			}
 			return "", "", false
@@ -640,18 +570,18 @@ func (r *rangeFormat) setInterval(field int, skel, best string, diff int, extend
 			extSkel = letter + skel
 			extBest = letter + best
 			p = r.info.pattern(extBest, field)
-			if p == "" && diff == 0 {
+			if len(p) == 0 && diff == 0 {
 				if b, d := r.info.bestSkeleton(extBest); b != "" && d != -1 {
 					p = r.info.pattern(b, field)
 					best = b
 				}
 			}
-			if p != "" && best != extBest && r.info.pattern(extBest, field) != "" {
+			if len(p) > 0 && best != extBest && len(r.info.pattern(extBest, field)) > 0 {
 				best = extBest
 			}
 		}
 	}
-	if p != "" {
+	if len(p) > 0 {
 		r.patterns[field] = splitInterval(adjustWidths(skel, best, p, diff))
 	}
 	if extend && extSkel != "" {
@@ -727,7 +657,7 @@ func (fm *Formatter) FormatRange(x, y int64, plain bool) []RangePart {
 			return shared()
 		}
 		parts = fm.fallback(r, r.full, x, y, plain, field >= calAmPm)
-	case ip.first == "":
+	case len(ip.first) == 0:
 		parts = fm.fallback(r, ip.second, x, y, plain, field >= calAmPm)
 	default:
 		parts = fm.fieldParts(ip.first, x, plain)
@@ -739,66 +669,40 @@ func (fm *Formatter) FormatRange(x, y int64, plain bool) []RangePart {
 // rangeFormat returns the range format of the formatter.
 func (fm *Formatter) rangeFormat() *rangeFormat {
 	if fm.ranges == nil {
-		l := fm.f.locale
+		t := fm.f.tag
 		if hc := fm.f.hourCycle; hc != "" {
-			l = withKeyword(l, "hc", hc)
+			t = t.WithKeyword("hc", hc)
 		}
-		fm.ranges = newRangeFormat(generatorFor(l, fm.f.calendar), newSkeletonItems(fm.f.items).String())
+		fm.ranges = newRangeFormat(generatorFor(t, fm.f.calendar), newSkeletonItems(fm.f.items).String())
 	}
 	return fm.ranges
 }
 
-// withKeyword returns the language tag l with the Unicode extension keyword key set to value.
-func withKeyword(l, key, value string) string {
-	base, ext, ok := strings.Cut(l, "-u-")
-	if !ok {
-		return l + "-u-" + key + "-" + value
-	}
-	subtags := strings.Split(ext, "-")
-	var out []string
-	for i := 0; i < len(subtags); i++ {
-		if subtags[i] == key {
-			i++
-			for i < len(subtags) && len(subtags[i]) > 2 {
-				i++
-			}
-			i--
-			continue
-		}
-		out = append(out, subtags[i])
-	}
-	out = append(out, key, value)
-	return base + "-u-" + strings.Join(out, "-")
-}
-
 // fallback returns the parts of the range from x to y with the fallback pattern, formatting
 // the date once when both are on the same day.
-func (fm *Formatter) fallback(r *rangeFormat, full string, x, y int64, plain, sameDay bool) []fieldPart {
-	pattern := func(p string, z int64) []fieldPart {
-		return fm.fieldParts(p, z, plain)
-	}
-	formatRange := func(p string) []fieldPart {
+func (fm *Formatter) fallback(r *rangeFormat, full pattern, x, y int64, plain, sameDay bool) []fieldPart {
+	formatRange := func(p pattern) []fieldPart {
 		var out []fieldPart
 		for _, s := range splitMessage(r.info.fallback) {
 			switch s {
 			case "{0}":
-				out = append(out, pattern(p, x)...)
+				out = append(out, fm.fieldParts(p, x, plain)...)
 			case "{1}":
-				out = append(out, pattern(p, y)...)
+				out = append(out, fm.fieldParts(p, y, plain)...)
 			default:
 				out = append(out, fieldPart{Type: "literal", Value: s})
 			}
 		}
 		return out
 	}
-	if sameDay && r.datePattern != "" && r.timePattern != "" {
+	if sameDay && len(r.datePattern) > 0 && len(r.timePattern) > 0 {
 		var out []fieldPart
 		for _, s := range splitMessage(r.dateTime) {
 			switch s {
 			case "{0}":
 				out = append(out, formatRange(r.timePattern)...)
 			case "{1}":
-				out = append(out, pattern(r.datePattern, x)...)
+				out = append(out, fm.fieldParts(r.datePattern, x, plain)...)
 			default:
 				for _, it := range parsePattern(s) {
 					out = append(out, fieldPart{Type: "literal", Value: it.lit})
@@ -829,25 +733,8 @@ func splitMessage(p string) []string {
 }
 
 // fieldParts returns the parts of t formatted with the pattern p, with their letters.
-func (fm *Formatter) fieldParts(p string, t int64, plain bool) []fieldPart {
-	items := parsePattern(p)
-	var out []fieldPart
-	letters := []byte{}
-	for _, it := range items {
-		if it.ch != 0 {
-			letters = append(letters, it.ch)
-		}
-	}
-	li := 0
-	for _, part := range fm.formatItems(items, t, plain, fm.f.patternNumbers(p)) {
-		fp := fieldPart{Part: part}
-		if part.Type != "literal" {
-			fp.letter = letters[li]
-			li++
-		}
-		out = append(out, fp)
-	}
-	return out
+func (fm *Formatter) fieldParts(p pattern, t int64, plain bool) []fieldPart {
+	return fm.formatFieldParts(p, t, plain, fm.f.patternNumbers(p))
 }
 
 // mergeLiterals merges adjacent literal parts.

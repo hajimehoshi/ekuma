@@ -222,7 +222,7 @@ func (z *zoneFormatter) wrapGMT(s string) string {
 	if g == "" {
 		g = "GMT{0}"
 	}
-	return formatPattern(g, number.Transliterate(z.digits, s))
+	return formatMessage(g, number.Transliterate(z.digits, s))
 }
 
 // padUint returns n in decimal with at least w digits.
@@ -317,7 +317,7 @@ func (z *zoneFormatter) genericLocation(id string) string {
 	if loc == "" {
 		return ""
 	}
-	return formatPattern(z.name("r"), loc)
+	return formatMessage(z.name("r"), loc)
 }
 
 // goldenZone returns the zone that stands for the metazone mz in the region.
@@ -349,7 +349,7 @@ func (z *zoneFormatter) partialLocation(id, mz, mzName string) string {
 	if f == "" {
 		f = "{1} ({0})"
 	}
-	return formatPattern(f, loc, mzName)
+	return formatMessage(f, loc, mzName)
 }
 
 // genericNonLocation returns the generic name of the zone of za other than its location name,

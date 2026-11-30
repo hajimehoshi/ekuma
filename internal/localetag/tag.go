@@ -386,6 +386,68 @@ func (t Tag) WithoutUnicode() Tag {
 	return t
 }
 
+// WithKeyword returns t with the Unicode locale extension keyword key set to value, keeping
+// keywords sorted by key without mutating t's keyword slice.
+func (t Tag) WithKeyword(key, value string) Tag {
+	t.HasUnicode = true
+	kws := make([]Keyword, 0, len(t.Keywords)+1)
+	inserted := false
+	for _, k := range t.Keywords {
+		if k.Key == key {
+			if !inserted {
+				kws = append(kws, Keyword{Key: key, Value: value})
+				inserted = true
+			}
+			continue
+		}
+		if !inserted && key < k.Key {
+			kws = append(kws, Keyword{Key: key, Value: value})
+			inserted = true
+		}
+		kws = append(kws, k)
+	}
+	if !inserted {
+		kws = append(kws, Keyword{Key: key, Value: value})
+	}
+	t.Keywords = kws
+	return t
+}
+
+// WithoutKeyword returns t with the Unicode locale extension keyword key removed, preserving
+// all other Unicode locale extension keywords and attributes.
+func (t Tag) WithoutKeyword(key string) Tag {
+	if !t.HasUnicode || len(t.Keywords) == 0 {
+		return t
+	}
+	var kws []Keyword
+	found := false
+	for i, k := range t.Keywords {
+		if k.Key != key {
+			continue
+		}
+		if !found {
+			kws = append(kws, t.Keywords[:i]...)
+			found = true
+		}
+		continue
+	}
+	if !found {
+		return t
+	}
+	// Rebuild preserving order of all non-matching keywords.
+	kws = kws[:0]
+	for _, k := range t.Keywords {
+		if k.Key != key {
+			kws = append(kws, k)
+		}
+	}
+	t.Keywords = kws
+	if len(t.Keywords) == 0 && len(t.Attributes) == 0 {
+		t.HasUnicode = false
+	}
+	return t
+}
+
 // BaseName returns the unicode_language_id of t as a language tag.
 func (t Tag) BaseName() string {
 	return t.LanguageID.String()

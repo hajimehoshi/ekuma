@@ -10,8 +10,8 @@ import (
 // HourCycles returns the hour cycles of the locale tag l: its default, the one for 12-hour
 // clocks and the one for 24-hour clocks.
 func HourCycles(l string) (def, h12, h24 string) {
-	t, _ := locale.Parse(l)
-	def = locale.HourCyclesOf(t.WithoutUnicode())[0]
+	t := parseLocale(l)
+	def = locale.HourCyclesOf(t.WithoutKeyword("hc"))[0]
 	allowed, _ := allowedHours(t)
 	h12, h24 = "h12", "h23"
 	found12, found24 := false, false
@@ -204,7 +204,7 @@ func (f *Format) Adjust(hc string, allowed ...string) *Format {
 	if !conflict {
 		return f
 	}
-	return NewFormat(f.locale, f.calendar, hc, out)
+	return newFormatForTag(f.tag, f.calendar, hc, out)
 }
 
 // HasHour reports whether f has an hour.

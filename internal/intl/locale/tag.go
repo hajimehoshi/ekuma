@@ -36,6 +36,16 @@ func (t Tag) WithoutUnicode() Tag {
 	return Tag(localetag.Tag(t).WithoutUnicode())
 }
 
+// WithKeyword returns t with the Unicode locale extension keyword key set to value.
+func (t Tag) WithKeyword(key, value string) Tag {
+	return Tag(localetag.Tag(t).WithKeyword(key, value))
+}
+
+// WithoutKeyword returns t with the Unicode locale extension keyword key removed.
+func (t Tag) WithoutKeyword(key string) Tag {
+	return Tag(localetag.Tag(t).WithoutKeyword(key))
+}
+
 // BaseName returns t without its extensions or private use part.
 func (t Tag) BaseName() string {
 	return localetag.Tag(t).BaseName()
