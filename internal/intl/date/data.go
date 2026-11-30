@@ -152,27 +152,11 @@ func (d *localeData) numberSymbol(nu, key string) string {
 	return v
 }
 
-// region returns the region of the locale tag t, or the region of its likely subtags.
-func region(t locale.Tag) string {
-	if r, ok := t.Keyword("rg"); ok {
-		if reg, ok := locale.RegionOfSubdivision(r); ok {
-			return reg
-		}
-	}
-	if t.Region != "" {
-		return t.Region
-	}
-	if max, ok := locale.AddLikelySubtags(t.LanguageID); ok && max.Region != "" {
-		return max.Region
-	}
-	return "001"
-}
-
 // allowedHours returns the hour formats that the locale tag t allows, most preferred first,
 // and its preferred hour letter.
 func allowedHours(t locale.Tag) (allowed []string, preferred byte) {
 	lang := t.Language
-	r := region(t)
+	r := t.EffectiveRegion()
 	if t.Language == "" || t.Region == "" {
 		if max, ok := locale.AddLikelySubtags(t.LanguageID); ok {
 			lang = max.Language

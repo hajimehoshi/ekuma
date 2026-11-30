@@ -183,7 +183,7 @@ func NewFormatter(f *Format, nu string, tz temporal.TimeZone) *Formatter {
 		numberingSystem: nu,
 		zones: &zoneFormatter{
 			data:   d,
-			region: region(t),
+			region: t.EffectiveRegion(),
 			digits: digits,
 		},
 		tz:             tz,

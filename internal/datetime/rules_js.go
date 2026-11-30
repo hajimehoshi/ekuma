@@ -5,7 +5,6 @@ package datetime
 
 import (
 	"strings"
-	"sync"
 	"syscall/js"
 	"time"
 	_ "time/tzdata" // Supply zone rules on hosts without a zoneinfo filesystem.
@@ -49,43 +48,8 @@ func hostZoneID(name string) (id string) {
 	return v.String()
 }
 
-// loadedZone is a time zone that loadZone found, or not.
-type loadedZone struct {
-	id, primary string
-	zone        Zone
-	ok          bool
-}
-
-// loadedZones caches the time zones that loadZone found by the lower-case name, as the results
-// must not change while a program runs. Names that were not found are not cached, so that the
-// cache is bounded by the size of the time zone database.
-var loadedZones sync.Map
-
-func loadZone(name string) (string, string, Zone, bool) {
-	key := strings.ToLower(name)
-	if v, ok := loadedZones.Load(key); ok {
-		l := v.(loadedZone)
-		return l.id, l.primary, l.zone, l.ok
-	}
-	l := findZone(name)
-	if !l.ok {
-		return "", "", nil, false
-	}
-	v, _ := loadedZones.LoadOrStore(key, l)
-	l = v.(loadedZone)
-	return l.id, l.primary, l.zone, l.ok
-}
-
-// findZone looks name up in the time zones of the JavaScript host.
-func findZone(name string) loadedZone {
-	// The host resolves a name to its own primary identifier, which can be another name, so the
-	// identifier keeps the given name in the case of the database.
-	id, ok := zoneIDByLowerCase()[strings.ToLower(name)]
-	if !ok {
-		// Intl.DateTimeFormat also accepts names that are not time zone identifiers, such as
-		// Factory.
-		return loadedZone{}
-	}
+// findZone looks an allowlisted IANA identifier id up in the time zones of the JavaScript host.
+func findZone(id string) loadedZone {
 	primary := hostZoneID(id)
 	if primary == "" || primary == "Local" {
 		return loadedZone{}
@@ -107,27 +71,18 @@ func findZone(name string) loadedZone {
 	}
 }
 
-// zoneIDByLowerCase maps the lower-case form of each time zone identifier that the IANA time
-// zone database or the JavaScript host lists to the identifier.
-var zoneIDByLowerCase = sync.OnceValue(func() map[string]string {
-	m := map[string]string{}
-	for _, e := range zoneTab {
-		m[strings.ToLower(e.zone)] = e.zone
-	}
-	for link, zone := range zoneLinks {
-		m[strings.ToLower(link)] = link
-		m[strings.ToLower(zone)] = zone
-	}
+// addPlatformZoneIDs adds the time zone identifiers reported by the JavaScript host's
+// Intl.supportedValuesOf("timeZone") to ids.
+func addPlatformZoneIDs(ids map[string]string) {
 	intl := js.Global().Get("Intl")
 	if intl.Type() == js.TypeObject && intl.Get("supportedValuesOf").Type() == js.TypeFunction {
 		list := intl.Call("supportedValuesOf", "timeZone")
 		for i := range list.Length() {
 			id := list.Index(i).String()
-			m[strings.ToLower(id)] = id
+			ids[strings.ToLower(id)] = id
 		}
 	}
-	return m
-})
+}
 
 // localZoneName returns the IANA time zone identifier of time.Local, which is not the
 // zone of the host on GOOS=js.

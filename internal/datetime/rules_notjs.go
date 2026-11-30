@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -22,51 +21,9 @@ var zoneDirs = []string{
 	"/etc/zoneinfo/",
 }
 
-// loadedZone is a time zone that loadZone found, or not.
-type loadedZone struct {
-	id, primary string
-	zone        Zone
-	ok          bool
-}
+func addPlatformZoneIDs(ids map[string]string) {}
 
-// loadedZones caches the time zones that loadZone found by the lower-case name, as the results
-// must not change while a program runs. Names that were not found are not cached, so that the
-// cache is bounded by the size of the time zone database.
-var loadedZones sync.Map
-
-// zoneIDByLowerCase maps IANA zone and link names to their database spelling.
-var zoneIDByLowerCase = sync.OnceValue(func() map[string]string {
-	ids := map[string]string{}
-	for _, e := range zoneTab {
-		ids[strings.ToLower(e.zone)] = e.zone
-	}
-	for link, target := range zoneLinks {
-		ids[strings.ToLower(link)] = link
-		ids[strings.ToLower(target)] = target
-	}
-	return ids
-})
-
-func loadZone(name string) (string, string, Zone, bool) {
-	key := strings.ToLower(name)
-	if v, ok := loadedZones.Load(key); ok {
-		l := v.(loadedZone)
-		return l.id, l.primary, l.zone, l.ok
-	}
-	id, ok := zoneIDByLowerCase()[key]
-	if !ok {
-		return "", "", nil, false
-	}
-	l := findZone(id)
-	if !l.ok {
-		return "", "", nil, false
-	}
-	v, _ := loadedZones.LoadOrStore(key, l)
-	l = v.(loadedZone)
-	return l.id, l.primary, l.zone, l.ok
-}
-
-// findZone loads the rules for an IANA identifier in its database spelling.
+// findZone loads the rules for an allowlisted IANA identifier in its database spelling.
 func findZone(id string) loadedZone {
 	target, isLink := zoneLinks[id]
 	if !isLink {

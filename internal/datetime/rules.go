@@ -8,6 +8,7 @@ package datetime
 import (
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -86,6 +87,34 @@ func (z locationZone) Transition(sec int64, next bool) (int64, bool) {
 	return 0, false
 }
 
+// loadedZone is a time zone that loadZone found, or not.
+type loadedZone struct {
+	id, primary string
+	zone        Zone
+	ok          bool
+}
+
+// loadedZones caches the time zones that loadZone found by the lower-case name, as the results
+// must not change while a program runs. Names that were not found are not cached, so that the
+// cache is bounded by the size of the time zone database.
+var loadedZones sync.Map
+
+// zoneIDByLowerCase maps lower-case IANA zone and link names (plus any platform-listed extras)
+// to their database spelling. Keeping the allowlist check here ensures GOOS=js and non-JS
+// builds enforce the same canonical zone filter before consulting platform rules.
+var zoneIDByLowerCase = sync.OnceValue(func() map[string]string {
+	ids := map[string]string{}
+	for _, e := range zoneTab {
+		ids[strings.ToLower(e.zone)] = e.zone
+	}
+	for link, target := range zoneLinks {
+		ids[strings.ToLower(link)] = link
+		ids[strings.ToLower(target)] = target
+	}
+	addPlatformZoneIDs(ids)
+	return ids
+})
+
 // LoadZone returns the time zone that the IANA time zone identifier name stands for, matched
 // without regard to ASCII case, together with the identifier in the case of the time zone
 // database and the primary identifier that name is a link to. It reports false when the
@@ -94,7 +123,22 @@ func LoadZone(name string) (id, primary string, z Zone, ok bool) {
 	if !isZoneName(name) {
 		return "", "", nil, false
 	}
-	return loadZone(name)
+	key := strings.ToLower(name)
+	if v, ok := loadedZones.Load(key); ok {
+		l := v.(loadedZone)
+		return l.id, l.primary, l.zone, l.ok
+	}
+	canonicalID, ok := zoneIDByLowerCase()[key]
+	if !ok {
+		return "", "", nil, false
+	}
+	l := findZone(canonicalID)
+	if !l.ok {
+		return "", "", nil, false
+	}
+	v, _ := loadedZones.LoadOrStore(key, l)
+	l = v.(loadedZone)
+	return l.id, l.primary, l.zone, l.ok
 }
 
 // isZoneName reports whether name has the form of an identifier of the IANA time zone database:

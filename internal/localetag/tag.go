@@ -22,6 +22,16 @@ type LanguageID struct {
 	Variants []string
 }
 
+// HasExplicitScript reports whether id carries a concrete script subtag (not empty or "Zzzz").
+func (id LanguageID) HasExplicitScript() bool {
+	return id.Script != "" && id.Script != "Zzzz"
+}
+
+// HasExplicitRegion reports whether id carries a concrete region subtag (not empty or "ZZ").
+func (id LanguageID) HasExplicitRegion() bool {
+	return id.Region != "" && id.Region != "ZZ"
+}
+
 // Keyword is a key of a Unicode locale extension with its value.
 type Keyword struct {
 	Key string

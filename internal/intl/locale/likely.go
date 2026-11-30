@@ -11,10 +11,10 @@ import (
 // canonical form. It reports false when the likely subtags of id are unknown.
 func AddLikelySubtags(id LanguageID) (LanguageID, bool) {
 	l, s, r := id.Language, id.Script, id.Region
-	if s == "Zzzz" {
+	if !id.HasExplicitScript() {
 		s = ""
 	}
-	if r == "ZZ" {
+	if !id.HasExplicitRegion() {
 		r = ""
 	}
 	var keys []string
@@ -50,10 +50,10 @@ func lookupLikelySubtags(id LanguageID, key string) (LanguageID, bool) {
 	if id.Language == "und" {
 		id.Language = t.Language
 	}
-	if id.Script == "" || id.Script == "Zzzz" {
+	if !id.HasExplicitScript() {
 		id.Script = t.Script
 	}
-	if id.Region == "" || id.Region == "ZZ" {
+	if !id.HasExplicitRegion() {
 		id.Region = t.Region
 	}
 	return id, true

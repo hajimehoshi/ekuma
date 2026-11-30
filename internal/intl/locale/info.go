@@ -64,9 +64,9 @@ func RegionOfSubdivision(v string) (string, bool) {
 	return canonicalizeLanguageID(LanguageID{Language: "und", Region: reg}).Region, true
 }
 
-// effectiveRegion implements RegionPreference of ECMA-402 for t, which is in canonical form,
+// EffectiveRegion implements RegionPreference of ECMA-402 for t, which is in canonical form,
 // returning the region whose regional preferences apply to t.
-func effectiveRegion(t Tag) string {
+func (t Tag) EffectiveRegion() string {
 	if v, ok := t.Keyword("rg"); ok {
 		if r, ok := RegionOfSubdivision(v); ok {
 			return r
@@ -101,7 +101,7 @@ func CalendarsOf(t Tag) []string {
 		return []string{v}
 	}
 	var cals []string
-	for c := range strings.FieldsSeq(regionData(cldr.CalendarPreferences, effectiveRegion(t))) {
+	for c := range strings.FieldsSeq(regionData(cldr.CalendarPreferences, t.EffectiveRegion())) {
 		if _, ok := slices.BinarySearch(Calendars, c); ok {
 			cals = append(cals, c)
 		}
@@ -162,7 +162,7 @@ func HourCyclesOf(t Tag) []string {
 	if v, ok := t.Keyword("hc"); ok {
 		return []string{v}
 	}
-	r := effectiveRegion(t)
+	r := t.EffectiveRegion()
 	h, ok := cldr.PreferredHours.Lookup(t.Language + "-" + r)
 	if !ok {
 		h, ok = cldr.PreferredHours.Lookup(r)
@@ -253,7 +253,7 @@ func firstDayOfWeek(t Tag, region string) int {
 // WeekRules returns the first weekday (1 for Monday) and the minimum number of days
 // in the first week of the year.
 func WeekRules(t Tag) (firstDay, minDays int) {
-	region := effectiveRegion(t)
+	region := t.EffectiveRegion()
 	days := regionData(cldr.MinDays, region)
 	return firstDayOfWeek(t, region), int(days[0] - '0')
 }
@@ -262,7 +262,7 @@ func WeekRules(t Tag) (firstDay, minDays int) {
 // returns the first day of the week and the days of the weekend, sorted, numbered from 1 for
 // Monday to 7 for Sunday.
 func WeekInfoOf(t Tag) (firstDay int, weekend []int) {
-	region := effectiveRegion(t)
+	region := t.EffectiveRegion()
 	firstDay = firstDayOfWeek(t, region)
 	start := Weekday(regionData(cldr.WeekendStarts, region))
 	end := Weekday(regionData(cldr.WeekendEnds, region))
