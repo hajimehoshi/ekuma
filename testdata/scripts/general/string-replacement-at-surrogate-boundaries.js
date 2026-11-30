@@ -6,5 +6,7 @@ description: "string replacement at surrogate boundaries"
 flags: [noStrict]
 ---*/
 
-assert.sameValue(String(JSON.stringify(["😀".replace("\ud83d", "_"), "😀😀".replaceAll("\ude00", "_"),
-	"😀".replaceAll("", "_"), "😀".replace("\ude00", "[$&][$\u0060][$']")])), "[\"_\\ude00\",\"\\ud83d_\\ud83d_\",\"_\\ud83d_\\ude00_\",\"\\ud83d[\\ude00][\\ud83d][]\"]");
+assert.sameValue("😀".replace("\ud83d", "_"), "_\ude00");
+assert.sameValue("😀😀".replaceAll("\ude00", "_"), "\ud83d_\ud83d_");
+assert.sameValue("😀".replaceAll("", "_"), "_\ud83d_\ude00_");
+assert.sameValue("😀".replace("\ude00", "[$&][$\u0060][$']"), "\ud83d[\ude00][\ud83d][]");

@@ -14,7 +14,12 @@ function list() {
 	return res;
 }
 assert.sameValue(list(), null);
-assert.sameValue(JSON.stringify(list(1, 2)), "[1,[2,null]]");
+var pair = list(1, 2);
+assert.sameValue(pair.length, 2);
+assert.sameValue(pair[0], 1);
+assert.sameValue(pair[1].length, 2);
+assert.sameValue(pair[1][0], 2);
+assert.sameValue(pair[1][1], null);
 
 // The reads see the arguments through a constant too, whose binding is uninitialized before its
 // declaration.

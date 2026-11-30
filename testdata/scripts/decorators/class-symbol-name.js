@@ -7,7 +7,7 @@ description: "ClassDecoratorContext.name stringifies Symbol property keys while 
 
 const out = [];
 const d = (v, ctx) => {
-	out.push([typeof ctx.name, ctx.name, v.name]);
+	out.push([ctx.name, v.name]);
 };
 
 const o = {
@@ -17,21 +17,27 @@ const o = {
 };
 void o;
 
-assert.sameValue(
-	JSON.stringify(out),
-	'[["string","[foo]","[foo]"],["string","",""],["string","[]","[]"]]'
-);
+assert.sameValue(out.length, 3);
+assert.sameValue(out[0][0], "[foo]");
+assert.sameValue(out[0][1], "[foo]");
+assert.sameValue(out[1][0], "");
+assert.sameValue(out[1][1], "");
+assert.sameValue(out[2][0], "[]");
+assert.sameValue(out[2][1], "[]");
 
 // Computed class field initializer with a Symbol key.
-const fieldOut = [];
+let fieldCtxName;
+let fieldValName;
 const symField = Symbol("bar");
 class Outer {
 	[symField] = @((v, ctx) => {
-		fieldOut.push([typeof ctx.name, ctx.name, v.name]);
+		fieldCtxName = ctx.name;
+		fieldValName = v.name;
 	}) class {};
 }
 new Outer();
-assert.sameValue(JSON.stringify(fieldOut), '[["string","[bar]","[bar]"]]');
+assert.sameValue(fieldCtxName, "[bar]");
+assert.sameValue(fieldValName, "[bar]");
 
 // Bare anonymous class expression still gets undefined.
 let bareName = "unset";

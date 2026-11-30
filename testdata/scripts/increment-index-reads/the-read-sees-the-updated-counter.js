@@ -12,6 +12,11 @@ function reads(a) {
 	Object.defineProperty(a, 2, { get() { return "i=" + i + " j=" + j; } });
 	return [a[++i], a[++i], a[++i], a[++i], a[j++], a[j++], a[j++], a[j++]];
 }
+var want = [0, 1, "i=2 j=0", 3, 0, 1, "i=3 j=3", 3];
 for (var n = 0; n < 3; n++) {
-	assert.sameValue(JSON.stringify(reads([0, 1, 2, 3])), '[0,1,"i=2 j=0",3,0,1,"i=3 j=3",3]');
+	var got = reads([0, 1, 2, 3]);
+	assert.sameValue(got.length, want.length);
+	for (var k = 0; k < want.length; k++) {
+		assert.sameValue(got[k], want[k]);
+	}
 }

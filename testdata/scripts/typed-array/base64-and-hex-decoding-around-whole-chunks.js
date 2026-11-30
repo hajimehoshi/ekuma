@@ -8,10 +8,18 @@ flags: [noStrict]
 
 function r(f) { try { return f(); } catch (e) { return e.name; } }
 var a = new Uint8Array(4), b = new Uint8Array(8);
-assert.sameValue(String([Uint8Array.fromBase64("AQID BAUG\nBw==").join(),
-	Uint8Array.fromBase64("AQIDBA-_", {alphabet: "base64url"}).join(),
-	JSON.stringify(a.setFromBase64("AQIDBAUG")), a.join(),
-	r(() => b.setFromBase64("AQIDBAUG*AAA")), b.join(),
-	Uint8Array.fromBase64("AQIDBA", {lastChunkHandling: "stop-before-partial"}).join(),
-	Uint8Array.fromHex("00ff10Ab").join(),
-	JSON.stringify(a.setFromHex("0102030405")), r(() => a.setFromHex("0102zz")), a.join()].join(" ")), "1,2,3,4,5,6,7 1,2,3,4,15,191 {\"read\":4,\"written\":3} 1,2,3,0 SyntaxError 1,2,3,4,5,6,0,0 1,2,3 0,255,16,171 {\"read\":8,\"written\":4} SyntaxError 1,2,3,4");
+assert.sameValue(Uint8Array.fromBase64("AQID BAUG\nBw==").join(), "1,2,3,4,5,6,7");
+assert.sameValue(Uint8Array.fromBase64("AQIDBA-_", {alphabet: "base64url"}).join(), "1,2,3,4,15,191");
+var r1 = a.setFromBase64("AQIDBAUG");
+assert.sameValue(r1.read, 4);
+assert.sameValue(r1.written, 3);
+assert.sameValue(a.join(), "1,2,3,0");
+assert.sameValue(r(() => b.setFromBase64("AQIDBAUG*AAA")), "SyntaxError");
+assert.sameValue(b.join(), "1,2,3,4,5,6,0,0");
+assert.sameValue(Uint8Array.fromBase64("AQIDBA", {lastChunkHandling: "stop-before-partial"}).join(), "1,2,3");
+assert.sameValue(Uint8Array.fromHex("00ff10Ab").join(), "0,255,16,171");
+var r2 = a.setFromHex("0102030405");
+assert.sameValue(r2.read, 8);
+assert.sameValue(r2.written, 4);
+assert.sameValue(r(() => a.setFromHex("0102zz")), "SyntaxError");
+assert.sameValue(a.join(), "1,2,3,4");

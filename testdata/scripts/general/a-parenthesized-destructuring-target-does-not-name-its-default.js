@@ -9,4 +9,5 @@ flags: [noStrict]
 var y, z;
 ({a: (y) = function() {}} = {});
 [(z) = function() {}] = [];
-assert.sameValue(String(JSON.stringify([y.name, z.name])), "[\"\",\"\"]");
+assert.sameValue(y.name, "");
+assert.sameValue(z.name, "");

@@ -7,4 +7,10 @@ flags: [noStrict]
 ---*/
 
 const src = {a: 1, get b() { delete src.c; src.d = 4; return 2; }, c: 3};
-assert.sameValue(JSON.stringify(Object.assign({}, src)), '{"a":1,"b":2}');
+const r = Object.assign({}, src);
+const keys = Object.keys(r);
+assert.sameValue(keys.length, 2);
+assert.sameValue(keys[0], "a");
+assert.sameValue(keys[1], "b");
+assert.sameValue(r.a, 1);
+assert.sameValue(r.b, 2);

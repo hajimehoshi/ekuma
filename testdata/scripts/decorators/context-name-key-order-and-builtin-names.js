@@ -5,6 +5,13 @@
 description: "Decorator context.name for unnamed class expressions, context/access key order, and builtin function names"
 ---*/
 
+function assertArray(actual, expected) {
+	assert.sameValue(actual.length, expected.length);
+	for (let i = 0; i < expected.length; i++) {
+		assert.sameValue(actual[i], expected[i]);
+	}
+}
+
 let unnamedInfo;
 (@((v, ctx) => {
 	unnamedInfo = {
@@ -16,7 +23,7 @@ let unnamedInfo;
 }) class {});
 assert.sameValue(unnamedInfo.type, "undefined");
 assert.sameValue(unnamedInfo.val, undefined);
-assert.sameValue(JSON.stringify(unnamedInfo.keys), '["kind","name","addInitializer","metadata"]');
+assertArray(unnamedInfo.keys, ["kind", "name", "addInitializer", "metadata"]);
 assert.sameValue(unnamedInfo.addInitName, "");
 
 // An anonymous class named after an empty-string property key gets ctx.name === "".
@@ -58,15 +65,16 @@ class C {
 }
 void C;
 
-assert.sameValue(
-	JSON.stringify(seen.field),
-	'{"ctxKeys":["kind","name","static","private","access","addInitializer","metadata"],"accessKeys":["has","get","set"],"addInitName":"","hasName":"","getName":"","setName":""}'
-);
-assert.sameValue(
-	JSON.stringify(seen.method),
-	'{"ctxKeys":["kind","name","static","private","access","addInitializer","metadata"],"accessKeys":["has","get"]}'
-);
-assert.sameValue(
-	JSON.stringify(seen.setter),
-	'{"ctxKeys":["kind","name","static","private","access","addInitializer","metadata"],"accessKeys":["has","set"]}'
-);
+const memberCtxKeys = ["kind", "name", "static", "private", "access", "addInitializer", "metadata"];
+assertArray(seen.field.ctxKeys, memberCtxKeys);
+assertArray(seen.field.accessKeys, ["has", "get", "set"]);
+assert.sameValue(seen.field.addInitName, "");
+assert.sameValue(seen.field.hasName, "");
+assert.sameValue(seen.field.getName, "");
+assert.sameValue(seen.field.setName, "");
+
+assertArray(seen.method.ctxKeys, memberCtxKeys);
+assertArray(seen.method.accessKeys, ["has", "get"]);
+
+assertArray(seen.setter.ctxKeys, memberCtxKeys);
+assertArray(seen.setter.accessKeys, ["has", "set"]);

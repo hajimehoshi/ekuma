@@ -13,9 +13,12 @@ function res(name, error) {
 function* g(error) { using a = res("a", error); yield; }
 var it = g();
 it.next();
-log.push(JSON.stringify(it.return(1)));
+var r = it.return(1);
+assert.sameValue(r.value, 1);
+assert.sameValue(r.done, true);
+log.push("returned");
 it = g("boom");
 it.next();
 try { it.return(2); } catch (e) { log.push(e); }
 log.push(it.next().done);
-assert.sameValue(String(log.join()), "a,{\"value\":1,\"done\":true},a,boom,true");
+assert.sameValue(log.join(), "a,returned,a,boom,true");

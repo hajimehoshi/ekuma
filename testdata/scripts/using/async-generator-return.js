@@ -14,8 +14,12 @@ async function* g(error) {
 	yield;
 }
 var it = g(), it2 = g("boom");
-var first = it.next().then(() => it.return(1)).then(r => log.push(JSON.stringify(r)));
+var first = it.next().then(() => it.return(1)).then(r => {
+	assert.sameValue(r.value, 1);
+	assert.sameValue(r.done, true);
+	log.push("returned");
+});
 var second = it2.next().then(() => it2.return(2)).catch(e => log.push(e));
 Promise.all([first, second]).then(() => {
-	assert.sameValue(log.join(), 'disposed,disposed,{"value":1,"done":true},boom');
+	assert.sameValue(log.join(), "disposed,disposed,returned,boom");
 }).then(() => $DONE(), $DONE);

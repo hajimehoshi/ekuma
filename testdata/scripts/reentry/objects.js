@@ -5,27 +5,41 @@
 description: "Object operations see an object that user code changes"
 ---*/
 
-// check compares what f returns, as JSON with "undefined" for undefined, or the name of the error
-// that it throws.
-function check(name, expected, f) {
-	let actual;
-	try {
-		actual = JSON.stringify(f(), (key, value) => value === undefined ? "undefined" : value);
-	} catch (e) {
-		actual = e.name;
+function assertEqual(actual, expected) {
+	if (Array.isArray(expected)) {
+		assert.sameValue(Array.isArray(actual), true);
+		assert.sameValue(actual.length, expected.length);
+		for (let i = 0; i < expected.length; i++) {
+			assertEqual(actual[i], expected[i]);
+		}
+		return;
 	}
-	assert.sameValue(actual, expected, name);
+	if (expected !== null && typeof expected === "object") {
+		assert.sameValue(actual !== null && typeof actual === "object" && !Array.isArray(actual), true);
+		const aKeys = Object.keys(actual);
+		const eKeys = Object.keys(expected);
+		assertEqual(aKeys, eKeys);
+		for (const k of eKeys) {
+			assertEqual(actual[k], expected[k]);
+		}
+		return;
+	}
+	assert.sameValue(actual, expected);
 }
 
-check("Object.assign", '{"a":1,"b":2}', function () {
+function check(name, expected, f) {
+	assertEqual(f(), expected);
+}
+
+check("Object.assign", { a: 1, b: 2 }, function () {
 	const o = { a: 1, get b() { delete o.c; o.d = 5; return 2; }, c: 3 };
 	return Object.assign({}, o);
 });
-check("object spread", '{"a":1,"b":2}', function () {
+check("object spread", { a: 1, b: 2 }, function () {
 	const o = { a: 1, get b() { delete o.c; o.d = 5; return 2; }, c: 3 };
 	return { ...o };
 });
-check("Object.entries", '[["a",1],["b",2]]', function () {
+check("Object.entries", [["a", 1], ["b", 2]], function () {
 	const o = {
 		a: 1,
 		get b() { delete o.c; Object.defineProperty(o, "e", { enumerable: false }); return 2; },
@@ -34,13 +48,13 @@ check("Object.entries", '[["a",1],["b",2]]', function () {
 	};
 	return Object.entries(o);
 });
-check("Object.defineProperties", '["a","c"]', function () {
+check("Object.defineProperties", ["a", "c"], function () {
 	const descriptors = { get a() { delete descriptors.b; return { value: 1 }; }, b: { value: 2 }, c: { value: 3 } };
 	const o = {};
 	Object.defineProperties(o, descriptors);
 	return Object.getOwnPropertyNames(o);
 });
-check("for-in", '["a","c"]', function () {
+check("for-in", ["a", "c"], function () {
 	const o = { a: 1, b: 2, c: 3 };
 	const keys = [];
 	for (const key in o) {
@@ -52,13 +66,13 @@ check("for-in", '["a","c"]', function () {
 });
 check("JSON.stringify of an object", '{"a":1,"b":2,"d":"1"}', function () {
 	const o = { a: 1, get b() { delete o.c; return 2; }, c: 3, d: { toJSON() { o.e = 9; return JSON.stringify(o.a); } } };
-	return JSON.parse(JSON.stringify(o));
+	return JSON.stringify(o);
 });
 check("JSON.stringify of an array", "[1,0,null]", function () {
 	const a = [1, { toJSON() { a.length = 2; return 0; } }, 3];
-	return JSON.parse(JSON.stringify(a));
+	return JSON.stringify(a);
 });
-check("Reflect.set with a receiver that becomes read-only", "[false,1]", function () {
+check("Reflect.set with a receiver that becomes read-only", [false, 1], function () {
 	const o = {};
 	const receiver = new Proxy(o, {
 		getOwnPropertyDescriptor(target, key) {
@@ -68,7 +82,7 @@ check("Reflect.set with a receiver that becomes read-only", "[false,1]", functio
 	});
 	return [Reflect.set({}, "x", 5, receiver), o.x];
 });
-check("instanceof with a getter that defines Symbol.hasInstance", "[false,true,true]", function () {
+check("instanceof with a getter that defines Symbol.hasInstance", [false, true, true], function () {
 	const f = () => {};
 	const proto = {};
 	Object.defineProperty(Function.prototype, "prototype", {
@@ -89,12 +103,12 @@ check("instanceof with a getter that defines Symbol.hasInstance", "[false,true,t
 		delete Function.prototype.prototype;
 	}
 });
-check("setUTCHours with a conversion that sets the time", "3720000", function () {
+check("setUTCHours with a conversion that sets the time", 3720000, function () {
 	const d = new Date(0);
 	return d.setUTCHours({ valueOf() { d.setTime(86400000); return 1; } }, { valueOf() { return 2; } });
 });
 // HasBinding and GetBindingValue each call HasProperty.
-check("typeof in a with scope whose Symbol.unscopables getter deletes the binding", '["undefined",["x","x"]]', function () {
+check("typeof in a with scope whose Symbol.unscopables getter deletes the binding", ["undefined", ["x", "x"]], function () {
 	const log = [];
 	const scope = new Proxy({ x: 1 }, {
 		has(target, key) { log.push(key); return key === "x" && key in target; },
