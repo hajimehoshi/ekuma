@@ -9,32 +9,37 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// NewShadowRealmObject returns a ShadowRealm object with the prototype proto whose
-// [[ShadowRealm]] is the realm of target.
-func (cx *ExecutionContext) NewShadowRealmObject(proto *storage.Object, target *ExecutionContext) *storage.Object {
-	return storage.NewObjectWithState(cx.ShapeFor(proto), storage.ClassShadowRealm, target.realm)
+// CreateShadowRealm creates a new realm initialized by install and returns a [RealmRef] for it.
+func (cx *ExecutionContext) CreateShadowRealm(install func(*ExecutionContext)) RealmRef {
+	return cx.CreateRealm(install).RealmRef()
 }
 
-// ValidateShadowRealmObject implements ValidateShadowRealmObject, and returns the
-// context of its shadow realm.
-func (cx *ExecutionContext) ValidateShadowRealmObject(o storage.Value) *ExecutionContext {
+// NewShadowRealmObject returns a ShadowRealm object with the prototype proto whose
+// [[ShadowRealm]] is target.
+func (cx *ExecutionContext) NewShadowRealmObject(proto *storage.Object, target RealmRef) *storage.Object {
+	return storage.NewObjectWithState(cx.ShapeFor(proto), storage.ClassShadowRealm, target.cx.realm)
+}
+
+// ValidateShadowRealmObject implements ValidateShadowRealmObject, and returns a [RealmRef]
+// for its shadow realm.
+func (cx *ExecutionContext) ValidateShadowRealmObject(o storage.Value) RealmRef {
 	if !o.IsObject() || o.O.Class != storage.ClassShadowRealm {
 		cx.ThrowTypeError("the receiver is not a ShadowRealm")
 	}
-	return &o.O.ExtState().(*realm).context
+	return RealmRef{cx: &o.O.ExtState().(*realm).context}
 }
 
 // EvalInRealm evaluates the script src in the target realm as an indirect eval there would, as code
 // without a ScriptOrModule. It throws a SyntaxError of the current realm when src is not a valid
 // script. It reports false when the evaluation throws, and the result is the exception then.
-func (cx *ExecutionContext) EvalInRealm(target *ExecutionContext, src wtf8.String) (storage.Value, bool) {
+func (cx *ExecutionContext) EvalInRealm(target RealmRef, src wtf8.String) (storage.Value, bool) {
 	bc := cx.compileEval(nil, 0, src)
 	var result, e storage.Value
 	var ok bool
-	target.Run(func() {
-		f := target.newScriptFunction(target.link(bc, target.realm.referrer))
-		e, ok = target.Completion(func() {
-			result = target.Call(f, storage.Value{O: target.realm.GlobalThis})
+	target.Enter(func(tcx *ExecutionContext) {
+		f := tcx.newScriptFunction(tcx.link(bc, tcx.realm.referrer))
+		e, ok = tcx.Completion(func() {
+			result = tcx.Call(f, storage.Value{O: tcx.realm.GlobalThis})
 		})
 	})
 	if !ok {
@@ -43,11 +48,11 @@ func (cx *ExecutionContext) EvalInRealm(target *ExecutionContext, src wtf8.Strin
 	return result, true
 }
 
-// ImportInRealm loads specifier with the execution realm as the referrer and returns
-// a promise of that realm for the module namespace.
-func (cx *ExecutionContext) ImportInRealm(specifier wtf8.String) *storage.Object {
+// ImportInRealm loads specifier with r as the referrer and returns a promise of that realm for
+// the module namespace.
+func (r RealmRef) ImportInRealm(specifier wtf8.String) *storage.Object {
 	var p *storage.Object
-	cx.Run(func() {
+	r.Enter(func(cx *ExecutionContext) {
 		c := cx.newIntrinsicCapability()
 		p = c.promise
 		m, e, ok := cx.loadImportedModule(cx.realm.referrer, ModuleRequest{

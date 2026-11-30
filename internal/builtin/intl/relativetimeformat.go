@@ -111,7 +111,7 @@ func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value 
 	s, _ := rtf.pluralDigits.FormatToString(x)
 	category := plural.Select(locale.DataLocale(rtf.dataLocale), false, s, 0)
 	pattern := patterns.Pattern(past, category)
-	formatted := rtf.nf.Format(x, nil)
+	formatted := rtf.nf.Format(x, cx.Poll)
 	var out []relativeTimePart
 	for pattern != "" {
 		before, after, ok := strings.Cut(pattern, "{0}")

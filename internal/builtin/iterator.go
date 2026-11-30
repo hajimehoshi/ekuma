@@ -65,7 +65,7 @@ func (h *iteratorHelper) complete() helperBody {
 
 // resumeHelper runs a next or return resumption and reports whether the helper yielded.
 func resumeHelper(cx *engine.ExecutionContext, this storage.Value, mode engine.ResumeMode) (storage.Value, bool) {
-	state, bodyContext := engine.IteratorStateAndContext(this)
+	state, bodyRealm := engine.IteratorStateAndRealm(this)
 	h, _ := state.(*iteratorHelper)
 	if h == nil {
 		method := "next"
@@ -87,13 +87,13 @@ func resumeHelper(cx *engine.ExecutionContext, this storage.Value, mode engine.R
 		}
 	}
 
-	if cx == bodyContext {
+	if bodyRealm.Is(cx) {
 		return h.resumeBody(cx, mode)
 	}
 	var v storage.Value
 	var yielded bool
-	bodyContext.Run(func() {
-		v, yielded = h.resumeBody(bodyContext, mode)
+	bodyRealm.Enter(func(bcx *engine.ExecutionContext) {
+		v, yielded = h.resumeBody(bcx, mode)
 	})
 	return v, yielded
 }

@@ -59,6 +59,20 @@ type frame struct {
 	_ framePad
 }
 
+// pushScope pushes a dynamic scope onto fr and disables plain returns so frame cleanup
+// always clears the scope before reuse.
+func (fr *frame) pushScope(o *storage.Object) {
+	fr.scopes = append(fr.scopes, o)
+	fr.plainReturn = false
+}
+
+// attachGenerator binds a generator activation to fr and disables plain returns.
+func (fr *frame) attachGenerator(g *generator) {
+	fr.gen = g
+	fr.scopes = g.scopes
+	fr.plainReturn = false
+}
+
 // leaveScopes leaves the dynamic scopes of fr beyond the first n. It stays out of line to keep
 // exec small.
 //
@@ -3143,6 +3157,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 			n := len(ag.frames) - 1
 			if done := &ag.frames[n]; done.plainReturn && n != stop && (len(ag.openUpvals) == 0 || ag.openUpvals[len(ag.openUpvals)-1].Index < done.base) {
+				if validateExec {
+					if len(done.scopes) != 0 || done.gen != nil {
+						panic("engine: plainReturn frame has active scopes or generator")
+					}
+				}
 				if done.isNew {
 					if r.O == nil || r.O.Kind < storage.KindFirstObject {
 						r = done.this
@@ -3393,7 +3412,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								b[3] = byte(u >> 24)
 								if fuse {
 									n := &fp.Code[pc]
-									if uint(n.B) < uint(len(data))>>2 {
+									if storage.HasElem4(len(data), n.B) {
 										if y := regs[n.C]; y.O == storage.NumberObject && numconv.InInt64Range(y.N) {
 											u2 := uint64(int64(y.N))
 											b2 := data[uint(n.B)*4:]
@@ -3419,7 +3438,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								b[7] = byte(bits >> 56)
 								if fuse {
 									n := &fp.Code[pc]
-									if uint(n.B) < uint(len(data))>>3 {
+									if storage.HasElem8(len(data), n.B) {
 										if y := regs[n.C]; y.O == storage.NumberObject {
 											bits2 := math.Float64bits(y.N)
 											b2 := data[uint(n.B)*8:]
@@ -5612,8 +5631,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			ag.frames[len(ag.frames)-1].pc = pc
 			o := ag.active.ToObject(regs[i.A])
 			cur := &ag.frames[len(ag.frames)-1]
-			cur.scopes = append(cur.scopes, o)
-			cur.plainReturn = false
+			cur.pushScope(o)
 		case bytecode.OpPopScope:
 			cur := &ag.frames[len(ag.frames)-1]
 			cur.leaveScopes(len(cur.scopes) - 1)

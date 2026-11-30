@@ -67,11 +67,24 @@ func TestExecutionContextBoundary(t *testing.T) {
 	checkRealmOwners(t, prog)
 	checkActiveReads(t, prog)
 
+	// Built-ins must switch realms through RealmRef.Enter rather than calling Run or
+	// CreateRealm on a raw ExecutionContext.
+	runMethod := prog.function(t, "ExecutionContext.Run")
+	createRealm := prog.function(t, "agent.CreateRealm")
 	for _, p := range prog.pkgs {
 		if path := strings.TrimPrefix(p.path, modulePath+"/internal/"); path != "json" && path != "builtin" && !strings.HasPrefix(path, "builtin/") {
 			continue
 		}
 		info := &p.info
+		for id, obj := range info.Uses {
+			obj = used(obj)
+			if slices.Contains(runMethod, obj) {
+				t.Errorf("%v: built-in calls ExecutionContext.Run directly; use RealmRef.Enter", p.fset.Position(id.Pos()))
+			}
+			if slices.Contains(createRealm, obj) {
+				t.Errorf("%v: built-in calls CreateRealm directly; use CreateShadowRealm", p.fset.Position(id.Pos()))
+			}
+		}
 		for _, file := range p.files {
 			ast.Inspect(file, func(n ast.Node) bool {
 				f, ok := n.(*ast.FuncLit)
@@ -151,7 +164,7 @@ func TestFrameRegisterBoundary(t *testing.T) {
 // or to make its errors, with the number of calls. The functions of quietEngineOperations call it
 // besides them.
 var executionContextUses = map[string]int{
-	"ExecutionContext.FunctionContext":      1,
+	"ExecutionContext.functionContext":      1,
 	"ExecutionContext.ResumeAsyncGenerator": 1,
 	"ExecutionContext.asyncGeneratorResume": 2,
 	"ExecutionContext.callNative":           1,
@@ -165,7 +178,7 @@ var executionContextUses = map[string]int{
 	"Script.ScriptEvaluation":               1,
 	"generator.underFrame":                  1,
 	"engine.CreationContext":                1,
-	"IteratorStateAndContext":               1,
+	"IteratorStateAndRealm":                 1,
 }
 
 // checkRealmOwners tests that the functions that get from a realm part to its execution context

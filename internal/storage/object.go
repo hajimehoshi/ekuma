@@ -498,6 +498,62 @@ func (o *Object) IndicesInElements() bool {
 	return (o.Kind == KindObject && o.Class == ClassObject || o.Kind == KindArray) && o.flags&(ObjSparse|ObjExotic) == 0
 }
 
+// HasSpecialNamedProperties reports whether o's named properties cannot be resolved or mutated
+// through its shape alone: exotic objects (proxies, lazy objects/prototypes, functions,
+// namespaces, arguments) and global objects with pending lazy built-ins.
+func (o *Object) HasSpecialNamedProperties() bool {
+	return o.flags&ObjExotic != 0 || o.Pinned&PinnedGlobalSlots != 0
+}
+
+// IsPlainFieldTarget reports whether a new enumerable data field can be added directly to o's
+// shape without exotic, prototype, extensibility, or pending-global checks.
+func (o *Object) IsPlainFieldTarget() bool {
+	return o.Class == ClassObject && o.flags&(ObjNotExtensible|ObjIsProto|ObjExotic) == 0 && o.Pinned&PinnedGlobalSlots == 0
+}
+
+// IsPlainIndexedDeleteTarget reports whether deleting an array index on o can update elems
+// directly without falling back to DeleteProp (excluding exotic, sparse, String, and TypedArray).
+func (o *Object) IsPlainIndexedDeleteTarget() bool {
+	return o.flags&(ObjExotic|ObjSparse) == 0 && o.Class != ClassString && o.Class != ClassTypedArray
+}
+
+// IsPlainOwnKeysTarget reports whether o's enumerable own keys can be read directly from its
+// elements and shape without invoking OwnKeys.
+func (o *Object) IsPlainOwnKeysTarget() bool {
+	return (o.Class == ClassObject || o.Class == ClassArray || o.Class == ClassFunction) &&
+		o.flags&(ObjSparse|ObjExotic) == 0 && o.Pinned&PinnedGlobalSlots == 0
+}
+
+// IsPlainForInTarget reports whether for-in can enumerate o's own keys from elems and shape
+// without calling OwnKeys.
+func (o *Object) IsPlainForInTarget() bool {
+	return o.flags&(ObjExotic|ObjSparse) == 0 && o.Pinned&PinnedGlobalSlots == 0 && o.Class != ClassString && !o.HasHole()
+}
+
+// ProxyState returns the internal state of a Proxy object, or (nil, false) for other classes.
+func (o *Object) ProxyState() (*ProxyState, bool) {
+	if o.Class != ClassProxy {
+		return nil, false
+	}
+	return o.ExtState().(*ProxyState), true
+}
+
+// StringObjectValue returns the boxed primitive string of a String wrapper object, or (nil, false).
+func (o *Object) StringObjectValue() (*Object, bool) {
+	if o.Class != ClassString {
+		return nil, false
+	}
+	return o.ExtState().(*Object), true
+}
+
+// TypedArrayState returns the internal state of a TypedArray object, or (nil, false).
+func (o *Object) TypedArrayState() (*TypedArray, bool) {
+	if o.Class != ClassTypedArray {
+		return nil, false
+	}
+	return o.ExtState().(*TypedArray), true
+}
+
 // NewObject returns a new empty object with the prototype proto, which may be nil.
 func (r *RealmPart) NewObject(proto *Object) *Object {
 	return NewObject(r.ShapeFor(proto))

@@ -405,8 +405,7 @@ func (r *RealmPart) PrependElements(o *Object, vals []Value) (uint32, bool) {
 	if !o.elemsMovable() || !r.NewElementsPlain(o) {
 		return 0, false
 	}
-	total := int64(o.length) + int64(len(vals))
-	if total > MaxArrayIndex+1 || int64(int(total)) != total {
+	if _, ok := checkedArrayLength(int64(o.length), len(vals)); !ok {
 		return 0, false
 	}
 	o.ensureUnpacked()
@@ -1152,7 +1151,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 	}
 	if src.isPackedInts() && src.elemsComplete() {
 		ints := *src.ints()
-		if total := n + int64(len(ints)); total > MaxArrayIndex+1 || int64(int(total)) != total {
+		if _, ok := checkedArrayLength(n, len(ints)); !ok {
 			return false
 		}
 		if dst.isPackedInts() {
@@ -1194,7 +1193,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 	}
 	if src.isPackedNums() && src.elemsComplete() {
 		nums := *src.nums()
-		if total := n + int64(len(nums)); total > MaxArrayIndex+1 || int64(int(total)) != total {
+		if _, ok := checkedArrayLength(n, len(nums)); !ok {
 			return false
 		}
 		if dst.isPackedInts() {
@@ -1221,7 +1220,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 	if !ok {
 		return false
 	}
-	if total := n + int64(len(elems)); total > MaxArrayIndex+1 || int64(int(total)) != total {
+	if _, ok := checkedArrayLength(n, len(elems)); !ok {
 		return false
 	}
 	if len(elems) != 0 {

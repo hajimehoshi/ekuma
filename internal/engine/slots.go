@@ -75,13 +75,13 @@ func (cx *ExecutionContext) NewDateObject(proto *storage.Object, tv float64) *st
 	return d.InitWithState(s, storage.ClassDate, &d.tv)
 }
 
-// IteratorStateAndContext returns the state and creation context of a built-in iterator.
-// For other values it returns two nil values.
-func IteratorStateAndContext(v storage.Value) (any, *ExecutionContext) {
+// IteratorStateAndRealm returns the state and creation realm of a built-in iterator.
+// For other values it returns nil and a zero [RealmRef].
+func IteratorStateAndRealm(v storage.Value) (any, RealmRef) {
 	if v.IsObject() && v.O.Class == storage.ClassIterator {
-		return v.O.ExtState(), executionContextOf(v.O.Shape().Realm)
+		return v.O.ExtState(), RealmRef{cx: executionContextOf(v.O.Shape().Realm)}
 	}
-	return nil, nil
+	return nil, RealmRef{}
 }
 
 // BuiltinTag returns the name that Object.prototype.toString uses for o

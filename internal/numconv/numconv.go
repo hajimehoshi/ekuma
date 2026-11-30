@@ -92,7 +92,7 @@ func ParseRadixDigits(s string, radix int, poll func()) (f float64, ok bool) {
 	if float64(len(s)-1)*math.Log2(float64(radix)) > 1025 {
 		return math.Inf(1), true
 	}
-	b, ok := ParseBigInt(s, radix, nil)
+	b, ok := ParseBigInt(s, radix, poll)
 	if !ok {
 		return 0, false
 	}
@@ -396,6 +396,25 @@ func ToUint32(f float64) uint32 {
 // int32(int64(f)) and ToUint32(f) is uint32(int64(f)).
 func InInt64Range(f float64) bool {
 	return math.Abs(f) < 1<<63
+}
+
+// TruncInt64 converts f toward zero to an int64 when f is in the int64 range.
+// On arm64, raw int64(f) saturates values >= 2**63 to math.MaxInt64, which converts back
+// to 2**63; callers should use TruncInt64 or ExactInt64 instead of raw int64(f).
+func TruncInt64(f float64) (int64, bool) {
+	if !InInt64Range(f) {
+		return 0, false
+	}
+	return int64(f), true
+}
+
+// ExactInt64 converts f to an int64 when f is an integer in the int64 range [-2**63, 2**63).
+func ExactInt64(f float64) (int64, bool) {
+	if !(f >= -1<<63 && f < 1<<63) {
+		return 0, false
+	}
+	i := int64(f)
+	return i, float64(i) == f
 }
 
 func toUint32Slow(f float64) uint32 {

@@ -47,3 +47,27 @@ func (cx *ExecutionContext) Run(f func()) {
 	}
 	f()
 }
+
+// RealmRef identifies a realm that may not be the currently active execution context.
+// Built-ins and cross-realm operations must switch into it via [RealmRef.Enter], which
+// activates the realm and passes its active [ExecutionContext] to the callback.
+type RealmRef struct {
+	cx *ExecutionContext
+}
+
+// RealmRef returns a [RealmRef] referring to cx's realm.
+func (cx *ExecutionContext) RealmRef() RealmRef {
+	return RealmRef{cx: cx}
+}
+
+// Is reports whether r refers to the same realm as cx.
+func (r RealmRef) Is(cx *ExecutionContext) bool {
+	return r.cx == cx
+}
+
+// Enter activates r's realm and calls f with its active [ExecutionContext].
+func (r RealmRef) Enter(f func(cx *ExecutionContext)) {
+	r.cx.Run(func() {
+		f(r.cx)
+	})
+}

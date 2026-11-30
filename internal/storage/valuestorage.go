@@ -326,11 +326,22 @@ func (o *Object) ints() *[]int32 {
 	return (*[]int32)(unsafe.Pointer(&o.elems))
 }
 
+// checkedArrayLength reports whether base+add is a valid dense array length (<= MaxArrayIndex+1
+// and representable in int), returning the resulting uint32 length.
+func checkedArrayLength(base int64, add int) (uint32, bool) {
+	total := base + int64(add)
+	if total < 0 || total > MaxArrayIndex+1 || int64(int(total)) != total {
+		return 0, false
+	}
+	return uint32(total), true
+}
+
 func (o *Object) packNums(nums []float64) {
 	if ValidateExec && o.isPacked() {
 		panic("storage: packNums on a packed array")
 	}
 	o.replaceElems(nil)
+	o.clearShiftedElems()
 	*o.nums() = nums
 	o.Pinned |= PackedNums
 }
@@ -340,12 +351,27 @@ func (o *Object) packInts(ints []int32) {
 		panic("storage: packInts on a packed array")
 	}
 	o.replaceElems(nil)
+	o.clearShiftedElems()
 	*o.ints() = ints
 	o.Pinned |= PackedInts
 }
 
+// setBoxedElems transitions o from any packed numeric representation back to boxed Value
+// elements, clearing packed flags and stale shifted-element metadata together.
+func (o *Object) setBoxedElems(elems []Value) {
+	if ValidateExec && o.Pinned&PackedMask == PackedMask {
+		panic("storage: both PackedNums and PackedInts set")
+	}
+	o.Pinned &^= PackedMask
+	o.setElems(elems)
+	o.clearShiftedElems()
+}
+
 //go:noinline
 func (o *Object) widenIntsToNums() {
+	if ValidateExec && (!o.isPackedInts() || o.isPackedNums()) {
+		panic("storage: widenIntsToNums on non-PackedInts array")
+	}
 	ints := *o.ints()
 	nums := make([]float64, len(ints), max(cap(ints), len(ints)))
 	for i, v := range ints {
@@ -578,9 +604,7 @@ func (o *Object) unpackNums(extra int) {
 		}
 		elems := make([]Value, n, room)
 		boxInts(&o.shape.Space.Poller, elems, ints)
-		o.Pinned &^= PackedInts
-		o.setElems(elems)
-		o.clearShiftedElems()
+		o.setBoxedElems(elems)
 		return
 	}
 	nums := *o.nums()
@@ -592,9 +616,7 @@ func (o *Object) unpackNums(extra int) {
 	elems := make([]Value, n, room)
 	boxNums(&o.shape.Space.Poller, elems, nums)
 	// Overwrite the shared slice header with the boxed elements so the old float64 storage is released.
-	o.Pinned &^= PackedNums
-	o.setElems(elems)
-	o.clearShiftedElems()
+	o.setBoxedElems(elems)
 }
 
 func boxNums(p *Poller, dst []Value, nums []float64) {

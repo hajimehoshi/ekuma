@@ -99,7 +99,7 @@ func greekUpper(s string, poll func()) string {
 			continue
 		}
 		var marks greekDiacritics
-		d := unorm.String(unorm.NFD, s[i:i+size], nil)
+		d := unorm.String(unorm.NFD, s[i:i+size], poll)
 		r, baseSize := utf8.DecodeRuneInString(d)
 		for _, mark := range d[baseSize:] {
 			marks.add(mark, precomposedMark)

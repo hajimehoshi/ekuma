@@ -147,7 +147,7 @@ func (ag *agent) CreateRealm(install func(*ExecutionContext)) *ExecutionContext 
 // IsIntrinsicOfOtherRealm reports whether the function f is the intrinsic id of
 // GetFunctionRealm(f), and that realm is not the current one.
 func (cx *ExecutionContext) IsIntrinsicOfOtherRealm(f *storage.Object, id storage.Intrinsic) bool {
-	r := cx.FunctionContext(f).realm
+	r := cx.functionContext(f).realm
 	return r != cx.realm && r.Intrinsics[id] == f
 }
 

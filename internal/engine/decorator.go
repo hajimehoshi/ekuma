@@ -43,9 +43,25 @@ type elementDef struct {
 	dec        storage.FieldDecoration
 }
 
+// classDecoratorName holds the raw class name passed to OpDecorateBegin (undefined when unnamed,
+// a string, or a symbol key) and normalizes symbols for ClassDecoratorContext.name.
+type classDecoratorName struct {
+	raw storage.Value
+}
+
+func (n classDecoratorName) contextValue(cx *ExecutionContext) storage.Value {
+	if n.raw.IsUndefined() {
+		return storage.Undefined
+	}
+	if n.raw.IsSymbol() {
+		return cx.NewString(cx.funcNameOfKey(n.raw))
+	}
+	return n.raw
+}
+
 // classDecoration is the state of the evaluation of a class that has decorators.
 type classDecoration struct {
-	name storage.Value
+	name classDecoratorName
 
 	// pending are the decorators of the element that is evaluated next, in source order.
 	pending []decoratorDef
@@ -68,7 +84,7 @@ type decorationState struct {
 // newClassDecoration returns a new state for the evaluation of the class with the name name.
 func (ag *agent) newClassDecoration(name storage.Value) storage.Value {
 	return storage.Value{O: storage.NewObjectWithState(nil, storage.ClassObject, &classDecoration{
-		name: name,
+		name: classDecoratorName{raw: name},
 	})}
 }
 
@@ -391,10 +407,7 @@ func (cx *ExecutionContext) applyDecoratorsToClassDefinition(st *classDecoration
 	if len(st.classDecorators) == 0 {
 		return classDef
 	}
-	name := st.name
-	if name.IsSymbol() {
-		name = cx.NewString(cx.funcNameOfKey(name))
-	}
+	name := st.name.contextValue(cx)
 	for _, d := range slices.Backward(st.classDecorators) {
 		state := &decorationState{}
 		ctx := cx.createDecoratorContextObject(0, name, &st.classInitializers, state, st.metadata, false, true)

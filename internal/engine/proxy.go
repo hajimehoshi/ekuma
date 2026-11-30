@@ -124,13 +124,18 @@ func (cx *ExecutionContext) IsArray(v storage.Value) bool {
 	return o != nil && o.Kind == storage.KindArray
 }
 
-// FunctionContext returns the context of GetFunctionRealm(f).
-func (cx *ExecutionContext) FunctionContext(f *storage.Object) *ExecutionContext {
+// functionContext returns the context of GetFunctionRealm(f).
+func (cx *ExecutionContext) functionContext(f *storage.Object) *ExecutionContext {
 	if r := cx.functionRealmOrNil(f); r != nil {
 		return executionContextOf(r)
 	}
 	cx.throwRevoked("GetFunctionRealm")
 	return nil
+}
+
+// FunctionRealm returns a [RealmRef] for GetFunctionRealm(f).
+func (cx *ExecutionContext) FunctionRealm(f *storage.Object) RealmRef {
+	return RealmRef{cx: cx.functionContext(f)}
 }
 
 // functionRealmOrNil returns the function's realm, or nil for a revoked proxy.

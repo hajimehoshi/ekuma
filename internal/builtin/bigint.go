@@ -182,8 +182,8 @@ func numberToBigInt(cx *engine.ExecutionContext, n float64) storage.Value {
 	if n != math.Trunc(n) || math.IsInf(n, 0) {
 		cx.ThrowRangeError("the number " + wtf8.ToValidUTF8(numconv.NumberToString(n)) + " cannot be converted to a BigInt because it is not an integer")
 	}
-	if n >= -1<<63 && n < 1<<63 {
-		return storage.BigIntFromInt64(int64(n))
+	if i, ok := numconv.ExactInt64(n); ok {
+		return storage.BigIntFromInt64(i)
 	}
 	i, _ := big.NewFloat(n).Int(nil)
 	return storage.NewBigInt(i)

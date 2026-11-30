@@ -643,3 +643,50 @@ func TestAppendNumberSchubfachExhaustive(t *testing.T) {
 		check(math.Float64frombits(r.Uint64()))
 	}
 }
+
+func TestSafeInt64Conversions(t *testing.T) {
+	truncCases := []struct {
+		in   float64
+		want int64
+		ok   bool
+	}{
+		{0, 0, true},
+		{-0.0, 0, true},
+		{42.9, 42, true},
+		{-42.9, -42, true},
+		{math.Ldexp(1, 63), 0, false},
+		{-math.Ldexp(1, 63), 0, false},
+		{math.Nextafter(math.Ldexp(1, 63), 0), int64(math.Nextafter(math.Ldexp(1, 63), 0)), true},
+		{math.NaN(), 0, false},
+		{math.Inf(1), 0, false},
+		{math.Inf(-1), 0, false},
+	}
+	for _, tc := range truncCases {
+		got, ok := numconv.TruncInt64(tc.in)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("TruncInt64(%g) = (%d, %t), want (%d, %t)", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+
+	exactCases := []struct {
+		in   float64
+		want int64
+		ok   bool
+	}{
+		{0, 0, true},
+		{42, 42, true},
+		{42.5, 42, false},
+		{-math.Ldexp(1, 63), math.MinInt64, true},
+		{math.Ldexp(1, 63), 0, false},
+		{math.Nextafter(math.Ldexp(1, 63), 0), int64(math.Nextafter(math.Ldexp(1, 63), 0)), true},
+		{math.NaN(), 0, false},
+		{math.Inf(1), 0, false},
+		{math.Inf(-1), 0, false},
+	}
+	for _, tc := range exactCases {
+		got, ok := numconv.ExactInt64(tc.in)
+		if ok != tc.ok || (ok && got != tc.want) {
+			t.Errorf("ExactInt64(%g) = (%d, %t), want (%d, %t)", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}

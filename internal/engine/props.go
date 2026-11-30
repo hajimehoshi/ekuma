@@ -1315,7 +1315,7 @@ func (cx *ExecutionContext) EnumerableOwnKeys(o *storage.Object, keys []storage.
 	if cx.InterruptFlag.Load() {
 		cx.Poll()
 	}
-	if (o.Class != storage.ClassObject && o.Class != storage.ClassArray && o.Class != storage.ClassFunction) || o.Flags()&(storage.ObjSparse|storage.ObjExotic) != 0 || o.Pinned&storage.PinnedGlobalSlots != 0 {
+	if !o.IsPlainOwnKeysTarget() {
 		for i, k := range cx.OwnKeys(o) {
 			cx.pollAt(i)
 			if k.IsSymbol() {

@@ -375,7 +375,7 @@ func (dst *Object) TakeDataProperties(from *Object) bool {
 // CloneOrdinaryObject creates a fresh ordinary object in r with the same own enumerable data
 // properties as from when possible in a single allocation.
 func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
-	if from.Kind != KindObject || from.Class != ClassObject || from.flags&(ObjExotic|ObjSparse) != 0 || from.Pinned&PinnedGlobalSlots != 0 {
+	if from.Kind != KindObject || from.Class != ClassObject || from.flags&ObjSparse != 0 || from.HasSpecialNamedProperties() {
 		return nil, false
 	}
 	s := from.shape
@@ -741,7 +741,7 @@ func (sp *Space) Remove(o, key *Object) {
 // DeletePlainNamed deletes an own named property key from a non-exotic object o when possible,
 // returning (deleted, handled). key must be an interned non-array-index string or symbol.
 func (sp *Space) DeletePlainNamed(o, key *Object) (deleted, handled bool) {
-	if o.flags&ObjExotic != 0 || o.Pinned&PinnedGlobalSlots != 0 {
+	if o.HasSpecialNamedProperties() {
 		return false, false
 	}
 	if o.Kind == KindArray && key == sp.Key(KeyLength) {

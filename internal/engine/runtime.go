@@ -925,7 +925,7 @@ func (cx *ExecutionContext) defineField(o *storage.Object, k, val storage.Value)
 
 // defineFieldK defines the enumerable data property key of o.
 func (cx *ExecutionContext) defineFieldK(o *storage.Object, key *storage.Object, val storage.Value, c *storage.PropCache) {
-	if o.Class == storage.ClassObject && o.Flags()&(storage.ObjNotExtensible|storage.ObjIsProto|storage.ObjExotic) == 0 && o.Pinned&storage.PinnedGlobalSlots == 0 {
+	if o.IsPlainFieldTarget() {
 		if _, ok := o.Shape().Lookup(key); !ok {
 			old := o.Shape()
 			cx.Add(o, key, val, storage.FlagsData)
@@ -943,7 +943,7 @@ func (cx *ExecutionContext) defineFieldK(o *storage.Object, key *storage.Object,
 // definePublicField implements CreateDataPropertyOrThrow for the public class field k of o.
 // c caches the shape transition of the field, whose key is always k.
 func (cx *ExecutionContext) definePublicField(o *storage.Object, k, val storage.Value, c *storage.PropCache) {
-	if o.Class == storage.ClassObject && o.Flags()&(storage.ObjNotExtensible|storage.ObjIsProto|storage.ObjExotic) == 0 && o.Pinned&storage.PinnedGlobalSlots == 0 && o.Shape() == c.Shape && c.Kind == storage.CacheAdd {
+	if o.IsPlainFieldTarget() && o.Shape() == c.Shape && c.Kind == storage.CacheAdd {
 		if validateExec {
 			cx.checkDefineHit(nil, 0, o, cx.ToPropertyKey(k).Key, c.Next)
 		}
@@ -1324,7 +1324,7 @@ func (cx *ExecutionContext) GetPrototypeFromConstructor(ctor *storage.Object, de
 		if p := cx.GetV(storage.Value{O: ctor}, cx.Key(storage.KeyPrototype)); p.IsObject() {
 			return p.O
 		}
-		r = cx.FunctionContext(ctor).realm
+		r = cx.functionContext(ctor).realm
 	}
 	if storage.IntrinsicTemporalInstantPrototype <= defaultProto && defaultProto <= storage.IntrinsicIntlSegmenterPrototype {
 		ns := r.context.Intrinsic(storage.IntrinsicTemporal)

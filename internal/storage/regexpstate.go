@@ -44,34 +44,50 @@ func (o *Object) IsRegExpObject() bool {
 	return o.Class == ClassRegExp
 }
 
+// RegExpState returns the internal state of a RegExp object, or (nil, false) for other classes.
+func (o *Object) RegExpState() (*RegExpState, bool) {
+	if o.Class != ClassRegExp {
+		return nil, false
+	}
+	return o.ExtState().(*RegExpState), true
+}
+
 // RegExpMatcher returns the compiled pattern of the RegExp object o,
 // or nil when o is not a RegExp object.
 func (o *Object) RegExpMatcher() *regexp.Regexp {
-	if o.Class != ClassRegExp {
+	st, ok := o.RegExpState()
+	if !ok {
 		return nil
 	}
-	return o.ExtState().(*RegExpState).Matcher
+	return st.Matcher
 }
 
 // RegExpOriginal returns the original source and flags of the RegExp object o.
 func (o *Object) RegExpOriginal() (source, flags wtf8.String) {
-	st := o.ExtState().(*RegExpState)
+	st, ok := o.RegExpState()
+	if ValidateExec && !ok {
+		panic("storage: RegExpOriginal on non-RegExp object")
+	}
 	return st.Source, st.Flags
 }
 
 // RegExpLiteral returns the text and string value of the whole literal pattern of o, if any.
 func (o *Object) RegExpLiteral() (wtf8.String, Value, bool) {
-	if o.Class != ClassRegExp {
+	st, ok := o.RegExpState()
+	if !ok {
 		return "", Value{}, false
 	}
-	st := o.ExtState().(*RegExpState)
 	return st.Literal, st.LiteralValue, st.Literal != ""
 }
 
 // RegExpLegacyFeaturesEnabled implements the [[LegacyFeaturesEnabled]] slot of the RegExp
 // object o: whether o was created for the RegExp constructor itself.
 func (o *Object) RegExpLegacyFeaturesEnabled() bool {
-	return o.ExtState().(*RegExpState).Legacy
+	st, ok := o.RegExpState()
+	if ValidateExec && !ok {
+		panic("storage: RegExpLegacyFeaturesEnabled on non-RegExp object")
+	}
+	return st.Legacy
 }
 
 // legacyRegExpStatics holds the internal slots of %RegExp% for its legacy static properties.

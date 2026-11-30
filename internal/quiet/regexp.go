@@ -56,8 +56,8 @@ func (q Context) MatchCapture(s storage.Value, caps []int, i int) storage.Value 
 // object r against s with the capture indices caps. It does nothing when the [[Realm]] of r is not
 // the current realm.
 func (q Context) RecordRegExpMatch(r *storage.Object, s storage.Value, caps []int) {
-	st := r.ExtState().(*storage.RegExpState)
-	if st.Realm != q.Realm {
+	st, ok := r.RegExpState()
+	if !ok || st.Realm != q.Realm {
 		return
 	}
 	if st.Legacy {
@@ -70,8 +70,8 @@ func (q Context) RecordRegExpMatch(r *storage.Object, s storage.Value, caps []in
 // RecordRegExpMatch2 is like [Context.RecordRegExpMatch] for a match without capturing groups
 // whose span is from start to end.
 func (q Context) RecordRegExpMatch2(r *storage.Object, s storage.Value, start, end int) {
-	st := r.ExtState().(*storage.RegExpState)
-	if st.Realm != q.Realm {
+	st, ok := r.RegExpState()
+	if !ok || st.Realm != q.Realm {
 		return
 	}
 	if st.Legacy {

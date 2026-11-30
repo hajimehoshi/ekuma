@@ -161,6 +161,18 @@ func (t *TypedArray) StoreElement(i int, x uint64) {
 	}
 }
 
+// HasElem4 reports whether idx is a valid 4-byte element index in a buffer of byte length
+// dataLen, using a shift-based bounds check that cannot overflow on 32-bit platforms.
+func HasElem4(dataLen int, idx int32) bool {
+	return uint(idx) < uint(dataLen)>>2
+}
+
+// HasElem8 reports whether idx is a valid 8-byte element index in a buffer of byte length
+// dataLen, using a shift-based bounds check that cannot overflow on 32-bit platforms.
+func HasElem8(dataLen int, idx int32) bool {
+	return uint(idx) < uint(dataLen)>>3
+}
+
 // ElementBytes returns the bytes of the element i of t. It reports false when i is not a valid
 // integer index or the buffer is shared.
 func (t *TypedArray) ElementBytes(i uint32) ([]byte, bool) {
