@@ -197,7 +197,7 @@ func (z *zoneFormatter) gmt(offset int64, short bool) string {
 			if short {
 				b.WriteString(strconv.FormatInt(h, 10))
 			} else {
-				b.WriteString(pad(h, 2))
+				b.WriteString(padUint(uint64(h), 2))
 			}
 		case 'm':
 			if short && m == 0 && s == 0 {
@@ -207,9 +207,9 @@ func (z *zoneFormatter) gmt(offset int64, short bool) string {
 				b.WriteString(strings.TrimRight(str, ":."))
 				return z.wrapGMT(b.String())
 			}
-			b.WriteString(pad(m, 2))
+			b.WriteString(padUint(uint64(m), 2))
 			if s != 0 {
-				b.WriteString(":" + pad(s, 2))
+				b.WriteString(":" + padUint(uint64(s), 2))
 			}
 		}
 	}
@@ -225,9 +225,9 @@ func (z *zoneFormatter) wrapGMT(s string) string {
 	return formatPattern(g, number.Transliterate(z.digits, s))
 }
 
-// pad returns n in decimal with at least w digits.
-func pad(n int64, w int) string {
-	s := strconv.FormatInt(n, 10)
+// padUint returns n in decimal with at least w digits.
+func padUint(n uint64, w int) string {
+	s := strconv.FormatUint(n, 10)
 	for len(s) < w {
 		s = "0" + s
 	}

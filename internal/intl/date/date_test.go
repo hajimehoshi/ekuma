@@ -569,3 +569,107 @@ func TestZonedDateTimeComponents(t *testing.T) {
 		}
 	}
 }
+
+func TestNegativeYearsAndMinusSign(t *testing.T) {
+	day := func(y, m, d int) int64 {
+		return time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC).UnixMilli()
+	}
+	for _, tc := range []struct {
+		locale string
+		cal    string
+		nu     string
+		c      date.Components
+		t      int64
+		want   string
+	}{
+		{
+			locale: "en",
+			cal:    "buddhist",
+			nu:     "latn",
+			c:      date.Components{Year: "2-digit"},
+			t:      day(-600, 1, 1),
+			want:   "-57 BE",
+		},
+		{
+			locale: "en",
+			cal:    "buddhist",
+			nu:     "latn",
+			c:      date.Components{Year: "2-digit"},
+			t:      day(-544, 1, 1),
+			want:   "-01 BE",
+		},
+		{
+			locale: "en",
+			cal:    "buddhist",
+			nu:     "latn",
+			c:      date.Components{Year: "2-digit"},
+			t:      day(-643, 1, 1),
+			want:   "-00 BE",
+		},
+		{
+			locale: "en",
+			cal:    "buddhist",
+			nu:     "latn",
+			c:      date.Components{Year: "2-digit"},
+			t:      day(-543, 1, 1),
+			want:   "00 BE",
+		},
+		{
+			locale: "en",
+			cal:    "persian",
+			nu:     "latn",
+			c:      date.Components{Year: "2-digit"},
+			t:      day(500, 6, 1),
+			want:   "-21 AP",
+		},
+		{
+			locale: "sv",
+			cal:    "buddhist",
+			nu:     "latn",
+			c:      date.Components{Year: "numeric"},
+			t:      day(-600, 1, 1),
+			want:   "−57 BE",
+		},
+		{
+			locale: "sv",
+			cal:    "buddhist",
+			nu:     "latn",
+			c:      date.Components{Year: "2-digit"},
+			t:      day(-544, 1, 1),
+			want:   "−01 BE",
+		},
+		{
+			locale: "ar-EG",
+			cal:    "buddhist",
+			nu:     "arab",
+			c:      date.Components{Year: "numeric"},
+			t:      day(-600, 1, 1),
+			want:   "\u061c-٥٧ BE",
+		},
+		{
+			locale: "fa",
+			cal:    "persian",
+			nu:     "arabext",
+			c:      date.Components{Year: "numeric"},
+			t:      day(500, 6, 1),
+			want:   "\u200e−۱۲۱",
+		},
+		{
+			locale: "sv",
+			cal:    "chinese",
+			nu:     "latn",
+			c:      date.Components{Year: "numeric"},
+			t:      day(-500, 1, 1),
+			want:   "−501(ji-hai)",
+		},
+	} {
+		f := date.NewFormat(tc.locale, tc.cal, "h23", tc.c)
+		if got := join(date.NewFormatter(f, tc.nu, temporal.UTC).Format(tc.t, false)); got != tc.want {
+			t.Errorf("%s %s %s %+v: got %q, want %q", tc.locale, tc.cal, tc.nu, tc.c, got, tc.want)
+		}
+	}
+	// Negative years with wider padding put leading zeros after the minus sign.
+	if got, want := date.FormatSkeleton("sv", "buddhist", "latn", "yyy", temporal.UTC, day(-548, 1, 1)), "−005 BE"; got != want {
+		t.Errorf("FormatSkeleton sv buddhist yyy (-5): got %q, want %q", got, want)
+	}
+}

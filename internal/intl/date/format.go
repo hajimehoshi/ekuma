@@ -162,6 +162,7 @@ type Formatter struct {
 	data            *localeData
 	digits          []string
 	numberingSystem string
+	minus           string
 	zones           *zoneFormatter
 	tz              temporal.TimeZone
 	// dayPeriodRules are the rules of the flexible day periods of the locale, or nil.
@@ -274,9 +275,30 @@ func webCompatible(s string) string {
 	return strings.ReplaceAll(s, "\u202f", " ")
 }
 
+// minusSign returns the locale's minus sign for the formatter's numbering system.
+func (fm *Formatter) minusSign() string {
+	if fm.minus == "" {
+		fm.minus = fm.data.numberSymbol(fm.numberingSystem, "-")
+		if fm.minus == "" {
+			fm.minus = "-"
+		}
+	}
+	return fm.minus
+}
+
+// signedNum returns mag in decimal with at least w digits in the numbering system, prefixed
+// with the locale's minus sign when neg is true.
+func (fm *Formatter) signedNum(neg bool, mag uint64, w int) string {
+	s := number.Transliterate(fm.digits, padUint(mag, w))
+	if neg {
+		return fm.minusSign() + s
+	}
+	return s
+}
+
 // num returns n in decimal with at least w digits in the numbering system.
 func (fm *Formatter) num(n int64, w int) string {
-	return number.Transliterate(fm.digits, pad(n, w))
+	return fm.signedNum(n < 0, absUint64(n), w)
 }
 
 // weekYear returns the year of the locale's week at local time t, with weekday 0 for Sunday.
@@ -338,9 +360,6 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 		case "chinese", "dangi":
 			// Lunar year 1984 starts the 78th sexagenary cycle.
 			cycle := 78 + floorDiv(lt.relatedYear-1984, 60)
-			if cycle < 0 {
-				return "era", fm.data.numberSymbol(fm.numberingSystem, "-") + fm.num(-cycle, 1)
-			}
 			return "era", fm.num(cycle, 1)
 		}
 		w := "a"
@@ -371,7 +390,7 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 			return "year", fm.num(y, 1)
 		}
 		if n == 2 {
-			return "year", fm.num(floorMod(y, 100), 2)
+			return "year", fm.signedNum(y < 0, absUint64(y)%100, 2)
 		}
 		return "year", fm.num(y, n)
 	case 'Y', 'u', 'r':
@@ -384,15 +403,11 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 			y = lt.relatedYear
 			typ = "relatedYear"
 		}
-		magnitude := abs64(y)
+		mag := absUint64(y)
 		if it.ch == 'Y' && n == 2 {
-			magnitude %= 100
+			mag %= 100
 		}
-		s := pad(magnitude, n)
-		if y < 0 {
-			s = "-" + s
-		}
-		return typ, number.Transliterate(fm.digits, s)
+		return typ, fm.signedNum(y < 0, mag, n)
 	case 'U':
 		if v, ok := fm.data.calendar("U" + strconv.FormatInt(lt.eraYear, 10)); ok {
 			return "yearName", v
@@ -476,7 +491,7 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 	case 's':
 		return "second", fm.num(int64(lt.second), n)
 	case 'S':
-		s := pad(int64(lt.millisecond), 3)
+		s := padUint(uint64(lt.millisecond), 3)
 		for len(s) < n {
 			s += "0"
 		}
@@ -510,11 +525,11 @@ func (fm *Formatter) leapMonth(lt localTime, ctx, width, v string) string {
 	return strings.Replace(p, "{0}", v, 1)
 }
 
-func abs64(x int64) int64 {
+func absUint64(x int64) uint64 {
 	if x < 0 {
-		return -x
+		return uint64(-x)
 	}
-	return x
+	return uint64(x)
 }
 
 // periodWidth returns the width letter of the records for a day period field of length n.
