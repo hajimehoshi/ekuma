@@ -12,6 +12,7 @@ const (
 	MaxFreeScopes = maxFreeScopes
 	MaxFreeNames  = maxFreeNames
 	MaxFreeItems  = maxFreeItems
+	MaxFreeList   = maxFreeList
 )
 
 // KeptScratch parses the scripts srcs in turn with one scratch set and returns the number of
@@ -36,6 +37,25 @@ func KeptScratch(srcs ...string) (scopes, names, items int, cleared bool) {
 		cleared = cleared && zero(sc.names) && zero(sc.hoist) && sc.ast == nil && sc.parent == nil && sc.index == nil
 	}
 	return len(s.scopes), names, max(cap(s.stmts), cap(s.exprs), cap(s.props)), cleared
+}
+
+// KeptAssignedCap parses the scripts srcs in turn with one scratch set and returns the retained
+// capacity of scratch.assigned and whether all retained storage is cleared.
+func KeptAssignedCap(srcs ...string) (assignedCap int, cleared bool) {
+	s := &scratch{}
+	for _, src := range srcs {
+		var p parser
+		p.init(src, &Options{}, false)
+		p.release()
+		p.takeScratch(s)
+		p.scan()
+		p.pushScope(ast.ScopeScript, true)
+		p.parseStatementList(nil, tEOF)
+		p.popScope()
+		p.giveBack()
+	}
+	cleared = zero(s.assigned) && zero(s.deferred) && zero(s.pending)
+	return cap(s.assigned), cleared
 }
 
 // zero reports whether every element of list up to its capacity is the zero value.

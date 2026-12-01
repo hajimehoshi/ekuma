@@ -610,8 +610,13 @@ func (p *parser) endArrowHead(h *arrowHead, arrow, async bool) usage {
 		}
 	}
 	p.arrowBase = h.base
-	if !arrow && h.base != p.scope {
-		p.pending = p.pending[:h.mark]
+	if !arrow {
+		if h.base != p.scope {
+			p.pending = p.pending[:h.mark]
+		}
+		if p.skipsAssigned() {
+			p.assigned = p.assigned[:h.assigned]
+		}
 	}
 	p.f.use = h.use | inner
 	if h.yieldPos != 0 {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/parser"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // vars returns a script of n var statements, each declaring a variable of its own.
@@ -66,5 +67,31 @@ func TestScratchLimits(t *testing.T) {
 				t.Errorf("kept storage still points to something")
 			}
 		})
+	}
+}
+
+func TestTopLevelParenAssignedReuse(t *testing.T) {
+	src := strings.Repeat("(x++);\n(f(y = 1));\nasync(z++);\n", parser.MaxFreeList)
+	assignedCap, cleared := parser.KeptAssignedCap(src)
+	if !cleared {
+		t.Errorf("kept storage still points to something")
+	}
+	if assignedCap == 0 || assignedCap > parser.MaxFreeList {
+		t.Errorf("scratch.assigned capacity: got %d, want in (0, %d]", assignedCap, parser.MaxFreeList)
+	}
+
+	// Verify nested parenthesized expressions that become arrow heads still record assignments.
+	prog, err := parser.ParseScript(wtf8.String(`
+		var f1 = (a = (x++)) => a;
+		var f2 = ((a = (y++)) => a);
+		var f3 = async (a = (z++)) => a;
+	`), parser.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"x", "y", "z"} {
+		if len(prog.Assigned[name]) == 0 {
+			t.Errorf("arrow parameter assignment to %q was not recorded", name)
+		}
 	}
 }
