@@ -826,7 +826,7 @@ func (fc *ForwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint32
 
 func (fc *ForwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch uint32) (*Object, *Shape) {
 	r := root.Realm
-	m, methodRef := fc.resolveTarget(r, proto, applyFn, epoch)
+	m, methodRef, applyRef := fc.resolveTarget(r, proto, applyFn)
 	if m == nil || m.Fn.Code.Realm != r {
 		return nil, nil
 	}
@@ -838,6 +838,7 @@ func (fc *ForwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch ui
 		}
 	}
 	if m.shape == r.Shapes.Function {
+		fc.ApplyRef = applyRef
 		fc.ApplyEpoch = epoch
 		slot := -1
 		for i := range fc.EntryCount {
@@ -866,49 +867,29 @@ func (fc *ForwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch ui
 	return m, finalShape
 }
 
-// Target returns the cached forwarding method for proto and fc, or resolves and caches it on fc.
-// It returns nil if the lookup is not a plain JS function using the original
-// Function.prototype.apply.
-func (fc *ForwardCtor) Target(r *RealmPart, proto *Object, applyFn *Object, epoch uint32) *Object {
-	if fc.CachedProto == proto && fc.CachedEpoch == epoch && fc.CachedTarget != nil &&
-		fc.CachedRef != nil && fc.CachedRef.O == fc.CachedTarget &&
-		fc.CachedTarget.Shape() == fc.CachedShape &&
-		fc.ApplyRef != nil && fc.ApplyRef.O == applyFn {
-		return fc.CachedTarget
-	}
-	m, _ := fc.resolveTarget(r, proto, applyFn, epoch)
-	return m
-}
-
-func (fc *ForwardCtor) resolveTarget(r *RealmPart, proto *Object, applyFn *Object, epoch uint32) (*Object, *Value) {
+func (fc *ForwardCtor) resolveTarget(r *RealmPart, proto, applyFn *Object) (*Object, *Value, *Value) {
 	lm := r.Lookup(proto, fc.MethodKey)
 	if lm.Kind != LookupSlot || lm.Prop.Flags&FlagAccessor != 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	methodRef := lm.Holder.slotAt(int(lm.Prop.Slot))
 	m := methodRef.O
 	if m == nil || m.Fn == nil || m.Fn.Code == nil || m.Fn.Bound != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if m.Fn.Code.Caches == nil {
 		m.Fn.Code.Prepare()
 	}
 	if !m.Fn.Code.InlineFrames {
-		return nil, nil
+		return nil, nil, nil
 	}
 	la := r.Lookup(m, fc.ApplyKey)
 	if la.Kind != LookupSlot || la.Prop.Flags&FlagAccessor != 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	applyRef := la.Holder.slotAt(int(la.Prop.Slot))
 	if applyRef.O != applyFn {
-		return nil, nil
+		return nil, nil, nil
 	}
-	fc.ApplyRef = applyRef
-	fc.CachedProto = proto
-	fc.CachedTarget = m
-	fc.CachedRef = methodRef
-	fc.CachedShape = m.Shape()
-	fc.CachedEpoch = epoch
-	return m, methodRef
+	return m, methodRef, applyRef
 }
