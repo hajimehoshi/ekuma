@@ -136,3 +136,78 @@ func FuzzNumberWithPrecision(f *testing.F) {
 		check("toPrecision", p, sign+want)
 	})
 }
+
+func TestNumberBigIntOverflow(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	var numberCtor *storage.Object
+	cx.Run(func() {
+		numberCtor = cx.Get(cx.Global, cx.KeyOfString("Number")).Object()
+	})
+
+	callNumber := func(v storage.Value) float64 {
+		var res storage.Value
+		cx.Run(func() {
+			res = cx.Call(numberCtor, storage.Undefined, v)
+		})
+		return res.Number()
+	}
+
+	pow2 := func(n uint) *big.Int {
+		return new(big.Int).Lsh(big.NewInt(1), n)
+	}
+	maxFinite := new(big.Int).Sub(pow2(1024), pow2(971))
+	firstInf := new(big.Int).Sub(pow2(1024), pow2(970))
+	hugePos := pow2(100000)
+	hugeNeg := new(big.Int).Neg(hugePos)
+
+	for _, tc := range []struct {
+		name string
+		val  *big.Int
+		want float64
+	}{
+		{"2^1023", pow2(1023), math.Ldexp(1, 1023)},
+		{"-2^1023", new(big.Int).Neg(pow2(1023)), -math.Ldexp(1, 1023)},
+		{"MaxFloat64", maxFinite, math.MaxFloat64},
+		{"-MaxFloat64", new(big.Int).Neg(maxFinite), -math.MaxFloat64},
+		{"2^1024-2^970", firstInf, math.Inf(1)},
+		{"-(2^1024-2^970)", new(big.Int).Neg(firstInf), math.Inf(-1)},
+		{"2^1024", pow2(1024), math.Inf(1)},
+		{"-2^1024", new(big.Int).Neg(pow2(1024)), math.Inf(-1)},
+		{"2^100000", hugePos, math.Inf(1)},
+		{"-2^100000", hugeNeg, math.Inf(-1)},
+	} {
+		got := callNumber(storage.NewBigInt(tc.val))
+		if got != tc.want {
+			t.Errorf("Number(%s) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	hugeVal := storage.NewBigInt(hugePos)
+	cx.Run(func() {
+		if allocs := testing.AllocsPerRun(100, func() {
+			if got := cx.Call(numberCtor, storage.Undefined, hugeVal).Number(); !math.IsInf(got, 1) {
+				t.Fatalf("got %v, want +Inf", got)
+			}
+		}); allocs != 0 {
+			t.Errorf("Number(2^100000) allocs = %v, want 0", allocs)
+		}
+	})
+}
+
+func BenchmarkNumberBigIntOverflow(b *testing.B) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	var numberCtor *storage.Object
+	cx.Run(func() {
+		numberCtor = cx.Get(cx.Global, cx.KeyOfString("Number")).Object()
+	})
+	hugeVal := storage.NewBigInt(new(big.Int).Lsh(big.NewInt(1), 100000))
+	b.ReportAllocs()
+	b.ResetTimer()
+	cx.Run(func() {
+		for b.Loop() {
+			_ = cx.Call(numberCtor, storage.Undefined, hugeVal)
+		}
+	})
+}

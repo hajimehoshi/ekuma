@@ -121,8 +121,10 @@ func numberConstructor(cx *engine.ExecutionContext, this storage.Value, args []s
 			n = v.Number()
 		} else if i, ok := v.BigInt64(); ok {
 			n = float64(i)
+		} else if b := v.BigInt(); b.BitLen() > 1024 {
+			n = math.Inf(b.Sign())
 		} else {
-			n, _ = new(big.Float).SetInt(v.BigInt()).Float64()
+			n, _ = new(big.Float).SetInt(b).Float64()
 		}
 	}
 	if nt := cx.GetNewTarget(); nt != nil {
