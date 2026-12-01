@@ -6,7 +6,9 @@
 package datetime
 
 import (
+	"cmp"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -239,10 +241,11 @@ func ZonesOfCountry(country string) []string {
 // CountryOfZone returns the ISO 3166 code of the country that the IANA time zone database
 // gives the zone with the primary identifier zone, or an empty string when it gives none.
 func CountryOfZone(zone string) string {
-	for _, e := range zoneTab {
-		if e.zone == zone {
-			return e.country
-		}
+	i, ok := slices.BinarySearchFunc(zoneTab, zone, func(e zoneTabEntry, target string) int {
+		return cmp.Compare(e.zone, target)
+	})
+	if !ok {
+		return ""
 	}
-	return ""
+	return zoneTab[i].country
 }

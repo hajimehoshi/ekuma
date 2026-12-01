@@ -5,6 +5,7 @@ package datetime_test
 
 import (
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -200,6 +201,28 @@ func TestParseLegacy(t *testing.T) {
 		got := datetime.Parse(tc.in, loc)
 		if got != tc.want && !(math.IsNaN(got) && math.IsNaN(tc.want)) {
 			t.Errorf("Parse(%q): got %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestCountryOfZone(t *testing.T) {
+	zones := datetime.PrimaryZones()
+	if !slices.IsSorted(zones) {
+		t.Fatal("PrimaryZones() is not sorted; CountryOfZone binary search requires sorted zoneTab")
+	}
+	for _, tc := range []struct {
+		zone string
+		want string
+	}{
+		{zone: "Africa/Abidjan", want: "CI"},
+		{zone: "America/New_York", want: "US"},
+		{zone: "Asia/Tokyo", want: "JP"},
+		{zone: "UTC", want: ""},
+		{zone: "Nonexistent/Zone", want: ""},
+		{zone: "", want: ""},
+	} {
+		if got := datetime.CountryOfZone(tc.zone); got != tc.want {
+			t.Errorf("CountryOfZone(%q) = %q, want %q", tc.zone, got, tc.want)
 		}
 	}
 }

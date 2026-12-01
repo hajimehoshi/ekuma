@@ -50,3 +50,13 @@ func BenchmarkDateFormat(b *testing.B) {
 		datetime.String(1615705199000, offset, name)
 	}
 }
+
+func BenchmarkCountryOfZone(b *testing.B) {
+	zones := datetime.PrimaryZones()
+	b.ReportAllocs()
+	for b.Loop() {
+		for _, z := range zones {
+			_ = datetime.CountryOfZone(z)
+		}
+	}
+}
