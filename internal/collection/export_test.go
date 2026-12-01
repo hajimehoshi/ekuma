@@ -123,14 +123,8 @@ func (t *Table) checkIndex() error {
 	for i := range slotOfEntry {
 		slotOfEntry[i] = -1
 	}
-	used, tombs := 0, 0
 	for s, sl := range t.slots {
-		if sl.index == 0 {
-			continue
-		}
-		used++
-		if sl.index < 0 {
-			tombs++
+		if sl.index <= 0 {
 			continue
 		}
 		idx := int(sl.index - 1)
@@ -141,9 +135,6 @@ func (t *Table) checkIndex() error {
 			return fmt.Errorf("slots %d and %d locate the entry %d", o, s, idx)
 		}
 		slotOfEntry[idx] = s
-	}
-	if t.slotUsed != used || t.tombs != tombs {
-		return fmt.Errorf("slotUsed = %d and tombs = %d, want %d and %d", t.slotUsed, t.tombs, used, tombs)
 	}
 
 	strs, objs := 0, 0

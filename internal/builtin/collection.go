@@ -491,7 +491,7 @@ func setConstructor(cx *engine.ExecutionContext, this storage.Value, args []stor
 		n := storage.ElementCount(iterable)
 		var i int
 		cx.Iterate(iterable, func(e storage.Value) bool {
-			t.Set(e, e)
+			t.Add(e)
 			i++
 			reserveAfter(t, i, n)
 			return true
@@ -507,11 +507,7 @@ func setConstructor(cx *engine.ExecutionContext, this storage.Value, args []stor
 }
 
 func setAdd(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	t := thisSet(cx, this, "add")
-	v := arg(args, 0)
-	if !t.Has(v) {
-		t.Append(v, v)
-	}
+	thisSet(cx, this, "add").Add(arg(args, 0))
 	return this
 }
 
@@ -557,9 +553,7 @@ func setUnion(cx *engine.ExecutionContext, this storage.Value, args []storage.Va
 	it, next := r.keysIterator(cx)
 	result := t.Clone(cx.Poll)
 	cx.IterateRecord(it, next, func(e storage.Value) bool {
-		if !result.Has(e) {
-			result.Append(e, e)
-		}
+		result.Add(e)
 		return true
 	})
 	return newSet(cx, result)
@@ -576,14 +570,14 @@ func setIntersection(cx *engine.ExecutionContext, this storage.Value, args []sto
 			if !ok {
 				break
 			}
-			if r.otherHas(cx, e) && !result.Has(e) {
-				result.Append(e, e)
+			if r.otherHas(cx, e) {
+				result.Add(e)
 			}
 		}
 	} else {
 		r.eachKey(cx, func(e storage.Value) bool {
-			if t.Has(e) && !result.Has(e) {
-				result.Append(e, e)
+			if t.Has(e) {
+				result.Add(e)
 			}
 			return true
 		})
@@ -594,24 +588,18 @@ func setIntersection(cx *engine.ExecutionContext, this storage.Value, args []sto
 func setDifference(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	t := thisSet(cx, this, "difference")
 	r := getSetRecord(cx, arg(args, 0))
-	result := t.Clone(cx.Poll)
+	var result *collection.Table
 	if float64(t.Size()) <= r.size {
-		// The result is not visible to JavaScript yet, so its keys can be taken in advance.
-		keys := make([]storage.Value, 0, result.Size())
-		c := result.Start()
-		for {
-			e, _, ok := result.Next(&c)
-			if !ok {
-				break
-			}
-			keys = append(keys, e)
-		}
+		// Snapshot keys before otherHas can mutate t, and build result directly.
+		keys := t.Keys(cx.Poll)
+		result = &collection.Table{}
 		for _, e := range keys {
-			if r.otherHas(cx, e) {
-				result.Delete(e)
+			if !r.otherHas(cx, e) {
+				result.Append(e, e)
 			}
 		}
 	} else {
+		result = t.Clone(cx.Poll)
 		r.eachKey(cx, func(e storage.Value) bool {
 			result.Delete(e)
 			return true
@@ -626,13 +614,10 @@ func setSymmetricDifference(cx *engine.ExecutionContext, this storage.Value, arg
 	it, next := r.keysIterator(cx)
 	result := t.Clone(cx.Poll)
 	cx.IterateRecord(it, next, func(e storage.Value) bool {
-		inResult := result.Has(e)
 		if t.Has(e) {
-			if inResult {
-				result.Delete(e)
-			}
-		} else if !inResult {
-			result.Append(e, e)
+			result.Delete(e)
+		} else {
+			result.Add(e)
 		}
 		return true
 	})

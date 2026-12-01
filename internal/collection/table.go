@@ -82,9 +82,7 @@ type Table struct {
 	// most shortKeyBytes bytes or BigInts, probed linearly from the hash of a key. Its length
 	// is a power of two of at least twice the capacity of the storage of the entries. Live
 	// entries store index+1; 0 is empty and -1 is deleted.
-	slots    []slot
-	slotUsed int
-	tombs    int
+	slots []slot
 
 	// strs maps the longer strings to the indices of their entries by their contents, and objs
 	// every other key by identity.
@@ -541,8 +539,6 @@ func (t *Table) reindex() {
 	clear(t.strs)
 	clear(t.objs)
 	t.slots = emptySlots(t.slots, slotCount(t.capacity()))
-	t.slotUsed = 0
-	t.tombs = 0
 	mask := uint32(len(t.slots) - 1)
 	for i := range t.n {
 		e := t.at(i)
@@ -558,7 +554,6 @@ func (t *Table) reindex() {
 				hash:  h,
 				index: int32(i + 1),
 			}
-			t.slotUsed++
 		default:
 			t.mapIndex(e.key, i)
 		}
@@ -575,8 +570,6 @@ func (t *Table) growSlots() {
 		want = 4 * len(old)
 	}
 	t.slots = emptySlots(nil, want)
-	t.slotUsed = 0
-	t.tombs = 0
 	mask := uint32(len(t.slots) - 1)
 	for _, sl := range old {
 		if sl.index <= 0 || t.at(int(sl.index-1)).deleted() {
@@ -587,7 +580,6 @@ func (t *Table) growSlots() {
 			s = (s + 1) & mask
 		}
 		t.slots[s] = sl
-		t.slotUsed++
 	}
 }
 
@@ -635,6 +627,23 @@ func (t *Table) Set(k, v storage.Value) {
 	t.appendHashed(k, v, h, s)
 }
 
+// Add appends an entry whose key and value are k when the table has no entry with the key k.
+// A key -0 is stored as +0.
+func (t *Table) Add(k storage.Value) {
+	if !t.indexed || !hashed(k) {
+		if t.find(k) >= 0 {
+			return
+		}
+		t.Append(k, k)
+		return
+	}
+	h, i, s := t.locate(k)
+	if i >= 0 {
+		return
+	}
+	t.appendHashed(k, k, h, s)
+}
+
 // Append appends an entry with the key k, which the table must not have yet.
 // A key -0 is stored as +0.
 func (t *Table) Append(k, v storage.Value) {
@@ -674,11 +683,6 @@ func (t *Table) appendHashed(k, v storage.Value, h, s uint32) {
 	*t.at(t.n) = entry{
 		key:   k,
 		value: v,
-	}
-	if t.slots[s].index < 0 {
-		t.tombs--
-	} else {
-		t.slotUsed++
 	}
 	t.slots[s] = slot{
 		hash:  h,
@@ -729,15 +733,11 @@ func (t *Table) deleteSlot(s uint32) {
 	mask := uint32(len(t.slots) - 1)
 	if t.slots[(s+1)&mask].index == 0 {
 		t.slots[s] = slot{}
-		t.slotUsed--
 		for p := (s - 1) & mask; t.slots[p].index < 0; p = (p - 1) & mask {
 			t.slots[p] = slot{}
-			t.slotUsed--
-			t.tombs--
 		}
 	} else {
 		t.slots[s] = slot{index: slotDeleted}
-		t.tombs++
 	}
 }
 
@@ -849,13 +849,30 @@ func (t *Table) Clear() {
 	t.head = 0
 	t.indexed = false
 	t.slots, t.strs, t.objs = nil, nil, nil
-	t.slotUsed, t.tombs = 0, 0
 	if t.gen != nil {
 		next := &generation{}
 		t.gen.cleared = true
 		t.gen.next = next
 		t.gen = next
 	}
+}
+
+// Keys returns the live keys in insertion order. poll, which may be nil, is called now and then
+// over many entries.
+func (t *Table) Keys(poll func()) []storage.Value {
+	if t.live == 0 {
+		return nil
+	}
+	keys := make([]storage.Value, 0, t.live)
+	for i := t.head; i < t.n; i++ {
+		if poll != nil && i&(storage.PollInterval-1) == storage.PollInterval-1 {
+			poll()
+		}
+		if e := t.at(i); !e.deleted() {
+			keys = append(keys, e.key)
+		}
+	}
+	return keys
 }
 
 // Clone returns a new table with the same entries. poll is as for [Table.CopyFrom].

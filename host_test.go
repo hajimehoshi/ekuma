@@ -423,3 +423,94 @@ func BenchmarkValueBigInt64(b *testing.B) {
 		_ = v.BigInt()
 	}
 }
+
+func TestSetOperationsEdgeCases(t *testing.T) {
+	var vm ekuma.VM
+	// difference when this.size <= other.size must snapshot keys before other.has mutates this.
+	got := run(t, &vm, `(() => {
+		const s = new Set([1, 2, 3]);
+		const other = {
+			size: 5,
+			has(v) {
+				if (v === 1) {
+					s.delete(2);
+					s.add(4);
+				}
+				return v === 1;
+			},
+			keys() { throw new Error("unexpected keys()"); }
+		};
+		return [...s.difference(other)].join(",");
+	})()`)
+	if got != "2,3" {
+		t.Errorf("difference snapshot: got %q, want %q", got, "2,3")
+	}
+
+	// symmetricDifference with duplicates in other and mutations of this during iteration.
+	got = run(t, &vm, `(() => {
+		const a = new Set([1, 2, 3]);
+		const other = {
+			size: 4,
+			has() { throw new Error("unexpected has()"); },
+			keys() {
+				const seq = [2, 2, 4, 4, 3];
+				let i = 0;
+				return {
+					next() {
+						if (i === 4) a.delete(3);
+						if (i < seq.length) return { value: seq[i++], done: false };
+						return { value: undefined, done: true };
+					}
+				};
+			}
+		};
+		return [...a.symmetricDifference(other)].join(",");
+	})()`)
+	if got != "1,3,4" {
+		t.Errorf("symmetricDifference: got %q, want %q", got, "1,3,4")
+	}
+}
+
+func BenchmarkSetDifferenceSmallInLarge(b *testing.B) {
+	var vm ekuma.VM
+	if _, err := runScript(b.Context(), &vm, "setup", `
+		const small = new Set();
+		for (let i = 0; i < 1000; i++) small.add(i);
+		const large = new Set();
+		for (let i = 0; i < 2000; i++) large.add(i);
+		function run(n) {
+			let sum = 0;
+			for (let i = 0; i < n; i++) sum += small.difference(large).size;
+			return sum;
+		}
+	`); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	if _, err := runScript(b.Context(), &vm, "run", fmt.Sprintf("run(%d)", b.N)); err != nil {
+		b.Fatal(err)
+	}
+}
+
+func BenchmarkSetAddNew(b *testing.B) {
+	var vm ekuma.VM
+	if _, err := runScript(b.Context(), &vm, "setup", `
+		function run(n) {
+			let sum = 0;
+			for (let k = 0; k < n; k++) {
+				const s = new Set();
+				for (let i = 0; i < 1000; i++) s.add(i);
+				sum += s.size;
+			}
+			return sum;
+		}
+	`); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	if _, err := runScript(b.Context(), &vm, "run", fmt.Sprintf("run(%d)", b.N)); err != nil {
+		b.Fatal(err)
+	}
+}

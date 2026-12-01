@@ -488,3 +488,77 @@ func TestCursorAfterFrontDeletes(t *testing.T) {
 		t.Errorf("after Clear: got %v, want %v", got, want)
 	}
 }
+
+func TestTableAddAndKeys(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	var tab collection.Table
+	if keys := tab.Keys(nil); len(keys) != 0 {
+		t.Fatalf("empty Keys = %v, want empty", keys)
+	}
+
+	negZero := storage.Number(math.Copysign(0, -1))
+	nan := storage.Number(math.NaN())
+	shortStr := cx.NewString("abc")
+	longStr := cx.NewString("a string longer than sixteen bytes")
+	obj := storage.ObjectValue(cx.NewObject(nil))
+	bi := storage.BigIntFromInt64(99)
+
+	// Add across small (unindexed) and indexed regimes, including duplicates.
+	inputs := []storage.Value{
+		negZero, storage.Number(0),
+		nan, storage.Number(math.NaN()),
+		shortStr, cx.NewString("abc"),
+		longStr, cx.NewString("a string longer than sixteen bytes"),
+		obj, obj,
+		bi, storage.BigIntFromInt64(99),
+	}
+	for i := range 20 {
+		inputs = append(inputs, storage.Number(float64(i+10)))
+		inputs = append(inputs, storage.Number(float64(i+10)))
+	}
+	for _, k := range inputs {
+		tab.Add(k)
+	}
+	if err := collection.CheckInvariants(&tab); err != nil {
+		t.Fatalf("CheckInvariants after Add: %v", err)
+	}
+	if got, want := tab.Size(), 26; got != want {
+		t.Fatalf("Size = %d, want %d", got, want)
+	}
+
+	// Delete leading and middle keys and verify Keys preserves insertion order of live entries.
+	tab.Delete(storage.Number(0))
+	tab.Delete(longStr)
+	tab.Delete(storage.Number(15))
+	if err := collection.CheckInvariants(&tab); err != nil {
+		t.Fatalf("CheckInvariants after Delete: %v", err)
+	}
+	keys := tab.Keys(nil)
+	if len(keys) != tab.Size() {
+		t.Fatalf("len(Keys) = %d, want %d", len(keys), tab.Size())
+	}
+	c := tab.Start()
+	for i, k := range keys {
+		ck, _, ok := tab.Next(&c)
+		if !ok || !storage.SameValueZero(k, ck) {
+			t.Fatalf("Keys[%d] = %v, cursor = (%v, %t)", i, cx.DisplayString(k), cx.DisplayString(ck), ok)
+		}
+	}
+	if _, _, ok := tab.Next(&c); ok {
+		t.Fatal("cursor had more entries than Keys")
+	}
+
+	// Keys polls periodically on large tables.
+	var bigTab collection.Table
+	for i := range storage.PollInterval + 10 {
+		bigTab.Add(storage.Number(float64(i)))
+	}
+	polls := 0
+	bigKeys := bigTab.Keys(func() { polls++ })
+	if len(bigKeys) != storage.PollInterval+10 {
+		t.Fatalf("len(bigKeys) = %d, want %d", len(bigKeys), storage.PollInterval+10)
+	}
+	if polls == 0 {
+		t.Error("Keys did not call poll on large table")
+	}
+}

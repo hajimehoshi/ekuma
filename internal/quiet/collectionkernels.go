@@ -175,9 +175,7 @@ func SetAddKernel(q Context, this, v storage.Value) (storage.Value, bool) {
 	if t == nil {
 		return storage.Undefined, false
 	}
-	if !t.Has(v) {
-		t.Append(v, v)
-	}
+	t.Add(v)
 	return this, true
 }
 
