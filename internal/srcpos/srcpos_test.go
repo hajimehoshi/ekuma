@@ -103,3 +103,59 @@ func TestTable(t *testing.T) {
 		})
 	}
 }
+
+func TestSourceLineASCIIAndSeparators(t *testing.T) {
+	testCases := []struct {
+		name     string
+		src      wtf8.String
+		offset   int32
+		wantText wtf8.String
+		wantLine int
+		wantCol  int
+	}{
+		{
+			name:     "ASCII LF",
+			src:      "first\nsecond\nthird",
+			offset:   8,
+			wantText: "second",
+			wantLine: 2,
+			wantCol:  3,
+		},
+		{
+			name:     "ASCII CRLF",
+			src:      "first\r\nsecond\r\nthird",
+			offset:   9,
+			wantText: "second",
+			wantLine: 2,
+			wantCol:  3,
+		},
+		{
+			name:     "non-ASCII LS and PS",
+			src:      "a\u2028é\u2029z",
+			offset:   4,
+			wantText: "é",
+			wantLine: 2,
+			wantCol:  1,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tbl := srcpos.NewTable(tc.src)
+			text, line, col := tbl.SourceLine(tc.offset)
+			if text != tc.wantText || line != tc.wantLine || col != tc.wantCol {
+				t.Errorf("SourceLine(%d): got (%q, %d, %d), want (%q, %d, %d)", tc.offset, text, line, col, tc.wantText, tc.wantLine, tc.wantCol)
+			}
+		})
+	}
+}
+
+func BenchmarkTableLocateASCII(b *testing.B) {
+	src := wtf8.String(strings.Repeat("var x = foo(bar, baz, 1234567890);\n", 2000))
+	mid := int32(len(src) / 2)
+	b.SetBytes(int64(len(src)))
+	b.ReportAllocs()
+	for b.Loop() {
+		t := srcpos.NewTable(src)
+		_, _ = t.Position(mid)
+	}
+}

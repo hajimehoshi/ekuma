@@ -41,8 +41,8 @@ func NewTable(src wtf8.String) *Table {
 
 func (t *Table) locate(offset int32) (index int, at int32) {
 	t.linesOnce.Do(func() {
-		t.lineStarts = lineStarts(t.src)
 		t.ascii = wtf8.IsASCII(t.src)
+		t.lineStarts = lineStarts(t.src, t.ascii)
 	})
 	at = min(max(offset, 0), int32(len(t.src)))
 	index = sort.Search(len(t.lineStarts), func(i int) bool {
@@ -126,10 +126,11 @@ func Position(src wtf8.String, offset int) (line, column int) {
 	return line, wtf8.CountCodePoints(src[lineStart:offset]) + 1
 }
 
-// lineStarts returns the offsets at which the lines of src start.
-func lineStarts(src wtf8.String) []int32 {
+// lineStarts returns the offsets at which the lines of src start. ascii reports whether src
+// consists of ASCII characters only.
+func lineStarts(src wtf8.String, ascii bool) []int32 {
 	starts := make([]int32, 1, 1+strings.Count(string(src), "\n"))
-	if strings.IndexByte(string(src), '\r') < 0 && !hasLineSeparator(src) {
+	if strings.IndexByte(string(src), '\r') < 0 && (ascii || !hasLineSeparator(src)) {
 		// Every line ends with LF.
 		for i := 0; ; {
 			j := strings.IndexByte(string(src[i:]), '\n')
