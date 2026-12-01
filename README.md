@@ -72,9 +72,9 @@ those paired results. See the [benchmark method](_bench/README.md#method),
 | [goja](https://github.com/dop251/goja) | None | Written in Go | Bytecode interpreter | ✅ | Go targets | ES5.1, and much of ES2015 and later | ❌ | ❌ | ❌ |
 | [Sobek](https://github.com/grafana/sobek) | None | Written in Go | Bytecode interpreter | ✅ | Go targets | ES5.1, and much of ES2015 and later | ⚠️ Experimental | ❌ | ❌ |
 | [moejs](https://github.com/MoeForge/moejs) | v0.1.1 (2026-11-15) | Written in Go | Bytecode interpreter | ✅ | Go targets | Much of modern ECMAScript | ✅ | ⚠️ Partial | ❌ |
-| [Paserati](https://github.com/nooga/paserati) | v0.10.1 (2026-10-23) | TypeScript runtime written in Go | Register-based bytecode interpreter | ✅ | Go targets | Much of modern ECMAScript | ✅ | ⚠️ Partial | ⚠️ ISO calendar only |
+| [Paserati](https://github.com/nooga/paserati) | v0.10.1 (2026-10-23) | TypeScript runtime written in Go | Bytecode interpreter | ✅ | Go targets | Much of modern ECMAScript | ✅ | ⚠️ Partial | ⚠️ ISO calendar only |
 | [otto](https://github.com/robertkrimen/otto) | v0.5.1 (2024-11-05) | Written in Go | AST interpreter | ✅ | Go targets | ES5 | ❌ | ❌ | ❌ |
-| [go-quickjs](https://github.com/go-quickjs/go-quickjs) | v0.46.0 (2026-11-30) | Written in Go with generated assembly | Register-based bytecode interpreter with an optional JIT | ✅ | Go targets<br>Pre-generated machine-code handlers by default on `amd64` and `arm64`<br>JIT on `linux/amd64`, `linux/arm64`, `darwin/arm64`, `windows/amd64` | Most of ES2026 | ✅ | ✅ | ✅ |
+| [go-quickjs](https://github.com/go-quickjs/go-quickjs) | v0.46.0 (2026-11-30) | Written in Go with generated assembly | Bytecode interpreter with an optional JIT | ✅ | Go targets without JIT<br>JIT on `linux/amd64`, `linux/arm64`, `darwin/arm64`, `windows/amd64` | Most of ES2026 | ✅ | ✅ | ✅ |
 | [modernc.org/jit/js](https://pkg.go.dev/modernc.org/jit/js) | v0.5.0 (2026-11-22) | QuickJS, translated from C to Go | Bytecode interpreter with a JIT | ✅ | `linux/amd64` | ES2023 | ✅ | ⚠️ `DateTimeFormat` and `NumberFormat` in en-US | ❌ |
 | [modernc.org/quickjs](https://pkg.go.dev/modernc.org/quickjs) | v0.27.0 (2026-10-24) | QuickJS, translated from C to Go | Bytecode interpreter | ✅ | macOS, FreeBSD, Windows (`amd64`, `arm64`)<br>Linux (`386`, `amd64`, `arm`, `arm64`, `loong64`, `ppc64le`, `riscv64`, `s390x`) | ES2023 | ✅ | ⚠️ `DateTimeFormat` and `NumberFormat` in en-US | ❌ |
 | [BeastJS](https://github.com/liustack/beastjs) | v0.33.10 (2026-12-01) | QuickJS, compiled to Go assembly | Bytecode interpreter | ✅ | Linux, macOS, Windows (`amd64`, `arm64`) | ES2023 | ✅ | ✅ Opt-in | ✅ Opt-in |
@@ -85,8 +85,8 @@ those paired results. See the [benchmark method](_bench/README.md#method),
 Ekuma's [CI](.github/workflows/test.yml) covers Linux, macOS, Windows, `386` on Linux and Windows,
 and browser WebAssembly (`js/wasm`).
 
-go-quickjs generates its interpreter's machine-code handlers ahead of time (AOT). The Go
-build links them into the application binary, where they execute JavaScript bytecode.
+go-quickjs ships generated assembly files containing the native interpreter handlers for
+`amd64` and `arm64`. The Go build assembles and links these files into the application binary.
 The interpreter uses Go handlers on other architectures or with `QJS_NONATIVE=1`.
 The optional JIT compiles hot JavaScript functions at runtime and places the generated code
 in executable memory. It requires `-tags quickjs_jit` and `quickjs.WithJIT()`
