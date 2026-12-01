@@ -262,4 +262,18 @@ func TestLimitedBuffer(t *testing.T) {
 	if got := b2.String(); got != "😀" {
 		t.Errorf("got %q, want %q", got, "😀")
 	}
+
+	b3 := wtf8.LimitedBuffer{Limit: 4}
+	if !b3.TryWriteStringBytes([]byte("\xed\xa0\xbd")) {
+		t.Fatal("TryWriteStringBytes high surrogate failed")
+	}
+	if b3.TryWriteStringBytes([]byte("ab")) {
+		t.Fatal("TryWriteStringBytes succeeded past limit")
+	}
+	if !b3.TryWriteStringBytes([]byte("\xed\xb8\x80")) {
+		t.Fatal("TryWriteStringBytes joining low surrogate failed at exact limit")
+	}
+	if got := b3.String(); got != "😀" {
+		t.Errorf("got %q, want %q", got, "😀")
+	}
 }

@@ -1002,6 +1002,8 @@ func typedArraySearchNative(name string, backward, sameValueZero bool) engine.Na
 				}
 				if f >= 0 {
 					from = int(min(f, float64(n-1)))
+				} else if float64(n)+f < 0 {
+					return notFound
 				} else {
 					from = int(float64(n) + f)
 				}
@@ -1039,16 +1041,17 @@ func typedArrayJoin(cx *engine.ExecutionContext, this storage.Value, args []stor
 	if s := arg(args, 0); !s.IsUndefined() {
 		sep = cx.ToString(s)
 	}
-	var b wtf8.Buffer
+	b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
 	for i := range n {
 		if i > 0 {
-			b.WriteString(sep)
+			if !b.TryWriteString(sep) {
+				cx.ThrowRangeError("invalid string length")
+			}
 		}
 		if e := getAt(cx, o, int64(i)); !e.IsUndefined() {
-			writeString(cx, &b, e)
-		}
-		if b.Len() > storage.MaxStringLength {
-			cx.ThrowRangeError("invalid string length")
+			if !tryWriteString(cx, &b, e) {
+				cx.ThrowRangeError("invalid string length")
+			}
 		}
 	}
 	return cx.NewString(b.String())
@@ -1140,6 +1143,9 @@ func typedArraySlice(cx *engine.ExecutionContext, this storage.Value, args []sto
 	}
 	end = min(end, cur)
 	count = max(end-start, 0)
+	if count == 0 {
+		return storage.ObjectValue(a)
+	}
 	typ := t.ElementType()
 	if typ != at.ElementType() {
 		for i := range count {
@@ -1204,16 +1210,17 @@ func typedArraySubarray(cx *engine.ExecutionContext, this storage.Value, args []
 
 func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	o, _, n := validateTypedArray(cx, this, "%TypedArray%.prototype.toLocaleString")
-	var b wtf8.Buffer
+	b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
 	for i := range n {
 		if i > 0 {
-			b.WriteString(",")
+			if !b.TryWriteString(",") {
+				cx.ThrowRangeError("invalid string length")
+			}
 		}
 		if e := getAt(cx, o, int64(i)); !e.IsNullish() {
-			b.WriteString(cx.ToString(cx.CallValue(cx.GetV(e, cx.Key(storage.KeyToLocaleString)), e)))
-		}
-		if b.Len() > storage.MaxStringLength {
-			cx.ThrowRangeError("invalid string length")
+			if !b.TryWriteString(cx.ToString(cx.CallValue(cx.GetV(e, cx.Key(storage.KeyToLocaleString)), e))) {
+				cx.ThrowRangeError("invalid string length")
+			}
 		}
 	}
 	return cx.NewString(b.String())

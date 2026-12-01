@@ -338,6 +338,15 @@ func (v Value) WriteStringTo(b *wtf8.Buffer) {
 	b.WriteString(v.O.Str())
 }
 
+// TryWriteStringTo appends the string value to b when it fits within b.Limit.
+func (v Value) TryWriteStringTo(b *wtf8.LimitedBuffer) bool {
+	if v.IsShortString() {
+		data := shortstrings.Bytes(math.Float64bits(v.N))
+		return b.TryWriteStringBytes(data[:len(v.O.Text())])
+	}
+	return b.TryWriteString(v.O.Str())
+}
+
 // UnitAt returns the code unit at i in the string value. i must be in range.
 func (v Value) UnitAt(i int) uint16 {
 	if !v.IsShortString() {

@@ -1037,8 +1037,11 @@ func iteratorIncludes(cx *engine.ExecutionContext, this storage.Value, args []st
 	target := arg(args, 0)
 	toSkip := 0.0
 	if s := arg(args, 1); !s.IsUndefined() {
+		if !s.IsNumber() {
+			closeAndThrowTypeError(cx, it, cx.DisplayString(s)+" must be an integer")
+		}
 		n := s.Number()
-		if !s.IsNumber() || (n != math.Trunc(n) && !math.IsInf(n, 0)) {
+		if n != math.Trunc(n) && !math.IsInf(n, 0) {
 			closeAndThrowTypeError(cx, it, cx.DisplayString(s)+" must be an integer")
 		}
 		if n < 0 || (!math.IsInf(n, 1) && n > numconv.MaxSafeInteger) {
@@ -1076,7 +1079,7 @@ func iteratorJoin(cx *engine.ExecutionContext, this storage.Value, args []storag
 		})
 	}
 	r := getIteratorDirect(cx, it)
-	var sb wtf8.Buffer
+	sb := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
 	first := true
 	for {
 		v, ok := cx.IteratorStepValue(r.it, r.next)
@@ -1084,16 +1087,19 @@ func iteratorJoin(cx *engine.ExecutionContext, this storage.Value, args []storag
 			return cx.NewString(sb.String())
 		}
 		if !first {
-			sb.WriteString(sep)
+			if !sb.TryWriteString(sep) {
+				closeAndThrowRangeError(cx, it, "invalid string length")
+			}
 		}
 		first = false
 		if !v.IsNullish() {
+			var s wtf8.String
 			cx.IfAbruptCloseIterator(it, func() {
-				sb.WriteString(cx.ToString(v))
+				s = cx.ToString(v)
 			})
-		}
-		if sb.Len() > storage.MaxStringLength {
-			closeAndThrowRangeError(cx, it, "invalid string length")
+			if !sb.TryWriteString(s) {
+				closeAndThrowRangeError(cx, it, "invalid string length")
+			}
 		}
 	}
 }

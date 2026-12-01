@@ -565,6 +565,20 @@ func (b *LimitedBuffer) TryWriteString(s String) bool {
 	return true
 }
 
+// TryWriteStringBytes appends the WTF-8 bytes p to b when the resulting WTF-8 byte length does
+// not exceed b.Limit.
+func (b *LimitedBuffer) TryWriteStringBytes(p []byte) bool {
+	add := len(p)
+	if startsWithLow(p) && endsWithHigh(b.buf) {
+		add -= 2
+	}
+	if add > b.Limit-len(b.buf) {
+		return false
+	}
+	b.WriteStringBytes(p)
+	return true
+}
+
 // TryWriteRepeated appends count copies of s to b when the resulting WTF-8 byte length does
 // not exceed b.Limit, calling poll periodically on large repetitions when poll is non-nil.
 func (b *LimitedBuffer) TryWriteRepeated(s String, count int, poll func()) bool {

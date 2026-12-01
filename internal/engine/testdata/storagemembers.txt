@@ -171,6 +171,7 @@ Value.StringByteLength
 Value.StringLength
 Value.Substring
 Value.SubstringEquals
+Value.TryWriteStringTo
 Value.UnitAt
 Value.UnitIndexOf
 Value.UnitLastIndexOf

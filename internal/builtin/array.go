@@ -182,11 +182,23 @@ func writeString(cx *engine.ExecutionContext, b *wtf8.Buffer, v storage.Value) {
 	b.WriteString(cx.ToString(v))
 }
 
+// tryWriteString writes ToString(v) to b, reporting false if it would exceed b.Limit.
+func tryWriteString(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, v storage.Value) bool {
+	if v.IsString() {
+		return v.TryWriteStringTo(b)
+	}
+	if v.IsNumber() {
+		var buf [32]byte
+		return b.TryWriteStringBytes(numconv.AppendNumber(buf[:0], v.Number()))
+	}
+	return b.TryWriteString(cx.ToString(v))
+}
+
 // joinElements joins the strings of the first n elements of the object o that are neither
 // undefined nor null, with sep between elements. The string of an element e is ToString(e),
 // or ToString(Invoke(e, method)) when method is not nil.
 func joinElements(cx *engine.ExecutionContext, o *storage.Object, n int64, sep wtf8.String, method *storage.Object) storage.Value {
-	var b wtf8.Buffer
+	b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
 	for i := int64(0); i < n; {
 		if i > 0 {
 			cx.Poll()
@@ -198,10 +210,12 @@ func joinElements(cx *engine.ExecutionContext, o *storage.Object, n int64, sep w
 
 // joinRun writes the elements of o from i up to end, or further when holes follow, to b as
 // joinElements joins the first n elements, and returns the index after the last one it wrote.
-func joinRun(cx *engine.ExecutionContext, b *wtf8.Buffer, o *storage.Object, i, end, n int64, sep wtf8.String, method *storage.Object) int64 {
+func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, o *storage.Object, i, end, n int64, sep wtf8.String, method *storage.Object) int64 {
 	for ; i < end; i++ {
 		if i > 0 {
-			b.WriteString(sep)
+			if !b.TryWriteString(sep) {
+				cx.ThrowRangeError("invalid string length")
+			}
 		}
 		e, ok := storage.Element(o, i)
 		if !ok {
@@ -217,12 +231,13 @@ func joinRun(cx *engine.ExecutionContext, b *wtf8.Buffer, o *storage.Object, i, 
 		switch {
 		case e.IsNullish():
 		case method != nil:
-			b.WriteString(cx.ToString(cx.CallValue(cx.GetV(e, method), e)))
+			if !b.TryWriteString(cx.ToString(cx.CallValue(cx.GetV(e, method), e))) {
+				cx.ThrowRangeError("invalid string length")
+			}
 		default:
-			writeString(cx, b, e)
-		}
-		if b.Len() > storage.MaxStringLength {
-			cx.ThrowRangeError("invalid string length")
+			if !tryWriteString(cx, b, e) {
+				cx.ThrowRangeError("invalid string length")
+			}
 		}
 	}
 	return i
@@ -230,18 +245,11 @@ func joinRun(cx *engine.ExecutionContext, b *wtf8.Buffer, o *storage.Object, i, 
 
 // writeSeparators writes sep count times to b, and throws a RangeError instead when b would get
 // longer than MaxStringLength.
-func writeSeparators(cx *engine.ExecutionContext, b *wtf8.Buffer, sep wtf8.String, count int64) {
-	// A separator after another one adds len(sep) bytes, or len(sep)-2 when the two join a
-	// surrogate pair. The first one may also join a pair with what b ends with.
-	per := int64(len(sep))
-	if wtf8.JoinsPair(sep, sep) {
-		per -= 2
+func writeSeparators(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, sep wtf8.String, count int64) {
+	if count <= 0 || len(sep) == 0 {
+		return
 	}
-	if int64(b.Len())+count*per-2 > storage.MaxStringLength {
-		cx.ThrowRangeError("invalid string length")
-	}
-	writeRepeated(cx, b, sep, int(count))
-	if b.Len() > storage.MaxStringLength {
+	if count > int64(b.Limit) || !b.TryWriteRepeated(sep, int(count), cx.Poll) {
 		cx.ThrowRangeError("invalid string length")
 	}
 }

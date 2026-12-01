@@ -516,11 +516,13 @@ func joinLocaleStrings(cx *engine.ExecutionContext, o *storage.Object, n int64, 
 	}
 	defer cx.LeaveLocaleJoin()
 	locales, options := arg(args, 0), arg(args, 1)
-	var b wtf8.Buffer
+	b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
 	for k := range n {
 		cx.PollStep()
 		if k > 0 {
-			b.WriteString(",")
+			if !b.TryWriteString(",") {
+				cx.ThrowRangeError("invalid string length")
+			}
 		}
 		var key storage.PropKey
 		if k <= storage.MaxArrayIndex {
@@ -530,10 +532,9 @@ func joinLocaleStrings(cx *engine.ExecutionContext, o *storage.Object, n int64, 
 		}
 		e := cx.Get(o, key)
 		if !e.IsNullish() {
-			b.WriteString(cx.ToString(cx.CallValue(cx.GetV(e, cx.Key(storage.KeyToLocaleString)), e, locales, options)))
-		}
-		if b.Len() > storage.MaxStringLength {
-			cx.ThrowRangeError("invalid string length")
+			if !b.TryWriteString(cx.ToString(cx.CallValue(cx.GetV(e, cx.Key(storage.KeyToLocaleString)), e, locales, options))) {
+				cx.ThrowRangeError("invalid string length")
+			}
 		}
 	}
 	return cx.NewString(b.String())
