@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/regexp"
@@ -865,4 +866,39 @@ func TestNamedGroupMetadata(t *testing.T) {
 	if got := reDup.GroupIndices("y"); !slices.Equal(got, []int{3}) {
 		t.Errorf("reDup.GroupIndices(y) = %v, want [3]", got)
 	}
+}
+
+func TestStringPropertyCache(t *testing.T) {
+	const family = "\U0001F468\u200d\U0001F469\u200d\U0001F467"
+	const keycap = "1\ufe0f\u20e3"
+	patterns := []struct {
+		pattern wtf8.String
+		flags   wtf8.String
+		input   wtf8.String
+		want    []int
+	}{
+		{`^\p{RGI_Emoji}$`, "v", family, []int{0, 8}},
+		{`^[\p{RGI_Emoji}]$`, "v", family, []int{0, 8}},
+		{`^\p{RGI_Emoji}$`, "iv", family, []int{0, 8}},
+		{`^\p{Emoji_Keycap_Sequence}$`, "v", keycap, []int{0, 3}},
+		{`^\p{RGI_Emoji}$`, "v", "a", nil},
+	}
+
+	// Run repeatedly and concurrently to verify cache determinism, immutability, and race safety.
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			var m regexp.Matcher
+			for range 3 {
+				for _, tc := range patterns {
+					re := mustCompile(t, tc.pattern, tc.flags)
+					got := re.Match(&m, tc.input, 0, nil)
+					if !slices.Equal(got, tc.want) {
+						t.Errorf("/%s/%s on %q: got %v, want %v", tc.pattern, tc.flags, tc.input, got, tc.want)
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
 }

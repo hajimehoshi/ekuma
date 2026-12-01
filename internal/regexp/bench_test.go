@@ -69,3 +69,13 @@ func BenchmarkIndexFoldASCIIAdversarial(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkCompileRGI_Emoji measures repeated compilation of /\p{RGI_Emoji}/v.
+func BenchmarkCompileRGI_Emoji(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := regexp.Compile(`\p{RGI_Emoji}`, regexp.FlagUnicodeSets, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

@@ -125,9 +125,21 @@ var stringPropertyNames = map[string]bool{
 	"RGI_Emoji":                   true,
 }
 
+// rgiEmojiComponents lists the properties of strings whose union is RGI_Emoji, in a fixed order.
+var rgiEmojiComponents = []string{
+	"Basic_Emoji",
+	"Emoji_Keycap_Sequence",
+	"RGI_Emoji_Modifier_Sequence",
+	"RGI_Emoji_Flag_Sequence",
+	"RGI_Emoji_Tag_Sequence",
+	"RGI_Emoji_ZWJ_Sequence",
+}
+
 var (
-	propCache   = map[string]charSet{}
-	propCacheMu sync.Mutex
+	propCache         = map[string]charSet{}
+	propCacheMu       sync.Mutex
+	stringPropCache   = map[string][][]rune{}
+	stringPropCacheMu sync.Mutex
 )
 
 // lookupProperty returns the characters of \p{name=value}, or of \p{name} when value is empty.
@@ -228,25 +240,41 @@ func script(value string, extensions bool) (charSet, bool) {
 }
 
 // lookupStringProperty returns the strings of the property of strings name.
+// The caller must not modify the returned slice or its elements.
 func lookupStringProperty(name string) ([][]rune, bool) {
 	if !stringPropertyNames[name] {
 		return nil, false
 	}
-	var list []string
+	stringPropCacheMu.Lock()
+	defer stringPropCacheMu.Unlock()
+	if out, ok := stringPropCache[name]; ok {
+		return out, true
+	}
+	out := computeStringProperty(name)
+	stringPropCache[name] = out
+	return out, true
+}
+
+func computeStringProperty(name string) [][]rune {
 	if name == "RGI_Emoji" {
-		for n := range stringPropertyNames {
-			if n != "RGI_Emoji" {
-				list = append(list, stringProperties[n]...)
+		total := 0
+		for _, n := range rgiEmojiComponents {
+			total += len(stringProperties[n])
+		}
+		out := make([][]rune, 0, total)
+		for _, n := range rgiEmojiComponents {
+			for _, s := range stringProperties[n] {
+				out = append(out, []rune(s))
 			}
 		}
-	} else {
-		list = stringProperties[name]
+		return out
 	}
+	list := stringProperties[name]
 	out := make([][]rune, 0, len(list))
 	for _, s := range list {
 		out = append(out, []rune(s))
 	}
-	return out, true
+	return out
 }
 
 var idStart, idContinue = derivedProperties["ID_Start"], derivedProperties["ID_Continue"]
