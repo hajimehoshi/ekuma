@@ -676,10 +676,24 @@ func (ag *agent) TakeUnhandledRejection() (storage.Value, bool) {
 	return promiseOf(p).result, true
 }
 
+// smallRejections is the number of tracked rejected promises up to which removal scans linearly
+// without allocating an index map.
+const smallRejections = 8
+
+// maxIdleRejections is the slice capacity up to which rejectionTracker keeps its backing array on reset.
+const maxIdleRejections = 1024
+
 // rejectionTracker holds the rejected promises without a handler.
 type rejectionTracker struct {
 	// promises are the rejected promises without a handler, in the order of rejection.
+	// Removed entries are cleared to nil so removal avoids O(n) shifting.
 	promises []*storage.Object
+
+	// live is the number of non-nil entries in promises.
+	live int
+
+	// index maps each live promise to its index in promises once len(promises) exceeds smallRejections.
+	index map[*storage.Object]int
 
 	// notify is the function that is told about the unhandled rejections, or nil.
 	notify UnhandledRejectionFunc
@@ -693,23 +707,86 @@ func (t *rejectionTracker) setNotify(f UnhandledRejectionFunc) {
 }
 
 func (t *rejectionTracker) add(p *storage.Object) {
+	idx := len(t.promises)
 	t.promises = append(t.promises, p)
+	t.live++
+	if t.index != nil {
+		t.index[p] = idx
+	} else if len(t.promises) > smallRejections {
+		t.index = make(map[*storage.Object]int, len(t.promises))
+		for i, q := range t.promises {
+			if q != nil {
+				t.index[q] = i
+			}
+		}
+	}
 }
 
 // remove removes p, if it is there.
 func (t *rejectionTracker) remove(p *storage.Object) {
+	if t.live == 0 {
+		return
+	}
+	if last := len(t.promises) - 1; t.promises[last] == p {
+		if t.index != nil {
+			delete(t.index, p)
+		}
+		t.promises = storage.WithoutLast(t.promises)
+		t.live--
+		if t.live == 0 {
+			t.reset()
+		}
+		return
+	}
+	if t.index != nil {
+		i, ok := t.index[p]
+		if !ok {
+			return
+		}
+		delete(t.index, p)
+		t.promises[i] = nil
+		t.live--
+		if t.live == 0 {
+			t.reset()
+		} else if len(t.promises) > smallRejections && t.live*4 <= len(t.promises) {
+			t.compact()
+		}
+		return
+	}
 	for i, q := range t.promises {
 		if q == p {
-			copy(t.promises[i:], t.promises[i+1:])
-			t.promises = storage.WithoutLast(t.promises)
+			t.promises[i] = nil
+			t.live--
+			if t.live == 0 {
+				t.reset()
+			}
 			return
 		}
 	}
 }
 
+func (t *rejectionTracker) compact() {
+	n := 0
+	for _, p := range t.promises {
+		if p != nil {
+			t.promises[n] = p
+			if t.index != nil {
+				t.index[p] = n
+			}
+			n++
+		}
+	}
+	t.promises = storage.Truncated(t.promises, n)
+}
+
 // reset removes all the promises.
 func (t *rejectionTracker) reset() {
 	t.promises = storage.Truncated(t.promises, 0)
+	t.live = 0
+	t.index = nil
+	if cap(t.promises) > maxIdleRejections {
+		t.promises = nil
+	}
 }
 
 // deferReports keeps the promises from takeForReport until endDeferral.
@@ -721,10 +798,17 @@ func (t *rejectionTracker) deferReports() {
 // one, or nil when there is none.
 func (t *rejectionTracker) endDeferral() *storage.Object {
 	t.deferred = false
-	if len(t.promises) == 0 {
+	if t.live == 0 {
+		t.reset()
 		return nil
 	}
-	p := t.promises[0]
+	var p *storage.Object
+	for _, q := range t.promises {
+		if q != nil {
+			p = q
+			break
+		}
+	}
 	t.reset()
 	return p
 }
@@ -732,15 +816,20 @@ func (t *rejectionTracker) endDeferral() *storage.Object {
 // takeForReport removes and returns the promises to report, in the order of rejection. There is
 // none while the reports are deferred. Without a function to tell, the promises are discarded.
 func (t *rejectionTracker) takeForReport() []*storage.Object {
-	if len(t.promises) == 0 || t.deferred {
+	if t.live == 0 || t.deferred {
 		return nil
 	}
 	if t.notify == nil {
 		t.reset()
 		return nil
 	}
+	if t.live < len(t.promises) {
+		t.compact()
+	}
 	promises := t.promises
 	t.promises = nil
+	t.live = 0
+	t.index = nil
 	return promises
 }
 
@@ -981,7 +1070,7 @@ func (cx *ExecutionContext) runJobs() {
 // report.
 func (cx *ExecutionContext) notifyRejectedPromises() bool {
 	t := &cx.rejections
-	if len(t.promises) == 0 {
+	if t.live == 0 {
 		return false
 	}
 	// Promises rejected by the reports are added to a new list, and reported next.

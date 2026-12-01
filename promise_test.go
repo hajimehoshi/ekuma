@@ -6,6 +6,7 @@ package ekuma_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -396,5 +397,63 @@ func TestUnhandledRejectionInterrupted(t *testing.T) {
 	run(t, &vm, `Promise.reject("d")`)
 	if want := []string{"d"}; !slices.Equal(got, want) {
 		t.Errorf("after the deferral: got %q, want %q", got, want)
+	}
+}
+
+func TestUnhandledRejectionManyHandledOrder(t *testing.T) {
+	var vm ekuma.VM
+	var reported []int
+	vm.SetUnhandledRejection(func(_, reason ekuma.Value) {
+		reported = append(reported, reason.Int())
+	})
+	run(t, &vm, `
+		const ps = [];
+		for (let i = 0; i < 5000; i++) {
+			ps.push(Promise.reject(i));
+		}
+		// Handle almost all in FIFO order, leaving specific indices unhandled.
+		const keep = new Set([0, 7, 100, 1234, 2500, 3333, 4999]);
+		for (let i = 0; i < ps.length; i++) {
+			if (!keep.has(i)) ps[i].catch(() => {});
+		}
+	`)
+	want := []int{0, 7, 100, 1234, 2500, 3333, 4999}
+	if !slices.Equal(reported, want) {
+		t.Errorf("reported order = %v, want %v", reported, want)
+	}
+
+	// Deferred rejections when the earliest rejected promises are handled before TakeUnhandledRejection.
+	reported = nil
+	ekuma.DeferUnhandledRejections(&vm)
+	run(t, &vm, `
+		const p0 = Promise.reject("first");
+		const p1 = Promise.reject("second");
+		const p2 = Promise.reject("third");
+		p0.catch(() => {});
+	`)
+	var ex *ekuma.ScriptError
+	if err := ekuma.TakeUnhandledRejection(&vm); !errors.As(err, &ex) || ex.Value.String() != "second" {
+		t.Errorf("TakeUnhandledRejection after handling head: got %v, want second", err)
+	}
+}
+
+func BenchmarkPromiseRejectedThenHandledMany(b *testing.B) {
+	var vm ekuma.VM
+	vm.SetUnhandledRejection(func(_, _ ekuma.Value) {})
+	if _, err := runScript(b.Context(), &vm, "setup", `
+		function run(n) {
+			const ps = new Array(n);
+			for (let i = 0; i < n; i++) ps[i] = Promise.reject(i);
+			for (let i = 0; i < n; i++) ps[i].catch(() => {});
+		}
+	`); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if _, err := runScript(b.Context(), &vm, "run", fmt.Sprintf("run(%d)", 4000)); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
