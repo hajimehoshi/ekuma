@@ -1248,6 +1248,12 @@ func arrayCopyWithin(cx *engine.ExecutionContext, this storage.Value, args []sto
 		end = relIndex(cx.ToIntegerOrInfinity(e), n)
 	}
 	count := min(end-from, n-to)
+	if count <= 0 {
+		return storage.ObjectValue(o)
+	}
+	if cx.Quiet().CopyElementsWithin(o, n, to, from, count) {
+		return storage.ObjectValue(o)
+	}
 	dir := int64(1)
 	if from < to && to < from+count {
 		dir = -1

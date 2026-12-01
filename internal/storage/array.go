@@ -627,6 +627,66 @@ func (r *RealmPart) FillElements(o *Object, n, start, end int64, v Value) bool {
 	return true
 }
 
+func hasHolePolled(p *Poller, s []Value) bool {
+	for base := 0; base < len(s); {
+		if base > 0 {
+			p.Poll()
+		}
+		limit := base + min(len(s)-base, PollInterval)
+		if containsHole(s[base:limit]) {
+			return true
+		}
+		base = limit
+	}
+	return false
+}
+
+// CopyElementsWithin is quiet.Context.CopyElementsWithin.
+func (r *RealmPart) CopyElementsWithin(o *Object, n, to, from, count int64) bool {
+	if o.Kind != KindArray || o.flags&ObjSparse != 0 || int64(o.length) != n {
+		return false
+	}
+	if from < 0 || to < 0 || count < 0 || from+count > n || to+count > n || n > int64(o.ElemCount()) {
+		return false
+	}
+	if count == 0 {
+		return true
+	}
+	t, f, c := int(to), int(from), int(count)
+	if o.isPackedInts() {
+		if t != f {
+			copyWithinPolled(&r.Poller, *o.ints(), t, f, c)
+		} else if c >= PollInterval {
+			r.Poll()
+		}
+		return true
+	}
+	if o.isPackedNums() {
+		if t != f {
+			copyWithinPolled(&r.Poller, *o.nums(), t, f, c)
+		} else if c >= PollInterval {
+			r.Poll()
+		}
+		return true
+	}
+	if t < f+c && f < t+c {
+		if hasHolePolled(&r.Poller, o.elems[min(t, f):max(t, f)+c]) {
+			return false
+		}
+	} else {
+		if hasHolePolled(&r.Poller, o.elems[f:f+c]) || hasHolePolled(&r.Poller, o.elems[t:t+c]) {
+			return false
+		}
+	}
+	if t != f {
+		o.ownElems()
+		copyWithinPolled(&r.Poller, o.elems, t, f, c)
+	} else if c >= PollInterval {
+		r.Poll()
+	}
+	return true
+}
+
 // SearchElements is quiet.Context.SearchElements.
 func (r *RealmPart) SearchElements(o *Object, i, end int64, target Value, sameValueZero bool) (found, next int64) {
 	if o.isPackedInts() {

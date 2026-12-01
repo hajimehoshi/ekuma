@@ -49,6 +49,12 @@ func (q Context) FillElements(o *storage.Object, n, start, end int64, v storage.
 	return q.Realm.FillElements(o, n, start, end, v)
 }
 
+// CopyElementsWithin copies count elements of the array o from from to to, as
+// Array.prototype.copyWithin does when the length of o is n. It reports false when it did nothing.
+func (q Context) CopyElementsWithin(o *storage.Object, n, to, from, count int64) bool {
+	return q.Realm.CopyElementsWithin(o, n, to, from, count)
+}
+
 // SearchArray returns the index of the first element of the Array v that equals target, or -1,
 // comparing with SameValueZero when sameValueZero is set and with IsStrictlyEqual otherwise. It
 // reports false when v is not an Array or reading one of its elements could run JavaScript.

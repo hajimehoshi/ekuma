@@ -5,6 +5,7 @@ package engine_test
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
 	"testing"
 	"weak"
@@ -371,5 +372,121 @@ func BenchmarkAppendPackedIntsToPackedNums(b *testing.B) {
 				b.Fatal("AppendElementsOf failed")
 			}
 		}
+	}
+}
+
+func TestArrayCopyWithinDenseAndEdgeCases(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "copyWithin", `
+		function eq(a, b) {
+			if (a.length !== b.length) return false;
+			for (let i = 0; i < a.length; i++) {
+				if ((i in a) !== (i in b) || !Object.is(a[i], b[i])) return false;
+			}
+			return true;
+		}
+		const checks = [];
+
+		// 1. PackedInts (> 128 elements): forward overlap, backward overlap, disjoint, noop
+		const ints1 = [];
+		for (let i = 0; i < 200; i++) ints1.push(i);
+		ints1.copyWithin(0, 50, 150);
+		checks.push(ints1[0] === 50 && ints1[99] === 149 && ints1[100] === 100);
+
+		const ints2 = [];
+		for (let i = 0; i < 200; i++) ints2.push(i);
+		ints2.copyWithin(50, 0, 100);
+		checks.push(ints2[0] === 0 && ints2[50] === 0 && ints2[149] === 99 && ints2[150] === 150);
+
+		const ints3 = [];
+		for (let i = 0; i < 200; i++) ints3.push(i);
+		ints3.copyWithin(120, 10, 40);
+		checks.push(ints3[120] === 10 && ints3[149] === 39 && ints3[150] === 150);
+
+		// 2. PackedNums (floats, NaN, -0)
+		const nums = [1.5, -0, NaN, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5, 10.5, 11.5, 12.5, 13.5, 14.5, 15.5, 16.5, 17.5, 18.5];
+		nums.copyWithin(2, 0, 4);
+		checks.push(Object.is(nums[2], 1.5) && Object.is(nums[3], -0) && Number.isNaN(nums[4]) && nums[5] === 4.5);
+
+		// 3. Boxed dense array with prototype getter at an index (must NOT invoke prototype getter)
+		let protoGetterCalled = 0;
+		const proto = Object.create(Array.prototype);
+		Object.defineProperty(proto, 1, {
+			get() { protoGetterCalled++; return "proto"; },
+			set() { protoGetterCalled++; }
+		});
+		const dense = ["a", "b", "c", "d", "e"];
+		Object.setPrototypeOf(dense, proto);
+		dense.copyWithin(1, 3, 5);
+		checks.push(protoGetterCalled === 0 && eq(dense, ["a", "d", "e", "d", "e"]));
+
+		// 4. Array with hole in copied range must fall back and invoke prototype getter & setter
+		const holey = ["a", , "c", "d"];
+		Object.setPrototypeOf(holey, proto);
+		holey.copyWithin(0, 1, 3);
+		checks.push(protoGetterCalled === 2 && holey[0] === "proto" && !(1 in Object.getOwnPropertyDescriptors(holey)));
+
+		// 5. Accessor on own element must fall back
+		let ownGets = 0;
+		const acc = [1, 2, 3];
+		Object.defineProperty(acc, 0, {
+			get() { ownGets++; return 99; },
+			configurable: true,
+		});
+		acc.copyWithin(1, 0, 2);
+		checks.push(ownGets === 1 && acc[1] === 99 && acc[2] === 2);
+
+		// 6. Argument valueOf mutating length before copy
+		const mutated = [10, 20, 30, 40];
+		mutated.copyWithin({ valueOf() { mutated.length = 1; return 0; } }, 2);
+		checks.push(mutated.length === 1 && !(0 in mutated));
+
+		checks.map((ok, i) => ok ? "" : "check " + i).filter(Boolean).join(",");
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(v.Str()); s != "" {
+		t.Fatalf("copyWithin checks failed: %s", s)
+	}
+}
+
+func BenchmarkArrayCopyWithinDense(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		setup string
+	}{
+		{
+			name:  "PackedInts",
+			setup: `const a = []; for (let i = 0; i < 10000; i++) a.push(i);`,
+		},
+		{
+			name:  "PackedNums",
+			setup: `const a = [1.5]; for (let i = 1; i < 10000; i++) a.push(i + 0.5);`,
+		},
+		{
+			name:  "Boxed",
+			setup: `const a = []; for (let i = 0; i < 10000; i++) a.push("x");`,
+		},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			if _, err := runScript(cx, "setup", tc.setup+`
+				function run(n) {
+					for (let i = 0; i < n; i++) {
+						a.copyWithin(100, 0, 5000);
+					}
+					return a[100];
+				}
+			`); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			if _, err := runScript(cx, "run", fmt.Sprintf("run(%d)", b.N)); err != nil {
+				b.Fatal(err)
+			}
+		})
 	}
 }

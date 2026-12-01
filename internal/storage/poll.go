@@ -122,6 +122,37 @@ func CopyPolled[T any](p *Poller, dst, src []T) int {
 	return n
 }
 
+// copyWithinPolled copies count elements within s from from to to, handling overlap and
+// checking for an interruption while it copies many elements.
+func copyWithinPolled[T any](p *Poller, s []T, to, from, count int) {
+	if count >= PollInterval {
+		p.Poll()
+	}
+	if count <= PollChunk {
+		copy(s[to:to+count], s[from:from+count])
+		return
+	}
+	if from < to && to < from+count {
+		for rem := count; rem > 0; {
+			if rem < count {
+				p.Poll()
+			}
+			chunk := min(rem, PollChunk)
+			off := rem - chunk
+			copy(s[to+off:to+rem], s[from+off:from+rem])
+			rem = off
+		}
+		return
+	}
+	for off := 0; off < count; off += PollChunk {
+		if off > 0 {
+			p.Poll()
+		}
+		end := min(off+PollChunk, count)
+		copy(s[to+off:to+end], s[from+off:from+end])
+	}
+}
+
 // clearPolled is clear, checking for an interruption while it clears many elements.
 func clearPolled[T any](p *Poller, s []T) {
 	for i := 0; i < len(s); i += PollChunk {
