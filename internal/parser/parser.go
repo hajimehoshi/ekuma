@@ -103,7 +103,7 @@ func IsComputedPropertyName(src wtf8.String) (ok bool) {
 	p.parseAssignIn()
 	p.expect(tRBrack)
 	p.popScope()
-	return p.t.kind == tEOF
+	return p.t.kind == tEOF && p.prevEnd == int32(len(src))
 }
 
 // ParseFunction parses a function given as separate parameter text and body text,

@@ -46,6 +46,15 @@ func TestPosition(t *testing.T) {
 				{offset: 10, line: 4, column: 2},
 			},
 		},
+		{
+			name: "CRLF mid-offset",
+			src:  "ab\r\ncd",
+			positions: []position{
+				{offset: 2, line: 1, column: 3},
+				{offset: 3, line: 1, column: 4},
+				{offset: 4, line: 2, column: 1},
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lines := srcpos.NewTable(tc.src)
@@ -78,13 +87,8 @@ func TestTable(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// The offsets are those of code points, apart from the one between CR and LF,
-			// which no token starts at.
 			var offsets []int
 			for i := range tc.src {
-				if i > 0 && tc.src[i-1] == '\r' && tc.src[i] == '\n' {
-					continue
-				}
 				offsets = append(offsets, i)
 			}
 			offsets = append(offsets, len(tc.src))

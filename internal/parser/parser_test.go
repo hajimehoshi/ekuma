@@ -2845,3 +2845,23 @@ func TestSpecParserFixes(t *testing.T) {
 		}
 	}
 }
+
+func TestIsComputedPropertyName(t *testing.T) {
+	for _, tc := range []struct {
+		src  wtf8.String
+		want bool
+	}{
+		{"[1]", true},
+		{"[a + b]", true},
+		{"[1] // ]", false},
+		{"[1] /* ] */", false},
+		{"[1] <!-- ]", false},
+		{"[1] ]", false},
+		{"[]", false},
+		{"[1", false},
+	} {
+		if got := parser.IsComputedPropertyName(tc.src); got != tc.want {
+			t.Errorf("IsComputedPropertyName(%q) = %v, want %v", tc.src, got, tc.want)
+		}
+	}
+}

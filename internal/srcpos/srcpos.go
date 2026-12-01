@@ -98,8 +98,32 @@ func (t *Table) codePointsBefore(offset int32) int {
 // Position converts a byte offset in src into a 1-based line and a 1-based column counted in code points.
 func Position(src wtf8.String, offset int) (line, column int) {
 	offset = min(max(offset, 0), len(src))
-	starts := lineStarts(src[:offset])
-	return len(starts), wtf8.CountCodePoints(src[starts[len(starts)-1]:offset]) + 1
+	line = 1
+	lineStart := 0
+	for i := 0; i < offset; i++ {
+		switch c := src[i]; {
+		case c == '\n':
+			line++
+			lineStart = i + 1
+		case c == '\r':
+			if i+1 < len(src) && src[i+1] == '\n' {
+				if i+1 >= offset {
+					break
+				}
+				i++
+			}
+			line++
+			lineStart = i + 1
+		case c == 0xe2 && i+2 < len(src) && src[i+1] == 0x80 && (src[i+2] == 0xa8 || src[i+2] == 0xa9):
+			if i+2 >= offset {
+				break
+			}
+			i += 2
+			line++
+			lineStart = i + 1
+		}
+	}
+	return line, wtf8.CountCodePoints(src[lineStart:offset]) + 1
 }
 
 // lineStarts returns the offsets at which the lines of src start.
