@@ -276,8 +276,7 @@ func WeekInfoOf(t Tag) (firstDay int, weekend []int) {
 	return firstDay, weekend
 }
 
-// TimeZones returns the primary identifiers of the available time zones, sorted.
-func TimeZones() []string {
+var allTimeZones = sync.OnceValue(func() []string {
 	var zones []string
 	for _, z := range datetime.PrimaryZones() {
 		if _, primary, _, ok := datetime.LoadZone(z); ok {
@@ -286,4 +285,10 @@ func TimeZones() []string {
 	}
 	slices.Sort(zones)
 	return slices.Compact(zones)
+})
+
+// TimeZones returns a new slice containing the primary identifiers of the available time
+// zones, sorted.
+func TimeZones() []string {
+	return slices.Clone(allTimeZones())
 }

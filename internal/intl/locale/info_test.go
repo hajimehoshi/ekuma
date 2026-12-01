@@ -21,6 +21,24 @@ func TestCollations(t *testing.T) {
 	}
 }
 
+func TestTimeZones(t *testing.T) {
+	first := locale.TimeZones()
+	if len(first) == 0 {
+		t.Fatal("TimeZones() returned empty slice")
+	}
+	if !slices.IsSorted(first) {
+		t.Errorf("TimeZones() is not sorted")
+	}
+	if !slices.Contains(first, "UTC") {
+		t.Errorf("TimeZones() missing UTC")
+	}
+	want := slices.Clone(first)
+	clear(first)
+	if got := locale.TimeZones(); !slices.Equal(got, want) {
+		t.Errorf("TimeZones() after clearing a previous result did not match original")
+	}
+}
+
 func TestNumberingSystemOf(t *testing.T) {
 	for _, tc := range []struct {
 		locale string
@@ -40,5 +58,14 @@ func TestNumberingSystemOf(t *testing.T) {
 		if got := locale.NumberingSystemOf(tc.locale); got != tc.want {
 			t.Errorf("NumberingSystemOf(%q): got %q, want %q", tc.locale, got, tc.want)
 		}
+	}
+}
+
+func BenchmarkTimeZones(b *testing.B) {
+	// Warm up any one-time initialization.
+	_ = locale.TimeZones()
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = locale.TimeZones()
 	}
 }
