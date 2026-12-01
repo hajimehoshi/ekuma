@@ -381,6 +381,7 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 	funcs := map[string]*ast.Function{}
 	var funcOrder []string
 	var varNames []string
+	var varSet map[string]bool
 	var lexicals []*binding
 	// annexBOnly holds the hoisted names of block-level functions that are not also var names.
 	annexBOnly := map[string]bool{}
@@ -388,6 +389,10 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 		switch d.Kind {
 		case ast.DeclVar:
 			varNames = append(varNames, d.Name)
+			if varSet == nil {
+				varSet = map[string]bool{}
+			}
+			varSet[d.Name] = true
 		case ast.DeclAnnexBVar:
 			if strict {
 				break
@@ -397,9 +402,13 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 				break
 			}
 			ev.hoisted[d.Name] = true
-			if !slices.Contains(varNames, d.Name) {
+			if !varSet[d.Name] {
 				annexBOnly[d.Name] = true
 				varNames = append(varNames, d.Name)
+				if varSet == nil {
+					varSet = map[string]bool{}
+				}
+				varSet[d.Name] = true
 			}
 		case ast.DeclFunction:
 		case ast.DeclLet, ast.DeclConst, ast.DeclClass:

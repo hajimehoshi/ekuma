@@ -3438,3 +3438,80 @@ func TestRegExpNamedGroupReplaceAndGroups(t *testing.T) {
 		}
 	}
 }
+
+func TestCompilerOptimizationsSemantics(t *testing.T) {
+	testCases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "zero and negative zero constants",
+			src: `
+				(function() {
+					let s = 0;
+					s += 1.5 + 2.5 + 3.5 + 4.5 + 5.5 + 6.5 + 7.5 + 8.5;
+					s += 9.5 + 10.5 + 11.5 + 12.5 + 13.5 + 14.5 + 15.5 + 16.5;
+					s += 17.5 + 18.5;
+					let a = -0, b = -0, c = 0, d = 0;
+					return [
+						Object.is(a, -0),
+						Object.is(b, -0),
+						Object.is(c, 0),
+						Object.is(d, 0),
+						Object.is(a, c),
+						1 / a === -Infinity,
+						1 / c === Infinity,
+						Number.isNaN(0 / 0),
+						s > 0
+					].join(",");
+				})();
+			`,
+			want: "true,true,true,true,false,true,true,true,true",
+		},
+		{
+			name: "non-simple params with and without expressions and arguments",
+			src: `
+				function noExprLet([a]) { let arguments = 10; return a + arguments; }
+				function noExprFunc({a}) { function arguments() { return 20; } return a + arguments(); }
+				function noExprVar([a]) { var arguments; return a + arguments.length; }
+				function withDefault(a = arguments.length) { let arguments = 30; return a + arguments; }
+				function withObjDefault({a = arguments.length}) { let arguments = 40; return a + arguments; }
+				function withComputed({[arguments[1]]: a}) { let arguments = 50; return a + arguments; }
+				function noExprEval([a]) { let arguments = 60; return a + eval("arguments"); }
+				[
+					noExprLet([1], 2, 3),
+					noExprFunc({a: 2}, 9, 9),
+					noExprVar([3], 9, 9),
+					withDefault(undefined, 9, 9),
+					withObjDefault({}, 9, 9),
+					withComputed({k: 5}, "k"),
+					noExprEval([6], 9, 9)
+				].join(",");
+			`,
+			want: "11,22,6,33,43,55,66",
+		},
+		{
+			name: "sloppy eval annex B hoisting",
+			src: `
+				function runDirect() {
+					let blocked = "outer";
+					var existing = "var";
+					eval("var existing = 'v'; { function existing() { return 1; } } { function hoisted() { return 2; } } { function blocked() { return 3; } }");
+					return [typeof existing, typeof hoisted, hoisted(), blocked].join(",");
+				}
+				(0, eval)("var gvar = 1; { function gvar() { return 10; } } { function ghoist() { return 20; } }");
+				runDirect() + "|" + [typeof gvar, gvar(), typeof ghoist, ghoist()].join(",");
+			`,
+			want: "function,function,2,outer|function,10,function,20",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			if got := run(t, &vm, tc.src); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

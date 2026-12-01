@@ -502,3 +502,69 @@ func countAppendSeals(f *bytecode.Func) int {
 	}
 	return count
 }
+
+func TestAppendDisjointBlockScopes(t *testing.T) {
+	const blocks = 70
+	var src strings.Builder
+	src.WriteString("function f(n) { for (var i = 0; i < n; i++) {\n")
+	for range blocks {
+		src.WriteString(`{ let s = ""; s += "a"; g = s; }` + "\n")
+	}
+	src.WriteString("} }\n")
+	f := compileF(t, src.String())
+	if got := countOps(f, bytecode.OpAppendK); got != blocks {
+		t.Errorf("OpAppendK instructions: got %d, want %d", got, blocks)
+	}
+	if got := countOps(f, bytecode.OpConcatK); got != 0 {
+		t.Errorf("OpConcatK instructions: got %d, want 0", got)
+	}
+}
+
+func TestAppendNestedMentionsCache(t *testing.T) {
+	testCases := []struct {
+		name    string
+		src     string
+		appends int
+		concats int
+	}{
+		{
+			name: "function and class mentions",
+			src: `function f(n) {
+				var a = "", b = "", c = "";
+				for (var i = 0; i < n; i++) {
+					a += "x"; a += "y";
+					b += "x"; b += "y";
+					c += "x"; c += "y";
+				}
+				class C { m() { return b; } }
+				return [() => a, C, c];
+			}`,
+			appends: 2,
+			concats: 4,
+		},
+		{
+			name: "empty nested arrow",
+			src: `function f(n) {
+				var a = "", b = "";
+				for (var i = 0; i < n; i++) {
+					a += "x";
+					b += "y";
+				}
+				return [() => {}, a, b];
+			}`,
+			appends: 2,
+			concats: 0,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := compileF(t, tc.src)
+			if got := countOps(f, bytecode.OpAppend) + countOps(f, bytecode.OpAppendK); got != tc.appends {
+				t.Errorf("OpAppend/OpAppendK: got %d, want %d", got, tc.appends)
+			}
+			if got := countOps(f, bytecode.OpConcatK); got != tc.concats {
+				t.Errorf("OpConcatK: got %d, want %d", got, tc.concats)
+			}
+		})
+	}
+}

@@ -334,6 +334,14 @@ type fn struct {
 	// loopSeals holds the bindings that loops being compiled set loopSealed of.
 	loopSeals []*binding
 	loopScan  loopScan
+
+	// nestedNames caches the identifier names mentioned in functions or classes nested in f,
+	// populated lazily once nestedScanned is set.
+	nestedNames   map[string]bool
+	nestedScanned bool
+
+	// nonParamDecls indexes non-parameter declarations of f.node.Scope.Decls when there are many.
+	nonParamDecls map[string]bool
 }
 
 type compiler struct {
@@ -698,7 +706,8 @@ func (c *compiler) fail(n ast.Node, format string, args ...any) {
 	})
 }
 
-func (c *compiler) newFn(parent *fn, node *ast.Function, name wtf8.String) *fn {
+// takeFn returns a zeroed fn state from the scratch pool without borrowing code or constant buffers.
+func (c *compiler) takeFn() *fn {
 	sc := c.scratch
 	var f *fn
 	if n := len(sc.fns); n > 0 {
@@ -718,18 +727,24 @@ func (c *compiler) newFn(parent *fn, node *ast.Function, name wtf8.String) *fn {
 		}
 		f.varScope = f.scope
 	}
+	f.scope.fn = f
+	f.c = c
+	f.completion = -1
+	return f
+}
+
+func (c *compiler) newFn(parent *fn, node *ast.Function, name wtf8.String) *fn {
+	sc := c.scratch
+	f := c.takeFn()
 	if f.copyCands == nil {
 		f.copyCands = takeBuf(&sc.candBufs)
 	}
-	f.scope.fn = f
-	f.c = c
 	f.parent = parent
 	if parent != nil {
 		f.depth = parent.depth + 1
 		f.outerWiths = parent.withsAround()
 	}
 	f.node = node
-	f.completion = -1
 	f.f = &bytecode.Func{
 		Name:      name,
 		File:      c.file,
@@ -1011,11 +1026,6 @@ const maxScanned = 16
 // constant returns the index of a constant with the value of c, which is a number, a string or
 // a BigInt.
 func (f *fn) constant(c bytecode.Const) int32 {
-	// NaN is not equal to itself, and -0 equals 0: neither is worth sharing.
-	if c.Kind == bytecode.ConstNumber && (c.Num != c.Num || c.Num == 0) {
-		f.f.Consts = append(f.f.Consts, c)
-		return int32(len(f.f.Consts) - 1)
-	}
 	if !f.constsMapped {
 		for _, i := range f.scannedConsts[:f.numScannedConsts] {
 			if sameConst(f.f.Consts[i], c) {
@@ -1325,7 +1335,7 @@ func (f *fn) resolveSym(sym *symbol, name string) ref {
 		}
 	}
 	i := f.addUpval(r.b, d)
-	if shared {
+	if shared && f.parent.node != nil {
 		f.parent.copyCands = append(f.parent.copyCands, copyCandidate{
 			fn:    f.f,
 			index: i,
@@ -1417,7 +1427,19 @@ func (f *fn) isFinal(b *binding) bool {
 // redeclares reports whether the function scope of f has a declaration of name other than a
 // parameter.
 func (f *fn) redeclares(name string) bool {
-	for _, d := range f.node.Scope.Decls {
+	decls := f.node.Scope.Decls
+	if len(decls) > 16 {
+		if f.nonParamDecls == nil {
+			f.nonParamDecls = make(map[string]bool)
+			for _, d := range decls {
+				if d.Kind != ast.DeclParam {
+					f.nonParamDecls[d.Name] = true
+				}
+			}
+		}
+		return f.nonParamDecls[name]
+	}
+	for _, d := range decls {
 		if d.Name == name && d.Kind != ast.DeclParam {
 			return true
 		}

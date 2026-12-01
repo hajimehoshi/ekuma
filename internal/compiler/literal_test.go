@@ -4,7 +4,10 @@
 package compiler_test
 
 import (
+	"fmt"
+	"math"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
@@ -177,5 +180,39 @@ func TestMixedArrayLiteral(t *testing.T) {
 	}
 	if len(f.Consts) != 0 {
 		t.Errorf("constants: got %+v, want none", f.Consts)
+	}
+}
+
+func TestConstantPoolZeroDedup(t *testing.T) {
+	for _, extra := range []int{0, 24} {
+		t.Run(fmt.Sprintf("extra=%d", extra), func(t *testing.T) {
+			var src strings.Builder
+			src.WriteString("function f(x) { var s = 0;\n")
+			for i := 1; i <= extra; i++ {
+				fmt.Fprintf(&src, "s += %d.5;\n", i)
+			}
+			for range 10 {
+				src.WriteString("if (x < 0) s += -0;\nif (x > 0) s += 0;\n")
+			}
+			src.WriteString("return s; }\n")
+			f := compileF(t, src.String())
+			var posZeros, negZeros int
+			posBits := math.Float64bits(0)
+			negBits := math.Float64bits(math.Copysign(0, -1))
+			for _, c := range f.Consts {
+				if c.Kind != bytecode.ConstNumber {
+					continue
+				}
+				switch math.Float64bits(c.Num) {
+				case posBits:
+					posZeros++
+				case negBits:
+					negZeros++
+				}
+			}
+			if posZeros != 1 || negZeros != 1 {
+				t.Errorf("zero constants (+0, -0): got (%d, %d), want (1, 1)", posZeros, negZeros)
+			}
+		})
 	}
 }

@@ -95,3 +95,45 @@ func TestScratchLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestModuleScratchReuse(t *testing.T) {
+	t.Run("repeated module compiles", func(t *testing.T) {
+		prog, err := parser.ParseModule(wtf8.String(`export const a = 1; export let b = a + 2;`), parser.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		codeBufs, code, fns, symChunks, bindChunks, copyFuncs := compiler.KeptModuleScratch(prog, prog, prog, prog)
+		if copyFuncs != 0 {
+			t.Errorf("closure functions retained by copy runs: got %d, want 0", copyFuncs)
+		}
+		if codeBufs != 1 {
+			t.Errorf("code buffers: got %d, want 1", codeBufs)
+		}
+		if code > compiler.MaxFreeCode {
+			t.Errorf("code buffer elements: got %d, want at most %d", code, compiler.MaxFreeCode)
+		}
+		if fns != 2 {
+			t.Errorf("function states (module + env): got %d, want 2", fns)
+		}
+		if symChunks > compiler.MaxFreeChunks || bindChunks > compiler.MaxFreeChunks {
+			t.Errorf("chunks: got sym=%d bind=%d, want at most %d", symChunks, bindChunks, compiler.MaxFreeChunks)
+		}
+	})
+	t.Run("large module env exceeds map limit", func(t *testing.T) {
+		var src strings.Builder
+		for i := range compiler.MaxFreeMapLen + 1 {
+			fmt.Fprintf(&src, "export let v%d = %d;\n", i, i)
+		}
+		prog, err := parser.ParseModule(wtf8.String(src.String()), parser.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		codeBufs, _, fns, _, _, _ := compiler.KeptModuleScratch(prog)
+		if codeBufs != 1 {
+			t.Errorf("code buffers: got %d, want 1", codeBufs)
+		}
+		if fns != 1 {
+			t.Errorf("function states: got %d, want 1 (oversized env dropped)", fns)
+		}
+	})
+}

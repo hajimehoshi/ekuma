@@ -105,8 +105,8 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 
 	// env holds the bindings of the top level. It emits no code: its registers are the indices
 	// of the bindings, which the module function reaches as upvalues.
-	env := c.newFn(nil, nil, "")
-	env.f.Strict = true
+	env := c.takeFn()
+	env.f = &bytecode.Func{Strict: true}
 	declare := func(name string, kind bindKind, mkind bytecode.ModuleBindingKind) *binding {
 		b := env.declare(name, kind)
 		if int(b.reg) == len(m.Bindings) {
@@ -319,7 +319,9 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 		f.stmts(prog.Body)
 	}
 	f.emit(bytecode.OpReturnUndef, 0, 0, 0)
-	return f.finish(), m
+	bf := f.finish()
+	env.finish()
+	return bf, m
 }
 
 // declaredNames returns the names that the declaration s binds.

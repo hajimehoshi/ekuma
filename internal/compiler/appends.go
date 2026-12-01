@@ -149,7 +149,9 @@ func (f *fn) appends(b *binding, value ast.Expr) bool {
 		return false
 	}
 	b.appended = true
-	f.appendRegs = append(f.appendRegs, b.reg)
+	if !slices.Contains(f.appendRegs, b.reg) {
+		f.appendRegs = append(f.appendRegs, b.reg)
+	}
 	f.appendBindings = append(f.appendBindings, b)
 	return true
 }
@@ -225,23 +227,34 @@ func stringValued(e ast.Expr) bool {
 
 // nestedMentions reports whether a function or a class nested in f mentions the name.
 func (f *fn) nestedMentions(name string) bool {
-	found := false
-	visit := func(n ast.Node) bool {
-		switch n.(type) {
-		case *ast.Function, *ast.Class:
-			found = found || mentions(n, name)
-			return false
+	if !f.nestedScanned {
+		f.nestedScanned = true
+		collect := func(m ast.Node) bool {
+			if id, ok := m.(*ast.Identifier); ok {
+				if f.nestedNames == nil {
+					f.nestedNames = map[string]bool{}
+				}
+				f.nestedNames[id.Name] = true
+			}
+			return true
 		}
-		return !found
+		visit := func(n ast.Node) bool {
+			switch n.(type) {
+			case *ast.Function, *ast.Class:
+				walk(n, collect)
+				return false
+			}
+			return true
+		}
+		for _, p := range f.node.Params {
+			walk(p, visit)
+		}
+		for _, s := range f.node.Body {
+			walk(s, visit)
+		}
+		walk(f.node.ExprBody, visit)
 	}
-	for _, p := range f.node.Params {
-		walk(p, visit)
-	}
-	for _, s := range f.node.Body {
-		walk(s, visit)
-	}
-	walk(f.node.ExprBody, visit)
-	return found
+	return f.nestedNames[name]
 }
 
 // settleAppends disables in-place string growth for registers with unsafe reads in the
@@ -265,15 +278,9 @@ func (f *fn) settleAppends() {
 	if refused == 0 {
 		return
 	}
-	// Bindings of scopes that do not overlap can share a register, which regs then holds more
-	// than once.
 	isRefused := func(reg int32) bool {
-		for k, r := range regs {
-			if r == reg && (k >= 64 || refused&(1<<k) != 0) {
-				return true
-			}
-		}
-		return false
+		k := slices.Index(regs, reg)
+		return k >= 0 && (k >= 64 || refused&(1<<k) != 0)
 	}
 	for pc := range code {
 		in := &code[pc]
