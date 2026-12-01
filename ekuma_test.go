@@ -3378,3 +3378,10 @@ func TestCancelTailCallApply(t *testing.T) {
 		}
 	}
 }
+
+func TestRegExpIndexFoldASCIIFallback(t *testing.T) {
+	var vm ekuma.VM
+	if got, want := run(t, &vm, `String("q".repeat(100000).match(new RegExp("q".repeat(50000) + "a", "i")))`), "null"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

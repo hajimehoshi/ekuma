@@ -291,6 +291,7 @@ func indexFoldASCII(s, lower wtf8.String, key int, poll func()) int {
 	c := lower[key]
 	isLetter := c >= 'a' && c <= 'z'
 	steps := 0
+	fails := 0
 	for i := key; i < len(s); i++ {
 		if steps >= scanChunk {
 			if poll != nil {
@@ -321,7 +322,62 @@ func indexFoldASCII(s, lower wtf8.String, key int, poll func()) int {
 		if equalFoldASCII(s[start:start+n], lower) {
 			return start
 		}
+		// Each failed candidate counts as a comparison of all of lower, and once those exceed a
+		// linear budget, case-folding KMP takes over.
+		if fails++; fails > 16+4*(start/n) {
+			if k := kmpIndexFoldASCII(s[start+1:], lower, poll); k >= 0 {
+				return start + 1 + k
+			}
+			return -1
+		}
 		steps += j + n
+	}
+	return -1
+}
+
+// kmpIndexFoldASCII returns the index of the first ASCII case-insensitive match of lower in s by
+// the Knuth-Morris-Pratt algorithm, or -1. lower must contain only ASCII bytes with all letters
+// lowercased.
+func kmpIndexFoldASCII(s, lower wtf8.String, poll func()) int {
+	n := len(lower)
+	if n == 0 {
+		return 0
+	}
+	if n > len(s) {
+		return -1
+	}
+	// border[j] is the length of the longest proper border of the first j+1 bytes of lower.
+	border := make([]int32, n)
+	for j, k := 1, 0; j < n; j++ {
+		if j&(scanChunk-1) == 0 && poll != nil {
+			poll()
+		}
+		c := lower[j]
+		for k > 0 && lower[k] != c {
+			k = int(border[k-1])
+		}
+		if lower[k] == c {
+			k++
+		}
+		border[j] = int32(k)
+	}
+	for i, k := 0, 0; i < len(s); i++ {
+		if i > 0 && i&(scanChunk-1) == 0 && poll != nil {
+			poll()
+		}
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 32
+		}
+		for k > 0 && lower[k] != c {
+			k = int(border[k-1])
+		}
+		if lower[k] == c {
+			k++
+		}
+		if k == n {
+			return i - n + 1
+		}
 	}
 	return -1
 }

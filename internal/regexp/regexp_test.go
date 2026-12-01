@@ -754,3 +754,77 @@ func TestResultsNonASCIIOrderAndPoll(t *testing.T) {
 		t.Fatalf("nested non-ASCII match unexpected: len=%d first=%v last=%v", len(got), got[:2], got[len(got)-2:])
 	}
 }
+
+func TestIndexFoldASCIIFallback(t *testing.T) {
+	tests := []struct {
+		name    string
+		pattern wtf8.String
+		input   wtf8.String
+		want    []int
+	}{
+		{
+			name:    "adversarial_nomatch",
+			pattern: wtf8.String(strings.Repeat("q", 50000) + "a"),
+			input:   wtf8.String(strings.Repeat("q", 100000)),
+			want:    nil,
+		},
+		{
+			name:    "key0_match_mixed_case",
+			pattern: wtf8.String(strings.Repeat("q", 1000) + "a"),
+			input:   wtf8.String(strings.Repeat("q", 500) + strings.Repeat("Q", 1000) + "A"),
+			want:    []int{500, 1501},
+		},
+		{
+			name:    "nonzero_key_match",
+			pattern: wtf8.String(strings.Repeat("a", 1000) + "q"),
+			input:   wtf8.String(strings.Repeat("a", 999) + strings.Repeat("q", 100) + strings.Repeat("A", 1000) + "Q"),
+			want:    []int{1099, 2100},
+		},
+		{
+			name:    "nonletter_key_match",
+			pattern: wtf8.String(strings.Repeat("a", 200) + "!"),
+			input:   wtf8.String(strings.Repeat("!", 200) + strings.Repeat("A", 200) + "!"),
+			want:    []int{200, 401},
+		},
+		{
+			name:    "nontrivial_kmp_border",
+			pattern: wtf8.String(strings.Repeat("abac", 20) + "d"),
+			input:   wtf8.String(strings.Repeat("ABAC", 19) + "ab" + strings.Repeat("AbAc", 20) + "D"),
+			want:    []int{78, 159},
+		},
+		{
+			name:    "prefix_with_suffix_regex",
+			pattern: wtf8.String(strings.Repeat("q", 500) + `a\d+`),
+			input:   wtf8.String(strings.Repeat("q", 1000) + strings.Repeat("Q", 500) + "A42"),
+			want:    []int{1000, 1503},
+		},
+	}
+	var m regexp.Matcher
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			re := mustCompile(t, tc.pattern, "i")
+			got := re.Match(&m, tc.input, 0, nil)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	// Verify polling during KMP fallback on a long subject.
+	re := mustCompile(t, wtf8.String(strings.Repeat("q", 1000)+"a"), "i")
+	longInput := wtf8.String(strings.Repeat("q", 1<<19))
+	p := &countPoller{}
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(stop); !ok {
+					panic(r)
+				}
+			}
+		}()
+		re.Match(&m, longInput, 0, p)
+	}()
+	if p.n != 1 {
+		t.Errorf("KMP fallback: Poll called %d times, want 1", p.n)
+	}
+}

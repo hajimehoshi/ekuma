@@ -4,6 +4,7 @@
 package regexp_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/regexp"
@@ -48,5 +49,23 @@ func BenchmarkMatch(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// BenchmarkIndexFoldASCIIAdversarial measures case-insensitive ASCII literal search on a
+// repetitive input that triggers the linear-time fallback.
+func BenchmarkIndexFoldASCIIAdversarial(b *testing.B) {
+	pattern := wtf8.String(strings.Repeat("q", 50000) + "a")
+	input := wtf8.String(strings.Repeat("q", 100000))
+	re, err := regexp.Compile(pattern, regexp.FlagIgnoreCase, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	var m regexp.Matcher
+	b.ReportAllocs()
+	for b.Loop() {
+		if caps := re.Match(&m, input, 0, nil); caps != nil {
+			b.Fatalf("unexpected match: %v", caps)
+		}
 	}
 }
