@@ -1650,7 +1650,9 @@ func (r *RealmPart) NewArrayWithRoom(length, n int) *Object {
 	a.Class = ClassArray
 	a.shape = r.Shapes.Array
 	a.length = uint32(length)
-	a.initArraySlotRoom(values[:0])
+	if n > 0 {
+		a.initArraySlotRoom(values[:0:n])
+	}
 	return a
 }
 
