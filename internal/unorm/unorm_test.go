@@ -93,3 +93,24 @@ func TestLastBoundaryWindow(t *testing.T) {
 		t.Errorf("LastBoundary = %d, want %d", got, want)
 	}
 }
+
+func TestStringExpandingMultiChunk(t *testing.T) {
+	const count = 100_000
+	s := strings.Repeat("é", count)
+	want := strings.Repeat("e\u0301", count)
+	if got := unorm.String(unorm.NFD, s, nil); got != want {
+		t.Errorf("NFD expanding multi-chunk mismatch: got %d bytes, want %d", len(got), len(want))
+	}
+	if got := unorm.String(unorm.NFKD, s, nil); got != want {
+		t.Errorf("NFKD expanding multi-chunk mismatch: got %d bytes, want %d", len(got), len(want))
+	}
+}
+
+func BenchmarkStringExpanding(b *testing.B) {
+	// 100,000 copies of "é" (200,000 UTF-8 bytes) expands to 300,000 bytes in NFD across ~4 chunks.
+	s := strings.Repeat("é", 100_000)
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = unorm.String(unorm.NFD, s, nil)
+	}
+}

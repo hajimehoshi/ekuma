@@ -30,7 +30,9 @@ func String(form Form, s string, poll func()) string {
 		if n == len(s) && b.Cap() == 0 {
 			return normalizePart(form, s, poll)
 		}
-		b.Grow(len(s))
+		if b.Cap() == 0 {
+			b.Grow(len(s))
+		}
 		b.WriteString(normalizePart(form, s[:n], poll))
 		s = s[n:]
 		if s == "" {
