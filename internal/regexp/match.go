@@ -47,7 +47,6 @@ type Matcher struct {
 	stack []frame
 	looks []int
 	out   []int
-	order []int
 
 	// dirty is the number of the first captures in the capacity of caps that may hold anything but
 	// -1. The others hold -1, but for the start of the match.
@@ -62,6 +61,9 @@ type Matcher struct {
 	// last is a known position of s, which speeds up the conversions of indices.
 	lastS wtf8.String
 	last  wtf8.Pos
+
+	// order is scratch space for sorting capture endpoints on non-ASCII subjects with multiple captures.
+	order []int
 }
 
 const pollInterval = 1 << 14
@@ -324,7 +326,7 @@ func indexFoldASCII(s, lower wtf8.String, key int, poll func()) int {
 		}
 		// Each failed candidate counts as a comparison of all of lower, and once those exceed a
 		// linear budget, case-folding KMP takes over.
-		if fails++; fails > 16+4*(start/n) {
+		if fails++; fails > 16 && fails > 16+4*(start/n) {
 			if k := kmpIndexFoldASCII(s[start+1:], lower, poll); k >= 0 {
 				return start + 1 + k
 			}
@@ -575,12 +577,29 @@ func countUnits(s wtf8.String) int {
 
 func (m *Matcher) results() []int {
 	n := len(m.caps)
+	if !m.ascii || cap(m.out) < n || n > pollInterval {
+		return m.resultsSlow()
+	}
+	out := m.out[:n]
+	m.out = out
+	for i := 0; i < n; i += 2 {
+		a, b := m.caps[i], m.caps[i+1]
+		if a < 0 || b < 0 {
+			a, b = -1, -1
+		}
+		out[i], out[i+1] = a, b
+	}
+	return out
+}
+
+//go:noinline
+func (m *Matcher) resultsSlow() []int {
+	n := len(m.caps)
 	if cap(m.out) < n {
 		m.out = make([]int, n)
 	}
 	m.out = m.out[:n]
 	if m.ascii {
-		// A position is a code unit index.
 		for i := 0; i < n; i += 2 {
 			if i > 0 && i&(pollInterval-1) == 0 {
 				m.poll()
@@ -602,6 +621,12 @@ func (m *Matcher) results() []int {
 		m.out[1] = m.unitIndex(m.caps[1])
 		return m.out
 	}
+	return m.resultsNonASCIIMany()
+}
+
+//go:noinline
+func (m *Matcher) resultsNonASCIIMany() []int {
+	n := len(m.caps)
 	// Sort participating capture endpoints by byte offset and sweep once so converting many
 	// nested or out-of-order captures scans the subject at most once.
 	m.order = m.order[:0]
