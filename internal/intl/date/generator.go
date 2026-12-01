@@ -54,29 +54,54 @@ func (g *generator) intervalInfo() *intervalInfo {
 
 // generatorKey is the key of the cache of generators.
 type generatorKey struct {
-	locale, calendar string
+	base     string
+	region   string
+	nu       string
+	hc       string
+	calendar string
+}
+
+func makeGeneratorKey(t locale.Tag, cal string) generatorKey {
+	nu, _ := t.Keyword("nu")
+	hc, _ := t.Keyword("hc")
+	switch hc {
+	case "h11", "h12", "h23", "h24":
+	default:
+		hc = ""
+	}
+	return generatorKey{
+		base:     t.BaseName(),
+		region:   t.EffectiveRegion(),
+		nu:       nu,
+		hc:       hc,
+		calendar: cal,
+	}
 }
 
 var (
-	generatorsMu sync.Mutex
+	generatorsMu sync.RWMutex
 	generators   = map[generatorKey]*generator{}
 )
 
 // generatorFor returns the generator of the available locale tag t for the calendar cal.
-// Its construction depends only on t's base name and its "hc", "rg", "sd" and "nu" Unicode
-// extension keywords.
+// Its construction depends only on t's base name, effective region, and "hc" and "nu"
+// Unicode extension keywords.
 func generatorFor(t locale.Tag, cal string) *generator {
-	generatorsMu.Lock()
-	defer generatorsMu.Unlock()
-	k := generatorKey{
-		locale:   t.String(),
-		calendar: cal,
-	}
-	if g, ok := generators[k]; ok {
+	k := makeGeneratorKey(t, cal)
+	generatorsMu.RLock()
+	g, ok := generators[k]
+	generatorsMu.RUnlock()
+	if ok {
 		return g
 	}
-	g := newGenerator(t, cal)
+	g = newGenerator(t, cal)
+	generatorsMu.Lock()
+	if existing, ok := generators[k]; ok {
+		generatorsMu.Unlock()
+		return existing
+	}
 	generators[k] = g
+	generatorsMu.Unlock()
 	return g
 }
 
@@ -174,12 +199,11 @@ func (g *generator) add(p, skel string, override bool) {
 		s = newSkeletonItems(parsed)
 	}
 	base := s.base()
-	for _, e := range g.patterns {
-		if e.base == base && (e.specified == nil || (skel != "" && !override)) {
-			if !override {
+	if !override {
+		for _, e := range g.patterns {
+			if e.base == base && (e.specified == nil || skel != "") {
 				return
 			}
-			break
 		}
 	}
 	for _, e := range g.patterns {
