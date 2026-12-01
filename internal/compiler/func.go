@@ -4,6 +4,8 @@
 package compiler
 
 import (
+	"slices"
+
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -231,7 +233,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	b.Source = c.prog.Text(node)
 	f.setPos(node.Start())
 
-	needsArgs := !node.SimpleParams || !bodyDeclaresArguments(node)
+	needsArgs := !node.SimpleParams && slices.ContainsFunc(node.Params, patternHasExpr) || !bodyDeclaresArguments(node)
 	if needsArgs && node.UsesArguments && mappedArguments(node) != 0 {
 		// The arguments object can change the parameters.
 		for _, p := range node.Params {
@@ -629,6 +631,32 @@ func bodyNodes(node *ast.Function) []ast.Node {
 		nodes = append(nodes, node.ExprBody)
 	}
 	return nodes
+}
+
+// patternHasExpr reports whether the binding pattern p contains a default value or a computed key.
+func patternHasExpr(p ast.Pattern) bool {
+	switch p := p.(type) {
+	case *ast.AssignPattern:
+		return true
+	case *ast.RestElement:
+		return patternHasExpr(p.Target)
+	case *ast.ArrayPattern:
+		for _, e := range p.Elements {
+			if e != nil && patternHasExpr(e) {
+				return true
+			}
+		}
+	case *ast.ObjectPattern:
+		for _, pp := range p.Properties {
+			if pp.Computed || patternHasExpr(pp.Value) {
+				return true
+			}
+		}
+		if p.Rest != nil {
+			return patternHasExpr(p.Rest)
+		}
+	}
+	return false
 }
 
 // bodyDeclaresArguments reports whether the top-level body of node declares "arguments"
