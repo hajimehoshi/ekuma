@@ -270,6 +270,26 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+func TestDiscontiguousContractions(t *testing.T) {
+	c := collate.New("und", "standard", collate.Options{
+		Strength: 3,
+	})
+	// U+0438 + U+0306 is a root contraction; U+0323 (ccc=220) does not block U+0306 (ccc=230).
+	if got := c.Compare("и\u0323\u0306", "й\u0323"); got != 0 {
+		t.Errorf("discontiguous root contraction: got %d, want 0", got)
+	}
+	// U+0300 (ccc=230) blocks U+0306 (ccc=230) from contracting with U+0438.
+	if got := c.Compare("и\u0300\u0306", "й\u0300"); got == 0 {
+		t.Errorf("blocked combining mark unexpectedly contracted")
+	}
+	// Repeated discontiguous contractions in a longer string must not corrupt subsequent runes.
+	a := strings.Repeat("и\u0323\u0306", 20) + "a"
+	b := strings.Repeat("й\u0323", 20) + "b"
+	if got := c.Compare(a, b); got != -1 {
+		t.Errorf("repeated discontiguous contractions: got %d, want -1", got)
+	}
+}
+
 func BenchmarkCompare(b *testing.B) {
 	words := strings.Fields("The quick brown fox jumps over the lazy dog Ångström façade naïve coöperate résumé Zürich")
 	for _, l := range []string{"und", "de", "zh"} {
@@ -283,4 +303,28 @@ func BenchmarkCompare(b *testing.B) {
 			}
 		})
 	}
+}
+
+func BenchmarkCompareContractions(b *testing.B) {
+	c := collate.New("und", "standard", collate.Options{
+		Strength: 3,
+	})
+	// Root contractions: Cyrillic "и" + U+0306 (combining breve) = "й" in NFD.
+	// Inserting U+0323 (ccc=220 < ccc=230) produces discontiguous root contractions.
+	b.Run("RootContiguous", func(b *testing.B) {
+		x := strings.Repeat("и\u0306", 64) + "a"
+		y := strings.Repeat("и\u0306", 64) + "b"
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = c.Compare(x, y)
+		}
+	})
+	b.Run("RootDiscontiguous", func(b *testing.B) {
+		x := strings.Repeat("и\u0323\u0306", 64) + "a"
+		y := strings.Repeat("и\u0323\u0306", 64) + "b"
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = c.Compare(x, y)
+		}
+	})
 }

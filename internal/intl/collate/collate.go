@@ -455,8 +455,9 @@ func New(l, typ string, o Options) *Collator {
 
 // buffer holds the scratch data of one string.
 type buffer struct {
-	runes []rune
-	ces   []ce
+	runes   []rune
+	ces     []ce
+	matched []rune
 }
 
 var buffers = sync.Pool{
@@ -483,8 +484,8 @@ func (c *Collator) ComparePolled(a, b string, poll func()) int {
 	ba := buffers.Get().(*buffer)
 	bb := buffers.Get().(*buffer)
 	defer func() {
-		ba.runes, ba.ces = ba.runes[:0], ba.ces[:0]
-		bb.runes, bb.ces = bb.runes[:0], bb.ces[:0]
+		ba.runes, ba.ces, ba.matched = ba.runes[:0], ba.ces[:0], ba.matched[:0]
+		bb.runes, bb.ces, bb.matched = bb.runes[:0], bb.ces[:0], bb.matched[:0]
 		buffers.Put(ba)
 		buffers.Put(bb)
 	}()
@@ -530,7 +531,7 @@ func (c *Collator) appendCEs(buf *buffer, s string, p *pacer) []ce {
 		p.step(1)
 		buf.runes = append(buf.runes, r)
 	}
-	ces := c.generate(buf.ces, buf.runes, p)
+	ces := c.generate(buf, p)
 	if c.t != nil && len(c.t.reorder) > 0 {
 		for i, e := range ces {
 			if e.primary() != 0 && !e.continuation() {
@@ -556,8 +557,10 @@ func (t *tailoring) reorderCE(e ce) ce {
 	return e
 }
 
-// generate appends the CEs of the NFD code points rs to ces, before variable weighting.
-func (c *Collator) generate(ces []ce, rs []rune, p *pacer) []ce {
+// generate appends the CEs of the NFD code points buf.runes to buf.ces, before variable weighting.
+func (c *Collator) generate(buf *buffer, p *pacer) []ce {
+	ces := buf.ces
+	rs := buf.runes
 	t := c.t
 	afterVariable := false
 	for i := 0; i < len(rs); {
@@ -577,7 +580,7 @@ func (c *Collator) generate(ces []ce, rs []rune, p *pacer) []ce {
 		if t != nil && (r >= lowLimit || t.low[r] != 0) {
 			if es, ok := t.complex[r]; ok {
 				var cs []ce
-				cs, consumed, rs = matchComplex(es, rs, i)
+				cs, consumed, rs = matchComplex(es, rs, i, &buf.matched)
 				if cs != nil {
 					ces = append(ces, cs...)
 					handled = true
@@ -605,7 +608,7 @@ func (c *Collator) generate(ces []ce, rs []rune, p *pacer) []ce {
 			v := rootValue(r)
 			if v&3 == 2 {
 				var nv uint32
-				nv, consumed, rs = matchRootContraction(v, rs, i)
+				nv, consumed, rs = matchRootContraction(v, rs, i, &buf.matched)
 				v = nv
 			}
 			ces = appendRootValue(ces, v, r)
@@ -629,6 +632,7 @@ func (c *Collator) generate(ces []ce, rs []rune, p *pacer) []ce {
 			}
 		}
 	}
+	buf.runes = rs
 	return ces
 }
 
@@ -710,30 +714,24 @@ func digitValue(r rune) (byte, bool) {
 	return byte(d), true
 }
 
-// candidates are the strings of contractions that start with one code point, by the code
-// points after the first one.
+// candidates are the strings of contractions that start with one code point, matched by the
+// code points after the first one.
 type candidates interface {
-	len() int
-	rest(i int) []rune
+	longestPrefix(after []rune) (id int, length int)
+	find(want []rune) int
 }
 
 // matchContraction finds the longest contraction at rs[i], first contiguous and then
-// discontiguous as UTS #10 does. It returns the index of the candidate (or -1 for the
-// starter alone), the number of code points from rs[i] that the match consumes, and rs
-// with the code points of a discontiguous match removed.
-func matchContraction(cs candidates, rs []rune, i int) (int, int, []rune) {
-	best, bestLen := -1, 0
-	for k := range cs.len() {
-		rest := cs.rest(k)
-		if len(rest) > bestLen && i+1+len(rest) <= len(rs) && slices.Equal(rs[i+1:i+1+len(rest)], rest) {
-			best, bestLen = k, len(rest)
-		}
-	}
+// discontiguous as UTS #10 does. It returns the candidate identifier (or -1 for the starter
+// alone), the number of code points from rs[i] that the match consumes, and rs with the code
+// points of a discontiguous match removed in place.
+func matchContraction[C candidates](cs C, rs []rune, i int, matchedBuf *[]rune) (int, int, []rune) {
+	best, bestLen := cs.longestPrefix(rs[i+1:])
 	// Discontiguous matches: unblocked non-starters after the match.
 	if j := i + 1 + bestLen; j >= len(rs) || unorm.CombiningClass(rs[j]) == 0 {
 		return best, 1 + bestLen, rs
 	}
-	matched := slices.Clone(rs[i+1 : i+1+bestLen])
+	matched := append((*matchedBuf)[:0], rs[i+1:i+1+bestLen]...)
 	var skippedMax uint8
 	skipped := false
 	j := i + 1 + bestLen
@@ -743,77 +741,117 @@ func matchContraction(cs candidates, rs []rune, i int) (int, int, []rune) {
 			break
 		}
 		if !skipped || cc > skippedMax {
-			want := append(slices.Clone(matched), rs[j])
-			found := -1
-			for k := range cs.len() {
-				if slices.Equal(cs.rest(k), want) {
-					found = k
-					break
+			matched = append(matched, rs[j])
+			if found := cs.find(matched); found >= 0 {
+				best = found
+				if skipped {
+					rs = slices.Delete(rs, j, j+1)
+				} else {
+					bestLen++
+					j++
 				}
-			}
-			if found >= 0 && skipped {
-				best = found
-				matched = want
-				rs = slices.Delete(slices.Clone(rs), j, j+1)
 				continue
 			}
-			if found >= 0 {
-				best = found
-				matched = want
-				bestLen++
-				j++
-				continue
-			}
+			matched = matched[:len(matched)-1]
 		}
 		skipped = true
 		skippedMax = max(skippedMax, cc)
 		j++
 	}
+	*matchedBuf = matched[:0]
 	return best, 1 + bestLen, rs
 }
 
-type rootCandidates []struct {
-	rest  []rune
-	value uint32
+type rootCandidates struct {
+	off int
+	n   int
 }
 
-func (r rootCandidates) len() int          { return len(r) }
-func (r rootCandidates) rest(i int) []rune { return r[i].rest }
+func (r rootCandidates) longestPrefix(after []rune) (int, int) {
+	best, bestLen := -1, 0
+	pos := r.off
+	for range r.n {
+		l := int(u32(pos))
+		pos += 4
+		if l > bestLen && l <= len(after) {
+			match := true
+			for x := range l {
+				if after[x] != rune(u32(pos+x*4)) {
+					match = false
+					break
+				}
+			}
+			if match {
+				best, bestLen = pos+l*4, l
+			}
+		}
+		pos += (l + 1) * 4
+	}
+	return best, bestLen
+}
+
+func (r rootCandidates) find(want []rune) int {
+	pos := r.off
+	for range r.n {
+		l := int(u32(pos))
+		pos += 4
+		if l == len(want) {
+			match := true
+			for x := range l {
+				if want[x] != rune(u32(pos+x*4)) {
+					match = false
+					break
+				}
+			}
+			if match {
+				return pos + l*4
+			}
+		}
+		pos += (l + 1) * 4
+	}
+	return -1
+}
 
 // matchRootContraction matches a root contraction of the value v at rs[i].
-func matchRootContraction(v uint32, rs []rune, i int) (uint32, int, []rune) {
+func matchRootContraction(v uint32, rs []rune, i int, matchedBuf *[]rune) (uint32, int, []rune) {
 	off := collation.RootContractions + int(v>>2)*4
 	def := u32(off)
-	n := int(u32(off + 4))
-	off += 8
-	cands := make(rootCandidates, n)
-	for k := range n {
-		l := int(u32(off))
-		off += 4
-		rest := make([]rune, l)
-		for x := range l {
-			rest[x] = rune(u32(off))
-			off += 4
-		}
-		cands[k].rest = rest
-		cands[k].value = u32(off)
-		off += 4
+	cands := rootCandidates{
+		off: off + 8,
+		n:   int(u32(off + 4)),
 	}
-	k, consumed, rs := matchContraction(cands, rs, i)
-	if k < 0 {
+	valOff, consumed, rs := matchContraction(cands, rs, i, matchedBuf)
+	if valOff < 0 {
 		return def, 1, rs
 	}
-	return cands[k].value, consumed, rs
+	return u32(valOff), consumed, rs
 }
 
 type complexCandidates []complexEntry
 
-func (c complexCandidates) len() int          { return len(c) }
-func (c complexCandidates) rest(i int) []rune { return c[i].rest }
+func (c complexCandidates) longestPrefix(after []rune) (int, int) {
+	best, bestLen := -1, 0
+	for k := range c {
+		rest := c[k].rest
+		if len(rest) > bestLen && len(rest) <= len(after) && slices.Equal(after[:len(rest)], rest) {
+			best, bestLen = k, len(rest)
+		}
+	}
+	return best, bestLen
+}
+
+func (c complexCandidates) find(want []rune) int {
+	for k := range c {
+		if slices.Equal(c[k].rest, want) {
+			return k
+		}
+	}
+	return -1
+}
 
 // matchComplex matches the tailored strings es at rs[i]. Prefixed strings come first, the
 // one with the longest prefix winning.
-func matchComplex(es *complexEntries, rs []rune, i int) ([]ce, int, []rune) {
+func matchComplex(es *complexEntries, rs []rune, i int, matchedBuf *[]rune) ([]ce, int, []rune) {
 	bestPrefix := -1
 	var best *complexEntry
 	for k := range es.prefixed {
@@ -833,7 +871,7 @@ func matchComplex(es *complexEntries, rs []rune, i int) ([]ce, int, []rune) {
 	if len(es.plain) == 0 {
 		return nil, 1, rs
 	}
-	k, consumed, rs := matchContraction(es.plain, rs, i)
+	k, consumed, rs := matchContraction(es.plain, rs, i, matchedBuf)
 	if k < 0 {
 		return nil, 1, rs
 	}
