@@ -4,7 +4,12 @@
 package storage
 
 import (
+	"math"
 	"slices"
+	"unsafe"
+
+	"github.com/hajimehoshi/ekuma/internal/shortstrings"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // Property attributes.
@@ -586,7 +591,27 @@ func (r *RealmPart) HasOwnPropertyPlain(o *Object, k Value) (has, ok bool) {
 		key = QueryKey(IndexKey(i))
 	case k.IsString():
 		if k.IsShortString() && k.O.flags&ObjInterned == 0 {
-			key = r.ShortQueryKey(k)
+			data := shortstrings.Bytes(math.Float64bits(k.N))
+			n := len(k.O.Text())
+			// s does not escape through StringIndex, lookupInterned, or pendingBuiltinGlobalName.
+			s := wtf8.String(unsafe.String(&data[0], n))
+			if i, ok := StringIndex(s); ok {
+				key = QueryKey{Idx: i}
+			} else if interned := r.lookupInterned(s); interned != nil {
+				key = QueryKey{Key: interned}
+			} else {
+				switch o.shape.Family {
+				case OrdinaryRoot, ArrayRoot, LazyFunctionRoot:
+				default:
+					return false, false
+				}
+				if o.Pinned&PinnedGlobalSlots != 0 && o == o.shape.Realm.Global {
+					if _, _, ok := o.shape.Realm.pendingBuiltinGlobalName(s); ok {
+						return true, true
+					}
+				}
+				return false, true
+			}
 		} else {
 			key = r.QueryStringKey(k.O)
 		}

@@ -141,10 +141,17 @@ func (r *RealmPart) HasCanonicalGlobals() bool {
 
 // PendingBuiltinGlobal reports whether key names an unmaterialized built-in global of r.
 func (r *RealmPart) PendingBuiltinGlobal(key *Object) (BuiltinGlobalSpec, uint8, bool) {
-	if r.pendingGlobals[0]|r.pendingGlobals[1] == 0 || key == nil || key.Kind != KindString {
+	if key == nil || key.Kind != KindString {
 		return BuiltinGlobalSpec{}, 0, false
 	}
-	id, ok := builtinGlobalByName[key.Text()]
+	return r.pendingBuiltinGlobalName(key.Text())
+}
+
+func (r *RealmPart) pendingBuiltinGlobalName(name wtf8.String) (BuiltinGlobalSpec, uint8, bool) {
+	if r.pendingGlobals[0]|r.pendingGlobals[1] == 0 {
+		return BuiltinGlobalSpec{}, 0, false
+	}
+	id, ok := builtinGlobalByName[name]
 	if !ok || r.pendingGlobals[id>>6]&(1<<(id&63)) == 0 {
 		return BuiltinGlobalSpec{}, 0, false
 	}

@@ -4,10 +4,13 @@
 package storage
 
 import (
+	"math"
 	"strconv"
 	"strings"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -78,17 +81,32 @@ func (k QueryKey) Missing() bool {
 	return k.Key != nil && k.Idx == MissingKey
 }
 
+type shortText struct {
+	textObject
+	buf [shortstrings.MaxBytes]byte
+}
+
 // ShortQueryKey returns the query key for the short string v, which is not interned.
 func (sp *Space) ShortQueryKey(v Value) QueryKey {
-	s := v.ShortText()
+	data := shortstrings.Bytes(math.Float64bits(v.N))
+	n := len(v.O.Text())
+	// s does not escape through StringIndex or lookupInterned.
+	s := wtf8.String(unsafe.String(&data[0], n))
 	if i, ok := StringIndex(s); ok {
 		return QueryKey{Idx: i}
 	}
 	if o := sp.lookupInterned(s); o != nil {
 		return QueryKey{Key: o}
 	}
+	t := &shortText{
+		Kind:       KindString,
+		shape:      v.O.shape,
+		objectTail: &zeroTail,
+		buf:        data,
+	}
+	t.text = wtf8.String(unsafe.String(&t.buf[0], n))
 	return QueryKey{
-		Key: v.StringObject(),
+		Key: newText(&t.textObject),
 		Idx: MissingKey,
 	}
 }
