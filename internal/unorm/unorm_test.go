@@ -80,3 +80,16 @@ func TestCombiningMarkAtChunkBoundary(t *testing.T) {
 		t.Errorf("normalized suffix = %+q, want %+q", strings.TrimPrefix(got, prefix), strings.TrimPrefix(want, prefix))
 	}
 }
+
+func TestLastBoundaryWindow(t *testing.T) {
+	// A starter placed exactly boundaryWindow (256) bytes from the end followed by 255 bytes of
+	// combining marks (126 * 2-byte U+0301 + 3-byte U+1ACF) must be found by LastBoundary.
+	tail := "b" + strings.Repeat("\u0301", 126) + "\u1acf"
+	if len(tail) != 256 {
+		t.Fatalf("len(tail) = %d, want 256", len(tail))
+	}
+	s := "xxxxxxxxxx" + tail
+	if got, want := unorm.LastBoundary(unorm.NFD, s), 10; got != want {
+		t.Errorf("LastBoundary = %d, want %d", got, want)
+	}
+}

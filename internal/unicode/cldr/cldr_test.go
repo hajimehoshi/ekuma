@@ -70,6 +70,13 @@ func TestFieldThreeStateLookup(t *testing.T) {
 	if v, st := cldr.Field(rec, "missing"); st != cldr.FieldMissing || v != "" {
 		t.Errorf("Field(missing) = (%q, %v), want (\"\", FieldMissing)", v, st)
 	}
+	if v, st := cldr.Field(rec, ""); st != cldr.FieldMissing || v != "" {
+		t.Errorf("Field(\"\") = (%q, %v), want (\"\", FieldMissing)", v, st)
+	}
+	longKey := "k" + fmt.Sprintf("%080d", 1)
+	if v, st := cldr.Field("\x1e"+longKey+"\x1fok", longKey); st != cldr.FieldPresent || v != "ok" {
+		t.Errorf("Field(longKey) = (%q, %v), want (ok, FieldPresent)", v, st)
+	}
 
 	got := maps.Collect(cldr.RecordFields(rec))
 	if got["present"] != (cldr.FieldValue{Value: "hello"}) ||

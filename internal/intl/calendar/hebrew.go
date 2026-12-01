@@ -112,5 +112,5 @@ func (hebrew) ordinal(y, n int, leap bool) (int, bool) {
 
 func (hebrew) monthsBefore(y int) int64 {
 	// The Metonic cycle has 235 months in 19 years.
-	return floorDiv(235*int64(y)-234, 19)
+	return floorDiv(235*int64(y)+13, 19)
 }

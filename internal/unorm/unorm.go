@@ -219,8 +219,8 @@ const boundaryWindow = 256
 // bytes of s other than its start, or -1 when there is none. The parts of a string between its
 // boundaries normalize independently.
 func LastBoundary(form Form, s string) int {
-	end := max(0, len(s)-boundaryWindow)
-	for i := len(s) - 1; i > end; i-- {
+	end := max(1, len(s)-boundaryWindow)
+	for i := len(s) - 1; i >= end; i-- {
 		// A boundary is before a whole character that cannot combine with what precedes it.
 		if utf8.RuneStart(s[i]) && utf8.FullRuneInString(s[i:]) {
 			r, _ := utf8.DecodeRuneInString(s[i:])

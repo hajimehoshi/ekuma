@@ -803,3 +803,33 @@ func TestFormatRangeResolvedPattern(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalizedGMTOffset(t *testing.T) {
+	// Sub-minute historical offsets must use the locale's hourFormat separator instead of ':'.
+	epoch := time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	monrovia := zone(t, "Africa/Monrovia")
+	for _, tc := range []struct {
+		locale string
+		name   string
+		want   string
+	}{
+		{"fi", "longOffset", "UTC-00.44.30"},
+		{"fi", "shortOffset", "UTC-0.44.30"},
+		{"am", "longOffset", "ጂ ኤም ቲ-004430"},
+		{"am", "shortOffset", "ጂ ኤም ቲ-04430"},
+	} {
+		f := date.NewFormat(tc.locale, "gregory", "h23", date.Components{
+			Hour:         "numeric",
+			TimeZoneName: tc.name,
+		})
+		var tz string
+		for _, p := range date.NewFormatter(f, "latn", monrovia).Format(epoch, false) {
+			if p.Type == "timeZoneName" {
+				tz = p.Value
+			}
+		}
+		if tz != tc.want {
+			t.Errorf("%s %s -00:44:30 = %q, want %q", tc.locale, tc.name, tz, tc.want)
+		}
+	}
+}

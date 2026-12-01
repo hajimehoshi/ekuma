@@ -189,27 +189,32 @@ func (z *zoneFormatter) gmt(offset int64, short bool) string {
 	sec := offset / 1000
 	h, m, s := sec/3600, sec/60%60, sec%60
 	var b strings.Builder
+	var sep strings.Builder
+	seenH := false
 	for _, it := range parsePattern(p) {
 		switch it.ch {
 		case 0:
+			if seenH {
+				sep.WriteString(it.lit)
+			}
 			b.WriteString(it.lit)
 		case 'H':
+			seenH = true
 			if short {
 				b.WriteString(strconv.FormatInt(h, 10))
 			} else {
 				b.WriteString(padUint(uint64(h), 2))
 			}
 		case 'm':
+			seenH = false
 			if short && m == 0 && s == 0 {
 				// The short format leaves out zero minutes with their separator.
-				str := b.String()
-				b.Reset()
-				b.WriteString(strings.TrimRight(str, ":."))
-				return z.wrapGMT(b.String())
+				return z.wrapGMT(strings.TrimSuffix(b.String(), sep.String()))
 			}
 			b.WriteString(padUint(uint64(m), 2))
 			if s != 0 {
-				b.WriteString(":" + padUint(uint64(s), 2))
+				b.WriteString(sep.String())
+				b.WriteString(padUint(uint64(s), 2))
 			}
 		}
 	}

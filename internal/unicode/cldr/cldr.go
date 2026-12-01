@@ -202,26 +202,17 @@ type FieldValue struct {
 // Field returns the value of the field key in record, a sequence of fields that each start
 // with U+001E and hold a key and a value separated by U+001F, and its [FieldStatus].
 func Field(record, key string) (string, FieldStatus) {
-	i := 0
-	for {
-		j := strings.Index(record[i:], key)
-		if j < 0 {
-			return "", FieldMissing
-		}
-		j += i
-		end := j + len(key)
-		if j > 0 && record[j-1] == '\x1e' && end < len(record) && record[end] == '\x1f' {
-			v := record[end+1:]
-			if k := strings.IndexByte(v, '\x1e'); k >= 0 {
-				v = v[:k]
-			}
-			if v == Absent {
-				return "", FieldBlocked
-			}
-			return v, FieldPresent
-		}
-		i = j + 1
+	_, v, ok := strings.Cut(record, "\x1e"+key+"\x1f")
+	if !ok {
+		return "", FieldMissing
 	}
+	if k := strings.IndexByte(v, '\x1e'); k >= 0 {
+		v = v[:k]
+	}
+	if v == Absent {
+		return "", FieldBlocked
+	}
+	return v, FieldPresent
 }
 
 // RecordFields returns the keys and structured values of the fields of record, separating
