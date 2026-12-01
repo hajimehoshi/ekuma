@@ -423,7 +423,8 @@ type UnaryExpr struct {
 	Arg Expr
 }
 
-// UpdateExpr is an increment or decrement. [UpdateExpr.Arg] is an [*Identifier] or a [*MemberExpr].
+// UpdateExpr is an increment or decrement. [UpdateExpr.Arg] is an [*Identifier], a [*MemberExpr],
+// or in non-strict code a [*CallExpr].
 type UpdateExpr struct {
 	Span
 	Op     Op
@@ -457,8 +458,9 @@ type PrivateInExpr struct {
 // AssignExpr is an assignment. [AssignExpr.Op] is [OpNone] for plain assignment, and the binary or
 // logical operator otherwise.
 //
-// Target is an [*Identifier] or a [*MemberExpr], or with plain assignment an [*ObjectPattern] or an
-// [*ArrayPattern].
+// Target is an [*Identifier] or a [*MemberExpr], with plain assignment also an [*ObjectPattern] or
+// an [*ArrayPattern], and in non-strict code with plain or non-logical compound assignment also a
+// [*CallExpr].
 type AssignExpr struct {
 	Span
 	Op     Op
@@ -644,7 +646,7 @@ type ForStmt struct {
 	Update Expr
 	Body   Stmt
 
-	// Scope holds the let and const declarations of the head.
+	// Scope holds the let, const, using and await using declarations of the head.
 	Scope *Scope
 }
 

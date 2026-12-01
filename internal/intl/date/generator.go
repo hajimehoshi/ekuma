@@ -62,8 +62,9 @@ var (
 	generators   = map[generatorKey]*generator{}
 )
 
-// generatorFor returns the generator of the available locale tag t, whose Unicode extension
-// keywords other than "hc", "rg" and "nu" are ignored, for the calendar cal.
+// generatorFor returns the generator of the available locale tag t for the calendar cal.
+// Its construction depends only on t's base name and its "hc", "rg", "sd" and "nu" Unicode
+// extension keywords.
 func generatorFor(t locale.Tag, cal string) *generator {
 	generatorsMu.Lock()
 	defer generatorsMu.Unlock()

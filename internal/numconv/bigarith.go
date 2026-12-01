@@ -237,7 +237,7 @@ func quoRemAbs(x, y, recip *big.Int, poll func()) (*big.Int, *big.Int) {
 		}
 		lo := max(hi-nw, 0)
 		if hi-lo < nw {
-			// The top digit is narrower.
+			// The bottom digit is narrower.
 			r.Lsh(r, uint((hi-lo)*bits.UintSize))
 		} else {
 			r.Lsh(r, c)

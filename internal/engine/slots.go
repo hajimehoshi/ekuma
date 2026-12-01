@@ -31,7 +31,7 @@ func (cx *ExecutionContext) NewGoError(err error) storage.Value {
 	return cx.newGoError(err.Error(), err)
 }
 
-// newGoError returns a new Error object whose message is msg and that [GoError] maps to err.
+// newGoError returns a new Error object whose message is msg and that [storage.GoError] maps to err.
 func (cx *ExecutionContext) newGoError(msg string, err error) storage.Value {
 	e := cx.newError(ErrorKindError, msg)
 	e.ExtState().(*storage.ErrorData).GoErr = err

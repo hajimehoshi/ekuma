@@ -17,7 +17,7 @@ import (
 // The builder of a string that a concatenation made (see [storage.TailBuilder] and
 // [storage.HeadBuilder]), or its concatenation count, tells how a concatenation onto it proceeds.
 //
-// A *strings.Builder whose contents are the string makes the string the tail of its builder: a
+// A *storage.StringBuf whose contents are the string makes the string the tail of its builder: a
 // concatenation onto it appends to the builder, and the result becomes the tail in its place.
 // The strings made from one builder share its memory, and each keeps its contents, because a
 // builder never changes the bytes it holds. Only the tail refers to the builder, so that the

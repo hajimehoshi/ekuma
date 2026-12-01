@@ -372,7 +372,7 @@ func (p *parser) parseBlock(catchBody bool) *ast.BlockStmt {
 	return b
 }
 
-// parseVarDecl parses a var, let or const declaration without its semicolon.
+// parseVarDecl parses a var, let, const, using or await using declaration without its semicolon.
 // inFor reports the head of a for statement, where the caller checks the initializers.
 func (p *parser) parseVarDecl(mode declMode, inFor bool) *ast.VarDecl {
 	d := alloc(&p.nodes.varDecl)
