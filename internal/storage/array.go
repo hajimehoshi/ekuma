@@ -1086,23 +1086,11 @@ func (r *RealmPart) AppendNumericSpread(dst, src *Object) bool {
 				}
 				nums := newPackedNums(int(n))
 				writeNums(&r.Poller, nums, elems)
-				for i, v := range srcInts {
-					nums[len(elems)+i] = float64(v)
-				}
+				widenIntsPolled(&r.Poller, nums[len(elems):], srcInts)
 				dst.packNums(nums)
 			} else {
 				dp := dst.nums()
-				oldLen := len(*dp)
-				if cap(*dp) < int(n) {
-					grown := make([]float64, int(n))
-					CopyPolled(&r.Poller, grown, *dp)
-					*dp = grown
-				} else {
-					*dp = (*dp)[:int(n)]
-				}
-				for i, v := range srcInts {
-					(*dp)[oldLen+i] = float64(v)
-				}
+				*dp = appendIntsToNumsPolled(&r.Poller, *dp, srcInts)
 			}
 		}
 	} else if src.isPackedNums() {
@@ -1167,19 +1155,8 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 			if len(ints) != 0 {
 				dst.touchProtoElems()
 				dp := dst.nums()
-				oldLen := len(*dp)
-				newLen := oldLen + len(ints)
-				if cap(*dp) < newLen {
-					grown := make([]float64, newLen)
-					CopyPolled(&r.Poller, grown, *dp)
-					*dp = grown
-				} else {
-					*dp = (*dp)[:newLen]
-				}
-				for i, v := range ints {
-					(*dp)[oldLen+i] = float64(v)
-				}
-				dst.length = uint32(newLen)
+				*dp = appendIntsToNumsPolled(&r.Poller, *dp, ints)
+				dst.length = uint32(len(*dp))
 			}
 			return true
 		}

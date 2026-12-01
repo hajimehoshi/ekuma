@@ -4,10 +4,12 @@
 package engine_test
 
 import (
+	"errors"
 	"runtime"
 	"testing"
 	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
@@ -238,4 +240,136 @@ func TestUnpackedSliceReleasesNumbers(t *testing.T) {
 		t.Error("the unpacked slice keeps its old numbers reachable")
 	}
 	runtime.KeepAlive(v)
+}
+
+func TestPackedIntsToPackedNumsGrowthAndInterrupt(t *testing.T) {
+	cx := newTestContext(t)
+	// Build a PackedInts src (len > 128) and a PackedNums dst (has 1.5), then repeatedly
+	// append src into dst via both AppendNumericSpread and AppendElementsOf.
+	v, err := runScript(cx, "setup", `
+		const src = [];
+		for (let i = 0; i < 200; i++) src.push(i);
+		const dst1 = [1.5];
+		for (let i = 0; i < 32; i++) dst1.push(i + 0.5);
+		const dst2 = [1.5];
+		for (let i = 0; i < 32; i++) dst2.push(i + 0.5);
+		({src, dst1, dst2});
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := cx.Get(v.Object(), storage.NamedKey(cx.Intern("src"))).Object()
+	dst1 := cx.Get(v.Object(), storage.NamedKey(cx.Intern("dst1"))).Object()
+	dst2 := cx.Get(v.Object(), storage.NamedKey(cx.Intern("dst2"))).Object()
+	if !src.Raw().IsPackedInts() || len(src.Raw().Ints()) != 200 {
+		t.Fatalf("src packed ints = (%t, %d), want (true, 200)", src.Raw().IsPackedInts(), len(src.Raw().Ints()))
+	}
+	if dst1.Raw().NumCount() == 0 || dst2.Raw().NumCount() == 0 {
+		t.Fatal("expected PackedNums dst arrays")
+	}
+
+	var capChanges1, capChanges2 int
+	prevCap1, prevCap2 := dst1.ElemRoom(), dst2.ElemRoom()
+	for range 100 {
+		if !cx.AppendNumericSpread(dst1, src) {
+			t.Fatal("AppendNumericSpread returned false")
+		}
+		if c := dst1.ElemRoom(); c != prevCap1 {
+			capChanges1++
+			prevCap1 = c
+		}
+		if !cx.AppendElementsOf(dst2, int64(dst2.Length()), src) {
+			t.Fatal("AppendElementsOf returned false")
+		}
+		if c := dst2.ElemRoom(); c != prevCap2 {
+			capChanges2++
+			prevCap2 = c
+		}
+	}
+	// Geometric growth requires O(log n) reallocations instead of 100 exact-capacity reallocations.
+	if capChanges1 > 30 {
+		t.Errorf("AppendNumericSpread capChanges = %d, want <= 30 (geometric growth)", capChanges1)
+	}
+	if capChanges2 > 30 {
+		t.Errorf("AppendElementsOf capChanges = %d, want <= 30 (geometric growth)", capChanges2)
+	}
+	wantLen := 33 + 100*200
+	if int(dst1.Length()) != wantLen || int(dst2.Length()) != wantLen {
+		t.Fatalf("lengths = (%d, %d), want %d", dst1.Length(), dst2.Length(), wantLen)
+	}
+	if nums := dst1.Raw().Nums(); nums[0] != 1.5 || nums[33] != 0 || nums[wantLen-1] != 199 {
+		t.Fatalf("dst1 values mismatch: [0]=%v [33]=%v [last]=%v", nums[0], nums[33], nums[wantLen-1])
+	}
+	if nums := dst2.Raw().Nums(); nums[0] != 1.5 || nums[33] != 0 || nums[wantLen-1] != 199 {
+		t.Fatalf("dst2 values mismatch: [0]=%v [33]=%v [last]=%v", nums[0], nums[33], nums[wantLen-1])
+	}
+
+	// Verify polling during large PackedInts -> PackedNums widening.
+	largeV, err := runScript(cx, "large", `
+		const big = [];
+		for (let i = 0; i < 70000; i++) big.push(i);
+		const numDst = [1.5];
+		for (let i = 0; i < 32; i++) numDst.push(i + 0.5);
+		({big, numDst});
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bigSrc := cx.Get(largeV.Object(), storage.NamedKey(cx.Intern("big"))).Object()
+	numDst := cx.Get(largeV.Object(), storage.NamedKey(cx.Intern("numDst"))).Object()
+	wantErr := errors.New("widen interrupt")
+	cx.Interrupt(wantErr)
+	var caught error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if sig, ok := r.(*storage.InterruptSignal); ok {
+					caught = sig.Cause
+				} else {
+					panic(r)
+				}
+			}
+		}()
+		cx.AppendElementsOf(numDst, int64(numDst.Length()), bigSrc)
+	}()
+	cx.ClearInterrupt()
+	if !errors.Is(caught, wantErr) {
+		t.Errorf("widening interruption: got %v, want %v", caught, wantErr)
+	}
+}
+
+func BenchmarkAppendPackedIntsToPackedNums(b *testing.B) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	v, err := runScript(cx, "setup", `
+		const src = [];
+		for (let i = 0; i < 200; i++) src.push(i);
+		const tpl = [1.5];
+		for (let i = 0; i < 32; i++) tpl.push(i + 0.5);
+		({src, tpl});
+	`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	src := cx.Get(v.Object(), storage.NamedKey(cx.Intern("src"))).Object()
+	tpl := cx.Get(v.Object(), storage.NamedKey(cx.Intern("tpl"))).Object()
+	if !src.Raw().IsPackedInts() {
+		b.Fatal("src is not PackedInts")
+	}
+	if !tpl.Raw().IsPackedNums() {
+		b.Fatal("tpl is not PackedNums")
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		dst, ok := cx.CopyElementRange(tpl, 0, int64(tpl.Length()))
+		if !ok || !dst.Raw().IsPackedNums() {
+			b.Fatal("dst is not PackedNums")
+		}
+		for range 50 {
+			if !cx.AppendElementsOf(dst, int64(dst.Length()), src) {
+				b.Fatal("AppendElementsOf failed")
+			}
+		}
+	}
 }

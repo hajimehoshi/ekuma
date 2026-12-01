@@ -551,6 +551,33 @@ func writeNums(p *Poller, dst []float64, vals []Value) {
 	}
 }
 
+func widenIntsPolled(p *Poller, dst []float64, src []int32) {
+	for i, v := range src {
+		if i > 0 && i&(PollInterval-1) == 0 {
+			p.Poll()
+		}
+		dst[i] = float64(v)
+	}
+}
+
+func appendIntsToNumsPolled(p *Poller, dst []float64, src []int32) []float64 {
+	oldLen := len(dst)
+	newLen := oldLen + len(src)
+	if newLen > cap(dst) {
+		if newLen > PollChunk {
+			p.Poll()
+		}
+		room := cap(dst)
+		grown := make([]float64, newLen, max(newLen, min(2*room, MaxPresizedElems), room+room/4))
+		CopyPolled(p, grown, dst)
+		dst = grown
+	} else {
+		dst = dst[:newLen]
+	}
+	widenIntsPolled(p, dst[oldLen:], src)
+	return dst
+}
+
 // appendNumericValues appends numeric values to an array, packing its own numeric elements on growth.
 func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 	if o.isPacked() {
