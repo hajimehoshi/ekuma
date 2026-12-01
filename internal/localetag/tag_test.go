@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: 0BSD
+// SPDX-FileCopyrightText: 2026 Hajime Hoshi
+
+package localetag_test
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/hajimehoshi/ekuma/internal/localetag"
+)
+
+func TestWithoutKeyword(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		in         string
+		remove     string
+		want       string
+		wantHasUni bool
+	}{
+		{
+			name:       "no unicode extension",
+			in:         "en-US",
+			remove:     "ca",
+			want:       "en-US",
+			wantHasUni: false,
+		},
+		{
+			name:       "absent key",
+			in:         "en-US-u-ca-gregory-nu-latn",
+			remove:     "hc",
+			want:       "en-US-u-ca-gregory-nu-latn",
+			wantHasUni: true,
+		},
+		{
+			name:       "only keyword",
+			in:         "en-US-u-ca-gregory",
+			remove:     "ca",
+			want:       "en-US",
+			wantHasUni: false,
+		},
+		{
+			name:       "only keyword with attribute preserved",
+			in:         "en-US-u-attr-ca-gregory",
+			remove:     "ca",
+			want:       "en-US-u-attr",
+			wantHasUni: true,
+		},
+		{
+			name:       "first keyword",
+			in:         "en-US-u-ca-gregory-hc-h23-nu-latn",
+			remove:     "ca",
+			want:       "en-US-u-hc-h23-nu-latn",
+			wantHasUni: true,
+		},
+		{
+			name:       "middle keyword",
+			in:         "en-US-u-ca-gregory-hc-h23-nu-latn",
+			remove:     "hc",
+			want:       "en-US-u-ca-gregory-nu-latn",
+			wantHasUni: true,
+		},
+		{
+			name:       "last keyword",
+			in:         "en-US-u-ca-gregory-hc-h23-nu-latn",
+			remove:     "nu",
+			want:       "en-US-u-ca-gregory-hc-h23",
+			wantHasUni: true,
+		},
+		{
+			name:       "duplicate keywords all removed",
+			in:         "en-US-u-ca-gregory-hc-h23-ca-japanese-nu-latn",
+			remove:     "ca",
+			want:       "en-US-u-hc-h23-nu-latn",
+			wantHasUni: true,
+		},
+		{
+			name:       "all keywords duplicate and removed",
+			in:         "en-US-u-ca-gregory-ca-japanese",
+			remove:     "ca",
+			want:       "en-US",
+			wantHasUni: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			orig, ok := localetag.Parse(tc.in)
+			if !ok {
+				t.Fatalf("Parse(%q) failed", tc.in)
+			}
+			origKeywords := slices.Clone(orig.Keywords)
+			got := orig.WithoutKeyword(tc.remove)
+			if got.String() != tc.want {
+				t.Errorf("WithoutKeyword(%q) = %q, want %q", tc.remove, got.String(), tc.want)
+			}
+			if got.HasUnicode != tc.wantHasUni {
+				t.Errorf("WithoutKeyword(%q).HasUnicode = %t, want %t", tc.remove, got.HasUnicode, tc.wantHasUni)
+			}
+			if !slices.Equal(orig.Keywords, origKeywords) {
+				t.Errorf("WithoutKeyword mutated original keywords: got %v, want %v", orig.Keywords, origKeywords)
+			}
+		})
+	}
+}
+
+func BenchmarkTagWithoutKeyword(b *testing.B) {
+	tag, ok := localetag.Parse("en-US-u-ca-gregory-co-phonebk-fw-mon-hc-h23-kf-upper-nu-latn")
+	if !ok {
+		b.Fatal("Parse failed")
+	}
+	for _, tc := range []struct {
+		name string
+		key  string
+	}{
+		{name: "First", key: "ca"},
+		{name: "Middle", key: "hc"},
+		{name: "Last", key: "nu"},
+		{name: "Miss", key: "rg"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = tag.WithoutKeyword(tc.key)
+			}
+		})
+	}
+}

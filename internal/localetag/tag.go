@@ -419,26 +419,27 @@ func (t Tag) WithoutKeyword(key string) Tag {
 	if !t.HasUnicode || len(t.Keywords) == 0 {
 		return t
 	}
-	var kws []Keyword
-	found := false
+	first := -1
 	for i, k := range t.Keywords {
-		if k.Key != key {
-			continue
+		if k.Key == key {
+			first = i
+			break
 		}
-		if !found {
-			kws = append(kws, t.Keywords[:i]...)
-			found = true
-		}
-		continue
 	}
-	if !found {
+	if first < 0 {
 		return t
 	}
-	// Rebuild preserving order of all non-matching keywords.
-	kws = kws[:0]
-	for _, k := range t.Keywords {
-		if k.Key != key {
-			kws = append(kws, k)
+	var kws []Keyword
+	if len(t.Keywords) > 1 {
+		kws = make([]Keyword, 0, len(t.Keywords)-1)
+		kws = append(kws, t.Keywords[:first]...)
+		for _, k := range t.Keywords[first+1:] {
+			if k.Key != key {
+				kws = append(kws, k)
+			}
+		}
+		if len(kws) == 0 {
+			kws = nil
 		}
 	}
 	t.Keywords = kws
