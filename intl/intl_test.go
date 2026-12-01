@@ -489,3 +489,39 @@ func TestCancelElementLookups(t *testing.T) {
 		})
 	}
 }
+
+func BenchmarkIntlDurationFormat(b *testing.B) {
+	var vm ekuma.VM
+	ctx := b.Context()
+	initScript, err := vm.ParseScript("init.js", `
+		const dfLong = new Intl.DurationFormat("en-US", { style: "long" });
+		const dfDigital = new Intl.DurationFormat("en-US", { style: "digital" });
+		const dur = { days: 1, hours: 2, minutes: 3, seconds: 4, milliseconds: 500 };
+	`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := initScript.Evaluate(ctx); err != nil {
+		b.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{name: "Long", src: `dfLong.format(dur)`},
+		{name: "Digital", src: `dfDigital.format(dur)`},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			s, err := vm.ParseScript("bench.js", tc.src)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := s.Evaluate(ctx); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

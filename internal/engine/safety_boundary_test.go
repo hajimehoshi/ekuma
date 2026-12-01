@@ -83,21 +83,21 @@ func shortOwner(p *checkedPackage, fn *ast.FuncDecl) string {
 // nilPollAllowlist lists non-test functions that intentionally pass nil to a poll func()
 // parameter on bounded inputs or as unpolled convenience wrappers.
 var nilPollAllowlist = map[string]string{
-	"xstrings.ToUpperCase":                "unpolled convenience wrapper",
-	"storage.displayBigInt":               "bounded to maxDisplayBigIntBits",
-	"storage.IsCanonicalNumericString":    "bounded numeric property key string",
-	"compiler.CompileScript":              "unpolled convenience wrapper",
-	"compiler.CompileConservativeScript":  "unpolled convenience wrapper",
-	"temporal.SystemTimeZone":             "bounded host time zone identifier",
-	"intl/locale.Tag.Canonicalize":        "unpolled convenience wrapper",
-	"intl/collate.Collator.Compare":       "unpolled convenience wrapper",
-	"intl/number.roundedToNumber":         "bounded formatted decimal digits",
-	"intl/duration.Options.formatNumeric": "bounded duration numeric field",
-	"intl/duration.Options.Format":        "bounded duration numeric field",
-	"icutest.identicalOrder":              "ICU conformance test harness",
-	"icutest.runLocaleMatcher":            "ICU conformance test harness",
-	"icutest.matcherGroup.inputs":         "ICU conformance test harness",
-	"icutest.matcherLocaleList":           "ICU conformance test harness",
+	"xstrings.ToUpperCase":                  "unpolled convenience wrapper",
+	"storage.displayBigInt":                 "bounded to maxDisplayBigIntBits",
+	"storage.IsCanonicalNumericString":      "bounded numeric property key string",
+	"compiler.CompileScript":                "unpolled convenience wrapper",
+	"compiler.CompileConservativeScript":    "unpolled convenience wrapper",
+	"temporal.SystemTimeZone":               "bounded host time zone identifier",
+	"intl/locale.Tag.Canonicalize":          "unpolled convenience wrapper",
+	"intl/collate.Collator.Compare":         "unpolled convenience wrapper",
+	"intl/number.roundedToNumber":           "bounded formatted decimal digits",
+	"intl/duration.Formatter.formatNumeric": "bounded duration numeric field",
+	"intl/duration.Formatter.Format":        "bounded duration numeric field",
+	"icutest.identicalOrder":                "ICU conformance test harness",
+	"icutest.runLocaleMatcher":              "ICU conformance test harness",
+	"icutest.matcherGroup.inputs":           "ICU conformance test harness",
+	"icutest.matcherLocaleList":             "ICU conformance test harness",
 }
 
 // TestNoNilPoll checks that non-test code does not pass literal nil to a poll func()

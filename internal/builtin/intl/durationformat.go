@@ -19,6 +19,7 @@ import (
 type durationFormatData struct {
 	locale string
 	opts   duration.Options
+	fmt    *duration.Formatter
 }
 
 // durationStyles are the styles of the units of a duration, indexed like [duration.Units].
@@ -57,6 +58,7 @@ func createDurationFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 		}
 	}
 	o.FractionalDigits = getNumberOption(cx, options, "fractionalDigits", 0, 9, -1)
+	df.fmt = duration.NewFormatter(df.opts)
 	return df
 }
 
@@ -179,7 +181,7 @@ func thisDurationFormat(cx *engine.ExecutionContext, this storage.Value, name st
 // format returns the formatted duration d.
 func (df *durationFormatData) format(d duration.Duration) string {
 	var b strings.Builder
-	for _, p := range df.opts.Format(&d) {
+	for _, p := range df.fmt.Format(&d) {
 		b.WriteString(p.Value)
 	}
 	return b.String()
@@ -229,7 +231,7 @@ func durationFormatFormat(cx *engine.ExecutionContext, this storage.Value, args 
 func durationFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	df := thisDurationFormat(cx, this, "formatToParts")
 	d := toDurationRecord(cx, arg(args, 0))
-	parts := df.opts.Format(&d)
+	parts := df.fmt.Format(&d)
 	return unitPartsArray(cx, len(parts), func(i int) (string, string, string) {
 		return parts[i].Type, parts[i].Value, parts[i].Unit
 	})

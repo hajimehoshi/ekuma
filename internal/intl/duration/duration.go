@@ -12,6 +12,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/intl/list"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
+	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
 
@@ -111,40 +112,34 @@ func (d *Duration) sign() int {
 
 // IsValid implements IsValidDuration.
 func (d *Duration) IsValid() bool {
-	sign := 0
-	for _, v := range d {
-		if math.IsInf(v, 0) || math.IsNaN(v) {
-			return false
-		}
-		if v < 0 {
-			if sign > 0 {
-				return false
-			}
-			sign = -1
-		} else if v > 0 {
-			if sign < 0 {
-				return false
-			}
-			sign = 1
-		}
-	}
-	for _, v := range d[:Days] {
-		if math.Abs(v) >= 1<<32 {
-			return false
-		}
-	}
-	s := new(big.Rat)
-	for i, scale := range []int64{86400, 3600, 60, 1} {
-		s.Add(s, new(big.Rat).Mul(rat(d[Days+i]), big.NewRat(scale, 1)))
-	}
-	for i, den := range []int64{1e3, 1e6, 1e9} {
-		s.Add(s, new(big.Rat).Quo(rat(d[Milliseconds+i]), big.NewRat(den, 1)))
-	}
-	return s.Abs(s).Cmp(new(big.Rat).SetInt(new(big.Int).Lsh(big.NewInt(1), 53))) < 0
+	td := temporal.DurationFromFields(*d)
+	return temporal.IsValidDuration(&td)
 }
 
 func rat(f float64) *big.Rat {
 	return new(big.Rat).SetFloat64(f)
+}
+
+// Formatter formats durations with resolved [Options] using cached list and number
+// formatting state.
+type Formatter struct {
+	o       Options
+	baseNum *number.Formatter
+	listFmt *list.Formatter
+}
+
+// NewFormatter returns a formatter for o.
+func NewFormatter(o Options) *Formatter {
+	style := o.Style
+	if style == "digital" {
+		style = "short"
+	}
+	no := o.numberOptions()
+	return &Formatter{
+		o:       o,
+		baseNum: number.NewFormatter(&no),
+		listFmt: list.NewFormatter(o.Locale, "unit", style),
+	}
 }
 
 // fraction implements ComputeFractionalDigits.
@@ -174,8 +169,8 @@ func decimal(r *big.Rat) number.Decimal {
 
 // numberOptions returns the options of a NumberFormat with the default options of the
 // constructor, for the locale and the numbering system of o.
-func (o *Options) numberOptions() *number.Options {
-	return &number.Options{
+func (o *Options) numberOptions() number.Options {
+	return number.Options{
 		Locale:                o.Locale,
 		NumberingSystem:       o.NumberingSystem,
 		Style:                 "decimal",
@@ -222,16 +217,9 @@ func singular(i int) string {
 
 // formatNumeric implements FormatNumericHours, FormatNumericMinutes and FormatNumericSeconds
 // for the unit i. separator is the separator before the number, or empty.
-func (o *Options) formatNumeric(i int, x number.Decimal, separator string, signDisplayed bool) []Part {
-	var out []Part
-	if separator != "" {
-		out = append(out, Part{
-			Type:  "literal",
-			Value: separator,
-		})
-	}
-	no := o.numberOptions()
-	if o.Units[i].Style == "2-digit" {
+func (f *Formatter) formatNumeric(i int, x number.Decimal, separator string, signDisplayed bool) []Part {
+	no := f.o.numberOptions()
+	if f.o.Units[i].Style == "2-digit" {
 		no.MinimumIntegerDigits = 2
 	}
 	if !signDisplayed {
@@ -239,24 +227,60 @@ func (o *Options) formatNumeric(i int, x number.Decimal, separator string, signD
 	}
 	no.UseGrouping = ""
 	if i == Seconds {
-		o.setFractionDigits(no)
+		f.o.setFractionDigits(&no)
 	}
-	return append(out, withUnit(number.NewFormatter(no).Format(x, nil), singular(i))...)
+	numParts := f.baseNum.FormatWithOptions(&no, x, nil)
+	unit := singular(i)
+	extra := 0
+	if separator != "" {
+		extra = 1
+	}
+	out := make([]Part, 0, extra+len(numParts))
+	if separator != "" {
+		out = append(out, Part{
+			Type:  "literal",
+			Value: separator,
+		})
+	}
+	for _, p := range numParts {
+		out = append(out, Part{
+			Type:  p.Type,
+			Value: p.Value,
+			Unit:  unit,
+		})
+	}
+	return out
 }
 
 // negativeZero is -0.
 var negativeZero = number.FromFloat(math.Copysign(0, -1))
 
 // formatNumericUnits implements FormatNumericUnits.
-func (o *Options) formatNumericUnits(d *Duration, first int, signDisplayed bool) []Part {
+func (f *Formatter) formatNumericUnits(d *Duration, first int, signDisplayed bool) []Part {
+	o := &f.o
 	var out []Part
 	hours, minutes := d[Hours], d[Minutes]
-	seconds := rat(d[Seconds])
-	if d[Milliseconds] != 0 || d[Microseconds] != 0 || d[Nanoseconds] != 0 {
+	var secondsNonZero bool
+	var secondsDec number.Decimal
+	if d[Milliseconds] == 0 && d[Microseconds] == 0 && d[Nanoseconds] == 0 {
+		secondsNonZero = d[Seconds] != 0
+		if secondsNonZero {
+			if math.Abs(d[Seconds]) < 1<<53 {
+				secondsDec = number.FromFloat(d[Seconds])
+			} else {
+				secondsDec = decimal(rat(d[Seconds]))
+			}
+		}
+	} else {
+		seconds := rat(d[Seconds])
 		seconds.Add(seconds, o.fraction(d))
+		secondsNonZero = seconds.Sign() != 0
+		if secondsNonZero || o.Units[Seconds].Display == "always" {
+			secondsDec = decimal(seconds)
+		}
 	}
 	hoursFormatted := first == Hours && (hours != 0 || o.Units[Hours].Display == "always")
-	secondsFormatted := seconds.Sign() != 0 || o.Units[Seconds].Display == "always"
+	secondsFormatted := secondsNonZero || o.Units[Seconds].Display == "always"
 	minutesFormatted := false
 	if first == Hours || first == Minutes {
 		minutesFormatted = hoursFormatted && secondsFormatted || minutes != 0 || o.Units[Minutes].Display == "always"
@@ -268,7 +292,7 @@ func (o *Options) formatNumericUnits(d *Duration, first int, signDisplayed bool)
 		return number.FromFloat(v)
 	}
 	if hoursFormatted {
-		out = append(out, o.formatNumeric(Hours, value(hours), "", signDisplayed)...)
+		out = append(out, f.formatNumeric(Hours, value(hours), "", signDisplayed)...)
 		signDisplayed = false
 	}
 	if minutesFormatted {
@@ -276,7 +300,7 @@ func (o *Options) formatNumericUnits(d *Duration, first int, signDisplayed bool)
 		if hoursFormatted {
 			sep = o.HourMinuteSeparator
 		}
-		out = append(out, o.formatNumeric(Minutes, value(minutes), sep, signDisplayed)...)
+		out = append(out, f.formatNumeric(Minutes, value(minutes), sep, signDisplayed)...)
 		signDisplayed = false
 	}
 	if secondsFormatted {
@@ -284,31 +308,60 @@ func (o *Options) formatNumericUnits(d *Duration, first int, signDisplayed bool)
 		if minutesFormatted {
 			sep = o.MinuteSecondSeparator
 		}
-		out = append(out, o.formatNumeric(Seconds, decimal(seconds), sep, signDisplayed)...)
+		out = append(out, f.formatNumeric(Seconds, secondsDec, sep, signDisplayed)...)
 	}
 	return out
 }
 
 // Format implements PartitionDurationFormatPattern.
 func (o *Options) Format(d *Duration) []Part {
+	return NewFormatter(*o).Format(d)
+}
+
+// Format implements PartitionDurationFormatPattern.
+func (f *Formatter) Format(d *Duration) []Part {
+	o := &f.o
 	var result [][]Part
 	signDisplayed := true
 	for i := range len(Units) {
 		uo := o.Units[i]
 		if uo.Style == "numeric" || uo.Style == "2-digit" {
-			if parts := o.formatNumericUnits(d, i, signDisplayed); len(parts) > 0 {
+			if parts := f.formatNumericUnits(d, i, signDisplayed); len(parts) > 0 {
 				result = append(result, parts)
 			}
 			break
 		}
+		if !o.nextUnitFractional(i) {
+			val := d[i]
+			if uo.Display != "always" && val == 0 {
+				continue
+			}
+			no := o.numberOptions()
+			var x number.Decimal
+			if val == 0 {
+				if signDisplayed && d.sign() < 0 {
+					x = negativeZero
+				}
+			} else if math.Abs(val) < 1<<53 {
+				x = number.FromFloat(val)
+			} else {
+				x = decimal(rat(val))
+			}
+			if signDisplayed {
+				signDisplayed = false
+			} else {
+				no.SignDisplay = "never"
+			}
+			no.Style = "unit"
+			no.Unit = singular(i)
+			no.UnitDisplay = uo.Style
+			result = append(result, withUnit(f.baseNum.FormatWithOptions(&no, x, nil), singular(i)))
+			continue
+		}
 		no := o.numberOptions()
 		v := rat(d[i])
-		last := false
-		if o.nextUnitFractional(i) {
-			v.Add(v, o.fraction(d))
-			o.setFractionDigits(no)
-			last = true
-		}
+		v.Add(v, o.fraction(d))
+		o.setFractionDigits(&no)
 		if uo.Display == "always" || v.Sign() != 0 {
 			x := decimal(v)
 			if signDisplayed {
@@ -322,20 +375,20 @@ func (o *Options) Format(d *Duration) []Part {
 			no.Style = "unit"
 			no.Unit = singular(i)
 			no.UnitDisplay = uo.Style
-			result = append(result, withUnit(number.NewFormatter(no).Format(x, nil), singular(i)))
+			result = append(result, withUnit(f.baseNum.FormatWithOptions(&no, x, nil), singular(i)))
 		}
-		if last {
-			break
-		}
+		break
 	}
-	return o.listParts(result)
+	return f.listParts(result)
 }
 
 // listParts implements ListFormatParts.
-func (o *Options) listParts(partitioned [][]Part) []Part {
-	style := o.Style
-	if style == "digital" {
-		style = "short"
+func (f *Formatter) listParts(partitioned [][]Part) []Part {
+	switch len(partitioned) {
+	case 0:
+		return nil
+	case 1:
+		return partitioned[0]
 	}
 	strs := make([]string, len(partitioned))
 	for i, parts := range partitioned {
@@ -347,7 +400,7 @@ func (o *Options) listParts(partitioned [][]Part) []Part {
 	}
 	var out []Part
 	j := 0
-	for _, lp := range list.NewFormatter(o.Locale, "unit", style).Format(strs) {
+	for _, lp := range f.listFmt.Format(strs) {
 		if lp.Type == "element" {
 			out = append(out, partitioned[j]...)
 			j++

@@ -772,6 +772,35 @@ func (f *Formatter) Format(x Decimal, poll func()) []Part {
 	return f.parts(f.format(x, false, false, poll))
 }
 
+// FormatWithOptions formats x with options o while reusing f's resolved locale data,
+// symbols, digits, and standard decimal pattern when o shares f's Locale and
+// NumberingSystem with standard notation and "decimal" or "unit" style.
+func (f *Formatter) FormatWithOptions(o *Options, x Decimal, poll func()) []Part {
+	if o.Locale != f.o.Locale || o.NumberingSystem != f.o.NumberingSystem ||
+		o.Notation != "standard" || f.o.Notation != "standard" ||
+		(o.Style != "decimal" && o.Style != "unit") ||
+		(f.o.Style != "decimal" && f.o.Style != "unit") {
+		return NewFormatter(o).Format(x, poll)
+	}
+	nf := *f
+	nf.o = o
+	switch o.UseGrouping {
+	case "":
+		nf.minGrouping = 0
+	case "always":
+		nf.minGrouping = 1
+	case "auto":
+		if f.o.UseGrouping != "auto" {
+			nf.minGrouping = f.d.minimumGroupingDigits()
+		}
+	case "min2":
+		if f.o.UseGrouping != "min2" {
+			nf.minGrouping = max(2, f.d.minimumGroupingDigits())
+		}
+	}
+	return nf.Format(x, poll)
+}
+
 // FormatToString implements FormatNumeric: it returns the string of the parts of
 // [Formatter.Format]. poll is as for [Formatter.Format].
 func (f *Formatter) FormatToString(x Decimal, poll func()) string {

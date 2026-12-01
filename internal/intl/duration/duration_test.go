@@ -4,7 +4,10 @@
 package duration_test
 
 import (
+	"math"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/duration"
@@ -84,5 +87,120 @@ func TestDurationIsValidRejectsMixedSigns(t *testing.T) {
 	mixed := duration.Duration{0, 0, 0, 1, -1, 0, 0, 0, 0, 0}
 	if mixed.IsValid() {
 		t.Errorf("IsValid accepted mixed-sign duration %+v", mixed)
+	}
+}
+
+func TestDurationIsValidBoundaries(t *testing.T) {
+	maxSec := float64(int64(1)<<53 - 1)
+	for _, tc := range []struct {
+		name string
+		d    duration.Duration
+		want bool
+	}{
+		{name: "zero", d: duration.Duration{}, want: true},
+		{name: "NaN", d: duration.Duration{math.NaN()}, want: false},
+		{name: "posInf", d: duration.Duration{math.Inf(1)}, want: false},
+		{name: "negInf", d: duration.Duration{0, 0, 0, 0, 0, 0, math.Inf(-1)}, want: false},
+		{name: "maxYears", d: duration.Duration{(1 << 32) - 1}, want: true},
+		{name: "overYears", d: duration.Duration{1 << 32}, want: false},
+		{name: "negMaxMonths", d: duration.Duration{0, -((1 << 32) - 1)}, want: true},
+		{name: "negOverWeeks", d: duration.Duration{0, 0, -(1 << 32)}, want: false},
+		{name: "maxTime", d: duration.Duration{0, 0, 0, 0, 0, 0, maxSec, 999, 999, 999}, want: true},
+		{name: "overTimeBy1Ns", d: duration.Duration{0, 0, 0, 0, 0, 0, maxSec, 999, 999, 1000}, want: false},
+		{name: "negMaxTime", d: duration.Duration{0, 0, 0, 0, 0, 0, -maxSec, -999, -999, -999}, want: true},
+		{name: "negOverTimeBy1Ns", d: duration.Duration{0, 0, 0, 0, 0, 0, -maxSec, -999, -999, -1000}, want: false},
+		{name: "exact2Pow53Seconds", d: duration.Duration{0, 0, 0, 0, 0, 0, 1 << 53}, want: false},
+		{name: "largeNanosecondsValid", d: duration.Duration{0, 0, 0, 0, 0, 0, 0, 0, 0, 9e24}, want: true},
+		{name: "largeNanosecondsInvalid", d: duration.Duration{0, 0, 0, 0, 0, 0, 0, 0, 0, 1e25}, want: false},
+	} {
+		if got := tc.d.IsValid(); got != tc.want {
+			t.Errorf("%s: IsValid(%+v) = %t, want %t", tc.name, tc.d, got, tc.want)
+		}
+	}
+}
+
+func TestDurationFormatterReuseAndConcurrency(t *testing.T) {
+	df := duration.DigitalFormatOf("en-US")
+	opts := duration.Options{
+		Locale:           "en-US",
+		NumberingSystem:  "latn",
+		Style:            "long",
+		FractionalDigits: -1,
+		DigitalFormat:    df,
+	}
+	for i := range opts.Units {
+		opts.Units[i] = duration.UnitOptions{Style: "long", Display: "auto"}
+	}
+	f := duration.NewFormatter(opts)
+	samples := []duration.Duration{
+		{},
+		{0, 0, 0, 1, 0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 1, 2, 3, 4, 500, 0, 0},
+		{0, 0, 0, 0, -1, -5, -9, 0, 0, 0},
+	}
+	want := make([][]duration.Part, len(samples))
+	for i := range samples {
+		want[i] = opts.Format(&samples[i])
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for i := range samples {
+				d := samples[i]
+				if got := f.Format(&d); !slices.Equal(got, want[i]) {
+					t.Errorf("sample %d: got %+v, want %+v", i, got, want[i])
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func BenchmarkDurationIsValid(b *testing.B) {
+	d := duration.Duration{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+	b.ReportAllocs()
+	for b.Loop() {
+		if !d.IsValid() {
+			b.Fatal("expected valid")
+		}
+	}
+}
+
+func BenchmarkDurationOptionsFormat(b *testing.B) {
+	df := duration.DigitalFormatOf("en-US")
+	opts := duration.Options{
+		Locale:           "en-US",
+		NumberingSystem:  "latn",
+		Style:            "long",
+		FractionalDigits: -1,
+		DigitalFormat:    df,
+	}
+	for i := range opts.Units {
+		opts.Units[i] = duration.UnitOptions{Style: "long", Display: "auto"}
+	}
+	d := duration.Duration{0, 0, 0, 1, 2, 3, 4, 500, 0, 0}
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = opts.Format(&d)
+	}
+}
+
+func BenchmarkDurationFormatter(b *testing.B) {
+	df := duration.DigitalFormatOf("en-US")
+	opts := duration.Options{
+		Locale:           "en-US",
+		NumberingSystem:  "latn",
+		Style:            "long",
+		FractionalDigits: -1,
+		DigitalFormat:    df,
+	}
+	for i := range opts.Units {
+		opts.Units[i] = duration.UnitOptions{Style: "long", Display: "auto"}
+	}
+	f := duration.NewFormatter(opts)
+	d := duration.Duration{0, 0, 0, 1, 2, 3, 4, 500, 0, 0}
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = f.Format(&d)
 	}
 }
