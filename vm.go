@@ -206,10 +206,8 @@ func (vm *VM) valueOf(cx *engine.ExecutionContext, x any) storage.Value {
 
 // acceptValue checks ownership before passing v to the engine.
 func (vm *VM) acceptValue(v Value) storage.Value {
-	if o := v.value.Object(); o != nil {
-		if !vm.e.Owns(o) {
-			panic("ekuma: value belongs to another VM: " + v.String())
-		}
+	if !vm.e.OwnsValue(v.value) {
+		panic("ekuma: value belongs to another VM: " + v.String())
 	}
 	return v.value
 }

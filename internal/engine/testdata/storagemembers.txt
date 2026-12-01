@@ -64,7 +64,6 @@ DataView.Lock
 DataView.Unlock
 Error.Value
 Object.ElementList
-Object.HostDefined
 Object.IsASCII
 Object.IsRawJSON
 Object.IsRegExpObject
@@ -130,7 +129,7 @@ Space.HostDefined
 Space.Key
 Space.KeyForSymbol
 Space.NewSymbol
-Space.Owns
+Space.OwnsValue
 Space.RegisteredSymbol
 Space.StartBuiltins
 Space.WeakRefDeref
@@ -151,6 +150,7 @@ Value.AppendStringBytes
 Value.BigInt
 Value.BigInt64
 Value.CodePointAt
+Value.HostDefined
 Value.IsASCII
 Value.IsBigInt
 Value.IsBool

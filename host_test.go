@@ -4,9 +4,12 @@
 package ekuma_test
 
 import (
+	"fmt"
 	"math"
+	"math/big"
 	"math/rand/v2"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -315,4 +318,108 @@ func TestClockAtomicsWaitAsync(t *testing.T) {
 			t.Errorf("log: got %q, want %q", got, want)
 		}
 	})
+}
+
+func TestShortStringOwnershipAndBigIntAllocs(t *testing.T) {
+	var vm, otherVM ekuma.VM
+	shortStr, err := runScript(t.Context(), &vm, "short", `"ab" + "cd"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := shortStr.String(); got != "abcd" {
+		t.Fatalf("got %q, want %q", got, "abcd")
+	}
+
+	// Passing a non-interned short string to ValueOf (acceptValue) must not allocate.
+	var boxed any = shortStr
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = vm.ValueOf(boxed)
+	}); allocs != 0 {
+		t.Errorf("VM.ValueOf(shortStr) allocs = %v, want 0", allocs)
+	}
+
+	// Passing a short string from another VM must still panic with ownership error.
+	func() {
+		defer func() {
+			r := recover()
+			if r == nil {
+				t.Fatal("VM.ValueOf with another VM's short string did not panic")
+			}
+			if msg := fmt.Sprint(r); !strings.Contains(msg, "belongs to another VM") {
+				t.Fatalf("unexpected panic: %q", msg)
+			}
+		}()
+		otherVM.ValueOf(shortStr)
+	}()
+
+	// Value.vm on a non-interned short string resolves its owning VM.
+	length, err := shortStr.Get(t.Context(), "length")
+	if err != nil {
+		t.Fatalf("shortStr.Get(length): %v", err)
+	}
+	if got := length.Int(); got != 4 {
+		t.Fatalf("shortStr.length = %d, want 4", got)
+	}
+
+	// Inline int64 BigInt returns a fresh *big.Int without allocating a throwaway intermediate copy.
+	zeroBI := vm.ValueOf(big.NewInt(0))
+	if got := zeroBI.BigInt(); got.Sign() != 0 {
+		t.Fatalf("0n.BigInt() = %v, want 0", got)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = zeroBI.BigInt()
+	}); allocs > 1 {
+		t.Errorf("Value.BigInt() on 0n allocs = %v, want <= 1", allocs)
+	}
+
+	bi42 := vm.ValueOf(big.NewInt(42))
+	b1 := bi42.BigInt()
+	if b1.Int64() != 42 {
+		t.Fatalf("42n.BigInt() = %v, want 42", b1)
+	}
+	b1.SetInt64(99)
+	if b2 := bi42.BigInt(); b2.Int64() != 42 {
+		t.Fatalf("mutating returned *big.Int affected Value: got %v, want 42", b2)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = bi42.BigInt()
+	}); allocs > 2 {
+		t.Errorf("Value.BigInt() on 42n allocs = %v, want <= 2", allocs)
+	}
+
+	// Heap BigInt still returns an independent copy.
+	huge := new(big.Int).Lsh(big.NewInt(1), 100)
+	biHuge := vm.ValueOf(huge)
+	gotHuge := biHuge.BigInt()
+	if gotHuge.Cmp(huge) != 0 {
+		t.Fatalf("huge.BigInt() = %v, want %v", gotHuge, huge)
+	}
+	gotHuge.Add(gotHuge, big.NewInt(1))
+	if biHuge.BigInt().Cmp(huge) != 0 {
+		t.Fatal("mutating returned heap *big.Int affected Value")
+	}
+}
+
+func BenchmarkAcceptShortString(b *testing.B) {
+	var vm ekuma.VM
+	shortStr, err := runScript(b.Context(), &vm, "short", `"ab" + "cd"`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	var boxed any = shortStr
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_ = vm.ValueOf(boxed)
+	}
+}
+
+func BenchmarkValueBigInt64(b *testing.B) {
+	var vm ekuma.VM
+	v := vm.ValueOf(big.NewInt(42))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		_ = v.BigInt()
+	}
 }

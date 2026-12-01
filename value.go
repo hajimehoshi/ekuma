@@ -189,6 +189,9 @@ func (v Value) BigInt() *big.Int {
 			Type:   v.Type(),
 		})
 	}
+	if i, ok := e.BigInt64(); ok {
+		return big.NewInt(i)
+	}
 	return new(big.Int).Set(e.BigInt())
 }
 
@@ -215,8 +218,8 @@ func (v Value) Equal(w Value) bool {
 
 // vm returns the [VM] that the object, function or string v belongs to.
 func (v Value) vm(method string) (*VM, error) {
-	if o := v.value.Object(); o != nil && !v.value.IsSymbol() {
-		if host, ok := o.HostDefined().(*VM); ok {
+	if !v.value.IsSymbol() {
+		if host, ok := v.value.HostDefined().(*VM); ok {
 			return host, nil
 		}
 	}
