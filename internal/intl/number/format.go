@@ -285,8 +285,10 @@ func (f *Formatter) format(x Decimal, approximately, joined bool, poll func()) *
 		}
 		if f.o.Notation == "scientific" || f.o.Notation == "engineering" {
 			r.exponent = f.exponentParts(exp)
-			// The plural form is that of the number that the notation stands for.
-			r.pluralString = shiftPoint(digits, exp)
+			if f.hasOuter() {
+				// The plural form is that of the number that the notation stands for.
+				r.pluralString = shiftPoint(digits, exp)
+			}
 		}
 	}
 	r.sign = f.signOf(rounded)
@@ -460,10 +462,15 @@ func appendAffixParts(parts []Part, typ, s string, isLiteral func(rune) bool) []
 	return parts
 }
 
+// hasOuter reports whether f formats an outer unit or currency name that depends on pluralString.
+func (f *Formatter) hasOuter() bool {
+	return f.o.Style == "unit" || f.o.Style == "currency" && f.o.CurrencyDisplay == "name"
+}
+
 // setOuter sets the unit or the currency name around the number of r. A non-empty category
 // overrides the plural category.
 func (f *Formatter) setOuter(r *formatted, category string) {
-	if f.o.Style != "unit" && !(f.o.Style == "currency" && f.o.CurrencyDisplay == "name") {
+	if !f.hasOuter() {
 		return
 	}
 	if category == "" {

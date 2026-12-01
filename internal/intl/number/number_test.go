@@ -422,3 +422,108 @@ func TestFormatPoll(t *testing.T) {
 		}()
 	}
 }
+
+func TestScientificEngineeringShiftPointGuard(t *testing.T) {
+	digits := number.Digits{
+		MinimumIntegerDigits:  1,
+		MaximumFractionDigits: 3,
+		RoundingType:          number.FractionDigits,
+		RoundingIncrement:     1,
+		RoundingMode:          "halfExpand",
+	}
+	big := number.FromInteger("1" + strings.Repeat("0", 50000))
+	for _, tc := range []struct {
+		name string
+		opts number.Options
+		x    number.Decimal
+		want string
+	}{
+		{
+			name: "decimal scientific large exponent",
+			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "decimal", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
+			x:    big,
+			want: "1E50000",
+		},
+		{
+			name: "decimal engineering large exponent",
+			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "decimal", Notation: "engineering", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
+			x:    big,
+			want: "100E49998",
+		},
+		{
+			name: "percent scientific large exponent",
+			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "percent", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
+			x:    big,
+			want: "1E50002%",
+		},
+		{
+			name: "currency symbol scientific large exponent",
+			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "currency", Currency: "USD", CurrencyDisplay: "symbol", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
+			x:    big,
+			want: "$1E50000",
+		},
+		{
+			name: "unit scientific singular",
+			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "unit", Unit: "meter", UnitDisplay: "long", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
+			x:    number.FromInteger("1"),
+			want: "1E0 meter",
+		},
+		{
+			name: "unit scientific plural",
+			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "unit", Unit: "meter", UnitDisplay: "long", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
+			x:    number.FromInteger("1000"),
+			want: "1E3 meters",
+		},
+		{
+			name: "currency name scientific singular",
+			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "currency", Currency: "USD", CurrencyDisplay: "name", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
+			x:    number.FromInteger("1"),
+			want: "1E0 US dollar",
+		},
+		{
+			name: "currency name scientific plural",
+			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "currency", Currency: "USD", CurrencyDisplay: "name", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
+			x:    number.FromInteger("1000"),
+			want: "1E3 US dollars",
+		},
+	} {
+		f := number.NewFormatter(&tc.opts)
+		if got := f.FormatToString(tc.x, nil); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func BenchmarkFormatScientificLargeExponent(b *testing.B) {
+	x := number.FromInteger("1" + strings.Repeat("0", 50000))
+	for _, tc := range []struct {
+		name            string
+		style           string
+		currency        string
+		currencyDisplay string
+		notation        string
+	}{
+		{name: "DecimalScientific", style: "decimal", notation: "scientific"},
+		{name: "DecimalEngineering", style: "decimal", notation: "engineering"},
+		{name: "PercentScientific", style: "percent", notation: "scientific"},
+		{name: "CurrencySymbolScientific", style: "currency", currency: "USD", currencyDisplay: "symbol", notation: "scientific"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			f := number.NewFormatter(&number.Options{
+				Locale:               "en",
+				NumberingSystem:      "latn",
+				Style:                tc.style,
+				Currency:             tc.currency,
+				CurrencyDisplay:      tc.currencyDisplay,
+				Notation:             tc.notation,
+				UseGrouping:          "auto",
+				SignDisplay:          "auto",
+				MinimumIntegerDigits: 1, MaximumFractionDigits: 3, RoundingType: number.FractionDigits, RoundingIncrement: 1, RoundingMode: "halfExpand",
+			})
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = f.FormatToString(x, nil)
+			}
+		})
+	}
+}
