@@ -163,12 +163,15 @@ func newGenerator(f *storage.Object, this storage.Value, args []storage.Value) *
 // pushGenerator creates the activation of a generator or async generator for a call of f and
 // pushes its frame, so that the caller can run it up to its initial suspension, which creates
 // the generator object.
-func (ag *agent) pushGenerator(f *storage.Object, this storage.Value, args []storage.Value, ret int32) {
+func (cx *ExecutionContext) pushGenerator(f *storage.Object, this storage.Value, args []storage.Value, ret int32) {
+	if len(cx.frames) >= maxFrames {
+		cx.ThrowRangeError("maximum call stack size exceeded")
+	}
 	g := newGenerator(f, this, args)
 	if g.fp.IsAsync {
 		g.async = &asyncState{}
 	}
-	ag.pushGenFrame(g, ret)
+	cx.pushGenFrame(g, ret)
 }
 
 // newGeneratorObject creates the generator object of g, whose parameters are instantiated.

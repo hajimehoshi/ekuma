@@ -5953,7 +5953,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 			if c := fn.Code; c != nil && c.IsGenerator && !c.IsAsync && fn.Bound == nil {
 				// Run the generator up to its initial suspension as an ordinary frame.
-				ag.pushGenerator(f, callThis, ag.stack[argBase:argBase+argc], ret)
+				ag.active.pushGenerator(f, callThis, ag.stack[argBase:argBase+argc], ret)
 				fr := &ag.frames[len(ag.frames)-1]
 				fp = fr.fp
 				regs = fr.gen.regs
