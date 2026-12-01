@@ -97,6 +97,17 @@ func groupsObject(cx *engine.ExecutionContext, re *regexp.Regexp, vals func(i in
 		return storage.Undefined
 	}
 	g := cx.NewObject(nil)
+	if !re.HasDuplicateNames() {
+		for i := 1; i <= re.GroupCount(); i++ {
+			cx.PollAt(int64(i))
+			name := re.GroupName(i)
+			if name == "" {
+				continue
+			}
+			cx.CreateDataPropertyOrThrow(g, storage.NamedKey(cx.Intern(name)), vals(i))
+		}
+		return storage.ObjectValue(g)
+	}
 	matched := map[wtf8.String]bool{}
 	for i := 1; i <= re.GroupCount(); i++ {
 		cx.PollAt(int64(i))
@@ -1029,11 +1040,7 @@ func substituteMatch(cx *engine.ExecutionContext, b *wtf8.Builder, re *regexp.Re
 		}
 		return caps[1]
 	}
-	named := storage.Undefined
-	if len(re.Names()) > 0 && strings.Contains(string(template), "$<") {
-		named = groupsObject(cx, re, func(i int) storage.Value { return quiet.Capture(cx.Quiet(), s, caps, i) })
-	}
-	if !tryWriteSubstitution(cx, b, matched, s, position, substCaptures{str: s, caps: caps}, named, template) {
+	if !tryWriteSubstitution(cx, b, matched, s, position, substCaptures{str: s, caps: caps, re: re}, storage.Undefined, template) {
 		return -1
 	}
 	return caps[1]
@@ -1125,10 +1132,13 @@ func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Valu
 
 // substCaptures is the captures of a match for GetSubstitution. They are vals, which holds
 // strings and undefined, unless str is set, in which case they are the capture indices caps in str.
+// When re is also set, named captures are resolved directly from re, str, and caps without a JS
+// groups object.
 type substCaptures struct {
 	vals []storage.Value
 	str  storage.Value
 	caps []int
+	re   *regexp.Regexp
 }
 
 // count returns the number of the captures.
@@ -1153,6 +1163,22 @@ func (c *substCaptures) get(i int) (wtf8.String, bool) {
 		return "", false
 	}
 	return c.str.Substring(a, b), true
+}
+
+// hasNamed reports whether named captures are resolved directly from re and re has named groups.
+func (c *substCaptures) hasNamed() bool {
+	return c.re != nil && len(c.re.Names()) > 0
+}
+
+// getNamed returns the participating capture with the given name directly from re, str, and caps.
+func (c *substCaptures) getNamed(cx *engine.ExecutionContext, pacer *engine.Pacer, name wtf8.String) (wtf8.String, bool) {
+	for _, i := range c.re.GroupIndices(name) {
+		pacer.Step(cx)
+		if a := c.caps[2*i]; a >= 0 {
+			return c.str.Substring(a, c.caps[2*i+1]), true
+		}
+	}
+	return "", false
 }
 
 // writeLimited writes s to b, and throws a RangeError instead when b would get longer than
@@ -1255,7 +1281,8 @@ func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched 
 			}
 			i += len(ref)
 		case next == '<':
-			if named.IsUndefined() || noGT {
+			hasDirectNamed := captures.hasNamed()
+			if (!hasDirectNamed && named.IsUndefined()) || noGT {
 				if !tryWrite(b, "$<") {
 					return false
 				}
@@ -1272,10 +1299,18 @@ func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched 
 				continue
 			}
 			name := template[i+2 : i+gt]
-			v := cx.Get(named.Object(), cx.ToPropertyKey(cx.NewString(name)))
-			if !v.IsUndefined() {
-				if !tryWrite(b, cx.ToString(v)) {
-					return false
+			if hasDirectNamed {
+				if c, ok := captures.getNamed(cx, &pacer, name); ok {
+					if !tryWrite(b, c) {
+						return false
+					}
+				}
+			} else {
+				v := cx.Get(named.Object(), cx.ToPropertyKey(cx.NewString(name)))
+				if !v.IsUndefined() {
+					if !tryWrite(b, cx.ToString(v)) {
+						return false
+					}
 				}
 			}
 			i += gt + 1

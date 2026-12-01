@@ -3385,3 +3385,56 @@ func TestRegExpIndexFoldASCIIFallback(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestRegExpNamedGroupReplaceAndGroups(t *testing.T) {
+	var vm ekuma.VM
+	for _, tc := range []struct {
+		src  string
+		want string
+	}{
+		{
+			src:  `"2026-01-02 2026-03-04".replace(/(?<y>\d{4})-(?<m>\d{2})-(?<d>\d{2})/g, "$<d>/$<m>/$<y>")`,
+			want: "02/01/2026 04/03/2026",
+		},
+		{
+			src:  `"a1 b2".replace(/(?<k>[a-z])(?<v>\d)(?<opt>x)?/g, "$<k>=$<v>[$<opt>][$<missing>][$<>][$<toString>][$<__proto__>]")`,
+			want: "a=1[][][][][] b=2[][][][][]",
+		},
+		{
+			src:  `"abc".replace(/(?<a>a)/, "$<a")`,
+			want: "$<abc",
+		},
+		{
+			src:  `"abc".replace(/(a)/, "$<a>")`,
+			want: "$<a>bc",
+		},
+		{
+			src:  `"foo bar baz".replace(/(?:(?<x>foo)|(?<x>bar))/g, "[$<x>]")`,
+			want: "[foo] [bar] baz",
+		},
+		{
+			src:  `"a".replace(/(?:(?<x>b)|(?<x>c))?/, "[$<x>]")`,
+			want: "[]a",
+		},
+		{
+			src:  `"😀x".replace(/(?<日本語>😀.)/u, "($<日本語>-$1-$$-$&)")`,
+			want: "(😀x-😀x-$-😀x)",
+		},
+		{
+			src:  `(() => { const m = /(?<a>x)(?<b>y)?/d.exec("x"); return Object.keys(m.groups).join(",") + "|" + m.groups.a + "|" + m.groups.b + "|" + m.indices.groups.a.join(",") + "|" + m.indices.groups.b + "|" + (Object.getPrototypeOf(m.groups) === null); })()`,
+			want: "a,b|x|undefined|0,1|undefined|true",
+		},
+		{
+			src:  `(() => { const m = /(?:(?<x>a)|(?<x>b))(?<y>c)/d.exec("bc"); return Object.keys(m.groups).join(",") + "|" + m.groups.x + "|" + m.groups.y + "|" + m.indices.groups.x.join(","); })()`,
+			want: "x,y|b|c|0,1",
+		},
+		{
+			src:  `(() => { const r = { [Symbol.replace]: RegExp.prototype[Symbol.replace], exec() { return Object.assign(["a"], { index: 0, groups: { get k() { return "G"; } } }); } }; return "a".replace(r, "$<k>"); })()`,
+			want: "G",
+		},
+	} {
+		if got := run(t, &vm, tc.src); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}

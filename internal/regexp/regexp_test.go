@@ -828,3 +828,41 @@ func TestIndexFoldASCIIFallback(t *testing.T) {
 		t.Errorf("KMP fallback: Poll called %d times, want 1", p.n)
 	}
 }
+
+func TestNamedGroupMetadata(t *testing.T) {
+	reNone := mustCompile(t, `(a)(b)`, "")
+	if reNone.HasDuplicateNames() {
+		t.Errorf("reNone.HasDuplicateNames() = true, want false")
+	}
+	if len(reNone.Names()) != 0 {
+		t.Errorf("reNone.Names() = %v, want empty", reNone.Names())
+	}
+	if got := reNone.GroupIndices("a"); got != nil {
+		t.Errorf("reNone.GroupIndices(a) = %v, want nil", got)
+	}
+
+	reUnique := mustCompile(t, `(?<a>x)(b)(?<c>y)`, "")
+	if reUnique.HasDuplicateNames() {
+		t.Errorf("reUnique.HasDuplicateNames() = true, want false")
+	}
+	if got := reUnique.GroupIndices("a"); !slices.Equal(got, []int{1}) {
+		t.Errorf("reUnique.GroupIndices(a) = %v, want [1]", got)
+	}
+	if got := reUnique.GroupIndices("c"); !slices.Equal(got, []int{3}) {
+		t.Errorf("reUnique.GroupIndices(c) = %v, want [3]", got)
+	}
+	if got := reUnique.GroupIndices("b"); got != nil {
+		t.Errorf("reUnique.GroupIndices(b) = %v, want nil", got)
+	}
+
+	reDup := mustCompile(t, `(?:(?<x>a)|(?<x>b))(?<y>c)`, "")
+	if !reDup.HasDuplicateNames() {
+		t.Errorf("reDup.HasDuplicateNames() = false, want true")
+	}
+	if got := reDup.GroupIndices("x"); !slices.Equal(got, []int{1, 2}) {
+		t.Errorf("reDup.GroupIndices(x) = %v, want [1 2]", got)
+	}
+	if got := reDup.GroupIndices("y"); !slices.Equal(got, []int{3}) {
+		t.Errorf("reDup.GroupIndices(y) = %v, want [3]", got)
+	}
+}

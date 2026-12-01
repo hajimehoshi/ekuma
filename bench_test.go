@@ -1164,6 +1164,42 @@ func BenchmarkRegExpLiteral(b *testing.B) {
 	}
 }
 
+// BenchmarkRegExpNamedGroups measures exec and string-template replace with named capture groups.
+func BenchmarkRegExpNamedGroups(b *testing.B) {
+	const setup = `
+		var dates = "2026-01-02 2026-03-04 2026-05-06 2026-07-08 2026-09-10";
+		var tokens = "alpha-beta-gamma-delta one-two-three-four foo-bar-baz-qux";
+		var dups = "foo bar foo bar foo bar foo bar";
+		function countExec(re, s) { var c = 0; re.lastIndex = 0; while (re.exec(s)) c++; return c; }`
+	cases := []struct {
+		name string
+		lit  string
+		expr string
+	}{
+		{name: "replace/named", lit: `/(?<y>\d{4})-(?<m>\d{2})-(?<d>\d{2})/g`, expr: `dates.replace(lit, "$<y>/$<m>/$<d>")`},
+		{name: "replace/namedUnused", lit: `/(?<a>\w+)-(?<b>\w+)-(?<c>\w+)-(?<d>\w+)/g`, expr: `tokens.replace(lit, "$<a>")`},
+		{name: "replace/namedDup", lit: `/(?:(?<x>foo)|(?<x>bar))/g`, expr: `dups.replace(lit, "[$<x>]")`},
+		{name: "exec/named", lit: `/(?<y>\d{4})-(?<m>\d{2})-(?<d>\d{2})/g`, expr: `countExec(lit, dates)`},
+	}
+	for _, c := range cases {
+		b.Run(c.name, func(b *testing.B) {
+			src := fmt.Sprintf(`%s
+				var lit = %s;
+				function run(n) { var o; for (var i = 0; i < n; i++) o = %s; return o; }`, setup, c.lit, c.expr)
+			ctx := b.Context()
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "named.js", src); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			if _, err := runScript(ctx, &vm, "run", fmt.Sprintf("run(%d)", b.N)); err != nil {
+				b.Fatal(err)
+			}
+		})
+	}
+}
+
 // BenchmarkStringReplace measures string-pattern replacement. One iteration is one call.
 func BenchmarkStringReplace(b *testing.B) {
 	for _, expr := range []string{

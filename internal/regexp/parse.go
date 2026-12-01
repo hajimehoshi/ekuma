@@ -58,10 +58,12 @@ const unbounded = -1
 const countLimit = math.MaxInt32
 
 type tree struct {
-	root       *node
-	groupCount int
-	groupNames []wtf8.String
-	names      []wtf8.String
+	root              *node
+	groupCount        int
+	groupNames        []wtf8.String
+	names             []wtf8.String
+	namedGroups       map[wtf8.String][]int
+	hasDuplicateNames bool
 }
 
 type groupPath []pathStep
@@ -251,17 +253,20 @@ func (p *parser) parsePattern() (t *tree, err error) {
 		p.fail("unexpected character")
 	}
 	// Resolve the named backreferences.
-	byName := map[wtf8.String][]int{}
+	var byName map[wtf8.String][]int
 	var names []wtf8.String
-	for i, n := range p.groupNames {
-		p.step(1)
-		if n == "" {
-			continue
+	if p.groupNames != nil {
+		byName = map[wtf8.String][]int{}
+		for i, n := range p.groupNames {
+			p.step(1)
+			if n == "" {
+				continue
+			}
+			if _, ok := byName[n]; !ok {
+				names = append(names, n)
+			}
+			byName[n] = append(byName[n], i)
 		}
-		if _, ok := byName[n]; !ok {
-			names = append(names, n)
-		}
-		byName[n] = append(byName[n], i)
 	}
 	for _, r := range p.namedRefs {
 		p.step(1)
@@ -277,10 +282,12 @@ func (p *parser) parsePattern() (t *tree, err error) {
 	// the lexicographic order might: a path between two such paths shares their common prefix,
 	// and it might participate with one of the two.
 	var paths []groupPath
+	hasDuplicateNames := false
 	for _, list := range byName {
 		if len(list) < 2 {
 			continue
 		}
+		hasDuplicateNames = true
 		p.step(len(list))
 		paths = paths[:0]
 		for _, g := range list {
@@ -302,10 +309,12 @@ func (p *parser) parsePattern() (t *tree, err error) {
 		groupNames = make([]wtf8.String, p.groupCount+1)
 	}
 	return &tree{
-		root:       root,
-		groupCount: p.groupCount,
-		groupNames: groupNames,
-		names:      names,
+		root:              root,
+		groupCount:        p.groupCount,
+		groupNames:        groupNames,
+		names:             names,
+		namedGroups:       byName,
+		hasDuplicateNames: hasDuplicateNames,
 	}, nil
 }
 

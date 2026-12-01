@@ -93,6 +93,12 @@ type Regexp struct {
 
 	// names lists the distinct group names in the order of their first group.
 	names []wtf8.String
+
+	// namedGroups maps each distinct group name to its 1-based capturing group indices.
+	namedGroups map[wtf8.String][]int
+
+	// hasDuplicateNames reports whether more than one capturing group shares a name.
+	hasDuplicateNames bool
 }
 
 // pollSteps is the number of steps, such as parsing a character of a pattern or compiling a
@@ -107,10 +113,12 @@ func Compile(pattern wtf8.String, flags Flags, poller Poller) (*Regexp, error) {
 		return nil, err
 	}
 	re := &Regexp{
-		flags:      flags,
-		groupCount: tree.groupCount,
-		groupNames: tree.groupNames,
-		names:      tree.names,
+		flags:             flags,
+		groupCount:        tree.groupCount,
+		groupNames:        tree.groupNames,
+		names:             tree.names,
+		namedGroups:       tree.namedGroups,
+		hasDuplicateNames: tree.hasDuplicateNames,
 	}
 	re.prog = compile(tree, flags, poller)
 	return re, nil
@@ -156,6 +164,17 @@ func (re *Regexp) GroupName(i int) wtf8.String {
 // The caller must not modify the result.
 func (re *Regexp) Names() []wtf8.String {
 	return re.names
+}
+
+// HasDuplicateNames reports whether re has more than one capturing group with the same name.
+func (re *Regexp) HasDuplicateNames() bool {
+	return re.hasDuplicateNames
+}
+
+// GroupIndices returns the 1-based capturing group indices with the given name, or nil if none.
+// The caller must not modify the result.
+func (re *Regexp) GroupIndices(name wtf8.String) []int {
+	return re.namedGroups[name]
 }
 
 // Poller is what a long match, compilation or validation calls now and then, so that it can
