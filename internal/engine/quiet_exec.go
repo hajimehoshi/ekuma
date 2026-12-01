@@ -175,11 +175,11 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			if i.Op == bytecode.OpGetIndex {
 				k := regs[i.C]
 				if k.O == storage.NumberObject {
-					var ok bool
-					j, ok = numconv.ExactInt64(k.N)
-					if !ok {
+					idx := uint32(k.N)
+					if float64(idx) != k.N || idx > storage.MaxArrayIndex {
 						goto retry
 					}
+					j = int64(idx)
 				} else if k.IsString() {
 					if idx, ok := k.O.KnownArrayIndex(); ok {
 						j = int64(idx)
@@ -230,13 +230,14 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			j := int64(i.B)
 			if i.Op == bytecode.OpSetIndex || i.Op == bytecode.OpSetIndexStrict {
 				k := regs[i.B]
-				var ok bool
 				if k.O != storage.NumberObject {
 					goto retry
 				}
-				if j, ok = numconv.ExactInt64(k.N); !ok {
+				idx := uint32(k.N)
+				if float64(idx) != k.N || idx > storage.MaxArrayIndex {
 					goto retry
 				}
+				j = int64(idx)
 			}
 			o := regs[i.A].O
 			if o == nil || o.Kind != storage.KindArray {
@@ -367,11 +368,9 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			case bytecode.OpDiv, bytecode.OpDivK:
 				result = x.N / y
 			default:
-				if a, okA := numconv.ExactInt64(x.N); okA && a > 0 {
-					if b, okB := numconv.ExactInt64(y); okB && b > 0 {
-						result = float64(a % b)
-						break
-					}
+				if xi, yi := int32(x.N), int32(y); (xi > 0 || math.Float64bits(x.N) == 0) && yi > 0 && float64(xi) == x.N && float64(yi) == y {
+					result = float64(xi % yi)
+					break
 				}
 				result = math.Mod(x.N, y)
 			}
@@ -391,7 +390,8 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 		case bytecode.OpBitAnd, bytecode.OpBitOr, bytecode.OpBitXor, bytecode.OpShl, bytecode.OpShr, bytecode.OpUShr,
 			bytecode.OpBitAndK, bytecode.OpBitOrK, bytecode.OpShlK, bytecode.OpShrK, bytecode.OpUShrK:
 			x := regs[i.B]
-			if x.O != storage.NumberObject || !numconv.InInt64Range(x.N) {
+			var ai int64
+			if x.O != storage.NumberObject {
 				if (i.Op == bytecode.OpBitOr || i.Op == bytecode.OpBitOrK) && x.IsString() {
 					var b int32
 					if i.Op == bytecode.OpBitOrK {
@@ -414,14 +414,17 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				}
 				goto retry
 			}
-			ai, _ := numconv.TruncInt64(x.N)
+			var ok bool
+			if ai, ok = numconv.TruncInt64(x.N); !ok {
+				goto retry
+			}
 			var b int32
 			switch i.Op {
 			case bytecode.OpBitAndK, bytecode.OpBitOrK, bytecode.OpShlK, bytecode.OpShrK, bytecode.OpUShrK:
 				b = i.C
 			default:
 				v := regs[i.C]
-				if v.O != storage.NumberObject || !numconv.InInt64Range(v.N) {
+				if v.O != storage.NumberObject {
 					if i.Op == bytecode.OpBitOr && v.IsString() {
 						curFr.pc = pc
 						b := numconv.ToInt32(stringToNumberFast(v, cx.Poll))
@@ -430,7 +433,10 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					}
 					goto retry
 				}
-				bi, _ := numconv.TruncInt64(v.N)
+				bi, ok := numconv.TruncInt64(v.N)
+				if !ok {
+					goto retry
+				}
 				b = int32(bi)
 			}
 			a := int32(ai)

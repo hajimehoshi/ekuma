@@ -410,7 +410,10 @@ func TruncInt64(f float64) (int64, bool) {
 
 // ExactInt64 converts f to an int64 when f is an integer in the int64 range [-2**63, 2**63).
 func ExactInt64(f float64) (int64, bool) {
-	if !(f >= -1<<63 && f < 1<<63) {
+	if !InInt64Range(f) {
+		if f == -1<<63 {
+			return -1 << 63, true
+		}
 		return 0, false
 	}
 	i := int64(f)
