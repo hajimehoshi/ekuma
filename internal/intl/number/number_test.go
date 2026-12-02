@@ -527,3 +527,27 @@ func BenchmarkFormatScientificLargeExponent(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkFormatForPluralCompact(b *testing.B) {
+	digits := number.Digits{
+		MinimumIntegerDigits:  1,
+		MaximumFractionDigits: 1,
+		RoundingType:          number.FractionDigits,
+		RoundingIncrement:     1,
+		RoundingMode:          "halfExpand",
+	}
+	x := number.Parse("1234567")
+	b.Run("FormatForPlural", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_, _ = number.FormatForPlural("en", "compact", false, digits, x)
+		}
+	})
+	b.Run("PluralFormatter", func(b *testing.B) {
+		pf := number.NewPluralFormatter("en", "compact", false, digits)
+		b.ReportAllocs()
+		for b.Loop() {
+			_, _ = pf.Format(x)
+		}
+	})
+}

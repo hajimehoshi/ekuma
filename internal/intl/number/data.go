@@ -6,6 +6,7 @@ package number
 import (
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
@@ -165,36 +166,94 @@ func positiveSubpattern(p string) string {
 	return splitUnquoted(p, ';')[0]
 }
 
-// FormatForPlural formats the finite decimal x according to notation and digits, returning the
-// decimal string for plural rule selection and the compact exponent (0 for other notations).
-func FormatForPlural(dataLocale, notation string, compactLong bool, digits Digits, x Decimal) (string, int) {
-	if notation == "" || notation == "standard" {
-		s, _ := digits.FormatToString(x)
+type defaultCompactKey struct {
+	locale string
+	long   bool
+}
+
+var (
+	defaultCompactMu    sync.RWMutex
+	defaultCompactCache = map[defaultCompactKey]*compact{}
+)
+
+// defaultCompactFor returns the cached compact patterns of the available locale's default
+// numbering system.
+func defaultCompactFor(dataLocale string, long bool) *compact {
+	k := defaultCompactKey{
+		locale: dataLocale,
+		long:   long,
+	}
+	defaultCompactMu.RLock()
+	c, ok := defaultCompactCache[k]
+	defaultCompactMu.RUnlock()
+	if ok {
+		return c
+	}
+	d := newLocaleData(dataLocale, locale.NumberingSystemOf(locale.DataLocale(dataLocale)))
+	kind := "s"
+	if long {
+		kind = "l"
+	}
+	built := d.compactOf(kind)
+	c = &built
+	defaultCompactMu.Lock()
+	if existing, ok := defaultCompactCache[k]; ok {
+		defaultCompactMu.Unlock()
+		return existing
+	}
+	defaultCompactCache[k] = c
+	defaultCompactMu.Unlock()
+	return c
+}
+
+// PluralFormatter formats finite decimals for plural rule selection without rebuilding locale
+// or compact data on each call.
+type PluralFormatter struct {
+	o       Options
+	compact *compact
+}
+
+// NewPluralFormatter returns a [PluralFormatter] for the given locale, notation, and digits.
+func NewPluralFormatter(dataLocale, notation string, compactLong bool, digits Digits) PluralFormatter {
+	pf := PluralFormatter{
+		o: Options{
+			Notation: notation,
+			Digits:   digits,
+		},
+	}
+	if notation == "compact" {
+		pf.compact = defaultCompactFor(dataLocale, compactLong)
+	}
+	return pf
+}
+
+// Format formats the finite decimal x, returning the decimal string for plural rule selection
+// and the compact exponent (0 for other notations).
+func (pf *PluralFormatter) Format(x Decimal) (string, int) {
+	if pf.o.Notation == "" || pf.o.Notation == "standard" {
+		s, _ := pf.o.Digits.FormatToString(x)
 		return s, 0
 	}
-	var cp *compact
-	if notation == "compact" {
-		d := newLocaleData(dataLocale, locale.NumberingSystemOf(locale.DataLocale(dataLocale)))
-		kind := "s"
-		if compactLong {
-			kind = "l"
-		}
-		c := d.compactOf(kind)
-		cp = &c
-	}
 	f := Formatter{
-		o:       &Options{Notation: notation, Digits: digits},
-		compact: cp,
+		o:       &pf.o,
+		compact: pf.compact,
 	}
 	exp, _ := f.computeExponent(x)
-	s, _ := digits.FormatToString(x.scale(-exp))
+	s, _ := pf.o.Digits.FormatToString(x.scale(-exp))
 	if exp != 0 {
 		s = shiftPoint(s, exp)
 	}
-	if notation == "compact" {
+	if pf.o.Notation == "compact" {
 		return s, exp
 	}
 	return s, 0
+}
+
+// FormatForPlural formats the finite decimal x according to notation and digits, returning the
+// decimal string for plural rule selection and the compact exponent (0 for other notations).
+func FormatForPlural(dataLocale, notation string, compactLong bool, digits Digits, x Decimal) (string, int) {
+	pf := NewPluralFormatter(dataLocale, notation, compactLong, digits)
+	return pf.Format(x)
 }
 
 // CompactExponent returns the exponent of compact decimal notation for the absolute value
@@ -204,12 +263,7 @@ func CompactExponent(l string, long bool, x Decimal) int {
 	if x.IsZero() {
 		return 0
 	}
-	d := newLocaleData(l, locale.NumberingSystemOf(locale.DataLocale(l)))
-	kind := "s"
-	if long {
-		kind = "l"
-	}
-	e, _ := d.compactOf(kind).exponentForMagnitude(x.magnitude())
+	e, _ := defaultCompactFor(l, long).exponentForMagnitude(x.magnitude())
 	return e
 }
 

@@ -22,6 +22,7 @@ type pluralRulesData struct {
 	compactDisplay string
 	digits         number.Digits
 	slots          digitSlots
+	pf             number.PluralFormatter
 }
 
 // resolvePlural implements ResolvePlural for n. It returns the plural category and the
@@ -30,7 +31,7 @@ func (pr *pluralRulesData) resolvePlural(n number.Decimal) (string, string) {
 	if n.IsNaN() || n.IsInf() {
 		return "other", ""
 	}
-	s, e := number.FormatForPlural(pr.dataLocale, pr.notation, pr.compactDisplay == "long", pr.digits, n)
+	s, e := pr.pf.Format(n)
 	return plural.Select(pr.dataLocale, pr.ordinal, s, e), s
 }
 
@@ -56,6 +57,7 @@ func newPluralRules(cx *engine.ExecutionContext, this storage.Value, args []stor
 		pr.compactDisplay = compactDisplay
 	}
 	setDigitOptions(cx, &pr.digits, &pr.slots, options, 0, 3, pr.notation)
+	pr.pf = number.NewPluralFormatter(pr.dataLocale, pr.notation, pr.compactDisplay == "long", pr.digits)
 	return storage.ObjectValue(cx.NewIntlObject(proto, pr))
 }
 
