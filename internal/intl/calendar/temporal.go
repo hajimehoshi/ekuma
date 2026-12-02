@@ -368,22 +368,28 @@ func (c *Calendar) balanceMonths(y int, m int64) (int, int, bool) {
 	}
 	i := c.sys.monthsBefore(y) + m - 1
 	// Estimate the year from the mean months per year, and adjust it.
-	perYear := float64(c.sys.monthsBefore(1000)-c.sys.monthsBefore(0)) / 1000
-	e := math.Floor(float64(i) / perYear)
+	e := math.Floor(float64(i) / c.monthsPerYear)
 	if e < -maxYear || e > maxYear {
 		return 0, 0, false
 	}
 	ry := int(e)
-	for c.sys.monthsBefore(ry) > i {
+	mb := c.sys.monthsBefore(ry)
+	for mb > i {
 		ry--
+		mb = c.sys.monthsBefore(ry)
 	}
-	for c.sys.monthsBefore(ry+1) <= i {
+	for {
+		next := c.sys.monthsBefore(ry + 1)
+		if next > i {
+			break
+		}
 		ry++
+		mb = next
 	}
 	if ry < -maxYear || ry > maxYear {
 		return 0, 0, false
 	}
-	return ry, int(i-c.sys.monthsBefore(ry)) + 1, true
+	return ry, int(i-mb) + 1, true
 }
 
 // DateAdd implements NonISODateAdd.

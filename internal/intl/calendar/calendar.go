@@ -52,6 +52,15 @@ type Calendar struct {
 
 	// commonDays is the number of days of a year that is not a leap year.
 	commonDays int
+
+	// monthsPerYear is the mean number of months per year, precomputed for balanceMonths.
+	monthsPerYear float64
+}
+
+func init() {
+	for _, c := range calendars {
+		c.monthsPerYear = float64(c.sys.monthsBefore(1000)-c.sys.monthsBefore(0)) / 1000
+	}
 }
 
 var calendars = []*Calendar{
@@ -161,6 +170,9 @@ var japaneseEras = []struct {
 
 // Date returns the date of c on day d, counted from 1970-01-01.
 func (c *Calendar) Date(d int64) Date {
+	if ea, ok := c.sys.(eastAsian); ok {
+		return c.eastAsianDate(ea, d)
+	}
 	y := c.sys.yearOf(d)
 	ny := c.sys.newYear(y)
 	months := c.sys.monthsInYear(y)
@@ -197,6 +209,49 @@ func (c *Calendar) Date(d int64) Date {
 	return r
 }
 
+// eastAsianDate is Date specialized for eastAsian calendars, fetching eastAsianYear once per year.
+func (c *Calendar) eastAsianDate(ea eastAsian, d int64) Date {
+	iy, _, _ := isoDate(d)
+	y := int(iy)
+	ey := ea.year(y)
+	ny := ey.newYear(y)
+	var nyNext int64
+	if d < ny {
+		nyNext = ny
+		y--
+		ey = ea.year(y)
+		ny = ey.newYear(y)
+	} else {
+		nyNext = ea.newYear(y + 1)
+	}
+	months := ey.monthsInYear()
+	start := ny
+	m := 1
+	for ; m < months; m++ {
+		n := start + int64(ey.daysInMonth(m))
+		if d < n {
+			break
+		}
+		start = n
+	}
+	days := int(nyNext - ny)
+	r := Date{
+		Year:         y,
+		Month:        m,
+		Day:          int(d-start) + 1,
+		DayOfYear:    int(d-ny) + 1,
+		DaysInMonth:  ey.daysInMonth(m),
+		DaysInYear:   days,
+		MonthsInYear: months,
+		InLeapYear:   months > 12,
+	}
+	if r.Day > r.DaysInMonth {
+		r.Day = r.DaysInMonth
+	}
+	r.MonthCode.Number, r.MonthCode.Leap = ey.monthCode(m)
+	return r
+}
+
 // era returns the era and the era year of day d in year y.
 func (c *Calendar) era(y int, d int64) (string, int) {
 	switch c.eras {
@@ -229,6 +284,14 @@ func (c *Calendar) era(y int, d int64) (string, int) {
 // EpochDays returns the day of year y, month m and day day of c, counted from 1970-01-01. The
 // month and the day must exist in that year.
 func (c *Calendar) EpochDays(y, m, day int) int64 {
+	if ea, ok := c.sys.(eastAsian); ok {
+		ey := ea.year(y)
+		d := ey.newYear(y)
+		for i := 1; i < m; i++ {
+			d += int64(ey.daysInMonth(i))
+		}
+		return d + int64(day-1)
+	}
 	d := c.sys.newYear(y)
 	for i := 1; i < m; i++ {
 		d += int64(c.sys.daysInMonth(y, i))

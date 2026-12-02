@@ -829,3 +829,31 @@ func TestMain(m *testing.M) {
 	temporal.SetCalendars(calendar.Temporal)
 	m.Run()
 }
+
+func BenchmarkChineseCalendar(b *testing.B) {
+	c := calendar.Lookup("chinese")
+	b.Run("DateInTable", func(b *testing.B) {
+		day := isoDate(2024, 6, 15).EpochDays()
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = c.Date(day)
+		}
+	})
+	b.Run("DateOutOfTable", func(b *testing.B) {
+		day := isoDate(5000, 6, 15).EpochDays()
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = c.Date(day)
+		}
+	})
+	b.Run("DateAddMonths", func(b *testing.B) {
+		d := isoDate(2024, 6, 15)
+		dur := temporal.DateDuration{Months: 25}
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := temporal.CalendarDateAdd("chinese", d, dur, temporal.OverflowConstrain); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
