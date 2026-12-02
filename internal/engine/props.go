@@ -218,6 +218,17 @@ func (cx *ExecutionContext) protoStart(v storage.Value, key storage.PropKey) *st
 			o = v.StringObject()
 		}
 		if p := cx.Intrinsic(storage.IntrinsicStringPrototype); o.Shape().Proto != p {
+			if o.IsSharedString() {
+				// The lookup of a named property of a string shared by all agents continues
+				// at the String.prototype of the realm that looks it up, and so does the lookup
+				// of an index past its end.
+				if key.Key != nil {
+					return o
+				}
+				if uint(key.Idx) >= uint(o.StringLength()) {
+					return p
+				}
+			}
 			// The shape of a string made in another realm leads to the String.prototype of
 			// that realm.
 			return cx.NewStringObject(o, p)

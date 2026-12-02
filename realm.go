@@ -70,7 +70,7 @@ func (r *Realm) Global() Value {
 
 // ValueOf is like [VM.ValueOf], but the objects that it creates belong to r.
 func (r *Realm) ValueOf(x any) Value {
-	return fromEngine(r.vm.valueOf(r.context(), x))
+	return fromEngineIn(r.context(), r.vm.valueOf(r.context(), x))
 }
 
 // FuncOf is like [VM.FuncOf], but the function belongs to and runs in r.

@@ -145,7 +145,7 @@ func (vm *VM) initIfNeeded() {
 // The objects that ValueOf creates belong to the initial realm.
 func (vm *VM) ValueOf(x any) Value {
 	vm.initIfNeeded()
-	return fromEngine(vm.valueOf(vm.initialRealm.cx, x))
+	return fromEngineIn(vm.initialRealm.cx, vm.valueOf(vm.initialRealm.cx, x))
 }
 
 // valueOf implements [Realm.ValueOf] in the execution realm.
@@ -310,10 +310,10 @@ func hostFunction(cx *engine.ExecutionContext, this storage.Value, args []storag
 	if len(args) > 0 {
 		defer vm.dropArgs(n)
 		for _, a := range args {
-			vm.args = append(vm.args, fromEngine(a))
+			vm.args = append(vm.args, fromEngineIn(cx, a))
 		}
 	}
-	res, err := f(fromEngine(this), vm.args[n:len(vm.args):len(vm.args)])
+	res, err := f(fromEngineIn(cx, this), vm.args[n:len(vm.args):len(vm.args)])
 	cx.ResumeInterruption()
 	if err != nil {
 		cx.Throw(vm.thrownValue(cx, err))
@@ -378,7 +378,8 @@ func (vm *VM) run(ctx context.Context, f func() (storage.Value, error)) (Value, 
 		}()
 	}
 	v, err := f()
-	return fromEngine(v), publicError(err)
+	cx := vm.hostContext()
+	return fromEngineIn(cx, v), publicErrorIn(cx, err)
 }
 
 // ErrRunning is returned by [VM.AwaitJobs] when the VM is running JavaScript.
@@ -489,7 +490,7 @@ func (vm *VM) SetUnhandledRejection(f func(promise, reason Value)) {
 		return
 	}
 	vm.e.SetHostUnhandledRejection(func(cx *engine.ExecutionContext, promise, reason storage.Value) {
-		f(fromEngine(promise), fromEngine(reason))
+		f(fromEngineIn(cx, promise), fromEngineIn(cx, reason))
 	})
 }
 

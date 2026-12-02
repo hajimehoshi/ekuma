@@ -263,8 +263,8 @@ func (cx *ExecutionContext) HostInstanceOf(v, t storage.Value) (storage.Value, e
 
 // ThrownMessage describes the thrown value v for a Go error, without running any JavaScript.
 func ThrownMessage(v storage.Value) string {
-	if v.O == nil || v.O.Shape() == nil {
-		// A primitive other than a string: its description needs no space.
+	if v.O == nil || v.O.Shape() == nil || v.O.IsSharedString() {
+		// A primitive other than a string that an agent owns: its description needs no space.
 		return "uncaught " + storage.DisplayString(v)
 	}
 	return v.O.Shape().Space.ErrorOf(v).Error()

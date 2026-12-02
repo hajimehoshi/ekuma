@@ -101,6 +101,7 @@ RealmPart.DefineMatchResultProperties
 RealmPart.DefineMatchResultPropertiesWithIndices
 RealmPart.Intern
 RealmPart.KeyOfString
+RealmPart.LocalString
 RealmPart.NewASCIIStringBytes
 RealmPart.NewArray
 RealmPart.NewArrayCopy

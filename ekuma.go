@@ -108,6 +108,12 @@ func (e *ScriptError) Unwrap() error {
 
 // publicError converts an error of the engine to the error types of this package.
 func publicError(err error) error {
+	return publicErrorIn(nil, err)
+}
+
+// publicErrorIn is like publicError, but the value of a [*ScriptError] is converted as
+// fromEngineIn(cx, ...) converts it, unless cx is nil.
+func publicErrorIn(cx *engine.ExecutionContext, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -122,7 +128,11 @@ func publicError(err error) error {
 		}
 	}
 	if ex, ok := errors.AsType[*storage.Error](err); ok {
-		return &ScriptError{Value: fromEngine(ex.Value)}
+		v := ex.Value
+		if cx != nil {
+			v = cx.LocalString(v)
+		}
+		return &ScriptError{Value: fromEngine(v)}
 	}
 	return publicInternalError(err)
 }

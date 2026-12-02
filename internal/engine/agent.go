@@ -384,7 +384,7 @@ func NewExecutionContext(hostDefined any) (*ExecutionContext, *Host) {
 	}
 	cx.initRealmPrototypes()
 
-	cx.InitFixedInterns(r.Shapes.String)
+	cx.InitFixedInterns()
 	cx.InitMissHolder(r.Shapes.NullProto[storage.OrdinaryRoot])
 	cx.initRealmGlobals()
 	return cx, host

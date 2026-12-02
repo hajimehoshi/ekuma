@@ -4,6 +4,7 @@
 package storage
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -23,13 +24,88 @@ type stringTable struct {
 	Empty Value
 }
 
-// fixedInterns holds the agent's built-in interned strings and well-known symbols in one allocation.
-type fixedInterns struct {
-	empty     textObject
-	ascii     [128]textObject
-	common    [CommonKeyCount]textObject
-	typeofs   [TypeofCount]textObject
-	wellKnown [WellKnownSymbolCount]textTailObject
+// sharedStringTable holds the interned strings that every agent has. They are shared by all agents
+// and belong to none of them.
+type sharedStringTable struct {
+	emptyObject  textObject
+	asciiObjects [128]textObject
+	commonKeys   [CommonKeyCount]textObject
+	typeofNames  [TypeofCount]textObject
+
+	empty   Value
+	ascii   [128]Value
+	common  [CommonKeyCount]*Object
+	typeofs [TypeofCount]Value
+}
+
+// sharedStringShape is the shape of the strings of sharedStrings. It belongs to no agent and no
+// realm: the lookup of a property of such a string continues at the String.prototype of the realm
+// that looks it up.
+var sharedStringShape = newSharedStringShape()
+
+func newSharedStringShape() *Shape {
+	s := &Shape{
+		Family:    PrimitiveStringRoot,
+		Small:     []ShapeEntry{},
+		plainData: true,
+	}
+	s.root = s
+	return s
+}
+
+var sharedStrings = newSharedStringTable()
+
+func newSharedStringTable() *sharedStringTable {
+	t := &sharedStringTable{}
+	newString := func(o *textObject, s wtf8.String) *Object {
+		*o = textObject{
+			Kind:       KindString,
+			flags:      ObjInterned | ObjASCIIKnown | ObjASCII,
+			shape:      sharedStringShape,
+			text:       s,
+			objectTail: &zeroTail,
+		}
+		// The array index is known from the start, so that no agent writes it.
+		if i, ok := StringIndex(s); ok {
+			o.length = i + 1
+		}
+		return newText(o)
+	}
+	t.empty = ObjectValue(newString(&t.emptyObject, ""))
+	for i := range t.asciiObjects {
+		t.ascii[i] = ObjectValue(newString(&t.asciiObjects[i], asciiChars[i:i+1]))
+	}
+	for i, name := range commonKeyNames {
+		t.common[i] = newString(&t.commonKeys[i], name)
+	}
+	for i, name := range typeofNames {
+		t.typeofs[i] = ObjectValue(newString(&t.typeofNames[i], name))
+	}
+	return t
+}
+
+// IsSharedString reports whether o is a string shared by all agents, which belongs to no realm.
+func (o *Object) IsSharedString() bool {
+	return o.shape == sharedStringShape
+}
+
+// LocalString returns v, or a copy that belongs to the realm r when v is a string shared by all
+// agents.
+func (r *RealmPart) LocalString(v Value) Value {
+	if v.O == nil || !v.O.IsSharedString() {
+		return v
+	}
+	// The empty string and the strings of one character are never short strings of a realm.
+	if s := v.O.Text(); len(s) > 1 && len(s) <= shortstrings.MaxBytes {
+		return r.ShortString(s)
+	}
+	return ObjectValue(newText(&textObject{
+		Kind:       KindString,
+		flags:      ObjASCIIKnown | ObjASCII,
+		shape:      r.Shapes.String,
+		text:       v.O.Text(),
+		objectTail: &zeroTail,
+	}))
 }
 
 const asciiChars wtf8.String = "" +
@@ -113,60 +189,20 @@ var fixedStringMap = func() map[wtf8.String]fixedStringRef {
 	return m
 }()
 
-// InitFixedInterns creates the fixed interned strings (empty, single-byte ASCII, common keys,
-// typeof results) and well-known symbols of sp in a single allocation without populating the
-// dynamic interning map.
-func (sp *Space) InitFixedInterns(stringShape *Shape) {
-	f := &fixedInterns{}
-	const fixedFlags = ObjInterned | objKept | ObjASCIIKnown | ObjASCII
+// InitFixedInterns gives sp the interned strings that all agents share and creates its well-known
+// symbols, without populating the dynamic interning map.
+func (sp *Space) InitFixedInterns() {
+	sp.Strings.Empty = sharedStrings.empty
+	sp.Strings.Ascii = sharedStrings.ascii
+	sp.Keys.Common = sharedStrings.common
+	sp.Typeofs = sharedStrings.typeofs
 
-	f.empty = textObject{
-		Kind:       KindString,
-		flags:      fixedFlags,
-		shape:      stringShape,
-		objectTail: &zeroTail,
-	}
-	sp.Strings.Empty = ObjectValue(newText(&f.empty))
-
-	for i := range f.ascii {
-		t := &f.ascii[i]
-		*t = textObject{
-			Kind:       KindString,
-			flags:      fixedFlags,
-			shape:      stringShape,
-			text:       asciiChars[i : i+1],
-			objectTail: &zeroTail,
-		}
-		sp.Strings.Ascii[i] = ObjectValue(newText(t))
-	}
-
-	for i, name := range commonKeyNames {
-		t := &f.common[i]
-		*t = textObject{
-			Kind:       KindString,
-			flags:      fixedFlags,
-			shape:      stringShape,
-			text:       name,
-			objectTail: &zeroTail,
-		}
-		sp.Keys.Common[i] = newText(t)
-	}
-
-	for i, name := range typeofNames {
-		t := &f.typeofs[i]
-		*t = textObject{
-			Kind:       KindString,
-			flags:      fixedFlags,
-			shape:      stringShape,
-			text:       name,
-			objectTail: &zeroTail,
-		}
-		sp.Typeofs[i] = ObjectValue(newText(t))
-	}
-
+	// A well-known symbol can be a weak collection key, which writes to it, so each agent has
+	// its own.
+	wellKnown := new([WellKnownSymbolCount]textTailObject)
 	symShape := sp.SymbolShape
 	for i, name := range wellKnownSymbolNames {
-		t := &f.wellKnown[i]
+		t := &wellKnown[i]
 		*t = textTailObject{
 			Kind:  KindSymbol,
 			shape: symShape,

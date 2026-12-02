@@ -86,7 +86,7 @@ func (sp *Space) HostDefined() any {
 
 // HostDefined returns the host-defined value of the agent that owns o, or nil for shared values.
 func (o *Object) HostDefined() any {
-	if o.shape == nil {
+	if o.shape == nil || o.shape.Space == nil {
 		return nil
 	}
 	return o.shape.Space.HostDefinedValue
@@ -94,20 +94,20 @@ func (o *Object) HostDefined() any {
 
 // HostDefined returns the host-defined value of the agent that owns v, or nil for shared values.
 func (v Value) HostDefined() any {
-	if v.O == nil || v.O.shape == nil {
+	if v.O == nil {
 		return nil
 	}
-	return v.O.shape.Space.HostDefinedValue
+	return v.O.HostDefined()
 }
 
 // Owns reports whether o belongs to the agent of sp or is shared by all agents.
 func (sp *Space) Owns(o *Object) bool {
-	return o.shape == nil || o.shape.Space == sp
+	return o.shape == nil || o.shape.Space == sp || o.shape.Space == nil
 }
 
 // OwnsValue reports whether v belongs to the agent of sp or is shared by all agents.
 func (sp *Space) OwnsValue(v Value) bool {
-	return v.O == nil || v.O.shape == nil || v.O.shape.Space == sp
+	return v.O == nil || sp.Owns(v.O)
 }
 
 // InitMissHolder creates the object that MissHolder describes, with the shape s.

@@ -77,6 +77,12 @@ func fromEngine(v storage.Value) Value {
 	}
 }
 
+// fromEngineIn converts a value of the engine to a [Value]. A string that all VMs share becomes a
+// copy that belongs to the realm of cx.
+func fromEngineIn(cx *engine.ExecutionContext, v storage.Value) Value {
+	return fromEngine(cx.LocalString(v))
+}
+
 var (
 	// Undefined is the value undefined.
 	Undefined Value
@@ -466,11 +472,12 @@ func (v Value) PromiseState() (PromiseState, Value) {
 		})
 	}
 	s, r := engine.PromiseStateOf(e)
+	cx := e.HostDefined().(*VM).hostContext()
 	switch s {
 	case engine.PromiseFulfilled:
-		return PromiseFulfilled, fromEngine(r)
+		return PromiseFulfilled, fromEngineIn(cx, r)
 	case engine.PromiseRejected:
-		return PromiseRejected, fromEngine(r)
+		return PromiseRejected, fromEngineIn(cx, r)
 	}
 	return PromisePending, Undefined
 }

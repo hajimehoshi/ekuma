@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -161,6 +163,170 @@ func TestVMIndependentValues(t *testing.T) {
 			t.Errorf("value %d did not survive transfer", i)
 		}
 	}
+}
+
+// TestSharedStringValues tests that a string that all VMs share reaches the host as a value of the
+// VM that hands it over.
+func TestSharedStringValues(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name  string
+		value func(t *testing.T, vm *ekuma.VM) ekuma.Value
+		want  int
+	}{
+		{
+			name: "ValueOf",
+			value: func(t *testing.T, vm *ekuma.VM) ekuma.Value {
+				return vm.ValueOf("")
+			},
+			want: 0,
+		},
+		{
+			name: "RealmValueOf",
+			value: func(t *testing.T, vm *ekuma.VM) ekuma.Value {
+				return vm.NewRealm().ValueOf("a")
+			},
+			want: 1,
+		},
+		{
+			name: "Result",
+			value: func(t *testing.T, vm *ekuma.VM) ekuma.Value {
+				v, err := runScript(ctx, vm, "", `"length"`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return v
+			},
+			want: 6,
+		},
+		{
+			name: "Argument",
+			value: func(t *testing.T, vm *ekuma.VM) ekuma.Value {
+				var arg ekuma.Value
+				if err := vm.Global().Set(ctx, "f", vm.FuncOf("f", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+					arg = args[0]
+					return nil, nil
+				})); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runScript(ctx, vm, "", `f("constructor")`); err != nil {
+					t.Fatal(err)
+				}
+				return arg
+			},
+			want: 11,
+		},
+		{
+			name: "This",
+			value: func(t *testing.T, vm *ekuma.VM) ekuma.Value {
+				var this ekuma.Value
+				if err := vm.Global().Set(ctx, "f", vm.FuncOf("f", func(v ekuma.Value, args []ekuma.Value) (any, error) {
+					this = v
+					return nil, nil
+				})); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runScript(ctx, vm, "", `f.call("a")`); err != nil {
+					t.Fatal(err)
+				}
+				return this
+			},
+			want: 1,
+		},
+		{
+			name: "Exception",
+			value: func(t *testing.T, vm *ekuma.VM) ekuma.Value {
+				_, err := runScript(ctx, vm, "", `throw typeof 1`)
+				se, ok := errors.AsType[*ekuma.ScriptError](err)
+				if !ok {
+					t.Fatalf("got %v, want a ScriptError", err)
+				}
+				return se.Value
+			},
+			want: 6,
+		},
+		{
+			name: "PromiseState",
+			value: func(t *testing.T, vm *ekuma.VM) ekuma.Value {
+				p, err := runScript(ctx, vm, "", `Promise.resolve("a")`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, v := p.PromiseState()
+				return v
+			},
+			want: 1,
+		},
+		{
+			name: "UnhandledRejection",
+			value: func(t *testing.T, vm *ekuma.VM) ekuma.Value {
+				var reason ekuma.Value
+				vm.SetUnhandledRejection(func(_, r ekuma.Value) {
+					reason = r
+				})
+				if _, err := runScript(ctx, vm, "", `Promise.reject("")`); err != nil {
+					t.Fatal(err)
+				}
+				return reason
+			},
+			want: 0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			n, err := tc.value(t, &vm).Get(ctx, "length")
+			if err != nil {
+				t.Errorf("Get: %v", err)
+				return
+			}
+			if got := n.Int(); got != tc.want {
+				t.Errorf("length = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSharedStringsInParallelVMs tests that VMs running at the same time each read their own
+// prototypes through the strings that all VMs share.
+func TestSharedStringsInParallelVMs(t *testing.T) {
+	script, err := ekuma.ParseUnboundScript("parallel", `
+		String.prototype.vm = id;
+		Object.prototype[1] = id;
+		const keys = [];
+		for (const d of "0123456789") {
+			keys[d] = d;
+		}
+		[""["vm"], "a".vm, "length".vm, "constructor".vm, (typeof 1).vm, ""[1], "a"[1], keys.length].join();
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No VM runs before the goroutines start, so that the race detector sees the first uses of the
+	// shared strings in every goroutine.
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Go(func() {
+			id := strconv.Itoa(g)
+			want := strings.Repeat(id+",", 7) + "10"
+			for range 10 {
+				var vm ekuma.VM
+				if err := vm.Global().Set(t.Context(), "id", id); err != nil {
+					t.Error(err)
+					return
+				}
+				v, err := vm.InitialRealm().BindScript(script).Evaluate(t.Context())
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if got := v.String(); got != want {
+					t.Errorf("VM %d: got %q, want %q", g, got, want)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // TestValueIntOutOfRange checks the int of the numbers that an int cannot hold.
