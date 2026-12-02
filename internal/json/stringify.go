@@ -35,6 +35,10 @@ type writer struct {
 	// stack holds the objects being serialized, to detect cycles.
 	stack []*storage.Object
 
+	// stackSet mirrors stack once nesting exceeds stackSetThreshold, for O(1) cycle checks.
+	stackSet    map[*storage.Object]struct{}
+	useStackSet bool
+
 	// keys is scratch storage for the keys of the objects being serialized.
 	keys []storage.PropKey
 
@@ -62,6 +66,7 @@ type Stringifier struct {
 
 	// The scratch storage of the writer, kept without references between calls.
 	stack                   []*storage.Object
+	stackSet                map[*storage.Object]struct{}
 	keys                    []storage.PropKey
 	getCaches, toJSONCaches []engine.PropertyCache
 }
@@ -77,6 +82,7 @@ func (s *Stringifier) Stringify(cx *engine.ExecutionContext, value, replacer, sp
 		s.busy = true
 		w.buf = s.out[:0]
 		w.stack = s.stack[:0]
+		w.stackSet = s.stackSet
 		w.keys = s.keys[:0]
 		w.getCaches = s.getCaches[:0]
 		w.toJSONCaches = s.toJSONCaches[:0]
@@ -88,6 +94,14 @@ func (s *Stringifier) Stringify(cx *engine.ExecutionContext, value, replacer, sp
 				s.out = nil
 			}
 			s.stack = releaseScratch(w.stack)
+			if s.stack == nil {
+				s.stackSet = nil
+			} else {
+				if len(w.stackSet) > 0 {
+					clear(w.stackSet)
+				}
+				s.stackSet = w.stackSet
+			}
 			s.keys = releaseScratch(w.keys)
 			s.getCaches = releaseScratch(w.getCaches)
 			s.toJSONCaches = releaseScratch(w.toJSONCaches)
@@ -257,7 +271,7 @@ func (w *writer) serialize(holder *storage.Object, key storage.PropKey, value st
 		} else {
 			w.serializeObject(o)
 		}
-		w.stack = w.stack[:len(w.stack)-1]
+		w.leave()
 	default:
 		return false
 	}
@@ -268,19 +282,49 @@ func isClass[T any](_ T, ok bool) bool {
 	return ok
 }
 
+// stackSetThreshold is the nesting depth above which writer maintains stackSet for O(1) cycle checks.
+const stackSetThreshold = 128
+
 // enter pushes o on the stack of objects being serialized, and throws for a cycle or too deep a nesting.
 func (w *writer) enter(o *storage.Object) {
 	cx := w.cx
-	for _, s := range w.stack {
-		if s == o {
+	if w.useStackSet {
+		if _, ok := w.stackSet[o]; ok {
 			cx.ThrowTypeError("converting circular structure to JSON")
+		}
+	} else {
+		for _, s := range w.stack {
+			if s == o {
+				cx.ThrowTypeError("converting circular structure to JSON")
+			}
 		}
 	}
 	if len(w.stack) >= maxDepth {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
 	w.stack = append(w.stack, o)
+	if w.useStackSet {
+		w.stackSet[o] = struct{}{}
+	} else if len(w.stack) > stackSetThreshold {
+		if w.stackSet == nil {
+			w.stackSet = make(map[*storage.Object]struct{}, len(w.stack)*2)
+		}
+		for _, s := range w.stack {
+			w.stackSet[s] = struct{}{}
+		}
+		w.useStackSet = true
+	}
 	w.checkLength()
+}
+
+// leave pops the top object from the stack of objects being serialized.
+func (w *writer) leave() {
+	last := len(w.stack) - 1
+	if w.useStackSet {
+		delete(w.stackSet, w.stack[last])
+	}
+	w.stack[last] = nil
+	w.stack = w.stack[:last]
 }
 
 // newline starts a new line indented for the nesting depth n, when there is a gap.

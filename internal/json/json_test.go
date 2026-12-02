@@ -111,3 +111,65 @@ func TestScanNumberPolls(t *testing.T) {
 		}
 	}
 }
+
+func TestValidNumbers(t *testing.T) {
+	tests := []struct {
+		text wtf8.String
+		pos  int
+		ok   bool
+	}{
+		{text: `0`, pos: 1, ok: true},
+		{text: `-0`, pos: 2, ok: true},
+		{text: `12345678901234567890`, pos: 20, ok: true},
+		{text: `-3.14159265358979323846e-10`, pos: 27, ok: true},
+		{text: `[0, -1, 1.5, 2e+3, 3E-4]`, pos: 24, ok: true},
+		{text: `-`, pos: 1, ok: false},
+		{text: `01`, pos: 1, ok: false},
+		{text: `1.`, pos: 2, ok: false},
+		{text: `1e`, pos: 2, ok: false},
+		{text: `1e+`, pos: 3, ok: false},
+		{text: `1.2.3`, pos: 3, ok: false},
+	}
+	for _, tt := range tests {
+		if pos, ok := json.Valid(tt.text, nil); pos != tt.pos || ok != tt.ok {
+			t.Errorf("Valid(%q): got %d, %v, want %d, %v", tt.text, pos, ok, tt.pos, tt.ok)
+		}
+	}
+}
+
+func TestScanNumberHighPrecision(t *testing.T) {
+	for _, tc := range []struct {
+		s    wtf8.String
+		want float64
+	}{
+		{"3.14159265358979323846", 3.141592653589793},
+		{"-1.7976931348623157e+308", -1.7976931348623157e+308},
+		{"5e-324", 5e-324},
+		{"0.0000000000000000000000001234567890123456789", 1.2345678901234568e-25},
+	} {
+		got, end, ok := json.ScanNumber(tc.s, 0, nil)
+		if !ok || end != len(tc.s) || got != tc.want {
+			t.Errorf("ScanNumber(%q) = (%v, %d, %v), want (%v, %d, true)", tc.s, got, end, ok, tc.want, len(tc.s))
+		}
+	}
+}
+
+func BenchmarkValidNumbers(b *testing.B) {
+	text := wtf8.String("[" + strings.Repeat("3.14159265358979323846,-1.234567890123456789e+100,0.00000000000000000000000001,", 200) + "0]")
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, ok := json.Valid(text, nil); !ok {
+			b.Fatal("expected valid JSON")
+		}
+	}
+}
+
+func BenchmarkScanNumberHighPrecFloat(b *testing.B) {
+	s := wtf8.String("3.14159265358979323846e-100")
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, _, ok := json.ScanNumber(s, 0, nil); !ok {
+			b.Fatal("expected valid number")
+		}
+	}
+}

@@ -94,13 +94,46 @@ func ScanNumber(s wtf8.String, i int, poll func()) (float64, int, bool) {
 		exact = false
 	}
 	if !exact {
-		return numconv.StringToNumber(s[start:i], poll), i, true
+		return numconv.ParseValidatedDecimal(string(s[start:i]), poll), i, true
 	}
 	f := float64(n)
 	if neg {
 		f = -f
 	}
 	return f, i, true
+}
+
+// skipNumber scans a number at i without computing its value.
+func skipNumber(s wtf8.String, i int, poll func()) (int, bool) {
+	if i < len(s) && s[i] == '-' {
+		i++
+	}
+	if i >= len(s) || !isDigit(s[i]) {
+		return i, false
+	}
+	if s[i] == '0' {
+		i++
+	} else {
+		i = skipDigits(s, i+1, poll)
+	}
+	if i < len(s) && s[i] == '.' {
+		i++
+		if i >= len(s) || !isDigit(s[i]) {
+			return i, false
+		}
+		i = skipDigits(s, i+1, poll)
+	}
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+		if i >= len(s) || !isDigit(s[i]) {
+			return i, false
+		}
+		i = skipDigits(s, i+1, poll)
+	}
+	return i, true
 }
 
 // scanStep is the number of bytes of a long number that ScanNumber scans between two calls of
@@ -269,7 +302,7 @@ func Valid(s wtf8.String, poll func()) (int, bool) {
 		case 'n':
 			i, ok = ScanLiteral(s, i, "null")
 		default:
-			_, i, ok = ScanNumber(s, i, poll)
+			i, ok = skipNumber(s, i, poll)
 		}
 		if !ok {
 			return i, false
