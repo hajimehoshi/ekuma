@@ -1353,12 +1353,12 @@ func arrayToSpliced(cx *engine.ExecutionContext, this storage.Value, args []stor
 	if newLen > storage.MaxArrayIndex+1 {
 		cx.ThrowRangeError("invalid array length")
 	}
+	if newLen == 0 {
+		return cx.NewArrayOf(nil)
+	}
 	if elems, ok := o.ElementList(); ok && int64(len(elems)) == n {
 		if len(elems) >= storage.PollInterval || newLen >= storage.PollInterval {
 			cx.Poll()
-		}
-		if newLen == 0 {
-			return cx.NewArrayOf(nil)
 		}
 		if newLen <= int64(cap(elems)) && newLen*4 >= int64(cap(elems)) {
 			tail := elems[start+skip:]
