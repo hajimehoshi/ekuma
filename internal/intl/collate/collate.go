@@ -557,7 +557,8 @@ func (t *tailoring) reorderCE(e ce) ce {
 	return e
 }
 
-// generate appends the CEs of the NFD code points buf.runes to buf.ces, before variable weighting.
+// generate appends the CEs of the NFD code points buf.runes to buf.ces, applying shifted variable
+// weighting when enabled, before script reordering.
 func (c *Collator) generate(buf *buffer, p *pacer) []ce {
 	ces := buf.ces
 	rs := buf.runes

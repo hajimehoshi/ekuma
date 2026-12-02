@@ -145,7 +145,7 @@ func AppendString(b []byte, tv, offset float64, name string) []byte {
 	return appendTimeZone(b, offset, name)
 }
 
-// DateString returns the result of Date.prototype.toDateString for the time value tv, which must not be NaN.
+// DateString returns the result of Date.prototype.toDateString for the time value tv, which must be finite.
 func DateString(tv float64, tz TimeZone) string {
 	var buf [32]byte
 	return string(appendDate(buf[:0], LocalTime(tv, tz)))
@@ -158,7 +158,7 @@ func TimeString(tv, offset float64, name string) string {
 	return string(appendTimeZone(b, offset, name))
 }
 
-// UTCString returns the result of Date.prototype.toUTCString for the time value tv, which must not be NaN.
+// UTCString returns the result of Date.prototype.toUTCString for the time value tv, which must be finite.
 func UTCString(tv float64) string {
 	var buf [40]byte
 	return string(AppendUTCString(buf[:0], tv))
@@ -221,13 +221,13 @@ func AppendISOString(b []byte, tv float64) []byte {
 	return append(b, 'Z')
 }
 
-// LocaleString returns the result of Date.prototype.toLocaleString for the time value tv, which must not be NaN.
+// LocaleString returns the result of Date.prototype.toLocaleString for the time value tv, which must be finite.
 // The format is fixed: month/day/year, hour:minute:second and AM or PM, in local time.
 func LocaleString(tv float64, tz TimeZone) string {
 	return LocaleDateString(tv, tz) + ", " + LocaleTimeString(tv, tz)
 }
 
-// LocaleDateString returns the result of Date.prototype.toLocaleDateString for the time value tv, which must not be NaN.
+// LocaleDateString returns the result of Date.prototype.toLocaleDateString for the time value tv, which must be finite.
 func LocaleDateString(tv float64, tz TimeZone) string {
 	t := LocalTime(tv, tz)
 	year, month, date := CalendarFromTime(t)
@@ -240,7 +240,7 @@ func LocaleDateString(tv float64, tz TimeZone) string {
 	return b.String()
 }
 
-// LocaleTimeString returns the result of Date.prototype.toLocaleTimeString for the time value tv, which must not be NaN.
+// LocaleTimeString returns the result of Date.prototype.toLocaleTimeString for the time value tv, which must be finite.
 func LocaleTimeString(tv float64, tz TimeZone) string {
 	t := LocalTime(tv, tz)
 	h := HourFromTime(t)

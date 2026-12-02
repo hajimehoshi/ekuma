@@ -178,7 +178,8 @@ func (r Raw) Slot(i int) Value {
 	return *r.o.slotAt(i)
 }
 
-// SlotRef returns a pointer to the slot i, which the caller must not store to.
+// SlotRef returns a pointer to the slot i, which the caller may update in place only when the
+// slot is known to hold a writable own data property.
 func (r Raw) SlotRef(i int) *Value {
 	return r.o.slotAt(i)
 }

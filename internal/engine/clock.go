@@ -38,8 +38,6 @@ func (ag *agent) HasCustomClock() bool {
 	return ag.HasHostClock
 }
 
-// The limits of the current time: the limits of time values, and of epoch nanoseconds of
-// Temporal.Instant.
 // Now returns the current time of the clock, clamped to the range of time values. It
 // implements HostSystemUTCEpochNanoseconds.
 func (ag *agent) Now() time.Time {

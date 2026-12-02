@@ -97,7 +97,8 @@ func (c *PropCache) EntryPoly(s *Shape) *CacheEntry {
 }
 
 // namedReads holds the locations of properties read at a site with several receiver shapes.
-// Its entries do not keep the shapes, their prototypes or their property values alive.
+// Shapes does not keep shapes, their prototypes or their property values alive; Poly holds up
+// to four strong CacheEntry records for the fast path.
 type namedReads struct {
 	Poly   *[4]CacheEntry
 	Space  *Space

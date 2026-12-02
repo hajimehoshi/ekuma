@@ -358,8 +358,8 @@ func (n *Node[M]) starTable() map[string]Resolution[M] {
 		}
 	}
 
-	// provided holds, for each module whose star exports refer to it and that a module still
-	// needs, the resolutions of the names that it provides to them.
+	// provided holds, for each module that another module's star exports refer to and still
+	// need, the resolutions of the names that it provides to them.
 	provided := map[*Node[M]]map[string]Resolution[M]{}
 	for _, node := range post {
 		var t map[string]Resolution[M]

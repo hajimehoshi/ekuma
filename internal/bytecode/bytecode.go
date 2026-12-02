@@ -37,7 +37,9 @@ type Opcode uint8
 //   - Some instructions work together with the next instruction. [OpResolveGlobal] and
 //     [OpCopyPropToGlobal] may run a following [OpGetProp]. [OpGetPropChain] may run the
 //     next named read and [OpGetMethod] may run the following [OpCall]. [OpIncGetIndex] and
-//     [OpPostIncGetIndex] may run the following [OpGetIndex]. [OpIterNextPair]
+//     [OpPostIncGetIndex] may run the following [OpGetIndex]. [OpMulAdd] may run the
+//     following [OpAdd], and [OpGetPropAdd] may run the following [OpAdd], [OpAddK], [OpInc]
+//     or [OpDec] and its following [OpSetProp] or [OpSetPropStrict]. [OpIterNextPair]
 //     may supply the value of the following [OpIterNext]. [OpRegExpArg] and [OpSpreadArgs]
 //     prepare the call that follows them.
 const (
@@ -280,7 +282,7 @@ const (
 	OpGenFinally          // enter a finally handler with the exception in a+1: a = 1 for a throw, or a = b and a+1 = the returned value for a generator return
 
 	// Literals.
-	OpNewObject       // a = {}, with room for c properties
+	OpNewObject       // a = {}, with room for c properties; the flag b reserves inline indexed storage
 	OpNewArray        // a = [], with room for c elements
 	OpNewArrayK       // a = a new array of the c constants from Consts[b] on
 	OpArrayPush       // append b to the array a
@@ -360,7 +362,7 @@ const (
 	OpPrependK // a = Consts[b] + a, where Consts[b] is a string. c = 1 disables in-place growth
 
 	OpMulAdd     // like [OpMul], followed by an [OpAdd] whose only use of the temporary a is one operand
-	OpGetPropAdd // like [OpGetProp], followed by an [OpAdd] and an [OpSetProp] or [OpSetPropStrict] on b, which it may run too
+	OpGetPropAdd // like [OpGetProp], followed by an [OpAdd], [OpAddK], [OpInc] or [OpDec] and an [OpSetProp] or [OpSetPropStrict] on b, which it may run too
 
 	// Others.
 	OpExtra // the operands of the instruction before it that do not fit in it; it is never executed
@@ -468,7 +470,7 @@ const (
 	FlagAccumulate InstrFlags = 1 << iota
 
 	// FlagDiscard says that the result register of an OpCall, OpCallUndef, or OpCallCall
-	// is never read after the call.
+	// with a == b is never read after the call.
 	FlagDiscard
 )
 

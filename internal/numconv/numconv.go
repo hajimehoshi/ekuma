@@ -392,13 +392,14 @@ func ToUint32(f float64) uint32 {
 	return toUint32Slow(f)
 }
 
-// InInt64Range reports whether int64(f) is f rounded toward zero. Then ToInt32(f) is
-// int32(int64(f)) and ToUint32(f) is uint32(int64(f)).
+// InInt64Range reports whether f is in the symmetric open range (-2**63, 2**63), excluding
+// -2**63. When true, int64(f) is f rounded toward zero, ToInt32(f) is int32(int64(f)), and
+// ToUint32(f) is uint32(int64(f)).
 func InInt64Range(f float64) bool {
 	return math.Abs(f) < 1<<63
 }
 
-// TruncInt64 converts f toward zero to an int64 when f is in the int64 range.
+// TruncInt64 converts f toward zero to an int64 when f is in (-2**63, 2**63), excluding -2**63.
 // On arm64, raw int64(f) saturates values >= 2**63 to math.MaxInt64, which converts back
 // to 2**63; callers should use TruncInt64 or ExactInt64 instead of raw int64(f).
 func TruncInt64(f float64) (int64, bool) {
