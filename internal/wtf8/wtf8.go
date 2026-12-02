@@ -386,19 +386,24 @@ func IsWellFormed(s String) bool {
 
 // ToValidUTF8 returns s with every lone surrogate replaced by U+FFFD.
 func ToValidUTF8(s String) string {
-	if IsWellFormed(s) {
+	i := loneSurrogateIndex(s)
+	if i == len(s) {
 		return string(s)
 	}
 	var sb strings.Builder
 	sb.Grow(len(s))
-	for i := 0; i < len(s); {
-		if s[i] == 0xED && i+2 < len(s) && s[i+1] >= 0xA0 {
-			sb.WriteRune(ReplacementChar)
-			i += 3
-			continue
+	for {
+		sb.WriteString(string(s[:i]))
+		sb.WriteString("\uFFFD")
+		s = s[i+3:]
+		if len(s) == 0 {
+			break
 		}
-		sb.WriteByte(s[i])
-		i++
+		i = loneSurrogateIndex(s)
+		if i == len(s) {
+			sb.WriteString(string(s))
+			break
+		}
 	}
 	return sb.String()
 }

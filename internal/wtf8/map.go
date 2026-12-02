@@ -42,7 +42,7 @@ func loneSurrogateIndex(s String) int {
 			return len(s)
 		}
 		i += j
-		if i+1 < len(s) && s[i+1] >= 0xA0 {
+		if i+2 < len(s) && s[i+1] >= 0xA0 {
 			return i
 		}
 		i++

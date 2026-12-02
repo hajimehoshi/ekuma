@@ -6,6 +6,7 @@ package wtf8_test
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"testing"
 	"unicode/utf16"
 
@@ -275,5 +276,38 @@ func TestLimitedBuffer(t *testing.T) {
 	}
 	if got := b3.String(); got != "😀" {
 		t.Errorf("got %q, want %q", got, "😀")
+	}
+}
+
+func TestToValidUTF8Runs(t *testing.T) {
+	hi := wtf8.String("\xed\xa0\x80")
+	lo := wtf8.String("\xed\xb0\x80")
+	// Hangul '한' (U+D55C) starts with 0xED 0x95 (valid UTF-8, not a surrogate).
+	hangul := wtf8.String("한")
+	cases := []struct {
+		in   wtf8.String
+		want string
+	}{
+		{"plain ascii", "plain ascii"},
+		{hangul + "ok", "한ok"},
+		{hi, "\uFFFD"},
+		{hi + "abc" + lo, "\uFFFDabc\uFFFD"},
+		{"prefix" + hangul + hi + "mid" + lo + "suffix", "prefix한\uFFFDmid\uFFFDsuffix"},
+		{lo + hi, "\uFFFD\uFFFD"},
+	}
+	for _, tc := range cases {
+		if got := wtf8.ToValidUTF8(tc.in); got != tc.want {
+			t.Errorf("ToValidUTF8(%x) = %q, want %q", string(tc.in), got, tc.want)
+		}
+	}
+}
+
+func BenchmarkToValidUTF8(b *testing.B) {
+	s := wtf8.String(strings.Repeat("hello world ", 1000) + "\xed\xa0\x80" + strings.Repeat("tail ", 100))
+	b.ReportAllocs()
+	for b.Loop() {
+		if got := wtf8.ToValidUTF8(s); len(got) != len(s) {
+			b.Fatalf("len = %d, want %d", len(got), len(s))
+		}
 	}
 }
