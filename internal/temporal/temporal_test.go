@@ -500,3 +500,36 @@ func TestParsePolled(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkTemporalFormat(b *testing.B) {
+	dt := temporal.ISODateTime{
+		Date: temporal.ISODate{Year: 2024, Month: 7, Day: 15},
+		Time: temporal.Time{Hour: 14, Minute: 30, Second: 45, Millisecond: 123, Microsecond: 456, Nanosecond: 789},
+	}
+	epochNs := temporal.Mul64(1721053845123, 1e6)
+	dur := &temporal.Duration{Years: 1, Months: 2, Days: 3, Hours: 4, Minutes: 5, Seconds: 6, Milliseconds: 700}
+	b.Run("ISODateTime", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = temporal.ISODateTimeToString(dt, "iso8601", temporal.PrecisionAuto, temporal.ShowCalendarAuto)
+		}
+	})
+	b.Run("Instant", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = temporal.TemporalInstantToString(epochNs, nil, temporal.PrecisionAuto)
+		}
+	})
+	b.Run("ZonedDateTime", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = temporal.TemporalZonedDateTimeToString(epochNs, temporal.UTC, "iso8601", temporal.PrecisionAuto, temporal.ShowCalendarAuto, temporal.ShowTimeZoneAuto, true)
+		}
+	})
+	b.Run("Duration", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = temporal.TemporalDurationToString(dur, temporal.PrecisionAuto)
+		}
+	})
+}

@@ -6,74 +6,145 @@ package temporal
 import (
 	"math"
 	"strconv"
-	"strings"
 )
 
-// pad returns n in decimal with at least width digits.
-func pad(n int64, width int) string {
-	s := strconv.FormatInt(n, 10)
-	if len(s) < width {
-		s = strings.Repeat("0", width-len(s)) + s
+const digitPairs = "00010203040506070809" +
+	"10111213141516171819" +
+	"20212223242526272829" +
+	"30313233343536373839" +
+	"40414243444546474849" +
+	"50515253545556575859" +
+	"60616263646566676869" +
+	"70717273747576777879" +
+	"80818283848586878889" +
+	"90919293949596979899"
+
+func appendPad(b []byte, n int64, width int) []byte {
+	var tmp [24]byte
+	s := strconv.AppendInt(tmp[:0], n, 10)
+	for i := len(s); i < width; i++ {
+		b = append(b, '0')
 	}
-	return s
+	return append(b, s...)
+}
+
+func append2(b []byte, n int) []byte {
+	if n >= 0 && n < 100 {
+		return append(b, digitPairs[2*n:2*n+2]...)
+	}
+	return appendPad(b, int64(n), 2)
+}
+
+func append3(b []byte, n int) []byte {
+	return append2(append(b, byte('0'+n/100)), n%100)
+}
+
+func append4(b []byte, n int) []byte {
+	return append2(append2(b, n/100), n%100)
+}
+
+func append6(b []byte, n int) []byte {
+	return append4(append2(b, n/10000), n%10000)
+}
+
+func appendISOYear(b []byte, y int) []byte {
+	if y >= 0 && y <= 9999 {
+		return append4(b, y)
+	}
+	if y < 0 {
+		b = append(b, '-')
+		y = -y
+	} else {
+		b = append(b, '+')
+	}
+	if y < 1000000 {
+		return append6(b, y)
+	}
+	return appendPad(b, int64(y), 6)
 }
 
 // PadISOYear implements PadISOYear.
 func PadISOYear(y int) string {
-	if y >= 0 && y <= 9999 {
-		return pad(int64(y), 4)
+	var buf [16]byte
+	return string(appendISOYear(buf[:0], y))
+}
+
+func appendFractionalSeconds(b []byte, subSecondNanoseconds int64, precision Precision) []byte {
+	if precision == PrecisionAuto {
+		if subSecondNanoseconds == 0 {
+			return b
+		}
+	} else if precision == 0 {
+		return b
 	}
-	sign := "+"
-	if y < 0 {
-		sign = "-"
-		y = -y
+	var frac [9]byte
+	hi := int(subSecondNanoseconds / 1000000)
+	rem := int(subSecondNanoseconds % 1000000)
+	f := append3(append3(append3(frac[:0], hi), rem/1000), rem%1000)
+	end := int(precision)
+	if precision == PrecisionAuto {
+		end = 9
+		for end > 0 && f[end-1] == '0' {
+			end--
+		}
 	}
-	return sign + pad(int64(y), 6)
+	b = append(b, '.')
+	return append(b, f[:end]...)
 }
 
 // FormatFractionalSeconds implements FormatFractionalSeconds.
 func FormatFractionalSeconds(subSecondNanoseconds int64, precision Precision) string {
-	if precision == PrecisionAuto {
-		if subSecondNanoseconds == 0 {
-			return ""
-		}
-		return "." + strings.TrimRight(pad(subSecondNanoseconds, 9), "0")
-	}
-	if precision == 0 {
+	if precision == 0 || (precision == PrecisionAuto && subSecondNanoseconds == 0) {
 		return ""
 	}
-	return "." + pad(subSecondNanoseconds, 9)[:precision]
+	var buf [16]byte
+	return string(appendFractionalSeconds(buf[:0], subSecondNanoseconds, precision))
+}
+
+func appendTimeString(b []byte, hour, minute, second int, subSecondNanoseconds int64, precision Precision, unseparated bool) []byte {
+	b = append2(b, hour)
+	if !unseparated {
+		b = append(b, ':')
+	}
+	b = append2(b, minute)
+	if precision == PrecisionMinute {
+		return b
+	}
+	if !unseparated {
+		b = append(b, ':')
+	}
+	b = append2(b, second)
+	return appendFractionalSeconds(b, subSecondNanoseconds, precision)
 }
 
 // FormatTimeString implements FormatTimeString. unseparated selects the style without colons.
 func FormatTimeString(hour, minute, second int, subSecondNanoseconds int64, precision Precision, unseparated bool) string {
-	sep := ":"
-	if unseparated {
-		sep = ""
+	var buf [32]byte
+	return string(appendTimeString(buf[:0], hour, minute, second, subSecondNanoseconds, precision, unseparated))
+}
+
+func appendOffsetTimeZoneIdentifier(b []byte, offsetMinutes int, unseparated bool) []byte {
+	if offsetMinutes < 0 {
+		b = append(b, '-')
+		offsetMinutes = -offsetMinutes
+	} else {
+		b = append(b, '+')
 	}
-	s := pad(int64(hour), 2) + sep + pad(int64(minute), 2)
-	if precision == PrecisionMinute {
-		return s
-	}
-	return s + sep + pad(int64(second), 2) + FormatFractionalSeconds(subSecondNanoseconds, precision)
+	return appendTimeString(b, offsetMinutes/60, offsetMinutes%60, 0, 0, PrecisionMinute, unseparated)
 }
 
 // FormatOffsetTimeZoneIdentifier implements FormatOffsetTimeZoneIdentifier.
 func FormatOffsetTimeZoneIdentifier(offsetMinutes int, unseparated bool) string {
-	sign := "+"
-	if offsetMinutes < 0 {
-		sign = "-"
-		offsetMinutes = -offsetMinutes
-	}
-	return sign + FormatTimeString(offsetMinutes/60, offsetMinutes%60, 0, 0, PrecisionMinute, unseparated)
+	var buf [16]byte
+	return string(appendOffsetTimeZoneIdentifier(buf[:0], offsetMinutes, unseparated))
 }
 
-// FormatUTCOffsetNanoseconds implements FormatUTCOffsetNanoseconds.
-func FormatUTCOffsetNanoseconds(offsetNs int64) string {
-	sign := "+"
+func appendUTCOffsetNanoseconds(b []byte, offsetNs int64) []byte {
 	if offsetNs < 0 {
-		sign = "-"
+		b = append(b, '-')
 		offsetNs = -offsetNs
+	} else {
+		b = append(b, '+')
 	}
 	hour := offsetNs / NsPerHour
 	minute := offsetNs / NsPerMinute % 60
@@ -83,64 +154,115 @@ func FormatUTCOffsetNanoseconds(offsetNs int64) string {
 	if second == 0 && sub == 0 {
 		precision = PrecisionMinute
 	}
-	return sign + FormatTimeString(int(hour), int(minute), int(second), sub, precision, false)
+	return appendTimeString(b, int(hour), int(minute), int(second), sub, precision, false)
+}
+
+// FormatUTCOffsetNanoseconds implements FormatUTCOffsetNanoseconds.
+func FormatUTCOffsetNanoseconds(offsetNs int64) string {
+	var buf [32]byte
+	return string(appendUTCOffsetNanoseconds(buf[:0], offsetNs))
+}
+
+func appendDateTimeUTCOffsetRounded(b []byte, offsetNs int64) []byte {
+	offsetNs = RoundNumberToIncrement(offsetNs, NsPerMinute, RoundHalfExpand)
+	return appendOffsetTimeZoneIdentifier(b, int(offsetNs/NsPerMinute), false)
 }
 
 // FormatDateTimeUTCOffsetRounded implements FormatDateTimeUTCOffsetRounded.
 func FormatDateTimeUTCOffsetRounded(offsetNs int64) string {
-	offsetNs = RoundNumberToIncrement(offsetNs, NsPerMinute, RoundHalfExpand)
-	return FormatOffsetTimeZoneIdentifier(int(offsetNs/NsPerMinute), false)
+	var buf [16]byte
+	return string(appendDateTimeUTCOffsetRounded(buf[:0], offsetNs))
+}
+
+func appendCalendarAnnotation(b []byte, id string, show ShowCalendar) []byte {
+	switch {
+	case show == ShowCalendarNever:
+		return b
+	case show == ShowCalendarAuto && id == "iso8601":
+		return b
+	case show == ShowCalendarCritical:
+		b = append(b, "[!u-ca="...)
+	default:
+		b = append(b, "[u-ca="...)
+	}
+	b = append(b, id...)
+	return append(b, ']')
 }
 
 // FormatCalendarAnnotation implements FormatCalendarAnnotation.
 func FormatCalendarAnnotation(id string, show ShowCalendar) string {
-	switch {
-	case show == ShowCalendarNever:
+	if show == ShowCalendarNever || (show == ShowCalendarAuto && id == "iso8601") {
 		return ""
-	case show == ShowCalendarAuto && id == "iso8601":
-		return ""
-	case show == ShowCalendarCritical:
-		return "[!u-ca=" + id + "]"
 	}
-	return "[u-ca=" + id + "]"
+	var buf [32]byte
+	return string(appendCalendarAnnotation(buf[:0], id, show))
+}
+
+func appendISODate(b []byte, d ISODate) []byte {
+	b = appendISOYear(b, d.Year)
+	b = append(b, '-')
+	b = append2(b, d.Month)
+	b = append(b, '-')
+	return append2(b, d.Day)
 }
 
 // ISODateString returns d as YYYY-MM-DD.
 func ISODateString(d ISODate) string {
-	return PadISOYear(d.Year) + "-" + pad(int64(d.Month), 2) + "-" + pad(int64(d.Day), 2)
+	var buf [16]byte
+	return string(appendISODate(buf[:0], d))
 }
 
 // TemporalDateToString implements TemporalDateToString.
 func TemporalDateToString(d ISODate, calendar string, show ShowCalendar) string {
-	return ISODateString(d) + FormatCalendarAnnotation(calendar, show)
+	var buf [64]byte
+	b := appendISODate(buf[:0], d)
+	return string(appendCalendarAnnotation(b, calendar, show))
 }
 
 // TimeRecordToString implements TimeRecordToString.
 func TimeRecordToString(t Time, precision Precision) string {
-	return FormatTimeString(t.Hour, t.Minute, t.Second, int64(t.SubSecondNanoseconds()), precision, false)
+	var buf [32]byte
+	return string(appendTimeString(buf[:0], t.Hour, t.Minute, t.Second, int64(t.SubSecondNanoseconds()), precision, false))
+}
+
+func appendISODateTime(b []byte, dt ISODateTime, calendar string, precision Precision, show ShowCalendar) []byte {
+	b = appendISODate(b, dt.Date)
+	b = append(b, 'T')
+	b = appendTimeString(b, dt.Time.Hour, dt.Time.Minute, dt.Time.Second, int64(dt.Time.SubSecondNanoseconds()), precision, false)
+	return appendCalendarAnnotation(b, calendar, show)
 }
 
 // ISODateTimeToString implements ISODateTimeToString.
 func ISODateTimeToString(dt ISODateTime, calendar string, precision Precision, show ShowCalendar) string {
-	return ISODateString(dt.Date) + "T" + TimeRecordToString(dt.Time, precision) + FormatCalendarAnnotation(calendar, show)
+	var buf [64]byte
+	return string(appendISODateTime(buf[:0], dt, calendar, precision, show))
 }
 
 // TemporalYearMonthToString implements TemporalYearMonthToString.
 func TemporalYearMonthToString(d ISODate, calendar string, show ShowCalendar) string {
-	s := PadISOYear(d.Year) + "-" + pad(int64(d.Month), 2)
+	var buf [64]byte
+	b := appendISOYear(buf[:0], d.Year)
+	b = append(b, '-')
+	b = append2(b, d.Month)
 	if show == ShowCalendarAlways || show == ShowCalendarCritical || calendar != "iso8601" {
-		s += "-" + pad(int64(d.Day), 2)
+		b = append(b, '-')
+		b = append2(b, d.Day)
 	}
-	return s + FormatCalendarAnnotation(calendar, show)
+	return string(appendCalendarAnnotation(b, calendar, show))
 }
 
 // TemporalMonthDayToString implements TemporalMonthDayToString.
 func TemporalMonthDayToString(d ISODate, calendar string, show ShowCalendar) string {
-	s := pad(int64(d.Month), 2) + "-" + pad(int64(d.Day), 2)
+	var buf [64]byte
+	b := buf[:0]
 	if show == ShowCalendarAlways || show == ShowCalendarCritical || calendar != "iso8601" {
-		s = PadISOYear(d.Year) + "-" + s
+		b = appendISOYear(b, d.Year)
+		b = append(b, '-')
 	}
-	return s + FormatCalendarAnnotation(calendar, show)
+	b = append2(b, d.Month)
+	b = append(b, '-')
+	b = append2(b, d.Day)
+	return string(appendCalendarAnnotation(b, calendar, show))
 }
 
 // TemporalInstantToString implements TemporalInstantToString. A nil tz stands for undefined.
@@ -150,11 +272,12 @@ func TemporalInstantToString(epochNs Int128, tz *TimeZone, precision Precision) 
 		out = *tz
 	}
 	dt := out.ISODateTimeFor(epochNs)
-	s := ISODateTimeToString(dt, "iso8601", precision, ShowCalendarNever)
+	var buf [64]byte
+	b := appendISODateTime(buf[:0], dt, "iso8601", precision, ShowCalendarNever)
 	if tz == nil {
-		return s + "Z"
+		return string(append(b, 'Z'))
 	}
-	return s + FormatDateTimeUTCOffsetRounded(out.OffsetNanosecondsFor(epochNs))
+	return string(appendDateTimeUTCOffsetRounded(b, out.OffsetNanosecondsFor(epochNs)))
 }
 
 // TemporalZonedDateTimeToString implements TemporalZonedDateTimeToString for an epochNs that
@@ -162,59 +285,75 @@ func TemporalInstantToString(epochNs Int128, tz *TimeZone, precision Precision) 
 func TemporalZonedDateTimeToString(epochNs Int128, tz TimeZone, calendar string, precision Precision, showCalendar ShowCalendar, showTimeZone ShowTimeZone, showOffset bool) string {
 	offsetNs := tz.OffsetNanosecondsFor(epochNs)
 	dt := ISODateTimeFromEpochNanoseconds(epochNs.Add(I128(offsetNs)))
-	s := ISODateTimeToString(dt, "iso8601", precision, ShowCalendarNever)
+	var buf [64]byte
+	b := appendISODateTime(buf[:0], dt, "iso8601", precision, ShowCalendarNever)
 	if showOffset {
-		s += FormatDateTimeUTCOffsetRounded(offsetNs)
+		b = appendDateTimeUTCOffsetRounded(b, offsetNs)
 	}
 	switch showTimeZone {
 	case ShowTimeZoneAuto:
-		s += "[" + tz.ID() + "]"
+		b = append(b, '[')
+		b = append(b, tz.ID()...)
+		b = append(b, ']')
 	case ShowTimeZoneCritical:
-		s += "[!" + tz.ID() + "]"
+		b = append(b, "[!"...)
+		b = append(b, tz.ID()...)
+		b = append(b, ']')
 	}
-	return s + FormatCalendarAnnotation(calendar, showCalendar)
+	return string(appendCalendarAnnotation(b, calendar, showCalendar))
 }
 
-// formatDecimal returns the integral Number f, f ≥ 0, in decimal without an exponent.
-func formatDecimal(f float64) string {
+// formatDecimal appends the integral Number f, f ≥ 0, in decimal without an exponent.
+func formatDecimal(b []byte, f float64) []byte {
 	if f < 1<<62 {
-		return strconv.FormatInt(int64(f), 10)
+		return strconv.AppendInt(b, int64(f), 10)
 	}
 	if f >= 1<<126 {
-		return strconv.FormatFloat(f, 'f', 0, 64)
+		return strconv.AppendFloat(b, f, 'f', 0, 64)
 	}
-	return int128FromFloat(f).String()
+	return append(b, int128FromFloat(f).String()...)
 }
 
 // TemporalDurationToString implements TemporalDurationToString.
 func TemporalDurationToString(d *Duration, precision Precision) string {
-	sign := DurationSign(d)
-	var date, tm strings.Builder
-	for _, p := range []struct {
-		v float64
-		c string
-	}{{d.Years, "Y"}, {d.Months, "M"}, {d.Weeks, "W"}, {d.Days, "D"}} {
-		if p.v != 0 {
-			date.WriteString(formatDecimal(math.Abs(p.v)) + p.c)
-		}
+	var buf [64]byte
+	b := buf[:0]
+	if DurationSign(d) < 0 {
+		b = append(b, '-')
 	}
-	if d.Hours != 0 {
-		tm.WriteString(formatDecimal(math.Abs(d.Hours)) + "H")
+	b = append(b, 'P')
+	if d.Years != 0 {
+		b = append(formatDecimal(b, math.Abs(d.Years)), 'Y')
 	}
-	if d.Minutes != 0 {
-		tm.WriteString(formatDecimal(math.Abs(d.Minutes)) + "M")
+	if d.Months != 0 {
+		b = append(formatDecimal(b, math.Abs(d.Months)), 'M')
+	}
+	if d.Weeks != 0 {
+		b = append(formatDecimal(b, math.Abs(d.Weeks)), 'W')
+	}
+	if d.Days != 0 {
+		b = append(formatDecimal(b, math.Abs(d.Days)), 'D')
 	}
 	secs := TimeDurationFromComponents(0, 0, d.Seconds, d.Milliseconds, d.Microseconds, d.Nanoseconds)
-	if !secs.IsZero() || DefaultTemporalLargestUnit(d) >= UnitSecond || precision != PrecisionAuto {
-		q, r := secs.Abs().QuoRemInt64(NsPerSecond)
-		tm.WriteString(q.String() + FormatFractionalSeconds(r, precision) + "S")
+	showSecs := !secs.IsZero() || DefaultTemporalLargestUnit(d) >= UnitSecond || precision != PrecisionAuto
+	if d.Hours != 0 || d.Minutes != 0 || showSecs {
+		b = append(b, 'T')
+		if d.Hours != 0 {
+			b = append(formatDecimal(b, math.Abs(d.Hours)), 'H')
+		}
+		if d.Minutes != 0 {
+			b = append(formatDecimal(b, math.Abs(d.Minutes)), 'M')
+		}
+		if showSecs {
+			q, r := secs.Abs().QuoRemInt64(NsPerSecond)
+			if q64, ok := q.Int64(); ok {
+				b = strconv.AppendInt(b, q64, 10)
+			} else {
+				b = append(b, q.String()...)
+			}
+			b = appendFractionalSeconds(b, r, precision)
+			b = append(b, 'S')
+		}
 	}
-	s := "P" + date.String()
-	if sign < 0 {
-		s = "-" + s
-	}
-	if tm.Len() > 0 {
-		s += "T" + tm.String()
-	}
-	return s
+	return string(b)
 }

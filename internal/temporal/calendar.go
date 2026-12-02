@@ -247,11 +247,12 @@ func ParseMonthCode(s string) (int, bool, error) {
 
 // CreateMonthCode implements CreateMonthCode.
 func CreateMonthCode(n int, leap bool) string {
-	s := "M" + pad(int64(n), 2)
+	var buf [8]byte
+	b := append2(append(buf[:0], 'M'), n)
 	if leap {
-		s += "L"
+		b = append(b, 'L')
 	}
-	return s
+	return string(b)
 }
 
 // CalendarResolveFields implements CalendarResolveFields.
