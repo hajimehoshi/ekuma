@@ -245,6 +245,47 @@ func TestClockSystemTimeZone(t *testing.T) {
 	}
 }
 
+func TestExplicitTimeZoneDoesNotReadClock(t *testing.T) {
+	var vm ekuma.VM
+	vm.SetTimeZone(time.FixedZone("", 3600))
+	var reads int
+	vm.SetClock(func() time.Time {
+		reads++
+		return time.Unix(0, 0)
+	})
+	for _, tc := range []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "Intl.DateTimeFormat",
+			src:  `new Intl.DateTimeFormat("en", {timeZone: "UTC"}).resolvedOptions().timeZone`,
+			want: "UTC",
+		},
+		{
+			name: "Temporal.ZonedDateTime",
+			src:  `new Temporal.ZonedDateTime(0n, "Europe/Berlin").timeZoneId`,
+			want: "Europe/Berlin",
+		},
+		{
+			name: "Temporal.Instant.prototype.toZonedDateTimeISO",
+			src:  `new Temporal.Instant(0n).toZonedDateTimeISO("Europe/Berlin").timeZoneId`,
+			want: "Europe/Berlin",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads = 0
+			if got := run(t, &vm, tc.src); got != tc.want {
+				t.Errorf("time zone: got %q, want %q", got, tc.want)
+			}
+			if reads != 0 {
+				t.Errorf("clock reads: got %d, want 0", reads)
+			}
+		})
+	}
+}
+
 // TestClockReads checks that Temporal.Now reads the clock once when the system time zone has
 // an identifier.
 func TestClockReads(t *testing.T) {

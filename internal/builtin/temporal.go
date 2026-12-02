@@ -369,11 +369,7 @@ func toTimeZone(cx *engine.ExecutionContext, v storage.Value) temporal.TimeZone 
 	}
 	name, off, isOff, err := temporal.ParseTemporalTimeZoneString(str, cx.Poll)
 	check(err)
-	var system temporal.TimeZone
-	if !isOff {
-		system = SystemTimeZone(cx)
-	}
-	return must(temporal.TimeZoneFromIdentifier(name, off, isOff, system))
+	return must(temporal.TimeZoneFromIdentifier(name, off, isOff))
 }
 
 // calendarOf returns the calendar of v when it is an object with a [[Calendar]] slot.

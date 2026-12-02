@@ -157,7 +157,7 @@ func TestISO8601DateTimeStyle(t *testing.T) {
 
 func zone(t testing.TB, id string) temporal.TimeZone {
 	t.Helper()
-	z, ok := temporal.GetAvailableNamedTimeZone(id, temporal.UTC)
+	z, ok := temporal.GetAvailableNamedTimeZone(id)
 	if !ok {
 		t.Fatalf("no time zone %s", id)
 	}

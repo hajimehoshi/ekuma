@@ -242,7 +242,7 @@ func datePatternOptions(id, skeleton, zone string) (string, map[string]any, stri
 func (s *formatFixture) checkSkeletonText(line int, loc string, opts map[string]any, skeleton string, instant time.Time, want string) {
 	s.t.Helper()
 	zone := opts["timeZone"].(string)
-	tz, ok := temporal.GetAvailableNamedTimeZone(zone, temporal.UTC)
+	tz, ok := temporal.GetAvailableNamedTimeZone(zone)
 	if !ok {
 		s.t.Fatalf("%s:%d: unknown time zone %q", s.path, line, zone)
 	}

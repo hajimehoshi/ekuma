@@ -78,17 +78,8 @@ func SystemTimeZone(tz datetime.TimeZone) (TimeZone, bool) {
 	if isOffset {
 		return OffsetTimeZone(offset), true
 	}
-	// A zone that the platform knows by the same name is the same zone. Any other name is not
-	// an available named time zone.
-	lid, primary, lz, ok := datetime.LoadZone(name)
-	if !ok {
-		return TimeZone{}, false
-	}
-	return TimeZone{
-		id:      lid,
-		primary: primary,
-		zone:    lz,
-	}, true
+	// Use the platform's rules for the host zone's identifier.
+	return GetAvailableNamedTimeZone(name)
 }
 
 // SystemOffsetTimeZone returns the time zone of the host tz that has no usable identifier: the
@@ -107,27 +98,21 @@ func SystemOffsetTimeZone(tz datetime.TimeZone, now float64) TimeZone {
 	return OffsetTimeZone(off / 60)
 }
 
-// TimeZoneFromIdentifier implements the part of ToTemporalTimeZoneIdentifier after the parse,
-// returning the time zone of a named or offset time zone identifier. system is the time zone
-// of the host, which is found by its identifier too.
-func TimeZoneFromIdentifier(name string, offsetMinutes int, isOffset bool, system TimeZone) (TimeZone, error) {
+// TimeZoneFromIdentifier returns the time zone of a parsed named or offset identifier.
+func TimeZoneFromIdentifier(name string, offsetMinutes int, isOffset bool) (TimeZone, error) {
 	if isOffset {
 		return OffsetTimeZone(offsetMinutes), nil
 	}
-	if z, ok := GetAvailableNamedTimeZone(name, system); ok {
+	if z, ok := GetAvailableNamedTimeZone(name); ok {
 		return z, nil
 	}
 	return TimeZone{}, rangeErrorf("unknown time zone %s", name)
 }
 
-// GetAvailableNamedTimeZone implements GetAvailableNamedTimeZoneIdentifier, returning the
-// time zone. system is the time zone of the host.
-func GetAvailableNamedTimeZone(name string, system TimeZone) (TimeZone, bool) {
-	switch {
-	case strings.EqualFold(name, "UTC"):
+// GetAvailableNamedTimeZone looks up an available named time zone by identifier.
+func GetAvailableNamedTimeZone(name string) (TimeZone, bool) {
+	if strings.EqualFold(name, "UTC") {
 		return UTC, true
-	case !system.isOffset && system.id != "" && strings.EqualFold(name, system.id):
-		return system, true
 	}
 	id, primary, z, ok := datetime.LoadZone(name)
 	if !ok {

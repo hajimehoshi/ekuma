@@ -240,7 +240,7 @@ func (s *zoneSuite) englishCentralTime() string {
 
 func (s *zoneSuite) fullDateTime(block intervalSource) {
 	const zone = "America/Los_Angeles"
-	tz, ok := temporal.GetAvailableNamedTimeZone(zone, temporal.UTC)
+	tz, ok := temporal.GetAvailableNamedTimeZone(zone)
 	if !ok {
 		s.t.Fatalf("%s:%d: unknown time zone %s", s.path, block.line, zone)
 	}

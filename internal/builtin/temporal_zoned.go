@@ -298,11 +298,7 @@ func zonedDateTimeConstructor(cx *engine.ExecutionContext, this storage.Value, a
 	id := requireString(cx, arg(args, 1), "time zone")
 	name, off, isOff, err := temporal.ParseTimeZoneIdentifier(id, cx.Poll)
 	check(err)
-	var system temporal.TimeZone
-	if !isOff && name != "UTC" {
-		system = SystemTimeZone(cx)
-	}
-	tz := must(temporal.TimeZoneFromIdentifier(name, off, isOff, system))
+	tz := must(temporal.TimeZoneFromIdentifier(name, off, isOff))
 	cal := temporal.ISO8601
 	if c := arg(args, 2); !c.IsUndefined() {
 		cal = must(temporal.CanonicalizeCalendar(requireString(cx, c, "calendar")))

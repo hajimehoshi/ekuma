@@ -398,7 +398,7 @@ func (z *zoneFormatter) genericNonLocation(id string, za zoneAt, long bool) stri
 	if golden == "" || golden == id {
 		return mzGeneric
 	}
-	gz, ok := temporal.GetAvailableNamedTimeZone(golden, temporal.UTC)
+	gz, ok := temporal.GetAvailableNamedTimeZone(golden)
 	if !ok {
 		return mzGeneric
 	}

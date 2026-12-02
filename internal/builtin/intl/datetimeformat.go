@@ -181,7 +181,7 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 		case isOffset:
 			dtf.tz = temporal.OffsetTimeZone(offset)
 		default:
-			z, ok := temporal.GetAvailableNamedTimeZone(id, builtin.SystemTimeZone(cx))
+			z, ok := temporal.GetAvailableNamedTimeZone(id)
 			if !ok {
 				cx.ThrowRangeError("invalid time zone: " + cx.DisplayString(cx.NewString(wtf8.String(name))))
 			}
