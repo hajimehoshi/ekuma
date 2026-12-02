@@ -183,7 +183,7 @@ func HourCyclesOf(t Tag) []string {
 
 // NumberingSystemOf returns the default numbering system of the available locale s.
 func NumberingSystemOf(s string) string {
-	if v, ok := cldr.DefaultNumberingSystems.Lookup(s); ok {
+	if v, ok := cldr.DefaultNumberingSystems.Lookup(DataLocale(s)); ok {
 		return v
 	}
 	return "latn"

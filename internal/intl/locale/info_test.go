@@ -54,9 +54,41 @@ func TestNumberingSystemOf(t *testing.T) {
 			locale: "bn-IN",
 			want:   "latn",
 		},
+		{
+			// Scriptless available locales map through DataLocale to their CLDR data locale.
+			locale: "pa-PK",
+			want:   "arabext",
+		},
+		{
+			locale: "ks-IN",
+			want:   "arabext",
+		},
+		{
+			locale: "mni-IN",
+			want:   "beng",
+		},
+		{
+			locale: "sat-IN",
+			want:   "olck",
+		},
+		{
+			locale: "sd-PK",
+			want:   "arab",
+		},
+		{
+			locale: "uz-AF",
+			want:   "arabext",
+		},
 	} {
 		if got := locale.NumberingSystemOf(tc.locale); got != tc.want {
 			t.Errorf("NumberingSystemOf(%q): got %q, want %q", tc.locale, got, tc.want)
+		}
+		tag, ok := locale.Parse(tc.locale)
+		if !ok {
+			t.Fatalf("Parse(%q) failed", tc.locale)
+		}
+		if got := locale.NumberingSystemsOf(tag.Canonicalize()); !slices.Equal(got, []string{tc.want}) {
+			t.Errorf("NumberingSystemsOf(%q): got %q, want [%q]", tc.locale, got, tc.want)
 		}
 	}
 }

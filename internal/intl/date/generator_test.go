@@ -64,6 +64,21 @@ func TestGeneratorForConcurrency(t *testing.T) {
 	}
 }
 
+func TestAllowedHoursUndLanguage(t *testing.T) {
+	// "und-IN" maximizes to "hi-IN", so allowedHours should resolve the same
+	// language-region entry as "hi-IN".
+	wantAllowed, wantPref := allowedHours(parseLocale("hi-IN"))
+	gotAllowed, gotPref := allowedHours(parseLocale("und-IN"))
+	if gotPref != wantPref || len(gotAllowed) != len(wantAllowed) {
+		t.Fatalf("allowedHours(und-IN) = (%v, %q), want (%v, %q)", gotAllowed, gotPref, wantAllowed, wantPref)
+	}
+	for i := range wantAllowed {
+		if gotAllowed[i] != wantAllowed[i] {
+			t.Errorf("allowedHours(und-IN)[%d] = %q, want %q", i, gotAllowed[i], wantAllowed[i])
+		}
+	}
+}
+
 func BenchmarkNewGenerator(b *testing.B) {
 	t := parseLocale("en-US")
 	b.ReportAllocs()

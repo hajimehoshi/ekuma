@@ -851,19 +851,21 @@ func (c complexCandidates) find(want []rune) int {
 }
 
 // matchComplex matches the tailored strings es at rs[i]. Prefixed strings come first, the
-// one with the longest prefix winning.
+// one with the longest prefix (and then the longest rest) winning.
 func matchComplex(es *complexEntries, rs []rune, i int, matchedBuf *[]rune) ([]ce, int, []rune) {
 	bestPrefix := -1
+	bestRest := -1
 	var best *complexEntry
 	for k := range es.prefixed {
 		e := &es.prefixed[k]
-		if len(e.prefix) <= bestPrefix || len(e.prefix) > i {
+		if len(e.prefix) < bestPrefix || (len(e.prefix) == bestPrefix && len(e.rest) <= bestRest) || len(e.prefix) > i {
 			continue
 		}
 		if !slices.Equal(rs[i-len(e.prefix):i], e.prefix) || i+1+len(e.rest) > len(rs) || !slices.Equal(rs[i+1:i+1+len(e.rest)], e.rest) {
 			continue
 		}
 		bestPrefix = len(e.prefix)
+		bestRest = len(e.rest)
 		best = e
 	}
 	if best != nil {

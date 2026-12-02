@@ -171,7 +171,7 @@ func (d *localeData) numberSymbol(nu, key string) string {
 func allowedHours(t locale.Tag) (allowed []string, preferred byte) {
 	lang := t.Language
 	r := t.EffectiveRegion()
-	if t.Language == "" || t.Region == "" {
+	if t.Language == "" || t.Language == "und" || t.Region == "" {
 		if max, ok := locale.AddLikelySubtags(t.LanguageID); ok {
 			lang = max.Language
 		}
