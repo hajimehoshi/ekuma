@@ -112,8 +112,12 @@ func (cx *ExecutionContext) BuiltinTag(o *storage.Object) wtf8.String {
 	return "Object"
 }
 
-// objectTagStringsLimit bounds the number of tags whose strings a realm keeps.
-const objectTagStringsLimit = 64
+// objectTagStringsLimit bounds the number of tags whose strings a realm keeps,
+// and objectTagMaxLen bounds the byte length of a cached tag.
+const (
+	objectTagStringsLimit = 64
+	objectTagMaxLen       = 64
+)
 
 // ObjectTagString returns the string "[object tag]". It throws a RangeError when that is too long.
 func (cx *ExecutionContext) ObjectTagString(tag wtf8.String) storage.Value {
@@ -125,7 +129,7 @@ func (cx *ExecutionContext) ObjectTagString(tag wtf8.String) storage.Value {
 		cx.ThrowRangeError("invalid string length")
 	}
 	v := cx.NewString("[object " + tag + "]")
-	if len(r.ObjectTagStrings) < objectTagStringsLimit {
+	if len(tag) <= objectTagMaxLen && len(r.ObjectTagStrings) < objectTagStringsLimit {
 		if r.ObjectTagStrings == nil {
 			r.ObjectTagStrings = map[wtf8.String]storage.Value{}
 		}

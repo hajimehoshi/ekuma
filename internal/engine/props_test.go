@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 func TestPrimitiveElements(t *testing.T) {
@@ -205,4 +207,76 @@ func TestGetPrototypeFromConstructorMissingIntrinsic(t *testing.T) {
 		}
 	}()
 	cx.GetPrototypeFromConstructor(target.Object(), storage.IntrinsicDatePrototype)
+}
+
+func TestReadNamedSlotDoesNotDisplaceCacheOnUncachedPaths(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	key := cx.Intern("x")
+
+	proto := cx.NewObject(nil)
+	var acc storage.PropDesc
+	acc.SetSetter(cx.NewFunction("set x", func(_ *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+		return storage.Undefined
+	}).Object())
+	cx.DefinePropertyOrThrow(proto, storage.NamedKey(key), acc)
+
+	// Seed c with two distinct own-property shapes.
+	a := cx.NewObject(nil)
+	cx.Define(a, key, storage.Number(1), storage.FlagsData)
+	b := cx.NewObject(proto)
+	cx.Define(b, cx.Intern("other"), storage.Number(0), storage.FlagsData)
+	cx.Define(b, key, storage.Number(2), storage.FlagsData)
+
+	// Inherited setter-only accessor object (uncached by ReadNamedSlot).
+	cObj := cx.NewObject(proto)
+	cx.Define(cObj, cx.Intern("third"), storage.Number(0), storage.FlagsData)
+
+	var c storage.PropCache
+	pa, _ := a.Shape().Lookup(key)
+	pb, _ := b.Shape().Lookup(key)
+	pc, _ := proto.Shape().Lookup(key)
+
+	cx.ReadNamedSlot(a, a, pa, &c)
+	cx.ReadNamedSlot(b, b, pb, &c)
+	if c.Shape != b.Shape() || c.Second.Shape != a.Shape() || c.Reads != nil {
+		t.Fatalf("unexpected initial cache state: shape=%p second=%p reads=%p", c.Shape, c.Second.Shape, c.Reads)
+	}
+
+	val, getter, displaced := cx.ReadNamedSlot(cObj, proto, pc, &c)
+	if !val.IsUndefined() || getter != nil || displaced {
+		t.Errorf("ReadNamedSlot on inherited setter-only accessor = (%v, %v, %v), want (undefined, nil, false)", val, getter, displaced)
+	}
+	if c.Shape != b.Shape() || c.Second.Shape != a.Shape() || c.Reads != nil {
+		t.Errorf("uncached ReadNamedSlot corrupted cache: shape=%p second=%p reads=%p", c.Shape, c.Second.Shape, c.Reads)
+	}
+}
+
+func TestStringIteratorClearsStringOnExhaustion(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	it := &quiet.StringIterator{Str: "a"}
+	if v, ok := quiet.StringIteratorStep(cx.Quiet(), nil, it); !ok || v.Str() != "a" {
+		t.Fatalf("first step = (%q, %v), want (\"a\", true)", v.Str(), ok)
+	}
+	if it.Str != "" {
+		t.Errorf("exhausted StringIterator retained Str = %q", it.Str)
+	}
+	if _, ok := quiet.StringIteratorStep(cx.Quiet(), nil, it); ok {
+		t.Errorf("second step unexpectedly succeeded")
+	}
+}
+
+func TestObjectTagStringDoesNotCacheLongTags(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	long := wtf8.String(make([]byte, 128))
+	v1 := cx.ObjectTagString(long)
+	v2 := cx.ObjectTagString(long)
+	if v1.Object() == v2.Object() {
+		t.Errorf("long Symbol.toStringTag was cached permanently in ObjectTagStrings")
+	}
+	short := wtf8.String("CustomTag")
+	s1 := cx.ObjectTagString(short)
+	s2 := cx.ObjectTagString(short)
+	if s1.Object() != s2.Object() {
+		t.Errorf("short Symbol.toStringTag was not cached")
+	}
 }

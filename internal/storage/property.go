@@ -283,31 +283,35 @@ func (r *RealmPart) Lookup(o *Object, key *Object) NamedLookup {
 }
 
 // ReadNamedSlot reads p and returns its getter separately for the caller to invoke.
-// A pending global marker is returned without caching the slot.
-func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val Value, getter *Object) {
+// A pending global marker or an inherited getter-less accessor is returned without caching
+// the slot. displaced reports whether filling c displaced an entry for a third distinct shape.
+func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val Value, getter *Object, displaced bool) {
 	val = *holder.slotAt(int(p.Slot))
 	if val.IsPendingGlobal() {
-		return val, nil
+		return val, nil, false
 	}
 	if p.Flags&FlagAccessor != 0 {
 		// Objects of one shape can hold different own accessors, and replacing an own accessor
 		// keeps the shape, so the cache of an own accessor remembers its slot, not its getter.
 		if c != nil && holder == start {
+			displaced = c.Keep(start.shape)
 			c.Shape = start.shape
 			c.Kind = CacheOwnGetter
 			c.Slot = p.Slot
 		}
 		g := holder.AccessorAt(p.Slot).Getter
 		if g == nil {
-			return Undefined, nil
+			return Undefined, nil, displaced
 		}
 		if c != nil && holder != start {
+			displaced = c.Keep(start.shape)
 			c.SetInherited(start.shape, CacheGetter, sp.ProtoEpoch)
 			c.Holder = g
 		}
-		return Undefined, g
+		return Undefined, g, displaced
 	}
 	if c != nil {
+		displaced = c.Keep(start.shape)
 		if holder == start {
 			c.Shape = start.shape
 			c.Slot = p.Slot
@@ -317,7 +321,7 @@ func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val
 			c.Ref = holder.slotAt(int(p.Slot))
 		}
 	}
-	return val, nil
+	return val, nil, displaced
 }
 
 // dataSlot is the slot of a data property in the object that holds it.
@@ -532,10 +536,7 @@ func (r *RealmPart) GetVWithoutCall(v Value, key *Object, c *PropCache) (val Val
 		return l.Length(v), true
 	case LookupSlot:
 		if l.Prop.Flags&FlagAccessor == 0 {
-			if c != nil {
-				c.Keep(start.shape)
-			}
-			val, _ = r.ReadNamedSlot(start, l.Holder, l.Prop, c)
+			val, _, _ = r.ReadNamedSlot(start, l.Holder, l.Prop, c)
 			if !val.IsPendingGlobal() {
 				return val, true
 			}

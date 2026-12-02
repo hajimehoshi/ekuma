@@ -239,8 +239,8 @@ func (cx *ExecutionContext) getNamedAtSite(v storage.Value, key *storage.Object,
 				if validateExec {
 					cx.checkRememberedRead(v, key, h, e.Prop)
 				}
-				c.Keep(o.Shape())
-				return cx.ReadNamedSlot(o, h, e.Prop, c)
+				val, getter, _ := cx.ReadNamedSlot(o, h, e.Prop, c)
+				return val, getter
 			}
 		}
 	}
@@ -282,22 +282,24 @@ func (cx *ExecutionContext) getNamed(v storage.Value, key *storage.Object, c *st
 		}
 		return storage.Undefined, nil
 	case storage.LookupSlot:
-		if c != nil && c.Keep(start.Shape()) && start == v.O && start.Kind == storage.KindObject && start.Class == storage.ClassObject && start.Flags()&storage.ObjExotic == 0 &&
-			s == start.Shape() && s.Space == cx.space && epoch == cx.ProtoEpoch && !r.Holder.IsPendingGlobalSlot(r.Prop) {
+		pending := r.Holder.IsPendingGlobalSlot(r.Prop)
+		val, getter, displaced := cx.readNamedSlot(start, r.Holder, r.Prop, c)
+		if displaced && start == v.O && start.Kind == storage.KindObject && start.Class == storage.ClassObject && start.Flags()&storage.ObjExotic == 0 &&
+			s == start.Shape() && s.Space == cx.space && epoch == cx.ProtoEpoch && !pending {
 			c.RememberRead(cx.space, start, r.Holder, r.Prop)
 		}
-		return cx.readNamedSlot(start, r.Holder, r.Prop, c)
+		return val, getter
 	}
 	panic("engine: unknown named lookup result")
 }
 
-func (cx *ExecutionContext) readNamedSlot(start, holder *storage.Object, p storage.Prop, c *storage.PropCache) (storage.Value, *storage.Object) {
-	val, getter := cx.space.ReadNamedSlot(start, holder, p, c)
+func (cx *ExecutionContext) readNamedSlot(start, holder *storage.Object, p storage.Prop, c *storage.PropCache) (storage.Value, *storage.Object, bool) {
+	val, getter, displaced := cx.space.ReadNamedSlot(start, holder, p, c)
 	if val.IsPendingGlobal() {
 		cx.contextOf(holder.CreationRealm()).initBuiltinFamily(val.PendingGlobalFamily())
 		return cx.space.ReadNamedSlot(start, holder, p, c)
 	}
-	return val, getter
+	return val, getter, displaced
 }
 
 func (cx *ExecutionContext) readPendingGlobal(holder *storage.Object, p storage.Prop, family storage.BuiltinFamily) storage.Value {
@@ -592,7 +594,7 @@ func (cx *ExecutionContext) getProp(o *storage.Object, k storage.PropKey, receiv
 	for h := o; h != nil; h = h.Shape().Proto {
 		if k.Key != nil && h.Shape().Family == storage.OrdinaryRoot {
 			if p, ok := h.Shape().Lookup(k.Key); ok {
-				v, getter := cx.readNamedSlot(o, h, p, nil)
+				v, getter, _ := cx.readNamedSlot(o, h, p, nil)
 				if getter != nil {
 					return cx.Call(getter, receiver)
 				}
@@ -717,9 +719,6 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 		}
 		return nil, cx.setProp(r.Holder, storage.NamedKey(key), val, v)
 	case storage.LookupSlot, storage.LookupAbsent:
-		if c != nil {
-			c.Keep(o.Shape())
-		}
 	default:
 		panic("engine: unknown named lookup result")
 	}
@@ -728,6 +727,7 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 		if p.Flags&storage.FlagAccessor != 0 {
 			setter := r.Holder.AccessorAt(p.Slot).Setter
 			if setter != nil && c != nil && r.Holder != o && !o.Shape().Private {
+				c.Keep(o.Shape())
 				c.SetInherited(o.Shape(), storage.CacheSetter, cx.ProtoEpoch)
 				c.Holder = setter
 			}
@@ -739,6 +739,7 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 		if r.Holder == o {
 			o.StoreData(p, val)
 			if c != nil {
+				c.Keep(o.Shape())
 				c.Shape = o.Shape()
 				c.Kind = storage.CacheOwn
 				c.Slot = p.Slot
@@ -752,6 +753,7 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 	old := o.Shape()
 	cx.Add(o, key, val, storage.FlagsData)
 	if c != nil && !old.Private && !o.Shape().Private && o.Flags()&storage.ObjIsProto == 0 {
+		c.Keep(old)
 		c.Shape = old
 		c.Kind = storage.CacheAdd
 		c.Next = o.Shape()

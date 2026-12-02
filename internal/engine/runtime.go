@@ -104,7 +104,7 @@ func (cx *ExecutionContext) getGlobal(key *storage.Object, c *storage.GlobalCach
 		}
 		cx.ThrowReferenceError(wtf8.ToValidUTF8(key.Text()) + " is not defined")
 	case storage.LookupSlot:
-		v, getter := cx.readNamedSlot(g, l.Holder, l.Prop, nil)
+		v, getter, _ := cx.readNamedSlot(g, l.Holder, l.Prop, nil)
 		if getter != nil {
 			return cx.Call(getter, storage.Value{O: r.GlobalThis})
 		}

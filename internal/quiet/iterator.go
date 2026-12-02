@@ -38,10 +38,16 @@ type StringIterator struct {
 
 func StringIteratorStep(q Context, _ *storage.Object, it *StringIterator) (storage.Value, bool) {
 	if it.pos >= len(it.Str) {
+		it.Str = ""
+		it.pos = 0
 		return storage.Undefined, false
 	}
 	_, size := wtf8.DecodeRune(it.Str[it.pos:])
 	s := it.Str[it.pos : it.pos+size]
 	it.pos += size
+	if it.pos >= len(it.Str) {
+		it.Str = ""
+		it.pos = 0
+	}
 	return q.NewString(s), true
 }
