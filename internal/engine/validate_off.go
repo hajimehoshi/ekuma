@@ -25,6 +25,8 @@ func (ag *agent) abandonStack() {}
 
 func (ag *agent) checkIdleStack() {}
 
+func checkClearedStack([]storage.Value) {}
+
 func (ag *agent) holdStack() {}
 
 func (ag *agent) holdArgs(args []storage.Value) int {

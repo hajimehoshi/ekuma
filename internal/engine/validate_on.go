@@ -240,6 +240,15 @@ func (ag *agent) abandonStack() {
 	c.requests = 0
 }
 
+// checkClearedStack checks that the stack s, which agents give up for each other, holds no values.
+func checkClearedStack(s []storage.Value) {
+	for i := range s {
+		if !sameBits(s[i], storage.Value{}) {
+			panic(fmt.Sprintf("engine: an idle stack holds a value at the slot %d", i))
+		}
+	}
+}
+
 func fillStale(slots []storage.Value) {
 	for i := range slots {
 		slots[i] = storage.StalePoison
@@ -304,11 +313,11 @@ func (ag *agent) checkAbandoned(depth int) {
 }
 
 // checkIdleStack checks the storage that the calls into the engine have moved away from, after
-// the outermost one. It drops the stack when nothing uses it, so that the stack of the next call
-// is small and moves at every request.
+// the outermost one. It drops the stack that the agent kept when nothing uses it, so that the
+// stack of the next call is small and moves at every request.
 func (ag *agent) checkIdleStack() {
 	ag.checkAbandoned(0)
-	if ag.sp > 0 || len(ag.openUpvals) > 0 {
+	if ag.sp > 0 || len(ag.openUpvals) > 0 || len(ag.stack) == 0 {
 		return
 	}
 	ag.abandonStack()

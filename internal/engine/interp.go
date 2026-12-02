@@ -8,6 +8,7 @@ import (
 	"math/bits"
 	"slices"
 	"sort"
+	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/element"
@@ -138,8 +139,19 @@ func (ag *agent) ensureStack(n int) {
 		}
 		return
 	}
-	s := make([]storage.Value, max(n+stackHeadroom, len(ag.stack)*2, initialStackSize))
-	copy(s, ag.stack)
+	ag.growStack(n)
+}
+
+// growStack replaces the stack with a larger one that has room for n values and the headroom.
+func (ag *agent) growStack(n int) {
+	var s []storage.Value
+	if len(ag.stack) == 0 && n+stackHeadroom <= initialStackSize {
+		s = takeIdleStack()
+	}
+	if s == nil {
+		s = make([]storage.Value, max(n+stackHeadroom, len(ag.stack)*2, initialStackSize))
+		copy(s, ag.stack)
+	}
 	if validateExec {
 		ag.abandonStack()
 	}
@@ -150,12 +162,43 @@ func (ag *agent) ensureStack(n int) {
 	}
 }
 
+// idleStacks holds the stacks of initialStackSize slots that agents have given up, all cleared.
+var idleStacks sync.Pool
+
+// takeIdleStack returns a stack of initialStackSize cleared slots that an agent has given up, or
+// nil if there is none.
+func takeIdleStack() []storage.Value {
+	s, ok := idleStacks.Get().(*[initialStackSize]storage.Value)
+	if !ok {
+		return nil
+	}
+	if validateExec {
+		checkClearedStack(s[:])
+	}
+	return s[:]
+}
+
+// putIdleStack gives up the stack s of initialStackSize cleared slots for any agent to take.
+func putIdleStack(s []storage.Value) {
+	if validateExec {
+		checkClearedStack(s)
+	}
+	idleStacks.Put((*[initialStackSize]storage.Value)(s))
+}
+
 // maxIdleStack is the number of stack slots that the stack keeps between calls into the engine.
 const maxIdleStack = 1 << 16
 
-// releaseStack moves the values in use to a smaller stack, of at least initialStackSize slots,
+// releaseStack gives up the stack when nothing uses it and it has initialStackSize slots.
+// Otherwise, it moves the values in use to a smaller stack, of at least initialStackSize slots,
 // when the stack is larger than maxIdleStack.
 func (ag *agent) releaseStack() {
+	if ag.sp == 0 && len(ag.openUpvals) == 0 && len(ag.stack) == initialStackSize {
+		// clearStale has cleared the stack.
+		putIdleStack(ag.stack)
+		ag.stack = nil
+		ag.stackHigh = 0
+	}
 	if validateExec {
 		ag.checkIdleStack()
 	}
