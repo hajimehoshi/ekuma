@@ -922,7 +922,8 @@ func TestMatchOutOfRangeStart(t *testing.T) {
 func TestNestedQuantifiersWidthMemoizedAndPolled(t *testing.T) {
 	// Deeply nested quantifiers wrapping a wide alternation must compile in linear time
 	// without quadratic re-traversal of width(n).
-	const depth = 500
+	// The depth stays within the nesting limit on GOOS=js.
+	const depth = 300
 	var b strings.Builder
 	for range depth {
 		b.WriteString("(?:")
