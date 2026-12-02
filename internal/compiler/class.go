@@ -234,7 +234,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 			f.emit(bytecode.OpExtra, elem, 0, 0)
 			f.free(mm)
 		case ast.MemberField:
-			// The key and the initializer stay in registers until the static fields run.
+			mm := f.top
 			k := f.propertyKey(m.Key, m.Computed)
 			elem := int32(bytecode.ElemField)
 			v, ok := f.fieldValue(m)
@@ -244,6 +244,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 				v = f.fieldInit(m, obj, k, private)
 			}
 			if m.Static {
+				// The key and the initializer stay in registers until the static fields run.
 				statics = append(statics, static{
 					key:   k,
 					value: v,
@@ -253,6 +254,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 			}
 			f.emit(bytecode.OpAddField, ctor, k, v)
 			f.emit(bytecode.OpExtra, elem, 0, 0)
+			f.free(mm)
 		case ast.MemberAccessor:
 			mm := f.top
 			k := f.propertyKey(m.Key, m.Computed)

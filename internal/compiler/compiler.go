@@ -1625,9 +1625,11 @@ func (f *fn) assignmentScope(n ast.Node, name string, immediate bool) int32 {
 }
 
 // readAssignment reads name into dst and returns its scope for the matching store.
-func (f *fn) readAssignment(name string, dst int32) int32 {
+func (f *fn) readAssignment(n ast.Node, name string, dst int32) int32 {
+	r := f.resolve(name)
+	f.setRefPos(n, name, r)
 	scope := f.resolveName(name)
-	f.loadVarFrom(name, f.resolve(name), dst, false, scope)
+	f.loadVarFrom(name, r, dst, false, scope)
 	return scope
 }
 

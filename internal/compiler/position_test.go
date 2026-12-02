@@ -62,6 +62,20 @@ func TestPosition(t *testing.T) {
 			line:   2,
 			column: 9,
 		},
+		{
+			name:   "upvalue update TDZ",
+			src:    "{\n  const f = () => {\n    g(),\n      x++;\n  };\n  let x = 1;\n}",
+			op:     bytecode.OpIncUpval,
+			line:   4,
+			column: 7,
+		},
+		{
+			name:   "compound assignment read TDZ",
+			src:    "{\n  g(),\n    x += 1;\n  let x = 1;\n}",
+			op:     bytecode.OpCheckTDZ,
+			line:   3,
+			column: 5,
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -73,22 +87,60 @@ func TestPosition(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			pc := -1
-			for i, in := range f.Code {
-				if in.Op != tc.op {
-					continue
+			var find func(*bytecode.Func) (*bytecode.Func, int)
+			find = func(fn *bytecode.Func) (*bytecode.Func, int) {
+				pc := -1
+				for i, in := range fn.Code {
+					if in.Op != tc.op {
+						continue
+					}
+					pc = i
+					if !tc.last {
+						return fn, pc
+					}
 				}
-				pc = i
-				if !tc.last {
-					break
+				if pc >= 0 {
+					return fn, pc
 				}
+				for _, child := range fn.Protos {
+					if cf, cpc := find(child); cpc >= 0 {
+						return cf, cpc
+					}
+				}
+				return nil, -1
 			}
+			fn, pc := find(f)
 			if pc < 0 {
 				t.Fatalf("no instruction with opcode %d", tc.op)
 			}
-			if line, column := f.Position(pc); line != tc.line || column != tc.column {
+			if line, column := fn.Position(pc); line != tc.line || column != tc.column {
 				t.Errorf("Position: got %d:%d, want %d:%d", line, column, tc.line, tc.column)
 			}
 		})
+	}
+}
+
+func TestClassInstanceFieldsReuseRegisters(t *testing.T) {
+	compile := func(n int) int {
+		t.Helper()
+		src := "class C {\n"
+		for i := range n {
+			src += "  f" + string(rune('a'+i%26)) + string(rune('a'+i/26)) + " = 1;\n"
+		}
+		src += "}\n"
+		prog, err := parser.ParseScript(wtf8.String(src), parser.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := compiler.CompileScript(prog, "class.js")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.NumRegs
+	}
+	small := compile(4)
+	large := compile(40)
+	if large != small {
+		t.Errorf("NumRegs grew with non-static fields: 4 fields -> %d, 40 fields -> %d", small, large)
 	}
 }

@@ -218,6 +218,14 @@ func TestValidate(t *testing.T) {
 			pc:  0,
 		},
 		{
+			name: "invalid OpNewObject flag",
+			breakFunc: func(f *bytecode.Func) {
+				f.Code[0] = bytecode.Instr{Op: bytecode.OpNewObject, A: 0, B: 2, C: 0}
+			},
+			err: bytecode.ErrValue,
+			pc:  0,
+		},
+		{
 			name: "pair without its iterator step",
 			breakFunc: func(f *bytecode.Func) {
 				f.Code[4] = bytecode.Instr{

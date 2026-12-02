@@ -1011,14 +1011,13 @@ func (f *fn) update(n *ast.UpdateExpr, dst int32) {
 				if op == bytecode.OpDec {
 					upvalOp = bytecode.OpDecUpval
 				}
-				// Reading and converting the old value use the current source position.
-				f.emit(upvalOp, r.index, f.key(wtf8.String(arg.Name)), 0)
 				f.setRefPos(n, arg.Name, r)
+				f.emit(upvalOp, r.index, f.key(wtf8.String(arg.Name)), 0)
 				return
 			}
 		}
 		old := f.newReg()
-		scope := f.readAssignment(arg.Name, old)
+		scope := f.readAssignment(n, arg.Name, old)
 		res := f.newReg()
 		if n.Prefix || dst < 0 {
 			f.emit(op, res, old, 0)
@@ -2319,7 +2318,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 			if t < 0 {
 				t = f.newReg()
 			}
-			scope := f.readAssignment(name, t)
+			scope := f.readAssignment(n, name, t)
 			skip := shortCircuit(t)
 			f.maybeNamed(n.Value, t, wtf8.String(name), hasName)
 			f.storeVarTo(n, name, t, false, scope)
@@ -2358,7 +2357,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 				return
 			}
 			old := f.newReg()
-			scope := f.readAssignment(name, old)
+			scope := f.readAssignment(n, name, old)
 			r := f.immediateOperand(n.Value)
 			t := dst
 			if t < 0 {

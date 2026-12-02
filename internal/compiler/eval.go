@@ -237,11 +237,7 @@ func (f *fn) evalSite() int32 {
 		}
 	}
 
-	if f.eval != nil {
-		if f.eval.scope.LazyArguments && f.resolve("arguments").kind == refUpval {
-			es.LazyArguments = true
-		}
-	} else if f.lazyArgs != nil {
+	if f.lazyArgs != nil {
 		if r := f.resolve("arguments"); r.kind == refLocal && r.b == f.lazyArgs {
 			es.LazyArguments = true
 		}

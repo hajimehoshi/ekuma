@@ -1598,7 +1598,7 @@ var opcodes = [...]struct {
 		name: "OpNewObject",
 		operands: Operands{
 			A:      OperandReg,
-			B:      OperandInt,
+			B:      OperandFlag,
 			C:      OperandInt,
 			Writes: regA,
 		},
