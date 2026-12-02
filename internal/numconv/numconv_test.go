@@ -709,3 +709,47 @@ func TestPowBitLenSaturation(t *testing.T) {
 		})
 	}
 }
+
+func TestMulBigIntZeroAndFormatBigInt(t *testing.T) {
+	huge := new(big.Int).Lsh(big.NewInt(1), 1<<21)
+	zero := new(big.Int)
+	if z := numconv.MulBigInt(huge, zero, nil); z.Sign() != 0 {
+		t.Errorf("MulBigInt(huge, 0) = sign %d, want 0", z.Sign())
+	}
+	if z := numconv.MulBigInt(zero, huge, nil); z.Sign() != 0 {
+		t.Errorf("MulBigInt(0, huge) = sign %d, want 0", z.Sign())
+	}
+	x := new(big.Int).Lsh(big.NewInt(1), 40000)
+	x.Sub(x, big.NewInt(1))
+	for _, radix := range []int{3, 10, 36} {
+		if got, want := string(numconv.FormatBigInt(x, radix, nil)), x.Text(radix); got != want {
+			t.Errorf("FormatBigInt(radix=%d): len %d != %d", radix, len(got), len(want))
+		}
+		neg := new(big.Int).Neg(x)
+		if got, want := string(numconv.FormatBigInt(neg, radix, nil)), neg.Text(radix); got != want {
+			t.Errorf("FormatBigInt(-x, radix=%d): len %d != %d", radix, len(got), len(want))
+		}
+	}
+}
+
+func BenchmarkMulBigIntByZero(b *testing.B) {
+	huge := new(big.Int).Lsh(big.NewInt(1), 1<<22)
+	zero := new(big.Int)
+	b.ReportAllocs()
+	for b.Loop() {
+		if z := numconv.MulBigInt(huge, zero, nil); z.Sign() != 0 {
+			b.Fatal("expected zero")
+		}
+	}
+}
+
+func BenchmarkFormatBigIntDecimal(b *testing.B) {
+	x := new(big.Int).Lsh(big.NewInt(1), 100000)
+	x.Sub(x, big.NewInt(1))
+	b.ReportAllocs()
+	for b.Loop() {
+		if s := numconv.FormatBigInt(x, 10, nil); len(s) == 0 {
+			b.Fatal("empty")
+		}
+	}
+}

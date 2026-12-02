@@ -592,10 +592,13 @@ func ParseFloat(str wtf8.String, poll func()) float64 {
 			i = k
 		}
 	}
-	return parseValidatedDecimal(s[:i], poll)
+	return ParseValidatedDecimal(s[:i], poll)
 }
 
-func parseValidatedDecimal(s string, poll func()) float64 {
+// ParseValidatedDecimal returns the value of s, a validated StrDecimalLiteral other than
+// Infinity, rounded to the nearest number. It tries the fast exact conversion before falling
+// back to [ParseDecimal]. poll is as for [StringToNumber].
+func ParseValidatedDecimal(s string, poll func()) float64 {
 	if f, ok := parseClingerFast(wtf8.String(s)); ok {
 		return f
 	}
@@ -630,7 +633,7 @@ func ParseInt(str wtf8.String, radix int, poll func()) float64 {
 	var n float64
 	if radix == 10 {
 		// The decimal parser rounds correctly for any number of digits.
-		n = parseValidatedDecimal(s[:end], poll)
+		n = ParseValidatedDecimal(s[:end], poll)
 	} else {
 		n, _ = ParseRadixDigits(s[:end], radix, poll)
 	}

@@ -147,6 +147,9 @@ func mulAbs(x, y *big.Int, poll func()) *big.Int {
 	if nx < ny {
 		x, y, nx, ny = y, x, ny, nx
 	}
+	if ny == 0 {
+		return new(big.Int)
+	}
 	if nx <= arithLeafWords {
 		return new(big.Int).Mul(x, y)
 	}

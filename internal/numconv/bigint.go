@@ -4,6 +4,7 @@
 package numconv
 
 import (
+	"math"
 	"math/big"
 	"math/bits"
 	"strings"
@@ -133,6 +134,11 @@ func FormatBigInt(x *big.Int, radix int, poll func()) wtf8.String {
 		return formatPow2Digits(x, radix, poll)
 	}
 	var sb strings.Builder
+	size := int(float64(x.BitLen())/math.Log2(float64(radix))) + 2
+	if x.Sign() < 0 {
+		size++
+	}
+	sb.Grow(size)
 	if x.Sign() < 0 {
 		sb.WriteByte('-')
 	}
