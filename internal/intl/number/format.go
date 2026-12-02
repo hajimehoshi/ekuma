@@ -215,7 +215,7 @@ func (f *Formatter) signOf(x Decimal) signType {
 // computeExponent implements ComputeExponent for the finite x. It also returns the magnitude
 // of the compact pattern, or -1.
 func (f *Formatter) computeExponent(x Decimal) (int, int) {
-	if x.IsZero() {
+	if f.o.Notation == "standard" || x.IsZero() {
 		return 0, -1
 	}
 	mag := x.magnitude()
