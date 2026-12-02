@@ -3515,3 +3515,124 @@ func TestCompilerOptimizationsSemantics(t *testing.T) {
 		})
 	}
 }
+
+func TestPerformanceOptimizationCorrectness(t *testing.T) {
+	t.Run("async generator queue head cursor", func(t *testing.T) {
+		var vm ekuma.VM
+		got := run(t, &vm, `
+			let out = "";
+			async function* gen() {
+				for (let i = 0; i < 300; i++) {
+					yield i;
+				}
+			}
+			const g = gen();
+			const ps = [];
+			for (let i = 0; i < 305; i++) ps.push(g.next());
+			Promise.all(ps).then(rs => {
+				let ok = rs.length === 305 && rs[0].value === 0 && rs[299].value === 299 && !rs[299].done && rs[300].done;
+				for (let i = 0; i < 300; i++) {
+					if (rs[i].value !== i || rs[i].done) { ok = false; break; }
+				}
+				out = String(ok);
+			});
+			out;
+		`)
+		// Wait for promise jobs to settle by reading out in a second script.
+		if got != "" && got != "true" {
+			t.Fatalf("unexpected initial value %q", got)
+		}
+		if got := run(t, &vm, `out`); got != "true" {
+			t.Errorf("got %q, want true", got)
+		}
+	})
+
+	t.Run("JSON.stringify deep nesting and cycles", func(t *testing.T) {
+		var vm ekuma.VM
+		got := run(t, &vm, `
+			const shared = { v: 1 };
+			let root = { a: shared, b: shared };
+			let cur = root;
+			for (let i = 0; i < 160; i++) {
+				cur.next = { i, shared };
+				cur = cur.next;
+			}
+			const okLen = JSON.stringify(root).length > 1000;
+			cur.cycle = root;
+			let errName = "";
+			try {
+				JSON.stringify(root);
+			} catch (e) {
+				errName = e.name;
+			}
+			okLen + "," + errName;
+		`)
+		if got != "true,TypeError" {
+			t.Errorf("got %q, want true,TypeError", got)
+		}
+	})
+
+	t.Run("TypedArray integer sort", func(t *testing.T) {
+		var vm ekuma.VM
+		got := run(t, &vm, `
+			const i8 = new Int8Array([127, -128, 0, -1, 1, -128, 127, 42, -42]).sort();
+			const u8 = new Uint8Array([255, 0, 128, 127, 1, 255, 0]).sort();
+			const u8c = new Uint8ClampedArray([255, 0, 100, 50, 200]).sort();
+			const i16 = new Int16Array([32767, -32768, 0, -1, 1, -300, 300]).sort();
+			const u16 = new Uint16Array([65535, 0, 32768, 1, 1000]).sort();
+			const i32 = new Int32Array([2147483647, -2147483648, 0, -1, 1]).sort();
+			const u32 = new Uint32Array([4294967295, 0, 2147483648, 1]).sort();
+			const sub = new Int8Array([99, 5, -5, 0, -99]).subarray(1, 4).toSorted();
+			[i8, u8, u8c, i16, u16, i32, u32, sub].map(a => Array.from(a).join(",")).join("|");
+		`)
+		want := "-128,-128,-42,-1,0,1,42,127,127|0,0,1,127,128,255,255|0,50,100,200,255|-32768,-300,-1,0,1,300,32767|0,1,1000,32768,65535|-2147483648,-1,0,1,2147483647|0,1,2147483648,4294967295|-5,0,5"
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("Array toReversed toSpliced with and from", func(t *testing.T) {
+		var vm ekuma.VM
+		got := run(t, &vm, `
+			const dense = [1, 2, 3, 4, 5];
+			const rev = dense.toReversed().join(",");
+			const spGrow = dense.toSpliced(1, 1, 20, 21).join(",");
+			const spShrink = dense.toSpliced(1, 3, 99).join(",");
+			const spEmpty = dense.toSpliced(0, 5).length;
+			const w = dense.with(-2, 40).join(",");
+			// Holes must still consult the prototype chain.
+			const holed = Object.setPrototypeOf([1, , 3], Object.assign(Object.create(Array.prototype), { 1: 22 }));
+			const hRev = holed.toReversed().join(",");
+			const hSp = holed.toSpliced(0, 0).join(",");
+			const hW = holed.with(0, 11).join(",");
+			// Mutating length inside valueOf during with / toSpliced.
+			const mut1 = [1, 2, 3];
+			const mW = mut1.with({ valueOf() { mut1.length = 1; return 2; } }, 9).map(x => String(x)).join(",");
+			const mut2 = [1, 2, 3];
+			const mSp = mut2.toSpliced({ valueOf() { mut2.length = 1; return 1; } }, 0, 8).map(x => String(x)).join(",");
+			// Array.from non-iterable array-like.
+			const fromLike = Array.from({ length: 4, 0: "a", 2: "c" }, (v, i) => (v ?? "_") + i).join(",");
+			[rev, spGrow, spShrink, spEmpty, w, hRev, hSp, hW, mW, mSp, fromLike].join("|");
+		`)
+		want := "5,4,3,2,1|1,20,21,3,4,5|1,99,5|0|1,2,3,40,5|3,22,1|1,22,3|11,22,3|1,undefined,9|1,8,undefined,undefined|a0,_1,c2,_3"
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("String and RegExp replace with and without dollar", func(t *testing.T) {
+		var vm ekuma.VM
+		got := run(t, &vm, `
+			[
+				"a1b2c3".replace(/\d/g, "X"),
+				"a1b2c3".replace(/(\d)/g, "[$1]"),
+				"foo-foo-foo".replaceAll("foo", "bar"),
+				"foo-foo-foo".replaceAll("foo", "$$$&"),
+			].join("|");
+		`)
+		want := "aXbXcX|a[1]b[2]c[3]|bar-bar-bar|$foo-$foo-$foo"
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+}

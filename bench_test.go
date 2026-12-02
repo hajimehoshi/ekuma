@@ -3219,3 +3219,97 @@ func BenchmarkError(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkPerfOptimizations(b *testing.B) {
+	cases := []struct {
+		name  string
+		setup string
+		run   string
+	}{
+		{
+			name:  "AsyncGenQueue2000",
+			setup: `async function* gen() { for (let i = 0; i < 2000; i++) yield i; }`,
+			run:   `{ const g = gen(); for (let i = 0; i < 2000; i++) g.next(); }`,
+		},
+		{
+			name: "JSONStringifyDeep200",
+			setup: `
+				let deep = { v: 0 };
+				for (let i = 1; i < 200; i++) deep = { v: i, child: deep };
+			`,
+			run: `JSON.stringify(deep);`,
+		},
+		{
+			name: "JSONStringifyDeep1000",
+			setup: `
+				let deep = { v: 0 };
+				for (let i = 1; i < 1000; i++) deep = { v: i, child: deep };
+			`,
+			run: `JSON.stringify(deep);`,
+		},
+		{
+			name:  "RegExpReplaceNoDollar",
+			setup: `const s = "a1b2c3d4e5".repeat(200); const re = /\d/g;`,
+			run:   `s.replace(re, "X");`,
+		},
+		{
+			name:  "StringReplaceAllNoDollar",
+			setup: `const s = "foo,bar,baz,".repeat(200);`,
+			run:   `s.replaceAll("bar", "QUX");`,
+		},
+		{
+			name:  "TypedArraySortUint8",
+			setup: `const src = new Uint8Array(4096); for (let i = 0; i < src.length; i++) src[i] = (i * 73 + 19) & 255; const dst = new Uint8Array(4096);`,
+			run:   `dst.set(src); dst.sort();`,
+		},
+		{
+			name:  "TypedArraySortInt16",
+			setup: `const src = new Int16Array(4096); for (let i = 0; i < src.length; i++) src[i] = ((i * 7919) & 0xffff) - 32768; const dst = new Int16Array(4096);`,
+			run:   `dst.set(src); dst.sort();`,
+		},
+		{
+			name:  "TypedArraySortInt32",
+			setup: `const src = new Int32Array(4096); for (let i = 0; i < src.length; i++) src[i] = (i * 2654435761) | 0; const dst = new Int32Array(4096);`,
+			run:   `dst.set(src); dst.sort();`,
+		},
+		{
+			name:  "ArrayToReversed",
+			setup: `const a = Array.from({ length: 4096 }, (_, i) => i);`,
+			run:   `a.toReversed();`,
+		},
+		{
+			name:  "ArrayToSpliced",
+			setup: `const a = Array.from({ length: 4096 }, (_, i) => i);`,
+			run:   `a.toSpliced(2048, 4, 1, 2, 3, 4);`,
+		},
+		{
+			name:  "ArrayWith",
+			setup: `const a = Array.from({ length: 4096 }, (_, i) => i);`,
+			run:   `a.with(2048, 999);`,
+		},
+		{
+			name:  "ArrayFromArrayLike",
+			setup: `const like = { length: 1024 }; for (let i = 0; i < 1024; i++) like[i] = i;`,
+			run:   `Array.from(like);`,
+		},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			ctx := b.Context()
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
+				b.Fatal(err)
+			}
+			script, err := vm.ParseScript("bench.js", tc.run)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := script.Evaluate(ctx); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
