@@ -249,18 +249,19 @@ type fn struct {
 
 	// numConsts and strConsts map the bits of the number constants and the strings of the string
 	// constants to their indices. bigConsts does so for the digits of the BigInt constants.
+	// plainKeys holds non-caching key names (OperandKey), kept separate from inline-cache sites
+	// in f.Keys during compilation and appended after sites in finish.
 	numConsts map[uint64]int32
 	strConsts map[wtf8.String]int32
 	bigConsts map[wtf8.String]int32
 	keys      map[wtf8.String]int32
+	plainKeys []wtf8.String
 	control   []*ctl
 	withDepth int
 
-	// Until a function has more than maxScanned keys, the first numScannedKeys elements of
-	// scannedKeys are the indices of its keys, and keys is empty. keysMapped is set once keys
-	// holds them all. The constants and their maps go the same way.
-	scannedKeys      [maxScanned]int32
-	numScannedKeys   int
+	// Until a function has more than maxScanned plain keys, plainKeys is scanned linearly and
+	// keys is empty. keysMapped is set once keys holds them all. The constants and their maps
+	// go the same way.
 	keysMapped       bool
 	scannedConsts    [maxScanned]int32
 	numScannedConsts int
@@ -761,6 +762,46 @@ func (c *compiler) newFn(parent *fn, node *ast.Function, name wtf8.String) *fn {
 func (f *fn) finish() *bytecode.Func {
 	b := f.f
 	sc := f.c.scratch
+	if len(f.plainKeys) > 0 {
+		numCaches := int32(len(b.Keys))
+		if numCaches == 0 {
+			if cap(b.Keys) > 0 {
+				sc.keyBufs = append(sc.keyBufs, b.Keys[:0])
+			}
+			b.Keys = f.plainKeys
+			f.plainKeys = nil
+		} else {
+			for pc := range b.Code {
+				in := &b.Code[pc]
+				mask := opFlows[in.Op].keys
+				if mask == 0 {
+					continue
+				}
+				if mask&(1<<0) != 0 {
+					in.A += numCaches
+				}
+				if mask&(1<<1) != 0 {
+					in.B += numCaches
+				}
+				if mask&(1<<2) != 0 {
+					in.C += numCaches
+				}
+				if mask&(1<<3) != 0 {
+					b.Code[pc+1].A += numCaches
+				}
+				if mask&(1<<4) != 0 {
+					b.Code[pc+1].B += numCaches
+				}
+			}
+			b.Keys = append(b.Keys, f.plainKeys...)
+			clear(f.plainKeys)
+			sc.keyBufs = append(sc.keyBufs, f.plainKeys[:0])
+			f.plainKeys = nil
+		}
+	} else if cap(f.plainKeys) > 0 {
+		sc.keyBufs = append(sc.keyBufs, f.plainKeys[:0])
+		f.plainKeys = nil
+	}
 	b.Code = releasePlainBuf(&sc.codeBufs, b.Code)
 	b.Positions = releasePlainBuf(&sc.posBufs, b.Positions)
 	b.Keys = releaseBuf(&sc.keyBufs, b.Keys)
@@ -1094,31 +1135,34 @@ func (f *fn) mapConst(c bytecode.Const, i int32) {
 	}
 }
 
-// key returns the index of the property or variable name s.
+// key returns the index of the property or variable name s, which does not need an inline cache.
+// Plain keys are stored in plainKeys and appended after inline-cache sites in finish, which
+// adjusts OperandKey indices by NumCaches.
 func (f *fn) key(s wtf8.String) int32 {
 	if !f.keysMapped {
-		for _, i := range f.scannedKeys[:f.numScannedKeys] {
-			if f.f.Keys[i] == s {
-				return i
+		for i, k := range f.plainKeys {
+			if k == s {
+				return int32(i)
 			}
 		}
-		i := f.site(s)
-		if f.numScannedKeys < maxScanned {
-			f.scannedKeys[f.numScannedKeys] = i
-			f.numScannedKeys++
-			return i
+		if f.plainKeys == nil {
+			f.plainKeys = takeBuf(&f.c.scratch.keyBufs)
 		}
-		for _, j := range f.scannedKeys {
-			f.keys[f.f.Keys[j]] = j
+		i := int32(len(f.plainKeys))
+		f.plainKeys = append(f.plainKeys, s)
+		if len(f.plainKeys) > maxScanned {
+			for j, k := range f.plainKeys {
+				f.keys[k] = int32(j)
+			}
+			f.keysMapped = true
 		}
-		f.keys[s] = i
-		f.keysMapped = true
 		return i
 	}
 	if i, ok := f.keys[s]; ok {
 		return i
 	}
-	i := f.site(s)
+	i := int32(len(f.plainKeys))
+	f.plainKeys = append(f.plainKeys, s)
 	f.keys[s] = i
 	return i
 }

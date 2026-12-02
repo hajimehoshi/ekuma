@@ -30,10 +30,12 @@ type opFlow struct {
 	headA  bool
 	rest   []bytecode.Regs
 
-	// targets and counts are the fields that hold jump targets and register counts, by bit.
+	// targets, counts, and keys are the fields that hold jump targets, register counts,
+	// and plain key indices (OperandKey), by bit.
 	// target is the field of the target when there is one.
 	targets uint8
 	counts  uint8
+	keys    uint8
 	target  bytecode.Field
 
 	extra bool
@@ -89,6 +91,8 @@ func init() {
 				fl.target = flowFields[i]
 			case bytecode.OperandCount:
 				fl.counts |= 1 << i
+			case bytecode.OperandKey:
+				fl.keys |= 1 << i
 			}
 		}
 		opFlows[op] = fl

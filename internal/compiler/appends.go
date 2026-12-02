@@ -603,29 +603,40 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 		}
 		before := in[pc]
 		after := before
-		for k, r := range regs {
-			bit := uint64(1) << k
-			switch {
-			case inst.Op == bytecode.OpSeal && inst.A == r:
-				after &^= bit
-				continue
-			case grows && inst.A == r:
-				if !bigint && before&bit != 0 && (inst.Op == bytecode.OpAppend || inst.Op == bytecode.OpPrepend) && inst.B == r {
+		var grewBit uint64
+		if grows {
+			if k := slices.Index(regs, inst.A); k >= 0 {
+				bit := uint64(1) << k
+				grewBit = bit
+				if !bigint && before&bit != 0 && (inst.Op == bytecode.OpAppend || inst.Op == bytecode.OpPrepend) && inst.B == inst.A {
 					refused |= bit
 				}
 				after |= bit
-				continue
 			}
-			if before&bit != 0 && f.escapesExclusive(pc, r, bigint) {
-				if bigint && canInsertSeal(code, pc) {
-					seals[pc] |= bit
+		}
+		if mask := before &^ grewBit; mask != 0 {
+			if inst.Op == bytecode.OpSeal {
+				if k := slices.Index(regs, inst.A); k >= 0 {
+					bit := uint64(1) << k
 					after &^= bit
-				} else {
-					refused |= bit
+					mask &^= bit
 				}
 			}
-			if definitelyWrites(code, pc, fl, r) {
-				after &^= bit
+			for ; mask != 0; mask &= mask - 1 {
+				k := bits.TrailingZeros64(mask)
+				bit := uint64(1) << k
+				r := regs[k]
+				if f.escapesExclusive(pc, r, bigint) {
+					if bigint && canInsertSeal(code, pc) {
+						seals[pc] |= bit
+						after &^= bit
+					} else {
+						refused |= bit
+					}
+				}
+				if definitelyWrites(code, pc, fl, r) {
+					after &^= bit
+				}
 			}
 		}
 		if fl.flow != bytecode.FlowEnd {

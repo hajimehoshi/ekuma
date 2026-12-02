@@ -127,3 +127,53 @@ func BenchmarkCompileEvalAnnexB(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkCompileExclusiveReadsManyRegs(b *testing.B) {
+	var src strings.Builder
+	const n = 32
+	src.WriteString("function f(k) {\n")
+	for i := range n {
+		fmt.Fprintf(&src, "  let s%d = '';\n", i)
+	}
+	// Many instructions before the loop where before == 0.
+	src.WriteString("  let acc = 0;\n")
+	for i := range 200 {
+		fmt.Fprintf(&src, "  acc = (acc + %d) | 0;\n", i)
+	}
+	src.WriteString("  for (let i = 0; i < k; i++) {\n")
+	for i := range n {
+		fmt.Fprintf(&src, "    s%d += 'a';\n", i)
+	}
+	src.WriteString("  }\n  return acc + s0.length;\n}\n")
+	prog, err := parser.ParseScript(wtf8.String(src.String()), parser.Options{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := compiler.CompileScript(prog, "excl.js"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkCompilePlainKeysOnly(b *testing.B) {
+	var src strings.Builder
+	for i := range 200 {
+		fmt.Fprintf(&src, "var g%d = %d;\n", i, i)
+	}
+	prog, err := parser.ParseScript(wtf8.String(src.String()), parser.Options{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		fn, err := compiler.CompileScript(prog, "keys.js")
+		if err != nil {
+			b.Fatal(err)
+		}
+		if fn.NumCaches != 0 {
+			b.Fatalf("NumCaches = %d, want 0", fn.NumCaches)
+		}
+	}
+}
