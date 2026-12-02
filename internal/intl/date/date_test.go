@@ -155,7 +155,7 @@ func TestISO8601DateTimeStyle(t *testing.T) {
 	}
 }
 
-func zone(t *testing.T, id string) temporal.TimeZone {
+func zone(t testing.TB, id string) temporal.TimeZone {
 	t.Helper()
 	z, ok := temporal.GetAvailableNamedTimeZone(id, temporal.UTC)
 	if !ok {
@@ -832,4 +832,36 @@ func TestLocalizedGMTOffset(t *testing.T) {
 			t.Errorf("%s %s -00:44:30 = %q, want %q", tc.locale, tc.name, tz, tc.want)
 		}
 	}
+}
+
+func BenchmarkDateNewFormatterAndZoneName(b *testing.B) {
+	epoch := time.Date(2024, 7, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
+	ny := zone(b, "America/New_York")
+	fNoB := date.NewFormat("en-US", "gregory", "h12", date.Components{
+		Year:  "numeric",
+		Month: "long",
+		Day:   "numeric",
+	})
+	b.Run("NewFormatterNoDayPeriod", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			fm := date.NewFormatter(fNoB, "latn", ny)
+			if len(fm.Format(epoch, false)) == 0 {
+				b.Fatal("empty")
+			}
+		}
+	})
+	b.Run("FormatTimeZoneName", func(b *testing.B) {
+		fTZ := date.NewFormat("en-US", "gregory", "h23", date.Components{
+			Hour:         "numeric",
+			TimeZoneName: "long",
+		})
+		fm := date.NewFormatter(fTZ, "latn", ny)
+		b.ReportAllocs()
+		for b.Loop() {
+			if len(fm.Format(epoch, false)) == 0 {
+				b.Fatal("empty")
+			}
+		}
+	})
 }

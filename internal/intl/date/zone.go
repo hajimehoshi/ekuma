@@ -72,23 +72,28 @@ func metazoneOf(id string, sec int64) metazone {
 		return metazone{}
 	}
 	for u := range strings.SplitSeq(v, ";") {
-		f := strings.Split(u, " ")
-		if f[1] != "" {
-			if from, _ := strconv.ParseInt(f[1], 10, 64); sec < from {
+		name, rest, _ := strings.Cut(u, " ")
+		fromStr, rest, _ := strings.Cut(rest, " ")
+		if fromStr != "" {
+			if from, _ := strconv.ParseInt(fromStr, 10, 64); sec < from {
 				continue
 			}
 		}
-		if f[2] != "" {
-			if to, _ := strconv.ParseInt(f[2], 10, 64); sec >= to {
+		toStr, rest, hasOffsets := strings.Cut(rest, " ")
+		if toStr != "" {
+			if to, _ := strconv.ParseInt(toStr, 10, 64); sec >= to {
 				continue
 			}
 		}
 		mz := metazone{
-			name: f[0],
+			name: name,
 		}
-		if len(f) == 5 {
-			mz.standard, _ = strconv.ParseInt(f[3], 10, 64)
-			mz.daylight, _ = strconv.ParseInt(f[4], 10, 64)
+		if hasOffsets {
+			stdStr, dstStr, hasDst := strings.Cut(rest, " ")
+			if hasDst {
+				mz.standard, _ = strconv.ParseInt(stdStr, 10, 64)
+				mz.daylight, _ = strconv.ParseInt(dstStr, 10, 64)
+			}
 		}
 		return mz
 	}
@@ -302,7 +307,7 @@ func DateTimeZoneName(l string, tz datetime.TimeZone, t, offset int64) string {
 		return ""
 	}
 	f := zoneFormatter{
-		data: newLocaleData(l, "gregory"),
+		data: localeDataFor(l, "gregory"),
 	}
 	return f.specific(z, t, true)
 }

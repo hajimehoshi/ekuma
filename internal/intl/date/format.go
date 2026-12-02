@@ -166,7 +166,8 @@ type Formatter struct {
 	zones           *zoneFormatter
 	tz              temporal.TimeZone
 	// dayPeriodRules are the rules of the flexible day periods of the locale, or nil.
-	dayPeriodRules []dayPeriodRule
+	dayPeriodRules       []dayPeriodRule
+	dayPeriodRulesLoaded bool
 	// ranges is the range format, created when it is first needed.
 	ranges *rangeFormat
 }
@@ -174,8 +175,14 @@ type Formatter struct {
 // NewFormatter returns a formatter of f with the numbering system nu in the time zone tz.
 func NewFormatter(f *Format, nu string, tz temporal.TimeZone) *Formatter {
 	t := f.tag
-	d := newLocaleData(t.BaseName(), f.calendar)
+	d := localeDataFor(t.BaseName(), f.calendar)
 	digits := number.DigitsOf(nu)
+	var rules []dayPeriodRule
+	var rulesLoaded bool
+	if f.items.hasField('B') {
+		rules = dayPeriodRulesOf(t)
+		rulesLoaded = true
+	}
 	return &Formatter{
 		f:               f,
 		cal:             calendar.Lookup(f.calendar),
@@ -187,8 +194,9 @@ func NewFormatter(f *Format, nu string, tz temporal.TimeZone) *Formatter {
 			region: t.EffectiveRegion(),
 			digits: digits,
 		},
-		tz:             tz,
-		dayPeriodRules: dayPeriodRulesOf(t),
+		tz:                   tz,
+		dayPeriodRules:       rules,
+		dayPeriodRulesLoaded: rulesLoaded,
 	}
 }
 
@@ -665,6 +673,10 @@ func hasRule(rules []dayPeriodRule, name string) bool {
 
 // flexibleDayPeriod returns the flexible day period of lt.
 func (fm *Formatter) flexibleDayPeriod(lt localTime, n int, hasMinute, hasSecond bool) string {
+	if !fm.dayPeriodRulesLoaded {
+		fm.dayPeriodRules = dayPeriodRulesOf(fm.f.tag)
+		fm.dayPeriodRulesLoaded = true
+	}
 	rules := fm.dayPeriodRules
 	if rules == nil {
 		return fm.ampm(lt.hour, n)

@@ -119,7 +119,7 @@ var (
 var styleLetters = [4]string{"f", "l", "m", "s"}
 
 func newGenerator(t locale.Tag, cal string) *generator {
-	d := newLocaleData(t.BaseName(), cal)
+	d := localeDataFor(t.BaseName(), cal)
 	g := &generator{
 		data: d,
 	}

@@ -6,6 +6,7 @@ package date
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
@@ -55,6 +56,39 @@ func calendarTables(cal string) []cldr.Map {
 		return append([]cldr.Map{cldr.ROCData}, common...)
 	}
 	return []cldr.Map{cldr.GregorianData}
+}
+
+type localeDataKey struct {
+	locale   string
+	calendar string
+}
+
+var (
+	localeDataMu    sync.RWMutex
+	localeDataCache = map[localeDataKey]*localeData{}
+)
+
+// localeDataFor returns the cached immutable data of the available locale l for the calendar cal.
+func localeDataFor(l, cal string) *localeData {
+	k := localeDataKey{
+		locale:   l,
+		calendar: cal,
+	}
+	localeDataMu.RLock()
+	d, ok := localeDataCache[k]
+	localeDataMu.RUnlock()
+	if ok {
+		return d
+	}
+	d = newLocaleData(l, cal)
+	localeDataMu.Lock()
+	if existing, ok := localeDataCache[k]; ok {
+		localeDataMu.Unlock()
+		return existing
+	}
+	localeDataCache[k] = d
+	localeDataMu.Unlock()
+	return d
 }
 
 // newLocaleData returns the data of the available locale l for the calendar cal.

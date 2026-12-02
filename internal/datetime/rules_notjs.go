@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -104,6 +105,14 @@ func findZoneInDir(dir, name string) (Zone, bool) {
 	}, true
 }
 
+var etcLocaltimeZone = sync.OnceValue(func() string {
+	target, err := os.Readlink("/etc/localtime")
+	if err != nil {
+		return ""
+	}
+	return zoneNameFromPath(target)
+})
+
 // localZoneName returns the IANA time zone identifier of [time.Local], or an empty string
 // when it is not known.
 func localZoneName() string {
@@ -121,11 +130,7 @@ func localZoneName() string {
 	if runtime.GOOS == "windows" {
 		return windowsZoneName()
 	}
-	target, err := os.Readlink("/etc/localtime")
-	if err != nil {
-		return ""
-	}
-	return zoneNameFromPath(target)
+	return etcLocaltimeZone()
 }
 
 // zoneNameFromPath returns the identifier of the time zone file at path, which is the part
