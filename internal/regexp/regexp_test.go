@@ -902,3 +902,44 @@ func TestStringPropertyCache(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestMatchOutOfRangeStart(t *testing.T) {
+	re := mustCompile(t, "$", "")
+	var m regexp.Matcher
+	for _, input := range []wtf8.String{"abc", "α😀"} {
+		n := wtf8.Len(input)
+		for _, start := range []int{-10, -1, n + 1, n + 100} {
+			if got := re.Match(&m, input, start, nil); got != nil {
+				t.Errorf("Match(%q, %d) = %v, want nil", input, start, got)
+			}
+			if got := re.Find(&m, input, start, nil); got != nil {
+				t.Errorf("Find(%q, %d) = %v, want nil", input, start, got)
+			}
+		}
+	}
+}
+
+func TestNestedQuantifiersWidthMemoizedAndPolled(t *testing.T) {
+	// Deeply nested quantifiers wrapping a wide alternation must compile in linear time
+	// without quadratic re-traversal of width(n).
+	const depth = 500
+	var b strings.Builder
+	for range depth {
+		b.WriteString("(?:")
+	}
+	b.WriteString("a")
+	for range 500 {
+		b.WriteString("|b")
+	}
+	for range depth {
+		b.WriteString(")+")
+	}
+	re, err := regexp.Compile(wtf8.String(b.String()), 0, nil)
+	if err != nil {
+		t.Fatalf("Compile failed: %v", err)
+	}
+	var m regexp.Matcher
+	if got := re.Match(&m, "a", 0, nil); !slices.Equal(got, []int{0, 1}) {
+		t.Errorf("Match(\"a\") = %v, want [0 1]", got)
+	}
+}

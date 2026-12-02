@@ -116,6 +116,9 @@ func (re *Regexp) match(m *Matcher, s wtf8.String, start int, sticky bool, polle
 	m.regs = m.regs[:2*prog.nregs]
 
 	pos := m.bytePos(start)
+	if pos < 0 {
+		return nil
+	}
 	if prog.unicode && m.isMiddle(pos) {
 		pos -= 2
 	}
@@ -472,9 +475,15 @@ func (m *Matcher) isMiddle(pos int) bool {
 	return pos < len(m.s) && m.s[pos]&0xC0 == 0x80
 }
 
-// bytePos converts the code unit index u to a position.
+// bytePos converts the code unit index u to a position, or returns -1 when u is out of range.
 func (m *Matcher) bytePos(u int) int {
+	if u < 0 {
+		return -1
+	}
 	if m.ascii {
+		if u > len(m.s) {
+			return -1
+		}
 		return u
 	}
 	from := wtf8.Pos{}
@@ -483,6 +492,9 @@ func (m *Matcher) bytePos(u int) int {
 	}
 	p := wtf8.Seek(m.s, from, u)
 	m.lastS, m.last = m.s, p
+	if p.Unit < u {
+		return -1
+	}
 	if p.Low {
 		return p.Byte + 2
 	}

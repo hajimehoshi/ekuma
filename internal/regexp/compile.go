@@ -147,6 +147,9 @@ type compiler struct {
 	// foldClasses are the classes of the characters that match their case variants, by the
 	// character.
 	foldClasses map[rune]*class
+
+	// widths memoizes width results for compound AST nodes.
+	widths map[*node][2]int
 }
 
 func compile(t *tree, flags Flags, poller Poller) *program {
@@ -411,7 +414,7 @@ func (c *compiler) repeat(n *node, back bool) {
 			return
 		}
 	}
-	if lo, _ := width(sub); lo > 0 {
+	if lo, _ := c.width(sub); lo > 0 {
 		// An iteration cannot match the empty string, so the loop needs neither a count nor the
 		// check for an empty iteration. Each iteration starts where the one before ended.
 		switch {
@@ -704,7 +707,7 @@ func (c *compiler) analyzeNeed(root *node) {
 		rs, ok := chars(n)
 		if !ok {
 			end()
-			l, h := width(n)
+			l, h := c.width(n)
 			lo, hi = addMin(lo, l), addMax(hi, h)
 			continue
 		}
@@ -745,41 +748,52 @@ const widthLimit = 1 << 16
 
 // width returns the least and the greatest number of characters that a match of n spans.
 // The greatest is unbounded when there is no upper bound.
-func width(n *node) (lo, hi int) {
+func (c *compiler) width(n *node) (lo, hi int) {
 	switch n.op {
 	case opChar, opClass:
 		return 1, 1
 	case opLit:
 		return mulMin(1, len(n.set)), mulMax(1, len(n.set))
-	case opSeq:
-		for _, s := range n.subs {
-			l, h := width(s)
-			lo, hi = addMin(lo, l), addMax(hi, h)
-		}
-		return lo, hi
-	case opAlt:
-		for i, s := range n.subs {
-			l, h := width(s)
-			if i == 0 {
-				lo, hi = l, h
-				continue
-			}
-			lo = min(lo, l)
-			if hi != unbounded && (h == unbounded || h > hi) {
-				hi = h
-			}
-		}
-		return lo, hi
-	case opCapture, opGroup:
-		return width(n.subs[0])
-	case opRepeat:
-		if n.max == 0 {
-			return 0, 0
-		}
-		l, h := width(n.subs[0])
-		return mulMin(l, n.min), mulMax(h, n.max)
 	case opBackref:
 		return 0, unbounded
+	case opSeq, opAlt, opCapture, opGroup, opRepeat:
+		if w, ok := c.widths[n]; ok {
+			return w[0], w[1]
+		}
+		c.step(1)
+		switch n.op {
+		case opSeq:
+			for _, s := range n.subs {
+				c.step(1)
+				l, h := c.width(s)
+				lo, hi = addMin(lo, l), addMax(hi, h)
+			}
+		case opAlt:
+			for i, s := range n.subs {
+				c.step(1)
+				l, h := c.width(s)
+				if i == 0 {
+					lo, hi = l, h
+					continue
+				}
+				lo = min(lo, l)
+				if hi != unbounded && (h == unbounded || h > hi) {
+					hi = h
+				}
+			}
+		case opCapture, opGroup:
+			lo, hi = c.width(n.subs[0])
+		case opRepeat:
+			if n.max != 0 {
+				l, h := c.width(n.subs[0])
+				lo, hi = mulMin(l, n.min), mulMax(h, n.max)
+			}
+		}
+		if c.widths == nil {
+			c.widths = map[*node][2]int{}
+		}
+		c.widths[n] = [2]int{lo, hi}
+		return lo, hi
 	}
 	// Empty nodes, assertions and lookarounds.
 	return 0, 0
