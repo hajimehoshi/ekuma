@@ -299,6 +299,7 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Stri
 		return src
 	}
 	var b strings.Builder
+	b.Grow(len(src))
 	var pacer engine.Pacer
 	inClass := false
 	for i := 0; i < len(src); i++ {
@@ -324,6 +325,7 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Stri
 					b.WriteByte(src[i])
 				}
 			}
+			checkStringLength(cx, b.Len()+len(src)-i-1)
 			continue
 		case '[':
 			inClass = true
@@ -332,13 +334,16 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Stri
 		case '/':
 			if !inClass {
 				b.WriteString("\\/")
+				checkStringLength(cx, b.Len()+len(src)-i-1)
 				continue
 			}
 		case '\n':
 			b.WriteString("\\n")
+			checkStringLength(cx, b.Len()+len(src)-i-1)
 			continue
 		case '\r':
 			b.WriteString("\\r")
+			checkStringLength(cx, b.Len()+len(src)-i-1)
 			continue
 		case 0xE2:
 			if i+2 < len(src) && src[i+1] == 0x80 && (src[i+2] == 0xA8 || src[i+2] == 0xA9) {
@@ -348,6 +353,7 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Stri
 					b.WriteString("\\u2029")
 				}
 				i += 2
+				checkStringLength(cx, b.Len()+len(src)-i-1)
 				continue
 			}
 		}

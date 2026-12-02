@@ -255,6 +255,7 @@ func promiseAllSettledKeyedRejectElement(cx *engine.ExecutionContext, this stora
 func createKeyedPromiseCombinatorResultObject(cx *engine.ExecutionContext, keys []storage.PropKey, values []storage.Value) *storage.Object {
 	o := cx.NewObject(nil)
 	for i, k := range keys {
+		cx.PollStep()
 		cx.CreateDataPropertyOrThrow(o, k, values[i])
 	}
 	return o
@@ -292,6 +293,7 @@ func performPromiseAllKeyed(cx *engine.ExecutionContext, settled bool, promises 
 		promiseElements: newPromiseElements(),
 	}
 	for _, k := range cx.OwnKeys(promises) {
+		cx.PollStep()
 		d, ok := cx.GetOwnProperty(promises, k)
 		if !ok || !d.Enumerable() {
 			continue

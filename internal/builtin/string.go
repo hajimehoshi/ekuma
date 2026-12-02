@@ -243,7 +243,7 @@ func stringRaw(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	var length int
 	for i := range n {
 		parts, length = appendStringPart(cx, parts, length, cx.ToStringValue(getAt(cx, raw, i)))
-		if i+1 < n && int(i)+1 < len(args) {
+		if i+1 < n && i+1 < int64(len(args)) {
 			parts, length = appendStringPart(cx, parts, length, cx.ToStringValue(args[i+1]))
 		}
 	}
@@ -540,20 +540,36 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		// CreateHTML.
 		s := thisStringValue(cx, this, name)
-		var b wtf8.Buffer
+		b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
 		b.WriteString("<" + tag)
 		if attr != "" {
 			v := cx.ToString(arg(args, 0))
 			b.WriteString(" " + attr + "=\"")
-			b.WriteString(wtf8.String(strings.ReplaceAll(string(v), "\"", "&quot;")))
-			b.WriteString("\"")
+			var pacer engine.Pacer
+			for i := 0; i < len(v); {
+				pacer.Step(cx)
+				j := strings.IndexByte(string(v[i:]), '"')
+				if j < 0 {
+					if !b.TryWriteString(v[i:]) {
+						cx.ThrowRangeError("invalid string length")
+					}
+					break
+				}
+				if !b.TryWriteString(v[i:i+j]) || !b.TryWriteString("&quot;") {
+					cx.ThrowRangeError("invalid string length")
+				}
+				i += j + 1
+			}
+			if !b.TryWriteString("\"") {
+				cx.ThrowRangeError("invalid string length")
+			}
 		}
-		b.WriteString(">")
-		s.WriteStringTo(&b)
-		b.WriteString("</" + tag + ">")
-		if b.Len() > storage.MaxStringLength {
+		if b.Len()+1+s.StringByteLength()+2+len(tag)+1 > storage.MaxStringLength {
 			cx.ThrowRangeError("invalid string length")
 		}
+		b.WriteString(">")
+		s.WriteStringTo(&b.Buffer)
+		b.WriteString("</" + tag + ">")
 		return cx.NewString(b.String())
 	}
 }

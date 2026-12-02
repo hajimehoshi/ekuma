@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
@@ -83,14 +84,17 @@ func isGreekCaseLetter(r rune) bool {
 	return unicode.IsLetter(r) && unicode.Is(unicode.Greek, r)
 }
 
-// greekUpper applies Greek tailoring before default uppercasing.
-func greekUpper(s string, poll func()) string {
+// greekUpper applies Greek tailoring before default uppercasing, enforcing [storage.MaxStringLength]
+// with base bytes already produced for preceding runs.
+func greekUpper(cx *engine.ExecutionContext, s string, base int) string {
+	poll := cx.Poll
 	var b strings.Builder
 	var previousAccent greekMarkForm
 	var copied int
 	for i, n := 0, 0; i < len(s); n++ {
 		if n%pollRunes == 0 {
 			poll()
+			checkStringLength(cx, base+b.Len())
 		}
 		r, size := utf8.DecodeRuneInString(s[i:])
 		if !isGreekCaseLetter(r) {

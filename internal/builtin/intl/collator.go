@@ -299,8 +299,12 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 		// Apply the language-specific rules before the default case mapping.
 		switch {
 		case lang == "el" && upper:
+			var total int
 			s = wtf8.MapWellFormed(s, func(s string) string {
-				return greekUpper(s, cx.Poll)
+				mapped := greekUpper(cx, s, total)
+				total += len(mapped)
+				checkStringLength(cx, total)
+				return mapped
 			})
 		case lang == "hy" && upper:
 			s = mapAtStarters(cx, s, func(s string, poll func()) string {
@@ -336,9 +340,13 @@ const caseChunk = 1 << 16
 // of a long string. f looks at no character beyond such a part, and calls poll now and then
 // over a long part.
 func mapAtStarters(cx *engine.ExecutionContext, s wtf8.String, f func(s string, poll func()) string) wtf8.String {
+	var total int
 	return wtf8.MapWellFormed(s, func(s string) string {
 		if len(s) <= caseChunk {
-			return f(s, cx.Poll)
+			part := f(s, cx.Poll)
+			total += len(part)
+			checkStringLength(cx, total)
+			return part
 		}
 		var b strings.Builder
 		b.Grow(len(s))
@@ -347,11 +355,17 @@ func mapAtStarters(cx *engine.ExecutionContext, s wtf8.String, f func(s string, 
 			if i <= 0 {
 				i = nextStarter(s, caseChunk, cx.Poll)
 			}
-			b.WriteString(f(s[:i], cx.Poll))
+			part := f(s[:i], cx.Poll)
+			total += len(part)
+			checkStringLength(cx, total)
+			b.WriteString(part)
 			s = s[i:]
 			cx.Poll()
 		}
-		b.WriteString(f(s, cx.Poll))
+		part := f(s, cx.Poll)
+		total += len(part)
+		checkStringLength(cx, total)
+		b.WriteString(part)
 		return b.String()
 	})
 }
