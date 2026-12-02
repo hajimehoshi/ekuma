@@ -87,8 +87,7 @@ func (g *generator) abortOnPanic() {
 func (g *generator) abort() {
 	g.complete()
 	if g.async != nil && g.async != asyncFunction {
-		g.async.queue = nil
-		g.async.draining = false
+		g.async.reset()
 	}
 }
 

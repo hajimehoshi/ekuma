@@ -376,6 +376,41 @@ func compareBigFloat(x *big.Int, f float64) storage.CmpResult {
 	case math.IsInf(f, -1):
 		return storage.CmpGreater
 	}
+	xs := x.Sign()
+	if xs == 0 {
+		switch {
+		case f == 0:
+			return storage.CmpEqual
+		case f > 0:
+			return storage.CmpLess
+		default:
+			return storage.CmpGreater
+		}
+	}
+	if xs < 0 {
+		if f >= 0 || f > -1 {
+			return storage.CmpLess
+		}
+	} else {
+		if f <= 0 || f < 1 {
+			return storage.CmpGreater
+		}
+	}
+	bl := x.BitLen()
+	if bl > 1024 {
+		if xs > 0 {
+			return storage.CmpGreater
+		}
+		return storage.CmpLess
+	}
+	// |f| >= 1 and finite, so 2^exp <= |f| < 2^(exp+1), while 2^(bl-1) <= |x| < 2^bl.
+	exp := int((math.Float64bits(f)>>52)&0x7ff) - 1023
+	if bl != exp+1 {
+		if (bl > exp+1) == (xs > 0) {
+			return storage.CmpGreater
+		}
+		return storage.CmpLess
+	}
 	return storage.CmpResult(new(big.Float).SetInt(x).Cmp(big.NewFloat(f)) + 1)
 }
 

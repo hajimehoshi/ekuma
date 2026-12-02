@@ -7,13 +7,62 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
+// maxIdleAsyncRequests is the number of queued async generator requests that the storage of
+// asyncState.queue keeps room for when the queue drains.
+const maxIdleAsyncRequests = 64
+
 // asyncState is the state of an async generator beyond that of a generator.
 type asyncState struct {
-	// queue is the [[AsyncGeneratorQueue]].
+	// queue holds the pending [[AsyncGeneratorQueue]] requests from head on.
 	queue []asyncGeneratorRequest
+	head  int
 
 	// draining is set in the state draining-queue, while the generator is completed.
 	draining bool
+}
+
+func (a *asyncState) isEmpty() bool {
+	return a.head >= len(a.queue)
+}
+
+func (a *asyncState) front() *asyncGeneratorRequest {
+	return &a.queue[a.head]
+}
+
+func (a *asyncState) enqueue(r asyncGeneratorRequest) {
+	a.queue = append(a.queue, r)
+}
+
+func (a *asyncState) dequeue() asyncGeneratorRequest {
+	r := a.queue[a.head]
+	a.queue[a.head] = asyncGeneratorRequest{}
+	a.head++
+	if a.isEmpty() {
+		if cap(a.queue) > maxIdleAsyncRequests {
+			a.queue = nil
+		} else {
+			a.queue = storage.Truncated(a.queue, 0)
+		}
+		a.head = 0
+	} else if a.head >= maxIdleAsyncRequests && a.head*2 >= len(a.queue) {
+		n := len(a.queue) - a.head
+		if n < cap(a.queue)/4 {
+			q := make([]asyncGeneratorRequest, n, 2*n)
+			copy(q, a.queue[a.head:])
+			a.queue = q
+		} else {
+			copy(a.queue, a.queue[a.head:])
+			a.queue = storage.Truncated(a.queue, n)
+		}
+		a.head = 0
+	}
+	return r
+}
+
+func (a *asyncState) reset() {
+	a.queue = nil
+	a.head = 0
+	a.draining = false
 }
 
 // asyncFunction is the asyncState of every async function, which only marks it as one.
@@ -165,11 +214,11 @@ func (resumer *ExecutionContext) asyncGeneratorResume(g *generator, mode ResumeM
 			g.awaiting = true
 			resumer.asyncGeneratorCompleteStep(g, r, false, false)
 		}
-		if len(a.queue) == 0 {
+		if a.isEmpty() {
 			g.awaiting = false
 			return
 		}
-		next := &a.queue[0]
+		next := a.front()
 		mode, v = next.mode, next.value
 		if mode == ResumeReturn {
 			// AsyncGeneratorUnwrapYieldResumption awaits the value to return.
@@ -184,10 +233,7 @@ func (resumer *ExecutionContext) asyncGeneratorResume(g *generator, mode ResumeM
 // asyncGeneratorCompleteStep implements AsyncGeneratorCompleteStep for a completion with
 // the value v, which is a throw completion when thrown is set.
 func (cx *ExecutionContext) asyncGeneratorCompleteStep(g *generator, v storage.Value, thrown, done bool) {
-	a := g.async
-	next := a.queue[0]
-	copy(a.queue, a.queue[1:])
-	a.queue = storage.WithoutLast(a.queue)
+	next := g.async.dequeue()
 	if thrown {
 		cx.RejectCapability(next.capability, v)
 		return
@@ -198,8 +244,8 @@ func (cx *ExecutionContext) asyncGeneratorCompleteStep(g *generator, v storage.V
 // asyncGeneratorDrainQueue implements AsyncGeneratorDrainQueue.
 func (cx *ExecutionContext) asyncGeneratorDrainQueue(g *generator) {
 	a := g.async
-	for len(a.queue) > 0 {
-		next := &a.queue[0]
+	for !a.isEmpty() {
+		next := a.front()
 		switch next.mode {
 		case ResumeReturn:
 			cx.asyncGeneratorAwaitReturn(g)
@@ -216,7 +262,7 @@ func (cx *ExecutionContext) asyncGeneratorDrainQueue(g *generator) {
 // asyncGeneratorAwaitReturn implements AsyncGeneratorAwaitReturn.
 func (cx *ExecutionContext) asyncGeneratorAwaitReturn(g *generator) {
 	g.async.draining = true
-	v := g.async.queue[0].value
+	v := g.async.front().value
 	if !cx.protect(func() {
 		cx.awaitValue(v, reactionAction{
 			kind: reactionAsyncGeneratorReturn,
@@ -257,7 +303,7 @@ func (cx *ExecutionContext) ResumeAsyncGenerator(gen storage.Value, mode ResumeM
 			return c.Promise()
 		}
 	}
-	a.queue = append(a.queue, asyncGeneratorRequest{
+	a.enqueue(asyncGeneratorRequest{
 		mode:       mode,
 		value:      v,
 		capability: c,

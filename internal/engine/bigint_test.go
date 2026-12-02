@@ -254,3 +254,90 @@ func TestBigIntAccumulationLimits(t *testing.T) {
 		t.Errorf("got %s, want an inline -9223372036854775808n", cx.ToString(v))
 	}
 }
+
+func TestCompareBigFloatFastPaths(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "compare-big-float", `
+		const checks = [
+			[0n == 0, true],
+			[0n == -0, true],
+			[0n < 0, false],
+			[0n > 0, false],
+			[0n < 1e-320, true],
+			[0n > -1e-320, true],
+			[1n > 0, true],
+			[1n > 0.5, true],
+			[1n > 0.9999999999999999, true],
+			[1n < 1.5, true],
+			[-1n < 0, true],
+			[-1n < -0.5, true],
+			[-1n > -1.5, true],
+			[(1n << 1024n) > Number.MAX_VALUE, true],
+			[(1n << 1024n) == Number.MAX_VALUE, false],
+			[-(1n << 1024n) < -Number.MAX_VALUE, true],
+			[((1n << 1024n) - 1n) > Number.MAX_VALUE, true],
+			[(1n << 100n) == 2 ** 100, true],
+			[(1n << 100n) > 2 ** 99, true],
+			[(1n << 100n) < 2 ** 101, true],
+			[-(1n << 100n) < -(2 ** 99), true],
+			[-(1n << 100n) > -(2 ** 101), true],
+			[(1n << 2000n) > -1.5, true],
+			[-(1n << 2000n) < 1.5, true],
+			[(1n << 2000n) < Infinity, true],
+			[-(1n << 2000n) > -Infinity, true],
+			[(1n << 2000n) < NaN, false],
+			[(1n << 2000n) > NaN, false],
+			[(1n << 2000n) == NaN, false],
+		];
+		let bad = -1;
+		for (let i = 0; i < checks.length; i++) {
+			if (checks[i][0] !== checks[i][1]) { bad = i; break; }
+		}
+		bad;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.IsNumber() || v.Number() != -1 {
+		t.Fatalf("check %v failed", v)
+	}
+}
+
+func BenchmarkCompareBigFloat(b *testing.B) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	fn, err := runScript(cx, "cmp-bench", `(function(big, f) {
+		let c = 0;
+		for (let i = 0; i < 1000; i++) {
+			if (big > f) c++;
+		}
+		return c;
+	})`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	huge, err := runScript(cx, "huge", `1n << 2000n`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		f    float64
+	}{
+		{"huge_vs_float", 1.5},
+		{"huge_vs_neg", -1.5},
+		{"huge_vs_frac", 0.25},
+		{"huge_vs_max", 1.7976931348623157e+308},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			args := []storage.Value{huge, storage.Number(tc.f)}
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := cx.HostCall(fn, storage.Undefined, args); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
