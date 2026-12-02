@@ -222,6 +222,9 @@ func (m *Matcher) skip(prog *program, pos int) int {
 	if t == nil {
 		return pos
 	}
+	if m.ascii && prog.firstASCIICount == 0 {
+		return -1
+	}
 	if len(s)-pos > scanChunk {
 		return m.skipLong(prog, pos)
 	}
@@ -395,8 +398,23 @@ func (m *Matcher) skipLong(prog *program, pos int) int {
 		start := pos
 		stop := min(len(s), pos+scanChunk)
 		if m.ascii {
-			for pos < stop && !t[s[pos]] {
-				pos++
+			switch prog.firstASCIICount {
+			case 1:
+				if j := strings.IndexByte(string(s[pos:stop]), prog.firstB0); j >= 0 {
+					pos += j
+				} else {
+					pos = stop
+				}
+			case 2:
+				if j := indexByte2(string(s[pos:stop]), prog.firstB0, prog.firstB1); j >= 0 {
+					pos += j
+				} else {
+					pos = stop
+				}
+			default:
+				for pos < stop && !t[s[pos]] {
+					pos++
+				}
 			}
 		} else {
 			for pos < stop && !t[s[pos]] {

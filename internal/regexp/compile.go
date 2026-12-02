@@ -108,7 +108,9 @@ type program struct {
 	// first, when not nil, tells by the byte at a position whether a match can start there.
 	first *[256]bool
 
-	// firstASCIICount is 1 or 2 when only 1 or 2 ASCII bytes can start a match in an ASCII subject.
+	// firstASCIICount is the number of ASCII bytes that can start a match in an ASCII subject
+	// when first is not nil: 0 means no ASCII byte can start a match, 1 or 2 means only firstB0
+	// (and firstB1) can, and 3 means more than 2.
 	firstASCIICount uint8
 	firstB0         byte
 	firstB1         byte
@@ -576,8 +578,8 @@ func (c *compiler) analyze(root *node) {
 				}
 			}
 		}
+		c.prog.firstASCIICount = uint8(cnt)
 		if cnt == 1 || cnt == 2 {
-			c.prog.firstASCIICount = uint8(cnt)
 			c.prog.firstB0 = b0
 			c.prog.firstB1 = b1
 		}

@@ -79,3 +79,102 @@ func BenchmarkCompileRGI_Emoji(b *testing.B) {
 		}
 	}
 }
+
+func TestSkipLongAndNoASCIIStart(t *testing.T) {
+	const longLen = (1 << 18) + 1024
+	pad := strings.Repeat("a", longLen)
+	cases := []struct {
+		name    string
+		pattern wtf8.String
+		flags   regexp.Flags
+		input   wtf8.String
+		want    []int
+	}{
+		{
+			name:    "1-byte ASCII start in long subject match",
+			pattern: `z\d`,
+			input:   wtf8.String(pad + "z7"),
+			want:    []int{longLen, longLen + 2},
+		},
+		{
+			name:    "1-byte ASCII start in long subject nomatch",
+			pattern: `z\d`,
+			input:   wtf8.String(pad),
+			want:    nil,
+		},
+		{
+			name:    "2-byte ASCII start in long subject match",
+			pattern: `[xy]\d`,
+			input:   wtf8.String(pad + "y9"),
+			want:    []int{longLen, longLen + 2},
+		},
+		{
+			name:    "2-byte ASCII start in long subject nomatch",
+			pattern: `[xy]\d`,
+			input:   wtf8.String(pad),
+			want:    nil,
+		},
+		{
+			name:    "no ASCII start on long ASCII subject",
+			pattern: `[\u0100-\uFFFF]\d`,
+			input:   wtf8.String(pad),
+			want:    nil,
+		},
+		{
+			name:    "no ASCII start on empty subject",
+			pattern: `[\u0100-\uFFFF]`,
+			input:   "",
+			want:    nil,
+		},
+		{
+			name:    "no ASCII start still matches non-ASCII",
+			pattern: `[\u0100-\uFFFF]\d`,
+			input:   wtf8.String("abcĀ5def"),
+			want:    []int{3, 5},
+		},
+	}
+	var m regexp.Matcher
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			re, err := regexp.Compile(tc.pattern, tc.flags, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := re.Match(&m, tc.input, 0, nil)
+			if len(got) != len(tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Fatalf("got %v, want %v", got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkSkipLongASCII(b *testing.B) {
+	input := wtf8.String(strings.Repeat("a", (1<<19)+512))
+	for _, tc := range []struct {
+		name    string
+		pattern wtf8.String
+	}{
+		{"1byte", `z\d`},
+		{"2byte", `[xy]\d`},
+		{"noASCII", `[\u0100-\uFFFF]\d`},
+	} {
+		re, err := regexp.Compile(tc.pattern, 0, nil)
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.Run(tc.name, func(b *testing.B) {
+			var m regexp.Matcher
+			b.ReportAllocs()
+			for b.Loop() {
+				if caps := re.Match(&m, input, 0, nil); caps != nil {
+					b.Fatalf("unexpected match: %v", caps)
+				}
+			}
+		})
+	}
+}
