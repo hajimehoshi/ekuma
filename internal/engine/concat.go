@@ -250,7 +250,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 		if fast {
 			switch nonEmpty {
 			case 0:
-				return cx.Strings.Empty
+				return storage.EmptyString()
 			case 1:
 				return parts[last]
 			}
@@ -293,7 +293,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 	}
 	switch nonEmpty {
 	case 0:
-		return cx.Strings.Empty
+		return storage.EmptyString()
 	case 1:
 		return parts[last]
 	}

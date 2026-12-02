@@ -95,7 +95,7 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 		name, _ := storage.DiagnosticDataProperty(o, cx.Key(storage.KeyName))
 		message, _ := storage.DiagnosticDataProperty(o, cx.Key(storage.KeyMessage))
 		if !message.IsString() {
-			message = cx.Strings.Empty
+			message = storage.EmptyString()
 		}
 		if !name.IsString() || name.StringLength() == 0 {
 			return message

@@ -26,7 +26,7 @@ const indexStringCount = 1024
 // indexString returns the string of the array index i.
 func (cx *ExecutionContext) indexString(i uint32) storage.Value {
 	if i < 10 {
-		return cx.Strings.Character(byte('0' + i))
+		return storage.Character(byte('0' + i))
 	}
 	if i >= indexStringCount {
 		return cx.newIndexString(i)

@@ -272,7 +272,7 @@ func typeOf(v Value) int {
 }
 
 func (sp *Space) TypeofValue(v Value) Value {
-	return sp.Typeofs[typeOf(v)]
+	return sharedStrings.typeofs[typeOf(v)]
 }
 
 // MaxArrayIndex is the largest array index, 2**32 - 2.

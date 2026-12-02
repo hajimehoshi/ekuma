@@ -121,7 +121,7 @@ func (cx *ExecutionContext) initRealmGlobals() {
 	r := cx.realm
 	stringProto := r.Intrinsics[storage.IntrinsicStringPrototype]
 	stringProto.Class = storage.ClassString
-	stringProto.SetExtState(cx.Strings.Empty.O)
+	stringProto.SetExtState(storage.EmptyString().O)
 	cx.Add(stringProto, cx.Key(storage.KeyLength), storage.Number(0), 0)
 	// Give the global object a private shape from the start so inline caches warmed on
 	// ordinary objects never apply to it and deleting a property cannot restore a shared shape.

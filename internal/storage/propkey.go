@@ -60,7 +60,7 @@ func (r *RealmPart) IndexName(i uint32) *Object {
 // in which case no object has a property with that key.
 func (sp *Space) IndexKey(i uint32) *Object {
 	if i < 10 {
-		return sp.Strings.Character(byte('0' + i)).O
+		return Character(byte('0' + i)).O
 	}
 	var buf [10]byte
 	return sp.Strings.lookup(wtf8.String(strconv.AppendUint(buf[:0], uint64(i), 10)))

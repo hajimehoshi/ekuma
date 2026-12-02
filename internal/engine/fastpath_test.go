@@ -77,6 +77,10 @@ var fastPathCalls = map[string]bool{
 	// Packed numeric array truncation.
 	"ag.Key":                        true,
 	"storage.ElemsStorageOversized": true,
+
+	// The interned strings that all agents share.
+	"storage.Character":   true,
+	"storage.EmptyString": true,
 }
 
 // fastPathMethods are the methods that the fast paths may call on a value of any name.

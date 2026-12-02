@@ -16,26 +16,23 @@ type stringTable struct {
 	// keepNew is set while the agent and its built-in objects are created. The strings interned
 	// meanwhile are kept alive with the agent.
 	keepNew bool
-
-	// Ascii are the strings of one ASCII character.
-	Ascii [128]Value
-
-	// Empty is the empty string.
-	Empty Value
 }
 
 // sharedStringTable holds the interned strings that every agent has. They are shared by all agents
 // and belong to none of them.
 type sharedStringTable struct {
-	emptyObject  textObject
-	asciiObjects [128]textObject
-	commonKeys   [CommonKeyCount]textObject
-	typeofNames  [TypeofCount]textObject
-
 	empty   Value
 	ascii   [128]Value
 	common  [CommonKeyCount]*Object
 	typeofs [TypeofCount]Value
+}
+
+// sharedStringObjects are the objects of the strings of a sharedStringTable.
+type sharedStringObjects struct {
+	empty  textObject
+	ascii  [128]textObject
+	common [CommonKeyCount]textObject
+	typeof [TypeofCount]textObject
 }
 
 // sharedStringShape is the shape of the strings of sharedStrings. It belongs to no agent and no
@@ -53,10 +50,13 @@ func newSharedStringShape() *Shape {
 	return s
 }
 
+// sharedStrings is the table of the strings that all agents share. Its entries are at fixed
+// addresses.
 var sharedStrings = newSharedStringTable()
 
-func newSharedStringTable() *sharedStringTable {
-	t := &sharedStringTable{}
+func newSharedStringTable() sharedStringTable {
+	objs := new(sharedStringObjects)
+	var t sharedStringTable
 	newString := func(o *textObject, s wtf8.String) *Object {
 		*o = textObject{
 			Kind:       KindString,
@@ -71,15 +71,15 @@ func newSharedStringTable() *sharedStringTable {
 		}
 		return newText(o)
 	}
-	t.empty = ObjectValue(newString(&t.emptyObject, ""))
-	for i := range t.asciiObjects {
-		t.ascii[i] = ObjectValue(newString(&t.asciiObjects[i], asciiChars[i:i+1]))
+	t.empty = ObjectValue(newString(&objs.empty, ""))
+	for i := range objs.ascii {
+		t.ascii[i] = ObjectValue(newString(&objs.ascii[i], asciiChars[i:i+1]))
 	}
 	for i, name := range commonKeyNames {
-		t.common[i] = newString(&t.commonKeys[i], name)
+		t.common[i] = newString(&objs.common[i], name)
 	}
 	for i, name := range typeofNames {
-		t.typeofs[i] = ObjectValue(newString(&t.typeofNames[i], name))
+		t.typeofs[i] = ObjectValue(newString(&objs.typeof[i], name))
 	}
 	return t
 }
@@ -189,14 +189,8 @@ var fixedStringMap = func() map[wtf8.String]fixedStringRef {
 	return m
 }()
 
-// InitFixedInterns gives sp the interned strings that all agents share and creates its well-known
-// symbols, without populating the dynamic interning map.
-func (sp *Space) InitFixedInterns() {
-	sp.Strings.Empty = sharedStrings.empty
-	sp.Strings.Ascii = sharedStrings.ascii
-	sp.Keys.Common = sharedStrings.common
-	sp.Typeofs = sharedStrings.typeofs
-
+// InitWellKnownSymbols creates the well-known symbols of sp.
+func (sp *Space) InitWellKnownSymbols() {
 	// A well-known symbol can be a weak collection key, which writes to it, so each agent has
 	// its own.
 	wellKnown := new([WellKnownSymbolCount]textTailObject)
@@ -224,8 +218,13 @@ func (t *stringTable) EndKeeping() {
 }
 
 // Character returns the string of the ASCII character c.
-func (t *stringTable) Character(c byte) Value {
-	return t.Ascii[c]
+func Character(c byte) Value {
+	return sharedStrings.ascii[c]
+}
+
+// EmptyString returns the empty string.
+func EmptyString() Value {
+	return sharedStrings.empty
 }
 
 // lookup returns the property key of the string s, or nil if s is not interned.
@@ -257,19 +256,19 @@ const internedMinSweep = 1 << 10
 // lookupInterned returns the interned property key for s, or nil if s is not interned.
 func (sp *Space) lookupInterned(s wtf8.String) *Object {
 	if len(s) == 0 {
-		return sp.Strings.Empty.O
+		return sharedStrings.empty.O
 	}
 	if len(s) == 1 && s[0] < 0x80 {
-		return sp.Strings.Ascii[s[0]].O
+		return sharedStrings.ascii[s[0]].O
 	}
 	if o := sp.Strings.lookup(s); o != nil {
 		return o
 	}
 	if ref, ok := fixedStringMap[s]; ok {
 		if ref.kind == fixedCommonKey {
-			return sp.Keys.Common[ref.idx]
+			return sharedStrings.common[ref.idx]
 		}
-		return sp.Typeofs[ref.idx].O
+		return sharedStrings.typeofs[ref.idx].O
 	}
 	return nil
 }

@@ -62,7 +62,7 @@ func (cx *ExecutionContext) mapASCII(s storage.Value, upper bool) (storage.Value
 		return s, true
 	}
 	if n == 1 {
-		return cx.Strings.Character(byte(mapped)), true
+		return storage.Character(byte(mapped)), true
 	}
 	return storage.Value{
 		N: math.Float64frombits(mapped),
@@ -103,10 +103,10 @@ func (cx *ExecutionContext) trimShortString(s storage.Value, start, end bool) st
 		return s
 	}
 	if trimmedN == 0 {
-		return cx.Strings.Empty
+		return storage.EmptyString()
 	}
 	if trimmedN == 1 && byte(trimmed) < 0x80 {
-		return cx.Strings.Character(byte(trimmed))
+		return storage.Character(byte(trimmed))
 	}
 	return storage.Value{
 		N: math.Float64frombits(trimmed),
@@ -126,11 +126,11 @@ func (cx *ExecutionContext) RepeatShort(s storage.Value, count int) (repeated st
 
 func (cx *ExecutionContext) repeatShort(s storage.Value, count int) (storage.Value, bool) {
 	if count == 0 {
-		return cx.Strings.Empty, true
+		return storage.EmptyString(), true
 	}
 	n := s.StringByteLength()
 	if n == 0 {
-		return cx.Strings.Empty, true
+		return storage.EmptyString(), true
 	}
 	if count > shortstrings.MaxBytes/n {
 		return storage.Value{}, false
@@ -211,7 +211,7 @@ func (cx *ExecutionContext) padShort(s, fill storage.Value, need int, atStart bo
 		return storage.Value{}, false
 	}
 	if n == 1 && byte(data) < 0x80 {
-		return cx.Strings.Character(byte(data)), true
+		return storage.Character(byte(data)), true
 	}
 	return storage.Value{
 		N: math.Float64frombits(data),
@@ -222,10 +222,10 @@ func (cx *ExecutionContext) padShort(s, fill storage.Value, need int, atStart bo
 // NewStringBytes returns a string value containing the canonical WTF-8 bytes s.
 func (cx *ExecutionContext) NewStringBytes(s []byte) storage.Value {
 	if len(s) == 0 {
-		return cx.Strings.Empty
+		return storage.EmptyString()
 	}
 	if len(s) == 1 && s[0] < 0x80 {
-		return cx.Strings.Character(s[0])
+		return storage.Character(s[0])
 	}
 	if len(s) <= shortstrings.MaxBytes {
 		return cx.ShortString(wtf8.String(s))

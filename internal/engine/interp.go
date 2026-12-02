@@ -1135,7 +1135,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						if o.Flags()&storage.ObjReversed != 0 {
 							j = len(o.Text()) - 1 - j
 						}
-						regs[a] = ag.Strings.Ascii[o.Text()[j]]
+						regs[a] = storage.Character(o.Text()[j])
 						continue
 					}
 				}
@@ -1354,7 +1354,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					if o.Flags()&storage.ObjReversed != 0 {
 						j = len(o.Text()) - 1 - j
 					}
-					regs[a] = ag.Strings.Ascii[o.Text()[j]]
+					regs[a] = storage.Character(o.Text()[j])
 					continue
 				}
 			}
@@ -1518,11 +1518,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpConcatK:
 			x := regs[i.B]
-			if x.O == storage.NumberObject && fp.Consts[i.C].O == ag.active.realm.Strings.Empty.O {
+			if x.O == storage.NumberObject && fp.Consts[i.C].O == storage.EmptyString().O {
 				if n := uint64(x.N); n < 1000 && float64(n) == x.N {
 					r := ag.active.realm
 					if n < 10 {
-						regs[i.A] = r.Strings.Ascii['0'+byte(n)]
+						regs[i.A] = storage.Character('0' + byte(n))
 						continue
 					}
 					tens := n / 10

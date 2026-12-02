@@ -42,10 +42,10 @@ func (r *RealmPart) ShortString(s wtf8.String) Value {
 func (r *RealmPart) NewString(s wtf8.String) Value {
 	switch len(s) {
 	case 0:
-		return r.Strings.Empty
+		return EmptyString()
 	case 1:
 		if s[0] < 0x80 {
-			return r.Strings.Character(s[0])
+			return Character(s[0])
 		}
 	}
 	if len(s) <= shortstrings.MaxBytes {
@@ -73,7 +73,7 @@ func (r *RealmPart) SharedString(s wtf8.String) Value {
 // UnitString returns the string that consists of the code unit u.
 func (r *RealmPart) UnitString(u uint16) Value {
 	if u < 0x80 {
-		return r.Strings.Character(byte(u))
+		return Character(byte(u))
 	}
 	var buf [utf8.UTFMax]byte
 	return r.ShortString(wtf8.String(wtf8.AppendRune(buf[:0], rune(u))))
@@ -116,10 +116,10 @@ func (r *RealmPart) builtString(b *shortstrings.Builder) Value {
 		return r.NewString(b.String())
 	}
 	if n == 0 {
-		return r.Strings.Empty
+		return EmptyString()
 	}
 	if n == 1 && byte(data) < 0x80 {
-		return r.Strings.Character(byte(data))
+		return Character(byte(data))
 	}
 	return Value{
 		N: math.Float64frombits(data),
@@ -131,9 +131,9 @@ func (r *RealmPart) builtString(b *shortstrings.Builder) Value {
 func (r *RealmPart) NewASCIIString(s wtf8.String) Value {
 	switch len(s) {
 	case 0:
-		return r.Strings.Empty
+		return EmptyString()
 	case 1:
-		return r.Strings.Character(s[0])
+		return Character(s[0])
 	}
 	if len(s) <= shortstrings.MaxBytes {
 		return r.ShortString(s)
@@ -166,9 +166,9 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 	n := len(b)
 	switch n {
 	case 0:
-		return r.Strings.Empty
+		return EmptyString()
 	case 1:
-		return r.Strings.Character(b[0])
+		return Character(b[0])
 	}
 	if n <= shortstrings.MaxBytes {
 		return r.shortStringBytes(b)
@@ -243,7 +243,7 @@ func (r *RealmPart) newLongASCIIString(s wtf8.String) Value {
 func (r *RealmPart) NumberToString(n float64) Value {
 	if i := int64(n); i >= -9_999_999 && i <= 99_999_999 && float64(i) == n {
 		if uint64(i) < 10 {
-			return r.Strings.Character('0' + byte(i))
+			return Character('0' + byte(i))
 		}
 		negative := i < 0
 		if negative {
@@ -410,11 +410,11 @@ func (r *RealmPart) Substring(s Value, start, end int) Value {
 		return r.NewString(s.O.Substring(start, end))
 	}
 	if start == end {
-		return r.Strings.Empty
+		return EmptyString()
 	}
 	data, n := shortstrings.Slice(math.Float64bits(s.N), start, end)
 	if n == 1 && byte(data) < 0x80 {
-		return r.Strings.Character(byte(data))
+		return Character(byte(data))
 	}
 	return Value{
 		N: math.Float64frombits(data),

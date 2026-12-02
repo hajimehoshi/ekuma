@@ -48,9 +48,6 @@ type Space struct {
 	// to, and no lookup starts from it.
 	SymbolShape *Shape
 
-	// Typeofs are the interned results of the typeof operator, indexed by the typeof constants.
-	Typeofs [TypeofCount]Value
-
 	// matchResultShapes are the shapes of RegExp match results of the realm that made them last.
 	matchResultShapes matchResultShapes
 
