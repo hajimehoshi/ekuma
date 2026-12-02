@@ -72,11 +72,16 @@ func QuoRemBigInt(x, y *big.Int, poll func()) (*big.Int, *big.Int) {
 }
 
 // PowBitLen returns the bit length of a to the power of n, for |a| > 1 and n ≥ 0, or a number
-// at most two below it. It is exact when a is a power of two.
+// at most two below it, saturated at [math.MaxInt64]. It is exact when a is a power of two
+// and the result fits in int64.
 func PowBitLen(a *big.Int, n int64) int64 {
 	l := int64(a.BitLen())
 	if int64(a.TrailingZeroBits()) == l-1 {
-		return (l-1)*n + 1
+		hi, lo := bits.Mul64(uint64(l-1), uint64(n))
+		if hi != 0 || lo >= math.MaxInt64 {
+			return math.MaxInt64
+		}
+		return int64(lo) + 1
 	}
 	// log2|a| from its leading words is off by far less than a bit times n, so the floor of the
 	// product is the exact one or one off.
@@ -87,7 +92,11 @@ func PowBitLen(a *big.Int, n int64) int64 {
 		top = top*(1<<bits.UintSize) + float64(w[i])
 	}
 	lg := math.Log2(top) + float64(k*bits.UintSize)
-	return int64(math.Floor(float64(n) * lg))
+	if p := math.Floor(float64(n) * lg); p >= 1<<63 {
+		return math.MaxInt64
+	} else {
+		return int64(p)
+	}
 }
 
 // ExpBigInt sets r, which is not a, to a to the power of the non-negative n. poll, which may be

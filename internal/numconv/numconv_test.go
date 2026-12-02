@@ -690,3 +690,22 @@ func TestSafeInt64Conversions(t *testing.T) {
 		}
 	}
 }
+
+func TestPowBitLenSaturation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a    *big.Int
+		n    int64
+	}{
+		{name: "power of two overflow", a: big.NewInt(4), n: 1 << 62},
+		{name: "power of two max", a: big.NewInt(1 << 30), n: math.MaxInt64},
+		{name: "general overflow", a: big.NewInt(3), n: math.MaxInt64},
+		{name: "negative general overflow", a: big.NewInt(-1000), n: 1 << 60},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := numconv.PowBitLen(tc.a, tc.n); got != math.MaxInt64 {
+				t.Errorf("PowBitLen(%v, %d) = %d, want math.MaxInt64", tc.a, tc.n, got)
+			}
+		})
+	}
+}
