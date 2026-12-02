@@ -291,7 +291,7 @@ func (n *Node[M]) Exports() []Export[M] {
 	var exports []Export[M]
 	names := n.exportedNames()
 	var star map[string]Resolution[M]
-	if len(names) >= minStarTable && n.isSourceText() {
+	if len(names) >= minStarTable && n.isSourceText() && len(n.Code.StarExports) > 0 {
 		star = n.starTable()
 	}
 	for _, name := range names {

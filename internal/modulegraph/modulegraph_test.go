@@ -141,3 +141,19 @@ func TestExportsOfManyNames(t *testing.T) {
 		})
 	}
 }
+
+func BenchmarkExportsNoStarExports(b *testing.B) {
+	g := graph{}
+	var names []string
+	for i := range 64 {
+		names = append(names, fmt.Sprintf("export_%02d", i))
+	}
+	g.local("m", names...)
+	root := g["m"]
+	b.ReportAllocs()
+	for b.Loop() {
+		if got := root.Exports(); len(got) != len(names) {
+			b.Fatalf("len(Exports) = %d, want %d", len(got), len(names))
+		}
+	}
+}
