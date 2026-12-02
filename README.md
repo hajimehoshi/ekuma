@@ -216,8 +216,10 @@ no unexpected failures. See the [ICU coverage inventory](internal/icutest/upstre
 - Without [Intl](#intl), `Temporal` supports only the `iso8601` calendar, the `toLocale*String`
   methods of `Date` use a fixed English format and those of numbers ignore the locale,
   `localeCompare` compares normalized code units, and case conversion ignores the locale.
-- `Intl.Collator` follows the CLDR root collation, in which Han characters sort by code point,
-  and the tailorings of CLDR; ICU sorts Han by radical and stroke in the root
+- `Intl.Collator` follows CLDR root collation and locale tailorings. In the root, Ekuma sorts
+  Han by code point and ICU sorts by radical and stroke. Ekuma replaces lone UTF-16 surrogates
+  with U+FFFD before comparing, so `new Intl.Collator("en").compare("\uD800", "\uFFFD")`
+  returns `0`. ICU orders lone surrogates separately, and the conformance tests skip those pairs
 - `Intl.Segmenter` uses dictionary word boundaries for Chinese, Japanese, Thai, Khmer and
   Burmese text in every locale. Greek locales also tailor sentence breaks at question marks
 - `Intl.DisplayNames` uses a regular CLDR variant's canonical subtag when the display
