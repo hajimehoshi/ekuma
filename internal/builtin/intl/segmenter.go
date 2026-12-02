@@ -37,6 +37,8 @@ type segmentsData struct {
 	runes     []rune
 	// units are the code unit indices of the runes, with the length of the string last.
 	units []int32
+	// bytes are the WTF-8 byte offsets of the runes in str, with len(str.Str()) last.
+	bytes []int32
 	// bounds are computed on first use.
 	bounds []segment.Boundary
 }
@@ -49,13 +51,33 @@ func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str storage
 			n++
 		}
 	}
+	if n == len(s) {
+		// Pure ASCII: every byte is one rune and one UTF-16 code unit, so bytes and units match.
+		runes := make([]rune, n)
+		units := make([]int32, n+1)
+		var p engine.Pacer
+		for i := range n {
+			p.Step(cx)
+			runes[i] = rune(s[i])
+			units[i] = int32(i)
+		}
+		units[n] = int32(n)
+		return &segmentsData{
+			segmenter: sd,
+			str:       str,
+			runes:     runes,
+			units:     units,
+			bytes:     units,
+		}
+	}
 	d := &segmentsData{
 		segmenter: sd,
 		str:       str,
 		runes:     make([]rune, 0, n),
 		units:     make([]int32, 0, n+1),
+		bytes:     make([]int32, 0, n+1),
 	}
-	var u int32
+	var u, off int32
 	var p engine.Pacer
 	for len(s) > 0 {
 		p.Step(cx)
@@ -63,6 +85,8 @@ func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str storage
 		s = s[size:]
 		d.runes = append(d.runes, r)
 		d.units = append(d.units, u)
+		d.bytes = append(d.bytes, off)
+		off += int32(size)
 		if r > 0xFFFF {
 			u += 2
 		} else {
@@ -70,6 +94,7 @@ func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str storage
 		}
 	}
 	d.units = append(d.units, u)
+	d.bytes = append(d.bytes, off)
 	return d
 }
 
@@ -99,18 +124,13 @@ func (d *segmentsData) segmentAt(cx *engine.ExecutionContext, n int) int {
 // segmentData implements CreateSegmentDataObject for segment k.
 func (d *segmentsData) segmentData(cx *engine.ExecutionContext, k int) storage.Value {
 	start, end := d.bounds[k].Index(), d.bounds[k+1].Index()
-	b := make([]byte, 0, int(d.units[end]-d.units[start]))
-	var p engine.Pacer
-	for _, r := range d.runes[start:end] {
-		p.Step(cx)
-		b = wtf8.AppendRune(b, r)
-	}
+	seg := d.str.Str()[d.bytes[start]:d.bytes[end]]
 	keys := [4]storage.PropKey{
 		storage.NamedKey(cx.Intern("segment")),
 		storage.NamedKey(cx.Intern("index")),
 		storage.NamedKey(cx.Intern("input")),
 	}
-	vals := [4]storage.Value{cx.NewStringBytes(b), storage.Number(float64(d.units[start])), d.str}
+	vals := [4]storage.Value{cx.NewString(seg), storage.Number(float64(d.units[start])), d.str}
 	propertyCount := 3
 	if d.segmenter.granularity == "word" {
 		keys[3] = storage.NamedKey(cx.Intern("isWordLike"))
@@ -209,9 +229,8 @@ func segmenterResolvedOptions(cx *engine.ExecutionContext, this storage.Value, a
 func segmenterSegment(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	sd, _ := storage.IntlData(this).(*segmenterData)
 	requireSegmenter(cx, sd, "segment")
-	s := cx.ToString(arg(args, 0))
-	str := cx.NewString(s)
-	return storage.ObjectValue(cx.NewIntlObject(cx.Intrinsic(storage.IntrinsicIntlSegmentsPrototype), newSegmentsData(cx, sd, str, s)))
+	str := cx.ToStringValue(arg(args, 0))
+	return storage.ObjectValue(cx.NewIntlObject(cx.Intrinsic(storage.IntrinsicIntlSegmentsPrototype), newSegmentsData(cx, sd, str, str.Str())))
 }
 
 func segmentsContaining(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

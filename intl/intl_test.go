@@ -410,8 +410,9 @@ func TestCancelFormatting(t *testing.T) {
 			src:  `Intl.getCanonicalLocales({length: 2 ** 53})`,
 		},
 		{
+			// A prototype index prevents SkipHoles from short-circuiting the huge sparse length.
 			name: "Array.prototype.toLocaleString of holes",
-			src:  `var a = []; a.length = 2 ** 32 - 1; a.toLocaleString()`,
+			src:  `var a = Object.create({0: ""}); a.length = 2 ** 32 - 1; Array.prototype.toLocaleString.call(a)`,
 		},
 		{
 			name: "Greek uppercasing",
@@ -510,6 +511,80 @@ func BenchmarkIntlDurationFormat(b *testing.B) {
 	}{
 		{name: "Long", src: `dfLong.format(dur)`},
 		{name: "Digital", src: `dfDigital.format(dur)`},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			s, err := vm.ParseScript("bench.js", tc.src)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := s.Evaluate(ctx); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestArrayToLocaleStringAndSegmenter(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+	// Huge sparse array should short-circuit via SkipHoles with RangeError rather than hanging.
+	s, err := vm.ParseScript("sparse.js", `
+		let errName = "";
+		try {
+			const a = [];
+			a.length = 2 ** 32 - 1;
+			a.toLocaleString();
+		} catch (e) {
+			errName = e.name;
+		}
+		const sparse = [1, , , 4].toLocaleString("en-US");
+		const proto = Object.setPrototypeOf([1, , 3], Object.assign(Object.create(Array.prototype), { 1: 2 })).toLocaleString("en-US");
+		const ta = new Int16Array([-10, 0, 10]).toLocaleString("en-US");
+		const seg = new Intl.Segmenter("en", { granularity: "grapheme" });
+		const input = "a😀\uD800b";
+		const parts = [...seg.segment(input)].map(x => [x.segment, x.index, x.input === input]);
+		JSON.stringify({ errName, sparse, proto, ta, parts });
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.Evaluate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"errName":"RangeError","sparse":"1,,,4","proto":"1,2,3","ta":"-10,0,10","parts":[["a",0,true],["😀",1,true],["\ud800",3,true],["b",4,true]]}`
+	if got := v.String(); got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func BenchmarkIntlOptimizations(b *testing.B) {
+	var vm ekuma.VM
+	ctx := b.Context()
+	initScript, err := vm.ParseScript("init.js", `
+		const sparseArr = new Array(2000);
+		sparseArr[0] = "start";
+		sparseArr[1999] = "end";
+		const seg = new Intl.Segmenter("en", { granularity: "word" });
+		const text = "The quick brown fox jumps over the lazy dog. ".repeat(20);
+		const prCompact = new Intl.PluralRules("en", { notation: "compact" });
+	`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := initScript.Evaluate(ctx); err != nil {
+		b.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{name: "ArrayToLocaleStringSparse", src: `sparseArr.toLocaleString("en-US")`},
+		{name: "SegmenterWordIterate", src: `{ let c = 0; for (const s of seg.segment(text)) c += s.segment.length; c }`},
+		{name: "PluralRulesCompactSelect", src: `{ let c = 0; for (let i = 0; i < 200; i++) if (prCompact.select(123456 + i) === "other") c++; c }`},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			s, err := vm.ParseScript("bench.js", tc.src)

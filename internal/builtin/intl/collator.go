@@ -530,28 +530,55 @@ func joinLocaleStrings(cx *engine.ExecutionContext, o *storage.Object, n int64, 
 	}
 	defer cx.LeaveLocaleJoin()
 	locales, options := arg(args, 0), arg(args, 1)
+	method := cx.Key(storage.KeyToLocaleString)
 	b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
-	for k := range n {
-		cx.PollStep()
-		if k > 0 {
+	for i := int64(0); i < n; {
+		if i > 0 {
+			cx.Poll()
+		}
+		i = joinLocaleRun(cx, &b, o, i, min(n, i+storage.PollInterval), n, method, locales, options)
+	}
+	return cx.NewString(b.String())
+}
+
+// joinLocaleRun writes the locale strings of elements of o from i up to end, or further when
+// holes follow, to b, and returns the index after the last one it wrote.
+func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, o *storage.Object, i, end, n int64, method *storage.Object, locales, options storage.Value) int64 {
+	for ; i < end; i++ {
+		if i > 0 {
 			if !b.TryWriteString(",") {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
-		var key storage.PropKey
-		if k <= storage.MaxArrayIndex {
-			key = storage.IndexKey(uint32(k))
-		} else {
-			key = cx.ToPropertyKey(storage.Number(float64(k)))
+		e, ok := storage.Element(o, i)
+		if !ok {
+			if j := cx.Quiet().SkipHoles(o, i, n); j > i {
+				// The indices from i to j-1 read as undefined.
+				if count := j - 1 - i; count > 0 {
+					if count > int64(b.Limit) || !b.TryWriteRepeated(",", int(count), cx.Poll) {
+						cx.ThrowRangeError("invalid string length")
+					}
+				}
+				i = j - 1
+				e = storage.Undefined
+			} else {
+				cx.Poll()
+				var key storage.PropKey
+				if i <= storage.MaxArrayIndex {
+					key = storage.IndexKey(uint32(i))
+				} else {
+					key = cx.ToPropertyKey(storage.Number(float64(i)))
+				}
+				e = cx.Get(o, key)
+			}
 		}
-		e := cx.Get(o, key)
 		if !e.IsNullish() {
-			if !b.TryWriteString(cx.ToString(cx.CallValue(cx.GetV(e, cx.Key(storage.KeyToLocaleString)), e, locales, options))) {
+			if !b.TryWriteString(cx.ToString(cx.CallValue(cx.GetV(e, method), e, locales, options))) {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
 	}
-	return cx.NewString(b.String())
+	return i
 }
 
 var nativeArrayToLocaleString = engine.RegisterNative(arrayToLocaleString)
