@@ -162,6 +162,47 @@ func TestAllocationsPerOperation(t *testing.T) {
 	}
 }
 
+// TestStringsOfAnotherRealmAllocateNothing covers reads of the properties of strings that another
+// realm made: they allocate nothing.
+func TestStringsOfAnotherRealmAllocateNothing(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector changes the number of allocations")
+	}
+	if validateEnabled {
+		t.Skip("the checks of the interpreter change the number of allocations")
+	}
+	ctx := t.Context()
+	var vm ekuma.VM
+	// The initial realm interns the strings first, so that they have the shape of that realm.
+	if _, err := runScript(ctx, &vm, "intern", `["lengths", "a longer string"]`); err != nil {
+		t.Fatal(err)
+	}
+	fn, err := runScriptInRealm(ctx, vm.NewRealm(), "read", `(function(n) {
+		var r = 0;
+		for (var i = 0; i < n; i++) {
+			r += "lengths".indexOf("t") + "a longer string"[i % 15].length;
+			if ("lengths"[20] === undefined && "a longer string"[20] === undefined) {
+				r++;
+			}
+		}
+		return r;
+	})`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n = 100
+	allocs := func(n int) float64 {
+		return testing.AllocsPerRun(10, func() {
+			if _, err := fn.Invoke(ctx, n); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	if got := (allocs(n) - allocs(0)) / n; got != 0 {
+		t.Errorf("allocations per iteration: got %v, want 0", got)
+	}
+}
+
 // TestAppendedStringsToGo covers strings that a script builds by appending to one string:
 // each one that reached Go keeps its contents while the script appends further.
 func TestAppendedStringsToGo(t *testing.T) {

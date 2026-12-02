@@ -224,10 +224,10 @@ func (r NamedLookup) Length(receiver Value) Value {
 	return Number(float64(r.Holder.length))
 }
 
-// Lookup finds the named property key on o and its prototype chain. A string shared by all agents
-// inherits from the String.prototype of r.
+// Lookup finds the named property key on o and its prototype chain. A string inherits from the
+// String.prototype of r.
 func (r *RealmPart) Lookup(o *Object, key *Object) NamedLookup {
-	if o.shape == sharedStringShape {
+	if o.Kind == KindString {
 		if key == r.Key(KeyLength) {
 			return NamedLookup{
 				Kind:   LookupLength,
