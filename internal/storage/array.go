@@ -31,7 +31,34 @@ const shiftCopyElems = 32
 
 // NewArray returns a new array with the given elements, which it keeps.
 func (r *RealmPart) NewArray(elems []Value) *Object {
+	if len(elems) > packElemsThreshold && elems[0].O == NumberObject && allNumeric(&r.Poller, elems) {
+		return r.newPackedFromValues(elems)
+	}
 	return NewArray(r.Shapes.Array, elems)
+}
+
+func (r *RealmPart) newPackedFromValues(elems []Value) *Object {
+	p := &r.Poller
+	if len(elems) >= packedIntThreshold {
+		ints := make([]int32, len(elems))
+		for i, v := range elems {
+			if i > 0 && i&(PollInterval-1) == 0 {
+				p.Poll()
+			}
+			iv, ok := isInt32Val(v.N)
+			if !ok {
+				nums := make([]float64, len(elems))
+				widenIntsPolled(p, nums[:i], ints[:i])
+				writeNums(p, nums[i:], elems[i:])
+				return r.newPackedNumArray(nums)
+			}
+			ints[i] = iv
+		}
+		return r.newPackedIntArray(ints)
+	}
+	nums := make([]float64, len(elems))
+	writeNums(p, nums, elems)
+	return r.newPackedNumArray(nums)
 }
 
 // NewArray returns a new array with the shape s and the given elements, which it keeps.

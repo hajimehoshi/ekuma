@@ -820,11 +820,13 @@ type match struct {
 func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Value, replaceValue storage.Value) storage.Value {
 	functional := replaceValue.IsCallable()
 	var template wtf8.String
+	var hasDollar bool
 	if !functional {
 		template = cx.ToString(replaceValue)
 		if v, ok := replaceUnmodified(cx, rx, s, template); ok {
 			return v
 		}
+		hasDollar = strings.Contains(string(template), "$")
 	}
 	global, fullUnicode := getMatchFlags(cx, rx)
 	if global {
@@ -858,7 +860,17 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 				// When the result gets too long, the remaining matches are found before the
 				// error is thrown, as they can be observed.
 				if next >= 0 {
-					next = substituteMatch(cx, &b, re, s, caps, template, next)
+					if !hasDollar {
+						if caps[0] >= next {
+							if !tryWrite(&b, s.Substring(next, caps[0])) || !tryWrite(&b, template) {
+								next = -1
+							} else {
+								next = caps[1]
+							}
+						}
+					} else {
+						next = substituteMatch(cx, &b, re, s, caps, template, next)
+					}
 				}
 			} else {
 				start := len(capsBuf)
@@ -985,6 +997,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 		setLastIndex(cx, rx, 0)
 	}
 	length := s.StringLength()
+	hasDollar := strings.Contains(string(template), "$")
 	var b wtf8.Builder
 	// next is the index after the last replaced match, or -1 once the result is too long.
 	next := 0
@@ -1002,7 +1015,17 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 		// When the result gets too long, the remaining matches are found before the error is
 		// thrown, as they can be observed.
 		if next >= 0 {
-			next = substituteMatch(cx, &b, re, s, caps, template, next)
+			if !hasDollar {
+				if caps[0] >= next {
+					if !tryWrite(&b, s.Substring(next, caps[0])) || !tryWrite(&b, template) {
+						next = -1
+					} else {
+						next = caps[1]
+					}
+				}
+			} else {
+				next = substituteMatch(cx, &b, re, s, caps, template, next)
+			}
 		}
 		if !global {
 			break
@@ -1029,8 +1052,8 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 }
 
 // substituteMatch writes to b the part of s from next up to a match of re with the capture
-// indices caps, followed by its replacement by template. It returns the index after the match,
-// or -1 when b would get longer than MaxStringLength.
+// indices caps, followed by its replacement by template (which contains '$'). It returns the
+// index after the match, or -1 when b would get longer than MaxStringLength.
 func substituteMatch(cx *engine.ExecutionContext, b *wtf8.Builder, re *regexp.Regexp, s storage.Value, caps []int, template wtf8.String, next int) int {
 	position := caps[0]
 	if position < next {
@@ -1040,12 +1063,6 @@ func substituteMatch(cx *engine.ExecutionContext, b *wtf8.Builder, re *regexp.Re
 		return -1
 	}
 	matched := s.Substring(caps[0], caps[1])
-	if !strings.Contains(string(template), "$") {
-		if !tryWrite(b, template) {
-			return -1
-		}
-		return caps[1]
-	}
 	if !tryWriteSubstitution(cx, b, matched, s, position, substCaptures{str: s, caps: caps, re: re}, storage.Undefined, template) {
 		return -1
 	}

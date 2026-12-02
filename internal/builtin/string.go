@@ -716,8 +716,10 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		search := cx.ToStringValue(pat)
 		functional := rep.IsCallable()
 		var repStr wtf8.String
+		var hasDollar bool
 		if !functional {
 			repStr = cx.ToString(rep)
+			hasDollar = strings.Contains(string(repStr), "$")
 		}
 		n := s.StringLength()
 		searchLen := search.StringLength()
@@ -752,6 +754,8 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			writeLimited(cx, &b, s.Substring(end, p))
 			if functional {
 				writeLimited(cx, &b, cx.ToString(cx.Call(rep.Object(), storage.Undefined, search, storage.Number(float64(p)), s)))
+			} else if !hasDollar {
+				writeLimited(cx, &b, repStr)
 			} else {
 				writeSubstitution(cx, &b, search.Str(), s, p, substCaptures{}, storage.Undefined, repStr)
 			}

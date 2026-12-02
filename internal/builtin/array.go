@@ -494,15 +494,14 @@ func arrayFrom(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	}
 	src := cx.ToObject(items)
 	n := cx.LengthOfArrayLike(src)
-	var a *storage.Object
-	switch {
-	case custom:
-		a = cx.Construct(this.Object(), []storage.Value{storage.Number(float64(n))}, this.Object())
-	case n <= storage.MaxArrayIndex+1:
-		a = cx.ArrayCreate(uint32(n), cx.Intrinsic(storage.IntrinsicArrayPrototype))
-	default:
-		cx.ThrowRangeError("invalid array length")
+	if !custom {
+		vals := newArrayOfLength(cx, n)
+		for i := range n {
+			vals = append(vals, mapped(getAt(cx, src, i), i))
+		}
+		return storage.ObjectValue(cx.NewArray(vals))
 	}
+	a := cx.Construct(this.Object(), []storage.Value{storage.Number(float64(n))}, this.Object())
 	for i := range n {
 		cx.CreateDataPropertyOrThrow(a, bigKey(cx, i), mapped(getAt(cx, src, i), i))
 	}
@@ -1288,6 +1287,16 @@ func arrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, args [
 
 func arrayToReversed(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	o := cx.ToObject(this)
+	if vals, ok := o.ElementList(); ok {
+		if len(vals) >= storage.PollInterval {
+			cx.Poll()
+		}
+		for i, j := 0, len(vals)-1; i < j; i, j = i+1, j-1 {
+			cx.PollAt(int64(i))
+			vals[i], vals[j] = vals[j], vals[i]
+		}
+		return cx.NewArrayOf(vals)
+	}
 	n := cx.LengthOfArrayLike(o)
 	vals := newArrayOfLength(cx, n)
 	for i := n - 1; i >= 0; i-- {
@@ -1341,6 +1350,30 @@ func arrayToSpliced(cx *engine.ExecutionContext, this storage.Value, args []stor
 	if newLen > numconv.MaxSafeInteger {
 		cx.ThrowTypeError("invalid array length")
 	}
+	if newLen > storage.MaxArrayIndex+1 {
+		cx.ThrowRangeError("invalid array length")
+	}
+	if elems, ok := o.ElementList(); ok && int64(len(elems)) == n {
+		if len(elems) >= storage.PollInterval || newLen >= storage.PollInterval {
+			cx.Poll()
+		}
+		if newLen == 0 {
+			return cx.NewArrayOf(nil)
+		}
+		if newLen <= int64(cap(elems)) && newLen*4 >= int64(cap(elems)) {
+			tail := elems[start+skip:]
+			elems = elems[:max(newLen, n)]
+			copy(elems[start+int64(len(items)):], tail)
+			copy(elems[start:], items)
+			clear(elems[newLen:])
+			return cx.NewArrayOf(elems[:newLen])
+		}
+		vals := make([]storage.Value, newLen)
+		copy(vals, elems[:start])
+		copy(vals[start:], items)
+		copy(vals[start+int64(len(items)):], elems[start+skip:])
+		return cx.NewArrayOf(vals)
+	}
 	vals := newArrayOfLength(cx, newLen)
 	for i := range start {
 		vals = append(vals, getAt(cx, o, i))
@@ -1362,6 +1395,13 @@ func arrayWith(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	}
 	if idx < 0 || idx >= float64(n) {
 		cx.ThrowRangeError("invalid index")
+	}
+	if vals, ok := o.ElementList(); ok && int64(len(vals)) == n {
+		if len(vals) >= storage.PollInterval {
+			cx.Poll()
+		}
+		vals[int(idx)] = arg(args, 1)
+		return cx.NewArrayOf(vals)
 	}
 	vals := newArrayOfLength(cx, n)
 	for i := range n {

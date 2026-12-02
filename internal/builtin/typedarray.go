@@ -149,6 +149,78 @@ func reverseFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
 func sortFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
 	typ := t.ElementType()
 	switch typ {
+	case element.Int8, element.Uint8, element.Uint8Clamped:
+		var counts [256]int
+		total := 0
+		lockedRuns(cx, t, 0, n, false, func(b []byte, i, j int) bool {
+			if j > len(b) {
+				j = len(b)
+			}
+			for _, v := range b[i:j] {
+				counts[v]++
+			}
+			total += j - i
+			return true
+		})
+		cur := 0
+		if typ == element.Int8 {
+			cur = 128
+		}
+		rem := counts[cur]
+		written := 0
+		lockedRuns(cx, t, 0, total, false, func(b []byte, i, j int) bool {
+			if j > len(b) {
+				j = len(b)
+			}
+			for k := i; k < j && written < total; {
+				for rem == 0 {
+					cur = (cur + 1) & 0xff
+					rem = counts[cur]
+				}
+				take := min(rem, j-k, total-written)
+				dst := b[k : k+take]
+				val := byte(cur)
+				for idx := range dst {
+					dst[idx] = val
+				}
+				k += take
+				rem -= take
+				written += take
+			}
+			return true
+		})
+	case element.Int16:
+		vals := loadElements(cx, t, n, func(x uint64) int16 {
+			return int16(x)
+		})
+		sortPolled(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
+		storeElements(cx, t, vals, func(v int16) uint64 {
+			return uint64(uint16(v))
+		})
+	case element.Uint16:
+		vals := loadElements(cx, t, n, func(x uint64) uint16 {
+			return uint16(x)
+		})
+		sortPolled(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
+		storeElements(cx, t, vals, func(v uint16) uint64 {
+			return uint64(v)
+		})
+	case element.Int32:
+		vals := loadElements(cx, t, n, func(x uint64) int32 {
+			return int32(x)
+		})
+		sortPolled(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
+		storeElements(cx, t, vals, func(v int32) uint64 {
+			return uint64(uint32(v))
+		})
+	case element.Uint32:
+		vals := loadElements(cx, t, n, func(x uint64) uint32 {
+			return uint32(x)
+		})
+		sortPolled(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
+		storeElements(cx, t, vals, func(v uint32) uint64 {
+			return uint64(v)
+		})
 	case element.BigInt64:
 		vals := loadElements(cx, t, n, func(x uint64) int64 {
 			return int64(x)
@@ -169,14 +241,9 @@ func sortFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
 		vals := loadElements(cx, t, n, func(x uint64) float64 {
 			return element.DecodeNumber(typ, x)
 		})
-		switch typ {
-		case element.Float16, element.Float32, element.Float64:
-			sortPolled(cx, vals, numberSortRunLength, func(s []float64) {
-				slices.SortFunc(s, compareNumbers)
-			}, compareNumbers)
-		default:
-			sortPolled(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
-		}
+		sortPolled(cx, vals, numberSortRunLength, func(s []float64) {
+			slices.SortFunc(s, compareNumbers)
+		}, compareNumbers)
 		storeElements(cx, t, vals, func(v float64) uint64 {
 			return storage.ElementBits(typ, storage.Number(v))
 		})
