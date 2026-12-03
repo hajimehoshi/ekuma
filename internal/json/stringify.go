@@ -19,7 +19,9 @@ type writer struct {
 	cx  *engine.ExecutionContext
 	buf []byte
 
-	keyToJSON storage.PropKey
+	keyToJSON     storage.PropKey
+	keyRawJSON    storage.PropKey
+	hasKeyRawJSON bool
 
 	replacer *storage.Object
 
@@ -31,6 +33,11 @@ type writer struct {
 
 	// gapJoins says whether two copies of gap next to each other form a surrogate pair.
 	gapJoins bool
+
+	// indent caches '\n' followed by indentDepth copies of gap (joined via wtf8.Buffer when
+	// gapJoins is true) so newline can append without per-newline allocations.
+	indent      []byte
+	indentDepth int
 
 	// stack holds the objects being serialized, to detect cycles.
 	stack []*storage.Object
@@ -69,6 +76,7 @@ type Stringifier struct {
 	stackSet                map[*storage.Object]struct{}
 	keys                    []storage.PropKey
 	getCaches, toJSONCaches []engine.PropertyCache
+	indent                  []byte
 }
 
 // Stringify implements JSON.stringify.
@@ -86,6 +94,7 @@ func (s *Stringifier) Stringify(cx *engine.ExecutionContext, value, replacer, sp
 		w.keys = s.keys[:0]
 		w.getCaches = s.getCaches[:0]
 		w.toJSONCaches = s.toJSONCaches[:0]
+		w.indent = s.indent[:0]
 		defer func() {
 			s.busy = false
 			if cap(w.buf) <= maxRetainedBuffer {
@@ -105,6 +114,11 @@ func (s *Stringifier) Stringify(cx *engine.ExecutionContext, value, replacer, sp
 			s.keys = releaseScratch(w.keys)
 			s.getCaches = releaseScratch(w.getCaches)
 			s.toJSONCaches = releaseScratch(w.toJSONCaches)
+			if cap(w.indent) <= maxRetainedBuffer {
+				s.indent = w.indent[:0]
+			} else {
+				s.indent = nil
+			}
 		}()
 	}
 
@@ -230,7 +244,11 @@ func (w *writer) serialize(holder *storage.Object, key storage.PropKey, value st
 		o := value.Object()
 		switch {
 		case o.IsRawJSON():
-			raw := cx.ToString(cx.Get(o, storage.NamedKey(cx.Intern("rawJSON"))))
+			if !w.hasKeyRawJSON {
+				w.keyRawJSON = storage.NamedKey(cx.Intern("rawJSON"))
+				w.hasKeyRawJSON = true
+			}
+			raw := cx.ToString(cx.Get(o, w.keyRawJSON))
 			if len(w.buf)+len(raw) > storage.MaxStringLength {
 				cx.ThrowRangeError("invalid string length")
 			}
@@ -338,18 +356,44 @@ func (w *writer) leave() {
 
 // newline starts a new line indented for the nesting depth n, when there is a gap.
 func (w *writer) newline(n int) {
-	w.buf = append(w.buf, '\n')
 	if !w.gapJoins {
-		for range n {
-			w.buf = append(w.buf, w.gap...)
+		need := 1 + n*len(w.gap)
+		if len(w.indent) == 0 {
+			w.indent = append(w.indent, '\n')
 		}
+		for len(w.indent) < need {
+			w.indent = append(w.indent, w.gap...)
+		}
+		w.buf = append(w.buf, w.indent[:need]...)
 		return
 	}
-	var b wtf8.Buffer
-	for range n {
-		b.WriteString(w.gap)
+	if n == 0 {
+		w.buf = append(w.buf, '\n')
+		return
 	}
-	w.buf = append(w.buf, b.String()...)
+	if n > w.indentDepth {
+		var b wtf8.Buffer
+		if w.indentDepth == 0 {
+			b.WriteByte('\n')
+		} else {
+			b.WriteStringBytes(w.indent)
+		}
+		for range n - w.indentDepth {
+			b.WriteString(w.gap)
+		}
+		w.indent = append(w.indent[:0], b.String()...)
+		w.indentDepth = n
+	}
+	if n == w.indentDepth {
+		w.buf = append(w.buf, w.indent...)
+		return
+	}
+	// Each copy of w.gap begins with a 3-byte low surrogate and ends with a 3-byte high
+	// surrogate; adjacent copies merge those 6 bytes into a 4-byte supplementary rune, so
+	// depth n shares the prefix up to the trailing 3-byte high surrogate.
+	prefixLen := 1 + len(w.gap) - 3 + (n-1)*(len(w.gap)-2)
+	w.buf = append(w.buf, w.indent[:prefixLen]...)
+	w.buf = append(w.buf, w.gap[len(w.gap)-3:]...)
 }
 
 // serializeObject implements SerializeJSONObject. o is on the stack.

@@ -231,3 +231,78 @@ func BenchmarkScanNumberHighPrecFloat(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkStringifyIndent(b *testing.B) {
+	cx, _ := engine.NewExecutionContext(nil)
+	var p json.Parser
+	nested := p.Parse(cx, wtf8.String(`{"a":[1,2,3,{"b":{"c":[4,5,6],"d":{"e":7,"f":"hello"}}},{"g":[8,9,10]}],"h":{"i":[1,2,3,4,5],"j":{"k":{"l":true}}}}`))
+	for _, tc := range []struct {
+		name  string
+		space storage.Value
+	}{
+		{name: "Spaces", space: storage.Number(2)},
+		{name: "SurrogateJoin", space: cx.NewString(wtf8Of(0xDC00, 0xD800))},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			var s json.Stringifier
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = s.Stringify(cx, nested, storage.Undefined, tc.space)
+			}
+		})
+	}
+}
+
+func BenchmarkStringifyRawJSON(b *testing.B) {
+	cx, _ := engine.NewExecutionContext(nil)
+	elems := make([]storage.Value, 200)
+	for i := range elems {
+		elems[i] = json.RawJSON(cx, cx.NewString("12345"))
+	}
+	v := storage.ObjectValue(cx.NewArray(elems))
+	var s json.Stringifier
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = s.Stringify(cx, v, storage.Undefined, storage.Undefined)
+	}
+}
+
+func TestStringifySurrogateJoinIndent(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	var p json.Parser
+	nested := p.Parse(cx, wtf8.String(`{"a":{"b":[1,2]},"c":3}`))
+	for _, gap := range []wtf8.String{
+		wtf8Of(0xDC00, 0xD800),
+		wtf8Of(0xDC00, 'x', 0xD800),
+	} {
+		var s json.Stringifier
+		got := s.Stringify(cx, nested, storage.Undefined, cx.NewString(gap)).Str()
+		var want wtf8.Buffer
+		indent := func(n int) {
+			want.WriteByte('\n')
+			for range n {
+				want.WriteString(gap)
+			}
+		}
+		want.WriteByte('{')
+		indent(1)
+		want.WriteString(`"a": {`)
+		indent(2)
+		want.WriteString(`"b": [`)
+		indent(3)
+		want.WriteString(`1,`)
+		indent(3)
+		want.WriteString(`2`)
+		indent(2)
+		want.WriteByte(']')
+		indent(1)
+		want.WriteString(`},`)
+		indent(1)
+		want.WriteString(`"c": 3`)
+		indent(0)
+		want.WriteByte('}')
+		if got != want.String() {
+			t.Errorf("gap=%x:\ngot  %x\nwant %x", string(gap), string(got), string(want.String()))
+		}
+	}
+}
