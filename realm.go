@@ -151,8 +151,9 @@ func (r *Realm) BindModule(u *UnboundModule) *Module {
 }
 
 // ParseJSONModule returns a JSON module of r: a module whose only export is default, with the
-// value returned by JSON.parse in r for src. The error is a [*ScriptError] holding a JavaScript
-// SyntaxError when src is not valid JSON.
+// value of src parsed as JSON in r, as the built-in JSON.parse does. Changes to the JSON global
+// of r do not affect the result. The error is a [*ScriptError] holding a JavaScript SyntaxError
+// when src is not valid JSON.
 //
 // Pending promise jobs run before the outermost Go call returns, unless it is called from a
 // host callback. If ctx is already done or interrupts parsing or its jobs, the error is the
