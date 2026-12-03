@@ -101,8 +101,8 @@ var primObjects = [...]*storage.Object{
 // maxFrames is the call depth at which a RangeError is thrown.
 const maxFrames = 10000
 
-// maxCallArgs is the maximum number of arguments passed to a call before a RangeError is thrown.
-const maxCallArgs = 1 << 24
+// MaxCallArgs is the maximum number of arguments passed to a call before a RangeError is thrown.
+const MaxCallArgs = 1 << 24
 
 var tdzObject = storage.NewMarker(nil)
 
@@ -303,9 +303,12 @@ func (ag *agent) placeCallArgs(firstReg, argc int) int {
 }
 
 // placeSpreadArgs copies the arguments in o onto the stack.
-func (ag *agent) placeSpreadArgs(o *storage.Object, base, pc int) int {
+func (ag *agent) placeSpreadArgs(cx *ExecutionContext, o *storage.Object, base, pc int) int {
 	ag.frames[len(ag.frames)-1].pc = pc
 	argc := o.ElemCount()
+	if argc > MaxCallArgs {
+		cx.ThrowRangeError("too many arguments")
+	}
 	ag.ensureStack(base + argc)
 	ag.CopyElementsTo(ag.stack[base:base+argc], o)
 	return argc
@@ -4903,7 +4906,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			b := int(i.B)
 			f, callThis, ret, isNew, newTarget = regs[b].O, regs[b+1], i.A, false, nil
 			argBase = ag.frames[len(ag.frames)-1].top()
-			argc = ag.placeSpreadArgs(regs[b+2].O, argBase, pc)
+			argc = ag.placeSpreadArgs(ag.active, regs[b+2].O, argBase, pc)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			switch i.Op {
 			case bytecode.OpNewSpread:
@@ -4949,7 +4952,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			b := int(i.B)
 			f, callThis, ret, isNew, newTarget = regs[b].O, regs[b+1], i.A, false, nil
 			argBase = ag.sp
-			argc = ag.placeSpreadArgs(regs[b+2].O, argBase, pc)
+			argc = ag.placeSpreadArgs(ag.active, regs[b+2].O, argBase, pc)
 			goto tailCall
 		case bytecode.OpNew:
 		opNew:
@@ -5331,7 +5334,11 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpArraySpread:
 			ag.frames[len(ag.frames)-1].pc = pc
 			o := regs[i.A].O
-			ag.active.appendIterable(o, regs[i.B])
+			limit := -1
+			if i.C != 0 {
+				limit = MaxCallArgs
+			}
+			ag.active.appendIterable(o, regs[i.B], limit)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpSpreadArgs:
 			ag.frames[len(ag.frames)-1].pc = pc
@@ -5884,7 +5891,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			args := ag.active.spreadArgs(ag.active.forwardedArguments(i.C))
 			ret, isNew, newTarget = i.A, false, nil
 			argBase = ag.frames[len(ag.frames)-1].top()
-			argc = ag.placeSpreadArgs(args, argBase, pc)
+			argc = ag.placeSpreadArgs(ag.active, args, argBase, pc)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		} else {
 			cur := &ag.frames[len(ag.frames)-1]
@@ -5955,7 +5962,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				}
 				if argc == 2 && f == ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] && callThis.O != nil && callThis.O == ag.active.realm.Intrinsics[storage.IntrinsicStringPrototypeConcat] {
 					arg0, arg1 := ag.stack[argBase], ag.stack[argBase+1]
-					if arg0.IsString() && arg1.IsObject() && arg1.O.ElemCount() <= maxCallArgs {
+					if arg0.IsString() && arg1.IsObject() && arg1.O.ElemCount() <= MaxCallArgs {
 						if v, ok := ag.active.ConcatASCIIStringsFromArray(arg0, arg1.O); ok {
 							regs[ret] = v
 							if !fp.HeapRegs && (i.Op == bytecode.OpCall || i.Op == bytecode.OpCallUndef) {
@@ -6151,7 +6158,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			head := f
 			boundTotal := 0
 			for {
-				if k := len(b.Args); k > maxCallArgs-boundTotal {
+				if k := len(b.Args); k > MaxCallArgs-boundTotal {
 					cx.Run(func() {
 						cx.ThrowRangeError("too many arguments")
 					})
@@ -6175,7 +6182,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 				steps++
 			}
 			if boundTotal > 0 {
-				if argc > maxCallArgs-boundTotal {
+				if argc > MaxCallArgs-boundTotal {
 					cx.Run(func() {
 						cx.ThrowRangeError("too many arguments")
 					})
@@ -6271,6 +6278,12 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 					if !a.IsObject() {
 						return f, this, argBase, argc
 					}
+					if a.O.Kind == storage.KindArray && a.O.Length() > MaxCallArgs {
+						rcx := cx.contextOf(r)
+						rcx.Run(func() {
+							rcx.ThrowRangeError("too many arguments")
+						})
+					}
 					var ok bool
 					if list, ok = a.O.PlainElems(); !ok {
 						prevSP := cx.sp
@@ -6309,6 +6322,12 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			if !target.IsCallable() || !a.IsObject() {
 				return f, this, argBase, argc
 			}
+			if a.O.Kind == storage.KindArray && a.O.Length() > MaxCallArgs {
+				rcx := cx.contextOf(r)
+				rcx.Run(func() {
+					rcx.ThrowRangeError("too many arguments")
+				})
+			}
 			list, ok := a.O.PlainElems()
 			if !ok {
 				prevSP := cx.sp
@@ -6346,7 +6365,7 @@ func (cx *ExecutionContext) tailArrayLike(r *storage.RealmPart, v storage.Value)
 		defer prev.activate()
 	}
 	n := numconv.ToLength(rcx.ToNumber(rcx.GetV(v, rcx.Key(storage.KeyLength))))
-	if n > maxCallArgs {
+	if n > MaxCallArgs {
 		rcx.ThrowRangeError("too many arguments")
 	}
 	list := make([]storage.Value, n)

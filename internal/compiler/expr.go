@@ -1454,7 +1454,7 @@ func (f *fn) spreadArgs(args []ast.Expr, dst int32) {
 		mark := f.top
 		if s, ok := a.(*ast.SpreadElement); ok {
 			v := f.immediateOperand(s.Arg)
-			f.emit(bytecode.OpArraySpread, dst, v, 0)
+			f.emit(bytecode.OpArraySpread, dst, v, 1)
 		} else {
 			v := f.immediateOperand(a)
 			f.emit(bytecode.OpArrayPush, dst, v, 0)

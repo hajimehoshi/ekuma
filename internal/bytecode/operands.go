@@ -1660,9 +1660,14 @@ var opcodes = [...]struct {
 		flow:     FlowNext,
 	},
 	OpArraySpread: {
-		name:     "OpArraySpread",
-		operands: usePairOperands,
-		flow:     FlowNext,
+		name: "OpArraySpread",
+		operands: Operands{
+			A:     OperandReg,
+			B:     OperandReg,
+			C:     OperandFlag,
+			Reads: regAB,
+		},
+		flow: FlowNext,
 	},
 	OpCopyProps: {
 		name:     "OpCopyProps",

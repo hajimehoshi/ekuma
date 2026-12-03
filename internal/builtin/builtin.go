@@ -832,6 +832,9 @@ func objectHasOwn(cx *engine.ExecutionContext, this storage.Value, args []storag
 // listFromArrayLike implements CreateListFromArrayLike.
 func listFromArrayLike(cx *engine.ExecutionContext, v storage.Value) []storage.Value {
 	if v.IsObject() {
+		if storage.ElementCount(v) > engine.MaxCallArgs {
+			cx.ThrowRangeError("too many arguments")
+		}
 		if list, ok := v.Object().ElementList(); ok {
 			return list
 		}
@@ -847,7 +850,7 @@ func readArrayLike(cx *engine.ExecutionContext, v storage.Value) []storage.Value
 		cx.ThrowTypeError("CreateListFromArrayLike called on non-object")
 	}
 	n := numconv.ToLength(cx.ToNumber(cx.GetV(v, cx.Key(storage.KeyLength))))
-	if n > 1<<24 {
+	if n > engine.MaxCallArgs {
 		cx.ThrowRangeError("too many arguments")
 	}
 	list := make([]storage.Value, 0, min(n, 1024))

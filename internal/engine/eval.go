@@ -73,6 +73,9 @@ func evalArg(args []storage.Value, argc int) storage.Value {
 // call site site, when the callee is the eval function, and reports whether it did. argc is as
 // for evalArg. The registers may move when it returns.
 func (cx *ExecutionContext) callEval(regs []storage.Value, i *bytecode.Instr, site, argc int) (storage.Value, bool) {
+	if argc < 0 && regs[i.B+2].O.ElemCount() > MaxCallArgs {
+		cx.ThrowRangeError("too many arguments")
+	}
 	if regs[i.B].O != cx.Intrinsic(storage.IntrinsicEval) {
 		return storage.Undefined, false
 	}

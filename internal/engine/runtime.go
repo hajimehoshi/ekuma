@@ -1120,6 +1120,9 @@ func (cx *ExecutionContext) Call(f *storage.Object, this storage.Value, args ...
 
 // CallWithArray calls f with a snapshot of the elements of arr if they can all be read directly.
 func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.Value) (storage.Value, bool) {
+	if arr.IsObject() && arr.O.Kind == storage.KindArray && arr.O.Length() > MaxCallArgs {
+		cx.ThrowRangeError("too many arguments")
+	}
 	elems, ok := arr.O.PlainElems()
 	if !ok {
 		return storage.Undefined, false
@@ -1208,7 +1211,7 @@ func (cx *ExecutionContext) callBound(f *storage.Object, args []storage.Value) s
 	boundTotal := 0
 	for i, b := int64(0), f.Fn.Bound; b != nil; i, b = i+1, f.Fn.Bound {
 		cx.PollAt(i)
-		if k := len(b.Args); k > maxCallArgs-boundTotal {
+		if k := len(b.Args); k > MaxCallArgs-boundTotal {
 			cx.ThrowRangeError("too many arguments")
 		} else {
 			boundTotal += k
@@ -1218,7 +1221,7 @@ func (cx *ExecutionContext) callBound(f *storage.Object, args []storage.Value) s
 	if boundTotal == 0 {
 		return cx.callSlow(f, this, args, false, nil)
 	}
-	if len(args) > maxCallArgs-boundTotal {
+	if len(args) > MaxCallArgs-boundTotal {
 		cx.ThrowRangeError("too many arguments")
 	}
 	// The combined arguments go on the stack above its top in a single allocation.
@@ -1259,7 +1262,7 @@ func (cx *ExecutionContext) Construct(f *storage.Object, args []storage.Value, n
 	boundTotal := 0
 	for i, b := int64(0), fn.Bound; b != nil; i, b = i+1, fn.Bound {
 		cx.PollAt(i)
-		if k := len(b.Args); k > maxCallArgs-boundTotal {
+		if k := len(b.Args); k > MaxCallArgs-boundTotal {
 			cx.ThrowRangeError("too many arguments")
 		} else {
 			boundTotal += k
@@ -1271,7 +1274,7 @@ func (cx *ExecutionContext) Construct(f *storage.Object, args []storage.Value, n
 		fn = f.Fn
 	}
 	if boundTotal > 0 {
-		if len(args) > maxCallArgs-boundTotal {
+		if len(args) > MaxCallArgs-boundTotal {
 			cx.ThrowRangeError("too many arguments")
 		}
 		combined := make([]storage.Value, boundTotal+len(args))

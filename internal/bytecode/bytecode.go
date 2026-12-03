@@ -289,7 +289,7 @@ const (
 	OpNewArrayK       // a = a new array of the c constants from Consts[b] on
 	OpArrayPush       // append b to the array a
 	OpArrayHole       // append a hole to the array a
-	OpArraySpread     // append the elements of the iterable b to the array a
+	OpArraySpread     // append the elements of the iterable b to the array a; c == 1 limits the length to call arguments
 	OpCopyProps       // copy the own enumerable properties of b to a, as an object spread
 	OpCopyPropsExcept // a = an object with the own enumerable properties of b except the x.a keys from c on
 	OpSetProto        // set the prototype of the object literal a to b when b is an object or null

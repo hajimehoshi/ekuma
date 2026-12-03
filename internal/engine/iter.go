@@ -547,26 +547,44 @@ func (cx *ExecutionContext) iterate(step func() (storage.Value, bool), closeIter
 // copies them before running any JavaScript. The array is v itself when iterating v reads its
 // elements without running JavaScript.
 func (cx *ExecutionContext) spreadArgs(v storage.Value) *storage.Object {
-	if s := v.O; s != nil && s.Kind == storage.KindArray && cx.ArrayIterationPlain(s) && s.ElementsPlain() {
-		return s
+	if s := v.O; s != nil && s.Kind == storage.KindArray && cx.ArrayIterationPlain(s) {
+		if s.ElementsPlain() {
+			if s.ElemCount() > MaxCallArgs {
+				cx.ThrowRangeError("too many arguments")
+			}
+			return s
+		}
+		if s.Flags()&storage.ObjSparse == 0 && s.HolesAreAbsent() && s.Length() > MaxCallArgs {
+			cx.ThrowRangeError("too many arguments")
+		}
 	}
 	o := cx.NewArray(nil)
-	cx.appendIterable(o, v)
+	cx.appendIterable(o, v, MaxCallArgs)
 	return o
 }
 
 // appendIterable appends the values that iterating v yields to the array o.
-func (cx *ExecutionContext) appendIterable(o *storage.Object, v storage.Value) {
+// When limit >= 0, it throws a RangeError if the resulting length would exceed limit.
+func (cx *ExecutionContext) appendIterable(o *storage.Object, v storage.Value, limit int) {
 	if s := v.O; s != nil && s.Kind == storage.KindArray {
 		if cx.InterruptFlag.Load() {
 			cx.Poll()
 		}
-		if cx.AppendNumericSpread(o, s) {
-			return
+		if limit >= 0 && cx.ArrayIterationPlain(s) && (s.ElementsPlain() || (s.Flags()&storage.ObjSparse == 0 && s.HolesAreAbsent())) &&
+			int64(o.ElemCount())+int64(s.Length()) > int64(limit) {
+			cx.ThrowRangeError("too many arguments")
 		}
-		cx.ReserveElementsForIteration(o, s)
+		if limit < 0 || int64(o.ElemCount())+int64(s.ElemCount()) <= int64(limit) {
+			if cx.AppendNumericSpread(o, s) {
+				return
+			}
+			cx.ReserveElementsForIteration(o, s)
+		}
 	}
 	cx.Iterate(v, func(e storage.Value) bool {
+		if limit >= 0 && o.ElemCount() >= limit {
+			cx.ThrowRangeError("too many arguments")
+		}
 		o.PushElement(e)
 		return true
 	})
