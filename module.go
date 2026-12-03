@@ -200,6 +200,8 @@ func (m *Module) Name() string {
 // is needed only to load before linking. A failed import returns a [*ScriptError] holding
 // the value thrown as described by [VM.SetModuleLoader]. When the loader returns an ordinary
 // Go error, [errors.Is] matches that error through the returned [*ScriptError].
+// Pending jobs run before it returns, unless it is called from a host callback, and no
+// context can stop them.
 func (m *Module) LoadRequestedModules() error {
 	m.vm.initIfNeeded()
 	return publicError(m.m.LoadRequestedModules())
@@ -209,7 +211,8 @@ func (m *Module) LoadRequestedModules() error {
 // It calls [Module.LoadRequestedModules] first. [Module.Evaluate] and [Module.Namespace] call
 // it, so calling it is needed only to link before evaluating. The error is the error of
 // [Module.LoadRequestedModules], or a [*ScriptError] holding a JavaScript SyntaxError for an import
-// that does not resolve. Link may be retried after a failure.
+// that does not resolve. Link may be retried after a failure. Pending jobs run before it
+// returns, unless it is called from a host callback, and no context can stop them.
 func (m *Module) Link() error {
 	m.vm.initIfNeeded()
 	return publicError(m.m.Link())
@@ -239,7 +242,8 @@ func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 
 // Namespace returns the module namespace object of m. It calls [Module.Link] first, and the
 // error is the error of [Module.Link]. Before m is evaluated, reading an export that is not
-// initialized yet throws a ReferenceError.
+// initialized yet throws a ReferenceError. Pending jobs run before it returns, unless it is
+// called from a host callback, and no context can stop them.
 func (m *Module) Namespace() (Value, error) {
 	m.vm.initIfNeeded()
 	v, err := m.m.GetModuleNamespace()

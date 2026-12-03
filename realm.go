@@ -151,7 +151,8 @@ func (r *Realm) BindModule(u *UnboundModule) *Module {
 
 // ParseJSONModule returns a JSON module of r: a module whose only export is default, with the
 // value returned by JSON.parse in r for src. The error is a [*ScriptError] holding a JavaScript
-// SyntaxError when src is not valid JSON.
+// SyntaxError when src is not valid JSON. Pending jobs run before it returns, unless it is
+// called from a host callback, and no context can stop them.
 func (r *Realm) ParseJSONModule(name, src string) (*Module, error) {
 	m := r.newModule(name)
 	em, err := r.context().ParseJSONModule(src, m)

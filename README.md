@@ -171,6 +171,8 @@ notified or time out. With no pending jobs or waiters, it returns immediately.
 ## Execution limits
 
 Use a context with a deadline to cancel script execution and the promise jobs it runs.
+`Module.LoadRequestedModules`, `Module.Link`, `Module.Namespace`, and `ParseJSONModule` take no
+context but also run pending jobs, which no context can then stop.
 Property operations such as `Value.Get` and `Value.Set` can run JavaScript through getters,
 setters, or proxies. Give these operations a deadline too when working with values from
 unreliable scripts. Calls made inside a host callback also inherit the outer call's context.

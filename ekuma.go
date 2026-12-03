@@ -21,7 +21,9 @@
 // blocks, discard pending jobs, and reject unfinished module evaluations. Side effects remain.
 //
 // Pending promise jobs run before the outermost Go call that executes JavaScript returns,
-// including property operations and calls that throw. Calls reentered from host callbacks
+// including property operations and calls that throw. [Realm.ParseJSONModule],
+// [Module.LoadRequestedModules], [Module.Link] and [Module.Namespace] take no context but
+// also run them, and no context can stop those jobs. Calls reentered from host callbacks
 // leave jobs to the outermost call. An interruption discards pending jobs and
 // closes generators whose execution it unwinds.
 // [VM.AwaitJobs] waits for asynchronous notifications and runs their jobs.
