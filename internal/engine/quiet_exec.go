@@ -607,9 +607,23 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				}
 			}
 			goto retry
+		case bytecode.OpToString, bytecode.OpToAddString:
+			if x := regs[i.B]; x.O != nil && x.O.Kind == storage.KindString {
+				regs[i.A] = x
+				continue
+			}
+			goto retry
 		case bytecode.OpConcat:
 			curFr.pc = pc
 			regs[i.A] = cx.ConcatStrings(slices.Clip(regs)[i.B : i.B+i.C])
+		case bytecode.OpCheckConcat:
+			var n int
+			for _, p := range regs[i.B : i.B+i.C] {
+				n += len(p.O.Text())
+				if n > storage.MaxStringLength {
+					goto retry
+				}
+			}
 		case bytecode.OpForInNext:
 			it := regs[i.B].O.ExtState().(*forIn)
 			if it.obj != nil && it.index < it.indices && it.obj.HasElementAt(it.index) {

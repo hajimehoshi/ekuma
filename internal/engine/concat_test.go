@@ -5,6 +5,7 @@ package engine_test
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
@@ -114,4 +115,142 @@ func TestConcatShortSuffixLengthLimit(t *testing.T) {
 		t.Errorf("appending past the limit: got %v, want a RangeError", err)
 	}
 	tail = storage.Undefined
+}
+
+// TestConcatChainOverflowEvalOrder checks that string chains and template literals throw
+// RangeError on intermediate string-length overflow before evaluating or coercing later operands,
+// including across >64 operands.
+func TestConcatChainOverflowEvalOrder(t *testing.T) {
+	if runtime.GOOS == "js" {
+		// The memory of wasm never shrinks, so the tests that follow would lose it.
+		t.Skip("strings near MaxStringLength take too much wasm memory")
+	}
+	t.Cleanup(runtime.GC)
+
+	cx := newTestContext(t)
+	thirdLen := storage.MaxStringLength/3 + 1
+	halfLen := storage.MaxStringLength/2 + 1
+
+	var chainOver64, tmplOver64 strings.Builder
+	chainOver64.WriteString(`"" + half`)
+	tmplOver64.WriteString("`${\"\"}${half}")
+	for range 65 {
+		chainOver64.WriteString(` + "a"`)
+		tmplOver64.WriteString(`${"a"}`)
+	}
+	chainOver64.WriteString(` + half + poisoned`)
+	tmplOver64.WriteString("${half}${poisoned}`")
+
+	var chainPrefix65, tmplPrefix65 strings.Builder
+	chainPrefix65.WriteString(`""`)
+	tmplPrefix65.WriteString("`${\"\"}")
+	for range 65 {
+		chainPrefix65.WriteString(` + "a"`)
+		tmplPrefix65.WriteString(`a${""}`)
+	}
+	chainPrefix65.WriteString(` + half + half + poisoned`)
+	tmplPrefix65.WriteString("${half}${half}${poisoned}`")
+
+	testCases := []struct {
+		name string
+		expr string
+		len  int
+		varN string
+	}{
+		{
+			name: "stringChain 3 parts",
+			expr: `"" + third + third + third + poisoned`,
+			len:  thirdLen,
+			varN: "third",
+		},
+		{
+			name: "stringChain non-empty head",
+			expr: `"x" + third + third + third + poisoned`,
+			len:  thirdLen,
+			varN: "third",
+		},
+		{
+			name: "template with empty head 3 parts",
+			expr: "`${\"\"}${third}${third}${third}${poisoned}`",
+			len:  thirdLen,
+			varN: "third",
+		},
+		{
+			name: "template without empty head 3 parts",
+			expr: "`${third}${third}${third}${poisoned}`",
+			len:  thirdLen,
+			varN: "third",
+		},
+		{
+			name: "stringChain call operand",
+			expr: `"" + third + third + third + callPoison()`,
+			len:  thirdLen,
+			varN: "third",
+		},
+		{
+			name: "template call operand",
+			expr: "`${\"\"}${third}${third}${third}${callPoison()}`",
+			len:  thirdLen,
+			varN: "third",
+		},
+		{
+			name: "stringChain >64 operands between large parts",
+			expr: chainOver64.String(),
+			len:  halfLen,
+			varN: "half",
+		},
+		{
+			name: "template >64 operands between large parts",
+			expr: tmplOver64.String(),
+			len:  halfLen,
+			varN: "half",
+		},
+		{
+			name: "stringChain >64 prefix parts before overflow",
+			expr: chainPrefix65.String(),
+			len:  halfLen,
+			varN: "half",
+		},
+		{
+			name: "template >64 prefix parts before overflow",
+			expr: tmplPrefix65.String(),
+			len:  halfLen,
+			varN: "half",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := fmt.Sprintf(`(function() {
+				const %s = "a".repeat(%d);
+				let sideEffects = 0;
+				const poisoned = {
+					toString() {
+						sideEffects++;
+						throw new Error("POISON_CALLED");
+					},
+				};
+				function callPoison() {
+					sideEffects++;
+					throw new Error("POISON_CALLED");
+				}
+				let errName = "none";
+				try {
+					%s;
+				} catch (e) {
+					errName = e.name + ":" + e.message;
+				}
+				return errName + "|" + sideEffects;
+			})()`, tc.varN, tc.len, tc.expr)
+			v, err := runScript(cx, tc.name, src)
+			if err != nil {
+				t.Fatalf("runScript: %v", err)
+			}
+			got := string(v.Str())
+			if !strings.HasPrefix(got, "RangeError:") || !strings.HasSuffix(got, "|0") {
+				t.Errorf("got %q, want RangeError with sideEffects 0", got)
+			}
+			runtime.GC()
+		})
+	}
 }

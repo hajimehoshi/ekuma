@@ -511,15 +511,62 @@ func (f *fn) markMulAdd(mark, left, right int32) {
 	}
 }
 
-// maxConcatParts caps the consecutive registers held live for one OpConcat in a string chain.
+// inertStringPart reports whether evaluating e and converting its result to a string
+// cannot run user code or throw.
+func (f *fn) inertStringPart(e ast.Expr) bool {
+	switch e := e.(type) {
+	case *ast.StringLit, *ast.NumberLit, *ast.BoolLit, *ast.NullLit, *ast.BigIntLit:
+		return true
+	case *ast.Identifier:
+		return e.Name == "undefined" && f.resolve(e.Name).kind == refGlobal && f.dynDepth(e.Name) == 0
+	case *ast.UnaryExpr:
+		switch e.Op {
+		case ast.OpNot, ast.OpVoid, ast.OpTypeof:
+			return f.inert(e.Arg)
+		}
+		_, ok := numberLit(e)
+		return ok
+	}
+	return false
+}
+
+// maxConcatParts caps the consecutive registers held live for one OpConcat in a string chain
+// or template literal.
 const maxConcatParts = 64
+
+// concatPart evaluates and converts one non-literal part of a string chain or template
+// into the next consecutive register above first. op is OpToAddString or OpToString.
+func (f *fn) concatPart(first int32, e ast.Expr, op bytecode.Opcode) {
+	r := int32(-1)
+	switch e := e.(type) {
+	case *ast.Identifier:
+		r = f.readReg(e.Name)
+	case *ast.ThisExpr:
+		r = f.localReg("this")
+	}
+	if r >= 0 {
+		// Reading a local register cannot run user code or throw, so only a non-string
+		// value needs the prefix checked before conversion.
+		check := int32(0)
+		if n := f.top - first; n >= 2 {
+			check = n
+		}
+		f.emit(op, f.newReg(), r, check)
+		return
+	}
+	if !f.inertStringPart(e) && f.top-first >= 2 {
+		f.emit(bytecode.OpCheckConcat, 0, first, f.top-first)
+	}
+	t := f.newReg()
+	f.expr(e, t)
+	f.emit(op, t, t, 0)
+}
 
 // stringChain compiles a chain of at least two additions whose leftmost operand is a string
 // literal, such as "a" + x + "b", as one or more concatenations, and reports whether n is such a
 // chain.
 func (f *fn) stringChain(n *ast.BinaryExpr, dst int32) bool {
 	adds := 0
-	var hasExpr bool
 	e := ast.Expr(n)
 	for {
 		b, ok := e.(*ast.BinaryExpr)
@@ -527,9 +574,6 @@ func (f *fn) stringChain(n *ast.BinaryExpr, dst int32) bool {
 			break
 		}
 		f.c.step()
-		if _, ok := b.Right.(*ast.StringLit); !ok {
-			hasExpr = true
-		}
 		adds++
 		e = b.Left
 	}
@@ -549,12 +593,10 @@ func (f *fn) stringChain(n *ast.BinaryExpr, dst int32) bool {
 	defer f.free(mark)
 	// Every intermediate sum is a string, so each other operand is converted as an addition to
 	// a string converts it, right after it is evaluated. The parts go into consecutive
-	// registers and are concatenated in bounded chunks.
-	var empty int32
-	if hasExpr {
-		empty = f.newReg()
-		f.emit(bytecode.OpLoadK, empty, f.constStr(""), 0)
-	}
+	// registers and are concatenated in bounded chunks, checking the combined length before
+	// any operand whose evaluation or string conversion can have side effects or throw so an
+	// earlier string-length RangeError is raised in left-to-right order without allocating
+	// intermediate strings.
 	first := f.top
 	flush := func() {
 		if f.top-first >= maxConcatParts {
@@ -571,19 +613,7 @@ func (f *fn) stringChain(n *ast.BinaryExpr, dst int32) bool {
 			continue
 		}
 		flush()
-		t := f.newReg()
-		r := int32(-1)
-		switch p := p.(type) {
-		case *ast.Identifier:
-			r = f.readReg(p.Name)
-		case *ast.ThisExpr:
-			r = f.localReg("this")
-		}
-		if r < 0 {
-			f.expr(p, t)
-			r = t
-		}
-		f.emit(bytecode.OpAdd, t, empty, r)
+		f.concatPart(first, p, bytecode.OpToAddString)
 	}
 	switch f.top - first {
 	case 0:
@@ -1835,24 +1865,43 @@ func (f *fn) template(n *ast.TemplateLit, dst int32) {
 	}
 	mark := f.top
 	defer f.free(mark)
-	// The parts go into consecutive registers and are concatenated at once, after each
-	// substitution was converted to a string in order.
+	// The parts go into consecutive registers and are concatenated in bounded chunks,
+	// checking the combined length before any substitution whose evaluation or string
+	// conversion can have side effects or throw so an earlier string-length RangeError
+	// is raised in order without allocating intermediate strings.
+	flush := func() {
+		if f.top-mark >= maxConcatParts {
+			f.emit(bytecode.OpConcat, mark, mark, f.top-mark)
+			f.free(mark + 1)
+		}
+	}
 	if s := n.Quasis[0].Cooked; s != "" {
 		f.emit(bytecode.OpLoadK, f.newReg(), f.constStr(s), 0)
 	}
 	for i, e := range n.Exprs {
-		t := f.newReg()
-		f.expr(e, t)
-		f.emit(bytecode.OpToString, t, t, 0)
+		f.c.step()
+		if s, ok := e.(*ast.StringLit); ok {
+			if s.Value != "" {
+				flush()
+				f.emit(bytecode.OpLoadK, f.newReg(), f.constStr(s.Value), 0)
+			}
+		} else {
+			flush()
+			f.concatPart(mark, e, bytecode.OpToString)
+		}
 		if s := n.Quasis[i+1].Cooked; s != "" {
+			flush()
 			f.emit(bytecode.OpLoadK, f.newReg(), f.constStr(s), 0)
 		}
 	}
-	if f.top-mark == 1 {
+	switch f.top - mark {
+	case 0:
+		f.emit(bytecode.OpLoadK, dst, f.constStr(""), 0)
+	case 1:
 		f.emit(bytecode.OpMove, dst, mark, 0)
-		return
+	default:
+		f.emit(bytecode.OpConcat, dst, mark, f.top-mark)
 	}
-	f.emit(bytecode.OpConcat, dst, mark, f.top-mark)
 }
 
 func (f *fn) taggedTemplate(n *ast.TaggedTemplate, dst int32) {

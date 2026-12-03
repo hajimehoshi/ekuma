@@ -35,10 +35,10 @@ func TestLiteralStores(t *testing.T) {
 			moves: 2,
 		},
 		{
-			// The substitution is copied to be converted to a string.
+			// The substitution reads the local directly into OpToString.
 			name:  "template",
 			src:   "function f(x) { let s = `${x}!`; return s.length; }",
-			moves: 1,
+			moves: 0,
 		},
 	}
 	for _, tc := range testCases {
@@ -231,5 +231,93 @@ func TestLongStringChainBoundsRegs(t *testing.T) {
 	f := compileF(t, src.String())
 	if f.NumRegs > 80 {
 		t.Errorf("NumRegs = %d, want <= 80 for a 500-part string chain", f.NumRegs)
+	}
+}
+
+func TestLongTemplateBoundsRegs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		part string
+	}{
+		{name: "exprs", part: `${x}b`},
+		{name: "literals", part: `${"a"}${1}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var src strings.Builder
+			src.WriteString("function f(x) { return `a")
+			for range 500 {
+				src.WriteString(tc.part)
+			}
+			src.WriteString("`; }")
+			f := compileF(t, src.String())
+			if f.NumRegs > 80 {
+				t.Errorf("NumRegs = %d, want <= 80 for a 500-part template", f.NumRegs)
+			}
+		})
+	}
+}
+
+func TestConcatInertPreservesMultiPart(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		src     string
+		concats int
+		checks  int
+	}{
+		{
+			name:    "stringChain with inert tail",
+			src:     `function f(x, y) { return "a" + x + "b" + 1 + true + null + 2n + undefined + !y + (void y) + (typeof y); }`,
+			concats: 1,
+			checks:  0,
+		},
+		{
+			name:    "template with inert tail",
+			src:     "function f(x, y) { return `a${x}b${1}${true}${null}${2n}${undefined}${!y}${void y}${typeof y}c`; }",
+			concats: 1,
+			checks:  0,
+		},
+		{
+			name:    "stringChain with local operands defers check to OpToAddString",
+			src:     `function f(a, b, c) { return "" + a + b + c; }`,
+			concats: 1,
+			checks:  0,
+		},
+		{
+			name:    "template with local operands defers check to OpToString",
+			src:     "function f(a, b, c) { return `${\"\"}${a}${b}${c}`; }",
+			concats: 1,
+			checks:  0,
+		},
+		{
+			name:    "stringChain checks length before non-local non-inert operand",
+			src:     `function f(a, b, g) { return "" + a + b + g(); }`,
+			concats: 1,
+			checks:  1,
+		},
+		{
+			name:    "template checks length before non-local non-inert operand",
+			src:     "function f(a, b, g) { return `${\"\"}${a}${b}${g()}`; }",
+			concats: 1,
+			checks:  1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := compileF(t, tc.src)
+			var gotConcats, gotChecks int
+			for _, in := range f.Code {
+				switch in.Op {
+				case bytecode.OpConcat:
+					gotConcats++
+				case bytecode.OpCheckConcat:
+					gotChecks++
+				}
+			}
+			if gotConcats != tc.concats {
+				t.Errorf("OpConcat count = %d, want %d", gotConcats, tc.concats)
+			}
+			if gotChecks != tc.checks {
+				t.Errorf("OpCheckConcat count = %d, want %d", gotChecks, tc.checks)
+			}
+		})
 	}
 }

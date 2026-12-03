@@ -337,6 +337,40 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 	return cx.newBuffered(parts, n, ca.Appends() >= storage.BufferAfter)
 }
 
+// CheckConcatLength throws a RangeError if concatenating parts exceeds [storage.MaxStringLength].
+func (cx *ExecutionContext) CheckConcatLength(parts []storage.Value) {
+	var n int
+	for _, p := range parts {
+		n += len(p.O.Text())
+		if n > storage.MaxStringLength {
+			cx.checkConcatLengthSlow(parts)
+			return
+		}
+	}
+}
+
+func (cx *ExecutionContext) checkConcatLengthSlow(parts []storage.Value) {
+	var n, previousBytes int
+	last := -1
+	for i, p := range parts {
+		nbytes := len(p.O.Text())
+		if nbytes == 0 {
+			continue
+		}
+		// Joining a trailing high surrogate with a leading low surrogate shrinks the
+		// WTF-8 byte length by 2 bytes (3 + 3 -> 4).
+		if previousBytes >= 3 && nbytes >= 3 && wtf8.JoinsPair(parts[last].Str(), p.Str()) {
+			n -= 2
+		}
+		n += nbytes
+		if n > storage.MaxStringLength {
+			cx.ThrowRangeError("invalid string length")
+		}
+		last = i
+		previousBytes = nbytes
+	}
+}
+
 // concatSmall joins parts with total byte length n, at most storage.MaxStackConcatBytes.
 // No part is reversed and no boundary forms a surrogate pair.
 func (cx *ExecutionContext) concatSmall(parts []storage.Value, n int, count storage.ConcatCount, needsUnpacking bool) storage.Value {

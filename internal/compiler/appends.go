@@ -697,7 +697,7 @@ func readsBigIntWithoutEscape(op bytecode.Opcode) bool {
 	}
 	switch op {
 	case bytecode.OpMulAdd, bytecode.OpNeg, bytecode.OpNot, bytecode.OpBitNot, bytecode.OpTypeof,
-		bytecode.OpToString, bytecode.OpInc, bytecode.OpDec, bytecode.OpCheckTDZ:
+		bytecode.OpToString, bytecode.OpToAddString, bytecode.OpInc, bytecode.OpDec, bytecode.OpCheckTDZ:
 		return true
 	}
 	return false

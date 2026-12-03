@@ -4535,15 +4535,43 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			x := regs[i.B]
 			if x.O != nil && x.O.Kind == storage.KindString {
 				regs[i.A] = x
+				if !fp.HeapRegs {
+					pc = ag.execQuiet(ag.active, fp, pc, regs)
+				}
 				continue
 			}
 			ag.frames[len(ag.frames)-1].pc = pc
+			if i.C > 0 {
+				ag.active.CheckConcatLength(slices.Clip(regs)[i.A-i.C : i.A])
+			}
 			v := ag.active.ToStringValue(x)
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			regs[i.A] = v
+		case bytecode.OpToAddString:
+			x := regs[i.B]
+			if x.O != nil && x.O.Kind == storage.KindString {
+				regs[i.A] = x
+				if !fp.HeapRegs {
+					pc = ag.execQuiet(ag.active, fp, pc, regs)
+				}
+				continue
+			}
+			ag.frames[len(ag.frames)-1].pc = pc
+			if i.C > 0 {
+				ag.active.CheckConcatLength(slices.Clip(regs)[i.A-i.C : i.A])
+			}
+			v := ag.active.addValues(storage.EmptyString(), x)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
 		case bytecode.OpConcat:
 			ag.frames[len(ag.frames)-1].pc = pc
 			regs[i.A] = ag.active.ConcatStrings(slices.Clip(regs)[i.B : i.B+i.C])
+			if !fp.HeapRegs {
+				pc = ag.execQuiet(ag.active, fp, pc, regs)
+			}
+		case bytecode.OpCheckConcat:
+			ag.frames[len(ag.frames)-1].pc = pc
+			ag.active.CheckConcatLength(slices.Clip(regs)[i.B : i.B+i.C])
 			if !fp.HeapRegs {
 				pc = ag.execQuiet(ag.active, fp, pc, regs)
 			}

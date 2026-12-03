@@ -1101,9 +1101,26 @@ var opcodes = [...]struct {
 		flow: FlowNextOrSkip,
 	},
 	OpToString: {
-		name:     "OpToString",
-		operands: unaryOperands,
-		flow:     FlowNext,
+		name: "OpToString",
+		operands: Operands{
+			A:      OperandReg,
+			B:      OperandReg,
+			C:      OperandInt,
+			Reads:  regB,
+			Writes: regA,
+		},
+		flow: FlowNext,
+	},
+	OpToAddString: {
+		name: "OpToAddString",
+		operands: Operands{
+			A:      OperandReg,
+			B:      OperandReg,
+			C:      OperandInt,
+			Reads:  regB,
+			Writes: regA,
+		},
+		flow: FlowNext,
 	},
 	OpConcat: {
 		name: "OpConcat",
@@ -1113,6 +1130,15 @@ var opcodes = [...]struct {
 			C:      OperandCount,
 			Reads:  []Regs{{At: FieldB, Counted: true}},
 			Writes: regA,
+		},
+		flow: FlowNext,
+	},
+	OpCheckConcat: {
+		name: "OpCheckConcat",
+		operands: Operands{
+			B:     OperandReg,
+			C:     OperandCount,
+			Reads: []Regs{{At: FieldB, Counted: true}},
 		},
 		flow: FlowNext,
 	},

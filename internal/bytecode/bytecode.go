@@ -169,8 +169,10 @@ const (
 	OpPostDec         // a = b converted to a number or BigInt, then b = a - 1
 	OpIncGetIndex     // like [OpInc], followed by an [OpGetIndex] with the key a, which it may run too
 	OpPostIncGetIndex // like [OpPostInc], followed by an [OpGetIndex] with the key a, which it may run too
-	OpToString        // a = b converted to a string
+	OpToString        // a = b converted to a string; when c > 0 and b is not a string, first check the c strings before a against MaxStringLength
+	OpToAddString     // a = "" + b; when c > 0 and b is not a string, first check the c strings before a against MaxStringLength
 	OpConcat          // a = the concatenation of the c strings from b on
+	OpCheckConcat     // throw a RangeError when the concatenation of the c strings from b on exceeds MaxStringLength
 	OpAppend          // a = a + b. The next OpAppend to a may extend the string that it leaves there in place, so any other read of a must follow an [OpSeal] of a
 	OpSeal            // share the string or BigInt in a before another register or object takes a reference to it
 	OpAppendK         // like [OpAppend] with the string Consts[b] in place of the register b
