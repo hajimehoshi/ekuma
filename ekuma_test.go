@@ -2858,6 +2858,12 @@ func TestBigIntInterrupt(t *testing.T) {
 	if _, err := runScript(t.Context(), &vm, "prefix", `var y = 3n ** 16000000n, x = y * y, z = (x << 25400000n) + y;`); err != nil {
 		t.Fatal(err)
 	}
+	// Each of these takes seconds in one step of math/big. On js, wasm runs the steps between two
+	// polls several times slower, and a browser shares the CPU.
+	limit := 500 * time.Millisecond
+	if runtime.GOOS == "js" {
+		limit = 5 * time.Second
+	}
 	for _, src := range []string{
 		`x * x`,
 		`z / y`,
@@ -2869,8 +2875,7 @@ func TestBigIntInterrupt(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 		start := time.Now()
 		_, err := runScript(ctx, &vm, src, src)
-		// Each of these takes seconds in one step of math/big.
-		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		if elapsed := time.Since(start); elapsed > limit {
 			t.Errorf("%s: stopped after %v", src, elapsed)
 		}
 		if !errors.Is(err, context.DeadlineExceeded) {
