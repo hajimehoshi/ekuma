@@ -211,19 +211,17 @@ func (cx *ExecutionContext) protoStart(v storage.Value, key storage.PropKey) *st
 	case storage.KindNull:
 		cx.ThrowTypeError("cannot read properties of " + cx.DisplayString(v) + " (reading '" + wtf8.ToValidUTF8(cx.KeyString(key)) + "')")
 	case storage.KindString:
-		if key.Key == cx.Key(storage.KeyLength) {
+		if key.Key != nil {
 			return o
+		}
+		// The lookup of an index past the end of a string continues at the String.prototype of
+		// the realm that looks it up, even when another realm made the string or all agents
+		// share it.
+		if uint(key.Idx) >= uint(v.StringLength()) {
+			return cx.Intrinsic(storage.IntrinsicStringPrototype)
 		}
 		if v.IsShortString() && o.Flags()&storage.ObjInterned == 0 {
 			o = v.StringObject()
-		}
-		// The lookup of a named property of a string continues at the String.prototype of the
-		// realm that looks it up, even when another realm made the string or all agents share
-		// it. So does the lookup of an index past its end.
-		if key.Key == nil && uint(key.Idx) >= uint(o.StringLength()) {
-			if p := cx.Intrinsic(storage.IntrinsicStringPrototype); o.Shape().Proto != p {
-				return p
-			}
 		}
 	}
 	return o

@@ -60,15 +60,14 @@ var protoReads = useCounts{
 		"diagnosticDataProperty": 1,
 	},
 	protoCopies: {
-		"ExecutionContext.protoStart": 1,
-		"realmPart.materialize":       1,
-		"realmPart.dateShape":         1,
-		"realmPart.regExpShape":       1,
-		"realmPart.densify":           1,
-		"space.endLazy":               1,
-		"space.endLazyPrototype":      1,
-		"space.markLazyPrototype":     1,
-		"space.setProto":              1,
+		"realmPart.materialize":   1,
+		"realmPart.dateShape":     1,
+		"realmPart.regExpShape":   1,
+		"realmPart.densify":       1,
+		"space.endLazy":           1,
+		"space.endLazyPrototype":  1,
+		"space.markLazyPrototype": 1,
+		"space.setProto":          1,
 	},
 }
 

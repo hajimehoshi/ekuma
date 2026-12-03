@@ -324,3 +324,43 @@ func TestShortStringToNumber(t *testing.T) {
 		})
 	}
 }
+
+func BenchmarkShortStringProtoStart(b *testing.B) {
+	cx, _ := engine.NewExecutionContext(nil)
+	v := cx.NewString("hello")
+	key := cx.Intern("missingProp")
+	b.Run("NamedProp", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = cx.GetV(v, key)
+		}
+	})
+	b.Run("OutOfBoundsIndex", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = cx.Index(v, 10)
+		}
+	})
+}
+
+func TestShortStringProtoStart(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	sp := cx.Intrinsic(storage.IntrinsicStringPrototype)
+	customKey := cx.Intern("customProp")
+	cx.CreateDataPropertyOrThrow(sp, storage.NamedKey(customKey), storage.Number(42))
+	cx.CreateDataPropertyOrThrow(sp, storage.IndexKey(10), storage.Number(99))
+
+	v := cx.NewString("hello")
+	if got := cx.GetV(v, customKey); got.Number() != 42 {
+		t.Errorf("GetV(customProp) = %v, want 42", got)
+	}
+	if got := cx.GetV(v, cx.Key(storage.KeyLength)); got.Number() != 5 {
+		t.Errorf("GetV(length) = %v, want 5", got)
+	}
+	if got := cx.Index(v, 1); got.Str() != "e" {
+		t.Errorf("Index(1) = %q, want \"e\"", got.Str())
+	}
+	if got := cx.Index(v, 10); got.Number() != 99 {
+		t.Errorf("Index(10) = %v, want 99", got)
+	}
+}
