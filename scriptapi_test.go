@@ -1250,3 +1250,47 @@ func TestIteratorChunksWindowsUint32Size(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestSegmenterSegmentCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "known ASCII string",
+			src:  `const seg = new Intl.Segmenter("en", { granularity: "word" }); const s = "a ".repeat(1 << 17);`,
+		},
+		{
+			name: "non-ASCII string",
+			src:  `const seg = new Intl.Segmenter("ja", { granularity: "word" }); const s = "あ".repeat(1 << 17);`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			run(t, &vm, tc.src)
+			s, err := vm.ParseScript("segment", `seg.segment(s)`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if _, err := s.Evaluate(ctx); !errors.Is(err, context.Canceled) {
+				t.Errorf("Evaluate with canceled ctx: got %v, want %v", err, context.Canceled)
+			}
+		})
+	}
+
+	// Verify normal ASCII (short and long) and non-ASCII segmentation still work accurately.
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		const seg = new Intl.Segmenter("en", { granularity: "word" });
+		const a = [...seg.segment("hi there")].map(x => x.segment + "@" + x.index).join(",");
+		const b = [...seg.segment("a".repeat(20) + " b")].map(x => x.segment + "@" + x.index).join(",");
+		const c = [...seg.segment("😀a")].map(x => x.segment + "@" + x.index).join(",");
+		a + "|" + b + "|" + c;
+	`)
+	want := "hi@0, @2,there@3|aaaaaaaaaaaaaaaaaaaa@0, @20,b@21|😀@0,a@2"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

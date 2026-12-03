@@ -44,11 +44,22 @@ type segmentsData struct {
 }
 
 func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str storage.Value, s wtf8.String) *segmentsData {
-	// Every code point starts with a byte that is not a continuation byte.
+	cx.PollStep()
 	var n int
-	for i := 0; i < len(s); i++ {
-		if s[i]&0xC0 != 0x80 {
-			n++
+	if engine.KnownASCII(str) {
+		n = len(s)
+	} else {
+		// Every code point starts with a byte that is not a continuation byte.
+		for base := 0; base < len(s); base += storage.PollInterval {
+			if base > 0 {
+				cx.Poll()
+			}
+			end := min(base+storage.PollInterval, len(s))
+			for i := base; i < end; i++ {
+				if s[i]&0xC0 != 0x80 {
+					n++
+				}
+			}
 		}
 	}
 	if n == len(s) {

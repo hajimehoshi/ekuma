@@ -52,3 +52,12 @@ func (ag *agent) PollStep() {
 func CopyPolled[T any](cx *ExecutionContext, dst, src []T) int {
 	return storage.CopyPolled(&cx.Poller, dst, src)
 }
+
+// KnownASCII reports whether the string value v is already known to be pure ASCII without
+// scanning its bytes.
+func KnownASCII(v storage.Value) bool {
+	if v.O.Flags()&(storage.ObjASCIIKnown|storage.ObjASCII) == storage.ObjASCIIKnown|storage.ObjASCII {
+		return true
+	}
+	return v.IsShortString() && v.IsASCII()
+}
