@@ -246,13 +246,16 @@ const (
 	OpCallEvalSpread // like [OpCallSpread]; a direct eval when b is the eval function. x.a indexes [Func.EvalScopes]
 	OpSpreadArgs     // a = an array of the values from iterable b, possibly b itself for a dense array with ordinary iteration; only the following spread call reads it
 
-	// The calls in tail position of strict functions. When the callee is a function written in
-	// JavaScript and the running frame can be replaced, the callee's frame replaces it, and the
-	// callee returns to the caller of the running function. A bound function stands for its target
-	// with its bound arguments, Function.prototype.call for its this value, and
-	// Function.prototype.apply for its this value when its argument list can be made without
-	// running JavaScript. Otherwise they are the ordinary calls, and the next instructions return
-	// the result.
+	// The calls in tail position of strict functions. A direct eval, a callee that is not callable,
+	// or a running function called as a constructor makes them the ordinary calls, and the next
+	// instructions return the result. Otherwise the running frame is retired first, and the result
+	// goes to the caller of the running function. The callee is then unwrapped, which can run
+	// JavaScript: a bound function stands for its target with its bound arguments, a callable proxy
+	// for its apply trap or else its target, Function.prototype.call for its this value, and
+	// Function.prototype.apply and Reflect.apply for the function they apply, with the argument
+	// list made from their array-like. An ordinary function written in JavaScript then gets a frame
+	// in place of the retired one, and any other callee is called from the caller of the running
+	// function.
 	OpTailCall           // like [OpCall]
 	OpTailCallUndef      // like [OpCallUndef]
 	OpTailCallSpread     // like [OpCallSpread]
