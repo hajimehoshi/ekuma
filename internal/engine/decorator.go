@@ -44,7 +44,7 @@ type elementDef struct {
 }
 
 // classDecoratorName holds the raw class name passed to OpDecorateBegin (undefined when unnamed,
-// a string, or a symbol key) and normalizes symbols for ClassDecoratorContext.name.
+// a string, or a property key) and normalizes non-strings for ClassDecoratorContext.name.
 type classDecoratorName struct {
 	raw storage.Value
 }
@@ -53,10 +53,10 @@ func (n classDecoratorName) contextValue(cx *ExecutionContext) storage.Value {
 	if n.raw.IsUndefined() {
 		return storage.Undefined
 	}
-	if n.raw.IsSymbol() {
-		return cx.NewString(cx.funcNameOfKey(n.raw))
+	if n.raw.IsString() {
+		return n.raw
 	}
-	return n.raw
+	return cx.NewString(cx.funcNameOfKey(n.raw))
 }
 
 // classDecoration is the state of the evaluation of a class that has decorators.

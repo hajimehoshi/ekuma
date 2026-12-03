@@ -630,3 +630,29 @@ func TestFuncOversizedBigInt(t *testing.T) {
 		t.Errorf("after nested RangeError, retOK() = %q, want %q", got, "1:2")
 	}
 }
+
+func TestDecoratorComputedNumericKeyName(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `(() => {
+		const seen = [];
+		const dec = (cls, context) => {
+			seen.push([typeof context.name, context.name, cls.name]);
+		};
+		const obj = {
+			[0]: @dec class {},
+			0: @dec class {},
+			[42]: @dec class {},
+			[1.5]: @dec class {},
+		};
+		void obj;
+		class Outer {
+			[0] = @dec class {};
+		}
+		new Outer();
+		return JSON.stringify(seen);
+	})()`)
+	want := `[["string","0","0"],["string","0","0"],["string","42","42"],["string","1.5","1.5"],["string","0","0"]]`
+	if got != want {
+		t.Errorf("decorator context.name = %s, want %s", got, want)
+	}
+}
