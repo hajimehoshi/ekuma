@@ -87,12 +87,18 @@ func canonicalizeLocaleList(cx *engine.ExecutionContext, locales storage.Value) 
 	if locales.IsUndefined() {
 		return nil
 	}
-	var o *storage.Object
-	if _, ok := storage.IntlData(locales).(*localeData); ok || locales.IsString() {
-		o = cx.NewArray([]storage.Value{locales})
-	} else {
-		o = cx.ToObject(locales)
+	if l, ok := storage.IntlData(locales).(*localeData); ok {
+		return []string{l.String()}
 	}
+	if locales.IsString() {
+		tag := wtf8.ToValidUTF8(locales.Str())
+		c, ok := locale.Canonicalize(tag, cx.Poll)
+		if !ok {
+			cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(cx.NewString(wtf8.String(tag))))
+		}
+		return []string{c}
+	}
+	o := cx.ToObject(locales)
 	n := cx.LengthOfArrayLike(o)
 	var seen []string
 	var seenSet map[string]struct{}
@@ -177,10 +183,21 @@ func stringOrUndefined(cx *engine.ExecutionContext, s string, ok bool) storage.V
 	return cx.NewString(wtf8.String(s))
 }
 
+// getOptionValue returns the property name of options, or undefined when options is nil.
+func getOptionValue(cx *engine.ExecutionContext, options *storage.Object, name string) storage.Value {
+	if options == nil {
+		return storage.Undefined
+	}
+	return cx.Get(options, storage.NamedKey(cx.Intern(wtf8.String(name))))
+}
+
 // getOption implements GetOption for an option of the type string without a default: it
 // returns the option name of options converted to a String, and reports false when it is
 // undefined. A non-empty values lists the allowed values.
 func getOption(cx *engine.ExecutionContext, options *storage.Object, name string, values ...string) (string, bool) {
+	if options == nil {
+		return "", false
+	}
 	v := cx.Get(options, storage.NamedKey(cx.Intern(wtf8.String(name))))
 	if v.IsUndefined() {
 		return "", false

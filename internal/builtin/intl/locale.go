@@ -118,12 +118,7 @@ func newLocale(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	} else {
 		tag = wtf8.ToValidUTF8(cx.ToString(tagV))
 	}
-	var options *storage.Object
-	if o := arg(args, 1); o.IsUndefined() {
-		options = cx.NewObject(nil)
-	} else {
-		options = cx.ToObject(o)
-	}
+	options := optionsObject(cx, arg(args, 1))
 	t, ok := locale.Parse(tag)
 	if !ok {
 		cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(cx.NewString(wtf8.String(tag))))
@@ -172,7 +167,7 @@ func newLocale(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	typeOption("firstDayOfWeek", "fw", weekdayToString)
 	enumOption("hourCycle", "hc", "h11", "h12", "h23", "h24")
 	enumOption("caseFirst", "kf", "upper", "lower", "false")
-	if v := cx.Get(options, storage.NamedKey(cx.Intern("numeric"))); !v.IsUndefined() {
+	if v := getOptionValue(cx, options, "numeric"); !v.IsUndefined() {
 		s := "false"
 		if storage.ToBoolean(v) {
 			s = "true"

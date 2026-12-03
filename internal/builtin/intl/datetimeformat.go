@@ -117,7 +117,7 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 	bestFit := localeMatcher(cx, options)
 	cal, hasCal := typeOption(cx, options, "calendar")
 	nu, hasNu := typeOption(cx, options, "numberingSystem")
-	var hour12 storage.Value = cx.Get(options, storage.NamedKey(cx.Intern("hour12")))
+	hour12 := getOptionValue(cx, options, "hour12")
 	if !hour12.IsUndefined() {
 		hour12 = storage.Bool(storage.ToBoolean(hour12))
 	}
@@ -163,7 +163,7 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 		hc = hc24
 	}
 
-	tzv := cx.Get(options, storage.NamedKey(cx.Intern("timeZone")))
+	tzv := getOptionValue(cx, options, "timeZone")
 	switch {
 	case tzv.IsUndefined() && toLocaleStringTZ != nil:
 		dtf.tz = *toLocaleStringTZ

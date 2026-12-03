@@ -54,7 +54,7 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value) *c
 	co, hasCo := typeOption(cx, options, "collation")
 	var kn string
 	hasKn := false
-	if v := cx.Get(options, storage.NamedKey(cx.Intern("numeric"))); !v.IsUndefined() {
+	if v := getOptionValue(cx, options, "numeric"); !v.IsUndefined() {
 		kn, hasKn = "false", true
 		if storage.ToBoolean(v) {
 			kn = "true"
@@ -112,7 +112,7 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value) *c
 	cd.sensitivity = getStringOption(cx, options, "sensitivity", "variant", "base", "accent", "case", "variant")
 	_, defaultIgnore := collate.Defaults(dataLocale, typ)
 	cd.ignorePunctuation = defaultIgnore
-	if v := cx.Get(options, storage.NamedKey(cx.Intern("ignorePunctuation"))); !v.IsUndefined() {
+	if v := getOptionValue(cx, options, "ignorePunctuation"); !v.IsUndefined() {
 		cd.ignorePunctuation = storage.ToBoolean(v)
 	}
 

@@ -574,6 +574,8 @@ func BenchmarkIntlOptimizations(b *testing.B) {
 		{name: "ArrayToLocaleStringSparse", src: `sparseArr.toLocaleString("en-US")`},
 		{name: "SegmenterWordIterate", src: `{ let c = 0; for (const s of seg.segment(text)) c += s.segment.length; c }`},
 		{name: "PluralRulesCompactSelect", src: `{ let c = 0; for (let i = 0; i < 200; i++) if (prCompact.select(123456 + i) === "other") c++; c }`},
+		{name: "NumberToLocaleString", src: `(1234.5).toLocaleString("en-US")`},
+		{name: "NewNumberFormat", src: `new Intl.NumberFormat("en-US")`},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			s, err := vm.ParseScript("bench.js", tc.src)
@@ -587,5 +589,78 @@ func BenchmarkIntlOptimizations(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestIntlOptionsAndLocaleFastPathEdgeCases(t *testing.T) {
+	var vm ekuma.VM
+	got := evalLocale(t, vm.InitialRealm(), `
+		// Non-undefined primitives passed to CoerceOptionsToObject still box via ToObject
+		// (throwing TypeError for null and observing prototype properties for primitives).
+		for (const ctor of [Intl.NumberFormat, Intl.DateTimeFormat, Intl.Collator, Intl.PluralRules, Intl.RelativeTimeFormat]) {
+			let threw = false;
+			try {
+				new ctor("en-US", null);
+			} catch (e) {
+				threw = e instanceof TypeError;
+			}
+			if (!threw) throw new Error(ctor.name + " did not throw TypeError for null options");
+			for (const prim of [true, 1, "", Symbol("s")]) {
+				new ctor("en-US", prim);
+			}
+		}
+		// Intl.Locale also uses CoerceOptionsToObject.
+		{
+			let threw = false;
+			try {
+				new Intl.Locale("en-US", null);
+			} catch (e) {
+				threw = e instanceof TypeError;
+			}
+			if (!threw) throw new Error("Intl.Locale did not throw TypeError for null options");
+			for (const prim of [true, 1, "", Symbol("s")]) {
+				new Intl.Locale("en-US", prim);
+			}
+		}
+		// Boxed primitive reads prototype properties.
+		Boolean.prototype.useGrouping = false;
+		try {
+			const s = new Intl.NumberFormat("en-US", true).format(1234);
+			if (s !== "1234") throw new Error("expected boxed boolean prototype option to take effect, got " + s);
+		} finally {
+			delete Boolean.prototype.useGrouping;
+		}
+		// GetOptionsObject (Segmenter, ListFormat, DurationFormat) rejects non-undefined primitives.
+		for (const ctor of [Intl.Segmenter, Intl.ListFormat, Intl.DurationFormat]) {
+			new ctor("en-US", undefined);
+			for (const prim of [null, true, 1, "", Symbol("s")]) {
+				let threw = false;
+				try {
+					new ctor("en-US", prim);
+				} catch (e) {
+					threw = e instanceof TypeError;
+				}
+				if (!threw) throw new Error(ctor.name + " did not throw TypeError for primitive options");
+			}
+		}
+		// CanonicalizeLocaleList fast paths for string and Intl.Locale.
+		{
+			const loc = new Intl.Locale("en-us");
+			const a = Intl.getCanonicalLocales(loc);
+			if (a.length !== 1 || a[0] !== "en-US") throw new Error("Locale fast path failed: " + a);
+			const b = Intl.getCanonicalLocales("en-us");
+			if (b.length !== 1 || b[0] !== "en-US") throw new Error("string fast path failed: " + b);
+			let threw = false;
+			try {
+				Intl.getCanonicalLocales("not_a_valid_tag!");
+			} catch (e) {
+				threw = e instanceof RangeError;
+			}
+			if (!threw) throw new Error("expected RangeError for invalid tag string");
+		}
+		"ok";
+	`)
+	if got != "ok" {
+		t.Fatalf("got %q, want ok", got)
 	}
 }

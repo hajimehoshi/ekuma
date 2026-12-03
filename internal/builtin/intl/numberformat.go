@@ -35,16 +35,19 @@ type digitSlots struct {
 	priority       string
 }
 
-// optionsObject implements CoerceOptionsToObject.
+// optionsObject implements CoerceOptionsToObject, returning nil when v is undefined.
 func optionsObject(cx *engine.ExecutionContext, v storage.Value) *storage.Object {
 	if v.IsUndefined() {
-		return cx.NewObject(nil)
+		return nil
 	}
 	return cx.ToObject(v)
 }
 
 // getNumberOption implements GetNumberOption, with -1 for an undefined fallback.
 func getNumberOption(cx *engine.ExecutionContext, options *storage.Object, name string, minimum, maximum, fallback int) int {
+	if options == nil {
+		return fallback
+	}
 	return defaultNumberOption(cx, cx.Get(options, storage.NamedKey(cx.Intern(wtf8.String(name)))), name, minimum, maximum, fallback)
 }
 
@@ -83,14 +86,11 @@ func supportedLocalesOf(cx *engine.ExecutionContext, this storage.Value, args []
 
 // setDigitOptions implements SetNumberFormatDigitOptions.
 func setDigitOptions(cx *engine.ExecutionContext, d *number.Digits, slots *digitSlots, options *storage.Object, minFDDefault, maxFDDefault int, notation string) {
-	get := func(name string) storage.Value {
-		return cx.Get(options, storage.NamedKey(cx.Intern(wtf8.String(name))))
-	}
 	minInt := getNumberOption(cx, options, "minimumIntegerDigits", 1, 21, 1)
-	minFD := get("minimumFractionDigits")
-	maxFD := get("maximumFractionDigits")
-	minSD := get("minimumSignificantDigits")
-	maxSD := get("maximumSignificantDigits")
+	minFD := getOptionValue(cx, options, "minimumFractionDigits")
+	maxFD := getOptionValue(cx, options, "maximumFractionDigits")
+	minSD := getOptionValue(cx, options, "minimumSignificantDigits")
+	maxSD := getOptionValue(cx, options, "maximumSignificantDigits")
 	inc := getNumberOption(cx, options, "roundingIncrement", 1, 5000, 1)
 	if !slices.Contains([]int{1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000}, inc) {
 		cx.ThrowRangeError("invalid roundingIncrement")
@@ -299,7 +299,7 @@ func createNumberFormat(cx *engine.ExecutionContext, locales, opts storage.Value
 	}
 	o.UseGrouping = defaultUseGrouping
 	nf.useGrouping = true
-	if v := cx.Get(options, storage.NamedKey(cx.Intern("useGrouping"))); !v.IsUndefined() {
+	if v := getOptionValue(cx, options, "useGrouping"); !v.IsUndefined() {
 		switch {
 		case v.IsBool() && storage.ToBoolean(v):
 			o.UseGrouping = "always"

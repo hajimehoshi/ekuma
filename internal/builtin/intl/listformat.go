@@ -19,11 +19,11 @@ type listFormatData struct {
 	f      *list.Formatter
 }
 
-// getOptionsObject implements GetOptionsObject.
+// getOptionsObject implements GetOptionsObject, returning nil when v is undefined.
 func getOptionsObject(cx *engine.ExecutionContext, v storage.Value, name string) *storage.Object {
 	switch {
 	case v.IsUndefined():
-		return cx.NewObject(nil)
+		return nil
 	case v.IsObject():
 		return v.Object()
 	}

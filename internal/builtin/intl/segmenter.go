@@ -203,15 +203,7 @@ func newSegmenter(cx *engine.ExecutionContext, this storage.Value, args []storag
 	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicIntlSegmenterPrototype)
 	requested := canonicalizeLocaleList(cx, arg(args, 0))
 	// GetOptionsObject.
-	var options *storage.Object
-	switch o := arg(args, 1); {
-	case o.IsUndefined():
-		options = cx.NewObject(nil)
-	case o.IsObject():
-		options = o.Object()
-	default:
-		cx.ThrowTypeError("the options of Intl.Segmenter must be an object")
-	}
+	options := getOptionsObject(cx, arg(args, 1), "Intl.Segmenter")
 	bestFit := localeMatcher(cx, options)
 	res := locale.ResolveLocale(requested, defaultLocale(cx), bestFit, nil)
 	sd := &segmenterData{
