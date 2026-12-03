@@ -162,8 +162,8 @@ const (
 	OpNot             // a = !b
 	OpBitNot          // a = ~b
 	OpTypeof          // a = typeof b
-	OpInc             // a = b + 1, where b is already numeric
-	OpDec             // a = b - 1, where b is already numeric
+	OpInc             // a = b converted to a number or BigInt, plus 1
+	OpDec             // a = b converted to a number or BigInt, minus 1
 	OpToNumeric       // a = b converted to a number or BigInt
 	OpPostInc         // a = b converted to a number or BigInt, then b = a + 1
 	OpPostDec         // a = b converted to a number or BigInt, then b = a - 1
@@ -748,7 +748,7 @@ type Module struct {
 	// Bindings are the bindings of the top level, including the imported ones.
 	Bindings []ModuleBinding
 
-	// Imports are the import entries, except those of namespace imports.
+	// Imports are the import entries, except those of namespace and source-phase imports.
 	Imports []ImportEntry
 
 	// LocalExports, [Module.IndirectExports] and [Module.StarExports] are the export entries.

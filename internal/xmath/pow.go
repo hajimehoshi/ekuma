@@ -201,7 +201,7 @@ func logDD(x float64) (hi, lo float64) {
 	return fastTwoSum(hi, lo)
 }
 
-// expDD returns e**(hi+lo) rounded once for |hi| <= 746 and |lo| <= ulp(hi).
+// expDD returns e**(hi+lo) rounded once for -746 <= hi <= 710 and |lo| <= ulp(hi).
 func expDD(hi, lo float64) float64 {
 	// hi+lo = (n/expN) log(2) + r.
 	n := math.RoundToEven(hi * invLn2N)

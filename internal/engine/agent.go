@@ -282,7 +282,7 @@ type agent struct {
 	openUpvals []*storage.Upvalue
 
 	// sp is the first stack index that is not in use by the running function.
-	// The call-free interpreter loop synchronizes it before handing off to slow dispatch.
+	// The fast interpreter loop synchronizes it before handing off to slow dispatch.
 	sp int
 
 	// stackHigh is the stack index below which values may remain from the calls since the
@@ -364,7 +364,8 @@ type agent struct {
 	clock func() time.Time
 }
 
-// initialStackSize is the initial number of stack slots and the minimum after growth or release.
+// initialStackSize is the initial number of stack slots, the size of pooled idle stacks,
+// and the minimum after growth or shrinking.
 const initialStackSize = 1 << 11 // On 64-bit Go, the 32 KiB backing array gets its own heap pages.
 
 // NewExecutionContext creates an agent and returns its initial realm's context and host handle.

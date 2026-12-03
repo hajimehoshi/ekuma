@@ -340,7 +340,8 @@ type Options struct {
 	Backwards bool
 	// CaseLevel compares the case after the secondary weights.
 	CaseLevel bool
-	// CaseFirst is "upper", "lower", or "false" for the order of the tailoring.
+	// CaseFirst is "upper", "lower", or "false" (or empty) for no case-first ordering.
+	// Use [Defaults] to query the tailoring's default.
 	CaseFirst string
 	Numeric   bool
 	// IgnorePunctuation ignores spaces and punctuation.

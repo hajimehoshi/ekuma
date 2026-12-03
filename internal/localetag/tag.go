@@ -386,8 +386,8 @@ func (t Tag) WithoutUnicode() Tag {
 	return t
 }
 
-// WithKeyword returns t with the Unicode locale extension keyword key set to value, keeping
-// keywords sorted by key without mutating t's keyword slice.
+// WithKeyword returns t with the Unicode locale extension keyword key set to value without
+// mutating t's keyword slice. It preserves sorted key order when t.Keywords is already sorted.
 func (t Tag) WithKeyword(key, value string) Tag {
 	t.HasUnicode = true
 	kws := make([]Keyword, 0, len(t.Keywords)+1)

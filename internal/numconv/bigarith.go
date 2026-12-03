@@ -71,9 +71,10 @@ func QuoRemBigInt(x, y *big.Int, poll func()) (*big.Int, *big.Int) {
 	return q, r
 }
 
-// PowBitLen returns the bit length of a to the power of n, for |a| > 1 and n ≥ 0, or a number
-// at most two below it, saturated at [math.MaxInt64]. It is exact when a is a power of two
-// and the result fits in int64.
+// PowBitLen returns an estimate of the bit length of a to the power of n, for |a| > 1 and
+// n ≥ 0, saturated at [math.MaxInt64]. It is exact when a is a power of two and the result
+// fits in int64. When the result is below 2^50, it is exact or at most two below; larger
+// non-power-of-two results have float64 rounding error.
 func PowBitLen(a *big.Int, n int64) int64 {
 	l := int64(a.BitLen())
 	if int64(a.TrailingZeroBits()) == l-1 {
@@ -83,8 +84,8 @@ func PowBitLen(a *big.Int, n int64) int64 {
 		}
 		return int64(lo) + 1
 	}
-	// log2|a| from its leading words is off by far less than a bit times n, so the floor of the
-	// product is the exact one or one off.
+	// For products below 2^50, float64(n) is exact and the total error in float64(n)*lg is
+	// below 1, so floor(float64(n)*lg) is between exact-2 and exact.
 	w := a.Bits()
 	k := max(0, len(w)-3)
 	var top float64

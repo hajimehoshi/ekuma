@@ -261,7 +261,7 @@ func skipString(s wtf8.String, i int) (int, bool) {
 }
 
 // Valid reports whether s is a JSON text. When it is not, it also returns the index at which
-// the grammar fails. poll is as for [ScanNumber].
+// the grammar fails. poll is as for [ScanNumber] and is called only while scanning long numbers.
 func Valid(s wtf8.String, poll func()) (int, bool) {
 	// closers holds the closing bracket of every array and object that is open.
 	var closers []byte

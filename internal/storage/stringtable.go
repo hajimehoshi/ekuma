@@ -8,7 +8,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// stringTable holds the strings that are shared.
+// stringTable holds the dynamically interned strings of an agent.
 type stringTable struct {
 	// Interned maps a string to its property key.
 	Interned sweptTable[wtf8.String, Object]

@@ -220,8 +220,8 @@ func (indian) ordinal(y, n int, leap bool) (int, bool) {
 	return commonMonths(n, leap)
 }
 
-// persianEpoch is the day before the first day of year 1 of the Persian calendar, by the
-// 33-year rule.
+// persianEpoch is the first day of year 1 of the Persian calendar, by the 33-year rule
+// (0622-03-21).
 const persianEpoch = -492268
 
 // persian is the Persian calendar with the 33-year rule, and the corrections of ICU4C where the
