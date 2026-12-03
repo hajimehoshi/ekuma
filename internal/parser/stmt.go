@@ -11,7 +11,9 @@ import (
 type stmtCtx uint8
 
 const (
-	// ctxList is a statement list, where every declaration is allowed.
+	// ctxList is an item of a statement list, where declarations are allowed: import and export
+	// declarations only at the top level of a module, and using declarations neither directly in
+	// a case clause nor at the top level of a script.
 	ctxList stmtCtx = iota
 	// ctxSingle is the body of a loop, a with statement, or a labelled statement that is itself such a body.
 	ctxSingle
