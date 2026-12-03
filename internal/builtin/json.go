@@ -7,6 +7,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/json"
 	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 var (
@@ -52,4 +53,13 @@ func jsonRawJSON(cx *engine.ExecutionContext, this storage.Value, args []storage
 
 func jsonIsRawJSON(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	return storage.Bool(json.IsRawJSON(arg(args, 0)))
+}
+
+func parseJSONText(cx *engine.ExecutionContext, text wtf8.String) storage.Value {
+	p, _ := cx.JSONParserState().(*json.Parser)
+	if p == nil {
+		p = &json.Parser{}
+		cx.SetJSONParserState(p)
+	}
+	return p.Parse(cx, text)
 }

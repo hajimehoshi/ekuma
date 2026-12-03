@@ -242,6 +242,7 @@ func initFamily(cx *engine.ExecutionContext, f storage.BuiltinFamily) {
 // Install creates the standard built-in objects of the realm of cx, and those of the registered extensions.
 func Install(cx *engine.ExecutionContext) {
 	cx.SetBuiltinInitializer(initFamily)
+	cx.SetJSONParser(parseJSONText)
 
 	objectProto := cx.Intrinsic(storage.IntrinsicObjectPrototype)
 	cx.SetIntrinsic(storage.IntrinsicNumberPrototype, cx.NewNumberObject(0, objectProto))

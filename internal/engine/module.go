@@ -404,6 +404,9 @@ func (m *Module) GetModuleNamespace() (storage.Value, error) {
 // SyntaxError.
 func (cx *ExecutionContext) ParseJSONModule(src string, hostDefined any) (*Module, error) {
 	v, err := cx.enter(func() storage.Value {
+		if cx.realm.parseJSON != nil {
+			return cx.realm.parseJSON(cx, wtf8.FromValidUTF8(src))
+		}
 		return cx.Call(cx.Intrinsic(storage.IntrinsicJSONParse), storage.Undefined, cx.StringFromGo(src))
 	})
 	if err != nil {

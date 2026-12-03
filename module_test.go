@@ -1872,3 +1872,71 @@ func TestCancelParseJSONModule(t *testing.T) {
 		})
 	}
 }
+
+func TestParseJSONModuleSemantics(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	// Invalid UTF-8 bytes are replaced with U+FFFD, matching StringFromGo / JSON.parse.
+	m, err := vm.ParseJSONModule(ctx, "invalid-utf8.json", "{\"s\":\"a\xffb\"}")
+	if err != nil {
+		t.Fatalf("ParseJSONModule invalid UTF-8: %v", err)
+	}
+	ns, err := m.Namespace(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, err := ns.Get(ctx, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sVal, err := def.Get(ctx, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sVal.String(), "a\uFFFDb"; got != want {
+		t.Errorf("invalid UTF-8 string = %q, want %q", got, want)
+	}
+
+	// User overrides on Object.prototype and globalThis.JSON must not be triggered.
+	if _, err := runScript(ctx, &vm, "tamper.js", `
+		Object.defineProperty(Object.prototype, "a", {
+			set() { throw new Error("setter called"); },
+			configurable: true,
+		});
+		globalThis.JSON = { parse() { throw new Error("JSON.parse called"); } };
+	`); err != nil {
+		t.Fatal(err)
+	}
+	m2, err := vm.ParseJSONModule(ctx, "tampered.json", `{"a": 42, "__proto__": {"x": 1}}`)
+	if err != nil {
+		t.Fatalf("ParseJSONModule with tampered globals: %v", err)
+	}
+	ns2, err := m2.Namespace(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def2, err := ns2.Get(ctx, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	aVal, err := def2.Get(ctx, "a")
+	if err != nil || !aVal.Equal(vm.ValueOf(42)) {
+		t.Errorf("default.a = %v, %v, want 42, nil", aVal, err)
+	}
+
+	// SyntaxError belongs to the target realm and is wrapped as *ScriptError.
+	other := vm.NewRealm()
+	var ex *ekuma.ScriptError
+	if _, err := other.ParseJSONModule(ctx, "bad.json", "{"); !errors.As(err, &ex) {
+		t.Fatalf("got %v, want *ScriptError", err)
+	}
+	otherSyntaxError, err := other.Global().Get(ctx, "SyntaxError")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, err := ex.Value.InstanceOf(ctx, otherSyntaxError)
+	if err != nil || !ok {
+		t.Errorf("error instanceof other.SyntaxError = %v, %v, want true, nil", ok, err)
+	}
+}

@@ -5,6 +5,7 @@ package engine
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // executionContextOf returns the execution context of the realm that embeds r.
@@ -32,6 +33,8 @@ type realm struct {
 
 	builtinInit   func(*ExecutionContext, storage.BuiltinFamily)
 	builtinInited uint64
+
+	parseJSON func(*ExecutionContext, wtf8.String) storage.Value
 
 	initBinaryBuiltins func(*ExecutionContext)
 

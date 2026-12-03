@@ -18,6 +18,22 @@ func (cx *ExecutionContext) SetBuiltinInitializer(init func(*ExecutionContext, s
 	cx.realm.builtinInit = init
 }
 
+// SetJSONParser registers the JSON text parser used by [ExecutionContext.ParseJSONModule].
+// The parser must run without calling guest or host code.
+func (cx *ExecutionContext) SetJSONParser(parse func(*ExecutionContext, wtf8.String) storage.Value) {
+	cx.realm.parseJSON = parse
+}
+
+// JSONParserState returns the cached JSON parser state of cx's agent, or nil.
+func (cx *ExecutionContext) JSONParserState() any {
+	return cx.agent.jsonParser
+}
+
+// SetJSONParserState stores the cached JSON parser state on cx's agent.
+func (cx *ExecutionContext) SetJSONParserState(state any) {
+	cx.agent.jsonParser = state
+}
+
 // ReserveBuiltinGlobal reserves the position of a global property belonging to family.
 func (cx *ExecutionContext) ReserveBuiltinGlobal(name wtf8.String, family storage.BuiltinFamily) {
 	cx.ReserveGlobal(cx.Intern(name), family)

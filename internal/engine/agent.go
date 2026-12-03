@@ -362,6 +362,9 @@ type agent struct {
 
 	// clock gives the current time, or is nil for time.Now. SetClock keeps HasHostClock up with it.
 	clock func() time.Time
+
+	// jsonParser caches the reusable JSON parser state for ParseJSONModule.
+	jsonParser any
 }
 
 // initialStackSize is the initial number of stack slots, the size of pooled idle stacks,

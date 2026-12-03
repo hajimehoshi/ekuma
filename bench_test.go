@@ -3431,3 +3431,58 @@ func BenchmarkQuietExecCall(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkParseJSONModule(b *testing.B) {
+	small := `{"name":"ekuma","version":1,"enabled":true,"tags":["js","es2026"]}`
+	large := gameDataJSON(200)
+	b.Run("FreshVM/Small", func(b *testing.B) {
+		ctx := b.Context()
+		b.SetBytes(int64(len(small)))
+		b.ReportAllocs()
+		for b.Loop() {
+			var vm ekuma.VM
+			if _, err := vm.ParseJSONModule(ctx, "small.json", small); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("ReuseVM/Small", func(b *testing.B) {
+		ctx := b.Context()
+		var vm ekuma.VM
+		if _, err := vm.ParseJSONModule(ctx, "warmup.json", small); err != nil {
+			b.Fatal(err)
+		}
+		b.SetBytes(int64(len(small)))
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := vm.ParseJSONModule(ctx, "small.json", small); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("FreshVM/GameData", func(b *testing.B) {
+		ctx := b.Context()
+		b.SetBytes(int64(len(large)))
+		b.ReportAllocs()
+		for b.Loop() {
+			var vm ekuma.VM
+			if _, err := vm.ParseJSONModule(ctx, "data.json", large); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("ReuseVM/GameData", func(b *testing.B) {
+		ctx := b.Context()
+		var vm ekuma.VM
+		if _, err := vm.ParseJSONModule(ctx, "warmup.json", large); err != nil {
+			b.Fatal(err)
+		}
+		b.SetBytes(int64(len(large)))
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := vm.ParseJSONModule(ctx, "data.json", large); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
