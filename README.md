@@ -199,11 +199,17 @@ no unexpected failures. See the [ICU coverage inventory](internal/icutest/upstre
 
 - Nearly all of the syntax and standard library up to ES2026 and Annex B, with `RegExp` on its own
   backtracking engine
-- `Temporal`, explicit resource management, `import defer`, and the newer `Error`, `Iterator`,
-  `Promise` and `ArrayBuffer` additions
-- `ShadowRealm`, which is a proposal and not yet standard
-- Decorators, auto-accessors (`accessor`) and decorator metadata (`Symbol.metadata`), which are
-  proposals and not yet standard
+- Features that reached Stage 4 after ES2026: `Temporal`, explicit resource management,
+  `Atomics.pause`, `Iterator.zip` and `Iterator.zipKeyed`, and the `chunks`, `windows`,
+  `includes` and `join` methods of `Iterator.prototype`
+- These proposals, which have not reached Stage 4 and are not yet standard, are always enabled:
+  - `import defer`
+  - `Promise.allKeyed` and `Promise.allSettledKeyed` (Await Dictionary)
+  - The `immutable` getter and the `sliceToImmutable` and `transferToImmutable` methods of
+    `ArrayBuffer.prototype` (Immutable ArrayBuffer)
+  - The `Error.prototype.stack` accessor (Error Stack Accessor)
+  - `ShadowRealm`
+  - Decorators, auto-accessors (`accessor`) and decorator metadata (`Symbol.metadata`)
 
 ### Notes on behavior
 
@@ -244,6 +250,9 @@ no unexpected failures. See the [ICU coverage inventory](internal/icutest/upstre
 - `Function.prototype[Symbol.metadata]` is `null`, as the spec text of the decorator metadata
   proposal defines it, so a class without decorators inherits `null` unless its superclass has
   metadata
+- `Error.prototype.stack` is an accessor, as the Error Stack Accessor proposal defines it. Its
+  setter throws a TypeError for a value that is not a string, whereas V8, SpiderMonkey and
+  JavaScriptCore store any value
 - The `caller` and `arguments` properties of sloppy functions, a legacy extension that the
   specification leaves to implementations, are accessors of each function. Browsers instead
   change the accessors of `Function.prototype`, which the specification defines to throw. As in
