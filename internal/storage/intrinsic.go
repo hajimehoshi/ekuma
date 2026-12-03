@@ -260,6 +260,8 @@ func (i Intrinsic) Family() BuiltinFamily {
 		return FamilyIterators
 	case i == IntrinsicJSONParse:
 		return FamilyJSON
+	case i == IntrinsicReflectApply:
+		return FamilyReflect
 	case i == IntrinsicMapPrototype || i == IntrinsicMapIteratorPrototype ||
 		(IntrinsicMapPrototypeSet <= i && i <= IntrinsicMapIteratorPrototypeNext):
 		return FamilyMap

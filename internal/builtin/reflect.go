@@ -49,6 +49,11 @@ var (
 )
 
 func initReflect(cx *engine.ExecutionContext) {
+	// Reflect.apply is also an intrinsic (IntrinsicReflectApply), so create it when
+	// FamilyReflect initializes even before Reflect's other properties are populated.
+	apply := cx.NewNative("apply", 3, nativeReflectApply)
+	cx.SetFrameless(apply)
+	cx.SetIntrinsic(storage.IntrinsicReflectApply, apply)
 	r := cx.NewLazyObject(cx.Intrinsic(storage.IntrinsicObjectPrototype), initReflectProperties)
 	cx.FillBuiltinGlobal("Reflect", storage.ObjectValue(r))
 }
@@ -57,9 +62,7 @@ func initReflectProperties(cx *engine.ExecutionContext, r *storage.Object) {
 	cx.Define(r, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Reflect"), storage.FlagConfigurable)
 
 	// Reflect.apply and Reflect.construct show no frame, as Function.prototype.call and apply.
-	apply := method(cx, r, "apply", 3, nativeReflectApply)
-	cx.SetIntrinsic(storage.IntrinsicReflectApply, apply)
-	cx.SetFrameless(apply)
+	cx.Define(r, cx.Intern("apply"), storage.ObjectValue(cx.Intrinsic(storage.IntrinsicReflectApply)), storage.FlagsHidden)
 	construct := method(cx, r, "construct", 2, nativeReflectConstruct)
 	cx.SetFrameless(construct)
 	method(cx, r, "defineProperty", 3, nativeReflectDefineProperty)
