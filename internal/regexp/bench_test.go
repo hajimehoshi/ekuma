@@ -178,3 +178,16 @@ func BenchmarkSkipLongASCII(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkCompileUnicodePropertyClass(b *testing.B) {
+	for _, pat := range []wtf8.String{`\p{L}`, `\p{Assigned}`} {
+		b.Run(string(pat), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := regexp.Compile(pat, regexp.FlagUnicode, nil); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

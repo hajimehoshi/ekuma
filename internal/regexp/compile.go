@@ -64,6 +64,7 @@ func newClass(s charSet) *class {
 		}
 		if s[i+1] >= 0x80 {
 			c.nonASCII = true
+			break
 		}
 	}
 	missing := 128 - (bits.OnesCount64(c.ascii[0]) + bits.OnesCount64(c.ascii[1]))
