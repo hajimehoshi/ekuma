@@ -150,6 +150,12 @@ func (vm *VM) ValueOf(x any) Value {
 
 // valueOf implements [Realm.ValueOf] in the execution realm.
 func (vm *VM) valueOf(cx *engine.ExecutionContext, x any) storage.Value {
+	return vm.valueOfWith(cx, x, false)
+}
+
+// valueOfWith converts x into a JavaScript value in cx. When throwBigIntOverflow is true,
+// an oversized *big.Int anywhere in x throws a JavaScript RangeError on cx instead of panicking.
+func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwBigIntOverflow bool) storage.Value {
 	switch x := x.(type) {
 	case Value:
 		return vm.acceptValue(x)
@@ -187,19 +193,22 @@ func (vm *VM) valueOf(cx *engine.ExecutionContext, x any) storage.Value {
 		if x == nil {
 			panic("ekuma: ValueOf: nil *big.Int")
 		}
+		if throwBigIntOverflow {
+			cx.CheckBigIntBits(int64(x.BitLen()))
+		}
 		if x.IsInt64() {
 			return storage.BigIntFromInt64(x.Int64())
 		}
-		if x.BitLen() > engine.MaxBigIntBits {
+		if !throwBigIntOverflow && x.BitLen() > engine.MaxBigIntBits {
 			panic(fmt.Sprintf("ekuma: ValueOf: BigInt of %d bits, more than %d", x.BitLen(), engine.MaxBigIntBits))
 		}
 		return storage.NewBigInt(new(big.Int).Set(x))
 	case string:
 		return cx.StringFromGo(x)
 	case func(Value, []Value) (any, error):
-		return vm.valueOf(cx, Func(x))
+		return vm.objectOf(cx, Func(x), throwBigIntOverflow)
 	case Func, *SharedDataBlock, []any, map[string]any:
-		return vm.objectOf(cx, x)
+		return vm.objectOf(cx, x, throwBigIntOverflow)
 	}
 	panic(fmt.Sprintf("ekuma: ValueOf: invalid value of type %T", x))
 }
@@ -213,7 +222,7 @@ func (vm *VM) acceptValue(v Value) storage.Value {
 }
 
 // objectOf converts a host value into an object of the execution realm.
-func (vm *VM) objectOf(cx *engine.ExecutionContext, x any) storage.Value {
+func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, throwBigIntOverflow bool) storage.Value {
 	switch x := x.(type) {
 	case Func:
 		if x == nil {
@@ -232,7 +241,7 @@ func (vm *VM) objectOf(cx *engine.ExecutionContext, x any) storage.Value {
 		}
 		elems := make([]storage.Value, len(x))
 		for i, e := range x {
-			elems[i] = vm.valueOf(cx, e)
+			elems[i] = vm.valueOfWith(cx, e, throwBigIntOverflow)
 		}
 		return cx.NewArrayOf(elems)
 	case map[string]any:
@@ -246,7 +255,7 @@ func (vm *VM) objectOf(cx *engine.ExecutionContext, x any) storage.Value {
 		slices.Sort(keys)
 		o := cx.NewPlainObject()
 		for _, k := range keys {
-			cx.CreateDataPropertyOrThrow(o.Object(), cx.ToPropertyKey(cx.StringFromGo(k)), vm.valueOf(cx, x[k]))
+			cx.CreateDataPropertyOrThrow(o.Object(), cx.ToPropertyKey(cx.StringFromGo(k)), vm.valueOfWith(cx, x[k], throwBigIntOverflow))
 		}
 		return o
 	}
@@ -272,8 +281,8 @@ func (vm *VM) leaveContainer(i int) {
 // Func is a function implemented in Go.
 //
 // args is valid only until the function returns. The result is converted with [Realm.ValueOf]
-// of the realm of the function, except that a *big.Int result of more than 2^30 bits throws a
-// RangeError, as a BigInt operation of JavaScript with such a result does.
+// of the realm of the function, except that a *big.Int in the result of more than 2^30 bits
+// throws a RangeError, as a BigInt operation of JavaScript with such a result does.
 //
 // A non-nil error is thrown as a JavaScript exception: a [*ScriptError] throws its value,
 // and any other error throws a new Error object made from the error, with its message.
@@ -318,10 +327,7 @@ func hostFunction(cx *engine.ExecutionContext, this storage.Value, args []storag
 	if err != nil {
 		cx.Throw(vm.thrownValue(cx, err))
 	}
-	if b, ok := res.(*big.Int); ok && b != nil && b.BitLen() > engine.MaxBigIntBits {
-		cx.ThrowRangeError("maximum BigInt size exceeded")
-	}
-	return vm.valueOf(cx, res)
+	return vm.valueOfWith(cx, res, true)
 }
 
 // dropArgs removes the arguments from the index n on.

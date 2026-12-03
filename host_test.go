@@ -4,6 +4,7 @@
 package ekuma_test
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
@@ -553,5 +554,79 @@ func BenchmarkSetAddNew(b *testing.B) {
 	b.ResetTimer()
 	if _, err := runScript(b.Context(), &vm, "run", fmt.Sprintf("run(%d)", b.N)); err != nil {
 		b.Fatal(err)
+	}
+}
+
+func TestFuncOversizedBigInt(t *testing.T) {
+	var vm ekuma.VM
+	tooLarge := new(big.Int).Lsh(big.NewInt(1), 1<<30)
+
+	// Standalone ValueOf still panics on oversized *big.Int, top-level or nested.
+	for _, tc := range []struct {
+		name string
+		val  any
+	}{
+		{"direct", tooLarge},
+		{"slice", []any{tooLarge}},
+		{"map", map[string]any{"k": tooLarge}},
+	} {
+		if got := recoverHostPanic(func() { vm.ValueOf(tc.val) }); got == nil {
+			t.Errorf("ValueOf(%s) with 2^30+1 bit BigInt did not panic", tc.name)
+		}
+	}
+
+	sliceResult := []any{tooLarge}
+	mapResult := map[string]any{"k": tooLarge}
+	deepResult := map[string]any{"nested": []any{map[string]any{"big": tooLarge}}}
+	for _, tc := range []struct {
+		name   string
+		result any
+	}{
+		{"direct", tooLarge},
+		{"slice", sliceResult},
+		{"map", mapResult},
+		{"deep", deepResult},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := vm.Global().Set(t.Context(), "retHuge", vm.FuncOf("retHuge", func(ekuma.Value, []ekuma.Value) (any, error) {
+				return tc.result, nil
+			})); err != nil {
+				t.Fatal(err)
+			}
+
+			// Uncaught call returns *ekuma.ScriptError wrapping a RangeError rather than panicking.
+			_, err := runScript(t.Context(), &vm, "uncaught", `retHuge()`)
+			var se *ekuma.ScriptError
+			if !errors.As(err, &se) {
+				t.Fatalf("runScript error = %T (%v), want *ekuma.ScriptError", err, err)
+			}
+			if !strings.Contains(se.Error(), "RangeError: maximum BigInt size exceeded") {
+				t.Errorf("ScriptError.Error() = %q, want RangeError: maximum BigInt size exceeded", se.Error())
+			}
+
+			// Catchable from JavaScript as a RangeError.
+			got := run(t, &vm, `(() => {
+				try {
+					retHuge();
+					return "no error";
+				} catch (e) {
+					return (e instanceof RangeError) + ":" + e.message;
+				}
+			})()`)
+			if want := "true:maximum BigInt size exceeded"; got != want {
+				t.Errorf("caught = %q, want %q", got, want)
+			}
+		})
+	}
+
+	// Ensure container cycle-tracking state was unwound cleanly after nested RangeErrors.
+	okSlice := []any{1, map[string]any{"ok": big.NewInt(2)}}
+	if err := vm.Global().Set(t.Context(), "retOK", vm.FuncOf("retOK", func(ekuma.Value, []ekuma.Value) (any, error) {
+		return okSlice, nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(t, &vm, `const r = retOK(); r[0] + ":" + r[1].ok`); got != "1:2" {
+		t.Errorf("after nested RangeError, retOK() = %q, want %q", got, "1:2")
 	}
 }
