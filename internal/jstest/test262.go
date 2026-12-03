@@ -443,7 +443,7 @@ func (l *moduleLoader) loadFile(path, typ string) (*ekuma.Module, error) {
 	case "":
 		m, err = l.realm.ParseModule(path, string(b))
 	case "json":
-		m, err = l.realm.ParseJSONModule(path, string(b))
+		m, err = l.realm.ParseJSONModule(context.Background(), path, string(b))
 	case "text":
 		m = l.realm.NewDefaultExportSyntheticModule(path, l.realm.ValueOf(string(b)))
 	case "bytes":

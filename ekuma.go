@@ -5,8 +5,8 @@
 //
 // The API follows [syscall/js] where possible. The differences come from JavaScript
 // running inside the process: there can be several VMs, an exception is returned as an error
-// and not thrown as a panic, and the methods that execute JavaScript, including property
-// operations, take a [context.Context] for cancellation.
+// and not thrown as a panic, and the methods that execute JavaScript or run pending jobs,
+// including property and module operations, take a [context.Context] for cancellation.
 //
 // A context stops everything that runs under it: when a [Func] reads a property or calls
 // a function, that is stopped by the context of the call that led to the [Func]. When
@@ -20,11 +20,9 @@
 // executing JavaScript. They stop execution without running JavaScript catch or finally
 // blocks, discard pending jobs, and reject unfinished module evaluations. Side effects remain.
 //
-// Pending promise jobs run before the outermost Go call that executes JavaScript returns,
-// including property operations and calls that throw. [Realm.ParseJSONModule],
-// [Module.LoadRequestedModules], [Module.Link] and [Module.Namespace] take no context but
-// also run them, and no context can stop those jobs. Calls reentered from host callbacks
-// leave jobs to the outermost call. An interruption discards pending jobs and
+// Pending promise jobs run before the outermost Go call that takes a [context.Context] returns,
+// including property operations, module operations and calls that throw. Calls reentered from
+// host callbacks leave jobs to the outermost call. An interruption discards pending jobs and
 // closes generators whose execution it unwinds.
 // [VM.AwaitJobs] waits for asynchronous notifications and runs their jobs.
 //

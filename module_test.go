@@ -269,7 +269,7 @@ func TestDynamicImportAttributeGetterDeletesNextProperty(t *testing.T) {
 		if got := req.Attributes; len(got) != 1 || got["type"] != "json" {
 			t.Errorf("loader attributes = %v, want only type=json", got)
 		}
-		return vm.ParseJSONModule(req.Specifier, `"loaded"`)
+		return vm.ParseJSONModule(t.Context(), req.Specifier, `"loaded"`)
 	})
 	p, err := runScript(t.Context(), &vm, "main", `
 		import("data.json", { with: {
@@ -404,7 +404,7 @@ func TestModuleLoaderJobBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.LoadRequestedModules(); !errors.Is(err, loaderErr) {
+	if err := m.LoadRequestedModules(t.Context()); !errors.Is(err, loaderErr) {
 		t.Errorf("LoadRequestedModules: got %v, want the loader error", err)
 	}
 	if !reported {
@@ -545,7 +545,7 @@ func TestModuleSteps(t *testing.T) {
 	}
 
 	// Namespace loads and links m first.
-	ns, err := m.Namespace()
+	ns, err := m.Namespace(t.Context())
 	if err != nil {
 		t.Fatalf("Namespace: %v", err)
 	}
@@ -553,10 +553,10 @@ func TestModuleSteps(t *testing.T) {
 	if _, err := ns.Get(t.Context(), "v"); !errors.As(err, &ex) || !isInstance(t, &vm, ex.Value, "ReferenceError") {
 		t.Errorf("reading an export before the evaluation: got %v, want a ReferenceError", err)
 	}
-	if err := m.LoadRequestedModules(); err != nil {
+	if err := m.LoadRequestedModules(t.Context()); err != nil {
 		t.Errorf("LoadRequestedModules: %v", err)
 	}
-	if err := m.Link(); err != nil {
+	if err := m.Link(t.Context()); err != nil {
 		t.Errorf("Link: %v", err)
 	}
 	p, err := m.Evaluate(t.Context())
@@ -573,10 +573,10 @@ func TestModuleSteps(t *testing.T) {
 	if !p2.Equal(p) {
 		t.Errorf("a second Evaluate returned another promise")
 	}
-	if err := m.Link(); err != nil {
+	if err := m.Link(t.Context()); err != nil {
 		t.Errorf("Link after Evaluate: %v", err)
 	}
-	ns2, err := m.Namespace()
+	ns2, err := m.Namespace(t.Context())
 	if err != nil {
 		t.Fatalf("Namespace: %v", err)
 	}
@@ -680,7 +680,7 @@ func TestModuleLoaderErrors(t *testing.T) {
 				t.Fatal(err)
 			}
 			var ex *ekuma.ScriptError
-			if err := m.LoadRequestedModules(); !errors.As(err, &ex) {
+			if err := m.LoadRequestedModules(t.Context()); !errors.As(err, &ex) {
 				t.Fatalf("got %v, want a *ScriptError", err)
 			}
 			if tt.ctor == "" {
@@ -733,7 +733,7 @@ func TestModuleLinkRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Link(); err == nil {
+	if err := m.Link(t.Context()); err == nil {
 		t.Fatal("Link succeeded with a failing loader")
 	}
 	var referrer *ekuma.Module
@@ -757,7 +757,7 @@ func TestModuleLinkRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ex *ekuma.ScriptError
-	if err := bad.Link(); !errors.As(err, &ex) || !isInstance(t, &vm, ex.Value, "SyntaxError") {
+	if err := bad.Link(t.Context()); !errors.As(err, &ex) || !isInstance(t, &vm, ex.Value, "SyntaxError") {
 		t.Errorf("got %v, want a SyntaxError", err)
 	}
 }
@@ -768,14 +768,14 @@ func TestModuleLoaderReentry(t *testing.T) {
 	var vm ekuma.VM
 	var reentryErr error
 	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
-		reentryErr = req.Referrer.Link()
+		reentryErr = req.Referrer.Link(t.Context())
 		return vm.ParseModule(req.Specifier, `export const v = 1;`)
 	})
 	m, err := vm.ParseModule("main", `import { v } from "dep";`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Link(); err != nil {
+	if err := m.Link(t.Context()); err != nil {
 		t.Errorf("Link: %v", err)
 	}
 	var ex *ekuma.ScriptError
@@ -800,14 +800,14 @@ func TestModuleOfAnotherVM(t *testing.T) {
 			t.Errorf("LoadRequestedModules did not panic")
 		}
 	}()
-	_ = m.LoadRequestedModules()
+	_ = m.LoadRequestedModules(t.Context())
 }
 
 // TestSyntheticModules checks the modules of NewDefaultExportSyntheticModule and ParseJSONModule.
 func TestSyntheticModules(t *testing.T) {
 	var vm ekuma.VM
 	syn := vm.NewDefaultExportSyntheticModule("syn", vm.ValueOf("synthetic"))
-	j, err := vm.ParseJSONModule("data.json", `{"a": [1, 2]}`)
+	j, err := vm.ParseJSONModule(t.Context(), "data.json", `{"a": [1, 2]}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -838,7 +838,7 @@ func TestSyntheticModules(t *testing.T) {
 	}
 
 	var ex *ekuma.ScriptError
-	if _, err := vm.ParseJSONModule("bad.json", `{`); !errors.As(err, &ex) || !isInstance(t, &vm, ex.Value, "SyntaxError") {
+	if _, err := vm.ParseJSONModule(t.Context(), "bad.json", `{`); !errors.As(err, &ex) || !isInstance(t, &vm, ex.Value, "SyntaxError") {
 		t.Errorf("got %v, want a SyntaxError", err)
 	}
 
@@ -863,7 +863,7 @@ func TestSyntheticModules(t *testing.T) {
 	}
 	other := vm.NewRealm()
 	otherSyn := other.NewDefaultExportSyntheticModule("other-syn", other.ValueOf(1))
-	otherJSON, err := other.ParseJSONModule("other.json", `{"b": 2}`)
+	otherJSON, err := other.ParseJSONModule(t.Context(), "other.json", `{"b": 2}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -937,7 +937,7 @@ func TestSyntheticModuleNamedExports(t *testing.T) {
 	if state, reason := p.PromiseState(); state != ekuma.PromiseFulfilled {
 		t.Fatalf("Evaluate returned %v promise: %v", state, reason)
 	}
-	ns, err := m.Namespace()
+	ns, err := m.Namespace(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -971,7 +971,7 @@ func TestSyntheticModuleMissingExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ex *ekuma.ScriptError
-	if err := m.Link(); !errors.As(err, &ex) || !isInstance(t, &vm, ex.Value, "SyntaxError") {
+	if err := m.Link(t.Context()); !errors.As(err, &ex) || !isInstance(t, &vm, ex.Value, "SyntaxError") {
 		t.Errorf("Link error = %v, want a SyntaxError", err)
 	}
 }
@@ -999,13 +999,13 @@ func TestModuleLinkRealm(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := m.Link(); err != nil {
+		if err := m.Link(t.Context()); err != nil {
 			t.Fatalf("Link: %v", err)
 		}
 		if _, err := m.Evaluate(t.Context()); err != nil {
 			t.Fatalf("Evaluate: %v", err)
 		}
-		ns, err := m.Namespace()
+		ns, err := m.Namespace(t.Context())
 		if err != nil {
 			t.Fatalf("Namespace: %v", err)
 		}
@@ -1084,7 +1084,7 @@ func TestRealmModules(t *testing.T) {
 	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		got[req.ReferrerName+":"+req.Specifier] = req.Realm
 		if req.Specifier == "data" {
-			return req.Realm.ParseJSONModule("data", `{}`)
+			return req.Realm.ParseJSONModule(t.Context(), "data", `{}`)
 		}
 		return req.Realm.ParseModule(req.Specifier, `export default globalThis;`)
 	})
@@ -1099,7 +1099,7 @@ func TestRealmModules(t *testing.T) {
 	if _, err := main.Evaluate(t.Context()); err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}
-	ns, err := main.Namespace()
+	ns, err := main.Namespace(t.Context())
 	if err != nil {
 		t.Fatalf("Namespace: %v", err)
 	}
@@ -1247,7 +1247,7 @@ func TestUnboundModule(t *testing.T) {
 				if state, reason := p.PromiseState(); state != ekuma.PromiseFulfilled {
 					t.Fatalf("module evaluation %v: %v", state, reason)
 				}
-				ns, err := m.Namespace()
+				ns, err := m.Namespace(t.Context())
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1512,5 +1512,363 @@ func TestImportDeferFailedAsyncDependency(t *testing.T) {
 	}
 	if !reasons[1].Equal(reasons[0]) {
 		t.Errorf("y: got reason %v, want the error of a", reasons[1])
+	}
+}
+
+// TestModuleOperationCanceledBeforeStart checks that module operations return the cause of an
+// already-done context without starting work, and leave the VM usable.
+func TestModuleOperationCanceledBeforeStart(t *testing.T) {
+	cause := errors.New("already canceled")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(cause)
+
+	for _, tc := range []struct {
+		name string
+		call func(t *testing.T, ctx context.Context, vm *ekuma.VM, r *ekuma.Realm, m *ekuma.Module) error
+	}{
+		{
+			name: "LoadRequestedModules",
+			call: func(t *testing.T, ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, m *ekuma.Module) error {
+				return m.LoadRequestedModules(ctx)
+			},
+		},
+		{
+			name: "Link",
+			call: func(t *testing.T, ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, m *ekuma.Module) error {
+				return m.Link(ctx)
+			},
+		},
+		{
+			name: "Namespace",
+			call: func(t *testing.T, ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, m *ekuma.Module) error {
+				_, err := m.Namespace(ctx)
+				return err
+			},
+		},
+		{
+			name: "VM.ParseJSONModule",
+			call: func(t *testing.T, ctx context.Context, vm *ekuma.VM, _ *ekuma.Realm, _ *ekuma.Module) error {
+				_, err := vm.ParseJSONModule(ctx, "data.json", `{"a": 1}`)
+				return err
+			},
+		},
+		{
+			name: "Realm.ParseJSONModule",
+			call: func(t *testing.T, ctx context.Context, _ *ekuma.VM, r *ekuma.Realm, _ *ekuma.Module) error {
+				_, err := r.ParseJSONModule(ctx, "data.json", `{"a": 1}`)
+				return err
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			r := vm.NewRealm()
+			loads := 0
+			vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+				loads++
+				return vm.ParseModule(req.Specifier, `export const v = 1;`)
+			})
+			m, err := vm.ParseModule("main", `import { v } from "dep"; export { v };`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.call(t, ctx, &vm, r, m); !errors.Is(err, cause) {
+				t.Fatalf("got %v, want %v", err, cause)
+			}
+			if loads != 0 {
+				t.Errorf("module loader called %d times, want 0", loads)
+			}
+			if err := tc.call(t, t.Context(), &vm, r, m); err != nil {
+				t.Fatalf("retry with live context: %v", err)
+			}
+		})
+	}
+}
+
+// TestModuleOperationCancelPendingJobs checks that a context stops queued jobs drained at the
+// outermost boundary of LoadRequestedModules, Link, Namespace, and ParseJSONModule, discards
+// remaining jobs, and leaves the VM usable.
+func TestModuleOperationCancelPendingJobs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		call func(t *testing.T, ctx context.Context, vm *ekuma.VM, r *ekuma.Realm, m *ekuma.Module) error
+	}{
+		{
+			name: "LoadRequestedModules",
+			call: func(t *testing.T, ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, m *ekuma.Module) error {
+				return m.LoadRequestedModules(ctx)
+			},
+		},
+		{
+			name: "Link",
+			call: func(t *testing.T, ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, m *ekuma.Module) error {
+				return m.Link(ctx)
+			},
+		},
+		{
+			name: "Namespace",
+			call: func(t *testing.T, ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, m *ekuma.Module) error {
+				_, err := m.Namespace(ctx)
+				return err
+			},
+		},
+		{
+			name: "VM.ParseJSONModule",
+			call: func(t *testing.T, ctx context.Context, vm *ekuma.VM, _ *ekuma.Realm, _ *ekuma.Module) error {
+				_, err := vm.ParseJSONModule(ctx, "data.json", `{"a": 1}`)
+				return err
+			},
+		},
+		{
+			name: "Realm.ParseJSONModule",
+			call: func(t *testing.T, ctx context.Context, _ *ekuma.VM, r *ekuma.Realm, _ *ekuma.Module) error {
+				_, err := r.ParseJSONModule(ctx, "data.json", `{"a": 1}`)
+				return err
+			},
+		},
+	} {
+		t.Run(tc.name+"/waitAsync", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var vm ekuma.VM
+				now := time.Unix(0, 0)
+				vm.SetClock(func() time.Time { return now })
+				r := vm.NewRealm()
+
+				ctx, cancel := context.WithCancelCause(t.Context())
+				defer cancel(nil)
+				cause := errors.New("stop pending job")
+				if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(ekuma.Value, []ekuma.Value) (any, error) {
+					cancel(cause)
+					synctest.Wait()
+					return nil, nil
+				})); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runScript(t.Context(), &vm, "setup", `
+					const ia = new Int32Array(new SharedArrayBuffer(4));
+					const p = Atomics.waitAsync(ia, 0, 0, 10).value;
+					p.then(() => {
+						stop();
+						for (let i = 0; i < 2; i++) {}
+						globalThis.afterLoop = true;
+					});
+					p.then(() => {
+						globalThis.secondJob = true;
+					});
+				`); err != nil {
+					t.Fatal(err)
+				}
+				vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+					return vm.ParseModule(req.Specifier, `export const v = 1;`)
+				})
+				m, err := vm.ParseModule("main", `import { v } from "dep"; export { v };`)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				now = now.Add(time.Second)
+				if err := tc.call(t, ctx, &vm, r, m); !errors.Is(err, cause) {
+					t.Fatalf("got %v, want %v", err, cause)
+				}
+				if got := run(t, &vm, `String(globalThis.afterLoop) + "," + String(globalThis.secondJob)`); got != "undefined,undefined" {
+					t.Errorf("jobs after interruption = %q, want undefined,undefined", got)
+				}
+				if err := tc.call(t, t.Context(), &vm, r, m); err != nil {
+					t.Fatalf("retry with live context: %v", err)
+				}
+			})
+		})
+	}
+
+	for _, tc := range []struct {
+		name string
+		call func(ctx context.Context, m *ekuma.Module) error
+	}{
+		{
+			name: "LoadRequestedModules",
+			call: func(ctx context.Context, m *ekuma.Module) error { return m.LoadRequestedModules(ctx) },
+		},
+		{
+			name: "Link",
+			call: func(ctx context.Context, m *ekuma.Module) error { return m.Link(ctx) },
+		},
+		{
+			name: "Namespace",
+			call: func(ctx context.Context, m *ekuma.Module) error {
+				_, err := m.Namespace(ctx)
+				return err
+			},
+		},
+	} {
+		t.Run(tc.name+"/loaderJob", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var vm ekuma.VM
+				ctx, cancel := context.WithCancelCause(t.Context())
+				defer cancel(nil)
+				cause := errors.New("stop loader job")
+				if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(ekuma.Value, []ekuma.Value) (any, error) {
+					cancel(cause)
+					synctest.Wait()
+					return nil, nil
+				})); err != nil {
+					t.Fatal(err)
+				}
+				vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+					if _, err := runScript(t.Context(), &vm, "loader", `
+						Promise.resolve().then(() => {
+							stop();
+							for (let i = 0; i < 2; i++) {}
+							globalThis.afterLoop = true;
+						});
+					`); err != nil {
+						return nil, err
+					}
+					return vm.ParseModule(req.Specifier, `export const v = 1;`)
+				})
+				m, err := vm.ParseModule("main", `import { v } from "dep"; export { v };`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := tc.call(ctx, m); !errors.Is(err, cause) {
+					t.Fatalf("got %v, want %v", err, cause)
+				}
+				if got := run(t, &vm, `String(globalThis.afterLoop)`); got != "undefined" {
+					t.Errorf("afterLoop = %q, want undefined", got)
+				}
+				if err := tc.call(t.Context(), m); err != nil {
+					t.Fatalf("retry with live context: %v", err)
+				}
+			})
+		})
+	}
+}
+
+// TestModuleOperationCancelInLoader checks that outer and inner contexts cancel reentrant VM calls
+// made inside the module loader for LoadRequestedModules, Link, and Namespace.
+func TestModuleOperationCancelInLoader(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		call func(ctx context.Context, m *ekuma.Module) error
+	}{
+		{
+			name: "LoadRequestedModules",
+			call: func(ctx context.Context, m *ekuma.Module) error { return m.LoadRequestedModules(ctx) },
+		},
+		{
+			name: "Link",
+			call: func(ctx context.Context, m *ekuma.Module) error { return m.Link(ctx) },
+		},
+		{
+			name: "Namespace",
+			call: func(ctx context.Context, m *ekuma.Module) error {
+				_, err := m.Namespace(ctx)
+				return err
+			},
+		},
+	} {
+		t.Run(tc.name+"/outerContext", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var vm ekuma.VM
+				ctx, cancel := context.WithCancelCause(t.Context())
+				defer cancel(nil)
+				cause := errors.New("outer loader stop")
+				if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(ekuma.Value, []ekuma.Value) (any, error) {
+					cancel(cause)
+					synctest.Wait()
+					return nil, nil
+				})); err != nil {
+					t.Fatal(err)
+				}
+				vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+					if _, err := runScript(t.Context(), &vm, "loader", `stop(); for (let i = 0; i < 2; i++) {}`); err != nil {
+						return nil, err
+					}
+					return vm.ParseModule(req.Specifier, `export const v = 1;`)
+				})
+				m, err := vm.ParseModule("main", `import { v } from "dep"; export { v };`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := tc.call(ctx, m); !errors.Is(err, cause) {
+					t.Fatalf("got %v, want %v", err, cause)
+				}
+				if got := run(t, &vm, `1 + 2`); got != "3" {
+					t.Errorf("VM after cancellation: got %q, want 3", got)
+				}
+			})
+		})
+
+		t.Run(tc.name+"/innerDoneContext", func(t *testing.T) {
+			var vm ekuma.VM
+			innerCause := errors.New("inner loader stop")
+			innerCtx, innerCancel := context.WithCancelCause(t.Context())
+			innerCancel(innerCause)
+			vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+				return vm.ParseJSONModule(innerCtx, req.Specifier, `{}`)
+			})
+			m, err := vm.ParseModule("main", `import data from "dep" with { type: "json" }; export { data };`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.call(t.Context(), m); !errors.Is(err, innerCause) {
+				t.Fatalf("got %v, want %v", err, innerCause)
+			}
+			if got := run(t, &vm, `1 + 2`); got != "3" {
+				t.Errorf("VM after cancellation: got %q, want 3", got)
+			}
+		})
+	}
+}
+
+// TestCancelParseJSONModule checks that parsing a large JSON module can be stopped by its context,
+// and that the VM remains usable afterward.
+func TestCancelParseJSONModule(t *testing.T) {
+	text := "[" + strings.Repeat("[0],", 5000000) + "0]"
+	for _, tc := range []struct {
+		name  string
+		parse func(ctx context.Context, vm *ekuma.VM, r *ekuma.Realm, name, src string) (*ekuma.Module, error)
+	}{
+		{
+			name: "VM.ParseJSONModule",
+			parse: func(ctx context.Context, vm *ekuma.VM, _ *ekuma.Realm, name, src string) (*ekuma.Module, error) {
+				return vm.ParseJSONModule(ctx, name, src)
+			},
+		},
+		{
+			name: "Realm.ParseJSONModule",
+			parse: func(ctx context.Context, _ *ekuma.VM, r *ekuma.Realm, name, src string) (*ekuma.Module, error) {
+				return r.ParseJSONModule(ctx, name, src)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			r := vm.NewRealm()
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			defer cancel()
+			if _, err := tc.parse(ctx, &vm, r, "big.json", text); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("got %v, want context.DeadlineExceeded", err)
+			}
+			m, err := tc.parse(t.Context(), &vm, r, "small.json", `{"a":[1]}`)
+			if err != nil {
+				t.Fatalf("ParseJSONModule after cancellation: %v", err)
+			}
+			ns, err := m.Namespace(t.Context())
+			if err != nil {
+				t.Fatalf("Namespace: %v", err)
+			}
+			def, err := ns.Get(t.Context(), "default")
+			if err != nil {
+				t.Fatalf("Get(default): %v", err)
+			}
+			a, err := def.Get(t.Context(), "a")
+			if err != nil {
+				t.Fatalf("Get(a): %v", err)
+			}
+			v, err := a.Index(t.Context(), 0)
+			if err != nil || !v.Equal(vm.ValueOf(1)) {
+				t.Errorf("default.a[0] = %v, %v, want 1, nil", v, err)
+			}
+		})
 	}
 }

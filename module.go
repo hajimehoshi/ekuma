@@ -173,9 +173,9 @@ func (vm *VM) BindModule(u *UnboundModule) *Module {
 }
 
 // ParseJSONModule is [Realm.ParseJSONModule] of the initial realm.
-func (vm *VM) ParseJSONModule(name, src string) (*Module, error) {
+func (vm *VM) ParseJSONModule(ctx context.Context, name, src string) (*Module, error) {
 	vm.initIfNeeded()
-	return vm.initialRealm.ParseJSONModule(name, src)
+	return vm.initialRealm.ParseJSONModule(ctx, name, src)
 }
 
 // NewSyntheticModule is [Realm.NewSyntheticModule] of the initial realm.
@@ -200,22 +200,35 @@ func (m *Module) Name() string {
 // is needed only to load before linking. A failed import returns a [*ScriptError] holding
 // the value thrown as described by [VM.SetModuleLoader]. When the loader returns an ordinary
 // Go error, [errors.Is] matches that error through the returned [*ScriptError].
-// Pending jobs run before it returns, unless it is called from a host callback, and no
-// context can stop them.
-func (m *Module) LoadRequestedModules() error {
+//
+// Pending promise jobs run before the outermost Go call returns, unless it is called from a
+// host callback. If ctx is already done or interrupts the operation or its jobs, the error is
+// the cause of ctx, and pending jobs are discarded. Internal operation failures return an
+// [*InternalError].
+func (m *Module) LoadRequestedModules(ctx context.Context) error {
 	m.vm.initIfNeeded()
-	return publicError(m.m.LoadRequestedModules())
+	_, err := m.vm.run(ctx, func() (storage.Value, error) {
+		return storage.Undefined, m.m.LoadRequestedModules()
+	})
+	return err
 }
 
 // Link links m and its dependencies: it resolves their imports without evaluating module code.
 // It calls [Module.LoadRequestedModules] first. [Module.Evaluate] and [Module.Namespace] call
 // it, so calling it is needed only to link before evaluating. The error is the error of
 // [Module.LoadRequestedModules], or a [*ScriptError] holding a JavaScript SyntaxError for an import
-// that does not resolve. Link may be retried after a failure. Pending jobs run before it
-// returns, unless it is called from a host callback, and no context can stop them.
-func (m *Module) Link() error {
+// that does not resolve. Link may be retried after a failure.
+//
+// Pending promise jobs run before the outermost Go call returns, unless it is called from a
+// host callback. If ctx is already done or interrupts the operation or its jobs, the error is
+// the cause of ctx, and pending jobs are discarded. Internal operation failures return an
+// [*InternalError].
+func (m *Module) Link(ctx context.Context) error {
 	m.vm.initIfNeeded()
-	return publicError(m.m.Link())
+	_, err := m.vm.run(ctx, func() (storage.Value, error) {
+		return storage.Undefined, m.m.Link()
+	})
+	return err
 }
 
 // Evaluate evaluates m and its dependencies and returns a promise for the evaluation.
@@ -242,10 +255,15 @@ func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 
 // Namespace returns the module namespace object of m. It calls [Module.Link] first, and the
 // error is the error of [Module.Link]. Before m is evaluated, reading an export that is not
-// initialized yet throws a ReferenceError. Pending jobs run before it returns, unless it is
-// called from a host callback, and no context can stop them.
-func (m *Module) Namespace() (Value, error) {
+// initialized yet throws a ReferenceError.
+//
+// Pending promise jobs run before the outermost Go call returns, unless it is called from a
+// host callback. If ctx is already done or interrupts the operation or its jobs, the error is
+// the cause of ctx, and pending jobs are discarded. Internal operation failures return an
+// [*InternalError].
+func (m *Module) Namespace(ctx context.Context) (Value, error) {
 	m.vm.initIfNeeded()
-	v, err := m.m.GetModuleNamespace()
-	return fromEngine(v), publicError(err)
+	return m.vm.run(ctx, func() (storage.Value, error) {
+		return m.m.GetModuleNamespace()
+	})
 }

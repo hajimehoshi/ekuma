@@ -4,6 +4,7 @@
 package ekuma
 
 import (
+	"context"
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
@@ -151,13 +152,23 @@ func (r *Realm) BindModule(u *UnboundModule) *Module {
 
 // ParseJSONModule returns a JSON module of r: a module whose only export is default, with the
 // value returned by JSON.parse in r for src. The error is a [*ScriptError] holding a JavaScript
-// SyntaxError when src is not valid JSON. Pending jobs run before it returns, unless it is
-// called from a host callback, and no context can stop them.
-func (r *Realm) ParseJSONModule(name, src string) (*Module, error) {
+// SyntaxError when src is not valid JSON.
+//
+// Pending promise jobs run before the outermost Go call returns, unless it is called from a
+// host callback. If ctx is already done or interrupts parsing or its jobs, the error is the
+// cause of ctx, and pending jobs are discarded. Internal operation failures return an
+// [*InternalError].
+func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module, error) {
+	cx := r.context()
 	m := r.newModule(name)
-	em, err := r.context().ParseJSONModule(src, m)
+	var em *engine.Module
+	_, err := r.vm.run(ctx, func() (storage.Value, error) {
+		var err error
+		em, err = cx.ParseJSONModule(src, m)
+		return storage.Undefined, err
+	})
 	if err != nil {
-		return nil, publicError(err)
+		return nil, err
 	}
 	m.m = em
 	return m, nil

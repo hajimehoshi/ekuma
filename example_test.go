@@ -44,7 +44,7 @@ func Example_modules() {
 		}
 		var m *ekuma.Module
 		if req.Attributes["type"] == "json" {
-			m, err = vm.ParseJSONModule(name, string(src))
+			m, err = vm.ParseJSONModule(context.Background(), name, string(src))
 		} else {
 			m, err = vm.ParseModule(name, string(src))
 		}
@@ -68,7 +68,7 @@ func Example_modules() {
 	state, _ := p.PromiseState()
 	fmt.Println(state)
 
-	ns, err := m.Namespace()
+	ns, err := m.Namespace(context.Background())
 	if err != nil {
 		panic(err)
 	}
@@ -114,7 +114,7 @@ func ExampleVM_NewSyntheticModule() {
 		panic(fmt.Errorf("module evaluation %v: %v", state, reason))
 	}
 
-	ns, err := main.Namespace()
+	ns, err := main.Namespace(context.Background())
 	if err != nil {
 		panic(err)
 	}
@@ -318,7 +318,7 @@ func ExampleParseUnboundModule() {
 		if state, reason := p.PromiseState(); state != ekuma.PromiseFulfilled {
 			panic(fmt.Errorf("module evaluation %v: %v", state, reason))
 		}
-		ns, err := m.Namespace()
+		ns, err := m.Namespace(context.Background())
 		if err != nil {
 			panic(err)
 		}

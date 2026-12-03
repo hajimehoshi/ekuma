@@ -96,7 +96,7 @@ func TestForeignValueEntry(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				_ = m.LoadRequestedModules()
+				_ = m.LoadRequestedModules(t.Context())
 			case "ImportMeta":
 				b.SetImportMeta(func(m *ekuma.Module) map[string]any {
 					return map[string]any{"foreign": foreign}

@@ -103,8 +103,9 @@ UTF-16 semantics and allowing well-formed strings to cross the Go boundary witho
 ## Host API
 
 The API follows [`syscall/js`](https://pkg.go.dev/syscall/js) for working with values and
-functions. JavaScript exceptions return to Go as errors. Script evaluation, function calls, and
-property operations take a `context.Context` for cancellation. The [package documentation](https://pkg.go.dev/github.com/hajimehoshi/ekuma)
+functions. JavaScript exceptions return to Go as errors. Script evaluation, function calls,
+property operations, and module operations that can run jobs take a `context.Context` for
+cancellation. The [package documentation](https://pkg.go.dev/github.com/hajimehoshi/ekuma)
 describes cancellation, host panics, and pending jobs.
 
 ### Scripts
@@ -171,11 +172,11 @@ notified or time out. With no pending jobs or waiters, it returns immediately.
 ## Execution limits
 
 Use a context with a deadline to cancel script execution and the promise jobs it runs.
-`Module.LoadRequestedModules`, `Module.Link`, `Module.Namespace`, and `ParseJSONModule` take no
-context but also run pending jobs, which no context can then stop.
 Property operations such as `Value.Get` and `Value.Set` can run JavaScript through getters,
-setters, or proxies. Give these operations a deadline too when working with values from
-unreliable scripts. Calls made inside a host callback also inherit the outer call's context.
+setters, or proxies, and module operations such as `Module.LoadRequestedModules`, `Module.Link`,
+`Module.Namespace`, and `ParseJSONModule` can also run pending jobs. Give these operations a
+deadline too when working with values from unreliable scripts. Calls made inside a host callback
+also inherit the outer call's context.
 
 Each VM runs in the host process. For untrusted scripts, run Ekuma in a separate process
 with operating-system resource limits. See [Missing](#missing) for the current gaps in
