@@ -54,7 +54,8 @@ type frame struct {
 	// gen is the generator that the frame is an activation of.
 	gen *generator
 
-	// scopes are the dynamic scopes entered by with statements, innermost last.
+	// scopes are the dynamic scopes that with statements open and those that hold the variables
+	// of non-strict direct evals, innermost last.
 	scopes []*storage.Object
 
 	_ framePad
