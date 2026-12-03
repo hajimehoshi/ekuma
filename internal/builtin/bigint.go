@@ -90,69 +90,70 @@ func bigIntConstructor(cx *engine.ExecutionContext, this storage.Value, args []s
 }
 
 func bigIntAsIntN(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	bits := toIndex(cx, arg(args, 0))
+	width := toIndex(cx, arg(args, 0))
 	x := cx.ToBigInt(arg(args, 1))
-	if bits == 0 {
+	if width == 0 {
 		return storage.BigIntFromInt64(0)
 	}
 	if n, ok := x.BigInt64(); ok {
-		if bits >= 64 {
+		if width >= 64 {
 			return x
 		}
 		// Keep the low bits and extend the sign bit among them.
-		s := 64 - bits
+		s := 64 - width
 		return storage.BigIntFromInt64(n << s >> s)
 	}
 	i := x.BigInt()
-	// i already lies in [-2^(bits-1), 2^(bits-1)).
-	if int64(i.BitLen()) < bits {
+	// i already lies in [-2^(width-1), 2^(width-1)).
+	if int64(i.BitLen()) < width {
 		return x
 	}
-	if bits <= 64 {
-		s := 64 - bits
+	if width <= 64 {
+		s := 64 - width
 		return storage.BigIntFromInt64(int64(low64(i)) << s >> s)
 	}
 	// The low bits of the two's complement of i.
-	m := new(big.Int).Lsh(big.NewInt(1), uint(bits))
+	m := new(big.Int).Lsh(big.NewInt(1), uint(width))
 	r := new(big.Int).And(i, new(big.Int).Sub(m, big.NewInt(1)))
-	if r.Bit(int(bits-1)) != 0 {
+	if r.Bit(int(width-1)) != 0 {
 		r.Sub(r, m)
 	}
+	cx.CheckBigIntBits(int64(r.BitLen()))
 	return storage.NewBigInt(r)
 }
 
 func bigIntAsUintN(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	bits := toIndex(cx, arg(args, 0))
+	width := toIndex(cx, arg(args, 0))
 	x := cx.ToBigInt(arg(args, 1))
-	if n, ok := x.BigInt64(); ok && bits <= 64 {
+	if n, ok := x.BigInt64(); ok && width <= 64 {
 		u := uint64(n)
-		if bits < 64 {
-			u &= 1<<bits - 1
+		if width < 64 {
+			u &= 1<<width - 1
 		}
+		cx.CheckBigIntBits(int64(bits.Len64(u)))
 		if u <= math.MaxInt64 {
 			return storage.BigIntFromInt64(int64(u))
 		}
 		return storage.NewBigInt(new(big.Int).SetUint64(u))
 	}
 	i := x.BigInt()
-	if i.Sign() >= 0 && int64(i.BitLen()) <= bits {
+	if i.Sign() >= 0 && int64(i.BitLen()) <= width {
 		return x
 	}
-	if bits <= 64 {
+	if width <= 64 {
 		u := low64(i)
-		if bits < 64 {
-			u &= 1<<bits - 1
+		if width < 64 {
+			u &= 1<<width - 1
 		}
+		cx.CheckBigIntBits(int64(bits.Len64(u)))
 		if u <= math.MaxInt64 {
 			return storage.BigIntFromInt64(int64(u))
 		}
 		return storage.NewBigInt(new(big.Int).SetUint64(u))
 	}
-	if bits > engine.MaxBigIntBits {
-		cx.ThrowRangeError("maximum BigInt size exceeded")
-	}
+	cx.CheckBigIntBits(width)
 	// The low bits of the two's complement of i.
-	m := new(big.Int).Lsh(big.NewInt(1), uint(bits))
+	m := new(big.Int).Lsh(big.NewInt(1), uint(width))
 	return storage.NewBigInt(new(big.Int).And(i, m.Sub(m, big.NewInt(1))))
 }
 

@@ -19,8 +19,8 @@ import (
 // MaxBigIntBits is the largest number of bits of the magnitude of a BigInt.
 const MaxBigIntBits = numconv.MaxBigIntBits
 
-// checkBigIntBits throws a RangeError when a BigInt result of n bits exceeds the limit.
-func (cx *ExecutionContext) checkBigIntBits(n int64) {
+// CheckBigIntBits throws a RangeError when a BigInt result of n bits exceeds the limit.
+func (cx *ExecutionContext) CheckBigIntBits(n int64) {
 	if n > cx.MaxBigIntResultBits {
 		cx.ThrowRangeError("maximum BigInt size exceeded")
 	}
@@ -135,7 +135,7 @@ func (cx *ExecutionContext) makeBigInt(words []big.Word, negative bool) storage.
 
 func (cx *ExecutionContext) makeBigIntInto(words []big.Word, negative bool, accumulator storage.Value) storage.Value {
 	if int64(len(words))*bits.UintSize > cx.MaxBigIntResultBits {
-		cx.checkBigIntBits(wordBitLen(words))
+		cx.CheckBigIntBits(wordBitLen(words))
 	}
 	if accumulator.O != nil {
 		return accumulator.AccumulateBigInt(words, negative)
@@ -159,14 +159,14 @@ func (cx *ExecutionContext) addSubBigInts(a, b storage.Value, subtract, accumula
 	x, xNegative := bigIntMagnitude(a, &xBuf)
 	y, yNegative := bigIntMagnitude(b, &yBuf)
 	if len(y) == 0 {
-		cx.checkBigIntBits(wordBitLen(x))
+		cx.CheckBigIntBits(wordBitLen(x))
 		if !accumulate {
 			a.Seal()
 		}
 		return a
 	}
 	if len(x) == 0 && !subtract {
-		cx.checkBigIntBits(wordBitLen(y))
+		cx.CheckBigIntBits(wordBitLen(y))
 		b.Seal()
 		return b
 	}
@@ -180,7 +180,7 @@ func (cx *ExecutionContext) addSubBigInts(a, b storage.Value, subtract, accumula
 		} else {
 			z.Add(a.BigInt(), b.BigInt())
 		}
-		cx.checkBigIntBits(int64(z.BitLen()))
+		cx.CheckBigIntBits(int64(z.BitLen()))
 		return storage.NewBigInt(z)
 	}
 
@@ -221,9 +221,9 @@ func (cx *ExecutionContext) mulBigInts(a, b storage.Value) storage.Value {
 	}
 	if len(x)+len(y) > bigIntInlineWords {
 		// The product has the sum of the bits of x and y, or one less.
-		cx.checkBigIntBits(wordBitLen(x) + wordBitLen(y) - 1)
+		cx.CheckBigIntBits(wordBitLen(x) + wordBitLen(y) - 1)
 		z := numconv.MulBigInt(a.BigInt(), b.BigInt(), cx.Poll)
-		cx.checkBigIntBits(int64(z.BitLen()))
+		cx.CheckBigIntBits(int64(z.BitLen()))
 		return storage.NewBigInt(z)
 	}
 
@@ -268,7 +268,7 @@ func (cx *ExecutionContext) mulAddBigInts(a, b, c storage.Value, addPC int, accu
 	}
 	if !hasProduct {
 		cx.frames[len(cx.frames)-1].pc = addPC
-		cx.checkBigIntBits(wordBitLen(z))
+		cx.CheckBigIntBits(wordBitLen(z))
 		if !accumulate {
 			c.Seal()
 		}
@@ -277,7 +277,7 @@ func (cx *ExecutionContext) mulAddBigInts(a, b, c storage.Value, addPC int, accu
 	var product [bigIntInlineWords]big.Word
 	n := mulWords(product[:], x, y)
 	if int64(n)*bits.UintSize > cx.MaxBigIntResultBits {
-		cx.checkBigIntBits(wordBitLen(product[:n]))
+		cx.CheckBigIntBits(wordBitLen(product[:n]))
 	}
 	cx.frames[len(cx.frames)-1].pc = addPC
 	var sum [bigIntInlineWords + 1]big.Word

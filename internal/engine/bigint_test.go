@@ -74,6 +74,56 @@ func TestBigIntArithmeticSizeLimit(t *testing.T) {
 	}
 }
 
+func TestBigIntAsUintNSizeLimit(t *testing.T) {
+	cx := engine.NewExecutionContextWithBigIntResultLimit(128)
+	builtin.Install(cx)
+	if _, err := runScript(cx, "setup", `
+		function throwsRangeError(f) {
+			try { f(); } catch (e) { return e instanceof RangeError; }
+			return false;
+		}
+	`); err != nil {
+		t.Fatal(err)
+	}
+	for _, expr := range []string{
+		`BigInt.asUintN(128, -1n) === ((1n << 127n) - 1n) * 2n + 1n`,
+		`throwsRangeError(() => BigInt.asUintN(129, -1n))`,
+		`throwsRangeError(() => BigInt.asUintN(200, -5n))`,
+		`BigInt.asUintN(129, 0n) === 0n`,
+		`BigInt.asUintN(129, 1n) === 1n`,
+		`BigInt.asIntN(128, -1n) === -1n`,
+	} {
+		got, err := runScript(cx, "asUintN-128", expr)
+		if err != nil {
+			t.Errorf("%s: %v", expr, err)
+		} else if !storage.ToBoolean(got) {
+			t.Errorf("%s is false", expr)
+		}
+	}
+
+	// Also verify sub-64-bit limits on both int64 and multi-word negative inputs.
+	if _, err := runScript(cx, "setup-big-neg", `const bigNeg = -(1n << 100n) - 1n;`); err != nil {
+		t.Fatal(err)
+	}
+	cx.MaxBigIntResultBits = 32
+	for _, expr := range []string{
+		`BigInt.asUintN(32, -1n) === 0xffffffffn`,
+		`throwsRangeError(() => BigInt.asUintN(33, -1n))`,
+		`throwsRangeError(() => BigInt.asUintN(64, -1n))`,
+		`throwsRangeError(() => BigInt.asUintN(65, -1n))`,
+		`BigInt.asUintN(32, bigNeg) === 0xffffffffn`,
+		`throwsRangeError(() => BigInt.asUintN(33, bigNeg))`,
+		`BigInt.asUintN(64, 1n) === 1n`,
+	} {
+		got, err := runScript(cx, "asUintN-32", expr)
+		if err != nil {
+			t.Errorf("%s: %v", expr, err)
+		} else if !storage.ToBoolean(got) {
+			t.Errorf("%s is false", expr)
+		}
+	}
+}
+
 func TestBigIntResultStorageSize(t *testing.T) {
 	cx := newTestContext(t)
 	if _, err := runScript(cx, "setup", `var x = 1n << 65536n;`); err != nil {

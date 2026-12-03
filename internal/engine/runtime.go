@@ -736,22 +736,22 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y storage.Value) storag
 		}
 		n := b.Int64()
 		size := numconv.PowBitLen(a, n)
-		cx.checkBigIntBits(size)
+		cx.CheckBigIntBits(size)
 		if size > bigExpStepBits {
 			numconv.ExpBigInt(r, a, n, cx.Poll)
 		} else {
 			r.Exp(a, b, nil)
 		}
-		cx.checkBigIntBits(int64(r.BitLen()))
+		cx.CheckBigIntBits(int64(r.BitLen()))
 	case bytecode.OpBitOr:
 		r.Or(a, b)
-		cx.checkBigIntBits(int64(r.BitLen()))
+		cx.CheckBigIntBits(int64(r.BitLen()))
 	case bytecode.OpBitAnd:
 		r.And(a, b)
-		cx.checkBigIntBits(int64(r.BitLen()))
+		cx.CheckBigIntBits(int64(r.BitLen()))
 	case bytecode.OpBitXor:
 		r.Xor(a, b)
-		cx.checkBigIntBits(int64(r.BitLen()))
+		cx.CheckBigIntBits(int64(r.BitLen()))
 	case bytecode.OpShl, bytecode.OpShr:
 		n := b
 		if op == bytecode.OpShr {
@@ -767,7 +767,7 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y storage.Value) storag
 			}
 		case n.Sign() >= 0:
 			if a.Sign() != 0 {
-				cx.checkBigIntBits(int64(a.BitLen()) + n.Int64())
+				cx.CheckBigIntBits(int64(a.BitLen()) + n.Int64())
 			}
 			r.Lsh(a, uint(n.Int64()))
 		case n.Int64() < -(1 << 30):
@@ -805,7 +805,7 @@ func (cx *ExecutionContext) bitNot(x storage.Value) storage.Value {
 		return storage.Number(float64(^numconv.ToInt32(x.N)))
 	}
 	r := new(big.Int).Not(x.BigInt())
-	cx.checkBigIntBits(int64(r.BitLen()))
+	cx.CheckBigIntBits(int64(r.BitLen()))
 	return storage.NewBigInt(r)
 }
 
