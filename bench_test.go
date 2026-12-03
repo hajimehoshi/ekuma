@@ -3374,3 +3374,60 @@ func BenchmarkSegmenterASCII(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkQuietExecCall(b *testing.B) {
+	cases := []struct {
+		name  string
+		setup string
+		body  string
+	}{
+		{
+			name: "IndirectNonMap",
+			setup: `
+				const o = { f: Math.abs };
+				const k = "f";
+			`,
+			body: `sum += o[k](-i);`,
+		},
+		{
+			name: "IndirectMapGet",
+			setup: `
+				const m = new Map([[0, 1], [1, 2], [2, 3], [3, 4]]);
+				const k = "get";
+			`,
+			body: `sum += m[k](i & 3);`,
+		},
+		{
+			name:  "DirectCallUndef",
+			setup: `const f = Math.abs;`,
+			body:  `sum += f(-i);`,
+		},
+		{
+			name:  "DirectMapGet",
+			setup: `const m = new Map([[0, 1], [1, 2], [2, 3], [3, 4]]);`,
+			body:  `sum += m.get(i & 3);`,
+		},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			var vm ekuma.VM
+			src := tc.setup + `
+				function run(n) {
+					let sum = 0;
+					for (let i = 0; i < n; i++) {
+						` + tc.body + `
+					}
+					return sum;
+				}
+			`
+			if _, err := runScript(b.Context(), &vm, "setup.js", src); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			if _, err := runScript(b.Context(), &vm, "run.js", fmt.Sprintf("run(%d)", b.N)); err != nil {
+				b.Fatal(err)
+			}
+		})
+	}
+}
