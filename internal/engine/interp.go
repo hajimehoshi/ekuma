@@ -395,6 +395,9 @@ func (ag *agent) closeUpvals(from int) {
 // unwind finds the handler for the pending exception, dropping the frames that have none.
 // It returns execCatch at a handler, or the completion that left the frame at stop.
 func (ag *agent) unwind(stop int) (storage.Value, execStatus) {
+	if len(ag.frames) <= stop {
+		return storage.Undefined, execThrow
+	}
 	for {
 		n := len(ag.frames) - 1
 		fr := &ag.frames[n]
@@ -3850,7 +3853,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if r != any(errThrow) {
 				panic(r)
 			}
-			ag.sp = ag.frames[len(ag.frames)-1].top()
+			if len(ag.frames) > stop {
+				ag.sp = ag.frames[len(ag.frames)-1].top()
+			}
 			status = execPanic
 		}
 	}()
@@ -6053,16 +6058,65 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 
 	tailCall:
 		// A call in tail position, whose arguments are on the stack from argBase on.
-		ag.frames[len(ag.frames)-1].pc = pc
-		if f, callThis, argBase, argc = ag.active.unbind(f, callThis, argBase, argc); !ag.active.replaceFrame(f, callThis, argBase, argc) {
-			regs = ag.reload(regs, ag.frameBase(), fp)
-			goto call
-		}
 		{
-			fr := &ag.frames[len(ag.frames)-1]
+			n := len(ag.frames) - 1
+			cur := &ag.frames[n]
+			cur.pc = pc
+			if f == nil || f.Fn == nil || cur.isNew || cur.newTarget != nil {
+				regs = ag.reload(regs, ag.frameBase(), fp)
+				goto call
+			}
+			// PrepareForTailCall: retire the tail-calling frame before entering the callee
+			// or running proxy trap lookups and CreateListFromArrayLike during unbinding.
+			start := cur.base
+			if cur.extraBase >= 0 {
+				start = cur.extraBase - cur.fp.Nparams
+			}
+			callerRet := cur.ret
+			if len(ag.openUpvals) > 0 {
+				ag.closeUpvals(start)
+			}
+			end := max(ag.sp, argBase+argc)
+			if argBase != start {
+				copy(ag.stack[start:], ag.stack[argBase:argBase+argc])
+			}
+			*cur = frame{}
+			ag.frames = ag.frames[:n]
+			if validateExec {
+				ag.checks.forget(n)
+			}
+			argBase = start
+			ag.sp = start + argc
+			if ag.sp < end {
+				clear(ag.stack[ag.sp:end])
+			}
+			f, callThis, argBase, argc = ag.active.unbind(f, callThis, argBase, argc)
+			if ag.active.replaceFrame(f, callThis, start, argBase, argc, callerRet) {
+				fr := &ag.frames[len(ag.frames)-1]
+				fp = fr.fp
+				regs = ag.stack[fr.base : fr.base+fp.Nregs+1]
+				pc = 0
+				if fp.Realm != ag.active.realmPart {
+					goto enter
+				}
+				continue
+			}
+			ag.ensureStack(argBase + argc)
+			ag.sp = argBase + argc
+			r := ag.active.callSlow(f, callThis, ag.stack[argBase:argBase+argc:argBase+argc], false, nil)
+			if end := ag.sp; start < end {
+				clear(ag.stack[start:end])
+			}
+			if n == stop {
+				ag.sp = start
+				return r, execReturn
+			}
+			fr := &ag.frames[n-1]
 			fp = fr.fp
-			regs = ag.stack[fr.base : fr.base+fp.Nregs+1]
-			pc = 0
+			pc = fr.pc
+			regs = fr.registers(ag.stack)
+			ag.sp = fr.top()
+			regs[callerRet] = r
 			if fp.Realm != ag.active.realmPart {
 				goto enter
 			}
@@ -6368,21 +6422,19 @@ func (cx *ExecutionContext) tailArrayLike(r *storage.RealmPart, v storage.Value)
 	if n > MaxCallArgs {
 		rcx.ThrowRangeError("too many arguments")
 	}
-	list := make([]storage.Value, n)
-	for i := range list {
+	list := make([]storage.Value, 0, min(n, 1024))
+	for i := range n {
 		rcx.PollStep()
-		list[i] = rcx.Index(v, uint32(i))
+		list = append(list, rcx.Index(v, uint32(i)))
 	}
 	return list
 }
 
-// replaceFrame replaces the running frame with a frame of f for the argc arguments at argBase on
-// the stack, which returns to the caller of the running frame. It reports false, changing nothing,
-// when f is not an ordinary function written in JavaScript or the running frame constructs an object.
-func (cx *ExecutionContext) replaceFrame(f *storage.Object, this storage.Value, argBase, argc int) bool {
-	n := len(cx.frames) - 1
-	cur := &cx.frames[n]
-	if f == nil || f.Fn == nil || cur.isNew || cur.newTarget != nil {
+// replaceFrame pushes a frame of f at start for the argc arguments at argBase on the stack,
+// taking the place of a retired tail-calling frame whose result goes to ret. It reports false,
+// changing nothing, when f is not an ordinary function written in JavaScript.
+func (cx *ExecutionContext) replaceFrame(f *storage.Object, this storage.Value, start, argBase, argc int, ret int32) bool {
+	if f == nil || f.Fn == nil {
 		return false
 	}
 	if c := f.Fn.Code; c == nil || c.IsGenerator || c.IsAsync || f.Fn.ClassConstructor {
@@ -6391,19 +6443,10 @@ func (cx *ExecutionContext) replaceFrame(f *storage.Object, this storage.Value, 
 	if cx.InterruptFlag.Load() {
 		cx.Poll()
 	}
-	// The arguments go where the running frame's were.
-	start := cur.base
-	if cur.extraBase >= 0 {
-		start = cur.extraBase - cur.fp.Nparams
-	}
-	if len(cx.openUpvals) > 0 {
-		cx.closeUpvals(start)
-	}
 	end := max(cx.sp, argBase+argc)
-	copy(cx.stack[start:], cx.stack[argBase:argBase+argc])
-	ret := cur.ret
-	*cur = frame{}
-	cx.frames = cx.frames[:n]
+	if argBase != start {
+		copy(cx.stack[start:], cx.stack[argBase:argBase+argc])
+	}
 	cx.pushFrame(f, this, start, argc, ret, false, nil)
 	// Nothing above the new frame is in use any more.
 	if cx.sp < end {

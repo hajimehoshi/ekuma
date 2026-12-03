@@ -35,6 +35,8 @@ func (ag *agent) holdArgs(args []storage.Value) int {
 
 func (ag *agent) releaseArgs(n int) {}
 
+func (c *execChecks) forget(int) {}
+
 func (c *execChecks) observeSteps(func(*storage.FuncProto, int)) {}
 
 func (cx *ExecutionContext) checkReadHit(*storage.FuncProto, int, storage.Value, *storage.Object, *storage.Value) {
