@@ -87,6 +87,8 @@ func TestPowSpecialValues(t *testing.T) {
 		want float64
 	}{
 		{x: math.NaN(), y: 0, want: 1},
+		{x: 1, y: math.NaN(), want: 1},
+		{x: -1, y: math.NaN(), want: math.NaN()},
 		{x: 2, y: math.NaN(), want: math.NaN()},
 		{x: math.NaN(), y: 1, want: math.NaN()},
 		{x: 1, y: inf, want: 1},

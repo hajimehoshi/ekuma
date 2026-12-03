@@ -8,6 +8,7 @@ package datetime_test
 import (
 	"archive/zip"
 	"bytes"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,5 +114,25 @@ func TestLoadZone(t *testing.T) {
 		if _, _, _, ok := datetime.LoadZone(bad); ok {
 			t.Errorf("LoadZone(%q): got true, want false", bad)
 		}
+	}
+}
+
+func TestLocationZoneExtremeSeconds(t *testing.T) {
+	_, _, z, ok := datetime.LoadZone("America/New_York")
+	if !ok {
+		t.Skip("no time zone database")
+	}
+	if tr, ok := z.Transition(math.MinInt64, false); ok {
+		t.Errorf("Transition(MinInt64, false) = (%d, true), want (_, false)", tr)
+	}
+	if tr, ok := z.Transition(math.MaxInt64, true); ok {
+		t.Errorf("Transition(MaxInt64, true) = (%d, true), want (_, false)", tr)
+	}
+	const maxSec = 8.64e12
+	if got, want := z.IsDST(math.MinInt64), z.IsDST(-maxSec); got != want {
+		t.Errorf("IsDST(MinInt64) = %v, want %v", got, want)
+	}
+	if got, want := z.IsDST(math.MaxInt64), z.IsDST(maxSec); got != want {
+		t.Errorf("IsDST(MaxInt64) = %v, want %v", got, want)
 	}
 }

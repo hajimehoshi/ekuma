@@ -42,13 +42,17 @@ func (z locationZone) OffsetSeconds(sec int64) int {
 }
 
 func (z locationZone) IsDST(sec int64) bool {
+	sec = max(-maxSeconds, min(maxSeconds, sec))
 	return time.Unix(sec, 0).In(z.loc).IsDST()
 }
 
 func (z locationZone) Transition(sec int64, next bool) (int64, bool) {
 	if next {
-		off := z.OffsetSeconds(sec)
-		t := sec
+		if sec >= maxSeconds {
+			return 0, false
+		}
+		t := max(-maxSeconds, sec)
+		off := z.OffsetSeconds(t)
 		for range maxTransitionSteps {
 			_, end := time.Unix(t, 0).In(z.loc).ZoneBounds()
 			if end.IsZero() {
@@ -70,7 +74,10 @@ func (z locationZone) Transition(sec int64, next bool) (int64, bool) {
 		}
 		return 0, false
 	}
-	t := sec - 1
+	if sec <= -maxSeconds {
+		return 0, false
+	}
+	t := min(maxSeconds, sec-1)
 	off := z.OffsetSeconds(t)
 	for range maxTransitionSteps {
 		start, _ := time.Unix(t, 0).In(z.loc).ZoneBounds()

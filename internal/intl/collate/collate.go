@@ -447,7 +447,7 @@ func New(l, typ string, o Options) *Collator {
 	}
 	if c.t != nil {
 		c.backwards = c.backwards || c.t.backwards
-		if c.t.caseLevel {
+		if c.t.caseLevel && o.Strength >= 3 {
 			c.caseLevel = true
 		}
 	}

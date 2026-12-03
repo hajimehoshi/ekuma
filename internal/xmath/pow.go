@@ -24,7 +24,7 @@ const (
 // place.
 func Pow(x, y float64) float64 {
 	switch {
-	case y == 0:
+	case y == 0 || x == 1:
 		return 1
 	case y == 1:
 		return x
@@ -66,8 +66,6 @@ func Pow(x, y float64) float64 {
 		if y > 0 {
 			r = x
 		}
-	case x == 1:
-		r = 1
 	case y == 2:
 		r = x * x
 	case y == -1:

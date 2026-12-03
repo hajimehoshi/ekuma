@@ -630,6 +630,9 @@ func (t *Table) Set(k, v storage.Value) {
 // Add appends an entry whose key and value are k when the table has no entry with the key k.
 // A key -0 is stored as +0.
 func (t *Table) Add(k storage.Value) {
+	if k.IsNumber() && k.Number() == 0 {
+		k = storage.Number(0)
+	}
 	if !t.indexed || !hashed(k) {
 		if t.find(k) >= 0 {
 			return

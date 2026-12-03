@@ -16,7 +16,10 @@ func MapWellFormed(s String, f func(string) string) String {
 		return String(f(string(s)))
 	}
 	var b Buffer
-	b.WriteString(String(f(string(s[:i]))))
+	b.Grow(len(s))
+	if i > 0 {
+		b.WriteString(String(f(string(s[:i]))))
+	}
 	s = s[i:]
 	for len(s) > 0 {
 		r, size := DecodeRune(s)
@@ -26,7 +29,9 @@ func MapWellFormed(s String, f func(string) string) String {
 			break
 		}
 		i = loneSurrogateIndex(s)
-		b.WriteString(String(f(string(s[:i]))))
+		if i > 0 {
+			b.WriteString(String(f(string(s[:i]))))
+		}
 		s = s[i:]
 	}
 	return b.String()

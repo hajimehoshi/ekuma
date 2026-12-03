@@ -328,3 +328,18 @@ func BenchmarkCompareContractions(b *testing.B) {
 		}
 	})
 }
+
+func TestTailoringCaseLevelRespectsStrength(t *testing.T) {
+	// cu/standard sets [caseLevel on]; primary and secondary strengths without CaseLevel must
+	// ignore case differences.
+	for _, strength := range []int{1, 2} {
+		c := collate.New("cu", "standard", collate.Options{Strength: strength})
+		if got := c.Compare("a", "A"); got != 0 {
+			t.Errorf("cu/standard strength %d: Compare(\"a\", \"A\") = %d, want 0", strength, got)
+		}
+	}
+	c := collate.New("cu", "standard", collate.Options{Strength: 3})
+	if got := c.Compare("a", "A"); got == 0 {
+		t.Errorf("cu/standard strength 3: Compare(\"a\", \"A\") = 0, want nonzero")
+	}
+}

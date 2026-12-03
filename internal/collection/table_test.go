@@ -562,3 +562,32 @@ func TestTableAddAndKeys(t *testing.T) {
 		t.Error("Keys did not call poll on large table")
 	}
 }
+
+func TestAddNegativeZero(t *testing.T) {
+	negZero := storage.Number(math.Copysign(0, -1))
+	for _, filler := range []int{0, 20} {
+		var tab collection.Table
+		for i := range filler {
+			tab.Add(storage.Number(float64(i + 1)))
+		}
+		tab.Add(negZero)
+		v, ok := tab.Get(storage.Number(0))
+		if !ok {
+			t.Fatalf("filler %d: Get(0) not found", filler)
+		}
+		if !v.IsNumber() || v.Number() != 0 || math.Signbit(v.Number()) {
+			t.Errorf("filler %d: stored value for Add(-0) = %v (signbit=%t), want +0", filler, v.Number(), math.Signbit(v.Number()))
+		}
+		c := tab.Start()
+		for range filler {
+			tab.Next(&c)
+		}
+		k, val, ok := tab.Next(&c)
+		if !ok {
+			t.Fatalf("filler %d: Next did not yield added entry", filler)
+		}
+		if math.Signbit(k.Number()) || math.Signbit(val.Number()) {
+			t.Errorf("filler %d: Next yielded signbit key=%t value=%t, want both false", filler, math.Signbit(k.Number()), math.Signbit(val.Number()))
+		}
+	}
+}

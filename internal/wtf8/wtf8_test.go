@@ -302,6 +302,24 @@ func TestToValidUTF8Runs(t *testing.T) {
 	}
 }
 
+func TestMapWellFormedSkipsEmptyRuns(t *testing.T) {
+	hi := wtf8.String("\xed\xa0\x80")
+	lo := wtf8.String("\xed\xb0\x80")
+	in := lo + hi + "abc" + hi + hi + "def" + lo
+	var seen []string
+	got := wtf8.MapWellFormed(in, func(s string) string {
+		seen = append(seen, s)
+		return strings.ToUpper(s)
+	})
+	want := lo + hi + "ABC" + hi + hi + "DEF" + lo
+	if got != want {
+		t.Errorf("MapWellFormed = %x, want %x", string(got), string(want))
+	}
+	if len(seen) != 2 || seen[0] != "abc" || seen[1] != "def" {
+		t.Errorf("runs passed to f = %q, want [\"abc\" \"def\"]", seen)
+	}
+}
+
 func BenchmarkToValidUTF8(b *testing.B) {
 	s := wtf8.String(strings.Repeat("hello world ", 1000) + "\xed\xa0\x80" + strings.Repeat("tail ", 100))
 	b.ReportAllocs()
