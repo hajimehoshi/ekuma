@@ -40,7 +40,7 @@ func (f *fn) leaveScope() {
 // declareLexical creates the let, const, class and function bindings of the scope s
 // in the current scope and instantiates the functions.
 func (f *fn) declareLexical(s *ast.Scope, alwaysCheck bool) {
-	funcs := map[string]*ast.Function{}
+	var funcs map[string]*ast.Function
 	var order []string
 	for _, d := range s.Decls {
 		switch d.Kind {
@@ -57,6 +57,9 @@ func (f *fn) declareLexical(s *ast.Scope, alwaysCheck bool) {
 			b.alwaysCheck = alwaysCheck
 			f.emit(bytecode.OpLoadTDZ, b.reg, 0, 0)
 		case ast.DeclFunction:
+			if funcs == nil {
+				funcs = map[string]*ast.Function{}
+			}
 			if _, ok := funcs[d.Name]; !ok {
 				order = append(order, d.Name)
 				f.declare(d.Name, bindLet)

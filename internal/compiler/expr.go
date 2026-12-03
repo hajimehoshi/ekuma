@@ -2302,7 +2302,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 						return
 					}
 				}
-				if f.chainedStore(n.Value, name, local) {
+				if f.chainedStore(n.Value, lb) {
 					if dst >= 0 && dst != local {
 						f.emit(bytecode.OpMove, dst, local, 0)
 					}
@@ -2434,10 +2434,10 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 	}
 }
 
-// chainedStore compiles e, the value assigned to the local variable name in the register local,
-// when e is a property assignment whose value can be computed straight into local, and reports
+// chainedStore compiles e, the value assigned to the local variable lb,
+// when e is a property assignment whose value can be computed straight into lb.reg, and reports
 // whether it did.
-func (f *fn) chainedStore(e ast.Expr, name string, local int32) bool {
+func (f *fn) chainedStore(e ast.Expr, lb *binding) bool {
 	inner, ok := e.(*ast.AssignExpr)
 	if !ok || inner.Op != ast.OpNone {
 		return false
@@ -2452,6 +2452,7 @@ func (f *fn) chainedStore(e ast.Expr, name string, local int32) bool {
 	if _, ok := m.Property.(*ast.PrivateName); ok {
 		return false
 	}
+	name, local := lb.name, lb.reg
 	// The variable gets the value before the store, which can throw, so only code that cannot
 	// see the variable may run between them, and the reference must not read the variable.
 	if !f.unobserved(name) || mentions(m, name) || !f.singleWrite(inner.Value) {
@@ -2461,6 +2462,7 @@ func (f *fn) chainedStore(e ast.Expr, name string, local int32) bool {
 	defer f.free(mark)
 	t := f.assignTargetBefore(m, inner.Value, true, false, false)
 	f.expr(inner.Value, local)
+	f.seal(lb)
 	f.storeTarget(t, local)
 	return true
 }

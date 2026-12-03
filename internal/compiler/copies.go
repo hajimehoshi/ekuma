@@ -178,12 +178,18 @@ type copyScratch struct {
 	wanted []uint8
 	seen   []uint64
 	stack  []int32
+
+	// innerHandlers and innerFinals hold, by PC, the index of the innermost covering handler
+	// and innermost covering finally handler (or -1), built via handlerNext.
+	innerHandlers []int32
+	innerFinals   []int32
+	handlerNext   []int32
 }
 
 func (s *copyScratch) trim() {
 	// Some buffers grow with the code or the registers, the others with the candidates or the
 	// closures.
-	code := max(cap(s.writes), cap(s.sites), cap(s.seen)*64, cap(s.stack))
+	code := max(cap(s.writes), cap(s.sites), cap(s.seen)*64, cap(s.stack), cap(s.innerHandlers), cap(s.innerFinals), cap(s.handlerNext))
 	cands := max(cap(s.states), cap(s.runs), cap(s.protoRuns))
 	if code > maxFreeCode || cands > maxFreeCands {
 		*s = copyScratch{}
@@ -239,6 +245,7 @@ func (f *fn) promoteCands(cands []copyCandidate) {
 	}
 	s.wanted = resize(s.wanted, int(s.top)+1)
 	clear(s.wanted)
+	s.innerHandlers, s.innerFinals, s.handlerNext = buildHandlerCovers(s.innerHandlers, s.innerFinals, s.handlerNext, f.f.Handlers, len(code))
 	for _, pc := range s.sites {
 		s.search(code, f.f.Handlers, cands, pc)
 	}
@@ -516,16 +523,26 @@ func (s *copyScratch) search(code []bytecode.Instr, handlers []bytecode.Handler,
 				push(t)
 			}
 		}
-		for _, h := range handlers {
-			if pc < int(h.Start) || pc >= int(h.End) {
-				continue
-			}
-			// A throw continues at the target of the handler, which receives the thrown value
-			// in its register.
-			push(h.Target)
-			if r := h.Reg; uint32(r) < uint32(len(wanted)) && wanted[r] == 1 {
-				wanted[r] = 2
-				n--
+		if len(s.innerHandlers) > 0 {
+			if hi := s.innerHandlers[pc]; hi >= 0 {
+				// A throw continues at the target of the innermost covering handler, which
+				// receives the thrown value in its register.
+				h := handlers[hi]
+				push(h.Target)
+				if r := h.Reg; uint32(r) < uint32(len(wanted)) && wanted[r] == 1 {
+					wanted[r] = 2
+					n--
+				}
+				if len(s.innerFinals) > 0 {
+					if fi := s.innerFinals[pc]; fi >= 0 && fi != hi {
+						fh := handlers[fi]
+						push(fh.Target)
+						if r := fh.Reg; uint32(r) < uint32(len(wanted)) && wanted[r] == 1 {
+							wanted[r] = 2
+							n--
+						}
+					}
+				}
 			}
 		}
 	}
@@ -613,6 +630,73 @@ func resize[T any](s []T, n int) []T {
 		return make([]T, n)
 	}
 	return s[:n]
+}
+
+// buildHandlerCovers precomputes for each PC in [0, codeLen) the index of the innermost
+// covering handler in handlers (and, when both catch and finally handlers are present, the
+// innermost covering finally handler), or -1 if none.
+func buildHandlerCovers(inner, innerFin, next []int32, handlers []bytecode.Handler, codeLen int) (outInner, outInnerFin, outNext []int32) {
+	if len(handlers) == 0 || codeLen == 0 {
+		return nil, nil, next
+	}
+	hasFin, hasNonFin := false, false
+	for _, h := range handlers {
+		if h.Finally {
+			hasFin = true
+		} else {
+			hasNonFin = true
+		}
+	}
+	outInner = resize(inner, codeLen)
+	outNext = resize(next, codeLen+1)
+	paintHandlers(outInner, outNext, handlers, codeLen, false)
+	if hasFin && hasNonFin {
+		outInnerFin = resize(innerFin, codeLen)
+		paintHandlers(outInnerFin, outNext, handlers, codeLen, true)
+	}
+	return outInner, outInnerFin, outNext
+}
+
+// paintHandlers assigns dst[pc] to the index of the first handler in handlers covering pc,
+// or -1 if none, in near-linear time using union-find path compression over next.
+func paintHandlers(dst, next []int32, handlers []bytecode.Handler, codeLen int, onlyFinally bool) {
+	for i := range dst {
+		dst[i] = -1
+	}
+	for i := range next {
+		next[i] = int32(i)
+	}
+	find := func(x int32) int32 {
+		r := x
+		for next[r] != r {
+			r = next[r]
+		}
+		for x != r {
+			p := next[x]
+			next[x] = r
+			x = p
+		}
+		return r
+	}
+	for i, h := range handlers {
+		if onlyFinally && !h.Finally {
+			continue
+		}
+		start, end := h.Start, h.End
+		if start < 0 {
+			start = 0
+		}
+		if int(end) > codeLen {
+			end = int32(codeLen)
+		}
+		if start >= end {
+			continue
+		}
+		for pc := find(start); pc < end; pc = find(pc + 1) {
+			dst[pc] = int32(i)
+			next[pc] = pc + 1
+		}
+	}
 }
 
 // operandOf returns the operand fd of the instruction in, whose OpExtra is x.

@@ -439,7 +439,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	}
 
 	// The variables and functions of the body.
-	funcs := map[string]*ast.Function{}
+	var funcs map[string]*ast.Function
 	var funcOrder []string
 	var lexicals []*binding
 	for _, d := range node.Scope.Decls {
@@ -453,6 +453,9 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 		case ast.DeclVar:
 			f.declare(d.Name, bindVar)
 		case ast.DeclFunction:
+			if funcs == nil {
+				funcs = map[string]*ast.Function{}
+			}
 			if _, ok := funcs[d.Name]; !ok {
 				funcOrder = append(funcOrder, d.Name)
 			}
@@ -526,7 +529,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 		// A variable of the body starts with the value of the parameter of the same name.
 		f.scope = f.varScope
 		f.varScope.reopen()
-		moved := map[string]bool{}
+		var moved map[string]bool
 		for _, d := range node.Scope.Decls {
 			if d.Kind != ast.DeclVar && d.Kind != ast.DeclAnnexBVar || funcs[d.Name] != nil || moved[d.Name] {
 				continue
@@ -537,6 +540,9 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			}
 			if pb := paramScope.lookup(d.Name); pb != nil && pb.kind == bindVar {
 				f.emit(bytecode.OpMove, vb.reg, pb.reg, 0)
+				if moved == nil {
+					moved = map[string]bool{}
+				}
 				moved[d.Name] = true
 			}
 		}

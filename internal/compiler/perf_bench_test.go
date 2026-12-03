@@ -177,3 +177,58 @@ func BenchmarkCompilePlainKeysOnly(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkCompileManyFunctionsAndBlocks(b *testing.B) {
+	var src strings.Builder
+	for i := range 100 {
+		fmt.Fprintf(&src, "function f%d(a = 1) { let x = a; { const y = x + 1; { let z = y + 2; x = z; } } return x; }\n", i)
+	}
+	prog, err := parser.ParseScript(wtf8.String(src.String()), parser.Options{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := compiler.CompileScript(prog, "funcs.js"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkCompileExclusiveReadsManyHandlers(b *testing.B) {
+	var src strings.Builder
+	src.WriteString("function f(n) {\n  let s = '';\n  for (let i = 0; i < n; i++) {\n    s += 'x';\n")
+	for i := range 120 {
+		fmt.Fprintf(&src, "    try { g(%d); } catch (e) {}\n", i)
+	}
+	src.WriteString("  }\n  return s;\n}\n")
+	prog, err := parser.ParseScript(wtf8.String(src.String()), parser.Options{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := compiler.CompileScript(prog, "excl_handlers.js"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkCompileCopySearchManyHandlers(b *testing.B) {
+	var src strings.Builder
+	src.WriteString("function f(n) {\n  let x = 1, y = 2, fn;\n  for (let i = 0; i < n; i++) {\n    if (i === 0) fn = () => x + y;\n")
+	for i := range 120 {
+		fmt.Fprintf(&src, "    try { g(%d); } catch (e) {}\n", i)
+	}
+	src.WriteString("    x = i;\n  }\n  return fn;\n}\n")
+	prog, err := parser.ParseScript(wtf8.String(src.String()), parser.Options{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := compiler.CompileScript(prog, "copy_handlers.js"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

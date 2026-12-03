@@ -587,7 +587,8 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 		seen[pc] = true
 		stack = append(stack, int32(pc))
 	}
-	var s copyScratch
+	s := &f.c.scratch.copies
+	s.innerHandlers, s.innerFinals, s.handlerNext = buildHandlerCovers(s.innerHandlers, s.innerFinals, s.handlerNext, handlers, len(code))
 	for len(stack) > 0 {
 		pc := int(stack[len(stack)-1])
 		stack = stack[:len(stack)-1]
@@ -653,10 +654,15 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 				flow(int(t), after)
 			}
 		}
-		for _, h := range handlers {
-			if h.Covers(pc) {
+		if len(s.innerHandlers) > 0 {
+			if hi := s.innerHandlers[pc]; hi >= 0 {
 				// An instruction that throws may have written its registers or not.
-				flow(int(h.Target), before|after)
+				flow(int(handlers[hi].Target), before|after)
+				if len(s.innerFinals) > 0 {
+					if fi := s.innerFinals[pc]; fi >= 0 && fi != hi {
+						flow(int(handlers[fi].Target), before|after)
+					}
+				}
 			}
 		}
 	}

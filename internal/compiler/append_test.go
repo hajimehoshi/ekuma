@@ -94,6 +94,11 @@ func TestAppend(t *testing.T) {
 			appends: 1,
 		},
 		{
+			name:    "chained self store",
+			src:     `function f(n, o) { var s = ""; for (var i = 0; i < n; i++) { s += "x"; s = o.p = s; } return s; }`,
+			appends: 1,
+		},
+		{
 			name: "value that is not a string",
 			src:  `function f(n, x) { var r = ""; for (var i = 0; i < n; i++) r += x; return r; }`,
 		},
