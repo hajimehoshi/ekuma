@@ -126,8 +126,7 @@ func getRelativeToOption(cx *engine.ExecutionContext, opts *storage.Object) rela
 		}
 		o := v.Object()
 		cal = calendarWithISODefault(cx, o)
-		names := append(append(append([]string{}, dateFieldNames...), timeFieldNames...), "offset", "timeZone")
-		f := prepareCalendarFields(cx, cal, o, names, fieldsNoneRequired)
+		f := prepareCalendarFields(cx, cal, o, zonedDateTimeFieldNames, fieldsNoneRequired)
 		dt := interpretDateTimeFields(cx, cal, f, temporal.OverflowConstrain)
 		date, t = dt.Date, dt.Time
 		tz, hasTZ = f.TimeZone, f.HasTimeZone

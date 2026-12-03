@@ -140,7 +140,7 @@ func toTemporalDateTime(cx *engine.ExecutionContext, item, options storage.Value
 		}
 		o := item.Object()
 		cal := calendarWithISODefault(cx, o)
-		f := prepareCalendarFields(cx, cal, o, append(append([]string{}, dateFieldNames...), timeFieldNames...), fieldsNoneRequired)
+		f := prepareCalendarFields(cx, cal, o, dateTimeFieldNames, fieldsNoneRequired)
 		overflow := getOverflowOption(cx, getOptionsObject(cx, options))
 		dt := interpretDateTimeFields(cx, cal, f, overflow)
 		if !temporal.ISODateTimeWithinLimits(dt) {
@@ -949,7 +949,7 @@ func plainDateTimeWith(cx *engine.ExecutionContext, this storage.Value, args []s
 	bag := rejectTemporalLikeObject(cx, arg(args, 0))
 	f := temporal.ISODateToFields(s.cal, s.dt.Date, temporal.FieldsDate)
 	f.SetTime(s.dt.Time)
-	partial := prepareCalendarFields(cx, s.cal, bag, append(append([]string{}, dateFieldNames...), timeFieldNames...), fieldsPartial)
+	partial := prepareCalendarFields(cx, s.cal, bag, dateTimeFieldNames, fieldsPartial)
 	f = temporal.CalendarMergeFields(s.cal, f, partial)
 	overflow := getOverflowOption(cx, getOptionsObject(cx, arg(args, 1)))
 	return createPlainDateTime(cx, interpretDateTimeFields(cx, s.cal, f, overflow), s.cal, nil)

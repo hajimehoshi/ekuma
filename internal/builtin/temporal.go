@@ -432,11 +432,37 @@ func canonicalizeParsedCalendar(cx *engine.ExecutionContext, c string) string {
 	return must(temporal.CanonicalizeCalendar(c))
 }
 
-// The field names of PrepareCalendarFields.
+// The pre-sorted field name tables of PrepareCalendarFields: index 0 omits era fields and
+// index 1 includes "era" and "eraYear" when "year" is present.
 var (
-	dateFieldNames      = []string{"day", "month", "monthCode", "year"}
-	yearMonthFieldNames = []string{"month", "monthCode", "year"}
-	timeFieldNames      = []string{"hour", "microsecond", "millisecond", "minute", "nanosecond", "second"}
+	dateFieldNames = [2][]string{
+		{"day", "month", "monthCode", "year"},
+		{"day", "era", "eraYear", "month", "monthCode", "year"},
+	}
+	yearMonthFieldNames = [2][]string{
+		{"month", "monthCode", "year"},
+		{"era", "eraYear", "month", "monthCode", "year"},
+	}
+	dateTimeFieldNames = [2][]string{
+		{"day", "hour", "microsecond", "millisecond", "minute", "month", "monthCode", "nanosecond", "second", "year"},
+		{"day", "era", "eraYear", "hour", "microsecond", "millisecond", "minute", "month", "monthCode", "nanosecond", "second", "year"},
+	}
+	zonedDateTimeFieldNames = [2][]string{
+		{"day", "hour", "microsecond", "millisecond", "minute", "month", "monthCode", "nanosecond", "offset", "second", "timeZone", "year"},
+		{"day", "era", "eraYear", "hour", "microsecond", "millisecond", "minute", "month", "monthCode", "nanosecond", "offset", "second", "timeZone", "year"},
+	}
+	zonedDateTimeWithFieldNames = [2][]string{
+		{"day", "hour", "microsecond", "millisecond", "minute", "month", "monthCode", "nanosecond", "offset", "second", "year"},
+		{"day", "era", "eraYear", "hour", "microsecond", "millisecond", "minute", "month", "monthCode", "nanosecond", "offset", "second", "year"},
+	}
+	dayFieldNames = [2][]string{
+		{"day"},
+		{"day"},
+	}
+	yearFieldNames = [2][]string{
+		{"year"},
+		{"era", "eraYear", "year"},
+	}
 )
 
 // fieldsRequirement is the requiredFields of PrepareCalendarFields.
@@ -448,15 +474,14 @@ const (
 	fieldsTimeZoneRequired
 )
 
-// prepareCalendarFields implements PrepareCalendarFields. names are
-// the names of the fields to read.
-func prepareCalendarFields(cx *engine.ExecutionContext, cal string, bag *storage.Object, names []string, req fieldsRequirement) temporal.CalendarFields {
-	names = slices.Clone(names)
+// prepareCalendarFields implements PrepareCalendarFields. table holds the pre-sorted field
+// names to read without and with era fields.
+func prepareCalendarFields(cx *engine.ExecutionContext, cal string, bag *storage.Object, table [2][]string, req fieldsRequirement) temporal.CalendarFields {
+	names := table[0]
 	// CalendarExtraFields.
-	if slices.Contains(names, "year") && temporal.CalendarSupportsEra(cal) {
-		names = append(names, "era", "eraYear")
+	if temporal.CalendarSupportsEra(cal) {
+		names = table[1]
 	}
-	slices.Sort(names)
 	var f temporal.CalendarFields
 	if req != fieldsPartial {
 		f.SetTime(temporal.Time{})

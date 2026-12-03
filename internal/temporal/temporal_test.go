@@ -533,3 +533,55 @@ func BenchmarkTemporalFormat(b *testing.B) {
 		}
 	})
 }
+
+func BenchmarkParseDateTimeUTCOffset(b *testing.B) {
+	for _, s := range []string{"+09:30", "+09:30:45.123456", "-05:00"} {
+		b.Run(s, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := temporal.ParseDateTimeUTCOffset(s); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkParseISODateTimeFraction(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := temporal.ParseISODateTime("2025-06-15T10:30:45.123456789+09:30", nil, temporal.GoalDateTime); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestParseDateTimeUTCOffsetCases(t *testing.T) {
+	valid := []struct {
+		in   string
+		want int64
+	}{
+		{"+00", 0},
+		{"-00:00", 0},
+		{"+09:30", (9*60 + 30) * 60 * temporal.NsPerSecond},
+		{"-0530", -(5*60 + 30) * 60 * temporal.NsPerSecond},
+		{"+01:02:03.4", ((1*60+2)*60+3)*temporal.NsPerSecond + 400_000_000},
+		{"-010203,000000009", -(((1*60+2)*60+3)*temporal.NsPerSecond + 9)},
+		{"+23:59:59.123456789", ((23*60+59)*60+59)*temporal.NsPerSecond + 123_456_789},
+	}
+	for _, tc := range valid {
+		got, err := temporal.ParseDateTimeUTCOffset(tc.in)
+		if err != nil {
+			t.Errorf("ParseDateTimeUTCOffset(%q) error = %v", tc.in, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("ParseDateTimeUTCOffset(%q) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+	for _, bad := range []string{"", "09:00", "+24:00", "+09:60", "+09:", "+09:30:", "+09:3045", "+0930:45", "+09:30:45.1234567890"} {
+		if _, err := temporal.ParseDateTimeUTCOffset(bad); err == nil {
+			t.Errorf("ParseDateTimeUTCOffset(%q) unexpectedly succeeded", bad)
+		}
+	}
+}

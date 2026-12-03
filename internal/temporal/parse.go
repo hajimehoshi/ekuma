@@ -229,11 +229,16 @@ func (p *scanner) fraction() (string, bool) {
 	return p.s[start:p.i], true
 }
 
+var fractionPow10 = [10]int64{1, 10, 100, 1000, 10_000, 100_000, 1_000_000, 10_000_000, 100_000_000, 1_000_000_000}
+
 // fractionNanoseconds returns the digits of a fraction as nanoseconds.
 func fractionNanoseconds(digits string) int64 {
-	digits = (digits + "000000000")[:9]
-	v, _ := strconv.ParseInt(digits, 10, 64)
-	return v
+	n := min(len(digits), 9)
+	var ns int64
+	for i := range n {
+		ns = ns*10 + int64(digits[i]-'0')
+	}
+	return ns * fractionPow10[9-n]
 }
 
 // timeSpec reads Time.
@@ -274,36 +279,54 @@ func (p *scanner) timeSpec() (Time, bool) {
 	return t, true
 }
 
-// utcOffset reads UTCOffset[SubMinutePrecision] and returns its source text.
-func (p *scanner) utcOffset(subMinute bool) (string, bool) {
+// parseUTCOffset reads UTCOffset[SubMinutePrecision], returning its source text and its
+// nanosecond value.
+func (p *scanner) parseUTCOffset(subMinute bool) (string, int64, bool) {
 	start := p.i
-	if c := p.peek(); c != '+' && c != '-' {
-		return "", false
+	c := p.peek()
+	if c != '+' && c != '-' {
+		return "", 0, false
+	}
+	sign := int64(1)
+	if c == '-' {
+		sign = -1
 	}
 	p.i++
-	if _, ok := p.twoDigits(23); !ok {
+	hours, ok := p.twoDigits(23)
+	if !ok {
 		p.i = start
-		return "", false
+		return "", 0, false
 	}
+	var minutes, seconds int
+	var fracNs int64
 	save := p.i
 	ext := p.accept(':')
-	if _, ok := p.twoDigits(59); !ok {
+	if m, ok := p.twoDigits(59); ok {
+		minutes = m
+		if subMinute {
+			save = p.i
+			if !ext || p.accept(':') {
+				if sec, ok := p.twoDigits(59); ok {
+					seconds = sec
+					if f, ok := p.fraction(); ok {
+						fracNs = fractionNanoseconds(f)
+					}
+				} else {
+					p.i = save
+				}
+			}
+		}
+	} else {
 		p.i = save
-		return p.s[start:p.i], true
 	}
-	if !subMinute {
-		return p.s[start:p.i], true
-	}
-	save = p.i
-	if ext && !p.accept(':') {
-		return p.s[start:p.i], true
-	}
-	if _, ok := p.twoDigits(59); !ok {
-		p.i = save
-		return p.s[start:p.i], true
-	}
-	p.fraction()
-	return p.s[start:p.i], true
+	ns := sign * (((int64(hours)*60+int64(minutes))*60+int64(seconds))*NsPerSecond + fracNs)
+	return p.s[start:p.i], ns, true
+}
+
+// utcOffset reads UTCOffset[SubMinutePrecision] and returns its source text.
+func (p *scanner) utcOffset(subMinute bool) (string, bool) {
+	text, _, ok := p.parseUTCOffset(subMinute)
+	return text, ok
 }
 
 // dateTimeUTCOffset reads DateTimeUTCOffset[Z] into r.
@@ -691,26 +714,11 @@ func ParseDateTimeUTCOffset(s string) (int64, error) {
 	p := scanner{
 		s: s,
 	}
-	if _, ok := p.utcOffset(true); !ok || !p.eof() {
+	_, ns, ok := p.parseUTCOffset(true)
+	if !ok || !p.eof() {
 		return 0, rangeErrorf("invalid UTC offset: %s", s)
 	}
-	sign := int64(1)
-	if s[0] == '-' {
-		sign = -1
-	}
-	b := strings.ReplaceAll(s[1:], ":", "")
-	hours, _ := strconv.ParseInt(b[0:2], 10, 64)
-	var minutes, seconds, ns int64
-	if len(b) >= 4 {
-		minutes, _ = strconv.ParseInt(b[2:4], 10, 64)
-	}
-	if len(b) >= 6 {
-		seconds, _ = strconv.ParseInt(b[4:6], 10, 64)
-	}
-	if len(b) > 7 {
-		ns = fractionNanoseconds(b[7:])
-	}
-	return sign * (((hours*60+minutes)*60+seconds)*NsPerSecond + ns), nil
+	return ns, nil
 }
 
 // IsOffsetWithoutSubMinutes reports whether the UTC offset string s has no seconds, so that

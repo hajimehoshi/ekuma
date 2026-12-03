@@ -50,8 +50,7 @@ func toTemporalZonedDateTime(cx *engine.ExecutionContext, item, options storage.
 		}
 		o := item.Object()
 		cal = calendarWithISODefault(cx, o)
-		names := append(append(append([]string{}, dateFieldNames...), timeFieldNames...), "offset", "timeZone")
-		f := prepareCalendarFields(cx, cal, o, names, fieldsTimeZoneRequired)
+		f := prepareCalendarFields(cx, cal, o, zonedDateTimeFieldNames, fieldsTimeZoneRequired)
 		tz = f.TimeZone
 		offset, hasOffset = f.Offset, f.HasOffset
 		opts := getOptionsObject(cx, options)
@@ -357,8 +356,7 @@ func zonedDateTimeWith(cx *engine.ExecutionContext, this storage.Value, args []s
 	f := temporal.ISODateToFields(s.cal, dt.Date, temporal.FieldsDate)
 	f.SetTime(dt.Time)
 	f.Offset, f.HasOffset = temporal.FormatUTCOffsetNanoseconds(offsetNs), true
-	names := append(append(append([]string{}, dateFieldNames...), timeFieldNames...), "offset")
-	partial := prepareCalendarFields(cx, s.cal, bag, names, fieldsPartial)
+	partial := prepareCalendarFields(cx, s.cal, bag, zonedDateTimeWithFieldNames, fieldsPartial)
 	f = temporal.CalendarMergeFields(s.cal, f, partial)
 	opts := getOptionsObject(cx, arg(args, 1))
 	disambiguation := getDisambiguationOption(cx, opts)

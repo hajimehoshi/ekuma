@@ -317,7 +317,7 @@ func plainYearMonthToPlainDate(cx *engine.ExecutionContext, this storage.Value, 
 		cx.ThrowTypeError("argument must be an object")
 	}
 	f := temporal.ISODateToFields(s.cal, s.date, temporal.FieldsYearMonth)
-	in := prepareCalendarFields(cx, s.cal, item.Object(), []string{"day"}, fieldsNoneRequired)
+	in := prepareCalendarFields(cx, s.cal, item.Object(), dayFieldNames, fieldsNoneRequired)
 	f = temporal.CalendarMergeFields(s.cal, f, in)
 	return createPlainDate(cx, must(temporal.CalendarDateFromFields(s.cal, f, temporal.OverflowConstrain)), s.cal, nil)
 }
@@ -420,7 +420,7 @@ func plainMonthDayToPlainDate(cx *engine.ExecutionContext, this storage.Value, a
 		cx.ThrowTypeError("argument must be an object")
 	}
 	f := temporal.ISODateToFields(s.cal, s.date, temporal.FieldsMonthDay)
-	in := prepareCalendarFields(cx, s.cal, item.Object(), []string{"year"}, fieldsNoneRequired)
+	in := prepareCalendarFields(cx, s.cal, item.Object(), yearFieldNames, fieldsNoneRequired)
 	f = temporal.CalendarMergeFields(s.cal, f, in)
 	return createPlainDate(cx, must(temporal.CalendarDateFromFields(s.cal, f, temporal.OverflowConstrain)), s.cal, nil)
 }
