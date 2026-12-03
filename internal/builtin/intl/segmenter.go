@@ -36,8 +36,10 @@ type segmentsData struct {
 	str       storage.Value
 	runes     []rune
 	// units are the code unit indices of the runes, with the length of the string last.
+	// Nil for pure-ASCII strings, where rune index, code unit index, and byte offset are equal.
 	units []int32
 	// bytes are the WTF-8 byte offsets of the runes in str, with len(str.Str()) last.
+	// Nil for pure-ASCII strings.
 	bytes []int32
 	// bounds are computed on first use.
 	bounds []segment.Boundary
@@ -45,40 +47,45 @@ type segmentsData struct {
 
 func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str storage.Value, s wtf8.String) *segmentsData {
 	cx.PollStep()
-	var n int
+	var ascii bool
+	var nonASCIIStart int
 	if engine.KnownASCII(str) {
-		n = len(s)
+		ascii = true
+	} else if len(s) <= storage.PollInterval {
+		ascii = str.IsASCII()
 	} else {
-		// Every code point starts with a byte that is not a continuation byte.
+		ascii = true
 		for base := 0; base < len(s); base += storage.PollInterval {
 			if base > 0 {
 				cx.Poll()
 			}
 			end := min(base+storage.PollInterval, len(s))
-			for i := base; i < end; i++ {
-				if s[i]&0xC0 != 0x80 {
-					n++
-				}
+			if !wtf8.IsASCII(s[base:end]) {
+				ascii = false
+				nonASCIIStart = base
+				break
 			}
 		}
 	}
-	if n == len(s) {
-		// Pure ASCII: every byte is one rune and one UTF-16 code unit, so bytes and units match.
-		runes := make([]rune, n)
-		units := make([]int32, n+1)
-		var p engine.Pacer
-		for i := range n {
-			p.Step(cx)
-			runes[i] = rune(s[i])
-			units[i] = int32(i)
-		}
-		units[n] = int32(n)
+	if ascii {
+		// Pure ASCII: every byte is one rune and one UTF-16 code unit, so units and bytes
+		// are identity mappings and runes are materialized only if boundaries are requested.
 		return &segmentsData{
 			segmenter: sd,
 			str:       str,
-			runes:     runes,
-			units:     units,
-			bytes:     units,
+		}
+	}
+	// Every code point starts with a byte that is not a continuation byte.
+	n := nonASCIIStart
+	for base := nonASCIIStart; base < len(s); base += storage.PollInterval {
+		if base > nonASCIIStart {
+			cx.Poll()
+		}
+		end := min(base+storage.PollInterval, len(s))
+		for i := base; i < end; i++ {
+			if s[i]&0xC0 != 0x80 {
+				n++
+			}
 		}
 	}
 	d := &segmentsData{
@@ -111,22 +118,43 @@ func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str storage
 
 func (d *segmentsData) boundaries(cx *engine.ExecutionContext) []segment.Boundary {
 	if d.bounds == nil {
-		d.bounds = segment.Boundaries(d.segmenter.kind(), d.runes, d.segmenter.locale, cx.Poll)
+		runes := d.runes
+		if d.units == nil {
+			s := d.str.Str()
+			if len(s) == 0 {
+				return nil
+			}
+			runes = make([]rune, len(s))
+			var p engine.Pacer
+			for i := range len(s) {
+				p.Step(cx)
+				runes[i] = rune(s[i])
+			}
+		}
+		d.bounds = segment.Boundaries(d.segmenter.kind(), runes, d.segmenter.locale, cx.Poll)
+		d.runes = nil
 	}
 	return d.bounds
 }
 
 // length returns the number of the code units of the string.
 func (d *segmentsData) length() int {
+	if d.units == nil {
+		return d.str.StringByteLength()
+	}
 	return int(d.units[len(d.units)-1])
 }
 
 // segmentAt returns the index of the segment that contains the code unit n.
 func (d *segmentsData) segmentAt(cx *engine.ExecutionContext, n int) int {
 	// The rune that contains the code unit n.
-	ri, found := slices.BinarySearch(d.units, int32(n))
-	if !found {
-		ri--
+	ri := n
+	if d.units != nil {
+		var found bool
+		ri, found = slices.BinarySearch(d.units, int32(n))
+		if !found {
+			ri--
+		}
 	}
 	bs := d.boundaries(cx)
 	return sort.Search(len(bs), func(i int) bool { return bs[i].Index() > int32(ri) }) - 1
@@ -135,13 +163,21 @@ func (d *segmentsData) segmentAt(cx *engine.ExecutionContext, n int) int {
 // segmentData implements CreateSegmentDataObject for segment k.
 func (d *segmentsData) segmentData(cx *engine.ExecutionContext, k int) storage.Value {
 	start, end := d.bounds[k].Index(), d.bounds[k+1].Index()
-	seg := d.str.Str()[d.bytes[start]:d.bytes[end]]
+	var seg wtf8.String
+	var index float64
+	if d.units == nil {
+		seg = d.str.Str()[start:end]
+		index = float64(start)
+	} else {
+		seg = d.str.Str()[d.bytes[start]:d.bytes[end]]
+		index = float64(d.units[start])
+	}
 	keys := [4]storage.PropKey{
 		storage.NamedKey(cx.Intern("segment")),
 		storage.NamedKey(cx.Intern("index")),
 		storage.NamedKey(cx.Intern("input")),
 	}
-	vals := [4]storage.Value{cx.NewString(seg), storage.Number(float64(d.units[start])), d.str}
+	vals := [4]storage.Value{cx.NewString(seg), storage.Number(index), d.str}
 	propertyCount := 3
 	if d.segmenter.granularity == "word" {
 		keys[3] = storage.NamedKey(cx.Intern("isWordLike"))

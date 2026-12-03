@@ -55,3 +55,50 @@ func TestNewSegmentsDataInterrupt(t *testing.T) {
 		})
 	}
 }
+
+func TestSegmentsDataASCIIFastPath(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	sd := &segmenterData{locale: "en", granularity: "word"}
+
+	for _, tc := range []struct {
+		name      string
+		text      wtf8.String
+		wantASCII bool
+		wantLen   int
+	}{
+		{"empty", "", true, 0},
+		{"short ASCII", "hi there", true, 8},
+		{"medium ASCII", "The quick brown fox jumps over the lazy dog.", true, 44},
+		{"long ASCII", wtf8.String(strings.Repeat("ab ", storage.PollInterval)), true, 3 * storage.PollInterval},
+		{"long ASCII prefix then non-ASCII", wtf8.String(strings.Repeat("a", storage.PollInterval+10) + "😀"), false, storage.PollInterval + 12},
+		{"non-ASCII", "hello 世界!", false, 9},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			str := cx.NewString(tc.text)
+			d := newSegmentsData(cx, sd, str, str.Str())
+			if got := d.units == nil; got != tc.wantASCII {
+				t.Errorf("units == nil: got %v, want %v", got, tc.wantASCII)
+			}
+			if got := d.bytes == nil; got != tc.wantASCII {
+				t.Errorf("bytes == nil: got %v, want %v", got, tc.wantASCII)
+			}
+			if tc.wantASCII && d.runes != nil {
+				t.Errorf("runes eagerly materialized for ASCII input")
+			}
+			if got := d.length(); got != tc.wantLen {
+				t.Errorf("length(): got %d, want %d", got, tc.wantLen)
+			}
+			if tc.wantLen > 0 {
+				k := d.segmentAt(cx, 0)
+				if k != 0 {
+					t.Errorf("segmentAt(0): got %d, want 0", k)
+				}
+				if d.runes != nil {
+					t.Errorf("runes retained after boundaries computed")
+				}
+			} else if bs := d.boundaries(cx); bs != nil {
+				t.Errorf("boundaries for empty string: got %v, want nil", bs)
+			}
+		})
+	}
+}

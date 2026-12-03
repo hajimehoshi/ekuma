@@ -3313,3 +3313,64 @@ func BenchmarkPerfOptimizations(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkSegmenterASCII(b *testing.B) {
+	// ~4.1 KB pure-ASCII input (92 * 45 = 4140 bytes).
+	const sentence = "The quick brown fox jumps over the lazy dog. "
+	cases := []struct {
+		name  string
+		setup string
+		expr  string
+	}{
+		{
+			name: "SegmentOnly",
+			setup: fmt.Sprintf(`
+				const seg = new Intl.Segmenter("en", { granularity: "word" });
+				const txt = %q.repeat(92);
+				txt.length;
+			`, sentence),
+			expr: `seg.segment(txt)`,
+		},
+		{
+			name: "SegmentAndContaining",
+			setup: fmt.Sprintf(`
+				const seg = new Intl.Segmenter("en", { granularity: "word" });
+				const txt = %q.repeat(92);
+				txt.length;
+			`, sentence),
+			expr: `seg.segment(txt).containing(2048)`,
+		},
+		{
+			name: "ContainingPrebuilt",
+			setup: fmt.Sprintf(`
+				const seg = new Intl.Segmenter("en", { granularity: "word" });
+				const txt = %q.repeat(92);
+				const segs = seg.segment(txt);
+			`, sentence),
+			expr: `segs.containing(i % 4140)`,
+		},
+		{
+			name: "IterateWord",
+			setup: fmt.Sprintf(`
+				const seg = new Intl.Segmenter("en", { granularity: "word" });
+				const txt = %q.repeat(92);
+				txt.length;
+			`, sentence),
+			expr: `(() => { let c = 0; for (const s of seg.segment(txt)) c += s.index; return c; })()`,
+		},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			var vm ekuma.VM
+			src := tc.setup + ` let last; function run(n) { for (let i = 0; i < n; i++) last = ` + tc.expr + `; }`
+			if _, err := runScript(b.Context(), &vm, "setup.js", src); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			if _, err := runScript(b.Context(), &vm, "run.js", fmt.Sprintf("run(%d)", b.N)); err != nil {
+				b.Fatal(err)
+			}
+		})
+	}
+}
