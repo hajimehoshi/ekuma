@@ -140,7 +140,8 @@ func (cx *ExecutionContext) FunctionRealm(f *storage.Object) RealmRef {
 
 // functionRealmOrNil returns the function's realm, or nil for a revoked proxy.
 func (cx *ExecutionContext) functionRealmOrNil(f *storage.Object) *storage.RealmPart {
-	for {
+	for i := int64(0); ; i++ {
+		cx.PollAt(i)
 		switch {
 		case f.Fn != nil && f.Fn.Bound != nil:
 			f = f.Fn.Bound.Target

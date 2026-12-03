@@ -148,3 +148,89 @@ func TestArrayTruncationPolls(t *testing.T) {
 		t.Errorf("the truncation was not interrupted (err: %v)", err)
 	}
 }
+
+// TestFunctionRealmPollsOnDeepProxyChain checks that functionRealmOrNil polls for interruptions
+// when walking deep Proxy and bound-function chains.
+func TestFunctionRealmPollsOnDeepProxyChain(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		wrap func(cx *engine.ExecutionContext, target *storage.Object) *storage.Object
+	}{
+		{
+			name: "proxy chain",
+			wrap: func(cx *engine.ExecutionContext, target *storage.Object) *storage.Object {
+				handler := storage.ObjectValue(cx.NewOrdinaryObject())
+				return cx.ProxyCreate(storage.ObjectValue(target), handler)
+			},
+		},
+		{
+			name: "mixed bound and proxy chain",
+			wrap: func(cx *engine.ExecutionContext, target *storage.Object) *storage.Object {
+				handler := storage.ObjectValue(cx.NewOrdinaryObject())
+				b := cx.BoundFunctionCreate(target, storage.Undefined, nil)
+				return cx.ProxyCreate(storage.ObjectValue(b), handler)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			cause := errors.New("stop")
+			base := cx.NewFunction("base", func(*engine.ExecutionContext, storage.Value, []storage.Value) storage.Value {
+				return storage.Undefined
+			}).Object()
+			cur := base
+			cx.Run(func() {
+				for range 2 * storage.PollInterval {
+					cur = tc.wrap(cx, cur)
+				}
+			})
+			probe := cx.NewFunction("probe", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+				cx.Interrupt(cause)
+				cx.FunctionRealm(cur)
+				t.Error("FunctionRealm finished without noticing interruption")
+				return storage.Undefined
+			})
+			if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("probe"), probe); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(cx, "probe", `probe();`); !errors.Is(err, cause) {
+				t.Errorf("got %v, want %v", err, cause)
+			}
+		})
+	}
+}
+
+// TestIsConstructorDeepBoundChain checks that IsConstructor runs in O(1) without recursing
+// through arbitrarily deep bound chains and preserves constructor status across proxy revocation.
+func TestIsConstructorDeepBoundChain(t *testing.T) {
+	cx := newTestContext(t)
+	ctorVal, err := runScript(cx, "ctor", `(function C() {})`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arrowVal, err := runScript(cx, "arrow", `(() => {})`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const depth = 200_000
+	ctor := ctorVal.Object()
+	arrow := arrowVal.Object()
+	var revokedProxy *storage.Object
+	cx.Run(func() {
+		for range depth {
+			ctor = cx.BoundFunctionCreate(ctor, storage.Undefined, nil)
+			arrow = cx.BoundFunctionCreate(arrow, storage.Undefined, nil)
+		}
+		revokedProxy = cx.ProxyCreate(storage.ObjectValue(ctor), storage.ObjectValue(cx.NewOrdinaryObject()))
+		engine.RevokeProxy(revokedProxy)
+	})
+	if !cx.IsConstructor(ctor) {
+		t.Errorf("IsConstructor(deep bound ctor) = false, want true")
+	}
+	if cx.IsConstructor(arrow) {
+		t.Errorf("IsConstructor(deep bound arrow) = true, want false")
+	}
+	if !cx.IsConstructor(revokedProxy) {
+		t.Errorf("IsConstructor(revoked proxy of ctor) = false, want true")
+	}
+}

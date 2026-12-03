@@ -1110,14 +1110,7 @@ func (cx *ExecutionContext) setupClass(ctor *storage.Object, parent storage.Valu
 
 // IsConstructor implements IsConstructor.
 func (cx *ExecutionContext) IsConstructor(f *storage.Object) bool {
-	fn := f.Fn
-	if fn == nil {
-		return false
-	}
-	if fn.Bound != nil {
-		return cx.IsConstructor(fn.Bound.Target)
-	}
-	return fn.Constructor
+	return f.Fn != nil && f.Fn.Constructor
 }
 
 // Call calls the callable object f.
