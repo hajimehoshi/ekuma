@@ -162,9 +162,10 @@ func fromTable(t *unicode.RangeTable) charSet {
 }
 
 var (
-	digitSet = charSet{'0', '9'}
-	wordSet  = charSet{'0', '9', 'A', 'Z', '_', '_', 'a', 'z'}
-	spaceSet = charSet{
+	digitSet           = charSet{'0', '9'}
+	wordSet            = charSet{'0', '9', 'A', 'Z', '_', '_', 'a', 'z'}
+	wordSetUnicodeFold = charSet{'0', '9', 'A', 'Z', '_', '_', 'a', 'z', 0x17F, 0x17F, 0x212A, 0x212A}
+	spaceSet           = charSet{
 		'\t', '\r',
 		' ', ' ',
 		0xA0, 0xA0,

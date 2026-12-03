@@ -989,13 +989,13 @@ func (p *parser) parseAtomEscape() *node {
 		})
 		return n
 	}
-	if set, ok := p.classEscape(); ok {
+	if set, folded, ok := p.classEscape(); ok {
 		if p.validateOnly {
 			return nil
 		}
 		n := p.newNode(opClass)
 		n.set = set
-		if p.flags&FlagIgnoreCase != 0 {
+		if !folded && p.flags&FlagIgnoreCase != 0 {
 			n.set = foldClosure(n.set, p.unicode)
 		}
 		return n
@@ -1017,9 +1017,10 @@ func (p *parser) parseAtomEscape() *node {
 }
 
 // classEscape parses \d \D \s \S \w \W \p{...} \P{...} after the backslash.
-// It consumes nothing and reports false for any other escape and for a property of strings.
+// It consumes nothing and reports ok=false for any other escape and for a property of strings.
+// folded reports whether set is already closed under case equivalence for the current flags.
 // The set is nil when the parser only validates.
-func (p *parser) classEscape() (charSet, bool) {
+func (p *parser) classEscape() (set charSet, folded, ok bool) {
 	c := p.peek()
 	var s charSet
 	switch c {
@@ -1031,7 +1032,7 @@ func (p *parser) classEscape() (charSet, bool) {
 		s = wordSet
 	case 'p', 'P':
 		if !p.unicode {
-			return nil, false
+			return nil, false, false
 		}
 		save := p.pos
 		p.pos++
@@ -1040,7 +1041,7 @@ func (p *parser) classEscape() (charSet, bool) {
 		if !ok {
 			if c == 'p' && p.unicodeSets && value == "" && isStringProperty(name) {
 				p.pos = save
-				return nil, false
+				return nil, false, false
 			}
 			if c == 'P' && p.unicodeSets && value == "" && isStringProperty(name) {
 				p.fail("negated property of strings")
@@ -1048,32 +1049,31 @@ func (p *parser) classEscape() (charSet, bool) {
 			p.fail("invalid property name")
 		}
 		if p.validateOnly {
-			return nil, true
+			return nil, false, true
 		}
 		if c == 'P' {
 			if p.unicodeSets && p.flags&FlagIgnoreCase != 0 {
+				p.step(len(set) + 1)
 				set = foldClosure(set, true)
+				return set.complement(maxRune), true, true
 			}
 			set = set.complement(maxRune)
 		}
-		return set, true
+		return set, false, true
 	default:
-		return nil, false
+		return nil, false, false
 	}
 	p.pos++
 	if p.validateOnly {
-		return nil, true
+		return nil, false, true
 	}
 	if (c == 'w' || c == 'W') && p.unicode && p.flags&FlagIgnoreCase != 0 {
-		s = s.union(charSet{0x17F, 0x17F, 0x212A, 0x212A})
+		s = wordSetUnicodeFold
 	}
 	if c >= 'A' && c <= 'Z' {
-		if p.flags&FlagIgnoreCase != 0 {
-			s = foldClosure(s, p.unicode)
-		}
 		s = s.complement(p.top())
 	}
-	return s, true
+	return s, true, true
 }
 
 // propertyExpression parses {Name} or {Name=Value} after \p.
@@ -1225,6 +1225,7 @@ func (p *parser) parseClass() *node {
 		return p.classValueNode(v)
 	}
 	var set charSet
+	allFolded := true
 	for {
 		p.step(1)
 		if p.eof() {
@@ -1242,6 +1243,7 @@ func (p *parser) parseClass() *node {
 				if p.unicode {
 					p.fail("invalid character class")
 				}
+				allFolded = false
 				set = p.addClassAtom(set, a)
 				set = p.addClassAtom(set, classAtomValue{c: '-'})
 				set = p.addClassAtom(set, b)
@@ -1250,8 +1252,12 @@ func (p *parser) parseClass() *node {
 			if a.c > b.c {
 				p.fail("range out of order in character class")
 			}
+			allFolded = false
 			set = p.addClassRange(set, a.c, b.c)
 			continue
+		}
+		if !a.isClass || !a.folded {
+			allFolded = false
 		}
 		set = p.addClassAtom(set, a)
 	}
@@ -1260,7 +1266,7 @@ func (p *parser) parseClass() *node {
 	}
 	p.step(len(set) + 1)
 	set = set.normalize()
-	if p.flags&FlagIgnoreCase != 0 {
+	if !allFolded && p.flags&FlagIgnoreCase != 0 {
 		p.step(len(set) + 1)
 		set = foldClosure(set, p.unicode)
 	}
@@ -1274,6 +1280,9 @@ func (p *parser) parseClass() *node {
 type classAtomValue struct {
 	// isClass reports whether the atom is a class escape such as \d.
 	isClass bool
+
+	// folded reports whether set is already closed under case equivalence for the current flags.
+	folded bool
 
 	// set is the set of a class escape. It is nil when the parser only validates.
 	set charSet
@@ -1335,9 +1344,10 @@ func (p *parser) classAtom() classAtomValue {
 	case e == 'B' && p.unicode:
 		p.fail("invalid class escape")
 	}
-	if s, ok := p.classEscape(); ok {
+	if s, folded, ok := p.classEscape(); ok {
 		return classAtomValue{
 			isClass: true,
+			folded:  folded,
 			set:     s,
 		}
 	}
@@ -1586,8 +1596,8 @@ func (p *parser) classSetOperand() classValue {
 				return p.foldValue(v)
 			}
 		}
-		if s, ok := p.classEscape(); ok {
-			if p.fold() && !p.validateOnly {
+		if s, folded, ok := p.classEscape(); ok {
+			if !folded && p.fold() && !p.validateOnly {
 				p.step(len(s) + 1)
 				s = foldClosure(s, true)
 			}

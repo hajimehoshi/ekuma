@@ -191,3 +191,24 @@ func BenchmarkCompileUnicodePropertyClass(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkCompileComplementedCaseFold(b *testing.B) {
+	for _, tc := range []struct {
+		name    string
+		pattern wtf8.String
+		flags   regexp.Flags
+	}{
+		{name: "atom_iu", pattern: `\D\S\W`, flags: regexp.FlagIgnoreCase | regexp.FlagUnicode},
+		{name: "class_vi", pattern: `[\D\S\W]`, flags: regexp.FlagIgnoreCase | regexp.FlagUnicodeSets},
+		{name: "prop_vi", pattern: `\P{Ll}`, flags: regexp.FlagIgnoreCase | regexp.FlagUnicodeSets},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := regexp.Compile(tc.pattern, tc.flags, nil); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

@@ -967,3 +967,71 @@ func TestFirstSetSkipsAfterAnyAndPolls(t *testing.T) {
 		t.Errorf("Compile(seq) polls = %d, want at least 4", p.n)
 	}
 }
+
+func TestClassEscapeCaseFold(t *testing.T) {
+	tests := []struct {
+		pattern wtf8.String
+		flags   wtf8.String
+		input   wtf8.String
+		want    []int
+	}{
+		// \D with /i.
+		{pattern: `^\D$`, flags: "i", input: "a", want: []int{0, 1}},
+		{pattern: `^\D$`, flags: "i", input: "ſ", want: []int{0, 1}},
+		{pattern: `^\D$`, flags: "i", input: "0", want: nil},
+		{pattern: `^\D$`, flags: "iu", input: "9", want: nil},
+		{pattern: `^\D$`, flags: "iu", input: "K", want: []int{0, 1}},
+		// \W with /iu vs /i.
+		{pattern: `^\W$`, flags: "iu", input: "a", want: nil},
+		{pattern: `^\W$`, flags: "iu", input: "A", want: nil},
+		{pattern: `^\W$`, flags: "iu", input: "_", want: nil},
+		{pattern: `^\W$`, flags: "iu", input: "ſ", want: nil},
+		{pattern: `^\W$`, flags: "iu", input: "K", want: nil},
+		{pattern: `^\W$`, flags: "iu", input: "-", want: []int{0, 1}},
+		{pattern: `^\W$`, flags: "i", input: "ſ", want: []int{0, 1}},
+		{pattern: `^\W$`, flags: "i", input: "K", want: []int{0, 1}},
+		{pattern: `^\W$`, flags: "i", input: "a", want: nil},
+		// \P{Ll} under /ui vs /vi vs [^\P{Ll}]/ui.
+		// U+0138 ('ĸ') is in Ll and has no simple case-folding partner outside Ll.
+		{pattern: `^\P{Ll}$`, flags: "ui", input: "a", want: []int{0, 1}},
+		{pattern: `^\P{Ll}$`, flags: "ui", input: "A", want: []int{0, 1}},
+		{pattern: `^\P{Ll}$`, flags: "ui", input: "0", want: []int{0, 1}},
+		{pattern: `^\P{Ll}$`, flags: "ui", input: "\u0138", want: nil},
+		{pattern: `^\P{Ll}$`, flags: "vi", input: "a", want: nil},
+		{pattern: `^\P{Ll}$`, flags: "vi", input: "A", want: nil},
+		{pattern: `^\P{Ll}$`, flags: "vi", input: "\u0138", want: nil},
+		{pattern: `^\P{Ll}$`, flags: "vi", input: "0", want: []int{0, 1}},
+		{pattern: `^[^\P{Ll}]$`, flags: "ui", input: "a", want: nil},
+		{pattern: `^[^\P{Ll}]$`, flags: "ui", input: "A", want: nil},
+		{pattern: `^[^\P{Ll}]$`, flags: "ui", input: "0", want: nil},
+		{pattern: `^[^\P{Ll}]$`, flags: "ui", input: "\u0138", want: []int{0, 1}},
+		{pattern: `^[\P{Ll}]$`, flags: "ui", input: "a", want: []int{0, 1}},
+		{pattern: `^[\P{Ll}]$`, flags: "vi", input: "a", want: nil},
+		{pattern: `^[\P{Ll}]$`, flags: "vi", input: "0", want: []int{0, 1}},
+		{pattern: `^[^\P{Ll}]$`, flags: "vi", input: "a", want: []int{0, 1}},
+		{pattern: `^[^\P{Ll}]$`, flags: "vi", input: "A", want: []int{0, 1}},
+		{pattern: `^[^\P{Ll}]$`, flags: "vi", input: "0", want: nil},
+		// [\D]/vi and combined complemented classes.
+		{pattern: `^[\D]$`, flags: "vi", input: "a", want: []int{0, 1}},
+		{pattern: `^[\D]$`, flags: "vi", input: "ſ", want: []int{0, 1}},
+		{pattern: `^[\D]$`, flags: "vi", input: "0", want: nil},
+		{pattern: `^[\D\S\W]$`, flags: "vi", input: "0", want: []int{0, 1}},
+		{pattern: `^[\D\S\W]$`, flags: "iu", input: " ", want: []int{0, 1}},
+		{pattern: `^[^\W]$`, flags: "iu", input: "K", want: []int{0, 1}},
+		{pattern: `^[^\W]$`, flags: "iu", input: "-", want: nil},
+		// Modifiers toggling IgnoreCase locally.
+		{pattern: `^(?-i:\W)$`, flags: "iu", input: "K", want: []int{0, 1}},
+		{pattern: `^(?i:\W)$`, flags: "u", input: "K", want: nil},
+		{pattern: `^(?-i:\P{Ll})$`, flags: "vi", input: "A", want: []int{0, 1}},
+		{pattern: `^(?-i:\P{Ll})$`, flags: "vi", input: "a", want: nil},
+		{pattern: `^(?i:\P{Ll})$`, flags: "v", input: "A", want: nil},
+	}
+	var m regexp.Matcher
+	for _, tc := range tests {
+		re := mustCompile(t, tc.pattern, tc.flags)
+		got := re.Match(&m, tc.input, 0, nil)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("/%s/%s on %q: got %v, want %v", tc.pattern, tc.flags, tc.input, got, tc.want)
+		}
+	}
+}
