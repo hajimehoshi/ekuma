@@ -4,8 +4,10 @@
 package bytecode
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // The errors that [Func.Validate] reports in a [ValidationError].
@@ -486,13 +488,95 @@ func (v *validator) handlers() error {
 		case h.Scopes < 0:
 			return v.errorf(-1, ErrHandler, "handler %d keeps %d scopes", i, h.Scopes)
 		}
-		// The first handler that covers an instruction catches its exceptions, so an inner
-		// handler comes before the handlers around it.
-		for j, g := range f.Handlers[:i] {
-			if g.Start < h.End && h.Start < g.End && (g.Start < h.Start || g.End > h.End) {
-				return v.errorf(-1, ErrHandler, "handler %d covers %d to %d, which overlaps handler %d from %d to %d without being in it", j, g.Start, g.End, i, h.Start, h.End)
+	}
+	n := len(f.Handlers)
+	if n <= 1 {
+		return nil
+	}
+	// The first handler that covers an instruction catches its exceptions, so an inner
+	// handler comes before the handlers around it. Sort outermost-first (Start ascending,
+	// End descending, index descending) and check nesting with an active stack.
+	type stackEntry struct {
+		idx          int32
+		strictParent int32 // stack index of nearest ancestor with Start < h.Start, or -1
+	}
+	var orderBuf [16]int32
+	var order []int32
+	if n <= len(orderBuf) {
+		order = orderBuf[:n]
+	} else {
+		order = make([]int32, n)
+	}
+	for i := range order {
+		order[i] = int32(i)
+	}
+	slices.SortFunc(order, func(a, b int32) int {
+		ha, hb := f.Handlers[a], f.Handlers[b]
+		if c := cmp.Compare(ha.Start, hb.Start); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(hb.End, ha.End); c != 0 {
+			return c
+		}
+		return cmp.Compare(b, a)
+	})
+	overlapErr := func(a, b int32) error {
+		if a > b {
+			a, b = b, a
+		}
+		ga, hb := f.Handlers[a], f.Handlers[b]
+		return v.errorf(-1, ErrHandler, "handler %d covers %d to %d, which overlaps handler %d from %d to %d without being in it", a, ga.Start, ga.End, b, hb.Start, hb.End)
+	}
+	var stackBuf [16]stackEntry
+	var stack []stackEntry
+	if n <= len(stackBuf) {
+		stack = stackBuf[:0]
+	} else {
+		stack = make([]stackEntry, 0, n)
+	}
+	for _, idx := range order {
+		h := f.Handlers[idx]
+		for len(stack) > 0 && f.Handlers[stack[len(stack)-1].idx].End <= h.Start {
+			stack = stack[:len(stack)-1]
+		}
+		if h.Start == h.End {
+			// An empty handler [x, x) overlaps [s, e) iff s < x < e.
+			if len(stack) > 0 {
+				top := stack[len(stack)-1]
+				p := top.idx
+				if f.Handlers[p].Start == h.Start {
+					if top.strictParent < 0 {
+						p = -1
+					} else {
+						p = stack[top.strictParent].idx
+					}
+				}
+				if p >= 0 && p < idx {
+					return overlapErr(p, idx)
+				}
+			}
+			continue
+		}
+		strictParent := int32(-1)
+		if len(stack) > 0 {
+			top := stack[len(stack)-1]
+			topH := f.Handlers[top.idx]
+			if h.End > topH.End {
+				return overlapErr(top.idx, idx)
+			}
+			if (topH.Start < h.Start || topH.End > h.End) && top.idx < idx {
+				return overlapErr(top.idx, idx)
+			}
+			if topH.Start < h.Start {
+				strictParent = int32(len(stack) - 1)
+			} else {
+				strictParent = top.strictParent
 			}
 		}
+		stack = append(stack, stackEntry{
+			idx:          idx,
+			strictParent: strictParent,
+		})
 	}
 	return nil
 }

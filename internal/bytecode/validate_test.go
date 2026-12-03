@@ -5,6 +5,7 @@ package bytecode_test
 
 import (
 	"errors"
+	"math/rand/v2"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
@@ -402,5 +403,99 @@ func TestValidate(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func BenchmarkValidateManyHandlers(b *testing.B) {
+	const n = 500
+	code := make([]bytecode.Instr, 2*n+1)
+	for i := range 2 * n {
+		code[i] = bytecode.Instr{Op: bytecode.OpLoadUndef, A: 0}
+	}
+	code[2*n] = bytecode.Instr{Op: bytecode.OpReturnUndef}
+	handlers := make([]bytecode.Handler, n)
+	for i := range n {
+		handlers[i] = bytecode.Handler{
+			Start:  int32(n - 1 - i),
+			End:    int32(n + i),
+			Target: int32(2 * n),
+			Reg:    0,
+		}
+	}
+	f := &bytecode.Func{
+		Name:     "manyHandlers",
+		File:     "bench.js",
+		NumRegs:  1,
+		Code:     code,
+		Handlers: handlers,
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := f.Validate(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestValidateHandlerNestingEquivalence(t *testing.T) {
+	refInvalid := func(hs []bytecode.Handler) bool {
+		for i, h := range hs {
+			for _, g := range hs[:i] {
+				if g.Start < h.End && h.Start < g.End && (g.Start < h.Start || g.End > h.End) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	const codeLen = 12
+	code := make([]bytecode.Instr, codeLen+1)
+	for i := range codeLen {
+		code[i] = bytecode.Instr{Op: bytecode.OpLoadUndef, A: 0}
+	}
+	code[codeLen] = bytecode.Instr{Op: bytecode.OpReturnUndef}
+
+	// Deterministic tricky cases including empty handlers and identical spans.
+	tricky := [][]bytecode.Handler{
+		{{Start: 5, End: 5}, {Start: 0, End: 10}},
+		{{Start: 0, End: 10}, {Start: 5, End: 5}},
+		{{Start: 0, End: 10}, {Start: 0, End: 0}},
+		{{Start: 0, End: 10}, {Start: 10, End: 10}},
+		{{Start: 5, End: 10}, {Start: 0, End: 12}, {Start: 5, End: 5}},
+		{{Start: 5, End: 5}, {Start: 5, End: 10}, {Start: 0, End: 12}},
+		{{Start: 2, End: 8}, {Start: 2, End: 8}},
+		{{Start: 2, End: 8}, {Start: 4, End: 10}},
+		{{Start: 4, End: 10}, {Start: 2, End: 8}},
+	}
+	check := func(hs []bytecode.Handler) {
+		for i := range hs {
+			hs[i].Target = codeLen
+		}
+		f := &bytecode.Func{Name: "f", File: "t.js", NumRegs: 1, Code: code, Handlers: hs}
+		err := f.Validate()
+		wantErr := refInvalid(hs)
+		if (err != nil) != wantErr {
+			t.Fatalf("handlers=%v: Validate err=%v, wantErr=%t", hs, err, wantErr)
+		}
+		if err != nil && !errors.Is(err, bytecode.ErrHandler) {
+			t.Fatalf("handlers=%v: got %v, want ErrHandler", hs, err)
+		}
+	}
+	for _, hs := range tricky {
+		check(hs)
+	}
+	rng := rand.New(rand.NewPCG(1, 2))
+	for range 2000 {
+		n := rng.IntN(8)
+		hs := make([]bytecode.Handler, n)
+		for i := range n {
+			a := int32(rng.IntN(codeLen + 1))
+			b := int32(rng.IntN(codeLen + 1))
+			if a > b {
+				a, b = b, a
+			}
+			hs[i] = bytecode.Handler{Start: a, End: b}
+		}
+		check(hs)
 	}
 }
