@@ -4,10 +4,13 @@
 package json_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/json"
+	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -46,7 +49,7 @@ func TestScanString(t *testing.T) {
 	}
 	var b wtf8.Buffer
 	for _, tt := range tests {
-		got, end, ok := json.ScanString(tt.text, 0, &b)
+		got, end, ok := json.ScanString(tt.text, 0, &b, nil)
 		if !ok || end != len(tt.text) || got != tt.want {
 			t.Errorf("%s: got %q, %d, %v, want %q, %d, true", tt.name, got, end, ok, tt.want, len(tt.text))
 		}
@@ -150,6 +153,61 @@ func TestScanNumberHighPrecision(t *testing.T) {
 		got, end, ok := json.ScanNumber(tc.s, 0, nil)
 		if !ok || end != len(tc.s) || got != tc.want {
 			t.Errorf("ScanNumber(%q) = (%v, %d, %v), want (%v, %d, true)", tc.s, got, end, ok, tc.want, len(tc.s))
+		}
+	}
+}
+
+func TestValidPolls(t *testing.T) {
+	cases := []struct {
+		name string
+		text wtf8.String
+	}{
+		{"whitespace", wtf8.String(strings.Repeat(" ", 1<<17) + "0")},
+		{"string", wtf8.String(`"` + strings.Repeat("a", 1<<17) + `"`)},
+		{"escaped_string", wtf8.String(`"` + strings.Repeat(`\u0041`, 1<<15) + `"`)},
+		{"nesting", wtf8.String(strings.Repeat("[", 2048) + "0" + strings.Repeat("]", 2048))},
+	}
+	for _, tc := range cases {
+		polls := 0
+		if _, ok := json.Valid(tc.text, func() { polls++ }); !ok {
+			t.Errorf("%s: Valid returned false", tc.name)
+		}
+		if polls == 0 {
+			t.Errorf("%s: Valid did not call poll", tc.name)
+		}
+	}
+}
+
+func TestParsePolls(t *testing.T) {
+	cases := []struct {
+		name string
+		text wtf8.String
+	}{
+		{"whitespace", wtf8.String(strings.Repeat(" ", 1<<17) + "0")},
+		{"plain_string", wtf8.String(`"` + strings.Repeat("a", 1<<17) + `"`)},
+		{"escaped_string", wtf8.String(`"` + strings.Repeat(`\u0041`, 1<<15) + `"`)},
+		{"nesting", wtf8.String(strings.Repeat("[", 2048) + "0" + strings.Repeat("]", 2048))},
+	}
+	sentinel := errors.New("interrupted")
+	for _, tc := range cases {
+		cx, host := engine.NewExecutionContext(nil)
+		host.Interrupt(sentinel)
+		var p json.Parser
+		interrupted := false
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if sig, ok := r.(*storage.InterruptSignal); ok && sig.Cause == sentinel {
+						interrupted = true
+						return
+					}
+					panic(r)
+				}
+			}()
+			p.Parse(cx, tc.text)
+		}()
+		if !interrupted {
+			t.Errorf("%s: Parser.Parse did not poll", tc.name)
 		}
 	}
 }

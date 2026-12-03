@@ -150,12 +150,12 @@ func (p *Parser) fail() {
 }
 
 func (p *Parser) skipSpace() {
-	p.pos = SkipSpace(p.src, p.pos)
+	p.pos = SkipSpace(p.src, p.pos, p.cx.Poll)
 }
 
 // parseString parses a string, whose opening quote is at the current position, and returns its contents.
 func (p *Parser) parseString() wtf8.String {
-	str, end, ok := ScanString(p.src, p.pos, &p.buf)
+	str, end, ok := ScanString(p.src, p.pos, &p.buf, p.cx.Poll)
 	p.pos = end
 	if !ok {
 		p.fail()
@@ -218,6 +218,10 @@ func (p *Parser) parseText(withRecords bool) (storage.Value, *Record) {
 				base:    len(p.vals),
 				keyBase: len(p.keys),
 			})
+			p.ticks++
+			if p.ticks&0x3ff == 0 {
+				cx.Poll()
+			}
 			if !array {
 				p.skipSpace()
 				p.parseKey()

@@ -190,7 +190,11 @@ const quoteChunk = 1 << 20
 // appendQuote is [AppendQuote] to the output.
 func (w *writer) appendQuote(s wtf8.String) {
 	if len(s) <= quoteChunk {
+		if len(w.buf)+len(s)+2 > storage.MaxStringLength {
+			w.cx.ThrowRangeError("invalid string length")
+		}
 		w.buf = AppendQuote(w.buf, s)
+		w.checkLength()
 		return
 	}
 	w.buf = append(w.buf, '"')
@@ -206,6 +210,7 @@ func (w *writer) appendQuote(s wtf8.String) {
 		w.checkLength()
 	}
 	w.buf = append(w.buf, '"')
+	w.checkLength()
 }
 
 // serialize implements SerializeJSONProperty for the value of the property key of holder,
@@ -225,7 +230,11 @@ func (w *writer) serialize(holder *storage.Object, key storage.PropKey, value st
 		o := value.Object()
 		switch {
 		case o.IsRawJSON():
-			w.buf = append(w.buf, cx.ToString(cx.Get(o, storage.NamedKey(cx.Intern("rawJSON"))))...)
+			raw := cx.ToString(cx.Get(o, storage.NamedKey(cx.Intern("rawJSON"))))
+			if len(w.buf)+len(raw) > storage.MaxStringLength {
+				cx.ThrowRangeError("invalid string length")
+			}
+			w.buf = append(w.buf, raw...)
 			return true
 		case isClass(storage.ThisNumberValue(value)):
 			value = storage.Number(cx.ToNumber(value))
@@ -370,7 +379,7 @@ func (w *writer) serializeObject(o *storage.Object) {
 		if w.gap != "" {
 			w.newline(depth)
 		}
-		w.buf = AppendQuote(w.buf, cx.KeyString(k))
+		w.appendQuote(cx.KeyString(k))
 		w.buf = append(w.buf, ':')
 		if w.gap != "" {
 			w.buf = append(w.buf, ' ')
