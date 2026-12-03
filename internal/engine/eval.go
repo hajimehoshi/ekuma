@@ -26,8 +26,9 @@ type evalKey struct {
 	script *scriptOrModule
 }
 
-// evalCache holds the compiled code of direct evals. The code of a call site depends only on
-// the source text, because the site fixes the scope that the code sees.
+// evalCache holds the compiled code of direct and indirect evals. The code depends only on its
+// evalKey, because the call site of a direct eval fixes the scope that the code sees, and the
+// code of an indirect eval sees the global scope.
 type evalCache struct {
 	codes map[evalKey]*storage.FuncProto
 
