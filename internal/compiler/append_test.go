@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
+	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -571,5 +573,99 @@ func TestAppendNestedMentionsCache(t *testing.T) {
 				t.Errorf("OpConcatK: got %d, want %d", got, tc.concats)
 			}
 		})
+	}
+}
+
+func TestAppendBindingOperand(t *testing.T) {
+	testCases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "indexed store of compound append",
+			src:  `function f(n) { let s = "", out = []; for (let i = 0; i < n; i++) { out[i] = (s += "a"); } return out; }`,
+		},
+		{
+			name: "indexed store of addition append",
+			src:  `function f(n) { let s = "", out = []; for (let i = 0; i < n; i++) { out[i] = (s = s + "a"); } return out; }`,
+		},
+		{
+			name: "array literal element",
+			src:  `function f(n) { let s = "", out = []; for (let i = 0; i < n; i++) { out[i] = [s += "a"]; } return out; }`,
+		},
+		{
+			name: "return in loop",
+			src:  `function f(n) { let s = ""; for (let i = 0; i < n; i++) { if (i === n - 1) return (s += "a"); s += "a"; } return s; }`,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := compileF(t, tc.src)
+			var appends, sealedAppends int
+			for pc, in := range f.Code {
+				if in.Op == bytecode.OpAppendK {
+					appends++
+					if pc+1 < len(f.Code) && f.Code[pc+1].Op == bytecode.OpSeal && f.Code[pc+1].A == in.A {
+						sealedAppends++
+					}
+				}
+			}
+			if appends == 0 {
+				var b strings.Builder
+				f.Disassemble(&b)
+				t.Fatalf("expected OpAppendK, got none:\n%s", b.String())
+			}
+			if sealedAppends == 0 {
+				var b strings.Builder
+				f.Disassemble(&b)
+				t.Errorf("expected OpAppendK followed by OpSeal on the same register:\n%s", b.String())
+			}
+			if got := countOps(f, bytecode.OpConcatK); got != 0 {
+				var b strings.Builder
+				f.Disassemble(&b)
+				t.Errorf("OpConcatK instructions: got %d, want 0\n%s", got, b.String())
+			}
+		})
+	}
+
+	// Verify runtime correctness: elements stored in out keep their snapshot values
+	// even after subsequent iterations continue appending to s.
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	const script = `
+		function build(n) {
+			let s = "", out = [];
+			for (let i = 0; i < n; i++) {
+				out[i] = (s += "a");
+			}
+			return out;
+		}
+		function buildAdd(n) {
+			let s = "", out = [];
+			for (let i = 0; i < n; i++) {
+				out[i] = (s = s + "b");
+			}
+			return out;
+		}
+		function check(arr, ch) {
+			for (let i = 0; i < arr.length; i++) {
+				if (arr[i] !== ch.repeat(i + 1)) {
+					return "mismatch at " + i + ": got " + arr[i];
+				}
+			}
+			return "ok";
+		}
+		check(build(200), "a") + ":" + check(buildAdd(200), "b");
+	`
+	s, err := cx.ParseScript("append_binding_operand.js", wtf8.String(script))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := s.ScriptEvaluation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(cx.ToString(v)); got != "ok:ok" {
+		t.Errorf("runtime check = %q, want %q", got, "ok:ok")
 	}
 }

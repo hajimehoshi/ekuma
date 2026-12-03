@@ -189,9 +189,10 @@ func (f *fn) bindingOperand(e ast.Expr) (reg int32, name string) {
 		return f.readReg(e.Name), e.Name
 	case *ast.AssignExpr:
 		if id, ok := e.Target.(*ast.Identifier); ok {
-			if r := f.assignableReg(id.Name); r >= 0 {
+			if lb := f.assignableLocal(id.Name); lb != nil {
 				f.assign(e, -1)
-				return r, id.Name
+				f.seal(lb)
+				return lb.reg, id.Name
 			}
 		}
 	case *ast.UpdateExpr:
