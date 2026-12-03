@@ -108,8 +108,11 @@ func temporalNative(f engine.NativeFunc) engine.NativeFunc {
 	}
 }
 
-// get returns the property name of o.
+// get returns the property name of o, or undefined when o is nil.
 func get(cx *engine.ExecutionContext, o *storage.Object, name string) storage.Value {
+	if o == nil {
+		return storage.Undefined
+	}
 	return cx.Get(o, storage.NamedKey(cx.Intern(wtf8.String(name))))
 }
 
@@ -148,10 +151,10 @@ func toIntegerIfIntegral(cx *engine.ExecutionContext, v storage.Value, what stri
 	return n + 0
 }
 
-// getOptionsObject implements GetOptionsObject.
+// getOptionsObject implements GetOptionsObject, returning nil when v is undefined.
 func getOptionsObject(cx *engine.ExecutionContext, v storage.Value) *storage.Object {
 	if v.IsUndefined() {
-		return cx.NewObject(nil)
+		return nil
 	}
 	if v.IsObject() {
 		return v.Object()
@@ -645,8 +648,11 @@ func incompatible(cx *engine.ExecutionContext, what string, this storage.Value) 
 // bigIntToEpochNs returns the BigInt v as epoch nanoseconds, or throws a RangeError when they
 // are not valid.
 func bigIntToEpochNs(cx *engine.ExecutionContext, v storage.Value) temporal.Int128 {
-	b := cx.ToBigInt(v).BigInt()
-	ns, ok := temporal.Int128FromBig(b)
+	bv := cx.ToBigInt(v)
+	if i, ok := bv.BigInt64(); ok {
+		return temporal.I128(i)
+	}
+	ns, ok := temporal.Int128FromBig(bv.BigInt())
 	if !ok || !temporal.IsValidEpochNanoseconds(ns) {
 		cx.ThrowRangeError("epoch nanoseconds are out of range")
 	}
@@ -655,6 +661,9 @@ func bigIntToEpochNs(cx *engine.ExecutionContext, v storage.Value) temporal.Int1
 
 // epochNsValue returns ns as a BigInt.
 func epochNsValue(cx *engine.ExecutionContext, ns temporal.Int128) storage.Value {
+	if i, ok := ns.Int64(); ok {
+		return storage.BigIntFromInt64(i)
+	}
 	return storage.NewBigInt(ns.Big())
 }
 

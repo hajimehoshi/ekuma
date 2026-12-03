@@ -97,3 +97,110 @@ func TestTemporalPrepareCalendarFieldsOrder(t *testing.T) {
 		t.Errorf("field order:\ngot  %q\nwant %q", got, want)
 	}
 }
+
+func BenchmarkTemporalAllocOptimizations(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		setup string
+		src   string
+	}{
+		{
+			name:  "InstantEpochNsRoundTrip",
+			setup: `var inst = Temporal.Instant.fromEpochNanoseconds(1700000000123456789n);`,
+			src:   `Temporal.Instant.fromEpochNanoseconds(inst.epochNanoseconds)`,
+		},
+		{
+			name:  "DurationTotal",
+			setup: `var dur = Temporal.Duration.from({hours: 2, minutes: 30, seconds: 45});`,
+			src:   `dur.total("hours")`,
+		},
+		{
+			name:  "PlainDateFrom",
+			setup: `var pdBag = {year: 2025, month: 6, day: 15};`,
+			src:   `Temporal.PlainDate.from(pdBag)`,
+		},
+		{
+			name:  "InstantToString",
+			setup: `var inst = Temporal.Instant.fromEpochNanoseconds(1700000000123456789n);`,
+			src:   `inst.toString()`,
+		},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			if tc.setup != "" {
+				setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup))
+				if err != nil {
+					b.Fatal(err)
+				}
+				if _, _, err := setup.ScriptEvaluation(); err != nil {
+					b.Fatal(err)
+				}
+			}
+			fnScript, err := cx.ParseScript("bench.js", wtf8.String(`(function() { return `+tc.src+`; })`))
+			if err != nil {
+				b.Fatal(err)
+			}
+			fnVal, _, err := fnScript.ScriptEvaluation()
+			if err != nil {
+				b.Fatal(err)
+			}
+			fnObj := fnVal.Object()
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = cx.Call(fnObj, storage.Undefined)
+			}
+		})
+	}
+}
+
+func TestTemporalEpochNanosecondsBoundaries(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	s, err := cx.ParseScript("epoch_ns.js", wtf8.String(`
+		const cases = [
+			0n,
+			1n,
+			-1n,
+			1700000000123456789n,
+			-(1n << 63n),
+			(1n << 63n) - 1n,
+			1n << 63n,
+			-(1n << 63n) - 1n,
+			8640000000000000000000n,
+			-8640000000000000000000n,
+		];
+		for (const ns of cases) {
+			const i1 = new Temporal.Instant(ns);
+			if (i1.epochNanoseconds !== ns) {
+				throw new Error("new Instant mismatch for " + ns + ": " + i1.epochNanoseconds);
+			}
+			const i2 = Temporal.Instant.fromEpochNanoseconds(ns);
+			if (i2.epochNanoseconds !== ns) {
+				throw new Error("fromEpochNanoseconds mismatch for " + ns + ": " + i2.epochNanoseconds);
+			}
+		}
+		for (const bad of [8640000000000000000001n, -8640000000000000000001n, 1n << 128n]) {
+			let threw = false;
+			try {
+				Temporal.Instant.fromEpochNanoseconds(bad);
+			} catch (e) {
+				threw = e instanceof RangeError;
+			}
+			if (!threw) {
+				throw new Error("expected RangeError for " + bad);
+			}
+		}
+		"ok";
+	`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := s.ScriptEvaluation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(v.Str()); got != "ok" {
+		t.Fatalf("got %q, want ok", got)
+	}
+}
