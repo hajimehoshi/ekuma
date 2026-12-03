@@ -205,6 +205,7 @@ no unexpected failures. See the [ICU coverage inventory](internal/icutest/upstre
   `includes` and `join` methods of `Iterator.prototype`
 - These proposals, which have not reached Stage 4 and are not yet standard, are always enabled:
   - `import defer`
+  - `import source`, `import.source()` and `%AbstractModuleSource%` (Source Phase Imports)
   - `Promise.allKeyed` and `Promise.allSettledKeyed` (Await Dictionary)
   - The `immutable` getter and the `sliceToImmutable` and `transferToImmutable` methods of
     `ArrayBuffer.prototype` (Immutable ArrayBuffer)
