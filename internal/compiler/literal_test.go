@@ -216,3 +216,20 @@ func TestConstantPoolZeroDedup(t *testing.T) {
 		})
 	}
 }
+
+func TestLongStringChainBoundsRegs(t *testing.T) {
+	var src strings.Builder
+	src.WriteString(`function f(x) { return "a"`)
+	for i := range 500 {
+		if i%2 == 0 {
+			src.WriteString(` + x`)
+		} else {
+			src.WriteString(` + "b"`)
+		}
+	}
+	src.WriteString(`; }`)
+	f := compileF(t, src.String())
+	if f.NumRegs > 80 {
+		t.Errorf("NumRegs = %d, want <= 80 for a 500-part string chain", f.NumRegs)
+	}
+}

@@ -511,8 +511,12 @@ func (f *fn) markMulAdd(mark, left, right int32) {
 	}
 }
 
+// maxConcatParts caps the consecutive registers held live for one OpConcat in a string chain.
+const maxConcatParts = 64
+
 // stringChain compiles a chain of at least two additions whose leftmost operand is a string
-// literal, such as "a" + x + "b", as one concatenation, and reports whether n is such a chain.
+// literal, such as "a" + x + "b", as one or more concatenations, and reports whether n is such a
+// chain.
 func (f *fn) stringChain(n *ast.BinaryExpr, dst int32) bool {
 	adds := 0
 	var hasExpr bool
@@ -522,6 +526,7 @@ func (f *fn) stringChain(n *ast.BinaryExpr, dst int32) bool {
 		if !ok || b.Op != ast.OpAdd {
 			break
 		}
+		f.c.step()
 		if _, ok := b.Right.(*ast.StringLit); !ok {
 			hasExpr = true
 		}
@@ -531,18 +536,55 @@ func (f *fn) stringChain(n *ast.BinaryExpr, dst int32) bool {
 	if _, ok := e.(*ast.StringLit); !ok || adds < 2 {
 		return false
 	}
+	parts := make([]ast.Expr, adds+1)
+	cur := ast.Expr(n)
+	for i := adds; i > 0; i-- {
+		b := cur.(*ast.BinaryExpr)
+		parts[i] = b.Right
+		cur = b.Left
+	}
+	parts[0] = cur
+
 	mark := f.top
 	defer f.free(mark)
 	// Every intermediate sum is a string, so each other operand is converted as an addition to
 	// a string converts it, right after it is evaluated. The parts go into consecutive
-	// registers and are concatenated at once.
+	// registers and are concatenated in bounded chunks.
 	var empty int32
 	if hasExpr {
 		empty = f.newReg()
 		f.emit(bytecode.OpLoadK, empty, f.constStr(""), 0)
 	}
 	first := f.top
-	f.stringChainParts(n, empty)
+	flush := func() {
+		if f.top-first >= maxConcatParts {
+			f.emit(bytecode.OpConcat, first, first, f.top-first)
+			f.free(first + 1)
+		}
+	}
+	for _, p := range parts {
+		if s, ok := p.(*ast.StringLit); ok {
+			if s.Value != "" {
+				flush()
+				f.emit(bytecode.OpLoadK, f.newReg(), f.constStr(s.Value), 0)
+			}
+			continue
+		}
+		flush()
+		t := f.newReg()
+		r := int32(-1)
+		switch p := p.(type) {
+		case *ast.Identifier:
+			r = f.readReg(p.Name)
+		case *ast.ThisExpr:
+			r = f.localReg("this")
+		}
+		if r < 0 {
+			f.expr(p, t)
+			r = t
+		}
+		f.emit(bytecode.OpAdd, t, empty, r)
+	}
 	switch f.top - first {
 	case 0:
 		f.emit(bytecode.OpLoadK, dst, f.constStr(""), 0)
@@ -552,34 +594,6 @@ func (f *fn) stringChain(n *ast.BinaryExpr, dst int32) bool {
 		f.emit(bytecode.OpConcat, dst, first, f.top-first)
 	}
 	return true
-}
-
-// stringChainParts puts the operands of the string chain e into consecutive registers from
-// f.top on, leaving out empty literals. empty holds the empty string.
-func (f *fn) stringChainParts(e ast.Expr, empty int32) {
-	if b, ok := e.(*ast.BinaryExpr); ok && b.Op == ast.OpAdd {
-		f.stringChainParts(b.Left, empty)
-		e = b.Right
-	}
-	if s, ok := e.(*ast.StringLit); ok {
-		if s.Value != "" {
-			f.emit(bytecode.OpLoadK, f.newReg(), f.constStr(s.Value), 0)
-		}
-		return
-	}
-	t := f.newReg()
-	r := int32(-1)
-	switch e := e.(type) {
-	case *ast.Identifier:
-		r = f.readReg(e.Name)
-	case *ast.ThisExpr:
-		r = f.localReg("this")
-	}
-	if r < 0 {
-		f.expr(e, t)
-		r = t
-	}
-	f.emit(bytecode.OpAdd, t, empty, r)
 }
 
 func (f *fn) logical(n *ast.LogicalExpr, dst int32) {
