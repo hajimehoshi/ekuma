@@ -127,10 +127,14 @@ func toTemporalDateTime(cx *engine.ExecutionContext, item, options storage.Value
 			}
 		case *plainDateSlots:
 			getOverflowOption(cx, getOptionsObject(cx, options))
+			dt := temporal.ISODateTime{
+				Date: s.date,
+			}
+			if !temporal.ISODateTimeWithinLimits(dt) {
+				cx.ThrowRangeError("date-time is out of range")
+			}
 			return plainDateTimeSlots{
-				dt: temporal.ISODateTime{
-					Date: s.date,
-				},
+				dt:  dt,
 				cal: s.cal,
 			}
 		}
