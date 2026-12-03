@@ -271,6 +271,7 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind FunctionKind, args []stor
 	if len(args) > 0 {
 		var sb []byte
 		for i, a := range args[:len(args)-1] {
+			cx.PollAt(int64(i))
 			if i > 0 {
 				sb = append(sb, ',')
 			}

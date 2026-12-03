@@ -436,6 +436,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	}
 	if overflowIdx == -1 {
 		for i, e := range elems {
+			r.PollAtIndex(int64(i))
 			m, ok := appendPart(e)
 			if !ok {
 				if m < 0 {
@@ -456,7 +457,8 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 		total += int64(len(first.O.Text()))
 		startIdx = 0
 	}
-	for _, e := range elems[startIdx:] {
+	for i, e := range elems[startIdx:] {
+		r.PollAtIndex(int64(i))
 		if !flatASCIIString(e) {
 			return Value{}, false
 		}
@@ -470,7 +472,8 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	if overflowIdx == -2 {
 		pos += copy(out[pos:], first.O.Text())
 	}
-	for _, e := range elems[startIdx:] {
+	for i, e := range elems[startIdx:] {
+		r.PollAtIndex(int64(i))
 		m := len(e.O.Text())
 		if m == 0 {
 			continue

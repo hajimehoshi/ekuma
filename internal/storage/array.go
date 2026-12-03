@@ -1038,7 +1038,7 @@ func (r *RealmPart) CopyElementRange(o *Object, start, end int64) (*Object, bool
 	if start < end {
 		elems = o.elems[start:end]
 	}
-	if containsHole(elems) || !r.ArrayCtorPlain(o) {
+	if !r.ArrayCtorPlain(o) || hasHolePolled(&r.Poller, elems) {
 		return nil, false
 	}
 	return r.NewArray(appendPolled(&r.Poller, nil, elems)), true

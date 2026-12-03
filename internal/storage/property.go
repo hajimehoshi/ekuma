@@ -378,6 +378,7 @@ func (dst *Object) TakeDataProperties(from *Object) bool {
 		dst.InitElems(buf[:ne:ne])
 		dst.shape = s
 		dst.replaceSlots(buf[ne : ne+ns : ne+ns])
+		dst.Pinned |= PinnedSlots | PinnedElems
 		return true
 	}
 	switch {
@@ -428,6 +429,7 @@ func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
 		buf = w.storage[:total]
 	default:
 		o = (&PropertyObject{}).Init()
+		o.Pinned = PinnedSlots | PinnedElems
 		buf = make([]Value, total)
 	}
 	o.Kind = KindObject

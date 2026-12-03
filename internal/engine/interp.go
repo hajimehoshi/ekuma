@@ -5927,7 +5927,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				}
 				if argc == 2 && f == ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] && callThis.O != nil && callThis.O == ag.active.realm.Intrinsics[storage.IntrinsicStringPrototypeConcat] {
 					arg0, arg1 := ag.stack[argBase], ag.stack[argBase+1]
-					if arg0.IsString() && arg1.IsObject() {
+					if arg0.IsString() && arg1.IsObject() && arg1.O.ElemCount() <= maxCallArgs {
 						if v, ok := ag.active.ConcatASCIIStringsFromArray(arg0, arg1.O); ok {
 							regs[ret] = v
 							if !fp.HeapRegs && (i.Op == bytecode.OpCall || i.Op == bytecode.OpCallUndef) {
