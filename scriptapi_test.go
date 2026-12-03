@@ -1216,3 +1216,37 @@ func TestBindScriptRealm(t *testing.T) {
 		t.Error("the script did not run in the realm that it is bound to")
 	}
 }
+
+func TestIteratorChunksWindowsUint32Size(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `
+		const sizes = [2 ** 31, 2 ** 32 - 1];
+		const out = [];
+		for (const sz of sizes) {
+			out.push(JSON.stringify([...[1, 2, 3].values().chunks(sz)]));
+			out.push(JSON.stringify([...[1, 2, 3].values().windows(sz)]));
+			out.push(JSON.stringify([...[1, 2, 3].values().windows(sz, "allow-partial")]));
+		}
+		for (const bad of [0, -1, 2 ** 32]) {
+			try {
+				[1].values().chunks(bad);
+				out.push("no-error");
+			} catch (e) {
+				out.push(e.name);
+			}
+		}
+		for (const bad of [1.5, NaN, Infinity]) {
+			try {
+				[1].values().windows(bad);
+				out.push("no-error");
+			} catch (e) {
+				out.push(e.name);
+			}
+		}
+		out.join("|");
+	`)
+	want := "[[1,2,3]]|[]|[[1,2,3]]|[[1,2,3]]|[]|[[1,2,3]]|RangeError|RangeError|RangeError|TypeError|TypeError|TypeError"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

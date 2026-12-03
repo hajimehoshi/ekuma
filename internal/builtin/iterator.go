@@ -631,7 +631,7 @@ func limitArg(cx *engine.ExecutionContext, it, limit storage.Value) float64 {
 }
 
 // sizeArg checks the size argument of chunks and windows, closing it when the argument is invalid.
-func sizeArg(cx *engine.ExecutionContext, it, size storage.Value) int {
+func sizeArg(cx *engine.ExecutionContext, it, size storage.Value) uint32 {
 	if !size.IsNumber() || size.Number() != math.Trunc(size.Number()) || math.IsInf(size.Number(), 0) {
 		closeAndThrowTypeError(cx, it, cx.DisplayString(size)+" must be an integer")
 	}
@@ -639,7 +639,7 @@ func sizeArg(cx *engine.ExecutionContext, it, size storage.Value) int {
 	if n < 1 || n > math.MaxUint32 {
 		closeAndThrowRangeError(cx, it, cx.DisplayString(size)+" must be between 1 and 2^32 - 1")
 	}
-	return int(n)
+	return uint32(n)
 }
 
 type mapHelper struct {
@@ -777,7 +777,7 @@ func (h *flatMapHelper) close(cx *engine.ExecutionContext) {
 // chunksHelper is the helper that chunks and windows return.
 type chunksHelper struct {
 	src     iterRecord
-	size    int
+	size    uint32
 	windows bool
 	// allowPartial is set for windows when undersized is "allow-partial".
 	allowPartial bool
@@ -794,27 +794,27 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (storage.Value, bool) {
 			h.src = iterRecord{}
 			buf := h.buf
 			h.buf = nil
-			if len(buf) == 0 || (h.windows && (!h.allowPartial || len(buf) == h.size)) {
+			if len(buf) == 0 || (h.windows && (!h.allowPartial || uint32(len(buf)) == h.size)) {
 				return storage.Undefined, false
 			}
 			return cx.NewArrayOf(buf), true
 		}
 		if !h.windows {
 			h.buf = append(h.buf, v)
-			if len(h.buf) == h.size {
+			if uint32(len(h.buf)) == h.size {
 				buf := h.buf
 				h.buf = nil
 				return cx.NewArrayOf(buf), true
 			}
 			continue
 		}
-		if len(h.buf) == h.size {
+		if uint32(len(h.buf)) == h.size {
 			copy(h.buf, h.buf[1:])
 			h.buf[len(h.buf)-1] = v
 		} else {
 			h.buf = append(h.buf, v)
 		}
-		if len(h.buf) == h.size {
+		if uint32(len(h.buf)) == h.size {
 			return cx.NewArrayOf(append([]storage.Value(nil), h.buf...)), true
 		}
 	}
