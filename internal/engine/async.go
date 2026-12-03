@@ -212,7 +212,7 @@ func (resumer *ExecutionContext) asyncGeneratorResume(g *generator, mode ResumeM
 		} else {
 			// AsyncGeneratorYield: the generator stays executing while it settles the request.
 			g.awaiting = true
-			resumer.asyncGeneratorCompleteStep(g, r, false, false)
+			executionContextOf(g.fp.Realm).asyncGeneratorCompleteStep(g, r, false, false)
 		}
 		if a.isEmpty() {
 			g.awaiting = false

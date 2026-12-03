@@ -166,7 +166,7 @@ func TestFrameRegisterBoundary(t *testing.T) {
 var executionContextUses = map[string]int{
 	"ExecutionContext.functionContext":      1,
 	"ExecutionContext.ResumeAsyncGenerator": 1,
-	"ExecutionContext.asyncGeneratorResume": 2,
+	"ExecutionContext.asyncGeneratorResume": 3,
 	"ExecutionContext.callNative":           1,
 	"ExecutionContext.callSlow":             1,
 	"ExecutionContext.contextOf":            1,
