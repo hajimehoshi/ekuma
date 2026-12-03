@@ -265,20 +265,23 @@ func fromHexRun(s wtf8.String, stop, maxLength int, r *decodeResult) {
 	}
 }
 
-// optionsObject implements GetOptionsObject.
-func optionsObject(cx *engine.ExecutionContext, options storage.Value) storage.Value {
+// optionsObject implements GetOptionsObject, returning nil when options is undefined.
+func optionsObject(cx *engine.ExecutionContext, options storage.Value) *storage.Object {
 	if options.IsUndefined() {
-		return storage.ObjectValue(cx.NewObject(nil))
+		return nil
 	}
 	if !options.IsObject() {
 		cx.ThrowTypeError("options must be an object")
 	}
-	return options
+	return options.Object()
 }
 
 // stringOption returns the option name of opts, which must be one of choices; undefined stands for choices[0].
-func stringOption(cx *engine.ExecutionContext, opts storage.Value, name string, choices ...wtf8.String) wtf8.String {
-	v := cx.GetV(opts, cx.Intern(wtf8.String(name)))
+func stringOption(cx *engine.ExecutionContext, opts *storage.Object, name string, choices ...wtf8.String) wtf8.String {
+	if opts == nil {
+		return choices[0]
+	}
+	v := cx.Get(opts, storage.NamedKey(cx.Intern(wtf8.String(name))))
 	if v.IsUndefined() {
 		return choices[0]
 	}
@@ -327,6 +330,9 @@ func encodedStringArg(cx *engine.ExecutionContext, args []storage.Value) wtf8.St
 
 func base64DecodeOptions(cx *engine.ExecutionContext, options storage.Value) (bool, wtf8.String) {
 	opts := optionsObject(cx, options)
+	if opts == nil {
+		return false, "loose"
+	}
 	alphabet := stringOption(cx, opts, "alphabet", "base64", "base64url")
 	last := stringOption(cx, opts, "lastChunkHandling", "loose", "strict", "stop-before-partial")
 	return alphabet == "base64url", last
@@ -411,8 +417,12 @@ func uint8ArraySetFromHex(cx *engine.ExecutionContext, this storage.Value, args 
 func uint8ArrayToBase64(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	t := thisUint8Array(cx, this, false, "toBase64")
 	opts := optionsObject(cx, arg(args, 0))
-	alphabet := stringOption(cx, opts, "alphabet", "base64", "base64url")
-	omitPadding := storage.ToBoolean(cx.GetV(opts, cx.Intern("omitPadding")))
+	alphabet := wtf8.String("base64")
+	omitPadding := false
+	if opts != nil {
+		alphabet = stringOption(cx, opts, "alphabet", "base64", "base64url")
+		omitPadding = storage.ToBoolean(cx.Get(opts, storage.NamedKey(cx.Intern("omitPadding"))))
+	}
 	b := uint8ArrayBytes(cx, t, "toBase64")
 	enc := base64.StdEncoding
 	if alphabet == "base64url" {
