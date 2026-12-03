@@ -222,6 +222,11 @@ func (x Int128) Float64() float64 {
 
 // DivToFloat64 returns the Number nearest to the exact quotient x / d. d must not be 0.
 func DivToFloat64(x, d Int128) float64 {
+	if xi, ok := x.Int64(); ok && xi > -1<<53 && xi < 1<<53 {
+		if di, ok := d.Int64(); ok && di > -1<<53 && di < 1<<53 {
+			return float64(xi)/float64(di) + 0
+		}
+	}
 	f, _ := new(big.Rat).SetFrac(x.Big(), d.Big()).Float64()
 	return f
 }

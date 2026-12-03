@@ -90,6 +90,13 @@ func FuzzInt128(f *testing.F) {
 		if got, _ := new(big.Rat).SetInt(bx).Float64(); x.Float64() != got {
 			t.Errorf("Float64 of %v: got %v, want %v", bx, x.Float64(), got)
 		}
+		if by.Sign() != 0 {
+			got := temporal.DivToFloat64(x, y)
+			want, _ := new(big.Rat).SetFrac(bx, by).Float64()
+			if math.Float64bits(got) != math.Float64bits(want) {
+				t.Errorf("DivToFloat64(%v, %v): got %v (0x%x), want %v (0x%x)", bx, by, got, math.Float64bits(got), want, math.Float64bits(want))
+			}
+		}
 
 		m := int64(ylo)
 		bm := big.NewInt(m)
@@ -234,5 +241,119 @@ func FuzzTimeDurationFromComponents(f *testing.F) {
 		if got.Big().Cmp(want) != 0 {
 			t.Errorf("TimeDurationFromComponents(%v) = %v, want %v", fields, got, want)
 		}
+	})
+}
+
+func TestDivToFloat64(t *testing.T) {
+	const maxExact = int64(1<<53 - 1)
+	xs := []temporal.Int128{
+		temporal.I128(0),
+		temporal.I128(1),
+		temporal.I128(-1),
+		temporal.I128(2),
+		temporal.I128(-2),
+		temporal.I128(3),
+		temporal.I128(-3),
+		temporal.I128(5),
+		temporal.I128(-5),
+		temporal.I128(maxExact - 2),
+		temporal.I128(maxExact - 1),
+		temporal.I128(maxExact),
+		temporal.I128(-maxExact),
+		temporal.I128(-maxExact + 1),
+		temporal.I128(1 << 53),
+		temporal.I128(-(1 << 53)),
+		temporal.I128(1<<53 + 1),
+		temporal.I128(-(1<<53 + 1)),
+		temporal.I128(math.MaxInt64),
+		temporal.I128(math.MinInt64),
+		temporal.Mul64(1_000_000_000, 86_400_000_000),
+		temporal.Mul64(-1_000_000_000, 86_400_000_000),
+	}
+	ds := []temporal.Int128{
+		temporal.I128(1),
+		temporal.I128(-1),
+		temporal.I128(2),
+		temporal.I128(-2),
+		temporal.I128(3),
+		temporal.I128(-3),
+		temporal.I128(4),
+		temporal.I128(-4),
+		temporal.I128(temporal.NsPerSecond),
+		temporal.I128(-temporal.NsPerSecond),
+		temporal.I128(temporal.NsPerHour),
+		temporal.I128(temporal.NsPerDay),
+		temporal.I128(maxExact - 2),
+		temporal.I128(maxExact - 1),
+		temporal.I128(maxExact),
+		temporal.I128(-maxExact),
+		temporal.I128(1 << 53),
+		temporal.I128(-(1 << 53)),
+		temporal.I128(1<<53 + 1),
+		temporal.I128(-(1<<53 + 1)),
+		temporal.I128(math.MaxInt64),
+		temporal.I128(math.MinInt64),
+		temporal.Mul64(1_000_000_000, 3600),
+	}
+	for _, x := range xs {
+		for _, d := range ds {
+			got := temporal.DivToFloat64(x, d)
+			want, _ := new(big.Rat).SetFrac(x.Big(), d.Big()).Float64()
+			if math.Float64bits(got) != math.Float64bits(want) {
+				t.Errorf("DivToFloat64(%s, %s): got %v (0x%x), want %v (0x%x)", x, d, got, math.Float64bits(got), want, math.Float64bits(want))
+			}
+		}
+	}
+	// Specific half-to-even tie cases at the 53-bit mantissa boundary:
+	// (2^53 - 1) / 2^1 = 2^52 - 0.5 -> rounds to even (2^52)
+	// (2^53 - 3) / 2^1 = 2^52 - 1.5 -> rounds to even (2^52 - 2)
+	// (2^53 - 1) / (2^53 - 2) and similar odd halves.
+	ties := [][2]int64{
+		{0, -1},
+		{0, -maxExact},
+		{1, 2},
+		{3, 2},
+		{5, 2},
+		{-1, 2},
+		{-3, 2},
+		{maxExact, 2},
+		{maxExact - 2, 2},
+		{-maxExact, 2},
+		{-(maxExact - 2), 2},
+		{(1 << 52) + 1, 2},
+		{(1 << 52) + 3, 2},
+	}
+	for _, tc := range ties {
+		x, d := temporal.I128(tc[0]), temporal.I128(tc[1])
+		got := temporal.DivToFloat64(x, d)
+		want, _ := new(big.Rat).SetFrac(x.Big(), d.Big()).Float64()
+		if math.Float64bits(got) != math.Float64bits(want) {
+			t.Errorf("DivToFloat64(%d, %d): got %v (0x%x), want %v (0x%x)", tc[0], tc[1], got, math.Float64bits(got), want, math.Float64bits(want))
+		}
+	}
+}
+
+var benchFloat64Sink float64
+
+func BenchmarkDivToFloat64(b *testing.B) {
+	b.Run("Exact53Bit", func(b *testing.B) {
+		x := temporal.I128(86_400_000_000_000)
+		d := temporal.I128(temporal.NsPerHour)
+		b.ReportAllocs()
+		var sum float64
+		for b.Loop() {
+			sum += temporal.DivToFloat64(x, d)
+		}
+		benchFloat64Sink = sum
+	})
+	b.Run("Large128Bit", func(b *testing.B) {
+		x := temporal.Mul64(1_000_000_000, temporal.NsPerDay)
+		d := temporal.I128(temporal.NsPerHour)
+		b.ReportAllocs()
+		var sum float64
+		for b.Loop() {
+			sum += temporal.DivToFloat64(x, d)
+		}
+		benchFloat64Sink = sum
 	})
 }
