@@ -64,7 +64,6 @@ DataView.Lock
 DataView.Unlock
 Error.Value
 Object.ElementList
-Object.IsASCII
 Object.IsRawJSON
 Object.IsRegExpObject
 Object.RegExpLegacyFeaturesEnabled
@@ -75,8 +74,6 @@ Object.RemoveFirstElement
 Object.RemoveLastElement
 Object.SetElement
 Object.Str
-Object.StringLength
-Object.Substring
 Poller.ResumeInterruption
 PropDesc.Configurable
 PropDesc.Enumerable

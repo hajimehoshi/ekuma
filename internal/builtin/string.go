@@ -478,21 +478,19 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 			return padded
 		}
 		text := fill.Str()
-		fo := fill.Object()
-		fl := int64(fo.StringLength())
+		fl := int64(fill.StringLength())
 		reps := need / fl
-		rem := fo.Substring(0, int(need%fl))
 		b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
-		if !atStart && !b.TryWriteString(s.Str()) {
+		if !atStart && !s.TryWriteStringTo(&b) {
 			cx.ThrowRangeError("invalid string length")
 		}
 		if int64(int(reps)) != reps || !b.TryWriteRepeated(text, int(reps), cx.Poll) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		if !b.TryWriteString(rem) {
+		if rem := int(need % fl); rem != 0 && !b.TryWriteString(fill.Substring(0, rem)) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		if atStart && !b.TryWriteString(s.Str()) {
+		if atStart && !s.TryWriteStringTo(&b) {
 			cx.ThrowRangeError("invalid string length")
 		}
 		return cx.NewString(b.String())
@@ -931,11 +929,10 @@ func stringCaseNative(name string, toUpper bool, ascii func(s string, start, end
 		if mapped, ok := cx.MapASCII(s, toUpper); ok {
 			return mapped
 		}
-		o := s.Object()
-		if o.IsASCII() {
-			return cx.NewString(wtf8.String(mapInChunks(cx, string(o.Str()), ascii, anyBoundary)))
+		if s.IsASCII() {
+			return cx.NewString(wtf8.String(mapInChunks(cx, string(s.Str()), ascii, anyBoundary)))
 		}
-		return cx.NewString(mapLimited(cx, o.Str(), m))
+		return cx.NewString(mapLimited(cx, s.Str(), m))
 	}
 }
 
