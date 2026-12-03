@@ -944,3 +944,26 @@ func TestNestedQuantifiersWidthMemoizedAndPolled(t *testing.T) {
 		t.Errorf("Match(\"a\") = %v, want [0 1]", got)
 	}
 }
+
+func TestFirstSetSkipsAfterAnyAndPolls(t *testing.T) {
+	// Many large Unicode classes after an "any" branch (lookahead) or in an optional sequence
+	// should compile cleanly and invoke poll proportionally.
+	pat := wtf8.String(`(?:(?=a)|` + strings.Repeat(`\p{L}|`, 40) + `z)`)
+	re, err := regexp.Compile(pat, regexp.FlagUnicode, nil)
+	if err != nil {
+		t.Fatalf("Compile(alt) failed: %v", err)
+	}
+	var m regexp.Matcher
+	if got := re.Match(&m, "a", 0, nil); !slices.Equal(got, []int{0, 0}) {
+		t.Errorf("Match(\"a\") = %v, want [0 0]", got)
+	}
+
+	seqPat := wtf8.String(strings.Repeat(`\p{L}?`, 200))
+	var p tickPoller
+	if _, err := regexp.Compile(seqPat, regexp.FlagUnicode, &p); err != nil {
+		t.Fatalf("Compile(seq) failed: %v", err)
+	}
+	if p.n < 4 {
+		t.Errorf("Compile(seq) polls = %d, want at least 4", p.n)
+	}
+}

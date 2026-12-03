@@ -495,25 +495,44 @@ func (c *compiler) first(n *node) firstInfo {
 		for _, s := range n.subs {
 			c.step(1)
 			f := c.first(s)
-			acc.set = append(acc.set, f.set...)
-			acc.any = acc.any || f.any
+			if f.any {
+				acc.any = true
+				acc.set = nil
+			} else if !acc.any && len(f.set) > 0 {
+				c.step(len(f.set))
+				acc.set = append(acc.set, f.set...)
+			}
 			if !f.empty {
 				acc.empty = false
 				break
 			}
 		}
-		acc.set = acc.set.normalize()
+		if !acc.any && len(acc.set) > 0 {
+			c.step(len(acc.set))
+			acc.set = acc.set.normalize()
+		}
 		return acc
 	case opAlt:
 		var acc firstInfo
 		for _, s := range n.subs {
 			c.step(1)
 			f := c.first(s)
-			acc.set = append(acc.set, f.set...)
-			acc.any = acc.any || f.any
+			if f.any {
+				acc.any = true
+				acc.set = nil
+			} else if !acc.any && len(f.set) > 0 {
+				c.step(len(f.set))
+				acc.set = append(acc.set, f.set...)
+			}
 			acc.empty = acc.empty || f.empty
+			if acc.any && acc.empty {
+				return acc
+			}
 		}
-		acc.set = acc.set.normalize()
+		if !acc.any && len(acc.set) > 0 {
+			c.step(len(acc.set))
+			acc.set = acc.set.normalize()
+		}
 		return acc
 	case opCapture, opGroup:
 		return c.first(n.subs[0])

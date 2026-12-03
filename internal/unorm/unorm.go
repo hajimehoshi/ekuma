@@ -139,17 +139,29 @@ func normalizeRuns(form Form, s string, poll func()) string {
 // orderCanonically sorts each run of non-starters of chars stably by combining class.
 func orderCanonically(chars []normChar, poll func()) {
 	var scratch []normChar
+	nextPoll := pollRunes
 	for i := 0; i < len(chars); {
+		if poll != nil && i >= nextPoll {
+			poll()
+			nextPoll = i + pollRunes
+		}
 		if chars[i].ccc() == 0 {
 			i++
 			continue
 		}
 		j := i
 		for j < len(chars) && chars[j].ccc() != 0 {
+			if poll != nil && j >= nextPoll {
+				poll()
+				nextPoll = j + pollRunes
+			}
 			j++
 		}
 		run := chars[i:j]
 		i = j
+		if len(run) <= 1 {
+			continue
+		}
 		if len(run) <= 32 {
 			slices.SortStableFunc(run, func(a, b normChar) int {
 				return int(a.ccc()) - int(b.ccc())
@@ -158,7 +170,10 @@ func orderCanonically(chars []normChar, poll func()) {
 		}
 		// A counting sort keeps a long run linear.
 		var counts [256]int
-		for _, c := range run {
+		for k, c := range run {
+			if poll != nil && k%pollRunes == 0 {
+				poll()
+			}
 			counts[c.ccc()]++
 		}
 		pos := 0

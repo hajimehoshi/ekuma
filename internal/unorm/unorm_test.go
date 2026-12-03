@@ -106,6 +106,21 @@ func TestStringExpandingMultiChunk(t *testing.T) {
 	}
 }
 
+func TestOrderCanonicallyPollsWithoutBoundary(t *testing.T) {
+	// Hangul V (U+1161) has CCC=0 and NFC_QC=Maybe, so cut() finds no boundary; orderCanonically
+	// must still poll across the starters and short combining runs.
+	s := strings.Repeat("\u1161\u0301\u0323", 1<<14)
+	var polls int
+	got := unorm.String(unorm.NFC, s, func() { polls++ })
+	want := strings.Repeat("\u1161\u0323\u0301", 1<<14)
+	if got != want {
+		t.Fatalf("normalized string mismatch: got %d bytes, want %d", len(got), len(want))
+	}
+	if polls == 0 {
+		t.Error("expected poll calls during orderCanonically")
+	}
+}
+
 func BenchmarkStringExpanding(b *testing.B) {
 	// 100,000 copies of "é" (200,000 UTF-8 bytes) expands to 300,000 bytes in NFD across ~4 chunks.
 	s := strings.Repeat("é", 100_000)
