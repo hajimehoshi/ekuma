@@ -865,3 +865,23 @@ func BenchmarkDateNewFormatterAndZoneName(b *testing.B) {
 		}
 	})
 }
+
+func BenchmarkDateFormatGMT(b *testing.B) {
+	epoch := time.Date(2024, 7, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
+	ny := zone(b, "America/New_York")
+	for _, style := range []string{"longOffset", "shortOffset"} {
+		b.Run(style, func(b *testing.B) {
+			fTZ := date.NewFormat("en-US", "gregory", "h23", date.Components{
+				Hour:         "numeric",
+				TimeZoneName: style,
+			})
+			fm := date.NewFormatter(fTZ, "latn", ny)
+			b.ReportAllocs()
+			for b.Loop() {
+				if len(fm.Format(epoch, false)) == 0 {
+					b.Fatal("empty")
+				}
+			}
+		})
+	}
+}

@@ -163,7 +163,18 @@ func isOnlyZeros(p string) bool {
 
 // positiveSubpattern returns the positive subpattern of the pattern p.
 func positiveSubpattern(p string) string {
-	return splitUnquoted(p, ';')[0]
+	quoted := false
+	for i := range len(p) {
+		switch p[i] {
+		case '\'':
+			quoted = !quoted
+		case ';':
+			if !quoted {
+				return p[:i]
+			}
+		}
+	}
+	return p
 }
 
 type defaultCompactKey struct {

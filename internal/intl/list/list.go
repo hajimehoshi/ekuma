@@ -5,7 +5,6 @@
 package list
 
 import (
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -21,9 +20,17 @@ type Part struct {
 	Value string
 }
 
+// splitPat is a pre-split pattern with {0} followed by {1} as its only placeables.
+type splitPat struct {
+	pre, mid, post string
+	ok             bool
+}
+
 // Formatter formats lists of a locale, type and style.
 type Formatter struct {
-	start, middle, end, pair string
+	start, middle, end, pair          string
+	startSplit, middleSplit, endSplit splitPat
+	pairSplit                         splitPat
 	// language is the language subtag of the locale of the patterns.
 	language string
 }
@@ -46,12 +53,20 @@ func NewFormatter(l, typ, style string) *Formatter {
 		return v
 	}
 	lang, _, _ := strings.Cut(locale.DataLocale(l), "-")
+	start := get("s")
+	middle := get("m")
+	end := get("e")
+	pair := get("2")
 	return &Formatter{
-		start:    get("s"),
-		middle:   get("m"),
-		end:      get("e"),
-		pair:     get("2"),
-		language: lang,
+		start:       start,
+		middle:      middle,
+		end:         end,
+		pair:        pair,
+		startSplit:  makeSplitPattern(start),
+		middleSplit: makeSplitPattern(middle),
+		endSplit:    makeSplitPattern(end),
+		pairSplit:   makeSplitPattern(pair),
+		language:    lang,
 	}
 }
 
@@ -63,61 +78,174 @@ func (f *Formatter) Format(list []string) []Part {
 	case 1:
 		return []Part{{Type: "element", Value: list[0]}}
 	case 2:
-		return deconstruct(f.contextual(f.pair, list[1]), []Part{{Type: "element", Value: list[0]}}, []Part{{Type: "element", Value: list[1]}})
-	}
-	pattern := func(i int) string {
-		switch {
-		case i == 0:
-			return f.start
-		case i < len(list)-2:
-			return f.middle
+		p, sp := f.contextualSplit(f.pair, f.pairSplit, list[1])
+		if sp.ok {
+			parts := make([]Part, 0, 5)
+			parts = appendLiteral(parts, sp.pre)
+			parts = append(parts, Part{Type: "element", Value: list[0]})
+			parts = appendLiteral(parts, sp.mid)
+			parts = append(parts, Part{Type: "element", Value: list[1]})
+			parts = appendLiteral(parts, sp.post)
+			return parts
 		}
-		return f.contextual(f.end, list[i+1])
+		return deconstruct(p, []Part{{Type: "element", Value: list[0]}}, []Part{{Type: "element", Value: list[1]}})
 	}
+	endPat, endSp := f.contextualSplit(f.end, f.endSplit, list[len(list)-1])
 	// Each pattern nests the parts of the elements after i in its {1}. When {0} comes first in
 	// every pattern, the parts are written from the front, and the ends of the patterns after
 	// the last element.
-	var parts []Part
-	var ends []string
-	for i := range len(list) - 1 {
-		pre, mid, post, ok := splitPattern(pattern(i))
-		if !ok {
-			return f.formatNested(list, pattern)
+	if !f.startSplit.ok || !f.middleSplit.ok || !endSp.ok {
+		return f.formatNested(list, endPat)
+	}
+	parts := make([]Part, 0, 2*len(list)-1)
+	last := len(list) - 1
+	for i := range last {
+		var sp splitPat
+		switch {
+		case i == 0:
+			sp = f.startSplit
+		case i < last-1:
+			sp = f.middleSplit
+		default:
+			sp = endSp
 		}
-		parts = appendLiteral(parts, pre)
+		parts = appendLiteral(parts, sp.pre)
 		parts = append(parts, Part{Type: "element", Value: list[i]})
-		parts = appendLiteral(parts, mid)
-		ends = append(ends, post)
+		parts = appendLiteral(parts, sp.mid)
 	}
-	parts = append(parts, Part{Type: "element", Value: list[len(list)-1]})
-	for _, post := range slices.Backward(ends) {
-		parts = appendLiteral(parts, post)
+	parts = append(parts, Part{Type: "element", Value: list[last]})
+	parts = appendLiteral(parts, endSp.post)
+	if f.middleSplit.post != "" {
+		for range len(list) - 3 {
+			parts = appendLiteral(parts, f.middleSplit.post)
+		}
+	}
+	parts = appendLiteral(parts, f.startSplit.post)
+	return parts
+}
+
+type nestedPiece struct {
+	elem bool
+	lit  string
+}
+
+type nestedPat struct {
+	before   []nestedPiece
+	after    []nestedPiece
+	hasOne   bool
+	multiOne bool
+}
+
+func parseNestedPattern(p string) nestedPat {
+	var np nestedPat
+	for p != "" {
+		i := strings.IndexByte(p, '{')
+		if i < 0 || i+2 >= len(p) || p[i+2] != '}' || (p[i+1] != '0' && p[i+1] != '1') {
+			if np.hasOne {
+				np.after = append(np.after, nestedPiece{lit: p})
+			} else {
+				np.before = append(np.before, nestedPiece{lit: p})
+			}
+			break
+		}
+		if i > 0 {
+			if np.hasOne {
+				np.after = append(np.after, nestedPiece{lit: p[:i]})
+			} else {
+				np.before = append(np.before, nestedPiece{lit: p[:i]})
+			}
+		}
+		if p[i+1] == '0' {
+			if np.hasOne {
+				np.after = append(np.after, nestedPiece{elem: true})
+			} else {
+				np.before = append(np.before, nestedPiece{elem: true})
+			}
+		} else {
+			if np.hasOne {
+				np.multiOne = true
+				return np
+			}
+			np.hasOne = true
+		}
+		p = p[i+3:]
+	}
+	return np
+}
+
+func appendNestedPieces(out []Part, pieces []nestedPiece, elem string) []Part {
+	for _, pc := range pieces {
+		if pc.elem {
+			out = append(out, Part{Type: "element", Value: elem})
+		} else {
+			out = append(out, Part{Type: "literal", Value: pc.lit})
+		}
+	}
+	return out
+}
+
+// formatNested is Format for arbitrary patterns, using endPat for the final pair.
+func (f *Formatter) formatNested(list []string, endPat string) []Part {
+	startNP := parseNestedPattern(f.start)
+	middleNP := parseNestedPattern(f.middle)
+	endNP := parseNestedPattern(endPat)
+	if startNP.multiOne || middleNP.multiOne || endNP.multiOne {
+		pattern := func(i int) string {
+			switch {
+			case i == 0:
+				return f.start
+			case i < len(list)-2:
+				return f.middle
+			}
+			return endPat
+		}
+		parts := []Part{{Type: "element", Value: list[len(list)-1]}}
+		for i := len(list) - 2; i >= 0; i-- {
+			parts = deconstruct(pattern(i), []Part{{Type: "element", Value: list[i]}}, parts)
+		}
+		return parts
+	}
+	last := len(list) - 1
+	patAt := func(i int) nestedPat {
+		switch {
+		case i == 0:
+			return startNP
+		case i < last-1:
+			return middleNP
+		}
+		return endNP
+	}
+	parts := make([]Part, 0, 2*len(list)-1)
+	depth := last
+	for i := range last {
+		np := patAt(i)
+		parts = appendNestedPieces(parts, np.before, list[i])
+		if !np.hasOne {
+			depth = i
+			break
+		}
+	}
+	if depth == last {
+		parts = append(parts, Part{Type: "element", Value: list[last]})
+	}
+	for i := depth - 1; i >= 0; i-- {
+		parts = appendNestedPieces(parts, patAt(i).after, list[i])
 	}
 	return parts
 }
 
-// formatNested is Format for any patterns, which the function pattern gives for each element
-// but the last.
-func (f *Formatter) formatNested(list []string, pattern func(i int) string) []Part {
-	parts := []Part{{Type: "element", Value: list[len(list)-1]}}
-	for i := len(list) - 2; i >= 0; i-- {
-		parts = deconstruct(pattern(i), []Part{{Type: "element", Value: list[i]}}, parts)
-	}
-	return parts
-}
-
-// splitPattern splits the pattern p into the text before {0}, between {0} and {1}, and after
+// makeSplitPattern splits the pattern p into the text before {0}, between {0} and {1}, and after
 // {1}, and reports whether p has {0} and then {1} as its only placeables.
-func splitPattern(p string) (pre, mid, post string, ok bool) {
+func makeSplitPattern(p string) splitPat {
 	pre, rest, ok := strings.Cut(p, "{0}")
 	if !ok || strings.Contains(pre, "{") {
-		return "", "", "", false
+		return splitPat{}
 	}
-	mid, post, ok = strings.Cut(rest, "{1}")
+	mid, post, ok := strings.Cut(rest, "{1}")
 	if !ok || strings.Contains(mid, "{") || strings.Contains(post, "{") {
-		return "", "", "", false
+		return splitPat{}
 	}
-	return pre, mid, post, true
+	return splitPat{pre: pre, mid: mid, post: post, ok: true}
 }
 
 // appendLiteral appends a literal part of s to parts unless s is empty.
@@ -128,38 +256,65 @@ func appendLiteral(parts []Part, s string) []Part {
 	return append(parts, Part{Type: "literal", Value: s})
 }
 
-// contextual returns the pattern p adjusted for next, the element that follows the
-// conjunction, as ICU's ListFormatter does for Spanish and Hebrew.
-func (f *Formatter) contextual(p, next string) string {
+// contextualSplit returns the pattern p and its pre-split form adjusted for next, the element
+// that follows the conjunction, as ICU's ListFormatter does for Spanish and Hebrew.
+func (f *Formatter) contextualSplit(p string, sp splitPat, next string) (string, splitPat) {
 	switch {
 	case f.language == "es" && p == "{0} y {1}" && changesToE(next):
-		return "{0} e {1}"
+		return "{0} e {1}", splitPat{mid: " e ", ok: true}
 	case f.language == "es" && p == "{0} o {1}" && changesToU(next):
-		return "{0} u {1}"
+		return "{0} u {1}", splitPat{mid: " u ", ok: true}
 	case f.language == "he" && p == "{0} ו{1}" && next != "":
 		if r, _ := utf8.DecodeRuneInString(next); !unicode.Is(unicode.Hebrew, r) {
-			return "{0} ו-{1}"
+			return "{0} ו-{1}", splitPat{mid: " ו-", ok: true}
 		}
 	}
-	return p
+	return p, sp
+}
+
+func asciiLower(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + ('a' - 'A')
+	}
+	return c
 }
 
 // changesToE reports whether the Spanish "y" becomes "e" before s: s starts with "i", or with
 // "hi" not followed by "a" or "e".
 func changesToE(s string) bool {
-	s = strings.ToLower(s)
-	if strings.HasPrefix(s, "i") {
+	if len(s) == 0 {
+		return false
+	}
+	c0 := asciiLower(s[0])
+	if c0 == 'i' {
 		return true
 	}
-	return strings.HasPrefix(s, "hi") && !strings.HasPrefix(s, "hia") && !strings.HasPrefix(s, "hie")
+	if c0 != 'h' || len(s) < 2 || asciiLower(s[1]) != 'i' {
+		return false
+	}
+	if len(s) >= 3 {
+		c2 := asciiLower(s[2])
+		if c2 == 'a' || c2 == 'e' {
+			return false
+		}
+	}
+	return true
 }
 
 // changesToU reports whether the Spanish "o" becomes "u" before s: s starts with "o", "ho" or
 // "8", or is "11" or starts with "11 ".
 func changesToU(s string) bool {
-	l := strings.ToLower(s)
-	return strings.HasPrefix(l, "o") || strings.HasPrefix(l, "ho") || strings.HasPrefix(l, "8") ||
-		s == "11" || strings.HasPrefix(s, "11 ")
+	if len(s) == 0 {
+		return false
+	}
+	c0 := asciiLower(s[0])
+	if c0 == 'o' || c0 == '8' {
+		return true
+	}
+	if c0 == 'h' && len(s) >= 2 && asciiLower(s[1]) == 'o' {
+		return true
+	}
+	return s == "11" || strings.HasPrefix(s, "11 ")
 }
 
 // deconstruct implements DeconstructPattern for a pattern with the placeables {0} and {1}.

@@ -130,3 +130,19 @@ func TestSelectRange(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkPluralSelectRange(b *testing.B) {
+	for _, tc := range []struct {
+		name, locale, start, end string
+	}{
+		{"en", "en", "one", "other"},
+		{"ru", "ru", "one", "few"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = plural.SelectRange(tc.locale, tc.start, tc.end)
+			}
+		})
+	}
+}

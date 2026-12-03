@@ -240,31 +240,46 @@ func (p *pattern) affix(prefix bool, sign signType, approximately bool) []token 
 		tokens = src.prefix
 	}
 	prependSign := prefix && !useNegative && (sign == signMinus || plusReplacesMinus || approximately)
-	var signs []tokenKind
+	if !prependSign {
+		hasMinus := false
+		for _, t := range tokens {
+			if t.kind == tokenMinus {
+				hasMinus = true
+				break
+			}
+		}
+		if !hasMinus {
+			return tokens
+		}
+	}
+	var signs [2]tokenKind
+	nsigns := 1
 	switch {
 	case approximately && plusReplacesMinus:
-		signs = []tokenKind{tokenApproximately, tokenPlus}
+		signs[0], signs[1], nsigns = tokenApproximately, tokenPlus, 2
 	case approximately && sign == signMinus:
-		signs = []tokenKind{tokenApproximately, tokenMinus}
+		signs[0], signs[1], nsigns = tokenApproximately, tokenMinus, 2
 	case approximately:
-		signs = []tokenKind{tokenApproximately}
+		signs[0] = tokenApproximately
 	case plusReplacesMinus:
-		signs = []tokenKind{tokenPlus}
+		signs[0] = tokenPlus
 	default:
-		signs = []tokenKind{tokenMinus}
+		signs[0] = tokenMinus
 	}
-	var out []token
+	out := make([]token, 0, len(tokens)+nsigns)
 	if prependSign {
-		tokens = append([]token{{
-			kind: tokenMinus,
-		}}, tokens...)
+		for _, k := range signs[:nsigns] {
+			out = append(out, token{
+				kind: k,
+			})
+		}
 	}
 	for _, t := range tokens {
 		if t.kind != tokenMinus {
 			out = append(out, t)
 			continue
 		}
-		for _, k := range signs {
+		for _, k := range signs[:nsigns] {
 			out = append(out, token{
 				kind: k,
 			})

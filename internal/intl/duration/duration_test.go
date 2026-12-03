@@ -204,3 +204,78 @@ func BenchmarkDurationFormatter(b *testing.B) {
 		_ = f.Format(&d)
 	}
 }
+
+func BenchmarkDurationFormatterFractional(b *testing.B) {
+	df := duration.DigitalFormatOf("en-US")
+	opts := duration.Options{
+		Locale:           "en-US",
+		NumberingSystem:  "latn",
+		Style:            "short",
+		FractionalDigits: -1,
+		DigitalFormat:    df,
+	}
+	for i := range opts.Units {
+		opts.Units[i] = duration.UnitOptions{Style: "short", Display: "auto"}
+	}
+	opts.Units[duration.Milliseconds] = duration.UnitOptions{Style: "fractional", Display: "auto"}
+	opts.Units[duration.Microseconds] = duration.UnitOptions{Style: "fractional", Display: "auto"}
+	opts.Units[duration.Nanoseconds] = duration.UnitOptions{Style: "fractional", Display: "auto"}
+	f := duration.NewFormatter(opts)
+	b.Run("ZeroSubseconds", func(b *testing.B) {
+		d := duration.Duration{0, 0, 0, 0, 1, 2, 3, 0, 0, 0}
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = f.Format(&d)
+		}
+	})
+	b.Run("NonZeroSubseconds", func(b *testing.B) {
+		d := duration.Duration{0, 0, 0, 0, 1, 2, 3, 456, 789, 123}
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = f.Format(&d)
+		}
+	})
+}
+
+func TestDurationFractionalZeroSubseconds(t *testing.T) {
+	df := duration.DigitalFormatOf("en-US")
+	opts := duration.Options{
+		Locale:           "en-US",
+		NumberingSystem:  "latn",
+		Style:            "short",
+		FractionalDigits: 2,
+		DigitalFormat:    df,
+	}
+	for i := range opts.Units {
+		opts.Units[i] = duration.UnitOptions{Style: "short", Display: "auto"}
+	}
+	opts.Units[duration.Seconds] = duration.UnitOptions{Style: "short", Display: "always"}
+	opts.Units[duration.Milliseconds] = duration.UnitOptions{Style: "fractional", Display: "auto"}
+	opts.Units[duration.Microseconds] = duration.UnitOptions{Style: "fractional", Display: "auto"}
+	opts.Units[duration.Nanoseconds] = duration.UnitOptions{Style: "fractional", Display: "auto"}
+	f := duration.NewFormatter(opts)
+
+	join := func(parts []duration.Part) string {
+		var b strings.Builder
+		for _, p := range parts {
+			b.WriteString(p.Value)
+		}
+		return b.String()
+	}
+	cases := []struct {
+		name string
+		d    duration.Duration
+		want string
+	}{
+		{"positive_zero_sub", duration.Duration{0, 0, 0, 0, 0, 0, 5, 0, 0, 0}, "5.00 sec"},
+		{"negative_zero_sub", duration.Duration{0, 0, 0, 0, 0, 0, -5, 0, 0, 0}, "-5.00 sec"},
+		{"zero_always", duration.Duration{0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, "0.00 sec"},
+		{"nonzero_sub", duration.Duration{0, 0, 0, 0, 0, 0, 5, 250, 0, 0}, "5.25 sec"},
+		{"negative_nonzero_sub", duration.Duration{0, 0, 0, 0, 0, 0, -5, -250, 0, 0}, "-5.25 sec"},
+	}
+	for _, tc := range cases {
+		if got := join(f.Format(&tc.d)); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

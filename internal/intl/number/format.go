@@ -66,6 +66,10 @@ type Formatter struct {
 	// currency is the currency string for the style "currency" with a currency display other
 	// than "name".
 	currency string
+	// currencySpaceBefore and currencySpaceAfter cache CLDR "B" and "b" currency spacing.
+	currencySpaceBefore, currencySpaceAfter string
+	// compactPatterns caches parsed compact patterns (after applying standard affixes).
+	compactPatterns map[string]*pattern
 }
 
 // NewFormatter returns a formatter with the options o.
@@ -117,6 +121,8 @@ func NewFormatter(o *Options) *Formatter {
 	}
 	f.standard = parsePattern(p)
 	if o.Style == "currency" {
+		f.currencySpaceBefore = d.number("B")
+		f.currencySpaceAfter = d.number("b")
 		switch o.CurrencyDisplay {
 		case "code":
 			f.currency = o.Currency
@@ -344,12 +350,20 @@ func (f *Formatter) setMiddle(r *formatted, approximately bool, compactPattern s
 	p := f.standard
 	useCompact := compactPattern != "" && !isOnlyZeros(compactPattern)
 	if useCompact {
-		p = parsePattern(compactPattern)
-		switch {
-		case f.o.Style == "currency" && f.o.CurrencyDisplay != "name" && !p.positive.has(tokenCurrency):
-			p = f.withStandardAffix(p, tokenCurrency)
-		case f.o.Style == "percent" && !p.positive.has(tokenPercent):
-			p = f.withStandardAffix(p, tokenPercent)
+		if cached, ok := f.compactPatterns[compactPattern]; ok {
+			p = cached
+		} else {
+			p = parsePattern(compactPattern)
+			switch {
+			case f.o.Style == "currency" && f.o.CurrencyDisplay != "name" && !p.positive.has(tokenCurrency):
+				p = f.withStandardAffix(p, tokenCurrency)
+			case f.o.Style == "percent" && !p.positive.has(tokenPercent):
+				p = f.withStandardAffix(p, tokenPercent)
+			}
+			if f.compactPatterns == nil {
+				f.compactPatterns = map[string]*pattern{}
+			}
+			f.compactPatterns[compactPattern] = p
 		}
 	}
 	r.middlePrefix = f.affixParts(p.affix(true, r.sign, approximately), useCompact)
@@ -717,7 +731,7 @@ func (f *Formatter) currencySpacing(prefix, body, suffix []Part) (before, after 
 		if !isSymbolOrSeparator(r) && unicode.IsDigit(d) {
 			before = []Part{{
 				Type:  "literal",
-				Value: f.d.number("B"),
+				Value: f.currencySpaceBefore,
 			}}
 		}
 	}
@@ -727,7 +741,7 @@ func (f *Formatter) currencySpacing(prefix, body, suffix []Part) (before, after 
 		if !isSymbolOrSeparator(r) && unicode.IsDigit(d) {
 			after = []Part{{
 				Type:  "literal",
-				Value: f.d.number("b"),
+				Value: f.currencySpaceAfter,
 			}}
 		}
 	}

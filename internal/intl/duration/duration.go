@@ -142,16 +142,37 @@ func NewFormatter(o Options) *Formatter {
 	}
 }
 
+var subsecondDens = [3]*big.Rat{
+	big.NewRat(1_000, 1),
+	big.NewRat(1_000_000, 1),
+	big.NewRat(1_000_000_000, 1),
+}
+
+// hasNonZeroFraction reports whether any fractional subsecond unit of d is non-zero.
+func (o *Options) hasNonZeroFraction(d *Duration) bool {
+	for i := Milliseconds; i <= Nanoseconds; i++ {
+		if o.Units[i].Style == "fractional" && d[i] != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // fraction implements ComputeFractionalDigits.
 func (o *Options) fraction(d *Duration) *big.Rat {
 	r := new(big.Rat)
-	den := big.NewRat(1000, 1)
+	var tmp big.Rat
+	k := 0
 	for i := Milliseconds; i <= Nanoseconds; i++ {
 		if o.Units[i].Style != "fractional" {
 			continue
 		}
-		r.Add(r, new(big.Rat).Quo(rat(d[i]), den))
-		den = new(big.Rat).Mul(den, big.NewRat(1000, 1))
+		if d[i] != 0 {
+			tmp.SetFloat64(d[i])
+			tmp.Quo(&tmp, subsecondDens[k])
+			r.Add(r, &tmp)
+		}
+		k++
 	}
 	return r
 }
@@ -359,16 +380,37 @@ func (f *Formatter) Format(d *Duration) []Part {
 			continue
 		}
 		no := o.numberOptions()
-		v := rat(d[i])
-		v.Add(v, o.fraction(d))
 		o.setFractionDigits(&no)
-		if uo.Display == "always" || v.Sign() != 0 {
-			x := decimal(v)
-			if signDisplayed {
-				signDisplayed = false
-				if v.Sign() == 0 && d.sign() < 0 {
+		var x number.Decimal
+		var emit bool
+		if !o.hasNonZeroFraction(d) {
+			val := d[i]
+			if uo.Display == "always" || val != 0 {
+				emit = true
+				if val == 0 {
+					if signDisplayed && d.sign() < 0 {
+						x = negativeZero
+					}
+				} else if math.Abs(val) < 1<<53 {
+					x = number.FromFloat(val)
+				} else {
+					x = decimal(rat(val))
+				}
+			}
+		} else {
+			v := rat(d[i])
+			v.Add(v, o.fraction(d))
+			if uo.Display == "always" || v.Sign() != 0 {
+				emit = true
+				x = decimal(v)
+				if signDisplayed && v.Sign() == 0 && d.sign() < 0 {
 					x = negativeZero
 				}
+			}
+		}
+		if emit {
+			if signDisplayed {
+				signDisplayed = false
 			} else {
 				no.SignDisplay = "never"
 			}

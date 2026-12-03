@@ -171,6 +171,11 @@ type zoneFormatter struct {
 	data   *localeData
 	region string
 	digits []string
+
+	gmtLoaded bool
+	gmtPos    pattern
+	gmtNeg    pattern
+	gmtFormat string
 }
 
 // name returns the field key of the time zone names.
@@ -179,16 +184,31 @@ func (z *zoneFormatter) name(key string) string {
 	return v
 }
 
-// gmt returns the localized GMT format of the offset in milliseconds.
-func (z *zoneFormatter) gmt(offset int64, short bool) string {
+func (z *zoneFormatter) initGMT() {
+	if z.gmtLoaded {
+		return
+	}
+	z.gmtLoaded = true
 	hf := z.name("h")
 	if hf == "" {
 		hf = "+HH:mm;-HH:mm"
 	}
 	pos, neg, _ := strings.Cut(hf, ";")
-	p := pos
+	z.gmtPos = parsePattern(pos)
+	z.gmtNeg = parsePattern(neg)
+	g := z.name("g")
+	if g == "" {
+		g = "GMT{0}"
+	}
+	z.gmtFormat = g
+}
+
+// gmt returns the localized GMT format of the offset in milliseconds.
+func (z *zoneFormatter) gmt(offset int64, short bool) string {
+	z.initGMT()
+	pat := z.gmtPos
 	if offset < 0 {
-		p = neg
+		pat = z.gmtNeg
 		offset = -offset
 	}
 	sec := offset / 1000
@@ -196,7 +216,7 @@ func (z *zoneFormatter) gmt(offset int64, short bool) string {
 	var b strings.Builder
 	var sep strings.Builder
 	seenH := false
-	for _, it := range parsePattern(p) {
+	for _, it := range pat {
 		switch it.ch {
 		case 0:
 			if seenH {
@@ -228,11 +248,8 @@ func (z *zoneFormatter) gmt(offset int64, short bool) string {
 
 // wrapGMT returns the offset s in the GMT format of the locale.
 func (z *zoneFormatter) wrapGMT(s string) string {
-	g := z.name("g")
-	if g == "" {
-		g = "GMT{0}"
-	}
-	return formatMessage(g, number.Transliterate(z.digits, s))
+	z.initGMT()
+	return formatMessage(z.gmtFormat, number.Transliterate(z.digits, s))
 }
 
 // padUint returns n in decimal with at least w digits.

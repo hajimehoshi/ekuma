@@ -5,6 +5,7 @@ package list_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/list"
@@ -44,4 +45,35 @@ func TestListFormatElementPreservation(t *testing.T) {
 			}
 		}
 	}
+}
+
+func BenchmarkListFormat(b *testing.B) {
+	b.Run("English", func(b *testing.B) {
+		fm := list.NewFormatter("en-US", "conjunction", "long")
+		in := []string{"apples", "bananas", "cherries", "dates", "elderberries"}
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = fm.Format(in)
+		}
+	})
+	b.Run("SpanishLongElement", func(b *testing.B) {
+		fm := list.NewFormatter("es-ES", "conjunction", "long")
+		longItem := "I" + strings.Repeat("abcdefghij", 100)
+		in := []string{"uno", "dos", longItem}
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = fm.Format(in)
+		}
+	})
+	b.Run("LargeList", func(b *testing.B) {
+		fm := list.NewFormatter("en-US", "conjunction", "long")
+		in := make([]string, 100)
+		for i := range in {
+			in[i] = "item"
+		}
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = fm.Format(in)
+		}
+	})
 }

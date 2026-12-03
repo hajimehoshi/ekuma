@@ -243,18 +243,68 @@ func Categories(l string, ordinal bool) []string {
 	return out
 }
 
+var rangeCache sync.Map
+
+func categoryIndex(c string) int {
+	switch c {
+	case "zero":
+		return 0
+	case "one":
+		return 1
+	case "two":
+		return 2
+	case "few":
+		return 3
+	case "many":
+		return 4
+	case "other":
+		return 5
+	}
+	return -1
+}
+
+// rangeTable returns the cached plural range lookup table for the locale l of CLDR, or nil if
+// the locale has no plural range data.
+func rangeTable(l string) *[6][6]string {
+	if v, ok := rangeCache.Load(l); ok {
+		return v.(*[6][6]string)
+	}
+	var tbl *[6][6]string
+	if s, ok := lookup(cldr.PluralRanges, l); ok && s != "" {
+		t := new([6][6]string)
+		for r := range strings.SplitSeq(s, ";") {
+			a, rest, ok1 := strings.Cut(r, " ")
+			if !ok1 {
+				continue
+			}
+			b, val, ok2 := strings.Cut(rest, " ")
+			if !ok2 {
+				continue
+			}
+			ai, bi := categoryIndex(a), categoryIndex(b)
+			if ai >= 0 && bi >= 0 && t[ai][bi] == "" {
+				t[ai][bi] = val
+			}
+		}
+		tbl = t
+	}
+	rangeCache.Store(l, tbl)
+	return tbl
+}
+
 // SelectRange returns the plural category of a range from a number of the category start
 // to one of the category end in the locale l of CLDR.
 func SelectRange(l, start, end string) string {
-	s, ok := lookup(cldr.PluralRanges, l)
-	if !ok {
+	tbl := rangeTable(l)
+	if tbl == nil {
 		return "other"
 	}
-	prefix := start + " " + end + " "
-	for r := range strings.SplitSeq(s, ";") {
-		if v, ok := strings.CutPrefix(r, prefix); ok {
-			return v
-		}
+	ai, bi := categoryIndex(start), categoryIndex(end)
+	if ai < 0 || bi < 0 {
+		return "other"
+	}
+	if v := tbl[ai][bi]; v != "" {
+		return v
 	}
 	return "other"
 }

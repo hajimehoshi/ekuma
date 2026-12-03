@@ -551,3 +551,64 @@ func BenchmarkFormatForPluralCompact(b *testing.B) {
 		}
 	})
 }
+
+func BenchmarkNumberFormatHotPaths(b *testing.B) {
+	baseDigits := number.Digits{
+		MinimumIntegerDigits:  1,
+		MaximumFractionDigits: 2,
+		RoundingType:          number.FractionDigits,
+		RoundingIncrement:     1,
+		RoundingMode:          "halfExpand",
+	}
+	b.Run("CurrencyCode", func(b *testing.B) {
+		f := number.NewFormatter(&number.Options{
+			Locale:          "en-US",
+			NumberingSystem: "latn",
+			Style:           "currency",
+			Currency:        "USD",
+			CurrencyDisplay: "code",
+			Notation:        "standard",
+			UseGrouping:     "auto",
+			SignDisplay:     "auto",
+			Digits:          baseDigits,
+		})
+		x := number.FromFloat(1234.56)
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = f.FormatToString(x, nil)
+		}
+	})
+	b.Run("NegativeDecimal", func(b *testing.B) {
+		f := number.NewFormatter(&number.Options{
+			Locale:          "en-US",
+			NumberingSystem: "latn",
+			Style:           "decimal",
+			Notation:        "standard",
+			UseGrouping:     "auto",
+			SignDisplay:     "auto",
+			Digits:          baseDigits,
+		})
+		x := number.FromFloat(-1234.56)
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = f.FormatToString(x, nil)
+		}
+	})
+	b.Run("CompactShort", func(b *testing.B) {
+		f := number.NewFormatter(&number.Options{
+			Locale:          "en-US",
+			NumberingSystem: "latn",
+			Style:           "decimal",
+			Notation:        "compact",
+			CompactDisplay:  "short",
+			UseGrouping:     "auto",
+			SignDisplay:     "auto",
+			Digits:          baseDigits,
+		})
+		x := number.FromFloat(1234567)
+		b.ReportAllocs()
+		for b.Loop() {
+			_ = f.FormatToString(x, nil)
+		}
+	})
+}

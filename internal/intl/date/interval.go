@@ -569,15 +569,13 @@ func (r *rangeFormat) setInterval(field int, skel, best string, diff int, extend
 			letter := string(calendarLetters[field])
 			extSkel = letter + skel
 			extBest = letter + best
-			p = r.info.pattern(extBest, field)
-			if len(p) == 0 && diff == 0 {
+			if p = r.info.pattern(extBest, field); len(p) > 0 {
+				best = extBest
+			} else if diff == 0 {
 				if b, d := r.info.bestSkeleton(extBest); b != "" && d != -1 {
 					p = r.info.pattern(b, field)
 					best = b
 				}
-			}
-			if len(p) > 0 && best != extBest && len(r.info.pattern(extBest, field)) > 0 {
-				best = extBest
 			}
 		}
 	}
