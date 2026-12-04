@@ -2846,22 +2846,130 @@ func TestSpecParserFixes(t *testing.T) {
 	}
 }
 
-func TestIsComputedPropertyName(t *testing.T) {
+func TestIsPropertyName(t *testing.T) {
 	for _, tc := range []struct {
 		src  wtf8.String
 		want bool
 	}{
+		// IdentifierName (unescaped, reserved words, Unicode, and escaped).
+		{"a", true},
+		{"_$", true},
+		{"foo123", true},
+		{"été", true},
+		{"if", true},
+		{"class", true},
+		{"get", true},
+		{"set", true},
+		{"yield", true},
+		{"await", true},
+		{`\u0061`, true},
+		{`a\u0062`, true},
+		{`\u{61}`, true},
+		{`\u0069f`, true},
+		{`a\u200c`, true},
+		{`\u0030`, false},
+		{`a\u0020b`, false},
+		{`\u200c`, false},
+		{`\u0061\`, false},
+
+		// NumericLiteral (decimal, radix, and BigInt; rejecting legacy octals and non-octal decimals).
+		{"0", true},
+		{"42", true},
+		{"0.5", true},
+		{".5", true},
+		{"5.", true},
+		{"1e5", true},
+		{"1E-5", true},
+		{"1_000", true},
+		{"0x10", true},
+		{"0o17", true},
+		{"0b11", true},
+		{"0n", true},
+		{"42n", true},
+		{"1_000n", true},
+		{"0x10n", true},
+		{"0o17n", true},
+		{"0b11n", true},
+		{"00", false},
+		{"010", false},
+		{"08", false},
+		{"09", false},
+		{"08.5", false},
+		{"010n", false},
+		{"08n", false},
+		{"1.5n", false},
+		{"-1", false},
+		{"+1", false},
+		{"1e", false},
+		{"0x", false},
+		{"1_", false},
+
+		// StringLiteral (rejecting legacy octal and non-octal decimal escapes).
+		{`'a'`, true},
+		{`"a"`, true},
+		{`''`, true},
+		{`""`, true},
+		{`'\n'`, true},
+		{`'\0'`, true},
+		{`'\x41'`, true},
+		{`'\u0041'`, true},
+		{`'\u{1F600}'`, true},
+		{`'\07'`, false},
+		{`'\00'`, false},
+		{`'\1'`, false},
+		{`'\8'`, false},
+		{`'\9'`, false},
+		{`'unterminated`, false},
+		{"'a\nb'", false},
+		{`'a''b'`, false},
+
+		// ComputedPropertyName[~Yield, ~Await].
 		{"[1]", true},
 		{"[a + b]", true},
+		{"[Symbol.iterator]", true},
+		{"[a in b]", true},
+		{"[yield]", true},
+		{"[await]", true},
 		{"[1] // ]", false},
 		{"[1] /* ] */", false},
 		{"[1] <!-- ]", false},
 		{"[1] ]", false},
 		{"[]", false},
 		{"[1", false},
+		{"[a, b]", false},
+		{"[yield 1]", false},
+		{"[await 1]", false},
+		{"[super.x]", false},
+		{"[new.target]", false},
+		{"[this.#x]", false},
+
+		// PrivateIdentifier, empty input, multiple tokens, and other non-PropertyName tokens.
+		{"#a", false},
+		{"#", false},
+		{"", false},
+		{"`a`", false},
+		{"/re/", false},
+		{"a b", false},
+		{"set foo", false},
+
+		// Leading and trailing trivia.
+		{" a", false},
+		{"a ", false},
+		{" 0", false},
+		{"0 ", false},
+		{"0 // c", false},
+		{"/* c */0", false},
+		{"\n0", false},
+		{"\ufeff0", false},
+		{" 'a'", false},
+		{"'a' ", false},
+		{" [1]", false},
+		{"[1] ", false},
+		{` \u0061`, false},
+		{`\u0061 `, false},
 	} {
-		if got := parser.IsComputedPropertyName(tc.src); got != tc.want {
-			t.Errorf("IsComputedPropertyName(%q) = %v, want %v", tc.src, got, tc.want)
+		if got := parser.IsPropertyName(tc.src); got != tc.want {
+			t.Errorf("IsPropertyName(%q) = %v, want %v", tc.src, got, tc.want)
 		}
 	}
 }

@@ -3807,3 +3807,50 @@ func TestPerformanceOptimizationCorrectness(t *testing.T) {
 		}
 	})
 }
+
+func TestFuncOfToString(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	noop := func(this ekuma.Value, args []ekuma.Value) (any, error) {
+		return nil, nil
+	}
+	const fallback = "function () { [native code] }"
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{"foo", "function foo() { [native code] }"},
+		{"0", "function 0() { [native code] }"},
+		{"42", "function 42() { [native code] }"},
+		{"1e5", "function 1e5() { [native code] }"},
+		{"0x10", "function 0x10() { [native code] }"},
+		{"0n", "function 0n() { [native code] }"},
+		{"'ok'", "function 'ok'() { [native code] }"},
+		{`"ok"`, `function "ok"() { [native code] }`},
+		{`\u0061`, `function \u0061() { [native code] }`},
+		{"[Symbol.iterator]", "function [Symbol.iterator]() { [native code] }"},
+		{"get 0", "function get 0() { [native code] }"},
+		{"set 42", "function set 42() { [native code] }"},
+		{"get 'ok'", "function get 'ok'() { [native code] }"},
+		{`set \u0061`, `function set \u0061() { [native code] }`},
+		{"", fallback},
+		{"get set foo", fallback},
+		{"-1", fallback},
+		{"a b", fallback},
+		{"#priv", fallback},
+		{"010", fallback},
+		{`'\07'`, fallback},
+		{" 0", fallback},
+		{"0 ", fallback},
+		{"[1] // ]", fallback},
+	} {
+		fn := vm.FuncOf(tc.name, noop)
+		got, err := fn.Call(ctx, "toString")
+		if err != nil {
+			t.Fatalf("FuncOf(%q).toString(): %v", tc.name, err)
+		}
+		if got.String() != tc.want {
+			t.Errorf("FuncOf(%q).toString() = %q, want %q", tc.name, got.String(), tc.want)
+		}
+	}
+}

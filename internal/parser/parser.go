@@ -82,11 +82,18 @@ func ParseModule(src wtf8.String, opts Options) (*ast.Program, error) {
 	return parseProgram(src, &opts, true)
 }
 
-// IsComputedPropertyName reports whether src is a syntactically valid ComputedPropertyName.
-func IsComputedPropertyName(src wtf8.String) (ok bool) {
-	if len(src) < 2 || src[0] != '[' || src[len(src)-1] != ']' {
+// IsPropertyName reports whether src is an exact, trivia-free PropertyName[~Yield, ~Await].
+func IsPropertyName(src wtf8.String) bool {
+	if len(src) == 0 {
 		return false
 	}
+	if IsIdentifierName(string(src)) {
+		return true
+	}
+	return isPropertyNameSlow(src)
+}
+
+func isPropertyNameSlow(src wtf8.String) (ok bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			_ = recovered(r)
@@ -98,12 +105,27 @@ func IsComputedPropertyName(src wtf8.String) (ok bool) {
 	p.init(string(src), &opts, false)
 	defer p.release()
 	p.scan()
-	p.pushScope(ast.ScopeScript, true)
-	p.expect(tLBrack)
-	p.parseAssignIn()
-	p.expect(tRBrack)
-	p.popScope()
-	return p.t.kind == tEOF && p.prevEnd == int32(len(src))
+	if p.t.start != 0 {
+		return false
+	}
+	switch k := p.t.kind; {
+	case k.isWord(), k == tBigInt:
+		return p.t.end == int32(len(src))
+	case k == tString, k == tNumber:
+		return !p.t.octal && p.t.end == int32(len(src))
+	case k == tLBrack:
+		if src[len(src)-1] != ']' {
+			return false
+		}
+		p.pushScope(ast.ScopeScript, true)
+		p.next()
+		p.parseAssignIn()
+		p.expect(tRBrack)
+		p.popScope()
+		return p.t.kind == tEOF && p.prevEnd == int32(len(src))
+	default:
+		return false
+	}
 }
 
 // ParseFunction parses a function given as separate parameter text and body text,

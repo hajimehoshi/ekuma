@@ -28,7 +28,7 @@ func FunctionSourceText(f *storage.Object) wtf8.String {
 	} else if rest, ok := strings.CutPrefix(n, "set "); ok {
 		n = rest
 	}
-	if !parser.IsIdentifierName(n) && !parser.IsComputedPropertyName(wtf8.String(n)) {
+	if !parser.IsPropertyName(wtf8.String(n)) {
 		name = ""
 	}
 	return "function " + name + "() { [native code] }"

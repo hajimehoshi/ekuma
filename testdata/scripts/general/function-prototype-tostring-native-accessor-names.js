@@ -11,6 +11,12 @@ const sComma = Symbol("a, b");
 const sInjection = Symbol("a](){}, b");
 const sValid = Symbol("ok");
 
+let privGet, privSet;
+function capturePrivate(target) {
+	privGet = target.get;
+	privSet = target.set;
+}
+
 class C {
 	accessor ["set foo"] = 1;
 	accessor ["[bad syntax"] = 2;
@@ -20,22 +26,59 @@ class C {
 	accessor [sInjection] = 6;
 	accessor [sValid] = 7;
 	accessor bar = 8;
+	accessor 0 = 9;
+	accessor 42 = 10;
+	accessor 1.5 = 11;
+	accessor ["0n"] = 12;
+	accessor ["1e5"] = 13;
+	accessor ["0x10"] = 14;
+	accessor ["'ok'"] = 15;
+	accessor ['"ok"'] = 16;
+	accessor ["\\u0061"] = 17;
+	accessor ["if"] = 18;
+	accessor ["-1"] = 19;
+	accessor ["a b"] = 20;
+	accessor ["010"] = 21;
+	accessor ["'\\07'"] = 22;
+	accessor [" 0"] = 23;
+	accessor ["0 "] = 24;
+	accessor ["[1] // ]"] = 25;
+	@capturePrivate accessor #priv = 26;
 }
 
 const fallback = "function () { [native code] }";
-for (const key of ["set foo", "[bad syntax", sBadSpace, sBadSyntax, sComma, sInjection]) {
+for (const key of [
+	"set foo", "[bad syntax", sBadSpace, sBadSyntax, sComma, sInjection,
+	"-1", "a b", "010", "'\\07'", " 0", "0 ", "[1] // ]",
+]) {
 	const d = Object.getOwnPropertyDescriptor(C.prototype, key);
 	assert.sameValue(d.get.toString(), fallback);
 	assert.sameValue(d.set.toString(), fallback);
 }
+assert.sameValue(privGet.toString(), fallback);
+assert.sameValue(privSet.toString(), fallback);
 
 const dValid = Object.getOwnPropertyDescriptor(C.prototype, sValid);
 assert.sameValue(dValid.get.toString(), "function get [ok]() { [native code] }");
 assert.sameValue(dValid.set.toString(), "function set [ok]() { [native code] }");
 
-const dBar = Object.getOwnPropertyDescriptor(C.prototype, "bar");
-assert.sameValue(dBar.get.toString(), "function get bar() { [native code] }");
-assert.sameValue(dBar.set.toString(), "function set bar() { [native code] }");
+for (const [key, rendered] of [
+	["bar", "bar"],
+	[0, "0"],
+	[42, "42"],
+	[1.5, "1.5"],
+	["0n", "0n"],
+	["1e5", "1e5"],
+	["0x10", "0x10"],
+	["'ok'", "'ok'"],
+	['"ok"', '"ok"'],
+	["\\u0061", "\\u0061"],
+	["if", "if"],
+]) {
+	const d = Object.getOwnPropertyDescriptor(C.prototype, key);
+	assert.sameValue(d.get.toString(), "function get " + rendered + "() { [native code] }");
+	assert.sameValue(d.set.toString(), "function set " + rendered + "() { [native code] }");
+}
 
 assert.sameValue(Array.prototype[Symbol.iterator].toString(), "function values() { [native code] }");
 assert.sameValue(String.prototype[Symbol.iterator].toString(), "function [Symbol.iterator]() { [native code] }");
