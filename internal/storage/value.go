@@ -52,7 +52,8 @@ type Value struct {
 	// O is nil for undefined, NumberObject for the number N, BigInt64Object for the BigInt
 	// whose two's complement bits N holds, and the object for anything else.
 	// Every string of at most shortstrings.MaxBytes bytes holds its bytes in N.
-	// Its object carries the byte length and realm, and may also be an interned key.
+	// Its object carries the byte length and, unless all agents share the string, the realm,
+	// and may also be an interned key.
 	O *Object
 }
 
