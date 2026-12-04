@@ -544,9 +544,10 @@ func (cx *ExecutionContext) Await(v storage.Value, k AwaitHandler) {
 	})
 }
 
-// tryAwait suspends g, whose context is cx, on v, or leaves the exception pending if PromiseResolve
+// tryAwait suspends g in its own realm on v, or leaves the exception pending if PromiseResolve
 // throws.
-func (cx *ExecutionContext) tryAwait(g *generator, v storage.Value, kind reactionKind) bool {
+func (g *generator) tryAwait(v storage.Value, kind reactionKind) bool {
+	cx := g.bodyContext()
 	action := reactionAction{
 		kind: kind,
 		gen:  g,
@@ -947,20 +948,20 @@ func (j *job) run() {
 		if j.rejected {
 			mode = ResumeThrow
 		}
-		cx.resumeAfterAwait(r.gen, mode, j.argument)
+		r.gen.resumeAfterAwait(cx, mode, j.argument)
 		return
 	case reactionAwaitReturn:
 		mode := ResumeReturn
 		if j.rejected {
 			mode = ResumeThrow
 		}
-		cx.resumeAfterAwait(r.gen, mode, j.argument)
+		r.gen.resumeAfterAwait(cx, mode, j.argument)
 		return
 	case reactionAsyncGeneratorReturn:
 		g := r.gen
 		// A completed return resumes the handler created by the draining context.
-		cx.asyncGeneratorCompleteStep(g, j.argument, j.rejected, true)
-		cx.asyncGeneratorDrainQueue(g)
+		g.completeAsyncStep(cx, j.argument, j.rejected, true)
+		g.drainAsyncQueue(cx)
 		return
 	}
 	cx.protect(func() {

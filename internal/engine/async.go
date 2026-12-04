@@ -109,12 +109,12 @@ func asyncGeneratorStateOf(g *generator) asyncGeneratorState {
 func (cx *ExecutionContext) callAsync(f *storage.Object, this storage.Value, args []storage.Value) storage.Value {
 	g := newGenerator(f, this, args)
 	g.async = asyncFunction
-	body := cx.contextOf(g.fp.Realm)
+	body := g.bodyContext()
 	var promise *storage.Object
 	body.Run(func() {
 		promise = body.NewPromiseObject(body.Intrinsic(storage.IntrinsicPromisePrototype))
 		g.object = promise
-		body.asyncFunctionResume(g, ResumeNext, storage.Undefined)
+		g.resumeAsyncFunction(body, ResumeNext, storage.Undefined)
 	})
 	return storage.Value{O: promise}
 }
@@ -126,54 +126,53 @@ func (ag *agent) takeThrown() storage.Value {
 	return e
 }
 
-// resumeAfterAwait continues the async function or async generator g, whose context is cx, after an
-// await.
-func (cx *ExecutionContext) resumeAfterAwait(g *generator, mode ResumeMode, v storage.Value) {
+// resumeAfterAwait continues the async function or async generator g after an await.
+func (g *generator) resumeAfterAwait(caller *ExecutionContext, mode ResumeMode, v storage.Value) {
 	if g.async == asyncFunction {
-		cx.asyncFunctionResume(g, mode, v)
+		g.resumeAsyncFunction(caller, mode, v)
 		return
 	}
-	cx.asyncGeneratorResume(g, mode, v)
+	g.resumeAsync(caller, mode, v)
 }
 
-// asyncFunctionResume runs the async function g, whose context is cx, from its suspension until it
-// awaits or completes, and settles its promise when it completes.
-func (cx *ExecutionContext) asyncFunctionResume(g *generator, mode ResumeMode, v storage.Value) {
+// resumeAsyncFunction runs the async function g, whose context is body, from its suspension until
+// it awaits or completes, and settles its promise when it completes.
+func (g *generator) resumeAsyncFunction(body *ExecutionContext, mode ResumeMode, v storage.Value) {
 	defer g.abortOnPanic()
 	promise := g.object
 	f, fp, this := g.f, g.fp, g.this
 	for {
 		var r storage.Value
 		var done bool
-		if !cx.protect(func() {
-			r, done = cx.resume(g, mode, v)
+		if !body.protect(func() {
+			r, done = g.resume(body, mode, v)
 		}) {
-			cx.rejectPromise(promise, cx.takeThrown())
+			body.rejectPromise(promise, body.takeThrown())
 			return
 		}
 		if done {
-			if cx.quietJobs().tryResolvePromise(promise, r) {
+			if body.quietJobs().tryResolvePromise(promise, r) {
 				return
 			}
 			// The code that reading then runs sees the function at its return, as does the error
 			// for a promise that resolves to itself.
 			g.f, g.fp, g.this = f, fp, this
 			g.underFrame(func() {
-				cx.resolvePromise(cx.realmPart, promise, r)
+				body.resolvePromise(body.realmPart, promise, r)
 			})
 			g.complete()
 			return
 		}
-		if cx.tryAwait(g, r, reactionAwait) {
+		if g.tryAwait(r, reactionAwait) {
 			return
 		}
-		mode, v = ResumeThrow, cx.takeThrown()
+		mode, v = ResumeThrow, body.takeThrown()
 	}
 }
 
 // underFrame calls f, which must not throw, with the frame of g at its suspension or return.
 func (g *generator) underFrame(f func()) {
-	cx := executionContextOf(g.fp.Realm)
+	cx := g.bodyContext()
 	n := len(cx.frames)
 	state := g.state
 	cx.pushGenFrame(g, 0)
@@ -182,37 +181,37 @@ func (g *generator) underFrame(f func()) {
 	g.state = state
 }
 
-// asyncGeneratorResume runs the async generator g from its suspension until it awaits,
+// resumeAsync runs the async generator g from its suspension until it awaits,
 // yields with no request left, or completes.
-func (resumer *ExecutionContext) asyncGeneratorResume(g *generator, mode ResumeMode, v storage.Value) {
+func (g *generator) resumeAsync(caller *ExecutionContext, mode ResumeMode, v storage.Value) {
 	a := g.async
 	for {
 		var r storage.Value
 		var done bool
-		ok := resumer.protect(func() {
-			r, done = resumer.resume(g, mode, v)
+		ok := caller.protect(func() {
+			r, done = g.resume(caller, mode, v)
 		})
 		if !ok || done {
 			if !ok {
-				r = resumer.takeThrown()
+				r = caller.takeThrown()
 			}
 			// A resume refused at the depth limit consumes only the current request.
 			a.draining = g.state == genCompleted
-			resumer.asyncGeneratorCompleteStep(g, r, !ok, true)
+			g.completeAsyncStep(caller, r, !ok, true)
 			if a.draining {
-				resumer.asyncGeneratorDrainQueue(g)
+				g.drainAsyncQueue(caller)
 				return
 			}
 		} else if g.awaiting {
-			if executionContextOf(g.fp.Realm).tryAwait(g, r, reactionAwait) {
+			if g.tryAwait(r, reactionAwait) {
 				return
 			}
-			mode, v = ResumeThrow, resumer.takeThrown()
+			mode, v = ResumeThrow, caller.takeThrown()
 			continue
 		} else {
 			// AsyncGeneratorYield: the generator stays executing while it settles the request.
 			g.awaiting = true
-			executionContextOf(g.fp.Realm).asyncGeneratorCompleteStep(g, r, false, false)
+			g.completeAsyncStep(g.bodyContext(), r, false, false)
 		}
 		if a.isEmpty() {
 			g.awaiting = false
@@ -222,55 +221,55 @@ func (resumer *ExecutionContext) asyncGeneratorResume(g *generator, mode ResumeM
 		mode, v = next.mode, next.value
 		if mode == ResumeReturn {
 			// AsyncGeneratorUnwrapYieldResumption awaits the value to return.
-			if executionContextOf(g.fp.Realm).tryAwait(g, v, reactionAwaitReturn) {
+			if g.tryAwait(v, reactionAwaitReturn) {
 				return
 			}
-			mode, v = ResumeThrow, resumer.takeThrown()
+			mode, v = ResumeThrow, caller.takeThrown()
 		}
 	}
 }
 
-// asyncGeneratorCompleteStep implements AsyncGeneratorCompleteStep for a completion with
+// completeAsyncStep implements AsyncGeneratorCompleteStep for a completion with
 // the value v, which is a throw completion when thrown is set.
-func (cx *ExecutionContext) asyncGeneratorCompleteStep(g *generator, v storage.Value, thrown, done bool) {
+func (g *generator) completeAsyncStep(stepRealm *ExecutionContext, v storage.Value, thrown, done bool) {
 	next := g.async.dequeue()
 	if thrown {
-		cx.RejectCapability(next.capability, v)
+		stepRealm.RejectCapability(next.capability, v)
 		return
 	}
-	cx.ResolveCapability(next.capability, cx.CreateIterResultObject(v, done))
+	stepRealm.ResolveCapability(next.capability, stepRealm.CreateIterResultObject(v, done))
 }
 
-// asyncGeneratorDrainQueue implements AsyncGeneratorDrainQueue.
-func (cx *ExecutionContext) asyncGeneratorDrainQueue(g *generator) {
+// drainAsyncQueue implements AsyncGeneratorDrainQueue.
+func (g *generator) drainAsyncQueue(stepRealm *ExecutionContext) {
 	a := g.async
 	for !a.isEmpty() {
 		next := a.front()
 		switch next.mode {
 		case ResumeReturn:
-			cx.asyncGeneratorAwaitReturn(g)
+			g.awaitAsyncReturn(stepRealm)
 			return
 		case ResumeThrow:
-			cx.asyncGeneratorCompleteStep(g, next.value, true, true)
+			g.completeAsyncStep(stepRealm, next.value, true, true)
 		default:
-			cx.asyncGeneratorCompleteStep(g, storage.Undefined, false, true)
+			g.completeAsyncStep(stepRealm, storage.Undefined, false, true)
 		}
 	}
 	a.draining = false
 }
 
-// asyncGeneratorAwaitReturn implements AsyncGeneratorAwaitReturn.
-func (cx *ExecutionContext) asyncGeneratorAwaitReturn(g *generator) {
+// awaitAsyncReturn implements AsyncGeneratorAwaitReturn.
+func (g *generator) awaitAsyncReturn(stepRealm *ExecutionContext) {
 	g.async.draining = true
 	v := g.async.front().value
-	if !cx.protect(func() {
-		cx.awaitValue(v, reactionAction{
+	if !stepRealm.protect(func() {
+		stepRealm.awaitValue(v, reactionAction{
 			kind: reactionAsyncGeneratorReturn,
 			gen:  g,
 		})
 	}) {
-		cx.asyncGeneratorCompleteStep(g, cx.takeThrown(), true, true)
-		cx.asyncGeneratorDrainQueue(g)
+		g.completeAsyncStep(stepRealm, stepRealm.takeThrown(), true, true)
+		g.drainAsyncQueue(stepRealm)
 	}
 }
 
@@ -310,20 +309,20 @@ func (cx *ExecutionContext) ResumeAsyncGenerator(gen storage.Value, mode ResumeM
 	})
 	switch state {
 	case asyncGenSuspendedStart:
-		cx.asyncGeneratorResume(g, mode, v)
+		g.resumeAsync(cx, mode, v)
 	case asyncGenCompleted:
 		// Only a return request gets here.
-		cx.asyncGeneratorAwaitReturn(g)
+		g.awaitAsyncReturn(cx)
 	case asyncGenSuspendedYield:
 		if mode == ResumeReturn {
 			// AsyncGeneratorUnwrapYieldResumption awaits the value to return.
 			g.awaiting = true
-			if executionContextOf(g.fp.Realm).tryAwait(g, v, reactionAwaitReturn) {
+			if g.tryAwait(v, reactionAwaitReturn) {
 				break
 			}
 			mode, v = ResumeThrow, cx.takeThrown()
 		}
-		cx.asyncGeneratorResume(g, mode, v)
+		g.resumeAsync(cx, mode, v)
 	}
 	return c.Promise()
 }

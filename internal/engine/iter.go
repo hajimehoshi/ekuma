@@ -262,7 +262,7 @@ func (cx *ExecutionContext) iterNext(it, next storage.Value) (storage.Value, int
 		}
 		g := it.O.ExtState().(*generator)
 		cx.pushNative(f, it, nil)
-		v, done := cx.resume(g, ResumeNext, storage.Undefined)
+		v, done := g.resume(cx, ResumeNext, storage.Undefined)
 		cx.popNative()
 		if done {
 			return storage.Undefined, iterDone

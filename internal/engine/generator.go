@@ -110,6 +110,11 @@ func (g *generator) completeAt(pc int) {
 	g.pc = pc
 }
 
+// bodyContext returns the execution context of the generator's own realm.
+func (g *generator) bodyContext() *ExecutionContext {
+	return executionContextOf(g.fp.Realm)
+}
+
 func (g *generator) findUpval(index int) *storage.Upvalue {
 	i := len(g.openUpvals)
 	if i > 0 && g.openUpvals[i-1].Index > index {
@@ -176,7 +181,7 @@ func (cx *ExecutionContext) pushGenerator(f *storage.Object, this storage.Value,
 // newGeneratorObject creates the generator object of g, whose parameters are instantiated.
 func (cx *ExecutionContext) newGeneratorObject(g *generator) *storage.Object {
 	r := g.fp.Realm
-	rcx := cx.contextOf(r)
+	rcx := g.bodyContext()
 	proto := rcx.Intrinsic(storage.IntrinsicGeneratorPrototype)
 	if g.async != nil {
 		proto = rcx.Intrinsic(storage.IntrinsicAsyncGeneratorPrototype)
@@ -226,14 +231,14 @@ func (cx *ExecutionContext) callCoroutine(f *storage.Object, this storage.Value,
 
 // resume continues the suspended generator g. It returns the yielded or returned value
 // and whether g completed. An exception that leaves g is thrown.
-func (resumer *ExecutionContext) resume(g *generator, mode ResumeMode, v storage.Value) (storage.Value, bool) {
+func (g *generator) resume(caller *ExecutionContext, mode ResumeMode, v storage.Value) (storage.Value, bool) {
 	switch g.state {
 	case genRunning:
-		resumer.ThrowTypeError("generator is already running")
+		caller.ThrowTypeError("generator is already running")
 	case genCompleted:
 		switch mode {
 		case ResumeThrow:
-			resumer.Throw(v)
+			caller.Throw(v)
 		case ResumeReturn:
 			return v, true
 		}
@@ -242,55 +247,55 @@ func (resumer *ExecutionContext) resume(g *generator, mode ResumeMode, v storage
 		switch mode {
 		case ResumeThrow:
 			g.complete()
-			resumer.Throw(v)
+			caller.Throw(v)
 		case ResumeReturn:
 			g.complete()
 			return v, true
 		}
 	}
 	// The limits are checked while g can still be resumed later.
-	if len(resumer.frames) >= maxFrames || resumer.depth >= maxDepth {
-		resumer.ThrowRangeError("maximum call stack size exceeded")
+	if len(caller.frames) >= maxFrames || caller.depth >= maxDepth {
+		caller.ThrowRangeError("maximum call stack size exceeded")
 	}
-	sp := resumer.sp
+	sp := caller.sp
 	started := g.state == genSuspendedYield
 	g.mode = mode
-	resumer.pushGenFrame(g, 0)
-	stop := len(resumer.frames) - 1
+	caller.pushGenFrame(g, 0)
+	stop := len(caller.frames) - 1
 	if started {
 		g.regs[g.resumeReg] = v
-		resumer.thrown = storage.Undefined
+		caller.thrown = storage.Undefined
 	}
 	if started && mode != ResumeNext && !g.delegating {
 		// The code after an await or a plain yield does not look at the mode: deliver
 		// a throw or a return as an exception at the suspension.
 		switch mode {
 		case ResumeThrow:
-			if resumer.captureThrowSites {
-				resumer.thrownAt = throwSite{
+			if caller.captureThrowSites {
+				caller.thrownAt = throwSite{
 					code: g.fp.Func,
 					pc:   g.pc - 1,
 				}
 			}
-			resumer.thrown = v
+			caller.thrown = v
 		case ResumeReturn:
 			g.closeValue = v
-			resumer.thrown = storage.Value{O: closeSignal}
+			caller.thrown = storage.Value{O: closeSignal}
 		}
 		g.mode = ResumeNext
-		r, status := resumer.unwind(stop)
+		r, status := caller.unwind(stop)
 		if status != execCatch {
-			resumer.sp = sp
+			caller.sp = sp
 			if status == execReturn {
 				return r, true
 			}
 			panic(errThrow)
 		}
 	}
-	r, ok := resumer.runFrame(stop, g.fp.Realm)
-	resumer.sp = sp
+	r, ok := caller.runFrame(stop, g.fp.Realm)
+	caller.sp = sp
 	if !ok {
-		resumer.dropNatives(stop)
+		caller.dropNatives(stop)
 		panic(errThrow)
 	}
 	return r, g.state == genCompleted
@@ -315,14 +320,14 @@ func (cx *ExecutionContext) ResumeGenerator(gen storage.Value, mode ResumeMode, 
 	if g == nil || g.async != nil {
 		return storage.Undefined, false
 	}
-	r, done := cx.resume(g, mode, v)
+	r, done := g.resume(cx, mode, v)
 	if !done {
 		if g.delegating {
 			// yield* passes the result object of the inner iterator through.
 			return r, true
 		}
 		// Yield creates its result before returning to the resuming method's realm.
-		return cx.contextOf(g.fp.Realm).CreateIterResultObject(r, false), true
+		return g.bodyContext().CreateIterResultObject(r, false), true
 	}
 	return cx.CreateIterResultObject(r, true), true
 }

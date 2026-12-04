@@ -139,7 +139,7 @@ func TestFrameRegisterBoundary(t *testing.T) {
 			objs: []types.Object{prog.field(t, "generator", "regs")},
 			owners: []string{
 				"frame.registers", "agent.placeCallArgs", "agent.exec", "agent.execFast", "agent.checkStep",
-				"newGenerator", "generator.findUpval", "ExecutionContext.resume",
+				"newGenerator", "generator.findUpval", "generator.resume",
 			},
 		},
 		useRule{
@@ -164,21 +164,19 @@ func TestFrameRegisterBoundary(t *testing.T) {
 // or to make its errors, with the number of calls. The functions of quietEngineOperations call it
 // besides them.
 var executionContextUses = map[string]int{
-	"ExecutionContext.functionContext":      1,
-	"ExecutionContext.ResumeAsyncGenerator": 1,
-	"ExecutionContext.asyncGeneratorResume": 3,
-	"ExecutionContext.callNative":           1,
-	"ExecutionContext.callSlow":             1,
-	"ExecutionContext.contextOf":            1,
-	"ExecutionContext.promiseJobContext":    1,
-	"ExecutionContext.resolvePromise":       1,
-	"ExecutionContext.runFrame":             1,
-	"ExecutionContext.throwReturnError":     1,
-	"Script.CallScript":                     1,
-	"Script.ScriptEvaluation":               1,
-	"generator.underFrame":                  1,
-	"engine.CreationContext":                1,
-	"IteratorStateAndRealm":                 1,
+	"ExecutionContext.functionContext":   1,
+	"ExecutionContext.callNative":        1,
+	"ExecutionContext.callSlow":          1,
+	"ExecutionContext.contextOf":         1,
+	"ExecutionContext.promiseJobContext": 1,
+	"ExecutionContext.resolvePromise":    1,
+	"ExecutionContext.runFrame":          1,
+	"ExecutionContext.throwReturnError":  1,
+	"Script.CallScript":                  1,
+	"Script.ScriptEvaluation":            1,
+	"generator.bodyContext":              1,
+	"engine.CreationContext":             1,
+	"IteratorStateAndRealm":              1,
 }
 
 // checkRealmOwners tests that the functions that get from a realm part to its execution context
