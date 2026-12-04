@@ -145,3 +145,152 @@ func TestMaxCallArgsFastPaths(t *testing.T) {
 		}
 	`)
 }
+
+func TestRegExpReplaceMaxCallArgs(t *testing.T) {
+	cx, host := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	other := host.CreateRealm(builtin.Install)
+	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("other"), other.GlobalObject()); err != nil {
+		t.Fatal(err)
+	}
+
+	evalTestScript(t, cx, "regexp_replace_max_args.js", `
+		const LIMIT = 1 << 24;
+		let called = 0;
+		function replacer() {
+			called++;
+			return arguments.length;
+		}
+
+		function assertTooMany(name, fn, expectedRangeError = RangeError) {
+			let caught = null;
+			try {
+				fn();
+			} catch (e) {
+				caught = e;
+			}
+			if (!(caught instanceof expectedRangeError)) {
+				throw new Error(name + ": expected RangeError, got " + caught);
+			}
+			if (caught.message !== "too many arguments") {
+				throw new Error(name + ": expected 'too many arguments', got " + JSON.stringify(caught.message));
+			}
+		}
+
+		// Captures exceed LIMIT (length = LIMIT + 1 -> captures = LIMIT, total args = LIMIT + 3).
+		assertTooMany("RegExp[Symbol.replace] captures at LIMIT", () => {
+			return RegExp.prototype[Symbol.replace].call(
+				{ exec() { return { 0: "a", index: 0, length: LIMIT + 1 }; } },
+				"a",
+				replacer,
+			);
+		});
+
+		// Boundary without groups: captures = LIMIT - 2 <= LIMIT, total args = LIMIT + 1.
+		assertTooMany("RegExp[Symbol.replace] boundary without groups", () => {
+			return RegExp.prototype[Symbol.replace].call(
+				{ exec() { return { 0: "a", index: 0, length: LIMIT - 1 }; } },
+				"a",
+				replacer,
+			);
+		});
+
+		// Boundary with groups: captures = LIMIT - 3 <= LIMIT, total args = LIMIT + 1.
+		assertTooMany("RegExp[Symbol.replace] boundary with groups", () => {
+			return RegExp.prototype[Symbol.replace].call(
+				{ exec() { return { 0: "a", index: 0, length: LIMIT - 2, groups: {} }; } },
+				"a",
+				replacer,
+			);
+		});
+
+		// Cross-realm error must come from the RegExp.prototype[Symbol.replace] realm.
+		assertTooMany("cross-realm RegExp[Symbol.replace]", () => {
+			return other.RegExp.prototype[Symbol.replace].call(
+				{ exec() { return { 0: "a", index: 0, length: LIMIT - 1 }; } },
+				"a",
+				replacer,
+			);
+		}, other.RangeError);
+
+		// ECMA-262 §22.2.6.11: Get(result, "groups") runs before calling replaceValue,
+		// so a throwing "groups" getter must throw before the MaxCallArgs check fires.
+		let groupsErr = null;
+		try {
+			RegExp.prototype[Symbol.replace].call(
+				{
+					exec() {
+						return {
+							0: "a",
+							index: 0,
+							length: LIMIT - 1,
+							get groups() {
+								throw new TypeError("groups boom");
+							},
+						};
+					},
+				},
+				"a",
+				replacer,
+			);
+		} catch (e) {
+			groupsErr = e;
+		}
+		if (!(groupsErr instanceof TypeError) || groupsErr.message !== "groups boom") {
+			throw new Error("expected TypeError('groups boom'), got " + groupsErr);
+		}
+
+		if (called !== 0) {
+			throw new Error("replacer was called " + called + " times");
+		}
+	`)
+}
+
+func TestHostCallAndConstructMaxCallArgs(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	evalTestScript(t, cx, "host_setup.js", `
+		var called = 0;
+		function target() { called++; return arguments.length; }
+		var boundTarget = target.bind(null);
+		var Base = class { constructor() { called++; } };
+		var boundBase = Base.bind(null);
+	`)
+
+	tooMany := make([]storage.Value, engine.MaxCallArgs+1)
+
+	getGlobal := func(name string) storage.Value {
+		t.Helper()
+		v, err := cx.HostGet(cx.GlobalObject(), cx.StringFromGo(name))
+		if err != nil {
+			t.Fatalf("HostGet(%s): %v", name, err)
+		}
+		return v
+	}
+
+	assertTooManyErr := func(name string, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatalf("%s: expected RangeError, got nil", name)
+		}
+		if got := err.Error(); got != "RangeError: too many arguments" {
+			t.Fatalf("%s: expected 'RangeError: too many arguments', got %q", name, got)
+		}
+	}
+
+	for _, name := range []string{"target", "boundTarget", "Array"} {
+		_, err := cx.HostCall(getGlobal(name), storage.Undefined, tooMany)
+		assertTooManyErr("HostCall "+name, err)
+	}
+	for _, name := range []string{"Base", "boundBase", "Array"} {
+		_, err := cx.HostConstruct(getGlobal(name), tooMany)
+		assertTooManyErr("HostConstruct "+name, err)
+	}
+
+	called := getGlobal("called")
+	if !called.IsNumber() || called.N != 0 {
+		t.Fatalf("expected called == 0, got %v", called)
+	}
+}

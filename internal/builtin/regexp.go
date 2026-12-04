@@ -951,7 +951,14 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			next = position + wtf8.Len(matched)
 			continue
 		}
-		callArgs := make([]storage.Value, 0, len(captures)+4)
+		extra := 3
+		if !named.IsUndefined() {
+			extra = 4
+		}
+		if len(captures) > engine.MaxCallArgs-extra {
+			cx.ThrowRangeError("too many arguments")
+		}
+		callArgs := make([]storage.Value, 0, len(captures)+extra)
 		callArgs = append(callArgs, cx.NewString(matched))
 		callArgs = append(callArgs, captures...)
 		callArgs = append(callArgs, storage.Number(float64(position)), s)

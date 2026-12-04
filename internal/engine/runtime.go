@@ -1141,8 +1141,11 @@ func (cx *ExecutionContext) CallValue(f, this storage.Value, args ...storage.Val
 
 // callOnStack calls f with a copy of args on the agent stack, so that args does not escape.
 func (cx *ExecutionContext) callOnStack(f *storage.Object, this storage.Value, args []storage.Value) storage.Value {
-	base := cx.sp
 	n := len(args)
+	if n > MaxCallArgs {
+		cx.ThrowRangeError("too many arguments")
+	}
+	base := cx.sp
 	if fn := f.Fn; fn != nil && fn.Bound == nil && fn.Info == nil && !fn.ClassConstructor &&
 		!fn.Code.IsGenerator && !fn.Code.IsAsync && !cx.InterruptFlag.Load() && len(cx.frames) < maxFrames {
 		// A plain closure gets its arguments written once, where its frame starts.
@@ -1251,6 +1254,9 @@ func (cx *ExecutionContext) callBound(f *storage.Object, args []storage.Value) s
 
 // Construct implements Construct: new f(...args) with the given new.target.
 func (cx *ExecutionContext) Construct(f *storage.Object, args []storage.Value, newTarget *storage.Object) *storage.Object {
+	if len(args) > MaxCallArgs {
+		cx.ThrowRangeError("too many arguments")
+	}
 	if validateExec {
 		defer cx.releaseArgs(cx.holdArgs(args))
 	}
