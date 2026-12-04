@@ -124,6 +124,55 @@ func TestBigIntAsUintNSizeLimit(t *testing.T) {
 	}
 }
 
+func TestBigIntNumberConversionSizeLimit(t *testing.T) {
+	cx := engine.NewExecutionContextWithBigIntResultLimit(128)
+	builtin.Install(cx)
+	if _, err := runScript(cx, "setup", `
+		function throwsRangeError(f) {
+			try { f(); } catch (e) { return e instanceof RangeError; }
+			return false;
+		}
+	`); err != nil {
+		t.Fatal(err)
+	}
+	for _, expr := range []string{
+		`throwsRangeError(() => BigInt(1e100))`,
+		`throwsRangeError(() => BigInt(-1e100))`,
+		`throwsRangeError(() => BigInt(2 ** 128))`,
+		`BigInt(2 ** 127) === (1n << 127n)`,
+		`BigInt(-(2 ** 127)) === -(1n << 127n)`,
+		`BigInt.asIntN(200, -(1n << 100n)) === -(1n << 100n)`,
+		`BigInt.asIntN(128, -(1n << 127n)) === -(1n << 127n)`,
+	} {
+		got, err := runScript(cx, "number-to-bigint", expr)
+		if err != nil {
+			t.Errorf("%s: %v", expr, err)
+		} else if !storage.ToBoolean(got) {
+			t.Errorf("%s is false", expr)
+		}
+	}
+
+	if _, err := runScript(cx, "setup-big", `const big = 1n << 100n;`); err != nil {
+		t.Fatal(err)
+	}
+	cx.MaxBigIntResultBits = 32
+	for _, expr := range []string{
+		`BigInt(0xffffffff) === 0xffffffffn`,
+		`throwsRangeError(() => BigInt(0x100000000))`,
+		`throwsRangeError(() => BigInt(-0x100000000))`,
+		`throwsRangeError(() => BigInt(1e100))`,
+		`throwsRangeError(() => BigInt.asIntN(80, big))`,
+		`BigInt.asIntN(200, big) === big`,
+	} {
+		got, err := runScript(cx, "number-to-bigint-32", expr)
+		if err != nil {
+			t.Errorf("%s: %v", expr, err)
+		} else if !storage.ToBoolean(got) {
+			t.Errorf("%s is false", expr)
+		}
+	}
+}
+
 func TestBigIntResultStorageSize(t *testing.T) {
 	cx := newTestContext(t)
 	if _, err := runScript(cx, "setup", `var x = 1n << 65536n;`); err != nil {

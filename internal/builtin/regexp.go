@@ -833,7 +833,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 		setLastIndex(cx, rx, 0)
 	}
 	length := s.StringLength()
-	var b wtf8.Builder
+	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 	// next is the index after the last replaced match, or -1 once the result is too long.
 	next := 0
 	found := false
@@ -862,7 +862,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 				if next >= 0 {
 					if !hasDollar {
 						if caps[0] >= next {
-							if !tryWrite(&b, s.Substring(next, caps[0])) || !tryWrite(&b, template) {
+							if !b.TryWriteString(s.Substring(next, caps[0])) || !b.TryWriteString(template) {
 								next = -1
 							} else {
 								next = caps[1]
@@ -926,7 +926,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			p := cx.ToIntegerOrInfinity(cx.Get(res, storage.NamedKey(cx.Key(storage.KeyIndex))))
 			position = int(math.Max(math.Min(p, float64(length)), 0))
 			// The length is not trusted to allocate: the values are read one by one, which may throw.
-			captures = make([]storage.Value, 0, min(n, 1024))
+			captures = make([]storage.Value, 0, engine.InitialArrayLikeCap(n))
 			for i := range n {
 				c := getAt(cx, res, i+1)
 				if !c.IsUndefined() {
@@ -942,7 +942,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			}
 			if position < next {
 				// The replacement is unused, but computing it can run JavaScript.
-				var rb wtf8.Builder
+				rb := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 				writeSubstitution(cx, &rb, matched, s, position, substCaptures{vals: captures}, named, template)
 				continue
 			}
@@ -1005,7 +1005,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 	}
 	length := s.StringLength()
 	hasDollar := strings.Contains(string(template), "$")
-	var b wtf8.Builder
+	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 	// next is the index after the last replaced match, or -1 once the result is too long.
 	next := 0
 	found := false
@@ -1024,7 +1024,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 		if next >= 0 {
 			if !hasDollar {
 				if caps[0] >= next {
-					if !tryWrite(&b, s.Substring(next, caps[0])) || !tryWrite(&b, template) {
+					if !b.TryWriteString(s.Substring(next, caps[0])) || !b.TryWriteString(template) {
 						next = -1
 					} else {
 						next = caps[1]
@@ -1061,12 +1061,12 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 // substituteMatch writes to b the part of s from next up to a match of re with the capture
 // indices caps, followed by its replacement by template (which contains '$'). It returns the
 // index after the match, or -1 when b would get longer than MaxStringLength.
-func substituteMatch(cx *engine.ExecutionContext, b *wtf8.Builder, re *regexp.Regexp, s storage.Value, caps []int, template wtf8.String, next int) int {
+func substituteMatch(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, re *regexp.Regexp, s storage.Value, caps []int, template wtf8.String, next int) int {
 	position := caps[0]
 	if position < next {
 		return next
 	}
-	if !tryWrite(b, s.Substring(next, position)) {
+	if !b.TryWriteString(s.Substring(next, position)) {
 		return -1
 	}
 	matched := s.Substring(caps[0], caps[1])
@@ -1213,25 +1213,15 @@ func (c *substCaptures) getNamed(cx *engine.ExecutionContext, pacer *engine.Pace
 
 // writeLimited writes s to b, and throws a RangeError instead when b would get longer than
 // MaxStringLength.
-func writeLimited(cx *engine.ExecutionContext, b *wtf8.Builder, s wtf8.String) {
-	if b.Len()+len(s) > storage.MaxStringLength {
+func writeLimited(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, s wtf8.String) {
+	if !b.TryWriteString(s) {
 		cx.ThrowRangeError("invalid string length")
 	}
-	b.WriteString(s)
-}
-
-// tryWrite writes s to b, or reports false when b would get longer than MaxStringLength.
-func tryWrite(b *wtf8.Builder, s wtf8.String) bool {
-	if b.Len()+len(s) > storage.MaxStringLength {
-		return false
-	}
-	b.WriteString(s)
-	return true
 }
 
 // writeSubstitution implements GetSubstitution, writing the result to b. It throws a RangeError
 // when b would get longer than MaxStringLength.
-func writeSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched wtf8.String, str storage.Value, position int, captures substCaptures, named storage.Value, template wtf8.String) {
+func writeSubstitution(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, matched wtf8.String, str storage.Value, position int, captures substCaptures, named storage.Value, template wtf8.String) {
 	if !tryWriteSubstitution(cx, b, matched, str, position, captures, named, template) {
 		cx.ThrowRangeError("invalid string length")
 	}
@@ -1239,7 +1229,7 @@ func writeSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched wtf
 
 // tryWriteSubstitution is writeSubstitution, but reports false instead of throwing when b would
 // get longer than MaxStringLength.
-func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched wtf8.String, str storage.Value, position int, captures substCaptures, named storage.Value, template wtf8.String) bool {
+func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, matched wtf8.String, str storage.Value, position int, captures substCaptures, named storage.Value, template wtf8.String) bool {
 	length := str.StringLength()
 	ncaps := captures.count()
 	var pacer engine.Pacer
@@ -1250,14 +1240,14 @@ func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched 
 		if c != '$' || i+1 >= len(template) {
 			j := strings.IndexByte(string(template[i+1:]), '$')
 			if j < 0 {
-				if !tryWrite(b, template[i:]) {
+				if !b.TryWriteString(template[i:]) {
 					return false
 				}
 				break
 			}
 			chunk := template[i : i+1+j]
 			pacer.Steps(cx, len(chunk))
-			if !tryWrite(b, chunk) {
+			if !b.TryWriteString(chunk) {
 				return false
 			}
 			i += 1 + j
@@ -1265,23 +1255,23 @@ func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched 
 		}
 		switch next := template[i+1]; {
 		case next == '$':
-			if !tryWrite(b, "$") {
+			if !b.TryWriteString("$") {
 				return false
 			}
 			i += 2
 		case next == '&':
-			if !tryWrite(b, matched) {
+			if !b.TryWriteString(matched) {
 				return false
 			}
 			i += 2
 		case next == '`':
-			if !tryWrite(b, str.Substring(0, position)) {
+			if !b.TryWriteString(str.Substring(0, position)) {
 				return false
 			}
 			i += 2
 		case next == '\'':
 			if tail := position + wtf8.Len(matched); tail < length {
-				if !tryWrite(b, str.Substring(tail, length)) {
+				if !b.TryWriteString(str.Substring(tail, length)) {
 					return false
 				}
 			}
@@ -1300,12 +1290,12 @@ func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched 
 			ref := template[i : i+1+digits]
 			if index >= 1 && index <= ncaps {
 				if c, ok := captures.get(index); ok {
-					if !tryWrite(b, c) {
+					if !b.TryWriteString(c) {
 						return false
 					}
 				}
 			} else {
-				if !tryWrite(b, ref) {
+				if !b.TryWriteString(ref) {
 					return false
 				}
 			}
@@ -1313,7 +1303,7 @@ func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched 
 		case next == '<':
 			hasDirectNamed := captures.hasNamed()
 			if (!hasDirectNamed && named.IsUndefined()) || noGT {
-				if !tryWrite(b, "$<") {
+				if !b.TryWriteString("$<") {
 					return false
 				}
 				i += 2
@@ -1322,7 +1312,7 @@ func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched 
 			gt := strings.IndexByte(string(template[i:]), '>')
 			if gt < 0 {
 				noGT = true
-				if !tryWrite(b, "$<") {
+				if !b.TryWriteString("$<") {
 					return false
 				}
 				i += 2
@@ -1331,21 +1321,21 @@ func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched 
 			name := template[i+2 : i+gt]
 			if hasDirectNamed {
 				if c, ok := captures.getNamed(cx, &pacer, name); ok {
-					if !tryWrite(b, c) {
+					if !b.TryWriteString(c) {
 						return false
 					}
 				}
 			} else {
 				v := cx.Get(named.Object(), cx.ToPropertyKey(cx.NewString(name)))
 				if !v.IsUndefined() {
-					if !tryWrite(b, cx.ToString(v)) {
+					if !b.TryWriteString(cx.ToString(v)) {
 						return false
 					}
 				}
 			}
 			i += gt + 1
 		default:
-			if !tryWrite(b, "$") {
+			if !b.TryWriteString("$") {
 				return false
 			}
 			i++
@@ -1357,19 +1347,23 @@ func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.Builder, matched 
 // regExpEscape implements RegExp.escape, checking for an interruption while it escapes a long
 // string.
 func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) wtf8.String {
-	var b wtf8.Buffer
+	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+	write := func(part wtf8.String) {
+		if !b.TryWriteString(part) {
+			cx.ThrowRangeError("invalid string length")
+		}
+	}
 	hex := func(prefix wtf8.String, v rune, n int) {
-		b.WriteString(prefix)
+		write(prefix)
 		h := wtf8.String(strconv.FormatInt(int64(v), 16))
 		for range n - len(h) {
-			b.WriteString("0")
+			write("0")
 		}
-		b.WriteString(h)
+		write(h)
 	}
 	next := escapeRun
 	for i := 0; i < len(s); {
 		if i >= next {
-			checkStringLength(cx, b.Len())
 			cx.Poll()
 			next = i + escapeRun
 		}
@@ -1380,18 +1374,20 @@ func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) wtf8.String {
 		case first && (r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'):
 			hex("\\x", r, 2)
 		case strings.ContainsRune("^$\\.*+?()[]{}|/", r):
-			b.WriteString("\\")
-			b.WriteRune(r)
+			write("\\")
+			if !b.TryWriteRune(r) {
+				cx.ThrowRangeError("invalid string length")
+			}
 		case r == '\t':
-			b.WriteString("\\t")
+			write("\\t")
 		case r == '\n':
-			b.WriteString("\\n")
+			write("\\n")
 		case r == '\v':
-			b.WriteString("\\v")
+			write("\\v")
 		case r == '\f':
-			b.WriteString("\\f")
+			write("\\f")
 		case r == '\r':
-			b.WriteString("\\r")
+			write("\\r")
 		case strings.ContainsRune(",-=<>#&!%:;@~'`\"", r) || xstrings.IsWhiteSpaceOrLineTerminator(r) || r >= 0xD800 && r <= 0xDFFF:
 			if r <= 0xFF {
 				hex("\\x", r, 2)
@@ -1399,10 +1395,11 @@ func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) wtf8.String {
 				hex("\\u", r, 4)
 			}
 		default:
-			b.WriteRune(r)
+			if !b.TryWriteRune(r) {
+				cx.ThrowRangeError("invalid string length")
+			}
 		}
 	}
-	checkStringLength(cx, b.Len())
 	return b.String()
 }
 

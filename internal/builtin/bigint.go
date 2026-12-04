@@ -101,7 +101,7 @@ func bigIntAsIntN(cx *engine.ExecutionContext, this storage.Value, args []storag
 		}
 		// Keep the low bits and extend the sign bit among them.
 		s := 64 - width
-		return storage.BigIntFromInt64(n << s >> s)
+		return cx.NewBigIntInt64(n << s >> s)
 	}
 	i := x.BigInt()
 	// i already lies in [-2^(width-1), 2^(width-1)).
@@ -110,16 +110,16 @@ func bigIntAsIntN(cx *engine.ExecutionContext, this storage.Value, args []storag
 	}
 	if width <= 64 {
 		s := 64 - width
-		return storage.BigIntFromInt64(int64(low64(i)) << s >> s)
+		return cx.NewBigIntInt64(int64(low64(i)) << s >> s)
 	}
+	cx.CheckBigIntBits(width)
 	// The low bits of the two's complement of i.
 	m := new(big.Int).Lsh(big.NewInt(1), uint(width))
 	r := new(big.Int).And(i, new(big.Int).Sub(m, big.NewInt(1)))
 	if r.Bit(int(width-1)) != 0 {
 		r.Sub(r, m)
 	}
-	cx.CheckBigIntBits(int64(r.BitLen()))
-	return storage.NewBigInt(r)
+	return cx.NewBigInt(r)
 }
 
 func bigIntAsUintN(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -130,11 +130,7 @@ func bigIntAsUintN(cx *engine.ExecutionContext, this storage.Value, args []stora
 		if width < 64 {
 			u &= 1<<width - 1
 		}
-		cx.CheckBigIntBits(int64(bits.Len64(u)))
-		if u <= math.MaxInt64 {
-			return storage.BigIntFromInt64(int64(u))
-		}
-		return storage.NewBigInt(new(big.Int).SetUint64(u))
+		return cx.NewBigIntUint64(u)
 	}
 	i := x.BigInt()
 	if i.Sign() >= 0 && int64(i.BitLen()) <= width {
@@ -145,16 +141,12 @@ func bigIntAsUintN(cx *engine.ExecutionContext, this storage.Value, args []stora
 		if width < 64 {
 			u &= 1<<width - 1
 		}
-		cx.CheckBigIntBits(int64(bits.Len64(u)))
-		if u <= math.MaxInt64 {
-			return storage.BigIntFromInt64(int64(u))
-		}
-		return storage.NewBigInt(new(big.Int).SetUint64(u))
+		return cx.NewBigIntUint64(u)
 	}
 	cx.CheckBigIntBits(width)
 	// The low bits of the two's complement of i.
 	m := new(big.Int).Lsh(big.NewInt(1), uint(width))
-	return storage.NewBigInt(new(big.Int).And(i, m.Sub(m, big.NewInt(1))))
+	return cx.NewBigInt(new(big.Int).And(i, m.Sub(m, big.NewInt(1))))
 }
 
 func bigIntToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -184,10 +176,10 @@ func numberToBigInt(cx *engine.ExecutionContext, n float64) storage.Value {
 		cx.ThrowRangeError("the number " + wtf8.ToValidUTF8(numconv.NumberToString(n)) + " cannot be converted to a BigInt because it is not an integer")
 	}
 	if i, ok := numconv.ExactInt64(n); ok {
-		return storage.BigIntFromInt64(i)
+		return cx.NewBigIntInt64(i)
 	}
 	i, _ := big.NewFloat(n).Int(nil)
-	return storage.NewBigInt(i)
+	return cx.NewBigInt(i)
 }
 
 // toIndex implements ToIndex.

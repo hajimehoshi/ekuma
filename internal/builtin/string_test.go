@@ -4,6 +4,8 @@
 package builtin_test
 
 import (
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
@@ -92,6 +94,122 @@ func TestStringPadAndCaseShortStrings(t *testing.T) {
 	want := "0000000000000042|0101010101010142|0120120120120142|4201201201201201|éééééééééééééé42|É|é|SS"
 	if got := string(v.Str()); got != want {
 		t.Errorf("pad/case:\ngot  %q\nwant %q", got, want)
+	}
+}
+
+func TestReplaceSurrogateMergeAtMaxStringLength(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("strings at MaxStringLength take too much wasm memory")
+	}
+	t.Cleanup(runtime.GC)
+
+	const hi = "\xed\xa0\x80" // U+D800 (3 WTF-8 bytes)
+	const lo = "\xed\xb0\x80" // U+DC00 (3 WTF-8 bytes)
+	maxLen := storage.MaxStringLength
+
+	runCase := func(t *testing.T, makeInput func() wtf8.String, expr string) {
+		t.Helper()
+		defer runtime.GC()
+		cx, _ := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		cx.Run(func() {
+			cx.Set(cx.Global, cx.KeyOfString("s"), cx.NewString(makeInput()))
+		})
+		script, err := cx.ParseScript("replace.js", wtf8.String(expr))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, _, err := script.ScriptEvaluation()
+		if err != nil {
+			t.Fatalf("%s threw: %v", expr, err)
+		}
+		if got := v.StringByteLength(); got != maxLen {
+			t.Errorf("%s: byte length = %d, want %d", expr, got, maxLen)
+		}
+	}
+
+	makeTrailingHigh := func() wtf8.String {
+		var b strings.Builder
+		b.Grow(maxLen - 1)
+		chunk := strings.Repeat("a", 1<<20)
+		for rem := maxLen - 5; rem > 0; {
+			n := min(len(chunk), rem)
+			b.WriteString(chunk[:n])
+			rem -= n
+		}
+		b.WriteString(hi)
+		b.WriteByte('X')
+		return wtf8.String(b.String())
+	}
+
+	makeLeadingLowTail := func() wtf8.String {
+		var b strings.Builder
+		b.Grow(maxLen - 1)
+		b.WriteByte('X')
+		b.WriteString(lo)
+		chunk := strings.Repeat("a", 1<<20)
+		for rem := maxLen - 5; rem > 0; {
+			n := min(len(chunk), rem)
+			b.WriteString(chunk[:n])
+			rem -= n
+		}
+		return wtf8.String(b.String())
+	}
+
+	t.Run("StringReplaceSegmentToReplacement", func(t *testing.T) {
+		runCase(t, makeTrailingHigh, `s.replace("X", "\uDC00b")`)
+	})
+	t.Run("RegExpReplaceSegmentToReplacement", func(t *testing.T) {
+		runCase(t, makeTrailingHigh, `s.replace(/X/, "\uDC00b")`)
+	})
+	t.Run("RegExpReplaceReplacementToTail", func(t *testing.T) {
+		runCase(t, makeLeadingLowTail, `s.replace(/X/, "b\uD800")`)
+	})
+	t.Run("RegExpReplaceFunctionalToTail", func(t *testing.T) {
+		runCase(t, makeLeadingLowTail, `s.replace(/X/g, () => "b\uD800")`)
+	})
+}
+
+func TestStringConcatObjectOverflowNoBufferDoubling(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("strings at MaxStringLength take too much wasm memory")
+	}
+	t.Cleanup(runtime.GC)
+
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	cx.Run(func() {
+		cx.Set(cx.Global, cx.KeyOfString("maxStr"), cx.NewString(wtf8.String(strings.Repeat("a", storage.MaxStringLength))))
+	})
+
+	for _, receiver := range []string{`"0123456789abcdef"`, `"a"`} {
+		script, err := cx.ParseScript("concat.js", wtf8.String(`
+			(() => {
+				try {
+					`+receiver+`.concat({ toString() { return maxStr; } });
+				} catch (e) {
+					return e instanceof RangeError;
+				}
+				return false;
+			})();
+		`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		v, _, err := script.ScriptEvaluation()
+		runtime.ReadMemStats(&after)
+		if err != nil {
+			t.Fatalf("receiver %s: %v", receiver, err)
+		}
+		if !storage.ToBoolean(v) {
+			t.Fatalf("receiver %s: expected RangeError", receiver)
+		}
+		if delta := after.TotalAlloc - before.TotalAlloc; delta > 16<<20 {
+			t.Errorf("receiver %s: TotalAlloc delta = %d bytes, want <= %d", receiver, delta, 16<<20)
+		}
 	}
 }
 

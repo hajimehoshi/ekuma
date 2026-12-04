@@ -21,7 +21,6 @@ IsError
 IsStrictlyEqual
 IteratorState
 NamedKey
-NewBigInt
 NewDeferredNativeAccessor
 Null
 Number
@@ -173,7 +172,6 @@ Value.TryWriteStringTo
 Value.UnitAt
 Value.UnitIndexOf
 Value.UnitLastIndexOf
-Value.WriteStringTo
 WeakTable.Delete
 WeakTable.Get
 WeakTable.Has

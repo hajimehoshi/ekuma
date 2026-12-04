@@ -853,7 +853,7 @@ func readArrayLike(cx *engine.ExecutionContext, v storage.Value) []storage.Value
 	if n > engine.MaxCallArgs {
 		cx.ThrowRangeError("too many arguments")
 	}
-	list := make([]storage.Value, 0, min(n, 1024))
+	list := make([]storage.Value, 0, engine.InitialArrayLikeCap(n))
 	for i := range n {
 		cx.PollStep()
 		list = append(list, cx.Index(v, uint32(i)))

@@ -300,3 +300,161 @@ func TestObjectExoticGuardBoundary(t *testing.T) {
 		}
 	}
 }
+
+// rawWTF8BuilderAllowlist lists non-test functions and struct fields in internal/builtin/...
+// and internal/json that intentionally instantiate a raw wtf8.Buffer or wtf8.Builder.
+var rawWTF8BuilderAllowlist = map[string]string{
+	"builtin.uriDecode":   "shrinking URI decoder bounded by input length (<= MaxStringLength)",
+	"builtin.unescape":    "shrinking unescape decoder bounded by input length (<= MaxStringLength)",
+	"json.Parser.buf":     "reusable JSON string buffer bounded by input length and released via Buffer.Release",
+	"json.writer.newline": "bounded indentation cache for nesting depth and <= 10-unit gap",
+}
+
+func rawWTF8BuilderType(t types.Type, rawBuf, rawBld types.Object) (string, bool) {
+	if t == nil {
+		return "", false
+	}
+	for {
+		switch u := types.Unalias(t).(type) {
+		case *types.Array:
+			t = u.Elem()
+		case *types.Slice:
+			t = u.Elem()
+		case *types.Named:
+			if u.Obj() == rawBuf {
+				return "wtf8.Buffer", true
+			}
+			if u.Obj() == rawBld {
+				return "wtf8.Builder", true
+			}
+			return "", false
+		default:
+			return "", false
+		}
+	}
+}
+
+// TestLimitedWTF8Builders checks that functions and types in internal/builtin/... and
+// internal/json do not instantiate raw wtf8.Buffer or wtf8.Builder outside an explicit
+// allowlist, ensuring bounded JS string construction uses LimitedBuffer or LimitedBuilder.
+func TestLimitedWTF8Builders(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+	var rawBuf, rawBld types.Object
+	for _, p := range prog.pkgs {
+		if p.path == modulePath+"/internal/wtf8" {
+			rawBuf = p.pkg.Scope().Lookup("Buffer")
+			rawBld = p.pkg.Scope().Lookup("Builder")
+			break
+		}
+	}
+	if rawBuf == nil || rawBld == nil {
+		t.Fatal("wtf8.Buffer or wtf8.Builder not found")
+	}
+
+	usedAllow := map[string]bool{}
+	report := func(p *checkedPackage, pos ast.Node, owner, kind string) {
+		if rawWTF8BuilderAllowlist[owner] != "" {
+			usedAllow[owner] = true
+			return
+		}
+		t.Errorf("%v: %s instantiates raw %s; use wtf8.LimitedBuffer or wtf8.LimitedBuilder", p.fset.Position(pos.Pos()), owner, kind)
+	}
+
+	for _, p := range prog.pkgs {
+		pkgRel := strings.TrimPrefix(p.path, modulePath+"/internal/")
+		if pkgRel != "json" && pkgRel != "builtin" && !strings.HasPrefix(pkgRel, "builtin/") {
+			continue
+		}
+		for _, file := range p.files {
+			for _, decl := range file.Decls {
+				switch d := decl.(type) {
+				case *ast.GenDecl:
+					for _, spec := range d.Specs {
+						switch s := spec.(type) {
+						case *ast.TypeSpec:
+							if st, ok := s.Type.(*ast.StructType); ok && st.Fields != nil {
+								for _, f := range st.Fields.List {
+									kind, bad := rawWTF8BuilderType(p.info.TypeOf(f.Type), rawBuf, rawBld)
+									if !bad {
+										continue
+									}
+									if len(f.Names) == 0 {
+										owner := pkgRel + "." + s.Name.Name + "." + kind
+										report(&p, f.Type, owner, kind)
+										continue
+									}
+									for _, name := range f.Names {
+										owner := pkgRel + "." + s.Name.Name + "." + name.Name
+										report(&p, name, owner, kind)
+									}
+								}
+							} else if kind, bad := rawWTF8BuilderType(p.info.TypeOf(s.Type), rawBuf, rawBld); bad {
+								owner := pkgRel + "." + s.Name.Name
+								report(&p, s, owner, kind)
+							}
+						case *ast.ValueSpec:
+							for _, name := range s.Names {
+								if obj := p.info.Defs[name]; obj != nil {
+									if kind, bad := rawWTF8BuilderType(obj.Type(), rawBuf, rawBld); bad {
+										owner := pkgRel + "." + name.Name
+										report(&p, name, owner, kind)
+									}
+								}
+							}
+						}
+					}
+				case *ast.FuncDecl:
+					if d.Body == nil {
+						continue
+					}
+					owner := shortOwner(&p, d)
+					ast.Inspect(d.Body, func(n ast.Node) bool {
+						switch n := n.(type) {
+						case *ast.ValueSpec:
+							for _, name := range n.Names {
+								if obj := p.info.Defs[name]; obj != nil {
+									if kind, bad := rawWTF8BuilderType(obj.Type(), rawBuf, rawBld); bad {
+										report(&p, name, owner, kind)
+									}
+								}
+							}
+						case *ast.CompositeLit:
+							if kind, bad := rawWTF8BuilderType(p.info.TypeOf(n), rawBuf, rawBld); bad {
+								report(&p, n, owner, kind)
+							}
+						case *ast.CallExpr:
+							if len(n.Args) == 0 {
+								return true
+							}
+							id, ok := ast.Unparen(n.Fun).(*ast.Ident)
+							if !ok {
+								return true
+							}
+							bi, ok := p.info.Uses[id].(*types.Builtin)
+							if !ok || (bi.Name() != "new" && bi.Name() != "make") {
+								return true
+							}
+							if kind, bad := rawWTF8BuilderType(p.info.TypeOf(n.Args[0]), rawBuf, rawBld); bad {
+								report(&p, n, owner, kind)
+							}
+						case *ast.StructType:
+							if n.Fields != nil {
+								for _, f := range n.Fields.List {
+									if kind, bad := rawWTF8BuilderType(p.info.TypeOf(f.Type), rawBuf, rawBld); bad {
+										report(&p, f.Type, owner, kind)
+									}
+								}
+							}
+						}
+						return true
+					})
+				}
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(rawWTF8BuilderAllowlist)) {
+		if !usedAllow[name] {
+			t.Errorf("%s needs no rawWTF8BuilderAllowlist entry", name)
+		}
+	}
+}

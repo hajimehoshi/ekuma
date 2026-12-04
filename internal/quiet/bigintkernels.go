@@ -9,7 +9,7 @@ import (
 )
 
 func BigIntConstructorKernel(q Context, this, x storage.Value) (storage.Value, bool) {
-	if x.IsNumber() {
+	if x.IsNumber() && q.Realm.MaxBigIntResultBits >= 64 {
 		if i, ok := numconv.ExactInt64(x.Number()); ok {
 			return storage.BigIntFromInt64(i), true
 		}

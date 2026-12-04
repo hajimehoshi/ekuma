@@ -499,3 +499,10 @@ func (cx *ExecutionContext) LengthOfArrayLike(o *storage.Object) int64 {
 	}
 	return numconv.ToLength(cx.ToNumber(cx.GetV(storage.Value{O: o}, cx.Key(storage.KeyLength))))
 }
+
+// InitialArrayLikeCap returns a bounded initial slice capacity for collecting elements from an
+// untrusted array-like object of length n, so a huge reported length cannot trigger a large
+// upfront allocation before element reads run.
+func InitialArrayLikeCap(n int64) int {
+	return int(min(max(n, 0), 1024))
+}

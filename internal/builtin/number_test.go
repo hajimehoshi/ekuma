@@ -177,13 +177,13 @@ func TestNumberBigIntOverflow(t *testing.T) {
 		{"2^100000", hugePos, math.Inf(1)},
 		{"-2^100000", hugeNeg, math.Inf(-1)},
 	} {
-		got := callNumber(storage.NewBigInt(tc.val))
+		got := callNumber(cx.HostBigInt(tc.val, false))
 		if got != tc.want {
 			t.Errorf("Number(%s) = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 
-	hugeVal := storage.NewBigInt(hugePos)
+	hugeVal := cx.HostBigInt(hugePos, false)
 	cx.Run(func() {
 		if allocs := testing.AllocsPerRun(100, func() {
 			if got := cx.Call(numberCtor, storage.Undefined, hugeVal).Number(); !math.IsInf(got, 1) {
@@ -202,7 +202,7 @@ func BenchmarkNumberBigIntOverflow(b *testing.B) {
 	cx.Run(func() {
 		numberCtor = cx.Get(cx.Global, cx.KeyOfString("Number")).Object()
 	})
-	hugeVal := storage.NewBigInt(new(big.Int).Lsh(big.NewInt(1), 100000))
+	hugeVal := cx.NewBigInt(new(big.Int).Lsh(big.NewInt(1), 100000))
 	b.ReportAllocs()
 	b.ResetTimer()
 	cx.Run(func() {

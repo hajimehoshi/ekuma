@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"fmt"
 	"math"
 	"math/big"
 	"math/bits"
@@ -24,6 +25,53 @@ func (cx *ExecutionContext) CheckBigIntBits(n int64) {
 	if n > cx.MaxBigIntResultBits {
 		cx.ThrowRangeError("maximum BigInt size exceeded")
 	}
+}
+
+// NewBigInt returns i as a BigInt, throwing a RangeError when its magnitude exceeds the
+// BigInt bit limit. The caller must not modify i afterward.
+func (cx *ExecutionContext) NewBigInt(i *big.Int) storage.Value {
+	cx.CheckBigIntBits(int64(i.BitLen()))
+	if i.IsInt64() {
+		return storage.BigIntFromInt64(i.Int64())
+	}
+	return storage.NewBigInt(i)
+}
+
+// NewBigIntInt64 returns i as a BigInt, throwing a RangeError when its magnitude exceeds
+// the BigInt bit limit.
+func (cx *ExecutionContext) NewBigIntInt64(i int64) storage.Value {
+	if cx.MaxBigIntResultBits < 64 {
+		mag := uint64(i)
+		if i < 0 {
+			mag = -mag
+		}
+		cx.CheckBigIntBits(int64(bits.Len64(mag)))
+	}
+	return storage.BigIntFromInt64(i)
+}
+
+// NewBigIntUint64 returns u as a BigInt, throwing a RangeError when its magnitude exceeds
+// the BigInt bit limit.
+func (cx *ExecutionContext) NewBigIntUint64(u uint64) storage.Value {
+	cx.CheckBigIntBits(int64(bits.Len64(u)))
+	if u <= math.MaxInt64 {
+		return storage.BigIntFromInt64(int64(u))
+	}
+	return storage.NewBigInt(new(big.Int).SetUint64(u))
+}
+
+// HostBigInt copies x into a BigInt value. When throwOnOverflow is true, a value exceeding
+// MaxBigIntResultBits throws a RangeError. Otherwise, a value exceeding MaxBigIntBits panics.
+func (cx *ExecutionContext) HostBigInt(x *big.Int, throwOnOverflow bool) storage.Value {
+	if throwOnOverflow {
+		cx.CheckBigIntBits(int64(x.BitLen()))
+	} else if x.BitLen() > MaxBigIntBits {
+		panic(fmt.Sprintf("ekuma: ValueOf: BigInt of %d bits, more than %d", x.BitLen(), MaxBigIntBits))
+	}
+	if x.IsInt64() {
+		return storage.BigIntFromInt64(x.Int64())
+	}
+	return storage.NewBigInt(new(big.Int).Set(x))
 }
 
 const bigIntInlineWords = storage.BigIntInlineWords

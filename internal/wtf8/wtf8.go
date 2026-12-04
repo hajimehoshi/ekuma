@@ -557,6 +557,58 @@ type LimitedBuffer struct {
 	Limit int
 }
 
+func runeLen(r rune) int {
+	switch {
+	case uint32(r) < 0x80:
+		return 1
+	case uint32(r) < 0x800:
+		return 2
+	case uint32(r) < 0x10000:
+		return 3
+	case uint32(r) <= utf8.MaxRune:
+		return 4
+	default:
+		return 3
+	}
+}
+
+// Grow reserves room for up to n more bytes without exceeding b.Limit.
+func (b *LimitedBuffer) Grow(n int) {
+	if n <= 0 {
+		return
+	}
+	room := b.Limit - len(b.buf)
+	if room <= 0 {
+		return
+	}
+	if n > room {
+		n = room
+	}
+	if cap(b.buf)-len(b.buf) < n {
+		newCap := b.Limit
+		if cap(b.buf) <= (b.Limit-n)/2 {
+			newCap = 2*cap(b.buf) + n
+		}
+		buf := make([]byte, len(b.buf), newCap)
+		copy(buf, b.buf)
+		b.buf = buf
+	}
+}
+
+// TryWriteRune appends the code point r to b when the resulting WTF-8 byte length does not
+// exceed b.Limit.
+func (b *LimitedBuffer) TryWriteRune(r rune) bool {
+	add := runeLen(r)
+	if IsLowSurrogate(r) && endsWithHigh(b.buf) {
+		add = 1
+	}
+	if add > b.Limit-len(b.buf) {
+		return false
+	}
+	b.WriteRune(r)
+	return true
+}
+
 // TryWriteString appends s to b when the resulting WTF-8 byte length does not exceed b.Limit.
 func (b *LimitedBuffer) TryWriteString(s String) bool {
 	add := len(s)
@@ -712,6 +764,56 @@ func (b *Builder) String() String {
 		return String(b.sb.String() + string(AppendRune(buf[:0], b.high)))
 	}
 	return String(b.sb.String())
+}
+
+// LimitedBuilder wraps [Builder] with a hard WTF-8 byte limit so callers cannot allocate past
+// the limit or confuse UTF-16 code unit counts with WTF-8 byte lengths.
+type LimitedBuilder struct {
+	Builder
+	Limit int
+}
+
+// Grow reserves room for up to n more bytes, clamped to the remaining space in b.Limit.
+func (b *LimitedBuilder) Grow(n int) {
+	if n <= 0 {
+		return
+	}
+	if room := b.Limit - b.Len(); n > room {
+		n = room
+	}
+	if n > 0 {
+		b.Builder.Grow(n)
+	}
+}
+
+// TryWriteString appends s to b when the resulting WTF-8 byte length does not exceed b.Limit.
+func (b *LimitedBuilder) TryWriteString(s String) bool {
+	if s == "" {
+		return true
+	}
+	add := len(s)
+	if b.hasHigh && startsWithLow(s) {
+		add -= 2
+	}
+	if add > b.Limit-b.Len() {
+		return false
+	}
+	b.WriteString(s)
+	return true
+}
+
+// TryWriteRune appends the code point r to b when the resulting WTF-8 byte length does not
+// exceed b.Limit.
+func (b *LimitedBuilder) TryWriteRune(r rune) bool {
+	add := runeLen(r)
+	if b.hasHigh && IsLowSurrogate(r) {
+		add = 1
+	}
+	if add > b.Limit-b.Len() {
+		return false
+	}
+	b.WriteRune(r)
+	return true
 }
 
 // FromUTF16 returns the string with the code units u.

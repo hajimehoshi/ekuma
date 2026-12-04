@@ -277,6 +277,102 @@ func TestLimitedBuffer(t *testing.T) {
 	if got := b3.String(); got != "😀" {
 		t.Errorf("got %q, want %q", got, "😀")
 	}
+
+	// Grow must clamp capacity to Limit and never panic or allocate past Limit.
+	b4 := wtf8.LimitedBuffer{Limit: 16}
+	b4.Grow(1 << 20)
+	if b4.Cap() > b4.Limit {
+		t.Errorf("LimitedBuffer.Grow exceeded Limit: cap=%d, limit=%d", b4.Cap(), b4.Limit)
+	}
+
+	// TryWriteRune accounts for surrogate pair merging (3+3 -> 4, net +1 byte).
+	b5 := wtf8.LimitedBuffer{Limit: 4}
+	if !b5.TryWriteRune(0xD83D) {
+		t.Fatal("TryWriteRune high surrogate failed")
+	}
+	if b5.TryWriteRune('a') {
+		if b5.TryWriteRune('b') {
+			t.Fatal("TryWriteRune succeeded past limit")
+		}
+	}
+	b6 := wtf8.LimitedBuffer{Limit: 4}
+	if !b6.TryWriteRune(0xD83D) {
+		t.Fatal("TryWriteRune high surrogate failed")
+	}
+	if !b6.TryWriteRune(0xDE00) {
+		t.Fatal("TryWriteRune joining low surrogate failed at exact limit")
+	}
+	if got := b6.String(); got != "😀" {
+		t.Errorf("got %q, want %q", got, "😀")
+	}
+}
+
+func TestLimitedBuilder(t *testing.T) {
+	b := wtf8.LimitedBuilder{Limit: 10}
+	b.Grow(1 << 20) // Must clamp to Limit - Len() without huge allocation.
+	if !b.TryWriteString("ab") {
+		t.Fatal("TryWriteString failed within limit")
+	}
+	if b.TryWriteString("😀😀😀") {
+		t.Fatal("TryWriteString succeeded past byte limit")
+	}
+	if got := b.String(); got != "ab" {
+		t.Errorf("builder modified on rejected write: %q", got)
+	}
+	if !b.TryWriteString("😀😀") {
+		t.Fatal("TryWriteString failed at exact byte limit")
+	}
+	if b.TryWriteString("x") {
+		t.Fatal("TryWriteString succeeded past exact limit")
+	}
+	if got := b.String(); got != "ab😀😀" {
+		t.Errorf("got %q, want %q", got, "ab😀😀")
+	}
+
+	// Surrogate pair merge across TryWriteString boundary (3+3 -> 4 bytes).
+	b2 := wtf8.LimitedBuilder{Limit: 4}
+	if !b2.TryWriteString("\xed\xa0\xbd") {
+		t.Fatal("writing high surrogate failed")
+	}
+	if b2.TryWriteString("ab") {
+		t.Fatal("writing 2 ASCII bytes past limit succeeded")
+	}
+	if !b2.TryWriteString("\xed\xb8\x80") {
+		t.Fatal("writing joining low surrogate failed at exact limit")
+	}
+	if got := b2.String(); got != "😀" {
+		t.Errorf("got %q, want %q", got, "😀")
+	}
+
+	// Surrogate pair merge with trailing bytes after the low surrogate.
+	b3 := wtf8.LimitedBuilder{Limit: 6}
+	if !b3.TryWriteString("a\xed\xa0\xbd") {
+		t.Fatal("writing prefix + high surrogate failed")
+	}
+	if b3.TryWriteString("\xed\xb8\x80xy") {
+		t.Fatal("writing low surrogate + 2 bytes past limit succeeded")
+	}
+	if !b3.TryWriteString("\xed\xb8\x80x") {
+		t.Fatal("writing low surrogate + 1 byte failed at exact limit")
+	}
+	if got := b3.String(); got != "a😀x" {
+		t.Errorf("got %q, want %q", got, "a😀x")
+	}
+
+	// TryWriteRune with surrogate pair merge (3 -> 4 bytes, net +1).
+	b4 := wtf8.LimitedBuilder{Limit: 4}
+	if !b4.TryWriteRune(0xD83D) {
+		t.Fatal("TryWriteRune high surrogate failed")
+	}
+	if b4.TryWriteRune(0x00E9) {
+		t.Fatal("TryWriteRune 2-byte rune past limit succeeded")
+	}
+	if !b4.TryWriteRune(0xDE00) {
+		t.Fatal("TryWriteRune joining low surrogate failed at exact limit")
+	}
+	if got := b4.String(); got != "😀" {
+		t.Errorf("got %q, want %q", got, "😀")
+	}
 }
 
 func TestToValidUTF8Runs(t *testing.T) {

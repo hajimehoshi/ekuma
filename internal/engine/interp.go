@@ -6423,7 +6423,7 @@ func (cx *ExecutionContext) tailArrayLike(r *storage.RealmPart, v storage.Value)
 	if n > MaxCallArgs {
 		rcx.ThrowRangeError("too many arguments")
 	}
-	list := make([]storage.Value, 0, min(n, 1024))
+	list := make([]storage.Value, 0, InitialArrayLikeCap(n))
 	for i := range n {
 		rcx.PollStep()
 		list = append(list, rcx.Index(v, uint32(i)))

@@ -193,16 +193,7 @@ func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwBigIntOverflo
 		if x == nil {
 			panic("ekuma: ValueOf: nil *big.Int")
 		}
-		if throwBigIntOverflow {
-			cx.CheckBigIntBits(int64(x.BitLen()))
-		}
-		if x.IsInt64() {
-			return storage.BigIntFromInt64(x.Int64())
-		}
-		if !throwBigIntOverflow && x.BitLen() > engine.MaxBigIntBits {
-			panic(fmt.Sprintf("ekuma: ValueOf: BigInt of %d bits, more than %d", x.BitLen(), engine.MaxBigIntBits))
-		}
-		return storage.NewBigInt(new(big.Int).Set(x))
+		return cx.HostBigInt(x, throwBigIntOverflow)
 	case string:
 		return cx.StringFromGo(x)
 	case func(Value, []Value) (any, error):

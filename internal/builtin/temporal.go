@@ -662,9 +662,9 @@ func bigIntToEpochNs(cx *engine.ExecutionContext, v storage.Value) temporal.Int1
 // epochNsValue returns ns as a BigInt.
 func epochNsValue(cx *engine.ExecutionContext, ns temporal.Int128) storage.Value {
 	if i, ok := ns.Int64(); ok {
-		return storage.BigIntFromInt64(i)
+		return cx.NewBigIntInt64(i)
 	}
-	return storage.NewBigInt(ns.Big())
+	return cx.NewBigInt(ns.Big())
 }
 
 // epochMilliseconds returns floor(ns / 10⁶) as a Number.

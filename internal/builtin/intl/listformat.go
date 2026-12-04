@@ -118,10 +118,12 @@ func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []st
 		checkStringLength(cx, n)
 		previous = v
 	}
-	var b wtf8.Builder
+	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 	b.Grow(n)
 	for _, p := range parts {
-		b.WriteString(wtf8.String(p.Value))
+		if !b.TryWriteString(wtf8.String(p.Value)) {
+			cx.ThrowRangeError("invalid string length")
+		}
 	}
 	return cx.NewString(b.String())
 }

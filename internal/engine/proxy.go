@@ -518,7 +518,7 @@ func (cx *ExecutionContext) propertyKeyList(v storage.Value) []storage.PropKey {
 		cx.ThrowTypeError("CreateListFromArrayLike called on non-object")
 	}
 	n := cx.LengthOfArrayLike(v.O)
-	var keys []storage.PropKey
+	keys := make([]storage.PropKey, 0, InitialArrayLikeCap(n))
 	for i := range n {
 		cx.PollStep()
 		k := storage.IndexKey(uint32(i))

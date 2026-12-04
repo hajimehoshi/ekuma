@@ -397,11 +397,13 @@ func stringConcat(cx *engine.ExecutionContext, this storage.Value, args []storag
 				return v
 			}
 		}
-		var b wtf8.Buffer
+		b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
 		if reserve {
 			b.Grow(byteLength)
 		}
-		s.WriteStringTo(&b)
+		if !s.TryWriteStringTo(&b) {
+			cx.ThrowRangeError("invalid string length")
+		}
 		for _, a := range args {
 			writeStringLimited(cx, &b, a)
 		}
@@ -428,7 +430,7 @@ func stringRepeat(cx *engine.ExecutionContext, this storage.Value, args []storag
 	if byteLength == 0 {
 		return cx.NewString("")
 	}
-	if n*float64(byteLength) > storage.MaxStringLength {
+	if n > storage.MaxStringLength {
 		cx.ThrowRangeError("invalid string length")
 	}
 	if n == 1 {
@@ -439,9 +441,14 @@ func stringRepeat(cx *engine.ExecutionContext, this storage.Value, args []storag
 	}
 	text := s.Str()
 	if wtf8.JoinsPair(text, text) {
-		var b wtf8.Buffer
-		writeRepeated(cx, &b, text, int(n))
+		b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
+		if !b.TryWriteRepeated(text, int(n), cx.Poll) {
+			cx.ThrowRangeError("invalid string length")
+		}
 		return cx.NewString(b.String())
+	}
+	if int64(int(n))*int64(byteLength) > storage.MaxStringLength {
+		cx.ThrowRangeError("invalid string length")
 	}
 	return cx.NewString(repeatString(cx, text, int(n)))
 }
@@ -565,9 +572,9 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 		if b.Len()+1+s.StringByteLength()+2+len(tag)+1 > storage.MaxStringLength {
 			cx.ThrowRangeError("invalid string length")
 		}
-		b.WriteString(">")
-		s.WriteStringTo(&b.Buffer)
-		b.WriteString("</" + tag + ">")
+		if !b.TryWriteString(">") || !s.TryWriteStringTo(&b) || !b.TryWriteString("</"+tag+">") {
+			cx.ThrowRangeError("invalid string length")
+		}
 		return cx.NewString(b.String())
 	}
 }
@@ -742,7 +749,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		if len(positions) == 0 {
 			return s
 		}
-		var b wtf8.Builder
+		b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 		if !functional {
 			b.Grow(replacementCapacity(s.StringByteLength(), search.StringByteLength(), len(repStr), len(positions)))
 		}
@@ -857,16 +864,12 @@ func appendStringPart(cx *engine.ExecutionContext, parts []storage.Value, length
 	return append(parts, s), length
 }
 
-// writeStringLimited writes ToString(v) to b, and throws a RangeError when b gets longer than
+// writeStringLimited writes ToString(v) to b, and throws a RangeError when b would get longer than
 // MaxStringLength. A string v that would make b too long is not written.
-func writeStringLimited(cx *engine.ExecutionContext, b *wtf8.Buffer, v storage.Value) {
-	if v.IsString() {
-		checkStringLength(cx, b.Len()+v.StringByteLength())
-		v.WriteStringTo(b)
-		return
+func writeStringLimited(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, v storage.Value) {
+	if !tryWriteString(cx, b, v) {
+		cx.ThrowRangeError("invalid string length")
 	}
-	writeString(cx, b, v)
-	checkStringLength(cx, b.Len())
 }
 
 // unitStrings sets the elements of out to the strings of the code units of s from the index start
@@ -1036,7 +1039,7 @@ func mapWellFormed(cx *engine.ExecutionContext, s wtf8.String, m stringMapping) 
 	})
 }
 
-// repeatChunk is the number of bytes of repeated copies of a string that writeRepeated writes
+// repeatChunk is the number of bytes of repeated copies of a string that repeatString writes
 // between two checks for an interruption.
 const repeatChunk = 1 << 20
 
@@ -1057,21 +1060,4 @@ func repeatString(cx *engine.ExecutionContext, s wtf8.String, count int) wtf8.St
 		b.WriteString(b.String()[:min(b.Len(), total-b.Len(), step)])
 	}
 	return wtf8.String(b.String())
-}
-
-// writeRepeated is b.WriteRepeated(s, count), checking for an interruption while it writes many
-// bytes.
-func writeRepeated(cx *engine.ExecutionContext, b *wtf8.Buffer, s wtf8.String, count int) {
-	per := max(1, repeatChunk/max(1, len(s)))
-	if count > per {
-		b.Grow(count * len(s))
-	}
-	for count > 0 {
-		k := min(count, per)
-		b.WriteRepeated(s, k)
-		count -= k
-		if count > 0 {
-			cx.Poll()
-		}
-	}
 }

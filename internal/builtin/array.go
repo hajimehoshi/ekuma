@@ -168,20 +168,6 @@ func joinArray(cx *engine.ExecutionContext, o *storage.Object, n int64, sep wtf8
 	return joinElements(cx, o, n, sep, nil)
 }
 
-// writeString writes ToString(v) to b.
-func writeString(cx *engine.ExecutionContext, b *wtf8.Buffer, v storage.Value) {
-	if v.IsString() {
-		v.WriteStringTo(b)
-		return
-	}
-	if v.IsNumber() {
-		var buf [32]byte
-		b.WriteStringBytes(numconv.AppendNumber(buf[:0], v.Number()))
-		return
-	}
-	b.WriteString(cx.ToString(v))
-}
-
 // tryWriteString writes ToString(v) to b, reporting false if it would exceed b.Limit.
 func tryWriteString(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, v storage.Value) bool {
 	if v.IsString() {
@@ -1201,7 +1187,7 @@ func newArrayOfLength(cx *engine.ExecutionContext, n int64) []storage.Value {
 		cx.ThrowRangeError("invalid array length")
 	}
 	// The length is not trusted to allocate: the values are read one by one, which may throw.
-	return make([]storage.Value, 0, min(n, 1024))
+	return make([]storage.Value, 0, engine.InitialArrayLikeCap(n))
 }
 
 var (
