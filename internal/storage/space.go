@@ -12,7 +12,8 @@ import (
 // strings, the symbols, the shapes that belong to no realm, the epoch and the IDs that the inline
 // caches rely on, and the objects that WeakRefs keep alive. The objects of an agent lead to its
 // space through their shapes. It also holds what operations on them need besides: the state of
-// polling, whether there is a host clock, and the RegExp matcher.
+// polling, whether the host set a clock or a time zone, the BigInt bit limit, and the RegExp
+// matcher.
 //
 // It must not refer to the agent, a realm, a frame or an execution context, except that a shape
 // records its realm. HostDefinedValue belongs to the host and is opaque to the engine.
@@ -53,7 +54,7 @@ type Space struct {
 
 	Builtins builtinLayout
 
-	// MaxBigIntResultBits is the bit limit for checked BigInt arithmetic results.
+	// MaxBigIntResultBits is the bit limit for checked BigInt results.
 	// Tests lower it to exercise overflow with small operands.
 	MaxBigIntResultBits int64
 

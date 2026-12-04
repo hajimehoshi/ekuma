@@ -26,7 +26,7 @@ const (
 	// of such an object invalidates the inline caches that looked through it.
 	ObjIsProto
 
-	// ObjFrozenLength marks an array whose length is not writable.
+	// ObjFrozenLength marks an array whose length is not writable, or a private name for a method.
 	ObjFrozenLength
 
 	// ObjSparse marks an object that has properties with array index keys outside elems:

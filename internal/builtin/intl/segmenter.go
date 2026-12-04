@@ -34,7 +34,9 @@ func (sd *segmenterData) kind() segment.Granularity {
 type segmentsData struct {
 	segmenter *segmenterData
 	str       storage.Value
-	runes     []rune
+	// runes are the code points of a non-ASCII string until bounds are computed.
+	// Nil for pure-ASCII strings and once bounds are set.
+	runes []rune
 	// units are the code unit indices of the runes, with the length of the string last.
 	// Nil for pure-ASCII strings, where rune index, code unit index, and byte offset are equal.
 	units []int32
