@@ -12,12 +12,11 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// newInstant implements CreateTemporalInstant for valid epoch nanoseconds.
+// newInstant implements CreateTemporalInstant.
 func newInstant(cx *engine.ExecutionContext, ns temporal.Int128, nt *storage.Object) storage.Value {
+	slots := makeInstantSlots(cx, ns)
 	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicTemporalInstantPrototype)
-	return storage.ObjectValue(cx.NewTemporalObject(proto, &instantSlots{
-		ns: ns,
-	}))
+	return storage.ObjectValue(cx.NewTemporalObject(proto, &slots))
 }
 
 func thisInstant(cx *engine.ExecutionContext, this storage.Value, name string) *instantSlots {
@@ -50,10 +49,7 @@ func toTemporalInstant(cx *engine.ExecutionContext, item storage.Value) temporal
 		int64(t.Hour), int64(t.Minute), int64(t.Second), int64(t.Millisecond), int64(t.Microsecond), int64(t.Nanosecond)-offsetNs)
 	check(temporal.CheckISODaysRange(balanced.Date))
 	ns := balanced.UTCEpochNanoseconds()
-	if !temporal.IsValidEpochNanoseconds(ns) {
-		cx.ThrowRangeError("instant is out of range")
-	}
-	return ns
+	return makeInstantSlots(cx, ns).ns
 }
 
 // maximumInstantIncrements are the maximum rounding increments of Instant.prototype.round.

@@ -12,34 +12,23 @@ import (
 
 // createPlainDate implements CreateTemporalDate.
 func createPlainDate(cx *engine.ExecutionContext, d temporal.ISODate, cal string, nt *storage.Object) storage.Value {
-	if !temporal.ISODateWithinLimits(d) {
-		cx.ThrowRangeError("date is out of range")
-	}
+	slots := makePlainDateSlots(cx, d, cal)
 	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicTemporalPlainDatePrototype)
-	return storage.ObjectValue(cx.NewTemporalObject(proto, &plainDateSlots{
-		date: d,
-		cal:  cal,
-	}))
+	return storage.ObjectValue(cx.NewTemporalObject(proto, &slots))
 }
 
 // createPlainDateTime implements CreateTemporalDateTime.
 func createPlainDateTime(cx *engine.ExecutionContext, dt temporal.ISODateTime, cal string, nt *storage.Object) storage.Value {
-	if !temporal.ISODateTimeWithinLimits(dt) {
-		cx.ThrowRangeError("date-time is out of range")
-	}
+	slots := makePlainDateTimeSlots(cx, dt, cal)
 	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicTemporalPlainDateTimePrototype)
-	return storage.ObjectValue(cx.NewTemporalObject(proto, &plainDateTimeSlots{
-		dt:  dt,
-		cal: cal,
-	}))
+	return storage.ObjectValue(cx.NewTemporalObject(proto, &slots))
 }
 
 // newPlainTime implements CreateTemporalTime.
 func newPlainTime(cx *engine.ExecutionContext, t temporal.Time, nt *storage.Object) storage.Value {
+	slots := makePlainTimeSlots(cx, t)
 	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicTemporalPlainTimePrototype)
-	return storage.ObjectValue(cx.NewTemporalObject(proto, &plainTimeSlots{
-		t: t,
-	}))
+	return storage.ObjectValue(cx.NewTemporalObject(proto, &slots))
 }
 
 func thisPlainDate(cx *engine.ExecutionContext, this storage.Value, name string) *plainDateSlots {
@@ -76,39 +65,23 @@ func toTemporalDate(cx *engine.ExecutionContext, item, options storage.Value) pl
 		case *zonedDateTimeSlots:
 			dt := s.localDateTime()
 			getOverflowOption(cx, getOptionsObject(cx, options))
-			return plainDateSlots{
-				date: dt.Date,
-				cal:  s.cal,
-			}
+			return makePlainDateSlots(cx, dt.Date, s.cal)
 		case *plainDateTimeSlots:
 			getOverflowOption(cx, getOptionsObject(cx, options))
-			return plainDateSlots{
-				date: s.dt.Date,
-				cal:  s.cal,
-			}
+			return makePlainDateSlots(cx, s.dt.Date, s.cal)
 		}
 		o := item.Object()
 		cal := calendarWithISODefault(cx, o)
 		f := prepareCalendarFields(cx, cal, o, dateFieldNames, fieldsNoneRequired)
 		overflow := getOverflowOption(cx, getOptionsObject(cx, options))
 		d := must(temporal.CalendarDateFromFields(cal, f, overflow))
-		return plainDateSlots{
-			date: d,
-			cal:  cal,
-		}
+		return makePlainDateSlots(cx, d, cal)
 	}
 	str := requireString(cx, item, "date")
 	p := must(temporal.ParseISODateTime(str, cx.Poll, temporal.GoalDateTime))
 	cal := canonicalizeParsedCalendar(cx, p.Calendar)
 	getOverflowOption(cx, getOptionsObject(cx, options))
-	d := temporal.ISODate{Year: p.Year, Month: p.Month, Day: p.Day}
-	if !temporal.ISODateWithinLimits(d) {
-		cx.ThrowRangeError("date is out of range")
-	}
-	return plainDateSlots{
-		date: d,
-		cal:  cal,
-	}
+	return makePlainDateSlots(cx, temporal.ISODate{Year: p.Year, Month: p.Month, Day: p.Day}, cal)
 }
 
 // toTemporalDateTime implements ToTemporalDateTime.
@@ -121,51 +94,26 @@ func toTemporalDateTime(cx *engine.ExecutionContext, item, options storage.Value
 		case *zonedDateTimeSlots:
 			dt := s.localDateTime()
 			getOverflowOption(cx, getOptionsObject(cx, options))
-			return plainDateTimeSlots{
-				dt:  dt,
-				cal: s.cal,
-			}
+			return makePlainDateTimeSlots(cx, dt, s.cal)
 		case *plainDateSlots:
 			getOverflowOption(cx, getOptionsObject(cx, options))
-			dt := temporal.ISODateTime{
-				Date: s.date,
-			}
-			if !temporal.ISODateTimeWithinLimits(dt) {
-				cx.ThrowRangeError("date-time is out of range")
-			}
-			return plainDateTimeSlots{
-				dt:  dt,
-				cal: s.cal,
-			}
+			return makePlainDateTimeSlots(cx, temporal.ISODateTime{Date: s.date}, s.cal)
 		}
 		o := item.Object()
 		cal := calendarWithISODefault(cx, o)
 		f := prepareCalendarFields(cx, cal, o, dateTimeFieldNames, fieldsNoneRequired)
 		overflow := getOverflowOption(cx, getOptionsObject(cx, options))
 		dt := interpretDateTimeFields(cx, cal, f, overflow)
-		if !temporal.ISODateTimeWithinLimits(dt) {
-			cx.ThrowRangeError("date-time is out of range")
-		}
-		return plainDateTimeSlots{
-			dt:  dt,
-			cal: cal,
-		}
+		return makePlainDateTimeSlots(cx, dt, cal)
 	}
 	str := requireString(cx, item, "date-time")
 	p := must(temporal.ParseISODateTime(str, cx.Poll, temporal.GoalDateTime))
 	cal := canonicalizeParsedCalendar(cx, p.Calendar)
 	getOverflowOption(cx, getOptionsObject(cx, options))
-	dt := temporal.ISODateTime{
+	return makePlainDateTimeSlots(cx, temporal.ISODateTime{
 		Date: temporal.ISODate{Year: p.Year, Month: p.Month, Day: p.Day},
 		Time: p.Time,
-	}
-	if !temporal.ISODateTimeWithinLimits(dt) {
-		cx.ThrowRangeError("date-time is out of range")
-	}
-	return plainDateTimeSlots{
-		dt:  dt,
-		cal: cal,
-	}
+	}, cal)
 }
 
 // toTemporalTime implements ToTemporalTime.

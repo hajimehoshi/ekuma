@@ -48,6 +48,84 @@ type (
 	}
 )
 
+func makeInstantSlots(cx *engine.ExecutionContext, ns temporal.Int128) instantSlots {
+	if !temporal.IsValidEpochNanoseconds(ns) {
+		cx.ThrowRangeError("instant is out of range")
+	}
+	return instantSlots{
+		ns: ns,
+	}
+}
+
+func makeDurationSlots(cx *engine.ExecutionContext, d temporal.Duration) durationSlots {
+	if !temporal.IsValidDuration(&d) {
+		cx.ThrowRangeError("duration is out of range")
+	}
+	return durationSlots{
+		d: d,
+	}
+}
+
+func makePlainDateSlots(cx *engine.ExecutionContext, d temporal.ISODate, cal string) plainDateSlots {
+	if !temporal.ISODateWithinLimits(d) {
+		cx.ThrowRangeError("date is out of range")
+	}
+	return plainDateSlots{
+		date: d,
+		cal:  cal,
+	}
+}
+
+func makePlainTimeSlots(cx *engine.ExecutionContext, t temporal.Time) plainTimeSlots {
+	if !temporal.IsValidTime(t) {
+		cx.ThrowRangeError("time is out of range")
+	}
+	return plainTimeSlots{
+		t: t,
+	}
+}
+
+func makePlainDateTimeSlots(cx *engine.ExecutionContext, dt temporal.ISODateTime, cal string) plainDateTimeSlots {
+	if !temporal.ISODateTimeWithinLimits(dt) {
+		cx.ThrowRangeError("date-time is out of range")
+	}
+	return plainDateTimeSlots{
+		dt:  dt,
+		cal: cal,
+	}
+}
+
+func makePlainYearMonthSlots(cx *engine.ExecutionContext, d temporal.ISODate, cal string) plainYearMonthSlots {
+	if !temporal.ISOYearMonthWithinLimits(d) {
+		cx.ThrowRangeError("year and month are out of range")
+	}
+	return plainYearMonthSlots{
+		date: d,
+		cal:  cal,
+	}
+}
+
+func makePlainMonthDaySlots(cx *engine.ExecutionContext, d temporal.ISODate, cal string) plainMonthDaySlots {
+	if !temporal.ISODateWithinLimits(d) {
+		cx.ThrowRangeError("date is out of range")
+	}
+	return plainMonthDaySlots{
+		date: d,
+		cal:  cal,
+	}
+}
+
+func makeZonedDateTimeSlots(cx *engine.ExecutionContext, ns temporal.Int128, tz temporal.TimeZone, cal string) zonedDateTimeSlots {
+	if !temporal.IsValidEpochNanoseconds(ns) {
+		cx.ThrowRangeError("epoch nanoseconds are out of range")
+	}
+	return zonedDateTimeSlots{
+		ns:  ns,
+		tz:  tz,
+		cal: cal,
+	}
+}
+
 // throwTemporal throws err, an error of the temporal package, as the error it stands for.
 func throwTemporal(cx *engine.ExecutionContext, err error) {
 	if te, ok := errors.AsType[*temporal.Error](err); ok && te.Kind == temporal.TypeError {

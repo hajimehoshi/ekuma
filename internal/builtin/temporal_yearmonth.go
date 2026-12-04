@@ -12,26 +12,16 @@ import (
 
 // createPlainYearMonth implements CreateTemporalYearMonth.
 func createPlainYearMonth(cx *engine.ExecutionContext, d temporal.ISODate, cal string, nt *storage.Object) storage.Value {
-	if !temporal.ISOYearMonthWithinLimits(d) {
-		cx.ThrowRangeError("year and month are out of range")
-	}
+	slots := makePlainYearMonthSlots(cx, d, cal)
 	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicTemporalPlainYearMonthPrototype)
-	return storage.ObjectValue(cx.NewTemporalObject(proto, &plainYearMonthSlots{
-		date: d,
-		cal:  cal,
-	}))
+	return storage.ObjectValue(cx.NewTemporalObject(proto, &slots))
 }
 
 // createPlainMonthDay implements CreateTemporalMonthDay.
 func createPlainMonthDay(cx *engine.ExecutionContext, d temporal.ISODate, cal string, nt *storage.Object) storage.Value {
-	if !temporal.ISODateWithinLimits(d) {
-		cx.ThrowRangeError("date is out of range")
-	}
+	slots := makePlainMonthDaySlots(cx, d, cal)
 	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicTemporalPlainMonthDayPrototype)
-	return storage.ObjectValue(cx.NewTemporalObject(proto, &plainMonthDaySlots{
-		date: d,
-		cal:  cal,
-	}))
+	return storage.ObjectValue(cx.NewTemporalObject(proto, &slots))
 }
 
 func thisPlainYearMonth(cx *engine.ExecutionContext, this storage.Value, name string) *plainYearMonthSlots {
@@ -62,25 +52,16 @@ func toTemporalYearMonth(cx *engine.ExecutionContext, item, options storage.Valu
 		f := prepareCalendarFields(cx, cal, o, yearMonthFieldNames, fieldsNoneRequired)
 		overflow := getOverflowOption(cx, getOptionsObject(cx, options))
 		d := must(temporal.CalendarYearMonthFromFields(cal, f, overflow))
-		return plainYearMonthSlots{
-			date: d,
-			cal:  cal,
-		}
+		return makePlainYearMonthSlots(cx, d, cal)
 	}
 	str := requireString(cx, item, "year-month")
 	p := must(temporal.ParseISODateTime(str, cx.Poll, temporal.GoalYearMonth))
 	cal := canonicalizeParsedCalendar(cx, p.Calendar)
 	getOverflowOption(cx, getOptionsObject(cx, options))
-	d := temporal.ISODate{Year: p.Year, Month: p.Month, Day: p.Day}
-	if !temporal.ISOYearMonthWithinLimits(d) {
-		cx.ThrowRangeError("year and month are out of range")
-	}
+	d := makePlainYearMonthSlots(cx, temporal.ISODate{Year: p.Year, Month: p.Month, Day: p.Day}, cal).date
 	f := temporal.ISODateToFields(cal, d, temporal.FieldsYearMonth)
 	d = must(temporal.CalendarYearMonthFromFields(cal, f, temporal.OverflowConstrain))
-	return plainYearMonthSlots{
-		date: d,
-		cal:  cal,
-	}
+	return makePlainYearMonthSlots(cx, d, cal)
 }
 
 // toTemporalMonthDay implements ToTemporalMonthDay.
@@ -95,30 +76,18 @@ func toTemporalMonthDay(cx *engine.ExecutionContext, item, options storage.Value
 		f := prepareCalendarFields(cx, cal, o, dateFieldNames, fieldsNoneRequired)
 		overflow := getOverflowOption(cx, getOptionsObject(cx, options))
 		d := must(temporal.CalendarMonthDayFromFields(cal, f, overflow))
-		return plainMonthDaySlots{
-			date: d,
-			cal:  cal,
-		}
+		return makePlainMonthDaySlots(cx, d, cal)
 	}
 	str := requireString(cx, item, "month-day")
 	p := must(temporal.ParseISODateTime(str, cx.Poll, temporal.GoalMonthDay))
 	cal := canonicalizeParsedCalendar(cx, p.Calendar)
 	getOverflowOption(cx, getOptionsObject(cx, options))
 	if cal == temporal.ISO8601 {
-		return plainMonthDaySlots{
-			date: temporal.ISODate{Year: 1972, Month: p.Month, Day: p.Day},
-			cal:  cal,
-		}
+		return makePlainMonthDaySlots(cx, temporal.ISODate{Year: 1972, Month: p.Month, Day: p.Day}, cal)
 	}
-	d := temporal.ISODate{Year: p.Year, Month: p.Month, Day: p.Day}
-	if !temporal.ISODateWithinLimits(d) {
-		cx.ThrowRangeError("date is out of range")
-	}
+	d := makePlainMonthDaySlots(cx, temporal.ISODate{Year: p.Year, Month: p.Month, Day: p.Day}, cal).date
 	f := temporal.ISODateToFields(cal, d, temporal.FieldsMonthDay)
-	return plainMonthDaySlots{
-		date: must(temporal.CalendarMonthDayFromFields(cal, f, temporal.OverflowConstrain)),
-		cal:  cal,
-	}
+	return makePlainMonthDaySlots(cx, must(temporal.CalendarMonthDayFromFields(cal, f, temporal.OverflowConstrain)), cal)
 }
 
 func initTemporalPlainYearMonth(cx *engine.ExecutionContext, ns *storage.Object) {

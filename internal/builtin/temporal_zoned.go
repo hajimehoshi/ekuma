@@ -10,14 +10,11 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// newZonedDateTime implements CreateTemporalZonedDateTime for valid epoch nanoseconds.
+// newZonedDateTime implements CreateTemporalZonedDateTime.
 func newZonedDateTime(cx *engine.ExecutionContext, ns temporal.Int128, tz temporal.TimeZone, cal string, nt *storage.Object) storage.Value {
+	slots := makeZonedDateTimeSlots(cx, ns, tz, cal)
 	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicTemporalZonedDateTimePrototype)
-	return storage.ObjectValue(cx.NewTemporalObject(proto, &zonedDateTimeSlots{
-		ns:  ns,
-		tz:  tz,
-		cal: cal,
-	}))
+	return storage.ObjectValue(cx.NewTemporalObject(proto, &slots))
 }
 
 func thisZonedDateTime(cx *engine.ExecutionContext, this storage.Value, name string) *zonedDateTimeSlots {
@@ -90,11 +87,7 @@ func toTemporalZonedDateTime(cx *engine.ExecutionContext, item, options storage.
 		offsetNs = must(temporal.ParseDateTimeUTCOffset(offset))
 	}
 	ns := must(temporal.InterpretISODateTimeOffset(date, t, startOfDay, behaviour, offsetNs, tz, disambiguation, offsetOption, match))
-	return zonedDateTimeSlots{
-		ns:  ns,
-		tz:  tz,
-		cal: cal,
-	}
+	return makeZonedDateTimeSlots(cx, ns, tz, cal)
 }
 
 // localDateTime returns the local date-time of s.

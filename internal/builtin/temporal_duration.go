@@ -15,20 +15,11 @@ import (
 // durationFieldNames are the names of the fields of a duration, from years to nanoseconds.
 var durationFieldNames = [10]string{"years", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds"}
 
-// newDuration implements CreateTemporalDuration for a valid duration.
+// newDuration implements CreateTemporalDuration.
 func newDuration(cx *engine.ExecutionContext, d temporal.Duration, nt *storage.Object) storage.Value {
+	slots := makeDurationSlots(cx, d)
 	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicTemporalDurationPrototype)
-	return storage.ObjectValue(cx.NewTemporalObject(proto, &durationSlots{
-		d: d,
-	}))
-}
-
-// createDuration implements CreateTemporalDuration.
-func createDuration(cx *engine.ExecutionContext, d temporal.Duration, nt *storage.Object) storage.Value {
-	if !temporal.IsValidDuration(&d) {
-		cx.ThrowRangeError("duration is out of range")
-	}
-	return newDuration(cx, d, nt)
+	return storage.ObjectValue(cx.NewTemporalObject(proto, &slots))
 }
 
 func thisDuration(cx *engine.ExecutionContext, this storage.Value, name string) *durationSlots {
@@ -72,18 +63,10 @@ func toTemporalDuration(cx *engine.ExecutionContext, item storage.Value) tempora
 	}
 	if !item.IsObject() {
 		str := requireString(cx, item, "duration")
-		d := must(temporal.ParseTemporalDurationString(str, cx.Poll))
-		if !temporal.IsValidDuration(&d) {
-			cx.ThrowRangeError("duration is out of range")
-		}
-		return d
+		return makeDurationSlots(cx, must(temporal.ParseTemporalDurationString(str, cx.Poll))).d
 	}
 	f, _ := toPartialDuration(cx, item)
-	d := temporal.DurationFromFields(f)
-	if !temporal.IsValidDuration(&d) {
-		cx.ThrowRangeError("duration is out of range")
-	}
-	return d
+	return makeDurationSlots(cx, temporal.DurationFromFields(f)).d
 }
 
 // relativeTo is the result of GetTemporalRelativeToOption: either of the fields or none is set.
@@ -117,11 +100,9 @@ func getRelativeToOption(cx *engine.ExecutionContext, opts *storage.Object) rela
 				plain: s,
 			}
 		case *plainDateTimeSlots:
+			slots := makePlainDateSlots(cx, s.dt.Date, s.cal)
 			return relativeTo{
-				plain: &plainDateSlots{
-					date: s.dt.Date,
-					cal:  s.cal,
-				},
+				plain: &slots,
 			}
 		}
 		o := v.Object()
@@ -160,14 +141,9 @@ func getRelativeToOption(cx *engine.ExecutionContext, opts *storage.Object) rela
 		offset = p.Offset
 	}
 	if !hasTZ {
-		if !temporal.ISODateWithinLimits(date) {
-			cx.ThrowRangeError("relativeTo is out of range")
-		}
+		slots := makePlainDateSlots(cx, date, cal)
 		return relativeTo{
-			plain: &plainDateSlots{
-				date: date,
-				cal:  cal,
-			},
+			plain: &slots,
 		}
 	}
 	var offsetNs int64
@@ -175,12 +151,9 @@ func getRelativeToOption(cx *engine.ExecutionContext, opts *storage.Object) rela
 		offsetNs = must(temporal.ParseDateTimeUTCOffset(offset))
 	}
 	ns := must(temporal.InterpretISODateTimeOffset(date, t, startOfDay, behaviour, offsetNs, tz, temporal.DisambiguationCompatible, temporal.OffsetReject, match))
+	slots := makeZonedDateTimeSlots(cx, ns, tz, cal)
 	return relativeTo{
-		zoned: &zonedDateTimeSlots{
-			ns:  ns,
-			tz:  tz,
-			cal: cal,
-		},
+		zoned: &slots,
 	}
 }
 
@@ -322,7 +295,7 @@ func durationConstructor(cx *engine.ExecutionContext, this storage.Value, args [
 			f[i] = toIntegerIfIntegral(cx, v, durationFieldNames[i])
 		}
 	}
-	return createDuration(cx, temporal.DurationFromFields(f), nt)
+	return newDuration(cx, temporal.DurationFromFields(f), nt)
 }
 
 func durationFrom(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -377,7 +350,7 @@ func durationWith(cx *engine.ExecutionContext, this storage.Value, args []storag
 			f[i] = pf[i]
 		}
 	}
-	return createDuration(cx, temporal.DurationFromFields(f), nil)
+	return newDuration(cx, temporal.DurationFromFields(f), nil)
 }
 
 func durationNegated(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

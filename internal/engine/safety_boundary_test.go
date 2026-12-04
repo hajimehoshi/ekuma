@@ -686,3 +686,110 @@ func TestNarrowingIntConversions(t *testing.T) {
 		}
 	}
 }
+
+// TestTemporalSlotConstructors checks that Temporal internal slot structs in internal/builtin
+// are constructed only through their limit-validating make*Slots constructors, preventing new
+// conversion paths from bypassing range checks.
+func TestTemporalSlotConstructors(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+	var builtinPkg *checkedPackage
+	for i := range prog.pkgs {
+		if prog.pkgs[i].path == modulePath+"/internal/builtin" {
+			builtinPkg = &prog.pkgs[i]
+			break
+		}
+	}
+	if builtinPkg == nil {
+		t.Fatal("internal/builtin package not found")
+	}
+
+	slotConstructors := map[string]string{
+		"plainDateSlots":      "builtin.makePlainDateSlots",
+		"plainDateTimeSlots":  "builtin.makePlainDateTimeSlots",
+		"plainYearMonthSlots": "builtin.makePlainYearMonthSlots",
+		"plainMonthDaySlots":  "builtin.makePlainMonthDaySlots",
+		"plainTimeSlots":      "builtin.makePlainTimeSlots",
+		"instantSlots":        "builtin.makeInstantSlots",
+		"zonedDateTimeSlots":  "builtin.makeZonedDateTimeSlots",
+		"durationSlots":       "builtin.makeDurationSlots",
+	}
+	slotTypes := map[types.Object]string{}
+	for name := range slotConstructors {
+		obj := builtinPkg.pkg.Scope().Lookup(name)
+		if obj == nil {
+			t.Fatalf("internal/builtin.%s not found", name)
+		}
+		slotTypes[obj] = name
+	}
+
+	used := map[string]bool{}
+	checkType := func(pos ast.Node, typ types.Type, owner string) {
+		nt, ok := types.Unalias(typ).(*types.Named)
+		if !ok {
+			return
+		}
+		slotName, ok := slotTypes[nt.Obj()]
+		if !ok {
+			return
+		}
+		want := slotConstructors[slotName]
+		if owner == want {
+			used[slotName] = true
+			return
+		}
+		t.Errorf("%v: %s constructs %s directly; use %s", builtinPkg.fset.Position(pos.Pos()), owner, slotName, want)
+	}
+
+	for _, file := range builtinPkg.files {
+		for _, decl := range file.Decls {
+			switch d := decl.(type) {
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					vs, ok := spec.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					for _, val := range vs.Values {
+						ast.Inspect(val, func(n ast.Node) bool {
+							if lit, ok := n.(*ast.CompositeLit); ok {
+								checkType(lit, builtinPkg.info.TypeOf(lit), "package-level init")
+							}
+							return true
+						})
+					}
+				}
+			case *ast.FuncDecl:
+				if d.Body == nil {
+					continue
+				}
+				owner := shortOwner(builtinPkg, d)
+				ast.Inspect(d.Body, func(n ast.Node) bool {
+					switch n := n.(type) {
+					case *ast.CompositeLit:
+						checkType(n, builtinPkg.info.TypeOf(n), owner)
+					case *ast.CallExpr:
+						if len(n.Args) == 0 {
+							return true
+						}
+						id, ok := ast.Unparen(n.Fun).(*ast.Ident)
+						if !ok {
+							return true
+						}
+						bi, ok := builtinPkg.info.Uses[id].(*types.Builtin)
+						if !ok || bi.Name() != "new" {
+							return true
+						}
+						checkType(n, builtinPkg.info.TypeOf(n.Args[0]), owner)
+					}
+					return true
+				})
+			}
+		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(slotConstructors)) {
+		if !used[name] {
+			t.Errorf("%s is never constructed in %s", name, slotConstructors[name])
+		}
+	}
+}
