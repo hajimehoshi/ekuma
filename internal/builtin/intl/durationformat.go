@@ -36,6 +36,21 @@ var durationStyles = [len(duration.Units)][]string{
 	{"long", "short", "narrow", "numeric"},
 }
 
+// durationDisplayKeys are the display option names of the units of a duration, indexed like
+// [duration.Units].
+var durationDisplayKeys = [len(duration.Units)]string{
+	"yearsDisplay",
+	"monthsDisplay",
+	"weeksDisplay",
+	"daysDisplay",
+	"hoursDisplay",
+	"minutesDisplay",
+	"secondsDisplay",
+	"millisecondsDisplay",
+	"microsecondsDisplay",
+	"nanosecondsDisplay",
+}
+
 // createDurationFormat implements the steps of the Intl.DurationFormat constructor that
 // resolve the internal slots.
 func createDurationFormat(cx *engine.ExecutionContext, locales, opts storage.Value) *durationFormatData {
@@ -52,7 +67,7 @@ func createDurationFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 	o.Style = getStringOption(cx, options, "style", "short", "long", "short", "narrow", "digital")
 	prevStyle := ""
 	for i, unit := range duration.Units {
-		o.Units[i] = getDurationUnitOptions(cx, unit, options, o.Style, durationStyles[i], prevStyle, o.TwoDigitHours)
+		o.Units[i] = getDurationUnitOptions(cx, unit, durationDisplayKeys[i], options, o.Style, durationStyles[i], prevStyle, o.TwoDigitHours)
 		if i >= duration.Hours && i <= duration.Microseconds {
 			prevStyle = o.Units[i].Style
 		}
@@ -63,7 +78,7 @@ func createDurationFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 }
 
 // getDurationUnitOptions implements GetDurationUnitOptions.
-func getDurationUnitOptions(cx *engine.ExecutionContext, unit string, options *storage.Object, baseStyle string, styles []string, prevStyle string, twoDigitHours bool) duration.UnitOptions {
+func getDurationUnitOptions(cx *engine.ExecutionContext, unit, displayKey string, options *storage.Object, baseStyle string, styles []string, prevStyle string, twoDigitHours bool) duration.UnitOptions {
 	style, ok := getOption(cx, options, unit, styles...)
 	displayDefault := "always"
 	fractional := unit == "milliseconds" || unit == "microseconds" || unit == "nanoseconds"
@@ -92,7 +107,7 @@ func getDurationUnitOptions(cx *engine.ExecutionContext, unit string, options *s
 		style = "fractional"
 		displayDefault = "auto"
 	}
-	display := getStringOption(cx, options, unit+"Display", displayDefault, "auto", "always")
+	display := getStringOption(cx, options, displayKey, displayDefault, "auto", "always")
 	// ValidateDurationUnitStyle.
 	switch {
 	case display == "always" && style == "fractional":
@@ -208,13 +223,14 @@ func initDurationFormat(cx *engine.ExecutionContext, ns *storage.Object) {
 func durationFormatResolvedOptions(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	df := thisDurationFormat(cx, this, "resolvedOptions")
 	o := &df.opts
-	kv := []string{"locale", df.locale, "numberingSystem", o.NumberingSystem, "style", o.Style}
+	var kvBuf [6 + 4*len(duration.Units)]string
+	kv := append(kvBuf[:0], "locale", df.locale, "numberingSystem", o.NumberingSystem, "style", o.Style)
 	for i, unit := range duration.Units {
 		style := o.Units[i].Style
 		if style == "fractional" {
 			style = "numeric"
 		}
-		kv = append(kv, unit, style, unit+"Display", o.Units[i].Display)
+		kv = append(kv, unit, style, durationDisplayKeys[i], o.Units[i].Display)
 	}
 	out := resolvedOptions(cx, kv...)
 	if o.FractionalDigits >= 0 {
