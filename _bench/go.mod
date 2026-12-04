@@ -4,12 +4,12 @@ go 1.27.1
 
 require (
 	github.com/MoeForge/moejs v0.1.1
-	github.com/dop251/goja v0.0.0-20261127213540-516d13cfa287
+	github.com/dop251/goja v0.0.0-20261203221755-2444fb574d84
 	github.com/fastschema/qjs v0.0.6
 	github.com/go-quickjs/go-quickjs v0.46.0
 	github.com/grafana/sobek v0.0.0-20261125131616-0e687e3d4abf
 	github.com/hajimehoshi/ekuma v0.0.0-00010101000000-000000000000
-	github.com/liustack/beastjs v0.33.10
+	github.com/liustack/beastjs v0.35.0
 	github.com/nooga/paserati v0.10.1
 	github.com/robertkrimen/otto v0.5.1
 	github.com/tommie/v8go v0.44.0
