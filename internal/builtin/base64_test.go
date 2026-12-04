@@ -135,6 +135,98 @@ func TestUint8ArrayBase64Options(t *testing.T) {
 	}
 }
 
+func TestUint8ArrayBase64HexRoundTrip(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	s, err := cx.ParseScript("base64_hex_roundtrip.js", wtf8.String(`
+		// Empty inputs produce non-detached zero-length ArrayBuffers.
+		for (const u of [Uint8Array.fromBase64(""), Uint8Array.fromHex("")]) {
+			if (u.length !== 0 || u.buffer.byteLength !== 0 || u.buffer.detached) {
+				throw new Error("unexpected empty decoded Uint8Array");
+			}
+			const transferred = u.buffer.transfer();
+			if (transferred.byteLength !== 0 || !u.buffer.detached) {
+				throw new Error("empty buffer transfer failed");
+			}
+		}
+
+		// Boundary sizes spanning the 256-byte stack buffer (0, short, 128/129 for hex, 192/193 for base64, larger).
+		for (const n of [0, 1, 2, 3, 7, 16, 128, 129, 191, 192, 193, 300]) {
+			const src = new Uint8Array(n);
+			for (let i = 0; i < n; i++) {
+				src[i] = (i * 37 + 251) & 0xff;
+			}
+			for (const opts of [
+				{},
+				{alphabet: "base64", omitPadding: true},
+				{alphabet: "base64url", omitPadding: false},
+				{alphabet: "base64url", omitPadding: true},
+			]) {
+				const encoded = src.toBase64(opts);
+				if (opts.omitPadding && encoded.includes("=")) {
+					throw new Error("unexpected padding for n=" + n);
+				}
+				const decoded = Uint8Array.fromBase64(encoded, {alphabet: opts.alphabet});
+				if (decoded.length !== n) {
+					throw new Error("base64 length mismatch for n=" + n);
+				}
+				for (let i = 0; i < n; i++) {
+					if (decoded[i] !== src[i]) {
+						throw new Error("base64 byte mismatch at " + i + " for n=" + n);
+					}
+				}
+			}
+
+			const hexStr = src.toHex();
+			if (hexStr.length !== n * 2) {
+				throw new Error("hex length mismatch for n=" + n);
+			}
+			const fromHex = Uint8Array.fromHex(hexStr);
+			if (fromHex.length !== n) {
+				throw new Error("fromHex length mismatch for n=" + n);
+			}
+			for (let i = 0; i < n; i++) {
+				if (fromHex[i] !== src[i]) {
+					throw new Error("hex byte mismatch at " + i + " for n=" + n);
+				}
+			}
+		}
+		true;
+	`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := s.ScriptEvaluation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.IsBool() || !storage.ToBoolean(v) {
+		t.Fatalf("unexpected result: %v", v)
+	}
+}
+
+func TestNewOwnedArrayBufferObject(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	proto := cx.Intrinsic(storage.IntrinsicArrayBufferPrototype)
+
+	nilObj := cx.NewOwnedArrayBufferObject(proto, nil)
+	nilAB := storage.ArrayBufferData(storage.ObjectValue(nilObj))
+	if nilAB == nil || nilAB.IsDetached() || nilAB.ByteLength() != 0 || nilAB.Bytes() == nil {
+		t.Fatalf("nil data: got detached=%v len=%d bytesNil=%v", nilAB.IsDetached(), nilAB.ByteLength(), nilAB.Bytes() == nil)
+	}
+
+	raw := []byte{1, 2, 3, 4}
+	ownedObj := cx.NewOwnedArrayBufferObject(proto, raw)
+	ownedAB := storage.ArrayBufferData(storage.ObjectValue(ownedObj))
+	if ownedAB == nil || ownedAB.IsDetached() || ownedAB.ByteLength() != len(raw) {
+		t.Fatalf("owned data: got detached=%v len=%d", ownedAB.IsDetached(), ownedAB.ByteLength())
+	}
+	if &ownedAB.Bytes()[0] != &raw[0] {
+		t.Errorf("NewOwnedArrayBufferObject copied backing slice instead of adopting it")
+	}
+}
+
 func BenchmarkUint8ArrayBase64(b *testing.B) {
 	for _, tc := range []struct {
 		name string
@@ -173,6 +265,50 @@ func BenchmarkUint8ArrayBase64(b *testing.B) {
 				var encoded = u8.toBase64();
 				var dst = new Uint8Array(u8.length);
 				var emptyOpts = {};
+			`))
+			if err != nil {
+				b.Fatal(err)
+			}
+			if _, _, err := setup.ScriptEvaluation(); err != nil {
+				b.Fatal(err)
+			}
+			fnScript, err := cx.ParseScript("bench.js", wtf8.String(`(function() { return `+tc.src+`; })`))
+			if err != nil {
+				b.Fatal(err)
+			}
+			fnVal, _, err := fnScript.ScriptEvaluation()
+			if err != nil {
+				b.Fatal(err)
+			}
+			fnObj := fnVal.Object()
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = cx.Call(fnObj, storage.Undefined)
+			}
+		})
+	}
+}
+
+func BenchmarkUint8ArrayHex(b *testing.B) {
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "ToHex",
+			src:  `u8.toHex()`,
+		},
+		{
+			name: "FromHex",
+			src:  `Uint8Array.fromHex(encoded)`,
+		},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			setup, err := cx.ParseScript("setup.js", wtf8.String(`
+				var u8 = new Uint8Array([72, 101, 108, 108, 111, 44, 32, 87, 111, 114, 108, 100, 33, 0, 1, 2]);
+				var encoded = u8.toHex();
 			`))
 			if err != nil {
 				b.Fatal(err)

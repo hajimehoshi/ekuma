@@ -183,6 +183,17 @@ func (cx *ExecutionContext) NewArrayBufferObject(proto *storage.Object, byteLeng
 	return cx.NewArrayBufferFromBytes(proto, make([]byte, byteLength), int(maxByteLength))
 }
 
+// NewOwnedArrayBufferObject returns a fixed-length ArrayBuffer with the prototype proto whose data
+// block is data, which it keeps. The caller must not retain or modify data afterwards.
+// It throws a RangeError when len(data) is too large.
+func (cx *ExecutionContext) NewOwnedArrayBufferObject(proto *storage.Object, data []byte) *storage.Object {
+	cx.checkBufferLength(int64(len(data)))
+	if data == nil {
+		data = []byte{}
+	}
+	return cx.NewArrayBufferFromBytes(proto, data, -1)
+}
+
 // TransferArrayBuffer implements the end of ArrayBufferCopyAndDetach: it returns a new ArrayBuffer
 // with the prototype proto that has the first newByteLength bytes of the buffer object o,
 // zero-filled beyond its length, and detaches o. maxByteLength is -1 for a buffer whose length is fixed.

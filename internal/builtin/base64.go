@@ -118,7 +118,8 @@ func fromBase64(cx *engine.ExecutionContext, s wtf8.String, url bool, lastChunkH
 	if url {
 		values = &base64URLValues
 	}
-	chunk := make([]int, 0, 4)
+	var chunkBuf [4]int
+	chunk := chunkBuf[:0]
 	var i int
 	for {
 		var done bool
@@ -351,11 +352,11 @@ func storeDecodeResult(cx *engine.ExecutionContext, t *storage.TypedArray, r dec
 	return storage.ObjectValue(o)
 }
 
-// newUint8Array returns a new Uint8Array of the elements b.
+// newUint8Array returns a new Uint8Array adopting the backing slice b.
+// The caller must not retain or modify b afterwards.
 func newUint8Array(cx *engine.ExecutionContext, b []byte) storage.Value {
-	o := newTypedArray(cx, cx.Intrinsic(storage.IntrinsicUint8ArrayPrototype), element.Uint8, int64(len(b)))
-	writeElements(storage.TypedArrayData(storage.ObjectValue(o)), 0, b)
-	return storage.ObjectValue(o)
+	buf := cx.NewOwnedArrayBufferObject(cx.Intrinsic(storage.IntrinsicArrayBufferPrototype), b)
+	return storage.ObjectValue(cx.NewTypedArrayObject(cx.Intrinsic(storage.IntrinsicUint8ArrayPrototype), element.Uint8, buf, 0, len(b)))
 }
 
 var (
@@ -424,38 +425,67 @@ func uint8ArrayToBase64(cx *engine.ExecutionContext, this storage.Value, args []
 		omitPadding = storage.ToBoolean(cx.Get(opts, storage.NamedKey(cx.Intern("omitPadding"))))
 	}
 	b := uint8ArrayBytes(cx, t, "toBase64")
-	enc := base64.StdEncoding
-	if alphabet == "base64url" {
+	var enc *base64.Encoding
+	switch {
+	case alphabet == "base64url" && omitPadding:
+		enc = base64.RawURLEncoding
+	case alphabet == "base64url":
 		enc = base64.URLEncoding
+	case omitPadding:
+		enc = base64.RawStdEncoding
+	default:
+		enc = base64.StdEncoding
 	}
-	if omitPadding {
-		enc = enc.WithPadding(base64.NoPadding)
-	}
-	// Every chunk but the last is a whole number of 3-byte groups, which encode without
-	// padding.
-	return cx.NewString(wtf8.String(encodeInChunks(cx, b, 3, enc.EncodedLen, enc.AppendEncode)))
+	return encodeInChunks(cx, b, enc)
 }
 
 func uint8ArrayToHex(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	t := thisUint8Array(cx, this, false, "toHex")
-	return cx.NewString(wtf8.String(encodeInChunks(cx, uint8ArrayBytes(cx, t, "toHex"), 1, hex.EncodedLen, hex.AppendEncode)))
+	return encodeInChunks(cx, uint8ArrayBytes(cx, t, "toHex"), nil)
 }
 
 // encodeChunk is the number of bytes that encodeInChunks encodes between two checks for an
 // interruption.
 const encodeChunk = 1 << 20
 
-// encodeInChunks returns the encoding of b by appendEncode, whose length encodedLen returns,
-// encoding a multiple of group bytes at a time.
-func encodeInChunks(cx *engine.ExecutionContext, b []byte, group int, encodedLen func(n int) int, appendEncode func(dst, src []byte) []byte) string {
-	size := encodedLen(len(b))
-	checkStringLength(cx, size)
-	out := make([]byte, 0, size)
-	n := encodeChunk / group * group
-	for len(b) > n {
-		out = appendEncode(out, b[:n])
-		b = b[n:]
-		cx.Poll()
+// encodeInChunks encodes b with enc (or as lowercase hexadecimal when enc is nil), checking for
+// interruption every encodeChunk bytes.
+func encodeInChunks(cx *engine.ExecutionContext, b []byte, enc *base64.Encoding) storage.Value {
+	checkStringLength(cx, len(b))
+	var size int
+	if enc != nil {
+		size = enc.EncodedLen(len(b))
+	} else {
+		size = hex.EncodedLen(len(b))
 	}
-	return string(appendEncode(out, b))
+	checkStringLength(cx, size)
+	var buf [256]byte
+	if size <= len(buf) {
+		if enc != nil {
+			enc.Encode(buf[:size], b)
+		} else {
+			hex.Encode(buf[:size], b)
+		}
+		return cx.NewASCIIStringBytes(buf[:size])
+	}
+	out := make([]byte, 0, size)
+	if enc != nil {
+		// Every chunk but the last is a whole number of 3-byte groups, which encode without
+		// padding.
+		const n = encodeChunk / 3 * 3
+		for len(b) > n {
+			out = enc.AppendEncode(out, b[:n])
+			b = b[n:]
+			cx.Poll()
+		}
+		out = enc.AppendEncode(out, b)
+	} else {
+		for len(b) > encodeChunk {
+			out = hex.AppendEncode(out, b[:encodeChunk])
+			b = b[encodeChunk:]
+			cx.Poll()
+		}
+		out = hex.AppendEncode(out, b)
+	}
+	return cx.NewASCIIStringBytes(out)
 }
