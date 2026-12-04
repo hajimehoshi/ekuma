@@ -1517,7 +1517,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
 				storage.SetNumber(&regs[i.A], x.N+y.N)
 				continue
-			} else if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= 64 {
+			} else if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
 				if result, ok := storage.Add64(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))); ok {
 					storage.SetBigInt64(&regs[i.A], result)
 					continue
@@ -1661,7 +1661,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
 				storage.SetNumber(&regs[i.A], x.N-y.N)
 				continue
-			} else if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object {
+			} else if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
 				if result, ok := storage.Sub64(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))); ok {
 					storage.SetBigInt64(&regs[i.A], result)
 					continue
@@ -1720,7 +1720,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					goto addLoaded
 				}
 				continue
-			} else if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && (op == bytecode.OpMul || ag.MaxBigIntResultBits >= 64) {
+			} else if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
 				xa, xb := int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))
 				hi, lo := bits.Mul64(uint64(xa), uint64(xb))
 				// Correct the high word for the sign of each operand.

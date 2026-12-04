@@ -443,7 +443,7 @@ func (cx *ExecutionContext) compare(a, b storage.Value, leftFirst bool) storage.
 
 // addValues implements the + operator for operands that are not both numbers.
 func (cx *ExecutionContext) addValues(a, b storage.Value) storage.Value {
-	if x, ok := a.BigInt64(); ok {
+	if x, ok := a.BigInt64(); ok && cx.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
 		if y, ok := b.BigInt64(); ok {
 			if s, ok := storage.Add64(x, y); ok {
 				return storage.BigIntFromInt64(s)

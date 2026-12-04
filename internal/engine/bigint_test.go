@@ -74,6 +74,138 @@ func TestBigIntArithmeticSizeLimit(t *testing.T) {
 	}
 }
 
+func TestBigIntSub64BitResultLimit(t *testing.T) {
+	for _, tc := range []struct {
+		bits  int64
+		exprs []string
+	}{
+		{
+			bits: 8,
+			exprs: []string{
+				// Addition (+)
+				`add(200n, 55n) === 255n`,
+				`add(-200n, -55n) === -255n`,
+				`throwsRangeError(() => add(200n, 56n))`,
+				`throwsRangeError(() => add(-200n, -56n))`,
+				`addAssign(200n, 55n) === 255n`,
+				`throwsRangeError(() => addAssign(200n, 56n))`,
+				// Subtraction (-)
+				`sub(200n, -55n) === 255n`,
+				`sub(-200n, 55n) === -255n`,
+				`sub(255n, 255n) === 0n`,
+				`throwsRangeError(() => sub(200n, -56n))`,
+				`throwsRangeError(() => sub(-200n, 56n))`,
+				// Multiplication (*)
+				`mul(15n, 17n) === 255n`,
+				`mul(-15n, 17n) === -255n`,
+				`mul(255n, 0n) === 0n`,
+				`throwsRangeError(() => mul(16n, 16n))`,
+				`throwsRangeError(() => mul(-16n, 16n))`,
+				// Fused multiply-add (a * b + c)
+				`mulAdd(15n, 16n, 15n) === 255n`,
+				`mulAdd(-15n, 16n, -15n) === -255n`,
+				`throwsRangeError(() => mulAdd(15n, 16n, 16n))`,
+				`throwsRangeError(() => mulAdd(16n, 16n, -100n))`,
+				// Unary negation and bitwise NOT
+				`neg(255n) === -255n`,
+				`neg(-255n) === 255n`,
+				`bitNot(254n) === -255n`,
+				`bitNot(-255n) === 254n`,
+				`throwsRangeError(() => bitNot(255n))`,
+				// Increment and decrement (local and upvalue)
+				`inc(254n) === 255n`,
+				`dec(-254n) === -255n`,
+				`postInc(254n) === 255n`,
+				`postDec(-254n) === -255n`,
+				`incUpval(254n) === 255n`,
+				`decUpval(-254n) === -255n`,
+				`throwsRangeError(() => inc(255n))`,
+				`throwsRangeError(() => dec(-255n))`,
+				`throwsRangeError(() => postInc(255n))`,
+				`throwsRangeError(() => postDec(-255n))`,
+				`throwsRangeError(() => incUpval(255n))`,
+				`throwsRangeError(() => decUpval(-255n))`,
+				// Exponentiation, shifts, and bitwise binary operators
+				`pow(2n, 7n) === 128n`,
+				`throwsRangeError(() => pow(2n, 8n))`,
+				`shl(1n, 7n) === 128n`,
+				`throwsRangeError(() => shl(1n, 8n))`,
+				`shr(1n, -7n) === 128n`,
+				`shr(255n, 1n) === 127n`,
+				`throwsRangeError(() => shr(1n, -8n))`,
+				`bitXor(254n, -1n) === -255n`,
+				`throwsRangeError(() => bitXor(255n, -1n))`,
+				`throwsRangeError(() => bitAnd(-255n, -2n))`,
+				`bitOr(-255n, 255n) === -1n`,
+			},
+		},
+		{
+			bits: 16,
+			exprs: []string{
+				`add(65534n, 1n) === 65535n`,
+				`throwsRangeError(() => add(65535n, 1n))`,
+				`sub(65535n, 0n) === 65535n`,
+				`throwsRangeError(() => sub(-65535n, 1n))`,
+				`mul(255n, 257n) === 65535n`,
+				`throwsRangeError(() => mul(256n, 256n))`,
+				`mulAdd(255n, 256n, 255n) === 65535n`,
+				`throwsRangeError(() => mulAdd(255n, 256n, 256n))`,
+				`throwsRangeError(() => mulAdd(256n, 256n, -1n))`,
+				`throwsRangeError(() => bitNot(65535n))`,
+				`throwsRangeError(() => inc(65535n))`,
+				`throwsRangeError(() => dec(-65535n))`,
+				`throwsRangeError(() => shl(1n, 16n))`,
+				`throwsRangeError(() => pow(2n, 16n))`,
+			},
+		},
+	} {
+		t.Run(fmt.Sprintf("%d-bit", tc.bits), func(t *testing.T) {
+			cx := engine.NewExecutionContextWithBigIntResultLimit(tc.bits)
+			builtin.Install(cx)
+			mulAddFn, err := runScript(cx, "setup", `
+				function add(a, b) { return a + b; }
+				function addAssign(a, b) { a += b; return a; }
+				function sub(a, b) { return a - b; }
+				function mul(a, b) { return a * b; }
+				function mulAdd(a, b, c) { return a * b + c; }
+				function neg(a) { return -a; }
+				function bitNot(a) { return ~a; }
+				function inc(a) { return ++a; }
+				function dec(a) { return --a; }
+				function postInc(a) { a++; return a; }
+				function postDec(a) { a--; return a; }
+				function incUpval(a) { return (() => ++a)(); }
+				function decUpval(a) { return (() => --a)(); }
+				function pow(a, b) { return a ** b; }
+				function shl(a, b) { return a << b; }
+				function shr(a, b) { return a >> b; }
+				function bitXor(a, b) { return a ^ b; }
+				function bitAnd(a, b) { return a & b; }
+				function bitOr(a, b) { return a | b; }
+				function throwsRangeError(f) {
+					try { f(); } catch (e) { return e instanceof RangeError; }
+					return false;
+				}
+				mulAdd;
+			`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.ContainsFunc(mulAddFn.O.Fn.Code.Code, func(i bytecode.Instr) bool { return i.Op == bytecode.OpMulAdd }) {
+				t.Fatal("expected mulAdd to compile with OpMulAdd")
+			}
+			for _, expr := range tc.exprs {
+				got, err := runScript(cx, "sub64", expr)
+				if err != nil {
+					t.Errorf("%s: %v", expr, err)
+				} else if !storage.ToBoolean(got) {
+					t.Errorf("%s is false", expr)
+				}
+			}
+		})
+	}
+}
+
 func TestBigIntAsUintNSizeLimit(t *testing.T) {
 	cx := engine.NewExecutionContextWithBigIntResultLimit(128)
 	builtin.Install(cx)

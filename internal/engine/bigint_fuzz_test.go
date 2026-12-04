@@ -226,6 +226,120 @@ func FuzzBigIntOperators(f *testing.F) {
 	})
 }
 
+func TestBigIntOperatorsSub64BitLimit(t *testing.T) {
+	cases := []struct {
+		limit  int64
+		values []int64
+	}{
+		{
+			limit:  8,
+			values: []int64{0, 1, 2, 7, 8, 15, 16, 127, 128, 254, 255},
+		},
+		{
+			limit:  16,
+			values: []int64{0, 1, 2, 15, 16, 255, 256, 32767, 32768, 65534, 65535},
+		},
+		{
+			limit:  63,
+			values: []int64{0, 1, 2, 31, 32, 62, 63, 1<<31 - 1, 1 << 31, 1<<62 - 1, 1 << 62, math.MaxInt64},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("%d-bit", tc.limit), func(t *testing.T) {
+			cx := engine.NewExecutionContextWithBigIntResultLimit(tc.limit)
+			builtin.Install(cx)
+
+			type opSpec struct {
+				name string
+				body string
+				want func(x, y *big.Int) *big.Int
+			}
+			var ops []opSpec
+			for _, op := range bigIntOperators {
+				ops = append(ops, opSpec{
+					name: op.expr,
+					body: fmt.Sprintf(`return %s;`, op.expr),
+					want: op.want,
+				})
+			}
+			ops = append(ops,
+				opSpec{
+					name: "x += y",
+					body: `x += y; return x;`,
+					want: func(x, y *big.Int) *big.Int { return new(big.Int).Add(x, y) },
+				},
+				opSpec{
+					name: "x * y + x",
+					body: `return x * y + x;`,
+					want: func(x, y *big.Int) *big.Int {
+						p := new(big.Int).Mul(x, y)
+						if int64(p.BitLen()) > tc.limit {
+							return nil
+						}
+						return p.Add(p, x)
+					},
+				},
+				opSpec{
+					name: "x++",
+					body: `x++; return x;`,
+					want: func(x, _ *big.Int) *big.Int { return new(big.Int).Add(x, big.NewInt(1)) },
+				},
+				opSpec{
+					name: "x--",
+					body: `x--; return x;`,
+					want: func(x, _ *big.Int) *big.Int { return new(big.Int).Sub(x, big.NewInt(1)) },
+				},
+			)
+
+			fns := make([]storage.Value, len(ops))
+			for i, op := range ops {
+				fn, err := runScript(cx, "sub64-op", fmt.Sprintf(`(function(x, y) { try { %s } catch (e) { if (!(e instanceof RangeError)) throw e; } })`, op.body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				fns[i] = fn
+			}
+
+			var vs []*big.Int
+			for _, v := range tc.values {
+				vs = append(vs, big.NewInt(v))
+				if v != 0 {
+					vs = append(vs, big.NewInt(-v))
+				}
+			}
+
+			for _, x := range vs {
+				for _, y := range vs {
+					for i, op := range ops {
+						var got storage.Value
+						cx.Run(func() {
+							got = cx.Call(fns[i].Object(), storage.Undefined, storage.BigIntFromInt64(x.Int64()), storage.BigIntFromInt64(y.Int64()))
+						})
+						want := op.want(x, y)
+						if want != nil && int64(want.BitLen()) > tc.limit {
+							want = nil
+						}
+						if want == nil {
+							if !got.IsUndefined() {
+								t.Errorf("%s for x = %v and y = %v (limit %d): got %s, want RangeError", op.name, x, y, tc.limit, cx.DisplayString(got))
+							}
+							continue
+						}
+						if !got.IsBigInt() || got.BigInt().Cmp(want) != 0 {
+							t.Errorf("%s for x = %v and y = %v (limit %d): got %s, want %v", op.name, x, y, tc.limit, cx.DisplayString(got), want)
+							continue
+						}
+						if _, ok := got.BigInt64(); !ok {
+							t.Errorf("%s for x = %v and y = %v (limit %d): BigInt64 reports false", op.name, x, y, tc.limit)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
 func FuzzBigIntConversions(f *testing.F) {
 	for _, x := range bigIntBoundaries() {
 		for _, n := range []float64{0, math.Copysign(0, -1), 0.5, -0.5, 1 << 53, 0x1.fffffffffffffp62, 1 << 63, -(1 << 63), 1 << 64, 0x1p128, math.Inf(1), math.NaN()} {

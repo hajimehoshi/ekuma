@@ -40,7 +40,7 @@ func (cx *ExecutionContext) NewBigInt(i *big.Int) storage.Value {
 // NewBigIntInt64 returns i as a BigInt, throwing a RangeError when its magnitude exceeds
 // the BigInt bit limit.
 func (cx *ExecutionContext) NewBigIntInt64(i int64) storage.Value {
-	if cx.MaxBigIntResultBits < 64 {
+	if cx.MaxBigIntResultBits < storage.MaxBigInt64Bits {
 		mag := uint64(i)
 		if i < 0 {
 			mag = -mag

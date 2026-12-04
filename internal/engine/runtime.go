@@ -662,7 +662,7 @@ func (cx *ExecutionContext) ensureCanAddPrivate(v storage.Value, name *storage.O
 
 // arith implements the binary arithmetic operators other than + for operands that are not both numbers.
 func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y storage.Value) storage.Value {
-	if xi, ok := x.BigInt64(); ok {
+	if xi, ok := x.BigInt64(); ok && cx.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
 		if yi, ok := y.BigInt64(); ok {
 			if r, ok := storage.ArithBigInt64(op, xi, yi); ok {
 				return r
@@ -801,7 +801,7 @@ func (cx *ExecutionContext) negate(x storage.Value) storage.Value {
 }
 
 func (cx *ExecutionContext) bitNot(x storage.Value) storage.Value {
-	if i, ok := x.BigInt64(); ok {
+	if i, ok := x.BigInt64(); ok && cx.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
 		return storage.BigIntFromInt64(^i)
 	}
 	x = cx.ToNumeric(x)
@@ -815,7 +815,7 @@ func (cx *ExecutionContext) bitNot(x storage.Value) storage.Value {
 
 // step implements ++ and -- for an operand that is not a number: it adds d to x.
 func (cx *ExecutionContext) step(x storage.Value, d int64) storage.Value {
-	if i, ok := x.BigInt64(); ok {
+	if i, ok := x.BigInt64(); ok && cx.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
 		if s, ok := storage.Add64(i, d); ok {
 			return storage.BigIntFromInt64(s)
 		}

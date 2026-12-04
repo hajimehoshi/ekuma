@@ -74,6 +74,10 @@ func NewBigInt(i *big.Int) Value {
 	return (&bigIntObject{}).init(words, negative)
 }
 
+// MaxBigInt64Bits is the largest magnitude bit length of a BigInt stored in an int64
+// (math.MinInt64 has magnitude 2^63, which is 64 bits).
+const MaxBigInt64Bits = 64
+
 // BigIntInlineWords is the word count up to which arithmetic uses a bounded scratch buffer.
 const BigIntInlineWords = 512 / bits.UintSize
 
