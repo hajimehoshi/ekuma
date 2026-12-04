@@ -477,6 +477,11 @@ const (
 	// FlagDiscard says that the result register of an OpCall, OpCallUndef, or OpCallCall
 	// with a == b is never read after the call.
 	FlagDiscard
+
+	// FlagUnrollIncGetIndex allows an OpIncGetIndex with FuseCompound set to run two
+	// immediately following OpIncGetIndex + OpGetIndex + OpAdd triples on the same array
+	// in one unrolled fast path.
+	FlagUnrollIncGetIndex
 )
 
 // Instr is one instruction.

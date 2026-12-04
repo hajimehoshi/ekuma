@@ -109,6 +109,18 @@ func TestValidate(t *testing.T) {
 			err: bytecode.ErrValue,
 		},
 		{
+			name: "unroll on non-incgetindex",
+			breakFunc: func(f *bytecode.Func) {
+				f.Code[0] = bytecode.Instr{
+					Op:    bytecode.OpMove,
+					Flags: bytecode.FlagUnrollIncGetIndex,
+					A:     0,
+					B:     0,
+				}
+			},
+			err: bytecode.ErrSequence,
+		},
+		{
 			name: "register",
 			breakFunc: func(f *bytecode.Func) {
 				f.Code[3].A = 4
@@ -497,5 +509,81 @@ func TestValidateHandlerNestingEquivalence(t *testing.T) {
 			hs[i] = bytecode.Handler{Start: a, End: b}
 		}
 		check(hs)
+	}
+}
+
+func TestMarkFusionsUnrollIncGetIndex(t *testing.T) {
+	// Registers: 0=arr, 1=i0, 2=i1, 3=i2, 4=acc, 5=t0, 6=t1, 7=t2.
+	makeFunc := func() *bytecode.Func {
+		return &bytecode.Func{
+			Name:    "unroll",
+			File:    "test.js",
+			NumRegs: 8,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpIncGetIndex, A: 1, B: 1},
+				{Op: bytecode.OpGetIndex, A: 5, B: 0, C: 1},
+				{Op: bytecode.OpAdd, A: 4, B: 4, C: 5},
+				{Op: bytecode.OpIncGetIndex, A: 2, B: 2},
+				{Op: bytecode.OpGetIndex, A: 6, B: 0, C: 2},
+				{Op: bytecode.OpAdd, A: 4, B: 4, C: 6},
+				{Op: bytecode.OpIncGetIndex, A: 3, B: 3},
+				{Op: bytecode.OpGetIndex, A: 7, B: 0, C: 3},
+				{Op: bytecode.OpAdd, A: 4, B: 4, C: 7},
+				{Op: bytecode.OpReturn, A: 4},
+			},
+		}
+	}
+
+	valid := makeFunc()
+	valid.MarkFusions()
+	if valid.Code[0].Flags&bytecode.FlagUnrollIncGetIndex == 0 {
+		t.Fatal("valid 3x sequence: FlagUnrollIncGetIndex not set")
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid 3x sequence: Validate: %v", err)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(f *bytecode.Func)
+	}{
+		{
+			name: "n.A == n.B",
+			mutate: func(f *bytecode.Func) {
+				f.Code[1].A = 0
+				f.Code[2].C = 0
+			},
+		},
+		{
+			name: "m1.B == n.B",
+			mutate: func(f *bytecode.Func) {
+				f.Code[3] = bytecode.Instr{Op: bytecode.OpIncGetIndex, A: 0, B: 0}
+				f.Code[4].C = 0
+			},
+		},
+		{
+			name: "m2.B == n.B",
+			mutate: func(f *bytecode.Func) {
+				f.Code[6] = bytecode.Instr{Op: bytecode.OpIncGetIndex, A: 0, B: 0}
+				f.Code[7].C = 0
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := makeFunc()
+			tc.mutate(f)
+			f.MarkFusions()
+			if f.Code[0].Flags&bytecode.FlagUnrollIncGetIndex != 0 {
+				t.Fatalf("MarkFusions set FlagUnrollIncGetIndex despite %s", tc.name)
+			}
+			if err := f.Validate(); err != nil {
+				t.Fatalf("Validate after MarkFusions: %v", err)
+			}
+			f.Code[0].Flags |= bytecode.FlagUnrollIncGetIndex
+			if err := f.Validate(); !errors.Is(err, bytecode.ErrSequence) {
+				t.Fatalf("forced FlagUnrollIncGetIndex: got %v, want ErrSequence", err)
+			}
+		})
 	}
 }

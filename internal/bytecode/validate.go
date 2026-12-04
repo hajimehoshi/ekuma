@@ -410,6 +410,9 @@ func (v *validator) special(pc int, in Instr) error {
 	if in.Discard() && (in.Op != OpCall && in.Op != OpCallUndef && in.Op != OpCallCall || in.A != in.B) {
 		return v.errorf(pc, ErrValue, "discard requires an OpCall, OpCallUndef, or OpCallCall with a == b")
 	}
+	if in.Flags&FlagUnrollIncGetIndex != 0 && (!in.FuseCompound || pc+8 >= len(code) || !canUnrollIncGetIndex(code[pc:pc+9])) {
+		return v.errorf(pc, ErrSequence, "unroll requires three non-aliasing OpIncGetIndex triples on the same array")
+	}
 	switch in.Op {
 	case OpGetArgsIndex, OpGetArgsIndexInt:
 		if v.f.IsGenerator || v.f.IsAsync {

@@ -111,9 +111,41 @@ func (ops *Operands) count(in, x Instr) int {
 func (f *Func) MarkFusions() {
 	for pc := range f.Code {
 		first := &f.Code[pc]
+		first.Flags &^= FlagUnrollIncGetIndex
 		first.FuseNext = pc+1 < len(f.Code) && fusionPair(*first, f.Code[pc+1], pc)
 		first.FuseCompound = pc+2 < len(f.Code) && fusionTriple(*first, f.Code[pc+1], f.Code[pc+2])
 	}
+	for pc := 0; pc+8 < len(f.Code); pc++ {
+		if f.Code[pc].FuseCompound && canUnrollIncGetIndex(f.Code[pc:pc+9]) {
+			f.Code[pc].Flags |= FlagUnrollIncGetIndex
+		}
+	}
+}
+
+// canUnrollIncGetIndex reports whether the nine instructions of seq form three consecutive
+// OpIncGetIndex + OpGetIndex + OpAdd triples reading from the same array register with no
+// register aliasing that would invalidate reusing the first array lookup across all three.
+func canUnrollIncGetIndex(seq []Instr) bool {
+	i, n, n2 := seq[0], seq[1], seq[2]
+	m1, mn1, ma1 := seq[3], seq[4], seq[5]
+	m2, mn2, ma2 := seq[6], seq[7], seq[8]
+	if i.Op != OpIncGetIndex || !fusionTriple(i, n, n2) ||
+		m1.Op != OpIncGetIndex || m1.A != m1.B || !fusionTriple(m1, mn1, ma1) ||
+		m2.Op != OpIncGetIndex || m2.A != m2.B || !fusionTriple(m2, mn2, ma2) ||
+		m1.B == m2.B {
+		return false
+	}
+	accReg := n2.A
+	return mn1.B == n.B && mn2.B == n.B &&
+		n.A != n.B && accReg != n.B && mn1.A != n.B &&
+		m1.B != n.B && m2.B != n.B &&
+		ma1.A == accReg && ma1.B == accReg && ma1.C == mn1.A &&
+		ma2.B == accReg && ma2.C == mn2.A &&
+		m1.B != accReg && m2.B != accReg &&
+		mn1.A != accReg && mn2.A != accReg &&
+		mn1.A != m1.B && mn1.A != m2.B &&
+		mn2.A != m1.B && mn2.A != m2.B &&
+		ma2.A != m1.B && ma2.A != m2.B
 }
 
 func fusionPair(first, second Instr, pc int) bool {

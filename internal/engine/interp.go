@@ -2148,7 +2148,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				goto loopStep
 			}
 		case bytecode.OpIncGetIndex:
-			fuse3 := i.FuseCompound
+			fuse3, unroll := i.FuseCompound, i.Flags&bytecode.FlagUnrollIncGetIndex != 0
 			if x := &regs[i.B]; x.O == storage.NumberObject {
 				k := x.N + 1
 				if i.A == i.B {
@@ -2176,42 +2176,25 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										}
 										acc := y.N + val
 										accReg := n2.A
-										if !validateExec && pc+7 < len(fp.Code) {
-											m1 := &fp.Code[pc+2]
-											m2 := &fp.Code[pc+5]
-											if m1.Op == bytecode.OpIncGetIndex && m1.FuseCompound && m1.A == m1.B &&
-												m2.Op == bytecode.OpIncGetIndex && m2.FuseCompound && m2.A == m2.B &&
-												m1.B != m2.B {
-												mn1, ma1 := &fp.Code[pc+3], &fp.Code[pc+4]
-												mn2, ma2 := &fp.Code[pc+6], &fp.Code[pc+7]
-												if mn1.B == n.B && mn2.B == n.B &&
-													accReg != n.B && mn1.A != n.B &&
-													ma1.A == accReg && ma1.B == accReg && ma1.C == mn1.A &&
-													ma2.B == accReg && ma2.C == mn2.A &&
-													m1.B != accReg && m2.B != accReg &&
-													mn1.A != accReg && mn2.A != accReg &&
-													mn1.A != m1.B && mn1.A != m2.B &&
-													mn2.A != m1.B && mn2.A != m2.B &&
-													ma2.A != m1.B && ma2.A != m2.B {
-													x1, x2 := &regs[m1.B], &regs[m2.B]
-													if x1.O == storage.NumberObject && x2.O == storage.NumberObject {
-														k1, k2 := x1.N+1, x2.N+1
-														j1, j2 := int(k1), int(k2)
-														if float64(j1) == k1 && float64(j2) == k2 && uint(j1) < uint(len(nums)) && uint(j2) < uint(len(nums)) {
-															x1.N = k1
-															x2.N = k2
-															v1, v2 := nums[j1], nums[j2]
-															acc1 := acc + v1
-															storage.SetNumber(&regs[mn1.A], v1)
-															storage.SetNumber(&regs[mn2.A], v2)
-															if ma2.A != accReg {
-																storage.SetNumber(&regs[accReg], acc1)
-															}
-															storage.SetNumber(&regs[ma2.A], acc1+v2)
-															pc += 8
-															continue
-														}
+										if !validateExec && unroll {
+											c := fp.Code[pc+2 : pc+8]
+											x1, x2 := &regs[c[0].B], &regs[c[3].B]
+											if x1.O == storage.NumberObject && x2.O == storage.NumberObject {
+												k1, k2 := x1.N+1, x2.N+1
+												j1, j2 := int(k1), int(k2)
+												if float64(j1) == k1 && float64(j2) == k2 && uint(j1) < uint(len(nums)) && uint(j2) < uint(len(nums)) {
+													x1.N = k1
+													x2.N = k2
+													v1, v2 := nums[j1], nums[j2]
+													acc1 := acc + v1
+													storage.SetNumber(&regs[c[1].A], v1)
+													storage.SetNumber(&regs[c[4].A], v2)
+													if ma2A := c[5].A; ma2A != accReg {
+														storage.SetNumber(&regs[accReg], acc1)
 													}
+													storage.SetNumber(&regs[c[5].A], acc1+v2)
+													pc += 8
+													continue
 												}
 											}
 										}
@@ -5302,7 +5285,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 
 		case bytecode.OpNewObject:
 			if pc < len(fp.Code) && !ag.InterruptFlag.Load() {
-				if next := &fp.Code[pc]; next.Op == bytecode.OpCopyProps && next.A == i.A {
+				if next := &fp.Code[pc]; next.Op == bytecode.OpCopyProps && next.A == i.A && next.B != i.A {
 					if src := regs[next.B]; src.IsObject() {
 						if clone, ok := ag.active.CloneOrdinaryObject(src.O); ok {
 							regs[i.A] = storage.Value{O: clone}
