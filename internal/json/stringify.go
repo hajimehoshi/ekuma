@@ -467,14 +467,17 @@ func (w *writer) serializeArray(o *storage.Object) {
 		if w.gap != "" {
 			w.newline(depth)
 		}
+		var k storage.PropKey
 		var v storage.Value
 		if e, ok := storage.Element(o, i); ok {
 			v = e
+			k = indexKey(cx, i)
 		} else {
 			cx.PollStep()
-			v = cx.Get(o, indexKey(cx, i))
+			k = indexKey(cx, i)
+			v = cx.Get(o, k)
 		}
-		if !w.serialize(o, indexKey(cx, i), v) {
+		if !w.serialize(o, k, v) {
 			w.buf = append(w.buf, "null"...)
 		}
 	}

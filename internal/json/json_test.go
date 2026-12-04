@@ -267,6 +267,21 @@ func BenchmarkStringifyRawJSON(b *testing.B) {
 	}
 }
 
+func BenchmarkStringifySparseArray(b *testing.B) {
+	cx, _ := engine.NewExecutionContext(nil)
+	arr := cx.NewArray(nil)
+	cx.Set(arr, storage.NamedKey(cx.Intern("length")), storage.Number(200))
+	for i := 0; i < 200; i += 10 {
+		cx.CreateDataPropertyOrThrow(arr, storage.IndexKey(uint32(i)), storage.Number(float64(i)))
+	}
+	v := storage.ObjectValue(arr)
+	var s json.Stringifier
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = s.Stringify(cx, v, storage.Undefined, storage.Undefined)
+	}
+}
+
 func TestStringifySurrogateJoinIndent(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	var p json.Parser
