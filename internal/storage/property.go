@@ -376,10 +376,8 @@ func (dst *Object) TakeDataProperties(from *Object) bool {
 		buf := make([]Value, ne+ns)
 		copy(buf[:ne], from.elems)
 		copy(buf[ne:], fromSlots)
-		dst.InitElems(buf[:ne:ne])
 		dst.shape = s
-		dst.replaceSlots(buf[ne : ne+ns : ne+ns])
-		dst.Pinned |= PinnedSlots | PinnedElems
+		dst.initCombinedElemsAndSlots(buf, ne, ns)
 		return true
 	}
 	switch {
@@ -426,19 +424,16 @@ func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
 	case total <= 24:
 		w := &tailObjectWith[[24]Value]{}
 		o = w.Init()
-		o.Pinned = PinnedSlots | PinnedElems
 		buf = w.storage[:total]
 	default:
 		o = (&PropertyObject{}).Init()
-		o.Pinned = PinnedSlots | PinnedElems
 		buf = make([]Value, total)
 	}
 	o.Kind = KindObject
 	o.shape = s
 	copy(buf[:ne], from.elems)
 	copy(buf[ne:total], fromSlots)
-	o.InitElems(buf[:ne:ne])
-	o.InitSlots(buf[ne:total:total])
+	o.initCombinedElemsAndSlots(buf, ne, ns)
 	return o, true
 }
 

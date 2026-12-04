@@ -66,6 +66,23 @@ func TestSharedElemsSlotsPinnedOnCopy(t *testing.T) {
 		assertAllZero(t, "abandoned elems", oldElems)
 	})
 
+	t.Run("CloneOrdinaryObject_inline24", func(t *testing.T) {
+		src := makeMixedObject(r, 10, 10) // total = 20, in (16, 24]
+		cloned, ok := r.CloneOrdinaryObject(src)
+		if !ok {
+			t.Fatal("CloneOrdinaryObject returned false")
+		}
+		if cloned.Pinned&(PinnedSlots|PinnedElems) != PinnedSlots|PinnedElems {
+			t.Fatalf("Pinned = %#x, want PinnedSlots|PinnedElems set", cloned.Pinned)
+		}
+		oldSlots := cloned.slotsSlice()
+		oldElems := cloned.elems
+		cloned.AppendSlot(Number(1))
+		assertAllZero(t, "abandoned slots", oldSlots)
+		cloned.AppendElem(Number(2))
+		assertAllZero(t, "abandoned elems", oldElems)
+	})
+
 	t.Run("TakeDataProperties_combined", func(t *testing.T) {
 		src := makeMixedObject(r, 4, 8)
 		dst := (&PropertyObject{
@@ -84,5 +101,67 @@ func TestSharedElemsSlotsPinnedOnCopy(t *testing.T) {
 		assertAllZero(t, "abandoned slots", oldSlots)
 		dst.AppendElem(Number(2))
 		assertAllZero(t, "abandoned elems", oldElems)
+	})
+
+	t.Run("TakeDataProperties_withInlineSlots", func(t *testing.T) {
+		src := makeMixedObject(r, 4, 8)
+		dst := r.NewEmptyObjectWithRoom(2)
+		if !dst.TakeDataProperties(src) {
+			t.Fatal("TakeDataProperties returned false")
+		}
+		if dst.Pinned&(PinnedSlots|PinnedElems) != PinnedSlots|PinnedElems {
+			t.Fatalf("Pinned = %#x, want PinnedSlots|PinnedElems set", dst.Pinned)
+		}
+		oldSlots := dst.slotsSlice()
+		oldElems := dst.elems
+		dst.AppendSlot(Number(1))
+		assertAllZero(t, "abandoned slots", oldSlots)
+		dst.AppendElem(Number(2))
+		assertAllZero(t, "abandoned elems", oldElems)
+	})
+}
+
+func TestLeaveOverlapValidation(t *testing.T) {
+	if !ValidateExec {
+		t.Skip("requires -tags=ekumavalidate")
+	}
+	r := newTestRealmPart()
+
+	t.Run("leaveSlots_panics_on_unpinned_overlap", func(t *testing.T) {
+		o := (&PropertyObject{
+			Kind:  KindObject,
+			shape: r.Shapes.Object,
+		}).Init()
+		buf := make([]Value, 6)
+		buf[0] = Number(1)
+		buf[3] = Number(2)
+		// Deliberately attach overlapping unclipped slices without PinnedSlots.
+		o.InitElems(buf[:3])
+		o.InitSlots(buf[3:6])
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected leaveSlots to panic on unpinned overlapping storage")
+			}
+		}()
+		o.leaveSlots(o.slotsSlice())
+	})
+
+	t.Run("leaveElems_panics_on_unpinned_overlap", func(t *testing.T) {
+		o := (&PropertyObject{
+			Kind:  KindObject,
+			shape: r.Shapes.Object,
+		}).Init()
+		buf := make([]Value, 6)
+		buf[0] = Number(1)
+		buf[3] = Number(2)
+		// Deliberately attach overlapping unclipped slices without PinnedElems.
+		o.InitElems(buf[:3])
+		o.InitSlots(buf[3:6])
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected leaveElems to panic on unpinned overlapping storage")
+			}
+		}()
+		o.leaveElems(o.elems)
 	})
 }

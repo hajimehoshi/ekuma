@@ -187,6 +187,21 @@ func (o *Object) InitSlots(storage []Value) {
 	o.setSlots(storage)
 }
 
+// initCombinedElemsAndSlots attaches the first ne values of buf as the elements of o and the next
+// ns values as its slots, marking both halves pinned so leaving either half clears it while the
+// other half keeps buf reachable.
+func (o *Object) initCombinedElemsAndSlots(buf []Value, ne, ns int) {
+	if ValidateExec && (ne < 0 || ns < 0 || ne+ns > len(buf)) {
+		panic("storage: invalid initCombinedElemsAndSlots")
+	}
+	if o.slots != nil {
+		o.leaveSlots(o.slotsSlice())
+	}
+	o.Pinned |= PinnedSlots | PinnedElems
+	o.InitElems(buf[:ne:ne])
+	o.setSlots(buf[ne : ne+ns : ne+ns])
+}
+
 // fillSlots copies vals to the slots of an object that has none.
 func (o *Object) fillSlots(vals []Value) {
 	if ValidateExec && o.SlotCount() != 0 {
@@ -214,11 +229,25 @@ func (o *Object) ReserveSlots(n int) {
 	}
 }
 
+// slicesOverlap reports whether the backing storage of a and b up to their capacities overlap.
+func slicesOverlap(a, b []Value) bool {
+	if cap(a) == 0 || cap(b) == 0 {
+		return false
+	}
+	aStart := uintptr(unsafe.Pointer(unsafe.SliceData(a)))
+	aEnd := aStart + uintptr(cap(a))*unsafe.Sizeof(Value{})
+	bStart := uintptr(unsafe.Pointer(unsafe.SliceData(b)))
+	bEnd := bStart + uintptr(cap(b))*unsafe.Sizeof(Value{})
+	return aStart < bEnd && bStart < aEnd
+}
+
 // leaveSlots clears old, storage that the slots of o have moved out of, when it stays reachable.
 func (o *Object) leaveSlots(old []Value) {
 	// Inline caches point into the slots of global objects and of prototypes.
 	if o.Pinned&(PinnedSlots|PinnedGlobalSlots) != 0 || o.flags&ObjIsProto != 0 {
 		clear(old)
+	} else if ValidateExec && len(old) > 0 && !o.isPacked() && cap(o.elems) > 0 && slicesOverlap(old, o.elems) {
+		panic("storage: leaveSlots skipped clearing slots overlapping elems")
 	}
 	o.Pinned &^= PinnedSlots
 }
@@ -228,6 +257,8 @@ func (o *Object) leaveSlots(old []Value) {
 func (o *Object) leaveElems(old []Value) {
 	if o.Pinned&PinnedElems != 0 {
 		clear(old)
+	} else if ValidateExec && o.Pinned&SharedElems == 0 && len(old) > 0 && o.slotRoom() > 0 && slicesOverlap(old, o.slotsSlice()) {
+		panic("storage: leaveElems skipped clearing elems overlapping slots")
 	}
 	// The elements of o are no longer shared, if they were.
 	o.Pinned &^= PinnedElems | SharedElems
