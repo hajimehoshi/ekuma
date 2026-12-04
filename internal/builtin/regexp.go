@@ -1528,7 +1528,7 @@ type legacyStatic struct {
 	name wtf8.String
 
 	// span returns the range of the value in the subject s of the last match, whose capture
-	// indices are caps. The start is -1 for an empty value. span is nil for input.
+	// indices are caps. The start is -1 for an empty value. span is nil for input and $_.
 	span func(s storage.Value, caps []int, group int) (start, end int)
 
 	// group is the capturing group that span gets.
@@ -1589,7 +1589,7 @@ func legacyInputSetter(cx *engine.ExecutionContext, this storage.Value, args []s
 	return storage.Undefined
 }
 
-// legacyMatchGetter is the getter of the properties other than input.
+// legacyMatchGetter is the getter of the properties other than input and $_.
 func legacyMatchGetter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	p := cx.ActiveNativeState().(*legacyStatic)
 	if !this.IsObject() || this.Object() != cx.Intrinsic(storage.IntrinsicRegExp) {

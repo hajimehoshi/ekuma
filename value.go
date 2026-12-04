@@ -353,9 +353,11 @@ func (v Value) SetIndex(ctx context.Context, i int, x any) error {
 
 // Call calls the method named name on v with v as this. The arguments are converted with
 // [VM.ValueOf].
-// The errors are those of [Value.Get], and a method that does not exist is a [*ScriptError] holding
-// a TypeError. When ctx is done, the call stops at its next loop iteration or call,
-// and the error is the cause of ctx.
+// The errors are those of [Value.Get], and a [*ScriptError] when the method throws. When the
+// property is missing or its value is not a function, the error is a [*ScriptError] holding a
+// TypeError. If ctx is already done, Call returns the cause of ctx without looking up the method
+// or converting the arguments. When ctx becomes done during the call, the call stops at its next
+// loop iteration or call, and the error is the cause of ctx.
 func (v Value) Call(ctx context.Context, name string, args ...any) (Value, error) {
 	vm, err := v.vm("Value.Call")
 	if err != nil {
@@ -384,8 +386,9 @@ func (v Value) CallWithValueKey(ctx context.Context, key Value, args ...any) (Va
 
 // Invoke calls the function v with undefined as this. The arguments are converted with
 // [VM.ValueOf]. The error is a [*ValueError] when v is not a function, and a [*ScriptError] when it
-// throws. When ctx is done, the call stops at its next loop iteration or call,
-// and the error is the cause of ctx.
+// throws. If ctx is already done, the error is the cause of ctx, and the arguments are not
+// converted. When ctx becomes done during the call, the call stops at its next loop iteration or
+// call, and the error is the cause of ctx.
 func (v Value) Invoke(ctx context.Context, args ...any) (Value, error) {
 	return v.invoke(ctx, "Value.Invoke", false, args)
 }

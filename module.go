@@ -240,9 +240,11 @@ func (m *Module) Link(ctx context.Context) error {
 // An Evaluate call made from a host callback can return with jobs still pending.
 // An interruption discards pending jobs.
 //
-// The error is the error of [Module.Link]. When ctx is done, the evaluation stops at its next
-// loop iteration or call, and the error is the cause of ctx. Any call that a context stops
-// ends the evaluations in progress with an Error, which rejects their promises:
+// The error is the error of [Module.Link]. If ctx is already done, Evaluate returns the cause of
+// ctx without linking or evaluating m. When ctx becomes done during the evaluation, the
+// evaluation stops at its next loop iteration or call, and the error is the cause of ctx.
+// Any call that a context stops ends the evaluations in progress with an Error, which rejects
+// their promises:
 // [ScriptError.Unwrap] of a [*ScriptError] holding such a reason returns the cause of ctx.
 // Internal operation failures return an [*InternalError].
 func (m *Module) Evaluate(ctx context.Context) (Value, error) {

@@ -137,8 +137,8 @@ func (vm *VM) initIfNeeded() {
 //
 // A string is taken to be UTF-8. The keys of a map become properties in sorted order.
 // A function of the type underlying [Func] is taken as a [Func].
-// ValueOf panics when x is not one of the expected types, or is a nil pointer or a nil [Func],
-// or a *big.Int of more than 2^30 bits, the largest BigInt.
+// ValueOf panics when x is not one of the expected types, or is a nil pointer, a nil [Func],
+// a pointer to a zero [SharedDataBlock], or a *big.Int of more than 2^30 bits, the largest BigInt.
 // It panics for a string, symbol, object or function of another VM,
 // including values nested in arrays and maps, and for a map or slice that contains itself.
 //

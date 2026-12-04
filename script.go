@@ -55,8 +55,9 @@ func (vm *VM) BindScript(u *UnboundScript) *Script {
 // An Evaluate call made from a host callback can return with jobs still pending.
 // An interruption discards pending jobs.
 //
-// The error is a [*ScriptError] when the script throws. When ctx is done, the script stops at its
-// next loop iteration or call, and the error is the cause of ctx.
+// The error is a [*ScriptError] when the script throws. If ctx is already done, Evaluate returns
+// the cause of ctx without running the script. When ctx becomes done during the evaluation, the
+// script stops at its next loop iteration or call, and the error is the cause of ctx.
 // Internal operation failures return an [*InternalError].
 func (s *Script) Evaluate(ctx context.Context) (Value, error) {
 	v, _, err := s.evaluate(ctx)
