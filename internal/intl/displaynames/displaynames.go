@@ -169,7 +169,38 @@ func (n Names) Language(id locale.LanguageID, dialect bool) (string, bool) {
 	sep, _ := n.field(cldr.LocaleDisplayNames, "q")
 	rest := qualifiers[0]
 	for _, q := range qualifiers[1:] {
-		rest = strings.NewReplacer("{0}", rest, "{1}", q).Replace(sep)
+		rest = replacePair(sep, rest, q)
 	}
-	return strings.NewReplacer("{0}", name, "{1}", rest).Replace(pattern), true
+	return replacePair(pattern, name, rest), true
+}
+
+// replacePair replaces "{0}" with a0 and "{1}" with a1 in pattern.
+func replacePair(pattern, a0, a1 string) string {
+	var b strings.Builder
+	start := 0
+	for i := 0; i+2 < len(pattern); i++ {
+		if pattern[i] == '{' && pattern[i+2] == '}' {
+			var rep string
+			switch pattern[i+1] {
+			case '0':
+				rep = a0
+			case '1':
+				rep = a1
+			default:
+				continue
+			}
+			if start == 0 {
+				b.Grow(len(pattern) + len(a0) + len(a1))
+			}
+			b.WriteString(pattern[start:i])
+			b.WriteString(rep)
+			i += 2
+			start = i + 1
+		}
+	}
+	if start == 0 {
+		return pattern
+	}
+	b.WriteString(pattern[start:])
+	return b.String()
 }

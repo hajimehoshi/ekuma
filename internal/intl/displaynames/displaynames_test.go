@@ -64,3 +64,22 @@ func TestDisplayNamesUntranslatedRegularVariantUsesCode(t *testing.T) {
 		t.Errorf("unexpected unescaped nested parentheses in %q", v)
 	}
 }
+
+func BenchmarkDisplayNamesLanguage(b *testing.B) {
+	n := displaynames.New("en", false)
+	for _, code := range []string{"en-US", "en-Latn-US", "sl-Latn-SI-rozaj"} {
+		tag, ok := locale.Parse(code)
+		if !ok {
+			b.Fatalf("Parse(%q) failed", code)
+		}
+		id := tag.Canonicalize().LanguageID
+		b.Run(code, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, ok := n.Language(id, false); !ok {
+					b.Fatalf("Language(%q) failed", code)
+				}
+			}
+		})
+	}
+}
