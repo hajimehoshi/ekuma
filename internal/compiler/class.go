@@ -85,7 +85,9 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 			f.free(r)
 		}
 		for _, d := range n.Decorators {
+			dm := f.top
 			f.decorator(state, d)
+			f.assertTop(dm, "after class decorator")
 		}
 		f.emit(bytecode.OpDecorateClass, state, 0, 0)
 	}
@@ -190,6 +192,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 
 	for i := range n.Members {
 		m := &n.Members[i]
+		elemMark := f.top
 		obj := proto
 		if m.Static {
 			obj = ctor
@@ -210,12 +213,11 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 				elem = bytecode.ElemSetter
 			}
 			if !private {
-				mm := f.top
 				f.method(obj, m.Key, m.Computed, m.Value, kind, false)
-				f.free(mm)
+				f.assertTop(elemMark+2, "before freeing class method")
+				f.free(elemMark)
 				break
 			}
-			mm := f.top
 			k := f.propertyKey(m.Key, false)
 			v := f.newReg()
 			fname := wtf8.String("#" + m.Key.(*ast.PrivateName).Name)
@@ -232,9 +234,9 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 			}
 			f.emit(bytecode.OpAddField, ctor, k, v)
 			f.emit(bytecode.OpExtra, elem, 0, 0)
-			f.free(mm)
+			f.assertTop(elemMark+2, "before freeing private class method")
+			f.free(elemMark)
 		case ast.MemberField:
-			mm := f.top
 			k := f.propertyKey(m.Key, m.Computed)
 			elem := int32(bytecode.ElemField)
 			v, ok := f.fieldValue(m)
@@ -243,6 +245,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 			} else {
 				v = f.fieldInit(m, obj, k, private)
 			}
+			f.assertTop(elemMark+2, "after class field")
 			if m.Static {
 				// The key and the initializer stay in registers until the static fields run.
 				statics = append(statics, static{
@@ -254,9 +257,8 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 			}
 			f.emit(bytecode.OpAddField, ctor, k, v)
 			f.emit(bytecode.OpExtra, elem, 0, 0)
-			f.free(mm)
+			f.free(elemMark)
 		case ast.MemberAccessor:
-			mm := f.top
 			k := f.propertyKey(m.Key, m.Computed)
 			acc := f.newRegs(3)
 			f.emit(bytecode.OpAutoAccessor, acc, k, 0)
@@ -282,6 +284,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 				f.emit(bytecode.OpDefineSetter, obj, k, acc+2)
 				f.emit(bytecode.OpExtra, 0, 0, 0)
 			}
+			f.assertTop(elemMark+5, "after class accessor")
 			if m.Static {
 				// The backing storage and the initializer stay in registers until the static fields run.
 				statics = append(statics, static{
@@ -293,7 +296,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 			}
 			f.emit(bytecode.OpAddField, ctor, acc, v)
 			f.emit(bytecode.OpExtra, fieldElem, 0, 0)
-			f.free(mm)
+			f.free(elemMark)
 		case ast.MemberStaticBlock:
 			v := f.newReg()
 			f.closure(m.Value, v, "")
@@ -302,6 +305,10 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 				value: v,
 				block: true,
 			})
+			f.assertTop(elemMark+1, "after class static block")
+		}
+		if !m.Static || (m.Kind != ast.MemberField && m.Kind != ast.MemberAccessor && m.Kind != ast.MemberStaticBlock) {
+			f.assertTop(elemMark, "after class element")
 		}
 	}
 
@@ -311,16 +318,19 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 		inner.initialized = true
 	}
 	for _, s := range statics {
+		sm := f.top
 		if s.block {
 			base := f.newRegs(2)
 			f.emit(bytecode.OpMove, base, s.value, 0)
 			f.emit(bytecode.OpMove, base+1, ctor, 0)
 			f.emit(bytecode.OpCall, base, base, 0)
 			f.free(base)
+			f.assertTop(sm, "after class static block call")
 			continue
 		}
 		f.emit(bytecode.OpAddField, ctor, s.key, s.value)
 		f.emit(bytecode.OpExtra, s.elem|bytecode.ElemStatic, 0, 0)
+		f.assertTop(sm, "after class static field init")
 	}
 
 	f.emit(bytecode.OpMove, dst, ctor, 0)
@@ -396,7 +406,9 @@ func (f *fn) decoratedMembers(n *ast.Class, state, ctor int32) {
 		m := &n.Members[i]
 		mark := f.top
 		for _, d := range m.Decorators {
+			dm := f.top
 			f.decorator(state, d)
+			f.assertTop(dm, "after member decorator")
 		}
 		obj := proto
 		elem := int32(0)
@@ -407,8 +419,10 @@ func (f *fn) decoratedMembers(n *ast.Class, state, ctor int32) {
 		_, private := m.Key.(*ast.PrivateName)
 		private = private && !m.Computed
 		k, v := int32(-1), int32(-1)
+		want := mark
 		switch m.Kind {
 		case ast.MemberConstructor:
+			f.assertTop(mark, "after decorated class constructor")
 			continue
 		case ast.MemberMethod, ast.MemberGetter, ast.MemberSetter:
 			k = f.propertyKey(m.Key, m.Computed)
@@ -435,20 +449,31 @@ func (f *fn) decoratedMembers(n *ast.Class, state, ctor int32) {
 				f.emit(bytecode.OpSetFuncName, v, k, prefix)
 			}
 			f.emit(bytecode.OpSetHome, v, obj, 0)
+			want = mark + 2
 		case ast.MemberField:
 			k = f.propertyKey(m.Key, m.Computed)
 			v = f.fieldInit(m, obj, k, private)
 			elem |= bytecode.ElemField
+			want = mark + 1
+			if v >= 0 {
+				want++
+			}
 		case ast.MemberAccessor:
 			k = f.propertyKey(m.Key, m.Computed)
 			v = f.fieldInit(m, obj, k, private)
 			elem |= bytecode.ElemAccessor
+			want = mark + 1
+			if v >= 0 {
+				want++
+			}
 		case ast.MemberStaticBlock:
 			v = f.newReg()
 			f.closure(m.Value, v, "")
 			f.emit(bytecode.OpSetHome, v, ctor, 0)
 			elem |= bytecode.ElemStaticBlock
+			want = mark + 1
 		}
+		f.assertTop(want, "before freeing decorated class member")
 		f.emit(bytecode.OpDecorateElement, state, k, v)
 		f.emit(bytecode.OpExtra, elem, 0, 0)
 		f.free(mark)

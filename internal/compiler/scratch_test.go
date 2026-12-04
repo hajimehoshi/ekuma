@@ -137,3 +137,87 @@ func TestModuleScratchReuse(t *testing.T) {
 		}
 	})
 }
+
+func TestNumRegsBounded(t *testing.T) {
+	compileNumRegs := func(t *testing.T, src string) int {
+		t.Helper()
+		prog, err := parser.ParseScript(wtf8.String(src), parser.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := compiler.CompileScript(prog, "watermark.js")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.Protos[0].NumRegs
+	}
+
+	testCases := []struct {
+		name  string
+		build func(n int) string
+	}{
+		{
+			name: "sequential class instance fields",
+			build: func(n int) string {
+				var b strings.Builder
+				b.WriteString("function f(x) { return class C {\n")
+				for i := range n {
+					fmt.Fprintf(&b, "  f%d = x + %d;\n", i, i)
+				}
+				b.WriteString("}; }\n")
+				return b.String()
+			},
+		},
+		{
+			name: "sequential class instance accessors and methods",
+			build: func(n int) string {
+				var b strings.Builder
+				b.WriteString("function f(x) { return class C {\n")
+				for i := range n {
+					fmt.Fprintf(&b, "  accessor a%d = x + %d;\n  m%d() { return %d; }\n", i, i, i, i)
+				}
+				b.WriteString("}; }\n")
+				return b.String()
+			},
+		},
+		{
+			name: "sequential decorated class elements",
+			build: func(n int) string {
+				var b strings.Builder
+				b.WriteString("function f(dec, x) { return @dec class C {\n")
+				for i := range n {
+					fmt.Fprintf(&b, "  @dec f%d = x + %d;\n  @dec static s%d = %d;\n  static { x; }\n", i, i, i, i)
+				}
+				b.WriteString("}; }\n")
+				return b.String()
+			},
+		},
+		{
+			name: "sequential statements",
+			build: func(n int) string {
+				var b strings.Builder
+				b.WriteString("function f(a, o) {\n  let s = 0;\n")
+				for i := range n {
+					fmt.Fprintf(&b, "  s += a[%d] + o.p;\n", i)
+					fmt.Fprintf(&b, "  if (s > %d) { s -= 1; }\n", i)
+					fmt.Fprintf(&b, "  try { s += 1; } catch (e) { s += e; } finally { s += 0; }\n")
+					fmt.Fprintf(&b, "  switch (s) { case %d: s += 2; break; }\n", i)
+					fmt.Fprintf(&b, "  for (let k in o) { s += k.length; }\n")
+					fmt.Fprintf(&b, "  for (let v of a) { s += v; }\n")
+				}
+				b.WriteString("  return s;\n}\n")
+				return b.String()
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			small := compileNumRegs(t, tc.build(5))
+			large := compileNumRegs(t, tc.build(50))
+			if large != small {
+				t.Errorf("NumRegs grew with element count: n=5 got %d, n=50 got %d", small, large)
+			}
+		})
+	}
+}

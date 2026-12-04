@@ -344,6 +344,8 @@ func declaredNames(s ast.Stmt) []string {
 
 // exportDefault compiles the default export s.
 func (f *fn) exportDefault(s *ast.ExportDefaultDecl) {
+	mark := f.top
+	defer f.free(mark)
 	switch d := s.Decl.(type) {
 	case *ast.FuncDecl:
 		// The function was instantiated with the module.

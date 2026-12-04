@@ -583,6 +583,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	}
 
 	if node.ExprBody != nil {
+		mark := f.top
 		t := f.newReg()
 		if name, ok := c.fieldNames[node]; ok {
 			f.named(node.ExprBody, t, name)
@@ -598,6 +599,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			f.tails = f.tails[:0]
 		}
 		f.emit(bytecode.OpReturn, t, 0, 0)
+		f.free(mark)
 	} else {
 		if using, async := usingKinds(node.Scope); using {
 			f.disposing(async, func() {
@@ -611,6 +613,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			f.emit(bytecode.OpLoadUndef, t, 0, 0)
 			this, _ := f.lookupLocal("this")
 			f.emit(bytecode.OpReturnDerived, t, this.reg, 0)
+			f.free(t)
 		} else {
 			f.emit(bytecode.OpReturnUndef, 0, 0, 0)
 		}

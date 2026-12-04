@@ -12,8 +12,10 @@ import (
 )
 
 func (f *fn) stmts(list []ast.Stmt) {
+	mark := f.top
 	for _, s := range list {
 		f.stmt(s, nil)
+		f.assertTop(mark, "after statement")
 	}
 }
 
@@ -333,6 +335,8 @@ func usingKinds(s *ast.Scope) (using, async bool) {
 // declarations of the current scope add, as DisposeResources does. async reports whether the
 // disposal awaits.
 func (f *fn) disposing(async bool, body func()) {
+	mark := f.top
+	defer f.free(mark)
 	sc := f.scope
 	sc.dispose = f.newReg()
 	sc.hasDispose = true
@@ -455,6 +459,7 @@ func (f *fn) stmt(s ast.Stmt, labels []string) {
 		t := f.newReg()
 		f.class(s.Class, t, wtf8.String(name), true, -1)
 		f.initBinding(s, name, t)
+		f.free(t)
 	case *ast.ImportDecl, *ast.ExportAllDecl:
 	case *ast.ExportNamedDecl:
 		if s.Decl != nil {
@@ -533,6 +538,7 @@ func (f *fn) stmt(s ast.Stmt, labels []string) {
 			f.emit(bytecode.OpLoadUndef, v, 0, 0)
 		}
 		f.exit(exitReturn, nil, v)
+		f.free(mark)
 	case *ast.BreakStmt:
 		f.exit(exitBreak, f.findTarget(s, s.Label, false), 0)
 	case *ast.ContinueStmt:
@@ -541,6 +547,7 @@ func (f *fn) stmt(s ast.Stmt, labels []string) {
 		v := f.immediateOperand(s.Arg)
 		f.setPos(s.Start())
 		f.emit(bytecode.OpThrow, v, 0, 0)
+		f.free(mark)
 	case *ast.TryStmt:
 		f.try(s)
 	case *ast.SwitchStmt:
@@ -562,6 +569,7 @@ func (f *fn) stmt(s ast.Stmt, labels []string) {
 	case *ast.WithStmt:
 		v := f.immediateOperand(s.Object)
 		f.emit(bytecode.OpWith, v, 0, 0)
+		f.free(mark)
 		f.withDepth++
 		f.control = append(f.control, &ctl{kind: ctlWith})
 		f.stmt(s.Body, nil)
@@ -571,6 +579,7 @@ func (f *fn) stmt(s ast.Stmt, labels []string) {
 	default:
 		f.c.fail(s, "unsupported statement %T", s)
 	}
+	f.assertTop(mark, "in stmt")
 }
 
 func (f *fn) pushLoop(labels []string) *ctl {
@@ -845,6 +854,8 @@ func (f *fn) bindLoopVar(decl *ast.VarDecl, target ast.Pattern, v int32) {
 }
 
 func (f *fn) forIn(s *ast.ForInStmt, labels []string) {
+	mark := f.top
+	defer f.free(mark)
 	it := f.newReg()
 	{
 		// The loop variables are in their dead zone while the object expression is evaluated.
@@ -875,6 +886,8 @@ func (f *fn) forIn(s *ast.ForInStmt, labels []string) {
 }
 
 func (f *fn) forOf(s *ast.ForOfStmt, labels []string) {
+	mark := f.top
+	defer f.free(mark)
 	it := f.newRegs(2)
 	{
 		scoped := f.enterScope(s.Scope, false)
@@ -1022,6 +1035,8 @@ func (f *fn) forAwaitOf(s *ast.ForOfStmt, labels []string, it int32) {
 }
 
 func (f *fn) switchStmt(s *ast.SwitchStmt, labels []string) {
+	mark := f.top
+	defer f.free(mark)
 	d := f.heldOperand(s.Discriminant, func(name string) bool {
 		for i := range s.Cases {
 			if f.clobbers(name, s.Cases[i].Test) {
@@ -1074,6 +1089,8 @@ func (f *fn) switchStmt(s *ast.SwitchStmt, labels []string) {
 }
 
 func (f *fn) try(s *ast.TryStmt) {
+	mark := f.top
+	defer f.free(mark)
 	var fin *ctl
 	if s.Finalizer != nil {
 		fin = f.newFinally()

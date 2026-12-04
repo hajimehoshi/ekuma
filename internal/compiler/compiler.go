@@ -837,6 +837,7 @@ func (f *fn) finish() *bytecode.Func {
 	}
 
 	// The scope that newFn created is the outermost one of the function.
+	f.assertRootTop()
 	root := f.scope
 	for {
 		root.close()
