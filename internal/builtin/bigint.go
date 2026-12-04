@@ -93,7 +93,7 @@ func bigIntAsIntN(cx *engine.ExecutionContext, this storage.Value, args []storag
 	width := toIndex(cx, arg(args, 0))
 	x := cx.ToBigInt(arg(args, 1))
 	if width == 0 {
-		return storage.BigIntFromInt64(0)
+		return cx.NewBigIntInt64(0)
 	}
 	if n, ok := x.BigInt64(); ok {
 		if width >= 64 {

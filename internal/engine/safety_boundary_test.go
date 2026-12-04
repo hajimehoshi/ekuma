@@ -793,3 +793,121 @@ func TestTemporalSlotConstructors(t *testing.T) {
 		}
 	}
 }
+
+// bigIntConstructorUsers lists non-test functions outside internal/storage that intentionally
+// call unchecked storage BigInt constructors (NewBigInt, NewBigIntFromWords, BigIntFromInt64,
+// SetBigInt64, ArithBigInt64, Value.AccumulateBigInt) instead of ExecutionContext.NewBigInt*.
+// Every new BigInt fast path or construction site must verify MaxBigIntResultBits (including
+// sub-64-bit limits) before being added here.
+var bigIntConstructorUsers = map[string]string{
+	"engine.ExecutionContext.NewBigInt":       "checked wrapper: calls CheckBigIntBits",
+	"engine.ExecutionContext.NewBigIntInt64":  "checked wrapper: calls CheckBigIntBits when below MaxBigInt64Bits",
+	"engine.ExecutionContext.NewBigIntUint64": "checked wrapper: calls CheckBigIntBits",
+	"engine.ExecutionContext.HostBigInt":      "checked wrapper: calls CheckBigIntBits or panics above MaxBigIntBits",
+	"engine.ExecutionContext.makeBigIntInto":  "calls CheckBigIntBits before NewBigIntFromWords or AccumulateBigInt",
+	"engine.ExecutionContext.addSubBigInts":   "calls CheckBigIntBits before NewBigInt",
+	"engine.ExecutionContext.mulBigInts":      "returns 0n or calls CheckBigIntBits before NewBigInt",
+	"engine.ExecutionContext.ToBigInt":        "returns 0n/1n for booleans or StringToBigInt bounded by MaxBigIntBits",
+	"engine.ExecutionContext.addValues":       "guarded by MaxBigIntResultBits >= storage.MaxBigInt64Bits",
+	"engine.ExecutionContext.arith":           "fast path guarded by MaxBigIntResultBits >= storage.MaxBigInt64Bits; slow path checks CheckBigIntBits (div/mod do not grow magnitude)",
+	"engine.ExecutionContext.negate":          "negation preserves magnitude bit length",
+	"engine.ExecutionContext.bitNot":          "fast path guarded by MaxBigIntResultBits >= storage.MaxBigInt64Bits; slow path calls CheckBigIntBits",
+	"engine.ExecutionContext.step":            "fast path guarded by MaxBigIntResultBits >= storage.MaxBigInt64Bits; slow path passes +/-1n to addBigInts",
+	"engine.ExecutionContext.linkFunc":        "links BigInt constant literals bounded during parsing by MaxBigIntBits",
+	"engine.agent.execFast":                   "guarded by ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits",
+	"quiet.BigIntConstructorKernel":           "guarded by q.Realm.MaxBigIntResultBits >= storage.MaxBigInt64Bits",
+}
+
+// TestBigIntConstructorBoundary checks that direct references to unchecked storage BigInt
+// constructors outside internal/storage are confined to an explicit allowlist, so new BigInt
+// fast paths or built-ins cannot silently bypass MaxBigIntResultBits (including sub-64-bit limits).
+func TestBigIntConstructorBoundary(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+	var storagePkg *types.Package
+	for _, p := range prog.engine {
+		if p.path == storagePath {
+			storagePkg = p.pkg
+			break
+		}
+	}
+	if storagePkg == nil {
+		t.Fatal("internal/storage package not found")
+	}
+
+	guarded := map[types.Object]string{}
+	for _, name := range []string{
+		"NewBigInt",
+		"NewBigIntFromWords",
+		"BigIntFromInt64",
+		"SetBigInt64",
+		"ArithBigInt64",
+	} {
+		obj := storagePkg.Scope().Lookup(name)
+		if obj == nil {
+			t.Fatalf("storage.%s not found", name)
+		}
+		guarded[obj] = "storage." + name
+	}
+	valObj := storagePkg.Scope().Lookup("Value")
+	if valObj == nil {
+		t.Fatal("storage.Value not found")
+	}
+	accObj, _, _ := types.LookupFieldOrMethod(valObj.Type(), true, storagePkg, "AccumulateBigInt")
+	if accObj == nil {
+		t.Fatal("storage.Value.AccumulateBigInt not found")
+	}
+	guarded[accObj] = "storage.Value.AccumulateBigInt"
+
+	usedAllow := map[string]bool{}
+	inspect := func(p *checkedPackage, node ast.Node, owner string) {
+		ast.Inspect(node, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			ctor, ok := guarded[used(p.info.Uses[id])]
+			if !ok {
+				return true
+			}
+			if bigIntConstructorUsers[owner] != "" {
+				usedAllow[owner] = true
+			} else {
+				t.Errorf("%v: %s uses unchecked %s; use ExecutionContext.NewBigInt* or guard MaxBigIntResultBits >= storage.MaxBigInt64Bits and allowlist",
+					p.fset.Position(id.Pos()), owner, ctor)
+			}
+			return true
+		})
+	}
+
+	for _, p := range prog.pkgs {
+		if !strings.HasPrefix(p.path, modulePath) || p.path == storagePath {
+			continue
+		}
+		for _, file := range p.files {
+			for _, decl := range file.Decls {
+				switch d := decl.(type) {
+				case *ast.GenDecl:
+					for _, spec := range d.Specs {
+						vs, ok := spec.(*ast.ValueSpec)
+						if !ok {
+							continue
+						}
+						for _, val := range vs.Values {
+							inspect(&p, val, p.pkg.Name()+".init")
+						}
+					}
+				case *ast.FuncDecl:
+					if d.Body == nil {
+						continue
+					}
+					inspect(&p, d.Body, shortOwner(&p, d))
+				}
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(bigIntConstructorUsers)) {
+		if !usedAllow[name] {
+			t.Errorf("%s needs no bigIntConstructorUsers entry", name)
+		}
+	}
+}
