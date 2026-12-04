@@ -202,6 +202,8 @@ func StringReplaceKernel(q Context, this, pattern, replacement storage.Value) (s
 		return storage.Undefined, false
 	}
 	text := this.Str()
+	// Follow ECMA-262 #3009: primitive patterns do not consult @@replace, so String.prototype
+	// and Object.prototype do not need to be checked here.
 	if pattern.IsString() {
 		if pattern.StringByteLength() > maxRegExpKernelBytes || !pattern.IsWellFormed() || !ascii && !wellFormedReplace(this, replacement) {
 			return storage.Undefined, false

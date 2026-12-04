@@ -629,6 +629,7 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 	if !this.IsString() || limArg.IsObject() {
 		sepArg = cx.OwnRegExp(sepArg)
 	}
+	// Follow ECMA-262 #3009: only Objects consult @@split, not non-nullish primitives.
 	if sepArg.IsObject() {
 		if this.IsString() && limArg.IsUndefined() && this.StringByteLength() <= storage.PollInterval {
 			if re := cx.Quiet().UnmodifiedRegExpMatcher(sepArg.Object()); re != nil {
@@ -702,6 +703,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		if !this.IsString() || rep.IsObject() && !rep.IsCallable() {
 			pat = cx.OwnRegExp(pat)
 		}
+		// Follow ECMA-262 #3009: only Objects consult @@replace, not non-nullish primitives.
 		if pat.IsObject() {
 			if all {
 				requireGlobalRegExp(cx, pat.Object(), "replaceAll")
@@ -794,6 +796,8 @@ func stringMatchNative(name string, key storage.WellKnownSymbol) engine.NativeFu
 		if !this.IsString() {
 			pat = cx.OwnRegExp(pat)
 		}
+		// Follow ECMA-262 #3009: only Objects consult @@match, @@matchAll and @@search, not
+		// non-nullish primitives.
 		if pat.IsObject() {
 			if name == "matchAll" {
 				requireGlobalRegExp(cx, pat.Object(), "matchAll")
