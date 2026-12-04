@@ -301,16 +301,16 @@ func (c *PromiseCapability) canSettleDirectly(cx *ExecutionContext) bool {
 	return c.intrinsic && (!cx.trackJobRealms || c.resolvingRealm() == cx.realmPart)
 }
 
-// ResolveCapability calls the [[Resolve]] function of c with v.
-func (cx *ExecutionContext) ResolveCapability(c *PromiseCapability, v storage.Value) {
+// ResolveCapability calls the [[Resolve]] function of c with v and returns its result.
+func (cx *ExecutionContext) ResolveCapability(c *PromiseCapability, v storage.Value) storage.Value {
 	if c.canSettleDirectly(cx) {
 		if !c.alreadyResolved {
 			c.alreadyResolved = true
 			cx.resolvePromise(c.resolvingRealm(), c.promise, v)
 		}
-		return
+		return storage.Undefined
 	}
-	cx.Call(cx.CapabilityResolve(c).O, storage.Undefined, v)
+	return cx.Call(cx.CapabilityResolve(c).O, storage.Undefined, v)
 }
 
 // CallCapabilityResolve calls the [[Resolve]] function of c with v, as [ExecutionContext.ResolveCapability]
@@ -337,16 +337,16 @@ func (q quietJobs) tryCallCapabilityResolve(c *PromiseCapability, v storage.Valu
 	return true
 }
 
-// RejectCapability calls the [[Reject]] function of c with v.
-func (cx *ExecutionContext) RejectCapability(c *PromiseCapability, v storage.Value) {
+// RejectCapability calls the [[Reject]] function of c with v and returns its result.
+func (cx *ExecutionContext) RejectCapability(c *PromiseCapability, v storage.Value) storage.Value {
 	if c.canSettleDirectly(cx) {
 		if !c.alreadyResolved {
 			c.alreadyResolved = true
 			cx.rejectPromise(c.promise, v)
 		}
-		return
+		return storage.Undefined
 	}
-	cx.Call(cx.CapabilityReject(c).O, storage.Undefined, v)
+	return cx.Call(cx.CapabilityReject(c).O, storage.Undefined, v)
 }
 
 // IfAbruptRejectPromise implements IfAbruptRejectPromise for what f does: when f throws,

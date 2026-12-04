@@ -106,13 +106,14 @@ type promiseElement struct {
 }
 
 // resolveWith completes the element with v, and resolves the capability with the array of the
-// collected values when it was the last.
-func (el *promiseElement) resolveWith(cx *engine.ExecutionContext, v storage.Value) {
+// collected values when it was the last, returning the result of that call or undefined.
+func (el *promiseElement) resolveWith(cx *engine.ExecutionContext, v storage.Value) storage.Value {
 	e := el.elements
 	e.values[el.index] = v
 	if e.complete() {
-		cx.ResolveCapability(el.capability, storage.ObjectValue(cx.NewArray(e.take())))
+		return cx.ResolveCapability(el.capability, storage.ObjectValue(cx.NewArray(e.take())))
 	}
+	return storage.Undefined
 }
 
 // promiseAllResolveElement is the code of the Promise.all resolve element functions. Their state
@@ -123,8 +124,7 @@ func promiseAllResolveElement(cx *engine.ExecutionContext, this storage.Value, a
 		return storage.Undefined
 	}
 	el.alreadyCalled = true
-	el.resolveWith(cx, arg(args, 0))
-	return storage.Undefined
+	return el.resolveWith(cx, arg(args, 0))
 }
 
 // promiseAllSettledResolveElement is the code of the Promise.allSettled resolve element functions.
@@ -135,8 +135,7 @@ func promiseAllSettledResolveElement(cx *engine.ExecutionContext, this storage.V
 		return storage.Undefined
 	}
 	el.alreadyCalled = true
-	el.resolveWith(cx, fulfilledResult(cx, arg(args, 0)))
-	return storage.Undefined
+	return el.resolveWith(cx, fulfilledResult(cx, arg(args, 0)))
 }
 
 // promiseAllSettledRejectElement is the code of the Promise.allSettled reject element functions.
@@ -147,8 +146,7 @@ func promiseAllSettledRejectElement(cx *engine.ExecutionContext, this storage.Va
 		return storage.Undefined
 	}
 	el.alreadyCalled = true
-	el.resolveWith(cx, rejectedResult(cx, arg(args, 0)))
-	return storage.Undefined
+	return el.resolveWith(cx, rejectedResult(cx, arg(args, 0)))
 }
 
 // promiseAnyRejectElement is the code of the Promise.any reject element functions. Their state is
@@ -162,7 +160,7 @@ func promiseAnyRejectElement(cx *engine.ExecutionContext, this storage.Value, ar
 	e := el.elements
 	e.values[el.index] = arg(args, 0)
 	if e.complete() {
-		cx.RejectCapability(el.capability, e.aggregateError(cx))
+		return cx.RejectCapability(el.capability, e.aggregateError(cx))
 	}
 	return storage.Undefined
 }
@@ -191,13 +189,15 @@ type keyedPromiseElements struct {
 	keys []storage.PropKey
 }
 
-// resolveIfDone resolves pc with the result object when no element is left unsettled.
-func (e *keyedPromiseElements) resolveIfDone(cx *engine.ExecutionContext, pc *engine.PromiseCapability) {
+// resolveIfDone resolves pc with the result object when no element is left unsettled,
+// returning the result of that call or undefined.
+func (e *keyedPromiseElements) resolveIfDone(cx *engine.ExecutionContext, pc *engine.PromiseCapability) storage.Value {
 	if e.complete() {
 		keys, vals := e.keys, e.take()
 		e.keys = nil
-		cx.ResolveCapability(pc, storage.ObjectValue(createKeyedPromiseCombinatorResultObject(cx, keys, vals)))
+		return cx.ResolveCapability(pc, storage.ObjectValue(createKeyedPromiseCombinatorResultObject(cx, keys, vals)))
 	}
+	return storage.Undefined
 }
 
 // keyedPromiseElement is the state of the functions that settle an element of a keyed promise
@@ -209,10 +209,11 @@ type keyedPromiseElement struct {
 	capability    *engine.PromiseCapability
 }
 
-// resolveWith completes the element with v, and resolves the capability when it was the last.
-func (el *keyedPromiseElement) resolveWith(cx *engine.ExecutionContext, v storage.Value) {
+// resolveWith completes the element with v, and resolves the capability when it was the last,
+// returning the result of that call or undefined.
+func (el *keyedPromiseElement) resolveWith(cx *engine.ExecutionContext, v storage.Value) storage.Value {
 	el.elements.values[el.index] = v
-	el.elements.resolveIfDone(cx, el.capability)
+	return el.elements.resolveIfDone(cx, el.capability)
 }
 
 // promiseAllKeyedResolveElement is the code of the Promise.allKeyed resolve element functions.
@@ -223,8 +224,7 @@ func promiseAllKeyedResolveElement(cx *engine.ExecutionContext, this storage.Val
 		return storage.Undefined
 	}
 	el.alreadyCalled = true
-	el.resolveWith(cx, arg(args, 0))
-	return storage.Undefined
+	return el.resolveWith(cx, arg(args, 0))
 }
 
 // promiseAllSettledKeyedResolveElement is the code of the Promise.allSettledKeyed resolve element
@@ -235,8 +235,7 @@ func promiseAllSettledKeyedResolveElement(cx *engine.ExecutionContext, this stor
 		return storage.Undefined
 	}
 	el.alreadyCalled = true
-	el.resolveWith(cx, fulfilledResult(cx, arg(args, 0)))
-	return storage.Undefined
+	return el.resolveWith(cx, fulfilledResult(cx, arg(args, 0)))
 }
 
 // promiseAllSettledKeyedRejectElement is the code of the Promise.allSettledKeyed reject element
@@ -247,8 +246,7 @@ func promiseAllSettledKeyedRejectElement(cx *engine.ExecutionContext, this stora
 		return storage.Undefined
 	}
 	el.alreadyCalled = true
-	el.resolveWith(cx, rejectedResult(cx, arg(args, 0)))
-	return storage.Undefined
+	return el.resolveWith(cx, rejectedResult(cx, arg(args, 0)))
 }
 
 // createKeyedPromiseCombinatorResultObject implements CreateKeyedPromiseCombinatorResultObject.
