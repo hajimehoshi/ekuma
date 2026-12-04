@@ -526,11 +526,12 @@ func (cx *ExecutionContext) restArray(fr *frame, start int) *storage.Object {
 //
 //go:noinline
 func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storage.Value) (*storage.FuncProto, int, []storage.Value) {
+	code := fp.Code
 	for {
 		if validateExec {
 			ag.checkStep(fp, pc, slices.Clip(regs))
 		}
-		i := &fp.Code[pc]
+		i := &code[pc]
 		pc++
 		switch i.Op {
 		case bytecode.OpLoadK:
@@ -603,7 +604,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			continue
 		case bytecode.OpIncUpval:
 			if p := ag.frames[len(ag.frames)-1].cl.Fn.Upvals[i.A].P; p.O == storage.NumberObject {
-				storage.SetNumber(p, p.N+1)
+				p.N++
 				if i.FuseNext {
 					goto loopStep
 				}
@@ -611,22 +612,22 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpDecUpval:
 			if p := ag.frames[len(ag.frames)-1].cl.Fn.Upvals[i.A].P; p.O == storage.NumberObject {
-				storage.SetNumber(p, p.N-1)
+				p.N--
 				if i.FuseNext {
 					goto loopStep
 				}
 				continue
 			}
 		case bytecode.OpCopyPropToGlobal:
-			g := &fp.Globals[fp.Code[i.C-1].C]
+			g := &fp.Globals[code[i.C-1].C]
 			if h := g.Holder; h == nil || h.Shape() != g.Shape {
 				break
 			}
 			if validateExec {
-				ag.active.checkGlobalHit(fp, int(i.C-1), fp.Keys[fp.Code[i.C-1].B], g, true)
+				ag.active.checkGlobalHit(fp, int(i.C-1), fp.Keys[code[i.C-1].B], g, true)
 			}
 			regs[i.A] = storage.Value{}
-			c := &fp.Caches[fp.Code[pc].C]
+			c := &fp.Caches[code[pc].C]
 			o := regs[i.B].O
 			if o == nil || c.Shape != o.Shape() {
 				continue
@@ -649,7 +650,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				continue
 			}
 			if validateExec {
-				ag.active.checkEntryRead(fp, pc, regs[i.B], o, fp.Keys[fp.Code[pc].C], &c.CacheEntry)
+				ag.active.checkEntryRead(fp, pc, regs[i.B], o, fp.Keys[code[pc].C], &c.CacheEntry)
 			}
 			regs[i.A+1] = v
 			*g.Ref = v
@@ -665,7 +666,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 			regs[i.A] = storage.Value{}
 			// A named read may supply the value of the assignment.
-			if n := &fp.Code[pc]; n.Op == bytecode.OpGetProp {
+			if n := &code[pc]; n.Op == bytecode.OpGetProp {
 				c := &fp.Caches[n.C]
 				if o := regs[n.B].O; o != nil && c.Kind == storage.CacheOwn && c.Shape == o.Shape() {
 					if validateExec {
@@ -695,7 +696,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							goto getPropMiss
 						}
 						if validateExec {
-							cur := &fp.Code[pc-1]
+							cur := &code[pc-1]
 							ag.active.checkEntryRead(fp, pc-1, regs[cur.B], o, fp.Keys[cur.C], e)
 						}
 						regs[a] = *e.Ref
@@ -705,7 +706,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						continue
 					}
 					if validateExec {
-						cur := &fp.Code[pc-1]
+						cur := &code[pc-1]
 						ag.active.checkEntryRead(fp, pc-1, regs[cur.B], o, fp.Keys[cur.C], e)
 					}
 					regs[a] = o.Raw().Slot(int(e.Slot))
@@ -763,14 +764,14 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						w = o.Raw().Slot(int(e.Slot))
 					}
 					if validateExec {
-						cur := &fp.Code[pc-1]
+						cur := &code[pc-1]
 						ag.active.checkEntryRead(fp, pc-1, regs[cur.B], o, fp.Keys[cur.C], e)
 					}
 					regs[a] = w
 					// Consume the next named read of w if its cache supplies a data property.
 					// The next instruction reads a number on its own.
 					if o := w.O; o != nil {
-						n := &fp.Code[pc]
+						n := &code[pc]
 						c := &fp.Caches[n.C]
 						e := &c.CacheEntry
 						if o.Shape() != e.Shape {
@@ -891,7 +892,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 				if e.Kind == storage.CacheOwn {
 					if validateExec {
-						ag.active.checkStoreHit(fp, pc-1, regs[fp.Code[pc-1].A], fp.Keys[keyIdx], o, e.Slot)
+						ag.active.checkStoreHit(fp, pc-1, regs[code[pc-1].A], fp.Keys[keyIdx], o, e.Slot)
 					}
 					o.Raw().SetSlot(int(e.Slot), regs[rhsReg])
 					continue
@@ -1007,7 +1008,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							if !fuse3 {
 								val := nums[j]
 								if fuse {
-									n := &fp.Code[pc]
+									n := &code[pc]
 									if n.Op == bytecode.OpAdd {
 										other := n.B
 										if other == a {
@@ -1041,7 +1042,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								storage.SetNumber(&regs[a], val)
 								continue
 							}
-							n := &fp.Code[pc]
+							n := &code[pc]
 							x := nums[j]
 							var dy float64
 							if n.Op == bytecode.OpAdd {
@@ -1068,60 +1069,29 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							continue
 						}
 					} else if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {
-						if !fuse3 {
-							iv := ints[j]
-							if fuse {
-								n := &fp.Code[pc]
-								switch n.Op {
-								case bytecode.OpBitAndK:
-									if n.A != a {
-										storage.SetNumber(&regs[a], float64(iv))
-									}
-									storage.SetNumber(&regs[n.A], float64(iv&n.C))
-									pc++
-									continue
-								case bytecode.OpShrK:
-									if n.A != a {
-										storage.SetNumber(&regs[a], float64(iv))
-									}
-									storage.SetNumber(&regs[n.A], float64(iv>>(uint32(n.C)&31)))
-									pc++
-									continue
+						iv := ints[j]
+						if !fuse3 && fuse {
+							n := &code[pc]
+							switch n.Op {
+							case bytecode.OpBitAndK:
+								if n.A != a {
+									storage.SetNumber(&regs[a], float64(iv))
 								}
-								storage.SetNumber(&regs[a], float64(iv))
-								goto addLoaded
-							}
-							storage.SetNumber(&regs[a], float64(iv))
-							continue
-						}
-						n := &fp.Code[pc]
-						x := float64(ints[j])
-						var dy float64
-						if n.Op == bytecode.OpAdd {
-							y := regs[n.C]
-							if y.O != storage.NumberObject {
-								storage.SetNumber(&regs[a], x)
+								storage.SetNumber(&regs[n.A], float64(iv&n.C))
+								pc++
+								continue
+							case bytecode.OpShrK:
+								if n.A != a {
+									storage.SetNumber(&regs[a], float64(iv))
+								}
+								storage.SetNumber(&regs[n.A], float64(iv>>(uint32(n.C)&31)))
+								pc++
 								continue
 							}
-							dy = y.N
-						} else if n.Op == bytecode.OpAddK {
-							dy = fp.Consts[n.C].N
-						} else if n.Op == bytecode.OpInc {
-							dy = 1
-						} else {
-							dy = -1
+							storage.SetNumber(&regs[a], float64(iv))
+							goto addLoaded
 						}
-						res := x + dy
-						if iv := int32(res); float64(iv) == res && (iv != 0 || math.Float64bits(res) == 0) {
-							if n.A != a {
-								storage.SetNumber(&regs[a], x)
-							}
-							storage.SetNumber(&regs[n.A], res)
-							o.Raw().SetInt(j, iv)
-							pc += 2
-							continue
-						}
-						storage.SetNumber(&regs[a], x)
+						storage.SetNumber(&regs[a], float64(iv))
 						continue
 					}
 					break
@@ -1206,7 +1176,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								}
 								continue
 							}
-							n := &fp.Code[pc]
+							n := &code[pc]
 							x := nums[j]
 							var dy float64
 							if n.Op == bytecode.OpAdd {
@@ -1233,41 +1203,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							continue
 						}
 					} else if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {
-						if !fuse3 {
-							storage.SetNumber(&regs[a], float64(ints[j]))
-							if fuse {
-								goto addLoaded
-							}
-							continue
+						storage.SetNumber(&regs[a], float64(ints[j]))
+						if !fuse3 && fuse {
+							goto addLoaded
 						}
-						n := &fp.Code[pc]
-						x := float64(ints[j])
-						var dy float64
-						if n.Op == bytecode.OpAdd {
-							y := regs[n.C]
-							if y.O != storage.NumberObject {
-								storage.SetNumber(&regs[a], x)
-								continue
-							}
-							dy = y.N
-						} else if n.Op == bytecode.OpAddK {
-							dy = fp.Consts[n.C].N
-						} else if n.Op == bytecode.OpInc {
-							dy = 1
-						} else {
-							dy = -1
-						}
-						res := x + dy
-						if iv := int32(res); float64(iv) == res && (iv != 0 || math.Float64bits(res) == 0) {
-							if n.A != a {
-								storage.SetNumber(&regs[a], x)
-							}
-							storage.SetNumber(&regs[n.A], res)
-							o.Raw().SetInt(j, iv)
-							pc += 2
-							continue
-						}
-						storage.SetNumber(&regs[a], x)
 						continue
 					}
 					break
@@ -1282,7 +1221,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							continue
 						}
 						if e.O == storage.NumberObject && !o.Raw().ElemsShared() {
-							n := &fp.Code[pc]
+							n := &code[pc]
 							if n.Op == bytecode.OpAdd {
 								if y := regs[n.C]; y.O == storage.NumberObject {
 									res := e.N + y.N
@@ -1290,7 +1229,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										regs[a] = e
 									}
 									storage.SetNumber(&regs[n.A], res)
-									storage.SetNumber(o.Raw().ElemRef(j), res)
+									o.Raw().ElemRef(j).N = res
 									pc += 2
 									continue
 								}
@@ -1308,7 +1247,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									regs[a] = e
 								}
 								storage.SetNumber(&regs[n.A], res)
-								storage.SetNumber(o.Raw().ElemRef(j), res)
+								o.Raw().ElemRef(j).N = res
 								pc += 2
 								continue
 							}
@@ -1317,37 +1256,21 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						continue
 					}
 				}
-				// The same as OpGetIndex for typed arrays.
-				if t, ok := o.Ext.(*storage.TypedArray); ok && t.Type < element.BigInt64 && t.Type != element.Float16 && !t.Tracking && uint(j) < uint(t.FixedLength) {
+				// The same as OpGetIndex for Int32/Uint32/Float64 typed arrays.
+				if t, ok := o.Ext.(*storage.TypedArray); ok && (t.Type == element.Int32 || t.Type == element.Float64 || t.Type == element.Uint32) && !t.Tracking && uint(j) < uint(t.FixedLength) {
 					if r, s := &regs[a], t.Type.Size(); t.Offset+t.FixedLength*s <= len(t.Data.Data) {
 						b := t.Data.Data[t.Offset+j*s:]
 						var x float64
 						if t.Type == element.Int32 {
 							_ = b[3]
 							x = float64(int32(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24))
+						} else if t.Type == element.Float64 {
+							_ = b[7]
+							x = math.Float64frombits(uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 |
+								uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56)
 						} else {
-							switch t.Type {
-							case element.Float64:
-								_ = b[7]
-								x = math.Float64frombits(uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 |
-									uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56)
-							case element.Uint32:
-								_ = b[3]
-								x = float64(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24)
-							case element.Int8:
-								x = float64(int8(b[0]))
-							case element.Uint8, element.Uint8Clamped:
-								x = float64(b[0])
-							case element.Int16:
-								_ = b[1]
-								x = float64(int16(uint16(b[0]) | uint16(b[1])<<8))
-							case element.Uint16:
-								_ = b[1]
-								x = float64(uint16(b[0]) | uint16(b[1])<<8)
-							default:
-								_ = b[3]
-								x = float64(math.Float32frombits(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24))
-							}
+							_ = b[3]
+							x = float64(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24)
 						}
 						storage.SetNumber(r, x)
 						if fuse {
@@ -1514,12 +1437,18 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpAdd:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				storage.SetNumber(&regs[i.A], x.N+y.N)
+			a, b := i.A, i.B
+			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
+				res := x.N + y.N
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				continue
 			} else if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
 				if result, ok := storage.Add64(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))); ok {
-					storage.SetBigInt64(&regs[i.A], result)
+					storage.SetBigInt64(&regs[a], result)
 					continue
 				}
 			}
@@ -1599,8 +1528,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										p[6] = byte(data >> 48)
 										p[7] = byte(data >> 56)
 									} else {
-										for k := range n {
-											dst[old+k] = byte(data)
+										p := dst[old : old+n]
+										for k := range p {
+											p[k] = byte(data)
 											data >>= 8
 										}
 									}
@@ -1609,14 +1539,14 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								}
 							} else if bo.Flags()&(storage.ObjASCIIKnown|storage.ObjASCII|storage.ObjReversed) == storage.ObjASCIIKnown|storage.ObjASCII && n <= 16 {
 								ys := bo.Text()
-								dst := sb.Extend(old + n)
+								p := sb.Extend(old + n)[old : old+n]
 								if isPrepend {
-									for k := range n {
-										dst[old+k] = ys[n-1-k]
+									for k := range p {
+										p[k] = ys[n-1-k]
 									}
 								} else {
-									for k := range n {
-										dst[old+k] = ys[k]
+									for k := range p {
+										p[k] = ys[k]
 									}
 								}
 								ao.Raw().SetBufText(sb)
@@ -1658,30 +1588,40 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 			continue
 		case bytecode.OpSub:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				storage.SetNumber(&regs[i.A], x.N-y.N)
+			a, b := i.A, i.B
+			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
+				res := x.N - y.N
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				continue
 			} else if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
 				if result, ok := storage.Sub64(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))); ok {
-					storage.SetBigInt64(&regs[i.A], result)
+					storage.SetBigInt64(&regs[a], result)
 					continue
 				}
 			}
 		case bytecode.OpMul, bytecode.OpMulAdd:
-			op, a, fuse, fuse3 := i.Op, i.A, i.FuseNext, i.FuseCompound
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
+			op, a, b, fuse, fuse3 := i.Op, i.A, i.B, i.FuseNext, i.FuseCompound
+			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
 				prod := float64(x.N * y.N)
 				if op == bytecode.OpMulAdd {
-					next := &fp.Code[pc]
+					next := &code[pc]
 					addend := next.C
 					if addend == a {
 						addend = next.B
 					}
-					if z := regs[addend]; z.O == storage.NumberObject {
+					if z := &regs[addend]; z.O == storage.NumberObject {
 						sum := prod + z.N
-						storage.SetNumber(&regs[next.A], sum)
+						if next.A == addend {
+							z.N = sum
+						} else {
+							storage.SetNumber(&regs[next.A], sum)
+						}
 						if fuse3 {
-							n2 := &fp.Code[pc+1]
+							n2 := &code[pc+1]
 							if ao, ak := regs[n2.A].O, regs[n2.B]; ao != nil && ak.O == storage.NumberObject {
 								if j := int(ak.N); float64(j) == ak.N && ao.Pinned&storage.PackedNums != 0 {
 									if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
@@ -1699,9 +1639,13 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						continue
 					}
 				}
-				storage.SetNumber(&regs[a], prod)
+				if a == b {
+					x.N = prod
+				} else {
+					storage.SetNumber(&regs[a], prod)
+				}
 				if fuse {
-					n := &fp.Code[pc]
+					n := &code[pc]
 					if n.Op == bytecode.OpSetIndex || n.Op == bytecode.OpSetIndexStrict {
 						if ao, ak := regs[n.A].O, regs[n.B]; ao != nil && ak.O == storage.NumberObject {
 							if j := int(ak.N); float64(j) == ak.N && ao.Pinned&storage.PackedNums != 0 {
@@ -1727,7 +1671,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				hi -= uint64(xa>>63)&uint64(xb) + uint64(xb>>63)&uint64(xa)
 				if product := int64(lo); hi == uint64(product>>63) {
 					if op == bytecode.OpMulAdd {
-						next := &fp.Code[pc]
+						next := &code[pc]
 						addend := next.C
 						if addend == a {
 							addend = next.B
@@ -1745,92 +1689,169 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpDiv:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				storage.SetNumber(&regs[i.A], x.N/y.N)
+			a, b := i.A, i.B
+			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
+				res := x.N / y.N
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				continue
 			}
 		case bytecode.OpMod:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
+			a, b := i.A, i.B
+			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
 				if xi, yi := int32(x.N), int32(y.N); (xi > 0 || math.Float64bits(x.N) == 0) && yi > 0 && float64(xi) == x.N && float64(yi) == y.N {
-					storage.SetNumber(&regs[i.A], float64(xi%yi))
+					res := float64(xi % yi)
+					if a == b {
+						x.N = res
+					} else {
+						storage.SetNumber(&regs[a], res)
+					}
 					continue
 				}
 			}
 		case bytecode.OpBitAnd:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
-				storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))&int32(int64(y.N))))
+			a, b := i.A, i.B
+			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
+				res := float64(int32(int64(x.N)) & int32(int64(y.N)))
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				continue
 			}
 		case bytecode.OpBitOr:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
-				storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))|int32(int64(y.N))))
+			a, b := i.A, i.B
+			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
+				res := float64(int32(int64(x.N)) | int32(int64(y.N)))
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				continue
 			}
 		case bytecode.OpBitXor:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
-				storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))^int32(int64(y.N))))
+			a, b := i.A, i.B
+			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
+				res := float64(int32(int64(x.N)) ^ int32(int64(y.N)))
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				continue
 			}
 		case bytecode.OpShl:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
-				storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))<<(uint32(int64(y.N))&31)))
+			a, b := i.A, i.B
+			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
+				res := float64(int32(int64(x.N)) << (uint32(int64(y.N)) & 31))
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				continue
 			}
 		case bytecode.OpShr:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
-				storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))>>(uint32(int64(y.N))&31)))
+			a, b := i.A, i.B
+			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
+				res := float64(int32(int64(x.N)) >> (uint32(int64(y.N)) & 31))
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				continue
 			}
 		case bytecode.OpUShr:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
-				storage.SetNumber(&regs[i.A], float64(uint32(int64(x.N))>>(uint32(int64(y.N))&31)))
+			a, b := i.A, i.B
+			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
+				res := float64(uint32(int64(x.N)) >> (uint32(int64(y.N)) & 31))
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				continue
 			}
 		case bytecode.OpAddK:
-			if x := regs[i.B]; x.O == storage.NumberObject {
-				storage.SetNumber(&regs[i.A], x.N+fp.Consts[i.C].N)
+			a, b := i.A, i.B
+			if x := &regs[b]; x.O == storage.NumberObject {
+				res := x.N + fp.Consts[i.C].N
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				if i.FuseNext {
 					goto loopStep
 				}
 				continue
 			}
 		case bytecode.OpSubK:
-			if x := regs[i.B]; x.O == storage.NumberObject {
-				storage.SetNumber(&regs[i.A], x.N-fp.Consts[i.C].N)
+			a, b := i.A, i.B
+			if x := &regs[b]; x.O == storage.NumberObject {
+				res := x.N - fp.Consts[i.C].N
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				if i.FuseNext {
 					goto loopStep
 				}
 				continue
 			}
 		case bytecode.OpMulK:
-			if x := regs[i.B]; x.O == storage.NumberObject {
-				storage.SetNumber(&regs[i.A], float64(x.N*fp.Consts[i.C].N))
+			a, b := i.A, i.B
+			if x := &regs[b]; x.O == storage.NumberObject {
+				res := float64(x.N * fp.Consts[i.C].N)
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				if i.FuseNext {
 					goto addLoaded
 				}
 				continue
 			}
 		case bytecode.OpDivK:
-			if x := regs[i.B]; x.O == storage.NumberObject {
-				storage.SetNumber(&regs[i.A], x.N/fp.Consts[i.C].N)
+			a, b := i.A, i.B
+			if x := &regs[b]; x.O == storage.NumberObject {
+				res := x.N / fp.Consts[i.C].N
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				continue
 			}
 		case bytecode.OpModK:
-			if x, y := regs[i.B], fp.Consts[i.C]; x.O == storage.NumberObject {
+			a, b := i.A, i.B
+			if x, y := &regs[b], fp.Consts[i.C]; x.O == storage.NumberObject {
 				if xi, yi := int32(x.N), int32(y.N); (xi > 0 || math.Float64bits(x.N) == 0) && yi > 0 && float64(xi) == x.N && float64(yi) == y.N {
-					storage.SetNumber(&regs[i.A], float64(xi%yi))
+					res := float64(xi % yi)
+					if a == b {
+						x.N = res
+					} else {
+						storage.SetNumber(&regs[a], res)
+					}
 					continue
 				}
 			}
 		case bytecode.OpBitAndK:
-			a, mask, fuse := i.A, i.C, i.FuseNext
-			if x := regs[i.B]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
+			a, b, mask, fuse := i.A, i.B, i.C, i.FuseNext
+			if x := &regs[b]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
 				v := int32(int64(x.N)) & mask
 				if fuse {
-					n := &fp.Code[pc]
+					n := &code[pc]
 					nOp, nA, nB, nC := n.Op, n.A, n.B, n.C
-					switch nOp {
-					case bytecode.OpShlK:
+					if nOp == bytecode.OpShlK {
 						if nA != a {
 							storage.SetNumber(&regs[a], float64(v))
 						}
@@ -1840,8 +1861,13 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							goto addLoaded
 						}
 						continue
-					case bytecode.OpSetIndex, bytecode.OpSetIndexStrict:
+					}
+					if a == b {
+						x.N = float64(v)
+					} else {
 						storage.SetNumber(&regs[a], float64(v))
+					}
+					if nOp == bytecode.OpSetIndex || nOp == bytecode.OpSetIndexStrict {
 						if ao, ak := regs[nA].O, regs[nB]; ao != nil && ak.O == storage.NumberObject {
 							if j := int(ak.N); float64(j) == ak.N {
 								if ao.Pinned&storage.PackedMask != 0 {
@@ -1864,58 +1890,74 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							}
 						}
 						continue
-					default:
-						storage.SetNumber(&regs[a], float64(v))
-						goto addLoaded
 					}
+					goto addLoaded
 				}
-				storage.SetNumber(&regs[a], float64(v))
+				if a == b {
+					x.N = float64(v)
+				} else {
+					storage.SetNumber(&regs[a], float64(v))
+				}
 				continue
 			}
 		case bytecode.OpBitOrK:
-			x := regs[i.B]
-			if x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-				storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))|i.C))
+			a, b := i.A, i.B
+			if x := &regs[b]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
+				res := float64(int32(int64(x.N)) | i.C)
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				continue
 			}
-			if x.O != nil && x.O.Kind == storage.KindString {
-				if n := len(x.O.Text()); n > 0 && n <= shortstrings.MaxBytes {
-					s := uint(n * 8)
-					padded := (math.Float64bits(x.N) << (64 - s)) | (0x3030303030303030 >> s)
-					v := padded - 0x3030303030303030
-					if ((padded+0x4646464646464646)|v)&0x8080808080808080 == 0 {
-						v = (v*10 + (v >> 8)) & 0x00FF00FF00FF00FF
-						v = (v*100 + (v >> 16)) & 0x0000FFFF0000FFFF
-						u := uint32(v)*10000 + uint32(v>>32)
-						storage.SetNumber(&regs[i.A], float64(int32(u)|i.C))
-						continue
-					}
-				}
-			}
 		case bytecode.OpShlK:
-			if x := regs[i.B]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-				storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))<<(uint32(i.C)&31)))
+			a, b := i.A, i.B
+			if x := &regs[b]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
+				res := float64(int32(int64(x.N)) << (uint32(i.C) & 31))
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				if i.FuseNext {
 					goto addLoaded
 				}
 				continue
 			}
 		case bytecode.OpShrK:
-			if x := regs[i.B]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-				storage.SetNumber(&regs[i.A], float64(int32(int64(x.N))>>(uint32(i.C)&31)))
+			a, b := i.A, i.B
+			if x := &regs[b]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
+				res := float64(int32(int64(x.N)) >> (uint32(i.C) & 31))
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				if i.FuseNext {
 					goto addLoaded
 				}
 				continue
 			}
 		case bytecode.OpUShrK:
-			if x := regs[i.B]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-				storage.SetNumber(&regs[i.A], float64(uint32(int64(x.N))>>(uint32(i.C)&31)))
+			a, b := i.A, i.B
+			if x := &regs[b]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
+				res := float64(uint32(int64(x.N)) >> (uint32(i.C) & 31))
+				if a == b {
+					x.N = res
+				} else {
+					storage.SetNumber(&regs[a], res)
+				}
 				continue
 			}
 		case bytecode.OpNeg:
-			if x := regs[i.B]; x.O == storage.NumberObject {
-				storage.SetNumber(&regs[i.A], -x.N)
+			a, b := i.A, i.B
+			if x := &regs[b]; x.O == storage.NumberObject {
+				if a == b {
+					x.N = -x.N
+				} else {
+					storage.SetNumber(&regs[a], -x.N)
+				}
 				continue
 			}
 		case bytecode.OpPlus:
@@ -1934,7 +1976,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 				if fuse {
 					// The comparison can use the value just written to its left operand.
-					n := &fp.Code[pc]
+					n := &code[pc]
 					if n.Op == bytecode.OpLoopLt && n.B == a {
 						if y := regs[n.C]; y.O == storage.NumberObject {
 							if validateExec {
@@ -1994,8 +2036,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					goto loopStep
 				}
 				if fuse3 && !ag.InterruptFlag.Load() {
-					n := &fp.Code[pc]
-					n2 := &fp.Code[pc+1]
+					n := &code[pc]
+					n2 := &code[pc+1]
 					if y := *ag.frames[len(ag.frames)-1].cl.Fn.Upvals[n.B].P; y.O == storage.NumberObject {
 						storage.SetNumber(&regs[n.A], y.N)
 						var taken bool
@@ -2026,7 +2068,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				if !fuse {
 					continue
 				}
-				n := &fp.Code[pc]
+				n := &code[pc]
 				if n.B == a {
 					switch n.Op {
 					case bytecode.OpLoopGeK:
@@ -2070,20 +2112,23 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				goto loopStep
 			}
 		case bytecode.OpPostInc:
-			if x := &regs[i.B]; x.O == storage.NumberObject {
+			a, b := i.A, i.B
+			if x := &regs[b]; x.O == storage.NumberObject {
 				k := x.N
-				storage.SetNumber(&regs[i.A], k)
+				if a != b {
+					storage.SetNumber(&regs[a], k)
+				}
 				x.N = k + 1
 				if i.FuseCompound {
 					if j := int(k); float64(j) == k {
-						n := &fp.Code[pc]
+						n := &code[pc]
 						if bv := regs[n.B]; bv.O == storage.NumberObject && numconv.InInt64Range(bv.N) {
 							v := int32(int64(bv.N)) & n.C
 							if validateExec {
 								ag.checkStep(fp, pc, slices.Clip(regs))
 							}
 							storage.SetNumber(&regs[n.A], float64(v))
-							n2 := &fp.Code[pc+1]
+							n2 := &code[pc+1]
 							if ao := regs[n2.A].O; ao != nil {
 								if ao.Pinned&storage.PackedMask != 0 {
 									if ao.Pinned&storage.PackedNums != 0 {
@@ -2123,16 +2168,19 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				continue
 			}
 		case bytecode.OpPostDec:
-			if x := &regs[i.B]; x.O == storage.NumberObject {
+			a, b := i.A, i.B
+			if x := &regs[b]; x.O == storage.NumberObject {
 				k := x.N
-				storage.SetNumber(&regs[i.A], k)
+				if a != b {
+					storage.SetNumber(&regs[a], k)
+				}
 				x.N = k - 1
 				if !i.FuseNext {
 					continue
 				}
 				// The comparison uses the old value when the result has its own register.
-				n := &fp.Code[pc]
-				if n.Op == bytecode.OpLoopGtK && n.B == i.A && i.A != i.B {
+				n := &code[pc]
+				if n.Op == bytecode.OpLoopGtK && n.B == a && a != b {
 					if validateExec {
 						ag.checkStep(fp, pc, slices.Clip(regs))
 					}
@@ -2158,25 +2206,26 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 				// The next instruction is an OpGetIndex with the key k. It runs here only when it
 				// reads an element, as in its own fast path, and runs on its own otherwise.
-				n := &fp.Code[pc]
+				n := &code[pc]
 				if o := regs[n.B].O; o != nil {
 					if j := int(k); float64(j) == k {
 						if o.Pinned&storage.PackedNums != 0 {
 							if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
 								val := nums[j]
 								if fuse3 {
-									n2 := &fp.Code[pc+1]
+									n2 := &code[pc+1]
 									other := n2.B
 									if other == n.A {
 										other = n2.C
 									}
-									if y := regs[other]; y.O == storage.NumberObject {
+									if y := &regs[other]; y.O == storage.NumberObject {
 										if n2.A != n.A {
 											storage.SetNumber(&regs[n.A], val)
 										}
 										acc := y.N + val
 										accReg := n2.A
 										if unroll {
+											// Slice from fp.Code rather than code so code.cap need not stay live across the dispatch loop.
 											c := fp.Code[pc+2 : pc+8]
 											x1, x2 := &regs[c[0].B], &regs[c[3].B]
 											if x1.O == storage.NumberObject && x2.O == storage.NumberObject {
@@ -2190,15 +2239,27 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 													storage.SetNumber(&regs[c[1].A], v1)
 													storage.SetNumber(&regs[c[4].A], v2)
 													if ma2A := c[5].A; ma2A != accReg {
-														storage.SetNumber(&regs[accReg], acc1)
+														if accReg == other {
+															y.N = acc1
+														} else {
+															storage.SetNumber(&regs[accReg], acc1)
+														}
+														storage.SetNumber(&regs[ma2A], acc1+v2)
+													} else if accReg == other {
+														y.N = acc1 + v2
+													} else {
+														storage.SetNumber(&regs[ma2A], acc1+v2)
 													}
-													storage.SetNumber(&regs[c[5].A], acc1+v2)
 													pc += 8
 													continue
 												}
 											}
 										}
-										storage.SetNumber(&regs[accReg], acc)
+										if accReg == other {
+											y.N = acc
+										} else {
+											storage.SetNumber(&regs[accReg], acc)
+										}
 										pc += 2
 										continue
 									}
@@ -2225,19 +2286,21 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// Only an integer key can read an element, and a counter that is not one takes the
 			// switch below. The test comes before the stores: a write barrier does not keep
 			// floating-point registers, so no float may be needed after the second store.
-			fuse3 := i.FuseCompound
-			if x := &regs[i.B]; x.O == storage.NumberObject {
+			a, b, fuse3 := i.A, i.B, i.FuseCompound
+			if x := &regs[b]; x.O == storage.NumberObject {
 				if k, j := x.N, int(x.N); float64(j) == k {
-					storage.SetNumber(&regs[i.A], k)
+					if a != b {
+						storage.SetNumber(&regs[a], k)
+					}
 					x.N = k + 1
 					// As in OpIncGetIndex.
-					n := &fp.Code[pc]
+					n := &code[pc]
 					if o := regs[n.B].O; o != nil {
 						if o.Pinned&storage.PackedNums != 0 {
 							if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
 								val := nums[j]
 								if fuse3 && numconv.InInt64Range(val) {
-									n2 := &fp.Code[pc+1]
+									n2 := &code[pc+1]
 									if n2.A != n.A {
 										storage.SetNumber(&regs[n.A], val)
 									}
@@ -2255,27 +2318,13 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							}
 						} else if o.Pinned&storage.PackedInts != 0 {
 							if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {
-								iv := ints[j]
-								if fuse3 {
-									n2 := &fp.Code[pc+1]
-									if n2.A != n.A {
-										storage.SetNumber(&regs[n.A], float64(iv))
-									}
-									if n2.Op == bytecode.OpShrK {
-										storage.SetNumber(&regs[n2.A], float64(iv>>(uint32(n2.C)&31)))
-									} else {
-										storage.SetNumber(&regs[n2.A], float64(iv&n2.C))
-									}
-									pc += 2
-									continue
-								}
-								storage.SetNumber(&regs[n.A], float64(iv))
+								storage.SetNumber(&regs[n.A], float64(ints[j]))
 								pc++
 							}
 						} else if uint(j) < uint(o.Raw().ElemCount()) {
 							if e := o.Raw().Elem(j); e.O != storage.HoleObject {
 								if fuse3 && e.O == storage.NumberObject && numconv.InInt64Range(e.N) {
-									n2 := &fp.Code[pc+1]
+									n2 := &code[pc+1]
 									if n2.A != n.A {
 										regs[n.A] = e
 									}
@@ -2555,7 +2604,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// @@hasInstance of %Function.prototype%: OrdinaryHasInstance walks the prototype
 			// chain of b, unless a proxy is on it.
 			if co := regs[i.C].O; co != nil && !ag.InterruptFlag.Load() {
-				c := &fp.Caches[fp.Code[pc].A]
+				c := &fp.Caches[code[pc].A]
 				if co.Shape() == c.Shape && c.Kind == storage.CacheOwn && c.Epoch == ag.ProtoEpoch && co.Class == storage.ClassFunction && co.Fn != nil && co.Fn.Bound == nil {
 					if p := co.Raw().Slot(int(c.Slot)).O; p != nil && p.Kind >= storage.KindFirstObject {
 						r, known := false, true
@@ -2585,7 +2634,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							regs[i.A] = storage.Bool(r)
 							pc++
 							if i.FuseCompound {
-								n := &fp.Code[pc]
+								n := &code[pc]
 								if r == (n.Op == bytecode.OpJumpIf) {
 									pc = int(n.A)
 								} else {
@@ -2699,7 +2748,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				if validateExec {
 					ag.active.checkEntryRead(fp, pc-1, v, o, fp.Keys[cArg], e)
 				}
-				n := &fp.Code[pc]
+				n := &code[pc]
 				regs[a] = m
 				if n.Op != bytecode.OpCall || n.B != a {
 					continue
@@ -2738,168 +2787,184 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								}
 								continue
 							}
-							switch lk {
-							case storage.LeafStepUpval:
-								if p := f.Fn.Upvals[c.LeafIndex].P; p.O == storage.NumberObject {
-									storage.SetNumber(p, p.N+c.LeafStep)
-									regs[a] = storage.Undefined
-									continue
-								}
-							case storage.LeafBinaryNum:
-								if int(c.LeafIndex) < argc && int(c.LeafIndex2) < argc {
-									if x, y := regs[first+int(c.LeafIndex)], regs[first+int(c.LeafIndex2)]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-										var res float64
-										switch c.LeafOp {
-										case bytecode.OpAdd:
-											res = x.N + y.N
-										case bytecode.OpSub:
-											res = x.N - y.N
-										default:
-											res = x.N * y.N
-										}
-										storage.SetNumber(&regs[a], res)
-										if fuse {
-											goto addLoaded
-										}
+							if lk < storage.LeafThisPropLength {
+								switch lk {
+								case storage.LeafStepUpval:
+									if p := f.Fn.Upvals[c.LeafIndex].P; p.O == storage.NumberObject {
+										p.N += c.LeafStep
+										regs[a] = storage.Undefined
 										continue
 									}
-								}
-							case storage.LeafParamProp:
-								if int(c.LeafIndex) < argc {
-									if po := regs[first+int(c.LeafIndex)].O; po != nil && po.Kind >= storage.KindFirstObject {
-										if e := c.LeafCache.Entry(po.Shape()); e != nil {
-											if e.Kind == storage.CacheOwn {
-												v := po.Raw().Slot(int(e.Slot))
-												regs[a] = v
-												if fuse && v.O == storage.NumberObject {
-													goto addLoaded
+								case storage.LeafBinaryNum:
+									if int(c.LeafIndex) < argc && int(c.LeafIndex2) < argc {
+										if x, y := regs[first+int(c.LeafIndex)], regs[first+int(c.LeafIndex2)]; x.O == storage.NumberObject && y.O == storage.NumberObject {
+											var res float64
+											switch c.LeafOp {
+											case bytecode.OpAdd:
+												res = x.N + y.N
+											case bytecode.OpSub:
+												res = x.N - y.N
+											default:
+												res = x.N * y.N
+											}
+											storage.SetNumber(&regs[a], res)
+											if fuse {
+												goto addLoaded
+											}
+											continue
+										}
+									}
+								case storage.LeafParamProp:
+									if int(c.LeafIndex) < argc {
+										if po := regs[first+int(c.LeafIndex)].O; po != nil && po.Kind >= storage.KindFirstObject {
+											if e := c.LeafCache.Entry(po.Shape()); e != nil {
+												if e.Kind == storage.CacheOwn {
+													v := po.Raw().Slot(int(e.Slot))
+													regs[a] = v
+													if fuse && v.O == storage.NumberObject {
+														goto addLoaded
+													}
+													continue
+												} else if e.Kind == storage.CacheProto && e.Epoch == ag.ProtoEpoch {
+													v := *e.Ref
+													regs[a] = v
+													if fuse && v.O == storage.NumberObject {
+														goto addLoaded
+													}
+													continue
 												}
-												continue
-											} else if e.Kind == storage.CacheProto && e.Epoch == ag.ProtoEpoch {
-												v := *e.Ref
-												regs[a] = v
-												if fuse && v.O == storage.NumberObject {
-													goto addLoaded
-												}
-												continue
 											}
 										}
 									}
 								}
-							case storage.LeafThisPropLength:
+							} else if lk != storage.LeafCompareParamProp {
 								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
 									if to := regs[first-1].O; to != nil && to.Kind >= storage.KindFirstObject {
-										if e := c.LeafCache.Entry(to.Shape()); e != nil && e.Kind == storage.CacheOwn {
-											if ao := to.Raw().Slot(int(e.Slot)).O; ao != nil && ao.Kind == storage.KindArray {
-												storage.SetNumber(&regs[a], float64(ao.Length()))
-												if fuse {
-													goto addLoaded
+										switch lk {
+										case storage.LeafThisPropLength:
+											if e := c.LeafCache.Entry(to.Shape()); e != nil && e.Kind == storage.CacheOwn {
+												if ao := to.Raw().Slot(int(e.Slot)).O; ao != nil && ao.Kind == storage.KindArray {
+													storage.SetNumber(&regs[a], float64(ao.Length()))
+													if fuse {
+														goto addLoaded
+													}
+													continue
 												}
-												continue
 											}
-										}
-									}
-								}
-							case storage.LeafThisPropIndex:
-								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) && int(c.LeafIndex) < argc {
-									if to := regs[first-1].O; to != nil && to.Kind >= storage.KindFirstObject {
-										if e := c.LeafCache.Entry(to.Shape()); e != nil && e.Kind == storage.CacheOwn {
-											if ao := to.Raw().Slot(int(e.Slot)).O; ao != nil && ao.Kind == storage.KindArray {
-												if kv := regs[first+int(c.LeafIndex)]; kv.O == storage.NumberObject {
-													j := int(kv.N)
-													if float64(j) == kv.N {
-														if ao.Pinned&storage.PackedMask != 0 {
-															if ao.Pinned&storage.PackedNums != 0 {
-																if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
-																	storage.SetNumber(&regs[a], nums[j])
-																	if fuse {
+										case storage.LeafThisPropIndex:
+											if int(c.LeafIndex) < argc {
+												if e := c.LeafCache.Entry(to.Shape()); e != nil && e.Kind == storage.CacheOwn {
+													if ao := to.Raw().Slot(int(e.Slot)).O; ao != nil && ao.Kind == storage.KindArray && ao.Pinned&storage.PackedMask == 0 {
+														if kv := regs[first+int(c.LeafIndex)]; kv.O == storage.NumberObject {
+															if j := int(kv.N); float64(j) == kv.N && uint(j) < uint(ao.Raw().ElemCount()) {
+																if ev := ao.Raw().Elem(j); ev.O != storage.HoleObject {
+																	regs[a] = ev
+																	if fuse && ev.O == storage.NumberObject {
 																		goto addLoaded
 																	}
 																	continue
 																}
-															} else if ints := ao.Raw().Ints(); uint(j) < uint(len(ints)) {
-																storage.SetNumber(&regs[a], float64(ints[j]))
-																if fuse {
-																	goto addLoaded
-																}
-																continue
 															}
-														} else if uint(j) < uint(ao.Raw().ElemCount()) {
-															if ev := ao.Raw().Elem(j); ev.O != storage.HoleObject {
-																regs[a] = ev
-																if fuse && ev.O == storage.NumberObject {
-																	goto addLoaded
+														}
+													}
+												}
+											}
+										case storage.LeafThisPropSetGlobal:
+											gc := c.LeafGlobal
+											if h := gc.Holder; h != nil && h.Shape() == gc.Shape {
+												if e := c.LeafCache.Entry(to.Shape()); e != nil && e.Kind == storage.CacheOwn {
+													to.Raw().SetSlot(int(e.Slot), *gc.Ref)
+													regs[a] = storage.Undefined
+													continue
+												}
+											}
+										case storage.LeafThisPropBitGlobal:
+											s := to.Shape()
+											if e := c.LeafCache.Entry(s); e != nil && e.Kind == storage.CacheOwn {
+												if x := to.Raw().Slot(int(e.Slot)); x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
+													if gc := c.LeafGlobal; gc.Holder != nil && gc.Holder.Shape() == gc.Shape {
+														if y := *gc.Ref; y.O == storage.NumberObject && numconv.InInt64Range(y.N) {
+															if e2 := c.LeafCache2.Entry(s); e2 != nil && e2.Kind == storage.CacheOwn {
+																xi, yi := int32(int64(x.N)), int32(int64(y.N))
+																var res int32
+																switch c.LeafOp {
+																case bytecode.OpBitAnd:
+																	res = xi & yi
+																case bytecode.OpBitOr:
+																	res = xi | yi
+																default:
+																	res = xi ^ yi
 																}
+																ref := to.Raw().SlotRef(int(e2.Slot))
+																if e2.Slot == e.Slot {
+																	ref.N = float64(res)
+																} else {
+																	storage.SetNumber(ref, float64(res))
+																}
+																regs[a] = storage.Undefined
 																continue
 															}
 														}
 													}
 												}
 											}
-										}
-									}
-								}
-							case storage.LeafCompareParamProp:
-								if int(c.LeafIndex) < argc && int(c.LeafIndex2) < argc {
-									o1, o2 := regs[first+int(c.LeafIndex)].O, regs[first+int(c.LeafIndex2)].O
-									if o1 != nil && o1.Kind >= storage.KindFirstObject && o2 != nil && o2.Kind >= storage.KindFirstObject {
-										e1, e2 := c.LeafCache.Entry(o1.Shape()), c.LeafCache2.Entry(o2.Shape())
-										if e1 != nil && e1.Kind == storage.CacheOwn && e2 != nil && e2.Kind == storage.CacheOwn {
-											v1, v2 := o1.Raw().Slot(int(e1.Slot)), o2.Raw().Slot(int(e2.Slot))
-											if v1.O == storage.NumberObject && v2.O == storage.NumberObject {
-												var cond bool
-												switch c.LeafOp {
-												case bytecode.OpLt:
-													cond = v1.N < v2.N
-												case bytecode.OpGt:
-													cond = v1.N > v2.N
-												case bytecode.OpLe:
-													cond = v1.N <= v2.N
-												default:
-													cond = v1.N >= v2.N
-												}
-												regs[a] = storage.Bool(cond)
-												continue
-											}
-										}
-									}
-								}
-							case storage.LeafThisPropSetGlobal:
-								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
-									if to := regs[first-1].O; to != nil && to.Kind >= storage.KindFirstObject {
-										gc := c.LeafGlobal
-										if h := gc.Holder; h != nil && h.Shape() == gc.Shape {
+										case storage.LeafThisPropSetConst:
 											if e := c.LeafCache.Entry(to.Shape()); e != nil && e.Kind == storage.CacheOwn {
-												to.Raw().SetSlot(int(e.Slot), *gc.Ref)
+												to.Raw().SetSlot(int(e.Slot), c.LeafValue)
 												regs[a] = storage.Undefined
 												continue
 											}
-										}
-									}
-								}
-							case storage.LeafThisPropBitGlobal:
-								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
-									if to := regs[first-1].O; to != nil && to.Kind >= storage.KindFirstObject {
-										gc := c.LeafGlobal
-										if h := gc.Holder; h != nil && h.Shape() == gc.Shape {
-											if y := *gc.Ref; y.O == storage.NumberObject && numconv.InInt64Range(y.N) {
-												s := to.Shape()
-												if e := c.LeafCache.Entry(s); e != nil && e.Kind == storage.CacheOwn {
-													if e2 := c.LeafCache2.Entry(s); e2 != nil && e2.Kind == storage.CacheOwn {
-														if x := to.Raw().Slot(int(e.Slot)); x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-															xi, yi := int32(int64(x.N)), int32(int64(y.N))
-															var res int32
-															switch c.LeafOp {
-															case bytecode.OpBitAnd:
-																res = xi & yi
-															case bytecode.OpBitOr:
-																res = xi | yi
-															default:
-																res = xi ^ yi
+										case storage.LeafThisPropBitOrEqGlobal:
+											if e := c.LeafCache.Entry(to.Shape()); e != nil && e.Kind == storage.CacheOwn {
+												if x := to.Raw().Slot(int(e.Slot)); x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
+													if gc1 := c.LeafGlobal; gc1.Holder != nil && gc1.Holder.Shape() == gc1.Shape {
+														if y1 := *gc1.Ref; y1.O == storage.NumberObject && numconv.InInt64Range(y1.N) {
+															if gc2 := c.LeafGlobal2; gc2.Holder != nil && gc2.Holder.Shape() == gc2.Shape {
+																if y2 := *gc2.Ref; y2.O == storage.NumberObject {
+																	regs[a] = storage.Bool((int32(int64(x.N))&int32(int64(y1.N))) != 0 || x.N == y2.N)
+																	continue
+																}
 															}
-															storage.SetNumber(to.Raw().SlotRef(int(e2.Slot)), float64(res))
-															regs[a] = storage.Undefined
-															continue
+														}
+													}
+												}
+											}
+										case storage.LeafThisPropCmpGlobalProp:
+											if e1 := c.LeafCache.Entry(to.Shape()); e1 != nil && e1.Kind == storage.CacheOwn {
+												if v1 := to.Raw().Slot(int(e1.Slot)); v1.O == storage.NumberObject {
+													if gc := c.LeafGlobal; gc.Holder != nil && gc.Holder.Shape() == gc.Shape {
+														if goObj := (*gc.Ref).O; goObj != nil && goObj.Kind >= storage.KindFirstObject {
+															if e2 := c.LeafCache2.Entry(goObj.Shape()); e2 != nil && e2.Kind == storage.CacheOwn {
+																if v2 := goObj.Raw().Slot(int(e2.Slot)); v2.O == storage.NumberObject {
+																	cond := v1.N == v2.N
+																	if c.LeafOp == bytecode.OpNe || c.LeafOp == bytecode.OpStrictNe {
+																		cond = !cond
+																	}
+																	regs[a] = storage.Bool(cond)
+																	continue
+																}
+															}
+														}
+													}
+												}
+											}
+										case storage.LeafThisPropSelect:
+											if e1 := c.LeafCache.Entry(to.Shape()); e1 != nil && e1.Kind == storage.CacheOwn {
+												if v1 := to.Raw().Slot(int(e1.Slot)); v1.O == storage.NumberObject {
+													if gc := c.LeafGlobal; gc.Holder != nil && gc.Holder.Shape() == gc.Shape {
+														if goObj := (*gc.Ref).O; goObj != nil && goObj.Kind >= storage.KindFirstObject {
+															if e2 := c.LeafCache2.Entry(goObj.Shape()); e2 != nil && e2.Kind == storage.CacheOwn {
+																if v2 := goObj.Raw().Slot(int(e2.Slot)); v2.O == storage.NumberObject {
+																	ec := c.LeafCache4
+																	if v1.N == v2.N {
+																		ec = c.LeafCache3
+																	}
+																	if e3 := ec.Entry(to.Shape()); e3 != nil && e3.Kind == storage.CacheOwn {
+																		regs[a] = to.Raw().Slot(int(e3.Slot))
+																		continue
+																	}
+																}
+															}
 														}
 													}
 												}
@@ -2907,75 +2972,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										}
 									}
 								}
-							case storage.LeafThisPropSetConst:
-								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
-									if to := regs[first-1].O; to != nil && to.Kind >= storage.KindFirstObject {
-										if e := c.LeafCache.Entry(to.Shape()); e != nil && e.Kind == storage.CacheOwn {
-											to.Raw().SetSlot(int(e.Slot), c.LeafValue)
-											regs[a] = storage.Undefined
-											continue
-										}
-									}
-								}
-							case storage.LeafThisPropBitOrEqGlobal:
-								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
-									if to := regs[first-1].O; to != nil && to.Kind >= storage.KindFirstObject {
-										gc1, gc2 := c.LeafGlobal, c.LeafGlobal2
-										if h1, h2 := gc1.Holder, gc2.Holder; h1 != nil && h1.Shape() == gc1.Shape && h2 != nil && h2.Shape() == gc2.Shape {
-											if y1, y2 := *gc1.Ref, *gc2.Ref; y1.O == storage.NumberObject && y2.O == storage.NumberObject && numconv.InInt64Range(y1.N) {
-												if e := c.LeafCache.Entry(to.Shape()); e != nil && e.Kind == storage.CacheOwn {
-													if x := to.Raw().Slot(int(e.Slot)); x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-														regs[a] = storage.Bool((int32(int64(x.N))&int32(int64(y1.N))) != 0 || x.N == y2.N)
-														continue
-													}
-												}
-											}
-										}
-									}
-								}
-							case storage.LeafThisPropCmpGlobalProp:
-								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
-									if to := regs[first-1].O; to != nil && to.Kind >= storage.KindFirstObject {
-										gc := c.LeafGlobal
-										if h := gc.Holder; h != nil && h.Shape() == gc.Shape {
-											if goObj := (*gc.Ref).O; goObj != nil && goObj.Kind >= storage.KindFirstObject {
-												if e1, e2 := c.LeafCache.Entry(to.Shape()), c.LeafCache2.Entry(goObj.Shape()); e1 != nil && e1.Kind == storage.CacheOwn && e2 != nil && e2.Kind == storage.CacheOwn {
-													if v1, v2 := to.Raw().Slot(int(e1.Slot)), goObj.Raw().Slot(int(e2.Slot)); v1.O == storage.NumberObject && v2.O == storage.NumberObject {
-														cond := v1.N == v2.N
-														if c.LeafOp == bytecode.OpNe || c.LeafOp == bytecode.OpStrictNe {
-															cond = !cond
-														}
-														regs[a] = storage.Bool(cond)
-														continue
-													}
-												}
-											}
-										}
-									}
-								}
-							case storage.LeafThisPropSelect:
-								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
-									if to := regs[first-1].O; to != nil && to.Kind >= storage.KindFirstObject {
-										gc := c.LeafGlobal
-										if h := gc.Holder; h != nil && h.Shape() == gc.Shape {
-											if goObj := (*gc.Ref).O; goObj != nil && goObj.Kind >= storage.KindFirstObject {
-												s := to.Shape()
-												if e1, e2 := c.LeafCache.Entry(s), c.LeafCache2.Entry(goObj.Shape()); e1 != nil && e1.Kind == storage.CacheOwn && e2 != nil && e2.Kind == storage.CacheOwn {
-													if v1, v2 := to.Raw().Slot(int(e1.Slot)), goObj.Raw().Slot(int(e2.Slot)); v1.O == storage.NumberObject && v2.O == storage.NumberObject {
-														ec := c.LeafCache4
-														if v1.N == v2.N {
-															ec = c.LeafCache3
-														}
-														if e3 := ec.Entry(s); e3 != nil && e3.Kind == storage.CacheOwn {
-															regs[a] = to.Raw().Slot(int(e3.Slot))
-															continue
-														}
-													}
-												}
-											}
-										}
-									}
-								}
+								break
 							}
 						}
 					}
@@ -3046,7 +3043,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						fr.fp, fr.cl, fr.this = c, f, this
 						// The callee belongs to the current realm, which is that of the running frame.
 						fr.pc, fr.base, fr.ret, fr.plainReturn, fr.argc, fr.extraBase = 0, base, a, true, argc, extraBase
-						fp, pc = c, 0
+						fp, code, pc = c, c.Code, 0
 						regs = ag.stack[base:end]
 						if r := c.ThisReg; r >= 0 && (!c.ThisSloppy || this.O != nil && this.O.Kind >= storage.KindFirstObject) {
 							// Do what the first instruction does, and start after it.
@@ -3212,7 +3209,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				ret := done.ret
 				ag.frames = ag.frames[:n]
 				fr := &ag.frames[n-1]
-				fp, pc = fr.fp, fr.pc
+				fp, code, pc = fr.fp, fr.fp.Code, fr.pc
 				if fp.HeapRegs {
 					regs = fr.gen.regs
 				} else {
@@ -3220,7 +3217,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 				regs[ret] = r
 				if r.O == storage.NumberObject && pc > 0 {
-					if caller := &fp.Code[pc-1]; caller.Op == bytecode.OpCallUndef && caller.FuseNext {
+					if caller := &code[pc-1]; caller.Op == bytecode.OpCallUndef && caller.FuseNext {
 						goto addLoaded
 					}
 				}
@@ -3307,7 +3304,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					has = uint(j) < uint(o.Raw().ElemCount()) && o.Raw().Elem(int(j)).O != storage.HoleObject
 				}
 				if has {
-					storage.SetNumber(&regs[i.A], idx.N+1)
+					regs[i.A].N = idx.N + 1
 					continue
 				}
 			}
@@ -3410,19 +3407,6 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								continue
 							}
 						}
-					} else if j == len(ints) && j < cap(ints) && o.Flags() == 0 && !ag.ProtoElemsDirty &&
-						uint(j) <= storage.MaxArrayIndex && uint32(j) == o.Length() && o.Shape() == ag.active.realm.Shapes.Array {
-						if v := regs[rhsReg]; v.O == storage.NumberObject {
-							if iv := int32(v.N); float64(iv) == v.N && (iv != 0 || math.Float64bits(v.N) == 0) {
-								if validateExec {
-									ag.active.checkAppend(o)
-								}
-								o.Raw().ExtendInts(j + 1)
-								o.Raw().SetInt(j, iv)
-								o.Raw().SetLength(uint32(j + 1))
-								continue
-							}
-						}
 					}
 					break
 				}
@@ -3437,91 +3421,67 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 					break
 				}
-				if t, ok := o.Ext.(*storage.TypedArray); ok && t.NumberStore && t.Type != element.Float16 {
-					if x := regs[rhsReg]; x.O == storage.NumberObject && !t.Tracking && uint(j) < uint(t.FixedLength) && numconv.InInt64Range(x.N) {
-						if s := t.Type.Size(); t.Offset+t.FixedLength*s <= len(t.Data.Data) {
-							typ := t.Type
-							data := t.Data.Data[t.Offset : t.Offset+t.FixedLength*s]
-							b, f := data[j*s:], x.N
-							// The most common types are tested first.
-							if u := uint64(int64(f)); typ == element.Int32 || typ == element.Uint32 {
-								_ = b[3]
-								b[0] = byte(u)
-								b[1] = byte(u >> 8)
-								b[2] = byte(u >> 16)
-								b[3] = byte(u >> 24)
-								if fuse {
-									n := &fp.Code[pc]
-									if storage.HasElem4(len(data), n.B) {
-										if y := regs[n.C]; y.O == storage.NumberObject && numconv.InInt64Range(y.N) {
-											u2 := uint64(int64(y.N))
-											b2 := data[uint(n.B)*4:]
-											_ = b2[3]
-											b2[0] = byte(u2)
-											b2[1] = byte(u2 >> 8)
-											b2[2] = byte(u2 >> 16)
-											b2[3] = byte(u2 >> 24)
-											pc++
+				if t, ok := o.Ext.(*storage.TypedArray); ok && t.NumberStore {
+					if typ := t.Type; typ == element.Int32 || typ == element.Uint32 || typ == element.Float64 {
+						if x := regs[rhsReg]; x.O == storage.NumberObject && !t.Tracking && uint(j) < uint(t.FixedLength) && numconv.InInt64Range(x.N) {
+							if s := t.Type.Size(); t.Offset+t.FixedLength*s <= len(t.Data.Data) {
+								data := t.Data.Data[t.Offset : t.Offset+t.FixedLength*s]
+								b, f := data[j*s:], x.N
+								if typ == element.Float64 {
+									bits := math.Float64bits(f)
+									_ = b[7]
+									b[0] = byte(bits)
+									b[1] = byte(bits >> 8)
+									b[2] = byte(bits >> 16)
+									b[3] = byte(bits >> 24)
+									b[4] = byte(bits >> 32)
+									b[5] = byte(bits >> 40)
+									b[6] = byte(bits >> 48)
+									b[7] = byte(bits >> 56)
+									if fuse {
+										n := &code[pc]
+										if storage.HasElem8(len(data), n.B) {
+											if y := regs[n.C]; y.O == storage.NumberObject {
+												bits2 := math.Float64bits(y.N)
+												b2 := data[uint(n.B)*8:]
+												_ = b2[7]
+												b2[0] = byte(bits2)
+												b2[1] = byte(bits2 >> 8)
+												b2[2] = byte(bits2 >> 16)
+												b2[3] = byte(bits2 >> 24)
+												b2[4] = byte(bits2 >> 32)
+												b2[5] = byte(bits2 >> 40)
+												b2[6] = byte(bits2 >> 48)
+												b2[7] = byte(bits2 >> 56)
+												pc++
+											}
+										}
+									}
+								} else {
+									u := uint64(int64(f))
+									_ = b[3]
+									b[0] = byte(u)
+									b[1] = byte(u >> 8)
+									b[2] = byte(u >> 16)
+									b[3] = byte(u >> 24)
+									if fuse {
+										n := &code[pc]
+										if storage.HasElem4(len(data), n.B) {
+											if y := regs[n.C]; y.O == storage.NumberObject && numconv.InInt64Range(y.N) {
+												u2 := uint64(int64(y.N))
+												b2 := data[uint(n.B)*4:]
+												_ = b2[3]
+												b2[0] = byte(u2)
+												b2[1] = byte(u2 >> 8)
+												b2[2] = byte(u2 >> 16)
+												b2[3] = byte(u2 >> 24)
+												pc++
+											}
 										}
 									}
 								}
-							} else if typ == element.Float64 {
-								bits := math.Float64bits(f)
-								_ = b[7]
-								b[0] = byte(bits)
-								b[1] = byte(bits >> 8)
-								b[2] = byte(bits >> 16)
-								b[3] = byte(bits >> 24)
-								b[4] = byte(bits >> 32)
-								b[5] = byte(bits >> 40)
-								b[6] = byte(bits >> 48)
-								b[7] = byte(bits >> 56)
-								if fuse {
-									n := &fp.Code[pc]
-									if storage.HasElem8(len(data), n.B) {
-										if y := regs[n.C]; y.O == storage.NumberObject {
-											bits2 := math.Float64bits(y.N)
-											b2 := data[uint(n.B)*8:]
-											_ = b2[7]
-											b2[0] = byte(bits2)
-											b2[1] = byte(bits2 >> 8)
-											b2[2] = byte(bits2 >> 16)
-											b2[3] = byte(bits2 >> 24)
-											b2[4] = byte(bits2 >> 32)
-											b2[5] = byte(bits2 >> 40)
-											b2[6] = byte(bits2 >> 48)
-											b2[7] = byte(bits2 >> 56)
-											pc++
-										}
-									}
-								}
-							} else if typ == element.Int8 || typ == element.Uint8 {
-								b[0] = byte(u)
-							} else if typ == element.Float32 {
-								bits := math.Float32bits(float32(f))
-								_ = b[3]
-								b[0] = byte(bits)
-								b[1] = byte(bits >> 8)
-								b[2] = byte(bits >> 16)
-								b[3] = byte(bits >> 24)
-							} else if typ == element.Uint8Clamped {
-								// ToUint8Clamp, which rounds half to even.
-								c := byte(0)
-								if f >= 255 {
-									c = 255
-								} else if f > 0 {
-									c = byte(f)
-									if r := f - float64(c); r > 0.5 || r == 0.5 && c&1 != 0 {
-										c++
-									}
-								}
-								b[0] = c
-							} else {
-								_ = b[1]
-								b[0] = byte(u)
-								b[1] = byte(u >> 8)
+								continue
 							}
-							continue
 						}
 					}
 					break
@@ -3689,12 +3649,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpGetPropAdd:
 			// OpGetPropAdd + OpAdd/OpAddK/OpInc/OpDec + OpSetProp compound update fast path.
-			// Reading all instruction operands up front while fp.Code is still in registers keeps
+			// Reading all instruction operands up front while code is still in registers keeps
 			// amd64 from spilling the code slice pointer at the dispatch loop head.
 			a, b, keyIdx := i.A, i.B, i.C
-			n := &fp.Code[pc]
+			n := &code[pc]
 			nA, nOp, nC := n.A, n.Op, n.C
-			n2 := &fp.Code[pc+1]
+			n2 := &code[pc+1]
 			n2B := n2.B
 			if o := regs[b].O; o != nil {
 				s := o.Shape()
@@ -3712,7 +3672,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								regs[a] = v
 							}
 							storage.SetNumber(&regs[nA], res)
-							storage.SetNumber(o.Raw().SlotRef(int(c2.Slot)), res)
+							ref := o.Raw().SlotRef(int(c2.Slot))
+							if c2.Slot == c.Slot {
+								ref.N = res
+							} else {
+								storage.SetNumber(ref, res)
+							}
 							pc += 2
 							continue
 						}
@@ -3745,7 +3710,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									regs[a] = v
 								}
 								storage.SetNumber(&regs[nA], res)
-								storage.SetNumber(o.Raw().SlotRef(int(e2.Slot)), res)
+								ref := o.Raw().SlotRef(int(e2.Slot))
+								if e2.Slot == e.Slot {
+									ref.N = res
+								} else {
+									storage.SetNumber(ref, res)
+								}
 								pc += 2
 								continue
 							}
@@ -3760,7 +3730,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 		return fp, pc, regs[:len(regs):len(regs)]
 
 	addLoadedIfAdd:
-		if fp.Code[pc].Op != bytecode.OpAdd {
+		if code[pc].Op != bytecode.OpAdd {
 			continue
 		}
 	addLoaded:
@@ -3769,7 +3739,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 		// Read both operands after the first write. The destination can also be the
 		// accumulator, or alias a source, an iterator slot or an open upvalue.
 		{
-			n := &fp.Code[pc]
+			n := &code[pc]
 			if x, y := regs[n.B], regs[n.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
 				if validateExec {
 					ag.checkStep(fp, pc, slices.Clip(regs))
@@ -3784,7 +3754,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 	loopStep:
 		// A backward branch reads the registers after the step, including any aliased inputs.
 		// Leave branches that need conversion or interruption handling at their original PC.
-		n := &fp.Code[pc]
+		n := &code[pc]
 		var taken bool
 		switch n.Op {
 		case bytecode.OpJump:

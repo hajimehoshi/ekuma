@@ -257,7 +257,11 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 		case bytecode.OpAdd:
 			x, y := regs[i.B], regs[i.C]
 			if x.O == storage.NumberObject && y.O == storage.NumberObject {
-				storage.SetNumber(&regs[i.A], x.N+y.N)
+				if i.A == i.B {
+					regs[i.A].N = x.N + y.N
+				} else {
+					storage.SetNumber(&regs[i.A], x.N+y.N)
+				}
 				continue
 			}
 			if x.IsBigInt() && y.IsBigInt() {
@@ -386,25 +390,48 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				continue
 			}
 			goto retry
+		case bytecode.OpBitOrK:
+			x := regs[i.B]
+			if x.O == storage.NumberObject {
+				if ai, ok := numconv.TruncInt64(x.N); ok {
+					res := float64(int32(ai) | i.C)
+					if i.A == i.B {
+						regs[i.A].N = res
+					} else {
+						storage.SetNumber(&regs[i.A], res)
+					}
+					continue
+				}
+				goto retry
+			}
+			if x.IsString() {
+				if n := len(x.O.Text()); n > 0 && n <= shortstrings.MaxBytes {
+					if u, ok := shortstrings.ParseDecimal(math.Float64bits(x.N), n); ok {
+						storage.SetNumber(&regs[i.A], float64(int32(u)|i.C))
+						continue
+					}
+				}
+				curFr.pc = pc
+				a := numconv.ToInt32(stringToNumberFast(x, cx.Poll))
+				storage.SetNumber(&regs[i.A], float64(a|i.C))
+				continue
+			}
+			goto retry
 		case bytecode.OpBitAnd, bytecode.OpBitOr, bytecode.OpBitXor, bytecode.OpShl, bytecode.OpShr, bytecode.OpUShr,
-			bytecode.OpBitAndK, bytecode.OpBitOrK, bytecode.OpShlK, bytecode.OpShrK, bytecode.OpUShrK:
+			bytecode.OpBitAndK, bytecode.OpShlK, bytecode.OpShrK, bytecode.OpUShrK:
 			x := regs[i.B]
 			var ai int64
 			if x.O != storage.NumberObject {
-				if (i.Op == bytecode.OpBitOr || i.Op == bytecode.OpBitOrK) && x.IsString() {
+				if i.Op == bytecode.OpBitOr && x.IsString() {
 					var b int32
-					if i.Op == bytecode.OpBitOrK {
-						b = i.C
+					v := regs[i.C]
+					if v.O == storage.NumberObject {
+						b = numconv.ToInt32(v.N)
+					} else if v.IsString() {
+						curFr.pc = pc
+						b = numconv.ToInt32(stringToNumberFast(v, cx.Poll))
 					} else {
-						v := regs[i.C]
-						if v.O == storage.NumberObject {
-							b = numconv.ToInt32(v.N)
-						} else if v.IsString() {
-							curFr.pc = pc
-							b = numconv.ToInt32(stringToNumberFast(v, cx.Poll))
-						} else {
-							goto retry
-						}
+						goto retry
 					}
 					curFr.pc = pc
 					a := numconv.ToInt32(stringToNumberFast(x, cx.Poll))
@@ -419,7 +446,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			var b int32
 			switch i.Op {
-			case bytecode.OpBitAndK, bytecode.OpBitOrK, bytecode.OpShlK, bytecode.OpShrK, bytecode.OpUShrK:
+			case bytecode.OpBitAndK, bytecode.OpShlK, bytecode.OpShrK, bytecode.OpUShrK:
 				b = i.C
 			default:
 				v := regs[i.C]
@@ -443,7 +470,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			switch i.Op {
 			case bytecode.OpBitAnd, bytecode.OpBitAndK:
 				result = float64(a & b)
-			case bytecode.OpBitOr, bytecode.OpBitOrK:
+			case bytecode.OpBitOr:
 				result = float64(a | b)
 			case bytecode.OpBitXor:
 				result = float64(a ^ b)
@@ -465,8 +492,12 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				delta = -1
 			}
 			if i.Op == bytecode.OpPostInc || i.Op == bytecode.OpPostDec {
-				storage.SetNumber(&regs[i.A], x.N)
-				storage.SetNumber(&regs[i.B], x.N+delta)
+				if i.A != i.B {
+					storage.SetNumber(&regs[i.A], x.N)
+				}
+				regs[i.B].N = x.N + delta
+			} else if i.A == i.B {
+				regs[i.A].N = x.N + delta
 			} else {
 				storage.SetNumber(&regs[i.A], x.N+delta)
 			}
