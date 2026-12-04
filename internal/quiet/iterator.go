@@ -36,18 +36,22 @@ type StringIterator struct {
 	pos int
 }
 
+// Release clears the string reference once the iterator is exhausted.
+func (it *StringIterator) Release() {
+	it.Str = ""
+	it.pos = 0
+}
+
 func StringIteratorStep(q Context, _ *storage.Object, it *StringIterator) (storage.Value, bool) {
 	if it.pos >= len(it.Str) {
-		it.Str = ""
-		it.pos = 0
+		it.Release()
 		return storage.Undefined, false
 	}
 	_, size := wtf8.DecodeRune(it.Str[it.pos:])
 	s := it.Str[it.pos : it.pos+size]
 	it.pos += size
 	if it.pos >= len(it.Str) {
-		it.Str = ""
-		it.pos = 0
+		it.Release()
 	}
 	return q.NewString(s), true
 }

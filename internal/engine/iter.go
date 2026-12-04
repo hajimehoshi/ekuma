@@ -59,6 +59,13 @@ func (cx *ExecutionContext) iteratorRecord(it storage.Value) (storage.Value, sto
 	return it, cx.GetV(it, cx.Key(storage.KeyNext))
 }
 
+// ReleasableIteratorState is the state of a built-in iterator that clears its references once
+// exhausted while keeping its concrete state value attached to the iterator object for brand
+// checks.
+type ReleasableIteratorState interface {
+	Release()
+}
+
 // IteratorStepFunc is the next method of a built-in iterator, without the iterator result:
 // it returns the next value of the iterator this, or reports false when the iterator is done.
 // It throws a TypeError when this is not an iterator of its kind.
@@ -92,6 +99,8 @@ func (cx *ExecutionContext) newArrayIterator(o *storage.Object, kind quiet.Itera
 	})
 }
 
+var _ ReleasableIteratorState = (*quiet.ArrayIterator)(nil)
+
 // nativeArrayIteratorNext is the next method of array iterators.
 var nativeArrayIteratorNext = registerNative(arrayIteratorNext, &nativeFast{
 	step:       arrayIteratorFastStep,
@@ -115,6 +124,7 @@ func arrayIteratorNext(cx *ExecutionContext, this storage.Value, args []storage.
 		key, value, st = arrayIteratorStep(it, cx)
 	}
 	if st != quiet.PairYielded {
+		it.Release()
 		return cx.CreateIterResultObject(storage.Undefined, true)
 	}
 	return cx.CreateIterResultObject(it.Result(cx.Quiet(), key, value), false)
@@ -130,6 +140,7 @@ func arrayIteratorFastStep(cx *ExecutionContext, this storage.Value) (storage.Va
 		cx.popNative()
 	}
 	if st != quiet.PairYielded {
+		it.Release()
 		return storage.Undefined, false
 	}
 	return it.Result(cx.Quiet(), key, value), true
@@ -159,6 +170,9 @@ func (cx *ExecutionContext) arrayIteratorPairStep(it, next storage.Value) (stora
 		key, value, st = arrayIteratorStep(state, cx)
 		cx.popNative()
 	}
+	if st == quiet.PairDone {
+		state.Release()
+	}
 	return key, value, st
 }
 
@@ -184,7 +198,7 @@ func arrayIteratorStep(it *quiet.ArrayIterator, cx *ExecutionContext) (key, valu
 		length = cx.LengthOfArrayLike(o)
 	}
 	if i >= length {
-		it.Object = nil
+		it.Release()
 		return storage.Undefined, storage.Undefined, quiet.PairDone
 	}
 	key = storage.Number(float64(i))

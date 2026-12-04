@@ -706,23 +706,23 @@ func regExpMatch(cx *engine.ExecutionContext, this storage.Value, args []storage
 }
 
 // nativeRegExpStringIteratorNext is %RegExpStringIteratorPrototype%.next.
-var nativeRegExpStringIteratorNext = engine.RegisterIteratorNext(engine.IteratorMethodRealm, regExpStringIteratorStep)
+var nativeRegExpStringIteratorNext = engine.RegisterIteratorNext(
+	engine.IteratorMethodRealm,
+	"%RegExpStringIteratorPrototype%.next requires that 'this' be a RegExp String Iterator",
+	regExpStringIteratorStep,
+)
 
-func regExpStringIteratorStep(cx *engine.ExecutionContext, this storage.Value) (storage.Value, bool) {
-	st, ok := storage.IteratorState(this).(*regexpStringIterator)
-	if !ok {
-		cx.ThrowTypeError("%RegExpStringIteratorPrototype%.next requires that 'this' be a RegExp String Iterator")
-	}
+func regExpStringIteratorStep(cx *engine.ExecutionContext, _ storage.Value, st *regexpStringIterator) (storage.Value, bool) {
 	if st.done {
 		return storage.Undefined, false
 	}
 	m := regExpExec(cx, st.r, st.s)
 	if m.IsNull() {
-		st.done = true
+		st.Release()
 		return storage.Undefined, false
 	}
 	if !st.global {
-		st.done = true
+		st.Release()
 		return m, true
 	}
 	if cx.ToString(cx.Get(m.Object(), storage.IndexKey(0))) == "" {
@@ -826,6 +826,12 @@ type regexpStringIterator struct {
 	global      bool
 	fullUnicode bool
 	done        bool
+}
+
+func (st *regexpStringIterator) Release() {
+	st.r = nil
+	st.s = storage.Undefined
+	st.done = true
 }
 
 // match is one match that RegExp.prototype[Symbol.replace] uses.

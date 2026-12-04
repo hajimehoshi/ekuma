@@ -15,6 +15,11 @@ type ArrayIterator struct {
 	Kind      IterationKind
 }
 
+// Release clears the target object reference once the iterator is exhausted.
+func (it *ArrayIterator) Release() {
+	it.Object = nil
+}
+
 // Result returns what the iterator yields for key and value.
 func (it *ArrayIterator) Result(q Context, key, value storage.Value) storage.Value {
 	switch it.Kind {
@@ -65,7 +70,7 @@ func (it *ArrayIterator) StepPlain(q Context) (key, value storage.Value, st Pair
 		return storage.Undefined, storage.Undefined, PairDeclined
 	}
 	if i >= length {
-		it.Object = nil
+		it.Release()
 		return storage.Undefined, storage.Undefined, PairDone
 	}
 	key = storage.Number(float64(i))
@@ -90,7 +95,7 @@ func (it *ArrayIterator) stepShared(q Context, t *storage.TypedArray) (key, valu
 		return storage.Undefined, storage.Undefined, PairDeclined
 	}
 	if i >= int64(n) {
-		it.Object = nil
+		it.Release()
 		return storage.Undefined, storage.Undefined, PairDone
 	}
 	x, ok := t.LoadElement(int(i))

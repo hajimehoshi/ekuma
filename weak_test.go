@@ -375,6 +375,142 @@ func TestCompletedIteratorHelperReleasesSource(t *testing.T) {
 	}
 }
 
+func TestExhaustedRegExpStringIteratorReleasesMatcher(t *testing.T) {
+	var vm ekuma.VM
+	if _, err := runScript(t.Context(), &vm, "setup", `
+		var kept = [], refs = [];
+		class TrackedRegExp extends RegExp {
+			constructor(pattern, flags) {
+				super(pattern, flags);
+				refs.push(new WeakRef(this));
+			}
+		}
+		(() => {
+			// Global matchAll exhausted via direct .next()
+			const r1 = new RegExp("a", "g");
+			r1.constructor = { [Symbol.species]: TrackedRegExp };
+			const it1 = "aa".matchAll(r1);
+			kept.push(it1);
+			while (!it1.next().done) {}
+
+			// Global matchAll exhausted via for..of (framedStep fast path)
+			const r2 = new RegExp("a", "g");
+			r2.constructor = { [Symbol.species]: TrackedRegExp };
+			const it2 = "aa".matchAll(r2);
+			kept.push(it2);
+			for (const _ of it2) {}
+
+			// Non-global [Symbol.matchAll] exhausted after yielding its single match
+			const r3 = new RegExp("a", "");
+			r3.constructor = { [Symbol.species]: TrackedRegExp };
+			const it3 = r3[Symbol.matchAll]("aa");
+			kept.push(it3);
+			it3.next();
+
+			// Clear legacy RegExp static properties so they cannot retain any string/state.
+			/x/.exec("x");
+		})();
+	`); err != nil {
+		t.Fatal(err)
+	}
+	const want = "true,true,true"
+	var got string
+	for range 20 {
+		runtime.GC()
+		v, err := runScript(t.Context(), &vm, "check", `refs.map(r => r.deref() === undefined).join()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = v.String()
+		if got == want {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got != want {
+		t.Errorf("cloned RegExp matchers collected (direct next, for-of, non-global single step): got %s, want %s", got, want)
+	}
+}
+
+func TestExhaustedBuiltinIteratorsBrandAndRepeatNext(t *testing.T) {
+	var vm ekuma.VM
+	v, err := runScript(t.Context(), &vm, "check", `
+		const makeMapIter = () => {
+			const it = new Map([[1, 2]]).entries();
+			for (const [k, v] of it) {}
+			return it;
+		};
+		const makeSetIter = () => {
+			const it = new Set([1]).entries();
+			for (const [k, v] of it) {}
+			return it;
+		};
+		const makeStringIter = () => {
+			const it = "a"[Symbol.iterator]();
+			for (const ch of it) {}
+			return it;
+		};
+		const makeArrayIter = () => {
+			const it = [1].entries();
+			for (const [i, v] of it) {}
+			return it;
+		};
+		const makeHelperIter = () => {
+			const it = [1].values().map(x => x + 1);
+			for (const v of it) {}
+			return it;
+		};
+		const makeRegExpIter = () => {
+			const it = "a".matchAll(/a/g);
+			for (const m of it) {}
+			return it;
+		};
+		const makeNonGlobalRegExpIter = () => {
+			const it = /a/[Symbol.matchAll]("a");
+			it.next();
+			return it;
+		};
+
+		const entries = [
+			["Map", makeMapIter(), Object.getPrototypeOf(new Map().values()).next],
+			["Set", makeSetIter(), Object.getPrototypeOf(new Set().values()).next],
+			["String", makeStringIter(), Object.getPrototypeOf(""[Symbol.iterator]()).next],
+			["Array", makeArrayIter(), Object.getPrototypeOf([].values()).next],
+			["IteratorHelper", makeHelperIter(), Object.getPrototypeOf([].values().map(x => x)).next],
+			["RegExpStringIterator", makeRegExpIter(), Object.getPrototypeOf("".matchAll(/a/g)).next],
+			["NonGlobalRegExpStringIterator", makeNonGlobalRegExpIter(), Object.getPrototypeOf("".matchAll(/a/g)).next],
+		];
+
+		for (const [name, it, ownNext] of entries) {
+			for (let i = 0; i < 2; i++) {
+				const r = ownNext.call(it);
+				if (r.done !== true || r.value !== undefined) {
+					throw new Error(name + " repeat next returned " + JSON.stringify(r));
+				}
+			}
+			for (const [otherName, , otherNext] of entries) {
+				if (otherNext === ownNext) continue;
+				let threw = false;
+				try {
+					otherNext.call(it);
+				} catch (e) {
+					if (e instanceof TypeError) threw = true;
+				}
+				if (!threw) {
+					throw new Error(otherName + ".next.call(" + name + ") did not throw TypeError");
+				}
+			}
+		}
+		true;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.Bool() {
+		t.Fatal("expected true")
+	}
+}
+
 // TestIteratorHelpersReleaseUsedInputs keeps the helpers suspended after they have
 // finished using one of their inputs.
 func TestIteratorHelpersReleaseUsedInputs(t *testing.T) {

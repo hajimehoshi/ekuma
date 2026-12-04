@@ -55,25 +55,21 @@ type iteratorHelper struct {
 	body  helperBody
 }
 
+// Release marks the helper completed and drops its body.
+func (h *iteratorHelper) Release() {
+	h.state = helperCompleted
+	h.body = nil
+}
+
 // complete detaches the body and returns it for any remaining close calls.
 func (h *iteratorHelper) complete() helperBody {
 	body := h.body
-	h.state = helperCompleted
-	h.body = nil
+	h.Release()
 	return body
 }
 
 // resumeHelper runs a next or return resumption and reports whether the helper yielded.
-func resumeHelper(cx *engine.ExecutionContext, this storage.Value, mode engine.ResumeMode) (storage.Value, bool) {
-	state, bodyRealm := engine.IteratorStateAndRealm(this)
-	h, _ := state.(*iteratorHelper)
-	if h == nil {
-		method := "next"
-		if mode == engine.ResumeReturn {
-			method = "return"
-		}
-		cx.ThrowTypeError("Iterator Helper.prototype." + method + " requires that 'this' be an Iterator Helper")
-	}
+func resumeHelper(cx *engine.ExecutionContext, h *iteratorHelper, bodyRealm engine.RealmRef, mode engine.ResumeMode) (storage.Value, bool) {
 	switch h.state {
 	case helperExecuting:
 		cx.ThrowTypeError("generator is already running")
@@ -205,14 +201,24 @@ func iteratorDispose(cx *engine.ExecutionContext, this storage.Value, args []sto
 }
 
 // nativeIteratorHelperNext is %IteratorHelperPrototype%.next.
-var nativeIteratorHelperNext = engine.RegisterIteratorNext(engine.IteratorClosureRealm, iteratorHelperStep)
+var nativeIteratorHelperNext = engine.RegisterIteratorNext(
+	engine.IteratorClosureRealm,
+	"Iterator Helper.prototype.next requires that 'this' be an Iterator Helper",
+	iteratorHelperStep,
+)
 
-func iteratorHelperStep(cx *engine.ExecutionContext, this storage.Value) (storage.Value, bool) {
-	return resumeHelper(cx, this, engine.ResumeNext)
+func iteratorHelperStep(cx *engine.ExecutionContext, this storage.Value, h *iteratorHelper) (storage.Value, bool) {
+	_, bodyRealm := engine.IteratorStateAndRealm(this)
+	return resumeHelper(cx, h, bodyRealm, engine.ResumeNext)
 }
 
 func iteratorHelperReturn(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	resumeHelper(cx, this, engine.ResumeReturn)
+	state, bodyRealm := engine.IteratorStateAndRealm(this)
+	h, _ := state.(*iteratorHelper)
+	if h == nil {
+		cx.ThrowTypeError("Iterator Helper.prototype.return requires that 'this' be an Iterator Helper")
+	}
+	resumeHelper(cx, h, bodyRealm, engine.ResumeReturn)
 	return cx.CreateIterResultObject(storage.Undefined, true)
 }
 

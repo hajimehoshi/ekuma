@@ -16,12 +16,24 @@ type MapIterator struct {
 	Kind   IterationKind
 }
 
+// Release clears the table and cursor references once the iterator is exhausted.
+func (it *MapIterator) Release() {
+	it.Table = nil
+	it.Cursor = collection.Cursor{}
+}
+
 // SetIterator is the state of a Set Iterator object.
 type SetIterator struct {
 	// Table is nil once the iterator is done.
 	Table  *collection.Table
 	Cursor collection.Cursor
 	Kind   IterationKind
+}
+
+// Release clears the table and cursor references once the iterator is exhausted.
+func (it *SetIterator) Release() {
+	it.Table = nil
+	it.Cursor = collection.Cursor{}
 }
 
 // MapData returns the [[MapData]] of this, or nil when this is not a Map object.
@@ -139,8 +151,7 @@ func MapIteratorStep(q Context, iterator *storage.Object, it *MapIterator) (stor
 	}
 	k, v, ok := it.Table.Next(&it.Cursor)
 	if !ok {
-		it.Table = nil
-		it.Cursor = collection.Cursor{}
+		it.Release()
 		return storage.Undefined, false
 	}
 	switch it.Kind {
@@ -163,8 +174,7 @@ func MapIteratorPairStep(state any) (storage.Value, storage.Value, PairStep) {
 	}
 	k, v, ok := it.Table.Next(&it.Cursor)
 	if !ok {
-		it.Table = nil
-		it.Cursor = collection.Cursor{}
+		it.Release()
 		return storage.Undefined, storage.Undefined, PairDone
 	}
 	return k, v, PairYielded
@@ -206,8 +216,7 @@ func SetIteratorStep(q Context, iterator *storage.Object, it *SetIterator) (stor
 	}
 	k, _, ok := it.Table.Next(&it.Cursor)
 	if !ok {
-		it.Table = nil
-		it.Cursor = collection.Cursor{}
+		it.Release()
 		return storage.Undefined, false
 	}
 	if it.Kind == IterateEntries {
@@ -227,8 +236,7 @@ func SetIteratorPairStep(state any) (storage.Value, storage.Value, PairStep) {
 	}
 	k, _, ok := it.Table.Next(&it.Cursor)
 	if !ok {
-		it.Table = nil
-		it.Cursor = collection.Cursor{}
+		it.Release()
 		return storage.Undefined, storage.Undefined, PairDone
 	}
 	return k, k, PairYielded

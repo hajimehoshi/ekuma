@@ -7,8 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
@@ -337,6 +340,117 @@ func BenchmarkRegExpEscape(b *testing.B) {
 					_ = cx.Call(escapeObj, ctor, inputVal)
 				}
 			})
+		})
+	}
+}
+
+func TestRegExpStringIteratorReleasesInputAndMatcher(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup string
+		steps int
+	}{
+		{
+			name:  "global_matchAll_exhausted",
+			setup: `("ab".repeat(1024)).matchAll(/ab/g)`,
+			steps: 1025,
+		},
+		{
+			name:  "global_matchAll_no_match",
+			setup: `("cd".repeat(1024)).matchAll(/ab/g)`,
+			steps: 1,
+		},
+		{
+			name:  "nonglobal_symbol_matchAll_single_step",
+			setup: `/ab/[Symbol.matchAll]("ab".repeat(1024))`,
+			steps: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+
+			eval := func(src string) storage.Value {
+				t.Helper()
+				s, err := cx.ParseScript("test.js", wtf8.String(src))
+				if err != nil {
+					t.Fatalf("ParseScript: %v", err)
+				}
+				v, _, err := s.ScriptEvaluation()
+				if err != nil {
+					t.Fatalf("ScriptEvaluation: %v", err)
+				}
+				return v
+			}
+
+			var iter storage.Value
+			var weakMatcher, weakInput weak.Pointer[storage.Object]
+			func() {
+				iter = eval(tc.setup)
+				r, s, ok := builtin.RegExpStringIteratorRefs(iter)
+				if !ok {
+					t.Fatal("expected RegExp String Iterator state")
+				}
+				if r == nil || s == nil {
+					t.Fatalf("expected non-nil initial refs: r=%v s=%v", r, s)
+				}
+				weakMatcher = weak.Make(r)
+				weakInput = weak.Make(s)
+
+				var nextFn storage.Value
+				cx.Run(func() {
+					nextFn = cx.GetV(iter, cx.Key(storage.KeyNext))
+				})
+				for range tc.steps {
+					if _, err := cx.HostCall(nextFn, iter, nil); err != nil {
+						t.Fatalf("next failed: %v", err)
+					}
+				}
+				// Overwrite legacy RegExp static input ($_) so only the iterator could retain the input string.
+				eval(`/x/.exec("x")`)
+			}()
+
+			r, s, ok := builtin.RegExpStringIteratorRefs(iter)
+			if !ok {
+				t.Fatal("brand lost after exhaustion")
+			}
+			if r != nil || s != nil {
+				t.Fatalf("exhausted iterator still holds refs: r=%v s=%v", r, s)
+			}
+
+			for range 20 {
+				runtime.GC()
+				if weakMatcher.Value() == nil && weakInput.Value() == nil {
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if weakMatcher.Value() != nil {
+				t.Error("cloned RegExp matcher was not collected while exhausted iterator stayed reachable")
+			}
+			if weakInput.Value() != nil {
+				t.Error("input string was not collected while exhausted iterator stayed reachable")
+			}
+
+			// Calling next again on the exhausted iterator must still succeed and report done.
+			var nextFn storage.Value
+			cx.Run(func() {
+				nextFn = cx.GetV(iter, cx.Key(storage.KeyNext))
+			})
+			res, err := cx.HostCall(nextFn, iter, nil)
+			if err != nil {
+				t.Fatalf("repeat next failed: %v", err)
+			}
+			var done bool
+			var val storage.Value
+			cx.Run(func() {
+				done = storage.ToBoolean(cx.GetV(res, cx.Key(storage.KeyDone)))
+				val = cx.GetV(res, cx.Key(storage.KeyValue))
+			})
+			if !done || !val.IsUndefined() {
+				t.Fatalf("repeat next = {value: %v, done: %v}, want {value: undefined, done: true}", val, done)
+			}
+			runtime.KeepAlive(iter)
 		})
 	}
 }
