@@ -252,7 +252,7 @@ func (f *Formatter) formatNested(list []string, endPat string) []Part {
 }
 
 // makeSplitPattern splits the pattern p into the text before {0}, between {0} and {1}, and after
-// {1}, and reports whether p has {0} and then {1} as its only placeables.
+// {1}. It sets ok on the result when p has {0} followed by {1} and no other "{".
 func makeSplitPattern(p string) splitPat {
 	pre, rest, ok := strings.Cut(p, "{0}")
 	if !ok || strings.Contains(pre, "{") {
@@ -273,8 +273,10 @@ func appendLiteral(parts []Part, s string) []Part {
 	return append(parts, Part{Type: "literal", Value: s})
 }
 
-// contextualSplit returns the pattern p and its pre-split form adjusted for next, the element
-// that follows the conjunction, as ICU's ListFormatter does for Spanish and Hebrew.
+// contextualSplit returns the pattern p and its pre-split form sp, changed for next, the element
+// after the conjunction, as ICU's ListFormatter does: the Spanish "{0} y {1}" and "{0} o {1}"
+// become "{0} e {1}" and "{0} u {1}" as [changesToE] and [changesToU] report, and the Hebrew
+// "{0} ו{1}" becomes "{0} ו-{1}" when next starts with a character outside the Hebrew script.
 func (f *Formatter) contextualSplit(p string, sp splitPat, next string) (string, splitPat) {
 	switch {
 	case f.language == "es" && p == "{0} y {1}" && changesToE(next):
@@ -297,8 +299,9 @@ func asciiLower(c byte) byte {
 }
 
 // changesToE reports whether the Spanish "y" becomes "e" before s: s starts with ASCII "i", or
-// with ASCII "hi" not followed by ASCII "a" or "e". Matching ICU's Spanish ListFormatter rules
-// intentionally inspects only ASCII letters; accented forms such as "í" or "hí" do not match.
+// with ASCII "hi" not followed by ASCII "a" or "e", ignoring case. Matching ICU's Spanish
+// ListFormatter rules intentionally inspects only ASCII letters; accented forms such as "í" or
+// "hí" do not match.
 func changesToE(s string) bool {
 	if len(s) == 0 {
 		return false
@@ -320,10 +323,10 @@ func changesToE(s string) bool {
 }
 
 // changesToU reports whether the Spanish "o" becomes "u" before s: s starts with ASCII "o",
-// "ho" or "8", or is "11" or starts with "11 ". Matching ICU's Spanish ListFormatter rules
-// intentionally inspects only ASCII letters (not "ó" or "hó") and requires exact "11" or an
-// ASCII space after "11" (so inputs like "11." and "11.2" keep "o", as ICU's TestContextual
-// expects).
+// "ho" or "8", ignoring case, or is "11" or starts with "11 ". Matching ICU's Spanish
+// ListFormatter rules intentionally inspects only ASCII letters (not "ó" or "hó") and requires
+// exact "11" or an ASCII space after "11" (so inputs like "11." and "11.2" keep "o", as ICU's
+// TestContextual expects).
 func changesToU(s string) bool {
 	if len(s) == 0 {
 		return false
