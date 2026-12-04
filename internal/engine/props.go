@@ -1366,5 +1366,6 @@ func (cx *ExecutionContext) EnumerableOwnKeys(o *storage.Object, keys []storage.
 			n++
 		}
 	}
+	clear(keys[n:])
 	return keys[:n]
 }

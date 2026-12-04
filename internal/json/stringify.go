@@ -47,7 +47,10 @@ type writer struct {
 	useStackSet bool
 
 	// keys is scratch storage for the keys of the objects being serialized.
-	keys []storage.PropKey
+	// keysDirty is true while an external call may have written into keys's spare capacity
+	// without updating w.keys's length yet.
+	keys      []storage.PropKey
+	keysDirty bool
 
 	// getCaches are the caches for reading the properties whose keys are in keys, by index in keys.
 	// Objects of the same layout that are serialized one after another take the same indices.
@@ -110,6 +113,9 @@ func (s *Stringifier) Stringify(cx *engine.ExecutionContext, value, replacer, sp
 					clear(w.stackSet)
 				}
 				s.stackSet = w.stackSet
+			}
+			if w.keysDirty {
+				w.keys = w.keys[:cap(w.keys)]
 			}
 			s.keys = releaseScratch(w.keys)
 			s.getCaches = releaseScratch(w.getCaches)
@@ -404,7 +410,9 @@ func (w *writer) serializeObject(o *storage.Object) {
 	if w.hasProps {
 		w.keys = append(w.keys, w.props...)
 	} else {
+		w.keysDirty = true
 		w.keys = cx.EnumerableOwnKeys(o, w.keys)
+		w.keysDirty = false
 	}
 	end := len(w.keys)
 	w.buf = append(w.buf, '{')

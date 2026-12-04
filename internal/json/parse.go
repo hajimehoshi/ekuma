@@ -128,11 +128,14 @@ func (p *Parser) release() {
 // maxRetainedScratch is the largest number of elements that a scratch slice of the parser keeps for the next call.
 const maxRetainedScratch = 1 << 16
 
+// releaseScratch clears the active elements of s and returns s[:0], or nil when cap(s)
+// exceeds maxRetainedScratch. Callers must clear any elements dropped by reslicing s before
+// calling releaseScratch so that s[len(s):cap(s)] is already zero.
 func releaseScratch[S ~[]E, E any](s S) S {
 	if cap(s) > maxRetainedScratch {
 		return nil
 	}
-	clear(s[:cap(s)])
+	clear(s)
 	return s[:0]
 }
 
@@ -321,6 +324,7 @@ func (p *Parser) close(f *frame, withRecords bool) (storage.Value, *Record) {
 	}
 	clear(vals)
 	p.vals = p.vals[:f.base]
+	clear(p.keys[f.keyBase:])
 	p.keys = p.keys[:f.keyBase]
 	return v, rec
 }
