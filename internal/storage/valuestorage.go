@@ -573,12 +573,47 @@ func allNumeric(p *Poller, vals []Value) bool {
 	return true
 }
 
+type itemsStorage uint8
+
+const (
+	itemsBoxed itemsStorage = iota
+	itemsNums
+	itemsInts
+)
+
+func classifyItems(p *Poller, vals []Value) itemsStorage {
+	kind := itemsInts
+	for i, v := range vals {
+		if v.O != NumberObject {
+			return itemsBoxed
+		}
+		if kind == itemsInts {
+			if _, ok := isInt32Val(v.N); !ok {
+				kind = itemsNums
+			}
+		}
+		if i%PollInterval == PollInterval-1 {
+			p.Poll()
+		}
+	}
+	return kind
+}
+
 func writeNums(p *Poller, dst []float64, vals []Value) {
 	for i, v := range vals {
 		if i > 0 && i%PollInterval == 0 {
 			p.Poll()
 		}
 		dst[i] = v.N
+	}
+}
+
+func writeInts(p *Poller, dst []int32, vals []Value) {
+	for i, v := range vals {
+		if i > 0 && i%PollInterval == 0 {
+			p.Poll()
+		}
+		dst[i] = int32(v.N)
 	}
 }
 

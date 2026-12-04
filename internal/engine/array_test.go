@@ -6,6 +6,7 @@ package engine_test
 import (
 	"errors"
 	"fmt"
+	"math"
 	"runtime"
 	"testing"
 	"weak"
@@ -13,6 +14,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // TestArrayWithLengthFilledFromEnd tests that filling an array created with its length from the
@@ -181,11 +183,11 @@ func TestNumericArrayOperationsKeepPackedStorage(t *testing.T) {
 			name: "splice returns a packed copy after a mixed insertion",
 			src: `(() => {
 				const a = numbers();
-				const removed = a.splice(1, 2, "mixed");
-				if (a.length !== 40 || a[1] !== "mixed" || a[2] !== 3) throw Error();
+				const removed = a.splice(1, 20, "mixed");
+				if (a.length !== 22 || a[1] !== "mixed" || a[2] !== 21) throw Error();
 				return removed;
 			})()`,
-			want: `a.length === 2 && a[0] === 1 && a[1] === 2`,
+			want: `a.length === 20 && a[0] === 1 && a[19] === 20`,
 		},
 		{
 			name: "destructuring rest copies a packed suffix",
@@ -488,5 +490,433 @@ func BenchmarkArrayCopyWithinDense(b *testing.B) {
 				b.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestArraySliceAndSpliceStorage(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "setup", `
+		const intTemplate = [];
+		for (let i = 0; i < 200; i++) intTemplate.push(i);
+		function makeInts() {
+			return intTemplate.slice();
+		}
+		const numTemplate = [];
+		for (let i = 0; i < 200; i++) numTemplate.push(i === 2 ? -0 : i === 3 ? NaN : i + 0.5);
+		function makeNums() {
+			return numTemplate.slice();
+		}
+		const objs = [];
+		for (let i = 0; i < 200; i++) objs.push({ i });
+		function makeBoxed(n) {
+			const a = [];
+			for (let i = 0; i < n; i++) a.push(i % 2 === 0 ? "s" + i : objs[i]);
+			return a;
+		}
+		function makeHoley(n) {
+			const a = new Array(n);
+			for (let i = 0; i < n; i++) {
+				if (i % 5 !== 0) a[i] = i;
+			}
+			return a;
+		}
+		function eq(a, b) {
+			if (a.length !== b.length) return false;
+			for (let i = 0; i < a.length; i++) {
+				if ((i in a) !== (i in b) || !Object.is(a[i], b[i])) return false;
+			}
+			return true;
+		}
+		const lengths = [0, 1, 16, 17, 100];
+		const out = { slice: {}, splice: {}, checks: [] };
+
+		for (const kind of ["ints", "nums", "boxed", "holey"]) {
+			const make = kind === "ints" ? makeInts : kind === "nums" ? makeNums : kind === "boxed" ? makeBoxed : makeHoley;
+			out.slice[kind] = {};
+			out.splice[kind] = {};
+			const src = make(200);
+			for (const len of lengths) {
+				const start = 1;
+				const end = start + len;
+				const sl = src.slice(start, end);
+				const expected = new Array(len);
+				for (let i = 0; i < len; i++) {
+					if ((start + i) in src) expected[i] = src[start + i];
+				}
+				if (!eq(sl, expected)) out.checks.push("slice " + kind + " len=" + len);
+				out.slice[kind]["n" + len] = sl;
+				// Ensure returned slice does not alias source storage.
+				if (len > 0) {
+					const sl2 = src.slice(start, end);
+					const orig = src[start];
+					sl2[0] = "mutated";
+					if (!Object.is(src[start], orig)) out.checks.push("slice alias " + kind + " len=" + len);
+				}
+
+				const spSrc = make(200);
+				const rem = spSrc.splice(start, len);
+				if (!eq(rem, expected)) out.checks.push("splice rem " + kind + " len=" + len);
+				const wantAfter = new Array(200 - len);
+				for (let i = 0; i < start; i++) {
+					if (i in src) wantAfter[i] = src[i];
+				}
+				for (let i = end; i < 200; i++) {
+					if (i in src) wantAfter[i - len] = src[i];
+				}
+				if (!eq(spSrc, wantAfter)) out.checks.push("splice after " + kind + " len=" + len);
+				out.splice[kind]["n" + len] = rem;
+				if (len > 0) {
+					const spSrc2 = make(200);
+					const rem2 = spSrc2.splice(start, len);
+					const origAfter = spSrc2[0];
+					rem2[0] = "mutated";
+					if (!Object.is(spSrc2[0], origAfter)) out.checks.push("splice alias " + kind + " len=" + len);
+				}
+			}
+		}
+
+		// start > end returns empty array; custom @@species still runs even for empty slice.
+		const ints = makeInts(200);
+		const emptyRev = ints.slice(10, 5);
+		if (emptyRev.length !== 0) out.checks.push("slice start>end");
+		class SubArray extends Array {}
+		const sub = new SubArray(1, 2, 3);
+		if (!(sub.slice(2, 1) instanceof SubArray)) out.checks.push("slice species empty");
+
+		out.srcInts = makeInts(200);
+		out.srcNums = makeNums(200);
+		out.srcBoxed = makeBoxed(200);
+		out;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := v.Object()
+	checks := cx.Get(out, storage.NamedKey(cx.Intern("checks"))).Object()
+	if checks.Length() != 0 {
+		var msgs []string
+		for i := uint32(0); i < checks.Length(); i++ {
+			el, _ := checks.ElementAt(i)
+			msgs = append(msgs, string(el.Str()))
+		}
+		t.Fatalf("slice/splice checks failed: %v", msgs)
+	}
+
+	if !cx.Get(out, storage.NamedKey(cx.Intern("srcInts"))).Object().Raw().IsPackedInts() {
+		t.Fatal("srcInts is not PackedInts")
+	}
+	if !cx.Get(out, storage.NamedKey(cx.Intern("srcNums"))).Object().Raw().IsPackedNums() {
+		t.Fatal("srcNums is not PackedNums")
+	}
+	if cx.Get(out, storage.NamedKey(cx.Intern("srcBoxed"))).Object().Raw().IsPacked() {
+		t.Fatal("srcBoxed should not be packed")
+	}
+
+	for _, op := range []string{"slice", "splice"} {
+		opObj := cx.Get(out, storage.NamedKey(cx.Intern(wtf8.String(op)))).Object()
+		for _, kind := range []string{"ints", "nums", "boxed", "holey"} {
+			kindObj := cx.Get(opObj, storage.NamedKey(cx.Intern(wtf8.String(kind)))).Object()
+			for _, n := range []int{0, 1, 16, 17, 100} {
+				arr := cx.Get(kindObj, storage.NamedKey(cx.Intern(wtf8.String(fmt.Sprintf("n%d", n))))).Object()
+				raw := arr.Raw()
+				switch {
+				case n <= storage.MaxInlineObjectValues:
+					if raw.IsPacked() {
+						t.Errorf("%s %s len=%d: got packed, want boxed inline", op, kind, n)
+					}
+				case kind == "ints":
+					if !raw.IsPackedInts() {
+						t.Errorf("%s %s len=%d: want PackedInts", op, kind, n)
+					}
+				case kind == "nums":
+					if !raw.IsPackedNums() {
+						t.Errorf("%s %s len=%d: want PackedNums", op, kind, n)
+					}
+				default:
+					if raw.IsPacked() {
+						t.Errorf("%s %s len=%d: want boxed", op, kind, n)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestArraySplicePackedIntsTransitions(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "splice_ints", `
+		const intTemplate = [];
+		for (let i = 0; i < 200; i++) intTemplate.push(i);
+		function makeInts() {
+			return intTemplate.slice();
+		}
+		const checks = [];
+
+		// 1. Pure deletion keeps PackedInts (including shrinking past oversized threshold).
+		const delArr = makeInts();
+		const del1 = delArr.splice(10, 1);
+		if (del1.length !== 1 || del1[0] !== 10 || delArr.length !== 199 || delArr[10] !== 11) {
+			checks.push("pure del 1");
+		}
+		const del16 = delArr.splice(10, 16);
+		if (del16.length !== 16 || del16[0] !== 11 || del16[15] !== 26 || delArr[10] !== 27) {
+			checks.push("pure del 16");
+		}
+		const del20 = delArr.splice(10, 20);
+		if (del20.length !== 20 || del20[0] !== 27 || del20[19] !== 46 || delArr[10] !== 47) {
+			checks.push("pure del 20");
+		}
+		const shrinkArr = makeInts();
+		shrinkArr.splice(0, 180);
+		if (shrinkArr.length !== 20 || shrinkArr[0] !== 180 || shrinkArr[19] !== 199) {
+			checks.push("shrink");
+		}
+
+		// 2. int32 insertion and growth keep PackedInts.
+		const insInt = makeInts();
+		const insRem = insInt.splice(10, 1, 99);
+		if (insRem.length !== 1 || insRem[0] !== 10 || insInt.length !== 200 || insInt[10] !== 99 || insInt[11] !== 11) {
+			checks.push("ins int32 replace");
+		}
+		insInt.splice(10, 0, -2147483648, 0, 2147483647);
+		if (insInt.length !== 203 || insInt[10] !== -2147483648 || !Object.is(insInt[11], 0) || insInt[12] !== 2147483647 || insInt[13] !== 99) {
+			checks.push("ins int32 bounds");
+		}
+		const growInt = makeInts();
+		const extra = makeInts();
+		growInt.splice(50, 2, ...extra);
+		if (growInt.length !== 398 || growInt[49] !== 49 || growInt[50] !== 0 || growInt[249] !== 199 || growInt[250] !== 52) {
+			checks.push("grow int32");
+		}
+
+		// 3. -0 insertion widens PackedInts -> PackedNums and preserves -0.
+		const negZero = makeInts();
+		negZero.splice(10, 0, -0);
+		if (negZero.length !== 201 || !Object.is(negZero[10], -0) || 1 / negZero[10] !== -Infinity || negZero[9] !== 9 || negZero[11] !== 10) {
+			checks.push("negZero");
+		}
+
+		// 4. float64 and int32-overflow insertion widen PackedInts -> PackedNums.
+		const floatIns = makeInts();
+		floatIns.splice(10, 0, 1.5);
+		if (floatIns.length !== 201 || floatIns[10] !== 1.5 || floatIns[11] !== 10) {
+			checks.push("floatIns");
+		}
+		const overInt = makeInts();
+		overInt.splice(10, 1, 2147483648);
+		if (overInt.length !== 200 || overInt[10] !== 2147483648 || overInt[11] !== 11) {
+			checks.push("overInt");
+		}
+
+		// 5. String insertion unpacks PackedInts directly to boxed.
+		const strIns = makeInts();
+		const strRem = strIns.splice(10, 1, "x", "y", "z");
+		if (strRem.length !== 1 || strRem[0] !== 10 || strIns.length !== 202 || strIns[10] !== "x" || strIns[12] !== "z" || strIns[13] !== 11) {
+			checks.push("strIns");
+		}
+
+		({
+			checks,
+			delArr, del1, del16, del20, shrinkArr,
+			insInt, growInt,
+			negZero, floatIns, overInt,
+			strIns, strRem,
+			holeTarget: makeInts(),
+		});
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := v.Object()
+	checks := cx.Get(res, storage.NamedKey(cx.Intern("checks"))).Object()
+	if checks.Length() != 0 {
+		var msgs []string
+		for i := uint32(0); i < checks.Length(); i++ {
+			el, _ := checks.ElementAt(i)
+			msgs = append(msgs, string(el.Str()))
+		}
+		t.Fatalf("splice transition checks failed: %v", msgs)
+	}
+
+	get := func(name string) *storage.Object {
+		return cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object()
+	}
+
+	for _, name := range []string{"delArr", "del20", "shrinkArr", "insInt", "growInt"} {
+		if !get(name).Raw().IsPackedInts() {
+			t.Errorf("%s: expected PackedInts", name)
+		}
+	}
+	for _, name := range []string{"del1", "del16", "strRem"} {
+		if get(name).Raw().IsPacked() {
+			t.Errorf("%s: expected boxed inline array", name)
+		}
+	}
+	for _, name := range []string{"negZero", "floatIns", "overInt"} {
+		if !get(name).Raw().IsPackedNums() {
+			t.Errorf("%s: expected PackedNums", name)
+		}
+	}
+	if get("strIns").Raw().IsPacked() {
+		t.Error("strIns: expected boxed array")
+	}
+
+	// 6. Hole insertion via SpliceElements unpacks PackedInts to boxed and preserves the hole.
+	holeTarget := get("holeTarget")
+	if !holeTarget.Raw().IsPackedInts() {
+		t.Fatal("holeTarget is not PackedInts")
+	}
+	rem, ok := cx.SpliceElements(holeTarget, int64(holeTarget.Length()), 10, 0, []storage.Value{storage.Hole})
+	if !ok {
+		t.Fatal("SpliceElements with Hole failed")
+	}
+	if rem.Length() != 0 || holeTarget.Length() != 201 {
+		t.Fatalf("unexpected lengths: rem=%d target=%d", rem.Length(), holeTarget.Length())
+	}
+	if holeTarget.Raw().IsPacked() {
+		t.Error("holeTarget should be unpacked after Hole insertion")
+	}
+	if holeTarget.HasElementAt(10) {
+		t.Error("holeTarget[10] should be a hole")
+	}
+	if el, ok := holeTarget.ElementAt(11); !ok || el.Number() != 10 {
+		t.Errorf("holeTarget[11] = (%v, %t), want (10, true)", el, ok)
+	}
+}
+
+func TestArraySliceAndSpliceAllocs(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "alloc_setup", `
+		const ints = [];
+		for (let i = 0; i < 200; i++) ints.push(i);
+		const nums = [0.5];
+		for (let i = 1; i < 200; i++) nums.push(i + 0.5);
+		const boxed = [];
+		for (let i = 0; i < 200; i++) boxed.push("s" + i);
+		({ ints, nums, boxed });
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup := v.Object()
+	ints := cx.Get(setup, storage.NamedKey(cx.Intern("ints"))).Object()
+	nums := cx.Get(setup, storage.NamedKey(cx.Intern("nums"))).Object()
+	boxed := cx.Get(setup, storage.NamedKey(cx.Intern("boxed"))).Object()
+	if !ints.Raw().IsPackedInts() || !nums.Raw().IsPackedNums() || boxed.Raw().IsPacked() {
+		t.Fatalf("unexpected initial storage: ints=%t nums=%t boxedPacked=%t",
+			ints.Raw().IsPackedInts(), nums.Raw().IsPackedNums(), boxed.Raw().IsPacked())
+	}
+
+	// CopyElementRange: 1 alloc for lengths 0, 1, MaxInlineObjectValues across all representations.
+	for _, tc := range []struct {
+		name string
+		arr  *storage.Object
+	}{
+		{"PackedInts", ints},
+		{"PackedNums", nums},
+		{"Boxed", boxed},
+	} {
+		for _, n := range []int64{0, 1, storage.MaxInlineObjectValues} {
+			var sink *storage.Object
+			allocs := testing.AllocsPerRun(50, func() {
+				var ok bool
+				sink, ok = cx.CopyElementRange(tc.arr, 10, 10+n)
+				if !ok {
+					t.Fatal("CopyElementRange returned false")
+				}
+			})
+			if sink.Length() != uint32(n) {
+				t.Fatalf("%s CopyElementRange len=%d: got %d", tc.name, n, sink.Length())
+			}
+			if allocs != 1 {
+				t.Errorf("%s CopyElementRange len=%d: got %.1f allocs/op, want 1", tc.name, n, allocs)
+			}
+		}
+	}
+
+	// SpliceElements: 1 alloc for small removed arrays (0, 1, MaxInlineObjectValues),
+	// and PackedInts stays un-widened on pure deletion and int32 replacement.
+	const runs = 20
+	for _, tc := range []struct {
+		name       string
+		makeScript string
+		checkKeep  func(*storage.Object) bool
+		item       storage.Value
+	}{
+		{
+			name:       "PackedInts",
+			makeScript: `(() => { const a = []; for (let i = 0; i < 200; i++) a.push(i); return a; })()`,
+			checkKeep:  func(o *storage.Object) bool { return o.Raw().IsPackedInts() },
+			item:       storage.Number(99),
+		},
+		{
+			name:       "PackedNums",
+			makeScript: `(() => { const a = [0.5]; for (let i = 1; i < 200; i++) a.push(i + 0.5); return a; })()`,
+			checkKeep:  func(o *storage.Object) bool { return o.Raw().IsPackedNums() },
+			item:       storage.Number(math.Copysign(0, -1)),
+		},
+		{
+			name:       "Boxed",
+			makeScript: `(() => { const a = []; for (let i = 0; i < 200; i++) a.push("s" + i); return a; })()`,
+			checkKeep:  func(o *storage.Object) bool { return !o.Raw().IsPacked() },
+			item:       storage.Undefined,
+		},
+	} {
+		for _, del := range []int64{0, 1, storage.MaxInlineObjectValues} {
+			// Pre-build runs+1 fresh arrays so AllocsPerRun measures only SpliceElements itself.
+			pool := make([]*storage.Object, runs+1)
+			for i := range pool {
+				av, err := runScript(cx, "pool", tc.makeScript)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pool[i] = av.Object()
+			}
+			idx := 0
+			var sink *storage.Object
+			allocs := testing.AllocsPerRun(runs, func() {
+				o := pool[idx]
+				idx++
+				var ok bool
+				sink, ok = cx.SpliceElements(o, int64(o.Length()), 10, del, nil)
+				if !ok {
+					t.Fatal("SpliceElements returned false")
+				}
+			})
+			if sink.Length() != uint32(del) {
+				t.Fatalf("%s SpliceElements del=%d: got removed len %d", tc.name, del, sink.Length())
+			}
+			if allocs != 1 {
+				t.Errorf("%s SpliceElements del=%d: got %.1f allocs/op, want 1", tc.name, del, allocs)
+			}
+			if !tc.checkKeep(pool[runs]) {
+				t.Errorf("%s SpliceElements del=%d: storage representation unexpectedly changed", tc.name, del)
+			}
+		}
+
+		// In-place 1-for-1 replacement keeps length constant and allocates only the removed array.
+		av, err := runScript(cx, "repl", tc.makeScript)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := av.Object()
+		items := []storage.Value{tc.item}
+		var sink *storage.Object
+		allocs := testing.AllocsPerRun(50, func() {
+			var ok bool
+			sink, ok = cx.SpliceElements(target, int64(target.Length()), 10, 1, items)
+			if !ok {
+				t.Fatal("SpliceElements replace returned false")
+			}
+		})
+		if sink.Length() != 1 {
+			t.Fatalf("%s SpliceElements replace: got removed len %d", tc.name, sink.Length())
+		}
+		if allocs != 1 {
+			t.Errorf("%s SpliceElements replace: got %.1f allocs/op, want 1", tc.name, allocs)
+		}
+		if !tc.checkKeep(target) {
+			t.Errorf("%s SpliceElements replace: storage representation unexpectedly changed", tc.name)
+		}
 	}
 }
