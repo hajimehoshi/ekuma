@@ -186,13 +186,12 @@ func (f *fn) bindingOperand(e ast.Expr) (reg int32, name string) {
 		// localReg excludes the uninitialized this of a derived constructor.
 		return f.localReg("this"), ""
 	case *ast.Identifier:
-		return f.readReg(e.Name), e.Name
+		return f.localReg(e.Name), e.Name
 	case *ast.AssignExpr:
 		if id, ok := e.Target.(*ast.Identifier); ok {
-			if lb := f.assignableLocal(id.Name); lb != nil {
+			if r := f.assignableReg(id.Name); r >= 0 {
 				f.assign(e, -1)
-				f.seal(lb)
-				return lb.reg, id.Name
+				return r, id.Name
 			}
 		}
 	case *ast.UpdateExpr:
@@ -541,7 +540,7 @@ func (f *fn) concatPart(first int32, e ast.Expr, op bytecode.Opcode) {
 	r := int32(-1)
 	switch e := e.(type) {
 	case *ast.Identifier:
-		r = f.readReg(e.Name)
+		r = f.localReg(e.Name)
 	case *ast.ThisExpr:
 		r = f.localReg("this")
 	}
@@ -1326,13 +1325,7 @@ func (f *fn) member(n *ast.MemberExpr, dst int32) {
 	}
 	if !n.Computed {
 		name := n.Property.(*ast.Identifier).Name
-		var obj int32
-		if b := f.lengthOf(n); b != nil {
-			// Reading the length of a string keeps no reference to it, so the read needs no seal.
-			obj = b.reg
-		} else {
-			obj = f.immediateOperand(n.Object)
-		}
+		obj := f.immediateOperand(n.Object)
 		f.chainCheck(n.Optional, obj)
 		f.setPos(n.Property.Start())
 		if name == "length" {
@@ -1561,9 +1554,6 @@ func (f *fn) methodReference(c *ast.MemberExpr, base int32) {
 	}
 	if p, ok := c.Property.(*ast.Identifier); ok && !c.Computed {
 		if obj := f.localReceiver(c.Object); obj >= 0 {
-			if id, ok := c.Object.(*ast.Identifier); ok {
-				f.sealLocal(id.Name)
-			}
 			f.chainCheck(c.Optional, obj)
 			f.setPos(p.Start())
 			f.emit(bytecode.OpGetMethod, base, obj, f.site(wtf8.String(p.Name)))
@@ -2366,7 +2356,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 			if id, ok := n.Value.(*ast.Identifier); ok && scope == storeResolves && dst < 0 {
 				// An inert local variable keeps its value until the store, which can read
 				// its register.
-				if r := f.readReg(id.Name); r >= 0 {
+				if r := f.localReg(id.Name); r >= 0 {
 					f.storeVarTo(n, name, r, false, scope)
 					return
 				}
@@ -2397,7 +2387,6 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 					f.emitConcatK(local, s, dst)
 					return
 				}
-				f.seal(lb)
 				if k, ok := numberLit(n.Value); ok {
 					if op, ok := constOps[n.Op]; ok {
 						f.emit(op, local, local, f.constArg(op, k))
@@ -2512,7 +2501,6 @@ func (f *fn) chainedStore(e ast.Expr, lb *binding) bool {
 	defer f.free(mark)
 	t := f.assignTargetBefore(m, inner.Value, true, false, false)
 	f.expr(inner.Value, local)
-	f.seal(lb)
 	f.storeTarget(t, local)
 	return true
 }

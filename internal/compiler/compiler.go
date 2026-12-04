@@ -85,8 +85,7 @@ type binding struct {
 	// got its first value.
 	initialized bool
 
-	// appended is set once exclusive string growth to the binding was compiled. Every other read
-	// of its register compiled from then on follows an OpSeal of it.
+	// appended is set once exclusive string growth to the binding was compiled.
 	appended bool
 
 	// loopSealed is set while a loop that has no appends to the binding is compiled, after an
@@ -807,11 +806,12 @@ func (f *fn) finish() *bytecode.Func {
 	b.Keys = releaseBuf(&sc.keyBufs, b.Keys)
 	b.Consts = releaseBuf(&sc.constBufs, b.Consts)
 	f.promoteCopies()
-	f.settleAppends()
 	if f.firstEmptyObject != 0 {
 		f.presizeNewObjects()
 	}
-	f.settleAccums()
+	appendSeals := f.settleAppends()
+	accumSeals := f.settleAccums()
+	f.insertSeals(appendSeals, accumSeals)
 	f.pruneDeadOps()
 	for pc := 0; pc+2 < len(b.Code); pc++ {
 		first, second, third := &b.Code[pc], b.Code[pc+1], b.Code[pc+2]
@@ -1615,7 +1615,6 @@ func (f *fn) loadStatic(name string, r ref, dst int32, orUndef bool) {
 			f.emit(bytecode.OpCheckTDZ, r.b.reg, f.key(wtf8.String(name)), 0)
 		}
 		if r.b.reg != dst {
-			f.seal(r.b)
 			f.emit(bytecode.OpMove, dst, r.b.reg, 0)
 		}
 	case refUpval:
@@ -1809,15 +1808,6 @@ func (c *compiler) globalLexical(name string) bool {
 // read without a check, and -1 otherwise.
 func (f *fn) localReg(name string) int32 {
 	if b := f.uncheckedLocal(name); b != nil {
-		return b.reg
-	}
-	return -1
-}
-
-// readReg is localReg for an instruction that reads the register right away.
-func (f *fn) readReg(name string) int32 {
-	if b := f.uncheckedLocal(name); b != nil {
-		f.seal(b)
 		return b.reg
 	}
 	return -1

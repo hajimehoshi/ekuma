@@ -13,16 +13,11 @@ import (
 )
 
 // Appending or prepending to a variable can leave a string in its register that the next
-// instruction growing it may extend in place. An OpSeal precedes other reads that can retain
-// a reference to the string. Reading its length needs no seal. settleAppends disables in-place
-// growth when the finished code can read the string through a hidden or unsealed reference.
-
-// seal shares the string in b before an instruction can retain a reference to it.
-func (f *fn) seal(b *binding) {
-	if b.appended && !b.loopSealed {
-		f.emit(bytecode.OpSeal, b.reg, 0, 0)
-	}
-}
+// instruction growing it may extend in place. settleAppends tracks escaping reads over the
+// finished bytecode CFG and inserts OpSeal before reads that can retain a reference to the
+// string (reading its length needs no seal), disabling in-place growth only when a register
+// has a hidden reader, self-append, or an unsealable adjacent read. sealLoop hoists a single
+// OpSeal before a read-only loop so CFG analysis sees the register already sealed inside it.
 
 // sealLoop emits, before the loop s, an OpSeal of each variable with OpAppends that s mentions but
 // does not append to, so that its reads in s need no seals. It returns the mark to pass to
@@ -113,14 +108,6 @@ func (ls *loopScan) node(n ast.Node) bool {
 	return !ls.appended
 }
 
-// sealLocal is seal for the variable name when it is a local of f that can be read without a
-// check.
-func (f *fn) sealLocal(name string) {
-	if b := f.uncheckedLocal(name); b != nil {
-		f.seal(b)
-	}
-}
-
 // appends prepares b for in-place string growth. The caller must preserve operand evaluation order.
 func (f *fn) appends(b *binding, value ast.Expr) bool {
 	if b.appended {
@@ -166,22 +153,6 @@ func (f *fn) inLoop() bool {
 	return false
 }
 
-// lengthOf returns the local variable with appends whose length n reads without an optional
-// chain, or nil.
-func (f *fn) lengthOf(n *ast.MemberExpr) *binding {
-	if len(f.appendRegs) == 0 {
-		return nil
-	}
-	id, ok := n.Object.(*ast.Identifier)
-	if !ok || n.Computed || n.Optional || n.Property.(*ast.Identifier).Name != "length" {
-		return nil
-	}
-	if b := f.uncheckedLocal(id.Name); b != nil && b.appended {
-		return b
-	}
-	return nil
-}
-
 // emitStringGrowth compiles an append or prepend to local and leaves its value in dst if needed.
 func (f *fn) emitStringGrowth(local int32, value ast.Expr, dst int32, op bytecode.Opcode) {
 	if s, ok := value.(*ast.StringLit); ok {
@@ -198,7 +169,6 @@ func (f *fn) emitStringGrowth(local int32, value ast.Expr, dst int32, op bytecod
 		f.free(mark)
 	}
 	if dst >= 0 && dst != local {
-		f.emit(bytecode.OpSeal, local, 0, 0)
 		f.emit(bytecode.OpMove, dst, local, 0)
 	}
 }
@@ -257,11 +227,18 @@ func (f *fn) nestedMentions(name string) bool {
 	return f.nestedNames[name]
 }
 
+// sealPlan records the CFG-computed OpSeal insertions for one exclusive-ownership pass.
+type sealPlan struct {
+	regs    []int32
+	seals   []uint64
+	refused uint64
+}
+
 // settleAppends disables in-place string growth for registers with unsafe reads in the
-// completed code of f.
-func (f *fn) settleAppends() {
+// completed code of f and returns the OpSeal insertions needed before escaping reads.
+func (f *fn) settleAppends() sealPlan {
 	if len(f.appendRegs) == 0 {
-		return
+		return sealPlan{}
 	}
 	regs := f.appendRegs
 	f.appendRegs = f.appendRegs[:0]
@@ -269,39 +246,48 @@ func (f *fn) settleAppends() {
 	f.appendBindings = f.appendBindings[:0]
 	code := f.f.Code
 	var refused uint64
-	if len(regs) > 64 || f.readsByName() {
+	var seals []uint64
+	allRefused := len(regs) > 64 || f.readsByName()
+	if allRefused {
 		refused = ^uint64(0)
 	} else {
-		unsealed, _ := f.exclusiveReads(regs, false)
-		refused = f.hiddenReads(regs) | unsealed
+		refused, seals = f.exclusiveReads(regs, false)
+		refused |= f.hiddenReads(regs)
 	}
-	if refused == 0 {
-		return
-	}
-	isRefused := func(reg int32) bool {
-		k := slices.Index(regs, reg)
-		return k >= 0 && (k >= 64 || refused&(1<<k) != 0)
-	}
-	for pc := range code {
-		in := &code[pc]
-		switch in.Op {
-		case bytecode.OpAppend, bytecode.OpAppendK, bytecode.OpPrepend, bytecode.OpPrependK:
-			if !isRefused(in.A) {
+	if allRefused || refused != 0 {
+		isRefused := func(reg int32) bool {
+			k := slices.Index(regs, reg)
+			return k >= 0 && (allRefused || k >= 64 || refused&(1<<k) != 0)
+		}
+		for pc := range code {
+			in := &code[pc]
+			switch in.Op {
+			case bytecode.OpAppend, bytecode.OpAppendK, bytecode.OpPrepend, bytecode.OpPrependK:
+				if !isRefused(in.A) {
+					continue
+				}
+			default:
 				continue
 			}
-		default:
-			continue
+			switch in.Op {
+			case bytecode.OpAppend:
+				in.Op, in.B, in.C = bytecode.OpAdd, in.A, in.B
+			case bytecode.OpAppendK:
+				in.Op, in.B, in.C = bytecode.OpConcatK, in.A, in.B
+			case bytecode.OpPrepend:
+				in.Op, in.C = bytecode.OpAdd, in.A
+			case bytecode.OpPrependK:
+				in.C = 1
+			}
 		}
-		switch in.Op {
-		case bytecode.OpAppend:
-			in.Op, in.B, in.C = bytecode.OpAdd, in.A, in.B
-		case bytecode.OpAppendK:
-			in.Op, in.B, in.C = bytecode.OpConcatK, in.A, in.B
-		case bytecode.OpPrepend:
-			in.Op, in.C = bytecode.OpAdd, in.A
-		case bytecode.OpPrependK:
-			in.C = 1
-		}
+	}
+	if allRefused || len(seals) == 0 {
+		return sealPlan{}
+	}
+	return sealPlan{
+		regs:    regs,
+		seals:   seals,
+		refused: refused,
 	}
 }
 
@@ -321,12 +307,12 @@ func (f *fn) canAccumulate(reg int32) bool {
 	return true
 }
 
-// settleAccums disallows ownership of registers with hidden readers and seals values before
-// explicit escapes. Registers may be reused by bindings with disjoint scopes.
-func (f *fn) settleAccums() {
+// settleAccums disallows ownership of registers with hidden readers and returns the OpSeal
+// insertions needed before explicit escapes. Registers may be reused by bindings with disjoint scopes.
+func (f *fn) settleAccums() sealPlan {
 	regs := f.accumRegs
 	if len(regs) == 0 {
-		return
+		return sealPlan{}
 	}
 	var refused uint64
 	var seals []uint64
@@ -343,32 +329,65 @@ func (f *fn) settleAccums() {
 			}
 		}
 	}
-	f.insertAccumSeals(regs, seals, refused)
+	if allRefused || len(seals) == 0 {
+		return sealPlan{}
+	}
+	return sealPlan{
+		regs:    regs,
+		seals:   seals,
+		refused: refused,
+	}
 }
 
-func (f *fn) insertAccumSeals(regs []int32, seals []uint64, refused uint64) {
+// insertSeals inserts the OpSeal instructions recorded in a and b in a single PC-remapping pass
+// and updates jump targets, exception handlers, and source positions.
+func (f *fn) insertSeals(a, b sealPlan) {
 	var count int
-	for _, mask := range seals {
-		count += bits.OnesCount64(mask &^ refused)
+	for _, mask := range a.seals {
+		count += bits.OnesCount64(mask &^ a.refused)
+	}
+	for _, mask := range b.seals {
+		count += bits.OnesCount64(mask &^ b.refused)
 	}
 	if count == 0 {
 		return
 	}
-	b := f.f
-	code := make([]bytecode.Instr, 0, len(b.Code)+count)
+	fn := f.f
+	code := make([]bytecode.Instr, 0, len(fn.Code)+count)
 	// A jump to an instruction must run any seals immediately before it.
-	newPCs := make([]int32, len(b.Code)+1)
-	for pc, in := range b.Code {
+	newPCs := make([]int32, len(fn.Code)+1)
+	for pc, in := range fn.Code {
 		newPCs[pc] = int32(len(code))
-		for mask := seals[pc] &^ refused; mask != 0; mask &= mask - 1 {
-			code = append(code, bytecode.Instr{
-				Op: bytecode.OpSeal,
-				A:  regs[bits.TrailingZeros64(mask)],
-			})
+		firstSeal := len(code)
+		if len(a.seals) > 0 {
+			for mask := a.seals[pc] &^ a.refused; mask != 0; mask &= mask - 1 {
+				code = append(code, bytecode.Instr{
+					Op: bytecode.OpSeal,
+					A:  a.regs[bits.TrailingZeros64(mask)],
+				})
+			}
+		}
+		if len(b.seals) > 0 {
+			for mask := b.seals[pc] &^ b.refused; mask != 0; mask &= mask - 1 {
+				reg := b.regs[bits.TrailingZeros64(mask)]
+				dup := false
+				for _, prev := range code[firstSeal:] {
+					if prev.A == reg {
+						dup = true
+						break
+					}
+				}
+				if !dup {
+					code = append(code, bytecode.Instr{
+						Op: bytecode.OpSeal,
+						A:  reg,
+					})
+				}
+			}
 		}
 		code = append(code, in)
 	}
-	newPCs[len(b.Code)] = int32(len(code))
+	newPCs[len(fn.Code)] = int32(len(code))
 	for pc := range code {
 		in := &code[pc]
 		mask := opFlows[in.Op].targets
@@ -389,14 +408,14 @@ func (f *fn) insertAccumSeals(regs []int32, seals []uint64, refused uint64) {
 			}
 		}
 	}
-	for i := range b.Handlers {
-		h := &b.Handlers[i]
+	for i := range fn.Handlers {
+		h := &fn.Handlers[i]
 		h.Start, h.End, h.Target = newPCs[h.Start], newPCs[h.End], newPCs[h.Target]
 	}
-	for i := range b.Positions {
-		b.Positions[i].PC = newPCs[b.Positions[i].PC]
+	for i := range fn.Positions {
+		fn.Positions[i].PC = newPCs[fn.Positions[i].PC]
 	}
-	b.Code = code
+	fn.Code = code
 }
 
 // pruneDeadOps removes no-op instructions (self-OpMove, and OpSeal on registers for which no
@@ -562,18 +581,17 @@ func (f *fn) hiddenReads(regs []int32) uint64 {
 	return refused
 }
 
-// exclusiveReads tracks registers that may own an exclusive value. A string must already
-// have a seal at an escaping read. For a BigInt, record where to insert a seal, or refuse
-// ownership when an instruction must stay adjacent to its predecessor.
+// exclusiveReads tracks registers that may own an exclusive value and records where to insert
+// an OpSeal before each escaping read, or refuses ownership when an instruction must stay
+// adjacent to its predecessor, performs an unsealed self-append/prepend, or (for strings) can
+// never reach a growth instruction with an exclusive value.
 func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []uint64) {
 	code := f.f.Code
 	handlers := f.f.Handlers
 	// in holds, by instruction, the set of the registers that may own a value before it.
 	in := make([]uint64, len(code))
 	seen := make([]bool, len(code))
-	if bigint {
-		seals = make([]uint64, len(code))
-	}
+	var reused uint64
 	stack := []int32{0}
 	seen[0] = true
 	flow := func(pc int, state uint64) {
@@ -609,8 +627,12 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 			if k := slices.Index(regs, inst.A); k >= 0 {
 				bit := uint64(1) << k
 				grewBit = bit
-				if !bigint && before&bit != 0 && (inst.Op == bytecode.OpAppend || inst.Op == bytecode.OpPrepend) && inst.B == inst.A {
-					refused |= bit
+				if !bigint && before&bit != 0 {
+					if (inst.Op == bytecode.OpAppend || inst.Op == bytecode.OpPrepend) && inst.B == inst.A {
+						refused |= bit
+					} else {
+						reused |= bit
+					}
 				}
 				after |= bit
 			}
@@ -628,7 +650,10 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 				bit := uint64(1) << k
 				r := regs[k]
 				if f.escapesExclusive(pc, r, bigint) {
-					if bigint && canInsertSeal(code, pc) {
+					if canInsertSeal(code, pc) {
+						if seals == nil {
+							seals = make([]uint64, len(code))
+						}
 						seals[pc] |= bit
 						after &^= bit
 					} else {
@@ -665,6 +690,13 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 				}
 			}
 		}
+	}
+	if !bigint {
+		all := ^uint64(0)
+		if len(regs) < 64 {
+			all = uint64(1)<<len(regs) - 1
+		}
+		refused |= all &^ reused
 	}
 	return refused, seals
 }
@@ -708,7 +740,7 @@ func canInsertSeal(code []bytecode.Instr, pc int) bool {
 		return true
 	}
 	prev := code[pc-1].Op
-	if opFlows[prev].flow == bytecode.FlowNextOrSkip || prev == bytecode.OpCopyPropToGlobal {
+	if opFlows[prev].flow == bytecode.FlowNextOrSkip || prev == bytecode.OpCopyPropToGlobal || prev == bytecode.OpMulAdd {
 		return false
 	}
 	return pc < 2 || prev != bytecode.OpExtra || code[pc-2].Op != bytecode.OpIterNextPair
