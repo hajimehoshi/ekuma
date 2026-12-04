@@ -296,8 +296,9 @@ func asciiLower(c byte) byte {
 	return c
 }
 
-// changesToE reports whether the Spanish "y" becomes "e" before s: s starts with "i", or with
-// "hi" not followed by "a" or "e".
+// changesToE reports whether the Spanish "y" becomes "e" before s: s starts with ASCII "i", or
+// with ASCII "hi" not followed by ASCII "a" or "e". Matching ICU's Spanish ListFormatter rules
+// intentionally inspects only ASCII letters; accented forms such as "í" or "hí" do not match.
 func changesToE(s string) bool {
 	if len(s) == 0 {
 		return false
@@ -318,8 +319,11 @@ func changesToE(s string) bool {
 	return true
 }
 
-// changesToU reports whether the Spanish "o" becomes "u" before s: s starts with "o", "ho" or
-// "8", or is "11" or starts with "11 ".
+// changesToU reports whether the Spanish "o" becomes "u" before s: s starts with ASCII "o",
+// "ho" or "8", or is "11" or starts with "11 ". Matching ICU's Spanish ListFormatter rules
+// intentionally inspects only ASCII letters (not "ó" or "hó") and requires exact "11" or an
+// ASCII space after "11" (so inputs like "11." and "11.2" keep "o", as ICU's TestContextual
+// expects).
 func changesToU(s string) bool {
 	if len(s) == 0 {
 		return false
