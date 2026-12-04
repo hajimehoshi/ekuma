@@ -174,7 +174,7 @@ notified or time out. With no pending jobs or waiters, it returns immediately.
 Use a context with a deadline to cancel script execution and the promise jobs it runs.
 Property operations such as `Value.Get` and `Value.Set` can run JavaScript through getters,
 setters, or proxies, and module operations such as `Module.LoadRequestedModules`, `Module.Link`,
-`Module.Namespace`, and `ParseJSONModule` can also run pending jobs. Give these operations a
+`Module.Namespace`, and `VM.ParseJSONModule` can also run pending jobs. Give these operations a
 deadline too when working with values from unreliable scripts. Calls made inside a host callback
 also inherit the outer call's context.
 
@@ -245,7 +245,7 @@ no unexpected failures. See the [ICU coverage inventory](internal/icutest/upstre
 - Best-fit locale matching keeps the lookup match of a request whose script is too far from
   every available locale, such as `ha` for `ha-Arab`, where ICU selects the default locale
 - A BigInt has at most 2^30 bits, as in V8: an operation or a conversion whose result would be
-  larger throws a RangeError, and a larger literal is a SyntaxError. `ValueOf` panics for a
+  larger throws a RangeError, and a larger literal is a SyntaxError. `VM.ValueOf` panics for a
   larger `*big.Int`, and a `Func` that returns one throws a RangeError
 - Source phase imports and `%AbstractModuleSource%` exist, but importing the source of any
   module throws a SyntaxError, since no host API gives a module a module source
