@@ -136,11 +136,28 @@ type nestedPat struct {
 	multiOne bool
 }
 
+// nextPlaceable returns the index of the first "{0}" or "{1}" in p and its digit ('0' or '1'),
+// or (-1, 0) if p contains neither.
+func nextPlaceable(p string) (int, byte) {
+	for off := 0; off < len(p); {
+		rel := strings.IndexByte(p[off:], '{')
+		if rel < 0 {
+			return -1, 0
+		}
+		i := off + rel
+		if i+2 < len(p) && p[i+2] == '}' && (p[i+1] == '0' || p[i+1] == '1') {
+			return i, p[i+1]
+		}
+		off = i + 1
+	}
+	return -1, 0
+}
+
 func parseNestedPattern(p string) nestedPat {
 	var np nestedPat
 	for p != "" {
-		i := strings.IndexByte(p, '{')
-		if i < 0 || i+2 >= len(p) || p[i+2] != '}' || (p[i+1] != '0' && p[i+1] != '1') {
+		i, which := nextPlaceable(p)
+		if i < 0 {
 			if np.hasOne {
 				np.after = append(np.after, nestedPiece{lit: p})
 			} else {
@@ -155,7 +172,7 @@ func parseNestedPattern(p string) nestedPat {
 				np.before = append(np.before, nestedPiece{lit: p[:i]})
 			}
 		}
-		if p[i+1] == '0' {
+		if which == '0' {
 			if np.hasOne {
 				np.after = append(np.after, nestedPiece{elem: true})
 			} else {
@@ -321,15 +338,15 @@ func changesToU(s string) bool {
 func deconstruct(p string, first, second []Part) []Part {
 	var out []Part
 	for p != "" {
-		i := strings.IndexByte(p, '{')
-		if i < 0 || i+2 >= len(p) || p[i+2] != '}' || (p[i+1] != '0' && p[i+1] != '1') {
+		i, which := nextPlaceable(p)
+		if i < 0 {
 			out = append(out, Part{Type: "literal", Value: p})
 			break
 		}
 		if i > 0 {
 			out = append(out, Part{Type: "literal", Value: p[:i]})
 		}
-		if p[i+1] == '0' {
+		if which == '0' {
 			out = append(out, first...)
 		} else {
 			out = append(out, second...)

@@ -86,6 +86,11 @@ func TestFormatNestedEquivalence(t *testing.T) {
 		{"dup0", "{0}+{0},{1}", "{0},{1}", "{0}&{1}"},
 		{"no1_in_middle", "({1})", "{0}!", "{0}-{1}"},
 		{"multi1", "{1}/{0}/{1}", "{0},{1}", "{0}&{1}"},
+		{"literal_brace", "{a} {0}, {1}", "{b} {0}, {1}", "{c} {0} & {1}"},
+		{"double_brace", "{{0}}, {1}", "{{0}}, {{1}}", "{{0}} & {{1}}"},
+		{"literal_brace_reversed", "{x} {1}, {0}", "{y} {1}; {0}", "{z} {1} & {0}"},
+		{"literal_brace_multi1", "{x} {1}/{0}/{1}", "{0},{1}", "{0}&{1}"},
+		{"literal_brace_no1", "{x} {1}", "{y} {0}!", "{0}-{1}"},
 	}
 	in := []string{"a", "b", "c", "d", "e"}
 	for _, tc := range cases {
@@ -105,4 +110,124 @@ func TestFormatNestedEquivalence(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLiteralBracePatterns(t *testing.T) {
+	lit := func(v string) Part { return Part{Type: "literal", Value: v} }
+	elem := func(v string) Part { return Part{Type: "element", Value: v} }
+
+	t.Run("deconstruct", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			pattern string
+			want    []Part
+		}{
+			{
+				name:    "unknown_placeable_before_0_and_1",
+				pattern: "{foo} {0} {bar} {1} {baz}",
+				want:    []Part{lit("{foo} "), elem("a"), lit(" {bar} "), elem("b"), lit(" {baz}")},
+			},
+			{
+				name:    "adjacent_open_braces",
+				pattern: "{{0}} and {{1}}",
+				want:    []Part{lit("{"), elem("a"), lit("} and {"), elem("b"), lit("}")},
+			},
+			{
+				name:    "incomplete_0_before_1",
+				pattern: "{0{1}",
+				want:    []Part{lit("{0"), elem("b")},
+			},
+			{
+				name:    "trailing_unclosed_brace",
+				pattern: "{0} {x",
+				want:    []Part{elem("a"), lit(" {x")},
+			},
+			{
+				name:    "only_literal_brace",
+				pattern: "{",
+				want:    []Part{lit("{")},
+			},
+			{
+				name:    "reversed_after_literal_brace",
+				pattern: "{2} {1} before {0}",
+				want:    []Part{lit("{2} "), elem("b"), lit(" before "), elem("a")},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				f := &Formatter{
+					pair:      tc.pattern,
+					pairSplit: makeSplitPattern(tc.pattern),
+				}
+				got := f.Format([]string{"a", "b"})
+				if !slices.Equal(got, tc.want) {
+					t.Errorf("Format(%q) = %v, want %v", tc.pattern, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("nested", func(t *testing.T) {
+		cases := []struct {
+			name               string
+			start, middle, end string
+			in                 []string
+			want               []Part
+		}{
+			{
+				name:   "literal_brace_before_0_and_1",
+				start:  "{s} {0}, {1}",
+				middle: "{m} {0}, {1}",
+				end:    "{e} {0} {x} {1} {t}",
+				in:     []string{"a", "b", "c", "d"},
+				want: []Part{
+					lit("{s} "), elem("a"), lit(", "),
+					lit("{m} "), elem("b"), lit(", "),
+					lit("{e} "), elem("c"), lit(" {x} "), elem("d"), lit(" {t}"),
+				},
+			},
+			{
+				name:   "double_brace_around_placeables",
+				start:  "{{0}}, {{1}}",
+				middle: "{{0}}, {{1}}",
+				end:    "{{0}} & {{1}}",
+				in:     []string{"a", "b", "c"},
+				want: []Part{
+					lit("{"), elem("a"), lit("}, {"),
+					lit("{"), elem("b"), lit("} & {"),
+					elem("c"),
+					lit("}"),
+					lit("}"),
+				},
+			},
+			{
+				name:   "literal_brace_in_after_section",
+				start:  "{a} {1} {b} {0} {c}",
+				middle: "{0}, {1}",
+				end:    "{d} {0} & {1}",
+				in:     []string{"x", "y", "z"},
+				want: []Part{
+					lit("{a} "),
+					lit("{d} "), elem("y"), lit(" & "), elem("z"),
+					lit(" {b} "), elem("x"), lit(" {c}"),
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				f := &Formatter{
+					start:       tc.start,
+					middle:      tc.middle,
+					end:         tc.end,
+					startSplit:  makeSplitPattern(tc.start),
+					middleSplit: makeSplitPattern(tc.middle),
+					endSplit:    makeSplitPattern(tc.end),
+				}
+				got := f.Format(tc.in)
+				if !slices.Equal(got, tc.want) {
+					t.Errorf("Format(%q) =\n got  %v\n want %v", tc.in, got, tc.want)
+				}
+			})
+		}
+	})
 }
