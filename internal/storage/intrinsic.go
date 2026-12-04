@@ -146,6 +146,7 @@ const (
 	IntrinsicArrayIteratorPrototypeNext
 	IntrinsicArraySpeciesGetter
 	IntrinsicGeneratorPrototypeNext
+	IntrinsicDateNow
 
 	// The initial values of these functions are what the built-ins treat specially.
 	IntrinsicArrayPrototypeToString
@@ -166,9 +167,8 @@ const (
 	IntrinsicWeakMapPrototypeDelete
 	IntrinsicWeakSetPrototypeAdd
 
-	// The functions that the engine calls.
+	// The engine calls this function to parse a JSON module when no JSON parser is registered.
 	IntrinsicJSONParse
-	IntrinsicDateNow
 
 	// The global parse functions shared with Number.
 	IntrinsicParseFloat
