@@ -585,3 +585,55 @@ func TestParseDateTimeUTCOffsetCases(t *testing.T) {
 		}
 	}
 }
+
+func TestUnitFromString(t *testing.T) {
+	cases := []struct {
+		in   string
+		want temporal.Unit
+		ok   bool
+	}{
+		{"year", temporal.UnitYear, true},
+		{"years", temporal.UnitYear, true},
+		{"month", temporal.UnitMonth, true},
+		{"months", temporal.UnitMonth, true},
+		{"week", temporal.UnitWeek, true},
+		{"weeks", temporal.UnitWeek, true},
+		{"day", temporal.UnitDay, true},
+		{"days", temporal.UnitDay, true},
+		{"hour", temporal.UnitHour, true},
+		{"hours", temporal.UnitHour, true},
+		{"minute", temporal.UnitMinute, true},
+		{"minutes", temporal.UnitMinute, true},
+		{"second", temporal.UnitSecond, true},
+		{"seconds", temporal.UnitSecond, true},
+		{"millisecond", temporal.UnitMillisecond, true},
+		{"milliseconds", temporal.UnitMillisecond, true},
+		{"microsecond", temporal.UnitMicrosecond, true},
+		{"microseconds", temporal.UnitMicrosecond, true},
+		{"nanosecond", temporal.UnitNanosecond, true},
+		{"nanoseconds", temporal.UnitNanosecond, true},
+		{"auto", temporal.UnitAuto, true},
+		{"autos", 0, false},
+		{"", 0, false},
+		{"unset", 0, false},
+		{"YEAR", 0, false},
+		{"invalid", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := temporal.UnitFromString(tc.in)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("UnitFromString(%q) = (%v, %v), want (%v, %v)", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func BenchmarkUnitFromString(b *testing.B) {
+	for _, s := range []string{"nanosecond", "nanoseconds", "auto", "invalid"} {
+		b.Run(s, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_, _ = temporal.UnitFromString(s)
+			}
+		})
+	}
+}

@@ -243,10 +243,29 @@ var unitNames = [...]string{"year", "month", "week", "day", "hour", "minute", "s
 // UnitFromString returns the unit that the singular or plural name s stands for, accepting
 // "auto" too.
 func UnitFromString(s string) (Unit, bool) {
-	for u, n := range unitNames {
-		if s == n || (Unit(u) != UnitAuto && s == n+"s") {
-			return Unit(u), true
-		}
+	switch s {
+	case "year", "years":
+		return UnitYear, true
+	case "month", "months":
+		return UnitMonth, true
+	case "week", "weeks":
+		return UnitWeek, true
+	case "day", "days":
+		return UnitDay, true
+	case "hour", "hours":
+		return UnitHour, true
+	case "minute", "minutes":
+		return UnitMinute, true
+	case "second", "seconds":
+		return UnitSecond, true
+	case "millisecond", "milliseconds":
+		return UnitMillisecond, true
+	case "microsecond", "microseconds":
+		return UnitMicrosecond, true
+	case "nanosecond", "nanoseconds":
+		return UnitNanosecond, true
+	case "auto":
+		return UnitAuto, true
 	}
 	return 0, false
 }
