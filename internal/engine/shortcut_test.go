@@ -260,11 +260,83 @@ func TestValidationRejectsSkippedLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if recover() == nil {
+		if _, ok := recover().(string); !ok {
 			t.Error("validation accepted a dispatch that skipped the second load")
 		}
 	}()
 	engine.CheckDispatchSequence(f, 0, 2)
+}
+
+func TestValidationUnrollIncGetIndex(t *testing.T) {
+	makeFunc := func(mark bool) *bytecode.Func {
+		f := &bytecode.Func{
+			NumRegs: 8,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpIncGetIndex, A: 1, B: 1},
+				{Op: bytecode.OpGetIndex, A: 5, B: 0, C: 1},
+				{Op: bytecode.OpAdd, A: 4, B: 4, C: 5},
+				{Op: bytecode.OpIncGetIndex, A: 2, B: 2},
+				{Op: bytecode.OpGetIndex, A: 6, B: 0, C: 2},
+				{Op: bytecode.OpAdd, A: 4, B: 4, C: 6},
+				{Op: bytecode.OpIncGetIndex, A: 3, B: 3},
+				{Op: bytecode.OpGetIndex, A: 7, B: 0, C: 3},
+				{Op: bytecode.OpAdd, A: 4, B: 4, C: 7},
+				{Op: bytecode.OpReturn, A: 4},
+			},
+		}
+		if mark {
+			f.MarkFusions()
+		}
+		if err := f.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	// With FlagUnrollIncGetIndex set, stepping directly from 0 to 9 is accepted.
+	engine.CheckDispatchSequence(makeFunc(true), 0, 9)
+
+	// Without FlagUnrollIncGetIndex, stepping from 0 to 9 must fail validation.
+	t.Run("rejected without flag", func(t *testing.T) {
+		defer func() {
+			if _, ok := recover().(string); !ok {
+				t.Error("validation accepted a 9-instruction jump without FlagUnrollIncGetIndex")
+			}
+		}()
+		engine.CheckDispatchSequence(makeFunc(false), 0, 9)
+	})
+}
+
+func TestValidationReturnedPropertyProtoCache(t *testing.T) {
+	cx := newTestContext(t)
+	if _, err := runScript(cx, "setup", `
+		const proto = { p: 42 };
+		function getP() { return this.p; }
+		const make = () => Object.create(proto);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	f, err := runScript(cx, "func", `getP;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		v, err := runScript(cx, "warm", `getP.call(make());`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !v.IsNumber() || v.Number() != 42 {
+			t.Fatalf("got %v, want 42", v)
+		}
+	}
+	engine.CorruptCaches(f)
+	defer func() {
+		if _, ok := recover().(string); !ok {
+			t.Error("validation accepted corrupted ReturnedProperty CacheProto entry")
+		}
+	}()
+	if _, err := runScript(cx, "hit", `getP.call(make());`); err != nil {
+		t.Error(err)
+	}
 }
 
 func TestValidationRejectsWrongCacheEntry(t *testing.T) {

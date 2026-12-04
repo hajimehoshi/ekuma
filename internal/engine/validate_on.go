@@ -355,6 +355,15 @@ func (ag *agent) checkInstr(s *execStep, pc int, regs []storage.Value) {
 			}
 		}
 	}
+	if code[s.pc].Flags&bytecode.FlagUnrollIncGetIndex != 0 && s.pc+8 < len(code) {
+		b, r := ag.fitsRange(s, regs, pc, s.pc, s.pc+8)
+		if r && b < 0 {
+			return
+		}
+		if r && !reached {
+			bad, reached = b, r
+		}
+	}
 	switch {
 	case !reached && code[s.pc].Op.IsTailCall():
 		// The callee took the place of the frame.
@@ -382,7 +391,7 @@ func canFuse(first, second bytecode.Instr) bool {
 	case bytecode.OpIterNextPair:
 		return second.Op == bytecode.OpIterNext && second.B == first.B
 	case bytecode.OpNewObject:
-		return second.Op == bytecode.OpCopyProps && second.A == first.A
+		return first.FuseNext && second.Op == bytecode.OpCopyProps && second.A == first.A && second.B != first.A
 	case bytecode.OpSetIndexInt, bytecode.OpSetIndexIntStrict:
 		return (second.Op == bytecode.OpSetIndexInt || second.Op == bytecode.OpSetIndexIntStrict) && second.A == first.A
 	case bytecode.OpGetIndex:
@@ -437,6 +446,20 @@ func (ag *agent) fits3(s *execStep, regs []storage.Value, to, first, second, thi
 	}
 	for r := range regs {
 		if sameBits(s.regs[r], regs[r]) || bytecode.MayWrite(code, first, r) || bytecode.MayWrite(code, second, r) || bytecode.MayWrite(code, third, r) || ag.hasOpenUpval(s, r) {
+			continue
+		}
+		return r, true
+	}
+	return -1, true
+}
+
+func (ag *agent) fitsRange(s *execStep, regs []storage.Value, to, first, last int) (bad int, reached bool) {
+	code := s.fp.Code
+	if !bytecode.CanContinueAt(code, last, to) {
+		return -1, false
+	}
+	for r := range regs {
+		if sameBits(s.regs[r], regs[r]) || bytecode.MayWriteRange(code, first, last+1, r) || ag.hasOpenUpval(s, r) {
 			continue
 		}
 		return r, true

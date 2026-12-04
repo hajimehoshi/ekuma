@@ -68,3 +68,27 @@ func TestHandlerCovers(t *testing.T) {
 		}
 	}
 }
+
+func TestMayReadWriteRange(t *testing.T) {
+	code := []bytecode.Instr{
+		{Op: bytecode.OpMove, A: 1, B: 0},
+		{Op: bytecode.OpInstanceof, A: 2, B: 1, C: 0},
+		{Op: bytecode.OpExtra, A: 0},
+		{Op: bytecode.OpAdd, A: 3, B: 1, C: 2},
+	}
+	if !bytecode.MayWriteRange(code, 0, len(code), 1) || !bytecode.MayWriteRange(code, 0, len(code), 2) || !bytecode.MayWriteRange(code, 0, len(code), 3) {
+		t.Error("MayWriteRange missed a written register across OpExtra")
+	}
+	if bytecode.MayWriteRange(code, 0, len(code), 0) {
+		t.Error("MayWriteRange reported read-only register 0 as written")
+	}
+	if bytecode.MayWriteRange(code, 1, 3, 1) {
+		t.Error("MayWriteRange reported register 1 as written in [1:3)")
+	}
+	if !bytecode.MayReadRange(code, 1, len(code), 2) {
+		t.Error("MayReadRange missed register 2 read after OpExtra")
+	}
+	if bytecode.MayReadRange(code, 0, 3, 3) {
+		t.Error("MayReadRange reported register 3 as read in [0:3)")
+	}
+}

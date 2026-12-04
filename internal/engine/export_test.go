@@ -13,6 +13,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // NewExecutionContextWithBigIntResultLimit limits checked BigInt results to maxBits bits.
@@ -232,11 +233,100 @@ func CheckDispatchSequence(f *bytecode.Func, pcs ...int) {
 		frames: []frame{{
 			fp: fp,
 		}},
-		stack: make([]storage.Value, fp.Nregs+1),
+		active: &ExecutionContext{},
+		stack:  make([]storage.Value, fp.Nregs+1),
 	}
 	for _, pc := range pcs {
 		ag.checkStep(fp, pc, ag.stack)
 	}
+}
+
+// UnfuseFunc clones f and its nested Protos into an unoptimized reference form that still passes
+// [bytecode.Func.Validate]: it clears FuseNext, FuseCompound, and FlagUnrollIncGetIndex, and
+// demotes optional fused opcodes to their base forms.
+func UnfuseFunc(f *bytecode.Func) *bytecode.Func {
+	cp := *f
+	cp.Code = slices.Clone(f.Code)
+	cp.Consts = slices.Clone(f.Consts)
+	cp.Keys = slices.Clone(f.Keys)
+	for i := range cp.Code {
+		in := &cp.Code[i]
+		in.FuseNext = false
+		in.FuseCompound = false
+		in.Flags &^= bytecode.FlagUnrollIncGetIndex
+		switch in.Op {
+		case bytecode.OpGetPropChain, bytecode.OpGetPropAdd:
+			in.Op = bytecode.OpGetProp
+		case bytecode.OpIncGetIndex:
+			in.Op = bytecode.OpInc
+		case bytecode.OpPostIncGetIndex:
+			in.Op = bytecode.OpPostInc
+		case bytecode.OpMulAdd:
+			in.Op = bytecode.OpMul
+		}
+	}
+	if len(f.Protos) > 0 {
+		cp.Protos = make([]*bytecode.Func, len(f.Protos))
+		for i, p := range f.Protos {
+			cp.Protos[i] = UnfuseFunc(p)
+		}
+	}
+	return &cp
+}
+
+// DisableScriptShortcuts prepares every FuncProto in s and clears its frameless call/new shortcuts
+// (LeafKind, ReturnedProperty, SimpleCtor, ForwardCtor).
+func DisableScriptShortcuts(s *Script) {
+	disableFuncProtoShortcuts(s.code)
+}
+
+func disableFuncProtoShortcuts(fp *storage.FuncProto) {
+	fp.Prepare()
+	fp.LeafKind = storage.LeafNone
+	fp.ReturnedProperty = nil
+	fp.SimpleCtor = nil
+	fp.ForwardCtor = nil
+	for _, p := range fp.Protos {
+		disableFuncProtoShortcuts(p)
+	}
+}
+
+// BindUnfusedScript clones u's bytecode into its unfused reference form, validates it, binds it to
+// cx, and disables all FuncProto frameless shortcuts.
+func BindUnfusedScript(cx *ExecutionContext, u *UnboundScript) (*Script, error) {
+	unfused := UnfuseFunc(u.code)
+	if err := unfused.Validate(); err != nil {
+		return nil, err
+	}
+	s := &Script{
+		code: cx.linkShared(unfused, &scriptOrModule{
+			file:  u.file,
+			realm: cx.realm,
+		}),
+	}
+	DisableScriptShortcuts(s)
+	return s, nil
+}
+
+// ParseUnfusedScript compiles src, rewrites the compiled bytecode into its unfused reference form,
+// validates it, binds it to cx, and disables all FuncProto frameless shortcuts.
+func ParseUnfusedScript(cx *ExecutionContext, file string, src wtf8.String) (*Script, error) {
+	bc, err := compileScriptCode(file, src)
+	if err != nil {
+		return nil, err
+	}
+	unfused := UnfuseFunc(bc)
+	if err := unfused.Validate(); err != nil {
+		return nil, err
+	}
+	s := &Script{
+		code: cx.linkShared(unfused, &scriptOrModule{
+			file:  file,
+			realm: cx.realm,
+		}),
+	}
+	DisableScriptShortcuts(s)
+	return s, nil
 }
 
 // CorruptCaches makes every filled cache of the function f answer wrongly for the receivers that

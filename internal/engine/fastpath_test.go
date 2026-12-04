@@ -32,6 +32,9 @@ import (
 //go:embed interp.go
 var interpSource string
 
+//go:embed quiet_exec.go
+var quietExecSource string
+
 // fastPathCalls are the calls that the fast paths of the interpreter loop may make: builtins and
 // conversions that compile to plain instructions, and helpers that the compiler inlines there.
 var fastPathCalls = map[string]bool{
@@ -445,4 +448,227 @@ func fastPath(f *ast.File) []ast.Stmt {
 		}
 	}
 	return nil
+}
+
+type negatedValidateExecAllowEntry struct {
+	file  string
+	name  string
+	match func(fn *ast.FuncDecl, label string, condStmt ast.Stmt) bool
+}
+
+// TestNoUnallowlistedNegatedValidateExec enforces that interpreter fast paths do not hide behind
+// !validateExec (or validateExec == false) to bypass runtime validation. Only the explicit,
+// documented frameless cross-frame call/new shortcuts (whose callee frames are stepped through
+// under -tags=ekumavalidate) are allowlisted.
+func TestNoUnallowlistedNegatedValidateExec(t *testing.T) {
+	allowlist := []negatedValidateExecAllowEntry{
+		{
+			// Frameless leaf calls in (*agent).execFast skip pushing a callee frame; under
+			// ekumavalidate, execution pushes the frame so the callee's instructions are checked.
+			file: "interp.go",
+			name: "execFast:LeafKind",
+			match: func(fn *ast.FuncDecl, _ string, condStmt ast.Stmt) bool {
+				if fn == nil || fn.Name.Name != "execFast" {
+					return false
+				}
+				ifStmt, ok := condStmt.(*ast.IfStmt)
+				if !ok || len(ifStmt.Body.List) != 1 {
+					return false
+				}
+				inner, ok := ifStmt.Body.List[0].(*ast.IfStmt)
+				return ok && astMentionsIdent(inner.Init, "LeafKind")
+			},
+		},
+		{
+			// Frameless SimpleCtor and ForwardCtor shortcuts in (*agent).exec construct instances
+			// without stepping through the constructor body.
+			file: "interp.go",
+			name: "exec:SimpleCtor/ForwardCtor",
+			match: func(fn *ast.FuncDecl, _ string, condStmt ast.Stmt) bool {
+				if fn == nil || fn.Name.Name != "exec" {
+					return false
+				}
+				ifStmt, ok := condStmt.(*ast.IfStmt)
+				if !ok || len(ifStmt.Body.List) != 2 {
+					return false
+				}
+				s0, ok0 := ifStmt.Body.List[0].(*ast.IfStmt)
+				s1, ok1 := ifStmt.Body.List[1].(*ast.IfStmt)
+				return ok0 && ok1 &&
+					astMentionsIdent(s0.Init, "SimpleCtor") &&
+					astMentionsIdent(s1.Init, "ForwardCtor")
+			},
+		},
+		{
+			// afterSimpleNew chains back-to-back OpNew / OpReturn after SimpleCtor or ForwardCtor
+			// without returning through the main validated dispatch loop.
+			file: "interp.go",
+			name: "exec:afterSimpleNew",
+			match: func(fn *ast.FuncDecl, label string, condStmt ast.Stmt) bool {
+				if fn == nil || fn.Name.Name != "exec" || label != "afterSimpleNew" {
+					return false
+				}
+				_, ok := condStmt.(*ast.ForStmt)
+				return ok
+			},
+		},
+	}
+
+	hits := make([]int, len(allowlist))
+	sources := []struct {
+		name string
+		src  string
+	}{
+		{name: "interp.go", src: interpSource},
+		{name: "quiet_exec.go", src: quietExecSource},
+	}
+
+	for _, sf := range sources {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, sf.name, sf.src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var (
+			curFn      *ast.FuncDecl
+			stmtLabels = map[ast.Stmt]string{}
+		)
+		ast.Inspect(f, func(n ast.Node) bool {
+			if ls, ok := n.(*ast.LabeledStmt); ok {
+				stmtLabels[ls.Stmt] = ls.Label.Name
+			}
+			return true
+		})
+
+		var walk func(n ast.Node, condOwner ast.Stmt)
+		walk = func(n ast.Node, condOwner ast.Stmt) {
+			if n == nil {
+				return
+			}
+			switch node := n.(type) {
+			case *ast.FuncDecl:
+				prev := curFn
+				curFn = node
+				if node.Body != nil {
+					for _, stmt := range node.Body.List {
+						walk(stmt, nil)
+					}
+				}
+				curFn = prev
+				return
+			case *ast.IfStmt:
+				walk(node.Init, nil)
+				walk(node.Cond, node)
+				walk(node.Body, nil)
+				walk(node.Else, nil)
+				return
+			case *ast.ForStmt:
+				walk(node.Init, nil)
+				walk(node.Cond, node)
+				walk(node.Post, nil)
+				walk(node.Body, nil)
+				return
+			case *ast.UnaryExpr:
+				if isNegatedValidateExec(node) {
+					checkNegatedValidateExec(t, fset, sf.name, node.Pos(), curFn, stmtLabels[condOwner], condOwner, allowlist, hits)
+					return
+				}
+			case *ast.BinaryExpr:
+				if isValidateExecFalseComparison(node) {
+					checkNegatedValidateExec(t, fset, sf.name, node.Pos(), curFn, stmtLabels[condOwner], condOwner, allowlist, hits)
+					return
+				}
+			}
+			ast.Inspect(n, func(child ast.Node) bool {
+				if child == n {
+					return true
+				}
+				walk(child, condOwner)
+				return false
+			})
+		}
+		for _, d := range f.Decls {
+			walk(d, nil)
+		}
+	}
+
+	for i, entry := range allowlist {
+		if hits[i] != 1 {
+			t.Errorf("allowlist entry %s (%s): matched %d times, want 1", entry.name, entry.file, hits[i])
+		}
+	}
+}
+
+func checkNegatedValidateExec(
+	t *testing.T,
+	fset *token.FileSet,
+	file string,
+	pos token.Pos,
+	fn *ast.FuncDecl,
+	label string,
+	condStmt ast.Stmt,
+	allowlist []negatedValidateExecAllowEntry,
+	hits []int,
+) {
+	t.Helper()
+	for i, entry := range allowlist {
+		if entry.file == file && entry.match(fn, label, condStmt) {
+			hits[i]++
+			return
+		}
+	}
+	t.Errorf("%v: forbidden negated validateExec outside frameless cross-frame allowlist", fset.Position(pos))
+}
+
+func unwrapParens(e ast.Expr) ast.Expr {
+	for {
+		p, ok := e.(*ast.ParenExpr)
+		if !ok {
+			return e
+		}
+		e = p.X
+	}
+}
+
+func isValidateExecIdent(e ast.Expr) bool {
+	id, ok := unwrapParens(e).(*ast.Ident)
+	return ok && id.Name == "validateExec"
+}
+
+func isNegatedValidateExec(u *ast.UnaryExpr) bool {
+	return u.Op == token.NOT && isValidateExecIdent(u.X)
+}
+
+func isValidateExecFalseComparison(b *ast.BinaryExpr) bool {
+	if b.Op != token.EQL && b.Op != token.NEQ {
+		return false
+	}
+	isBool := func(e ast.Expr, name string) bool {
+		id, ok := unwrapParens(e).(*ast.Ident)
+		return ok && id.Name == name
+	}
+	if b.Op == token.EQL {
+		return isValidateExecIdent(b.X) && isBool(b.Y, "false") ||
+			isBool(b.X, "false") && isValidateExecIdent(b.Y)
+	}
+	return isValidateExecIdent(b.X) && isBool(b.Y, "true") ||
+		isBool(b.X, "true") && isValidateExecIdent(b.Y)
+}
+
+func astMentionsIdent(n ast.Node, name string) bool {
+	if n == nil {
+		return false
+	}
+	found := false
+	ast.Inspect(n, func(x ast.Node) bool {
+		if found {
+			return false
+		}
+		if id, ok := x.(*ast.Ident); ok && id.Name == name {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }

@@ -53,14 +53,13 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 		case bytecode.OpSeal:
 			regs[i.A].Seal()
 		case bytecode.OpNewObject:
-			if pc < len(code) && !ag.InterruptFlag.Load() {
-				if next := &code[pc]; next.Op == bytecode.OpCopyProps && next.A == i.A {
-					if src := regs[next.B]; src.IsObject() {
-						if clone, ok := cx.CloneOrdinaryObject(src.O); ok {
-							regs[i.A] = storage.Value{O: clone}
-							pc++
-							continue
-						}
+			if i.FuseNext && !ag.InterruptFlag.Load() {
+				next := &code[pc]
+				if src := regs[next.B]; src.IsObject() {
+					if clone, ok := cx.CloneOrdinaryObject(src.O); ok {
+						regs[i.A] = storage.Value{O: clone}
+						pc++
+						continue
 					}
 				}
 			}

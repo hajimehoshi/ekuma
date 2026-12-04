@@ -547,25 +547,145 @@ func TestMarkFusionsUnrollIncGetIndex(t *testing.T) {
 		name   string
 		mutate func(f *bytecode.Func)
 	}{
+		// Position 1 (n = seq[1]): writes arr (n.B).
 		{
-			name: "n.A == n.B",
+			name: "seq[1] writes arr (n.A == n.B)",
 			mutate: func(f *bytecode.Func) {
 				f.Code[1].A = 0
 				f.Code[2].C = 0
 			},
 		},
+		// Position 2 (n2 = seq[2]): writes arr (accReg == n.B).
 		{
-			name: "m1.B == n.B",
+			name: "seq[2] writes arr (accReg == n.B)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[2].A = 0
+				f.Code[2].B = 0
+				f.Code[5].A = 0
+				f.Code[5].B = 0
+				f.Code[8].B = 0
+			},
+		},
+		// Position 3 (m1 = seq[3]): writes arr, accReg, or m2.B.
+		{
+			name: "seq[3] writes arr (m1.B == n.B)",
 			mutate: func(f *bytecode.Func) {
 				f.Code[3] = bytecode.Instr{Op: bytecode.OpIncGetIndex, A: 0, B: 0}
 				f.Code[4].C = 0
 			},
 		},
 		{
-			name: "m2.B == n.B",
+			name: "seq[3] writes acc (m1.B == accReg)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[3] = bytecode.Instr{Op: bytecode.OpIncGetIndex, A: 4, B: 4}
+				f.Code[4].C = 4
+			},
+		},
+		{
+			name: "seq[3] writes m2.B (m1.B == m2.B)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[3] = bytecode.Instr{Op: bytecode.OpIncGetIndex, A: 3, B: 3}
+				f.Code[4].C = 3
+			},
+		},
+		// Position 4 (mn1 = seq[4]): writes arr, accReg, m1.B, or m2.B.
+		{
+			name: "seq[4] writes arr (mn1.A == n.B)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[4].A = 0
+				f.Code[5].C = 0
+			},
+		},
+		{
+			name: "seq[4] writes acc (mn1.A == accReg)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[4].A = 4
+				f.Code[5].C = 4
+			},
+		},
+		{
+			name: "seq[4] writes m1.B (mn1.A == m1.B)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[4].A = 2
+				f.Code[5].C = 2
+			},
+		},
+		{
+			name: "seq[4] writes m2.B (mn1.A == m2.B)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[4].A = 3
+				f.Code[5].C = 3
+			},
+		},
+		// Position 5 (ma1 = seq[5]): writes m1.B or m2.B (via accReg).
+		{
+			name: "seq[5] writes m1.B (accReg == m1.B)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[2].A = 2
+				f.Code[2].B = 2
+				f.Code[5].A = 2
+				f.Code[5].B = 2
+				f.Code[8].B = 2
+			},
+		},
+		{
+			name: "seq[5] writes m2.B (accReg == m2.B)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[2].A = 3
+				f.Code[2].B = 3
+				f.Code[5].A = 3
+				f.Code[5].B = 3
+				f.Code[8].B = 3
+			},
+		},
+		// Position 6 (m2 = seq[6]): writes arr or accReg.
+		{
+			name: "seq[6] writes arr (m2.B == n.B)",
 			mutate: func(f *bytecode.Func) {
 				f.Code[6] = bytecode.Instr{Op: bytecode.OpIncGetIndex, A: 0, B: 0}
 				f.Code[7].C = 0
+			},
+		},
+		{
+			name: "seq[6] writes acc (m2.B == accReg)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[6] = bytecode.Instr{Op: bytecode.OpIncGetIndex, A: 4, B: 4}
+				f.Code[7].C = 4
+			},
+		},
+		// Position 7 (mn2 = seq[7]): writes accReg, m1.B, or m2.B.
+		{
+			name: "seq[7] writes acc (mn2.A == accReg)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[7].A = 4
+				f.Code[8].C = 4
+			},
+		},
+		{
+			name: "seq[7] writes m1.B (mn2.A == m1.B)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[7].A = 2
+				f.Code[8].C = 2
+			},
+		},
+		{
+			name: "seq[7] writes m2.B (mn2.A == m2.B)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[7].A = 3
+				f.Code[8].C = 3
+			},
+		},
+		// Position 8 (ma2 = seq[8]): writes m1.B or m2.B.
+		{
+			name: "seq[8] writes m1.B (ma2.A == m1.B)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[8].A = 2
+			},
+		},
+		{
+			name: "seq[8] writes m2.B (ma2.A == m2.B)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[8].A = 3
 			},
 		},
 	}
@@ -586,4 +706,236 @@ func TestMarkFusionsUnrollIncGetIndex(t *testing.T) {
 			}
 		})
 	}
+
+	// Non-hazards after the last read of arr are still permitted.
+	for _, tc := range []struct {
+		name   string
+		mutate func(f *bytecode.Func)
+	}{
+		{
+			name: "seq[7] writes arr after last OpGetIndex read (mn2.A == n.B)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[7].A = 0
+				f.Code[8].C = 0
+			},
+		},
+		{
+			name: "seq[8] writes arr (ma2.A == n.B)",
+			mutate: func(f *bytecode.Func) {
+				f.Code[8].A = 0
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := makeFunc()
+			tc.mutate(f)
+			f.MarkFusions()
+			if f.Code[0].Flags&bytecode.FlagUnrollIncGetIndex == 0 {
+				t.Fatalf("MarkFusions cleared FlagUnrollIncGetIndex on %s", tc.name)
+			}
+			if err := f.Validate(); err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+		})
+	}
+}
+
+func TestMarkFusionsNewObjectCopyProps(t *testing.T) {
+	makeFunc := func(copyA, copyB int32) *bytecode.Func {
+		return &bytecode.Func{
+			Name:    "clone",
+			File:    "test.js",
+			NumRegs: 3,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpNewObject, A: 1, B: 0, C: 0},
+				{Op: bytecode.OpCopyProps, A: copyA, B: copyB},
+				{Op: bytecode.OpReturn, A: 1},
+			},
+		}
+	}
+
+	valid := makeFunc(1, 0)
+	valid.MarkFusions()
+	if !valid.Code[0].FuseNext {
+		t.Fatal("valid OpNewObject+OpCopyProps: FuseNext not set")
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid OpNewObject+OpCopyProps: Validate: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name         string
+		copyA, copyB int32
+	}{
+		{name: "aliased src (second.B == first.A)", copyA: 1, copyB: 1},
+		{name: "distinct dst (second.A != first.A)", copyA: 2, copyB: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := makeFunc(tc.copyA, tc.copyB)
+			f.MarkFusions()
+			if f.Code[0].FuseNext {
+				t.Fatalf("MarkFusions set FuseNext despite %s", tc.name)
+			}
+			if err := f.Validate(); err != nil {
+				t.Fatalf("Validate after MarkFusions: %v", err)
+			}
+			f.Code[0].FuseNext = true
+			if err := f.Validate(); !errors.Is(err, bytecode.ErrSequence) {
+				t.Fatalf("forced FuseNext: got %v, want ErrSequence", err)
+			}
+		})
+	}
+}
+
+func TestMarkFusionsCompoundHazards(t *testing.T) {
+	t.Run("OpGetIndex compound", func(t *testing.T) {
+		// Registers: 0=arr, 1=idx, 2=rhs, 3=tmp, 4=sum.
+		makeFunc := func() *bytecode.Func {
+			return &bytecode.Func{
+				Name:    "getIndexCompound",
+				File:    "test.js",
+				NumRegs: 5,
+				Code: []bytecode.Instr{
+					{Op: bytecode.OpGetIndex, A: 3, B: 0, C: 1},
+					{Op: bytecode.OpAdd, A: 4, B: 3, C: 2},
+					{Op: bytecode.OpSetIndex, A: 0, B: 1, C: 4},
+					{Op: bytecode.OpReturn, A: 4},
+				},
+			}
+		}
+		valid := makeFunc()
+		valid.MarkFusions()
+		if !valid.Code[0].FuseCompound {
+			t.Fatal("valid OpGetIndex compound: FuseCompound not set")
+		}
+		if err := valid.Validate(); err != nil {
+			t.Fatalf("Validate: %v", err)
+		}
+		for _, tc := range []struct {
+			name   string
+			mutate func(f *bytecode.Func)
+		}{
+			{
+				name: "seq[0] writes receiver (first.A == first.B)",
+				mutate: func(f *bytecode.Func) {
+					f.Code[0].A = 0
+					f.Code[1].B = 0
+				},
+			},
+			{
+				name: "seq[0] writes index (first.A == first.C)",
+				mutate: func(f *bytecode.Func) {
+					f.Code[0].A = 1
+					f.Code[1].B = 1
+				},
+			},
+			{
+				name: "seq[1] writes receiver (second.A == first.B)",
+				mutate: func(f *bytecode.Func) {
+					f.Code[1].A = 0
+					f.Code[2].C = 0
+				},
+			},
+			{
+				name: "seq[1] writes index (second.A == first.C)",
+				mutate: func(f *bytecode.Func) {
+					f.Code[1].A = 1
+					f.Code[2].C = 1
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := makeFunc()
+				tc.mutate(f)
+				f.MarkFusions()
+				if f.Code[0].FuseCompound {
+					t.Fatalf("MarkFusions set FuseCompound despite %s", tc.name)
+				}
+				f.Code[0].FuseCompound = true
+				if err := f.Validate(); !errors.Is(err, bytecode.ErrSequence) {
+					t.Fatalf("forced FuseCompound: got %v, want ErrSequence", err)
+				}
+			})
+		}
+	})
+
+	t.Run("OpGetIndexInt compound", func(t *testing.T) {
+		makeFunc := func() *bytecode.Func {
+			return &bytecode.Func{
+				Name:    "getIndexIntCompound",
+				File:    "test.js",
+				NumRegs: 4,
+				Code: []bytecode.Instr{
+					{Op: bytecode.OpGetIndexInt, A: 2, B: 0, C: 1},
+					{Op: bytecode.OpInc, A: 3, B: 2},
+					{Op: bytecode.OpSetIndexInt, A: 0, B: 1, C: 3},
+					{Op: bytecode.OpReturn, A: 3},
+				},
+			}
+		}
+		valid := makeFunc()
+		valid.MarkFusions()
+		if !valid.Code[0].FuseCompound {
+			t.Fatal("valid OpGetIndexInt compound: FuseCompound not set")
+		}
+		for _, tc := range []struct {
+			name   string
+			mutate func(f *bytecode.Func)
+		}{
+			{
+				name: "seq[0] writes receiver (first.A == first.B)",
+				mutate: func(f *bytecode.Func) {
+					f.Code[0].A = 0
+					f.Code[1].B = 0
+				},
+			},
+			{
+				name: "seq[1] writes receiver (second.A == first.B)",
+				mutate: func(f *bytecode.Func) {
+					f.Code[1].A = 0
+					f.Code[2].C = 0
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := makeFunc()
+				tc.mutate(f)
+				f.MarkFusions()
+				if f.Code[0].FuseCompound {
+					t.Fatalf("MarkFusions set FuseCompound despite %s", tc.name)
+				}
+				f.Code[0].FuseCompound = true
+				if err := f.Validate(); !errors.Is(err, bytecode.ErrSequence) {
+					t.Fatalf("forced FuseCompound: got %v, want ErrSequence", err)
+				}
+			})
+		}
+	})
+
+	t.Run("OpGetPropAdd", func(t *testing.T) {
+		makeFunc := func(getA, addA int32) *bytecode.Func {
+			return &bytecode.Func{
+				Name:      "getPropAdd",
+				File:      "test.js",
+				NumRegs:   4,
+				Keys:      []wtf8.String{"x", "x"},
+				NumCaches: 2,
+				Code: []bytecode.Instr{
+					{Op: bytecode.OpGetPropAdd, A: getA, B: 0, C: 0},
+					{Op: bytecode.OpInc, A: addA, B: getA},
+					{Op: bytecode.OpSetProp, A: 0, B: 1, C: addA},
+					{Op: bytecode.OpReturn, A: addA},
+				},
+			}
+		}
+		if err := makeFunc(1, 2).Validate(); err != nil {
+			t.Fatalf("valid OpGetPropAdd: %v", err)
+		}
+		if err := makeFunc(0, 2).Validate(); !errors.Is(err, bytecode.ErrSequence) {
+			t.Fatalf("seq[0] writes receiver: got %v, want ErrSequence", err)
+		}
+		if err := makeFunc(1, 0).Validate(); !errors.Is(err, bytecode.ErrSequence) {
+			t.Fatalf("seq[1] writes receiver: got %v, want ErrSequence", err)
+		}
+	})
 }

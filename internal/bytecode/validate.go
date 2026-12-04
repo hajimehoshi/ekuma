@@ -237,7 +237,7 @@ func (v *validator) instr(pc int, in Instr) error {
 	if in.FuseNext && (pc+1 >= len(v.f.Code) || !fusionPair(in, v.f.Code[pc+1], pc)) {
 		return v.errorf(pc, ErrSequence, "invalid instruction for fusion")
 	}
-	if in.FuseCompound && (pc+2 >= len(v.f.Code) || !fusionTriple(in, v.f.Code[pc+1], v.f.Code[pc+2])) {
+	if in.FuseCompound && (pc+2 >= len(v.f.Code) || !fusionTriple(v.f.Code[pc:pc+3])) {
 		return v.errorf(pc, ErrSequence, "invalid instruction for compound fusion")
 	}
 	ops := &opcodes[in.Op].operands
@@ -440,10 +440,8 @@ func (v *validator) special(pc int, in Instr) error {
 			return v.errorf(pc, ErrSequence, "not followed by OpAdd and OpSetProp")
 		}
 		second, third := code[pc+1], code[pc+2]
-		isAddStep := second.Op == OpAdd && second.B == in.A && second.C != in.A ||
-			(second.Op == OpAddK || second.Op == OpInc || second.Op == OpDec) && second.B == in.A
-		if !isAddStep ||
-			second.A == in.B || in.A == in.B ||
+		if !isCompoundAddStep(in, second) ||
+			MayWriteRange(code, pc, pc+2, int(in.B)) ||
 			(third.Op != OpSetProp && third.Op != OpSetPropStrict) || third.A != in.B || third.C != second.A {
 			return v.errorf(pc, ErrSequence, "not followed by an OpAdd and OpSetProp on b")
 		}

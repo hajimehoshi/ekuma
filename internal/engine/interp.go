@@ -2176,7 +2176,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										}
 										acc := y.N + val
 										accReg := n2.A
-										if !validateExec && unroll {
+										if unroll {
 											c := fp.Code[pc+2 : pc+8]
 											x1, x2 := &regs[c[0].B], &regs[c[3].B]
 											if x1.O == storage.NumberObject && x2.O == storage.NumberObject {
@@ -3016,7 +3016,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									}
 									regs[a] = this.O.Raw().Slot(int(e.Slot))
 									continue
-								} else if !validateExec && e.Kind == storage.CacheProto && e.Epoch == ag.ProtoEpoch {
+								} else if e.Kind == storage.CacheProto && e.Epoch == ag.ProtoEpoch {
+									if validateExec {
+										ag.active.checkReturnedProperty(c, this, e)
+									}
 									regs[a] = *e.Ref
 									continue
 								}
@@ -5284,17 +5287,16 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs[i.A] = v
 
 		case bytecode.OpNewObject:
-			if pc < len(fp.Code) && !ag.InterruptFlag.Load() {
-				if next := &fp.Code[pc]; next.Op == bytecode.OpCopyProps && next.A == i.A && next.B != i.A {
-					if src := regs[next.B]; src.IsObject() {
-						if clone, ok := ag.active.CloneOrdinaryObject(src.O); ok {
-							regs[i.A] = storage.Value{O: clone}
-							pc++
-							if !fp.HeapRegs {
-								pc = ag.execQuiet(ag.active, fp, pc, regs)
-							}
-							continue
+			if i.FuseNext && !ag.InterruptFlag.Load() {
+				next := &fp.Code[pc]
+				if src := regs[next.B]; src.IsObject() {
+					if clone, ok := ag.active.CloneOrdinaryObject(src.O); ok {
+						regs[i.A] = storage.Value{O: clone}
+						pc++
+						if !fp.HeapRegs {
+							pc = ag.execQuiet(ag.active, fp, pc, regs)
 						}
+						continue
 					}
 				}
 			}

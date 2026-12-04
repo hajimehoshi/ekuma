@@ -1,0 +1,835 @@
+// SPDX-License-Identifier: 0BSD
+// SPDX-FileCopyrightText: 2026 Hajime Hoshi
+
+package engine_test
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/hajimehoshi/ekuma/internal/builtin"
+	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
+
+func newDiffContext(tb testing.TB) *engine.ExecutionContext {
+	tb.Helper()
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	return cx
+}
+
+// snapshotOutcome converts the result or error of evaluating a script in cx into a canonical
+// string comparing primitive types, -0 vs +0, NaN, array holes, TypedArray elements, plain object
+// properties, and thrown JS error types.
+func snapshotOutcome(cx *engine.ExecutionContext, v storage.Value, err error) string {
+	var out string
+	cx.Run(func() {
+		if err != nil {
+			if ex, ok := errors.AsType[*storage.Error](err); ok {
+				out = "THROW:" + snapshotError(cx, ex.Value)
+				return
+			}
+			out = "ERR:" + err.Error()
+			return
+		}
+		out = "OK:" + snapshotValue(cx, v, map[*storage.Object]int{}, 0)
+	})
+	return out
+}
+
+func snapshotError(cx *engine.ExecutionContext, v storage.Value) string {
+	if v.IsObject() {
+		o := v.Object()
+		nameKey := storage.NamedKey(cx.Intern(wtf8.String("name")))
+		// Walk prototype chain without invoking JS getters.
+		for cur := o; cur != nil; cur = cx.ProtoOf(cur) {
+			if d, ok := cx.GetOwnProperty(cur, nameKey); ok && !d.IsAccessor() && d.Value().IsString() {
+				return string(d.Value().Str())
+			}
+		}
+		return "Object"
+	}
+	return snapshotValue(cx, v, map[*storage.Object]int{}, 0)
+}
+
+func snapshotValue(cx *engine.ExecutionContext, v storage.Value, seen map[*storage.Object]int, depth int) string {
+	switch {
+	case v.IsUndefined():
+		return "undefined"
+	case v.IsNull():
+		return "null"
+	case v.IsBool():
+		if storage.ToBoolean(v) {
+			return "true"
+		}
+		return "false"
+	case v.IsNumber():
+		n := v.Number()
+		if math.IsNaN(n) {
+			return "NaN"
+		}
+		if n == 0 {
+			if math.Signbit(n) {
+				return "-0"
+			}
+			return "0"
+		}
+		return strconv.FormatFloat(n, 'g', -1, 64)
+	case v.IsString():
+		return strconv.Quote(string(v.Str()))
+	case v.IsBigInt():
+		return v.BigInt().String() + "n"
+	case v.IsSymbol():
+		return "Symbol"
+	case !v.IsObject():
+		return fmt.Sprintf("<%v>", v)
+	}
+
+	o := v.Object()
+	if id, ok := seen[o]; ok {
+		return fmt.Sprintf("<ref#%d>", id)
+	}
+	if depth >= 8 {
+		return "<depth>"
+	}
+	seen[o] = len(seen)
+
+	if o.Fn != nil {
+		return "Function"
+	}
+
+	var b strings.Builder
+	switch o.Class {
+	case storage.ClassArray:
+		b.WriteByte('[')
+		n := o.Length()
+		limit := min(n, uint32(64))
+		for idx := range limit {
+			if idx > 0 {
+				b.WriteByte(',')
+			}
+			if d, ok := cx.GetOwnProperty(o, storage.IndexKey(idx)); ok {
+				if d.IsAccessor() {
+					b.WriteString("<acc>")
+				} else {
+					b.WriteString(snapshotValue(cx, d.Value(), seen, depth+1))
+				}
+			} else {
+				b.WriteString("<hole>")
+			}
+		}
+		if n > limit {
+			fmt.Fprintf(&b, ",...(%d)", n)
+		}
+		b.WriteByte(']')
+	case storage.ClassTypedArray:
+		b.WriteString("TA[")
+		keys := cx.OwnKeys(o)
+		limit := min(len(keys), 64)
+		for idx := range limit {
+			if idx > 0 {
+				b.WriteByte(',')
+			}
+			if d, ok := cx.GetOwnProperty(o, keys[idx]); ok {
+				b.WriteString(snapshotValue(cx, d.Value(), seen, depth+1))
+			}
+		}
+		if len(keys) > limit {
+			fmt.Fprintf(&b, ",...(%d)", len(keys))
+		}
+		b.WriteByte(']')
+	default:
+		b.WriteByte('{')
+		keys := cx.OwnKeys(o)
+		for idx, k := range keys {
+			if idx > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(strconv.Quote(string(cx.KeyString(k))))
+			b.WriteByte(':')
+			if d, ok := cx.GetOwnProperty(o, k); ok {
+				if d.IsAccessor() {
+					b.WriteString("<acc>")
+				} else {
+					b.WriteString(snapshotValue(cx, d.Value(), seen, depth+1))
+				}
+			} else {
+				b.WriteString("<missing>")
+			}
+		}
+		b.WriteByte('}')
+	}
+	return b.String()
+}
+
+func assertFusionDiff(tb testing.TB, cxFast, cxRef *engine.ExecutionContext, src string) {
+	tb.Helper()
+	u, err := engine.ParseUnboundScript("fusion_diff.js", src)
+	if err != nil {
+		tb.Fatalf("ParseUnboundScript failed: %v\nsource:\n%s", err, src)
+	}
+	fastScript := cxFast.BindScript(u)
+	refScript, err := engine.BindUnfusedScript(cxRef, u)
+	if err != nil {
+		tb.Fatalf("BindUnfusedScript failed: %v\nsource:\n%s", err, src)
+	}
+	fastVal, _, fastErr := fastScript.ScriptEvaluation()
+	refVal, _, refErr := refScript.ScriptEvaluation()
+
+	gotFast := snapshotOutcome(cxFast, fastVal, fastErr)
+	gotRef := snapshotOutcome(cxRef, refVal, refErr)
+	if gotFast != gotRef {
+		tb.Fatalf("fast vs unfused mismatch:\n  fast: %s\n  ref:  %s\nsource:\n%s", gotFast, gotRef, src)
+	}
+}
+
+func TestFusionDifferential(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "IncGetIndex_Unroll_And_Aliasing_PackedNums",
+			src: `(function() {
+				function unrollNormal(a, i, b, s) {
+					let j = i + 1;
+					return [s + a[++i] + a[++b] + a[++j], a, i, b, j, s];
+				}
+				function aliasReceiverFirst(a, i, b, s) {
+					let j = i + 1;
+					a = a[++i];
+					return [s + a + a[++b] + a[++j], a, i, b, j, s];
+				}
+				function aliasReceiverMid(a, i, b, s) {
+					a = a[++i];
+					return [s + a + a[++a] + a[++b], a, i, b, s];
+				}
+				function aliasSharedCounter(a, i, b, s) {
+					return [s + a[++i] + a[++i] + a[++i], i, s];
+				}
+				function aliasAccIsCounter(a, i, b, s) {
+					i = i + a[++i] + a[++b] + a[++s];
+					return [i, b, s];
+				}
+				function aliasAccIsReceiver(a, i, b, s) {
+					a = s + a[++i] + a[++b] + a[++s];
+					return [a, i, b, s];
+				}
+				function aliasDstIsCounter(a, i, b, s) {
+					let r = s + a[++i];
+					let t1 = a[++b];
+					r = r + t1;
+					b = r + a[++s];
+					return [r, i, b, s];
+				}
+
+				const packed = [];
+				for (let k = 0; k < 32; k++) packed.push(k + 0.5);
+				const packedIntAt1 = [];
+				for (let k = 0; k < 32; k++) packedIntAt1.push(k === 1 ? 1 : k + 0.5);
+
+				const out = [];
+				for (let iter = 0; iter < 5; iter++) {
+					out.push(unrollNormal(packed, iter, iter + 1, 10));
+					out.push(aliasReceiverFirst(packed, 0, 1, 10));
+					out.push(aliasReceiverMid(packedIntAt1, 0, 2, 10));
+					out.push(aliasSharedCounter(packed, iter, 0, 1.25));
+					out.push(aliasAccIsCounter(packed, 0, 1, 2));
+					out.push(aliasAccIsReceiver(packed, 0, 1, 2));
+					out.push(aliasDstIsCounter(packed, 0, 1, 2));
+				}
+				// Edge cases: out-of-bounds, fractional counter, -0, null throw.
+				out.push(unrollNormal(packed, 29, 30, 0));
+				out.push(unrollNormal(packed, 0.5, 1, -0));
+				try {
+					unrollNormal(null, 0, 1, 2);
+				} catch (e) {
+					out.push(e.name);
+				}
+				return out;
+			})()`,
+		},
+		{
+			name: "IncGetIndex_PostIncGetIndex_StorageKinds",
+			src: `(function() {
+				function pre3(a, i, b, s) {
+					let j = b + 1;
+					return [s + a[++i] + a[++b] + a[++j], i, b, j];
+				}
+				function postMask(a, i, s) {
+					const x = a[i++] & 15;
+					const y = a[i++] >> 1;
+					s = s + x + y;
+					return [s, i, x, y];
+				}
+				function postAlias(a, i) {
+					a = a[i++] & 7;
+					return [a, i];
+				}
+				const packedNums = [1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5];
+				const packedInts = [10, 20, 30, 40, 50, 60, 70];
+				const unpacked = [1, "2", { valueOf() { return 3; } }, , 5, 6, 7];
+				const f64 = new Float64Array([1.25, 2.5, 3.75, 5.0, 6.25, 7.5]);
+				const i32 = new Int32Array([11, 22, 33, 44, 55, 66]);
+				const u8 = new Uint8Array([3, 7, 15, 31, 63, 127]);
+				const plain = { 0: 1, 1: 2, 2: 3, 3: 4, 4: 5, 5: 6 };
+
+				const out = [];
+				for (const arr of [packedNums, packedInts, unpacked, f64, i32, u8, plain, "abcdefg"]) {
+					for (let iter = 0; iter < 3; iter++) {
+						out.push(pre3(arr, 0, 1, iter));
+						out.push(postMask(arr, 0, iter));
+						out.push(postAlias(arr, iter));
+					}
+				}
+				return out;
+			})()`,
+		},
+		{
+			name: "CompoundIndexUpdate_And_BitOps",
+			src: `(function() {
+				function updVar(a, i, b) {
+					a[i] += b;
+					a[i] += 1;
+					++a[i];
+					--a[i];
+					return [a[i], i, b];
+				}
+				function updConst(a, b) {
+					a[0] += b;
+					a[1] += 2;
+					++a[2];
+					return [a[0], a[1], a[2]];
+				}
+				function updAlias(a, i, b) {
+					i = (a[i] += i);
+					a = (a[0] += b);
+					return [a, i];
+				}
+				function bitPostIncStore(a, i, b) {
+					a[i++] = b & 255;
+					a[i++] = i & 255;
+					const shifted = (a[0] & 255) << 2;
+					const added = (a[1] & 255) + b;
+					return [i, shifted, added];
+				}
+				const pNums = [1.5, 2.5, 3.5, 4.5];
+				const pInts = [1, 2, 3, 2147483647];
+				const unpacked = [10, "x", , 40];
+				const ta = new Int32Array([5, 6, 7, 8]);
+				const fta = new Float64Array([0.5, 1.5, 2.5, 3.5]);
+
+				const out = [];
+				for (let iter = 0; iter < 4; iter++) {
+					out.push(updVar(pNums, iter % 4, 2.25));
+					out.push(updVar(pInts, iter % 4, 1));
+					out.push(updVar(unpacked, iter % 4, 1));
+					out.push(updVar(ta, iter % 4, 3));
+					out.push(updVar(fta, iter % 4, -0));
+					out.push(updConst(pNums, iter));
+					out.push(updConst(pInts, iter));
+					out.push(updConst(ta, iter));
+					out.push(bitPostIncStore(pNums, 0, iter * 13 + 7));
+					out.push(bitPostIncStore(pInts, 0, iter * 17 + 9));
+					out.push(bitPostIncStore(ta, 0, iter * 19 + 11));
+				}
+				out.push(updAlias([1, 2, 3], 1, 5));
+				out.push(updAlias([1.5, 2.5, 3.5], 0, 2.5));
+				out.push(pNums, pInts, unpacked, ta, fta);
+				return out;
+			})()`,
+		},
+		{
+			name: "GetPropChain_GetPropAdd_And_ObjectCloneSpread",
+			src: `(function() {
+				function chainAlias(a) {
+					a = a.next.next.v;
+					return a;
+				}
+				function propAddAlias(a, b) {
+					a.x += b;
+					a.x += 1;
+					a.x++;
+					a = (a.x += b);
+					return a;
+				}
+				function cloneSelf(a) {
+					a = { ...a };
+					return a;
+				}
+				function cloneInQuiet(a, m) {
+					// Map.prototype.get enters execQuiet, then { ...a } runs in execQuiet.
+					const k = m.get("k");
+					a = { ...a };
+					const b = { ...a, z: k };
+					return [a, b];
+				}
+				function cloneMulti(a, b) {
+					const c = { ...a, ...b };
+					a = { ...a };
+					return [a, c];
+				}
+
+				const proto = { v: 99, p: 7 };
+				const leaf1 = Object.create(proto);
+				leaf1.v = 11;
+				const leaf2 = Object.create(proto);
+				const o1 = { next: { next: leaf1 }, x: 1, y: 2 };
+				const o2 = { next: { next: leaf2 }, x: 10, z: 3 };
+				const o3 = { a: 1, b: 2, c: 3 };
+				const m = new Map([["k", 42]]);
+
+				const out = [];
+				for (let iter = 0; iter < 5; iter++) {
+					out.push(chainAlias(o1));
+					out.push(chainAlias(o2));
+					out.push(propAddAlias({ x: iter, y: 1 }, 2.5));
+					out.push(propAddAlias({ a: 0, x: iter }, 3));
+					out.push(cloneSelf(o3));
+					out.push(cloneInQuiet(o3, m));
+					out.push(cloneMulti(o3, { b: iter, d: 9 }));
+				}
+				// Spread of primitives / null / undefined / getters.
+				out.push(cloneSelf(null), cloneSelf(undefined), cloneSelf(123), cloneSelf("hi"));
+				const withGetter = { a: 1, get b() { return 20; } };
+				out.push(cloneSelf(withGetter));
+				try {
+					chainAlias({ next: null });
+				} catch (e) {
+					out.push(e.name);
+				}
+				return out;
+			})()`,
+		},
+		{
+			name: "MulAdd_Numbers_BigInts_Aliased",
+			src: `(function() {
+				function ma1(a, b, s) {
+					a = a * b + a;
+					b = a * b + b;
+					s = a * b + s;
+					return [a, b, s];
+				}
+				const out = [];
+				for (let iter = 0; iter < 4; iter++) {
+					out.push(ma1(iter + 1.5, 2.5, 0.25));
+					out.push(ma1(BigInt(iter + 3), 5n, 7n));
+					out.push(ma1(2, 3, "x"));
+				}
+				out.push(ma1(0, -0, -0));
+				return out;
+			})()`,
+		},
+		{
+			name: "LeafKind_And_ReturnedProperty",
+			src: `(function() {
+				globalThis.__fusionG1 = 5;
+				globalThis.__fusionG2 = 12;
+				globalThis.__fusionObj = { tag: 7 };
+
+				let up = 0;
+				function leafConst() { return 123; }
+				function leafParam(a, b) { return b; }
+				function leafStep() { ++up; }
+				function leafAdd(a, b) { return a + b; }
+				function leafSub(a, b) { return a - b; }
+				function leafMul(a, b) { return a * b; }
+				function leafParamProp(a) { return a.x; }
+				function leafThisLen() { return this.arr.length; }
+				function leafThisIdx(i) { return this.arr[i]; }
+				function leafCmp(a, b) { return a.x < b.x; }
+				function leafSetGlobal() { this.v = __fusionG1; }
+				function leafBitGlobal() { this.v = this.v | __fusionG1; }
+				function leafSetConst() { this.v = 99; }
+				function leafBitOrEq() { return (this.v & __fusionG1) !== 0 || this.v === __fusionG2; }
+				function leafCmpGlobalProp() { return this.v === __fusionObj.tag; }
+				function leafSelect() { return this.v === __fusionObj.tag ? this.a : this.b; }
+				function retProp() { return this.p; }
+
+				const proto = { x: 77, p: 88 };
+				const own1 = { x: 10, p: 11, v: 4, a: "yes", b: "no" };
+				const own2 = { y: 1, x: 20, p: 22, v: 7, a: "eq", b: "ne" };
+				const inh = Object.create(proto);
+				const boxNums = { arr: [1.5, 2.5, 3.5] };
+				const boxInts = { arr: [10, 20, 30] };
+				const boxUnp = { arr: [1, "two", 3] };
+
+				const out = [];
+				for (let iter = 0; iter < 5; iter++) {
+					let a = iter + 1;
+					a = leafConst();
+					a = leafParam(a, iter + 2);
+					leafStep();
+					a = leafAdd(a, a);
+					a = leafSub(a, iter);
+					a = leafMul(a, 2);
+					const p1 = leafParamProp(own1);
+					const p2 = leafParamProp(inh);
+					const l1 = leafThisLen.call(boxNums);
+					const i1 = leafThisIdx.call(boxNums, iter % 3);
+					const i2 = leafThisIdx.call(boxInts, iter % 3);
+					const i3 = leafThisIdx.call(boxUnp, iter % 3);
+					const c1 = leafCmp(own1, own2);
+					const c2 = leafCmp(own2, own1);
+
+					const target = { v: iter, a: "A" + iter, b: "B" + iter };
+					leafSetGlobal.call(target);
+					const afterSetG = target.v;
+					target.v = iter * 3;
+					leafBitGlobal.call(target);
+					const afterBitG = target.v;
+					const bOrE1 = leafBitOrEq.call({ v: 12 });
+					const bOrE2 = leafBitOrEq.call({ v: 2 });
+					const cmpG1 = leafCmpGlobalProp.call(own2);
+					const cmpG2 = leafCmpGlobalProp.call(own1);
+					const sel1 = leafSelect.call(own2);
+					const sel2 = leafSelect.call(own1);
+					leafSetConst.call(target);
+
+					const rOwn1 = retProp.call(own1);
+					const rOwn2 = retProp.call(own2);
+					const rInh = retProp.call(inh);
+
+					out.push([a, up, p1, p2, l1, i1, i2, i3, c1, c2, afterSetG, afterBitG, target.v, bOrE1, bOrE2, cmpG1, cmpG2, sel1, sel2, rOwn1, rOwn2, rInh]);
+				}
+				// Edge cases: missing args, non-numbers, non-object this, mutated proto.
+				out.push(leafAdd(1), leafAdd("a", "b"), leafParam(1), leafParamProp(own2));
+				proto.p = 999;
+				out.push(retProp.call(inh));
+				try {
+					retProp.call(null);
+				} catch (e) {
+					out.push(e.name);
+				}
+				delete globalThis.__fusionG1;
+				delete globalThis.__fusionG2;
+				delete globalThis.__fusionObj;
+				return out;
+			})()`,
+		},
+		{
+			name: "SimpleCtor_ForwardCtor_And_AfterSimpleNew",
+			src: `(function() {
+				function Pt(x, y) {
+					this.x = x;
+					this.y = y;
+				}
+				function PtDefault(x, y) {
+					this.x = x || 10;
+					this.y = y || 20;
+					this.tag = "pt";
+				}
+				function Pair(a, b) {
+					this.a = a;
+					this.b = b;
+				}
+				function makeNested(a, b) {
+					return new Pair(new Pt(a, b), new PtDefault(b, a));
+				}
+				function FwdSimple() {
+					this.init.apply(this, arguments);
+				}
+				FwdSimple.prototype.init = function(x, y) {
+					this.x = x;
+					this.y = y;
+				};
+				function FwdGeneral() {
+					this.init.apply(this, arguments);
+				}
+				FwdGeneral.prototype.init = function(x, y) {
+					this.sum = x + y;
+					this.diff = x - y;
+				};
+
+				const out = [];
+				for (let iter = 0; iter < 5; iter++) {
+					out.push(new Pt(iter, iter + 1));
+					out.push(new Pt(iter));
+					out.push(new PtDefault(0, iter));
+					out.push(makeNested(iter, iter * 2));
+					out.push(new FwdSimple(iter, iter + 10));
+					out.push(new FwdGeneral(iter, iter + 10));
+				}
+				// Mutate prototype with a setter to ensure SimpleCtor deopts properly.
+				let setterCalls = 0;
+				Object.defineProperty(Pt.prototype, "x", {
+					set(v) { setterCalls += v; },
+					configurable: true,
+				});
+				out.push(new Pt(7, 8), setterCalls);
+
+				// Mutate ForwardCtor target method.
+				FwdSimple.prototype.init = function(x, y) {
+					this.swapped = y * 100 + x;
+				};
+				out.push(new FwdSimple(3, 4));
+				return out;
+			})()`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cxFast := newDiffContext(t)
+			cxRef := newDiffContext(t)
+			assertFusionDiff(t, cxFast, cxRef, tc.src)
+		})
+	}
+}
+
+func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
+	src := `
+		function unroll(a, i, j, k, s) { return s + a[++i] + a[++j] + a[++k]; }
+		function post(a, i) { return a[i++] & 7; }
+		function chain(o) { return o.a.b; }
+		function propAdd(o, x) { o.x += x; return o.x; }
+		function mulAdd(a, b, c) { return a * b + c; }
+		function clone(a) { return { ...a }; }
+		function leaf(a, b) { return a + b; }
+		function retProp() { return this.x; }
+		function Simple(x, y) { this.x = x; this.y = y; }
+		function Fwd() { this.init.apply(this, arguments); }
+		Fwd.prototype.init = function(x) { this.x = x; };
+		({ unroll, post, chain, propAdd, mulAdd, clone, leaf, retProp, Simple, Fwd });
+	`
+	u, err := engine.ParseUnboundScript("strip.js", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cxFast := newDiffContext(t)
+	cxRef := newDiffContext(t)
+	sFast := cxFast.BindScript(u)
+	sRef, err := engine.BindUnfusedScript(cxRef, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vFast, _, err := sFast.ScriptEvaluation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vRef, _, err := sRef.ScriptEvaluation()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify the reference functions have no fusion flags, fused opcodes, or FuncProto shortcuts.
+	cxRef.Run(func() {
+		o := vRef.Object()
+		for _, name := range []string{"unroll", "post", "chain", "propAdd", "mulAdd", "clone", "leaf", "retProp", "Simple", "Fwd"} {
+			fv := cxRef.Get(o, storage.NamedKey(cxRef.Intern(wtf8.String(name))))
+			fp := fv.Object().Fn.Code
+			if err := fp.Func.Validate(); err != nil {
+				t.Errorf("%s: unfused Validate failed: %v", name, err)
+			}
+			for pc, in := range fp.Code {
+				if in.FuseNext || in.FuseCompound || in.Flags&bytecode.FlagUnrollIncGetIndex != 0 {
+					t.Errorf("%s[%d]: fusion flag remained set: %+v", name, pc, in)
+				}
+				switch in.Op {
+				case bytecode.OpGetPropChain, bytecode.OpGetPropAdd, bytecode.OpIncGetIndex, bytecode.OpPostIncGetIndex, bytecode.OpMulAdd:
+					t.Errorf("%s[%d]: fused opcode %v was not demoted", name, pc, in.Op)
+				}
+			}
+			if fp.LeafKind != storage.LeafNone || fp.ReturnedProperty != nil || fp.SimpleCtor != nil || fp.ForwardCtor != nil {
+				t.Errorf("%s: shortcuts remained enabled: LeafKind=%v ReturnedProperty=%v SimpleCtor=%v ForwardCtor=%v",
+					name, fp.LeafKind, fp.ReturnedProperty != nil, fp.SimpleCtor != nil, fp.ForwardCtor != nil)
+			}
+		}
+	})
+
+	// Verify the normal build actually has the expected shortcuts so the differential is meaningful.
+	cxFast.Run(func() {
+		o := vFast.Object()
+		getFP := func(name string) *storage.FuncProto {
+			fp := cxFast.Get(o, storage.NamedKey(cxFast.Intern(wtf8.String(name)))).Object().Fn.Code
+			fp.Prepare()
+			return fp
+		}
+		if getFP("leaf").LeafKind == storage.LeafNone {
+			t.Error("expected leaf to have LeafKind != LeafNone")
+		}
+		if getFP("retProp").ReturnedProperty == nil {
+			t.Error("expected retProp to have ReturnedProperty != nil")
+		}
+		if getFP("Simple").SimpleCtor == nil {
+			t.Error("expected Simple to have SimpleCtor != nil")
+		}
+		if getFP("Fwd").ForwardCtor == nil {
+			t.Error("expected Fwd to have ForwardCtor != nil")
+		}
+		var hasCloneFuse, hasUnrollFlag bool
+		for _, in := range getFP("clone").Code {
+			if in.Op == bytecode.OpNewObject && in.FuseNext {
+				hasCloneFuse = true
+			}
+		}
+		if !hasCloneFuse {
+			t.Error("expected clone to have OpNewObject with FuseNext=true")
+		}
+		for _, in := range getFP("unroll").Code {
+			if in.Op == bytecode.OpIncGetIndex && in.Flags&bytecode.FlagUnrollIncGetIndex != 0 {
+				hasUnrollFlag = true
+			}
+		}
+		if !hasUnrollFlag {
+			t.Error("expected unroll to have OpIncGetIndex with FlagUnrollIncGetIndex set")
+		}
+	})
+}
+
+// buildFuzzedFusionProgram deterministically synthesizes a small JS test program from data
+// using a tiny 4-variable pool (a, b, i, s) so registers aggressively alias receivers, keys,
+// accumulators, and assignment targets across all storage kinds and fusion/shortcut patterns.
+func buildFuzzedFusionProgram(data []byte) string {
+	pos := 0
+	nextByte := func() byte {
+		if len(data) == 0 {
+			return 0
+		}
+		b := data[pos%len(data)]
+		pos++
+		return b
+	}
+	vars := [4]string{"a", "b", "i", "s"}
+	pickVar := func() string { return vars[nextByte()&3] }
+	pickInit := func(kind byte) string {
+		switch kind % 8 {
+		case 0:
+			return `[0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5]` // PackedNums
+		case 1:
+			return `[0, 1, 2, 3, 4, 5, 6, 7]` // PackedInts
+		case 2:
+			return `[1, "2", { x: 3 }, , 5, 6, 7, 8]` // Unpacked + hole
+		case 3:
+			return `new Float64Array([0.5, 1.5, 2.5, 3.5, 4.5, 5.5])` // TypedArray float
+		case 4:
+			return `new Int32Array([0, 1, 2, 3, 4, 5])` // TypedArray int
+		case 5:
+			return `{ x: 1, y: 2, next: { x: 3, y: 4, next: { x: 5, y: 6 } } }` // Plain nested object
+		case 6:
+			return `Object.assign(Object.create(proto), { y: 2 })` // Prototype-inheriting object
+		default:
+			return `2` // Number (triggers non-object fallback / aliasing)
+		}
+	}
+
+	var body strings.Builder
+	nStmts := 2 + int(nextByte()%6)
+	for range nStmts {
+		op := nextByte() % 14
+		v0, v1, v2, v3 := pickVar(), pickVar(), pickVar(), pickVar()
+		switch op {
+		case 0:
+			// 3x OpIncGetIndex + OpGetIndex + OpAdd candidate with arbitrary aliasing.
+			fmt.Fprintf(&body, "  %s = %s + %s[++%s] + %s[++%s] + %s[++%s];\n",
+				v0, v1, v2, v3, v2, pickVar(), v2, pickVar())
+		case 1:
+			// Receiver overwritten right before 3x OpIncGetIndex chain.
+			fmt.Fprintf(&body, "  %s = %s[++%s];\n  %s = %s + %s + %s[++%s] + %s[++%s];\n",
+				v0, v0, v1, v2, v3, v0, v0, pickVar(), v0, pickVar())
+		case 2:
+			// Prefix / postfix increment index reads with bitwise ops.
+			fmt.Fprintf(&body, "  %s = (%s[%s++] & 7) + (%s[++%s] >> 1);\n",
+				v0, v1, v2, v1, v3)
+		case 3:
+			// Compound index update (variable key).
+			fmt.Fprintf(&body, "  %s = (%s[%s] += %s);\n", v0, v1, v2, v3)
+		case 4:
+			// Compound index update (constant key + ++).
+			fmt.Fprintf(&body, "  %s[0] += %s; ++%s[1];\n", v0, v1, v0)
+		case 5:
+			// PostInc + BitAndK + SetIndex triple.
+			fmt.Fprintf(&body, "  %s[%s++] = %s & 255;\n", v0, v1, v2)
+		case 6:
+			// BitAndK + ShlK + Add pair.
+			fmt.Fprintf(&body, "  %s = ((%s[%s] & 15) << 1) + %s;\n", v0, v1, v2, v3)
+		case 7:
+			// OpGetPropChain.
+			fmt.Fprintf(&body, "  %s = %s.next.x;\n", v0, v1)
+		case 8:
+			// OpGetPropAdd.
+			fmt.Fprintf(&body, "  %s = (%s.x += %s); %s.x++;\n", v0, v1, v2, v1)
+		case 9:
+			// OpNewObject + OpCopyProps (including self-cloning a = { ...a }).
+			fmt.Fprintf(&body, "  %s = { ...%s };\n", v0, v1)
+		case 10:
+			// OpMulAdd.
+			fmt.Fprintf(&body, "  %s = %s * %s + %s;\n", v0, v1, v2, v3)
+		case 11:
+			// LeafKind + ReturnedProperty calls.
+			fmt.Fprintf(&body, "  %s = leafAdd(%s, %s); %s = retX.call(%s);\n", v0, v1, v2, v3, v1)
+		case 12:
+			// SimpleCtor + ForwardCtor + afterSimpleNew.
+			fmt.Fprintf(&body, "  %s = new Pair(new Pt(%s, %s), new Fwd(%s, %s));\n", v0, v1, v2, v2, v3)
+		case 13:
+			// Quiet exec entry followed by object clone spread.
+			fmt.Fprintf(&body, "  %s = qMap.get(%s); %s = { ...%s };\n", v0, v1, v2, v3)
+		}
+	}
+
+	initA := pickInit(nextByte())
+	initB := pickInit(nextByte())
+	initI := int(nextByte() % 4)
+	initS := int(nextByte()%5) - 1
+
+	return fmt.Sprintf(`(function() {
+  const proto = { x: 11, y: 22, next: { x: 33, y: 44 } };
+  const qMap = new Map([[0, 10], [1, 20], [2, 30]]);
+  function leafAdd(x, y) { return x + y; }
+  function retX() { return this.x; }
+  function Pt(x, y) { this.x = x; this.y = y; }
+  function Pair(a, b) { this.a = a; this.b = b; }
+  function Fwd() { this.init.apply(this, arguments); }
+  Fwd.prototype.init = function(x, y) { this.x = x; this.y = y; };
+  function target(a, b, i, s) {
+    try {
+%s      return ["ok", a, b, i, s];
+    } catch (e) {
+      return ["err", e && e.name ? e.name : String(e), a, b, i, s];
+    }
+  }
+  const results = [];
+  for (let iter = 0; iter < 4; iter++) {
+    const a0 = %s;
+    const b0 = %s;
+    results.push([target(a0, b0, %d + (iter & 1), %d + iter), a0, b0]);
+  }
+  return results;
+})()`, body.String(), initA, initB, initI, initS)
+}
+
+func FuzzFusionDifferential(f *testing.F) {
+	// Seed corpus covering each fusion template and aliasing pattern.
+	seeds := [][]byte{
+		{0, 0, 1, 2, 3, 0, 1, 2, 0, 1, 0, 0},
+		{1, 0, 1, 2, 3, 0, 1, 2, 0, 0, 1, 0},
+		{2, 0, 1, 2, 3, 1, 2, 3, 0, 1, 2, 1},
+		{3, 0, 1, 2, 3, 4, 0, 1, 2, 3, 1, 2},
+		{5, 0, 1, 2, 3, 6, 0, 1, 2, 3, 3, 4},
+		{7, 0, 1, 2, 3, 8, 0, 1, 2, 3, 5, 6},
+		{9, 0, 0, 0, 0, 13, 0, 0, 0, 0, 5, 5},
+		{10, 0, 1, 2, 3, 11, 0, 1, 2, 3, 5, 6},
+		{12, 0, 1, 2, 3, 12, 1, 2, 3, 0, 0, 1},
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+
+	cxFast := newDiffContext(f)
+	cxRef := newDiffContext(f)
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 64 {
+			data = data[:64]
+		}
+		src := buildFuzzedFusionProgram(data)
+		assertFusionDiff(t, cxFast, cxRef, src)
+	})
+}
