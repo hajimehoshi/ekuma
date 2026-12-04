@@ -11,7 +11,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
-	"github.com/hajimehoshi/ekuma/internal/localetag"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -210,25 +209,9 @@ func numberingSystemsOf(l string) []string {
 	return append([]string{def}, locale.NumberingSystems()...)
 }
 
-// numberingSystemOption reads the numberingSystem option.
-func numberingSystemOption(cx *engine.ExecutionContext, options *storage.Object) (string, bool) {
-	s, ok := getOption(cx, options, "numberingSystem")
-	if ok && !localetag.IsType(strings.ToLower(s)) {
-		cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for numberingSystem")
-	}
-	if ok {
-		for i := range len(s) {
-			if s[i] >= 0x80 {
-				cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for numberingSystem")
-			}
-		}
-	}
-	return s, ok
-}
-
 func resolveNumberingSystemLocale(cx *engine.ExecutionContext, requested []string, options *storage.Object) locale.Resolution {
 	bestFit := localeMatcher(cx, options)
-	nu, hasNu := numberingSystemOption(cx, options)
+	nu, hasNu := typeOption(cx, options, "numberingSystem")
 	return locale.ResolveLocale(requested, defaultLocale(cx), bestFit, []locale.ExtensionKey{{
 		Key:       "nu",
 		Option:    nu,
