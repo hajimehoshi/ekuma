@@ -795,7 +795,29 @@ func regExpEscapeMethod(cx *engine.ExecutionContext, this storage.Value, args []
 	if !v.IsString() {
 		cx.ThrowTypeError("RegExp.escape requires a string")
 	}
-	return cx.NewString(regExpEscape(cx, v.Str()))
+	if bits, n, ok := v.PackedShortString(); ok {
+		if n == 0 {
+			return v
+		}
+		if bits&0x8080808080808080 == 0 {
+			if c0 := byte(bits); !(c0 >= '0' && c0 <= '9' || c0 >= 'A' && c0 <= 'Z' || c0 >= 'a' && c0 <= 'z') {
+				unchanged := true
+				for j := range n {
+					if regExpEscapeASCII[byte(bits>>(8*j))] != regExpEscapeNone {
+						unchanged = false
+						break
+					}
+				}
+				if unchanged {
+					return v
+				}
+			}
+		}
+	}
+	if escaped, changed := regExpEscape(cx, v.Str()); changed {
+		return cx.NewString(escaped)
+	}
+	return v
 }
 
 type regexpStringIterator struct {
@@ -1344,63 +1366,155 @@ func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, m
 	return true
 }
 
+const (
+	regExpEscapeNone uint8 = 0
+	regExpEscapeHex  uint8 = 1
+	regExpLowerHex         = "0123456789abcdef"
+)
+
+// regExpEscapeASCII classifies ASCII bytes (< 0x80) for ECMA-262 EncodeForRegExpEscape
+// after index 0 (ASCII alphanumerics at index 0 are handled separately):
+//   - regExpEscapeNone (0): no escaping needed.
+//   - regExpEscapeHex (1): escape as \xHH (space and otherPunctuators).
+//   - any other byte c: escape as \<c> (SyntaxCharacter, '/', and control escapes \t\n\v\f\r).
+var regExpEscapeASCII = [128]uint8{
+	'\t': 't',
+	'\n': 'n',
+	'\v': 'v',
+	'\f': 'f',
+	'\r': 'r',
+	' ':  regExpEscapeHex,
+	'!':  regExpEscapeHex,
+	'"':  regExpEscapeHex,
+	'#':  regExpEscapeHex,
+	'$':  '$',
+	'%':  regExpEscapeHex,
+	'&':  regExpEscapeHex,
+	'\'': regExpEscapeHex,
+	'(':  '(',
+	')':  ')',
+	'*':  '*',
+	'+':  '+',
+	',':  regExpEscapeHex,
+	'-':  regExpEscapeHex,
+	'.':  '.',
+	'/':  '/',
+	':':  regExpEscapeHex,
+	';':  regExpEscapeHex,
+	'<':  regExpEscapeHex,
+	'=':  regExpEscapeHex,
+	'>':  regExpEscapeHex,
+	'?':  '?',
+	'@':  regExpEscapeHex,
+	'[':  '[',
+	'\\': '\\',
+	']':  ']',
+	'^':  '^',
+	'`':  regExpEscapeHex,
+	'{':  '{',
+	'|':  '|',
+	'}':  '}',
+	'~':  regExpEscapeHex,
+}
+
+func prepareRegExpEscape(cx *engine.ExecutionContext, b *strings.Builder, started *bool, s wtf8.String, last, pos, escLen, nextPos int) {
+	checkStringLength(cx, b.Len()+(pos-last)+escLen+(len(s)-nextPos))
+	if !*started {
+		*started = true
+		grow := min(len(s)+max(8, min((len(s)-pos)/2, 32)), storage.MaxStringLength)
+		b.Grow(grow)
+	}
+	if pos > last {
+		b.WriteString(string(s[last:pos]))
+	}
+}
+
+func writeRegExpHex2(b *strings.Builder, v byte) {
+	buf := [4]byte{'\\', 'x', regExpLowerHex[v>>4], regExpLowerHex[v&0x0f]}
+	b.Write(buf[:])
+}
+
+func writeRegExpHex4(b *strings.Builder, v uint16) {
+	buf := [6]byte{'\\', 'u', regExpLowerHex[v>>12], regExpLowerHex[(v>>8)&0x0f], regExpLowerHex[(v>>4)&0x0f], regExpLowerHex[v&0x0f]}
+	b.Write(buf[:])
+}
+
 // regExpEscape implements RegExp.escape, checking for an interruption while it escapes a long
-// string.
-func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) wtf8.String {
-	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
-	write := func(part wtf8.String) {
-		if !b.TryWriteString(part) {
-			cx.ThrowRangeError("invalid string length")
-		}
+// string. It returns the escaped string and reports whether any character was escaped.
+// Because every lone surrogate is escaped to ASCII and every unescaped span is already canonical
+// WTF-8 without lone surrogates, writing spans and ASCII escapes into a strings.Builder always
+// yields canonical WTF-8.
+func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.String, bool) {
+	if len(s) == 0 {
+		return s, false
 	}
-	hex := func(prefix wtf8.String, v rune, n int) {
-		write(prefix)
-		h := wtf8.String(strconv.FormatInt(int64(v), 16))
-		for range n - len(h) {
-			write("0")
-		}
-		write(h)
+
+	var b strings.Builder
+	started := false
+	last := 0
+	i := 0
+
+	if c := s[0]; c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' {
+		prepareRegExpEscape(cx, &b, &started, s, 0, 0, 4, 1)
+		writeRegExpHex2(&b, c)
+		last = 1
+		i = 1
 	}
+
 	next := escapeRun
-	for i := 0; i < len(s); {
+	for i < len(s) {
 		if i >= next {
+			if started {
+				checkStringLength(cx, b.Len()+(len(s)-last))
+			}
 			cx.Poll()
 			next = i + escapeRun
 		}
-		r, size := wtf8.DecodeRune(s[i:])
-		first := i == 0
-		i += size
-		switch {
-		case first && (r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'):
-			hex("\\x", r, 2)
-		case strings.ContainsRune("^$\\.*+?()[]{}|/", r):
-			write("\\")
-			if !b.TryWriteRune(r) {
-				cx.ThrowRangeError("invalid string length")
+		c := s[i]
+		if c < 0x80 {
+			esc := regExpEscapeASCII[c]
+			if esc == regExpEscapeNone {
+				i++
+				continue
 			}
-		case r == '\t':
-			write("\\t")
-		case r == '\n':
-			write("\\n")
-		case r == '\v':
-			write("\\v")
-		case r == '\f':
-			write("\\f")
-		case r == '\r':
-			write("\\r")
-		case strings.ContainsRune(",-=<>#&!%:;@~'`\"", r) || xstrings.IsWhiteSpaceOrLineTerminator(r) || r >= 0xD800 && r <= 0xDFFF:
-			if r <= 0xFF {
-				hex("\\x", r, 2)
+			pos := i
+			i++
+			if esc == regExpEscapeHex {
+				prepareRegExpEscape(cx, &b, &started, s, last, pos, 4, i)
+				writeRegExpHex2(&b, c)
 			} else {
-				hex("\\u", r, 4)
+				prepareRegExpEscape(cx, &b, &started, s, last, pos, 2, i)
+				buf := [2]byte{'\\', esc}
+				b.Write(buf[:])
 			}
-		default:
-			if !b.TryWriteRune(r) {
-				cx.ThrowRangeError("invalid string length")
-			}
+			last = i
+			continue
 		}
+		r, size := wtf8.DecodeRune(s[i:])
+		if xstrings.IsWhiteSpaceOrLineTerminator(r) || (r >= 0xD800 && r <= 0xDFFF) {
+			pos := i
+			i += size
+			if r <= 0xFF {
+				prepareRegExpEscape(cx, &b, &started, s, last, pos, 4, i)
+				writeRegExpHex2(&b, byte(r))
+			} else {
+				prepareRegExpEscape(cx, &b, &started, s, last, pos, 6, i)
+				writeRegExpHex4(&b, uint16(r))
+			}
+			last = i
+			continue
+		}
+		i += size
 	}
-	return b.String()
+
+	if !started {
+		return s, false
+	}
+	if last < len(s) {
+		b.WriteString(string(s[last:]))
+	}
+	checkStringLength(cx, b.Len())
+	return wtf8.String(b.String()), true
 }
 
 // legacyStatic is a legacy static property of RegExp. Its accessors share it as their state.

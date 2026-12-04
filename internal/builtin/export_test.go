@@ -3,4 +3,7 @@
 
 package builtin
 
-var ReplacementCapacity = replacementCapacity
+var (
+	ReplacementCapacity = replacementCapacity
+	RegExpEscape        = regExpEscape
+)
