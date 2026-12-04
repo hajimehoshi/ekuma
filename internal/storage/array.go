@@ -157,7 +157,8 @@ func (o *Object) FreezeLength() {
 // InheritsNoIndex reports whether no prototype of o has a property with an array index, and
 // looking for one runs no JavaScript. It says nothing about o itself.
 func (o *Object) InheritsNoIndex() bool {
-	for h := o.shape.Proto; h != nil; h = h.shape.Proto {
+	for i, h := int64(0), o.shape.Proto; h != nil; i, h = i+1, h.shape.Proto {
+		o.shape.Space.PollAtIndex(i)
 		if h.ElemCount() != 0 || h.flags&ObjSparse != 0 || (h.flags&ObjExotic != 0 && !h.IsLazyPrototype()) ||
 			h.Class != ClassObject && h.Class != ClassArray && h.Class != ClassFunction {
 			return false

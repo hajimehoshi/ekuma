@@ -114,7 +114,8 @@ func RevokeProxy(p *storage.Object) {
 // IsArray implements IsArray.
 func (cx *ExecutionContext) IsArray(v storage.Value) bool {
 	o := v.O
-	for o != nil && o.Class == storage.ClassProxy {
+	for i := int64(0); o != nil && o.Class == storage.ClassProxy; i++ {
+		cx.PollAt(i)
 		st := o.ExtState().(*storage.ProxyState)
 		if st.Handler == nil {
 			cx.throwRevoked("IsArray")

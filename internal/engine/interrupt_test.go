@@ -234,3 +234,126 @@ func TestIsConstructorDeepBoundChain(t *testing.T) {
 		t.Errorf("IsConstructor(revoked proxy of ctor) = false, want true")
 	}
 }
+
+// TestIsArrayPollsOnDeepProxyChain checks that Array.isArray / ExecutionContext.IsArray polls for
+// interruptions when unwrapping deeply nested Proxy chains.
+func TestIsArrayPollsOnDeepProxyChain(t *testing.T) {
+	cx := newTestContext(t)
+	cause := errors.New("stop")
+	var cur *storage.Object
+	cx.Run(func() {
+		cur = cx.NewArray(nil)
+		handler := storage.ObjectValue(cx.NewOrdinaryObject())
+		for range 2 * storage.PollInterval {
+			cur = cx.ProxyCreate(storage.ObjectValue(cur), handler)
+		}
+	})
+	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("deepProxy"), storage.ObjectValue(cur)); err != nil {
+		t.Fatal(err)
+	}
+	v, err := runScript(cx, "ok", `Array.isArray(deepProxy)`)
+	if err != nil {
+		t.Fatalf("Array.isArray(deepProxy) unexpected error: %v", err)
+	}
+	if !storage.ToBoolean(v) {
+		t.Fatalf("Array.isArray(deepProxy) = %v, want true", v)
+	}
+
+	probe := cx.NewFunction("probe", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+		cx.Interrupt(cause)
+		cx.IsArray(storage.ObjectValue(cur))
+		t.Error("IsArray finished without noticing interruption")
+		return storage.Undefined
+	})
+	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("probe"), probe); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runScript(cx, "probe", `probe();`); !errors.Is(err, cause) {
+		t.Errorf("got %v, want %v", err, cause)
+	}
+}
+
+// TestPrototypeChainWalksPoll checks that property lookup, instanceof, InheritsHasInstance, and
+// SetPrototypeOf poll for interruptions on very deep plain-object prototype chains.
+func TestPrototypeChainWalksPoll(t *testing.T) {
+	cx := newTestContext(t)
+	var leaf, other, fnWithDeepProto, ctor *storage.Object
+	var missingKey *storage.Object
+	cx.Run(func() {
+		cur := cx.NewInstance(nil)
+		for range 2 * storage.PollInterval {
+			cur = cx.NewInstance(cur)
+		}
+		leaf = cur
+		other = cx.NewOrdinaryObject()
+		missingKey = cx.Intern("missingProp")
+		fnWithDeepProto = cx.NewFunction("fn", func(*engine.ExecutionContext, storage.Value, []storage.Value) storage.Value {
+			return storage.Undefined
+		}).Object()
+		cx.SetProto(fnWithDeepProto, leaf)
+	})
+	ctorVal, err := runScript(cx, "ctor", `(function C() {})`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctor = ctorVal.Object()
+
+	// DiagnosticDataProperty must remain bounded and must not panic with InterruptSignal.
+	cx.Interrupt(errors.New("diag-stop"))
+	if _, ok := storage.DiagnosticDataProperty(leaf, missingKey); ok {
+		t.Errorf("DiagnosticDataProperty(leaf, missingKey) = true, want false")
+	}
+	cx.ClearInterrupt()
+
+	for _, tc := range []struct {
+		name string
+		walk func(cx *engine.ExecutionContext)
+	}{
+		{
+			name: "RealmPart.Lookup",
+			walk: func(cx *engine.ExecutionContext) {
+				cx.Lookup(leaf, missingKey)
+			},
+		},
+		{
+			name: "ExecutionContext.Get",
+			walk: func(cx *engine.ExecutionContext) {
+				cx.Get(leaf, storage.NamedKey(missingKey))
+			},
+		},
+		{
+			name: "OrdinaryHasInstance",
+			walk: func(cx *engine.ExecutionContext) {
+				cx.OrdinaryHasInstance(storage.ObjectValue(ctor), storage.ObjectValue(leaf))
+			},
+		},
+		{
+			name: "RealmPart.InheritsHasInstance",
+			walk: func(cx *engine.ExecutionContext) {
+				cx.InheritsHasInstance(fnWithDeepProto)
+			},
+		},
+		{
+			name: "SetPrototypeOf",
+			walk: func(cx *engine.ExecutionContext) {
+				cx.SetPrototypeOf(other, leaf)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cause := errors.New("stop-" + tc.name)
+			probe := cx.NewFunction("probe", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+				cx.Interrupt(cause)
+				tc.walk(cx)
+				t.Errorf("%s finished without noticing interruption", tc.name)
+				return storage.Undefined
+			})
+			if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("probe"), probe); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(cx, "probe", `probe();`); !errors.Is(err, cause) {
+				t.Errorf("got %v, want %v", err, cause)
+			}
+		})
+	}
+}

@@ -2577,7 +2577,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					if p := co.Raw().Slot(int(c.Slot)).O; p != nil && p.Kind >= storage.KindFirstObject {
 						r, known := false, true
 						if o := regs[i.B].O; o != nil && o.Kind >= storage.KindFirstObject {
-							for h := o; ; {
+							for steps, h := 0, o; ; steps++ {
+								if steps >= storage.PollInterval {
+									known = false
+									break
+								}
 								if h.Class == storage.ClassProxy {
 									known = false
 									break
@@ -6246,7 +6250,8 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 				cx.ensureStack(dst + argc + boundTotal)
 				copy(cx.stack[dst+boundTotal:], cx.stack[argBase:argBase+argc])
 				pos := boundTotal
-				for cur := head; cur != f; {
+				for i, cur := int64(0), head; cur != f; i++ {
+					cx.PollAt(i)
 					cb := cur.Fn.Bound
 					if k := len(cb.Args); k > 0 {
 						pos -= k

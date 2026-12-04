@@ -445,7 +445,8 @@ func (cx *ExecutionContext) instanceOf(v, c storage.Value, site *storage.PropCac
 		cx.ThrowTypeError("right-hand side of 'instanceof' is not an object")
 	}
 	defaultMethod := cx.Intrinsic(storage.IntrinsicFunctionPrototypeHasInstance)
-	for {
+	for i := int64(0); ; i++ {
+		cx.PollAt(i)
 		method := defaultMethod
 		if !cx.InheritsHasInstance(c.O) {
 			site = nil
@@ -493,7 +494,8 @@ func (call defaultHasInstanceCall) enterThrough(cx *ExecutionContext, last *stor
 
 func (call defaultHasInstanceCall) run(cx *ExecutionContext, v storage.Value, site *storage.PropCache) bool {
 	ctor := call.receiver
-	for ctor.Fn != nil && ctor.Fn.Bound != nil {
+	for i := int64(0); ctor.Fn != nil && ctor.Fn.Bound != nil; i++ {
+		cx.PollAt(i)
 		target := ctor.Fn.Bound.Target
 		if cx.InterruptFlag.Load() || !cx.InheritsHasInstance(target) {
 			// Looking up the target's method can observe the enclosing calls.
@@ -510,7 +512,8 @@ func (call defaultHasInstanceCall) run(cx *ExecutionContext, v storage.Value, si
 	slot := cx.OwnFunctionPrototypeSlot(ctor, site)
 	h := v.O
 	if slot != nil && slot.IsObject() {
-		for h.Class != storage.ClassProxy {
+		for i := int64(0); h.Class != storage.ClassProxy; i++ {
+			cx.PollAt(i)
 			h = h.Shape().Proto
 			if h == slot.O {
 				return true
@@ -564,7 +567,8 @@ func (cx *ExecutionContext) readInstancePrototype(ctor *storage.Object, slot *st
 }
 
 func (cx *ExecutionContext) hasPrototype(o, proto *storage.Object) bool {
-	for h := cx.ProtoOf(o); h != nil; h = cx.ProtoOf(h) {
+	for i, h := int64(0), cx.ProtoOf(o); h != nil; i, h = i+1, cx.ProtoOf(h) {
+		cx.PollAt(i)
 		if h == proto {
 			return true
 		}
@@ -1235,7 +1239,8 @@ func (cx *ExecutionContext) callBound(f *storage.Object, args []storage.Value) s
 	s := cx.stack[base : base+total : base+total]
 	copy(s[boundTotal:], args)
 	pos := boundTotal
-	for cur := head; cur != f; {
+	for i, cur := int64(0), head; cur != f; i++ {
+		cx.PollAt(i)
 		b := cur.Fn.Bound
 		if k := len(b.Args); k > 0 {
 			pos -= k
@@ -1286,7 +1291,8 @@ func (cx *ExecutionContext) Construct(f *storage.Object, args []storage.Value, n
 		combined := make([]storage.Value, boundTotal+len(args))
 		copy(combined[boundTotal:], args)
 		pos := boundTotal
-		for cur := head; cur != f; {
+		for i, cur := int64(0), head; cur != f; i++ {
+			cx.PollAt(i)
 			b := cur.Fn.Bound
 			if k := len(b.Args); k > 0 {
 				pos -= k

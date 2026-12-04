@@ -66,7 +66,8 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 		return storage.Undefined
 	}
 	o := v.O
-	for o.Class == storage.ClassProxy {
+	for i := int64(0); o.Class == storage.ClassProxy; i++ {
+		cx.PollAt(i)
 		st := o.ExtState().(*storage.ProxyState)
 		if st.IsGlobal() {
 			// Shell globals are ordinary receivers for exception reporting.

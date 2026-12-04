@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/types"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -72,8 +73,11 @@ func shortOwner(p *checkedPackage, fn *ast.FuncDecl) string {
 	if !ok {
 		return fn.Name.Name
 	}
-	pkg := strings.TrimPrefix(p.path, modulePath+"/")
-	pkg = strings.TrimPrefix(pkg, "internal/")
+	pkg := "ekuma"
+	if p.path != modulePath {
+		pkg = strings.TrimPrefix(p.path, modulePath+"/")
+		pkg = strings.TrimPrefix(pkg, "internal/")
+	}
 	if r := f.Signature().Recv(); r != nil {
 		return pkg + "." + namedType(r.Type()).Obj().Name() + "." + f.Name()
 	}
@@ -455,6 +459,230 @@ func TestLimitedWTF8Builders(t *testing.T) {
 	for _, name := range slices.Sorted(maps.Keys(rawWTF8BuilderAllowlist)) {
 		if !usedAllow[name] {
 			t.Errorf("%s needs no rawWTF8BuilderAllowlist entry", name)
+		}
+	}
+}
+
+// unpolledChainWalkAllowlist lists non-test functions whose loops access BoundFunc.Target,
+// ProxyState.Target, Shape.Proto, or ExecutionContext.ProtoOf without directly invoking a
+// polling method inside the loop body.
+var unpolledChainWalkAllowlist = map[string]string{
+	"engine.diagnosticFunctionName":              "bounded to limit = 1000 bytes of prefix",
+	"engine.defaultHasInstanceCall.enterThrough": "replays already-polled bound targets and is bounded by maxNatives",
+	"engine.agent.execFast":                      "bytecode fast path yields to exec on backedge interrupts and bounds inline OpInstanceof walk to PollInterval",
+	"storage.DiagnosticDataProperty":             "diagnostic lookup cannot panic with InterruptSignal; bounded to maxDiagnosticProtoDepth",
+}
+
+// TestChainWalkPolling checks that loops traversing BoundFunc.Target, ProxyState.Target,
+// Shape.Proto, or ExecutionContext.ProtoOf invoke a cancellation polling method unless
+// explicitly allowlisted with a documented bound.
+func TestChainWalkPolling(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+	chainTargets := map[types.Object]string{
+		prog.field(t, "BoundFunc", "Target"):  "BoundFunc.Target",
+		prog.field(t, "ProxyState", "Target"): "ProxyState.Target",
+		prog.field(t, "Shape", "Proto"):       "Shape.Proto",
+	}
+	for _, obj := range prog.function(t, "ExecutionContext.ProtoOf") {
+		chainTargets[used(obj)] = "ExecutionContext.ProtoOf"
+	}
+
+	pollFuncs := map[types.Object]bool{}
+	for _, name := range []string{
+		"agent.Poll",
+		"Poller.Poll",
+		"agent.PollAt",
+		"agent.PollStep",
+		"Poller.PollAtIndex",
+		"Pacer.Step",
+		"Pacer.Steps",
+		"ExecutionContext.proxyEnter",
+	} {
+		for _, obj := range prog.function(t, name) {
+			pollFuncs[used(obj)] = true
+		}
+	}
+
+	usedAllow := map[string]bool{}
+	for _, p := range prog.pkgs {
+		if !strings.HasPrefix(p.path, modulePath) {
+			continue
+		}
+		for _, file := range p.files {
+			if p.isEngine() && strings.HasPrefix(filepath.Base(p.fset.Position(file.Pos()).Filename), "validate_") {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				owner := shortOwner(&p, fn)
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					var header []ast.Node
+					var body *ast.BlockStmt
+					switch loop := n.(type) {
+					case *ast.ForStmt:
+						header = []ast.Node{loop.Init, loop.Cond, loop.Post}
+						body = loop.Body
+					case *ast.RangeStmt:
+						header = []ast.Node{loop.X}
+						body = loop.Body
+					default:
+						return true
+					}
+					var walked string
+					checkTarget := func(root ast.Node) {
+						if root == nil || walked != "" {
+							return
+						}
+						ast.Inspect(root, func(sub ast.Node) bool {
+							if sub != root {
+								switch sub.(type) {
+								case *ast.ForStmt, *ast.RangeStmt, *ast.FuncLit:
+									return false
+								}
+							}
+							if id, ok := sub.(*ast.Ident); ok {
+								if what := chainTargets[used(p.info.Uses[id])]; what != "" {
+									walked = what
+									return false
+								}
+							}
+							return true
+						})
+					}
+					for _, h := range header {
+						checkTarget(h)
+					}
+					checkTarget(body)
+					if walked == "" {
+						return true
+					}
+
+					polled := false
+					ast.Inspect(body, func(sub ast.Node) bool {
+						if sub != body {
+							switch sub.(type) {
+							case *ast.ForStmt, *ast.RangeStmt, *ast.FuncLit:
+								return false
+							}
+						}
+						call, ok := sub.(*ast.CallExpr)
+						if !ok {
+							return true
+						}
+						var id *ast.Ident
+						switch fun := ast.Unparen(call.Fun).(type) {
+						case *ast.Ident:
+							id = fun
+						case *ast.SelectorExpr:
+							id = fun.Sel
+						}
+						if id != nil && pollFuncs[used(p.info.Uses[id])] {
+							polled = true
+							return false
+						}
+						return true
+					})
+					if !polled {
+						if unpolledChainWalkAllowlist[owner] != "" {
+							usedAllow[owner] = true
+						} else {
+							t.Errorf("%v: %s loop accesses %s without polling", p.fset.Position(n.Pos()), owner, walked)
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(unpolledChainWalkAllowlist)) {
+		if !usedAllow[name] {
+			t.Errorf("%s needs no unpolledChainWalkAllowlist entry", name)
+		}
+	}
+}
+
+// narrowingIntAllowlist lists non-test functions in internal/builtin/... and ekuma whose explicit
+// int(int64|uint64|uint32) or uint(int64|uint64) conversions have been verified against explicit
+// bounds that fit within 32-bit int/uint on GOARCH=386 and GOOS=js GOARCH=wasm.
+var narrowingIntAllowlist = map[string]string{
+	"builtin.writeSeparators":       "checked count <= int64(b.Limit) (<= MaxStringLength)",
+	"builtin.flattenIntoArray":      "clamped to [1, storage.PollInterval]",
+	"builtin.arrayBufferResize":     "checked n <= int64(b.MaxByteLength()) (<= MaxBufferLength)",
+	"builtin.sharedArrayBufferGrow": "checked n <= int64(b.MaxByteLength()) (<= MaxBufferLength)",
+	"builtin.validateAtomicAccess":  "checked 0 <= i < int64(n) (typed array length <= MaxBufferLength)",
+	"builtin.bigIntAsIntN":          "checked width <= MaxBigIntBits via CheckBigIntBits",
+	"builtin.bigIntAsUintN":         "checked width <= MaxBigIntBits via CheckBigIntBits",
+	"builtin.dataViewConstructor":   "checked offset and viewLength against int64(b.ByteLength()) (<= MaxBufferLength)",
+	"builtin.builtinExecRaw":        "checked 0 <= lastIndex <= int64(s.StringLength()) (<= MaxStringLength)",
+	"builtin.matchUnmodified":       "AdvanceStringIndex of pos <= s.StringLength() (<= MaxStringLength + 1)",
+	"builtin.replaceUnmodified":     "AdvanceStringIndex of pos <= s.StringLength() (<= MaxStringLength + 1)",
+	"builtin.regExpSplit":           "clamped to int64(size) and AdvanceStringIndex of q < size (<= MaxStringLength + 1)",
+	"builtin.stringPadNative":       "checked target <= MaxStringLength (need, reps, rem <= MaxStringLength)",
+	"builtin.stringSplit":           "clamped to min(uint64(s.StringLength()), uint64(limit)) (<= MaxStringLength)",
+	"builtin.replacementCapacity":   "checked 0 <= size <= MaxStringLength",
+	"builtin.newTypedArray":         "validated n*size <= MaxBufferLength via NewArrayBufferObject",
+	"builtin.constructTypedArray":   "checked offset, newByteLength <= b.ByteLength() and n <= MaxBufferLength via newTypedArray",
+	"builtin.typedArrayFrom":        "checked n <= constructed typed array length (<= MaxBufferLength) via createFromConstructor",
+	"builtin.setTypedArrayFrom":     "checked float64(srcLen)+offset <= float64(targetLen) (<= MaxBufferLength)",
+	"builtin/intl.joinLocaleRun":    "checked count <= int64(b.Limit) (<= MaxStringLength)",
+}
+
+// TestNarrowingIntConversions checks that explicit int(int64|uint64|uint32) and
+// uint(int64|uint64) conversions in internal/builtin/... and ekuma are audited against 32-bit
+// truncation and sign-wrap bugs.
+func TestNarrowingIntConversions(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+	usedAllow := map[string]bool{}
+	for _, p := range prog.pkgs {
+		if p.path != modulePath && p.path != modulePath+"/internal/builtin" && !strings.HasPrefix(p.path, modulePath+"/internal/builtin/") {
+			continue
+		}
+		for _, file := range p.files {
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				owner := shortOwner(&p, fn)
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok || len(call.Args) != 1 || !p.info.Types[call.Fun].IsType() {
+						return true
+					}
+					dst, ok := p.info.TypeOf(call.Fun).Underlying().(*types.Basic)
+					if !ok || (dst.Kind() != types.Int && dst.Kind() != types.Uint) {
+						return true
+					}
+					src, ok := p.info.TypeOf(call.Args[0]).Underlying().(*types.Basic)
+					if !ok {
+						return true
+					}
+					narrowing := false
+					switch dst.Kind() {
+					case types.Int:
+						narrowing = src.Kind() == types.Int64 || src.Kind() == types.Uint64 || src.Kind() == types.Uint32
+					case types.Uint:
+						narrowing = src.Kind() == types.Int64 || src.Kind() == types.Uint64
+					}
+					if !narrowing {
+						return true
+					}
+					if narrowingIntAllowlist[owner] != "" {
+						usedAllow[owner] = true
+					} else {
+						t.Errorf("%v: %s narrows %s to %s; keep wider type or check/bound for 32-bit targets", p.fset.Position(call.Pos()), owner, src.Name(), dst.Name())
+					}
+					return true
+				})
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(narrowingIntAllowlist)) {
+		if !usedAllow[name] {
+			t.Errorf("%s needs no narrowingIntAllowlist entry", name)
 		}
 	}
 }

@@ -66,9 +66,9 @@ const compareBudget = 1 << 22
 const maxQuickCompare = compareBudget / PollInterval
 
 // PollAtIndex is agent.PollAt with [Poller.Poll].
-func (r *RealmPart) PollAtIndex(i int64) {
+func (p *Poller) PollAtIndex(i int64) {
 	if i&(PollInterval-1) == PollInterval-1 {
-		r.Poll()
+		p.Poll()
 	}
 }
 

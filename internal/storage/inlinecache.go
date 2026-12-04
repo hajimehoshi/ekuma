@@ -188,6 +188,7 @@ func (c *PropCache) RememberRead(sp *Space, start, holder *Object, p Prop) {
 	}
 	var depth int32
 	for h := start; h != holder; h = h.shape.Proto {
+		sp.PollAtIndex(int64(depth))
 		depth++
 	}
 	r.Shapes[s.ReadID] = namedRead{

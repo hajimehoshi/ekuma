@@ -345,11 +345,11 @@ func copyBytesForwardRun(b *storage.ArrayBuffer, dst, src, n int) {
 // storeNumbers stores the elements of src from 0 on that are numbers that reading runs no
 // JavaScript for in the elements of t from the element offset on, as far as they reach, and
 // returns how many it stored.
-func storeNumbers(cx *engine.ExecutionContext, t *storage.TypedArray, offset int, src *storage.Object, n int64) int64 {
+func storeNumbers(cx *engine.ExecutionContext, t *storage.TypedArray, offset int, src *storage.Object, n int) int {
 	typ := t.ElementType()
 	size := typ.Size()
-	var stored int64
-	lockedRuns(cx, t, 0, int(n), false, func(b []byte, i, j int) bool {
+	var stored int
+	lockedRuns(cx, t, 0, n, false, func(b []byte, i, j int) bool {
 		for k := i; k < j; k++ {
 			e, ok := storage.Element(src, int64(k))
 			if !ok || !e.IsNumber() || (offset+k+1)*size > len(b) {
@@ -1415,17 +1415,18 @@ func setTypedArrayFrom(cx *engine.ExecutionContext, target *storage.Object, t *s
 		cx.ThrowRangeError("offset is out of bounds")
 	}
 	off := int(offset)
+	n := int(srcLen)
 	if !typ.IsBigInt() {
 		// The elements that are numbers that reading runs no JavaScript for are stored directly.
 		// Reading the elements of a typed array on a shared buffer is never direct, so it takes
 		// no lock.
-		i := storeNumbers(cx, t, off, src, srcLen)
-		for ; i < srcLen; i++ {
-			storeAt(cx, target, t, off+int(i), getAt(cx, src, i))
+		i := storeNumbers(cx, t, off, src, n)
+		for ; i < n; i++ {
+			storeAt(cx, target, t, off+i, getAt(cx, src, int64(i)))
 		}
 		return
 	}
-	for i := range srcLen {
-		storeAt(cx, target, t, off+int(i), getAt(cx, src, i))
+	for i := range n {
+		storeAt(cx, target, t, off+i, getAt(cx, src, int64(i)))
 	}
 }

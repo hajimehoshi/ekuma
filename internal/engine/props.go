@@ -233,7 +233,8 @@ func (cx *ExecutionContext) getNamedAtSite(v storage.Value, key *storage.Object,
 		if o := v.O; o != nil && o.Kind == storage.KindObject && o.Class == storage.ClassObject && o.Flags()&storage.ObjExotic == 0 && o.Shape().Space == cx.space {
 			if e, ok := r.Shapes[o.Shape().ReadID]; ok && e.Count == o.Shape().Count {
 				h := o
-				for range e.Depth {
+				for i := range e.Depth {
+					cx.PollAt(int64(i))
 					h = h.Shape().Proto
 				}
 				if validateExec {
@@ -405,7 +406,8 @@ func (cx *ExecutionContext) getIndex(v storage.Value, i uint32) (storage.Value, 
 		}
 		start = cx.protoStart(v, storage.IndexKey(i))
 	}
-	for h := start; h != nil; h = h.Shape().Proto {
+	for step, h := int64(0), start; h != nil; step, h = step+1, h.Shape().Proto {
+		cx.PollAt(step)
 		if e, ok := h.ElementAt(i); ok {
 			return e, nil
 		}
@@ -559,7 +561,8 @@ func (cx *ExecutionContext) HasOwnProperty(o *storage.Object, k storage.PropKey)
 
 // HasProperty implements [[HasProperty]].
 func (cx *ExecutionContext) HasProperty(o *storage.Object, k storage.PropKey) bool {
-	for h := o; h != nil; h = h.Shape().Proto {
+	for i, h := int64(0), o; h != nil; i, h = i+1, h.Shape().Proto {
+		cx.PollAt(i)
 		if h.Flags()&storage.ObjExotic != 0 {
 			switch h.Class {
 			case storage.ClassProxy:
@@ -591,7 +594,8 @@ func (cx *ExecutionContext) ProtoOf(o *storage.Object) *storage.Object {
 
 // getProp implements [[Get]] with a receiver.
 func (cx *ExecutionContext) getProp(o *storage.Object, k storage.PropKey, receiver storage.Value) storage.Value {
-	for h := o; h != nil; h = h.Shape().Proto {
+	for i, h := int64(0), o; h != nil; i, h = i+1, h.Shape().Proto {
+		cx.PollAt(i)
 		if k.Key != nil && h.Shape().Family == storage.OrdinaryRoot {
 			if p, ok := h.Shape().Lookup(k.Key); ok {
 				v, getter, _ := cx.readNamedSlot(o, h, p, nil)
@@ -818,7 +822,8 @@ func (cx *ExecutionContext) setIndex(v storage.Value, i uint32, val storage.Valu
 func (cx *ExecutionContext) setProp(o *storage.Object, k storage.PropKey, val storage.Value, receiver storage.Value) bool {
 	var d storage.PropDesc
 	found := false
-	for h := o; h != nil; h = h.Shape().Proto {
+	for i, h := int64(0), o; h != nil; i, h = i+1, h.Shape().Proto {
+		cx.PollAt(i)
 		if h.Class == storage.ClassProxy {
 			return cx.proxySet(h, k, val, receiver)
 		}
@@ -1222,7 +1227,8 @@ func (cx *ExecutionContext) SetPrototypeOf(o *storage.Object, proto *storage.Obj
 	if o.Flags()&storage.ObjNotExtensible != 0 || o.Shape().Proto == nil && o == o.Shape().Realm.Intrinsics[storage.IntrinsicObjectPrototype] {
 		return false
 	}
-	for p := proto; p != nil; p = p.Shape().Proto {
+	for i, p := int64(0), proto; p != nil; i, p = i+1, p.Shape().Proto {
+		cx.PollAt(i)
 		if p.Class == storage.ClassProxy {
 			st := p.ExtState().(*storage.ProxyState)
 			if !st.IsGlobal() || st.Target == nil {

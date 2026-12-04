@@ -236,7 +236,8 @@ func (r *RealmPart) Lookup(o *Object, key *Object) NamedLookup {
 		}
 		o = r.Intrinsic(IntrinsicStringPrototype)
 	}
-	for h := o; h != nil; h = h.shape.Proto {
+	for i, h := int64(0), o; h != nil; i, h = i+1, h.shape.Proto {
+		r.PollAtIndex(i)
 		switch h.shape.Family {
 		case DelegatedRoot:
 			if h.IsLazyPrototype() && h == h.shape.Realm.Intrinsics[IntrinsicObjectPrototype] && !IsObjectPrototypeKey(key) {
@@ -500,7 +501,8 @@ func (r *RealmPart) InheritsHasInstance(c *Object) bool {
 		return false
 	}
 	key := r.WellKnownSymbol(SymbolHasInstance)
-	for h := c; h != fp; h = h.shape.Proto {
+	for i, h := int64(0), c; h != fp; i, h = i+1, h.shape.Proto {
+		r.PollAtIndex(i)
 		// The properties that an unmaterialized function lacks have string keys.
 		if h == nil || h.Class != ClassFunction && (h.Class != ClassObject || h.flags&ObjExotic != 0) {
 			return false
@@ -577,10 +579,14 @@ func (o *Object) InheritsMethod(proto, key, method *Object) bool {
 	return proto.HasOwnMethod(key, method)
 }
 
+// maxDiagnosticProtoDepth bounds prototype chain walks in diagnostic lookups, which run
+// outside script execution recovery and cannot panic with InterruptSignal.
+const maxDiagnosticProtoDepth = 1024
+
 // DiagnosticDataProperty reads stored properties for stack traces and exception descriptions.
 // It skips the property operations of exotic objects.
 func DiagnosticDataProperty(o, key *Object) (Value, bool) {
-	for h := o; h != nil; h = h.shape.Proto {
+	for i, h := 0, o; h != nil && i < maxDiagnosticProtoDepth; i, h = i+1, h.shape.Proto {
 		if p, ok := h.shape.Lookup(key); ok {
 			if p.Flags&FlagAccessor != 0 {
 				break

@@ -505,7 +505,8 @@ func objectIsPrototypeOf(cx *engine.ExecutionContext, this storage.Value, args [
 		return storage.False
 	}
 	o := cx.ToObject(this)
-	for p := cx.ProtoOf(v.Object()); p != nil; p = cx.ProtoOf(p) {
+	for i, p := int64(0), cx.ProtoOf(v.Object()); p != nil; i, p = i+1, cx.ProtoOf(p) {
+		cx.PollAt(i)
 		if p == o {
 			return storage.True
 		}
@@ -601,7 +602,8 @@ func objectLookupSetter(cx *engine.ExecutionContext, this storage.Value, args []
 func objectLookupAccessor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value, setter bool) storage.Value {
 	o := cx.ToObject(this)
 	k := cx.ToPropertyKey(arg(args, 0))
-	for ; o != nil; o = cx.ProtoOf(o) {
+	for i := int64(0); o != nil; i, o = i+1, cx.ProtoOf(o) {
+		cx.PollAt(i)
 		d, ok := cx.GetOwnProperty(o, k)
 		if !ok {
 			continue
