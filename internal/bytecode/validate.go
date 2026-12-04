@@ -76,8 +76,10 @@ func (e *ValidationError) Unwrap() error {
 	return e.Err
 }
 
-// Validate reports whether the code of f and of the functions nested in it uses its operands as
-// [Opcode.Operands] describes them. It returns nil or a [*ValidationError].
+// Validate checks that f and the functions nested in it are well formed: their code uses its
+// operands as [Opcode.Operands] describes them and meets the other requirements of its opcodes
+// and flags, and their other fields, such as [Func.Handlers], are consistent. It returns nil or
+// a [*ValidationError].
 func (f *Func) Validate() error {
 	return validate(f, nil)
 }
