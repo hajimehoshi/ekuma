@@ -89,23 +89,23 @@ sums.
 ```
                      V8 benchmark    QuickJS
                      suite v7        microbench      Version
-Ekuma                 1.00            1.00           v0.3.0-alpha.0.20261201113140-a3187ad00cd3
-goja                 10.7            11.3            v0.0.0-20261127213540-516d13cfa287
-Sobek                10.7            11.6            v0.0.0-20261125131616-0e687e3d4abf
-moejs                 1.35            2.34           v0.1.1
-Paserati              6.55            9.19  (72/74)  v0.10.1
-otto                 50.2    (9/10)    n/a           v0.5.1
-go-quickjs            1.06            1.15           v0.46.0
-go-quickjs JIT        0.348           0.669          v0.46.0
-modernc.org/quickjs   7.36            7.50           v0.27.0
-BeastJS               1.30            1.36           v0.33.10
-QJS                  10.1    (6/10)  11.8   (69/74)  v0.0.6
-QuickJS (C)           2.28            2.00           v0.0.0-20260604125329-3d5e064e9dd6
-v8go --jitless        1.22            1.36           v0.44.0
-v8go                  0.0604          0.263          v0.44.0
+Ekuma                 1.00            1.00           v0.4.0-alpha.0.20261204155528-b1a2820c68ab
+goja                 10.7            11.6            v0.0.0-20261203221755-2444fb574d84
+Sobek                10.8            11.9            v0.0.0-20261125131616-0e687e3d4abf
+moejs                 1.37            2.39           v0.1.1
+Paserati              6.51            9.40  (72/74)  v0.10.1
+otto                 49.8    (9/10)    n/a           v0.5.1
+go-quickjs            1.00            1.19           v0.46.0
+go-quickjs JIT        0.345           0.651          v0.46.0
+modernc.org/quickjs   7.19            7.50           v0.27.0
+BeastJS               1.21            1.40           v0.35.0
+QJS                   9.93   (6/10)  11.8   (69/74)  v0.0.6
+QuickJS (C)           2.17            1.97           v0.0.0-20260604125329-3d5e064e9dd6
+v8go --jitless        1.19            1.33           v0.44.0
+v8go                  0.0591          0.254          v0.44.0
 ```
 
-Measured on 2026-12-01: Apple M3 Pro, macOS 27.2, go1.27.4.
+Measured on 2026-12-05: Apple M3 Pro, macOS 27.2, go1.27.4.
 
 <!-- END jsbench summary -->
 
@@ -126,8 +126,8 @@ go run ./cmd/jsbench
 It fetches the benchmark programs and builds QuickJS in C into `ekuma/bench` in the user cache
 directory, or into the directory that `EKUMA_BENCH` names. It writes the output of `go test` to
 `results/GOOS_GOARCH`, which [benchstat](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat) can
-read, and prints the tables. On an Apple M3 Pro, the published run took about 10 minutes
-and the default round counts would take about 38 minutes. Use
+read, and prints the tables. On an Apple M3 Pro, the published run took about 11 minutes
+and the default round counts would take about 40 minutes. Use
 `GOMAXPROCS=2 go run ./cmd/jsbench -rounds 1` to repeat the published run.
 
 - `-suite V8` or `-suite Micro` runs one suite, `-bench` runs the benchmarks whose names match a
