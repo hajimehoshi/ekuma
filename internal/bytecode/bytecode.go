@@ -481,7 +481,8 @@ const (
 	// result is unused; on OpPostIncGetIndex and FuseCompound OpPostInc, the pre-increment
 	// value in a is consumed only by the fused indexing operation and need not be written
 	// when the fused fast path runs; on OpGetIndex, the loaded element in a is consumed only
-	// by the immediately following fused OpAdd, OpBitAndK, or OpShrK.
+	// by the immediately following fused OpAdd, OpBitAndK, or OpShrK; on OpShlK and OpShrK,
+	// the shifted value in a is consumed only by the immediately following fused OpAdd.
 	FlagDiscard
 
 	// FlagUnrollIncGetIndex allows an OpIncGetIndex with FuseCompound set to run two
