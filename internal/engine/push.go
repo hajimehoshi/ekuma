@@ -8,7 +8,10 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
-const pushSampleInterval = 8
+const (
+	pushSampleInterval = 8
+	maxPushSampleElems = min(storage.MaxPresizedElems, 1024)
+)
 
 // pushSizeHint tracks single-element pushes at one call site in a JavaScript closure.
 type pushSizeHint struct {
@@ -46,7 +49,7 @@ func ArrayPushKernel(q quiet.Context, this, v storage.Value) (storage.Value, boo
 func pushElement(q quiet.Context, o *storage.Object, v storage.Value) (uint32, bool) {
 	n, ok := q.AppendElement(o, v)
 	// Earlier array lengths at this call site guide how much space to reserve.
-	if ok && n > storage.MinElems && n <= storage.MaxPresizedElems && pushSample(n, o.ElemRoom()) {
+	if ok && n > storage.MinElems && n <= maxPushSampleElems && pushSample(n, o.ElemRoom()) {
 		observePush(q, o)
 	}
 	return n, ok
@@ -92,7 +95,7 @@ func (ag *agent) observePush(o *storage.Object) {
 	if n >= 2*pushSampleInterval {
 		// The final length can fall between samples. Limit the allowance
 		// to space the array already acquired.
-		h.current = uint16(min(n+pushSampleInterval-1, o.ElemRoom(), storage.MaxPresizedElems))
+		h.current = uint16(min(n+pushSampleInterval-1, o.ElemRoom(), maxPushSampleElems))
 	}
 	if n == o.ElemRoom() {
 		// Bound the cost of a short result following larger ones.

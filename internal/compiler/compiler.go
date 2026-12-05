@@ -250,13 +250,14 @@ type fn struct {
 	// constants to their indices. bigConsts does so for the digits of the BigInt constants.
 	// plainKeys holds non-caching key names (OperandKey), kept separate from inline-cache sites
 	// in f.Keys during compilation and appended after sites in finish.
-	numConsts map[uint64]int32
-	strConsts map[wtf8.String]int32
-	bigConsts map[wtf8.String]int32
-	keys      map[wtf8.String]int32
-	plainKeys []wtf8.String
-	control   []*ctl
-	withDepth int
+	numConsts     map[uint64]int32
+	strConsts     map[wtf8.String]int32
+	bigConsts     map[wtf8.String]int32
+	keys          map[wtf8.String]int32
+	plainKeys     []wtf8.String
+	control       []*ctl
+	withDepth     int
+	hoistedUpvals map[string]int32
 
 	// Until a function has more than maxScanned plain keys, plainKeys is scanned linearly and
 	// keys is empty. keysMapped is set once keys holds them all. The constants and their maps
@@ -865,21 +866,23 @@ func (f *fn) finish() *bytecode.Func {
 	clear(f.mutated)
 	clear(f.upvals)
 	clear(f.upvalSaves)
+	clear(f.hoistedUpvals)
 	// The constructs that were popped off the control stack are still in its storage.
 	clear(f.control[:cap(f.control)])
 	*f = fn{
-		numConsts:  f.numConsts,
-		strConsts:  f.strConsts,
-		bigConsts:  f.bigConsts,
-		keys:       f.keys,
-		mutated:    f.mutated,
-		scope:      root,
-		upvals:     f.upvals[:0],
-		upvalSaves: f.upvalSaves[:0],
-		copyCands:  f.copyCands[:0],
-		accumRegs:  f.accumRegs[:0],
-		control:    f.control[:0],
-		mapsPeak:   max(f.mapsPeak, n),
+		numConsts:     f.numConsts,
+		strConsts:     f.strConsts,
+		bigConsts:     f.bigConsts,
+		keys:          f.keys,
+		mutated:       f.mutated,
+		hoistedUpvals: f.hoistedUpvals,
+		scope:         root,
+		upvals:        f.upvals[:0],
+		upvalSaves:    f.upvalSaves[:0],
+		copyCands:     f.copyCands[:0],
+		accumRegs:     f.accumRegs[:0],
+		control:       f.control[:0],
+		mapsPeak:      max(f.mapsPeak, n),
 	}
 	sc.fns = append(sc.fns, f)
 	return b
@@ -1623,6 +1626,12 @@ func (f *fn) loadStatic(name string, r ref, dst int32, orUndef bool) {
 			f.emit(bytecode.OpMove, dst, r.b.reg, 0)
 		}
 	case refUpval:
+		if reg, ok := f.hoistedUpvals[name]; ok {
+			if reg != dst {
+				f.emit(bytecode.OpMove, dst, reg, 0)
+			}
+			return
+		}
 		if r.needsCheck() {
 			f.emit(bytecode.OpGetUpvalChecked, dst, r.index, f.key(wtf8.String(name)))
 		} else {
@@ -1812,8 +1821,18 @@ func (c *compiler) globalLexical(name string) bool {
 // localReg returns the register of the variable name when it is a local of f that can be
 // read without a check, and -1 otherwise.
 func (f *fn) localReg(name string) int32 {
-	if b := f.uncheckedLocal(name); b != nil {
+	if f.dynDepth(name) > 0 {
+		return -1
+	}
+	b, _ := f.lookupLocal(name)
+	if b != nil {
+		if b.tdz || b.alwaysCheck {
+			return -1
+		}
 		return b.reg
+	}
+	if r, ok := f.hoistedUpvals[name]; ok {
+		return r
 	}
 	return -1
 }

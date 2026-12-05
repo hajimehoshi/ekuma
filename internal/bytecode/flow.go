@@ -182,6 +182,10 @@ func fusionPair(first, second Instr, pc int) bool {
 		OpMulAdd, OpMulK, OpShlK, OpShrK, OpIterNext, OpCallUndef:
 		return second.Op == OpAdd &&
 			(second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A)
+	case OpMulSub:
+		return second.Op == OpSub && second.C == first.A && second.B != first.A
+	case OpAdd:
+		return second.Op == OpGetIndex && second.C == first.A && second.B != first.A
 	case OpMul:
 		return (second.Op == OpAdd && (second.A == second.B && second.C == first.A || second.A == second.C && second.B == first.A)) ||
 			((second.Op == OpSetIndex || second.Op == OpSetIndexStrict) && second.C == first.A)
@@ -208,15 +212,22 @@ func isCompoundAddStep(first, second Instr) bool {
 		(second.Op == OpAddK || second.Op == OpInc || second.Op == OpDec) && second.B == first.A
 }
 
+// isCompoundIndexStep reports whether second adds to or subtracts from the value produced in first.A.
+func isCompoundIndexStep(first, second Instr) bool {
+	return isCompoundAddStep(first, second) ||
+		second.Op == OpSub && second.B == first.A && second.C != first.A ||
+		second.Op == OpSubK && second.B == first.A
+}
+
 func fusionTriple(seq []Instr) bool {
 	first, second, third := seq[0], seq[1], seq[2]
 	switch first.Op {
 	case OpGetIndex:
-		return isCompoundAddStep(first, second) &&
+		return isCompoundIndexStep(first, second) &&
 			!MayWriteRange(seq, 0, 2, int(first.B)) && !MayWriteRange(seq, 0, 2, int(first.C)) &&
 			(third.Op == OpSetIndex || third.Op == OpSetIndexStrict) && third.A == first.B && third.B == first.C && third.C == second.A
 	case OpGetIndexInt:
-		return isCompoundAddStep(first, second) &&
+		return isCompoundIndexStep(first, second) &&
 			!MayWriteRange(seq, 0, 2, int(first.B)) &&
 			(third.Op == OpSetIndexInt || third.Op == OpSetIndexIntStrict) && third.A == first.B && third.B == first.C && third.C == second.A
 	case OpInc:
@@ -238,6 +249,9 @@ func fusionTriple(seq []Instr) bool {
 		return second.Op == OpExtra && (third.Op == OpJumpIf || third.Op == OpJumpIfNot) && third.B == first.A
 	case OpMulAdd:
 		return second.Op == OpAdd &&
+			(third.Op == OpSetIndex || third.Op == OpSetIndexStrict) && third.C == second.A
+	case OpMulSub:
+		return second.Op == OpSub && second.C == first.A && second.B != first.A &&
 			(third.Op == OpSetIndex || third.Op == OpSetIndexStrict) && third.C == second.A
 	}
 	return false

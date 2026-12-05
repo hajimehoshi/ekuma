@@ -38,7 +38,8 @@ type Opcode uint8
 //     [OpCopyPropToGlobal] may run a following [OpGetProp]. [OpGetPropChain] may run the
 //     next named read and [OpGetMethod] may run the following [OpCall]. [OpIncGetIndex] and
 //     [OpPostIncGetIndex] may run the following [OpGetIndex]. [OpMulAdd] may run the
-//     following [OpAdd], and [OpGetPropAdd] may run the following [OpAdd], [OpAddK], [OpInc]
+//     following [OpAdd], [OpMulSub] may run the following [OpSub], and [OpGetPropAdd] may run
+//     the following [OpAdd], [OpAddK], [OpInc]
 //     or [OpDec] and its following [OpSetProp] or [OpSetPropStrict]. [OpIterNextPair]
 //     may supply the value of the following [OpIterNext]. [OpRegExpArg] and [OpSpreadArgs]
 //     prepare the call that follows them.
@@ -367,6 +368,7 @@ const (
 	OpPrependK // a = Consts[b] + a, where Consts[b] is a string. c = 1 disables in-place growth
 
 	OpMulAdd     // like [OpMul], followed by an [OpAdd] whose only use of the temporary a is one operand
+	OpMulSub     // like [OpMul], followed by an [OpSub] whose only use of the temporary a is the right operand
 	OpGetPropAdd // like [OpGetProp], followed by an [OpAdd], [OpAddK], [OpInc] or [OpDec] and an [OpSetProp] or [OpSetPropStrict] on b, which it may run too
 
 	// Others.

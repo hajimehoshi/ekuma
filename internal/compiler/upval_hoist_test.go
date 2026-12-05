@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: 0BSD
+// SPDX-FileCopyrightText: 2026 Hajime Hoshi
+
+package compiler_test
+
+import (
+	"testing"
+
+	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/compiler"
+	"github.com/hajimehoshi/ekuma/internal/parser"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
+
+func compileScriptForTest(t *testing.T, src string) *bytecode.Func {
+	t.Helper()
+	prog, err := parser.ParseScript(wtf8.String(src), parser.Options{})
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	f, err := compiler.CompileScript(prog, "test.js")
+	if err != nil {
+		t.Fatalf("CompileScript: %v", err)
+	}
+	return f
+}
+
+func countOp(code []bytecode.Instr, op bytecode.Opcode) int {
+	n := 0
+	for _, in := range code {
+		if in.Op == op {
+			n++
+		}
+	}
+	return n
+}
+
+func TestUpvalLoopHoist(t *testing.T) {
+	testCases := []struct {
+		name     string
+		src      string
+		wantGets int
+	}{
+		{
+			name:     "ByValue upvalue hoisted even with calls and member access",
+			src:      `function outer(n, arr, fn) { function inner() { let s = 0; for (let i = 0; i < n; i++) { s += arr[i] + fn(n); } return s; } return inner; }`,
+			wantGets: 3, // n, arr, fn each loaded once before the loop
+		},
+		{
+			name:     "mutable upvalue hoisted in call-free member-free loop",
+			src:      `function outer() { var n = 10; function setN(v) { n = v; } function inner() { let s = 0; for (let i = 0; i < n; i++) { s += i + n; } return s; } return [setN, inner]; }`,
+			wantGets: 1, // n loaded once before the loop
+		},
+		{
+			name:     "mutable upvalue not hoisted when written in loop",
+			src:      `function outer() { var n = 10; function inner() { for (let i = 0; i < n; i++) { n--; } } return inner; }`,
+			wantGets: 2, // n loaded in entry test and back-edge test
+		},
+		{
+			name:     "mutable upvalue not hoisted when loop has member access",
+			src:      `function outer() { var n = 10; function setN(v) { n = v; } function inner(arr) { let s = 0; for (let i = 0; i < n; i++) { s += arr[i]; } return s; } return [setN, inner]; }`,
+			wantGets: 2, // n not hoisted because arr[i] could invoke a getter
+		},
+		{
+			name:     "mutable upvalue not hoisted when loop has call",
+			src:      `function outer() { var n = 10; function setN(v) { n = v; } function inner(f) { for (let i = 0; i < n; i++) { f(); } } return [setN, inner]; }`,
+			wantGets: 2,
+		},
+		{
+			name:     "upvalue not hoisted with eval in loop",
+			src:      `function outer(n) { function inner() { for (let i = 0; i < n; i++) { eval(""); } } return inner; }`,
+			wantGets: 2, // n not hoisted because loop contains eval
+		},
+		{
+			name:     "TDZ upvalue in test hoisted via OpGetUpvalChecked",
+			src:      `function outer() { function inner() { for (let i = 0; i < n; i++) {} } let n = 5; return inner; }`,
+			wantGets: 0, // OpGetUpvalChecked, not OpGetUpval
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := compileScriptForTest(t, tc.src)
+			inner := findFunc(f, "inner")
+			if inner == nil {
+				t.Fatal("inner function not found")
+			}
+			if got := countOp(inner.Code, bytecode.OpGetUpval); got != tc.wantGets {
+				t.Errorf("OpGetUpval count = %d, want %d", got, tc.wantGets)
+			}
+		})
+	}
+}
+
+func TestTDZUpvalHoistCheck(t *testing.T) {
+	// n is only in body, so OpGetUpvalChecked must NOT be hoisted before loopStart.
+	f1 := compileScriptForTest(t, `function outer() { function inner(m) { let s = 0; for (let i = 0; i < m; i++) { s += n; } return s; } let n = 5; return inner; }`)
+	inner1 := findFunc(f1, "inner")
+	if got := countOp(inner1.Code, bytecode.OpGetUpvalChecked); got != 1 {
+		t.Errorf("body-only TDZ upval: OpGetUpvalChecked count = %d, want 1 (inside loop)", got)
+	}
+	// Verify OpGetUpvalChecked is inside the loop (after loop entry jump/test), not at pc 0..1.
+	if len(inner1.Code) > 1 && inner1.Code[1].Op == bytecode.OpGetUpvalChecked {
+		t.Errorf("body-only TDZ upval should not be hoisted before loopStart")
+	}
+
+	// n is unconditionally evaluated in test, so OpGetUpvalChecked IS hoisted once before loopStart.
+	f2 := compileScriptForTest(t, `function outer() { function inner() { for (let i = 0; i < n; i++) {} } let n = 5; return inner; }`)
+	inner2 := findFunc(f2, "inner")
+	if got := countOp(inner2.Code, bytecode.OpGetUpvalChecked); got != 1 {
+		t.Errorf("test-evaluated TDZ upval: OpGetUpvalChecked count = %d, want 1 (hoisted)", got)
+	}
+}
+
+func TestMulSubAndAddGetIndexFusion(t *testing.T) {
+	f := compileScriptForTest(t, `
+		function mulSub(a, b, c) { return a - b * c; }
+		function addGetIndex(arr, i, off) { return arr[i + off]; }
+		function subAssignIndex(arr, i, x) { arr[i] -= x; arr[i] -= 5; arr[0] -= x; }
+	`)
+
+	if fn := findFunc(f, "mulSub"); countOp(fn.Code, bytecode.OpMulSub) != 1 {
+		t.Errorf("mulSub: OpMulSub count = %d, want 1", countOp(fn.Code, bytecode.OpMulSub))
+	}
+
+	addFn := findFunc(f, "addGetIndex")
+	foundAddFuse := false
+	for pc, in := range addFn.Code {
+		if in.Op == bytecode.OpAdd && in.FuseNext && pc+1 < len(addFn.Code) && addFn.Code[pc+1].Op == bytecode.OpGetIndex {
+			foundAddFuse = true
+		}
+	}
+	if !foundAddFuse {
+		t.Errorf("addGetIndex: expected OpAdd with FuseNext followed by OpGetIndex")
+	}
+
+	subFn := findFunc(f, "subAssignIndex")
+	compoundCount := 0
+	for _, in := range subFn.Code {
+		if (in.Op == bytecode.OpGetIndex || in.Op == bytecode.OpGetIndexInt) && in.FuseCompound {
+			compoundCount++
+		}
+	}
+	if compoundCount != 3 {
+		t.Errorf("subAssignIndex: FuseCompound count = %d, want 3", compoundCount)
+	}
+}

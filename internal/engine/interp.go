@@ -1052,8 +1052,17 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									continue
 								}
 								dy = y.N
+							} else if n.Op == bytecode.OpSub {
+								y := regs[n.C]
+								if y.O != storage.NumberObject {
+									storage.SetNumber(&regs[a], x)
+									continue
+								}
+								dy = -y.N
 							} else if n.Op == bytecode.OpAddK {
 								dy = fp.Consts[n.C].N
+							} else if n.Op == bytecode.OpSubK {
+								dy = -fp.Consts[n.C].N
 							} else if n.Op == bytecode.OpInc {
 								dy = 1
 							} else {
@@ -1200,8 +1209,17 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									continue
 								}
 								dy = y.N
+							} else if n.Op == bytecode.OpSub {
+								y := regs[n.C]
+								if y.O != storage.NumberObject {
+									storage.SetNumber(&regs[a], x)
+									continue
+								}
+								dy = -y.N
 							} else if n.Op == bytecode.OpAddK {
 								dy = fp.Consts[n.C].N
+							} else if n.Op == bytecode.OpSubK {
+								dy = -fp.Consts[n.C].N
 							} else if n.Op == bytecode.OpInc {
 								dy = 1
 							} else {
@@ -1236,9 +1254,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						}
 						if e.O == storage.NumberObject && !o.Raw().ElemsShared() {
 							n := &code[pc]
-							if n.Op == bytecode.OpAdd {
+							if n.Op == bytecode.OpAdd || n.Op == bytecode.OpSub {
 								if y := regs[n.C]; y.O == storage.NumberObject {
 									res := e.N + y.N
+									if n.Op == bytecode.OpSub {
+										res = e.N - y.N
+									}
 									if n.A != a {
 										regs[a] = e
 									}
@@ -1251,6 +1272,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								var dy float64
 								if n.Op == bytecode.OpAddK {
 									dy = fp.Consts[n.C].N
+								} else if n.Op == bytecode.OpSubK {
+									dy = -fp.Consts[n.C].N
 								} else if n.Op == bytecode.OpInc {
 									dy = 1
 								} else {
@@ -1464,6 +1487,21 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			a, b := i.A, i.B
 			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
 				res := x.N + y.N
+				if i.FuseNext {
+					n := &code[pc]
+					if j := int(res); float64(j) == res {
+						if o := regs[n.B].O; o != nil && o.Pinned&storage.PackedNums != 0 {
+							if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
+								if n.A != a {
+									storage.SetNumber(&regs[a], res)
+								}
+								storage.SetNumber(&regs[n.A], nums[j])
+								pc++
+								continue
+							}
+						}
+					}
+				}
 				if a == b {
 					x.N = res
 				} else {
@@ -1627,22 +1665,27 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					continue
 				}
 			}
-		case bytecode.OpMul, bytecode.OpMulAdd:
+		case bytecode.OpMul, bytecode.OpMulAdd, bytecode.OpMulSub:
 			op, a, b, fuse, fuse3 := i.Op, i.A, i.B, i.FuseNext, i.FuseCompound
 			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
 				prod := float64(x.N * y.N)
-				if op == bytecode.OpMulAdd {
+				if op == bytecode.OpMulAdd || op == bytecode.OpMulSub {
 					next := &code[pc]
-					addend := next.C
-					if addend == a {
-						addend = next.B
+					other := next.C
+					if other == a {
+						other = next.B
 					}
-					if z := &regs[addend]; z.O == storage.NumberObject {
-						sum := prod + z.N
-						if next.A == addend {
-							z.N = sum
+					if z := &regs[other]; z.O == storage.NumberObject {
+						var combined float64
+						if op == bytecode.OpMulAdd {
+							combined = prod + z.N
 						} else {
-							storage.SetNumber(&regs[next.A], sum)
+							combined = z.N - prod
+						}
+						if next.A == other {
+							z.N = combined
+						} else {
+							storage.SetNumber(&regs[next.A], combined)
 						}
 						if fuse3 {
 							n2 := &code[pc+1]
@@ -1652,7 +1695,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										if validateExec {
 											ag.checkStep(fp, pc+1, slices.Clip(regs))
 										}
-										ao.Raw().SetNum(j, sum)
+										ao.Raw().SetNum(j, combined)
 										pc += 2
 										continue
 									}
@@ -1703,6 +1746,15 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						if z := regs[addend]; z.O == storage.BigInt64Object {
 							if sum, ok := storage.Add64(product, int64(math.Float64bits(z.N))); ok {
 								storage.SetBigInt64(&regs[next.A], sum)
+								pc++
+								continue
+							}
+						}
+					} else if op == bytecode.OpMulSub {
+						next := &code[pc]
+						if z := regs[next.B]; z.O == storage.BigInt64Object {
+							if diff, ok := storage.Sub64(int64(math.Float64bits(z.N)), product); ok {
+								storage.SetBigInt64(&regs[next.A], diff)
 								pc++
 								continue
 							}
@@ -2063,7 +2115,6 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					n := &code[pc]
 					n2 := &code[pc+1]
 					if y := *ag.frames[len(ag.frames)-1].cl.Fn.Upvals[n.B].P; y.O == storage.NumberObject {
-						storage.SetNumber(&regs[n.A], y.N)
 						var taken bool
 						if n2.Op == bytecode.OpLoopLt {
 							taken = k < y.N
@@ -2073,6 +2124,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						if taken {
 							pc = int(n2.A)
 						} else {
+							storage.SetNumber(&regs[n.A], y.N)
 							pc += 2
 						}
 						continue
@@ -3135,7 +3187,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								if v.O != storage.NumberObject || n != o.Raw().NumCount() || n >= room {
 									break
 								}
-								if n+1 <= storage.MaxPresizedElems && pushSample(uint32(n+1), room) {
+								if n+1 <= maxPushSampleElems && pushSample(uint32(n+1), room) {
 									break
 								}
 								if validateExec {
@@ -3152,7 +3204,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								if float64(iv) != v.N || (iv == 0 && math.Float64bits(v.N) != 0) {
 									break
 								}
-								if n+1 <= storage.MaxPresizedElems && pushSample(uint32(n+1), room) {
+								if n+1 <= maxPushSampleElems && pushSample(uint32(n+1), room) {
 									break
 								}
 								if validateExec {
@@ -3165,7 +3217,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								if n != o.Raw().ElemCount() || n >= room {
 									break
 								}
-								if n+1 > storage.MinElems && n+1 <= storage.MaxPresizedElems && pushSample(uint32(n+1), room) {
+								if n+1 > storage.MinElems && n+1 <= maxPushSampleElems && pushSample(uint32(n+1), room) {
 									break
 								}
 								if validateExec {
@@ -4411,7 +4463,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				continue
 			}
 			goto arith
-		case bytecode.OpMul, bytecode.OpMulAdd:
+		case bytecode.OpMul, bytecode.OpMulAdd, bytecode.OpMulSub:
 			x, y := regs[i.B], regs[i.C]
 			if x.IsBigInt() && y.IsBigInt() {
 				if i.Op == bytecode.OpMulAdd && ag.active.tryMulAddBigInts(regs, fp.Code, pc-1) {
@@ -5793,7 +5845,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		{
 			ag.frames[len(ag.frames)-1].pc = pc
 			op := i.Op
-			if op == bytecode.OpMulAdd {
+			if op == bytecode.OpMulAdd || op == bytecode.OpMulSub {
 				op = bytecode.OpMul
 			}
 			v := ag.active.arith(op, regs[i.B], regs[i.C])

@@ -495,15 +495,18 @@ func (f *fn) stmt(s ast.Stmt, labels []string) {
 		f.endLoop(seals)
 	case *ast.WhileStmt:
 		seals := f.sealLoop(s)
+		upvalMark, hoisted := f.hoistLoopUpvals(s.Test, s.Body, nil, true)
 		c := f.pushLoop(labels)
 		t := f.loopStart(s.Test)
 		f.stmt(s.Body, nil)
 		f.patchAll(c.continues)
 		f.loopEnd(t, s.Test)
 		f.popLoop(c)
+		f.unhoistLoopUpvals(upvalMark, hoisted)
 		f.endLoop(seals)
 	case *ast.DoWhileStmt:
 		seals := f.sealLoop(s)
+		upvalMark, hoisted := f.hoistLoopUpvals(s.Test, s.Body, nil, false)
 		c := f.pushLoop(labels)
 		top := f.pc()
 		f.stmt(s.Body, nil)
@@ -515,6 +518,7 @@ func (f *fn) stmt(s ast.Stmt, labels []string) {
 		f.loopBack(s.Test, top)
 		f.setPos(body)
 		f.popLoop(c)
+		f.unhoistLoopUpvals(upvalMark, hoisted)
 		f.endLoop(seals)
 	case *ast.ReturnStmt:
 		var v int32
@@ -696,6 +700,7 @@ func (f *fn) forLoop(s *ast.ForStmt, labels []string, scoped bool) {
 		// initializers.
 		f.emit(bytecode.OpCloseUpvals, f.scope.firstReg, 0, 0)
 	}
+	upvalMark, hoisted := f.hoistLoopUpvals(s.Test, s.Body, s.Update, true)
 	c := f.pushLoop(labels)
 	t := f.loopStart(s.Test)
 	f.stmt(s.Body, nil)
@@ -715,6 +720,131 @@ func (f *fn) forLoop(s *ast.ForStmt, labels []string, scoped bool) {
 	}
 	f.loopEnd(t, s.Test)
 	f.popLoop(c)
+	f.unhoistLoopUpvals(upvalMark, hoisted)
+}
+
+const maxHoistedUpvals = 8
+
+// hoistLoopUpvals loads provably loop-invariant upvalues into local registers before a loop
+// starts, returning the register mark and hoisted variable names for unhoistLoopUpvals.
+func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, testAtEntry bool) (int32, []string) {
+	if f.parent == nil || f.eval != nil || f.withDepth > 0 || f.loopScan.nodes >= maxLoopScanNodes {
+		return f.top, nil
+	}
+	var candidates []string
+	seen := map[string]bool{}
+	writes := map[string]bool{}
+	hasCallOrMember := false
+	hasDynamic := false
+
+	visit := func(m ast.Node) bool {
+		f.loopScan.nodes++
+		if hasDynamic || f.loopScan.nodes >= maxLoopScanNodes {
+			return false
+		}
+		if _, ok := m.(*ast.Function); ok {
+			return false
+		}
+		switch m := m.(type) {
+		case *ast.WithStmt:
+			hasDynamic = true
+			return false
+		case *ast.CallExpr:
+			hasCallOrMember = true
+			if id, ok := m.Callee.(*ast.Identifier); ok && id.Name == "eval" {
+				hasDynamic = true
+				return false
+			}
+		case *ast.NewExpr, *ast.TaggedTemplate, *ast.ImportCall, *ast.YieldExpr, *ast.AwaitExpr,
+			*ast.SpreadElement, *ast.ForInStmt, *ast.ForOfStmt, *ast.TemplateLit, *ast.Class, *ast.MemberExpr:
+			hasCallOrMember = true
+		case *ast.ObjectLit:
+			for i := range m.Properties {
+				if m.Properties[i].Computed {
+					hasCallOrMember = true
+					break
+				}
+			}
+		case *ast.Identifier:
+			if !seen[m.Name] {
+				seen[m.Name] = true
+				candidates = append(candidates, m.Name)
+			}
+		}
+		if p := assignTarget(m); p != nil {
+			patternNames(p, func(id *ast.Identifier) {
+				writes[id.Name] = true
+			})
+		}
+		return true
+	}
+
+	walk(test, visit)
+	walk(body, visit)
+	walk(update, visit)
+	if hasDynamic || f.loopScan.nodes >= maxLoopScanNodes || len(candidates) == 0 {
+		return f.top, nil
+	}
+
+	mark := f.top
+	var hoisted []string
+	for _, name := range candidates {
+		if len(hoisted) >= maxHoistedUpvals {
+			break
+		}
+		if writes[name] || f.dynDepth(name) > 0 {
+			continue
+		}
+		if _, ok := f.hoistedUpvals[name]; ok {
+			continue
+		}
+		r := f.resolve(name)
+		if r.kind != refUpval {
+			continue
+		}
+		if !f.f.Upvals[r.index].ByValue && hasCallOrMember {
+			continue
+		}
+		if r.needsCheck() && (!testAtEntry || test == nil || !f.evalsUnconditionally(test, name)) {
+			continue
+		}
+		reg := f.newReg()
+		if r.needsCheck() {
+			f.emit(bytecode.OpGetUpvalChecked, reg, r.index, f.key(wtf8.String(name)))
+		} else {
+			f.emit(bytecode.OpGetUpval, reg, r.index, 0)
+		}
+		if f.hoistedUpvals == nil {
+			f.hoistedUpvals = map[string]int32{}
+		}
+		f.hoistedUpvals[name] = reg
+		hoisted = append(hoisted, name)
+	}
+	return mark, hoisted
+}
+
+func (f *fn) unhoistLoopUpvals(mark int32, hoisted []string) {
+	for _, name := range hoisted {
+		delete(f.hoistedUpvals, name)
+	}
+	f.free(mark)
+}
+
+// evalsUnconditionally reports whether evaluating e is guaranteed to evaluate the identifier name
+// before any throwing or side-effecting operation.
+func (f *fn) evalsUnconditionally(e ast.Expr, name string) bool {
+	switch e := e.(type) {
+	case *ast.Identifier:
+		return e.Name == name
+	case *ast.LogicalExpr:
+		return f.evalsUnconditionally(e.Left, name)
+	case *ast.BinaryExpr:
+		if f.evalsUnconditionally(e.Left, name) {
+			return true
+		}
+		return f.inert(e.Left) && f.evalsUnconditionally(e.Right, name)
+	}
+	return false
 }
 
 // maxCopiedTest is the most nodes of a loop condition that is compiled both before and after

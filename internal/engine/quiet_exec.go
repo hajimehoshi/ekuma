@@ -319,6 +319,24 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				continue
 			}
 			fallthrough
+		case bytecode.OpMulSub:
+			if i.Op == bytecode.OpMulSub {
+				x, y := regs[i.B], regs[i.C]
+				if x.O == storage.NumberObject && y.O == storage.NumberObject {
+					prod := float64(x.N * y.N)
+					n := &code[pc]
+					if z := regs[n.B]; z.O == storage.NumberObject {
+						storage.SetNumber(&regs[i.A], prod)
+						storage.SetNumber(&regs[n.A], z.N-prod)
+						pc++
+						continue
+					}
+					storage.SetNumber(&regs[i.A], prod)
+					continue
+				}
+				goto retry
+			}
+			fallthrough
 		case bytecode.OpAddK, bytecode.OpSubK, bytecode.OpMulK, bytecode.OpDivK, bytecode.OpModK,
 			bytecode.OpSub, bytecode.OpMul, bytecode.OpDiv, bytecode.OpMod:
 			x := regs[i.B]

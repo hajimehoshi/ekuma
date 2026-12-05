@@ -154,7 +154,8 @@ func TestDisassembleOpcodes(t *testing.T) {
 		NumRegs:    1,
 	}
 	var ops []bytecode.Opcode
-	for op := bytecode.Opcode(0); op <= bytecode.OpExtra; op++ {
+	for i := 0; i <= int(bytecode.OpExtra); i++ {
+		op := bytecode.Opcode(i)
 		ops = append(ops, op)
 		f.Code = append(f.Code, bytecode.Instr{Op: op})
 		if op.Operands().Extra {

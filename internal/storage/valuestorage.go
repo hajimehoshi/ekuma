@@ -573,7 +573,11 @@ func (o *Object) tryPackNums(v float64) bool {
 			return false
 		}
 	}
-	nums := make([]float64, n+1, 2*n)
+	capHint := 2 * n
+	if o.Kind == KindArray && o.length > uint32(capHint) && o.length <= MaxPresizedElems {
+		capHint = int(o.length)
+	}
+	nums := make([]float64, n+1, capHint)
 	for i, e := range elems {
 		nums[i] = e.N
 	}

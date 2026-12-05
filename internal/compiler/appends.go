@@ -728,7 +728,7 @@ func readsBigIntWithoutEscape(op bytecode.Opcode) bool {
 		return true
 	}
 	switch op {
-	case bytecode.OpMulAdd, bytecode.OpNeg, bytecode.OpNot, bytecode.OpBitNot, bytecode.OpTypeof,
+	case bytecode.OpMulAdd, bytecode.OpMulSub, bytecode.OpNeg, bytecode.OpNot, bytecode.OpBitNot, bytecode.OpTypeof,
 		bytecode.OpToString, bytecode.OpToAddString, bytecode.OpInc, bytecode.OpDec, bytecode.OpCheckTDZ:
 		return true
 	}
@@ -740,7 +740,7 @@ func canInsertSeal(code []bytecode.Instr, pc int) bool {
 		return true
 	}
 	prev := code[pc-1].Op
-	if opFlows[prev].flow == bytecode.FlowNextOrSkip || prev == bytecode.OpCopyPropToGlobal || prev == bytecode.OpMulAdd {
+	if opFlows[prev].flow == bytecode.FlowNextOrSkip || prev == bytecode.OpCopyPropToGlobal || prev == bytecode.OpMulAdd || prev == bytecode.OpMulSub {
 		return false
 	}
 	return pc < 2 || prev != bytecode.OpExtra || code[pc-2].Op != bytecode.OpIterNextPair

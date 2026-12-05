@@ -17,9 +17,13 @@ import (
 // first allocated to add an element.
 const MinElems = 4
 
-// MaxPresizedElems is the largest length for which ArrayCreate allocates the storage of the
-// elements upfront.
-const MaxPresizedElems = 1024
+// MaxPresizedElems is the largest length for which packed arrays presize or double their
+// storage upfront.
+const MaxPresizedElems = 65536
+
+// maxPresizedBoxedElems is the largest length for which ArrayCreate allocates boxed element
+// storage upfront.
+const maxPresizedBoxedElems = 1024
 
 // minShrinkElems is the capacity up to which the storage of the elements of an array is kept
 // however few elements remain.
@@ -99,7 +103,7 @@ func (r *RealmPart) newPackedIntArray(ints []int32) *Object {
 // ArrayCreate implements ArrayCreate.
 func (r *RealmPart) ArrayCreate(length uint32, proto *Object) *Object {
 	var a *Object
-	if length > 0 && length <= MaxPresizedElems {
+	if length > 0 && length <= maxPresizedBoxedElems {
 		// The array is usually filled up to its length afterwards.
 		var elems []Value
 		a, elems = NewTailObjectWithStorage(int(length))

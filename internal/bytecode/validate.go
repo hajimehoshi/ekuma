@@ -450,6 +450,10 @@ func (v *validator) special(pc int, in Instr) error {
 		if pc+1 >= len(code) || code[pc+1].Op != OpAdd || (code[pc+1].B == in.A) == (code[pc+1].C == in.A) {
 			return v.errorf(pc, ErrSequence, "not followed by an OpAdd with exactly one operand a")
 		}
+	case OpMulSub:
+		if pc+1 >= len(code) || code[pc+1].Op != OpSub || code[pc+1].C != in.A || code[pc+1].B == in.A {
+			return v.errorf(pc, ErrSequence, "not followed by an OpSub with right operand a")
+		}
 	case OpGetPropAdd:
 		if pc+2 >= len(code) {
 			return v.errorf(pc, ErrSequence, "not followed by OpAdd and OpSetProp")

@@ -386,6 +386,10 @@ func canFuse(first, second bytecode.Instr) bool {
 		return second.Op == bytecode.OpGetIndex && second.C == first.A
 	case bytecode.OpMulAdd:
 		return second.Op == bytecode.OpAdd && (second.B == first.A) != (second.C == first.A)
+	case bytecode.OpMulSub:
+		return second.Op == bytecode.OpSub && second.C == first.A && second.B != first.A
+	case bytecode.OpAdd:
+		return second.Op == bytecode.OpGetIndex && second.C == first.A && second.B != first.A
 	case bytecode.OpGetMethod:
 		return second.Op == bytecode.OpCall && second.B == first.A
 	case bytecode.OpIterNextPair:
@@ -429,18 +433,21 @@ func canFuse3(first, second, third bytecode.Instr) bool {
 	}
 	isAddStep := second.Op == bytecode.OpAdd && second.B == first.A && second.C != first.A ||
 		(second.Op == bytecode.OpAddK || second.Op == bytecode.OpInc || second.Op == bytecode.OpDec) && second.B == first.A
-	if !isAddStep {
-		return false
-	}
+	isIndexStep := isAddStep ||
+		second.Op == bytecode.OpSub && second.B == first.A && second.C != first.A ||
+		second.Op == bytecode.OpSubK && second.B == first.A
 	switch first.Op {
 	case bytecode.OpGetIndexInt:
-		return (third.Op == bytecode.OpSetIndexInt || third.Op == bytecode.OpSetIndexIntStrict) &&
+		return isIndexStep &&
+			(third.Op == bytecode.OpSetIndexInt || third.Op == bytecode.OpSetIndexIntStrict) &&
 			third.A == first.B && third.B == first.C && third.C == second.A
 	case bytecode.OpGetIndex:
-		return (third.Op == bytecode.OpSetIndex || third.Op == bytecode.OpSetIndexStrict) &&
+		return isIndexStep &&
+			(third.Op == bytecode.OpSetIndex || third.Op == bytecode.OpSetIndexStrict) &&
 			third.A == first.B && third.B == first.C && third.C == second.A
 	case bytecode.OpGetPropAdd:
-		return (third.Op == bytecode.OpSetProp || third.Op == bytecode.OpSetPropStrict) &&
+		return isAddStep &&
+			(third.Op == bytecode.OpSetProp || third.Op == bytecode.OpSetPropStrict) &&
 			third.A == first.B && third.C == second.A
 	}
 	return false

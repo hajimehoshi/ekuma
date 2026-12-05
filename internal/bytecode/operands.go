@@ -928,6 +928,11 @@ var opcodes = [...]struct {
 		operands: binaryOperands,
 		flow:     FlowNext,
 	},
+	OpMulSub: {
+		name:     "OpMulSub",
+		operands: binaryOperands,
+		flow:     FlowNext,
+	},
 	OpDiv: {
 		name:     "OpDiv",
 		operands: binaryOperands,
