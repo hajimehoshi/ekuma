@@ -274,6 +274,22 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				continue
 			}
 			goto retry
+		case bytecode.OpPrependK:
+			x, y := regs[i.A], fp.Consts[i.B]
+			if x.IsString() {
+				curFr.pc = pc
+				if i.C != 0 {
+					regs[i.A] = cx.Concat(y, x)
+				} else if x.O.Flags()&storage.ObjExclusive == 0 || !cx.prependInPlace(x, y) {
+					regs[i.A] = cx.Prepend(x, y)
+				}
+				continue
+			}
+			if x.IsNumber() && y.StringByteLength() == 0 {
+				regs[i.A] = cx.NumberToString(x.N)
+				continue
+			}
+			goto retry
 		case bytecode.OpConcatK:
 			x, suffix := regs[i.B], fp.Consts[i.C]
 			if x.IsString() {

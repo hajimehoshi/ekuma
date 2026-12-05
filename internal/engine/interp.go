@@ -4599,9 +4599,13 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpPrependK:
 			x, y := regs[i.A], fp.Consts[i.B]
 			ag.frames[len(ag.frames)-1].pc = pc
-			if x.IsString() {
+			switch {
+			case x.IsString():
 				if i.C != 0 {
 					regs[i.A] = ag.active.Concat(y, x)
+					if !fp.HeapRegs {
+						pc = ag.execQuiet(ag.active, fp, pc, regs)
+					}
 					continue
 				}
 				if x.O.Flags()&storage.ObjExclusive != 0 && ag.active.prependInPlace(x, y) {
@@ -4609,10 +4613,17 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				}
 				regs[i.A] = ag.active.Prepend(x, y)
 				continue
+			case x.IsNumber() && y.StringByteLength() == 0:
+				regs[i.A] = ag.active.NumberToString(x.N)
+				if !fp.HeapRegs {
+					pc = ag.execQuiet(ag.active, fp, pc, regs)
+				}
+				continue
+			default:
+				v := ag.active.addValues(y, x)
+				regs = ag.reload(regs, ag.frameBase(), fp)
+				regs[i.A] = v
 			}
-			v := ag.active.addValues(y, x)
-			regs = ag.reload(regs, ag.frameBase(), fp)
-			regs[i.A] = v
 		case bytecode.OpConcatK:
 			x, suffix := regs[i.B], fp.Consts[i.C]
 			ag.frames[len(ag.frames)-1].pc = pc
