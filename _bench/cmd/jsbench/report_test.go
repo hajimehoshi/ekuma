@@ -77,6 +77,30 @@ BenchmarkV8/Richards/moejs-12 10 1000 ns/op
 	}
 }
 
+func TestReportMixedEngineIDs(t *testing.T) {
+	const results = `BenchmarkV8/Richards/ekuma-2 10 100 ns/op
+BenchmarkV8/Richards/go-quickjs-2 10 200 ns/op
+--- SKIP: BenchmarkV8/Richards/v8go-jitless: skipped
+BenchmarkV8/Richards/v8go-2 10 400 ns/op
+BenchmarkV8/Richards/ekuma-2 10 400 ns/op
+BenchmarkV8/Richards/go-quickjs-interpreter-2 10 1200 ns/op
+BenchmarkV8/Richards/v8go-interpreter-2 10 800 ns/op
+BenchmarkV8/Richards/v8go-jit-2 10 800 ns/op
+`
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "v8.txt"), []byte(results), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sections, err := jsbench.Report(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Richards", "1.00", "2.50", "2.00", "3.00"}
+	if got := rowFields(sections["V8.relative"], "Richards"); !slices.Equal(got, want) {
+		t.Errorf("relative time row = %v, want %v", got, want)
+	}
+}
+
 func TestReportWithoutBaseline(t *testing.T) {
 	dir := t.TempDir()
 	const result = "BenchmarkV8/Richards/goja-4 100 250 ns/op\n"

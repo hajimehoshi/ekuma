@@ -18,22 +18,22 @@ import (
 	"github.com/hajimehoshi/ekuma/_bench/internal/comparison"
 )
 
-// engineTitles holds the names of the engines in the report.
+// engineTitles holds the names of the engines in charts and reports.
 var engineTitles = map[string]string{
-	"ekuma":          "Ekuma",
-	"goja":           "goja",
-	"moejs":          "moejs",
-	"paserati":       "Paserati",
-	"sobek":          "Sobek",
-	"otto":           "otto",
-	"go-quickjs":     "go-quickjs",
-	"go-quickjs-jit": "go-quickjs JIT",
-	"quickjs":        "modernc.org/quickjs",
-	"beastjs":        "BeastJS",
-	"qjs":            "QJS",
-	"quickjs-c":      "QuickJS (C)",
-	"v8go-jitless":   "v8go --jitless",
-	"v8go":           "v8go",
+	"ekuma":                  "Ekuma",
+	"goja":                   "goja",
+	"moejs":                  "moejs",
+	"paserati":               "Paserati",
+	"sobek":                  "Sobek",
+	"otto":                   "otto",
+	"go-quickjs-interpreter": "go-quickjs (interpreter)",
+	"go-quickjs-jit":         "go-quickjs (JIT)",
+	"quickjs":                "modernc.org/quickjs",
+	"beastjs":                "BeastJS",
+	"qjs":                    "QJS",
+	"quickjs-c":              "QuickJS (C)",
+	"v8go-interpreter":       "v8go (interpreter)",
+	"v8go-jit":               "v8go (JIT)",
 }
 
 // A key identifies the runs of a benchmark on an engine.
@@ -79,6 +79,15 @@ func parseResults(name, text string) (*results, error) {
 	add := func(suite, benchmark, engine string, t float64) (key, error) {
 		if suite != name {
 			return key{}, fmt.Errorf("a result of the suite %s", suite)
+		}
+		// Normalize the engine IDs in older results files.
+		switch engine {
+		case "go-quickjs":
+			engine = "go-quickjs-interpreter"
+		case "v8go-jitless":
+			engine = "v8go-interpreter"
+		case "v8go":
+			engine = "v8go-jit"
 		}
 		k := key{
 			benchmark: benchmark,

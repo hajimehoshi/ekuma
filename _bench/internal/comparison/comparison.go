@@ -24,14 +24,14 @@ var Engines = []string{
 	"moejs",
 	"paserati",
 	"otto",
-	"go-quickjs",
+	"go-quickjs-interpreter",
 	"go-quickjs-jit",
 	"quickjs",
 	"beastjs",
 	"qjs",
 	"quickjs-c",
-	"v8go-jitless",
-	"v8go",
+	"v8go-interpreter",
+	"v8go-jit",
 }
 
 // A V8Benchmark is a benchmark of the V8 benchmark suite.

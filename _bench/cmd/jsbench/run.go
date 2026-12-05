@@ -27,20 +27,20 @@ import (
 // engineModules holds the module or repository of each engine, whose version the results files
 // record.
 var engineModules = map[string]string{
-	comparison.Baseline: ekumaModule,
-	"goja":              "github.com/dop251/goja",
-	"moejs":             "github.com/MoeForge/moejs",
-	"paserati":          "github.com/nooga/paserati",
-	"sobek":             "github.com/grafana/sobek",
-	"otto":              "github.com/robertkrimen/otto",
-	"go-quickjs":        "github.com/go-quickjs/go-quickjs",
-	"go-quickjs-jit":    "github.com/go-quickjs/go-quickjs",
-	"quickjs":           "modernc.org/quickjs",
-	"beastjs":           "github.com/liustack/beastjs",
-	"qjs":               "github.com/fastschema/qjs",
-	"quickjs-c":         comparison.QuickJSRepository,
-	"v8go-jitless":      "github.com/tommie/v8go",
-	"v8go":              "github.com/tommie/v8go",
+	comparison.Baseline:      ekumaModule,
+	"goja":                   "github.com/dop251/goja",
+	"moejs":                  "github.com/MoeForge/moejs",
+	"paserati":               "github.com/nooga/paserati",
+	"sobek":                  "github.com/grafana/sobek",
+	"otto":                   "github.com/robertkrimen/otto",
+	"go-quickjs-interpreter": "github.com/go-quickjs/go-quickjs",
+	"go-quickjs-jit":         "github.com/go-quickjs/go-quickjs",
+	"quickjs":                "modernc.org/quickjs",
+	"beastjs":                "github.com/liustack/beastjs",
+	"qjs":                    "github.com/fastschema/qjs",
+	"quickjs-c":              comparison.QuickJSRepository,
+	"v8go-interpreter":       "github.com/tommie/v8go",
+	"v8go-jit":               "github.com/tommie/v8go",
 }
 
 // runTimeout limits the process of one run of a benchmark.

@@ -38,43 +38,45 @@ type timeTick struct {
 }
 
 type timeBar struct {
-	Y        int
-	Name     string
-	Width    float64
-	Ratio    float64
-	Label    string
-	Baseline bool
-	Overflow bool
+	Y          int
+	Name       string
+	ModeSuffix string
+	Width      float64
+	Ratio      float64
+	Label      string
+	Baseline   bool
+	Overflow   bool
 }
 
 func (r *results) timeChart(s suite, engines []string) timeChart {
 	const (
-		plotStart = 174
-		plotWidth = 402
+		plotStart = 184
+		plotEnd   = 576
+		plotWidth = plotEnd - plotStart
 		firstRowY = 118
 		rowHeight = 23
 	)
 	chart := timeChart{
 		Title:      s.title,
 		PlotStartX: plotStart,
-		PlotEndX:   plotStart + plotWidth,
+		PlotEndX:   plotEnd,
 		PlotEndY:   firstRowY + rowHeight*len(engines) - rowHeight/2,
 	}
 	chart.Height = chart.PlotEndY + 15
 	maxRatio := 1.0
 	var missing []timeBar
 	for _, engine := range engines {
-		name := engineTitles[engine]
-		switch engine {
-		case "go-quickjs-jit":
-			name = engineTitles["go-quickjs"] + " (JIT)"
-		case "v8go":
-			name += " (JIT)"
-		}
 		bar := timeBar{
-			Name:     name,
+			Name:     engineTitles[engine],
 			Label:    "n/a",
 			Baseline: engine == comparison.Baseline,
+		}
+		for _, suffix := range []string{"(JIT)", "(interpreter)"} {
+			if name, ok := strings.CutSuffix(bar.Name, " "+suffix); ok {
+				bar.Name = name
+				bar.ModeSuffix = suffix
+				break
+			}
 		}
 		ratio, paired := r.geomean(engine)
 		if paired == 0 || ratio <= 0 || math.IsNaN(ratio) || math.IsInf(ratio, 0) {
@@ -199,7 +201,7 @@ var timeChartTemplate = template.Must(template.New("time chart").Parse(`<svg xml
     {{- end}}
     {{- range .Bars}}
     <g transform="translate(0 {{.Y}})"{{if .Baseline}} font-weight="700"{{end}}>
-      <text x="24" y="0" dy="0.35em">{{.Name}}</text>
+      <text x="24" y="0" dy="0.35em">{{.Name}}{{with .ModeSuffix}} <tspan fill="#475569" font-size="13">{{.}}</tspan>{{end}}</text>
       {{- if .Ratio}}
       <g fill="{{if .Baseline}}#1677ff{{else}}#72869f{{end}}">
         <rect x="{{$.PlotStartX}}" y="-6" width="{{printf "%.2f" .Width}}" height="12" />

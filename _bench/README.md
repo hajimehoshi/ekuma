@@ -16,21 +16,20 @@ profiling Ekuma and checking a change to its interpreter.
 | moejs | [github.com/MoeForge/moejs](https://github.com/MoeForge/moejs), written in Go |
 | Paserati | [github.com/nooga/paserati](https://github.com/nooga/paserati), a TypeScript runtime written in Go |
 | otto | [github.com/robertkrimen/otto](https://github.com/robertkrimen/otto), written in Go |
-| go-quickjs | [github.com/go-quickjs/go-quickjs](https://github.com/go-quickjs/go-quickjs), a register-based interpreter written in Go with native handlers |
-| go-quickjs JIT | The same engine with its experimental JIT enabled |
+| go-quickjs (interpreter) | [github.com/go-quickjs/go-quickjs](https://github.com/go-quickjs/go-quickjs), a register-based interpreter written in Go with native handlers |
+| go-quickjs (JIT) | The same engine with its experimental JIT enabled |
 | modernc.org/quickjs | [modernc.org/quickjs](https://pkg.go.dev/modernc.org/quickjs), QuickJS translated from C to Go |
 | BeastJS | [github.com/liustack/beastjs](https://github.com/liustack/beastjs), QuickJS compiled to Go assembly |
 | QJS | [github.com/fastschema/qjs](https://github.com/fastschema/qjs), QuickJS-ng compiled to WebAssembly and run by wazero |
 | QuickJS (C) | [QuickJS](https://github.com/bellard/quickjs) in C, as a reference |
-| v8go `--jitless` | [github.com/tommie/v8go](https://github.com/tommie/v8go) with V8's `--jitless` flag, which leaves only its bytecode interpreter |
-| v8go | The same with V8's JIT compilers, as a reference |
+| v8go (interpreter) | [github.com/tommie/v8go](https://github.com/tommie/v8go) with V8's `--jitless` flag, which leaves only its bytecode interpreter |
+| v8go (JIT) | The same with V8's JIT compilers, as a reference |
 
 - moejs runs with `MutableIntrinsics: true` so DeltaBlue and RayTrace can extend built-ins during
   setup.
 - Paserati runs with TypeScript type checking disabled for the JavaScript suites.
-- go-quickjs runs in its default interpreter mode. `go-quickjs-jit` compiles hot functions
-  synchronously and may fall back to the interpreter for unsupported code or when the host
-  denies executable memory.
+- go-quickjs (JIT) compiles hot functions synchronously and may fall back to the interpreter
+  for unsupported code or when the host denies executable memory.
 - QuickJS (C) is the commit that modernc.org/quickjs translates, the release 2026-06-04, built
   with its Makefile (`-O2`). It runs as a `qjs` process that evaluates the scripts that it reads
   from its standard input, so the benchmarks time it as they time the other engines.
@@ -87,22 +86,22 @@ sums.
 <!-- BEGIN jsbench summary -->
 
 ```
-                     V8 benchmark    QuickJS
-                     suite v7        microbench      Version
-Ekuma                 1.00            1.00           v0.4.0-alpha.0.20261205140109-2a008a56b2c6
-goja                 11.6            11.4            v0.0.0-20261203221755-2444fb574d84
-Sobek                11.4            11.8            v0.0.0-20261125131616-0e687e3d4abf
-moejs                 1.44            2.34           v0.1.1
-Paserati              6.98            9.18  (72/74)  v0.10.1
-otto                 54.9    (9/10)    n/a           v0.5.1
-go-quickjs            1.05            1.14           v0.46.0
-go-quickjs JIT        0.367           0.655          v0.46.0
-modernc.org/quickjs   7.67            7.34           v0.27.0
-BeastJS               1.30            1.36           v0.35.0
-QJS                  10.8    (6/10)  12.0   (69/74)  v0.0.6
-QuickJS (C)           2.40            2.03           v0.0.0-20260604125329-3d5e064e9dd6
-v8go --jitless        1.29            1.35           v0.44.0
-v8go                  0.0674          0.268          v0.44.0
+                          V8 benchmark    QuickJS
+                          suite v7        microbench      Version
+Ekuma                      1.00            1.00           v0.4.0-alpha.0.20261205140109-2a008a56b2c6
+goja                      11.6            11.4            v0.0.0-20261203221755-2444fb574d84
+Sobek                     11.4            11.8            v0.0.0-20261125131616-0e687e3d4abf
+moejs                      1.44            2.34           v0.1.1
+Paserati                   6.98            9.18  (72/74)  v0.10.1
+otto                      54.9    (9/10)    n/a           v0.5.1
+go-quickjs (interpreter)   1.05            1.14           v0.46.0
+go-quickjs (JIT)           0.367           0.655          v0.46.0
+modernc.org/quickjs        7.67            7.34           v0.27.0
+BeastJS                    1.30            1.36           v0.35.0
+QJS                       10.8    (6/10)  12.0   (69/74)  v0.0.6
+QuickJS (C)                2.40            2.03           v0.0.0-20260604125329-3d5e064e9dd6
+v8go (interpreter)         1.29            1.35           v0.44.0
+v8go (JIT)                 0.0674          0.268          v0.44.0
 ```
 
 Measured on 2026-12-05: Apple M3 Pro, macOS 27.2, go1.27.4.
@@ -132,10 +131,11 @@ and the default round counts would take about 40 minutes. Use
 
 - `-suite V8` or `-suite Micro` runs one suite, `-bench` runs the benchmarks whose names match a
   regular expression, and `-rounds` sets the number of rounds.
-- `-engine` runs the engines whose names match a regular expression. `-engine '^ekuma$' -results
-  DIR` measures Ekuma alone in about 3 minutes, and benchstat compares its results files with
-  earlier ones. Times measured hours apart can differ by 20% on a busy machine, so the tables
-  come from runs of all the engines.
+- `-engine` runs the engines whose names match a regular expression. The mode IDs are
+  `go-quickjs-interpreter`, `go-quickjs-jit`, `v8go-interpreter`, and `v8go-jit`.
+  `-engine '^ekuma$' -results DIR` measures Ekuma alone in about 3 minutes, and benchstat compares
+  its results files with earlier ones. Times measured hours apart can differ by 20% on a busy
+  machine, so the tables come from runs of all the engines.
 - `-engine '^(ekuma|beastjs)$' -results results/ekuma-beastjs` compares Ekuma with BeastJS and
   writes those results to a separate directory.
 - Selecting `go-quickjs-jit` adds the `quickjs_jit` build tag automatically. The JIT variant
@@ -157,4 +157,4 @@ and the default round counts would take about 40 minutes. Use
   ```
 
   For `go-quickjs-jit`, pass `-tags quickjs_jit` to `go test`. V8's flags apply to a whole
-  process, so `v8go` and `v8go-jitless` need separate runs.
+  process, so `v8go-jit` and `v8go-interpreter` need separate runs.

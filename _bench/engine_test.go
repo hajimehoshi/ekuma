@@ -41,7 +41,7 @@ type vm interface {
 
 // errV8Mode is the error of creating a v8go instance in a process whose V8 runs in the other
 // mode: the flags of V8 are fixed when its first isolate is created.
-var errV8Mode = errors.New("V8 already runs in the other mode in this process; run v8go and v8go-jitless in separate processes")
+var errV8Mode = errors.New("V8 already runs in the other mode in this process; run v8go-jit and v8go-interpreter in separate processes")
 
 // newVM creates an instance of the named engine.
 func newVM(engine string) (vm, error) {
@@ -72,7 +72,7 @@ func newVM(engine string) (vm, error) {
 		return &ottoVM{
 			vm: otto.New(),
 		}, nil
-	case "go-quickjs":
+	case "go-quickjs-interpreter":
 		return &goQuickJSVM{
 			rt: goquickjs.New(),
 		}, nil
@@ -104,9 +104,9 @@ func newVM(engine string) (vm, error) {
 		}, nil
 	case "quickjs-c":
 		return newQuickJSCVM()
-	case "v8go-jitless":
+	case "v8go-interpreter":
 		return newV8VM("--jitless")
-	case "v8go":
+	case "v8go-jit":
 		return newV8VM("")
 	}
 	return nil, fmt.Errorf("unknown engine %q", engine)
