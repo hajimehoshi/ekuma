@@ -53,6 +53,12 @@ func (p *checkedPackage) isEngine() bool {
 	return slices.Contains(enginePackages, p.path)
 }
 
+// isValidationFile reports whether file is a file of the engine that checks the others in the
+// ekumavalidate build.
+func (p *checkedPackage) isValidationFile(file *ast.File) bool {
+	return p.isEngine() && strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go")
+}
+
 // program is the packages that a test inspects. A declaration is the same types.Object in all of
 // them.
 type program struct {
@@ -504,7 +510,7 @@ func (prog *program) checkUses(t *testing.T, rules ...useRule) {
 	}
 	for _, p := range prog.pkgs {
 		for _, file := range p.files {
-			validates := strings.HasPrefix(filepath.Base(p.fset.Position(file.Pos()).Filename), "validate_") && p.isEngine()
+			validates := p.isValidationFile(file)
 			for _, decl := range file.Decls {
 				var self types.Object
 				if fn, ok := decl.(*ast.FuncDecl); ok {
@@ -555,7 +561,7 @@ func (prog *program) checkUseCounts(t *testing.T, what string, objs []types.Obje
 	users := map[string]*types.Func{}
 	for _, p := range prog.pkgs {
 		for _, file := range p.files {
-			if strings.HasPrefix(filepath.Base(p.fset.Position(file.Pos()).Filename), "validate_") && p.isEngine() {
+			if p.isValidationFile(file) {
 				continue
 			}
 			var skip map[*ast.Ident]bool

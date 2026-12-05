@@ -44,10 +44,6 @@ var storageFiles = map[string]string{
 	"symbol.go":         "symbols",
 }
 
-// validationFiles are the files that check raw storage in the ekumavalidate build. They are not
-// subject to the list.
-var validationFiles = []string{"check_validate.go", "cachecheck_validate.go"}
-
 // rawFields are the raw fields of the other structs, with the reasons.
 var rawFields = map[string]string{
 	"realmPart.intrinsics": "prototypes of new objects",
@@ -283,7 +279,7 @@ func (s *rawStorage) collect(t *testing.T) map[types.Object]*rawAccesses {
 		for _, file := range p.files {
 			base := filepath.Base(p.fset.Position(file.Pos()).Filename)
 			isStorage := p.path == storagePath
-			if p.isEngine() && slices.Contains(validationFiles, base) {
+			if p.isValidationFile(file) {
 				continue
 			}
 			visit := func(decl ast.Node, owner types.Object, name string) {
