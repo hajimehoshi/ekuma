@@ -264,6 +264,12 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				}
 				continue
 			}
+			if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				if sum, ok := storage.Add64(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))); ok {
+					storage.SetBigInt64(&regs[i.A], sum)
+					continue
+				}
+			}
 			if x.IsBigInt() && y.IsBigInt() {
 				curFr.pc = pc
 				regs[i.A] = cx.addSubBigInts(x, y, false, i.Accumulate())
@@ -350,6 +356,21 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					storage.SetNumber(&regs[i.A], prod)
 					continue
 				}
+				if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+					if prod, ok := storage.ArithBigInt64(bytecode.OpMul, int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))); ok {
+						n := &code[pc]
+						if z := regs[n.B]; z.O == storage.BigInt64Object {
+							if diff, ok := storage.Sub64(int64(math.Float64bits(z.N)), int64(math.Float64bits(prod.N))); ok {
+								regs[i.A] = prod
+								storage.SetBigInt64(&regs[n.A], diff)
+								pc++
+								continue
+							}
+						}
+						regs[i.A] = prod
+						continue
+					}
+				}
 				goto retry
 			}
 			fallthrough
@@ -357,6 +378,17 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			bytecode.OpSub, bytecode.OpMul, bytecode.OpDiv, bytecode.OpMod:
 			x := regs[i.B]
 			if x.O != storage.NumberObject {
+				if x.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+					switch i.Op {
+					case bytecode.OpSub, bytecode.OpMul, bytecode.OpDiv, bytecode.OpMod:
+						if v := regs[i.C]; v.O == storage.BigInt64Object {
+							if r, ok := storage.ArithBigInt64(i.Op, int64(math.Float64bits(x.N)), int64(math.Float64bits(v.N))); ok {
+								regs[i.A] = r
+								continue
+							}
+						}
+					}
+				}
 				if (i.Op == bytecode.OpSub || i.Op == bytecode.OpSubK) && x.IsString() {
 					var y float64
 					if i.Op == bytecode.OpSubK {
@@ -412,6 +444,33 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				result = math.Mod(x.N, y)
 			}
 			storage.SetNumber(&regs[i.A], result)
+		case bytecode.OpNeg:
+			x := regs[i.B]
+			if x.O == storage.NumberObject {
+				storage.SetNumber(&regs[i.A], -x.N)
+				continue
+			}
+			if x.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				if xi := int64(math.Float64bits(x.N)); xi != math.MinInt64 {
+					storage.SetBigInt64(&regs[i.A], -xi)
+					continue
+				}
+			}
+			goto retry
+		case bytecode.OpBitNot:
+			x := regs[i.B]
+			if x.O == storage.NumberObject {
+				if ai, ok := numconv.TruncInt64(x.N); ok {
+					storage.SetNumber(&regs[i.A], float64(^int32(ai)))
+					continue
+				}
+				goto retry
+			}
+			if x.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				storage.SetBigInt64(&regs[i.A], ^int64(math.Float64bits(x.N)))
+				continue
+			}
+			goto retry
 		case bytecode.OpPlus:
 			x := regs[i.B]
 			if x.O == storage.NumberObject {
@@ -456,6 +515,17 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			x := regs[i.B]
 			var ai int64
 			if x.O != storage.NumberObject {
+				if x.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+					switch i.Op {
+					case bytecode.OpBitAnd, bytecode.OpBitOr, bytecode.OpBitXor, bytecode.OpShl, bytecode.OpShr:
+						if v := regs[i.C]; v.O == storage.BigInt64Object {
+							if r, ok := storage.ArithBigInt64(i.Op, int64(math.Float64bits(x.N)), int64(math.Float64bits(v.N))); ok {
+								regs[i.A] = r
+								continue
+							}
+						}
+					}
+				}
 				if i.Op == bytecode.OpBitOr && x.IsString() {
 					var b int32
 					v := regs[i.C]
@@ -519,6 +589,32 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 		case bytecode.OpInc, bytecode.OpDec, bytecode.OpPostInc, bytecode.OpPostDec:
 			x := regs[i.B]
 			if x.O != storage.NumberObject {
+				if x.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+					delta := int64(1)
+					if i.Op == bytecode.OpDec || i.Op == bytecode.OpPostDec {
+						delta = -1
+					}
+					if s, ok := storage.Add64(int64(math.Float64bits(x.N)), delta); ok {
+						if i.Op == bytecode.OpPostInc || i.Op == bytecode.OpPostDec {
+							regs[i.A] = x
+							storage.SetBigInt64(&regs[i.B], s)
+						} else {
+							storage.SetBigInt64(&regs[i.A], s)
+						}
+						if i.FuseNext {
+							n := &code[pc]
+							if bytecode.OpLoopLt <= n.Op && n.Op <= bytecode.OpLoopGeK {
+								if validateExec {
+									ag.checkStep(fp, pc, slices.Clip(regs))
+								}
+								i = n
+								pc++
+								goto loopCompare
+							}
+						}
+						continue
+					}
+				}
 				goto retry
 			}
 			delta := 1.0
@@ -546,6 +642,40 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					goto loopCompare
 				}
 			}
+		case bytecode.OpLt, bytecode.OpLe, bytecode.OpGt, bytecode.OpGe:
+			x, y := regs[i.B], regs[i.C]
+			if x.O == storage.NumberObject && y.O == storage.NumberObject {
+				var r bool
+				switch i.Op {
+				case bytecode.OpLt:
+					r = x.N < y.N
+				case bytecode.OpLe:
+					r = x.N <= y.N
+				case bytecode.OpGt:
+					r = x.N > y.N
+				case bytecode.OpGe:
+					r = x.N >= y.N
+				}
+				regs[i.A] = storage.Bool(r)
+				continue
+			}
+			if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object {
+				cmp := storage.CompareInt64s(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N)))
+				var r bool
+				switch i.Op {
+				case bytecode.OpLt:
+					r = cmp == storage.CmpLess
+				case bytecode.OpLe:
+					r = cmp != storage.CmpGreater
+				case bytecode.OpGt:
+					r = cmp == storage.CmpGreater
+				case bytecode.OpGe:
+					r = cmp != storage.CmpLess
+				}
+				regs[i.A] = storage.Bool(r)
+				continue
+			}
+			goto retry
 		case bytecode.OpJump:
 			if int(i.A) < pc && ag.InterruptFlag.Load() {
 				goto retry
@@ -752,6 +882,29 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 		{
 			x := regs[i.B]
 			if x.O != storage.NumberObject {
+				if x.O == storage.BigInt64Object && i.Op < bytecode.OpLoopLtK {
+					if v := regs[i.C]; v.O == storage.BigInt64Object {
+						cmp := storage.CompareInt64s(int64(math.Float64bits(x.N)), int64(math.Float64bits(v.N)))
+						var taken bool
+						switch i.Op {
+						case bytecode.OpLoopLt:
+							taken = cmp == storage.CmpLess
+						case bytecode.OpLoopLe:
+							taken = cmp != storage.CmpGreater
+						case bytecode.OpLoopGt:
+							taken = cmp == storage.CmpGreater
+						case bytecode.OpLoopGe:
+							taken = cmp != storage.CmpLess
+						}
+						if taken {
+							if ag.InterruptFlag.Load() {
+								goto retry
+							}
+							pc = int(i.A)
+						}
+						continue
+					}
+				}
 				goto retry
 			}
 			var y float64

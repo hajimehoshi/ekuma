@@ -4645,6 +4645,14 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
 				regs[i.A] = storage.Number(math.Mod(x.N, y.N))
 				continue
+			} else if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				if r, ok := storage.ArithBigInt64(bytecode.OpMod, int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))); ok {
+					regs[i.A] = r
+					if !fp.HeapRegs {
+						pc = ag.execQuiet(ag.active, fp, pc, regs)
+					}
+					continue
+				}
 			}
 			goto arith
 		case bytecode.OpSub:
@@ -4705,8 +4713,26 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				}
 				continue
 			}
+			if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				storage.SetBigInt64(&regs[i.A], int64(math.Float64bits(x.N))|int64(math.Float64bits(y.N)))
+				if !fp.HeapRegs {
+					pc = ag.execQuiet(ag.active, fp, pc, regs)
+				}
+				continue
+			}
 			goto arith
-		case bytecode.OpDiv, bytecode.OpBitAnd, bytecode.OpBitXor, bytecode.OpShl, bytecode.OpShr, bytecode.OpUShr:
+		case bytecode.OpDiv, bytecode.OpBitAnd, bytecode.OpBitXor, bytecode.OpShl, bytecode.OpShr:
+			if x, y := regs[i.B], regs[i.C]; x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				if r, ok := storage.ArithBigInt64(i.Op, int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))); ok {
+					regs[i.A] = r
+					if !fp.HeapRegs {
+						pc = ag.execQuiet(ag.active, fp, pc, regs)
+					}
+					continue
+				}
+			}
+			goto arith
+		case bytecode.OpUShr:
 			goto arith
 		case bytecode.OpExp:
 			x, y := regs[i.B], regs[i.C]
@@ -4752,6 +4778,15 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			goto arithK
 		case bytecode.OpNeg:
 			x := regs[i.B]
+			if x.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				if xi := int64(math.Float64bits(x.N)); xi != math.MinInt64 {
+					storage.SetBigInt64(&regs[i.A], -xi)
+					if !fp.HeapRegs {
+						pc = ag.execQuiet(ag.active, fp, pc, regs)
+					}
+					continue
+				}
+			}
 			ag.frames[len(ag.frames)-1].pc = pc
 			v := ag.active.negate(x)
 			regs = ag.reload(regs, ag.frameBase(), fp)
@@ -4782,6 +4817,13 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				regs[i.A] = storage.Number(float64(^int32(int64(x.N))))
 				continue
 			}
+			if x.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				storage.SetBigInt64(&regs[i.A], ^int64(math.Float64bits(x.N)))
+				if !fp.HeapRegs {
+					pc = ag.execQuiet(ag.active, fp, pc, regs)
+				}
+				continue
+			}
 			ag.frames[len(ag.frames)-1].pc = pc
 			v := ag.active.bitNot(x)
 			regs = ag.reload(regs, ag.frameBase(), fp)
@@ -4799,14 +4841,24 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpPostInc, bytecode.OpPostDec, bytecode.OpPostIncGetIndex:
 			// After an OpPostIncGetIndex, the next instruction runs on its own.
 			x := regs[i.B]
-			ag.frames[len(ag.frames)-1].pc = pc
-			v := ag.active.ToNumeric(x)
-			regs = ag.reload(regs, ag.frameBase(), fp)
-			regs[i.A] = v
 			d := int64(1)
 			if i.Op == bytecode.OpPostDec {
 				d = -1
 			}
+			if x.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				if s, ok := storage.Add64(int64(math.Float64bits(x.N)), d); ok {
+					regs[i.A] = x
+					storage.SetBigInt64(&regs[i.B], s)
+					if !fp.HeapRegs {
+						pc = ag.execQuiet(ag.active, fp, pc, regs)
+					}
+					continue
+				}
+			}
+			ag.frames[len(ag.frames)-1].pc = pc
+			v := ag.active.ToNumeric(x)
+			regs = ag.reload(regs, ag.frameBase(), fp)
+			regs[i.A] = v
 			// Stepping a number or a BigInt runs no JavaScript.
 			regs[i.B] = ag.active.step(v, d)
 		case bytecode.OpToString:
@@ -4858,35 +4910,72 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpInc, bytecode.OpDec, bytecode.OpIncGetIndex:
 			// After an OpIncGetIndex, the next instruction runs on its own.
 			x := regs[i.B]
-			ag.frames[len(ag.frames)-1].pc = pc
 			d := int64(1)
 			if i.Op == bytecode.OpDec {
 				d = -1
 			}
+			if x.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				if s, ok := storage.Add64(int64(math.Float64bits(x.N)), d); ok {
+					storage.SetBigInt64(&regs[i.A], s)
+					if !fp.HeapRegs {
+						pc = ag.execQuiet(ag.active, fp, pc, regs)
+					}
+					continue
+				}
+			}
+			ag.frames[len(ag.frames)-1].pc = pc
 			v := ag.active.step(x, d)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
 
 		case bytecode.OpLt:
 			x, y := regs[i.B], regs[i.C]
+			if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object {
+				regs[i.A] = storage.Bool(storage.CompareInt64s(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))) == storage.CmpLess)
+				if !fp.HeapRegs {
+					pc = ag.execQuiet(ag.active, fp, pc, regs)
+				}
+				continue
+			}
 			ag.frames[len(ag.frames)-1].pc = pc
 			r := ag.active.compare(x, y, true) == storage.CmpLess
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = storage.Bool(r)
 		case bytecode.OpLe:
 			x, y := regs[i.B], regs[i.C]
+			if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object {
+				regs[i.A] = storage.Bool(storage.CompareInt64s(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))) != storage.CmpGreater)
+				if !fp.HeapRegs {
+					pc = ag.execQuiet(ag.active, fp, pc, regs)
+				}
+				continue
+			}
 			ag.frames[len(ag.frames)-1].pc = pc
 			c := ag.active.compare(y, x, false)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = storage.Bool(c == storage.CmpGreater || c == storage.CmpEqual)
 		case bytecode.OpGt:
 			x, y := regs[i.B], regs[i.C]
+			if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object {
+				regs[i.A] = storage.Bool(storage.CompareInt64s(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))) == storage.CmpGreater)
+				if !fp.HeapRegs {
+					pc = ag.execQuiet(ag.active, fp, pc, regs)
+				}
+				continue
+			}
 			ag.frames[len(ag.frames)-1].pc = pc
 			r := ag.active.compare(y, x, false) == storage.CmpLess
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = storage.Bool(r)
 		case bytecode.OpGe:
 			x, y := regs[i.B], regs[i.C]
+			if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object {
+				regs[i.A] = storage.Bool(storage.CompareInt64s(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))) != storage.CmpLess)
+				if !fp.HeapRegs {
+					pc = ag.execQuiet(ag.active, fp, pc, regs)
+				}
+				continue
+			}
 			ag.frames[len(ag.frames)-1].pc = pc
 			c := ag.active.compare(x, y, true)
 			regs = ag.reload(regs, ag.frameBase(), fp)
@@ -5033,8 +5122,34 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				pc = int(i.A)
 			}
 		case bytecode.OpLoopLt, bytecode.OpLoopLe, bytecode.OpLoopGt, bytecode.OpLoopGe:
+			x, y := regs[i.B], regs[i.C]
+			if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object {
+				cmp := storage.CompareInt64s(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N)))
+				var r bool
+				switch i.Op {
+				case bytecode.OpLoopLt:
+					r = cmp == storage.CmpLess
+				case bytecode.OpLoopLe:
+					r = cmp != storage.CmpGreater
+				case bytecode.OpLoopGt:
+					r = cmp == storage.CmpGreater
+				case bytecode.OpLoopGe:
+					r = cmp != storage.CmpLess
+				}
+				if r {
+					if ag.InterruptFlag.Load() {
+						ag.frames[len(ag.frames)-1].pc = pc
+						ag.Poll()
+					}
+					pc = int(i.A)
+				}
+				if !fp.HeapRegs {
+					pc = ag.execQuiet(ag.active, fp, pc, regs)
+				}
+				continue
+			}
 			ag.frames[len(ag.frames)-1].pc = pc
-			r := ag.active.loopHolds(i.Op, regs[i.B], regs[i.C])
+			r := ag.active.loopHolds(i.Op, x, y)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			if r {
 				if ag.InterruptFlag.Load() {
