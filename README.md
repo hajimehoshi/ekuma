@@ -93,15 +93,6 @@ those paired results. See the [benchmark method](_bench/README.md#method),
 Ekuma's [CI](.github/workflows/test.yml) covers Linux, macOS, Windows, `386` on Linux and Windows,
 and browser WebAssembly (`js/wasm`).
 
-go-quickjs ships generated assembly files containing the native interpreter handlers for
-`amd64` and `arm64`. The Go build assembles and links these files into the application binary.
-The interpreter uses Go handlers on other architectures or with `QJS_NONATIVE=1`.
-The optional JIT compiles hot JavaScript functions at runtime and places the generated code
-in executable memory. It requires `-tags quickjs_jit` and `quickjs.WithJIT()`
-(or `qjs --jit`). See the [handler generator](https://pkg.go.dev/github.com/go-quickjs/go-quickjs@v0.46.0/internal/vm/internal/nativegen),
-[interpreter](https://github.com/go-quickjs/go-quickjs/blob/v0.46.0/docs/register-interpreter.md#where-it-runs), and
-[JIT](https://pkg.go.dev/github.com/go-quickjs/go-quickjs@v0.46.0/internal/jit) documentation.
-
 Ekuma uses a register-based interpreter, hidden classes, inline property caches, and dense
 array storage. JavaScript calls reuse interpreter stack space, including proper tail calls.
 On 64-bit platforms, a value occupies two words and can hold a number, a signed 64-bit BigInt,
