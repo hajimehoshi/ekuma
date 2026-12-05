@@ -280,7 +280,9 @@ func (ag *agent) pushFrame(f *storage.Object, this storage.Value, base, argc int
 
 func clearFrameRegs(regs []storage.Value, first, end int) {
 	for j := first; j < end; j++ {
-		regs[j] = storage.Value{}
+		if regs[j].O != nil {
+			regs[j] = storage.Value{}
+		}
 	}
 }
 
@@ -2927,6 +2929,43 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 											}
 										}
 									}
+								case storage.LeafParamInstanceof:
+									if gc := c.LeafGlobal; gc.Holder != nil && gc.Holder.Shape() == gc.Shape && !ag.InterruptFlag.Load() {
+										gv := *gc.Ref
+										if co := gv.O; co != nil {
+											lc := c.LeafCache
+											if co.Shape() == lc.Shape && lc.Kind == storage.CacheOwn && lc.Epoch == ag.ProtoEpoch && co.Class == storage.ClassFunction && co.Fn != nil && co.Fn.Bound == nil {
+												if p := co.Raw().Slot(int(lc.Slot)).O; p != nil && p.Kind >= storage.KindFirstObject {
+													r, known := false, true
+													if int(c.LeafIndex) < argc {
+														if o := regs[first+int(c.LeafIndex)].O; o != nil && o.Kind >= storage.KindFirstObject {
+															for steps, h := 0, o; ; steps++ {
+																if steps >= storage.PollInterval {
+																	known = false
+																	break
+																}
+																if h.Class == storage.ClassProxy {
+																	known = false
+																	break
+																}
+																if h = h.Shape().Proto; h == nil {
+																	break
+																}
+																if h == p {
+																	r = true
+																	break
+																}
+															}
+														}
+													}
+													if known {
+														regs[a] = storage.Bool(r)
+														continue
+													}
+												}
+											}
+										}
+									}
 								}
 							} else if lk != storage.LeafCompareParamProp {
 								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
@@ -3067,6 +3106,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							}
 						}
 					}
+					if c.SimpleNewWrapper != nil {
+						break
+					}
 					base := ag.frames[n-1].base + first
 					if argc > c.Nparams && c.NeedsExtra {
 						// The callee's registers start above the arguments it needs to keep.
@@ -3126,7 +3168,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							}
 						}
 						if from, to := c.FirstCleared(argc), c.Nclear; from < to {
-							clearFrameRegs(ag.stack[base:], from, to)
+							for j := from; j < to; j++ {
+								if ag.stack[base+j].O != nil {
+									ag.stack[base+j] = storage.Value{}
+								}
+							}
 						}
 						ag.frames = ag.frames[:n+1]
 						ag.framesHigh = max(ag.framesHigh, n+1)
@@ -6002,6 +6048,55 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 						}
 						regs[ret] = callThis.O.Raw().Slot(int(e.Slot))
 						continue
+					}
+				}
+				if nw := c.SimpleNewWrapper; nw != nil && !validateExec && !isNew && newTarget == nil && c.Realm == fp.Realm && !ag.InterruptFlag.Load() {
+					if gc := nw.Global; gc.Holder != nil && gc.Holder.Shape() == gc.Shape {
+						gv := *gc.Ref
+						if ctor := gv.O; ctor != nil && ctor.Fn != nil && ctor.Fn.Code != nil && ctor.Fn.Constructor && !ctor.Fn.Derived {
+							fnCode := ctor.Fn.Code
+							site := nw.Site
+							if ctor.Shape() == site.Shape && site.Kind == storage.CacheOwn {
+								proto := ctor.Raw().Slot(int(site.Slot))
+								if proto.O == nil || proto.O.Kind < storage.KindFirstObject {
+									proto = storage.Value{O: fnCode.Realm.Intrinsics[storage.IntrinsicObjectPrototype]}
+								}
+								if proto.O == site.Holder && site.Next != nil && site.Next.Realm == fnCode.Realm {
+									shape := site.Next
+									if fnCode.Caches == nil {
+										fnCode.Prepare()
+									}
+									if sc := fnCode.SimpleCtor; sc != nil && fnCode.Realm == fp.Realm {
+										finalShape := sc.CachedOut
+										if sc.CachedRoot != shape || sc.CachedEpoch != ag.ProtoEpoch {
+											finalShape = storage.ResolveSimpleCtor(sc, shape, proto.O, ag.ProtoEpoch)
+										}
+										if finalShape != nil {
+											var ctorArgs []storage.Value
+											var argBuf [8]storage.Value
+											if nw.IdentityParams && argc >= len(nw.Params) {
+												ctorArgs = ag.stack[argBase : argBase+len(nw.Params)]
+											} else {
+												if len(nw.Params) <= len(argBuf) {
+													ctorArgs = argBuf[:len(nw.Params)]
+												} else {
+													ctorArgs = make([]storage.Value, len(nw.Params))
+												}
+												for idx, pIdx := range nw.Params {
+													if int(pIdx) < argc {
+														ctorArgs[idx] = ag.stack[argBase+int(pIdx)]
+													} else {
+														ctorArgs[idx] = storage.Undefined
+													}
+												}
+											}
+											regs[ret] = storage.Value{O: storage.NewSimpleInstance(finalShape, sc, ctorArgs)}
+											continue
+										}
+									}
+								}
+							}
+						}
 					}
 				}
 				ag.frames[len(ag.frames)-1].pc = pc

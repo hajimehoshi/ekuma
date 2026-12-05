@@ -500,6 +500,19 @@ func TestNoUnallowlistedNegatedValidateExec(t *testing.T) {
 			},
 		},
 		{
+			// Frameless SimpleNewWrapper shortcut in (*agent).exec constructs SimpleCtor
+			// instances directly without pushing/popping the wrapper frame.
+			file: "interp.go",
+			name: "exec:SimpleNewWrapper",
+			match: func(fn *ast.FuncDecl, _ string, condStmt ast.Stmt) bool {
+				if fn == nil || fn.Name.Name != "exec" {
+					return false
+				}
+				ifStmt, ok := condStmt.(*ast.IfStmt)
+				return ok && astMentionsIdent(ifStmt.Init, "SimpleNewWrapper")
+			},
+		},
+		{
 			// afterSimpleNew chains back-to-back OpNew / OpReturn after SimpleCtor or ForwardCtor
 			// without returning through the main validated dispatch loop.
 			file: "interp.go",

@@ -289,6 +289,7 @@ func disableFuncProtoShortcuts(fp *storage.FuncProto) {
 	fp.ReturnedProperty = nil
 	fp.SimpleCtor = nil
 	fp.ForwardCtor = nil
+	fp.SimpleNewWrapper = nil
 	for _, p := range fp.Protos {
 		disableFuncProtoShortcuts(p)
 	}

@@ -17,6 +17,7 @@ const (
 	LeafStepUpval
 	LeafBinaryNum
 	LeafParamProp
+	LeafParamInstanceof
 	LeafThisPropLength
 	LeafThisPropIndex
 	LeafCompareParamProp
@@ -84,6 +85,14 @@ func newSimpleCtor(fields []CtorField) *SimpleCtor {
 		}
 	}
 	return sc
+}
+
+// SimpleNewWrapper describes a function whose body is `return new GlobalCtor(arg0, ...)`.
+type SimpleNewWrapper struct {
+	Global         *GlobalCache
+	Site           *PropCache
+	Params         []int32
+	IdentityParams bool
 }
 
 // ForwardCtorEntry caches one resolved forwarding target and optional SimpleCtor final shape
@@ -181,6 +190,9 @@ type FuncProto struct {
 	// ForwardCtor is non-nil when the function forwards construction to this.<method>.apply(this, arguments).
 	ForwardCtor *ForwardCtor
 
+	// SimpleNewWrapper is non-nil when the function returns `new GlobalCtor(arg0, ...)`.
+	SimpleNewWrapper *SimpleNewWrapper
+
 	LeafKind    LeafKind
 	LeafOp      bytecode.Opcode
 	LeafIndex   int32
@@ -234,6 +246,9 @@ func (p *FuncProto) Prepare() {
 			if p.SimpleCtor == nil {
 				p.ForwardCtor = p.detectForwardCtor()
 			}
+		}
+		if p.InlineFrames && !p.Func.NeedsExtra && p.ThisReg < 0 && len(p.Handlers) == 0 && p.LeafKind == LeafNone {
+			p.SimpleNewWrapper = p.detectSimpleNewWrapper()
 		}
 	}
 }
@@ -595,6 +610,18 @@ func (p *FuncProto) prepareLeaf() {
 		return
 	}
 	if len(p.Code) >= 4 {
+		g, inst, extra, ret := p.Code[0], p.Code[1], p.Code[2], p.Code[3]
+		if (g.Op == bytecode.OpGetGlobal || g.Op == bytecode.OpGetGlobalStrict) &&
+			inst.Op == bytecode.OpInstanceof && !inst.FuseCompound &&
+			uint(inst.B) < uint(p.Nparams) && inst.C == g.A &&
+			extra.Op == bytecode.OpExtra &&
+			ret.Op == bytecode.OpReturn && ret.A == inst.A {
+			p.LeafKind = LeafParamInstanceof
+			p.LeafIndex = inst.B
+			p.LeafGlobal = &p.Globals[g.C]
+			p.LeafCache = &p.Caches[extra.A]
+			return
+		}
 		g1, g2, cmp, ret := p.Code[0], p.Code[1], p.Code[2], p.Code[3]
 		if g1.Op == bytecode.OpGetProp && g2.Op == bytecode.OpGetProp &&
 			uint(g1.B) < uint(p.Nparams) && uint(g2.B) < uint(p.Nparams) &&
@@ -657,6 +684,48 @@ func (p *FuncProto) prepareLeaf() {
 		return
 	}
 	p.LeafKind, p.LeafValue = LeafReturnConst, v
+}
+
+func (p *FuncProto) detectSimpleNewWrapper() *SimpleNewWrapper {
+	if len(p.Code) < 4 {
+		return nil
+	}
+	g := p.Code[0]
+	if g.Op != bytecode.OpGetGlobal && g.Op != bytecode.OpGetGlobalStrict {
+		return nil
+	}
+	base := g.A
+	pc := 1
+	var params []int32
+	identity := true
+	for pc+2 < len(p.Code) && p.Code[pc].Op == bytecode.OpMove {
+		mv := p.Code[pc]
+		j := pc - 1
+		if mv.A != base+2+int32(j) || uint(mv.B) >= uint(p.Nparams) {
+			return nil
+		}
+		if mv.B != int32(j) {
+			identity = false
+		}
+		params = append(params, mv.B)
+		pc++
+	}
+	if pc+2 >= len(p.Code) {
+		return nil
+	}
+	opNew, extra, ret := p.Code[pc], p.Code[pc+1], p.Code[pc+2]
+	if opNew.Op != bytecode.OpNew || opNew.B != base || opNew.C != int32(len(params)) {
+		return nil
+	}
+	if extra.Op != bytecode.OpExtra || ret.Op != bytecode.OpReturn || ret.A != opNew.A {
+		return nil
+	}
+	return &SimpleNewWrapper{
+		Global:         &p.Globals[g.C],
+		Site:           &p.Caches[extra.A],
+		Params:         params,
+		IdentityParams: identity,
+	}
 }
 
 // ClosurePrototypeIntrinsic returns the intrinsic prototype of closures of p.

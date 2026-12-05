@@ -637,9 +637,9 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 					t.Errorf("%s[%d]: fused opcode %v was not demoted", name, pc, in.Op)
 				}
 			}
-			if fp.LeafKind != storage.LeafNone || fp.ReturnedProperty != nil || fp.SimpleCtor != nil || fp.ForwardCtor != nil {
-				t.Errorf("%s: shortcuts remained enabled: LeafKind=%v ReturnedProperty=%v SimpleCtor=%v ForwardCtor=%v",
-					name, fp.LeafKind, fp.ReturnedProperty != nil, fp.SimpleCtor != nil, fp.ForwardCtor != nil)
+			if fp.LeafKind != storage.LeafNone || fp.ReturnedProperty != nil || fp.SimpleCtor != nil || fp.ForwardCtor != nil || fp.SimpleNewWrapper != nil {
+				t.Errorf("%s: shortcuts remained enabled: LeafKind=%v ReturnedProperty=%v SimpleCtor=%v ForwardCtor=%v SimpleNewWrapper=%v",
+					name, fp.LeafKind, fp.ReturnedProperty != nil, fp.SimpleCtor != nil, fp.ForwardCtor != nil, fp.SimpleNewWrapper != nil)
 			}
 		}
 	})
