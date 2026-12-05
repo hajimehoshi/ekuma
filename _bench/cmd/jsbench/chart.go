@@ -64,8 +64,15 @@ func (r *results) timeChart(s suite, engines []string) timeChart {
 	maxRatio := 1.0
 	var missing []timeBar
 	for _, engine := range engines {
+		name := engineTitles[engine]
+		switch engine {
+		case "go-quickjs-jit":
+			name = engineTitles["go-quickjs"] + " (JIT)"
+		case "v8go":
+			name += " (JIT)"
+		}
 		bar := timeBar{
-			Name:     engineTitles[engine],
+			Name:     name,
 			Label:    "n/a",
 			Baseline: engine == comparison.Baseline,
 		}

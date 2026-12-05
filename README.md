@@ -34,9 +34,9 @@ The zero value of `ekuma.VM` is ready to use. A `VM` must not be copied after fi
 
 <!-- BEGIN jsbench charts -->
 
-![Benchmark time relative to Ekuma in the V8 benchmark suite v7](_bench/results/darwin_arm64/v8-benchmark-suite-time.svg?v=UO6PXDVRMK)
+![Benchmark time relative to Ekuma in the V8 benchmark suite v7](_bench/results/darwin_arm64/v8-benchmark-suite-time.svg?v=VNL4PJ2D6T)
 
-![Benchmark time relative to Ekuma in the QuickJS microbench](_bench/results/darwin_arm64/quickjs-microbench-time.svg?v=KM5JPNNNGW)
+![Benchmark time relative to Ekuma in the QuickJS microbench](_bench/results/darwin_arm64/quickjs-microbench-time.svg?v=EYVRUMOHBI)
 
 <!-- END jsbench charts -->
 

@@ -18,14 +18,14 @@
     <line x1="576.00" x2="576.00" y1="104" y2="429" stroke="#d6dee8" />
     <text x="576.00" y="95" text-anchor="middle" fill="#475569" font-size="12">12.5×</text>
     <g transform="translate(0 118)">
-      <text x="24" y="0" dy="0.35em">v8go</text>
+      <text x="24" y="0" dy="0.35em">v8go (JIT)</text>
       <g fill="#72869f">
         <rect x="174" y="-6" width="8.61" height="12" />
       </g>
       <text x="598" y="0" dy="0.35em" font-size="13">0.268×</text>
     </g>
     <g transform="translate(0 141)">
-      <text x="24" y="0" dy="0.35em">go-quickjs JIT</text>
+      <text x="24" y="0" dy="0.35em">go-quickjs (JIT)</text>
       <g fill="#72869f">
         <rect x="174" y="-6" width="21.06" height="12" />
       </g>
