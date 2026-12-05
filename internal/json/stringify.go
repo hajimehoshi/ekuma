@@ -4,7 +4,6 @@
 package json
 
 import (
-	"math"
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
@@ -233,6 +232,27 @@ func (w *writer) appendQuote(s wtf8.String) {
 	w.checkLength()
 }
 
+// appendNumber appends the JSON text of a number to w.buf.
+func (w *writer) appendNumber(n float64) {
+	if n-n != 0 { // NaN or ±Inf
+		w.buf = append(w.buf, "null"...)
+		return
+	}
+	w.buf = numconv.AppendNumber(w.buf, n)
+}
+
+// appendString appends a JSON-quoted string value to w.buf.
+func (w *writer) appendString(value storage.Value) {
+	var buf [shortstrings.MaxBytes]byte
+	var s wtf8.String
+	if value.StringByteLength() <= shortstrings.MaxBytes {
+		s = wtf8.String(value.AppendStringBytes(buf[:0]))
+	} else {
+		s = value.Str()
+	}
+	w.appendQuote(s)
+}
+
 // serialize implements SerializeJSONProperty for the value of the property key of holder,
 // which is value. It reports false, having written nothing, when the result is undefined.
 func (w *writer) serialize(holder *storage.Object, key storage.PropKey, value storage.Value) bool {
@@ -281,19 +301,9 @@ func (w *writer) serialize(holder *storage.Object, key storage.PropKey, value st
 			w.buf = append(w.buf, "false"...)
 		}
 	case value.IsString():
-		if value.StringByteLength() <= shortstrings.MaxBytes {
-			var buf [shortstrings.MaxBytes]byte
-			w.appendQuote(wtf8.String(value.AppendStringBytes(buf[:0])))
-		} else {
-			w.appendQuote(value.Str())
-		}
+		w.appendString(value)
 	case value.IsNumber():
-		n := value.Number()
-		if math.IsInf(n, 0) || n != n {
-			w.buf = append(w.buf, "null"...)
-		} else {
-			w.buf = numconv.AppendNumber(w.buf, n)
-		}
+		w.appendNumber(value.Number())
 	case value.IsBigInt():
 		cx.ThrowTypeError("do not know how to serialize a BigInt")
 	case value.IsObject() && !value.IsCallable():
@@ -467,16 +477,37 @@ func (w *writer) serializeArray(o *storage.Object) {
 		if w.gap != "" {
 			w.newline(depth)
 		}
-		var k storage.PropKey
-		var v storage.Value
 		if e, ok := storage.Element(o, i); ok {
-			v = e
-			k = indexKey(cx, i)
-		} else {
-			cx.PollStep()
-			k = indexKey(cx, i)
-			v = cx.Get(o, k)
+			// Without a replacer, primitives other than BigInt cannot have toJSON looked up
+			// and never observe the property key.
+			if w.replacer == nil {
+				switch {
+				case e.IsNumber():
+					w.appendNumber(e.Number())
+					continue
+				case e.IsString():
+					w.appendString(e)
+					continue
+				case e.IsBool():
+					if storage.ToBoolean(e) {
+						w.buf = append(w.buf, "true"...)
+					} else {
+						w.buf = append(w.buf, "false"...)
+					}
+					continue
+				case !e.IsObject() && !e.IsBigInt():
+					w.buf = append(w.buf, "null"...)
+					continue
+				}
+			}
+			if !w.serialize(o, indexKey(cx, i), e) {
+				w.buf = append(w.buf, "null"...)
+			}
+			continue
 		}
+		cx.PollStep()
+		k := indexKey(cx, i)
+		v := cx.Get(o, k)
 		if !w.serialize(o, k, v) {
 			w.buf = append(w.buf, "null"...)
 		}

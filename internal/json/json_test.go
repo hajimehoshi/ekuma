@@ -5,6 +5,8 @@ package json_test
 
 import (
 	"errors"
+	"math"
+	"math/big"
 	"strings"
 	"testing"
 
@@ -319,5 +321,345 @@ func TestStringifySurrogateJoinIndent(t *testing.T) {
 		if got != want.String() {
 			t.Errorf("gap=%x:\ngot  %x\nwant %x", string(gap), string(got), string(want.String()))
 		}
+	}
+}
+
+func TestStringifyArray(t *testing.T) {
+	t.Run("DensePrimitives", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		var s json.Stringifier
+		negZero := math.Copysign(0, -1)
+		elems := []storage.Value{
+			storage.Number(0),
+			storage.Number(negZero),
+			storage.Number(42),
+			storage.Number(-123.5),
+			storage.Number(math.NaN()),
+			storage.Number(math.Inf(1)),
+			storage.Number(math.Inf(-1)),
+			cx.NewString(""),
+			cx.NewString("short"),
+			cx.NewString("a\"b\\c\n\t"),
+			cx.NewString("a longer string without escapes"),
+			cx.NewString("longer\x00\x1f\b\f\r\"\\escape"),
+			cx.NewString(wtf8Of(0xD83D, 0xDE00, 0xD800)),
+			storage.True,
+			storage.False,
+			storage.Null,
+			storage.Undefined,
+			storage.ObjectValue(cx.NewSymbol("sym", true)),
+		}
+		arr := storage.ObjectValue(cx.NewArray(elems))
+		got := s.Stringify(cx, arr, storage.Undefined, storage.Undefined).Str()
+		want := `[0,0,42,-123.5,null,null,null,"","short","a\"b\\c\n\t","a longer string without escapes","longer\u0000\u001f\b\f\r\"\\escape","` + wtf8Of(0xD83D, 0xDE00) + `\ud800",true,false,null,null,null]`
+		if got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	})
+
+	t.Run("PackedNumbers", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		var s json.Stringifier
+		// Large enough to trigger packed ints and packed floats.
+		intElems := make([]storage.Value, 64)
+		var wantInts strings.Builder
+		wantInts.WriteByte('[')
+		for i := range intElems {
+			if i > 0 {
+				wantInts.WriteByte(',')
+			}
+			v := i - 32
+			intElems[i] = storage.Number(float64(v))
+			if v < 0 {
+				wantInts.WriteByte('-')
+				v = -v
+			}
+			if v >= 10 {
+				wantInts.WriteByte(byte('0' + v/10))
+			}
+			wantInts.WriteByte(byte('0' + v%10))
+		}
+		wantInts.WriteByte(']')
+		gotInts := s.Stringify(cx, storage.ObjectValue(cx.NewArray(intElems)), storage.Undefined, storage.Undefined).Str()
+		if gotInts != wtf8.String(wantInts.String()) {
+			t.Errorf("packed ints:\ngot  %s\nwant %s", gotInts, wantInts.String())
+		}
+
+		floatElems := make([]storage.Value, 40)
+		for i := range floatElems {
+			floatElems[i] = storage.Number(float64(i) + 0.5)
+		}
+		floatElems[0] = storage.Number(math.Copysign(0, -1))
+		floatElems[1] = storage.Number(math.NaN())
+		floatElems[2] = storage.Number(math.Inf(1))
+		floatElems[3] = storage.Number(math.Inf(-1))
+		gotFloats := s.Stringify(cx, storage.ObjectValue(cx.NewArray(floatElems)), storage.Undefined, storage.Undefined).Str()
+		if !strings.HasPrefix(string(gotFloats), "[0,null,null,null,4.5,5.5,") {
+			t.Errorf("packed floats: unexpected prefix: %s", gotFloats)
+		}
+	})
+
+	t.Run("ObjectsAndToJSON", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		var s json.Stringifier
+		var keys []wtf8.String
+		makeObj := func(ret storage.Value) storage.Value {
+			o := cx.NewOrdinaryObject()
+			cx.Set(o, storage.NamedKey(cx.Intern("toJSON")), cx.NewFunction("toJSON", func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+				if len(args) > 0 && args[0].IsString() {
+					keys = append(keys, args[0].Str())
+				}
+				return ret
+			}))
+			return storage.ObjectValue(o)
+		}
+		boxedNumObj := cx.NewNumberObject(7, cx.Intrinsic(storage.IntrinsicNumberPrototype))
+		cx.Set(boxedNumObj, storage.NamedKey(cx.Intern("valueOf")), cx.NewFunction("valueOf", func(*engine.ExecutionContext, storage.Value, []storage.Value) storage.Value {
+			return storage.Number(7)
+		}))
+		boxedNum := storage.ObjectValue(boxedNumObj)
+		boxedBool := storage.ObjectValue(cx.NewBooleanObject(true, cx.Intrinsic(storage.IntrinsicBooleanPrototype)))
+		fn := cx.NewFunction("f", func(*engine.ExecutionContext, storage.Value, []storage.Value) storage.Value {
+			return storage.Undefined
+		})
+		arr := storage.ObjectValue(cx.NewArray([]storage.Value{
+			storage.Number(1),
+			makeObj(cx.NewString("ok")),
+			makeObj(storage.Undefined),
+			boxedNum,
+			boxedBool,
+			fn,
+			json.RawJSON(cx, cx.NewString("99")),
+		}))
+		got := s.Stringify(cx, arr, storage.Undefined, storage.Undefined).Str()
+		want := wtf8.String(`[1,"ok",null,7,true,null,99]`)
+		if got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+		if len(keys) != 2 || keys[0] != "1" || keys[1] != "2" {
+			t.Errorf("toJSON keys = %v, want [1 2]", keys)
+		}
+	})
+
+	t.Run("BigInt", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		var s json.Stringifier
+		largeBig, _ := new(big.Int).SetString("123456789012345678901234567890", 10)
+		for _, tc := range []struct {
+			name string
+			val  storage.Value
+		}{
+			{"small", cx.NewBigIntInt64(42)},
+			{"large", cx.NewBigInt(largeBig)},
+		} {
+			arr := storage.ObjectValue(cx.NewArray([]storage.Value{storage.Number(1), tc.val}))
+			threw := false
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						threw = true
+					}
+				}()
+				_ = s.Stringify(cx, arr, storage.Undefined, storage.Undefined)
+			}()
+			if !threw {
+				t.Errorf("%s BigInt: expected TypeError panic", tc.name)
+			}
+		}
+
+		// With BigInt.prototype.toJSON defined, BigInt elements must fall back to serialize with index keys.
+		var keys []wtf8.String
+		bigProto := cx.NewOrdinaryObject()
+		cx.SetIntrinsic(storage.IntrinsicBigIntPrototype, bigProto)
+		cx.Set(bigProto, storage.NamedKey(cx.Intern("toJSON")), cx.NewFunction("toJSON", func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+			if len(args) > 0 && args[0].IsString() {
+				keys = append(keys, args[0].Str())
+			}
+			return cx.ToStringValue(this)
+		}))
+		arr := storage.ObjectValue(cx.NewArray([]storage.Value{
+			storage.Number(1),
+			cx.NewBigIntInt64(42),
+			cx.NewBigInt(largeBig),
+		}))
+		got := s.Stringify(cx, arr, storage.Undefined, storage.Undefined).Str()
+		want := wtf8.String(`[1,"42","123456789012345678901234567890"]`)
+		if got != want {
+			t.Errorf("BigInt with toJSON: got %s, want %s", got, want)
+		}
+		if len(keys) != 2 || keys[0] != "1" || keys[1] != "2" {
+			t.Errorf("BigInt toJSON keys = %v, want [1 2]", keys)
+		}
+	})
+
+	t.Run("SparseAndPrototype", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		var s json.Stringifier
+		arr := cx.NewArray(nil)
+		cx.Set(arr, storage.NamedKey(cx.Intern("length")), storage.Number(4))
+		cx.CreateDataPropertyOrThrow(arr, storage.IndexKey(0), storage.Number(10))
+		cx.CreateDataPropertyOrThrow(arr, storage.IndexKey(3), cx.NewString("end"))
+		got := s.Stringify(cx, storage.ObjectValue(arr), storage.Undefined, storage.Undefined).Str()
+		if want := wtf8.String(`[10,null,null,"end"]`); got != want {
+			t.Errorf("sparse: got %s, want %s", got, want)
+		}
+
+		// Inherited index property should be read for holes.
+		arrProto := cx.Intrinsic(storage.IntrinsicArrayPrototype)
+		cx.CreateDataPropertyOrThrow(arrProto, storage.IndexKey(1), cx.NewString("proto"))
+		got = s.Stringify(cx, storage.ObjectValue(arr), storage.Undefined, storage.Undefined).Str()
+		if want := wtf8.String(`[10,"proto",null,"end"]`); got != want {
+			t.Errorf("sparse with proto: got %s, want %s", got, want)
+		}
+	})
+
+	t.Run("ReplacerAndIndent", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		var s json.Stringifier
+		arr := storage.ObjectValue(cx.NewArray([]storage.Value{
+			storage.Number(1),
+			cx.NewString("two"),
+			storage.True,
+			storage.Null,
+			storage.Undefined,
+		}))
+
+		// Replacer function must run for dense primitive elements too.
+		var seen []wtf8.String
+		replacer := cx.NewFunction("replacer", func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+			k := args[0].Str()
+			v := args[1]
+			if k != "" {
+				seen = append(seen, k)
+			}
+			if v.IsNumber() {
+				return storage.Number(v.Number() * 10)
+			}
+			if v.IsBool() {
+				return storage.Undefined
+			}
+			return v
+		})
+		got := s.Stringify(cx, arr, replacer, storage.Undefined).Str()
+		if want := wtf8.String(`[10,"two",null,null,null]`); got != want {
+			t.Errorf("replacer: got %s, want %s", got, want)
+		}
+		if len(seen) != 5 || seen[0] != "0" || seen[4] != "4" {
+			t.Errorf("replacer keys = %v, want [0 1 2 3 4]", seen)
+		}
+
+		// Replacer array does not filter array elements.
+		propList := storage.ObjectValue(cx.NewArray([]storage.Value{cx.NewString("0")}))
+		got = s.Stringify(cx, arr, propList, storage.Number(2)).Str()
+		want := wtf8.String("[\n  1,\n  \"two\",\n  true,\n  null,\n  null\n]")
+		if got != want {
+			t.Errorf("replacer array + indent:\ngot  %q\nwant %q", got, want)
+		}
+	})
+
+	t.Run("PollsOnLongDenseArray", func(t *testing.T) {
+		cx, host := engine.NewExecutionContext(nil)
+		elems := make([]storage.Value, 2048)
+		for i := range elems {
+			elems[i] = storage.Number(float64(i))
+		}
+		arr := storage.ObjectValue(cx.NewArray(elems))
+		sentinel := errors.New("interrupted")
+		host.Interrupt(sentinel)
+		var s json.Stringifier
+		interrupted := false
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if sig, ok := r.(*storage.InterruptSignal); ok && sig.Cause == sentinel {
+						interrupted = true
+						return
+					}
+					panic(r)
+				}
+			}()
+			_ = s.Stringify(cx, arr, storage.Undefined, storage.Undefined)
+		}()
+		if !interrupted {
+			t.Errorf("Stringify did not poll on long dense array")
+		}
+	})
+
+	t.Run("LongStringInDenseArrayPolls", func(t *testing.T) {
+		cx, host := engine.NewExecutionContext(nil)
+		longStr := cx.NewString(wtf8.String(strings.Repeat("a", (1<<20)+16)))
+		arr := storage.ObjectValue(cx.NewArray([]storage.Value{longStr}))
+		sentinel := errors.New("interrupted")
+		host.Interrupt(sentinel)
+		var s json.Stringifier
+		interrupted := false
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if sig, ok := r.(*storage.InterruptSignal); ok && sig.Cause == sentinel {
+						interrupted = true
+						return
+					}
+					panic(r)
+				}
+			}()
+			_ = s.Stringify(cx, arr, storage.Undefined, storage.Undefined)
+		}()
+		if !interrupted {
+			t.Errorf("Stringify did not poll when escaping long string in dense array")
+		}
+	})
+}
+
+func BenchmarkStringifyDenseArray(b *testing.B) {
+	const n = 1000
+	cx, _ := engine.NewExecutionContext(nil)
+
+	ints := make([]storage.Value, n)
+	floats := make([]storage.Value, n)
+	shortStrs := make([]storage.Value, n)
+	longStrs := make([]storage.Value, n)
+	bools := make([]storage.Value, n)
+	mixed := make([]storage.Value, n)
+	for i := range n {
+		ints[i] = storage.Number(float64(i))
+		floats[i] = storage.Number(float64(i) + 0.25)
+		shortStrs[i] = cx.NewString("item")
+		longStrs[i] = cx.NewString("a somewhat longer plain string")
+		bools[i] = storage.Bool(i%2 == 0)
+		switch i % 5 {
+		case 0:
+			mixed[i] = storage.Number(float64(i))
+		case 1:
+			mixed[i] = cx.NewString("val")
+		case 2:
+			mixed[i] = storage.Bool(i%2 == 0)
+		case 3:
+			mixed[i] = storage.Null
+		case 4:
+			mixed[i] = storage.Undefined
+		}
+	}
+
+	cases := []struct {
+		name string
+		val  storage.Value
+	}{
+		{"Ints", storage.ObjectValue(cx.NewArray(ints))},
+		{"Floats", storage.ObjectValue(cx.NewArray(floats))},
+		{"ShortStrings", storage.ObjectValue(cx.NewArray(shortStrs))},
+		{"LongStrings", storage.ObjectValue(cx.NewArray(longStrs))},
+		{"Bools", storage.ObjectValue(cx.NewArray(bools))},
+		{"MixedPrimitives", storage.ObjectValue(cx.NewArray(mixed))},
+	}
+
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			var s json.Stringifier
+			b.ReportAllocs()
+			for b.Loop() {
+				_ = s.Stringify(cx, tc.val, storage.Undefined, storage.Undefined)
+			}
+		})
 	}
 }
