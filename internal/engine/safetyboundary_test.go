@@ -7,7 +7,6 @@ import (
 	"go/ast"
 	"go/types"
 	"maps"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -509,7 +508,7 @@ func TestChainWalkPolling(t *testing.T) {
 			continue
 		}
 		for _, file := range p.files {
-			if p.isEngine() && strings.HasPrefix(filepath.Base(p.fset.Position(file.Pos()).Filename), "validate_") {
+			if p.isValidationFile(file) {
 				continue
 			}
 			for _, decl := range file.Decls {
