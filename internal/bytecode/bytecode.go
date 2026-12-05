@@ -480,7 +480,8 @@ const (
 	// (or its fused sequence): on OpCall, OpCallUndef, and OpCallCall with a == b, the call
 	// result is unused; on OpPostIncGetIndex and FuseCompound OpPostInc, the pre-increment
 	// value in a is consumed only by the fused indexing operation and need not be written
-	// when the fused fast path runs.
+	// when the fused fast path runs; on OpGetIndex, the loaded element in a is consumed only
+	// by the immediately following fused OpAdd, OpBitAndK, or OpShrK.
 	FlagDiscard
 
 	// FlagUnrollIncGetIndex allows an OpIncGetIndex with FuseCompound set to run two

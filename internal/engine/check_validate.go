@@ -449,6 +449,13 @@ func canFuse3(first, second, third bytecode.Instr) bool {
 		return isAddStep &&
 			(third.Op == bytecode.OpSetProp || third.Op == bytecode.OpSetPropStrict) &&
 			third.A == first.B && third.C == second.A
+	case bytecode.OpMulAdd:
+		return second.Op == bytecode.OpAdd && (second.B == first.A) != (second.C == first.A) &&
+			third.Op == bytecode.OpMul && (third.B == second.A) != (third.C == second.A)
+	case bytecode.OpShrK:
+		return second.Op == bytecode.OpShrK && second.B != first.A && second.A != first.A &&
+			third.Op == bytecode.OpAdd &&
+			(third.B == first.A && third.C == second.A || third.B == second.A && third.C == first.A)
 	}
 	return false
 }

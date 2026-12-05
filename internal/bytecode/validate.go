@@ -423,8 +423,26 @@ func (v *validator) special(pc int, in Instr) error {
 			if !in.FuseCompound {
 				return v.errorf(pc, ErrValue, "discard on OpPostInc requires FuseCompound")
 			}
+		case OpGetIndex:
+			if pc+1 >= len(code) {
+				return v.errorf(pc, ErrValue, "discard on OpGetIndex requires a following consumer")
+			}
+			next := code[pc+1]
+			ok := next.Op == OpAdd && (next.B == in.A) != (next.C == in.A) ||
+				(next.Op == OpBitAndK || next.Op == OpShrK) && next.B == in.A
+			if !ok {
+				return v.errorf(pc, ErrValue, "discard on OpGetIndex requires a following OpAdd, OpBitAndK, or OpShrK reading a")
+			}
+		case OpShrK, OpShlK:
+			if pc+1 >= len(code) {
+				return v.errorf(pc, ErrValue, "discard on shift requires a following OpAdd")
+			}
+			next := code[pc+1]
+			if next.Op != OpAdd || (next.B == in.A) == (next.C == in.A) {
+				return v.errorf(pc, ErrValue, "discard on shift requires a following OpAdd reading a")
+			}
 		default:
-			return v.errorf(pc, ErrValue, "discard requires an OpCall, OpCallUndef, OpCallCall, OpPostIncGetIndex, or fused OpPostInc")
+			return v.errorf(pc, ErrValue, "discard requires an OpCall, OpCallUndef, OpCallCall, OpPostIncGetIndex, fused OpPostInc, OpGetIndex, or shift")
 		}
 	}
 	if in.Flags&FlagUnrollIncGetIndex != 0 && (!in.FuseCompound || pc+8 >= len(code) || !canUnrollIncGetIndex(code[pc:pc+9])) {

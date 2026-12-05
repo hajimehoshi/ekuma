@@ -1042,4 +1042,52 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 			t.Fatalf("non-compound OpPostInc with FlagDiscard: got %v, want ErrValue", err)
 		}
 	})
+
+	t.Run("FlagDiscardGetIndexAndShifts", func(t *testing.T) {
+		validGetIndex := &bytecode.Func{
+			Name:    "getIndexDiscard",
+			File:    "test.js",
+			NumRegs: 4,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpGetIndex, Flags: bytecode.FlagDiscard, A: 3, B: 0, C: 1},
+				{Op: bytecode.OpAdd, A: 2, B: 2, C: 3},
+				{Op: bytecode.OpReturn, A: 2},
+			},
+		}
+		if err := validGetIndex.Validate(); err != nil {
+			t.Fatalf("valid OpGetIndex with FlagDiscard: %v", err)
+		}
+
+		validShrAdd := &bytecode.Func{
+			Name:    "shrAdd",
+			File:    "test.js",
+			NumRegs: 4,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpShrK, A: 2, B: 0, C: 28},
+				{Op: bytecode.OpShrK, Flags: bytecode.FlagDiscard, A: 3, B: 1, C: 14},
+				{Op: bytecode.OpAdd, A: 2, B: 2, C: 3},
+				{Op: bytecode.OpReturn, A: 2},
+			},
+		}
+		validShrAdd.MarkFusions()
+		if !validShrAdd.Code[0].FuseCompound {
+			t.Fatal("MarkFusions did not set FuseCompound on OpShrK+OpShrK+OpAdd")
+		}
+		if err := validShrAdd.Validate(); err != nil {
+			t.Fatalf("valid OpShrK+OpShrK+OpAdd: %v", err)
+		}
+
+		invalidShr := &bytecode.Func{
+			Name:    "shrDiscardBad",
+			File:    "test.js",
+			NumRegs: 3,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpShrK, Flags: bytecode.FlagDiscard, A: 2, B: 0, C: 14},
+				{Op: bytecode.OpReturn, A: 2},
+			},
+		}
+		if err := invalidShr.Validate(); !errors.Is(err, bytecode.ErrValue) {
+			t.Fatalf("invalid OpShrK with FlagDiscard: got %v, want ErrValue", err)
+		}
+	})
 }

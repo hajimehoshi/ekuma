@@ -435,6 +435,11 @@ func (f *fn) binary(n *ast.BinaryExpr, dst int32) {
 	l := f.operandBefore(n.Left, n.Right)
 	if k, ok := numberLit(n.Right); ok {
 		if op, ok := constOps[n.Op]; ok {
+			if (op == bytecode.OpBitAndK || op == bytecode.OpShrK) && len(f.f.Code) > 0 {
+				if p := &f.f.Code[len(f.f.Code)-1]; p.Op == bytecode.OpGetIndex && p.A >= mark && p.A == l {
+					p.Flags |= bytecode.FlagDiscard
+				}
+			}
 			f.emit(op, dst, l, f.constArg(op, k))
 			f.free(mark)
 			return
@@ -508,8 +513,13 @@ func (f *fn) markMulAdd(mark, left, right int32) {
 		return
 	}
 	// Only an operand allocated by this expression can be dead after the add.
-	if p := &f.f.Code[len(f.f.Code)-1]; p.Op == bytecode.OpMul && p.A >= mark && (p.A == left || p.A == right) {
-		p.Op = bytecode.OpMulAdd
+	if p := &f.f.Code[len(f.f.Code)-1]; p.A >= mark && (p.A == left || p.A == right) {
+		switch p.Op {
+		case bytecode.OpMul:
+			p.Op = bytecode.OpMulAdd
+		case bytecode.OpGetIndex, bytecode.OpShrK, bytecode.OpShlK:
+			p.Flags |= bytecode.FlagDiscard
+		}
 	}
 }
 
