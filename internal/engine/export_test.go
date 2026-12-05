@@ -278,7 +278,7 @@ func UnfuseFunc(f *bytecode.Func) *bytecode.Func {
 }
 
 // DisableScriptShortcuts prepares every FuncProto in s and clears its frameless call/new shortcuts
-// (LeafKind, ReturnedProperty, SimpleCtor, ForwardCtor).
+// (LeafKind, ReturnedProperty, SimpleCtor, ForwardCtor, SimpleNewWrapper).
 func DisableScriptShortcuts(s *Script) {
 	disableFuncProtoShortcuts(s.code)
 }
@@ -359,9 +359,8 @@ func CorruptCaches(f storage.Value) {
 	}
 }
 
-// BuiltinHolders returns the objects that have got a property since the creation of the built-in
-// objects of cx started. It is empty once their creation has ended.
-// BuiltinHolders returns the built-in objects created so far in the current StartBuiltins block.
+// BuiltinHolders returns the objects that have got a private shape since the creation of the
+// built-in objects of cx started. It is empty once their creation has ended.
 func BuiltinHolders(cx *ExecutionContext) []*storage.Object {
 	return slices.Clone(cx.Builtins.Objects)
 }
