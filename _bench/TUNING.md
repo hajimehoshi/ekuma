@@ -31,7 +31,7 @@ allocator stores a value that the dispatch loop carries in the block that domina
 reloads. When a fast path runs out of registers and reloads such a value, the store can move to the
 loop head and run before every instruction.
 
-Inspect `(*agent).execFast` from `i := &fp.Code[pc]`, where the loop jumps back to, through the
+Inspect `(*agent).execFast` from `i := &code[pc]`, where the loop jumps back to, through the
 jump table for `switch i.Op`. The jump might be `JMP 0(R10)(DX*8)` on amd64 or `JMP (R27)` on arm64.
 Run these commands from the repository root.
 
