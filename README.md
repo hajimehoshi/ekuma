@@ -32,6 +32,10 @@ The zero value of `ekuma.VM` is ready to use. A `VM` must not be copied after fi
 
 ## Performance
 
+![Benchmark time relative to Ekuma in the V8 benchmark suite](_bench/results/darwin_arm64/v8-benchmark-suite-time.svg)
+
+![Benchmark time relative to Ekuma in the QuickJS microbench suite](_bench/results/darwin_arm64/quickjs-microbench-time.svg)
+
 Each value is the geometric mean of the benchmark times relative to Ekuma in one round of
 the suite. Lower is faster.
 

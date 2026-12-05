@@ -21,7 +21,8 @@
 //
 // The report is printed as Markdown sections between marker comments. With -update, the
 // sections replace the ones between the same markers in the given files. With -report, the
-// report is made without running the benchmarks.
+// report is made without running the benchmarks. With -chart, the report also writes an SVG
+// of the time ratios for each suite.
 package main
 
 import (
@@ -54,6 +55,12 @@ type suite struct {
 
 	// rounds is the number of rounds by default.
 	rounds int
+
+	// chartFile is the filename of the suite's SVG chart.
+	chartFile string
+
+	// chartLimit is the highest ratio the chart can show, or zero to fit the results.
+	chartLimit float64
 }
 
 func (s suite) resultsPath(dir string) string {
@@ -62,16 +69,19 @@ func (s suite) resultsPath(dir string) string {
 
 var suites = []suite{
 	{
-		name:      "V8",
-		title:     "V8 benchmark suite v7",
-		benchtime: "1s",
-		rounds:    5,
+		name:       "V8",
+		title:      "V8 benchmark suite v7",
+		benchtime:  "1s",
+		rounds:     5,
+		chartFile:  "v8-benchmark-suite-time.svg",
+		chartLimit: 12.5,
 	},
 	{
 		name:      "Micro",
 		title:     "QuickJS microbench",
 		benchtime: "200ms",
 		rounds:    3,
+		chartFile: "quickjs-microbench-time.svg",
 	},
 }
 
@@ -87,6 +97,7 @@ var (
 	flagSetup   = flag.Bool("setup", false, "only fetch the benchmark programs and build QuickJS in C")
 	flagReport  = flag.Bool("report", false, "report the results files without running the benchmarks")
 	flagUpdate  = flag.String("update", "", "comma-separated Markdown `files` whose sections are replaced by the report")
+	flagChart   = flag.String("chart", "", "write an SVG time chart for each suite to `directory`")
 )
 
 func main() {
@@ -148,10 +159,16 @@ func jsbench(ctx context.Context) error {
 		}
 	}
 
-	sections, err := report(*flagResults)
+	results, err := readResults(*flagResults)
 	if err != nil {
 		return err
 	}
+	if *flagChart != "" {
+		if err := results.writeTimeCharts(*flagChart); err != nil {
+			return err
+		}
+	}
+	sections := results.report()
 	if *flagUpdate == "" {
 		for _, name := range sectionNames(sections) {
 			fmt.Printf("%s\n\n", marked(name, sections[name]))

@@ -5,7 +5,13 @@ package main
 
 import "context"
 
-var Report = report
+func Report(dir string) (map[string]string, error) {
+	results, err := readResults(dir)
+	if err != nil {
+		return nil, err
+	}
+	return results.report(), nil
+}
 
 var ErrBaselineFailed = errBaselineFailed
 

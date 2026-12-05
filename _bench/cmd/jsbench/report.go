@@ -195,8 +195,13 @@ func (r *results) geomeanCell(engine string) string {
 	return sig3(g)
 }
 
-// report reads the results files in dir and returns the sections of the report, keyed by name.
-func report(dir string) (map[string]string, error) {
+type benchmarkResults struct {
+	suites  []suite
+	bySuite map[string]*results
+	engines []string
+}
+
+func readResults(dir string) (*benchmarkResults, error) {
 	var found []suite
 	rs := map[string]*results{}
 	for _, s := range suites {
@@ -219,7 +224,6 @@ func report(dir string) (map[string]string, error) {
 		return nil, fmt.Errorf("no results files in %s", dir)
 	}
 
-	sections := map[string]string{}
 	measuredEngines := map[string]bool{}
 	for _, r := range rs {
 		for k := range r.times {
@@ -229,6 +233,17 @@ func report(dir string) (map[string]string, error) {
 	engines := slices.DeleteFunc(slices.Clone(comparison.Engines), func(e string) bool {
 		return !measuredEngines[e]
 	})
+	return &benchmarkResults{
+		suites:  found,
+		bySuite: rs,
+		engines: engines,
+	}, nil
+}
+
+// report returns the Markdown sections of the benchmark report, keyed by name.
+func (b *benchmarkResults) report() map[string]string {
+	found, rs, engines := b.suites, b.bySuite, b.engines
+	sections := map[string]string{}
 
 	// The summary has a row for each engine, with its geometric mean in each suite and its
 	// version.
@@ -296,7 +311,7 @@ func report(dir string) (map[string]string, error) {
 
 	sections["environment"] = environmentTable(found, rs)
 	sections["missing"] = missingList(found, rs, engines)
-	return sections, nil
+	return sections
 }
 
 // configValue returns the value of the last configuration line of key, or an empty string if
