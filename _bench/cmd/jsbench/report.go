@@ -559,8 +559,8 @@ func marked(name, content string) string {
 
 var beginRe = regexp.MustCompile(`<!-- BEGIN jsbench (\S+) -->`)
 
-// update replaces the sections between markers in the file path with the ones of sections.
-func update(path string, sections map[string]string) error {
+// update replaces the marked sections in the Markdown file.
+func update(path string, sections map[string]string, charts []chartImage) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -574,18 +574,30 @@ func update(path string, sections map[string]string) error {
 			break
 		}
 		name := rest[loc[2]:loc[3]]
-		content, ok := sections[name]
-		if !ok {
-			return fmt.Errorf("%s: the report has no section %s", path, name)
-		}
 		end := "<!-- END jsbench " + name + " -->"
 		i := strings.Index(rest[loc[1]:], end)
 		if i < 0 {
 			return fmt.Errorf("%s: the section %s has no end marker", path, name)
 		}
+		endIndex := loc[1] + i + len(end)
 		out.WriteString(rest[:loc[0]])
-		out.WriteString(marked(name, content))
-		rest = rest[loc[1]+i+len(end):]
+		switch {
+		case name == "charts" && len(charts) == 0:
+			out.WriteString(rest[loc[0]:endIndex])
+		case name == "charts":
+			content, err := chartMarkdown(path, charts)
+			if err != nil {
+				return err
+			}
+			out.WriteString(marked(name, content))
+		default:
+			content, ok := sections[name]
+			if !ok {
+				return fmt.Errorf("%s: the report has no section %s", path, name)
+			}
+			out.WriteString(marked(name, content))
+		}
+		rest = rest[endIndex:]
 		n++
 	}
 	if n == 0 {

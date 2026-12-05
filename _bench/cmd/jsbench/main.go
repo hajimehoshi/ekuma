@@ -163,8 +163,10 @@ func jsbench(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var charts []chartImage
 	if *flagChart != "" {
-		if err := results.writeTimeCharts(*flagChart); err != nil {
+		charts, err = results.writeTimeCharts(*flagChart)
+		if err != nil {
 			return err
 		}
 	}
@@ -176,7 +178,7 @@ func jsbench(ctx context.Context) error {
 		return nil
 	}
 	for path := range strings.SplitSeq(*flagUpdate, ",") {
-		if err := update(path, sections); err != nil {
+		if err := update(path, sections, charts); err != nil {
 			return err
 		}
 	}

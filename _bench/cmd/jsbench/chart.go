@@ -6,13 +6,17 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
+	"encoding/base32"
 	"fmt"
 	"html/template"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/hajimehoshi/ekuma/_bench/internal/comparison"
 )
@@ -120,19 +124,59 @@ func timeTickSpacing(maxRatio float64) float64 {
 	return 10 * decade
 }
 
-func (b *benchmarkResults) writeTimeCharts(dir string) error {
+type chartImage struct {
+	title   string
+	path    string
+	version string
+}
+
+func (b *benchmarkResults) writeTimeCharts(dir string) ([]chartImage, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	var images []chartImage
 	for _, s := range b.suites {
 		chart := b.bySuite[s.name].timeChart(s, b.engines)
 		var svg bytes.Buffer
 		if err := timeChartTemplate.Execute(&svg, chart); err != nil {
-			return err
+			return nil, err
 		}
 		path := filepath.Join(dir, s.chartFile)
 		if err := os.WriteFile(path, svg.Bytes(), 0o644); err != nil {
-			return err
+			return nil, err
 		}
+		digest := sha256.Sum256(svg.Bytes())
+		images = append(images, chartImage{
+			title:   s.title,
+			path:    path,
+			version: base32.StdEncoding.EncodeToString(digest[:])[:10],
+		})
 	}
-	return nil
+	return images, nil
+}
+
+func chartMarkdown(documentPath string, charts []chartImage) (string, error) {
+	dir, err := filepath.Abs(filepath.Dir(documentPath))
+	if err != nil {
+		return "", err
+	}
+	var out strings.Builder
+	for i, chart := range charts {
+		p, err := filepath.Rel(dir, chart.path)
+		if err != nil {
+			return "", err
+		}
+		src := url.URL{
+			Path:     filepath.ToSlash(p),
+			RawQuery: "v=" + chart.version,
+		}
+		if i > 0 {
+			out.WriteByte('\n')
+		}
+		fmt.Fprintf(&out, "![Benchmark time relative to Ekuma in the %s](%s)\n", chart.title, src.String())
+	}
+	return out.String(), nil
 }
 
 var timeChartTemplate = template.Must(template.New("time chart").Parse(`<svg xmlns="http://www.w3.org/2000/svg" width="720" height="{{.Height}}" viewBox="0 0 720 {{.Height}}" role="img" aria-labelledby="title description">

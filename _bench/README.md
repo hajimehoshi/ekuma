@@ -142,11 +142,12 @@ and the default round counts would take about 40 minutes. Use
   runs on Linux (amd64 and arm64), macOS (arm64), and Windows (amd64).
 - `-report` makes the tables from the results files without running the benchmarks, and
   `-update README.md,RESULTS.md,../README.md` writes them between the markers of these files.
-- `-chart DIR` writes an SVG of the time ratios for each suite. To regenerate the charts in the
-  root README from the published results, run:
+- `-chart DIR` writes an SVG of the time ratios for each suite. With `-update`, the README image
+  links include the first 10 Base32 characters of each SVG's SHA-256 digest. To refresh the charts
+  and links from the published results, run:
 
   ```sh
-  go run ./cmd/jsbench -report -results results/darwin_arm64 -chart results/darwin_arm64
+  go run ./cmd/jsbench -report -results results/darwin_arm64 -chart results/darwin_arm64 -update ../README.md
   ```
 - `-setup` only fetches the programs and builds QuickJS in C. Then `go test` runs the benchmarks
   directly, with `-nostdinc++`, which v8go needs and `#cgo` directives cannot give:
