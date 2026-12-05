@@ -793,6 +793,11 @@ func (f *fn) finish() *bytecode.Func {
 					b.Code[pc+1].B += numCaches
 				}
 			}
+			for i := range b.ObjectLits {
+				for j := range b.ObjectLits[i] {
+					b.ObjectLits[i][j] += numCaches
+				}
+			}
 			b.Keys = append(b.Keys, f.plainKeys...)
 			clear(f.plainKeys)
 			sc.keyBufs = append(sc.keyBufs, f.plainKeys[:0])

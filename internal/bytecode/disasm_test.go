@@ -149,6 +149,7 @@ func TestDisassembleOpcodes(t *testing.T) {
 				Raw: []wtf8.String{""},
 			},
 		},
+		ObjectLits: [][]int32{{0}},
 		RegExps:    []bytecode.RegExp{{}},
 		EvalScopes: []bytecode.EvalScope{{}},
 		NumRegs:    1,

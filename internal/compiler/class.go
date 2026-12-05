@@ -279,10 +279,10 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 				f.emit(bytecode.OpAddField, ctor, k, acc+2)
 				f.emit(bytecode.OpExtra, bytecode.ElemSetter|elem, 0, 0)
 			} else {
-				f.emit(bytecode.OpDefineGetter, obj, k, acc+1)
+				f.emit(bytecode.OpDefineAccessor, obj, k, acc+1)
 				f.emit(bytecode.OpExtra, 0, 0, 0)
-				f.emit(bytecode.OpDefineSetter, obj, k, acc+2)
-				f.emit(bytecode.OpExtra, 0, 0, 0)
+				f.emit(bytecode.OpDefineAccessor, obj, k, acc+2)
+				f.emit(bytecode.OpExtra, 0, 1, 0)
 			}
 			f.assertTop(elemMark+5, "after class accessor")
 			if m.Static {

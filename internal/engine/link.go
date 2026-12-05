@@ -134,10 +134,21 @@ func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, c
 		}
 		p.Templates[i] = site
 	}
+	if len(f.ObjectLits) > 0 {
+		p.ObjectLitShapes = make([]*storage.Shape, len(f.ObjectLits))
+		for i, keys := range f.ObjectLits {
+			s := cx.realmPart.Shapes.Object
+			for _, k := range keys {
+				s = s.With(p.Keys[k], storage.FlagsData)
+			}
+			p.ObjectLitShapes[i] = s
+		}
+	}
 	if consume {
 		// The runtime form replaces them.
 		f.Consts = nil
 		f.Keys = nil
+		f.ObjectLits = nil
 	}
 	return p
 }

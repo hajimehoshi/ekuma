@@ -289,6 +289,7 @@ const (
 
 	// Literals.
 	OpNewObject       // a = {}, with room for c properties; the flag b reserves inline indexed storage
+	OpNewObjectLit    // a = object literal ObjectLits[b] with x.a property values from c on
 	OpNewArray        // a = [], with room for c elements
 	OpNewArrayK       // a = a new array of the c constants from Consts[b] on
 	OpArrayPush       // append b to the array a
@@ -303,18 +304,17 @@ const (
 	OpRegExpMethod    // a = the property Keys[c] of a RegExp object a+1 for the literal RegExps[b]; c is a site. An [OpRegExpArg] for the this value replaces a+1 before the call
 
 	// Definitions of properties and classes.
-	OpDefineField  // define the enumerable data property b of a as c
-	OpDefineFieldK // define the enumerable data property Keys[b] of a as c; b is a site
-	OpDefineMethod // define the non-enumerable method b of a as c, setting its home object
-	OpDefineGetter // define the getter c for the property b of a, enumerable with the flag x.a
-	OpDefineSetter // define the setter c for the property b of a, enumerable with the flag x.a
-	OpSetFuncName  // set the name of the anonymous function a to the property key b, with the NamePrefix kind c
-	OpSetHome      // set the home object of the function a to b
-	OpClass        // a = the prototype of the function b, which becomes a class constructor with the parent c, or with no extends clause when c is -1
-	OpPrivateName  // a = a new private name described by Keys[b]; the flag c says whether it names a method
-	OpInitFields   // define the instance elements of the class a on the instance b
-	OpAddField     // add the class element with the key b and the value, initializer or initial value in c to the class a; x.a is an Elem kind
-	OpAutoAccessor // a, a+1, a+2 = the backing private name, the getter and the setter of an auto-accessor with the key b
+	OpDefineField    // define the enumerable data property b of a as c
+	OpDefineFieldK   // define the enumerable data property Keys[b] of a as c; b is a site
+	OpDefineMethod   // define the non-enumerable method b of a as c, setting its home object
+	OpDefineAccessor // define the getter (x.b == 0) or setter (x.b == 1) c for the property b of a, enumerable with the flag x.a
+	OpSetFuncName    // set the name of the anonymous function a to the property key b, with the NamePrefix kind c
+	OpSetHome        // set the home object of the function a to b
+	OpClass          // a = the prototype of the function b, which becomes a class constructor with the parent c, or with no extends clause when c is -1
+	OpPrivateName    // a = a new private name described by Keys[b]; the flag c says whether it names a method
+	OpInitFields     // define the instance elements of the class a on the instance b
+	OpAddField       // add the class element with the key b and the value, initializer or initial value in c to the class a; x.a is an Elem kind
+	OpAutoAccessor   // a, a+1, a+2 = the backing private name, the getter and the setter of an auto-accessor with the key b
 
 	// The steps of evaluating a class with decorators, which share the state of the evaluation.
 	OpDecorateBegin   // a = a new state for the class with the name b
@@ -608,7 +608,8 @@ type Func struct {
 	// instructions refer to.
 	NumGlobalCaches int
 
-	Templates []Template
+	Templates  []Template
+	ObjectLits [][]int32
 
 	RegExps []RegExp
 

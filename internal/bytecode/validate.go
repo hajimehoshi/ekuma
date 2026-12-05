@@ -356,6 +356,8 @@ func (v *validator) operand(pc int, k OperandKind, field Field, val int32) error
 		return inRange(len(f.RegExps), "regular expressions")
 	case OperandTemplate:
 		return inRange(len(f.Templates), "templates")
+	case OperandObjectLit:
+		return inRange(len(f.ObjectLits), "object literals")
 	case OperandEvalScope:
 		return inRange(len(f.EvalScopes), "eval scopes")
 	case OperandThrow:
@@ -429,6 +431,25 @@ func (v *validator) special(pc int, in Instr) error {
 		return v.errorf(pc, ErrSequence, "unroll requires three non-aliasing OpIncGetIndex triples on the same array")
 	}
 	switch in.Op {
+	case OpNewObjectLit:
+		n := code[pc+1].A
+		if n < 1 || n > 4 {
+			return v.errorf(pc, ErrValue, "object literal has %d properties, not from 1 to 4", n)
+		}
+		keys := v.f.ObjectLits[in.B]
+		if len(keys) != int(n) {
+			return v.errorf(pc, ErrValue, "object literal has %d keys, count is %d", len(keys), n)
+		}
+		for i, k := range keys {
+			if k < 0 || int(k) >= len(v.f.Keys) {
+				return v.errorf(pc, ErrIndex, "object literal key %d is %d with %d keys", i, k, len(v.f.Keys))
+			}
+			for j := range i {
+				if keys[j] == k {
+					return v.errorf(pc, ErrValue, "object literal has duplicate key %d", k)
+				}
+			}
+		}
 	case OpGetArgsIndex, OpGetArgsIndexInt:
 		if v.f.IsGenerator || v.f.IsAsync {
 			return v.errorf(pc, ErrOpcode, "indexed arguments read requires a stack frame with the surplus arguments")

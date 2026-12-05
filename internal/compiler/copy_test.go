@@ -26,7 +26,7 @@ func TestValuesWithoutCopies(t *testing.T) {
 			name: "literals in a new register",
 			src:  `function f(x) { return {a: [x], b: {x}}; }`,
 			op:   bytecode.OpMove,
-			want: 0,
+			want: 1,
 		},
 		{
 			name: "parts of a string chain",

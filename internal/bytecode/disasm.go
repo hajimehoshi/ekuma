@@ -325,6 +325,23 @@ func (d *disassembler) operand(k OperandKind, v int32, in Instr) {
 			d.b = appendEscaped(d.b, s, false)
 		}
 		d.b = append(d.b, '`')
+	case OperandObjectLit:
+		if !inRange(v, len(f.ObjectLits)) {
+			d.bad(v)
+			return
+		}
+		d.b = append(d.b, '{')
+		for i, k := range f.ObjectLits[v] {
+			if i > 0 {
+				d.b = append(d.b, ", "...)
+			}
+			if !inRange(k, len(f.Keys)) {
+				d.bad(k)
+				continue
+			}
+			d.b = appendQuoted(d.b, f.Keys[k])
+		}
+		d.b = append(d.b, '}')
 	case OperandEvalScope:
 		d.b = fmt.Appendf(d.b, "evalscope %d", v)
 		if !inRange(v, len(f.EvalScopes)) {

@@ -282,6 +282,27 @@ func (o *Object) copySharedElems() {
 	o.Pinned &^= SharedElems
 }
 
+// ownNums gives o packed float64 elements of its own in place of shared ones, so that they can be
+// changed in place.
+func (o *Object) ownNums() {
+	if o.Pinned&SharedElems != 0 {
+		o.copySharedNums()
+	}
+}
+
+// copySharedNums is ownNums for an object with shared packed float64 elements. It stays out of line
+// so that ownNums can be inlined.
+//
+//go:noinline
+func (o *Object) copySharedNums() {
+	o.setSharedNums(slices.Clone(*o.nums()))
+}
+
+func (o *Object) setSharedNums(nums []float64) {
+	*(*[]float64)(unsafe.Pointer(&o.ownTail().elems)) = nums
+	o.Pinned &^= SharedElems
+}
+
 // replaceSlots makes slots, which holds the values that remain, the slots of o.
 func (o *Object) replaceSlots(slots []Value) {
 	o.leaveSlots(o.slotsSlice())
@@ -397,7 +418,7 @@ func (o *Object) setBoxedElems(elems []Value) {
 	if ValidateExec && o.Pinned&PackedMask == PackedMask {
 		panic("storage: both PackedNums and PackedInts set")
 	}
-	o.Pinned &^= PackedMask
+	o.Pinned &^= PackedMask | SharedElems
 	o.setElems(elems)
 	o.clearShiftedElems()
 }
@@ -507,6 +528,16 @@ func (o *Object) appendNum(v float64) {
 			return
 		}
 		o.widenIntsToNums()
+	}
+	if o.Pinned&SharedElems != 0 {
+		old := *o.nums()
+		n := len(old)
+		grown := make([]float64, n+1, max(2*n, 2*packElemsThreshold))
+		copy(grown, old)
+		grown[n] = v
+		*(*[]float64)(unsafe.Pointer(&o.ownTail().elems)) = grown
+		o.Pinned &^= SharedElems
+		return
 	}
 	p := o.nums()
 	nums := *p
@@ -678,6 +709,15 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 		if o.isPackedInts() {
 			o.widenIntsToNums()
 		}
+		if o.Pinned&SharedElems != 0 {
+			old := *o.nums()
+			n, newLen := len(old), len(old)+len(vals)
+			grown := make([]float64, newLen, max(newLen, 2*n, 2*packElemsThreshold))
+			CopyPolled(p, grown, old)
+			writeNums(p, grown[n:], vals)
+			o.setSharedNums(grown)
+			return true
+		}
 		np := o.nums()
 		nums := *np
 		n, newLen := len(nums), len(nums)+len(vals)
@@ -789,12 +829,12 @@ func (p *Poller) reallocElems(o *Object) {
 		return
 	}
 	if o.isPackedNums() {
-		np := o.nums()
-		old := *np
+		old := *o.nums()
 		n := len(old)
 		nums := make([]float64, n, max(2*n, MinElems))
 		CopyPolled(p, nums, old)
-		*np = nums
+		*(*[]float64)(unsafe.Pointer(&o.ownTail().elems)) = nums
+		o.Pinned &^= SharedElems
 		o.clearShiftedElems()
 		return
 	}
@@ -815,11 +855,11 @@ func (o *Object) MoveElemsTo(room int) {
 		return
 	}
 	if o.isPackedNums() {
-		np := o.nums()
-		old := *np
+		old := *o.nums()
 		nums := make([]float64, len(old), room)
 		copy(nums, old)
-		*np = nums
+		*(*[]float64)(unsafe.Pointer(&o.ownTail().elems)) = nums
+		o.Pinned &^= SharedElems
 		o.clearShiftedElems()
 		return
 	}

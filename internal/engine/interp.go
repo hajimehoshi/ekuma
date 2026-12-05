@@ -857,7 +857,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 												o.Raw().SetLength(n)
 												continue
 											}
-											if o.Ext == nil && count-int(n) < storage.PollChunk &&
+											if o.Ext == nil && !o.Raw().ElemsShared() && count-int(n) < storage.PollChunk &&
 												!storage.ElemsStorageOversized(int(n), o.Raw().NumRoom()) {
 												if o.Pinned&storage.PackedInts != 0 {
 													o.Raw().ExtendInts(int(n))
@@ -1005,11 +1005,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					break
 				}
 				if o.Pinned&storage.PackedMask != 0 {
-					if o.Pinned&storage.PackedNums != 0 {
+					if o.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 						if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
-							if !fuse3 {
+							if !fuse3 || o.Pinned&storage.SharedElems != 0 {
 								val := nums[j]
-								if fuse {
+								if fuse && !fuse3 {
 									n := &code[pc]
 									if n.Op == bytecode.OpAdd {
 										other := n.B
@@ -1192,11 +1192,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			a, j, fuse, fuse3 := i.A, int(i.C), i.FuseNext, i.FuseCompound
 			if o := regs[i.B].O; o != nil {
 				if o.Pinned&storage.PackedMask != 0 {
-					if o.Pinned&storage.PackedNums != 0 {
+					if o.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 						if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
-							if !fuse3 {
+							if !fuse3 || o.Pinned&storage.SharedElems != 0 {
 								storage.SetNumber(&regs[a], nums[j])
-								if fuse {
+								if fuse && !fuse3 {
 									goto addLoaded
 								}
 								continue
@@ -1337,7 +1337,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					break
 				}
 				if o.Pinned&storage.PackedMask != 0 {
-					if o.Pinned&storage.PackedNums != 0 {
+					if o.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 						nums := o.Raw().Nums()
 						if uint(j) < uint(len(nums)) {
 							if x := regs[rhsReg]; x.O == storage.NumberObject {
@@ -1692,7 +1692,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						if fuse3 {
 							n2 := &code[pc+1]
 							if ao, ak := regs[n2.A].O, regs[n2.B]; ao != nil && ak.O == storage.NumberObject {
-								if j := int(ak.N); float64(j) == ak.N && ao.Pinned&storage.PackedNums != 0 {
+								if j := int(ak.N); float64(j) == ak.N && ao.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 									if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
 										if validateExec {
 											ag.checkStep(fp, pc+1, slices.Clip(regs))
@@ -1717,7 +1717,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					n := &code[pc]
 					if n.Op == bytecode.OpSetIndex || n.Op == bytecode.OpSetIndexStrict {
 						if ao, ak := regs[n.A].O, regs[n.B]; ao != nil && ak.O == storage.NumberObject {
-							if j := int(ak.N); float64(j) == ak.N && ao.Pinned&storage.PackedNums != 0 {
+							if j := int(ak.N); float64(j) == ak.N && ao.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 								if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
 									if validateExec {
 										ag.checkStep(fp, pc, slices.Clip(regs))
@@ -1949,7 +1949,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						if ao, ak := regs[nA].O, regs[nB]; ao != nil && ak.O == storage.NumberObject {
 							if j := int(ak.N); float64(j) == ak.N {
 								if ao.Pinned&storage.PackedMask != 0 {
-									if ao.Pinned&storage.PackedNums != 0 {
+									if ao.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 										if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
 											ao.Raw().SetNum(j, float64(v))
 											pc++
@@ -2219,7 +2219,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					n2 := &code[pc+1]
 					if ao := regs[n2.A].O; ao != nil {
 						if ao.Pinned&storage.PackedMask != 0 {
-							if ao.Pinned&storage.PackedNums != 0 {
+							if ao.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 								if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
 									storage.SetNumber(&regs[n.A], float64(v))
 									ao.Raw().SetNum(j, float64(v))
@@ -2741,7 +2741,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpArrayPush:
 			if o := regs[i.A].O; o.Pinned&storage.PackedMask != 0 {
-				if o.Pinned&storage.PackedNums != 0 {
+				if o.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 					if v := regs[i.B]; v.O == storage.NumberObject {
 						if nums := o.Raw().Nums(); len(nums) < cap(nums) {
 							n := len(nums)
@@ -3228,7 +3228,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								}
 							}
 							v := regs[first]
-							if o.Pinned&storage.PackedNums != 0 {
+							if o.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 								room := o.Raw().NumRoom()
 								if v.O != storage.NumberObject || n != o.Raw().NumCount() || n >= room {
 									break
@@ -3284,7 +3284,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							if o.Ext != nil {
 								break
 							}
-							if o.Pinned&storage.PackedNums != 0 {
+							if o.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 								nums := o.Raw().Nums()
 								if n != len(nums) || storage.ElemsStorageOversized(n-1, cap(nums)) {
 									break
@@ -3517,7 +3517,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			j, rhsReg, fuse := int(i.B), i.C, i.FuseNext
 			if o := regs[i.A].O; o != nil {
 				if o.Pinned&storage.PackedMask != 0 {
-					if o.Pinned&storage.PackedNums != 0 {
+					if o.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 						nums := o.Raw().Nums()
 						if uint(j) < uint(len(nums)) {
 							if v := regs[rhsReg]; v.O == storage.NumberObject {
@@ -5426,6 +5426,11 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			o.Raw().SetShape(ag.active.realm.Shapes.Object)
 			o.InitSlots(slots[:0])
 			regs[i.A] = storage.Value{O: o}
+		case bytecode.OpNewObjectLit:
+			n := int(fp.Code[pc].A)
+			base := int(i.C)
+			pc++
+			regs[i.A] = storage.Value{O: storage.NewObjectLit(fp.ObjectLitShapes[i.B], regs[base:base+n])}
 		case bytecode.OpNewArray:
 			o, elems := storage.NewTailObjectWithStorage(int(i.C))
 			o.Kind = storage.KindArray
@@ -5500,11 +5505,11 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.defineMethod(regs[i.A].O, regs[i.B], regs[i.C])
 			regs = ag.reload(regs, ag.frameBase(), fp)
-		case bytecode.OpDefineGetter, bytecode.OpDefineSetter:
+		case bytecode.OpDefineAccessor:
 			ag.frames[len(ag.frames)-1].pc = pc + 1
-			enumerable := fp.Code[pc].A != 0
+			x := fp.Code[pc]
 			pc++
-			ag.active.defineAccessor(regs[i.A].O, regs[i.B], regs[i.C].O, i.Op == bytecode.OpDefineSetter, enumerable)
+			ag.active.defineAccessor(regs[i.A].O, regs[i.B], regs[i.C].O, x.B != 0, x.A != 0)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpSetFuncName:
 			ag.frames[len(ag.frames)-1].pc = pc

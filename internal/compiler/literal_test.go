@@ -27,7 +27,7 @@ func TestLiteralStores(t *testing.T) {
 		{
 			name:  "object",
 			src:   `function f(x, y) { const o = {x, y: y}; return o.x; }`,
-			moves: 1,
+			moves: 2,
 		},
 		{
 			name:  "array",

@@ -57,6 +57,9 @@ const (
 	// OperandTemplate is an index into [Func.Templates].
 	OperandTemplate
 
+	// OperandObjectLit is an index into [Func.ObjectLits].
+	OperandObjectLit
+
 	// OperandEvalScope is an index into [Func.EvalScopes].
 	OperandEvalScope
 
@@ -294,6 +297,7 @@ var (
 		C:     OperandReg,
 		Extra: true,
 		XA:    OperandFlag,
+		XB:    OperandFlag,
 		Reads: regABC,
 	}
 	jumpIfOperands = Operands{
@@ -1635,6 +1639,19 @@ var opcodes = [...]struct {
 		},
 		flow: FlowNext,
 	},
+	OpNewObjectLit: {
+		name: "OpNewObjectLit",
+		operands: Operands{
+			A:      OperandReg,
+			B:      OperandObjectLit,
+			C:      OperandReg,
+			XA:     OperandCount,
+			Extra:  true,
+			Reads:  []Regs{{At: FieldC, Counted: true}},
+			Writes: regA,
+		},
+		flow: FlowNext,
+	},
 	OpNewArray: {
 		name: "OpNewArray",
 		operands: Operands{
@@ -1752,13 +1769,8 @@ var opcodes = [...]struct {
 		operands: storeOperands,
 		flow:     FlowNext,
 	},
-	OpDefineGetter: {
-		name:     "OpDefineGetter",
-		operands: accessorOperands,
-		flow:     FlowNext,
-	},
-	OpDefineSetter: {
-		name:     "OpDefineSetter",
+	OpDefineAccessor: {
+		name:     "OpDefineAccessor",
 		operands: accessorOperands,
 		flow:     FlowNext,
 	},

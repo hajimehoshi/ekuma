@@ -239,6 +239,62 @@ func TestValidate(t *testing.T) {
 			pc:  0,
 		},
 		{
+			name: "OpNewObjectLit out of range",
+			breakFunc: func(f *bytecode.Func) {
+				f.Code = []bytecode.Instr{
+					{Op: bytecode.OpNewObjectLit, A: 0, B: 0, C: 0},
+					{Op: bytecode.OpExtra, A: 1},
+					{Op: bytecode.OpReturn, A: 0},
+				}
+			},
+			err: bytecode.ErrIndex,
+			pc:  0,
+		},
+		{
+			name: "OpNewObjectLit invalid property count",
+			breakFunc: func(f *bytecode.Func) {
+				f.NumRegs = 6
+				f.ObjectLits = [][]int32{{0}}
+				f.Code = []bytecode.Instr{
+					{Op: bytecode.OpNewObjectLit, A: 0, B: 0, C: 0},
+					{Op: bytecode.OpExtra, A: 5},
+					{Op: bytecode.OpReturn, A: 0},
+				}
+			},
+			err: bytecode.ErrValue,
+			pc:  0,
+		},
+		{
+			name: "OpNewObjectLit mismatched key count",
+			breakFunc: func(f *bytecode.Func) {
+				f.NumCaches = 0
+				f.Keys = []wtf8.String{"a", "b"}
+				f.ObjectLits = [][]int32{{0, 1}}
+				f.Code = []bytecode.Instr{
+					{Op: bytecode.OpNewObjectLit, A: 0, B: 0, C: 0},
+					{Op: bytecode.OpExtra, A: 1},
+					{Op: bytecode.OpReturn, A: 0},
+				}
+			},
+			err: bytecode.ErrValue,
+			pc:  0,
+		},
+		{
+			name: "OpNewObjectLit duplicate key",
+			breakFunc: func(f *bytecode.Func) {
+				f.NumCaches = 0
+				f.Keys = []wtf8.String{"a"}
+				f.ObjectLits = [][]int32{{0, 0}}
+				f.Code = []bytecode.Instr{
+					{Op: bytecode.OpNewObjectLit, A: 0, B: 0, C: 0},
+					{Op: bytecode.OpExtra, A: 2},
+					{Op: bytecode.OpReturn, A: 0},
+				}
+			},
+			err: bytecode.ErrValue,
+			pc:  0,
+		},
+		{
 			name: "pair without its iterator step",
 			breakFunc: func(f *bytecode.Func) {
 				f.Code[4] = bytecode.Instr{

@@ -746,6 +746,72 @@ func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object 
 	return o
 }
 
+// NewObjectLit returns a new ordinary object at finalShape with its inline slots populated from
+// vals (1 <= len(vals) <= 4).
+func NewObjectLit(finalShape *Shape, vals []Value) *Object {
+	nf := len(vals)
+	if finalShape.Transitions.only == nil && finalShape.Transitions.empty() {
+		switch nf {
+		case 1:
+			w := &objectWith[[1]Value]{
+				Kind:       KindObject,
+				Pinned:     PinnedSlots | PinnedElems,
+				shape:      finalShape,
+				objectTail: &zeroTail,
+				storage:    [1]Value{vals[0]},
+			}
+			w.initInlineSlots(&w.storage[0], 1, 1)
+			return &w.Object
+		case 2:
+			w := &objectWith[[2]Value]{
+				Kind:       KindObject,
+				Pinned:     PinnedSlots | PinnedElems,
+				shape:      finalShape,
+				objectTail: &zeroTail,
+				storage:    [2]Value{vals[0], vals[1]},
+			}
+			w.initInlineSlots(&w.storage[0], 2, 2)
+			return &w.Object
+		case 3:
+			w := &objectWith[[3]Value]{
+				Kind:       KindObject,
+				Pinned:     PinnedSlots | PinnedElems,
+				shape:      finalShape,
+				objectTail: &zeroTail,
+				storage:    [3]Value{vals[0], vals[1], vals[2]},
+			}
+			w.initInlineSlots(&w.storage[0], 3, 3)
+			return &w.Object
+		case 4:
+			w := &objectWith[[4]Value]{
+				Kind:       KindObject,
+				Pinned:     PinnedSlots | PinnedElems,
+				shape:      finalShape,
+				objectTail: &zeroTail,
+				storage:    [4]Value{vals[0], vals[1], vals[2], vals[3]},
+			}
+			w.initInlineSlots(&w.storage[0], 4, 4)
+			return &w.Object
+		}
+	}
+	room := nf
+	for t := finalShape; room < maxInstanceSlots; t = t.Transitions.only {
+		if t.Transitions.only == nil {
+			if !t.Transitions.empty() {
+				room += int(t.branchSlots)
+			}
+			break
+		}
+		room++
+	}
+	o, slots := NewObjectWithStorage(min(max(room, nf), maxInstanceSlots))
+	o.Kind = KindObject
+	o.shape = finalShape
+	copy(slots, vals)
+	o.InitSlots(slots[:nf])
+	return o
+}
+
 // NewEmptyObjectWithRoom returns a new empty ordinary object whose prototype is %Object.prototype%,
 // with room for n properties.
 func (r *RealmPart) NewEmptyObjectWithRoom(n int) *Object {

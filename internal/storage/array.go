@@ -507,12 +507,17 @@ func (o *Object) removeLastElement(resize bool) (Value, bool) {
 			return Value{}, false
 		}
 		n := len(nums) - 1
-		oversized := ElemsStorageOversized(n, o.ElemsStorage())
-		if oversized && !resize {
+		shared := o.Pinned&SharedElems != 0
+		oversized := !shared && ElemsStorageOversized(n, o.ElemsStorage())
+		if !resize && (shared || oversized) {
 			return Value{}, false
 		}
 		v := Number(nums[n])
-		*np = nums[:n]
+		if shared {
+			o.setSharedNums(appendPolled(&o.shape.Space.Poller, nil, nums[:n]))
+		} else {
+			*np = nums[:n]
+		}
 		o.length = uint32(n)
 		if oversized {
 			o.shape.Space.reallocElems(o)
@@ -571,6 +576,7 @@ func (o *Object) RemoveFirstElement() (Value, bool) {
 		return v, true
 	}
 	if o.isPackedNums() {
+		o.ownNums()
 		np := o.nums()
 		nums := *np
 		n := len(nums) - 1
@@ -631,6 +637,8 @@ func (r *RealmPart) FillElements(o *Object, n, start, end int64, v Value) bool {
 		if _, ok := isInt32Val(v.N); !ok {
 			o.widenIntsToNums()
 		}
+	} else {
+		o.ownNums()
 	}
 	for i := start; i < end; i++ {
 		if r.InterruptFlag.Load() {
@@ -695,6 +703,7 @@ func (r *RealmPart) CopyElementsWithin(o *Object, n, to, from, count int64) bool
 	}
 	if o.isPackedNums() {
 		if t != f {
+			o.ownNums()
 			copyWithinPolled(&r.Poller, *o.nums(), t, f, c)
 		} else if c >= PollInterval {
 			r.Poll()
@@ -998,6 +1007,9 @@ func (r *RealmPart) ReverseElements(o *Object) bool {
 		return true
 	}
 	if o.isPackedNums() {
+		if len(*o.nums()) > 1 {
+			o.ownNums()
+		}
 		nums := *o.nums()
 		for i, j := 0, len(nums)-1; i < j; i, j = i+1, j-1 {
 			r.PollAtIndex(int64(i))
@@ -1157,6 +1169,7 @@ func (r *RealmPart) spliceInts(o *Object, start, del int, items []Value) {
 }
 
 func (r *RealmPart) spliceNums(o *Object, start, del int, items []Value) {
+	o.ownNums()
 	np := o.nums()
 	nums := *np
 	end, newEnd := start+del, start+len(items)
@@ -1315,6 +1328,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 		if dst.isPackedNums() {
 			if len(ints) != 0 {
 				dst.touchProtoElems()
+				dst.ownNums()
 				dp := dst.nums()
 				*dp = appendIntsToNumsPolled(&r.Poller, *dp, ints)
 				dst.length = uint32(len(*dp))
@@ -1340,10 +1354,11 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 		if dst.isPackedNums() {
 			if len(nums) != 0 {
 				dst.touchProtoElems()
+				dst.ownNums()
+				dp := dst.nums()
+				*dp = appendPolled(&r.Poller, *dp, nums)
+				dst.length = uint32(len(*dp))
 			}
-			dp := dst.nums()
-			*dp = appendPolled(&r.Poller, *dp, nums)
-			dst.length = uint32(len(*dp))
 			return true
 		}
 		if n == 0 && !dst.isPacked() && dst.flags == 0 {
@@ -1525,6 +1540,7 @@ func (o *Object) storeElem(i uint32, v Value) {
 		return
 	}
 	if o.isPackedNums() && v.O == NumberObject {
+		o.ownNums()
 		(*o.nums())[i] = v.N
 		return
 	}
@@ -1625,6 +1641,11 @@ func (p *Poller) TruncateElements(o *Object, n uint32) {
 			removed := len(nums) - int(n)
 			if removed >= PollChunk {
 				p.Poll()
+			}
+			if o.Pinned&SharedElems != 0 {
+				o.setSharedNums(appendPolled(p, nil, nums[:n]))
+				o.length = n
+				return
 			}
 			*np = nums[:n]
 			o.length = n
@@ -1744,7 +1765,13 @@ func (r *RealmPart) NewArrayOfConstants(run []Value) *Object {
 	if t == nil || t.Kind != KindArray {
 		// The arrays keep only t and its elements reachable, not all the constants of the
 		// function.
-		t = r.NewArrayCopy(run)
+		if len(run) > 0 && allNumeric(&r.Poller, run) {
+			nums := make([]float64, len(run))
+			writeNums(&r.Poller, nums, run)
+			t = r.newPackedNumArray(nums)
+		} else {
+			t = r.NewArrayCopy(run)
+		}
 		t.clipElems()
 		run[0] = Value{O: t}
 		clear(run[1:])
@@ -1752,7 +1779,7 @@ func (r *RealmPart) NewArrayOfConstants(run []Value) *Object {
 	return &Object{
 		Kind:       KindArray,
 		Class:      ClassArray,
-		Pinned:     SharedElems | SharedTail,
+		Pinned:     SharedElems | SharedTail | (t.Pinned & PackedNums),
 		length:     t.length,
 		shape:      r.Shapes.Array,
 		objectTail: t.objectTail,

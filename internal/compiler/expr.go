@@ -2148,6 +2148,9 @@ func (f *fn) propertyKey(key ast.Expr, computed bool) int32 {
 }
 
 func (f *fn) objectLit(n *ast.ObjectLit, dst int32) {
+	if f.objectLitFused(n, dst) {
+		return
+	}
 	mark := f.top
 	defer f.free(mark)
 	obj := f.newReg()
@@ -2157,6 +2160,9 @@ func (f *fn) objectLit(n *ast.ObjectLit, dst int32) {
 
 // objectLitIn builds the object of n in the register obj.
 func (f *fn) objectLitIn(n *ast.ObjectLit, obj int32) {
+	if f.objectLitFused(n, obj) {
+		return
+	}
 	mark := f.top
 	defer f.free(mark)
 	slots := int32(namedProperties(n))
@@ -2212,6 +2218,54 @@ func namedProperties(n *ast.ObjectLit) int {
 		}
 	}
 	return c
+}
+
+// objectLitFused compiles n into a single OpNewObjectLit when n has 1-4 distinct static data
+// properties (no computed keys, getters/setters, __proto__, array indices, or duplicate keys).
+func (f *fn) objectLitFused(n *ast.ObjectLit, dst int32) bool {
+	if len(n.Properties) == 0 || len(n.Properties) > 4 {
+		return false
+	}
+	var names [4]wtf8.String
+	var keyIndices [4]int32
+	for i := range n.Properties {
+		p := &n.Properties[i]
+		if p.Kind != ast.PropertyInit {
+			return false
+		}
+		name, static := keyName(p.Key, p.Computed)
+		if !static || name == "__proto__" || isIndexString(name) {
+			return false
+		}
+		for j := range i {
+			if names[j] == name {
+				return false
+			}
+		}
+		names[i] = name
+		keyIndices[i] = f.key(name)
+	}
+	mark := f.top
+	defer f.free(mark)
+	base := f.top
+	for i := range n.Properties {
+		p := &n.Properties[i]
+		r := f.newReg()
+		m := f.top
+		if isAnonymousFunction(p.Value) {
+			f.named(p.Value, r, names[i])
+		} else {
+			f.exprInto(p.Value, r, true)
+		}
+		f.free(m)
+	}
+	litIdx := int32(len(f.f.ObjectLits))
+	keys := make([]int32, len(n.Properties))
+	copy(keys, keyIndices[:len(n.Properties)])
+	f.f.ObjectLits = append(f.f.ObjectLits, keys)
+	f.emit(bytecode.OpNewObjectLit, dst, litIdx, base)
+	f.emit(bytecode.OpExtra, int32(len(n.Properties)), 0, 0)
+	return true
 }
 
 // presizeNewObjects gives empty object literals room for the named stores that follow them.
@@ -2309,11 +2363,11 @@ func (f *fn) method(obj int32, key ast.Expr, computed bool, fnNode *ast.Function
 	}
 	switch kind {
 	case ast.PropertyGet:
-		f.emit(bytecode.OpDefineGetter, obj, k, v)
+		f.emit(bytecode.OpDefineAccessor, obj, k, v)
 		f.emit(bytecode.OpExtra, flag, 0, 0)
 	case ast.PropertySet:
-		f.emit(bytecode.OpDefineSetter, obj, k, v)
-		f.emit(bytecode.OpExtra, flag, 0, 0)
+		f.emit(bytecode.OpDefineAccessor, obj, k, v)
+		f.emit(bytecode.OpExtra, flag, 1, 0)
 	default:
 		if enumerable {
 			f.emit(bytecode.OpSetHome, v, obj, 0)

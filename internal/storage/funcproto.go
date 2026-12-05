@@ -131,8 +131,9 @@ type FuncProto struct {
 	Caches []PropCache
 	Protos []*FuncProto
 
-	Templates []TemplateSite
-	RegExps   []RegExpSite
+	Templates       []TemplateSite
+	RegExps         []RegExpSite
+	ObjectLitShapes []*Shape
 
 	// Ncopied is the number of the upvalues that are copies of the variables, by
 	// [bytecode.UpvalDesc.ByValue].
