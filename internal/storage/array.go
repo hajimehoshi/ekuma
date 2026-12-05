@@ -1801,8 +1801,8 @@ func (r *RealmPart) NewObjectFromProperties(keys []PropKey, vals []Value) *Objec
 	for i, k := range keys {
 		v := vals[i]
 		if k.Key == nil {
-			if int64(k.Idx) < int64(len(o.elems)) && !o.elems[k.Idx].IsHole() {
-				o.elems[k.Idx] = v
+			if o.HasElementAt(k.Idx) {
+				o.storeElem(k.Idx, v)
 				continue
 			}
 			if o.flags&ObjSparse != 0 {

@@ -409,8 +409,21 @@ func (v *validator) special(pc int, in Instr) error {
 	if in.Accumulate() && (in.Op != OpAdd || in.A != in.B) {
 		return v.errorf(pc, ErrValue, "accumulation requires an OpAdd with a == b")
 	}
-	if in.Discard() && (in.Op != OpCall && in.Op != OpCallUndef && in.Op != OpCallCall || in.A != in.B) {
-		return v.errorf(pc, ErrValue, "discard requires an OpCall, OpCallUndef, or OpCallCall with a == b")
+	if in.Discard() {
+		switch in.Op {
+		case OpCall, OpCallUndef, OpCallCall:
+			if in.A != in.B {
+				return v.errorf(pc, ErrValue, "discard requires an OpCall, OpCallUndef, or OpCallCall with a == b")
+			}
+		case OpPostIncGetIndex:
+			// Validated below to have a != b and a following OpGetIndex reading a.
+		case OpPostInc:
+			if !in.FuseCompound {
+				return v.errorf(pc, ErrValue, "discard on OpPostInc requires FuseCompound")
+			}
+		default:
+			return v.errorf(pc, ErrValue, "discard requires an OpCall, OpCallUndef, OpCallCall, OpPostIncGetIndex, or fused OpPostInc")
+		}
 	}
 	if in.Flags&FlagUnrollIncGetIndex != 0 && (!in.FuseCompound || pc+8 >= len(code) || !canUnrollIncGetIndex(code[pc:pc+9])) {
 		return v.errorf(pc, ErrSequence, "unroll requires three non-aliasing OpIncGetIndex triples on the same array")

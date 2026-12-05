@@ -261,6 +261,9 @@ func UnfuseFunc(f *bytecode.Func) *bytecode.Func {
 			in.Op = bytecode.OpInc
 		case bytecode.OpPostIncGetIndex:
 			in.Op = bytecode.OpPostInc
+			in.Flags &^= bytecode.FlagDiscard
+		case bytecode.OpPostInc:
+			in.Flags &^= bytecode.FlagDiscard
 		case bytecode.OpMulAdd:
 			in.Op = bytecode.OpMul
 		}

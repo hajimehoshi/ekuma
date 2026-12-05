@@ -314,6 +314,10 @@ func (o *Object) removeSlot(i int) {
 const (
 	packElemsThreshold = MaxInlineObjectValues
 
+	// packObjectElemsThreshold is the initial boxed element capacity of plain objects, at which
+	// dense numeric elements pack into PackedNums on their first growth.
+	packObjectElemsThreshold = 12
+
 	// packedIntThreshold is the length above which all-int32 packed numeric arrays compact to []int32.
 	packedIntThreshold = 128
 
@@ -461,15 +465,17 @@ func (o *Object) AppendElem(v Value) {
 		o.unpackNums(1)
 	}
 	elems := o.elems
-	// Keep small arrays in their inline storage until they need a new allocation.
-	if len(elems) == cap(elems) && len(elems) == packElemsThreshold && v.O == NumberObject && o.tryPackNums(v.N) {
+	// Keep small arrays and plain objects in their initial storage until they need a new allocation.
+	if len(elems) == cap(elems) && v.O == NumberObject &&
+		(len(elems) == packElemsThreshold || o.Kind == KindObject && len(elems) == packObjectElemsThreshold) &&
+		o.tryPackNums(v.N) {
 		return
 	}
 	if cap(elems) == 0 {
 		// An object without elements may not have a tail of its own.
 		initCap := MinElems
 		if o.Kind == KindObject {
-			initCap = 12
+			initCap = packObjectElemsThreshold
 		}
 		o.setElems(make([]Value, 0, initCap))
 		elems = o.elems
@@ -506,7 +512,7 @@ func (o *Object) appendNum(v float64) {
 	nums := *p
 	n := len(nums)
 	if n == cap(nums) {
-		if n == packedIntThreshold {
+		if o.Kind == KindArray && n == packedIntThreshold {
 			if iv, ok := isInt32Val(v); ok {
 				allInt := true
 				for _, x := range nums {
@@ -544,7 +550,22 @@ func (o *Object) appendNum(v float64) {
 func (o *Object) tryPackNums(v float64) bool {
 	elems := o.elems
 	n := len(elems)
-	if o.Kind != KindArray || o.flags != 0 || o.Pinned&SharedElems != 0 || n != packElemsThreshold {
+	if o.flags != 0 || o.Pinned&SharedElems != 0 {
+		return false
+	}
+	switch o.Kind {
+	case KindArray:
+		if n != packElemsThreshold {
+			return false
+		}
+	case KindObject:
+		if o.Class != ClassObject || (n != packObjectElemsThreshold && n != packElemsThreshold) {
+			return false
+		}
+		if o.shape == nil || o.shape.Realm == nil || !o.shape.Realm.NewObjectElementsPlain(o) {
+			return false
+		}
+	default:
 		return false
 	}
 	for _, e := range elems {

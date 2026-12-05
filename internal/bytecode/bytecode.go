@@ -474,8 +474,11 @@ const (
 	// FlagAccumulate allows an OpAdd with a == b to grow a BigInt owned by a in place.
 	FlagAccumulate InstrFlags = 1 << iota
 
-	// FlagDiscard says that the result register of an OpCall, OpCallUndef, or OpCallCall
-	// with a == b is never read after the call.
+	// FlagDiscard says that the destination register a is never read after the instruction
+	// (or its fused sequence): on OpCall, OpCallUndef, and OpCallCall with a == b, the call
+	// result is unused; on OpPostIncGetIndex and FuseCompound OpPostInc, the pre-increment
+	// value in a is consumed only by the fused indexing operation and need not be written
+	// when the fused fast path runs.
 	FlagDiscard
 
 	// FlagUnrollIncGetIndex allows an OpIncGetIndex with FuseCompound set to run two

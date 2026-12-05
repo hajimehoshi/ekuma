@@ -1098,11 +1098,25 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 				if uint(j) < uint(o.Raw().ElemCount()) {
 					if e := o.Raw().Elem(j); e.O != storage.HoleObject {
-						regs[a] = e
-						if fuse {
-							goto addLoadedIfAdd
+						if !fuse {
+							regs[a] = e
+							continue
 						}
-						continue
+						if n := &code[pc]; n.Op != bytecode.OpAdd && e.O == storage.NumberObject && numconv.InInt64Range(e.N) {
+							if n.A != a {
+								storage.SetNumber(&regs[a], e.N)
+							}
+							iv := int32(int64(e.N))
+							if n.Op == bytecode.OpBitAndK {
+								storage.SetNumber(&regs[n.A], float64(iv&n.C))
+							} else {
+								storage.SetNumber(&regs[n.A], float64(iv>>(uint32(n.C)&31)))
+							}
+							pc++
+							continue
+						}
+						regs[a] = e
+						goto addLoadedIfAdd
 					}
 				}
 				// A unit of a string known to be ASCII, as in asciiUnitAt. An index in its range is an
@@ -1306,16 +1320,26 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								continue
 							}
 							break
-						} else if j == len(nums) && j < cap(nums) && o.Flags() == 0 && !ag.ProtoElemsDirty &&
-							uint(j) <= storage.MaxArrayIndex && uint32(j) == o.Length() && o.Shape() == ag.active.realm.Shapes.Array {
+						} else if j == len(nums) && j < cap(nums) && o.Flags() == 0 && !ag.ProtoElemsDirty && uint(j) <= storage.MaxArrayIndex {
 							if x := regs[rhsReg]; x.O == storage.NumberObject {
-								if validateExec {
-									ag.active.checkAppend(o)
+								switch {
+								case o.Kind == storage.KindArray && uint32(j) == o.Length() && o.Shape() == ag.active.realm.Shapes.Array:
+									if validateExec {
+										ag.active.checkAppend(o)
+									}
+									o.Raw().ExtendNums(j + 1)
+									o.Raw().SetNum(j, x.N)
+									o.Raw().SetLength(uint32(j + 1))
+									continue
+								case o.Kind == storage.KindObject && o.Class == storage.ClassObject &&
+									o.Shape().Proto == ag.active.realm.Intrinsics[storage.IntrinsicObjectPrototype]:
+									if validateExec {
+										ag.active.checkObjectAppend(o)
+									}
+									o.Raw().ExtendNums(j + 1)
+									o.Raw().SetNum(j, x.N)
+									continue
 								}
-								o.Raw().ExtendNums(j + 1)
-								o.Raw().SetNum(j, x.N)
-								o.Raw().SetLength(uint32(j + 1))
-								continue
 							}
 						}
 					} else if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {
@@ -2115,55 +2139,64 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			a, b := i.A, i.B
 			if x := &regs[b]; x.O == storage.NumberObject {
 				k := x.N
-				if a != b {
+				x.N = k + 1
+				if !i.FuseCompound {
+					if a != b {
+						storage.SetNumber(&regs[a], k)
+					}
+					if i.FuseNext {
+						goto loopStep
+					}
+					continue
+				}
+				if i.Flags&bytecode.FlagDiscard == 0 && a != b {
 					storage.SetNumber(&regs[a], k)
 				}
-				x.N = k + 1
-				if i.FuseCompound {
-					if j := int(k); float64(j) == k {
-						n := &code[pc]
-						if bv := regs[n.B]; bv.O == storage.NumberObject && numconv.InInt64Range(bv.N) {
-							v := int32(int64(bv.N)) & n.C
-							if validateExec {
-								ag.checkStep(fp, pc, slices.Clip(regs))
-							}
-							storage.SetNumber(&regs[n.A], float64(v))
-							n2 := &code[pc+1]
-							if ao := regs[n2.A].O; ao != nil {
-								if ao.Pinned&storage.PackedMask != 0 {
-									if ao.Pinned&storage.PackedNums != 0 {
-										if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
-											if validateExec {
-												ag.checkStep(fp, pc+1, slices.Clip(regs))
-											}
-											ao.Raw().SetNum(j, float64(v))
-											pc += 2
-											continue
-										}
-									} else if ints := ao.Raw().Ints(); uint(j) < uint(len(ints)) {
-										if validateExec {
-											ag.checkStep(fp, pc+1, slices.Clip(regs))
-										}
-										ao.Raw().SetInt(j, v)
-										pc += 2
-										continue
-									}
-								} else if uint(j) < uint(ao.Raw().ElemCount()) && ao.Raw().Elem(j).O != storage.HoleObject && !ao.Raw().ElemsShared() {
-									if validateExec {
-										ag.checkStep(fp, pc+1, slices.Clip(regs))
-									}
-									storage.SetNumber(ao.Raw().ElemRef(j), float64(v))
+				j := int(k)
+				if float64(j) != k {
+					if i.Flags&bytecode.FlagDiscard != 0 && a != b {
+						storage.SetNumber(&regs[a], k)
+					}
+					continue
+				}
+				n := &code[pc]
+				if bv := regs[n.B]; bv.O == storage.NumberObject && numconv.InInt64Range(bv.N) {
+					v := int32(int64(bv.N)) & n.C
+					n2 := &code[pc+1]
+					if ao := regs[n2.A].O; ao != nil {
+						if ao.Pinned&storage.PackedMask != 0 {
+							if ao.Pinned&storage.PackedNums != 0 {
+								if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
+									storage.SetNumber(&regs[n.A], float64(v))
+									ao.Raw().SetNum(j, float64(v))
 									pc += 2
 									continue
 								}
+							} else if ints := ao.Raw().Ints(); uint(j) < uint(len(ints)) {
+								storage.SetNumber(&regs[n.A], float64(v))
+								ao.Raw().SetInt(j, v)
+								pc += 2
+								continue
 							}
-							pc++
+						} else if uint(j) < uint(ao.Raw().ElemCount()) && ao.Raw().Elem(j).O != storage.HoleObject && !ao.Raw().ElemsShared() {
+							storage.SetNumber(&regs[n.A], float64(v))
+							storage.SetNumber(ao.Raw().ElemRef(j), float64(v))
+							pc += 2
 							continue
 						}
 					}
+					if prev := &code[pc-1]; prev.Flags&bytecode.FlagDiscard != 0 && prev.A != prev.B {
+						storage.SetNumber(&regs[prev.A], float64(j))
+					}
+					if validateExec {
+						ag.checkStep(fp, pc, slices.Clip(regs))
+					}
+					storage.SetNumber(&regs[n.A], float64(v))
+					pc++
+					continue
 				}
-				if i.FuseNext {
-					goto loopStep
+				if prev := &code[pc-1]; prev.Flags&bytecode.FlagDiscard != 0 && prev.A != prev.B {
+					storage.SetNumber(&regs[prev.A], float64(j))
 				}
 				continue
 			}
@@ -2286,11 +2319,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// Only an integer key can read an element, and a counter that is not one takes the
 			// switch below. The test comes before the stores: a write barrier does not keep
 			// floating-point registers, so no float may be needed after the second store.
-			a, b, fuse3 := i.A, i.B, i.FuseCompound
-			if x := &regs[b]; x.O == storage.NumberObject {
+			if x := &regs[i.B]; x.O == storage.NumberObject {
 				if k, j := x.N, int(x.N); float64(j) == k {
-					if a != b {
-						storage.SetNumber(&regs[a], k)
+					fuse3 := i.FuseCompound
+					if i.Flags&bytecode.FlagDiscard == 0 {
+						storage.SetNumber(&regs[i.A], k)
 					}
 					x.N = k + 1
 					// As in OpIncGetIndex.
@@ -2315,11 +2348,13 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								}
 								storage.SetNumber(&regs[n.A], val)
 								pc++
+								continue
 							}
 						} else if o.Pinned&storage.PackedInts != 0 {
 							if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {
 								storage.SetNumber(&regs[n.A], float64(ints[j]))
 								pc++
+								continue
 							}
 						} else if uint(j) < uint(o.Raw().ElemCount()) {
 							if e := o.Raw().Elem(j); e.O != storage.HoleObject {
@@ -2339,8 +2374,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								}
 								regs[n.A] = e
 								pc++
+								continue
 							}
 						}
+					}
+					if prev := &code[pc-1]; prev.Flags&bytecode.FlagDiscard != 0 {
+						storage.SetNumber(&regs[prev.A], float64(j))
 					}
 					continue
 				}
@@ -3388,16 +3427,26 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								continue
 							}
 							break
-						} else if j == len(nums) && j < cap(nums) && o.Flags() == 0 && !ag.ProtoElemsDirty &&
-							uint(j) <= storage.MaxArrayIndex && uint32(j) == o.Length() && o.Shape() == ag.active.realm.Shapes.Array {
+						} else if j == len(nums) && j < cap(nums) && o.Flags() == 0 && !ag.ProtoElemsDirty && uint(j) <= storage.MaxArrayIndex {
 							if v := regs[rhsReg]; v.O == storage.NumberObject {
-								if validateExec {
-									ag.active.checkAppend(o)
+								switch {
+								case o.Kind == storage.KindArray && uint32(j) == o.Length() && o.Shape() == ag.active.realm.Shapes.Array:
+									if validateExec {
+										ag.active.checkAppend(o)
+									}
+									o.Raw().ExtendNums(j + 1)
+									o.Raw().SetNum(j, v.N)
+									o.Raw().SetLength(uint32(j + 1))
+									continue
+								case o.Kind == storage.KindObject && o.Class == storage.ClassObject &&
+									o.Shape().Proto == ag.active.realm.Intrinsics[storage.IntrinsicObjectPrototype]:
+									if validateExec {
+										ag.active.checkObjectAppend(o)
+									}
+									o.Raw().ExtendNums(j + 1)
+									o.Raw().SetNum(j, v.N)
+									continue
 								}
-								o.Raw().ExtendNums(j + 1)
-								o.Raw().SetNum(j, v.N)
-								o.Raw().SetLength(uint32(j + 1))
-								continue
 							}
 						}
 					} else if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {

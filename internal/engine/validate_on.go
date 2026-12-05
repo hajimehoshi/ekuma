@@ -416,6 +416,13 @@ func canFuse3(first, second, third bytecode.Instr) bool {
 		return second.Op == bytecode.OpGetIndex && second.C == first.A &&
 			third.Op == bytecode.OpAdd && (third.B == second.A) != (third.C == second.A)
 	}
+	if first.Op == bytecode.OpPostInc {
+		return first.A != first.B &&
+			second.Op == bytecode.OpBitAndK && second.A != first.A && second.B != first.A &&
+			(third.Op == bytecode.OpSetIndex || third.Op == bytecode.OpSetIndexStrict) &&
+			third.B == first.A && third.C == second.A &&
+			third.A != first.A && third.A != second.A
+	}
 	if first.Op == bytecode.OpPostIncGetIndex {
 		return second.Op == bytecode.OpGetIndex && second.C == first.A &&
 			(third.Op == bytecode.OpShrK || third.Op == bytecode.OpBitAndK) && third.B == second.A

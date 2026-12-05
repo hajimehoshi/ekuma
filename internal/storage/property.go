@@ -364,7 +364,24 @@ func (d *dataSlot) Value() Value {
 // Otherwise it does nothing and reports false.
 func (dst *Object) TakeDataProperties(from *Object) bool {
 	s := takenShape(dst, from)
-	if s == nil || containsHole(from.elems) {
+	if s == nil {
+		return false
+	}
+	if from.isPacked() {
+		if !from.isPackedNums() {
+			return false
+		}
+		nums := *from.nums()
+		ns := int(s.Count)
+		fromSlots := from.slotsSlice()[:ns]
+		if len(nums) > 0 {
+			dst.packNums(appendPolled(&s.Space.Poller, nil, nums))
+		}
+		dst.shape = s
+		dst.fillSlots(fromSlots)
+		return true
+	}
+	if containsHole(from.elems) {
 		return false
 	}
 	// The keys of the elements come first, in index order, so the elements of dst are those of
@@ -400,6 +417,24 @@ func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
 	s := from.shape
 	if s.Private || s.flatBased || s.Count == 0 || !s.plainData || s.root != r.Shapes.Object {
 		return nil, false
+	}
+	if from.isPacked() {
+		if !from.isPackedNums() {
+			return nil, false
+		}
+		nums := *from.nums()
+		if len(nums) > PollChunk {
+			return nil, false
+		}
+		ns := int(s.Count)
+		o, buf := NewTailObjectWithStorage(ns)
+		o.Kind = KindObject
+		o.Pinned &^= PinnedElems
+		o.shape = s
+		copy(buf[:ns], from.slotsSlice()[:ns])
+		o.InitSlots(buf[:ns])
+		o.packNums(slices.Clone(nums))
+		return o, true
 	}
 	ne := len(from.elems)
 	if ne > PollChunk || containsHole(from.elems) {

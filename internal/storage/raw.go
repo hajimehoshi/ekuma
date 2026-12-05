@@ -235,5 +235,8 @@ func (r Raw) SetFlags(flags uint8) {
 
 // SetLength makes n the length of an array.
 func (r Raw) SetLength(n uint32) {
+	if ValidateExec && r.o.Kind != KindArray {
+		panic("storage: SetLength on a non-array")
+	}
 	r.o.length = n
 }

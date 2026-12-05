@@ -140,7 +140,9 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 		if flags == FlagsData && uint(i) == uint(len(o.elems)) {
 			if val.O == NumberObject {
 				o.appendNum(val.N)
-				o.length = max(o.length, i+1)
+				if o.Kind == KindArray {
+					o.length = max(o.length, i+1)
+				}
 				return true
 			}
 			extra = 1
@@ -159,7 +161,9 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 			o.elems[i] = val
 			return true
 		}
-		if n == packElemsThreshold && uint(i) == uint(n) && n == cap(o.elems) && val.O == NumberObject && o.tryPackNums(val.N) {
+		if uint(i) == uint(n) && n == cap(o.elems) && val.O == NumberObject &&
+			(n == packElemsThreshold || o.Kind == KindObject && n == packObjectElemsThreshold) &&
+			o.tryPackNums(val.N) {
 			return true
 		}
 		if growElems(o.elems, i) {

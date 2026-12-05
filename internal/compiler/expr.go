@@ -1118,6 +1118,10 @@ type memberTarget struct {
 	// keySrc is the register that loadTarget converts into key, or -1 when key holds the key.
 	keySrc int32
 
+	// postIncKeyPC is the PC of an OpPostInc that produced a temporary key dead after the store,
+	// or -1 otherwise.
+	postIncKeyPC int
+
 	// literal is set for a computed key that is a literal array index, which needs no register:
 	// index is that index.
 	literal bool
@@ -1142,9 +1146,10 @@ func (f *fn) target(n *ast.MemberExpr) memberTarget {
 // immediately after its evaluation.
 func (f *fn) targetBefore(n *ast.MemberExpr, next ast.Expr, storeOnly, opaque, readNext bool) memberTarget {
 	t := memberTarget{
-		node:   n,
-		key:    -1,
-		keySrc: -1,
+		node:         n,
+		key:          -1,
+		keySrc:       -1,
+		postIncKeyPC: -1,
 	}
 	if _, ok := n.Object.(*ast.SuperExpr); ok {
 		t.super = true
@@ -1177,7 +1182,13 @@ func (f *fn) targetBefore(n *ast.MemberExpr, next ast.Expr, storeOnly, opaque, r
 		}
 		if storeOnly {
 			// The store reads the key right after next.
+			keyMark := f.top
 			t.key = f.operandBefore(n.Property, next)
+			if t.key >= keyMark && len(f.f.Code) > 0 {
+				if p := &f.f.Code[len(f.f.Code)-1]; p.Op == bytecode.OpPostInc && p.A == t.key && p.B != t.key {
+					t.postIncKeyPC = len(f.f.Code) - 1
+				}
+			}
 			return t
 		}
 		t.key = f.newReg()
@@ -1282,7 +1293,14 @@ func (f *fn) storeTarget(t memberTarget, src int32) {
 		if f.strict() {
 			op = bytecode.OpSetIndexStrict
 		}
-		f.emit(op, t.obj, t.key, src)
+		setPC := f.emit(op, t.obj, t.key, src)
+		if t.postIncKeyPC >= 0 && t.postIncKeyPC+2 == setPC {
+			if second := f.f.Code[t.postIncKeyPC+1]; second.Op == bytecode.OpBitAndK &&
+				second.A != t.key && second.B != t.key &&
+				src == second.A && t.obj != t.key && t.obj != second.A {
+				f.f.Code[t.postIncKeyPC].Flags |= bytecode.FlagDiscard
+			}
+		}
 	}
 }
 
@@ -1347,9 +1365,10 @@ func (f *fn) member(n *ast.MemberExpr, dst int32) {
 		f.emitGetProp(dst, obj, f.site(s.Value))
 		return
 	}
+	keyMark := f.top
 	key := f.immediateOperand(n.Property)
 	f.setPos(n.Property.Start())
-	f.emitGetIndex(dst, obj, key)
+	f.emitGetIndex(dst, obj, key, key >= keyMark)
 }
 
 // holdsForwardedArgs reports whether the variable name, where the code being compiled refers
@@ -1576,9 +1595,10 @@ func (f *fn) methodReference(c *ast.MemberExpr, base int32) {
 			return
 		}
 	}
+	keyMark := f.top
 	key := f.immediateOperand(c.Property)
 	f.setPos(c.Property.Start())
-	f.emitGetIndex(base, base+1, key)
+	f.emitGetIndex(base, base+1, key, key >= keyMark)
 }
 
 // call compiles the call n and leaves its result in dst, or drops it when dst is -1.

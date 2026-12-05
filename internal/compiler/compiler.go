@@ -908,7 +908,8 @@ func (f *fn) emitGetProp(dst, obj, site int32) {
 }
 
 // emitGetIndex emits OpGetIndex dst, obj, key.
-func (f *fn) emitGetIndex(dst, obj, key int32) {
+// discardKey reports whether key is a temporary register dead after the OpGetIndex.
+func (f *fn) emitGetIndex(dst, obj, key int32, discardKey bool) {
 	// An increment right before it that writes key becomes one that may run both, as in
 	// a[++i] and a[i++]. A jump to the new instruction still runs it on its own.
 	if n := len(f.f.Code); n > 0 {
@@ -917,6 +918,9 @@ func (f *fn) emitGetIndex(dst, obj, key int32) {
 			p.Op = bytecode.OpIncGetIndex
 		case p.Op == bytecode.OpPostInc && p.A == key && p.B != key:
 			p.Op = bytecode.OpPostIncGetIndex
+			if discardKey {
+				p.Flags |= bytecode.FlagDiscard
+			}
 		}
 	}
 	f.emit(bytecode.OpGetIndex, dst, obj, key)

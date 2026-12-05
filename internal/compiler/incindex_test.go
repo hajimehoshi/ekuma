@@ -69,3 +69,66 @@ func TestIncGetIndex(t *testing.T) {
 		})
 	}
 }
+
+func TestPostIncFlagDiscard(t *testing.T) {
+	testCases := []struct {
+		name        string
+		src         string
+		wantOp      bytecode.Opcode
+		wantDiscard bool
+	}{
+		{
+			name:        "read index temp",
+			src:         `function f(a, i) { return a[i++]; }`,
+			wantOp:      bytecode.OpPostIncGetIndex,
+			wantDiscard: true,
+		},
+		{
+			name:        "read index shift temp",
+			src:         `function f(a, i) { return a[i++] >> 14; }`,
+			wantOp:      bytecode.OpPostIncGetIndex,
+			wantDiscard: true,
+		},
+		{
+			name:        "method callee temp",
+			src:         `function f(a, i) { return a[i++](); }`,
+			wantOp:      bytecode.OpPostIncGetIndex,
+			wantDiscard: true,
+		},
+		{
+			name:        "read index assigned to local",
+			src:         `function f(a, i) { let x; const v = a[x = i++]; return v + x; }`,
+			wantOp:      bytecode.OpPostInc,
+			wantDiscard: false,
+		},
+		{
+			name:        "compound set index temp",
+			src:         `function f(w, j, l) { w[j++] = l & 0xfffffff; return j; }`,
+			wantOp:      bytecode.OpPostInc,
+			wantDiscard: true,
+		},
+		{
+			name:        "compound set index assigned to local",
+			src:         `function f(w, j, l) { let x; w[x = j++] = l & 0xfffffff; return x + j; }`,
+			wantOp:      bytecode.OpPostInc,
+			wantDiscard: false,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := compileF(t, tc.src)
+			found := false
+			for _, in := range f.Code {
+				if in.Op == tc.wantOp {
+					found = true
+					if in.Discard() != tc.wantDiscard {
+						t.Errorf("%s Discard() = %t, want %t", in.Op, in.Discard(), tc.wantDiscard)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("did not emit %s", tc.wantOp)
+			}
+		})
+	}
+}

@@ -938,4 +938,52 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 			t.Fatalf("seq[1] writes receiver: got %v, want ErrSequence", err)
 		}
 	})
+
+	t.Run("FlagDiscardPostInc", func(t *testing.T) {
+		validPostIncGet := &bytecode.Func{
+			Name:    "postIncGet",
+			File:    "test.js",
+			NumRegs: 4,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpPostIncGetIndex, Flags: bytecode.FlagDiscard, A: 2, B: 1},
+				{Op: bytecode.OpGetIndex, A: 3, B: 0, C: 2},
+				{Op: bytecode.OpReturn, A: 3},
+			},
+		}
+		if err := validPostIncGet.Validate(); err != nil {
+			t.Fatalf("valid OpPostIncGetIndex with FlagDiscard: %v", err)
+		}
+
+		validCompound := &bytecode.Func{
+			Name:    "postIncCompound",
+			File:    "test.js",
+			NumRegs: 5,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpPostInc, Flags: bytecode.FlagDiscard, A: 2, B: 1},
+				{Op: bytecode.OpBitAndK, A: 3, B: 4, C: 0xff},
+				{Op: bytecode.OpSetIndex, A: 0, B: 2, C: 3},
+				{Op: bytecode.OpReturn, A: 3},
+			},
+		}
+		validCompound.MarkFusions()
+		if !validCompound.Code[0].FuseCompound {
+			t.Fatal("MarkFusions did not set FuseCompound on OpPostInc")
+		}
+		if err := validCompound.Validate(); err != nil {
+			t.Fatalf("valid compound OpPostInc with FlagDiscard: %v", err)
+		}
+
+		invalidNonCompound := &bytecode.Func{
+			Name:    "postIncNonCompound",
+			File:    "test.js",
+			NumRegs: 3,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpPostInc, Flags: bytecode.FlagDiscard, A: 2, B: 1},
+				{Op: bytecode.OpReturn, A: 2},
+			},
+		}
+		if err := invalidNonCompound.Validate(); !errors.Is(err, bytecode.ErrValue) {
+			t.Fatalf("non-compound OpPostInc with FlagDiscard: got %v, want ErrValue", err)
+		}
+	})
 }

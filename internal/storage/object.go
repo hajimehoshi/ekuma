@@ -69,8 +69,8 @@ const (
 // elements.
 const SharedElems = PinnedGlobalSlots << 1
 
-// PackedNums is the bit of [Object.Pinned] that marks arrays whose elements are stored as
-// float64 values in the slice header of [objectTail.elems].
+// PackedNums is the bit of [Object.Pinned] that marks arrays and plain objects whose elements are
+// stored as float64 values in the slice header of [objectTail.elems].
 const PackedNums = SharedElems << 1
 
 // PackedInts is the bit of [Object.Pinned] that marks arrays whose elements are stored as
