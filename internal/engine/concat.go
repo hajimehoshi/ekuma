@@ -237,7 +237,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 				copy(buf[written:], b[:nbytes])
 				written += nbytes
 			} else {
-				if o.Flags()&(storage.ObjASCIIKnown|storage.ObjASCII) != storage.ObjASCIIKnown|storage.ObjASCII {
+				if !o.IsASCII() {
 					fast = false
 					break
 				}

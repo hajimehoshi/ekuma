@@ -93,7 +93,9 @@ func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, c
 		case bytecode.ConstNumber:
 			p.Consts[i] = storage.Number(c.Num)
 		case bytecode.ConstString:
-			p.Consts[i] = storage.ObjectValue(cx.Intern(c.Str))
+			o := cx.Intern(c.Str)
+			o.IsASCII()
+			p.Consts[i] = storage.ObjectValue(o)
 		case bytecode.ConstBigInt:
 			// A script may be linked when no JavaScript runs, which an interruption
 			// cannot stop.
