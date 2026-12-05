@@ -916,7 +916,7 @@ func (o *Object) clipElems() {
 	if o.isPackedInts() {
 		ip := o.ints()
 		*ip = slices.Clip(*ip)
-	} else if o.isPackedNums() {
+	} else if o.isPackedNums() && o.Pinned&SharedTail == 0 {
 		np := o.nums()
 		*np = slices.Clip(*np)
 	} else if old != 0 && o.Pinned&SharedTail == 0 {

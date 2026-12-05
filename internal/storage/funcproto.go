@@ -614,7 +614,7 @@ func (p *FuncProto) prepareLeaf() {
 		g, inst, extra, ret := p.Code[0], p.Code[1], p.Code[2], p.Code[3]
 		if (g.Op == bytecode.OpGetGlobal || g.Op == bytecode.OpGetGlobalStrict) &&
 			inst.Op == bytecode.OpInstanceof && !inst.FuseCompound &&
-			uint(inst.B) < uint(p.Nparams) && inst.C == g.A &&
+			uint(inst.B) < uint(p.Nparams) && g.A != inst.B && inst.C == g.A &&
 			extra.Op == bytecode.OpExtra &&
 			ret.Op == bytecode.OpReturn && ret.A == inst.A {
 			p.LeafKind = LeafParamInstanceof
