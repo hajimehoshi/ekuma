@@ -150,7 +150,7 @@ var timeChartTemplate = template.Must(template.New("time chart").Parse(`<svg xml
     <g transform="translate(0 {{.Y}})"{{if .Baseline}} font-weight="700"{{end}}>
       <text x="24" y="0" dy="0.35em">{{.Name}}</text>
       {{- if .Ratio}}
-      <g fill="{{if .Baseline}}#1769ad{{else}}#72869f{{end}}">
+      <g fill="{{if .Baseline}}#1677ff{{else}}#72869f{{end}}">
         <rect x="{{$.PlotStartX}}" y="-6" width="{{printf "%.2f" .Width}}" height="12" />
         {{- if .Overflow}}
         <path d="M0 -9 L9 0 L0 9 Z" transform="translate({{$.PlotEndX}} 0)" />
