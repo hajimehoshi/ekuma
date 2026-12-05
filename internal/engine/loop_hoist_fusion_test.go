@@ -125,12 +125,56 @@ func TestUpvalHoistingRuntimeEdgeCases(t *testing.T) {
 			results.push(s1, i, s2, j); // 4, 4, 5, 5
 		})();
 
+		// 9. Mutable upvalue mutated via valueOf() in call-free/member-free loop.
+		(function() {
+			var n = 5;
+			var box = { valueOf() { n = 2; return 10; } };
+			function inner() {
+				var sum = 0;
+				for (var i = 0; i < n; i++) {
+					sum += box;
+				}
+				return sum;
+			}
+			results.push(inner()); // 20
+		})();
+
+		// 10. Mutable upvalue mutated via destructuring getter in call-free/member-free loop.
+		(function() {
+			var n = 5;
+			var obj = { get a() { n = 2; return 3; } };
+			function inner() {
+				var sum = 0;
+				for (var i = 0; i < n; i++) {
+					let { a } = obj;
+					sum += a;
+				}
+				return sum;
+			}
+			results.push(inner()); // 6
+		})();
+
+		// 11. Mutable upvalue mutated via [Symbol.hasInstance] in call-free/member-free loop.
+		(function() {
+			var n = 5;
+			var C = { [Symbol.hasInstance]() { n = 2; return true; } };
+			var x = {};
+			function inner() {
+				var count = 0;
+				for (var i = 0; i < n; i++) {
+					if (x instanceof C) count++;
+				}
+				return count;
+			}
+			results.push(inner()); // 2
+		})();
+
 		results.join(",");
 	`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "3,20,2,30,0,true,14,3,56,4,4,5,5"
+	want := "3,20,2,30,0,true,14,3,56,4,4,5,5,20,6,2"
 	if got := string(cx.ToString(v)); got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}

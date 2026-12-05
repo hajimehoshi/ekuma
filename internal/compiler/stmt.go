@@ -734,7 +734,6 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 	var candidates []string
 	seen := map[string]bool{}
 	writes := map[string]bool{}
-	hasCallOrMember := false
 	hasDynamic := false
 
 	visit := func(m ast.Node) bool {
@@ -750,20 +749,9 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 			hasDynamic = true
 			return false
 		case *ast.CallExpr:
-			hasCallOrMember = true
 			if id, ok := m.Callee.(*ast.Identifier); ok && id.Name == "eval" {
 				hasDynamic = true
 				return false
-			}
-		case *ast.NewExpr, *ast.TaggedTemplate, *ast.ImportCall, *ast.YieldExpr, *ast.AwaitExpr,
-			*ast.SpreadElement, *ast.ForInStmt, *ast.ForOfStmt, *ast.TemplateLit, *ast.Class, *ast.MemberExpr:
-			hasCallOrMember = true
-		case *ast.ObjectLit:
-			for i := range m.Properties {
-				if m.Properties[i].Computed {
-					hasCallOrMember = true
-					break
-				}
 			}
 		case *ast.Identifier:
 			if !seen[m.Name] {
@@ -802,7 +790,7 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 		if r.kind != refUpval {
 			continue
 		}
-		if !f.f.Upvals[r.index].ByValue && hasCallOrMember {
+		if !f.f.Upvals[r.index].ByValue {
 			continue
 		}
 		if r.needsCheck() && (!testAtEntry || test == nil || !f.evalsUnconditionally(test, name)) {

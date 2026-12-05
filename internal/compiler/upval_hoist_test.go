@@ -47,9 +47,9 @@ func TestUpvalLoopHoist(t *testing.T) {
 			wantGets: 3, // n, arr, fn each loaded once before the loop
 		},
 		{
-			name:     "mutable upvalue hoisted in call-free member-free loop",
+			name:     "mutable upvalue not hoisted in call-free member-free loop",
 			src:      `function outer() { var n = 10; function setN(v) { n = v; } function inner() { let s = 0; for (let i = 0; i < n; i++) { s += i + n; } return s; } return [setN, inner]; }`,
-			wantGets: 1, // n loaded once before the loop
+			wantGets: 3, // n loaded in entry test, body, and back-edge test
 		},
 		{
 			name:     "mutable upvalue not hoisted when written in loop",
@@ -72,8 +72,8 @@ func TestUpvalLoopHoist(t *testing.T) {
 			wantGets: 2, // n not hoisted because loop contains eval
 		},
 		{
-			name:     "TDZ upvalue in test hoisted via OpGetUpvalChecked",
-			src:      `function outer() { function inner() { for (let i = 0; i < n; i++) {} } let n = 5; return inner; }`,
+			name:     "ByValue let upvalue in test hoisted via OpGetUpvalChecked",
+			src:      `function outer() { let n = 5; return function inner() { for (let i = 0; i < n; i++) {} }; }`,
 			wantGets: 0, // OpGetUpvalChecked, not OpGetUpval
 		},
 	}
@@ -93,22 +93,29 @@ func TestUpvalLoopHoist(t *testing.T) {
 }
 
 func TestTDZUpvalHoistCheck(t *testing.T) {
-	// n is only in body, so OpGetUpvalChecked must NOT be hoisted before loopStart.
-	f1 := compileScriptForTest(t, `function outer() { function inner(m) { let s = 0; for (let i = 0; i < m; i++) { s += n; } return s; } let n = 5; return inner; }`)
+	// Body-only ByValue let upval: OpGetUpvalChecked must NOT be hoisted before loopStart.
+	f1 := compileScriptForTest(t, `function outer() { let n = 5; return function inner(m) { let s = 0; for (let i = 0; i < m; i++) { s += n; } return s; }; }`)
 	inner1 := findFunc(f1, "inner")
 	if got := countOp(inner1.Code, bytecode.OpGetUpvalChecked); got != 1 {
-		t.Errorf("body-only TDZ upval: OpGetUpvalChecked count = %d, want 1 (inside loop)", got)
+		t.Errorf("body-only ByValue let upval: OpGetUpvalChecked count = %d, want 1 (inside loop)", got)
 	}
 	// Verify OpGetUpvalChecked is inside the loop (after loop entry jump/test), not at pc 0..1.
 	if len(inner1.Code) > 1 && inner1.Code[1].Op == bytecode.OpGetUpvalChecked {
-		t.Errorf("body-only TDZ upval should not be hoisted before loopStart")
+		t.Errorf("body-only ByValue let upval should not be hoisted before loopStart")
 	}
 
-	// n is unconditionally evaluated in test, so OpGetUpvalChecked IS hoisted once before loopStart.
-	f2 := compileScriptForTest(t, `function outer() { function inner() { for (let i = 0; i < n; i++) {} } let n = 5; return inner; }`)
+	// ByValue let upval unconditionally evaluated in test: OpGetUpvalChecked IS hoisted once before loopStart.
+	f2 := compileScriptForTest(t, `function outer() { let n = 5; return function inner() { for (let i = 0; i < n; i++) {} }; }`)
 	inner2 := findFunc(f2, "inner")
 	if got := countOp(inner2.Code, bytecode.OpGetUpvalChecked); got != 1 {
-		t.Errorf("test-evaluated TDZ upval: OpGetUpvalChecked count = %d, want 1 (hoisted)", got)
+		t.Errorf("test-evaluated ByValue let upval: OpGetUpvalChecked count = %d, want 1 (hoisted)", got)
+	}
+
+	// Non-ByValue TDZ upval (hoisted function declaration before let): must NOT be hoisted even when in test.
+	f3 := compileScriptForTest(t, `function outer() { function inner() { for (let i = 0; i < n; i++) {} } let n = 5; return inner; }`)
+	inner3 := findFunc(f3, "inner")
+	if got := countOp(inner3.Code, bytecode.OpGetUpvalChecked); got != 2 {
+		t.Errorf("non-ByValue TDZ upval: OpGetUpvalChecked count = %d, want 2 (unhoisted)", got)
 	}
 }
 
