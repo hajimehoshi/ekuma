@@ -89,20 +89,20 @@ sums.
 ```
                      V8 benchmark    QuickJS
                      suite v7        microbench      Version
-Ekuma                 1.00            1.00           v0.4.0-alpha.0.20261204155528-b1a2820c68ab
-goja                 10.7            11.6            v0.0.0-20261203221755-2444fb574d84
-Sobek                10.8            11.9            v0.0.0-20261125131616-0e687e3d4abf
-moejs                 1.37            2.39           v0.1.1
-Paserati              6.51            9.40  (72/74)  v0.10.1
-otto                 49.8    (9/10)    n/a           v0.5.1
-go-quickjs            1.00            1.19           v0.46.0
-go-quickjs JIT        0.345           0.651          v0.46.0
-modernc.org/quickjs   7.19            7.50           v0.27.0
-BeastJS               1.21            1.40           v0.35.0
-QJS                   9.93   (6/10)  11.8   (69/74)  v0.0.6
-QuickJS (C)           2.17            1.97           v0.0.0-20260604125329-3d5e064e9dd6
-v8go --jitless        1.19            1.33           v0.44.0
-v8go                  0.0591          0.254          v0.44.0
+Ekuma                 1.00            1.00           v0.4.0-alpha.0.20261205115421-e46756f09152
+goja                 10.6            11.4            v0.0.0-20261203221755-2444fb574d84
+Sobek                10.5            11.6            v0.0.0-20261125131616-0e687e3d4abf
+moejs                 1.34            2.37           v0.1.1
+Paserati              6.53            9.21  (72/74)  v0.10.1
+otto                 50.7    (9/10)    n/a           v0.5.1
+go-quickjs            1.01            1.17           v0.46.0
+go-quickjs JIT        0.342           0.666          v0.46.0
+modernc.org/quickjs   7.15            7.56           v0.27.0
+BeastJS               1.22            1.37           v0.35.0
+QJS                  10.1    (6/10)  12.1   (69/74)  v0.0.6
+QuickJS (C)           2.19            2.02           v0.0.0-20260604125329-3d5e064e9dd6
+v8go --jitless        1.23            1.37           v0.44.0
+v8go                  0.0604          0.235          v0.44.0
 ```
 
 Measured on 2026-12-05: Apple M3 Pro, macOS 27.2, go1.27.4.
