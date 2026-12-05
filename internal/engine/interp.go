@@ -5842,12 +5842,26 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					continue
 				}
 				e := o.Raw().Elem(int(j)).O
-				if e == nil || e.Shape() != ag.active.realm.Shapes.Array || e.Length() < 2 || e.Raw().ElemCount() < 2 || e.Raw().Elem(0).IsHole() || e.Raw().Elem(1).IsHole() || !ag.PairDestructuringPlain(ag.active.realmPart) {
+				if e == nil || e.Shape() != ag.active.realm.Shapes.Array || e.Length() < 2 || !ag.PairDestructuringPlain(ag.active.realmPart) {
+					continue
+				}
+				raw := e.Raw()
+				var v0, v1 storage.Value
+				if raw.ElemCount() >= 2 {
+					v0, v1 = raw.Elem(0), raw.Elem(1)
+					if v0.IsHole() || v1.IsHole() {
+						continue
+					}
+				} else if nums := raw.Nums(); len(nums) >= 2 {
+					v0, v1 = storage.Number(nums[0]), storage.Number(nums[1])
+				} else if ints := raw.Ints(); len(ints) >= 2 {
+					v0, v1 = storage.Number(float64(ints[0])), storage.Number(float64(ints[1]))
+				} else {
 					continue
 				}
 				regs[i.B].N = it.N + 1
-				regs[i.A] = e.Raw().Elem(0)
-				regs[b] = e.Raw().Elem(1)
+				regs[i.A] = v0
+				regs[b] = v1
 				pc = int(i.C)
 				continue
 			}

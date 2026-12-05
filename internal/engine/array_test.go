@@ -1024,3 +1024,110 @@ func TestAppendNumericValuesPreservesPackedInts(t *testing.T) {
 	}
 }
 
+func TestIterNextPairPackedNumericArrays(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "iter-next-pair-packed", `
+		// Literal numeric pairs (NewArrayOfConstants -> PackedNums).
+		let litSum = 0;
+		for (const [a, b] of [[1, 2], [3, 4], [5.5, 6.5]]) {
+			litSum += a * 10 + b;
+		}
+
+		// Explicitly PackedInts and PackedNums pair elements.
+		const intPair = [];
+		for (let i = 0; i < 200; i++) intPair.push(i + 10);
+		const numPair = [];
+		for (let i = 0; i < 20; i++) numPair.push(i + 0.5);
+		const negZeroPair = [];
+		for (let i = 0; i < 20; i++) negZeroPair.push(i === 0 ? -0 : i);
+
+		const pairs = [intPair, numPair, negZeroPair, [7, 8], ["k", "v"], [99]];
+		const out = [];
+		for (const [a, b] of pairs) {
+			out.push([a, b]);
+		}
+
+		({
+			intPair,
+			numPair,
+			litSum,
+			out0a: out[0][0], out0b: out[0][1],
+			out1a: out[1][0], out1b: out[1][1],
+			out2NegZero: Object.is(out[2][0], -0), out2b: out[2][1],
+			out3a: out[3][0], out3b: out[3][1],
+			out4a: out[4][0], out4b: out[4][1],
+			out5a: out[5][0], out5bUndef: out[5][1] === undefined,
+		});
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(name wtf8.String) storage.Value {
+		return cx.Get(v.Object(), storage.NamedKey(cx.Intern(name)))
+	}
+	if !get("intPair").Object().Raw().IsPackedInts() {
+		t.Fatal("intPair is not PackedInts")
+	}
+	if !get("numPair").Object().Raw().IsPackedNums() {
+		t.Fatal("numPair is not PackedNums")
+	}
+	if got := get("litSum").N; got != 107.5 {
+		t.Errorf("litSum = %v, want 107.5", got)
+	}
+	if get("out0a").N != 10 || get("out0b").N != 11 {
+		t.Errorf("intPair destructuring = (%v, %v), want (10, 11)", get("out0a").N, get("out0b").N)
+	}
+	if get("out1a").N != 0.5 || get("out1b").N != 1.5 {
+		t.Errorf("numPair destructuring = (%v, %v), want (0.5, 1.5)", get("out1a").N, get("out1b").N)
+	}
+	if !storage.ToBoolean(get("out2NegZero")) || get("out2b").N != 1 {
+		t.Errorf("negZeroPair destructuring = (isNegZero=%v, %v), want (true, 1)", storage.ToBoolean(get("out2NegZero")), get("out2b").N)
+	}
+	if get("out3a").N != 7 || get("out3b").N != 8 {
+		t.Errorf("literal pair destructuring = (%v, %v), want (7, 8)", get("out3a").N, get("out3b").N)
+	}
+	if get("out4a").Str() != "k" || get("out4b").Str() != "v" {
+		t.Errorf("boxed pair destructuring = (%q, %q), want (k, v)", get("out4a").Str(), get("out4b").Str())
+	}
+	if get("out5a").N != 99 || !storage.ToBoolean(get("out5bUndef")) {
+		t.Errorf("short pair destructuring = (%v, undef=%v), want (99, true)", get("out5a").N, storage.ToBoolean(get("out5bUndef")))
+	}
+
+	// Modified Array.prototype[Symbol.iterator] must bypass the fast path.
+	cx2 := newTestContext(t)
+	v2, err := runScript(cx2, "iter-next-pair-modified-proto", `
+		const origIter = Array.prototype[Symbol.iterator];
+		let customCalls = 0;
+		const pairs = [[1, 2], [3, 4]];
+		Array.prototype[Symbol.iterator] = function () {
+			customCalls++;
+			if (this === pairs) {
+				return origIter.call(this);
+			}
+			let idx = 0;
+			const self = this;
+			return {
+				next() {
+					if (idx < self.length) {
+						return { value: self[idx++] * 100, done: false };
+					}
+					return { value: undefined, done: true };
+				}
+			};
+		};
+		let sum = 0;
+		for (const [a, b] of pairs) {
+			sum += a + b;
+		}
+		({ sum, customCalls });
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cx2.Get(v2.Object(), storage.NamedKey(cx2.Intern("sum"))).N; got != 1000 {
+		t.Errorf("modified Array.prototype sum = %v, want 1000", got)
+	}
+	if got := cx2.Get(v2.Object(), storage.NamedKey(cx2.Intern("customCalls"))).N; got != 3 {
+		t.Errorf("modified Array.prototype customCalls = %v, want 3", got)
+	}
+}
