@@ -301,9 +301,9 @@ func Element(o *Object, i int64) (Value, bool) {
 	return Value{}, false
 }
 
-// SetElement stores v as the own property of o with the integer index i when
-// Element returns that property, o is not a typed array and its elements are not shared
-// (see [SharedElems]), and reports whether it did.
+// SetElement stores v as the own property of o with the integer index i when Element returns
+// that property and o is not a typed array, and reports whether it did. It does not store into
+// boxed elements that are shared (see [SharedElems]); shared packed elements are copied first.
 func (o *Object) SetElement(i int64, v Value) bool {
 	if o.isPacked() {
 		if uint64(i) < uint64(len(o.elems)) {
