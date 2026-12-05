@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
-//go:generate go run gen_powtables.go
-//go:generate go run gen_powtest.go
+//go:generate go run genpowtable.go
+//go:generate go run genpowtest.go
 
 // Package xmath implements floating-point functions more accurate than those of package
 // math.
@@ -13,7 +13,7 @@ import (
 	"math/bits"
 )
 
-// The table layout. gen_powtables.go holds the same values.
+// The table layout. genpowtable.go holds the same values.
 const (
 	logScale = 256
 	logFirst = 181

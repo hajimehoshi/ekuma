@@ -32,7 +32,7 @@ import (
 //go:embed interp.go
 var interpSource string
 
-//go:embed quiet_exec.go
+//go:embed quietexec.go
 var quietExecSource string
 
 // fastPathCalls are the calls that the fast paths of the interpreter loop may make: builtins and
@@ -533,7 +533,7 @@ func TestNoUnallowlistedNegatedValidateExec(t *testing.T) {
 		src  string
 	}{
 		{name: "interp.go", src: interpSource},
-		{name: "quiet_exec.go", src: quietExecSource},
+		{name: "quietexec.go", src: quietExecSource},
 	}
 
 	for _, sf := range sources {

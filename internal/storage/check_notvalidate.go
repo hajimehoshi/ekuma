@@ -5,7 +5,7 @@
 
 package storage
 
-// ValidateExec says whether the interpreter checks the code that it runs, as validate_on.go
+// ValidateExec says whether the interpreter checks the code that it runs, as check_validate.go
 // describes.
 const ValidateExec = false
 

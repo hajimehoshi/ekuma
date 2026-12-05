@@ -12,7 +12,7 @@ import (
 // ValidateExec enables the interpreter's frame and bytecode checks. The registers must belong
 // to the running frame. Each instruction must write only the registers in [bytecode.Opcode.Operands]
 // and continue where [bytecode.Opcode.Flow] or a jump target allows. A cache that answers for a
-// property lookup must answer as the lookup does (see validate_cache_on.go). Every request for room
+// property lookup must answer as the lookup does (see cachecheck_validate.go). Every request for room
 // on the stack moves the stack, so that registers that are not reloaded after one are stale.
 const ValidateExec = true
 

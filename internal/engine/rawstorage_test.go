@@ -46,7 +46,7 @@ var storageFiles = map[string]string{
 
 // validationFiles are the files that check raw storage in the ekumavalidate build. They are not
 // subject to the list.
-var validationFiles = []string{"validate_on.go", "validate_cache_on.go"}
+var validationFiles = []string{"check_validate.go", "cachecheck_validate.go"}
 
 // rawFields are the raw fields of the other structs, with the reasons.
 var rawFields = map[string]string{

@@ -13,7 +13,7 @@ import (
 // function.
 const pollRunes = 1 << 14
 
-//go:generate go run gen_case.go
+//go:generate go run gencase.go
 
 // A caseRange maps every stride-th rune from lo through hi.
 type caseRange struct {

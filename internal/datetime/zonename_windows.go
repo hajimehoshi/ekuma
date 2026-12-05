@@ -9,7 +9,7 @@ import (
 	"syscall"
 )
 
-//go:generate go run gen_windowszones.go
+//go:generate go run genwindowszone.go
 
 func init() {
 	// The time package reads the time zone of Windows once, so time.Local keeps it while a

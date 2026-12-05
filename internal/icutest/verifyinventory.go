@@ -195,7 +195,7 @@ func checkTree(repo, version, pinFile string, rows []map[string]string) error {
 func main() {
 	log.SetFlags(0)
 	if len(os.Args) != 3 {
-		log.Fatal("usage: go run verify_inventory.go ICU_REPO ICU_CLDR_REPO")
+		log.Fatal("usage: go run verifyinventory.go ICU_REPO ICU_CLDR_REPO")
 	}
 	rows := readTSV("upstream-paths.tsv")
 	if err := checkSubtests(rows); err != nil {

@@ -107,7 +107,7 @@ exponents, compact notation, currency spacing, accounting, and unit labels.
 UTF-16 field spans split grouped integers and leave gaps as literals. The
 adapter maps ICU skeletons to NumberFormat options for half-even rounding,
 unit width, and accounting, and passes exact decimals as strings. ICU’s
-simple-formatter table supplies Swiss German integer and grouping spans. [Skeleton mappings](number_permutations.go) · [Supplementary ICU 79.1 field positions](testdata/number-fields.txt)
+simple-formatter table supplies Swiss German integer and grouping spans. [Skeleton mappings](numberpermutation.go) · [Supplementary ICU 79.1 field positions](testdata/number-fields.txt)
 
 ## Number range fixtures
 
