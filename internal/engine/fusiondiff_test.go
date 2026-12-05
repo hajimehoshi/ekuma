@@ -573,6 +573,44 @@ func TestFusionDifferential(t *testing.T) {
 				return out;
 			})()`,
 		},
+		{
+			name: "OpMulSub_Numbers_And_BigInts",
+			src: `(function() {
+				function mulSub(a, b, c) {
+					return c - a * b;
+				}
+				const out = [];
+				// Numbers: ints, floats, negative zero, NaN, Infinity.
+				out.push(
+					mulSub(3, 4, 20),
+					mulSub(1.5, 2.5, 10.25),
+					mulSub(-3, 7, 5),
+					mulSub(0, -1, 0),
+					mulSub(NaN, 2, 10),
+					mulSub(Infinity, 2, 10),
+					mulSub(2, 3, Infinity),
+				);
+				// BigInts: small (int64) and large (>64-bit).
+				out.push(
+					String(mulSub(3n, 4n, 20n)),
+					String(mulSub(-5n, 7n, 2n)),
+					String(mulSub(1n << 70n, 3n, 1n << 72n)),
+					String(mulSub(100000000000000000000n, 200000000000000000000n, 5n)),
+				);
+				// Mixed number/BigInt throws TypeError.
+				try {
+					mulSub(2n, 3n, 10);
+				} catch (e) {
+					out.push(e.name);
+				}
+				try {
+					mulSub(2, 3, 10n);
+				} catch (e) {
+					out.push(e.name);
+				}
+				return out;
+			})()`,
+		},
 	}
 
 	for _, tc := range cases {
@@ -591,13 +629,14 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 		function chain(o) { return o.a.b; }
 		function propAdd(o, x) { o.x += x; return o.x; }
 		function mulAdd(a, b, c) { return a * b + c; }
+		function mulSub(a, b, c) { return c - a * b; }
 		function clone(a) { return { ...a }; }
 		function leaf(a, b) { return a + b; }
 		function retProp() { return this.x; }
 		function Simple(x, y) { this.x = x; this.y = y; }
 		function Fwd() { this.init.apply(this, arguments); }
 		Fwd.prototype.init = function(x) { this.x = x; };
-		({ unroll, post, chain, propAdd, mulAdd, clone, leaf, retProp, Simple, Fwd });
+		({ unroll, post, chain, propAdd, mulAdd, mulSub, clone, leaf, retProp, Simple, Fwd });
 	`
 	u, err := engine.ParseUnboundScript("strip.js", src)
 	if err != nil {
@@ -622,7 +661,7 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 	// Verify the reference functions have no fusion flags, fused opcodes, or FuncProto shortcuts.
 	cxRef.Run(func() {
 		o := vRef.Object()
-		for _, name := range []string{"unroll", "post", "chain", "propAdd", "mulAdd", "clone", "leaf", "retProp", "Simple", "Fwd"} {
+		for _, name := range []string{"unroll", "post", "chain", "propAdd", "mulAdd", "mulSub", "clone", "leaf", "retProp", "Simple", "Fwd"} {
 			fv := cxRef.Get(o, storage.NamedKey(cxRef.Intern(wtf8.String(name))))
 			fp := fv.Object().Fn.Code
 			if err := fp.Func.Validate(); err != nil {
@@ -633,13 +672,24 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 					t.Errorf("%s[%d]: fusion flag remained set: %+v", name, pc, in)
 				}
 				switch in.Op {
-				case bytecode.OpGetPropChain, bytecode.OpGetPropAdd, bytecode.OpIncGetIndex, bytecode.OpPostIncGetIndex, bytecode.OpMulAdd:
+				case bytecode.OpGetPropChain, bytecode.OpGetPropAdd, bytecode.OpIncGetIndex, bytecode.OpPostIncGetIndex, bytecode.OpMulAdd, bytecode.OpMulSub:
 					t.Errorf("%s[%d]: fused opcode %v was not demoted", name, pc, in.Op)
 				}
 			}
 			if fp.LeafKind != storage.LeafNone || fp.ReturnedProperty != nil || fp.SimpleCtor != nil || fp.ForwardCtor != nil || fp.SimpleNewWrapper != nil {
 				t.Errorf("%s: shortcuts remained enabled: LeafKind=%v ReturnedProperty=%v SimpleCtor=%v ForwardCtor=%v SimpleNewWrapper=%v",
 					name, fp.LeafKind, fp.ReturnedProperty != nil, fp.SimpleCtor != nil, fp.ForwardCtor != nil, fp.SimpleNewWrapper != nil)
+			}
+			if name == "mulSub" {
+				var hasMul bool
+				for _, in := range fp.Code {
+					if in.Op == bytecode.OpMul {
+						hasMul = true
+					}
+				}
+				if !hasMul {
+					t.Error("expected unfused mulSub to contain OpMul")
+				}
 			}
 		}
 	})
@@ -680,6 +730,15 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 		}
 		if !hasUnrollFlag {
 			t.Error("expected unroll to have OpIncGetIndex with FlagUnrollIncGetIndex set")
+		}
+		var hasMulSub bool
+		for _, in := range getFP("mulSub").Code {
+			if in.Op == bytecode.OpMulSub {
+				hasMulSub = true
+			}
+		}
+		if !hasMulSub {
+			t.Error("expected mulSub to have OpMulSub")
 		}
 	})
 }
