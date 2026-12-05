@@ -1,0 +1,416 @@
+// SPDX-License-Identifier: 0BSD
+// SPDX-FileCopyrightText: 2026 Hajime Hoshi
+
+package builtin_test
+
+import (
+	"testing"
+
+	"github.com/hajimehoshi/ekuma/internal/builtin"
+	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
+
+func evalBuiltinScript(t *testing.T, cx *engine.ExecutionContext, name, src string) storage.Value {
+	t.Helper()
+	s, err := cx.ParseScript(name, wtf8.String(src))
+	if err != nil {
+		t.Fatalf("ParseScript(%s): %v", name, err)
+	}
+	v, _, err := s.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation(%s): %v", name, err)
+	}
+	return v
+}
+
+func TestArrayIterationRepresentations(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	fixtures := evalBuiltinScript(t, cx, "fixtures.js", `
+		const packedInts = [];
+		for (let i = 0; i < 200; i++) packedInts.push(i);
+		const packedNums = [];
+		for (let i = 0; i < 200; i++) packedNums.push(i + 0.5);
+		const boxed = [];
+		for (let i = 0; i < 20; i++) boxed.push(i % 2 === 0 ? "v" + i : i);
+		const sparse = new Array(6);
+		sparse[1] = 10;
+		sparse[4] = 40;
+		({ packedInts, packedNums, boxed, sparse });
+	`).Object()
+
+	getFixture := func(name string) *storage.Object {
+		t.Helper()
+		var o *storage.Object
+		cx.Run(func() {
+			o = cx.Get(fixtures, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object()
+		})
+		return o
+	}
+	if !getFixture("packedInts").Raw().IsPackedInts() {
+		t.Fatal("packedInts fixture is not PackedInts")
+	}
+	if !getFixture("packedNums").Raw().IsPackedNums() {
+		t.Fatal("packedNums fixture is not PackedNums")
+	}
+	if getFixture("boxed").Raw().IsPacked() {
+		t.Fatal("boxed fixture is unexpectedly packed")
+	}
+	if getFixture("sparse").Raw().IsPacked() {
+		t.Fatal("sparse fixture is unexpectedly packed")
+	}
+
+	got := evalBuiltinScript(t, cx, "iter.js", `
+		function checkDense(arr, expectSum, matchPred, matchCount, someTarget, everyFailAt) {
+			const ctx = { mul: 1 };
+			let forEachSum = 0;
+			let forEachCount = 0;
+			arr.forEach(function (v, i, self) {
+				if (self !== arr || this !== ctx) throw new Error("bad receiver/thisArg in forEach");
+				if (arr[i] !== v) throw new Error("index mismatch in forEach at " + i);
+				forEachSum += v * this.mul;
+				forEachCount++;
+			}, ctx);
+			if (forEachCount !== arr.length || forEachSum !== expectSum) {
+				throw new Error("forEach mismatch: count=" + forEachCount + " sum=" + forEachSum);
+			}
+
+			const mapped = arr.map(function (v, i, self) {
+				if (self !== arr || this !== ctx) throw new Error("bad receiver/thisArg in map");
+				return v + i;
+			}, ctx);
+			if (mapped.length !== arr.length || mapped[0] !== arr[0] || mapped[arr.length - 1] !== arr[arr.length - 1] + (arr.length - 1)) {
+				throw new Error("map mismatch");
+			}
+
+			const filtered = arr.filter(function (v, i, self) {
+				if (self !== arr || this !== ctx) throw new Error("bad receiver/thisArg in filter");
+				return matchPred(v, i);
+			}, ctx);
+			if (filtered.length !== matchCount) {
+				throw new Error("filter count mismatch: got " + filtered.length + " want " + matchCount);
+			}
+
+			let someCalls = 0;
+			const found = arr.some(function (v, i, self) {
+				if (self !== arr || this !== ctx) throw new Error("bad receiver/thisArg in some");
+				someCalls++;
+				return v === someTarget;
+			}, ctx);
+			if (!found || someCalls !== arr.indexOf(someTarget) + 1) {
+				throw new Error("some mismatch: found=" + found + " calls=" + someCalls);
+			}
+			if (arr.some(() => false)) {
+				throw new Error("some false mismatch");
+			}
+
+			let everyCalls = 0;
+			const allMatch = arr.every(function (v, i, self) {
+				if (self !== arr || this !== ctx) throw new Error("bad receiver/thisArg in every");
+				everyCalls++;
+				return i < everyFailAt;
+			}, ctx);
+			if (allMatch || everyCalls !== everyFailAt + 1) {
+				throw new Error("every mismatch: allMatch=" + allMatch + " calls=" + everyCalls);
+			}
+			if (!arr.every(() => true)) {
+				throw new Error("every true mismatch");
+			}
+		}
+
+		// PackedInts: 0..199, sum = 19900
+		checkDense(packedInts, 19900, (v) => v % 2 === 0, 100, 137, 50);
+
+		// PackedNums: 0.5..199.5, sum = 20000
+		checkDense(packedNums, 20000, (v) => v >= 100, 100, 137.5, 40);
+
+		// Boxed: mixed strings and numbers
+		{
+			const seen = [];
+			boxed.forEach((v, i) => seen.push(i + ":" + v));
+			if (seen.length !== 20 || seen[0] !== "0:v0" || seen[1] !== "1:1" || seen[19] !== "19:19") {
+				throw new Error("boxed forEach mismatch");
+			}
+			const mapped = boxed.map((v, i) => typeof v === "string" ? v.toUpperCase() : v * 2);
+			if (mapped[0] !== "V0" || mapped[1] !== 2 || mapped[18] !== "V18" || mapped[19] !== 38) {
+				throw new Error("boxed map mismatch");
+			}
+			const numsOnly = boxed.filter((v) => typeof v === "number");
+			if (numsOnly.length !== 10 || numsOnly[0] !== 1 || numsOnly[9] !== 19) {
+				throw new Error("boxed filter mismatch");
+			}
+			if (!boxed.some((v) => v === "v14") || boxed.some((v) => v === "missing")) {
+				throw new Error("boxed some mismatch");
+			}
+			if (!boxed.every((v) => v !== null) || boxed.every((v) => typeof v === "string")) {
+				throw new Error("boxed every mismatch");
+			}
+		}
+
+		// Sparse without inherited holes: only indices 1 and 4 are visited.
+		{
+			const visited = [];
+			sparse.forEach((v, i) => visited.push(i + "=" + v));
+			if (visited.join(",") !== "1=10,4=40") {
+				throw new Error("sparse forEach: " + visited.join(","));
+			}
+			const mapped = sparse.map((v) => v + 1);
+			if (mapped.length !== 6 || (0 in mapped) || mapped[1] !== 11 || (2 in mapped) || mapped[4] !== 41 || (5 in mapped)) {
+				throw new Error("sparse map holes not preserved");
+			}
+			const filtered = sparse.filter((v) => v > 0);
+			if (filtered.length !== 2 || filtered[0] !== 10 || filtered[1] !== 40) {
+				throw new Error("sparse filter mismatch");
+			}
+			if (!sparse.some((v, i) => i === 4 && v === 40) || sparse.some((v) => v === undefined)) {
+				throw new Error("sparse some mismatch");
+			}
+			if (!sparse.every((v) => typeof v === "number")) {
+				throw new Error("sparse every mismatch");
+			}
+		}
+
+		// Sparse with holes inheriting from Array.prototype.
+		Array.prototype[2] = 200;
+		Object.defineProperty(Array.prototype, 5, {
+			configurable: true,
+			get() { return 500; },
+		});
+		try {
+			const visited = [];
+			sparse.forEach((v, i) => visited.push(i + "=" + v));
+			if (visited.join(",") !== "1=10,2=200,4=40,5=500") {
+				throw new Error("inherited sparse forEach: " + visited.join(","));
+			}
+			const mapped = sparse.map((v) => v * 2);
+			if (mapped.length !== 6 || (0 in mapped) || mapped[1] !== 20 || mapped[2] !== 400 || (3 in mapped) || mapped[4] !== 80 || mapped[5] !== 1000) {
+				throw new Error("inherited sparse map mismatch");
+			}
+			const filtered = sparse.filter((v) => v >= 100);
+			if (filtered.length !== 2 || filtered[0] !== 200 || filtered[1] !== 500) {
+				throw new Error("inherited sparse filter mismatch: " + filtered.join(","));
+			}
+			if (!sparse.some((v) => v === 200)) {
+				throw new Error("inherited sparse some mismatch");
+			}
+			if (sparse.every((v) => v < 500)) {
+				throw new Error("inherited sparse every mismatch");
+			}
+		} finally {
+			delete Array.prototype[2];
+			delete Array.prototype[5];
+		}
+
+		"ok";
+	`)
+	if got.Str() != "ok" {
+		t.Fatalf("got %q, want ok", got.Str())
+	}
+}
+
+func TestArrayFilterFastPathAndSpecies(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	res := evalBuiltinScript(t, cx, "filter.js", `
+		// 1. Plain arrays: empty, packed int result, packed float result, boxed result.
+		const srcInts = [];
+		for (let i = 0; i < 300; i++) srcInts.push(i);
+		const emptyRes = srcInts.filter(() => false);
+		if (!Array.isArray(emptyRes) || emptyRes.length !== 0) {
+			throw new Error("empty filter result");
+		}
+		const intRes = srcInts.filter((v) => v % 2 === 0);
+		if (intRes.length !== 150 || intRes[0] !== 0 || intRes[149] !== 298) {
+			throw new Error("int filter result mismatch");
+		}
+		const srcNums = [];
+		for (let i = 0; i < 200; i++) srcNums.push(i + 0.25);
+		const numRes = srcNums.filter((v) => v < 150);
+		if (numRes.length !== 150 || numRes[0] !== 0.25 || numRes[149] !== 149.25) {
+			throw new Error("num filter result mismatch");
+		}
+		const mixedRes = [1, "a", true, null, undefined, { x: 1 }].filter((_, i) => i % 2 === 1);
+		if (mixedRes.length !== 3 || mixedRes[0] !== "a" || mixedRes[1] !== null || mixedRes[2].x !== 1) {
+			throw new Error("mixed filter result mismatch");
+		}
+
+		// 2. Subclass of Array.
+		class SubArray extends Array {}
+		const sub = new SubArray(1, 2, 3, 4);
+		const subRes = sub.filter((x) => x % 2 === 0);
+		if (!(subRes instanceof SubArray) || subRes.length !== 2 || subRes[0] !== 2 || subRes[1] !== 4) {
+			throw new Error("SubArray filter mismatch");
+		}
+
+		// 3. Custom Symbol.species.
+		const speciesCalls = [];
+		class SpeciesArray extends Array {
+			static get [Symbol.species]() {
+				return function CustomCtor(len) {
+					speciesCalls.push(len);
+					return { tag: "custom", initialLen: len };
+				};
+			}
+		}
+		const sp = new SpeciesArray(10, 20, 30);
+		const spRes = sp.filter((x) => x >= 20);
+		if (speciesCalls.join(",") !== "0" || spRes.tag !== "custom" || spRes[0] !== 20 || spRes[1] !== 30 || (2 in spRes)) {
+			throw new Error("custom species filter mismatch");
+		}
+
+		// Symbol.species returning null falls back to plain Array.
+		class NullSpeciesArray extends Array {
+			static get [Symbol.species]() { return null; }
+		}
+		const nullSpRes = new NullSpeciesArray(1, 2, 3).filter((x) => x > 1);
+		if (Object.getPrototypeOf(nullSpRes) !== Array.prototype || nullSpRes instanceof NullSpeciesArray || nullSpRes.join(",") !== "2,3") {
+			throw new Error("null species filter mismatch");
+		}
+
+		// Non-constructor species throws TypeError.
+		class BadSpeciesArray extends Array {
+			static get [Symbol.species]() { return {}; }
+		}
+		let threwTypeError = false;
+		try {
+			new BadSpeciesArray(1).filter(() => true);
+		} catch (e) {
+			threwTypeError = e instanceof TypeError;
+		}
+		if (!threwTypeError) {
+			throw new Error("expected TypeError for non-constructor species");
+		}
+
+		// Non-Array receiver uses ArraySpeciesCreate -> plain Array.
+		const arrayLikeRes = Array.prototype.filter.call({ length: 4, 0: "a", 2: "c", 3: "d" }, (v) => v !== "c");
+		if (!Array.isArray(arrayLikeRes) || arrayLikeRes.join(",") !== "a,d") {
+			throw new Error("array-like filter mismatch");
+		}
+
+		// Receiver with own constructor property bypasses plain fast path.
+		const ownCtorArr = [1, 2, 3];
+		ownCtorArr.constructor = { [Symbol.species]: function () { return { ownCtor: true }; } };
+		const ownCtorRes = ownCtorArr.filter((x) => x > 1);
+		if (!ownCtorRes.ownCtor || ownCtorRes[0] !== 2 || ownCtorRes[1] !== 3) {
+			throw new Error("own constructor filter mismatch");
+		}
+
+		// 4. Callbacks mutating the receiver during iteration.
+		{
+			// Push, overwrite upcoming element, delete upcoming element, shrink length.
+			const a = [1, 2, 3, 4, 5, 6];
+			const out = a.filter((v, i, arr) => {
+				if (i === 0) {
+					arr.push(999);        // past captured length, must not be visited
+					arr[1] = 20;          // updated before visited
+					delete arr[2];        // becomes hole, must be skipped
+				}
+				if (i === 3) {
+					arr.length = 4;       // truncates indices 4 and 5
+				}
+				return true;
+			});
+			if (out.join(",") !== "1,20,4") {
+				throw new Error("receiver mutation filter mismatch: " + out.join(","));
+			}
+		}
+		{
+			// Mutating PackedInts receiver into boxed and adding own constructor mid-iteration.
+			const a = [];
+			for (let i = 0; i < 160; i++) a.push(i);
+			const out = a.filter((v, i, arr) => {
+				if (i === 5) {
+					arr[10] = "boxed";
+					arr.constructor = {
+						[Symbol.species]() { throw new Error("species must not be re-evaluated"); },
+					};
+				}
+				return i === 5 || i === 10 || i === 159;
+			});
+			if (!Array.isArray(out) || out.length !== 3 || out[0] !== 5 || out[1] !== "boxed" || out[2] !== 159) {
+				throw new Error("mid-iteration repr/ctor mutation mismatch: " + out.join(","));
+			}
+		}
+
+		// 5. Callbacks mutating Array.prototype during iteration.
+		{
+			let protoSetterCalls = 0;
+			const a = [10, , 30, 40]; // index 1 is a hole
+			let out;
+			try {
+				out = a.filter((v, i) => {
+					if (i === 0) {
+						// Define a setter at index 0 on Array.prototype: CreateDataPropertyOrThrow
+						// on the result array must NOT invoke it, and adding index 1 on Array.prototype
+						// makes the hole at a[1] visible when iteration reaches index 1.
+						Object.defineProperty(Array.prototype, 0, {
+							configurable: true,
+							set() { protoSetterCalls++; },
+							get() { return -1; },
+						});
+						Array.prototype[1] = 20;
+					}
+					return true;
+				});
+			} finally {
+				delete Array.prototype[0];
+				delete Array.prototype[1];
+			}
+			if (protoSetterCalls !== 0) {
+				throw new Error("Array.prototype setter was called " + protoSetterCalls + " times");
+			}
+			if (out.join(",") !== "10,20,30,40") {
+				throw new Error("Array.prototype mutation filter mismatch: " + out.join(","));
+			}
+		}
+
+		// Mutating Array.prototype.constructor and Array[Symbol.species] mid-iteration must not affect result.
+		{
+			const origCtor = Array.prototype.constructor;
+			const origSpecies = Object.getOwnPropertyDescriptor(Array, Symbol.species);
+			let out;
+			try {
+				out = [1, 2, 3].filter((v, i) => {
+					if (i === 0) {
+						Array.prototype.constructor = function () { throw new Error("should not call mutated ctor"); };
+						Object.defineProperty(Array, Symbol.species, {
+							configurable: true,
+							get() { throw new Error("should not read mutated species"); },
+						});
+					}
+					return v >= 2;
+				});
+			} finally {
+				Array.prototype.constructor = origCtor;
+				Object.defineProperty(Array, Symbol.species, origSpecies);
+			}
+			if (!Array.isArray(out) || out.join(",") !== "2,3") {
+				throw new Error("mid-iteration Array.prototype.constructor mutation mismatch");
+			}
+		}
+
+		({ intRes, numRes, mixedRes });
+	`).Object()
+
+	getRes := func(name string) *storage.Object {
+		t.Helper()
+		var o *storage.Object
+		cx.Run(func() {
+			o = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object()
+		})
+		return o
+	}
+	if !getRes("intRes").Raw().IsPackedInts() {
+		t.Errorf("intRes is not PackedInts (PackedNums=%t)", getRes("intRes").Raw().IsPackedNums())
+	}
+	if !getRes("numRes").Raw().IsPackedNums() {
+		t.Errorf("numRes is not PackedNums (PackedInts=%t)", getRes("numRes").Raw().IsPackedInts())
+	}
+	if getRes("mixedRes").Raw().IsPacked() {
+		t.Errorf("mixedRes is unexpectedly packed")
+	}
+}

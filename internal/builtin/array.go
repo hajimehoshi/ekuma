@@ -910,6 +910,20 @@ func arrayMap(cx *engine.ExecutionContext, this storage.Value, args []storage.Va
 
 func arrayFilter(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	l := newEachLoop(cx, this, args, "filter", true)
+	if cx.Quiet().ArrayCtorPlain(l.o) {
+		// ArraySpeciesCreate(l.o, 0) produces a fresh ordinary Array unreachable from JavaScript
+		// until filter returns, and l.n <= storage.MaxArrayIndex+1 because l.o is an Array.
+		var vals []storage.Value
+		for {
+			v, r, ok := l.next()
+			if !ok {
+				return storage.ObjectValue(cx.NewArray(vals))
+			}
+			if storage.ToBoolean(r) {
+				vals = append(vals, v)
+			}
+		}
+	}
 	a := arraySpeciesCreate(cx, l.o, 0)
 	j := int64(0)
 	for {
@@ -1685,17 +1699,21 @@ func (l *eachLoop) next() (v, r storage.Value, ok bool) {
 	cx, o := l.cx, l.o
 	for i := l.i + 1; i < l.n; i++ {
 		if l.skipHoles {
-			if _, ok := storage.Element(o, i); !ok {
+			if v, ok = storage.Element(o, i); ok {
+				cx.PollAt(i)
+			} else {
 				if i = cx.Quiet().SkipHoles(o, i, l.n); i == l.n {
 					break
 				}
 				if !hasAt(cx, o, i) {
 					continue
 				}
+				v = getAt(cx, o, i)
 			}
+		} else {
+			v = getAt(cx, o, i)
 		}
 		l.i = i
-		v := getAt(cx, o, i)
 		return v, cx.Call(l.cb, l.thisArg, v, storage.Number(float64(i)), storage.ObjectValue(o)), true
 	}
 	l.i = l.n

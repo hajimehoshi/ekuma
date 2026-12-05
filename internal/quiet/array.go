@@ -17,12 +17,18 @@ func (q Context) IsArrayPlain(v storage.Value) (is, ok bool) {
 	return o != nil && o.Kind == storage.KindArray, true
 }
 
+// ArrayCtorPlain reports whether creating the result of a method for the array o
+// makes a plain array, because o is an array with the original constructor of the current realm.
+func (q Context) ArrayCtorPlain(o *storage.Object) bool {
+	return o.Kind == storage.KindArray && q.Realm.ArrayCtorPlain(o)
+}
+
 // ArraySpeciesCreatePlain returns a new array of the length n with the prototype
 // %Array.prototype% when that is what ArraySpeciesCreate for o creates, because o is an array
 // with the original constructor of the current realm. It reports false otherwise.
 func (q Context) ArraySpeciesCreatePlain(o *storage.Object, n int64) (*storage.Object, bool) {
 	r := q.Realm
-	if o.Kind != storage.KindArray || n > storage.MaxArrayIndex+1 || !r.ArrayCtorPlain(o) {
+	if !q.ArrayCtorPlain(o) || n > storage.MaxArrayIndex+1 {
 		return nil, false
 	}
 	return r.ArrayCreate(uint32(n), r.Intrinsic(storage.IntrinsicArrayPrototype)), true
