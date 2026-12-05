@@ -205,3 +205,87 @@ func TestNumericConstantArrayTemplateCloning(t *testing.T) {
 		t.Errorf("h1 = %q, want %q", got, "str")
 	}
 }
+
+func TestSharedPackedNumsFastReadsAndCompoundUpdates(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "shared_packed_nums_ops", `
+		function makeArr() {
+			return [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+		}
+
+		// Read-only accesses on a shared PackedNums literal: dynamic a[i], constant a[0],
+		// fused a[i] + x, fused a[i] & mask, and constant-index a[0] + x.
+		const r = makeArr();
+		let sumDyn = 0;
+		let sumAdd = 0;
+		let sumMask = 0;
+		for (let i = 0; i < r.length; i++) {
+			const v = r[i];
+			sumDyn += v;
+			sumAdd += r[i] + 1;
+			sumMask += r[i] & 0x1f;
+		}
+		const c0 = r[0];
+		const c0Add = r[0] + 5;
+
+		// Compound updates on shared PackedNums literals: constant index += 1 and dynamic index -= 1.
+		const m1 = makeArr();
+		m1[0] += 1;
+		m1[0] += 1;
+		const m2 = makeArr();
+		for (let i = 0; i < m2.length; i++) {
+			m2[i] -= 1;
+		}
+
+		const fresh = makeArr();
+		({
+			r,
+			fresh,
+			sumDyn,
+			sumAdd,
+			sumMask,
+			c0,
+			c0Add,
+			m1_0: m1[0],
+			m1_1: m1[1],
+			m2_0: m2[0],
+			m2_9: m2[9],
+			fresh0: fresh[0],
+			fresh9: fresh[9],
+		});
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := v.Object()
+	getObj := func(name string) *storage.Object {
+		return cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object()
+	}
+	if !getObj("r").Raw().IsPackedNums() {
+		t.Error("r: expected PackedNums")
+	}
+	if !getObj("fresh").Raw().IsPackedNums() {
+		t.Error("fresh: expected PackedNums")
+	}
+	checkNum := func(key string, want float64) {
+		t.Helper()
+		got := cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(key)))).Number()
+		if got != want {
+			t.Errorf("%s = %v, want %v", key, got, want)
+		}
+	}
+	// sum(10..100) = 550; sumAdd = 550 + 10 = 560;
+	// (10&31)+(20&31)+(30&31)+(40&31)+(50&31)+(60&31)+(70&31)+(80&31)+(90&31)+(100&31)
+	// = 10 + 20 + 30 + 8 + 18 + 28 + 6 + 16 + 26 + 4 = 166
+	checkNum("sumDyn", 550)
+	checkNum("sumAdd", 560)
+	checkNum("sumMask", 166)
+	checkNum("c0", 10)
+	checkNum("c0Add", 15)
+	checkNum("m1_0", 12)
+	checkNum("m1_1", 20)
+	checkNum("m2_0", 9)
+	checkNum("m2_9", 99)
+	checkNum("fresh0", 10)
+	checkNum("fresh9", 100)
+}

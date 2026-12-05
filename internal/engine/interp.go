@@ -1005,7 +1005,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					break
 				}
 				if o.Pinned&storage.PackedMask != 0 {
-					if o.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
+					if o.Pinned&storage.PackedNums != 0 {
 						if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
 							if !fuse3 || o.Pinned&storage.SharedElems != 0 {
 								val := nums[j]
@@ -1192,7 +1192,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			a, j, fuse, fuse3 := i.A, int(i.C), i.FuseNext, i.FuseCompound
 			if o := regs[i.B].O; o != nil {
 				if o.Pinned&storage.PackedMask != 0 {
-					if o.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
+					if o.Pinned&storage.PackedNums != 0 {
 						if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
 							if !fuse3 || o.Pinned&storage.SharedElems != 0 {
 								storage.SetNumber(&regs[a], nums[j])
