@@ -135,10 +135,10 @@ func weakMapGetOrInsert(cx *engine.ExecutionContext, this storage.Value, args []
 func weakMapGetOrInsertComputed(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	t := thisWeakMap(cx, this, "getOrInsertComputed")
 	k, cb := arg(args, 0), arg(args, 1)
+	requireHoldable(cx, k, "as weak map key")
 	if !cb.IsCallable() {
 		cx.ThrowTypeError(cx.DisplayString(cb) + " is not a function")
 	}
-	requireHoldable(cx, k, "as weak map key")
 	if old, ok := t.Get(k); ok {
 		return old
 	}
