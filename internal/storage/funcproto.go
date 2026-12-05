@@ -20,7 +20,6 @@ const (
 	LeafParamInstanceof
 	LeafThisPropLength
 	LeafThisPropIndex
-	LeafCompareParamProp
 	LeafThisPropSetGlobal
 	LeafThisPropBitGlobal
 	LeafThisPropBitOrEqGlobal
@@ -621,19 +620,6 @@ func (p *FuncProto) prepareLeaf() {
 			p.LeafIndex = inst.B
 			p.LeafGlobal = &p.Globals[g.C]
 			p.LeafCache = &p.Caches[extra.A]
-			return
-		}
-		g1, g2, cmp, ret := p.Code[0], p.Code[1], p.Code[2], p.Code[3]
-		if g1.Op == bytecode.OpGetProp && g2.Op == bytecode.OpGetProp &&
-			uint(g1.B) < uint(p.Nparams) && uint(g2.B) < uint(p.Nparams) &&
-			g1.A != g2.B &&
-			(cmp.Op == bytecode.OpLt || cmp.Op == bytecode.OpGt || cmp.Op == bytecode.OpLe || cmp.Op == bytecode.OpGe) &&
-			cmp.B == g1.A && cmp.C == g2.A &&
-			ret.Op == bytecode.OpReturn && ret.A == cmp.A {
-			p.LeafKind = LeafCompareParamProp
-			p.LeafOp = cmp.Op
-			p.LeafIndex, p.LeafIndex2 = g1.B, g2.B
-			p.LeafCache, p.LeafCache2 = &p.Caches[g1.C], &p.Caches[g2.C]
 			return
 		}
 	}

@@ -3118,7 +3118,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										}
 									}
 								}
-							} else if lk != storage.LeafCompareParamProp {
+							} else {
 								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
 									if to := regs[first-1].O; to != nil && to.Kind >= storage.KindFirstObject {
 										switch lk {
