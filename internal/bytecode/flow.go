@@ -3,6 +3,8 @@
 
 package bytecode
 
+import "slices"
+
 // IsTailCall reports whether an instruction of op can replace the running frame with the frame
 // of a callee.
 func (op Opcode) IsTailCall() bool {
@@ -253,6 +255,134 @@ func fusionTriple(seq []Instr) bool {
 	case OpMulSub:
 		return second.Op == OpSub && second.C == first.A && second.B != first.A &&
 			(third.Op == OpSetIndex || third.Op == OpSetIndexStrict) && third.C == second.A
+	}
+	return false
+}
+
+// TrimClear returns the smallest prefix end in [clearFrom, f.NumClear] such that every register
+// in [result, f.NumClear) is uncaptured and never read before being unconditionally overwritten
+// on any path from function entry.
+func TrimClear(f *Func, clearFrom int) int {
+	nclear := f.NumClear
+	code := f.Code
+	if clearFrom >= nclear || nclear > 64 || f.IsGenerator || f.IsAsync || len(code) == 0 {
+		return nclear
+	}
+	var captured uint64
+	for _, p := range f.Protos {
+		for _, u := range p.Upvals {
+			if u.Local && int(u.Index) < nclear {
+				captured |= 1 << uint(u.Index)
+			}
+		}
+	}
+	pcs := make([]int, 0, len(code))
+	for pc := 0; pc < len(code); pc = NextPC(code, pc) {
+		switch code[pc].Op {
+		case OpEvalScope, OpWith, OpArguments, OpCallEval, OpCallEvalSpread,
+			OpTailCallEval, OpTailCallEvalSpread, OpYield, OpAwait:
+			return nclear
+		}
+		pcs = append(pcs, pc)
+	}
+	cand := ((uint64(1) << uint(nclear)) - 1) &^ ((uint64(1) << uint(clearFrom)) - 1)
+	if captured&cand == cand {
+		return nclear
+	}
+	live := make([]uint64, len(code))
+	for {
+		changed := false
+		for _, pc := range slices.Backward(pcs) {
+			in, x, ops := instrAt(code, pc)
+			var out uint64
+			switch opcodes[in.Op].flow {
+			case FlowNext, FlowNextOrSkip:
+				if next := NextPC(code, pc); next < len(code) {
+					out |= live[next]
+				}
+			}
+			for field := FieldA; field <= FieldXB; field++ {
+				if ops.kind(field) == OperandTarget {
+					if t := int(operand(in, x, field)); t >= 0 && t < len(code) {
+						out |= live[t]
+					}
+				}
+			}
+			var handlerOut uint64
+			for _, h := range f.Handlers {
+				if h.Covers(pc) && int(h.Target) < len(code) {
+					handlerOut |= live[h.Target]
+				}
+			}
+			var def uint64
+			if !in.Discard() && unconditionalDefA(in.Op) && in.A >= 0 && int(in.A) < nclear {
+				def = 1 << uint(in.A)
+			}
+			use := ops.readMask(in, x, nclear)
+			inLive := ((out &^ def) | handlerOut | use) & cand
+			if inLive != live[pc] {
+				live[pc] = inLive
+				changed = true
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	needed := live[0] | captured
+	for nclear > clearFrom && needed&(uint64(1)<<uint(nclear-1)) == 0 {
+		nclear--
+	}
+	return nclear
+}
+
+func (ops *Operands) readMask(in, x Instr, limit int) uint64 {
+	var mask uint64
+	for _, r := range ops.Reads {
+		start := operand(in, x, r.At)
+		if start < 0 {
+			continue
+		}
+		first := int(start) + r.Offset
+		if first >= limit {
+			continue
+		}
+		var end int
+		if r.Len == RegsToEnd {
+			end = limit
+		} else {
+			n := r.Len
+			if r.Counted {
+				n += ops.count(in, x)
+			}
+			end = min(first+n, limit)
+		}
+		for reg := max(first, 0); reg < end; reg++ {
+			mask |= 1 << uint(reg)
+		}
+	}
+	return mask
+}
+
+func unconditionalDefA(op Opcode) bool {
+	switch op {
+	case OpLoadK, OpLoadInt, OpLoadUndef, OpLoadNull, OpLoadTrue, OpLoadFalse, OpLoadTDZ,
+		OpMove,
+		OpGetGlobal, OpGetGlobalStrict, OpGetGlobalOrUndef, OpGetGlobalOrUndefStrict,
+		OpGetUpval,
+		OpGetProp, OpGetPropChain, OpGetPropAdd, OpGetMethod, OpGetLength,
+		OpGetIndex, OpGetIndexInt, OpGetArgsLength, OpGetArgsIndex, OpGetArgsIndexInt,
+		OpAdd, OpSub, OpMul, OpDiv, OpMod, OpExp,
+		OpAddK, OpSubK, OpMulK, OpDivK, OpModK,
+		OpBitAnd, OpBitOr, OpBitXor, OpShl, OpShr, OpUShr,
+		OpBitAndK, OpBitOrK, OpShlK, OpShrK, OpUShrK,
+		OpNeg, OpNot, OpBitNot, OpPlus, OpTypeof,
+		OpEq, OpNe, OpStrictEq, OpStrictNe, OpLt, OpLe, OpGt, OpGe,
+		OpInstanceof, OpIn,
+		OpNew, OpNewObject, OpNewObjectLit, OpNewArray, OpNewArrayK,
+		OpCall, OpCallUndef, OpCallCall, OpCallSpread,
+		OpClosure, OpRegExp, OpConcat, OpToString, OpToAddString:
+		return true
 	}
 	return false
 }

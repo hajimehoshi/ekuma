@@ -92,3 +92,89 @@ func TestMayReadWriteRange(t *testing.T) {
 		t.Error("MayReadRange reported register 3 as read in [0:3)")
 	}
 }
+
+func TestTrimClear(t *testing.T) {
+	t.Run("AssignedBeforeRead", func(t *testing.T) {
+		f := &bytecode.Func{
+			NumParams: 1,
+			NumClear:  3,
+			NumRegs:   4,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpLoadInt, A: 1, B: 10},
+				{Op: bytecode.OpAdd, A: 2, B: 0, C: 1},
+				{Op: bytecode.OpReturn, A: 2},
+			},
+		}
+		if got := bytecode.TrimClear(f, 1); got != 1 {
+			t.Fatalf("TrimClear = %d, want 1", got)
+		}
+	})
+
+	t.Run("ReadBeforeWriteKept", func(t *testing.T) {
+		f := &bytecode.Func{
+			NumParams: 1,
+			NumClear:  3,
+			NumRegs:   4,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpAdd, A: 1, B: 0, C: 2},
+				{Op: bytecode.OpReturn, A: 1},
+			},
+		}
+		if got := bytecode.TrimClear(f, 1); got != 3 {
+			t.Fatalf("TrimClear = %d, want 3", got)
+		}
+	})
+
+	t.Run("CapturedByClosureKept", func(t *testing.T) {
+		f := &bytecode.Func{
+			NumParams: 1,
+			NumClear:  2,
+			NumRegs:   3,
+			Protos: []*bytecode.Func{
+				{Upvals: []bytecode.UpvalDesc{{Local: true, Index: 1}}},
+			},
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpLoadInt, A: 1, B: 1},
+				{Op: bytecode.OpReturn, A: 1},
+			},
+		}
+		if got := bytecode.TrimClear(f, 1); got != 2 {
+			t.Fatalf("TrimClear = %d, want 2", got)
+		}
+	})
+
+	t.Run("ReadInHandlerKept", func(t *testing.T) {
+		f := &bytecode.Func{
+			NumParams: 1,
+			NumClear:  2,
+			NumRegs:   3,
+			Handlers: []bytecode.Handler{
+				{Start: 0, End: 2, Target: 2, Reg: 2},
+			},
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpCallUndef, A: 1, B: 0, C: 0},
+				{Op: bytecode.OpReturn, A: 1},
+				{Op: bytecode.OpReturn, A: 1},
+			},
+		}
+		if got := bytecode.TrimClear(f, 1); got != 2 {
+			t.Fatalf("TrimClear = %d, want 2", got)
+		}
+	})
+
+	t.Run("EvalScopeConservative", func(t *testing.T) {
+		f := &bytecode.Func{
+			NumParams: 1,
+			NumClear:  2,
+			NumRegs:   3,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpEvalScope, A: 0},
+				{Op: bytecode.OpLoadInt, A: 1, B: 1},
+				{Op: bytecode.OpReturn, A: 1},
+			},
+		}
+		if got := bytecode.TrimClear(f, 1); got != 2 {
+			t.Fatalf("TrimClear = %d, want 2", got)
+		}
+	})
+}

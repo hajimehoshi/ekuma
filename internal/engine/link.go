@@ -80,6 +80,7 @@ func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, c
 		}
 		break
 	}
+	p.Nclear = bytecode.TrimClear(f, p.ClearFrom)
 	for i, c := range f.Consts {
 		switch c.Kind {
 		case bytecode.ConstUndefined:
