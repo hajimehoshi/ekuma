@@ -703,11 +703,28 @@ func appendIntsToNumsPolled(p *Poller, dst []float64, src []int32) []float64 {
 // appendNumericValues appends numeric values to an array, packing its own numeric elements on growth.
 func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 	if o.isPacked() {
-		if !allNumeric(p, vals) {
-			return false
-		}
 		if o.isPackedInts() {
+			switch classifyItems(p, vals) {
+			case itemsBoxed:
+				return false
+			case itemsInts:
+				ip := o.ints()
+				ints := *ip
+				n, newLen := len(ints), len(ints)+len(vals)
+				if newLen > cap(ints) {
+					room := cap(ints)
+					grown := make([]int32, newLen, max(newLen, min(2*room, MaxPresizedElems), room+room/4))
+					CopyPolled(p, grown, ints)
+					ints = grown
+				}
+				ints = ints[:newLen]
+				writeInts(p, ints[n:], vals)
+				*ip = ints
+				return true
+			}
 			o.widenIntsToNums()
+		} else if !allNumeric(p, vals) {
+			return false
 		}
 		if o.Pinned&SharedElems != 0 {
 			old := *o.nums()

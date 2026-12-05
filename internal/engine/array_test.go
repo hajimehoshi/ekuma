@@ -920,3 +920,107 @@ func TestArraySliceAndSpliceAllocs(t *testing.T) {
 		}
 	}
 }
+
+func TestAppendNumericValuesPreservesPackedInts(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "packed-ints-append", `
+		const kept = [];
+		for (let i = 0; i < 200; i++) kept.push(i);
+		const widenedFloat = [];
+		for (let i = 0; i < 200; i++) widenedFloat.push(i);
+		const widenedNegZero = [];
+		for (let i = 0; i < 200; i++) widenedNegZero.push(i);
+		const unpacked = [];
+		for (let i = 0; i < 200; i++) unpacked.push(i);
+
+		({ kept, widenedFloat, widenedNegZero, unpacked });
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(name wtf8.String) storage.Value {
+		return cx.Get(v.Object(), storage.NamedKey(cx.Intern(name)))
+	}
+	kept := get("kept").Object()
+	widenedFloat := get("widenedFloat").Object()
+	widenedNegZero := get("widenedNegZero").Object()
+	unpacked := get("unpacked").Object()
+	for name, o := range map[string]*storage.Object{
+		"kept":           kept,
+		"widenedFloat":   widenedFloat,
+		"widenedNegZero": widenedNegZero,
+		"unpacked":       unpacked,
+	} {
+		if !o.Raw().IsPackedInts() {
+			t.Fatalf("%s: precondition failed, expected PackedInts", name)
+		}
+	}
+
+	// Multi-arg push invokes AppendElements -> appendNumericValues.
+	intVals := []storage.Value{
+		storage.Number(200),
+		storage.Number(201),
+		storage.Number(202),
+		storage.Number(-5),
+		storage.Number(math.MaxInt32),
+		storage.Number(math.MinInt32),
+	}
+	if n, ok := cx.AppendElements(kept, intVals); !ok || n != 206 {
+		t.Fatalf("AppendElements(kept, intVals) = (%d, %t), want (206, true)", n, ok)
+	}
+	for i := range 40 {
+		batch := []storage.Value{
+			storage.Number(float64(i)),
+			storage.Number(float64(i + 1)),
+			storage.Number(float64(i + 2)),
+			storage.Number(float64(i + 3)),
+			storage.Number(float64(i + 4)),
+		}
+		if _, ok := cx.AppendElements(kept, batch); !ok {
+			t.Fatalf("AppendElements(kept, batch %d) returned false", i)
+		}
+	}
+	if !kept.Raw().IsPackedInts() {
+		t.Errorf("kept: expected PackedInts after int32 appends, got PackedNums=%t", kept.Raw().IsPackedNums())
+	}
+	if kept.Length() != 200+6+40*5 {
+		t.Errorf("kept.length = %d, want %d", kept.Length(), 200+6+40*5)
+	}
+	if got := kept.Raw().Int(int(kept.Length()) - 1); got != 43 {
+		t.Errorf("kept[last] = %d, want 43", got)
+	}
+
+	if n, ok := cx.AppendElements(widenedFloat, []storage.Value{storage.Number(1), storage.Number(2.5), storage.Number(3)}); !ok || n != 203 {
+		t.Fatalf("AppendElements(widenedFloat) = (%d, %t), want (203, true)", n, ok)
+	}
+	if !widenedFloat.Raw().IsPackedNums() || widenedFloat.Raw().IsPackedInts() {
+		t.Errorf("widenedFloat: expected PackedNums, got PackedNums=%t PackedInts=%t",
+			widenedFloat.Raw().IsPackedNums(), widenedFloat.Raw().IsPackedInts())
+	}
+	if got := widenedFloat.Raw().Nums()[201]; got != 2.5 {
+		t.Errorf("widenedFloat[201] = %v, want 2.5", got)
+	}
+
+	negZero := math.Copysign(0, -1)
+	if n, ok := cx.AppendElements(widenedNegZero, []storage.Value{storage.Number(1), storage.Number(negZero), storage.Number(3)}); !ok || n != 203 {
+		t.Fatalf("AppendElements(widenedNegZero) = (%d, %t), want (203, true)", n, ok)
+	}
+	if !widenedNegZero.Raw().IsPackedNums() || widenedNegZero.Raw().IsPackedInts() {
+		t.Errorf("widenedNegZero: expected PackedNums, got PackedNums=%t PackedInts=%t",
+			widenedNegZero.Raw().IsPackedNums(), widenedNegZero.Raw().IsPackedInts())
+	}
+	if got := widenedNegZero.Raw().Nums()[201]; got != 0 || !math.Signbit(got) {
+		t.Errorf("widenedNegZero[201] = %v (signbit=%t), want -0", got, math.Signbit(got))
+	}
+
+	if n, ok := cx.AppendElements(unpacked, []storage.Value{storage.Number(1), {O: cx.Intern("x")}, storage.Number(3)}); !ok || n != 203 {
+		t.Fatalf("AppendElements(unpacked) = (%d, %t), want (203, true)", n, ok)
+	}
+	if unpacked.Raw().IsPacked() {
+		t.Error("unpacked: expected boxed storage after appending string")
+	}
+	if got, ok := unpacked.ElementAt(201); !ok || got.Str() != "x" {
+		t.Errorf("unpacked[201] = (%q, %t), want (\"x\", true)", got.Str(), ok)
+	}
+}
+
