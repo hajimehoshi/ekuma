@@ -238,7 +238,7 @@ func TestConcatChainOverflowEvalOrder(t *testing.T) {
 				try {
 					%s;
 				} catch (e) {
-					errName = e.name + ":" + e.message;
+					errName = e instanceof RangeError ? "RangeError" : String(e);
 				}
 				return errName + "|" + sideEffects;
 			})()`, tc.varN, tc.len, tc.expr)
@@ -247,8 +247,8 @@ func TestConcatChainOverflowEvalOrder(t *testing.T) {
 				t.Fatalf("runScript: %v", err)
 			}
 			got := string(v.Str())
-			if !strings.HasPrefix(got, "RangeError:") || !strings.HasSuffix(got, "|0") {
-				t.Errorf("got %q, want RangeError with sideEffects 0", got)
+			if got != "RangeError|0" {
+				t.Errorf("got %q, want %q", got, "RangeError|0")
 			}
 			runtime.GC()
 		})

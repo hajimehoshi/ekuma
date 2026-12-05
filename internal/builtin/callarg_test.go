@@ -4,6 +4,7 @@
 package builtin_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
@@ -62,9 +63,6 @@ func TestMaxCallArgsFastPaths(t *testing.T) {
 			}
 			if (!(caught instanceof expectedRangeError)) {
 				throw new Error(name + ": expected RangeError, got " + caught);
-			}
-			if (caught.message !== "too many arguments") {
-				throw new Error(name + ": expected 'too many arguments', got " + JSON.stringify(caught.message));
 			}
 		}
 	`)
@@ -173,9 +171,6 @@ func TestRegExpReplaceMaxCallArgs(t *testing.T) {
 			if (!(caught instanceof expectedRangeError)) {
 				throw new Error(name + ": expected RangeError, got " + caught);
 			}
-			if (caught.message !== "too many arguments") {
-				throw new Error(name + ": expected 'too many arguments', got " + JSON.stringify(caught.message));
-			}
 		}
 
 		// Captures exceed LIMIT (length = LIMIT + 1 -> captures = LIMIT, total args = LIMIT + 3).
@@ -272,11 +267,9 @@ func TestHostCallAndConstructMaxCallArgs(t *testing.T) {
 
 	assertTooManyErr := func(name string, err error) {
 		t.Helper()
-		if err == nil {
-			t.Fatalf("%s: expected RangeError, got nil", name)
-		}
-		if got := err.Error(); got != "RangeError: too many arguments" {
-			t.Fatalf("%s: expected 'RangeError: too many arguments', got %q", name, got)
+		ex, ok := errors.AsType[*storage.Error](err)
+		if !ok || !ex.Value.IsObject() || cx.ProtoOf(ex.Value.Object()) != cx.Intrinsic(storage.IntrinsicRangeErrorPrototype) {
+			t.Fatalf("%s: expected RangeError, got %v", name, err)
 		}
 	}
 

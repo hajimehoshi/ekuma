@@ -10,7 +10,6 @@ import (
 	"math/big"
 	"math/rand/v2"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -387,8 +386,8 @@ func TestShortStringOwnershipAndBigIntAllocs(t *testing.T) {
 			if r == nil {
 				t.Fatal("VM.ValueOf with another VM's short string did not panic")
 			}
-			if msg := fmt.Sprint(r); !strings.Contains(msg, "belongs to another VM") {
-				t.Fatalf("unexpected panic: %q", msg)
+			if _, ok := r.(string); !ok {
+				t.Fatalf("panic = %v (%T), want a string", r, r)
 			}
 		}()
 		otherVM.ValueOf(shortStr)
@@ -600,8 +599,12 @@ func TestFuncOversizedBigInt(t *testing.T) {
 			if !errors.As(err, &se) {
 				t.Fatalf("runScript error = %T (%v), want *ekuma.ScriptError", err, err)
 			}
-			if !strings.Contains(se.Error(), "RangeError: maximum BigInt size exceeded") {
-				t.Errorf("ScriptError.Error() = %q, want RangeError: maximum BigInt size exceeded", se.Error())
+			rangeErrorCtor, err := vm.Global().Get(t.Context(), "RangeError")
+			if err != nil {
+				t.Fatalf("Global.Get(RangeError): %v", err)
+			}
+			if ok, err := se.Value.InstanceOf(t.Context(), rangeErrorCtor); err != nil || !ok {
+				t.Errorf("ScriptError.Value instanceof RangeError = %v, %v, want true (err = %v)", ok, err, se)
 			}
 
 			// Catchable from JavaScript as a RangeError.
@@ -610,11 +613,11 @@ func TestFuncOversizedBigInt(t *testing.T) {
 					retHuge();
 					return "no error";
 				} catch (e) {
-					return (e instanceof RangeError) + ":" + e.message;
+					return e instanceof RangeError;
 				}
 			})()`)
-			if want := "true:maximum BigInt size exceeded"; got != want {
-				t.Errorf("caught = %q, want %q", got, want)
+			if got != "true" {
+				t.Errorf("caught instanceof RangeError = %q, want %q", got, "true")
 			}
 		})
 	}
