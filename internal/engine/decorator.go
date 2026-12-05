@@ -208,6 +208,8 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 	var metadataProto *storage.Object
 	if parent.IsObject() {
 		metadataProto = parent.O
+	} else if !parent.IsNullish() {
+		cx.ThrowTypeError("parent metadata must be an object, null, or undefined")
 	}
 	st.metadata = cx.NewObject(metadataProto)
 	var instanceMethodInitializers []*storage.Object
