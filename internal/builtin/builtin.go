@@ -377,8 +377,9 @@ func objectDefineProperties(cx *engine.ExecutionContext, o *storage.Object, prop
 		k storage.PropKey
 		d storage.PropDesc
 	}
-	var list []entry
-	for _, k := range cx.OwnKeys(src) {
+	ks := cx.OwnKeys(src)
+	list := make([]entry, 0, len(ks))
+	for _, k := range ks {
 		cx.PollStep()
 		d, ok := cx.GetOwnProperty(src, k)
 		if !ok || !d.Enumerable() {
@@ -704,9 +705,10 @@ func objectGetOwnPropertyDescriptors(cx *engine.ExecutionContext, this storage.V
 }
 
 func objectGetOwnPropertyNames(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	var out []storage.Value
+	ks := cx.OwnKeys(cx.ToObject(arg(args, 0)))
+	out := make([]storage.Value, 0, len(ks))
 	var pacer engine.Pacer
-	for _, k := range cx.OwnKeys(cx.ToObject(arg(args, 0))) {
+	for _, k := range ks {
 		pacer.Step(cx)
 		if !k.IsSymbol() {
 			out = append(out, cx.KeyValue(k))
