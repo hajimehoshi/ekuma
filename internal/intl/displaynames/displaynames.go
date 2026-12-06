@@ -13,14 +13,14 @@ import (
 
 // Names looks up the display names of a locale.
 type Names struct {
-	locale string
+	locale locale.CLDR
 	// short reports whether the short forms are preferred.
 	short bool
 }
 
-// New returns the names of the available locale l, preferring the short forms when short is
+// New returns the names of the CLDR locale l, preferring the short forms when short is
 // true.
-func New(l string, short bool) Names {
+func New(l locale.CLDR, short bool) Names {
 	return Names{
 		locale: l,
 		short:  short,

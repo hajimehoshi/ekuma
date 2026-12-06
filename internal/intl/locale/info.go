@@ -109,23 +109,23 @@ func CalendarsOf(t Tag) []string {
 	return cals
 }
 
-// collationsOf returns the collation types of the canonical locale s and its parents, other
+// collationsOf returns the collation types of the CLDR locale l and its parents, other
 // than "standard" and "search".
-func collationsOf(s string) []string {
+func collationsOf(l CLDR) []string {
 	var types []string
 	for {
-		if v, ok := cldr.Collations.Lookup(s); ok {
+		if v, ok := cldr.Collations.Lookup(string(l)); ok {
 			for c := range strings.FieldsSeq(v) {
 				if !slices.Contains(types, c) {
 					types = append(types, c)
 				}
 			}
 		}
-		p, ok := parent(s, true)
+		p, ok := parent(l, true)
 		if !ok {
 			break
 		}
-		s = p
+		l = p
 	}
 	slices.Sort(types)
 	return types
@@ -136,7 +136,7 @@ func CollationsOf(t Tag) []string {
 	if v, ok := t.Keyword("co"); ok {
 		return []string{v}
 	}
-	return collationsOf(t.BaseName())
+	return collationsOf(DataLocale(t.BaseName()))
 }
 
 var allCollations = sync.OnceValue(func() []string {
@@ -181,9 +181,9 @@ func HourCyclesOf(t Tag) []string {
 	return []string{"h23"}
 }
 
-// NumberingSystemOf returns the default numbering system of the available locale s.
-func NumberingSystemOf(s string) string {
-	if v, ok := cldr.DefaultNumberingSystems.Lookup(DataLocale(s)); ok {
+// NumberingSystemOf returns the default numbering system of the CLDR locale l.
+func NumberingSystemOf(l CLDR) string {
+	if v, ok := cldr.DefaultNumberingSystems.Lookup(string(l)); ok {
 		return v
 	}
 	return "latn"
@@ -196,7 +196,7 @@ func NumberingSystemsOf(t Tag) []string {
 		return []string{v}
 	}
 	if l, ok := BestAvailableLocale(t.BaseName()); ok {
-		return []string{NumberingSystemOf(l)}
+		return []string{NumberingSystemOf(DataLocale(l))}
 	}
 	return []string{"latn"}
 }

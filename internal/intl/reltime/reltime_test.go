@@ -7,11 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/reltime"
 )
 
 func TestReltimePatternsInvariants(t *testing.T) {
-	locales := []string{"en-US", "ja-JP", "sr-RS", "ar-EG", "de-DE", "fr-FR"}
+	locales := []locale.CLDR{"en-US", "ja-JP", "sr-Cyrl-RS", "ar-EG", "de-DE", "fr-FR"}
 	units := []string{"year", "quarter", "month", "week", "day", "hour", "minute", "second"}
 	styles := []string{"long", "short", "narrow"}
 	cats := []string{"zero", "one", "two", "few", "many", "other"}

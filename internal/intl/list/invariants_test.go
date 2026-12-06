@@ -9,19 +9,20 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/list"
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 func TestListFormatInvariants(t *testing.T) {
-	locales := []string{"es", "en", "he", "ar", "ja", "fr", "de", "hi", "ru"}
+	locales := []locale.CLDR{"es", "en", "he", "ar", "ja", "fr", "de", "hi", "ru"}
 	types := []string{"conjunction", "disjunction", "unit"}
 	styles := []string{"long", "short", "narrow"}
 
-	loneHigh := string(wtf8.FromUTF16([]uint16{0xD800}))
-	loneLow := string(wtf8.FromUTF16([]uint16{0xDC00}))
-	loneMixed := string(wtf8.FromUTF16([]uint16{'{', '0', '}', 0xD800}))
+	loneHigh := wtf8.FromUTF16([]uint16{0xD800})
+	loneLow := wtf8.FromUTF16([]uint16{0xDC00})
+	loneMixed := wtf8.FromUTF16([]uint16{'{', '0', '}', 0xD800})
 
-	poisonPool := []string{
+	poisonPool := []wtf8.String{
 		"",
 		"{0}",
 		"{1}",
@@ -40,7 +41,7 @@ func TestListFormatInvariants(t *testing.T) {
 		loneMixed,
 	}
 
-	lists := [][]string{
+	lists := [][]wtf8.String{
 		{},
 		{""},
 		{"{0}"},
@@ -57,7 +58,7 @@ func TestListFormatInvariants(t *testing.T) {
 	}
 
 	// Add length-20 list cycling through the poison pool.
-	longList := make([]string, 20)
+	longList := make([]wtf8.String, 20)
 	for i := range longList {
 		longList[i] = poisonPool[i%len(poisonPool)]
 	}
@@ -76,8 +77,8 @@ func TestListFormatInvariants(t *testing.T) {
 						continue
 					}
 
-					var elems []string
-					var joined strings.Builder
+					var elems []wtf8.String
+					var joined wtf8.Builder
 					for _, p := range parts {
 						if p.Type != "element" && p.Type != "literal" {
 							t.Errorf("%s/%s/%s (case %d): invalid part type %q", loc, typ, style, idx, p.Type)
@@ -103,9 +104,9 @@ func TestListFormatInvariants(t *testing.T) {
 					// Every literal '{' in input items must be preserved in the formatted output.
 					inBraces := 0
 					for _, item := range items {
-						inBraces += strings.Count(item, "{")
+						inBraces += strings.Count(string(item), "{")
 					}
-					if gotBraces := strings.Count(joined.String(), "{"); gotBraces < inBraces {
+					if gotBraces := strings.Count(string(joined.String()), "{"); gotBraces < inBraces {
 						t.Errorf("%s/%s/%s (case %d): literal '{' lost: got %d in %q, want >= %d",
 							loc, typ, style, idx, gotBraces, joined.String(), inBraces)
 					}
@@ -116,9 +117,9 @@ func TestListFormatInvariants(t *testing.T) {
 
 	// Explicit check for varying lengths 0, 1, 2, 3, 5, 20.
 	for _, n := range []int{0, 1, 2, 3, 5, 20} {
-		items := make([]string, n)
+		items := make([]wtf8.String, n)
 		for i := range n {
-			items[i] = fmt.Sprintf("{%d}", i)
+			items[i] = wtf8.String(fmt.Sprintf("{%d}", i))
 		}
 		fm := list.NewFormatter("es", "conjunction", "long")
 		parts := fm.Format(items)

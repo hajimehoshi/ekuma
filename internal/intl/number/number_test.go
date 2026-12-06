@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 )
@@ -170,7 +171,7 @@ func TestFormat(t *testing.T) {
 			// applies.
 			name: "data of the full locale",
 			o: number.Options{
-				Locale:          "zh-TW",
+				Locale:          locale.DataLocale("zh-TW"),
 				NumberingSystem: "latn",
 				Style:           "decimal",
 				Notation:        "compact",

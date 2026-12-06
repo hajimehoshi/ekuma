@@ -175,7 +175,7 @@ type Formatter struct {
 // NewFormatter returns a formatter of f with the numbering system nu in the time zone tz.
 func NewFormatter(f *Format, nu string, tz temporal.TimeZone) *Formatter {
 	t := f.tag
-	d := localeDataFor(t.BaseName(), f.calendar)
+	d := localeDataFor(locale.DataLocale(t.BaseName()), f.calendar)
 	digits := number.DigitsOf(nu)
 	var rules []dayPeriodRule
 	var rulesLoaded bool

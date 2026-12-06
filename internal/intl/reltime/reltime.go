@@ -11,14 +11,14 @@ import (
 
 // Patterns holds the patterns of a unit in a width for a locale.
 type Patterns struct {
-	locale string
+	locale locale.CLDR
 	// prefix is the prefix of the keys of the patterns in the records.
 	prefix string
 }
 
-// PatternsOf returns the patterns of the available locale l for the singular unit and the
+// PatternsOf returns the patterns of the CLDR locale l for the singular unit and the
 // style ("long", "short" or "narrow").
-func PatternsOf(l, unit, style string) Patterns {
+func PatternsOf(l locale.CLDR, unit, style string) Patterns {
 	return Patterns{
 		locale: l,
 		prefix: unit + style[:1] + "|",

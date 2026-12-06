@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/collate"
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -91,7 +92,7 @@ func checkStrictWeakOrder(t *testing.T, label string, items []wtf8.String, cmp f
 
 func TestCollateStrictWeakOrderInvariants(t *testing.T) {
 	items := poisonCollateStrings()
-	locales := []string{"en", "sv", "es", "de", "ja", "zh", "ar", "pl", "th"}
+	locales := []locale.CLDR{"en", "sv", "es", "de", "ja", "zh", "ar", "pl", "th"}
 	optionSets := []struct {
 		name string
 		opts collate.Options
@@ -109,7 +110,7 @@ func TestCollateStrictWeakOrderInvariants(t *testing.T) {
 	for _, loc := range locales {
 		for _, os := range optionSets {
 			c := collate.New(loc, "sort", os.opts)
-			checkStrictWeakOrder(t, loc+"/"+os.name, items, c.Compare)
+			checkStrictWeakOrder(t, string(loc)+"/"+os.name, items, c.Compare)
 		}
 	}
 

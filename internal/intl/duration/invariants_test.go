@@ -9,9 +9,10 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/duration"
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 )
 
-func buildDurationOptions(loc, style string, fracDigits int) duration.Options {
+func buildDurationOptions(loc locale.CLDR, style string, fracDigits int) duration.Options {
 	df := duration.DigitalFormatOf(loc)
 	opts := duration.Options{
 		Locale:           loc,
@@ -44,7 +45,7 @@ func buildDurationOptions(loc, style string, fracDigits int) duration.Options {
 }
 
 func TestDurationBoundaryAndEquivalenceInvariants(t *testing.T) {
-	locales := []string{"en", "fr", "sr", "ar", "ja", "de", "pl", "hi"}
+	locales := []locale.CLDR{"en", "fr", "sr", "ar", "ja", "de", "pl", "hi"}
 	styles := []string{"long", "short", "narrow", "digital"}
 	maxYear := float64((1 << 32) - 1)
 	maxSec := float64(int64(1)<<53 - 1)

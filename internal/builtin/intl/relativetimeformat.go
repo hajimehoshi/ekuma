@@ -19,8 +19,8 @@ import (
 // relativeTimeFormatData holds the internal slots of an Intl.RelativeTimeFormat object.
 type relativeTimeFormatData struct {
 	locale string
-	// dataLocale is the available locale whose data is used.
-	dataLocale      string
+	// dataLocale is the CLDR locale whose data is used.
+	dataLocale      locale.CLDR
 	numberingSystem string
 	style           string
 	numeric         string
@@ -109,7 +109,7 @@ func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value 
 	past := math.Signbit(value)
 	x := number.FromFloat(math.Abs(value))
 	s, _ := rtf.pluralDigits.FormatToString(x)
-	category := plural.Select(locale.DataLocale(rtf.dataLocale), false, s, 0)
+	category := plural.Select(rtf.dataLocale, false, s, 0)
 	pattern := patterns.Pattern(past, category)
 	formatted := rtf.nf.Format(x, cx.Poll)
 	var out []relativeTimePart

@@ -13,7 +13,7 @@ import (
 )
 
 func TestDisplayNamesInvariants(t *testing.T) {
-	locales := []string{
+	locales := []locale.CLDR{
 		"en", "fr", "es", "ar", "de", "ja", "pl", "ru", "sl", "sr", "hi", "zh-Hans", "he",
 	}
 	regions := []string{"US", "JP", "GB", "001", "419", "ZZ", "999", "", "INVALID", strings.Repeat("A", 128)}

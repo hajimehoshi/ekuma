@@ -20,7 +20,7 @@ func TestResolveLocale(t *testing.T) {
 		option     string
 		hasOption  bool
 		wantLocale string
-		wantData   string
+		wantData   locale.CLDR
 		wantValue  string
 	}{
 		{
@@ -77,6 +77,13 @@ func TestResolveLocale(t *testing.T) {
 			wantData:   "zh",
 			wantValue:  "latn",
 		},
+		{
+			name:       "scriptless available locale resolves to CLDR data locale",
+			requested:  []string{"zh-TW-u-nu-thai"},
+			wantLocale: "zh-TW-u-nu-thai",
+			wantData:   "zh-Hant-TW",
+			wantValue:  "thai",
+		},
 	} {
 		r := locale.ResolveLocale(tc.requested, "en-US", true, []locale.ExtensionKey{{
 			Key:       "nu",
@@ -107,10 +114,10 @@ func TestResolveLocaleNullOption(t *testing.T) {
 
 func TestDataLocale(t *testing.T) {
 	// zh-TW is available as the language-region form of zh-Hant-TW, whose data applies.
-	if got, want := locale.DataLocale("zh-TW"), "zh-Hant-TW"; got != want {
+	if got, want := locale.DataLocale("zh-TW"), locale.CLDR("zh-Hant-TW"); got != want {
 		t.Errorf("DataLocale(%q): got %q, want %q", "zh-TW", got, want)
 	}
-	if got, want := locale.DataLocale("de-AT"), "de-AT"; got != want {
+	if got, want := locale.DataLocale("de-AT"), locale.CLDR("de-AT"); got != want {
 		t.Errorf("DataLocale(%q): got %q, want %q", "de-AT", got, want)
 	}
 }

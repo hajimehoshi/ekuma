@@ -73,7 +73,7 @@ func newIntervalInfo(d *localeData) *intervalInfo {
 		formats: map[string]*[calCount]pattern{},
 	}
 	fields := d.calendarFields("I")
-	lang, _, _ := strings.Cut(d.chain[0], "-")
+	lang, _, _ := strings.Cut(string(d.chain[0]), "-")
 	for _, k := range sortedKeys(fields) {
 		raw := fields[k]
 		if lang == "en" {

@@ -16,15 +16,15 @@ import (
 // categoryOrder are the plural categories in the order of ECMA-402.
 var categoryOrder = []string{"zero", "one", "two", "few", "many", "other"}
 
-// lookup returns the data of m for the locale l of CLDR: that of l, one of its ancestors
+// lookup returns the data of m for the CLDR locale l: that of l, one of its ancestors
 // other than the root locale, its language, or the root locale.
-func lookup(m cldr.Map, l string) (string, bool) {
+func lookup(m cldr.Map, l locale.CLDR) (string, bool) {
 	for p, ok := l, true; ok && p != "und"; p, ok = locale.Parent(p) {
-		if v, ok := m.Lookup(p); ok {
+		if v, ok := m.Lookup(string(p)); ok {
 			return v, true
 		}
 	}
-	lang, _, _ := strings.Cut(l, "-")
+	lang, _, _ := strings.Cut(string(l), "-")
 	if v, ok := m.Lookup(lang); ok {
 		return v, true
 	}
@@ -49,14 +49,14 @@ type relation struct {
 }
 
 type ruleKey struct {
-	locale  string
+	locale  locale.CLDR
 	ordinal bool
 }
 
 var ruleCache sync.Map
 
-// rules returns the rules of the locale l of CLDR.
-func rules(l string, ordinal bool) []rule {
+// rules returns the rules of the CLDR locale l.
+func rules(l locale.CLDR, ordinal bool) []rule {
 	k := ruleKey{
 		locale:  l,
 		ordinal: ordinal,
@@ -209,11 +209,11 @@ func (c orCondition) matches(o operands) bool {
 	return false
 }
 
-// Select returns the plural category of the number s in the locale l of CLDR. s is a
+// Select returns the plural category of the number s in the CLDR locale l. s is a
 // non-negative decimal string of ASCII digits with an optional full stop, and e is the
 // exponent of compact decimal notation that s was formatted with, 0 for other notations.
 // ordinal selects the ordinal rules instead of the cardinal rules.
-func Select(l string, ordinal bool, s string, e int) string {
+func Select(l locale.CLDR, ordinal bool, s string, e int) string {
 	o := newOperands(s, e)
 	for _, r := range rules(l, ordinal) {
 		if r.cond.matches(o) {
@@ -223,9 +223,9 @@ func Select(l string, ordinal bool, s string, e int) string {
 	return "other"
 }
 
-// Categories returns the plural categories of the locale l of CLDR in the order "zero",
+// Categories returns the plural categories of the CLDR locale l in the order "zero",
 // "one", "two", "few", "many", "other".
-func Categories(l string, ordinal bool) []string {
+func Categories(l locale.CLDR, ordinal bool) []string {
 	rs := rules(l, ordinal)
 	var out []string
 	for _, c := range categoryOrder {
@@ -263,9 +263,9 @@ func categoryIndex(c string) int {
 	return -1
 }
 
-// rangeTable returns the cached plural range lookup table for the locale l of CLDR, or nil if
+// rangeTable returns the cached plural range lookup table for the CLDR locale l, or nil if
 // the locale has no plural range data.
-func rangeTable(l string) *[6][6]string {
+func rangeTable(l locale.CLDR) *[6][6]string {
 	if v, ok := rangeCache.Load(l); ok {
 		return v.(*[6][6]string)
 	}
@@ -293,8 +293,8 @@ func rangeTable(l string) *[6][6]string {
 }
 
 // SelectRange returns the plural category of a range from a number of the category start
-// to one of the category end in the locale l of CLDR.
-func SelectRange(l, start, end string) string {
+// to one of the category end in the CLDR locale l.
+func SelectRange(l locale.CLDR, start, end string) string {
 	tbl := rangeTable(l)
 	if tbl == nil {
 		return "other"

@@ -363,7 +363,7 @@ func thisNumberFormat(cx *engine.ExecutionContext, this storage.Value, name stri
 
 // partsArray returns the parts as an array of objects with the properties "type" and
 // "value", and "source" for range parts.
-func partsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ, value, source string)) storage.Value {
+func partsArray[S ~string](cx *engine.ExecutionContext, n int, part func(i int) (typ string, value S, source string)) storage.Value {
 	keys := [...]storage.PropKey{
 		storage.NamedKey(cx.Intern("type")),
 		storage.NamedKey(cx.Intern("value")),

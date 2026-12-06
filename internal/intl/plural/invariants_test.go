@@ -8,11 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 )
 
 func TestPluralInvariants(t *testing.T) {
-	locales := []string{
+	locales := []locale.CLDR{
 		"en", "fr", "es", "ar", "de", "ja", "pl", "ru", "sl", "sr",
 		"hi", "cy", "pt-BR", "pt-PT", "zh", "he", "und",
 	}

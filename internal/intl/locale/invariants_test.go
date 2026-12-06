@@ -258,7 +258,7 @@ func BenchmarkResolveLocale(b *testing.B) {
 		{
 			Key: "nu",
 			Values: func(l string) []string {
-				return append([]string{locale.NumberingSystemOf(l)}, locale.NumberingSystems()...)
+				return append([]string{locale.NumberingSystemOf(locale.DataLocale(l))}, locale.NumberingSystems()...)
 			},
 		},
 	}

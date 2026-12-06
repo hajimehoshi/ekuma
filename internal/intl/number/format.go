@@ -10,14 +10,15 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
 
 // Options holds the resolved options of an Intl.NumberFormat.
 type Options struct {
-	// Locale is the available locale whose data is used.
-	Locale string
+	// Locale is the CLDR locale whose data is used.
+	Locale locale.CLDR
 	// NumberingSystem is the numbering system, one with digits.
 	NumberingSystem string
 	// Style is "decimal", "percent", "currency" or "unit".
@@ -53,8 +54,8 @@ type Part struct {
 type Formatter struct {
 	o *Options
 	d *localeData
-	// pluralLocale is the locale of CLDR for plural rules.
-	pluralLocale string
+	// pluralLocale is the CLDR locale for plural rules.
+	pluralLocale locale.CLDR
 
 	decimal, group, minus, plus, percent, approximately, exponential, infinity, nan string
 	digits                                                                          []string

@@ -7,15 +7,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 	"github.com/hajimehoshi/ekuma/internal/intl/reltime"
 )
 
 func TestReltimeBoundaryInvariants(t *testing.T) {
-	locales := []string{
+	locales := []locale.CLDR{
 		"en-US", "fr-FR", "es-ES", "ar-EG", "de-DE", "ja-JP",
-		"pl-PL", "ru-RU", "sl-SI", "sr-RS", "hi-IN", "zh-CN", "he-IL",
+		"pl-PL", "ru-RU", "sl-SI", "sr-Cyrl-RS", "hi-IN", "zh-Hans-CN", "he-IL",
 	}
 	units := []string{"year", "quarter", "month", "week", "day", "hour", "minute", "second"}
 	styles := []string{"long", "short", "narrow"}

@@ -27,8 +27,8 @@ type Resolution struct {
 	// Locale is the [[Locale]] of the result: the available locale that matched, with the
 	// keywords of the request that apply.
 	Locale string
-	// DataLocale is the available locale whose data applies.
-	DataLocale string
+	// DataLocale is the CLDR locale whose data applies.
+	DataLocale CLDR
 	// Values are the resolved values of the keys, in the order of the keys.
 	Values []string
 }
@@ -42,7 +42,7 @@ func CanonicalizeUValue(key, value string) string {
 func ResolveLocale(requested []string, defaultLocale string, bestFit bool, keys []ExtensionKey) Resolution {
 	found, request := allLocales.Match(requested, defaultLocale, bestFit)
 	r := Resolution{
-		DataLocale: found,
+		DataLocale: DataLocale(found),
 	}
 	var supported []Keyword
 	for _, k := range keys {

@@ -361,10 +361,10 @@ type Collator struct {
 	backwards bool
 }
 
-// find returns the tailoring of the type typ for the locale l or its parents.
-func find(l, typ string) *tailoring {
+// find returns the tailoring of the type typ for the CLDR locale l or its parents.
+func find(l locale.CLDR, typ string) *tailoring {
 	for {
-		if t := lookupTailoring(l + "/" + typ); t != nil {
+		if t := lookupTailoring(string(l) + "/" + typ); t != nil {
 			return t
 		}
 		p, ok := locale.CollationParent(l)
@@ -377,7 +377,7 @@ func find(l, typ string) *tailoring {
 
 // tailoringOf returns the tailoring of the type typ for the CLDR locale l: "standard",
 // "search", or another type of collation.
-func tailoringOf(l, typ string) *tailoring {
+func tailoringOf(l locale.CLDR, typ string) *tailoring {
 	switch typ {
 	case "standard":
 		if d := defaultType(l); d != "" {
@@ -396,14 +396,14 @@ func tailoringOf(l, typ string) *tailoring {
 	return tailoringOf(l, "standard")
 }
 
-// defaultType returns the default collation type of the locale l, or an empty string for
+// defaultType returns the default collation type of the CLDR locale l, or an empty string for
 // "standard".
-func defaultType(l string) string {
+func defaultType(l locale.CLDR) string {
 	for {
-		if d, ok := collation.DefaultTypes[l]; ok {
+		if d, ok := collation.DefaultTypes[string(l)]; ok {
 			return d
 		}
-		if lookupTailoring(l+"/standard") != nil {
+		if lookupTailoring(string(l)+"/standard") != nil {
 			return ""
 		}
 		p, ok := locale.CollationParent(l)
@@ -416,7 +416,7 @@ func defaultType(l string) string {
 
 // Defaults returns the case first setting ("upper", "lower" or "false") and whether
 // punctuation is ignored by default for the type typ of the CLDR locale l.
-func Defaults(l, typ string) (caseFirst string, ignorePunctuation bool) {
+func Defaults(l locale.CLDR, typ string) (caseFirst string, ignorePunctuation bool) {
 	t := tailoringOf(l, typ)
 	if t == nil {
 		return "false", false
@@ -431,7 +431,7 @@ func Defaults(l, typ string) (caseFirst string, ignorePunctuation bool) {
 }
 
 // New returns a collator for the type typ of the CLDR locale l.
-func New(l, typ string, o Options) *Collator {
+func New(l locale.CLDR, typ string, o Options) *Collator {
 	c := &Collator{
 		t:         tailoringOf(l, typ),
 		strength:  o.Strength,

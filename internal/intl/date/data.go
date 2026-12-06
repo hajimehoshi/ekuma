@@ -15,7 +15,7 @@ import (
 // localeData looks up the CLDR data of a locale, inheriting it from its ancestors.
 type localeData struct {
 	// chain is the CLDR locale whose data applies, followed by its ancestors.
-	chain []string
+	chain []locale.CLDR
 	// calendars are the tables of the calendar, the first one that has a field winning.
 	calendars []cldr.Map
 	iso8601   bool
@@ -59,7 +59,7 @@ func calendarTables(cal string) []cldr.Map {
 }
 
 type localeDataKey struct {
-	locale   string
+	locale   locale.CLDR
 	calendar string
 }
 
@@ -68,8 +68,8 @@ var (
 	localeDataCache = map[localeDataKey]*localeData{}
 )
 
-// localeDataFor returns the cached immutable data of the available locale l for the calendar cal.
-func localeDataFor(l, cal string) *localeData {
+// localeDataFor returns the cached immutable data of the CLDR locale l for the calendar cal.
+func localeDataFor(l locale.CLDR, cal string) *localeData {
 	k := localeDataKey{
 		locale:   l,
 		calendar: cal,
@@ -91,10 +91,10 @@ func localeDataFor(l, cal string) *localeData {
 	return d
 }
 
-// newLocaleData returns the data of the available locale l for the calendar cal.
-func newLocaleData(l, cal string) *localeData {
-	var chain []string
-	for c, ok := locale.DataLocale(l), true; ok; c, ok = locale.Parent(c) {
+// newLocaleData returns the data of the CLDR locale l for the calendar cal.
+func newLocaleData(l locale.CLDR, cal string) *localeData {
+	var chain []locale.CLDR
+	for c, ok := l, true; ok; c, ok = locale.Parent(c) {
 		chain = append(chain, c)
 	}
 	return &localeData{
@@ -108,7 +108,7 @@ func newLocaleData(l, cal string) *localeData {
 // status.
 func (d *localeData) lookupStatus(m cldr.Map, key string) (string, cldr.FieldStatus) {
 	for _, l := range d.chain {
-		r, ok := m.Lookup(l)
+		r, ok := m.Lookup(string(l))
 		if !ok {
 			continue
 		}
@@ -154,7 +154,7 @@ func (d *localeData) calendarFields(prefix string) map[string]string {
 	var blocked map[string]bool
 	for _, m := range d.tables(prefix) {
 		for _, l := range d.chain {
-			r, ok := m.Lookup(l)
+			r, ok := m.Lookup(string(l))
 			if !ok {
 				continue
 			}

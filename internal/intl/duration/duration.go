@@ -14,6 +14,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // Units are the units of a duration from the largest, in the plural form of Temporal.
@@ -51,8 +52,8 @@ type DigitalFormat struct {
 	TwoDigitHours         bool
 }
 
-// DigitalFormatOf returns the digital format of the available locale l.
-func DigitalFormatOf(l string) DigitalFormat {
+// DigitalFormatOf returns the digital format of the CLDR locale l.
+func DigitalFormatOf(l locale.CLDR) DigitalFormat {
 	hm, _ := locale.LookupField(cldr.UnitData, l, "Dhm")
 	ms, _ := locale.LookupField(cldr.UnitData, l, "Dms")
 	return DigitalFormat{
@@ -74,8 +75,8 @@ func separator(p string, a, b byte) string {
 
 // Options holds the resolved options of an Intl.DurationFormat.
 type Options struct {
-	// Locale is the available locale whose data is used.
-	Locale          string
+	// Locale is the CLDR locale whose data is used.
+	Locale          locale.CLDR
 	NumberingSystem string
 	// Style is "long", "short", "narrow" or "digital".
 	Style string
@@ -432,13 +433,13 @@ func (f *Formatter) listParts(partitioned [][]Part) []Part {
 	case 1:
 		return partitioned[0]
 	}
-	strs := make([]string, len(partitioned))
+	strs := make([]wtf8.String, len(partitioned))
 	for i, parts := range partitioned {
 		var b strings.Builder
 		for _, p := range parts {
 			b.WriteString(p.Value)
 		}
-		strs[i] = b.String()
+		strs[i] = wtf8.String(b.String())
 	}
 	var out []Part
 	j := 0
@@ -450,7 +451,7 @@ func (f *Formatter) listParts(partitioned [][]Part) []Part {
 		}
 		out = append(out, Part{
 			Type:  "literal",
-			Value: lp.Value,
+			Value: string(lp.Value),
 		})
 	}
 	return out

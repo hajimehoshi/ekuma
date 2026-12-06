@@ -7,17 +7,17 @@ package list
 import (
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // Part is a part of a formatted list.
 type Part struct {
 	// Type is "element" or "literal".
 	Type  string
-	Value string
+	Value wtf8.String
 }
 
 // splitPat is a pre-split pattern with {0} followed by {1} as its only placeables.
@@ -35,9 +35,9 @@ type Formatter struct {
 	language string
 }
 
-// NewFormatter returns a formatter for the available locale l, the type ("conjunction",
+// NewFormatter returns a formatter for the CLDR locale l, the type ("conjunction",
 // "disjunction" or "unit") and the style ("long", "short" or "narrow").
-func NewFormatter(l, typ, style string) *Formatter {
+func NewFormatter(l locale.CLDR, typ, style string) *Formatter {
 	var typeCode string
 	switch typ {
 	case "conjunction":
@@ -52,7 +52,7 @@ func NewFormatter(l, typ, style string) *Formatter {
 		v, _ := locale.LookupField(cldr.ListPatterns, l, prefix+k)
 		return v
 	}
-	lang, _, _ := strings.Cut(locale.DataLocale(l), "-")
+	lang, _, _ := strings.Cut(string(l), "-")
 	start := get("s")
 	middle := get("m")
 	end := get("e")
@@ -71,7 +71,7 @@ func NewFormatter(l, typ, style string) *Formatter {
 }
 
 // Format implements CreatePartsFromList.
-func (f *Formatter) Format(list []string) []Part {
+func (f *Formatter) Format(list []wtf8.String) []Part {
 	switch len(list) {
 	case 0:
 		return nil
@@ -190,19 +190,19 @@ func parseNestedPattern(p string) nestedPat {
 	return np
 }
 
-func appendNestedPieces(out []Part, pieces []nestedPiece, elem string) []Part {
+func appendNestedPieces(out []Part, pieces []nestedPiece, elem wtf8.String) []Part {
 	for _, pc := range pieces {
 		if pc.elem {
 			out = append(out, Part{Type: "element", Value: elem})
 		} else {
-			out = append(out, Part{Type: "literal", Value: pc.lit})
+			out = append(out, Part{Type: "literal", Value: wtf8.String(pc.lit)})
 		}
 	}
 	return out
 }
 
 // formatNested is Format for arbitrary patterns, using endPat for the final pair.
-func (f *Formatter) formatNested(list []string, endPat string) []Part {
+func (f *Formatter) formatNested(list []wtf8.String, endPat string) []Part {
 	startNP := parseNestedPattern(f.start)
 	middleNP := parseNestedPattern(f.middle)
 	endNP := parseNestedPattern(endPat)
@@ -270,21 +270,21 @@ func appendLiteral(parts []Part, s string) []Part {
 	if s == "" {
 		return parts
 	}
-	return append(parts, Part{Type: "literal", Value: s})
+	return append(parts, Part{Type: "literal", Value: wtf8.String(s)})
 }
 
 // contextualSplit returns the pattern p and its pre-split form sp, changed for next, the element
 // after the conjunction, as ICU's ListFormatter does: the Spanish "{0} y {1}" and "{0} o {1}"
 // become "{0} e {1}" and "{0} u {1}" as [changesToE] and [changesToU] report, and the Hebrew
 // "{0} ו{1}" becomes "{0} ו-{1}" when next starts with a character outside the Hebrew script.
-func (f *Formatter) contextualSplit(p string, sp splitPat, next string) (string, splitPat) {
+func (f *Formatter) contextualSplit(p string, sp splitPat, next wtf8.String) (string, splitPat) {
 	switch {
 	case f.language == "es" && p == "{0} y {1}" && changesToE(next):
 		return "{0} e {1}", splitPat{mid: " e ", ok: true}
 	case f.language == "es" && p == "{0} o {1}" && changesToU(next):
 		return "{0} u {1}", splitPat{mid: " u ", ok: true}
 	case f.language == "he" && p == "{0} ו{1}" && next != "":
-		if r, _ := utf8.DecodeRuneInString(next); !unicode.Is(unicode.Hebrew, r) {
+		if r, _ := wtf8.DecodeRune(next); !unicode.Is(unicode.Hebrew, r) {
 			return "{0} ו-{1}", splitPat{mid: " ו-", ok: true}
 		}
 	}
@@ -302,7 +302,7 @@ func asciiLower(c byte) byte {
 // with ASCII "hi" not followed by ASCII "a" or "e", ignoring case. Matching ICU's Spanish
 // ListFormatter rules intentionally inspects only ASCII letters; accented forms such as "í" or
 // "hí" do not match.
-func changesToE(s string) bool {
+func changesToE(s wtf8.String) bool {
 	if len(s) == 0 {
 		return false
 	}
@@ -327,7 +327,7 @@ func changesToE(s string) bool {
 // ListFormatter rules intentionally inspects only ASCII letters (not "ó" or "hó") and requires
 // exact "11" or an ASCII space after "11" (so inputs like "11." and "11.2" keep "o", as ICU's
 // TestContextual expects).
-func changesToU(s string) bool {
+func changesToU(s wtf8.String) bool {
 	if len(s) == 0 {
 		return false
 	}
@@ -338,7 +338,7 @@ func changesToU(s string) bool {
 	if c0 == 'h' && len(s) >= 2 && asciiLower(s[1]) == 'o' {
 		return true
 	}
-	return s == "11" || strings.HasPrefix(s, "11 ")
+	return s == "11" || len(s) >= 3 && s[:3] == "11 "
 }
 
 // deconstruct implements DeconstructPattern for a pattern with the placeables {0} and {1}.
@@ -347,11 +347,11 @@ func deconstruct(p string, first, second []Part) []Part {
 	for p != "" {
 		i, which := nextPlaceable(p)
 		if i < 0 {
-			out = append(out, Part{Type: "literal", Value: p})
+			out = append(out, Part{Type: "literal", Value: wtf8.String(p)})
 			break
 		}
 		if i > 0 {
-			out = append(out, Part{Type: "literal", Value: p[:i]})
+			out = append(out, Part{Type: "literal", Value: wtf8.String(p[:i])})
 		}
 		if which == '0' {
 			out = append(out, first...)

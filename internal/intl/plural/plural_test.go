@@ -7,12 +7,13 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 )
 
 func TestSelect(t *testing.T) {
 	for _, tc := range []struct {
-		locale  string
+		locale  locale.CLDR
 		ordinal bool
 		s       string
 		e       int
@@ -103,7 +104,8 @@ func TestCategories(t *testing.T) {
 
 func TestSelectRange(t *testing.T) {
 	for _, tc := range []struct {
-		locale, start, end, want string
+		locale           locale.CLDR
+		start, end, want string
 	}{
 		{
 			locale: "lv",
@@ -133,7 +135,9 @@ func TestSelectRange(t *testing.T) {
 
 func BenchmarkPluralSelectRange(b *testing.B) {
 	for _, tc := range []struct {
-		name, locale, start, end string
+		name       string
+		locale     locale.CLDR
+		start, end string
 	}{
 		{"en", "en", "one", "other"},
 		{"ru", "ru", "one", "few"},

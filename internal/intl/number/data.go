@@ -14,15 +14,15 @@ import (
 
 // localeData looks up the number data of a locale, inheriting it from its ancestors.
 type localeData struct {
-	// chain is the locale of CLDR whose data applies, followed by its ancestors.
-	chain []string
+	// chain is the CLDR locale whose data applies, followed by its ancestors.
+	chain []locale.CLDR
 	// nu is the numbering system.
 	nu string
 }
 
-func newLocaleData(available, nu string) *localeData {
-	var chain []string
-	for l, ok := locale.DataLocale(available), true; ok; l, ok = locale.Parent(l) {
+func newLocaleData(l locale.CLDR, nu string) *localeData {
+	var chain []locale.CLDR
+	for ok := true; ok; l, ok = locale.Parent(l) {
 		chain = append(chain, l)
 	}
 	return &localeData{
@@ -34,7 +34,7 @@ func newLocaleData(available, nu string) *localeData {
 // lookup returns the field key of the records in m for the locale.
 func (d *localeData) lookup(m cldr.Map, key string) (string, bool) {
 	for _, l := range d.chain {
-		r, ok := m.Lookup(l)
+		r, ok := m.Lookup(string(l))
 		if !ok {
 			continue
 		}
@@ -178,7 +178,7 @@ func positiveSubpattern(p string) string {
 }
 
 type defaultCompactKey struct {
-	locale string
+	locale locale.CLDR
 	long   bool
 }
 
@@ -187,9 +187,9 @@ var (
 	defaultCompactCache = map[defaultCompactKey]*compact{}
 )
 
-// defaultCompactFor returns the cached compact patterns of the available locale's default
+// defaultCompactFor returns the cached compact patterns of the CLDR locale's default
 // numbering system.
-func defaultCompactFor(dataLocale string, long bool) *compact {
+func defaultCompactFor(dataLocale locale.CLDR, long bool) *compact {
 	k := defaultCompactKey{
 		locale: dataLocale,
 		long:   long,
@@ -200,7 +200,7 @@ func defaultCompactFor(dataLocale string, long bool) *compact {
 	if ok {
 		return c
 	}
-	d := newLocaleData(dataLocale, locale.NumberingSystemOf(locale.DataLocale(dataLocale)))
+	d := newLocaleData(dataLocale, locale.NumberingSystemOf(dataLocale))
 	kind := "s"
 	if long {
 		kind = "l"
@@ -224,8 +224,8 @@ type PluralFormatter struct {
 	compact *compact
 }
 
-// NewPluralFormatter returns a [PluralFormatter] for the given locale, notation, and digits.
-func NewPluralFormatter(dataLocale, notation string, compactLong bool, digits Digits) PluralFormatter {
+// NewPluralFormatter returns a [PluralFormatter] for the given CLDR locale, notation, and digits.
+func NewPluralFormatter(dataLocale locale.CLDR, notation string, compactLong bool, digits Digits) PluralFormatter {
 	pf := PluralFormatter{
 		o: Options{
 			Notation: notation,
@@ -281,15 +281,15 @@ func (pf *PluralFormatter) Format(x Decimal) (string, int) {
 
 // FormatForPlural formats the finite decimal x according to notation and digits, returning the
 // decimal string for plural rule selection and the compact exponent (0 for other notations).
-func FormatForPlural(dataLocale, notation string, compactLong bool, digits Digits, x Decimal) (string, int) {
+func FormatForPlural(dataLocale locale.CLDR, notation string, compactLong bool, digits Digits, x Decimal) (string, int) {
 	pf := NewPluralFormatter(dataLocale, notation, compactLong, digits)
 	return pf.Format(x)
 }
 
 // CompactExponent returns the exponent of compact decimal notation for the absolute value
-// of the finite x, in the available locale l with its default numbering system. long selects
+// of the finite x, in the CLDR locale l with its default numbering system. long selects
 // the long form.
-func CompactExponent(l string, long bool, x Decimal) int {
+func CompactExponent(l locale.CLDR, long bool, x Decimal) int {
 	if x.IsZero() {
 		return 0
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/collate"
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -18,7 +19,7 @@ func TestSort(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name   string
-		locale string
+		locale locale.CLDR
 		typ    string
 		opts   collate.Options
 		in     string
@@ -225,7 +226,7 @@ func TestNumericSegmentLeadingZeros(t *testing.T) {
 func TestBackwardSecondary(t *testing.T) {
 	// French of Canada compares the accents from the end of the strings.
 	for _, tc := range []struct {
-		locale string
+		locale locale.CLDR
 		want   int
 	}{
 		{
@@ -248,7 +249,7 @@ func TestBackwardSecondary(t *testing.T) {
 
 func TestDefaults(t *testing.T) {
 	for _, tc := range []struct {
-		locale            string
+		locale            locale.CLDR
 		caseFirst         string
 		ignorePunctuation bool
 	}{
@@ -298,8 +299,8 @@ func BenchmarkCompare(b *testing.B) {
 	for w := range strings.FieldsSeq("The quick brown fox jumps over the lazy dog Ångström façade naïve coöperate résumé Zürich") {
 		words = append(words, wtf8.String(w))
 	}
-	for _, l := range []string{"und", "de", "zh"} {
-		b.Run(l, func(b *testing.B) {
+	for _, l := range []locale.CLDR{"und", "de", "zh"} {
+		b.Run(string(l), func(b *testing.B) {
 			c := collate.New(l, "standard", collate.Options{
 				Strength: 3,
 			})

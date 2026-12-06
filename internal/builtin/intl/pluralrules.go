@@ -15,8 +15,8 @@ import (
 // pluralRulesData holds the internal slots of an Intl.PluralRules object.
 type pluralRulesData struct {
 	locale string
-	// dataLocale is the locale of CLDR whose rules apply.
-	dataLocale     string
+	// dataLocale is the CLDR locale whose rules apply.
+	dataLocale     locale.CLDR
 	ordinal        bool
 	notation       string
 	compactDisplay string
@@ -48,7 +48,7 @@ func newPluralRules(cx *engine.ExecutionContext, this storage.Value, args []stor
 	res := locale.ResolveLocale(requested, defaultLocale(cx), bestFit, nil)
 	pr := &pluralRulesData{
 		locale:     res.Locale,
-		dataLocale: locale.DataLocale(res.DataLocale),
+		dataLocale: res.DataLocale,
 	}
 	pr.ordinal = getStringOption(cx, options, "type", "cardinal", "cardinal", "ordinal") == "ordinal"
 	pr.notation = getStringOption(cx, options, "notation", "standard", "standard", "scientific", "engineering", "compact")

@@ -108,7 +108,7 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value) *c
 	if cd.collation == "" {
 		cd.collation = "default"
 	}
-	dataLocale := locale.DataLocale(res.DataLocale)
+	dataLocale := res.DataLocale
 	cd.sensitivity = getStringOption(cx, options, "sensitivity", "variant", "base", "accent", "case", "variant")
 	_, defaultIgnore := collate.Defaults(dataLocale, typ)
 	cd.ignorePunctuation = defaultIgnore

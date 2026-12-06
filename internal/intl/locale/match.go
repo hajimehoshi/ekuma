@@ -52,25 +52,29 @@ func IsAvailable(s string) bool {
 	return ok
 }
 
+// CLDR is a locale identifier resolved for CLDR table lookup, as returned by [DataLocale],
+// [Parent], or [CollationParent].
+type CLDR string
+
 // DataLocale returns the locale of CLDR whose data applies to the available locale s.
-func DataLocale(s string) string {
+func DataLocale(s string) CLDR {
 	if l, ok := defaultRegionLocales()[s]; ok && !cldr.AvailableLocales.Contains(s) {
-		return l
+		return CLDR(l)
 	}
-	return s
+	return CLDR(s)
 }
 
-// Parent returns the parent locale of the locale s of CLDR in the inheritance chain of CLDR,
-// with "und" for the root locale, and reports false when s is the root locale.
-func Parent(s string) (string, bool) {
-	return parent(s, false)
+// Parent returns the parent locale of the CLDR locale l in the inheritance chain of CLDR,
+// with "und" for the root locale, and reports false when l is the root locale.
+func Parent(l CLDR) (CLDR, bool) {
+	return parent(l, false)
 }
 
-// CollationParent returns the parent locale of the locale s of CLDR in the inheritance chain
-// of the collation data of CLDR, with "und" for the root locale, and reports false when s is
+// CollationParent returns the parent locale of the CLDR locale l in the inheritance chain
+// of the collation data of CLDR, with "und" for the root locale, and reports false when l is
 // the root locale.
-func CollationParent(s string) (string, bool) {
-	return parent(s, true)
+func CollationParent(l CLDR) (CLDR, bool) {
+	return parent(l, true)
 }
 
 // BestAvailableLocale implements BestAvailableLocale of ECMA-402 for the canonical language
@@ -459,17 +463,18 @@ func fromHost(s string) (string, bool) {
 // of CLDR, with "und" for the root locale, and reports false when s is the root locale.
 // collation selects the parents of collation data, where, as in ICU, a locale whose script
 // is not the likely one inherits from its language.
-func parent(s string, collation bool) (string, bool) {
+func parent(l CLDR, collation bool) (CLDR, bool) {
+	s := string(l)
 	if s == "und" {
 		return "", false
 	}
 	if collation {
 		if p, ok := cldr.CollationParentLocales.Lookup(s); ok {
-			return p, true
+			return CLDR(p), true
 		}
 	}
 	if p, ok := cldr.ParentLocales.Lookup(s); ok && (!collation || p != "und") {
-		return p, true
+		return CLDR(p), true
 	}
 	t, ok := Parse(s)
 	if !ok {
@@ -494,14 +499,14 @@ func parent(s string, collation bool) (string, bool) {
 	default:
 		return "und", true
 	}
-	return id.String(), true
+	return CLDR(id.String()), true
 }
 
-// LookupField returns the field key of the records in m for the locale of CLDR whose data
-// applies to the available locale l, inheriting the field from its ancestors.
-func LookupField(m cldr.Map, l, key string) (string, bool) {
-	for l, ok := DataLocale(l), true; ok; l, ok = Parent(l) {
-		r, ok := m.Lookup(l)
+// LookupField returns the field key of the records in m for the CLDR locale l, inheriting
+// the field from its ancestors.
+func LookupField(m cldr.Map, l CLDR, key string) (string, bool) {
+	for ok := true; ok; l, ok = Parent(l) {
+		r, ok := m.Lookup(string(l))
 		if !ok {
 			continue
 		}

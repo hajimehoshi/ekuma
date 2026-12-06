@@ -11,10 +11,11 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/duration"
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 )
 
 func TestDurationFormatInvariants(t *testing.T) {
-	locales := []string{"en-US", "de-DE", "fr-FR", "ja-JP", "ar-EG", "sv-SE", "zh-CN"}
+	locales := []locale.CLDR{"en-US", "de-DE", "fr-FR", "ja-JP", "ar-EG", "sv-SE", "zh-Hans-CN"}
 	styles := []string{"long", "short", "narrow", "digital"}
 	sample := duration.Duration{0, 0, 0, 1, 2, 3, 4, 500, 0, 0}
 	zero := duration.Duration{}

@@ -119,7 +119,8 @@ var (
 var styleLetters = [4]string{"f", "l", "m", "s"}
 
 func newGenerator(t locale.Tag, cal string) *generator {
-	d := localeDataFor(t.BaseName(), cal)
+	cldrLocale := locale.DataLocale(t.BaseName())
+	d := localeDataFor(cldrLocale, cal)
 	g := &generator{
 		data: d,
 	}
@@ -167,7 +168,7 @@ func newGenerator(t locale.Tag, cal string) *generator {
 			g.fieldNames[f] = n
 		}
 	}
-	nu := locale.NumberingSystemOf(locale.DataLocale(t.BaseName()))
+	nu := locale.NumberingSystemOf(cldrLocale)
 	if v, ok := t.Keyword("nu"); ok {
 		nu = v
 	}

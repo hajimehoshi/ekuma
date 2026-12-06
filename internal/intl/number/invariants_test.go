@@ -9,13 +9,14 @@ import (
 	"testing"
 	"unicode"
 
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 )
 
-var invariantLocales = []string{
+var invariantLocales = []locale.CLDR{
 	"en-US", "fr-FR", "es-ES", "ar-EG", "de-DE", "ja-JP",
-	"pl-PL", "ru-RU", "sl-SI", "sr-RS", "hi-IN",
+	"pl-PL", "ru-RU", "sl-SI", "sr-Cyrl-RS", "hi-IN",
 }
 
 type poisonDecimal struct {
@@ -138,7 +139,7 @@ func TestFormatWithOptionsEquivalence(t *testing.T) {
 		RoundingMode:          "halfExpand",
 	}
 
-	for _, loc := range []string{"en-US", "fr-FR", "ar-EG", "pl-PL", "hi-IN"} {
+	for _, loc := range []locale.CLDR{"en-US", "fr-FR", "ar-EG", "pl-PL", "hi-IN"} {
 		b := *baseOpts
 		b.Locale = loc
 		base := number.NewFormatter(&b)
@@ -282,7 +283,7 @@ func TestHugeExponentBoundedFormatting(t *testing.T) {
 		{name: "-1e100000", val: number.Parse("-1e100000")},
 		{name: "10^500", val: number.FromInteger("1" + strings.Repeat("0", 500))},
 	}
-	locales := []string{"en-US", "fr-FR", "ar-EG", "pl-PL", "ru-RU", "sl-SI"}
+	locales := []locale.CLDR{"en-US", "fr-FR", "ar-EG", "pl-PL", "ru-RU", "sl-SI"}
 	notations := []string{"scientific", "engineering"}
 
 	digits := number.Digits{
@@ -384,7 +385,7 @@ func TestNumberFormatForPluralMatchesNotationScaling(t *testing.T) {
 		RoundingMode:          "halfExpand",
 	}
 	for _, tc := range []struct {
-		locale      string
+		locale      locale.CLDR
 		notation    string
 		compactLong bool
 		in          string
@@ -420,7 +421,7 @@ func FuzzNumberFormat(f *testing.F) {
 	f.Add("NaN", uint8(0), uint8(0), uint8(0))
 	f.Add("-Infinity", uint8(1), uint8(2), uint8(1))
 
-	locales := []string{"en-US", "ar-EG", "de-DE", "fr-FR", "ja-JP", "pl-PL", "sr-RS"}
+	locales := []locale.CLDR{"en-US", "ar-EG", "de-DE", "fr-FR", "ja-JP", "pl-PL", "sr-Cyrl-RS"}
 	styles := []string{"decimal", "percent", "currency", "unit"}
 	notations := []string{"standard", "scientific", "engineering", "compact"}
 

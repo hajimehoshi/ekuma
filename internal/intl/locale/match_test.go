@@ -54,8 +54,8 @@ func TestFromHost(t *testing.T) {
 
 func TestCollationParent(t *testing.T) {
 	for _, tc := range []struct {
-		in   string
-		want string
+		in   locale.CLDR
+		want locale.CLDR
 	}{
 		{
 			// A script that is not the likely one inherits from its language.

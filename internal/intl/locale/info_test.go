@@ -80,8 +80,8 @@ func TestNumberingSystemOf(t *testing.T) {
 			want:   "arabext",
 		},
 	} {
-		if got := locale.NumberingSystemOf(tc.locale); got != tc.want {
-			t.Errorf("NumberingSystemOf(%q): got %q, want %q", tc.locale, got, tc.want)
+		if got := locale.NumberingSystemOf(locale.DataLocale(tc.locale)); got != tc.want {
+			t.Errorf("NumberingSystemOf(DataLocale(%q)): got %q, want %q", tc.locale, got, tc.want)
 		}
 		tag, ok := locale.Parse(tc.locale)
 		if !ok {

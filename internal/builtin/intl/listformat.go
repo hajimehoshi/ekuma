@@ -61,12 +61,12 @@ func thisListFormat(cx *engine.ExecutionContext, this storage.Value, name string
 }
 
 // stringListFromIterable implements StringListFromIterable.
-func stringListFromIterable(cx *engine.ExecutionContext, v storage.Value) []string {
+func stringListFromIterable(cx *engine.ExecutionContext, v storage.Value) []wtf8.String {
 	if v.IsUndefined() {
 		return nil
 	}
 	it, next := cx.GetIterator(v)
-	var out []string
+	var out []wtf8.String
 	for {
 		e, ok := cx.IteratorStepValue(it, next)
 		if !ok {
@@ -78,7 +78,7 @@ func stringListFromIterable(cx *engine.ExecutionContext, v storage.Value) []stri
 			})
 		}
 		// The formatter copies the elements into its parts as they are, lone surrogates included.
-		out = append(out, string(cx.ToString(e)))
+		out = append(out, cx.ToString(e))
 	}
 }
 
@@ -106,7 +106,7 @@ func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []st
 	var n int
 	var previous wtf8.String
 	for _, p := range parts {
-		v := wtf8.String(p.Value)
+		v := p.Value
 		if v == "" {
 			continue
 		}
@@ -121,7 +121,7 @@ func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []st
 	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 	b.Grow(n)
 	for _, p := range parts {
-		if !b.TryWriteString(wtf8.String(p.Value)) {
+		if !b.TryWriteString(p.Value) {
 			cx.ThrowRangeError("invalid string length")
 		}
 	}
@@ -131,7 +131,7 @@ func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []st
 func listFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	lf := thisListFormat(cx, this, "formatToParts")
 	parts := lf.f.Format(stringListFromIterable(cx, arg(args, 0)))
-	return partsArray(cx, len(parts), func(i int) (string, string, string) {
+	return partsArray(cx, len(parts), func(i int) (string, wtf8.String, string) {
 		return parts[i].Type, parts[i].Value, ""
 	})
 }

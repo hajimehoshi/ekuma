@@ -6,11 +6,13 @@ package list
 import (
 	"slices"
 	"testing"
+
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 func TestChangesToEAndU(t *testing.T) {
 	eCases := []struct {
-		in   string
+		in   wtf8.String
 		want bool
 	}{
 		{"", false},
@@ -34,7 +36,7 @@ func TestChangesToEAndU(t *testing.T) {
 		}
 	}
 	uCases := []struct {
-		in   string
+		in   wtf8.String
 		want bool
 	}{
 		{"", false},
@@ -61,7 +63,7 @@ func TestChangesToEAndU(t *testing.T) {
 }
 
 func TestFormatNestedEquivalence(t *testing.T) {
-	refNested := func(f *Formatter, list []string) []Part {
+	refNested := func(f *Formatter, list []wtf8.String) []Part {
 		pattern := func(i int) string {
 			switch {
 			case i == 0:
@@ -92,7 +94,7 @@ func TestFormatNestedEquivalence(t *testing.T) {
 		{"literal_brace_multi1", "{x} {1}/{0}/{1}", "{0},{1}", "{0}&{1}"},
 		{"literal_brace_no1", "{x} {1}", "{y} {0}!", "{0}-{1}"},
 	}
-	in := []string{"a", "b", "c", "d", "e"}
+	in := []wtf8.String{"a", "b", "c", "d", "e"}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &Formatter{
@@ -113,8 +115,8 @@ func TestFormatNestedEquivalence(t *testing.T) {
 }
 
 func TestLiteralBracePatterns(t *testing.T) {
-	lit := func(v string) Part { return Part{Type: "literal", Value: v} }
-	elem := func(v string) Part { return Part{Type: "element", Value: v} }
+	lit := func(v wtf8.String) Part { return Part{Type: "literal", Value: v} }
+	elem := func(v wtf8.String) Part { return Part{Type: "element", Value: v} }
 
 	t.Run("deconstruct", func(t *testing.T) {
 		cases := []struct {
@@ -159,7 +161,7 @@ func TestLiteralBracePatterns(t *testing.T) {
 					pair:      tc.pattern,
 					pairSplit: makeSplitPattern(tc.pattern),
 				}
-				got := f.Format([]string{"a", "b"})
+				got := f.Format([]wtf8.String{"a", "b"})
 				if !slices.Equal(got, tc.want) {
 					t.Errorf("Format(%q) = %v, want %v", tc.pattern, got, tc.want)
 				}
@@ -171,7 +173,7 @@ func TestLiteralBracePatterns(t *testing.T) {
 		cases := []struct {
 			name               string
 			start, middle, end string
-			in                 []string
+			in                 []wtf8.String
 			want               []Part
 		}{
 			{
@@ -179,7 +181,7 @@ func TestLiteralBracePatterns(t *testing.T) {
 				start:  "{s} {0}, {1}",
 				middle: "{m} {0}, {1}",
 				end:    "{e} {0} {x} {1} {t}",
-				in:     []string{"a", "b", "c", "d"},
+				in:     []wtf8.String{"a", "b", "c", "d"},
 				want: []Part{
 					lit("{s} "), elem("a"), lit(", "),
 					lit("{m} "), elem("b"), lit(", "),
@@ -191,7 +193,7 @@ func TestLiteralBracePatterns(t *testing.T) {
 				start:  "{{0}}, {{1}}",
 				middle: "{{0}}, {{1}}",
 				end:    "{{0}} & {{1}}",
-				in:     []string{"a", "b", "c"},
+				in:     []wtf8.String{"a", "b", "c"},
 				want: []Part{
 					lit("{"), elem("a"), lit("}, {"),
 					lit("{"), elem("b"), lit("} & {"),
@@ -205,7 +207,7 @@ func TestLiteralBracePatterns(t *testing.T) {
 				start:  "{a} {1} {b} {0} {c}",
 				middle: "{0}, {1}",
 				end:    "{d} {0} & {1}",
-				in:     []string{"x", "y", "z"},
+				in:     []wtf8.String{"x", "y", "z"},
 				want: []Part{
 					lit("{a} "),
 					lit("{d} "), elem("y"), lit(" & "), elem("z"),

@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
@@ -313,7 +314,7 @@ func (z *zoneFormatter) specific(tz temporal.TimeZone, t int64, long bool) strin
 
 // DateTimeZoneName returns a localized name for tz at Unix millisecond t with the given
 // UTC offset in milliseconds, or empty if unavailable.
-func DateTimeZoneName(l string, tz datetime.TimeZone, t, offset int64) string {
+func DateTimeZoneName(l locale.CLDR, tz datetime.TimeZone, t, offset int64) string {
 	z, ok := temporal.SystemTimeZone(tz)
 	if !ok || z.IsOffset() {
 		return ""
