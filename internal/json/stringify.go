@@ -466,6 +466,17 @@ func (w *writer) serializeArray(o *storage.Object) {
 	depth := len(w.stack)
 	n := cx.LengthOfArrayLike(o)
 	w.buf = append(w.buf, '[')
+	if w.replacer == nil && w.gap == "" {
+		if buf, ok, overflow := cx.Quiet().AppendPackedJSONNumbers(w.buf, o, n); ok {
+			w.buf = buf
+			if overflow {
+				cx.ThrowRangeError("invalid string length")
+			}
+			w.buf = append(w.buf, ']')
+			w.checkLength()
+			return
+		}
+	}
 	for i := range n {
 		if i > 0 {
 			w.buf = append(w.buf, ',')

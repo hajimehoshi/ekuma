@@ -445,3 +445,31 @@ func TestArrayBuilderAppendElementsOf(t *testing.T) {
 		}
 	})
 }
+
+func TestAppendPackedJSONNumbersOverflow(t *testing.T) {
+	r := newTestArrayRealm()
+
+	t.Run("upfront_overflow", func(t *testing.T) {
+		a := r.newPackedIntArray([]int32{1, 2, 3, 4})
+		_, ok, overflow := r.appendPackedJSONNumbers([]byte{'['}, a, 4, 7)
+		if !ok || !overflow {
+			t.Errorf("ok=%t overflow=%t, want true/true", ok, overflow)
+		}
+	})
+
+	t.Run("in_loop_overflow", func(t *testing.T) {
+		a := r.newPackedIntArray([]int32{1000, 2000, 3000})
+		_, ok, overflow := r.appendPackedJSONNumbers([]byte{'['}, a, 3, 10)
+		if !ok || !overflow {
+			t.Errorf("ok=%t overflow=%t, want true/true", ok, overflow)
+		}
+	})
+
+	t.Run("length_mismatch_declined", func(t *testing.T) {
+		a := r.newPackedIntArray([]int32{1, 2})
+		_, ok, overflow := r.AppendPackedJSONNumbers(nil, a, 3)
+		if ok || overflow {
+			t.Errorf("ok=%t overflow=%t, want false/false", ok, overflow)
+		}
+	})
+}

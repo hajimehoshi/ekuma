@@ -1751,6 +1751,65 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, bool) 
 	return r.newJoined(b.String()), true
 }
 
+// AppendPackedJSONNumbers is quiet.Context.AppendPackedJSONNumbers.
+func (r *RealmPart) AppendPackedJSONNumbers(dst []byte, o *Object, n int64) ([]byte, bool, bool) {
+	return r.appendPackedJSONNumbers(dst, o, n, MaxStringLength)
+}
+
+func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxLen int) ([]byte, bool, bool) {
+	if !o.isPacked() || int64(o.ElemCount()) != n {
+		return dst, false, false
+	}
+	if n == 0 {
+		return dst, true, false
+	}
+	if int64(len(dst))+2*n-1 > int64(maxLen) {
+		return dst, true, true
+	}
+	est := n * 4
+	if n > PollChunk {
+		est = min(est, 65536)
+	}
+	est = min(est, int64(maxLen)-int64(len(dst))+1)
+	if int64(cap(dst)-len(dst)) < est {
+		dst = slices.Grow(dst, int(est))
+	}
+	if o.isPackedInts() {
+		ints := *o.ints()
+		for i, v := range ints {
+			if i > 0 {
+				dst = append(dst, ',')
+			}
+			dst = strconv.AppendInt(dst, int64(v), 10)
+			if len(dst) > maxLen {
+				return dst, true, true
+			}
+			if i&(PollInterval-1) == PollInterval-1 {
+				r.Poll()
+			}
+		}
+		return dst, true, false
+	}
+	nums := *o.nums()
+	for i, v := range nums {
+		if i > 0 {
+			dst = append(dst, ',')
+		}
+		if v-v != 0 { // NaN or ±Inf
+			dst = append(dst, "null"...)
+		} else {
+			dst = numconv.AppendNumber(dst, v)
+		}
+		if len(dst) > maxLen {
+			return dst, true, true
+		}
+		if i&(PollInterval-1) == PollInterval-1 {
+			r.Poll()
+		}
+	}
+	return dst, true, false
+}
+
 // joinShort is JoinStrings for elements some of which are short strings. n is the byte length
 // of the result.
 func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {

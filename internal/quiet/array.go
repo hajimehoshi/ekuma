@@ -163,6 +163,13 @@ func (q Context) JoinStrings(o *storage.Object, length int64, sep wtf8.String) (
 	return q.Realm.JoinStrings(o, length, sep)
 }
 
+// AppendPackedJSONNumbers appends the comma-separated JSON number representations of o to dst when
+// o is a packed numeric array of length n. It reports overflow when the result exceeds
+// [storage.MaxStringLength] bytes.
+func (q Context) AppendPackedJSONNumbers(dst []byte, o *storage.Object, n int64) ([]byte, bool, bool) {
+	return q.Realm.AppendPackedJSONNumbers(dst, o, n)
+}
+
 // ReverseElements reverses the order of the elements of the array o.
 func (q Context) ReverseElements(o *storage.Object) bool {
 	return q.Realm.ReverseElements(o)

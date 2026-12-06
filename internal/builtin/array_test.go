@@ -2173,3 +2173,49 @@ func TestArrayFlatAndFlatMapBulkAppend(t *testing.T) {
 		t.Error("fmInts is not PackedInts")
 	}
 }
+
+func TestJSONStringifyPackedArrays(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	res := evalBuiltinScript(t, cx, "json_packed.js", `
+		const packedInts = [];
+		for (let i = -50; i < 150; i++) packedInts.push(i);
+		const sInts = JSON.stringify(packedInts);
+		if (sInts !== "[" + packedInts.join(",") + "]") throw new Error("sInts mismatch");
+
+		const packedNums = [];
+		for (let i = 0; i < 100; i++) packedNums.push(i + 0.5);
+		packedNums.push(-0, NaN, Infinity, -Infinity);
+		const sNums = JSON.stringify(packedNums);
+		if (!sNums.endsWith(",0,null,null,null]")) throw new Error("sNums special: " + sNums.slice(-30));
+
+		// With replacer and space, falls back to standard formatting.
+		const sSpace = JSON.stringify(packedInts.slice(0, 3), null, 2);
+		if (sSpace !== "[\n  -50,\n  -49,\n  -48\n]") throw new Error("sSpace: " + sSpace);
+		const sRepl = JSON.stringify(packedInts, (k, v) => k === "0" ? 9999 : v);
+		if (!sRepl.startsWith("[9999,-49,")) throw new Error("sRepl: " + sRepl.slice(0, 20));
+
+		// Extended length (trailing holes) must emit null.
+		const extended = packedInts.slice();
+		extended.length += 2;
+		const sExt = JSON.stringify(extended);
+		if (!sExt.endsWith(",149,null,null]")) throw new Error("sExt: " + sExt.slice(-20));
+
+		({ packedInts, packedNums });
+	`).Object()
+
+	getRes := func(name string) *storage.Object {
+		var o *storage.Object
+		cx.Run(func() {
+			o = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object()
+		})
+		return o
+	}
+	if !getRes("packedInts").Raw().IsPackedInts() {
+		t.Error("packedInts was unpacked by JSON.stringify")
+	}
+	if !getRes("packedNums").Raw().IsPackedNums() {
+		t.Error("packedNums was unpacked by JSON.stringify")
+	}
+}
