@@ -16,7 +16,7 @@ import (
 
 func Example_numberFormat() {
 	var vm ekuma.VM
-	s, err := vm.ParseScript("price.js", `
+	s, err := vm.ParseScript(context.Background(), "price.js", `
 		const usd = new Intl.NumberFormat("en-US", {
 			style: "currency",
 			currency: "USD",
@@ -40,7 +40,7 @@ func Example_defaultLocale() {
 	if err := vm.SetLocale("de-DE"); err != nil {
 		panic(err)
 	}
-	s, err := vm.ParseScript("locale.js", `(1234.5).toLocaleString()`)
+	s, err := vm.ParseScript(context.Background(), "locale.js", `(1234.5).toLocaleString()`)
 	if err != nil {
 		panic(err)
 	}
@@ -55,7 +55,7 @@ func Example_defaultLocale() {
 
 func Example_dateTimeFormat() {
 	var vm ekuma.VM
-	s, err := vm.ParseScript("date.js", `
+	s, err := vm.ParseScript(context.Background(), "date.js", `
 		const format = new Intl.DateTimeFormat("en-GB", {
 			timeZone: "UTC",
 			year: "numeric",
@@ -79,7 +79,7 @@ func Example_dateTimeFormat() {
 // This example formats the last day of Heisei and the first day of Reiwa.
 func Example_japaneseCalendar() {
 	var vm ekuma.VM
-	s, err := vm.ParseScript("eras.js", `
+	s, err := vm.ParseScript(context.Background(), "eras.js", `
 		const format = new Intl.DateTimeFormat("ja-JP", {
 			calendar: "japanese",
 			dateStyle: "full",
@@ -105,7 +105,7 @@ func Example_japaneseCalendar() {
 
 func Example_collator() {
 	var vm ekuma.VM
-	s, err := vm.ParseScript("cities.js", `
+	s, err := vm.ParseScript(context.Background(), "cities.js", `
 		const collator = new Intl.Collator("sv");
 		["Örebro", "Ängelholm", "Alingsås", "Åmål"].sort(collator.compare).join(", ")
 	`)
@@ -123,7 +123,7 @@ func Example_collator() {
 
 func Example_segmenter() {
 	var vm ekuma.VM
-	s, err := vm.ParseScript("graphemes.js", `
+	s, err := vm.ParseScript(context.Background(), "graphemes.js", `
 		const segmenter = new Intl.Segmenter("en", { granularity: "grapheme" });
 		Array.from(segmenter.segment("A🇯🇵B"), ({ segment }) => segment).join(" | ")
 	`)

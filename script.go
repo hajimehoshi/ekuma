@@ -26,10 +26,15 @@ type UnboundScript struct {
 
 // ParseUnboundScript parses src as the source text of a script, as [Realm.ParseScript] does,
 // but for no particular VM. The error is a [*SyntaxError] when src is not a valid script.
-func ParseUnboundScript(name, src string) (*UnboundScript, error) {
-	s, err := engine.ParseUnboundScript(name, src)
+// If ctx is already done, ParseUnboundScript returns the cause of ctx without parsing. When ctx
+// becomes done during the parse, the parse stops, and the error is the cause of ctx.
+func ParseUnboundScript(ctx context.Context, name, src string) (*UnboundScript, error) {
+	s, err := pollContext(ctx, func(poll func()) (*engine.UnboundScript, error) {
+		s, err := engine.ParseUnboundScript(name, src, poll)
+		return s, publicError(err)
+	})
 	if err != nil {
-		return nil, publicError(err)
+		return nil, err
 	}
 	return &UnboundScript{
 		s: s,
@@ -37,9 +42,9 @@ func ParseUnboundScript(name, src string) (*UnboundScript, error) {
 }
 
 // ParseScript is [Realm.ParseScript] of the initial realm.
-func (vm *VM) ParseScript(name, src string) (*Script, error) {
+func (vm *VM) ParseScript(ctx context.Context, name, src string) (*Script, error) {
 	vm.initIfNeeded()
-	return vm.initialRealm.ParseScript(name, src)
+	return vm.initialRealm.ParseScript(ctx, name, src)
 }
 
 // BindScript is [Realm.BindScript] of the initial realm.

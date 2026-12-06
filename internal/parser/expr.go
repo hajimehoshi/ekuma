@@ -5,6 +5,7 @@ package parser
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/ast"
+	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -1112,10 +1113,7 @@ func (p *parser) parsePrimary() ast.Expr {
 		p.next()
 		return lit
 	case tBigInt:
-		lit := &ast.BigIntLit{
-			Span:  span(start, p.t.end),
-			Value: p.t.str,
-		}
+		lit := p.bigIntLit()
 		p.next()
 		return lit
 	case tString:
@@ -1366,10 +1364,7 @@ func (p *parser) parsePropertyKey(allowPrivate bool) (ast.Expr, bool) {
 		p.next()
 		return lit, false
 	case k == tBigInt:
-		lit := &ast.BigIntLit{
-			Span:  span(start, p.t.end),
-			Value: p.t.str,
-		}
+		lit := p.bigIntLit()
 		p.next()
 		return lit, false
 	case k == tLBrack:
@@ -1502,6 +1497,15 @@ func (p *parser) parseProperty(prop *ast.Property, cover, patErr *int32, hasProt
 		}
 	}
 	prop.Span = span(start, p.prevEnd)
+}
+
+// bigIntLit returns the literal of the current token, a BigInt.
+func (p *parser) bigIntLit() *ast.BigIntLit {
+	v, _ := numconv.ParseBigInt(p.t.str, int(p.t.radix), p.opts.Poll)
+	return &ast.BigIntLit{
+		Span:  span(p.t.start, p.t.end),
+		Value: v,
+	}
 }
 
 // pollFunc is a [regexp.Poller] that calls the function.

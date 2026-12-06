@@ -16,10 +16,12 @@ const defaultBinding = "*default*"
 
 // CompileModule compiles the program prog from parser.ParseModule. file names the source in
 // stack traces. The returned function is the code of the module, and the returned Module
-// describes its imports, exports and top-level bindings.
-func CompileModule(prog *ast.Program, file string) (f *bytecode.Func, m *bytecode.Module, err error) {
+// describes its imports, exports and top-level bindings. poll, when not nil, is called now and
+// then during a long compilation, and may stop it by panicking.
+func CompileModule(prog *ast.Program, file string, poll func()) (f *bytecode.Func, m *bytecode.Module, err error) {
 	c := newCompiler(prog, file)
 	defer c.release()
+	c.poll = poll
 	defer func() {
 		if r := recover(); r != nil {
 			e, ok := r.(*Error)

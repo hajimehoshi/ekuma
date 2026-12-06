@@ -34,7 +34,7 @@ import (
 type V8 struct {
 	IsEnteredRealm           func(*ekuma.Realm) bool
 	ObjectCreationRealm      func(ekuma.Value) *ekuma.Realm
-	ParseScriptValue         func(*ekuma.Realm, string, ekuma.Value) (*ekuma.Script, error)
+	ParseScriptValue         func(context.Context, *ekuma.Realm, string, ekuma.Value) (*ekuma.Script, error)
 	CallScript               func(*ekuma.Script) ekuma.Value
 	EvaluateScriptTask       func(context.Context, *ekuma.Script) (bool, error)
 	InstallGlobalProxy       func(*ekuma.Realm, ekuma.Value, *ekuma.Realm, bool) ekuma.Value
@@ -456,7 +456,7 @@ func readV8Helper(checkout fs.FS, file string) (*ekuma.UnboundScript, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ekuma.ParseUnboundScript(file, string(src))
+	return ekuma.ParseUnboundScript(context.Background(), file, string(src))
 }
 
 func (s *v8Suite) collect(t *testing.T, checkout fs.FS, root, filter string, expectations expectationList, unseenEnvironments map[string]v8TestEnvironment) []v8Test {
@@ -966,7 +966,7 @@ func (s *v8Scripts) installLoader(ctx context.Context, realm *ekuma.Realm) error
 				return nil, throw(ctx, selected.errorCtor, "Error loading file: "+name)
 			}
 			// d8 executes a classic script even when its name ends in .mjs.
-			script, err := s.current.ParseScript(filepath.FromSlash(name), string(src))
+			script, err := s.current.ParseScript(ctx, filepath.FromSlash(name), string(src))
 			if err != nil {
 				if se, ok := err.(*ekuma.SyntaxError); ok {
 					return nil, throw(ctx, selected.syntaxErrorCtor, se.Message)
@@ -1067,7 +1067,7 @@ func (s *v8Scripts) runFile(ctx context.Context, loop *v8EventLoop, name string,
 }
 
 func (s *v8Scripts) runScript(ctx context.Context, loop *v8EventLoop, file, src string) suiteResult {
-	script, err := s.current.ParseScript(file, src)
+	script, err := s.current.ParseScript(ctx, file, src)
 	if err != nil {
 		return scriptErrorResult(err)
 	}

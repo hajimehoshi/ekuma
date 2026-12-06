@@ -781,7 +781,7 @@ func TestFinalizationRegistryMicrotasksAndThrow(t *testing.T) {
 		`); err != nil {
 			t.Fatal(err)
 		}
-		s, err := vm.ParseScript("eval", `1 + 1`)
+		s, err := vm.ParseScript(t.Context(), "eval", `1 + 1`)
 		if err != nil {
 			t.Fatal(err)
 		}

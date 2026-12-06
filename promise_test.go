@@ -307,7 +307,7 @@ func TestUnhandledRejectionRecoveredInterruption(t *testing.T) {
 			_, _ = vm.Global().Call(canceled, "eval", "1")
 		}
 	})
-	s, err := vm.ParseScript("test", `Promise.reject("a"); Promise.reject("b"); 42`)
+	s, err := vm.ParseScript(t.Context(), "test", `Promise.reject("a"); Promise.reject("b"); 42`)
 	if err != nil {
 		t.Fatal(err)
 	}

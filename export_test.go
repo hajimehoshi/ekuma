@@ -102,14 +102,14 @@ func ObjectCreationRealm(v Value) *Realm {
 }
 
 // ParseScriptValue parses the JavaScript string src as a script of r.
-func ParseScriptValue(r *Realm, name string, src Value) (*Script, error) {
-	return r.parseScript(name, src.value.Str())
+func ParseScriptValue(ctx context.Context, r *Realm, name string, src Value) (*Script, error) {
+	return r.parseScript(ctx, name, src.value.Str())
 }
 
 // ParseConservativeScript is [Realm.ParseScript] without the compiler's assignment shortcuts.
-func ParseConservativeScript(r *Realm, name, src string) (*Script, error) {
+func ParseConservativeScript(ctx context.Context, r *Realm, name, src string) (*Script, error) {
 	// The ordinary path makes the errors of an invalid script.
-	if _, err := r.ParseScript(name, src); err != nil {
+	if _, err := r.ParseScript(ctx, name, src); err != nil {
 		return nil, err
 	}
 	prog, err := parser.ParseScript(wtf8.FromValidUTF8(src), parser.Options{})

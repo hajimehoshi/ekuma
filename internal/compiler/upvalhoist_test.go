@@ -18,7 +18,7 @@ func compileScriptForTest(t *testing.T, src string) *bytecode.Func {
 	if err != nil {
 		t.Fatalf("ParseScript: %v", err)
 	}
-	f, err := compiler.CompileScript(prog, "test.js")
+	f, err := compiler.CompileScript(prog, "test.js", nil)
 	if err != nil {
 		t.Fatalf("CompileScript: %v", err)
 	}

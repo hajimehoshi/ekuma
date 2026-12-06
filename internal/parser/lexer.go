@@ -676,6 +676,7 @@ func (p *parser) scanNumber(start int) {
 			p.fail(start, "maximum BigInt size exceeded")
 		}
 		t.str = digits
+		t.radix = 10
 		p.finishNumber(pos + 1)
 		return
 	}
@@ -750,9 +751,9 @@ func (p *parser) scanRadix(start int, base int) {
 		if numconv.BigIntDigitsTooLarge(digits, base, p.opts.Poll) {
 			p.fail(start, "maximum BigInt size exceeded")
 		}
-		i, _ := numconv.ParseBigInt(digits, base, p.opts.Poll)
 		t.kind = tBigInt
-		t.str = string(numconv.FormatBigInt(i, 10, p.opts.Poll))
+		t.str = digits
+		t.radix = uint8(base)
 		p.finishNumber(pos + 1)
 		return
 	}

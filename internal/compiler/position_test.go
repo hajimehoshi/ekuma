@@ -83,7 +83,7 @@ func TestPosition(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f, err := compiler.CompileScript(prog, "test.js")
+			f, err := compiler.CompileScript(prog, "test.js", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -132,7 +132,7 @@ func TestClassInstanceFieldsReuseRegisters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f, err := compiler.CompileScript(prog, "class.js")
+		f, err := compiler.CompileScript(prog, "class.js", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

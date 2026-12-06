@@ -55,7 +55,7 @@ func BenchmarkParseTranslationTable(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		var vm ekuma.VM
-		if _, err := vm.ParseScript("messages.js", text); err != nil {
+		if _, err := vm.ParseScript(b.Context(), "messages.js", text); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -67,7 +67,7 @@ func BenchmarkParseAdditionChain(b *testing.B) {
 			b.Run(fmt.Sprintf("terms=%d/head=%s", terms, head), func(b *testing.B) {
 				src := "function f(x) { return " + head + strings.Repeat(" + x", terms-1) + "; }"
 				for b.Loop() {
-					if _, err := ekuma.ParseUnboundScript("chain.js", src); err != nil {
+					if _, err := ekuma.ParseUnboundScript(b.Context(), "chain.js", src); err != nil {
 						b.Fatal(err)
 					}
 				}
@@ -1064,7 +1064,7 @@ func BenchmarkNewRealmFirstUse(b *testing.B) {
 		},
 	} {
 		b.Run(c.name, func(b *testing.B) {
-			script, err := ekuma.ParseUnboundScript("script", c.src)
+			script, err := ekuma.ParseUnboundScript(b.Context(), "script", c.src)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -1643,7 +1643,7 @@ func BenchmarkBuiltinResult(b *testing.B) {
 
 func BenchmarkIntlSupportedCollations(b *testing.B) {
 	var vm ekuma.VM
-	s, err := vm.ParseScript("bench", `Intl.supportedValuesOf("collation")`)
+	s, err := vm.ParseScript(b.Context(), "bench", `Intl.supportedValuesOf("collation")`)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -3300,7 +3300,7 @@ func BenchmarkPerfOptimizations(b *testing.B) {
 			if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
 				b.Fatal(err)
 			}
-			script, err := vm.ParseScript("bench.js", tc.run)
+			script, err := vm.ParseScript(b.Context(), "bench.js", tc.run)
 			if err != nil {
 				b.Fatal(err)
 			}

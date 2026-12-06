@@ -237,7 +237,7 @@ func TestRegExpEscape(t *testing.T) {
 				}
 			}
 			true;
-		`))
+		`), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -372,7 +372,7 @@ func TestRegExpStringIteratorReleasesInputAndMatcher(t *testing.T) {
 
 			eval := func(src string) storage.Value {
 				t.Helper()
-				s, err := cx.ParseScript("test.js", wtf8.String(src))
+				s, err := cx.ParseScript("test.js", wtf8.String(src), nil)
 				if err != nil {
 					t.Fatalf("ParseScript: %v", err)
 				}

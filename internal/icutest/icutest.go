@@ -333,7 +333,7 @@ func runBreakTest(t *testing.T, path, granularity string) {
 
 func segmenterFactory(t *testing.T, vm *ekuma.VM) ekuma.Value {
 	t.Helper()
-	script, err := vm.ParseScript("break-test.js", `
+	script, err := vm.ParseScript(t.Context(), "break-test.js", `
 		(locale, granularity) => {
 			const segmenter = new Intl.Segmenter(locale, {granularity});
 			return (codePoints, offsets, wordLike) => {

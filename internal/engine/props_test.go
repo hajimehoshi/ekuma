@@ -142,7 +142,7 @@ func runLazyPropertyOperation(t *testing.T, script string, lazy bool) string {
 
 func TestGlobalReadThroughLazyPrototype(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
-	declare, err := cx.ParseScript("declare", "let fromLazy = 2;")
+	declare, err := cx.ParseScript("declare", "let fromLazy = 2;", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

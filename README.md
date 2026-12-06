@@ -15,12 +15,13 @@ import (
 )
 
 func main() {
+	ctx := context.Background()
 	var vm ekuma.VM
-	script, err := vm.ParseScript("hello.js", `"Hello, " + ["wor", "ld"].join("")`)
+	script, err := vm.ParseScript(ctx, "hello.js", `"Hello, " + ["wor", "ld"].join("")`)
 	if err != nil {
 		log.Fatalf("parse: %v", err)
 	}
-	result, err := script.Evaluate(context.Background())
+	result, err := script.Evaluate(ctx)
 	if err != nil {
 		log.Fatalf("evaluate: %v", err)
 	}
@@ -102,8 +103,8 @@ UTF-16 semantics and allowing well-formed strings to cross the Go boundary witho
 ## Host API
 
 The API follows [`syscall/js`](https://pkg.go.dev/syscall/js) for working with values and
-functions. JavaScript exceptions return to Go as errors. Script evaluation, function calls,
-property operations, and module operations that can run jobs take a `context.Context` for
+functions. JavaScript exceptions return to Go as errors. Parsing, script evaluation, function
+calls, property operations, and module operations that can run jobs take a `context.Context` for
 cancellation. The [package documentation](https://pkg.go.dev/github.com/hajimehoshi/ekuma)
 describes cancellation, host panics, and pending jobs.
 

@@ -19,7 +19,7 @@ import (
 var v8RealmSource string
 
 var v8RealmScript = sync.OnceValues(func() (*ekuma.UnboundScript, error) {
-	return ekuma.ParseUnboundScript("v8-realm.js", v8RealmSource)
+	return ekuma.ParseUnboundScript(context.Background(), "v8-realm.js", v8RealmSource)
 })
 
 type v8Realms struct {
@@ -86,7 +86,7 @@ func (h *v8Realms) newEntry(index int, r, previous *ekuma.Realm, shareAccess boo
 		return nil, err
 	}
 	evaluate := r.FuncOf("evaluate", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
-		s, err := h.host.ParseScriptValue(r, "(d8)", args[0])
+		s, err := h.host.ParseScriptValue(ctx, r, "(d8)", args[0])
 		if se, ok := errors.AsType[*ekuma.SyntaxError](err); ok {
 			// d8 compiles the script before entering the selected realm.
 			e, err := args[1].New(ctx, se.Message)

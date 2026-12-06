@@ -297,10 +297,7 @@ func (f *fn) exprInto(e ast.Expr, dst int32, fresh bool) {
 	case *ast.StringLit:
 		f.emit(bytecode.OpLoadK, dst, f.constStr(e.Value), 0)
 	case *ast.BigIntLit:
-		f.emit(bytecode.OpLoadK, dst, f.constant(bytecode.Const{
-			Kind: bytecode.ConstBigInt,
-			Str:  wtf8.String(e.Value),
-		}), 0)
+		f.emit(bytecode.OpLoadK, dst, f.constant(bytecode.BigIntConst(e.Value)), 0)
 	case *ast.BoolLit:
 		if e.Value {
 			f.emit(bytecode.OpLoadTrue, dst, 0, 0)
@@ -2034,10 +2031,7 @@ func (f *fn) literalConst(e ast.Expr) (bytecode.Const, bool) {
 			Str:  e.Value,
 		}, true
 	case *ast.BigIntLit:
-		return bytecode.Const{
-			Kind: bytecode.ConstBigInt,
-			Str:  wtf8.String(e.Value),
-		}, true
+		return bytecode.BigIntConst(e.Value), true
 	}
 	if p := f.primLiteral(e); p >= 0 {
 		return bytecode.Const{

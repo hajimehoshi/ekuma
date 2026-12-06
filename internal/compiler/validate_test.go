@@ -60,7 +60,7 @@ func compileSource(path, text string) []*bytecode.Func {
 		if err != nil {
 			return nil
 		}
-		f, _, err := compiler.CompileModule(prog, path)
+		f, _, err := compiler.CompileModule(prog, path, nil)
 		if err != nil {
 			return nil
 		}
@@ -79,7 +79,7 @@ func compileSource(path, text string) []*bytecode.Func {
 		if err != nil {
 			continue
 		}
-		f, err := compiler.CompileScript(prog, path)
+		f, err := compiler.CompileScript(prog, path, nil)
 		if err != nil {
 			continue
 		}

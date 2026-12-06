@@ -120,7 +120,7 @@ func TestTemporalToLocaleString(t *testing.T) {
 		},
 	} {
 		var vm ekuma.VM
-		s, err := vm.ParseScript("test.js", tc.src)
+		s, err := vm.ParseScript(t.Context(), "test.js", tc.src)
 		if err != nil {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
@@ -242,7 +242,7 @@ func TestLocaleSensitiveMethods(t *testing.T) {
 		},
 	} {
 		var vm ekuma.VM
-		s, err := vm.ParseScript("test.js", tc.src)
+		s, err := vm.ParseScript(t.Context(), "test.js", tc.src)
 		if err != nil {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
@@ -363,7 +363,7 @@ func TestFormatters(t *testing.T) {
 		},
 	} {
 		var vm ekuma.VM
-		s, err := vm.ParseScript("test.js", tc.src)
+		s, err := vm.ParseScript(t.Context(), "test.js", tc.src)
 		if err != nil {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
@@ -426,7 +426,7 @@ func TestCancelFormatting(t *testing.T) {
 		},
 	} {
 		var vm ekuma.VM
-		s, err := vm.ParseScript("test.js", tc.src)
+		s, err := vm.ParseScript(t.Context(), "test.js", tc.src)
 		if err != nil {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
@@ -468,7 +468,7 @@ func TestCancelElementLookups(t *testing.T) {
 				})); err != nil {
 					t.Fatal(err)
 				}
-				s, err := vm.ParseScript("test.js", tc.src)
+				s, err := vm.ParseScript(t.Context(), "test.js", tc.src)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -483,7 +483,7 @@ func TestCancelElementLookups(t *testing.T) {
 func BenchmarkIntlDurationFormat(b *testing.B) {
 	var vm ekuma.VM
 	ctx := b.Context()
-	initScript, err := vm.ParseScript("init.js", `
+	initScript, err := vm.ParseScript(b.Context(), "init.js", `
 		const dfLong = new Intl.DurationFormat("en-US", { style: "long" });
 		const dfDigital = new Intl.DurationFormat("en-US", { style: "digital" });
 		const dur = { days: 1, hours: 2, minutes: 3, seconds: 4, milliseconds: 500 };
@@ -502,7 +502,7 @@ func BenchmarkIntlDurationFormat(b *testing.B) {
 		{name: "Digital", src: `dfDigital.format(dur)`},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
-			s, err := vm.ParseScript("bench.js", tc.src)
+			s, err := vm.ParseScript(b.Context(), "bench.js", tc.src)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -520,7 +520,7 @@ func TestArrayToLocaleStringAndSegmenter(t *testing.T) {
 	var vm ekuma.VM
 	ctx := t.Context()
 	// Huge sparse array should short-circuit via SkipHoles with RangeError rather than hanging.
-	s, err := vm.ParseScript("sparse.js", `
+	s, err := vm.ParseScript(t.Context(), "sparse.js", `
 		let errName = "";
 		try {
 			const a = [];
@@ -553,7 +553,7 @@ func TestArrayToLocaleStringAndSegmenter(t *testing.T) {
 func BenchmarkIntlOptimizations(b *testing.B) {
 	var vm ekuma.VM
 	ctx := b.Context()
-	initScript, err := vm.ParseScript("init.js", `
+	initScript, err := vm.ParseScript(b.Context(), "init.js", `
 		const sparseArr = new Array(2000);
 		sparseArr[0] = "start";
 		sparseArr[1999] = "end";
@@ -578,7 +578,7 @@ func BenchmarkIntlOptimizations(b *testing.B) {
 		{name: "NewNumberFormat", src: `new Intl.NumberFormat("en-US")`},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
-			s, err := vm.ParseScript("bench.js", tc.src)
+			s, err := vm.ParseScript(b.Context(), "bench.js", tc.src)
 			if err != nil {
 				b.Fatal(err)
 			}

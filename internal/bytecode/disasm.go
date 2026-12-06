@@ -432,7 +432,7 @@ func (d *disassembler) constant(c Const, v int32) {
 	case ConstString:
 		d.b = appendQuoted(d.b, c.Str)
 	case ConstBigInt:
-		d.b = append(d.b, c.Str...)
+		d.b = c.BigInt().Append(d.b, 10)
 		d.b = append(d.b, 'n')
 	default:
 		d.bad(v)

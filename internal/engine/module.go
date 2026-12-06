@@ -221,18 +221,21 @@ type UnboundModule struct {
 }
 
 // ParseModule implements ParseModule for the source text src. file names the module in error
-// messages and stack traces, and hostDefined is the [[HostDefined]]. The error is a [*SyntaxError].
-func (cx *ExecutionContext) ParseModule(file, src string, hostDefined any) (*Module, error) {
-	u, err := compileModuleCode(file, src)
+// messages and stack traces, and hostDefined is the [[HostDefined]]. The error is a [*SyntaxError]
+// when src is not a valid module. poll is called now and then during a long parse, and may stop
+// it by panicking. While JavaScript is running, an interruption also stops the parse.
+func (cx *ExecutionContext) ParseModule(file, src string, hostDefined any, poll func()) (*Module, error) {
+	u, err := compileModuleCode(file, src, cx.parsePoll(poll))
 	if err != nil {
 		return nil, err
 	}
 	return cx.newSourceTextModule(u, hostDefined, true), nil
 }
 
-// ParseUnboundModule parses src as a source text module for no particular agent.
-func ParseUnboundModule(file, src string) (*UnboundModule, error) {
-	u, err := compileModuleCode(file, src)
+// ParseUnboundModule parses src as a source text module for no particular agent. poll, when not
+// nil, is called now and then during a long parse, and may stop it by panicking.
+func ParseUnboundModule(file, src string, poll func()) (*UnboundModule, error) {
+	u, err := compileModuleCode(file, src, poll)
 	if err != nil {
 		return nil, err
 	}
@@ -244,12 +247,17 @@ func (cx *ExecutionContext) BindModule(u *UnboundModule, hostDefined any) *Modul
 	return cx.newSourceTextModule(*u, hostDefined, false)
 }
 
-func compileModuleCode(file, src string) (UnboundModule, error) {
-	prog, err := parser.ParseModule(wtf8.FromValidUTF8(src), parser.Options{})
+// compileModuleCode parses and compiles the module src. The error is a [*SyntaxError] when src
+// is not a valid module. poll, when not nil, is called now and then during a long parse or
+// compilation, and may stop it by panicking.
+func compileModuleCode(file, src string, poll func()) (UnboundModule, error) {
+	prog, err := parser.ParseModule(wtf8.FromValidUTF8(src), parser.Options{
+		Poll: poll,
+	})
 	if err != nil {
 		return UnboundModule{}, toSyntaxError(file, err)
 	}
-	bc, code, err := compiler.CompileModule(prog, file)
+	bc, code, err := compiler.CompileModule(prog, file, poll)
 	if err != nil {
 		return UnboundModule{}, toSyntaxError(file, err)
 	}

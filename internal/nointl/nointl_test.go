@@ -16,7 +16,7 @@ import (
 
 // runScript parses src as a script of vm and evaluates it.
 func runScript(vm *ekuma.VM, src string) (ekuma.Value, error) {
-	s, err := vm.ParseScript("test.js", src)
+	s, err := vm.ParseScript(context.Background(), "test.js", src)
 	if err != nil {
 		return ekuma.Undefined, err
 	}
@@ -212,7 +212,7 @@ func TestCrossRealmJoinCycleWithoutIntl(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	s, err := vm.ParseScript("interrupt-join.js", `r1.Array.prototype.join.call(arr)`)
+	s, err := vm.ParseScript(t.Context(), "interrupt-join.js", `r1.Array.prototype.join.call(arr)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestCrossRealmJoinCycleWithoutIntl(t *testing.T) {
 	})); err != nil {
 		t.Fatal(err)
 	}
-	s2, err := vm.ParseScript("interrupt-locale.js", `r1.Array.prototype.toLocaleString.call(arr)`)
+	s2, err := vm.ParseScript(t.Context(), "interrupt-locale.js", `r1.Array.prototype.toLocaleString.call(arr)`)
 	if err != nil {
 		t.Fatal(err)
 	}

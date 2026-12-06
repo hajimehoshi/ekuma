@@ -89,7 +89,6 @@ var nilPollAllowlist = map[string]string{
 	"xstrings.ToUpperCase":                  "unpolled convenience wrapper",
 	"storage.displayBigInt":                 "bounded to maxDisplayBigIntBits",
 	"storage.IsCanonicalNumericString":      "bounded numeric property key string",
-	"compiler.CompileScript":                "unpolled convenience wrapper",
 	"compiler.CompileConservativeScript":    "unpolled convenience wrapper",
 	"temporal.SystemTimeZone":               "bounded host time zone identifier",
 	"intl/locale.Tag.Canonicalize":          "unpolled convenience wrapper",

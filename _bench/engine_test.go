@@ -117,7 +117,7 @@ type ekumaVM struct {
 }
 
 func (v *ekumaVM) eval(name, src string) error {
-	s, err := v.vm.ParseScript(name, src)
+	s, err := v.vm.ParseScript(context.Background(), name, src)
 	if err != nil {
 		return err
 	}

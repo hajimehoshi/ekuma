@@ -6,6 +6,7 @@ package parser_test
 import (
 	"errors"
 	"math"
+	"math/big"
 	"slices"
 	"strings"
 	"testing"
@@ -1944,7 +1945,7 @@ func TestLiterals(t *testing.T) {
 		}
 	}
 
-	if lit, ok := exprOf(t, "0x1_Fn", script).(*ast.BigIntLit); !ok || lit.Value != "31" {
+	if lit, ok := exprOf(t, "0x1_Fn", script).(*ast.BigIntLit); !ok || lit.Value.Cmp(big.NewInt(31)) != 0 {
 		t.Errorf("0x1_Fn: want the BigInt 31")
 	}
 

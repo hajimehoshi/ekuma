@@ -5,6 +5,8 @@
 package bytecode
 
 import (
+	"math/big"
+	"math/bits"
 	"sort"
 
 	"github.com/hajimehoshi/ekuma/internal/srcpos"
@@ -564,12 +566,40 @@ const (
 	ConstBigInt
 )
 
-// Const is a constant of a function. A string is in [Const.Str], and so are the decimal digits of
-// a BigInt. The kinds before [ConstNumber] have no other fields.
+// Const is a constant of a function. A string is in [Const.Str], and so is the magnitude of a
+// BigInt, which [BigIntConst] and [Const.BigInt] convert. The kinds before [ConstNumber] have no
+// other fields.
 type Const struct {
 	Kind ConstKind
 	Num  float64
 	Str  wtf8.String
+}
+
+// BigIntConst returns the constant of the BigInt x, which is not negative.
+func BigIntConst(x *big.Int) Const {
+	// The magnitude is kept as its big-endian bytes, which convert to and from words in
+	// linear time.
+	return Const{
+		Kind: ConstBigInt,
+		Str:  wtf8.String(x.Bytes()),
+	}
+}
+
+// BigInt returns the value of c, a constant of [BigIntConst]. The result is a new integer.
+func (c Const) BigInt() *big.Int {
+	const wordBytes = bits.UintSize / 8
+	s := c.Str
+	words := make([]big.Word, (len(s)+wordBytes-1)/wordBytes)
+	for i := range words {
+		// The word i holds the bytes that end wordBytes*i bytes before the end of s.
+		end := len(s) - wordBytes*i
+		var w big.Word
+		for j := max(end-wordBytes, 0); j < end; j++ {
+			w = w<<8 | big.Word(s[j])
+		}
+		words[i] = w
+	}
+	return new(big.Int).SetBits(words)
 }
 
 // Template is the site of a tagged template. A cooked string is absent where [Template.HasCooked]

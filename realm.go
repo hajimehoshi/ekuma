@@ -105,14 +105,21 @@ func (r *Realm) NewPromise() (Value, *PromiseResolver) {
 // ParseScript parses src as the source text of a script of r. name identifies the script in error
 // messages and stack traces, and in the [ModuleRequest.ReferrerName] of its import() calls.
 // The error is a [*SyntaxError] when src is not a valid script.
-func (r *Realm) ParseScript(name, src string) (*Script, error) {
-	return r.parseScript(name, wtf8.FromValidUTF8(src))
+//
+// If ctx is already done, ParseScript returns the cause of ctx without parsing. When ctx becomes
+// done during the parse, the parse stops, and the error is the cause of ctx. Parsing runs no
+// JavaScript, and no pending jobs.
+func (r *Realm) ParseScript(ctx context.Context, name, src string) (*Script, error) {
+	return r.parseScript(ctx, name, wtf8.FromValidUTF8(src))
 }
 
-func (r *Realm) parseScript(name string, src wtf8.String) (*Script, error) {
-	es, err := r.context().ParseScript(name, src)
+func (r *Realm) parseScript(ctx context.Context, name string, src wtf8.String) (*Script, error) {
+	cx := r.context()
+	es, err := parseIn(ctx, r.vm, func(poll func()) (*engine.Script, error) {
+		return cx.ParseScript(name, src, poll)
+	})
 	if err != nil {
-		return nil, publicError(err)
+		return nil, err
 	}
 	return &Script{
 		vm:    r.vm,
@@ -135,11 +142,18 @@ func (r *Realm) BindScript(u *UnboundScript) *Script {
 // ParseModule parses src as the source text of a module of r. name identifies the module in error
 // messages and stack traces, and in the [ModuleRequest.ReferrerName] of its imports.
 // The error is a [*SyntaxError] when src is not a valid module.
-func (r *Realm) ParseModule(name, src string) (*Module, error) {
+//
+// If ctx is already done, ParseModule returns the cause of ctx without parsing. When ctx becomes
+// done during the parse, the parse stops, and the error is the cause of ctx. Parsing runs no
+// JavaScript, and no pending jobs.
+func (r *Realm) ParseModule(ctx context.Context, name, src string) (*Module, error) {
+	cx := r.context()
 	m := r.newModule(name)
-	em, err := r.context().ParseModule(name, src, m)
+	em, err := parseIn(ctx, r.vm, func(poll func()) (*engine.Module, error) {
+		return cx.ParseModule(name, src, m, poll)
+	})
 	if err != nil {
-		return nil, publicError(err)
+		return nil, err
 	}
 	m.m = em
 	return m, nil

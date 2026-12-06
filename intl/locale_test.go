@@ -12,7 +12,7 @@ import (
 
 func evalLocale(t *testing.T, r *ekuma.Realm, source string) string {
 	t.Helper()
-	s, err := r.ParseScript("locale.js", source)
+	s, err := r.ParseScript(t.Context(), "locale.js", source)
 	if err != nil {
 		t.Fatal(err)
 	}

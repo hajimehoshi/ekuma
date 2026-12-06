@@ -44,7 +44,7 @@ func TestStringLiteralIndex(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f, err := compiler.CompileScript(prog, "test.js")
+			f, err := compiler.CompileScript(prog, "test.js", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -91,7 +91,7 @@ func TestLiteralIndexUpdate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f, err := compiler.CompileScript(prog, "test.js")
+			f, err := compiler.CompileScript(prog, "test.js", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -158,7 +158,7 @@ func TestLiteralIndexStore(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f, err := compiler.CompileScript(prog, "test.js")
+			f, err := compiler.CompileScript(prog, "test.js", nil)
 			if err != nil {
 				t.Fatal(err)
 			}

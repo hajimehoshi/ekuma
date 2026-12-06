@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -996,7 +997,7 @@ func runScript(ctx context.Context, vm *ekuma.VM, name, src string) (ekuma.Value
 }
 
 func runScriptInRealm(ctx context.Context, realm *ekuma.Realm, name, src string) (ekuma.Value, error) {
-	s, err := realm.ParseScript(name, src)
+	s, err := realm.ParseScript(ctx, name, src)
 	if err != nil {
 		return ekuma.Undefined, err
 	}
@@ -1120,7 +1121,7 @@ func TestScriptCompletionValues(t *testing.T) {
 // TestUnboundScript checks that VMs binding the same unbound script, each on its own goroutine,
 // keep their own globals.
 func TestUnboundScript(t *testing.T) {
-	u, err := ekuma.ParseUnboundScript("count.js", `globalThis.count = (globalThis.count ?? 0) + 1;
+	u, err := ekuma.ParseUnboundScript(t.Context(), "count.js", `globalThis.count = (globalThis.count ?? 0) + 1;
 globalThis.count;`)
 	if err != nil {
 		t.Fatal(err)
@@ -1148,7 +1149,7 @@ globalThis.count;`)
 // TestUnboundScriptNames checks that the name of an unbound script is in its syntax errors and in
 // the stack traces of its bound scripts.
 func TestUnboundScriptNames(t *testing.T) {
-	_, err := ekuma.ParseUnboundScript("bad.js", "\n\nlet x = ;")
+	_, err := ekuma.ParseUnboundScript(t.Context(), "bad.js", "\n\nlet x = ;")
 	se, ok := errors.AsType[*ekuma.SyntaxError](err)
 	if !ok {
 		t.Fatalf("got %v, want a *SyntaxError", err)
@@ -1157,7 +1158,7 @@ func TestUnboundScriptNames(t *testing.T) {
 		t.Errorf("got %s:%d, want bad.js:3", se.File, se.Line)
 	}
 
-	u, err := ekuma.ParseUnboundScript("app.js", `function f() {
+	u, err := ekuma.ParseUnboundScript(t.Context(), "app.js", `function f() {
   throw new Error("boom");
 }
 try { f(); } catch (e) { e.stack; }`)
@@ -1181,7 +1182,7 @@ func TestUnboundScriptStackTraces(t *testing.T) {
 	// The throw is more than 512 bytes into a line with non-ASCII characters.
 	src := `const s = "` + strings.Repeat("é", 300) + `"; function f() { throw new Error("boom"); }
 try { f(); } catch (e) { e.stack; }`
-	u, err := ekuma.ParseUnboundScript("app.js", src)
+	u, err := ekuma.ParseUnboundScript(t.Context(), "app.js", src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1205,7 +1206,7 @@ try { f(); } catch (e) { e.stack; }`
 
 // TestBindScriptRealm checks that a script bound to a realm runs in that realm.
 func TestBindScriptRealm(t *testing.T) {
-	u, err := ekuma.ParseUnboundScript("global.js", `globalThis`)
+	u, err := ekuma.ParseUnboundScript(t.Context(), "global.js", `globalThis`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1217,6 +1218,210 @@ func TestBindScriptRealm(t *testing.T) {
 	}
 	if !v.Equal(r.Global()) {
 		t.Error("the script did not run in the realm that it is bound to")
+	}
+}
+
+// parseCase is a parser of scripts or modules. parse parses src with ctx, for the realm r of vm
+// when the parser is not one for no particular VM.
+type parseCase struct {
+	name  string
+	parse func(ctx context.Context, vm *ekuma.VM, r *ekuma.Realm, src string) error
+}
+
+// parseCases are the parsers of scripts and modules, except for the methods of [ekuma.VM], which
+// are those of the initial realm.
+var parseCases = []parseCase{
+	{
+		name: "ParseUnboundScript",
+		parse: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, src string) error {
+			_, err := ekuma.ParseUnboundScript(ctx, "test.js", src)
+			return err
+		},
+	},
+	{
+		name: "ParseUnboundModule",
+		parse: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, src string) error {
+			_, err := ekuma.ParseUnboundModule(ctx, "test.mjs", src)
+			return err
+		},
+	},
+	{
+		name: "Realm.ParseScript",
+		parse: func(ctx context.Context, _ *ekuma.VM, r *ekuma.Realm, src string) error {
+			_, err := r.ParseScript(ctx, "test.js", src)
+			return err
+		},
+	},
+	{
+		name: "Realm.ParseModule",
+		parse: func(ctx context.Context, _ *ekuma.VM, r *ekuma.Realm, src string) error {
+			_, err := r.ParseModule(ctx, "test.mjs", src)
+			return err
+		},
+	},
+}
+
+// longDecimalBigInt is a BigInt literal whose conversion takes far longer than 20 milliseconds.
+var longDecimalBigInt = sync.OnceValue(func() string {
+	return "1" + strings.Repeat("0", 1<<22) + "n"
+})
+
+// TestParseContextDoneBeforeStart checks that the parsers return the cause of a context that is
+// already done without parsing: the source is not valid, and the error is not a SyntaxError.
+func TestParseContextDoneBeforeStart(t *testing.T) {
+	cause := errors.New("already canceled")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(cause)
+	cases := append(slices.Clip(parseCases), parseCase{
+		name: "VM.ParseScript",
+		parse: func(ctx context.Context, vm *ekuma.VM, _ *ekuma.Realm, src string) error {
+			_, err := vm.ParseScript(ctx, "test.js", src)
+			return err
+		},
+	}, parseCase{
+		name: "VM.ParseModule",
+		parse: func(ctx context.Context, vm *ekuma.VM, _ *ekuma.Realm, src string) error {
+			_, err := vm.ParseModule(ctx, "test.mjs", src)
+			return err
+		},
+	})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			if err := tc.parse(ctx, &vm, vm.NewRealm(), "("); !errors.Is(err, cause) {
+				t.Errorf("got %v, want %v", err, cause)
+			}
+		})
+	}
+}
+
+// TestParseContextDoneDuringParse checks that a context that becomes done while a long source is
+// parsed stops the parse with its cause, and that the VM runs scripts afterwards.
+func TestParseContextDoneDuringParse(t *testing.T) {
+	sources := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "BigInt literal",
+			src:  longDecimalBigInt(),
+		},
+		{
+			name: "statements",
+			src:  strings.Repeat("x;", 1<<20),
+		},
+	}
+	for _, s := range sources {
+		for _, tc := range parseCases {
+			t.Run(s.name+"/"+tc.name, func(t *testing.T) {
+				var vm ekuma.VM
+				r := vm.NewRealm()
+				cause := errors.New("timed out")
+				ctx, cancel := context.WithTimeoutCause(t.Context(), 20*time.Millisecond, cause)
+				defer cancel()
+				if err := tc.parse(ctx, &vm, r, s.src); !errors.Is(err, cause) {
+					t.Errorf("got %v, want %v", err, cause)
+				}
+				if got := run(t, &vm, `1 + 2`); got != "3" {
+					t.Errorf("after the parse: got %s, want 3", got)
+				}
+			})
+		}
+	}
+}
+
+// TestParseContextDoneInFunc checks that when the context of a parse in a Func, or of the call
+// that led to the Func, is done, the parse stops that call, and neither the Func nor JavaScript
+// continues.
+func TestParseContextDoneInFunc(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// outer returns the context of the script that calls the Func, t.Context() when nil.
+		outer func(t *testing.T, cause error) context.Context
+		parse func(t *testing.T, vm *ekuma.VM, cause error) error
+	}{
+		{
+			name: "done before the parse",
+			parse: func(t *testing.T, vm *ekuma.VM, cause error) error {
+				ctx, cancel := context.WithCancelCause(t.Context())
+				cancel(cause)
+				_, err := vm.ParseScript(ctx, "inner.js", `1`)
+				return err
+			},
+		},
+		{
+			name: "done during the parse",
+			parse: func(t *testing.T, vm *ekuma.VM, cause error) error {
+				ctx, cancel := context.WithTimeoutCause(t.Context(), 20*time.Millisecond, cause)
+				defer cancel()
+				_, err := vm.ParseModule(ctx, "inner.mjs", longDecimalBigInt())
+				return err
+			},
+		},
+		{
+			name: "outer call done during the parse",
+			outer: func(t *testing.T, cause error) context.Context {
+				ctx, cancel := context.WithTimeoutCause(t.Context(), 20*time.Millisecond, cause)
+				t.Cleanup(cancel)
+				return ctx
+			},
+			parse: func(t *testing.T, vm *ekuma.VM, cause error) error {
+				_, err := vm.ParseModule(t.Context(), "inner.mjs", longDecimalBigInt())
+				return err
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			cause := errors.New("stopped")
+			var continued bool
+			parse := vm.FuncOf("parse", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				err := tc.parse(t, &vm, cause)
+				continued = true
+				return nil, err
+			})
+			if err := vm.Global().Set(t.Context(), "parse", parse); err != nil {
+				t.Fatal(err)
+			}
+			outer := t.Context()
+			if tc.outer != nil {
+				outer = tc.outer(t, cause)
+			}
+			if _, err := runScript(outer, &vm, "outer.js", `try { parse(); } catch {} globalThis.after = true;`); !errors.Is(err, cause) {
+				t.Errorf("got %v, want %v", err, cause)
+			}
+			if continued {
+				t.Error("the Func continued after the parse")
+			}
+			if got := run(t, &vm, `globalThis.after`); got != "undefined" {
+				t.Errorf("after: got %s, want undefined", got)
+			}
+		})
+	}
+}
+
+// TestBindScriptLargeBigIntLiteral checks that binding a script with a large hexadecimal BigInt
+// literal takes time linear in its size, and that the literal has its value.
+func TestBindScriptLargeBigIntLiteral(t *testing.T) {
+	const digits = 1 << 24
+	src := "0x1" + strings.Repeat("0", digits-1) + "n === 1n << " + strconv.Itoa(4*(digits-1)) + "n"
+	u, err := ekuma.ParseUnboundScript(t.Context(), "big.js", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vm ekuma.VM
+	vm.InitialRealm()
+	start := time.Now()
+	s := vm.BindScript(u)
+	if d := time.Since(start); d > linearTimeDeadline() {
+		t.Errorf("BindScript took %v, want at most %v", d, linearTimeDeadline())
+	}
+	v, err := s.Evaluate(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.Bool() {
+		t.Error("the literal does not have its value")
 	}
 }
 
@@ -1271,7 +1476,7 @@ func TestSegmenterSegmentCancellation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var vm ekuma.VM
 			run(t, &vm, tc.src)
-			s, err := vm.ParseScript("segment", `seg.segment(s)`)
+			s, err := vm.ParseScript(t.Context(), "segment", `seg.segment(s)`)
 			if err != nil {
 				t.Fatal(err)
 			}

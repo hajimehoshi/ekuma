@@ -315,7 +315,7 @@ func BindUnfusedScript(cx *ExecutionContext, u *UnboundScript) (*Script, error) 
 // ParseUnfusedScript compiles src, rewrites the compiled bytecode into its unfused reference form,
 // validates it, binds it to cx, and disables all FuncProto frameless shortcuts.
 func ParseUnfusedScript(cx *ExecutionContext, file string, src wtf8.String) (*Script, error) {
-	bc, err := compileScriptCode(file, src)
+	bc, err := compileScriptCode(file, src, nil)
 	if err != nil {
 		return nil, err
 	}

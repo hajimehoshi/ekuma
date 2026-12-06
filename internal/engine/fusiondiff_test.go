@@ -171,7 +171,7 @@ func snapshotValue(cx *engine.ExecutionContext, v storage.Value, seen map[*stora
 
 func assertFusionDiff(tb testing.TB, cxFast, cxRef *engine.ExecutionContext, src string) {
 	tb.Helper()
-	u, err := engine.ParseUnboundScript("fusion_diff.js", src)
+	u, err := engine.ParseUnboundScript("fusion_diff.js", src, nil)
 	if err != nil {
 		tb.Fatalf("ParseUnboundScript failed: %v\nsource:\n%s", err, src)
 	}
@@ -638,7 +638,7 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 		Fwd.prototype.init = function(x) { this.x = x; };
 		({ unroll, post, chain, propAdd, mulAdd, mulSub, clone, leaf, retProp, Simple, Fwd });
 	`
-	u, err := engine.ParseUnboundScript("strip.js", src)
+	u, err := engine.ParseUnboundScript("strip.js", src, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

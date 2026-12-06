@@ -66,6 +66,19 @@ func (cx *ExecutionContext) enter(f func() storage.Value) (result storage.Value,
 	return result, err
 }
 
+// parsePoll returns the poll function of a parse, which calls poll. While JavaScript is running,
+// the function also stops the parse at an interruption.
+func (cx *ExecutionContext) parsePoll(poll func()) func() {
+	if !cx.Running() {
+		// An interruption ends a call from Go, and there is none outside running JavaScript.
+		return poll
+	}
+	return func() {
+		cx.Poll()
+		poll()
+	}
+}
+
 // enterBoundary implements [ExecutionContext.enter].
 func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storage.Value, err error) {
 	// A host callback that recovered an interruption runs no more JavaScript.

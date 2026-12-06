@@ -145,7 +145,7 @@ func TestNumRegsBounded(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f, err := compiler.CompileScript(prog, "watermark.js")
+		f, err := compiler.CompileScript(prog, "watermark.js", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -18,7 +18,7 @@ func TestSwitchCaseJumps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := compiler.CompileScript(prog, "test.js")
+	s, err := compiler.CompileScript(prog, "test.js", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -36,7 +36,12 @@ type Test262 struct {
 }
 
 // parseFunc parses a script of a realm with a name and a source text.
-type parseFunc func(*ekuma.Realm, string, string) (*ekuma.Script, error)
+type parseFunc func(context.Context, *ekuma.Realm, string, string) (*ekuma.Script, error)
+
+// parseScript is [ekuma.Realm.ParseScript] as a parseFunc.
+func parseScript(ctx context.Context, r *ekuma.Realm, name, src string) (*ekuma.Script, error) {
+	return r.ParseScript(ctx, name, src)
+}
 
 var test262Flags = registerSuiteFlags("test262")
 
@@ -184,7 +189,7 @@ func (h *harness) script(name string) (*ekuma.UnboundScript, error) {
 	if s, ok := h.scripts[name]; ok {
 		return s, nil
 	}
-	s, err := ekuma.ParseUnboundScript(name, text)
+	s, err := ekuma.ParseUnboundScript(context.Background(), name, text)
 	if err != nil {
 		return nil, err
 	}
@@ -274,11 +279,11 @@ type testVM struct {
 }
 
 func runOnce(h *harness, path, src string, m metadata, strict bool, timeout time.Duration) suiteResult {
-	return runInVM(h, path, m, (*ekuma.Realm).ParseScript, timeout, func(ctx context.Context, tv *testVM) suiteResult {
+	return runInVM(h, path, m, parseScript, timeout, func(ctx context.Context, tv *testVM) suiteResult {
 		if m.flags["module"] {
 			return tv.runModule(ctx, src)
 		}
-		s, err := tv.parse(tv.vm.InitialRealm(), path, scriptSource(src, strict))
+		s, err := tv.parse(ctx, tv.vm.InitialRealm(), path, scriptSource(src, strict))
 		if err == nil {
 			_, err = s.Evaluate(ctx)
 		}
@@ -441,7 +446,7 @@ func (l *moduleLoader) loadFile(ctx context.Context, path, typ string) (*ekuma.M
 	var m *ekuma.Module
 	switch typ {
 	case "":
-		m, err = l.realm.ParseModule(path, string(b))
+		m, err = l.realm.ParseModule(ctx, path, string(b))
 	case "json":
 		m, err = l.realm.ParseJSONModule(ctx, path, string(b))
 	case "text":
@@ -475,7 +480,7 @@ func (l *moduleLoader) call(ctx context.Context, fn string, arg any) (ekuma.Valu
 
 func (tv *testVM) runModule(ctx context.Context, src string) suiteResult {
 	m := tv.m
-	mod, err := tv.loader.realm.ParseModule(tv.path, src)
+	mod, err := tv.loader.realm.ParseModule(ctx, tv.path, src)
 	if err != nil {
 		return m.checkError(ctx, "parse", err)
 	}
@@ -534,7 +539,7 @@ func (suite *Test262) define262(vm *ekuma.VM, agents *agentCluster, parse parseF
 
 // new262 returns the object $262 for the realm r of vm, without $262.agent.
 func (suite *Test262) new262(ctx context.Context, vm *ekuma.VM, r *ekuma.Realm, parse parseFunc) (ekuma.Value, error) {
-	s, err := r.ParseScript("$262", "({})")
+	s, err := r.ParseScript(ctx, "$262", "({})")
 	if err != nil {
 		return ekuma.Undefined, err
 	}
@@ -586,7 +591,7 @@ func (suite *Test262) new262(ctx context.Context, vm *ekuma.VM, r *ekuma.Realm, 
 		if len(args) > 0 {
 			src = args[0].String()
 		}
-		s, err := parse(r, "evalScript", src)
+		s, err := parse(ctx, r, "evalScript", src)
 		if se, ok := errors.AsType[*ekuma.SyntaxError](err); ok {
 			// An early error of the script is a SyntaxError thrown to the caller.
 			c, err := r.Global().Get(ctx, "SyntaxError")

@@ -273,7 +273,7 @@ func (c *collationResults) checkLevels(t *testing.T, line, prevLine int, setting
 
 func runCollationTest(t *testing.T, path string, failures map[int]string) {
 	var vm ekuma.VM
-	script, err := vm.ParseScript("collation-test.js", `(id, options) => {
+	script, err := vm.ParseScript(t.Context(), "collation-test.js", `(id, options) => {
 		if (!Intl.Collator.supportedLocalesOf(id).length) throw new Error("unsupported locale " + id);
 		const compare = new Intl.Collator(id, options).compare;
 		const str = s => typeof s === "string" ? s : String.fromCharCode(...s);

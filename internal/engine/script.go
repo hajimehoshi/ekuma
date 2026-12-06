@@ -52,9 +52,11 @@ type Script struct {
 }
 
 // ParseScript implements ParseScript for the current realm. file names the script in error
-// messages. The error is a [*SyntaxError] when src is not a valid script.
-func (cx *ExecutionContext) ParseScript(file string, src wtf8.String) (*Script, error) {
-	bc, err := compileScriptCode(file, src)
+// messages. The error is a [*SyntaxError] when src is not a valid script. poll is called now and
+// then during a long parse, and may stop it by panicking. While JavaScript is running, an
+// interruption also stops the parse.
+func (cx *ExecutionContext) ParseScript(file string, src wtf8.String, poll func()) (*Script, error) {
+	bc, err := compileScriptCode(file, src, cx.parsePoll(poll))
 	if err != nil {
 		return nil, err
 	}
@@ -94,13 +96,16 @@ func (s *Script) CallScript() storage.Value {
 }
 
 // compileScriptCode parses and compiles the script src. The error is a [*SyntaxError] when src is
-// not a valid script.
-func compileScriptCode(file string, src wtf8.String) (*bytecode.Func, error) {
-	prog, err := parser.ParseScript(src, parser.Options{})
+// not a valid script. poll, when not nil, is called now and then during a long parse or
+// compilation, and may stop it by panicking.
+func compileScriptCode(file string, src wtf8.String, poll func()) (*bytecode.Func, error) {
+	prog, err := parser.ParseScript(src, parser.Options{
+		Poll: poll,
+	})
 	if err != nil {
 		return nil, toSyntaxError(file, err)
 	}
-	bc, err := compiler.CompileScript(prog, file)
+	bc, err := compiler.CompileScript(prog, file, poll)
 	if err != nil {
 		return nil, toSyntaxError(file, err)
 	}
@@ -116,8 +121,9 @@ type UnboundScript struct {
 
 // ParseUnboundScript parses src as the source text of a script for no particular agent. file names
 // the script in error messages. The error is a [*SyntaxError] when src is not a valid script.
-func ParseUnboundScript(file, src string) (*UnboundScript, error) {
-	bc, err := compileScriptCode(file, wtf8.FromValidUTF8(src))
+// poll, when not nil, is called now and then during a long parse, and may stop it by panicking.
+func ParseUnboundScript(file, src string, poll func()) (*UnboundScript, error) {
+	bc, err := compileScriptCode(file, wtf8.FromValidUTF8(src), poll)
 	if err != nil {
 		return nil, err
 	}

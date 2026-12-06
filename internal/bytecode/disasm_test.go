@@ -4,6 +4,7 @@
 package bytecode_test
 
 import (
+	"math/big"
 	"strings"
 	"testing"
 
@@ -64,10 +65,7 @@ func TestDisassemble(t *testing.T) {
 						Kind: bytecode.ConstString,
 						Str:  "b",
 					},
-					{
-						Kind: bytecode.ConstBigInt,
-						Str:  "2",
-					},
+					bytecode.BigIntConst(big.NewInt(2)),
 					{
 						Kind: bytecode.ConstUndefined,
 					},

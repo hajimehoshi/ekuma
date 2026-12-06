@@ -294,7 +294,7 @@ func runScript(ctx context.Context, vm *ekuma.VM, name, src string) (ekuma.Value
 }
 
 func runScriptInRealm(ctx context.Context, realm *ekuma.Realm, name, src string) (ekuma.Value, error) {
-	s, err := realm.ParseScript(name, src)
+	s, err := realm.ParseScript(ctx, name, src)
 	if err != nil {
 		return ekuma.Undefined, err
 	}

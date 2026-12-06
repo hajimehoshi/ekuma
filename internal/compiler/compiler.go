@@ -247,7 +247,7 @@ type fn struct {
 	copyCands []copyCandidate
 
 	// numConsts and strConsts map the bits of the number constants and the strings of the string
-	// constants to their indices. bigConsts does so for the digits of the BigInt constants.
+	// constants to their indices. bigConsts does so for the magnitudes of the BigInt constants.
 	// plainKeys holds non-caching key names (OperandKey), kept separate from inline-cache sites
 	// in f.Keys during compilation and appended after sites in finish.
 	numConsts     map[uint64]int32
@@ -624,9 +624,10 @@ func releasePlainBuf[T any](bufs *[][]T, work []T) []T {
 	return out
 }
 
-// CompileScript compiles the script prog. file names the source in stack traces.
-func CompileScript(prog *ast.Program, file string) (*bytecode.Func, error) {
-	return newCompiler(prog, file).compile(nil, nil)
+// CompileScript compiles the script prog. file names the source in stack traces. poll, when not
+// nil, is called now and then during a long compilation, and may stop it by panicking.
+func CompileScript(prog *ast.Program, file string, poll func()) (*bytecode.Func, error) {
+	return newCompiler(prog, file).compile(nil, poll)
 }
 
 // CompileConservativeScript compiles a script with assignment shortcuts disabled, for tests that compare

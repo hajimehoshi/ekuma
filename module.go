@@ -36,11 +36,16 @@ type UnboundModule struct {
 
 // ParseUnboundModule parses src as the source text of a module for no particular VM.
 // name identifies the bound module as in [Realm.ParseModule].
-// The error is a [*SyntaxError] when src is not a valid module.
-func ParseUnboundModule(name, src string) (*UnboundModule, error) {
-	m, err := engine.ParseUnboundModule(name, src)
+// The error is a [*SyntaxError] when src is not a valid module. If ctx is already done,
+// ParseUnboundModule returns the cause of ctx without parsing. When ctx becomes done during the
+// parse, the parse stops, and the error is the cause of ctx.
+func ParseUnboundModule(ctx context.Context, name, src string) (*UnboundModule, error) {
+	m, err := pollContext(ctx, func(poll func()) (*engine.UnboundModule, error) {
+		m, err := engine.ParseUnboundModule(name, src, poll)
+		return m, publicError(err)
+	})
 	if err != nil {
-		return nil, publicError(err)
+		return nil, err
 	}
 	return &UnboundModule{
 		m:    m,
@@ -171,9 +176,9 @@ func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]an
 }
 
 // ParseModule is [Realm.ParseModule] of the initial realm.
-func (vm *VM) ParseModule(name, src string) (*Module, error) {
+func (vm *VM) ParseModule(ctx context.Context, name, src string) (*Module, error) {
 	vm.initIfNeeded()
-	return vm.initialRealm.ParseModule(name, src)
+	return vm.initialRealm.ParseModule(ctx, name, src)
 }
 
 // BindModule is [Realm.BindModule] of the initial realm.

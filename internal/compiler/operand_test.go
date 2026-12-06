@@ -19,7 +19,7 @@ func compileF(t *testing.T, src string) *bytecode.Func {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := compiler.CompileScript(prog, "test.js")
+	s, err := compiler.CompileScript(prog, "test.js", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -46,7 +46,7 @@ func Example_modules() {
 		if req.Attributes["type"] == "json" {
 			m, err = vm.ParseJSONModule(ctx, name, string(src))
 		} else {
-			m, err = vm.ParseModule(name, string(src))
+			m, err = vm.ParseModule(ctx, name, string(src))
 		}
 		if err != nil {
 			return nil, err
@@ -99,7 +99,7 @@ func ExampleVM_NewSyntheticModule() {
 		return native, nil
 	})
 
-	main, err := vm.ParseModule("main.js", `
+	main, err := vm.ParseModule(context.Background(), "main.js", `
 		import { appName, greet } from "native";
 		export const message = greet() + ", " + appName;
 	`)
@@ -130,7 +130,7 @@ func ExampleVM_NewSyntheticModule() {
 // This example parses a script once and evaluates it several times.
 func ExampleVM_ParseScript() {
 	var vm ekuma.VM
-	s, err := vm.ParseScript("count.js", `globalThis.n = (globalThis.n ?? 0) + 1`)
+	s, err := vm.ParseScript(context.Background(), "count.js", `globalThis.n = (globalThis.n ?? 0) + 1`)
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -156,7 +156,7 @@ func ExampleVM_NewRealm() {
 		fmt.Println(err)
 		return
 	}
-	s, err := vm.ParseScript("main.js", `
+	s, err := vm.ParseScript(context.Background(), "main.js", `
 		Array.prototype.first = function() { return this[0]; };
 		[typeof [].first, typeof other.eval("[]").first, other.Array === Array].join()`)
 	if err != nil {
@@ -185,7 +185,7 @@ func Example_sharedArrayBuffer() {
 			done <- err
 			return
 		}
-		s, err := worker.ParseScript("worker.js", `
+		s, err := worker.ParseScript(ctx, "worker.js", `
 			const ia = new Int32Array(sab);
 			Atomics.store(ia, 0, 42);
 			Atomics.notify(ia, 0);`)
@@ -199,7 +199,7 @@ func Example_sharedArrayBuffer() {
 
 	var vm ekuma.VM
 	vm.SetCanBlock(true)
-	main, err := vm.ParseScript("main.js", `globalThis.ia = new Int32Array(new SharedArrayBuffer(4)); ia.buffer`)
+	main, err := vm.ParseScript(ctx, "main.js", `globalThis.ia = new Int32Array(new SharedArrayBuffer(4)); ia.buffer`)
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -210,7 +210,7 @@ func Example_sharedArrayBuffer() {
 		return
 	}
 	blocks <- sab.SharedDataBlock()
-	wait, err := vm.ParseScript("wait.js", `Atomics.wait(ia, 0, 0); Atomics.load(ia, 0)`)
+	wait, err := vm.ParseScript(ctx, "wait.js", `Atomics.wait(ia, 0, 0); Atomics.load(ia, 0)`)
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -240,7 +240,7 @@ func ExampleVM_FuncOf() {
 		panic(err)
 	}
 
-	s, err := vm.ParseScript("greeting.js", `"Hello, " + uppercase("Ekuma")`)
+	s, err := vm.ParseScript(context.Background(), "greeting.js", `"Hello, " + uppercase("Ekuma")`)
 	if err != nil {
 		panic(err)
 	}
@@ -256,7 +256,7 @@ func ExampleVM_FuncOf() {
 func ExampleValue_Invoke() {
 	ctx := context.Background()
 	var vm ekuma.VM
-	s, err := vm.ParseScript("total.js", `(order) => order.price * order.quantity`)
+	s, err := vm.ParseScript(ctx, "total.js", `(order) => order.price * order.quantity`)
 	if err != nil {
 		panic(err)
 	}
@@ -277,7 +277,7 @@ func ExampleValue_Invoke() {
 }
 
 func ExampleParseUnboundScript() {
-	s, err := ekuma.ParseUnboundScript("greeting.js", `"Hello, " + name`)
+	s, err := ekuma.ParseUnboundScript(context.Background(), "greeting.js", `"Hello, " + name`)
 	if err != nil {
 		panic(err)
 	}
@@ -300,7 +300,7 @@ func ExampleParseUnboundScript() {
 }
 
 func ExampleParseUnboundModule() {
-	u, err := ekuma.ParseUnboundModule("greeting.js", `export const greeting = "Hello, " + name;`)
+	u, err := ekuma.ParseUnboundModule(context.Background(), "greeting.js", `export const greeting = "Hello, " + name;`)
 	if err != nil {
 		panic(err)
 	}
@@ -341,7 +341,7 @@ func ExampleVM_NewPromise() {
 	if err := vm.Global().Set(ctx, "message", promise); err != nil {
 		panic(err)
 	}
-	s, err := vm.ParseScript("greeting.js", `message.then((name) => "Hello, " + name)`)
+	s, err := vm.ParseScript(ctx, "greeting.js", `message.then((name) => "Hello, " + name)`)
 	if err != nil {
 		panic(err)
 	}
@@ -369,7 +369,7 @@ func ExampleVM_NewArrayBuffer() {
 	if err := vm.Global().Set(context.Background(), "pixels", vm.NewArrayBuffer(pixels)); err != nil {
 		panic(err)
 	}
-	s, err := vm.ParseScript("invert.js", `
+	s, err := vm.ParseScript(context.Background(), "invert.js", `
 		const rgba = new Uint8Array(pixels);
 		for (let i = 0; i < 3; i++) {
 			rgba[i] = 255 - rgba[i];
@@ -388,7 +388,7 @@ func ExampleVM_NewArrayBuffer() {
 
 func ExampleScriptError() {
 	var vm ekuma.VM
-	s, err := vm.ParseScript("order.js", `throw { code: "OUT_OF_STOCK" }`)
+	s, err := vm.ParseScript(context.Background(), "order.js", `throw { code: "OUT_OF_STOCK" }`)
 	if err != nil {
 		panic(err)
 	}

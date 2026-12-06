@@ -29,7 +29,7 @@ func TestReplacementCapacity(t *testing.T) {
 func TestStringHTMLEscaping(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	s, err := cx.ParseScript("html.js", wtf8.String(`"hi".anchor('a"b"c')`))
+	s, err := cx.ParseScript("html.js", wtf8.String(`"hi".anchor('a"b"c')`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestApplyUntrustedLengthThrowsWithoutLargeAllocation(t *testing.T) {
 			caught = e;
 		}
 		caught;
-	`))
+	`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestStringPadAndCaseShortStrings(t *testing.T) {
 			"É".toLowerCase(),
 			"ß".toUpperCase(),
 		].join("|");
-	`))
+	`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestReplaceSurrogateMergeAtMaxStringLength(t *testing.T) {
 		cx.Run(func() {
 			cx.Set(cx.Global, cx.KeyOfString("s"), cx.NewString(makeInput()))
 		})
-		script, err := cx.ParseScript("replace.js", wtf8.String(expr))
+		script, err := cx.ParseScript("replace.js", wtf8.String(expr), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,7 +192,7 @@ func TestStringConcatObjectOverflowNoBufferDoubling(t *testing.T) {
 				}
 				return false;
 			})();
-		`))
+		`), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -252,7 +252,7 @@ func BenchmarkStringPadAndCase(b *testing.B) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
 			if tc.setup != "" {
-				setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup))
+				setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup), nil)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -260,7 +260,7 @@ func BenchmarkStringPadAndCase(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
-			fnScript, err := cx.ParseScript("bench.js", wtf8.String(`(function() { return `+tc.src+`; })`))
+			fnScript, err := cx.ParseScript("bench.js", wtf8.String(`(function() { return `+tc.src+`; })`), nil)
 			if err != nil {
 				b.Fatal(err)
 			}

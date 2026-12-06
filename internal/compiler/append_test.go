@@ -197,7 +197,7 @@ func TestAppend(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s, err := compiler.CompileScript(prog, "test.js")
+		s, err := compiler.CompileScript(prog, "test.js", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -242,7 +242,7 @@ func TestAppendSeals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := compiler.CompileScript(prog, "test.js")
+	s, err := compiler.CompileScript(prog, "test.js", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +298,7 @@ func TestCompoundBigIntAccumulation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := compiler.CompileScript(prog, "test.js")
+	s, err := compiler.CompileScript(prog, "test.js", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestAppendLengthReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := compiler.CompileScript(prog, "test.js")
+	s, err := compiler.CompileScript(prog, "test.js", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +430,7 @@ func TestAppendLoopSeals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s, err := compiler.CompileScript(prog, "test.js")
+		s, err := compiler.CompileScript(prog, "test.js", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -493,7 +493,7 @@ func TestAppendLoopScanLimit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s, err := compiler.CompileScript(prog, "test.js")
+		s, err := compiler.CompileScript(prog, "test.js", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -681,7 +681,7 @@ func TestAppendBindingOperand(t *testing.T) {
 		}
 		check(build(200), "a") + ":" + check(buildAdd(200), "b");
 	`
-	s, err := cx.ParseScript("append_binding_operand.js", wtf8.String(script))
+	s, err := cx.ParseScript("append_binding_operand.js", wtf8.String(script), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -872,7 +872,7 @@ func TestAppendTrickyExpressionContexts(t *testing.T) {
 			testMixedBigInt(120, 100000000000000000000n),
 		].join(",");
 	`
-	s, err := cx.ParseScript("append_tricky_contexts.js", wtf8.String(script))
+	s, err := cx.ParseScript("append_tricky_contexts.js", wtf8.String(script), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -967,7 +967,7 @@ func TestAppendNestedLoopHoistedSeal(t *testing.T) {
 		}
 		status;
 	`
-	s, err := cx.ParseScript("nested_loop_hoisted_seal.js", wtf8.String(run))
+	s, err := cx.ParseScript("nested_loop_hoisted_seal.js", wtf8.String(run), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -35,14 +35,14 @@ func BenchmarkTemporalPrepareCalendarFields(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
-			setup, err := cx.ParseScript("setup.js", wtf8.String(`var zdt = Temporal.ZonedDateTime.from("2025-06-15T10:30:00Z[UTC]");`))
+			setup, err := cx.ParseScript("setup.js", wtf8.String(`var zdt = Temporal.ZonedDateTime.from("2025-06-15T10:30:00Z[UTC]");`), nil)
 			if err != nil {
 				b.Fatal(err)
 			}
 			if _, _, err := setup.ScriptEvaluation(); err != nil {
 				b.Fatal(err)
 			}
-			fnScript, err := cx.ParseScript("bench.js", wtf8.String(`(function() { return `+tc.src+`; })`))
+			fnScript, err := cx.ParseScript("bench.js", wtf8.String(`(function() { return `+tc.src+`; })`), nil)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -81,7 +81,7 @@ func TestTemporalPrepareCalendarFieldsOrder(t *testing.T) {
 			recordOrder("iso8601", b => Temporal.ZonedDateTime.from(b)),
 			recordOrder("gregory", b => Temporal.ZonedDateTime.from(b)),
 		].join("|");
-	`))
+	`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func BenchmarkTemporalAllocOptimizations(b *testing.B) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
 			if tc.setup != "" {
-				setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup))
+				setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup), nil)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -137,7 +137,7 @@ func BenchmarkTemporalAllocOptimizations(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
-			fnScript, err := cx.ParseScript("bench.js", wtf8.String(`(function() { return `+tc.src+`; })`))
+			fnScript, err := cx.ParseScript("bench.js", wtf8.String(`(function() { return `+tc.src+`; })`), nil)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -192,7 +192,7 @@ func TestTemporalEpochNanosecondsBoundaries(t *testing.T) {
 			}
 		}
 		"ok";
-	`))
+	`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

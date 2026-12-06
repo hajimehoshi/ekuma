@@ -7,7 +7,11 @@
 // literals) are [wtf8.String] values. Names are Go strings, which are valid UTF-8.
 package ast
 
-import "github.com/hajimehoshi/ekuma/internal/wtf8"
+import (
+	"math/big"
+
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
 
 // Node is a syntax tree node.
 type Node interface {
@@ -177,10 +181,10 @@ type NumberLit struct {
 	Value float64
 }
 
-// BigIntLit is a BigInt literal. [BigIntLit.Value] is its decimal digit string.
+// BigIntLit is a BigInt literal.
 type BigIntLit struct {
 	Span
-	Value string
+	Value *big.Int
 }
 
 // StringLit is a string literal.

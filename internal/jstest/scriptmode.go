@@ -175,7 +175,7 @@ func (tv *testVM) evaluate(ctx context.Context, s *ekuma.Script) *observation {
 func (t *test262Test) observe(h *harness, src string, parse parseFunc, evaluations int, timeout time.Duration) []*observation {
 	var observations []*observation
 	result := runInVM(h, t.path, t.m, parse, time.Duration(evaluations)*timeout, func(ctx context.Context, tv *testVM) suiteResult {
-		s, err := tv.parse(tv.vm.InitialRealm(), t.path, src)
+		s, err := tv.parse(ctx, tv.vm.InitialRealm(), t.path, src)
 		if err != nil {
 			observations = append(observations, &observation{
 				completion: observedValue{
@@ -216,7 +216,7 @@ func (t *test262Test) runModes(h *harness, timeout time.Duration) suiteResult {
 			prefix = "strict mode: "
 		}
 		src := scriptSource(t.src, strict)
-		normalObservations := t.observe(h, src, (*ekuma.Realm).ParseScript, 1, timeout)
+		normalObservations := t.observe(h, src, parseScript, 1, timeout)
 		normal := normalObservations[len(normalObservations)-1]
 		if normal.result.outcome != suitePassed {
 			result := normal.result
@@ -238,7 +238,7 @@ func (t *test262Test) runModes(h *harness, timeout time.Duration) suiteResult {
 			{
 				name:        "warm mode",
 				src:         scriptSource(repeatable(t.src), strict),
-				parse:       (*ekuma.Realm).ParseScript,
+				parse:       parseScript,
 				evaluations: warmEvaluations,
 			},
 		}
@@ -370,8 +370,8 @@ func (suite *Test262) CheckScriptModes(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := *suite
-			s.ParseConservativeScript = func(r *ekuma.Realm, name, _ string) (*ekuma.Script, error) {
-				return r.ParseScript(name, tt.conservative)
+			s.ParseConservativeScript = func(ctx context.Context, r *ekuma.Realm, name, _ string) (*ekuma.Script, error) {
+				return r.ParseScript(ctx, name, tt.conservative)
 			}
 			h := s.newHarness(localTest262HarnessFS{})
 			h.recordAssertions = true

@@ -5,7 +5,6 @@ package engine
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
-	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
@@ -98,14 +97,7 @@ func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, c
 			o.IsASCII()
 			p.Consts[i] = storage.ObjectValue(o)
 		case bytecode.ConstBigInt:
-			// A script may be linked when no JavaScript runs, which an interruption
-			// cannot stop.
-			var poll func()
-			if cx.Running() {
-				poll = cx.Poll
-			}
-			n, _ := numconv.ParseBigInt(string(c.Str), 10, poll)
-			p.Consts[i] = storage.NewBigInt(n)
+			p.Consts[i] = storage.NewBigInt(c.BigInt())
 		}
 	}
 	for i, k := range f.Keys {

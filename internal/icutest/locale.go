@@ -53,7 +53,7 @@ type localeOperation struct {
 
 func newLocaleOperation(t *testing.T, vm *ekuma.VM, path, name, source string, failures localeFailures) *localeOperation {
 	t.Helper()
-	script, err := vm.ParseScript("locale-test.js", source)
+	script, err := vm.ParseScript(t.Context(), "locale-test.js", source)
 	if err != nil {
 		t.Fatal(err)
 	}

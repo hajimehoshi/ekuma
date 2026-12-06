@@ -125,14 +125,14 @@ func TestCallbackContextPropagation(t *testing.T) {
 			loaderTags = append(loaderTags, req.Specifier+"="+tagOf(ctx))
 			switch req.Specifier {
 			case "dep":
-				return vm.ParseModule("dep", `export const metaUrl = import.meta.url;`)
+				return vm.ParseModule(ctx, "dep", `export const metaUrl = import.meta.url;`)
 			case "cfg.json":
 				// Forward ctx into ParseJSONModule.
 				return vm.ParseJSONModule(ctx, "cfg.json", `{"ok": true}`)
 			case "dyn":
-				return vm.ParseModule("dyn", `export const v = import.meta.tag;`)
+				return vm.ParseModule(ctx, "dyn", `export const v = import.meta.tag;`)
 			case "shadow":
-				return req.Realm.ParseModule("shadow", `export const v = import.meta.tag;`)
+				return req.Realm.ParseModule(ctx, "shadow", `export const v = import.meta.tag;`)
 			default:
 				return nil, errors.New("unknown: " + req.Specifier)
 			}
@@ -155,7 +155,7 @@ func TestCallbackContextPropagation(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		m, err := vm.ParseModule("main", `
+		m, err := vm.ParseModule(t.Context(), "main", `
 			import { metaUrl } from "dep";
 			import cfg from "cfg.json" with { type: "json" };
 			export const out = metaUrl + ":" + cfg.ok;
@@ -588,7 +588,7 @@ func TestCallbackContextCancellation(t *testing.T) {
 				return map[string]any{"url": m.Name()}
 			})
 
-			m, err := vm.ParseModule("meta.js", `export function getMeta() { return import.meta.url; }`)
+			m, err := vm.ParseModule(t.Context(), "meta.js", `export function getMeta() { return import.meta.url; }`)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -629,7 +629,7 @@ func TestCallbackContextCancellation(t *testing.T) {
 				return vm.ParseJSONModule(cbCtx, req.Specifier, `{}`)
 			})
 
-			m, err := vm.ParseModule("main", `import data from "d.json" with { type: "json" }; export { data };`)
+			m, err := vm.ParseModule(t.Context(), "main", `import data from "d.json" with { type: "json" }; export { data };`)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -744,7 +744,7 @@ func TestCallbackContextDoneOnReturn(t *testing.T) {
 			cancel(cause)
 			return nil, cbCtx.Err()
 		})
-		m, err := vm.ParseModule("main.js", `import "dep.js";`)
+		m, err := vm.ParseModule(t.Context(), "main.js", `import "dep.js";`)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -788,7 +788,7 @@ import("dep.js").catch(() => { caught = true; });`)
 			}
 			return map[string]any{"url": m.Name()}
 		})
-		m, err := vm.ParseModule("meta.js", `export function meta() { return import.meta; }`)
+		m, err := vm.ParseModule(t.Context(), "meta.js", `export function meta() { return import.meta; }`)
 		if err != nil {
 			t.Fatal(err)
 		}

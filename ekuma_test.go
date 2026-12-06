@@ -92,7 +92,7 @@ func TestForeignValueEntry(t *testing.T) {
 				b.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 					return nil, &ekuma.ScriptError{Value: foreign}
 				})
-				m, err := b.ParseModule("main", `import "foreign"`)
+				m, err := b.ParseModule(t.Context(), "main", `import "foreign"`)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -101,7 +101,7 @@ func TestForeignValueEntry(t *testing.T) {
 				b.SetImportMeta(func(_ context.Context, m *ekuma.Module) map[string]any {
 					return map[string]any{"foreign": foreign}
 				})
-				m, err := b.ParseModule("main", `import.meta.foreign`)
+				m, err := b.ParseModule(t.Context(), "main", `import.meta.foreign`)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -375,7 +375,7 @@ func TestStringsOfAnotherRealmToGo(t *testing.T) {
 		{
 			name: "module exception",
 			value: func(t *testing.T, vm *ekuma.VM, r *ekuma.Realm) ekuma.Value {
-				m, err := r.ParseModule("throw", `throw "a";`)
+				m, err := r.ParseModule(t.Context(), "throw", `throw "a";`)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -478,7 +478,7 @@ func TestStringsOfAnotherRealmToGo(t *testing.T) {
 // TestSharedStringsInParallelVMs tests that VMs running at the same time each read their own
 // prototypes through the strings that all VMs share.
 func TestSharedStringsInParallelVMs(t *testing.T) {
-	script, err := ekuma.ParseUnboundScript("parallel", `
+	script, err := ekuma.ParseUnboundScript(t.Context(), "parallel", `
 		String.prototype.vm = id;
 		Object.prototype[1] = id;
 		const keys = [];
@@ -2554,7 +2554,7 @@ func TestGoPanic(t *testing.T) {
 	}
 
 	// The panic ends the module evaluation in progress.
-	m, err := vm.ParseModule("panic", `bad();`)
+	m, err := vm.ParseModule(t.Context(), "panic", `bad();`)
 	if err != nil {
 		t.Fatalf("ParseModule: %v", err)
 	}
@@ -2587,7 +2587,7 @@ func TestHostPanicReentrantRecovery(t *testing.T) {
 	})); err != nil {
 		t.Fatal(err)
 	}
-	inner, err := vm.ParseScript("inner", `
+	inner, err := vm.ParseScript(t.Context(), "inner", `
 		function abandoned() {
 			let x = 42; saved = () => x;
 			try { bad(); } catch (_) { caught = true; } finally { finalized = true; }
@@ -2660,7 +2660,7 @@ func TestHostPanicJobRecovery(t *testing.T) {
 			})); err != nil {
 				t.Fatal(err)
 			}
-			inner, err := vm.ParseScript("inner", `bad()`)
+			inner, err := vm.ParseScript(t.Context(), "inner", `bad()`)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -3102,8 +3102,8 @@ func TestBigIntInterrupt(t *testing.T) {
 		`z / y`,
 		`z % y`,
 		`y ** 4n`,
-		// The lexer converts the digits to decimal.
-		`eval("0x" + "f".repeat(2 ** 23) + "n")`,
+		// The parser converts the decimal digits to binary.
+		`eval("1" + "0".repeat(2 ** 23) + "n")`,
 	} {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 		start := time.Now()
@@ -3332,7 +3332,7 @@ func TestScriptRealm(t *testing.T) {
 	var vm ekuma.VM
 	r := vm.NewRealm()
 	other := r.Global()
-	s, err := r.ParseScript("other", `var inOther = 1; [globalThis, this, Object.getPrototypeOf([]) === Array.prototype]`)
+	s, err := r.ParseScript(t.Context(), "other", `var inOther = 1; [globalThis, this, Object.getPrototypeOf([]) === Array.prototype]`)
 	if err != nil {
 		t.Fatalf("ParseScript: %v", err)
 	}

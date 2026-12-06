@@ -70,7 +70,7 @@ func (f *formatFixture) function(source string) ekuma.Value {
 
 func (f *formatFixture) functionIn(vm *ekuma.VM, source string) ekuma.Value {
 	f.t.Helper()
-	s, err := vm.ParseScript(f.path+".js", source)
+	s, err := vm.ParseScript(f.t.Context(), f.path+".js", source)
 	if err != nil {
 		f.t.Fatal(err)
 	}

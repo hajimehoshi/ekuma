@@ -13,7 +13,7 @@ import (
 
 func evalHelperTestScript(t *testing.T, cx *engine.ExecutionContext, name, src string) storage.Value {
 	t.Helper()
-	u, err := engine.ParseUnboundScript(name, src)
+	u, err := engine.ParseUnboundScript(name, src, nil)
 	if err != nil {
 		t.Fatalf("compile %s: %v", name, err)
 	}

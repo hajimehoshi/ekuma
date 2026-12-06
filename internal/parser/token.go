@@ -147,11 +147,14 @@ type token struct {
 	// cooked reports whether a template token has a cooked value.
 	cooked bool
 
+	// radix is the radix of the digits of a BigInt.
+	radix uint8
+
 	start int32
 	end   int32
 
 	// str is the name of a word or private name, the value of a string, the cooked value of a template,
-	// the digits of a BigInt, or the pattern of a regular expression.
+	// the digits of a BigInt without separators, or the pattern of a regular expression.
 	str string
 
 	// raw is the raw value of a template or the flags of a regular expression.

@@ -45,7 +45,7 @@ func runIdentifierBoundaries(t *testing.T, path string) {
 			}
 			// A character skipped as whitespace after "a" would redeclare the binding.
 			src := "const a = 0, " + name + " = 1;"
-			_, err = ekuma.ParseUnboundScript("identifier.js", src)
+			_, err = ekuma.ParseUnboundScript(t.Context(), "identifier.js", src)
 			if allowed {
 				if err != nil {
 					t.Errorf("%U %s in %+q: want valid identifier, got %v", cp, property, src, err)

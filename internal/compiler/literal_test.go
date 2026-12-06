@@ -6,6 +6,7 @@ package compiler_test
 import (
 	"fmt"
 	"math"
+	"math/big"
 	"reflect"
 	"strings"
 	"testing"
@@ -47,7 +48,7 @@ func TestLiteralStores(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s, err := compiler.CompileScript(prog, "test.js")
+			s, err := compiler.CompileScript(prog, "test.js", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -85,10 +86,7 @@ func TestConstantArrayLiteral(t *testing.T) {
 			Kind: bytecode.ConstString,
 			Str:  "s",
 		},
-		{
-			Kind: bytecode.ConstBigInt,
-			Str:  "3",
-		},
+		bytecode.BigIntConst(big.NewInt(3)),
 		{
 			Kind: bytecode.ConstTrue,
 		},
@@ -124,7 +122,7 @@ func TestConstantArrayLiteral(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s, err := compiler.CompileScript(prog, "test.js")
+			s, err := compiler.CompileScript(prog, "test.js", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -158,7 +156,7 @@ func TestMixedArrayLiteral(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := compiler.CompileScript(prog, "test.js")
+	s, err := compiler.CompileScript(prog, "test.js", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

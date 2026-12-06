@@ -5,8 +5,9 @@
 //
 // The API follows [syscall/js] where possible. The differences come from JavaScript
 // running inside the process: there can be several VMs, an exception is returned as an error
-// and not thrown as a panic, and the methods that execute JavaScript or run pending jobs,
-// including property and module operations, take a [context.Context] for cancellation.
+// and not thrown as a panic, and the methods that parse source text, execute JavaScript or run
+// pending jobs, including property and module operations, take a [context.Context] for
+// cancellation.
 //
 // A context stops everything that runs under it: when a [Func] reads a property or calls
 // a function, that is stopped by the context of the call that led to the [Func]. When
@@ -28,7 +29,8 @@
 // blocks, discard pending jobs, and reject unfinished module evaluations. Side effects remain.
 //
 // Pending promise jobs run before the outermost Go call that takes a [context.Context] returns,
-// including property operations, module operations and calls that throw. Calls reentered from
+// including property operations, module operations and calls that throw, but not
+// [Realm.ParseScript] and [Realm.ParseModule], which run no JavaScript. Calls reentered from
 // host callbacks leave jobs to the outermost call. An interruption discards pending jobs and
 // closes generators whose execution it unwinds.
 // [VM.AwaitJobs] waits for asynchronous notifications and runs their jobs.
@@ -47,7 +49,9 @@
 package ekuma
 
 import (
+	"context"
 	"errors"
+	"runtime"
 	"strconv"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
@@ -151,6 +155,54 @@ func publicInternalError(err error) error {
 		}
 	}
 	return err
+}
+
+// contextDone is what the poll function of [pollContext] panics with.
+type contextDone struct{}
+
+// pollContext returns the result of f, which runs no JavaScript, and passes f a poll function
+// that stops f when ctx is done. The error is the cause of ctx when ctx is done before f
+// starts or when the poll function stops f.
+func pollContext[T any](ctx context.Context, f func(poll func()) (T, error)) (result T, err error) {
+	if ctx.Err() != nil {
+		return result, context.Cause(ctx)
+	}
+	done := ctx.Done()
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		if _, ok := r.(contextDone); !ok {
+			panic(r)
+		}
+		var zero T
+		result, err = zero, context.Cause(ctx)
+	}()
+	return f(func() {
+		if runtime.GOOS == "js" {
+			// The goroutine that makes ctx done runs only when this one yields.
+			runtime.Gosched()
+		}
+		select {
+		case <-done:
+			panic(contextDone{})
+		default:
+		}
+	})
+}
+
+// parseIn returns the result of f, which parses source text in vm, as [pollContext] does. As in
+// [VM.run], a done ctx that stops f inside running JavaScript stops everything.
+func parseIn[T any](ctx context.Context, vm *VM, f func(poll func()) (T, error)) (T, error) {
+	result, err := pollContext(ctx, func(poll func()) (T, error) {
+		result, err := f(poll)
+		return result, publicError(err)
+	})
+	if err != nil && vm.e.Running() && ctx.Err() != nil {
+		vm.interrupt(context.Cause(ctx))
+	}
+	return result, err
 }
 
 // thrownValue returns the JavaScript value that the error of a [Func] throws.

@@ -231,7 +231,7 @@ func (host *V8) CheckTimeouts(t *testing.T) {
 		}
 	})
 	t.Run("unhandled rejection from harness", func(t *testing.T) {
-		harness, err := ekuma.ParseUnboundScript("harness.js", `
+		harness, err := ekuma.ParseUnboundScript(t.Context(), "harness.js", `
 			const handledLater = Promise.reject(1);
 			Promise.reject(2);`)
 		if err != nil {

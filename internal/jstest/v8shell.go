@@ -27,7 +27,7 @@ import (
 var v8ShellSource string
 
 var v8ShellScript = sync.OnceValues(func() (*ekuma.UnboundScript, error) {
-	return ekuma.ParseUnboundScript("v8-shell.js", v8ShellSource)
+	return ekuma.ParseUnboundScript(context.Background(), "v8-shell.js", v8ShellSource)
 })
 
 // A host panic carries the exit code past JavaScript catch and finally blocks.
