@@ -896,3 +896,363 @@ func BenchmarkArrayAndObjectOptimizations(b *testing.B) {
 		})
 	}
 }
+
+func TestArrayFlatAndFlatMap(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	res := evalBuiltinScript(t, cx, "flat.js", `
+		function eq(a, b) {
+			if (a.length !== b.length) return false;
+			for (let i = 0; i < a.length; i++) {
+				if ((i in a) !== (i in b)) return false;
+				if (!Object.is(a[i], b[i])) return false;
+			}
+			return true;
+		}
+		function assertEq(name, a, b) {
+			if (!eq(a, b)) {
+				throw new Error(name + " mismatch: got " + JSON.stringify(a) + " want " + JSON.stringify(b));
+			}
+		}
+
+		// flat: depth 1, packed ints (>= 128)
+		const nestedInts = [];
+		const wantInts = [];
+		for (let i = 0; i < 64; i++) {
+			nestedInts.push([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 3]);
+			wantInts.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 3);
+		}
+		const flatInts = nestedInts.flat();
+		assertEq("flatInts", flatInts, wantInts);
+
+		// flat: depth 1, packed floats + -0 preservation
+		const nestedFloats = [[-0, 0.5]];
+		const wantFloats = [-0, 0.5];
+		for (let i = 1; i < 32; i++) {
+			nestedFloats.push([i + 0.25, i + 0.75]);
+			wantFloats.push(i + 0.25, i + 0.75);
+		}
+		const flatFloats = nestedFloats.flat();
+		assertEq("flatFloats", flatFloats, wantFloats);
+
+		// flat: mixed values (boxed)
+		const flatMixed = [1, ["a", 2], [true, null, undefined], { k: 3 }].flat();
+		if (flatMixed.length !== 7 || flatMixed[0] !== 1 || flatMixed[1] !== "a" || flatMixed[2] !== 2 ||
+			flatMixed[3] !== true || flatMixed[4] !== null || flatMixed[5] !== undefined || flatMixed[6].k !== 3) {
+			throw new Error("flatMixed mismatch");
+		}
+
+		// flat: empty arrays
+		assertEq("flatEmpty", [[], [], []].flat(), []);
+		assertEq("flatZeroLen", [].flat(), []);
+
+		// flat: nested depth, 0, negative, NaN, Infinity
+		const deep = [1, [2, [3, [4]]]];
+		assertEq("flatDepth0", deep.flat(0).map(x => Array.isArray(x) ? "arr" : x), [1, "arr"]);
+		assertEq("flatDepthNeg", deep.flat(-5).map(x => Array.isArray(x) ? "arr" : x), [1, "arr"]);
+		assertEq("flatDepthNaN", deep.flat(NaN).map(x => Array.isArray(x) ? "arr" : x), [1, "arr"]);
+		assertEq("flatDepth2", deep.flat(2).map(x => Array.isArray(x) ? "arr" : x), [1, 2, 3, "arr"]);
+		assertEq("flatDepth3", deep.flat(3), [1, 2, 3, 4]);
+		assertEq("flatInfinity", deep.flat(Infinity), [1, 2, 3, 4]);
+
+		// flat: deeply nested Infinity (>128 ints -> PackedInts)
+		let deepChain = [];
+		const wantDeepInts = [];
+		for (let i = 0; i < 160; i++) {
+			wantDeepInts.push(i);
+		}
+		for (let i = 159; i >= 0; i--) {
+			deepChain = [i, deepChain];
+		}
+		const flatDeepInts = deepChain.flat(Infinity);
+		assertEq("flatDeepInts", flatDeepInts, wantDeepInts);
+
+		// flat: sparse arrays (outer holes and inner holes)
+		const sparseOuter = new Array(100);
+		sparseOuter[2] = [10, , 20];
+		sparseOuter[50] = [, 30];
+		sparseOuter[99] = 40;
+		const flatSparse = sparseOuter.flat();
+		assertEq("flatSparse", flatSparse, [10, 20, 30, 40]);
+
+		// flat: depth valueOf mutates constructor before ArraySpeciesCreate
+		let speciesCalled = 0;
+		class CustomDepthSpecies extends Array {}
+		const mutArr = [[1, 2], [3]];
+		const depthObj = {
+			valueOf() {
+				mutArr.constructor = {
+					[Symbol.species]: function (len) {
+						speciesCalled++;
+						return new CustomDepthSpecies(len);
+					}
+				};
+				return 1;
+			}
+		};
+		const mutRes = mutArr.flat(depthObj);
+		if (speciesCalled !== 1 || !(mutRes instanceof CustomDepthSpecies)) {
+			throw new Error("depth valueOf species mutation not observed");
+		}
+		assertEq("mutRes", Array.from(mutRes), [1, 2, 3]);
+
+		// flatMap: packed ints (>= 128)
+		const srcInts = [];
+		for (let i = 0; i < 100; i++) srcInts.push(i);
+		const flatMapInts = srcInts.flatMap(x => [x, x + 100]);
+		const wantFMInts = [];
+		for (let i = 0; i < 100; i++) wantFMInts.push(i, i + 100);
+		assertEq("flatMapInts", flatMapInts, wantFMInts);
+
+		// flatMap: packed floats + -0
+		const srcFloats = [];
+		for (let i = 0; i < 20; i++) srcFloats.push(i);
+		const flatMapFloats = srcFloats.flatMap(x => x === 0 ? [-0, 0.5] : [x + 0.25, x + 0.75]);
+		const wantFMFloats = [-0, 0.5];
+		for (let i = 1; i < 20; i++) wantFMFloats.push(i + 0.25, i + 0.75);
+		assertEq("flatMapFloats", flatMapFloats, wantFMFloats);
+
+		// flatMap: boxed / mixed / non-array return values / nested arrays (only 1 level flattened)
+		const arrayLikeVal = { 0: "a", 1: "b", length: 2 };
+		const flatMapMixed = [1, 2, 3, 4].flatMap(x => {
+			if (x === 1) return "str";
+			if (x === 2) return [10, [20]];
+			if (x === 3) return arrayLikeVal;
+			return null;
+		});
+		if (flatMapMixed.length !== 5 || flatMapMixed[0] !== "str" || flatMapMixed[1] !== 10 ||
+			!Array.isArray(flatMapMixed[2]) || flatMapMixed[2][0] !== 20 ||
+			flatMapMixed[3] !== arrayLikeVal || flatMapMixed[4] !== null) {
+			throw new Error("flatMapMixed mismatch");
+		}
+
+		// flatMap: sparse input, thisArg, callback arg order, sparse returned array
+		const sparseFM = new Array(5);
+		sparseFM[1] = 10;
+		sparseFM[3] = 30;
+		const fmCtx = { add: 5 };
+		const fmSeen = [];
+		const flatMapSparse = sparseFM.flatMap(function (v, i, self) {
+			if (this !== fmCtx || self !== sparseFM) throw new Error("flatMap thisArg/self mismatch");
+			fmSeen.push(i);
+			const r = new Array(3);
+			r[0] = v + this.add;
+			r[2] = v + this.add + 1;
+			return r;
+		}, fmCtx);
+		assertEq("fmSeen", fmSeen, [1, 3]);
+		assertEq("flatMapSparse", flatMapSparse, [15, 16, 35, 36]);
+
+		// flatMap: non-array scalar return values (packed ints)
+		const flatMapScalar = srcInts.flatMap(x => x * 2);
+		const wantFMScalar = srcInts.map(x => x * 2);
+		assertEq("flatMapScalar", flatMapScalar, wantFMScalar);
+
+		// flatMap: callback mutating constructor during iteration does not affect result
+		const lateMut = [1, 2];
+		const lateMutRes = lateMut.flatMap(x => {
+			lateMut.constructor = { [Symbol.species]: CustomDepthSpecies };
+			return [x, x * 10];
+		});
+		if (lateMutRes instanceof CustomDepthSpecies || !(lateMutRes instanceof Array)) {
+			throw new Error("late constructor mutation affected flatMap result");
+		}
+		assertEq("lateMutRes", lateMutRes, [1, 10, 2, 20]);
+
+		// Non-plain Symbol.species subclass
+		let subSpeciesArgs = [];
+		class SubArray extends Array {
+			static get [Symbol.species]() {
+				return function (...args) {
+					subSpeciesArgs.push(args);
+					return new SubArray(...args);
+				};
+			}
+		}
+		const sub = new SubArray([1, 2], [3, 4]);
+		const subFlat = sub.flat();
+		if (!(subFlat instanceof SubArray)) throw new Error("subFlat not SubArray");
+		assertEq("subFlat", Array.from(subFlat), [1, 2, 3, 4]);
+		const subFlatMap = sub.flatMap(x => x);
+		if (!(subFlatMap instanceof SubArray)) throw new Error("subFlatMap not SubArray");
+		assertEq("subFlatMap", Array.from(subFlatMap), [1, 2, 3, 4]);
+		if (subSpeciesArgs.length !== 2 || subSpeciesArgs[0].length !== 1 || subSpeciesArgs[0][0] !== 0 ||
+			subSpeciesArgs[1].length !== 1 || subSpeciesArgs[1][0] !== 0) {
+			throw new Error("species constructor args mismatch");
+		}
+
+		// Array-like objects
+		const arrayLike = { length: 4, 0: [1, 2], 2: 3, 3: [4, , 5] };
+		assertEq("arrayLikeFlat", Array.prototype.flat.call(arrayLike), [1, 2, 3, 4, 5]);
+		assertEq("arrayLikeFlatMap", Array.prototype.flatMap.call({ length: 4, 0: 10, 2: 20 }, (v, i) => [i, v]), [0, 10, 2, 20]);
+
+		// Proxies: receiver, nested array, and revoked Proxy with depth 0 vs depth 1
+		const proxyLog = [];
+		const proxiedReceiver = new Proxy([[1, 2], [3]], {
+			get(t, p, r) {
+				proxyLog.push("get:" + String(p));
+				return Reflect.get(t, p, r);
+			},
+			has(t, p) {
+				proxyLog.push("has:" + String(p));
+				return Reflect.has(t, p);
+			}
+		});
+		assertEq("proxiedFlat", Array.prototype.flat.call(proxiedReceiver), [1, 2, 3]);
+		if (proxyLog[0] !== "get:length" || !proxyLog.includes("has:0") || !proxyLog.includes("get:0")) {
+			throw new Error("unexpected proxy trap order: " + proxyLog.join(","));
+		}
+
+		const proxiedInner = new Proxy([7, 8], {});
+		assertEq("proxiedInnerFlat", [proxiedInner, 9].flat(), [7, 8, 9]);
+		assertEq("proxiedInnerFlatMap", [1].flatMap(() => proxiedInner), [7, 8]);
+
+		const rev = Proxy.revocable([1], {});
+		rev.revoke();
+		const depth0Rev = [rev.proxy].flat(0);
+		if (depth0Rev.length !== 1 || depth0Rev[0] !== rev.proxy) {
+			throw new Error("flat(0) should not inspect revoked Proxy");
+		}
+		let revokedThrew = false;
+		try {
+			[rev.proxy].flat(1);
+		} catch (e) {
+			revokedThrew = e instanceof TypeError;
+		}
+		if (!revokedThrew) {
+			throw new Error("flat(1) should throw TypeError on revoked Proxy");
+		}
+
+		({
+			flatInts,
+			flatFloats,
+			flatMixed,
+			flatDeepInts,
+			flatMapInts,
+			flatMapFloats,
+			flatMapMixed,
+			flatMapScalar,
+		});
+	`).Object()
+
+	const (
+		wantBoxed = iota
+		wantNums
+		wantInts
+	)
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{"flatInts", wantInts},
+		{"flatFloats", wantNums},
+		{"flatMixed", wantBoxed},
+		{"flatDeepInts", wantInts},
+		{"flatMapInts", wantInts},
+		{"flatMapFloats", wantNums},
+		{"flatMapMixed", wantBoxed},
+		{"flatMapScalar", wantNums}, // 100 ints: > packElemsThreshold (16) and < packedIntThreshold (128)
+	} {
+		var raw storage.Raw
+		cx.Run(func() {
+			raw = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(tc.name)))).Object().Raw()
+		})
+		switch tc.want {
+		case wantInts:
+			if !raw.IsPackedInts() {
+				t.Errorf("%s: PackedInts=%t PackedNums=%t, want PackedInts", tc.name, raw.IsPackedInts(), raw.IsPackedNums())
+			}
+		case wantNums:
+			if !raw.IsPackedNums() {
+				t.Errorf("%s: PackedInts=%t PackedNums=%t, want PackedNums", tc.name, raw.IsPackedInts(), raw.IsPackedNums())
+			}
+		case wantBoxed:
+			if raw.IsPacked() {
+				t.Errorf("%s: PackedInts=%t PackedNums=%t, want boxed", tc.name, raw.IsPackedInts(), raw.IsPackedNums())
+			}
+		}
+	}
+}
+
+func BenchmarkArrayFlatAndFlatMap(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		setup string
+		src   string
+	}{
+		{
+			name:  "FlatDepth1Ints1000",
+			setup: `var arr = []; for (var i = 0; i < 250; i++) arr.push([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 3]);`,
+			src:   `arr.flat()`,
+		},
+		{
+			name:  "FlatDepth1Floats1000",
+			setup: `var arr = []; for (var i = 0; i < 250; i++) arr.push([i + 0.1, i + 0.2, i + 0.3, i + 0.4]);`,
+			src:   `arr.flat()`,
+		},
+		{
+			name:  "FlatDepth1Mixed1000",
+			setup: `var arr = []; for (var i = 0; i < 250; i++) arr.push([i, "s" + i, i + 1, "t" + i]);`,
+			src:   `arr.flat()`,
+		},
+		{
+			name:  "FlatNestedDepth2Ints1000",
+			setup: `var arr = []; for (var i = 0; i < 125; i++) arr.push([[i * 8, i * 8 + 1, i * 8 + 2, i * 8 + 3], [i * 8 + 4, i * 8 + 5, i * 8 + 6, i * 8 + 7]]);`,
+			src:   `arr.flat(2)`,
+		},
+		{
+			name:  "FlatInfinityInts1000",
+			setup: `var arr = []; for (var i = 0; i < 125; i++) arr.push([[i * 8, i * 8 + 1, i * 8 + 2, i * 8 + 3], [i * 8 + 4, i * 8 + 5, i * 8 + 6, i * 8 + 7]]);`,
+			src:   `arr.flat(Infinity)`,
+		},
+		{
+			name:  "FlatSparseInts400",
+			setup: `var arr = new Array(1000); for (var i = 0; i < 1000; i += 10) arr[i] = [i, i + 1, i + 2, i + 3];`,
+			src:   `arr.flat()`,
+		},
+		{
+			name:  "FlatMapInts1000",
+			setup: `var arr = []; for (var i = 0; i < 500; i++) arr.push(i);`,
+			src:   `arr.flatMap(x => [x, x + 1])`,
+		},
+		{
+			name:  "FlatMapFloats1000",
+			setup: `var arr = []; for (var i = 0; i < 500; i++) arr.push(i + 0.5);`,
+			src:   `arr.flatMap(x => [x, x + 0.25])`,
+		},
+		{
+			name:  "FlatMapMixed1000",
+			setup: `var arr = []; for (var i = 0; i < 500; i++) arr.push(i);`,
+			src:   `arr.flatMap(x => [x, "s" + x])`,
+		},
+		{
+			name:  "FlatMapScalar1000",
+			setup: `var arr = []; for (var i = 0; i < 1000; i++) arr.push(i);`,
+			src:   `arr.flatMap(x => x + 1)`,
+		},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup), nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if _, _, err := setup.ScriptEvaluation(); err != nil {
+				b.Fatal(err)
+			}
+			s, err := cx.ParseScript("bench.js", wtf8.String(tc.src), nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				if _, _, err := s.ScriptEvaluation(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

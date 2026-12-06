@@ -240,37 +240,89 @@ func writeSeparators(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, sep wtf
 	}
 }
 
+// flatCollector collects the flattened output elements of Array.prototype.flat and flatMap.
+// When a is nil, elements at array indices are appended to b and materialized into a on finish
+// or if the output length exceeds storage.MaxArrayIndex.
+type flatCollector struct {
+	a *storage.Object
+	b storage.ArrayBuilder
+	n int64
+}
+
+func newFlatCollector(cx *engine.ExecutionContext, o *storage.Object, l int64) flatCollector {
+	if cx.Quiet().ArrayCtorPlain(o) {
+		// ArraySpeciesCreate(o, 0) produces a fresh ordinary Array unreachable from JavaScript
+		// until flat/flatMap returns.
+		room := max(min(l, int64(storage.ElementCount(storage.ObjectValue(o))), maxArrayFromPresize), 8)
+		return flatCollector{
+			b: cx.Quiet().NewArrayBuilder(int(room)),
+		}
+	}
+	return flatCollector{
+		a: arraySpeciesCreate(cx, o, 0),
+	}
+}
+
+func (c *flatCollector) append(cx *engine.ExecutionContext, v storage.Value) {
+	if c.a == nil && c.n <= storage.MaxArrayIndex {
+		c.b.Append(v)
+	} else {
+		if c.a == nil {
+			c.a = c.b.Array(uint32(c.n))
+		}
+		cx.CreateDataPropertyOrThrow(c.a, bigKey(cx, c.n), v)
+	}
+	c.n++
+}
+
+func (c *flatCollector) result() storage.Value {
+	if c.a == nil {
+		return storage.ObjectValue(c.b.Array(uint32(c.n)))
+	}
+	return storage.ObjectValue(c.a)
+}
+
 // flattenIntoArray implements FlattenIntoArray for the first l elements of src without a mapper function.
 // The nested arrays are kept on an explicit stack, as their depth is unbounded.
-func flattenIntoArray(cx *engine.ExecutionContext, a *storage.Object, src *storage.Object, l int64, depth float64, n *int64) {
+func flattenIntoArray(cx *engine.ExecutionContext, c *flatCollector, src *storage.Object, l int64, depth float64) {
 	type level struct {
 		src   *storage.Object
 		i, l  int64
 		depth float64
 	}
-	stack := []level{{
+	var stackBuf [4]level
+	stack := append(stackBuf[:0], level{
 		src:   src,
 		l:     l,
 		depth: depth,
-	}}
+	})
 	var pacer engine.Pacer
 	for len(stack) > 0 {
 		cx.PollStep()
 		t := &stack[len(stack)-1]
-		if i := cx.Quiet().SkipHoles(t.src, t.i, t.l); i > t.i {
-			pacer.Steps(cx, int(min(i-t.i, storage.PollInterval)))
-			t.i = i
-		}
 		if t.i >= t.l {
 			stack = stack[:len(stack)-1]
 			continue
 		}
 		i := t.i
-		t.i++
-		if !hasAt(cx, t.src, i) {
-			continue
+		v, ok := storage.Element(t.src, i)
+		if ok {
+			t.i = i + 1
+		} else {
+			if next := cx.Quiet().SkipHoles(t.src, i, t.l); next > i {
+				pacer.Steps(cx, int(min(next-i, storage.PollInterval)))
+				i = next
+			}
+			if i >= t.l {
+				stack = stack[:len(stack)-1]
+				continue
+			}
+			t.i = i + 1
+			if !hasAt(cx, t.src, i) {
+				continue
+			}
+			v = getAt(cx, t.src, i)
 		}
-		v := getAt(cx, t.src, i)
 		if t.depth > 0 && cx.IsArray(v) {
 			stack = append(stack, level{
 				src:   v.Object(),
@@ -279,8 +331,7 @@ func flattenIntoArray(cx *engine.ExecutionContext, a *storage.Object, src *stora
 			})
 			continue
 		}
-		cx.CreateDataPropertyOrThrow(a, bigKey(cx, *n), v)
-		*n++
+		c.append(cx, v)
 	}
 }
 
@@ -1250,18 +1301,16 @@ func arrayFlat(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	if d := arg(args, 0); !d.IsUndefined() {
 		depth = cx.ToIntegerOrInfinity(d)
 	}
-	a := arraySpeciesCreate(cx, o, 0)
-	var n int64
-	flattenIntoArray(cx, a, o, l, depth, &n)
-	return storage.ObjectValue(a)
+	c := newFlatCollector(cx, o, l)
+	flattenIntoArray(cx, &c, o, l, depth)
+	return c.result()
 }
 
 func arrayFlatMap(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	o := cx.ToObject(this)
 	l := cx.LengthOfArrayLike(o)
 	cb := callback(cx, args, "flatMap")
-	a := arraySpeciesCreate(cx, o, 0)
-	var n int64
+	c := newFlatCollector(cx, o, l)
 	for i := int64(0); i < l; i++ {
 		e, ok := storage.Element(o, i)
 		if ok {
@@ -1277,13 +1326,12 @@ func arrayFlatMap(cx *engine.ExecutionContext, this storage.Value, args []storag
 		}
 		v := cx.Call(cb, arg(args, 1), e, storage.Number(float64(i)), storage.ObjectValue(o))
 		if cx.IsArray(v) {
-			flattenIntoArray(cx, a, v.Object(), cx.LengthOfArrayLike(v.Object()), 0, &n)
+			flattenIntoArray(cx, &c, v.Object(), cx.LengthOfArrayLike(v.Object()), 0)
 			continue
 		}
-		cx.CreateDataPropertyOrThrow(a, bigKey(cx, n), v)
-		n++
+		c.append(cx, v)
 	}
-	return storage.ObjectValue(a)
+	return c.result()
 }
 
 func arrayKeys(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

@@ -611,6 +611,7 @@ var narrowingIntAllowlist = map[string]string{
 	"builtin.arraySort":             "clamped to min(n, int64(storage.ElementCount(...))), an int",
 	"builtin.writeSeparators":       "checked count <= int64(b.Limit) (<= MaxStringLength)",
 	"builtin.flattenIntoArray":      "clamped to [1, storage.PollInterval]",
+	"builtin.newFlatCollector":      "clamped to max(min(l, int64(storage.ElementCount(...)), maxArrayFromPresize), 8), an int",
 	"builtin.arrayBufferResize":     "checked n <= int64(b.MaxByteLength()) (<= MaxBufferLength)",
 	"builtin.sharedArrayBufferGrow": "checked n <= int64(b.MaxByteLength()) (<= MaxBufferLength)",
 	"builtin.validateAtomicAccess":  "checked 0 <= i < int64(n) (typed array length <= MaxBufferLength)",
