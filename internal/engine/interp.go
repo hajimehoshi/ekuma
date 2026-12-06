@@ -2528,8 +2528,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 												k1, k2 := x1.N+1, x2.N+1
 												j1, j2 := int(k1), int(k2)
 												if float64(j1) == k1 && float64(j2) == k2 && uint(j1) < uint(len(ints)) && uint(j2) < uint(len(ints)) {
-													storage.SetNumber(x1, k1)
-													storage.SetNumber(x2, k2)
+													x1.N = k1
+													x2.N = k2
 													v1, v2 := float64(ints[j1]), float64(ints[j2])
 													acc1 := acc + v1
 													if c[1].Flags&bytecode.FlagDiscard == 0 {
@@ -2538,16 +2538,28 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 													if c[4].Flags&bytecode.FlagDiscard == 0 {
 														storage.SetNumber(&regs[c[4].A], v2)
 													}
-													if c[5].A != accReg {
-														storage.SetNumber(&regs[accReg], acc1)
+													if ma2A := c[5].A; ma2A != accReg {
+														if accReg == other {
+															y.N = acc1
+														} else {
+															storage.SetNumber(&regs[accReg], acc1)
+														}
+														storage.SetNumber(&regs[ma2A], acc1+v2)
+													} else if accReg == other {
+														y.N = acc1 + v2
+													} else {
+														storage.SetNumber(&regs[ma2A], acc1+v2)
 													}
-													storage.SetNumber(&regs[c[5].A], acc1+v2)
 													pc += 8
 													continue
 												}
 											}
 										}
-										storage.SetNumber(&regs[accReg], acc)
+										if accReg == other {
+											y.N = acc
+										} else {
+											storage.SetNumber(&regs[accReg], acc)
+										}
 										pc += 2
 										continue
 									}
