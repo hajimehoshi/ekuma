@@ -131,7 +131,7 @@ func pluralRulesResolvedOptions(cx *engine.ExecutionContext, this storage.Value,
 
 func pluralRulesSelect(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	pr := thisPluralRules(cx, this, "select")
-	c, _ := pr.resolvePlural(toIntlMathematicalValue(cx, arg(args, 0)))
+	c, _ := pr.resolvePlural(number.FromFloat(cx.ToNumber(arg(args, 0))))
 	return cx.NewString(wtf8.String(c))
 }
 
@@ -141,8 +141,8 @@ func pluralRulesSelectRange(cx *engine.ExecutionContext, this storage.Value, arg
 	if start.IsUndefined() || end.IsUndefined() {
 		cx.ThrowTypeError("selectRange requires a start and an end")
 	}
-	x := toIntlMathematicalValue(cx, start)
-	y := toIntlMathematicalValue(cx, end)
+	x := number.FromFloat(cx.ToNumber(start))
+	y := number.FromFloat(cx.ToNumber(end))
 	if x.IsNaN() || y.IsNaN() {
 		cx.ThrowRangeError("the start or the end of a range is NaN")
 	}
