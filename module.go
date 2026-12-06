@@ -149,7 +149,9 @@ func (vm *VM) engineError(err error) error {
 // that throws.
 //
 // A reentrant access during f sees the same object, which receives the properties after f
-// returns. If f panics, the next access retries initialization on that object.
+// returns; properties that cannot be defined (for instance, because reentrant code froze the
+// object or defined a non-configurable property with the same key) are skipped. If f panics,
+// the next access retries initialization on that object.
 func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]any) {
 	vm.initIfNeeded()
 	if f == nil {

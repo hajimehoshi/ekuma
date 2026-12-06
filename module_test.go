@@ -1231,6 +1231,56 @@ func TestImportMetaReentry(t *testing.T) {
 	}
 }
 
+func TestImportMetaReentrantMutation(t *testing.T) {
+	t.Run("freeze", func(t *testing.T) {
+		var vm ekuma.VM
+		l := newMemoryModules(&vm, map[string]string{
+			"main": `export function meta() { return import.meta; } globalThis.result = meta;`,
+		})
+		_ = l.run(t, "main")
+		var calls int
+		vm.SetImportMeta(func(ctx context.Context, _ *ekuma.Module) map[string]any {
+			calls++
+			if calls == 1 {
+				if _, err := runScript(ctx, &vm, "freeze", `Object.freeze(result())`); err != nil {
+					t.Errorf("reentrant freeze: %v", err)
+				}
+			}
+			return map[string]any{"a": 1, "b": 2}
+		})
+		if got, want := run(t, &vm, `const m1 = result(); const m2 = result(); [m1 === m2, Object.isFrozen(m1), "a" in m1, "b" in m1].join()`), "true,true,false,false"; got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+		if calls != 1 {
+			t.Errorf("import.meta hook ran %d times, want 1", calls)
+		}
+	})
+
+	t.Run("non-configurable collision", func(t *testing.T) {
+		var vm ekuma.VM
+		l := newMemoryModules(&vm, map[string]string{
+			"main": `export function meta() { return import.meta; } globalThis.result = meta;`,
+		})
+		_ = l.run(t, "main")
+		var calls int
+		vm.SetImportMeta(func(ctx context.Context, _ *ekuma.Module) map[string]any {
+			calls++
+			if calls == 1 {
+				if _, err := runScript(ctx, &vm, "define", `Object.defineProperty(result(), "b", { value: "fixed", configurable: false })`); err != nil {
+					t.Errorf("reentrant defineProperty: %v", err)
+				}
+			}
+			return map[string]any{"a": 1, "b": 2, "c": 3}
+		})
+		if got, want := run(t, &vm, `const m1 = result(); const m2 = result(); [m1 === m2, m1.a, m1.b, m1.c].join()`), "true,1,fixed,3"; got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+		if calls != 1 {
+			t.Errorf("import.meta hook ran %d times, want 1", calls)
+		}
+	})
+}
+
 // TestLongImportChain checks that loading, linking and evaluating a long chain of imports
 // does not exhaust the Go stack.
 func TestLongImportChain(t *testing.T) {
