@@ -837,7 +837,7 @@ for (let [key, run, source] of [
   ["indexOf", v => v.indexOf(-1, 1)],
   ["join", v => v.join()],
   ["join", v => v.join(), () => Array(7e4).fill("a")],
-  ["lastIndexOf", v => v.lastIndexOf(-1)],
+  ["lastIndexOf", v => v.lastIndexOf(-1, v.length - 1)],
   ["map", v => v.map(Math.abs)],
   ["reverse", v => v.reverse(), () => range(2e5)],
   ["slice", v => v.slice(), manyElements],

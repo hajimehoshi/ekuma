@@ -351,7 +351,10 @@ var (
 		Method0:  quiet.ArrayPopKernel,
 		Contract: shortContract,
 	})
-	nativeArrayShift   = engine.RegisterNative(arrayShift)
+	nativeArrayShift = engine.RegisterNativeWithKernels(arrayShift, engine.Kernels{
+		Method0:  quiet.ArrayShiftKernel,
+		Contract: shortContract,
+	})
 	nativeArrayUnshift = engine.RegisterNative(arrayUnshift)
 	nativeArraySlice   = engine.RegisterNativeWithKernels(arraySlice, engine.Kernels{
 		Method0:  quiet.ArraySliceKernel0,
@@ -372,13 +375,16 @@ var (
 	nativeArrayFind      = engine.RegisterNative(arrayFind)
 	nativeArrayFindIndex = engine.RegisterNative(arrayFindIndex)
 	nativeArrayFill      = engine.RegisterNative(arrayFill)
-	nativeArrayAt        = engine.RegisterNative(arrayAt)
-	nativeArraySort      = engine.RegisterNative(arraySort)
-	nativeArrayFlat      = engine.RegisterNative(arrayFlat)
-	nativeArrayFlatMap   = engine.RegisterNative(arrayFlatMap)
-	nativeArrayKeys      = engine.RegisterNative(arrayKeys)
-	nativeArrayEntries   = engine.RegisterNative(arrayEntries)
-	nativeArrayValues    = engine.RegisterNative(arrayValues)
+	nativeArrayAt        = engine.RegisterNativeWithKernels(arrayAt, engine.Kernels{
+		Method1:  quiet.ArrayAtKernel,
+		Contract: shortContract,
+	})
+	nativeArraySort    = engine.RegisterNative(arraySort)
+	nativeArrayFlat    = engine.RegisterNative(arrayFlat)
+	nativeArrayFlatMap = engine.RegisterNative(arrayFlatMap)
+	nativeArrayKeys    = engine.RegisterNative(arrayKeys)
+	nativeArrayEntries = engine.RegisterNative(arrayEntries)
+	nativeArrayValues  = engine.RegisterNative(arrayValues)
 )
 
 func initArray(cx *engine.ExecutionContext) {
@@ -838,8 +844,11 @@ var (
 		Method1:  quiet.ArrayIndexOfKernel,
 		Contract: polledContract,
 	})
-	nativeArrayLastIndexOf = engine.RegisterNative(arraySearchNative(true, false))
-	nativeArrayIncludes    = engine.RegisterNativeWithKernels(arraySearchNative(false, true), engine.Kernels{
+	nativeArrayLastIndexOf = engine.RegisterNativeWithKernels(arraySearchNative(true, false), engine.Kernels{
+		Method1:  quiet.ArrayLastIndexOfKernel,
+		Contract: polledContract,
+	})
+	nativeArrayIncludes = engine.RegisterNativeWithKernels(arraySearchNative(false, true), engine.Kernels{
 		Method1:  quiet.ArrayIncludesKernel,
 		Contract: polledContract,
 	})

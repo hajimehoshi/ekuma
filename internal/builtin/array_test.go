@@ -1256,3 +1256,339 @@ func BenchmarkArrayFlatAndFlatMap(b *testing.B) {
 		})
 	}
 }
+
+func TestArrayStorageOptimizationsAndKernels(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	res := evalBuiltinScript(t, cx, "array_opts.js", `
+		// 1. unshift preserves PackedInts / PackedNums and handles edge cases.
+		const unshiftInts = [];
+		for (let i = 0; i < 200; i++) unshiftInts.push(i);
+		if (unshiftInts.unshift(-2, -1) !== 202 || unshiftInts[0] !== -2 || unshiftInts[2] !== 0) {
+			throw new Error("unshiftInts mismatch");
+		}
+		if (unshiftInts.unshift() !== 202) {
+			throw new Error("unshiftInts empty mismatch");
+		}
+
+		const unshiftWiden = [];
+		for (let i = 0; i < 200; i++) unshiftWiden.push(i);
+		unshiftWiden.unshift(-0, 1.5);
+		if (!Object.is(unshiftWiden[0], -0) || unshiftWiden[1] !== 1.5 || unshiftWiden[2] !== 0) {
+			throw new Error("unshiftWiden mismatch");
+		}
+
+		const unshiftNums = [];
+		for (let i = 0; i < 200; i++) unshiftNums.push(i + 0.5);
+		unshiftNums.unshift(-0.5);
+		if (unshiftNums.length !== 201 || unshiftNums[0] !== -0.5 || unshiftNums[1] !== 0.5) {
+			throw new Error("unshiftNums mismatch");
+		}
+
+		const unshiftBoxed = [];
+		for (let i = 0; i < 200; i++) unshiftBoxed.push(i);
+		unshiftBoxed.unshift("x");
+		if (unshiftBoxed.length !== 201 || unshiftBoxed[0] !== "x" || unshiftBoxed[1] !== 0) {
+			throw new Error("unshiftBoxed mismatch");
+		}
+
+		// 2. concat preserves packed storage and does not unpack packed sources.
+		const packedSrcInts = [];
+		for (let i = 0; i < 200; i++) packedSrcInts.push(i);
+		const packedSrcNums = [];
+		for (let i = 0; i < 200; i++) packedSrcNums.push(i + 0.5);
+
+		const boxedIntsHead = [];
+		boxedIntsHead.push(10, 20);
+		const concatBoxedPlusInts = boxedIntsHead.concat(packedSrcInts);
+		if (concatBoxedPlusInts.length !== 202 || concatBoxedPlusInts[0] !== 10 || concatBoxedPlusInts[2] !== 0) {
+			throw new Error("concatBoxedPlusInts mismatch");
+		}
+		const concatMixedPlusInts = ["a", "b"].concat(packedSrcInts);
+		if (concatMixedPlusInts.length !== 202 || concatMixedPlusInts[0] !== "a" || concatMixedPlusInts[2] !== 0) {
+			throw new Error("concatMixedPlusInts mismatch");
+		}
+		const boxedIntsTail = [];
+		boxedIntsTail.push(1000, 1001);
+		const concatIntsPlusBoxed = packedSrcInts.concat(boxedIntsTail);
+		if (concatIntsPlusBoxed.length !== 202 || concatIntsPlusBoxed[200] !== 1000 || concatIntsPlusBoxed[201] !== 1001) {
+			throw new Error("concatIntsPlusBoxed mismatch");
+		}
+		const concatNonSpreadable = packedSrcInts.concat(999, 1000);
+		if (concatNonSpreadable.length !== 202 || concatNonSpreadable[200] !== 999 || concatNonSpreadable[201] !== 1000) {
+			throw new Error("concatNonSpreadable mismatch");
+		}
+		const concatBoxedPlusNums = [1, 2].concat(packedSrcNums);
+		if (concatBoxedPlusNums.length !== 202 || concatBoxedPlusNums[2] !== 0.5) {
+			throw new Error("concatBoxedPlusNums mismatch");
+		}
+
+		// Custom Symbol.species returning a pre-populated array must still write at index 0.
+		class PrePopulatedSpecies extends Array {
+			static get [Symbol.species]() {
+				return function () { return [99, 98, 97]; };
+			}
+		}
+		const sp = new PrePopulatedSpecies(10, 20);
+		const spRes = sp.concat(30);
+		if (spRes.length !== 3 || spRes[0] !== 10 || spRes[1] !== 20 || spRes[2] !== 30) {
+			throw new Error("PrePopulatedSpecies concat mismatch: " + spRes.join(","));
+		}
+
+		// 3. Spread and push keep PackedInts.
+		const spreadInts = [1, 2, ...packedSrcInts];
+		if (spreadInts.length !== 202 || spreadInts[0] !== 1 || spreadInts[2] !== 0) {
+			throw new Error("spreadInts mismatch");
+		}
+		const spreadNegZero = [-0, ...packedSrcInts];
+		if (!Object.is(spreadNegZero[0], -0) || spreadNegZero[1] !== 0) {
+			throw new Error("spreadNegZero mismatch");
+		}
+		const pushInts = [];
+		pushInts.push(1, 2);
+		pushInts.push(...packedSrcInts);
+		if (pushInts.length !== 202 || pushInts[2] !== 0) {
+			throw new Error("pushInts mismatch");
+		}
+
+		// 4. Packed numeric join.
+		const joinedInts = packedSrcInts.join(",");
+		if (!joinedInts.startsWith("0,1,2,3,4,") || !joinedInts.endsWith(",198,199")) {
+			throw new Error("joinedInts mismatch");
+		}
+		const joinedNums = packedSrcNums.join(":");
+		if (!joinedNums.startsWith("0.5:1.5:2.5:") || !joinedNums.endsWith(":198.5:199.5")) {
+			throw new Error("joinedNums mismatch");
+		}
+		const joinedNonASCII = packedSrcInts.slice(0, 3).join("・");
+		if (joinedNonASCII !== "0・1・2") {
+			throw new Error("joinedNonASCII mismatch");
+		}
+
+		// 5. Array.prototype.at kernel and edge cases.
+		for (let i = 0; i < 10; i++) {
+			if (packedSrcInts.at(0) !== 0 || packedSrcInts.at(-1) !== 199 || packedSrcInts.at(200) !== undefined || packedSrcInts.at(-201) !== undefined) {
+				throw new Error("at packedInts mismatch");
+			}
+			if (packedSrcInts.at(undefined) !== 0 || packedSrcInts.at(NaN) !== 0 || packedSrcInts.at(1.9) !== 1 || packedSrcInts.at(-1.9) !== 199) {
+				throw new Error("at coercion mismatch");
+			}
+			if (packedSrcInts.at(Infinity) !== undefined || packedSrcInts.at(-Infinity) !== undefined) {
+				throw new Error("at infinity mismatch");
+			}
+			if (packedSrcInts.at("5") !== 5 || packedSrcInts.at({ valueOf() { return -2; } }) !== 198) {
+				throw new Error("at non-number arg mismatch");
+			}
+		}
+		const holeArr = [10, , 30];
+		Array.prototype[1] = 20;
+		try {
+			if (holeArr.at(1) !== 20) {
+				throw new Error("at hole proto mismatch");
+			}
+		} finally {
+			delete Array.prototype[1];
+		}
+		const proxyAt = new Proxy([7, 8, 9], {
+			get(t, p, r) { return p === "1" ? 88 : Reflect.get(t, p, r); }
+		});
+		if (proxyAt.at(1) !== 88) {
+			throw new Error("at proxy mismatch");
+		}
+
+		// 6. Array.prototype.lastIndexOf kernel and edge cases.
+		for (let i = 0; i < 10; i++) {
+			if (packedSrcInts.lastIndexOf(199) !== 199 || packedSrcInts.lastIndexOf(0) !== 0 || packedSrcInts.lastIndexOf(-0) !== 0 || packedSrcInts.lastIndexOf(999) !== -1) {
+				throw new Error("lastIndexOf packedInts mismatch");
+			}
+			if (packedSrcNums.lastIndexOf(199.5) !== 199 || packedSrcNums.lastIndexOf(NaN) !== -1) {
+				throw new Error("lastIndexOf packedNums mismatch");
+			}
+			if ([].lastIndexOf(1) !== -1) {
+				throw new Error("lastIndexOf empty mismatch");
+			}
+			if (["a", "b", "a"].lastIndexOf("a") !== 2 || ["a", "b", "a"].lastIndexOf("a", 1) !== 0) {
+				throw new Error("lastIndexOf boxed mismatch");
+			}
+		}
+		Array.prototype[1] = 20;
+		try {
+			if (holeArr.lastIndexOf(20) !== 1) {
+				throw new Error("lastIndexOf hole proto mismatch");
+			}
+		} finally {
+			delete Array.prototype[1];
+		}
+
+		// 7. Array.prototype.shift kernel and edge cases.
+		const shiftEmpty = [];
+		if (shiftEmpty.shift() !== undefined || shiftEmpty.length !== 0) {
+			throw new Error("shift empty mismatch");
+		}
+		const shiftInts = packedSrcInts.slice();
+		for (let i = 0; i < 200; i++) {
+			if (shiftInts.shift() !== i) {
+				throw new Error("shiftInts mismatch at " + i);
+			}
+		}
+		if (shiftInts.shift() !== undefined || shiftInts.length !== 0) {
+			throw new Error("shiftInts end mismatch");
+		}
+		// SharedElems literal in a loop must not corrupt the constant template.
+		for (let i = 0; i < 5; i++) {
+			const lit = [10, 20, 30];
+			if (lit.shift() !== 10 || lit.length !== 2 || lit[0] !== 20) {
+				throw new Error("shift shared literal mismatch");
+			}
+		}
+		// Hole at index 0 with prototype element.
+		Array.prototype[0] = 77;
+		try {
+			const h = [, 2];
+			if (h.shift() !== 77 || h.length !== 1 || h[0] !== 2) {
+				throw new Error("shift hole proto mismatch");
+			}
+		} finally {
+			delete Array.prototype[0];
+		}
+
+		({
+			unshiftInts,
+			unshiftWiden,
+			unshiftNums,
+			unshiftBoxed,
+			packedSrcInts,
+			packedSrcNums,
+			concatBoxedPlusInts,
+			concatMixedPlusInts,
+			concatIntsPlusBoxed,
+			concatNonSpreadable,
+			concatBoxedPlusNums,
+			spreadInts,
+			spreadNegZero,
+			pushInts,
+		});
+	`).Object()
+
+	const (
+		wantInts = iota
+		wantNums
+		wantBoxed
+	)
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{"unshiftInts", wantInts},
+		{"unshiftWiden", wantNums},
+		{"unshiftNums", wantNums},
+		{"unshiftBoxed", wantBoxed},
+		{"packedSrcInts", wantInts},
+		{"packedSrcNums", wantNums},
+		{"concatBoxedPlusInts", wantInts},
+		{"concatMixedPlusInts", wantBoxed},
+		{"concatIntsPlusBoxed", wantInts},
+		{"concatNonSpreadable", wantInts},
+		{"concatBoxedPlusNums", wantNums},
+		{"spreadInts", wantInts},
+		{"spreadNegZero", wantNums},
+		{"pushInts", wantInts},
+	} {
+		var raw storage.Raw
+		cx.Run(func() {
+			raw = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(tc.name)))).Object().Raw()
+		})
+		switch tc.want {
+		case wantInts:
+			if !raw.IsPackedInts() {
+				t.Errorf("%s: PackedInts=%t PackedNums=%t, want PackedInts", tc.name, raw.IsPackedInts(), raw.IsPackedNums())
+			}
+		case wantNums:
+			if !raw.IsPackedNums() {
+				t.Errorf("%s: PackedInts=%t PackedNums=%t, want PackedNums", tc.name, raw.IsPackedInts(), raw.IsPackedNums())
+			}
+		case wantBoxed:
+			if raw.IsPacked() {
+				t.Errorf("%s: PackedInts=%t PackedNums=%t, want boxed", tc.name, raw.IsPackedInts(), raw.IsPackedNums())
+			}
+		}
+	}
+}
+
+func BenchmarkArrayStorageOptimizations(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		setup string
+		src   string
+	}{
+		{
+			name:  "UnshiftPackedInts200",
+			setup: `var base = []; for (var i = 0; i < 200; i++) base.push(i);`,
+			src:   `var a = base.slice(); a.unshift(1, 2, 3, 4);`,
+		},
+		{
+			name:  "ConcatBoxedPlusPackedInts200",
+			setup: `var src = []; for (var i = 0; i < 200; i++) src.push(i); var head = [1, 2, 3];`,
+			src:   `head.concat(src)`,
+		},
+		{
+			name:  "ConcatMixedPlusPackedInts200",
+			setup: `var src = []; for (var i = 0; i < 200; i++) src.push(i); var head = ["a", "b"];`,
+			src:   `head.concat(src)`,
+		},
+		{
+			name:  "ConcatScalars",
+			setup: `var src = []; for (var i = 0; i < 200; i++) src.push(i);`,
+			src:   `src.concat(1, 2, 3, 4, 5, 6, 7, 8)`,
+		},
+		{
+			name:  "JoinPackedInts1000",
+			setup: `var arr = []; for (var i = 0; i < 1000; i++) arr.push(i);`,
+			src:   `arr.join(",")`,
+		},
+		{
+			name:  "JoinPackedNums1000",
+			setup: `var arr = []; for (var i = 0; i < 1000; i++) arr.push(i + 0.5);`,
+			src:   `arr.join(",")`,
+		},
+		{
+			name:  "ArrayAtLoop",
+			setup: `var arr = []; for (var i = 0; i < 200; i++) arr.push(i);`,
+			src:   `var s = 0; for (var i = 0; i < 200; i++) s += arr.at(-1) + arr.at(i);`,
+		},
+		{
+			name:  "ArrayLastIndexOfLoop",
+			setup: `var arr = []; for (var i = 0; i < 200; i++) arr.push(i);`,
+			src:   `var s = 0; for (var i = 0; i < 50; i++) s += arr.lastIndexOf(i);`,
+		},
+		{
+			name:  "ArrayShiftDrain200",
+			setup: `var base = []; for (var i = 0; i < 200; i++) base.push(i);`,
+			src:   `var a = base.slice(); while (a.length > 0) a.shift();`,
+		},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup), nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if _, _, err := setup.ScriptEvaluation(); err != nil {
+				b.Fatal(err)
+			}
+			s, err := cx.ParseScript("bench.js", wtf8.String(tc.src), nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				if _, _, err := s.ScriptEvaluation(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

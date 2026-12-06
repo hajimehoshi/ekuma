@@ -162,6 +162,7 @@ var floatToInt64Allowlist = map[string]string{
 	"xmath.isOdd":                                         "bounded by 1<<53",
 	"storage.CompareInt64Number":                          "bounded to [-2**63, 2**63)",
 	"storage.RealmPart.NumberToString":                    "bounded to [-9_999_999, 99_999_999]",
+	"quiet.ArrayAtKernel":                                 "clamped to [0, len)",
 	"datetime.modulo":                                     "bounded by maxExactInt",
 	"datetime.clockFields":                                "bounded by maxExactInt",
 	"datetime.DaysInYear":                                 "bounded by maxExactInt",

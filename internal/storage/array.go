@@ -858,15 +858,34 @@ func (o *Object) removeLastElement(resize bool) (Value, bool) {
 }
 
 // RemoveFirstElement removes the first element of the array o and returns it.
-// It reports false and does nothing when o is empty or needs the generic algorithm.
+// It reports false and does nothing when o needs the generic algorithm.
 func (o *Object) RemoveFirstElement() (Value, bool) {
-	if !o.ElemsResizable() || o.ElemCount() == 0 {
+	return o.removeFirstElement(true)
+}
+
+// RemoveFirstElementInPlace is RemoveFirstElement when the array can keep its storage.
+func (o *Object) RemoveFirstElementInPlace() (Value, bool) {
+	return o.removeFirstElement(false)
+}
+
+func (o *Object) removeFirstElement(resize bool) (Value, bool) {
+	if !o.elemsChangeable() {
+		return Value{}, false
+	}
+	if o.length == 0 {
+		return Undefined, true
+	}
+	if int(o.length) != o.ElemCount() {
 		return Value{}, false
 	}
 	if o.isPackedInts() {
 		ip := o.ints()
 		ints := *ip
 		n := len(ints) - 1
+		oversized := ElemsStorageOversized(n, o.ElemsStorage())
+		if oversized && !resize {
+			return Value{}, false
+		}
 		v := Number(float64(ints[0]))
 		if n < shiftCopyElems {
 			copy(ints, ints[1:])
@@ -876,16 +895,25 @@ func (o *Object) RemoveFirstElement() (Value, bool) {
 			*ip = ints[1:]
 		}
 		o.length = uint32(n)
-		if o.elemsOversized() {
+		if oversized {
 			o.shape.Space.reallocElems(o)
 		}
 		return v, true
 	}
 	if o.isPackedNums() {
-		o.ownNums()
 		np := o.nums()
 		nums := *np
 		n := len(nums) - 1
+		shared := o.Pinned&SharedElems != 0
+		oversized := !shared && ElemsStorageOversized(n, o.ElemsStorage())
+		if !resize && (shared || oversized) {
+			return Value{}, false
+		}
+		if shared {
+			o.ownNums()
+			np = o.nums()
+			nums = *np
+		}
 		v := Number(nums[0])
 		if n < shiftCopyElems {
 			copy(nums, nums[1:])
@@ -895,7 +923,7 @@ func (o *Object) RemoveFirstElement() (Value, bool) {
 			*np = nums[1:]
 		}
 		o.length = uint32(n)
-		if o.elemsOversized() {
+		if oversized {
 			o.shape.Space.reallocElems(o)
 		}
 		return v, true
@@ -904,13 +932,25 @@ func (o *Object) RemoveFirstElement() (Value, bool) {
 	if v.IsHole() {
 		return Value{}, false
 	}
-	// A hole after the first element moves with the elements when no prototype can have
-	// an element.
-	if !o.HolesAreAbsent() && containsHole(o.elems) {
+	shared := o.Pinned&SharedElems != 0
+	n := len(o.elems) - 1
+	oversized := !shared && ElemsStorageOversized(n, o.ElemsStorage())
+	if !resize {
+		if shared || oversized {
+			return Value{}, false
+		}
+		// Avoid walking arbitrary prototype chains or scanning elements for holes in a short kernel.
+		if r := o.shape.Realm; r == nil || !r.NewElementsPlain(o) {
+			return Value{}, false
+		}
+	} else if !o.HolesAreAbsent() && containsHole(o.elems) {
+		// A hole after the first element moves with the elements when no prototype can have
+		// an element.
 		return Value{}, false
 	}
-	o.ownElems()
-	n := len(o.elems) - 1
+	if shared {
+		o.ownElems()
+	}
 	if n < shiftCopyElems {
 		copy(o.elems, o.elems[1:])
 		o.elems[n] = Value{}
@@ -919,7 +959,7 @@ func (o *Object) RemoveFirstElement() (Value, bool) {
 		o.shiftElem()
 	}
 	o.length = uint32(n)
-	if o.elemsOversized() {
+	if oversized {
 		o.shape.Space.reallocElems(o)
 	}
 	return v, true

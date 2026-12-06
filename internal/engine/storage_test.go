@@ -31,7 +31,7 @@ var objectStorageExceptions = map[string]storageException{
 		count:  2,
 		reason: "calls leaveElems itself; a helper is not inlined",
 	},
-	"Object.RemoveFirstElement": {
+	"Object.removeFirstElement": {
 		count:  1,
 		reason: "clears the removed element itself; a helper is not inlined",
 	},

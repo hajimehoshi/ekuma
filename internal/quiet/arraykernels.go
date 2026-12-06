@@ -20,8 +20,42 @@ func ArrayPopKernel(q Context, this storage.Value) (storage.Value, bool) {
 	return this.Object().RemoveLastElementInPlace()
 }
 
+func ArrayShiftKernel(q Context, this storage.Value) (storage.Value, bool) {
+	if !this.IsObject() {
+		return storage.Undefined, false
+	}
+	return this.Object().RemoveFirstElementInPlace()
+}
+
+func ArrayAtKernel(q Context, this, index storage.Value) (storage.Value, bool) {
+	if !this.IsObject() || this.O.Kind != storage.KindArray {
+		return storage.Undefined, false
+	}
+	var i float64
+	if !index.IsUndefined() {
+		if !index.IsNumber() {
+			return storage.Undefined, false
+		}
+		i = numconv.ToIntegerOrInfinity(index.Number())
+	}
+	o := this.O
+	n := float64(o.Length())
+	if i < 0 {
+		i += n
+	}
+	if i < 0 || i >= n {
+		return storage.Undefined, true
+	}
+	return storage.Element(o, int64(i))
+}
+
 func ArrayIndexOfKernel(q Context, this, target storage.Value) (storage.Value, bool) {
 	found, ok := q.SearchArray(this, target, false)
+	return storage.Number(float64(found)), ok
+}
+
+func ArrayLastIndexOfKernel(q Context, this, target storage.Value) (storage.Value, bool) {
+	found, ok := q.SearchArrayBackward(this, target)
 	return storage.Number(float64(found)), ok
 }
 
