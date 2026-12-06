@@ -288,6 +288,9 @@ function evalDiffCase(c) {
 			const d = col.compare(args[0], args[1]);
 			return d < 0 ? -1 : d > 0 ? 1 : 0;
 		}
+		if (c.method === "resolvedOptions") {
+			return col.resolvedOptions();
+		}
 		break;
 	}
 	case "DisplayNames": {
@@ -499,6 +502,7 @@ func (g *diffGen) numberArg(allowBigInt, allowDecimalString bool) any {
 		return pick(g.rng, []any{
 			0, jsSpecialNum("-0"), 1, -1, 2, -2, 5, 10, 11, 21, 100, 1000, 1500,
 			0.5, -0.25, 12.345, -1234.5, 1.005, 999999.99,
+			-999.9, -999.5, -9.99, -9.5,
 		})
 	case roll < 50:
 		return pick(g.rng, []any{
@@ -526,6 +530,7 @@ func (g *diffGen) numberArg(allowBigInt, allowDecimalString bool) any {
 	case roll < 85 && allowDecimalString:
 		return pick(g.rng, []any{
 			"0", "-0", "123.45", "-0.001", "1e5", "1e-5", "Infinity", "-Infinity", "not-a-number",
+			"1.00000000000000000001",
 		})
 	default:
 		// Random finite float across moderate range.
@@ -678,6 +683,11 @@ func (g *diffGen) genPluralRules(id int) diffNodeCase {
 			maxF := minF + g.rng.IntN(3)
 			opts["minimumFractionDigits"] = minF
 			opts["maximumFractionDigits"] = maxF
+		} else if g.chance(15) {
+			opts["maximumFractionDigits"] = 20
+		}
+		if g.chance(25) {
+			opts["roundingMode"] = pick(g.rng, []string{"ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor", "halfExpand", "halfTrunc", "halfEven"})
 		}
 		if g.chance(20) {
 			opts["localeMatcher"] = pick(g.rng, []string{"lookup", "best fit"})
@@ -687,7 +697,7 @@ func (g *diffGen) genPluralRules(id int) diffNodeCase {
 	var args []any
 	switch method {
 	case "select":
-		args = []any{g.numberArg(false, true)}
+		args = []any{g.numberArg(true, true)}
 	case "selectRange":
 		if g.chance(15) {
 			// Explicitly probe opposite-sign equal-magnitude and undefined endpoints.
@@ -698,7 +708,7 @@ func (g *diffGen) genPluralRules(id int) diffNodeCase {
 				{1, jsUndef()},
 			})
 		} else {
-			args = []any{g.numberArg(false, true), g.numberArg(false, true)}
+			args = []any{g.numberArg(true, true), g.numberArg(true, true)}
 		}
 	}
 	return diffNodeCase{ID: id, API: "PluralRules", Method: method, Locales: locales, Options: opts, Args: args}
@@ -912,7 +922,18 @@ func (g *diffGen) genSegmenter(id int) diffNodeCase {
 }
 
 func (g *diffGen) genCollator(id int) diffNodeCase {
+	method := pick(g.rng, []string{"compare", "resolvedOptions"})
 	locales := g.localeArg(true)
+	if g.chance(25) {
+		locales = pick(g.rng, []string{
+			"th",
+			"th-u-co-emoji",
+			"da",
+			"da-u-co-emoji",
+			"da-u-co-eor",
+			"de-DE-u-co-phonebk",
+		})
+	}
 	opts := map[string]any{}
 
 	if g.chance(10) {
@@ -920,6 +941,9 @@ func (g *diffGen) genCollator(id int) diffNodeCase {
 	} else {
 		if g.chance(50) {
 			opts["usage"] = pick(g.rng, []string{"sort", "search"})
+		}
+		if g.chance(35) {
+			opts["collation"] = pick(g.rng, []string{"default", "emoji", "eor", "phonebk", "pinyin", "standard", "search"})
 		}
 		if g.chance(50) {
 			opts["sensitivity"] = pick(g.rng, []string{"base", "accent", "case", "variant"})
@@ -937,7 +961,11 @@ func (g *diffGen) genCollator(id int) diffNodeCase {
 			opts["localeMatcher"] = pick(g.rng, []string{"lookup", "best fit"})
 		}
 	}
-	return diffNodeCase{ID: id, API: "Collator", Method: "compare", Locales: locales, Options: opts, Args: []any{g.poisonString(), g.poisonString()}}
+	var args []any
+	if method == "compare" {
+		args = []any{g.poisonString(), g.poisonString()}
+	}
+	return diffNodeCase{ID: id, API: "Collator", Method: method, Locales: locales, Options: opts, Args: args}
 }
 
 func (g *diffGen) genDisplayNames(id int) diffNodeCase {
@@ -1648,6 +1676,43 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 				!hasLanguagePrefix(locales, "ja") &&
 				!hasLanguagePrefix(locales, "ko") {
 				return "collator-root-han-order (README.md)"
+			}
+		}
+		if c.Method == "resolvedOptions" {
+			if resolvedOptionsDiffsOnly(ekumaRes, nodeRes, func(k string, ev, nv any, eHas, nHas bool) bool {
+				es, eOK := ev.(string)
+				ns, nOK := nv.(string)
+				if !eHas || !nHas || !eOK || !nOK {
+					return false
+				}
+				switch k {
+				case "locale":
+					eBase, eExt, _ := strings.Cut(es, "-u-")
+					nBase, nExt, _ := strings.Cut(ns, "-u-")
+					baseOK := eBase == nBase || isMoreSpecificLocaleTag(eBase, nBase)
+					if !baseOK {
+						return false
+					}
+					if eExt == nExt {
+						return true
+					}
+					// V8 leaks options.collation into resolvedOptions().locale (e.g. "th" + {collation:"eor"} -> "th-u-co-eor")
+					// and retains -u-co-* in locale even when usage:"search" discards collation.
+					if optCo, _ := opts["collation"].(string); optCo != "" && strings.Contains(nExt, "co-"+optCo) && !strings.Contains(eExt, "co-"+optCo) {
+						return true
+					}
+					if opts["usage"] == "search" && strings.Contains(nExt, "co-") && !strings.Contains(eExt, "co-") {
+						return true
+					}
+				case "collation":
+					// V8 resolves default collation on zh to its concrete default ("pinyin" / "stroke").
+					if ev == "default" && hasLanguagePrefix(locales, "zh") && (nv == "pinyin" || nv == "stroke") {
+						return true
+					}
+				}
+				return false
+			}) {
+				return "collator-resolvedOptions-locale-or-v8-collation-option"
 			}
 		}
 

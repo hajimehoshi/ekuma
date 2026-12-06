@@ -405,3 +405,125 @@ func TestPluralRulesZeroRounded(t *testing.T) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }
+
+func TestIntlECMA402Regressions(t *testing.T) {
+	t.Run("ComputeExponentNegativeDirectionalRounding", func(t *testing.T) {
+		var vm ekuma.VM
+		got := evalLocale(t, vm.InitialRealm(), `
+			const nf = (notation, roundingMode, x) =>
+				new Intl.NumberFormat("en", { notation, roundingMode, maximumFractionDigits: 0 }).format(x);
+			const pr = (locale, notation, roundingMode, x) =>
+				new Intl.PluralRules(locale, { notation, roundingMode, maximumFractionDigits: 0 }).select(x);
+			JSON.stringify({
+				compact: [
+					nf("compact", "ceil", -999.9),
+					nf("compact", "floor", -999.9),
+					nf("compact", "halfCeil", -999.5),
+					nf("compact", "halfFloor", -999.5),
+				],
+				scientific: [
+					nf("scientific", "ceil", -9.99),
+					nf("scientific", "floor", -9.99),
+					nf("scientific", "halfCeil", -9.5),
+					nf("scientific", "halfFloor", -9.5),
+				],
+				engineering: [
+					nf("engineering", "ceil", -999.9),
+					nf("engineering", "floor", -999.9),
+					nf("engineering", "halfCeil", -999.5),
+					nf("engineering", "halfFloor", -999.5),
+				],
+				plural: [
+					pr("fr", "compact", "ceil", -999999.9),
+					pr("fr", "compact", "floor", -999999.9),
+					pr("fr", "compact", "halfCeil", -999500),
+					pr("fr", "compact", "halfFloor", -999500),
+					pr("en", "scientific", "ceil", -0.99),
+					pr("en", "scientific", "floor", -0.99),
+					pr("en", "scientific", "halfCeil", -0.95),
+					pr("en", "scientific", "halfFloor", -0.95),
+					pr("en", "engineering", "ceil", -0.9999),
+					pr("en", "engineering", "floor", -0.9999),
+					pr("en", "engineering", "halfCeil", -0.9995),
+					pr("en", "engineering", "halfFloor", -0.9995),
+				],
+			});
+		`)
+		want := `{"compact":["-999","-1K","-999","-1K"],"scientific":["-9E0","-1E1","-9E0","-1E1"],"engineering":["-999E0","-1E3","-999E0","-1E3"],"plural":["other","many","other","many","other","one","other","one","other","one","other","one"]}`
+		if got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	})
+
+	t.Run("PluralRulesToNumber", func(t *testing.T) {
+		var vm ekuma.VM
+		got := evalLocale(t, vm.InitialRealm(), `
+			const pr = new Intl.PluralRules("en", { maximumFractionDigits: 20 });
+			const errOf = (fn) => {
+				try {
+					fn();
+					return "no-error";
+				} catch (e) {
+					return e.name;
+				}
+			};
+			JSON.stringify({
+				selectBigInt: errOf(() => pr.select(1n)),
+				selectRangeBigIntStart: errOf(() => pr.selectRange(1n, 2)),
+				selectRangeBigIntEnd: errOf(() => pr.selectRange(1, 2n)),
+				selectRangeBigIntBoth: errOf(() => pr.selectRange(1n, 2n)),
+				selectHighPrec: pr.select("1.00000000000000000001"),
+				selectRangeHighPrec: pr.selectRange("1.00000000000000000001", "1.00000000000000000002"),
+			});
+		`)
+		want := `{"selectBigInt":"TypeError","selectRangeBigIntStart":"TypeError","selectRangeBigIntEnd":"TypeError","selectRangeBigIntBoth":"TypeError","selectHighPrec":"one","selectRangeHighPrec":"one"}`
+		if got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	})
+
+	t.Run("CollatorTailoringDefaults", func(t *testing.T) {
+		var vm ekuma.VM
+		got := evalLocale(t, vm.InitialRealm(), `
+			const sign = (n) => n < 0 ? -1 : n > 0 ? 1 : 0;
+			const inspect = (locale, opts) => {
+				const c = new Intl.Collator(locale, opts);
+				const r = c.resolvedOptions();
+				return {
+					locale: r.locale,
+					usage: r.usage,
+					collation: r.collation,
+					caseFirst: r.caseFirst,
+					ignorePunctuation: r.ignorePunctuation,
+					punctCmp: sign(c.compare("a-b", "ab")),
+					caseCmp: sign(c.compare("a", "A")),
+				};
+			};
+			const readOrder = [];
+			const optsProxy = new Proxy({}, {
+				get(_, prop) {
+					readOrder.push(String(prop));
+					return undefined;
+				},
+			});
+			new Intl.Collator("da-u-co-emoji", optsProxy);
+			JSON.stringify({
+				thDefault: inspect("th"),
+				thEmojiTag: inspect("th-u-co-emoji"),
+				thEmojiOpt: inspect("th", { collation: "emoji" }),
+				thSearch: inspect("th-u-co-emoji", { usage: "search" }),
+				daDefault: inspect("da"),
+				daEmojiTag: inspect("da-u-co-emoji"),
+				daEorTag: inspect("da-u-co-eor"),
+				daEmojiOpt: inspect("da", { collation: "emoji" }),
+				daSearch: inspect("da-u-co-emoji", { usage: "search" }),
+				canonicalOrder: new Intl.Collator("da-u-kn-true-kf-upper-co-emoji").resolvedOptions().locale,
+				readOrder,
+			});
+		`)
+		want := `{"thDefault":{"locale":"th","usage":"sort","collation":"default","caseFirst":"false","ignorePunctuation":true,"punctCmp":0,"caseCmp":-1},"thEmojiTag":{"locale":"th-u-co-emoji","usage":"sort","collation":"emoji","caseFirst":"false","ignorePunctuation":false,"punctCmp":-1,"caseCmp":-1},"thEmojiOpt":{"locale":"th","usage":"sort","collation":"emoji","caseFirst":"false","ignorePunctuation":false,"punctCmp":-1,"caseCmp":-1},"thSearch":{"locale":"th","usage":"search","collation":"default","caseFirst":"false","ignorePunctuation":false,"punctCmp":-1,"caseCmp":-1},"daDefault":{"locale":"da","usage":"sort","collation":"default","caseFirst":"upper","ignorePunctuation":false,"punctCmp":-1,"caseCmp":1},"daEmojiTag":{"locale":"da-u-co-emoji","usage":"sort","collation":"emoji","caseFirst":"false","ignorePunctuation":false,"punctCmp":-1,"caseCmp":-1},"daEorTag":{"locale":"da-u-co-eor","usage":"sort","collation":"eor","caseFirst":"false","ignorePunctuation":false,"punctCmp":-1,"caseCmp":-1},"daEmojiOpt":{"locale":"da","usage":"sort","collation":"emoji","caseFirst":"false","ignorePunctuation":false,"punctCmp":-1,"caseCmp":-1},"daSearch":{"locale":"da","usage":"search","collation":"default","caseFirst":"false","ignorePunctuation":false,"punctCmp":-1,"caseCmp":-1},"canonicalOrder":"da-u-co-emoji-kf-upper-kn","readOrder":["usage","localeMatcher","collation","numeric","caseFirst","sensitivity","ignorePunctuation"]}`
+		if got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	})
+}
