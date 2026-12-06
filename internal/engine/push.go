@@ -22,6 +22,9 @@ type pushSizeHint struct {
 	current  uint16
 	// target is the smaller of the two completed samples when a run starts.
 	target uint16
+	// unpacked records that a push in the closure added a value other than a number to numbers
+	// stored unboxed. Room reserved afterwards holds boxed values.
+	unpacked bool
 }
 
 // PushElements appends vals to the array o and returns its new length and true.
@@ -47,12 +50,19 @@ func ArrayPushKernel(q quiet.Context, this, v storage.Value) (storage.Value, boo
 }
 
 func pushElement(q quiet.Context, o *storage.Object, v storage.Value) (uint32, bool) {
+	unpacks := v.O != storage.NumberObject && o.Pinned&storage.PackedMask != 0
 	n, ok := q.AppendElement(o, v)
+	if !ok {
+		return n, false
+	}
+	if unpacks {
+		observeUnpack(q)
+	}
 	// Earlier array lengths at this call site guide how much space to reserve.
-	if ok && n > storage.MinElems && n <= maxPushSampleElems && pushSample(n, o.ElemRoom()) {
+	if n > storage.MinElems && n <= maxPushSampleElems && pushSample(n, o.ElemRoom()) {
 		observePush(q, o)
 	}
-	return n, ok
+	return n, true
 }
 
 // pushSample tests lengths in the sampling range (MinElems, maxPushSampleElems].
@@ -63,6 +73,23 @@ func pushSample(n uint32, room int) bool {
 // observePush is [agent.observePush].
 func observePush(q quiet.Context, o *storage.Object) {
 	executionContextOf(q.Realm).observePush(o)
+}
+
+// observeUnpack is [agent.observeUnpack].
+func observeUnpack(q quiet.Context) {
+	executionContextOf(q.Realm).observeUnpack()
+}
+
+// observeUnpack records that a push in the calling frame's closure unboxed the elements of an
+// array.
+func (ag *agent) observeUnpack() {
+	if len(ag.frames) == 0 {
+		return
+	}
+	fr := &ag.frames[len(ag.frames)-1]
+	if h, _ := fr.cl.ExtState().(*pushSizeHint); h != nil {
+		h.unpacked = true
+	}
 }
 
 // observePush samples the array after a single-element push at the calling frame's pc.
@@ -86,7 +113,8 @@ func (ag *agent) observePush(o *storage.Object) {
 			fr.cl.SetExtState(h)
 		}
 		*h = pushSizeHint{
-			pc: fr.pc,
+			pc:       fr.pc,
+			unpacked: h.unpacked,
 		}
 	}
 	if n == storage.MinElems+1 {
@@ -100,7 +128,11 @@ func (ag *agent) observePush(o *storage.Object) {
 	if n == o.ElemRoom() {
 		// Bound the cost of a short result following larger ones.
 		if room := min(int(h.target), 8*n); room > n {
-			o.MoveElemsTo(room)
+			if h.unpacked {
+				o.MoveElemsTo(room)
+			} else {
+				o.PackElemsTo(room)
+			}
 		}
 	}
 }

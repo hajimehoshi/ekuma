@@ -545,20 +545,8 @@ func (o *Object) appendNum(v float64) {
 	if n == cap(nums) {
 		if o.Kind == KindArray && n == packedIntThreshold {
 			if iv, ok := isInt32Val(v); ok {
-				allInt := true
-				for _, x := range nums {
-					if _, ok := isInt32Val(x); !ok {
-						allInt = false
-						break
-					}
-				}
-				if allInt {
-					ints := make([]int32, n+1, 2*n)
-					for i, x := range nums {
-						ints[i] = int32(x)
-					}
-					ints[n] = iv
-					*o.ints() = ints
+				if ints, ok := intsOf(nums, 2*n); ok {
+					*o.ints() = append(ints, iv)
 					o.Pinned = o.Pinned&^PackedNums | PackedInts
 					return
 				}
@@ -873,6 +861,16 @@ func (o *Object) MoveElemsTo(room int) {
 	}
 	if o.isPackedNums() {
 		old := *o.nums()
+		// The elements would compact to int32 values on growth past packedIntThreshold, which
+		// the room prevents.
+		if o.Kind == KindArray && room >= packedIntThreshold {
+			if ints, ok := intsOf(old, room); ok {
+				*(*[]int32)(unsafe.Pointer(&o.ownTail().elems)) = ints
+				o.Pinned = o.Pinned&^(PackedNums|SharedElems) | PackedInts
+				o.clearShiftedElems()
+				return
+			}
+		}
 		nums := make([]float64, len(old), room)
 		copy(nums, old)
 		*(*[]float64)(unsafe.Pointer(&o.ownTail().elems)) = nums
@@ -883,6 +881,56 @@ func (o *Object) MoveElemsTo(room int) {
 	elems := make([]Value, len(o.elems), room)
 	copy(elems, o.elems)
 	o.replaceElems(elems)
+}
+
+// PackElemsTo is MoveElemsTo that also stores numeric elements of an array unboxed.
+func (o *Object) PackElemsTo(room int) {
+	// Numeric elements would pack when they outgrow boxed storage of packElemsThreshold
+	// elements, which the room prevents.
+	if o.isPacked() || room <= packElemsThreshold || !o.packElemsTo(room) {
+		o.MoveElemsTo(room)
+	}
+}
+
+// packElemsTo packs the boxed elements of o into new storage with room for room elements in
+// all, and reports whether it did. It does so when o is an array whose elements are all numbers.
+func (o *Object) packElemsTo(room int) bool {
+	if o.Kind != KindArray || o.flags != 0 || o.Pinned&SharedElems != 0 {
+		return false
+	}
+	p := &o.shape.Space.Poller
+	elems := o.elems
+	switch classifyItems(p, elems) {
+	case itemsBoxed:
+		return false
+	case itemsInts:
+		// As ArrayBuilder collects the elements of a long array.
+		if room >= packedIntThreshold {
+			ints := make([]int32, len(elems), room)
+			writeInts(p, ints, elems)
+			o.packInts(ints)
+			return true
+		}
+	}
+	nums := make([]float64, len(elems), room)
+	writeNums(p, nums, elems)
+	o.packNums(nums)
+	return true
+}
+
+// intsOf returns nums as int32 values in storage with room for room values, and reports whether
+// they are all int32 values.
+func intsOf(nums []float64, room int) ([]int32, bool) {
+	for _, x := range nums {
+		if _, ok := isInt32Val(x); !ok {
+			return nil, false
+		}
+	}
+	ints := make([]int32, len(nums), room)
+	for i, x := range nums {
+		ints[i] = int32(x)
+	}
+	return ints, true
 }
 
 // replaceElems makes elems, which holds the values that remain, the elements of o.

@@ -21,7 +21,8 @@ var codeTypes = []string{
 // quietEngineOperations are the operations of quiet.Context that reach the engine, with the reasons.
 // TestQuietContextBoundary checks them.
 var quietEngineOperations = map[string]string{
-	"observePush": "samples the running frame",
+	"observePush":   "samples the running frame",
+	"observeUnpack": "marks the push site of the running frame",
 }
 
 // signatureExceptions are the other functions that mention values of the types without taking or

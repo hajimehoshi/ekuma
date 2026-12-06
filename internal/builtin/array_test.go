@@ -426,13 +426,33 @@ func TestArrayPackedResults(t *testing.T) {
 		prefix[0] = 1;
 		prefix[1] = 2;
 		prefix[2] = 3;
+		function byPush(n, d) {
+			const a = [];
+			for (let i = 0; i < n; i++) a.push(i + d);
+			return a;
+		}
+		// Later calls reserve room from the lengths that these calls reach.
+		byPush(200, 0);
+		byPush(200, 0);
+		function byPushThen(n, last) {
+			const a = [];
+			for (let i = 0; i < n - 1; i++) a.push(i);
+			a.push(last);
+			return a;
+		}
+		// These calls add a string to unboxed numbers.
+		byPushThen(30, "s");
+		byPushThen(30, "s");
 		({
+			pushAfterString: byPushThen(30, 29),
 			fillInts: new Array(1000).fill(0),
 			fillShort: new Array(100).fill(0),
 			fillNums: new Array(1000).fill(0.5),
 			fillPrefix: prefix.fill(4, 3),
 			mapInts: ints.map((v) => v + 1),
 			mapNums: ints.map((v) => v + 0.5),
+			pushInts: byPush(200, 0),
+			pushNums: byPush(200, 0.5),
 		});
 	`).Object()
 
@@ -464,6 +484,14 @@ func TestArrayPackedResults(t *testing.T) {
 			name: "mapNums",
 			ints: false,
 		},
+		{
+			name: "pushInts",
+			ints: true,
+		},
+		{
+			name: "pushNums",
+			ints: false,
+		},
 	} {
 		var raw storage.Raw
 		cx.Run(func() {
@@ -472,5 +500,15 @@ func TestArrayPackedResults(t *testing.T) {
 		if got, want := raw.IsPackedInts(), tc.ints; got != want || !raw.IsPacked() {
 			t.Errorf("%s: PackedInts %t, PackedNums %t, want PackedInts %t", tc.name, got, raw.IsPackedNums(), want)
 		}
+	}
+
+	// Pushes in a closure that added a value other than a number to unboxed numbers reserve
+	// boxed room.
+	var raw storage.Raw
+	cx.Run(func() {
+		raw = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String("pushAfterString")))).Object().Raw()
+	})
+	if raw.IsPacked() {
+		t.Errorf("pushAfterString: PackedInts %t, PackedNums %t, want boxed", raw.IsPackedInts(), raw.IsPackedNums())
 	}
 }
