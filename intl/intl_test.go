@@ -664,3 +664,75 @@ func TestIntlOptionsAndLocaleFastPathEdgeCases(t *testing.T) {
 		t.Fatalf("got %q, want ok", got)
 	}
 }
+
+func TestCrossRealmToLocaleStringCycle(t *testing.T) {
+	var vm ekuma.VM
+	r1 := vm.NewRealm()
+	r2 := vm.NewRealm()
+	if err := vm.Global().Set(t.Context(), "r1", r1.Global()); err != nil {
+		t.Fatal(err)
+	}
+	if err := vm.Global().Set(t.Context(), "r2", r2.Global()); err != nil {
+		t.Fatal(err)
+	}
+
+	got := evalLocale(t, vm.InitialRealm(), `
+		const a = [null, "x"];
+		a[0] = a;
+		Object.setPrototypeOf(a, r2.Array.prototype);
+		if (r1.Array.prototype.toLocaleString.call(a) !== ",x") {
+			throw new Error("toLocaleString: " + r1.Array.prototype.toLocaleString.call(a));
+		}
+
+		const b = [null, 1234.5];
+		b[0] = b;
+		Object.setPrototypeOf(b, r2.Array.prototype);
+		if (r1.Array.prototype.toLocaleString.call(b, "de") !== ",1.234,5") {
+			throw new Error("toLocaleString(de): " + r1.Array.prototype.toLocaleString.call(b, "de"));
+		}
+
+		// TypedArray.prototype.toLocaleString re-entering both a cyclic array and itself across realms.
+		const ta = new r1.Uint8Array([1, 2]);
+		const cyc = [ta, "end"];
+		Object.setPrototypeOf(cyc, r2.Array.prototype);
+		r1.Number.prototype.toLocaleString = function () {
+			if (this.valueOf() === 1) {
+				return r2.Array.prototype.toLocaleString.call(cyc) + "|" + r2.Uint8Array.prototype.toLocaleString.call(ta);
+			}
+			return "two";
+		};
+		if (r1.Array.prototype.toLocaleString.call(cyc) !== "|,two,end") {
+			throw new Error("typedarray cycle: " + r1.Array.prototype.toLocaleString.call(cyc));
+		}
+
+		// Exception thrown mid-traversal across realms unwinds active localeJoin guards.
+		let shouldThrow = true;
+		const bomb = {
+			toLocaleString() {
+				if (shouldThrow) throw new Error("boom-locale");
+				return "ok-locale";
+			},
+		};
+		const outer = [null, "z"];
+		const inner = [outer, bomb];
+		outer[0] = inner;
+		Object.setPrototypeOf(outer, r1.Array.prototype);
+		Object.setPrototypeOf(inner, r2.Array.prototype);
+
+		let threw = false;
+		try {
+			r1.Array.prototype.toLocaleString.call(outer);
+		} catch (e) {
+			threw = e.message === "boom-locale";
+		}
+		if (!threw) throw new Error("expected boom-locale");
+		shouldThrow = false;
+		if (r1.Array.prototype.toLocaleString.call(outer) !== ",ok-locale,z") {
+			throw new Error("toLocaleString after throw: " + r1.Array.prototype.toLocaleString.call(outer));
+		}
+		"ok";
+	`)
+	if got != "ok" {
+		t.Fatalf("got %q, want ok", got)
+	}
+}

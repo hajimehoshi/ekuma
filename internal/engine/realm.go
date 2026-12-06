@@ -50,10 +50,6 @@ type realm struct {
 	// foreignGlobalView handles this realm's property access on foreign global proxies.
 	foreignGlobalView *storage.Object
 
-	// joins are the objects that Array.prototype.join is joining, and localeJoins those that
-	// Array.prototype.toLocaleString is.
-	joins, localeJoins joinGuard
-
 	// regExpBorrowers are the functions marked by [ExecutionContext.LendRegExpLiterals], and
 	// regExpReceiverBorrowers those marked by [ExecutionContext.LendRegExpLiteralReceivers].
 	regExpBorrowers, regExpReceiverBorrowers []*storage.Object

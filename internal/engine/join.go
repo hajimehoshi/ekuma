@@ -31,23 +31,25 @@ func (g *joinGuard) leave() {
 	g.joining = g.joining[:last]
 }
 
-// EnterJoin starts Array.prototype.join of the current realm for o and reports whether it was
-// not running for o. [ExecutionContext.LeaveJoin] must be called when it reports true.
+// EnterJoin starts Array.prototype.join for o and reports whether it was not running for o.
+// [ExecutionContext.LeaveJoin] must be called when it reports true.
 func (cx *ExecutionContext) EnterJoin(o *storage.Object) bool {
-	return cx.realm.joins.enter(o)
+	return cx.agent.joins.enter(o)
 }
 
 // LeaveJoin ends what the last successful call of [ExecutionContext.EnterJoin] started.
 func (cx *ExecutionContext) LeaveJoin() {
-	cx.realm.joins.leave()
+	cx.agent.joins.leave()
 }
 
-// EnterLocaleJoin is [ExecutionContext.EnterJoin] for Array.prototype.toLocaleString.
+// EnterLocaleJoin is [ExecutionContext.EnterJoin] for Array.prototype.toLocaleString and
+// TypedArray.prototype.toLocaleString.
 func (cx *ExecutionContext) EnterLocaleJoin(o *storage.Object) bool {
-	return cx.realm.localeJoins.enter(o)
+	return cx.agent.localeJoins.enter(o)
 }
 
-// LeaveLocaleJoin is [ExecutionContext.LeaveJoin] for Array.prototype.toLocaleString.
+// LeaveLocaleJoin is [ExecutionContext.LeaveJoin] for Array.prototype.toLocaleString and
+// TypedArray.prototype.toLocaleString.
 func (cx *ExecutionContext) LeaveLocaleJoin() {
-	cx.realm.localeJoins.leave()
+	cx.agent.localeJoins.leave()
 }

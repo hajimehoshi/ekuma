@@ -365,6 +365,10 @@ type agent struct {
 
 	// jsonParser caches the reusable JSON parser state for ParseJSONModule.
 	jsonParser any
+
+	// joins are the objects that Array.prototype.join is joining, and localeJoins those that
+	// Array.prototype.toLocaleString or TypedArray.prototype.toLocaleString is.
+	joins, localeJoins joinGuard
 }
 
 // initialStackSize is the initial number of stack slots, the size of pooled idle stacks,
