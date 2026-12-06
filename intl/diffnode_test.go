@@ -2032,7 +2032,7 @@ func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
 	frCase := diffNodeCase{
 		API: "DateTimeFormat", Method: "formatRange", Locales: "en-US",
 		Options: map[string]any{"day": "numeric"},
-		Args:    []any{-2208988800000, -8640000000000000},
+		Args:    []any{float64(-2208988800000), float64(-8640000000000000)},
 	}
 	if got := classifyDocumentedDiff(frCase, okJSON("12/31/1899 AD – 4/19/271822 BC"), okJSON("12/31/1899 AD\u2009–\u20094/19/271822 BC"), meta48); got == "" {
 		t.Errorf("formatRange en space diff: expected allowlist match")
