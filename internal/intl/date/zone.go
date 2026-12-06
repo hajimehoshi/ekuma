@@ -438,6 +438,9 @@ func (z *zoneFormatter) format(c byte, n int, za zoneAt) string {
 	var id string
 	if !za.tz.IsOffset() {
 		id = cldrZoneID(za.tz.ID())
+	} else if c == 'v' && za.tz.ID() == "+00:00" {
+		// The fixed offset +00:00 takes the localized name of Greenwich Mean Time.
+		id = "Etc/GMT"
 	}
 	long := n >= 4
 	var s string

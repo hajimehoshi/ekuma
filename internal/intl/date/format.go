@@ -429,7 +429,7 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 	case 'y':
 		y := lt.eraYear
 		if numbers == "y=jpanyear" {
-			if y == 1 {
+			if y == 1 && !lt.gregorianEra {
 				return "year", "元"
 			}
 			return "year", fm.num(y, 1)

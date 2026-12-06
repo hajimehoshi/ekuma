@@ -526,4 +526,52 @@ func TestIntlECMA402Regressions(t *testing.T) {
 			t.Errorf("got  %s\nwant %s", got, want)
 		}
 	})
+
+	t.Run("ZeroOffsetTimeZoneNames", func(t *testing.T) {
+		var vm ekuma.VM
+		got := evalLocale(t, vm.InitialRealm(), `
+			const styles = ["short", "long", "shortOffset", "longOffset", "shortGeneric", "longGeneric"];
+			const fmt = (loc, tz) => {
+				const out = {};
+				for (const s of styles) {
+					out[s] = new Intl.DateTimeFormat(loc, { timeZone: tz, timeZoneName: s }).format(0);
+				}
+				return out;
+			};
+			JSON.stringify({
+				enPlus: fmt("en-US", "+00:00"),
+				enMinus: fmt("en-US", "-00:00"),
+				jaPlus: fmt("ja-JP", "+00:00"),
+				jaMinus: fmt("ja-JP", "-00:00"),
+				enOffset: fmt("en-US", "+05:30"),
+			});
+		`)
+		want := `{"enPlus":{"short":"1/1/1970, GMT","long":"1/1/1970, Greenwich Mean Time","shortOffset":"1/1/1970, GMT+0","longOffset":"1/1/1970, GMT+00:00","shortGeneric":"1/1/1970, GMT","longGeneric":"1/1/1970, Greenwich Mean Time"},"enMinus":{"short":"1/1/1970, GMT","long":"1/1/1970, Greenwich Mean Time","shortOffset":"1/1/1970, GMT+0","longOffset":"1/1/1970, GMT+00:00","shortGeneric":"1/1/1970, GMT","longGeneric":"1/1/1970, Greenwich Mean Time"},"jaPlus":{"short":"1970/1/1 GMT+0","long":"1970/1/1 グリニッジ標準時","shortOffset":"1970/1/1 GMT+0","longOffset":"1970/1/1 GMT+00:00","shortGeneric":"1970/1/1 GMT+0","longGeneric":"1970/1/1 グリニッジ標準時"},"jaMinus":{"short":"1970/1/1 GMT+0","long":"1970/1/1 グリニッジ標準時","shortOffset":"1970/1/1 GMT+0","longOffset":"1970/1/1 GMT+00:00","shortGeneric":"1970/1/1 GMT+0","longGeneric":"1970/1/1 グリニッジ標準時"},"enOffset":{"short":"1/1/1970, GMT+5:30","long":"1/1/1970, GMT+05:30","shortOffset":"1/1/1970, GMT+5:30","longOffset":"1/1/1970, GMT+05:30","shortGeneric":"1/1/1970, GMT+5:30","longGeneric":"1/1/1970, GMT+05:30"}}`
+		if got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	})
+
+	t.Run("JapanesePreMeijiYear", func(t *testing.T) {
+		var vm ekuma.VM
+		got := evalLocale(t, vm.InitialRealm(), `
+			const dtf = new Intl.DateTimeFormat("ja-JP-u-ca-japanese", { timeZone: "UTC", dateStyle: "long" });
+			const yearPart = (d) => dtf.formatToParts(d).find((p) => p.type === "year").value;
+			const ce1 = new Date("0001-06-15T00:00:00Z");
+			const bce1 = new Date("0000-06-15T00:00:00Z");
+			const reiwa1 = new Date("2019-06-15T00:00:00Z");
+			JSON.stringify({
+				ce1: dtf.format(ce1),
+				ce1Year: yearPart(ce1),
+				bce1: dtf.format(bce1),
+				bce1Year: yearPart(bce1),
+				reiwa1: dtf.format(reiwa1),
+				reiwa1Year: yearPart(reiwa1),
+			});
+		`)
+		want := `{"ce1":"西暦1年6月15日","ce1Year":"1","bce1":"紀元前1年6月15日","bce1Year":"1","reiwa1":"令和元年6月15日","reiwa1Year":"元"}`
+		if got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	})
 }

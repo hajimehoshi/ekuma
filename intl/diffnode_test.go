@@ -763,7 +763,7 @@ func (g *diffGen) genDateTimeFormat(id int) diffNodeCase {
 		if g.chance(85) {
 			opts["timeZone"] = pick(g.rng, []string{
 				"UTC", "America/New_York", "Europe/London", "Asia/Tokyo",
-				"Asia/Kolkata", "Pacific/Auckland", "+05:30", "-04:00",
+				"Asia/Kolkata", "Pacific/Auckland", "+00:00", "+05:30", "-04:00",
 			})
 		}
 		if g.chance(40) {

@@ -834,6 +834,86 @@ func TestLocalizedGMTOffset(t *testing.T) {
 	}
 }
 
+func TestZeroOffsetTimeZoneNames(t *testing.T) {
+	epoch := time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	tzZero := temporal.OffsetTimeZone(0)
+	tzPlus0530 := temporal.OffsetTimeZone(5*60 + 30)
+	for _, tc := range []struct {
+		locale string
+		tz     temporal.TimeZone
+		name   string
+		want   string
+	}{
+		{"en-US", tzZero, "short", "GMT"},
+		{"en-US", tzZero, "long", "Greenwich Mean Time"},
+		{"en-US", tzZero, "shortOffset", "GMT+0"},
+		{"en-US", tzZero, "longOffset", "GMT+00:00"},
+		{"en-US", tzZero, "shortGeneric", "GMT"},
+		{"en-US", tzZero, "longGeneric", "Greenwich Mean Time"},
+		{"ja-JP", tzZero, "short", "GMT+0"},
+		{"ja-JP", tzZero, "long", "グリニッジ標準時"},
+		{"ja-JP", tzZero, "shortOffset", "GMT+0"},
+		{"ja-JP", tzZero, "longOffset", "GMT+00:00"},
+		{"ja-JP", tzZero, "shortGeneric", "GMT+0"},
+		{"ja-JP", tzZero, "longGeneric", "グリニッジ標準時"},
+		{"en-US", tzPlus0530, "short", "GMT+5:30"},
+		{"en-US", tzPlus0530, "long", "GMT+05:30"},
+		{"en-US", tzPlus0530, "shortOffset", "GMT+5:30"},
+		{"en-US", tzPlus0530, "longOffset", "GMT+05:30"},
+		{"en-US", tzPlus0530, "shortGeneric", "GMT+5:30"},
+		{"en-US", tzPlus0530, "longGeneric", "GMT+05:30"},
+	} {
+		f := date.NewFormat(tc.locale, "gregory", "h23", date.Components{
+			Year:         "numeric",
+			Month:        "numeric",
+			Day:          "numeric",
+			TimeZoneName: tc.name,
+		})
+		var tz string
+		for _, p := range date.NewFormatter(f, "latn", tc.tz).Format(epoch, false) {
+			if p.Type == "timeZoneName" {
+				tz = p.Value
+			}
+		}
+		if tz != tc.want {
+			t.Errorf("%s %s %s = %q, want %q", tc.locale, tc.tz.ID(), tc.name, tz, tc.want)
+		}
+	}
+}
+
+func TestJapanesePreMeijiYear(t *testing.T) {
+	day := func(y, m, d int) int64 {
+		return time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC).UnixMilli()
+	}
+	f := date.NewStyleFormat("ja-JP", "japanese", "h23", "long", "")
+	fm := date.NewFormatter(f, "latn", temporal.UTC)
+	for _, tc := range []struct {
+		t        int64
+		wantFull string
+		wantYear string
+	}{
+		{day(1, 6, 15), "西暦1年6月15日", "1"},
+		{day(0, 6, 15), "紀元前1年6月15日", "1"},
+		{day(2019, 6, 15), "令和元年6月15日", "元"},
+	} {
+		parts := fm.Format(tc.t, false)
+		var full strings.Builder
+		var year string
+		for _, p := range parts {
+			full.WriteString(p.Value)
+			if p.Type == "year" {
+				year = p.Value
+			}
+		}
+		if got := full.String(); got != tc.wantFull {
+			t.Errorf("t=%d full: got %q, want %q", tc.t, got, tc.wantFull)
+		}
+		if year != tc.wantYear {
+			t.Errorf("t=%d year: got %q, want %q", tc.t, year, tc.wantYear)
+		}
+	}
+}
+
 func BenchmarkDateNewFormatterAndZoneName(b *testing.B) {
 	epoch := time.Date(2024, 7, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
 	ny := zone(b, "America/New_York")
