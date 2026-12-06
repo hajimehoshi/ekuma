@@ -20,16 +20,16 @@
     <g transform="translate(0 118)">
       <text x="24" y="0" dy="0.35em">v8go <tspan fill="#475569" font-size="13">(JIT)</tspan></text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="2.11" height="12" />
+        <rect x="184" y="-6" width="2.04" height="12" />
       </g>
-      <text x="598" y="0" dy="0.35em" font-size="13">0.0674×</text>
+      <text x="598" y="0" dy="0.35em" font-size="13">0.0651×</text>
     </g>
     <g transform="translate(0 141)">
       <text x="24" y="0" dy="0.35em">go-quickjs <tspan fill="#475569" font-size="13">(JIT)</tspan></text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="11.50" height="12" />
+        <rect x="184" y="-6" width="11.76" height="12" />
       </g>
-      <text x="598" y="0" dy="0.35em" font-size="13">0.367×</text>
+      <text x="598" y="0" dy="0.35em" font-size="13">0.375×</text>
     </g>
     <g transform="translate(0 164)" font-weight="700">
       <text x="24" y="0" dy="0.35em">Ekuma</text>
@@ -41,72 +41,72 @@
     <g transform="translate(0 187)">
       <text x="24" y="0" dy="0.35em">go-quickjs <tspan fill="#475569" font-size="13">(interpreter)</tspan></text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="33.06" height="12" />
+        <rect x="184" y="-6" width="34.32" height="12" />
       </g>
-      <text x="598" y="0" dy="0.35em" font-size="13">1.05×</text>
+      <text x="598" y="0" dy="0.35em" font-size="13">1.09×</text>
     </g>
     <g transform="translate(0 210)">
       <text x="24" y="0" dy="0.35em">v8go <tspan fill="#475569" font-size="13">(interpreter)</tspan></text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="40.45" height="12" />
+        <rect x="184" y="-6" width="40.43" height="12" />
       </g>
       <text x="598" y="0" dy="0.35em" font-size="13">1.29×</text>
     </g>
     <g transform="translate(0 233)">
       <text x="24" y="0" dy="0.35em">BeastJS</text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="40.87" height="12" />
+        <rect x="184" y="-6" width="42.41" height="12" />
       </g>
-      <text x="598" y="0" dy="0.35em" font-size="13">1.30×</text>
+      <text x="598" y="0" dy="0.35em" font-size="13">1.35×</text>
     </g>
     <g transform="translate(0 256)">
       <text x="24" y="0" dy="0.35em">moejs</text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="45.29" height="12" />
+        <rect x="184" y="-6" width="49.37" height="12" />
       </g>
-      <text x="598" y="0" dy="0.35em" font-size="13">1.44×</text>
+      <text x="598" y="0" dy="0.35em" font-size="13">1.57×</text>
     </g>
     <g transform="translate(0 279)">
       <text x="24" y="0" dy="0.35em">QuickJS (C)</text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="75.28" height="12" />
+        <rect x="184" y="-6" width="75.14" height="12" />
       </g>
       <text x="598" y="0" dy="0.35em" font-size="13">2.40×</text>
     </g>
     <g transform="translate(0 302)">
       <text x="24" y="0" dy="0.35em">Paserati</text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="218.76" height="12" />
+        <rect x="184" y="-6" width="228.17" height="12" />
       </g>
-      <text x="598" y="0" dy="0.35em" font-size="13">6.98×</text>
+      <text x="598" y="0" dy="0.35em" font-size="13">7.28×</text>
     </g>
     <g transform="translate(0 325)">
       <text x="24" y="0" dy="0.35em">modernc.org/quickjs</text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="240.59" height="12" />
+        <rect x="184" y="-6" width="241.14" height="12" />
       </g>
-      <text x="598" y="0" dy="0.35em" font-size="13">7.67×</text>
+      <text x="598" y="0" dy="0.35em" font-size="13">7.69×</text>
     </g>
     <g transform="translate(0 348)">
       <text x="24" y="0" dy="0.35em">QJS</text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="338.09" height="12" />
+        <rect x="184" y="-6" width="333.95" height="12" />
       </g>
-      <text x="598" y="0" dy="0.35em" font-size="13">10.8× (6/10)</text>
+      <text x="598" y="0" dy="0.35em" font-size="13">10.6× (6/10)</text>
     </g>
     <g transform="translate(0 371)">
-      <text x="24" y="0" dy="0.35em">Sobek</text>
-      <g fill="#72869f">
-        <rect x="184" y="-6" width="358.20" height="12" />
-      </g>
-      <text x="598" y="0" dy="0.35em" font-size="13">11.4×</text>
-    </g>
-    <g transform="translate(0 394)">
       <text x="24" y="0" dy="0.35em">goja</text>
       <g fill="#72869f">
-        <rect x="184" y="-6" width="365.33" height="12" />
+        <rect x="184" y="-6" width="368.36" height="12" />
       </g>
-      <text x="598" y="0" dy="0.35em" font-size="13">11.6×</text>
+      <text x="598" y="0" dy="0.35em" font-size="13">11.7×</text>
+    </g>
+    <g transform="translate(0 394)">
+      <text x="24" y="0" dy="0.35em">Sobek</text>
+      <g fill="#72869f">
+        <rect x="184" y="-6" width="386.37" height="12" />
+      </g>
+      <text x="598" y="0" dy="0.35em" font-size="13">12.3×</text>
     </g>
     <g transform="translate(0 417)">
       <text x="24" y="0" dy="0.35em">otto</text>
@@ -114,7 +114,7 @@
         <rect x="184" y="-6" width="392.00" height="12" />
         <path d="M0 -9 L9 0 L0 9 Z" transform="translate(576 0)" />
       </g>
-      <text x="598" y="0" dy="0.35em" font-size="13">54.9× (9/10)</text>
+      <text x="598" y="0" dy="0.35em" font-size="13">55.5× (9/10)</text>
     </g>
     <text x="24" y="429" dy="23" fill="#475569" font-size="13">An arrow marks a time beyond the axis limit.</text>
   </g>
