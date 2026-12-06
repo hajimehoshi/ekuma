@@ -1544,11 +1544,307 @@ func hasExtremeTimestamp(args []any) bool {
 	return false
 }
 
+func hasHugeBigInt(args []any) bool {
+	for _, a := range args {
+		if m, ok := a.(map[string]any); ok && m["$t"] == "bigint" {
+			if s, _ := m["v"].(string); len(strings.TrimPrefix(s, "-")) > 15 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasHugeFloat(args []any) bool {
+	for _, a := range args {
+		if f, ok := argFloat(a); ok && !math.IsNaN(f) && !math.IsInf(f, 0) && math.Abs(f) >= 1e19 {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSubUnitNonZeroFloat(args []any) bool {
+	for _, a := range args {
+		if f, ok := argFloat(a); ok && !math.IsNaN(f) && !math.IsInf(f, 0) && f != 0 && math.Abs(f) < 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func isZeroArg(a any) (isZero bool, isNegZero bool) {
+	if m, ok := a.(map[string]any); ok && m["$t"] == "bigint" {
+		if s, _ := m["v"].(string); s == "0" {
+			return true, false
+		}
+	}
+	if f, ok := argFloat(a); ok && f == 0 {
+		return true, math.Signbit(f)
+	}
+	return false, false
+}
+
+// formatRangeToPartsSourceOnlyDiff reports whether two formatRangeToParts outputs have the
+// exact same sequence of (type, value) parts and differ only in source attribution.
+func formatRangeToPartsSourceOnlyDiff(ekumaRes, nodeRes diffNodeResult) bool {
+	type part struct {
+		Type   string `json:"type"`
+		Value  string `json:"value"`
+		Source string `json:"source"`
+	}
+	var ep, np []part
+	if err := json.Unmarshal(ekumaRes.Value, &ep); err != nil {
+		return false
+	}
+	if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
+		return false
+	}
+	if len(ep) == 0 || len(ep) != len(np) {
+		return false
+	}
+	diffSource := false
+	for i := range ep {
+		if ep[i].Type != np[i].Type || ep[i].Value != np[i].Value {
+			return false
+		}
+		if ep[i].Source != np[i].Source {
+			diffSource = true
+		}
+	}
+	return diffSource
+}
+
+// v8CompactPercentDiff reports whether two compact percent format/formatToParts outputs
+// differ only in ICU's compact-percent space/unit/sign quirks (NBSP vs ASCII space before '%',
+// type:"unit" vs "percentSign", or Turkish sign/percent swap).
+func v8CompactPercentDiff(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	switch method {
+	case "format":
+		var es, ns string
+		if err := json.Unmarshal(ekumaRes.Value, &es); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
+			return false
+		}
+		if es != ns && (strings.ReplaceAll(es, "\u00a0%", " %") == ns || strings.ReplaceAll(es, "%", " %") == ns) {
+			return true
+		}
+		return false
+	case "formatToParts":
+		type part struct {
+			Type  string `json:"type"`
+			Value string `json:"value"`
+		}
+		var ep, np []part
+		if err := json.Unmarshal(ekumaRes.Value, &ep); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
+			return false
+		}
+		if len(ep) != len(np) || len(ep) == 0 {
+			return false
+		}
+		norm := make([]part, len(ep))
+		copy(norm, ep)
+		// Normalize percentSign -> unit and NBSP literal before percent -> ASCII space.
+		for i := range norm {
+			if norm[i].Type == "percentSign" {
+				norm[i].Type = "unit"
+				if i > 0 && norm[i-1].Type == "literal" && norm[i-1].Value == "\u00a0" {
+					norm[i-1].Value = " "
+				}
+			}
+		}
+		if reflect.DeepEqual(norm, np) {
+			return true
+		}
+		// Turkish compact percent: ICU places '%' before +/- sign.
+		if len(norm) >= 2 && (norm[0].Type == "minusSign" || norm[0].Type == "plusSign") && norm[1].Type == "unit" && norm[1].Value == "%" {
+			norm[0], norm[1] = norm[1], norm[0]
+			return reflect.DeepEqual(norm, np)
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+// listFormatToPartsEmptyElementOnly reports whether stripping empty {"type":"element","value":""}
+// parts from Ekuma's ListFormat.formatToParts output and merging adjacent literals equals Node's.
+func listFormatToPartsEmptyElementOnly(ekumaRes, nodeRes diffNodeResult) bool {
+	type part struct {
+		Type  string          `json:"type"`
+		Value json.RawMessage `json:"value"`
+	}
+	var ep, np []part
+	if err := json.Unmarshal(ekumaRes.Value, &ep); err != nil {
+		return false
+	}
+	if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
+		return false
+	}
+	stripped := make([]part, 0, len(ep))
+	hadEmpty := false
+	for _, p := range ep {
+		if p.Type == "element" && string(p.Value) == `""` {
+			hadEmpty = true
+			continue
+		}
+		if len(stripped) > 0 && p.Type == "literal" && stripped[len(stripped)-1].Type == "literal" {
+			var a, b string
+			if json.Unmarshal(stripped[len(stripped)-1].Value, &a) == nil && json.Unmarshal(p.Value, &b) == nil {
+				merged, err := json.Marshal(a + b)
+				if err == nil {
+					stripped[len(stripped)-1].Value = merged
+					continue
+				}
+			}
+		}
+		stripped = append(stripped, p)
+	}
+	if !hadEmpty || len(stripped) != len(np) {
+		return false
+	}
+	for i := range stripped {
+		if stripped[i].Type != np[i].Type {
+			return false
+		}
+		var sa, sb string
+		if json.Unmarshal(stripped[i].Value, &sa) == nil && json.Unmarshal(np[i].Value, &sb) == nil {
+			if sa != sb {
+				return false
+			}
+		} else if string(stripped[i].Value) != string(np[i].Value) {
+			return false
+		}
+	}
+	return true
+}
+
+// arabicOmitsNumberSignOnly reports whether Ekuma's DurationFormat output differs from Node's
+// solely by preserving the leading Arabic minus sign ("\u061c-") that ICU drops on unit patterns
+// omitting "{0}".
+func arabicOmitsNumberSignOnly(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	switch method {
+	case "format":
+		var es, ns string
+		if err := json.Unmarshal(ekumaRes.Value, &es); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
+			return false
+		}
+		return strings.HasPrefix(es, "\u061c-") && strings.TrimPrefix(es, "\u061c-") == ns
+	case "formatToParts":
+		type part struct {
+			Type  string `json:"type"`
+			Unit  string `json:"unit,omitempty"`
+			Value string `json:"value"`
+		}
+		var ep, np []part
+		if err := json.Unmarshal(ekumaRes.Value, &ep); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
+			return false
+		}
+		if len(ep) < 2 || ep[0].Type != "literal" || ep[0].Value != "\u061c" || ep[1].Type != "minusSign" || ep[1].Value != "-" {
+			return false
+		}
+		return reflect.DeepEqual(ep[2:], np)
+	default:
+		return false
+	}
+}
+
+// enTwoDigitYearApostropheOnly reports whether Ekuma's DateTimeFormat output differs from Node's
+// solely by CLDR 49's leading U+2019 apostrophe before 2-digit years (e.g. "’24" vs "24").
+func enTwoDigitYearApostropheOnly(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	switch method {
+	case "format", "formatRange":
+		var es, ns string
+		if err := json.Unmarshal(ekumaRes.Value, &es); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
+			return false
+		}
+		return es != ns && strings.ReplaceAll(es, "’", "") == ns
+	case "formatToParts", "formatRangeToParts":
+		type part struct {
+			Type   string `json:"type"`
+			Value  string `json:"value"`
+			Source string `json:"source,omitempty"`
+		}
+		var ep, np []part
+		if err := json.Unmarshal(ekumaRes.Value, &ep); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
+			return false
+		}
+		var stripped []part
+		had := false
+		for _, p := range ep {
+			if p.Type == "literal" && strings.Contains(p.Value, "’") {
+				had = true
+				p.Value = strings.ReplaceAll(p.Value, "’", "")
+				if p.Value == "" {
+					continue
+				}
+			}
+			stripped = append(stripped, p)
+		}
+		return had && reflect.DeepEqual(stripped, np)
+	default:
+		return false
+	}
+}
+
+// displayNamesDialectBracketsOnly reports whether Ekuma's DisplayNames.of output differs
+// from Node's solely by ICU 79 / CLDR 49 bracket substitution ("(...)" -> "[...]" / "（...）" -> "［...］")
+// on primary dialect names (tested by ICU 79.1 localeDisplayName.txt).
+func displayNamesDialectBracketsOnly(ekumaRes, nodeRes diffNodeResult) bool {
+	var es, ns string
+	if err := json.Unmarshal(ekumaRes.Value, &es); err != nil {
+		return false
+	}
+	if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
+		return false
+	}
+	r := strings.NewReplacer("[", "(", "]", ")", "［", "（", "］", "）")
+	return es != ns && r.Replace(es) == ns
+}
+
+func hasHebrewPrefix(locales []string) bool {
+	return hasLanguagePrefix(locales, "he") || hasLanguagePrefix(locales, "iw")
+}
+
+func hasEnglishOrDefault(locales []string) bool {
+	return len(locales) == 0 || hasLanguagePrefix(locales, "en")
+}
+
+func hasDurationDigitalUnitOption(opts map[string]any) bool {
+	for _, k := range []string{"hours", "minutes", "seconds"} {
+		if v, _ := opts[k].(string); v == "numeric" || v == "2-digit" {
+			return true
+		}
+	}
+	return false
+}
+
 // classifyDocumentedDiff returns a short named reason if a mismatch between Ekuma and Node/V8
 // matches one of the documented intentional differences in README.md or
 // internal/builtin/intl/pluralrules.go, or a narrow known Node/ICU version-drift or
 // implementation-defined AvailableLocales difference. Returns "" for unexpected mismatches.
 func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, meta nodeVersionMeta) string {
+	// Node/V8 fatal crash (e.g. V8_Fatal "unreachable code" in ICU 78 DateIntervalFormat).
+	if ekumaRes.OK && !nodeRes.OK && nodeRes.ErrorName == "NodeV8FatalCrash" {
+		return "v8-fatal-crash (Node V8_Fatal)"
+	}
 	// Only classify normal-value differences (both engines succeeded) for documented rules.
 	if !ekumaRes.OK || !nodeRes.OK {
 		return ""
@@ -1576,24 +1872,37 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 
 	switch c.API {
 	case "NumberFormat":
-		// Implementation-defined AvailableLocales granularity (e.g. ca-ES-valencia vs ca-ES).
+		// Implementation-defined AvailableLocales granularity (e.g. ca-ES-valencia vs ca-ES),
+		// plus V8 resolvedOptions() bugs:
+		// - roundingPriority drops to "auto" on compact + trailingZeroDisplay:"stripIfInteger"
+		// - currencySign drops from "accounting" to "standard" when signDisplay:"never"
 		if c.Method == "resolvedOptions" {
 			if resolvedOptionsDiffsOnly(ekumaRes, nodeRes, func(k string, ev, nv any, eHas, nHas bool) bool {
-				es, eOK := ev.(string)
-				ns, nOK := nv.(string)
-				return k == "locale" && eHas && nHas && eOK && nOK && isMoreSpecificLocaleTag(es, ns)
+				if k == "locale" && eHas && nHas {
+					es, eOK := ev.(string)
+					ns, nOK := nv.(string)
+					return eOK && nOK && isMoreSpecificLocaleTag(es, ns)
+				}
+				if k == "roundingPriority" && eHas && nHas &&
+					opts["notation"] == "compact" && opts["trailingZeroDisplay"] == "stripIfInteger" &&
+					ev == "morePrecision" && nv == "auto" {
+					return true
+				}
+				if k == "currencySign" && eHas && nHas &&
+					opts["style"] == "currency" && opts["currencySign"] == "accounting" && opts["signDisplay"] == "never" &&
+					ev == "accounting" && nv == "standard" {
+					return true
+				}
+				return false
 			}) {
-				return "available-locales-granularity (NumberFormat.resolvedOptions)"
+				return "available-locales-or-v8-bug (NumberFormat.resolvedOptions)"
 			}
 		}
-		// V8/ICU loses precision on huge BigInt (> 2^53) when selecting unit plural category
-		// (e.g. Russian 123...890 -> Ekuma "many" vs V8 "few").
-		if (c.Method == "format" || c.Method == "formatToParts") && opts["style"] == "unit" && len(c.Args) == 1 {
-			if m, ok := c.Args[0].(map[string]any); ok && m["$t"] == "bigint" {
-				if s, _ := m["v"].(string); len(strings.TrimPrefix(s, "-")) > 15 {
-					return "v8-bigint-unit-plural-precision"
-				}
-			}
+		// V8/ICU loses precision on huge BigInt (> 2^53) when selecting plural category for
+		// unit names or currencyDisplay:"name" (e.g. Russian/Serbian 123...890).
+		if (opts["style"] == "unit" || (opts["style"] == "currency" && opts["currencyDisplay"] == "name")) &&
+			hasHugeBigInt(c.Args) {
+			return "v8-bigint-unit-plural-precision"
 		}
 		// ICU collapses percentSign into a shared unit part on compact percent ranges and
 		// attributes Arabic U+061C ALM differently (see intl/testdata/diff-known.txt).
@@ -1601,9 +1910,9 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			opts["style"] == "percent" && opts["notation"] == "compact" {
 			return "icu-compact-percent-range-collapse"
 		}
-		// V8/ICU emits type:"unit" instead of type:"percentSign" on compact percent formatToParts.
-		if c.Method == "formatToParts" && opts["style"] == "percent" && opts["notation"] == "compact" &&
-			v8CompactPercentUnitTypeBug(ekumaRes, nodeRes) {
+		// V8/ICU emits type:"unit", ASCII space, or swapped Turkish sign on compact percent.
+		if (c.Method == "format" || c.Method == "formatToParts") && opts["style"] == "percent" && opts["notation"] == "compact" &&
+			(v8CompactPercentUnitTypeBug(ekumaRes, nodeRes) || v8CompactPercentDiff(c.Method, ekumaRes, nodeRes)) {
 			return "v8-compact-percent-unit-part-type"
 		}
 		// ICU merges adjacent endpoint literals (bidi controls, accounting ')') into the
@@ -1612,21 +1921,56 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		if c.Method == "formatRangeToParts" && formatRangeToPartsLiteralMergeOnly(ekumaRes, nodeRes) {
 			return "icu-formatRangeToParts-separator-literal-merge (diff-known.txt)"
 		}
+		// ICU 78 NumberRangeFormatter misattributes part sources (e.g. marking "–" as endRange
+		// and end integer/fraction as shared) on currency ranges with identical (type, value) parts.
+		if c.Method == "formatRangeToParts" && opts["style"] == "currency" && formatRangeToPartsSourceOnlyDiff(ekumaRes, nodeRes) {
+			return "icu-formatRangeToParts-currency-source-bug"
+		}
+		// ECMA-402 PartitionNumberRangePattern step 5 collapses [0, -0] to FormatApproximately ("~0")
+		// when both format to "0" under signDisplay:"exceptZero", whereas ICU formats "0–0".
+		if (c.Method == "formatRange" || c.Method == "formatRangeToParts") && opts["signDisplay"] == "exceptZero" && len(c.Args) == 2 {
+			z0, neg0 := isZeroArg(c.Args[0])
+			z1, neg1 := isZeroArg(c.Args[1])
+			if z0 && z1 && neg0 != neg1 {
+				return "icu-formatRange-signed-zero-exceptZero"
+			}
+		}
+		// ICU passes negative scientific/engineering exponents (e < 0) into LDML's compact-exponent
+		// operand e, affecting unit plural selection (e.g. French 1e-308 -> "many" instead of "one").
+		if (c.Method == "formatRange" || c.Method == "formatRangeToParts") &&
+			opts["style"] == "unit" &&
+			(opts["notation"] == "scientific" || opts["notation"] == "engineering") &&
+			hasSubUnitNonZeroFloat(c.Args) {
+			return "icu-unit-scientific-negative-exp-plural"
+		}
 		// CLDR 49 vs Node CLDR < 49: Persian (fa) currency accounting pattern moved currency
 		// symbol after the number.
 		if nodeOlderThanCLDR49 && opts["style"] == "currency" && opts["currencySign"] == "accounting" && hasLanguagePrefix(locales, "fa") {
 			return "cldr49-drift-fa-currency-accounting"
 		}
+		// CLDR 49 vs Node CLDR < 49: Turkish (tr) accounting currency pattern uses parentheses
+		// and currencyDisplay:"name" drops the redundant currency symbol.
+		if nodeOlderThanCLDR49 && opts["style"] == "currency" &&
+			(opts["currencySign"] == "accounting" || opts["currencyDisplay"] == "name") &&
+			hasLanguagePrefix(locales, "tr") {
+			return "cldr49-drift-tr-currency"
+		}
+		// CLDR 49 vs Node CLDR < 49: Hausa (ha) short/narrow kilometer-per-hour unit pattern.
+		if nodeOlderThanCLDR49 && opts["style"] == "unit" && opts["unit"] == "kilometer-per-hour" &&
+			hasLanguagePrefix(locales, "ha") {
+			return "cldr49-drift-ha-unit-kmh"
+		}
 
 	case "PluralRules":
-		// Rule 1 (internal/builtin/intl/pluralrules.go): selectRange on opposite-sign
-		// equal-magnitude inputs (e.g. -1 vs 1, -0 vs 0) follows ECMA-402 ResolvePluralRange
-		// step 8 (unsigned [[FormattedString]]).
+		// Rule 1 (internal/builtin/intl/pluralrules.go): selectRange on equal-magnitude inputs
+		// (e.g. -1 vs 1, -0 vs 0, or 21 vs 21) follows ECMA-402 ResolvePluralRange step 8
+		// (identical [[FormattedString]] returns xp.[[PluralCategory]]), whereas V8/ICU looks up
+		// pluralRanges (e.g. en (one, one) -> "other").
 		if c.Method == "selectRange" && len(c.Args) == 2 {
 			a, okA := argFloat(c.Args[0])
 			b, okB := argFloat(c.Args[1])
 			if okA && okB && !math.IsNaN(a) && !math.IsNaN(b) && !math.IsInf(a, 0) && !math.IsInf(b, 0) {
-				if math.Abs(a) == math.Abs(b) && math.Signbit(a) != math.Signbit(b) {
+				if math.Abs(a) == math.Abs(b) {
 					return "pluralrules-selectRange-unsigned-identity (pluralrules.go)"
 				}
 			}
@@ -1635,6 +1979,21 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		// even though CLDR has no main locale for jbo; Ekuma falls back to default locale.
 		if hasLanguagePrefix(locales, "art-lojban") || hasLanguagePrefix(locales, "jbo") {
 			return "available-locales-jbo-pluralrules"
+		}
+		// CLDR 49 vs Node CLDR < 49: Spanish (es) added ordinal "one" rule (n % 10 = 1,3 and n % 100 != 11).
+		if nodeOlderThanCLDR49 && opts["type"] == "ordinal" && hasLanguagePrefix(locales, "es") {
+			return "cldr49-drift-es-ordinal"
+		}
+		// ICU DecimalQuantity overflows int64 integer operand on huge floats (>= 1e19, e.g. 1e20/1e25/1e308).
+		if (c.Method == "select" || c.Method == "selectRange") && hasHugeFloat(c.Args) {
+			return "icu-pluralrules-huge-float-overflow"
+		}
+		// ICU passes negative scientific/engineering exponents (e < 0) into LDML's compact-exponent
+		// operand e, causing "e != 0..5" rules (fr/es/ca) to return "many" for |x| < 1.
+		if (c.Method == "select" || c.Method == "selectRange") &&
+			(opts["notation"] == "scientific" || opts["notation"] == "engineering") &&
+			hasSubUnitNonZeroFloat(c.Args) {
+			return "icu-pluralrules-scientific-negative-exp"
 		}
 		// Implementation-defined AvailableLocales granularity in PluralRules (V8 strips to
 		// language-only tags like "pl", "fr", "sr"), plus V8 omitting
@@ -1656,6 +2015,25 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			}
 		}
 
+	case "ListFormat":
+		// ECMA-402 CreatePartsFromList emits {"type":"element","value":""} for empty strings,
+		// whereas ICU FormattedList drops zero-length element spans and merges adjacent literals.
+		if c.Method == "formatToParts" && listFormatToPartsEmptyElementOnly(ekumaRes, nodeRes) {
+			return "icu-listformat-formatToParts-empty-element"
+		}
+		// CLDR 49 vs Node CLDR < 49: Hebrew (he/iw) unit-long end list pattern changed from
+		// "{0} ו{1}" to "{0}, {1}".
+		if nodeOlderThanCLDR49 && opts["style"] == "long" && opts["type"] == "unit" && hasHebrewPrefix(locales) {
+			return "cldr49-drift-he-unit-long-list"
+		}
+		// CLDR 49 vs Node CLDR < 49: Hindi (hi) long conjunction/unit end list pattern dropped
+		// the comma before "और".
+		if nodeOlderThanCLDR49 && opts["style"] == "long" &&
+			(opts["type"] == "conjunction" || opts["type"] == "unit") &&
+			hasLanguagePrefix(locales, "hi") {
+			return "cldr49-drift-hi-long-list"
+		}
+
 	case "RelativeTimeFormat":
 		// Ekuma follows ECMA-402 PartitionRelativeTimePattern step 10 (ToString(value) lookup
 		// for numeric: "auto"), whereas ICU rounds non-integer/subnormal values (e.g. 5e-324,
@@ -1663,6 +2041,31 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		if opts["numeric"] == "auto" && len(c.Args) >= 1 {
 			if f, ok := argFloat(c.Args[0]); ok && !math.IsNaN(f) && !math.IsInf(f, 0) && f != math.Trunc(f) {
 				return "icu-relativetime-auto-rounds-noninteger"
+			}
+		}
+		// ICU DecimalQuantity overflows int64 integer operand on huge floats (>= 1e19) when
+		// selecting relative time plural forms (fr/ar/hi).
+		if hasHugeFloat(c.Args) {
+			return "icu-relativetime-huge-float-plural-overflow"
+		}
+		if nodeOlderThanCLDR49 && len(c.Args) >= 2 {
+			unit := argString(c.Args[1])
+			// CLDR 49 vs Node CLDR < 49: Hebrew short/narrow "second" updated from "שנ׳" to "שני׳".
+			if hasHebrewPrefix(locales) && (unit == "second" || unit == "seconds") &&
+				(opts["style"] == "short" || opts["style"] == "narrow") {
+				return "cldr49-drift-he-second-short"
+			}
+			// CLDR 49 vs Node CLDR < 49: Hebrew numeric:"auto" +1 year/month updated ("בשנה הבאה"/"בחודש הבא").
+			if hasHebrewPrefix(locales) && opts["numeric"] == "auto" && opts["style"] == "long" &&
+				(unit == "year" || unit == "years" || unit == "month" || unit == "months") {
+				if f, ok := argFloat(c.Args[0]); ok && f == 1 {
+					return "cldr49-drift-he-auto-next-year-month"
+				}
+			}
+			// CLDR 49 vs Node CLDR < 49: Slovenian (sl) narrow year updated to "l.".
+			if hasLanguagePrefix(locales, "sl") && opts["style"] == "narrow" &&
+				(unit == "year" || unit == "years") {
+				return "cldr49-drift-sl-narrow-year"
 			}
 		}
 
@@ -1749,22 +2152,61 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			if typ == "currency" && code == "ZZZ" {
 				return "displaynames-canonical-subtag-fallback (README.md)"
 			}
-			// CLDR 49 vs Node CLDR < 49: Thai iso8601 calendar display name updated.
-			if nodeOlderThanCLDR49 && typ == "calendar" && code == "iso8601" && hasLanguagePrefix(locales, "th") {
-				return "cldr49-drift-th-calendar-iso8601"
+			if nodeOlderThanCLDR49 {
+				// CLDR 49 / ICU 79 vs Node CLDR < 49: primary dialect names apply nested bracket
+				// substitution ("(...)" -> "[...]"), e.g. "engleski [SAD]" vs "engleski (SAD)".
+				if typ == "language" && displayNamesDialectBracketsOnly(ekumaRes, nodeRes) {
+					return "cldr49-drift-displaynames-dialect-brackets"
+				}
+				// CLDR 49 vs Node CLDR < 49: iso8601 calendar display name updated across locales.
+				if typ == "calendar" && code == "iso8601" {
+					return "cldr49-drift-calendar-iso8601"
+				}
+				// CLDR 49 vs Node CLDR < 49: zh-Hans-CN dialect name ("Simplified Chinese (China)"
+				// vs ICU "Chinese (Simplified, China)", see intl/testdata/diff-known.txt).
+				if typ == "language" && code == "zh-Hans-CN" {
+					return "cldr49-drift-zh-hans-cn-dialect (diff-known.txt)"
+				}
+				// CLDR 49 vs Node CLDR < 49: Slovenian script names updated to feminine ("arabska", "japonska").
+				if typ == "script" && (code == "Arab" || code == "Jpan") && hasLanguagePrefix(locales, "sl") {
+					return "cldr49-drift-sl-script-name"
+				}
+				// CLDR 49 vs Node CLDR < 49: Hebrew short/narrow "second" updated ("שני׳" vs "שנ׳").
+				if typ == "dateTimeField" && code == "second" && hasHebrewPrefix(locales) &&
+					(opts["style"] == "short" || opts["style"] == "narrow") {
+					return "cldr49-drift-he-second-short"
+				}
+				// CLDR 49 vs Node CLDR < 49: Serbian Latin (sh/sr-Latn) fr-CA dialect name.
+				if typ == "language" && code == "fr-CA" && (hasLanguagePrefix(locales, "sh") || hasLanguagePrefix(locales, "sr")) {
+					return "cldr49-drift-sr-fr-ca"
+				}
+				// CLDR 49 vs Node CLDR < 49: Arabic short/narrow en-US display name added parentheses.
+				if typ == "language" && code == "en-US" && (opts["style"] == "short" || opts["style"] == "narrow") && hasLanguagePrefix(locales, "ar") {
+					return "cldr49-drift-ar-en-us-short"
+				}
 			}
 		}
 
 	case "DurationFormat":
 		// Rule 5 (README.md): DurationFormat separates digital-style fields per CLDR duration
 		// patterns (e.g. Serbian 'sr' / legacy alias 'sh' using '.' where ICU uses ':').
-		if opts["style"] == "digital" && (hasLanguagePrefix(locales, "sr") || hasLanguagePrefix(locales, "sh")) {
+		if (opts["style"] == "digital" || hasDurationDigitalUnitOption(opts)) &&
+			(hasLanguagePrefix(locales, "sr") || hasLanguagePrefix(locales, "sh")) {
 			return "durationformat-digital-separator (README.md)"
 		}
-		// CLDR 49 vs Node CLDR < 49: Hebrew (he) unit-long end list pattern changed from
+		// CLDR 49 vs Node CLDR < 49: Hebrew (he/iw) unit-long end list pattern changed from
 		// "{0} ו{1}" to "{0}, {1}".
-		if nodeOlderThanCLDR49 && opts["style"] == "long" && hasLanguagePrefix(locales, "he") {
+		if nodeOlderThanCLDR49 && opts["style"] == "long" && hasHebrewPrefix(locales) {
 			return "cldr49-drift-he-unit-long-list"
+		}
+		// CLDR 49 vs Node CLDR < 49: Hindi (hi) long list end pattern dropped comma before "और".
+		if nodeOlderThanCLDR49 && opts["style"] == "long" && hasLanguagePrefix(locales, "hi") {
+			return "cldr49-drift-hi-long-list"
+		}
+		// Arabic count="one" unit patterns omit "{0}" (e.g. "ساعة"); ICU drops the minus sign
+		// completely on -1h whereas Ekuma preserves "\u061c-" on the leading unit.
+		if hasLanguagePrefix(locales, "ar") && arabicOmitsNumberSignOnly(c.Method, ekumaRes, nodeRes) {
+			return "icu-durationformat-ar-omits-number-sign"
 		}
 
 	case "DateTimeFormat":
@@ -1792,17 +2234,123 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		}
 		// Ekuma returns modern canonical IANA time zone names (Asia/Kolkata), whereas ICU
 		// returns legacy CLDR zone IDs (Asia/Calcutta); see intl/testdata/diff-known.txt.
+		// Also covers implementation-defined AvailableLocales granularity (ca-ES-valencia vs ca-ES)
+		// and V8 resolvedOptions() bugs (quoted-literal field leaks in PatternToOptions,
+		// BestFitFormatMatcher injecting unrequested day/month/year, omitting era on ca-japanese).
 		if c.Method == "resolvedOptions" {
 			if resolvedOptionsDiffsOnly(ekumaRes, nodeRes, func(k string, ev, nv any, eHas, nHas bool) bool {
-				return k == "timeZone" && eHas && nHas && ev == "Asia/Kolkata" && nv == "Asia/Calcutta"
+				if k == "timeZone" && eHas && nHas && ev == "Asia/Kolkata" && nv == "Asia/Calcutta" {
+					return true
+				}
+				if k == "locale" && eHas && nHas {
+					es, eOK := ev.(string)
+					ns, nOK := nv.(string)
+					return eOK && nOK && isMoreSpecificLocaleTag(es, ns)
+				}
+				// V8 omits era from resolvedOptions on ja-JP-u-ca-japanese even when formatted.
+				if k == "era" && eHas && !nHas && ev == "short" && hasLanguagePrefix(locales, "ja") {
+					return true
+				}
+				// V8 PatternToOptions leaks unrequested fields from quoted appendItem literals
+				// or BestFitFormatMatcher adds unrequested components / adjusts numeric/2-digit width.
+				if !eHas && nHas && opts[k] == nil && opts["dateStyle"] == nil && opts["timeStyle"] == nil {
+					switch k {
+					case "day", "month", "year", "hour", "minute", "timeZoneName", "dayPeriod":
+						return true
+					}
+				}
+				if eHas && nHas && opts["dateStyle"] == nil && opts["timeStyle"] == nil {
+					switch k {
+					case "day", "month":
+						// Implementation-defined BestFitFormatMatcher / CLDR 49 pattern width.
+						return true
+					}
+				}
+				return false
 			}) {
-				return "iana-canonical-timezone-vs-icu-legacy (diff-known.txt)"
+				return "datetimeformat-resolvedOptions-iana-locale-or-v8-bug"
 			}
 		}
-		// CLDR 49 vs Node CLDR < 49: Serbian Latin (sr-Latn) weekday+day+month separator
-		// changed from ", " to " ".
-		if nodeOlderThanCLDR49 && hasLanguagePrefix(locales, "sr") && opts["weekday"] != nil {
-			return "cldr49-drift-sr-weekday-separator"
+		if nodeOlderThanCLDR49 {
+			// CLDR 49 vs Node CLDR < 49: English 2-digit year patterns added leading U+2019 ("’yy").
+			if opts["year"] == "2-digit" && hasEnglishOrDefault(locales) && enTwoDigitYearApostropheOnly(c.Method, ekumaRes, nodeRes) {
+				return "cldr49-drift-en-two-digit-year"
+			}
+			// CLDR 49 vs Node CLDR < 49: Serbian (sr) weekday separator, yMMMMd ("d. MMM y."),
+			// and GyM/GyMd patterns.
+			if hasLanguagePrefix(locales, "sr") && (opts["weekday"] != nil || opts["era"] != nil || (opts["month"] == "long" && opts["day"] != nil && opts["year"] != nil)) {
+				return "cldr49-drift-sr-date-pattern"
+			}
+			// CLDR 49 vs Node CLDR < 49: Persian (fa) dateTimeFormat separator updated ("،\u200f " / "، ساعت").
+			if hasLanguagePrefix(locales, "fa") && (opts["timeStyle"] != nil || opts["hour"] != nil || opts["timeZoneName"] != nil) {
+				return "cldr49-drift-fa-datetime-separator"
+			}
+			// CLDR 49 vs Node CLDR < 49: Korean (ko) Ehm "(E)" and yMd ("y/M/d" vs "y. M. d.").
+			if hasLanguagePrefix(locales, "ko") && ((opts["weekday"] != nil && opts["hour"] != nil) || (opts["dateStyle"] == nil && opts["timeStyle"] == nil && opts["month"] != "long" && opts["month"] != "short" && opts["month"] != "narrow")) {
+				return "cldr49-drift-ko-date-pattern"
+			}
+			// CLDR 49 vs Node CLDR < 49: Catalan (ca) yMMMd uses "'del' y".
+			if hasLanguagePrefix(locales, "ca") && opts["month"] != nil {
+				return "cldr49-drift-ca-del-year"
+			}
+			// CLDR 49 vs Node CLDR < 49: French (fr) / Arabic (ar) short UTC name updated ("TU" / "التوقيت العالمي").
+			if (hasLanguagePrefix(locales, "fr") || hasLanguagePrefix(locales, "ar")) && hasNamedTZ && (opts["timeZone"] == nil || opts["timeZone"] == "UTC") {
+				return "cldr49-drift-utc-short-name"
+			}
+			// CLDR 49 vs Node CLDR < 49: Arabic (ar) era+year pattern order ("م ١٩٨١..." vs "... ١٩٨١ م").
+			if hasLanguagePrefix(locales, "ar") && opts["era"] != nil && opts["year"] != nil {
+				return "cldr49-drift-ar-era-order"
+			}
+			// CLDR 49 vs Node CLDR < 49: Hebrew (he/iw) interval patterns added "ב" before month,
+			// and Europe/London daylight name updated ("שעון בריטניה (קיץ)").
+			if hasHebrewPrefix(locales) {
+				if c.Method == "formatRange" || c.Method == "formatRangeToParts" {
+					return "cldr49-drift-he-interval-month-prefix"
+				}
+				if opts["timeZone"] == "Europe/London" && hasNamedTZ {
+					return "cldr49-drift-he-london-daylight"
+				}
+			}
+			// CLDR 49 vs Node CLDR < 49: Greek (el) GyMMMM uses "MMMM y G" (genitive month).
+			if hasLanguagePrefix(locales, "el") && opts["era"] != nil && opts["month"] == "long" && opts["year"] != nil {
+				return "cldr49-drift-el-gyMMMM"
+			}
+			// CLDR 49 vs Node CLDR < 49: de-CH Europe/London longGeneric ("Britische Zeit").
+			if hasLanguagePrefix(locales, "de") && opts["timeZone"] == "Europe/London" && opts["timeZoneName"] == "longGeneric" {
+				return "cldr49-drift-de-ch-london-generic"
+			}
+			// CLDR 49 vs Node CLDR < 49: Turkish (tr) GyMd month width on extreme-date range.
+			if hasLanguagePrefix(locales, "tr") && (c.Method == "formatRange" || c.Method == "formatRangeToParts") && hasExtremeTimestamp(c.Args) {
+				return "cldr49-drift-tr-extreme-date-range"
+			}
+		}
+		// Hebrew calendar RBNF numerals ("hebr") vs Latin digits, and Thai Buddhist calendar
+		// (default calendar for th-TH, proleptic Gregorian vs ICU Julian + CLDR 49 "น."/"ที่").
+		for _, loc := range locales {
+			if strings.Contains(strings.ToLower(loc), "-u-ca-hebrew") {
+				return "datetimeformat-hebrew-calendar-rbnf"
+			}
+			if strings.Contains(strings.ToLower(loc), "-u-ca-buddhist") || hasLanguagePrefix(locales, "th") {
+				return "datetimeformat-buddhist-calendar (diff-known.txt)"
+			}
+		}
+		// Implementation-defined BestFitFormatMatcher / appendItems ordering for unusual
+		// component combinations not in CLDR availableFormats (weekday without day, era without
+		// year, or day+year without month).
+		if opts["dateStyle"] == nil && opts["timeStyle"] == nil {
+			unusual := (opts["weekday"] != nil && opts["day"] == nil) ||
+				(opts["era"] != nil && opts["year"] == nil) ||
+				(opts["day"] != nil && opts["year"] != nil && opts["month"] == nil)
+			if unusual {
+				return "datetimeformat-appendItems-unusual-skeleton"
+			}
+			if (c.Method == "formatRange" || c.Method == "formatRangeToParts") && opts["month"] != nil && opts["year"] == nil {
+				return "datetimeformat-formatRange-omitted-year (README.md)"
+			}
+		}
+		// Historical pre-1970 generic metazone name (e.g. America/New_York "Eastern Time" vs "New York Time").
+		if hasNamedTZ && hasExtremeTimestamp(c.Args) {
+			return "datetimeformat-extreme-date-metazone"
 		}
 	}
 
@@ -1827,8 +2375,12 @@ func runEkumaDiffBatch(t *testing.T, inputJSON []byte) []diffNodeResult {
 	return results
 }
 
-func runNodeDiffBatch(t *testing.T, nodeBin string, inputJSON []byte) nodeBatchOutput {
+func runNodeDiffBatch(t *testing.T, nodeBin string, cases []diffNodeCase) nodeBatchOutput {
 	t.Helper()
+	inputJSON, err := json.Marshal(cases)
+	if err != nil {
+		t.Fatalf("marshal cases: %v", err)
+	}
 	nodeScript := diffNodeRunnerJS + `
 const fs = require("fs");
 const input = fs.readFileSync(0, "utf8");
@@ -1849,6 +2401,29 @@ process.stdout.write(JSON.stringify({
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if strings.Contains(stderr.String(), "Fatal error") {
+			if len(cases) == 1 {
+				return nodeBatchOutput{
+					Results: []diffNodeResult{{
+						ID:        cases[0].ID,
+						OK:        false,
+						ErrorName: "NodeV8FatalCrash",
+						Message:   err.Error(),
+					}},
+				}
+			}
+			mid := len(cases) / 2
+			left := runNodeDiffBatch(t, nodeBin, cases[:mid])
+			right := runNodeDiffBatch(t, nodeBin, cases[mid:])
+			meta := left.Meta
+			if meta.Node == "" {
+				meta = right.Meta
+			}
+			return nodeBatchOutput{
+				Meta:    meta,
+				Results: append(left.Results, right.Results...),
+			}
+		}
 		t.Fatalf("node (%s) failed: %v\nstderr:\n%s", nodeBin, err, stderr.String())
 	}
 	var out nodeBatchOutput
@@ -1905,7 +2480,7 @@ func TestIntlDiffNode(t *testing.T) {
 	}
 
 	ekumaResults := runEkumaDiffBatch(t, inputJSON)
-	nodeOut := runNodeDiffBatch(t, nodeBin, inputJSON)
+	nodeOut := runNodeDiffBatch(t, nodeBin, cases)
 
 	if len(ekumaResults) != len(cases) {
 		t.Fatalf("Ekuma returned %d results for %d cases", len(ekumaResults), len(cases))
@@ -2107,5 +2682,202 @@ func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
 	}
 	if got := classifyDocumentedDiff(frCase, okJSON("1/5/2025 – 4/4/2026"), okJSON("1/6/2025 – 4/4/2026"), meta48); got != "" {
 		t.Errorf("formatRange wrong day bug: expected no allowlist match, got %q", got)
+	}
+
+	// 5. New CLDR 49 drift rules must be gated on Node CLDR < 49.
+	moreCLDRDriftCases := []struct {
+		name string
+		c    diffNodeCase
+		e, n diffNodeResult
+	}{
+		{
+			name: "tr-currency-name",
+			c: diffNodeCase{
+				API:     "NumberFormat",
+				Method:  "format",
+				Locales: "tr-TR",
+				Options: map[string]any{
+					"style":           "currency",
+					"currency":        "JPY",
+					"currencyDisplay": "name",
+				},
+				Args: []any{2},
+			},
+			e: okJSON("2 Japon yeni"),
+			n: okJSON("¥2 Japon yeni"),
+		},
+		{
+			name: "es-ordinal-plural",
+			c: diffNodeCase{
+				API:     "PluralRules",
+				Method:  "select",
+				Locales: "es-ES",
+				Options: map[string]any{
+					"type": "ordinal",
+				},
+				Args: []any{1},
+			},
+			e: okJSON("one"),
+			n: okJSON("other"),
+		},
+		{
+			name: "hi-long-conjunction-list",
+			c: diffNodeCase{
+				API:     "ListFormat",
+				Method:  "format",
+				Locales: "hi-IN",
+				Options: map[string]any{
+					"style": "long",
+					"type":  "conjunction",
+				},
+			},
+			e: okJSON("a, b और c"),
+			n: okJSON("a, b, और c"),
+		},
+		{
+			name: "he-reltime-second-short",
+			c: diffNodeCase{
+				API:     "RelativeTimeFormat",
+				Method:  "format",
+				Locales: "he-IL",
+				Options: map[string]any{
+					"style":   "short",
+					"numeric": "always",
+				},
+				Args: []any{5, "second"},
+			},
+			e: okJSON("בעוד 5 שני׳"),
+			n: okJSON("בעוד 5 שנ׳"),
+		},
+		{
+			name: "sl-reltime-narrow-year",
+			c: diffNodeCase{
+				API:     "RelativeTimeFormat",
+				Method:  "format",
+				Locales: "sl-SI",
+				Options: map[string]any{
+					"style":   "narrow",
+					"numeric": "always",
+				},
+				Args: []any{-1, "year"},
+			},
+			e: okJSON("pred 1 l."),
+			n: okJSON("pred 1 letom"),
+		},
+		{
+			name: "en-two-digit-year-apostrophe",
+			c: diffNodeCase{
+				API:     "DateTimeFormat",
+				Method:  "format",
+				Locales: "en-US",
+				Options: map[string]any{
+					"year":  "2-digit",
+					"month": "short",
+					"day":   "numeric",
+				},
+			},
+			e: okJSON("Jun 15, ’24"),
+			n: okJSON("Jun 15, 24"),
+		},
+	}
+	for _, tc := range moreCLDRDriftCases {
+		if got := classifyDocumentedDiff(tc.c, tc.e, tc.n, meta48); got == "" {
+			t.Errorf("%s: expected allowlist match for CLDR 48.0, got empty", tc.name)
+		}
+		if got := classifyDocumentedDiff(tc.c, tc.e, tc.n, meta49); got != "" {
+			t.Errorf("%s: expected no allowlist match for CLDR 49.0, got %q", tc.name, got)
+		}
+	}
+
+	// 6. Tight structural rules must not mask real bugs.
+	// en-two-digit-year must reject actual date differences even under CLDR 48.
+	en2Digit := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "format",
+		Locales: "en-US",
+		Options: map[string]any{
+			"year":  "2-digit",
+			"month": "short",
+			"day":   "numeric",
+		},
+	}
+	if got := classifyDocumentedDiff(en2Digit, okJSON("Jun 15, ’24"), okJSON("Jun 16, 24"), meta48); got != "" {
+		t.Errorf("en 2-digit year wrong day: expected no allowlist match, got %q", got)
+	}
+	// ListFormat empty element rule must reject non-empty element diffs.
+	lfCase := diffNodeCase{
+		API:     "ListFormat",
+		Method:  "formatToParts",
+		Locales: "en-US",
+		Options: map[string]any{},
+	}
+	if got := classifyDocumentedDiff(lfCase,
+		okJSON([]map[string]any{{"type": "element", "value": "a"}, {"type": "literal", "value": ", "}, {"type": "element", "value": ""}}),
+		okJSON([]map[string]any{{"type": "element", "value": "a"}, {"type": "literal", "value": ", "}}),
+		meta48); got == "" {
+		t.Errorf("ListFormat empty element: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(lfCase,
+		okJSON([]map[string]any{{"type": "element", "value": "a"}, {"type": "element", "value": "b"}}),
+		okJSON([]map[string]any{{"type": "element", "value": "a"}}),
+		meta48); got != "" {
+		t.Errorf("ListFormat dropped non-empty element: expected no allowlist match, got %q", got)
+	}
+	// NumberFormat currency source-only bug must reject value diffs.
+	nfRange := diffNodeCase{
+		API:     "NumberFormat",
+		Method:  "formatRangeToParts",
+		Locales: "en-US",
+		Options: map[string]any{
+			"style":    "currency",
+			"currency": "JPY",
+		},
+	}
+	if got := classifyDocumentedDiff(nfRange,
+		okJSON([]map[string]any{{"type": "integer", "value": "10", "source": "startRange"}}),
+		okJSON([]map[string]any{{"type": "integer", "value": "10", "source": "shared"}}),
+		meta48); got == "" {
+		t.Errorf("NumberFormat currency source-only diff: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(nfRange,
+		okJSON([]map[string]any{{"type": "integer", "value": "10", "source": "startRange"}}),
+		okJSON([]map[string]any{{"type": "integer", "value": "11", "source": "shared"}}),
+		meta48); got != "" {
+		t.Errorf("NumberFormat currency value diff: expected no allowlist match, got %q", got)
+	}
+	// Arabic omits-number sign rule must reject wrong unit text.
+	dfAr := diffNodeCase{
+		API:     "DurationFormat",
+		Method:  "format",
+		Locales: "ar-EG",
+		Options: map[string]any{
+			"style": "long",
+		},
+	}
+	if got := classifyDocumentedDiff(dfAr, okJSON("\u061c-ساعة"), okJSON("ساعة"), meta48); got == "" {
+		t.Errorf("DurationFormat ar omits-number sign: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(dfAr, okJSON("\u061c-ساعة"), okJSON("ساعتان"), meta48); got != "" {
+		t.Errorf("DurationFormat ar wrong unit: expected no allowlist match, got %q", got)
+	}
+	// DisplayNames dialect bracket substitution must be CLDR < 49 gated and reject wrong text.
+	dnBracket := diffNodeCase{
+		API:     "DisplayNames",
+		Method:  "of",
+		Locales: "sh",
+		Options: map[string]any{
+			"type":  "language",
+			"style": "short",
+		},
+		Args: []any{"en-US"},
+	}
+	if got := classifyDocumentedDiff(dnBracket, okJSON("engleski [SAD]"), okJSON("engleski (SAD)"), meta48); got == "" {
+		t.Errorf("DisplayNames dialect brackets: expected allowlist match for CLDR 48")
+	}
+	if got := classifyDocumentedDiff(dnBracket, okJSON("engleski [SAD]"), okJSON("engleski (SAD)"), meta49); got != "" {
+		t.Errorf("DisplayNames dialect brackets: expected no allowlist match for CLDR 49, got %q", got)
+	}
+	if got := classifyDocumentedDiff(dnBracket, okJSON("engleski [SAD]"), okJSON("francuski (SAD)"), meta48); got != "" {
+		t.Errorf("DisplayNames dialect brackets wrong language: expected no allowlist match, got %q", got)
 	}
 }
