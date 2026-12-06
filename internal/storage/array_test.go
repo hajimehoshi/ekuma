@@ -473,3 +473,15 @@ func TestAppendPackedJSONNumbersOverflow(t *testing.T) {
 		}
 	})
 }
+
+func TestCopyElementsReversedAndSplicedShort(t *testing.T) {
+	r := newTestArrayRealm()
+
+	holey := NewArray(r.Shapes.Array, []Value{Number(1), Hole, Number(3)})
+	if _, ok := r.CopyElementsReversed(holey); ok {
+		t.Error("expected holey CopyElementsReversed to return false")
+	}
+	if _, ok := r.CopyElementsSpliced(holey, 3, 0, 0, []Value{Number(0)}); ok {
+		t.Error("expected holey CopyElementsSpliced to return false")
+	}
+}

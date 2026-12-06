@@ -2262,3 +2262,51 @@ func TestArrayReverseAndFillKernels(t *testing.T) {
 		if (f3.fill(0, 1, 4) !== f3 || f3.join(",") !== "1,0,0,0,5") throw new Error("fill 3");
 	`)
 }
+
+func TestShortDenseToReversedToSplicedWith(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	evalBuiltinScript(t, cx, "short_immutable.js", `
+		// Short dense boxed arrays (<= MaxInlineObjectValues).
+		const a = [1, "b", 3, "d"];
+		const rev = a.toReversed();
+		if (rev === a || rev.join(",") !== "d,3,b,1") throw new Error("toReversed short");
+		if (a.join(",") !== "1,b,3,d") throw new Error("toReversed mutated");
+
+		const emptyRev = [].toReversed();
+		if (emptyRev.length !== 0) throw new Error("toReversed empty");
+
+		const sp = a.toSpliced(1, 2, "x", "y", "z");
+		if (sp.join(",") !== "1,x,y,z,d") throw new Error("toSpliced short");
+
+		const spEmpty = a.toSpliced(0, 4);
+		if (spEmpty.length !== 0) throw new Error("toSpliced empty");
+
+		const w = a.with(-1, 99);
+		if (w.join(",") !== "1,b,3,99" || a[3] !== "d") throw new Error("with short");
+
+		// Long packed array spliced down to short (<= MaxInlineObjectValues).
+		const bigInts = [];
+		for (let i = 0; i < 200; i++) bigInts.push(i);
+		const shrunk = bigInts.toSpliced(2, 196, 999);
+		if (shrunk.length !== 5 || shrunk.join(",") !== "0,1,999,198,199") throw new Error("shrunk: " + shrunk.join(","));
+
+		const bigNums = [];
+		for (let i = 0; i < 200; i++) bigNums.push(i + 0.5);
+		const shrunkNums = bigNums.toSpliced(1, 198, "mid");
+		if (shrunkNums.length !== 3 || shrunkNums.join(",") !== "0.5,mid,199.5") throw new Error("shrunkNums");
+
+		// Holey short array falls back properly (holes become undefined).
+		const h = [1, , 3];
+		const hRev = h.toReversed();
+		if (hRev.length !== 3 || !(1 in hRev) || hRev[1] !== undefined || hRev[0] !== 3) throw new Error("holey toReversed");
+		const hWith = h.with(0, 10);
+		if (hWith.length !== 3 || !(1 in hWith) || hWith[1] !== undefined || hWith[0] !== 10) throw new Error("holey with");
+
+		// Out-of-bounds with throws RangeError.
+		let threw = false;
+		try { a.with(4, 0); } catch (e) { threw = e instanceof RangeError; }
+		if (!threw) throw new Error("with oob did not throw RangeError");
+	`)
+}

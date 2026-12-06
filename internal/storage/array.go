@@ -1956,13 +1956,50 @@ func (r *RealmPart) CopyElementRange(o *Object, start, end int64) (*Object, bool
 
 // CopyElementsReversed is quiet.Context.CopyElementsReversed.
 func (r *RealmPart) CopyElementsReversed(o *Object) (*Object, bool) {
-	if !o.isPacked() || !o.elemsComplete() || o.ElemCount() <= MaxInlineObjectValues {
+	if !o.elemsComplete() {
 		return nil, false
 	}
-	if o.isPackedInts() {
-		return r.newPackedIntArray(reversedPolled(&r.Poller, *o.ints())), true
+	n := o.ElemCount()
+	if n == 0 {
+		return r.NewArray(nil), true
 	}
-	return r.newPackedNumArray(reversedPolled(&r.Poller, *o.nums())), true
+	if o.isPackedInts() {
+		ints := *o.ints()
+		if n <= MaxInlineObjectValues {
+			a := r.NewArrayWithRoom(n, 0)
+			dst := a.elems
+			for i := range dst {
+				dst[i] = Number(float64(ints[n-1-i]))
+			}
+			return a, true
+		}
+		return r.newPackedIntArray(reversedPolled(&r.Poller, ints)), true
+	}
+	if o.isPackedNums() {
+		nums := *o.nums()
+		if n <= MaxInlineObjectValues {
+			a := r.NewArrayWithRoom(n, 0)
+			dst := a.elems
+			for i := range dst {
+				dst[i] = Number(nums[n-1-i])
+			}
+			return a, true
+		}
+		return r.newPackedNumArray(reversedPolled(&r.Poller, nums)), true
+	}
+	if n <= MaxInlineObjectValues {
+		elems := o.elems
+		if containsHole(elems) {
+			return nil, false
+		}
+		a := r.NewArrayWithRoom(n, 0)
+		dst := a.elems
+		for i := range dst {
+			dst[i] = elems[n-1-i]
+		}
+		return a, true
+	}
+	return nil, false
 }
 
 // reversedPolled returns a copy of s in reverse order, checking for an interruption while it
@@ -1984,14 +2021,51 @@ func reversedPolled[T int32 | float64](p *Poller, s []T) []T {
 
 // CopyElementsSpliced is quiet.Context.CopyElementsSpliced.
 func (r *RealmPart) CopyElementsSpliced(o *Object, n, start, skip int64, items []Value) (*Object, bool) {
-	if !o.isPacked() || !o.elemsComplete() || int64(o.length) != n {
+	if !o.elemsComplete() || int64(o.length) != n || start < 0 || skip < 0 || start+skip > n {
 		return nil, false
 	}
 	newLen := n - skip + int64(len(items))
-	if newLen <= MaxInlineObjectValues {
+	if newLen < 0 || newLen > MaxArrayIndex+1 {
 		return nil, false
 	}
+	if newLen == 0 {
+		return r.NewArray(nil), true
+	}
 	p := &r.Poller
+	if newLen <= MaxInlineObjectValues {
+		s, rest := int(start), int(start+skip)
+		if o.isPackedInts() {
+			src := *o.ints()
+			a := r.NewArrayWithRoom(int(newLen), 0)
+			dst := a.elems
+			boxInts(p, dst[:s], src[:s])
+			copy(dst[s:], items)
+			boxInts(p, dst[s+len(items):], src[rest:])
+			return a, true
+		}
+		if o.isPackedNums() {
+			src := *o.nums()
+			a := r.NewArrayWithRoom(int(newLen), 0)
+			dst := a.elems
+			boxNums(p, dst[:s], src[:s])
+			copy(dst[s:], items)
+			boxNums(p, dst[s+len(items):], src[rest:])
+			return a, true
+		}
+		elems := o.elems
+		if containsHole(elems[:s]) || containsHole(elems[rest:]) {
+			return nil, false
+		}
+		a := r.NewArrayWithRoom(int(newLen), 0)
+		dst := a.elems
+		copy(dst[:s], elems[:s])
+		copy(dst[s:], items)
+		copy(dst[s+len(items):], elems[rest:])
+		return a, true
+	}
+	if !o.isPacked() {
+		return nil, false
+	}
 	kind := classifyItems(p, items)
 	if kind == itemsBoxed {
 		return nil, false
