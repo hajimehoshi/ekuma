@@ -134,8 +134,12 @@ func (vm *VM) engineError(err error) error {
 
 // SetImportMeta sets f as the implementation of HostGetImportMetaProperties. On first use of
 // import.meta in a module, f supplies its properties, which are converted with [Realm.ValueOf]
-// in the module's realm. ctx is the context of the innermost active Go call into the VM.
-// A nil f supplies no properties.
+// in the module's realm; a value that Realm.ValueOf does not accept panics. ctx is the context
+// of the innermost active Go call into the VM. A nil f supplies no properties.
+//
+// f has no error result, as HostGetImportMetaProperties cannot fail in the specification. A value
+// that can fail belongs in the module loader, which can fail the import, or in a function property
+// that throws.
 //
 // A reentrant access during f sees the same object, which receives the properties after f
 // returns. If f panics, the next access retries initialization on that object.
