@@ -77,6 +77,12 @@ those paired results. See the [benchmark method](_bench/README.md#method),
 
 ## Differences from other engines for Go
 
+<!--
+When updating engine versions in _bench/go.mod, check the Latest release column
+below and update release versions and dates as needed. The Performance section
+records the engine versions used for its measurements.
+-->
+
 | Engine | Latest release | Implementation | Execution strategy | Pure Go | Host platforms | ECMAScript | Modules | `Intl` | `Temporal` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Ekuma | v0.4.1 (2026-12-05) | Written in Go | Bytecode interpreter | ✅ | Go targets | ES2026 | ✅ | ✅ | ✅ |
