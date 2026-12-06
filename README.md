@@ -1,5 +1,7 @@
 # Ekuma
 
+[![Go Reference](https://pkg.go.dev/badge/github.com/hajimehoshi/ekuma.svg)](https://pkg.go.dev/github.com/hajimehoshi/ekuma)
+
 Ekuma is a JavaScript engine written in pure Go. Its bytecode interpreter runs without a JIT. It
 implements nearly all of ES2026. The Go API is unstable. See [Status](#status).
 
