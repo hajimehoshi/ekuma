@@ -397,16 +397,22 @@ func (v Value) CallWithValueKey(ctx context.Context, key Value, args ...any) (Va
 // converted. When ctx becomes done during the call, the call stops at its next loop iteration or
 // call, and the error is the cause of ctx.
 func (v Value) Invoke(ctx context.Context, args ...any) (Value, error) {
-	return v.invoke(ctx, "Value.Invoke", false, args)
+	return v.invoke(ctx, "Value.Invoke", false, Undefined, args)
+}
+
+// InvokeWithThis is like [Value.Invoke], but calls v with this as the this value. It panics if
+// this belongs to a different VM from v.
+func (v Value) InvokeWithThis(ctx context.Context, this Value, args ...any) (Value, error) {
+	return v.invoke(ctx, "Value.InvokeWithThis", false, this, args)
 }
 
 // New calls the function v as a constructor, as the new operator does. The arguments are
 // converted with [VM.ValueOf]. The errors are those of [Value.Invoke].
 func (v Value) New(ctx context.Context, args ...any) (Value, error) {
-	return v.invoke(ctx, "Value.New", true, args)
+	return v.invoke(ctx, "Value.New", true, Undefined, args)
 }
 
-func (v Value) invoke(ctx context.Context, method string, construct bool, args []any) (Value, error) {
+func (v Value) invoke(ctx context.Context, method string, construct bool, this Value, args []any) (Value, error) {
 	if v.Type() != TypeFunction {
 		return Undefined, &ValueError{
 			Method: method,
@@ -417,13 +423,14 @@ func (v Value) invoke(ctx context.Context, method string, construct bool, args [
 	if err != nil {
 		return Undefined, err
 	}
+	t := vm.acceptValue(this)
 	cx := vm.hostContext()
 	return vm.run(ctx, cx, func() (storage.Value, error) {
 		return vm.withArgs(args, func(a []storage.Value) (storage.Value, error) {
 			if construct {
 				return cx.HostConstruct(v.value, a)
 			}
-			return cx.HostCall(v.value, storage.Undefined, a)
+			return cx.HostCall(v.value, t, a)
 		})
 	})
 }

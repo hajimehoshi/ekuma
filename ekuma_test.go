@@ -28,7 +28,7 @@ import (
 
 func TestForeignValueEntry(t *testing.T) {
 	for _, name := range []string{
-		"ValueOf", "RealmValueOf", "Nested", "Set", "SetIndex", "Invoke", "Call", "New",
+		"ValueOf", "RealmValueOf", "Nested", "Set", "SetIndex", "Invoke", "InvokeWithThis", "InvokeWithThisArg", "Call", "New",
 		"Result", "Exception", "SyntheticModule", "DefaultExportSyntheticModule", "InstanceOf", "LoaderException", "ImportMeta",
 		"GetWithValueKey", "SetWithValueKey", "DeleteWithValueKey", "CallWithValueKey",
 	} {
@@ -60,6 +60,10 @@ func TestForeignValueEntry(t *testing.T) {
 				_ = b.ValueOf([]any{}).SetIndex(t.Context(), 0, foreign)
 			case "Invoke":
 				_, _ = f.Invoke(t.Context(), 1, foreign)
+			case "InvokeWithThis":
+				_, _ = f.InvokeWithThis(t.Context(), foreign, 1)
+			case "InvokeWithThisArg":
+				_, _ = f.InvokeWithThis(t.Context(), ekuma.Undefined, 1, foreign)
 			case "Call":
 				_, _ = b.ValueOf(map[string]any{"f": f}).Call(t.Context(), "f", foreign)
 			case "New":
@@ -4151,5 +4155,99 @@ func TestFuncOfToString(t *testing.T) {
 		if got.String() != tc.want {
 			t.Errorf("FuncOf(%q).toString() = %q, want %q", tc.name, got.String(), tc.want)
 		}
+	}
+}
+
+func TestInvokeWithThis(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	// Function receives the given this and arguments.
+	add, err := runScript(ctx, &vm, "add", `(function(a, b) { "use strict"; return this.base + a + b; })`)
+	if err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	receiver := vm.ValueOf(map[string]any{"base": 10})
+	if got, err := add.InvokeWithThis(ctx, receiver, 2, 3); err != nil || got.Int() != 15 {
+		t.Errorf("InvokeWithThis = %v, %v, want 15", got, err)
+	}
+
+	// Strict-mode function receives primitive and undefined/null this values as given.
+	idThis, err := runScript(ctx, &vm, "idThis", `(function() { "use strict"; return this; })`)
+	if err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		this ekuma.Value
+	}{
+		{"undefined", ekuma.Undefined},
+		{"null", ekuma.Null},
+		{"number", vm.ValueOf(42)},
+		{"string", vm.ValueOf("hi")},
+		{"otherRealmObj", vm.NewRealm().ValueOf(map[string]any{"k": 1})},
+	} {
+		got, err := idThis.InvokeWithThis(ctx, tc.this)
+		if err != nil {
+			t.Fatalf("InvokeWithThis(%s): %v", tc.name, err)
+		}
+		if !got.Equal(tc.this) {
+			t.Errorf("InvokeWithThis(%s) = %v, want %v", tc.name, got, tc.this)
+		}
+	}
+
+	// Go Func receives the given this and arguments.
+	var gotThis ekuma.Value
+	hostFn := vm.FuncOf("hostFn", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
+		gotThis = this
+		return args[0].Int() + 1, nil
+	})
+	if got, err := hostFn.InvokeWithThis(ctx, receiver, 41); err != nil || got.Int() != 42 {
+		t.Errorf("hostFn.InvokeWithThis = %v, %v, want 42", got, err)
+	}
+	if !gotThis.Equal(receiver) {
+		t.Errorf("hostFn this = %v, want receiver", gotThis)
+	}
+
+	// Works even after Function.prototype.call is deleted and shadowed on the function.
+	if _, err := runScript(ctx, &vm, "deleteCall", `delete Function.prototype.call`); err != nil {
+		t.Fatalf("delete Function.prototype.call: %v", err)
+	}
+	if err := add.Set(ctx, "call", nil); err != nil {
+		t.Fatalf("add.Set(call): %v", err)
+	}
+	if got, err := add.InvokeWithThis(ctx, receiver, 4, 5); err != nil || got.Int() != 19 {
+		t.Errorf("InvokeWithThis after deleting Function.prototype.call = %v, %v, want 19", got, err)
+	}
+
+	// Non-function returns *ValueError.
+	var ve *ekuma.ValueError
+	if _, err := receiver.InvokeWithThis(ctx, receiver); !errors.As(err, &ve) || ve.Method != "Value.InvokeWithThis" {
+		t.Errorf("InvokeWithThis on object: got %v, want *ekuma.ValueError for Value.InvokeWithThis", err)
+	}
+
+	// Thrown exception returns *ScriptError.
+	fail, err := runScript(ctx, &vm, "fail", `(function() { throw new Error("boom"); })`)
+	if err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	var se *ekuma.ScriptError
+	if _, err := fail.InvokeWithThis(ctx, receiver); !errors.As(err, &se) {
+		t.Errorf("InvokeWithThis throwing: got %v, want *ekuma.ScriptError", err)
+	}
+
+	// Already-canceled context returns its cause without calling the function or converting args.
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	called := false
+	guard := vm.FuncOf("guard", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+		called = true
+		return nil, nil
+	})
+	if _, err := guard.InvokeWithThis(canceled, receiver, struct{}{}); !errors.Is(err, context.Canceled) {
+		t.Errorf("InvokeWithThis with canceled ctx: got %v, want context.Canceled", err)
+	}
+	if called {
+		t.Error("InvokeWithThis with canceled ctx called the function")
 	}
 }
