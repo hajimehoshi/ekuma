@@ -1085,30 +1085,41 @@ func arrayReduceNative(name string, right bool) engine.NativeFunc {
 		} else {
 			found := false
 			for ; i != end; i += d {
-				if i = skipHoles(cx, o, i, end, right); i == end {
-					break
+				v, ok := storage.Element(o, i)
+				if ok {
+					cx.PollAt(i)
+				} else {
+					if i = skipHoles(cx, o, i, end, right); i == end {
+						break
+					}
+					if !hasAt(cx, o, i) {
+						continue
+					}
+					v = getAt(cx, o, i)
 				}
-				if hasAt(cx, o, i) {
-					acc = getAt(cx, o, i)
-					found = true
-					i += d
-					break
-				}
+				acc = v
+				found = true
+				i += d
+				break
 			}
 			if !found {
 				cx.ThrowTypeError("reduce of empty array with no initial value")
 			}
 		}
 		for ; i != end; i += d {
-			if _, ok := storage.Element(o, i); !ok {
+			v, ok := storage.Element(o, i)
+			if ok {
+				cx.PollAt(i)
+			} else {
 				if i = skipHoles(cx, o, i, end, right); i == end {
 					break
 				}
 				if !hasAt(cx, o, i) {
 					continue
 				}
+				v = getAt(cx, o, i)
 			}
-			acc = cx.Call(cb, storage.Undefined, acc, getAt(cx, o, i), storage.Number(float64(i)), storage.ObjectValue(o))
+			acc = cx.Call(cb, storage.Undefined, acc, v, storage.Number(float64(i)), storage.ObjectValue(o))
 		}
 		return acc
 	}
@@ -1154,13 +1165,18 @@ func arraySort(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	var vals []storage.Value
 	undefs := int64(0)
 	for i := int64(0); i < n; i++ {
-		if i = cx.Quiet().SkipHoles(o, i, n); i == n {
-			break
+		v, ok := storage.Element(o, i)
+		if ok {
+			cx.PollAt(i)
+		} else {
+			if i = cx.Quiet().SkipHoles(o, i, n); i == n {
+				break
+			}
+			if !hasAt(cx, o, i) {
+				continue
+			}
+			v = getAt(cx, o, i)
 		}
-		if !hasAt(cx, o, i) {
-			continue
-		}
-		v := getAt(cx, o, i)
 		if v.IsUndefined() {
 			undefs++
 			continue
@@ -1206,13 +1222,19 @@ func arrayFlatMap(cx *engine.ExecutionContext, this storage.Value, args []storag
 	a := arraySpeciesCreate(cx, o, 0)
 	var n int64
 	for i := int64(0); i < l; i++ {
-		if i = cx.Quiet().SkipHoles(o, i, l); i == l {
-			break
+		e, ok := storage.Element(o, i)
+		if ok {
+			cx.PollAt(i)
+		} else {
+			if i = cx.Quiet().SkipHoles(o, i, l); i == l {
+				break
+			}
+			if !hasAt(cx, o, i) {
+				continue
+			}
+			e = getAt(cx, o, i)
 		}
-		if !hasAt(cx, o, i) {
-			continue
-		}
-		v := cx.Call(cb, arg(args, 1), getAt(cx, o, i), storage.Number(float64(i)), storage.ObjectValue(o))
+		v := cx.Call(cb, arg(args, 1), e, storage.Number(float64(i)), storage.ObjectValue(o))
 		if cx.IsArray(v) {
 			flattenIntoArray(cx, a, v.Object(), cx.LengthOfArrayLike(v.Object()), 0, &n)
 			continue
