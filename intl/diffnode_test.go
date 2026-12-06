@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"hash/fnv"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -380,10 +381,13 @@ type diffGen struct {
 	rng *rand.Rand
 }
 
-func newDiffGen(seed int64) *diffGen {
+func newDiffGenForAPI(seed int64, api string) *diffGen {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(api))
+	apiHash := h.Sum64()
 	u := uint64(seed)
 	return &diffGen{
-		rng: rand.New(rand.NewPCG(u, u^0x9e3779b97f4a7c15)),
+		rng: rand.New(rand.NewPCG(u^apiHash, (u^0x9e3779b97f4a7c15)^(apiHash*0x517cc1b727220a95))),
 	}
 }
 
@@ -1022,10 +1026,14 @@ func (g *diffGen) genLocale(id int) diffNodeCase {
 }
 
 func generateDiffNodeCases(seed int64, count int, apis []string) []diffNodeCase {
-	g := newDiffGen(seed)
+	gens := make(map[string]*diffGen, len(apis))
+	for _, api := range apis {
+		gens[api] = newDiffGenForAPI(seed, api)
+	}
 	cases := make([]diffNodeCase, 0, count)
 	for i := range count {
 		api := apis[i%len(apis)]
+		g := gens[api]
 		var c diffNodeCase
 		switch api {
 		case "NumberFormat":
@@ -1283,17 +1291,243 @@ func v8CompactPercentUnitTypeBug(ekumaRes, nodeRes diffNodeResult) bool {
 	return diff
 }
 
+func cldrMajorVersion(v string) (int, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false
+	}
+	major, _, _ := strings.Cut(v, ".")
+	n, err := strconv.Atoi(major)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+func isNodeCLDROlderThan49(meta nodeVersionMeta) bool {
+	major, ok := cldrMajorVersion(meta.CLDR)
+	return ok && major < 49
+}
+
+func isNamedTimeZoneStyle(v any) bool {
+	switch v {
+	case "short", "long", "shortGeneric", "longGeneric":
+		return true
+	default:
+		return false
+	}
+}
+
+// isMetazoneOffsetDiff reports whether two DateTimeFormat outputs differ solely in a
+// time zone name vs localized GMT offset (e.g. Ekuma's root metazone GMT / Greenwich Mean
+// Time or extreme-date metazone name vs ICU's offset fallback).
+func isMetazoneOffsetDiff(method string, ekumaRes, nodeRes diffNodeResult, allowEnglishRangeSpace bool) bool {
+	normSpace := func(s string) string {
+		if allowEnglishRangeSpace {
+			return strings.ReplaceAll(s, " – ", "\u2009–\u2009")
+		}
+		return s
+	}
+	hasOffsetCue := func(s string) bool {
+		return strings.Contains(s, "GMT") || strings.Contains(s, "UTC") ||
+			strings.ContainsAny(s, "+-−±")
+	}
+	switch method {
+	case "formatToParts", "formatRangeToParts":
+		type part struct {
+			Type   string `json:"type"`
+			Value  string `json:"value"`
+			Source string `json:"source"`
+		}
+		var ep, np []part
+		if err := json.Unmarshal(ekumaRes.Value, &ep); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
+			return false
+		}
+		if len(ep) != len(np) {
+			return false
+		}
+		tzDiff := false
+		for i := range ep {
+			if ep[i] == np[i] {
+				continue
+			}
+			if allowEnglishRangeSpace && ep[i].Type == "literal" && np[i].Type == "literal" &&
+				ep[i].Source == "shared" && np[i].Source == "shared" &&
+				normSpace(ep[i].Value) == np[i].Value {
+				continue
+			}
+			if ep[i].Type == "timeZoneName" && np[i].Type == "timeZoneName" && ep[i].Source == np[i].Source &&
+				(hasOffsetCue(ep[i].Value) || hasOffsetCue(np[i].Value)) {
+				tzDiff = true
+				continue
+			}
+			return false
+		}
+		return tzDiff
+	case "format", "formatRange":
+		var es, ns string
+		if err := json.Unmarshal(ekumaRes.Value, &es); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
+			return false
+		}
+		es = normSpace(es)
+		if es == ns {
+			return false
+		}
+		// Find common prefix and suffix in runes; the differing span must be a zone
+		// token where one side is an offset form (GMT/UTC/+/-/−/±).
+		er, nr := []rune(es), []rune(ns)
+		prefix := 0
+		for prefix < len(er) && prefix < len(nr) && er[prefix] == nr[prefix] {
+			prefix++
+		}
+		eEnd, nEnd := len(er), len(nr)
+		for eEnd > prefix && nEnd > prefix && er[eEnd-1] == nr[nEnd-1] {
+			eEnd--
+			nEnd--
+		}
+		eDiff := string(er[prefix:eEnd])
+		nDiff := string(nr[prefix:nEnd])
+		return hasOffsetCue(eDiff) || hasOffsetCue(nDiff)
+	default:
+		return false
+	}
+}
+
+func formatRangeEnglishSpaceOnly(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	switch method {
+	case "formatRange":
+		var es, ns string
+		if err := json.Unmarshal(ekumaRes.Value, &es); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
+			return false
+		}
+		return es != ns && strings.ReplaceAll(es, " – ", "\u2009–\u2009") == ns
+	case "formatRangeToParts":
+		type part struct {
+			Type   string `json:"type"`
+			Value  string `json:"value"`
+			Source string `json:"source"`
+		}
+		var ep, np []part
+		if err := json.Unmarshal(ekumaRes.Value, &ep); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
+			return false
+		}
+		if len(ep) != len(np) {
+			return false
+		}
+		diff := false
+		for i := range ep {
+			if ep[i] == np[i] {
+				continue
+			}
+			if ep[i].Type == "literal" && np[i].Type == "literal" &&
+				ep[i].Source == "shared" && np[i].Source == "shared" &&
+				strings.ReplaceAll(ep[i].Value, " – ", "\u2009–\u2009") == np[i].Value {
+				diff = true
+				continue
+			}
+			return false
+		}
+		return diff
+	default:
+		return false
+	}
+}
+
+func stripPunctAndSpace(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.Is(unicode.Cf, r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// formatRangePunctuationOrSpaceOnly reports whether two DateTimeFormat formatRange or
+// formatRangeToParts outputs share the exact same formatted date/time components and
+// differ only in interval-pattern punctuation or spacing (e.g. Serbian trailing '.' in
+// "19–24." vs "19–24", or separator literal boundaries).
+func formatRangePunctuationOrSpaceOnly(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	switch method {
+	case "formatRange":
+		var es, ns string
+		if err := json.Unmarshal(ekumaRes.Value, &es); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
+			return false
+		}
+		se, sn := stripPunctAndSpace(es), stripPunctAndSpace(ns)
+		return es != ns && se != "" && se == sn
+	case "formatRangeToParts":
+		type part struct {
+			Type   string `json:"type"`
+			Value  string `json:"value"`
+			Source string `json:"source"`
+		}
+		var ep, np []part
+		if err := json.Unmarshal(ekumaRes.Value, &ep); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
+			return false
+		}
+		var eNonLit, nNonLit []part
+		for _, p := range ep {
+			if p.Type != "literal" {
+				eNonLit = append(eNonLit, p)
+			} else if stripPunctAndSpace(p.Value) != "" {
+				// Non-punctuation literal text (e.g. "at", "del", "ב") must match too.
+				eNonLit = append(eNonLit, part{Type: "litword", Value: stripPunctAndSpace(p.Value), Source: p.Source})
+			}
+		}
+		for _, p := range np {
+			if p.Type != "literal" {
+				nNonLit = append(nNonLit, p)
+			} else if stripPunctAndSpace(p.Value) != "" {
+				nNonLit = append(nNonLit, part{Type: "litword", Value: stripPunctAndSpace(p.Value), Source: p.Source})
+			}
+		}
+		return len(eNonLit) > 0 && reflect.DeepEqual(eNonLit, nNonLit)
+	default:
+		return false
+	}
+}
+
+func hasExtremeTimestamp(args []any) bool {
+	for _, a := range args {
+		if f, ok := argFloat(a); ok && (f < 0 || f >= 8640000000000000) {
+			return true
+		}
+	}
+	return false
+}
+
 // classifyDocumentedDiff returns a short named reason if a mismatch between Ekuma and Node/V8
 // matches one of the documented intentional differences in README.md or
 // internal/builtin/intl/pluralrules.go, or a narrow known Node/ICU version-drift or
 // implementation-defined AvailableLocales difference. Returns "" for unexpected mismatches.
-func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult) string {
+func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, meta nodeVersionMeta) string {
 	// Only classify normal-value differences (both engines succeeded) for documented rules.
 	if !ekumaRes.OK || !nodeRes.OK {
 		return ""
 	}
 	locales := caseLocaleStrings(c.Locales)
 	opts := caseOptionsMap(c.Options)
+	nodeOlderThanCLDR49 := isNodeCLDROlderThan49(meta)
 
 	// Rule 7 (README.md): Best-fit locale matching keeps the lookup match of a request whose
 	// script is too far from every available locale, such as ha for ha-Arab, where ICU selects
@@ -1350,9 +1584,9 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult) st
 		if c.Method == "formatRangeToParts" && formatRangeToPartsLiteralMergeOnly(ekumaRes, nodeRes) {
 			return "icu-formatRangeToParts-separator-literal-merge (diff-known.txt)"
 		}
-		// CLDR 49 vs Node CLDR 48.0: Persian (fa) currency accounting pattern moved currency
+		// CLDR 49 vs Node CLDR < 49: Persian (fa) currency accounting pattern moved currency
 		// symbol after the number.
-		if opts["style"] == "currency" && opts["currencySign"] == "accounting" && hasLanguagePrefix(locales, "fa") {
+		if nodeOlderThanCLDR49 && opts["style"] == "currency" && opts["currencySign"] == "accounting" && hasLanguagePrefix(locales, "fa") {
 			return "cldr49-drift-fa-currency-accounting"
 		}
 
@@ -1409,7 +1643,7 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult) st
 		// by radical and stroke.
 		if len(c.Args) == 2 {
 			s0, s1 := argString(c.Args[0]), argString(c.Args[1])
-			if (containsHan(s0) || containsHan(s1)) &&
+			if containsHan(s0) && containsHan(s1) &&
 				!hasLanguagePrefix(locales, "zh") &&
 				!hasLanguagePrefix(locales, "ja") &&
 				!hasLanguagePrefix(locales, "ko") {
@@ -1450,8 +1684,8 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult) st
 			if typ == "currency" && code == "ZZZ" {
 				return "displaynames-canonical-subtag-fallback (README.md)"
 			}
-			// CLDR 49 vs Node CLDR 48.0: Thai iso8601 calendar display name updated.
-			if typ == "calendar" && code == "iso8601" && hasLanguagePrefix(locales, "th") {
+			// CLDR 49 vs Node CLDR < 49: Thai iso8601 calendar display name updated.
+			if nodeOlderThanCLDR49 && typ == "calendar" && code == "iso8601" && hasLanguagePrefix(locales, "th") {
 				return "cldr49-drift-th-calendar-iso8601"
 			}
 		}
@@ -1462,20 +1696,34 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult) st
 		if opts["style"] == "digital" && (hasLanguagePrefix(locales, "sr") || hasLanguagePrefix(locales, "sh")) {
 			return "durationformat-digital-separator (README.md)"
 		}
-		// CLDR 49 vs Node CLDR 48.0: Hebrew (he) unit-long end list pattern changed from
+		// CLDR 49 vs Node CLDR < 49: Hebrew (he) unit-long end list pattern changed from
 		// "{0} ו{1}" to "{0}, {1}".
-		if opts["style"] == "long" && hasLanguagePrefix(locales, "he") {
+		if nodeOlderThanCLDR49 && opts["style"] == "long" && hasLanguagePrefix(locales, "he") {
 			return "cldr49-drift-he-unit-long-list"
 		}
 
 	case "DateTimeFormat":
 		// Rule 6 (README.md): Root metazone name resolution (e.g. London winter GMT) and
 		// formatRange interval pattern selection from resolved single-date patterns.
-		if tz, _ := opts["timeZone"].(string); tz == "Europe/London" && opts["timeZoneName"] != nil {
+		hasNamedTZ := isNamedTimeZoneStyle(opts["timeZoneName"]) || opts["timeStyle"] == "long" || opts["timeStyle"] == "full"
+		if tz, _ := opts["timeZone"].(string); tz == "Europe/London" &&
+			hasNamedTZ &&
+			isMetazoneOffsetDiff(c.Method, ekumaRes, nodeRes, c.Method == "formatRange" || c.Method == "formatRangeToParts") {
 			return "datetimeformat-root-metazone (README.md)"
 		}
 		if c.Method == "formatRange" || c.Method == "formatRangeToParts" {
-			return "datetimeformat-formatRange-pattern (README.md)"
+			if formatRangeEnglishSpaceOnly(c.Method, ekumaRes, nodeRes) {
+				return "datetimeformat-formatRange-en-space (README.md)"
+			}
+			if c.Method == "formatRangeToParts" && formatRangeToPartsLiteralMergeOnly(ekumaRes, nodeRes) {
+				return "datetimeformat-formatRangeToParts-literal-merge"
+			}
+			if hasNamedTZ && hasExtremeTimestamp(c.Args) && isMetazoneOffsetDiff(c.Method, ekumaRes, nodeRes, true) {
+				return "datetimeformat-formatRange-extreme-date-metazone"
+			}
+			if formatRangePunctuationOrSpaceOnly(c.Method, ekumaRes, nodeRes) {
+				return "datetimeformat-formatRange-punctuation-or-space (README.md)"
+			}
 		}
 		// Ekuma returns modern canonical IANA time zone names (Asia/Kolkata), whereas ICU
 		// returns legacy CLDR zone IDs (Asia/Calcutta); see intl/testdata/diff-known.txt.
@@ -1486,9 +1734,9 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult) st
 				return "iana-canonical-timezone-vs-icu-legacy (diff-known.txt)"
 			}
 		}
-		// CLDR 49 vs Node CLDR 48.0: Serbian Latin (sr-Latn) weekday+day+month separator
+		// CLDR 49 vs Node CLDR < 49: Serbian Latin (sr-Latn) weekday+day+month separator
 		// changed from ", " to " ".
-		if hasLanguagePrefix(locales, "sr") && opts["weekday"] != nil {
+		if nodeOlderThanCLDR49 && hasLanguagePrefix(locales, "sr") && opts["weekday"] != nil {
 			return "cldr49-drift-sr-weekday-separator"
 		}
 	}
@@ -1612,7 +1860,7 @@ func TestIntlDiffNode(t *testing.T) {
 			matched++
 			continue
 		}
-		if reason := classifyDocumentedDiff(c, er, nr); reason != "" {
+		if reason := classifyDocumentedDiff(c, er, nr, nodeOut.Meta); reason != "" {
 			allowlisted++
 			allowCounts[reason]++
 			continue
@@ -1620,7 +1868,7 @@ func TestIntlDiffNode(t *testing.T) {
 		mismatched++
 		if mismatched <= maxLoggedMismatches {
 			caseJSON, _ := json.Marshal(c)
-			repro := fmt.Sprintf("EKUMA_NODE_DIFF=1 go test -v -run '^TestIntlDiffNode$' ./intl -intl.diff.seed=%d -intl.diff.cases=%d -intl.diff.api=%s",
+			repro := fmt.Sprintf("EKUMA_NODE_DIFF=1 go test -count=1 -v -run '^TestIntlDiffNode$' ./intl -intl.diff.seed=%d -intl.diff.cases=%d -intl.diff.api=%s",
 				*flagIntlDiffSeed, *flagIntlDiffCases, c.API)
 			t.Errorf("mismatch #%d (case %d, %s.%s):\n  repro: %s\n  node:  %s (ICU %s, CLDR %s) vs Ekuma (CLDR 49 / ICU 79.1)\n  input: %s\n  ekuma: %s\n  node:  %s",
 				mismatched, c.ID, c.API, c.Method, repro,
@@ -1646,5 +1894,153 @@ func TestIntlDiffNode(t *testing.T) {
 		for _, r := range reasons {
 			t.Logf("  allowlisted [%d]: %s", allowCounts[r], r)
 		}
+	}
+}
+
+func TestGenerateDiffNodeCasesPerAPIReproducible(t *testing.T) {
+	const seed int64 = 42
+	const total = 500
+	unfiltered := generateDiffNodeCases(seed, total, allDiffNodeAPIs)
+
+	for _, api := range []string{"DateTimeFormat", "Collator", "NumberFormat"} {
+		var fromUnfiltered []diffNodeCase
+		for _, c := range unfiltered {
+			if c.API == api {
+				c.ID = 0
+				fromUnfiltered = append(fromUnfiltered, c)
+			}
+		}
+		if len(fromUnfiltered) == 0 {
+			t.Fatalf("no %s cases in unfiltered run", api)
+		}
+		filtered := generateDiffNodeCases(seed, len(fromUnfiltered), []string{api})
+		for i := range filtered {
+			filtered[i].ID = 0
+		}
+		if !reflect.DeepEqual(fromUnfiltered, filtered) {
+			t.Fatalf("filtered -intl.diff.api=%s cases diverged from unfiltered run", api)
+		}
+	}
+}
+
+func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
+	meta48 := nodeVersionMeta{Node: "v26.8.1", ICU: "78.3", CLDR: "48.0"}
+	meta49 := nodeVersionMeta{Node: "v27.0.0", ICU: "79.1", CLDR: "49.0"}
+	metaEmpty := nodeVersionMeta{}
+
+	okJSON := func(v any) diffNodeResult {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return diffNodeResult{OK: true, Value: b}
+	}
+
+	// 1. cldr49-drift-* rules must be gated on Node CLDR < 49.
+	cldrDriftCases := []struct {
+		name string
+		c    diffNodeCase
+		e, n diffNodeResult
+	}{
+		{
+			name: "fa-currency-accounting",
+			c: diffNodeCase{
+				API: "NumberFormat", Method: "format", Locales: "fa-IR",
+				Options: map[string]any{"style": "currency", "currency": "USD", "currencySign": "accounting"},
+				Args:    []any{-10},
+			},
+			e: okJSON("($10)"),
+			n: okJSON("$(10)"),
+		},
+		{
+			name: "th-calendar-iso8601",
+			c: diffNodeCase{
+				API: "DisplayNames", Method: "of", Locales: "th-TH",
+				Options: map[string]any{"type": "calendar"},
+				Args:    []any{"iso8601"},
+			},
+			e: okJSON("new"),
+			n: okJSON("old"),
+		},
+		{
+			name: "he-unit-long-list",
+			c: diffNodeCase{
+				API: "DurationFormat", Method: "format", Locales: "he-IL",
+				Options: map[string]any{"style": "long"},
+			},
+			e: okJSON("a, b"),
+			n: okJSON("a וb"),
+		},
+		{
+			name: "sr-weekday-separator",
+			c: diffNodeCase{
+				API: "DateTimeFormat", Method: "format", Locales: "sr-Latn-RS",
+				Options: map[string]any{"weekday": "short", "day": "numeric", "month": "short"},
+			},
+			e: okJSON("pon 1. jan"),
+			n: okJSON("pon, 1. jan"),
+		},
+	}
+	for _, tc := range cldrDriftCases {
+		if got := classifyDocumentedDiff(tc.c, tc.e, tc.n, meta48); got == "" {
+			t.Errorf("%s: expected allowlist match for CLDR 48.0, got empty", tc.name)
+		}
+		if got := classifyDocumentedDiff(tc.c, tc.e, tc.n, meta49); got != "" {
+			t.Errorf("%s: expected no allowlist match for CLDR 49.0, got %q", tc.name, got)
+		}
+		if got := classifyDocumentedDiff(tc.c, tc.e, tc.n, metaEmpty); got != "" {
+			t.Errorf("%s: expected no allowlist match for unknown CLDR, got %q", tc.name, got)
+		}
+	}
+
+	// 2. Collator root Han ordering requires Han in BOTH strings.
+	collHanBoth := diffNodeCase{
+		API: "Collator", Method: "compare", Locales: "en-US", Options: map[string]any{},
+		Args: []any{"一二", "漢字"},
+	}
+	if got := classifyDocumentedDiff(collHanBoth, okJSON(-1), okJSON(1), meta48); got == "" {
+		t.Errorf("Collator Han vs Han: expected allowlist match")
+	}
+	collHanASCII := diffNodeCase{
+		API: "Collator", Method: "compare", Locales: "en-US", Options: map[string]any{},
+		Args: []any{"漢字", "hello"},
+	}
+	if got := classifyDocumentedDiff(collHanASCII, okJSON(-1), okJSON(1), meta48); got != "" {
+		t.Errorf("Collator Han vs ASCII: expected no allowlist match, got %q", got)
+	}
+
+	// 3. DateTimeFormat Europe/London root metazone must not mask shortOffset/longOffset or date-field bugs.
+	londonShort := diffNodeCase{
+		API: "DateTimeFormat", Method: "format", Locales: "de-DE",
+		Options: map[string]any{"timeZone": "Europe/London", "timeZoneName": "short"},
+	}
+	if got := classifyDocumentedDiff(londonShort, okJSON("15.01.2024, GMT"), okJSON("15.01.2024, GMT+0"), meta48); got == "" {
+		t.Errorf("Europe/London short zone diff: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(londonShort, okJSON("15.01.2024, GMT"), okJSON("16.01.2024, GMT"), meta48); got != "" {
+		t.Errorf("Europe/London date-field bug: expected no allowlist match, got %q", got)
+	}
+	londonShortOffset := diffNodeCase{
+		API: "DateTimeFormat", Method: "format", Locales: "de-DE",
+		Options: map[string]any{"timeZone": "Europe/London", "timeZoneName": "shortOffset"},
+	}
+	if got := classifyDocumentedDiff(londonShortOffset, okJSON("15.01.2024, GMT+0"), okJSON("15.01.2024, GMT+1"), meta48); got != "" {
+		t.Errorf("Europe/London shortOffset: expected no allowlist match, got %q", got)
+	}
+
+	// 4. DateTimeFormat.formatRange must allow narrow spacing/punctuation diffs but reject real bugs.
+	frCase := diffNodeCase{
+		API: "DateTimeFormat", Method: "formatRange", Locales: "en-US",
+		Options: map[string]any{"day": "numeric"},
+		Args:    []any{-2208988800000, -8640000000000000},
+	}
+	if got := classifyDocumentedDiff(frCase, okJSON("12/31/1899 AD – 4/19/271822 BC"), okJSON("12/31/1899 AD\u2009–\u20094/19/271822 BC"), meta48); got == "" {
+		t.Errorf("formatRange en space diff: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(frCase, okJSON("31 – 19"), okJSON("12/31/1899 AD\u2009–\u20094/19/271822 BC"), meta48); got != "" {
+		t.Errorf("formatRange missing era/year/month bug: expected no allowlist match, got %q", got)
+	}
+	if got := classifyDocumentedDiff(frCase, okJSON("1/5/2025 – 4/4/2026"), okJSON("1/6/2025 – 4/4/2026"), meta48); got != "" {
+		t.Errorf("formatRange wrong day bug: expected no allowlist match, got %q", got)
 	}
 }
