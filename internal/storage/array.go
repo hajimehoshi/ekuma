@@ -1173,6 +1173,75 @@ func (r *RealmPart) CopyElementRange(o *Object, start, end int64) (*Object, bool
 	return r.NewArray(appendPolled(&r.Poller, nil, elems)), true
 }
 
+// CopyElementsReversed is quiet.Context.CopyElementsReversed.
+func (r *RealmPart) CopyElementsReversed(o *Object) (*Object, bool) {
+	if !o.isPacked() || !o.elemsComplete() || o.ElemCount() <= MaxInlineObjectValues {
+		return nil, false
+	}
+	if o.isPackedInts() {
+		return r.newPackedIntArray(reversedPolled(&r.Poller, *o.ints())), true
+	}
+	return r.newPackedNumArray(reversedPolled(&r.Poller, *o.nums())), true
+}
+
+// reversedPolled returns a copy of s in reverse order, checking for an interruption while it
+// copies many elements.
+func reversedPolled[T int32 | float64](p *Poller, s []T) []T {
+	n := len(s)
+	dst := make([]T, n)
+	for base := 0; base < n; base += PollInterval {
+		if base > 0 {
+			p.Poll()
+		}
+		run := dst[base:min(base+PollInterval, n)]
+		for i := range run {
+			run[i] = s[n-1-base-i]
+		}
+	}
+	return dst
+}
+
+// CopyElementsSpliced is quiet.Context.CopyElementsSpliced.
+func (r *RealmPart) CopyElementsSpliced(o *Object, n, start, skip int64, items []Value) (*Object, bool) {
+	if !o.isPacked() || !o.elemsComplete() || int64(o.length) != n {
+		return nil, false
+	}
+	newLen := n - skip + int64(len(items))
+	if newLen <= MaxInlineObjectValues {
+		return nil, false
+	}
+	p := &r.Poller
+	kind := classifyItems(p, items)
+	if kind == itemsBoxed {
+		return nil, false
+	}
+	if n >= PollInterval || newLen >= PollInterval {
+		p.Poll()
+	}
+	s, rest := int(start), int(start+skip)
+	if o.isPackedInts() {
+		src := *o.ints()
+		if kind == itemsInts {
+			ints := make([]int32, newLen)
+			CopyPolled(p, ints, src[:s])
+			writeInts(p, ints[s:], items)
+			CopyPolled(p, ints[s+len(items):], src[rest:])
+			return r.newPackedIntArray(ints), true
+		}
+		nums := make([]float64, newLen)
+		widenIntsPolled(p, nums, src[:s])
+		writeNums(p, nums[s:], items)
+		widenIntsPolled(p, nums[s+len(items):], src[rest:])
+		return r.newPackedNumArray(nums), true
+	}
+	src := *o.nums()
+	nums := make([]float64, newLen)
+	CopyPolled(p, nums, src[:s])
+	writeNums(p, nums[s:], items)
+	CopyPolled(p, nums[s+len(items):], src[rest:])
+	return r.newPackedNumArray(nums), true
+}
+
 // SpliceElements is quiet.Context.SpliceElements.
 func (r *RealmPart) SpliceElements(o *Object, length, start, del int64, items []Value) (*Object, bool) {
 	if length != int64(o.ElemCount()) || start < 0 || start > length || del < 0 || del > length-start {

@@ -1350,6 +1350,9 @@ func arrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, args [
 
 func arrayToReversed(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	o := cx.ToObject(this)
+	if a, ok := cx.Quiet().CopyElementsReversed(o); ok {
+		return storage.ObjectValue(a)
+	}
 	if vals, ok := o.ElementList(); ok {
 		if len(vals) >= storage.PollInterval {
 			cx.Poll()
@@ -1419,6 +1422,9 @@ func arrayToSpliced(cx *engine.ExecutionContext, this storage.Value, args []stor
 	if newLen == 0 {
 		return cx.NewArrayOf(nil)
 	}
+	if a, ok := cx.Quiet().CopyElementsSpliced(o, n, start, skip, items); ok {
+		return storage.ObjectValue(a)
+	}
 	if elems, ok := o.ElementList(); ok && int64(len(elems)) == n {
 		if len(elems) >= storage.PollInterval || newLen >= storage.PollInterval {
 			cx.Poll()
@@ -1458,6 +1464,10 @@ func arrayWith(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	}
 	if idx < 0 || idx >= float64(n) {
 		cx.ThrowRangeError("invalid index")
+	}
+	item := [1]storage.Value{arg(args, 1)}
+	if a, ok := cx.Quiet().CopyElementsSpliced(o, n, int64(idx), 1, item[:]); ok {
+		return storage.ObjectValue(a)
 	}
 	if vals, ok := o.ElementList(); ok && int64(len(vals)) == n {
 		if len(vals) >= storage.PollInterval {
