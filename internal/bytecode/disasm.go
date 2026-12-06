@@ -510,7 +510,7 @@ func appendEscaped(b []byte, s wtf8.String, quoted bool) []byte {
 		case strconv.IsGraphic(r):
 			b = append(b, s[:n]...)
 		default:
-			// The quoted rune without its single quotes, such as \n or  .
+			// The quoted rune without its single quotes, such as \n or \u2028.
 			q := strconv.QuoteRune(r)
 			b = append(b, q[1:len(q)-1]...)
 		}
