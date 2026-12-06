@@ -463,11 +463,19 @@ func (cx *ExecutionContext) addValues(a, b storage.Value) storage.Value {
 	if as || bs {
 		// The sum of a number and the empty string, in either order, is the string of the number.
 		// The str of every kind of string has the byte length of its contents.
-		if as && b.O == storage.NumberObject && len(a.O.Text()) == 0 {
-			return cx.toStringValue(b)
+		if as && b.O == storage.NumberObject {
+			if len(a.O.Text()) == 0 {
+				return cx.toStringValue(b)
+			}
+			var buf [32]byte
+			return cx.concatStringASCIIBytes(a, numconv.AppendNumber(buf[:0], b.N))
 		}
-		if bs && a.O == storage.NumberObject && len(b.O.Text()) == 0 {
-			return cx.toStringValue(a)
+		if bs && a.O == storage.NumberObject {
+			if len(b.O.Text()) == 0 {
+				return cx.toStringValue(a)
+			}
+			var buf [32]byte
+			return cx.concatASCIIBytesString(numconv.AppendNumber(buf[:0], a.N), b)
 		}
 		var x, y wtf8.String
 		if as {

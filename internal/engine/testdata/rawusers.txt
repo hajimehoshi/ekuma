@@ -7,6 +7,7 @@ ExecutionContext.EnumerableOwnKeys Shape.Order:ref
 ExecutionContext.GetVCached PropCache.CacheEntry:ref PropCache.Second:ref
 ExecutionContext.Prepend ReversedBuilder.Sb:ref*3
 ExecutionContext.concat ReversedBuilder.Sb:ref*3
+ExecutionContext.concatASCIIBytesString ReversedBuilder.Sb:ref*8
 ExecutionContext.concatReversed ReversedBuilder.Sb:ref*4
 ExecutionContext.concatShort Value.N:lit
 ExecutionContext.concatSmall Value.N:lit

@@ -178,6 +178,145 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 	return cx.concatenated(x+y, storage.NextCount(ca, cb))
 }
 
+// concatStringASCIIBytes returns the concatenation of the non-empty string a and the non-empty
+// ASCII bytes y.
+func (cx *ExecutionContext) concatStringASCIIBytes(a storage.Value, y []byte) storage.Value {
+	aN := a.StringByteLength()
+	if len(y) > storage.MaxStringLength-aN {
+		cx.ThrowRangeError("invalid string length")
+	}
+	n := aN + len(y)
+	// A tail is never reversed.
+	if sb := storage.TailBuilder(a.O); sb != nil {
+		sb.Write(y)
+		return cx.extendTail(a.O, sb, true)
+	}
+	if a.O.Flags()&storage.ObjReversed != 0 {
+		// Only a prepend keeps the result reversed.
+		a.O.Unreverse()
+	}
+	ca := a.O.ExtConcatCount()
+	if n >= storage.MinBufferedLength && ca.Appends() >= storage.BufferAfter {
+		sb := new(storage.StringBuf)
+		sb.Grow(n)
+		var ascii bool
+		if aN <= shortstrings.MaxBytes {
+			data := math.Float64bits(a.N)
+			ascii = shortstrings.IsASCII(data)
+			ab := shortstrings.Bytes(data)
+			sb.Write(ab[:aN])
+		} else {
+			ascii = a.O.IsASCII()
+			sb.WriteString(string(a.O.Text()))
+		}
+		sb.Write(y)
+		return cx.newTail(sb, ascii)
+	}
+	if n <= shortstrings.MaxBytes {
+		var data [shortstrings.MaxBytes]byte
+		ab := shortstrings.Bytes(math.Float64bits(a.N))
+		copy(data[:], ab[:aN])
+		copy(data[aN:], y)
+		return cx.ShortString(wtf8.String(data[:n]))
+	}
+	if n <= storage.MaxStackConcatBytes {
+		var buf [storage.MaxStackConcatBytes]byte
+		if aN <= shortstrings.MaxBytes {
+			ab := shortstrings.Bytes(math.Float64bits(a.N))
+			copy(buf[:], ab[:aN])
+		} else {
+			copy(buf[:], a.O.Text())
+		}
+		copy(buf[aN:], y)
+		return cx.memoizedConcat(&buf, n, storage.NextCount(ca, 0))
+	}
+	var sb strings.Builder
+	sb.Grow(n)
+	if aN <= shortstrings.MaxBytes {
+		ab := shortstrings.Bytes(math.Float64bits(a.N))
+		sb.Write(ab[:aN])
+	} else {
+		sb.WriteString(string(a.O.Text()))
+	}
+	sb.Write(y)
+	return cx.concatenated(wtf8.String(sb.String()), storage.NextCount(ca, 0))
+}
+
+// concatASCIIBytesString returns the concatenation of the non-empty ASCII bytes x and the
+// non-empty string b.
+func (cx *ExecutionContext) concatASCIIBytesString(x []byte, b storage.Value) storage.Value {
+	bN := b.StringByteLength()
+	if len(x) > storage.MaxStringLength-bN {
+		cx.ThrowRangeError("invalid string length")
+	}
+	n := len(x) + bN
+	if b.O.Flags()&storage.ObjReversed != 0 {
+		rb := storage.HeadBuilder(b.O)
+		if rb == nil {
+			rb = new(storage.ReversedBuilder)
+			rb.Sb.Grow(n)
+			rb.Sb.WriteString(string(b.O.Text()))
+		}
+		writeReversedASCIIBytes(&rb.Sb, x)
+		return cx.extendHead(b.O, rb, true)
+	}
+	cb := b.O.ExtConcatCount()
+	if n >= storage.MinBufferedLength && cb.Prepends() >= storage.BufferAfter {
+		rb := new(storage.ReversedBuilder)
+		rb.Sb.Grow(n)
+		var ascii bool
+		if bN <= shortstrings.MaxBytes {
+			data := math.Float64bits(b.N)
+			ascii = shortstrings.IsASCII(data)
+			if ascii {
+				bb := shortstrings.Bytes(data)
+				writeReversedASCIIBytes(&rb.Sb, bb[:bN])
+			} else {
+				storage.WriteReversed(&rb.Sb, b.RawString())
+			}
+		} else {
+			ascii = b.O.IsASCII()
+			storage.WriteReversed(&rb.Sb, b.O.Text())
+		}
+		writeReversedASCIIBytes(&rb.Sb, x)
+		return cx.newHead(rb, ascii)
+	}
+	if n <= shortstrings.MaxBytes {
+		var data [shortstrings.MaxBytes]byte
+		copy(data[:], x)
+		bb := shortstrings.Bytes(math.Float64bits(b.N))
+		copy(data[len(x):], bb[:bN])
+		return cx.ShortString(wtf8.String(data[:n]))
+	}
+	if n <= storage.MaxStackConcatBytes {
+		var buf [storage.MaxStackConcatBytes]byte
+		copy(buf[:], x)
+		if bN <= shortstrings.MaxBytes {
+			bb := shortstrings.Bytes(math.Float64bits(b.N))
+			copy(buf[len(x):], bb[:bN])
+		} else {
+			copy(buf[len(x):], b.O.Text())
+		}
+		return cx.memoizedConcat(&buf, n, storage.NextCount(0, cb))
+	}
+	var sb strings.Builder
+	sb.Grow(n)
+	sb.Write(x)
+	if bN <= shortstrings.MaxBytes {
+		bb := shortstrings.Bytes(math.Float64bits(b.N))
+		sb.Write(bb[:bN])
+	} else {
+		sb.WriteString(string(b.O.Text()))
+	}
+	return cx.concatenated(wtf8.String(sb.String()), storage.NextCount(0, cb))
+}
+
+func writeReversedASCIIBytes(sb *storage.StringBuf, p []byte) {
+	for _, v := range slices.Backward(p) {
+		_ = sb.WriteByte(v)
+	}
+}
+
 // concatReversed is [ExecutionContext.concat] for operands one or both of which are reversed strings.
 func (cx *ExecutionContext) concatReversed(a storage.Value, x wtf8.String, b storage.Value, y wtf8.String) storage.Value {
 	ar := a.IsString() && a.O.Flags()&storage.ObjReversed != 0
