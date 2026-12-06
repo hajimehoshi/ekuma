@@ -12,7 +12,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// maxRetainedBuffer is the largest string buffer that a [Parser] keeps for the next call.
+// maxRetainedBuffer is the largest capacity, in bytes, of a buffer that a [Parser] or [Stringifier] keeps between calls.
 const maxRetainedBuffer = 1 << 23
 
 // Record is a JSON Parse Record: what a part of the text produced, for [Revive].
@@ -125,7 +125,7 @@ func (p *Parser) release() {
 	p.buf.Release(maxRetainedBuffer)
 }
 
-// maxRetainedScratch is the largest number of elements that a scratch slice of the parser keeps for the next call.
+// maxRetainedScratch is the largest capacity, in elements, of a scratch slice that a [Parser] or [Stringifier] keeps between calls.
 const maxRetainedScratch = 1 << 16
 
 // releaseScratch clears the active elements of s and returns s[:0], or nil when cap(s)

@@ -68,7 +68,7 @@ func cacheAt(caches *[]engine.PropertyCache, i int) *engine.PropertyCache {
 }
 
 // Stringifier converts values to JSON text. The zero value is ready to use.
-// A Stringifier keeps its output buffer between calls.
+// A Stringifier keeps its output buffer and scratch storage between calls but no references to values.
 type Stringifier struct {
 	out  []byte
 	busy bool
