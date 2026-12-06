@@ -3292,6 +3292,96 @@ func BenchmarkPerfOptimizations(b *testing.B) {
 			setup: `const like = { length: 1024 }; for (let i = 0; i < 1024; i++) like[i] = i;`,
 			run:   `Array.from(like);`,
 		},
+		{
+			name:  "ArrayFromArrayLikeMap",
+			setup: `const like = { length: 1024 };`,
+			run:   `Array.from(like, (_, i) => i);`,
+		},
+		{
+			name:  "ArrayFromIterableInts",
+			setup: `const a = Array.from({ length: 1024 }, (_, i) => i);`,
+			run:   `Array.from(a);`,
+		},
+		{
+			name:  "ArrayFilterInts",
+			setup: `const a = Array.from({ length: 1024 }, (_, i) => i);`,
+			run:   `a.filter(x => (x & 1) === 0);`,
+		},
+		{
+			name:  "ArrayFilterFloats",
+			setup: `const a = Array.from({ length: 1024 }, (_, i) => i + 0.5);`,
+			run:   `a.filter(x => x > 500);`,
+		},
+		{
+			name: "IncGetIndexPackedInts",
+			setup: `
+				const a = [];
+				for (let k = 0; k < 1024; k++) a.push(k);
+				function sum3(arr) {
+					let s = 0, i0 = -1, i1 = 0, i2 = 1;
+					for (let k = 0; k < 1000; k++) {
+						s = s + arr[++i0] + arr[++i1] + arr[++i2];
+					}
+					return s;
+				}
+			`,
+			run: `sum3(a);`,
+		},
+		{
+			name: "StringPlusNumberShort",
+			setup: `
+				function run() {
+					let r;
+					for (let i = 0; i < 1000; i++) r = "k" + i;
+					return r;
+				}
+			`,
+			run: `run();`,
+		},
+		{
+			name: "StringPlusNumberMedium",
+			setup: `
+				function run() {
+					let r;
+					for (let i = 0; i < 1000; i++) r = "item_prefix_" + i;
+					return r;
+				}
+			`,
+			run: `run();`,
+		},
+		{
+			name: "StringPlusNumberAppendLoop",
+			setup: `
+				function run() {
+					let s = "x";
+					for (let i = 0; i < 200; i++) s += i;
+					return s;
+				}
+			`,
+			run: `run();`,
+		},
+		{
+			name: "NumberPlusStringMedium",
+			setup: `
+				function run() {
+					let r;
+					for (let i = 0; i < 1000; i++) r = i + "_item_suffix";
+					return r;
+				}
+			`,
+			run: `run();`,
+		},
+		{
+			name: "NumberPlusStringPrependLoop",
+			setup: `
+				function run() {
+					let s = "x";
+					for (let i = 0; i < 200; i++) s = i + s;
+					return s;
+				}
+			`,
+			run: `run();`,
+		},
 	}
 	for _, tc := range cases {
 		b.Run(tc.name, func(b *testing.B) {
