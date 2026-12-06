@@ -1202,7 +1202,8 @@ func arraySort(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	}
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
-	var vals []storage.Value
+	capHint := int(min(n, int64(storage.ElementCount(storage.ObjectValue(o)))))
+	vals := make([]storage.Value, 0, capHint)
 	undefs := int64(0)
 	for i := int64(0); i < n; i++ {
 		v, ok := storage.Element(o, i)

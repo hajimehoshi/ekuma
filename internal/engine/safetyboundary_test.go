@@ -608,6 +608,7 @@ func TestChainWalkPolling(t *testing.T) {
 var narrowingIntAllowlist = map[string]string{
 	"builtin.arrayMap":              "clamped to min(l.n, int64(storage.ElementCount(...))), an int",
 	"builtin.arrayFilter":           "clamped to min(l.n, int64(storage.ElementCount(...))), an int",
+	"builtin.arraySort":             "clamped to min(n, int64(storage.ElementCount(...))), an int",
 	"builtin.writeSeparators":       "checked count <= int64(b.Limit) (<= MaxStringLength)",
 	"builtin.flattenIntoArray":      "clamped to [1, storage.PollInterval]",
 	"builtin.arrayBufferResize":     "checked n <= int64(b.MaxByteLength()) (<= MaxBufferLength)",
