@@ -627,19 +627,33 @@ func TestAwaitJobsNotifiedBeforeTimeout(t *testing.T) {
 	})
 }
 
+type cancelRandSource struct {
+	cancel context.CancelFunc
+}
+
+func (s *cancelRandSource) Uint64() uint64 {
+	if s.cancel != nil {
+		s.cancel()
+		s.cancel = nil
+	}
+	return 0
+}
+
 func TestAwaitJobsCancellationAfterLastJob(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var vm ekuma.VM
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		vm.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) { cancel() })
+		// Math.random uses a host callback without a context, so canceling ctx during the
+		// last job without a following poll leaves the completed job's result intact.
+		vm.SetRandomSource(&cancelRandSource{cancel: cancel})
 		run(t, &vm, `Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1)
-			.value.then(() => { throw 42; });`)
+			.value.then(() => { Math.random(); });`)
 		if ran, err := vm.AwaitJobs(ctx); !ran || err != nil {
 			t.Errorf("AwaitJobs = %t, %v, want true, nil", ran, err)
 		}
 		if ctx.Err() == nil {
-			t.Error("the rejection handler did not cancel the context")
+			t.Error("the random source did not cancel the context")
 		}
 	})
 }

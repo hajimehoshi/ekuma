@@ -570,6 +570,54 @@ func TestCallbackContextCancellation(t *testing.T) {
 		})
 	})
 
+	t.Run("cancel during only unhandled rejection", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var vm ekuma.VM
+			cause := errors.New("stop on last report")
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+
+			var calls int
+			vm.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) {
+				calls++
+				cancel(cause)
+				synctest.Wait()
+			})
+
+			_, err := runScript(ctx, &vm, "rej", `Promise.reject("only")`)
+			if !errors.Is(err, cause) {
+				t.Errorf("Evaluate err = %v, want %v", err, cause)
+			}
+			if calls != 1 {
+				t.Errorf("rejection callback calls = %d, want 1", calls)
+			}
+		})
+	})
+
+	t.Run("recovered child interruption inside SetUnhandledRejection", func(t *testing.T) {
+		var vm ekuma.VM
+		childCause := errors.New("child canceled in rejection")
+		childCtx, childCancel := context.WithCancelCause(t.Context())
+		childCancel(childCause)
+
+		var calls int
+		vm.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) {
+			calls++
+			func() {
+				defer func() { _ = recover() }()
+				_, _ = vm.Global().Get(childCtx, "Object")
+			}()
+		})
+
+		_, err := runScript(t.Context(), &vm, "rej", `Promise.reject("a"); Promise.reject("b")`)
+		if !errors.Is(err, childCause) {
+			t.Errorf("Evaluate err = %v, want %v", err, childCause)
+		}
+		if calls != 1 {
+			t.Errorf("rejection callback calls = %d, want 1", calls)
+		}
+	})
+
 	t.Run("reentrant call with canceled ctx inside SetImportMeta", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			var vm ekuma.VM
@@ -824,6 +872,152 @@ import("dep.js").catch(() => { caught = true; });`)
 		}
 		if !partial.IsUndefined() {
 			t.Errorf("import.meta.partial = %v, want undefined", partial)
+		}
+	})
+
+	t.Run("SetUnhandledRejection single rejection", func(t *testing.T) {
+		var vm ekuma.VM
+		cause := errors.New("canceled in unhandled rejection")
+		ctx, cancel := newLateContext(t.Context())
+		defer cancel(nil)
+
+		var calls int
+		vm.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) {
+			calls++
+			cancel(cause)
+		})
+
+		if _, err := runScript(ctx, &vm, "rej.js", `Promise.reject("only")`); err != cause {
+			t.Errorf("Evaluate err = %v, want %v", err, cause)
+		}
+		if calls != 1 {
+			t.Errorf("rejection callback calls = %d, want 1", calls)
+		}
+	})
+
+	t.Run("SetUnhandledRejection batch stops subsequent reports", func(t *testing.T) {
+		var vm ekuma.VM
+		cause := errors.New("canceled in unhandled rejection batch")
+		ctx, cancel := newLateContext(t.Context())
+		defer cancel(nil)
+
+		var calls int
+		vm.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) {
+			calls++
+			cancel(cause)
+		})
+
+		if _, err := runScript(ctx, &vm, "rej.js", `Promise.reject("a"); Promise.reject("b")`); err != cause {
+			t.Errorf("Evaluate err = %v, want %v", err, cause)
+		}
+		if calls != 1 {
+			t.Errorf("rejection callback calls = %d, want 1", calls)
+		}
+	})
+}
+
+// TestCallbackRecoveredChildInterruption verifies that SetModuleLoader and SetImportMeta resume
+// a recovered child-context interruption immediately upon callback return, before validating or
+// converting return values/errors.
+func TestCallbackRecoveredChildInterruption(t *testing.T) {
+	t.Run("SetModuleLoader returns foreign Module", func(t *testing.T) {
+		var vm, otherVM ekuma.VM
+		foreignMod, err := otherVM.ParseModule(t.Context(), "foreign.js", `export const x = 1;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		childCause := errors.New("child canceled in loader")
+		childCtx, childCancel := context.WithCancelCause(t.Context())
+		childCancel(childCause)
+
+		vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+			func() {
+				defer func() { _ = recover() }()
+				_, _ = vm.Global().Get(childCtx, "Object")
+			}()
+			return foreignMod, nil
+		})
+
+		m, err := vm.ParseModule(t.Context(), "main.js", `import "dep.js";`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.LoadRequestedModules(t.Context()); !errors.Is(err, childCause) {
+			t.Errorf("LoadRequestedModules err = %v, want %v", err, childCause)
+		}
+	})
+
+	t.Run("SetModuleLoader returns foreign ScriptError", func(t *testing.T) {
+		var vm, otherVM ekuma.VM
+		foreignVal := otherVM.ValueOf(map[string]any{"x": 1})
+		childCause := errors.New("child canceled in loader error")
+		childCtx, childCancel := context.WithCancelCause(t.Context())
+		childCancel(childCause)
+
+		vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+			func() {
+				defer func() { _ = recover() }()
+				_, _ = vm.Global().Get(childCtx, "Object")
+			}()
+			return nil, &ekuma.ScriptError{Value: foreignVal}
+		})
+
+		m, err := vm.ParseModule(t.Context(), "main.js", `import "dep.js";`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.LoadRequestedModules(t.Context()); !errors.Is(err, childCause) {
+			t.Errorf("LoadRequestedModules err = %v, want %v", err, childCause)
+		}
+	})
+
+	t.Run("SetImportMeta returns invalid and foreign values", func(t *testing.T) {
+		var vm, otherVM ekuma.VM
+		foreignVal := otherVM.ValueOf(map[string]any{"x": 1})
+		childCause := errors.New("child canceled in import.meta")
+		childCtx, childCancel := context.WithCancelCause(t.Context())
+		childCancel(childCause)
+
+		var calls int
+		vm.SetImportMeta(func(_ context.Context, m *ekuma.Module) map[string]any {
+			calls++
+			if calls == 1 {
+				func() {
+					defer func() { _ = recover() }()
+					_, _ = vm.Global().Get(childCtx, "Object")
+				}()
+				return map[string]any{
+					"bad":     struct{}{},
+					"foreign": foreignVal,
+				}
+			}
+			return map[string]any{"url": m.Name()}
+		})
+
+		m, err := vm.ParseModule(t.Context(), "meta.js", `export function getMeta() { return import.meta.url; }`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Evaluate(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		ns, err := m.Namespace(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ns.Call(t.Context(), "getMeta"); !errors.Is(err, childCause) {
+			t.Errorf("Call(getMeta) err = %v, want %v", err, childCause)
+		}
+		// Subsequent access retries cleanly without half-initialized state.
+		v, err := ns.Call(t.Context(), "getMeta")
+		if err != nil {
+			t.Fatalf("retry Call(getMeta): %v", err)
+		}
+		if got, want := v.String(), "meta.js"; got != want {
+			t.Errorf("import.meta.url = %q, want %q", got, want)
+		}
+		if calls != 2 {
+			t.Errorf("SetImportMeta calls = %d, want 2", calls)
 		}
 	})
 }

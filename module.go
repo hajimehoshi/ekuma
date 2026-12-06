@@ -108,6 +108,7 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 		}
 		ctx := vm.ctx
 		m, err := f(ctx, r)
+		cx.ResumeInterruption()
 		vm.interruptIfDone(ctx)
 		if err != nil {
 			return nil, vm.engineError(err)
@@ -159,6 +160,7 @@ func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]an
 		pm := m.HostDefined().(*Module)
 		ctx := vm.ctx
 		props := f(ctx, pm)
+		cx.ResumeInterruption()
 		vm.interruptIfDone(ctx)
 		keys := make([]string, 0, len(props))
 		for k := range props {

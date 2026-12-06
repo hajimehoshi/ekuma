@@ -520,9 +520,12 @@ func (vm *VM) SetUnhandledRejection(f func(ctx context.Context, promise, reason 
 		vm.e.SetHostUnhandledRejection(nil)
 		return
 	}
-	vm.e.SetHostUnhandledRejection(func(_ *engine.ExecutionContext, promise, reason storage.Value) {
+	vm.e.SetHostUnhandledRejection(func(cx *engine.ExecutionContext, promise, reason storage.Value) {
 		// The reason is converted in the realm of the promise, as [Value.PromiseState] converts it.
-		f(vm.ctx, fromEngine(promise), fromEngineIn(engine.CreationContext(promise.Object()), reason))
+		ctx := vm.ctx
+		f(ctx, fromEngine(promise), fromEngineIn(engine.CreationContext(promise.Object()), reason))
+		cx.ResumeInterruption()
+		vm.interruptIfDone(ctx)
 	})
 }
 
