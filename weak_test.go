@@ -647,7 +647,7 @@ func TestWeakMapValueReferencesKey(t *testing.T) {
 
 func TestWeakRefTargetKeptDuringJob(t *testing.T) {
 	var vm ekuma.VM
-	gc := vm.FuncOf("gc", func(ekuma.Value, []ekuma.Value) (any, error) {
+	gc := vm.FuncOf("gc", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		runtime.GC()
 		return nil, nil
 	})
@@ -729,7 +729,7 @@ func TestFinalizationRegistryMicrotasksAndThrow(t *testing.T) {
 	t.Run("drains promise jobs and reports unhandled rejections", func(t *testing.T) {
 		var vm ekuma.VM
 		var rejected string
-		vm.SetUnhandledRejection(func(promise, reason ekuma.Value) {
+		vm.SetUnhandledRejection(func(_ context.Context, promise, reason ekuma.Value) {
 			rejected = reason.String()
 		})
 		if _, err := runScript(t.Context(), &vm, "setup", `

@@ -379,7 +379,7 @@ func BenchmarkOpenUpvalues(b *testing.B) {
 		for _, slots := range []int{4, 4096} {
 			b.Run(fmt.Sprintf("%s/open=%d", kind, slots), func(b *testing.B) {
 				var vm ekuma.VM
-				timeCaptures := vm.FuncOf("timeCaptures", func(_ ekuma.Value, args []ekuma.Value) (any, error) {
+				timeCaptures := vm.FuncOf("timeCaptures", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
 					if args[0].Bool() {
 						b.ResetTimer()
 					} else {
@@ -966,7 +966,7 @@ func BenchmarkImportedCall(b *testing.B) {
 			"lib":  "export " + lib,
 			"main": `import { add } from "lib";` + loop + `globalThis.run = run;`,
 		})
-		m, err := l.load(ekuma.ModuleRequest{Specifier: "main"})
+		m, err := l.load(b.Context(), ekuma.ModuleRequest{Specifier: "main"})
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -1003,7 +1003,7 @@ func BenchmarkNewVM(b *testing.B) {
 	b.Run("hostCall", func(b *testing.B) {
 		b.ReportAllocs()
 		ctx := b.Context()
-		increment := func(_ ekuma.Value, args []ekuma.Value) (any, error) {
+		increment := func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
 			return args[0].Int() + 1, nil
 		}
 		for b.Loop() {

@@ -16,6 +16,13 @@
 // and the stop continues when it returns. A context that becomes done after its call returns
 // has no effect.
 //
+// Host callbacks ([Func], [VM.SetUnhandledRejection], [VM.SetModuleLoader], and
+// [VM.SetImportMeta]) receive the [context.Context] of the innermost active Go call into
+// the VM. Callbacks invoked while draining pending jobs or reporting unhandled rejections
+// receive the context of the outermost call draining those jobs, rather than the context
+// of the earlier call that queued them; use [VM.WithContinuationData] to carry host state
+// captured at registration time across asynchronous continuations.
+//
 // Internal operation failures return an [*InternalError] from the outermost Go call
 // executing JavaScript. They stop execution without running JavaScript catch or finally
 // blocks, discard pending jobs, and reject unfinished module evaluations. Side effects remain.

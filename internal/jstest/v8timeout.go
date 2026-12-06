@@ -28,7 +28,7 @@ type v8EventLoop struct {
 }
 
 func (q *v8EventLoop) install(ctx context.Context, r *ekuma.Realm) error {
-	setTimeout := r.FuncOf("setTimeout", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	setTimeout := r.FuncOf("setTimeout", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		if len(args) == 0 || args[0].Type() != ekuma.TypeFunction {
 			return 0, nil
 		}
@@ -42,7 +42,7 @@ func (q *v8EventLoop) install(ctx context.Context, r *ekuma.Realm) error {
 	if err := r.Global().Set(ctx, "setTimeout", setTimeout); err != nil {
 		return err
 	}
-	clearTimeout := r.FuncOf("clearTimeout", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	clearTimeout := r.FuncOf("clearTimeout", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		if len(args) != 0 && args[0].Type() == ekuma.TypeNumber {
 			id := int(numconv.ToInt32(args[0].Float()))
 			if id > q.lastRemovedID && id-q.lastRemovedID <= len(q.pending) {

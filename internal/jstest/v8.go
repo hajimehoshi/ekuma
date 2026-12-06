@@ -715,7 +715,7 @@ func (v *v8Test) executeScripts(ctx context.Context, host *V8, checkout fs.FS, t
 		now := *v.environment.FixedTime
 		vm.SetClock(func() time.Time { return now })
 	}
-	recordPrint := func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	recordPrint := func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		lastPrint = firstLine(fmt.Sprint(args))
 		return ekuma.Undefined, nil
 	}
@@ -776,7 +776,7 @@ func (v *v8Test) executeScripts(ctx context.Context, host *V8, checkout fs.FS, t
 		}
 	}
 	vm.SetModuleLoader(scripts.loadModule)
-	vm.SetImportMeta(func(m *ekuma.Module) map[string]any {
+	vm.SetImportMeta(func(_ context.Context, m *ekuma.Module) map[string]any {
 		return map[string]any{"url": m.Name()}
 	})
 	files := directives.files
@@ -892,7 +892,7 @@ func (s *v8Scripts) readModuleFile(name string) ([]byte, error) {
 	return fs.ReadFile(s.checkout, filepath.ToSlash(file))
 }
 
-func (s *v8Scripts) loadModule(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+func (s *v8Scripts) loadModule(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 	loader := &s.contextFor(req.Realm).modules
 	typ, typed := req.Attributes["type"]
 	if strings.HasPrefix(req.Specifier, v8DataURLPrefix) {
@@ -905,14 +905,14 @@ func (s *v8Scripts) loadModule(req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		if typed && typ != "text" && typ != "json" {
 			return nil, fmt.Errorf("d8: unsupported data URL module type %q", typ)
 		}
-		return loader.loadFile(name, typ)
+		return loader.loadFile(ctx, name, typ)
 	}
 	dir := s.cwd
 	if !v8ModuleURL(req.ReferrerName) {
 		referrer := cmp.Or(req.ReferrerName, s.entry)
 		dir = filepath.Dir(v8ModuleName(s.cwd, referrer))
 	}
-	return loader.loadFile(v8ModuleName(dir, req.Specifier), typ)
+	return loader.loadFile(ctx, v8ModuleName(dir, req.Specifier), typ)
 }
 
 func (s *v8Scripts) evaluate(ctx context.Context, script *ekuma.Script) (bool, error) {
@@ -944,7 +944,7 @@ func (s *v8Scripts) installLoader(ctx context.Context, realm *ekuma.Realm) error
 	if err != nil {
 		return err
 	}
-	throw := func(ctor ekuma.Value, message string) error {
+	throw := func(ctx context.Context, ctor ekuma.Value, message string) error {
 		e, err := ctor.New(ctx, message)
 		if err != nil {
 			return err
@@ -953,7 +953,7 @@ func (s *v8Scripts) installLoader(ctx context.Context, realm *ekuma.Realm) error
 			Value: e,
 		}
 	}
-	execute := func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	execute := func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		for _, arg := range args {
 			str, err := toString.Invoke(ctx, arg)
 			if err != nil {
@@ -963,13 +963,13 @@ func (s *v8Scripts) installLoader(ctx context.Context, realm *ekuma.Realm) error
 			selected := s.contextFor(s.current)
 			src, err := fs.ReadFile(s.checkout, path.Clean(filepath.ToSlash(name)))
 			if err != nil {
-				return nil, throw(selected.errorCtor, "Error loading file: "+name)
+				return nil, throw(ctx, selected.errorCtor, "Error loading file: "+name)
 			}
 			// d8 executes a classic script even when its name ends in .mjs.
 			script, err := s.current.ParseScript(filepath.FromSlash(name), string(src))
 			if err != nil {
 				if se, ok := err.(*ekuma.SyntaxError); ok {
-					return nil, throw(selected.syntaxErrorCtor, se.Message)
+					return nil, throw(ctx, selected.syntaxErrorCtor, se.Message)
 				}
 				return nil, err
 			}
@@ -980,9 +980,9 @@ func (s *v8Scripts) installLoader(ctx context.Context, realm *ekuma.Realm) error
 	if err := global.Set(ctx, "load", realm.FuncOf("load", execute)); err != nil {
 		return err
 	}
-	exists := func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	exists := func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		if len(args) == 0 {
-			return nil, throw(errorCtor, "exists() takes one argument")
+			return nil, throw(ctx, errorCtor, "exists() takes one argument")
 		}
 		str, err := toString.Invoke(ctx, args[0])
 		if err != nil {
@@ -1081,7 +1081,7 @@ func (s *v8Scripts) runScript(ctx context.Context, loop *v8EventLoop, file, src 
 }
 
 func (s *v8Scripts) runModule(ctx context.Context, loop *v8EventLoop, name string) suiteResult {
-	mod, err := s.contextFor(s.current).modules.loadFile(name, "")
+	mod, err := s.contextFor(s.current).modules.loadFile(ctx, name, "")
 	if err != nil {
 		return loop.scriptError(ctx, err)
 	}

@@ -35,7 +35,7 @@ func TestForeignValueEntry(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var a, b ekuma.VM
 			foreign := a.ValueOf(map[string]any{"x": 42})
-			f := b.FuncOf("identity", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+			f := b.FuncOf("identity", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 				return args[0], nil
 			})
 			defer func() {
@@ -69,7 +69,7 @@ func TestForeignValueEntry(t *testing.T) {
 				}
 				_, _ = ctor.New(t.Context(), foreign)
 			case "Result", "Exception":
-				callback := b.FuncOf("foreign", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+				callback := b.FuncOf("foreign", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 					if name == "Exception" {
 						return nil, fmt.Errorf("wrapped: %w", &ekuma.ScriptError{Value: foreign})
 					}
@@ -89,7 +89,7 @@ func TestForeignValueEntry(t *testing.T) {
 				}
 				_, _ = foreign.InstanceOf(t.Context(), ctor)
 			case "LoaderException":
-				b.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+				b.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 					return nil, &ekuma.ScriptError{Value: foreign}
 				})
 				m, err := b.ParseModule("main", `import "foreign"`)
@@ -98,7 +98,7 @@ func TestForeignValueEntry(t *testing.T) {
 				}
 				_ = m.LoadRequestedModules(t.Context())
 			case "ImportMeta":
-				b.SetImportMeta(func(m *ekuma.Module) map[string]any {
+				b.SetImportMeta(func(_ context.Context, m *ekuma.Module) map[string]any {
 					return map[string]any{"foreign": foreign}
 				})
 				m, err := b.ParseModule("main", `import.meta.foreign`)
@@ -203,7 +203,7 @@ func TestSharedStringValues(t *testing.T) {
 			name: "Argument",
 			value: func(t *testing.T, vm *ekuma.VM) ekuma.Value {
 				var arg ekuma.Value
-				if err := vm.Global().Set(ctx, "f", vm.FuncOf("f", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+				if err := vm.Global().Set(ctx, "f", vm.FuncOf("f", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 					arg = args[0]
 					return nil, nil
 				})); err != nil {
@@ -220,7 +220,7 @@ func TestSharedStringValues(t *testing.T) {
 			name: "This",
 			value: func(t *testing.T, vm *ekuma.VM) ekuma.Value {
 				var this ekuma.Value
-				if err := vm.Global().Set(ctx, "f", vm.FuncOf("f", func(v ekuma.Value, args []ekuma.Value) (any, error) {
+				if err := vm.Global().Set(ctx, "f", vm.FuncOf("f", func(_ context.Context, v ekuma.Value, args []ekuma.Value) (any, error) {
 					this = v
 					return nil, nil
 				})); err != nil {
@@ -261,7 +261,7 @@ func TestSharedStringValues(t *testing.T) {
 			name: "UnhandledRejection",
 			value: func(t *testing.T, vm *ekuma.VM) ekuma.Value {
 				var reason ekuma.Value
-				vm.SetUnhandledRejection(func(_, r ekuma.Value) {
+				vm.SetUnhandledRejection(func(_ context.Context, _, r ekuma.Value) {
 					reason = r
 				})
 				if _, err := runScript(ctx, vm, "", `Promise.reject("")`); err != nil {
@@ -404,7 +404,7 @@ func TestZeroValue(t *testing.T) {
 		t.Errorf("the zero Value is not equal to Undefined")
 	}
 	var vm ekuma.VM
-	f := vm.FuncOf("f", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	f := vm.FuncOf("f", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		if len(args) == 0 {
 			// Nothing is returned explicitly.
 			return ekuma.Value{}, nil
@@ -455,7 +455,7 @@ func TestValueString(t *testing.T) {
 		{in: ekuma.Undefined, want: "<undefined>"},
 		{in: ekuma.Null, want: "<null>"},
 		{in: vm.Global(), want: "<object>"},
-		{in: vm.FuncOf("f", func(this ekuma.Value, args []ekuma.Value) (any, error) { return nil, nil }), want: "<function>"},
+		{in: vm.FuncOf("f", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) { return nil, nil }), want: "<function>"},
 	}
 	for _, tt := range tests {
 		if got := tt.in.String(); got != tt.want {
@@ -691,7 +691,7 @@ func TestBigIntTooLarge(t *testing.T) {
 	if got := recoverHostPanic(func() { vm.ValueOf(tooLarge) }); got == nil {
 		t.Errorf("ValueOf of a BigInt of 2^30+1 bits did not panic")
 	}
-	if err := vm.Global().Set(t.Context(), "tooLarge", vm.FuncOf("tooLarge", func(ekuma.Value, []ekuma.Value) (any, error) {
+	if err := vm.Global().Set(t.Context(), "tooLarge", vm.FuncOf("tooLarge", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		return tooLarge, nil
 	})); err != nil {
 		t.Fatal(err)
@@ -824,7 +824,7 @@ func TestNewArrayBuffer(t *testing.T) {
 		t.Fatalf("Set: %v", err)
 	}
 	// poke writes b while JavaScript runs, as WebAssembly code does.
-	poke := vm.FuncOf("poke", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	poke := vm.FuncOf("poke", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		b[args[0].Int()] = byte(args[1].Int())
 		return nil, nil
 	})
@@ -909,7 +909,7 @@ func TestDetachArrayBuffer(t *testing.T) {
 	if err := vm.Global().Set(t.Context(), "buf", buf); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
-	grow := vm.FuncOf("grow", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	grow := vm.FuncOf("grow", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		vm.DetachArrayBuffer(buf)
 		// Detaching a detached buffer does nothing.
 		vm.DetachArrayBuffer(buf)
@@ -1019,10 +1019,10 @@ func TestFuncErrors(t *testing.T) {
 	var vm ekuma.VM
 	var caught ekuma.Value
 	funcs := map[string]ekuma.Func{
-		"goError": func(this ekuma.Value, args []ekuma.Value) (any, error) {
+		"goError": func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 			return nil, errors.New("from Go")
 		},
-		"typeError": func(this ekuma.Value, args []ekuma.Value) (any, error) {
+		"typeError": func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 			c, err := vm.Global().Get(ctx, "TypeError")
 			if err != nil {
 				return nil, err
@@ -1033,15 +1033,15 @@ func TestFuncErrors(t *testing.T) {
 			}
 			return nil, &ekuma.ScriptError{Value: e}
 		},
-		"throwValue": func(this ekuma.Value, args []ekuma.Value) (any, error) {
+		"throwValue": func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 			return nil, &ekuma.ScriptError{Value: args[0]}
 		},
-		"rethrow": func(this ekuma.Value, args []ekuma.Value) (any, error) {
+		"rethrow": func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 			// The error of a nested script passes through unchanged, even when it is wrapped.
 			_, err := runScript(ctx, &vm, "inner", `throw globalThis.marker = {}`)
 			return nil, fmt.Errorf("wrapped: %w", err)
 		},
-		"keep": func(this ekuma.Value, args []ekuma.Value) (any, error) {
+		"keep": func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 			caught = args[0]
 			return ekuma.Undefined, nil
 		},
@@ -1084,7 +1084,7 @@ func TestFuncErrors(t *testing.T) {
 func TestErrorUnwrap(t *testing.T) {
 	ctx := t.Context()
 	var vm ekuma.VM
-	fail := vm.FuncOf("fail", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	fail := vm.FuncOf("fail", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		return nil, fmt.Errorf("fail: %w", io.EOF)
 	})
 	if err := vm.Global().Set(ctx, "fail", fail); err != nil {
@@ -1251,7 +1251,7 @@ func TestHostJobBoundary(t *testing.T) {
 				t.Fatal(err)
 			}
 			var reports int
-			vm.SetUnhandledRejection(func(promise, reason ekuma.Value) {
+			vm.SetUnhandledRejection(func(_ context.Context, promise, reason ekuma.Value) {
 				reports++
 				if !reason.Equal(sentinel) {
 					t.Error("rejection lost its identity")
@@ -1275,7 +1275,7 @@ func TestHostJobBoundary(t *testing.T) {
 
 func TestReentrantGetterJobs(t *testing.T) {
 	var vm ekuma.VM
-	read := vm.FuncOf("read", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	read := vm.FuncOf("read", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		_, err := args[0].Get(t.Context(), "x")
 		return nil, err
 	})
@@ -1327,7 +1327,7 @@ func TestGetCancellation(t *testing.T) {
 				ctx, cancel := context.WithCancelCause(t.Context())
 				defer cancel(nil)
 				cause := errors.New("stop property read")
-				stop := vm.FuncOf("stop", func(ekuma.Value, []ekuma.Value) (any, error) {
+				stop := vm.FuncOf("stop", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 					cancel(cause)
 					synctest.Wait()
 					return nil, nil
@@ -1354,7 +1354,7 @@ func TestThrowingCallJobInterruption(t *testing.T) {
 	var vm ekuma.VM
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := vm.Global().Set(t.Context(), "cancel", vm.FuncOf("cancel", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	if err := vm.Global().Set(t.Context(), "cancel", vm.FuncOf("cancel", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		cancel()
 		return nil, nil
 	})); err != nil {
@@ -1386,7 +1386,7 @@ func TestThrowingCallJobInterruption(t *testing.T) {
 // TestJobOrder checks when the jobs run relative to the script and to calls from Go.
 func TestJobOrder(t *testing.T) {
 	var vm ekuma.VM
-	call := vm.FuncOf("call", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	call := vm.FuncOf("call", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		// The jobs do not run while the script that called this is still running.
 		return args[0].Invoke(context.Background())
 	})
@@ -1486,7 +1486,7 @@ func TestCancelBeforeCalls(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				var steps int
-				step := vm.FuncOf("step", func(ekuma.Value, []ekuma.Value) (any, error) {
+				step := vm.FuncOf("step", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 					steps++
 					cancel()
 					// Wait until the VM has received the cancellation.
@@ -1555,7 +1555,7 @@ func TestCancelNested(t *testing.T) {
 	var vm ekuma.VM
 	global := vm.Global()
 	returned := false
-	read := vm.FuncOf("read", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	read := vm.FuncOf("read", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		// The getter inherits the deadline of the outer call.
 		v, err := args[0].Get(context.Background(), "forever")
 		returned = true
@@ -1599,10 +1599,10 @@ func TestArgumentStorageInterrupted(t *testing.T) {
 		t.Fatal(err)
 	}
 	returned := false
-	outer := vm.FuncOf("outer", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	outer := vm.FuncOf("outer", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		v, err := loop.Invoke(ctx, args[0], ekuma.Func(func(ekuma.Value, []ekuma.Value) (any, error) {
+		v, err := loop.Invoke(ctx, args[0], ekuma.Func(func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 			cancel()
 			return nil, nil
 		}))
@@ -1623,10 +1623,10 @@ func TestArgumentStorageInterrupted(t *testing.T) {
 
 func TestArgumentStorageConversionPanicReentrant(t *testing.T) {
 	var vm ekuma.VM
-	inner := vm.FuncOf("inner", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	inner := vm.FuncOf("inner", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		return args[0], nil
 	})
-	outer := vm.FuncOf("outer", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	outer := vm.FuncOf("outer", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		func() {
 			defer func() {
 				if recover() == nil {
@@ -1662,7 +1662,7 @@ func TestCanceledGeneratorRequests(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cause := errors.New("stop generator")
 	cancel(cause)
-	if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(_ ekuma.Value, args []ekuma.Value) (any, error) {
+	if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
 		return args[0].Invoke(ctx)
 	})); err != nil {
 		t.Fatal(err)
@@ -1697,7 +1697,7 @@ func TestCancelNestedContext(t *testing.T) {
 		t.Run(cause.Error(), func(t *testing.T) {
 			var vm ekuma.VM
 			var returned bool
-			invoke := vm.FuncOf("invoke", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+			invoke := vm.FuncOf("invoke", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 				ctx, cancel := context.WithTimeoutCause(t.Context(), 20*time.Millisecond, cause)
 				defer cancel()
 				v, err := args[0].Invoke(ctx)
@@ -1741,7 +1741,7 @@ func TestCancelNestedDoneContext(t *testing.T) {
 	} {
 		var vm ekuma.VM
 		var returned bool
-		if err := vm.Global().Set(t.Context(), "h", vm.FuncOf("h", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+		if err := vm.Global().Set(t.Context(), "h", vm.FuncOf("h", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 			err := call(args[0])
 			returned = true
 			return nil, err
@@ -1775,20 +1775,20 @@ func TestCancelNestedUnobserved(t *testing.T) {
 	global := vm.Global()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	slow := vm.FuncOf("slow", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	slow := vm.FuncOf("slow", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		cancel()
 		// The cancellation is requested on another goroutine.
 		time.Sleep(50 * time.Millisecond)
 		return nil, nil
 	})
-	if err := global.Set(t.Context(), "h", vm.FuncOf("h", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	if err := global.Set(t.Context(), "h", vm.FuncOf("h", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		return slow.Invoke(ctx)
 	})); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
 	errTooLong := errors.New("the script was not stopped")
 	var ticks int
-	if err := global.Set(t.Context(), "tick", vm.FuncOf("tick", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	if err := global.Set(t.Context(), "tick", vm.FuncOf("tick", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		ticks++
 		if ticks > 1_000_000 {
 			return nil, errTooLong
@@ -1811,10 +1811,10 @@ func TestCancelNestedUnobserved(t *testing.T) {
 func TestCancelNestedContextUnobserved(t *testing.T) {
 	var vm ekuma.VM
 	global := vm.Global()
-	if err := global.Set(t.Context(), "h", vm.FuncOf("h", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	if err := global.Set(t.Context(), "h", vm.FuncOf("h", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		slow := vm.FuncOf("slow", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+		slow := vm.FuncOf("slow", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 			cancel()
 			// The cancellation is requested on another goroutine.
 			time.Sleep(50 * time.Millisecond)
@@ -1871,11 +1871,11 @@ func TestCancelNestedRecovered(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			again := vm.FuncOf("again", func(ekuma.Value, []ekuma.Value) (any, error) {
+			again := vm.FuncOf("again", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 				ranAgain = true
 				return nil, nil
 			})
-			invoke := vm.FuncOf("invoke", func(ekuma.Value, []ekuma.Value) (res any, err error) {
+			invoke := vm.FuncOf("invoke", func(context.Context, ekuma.Value, []ekuma.Value) (res any, err error) {
 				defer func() {
 					if r := recover(); r != nil {
 						recovered = true
@@ -1918,7 +1918,7 @@ func TestCancelFillGeneric(t *testing.T) {
 	var vm ekuma.VM
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := vm.Global().Set(t.Context(), "cancel", vm.FuncOf("cancel", func(ekuma.Value, []ekuma.Value) (any, error) {
+	if err := vm.Global().Set(t.Context(), "cancel", vm.FuncOf("cancel", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		cancel()
 		// The cancellation is requested on another goroutine.
 		time.Sleep(50 * time.Millisecond)
@@ -1948,7 +1948,7 @@ func TestCancelSetMethod(t *testing.T) {
 	var vm ekuma.VM
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := vm.Global().Set(t.Context(), "cancel", vm.FuncOf("cancel", func(ekuma.Value, []ekuma.Value) (any, error) {
+	if err := vm.Global().Set(t.Context(), "cancel", vm.FuncOf("cancel", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		cancel()
 		// The cancellation is requested on another goroutine.
 		time.Sleep(50 * time.Millisecond)
@@ -2050,7 +2050,7 @@ func TestCancelSearches(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var canceled bool
-			if err := vm.Global().Set(t.Context(), "cancel", vm.FuncOf("cancel", func(ekuma.Value, []ekuma.Value) (any, error) {
+			if err := vm.Global().Set(t.Context(), "cancel", vm.FuncOf("cancel", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 				canceled = true
 				cancel()
 				// The cancellation is requested on another goroutine.
@@ -2190,7 +2190,7 @@ func TestCancelScans(t *testing.T) {
 				var vm ekuma.VM
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				if err := vm.Global().Set(t.Context(), "cancel", vm.FuncOf("cancel", func(ekuma.Value, []ekuma.Value) (any, error) {
+				if err := vm.Global().Set(t.Context(), "cancel", vm.FuncOf("cancel", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 					if ctx.Err() != nil {
 						t.Errorf("the scan continued after the cancellation")
 					}
@@ -2247,7 +2247,7 @@ func TestInternalErrorReentrant(t *testing.T) {
 	cause := errors.New("broken data")
 	fail := ekuma.InternalFailureFunc(&vm, cause)
 	var continued bool
-	if err := vm.Global().Set(t.Context(), "host", vm.FuncOf("host", func(ekuma.Value, []ekuma.Value) (any, error) {
+	if err := vm.Global().Set(t.Context(), "host", vm.FuncOf("host", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		_, err := fail.Invoke(t.Context())
 		continued = true
 		return nil, err
@@ -2267,7 +2267,7 @@ func TestInternalErrorRecoveredByHost(t *testing.T) {
 	var vm ekuma.VM
 	cause := errors.New("broken data")
 	fail := ekuma.InternalFailureFunc(&vm, cause)
-	if err := vm.Global().Set(t.Context(), "host", vm.FuncOf("host", func(ekuma.Value, []ekuma.Value) (any, error) {
+	if err := vm.Global().Set(t.Context(), "host", vm.FuncOf("host", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		recovered := recoverHostPanic(func() { _, _ = fail.Invoke(t.Context()) })
 		if recovered == nil {
 			t.Error("inner call did not unwind")
@@ -2312,7 +2312,7 @@ func TestGoPanic(t *testing.T) {
 	foreign := foreignVM.Global()
 	global := vm.Global()
 	// Returning another VM's object raises an ownership panic.
-	if err := global.Set(t.Context(), "bad", vm.FuncOf("bad", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	if err := global.Set(t.Context(), "bad", vm.FuncOf("bad", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		return foreign, nil
 	})); err != nil {
 		t.Fatalf("Set: %v", err)
@@ -2379,7 +2379,7 @@ func recoverHostPanic(f func()) (value any) {
 func TestHostPanicReentrantRecovery(t *testing.T) {
 	var vm ekuma.VM
 	marker := new(int)
-	if err := vm.Global().Set(t.Context(), "bad", vm.FuncOf("bad", func(ekuma.Value, []ekuma.Value) (any, error) {
+	if err := vm.Global().Set(t.Context(), "bad", vm.FuncOf("bad", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		panic(marker)
 	})); err != nil {
 		t.Fatal(err)
@@ -2394,7 +2394,7 @@ func TestHostPanicReentrantRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := vm.Global().Set(t.Context(), "recoverInner", vm.FuncOf("recoverInner", func(ekuma.Value, []ekuma.Value) (any, error) {
+	if err := vm.Global().Set(t.Context(), "recoverInner", vm.FuncOf("recoverInner", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		// Repeated failures exhaust the call limit if abandoned frames remain.
 		for range 400 {
 			if got := recoverHostPanic(func() { _, _ = inner.Evaluate(t.Context()) }); got != marker {
@@ -2420,7 +2420,7 @@ func TestHostPanicReentrantRecovery(t *testing.T) {
 func TestHostPanicGenerators(t *testing.T) {
 	var vm ekuma.VM
 	marker := new(int)
-	if err := vm.Global().Set(t.Context(), "bad", vm.FuncOf("bad", func(ekuma.Value, []ekuma.Value) (any, error) {
+	if err := vm.Global().Set(t.Context(), "bad", vm.FuncOf("bad", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		panic(marker)
 	})); err != nil {
 		t.Fatal(err)
@@ -2452,7 +2452,7 @@ func TestHostPanicJobRecovery(t *testing.T) {
 		t.Run(fmt.Sprintf("reports=%t", reports), func(t *testing.T) {
 			var vm ekuma.VM
 			marker := new(int)
-			if err := vm.Global().Set(t.Context(), "bad", vm.FuncOf("bad", func(ekuma.Value, []ekuma.Value) (any, error) {
+			if err := vm.Global().Set(t.Context(), "bad", vm.FuncOf("bad", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 				panic(marker)
 			})); err != nil {
 				t.Fatal(err)
@@ -2468,7 +2468,7 @@ func TestHostPanicJobRecovery(t *testing.T) {
 			}
 			if reports {
 				var notified int
-				vm.SetUnhandledRejection(func(ekuma.Value, ekuma.Value) {
+				vm.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) {
 					notified++
 					recoverInner()
 				})
@@ -2477,7 +2477,7 @@ func TestHostPanicJobRecovery(t *testing.T) {
 					t.Errorf("reports = %d, want 1", notified)
 				}
 			} else {
-				if err := vm.Global().Set(t.Context(), "recoverInner", vm.FuncOf("recoverInner", func(ekuma.Value, []ekuma.Value) (any, error) {
+				if err := vm.Global().Set(t.Context(), "recoverInner", vm.FuncOf("recoverInner", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 					recoverInner()
 					return nil, nil
 				})); err != nil {
@@ -2504,7 +2504,7 @@ func TestHostPanicAsyncGeneratorStep(t *testing.T) {
 		t.Run(src, func(t *testing.T) {
 			var vm ekuma.VM
 			marker := new(int)
-			if err := vm.Global().Set(t.Context(), "bad", vm.FuncOf("bad", func(ekuma.Value, []ekuma.Value) (any, error) {
+			if err := vm.Global().Set(t.Context(), "bad", vm.FuncOf("bad", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 				panic(marker)
 			})); err != nil {
 				t.Fatal(err)
@@ -2682,7 +2682,7 @@ func testCancelBulkCopy(t *testing.T) {
 		var vm ekuma.VM
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		getter := vm.FuncOf("spreadable", func(ekuma.Value, []ekuma.Value) (any, error) {
+		getter := vm.FuncOf("spreadable", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 			cancel()
 			// Wait until the VM has received the cancellation.
 			synctest.Wait()
@@ -2729,7 +2729,7 @@ func TestCancelJobs(t *testing.T) {
 			var vm ekuma.VM
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			if err := vm.Global().Set(t.Context(), "cancel", vm.FuncOf("cancel", func(ekuma.Value, []ekuma.Value) (any, error) {
+			if err := vm.Global().Set(t.Context(), "cancel", vm.FuncOf("cancel", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 				cancel()
 				return nil, nil
 			})); err != nil {
@@ -2830,7 +2830,7 @@ func TestRepeatedCopyInterrupt(t *testing.T) {
 			var vm ekuma.VM
 			cause := errors.New("interrupted")
 			withdraw := func() {}
-			if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+			if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 				withdraw = ekuma.RequestInterrupt(vm.InitialRealm(), cause)
 				return nil, nil
 			})); err != nil {
@@ -2984,10 +2984,10 @@ func TestUnhandledRejection(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var vm ekuma.VM
 			var got []string
-			vm.SetUnhandledRejection(func(promise, reason ekuma.Value) {
+			vm.SetUnhandledRejection(func(_ context.Context, promise, reason ekuma.Value) {
 				got = append(got, reason.String())
 			})
-			inspect := vm.FuncOf("inspect", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+			inspect := vm.FuncOf("inspect", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 				args[0].PromiseState()
 				return nil, nil
 			})
@@ -3006,7 +3006,7 @@ func TestUnhandledRejection(t *testing.T) {
 	// A report can run JavaScript that rejects another promise.
 	var vm ekuma.VM
 	var got []string
-	vm.SetUnhandledRejection(func(promise, reason ekuma.Value) {
+	vm.SetUnhandledRejection(func(_ context.Context, promise, reason ekuma.Value) {
 		got = append(got, reason.String())
 		if reason.String() == "a" {
 			if _, err := runScript(t.Context(), &vm, "report", `Promise.resolve().then(() => { throw "b"; })`); err != nil {
@@ -3135,7 +3135,7 @@ func TestRealmValues(t *testing.T) {
 	if err := g.Set(t.Context(), "other", r.Global()); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
-	inner := r.FuncOf("inner", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	inner := r.FuncOf("inner", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		// The methods of the VM work in the initial realm even in a function of another realm.
 		if err := g.Set(t.Context(), "fromVM", vm.ValueOf([]any{})); err != nil {
 			return nil, err
@@ -3148,11 +3148,11 @@ func TestRealmValues(t *testing.T) {
 	values := map[string]ekuma.Value{
 		"array":  r.ValueOf([]any{}),
 		"object": r.ValueOf(map[string]any{}),
-		"realmFn": r.ValueOf(ekuma.Func(func(this ekuma.Value, args []ekuma.Value) (any, error) {
+		"realmFn": r.ValueOf(ekuma.Func(func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 			return []any{}, nil
 		})),
 		"inner": inner,
-		"vmFn": vm.FuncOf("vmFn", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+		"vmFn": vm.FuncOf("vmFn", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 			return nil, nil
 		}),
 	}
@@ -3259,7 +3259,7 @@ func TestValueOfMapOwnProperties(t *testing.T) {
 
 func TestValueOfUnnamedFunc(t *testing.T) {
 	var vm ekuma.VM
-	v := vm.ValueOf([]any{func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	v := vm.ValueOf([]any{func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		return 7, nil
 	}})
 	f, err := v.Get(t.Context(), "0")
@@ -3811,7 +3811,7 @@ func TestPerformanceOptimizationCorrectness(t *testing.T) {
 func TestFuncOfToString(t *testing.T) {
 	ctx := t.Context()
 	var vm ekuma.VM
-	noop := func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	noop := func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		return nil, nil
 	}
 	const fallback = "function () { [native code] }"

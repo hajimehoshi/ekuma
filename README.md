@@ -174,8 +174,9 @@ Use a context with a deadline to cancel script execution and the promise jobs it
 Property operations such as `Value.Get` and `Value.Set` can run JavaScript through getters,
 setters, or proxies, and module operations such as `Module.LoadRequestedModules`, `Module.Link`,
 `Module.Namespace`, and `VM.ParseJSONModule` can also run pending jobs. Give these operations a
-deadline too when working with values from unreliable scripts. Calls made inside a host callback
-also inherit the outer call's context.
+deadline too when working with values from unreliable scripts. Host callbacks (`Func`,
+`VM.SetUnhandledRejection`, `VM.SetModuleLoader`, and `VM.SetImportMeta`) receive the active
+context, and reentrant calls made inside them also inherit the outer call's context.
 
 Each VM runs in the host process. For untrusted scripts, run Ekuma in a separate process
 with operating-system resource limits. See [Missing](#missing) for the current gaps in

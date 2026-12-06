@@ -67,7 +67,8 @@ type ModuleRequest struct {
 }
 
 // SetModuleLoader sets f as the implementation of HostLoadImportedModule, which import
-// declarations and import() use. f must return a [*Module] belonging to vm and return the
+// declarations and import() use. ctx is the context of the innermost active Go call into
+// the VM. f must return a [*Module] belonging to vm and return the
 // same [*Module] for repeated requests for the same module.
 //
 // The error of f is thrown the way the error of a [Func] is, except that a [*SyntaxError]
@@ -81,7 +82,7 @@ type ModuleRequest struct {
 // without an error, or when the module is being loaded by a call that has not finished.
 // A nil f removes the loader. The loader applies to subsequent module loads. Already loaded
 // modules retain their loaded dependencies.
-func (vm *VM) SetModuleLoader(f func(req ModuleRequest) (*Module, error)) {
+func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*Module, error)) {
 	vm.initIfNeeded()
 	if f == nil {
 		vm.e.SetHostLoadImportedModule(nil)
@@ -100,7 +101,7 @@ func (vm *VM) SetModuleLoader(f func(req ModuleRequest) (*Module, error)) {
 		for _, a := range req.Attributes {
 			r.Attributes[wtf8.ToValidUTF8(a.Key)] = wtf8.ToValidUTF8(a.Value)
 		}
-		m, err := f(r)
+		m, err := f(vm.ctx, r)
 		if err != nil {
 			return nil, vm.engineError(err)
 		}
@@ -131,11 +132,12 @@ func (vm *VM) engineError(err error) error {
 
 // SetImportMeta sets f as the implementation of HostGetImportMetaProperties. On first use of
 // import.meta in a module, f supplies its properties, which are converted with [Realm.ValueOf]
-// in the module's realm. A nil f supplies no properties.
+// in the module's realm. ctx is the context of the innermost active Go call into the VM.
+// A nil f supplies no properties.
 //
 // A reentrant access during f sees the same object, which receives the properties after f
 // returns. If f panics, the next access retries initialization on that object.
-func (vm *VM) SetImportMeta(f func(m *Module) map[string]any) {
+func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]any) {
 	vm.initIfNeeded()
 	if f == nil {
 		vm.e.SetHostGetImportMetaProperties(nil)
@@ -143,7 +145,7 @@ func (vm *VM) SetImportMeta(f func(m *Module) map[string]any) {
 	}
 	vm.e.SetHostGetImportMetaProperties(func(cx *engine.ExecutionContext, m *engine.Module) []engine.ImportMetaProperty {
 		pm := m.HostDefined().(*Module)
-		props := f(pm)
+		props := f(vm.ctx, pm)
 		keys := make([]string, 0, len(props))
 		for k := range props {
 			keys = append(keys, k)

@@ -546,8 +546,8 @@ sab`)
 // interpreter loop, throws a RangeError.
 func TestHostFunctionRecursion(t *testing.T) {
 	var vm ekuma.VM
-	invoke := vm.FuncOf("invoke", func(this ekuma.Value, args []ekuma.Value) (any, error) {
-		return args[0].Invoke(t.Context(), args[0])
+	invoke := vm.FuncOf("invoke", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
+		return args[0].Invoke(ctx, args[0])
 	})
 	if err := vm.Global().Set(t.Context(), "invoke", invoke); err != nil {
 		t.Fatal(err)
@@ -625,7 +625,7 @@ func TestAwaitJobsCancellationAfterLastJob(t *testing.T) {
 		var vm ekuma.VM
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		vm.SetUnhandledRejection(func(ekuma.Value, ekuma.Value) { cancel() })
+		vm.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) { cancel() })
 		run(t, &vm, `Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1)
 			.value.then(() => { throw 42; });`)
 		if ran, err := vm.AwaitJobs(ctx); !ran || err != nil {
@@ -640,8 +640,8 @@ func TestAwaitJobsCancellationAfterLastJob(t *testing.T) {
 func TestAwaitJobsWhileRunning(t *testing.T) {
 	var vm ekuma.VM
 	var awaitErr error
-	f := vm.FuncOf("awaitJobs", func(this ekuma.Value, args []ekuma.Value) (any, error) {
-		_, awaitErr = vm.AwaitJobs(t.Context())
+	f := vm.FuncOf("awaitJobs", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
+		_, awaitErr = vm.AwaitJobs(ctx)
 		return nil, nil
 	})
 	if err := vm.Global().Set(t.Context(), "awaitJobs", f); err != nil {

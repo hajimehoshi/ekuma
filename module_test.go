@@ -38,7 +38,7 @@ func newMemoryModules(vm *ekuma.VM, sources map[string]string) *memoryModules {
 	return l
 }
 
-func (l *memoryModules) load(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+func (l *memoryModules) load(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 	specifier := req.Specifier
 	l.loads[specifier]++
 	if m, ok := l.modules[specifier]; ok {
@@ -60,7 +60,7 @@ func (l *memoryModules) load(req ekuma.ModuleRequest) (*ekuma.Module, error) {
 // after the evaluation completed.
 func (l *memoryModules) run(t *testing.T, name string) ekuma.Value {
 	t.Helper()
-	m, err := l.load(ekuma.ModuleRequest{Specifier: name})
+	m, err := l.load(t.Context(), ekuma.ModuleRequest{Specifier: name})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestModules(t *testing.T) {
 			if v.Type() == ekuma.TypeObject {
 				// A promise of the result.
 				var got ekuma.Value
-				f := vm.FuncOf("", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+				f := vm.FuncOf("", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 					got = args[0]
 					return nil, nil
 				})
@@ -248,7 +248,7 @@ func TestModuleLoadedOnce(t *testing.T) {
 	})
 	v := l.run(t, "main")
 	var same ekuma.Value
-	f := vm.FuncOf("", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	f := vm.FuncOf("", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		same = args[0]
 		return nil, nil
 	})
@@ -265,7 +265,7 @@ func TestModuleLoadedOnce(t *testing.T) {
 
 func TestDynamicImportAttributeGetterDeletesNextProperty(t *testing.T) {
 	var vm ekuma.VM
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		if got := req.Attributes; len(got) != 1 || got["type"] != "json" {
 			t.Errorf("loader attributes = %v, want only type=json", got)
 		}
@@ -293,7 +293,7 @@ func TestDynamicImportLoadError(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		calls++
 		return nil, &ekuma.ScriptError{Value: thrown}
 	})
@@ -323,7 +323,7 @@ func TestDynamicImportLoadError(t *testing.T) {
 func TestModuleReferrer(t *testing.T) {
 	var vm ekuma.VM
 	var referrers []string
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		referrers = append(referrers, req.ReferrerName+":"+req.Specifier)
 		if req.Specifier == "mod" {
 			return vm.ParseModule("mod", `import("fromModule"); eval('import("fromEval")');`)
@@ -354,7 +354,7 @@ func TestShadowRealmImportValue(t *testing.T) {
 	var vm ekuma.VM
 	realms := map[*ekuma.Realm]bool{}
 	calls := 0
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		calls++
 		if req.Realm == vm.InitialRealm() {
 			t.Errorf("the request of a ShadowRealm has the initial realm")
@@ -387,10 +387,10 @@ func TestModuleLoaderJobBoundary(t *testing.T) {
 	loaderErr := errors.New("loader failed")
 	var vm ekuma.VM
 	var reported bool
-	vm.SetUnhandledRejection(func(promise, reason ekuma.Value) {
+	vm.SetUnhandledRejection(func(_ context.Context, promise, reason ekuma.Value) {
 		reported = true
 	})
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		_, err := runScript(t.Context(), &vm, "loader", `Promise.reject("loader");`)
 		if err != nil {
 			t.Fatal(err)
@@ -447,7 +447,7 @@ func TestInternalErrorModule(t *testing.T) {
 func TestHostPanicReentrantModule(t *testing.T) {
 	var vm ekuma.VM
 	marker := errors.New("host panic")
-	if err := vm.Global().Set(t.Context(), "bad", vm.FuncOf("bad", func(ekuma.Value, []ekuma.Value) (any, error) {
+	if err := vm.Global().Set(t.Context(), "bad", vm.FuncOf("bad", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		panic(marker)
 	})); err != nil {
 		t.Fatal(err)
@@ -456,12 +456,12 @@ func TestHostPanicReentrantModule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vm.SetModuleLoader(func(ekuma.ModuleRequest) (*ekuma.Module, error) { return m, nil })
+	vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) { return m, nil })
 	importer, err := vm.ParseModule("importer", `import "abandoned"; globalThis.importerRan = true;`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := vm.Global().Set(t.Context(), "recoverModule", vm.FuncOf("recoverModule", func(ekuma.Value, []ekuma.Value) (any, error) {
+	if err := vm.Global().Set(t.Context(), "recoverModule", vm.FuncOf("recoverModule", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		if got := recoverHostPanic(func() { _, _ = m.Evaluate(t.Context()) }); got != marker {
 			t.Errorf("panic = %v, want original marker", got)
 			return nil, nil
@@ -508,7 +508,7 @@ func TestCancelModule(t *testing.T) {
 
 			// The interruption evaluates the module with an Error made from the cause, which an
 			// importer gets too.
-			vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 				return m, nil
 			})
 			importer, err := vm.ParseModule("importer", `import "endless";`)
@@ -618,7 +618,7 @@ func TestModuleEvaluationError(t *testing.T) {
 func TestDeferredModuleRejectionReporting(t *testing.T) {
 	var vm ekuma.VM
 	var reported []ekuma.Value
-	vm.SetUnhandledRejection(func(promise, reason ekuma.Value) {
+	vm.SetUnhandledRejection(func(_ context.Context, promise, reason ekuma.Value) {
 		reported = append(reported, promise)
 	})
 	modules := newMemoryModules(&vm, map[string]string{
@@ -669,7 +669,7 @@ func TestModuleLoaderErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if tt.err != nil {
-				vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+				vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 					return nil, tt.err
 				})
 			} else {
@@ -707,7 +707,7 @@ func TestModuleLoaderErrorRealm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		if req.Specifier == "dep" {
 			return dep, nil
 		}
@@ -726,7 +726,7 @@ func TestModuleLoaderErrorRealm(t *testing.T) {
 // that does not resolve is an error of Link.
 func TestModuleLinkRetry(t *testing.T) {
 	var vm ekuma.VM
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		return nil, errors.New("not yet")
 	})
 	m, err := vm.ParseModule("main", `import { v } from "dep"; globalThis.result = v;`)
@@ -737,7 +737,7 @@ func TestModuleLinkRetry(t *testing.T) {
 		t.Fatal("Link succeeded with a failing loader")
 	}
 	var referrer *ekuma.Module
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		referrer = req.Referrer
 		return vm.ParseModule(req.Specifier, `export const v = "linked";`)
 	})
@@ -767,7 +767,7 @@ func TestModuleLinkRetry(t *testing.T) {
 func TestModuleLoaderReentry(t *testing.T) {
 	var vm ekuma.VM
 	var reentryErr error
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		reentryErr = req.Referrer.Link(t.Context())
 		return vm.ParseModule(req.Specifier, `export const v = 1;`)
 	})
@@ -788,7 +788,7 @@ func TestModuleLoaderReentry(t *testing.T) {
 func TestModuleOfAnotherVM(t *testing.T) {
 	var vm, other ekuma.VM
 	dep := other.NewDefaultExportSyntheticModule("dep", ekuma.Undefined)
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		return dep, nil
 	})
 	m, err := vm.ParseModule("main", `import "dep";`)
@@ -814,7 +814,7 @@ func TestSyntheticModules(t *testing.T) {
 	if got, want := j.Name(), "data.json"; got != want {
 		t.Errorf("got name %q, want %q", got, want)
 	}
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		if req.Attributes["type"] == "json" {
 			return j, nil
 		}
@@ -898,7 +898,7 @@ func TestSyntheticModuleNamedExports(t *testing.T) {
 		"answer":       r.ValueOf(42),
 		"default":      r.ValueOf("default export"),
 		"display-name": r.ValueOf("native"),
-		"greet": r.FuncOf("greet", func(_ ekuma.Value, _ []ekuma.Value) (any, error) {
+		"greet": r.FuncOf("greet", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
 			return "hello", nil
 		}),
 		"state": vm.ValueOf(map[string]any{}),
@@ -914,7 +914,7 @@ func TestSyntheticModuleNamedExports(t *testing.T) {
 		"native": native,
 		"barrel": barrel,
 	}
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		return modules[req.Specifier], nil
 	})
 	m, err := vm.ParseModule("main", `
@@ -963,7 +963,7 @@ func TestSyntheticModuleMissingExport(t *testing.T) {
 	native := vm.NewSyntheticModule("native", map[string]ekuma.Value{
 		"answer": vm.ValueOf(42),
 	})
-	vm.SetModuleLoader(func(ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
 		return native, nil
 	})
 	m, err := vm.ParseModule("main", `import missing from "native";`)
@@ -1028,7 +1028,7 @@ func TestModuleLinkRealm(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+		vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 			return dep, nil
 		})
 		mainMod, err := vm.ParseModule("main.js", `
@@ -1054,7 +1054,7 @@ func TestModuleLinkRealm(t *testing.T) {
 func TestModuleSource(t *testing.T) {
 	var vm ekuma.VM
 	src := ekuma.NewSourceModule(vm.InitialRealm(), "src", "TestModuleSource")
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		return src, nil
 	})
 	m, err := vm.ParseModule("main", `import source s from "src";
@@ -1081,7 +1081,7 @@ func TestRealmModules(t *testing.T) {
 	var vm ekuma.VM
 	r := vm.NewRealm()
 	got := map[string]*ekuma.Realm{}
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		got[req.ReferrerName+":"+req.Specifier] = req.Realm
 		if req.Specifier == "data" {
 			return req.Realm.ParseJSONModule(t.Context(), "data", `{}`)
@@ -1127,7 +1127,7 @@ func TestImportMeta(t *testing.T) {
 	l := newMemoryModules(&vm, map[string]string{
 		"main": `globalThis.result = import.meta.url;`,
 	})
-	vm.SetImportMeta(func(m *ekuma.Module) map[string]any {
+	vm.SetImportMeta(func(_ context.Context, m *ekuma.Module) map[string]any {
 		return map[string]any{
 			"url": "memory:main",
 		}
@@ -1148,7 +1148,7 @@ func TestImportMetaReentry(t *testing.T) {
 			marker := new(int)
 			var inner ekuma.Value
 			var calls int
-			vm.SetImportMeta(func(*ekuma.Module) map[string]any {
+			vm.SetImportMeta(func(context.Context, *ekuma.Module) map[string]any {
 				calls++
 				if calls == 1 {
 					var err error
@@ -1184,7 +1184,7 @@ func TestImportMetaReentry(t *testing.T) {
 func TestLongImportChain(t *testing.T) {
 	const n = 20000
 	var vm ekuma.VM
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		var i int
 		if _, err := fmt.Sscanf(req.Specifier, "m%d", &i); err != nil {
 			return nil, err
@@ -1232,7 +1232,7 @@ func TestUnboundModule(t *testing.T) {
 			r := vm.NewRealm()
 			dep := r.NewDefaultExportSyntheticModule("prefix.js", r.ValueOf(prefix))
 			var m *ekuma.Module
-			vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 				if req.Realm != r || req.Referrer != m || req.ReferrerName != name || req.Specifier != "./prefix.js" {
 					t.Errorf("unexpected module request: %+v", req)
 				}
@@ -1380,7 +1380,7 @@ func TestLargeModuleGraphs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var vm ekuma.VM
 			loaded := map[string]*ekuma.Module{}
-			vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 				if m, ok := loaded[req.Specifier]; ok {
 					return m, nil
 				}
@@ -1456,7 +1456,7 @@ func TestImportDeferEvaluatingAsyncSCC(t *testing.T) {
 		`,
 	}
 	loaded := map[string]*ekuma.Module{}
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		if m, ok := loaded[req.Specifier]; ok {
 			return m, nil
 		}
@@ -1496,7 +1496,7 @@ func TestImportDeferFailedAsyncDependency(t *testing.T) {
 	})
 	var reasons []ekuma.Value
 	for _, name := range []string{"a", "y"} {
-		m, err := l.load(ekuma.ModuleRequest{Specifier: name})
+		m, err := l.load(t.Context(), ekuma.ModuleRequest{Specifier: name})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1564,7 +1564,7 @@ func TestModuleOperationCanceledBeforeStart(t *testing.T) {
 			var vm ekuma.VM
 			r := vm.NewRealm()
 			loads := 0
-			vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 				loads++
 				return vm.ParseModule(req.Specifier, `export const v = 1;`)
 			})
@@ -1637,7 +1637,7 @@ func TestModuleOperationCancelPendingJobs(t *testing.T) {
 				ctx, cancel := context.WithCancelCause(t.Context())
 				defer cancel(nil)
 				cause := errors.New("stop pending job")
-				if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(ekuma.Value, []ekuma.Value) (any, error) {
+				if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 					cancel(cause)
 					synctest.Wait()
 					return nil, nil
@@ -1658,7 +1658,7 @@ func TestModuleOperationCancelPendingJobs(t *testing.T) {
 				`); err != nil {
 					t.Fatal(err)
 				}
-				vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+				vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 					return vm.ParseModule(req.Specifier, `export const v = 1;`)
 				})
 				m, err := vm.ParseModule("main", `import { v } from "dep"; export { v };`)
@@ -1706,14 +1706,14 @@ func TestModuleOperationCancelPendingJobs(t *testing.T) {
 				ctx, cancel := context.WithCancelCause(t.Context())
 				defer cancel(nil)
 				cause := errors.New("stop loader job")
-				if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(ekuma.Value, []ekuma.Value) (any, error) {
+				if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 					cancel(cause)
 					synctest.Wait()
 					return nil, nil
 				})); err != nil {
 					t.Fatal(err)
 				}
-				vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+				vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 					if _, err := runScript(t.Context(), &vm, "loader", `
 						Promise.resolve().then(() => {
 							stop();
@@ -1772,14 +1772,14 @@ func TestModuleOperationCancelInLoader(t *testing.T) {
 				ctx, cancel := context.WithCancelCause(t.Context())
 				defer cancel(nil)
 				cause := errors.New("outer loader stop")
-				if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(ekuma.Value, []ekuma.Value) (any, error) {
+				if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 					cancel(cause)
 					synctest.Wait()
 					return nil, nil
 				})); err != nil {
 					t.Fatal(err)
 				}
-				vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+				vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 					if _, err := runScript(t.Context(), &vm, "loader", `stop(); for (let i = 0; i < 2; i++) {}`); err != nil {
 						return nil, err
 					}
@@ -1803,7 +1803,7 @@ func TestModuleOperationCancelInLoader(t *testing.T) {
 			innerCause := errors.New("inner loader stop")
 			innerCtx, innerCancel := context.WithCancelCause(t.Context())
 			innerCancel(innerCause)
-			vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 				return vm.ParseJSONModule(innerCtx, req.Specifier, `{}`)
 			})
 			m, err := vm.ParseModule("main", `import data from "dep" with { type: "json" }; export { data };`)

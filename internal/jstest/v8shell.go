@@ -76,7 +76,7 @@ func (s *v8Shell) install(ctx context.Context, host *V8, r *ekuma.Realm, scripts
 	if err != nil {
 		return err
 	}
-	readFile := func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	readFile := func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		name := args[0].String()
 		filename, _, _ := strings.Cut(name, "\x00")
 		data, err := fs.ReadFile(scripts.checkout, path.Clean(filepath.ToSlash(filename)))
@@ -95,7 +95,7 @@ func (s *v8Shell) install(ctx context.Context, host *V8, r *ekuma.Realm, scripts
 		return view, nil
 	}
 	write := func(w io.Writer) ekuma.Func {
-		return func(this ekuma.Value, args []ekuma.Value) (any, error) {
+		return func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 			_, err := io.WriteString(w, args[0].String())
 			return ekuma.Undefined, err
 		}
@@ -104,23 +104,23 @@ func (s *v8Shell) install(ctx context.Context, host *V8, r *ekuma.Realm, scripts
 	if s.recordPrint != nil {
 		recordPrint = r.FuncOf("recordPrint", s.recordPrint)
 	}
-	exit := r.FuncOf("exit", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	exit := r.FuncOf("exit", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		panic(v8ExitCode(args[0].Int()))
 	})
-	terminate := r.FuncOf("terminate", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	terminate := r.FuncOf("terminate", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		if s.withdrawInterrupt == nil {
 			s.withdrawInterrupt = host.RequestInterrupt(r, errV8Termination)
 		}
 		return ekuma.Undefined, nil
 	})
-	terminateNow := r.FuncOf("terminateNow", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	terminateNow := r.FuncOf("terminateNow", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		host.InterruptNow(r, errV8Termination)
 		return ekuma.Undefined, nil
 	})
-	checkReceiver := r.FuncOf("canAccessReceiver", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	checkReceiver := r.FuncOf("canAccessReceiver", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		return host.CanAccessReceiver(r, args[0]), nil
 	})
-	now := r.FuncOf("now", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	now := r.FuncOf("now", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		return s.timestamp(), nil
 	})
 	installed, err := init.Invoke(ctx, map[string]any{
@@ -178,14 +178,14 @@ func v8MarkKey(name ekuma.Value) string {
 	return key
 }
 
-func (s *v8Shell) mark(this ekuma.Value, args []ekuma.Value) (any, error) {
+func (s *v8Shell) mark(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 	timestamp := s.timestamp()
 	// A stored key can outlive the full name, including any suffix after NUL.
 	s.marks[strings.Clone(v8MarkKey(args[0]))] = timestamp
 	return timestamp, nil
 }
 
-func (s *v8Shell) lookupMark(this ekuma.Value, args []ekuma.Value) (any, error) {
+func (s *v8Shell) lookupMark(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 	key := v8MarkKey(args[0])
 	timestamp, ok := s.marks[key]
 	if !ok {
@@ -196,7 +196,7 @@ func (s *v8Shell) lookupMark(this ekuma.Value, args []ekuma.Value) (any, error) 
 	return timestamp, nil
 }
 
-func (s *v8Shell) timer(this ekuma.Value, args []ekuma.Value) (any, error) {
+func (s *v8Shell) timer(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 	method, label := args[0].String(), args[1].String()
 	start, exists := s.timers[label]
 	// d8 keys timers by the full label and prints them as C strings.

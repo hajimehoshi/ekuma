@@ -79,7 +79,7 @@ func (tv *testVM) recordAssertions(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	record := tv.vm.FuncOf("sameValue", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	record := tv.vm.FuncOf("sameValue", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		actual := ekuma.Undefined
 		if len(args) > 0 {
 			actual = args[0]
@@ -89,7 +89,7 @@ func (tv *testVM) recordAssertions(ctx context.Context) error {
 		for i, a := range args {
 			rest[i] = a
 		}
-		return sameValue.Invoke(context.Background(), rest...)
+		return sameValue.Invoke(ctx, rest...)
 	})
 	return assert.Set(ctx, "sameValue", record)
 }

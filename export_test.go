@@ -168,13 +168,13 @@ func NewRealmShared(vm *VM) Value {
 	propKey := vm.hostContext().KeyOfString("shared")
 	var shared storage.Value
 	targets := map[*storage.Object]uint8{}
-	install := func(_ Value, args []Value) (any, error) {
+	install := func(_ context.Context, _ Value, args []Value) (any, error) {
 		target := args[0].value.Object()
 		vm.hostContext().Define(target, key, shared, storage.FlagsData)
 		targets[target] = storage.FlagsData
 		return Undefined, nil
 	}
-	changed := func(_ Value, args []Value) (any, error) {
+	changed := func(_ context.Context, _ Value, args []Value) (any, error) {
 		target := args[0].value.Object()
 		if _, linked := targets[target]; !linked {
 			return Undefined, nil

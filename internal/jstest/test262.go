@@ -317,7 +317,7 @@ func runInVM(h *harness, path string, m metadata, parse parseFunc, timeout time.
 		loader: h.suite.setModuleLoader(&vm, filepath.Dir(path)),
 		parse:  parse,
 	}
-	print := vm.FuncOf("print", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	print := vm.FuncOf("print", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		if len(args) > 0 {
 			tv.printed = append(tv.printed, args[0].String())
 		}
@@ -408,10 +408,10 @@ func (suite *Test262) setModuleLoader(vm *ekuma.VM, dir string) *moduleLoader {
 		loaders[r] = l
 		return l
 	}
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		l := loaderFor(req.Realm)
 		if req.Specifier != moduleSourceSpecifier {
-			return l.loadFile(l.resolveFile(req), req.Attributes["type"])
+			return l.loadFile(ctx, l.resolveFile(req), req.Attributes["type"])
 		}
 		if l.sourceModule == nil {
 			l.sourceModule = suite.NewSourceModule(req.Realm, req.Specifier, "Test262ModuleSource")
@@ -429,7 +429,7 @@ func (l *moduleLoader) resolveFile(req ekuma.ModuleRequest) string {
 	return filepath.Join(dir, filepath.FromSlash(req.Specifier))
 }
 
-func (l *moduleLoader) loadFile(path, typ string) (*ekuma.Module, error) {
+func (l *moduleLoader) loadFile(ctx context.Context, path, typ string) (*ekuma.Module, error) {
 	key := path + "\x00" + typ
 	if m, ok := l.modules[key]; ok {
 		return m, nil
@@ -443,15 +443,15 @@ func (l *moduleLoader) loadFile(path, typ string) (*ekuma.Module, error) {
 	case "":
 		m, err = l.realm.ParseModule(path, string(b))
 	case "json":
-		m, err = l.realm.ParseJSONModule(context.Background(), path, string(b))
+		m, err = l.realm.ParseJSONModule(ctx, path, string(b))
 	case "text":
 		m = l.realm.NewDefaultExportSyntheticModule(path, l.realm.ValueOf(string(b)))
 	case "bytes":
 		var v ekuma.Value
-		v, err = l.call("(n => new Uint8Array(n))", len(b))
+		v, err = l.call(ctx, "(n => new Uint8Array(n))", len(b))
 		if err == nil {
 			ekuma.CopyBytesToJS(v, b)
-			v, err = l.call("(a => new Uint8Array(a.buffer.transferToImmutable()))", v)
+			v, err = l.call(ctx, "(a => new Uint8Array(a.buffer.transferToImmutable()))", v)
 		}
 		m = l.realm.NewDefaultExportSyntheticModule(path, v)
 	default:
@@ -465,12 +465,12 @@ func (l *moduleLoader) loadFile(path, typ string) (*ekuma.Module, error) {
 }
 
 // call calls the function that the script fn evaluates to with arg.
-func (l *moduleLoader) call(fn string, arg any) (ekuma.Value, error) {
-	f, err := runScriptInRealm(context.Background(), l.realm, "loader", fn)
+func (l *moduleLoader) call(ctx context.Context, fn string, arg any) (ekuma.Value, error) {
+	f, err := runScriptInRealm(ctx, l.realm, "loader", fn)
 	if err != nil {
 		return ekuma.Undefined, err
 	}
-	return f.Invoke(context.Background(), arg)
+	return f.Invoke(ctx, arg)
 }
 
 func (tv *testVM) runModule(ctx context.Context, src string) suiteResult {
@@ -522,7 +522,7 @@ func asyncOutcome(printed []string) (suiteResult, bool) {
 // define262 defines the host object $262 of the harness, with the members that the engine supports.
 // agents implements $262.agent, and parse parses the scripts of $262.evalScript.
 func (suite *Test262) define262(vm *ekuma.VM, agents *agentCluster, parse parseFunc) error {
-	o, err := suite.new262(vm, vm.InitialRealm(), parse)
+	o, err := suite.new262(context.Background(), vm, vm.InitialRealm(), parse)
 	if err != nil {
 		return err
 	}
@@ -533,8 +533,7 @@ func (suite *Test262) define262(vm *ekuma.VM, agents *agentCluster, parse parseF
 }
 
 // new262 returns the object $262 for the realm r of vm, without $262.agent.
-func (suite *Test262) new262(vm *ekuma.VM, r *ekuma.Realm, parse parseFunc) (ekuma.Value, error) {
-	ctx := context.Background()
+func (suite *Test262) new262(ctx context.Context, vm *ekuma.VM, r *ekuma.Realm, parse parseFunc) (ekuma.Value, error) {
 	s, err := r.ParseScript("$262", "({})")
 	if err != nil {
 		return ekuma.Undefined, err
@@ -543,9 +542,9 @@ func (suite *Test262) new262(vm *ekuma.VM, r *ekuma.Realm, parse parseFunc) (eku
 	if err != nil {
 		return ekuma.Undefined, err
 	}
-	createRealm := r.FuncOf("createRealm", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	createRealm := r.FuncOf("createRealm", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		nr := vm.NewRealm()
-		o, err := suite.new262(vm, nr, parse)
+		o, err := suite.new262(ctx, vm, nr, parse)
 		if err != nil {
 			return nil, err
 		}
@@ -560,7 +559,7 @@ func (suite *Test262) new262(vm *ekuma.VM, r *ekuma.Realm, parse parseFunc) (eku
 	if err := o.Set(ctx, "AbstractModuleSource", suite.AbstractModuleSource(r)); err != nil {
 		return ekuma.Undefined, err
 	}
-	detach := r.FuncOf("detachArrayBuffer", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	detach := r.FuncOf("detachArrayBuffer", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		v := ekuma.Undefined
 		if len(args) > 0 {
 			v = args[0]
@@ -582,7 +581,7 @@ func (suite *Test262) new262(vm *ekuma.VM, r *ekuma.Realm, parse parseFunc) (eku
 	if err := o.Set(ctx, "detachArrayBuffer", detach); err != nil {
 		return ekuma.Undefined, err
 	}
-	evalScript := r.FuncOf("evalScript", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	evalScript := r.FuncOf("evalScript", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		var src string
 		if len(args) > 0 {
 			src = args[0].String()
@@ -614,7 +613,7 @@ func (suite *Test262) new262(vm *ekuma.VM, r *ekuma.Realm, parse parseFunc) (eku
 	if err := o.Set(ctx, "IsHTMLDDA", suite.NewHTMLDDA(r)); err != nil {
 		return ekuma.Undefined, err
 	}
-	gc := r.FuncOf("gc", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	gc := r.FuncOf("gc", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		runtime.GC()
 		return ekuma.Undefined, nil
 	})
@@ -1002,7 +1001,7 @@ func (c *agentCluster) monotonicNow() float64 {
 
 // define defines $262.agent of the main agent in vm.
 func (c *agentCluster) define(vm *ekuma.VM, o ekuma.Value) error {
-	start := vm.FuncOf("start", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	start := vm.FuncOf("start", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		var src string
 		if len(args) > 0 {
 			src = args[0].String()
@@ -1016,7 +1015,7 @@ func (c *agentCluster) define(vm *ekuma.VM, o ekuma.Value) error {
 		})
 		return ekuma.Undefined, nil
 	})
-	broadcast := vm.FuncOf("broadcast", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	broadcast := vm.FuncOf("broadcast", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		if len(args) == 0 {
 			return nil, errors.New("$262.agent.broadcast: not a SharedArrayBuffer")
 		}
@@ -1042,17 +1041,17 @@ func (c *agentCluster) define(vm *ekuma.VM, o ekuma.Value) error {
 		}
 		return ekuma.Undefined, nil
 	})
-	getReport := vm.FuncOf("getReport", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	getReport := vm.FuncOf("getReport", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		if r, ok := c.takeReport(); ok {
 			return r, nil
 		}
 		return ekuma.Null, nil
 	})
-	sleep := vm.FuncOf("sleep", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	sleep := vm.FuncOf("sleep", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		c.sleep(args)
 		return ekuma.Undefined, nil
 	})
-	now := vm.FuncOf("monotonicNow", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	now := vm.FuncOf("monotonicNow", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		return c.monotonicNow(), nil
 	})
 	f, err := runScript(context.Background(), vm, "$262.agent", "(start, broadcast, getReport, sleep, monotonicNow) => ({start, broadcast, getReport, sleep, monotonicNow})")
@@ -1071,23 +1070,23 @@ func (c *agentCluster) run(a *testAgent, src string) {
 	var vm ekuma.VM
 	vm.SetCanBlock(true)
 	receiver := ekuma.Undefined
-	receive := vm.FuncOf("receiveBroadcast", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	receive := vm.FuncOf("receiveBroadcast", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		if len(args) > 0 {
 			receiver = args[0]
 		}
 		return ekuma.Undefined, nil
 	})
-	report := vm.FuncOf("report", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	report := vm.FuncOf("report", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		if len(args) > 0 {
 			c.report(args[0].String())
 		}
 		return ekuma.Undefined, nil
 	})
-	sleep := vm.FuncOf("sleep", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	sleep := vm.FuncOf("sleep", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		c.sleep(args)
 		return ekuma.Undefined, nil
 	})
-	now := vm.FuncOf("monotonicNow", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	now := vm.FuncOf("monotonicNow", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		return c.monotonicNow(), nil
 	})
 	const define = `(receiveBroadcast, report, sleep, monotonicNow) => {

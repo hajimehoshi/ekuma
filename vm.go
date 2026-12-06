@@ -38,6 +38,9 @@ type VM struct {
 
 	interrupts *interruptRequests
 
+	// ctx is the context of the innermost active call into run.
+	ctx context.Context
+
 	// valuePath holds the maps and slices that ValueOf is converting, from the outermost one.
 	valuePath []containerID
 }
@@ -196,7 +199,7 @@ func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwBigIntOverflo
 		return cx.HostBigInt(x, throwBigIntOverflow)
 	case string:
 		return cx.StringFromGo(x)
-	case func(Value, []Value) (any, error):
+	case func(context.Context, Value, []Value) (any, error):
 		return vm.objectOf(cx, Func(x), throwBigIntOverflow)
 	case Func, *SharedDataBlock, []any, map[string]any:
 		return vm.objectOf(cx, x, throwBigIntOverflow)
@@ -271,6 +274,9 @@ func (vm *VM) leaveContainer(i int) {
 
 // Func is a function implemented in Go.
 //
+// ctx is the context of the innermost active Go call into the VM, or of the outermost call
+// draining pending jobs when the function runs in a job.
+//
 // args is valid only until the function returns. The result is converted with [Realm.ValueOf]
 // of the realm of the function, except that a *big.Int in the result of more than 2^30 bits
 // throws a RangeError, as a BigInt operation of JavaScript with such a result does.
@@ -278,7 +284,7 @@ func (vm *VM) leaveContainer(i int) {
 // A non-nil error is thrown as a JavaScript exception: a [*ScriptError] throws its value,
 // and any other error throws a new Error object made from the error, with its message.
 // [ScriptError.Unwrap] of a [*ScriptError] holding that object returns the error.
-type Func func(this Value, args []Value) (any, error)
+type Func func(ctx context.Context, this Value, args []Value) (any, error)
 
 // FuncOf returns a JavaScript function of the initial realm that calls f. name is the name
 // of the function, which stack traces show. FuncOf panics when f is nil.
@@ -313,7 +319,7 @@ func hostFunction(cx *engine.ExecutionContext, this storage.Value, args []storag
 			vm.args = append(vm.args, fromEngineIn(cx, a))
 		}
 	}
-	res, err := f(fromEngineIn(cx, this), vm.args[n:len(vm.args):len(vm.args)])
+	res, err := f(vm.ctx, fromEngineIn(cx, this), vm.args[n:len(vm.args):len(vm.args)])
 	cx.ResumeInterruption()
 	if err != nil {
 		cx.Throw(vm.thrownValue(cx, err))
@@ -363,15 +369,22 @@ func (vm *VM) run(ctx context.Context, f func() (storage.Value, error)) (Value, 
 		}
 		return Undefined, cause
 	}
+	prevCtx := vm.ctx
+	vm.ctx = ctx
 	if ctx.Done() != nil {
 		var req interruptRequest
 		stop := context.AfterFunc(ctx, func() {
 			vm.interrupts.request(vm.e, &req, context.Cause(ctx))
 		})
 		defer func() {
+			vm.ctx = prevCtx
 			if !stop() {
 				vm.interrupts.release(vm.e, &req)
 			}
+		}()
+	} else {
+		defer func() {
+			vm.ctx = prevCtx
 		}()
 	}
 	v, err := f()
@@ -470,24 +483,27 @@ func (vm *VM) SetCanBlock(canBlock bool) {
 
 // SetUnhandledRejection sets f as the callback for each promise rejected with reason
 // that has no rejection handler. f is called when the outermost call from Go into
-// vm has run the pending jobs, once for each such promise, in the order of rejection. A
+// vm has run the pending jobs, once for each such promise, in the order of rejection.
+// ctx is the context of that outermost call. A
 // promise is reported once, and a handler added later does not undo the report. This
 // includes the promise that [Module.Evaluate] returns for a module that throws.
 //
 // f may call into vm and run JavaScript. The jobs that this queues, and the reports of the
-// promises that this rejects, run before the outermost call returns.
+// promises that this rejects, run before the outermost call returns. Reentrant calls with
+// ctx share its cancellation; to format reason without running JavaScript, use
+// (&[ScriptError]{Value: reason}).Error().
 //
 // The reports that are made after the call go to f, including those of promises that were
 // rejected earlier in a call that is running. A nil f stops the reports, and the promises
 // that would have been reported are discarded.
-func (vm *VM) SetUnhandledRejection(f func(promise, reason Value)) {
+func (vm *VM) SetUnhandledRejection(f func(ctx context.Context, promise, reason Value)) {
 	vm.initIfNeeded()
 	if f == nil {
 		vm.e.SetHostUnhandledRejection(nil)
 		return
 	}
 	vm.e.SetHostUnhandledRejection(func(cx *engine.ExecutionContext, promise, reason storage.Value) {
-		f(fromEngineIn(cx, promise), fromEngineIn(cx, reason))
+		f(vm.ctx, fromEngineIn(cx, promise), fromEngineIn(cx, reason))
 	})
 }
 

@@ -32,7 +32,7 @@ func Example_modules() {
 
 	var vm ekuma.VM
 	modules := map[string]*ekuma.Module{}
-	load := func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	load := func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		// A specifier is relative to the importing module.
 		name := path.Join(path.Dir(req.ReferrerName), req.Specifier)
 		if m, ok := modules[name]; ok {
@@ -44,7 +44,7 @@ func Example_modules() {
 		}
 		var m *ekuma.Module
 		if req.Attributes["type"] == "json" {
-			m, err = vm.ParseJSONModule(context.Background(), name, string(src))
+			m, err = vm.ParseJSONModule(ctx, name, string(src))
 		} else {
 			m, err = vm.ParseModule(name, string(src))
 		}
@@ -56,7 +56,7 @@ func Example_modules() {
 	}
 	vm.SetModuleLoader(load)
 
-	m, err := load(ekuma.ModuleRequest{Specifier: "main.js"})
+	m, err := load(context.Background(), ekuma.ModuleRequest{Specifier: "main.js"})
 	if err != nil {
 		panic(err)
 	}
@@ -88,11 +88,11 @@ func ExampleVM_NewSyntheticModule() {
 	var vm ekuma.VM
 	native := vm.NewSyntheticModule("native", map[string]ekuma.Value{
 		"appName": vm.ValueOf("Ekuma"),
-		"greet": vm.FuncOf("greet", func(_ ekuma.Value, _ []ekuma.Value) (any, error) {
+		"greet": vm.FuncOf("greet", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
 			return "Hello", nil
 		}),
 	})
-	vm.SetModuleLoader(func(req ekuma.ModuleRequest) (*ekuma.Module, error) {
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
 		if req.Specifier != "native" {
 			return nil, fmt.Errorf("unknown module %q", req.Specifier)
 		}
@@ -230,7 +230,7 @@ func Example_sharedArrayBuffer() {
 
 func ExampleVM_FuncOf() {
 	var vm ekuma.VM
-	uppercase := vm.FuncOf("uppercase", func(_ ekuma.Value, args []ekuma.Value) (any, error) {
+	uppercase := vm.FuncOf("uppercase", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
 		if len(args) != 1 || args[0].Type() != ekuma.TypeString {
 			return nil, errors.New("uppercase expects one string")
 		}

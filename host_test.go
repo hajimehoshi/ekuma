@@ -4,6 +4,7 @@
 package ekuma_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -101,7 +102,7 @@ func TestTimeZone(t *testing.T) {
 
 func TestDateTimeZoneAfterArgumentConversion(t *testing.T) {
 	var vm ekuma.VM
-	changeTimeZone := vm.FuncOf("changeTimeZone", func(ekuma.Value, []ekuma.Value) (any, error) {
+	changeTimeZone := vm.FuncOf("changeTimeZone", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		vm.SetTimeZone(time.FixedZone("", 3600))
 		return nil, nil
 	})
@@ -587,7 +588,7 @@ func TestFuncOversizedBigInt(t *testing.T) {
 		{"deep", deepResult},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := vm.Global().Set(t.Context(), "retHuge", vm.FuncOf("retHuge", func(ekuma.Value, []ekuma.Value) (any, error) {
+			if err := vm.Global().Set(t.Context(), "retHuge", vm.FuncOf("retHuge", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 				return tc.result, nil
 			})); err != nil {
 				t.Fatal(err)
@@ -624,7 +625,7 @@ func TestFuncOversizedBigInt(t *testing.T) {
 
 	// Ensure container cycle-tracking state was unwound cleanly after nested RangeErrors.
 	okSlice := []any{1, map[string]any{"ok": big.NewInt(2)}}
-	if err := vm.Global().Set(t.Context(), "retOK", vm.FuncOf("retOK", func(ekuma.Value, []ekuma.Value) (any, error) {
+	if err := vm.Global().Set(t.Context(), "retOK", vm.FuncOf("retOK", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		return okSlice, nil
 	})); err != nil {
 		t.Fatal(err)

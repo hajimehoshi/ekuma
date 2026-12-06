@@ -18,15 +18,15 @@ import (
 func setUpContinuationData(t *testing.T, vm *ekuma.VM) {
 	t.Helper()
 	funcs := map[string]ekuma.Func{
-		"run": func(this ekuma.Value, args []ekuma.Value) (any, error) {
+		"run": func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 			var result ekuma.Value
 			var err error
 			vm.WithContinuationData(args[0].String(), func() {
-				result, err = args[1].Invoke(context.Background())
+				result, err = args[1].Invoke(ctx)
 			})
 			return result, err
 		},
-		"current": func(this ekuma.Value, args []ekuma.Value) (any, error) {
+		"current": func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 			return vm.ContinuationData(), nil
 		},
 	}
@@ -129,7 +129,7 @@ run("A", () => p.then(`+handler+`));`)
 func TestContinuationDataJobPanic(t *testing.T) {
 	var vm ekuma.VM
 	marker := new(int)
-	if err := vm.Global().Set(t.Context(), "bad", vm.FuncOf("bad", func(ekuma.Value, []ekuma.Value) (any, error) {
+	if err := vm.Global().Set(t.Context(), "bad", vm.FuncOf("bad", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		panic(marker)
 	})); err != nil {
 		t.Fatal(err)

@@ -24,7 +24,7 @@ func TestNewPromiseAsyncFunction(t *testing.T) {
 		body     string
 	}
 	results := make(chan result)
-	fetch := vm.FuncOf("fetch", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	fetch := vm.FuncOf("fetch", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		p, res := vm.NewPromise()
 		url := args[0].String()
 		go func() {
@@ -153,7 +153,7 @@ func TestPromiseResolverInterrupt(t *testing.T) {
 		t.Cleanup(func() {
 			cancel(nil)
 		})
-		stop := vm.FuncOf("stop", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+		stop := vm.FuncOf("stop", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 			cancel(errStop)
 			return nil, nil
 		})
@@ -222,7 +222,7 @@ func TestPromiseResolverUnhandledRejection(t *testing.T) {
 	var vm ekuma.VM
 	var got []string
 	var promises []ekuma.Value
-	vm.SetUnhandledRejection(func(promise, reason ekuma.Value) {
+	vm.SetUnhandledRejection(func(_ context.Context, promise, reason ekuma.Value) {
 		promises = append(promises, promise)
 		got = append(got, reason.String())
 	})
@@ -242,8 +242,8 @@ func TestPromiseResolverUnhandledRejection(t *testing.T) {
 	if err := vm.Global().Set(t.Context(), "p", p); err != nil {
 		t.Fatal(err)
 	}
-	reject := vm.FuncOf("reject", func(this ekuma.Value, args []ekuma.Value) (any, error) {
-		return nil, res.Reject(context.Background(), args[0])
+	reject := vm.FuncOf("reject", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
+		return nil, res.Reject(ctx, args[0])
 	})
 	if err := vm.Global().Set(t.Context(), "reject", reject); err != nil {
 		t.Fatal(err)
@@ -257,9 +257,9 @@ func TestPromiseResolverUnhandledRejection(t *testing.T) {
 func TestPromiseJobCreatesSecondRealm(t *testing.T) {
 	var vm ekuma.VM
 	var entered bool
-	newHandler := vm.FuncOf("newHandler", func(ekuma.Value, []ekuma.Value) (any, error) {
+	newHandler := vm.FuncOf("newHandler", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		r := vm.NewRealm()
-		return r.FuncOf("probe", func(ekuma.Value, []ekuma.Value) (any, error) {
+		return r.FuncOf("probe", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 			entered = ekuma.IsEnteredRealm(r)
 			return nil, nil
 		}), nil
@@ -282,7 +282,7 @@ func TestPromiseJobRestoresEnteredRealm(t *testing.T) {
 	}
 	// The host reports the rejection after the job and before leaving drainRealm.
 	var restored bool
-	vm.SetUnhandledRejection(func(promise, reason ekuma.Value) {
+	vm.SetUnhandledRejection(func(_ context.Context, promise, reason ekuma.Value) {
 		restored = ekuma.IsEnteredRealm(drainRealm)
 	})
 	if err := ekuma.InvokeInRealm(t.Context(), drainRealm, enqueue); err != nil {
@@ -300,7 +300,7 @@ func TestUnhandledRejectionRecoveredInterruption(t *testing.T) {
 	cancel(cause)
 
 	var calls int
-	vm.SetUnhandledRejection(func(promise, reason ekuma.Value) {
+	vm.SetUnhandledRejection(func(_ context.Context, promise, reason ekuma.Value) {
 		calls++
 		if calls == 1 {
 			defer func() { _ = recover() }()
@@ -323,7 +323,7 @@ func TestUnhandledRejectionChangesByReports(t *testing.T) {
 	var vm ekuma.VM
 	var got []string
 	run(t, &vm, `Promise.reject("without a callback")`)
-	vm.SetUnhandledRejection(func(promise, reason ekuma.Value) {
+	vm.SetUnhandledRejection(func(_ context.Context, promise, reason ekuma.Value) {
 		got = append(got, reason.String())
 		switch reason.String() {
 		case "a":
@@ -342,7 +342,7 @@ func TestUnhandledRejectionChangesByReports(t *testing.T) {
 	// A report that removes the callback discards the rest.
 	got = nil
 	run(t, &vm, `Promise.reject("e"); Promise.reject("f")`)
-	vm.SetUnhandledRejection(func(promise, reason ekuma.Value) {
+	vm.SetUnhandledRejection(func(_ context.Context, promise, reason ekuma.Value) {
 		got = append(got, reason.String())
 	})
 	run(t, &vm, `Promise.reject("g")`)
@@ -356,14 +356,14 @@ func TestUnhandledRejectionChangesByReports(t *testing.T) {
 func TestUnhandledRejectionInterrupted(t *testing.T) {
 	var vm ekuma.VM
 	var got []string
-	vm.SetUnhandledRejection(func(promise, reason ekuma.Value) {
+	vm.SetUnhandledRejection(func(_ context.Context, promise, reason ekuma.Value) {
 		got = append(got, reason.String())
 	})
 	interrupt := func() {
 		t.Helper()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		stop := vm.FuncOf("stop", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+		stop := vm.FuncOf("stop", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 			cancel()
 			return nil, nil
 		})
@@ -403,7 +403,7 @@ func TestUnhandledRejectionInterrupted(t *testing.T) {
 func TestUnhandledRejectionManyHandledOrder(t *testing.T) {
 	var vm ekuma.VM
 	var reported []int
-	vm.SetUnhandledRejection(func(_, reason ekuma.Value) {
+	vm.SetUnhandledRejection(func(_ context.Context, _, reason ekuma.Value) {
 		reported = append(reported, reason.Int())
 	})
 	run(t, &vm, `
@@ -439,7 +439,7 @@ func TestUnhandledRejectionManyHandledOrder(t *testing.T) {
 
 func BenchmarkPromiseRejectedThenHandledMany(b *testing.B) {
 	var vm ekuma.VM
-	vm.SetUnhandledRejection(func(_, _ ekuma.Value) {})
+	vm.SetUnhandledRejection(func(_ context.Context, _, _ ekuma.Value) {})
 	if _, err := runScript(b.Context(), &vm, "setup", `
 		function run(n) {
 			const ps = new Array(n);

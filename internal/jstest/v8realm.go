@@ -63,17 +63,17 @@ func (h *v8Realms) newEntry(index int, r, previous *ekuma.Realm, shareAccess boo
 	if err := h.loop.install(h.ctx, r); err != nil {
 		return nil, err
 	}
-	create := r.FuncOf("create", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	create := r.FuncOf("create", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		return h.add(h.vm.NewRealm(), args[0].Bool())
 	})
-	lookup := r.FuncOf("lookup", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	lookup := r.FuncOf("lookup", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		i := args[0].Int()
 		if i < 0 || i >= len(h.entries) || h.entries[i] == nil {
 			return ekuma.Undefined, nil
 		}
 		return h.entries[i].object, nil
 	})
-	current := r.FuncOf("current", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	current := r.FuncOf("current", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		for i, entry := range h.entries {
 			if entry != nil && h.host.IsEnteredRealm(entry.realm) {
 				return i, nil
@@ -85,11 +85,11 @@ func (h *v8Realms) newEntry(index int, r, previous *ekuma.Realm, shareAccess boo
 	if err != nil {
 		return nil, err
 	}
-	evaluate := r.FuncOf("evaluate", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	evaluate := r.FuncOf("evaluate", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		s, err := h.host.ParseScriptValue(r, "(d8)", args[0])
 		if se, ok := errors.AsType[*ekuma.SyntaxError](err); ok {
 			// d8 compiles the script before entering the selected realm.
-			e, err := args[1].New(h.ctx, se.Message)
+			e, err := args[1].New(ctx, se.Message)
 			if err != nil {
 				return nil, err
 			}
@@ -109,7 +109,7 @@ func (h *v8Realms) newEntry(index int, r, previous *ekuma.Realm, shareAccess boo
 		}()
 		return h.host.CallScript(s), nil
 	})
-	change := r.FuncOf("change", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	change := r.FuncOf("change", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		return h.change(index, args[0].String())
 	})
 	global := h.host.InstallGlobalProxy(r, view, previous, shareAccess)
@@ -155,7 +155,7 @@ func (h *v8Realms) change(index int, operation string) (bool, error) {
 	return true, nil
 }
 
-func (h *v8Realms) owner(this ekuma.Value, args []ekuma.Value) (any, error) {
+func (h *v8Realms) owner(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 	if len(args) == 0 || (args[0].Type() != ekuma.TypeObject && args[0].Type() != ekuma.TypeFunction) {
 		return nil, errors.New("Invalid argument")
 	}

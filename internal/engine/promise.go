@@ -1086,6 +1086,9 @@ func (cx *ExecutionContext) notifyRejectedPromises() bool {
 		if t.notify == nil {
 			break
 		}
+		if cx.InterruptFlag.Load() {
+			cx.Poll()
+		}
 		t.notify(cx, storage.Value{O: p}, d.result)
 		cx.ResumeInterruption()
 		if cx.abortCause != nil {

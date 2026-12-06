@@ -183,7 +183,7 @@ func TestCrossRealmJoinCycleWithoutIntl(t *testing.T) {
 	// Interruption during a cross-realm cyclic join unwinds active guards.
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := vm.Global().Set(t.Context(), "cancelNow", vm.FuncOf("cancelNow", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	if err := vm.Global().Set(t.Context(), "cancelNow", vm.FuncOf("cancelNow", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		cancel()
 		return nil, nil
 	})); err != nil {
@@ -222,7 +222,7 @@ func TestCrossRealmJoinCycleWithoutIntl(t *testing.T) {
 
 	ctx2, cancel2 := context.WithCancel(t.Context())
 	defer cancel2()
-	if err := vm.Global().Set(t.Context(), "cancelNow", vm.FuncOf("cancelNow", func(this ekuma.Value, args []ekuma.Value) (any, error) {
+	if err := vm.Global().Set(t.Context(), "cancelNow", vm.FuncOf("cancelNow", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		cancel2()
 		return nil, nil
 	})); err != nil {
