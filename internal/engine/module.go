@@ -892,8 +892,8 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 const minListedSet = 16
 
 // evaluationList returns the modules that the evaluation of m evaluates first: those that it
-// requests, except that for a deferred import, only the asynchronous modules that the
-// deferred module depends on.
+// requests, except that a source-phase import contributes none and a deferred import
+// contributes only the asynchronous transitive dependencies of the deferred module.
 func (m *Module) evaluationList() []*Module {
 	var list []*Module
 	// listed holds the modules of list once it is long.
