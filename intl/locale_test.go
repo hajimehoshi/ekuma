@@ -336,3 +336,72 @@ func TestPluralRulesSelectRangeLargeExponent(t *testing.T) {
 		})
 	}
 }
+
+func TestPluralRulesZeroRounded(t *testing.T) {
+	var vm ekuma.VM
+	r := vm.InitialRealm()
+	got := evalLocale(t, r, `
+		const out = [];
+		const cases = [
+			{
+				notation: "scientific",
+				vals: [0, -0, 10, 100, 0.1, -0.1],
+				ranges: [[0, 10], [10, 100], [0.1, 10], [-10, 10]],
+			},
+			{
+				notation: "engineering",
+				vals: [0, -0, 1000, 1e6, 0.001, -0.001],
+				ranges: [[0, 1000], [1000, 1e6], [0.001, 1000], [-1000, 1000]],
+			},
+			{
+				notation: "compact",
+				vals: [0, -0, 1000, 1e6, 0.1, -1000],
+				ranges: [[0, 1000], [1000, 1e6], [0.1, 1000], [-1000, 1000]],
+			},
+		];
+		for (const { notation, vals, ranges } of cases) {
+			const ruInt = new Intl.PluralRules("ru", {
+				notation,
+				roundingIncrement: 5,
+				roundingMode: "trunc",
+				minimumFractionDigits: 0,
+				maximumFractionDigits: 0,
+			});
+			for (const v of vals) {
+				out.push(ruInt.select(v));
+			}
+
+			const ruFrac = new Intl.PluralRules("ru", {
+				notation,
+				roundingIncrement: 500,
+				roundingMode: "trunc",
+				minimumFractionDigits: 2,
+				maximumFractionDigits: 2,
+			});
+			for (const v of vals) {
+				out.push(ruFrac.select(v));
+			}
+
+			// In Latvian (lv), 0 is "zero" and SelectRange("zero", "zero") is "other",
+			// so equal formatted zeros must return "zero" via ResolvePluralRange step 8.
+			const lvInt = new Intl.PluralRules("lv", {
+				notation,
+				roundingIncrement: 5,
+				roundingMode: "trunc",
+				minimumFractionDigits: 0,
+				maximumFractionDigits: 0,
+			});
+			for (const [a, b] of ranges) {
+				out.push(lvInt.selectRange(a, b));
+			}
+		}
+		out.join("|")
+	`)
+	wantOne := "many|many|many|many|many|many|" +
+		"other|other|other|other|other|other|" +
+		"zero|zero|zero|zero"
+	want := wantOne + "|" + wantOne + "|" + wantOne
+	if got != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}

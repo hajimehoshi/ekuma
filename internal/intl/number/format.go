@@ -287,12 +287,14 @@ func (f *Formatter) format(x Decimal, approximately, joined bool, poll func()) *
 		r.compactString = digits
 		r.pluralString = digits
 		if f.o.Notation == "compact" {
-			r.pluralExponent = exp
+			if !rounded.IsZero() {
+				r.pluralExponent = exp
+			}
 			r.compactMag = pmag
 		}
 		if f.o.Notation == "scientific" || f.o.Notation == "engineering" {
 			r.exponent = f.exponentParts(exp)
-			if f.hasOuter() {
+			if f.hasOuter() && !rounded.IsZero() {
 				// The plural form is that of the number that the notation stands for.
 				r.pluralString = shiftPointForPlural(digits, exp)
 			}
@@ -333,11 +335,24 @@ func (f *Formatter) pluralOf(s string, e int) string {
 // (powers of 10 up to 1000000), preserving exact plural semantics in O(1) time and memory.
 const pluralShiftZeros = "00000000000000000000"
 
+// isZeroDecimal reports whether the ASCII decimal string s represents zero.
+func isZeroDecimal(s string) bool {
+	for i := range len(s) {
+		if c := s[i]; c != '0' && c != '.' {
+			return false
+		}
+	}
+	return true
+}
+
 // shiftPointForPlural returns a decimal string with the same CLDR plural operands as s
 // multiplied by 10**e, capping trailing zeros to avoid unbounded allocation on huge exponents.
 func shiftPointForPlural(s string, e int) string {
+	if e == 0 || isZeroDecimal(s) {
+		return s
+	}
 	i, frac, _ := strings.Cut(s, ".")
-	if e >= 0 {
+	if e > 0 {
 		n := min(e, len(frac))
 		zeros := min(e-n, len(pluralShiftZeros))
 		i += frac[:n] + pluralShiftZeros[:zeros]

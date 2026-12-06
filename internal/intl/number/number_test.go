@@ -600,6 +600,118 @@ func TestFormatLargeExponentPluralAllocations(t *testing.T) {
 	}
 }
 
+func TestPluralFormatterZeroRounded(t *testing.T) {
+	digitsInt := number.Digits{
+		MinimumIntegerDigits:  1,
+		MinimumFractionDigits: 0,
+		MaximumFractionDigits: 0,
+		RoundingType:          number.FractionDigits,
+		RoundingIncrement:     5,
+		RoundingMode:          "trunc",
+	}
+	digitsFrac := number.Digits{
+		MinimumIntegerDigits:  1,
+		MinimumFractionDigits: 2,
+		MaximumFractionDigits: 2,
+		RoundingType:          number.FractionDigits,
+		RoundingIncrement:     500,
+		RoundingMode:          "trunc",
+	}
+
+	cases := []struct {
+		notation string
+		inputs   []string
+		hugeExp  int // 0 if notation has no unbounded exponent
+	}{
+		{
+			notation: "scientific",
+			inputs:   []string{"0", "-0", "10", "100", "1000", "1000000", "0.1", "0.01", "-10", "-0.1"},
+			hugeExp:  100000,
+		},
+		{
+			notation: "engineering",
+			inputs:   []string{"0", "-0", "1", "1000", "1000000", "0.001", "0.000001", "-1000", "-0.001"},
+			hugeExp:  99999,
+		},
+		{
+			notation: "compact",
+			inputs:   []string{"0", "-0", "1", "1000", "1000000", "1000000000", "1000000000000", "0.1", "-1000", "-1000000"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.notation+"/minF0", func(t *testing.T) {
+			pf := number.NewPluralFormatter("ru", tc.notation, false, digitsInt)
+			s0, e0, id0 := pf.FormatWithIdentity(number.Parse("0"))
+			if s0 != "0" || e0 != 0 {
+				t.Fatalf("FormatWithIdentity(0) = (%q, %d), want (%q, 0)", s0, e0, "0")
+			}
+			for _, in := range tc.inputs {
+				s, e, id := pf.FormatWithIdentity(number.Parse(in))
+				if s != "0" || e != 0 {
+					t.Errorf("FormatWithIdentity(%s) = (%q, %d), want (%q, 0)", in, s, e, "0")
+				}
+				if id != id0 {
+					t.Errorf("FormatWithIdentity(%s) identity != identity(0)", in)
+				}
+				if got := plural.Select("ru", false, s, e); got != "many" {
+					t.Errorf("plural.Select(ru, %q, %d) for %s = %q, want %q", s, e, in, got, "many")
+				}
+			}
+			if tc.hugeExp > 0 {
+				// Huge exponent that rounds to zero stays O(1) and matches zero identity.
+				big := number.FromInteger("1" + strings.Repeat("0", tc.hugeExp))
+				sb, eb, idb := pf.FormatWithIdentity(big)
+				if sb != "0" || eb != 0 || idb != id0 {
+					t.Errorf("FormatWithIdentity(1e%d) = (%q, %d, equal=%v), want (%q, 0, true)", tc.hugeExp, sb, eb, idb == id0, "0")
+				}
+			}
+		})
+
+		t.Run(tc.notation+"/minF2", func(t *testing.T) {
+			pf := number.NewPluralFormatter("ru", tc.notation, false, digitsFrac)
+			s0, e0, id0 := pf.FormatWithIdentity(number.Parse("0"))
+			if s0 != "0.00" || e0 != 0 {
+				t.Fatalf("FormatWithIdentity(0) = (%q, %d), want (%q, 0)", s0, e0, "0.00")
+			}
+			for _, in := range tc.inputs {
+				s, e, id := pf.FormatWithIdentity(number.Parse(in))
+				if s != "0.00" || e != 0 {
+					t.Errorf("FormatWithIdentity(%s) = (%q, %d), want (%q, 0)", in, s, e, "0.00")
+				}
+				if id != id0 {
+					t.Errorf("FormatWithIdentity(%s) identity != identity(0)", in)
+				}
+				if got := plural.Select("ru", false, s, e); got != "other" {
+					t.Errorf("plural.Select(ru, %q, %d) for %s = %q, want %q", s, e, in, got, "other")
+				}
+			}
+		})
+	}
+
+	// Formatter.format outer unit plural selection should match zero when rounding to zero.
+	f := number.NewFormatter(&number.Options{
+		Locale:          "ru",
+		NumberingSystem: "latn",
+		Style:           "unit",
+		Unit:            "meter",
+		UnitDisplay:     "long",
+		Notation:        "scientific",
+		UseGrouping:     "auto",
+		SignDisplay:     "auto",
+		Digits:          digitsInt,
+	})
+	zeroUnit := f.FormatToString(number.Parse("0"), nil)
+	negExpUnit := f.FormatToString(number.Parse("0.1"), nil)
+	// Both select the "many" unit form ("метров"), differing only in the exponent part.
+	if !strings.HasSuffix(zeroUnit, "метров") {
+		t.Fatalf("FormatToString(0) = %q, want suffix %q", zeroUnit, "метров")
+	}
+	if !strings.HasSuffix(negExpUnit, "метров") {
+		t.Errorf("FormatToString(0.1) = %q, want suffix %q", negExpUnit, "метров")
+	}
+}
+
 func BenchmarkFormatScientificLargeExponent(b *testing.B) {
 	x := number.FromInteger("1" + strings.Repeat("0", 50000))
 	for _, tc := range []struct {
