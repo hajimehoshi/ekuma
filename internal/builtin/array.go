@@ -441,51 +441,59 @@ func arrayFrom(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	if m := cx.GetMethod(items, cx.WellKnownSymbol(storage.SymbolIterator)); m != nil {
 		// A new array is out of reach of JavaScript until it is returned, so its
 		// elements are collected first while they fit in one.
-		var st struct {
-			a    *storage.Object
-			vals []storage.Value
-			i    int64
-		}
+		var a *storage.Object
+		var size int
 		if custom {
-			st.a = cx.Construct(this.Object(), nil, this.Object())
-		}
-		// The size of the source is only a guess of how many values the iterator gives,
-		// which a replaced iterator may not give at all.
-		size := storage.ElementCount(items)
-		if items.IsString() {
-			size = items.StringLength()
-		}
-		size = min(size, maxArrayFromPresize)
-		cx.IterateFromMethod(items, m, func(v storage.Value) bool {
-			v = mapped(v, st.i)
-			if st.a == nil && st.i <= storage.MaxArrayIndex {
-				if st.vals == nil {
-					st.vals = make([]storage.Value, 0, max(size, 8))
-				}
-				st.vals = append(st.vals, v)
-			} else {
-				if st.a == nil {
-					st.a = cx.NewArray(st.vals)
-				}
-				cx.CreateDataPropertyOrThrow(st.a, bigKey(cx, st.i), v)
+			a = cx.Construct(this.Object(), nil, this.Object())
+		} else {
+			// The size of the source is only a guess of how many values the iterator gives,
+			// which a replaced iterator may not give at all.
+			size = storage.ElementCount(items)
+			if items.IsString() {
+				size = items.StringLength()
 			}
-			st.i++
+			size = max(min(size, maxArrayFromPresize), 8)
+		}
+		b := cx.Quiet().NewArrayBuilder(size)
+		var i int64
+		cx.IterateFromMethod(items, m, func(v storage.Value) bool {
+			v = mapped(v, i)
+			if a == nil && i <= storage.MaxArrayIndex {
+				b.Append(v)
+			} else {
+				if a == nil {
+					a = b.Array(uint32(i))
+				}
+				cx.CreateDataPropertyOrThrow(a, bigKey(cx, i), v)
+			}
+			i++
 			return true
 		})
-		if st.a == nil {
-			return storage.ObjectValue(cx.NewArray(st.vals))
+		if a == nil {
+			return storage.ObjectValue(b.Array(uint32(i)))
 		}
-		setLength(cx, st.a, st.i)
-		return storage.ObjectValue(st.a)
+		setLength(cx, a, i)
+		return storage.ObjectValue(a)
 	}
 	src := cx.ToObject(items)
 	n := cx.LengthOfArrayLike(src)
 	if !custom {
-		vals := newArrayOfLength(cx, n)
-		for i := range n {
-			vals = append(vals, mapped(getAt(cx, src, i), i))
+		if n > storage.MaxArrayIndex+1 {
+			cx.ThrowRangeError("invalid array length")
 		}
-		return storage.ObjectValue(cx.NewArray(vals))
+		if n <= storage.MaxInlineObjectValues {
+			var small [storage.MaxInlineObjectValues]storage.Value
+			vals := small[:0]
+			for i := range n {
+				vals = append(vals, mapped(getAt(cx, src, i), i))
+			}
+			return storage.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(n)))
+		}
+		b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(n))
+		for i := range n {
+			b.Append(mapped(getAt(cx, src, i), i))
+		}
+		return storage.ObjectValue(b.Array(uint32(n)))
 	}
 	a := cx.Construct(this.Object(), []storage.Value{storage.Number(float64(n))}, this.Object())
 	for i := range n {
@@ -971,14 +979,29 @@ func arrayFilter(cx *engine.ExecutionContext, this storage.Value, args []storage
 	if cx.Quiet().ArrayCtorPlain(l.o) {
 		// ArraySpeciesCreate(l.o, 0) produces a fresh ordinary Array unreachable from JavaScript
 		// until filter returns, and l.n <= storage.MaxArrayIndex+1 because l.o is an Array.
-		var vals []storage.Value
+		if l.n <= storage.MaxInlineObjectValues {
+			var small [storage.MaxInlineObjectValues]storage.Value
+			vals := small[:0]
+			for {
+				v, r, ok := l.next()
+				if !ok {
+					return storage.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(len(vals))))
+				}
+				if storage.ToBoolean(r) {
+					vals = append(vals, v)
+				}
+			}
+		}
+		b := cx.Quiet().NewArrayBuilder(int(min(l.n, int64(storage.ElementCount(storage.ObjectValue(l.o))))))
+		var count uint32
 		for {
 			v, r, ok := l.next()
 			if !ok {
-				return storage.ObjectValue(cx.NewArray(vals))
+				return storage.ObjectValue(b.Array(count))
 			}
 			if storage.ToBoolean(r) {
-				vals = append(vals, v)
+				b.Append(v)
+				count++
 			}
 		}
 	}
