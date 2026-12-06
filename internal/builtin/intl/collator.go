@@ -209,7 +209,8 @@ func collatorResolvedOptions(cx *engine.ExecutionContext, this storage.Value, ar
 
 // localeCompareState is the state of String.prototype.localeCompare.
 type localeCompareState struct {
-	// collator is for calls without locales and options, created for the default locale locale.
+	// collator is for calls without locales and options, created for the default locale
+	// stored in locale.
 	collator *collatorData
 	locale   string
 }
