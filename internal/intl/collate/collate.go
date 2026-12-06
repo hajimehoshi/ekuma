@@ -20,6 +20,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/unicode/collation"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
@@ -467,15 +468,15 @@ var buffers = sync.Pool{
 	},
 }
 
-// Compare returns -1, 0 or 1 as the well-formed string a sorts before, the same as, or after the
-// well-formed string b.
-func (c *Collator) Compare(a, b string) int {
+// Compare returns -1, 0 or 1 as a sorts before, the same as, or after b. A lone surrogate sorts
+// as an unassigned code point.
+func (c *Collator) Compare(a, b wtf8.String) int {
 	return c.ComparePolled(a, b, nil)
 }
 
 // ComparePolled is [Collator.Compare] that calls poll, which may be nil, now and then during a
 // long comparison. poll may stop the comparison by panicking.
-func (c *Collator) ComparePolled(a, b string, poll func()) int {
+func (c *Collator) ComparePolled(a, b wtf8.String, poll func()) int {
 	if a == b {
 		return 0
 	}
@@ -517,7 +518,36 @@ func (p *pacer) step(n int) {
 }
 
 // appendCEs returns the CEs of s with the settings of c applied.
-func (c *Collator) appendCEs(buf *buffer, s string, p *pacer) []ce {
+func (c *Collator) appendCEs(buf *buffer, s wtf8.String, p *pacer) []ce {
+	if wtf8.IsWellFormed(s) {
+		appendNFD(buf, string(s), p)
+	} else {
+		// A lone surrogate is a starter without a decomposition, so the runs between lone
+		// surrogates normalize independently.
+		s = wtf8.MapWellFormed(s, func(s string) string {
+			return unorm.String(unorm.NFD, s, p.poll)
+		})
+		for len(s) > 0 {
+			r, n := wtf8.DecodeRune(s)
+			s = s[n:]
+			p.step(1)
+			buf.runes = append(buf.runes, r)
+		}
+	}
+	ces := c.generate(buf, p)
+	if c.t != nil && len(c.t.reorder) > 0 {
+		for i, e := range ces {
+			if e.primary() != 0 && !e.continuation() {
+				ces[i] = c.t.reorderCE(e)
+			}
+		}
+	}
+	buf.ces = ces
+	return ces
+}
+
+// appendNFD appends the code points of the NFD of s to buf.runes.
+func appendNFD(buf *buffer, s string, p *pacer) {
 	ascii := true
 	for i := 0; i < len(s); i++ {
 		if s[i] >= utf8.RuneSelf {
@@ -532,16 +562,6 @@ func (c *Collator) appendCEs(buf *buffer, s string, p *pacer) []ce {
 		p.step(1)
 		buf.runes = append(buf.runes, r)
 	}
-	ces := c.generate(buf, p)
-	if c.t != nil && len(c.t.reorder) > 0 {
-		for i, e := range ces {
-			if e.primary() != 0 && !e.continuation() {
-				ces[i] = c.t.reorderCE(e)
-			}
-		}
-	}
-	buf.ces = ces
-	return ces
 }
 
 func (t *tailoring) reorderCE(e ce) ce {
@@ -647,11 +667,11 @@ func appendRootValue(ces []ce, v uint32, r rune) []ce {
 
 // CompareRootShiftedQuaternary breaks a tertiary tie at the quaternary level
 // of the shifted root collation.
-func CompareRootShiftedQuaternary(a, b string) int {
+func CompareRootShiftedQuaternary(a, b wtf8.String) int {
 	return slices.Compare(rootShiftedQuaternaries(a), rootShiftedQuaternaries(b))
 }
 
-func rootShiftedQuaternaries(s string) []uint32 {
+func rootShiftedQuaternaries(s wtf8.String) []uint32 {
 	var root Collator
 	var buf buffer
 	var p pacer

@@ -134,9 +134,9 @@ type levelComparison struct {
 
 type compareStrings func(a, b wtf8.String) (int, error)
 
-func goComparison(compare func(a, b string) int) compareStrings {
+func goComparison(compare func(a, b wtf8.String) int) compareStrings {
 	return func(a, b wtf8.String) (int, error) {
-		return compare(string(a), string(b)), nil
+		return compare(a, b), nil
 	}
 }
 
@@ -359,8 +359,6 @@ func runCollationTest(t *testing.T, path string, failures map[int]string) {
 			results.rows++
 			if why := settings.exclusion(); why != "" {
 				results.excluded[why]++
-			} else if settings.locale == "root" && (!wtf8.IsWellFormed(prev) || !wtf8.IsWellFormed(curr)) {
-				results.excluded[unpairedReason]++
 			} else {
 				results.checkLevels(t, line, prevLine, description, levels, prev, curr, want)
 			}

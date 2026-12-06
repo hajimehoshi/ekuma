@@ -33,7 +33,7 @@ type collatorData struct {
 
 // compare implements CompareStrings.
 func (cd *collatorData) compare(cx *engine.ExecutionContext, x, y wtf8.String) int {
-	return cd.c.ComparePolled(wtf8.ToValidUTF8(x), wtf8.ToValidUTF8(y), cx.Poll)
+	return cd.c.ComparePolled(x, y, cx.Poll)
 }
 
 // sortCollationTypes returns the sort collations supported by l, with the default first.

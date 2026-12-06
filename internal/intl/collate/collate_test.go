@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/collate"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 func TestSort(t *testing.T) {
@@ -120,7 +121,9 @@ func TestSort(t *testing.T) {
 	} {
 		c := collate.New(tc.locale, tc.typ, tc.opts)
 		got := strings.Fields(tc.in)
-		slices.SortStableFunc(got, c.Compare)
+		slices.SortStableFunc(got, func(a, b string) int {
+			return c.Compare(wtf8.String(a), wtf8.String(b))
+		})
 		if s := strings.Join(got, " "); s != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, s, tc.want)
 		}
@@ -131,7 +134,7 @@ func TestCompare(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		opts collate.Options
-		a, b string
+		a, b wtf8.String
 		want int
 	}{
 		{
@@ -213,7 +216,7 @@ func TestNumericSegmentLeadingZeros(t *testing.T) {
 		Strength: 3,
 		Numeric:  true,
 	})
-	segment := strings.Repeat("9", 254)
+	segment := wtf8.String(strings.Repeat("9", 254))
 	if got := c.Compare("0"+segment+"001", segment+"1"); got != 0 {
 		t.Errorf("leading zeros in successive numeric segments: got %d, want 0", got)
 	}
@@ -283,15 +286,18 @@ func TestDiscontiguousContractions(t *testing.T) {
 		t.Errorf("blocked combining mark unexpectedly contracted")
 	}
 	// Repeated discontiguous contractions in a longer string must not corrupt subsequent runes.
-	a := strings.Repeat("и\u0323\u0306", 20) + "a"
-	b := strings.Repeat("й\u0323", 20) + "b"
+	a := wtf8.String(strings.Repeat("и\u0323\u0306", 20) + "a")
+	b := wtf8.String(strings.Repeat("й\u0323", 20) + "b")
 	if got := c.Compare(a, b); got != -1 {
 		t.Errorf("repeated discontiguous contractions: got %d, want -1", got)
 	}
 }
 
 func BenchmarkCompare(b *testing.B) {
-	words := strings.Fields("The quick brown fox jumps over the lazy dog Ångström façade naïve coöperate résumé Zürich")
+	var words []wtf8.String
+	for w := range strings.FieldsSeq("The quick brown fox jumps over the lazy dog Ångström façade naïve coöperate résumé Zürich") {
+		words = append(words, wtf8.String(w))
+	}
 	for _, l := range []string{"und", "de", "zh"} {
 		b.Run(l, func(b *testing.B) {
 			c := collate.New(l, "standard", collate.Options{
@@ -312,16 +318,16 @@ func BenchmarkCompareContractions(b *testing.B) {
 	// Root contractions: Cyrillic "и" + U+0306 (combining breve) = "й" in NFD.
 	// Inserting U+0323 (ccc=220 < ccc=230) produces discontiguous root contractions.
 	b.Run("RootContiguous", func(b *testing.B) {
-		x := strings.Repeat("и\u0306", 64) + "a"
-		y := strings.Repeat("и\u0306", 64) + "b"
+		x := wtf8.String(strings.Repeat("и\u0306", 64) + "a")
+		y := wtf8.String(strings.Repeat("и\u0306", 64) + "b")
 		b.ReportAllocs()
 		for b.Loop() {
 			_ = c.Compare(x, y)
 		}
 	})
 	b.Run("RootDiscontiguous", func(b *testing.B) {
-		x := strings.Repeat("и\u0323\u0306", 64) + "a"
-		y := strings.Repeat("и\u0323\u0306", 64) + "b"
+		x := wtf8.String(strings.Repeat("и\u0323\u0306", 64) + "a")
+		y := wtf8.String(strings.Repeat("и\u0323\u0306", 64) + "b")
 		b.ReportAllocs()
 		for b.Loop() {
 			_ = c.Compare(x, y)

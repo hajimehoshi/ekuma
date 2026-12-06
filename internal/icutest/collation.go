@@ -64,8 +64,6 @@ func forEachCollationLine(t *testing.T, path string, visit func(int, string)) {
 	}
 }
 
-const unpairedReason = "ICU orders unpaired UTF-16 surrogates separately; Ekuma compares well-formed UTF-8"
-
 func runOrderedCollation(t *testing.T, path string, shifted bool, failures map[int]string) {
 	// Intl.Collator negotiates a locale and exposes sensitivity through tertiary.
 	// The fixtures use the root at identical strength. Their Han pairs also
@@ -76,7 +74,7 @@ func runOrderedCollation(t *testing.T, path string, shifted bool, failures map[i
 	})
 	results := newCollationResults(t, path, failures)
 	settings := fmt.Sprintf("root strength=identical shifted=%t normalization=on caseFirst=off caseLevel=off maxVariable=punct", shifted)
-	compare := func(a, b string, identical int) int {
+	compare := func(a, b wtf8.String, identical int) int {
 		if order := root.Compare(a, b); order != 0 {
 			return order
 		}
@@ -106,13 +104,9 @@ func runOrderedCollation(t *testing.T, path string, shifted bool, failures map[i
 		if leftLine == 0 {
 			return
 		}
-		if !wtf8.IsWellFormed(a) || !wtf8.IsWellFormed(b) {
-			results.excluded[unpairedReason]++
-			return
-		}
-		tie := identicalOrder(string(a), string(b))
-		got := compare(string(a), string(b), tie)
-		reverse := compare(string(b), string(a), -tie)
+		tie := identicalOrder(a, b)
+		got := compare(a, b, tie)
+		reverse := compare(b, a, -tie)
 		want := "<"
 		if tie == 0 {
 			want = "="
@@ -123,12 +117,15 @@ func runOrderedCollation(t *testing.T, path string, shifted bool, failures map[i
 }
 
 // The identical level orders NFD code points with the merge separator below U+0000.
-func identicalOrder(a, b string) int {
-	a = unorm.String(unorm.NFD, a, nil)
-	b = unorm.String(unorm.NFD, b, nil)
+func identicalOrder(a, b wtf8.String) int {
+	nfd := func(s string) string {
+		return unorm.String(unorm.NFD, s, nil)
+	}
+	a = wtf8.MapWellFormed(a, nfd)
+	b = wtf8.MapWellFormed(b, nfd)
 	for a != "" && b != "" {
-		x, nx := utf8.DecodeRuneInString(a)
-		y, ny := utf8.DecodeRuneInString(b)
+		x, nx := wtf8.DecodeRune(a)
+		y, ny := wtf8.DecodeRune(b)
 		if x != y {
 			switch {
 			case x == '\uFFFE':
