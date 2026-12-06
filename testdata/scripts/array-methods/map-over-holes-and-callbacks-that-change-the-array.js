@@ -33,6 +33,7 @@ for (const n of [8, 200]) {
 	assertElements(ints(n).map((v) => v + 1), elements(n, (i) => i + 1));
 	assertElements(ints(n).map((v) => v / 2), elements(n, (i) => i / 2));
 	assertElements(ints(n).map((v) => v % 3 ? v : "s"), elements(n, (i) => i % 3 ? i : "s"));
+	assertElements(ints(n).map((v) => v === 1 ? -0 : v), elements(n, (i) => i === 1 ? -0 : i));
 }
 {
 	const a = ints(200);
@@ -148,13 +149,30 @@ for (const { change, from = 0, at } of changes) {
 	}
 
 	const ctor = Array.prototype.constructor;
+	const reread = {
+		get [Symbol.species]() {
+			throw new Error("the constructor is read again");
+		},
+	};
 	const m = ints(200).map((v, i) => {
 		if (i === 0) {
-			Array.prototype.constructor = function () { throw new Error("the constructor is read again"); };
+			Array.prototype.constructor = reread;
 		}
 		return v;
 	});
 	Array.prototype.constructor = ctor;
 	assert.sameValue(Array.isArray(m), true);
 	assertElements(m, ints(200));
+
+	// The same after a hole that the callback makes.
+	const mh = ints(200).map((v, i, a) => {
+		if (i === 0) {
+			Array.prototype.constructor = reread;
+			delete a[5];
+		}
+		return v;
+	});
+	Array.prototype.constructor = ctor;
+	assert.sameValue(Array.isArray(mh), true);
+	assertElements(mh, elements(200, (i) => i === 5 ? hole : i));
 }
