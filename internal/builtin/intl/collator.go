@@ -61,13 +61,26 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value) *c
 		}
 	}
 	kf, hasKf := getOption(cx, options, "caseFirst", "upper", "lower", "false")
-	typ := "standard"
+	defLocale := defaultLocale(cx)
+	resolvedTyp := "standard"
 	coValues := sortCollationTypes
 	if usage == "search" {
-		typ = "search"
+		resolvedTyp = "search"
 		coValues = func(string) []string { return []string{""} }
+	} else {
+		coRes := locale.ResolveLocale(requested, defLocale, bestFit, []locale.ExtensionKey{
+			{
+				Key:       "co",
+				Option:    co,
+				HasOption: hasCo,
+				Values:    coValues,
+			},
+		})
+		if coRes.Values[0] != "" {
+			resolvedTyp = coRes.Values[0]
+		}
 	}
-	res := locale.ResolveLocale(requested, defaultLocale(cx), bestFit, []locale.ExtensionKey{
+	res := locale.ResolveLocale(requested, defLocale, bestFit, []locale.ExtensionKey{
 		{
 			Key:       "co",
 			Option:    co,
@@ -79,7 +92,7 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value) *c
 			Option:    kf,
 			HasOption: hasKf,
 			Values: func(l string) []string {
-				d, _ := collate.Defaults(locale.DataLocale(l), typ)
+				d, _ := collate.Defaults(locale.DataLocale(l), resolvedTyp)
 				vs := []string{d}
 				for _, v := range []string{"false", "lower", "upper"} {
 					if v != d {
@@ -110,7 +123,7 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value) *c
 	}
 	dataLocale := res.DataLocale
 	cd.sensitivity = getStringOption(cx, options, "sensitivity", "variant", "base", "accent", "case", "variant")
-	_, defaultIgnore := collate.Defaults(dataLocale, typ)
+	_, defaultIgnore := collate.Defaults(dataLocale, resolvedTyp)
 	cd.ignorePunctuation = defaultIgnore
 	if v := getOptionValue(cx, options, "ignorePunctuation"); !v.IsUndefined() {
 		cd.ignorePunctuation = storage.ToBoolean(v)
@@ -132,10 +145,7 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value) *c
 	case "variant":
 		o.Strength = 3
 	}
-	if cd.collation != "default" {
-		typ = cd.collation
-	}
-	cd.c = collate.New(dataLocale, typ, o)
+	cd.c = collate.New(dataLocale, resolvedTyp, o)
 	return cd
 }
 
