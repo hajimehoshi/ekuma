@@ -2219,3 +2219,46 @@ func TestJSONStringifyPackedArrays(t *testing.T) {
 		t.Error("packedNums was unpacked by JSON.stringify")
 	}
 }
+
+func TestArrayReverseAndFillKernels(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	evalBuiltinScript(t, cx, "reverse_fill_kernels.js", `
+		// reverse on PackedInts, PackedNums, dense boxed, empty, holey, and array-like.
+		const ints = [];
+		for (let i = 0; i < 100; i++) ints.push(i);
+		if (ints.reverse() !== ints || ints[0] !== 99 || ints[99] !== 0) throw new Error("reverse ints");
+
+		const nums = [];
+		for (let i = 0; i < 100; i++) nums.push(i + 0.5);
+		if (nums.reverse() !== nums || nums[0] !== 99.5 || nums[99] !== 0.5) throw new Error("reverse nums");
+
+		const boxed = ["a", "b", "c"];
+		if (boxed.reverse() !== boxed || boxed.join(",") !== "c,b,a") throw new Error("reverse boxed");
+
+		const holey = [1, , 3];
+		holey.reverse();
+		if (holey[0] !== 3 || (1 in holey) || holey[2] !== 1) throw new Error("reverse holey");
+
+		const like = { 0: "x", 1: "y", length: 2 };
+		Array.prototype.reverse.call(like);
+		if (like[0] !== "y" || like[1] !== "x") throw new Error("reverse array-like");
+
+		// fill with 0, 1, 2, 3 args, negative start, non-number start.
+		const f0 = [1, 2, 3];
+		if (f0.fill() !== f0 || f0[0] !== undefined || f0[2] !== undefined) throw new Error("fill 0");
+
+		const f1 = new Array(100);
+		if (f1.fill(7) !== f1 || f1[0] !== 7 || f1[99] !== 7) throw new Error("fill 1");
+
+		const f2 = [1, 2, 3, 4, 5];
+		if (f2.fill(9, -2) !== f2 || f2.join(",") !== "1,2,3,9,9") throw new Error("fill 2 neg");
+
+		const f2str = [1, 2, 3, 4];
+		if (f2str.fill(8, "2") !== f2str || f2str.join(",") !== "1,2,8,8") throw new Error("fill 2 str");
+
+		const f3 = [1, 2, 3, 4, 5];
+		if (f3.fill(0, 1, 4) !== f3 || f3.join(",") !== "1,0,0,0,5") throw new Error("fill 3");
+	`)
+}

@@ -367,6 +367,12 @@ func (k *kernelTest) testCalls(t *testing.T, s *engine.Shortcut, form string) {
 
 	usesThis := strings.HasPrefix(form, "method")
 	lists := operandLists(k.keys(t, "operands"), argc, usesThis)
+	if s.Name == "Array.prototype.fill" {
+		// Filling a 2^32-1 or 1e6-length sparse array materializes every index.
+		lists = slices.DeleteFunc(lists, func(keys []string) bool {
+			return keys[0] == "array of the largest length" || keys[0] == "sparse array"
+		})
+	}
 	for _, keys := range lists {
 		compare(keys)
 	}

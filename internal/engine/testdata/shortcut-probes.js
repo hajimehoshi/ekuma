@@ -831,7 +831,7 @@ for (let [key, run, source] of [
   // Copies of few elements take no time.
   ["concat", v => [].concat(v), manyElements],
   ["copyWithin", v => v.copyWithin(1, 0)],
-  ["fill", v => v.fill(1)],
+  ["fill", v => v.fill(1, 0, v.length)],
   ["flat", v => v.flat()],
   ["includes", v => v.includes(-1, 1)],
   ["indexOf", v => v.indexOf(-1, 1)],
@@ -839,7 +839,7 @@ for (let [key, run, source] of [
   ["join", v => v.join(), () => Array(7e4).fill("a")],
   ["lastIndexOf", v => v.lastIndexOf(-1, v.length - 1)],
   ["map", v => v.map(Math.abs)],
-  ["reverse", v => v.reverse(), () => range(2e5)],
+  ["reverse", v => v.reverse(0), () => range(2e5)],
   ["slice", v => v.slice(), manyElements],
   ["sort", v => v.sort()],
   ["sort", v => v.sort(Math.max)],

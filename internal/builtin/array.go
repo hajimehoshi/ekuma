@@ -390,11 +390,14 @@ var (
 		Method2:  quiet.ArraySliceKernel2,
 		Contract: shortContract,
 	})
-	nativeArraySplice    = engine.RegisterNative(arraySplice)
-	nativeArrayConcat    = engine.RegisterNative(arrayConcat)
-	nativeArrayJoin      = engine.RegisterNative(arrayJoin)
-	nativeArrayToString  = engine.RegisterNative(arrayToString)
-	nativeArrayReverse   = engine.RegisterNative(arrayReverse)
+	nativeArraySplice   = engine.RegisterNative(arraySplice)
+	nativeArrayConcat   = engine.RegisterNative(arrayConcat)
+	nativeArrayJoin     = engine.RegisterNative(arrayJoin)
+	nativeArrayToString = engine.RegisterNative(arrayToString)
+	nativeArrayReverse  = engine.RegisterNativeWithKernels(arrayReverse, engine.Kernels{
+		Method0:  quiet.ArrayReverseKernel,
+		Contract: polledContract,
+	})
 	nativeArrayForEach   = engine.RegisterNative(arrayForEach)
 	nativeArrayMap       = engine.RegisterNative(arrayMap)
 	nativeArrayFilter    = engine.RegisterNative(arrayFilter)
@@ -402,8 +405,13 @@ var (
 	nativeArrayEvery     = engine.RegisterNative(arrayEvery)
 	nativeArrayFind      = engine.RegisterNative(arrayFind)
 	nativeArrayFindIndex = engine.RegisterNative(arrayFindIndex)
-	nativeArrayFill      = engine.RegisterNative(arrayFill)
-	nativeArrayAt        = engine.RegisterNativeWithKernels(arrayAt, engine.Kernels{
+	nativeArrayFill      = engine.RegisterNativeWithKernels(arrayFill, engine.Kernels{
+		Method0:  quiet.ArrayFillKernel0,
+		Method1:  quiet.ArrayFillKernel1,
+		Method2:  quiet.ArrayFillKernel2,
+		Contract: polledContract,
+	})
+	nativeArrayAt = engine.RegisterNativeWithKernels(arrayAt, engine.Kernels{
 		Method1:  quiet.ArrayAtKernel,
 		Contract: shortContract,
 	})

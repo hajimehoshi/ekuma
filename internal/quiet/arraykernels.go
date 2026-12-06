@@ -97,3 +97,46 @@ func ArraySliceKernel2(q Context, this, start, end storage.Value) (storage.Value
 	a, ok := q.CopyElementRange(this.O, i, j)
 	return storage.ObjectValue(a), ok
 }
+
+func ArrayReverseKernel(q Context, this storage.Value) (storage.Value, bool) {
+	if !this.IsObject() || this.O.Kind != storage.KindArray {
+		return storage.Undefined, false
+	}
+	if !q.ReverseElements(this.O) {
+		return storage.Undefined, false
+	}
+	return this, true
+}
+
+func ArrayFillKernel0(q Context, this storage.Value) (storage.Value, bool) {
+	return ArrayFillKernel1(q, this, storage.Undefined)
+}
+
+func ArrayFillKernel1(q Context, this, v storage.Value) (storage.Value, bool) {
+	if !this.IsObject() || this.O.Kind != storage.KindArray {
+		return storage.Undefined, false
+	}
+	n := int64(this.O.Length())
+	if !q.FillElements(this.O, n, 0, n, v) {
+		return storage.Undefined, false
+	}
+	return this, true
+}
+
+func ArrayFillKernel2(q Context, this, v, start storage.Value) (storage.Value, bool) {
+	if !this.IsObject() || this.O.Kind != storage.KindArray {
+		return storage.Undefined, false
+	}
+	n := int64(this.O.Length())
+	var s int64
+	if !start.IsUndefined() {
+		if !start.IsNumber() {
+			return storage.Undefined, false
+		}
+		s = numconv.ClampRelativeIndex(numconv.ToIntegerOrInfinity(start.Number()), n)
+	}
+	if !q.FillElements(this.O, n, s, n, v) {
+		return storage.Undefined, false
+	}
+	return this, true
+}
