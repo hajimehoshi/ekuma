@@ -1160,8 +1160,8 @@ func TestUnboundScriptNames(t *testing.T) {
 	if !ok {
 		t.Fatalf("got %v, want a *SyntaxError", err)
 	}
-	if se.File != "bad.js" || se.Line != 3 {
-		t.Errorf("got %s:%d, want bad.js:3", se.File, se.Line)
+	if se.File != "bad.js" || se.Line != 3 || se.Column != 9 {
+		t.Errorf("got %s:%d:%d, want bad.js:3:9", se.File, se.Line, se.Column)
 	}
 
 	u, err := ekuma.ParseUnboundScript(t.Context(), "app.js", `function f() {

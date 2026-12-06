@@ -22,6 +22,9 @@ type SyntaxError struct {
 	// Line is the 1-based line of the error.
 	Line int
 
+	// Column is the 1-based column of the error, counted in code points, or 0 if unknown.
+	Column int
+
 	Message string
 }
 
@@ -29,8 +32,11 @@ func (e *SyntaxError) Error() string {
 	return "SyntaxError: " + e.messageWithPosition()
 }
 
-// messageWithPosition returns the message followed by the file and the line.
+// messageWithPosition returns the message followed by the file, the line, and the column when known.
 func (e *SyntaxError) messageWithPosition() string {
+	if e.Column > 0 {
+		return e.Message + " (" + e.File + ":" + itoa(e.Line) + ":" + itoa(e.Column) + ")"
+	}
 	return e.Message + " (" + e.File + ":" + itoa(e.Line) + ")"
 }
 
@@ -168,6 +174,7 @@ func toSyntaxError(file string, err error) error {
 		return &SyntaxError{
 			File:    file,
 			Line:    pe.Line,
+			Column:  pe.Column,
 			Message: pe.Message,
 		}
 	}
@@ -175,6 +182,7 @@ func toSyntaxError(file string, err error) error {
 		return &SyntaxError{
 			File:    file,
 			Line:    ce.Line,
+			Column:  ce.Column,
 			Message: ce.Message,
 		}
 	}

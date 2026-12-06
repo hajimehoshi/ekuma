@@ -26,10 +26,16 @@ type Error struct {
 	// Line is the 1-based line of the construct.
 	Line int
 
+	// Column is the 1-based column of the construct, counted in code points.
+	Column int
+
 	Message string
 }
 
 func (e *Error) Error() string {
+	if e.Column > 0 {
+		return fmt.Sprintf("line %d:%d: %s", e.Line, e.Column, e.Message)
+	}
 	return fmt.Sprintf("line %d: %s", e.Line, e.Message)
 }
 
@@ -700,10 +706,11 @@ func (c *compiler) release() {
 
 // fail aborts the compilation with an error at the node n.
 func (c *compiler) fail(n ast.Node, format string, args ...any) {
-	line, _ := c.lines.Position(n.Start())
+	line, col := c.lines.Position(n.Start())
 	panic(&Error{
 		Offset:  int(n.Start()),
 		Line:    line,
+		Column:  col,
 		Message: fmt.Sprintf(format, args...),
 	})
 }

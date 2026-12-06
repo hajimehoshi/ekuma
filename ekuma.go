@@ -78,10 +78,16 @@ type SyntaxError struct {
 	// Line is the 1-based line number of the error.
 	Line int
 
+	// Column is the 1-based column number of the error, counted in code points, or 0 if unknown.
+	Column int
+
 	Message string
 }
 
 func (e *SyntaxError) Error() string {
+	if e.Column > 0 {
+		return "SyntaxError: " + e.Message + " (" + e.File + ":" + strconv.Itoa(e.Line) + ":" + strconv.Itoa(e.Column) + ")"
+	}
 	return "SyntaxError: " + e.Message + " (" + e.File + ":" + strconv.Itoa(e.Line) + ")"
 }
 
@@ -135,6 +141,7 @@ func publicErrorIn(cx *engine.ExecutionContext, err error) error {
 		return &SyntaxError{
 			File:    se.File,
 			Line:    se.Line,
+			Column:  se.Column,
 			Message: se.Message,
 		}
 	}

@@ -700,6 +700,58 @@ func TestModuleLoaderErrors(t *testing.T) {
 	}
 }
 
+func TestModuleLoaderSyntaxErrorColumn(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name    string
+		se      *ekuma.SyntaxError
+		wantMsg string
+	}{
+		{
+			name: "with column",
+			se: &ekuma.SyntaxError{
+				File:    "dep.js",
+				Line:    2,
+				Column:  15,
+				Message: "unexpected token",
+			},
+			wantMsg: "unexpected token (dep.js:2:15)",
+		},
+		{
+			name: "without column",
+			se: &ekuma.SyntaxError{
+				File:    "dep.js",
+				Line:    2,
+				Message: "unexpected token",
+			},
+			wantMsg: "unexpected token (dep.js:2)",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			vm.SetModuleLoader(func(_ context.Context, _ ekuma.ModuleRequest) (*ekuma.Module, error) {
+				return nil, tc.se
+			})
+			m, err := vm.ParseModule(ctx, "main.js", `import "dep.js";`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = m.LoadRequestedModules(ctx)
+			ex, ok := errors.AsType[*ekuma.ScriptError](err)
+			if !ok {
+				t.Fatalf("got %v, want *ekuma.ScriptError", err)
+			}
+			msg, err := ex.Value.Get(ctx, "message")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := msg.String(); got != tc.wantMsg {
+				t.Errorf("message = %q, want %q", got, tc.wantMsg)
+			}
+		})
+	}
+}
+
 func TestModuleLoaderErrorRealm(t *testing.T) {
 	var vm ekuma.VM
 	r := vm.NewRealm()

@@ -4,6 +4,7 @@
 package compiler_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
@@ -142,5 +143,28 @@ func TestClassInstanceFieldsReuseRegisters(t *testing.T) {
 	large := compile(40)
 	if large != small {
 		t.Errorf("NumRegs grew with non-static fields: 4 fields -> %d, 40 fields -> %d", small, large)
+	}
+}
+
+func TestErrorColumn(t *testing.T) {
+	// Direct eval redeclaring an enclosing lexical variable is a compiler error.
+	// 'é' is 2 UTF-8 bytes and '😀' is 4 UTF-8 bytes (2 UTF-16 code units); each counts as 1 column.
+	src := `const s = "é😀"; var x = 2`
+	prog, err := parser.ParseScript(wtf8.String(src), parser.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := &bytecode.EvalScope{
+		Vars: []bytecode.EvalVar{
+			{Name: "x", BlocksVar: true},
+		},
+	}
+	_, err = compiler.CompileEval(prog, "<eval>", scope, nil)
+	ce, ok := errors.AsType[*compiler.Error](err)
+	if !ok {
+		t.Fatalf("got %v, want *compiler.Error", err)
+	}
+	if ce.Line != 1 || ce.Column != 21 {
+		t.Errorf("got %d:%d, want 1:21", ce.Line, ce.Column)
 	}
 }

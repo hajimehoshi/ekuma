@@ -1351,6 +1351,72 @@ func TestErrors(t *testing.T) {
 	}
 }
 
+func TestSyntaxErrorColumn(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	t.Run("parser error", func(t *testing.T) {
+		// 'é' (2 UTF-8 bytes) and '😀' (4 UTF-8 bytes, 2 UTF-16 code units) each count as 1 column.
+		// Column 21 is '=' in "var = 1;".
+		_, err := vm.ParseScript(ctx, "minified.js", `const s = "é😀"; var = 1;`)
+		se, ok := errors.AsType[*ekuma.SyntaxError](err)
+		if !ok {
+			t.Fatalf("got %v, want *ekuma.SyntaxError", err)
+		}
+		if se.File != "minified.js" || se.Line != 1 || se.Column != 21 {
+			t.Errorf("got %s:%d:%d, want minified.js:1:21", se.File, se.Line, se.Column)
+		}
+		if wantSuffix := " (minified.js:1:21)"; !strings.HasSuffix(se.Error(), wantSuffix) {
+			t.Errorf("Error() = %q, want suffix %q", se.Error(), wantSuffix)
+		}
+	})
+
+	t.Run("compiler error", func(t *testing.T) {
+		// Direct eval redeclaring an enclosing lexical variable is rejected by the compiler.
+		// Inside the eval string, column 21 is 'x' in "var x = 2".
+		_, err := runScript(ctx, &vm, "eval.js", `{ let x = 1; eval('const s = "é😀"; var x = 2'); }`)
+		ex, ok := errors.AsType[*ekuma.ScriptError](err)
+		if !ok {
+			t.Fatalf("got %v, want *ekuma.ScriptError", err)
+		}
+		msg, err := ex.Value.Get(ctx, "message")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wantSuffix := " (<eval>:1:21)"; !strings.HasSuffix(msg.String(), wantSuffix) {
+			t.Errorf("message = %q, want suffix %q", msg.String(), wantSuffix)
+		}
+	})
+
+	t.Run("Function constructor", func(t *testing.T) {
+		_, err := runScript(ctx, &vm, "fn.js", `new Function('const s = "é😀"; var = 1;')`)
+		ex, ok := errors.AsType[*ekuma.ScriptError](err)
+		if !ok {
+			t.Fatalf("got %v, want *ekuma.ScriptError", err)
+		}
+		msg, err := ex.Value.Get(ctx, "message")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Function wraps body after "function anonymous(\n) {\n", so the body is on line 3.
+		if wantSuffix := " (<anonymous>:3:21)"; !strings.HasSuffix(msg.String(), wantSuffix) {
+			t.Errorf("message = %q, want suffix %q", msg.String(), wantSuffix)
+		}
+	})
+
+	t.Run("zero column omitted", func(t *testing.T) {
+		se := &ekuma.SyntaxError{
+			File:    "app.js",
+			Line:    4,
+			Message: "bad syntax",
+		}
+		want := "SyntaxError: bad syntax (app.js:4)"
+		if got := se.Error(); got != want {
+			t.Errorf("Error() = %q, want %q", got, want)
+		}
+	})
+}
+
 func TestHostJobBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

@@ -128,6 +128,7 @@ func (vm *VM) engineError(err error) error {
 		return &engine.SyntaxError{
 			File:    se.File,
 			Line:    se.Line,
+			Column:  se.Column,
 			Message: se.Message,
 		}
 	}
