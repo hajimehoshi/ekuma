@@ -606,6 +606,31 @@ func (o *Object) SetElement(i int64, v Value) bool {
 	return false
 }
 
+// SetDenseElements replaces all elements of the plain dense array o with vals followed by
+// undefs undefined values when o is still a plain dense array whose length equals
+// len(vals)+undefs. It reports false and leaves o unchanged otherwise.
+func (r *RealmPart) SetDenseElements(o *Object, vals []Value, undefs int64) bool {
+	if undefs < 0 || !o.isDense() || int64(len(vals))+undefs != int64(o.ElemCount()) {
+		return false
+	}
+	p := &r.Poller
+	if undefs == 0 {
+		if o.isPackedInts() && classifyItems(p, vals) == itemsInts {
+			writeInts(p, *o.ints(), vals)
+			return true
+		}
+		if o.isPackedNums() && allNumeric(p, vals) {
+			o.ownNums()
+			writeNums(p, *o.nums(), vals)
+			return true
+		}
+	}
+	o.ownElems()
+	CopyPolled(p, o.elems, vals)
+	clear(o.elems[len(vals):])
+	return true
+}
+
 // ElementCount returns how many elements the array v holds in memory, holes included, or 0
 // when v is not an array.
 func ElementCount(v Value) int {
@@ -2350,7 +2375,13 @@ func (r *RealmPart) AddMappedElement(o *Object, i uint32) {
 
 // NewArrayCopy returns a new array with a copy of elems as its elements.
 func (r *RealmPart) NewArrayCopy(elems []Value) *Object {
-	return r.NewArrayCopyOfLength(elems, uint32(len(elems)))
+	if len(elems) <= MaxInlineObjectValues {
+		return r.NewArrayCopyOfLength(elems, uint32(len(elems)))
+	}
+	if len(elems) > packElemsThreshold && elems[0].O == NumberObject && allNumeric(&r.Poller, elems) {
+		return r.newPackedFromValues(elems)
+	}
+	return NewArray(r.Shapes.Array, appendPolled(&r.Poller, nil, elems))
 }
 
 // NewArrayCopyOfLength returns a new array of the length n whose first elements are a copy of elems.

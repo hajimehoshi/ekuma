@@ -23,6 +23,19 @@ func (q Context) ArrayCtorPlain(o *storage.Object) bool {
 	return o.Kind == storage.KindArray && q.Realm.ArrayCtorPlain(o)
 }
 
+// ArraySpeciesPlain reports whether ArraySpeciesCreate(o, n) makes a plain ordinary Array
+// without running JavaScript, either because o is not an Array and not a Proxy, or because o is
+// an Array with the original constructor of the current realm.
+func (q Context) ArraySpeciesPlain(o *storage.Object) bool {
+	if o.Class == storage.ClassProxy {
+		return false
+	}
+	if o.Kind != storage.KindArray {
+		return true
+	}
+	return q.Realm.ArrayCtorPlain(o)
+}
+
 // ArraySpeciesCreatePlain returns a new array of the length n with the prototype
 // %Array.prototype% when that is what ArraySpeciesCreate for o creates, because o is an array
 // with the original constructor of the current realm. It reports false otherwise.
@@ -43,6 +56,11 @@ func (q Context) NewArrayOfLength(elems []storage.Value, n uint32) *storage.Obje
 // NewArrayBuilder returns a builder of an array with room for n elements.
 func (q Context) NewArrayBuilder(n int) storage.ArrayBuilder {
 	return q.Realm.NewArrayBuilder(n)
+}
+
+// NewArrayCopy returns a new array with a copy of elems as its elements.
+func (q Context) NewArrayCopy(elems []storage.Value) *storage.Object {
+	return q.Realm.NewArrayCopy(elems)
 }
 
 // NewArrayCopyOfLength returns a new array of the length n whose first elements are a copy of
@@ -79,6 +97,13 @@ func (q Context) PrependElements(o *storage.Object, vals []storage.Value) (uint3
 // Array.prototype.fill does when the length of o is n. It reports false when it did nothing.
 func (q Context) FillElements(o *storage.Object, n, start, end int64, v storage.Value) bool {
 	return q.Realm.FillElements(o, n, start, end, v)
+}
+
+// SetDenseElements replaces all elements of the plain dense array o with vals followed by
+// undefs undefined values when o is still a plain dense array whose length equals
+// len(vals)+undefs. It reports false and leaves o unchanged otherwise.
+func (q Context) SetDenseElements(o *storage.Object, vals []storage.Value, undefs int64) bool {
+	return q.Realm.SetDenseElements(o, vals, undefs)
 }
 
 // CopyElementsWithin copies count elements of the array o from from to to, as

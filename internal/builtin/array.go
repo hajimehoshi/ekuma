@@ -48,6 +48,19 @@ func hasAt(cx *engine.ExecutionContext, o *storage.Object, i int64) bool {
 	return cx.HasProperty(o, bigKey(cx, i))
 }
 
+// getPresentAt returns the property of o with the integer index i and reports whether it exists.
+// A loop over consecutive indices that calls it checks for an interruption regularly.
+func getPresentAt(cx *engine.ExecutionContext, o *storage.Object, i int64) (storage.Value, bool) {
+	if e, ok := storage.Element(o, i); ok {
+		cx.PollAt(i)
+		return e, true
+	}
+	if !hasAt(cx, o, i) {
+		return storage.Undefined, false
+	}
+	return getAt(cx, o, i), true
+}
+
 // skipHoles returns an index from i toward end, which is excluded, such that o has no property from i
 // up to it, or end.
 func skipHoles(cx *engine.ExecutionContext, o *storage.Object, i, end int64, backward bool) int64 {
@@ -459,7 +472,7 @@ func arrayConstructor(cx *engine.ExecutionContext, this storage.Value, args []st
 	if len(args) == 0 {
 		a = cx.NewEmptyArrayWithRoom(4)
 	} else {
-		a = cx.NewArray(append([]storage.Value(nil), args...))
+		a = cx.Quiet().NewArrayCopy(args)
 	}
 	if proto != cx.Intrinsic(storage.IntrinsicArrayPrototype) {
 		cx.SetPrototypeOf(a, proto)
@@ -480,7 +493,7 @@ func arrayOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Val
 		setLength(cx, a, int64(len(args)))
 		return storage.ObjectValue(a)
 	}
-	return storage.ObjectValue(cx.NewArray(append([]storage.Value(nil), args...)))
+	return storage.ObjectValue(cx.Quiet().NewArrayCopy(args))
 }
 
 func arrayFrom(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -606,8 +619,8 @@ func arrayShift(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	}
 	first := getAt(cx, o, 0)
 	for i := int64(1); i < n; i++ {
-		if hasAt(cx, o, i) {
-			putAt(cx, o, i-1, getAt(cx, o, i))
+		if v, ok := getPresentAt(cx, o, i); ok {
+			putAt(cx, o, i-1, v)
 		} else {
 			deleteAt(cx, o, i-1)
 			i += moveSteps(cx, o, i+1, i, n-i-1, 1)
@@ -630,8 +643,8 @@ func arrayUnshift(cx *engine.ExecutionContext, this storage.Value, args []storag
 			cx.ThrowTypeError("unshifting elements past the maximum length")
 		}
 		for i := n - 1; i >= 0; i-- {
-			if hasAt(cx, o, i) {
-				putAt(cx, o, i+k, getAt(cx, o, i))
+			if v, ok := getPresentAt(cx, o, i); ok {
+				putAt(cx, o, i+k, v)
 			} else {
 				deleteAt(cx, o, i+k)
 				i -= moveSteps(cx, o, i-1, i+k-1, i, -1)
@@ -656,16 +669,61 @@ func arraySlice(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	if a, ok := cx.Quiet().CopyElementRange(o, start, end); ok {
 		return storage.ObjectValue(a)
 	}
-	a := arraySpeciesCreate(cx, o, max(end-start, 0))
+	count := max(end-start, 0)
+	if cx.Quiet().ArraySpeciesPlain(o) && count <= storage.MaxArrayIndex+1 {
+		if count == 0 {
+			return storage.ObjectValue(cx.NewArray(nil))
+		}
+		var a *storage.Object
+		var i int64
+		if count <= storage.MaxInlineObjectValues {
+			var small [storage.MaxInlineObjectValues]storage.Value
+			vals := small[:0]
+			for i = start; i < end; i++ {
+				v, present := getPresentAt(cx, o, i)
+				if !present {
+					break
+				}
+				vals = append(vals, v)
+			}
+			a = cx.Quiet().NewArrayCopyOfLength(vals, uint32(count))
+		} else {
+			b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(count))
+			for i = start; i < end; i++ {
+				v, present := getPresentAt(cx, o, i)
+				if !present {
+					break
+				}
+				b.Append(v)
+			}
+			if i == end {
+				return storage.ObjectValue(b.Array(uint32(count)))
+			}
+			a = b.ArrayWithRoom(uint32(count))
+		}
+		if i == end {
+			return storage.ObjectValue(a)
+		}
+		for i++; i < end; i++ {
+			if i = cx.Quiet().SkipHoles(o, i, end); i == end {
+				break
+			}
+			if v, present := getPresentAt(cx, o, i); present {
+				cx.CreateDataPropertyOrThrow(a, bigKey(cx, i-start), v)
+			}
+		}
+		return storage.ObjectValue(a)
+	}
+	a := arraySpeciesCreate(cx, o, count)
 	for i := start; i < end; i++ {
 		if i = cx.Quiet().SkipHoles(o, i, end); i == end {
 			break
 		}
-		if hasAt(cx, o, i) {
-			cx.CreateDataPropertyOrThrow(a, bigKey(cx, i-start), getAt(cx, o, i))
+		if v, present := getPresentAt(cx, o, i); present {
+			cx.CreateDataPropertyOrThrow(a, bigKey(cx, i-start), v)
 		}
 	}
-	setLength(cx, a, max(end-start, 0))
+	setLength(cx, a, count)
 	return storage.ObjectValue(a)
 }
 
@@ -691,8 +749,8 @@ func arraySplice(cx *engine.ExecutionContext, this storage.Value, args []storage
 	}
 	a := arraySpeciesCreate(cx, o, del)
 	for i := int64(0); i < del; i++ {
-		if hasAt(cx, o, start+i) {
-			cx.CreateDataPropertyOrThrow(a, bigKey(cx, i), getAt(cx, o, start+i))
+		if v, ok := getPresentAt(cx, o, start+i); ok {
+			cx.CreateDataPropertyOrThrow(a, bigKey(cx, i), v)
 		} else {
 			i += holeSteps(cx, o, start+i+1, del-i-1, 1)
 		}
@@ -701,8 +759,8 @@ func arraySplice(cx *engine.ExecutionContext, this storage.Value, args []storage
 	switch {
 	case k < del:
 		for i := start; i < n-del; i++ {
-			if hasAt(cx, o, i+del) {
-				putAt(cx, o, i+k, getAt(cx, o, i+del))
+			if v, ok := getPresentAt(cx, o, i+del); ok {
+				putAt(cx, o, i+k, v)
 			} else {
 				deleteAt(cx, o, i+k)
 				i += moveSteps(cx, o, i+del+1, i+k+1, n-del-i-1, 1)
@@ -714,8 +772,8 @@ func arraySplice(cx *engine.ExecutionContext, this storage.Value, args []storage
 		}
 	case k > del:
 		for i := n - del; i > start; i-- {
-			if hasAt(cx, o, i+del-1) {
-				putAt(cx, o, i+k-1, getAt(cx, o, i+del-1))
+			if v, ok := getPresentAt(cx, o, i+del-1); ok {
+				putAt(cx, o, i+k-1, v)
 			} else {
 				deleteAt(cx, o, i+k-1)
 				i -= moveSteps(cx, o, i+del-2, i+k-2, i-start-1, -1)
@@ -773,8 +831,8 @@ func arrayConcat(cx *engine.ExecutionContext, this storage.Value, args []storage
 			if i = cx.Quiet().SkipHoles(item.Object(), i, l); i == l {
 				break
 			}
-			if hasAt(cx, item.Object(), i) {
-				cx.CreateDataPropertyOrThrow(a, bigKey(cx, n+i), getAt(cx, item.Object(), i))
+			if v, ok := getPresentAt(cx, item.Object(), i); ok {
+				cx.CreateDataPropertyOrThrow(a, bigKey(cx, n+i), v)
 			}
 		}
 		n += l
@@ -808,15 +866,8 @@ func arrayReverse(cx *engine.ExecutionContext, this storage.Value, args []storag
 		return storage.ObjectValue(o)
 	}
 	for lo, hi := int64(0), n-1; lo < hi; lo, hi = lo+1, hi-1 {
-		lok, hok := hasAt(cx, o, lo), false
-		var lv, hv storage.Value
-		if lok {
-			lv = getAt(cx, o, lo)
-		}
-		hok = hasAt(cx, o, hi)
-		if hok {
-			hv = getAt(cx, o, hi)
-		}
+		lv, lok := getPresentAt(cx, o, lo)
+		hv, hok := getPresentAt(cx, o, hi)
 		switch {
 		case lok && hok:
 			putAt(cx, o, lo, hv)
@@ -1266,29 +1317,49 @@ func arraySort(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	}
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
-	capHint := int(min(n, int64(storage.ElementCount(storage.ObjectValue(o)))))
-	vals := make([]storage.Value, 0, capHint)
-	undefs := int64(0)
-	for i := int64(0); i < n; i++ {
-		v, ok := storage.Element(o, i)
-		if ok {
-			cx.PollAt(i)
-		} else {
-			if i = cx.Quiet().SkipHoles(o, i, n); i == n {
-				break
+	var vals []storage.Value
+	var undefs int64
+	if elems, ok := o.ElementList(); ok && int64(len(elems)) == n {
+		if len(elems) >= storage.PollInterval {
+			cx.Poll()
+		}
+		w := 0
+		for i, v := range elems {
+			cx.PollAt(int64(i))
+			if !v.IsUndefined() {
+				elems[w] = v
+				w++
 			}
-			if !hasAt(cx, o, i) {
+		}
+		vals = elems[:w]
+		undefs = int64(len(elems) - w)
+	} else {
+		capHint := int(min(n, int64(storage.ElementCount(storage.ObjectValue(o)))))
+		vals = make([]storage.Value, 0, capHint)
+		for i := int64(0); i < n; i++ {
+			v, ok := storage.Element(o, i)
+			if ok {
+				cx.PollAt(i)
+			} else {
+				if i = cx.Quiet().SkipHoles(o, i, n); i == n {
+					break
+				}
+				if !hasAt(cx, o, i) {
+					continue
+				}
+				v = getAt(cx, o, i)
+			}
+			if v.IsUndefined() {
+				undefs++
 				continue
 			}
-			v = getAt(cx, o, i)
+			vals = append(vals, v)
 		}
-		if v.IsUndefined() {
-			undefs++
-			continue
-		}
-		vals = append(vals, v)
 	}
 	sortValues(cx, vals, cmp)
+	if int64(len(vals))+undefs == n && cx.Quiet().SetDenseElements(o, vals, undefs) {
+		return storage.ObjectValue(o)
+	}
 	i := int64(0)
 	for _, v := range vals {
 		putAt(cx, o, i, v)
@@ -1425,8 +1496,8 @@ func arrayCopyWithin(cx *engine.ExecutionContext, this storage.Value, args []sto
 		to += count - 1
 	}
 	for ; count > 0; count-- {
-		if hasAt(cx, o, from) {
-			putAt(cx, o, to, getAt(cx, o, from))
+		if v, ok := getPresentAt(cx, o, from); ok {
+			putAt(cx, o, to, v)
 		} else {
 			deleteAt(cx, o, to)
 			m := moveSteps(cx, o, from+dir, to+dir, count-1, dir)
@@ -1466,11 +1537,22 @@ func arrayToReversed(cx *engine.ExecutionContext, this storage.Value, args []sto
 		return cx.NewArrayOf(vals)
 	}
 	n := cx.LengthOfArrayLike(o)
-	vals := newArrayOfLength(cx, n)
-	for i := n - 1; i >= 0; i-- {
-		vals = append(vals, getAt(cx, o, i))
+	if n > storage.MaxArrayIndex+1 {
+		cx.ThrowRangeError("invalid array length")
 	}
-	return cx.NewArrayOf(vals)
+	if n <= storage.MaxInlineObjectValues {
+		var small [storage.MaxInlineObjectValues]storage.Value
+		vals := small[:0]
+		for i := n - 1; i >= 0; i-- {
+			vals = append(vals, getAt(cx, o, i))
+		}
+		return storage.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(n)))
+	}
+	b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(n))
+	for i := n - 1; i >= 0; i-- {
+		b.Append(getAt(cx, o, i))
+	}
+	return storage.ObjectValue(b.Array(uint32(n)))
 }
 
 func arrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -1561,15 +1643,30 @@ func arrayToSpliced(cx *engine.ExecutionContext, this storage.Value, args []stor
 		copy(vals[start+int64(len(items)):], elems[start+skip:])
 		return cx.NewArrayOf(vals)
 	}
-	vals := newArrayOfLength(cx, newLen)
+	if newLen <= storage.MaxInlineObjectValues {
+		var small [storage.MaxInlineObjectValues]storage.Value
+		vals := small[:0]
+		for i := range start {
+			vals = append(vals, getAt(cx, o, i))
+		}
+		vals = append(vals, items...)
+		for i := start + skip; i < n; i++ {
+			vals = append(vals, getAt(cx, o, i))
+		}
+		return storage.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(newLen)))
+	}
+	b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(newLen))
 	for i := range start {
-		vals = append(vals, getAt(cx, o, i))
+		b.Append(getAt(cx, o, i))
 	}
-	vals = append(vals, items...)
+	for i, v := range items {
+		cx.PollAt(int64(i))
+		b.Append(v)
+	}
 	for i := start + skip; i < n; i++ {
-		vals = append(vals, getAt(cx, o, i))
+		b.Append(getAt(cx, o, i))
 	}
-	return cx.NewArrayOf(vals)
+	return storage.ObjectValue(b.Array(uint32(newLen)))
 }
 
 func arrayWith(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -1594,15 +1691,32 @@ func arrayWith(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 		vals[int(idx)] = arg(args, 1)
 		return cx.NewArrayOf(vals)
 	}
-	vals := newArrayOfLength(cx, n)
+	if n > storage.MaxArrayIndex+1 {
+		cx.ThrowRangeError("invalid array length")
+	}
+	targetIdx := int64(idx)
+	val := arg(args, 1)
+	if n <= storage.MaxInlineObjectValues {
+		var small [storage.MaxInlineObjectValues]storage.Value
+		vals := small[:0]
+		for i := range n {
+			if i == targetIdx {
+				vals = append(vals, val)
+				continue
+			}
+			vals = append(vals, getAt(cx, o, i))
+		}
+		return storage.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(n)))
+	}
+	b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(n))
 	for i := range n {
-		if i == int64(idx) {
-			vals = append(vals, arg(args, 1))
+		if i == targetIdx {
+			b.Append(val)
 			continue
 		}
-		vals = append(vals, getAt(cx, o, i))
+		b.Append(getAt(cx, o, i))
 	}
-	return cx.NewArrayOf(vals)
+	return storage.ObjectValue(b.Array(uint32(n)))
 }
 
 // relIndex resolves a relative index against a length, clamping to the range from 0 to n.

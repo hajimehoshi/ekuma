@@ -1592,3 +1592,391 @@ func BenchmarkArrayStorageOptimizations(b *testing.B) {
 		})
 	}
 }
+
+func TestArrayBuiltinOptimizations(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	res := evalBuiltinScript(t, cx, "array_builtin_opt.js", `
+		// 1. Array.prototype.sort dense read & write-back fast paths.
+		const sortInts = [];
+		for (let i = 199; i >= 0; i--) sortInts.push(i);
+		sortInts.sort((a, b) => a - b);
+		for (let i = 0; i < 200; i++) {
+			if (sortInts[i] !== i) throw new Error("sortInts mismatch at " + i);
+		}
+
+		const sortNums = [];
+		for (let i = 199; i >= 0; i--) sortNums.push(i + 0.5);
+		sortNums.sort((a, b) => a - b);
+		for (let i = 0; i < 200; i++) {
+			if (sortNums[i] !== i + 0.5) throw new Error("sortNums mismatch at " + i);
+		}
+
+		// SharedElems constant literal sort in a loop must not corrupt the template.
+		for (let i = 0; i < 5; i++) {
+			const lit = [3, 1, 2];
+			lit.sort((a, b) => a - b);
+			if (lit[0] !== 1 || lit[1] !== 2 || lit[2] !== 3) {
+				throw new Error("sort shared literal mismatch");
+			}
+		}
+
+		// Dense boxed array with undefineds (must keep trailing undefineds, not holes).
+		const sortUndef = [undefined, "b", undefined, "a", "c"];
+		sortUndef.sort();
+		if (sortUndef.length !== 5 || sortUndef[0] !== "a" || sortUndef[1] !== "b" || sortUndef[2] !== "c" ||
+			sortUndef[3] !== undefined || !(3 in sortUndef) || sortUndef[4] !== undefined || !(4 in sortUndef)) {
+			throw new Error("sortUndef mismatch");
+		}
+
+		// Comparator mutating array mid-sort (pushing extra element).
+		const sortPush = [3, 1, 2];
+		let pushed = false;
+		sortPush.sort((a, b) => {
+			if (!pushed) {
+				pushed = true;
+				sortPush.push(99);
+			}
+			return a - b;
+		});
+		if (sortPush.length !== 4 || sortPush[0] !== 1 || sortPush[1] !== 2 || sortPush[2] !== 3 || sortPush[3] !== 99) {
+			throw new Error("sortPush mismatch: " + sortPush.join(","));
+		}
+
+		// Comparator mutating array mid-sort (deleting an element -> hole).
+		const sortDel = [3, 1, 2];
+		let deleted = false;
+		sortDel.sort((a, b) => {
+			if (!deleted) {
+				deleted = true;
+				delete sortDel[1];
+			}
+			return a - b;
+		});
+		if (sortDel.length !== 3 || sortDel[0] !== 1 || sortDel[1] !== 2 || sortDel[2] !== 3 || !(1 in sortDel)) {
+			throw new Error("sortDel mismatch");
+		}
+
+		// Comparator shrinking array mid-sort.
+		const sortShrink = [3, 1, 2];
+		let shrunk = false;
+		sortShrink.sort((a, b) => {
+			if (!shrunk) {
+				shrunk = true;
+				sortShrink.length = 1;
+			}
+			return a - b;
+		});
+		if (sortShrink.length !== 3 || sortShrink[0] !== 1 || sortShrink[1] !== 2 || sortShrink[2] !== 3) {
+			throw new Error("sortShrink mismatch");
+		}
+
+		// Sparse array sort must delete trailing holes.
+		const sortSparse = [3, , 1, undefined, , 2];
+		sortSparse.sort((a, b) => a - b);
+		if (sortSparse.length !== 6 || sortSparse[0] !== 1 || sortSparse[1] !== 2 || sortSparse[2] !== 3 ||
+			sortSparse[3] !== undefined || !(3 in sortSparse) || (4 in sortSparse) || (5 in sortSparse)) {
+			throw new Error("sortSparse mismatch");
+		}
+
+		// 2. Array(...) and Array.of(...).
+		const ctorSmall = Array(1, 2, 3, 4);
+		if (ctorSmall.length !== 4 || ctorSmall[0] !== 1 || ctorSmall[3] !== 4) {
+			throw new Error("ctorSmall mismatch");
+		}
+		const ofSmall = Array.of("a", "b", "c");
+		if (ofSmall.length !== 3 || ofSmall[0] !== "a" || ofSmall[2] !== "c") {
+			throw new Error("ofSmall mismatch");
+		}
+		const ofEmpty = Array.of();
+		if (ofEmpty.length !== 0) {
+			throw new Error("ofEmpty mismatch");
+		}
+		const ctorInts = Array(...sortInts);
+		const ofInts = Array.of(...sortInts);
+		const ofNums = Array.of(...sortNums);
+		const ofMixed = Array.of(...sortInts, "tail");
+		if (ctorInts.length !== 200 || ctorInts[199] !== 199 || ofInts.length !== 200 || ofNums[199] !== 199.5 || ofMixed[200] !== "tail") {
+			throw new Error("Array/Array.of long mismatch");
+		}
+		class SubArray extends Array {}
+		const subCtor = new SubArray(10, 20, 30);
+		const subOf = SubArray.of(10, 20, 30);
+		if (!(subCtor instanceof SubArray) || subCtor.length !== 3 || !(subOf instanceof SubArray) || subOf[2] !== 30) {
+			throw new Error("SubArray mismatch");
+		}
+
+		// 3. Array.prototype.slice on non-Array objects (arguments, TypedArray, sparse array-like, Proxy).
+		function sliceArgs() {
+			return Array.prototype.slice.call(arguments, 1, -1);
+		}
+		const slicedArgsSmall = sliceArgs(10, 20, 30, 40, 50);
+		if (!Array.isArray(slicedArgsSmall) || slicedArgsSmall.length !== 3 || slicedArgsSmall[0] !== 20 || slicedArgsSmall[2] !== 40) {
+			throw new Error("slicedArgsSmall mismatch");
+		}
+		const slicedArgsEmpty = sliceArgs(10);
+		if (!Array.isArray(slicedArgsEmpty) || slicedArgsEmpty.length !== 0) {
+			throw new Error("slicedArgsEmpty mismatch");
+		}
+
+		const taSmall = new Int32Array([10, 20, 30, 40]);
+		const slicedTaSmall = Array.prototype.slice.call(taSmall, 1, 3);
+		if (!Array.isArray(slicedTaSmall) || slicedTaSmall.length !== 2 || slicedTaSmall[0] !== 20 || slicedTaSmall[1] !== 30) {
+			throw new Error("slicedTaSmall mismatch");
+		}
+
+		const taLarge = new Int32Array(200);
+		for (let i = 0; i < 200; i++) taLarge[i] = i;
+		const slicedTaLarge = Array.prototype.slice.call(taLarge);
+		if (!Array.isArray(slicedTaLarge) || slicedTaLarge.length !== 200 || slicedTaLarge[0] !== 0 || slicedTaLarge[199] !== 199) {
+			throw new Error("slicedTaLarge mismatch");
+		}
+
+		// Sparse array-like (small and large) must preserve holes.
+		const sparseLikeSmall = { length: 6, 0: "a", 1: "b", 4: "e" };
+		const slicedSparseSmall = Array.prototype.slice.call(sparseLikeSmall);
+		if (slicedSparseSmall.length !== 6 || slicedSparseSmall[0] !== "a" || slicedSparseSmall[1] !== "b" ||
+			(2 in slicedSparseSmall) || (3 in slicedSparseSmall) || slicedSparseSmall[4] !== "e" || (5 in slicedSparseSmall)) {
+			throw new Error("slicedSparseSmall mismatch");
+		}
+
+		const sparseLikeLarge = { length: 100, 0: 1, 1: 2, 50: 51, 99: 100 };
+		const slicedSparseLarge = Array.prototype.slice.call(sparseLikeLarge);
+		if (slicedSparseLarge.length !== 100 || slicedSparseLarge[0] !== 1 || slicedSparseLarge[1] !== 2 ||
+			(2 in slicedSparseLarge) || (49 in slicedSparseLarge) || slicedSparseLarge[50] !== 51 || slicedSparseLarge[99] !== 100) {
+			throw new Error("slicedSparseLarge mismatch");
+		}
+
+		const sparseLikeHoleAt0 = { length: 50, 25: "mid" };
+		const slicedHoleAt0 = Array.prototype.slice.call(sparseLikeHoleAt0);
+		if (slicedHoleAt0.length !== 50 || (0 in slicedHoleAt0) || slicedHoleAt0[25] !== "mid" || (49 in slicedHoleAt0)) {
+			throw new Error("slicedHoleAt0 mismatch");
+		}
+
+		// Proxy must still invoke has/get traps and respect Symbol.species if proxying an Array.
+		const proxyLog = [];
+		const proxyTarget = [10, 20, 30];
+		const proxySlice = Array.prototype.slice.call(new Proxy(proxyTarget, {
+			has(t, p) { proxyLog.push("has:" + String(p)); return p in t; },
+			get(t, p, r) { proxyLog.push("get:" + String(p)); return Reflect.get(t, p, r); },
+		}), 0, 2);
+		if (proxySlice.length !== 2 || proxySlice[0] !== 10 || proxySlice[1] !== 20 || !proxyLog.includes("has:0")) {
+			throw new Error("proxySlice mismatch: " + proxyLog.join(","));
+		}
+
+		// 4. toReversed, toSpliced, with on TypedArray and array-likes.
+		const toRevTaSmall = Array.prototype.toReversed.call(taSmall);
+		if (toRevTaSmall.join(",") !== "40,30,20,10") {
+			throw new Error("toRevTaSmall mismatch");
+		}
+		const toRevTaLarge = Array.prototype.toReversed.call(taLarge);
+		if (toRevTaLarge.length !== 200 || toRevTaLarge[0] !== 199 || toRevTaLarge[199] !== 0) {
+			throw new Error("toRevTaLarge mismatch");
+		}
+		const toRevSparse = Array.prototype.toReversed.call({ length: 4, 0: "a", 3: "d" });
+		if (toRevSparse.length !== 4 || toRevSparse[0] !== "d" || !(1 in toRevSparse) || toRevSparse[1] !== undefined || toRevSparse[3] !== "a") {
+			throw new Error("toRevSparse mismatch");
+		}
+
+		const toSplTaSmall = Array.prototype.toSpliced.call(taSmall, 1, 2, 99, 98, 97);
+		if (toSplTaSmall.join(",") !== "10,99,98,97,40") {
+			throw new Error("toSplTaSmall mismatch");
+		}
+		const toSplTaLarge = Array.prototype.toSpliced.call(taLarge, 100, 2, 999, 998);
+		if (toSplTaLarge.length !== 200 || toSplTaLarge[99] !== 99 || toSplTaLarge[100] !== 999 || toSplTaLarge[101] !== 998 || toSplTaLarge[102] !== 102) {
+			throw new Error("toSplTaLarge mismatch");
+		}
+
+		const withTaSmall = Array.prototype.with.call(taSmall, 2, 77);
+		if (withTaSmall.join(",") !== "10,20,77,40") {
+			throw new Error("withTaSmall mismatch");
+		}
+		const withTaLarge = Array.prototype.with.call(taLarge, 100, 777);
+		if (withTaLarge.length !== 200 || withTaLarge[100] !== 777 || withTaLarge[99] !== 99) {
+			throw new Error("withTaLarge mismatch");
+		}
+
+		let rangeErrCount = 0;
+		try { Array.prototype.toReversed.call({ length: 4294967296 }); } catch (e) { if (e instanceof RangeError) rangeErrCount++; }
+		try { Array.prototype.with.call({ length: 4294967296 }, 0, 1); } catch (e) { if (e instanceof RangeError) rangeErrCount++; }
+		try { Array.prototype.slice.call({ length: 4294967296 }); } catch (e) { if (e instanceof RangeError) rangeErrCount++; }
+		if (rangeErrCount !== 3) {
+			throw new Error("expected 3 RangeErrors, got " + rangeErrCount);
+		}
+
+		// 5. Object.groupBy and Map.groupBy (small <= 4 and larger > 4 groups).
+		const items = [];
+		for (let i = 0; i < 30; i++) items.push(i);
+		const objGrouped = Object.groupBy(items, x => "k" + (x % 10));
+		if (Object.getPrototypeOf(objGrouped) !== null || Object.keys(objGrouped).length !== 10) {
+			throw new Error("objGrouped shape mismatch");
+		}
+		if (objGrouped.k0.join(",") !== "0,10,20" || objGrouped.k9.join(",") !== "9,19,29") {
+			throw new Error("objGrouped values mismatch");
+		}
+		const objGroupedLarge = Object.groupBy(items, x => x % 2 === 0 ? "even" : "odd");
+		if (objGroupedLarge.even.length !== 15 || objGroupedLarge.odd.length !== 15 || objGroupedLarge.even[14] !== 28) {
+			throw new Error("objGroupedLarge mismatch");
+		}
+
+		const mapGrouped = Map.groupBy(items, x => x % 10);
+		if (mapGrouped.size !== 10 || mapGrouped.get(0).join(",") !== "0,10,20" || mapGrouped.get(9).join(",") !== "9,19,29") {
+			throw new Error("mapGrouped mismatch");
+		}
+		const mapGroupedLarge = Map.groupBy(items, x => x % 2);
+		if (mapGroupedLarge.get(0).length !== 15 || mapGroupedLarge.get(1).length !== 15) {
+			throw new Error("mapGroupedLarge mismatch");
+		}
+
+		({
+			sortInts,
+			sortNums,
+			ctorInts,
+			ofInts,
+			ofNums,
+			ofMixed,
+			slicedTaLarge,
+			toRevTaLarge,
+			toSplTaLarge,
+			withTaLarge,
+		});
+	`).Object()
+
+	const (
+		wantInts = iota
+		wantNums
+		wantBoxed
+	)
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{"sortInts", wantInts},
+		{"sortNums", wantNums},
+		{"ctorInts", wantInts},
+		{"ofInts", wantInts},
+		{"ofNums", wantNums},
+		{"ofMixed", wantBoxed},
+		{"slicedTaLarge", wantInts},
+		{"toRevTaLarge", wantInts},
+		{"toSplTaLarge", wantInts},
+		{"withTaLarge", wantInts},
+	} {
+		var raw storage.Raw
+		cx.Run(func() {
+			raw = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(tc.name)))).Object().Raw()
+		})
+		switch tc.want {
+		case wantInts:
+			if !raw.IsPackedInts() {
+				t.Errorf("%s: PackedInts=%t PackedNums=%t, want PackedInts", tc.name, raw.IsPackedInts(), raw.IsPackedNums())
+			}
+		case wantNums:
+			if !raw.IsPackedNums() {
+				t.Errorf("%s: PackedInts=%t PackedNums=%t, want PackedNums", tc.name, raw.IsPackedInts(), raw.IsPackedNums())
+			}
+		case wantBoxed:
+			if raw.IsPacked() {
+				t.Errorf("%s: PackedInts=%t PackedNums=%t, want boxed", tc.name, raw.IsPackedInts(), raw.IsPackedNums())
+			}
+		}
+	}
+}
+
+func BenchmarkArrayBuiltinOptimizations(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		setup string
+		src   string
+	}{
+		{
+			name:  "SortPackedInts200",
+			setup: `var base = []; for (var i = 0; i < 200; i++) base.push((i * 73) % 200);`,
+			src:   `var a = base.slice(); a.sort(function(x, y) { return x - y; });`,
+		},
+		{
+			name:  "SortPackedNums200",
+			setup: `var base = []; for (var i = 0; i < 200; i++) base.push(((i * 73) % 200) + 0.5);`,
+			src:   `var a = base.slice(); a.sort(function(x, y) { return x - y; });`,
+		},
+		{
+			name:  "SortBoxedStrings100",
+			setup: `var base = []; for (var i = 0; i < 100; i++) base.push("s" + ((i * 37) % 100));`,
+			src:   `var a = base.slice(); a.sort();`,
+		},
+		{
+			name:  "ArrayCtorSmall4",
+			setup: ``,
+			src:   `for (var i = 0; i < 100; i++) Array(1, 2, 3, 4);`,
+		},
+		{
+			name:  "ArrayOfSmall4",
+			setup: ``,
+			src:   `for (var i = 0; i < 100; i++) Array.of(1, 2, 3, 4);`,
+		},
+		{
+			name:  "ArrayOfInts200",
+			setup: `var base = []; for (var i = 0; i < 200; i++) base.push(i);`,
+			src:   `Array.of.apply(Array, base);`,
+		},
+		{
+			name:  "SliceArgumentsSmall",
+			setup: `function f() { return Array.prototype.slice.call(arguments); }`,
+			src:   `for (var i = 0; i < 100; i++) f(1, 2, 3, 4);`,
+		},
+		{
+			name:  "SliceTypedArray200",
+			setup: `var ta = new Int32Array(200); for (var i = 0; i < 200; i++) ta[i] = i;`,
+			src:   `Array.prototype.slice.call(ta);`,
+		},
+		{
+			name:  "ToReversedTypedArray200",
+			setup: `var ta = new Int32Array(200); for (var i = 0; i < 200; i++) ta[i] = i;`,
+			src:   `Array.prototype.toReversed.call(ta);`,
+		},
+		{
+			name:  "ToSplicedTypedArray200",
+			setup: `var ta = new Int32Array(200); for (var i = 0; i < 200; i++) ta[i] = i;`,
+			src:   `Array.prototype.toSpliced.call(ta, 100, 2, 999, 998);`,
+		},
+		{
+			name:  "WithTypedArray200",
+			setup: `var ta = new Int32Array(200); for (var i = 0; i < 200; i++) ta[i] = i;`,
+			src:   `Array.prototype.with.call(ta, 100, 999);`,
+		},
+		{
+			name:  "ObjectGroupBySmallGroups",
+			setup: `var items = []; for (var i = 0; i < 150; i++) items.push(i);`,
+			src:   `Object.groupBy(items, function(x) { return x % 50; });`,
+		},
+		{
+			name:  "MapGroupBySmallGroups",
+			setup: `var items = []; for (var i = 0; i < 150; i++) items.push(i);`,
+			src:   `Map.groupBy(items, function(x) { return x % 50; });`,
+		},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup), nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if _, _, err := setup.ScriptEvaluation(); err != nil {
+				b.Fatal(err)
+			}
+			s, err := cx.ParseScript("bench.js", wtf8.String(tc.src), nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				if _, _, err := s.ScriptEvaluation(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

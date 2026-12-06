@@ -105,7 +105,7 @@ func groupBy(cx *engine.ExecutionContext, items, cb storage.Value, add func(k, v
 
 // appendToGroup adds v at the end of the array g of a group, which no code has seen yet.
 func appendToGroup(cx *engine.ExecutionContext, g *storage.Object, v storage.Value) {
-	if _, ok := cx.Quiet().AppendElements(g, []storage.Value{v}); ok {
+	if _, ok := cx.Quiet().AppendElement(g, v); ok {
 		return
 	}
 	cx.CreateDataPropertyOrThrow(g, bigKey(cx, cx.LengthOfArrayLike(g)), v)
@@ -220,7 +220,7 @@ func mapGroupBy(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	groupBy(cx, arg(args, 0), arg(args, 1), func(k, v storage.Value) {
 		g, ok := t.Get(k)
 		if !ok {
-			g = storage.ObjectValue(cx.NewArray(nil))
+			g = storage.ObjectValue(cx.NewEmptyArrayWithRoom(storage.MinElems))
 			t.Append(k, g)
 		}
 		appendToGroup(cx, g.Object(), v)
@@ -703,7 +703,7 @@ func objectGroupBy(cx *engine.ExecutionContext, this storage.Value, args []stora
 		pk := cx.ToPropertyKey(k)
 		g, ok := groups[pk]
 		if !ok {
-			g = cx.NewArray(nil)
+			g = cx.NewEmptyArrayWithRoom(storage.MinElems)
 			groups[pk] = g
 			keys = append(keys, pk)
 		}
