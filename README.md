@@ -88,9 +88,9 @@ those paired results. See the [benchmark method](_bench/README.md#method),
 | [go-quickjs](https://github.com/go-quickjs/go-quickjs) | v0.46.0 (2026-11-30) | Written in Go with generated assembly | Bytecode interpreter with an optional JIT | ✅ | Go targets without JIT<br>JIT on `linux/amd64`, `linux/arm64`, `darwin/arm64`, `windows/amd64` | Most of ES2026 | ✅ | ✅ | ✅ |
 | [modernc.org/jit/js](https://pkg.go.dev/modernc.org/jit/js) | v0.5.0 (2026-11-22) | QuickJS, translated from C to Go | Bytecode interpreter with a JIT | ✅ | `linux/amd64` | ES2023 | ✅ | ⚠️ `DateTimeFormat` and `NumberFormat` in en-US | ❌ |
 | [modernc.org/quickjs](https://pkg.go.dev/modernc.org/quickjs) | v0.27.0 (2026-10-24) | QuickJS, translated from C to Go | Bytecode interpreter | ✅ | macOS, FreeBSD, Windows (`amd64`, `arm64`)<br>Linux (`386`, `amd64`, `arm`, `arm64`, `loong64`, `ppc64le`, `riscv64`, `s390x`) | ES2023 | ✅ | ⚠️ `DateTimeFormat` and `NumberFormat` in en-US | ❌ |
-| [BeastJS](https://github.com/liustack/beastjs) | v0.35.0 (2026-12-02) | QuickJS, compiled to Go assembly | Bytecode interpreter | ✅ | Linux, macOS, Windows (`amd64`, `arm64`) | ES2023 | ✅ | ✅ | ✅ |
+| [BeastJS](https://github.com/liustack/beastjs) | v0.36.0 (2026-12-05) | QuickJS, compiled to Go assembly | Bytecode interpreter | ✅ | Linux, macOS, Windows (`amd64`, `arm64`) | ES2023 | ✅ | ✅ | ✅ |
 | [QJS](https://github.com/fastschema/qjs) | v0.0.6 (2025-10-28) | QuickJS-ng, compiled to WebAssembly and run by wazero | Bytecode interpreter, with wazero AOT where available | ✅ | [wazero targets](https://github.com/wazero/wazero/blob/v1.9.0/README.md#platform) | ES2023 | ✅ | ❌ | ❌ |
-| [v8go](https://github.com/tommie/v8go) | v0.44.0 (2026-11-12) | Bindings to V8 | JIT compiler, or bytecode interpreter with `--jitless` | ❌ | Android, Linux, macOS (`amd64`, `arm64`)<br>Windows (`amd64`) | ES2025 | ❌ | ✅ | ❌ |
+| [v8go](https://github.com/tommie/v8go) | v0.45.0 (2026-12-05) | Bindings to V8 | JIT compiler, or bytecode interpreter with `--jitless` | ❌ | Android, Linux, macOS (`amd64`, `arm64`)<br>Windows (`amd64`) | ES2025 | ❌ | ✅ | ❌ |
 
 “Go targets” indicates that the core engine has no explicit OS or architecture allowlist.
 Ekuma's [CI](.github/workflows/test.yml) covers Linux, macOS, Windows, `386` on Linux and Windows,

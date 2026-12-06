@@ -9,10 +9,10 @@ require (
 	github.com/go-quickjs/go-quickjs v0.46.0
 	github.com/grafana/sobek v0.0.0-20261125131616-0e687e3d4abf
 	github.com/hajimehoshi/ekuma v0.0.0-00010101000000-000000000000
-	github.com/liustack/beastjs v0.35.0
+	github.com/liustack/beastjs v0.36.0
 	github.com/nooga/paserati v0.10.1
 	github.com/robertkrimen/otto v0.5.1
-	github.com/tommie/v8go v0.44.0
+	github.com/tommie/v8go v0.45.0
 	golang.org/x/mod v0.43.0
 	modernc.org/quickjs v0.27.0
 )
@@ -31,13 +31,13 @@ require (
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/tetratelabs/wazero v1.9.0 // indirect
-	github.com/tommie/v8go/deps/android_amd64 v0.0.0-20261112083347-f9d7c8453194 // indirect
-	github.com/tommie/v8go/deps/android_arm64 v0.0.0-20261112083347-f9d7c8453194 // indirect
-	github.com/tommie/v8go/deps/darwin_amd64 v0.0.0-20261112083347-f9d7c8453194 // indirect
-	github.com/tommie/v8go/deps/darwin_arm64 v0.0.0-20261112083347-f9d7c8453194 // indirect
-	github.com/tommie/v8go/deps/linux_amd64 v0.0.0-20261112083347-f9d7c8453194 // indirect
-	github.com/tommie/v8go/deps/linux_arm64 v0.0.0-20261112083347-f9d7c8453194 // indirect
-	github.com/tommie/v8go/deps/windows_amd64 v0.0.0-20261112083347-f9d7c8453194 // indirect
+	github.com/tommie/v8go/deps/android_amd64 v0.0.0-20261205081245-0b015d583a76 // indirect
+	github.com/tommie/v8go/deps/android_arm64 v0.0.0-20261205081245-0b015d583a76 // indirect
+	github.com/tommie/v8go/deps/darwin_amd64 v0.0.0-20261205081245-0b015d583a76 // indirect
+	github.com/tommie/v8go/deps/darwin_arm64 v0.0.0-20261205081245-0b015d583a76 // indirect
+	github.com/tommie/v8go/deps/linux_amd64 v0.0.0-20261205081245-0b015d583a76 // indirect
+	github.com/tommie/v8go/deps/linux_arm64 v0.0.0-20261205081245-0b015d583a76 // indirect
+	github.com/tommie/v8go/deps/windows_amd64 v0.0.0-20261205081245-0b015d583a76 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 	gopkg.in/sourcemap.v1 v1.0.5 // indirect

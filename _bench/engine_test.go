@@ -87,7 +87,7 @@ func newVM(engine string) (vm, error) {
 			vm: m,
 		}, nil
 	case "beastjs":
-		m, err := beastjs.NewVM()
+		m, err := beastjs.NewVM(nil)
 		if err != nil {
 			return nil, err
 		}
@@ -226,7 +226,7 @@ type beastjsVM struct {
 }
 
 func (v *beastjsVM) eval(name, src string) error {
-	result, err := v.vm.EvalFile(name, src, beastjs.EvalGlobal)
+	result, err := v.vm.EvalFileValue(context.Background(), name, src)
 	if err != nil {
 		return err
 	}
