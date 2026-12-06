@@ -1092,20 +1092,17 @@ func iteratorJoin(cx *engine.ExecutionContext, this storage.Value, args []storag
 		if !ok {
 			return cx.NewString(sb.String())
 		}
-		if !first {
-			if !sb.TryWriteString(sep) {
-				closeAndThrowRangeError(cx, it, "invalid string length")
-			}
-		}
-		first = false
+		// The value is converted before the result grows, so the string length limit throws only
+		// after the steps of the specification for the value.
+		var s wtf8.String
 		if !v.IsNullish() {
-			var s wtf8.String
 			cx.IfAbruptCloseIterator(it, func() {
 				s = cx.ToString(v)
 			})
-			if !sb.TryWriteString(s) {
-				closeAndThrowRangeError(cx, it, "invalid string length")
-			}
 		}
+		if (!first && !sb.TryWriteString(sep)) || !sb.TryWriteString(s) {
+			closeAndThrowRangeError(cx, it, "invalid string length")
+		}
+		first = false
 	}
 }

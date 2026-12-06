@@ -1045,8 +1045,11 @@ func TestStringLengthLimits(t *testing.T) {
 				// The matches after the one whose replacement is too long are found first.
 				var re = /x/g;
 				try { "axbx".replace(re, s); } catch (e) { r.push(e instanceof RangeError, re.lastIndex, RegExp.leftContext); }
+				// Iterator.prototype.join converts a value before it appends the separator.
+				var converted = false;
+				try { [1, {toString() { converted = true; return ""; }}].values().join(s); } catch (e) { r.push(e instanceof RangeError, converted); }
 				r.join()`,
-			want: "true,true,true,true,true,true,true,true,true,true,true,true,true,0,axb",
+			want: "true,true,true,true,true,true,true,true,true,true,true,true,true,0,axb,true,true",
 		},
 		{
 			name: "BigInt strings longer than the string length limit",
