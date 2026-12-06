@@ -820,8 +820,15 @@ func objectFromEntries(cx *engine.ExecutionContext, this storage.Value, args []s
 		if !e.IsObject() {
 			cx.ThrowTypeError("iterator value " + cx.DisplayString(e) + " is not an entry object")
 		}
-		k := cx.Index(e, 0)
-		v := cx.Index(e, 1)
+		eo := e.Object()
+		k, ok := storage.Element(eo, 0)
+		if !ok {
+			k = cx.Index(e, 0)
+		}
+		v, ok := storage.Element(eo, 1)
+		if !ok {
+			v = cx.Index(e, 1)
+		}
 		cx.CreateDataPropertyOrThrow(o, cx.ToPropertyKey(k), v)
 		return true
 	})

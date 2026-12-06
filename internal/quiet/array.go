@@ -233,3 +233,20 @@ func (q Context) SkipHoles(o *storage.Object, i, end int64) int64 {
 func (q Context) SkipHolesBackward(o *storage.Object, i, end int64) int64 {
 	return q.Realm.SkipHolesBackward(o, i, end)
 }
+
+// PlainDenseArray returns the object and element count of v when v is a plain dense array whose
+// iteration uses the original %Array.prototype.values% and %ArrayIteratorPrototype%.next.
+func (q Context) PlainDenseArray(v storage.Value) (*storage.Object, int, bool) {
+	o := v.O
+	if o == nil || o.Kind != storage.KindArray || !q.Realm.ArrayIterationPlain(o) || !o.ElementsPlain() {
+		return nil, 0, false
+	}
+	return o, o.ElemCount(), true
+}
+
+// StoreTypedArrayNumbers stores the leading elements of src from 0 up to n that are numbers
+// reading which runs no JavaScript into the non-BigInt typed array t from the element offset on,
+// as far as they reach, and returns how many it stored.
+func (q Context) StoreTypedArrayNumbers(t *storage.TypedArray, offset int, src *storage.Object, n int) int {
+	return q.Realm.StoreTypedArrayNumbers(t, offset, src, n)
+}

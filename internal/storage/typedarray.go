@@ -8,6 +8,7 @@ import (
 	"math"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
+	"github.com/hajimehoshi/ekuma/internal/numconv"
 )
 
 // TypedArray is the state of a typed array object.
@@ -262,4 +263,186 @@ func TypedArrayHas(o *Object, i uint32) bool {
 func TypedArrayLength(o *Object) int {
 	n, _ := o.ExtState().(*TypedArray).Length()
 	return n
+}
+
+// StoreTypedArrayNumbers stores the leading elements of src from 0 up to n that are numbers
+// reading which runs no JavaScript into the non-BigInt typed array t from the element offset on,
+// as far as they reach, and returns how many it stored.
+func (r *RealmPart) StoreTypedArrayNumbers(t *TypedArray, offset int, src *Object, n int) int {
+	if t.Type.IsBigInt() || n <= 0 {
+		return 0
+	}
+	var stored int
+	for k := 0; k < n; k += PollInterval {
+		if k > 0 {
+			r.Poll()
+		}
+		end := min(k+PollInterval, n)
+		wrote, more := storeTypedArrayNumberRun(t, offset, src, k, end)
+		stored += wrote
+		if !more {
+			break
+		}
+	}
+	return stored
+}
+
+func storeTypedArrayNumberRun(t *TypedArray, offset int, src *Object, i, j int) (int, bool) {
+	b := t.Lock()
+	defer t.Unlock()
+	typ := t.Type
+	size := typ.Size()
+	capElems := len(b) / size
+	if offset < 0 || offset >= capElems {
+		return 0, false
+	}
+	limit := min(j, capElems-offset)
+	if limit <= i {
+		return 0, false
+	}
+	dst := b[(offset+i)*size:]
+	if src.isPackedInts() {
+		ints := *src.ints()
+		end := min(limit, len(ints))
+		if end > i {
+			storeInt32SliceToTypedArray(dst, typ, ints[i:end])
+		}
+		return max(end-i, 0), end == j
+	}
+	if src.isPackedNums() {
+		nums := *src.nums()
+		end := min(limit, len(nums))
+		if end > i {
+			storeFloat64SliceToTypedArray(dst, typ, nums[i:end])
+		}
+		return max(end-i, 0), end == j
+	}
+	if src.Class != ClassTypedArray {
+		elems := src.elems
+		end := min(limit, len(elems))
+		var wrote int
+		for k := i; k < end; k++ {
+			e := elems[k]
+			if e.IsHole() || !e.IsNumber() {
+				return wrote, false
+			}
+			element.StoreNumber(dst[wrote*size:], typ, e.N)
+			wrote++
+		}
+		return wrote, i+wrote == j
+	}
+	var wrote int
+	for k := i; k < limit; k++ {
+		e, ok := Element(src, int64(k))
+		if !ok || !e.IsNumber() {
+			return wrote, false
+		}
+		element.StoreNumber(dst[wrote*size:], typ, e.N)
+		wrote++
+	}
+	return wrote, i+wrote == j
+}
+
+func storeInt32SliceToTypedArray(dst []byte, typ element.Type, vals []int32) {
+	if len(vals) == 0 {
+		return
+	}
+	switch typ {
+	case element.Int8, element.Uint8:
+		_ = dst[len(vals)-1]
+		for i, v := range vals {
+			dst[i] = byte(v)
+		}
+	case element.Uint8Clamped:
+		_ = dst[len(vals)-1]
+		for i, v := range vals {
+			if v <= 0 {
+				dst[i] = 0
+			} else if v >= 255 {
+				dst[i] = 255
+			} else {
+				dst[i] = byte(v)
+			}
+		}
+	case element.Int16, element.Uint16:
+		_ = dst[len(vals)*2-1]
+		for i, v := range vals {
+			binary.LittleEndian.PutUint16(dst[i*2:], uint16(v))
+		}
+	case element.Int32, element.Uint32:
+		_ = dst[len(vals)*4-1]
+		for i, v := range vals {
+			binary.LittleEndian.PutUint32(dst[i*4:], uint32(v))
+		}
+	case element.Float16:
+		_ = dst[len(vals)*2-1]
+		for i, v := range vals {
+			binary.LittleEndian.PutUint16(dst[i*2:], numconv.Float16Bits(float64(v)))
+		}
+	case element.Float32:
+		_ = dst[len(vals)*4-1]
+		for i, v := range vals {
+			binary.LittleEndian.PutUint32(dst[i*4:], math.Float32bits(float32(v)))
+		}
+	case element.Float64:
+		_ = dst[len(vals)*8-1]
+		for i, v := range vals {
+			binary.LittleEndian.PutUint64(dst[i*8:], math.Float64bits(float64(v)))
+		}
+	}
+}
+
+func storeFloat64SliceToTypedArray(dst []byte, typ element.Type, vals []float64) {
+	if len(vals) == 0 {
+		return
+	}
+	switch typ {
+	case element.Int8, element.Uint8:
+		_ = dst[len(vals)-1]
+		for i, f := range vals {
+			if f >= -2147483648 && f <= 2147483647 {
+				dst[i] = byte(int32(f))
+			} else {
+				dst[i] = byte(numconv.ToUint32(f))
+			}
+		}
+	case element.Uint8Clamped:
+		_ = dst[len(vals)-1]
+		for i, f := range vals {
+			dst[i] = numconv.ToUint8Clamp(f)
+		}
+	case element.Int16, element.Uint16:
+		_ = dst[len(vals)*2-1]
+		for i, f := range vals {
+			if f >= -2147483648 && f <= 2147483647 {
+				binary.LittleEndian.PutUint16(dst[i*2:], uint16(int32(f)))
+			} else {
+				binary.LittleEndian.PutUint16(dst[i*2:], uint16(numconv.ToUint32(f)))
+			}
+		}
+	case element.Int32, element.Uint32:
+		_ = dst[len(vals)*4-1]
+		for i, f := range vals {
+			if f >= -2147483648 && f <= 2147483647 {
+				binary.LittleEndian.PutUint32(dst[i*4:], uint32(int32(f)))
+			} else {
+				binary.LittleEndian.PutUint32(dst[i*4:], numconv.ToUint32(f))
+			}
+		}
+	case element.Float16:
+		_ = dst[len(vals)*2-1]
+		for i, f := range vals {
+			binary.LittleEndian.PutUint16(dst[i*2:], numconv.Float16Bits(f))
+		}
+	case element.Float32:
+		_ = dst[len(vals)*4-1]
+		for i, f := range vals {
+			binary.LittleEndian.PutUint32(dst[i*4:], math.Float32bits(float32(f)))
+		}
+	case element.Float64:
+		_ = dst[len(vals)*8-1]
+		for i, f := range vals {
+			binary.LittleEndian.PutUint64(dst[i*8:], math.Float64bits(f))
+		}
+	}
 }

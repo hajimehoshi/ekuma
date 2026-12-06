@@ -584,12 +584,13 @@ func (cx *ExecutionContext) appendIterable(o *storage.Object, v storage.Value, l
 		if cx.InterruptFlag.Load() {
 			cx.Poll()
 		}
-		if limit >= 0 && cx.ArrayIterationPlain(s) && (s.ElementsPlain() || (s.Flags()&storage.ObjSparse == 0 && s.HolesAreAbsent())) &&
+		plain := cx.ArrayIterationPlain(s)
+		if limit >= 0 && plain && (s.ElementsPlain() || (s.Flags()&storage.ObjSparse == 0 && s.HolesAreAbsent())) &&
 			int64(o.ElemCount())+int64(s.Length()) > int64(limit) {
 			cx.ThrowRangeError("too many arguments")
 		}
 		if limit < 0 || int64(o.ElemCount())+int64(s.ElemCount()) <= int64(limit) {
-			if cx.AppendNumericSpread(o, s) {
+			if plain && o.Kind == storage.KindArray && o.Flags() == 0 && cx.Quiet().AppendElementsOf(o, int64(o.Length()), s) {
 				return
 			}
 			cx.ReserveElementsForIteration(o, s)
