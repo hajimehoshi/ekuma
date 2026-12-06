@@ -4,10 +4,12 @@
 package number_test
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
+	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 )
 
 func TestParse(t *testing.T) {
@@ -491,6 +493,91 @@ func TestScientificEngineeringShiftPointGuard(t *testing.T) {
 		if got := f.FormatToString(tc.x, nil); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestFormatLargeExponentPluralAllocations(t *testing.T) {
+	const exp = 100000
+	big := number.FromInteger("1" + strings.Repeat("0", exp))
+	digits := number.Digits{
+		MinimumIntegerDigits:  1,
+		MaximumFractionDigits: 3,
+		RoundingType:          number.FractionDigits,
+		RoundingIncrement:     1,
+		RoundingMode:          "halfExpand",
+	}
+	for _, tc := range []struct {
+		name string
+		opts number.Options
+		want string
+	}{
+		{
+			name: "unit scientific",
+			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "unit", Unit: "meter", UnitDisplay: "long", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
+			want: "1E100000 meters",
+		},
+		{
+			name: "unit engineering",
+			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "unit", Unit: "meter", UnitDisplay: "long", Notation: "engineering", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
+			want: "10E99999 meters",
+		},
+		{
+			name: "currency name scientific",
+			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "currency", Currency: "USD", CurrencyDisplay: "name", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
+			want: "1E100000 US dollars",
+		},
+		{
+			name: "currency name engineering",
+			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "currency", Currency: "USD", CurrencyDisplay: "name", Notation: "engineering", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
+			want: "10E99999 US dollars",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := number.NewFormatter(&tc.opts)
+			if got := f.FormatToString(big, nil); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			const runs = 100
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			for range runs {
+				if got := f.FormatToString(big, nil); got != tc.want {
+					t.Fatalf("got %q, want %q", got, tc.want)
+				}
+			}
+			runtime.ReadMemStats(&after)
+			bytesPerOp := (after.TotalAlloc - before.TotalAlloc) / runs
+			if bytesPerOp > 8192 {
+				t.Errorf("allocated %d bytes/op, want <= 8192", bytesPerOp)
+			}
+		})
+	}
+
+	for _, notation := range []string{"scientific", "engineering"} {
+		t.Run("PluralFormatter/"+notation, func(t *testing.T) {
+			pf := number.NewPluralFormatter("fr", notation, false, digits)
+			s, e := pf.Format(big)
+			if len(s) > 30 {
+				t.Fatalf("plural string len = %d, want <= 30", len(s))
+			}
+			if got := plural.Select("fr", false, s, e); got != "many" {
+				t.Errorf("plural.Select(fr, %q, %d) = %q, want %q", s, e, got, "many")
+			}
+			if got := plural.Select("en", false, s, e); got != "other" {
+				t.Errorf("plural.Select(en, %q, %d) = %q, want %q", s, e, got, "other")
+			}
+			const runs = 100
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			for range runs {
+				s, e = pf.Format(big)
+			}
+			runtime.ReadMemStats(&after)
+			bytesPerOp := (after.TotalAlloc - before.TotalAlloc) / runs
+			if bytesPerOp > 4096 {
+				t.Errorf("allocated %d bytes/op, want <= 4096", bytesPerOp)
+			}
+		})
 	}
 }
 

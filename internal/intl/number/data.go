@@ -252,7 +252,7 @@ func (pf *PluralFormatter) Format(x Decimal) (string, int) {
 	exp, _ := f.computeExponent(x)
 	s, _ := pf.o.Digits.FormatToString(x.scale(-exp))
 	if exp != 0 {
-		s = shiftPoint(s, exp)
+		s = shiftPointForPlural(s, exp)
 	}
 	if pf.o.Notation == "compact" {
 		return s, exp

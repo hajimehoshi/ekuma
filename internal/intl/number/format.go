@@ -293,7 +293,7 @@ func (f *Formatter) format(x Decimal, approximately, joined bool, poll func()) *
 			r.exponent = f.exponentParts(exp)
 			if f.hasOuter() {
 				// The plural form is that of the number that the notation stands for.
-				r.pluralString = shiftPoint(digits, exp)
+				r.pluralString = shiftPointForPlural(digits, exp)
 			}
 		}
 	}
@@ -321,17 +321,25 @@ func (f *Formatter) pluralOf(s string, e int) string {
 	}
 	if e > 0 {
 		// The operands are those of the number that the compact notation stands for.
-		s = shiftPoint(s, e)
+		s = shiftPointForPlural(s, e)
 	}
 	return plural.Select(f.pluralLocale, false, s, e)
 }
 
-// shiftPoint returns the decimal string s multiplied by 10**e.
-func shiftPoint(s string, e int) string {
+// pluralShiftZeros caps trailing zeros appended when shifting a decimal string for CLDR plural
+// rule selection. With at least 20 trailing zeros after a non-zero prefix, the integer part
+// exceeds plural's 18-digit huge-number threshold and is divisible by every CLDR plural modulus
+// (powers of 10 up to 1000000), preserving exact plural semantics in O(1) time and memory.
+const pluralShiftZeros = "00000000000000000000"
+
+// shiftPointForPlural returns a decimal string with the same CLDR plural operands as s
+// multiplied by 10**e, capping trailing zeros to avoid unbounded allocation on huge exponents.
+func shiftPointForPlural(s string, e int) string {
 	i, frac, _ := strings.Cut(s, ".")
 	if e >= 0 {
 		n := min(e, len(frac))
-		i += frac[:n] + strings.Repeat("0", e-n)
+		zeros := min(e-n, len(pluralShiftZeros))
+		i += frac[:n] + pluralShiftZeros[:zeros]
 		if frac = frac[n:]; frac != "" {
 			return i + "." + frac
 		}
