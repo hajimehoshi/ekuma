@@ -479,6 +479,154 @@ func TestStringsOfAnotherRealmToGo(t *testing.T) {
 	}
 }
 
+// TestCrossRealmValueSharedStrings verifies that shared strings returned or thrown by Value
+// methods on objects and functions of a non-initial realm are localized to that realm.
+func TestCrossRealmValueSharedStrings(t *testing.T) {
+	ctx := t.Context()
+	sharedStrings := []struct {
+		name string
+		expr string
+		goV  string
+	}{
+		{"empty", `""`, ""},
+		{"ascii", `"a"`, "a"},
+		{"commonKey", `"length"`, "length"},
+		{"typeof", `typeof 1`, "number"},
+		{"unshared", `"hello"`, "hello"},
+	}
+
+	for _, sc := range sharedStrings {
+		t.Run(sc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			r := vm.NewRealm()
+
+			obj, err := runScriptInRealm(ctx, r, "setup", fmt.Sprintf(`({
+				prop: %[1]s,
+				0: %[1]s,
+				m() { return %[1]s; },
+				throwM() { throw %[1]s; },
+				get throwGet() { throw %[1]s; },
+				set throwSet(_) { throw %[1]s; },
+			})`, sc.expr))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fn, err := runScriptInRealm(ctx, r, "fn", fmt.Sprintf(`(function() { return %s; })`, sc.expr))
+			if err != nil {
+				t.Fatal(err)
+			}
+			throwFn, err := runScriptInRealm(ctx, r, "throwFn", fmt.Sprintf(`(function() { throw %s; })`, sc.expr))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctor, err := runScriptInRealm(ctx, r, "ctor", fmt.Sprintf(`(function() { throw %s; })`, sc.expr))
+			if err != nil {
+				t.Fatal(err)
+			}
+			hostFn := r.FuncOf("hostFn", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return sc.goV, nil
+			})
+			hostThrowFn := r.FuncOf("hostThrowFn", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return nil, &ekuma.ScriptError{Value: r.ValueOf(sc.goV)}
+			})
+
+			check := func(name string, v ekuma.Value) {
+				t.Helper()
+				if v.Type() != ekuma.TypeString || v.String() != sc.goV {
+					t.Errorf("%s: got %v, want %q", name, v, sc.goV)
+					return
+				}
+				if ekuma.ObjectCreationRealm(v) != r {
+					t.Errorf("%s: ObjectCreationRealm = %p, want non-initial realm %p", name, ekuma.ObjectCreationRealm(v), r)
+				}
+			}
+			checkThrown := func(name string, err error) {
+				t.Helper()
+				se, ok := errors.AsType[*ekuma.ScriptError](err)
+				if !ok {
+					t.Fatalf("%s: got %v, want *ScriptError", name, err)
+				}
+				check(name, se.Value)
+			}
+
+			v, err := fn.Invoke(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("Invoke", v)
+
+			v, err = fn.InvokeWithThis(ctx, obj)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("InvokeWithThis", v)
+
+			v, err = hostFn.Invoke(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("Realm.FuncOf Invoke", v)
+
+			v, err = obj.Call(ctx, "m")
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("Call", v)
+
+			v, err = obj.CallWithValueKey(ctx, vm.ValueOf("m"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("CallWithValueKey", v)
+
+			v, err = obj.Get(ctx, "prop")
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("Get", v)
+
+			v, err = obj.GetWithValueKey(ctx, vm.ValueOf("prop"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("GetWithValueKey", v)
+
+			v, err = obj.Index(ctx, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("Index", v)
+
+			_, err = throwFn.Invoke(ctx)
+			checkThrown("Invoke throw", err)
+
+			_, err = throwFn.InvokeWithThis(ctx, obj)
+			checkThrown("InvokeWithThis throw", err)
+
+			_, err = ctor.New(ctx)
+			checkThrown("New throw", err)
+
+			_, err = hostThrowFn.Invoke(ctx)
+			checkThrown("Realm.FuncOf throw", err)
+
+			_, err = obj.Call(ctx, "throwM")
+			checkThrown("Call throw", err)
+
+			_, err = obj.CallWithValueKey(ctx, vm.ValueOf("throwM"))
+			checkThrown("CallWithValueKey throw", err)
+
+			_, err = obj.Get(ctx, "throwGet")
+			checkThrown("Get throw", err)
+
+			_, err = obj.GetWithValueKey(ctx, vm.ValueOf("throwGet"))
+			checkThrown("GetWithValueKey throw", err)
+
+			err = obj.Set(ctx, "throwSet", 1)
+			checkThrown("Set throw", err)
+		})
+	}
+}
+
 // TestSharedStringsInParallelVMs tests that VMs running at the same time each read their own
 // prototypes through the strings that all VMs share.
 func TestSharedStringsInParallelVMs(t *testing.T) {
