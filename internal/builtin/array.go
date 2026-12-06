@@ -1419,6 +1419,22 @@ func arrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []stora
 	}
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
+	if elems, ok := o.ElementList(); ok && int64(len(elems)) == n {
+		if len(elems) >= storage.PollInterval {
+			cx.Poll()
+		}
+		w := 0
+		for i, v := range elems {
+			cx.PollAt(int64(i))
+			if !v.IsUndefined() {
+				elems[w] = v
+				w++
+			}
+		}
+		sortValues(cx, elems[:w], cmp)
+		clear(elems[w:])
+		return cx.NewArrayOf(elems)
+	}
 	vals := newArrayOfLength(cx, n)
 	undefs := 0
 	for i := range n {
