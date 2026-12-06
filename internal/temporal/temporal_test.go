@@ -627,6 +627,39 @@ func TestUnitFromString(t *testing.T) {
 	}
 }
 
+func TestSystemOffsetTimeZone(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		offset int
+		wantID string
+	}{
+		{name: "zero", offset: 0, wantID: "UTC"},
+		{name: "sub-minute positive", offset: 30, wantID: "UTC"},
+		{name: "sub-minute negative", offset: -30, wantID: "UTC"},
+		{name: "one minute positive", offset: 60, wantID: "+00:01"},
+		{name: "one minute negative", offset: -60, wantID: "-00:01"},
+		{name: "max positive", offset: 23*3600 + 59*60, wantID: "+23:59"},
+		{name: "max positive with extra seconds", offset: 23*3600 + 59*60 + 59, wantID: "+23:59"},
+		{name: "max negative", offset: -(23*3600 + 59*60), wantID: "-23:59"},
+		{name: "max negative with extra seconds", offset: -(23*3600 + 59*60 + 59), wantID: "-23:59"},
+		{name: "out of range +24h", offset: 24 * 3600, wantID: "UTC"},
+		{name: "out of range +25h", offset: 25 * 3600, wantID: "UTC"},
+		{name: "out of range -24h", offset: -24 * 3600, wantID: "UTC"},
+		{name: "out of range -25h", offset: -25 * 3600, wantID: "UTC"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tz := datetime.LocationZone(time.FixedZone("CUSTOM", tc.offset))
+			got := temporal.SystemOffsetTimeZone(tz, 0)
+			if got.ID() != tc.wantID {
+				t.Errorf("SystemOffsetTimeZone(offset=%d).ID() = %q, want %q", tc.offset, got.ID(), tc.wantID)
+			}
+			if _, _, _, err := temporal.ParseTimeZoneIdentifier(got.ID(), nil); err != nil {
+				t.Errorf("ParseTimeZoneIdentifier(%q) failed: %v", got.ID(), err)
+			}
+		})
+	}
+}
+
 func BenchmarkUnitFromString(b *testing.B) {
 	for _, s := range []string{"nanosecond", "nanoseconds", "auto", "invalid"} {
 		b.Run(s, func(b *testing.B) {

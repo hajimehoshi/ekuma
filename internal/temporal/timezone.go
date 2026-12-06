@@ -83,7 +83,8 @@ func SystemTimeZone(tz datetime.TimeZone) (TimeZone, bool) {
 }
 
 // SystemOffsetTimeZone returns the time zone of the host tz that has no usable identifier: the
-// offset time zone of its offset at now, the current time value.
+// offset time zone of its offset at now, the current time value, or UTC if the offset is zero
+// or out of the range of an offset time zone.
 func SystemOffsetTimeZone(tz datetime.TimeZone, now float64) TimeZone {
 	var off int
 	if _, z, ok := datetime.ZoneOf(tz); ok {
@@ -92,10 +93,11 @@ func SystemOffsetTimeZone(tz datetime.TimeZone, now float64) TimeZone {
 		o, _ := tz.Offset(now)
 		off = int(o / 1000)
 	}
-	if off == 0 {
+	mins := off / 60
+	if mins == 0 || mins <= -1440 || mins >= 1440 {
 		return UTC
 	}
-	return OffsetTimeZone(off / 60)
+	return OffsetTimeZone(mins)
 }
 
 // TimeZoneFromIdentifier returns the time zone of a parsed named or offset identifier.

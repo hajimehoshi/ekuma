@@ -100,6 +100,37 @@ func TestTimeZone(t *testing.T) {
 	}
 }
 
+func TestTimeZoneTemporalOffsetBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		offset int
+		wantID string
+	}{
+		{name: "+24h", offset: 24 * 3600, wantID: "UTC"},
+		{name: "+25h", offset: 25 * 3600, wantID: "UTC"},
+		{name: "-24h", offset: -24 * 3600, wantID: "UTC"},
+		{name: "-25h", offset: -25 * 3600, wantID: "UTC"},
+		{name: "+30s", offset: 30, wantID: "UTC"},
+		{name: "-30s", offset: -30, wantID: "UTC"},
+		{name: "+23h59m", offset: 23*3600 + 59*60, wantID: "+23:59"},
+		{name: "-23h59m", offset: -(23*3600 + 59*60), wantID: "-23:59"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			vm.SetTimeZone(time.FixedZone("CUSTOM", tc.offset))
+			if got := run(t, &vm, `Temporal.Now.timeZoneId()`); got != tc.wantID {
+				t.Errorf("Temporal.Now.timeZoneId() = %q, want %q", got, tc.wantID)
+			}
+			if got := run(t, &vm, `Temporal.ZonedDateTime.from(Temporal.Now.zonedDateTimeISO().toString()).timeZoneId`); got != tc.wantID {
+				t.Errorf("round-tripped zonedDateTimeISO().timeZoneId = %q, want %q", got, tc.wantID)
+			}
+			if got := run(t, &vm, `new Intl.DateTimeFormat("en", { timeZone: Temporal.Now.timeZoneId() }).resolvedOptions().timeZone`); got != tc.wantID {
+				t.Errorf("Intl.DateTimeFormat resolvedOptions().timeZone = %q, want %q", got, tc.wantID)
+			}
+		})
+	}
+}
+
 func TestDateTimeZoneAfterArgumentConversion(t *testing.T) {
 	var vm ekuma.VM
 	changeTimeZone := vm.FuncOf("changeTimeZone", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
