@@ -167,7 +167,7 @@ func (sp *Space) PeekOwn(h, key *Object) (p Peeked, why string) {
 // originalFailure is agent.cacheFailure for a check that does not know the running instruction.
 func originalFailure(cache string, key *Object, got, want string) string {
 	if key != nil {
-		cache += " of " + DisplayString(Value{O: key})
+		cache += " of " + DisplayString(ObjectValue(key))
 	}
 	return "storage: " + CacheMismatch(cache, got, want)
 }

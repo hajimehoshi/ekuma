@@ -21,7 +21,7 @@ import (
 // the instruction of the running frame.
 func (ag *agent) cacheFailure(fp *storage.FuncProto, pc int, cache string, key *storage.Object, got, want string) string {
 	if key != nil {
-		cache += " of " + ag.DisplayString(storage.Value{O: key})
+		cache += " of " + ag.DisplayString(storage.ObjectValue(key))
 	}
 	msg := storage.CacheMismatch(cache, got, want)
 	if fp == nil {
@@ -203,7 +203,7 @@ func (cx *ExecutionContext) peekGlobal(key *storage.Object) peeked {
 	return p
 }
 
-// checkInstanceofHit checks that r is the result of v instanceof Value{o: c}, whose prototype
+// checkInstanceofHit checks that r is the result of v instanceof Value{O: c}, whose prototype
 // property is in the slot.
 func (cx *ExecutionContext) checkInstanceofHit(fp *storage.FuncProto, pc int, v storage.Value, c *storage.Object, slot int32, r bool) {
 	ref := c.Raw().SlotRef(int(slot))

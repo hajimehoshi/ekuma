@@ -152,7 +152,8 @@ func (r *RealmPart) NewTemplateArray(vals []Value) *Object {
 	return a
 }
 
-// FreezeLength makes the length of the array o read-only.
+// FreezeLength makes the length of the array o read-only, or marks the private name o as one
+// for a method.
 func (o *Object) FreezeLength() {
 	o.ensureUnpacked()
 	o.flags |= ObjFrozenLength
@@ -883,10 +884,10 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 		if e.O == nil || e.O.Kind != KindString {
 			return Value{}, false
 		}
-		// The bits of a short string that is not interned tell whether it is ASCII.
+		// The bits of a short string tell whether it is ASCII.
 		m := len(e.O.Text())
 		short = short || m <= shortstrings.MaxBytes
-		if m <= shortstrings.MaxBytes && e.O.flags&ObjInterned == 0 {
+		if m <= shortstrings.MaxBytes {
 			if !shortstrings.IsASCII(math.Float64bits(e.N)) {
 				return Value{}, false
 			}

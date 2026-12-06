@@ -476,7 +476,8 @@ func (s Value) IsASCII() bool {
 }
 
 func (s Value) isASCIISlow() bool {
-	// Interned objects own their text; length sentinels share flags across payloads.
+	// The bits of a short string tell whether it is ASCII. An interned one has an object of its
+	// own instead of a length sentinel, so its flags can cache the answer.
 	if len(s.O.Text()) <= shortstrings.MaxBytes && s.O.flags&ObjInterned == 0 {
 		return shortstrings.IsASCII(math.Float64bits(s.N))
 	}
