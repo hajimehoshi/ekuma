@@ -1000,13 +1000,26 @@ func iteratorReduce(cx *engine.ExecutionContext, this storage.Value, args []stor
 func iteratorToArray(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	it := receiver(cx, this, "toArray")
 	r := getIteratorDirect(cx, it)
-	var items []storage.Value
+	b := cx.Quiet().NewArrayBuilder(8)
+	var a *storage.Object
+	var count int64
 	for {
 		v, ok := cx.IteratorStepValue(r.it, r.next)
 		if !ok {
-			return cx.NewArrayOf(items)
+			if a == nil {
+				return storage.ObjectValue(b.Array(uint32(count)))
+			}
+			return storage.ObjectValue(a)
 		}
-		items = append(items, v)
+		if a == nil && count <= storage.MaxArrayIndex {
+			b.Append(v)
+		} else {
+			if a == nil {
+				a = b.Array(uint32(count))
+			}
+			cx.CreateDataPropertyOrThrow(a, bigKey(cx, count), v)
+		}
+		count++
 	}
 }
 
