@@ -712,6 +712,74 @@ func TestPluralFormatterZeroRounded(t *testing.T) {
 	}
 }
 
+func TestComputeExponentNegativeDirectionalRounding(t *testing.T) {
+	cases := []struct {
+		notation   string
+		mode       string
+		in         string
+		wantFormat string
+		wantPlural string
+		wantExp    int
+	}{
+		// Compact notation
+		{"compact", "ceil", "-999.9", "-999", "999", 0},
+		{"compact", "floor", "-999.9", "-1K", "1000", 3},
+		{"compact", "halfCeil", "-999.9", "-1K", "1000", 3},
+		{"compact", "halfFloor", "-999.9", "-1K", "1000", 3},
+		{"compact", "ceil", "-999.5", "-999", "999", 0},
+		{"compact", "floor", "-999.5", "-1K", "1000", 3},
+		{"compact", "halfCeil", "-999.5", "-999", "999", 0},
+		{"compact", "halfFloor", "-999.5", "-1K", "1000", 3},
+		// Scientific notation
+		{"scientific", "ceil", "-9.99", "-9E0", "9", 0},
+		{"scientific", "floor", "-9.99", "-1E1", "10", 0},
+		{"scientific", "halfCeil", "-9.99", "-1E1", "10", 0},
+		{"scientific", "halfFloor", "-9.99", "-1E1", "10", 0},
+		{"scientific", "ceil", "-9.5", "-9E0", "9", 0},
+		{"scientific", "floor", "-9.5", "-1E1", "10", 0},
+		{"scientific", "halfCeil", "-9.5", "-9E0", "9", 0},
+		{"scientific", "halfFloor", "-9.5", "-1E1", "10", 0},
+		// Engineering notation
+		{"engineering", "ceil", "-999.9", "-999E0", "999", 0},
+		{"engineering", "floor", "-999.9", "-1E3", "1000", 0},
+		{"engineering", "halfCeil", "-999.9", "-1E3", "1000", 0},
+		{"engineering", "halfFloor", "-999.9", "-1E3", "1000", 0},
+		{"engineering", "ceil", "-999.5", "-999E0", "999", 0},
+		{"engineering", "floor", "-999.5", "-1E3", "1000", 0},
+		{"engineering", "halfCeil", "-999.5", "-999E0", "999", 0},
+		{"engineering", "halfFloor", "-999.5", "-1E3", "1000", 0},
+	}
+
+	for _, tc := range cases {
+		digits := number.Digits{
+			MinimumIntegerDigits:  1,
+			MaximumFractionDigits: 0,
+			RoundingType:          number.FractionDigits,
+			RoundingIncrement:     1,
+			RoundingMode:          tc.mode,
+		}
+		f := number.NewFormatter(&number.Options{
+			Locale:          "en",
+			NumberingSystem: "latn",
+			Style:           "decimal",
+			Notation:        tc.notation,
+			CompactDisplay:  "short",
+			UseGrouping:     "auto",
+			SignDisplay:     "auto",
+			Digits:          digits,
+		})
+		x := number.Parse(tc.in)
+		if got := f.FormatToString(x, nil); got != tc.wantFormat {
+			t.Errorf("Formatter(%s, %s).FormatToString(%s) = %q, want %q", tc.notation, tc.mode, tc.in, got, tc.wantFormat)
+		}
+		pf := number.NewPluralFormatter("en", tc.notation, false, digits)
+		gotS, gotExp, _ := pf.FormatWithIdentity(x)
+		if gotS != tc.wantPlural || gotExp != tc.wantExp {
+			t.Errorf("PluralFormatter(%s, %s).FormatWithIdentity(%s) = (%q, %d), want (%q, %d)", tc.notation, tc.mode, tc.in, gotS, gotExp, tc.wantPlural, tc.wantExp)
+		}
+	}
+}
+
 func BenchmarkFormatScientificLargeExponent(b *testing.B) {
 	x := number.FromInteger("1" + strings.Repeat("0", 50000))
 	for _, tc := range []struct {
