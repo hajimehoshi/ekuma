@@ -420,6 +420,8 @@ func TestArrayPackedResults(t *testing.T) {
 	builtin.Install(cx)
 
 	res := evalBuiltinScript(t, cx, "packed.js", `
+		const ints = [];
+		for (let i = 0; i < 200; i++) ints[i] = i;
 		const prefix = new Array(200);
 		prefix[0] = 1;
 		prefix[1] = 2;
@@ -429,6 +431,8 @@ func TestArrayPackedResults(t *testing.T) {
 			fillShort: new Array(100).fill(0),
 			fillNums: new Array(1000).fill(0.5),
 			fillPrefix: prefix.fill(4, 3),
+			mapInts: ints.map((v) => v + 1),
+			mapNums: ints.map((v) => v + 0.5),
 		});
 	`).Object()
 
@@ -451,6 +455,14 @@ func TestArrayPackedResults(t *testing.T) {
 		{
 			name: "fillPrefix",
 			ints: true,
+		},
+		{
+			name: "mapInts",
+			ints: true,
+		},
+		{
+			name: "mapNums",
+			ints: false,
 		},
 	} {
 		var raw storage.Raw

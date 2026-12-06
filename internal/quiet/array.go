@@ -34,6 +34,18 @@ func (q Context) ArraySpeciesCreatePlain(o *storage.Object, n int64) (*storage.O
 	return r.ArrayCreate(uint32(n), r.Intrinsic(storage.IntrinsicArrayPrototype)), true
 }
 
+// NewArrayOfLength returns a new array of the length n whose first elements are elems, which it
+// may keep. n must not be less than len(elems).
+func (q Context) NewArrayOfLength(elems []storage.Value, n uint32) *storage.Object {
+	return q.Realm.NewArrayOfLength(elems, n)
+}
+
+// NewArrayCopyOfLength returns a new array of the length n whose first elements are a copy of
+// elems. n must not be less than len(elems).
+func (q Context) NewArrayCopyOfLength(elems []storage.Value, n uint32) *storage.Object {
+	return q.Realm.NewArrayCopyOfLength(elems, n)
+}
+
 // AppendElement adds v at the end of the array o and returns the new length when it can do so directly.
 func (q Context) AppendElement(o *storage.Object, v storage.Value) (uint32, bool) {
 	return q.Realm.AppendElement(o, v)

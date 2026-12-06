@@ -898,13 +898,54 @@ func arrayForEach(cx *engine.ExecutionContext, this storage.Value, args []storag
 
 func arrayMap(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	l := newEachLoop(cx, this, args, "map", true)
-	a := arraySpeciesCreate(cx, l.o, l.n)
+	var a *storage.Object
+	if cx.Quiet().ArrayCtorPlain(l.o) {
+		// ArraySpeciesCreate(l.o, l.n) makes an ordinary Array of the length l.n, which JavaScript
+		// cannot reach until map returns, so its elements are collected first while they have no
+		// hole. l.n <= storage.MaxArrayIndex+1 because l.o is an Array.
+		var r storage.Value
+		var hole bool
+		if l.n <= storage.MaxInlineObjectValues {
+			var small [storage.MaxInlineObjectValues]storage.Value
+			var vals []storage.Value
+			vals, r, hole = mapUntilHole(&l, small[:0])
+			a = cx.Quiet().NewArrayCopyOfLength(vals, uint32(l.n))
+		} else {
+			vals := make([]storage.Value, 0, min(l.n, int64(storage.ElementCount(storage.ObjectValue(l.o)))))
+			vals, r, hole = mapUntilHole(&l, vals)
+			// The elements after a hole are stored one by one, into the room of vals when the
+			// array keeps it.
+			a = cx.Quiet().NewArrayOfLength(vals, uint32(l.n))
+		}
+		if !hole {
+			return storage.ObjectValue(a)
+		}
+		cx.CreateDataPropertyOrThrow(a, bigKey(cx, l.i), r)
+	} else {
+		a = arraySpeciesCreate(cx, l.o, l.n)
+	}
 	for {
 		_, r, ok := l.next()
 		if !ok {
 			return storage.ObjectValue(a)
 		}
 		cx.CreateDataPropertyOrThrow(a, bigKey(cx, l.i), r)
+	}
+}
+
+// mapUntilHole appends to vals the results of the callback of l for the elements of l.o from the
+// start up to the first hole, and returns them. When there is a hole, it also returns the result for
+// the element after it and reports true.
+func mapUntilHole(l *eachLoop, vals []storage.Value) ([]storage.Value, storage.Value, bool) {
+	for {
+		_, r, ok := l.next()
+		if !ok {
+			return vals, storage.Value{}, false
+		}
+		if l.i != int64(len(vals)) {
+			return vals, r, true
+		}
+		vals = append(vals, r)
 	}
 }
 

@@ -51,7 +51,7 @@ var objectStorageExceptions = map[string]storageException{
 		count:  1,
 		reason: "clears the tail itself with polls; a helper is not inlined",
 	},
-	"realmPart.NewArrayCopy": {
+	"realmPart.NewArrayCopyOfLength": {
 		count:  1,
 		reason: "creates the object; a helper adds a write barrier sequence",
 	},

@@ -65,6 +65,23 @@ func (r *RealmPart) newPackedFromValues(elems []Value) *Object {
 	return r.newPackedNumArray(nums)
 }
 
+// NewArrayOfLength returns a new array of the length n whose first elements are elems, which it
+// may keep. n must not be less than len(elems).
+func (r *RealmPart) NewArrayOfLength(elems []Value, n uint32) *Object {
+	if int64(len(elems)) == int64(n) {
+		return r.NewArray(elems)
+	}
+	if cap(elems) > maxPresizedBoxedElems && len(elems) < cap(elems)/4 {
+		// The array would keep the storage of many elements that it does not have.
+		fitted := make([]Value, len(elems))
+		CopyPolled(&r.Poller, fitted, elems)
+		elems = fitted
+	}
+	a := NewArray(r.Shapes.Array, elems)
+	a.length = n
+	return a
+}
+
 // NewArray returns a new array with the shape s and the given elements, which it keeps.
 func NewArray(s *Shape, elems []Value) *Object {
 	return (&PropertyObject{
@@ -1786,13 +1803,18 @@ func (r *RealmPart) AddMappedElement(o *Object, i uint32) {
 
 // NewArrayCopy returns a new array with a copy of elems as its elements.
 func (r *RealmPart) NewArrayCopy(elems []Value) *Object {
-	a, values := NewTailObjectWithStorage(len(elems))
+	return r.NewArrayCopyOfLength(elems, uint32(len(elems)))
+}
+
+// NewArrayCopyOfLength returns a new array of the length n whose first elements are a copy of elems.
+// n must not be less than len(elems).
+func (r *RealmPart) NewArrayCopyOfLength(elems []Value, n uint32) *Object {
+	a, values := NewTailObjectWithStorage(int(n))
 	a.Kind = KindArray
 	a.Class = ClassArray
 	a.shape = r.Shapes.Array
-	a.elems = values
-	copy(a.elems, elems)
-	a.length = uint32(len(elems))
+	a.elems = values[:copy(values, elems)]
+	a.length = n
 	return a
 }
 
