@@ -110,7 +110,18 @@ func (r *Realm) NewPromise() (Value, *PromiseResolver) {
 // done during the parse, the parse stops, and the error is the cause of ctx. Parsing runs no
 // JavaScript, and no pending jobs.
 func (r *Realm) ParseScript(ctx context.Context, name, src string) (*Script, error) {
-	return r.parseScript(ctx, name, wtf8.FromValidUTF8(src))
+	cx := r.context()
+	es, err := parseIn(ctx, r.vm, func(poll func()) (*engine.Script, error) {
+		return cx.ParseScript(name, wtf8.FromValidUTF8Poll(src, poll), poll)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Script{
+		vm:    r.vm,
+		realm: r,
+		s:     es,
+	}, nil
 }
 
 func (r *Realm) parseScript(ctx context.Context, name string, src wtf8.String) (*Script, error) {

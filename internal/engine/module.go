@@ -251,7 +251,7 @@ func (cx *ExecutionContext) BindModule(u *UnboundModule, hostDefined any) *Modul
 // is not a valid module. poll, when not nil, is called now and then during a long parse or
 // compilation, and may stop it by panicking.
 func compileModuleCode(file, src string, poll func()) (UnboundModule, error) {
-	prog, err := parser.ParseModule(wtf8.FromValidUTF8(src), parser.Options{
+	prog, err := parser.ParseModule(wtf8.FromValidUTF8Poll(src, poll), parser.Options{
 		Poll: poll,
 	})
 	if err != nil {
@@ -413,7 +413,7 @@ func (m *Module) GetModuleNamespace() (storage.Value, error) {
 func (cx *ExecutionContext) ParseJSONModule(src string, hostDefined any) (*Module, error) {
 	v, err := cx.enter(func() storage.Value {
 		if cx.realm.parseJSON != nil {
-			return cx.realm.parseJSON(cx, wtf8.FromValidUTF8(src))
+			return cx.realm.parseJSON(cx, wtf8.FromValidUTF8Poll(src, cx.Poll))
 		}
 		return cx.Call(cx.Intrinsic(storage.IntrinsicJSONParse), storage.Undefined, cx.StringFromGo(src))
 	})

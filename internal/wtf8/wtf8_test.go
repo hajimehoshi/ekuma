@@ -425,3 +425,70 @@ func BenchmarkToValidUTF8(b *testing.B) {
 		}
 	}
 }
+
+func TestFromValidUTF8Poll(t *testing.T) {
+	const chunk = 64 * 1024
+
+	cases := []struct {
+		name string
+		in   string
+	}{
+		{"small valid", "hello 世界 😀"},
+		{"small invalid", "a\xff\xfe" + "b\xed\xa0\x80c"},
+		{"large ascii", strings.Repeat("a", chunk*3+17)},
+		{"large utf8 2-byte across boundary", strings.Repeat("a", chunk-1) + "é" + strings.Repeat("b", chunk)},
+		{"large utf8 3-byte across boundary", strings.Repeat("a", chunk-2) + "한" + strings.Repeat("b", chunk)},
+		{"large utf8 4-byte across boundary", strings.Repeat("a", chunk-3) + "😀" + strings.Repeat("b", chunk)},
+		{"large invalid run across boundary", strings.Repeat("a", chunk-2) + "\xff\xfe\xfd\xfc" + strings.Repeat("b", chunk) + "\x80\x81"},
+		{"large invalid early then boundary", "\xff" + strings.Repeat("a", chunk-2) + "\xff\xfe\xfd\xfc" + strings.Repeat("😀", chunk/4) + "\x80"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var polls int
+			got := wtf8.FromValidUTF8Poll(tc.in, func() { polls++ })
+			want := wtf8.FromValidUTF8(tc.in)
+			if got != want {
+				t.Errorf("FromValidUTF8Poll mismatch (len got=%d want=%d)", len(got), len(want))
+			}
+			if len(tc.in) > chunk && polls == 0 {
+				t.Errorf("expected poll to be called for len=%d", len(tc.in))
+			}
+		})
+	}
+
+	t.Run("stops on poll panic", func(t *testing.T) {
+		type stop struct{}
+		inputs := []struct {
+			name string
+			in   string
+		}{
+			{"ascii", strings.Repeat("a", chunk*4)},
+			{"valid utf8", strings.Repeat("😀", chunk)},
+			{"invalid utf8", strings.Repeat("\xffa", chunk*2)},
+		}
+		for _, tc := range inputs {
+			t.Run(tc.name, func(t *testing.T) {
+				var polls int
+				var stopped bool
+				func() {
+					defer func() {
+						if r := recover(); r == (stop{}) {
+							stopped = true
+						} else if r != nil {
+							panic(r)
+						}
+					}()
+					_ = wtf8.FromValidUTF8Poll(tc.in, func() {
+						polls++
+						if polls == 2 {
+							panic(stop{})
+						}
+					})
+				}()
+				if !stopped {
+					t.Errorf("FromValidUTF8Poll did not stop on poll panic (polls=%d)", polls)
+				}
+			})
+		}
+	})
+}

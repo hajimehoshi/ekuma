@@ -416,6 +416,75 @@ func FromValidUTF8(s string) String {
 	return String(strings.ToValidUTF8(s, "�"))
 }
 
+const pollChunkSize = 64 * 1024
+
+// FromValidUTF8Poll is like [FromValidUTF8], but calls poll periodically on large inputs.
+func FromValidUTF8Poll(s string, poll func()) String {
+	if poll == nil || len(s) <= pollChunkSize {
+		return FromValidUTF8(s)
+	}
+	i := 0
+	for i < len(s) {
+		if i > 0 {
+			poll()
+		}
+		end := min(i+pollChunkSize, len(s))
+		if end < len(s) {
+			// Avoid splitting a valid multi-byte UTF-8 sequence across a chunk boundary.
+			for k := 0; k < 3 && end > i && !utf8.RuneStart(s[end]); k++ {
+				end--
+			}
+		}
+		chunk := s[i:end]
+		if !IsASCII(String(chunk)) && !utf8.ValidString(chunk) {
+			break
+		}
+		i = end
+	}
+	if i == len(s) {
+		return String(s)
+	}
+
+	var b strings.Builder
+	b.Grow(len(s))
+	b.WriteString(s[:i])
+	nextPoll := i + pollChunkSize
+	invalid := false
+	for i < len(s) {
+		if i >= nextPoll {
+			poll()
+			nextPoll = i + pollChunkSize
+		}
+		start := i
+		for i < len(s) && i < nextPoll {
+			if s[i] < utf8.RuneSelf {
+				i++
+				invalid = false
+				continue
+			}
+			r, size := utf8.DecodeRuneInString(s[i:])
+			if r == utf8.RuneError && size == 1 {
+				if i > start {
+					b.WriteString(s[start:i])
+				}
+				if !invalid {
+					b.WriteString("\uFFFD")
+					invalid = true
+				}
+				i++
+				start = i
+				continue
+			}
+			i += size
+			invalid = false
+		}
+		if i > start {
+			b.WriteString(s[start:i])
+		}
+	}
+	return String(b.String())
+}
+
 // Buffer is a reusable buffer for building a string from code units, code points and strings.
 // [Buffer.String] returns a copy of the contents that keeps no spare capacity. For a string built
 // only once, [Builder] avoids that copy. The zero value is an empty buffer.

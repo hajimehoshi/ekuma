@@ -1313,6 +1313,21 @@ func TestParseContextDoneBeforeStart(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("Realm.ParseScript skips invalid UTF-8 scan", func(t *testing.T) {
+		var vm ekuma.VM
+		r := vm.NewRealm()
+		invalidSrc := strings.Repeat("\xff", 1<<20)
+		var allocs float64
+		allocs = testing.AllocsPerRun(5, func() {
+			if _, err := r.ParseScript(ctx, "invalid.js", invalidSrc); !errors.Is(err, cause) {
+				t.Errorf("got %v, want %v", err, cause)
+			}
+		})
+		if allocs > 2 {
+			t.Errorf("Realm.ParseScript on canceled ctx allocated %.0f times (likely scanned/copied src)", allocs)
+		}
+	})
 }
 
 // TestParseContextDoneDuringParse checks that a context that becomes done while a long source is

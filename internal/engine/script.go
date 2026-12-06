@@ -129,7 +129,7 @@ type UnboundScript struct {
 // the script in error messages. The error is a [*SyntaxError] when src is not a valid script.
 // poll, when not nil, is called now and then during a long parse, and may stop it by panicking.
 func ParseUnboundScript(file, src string, poll func()) (*UnboundScript, error) {
-	bc, err := compileScriptCode(file, wtf8.FromValidUTF8(src), poll)
+	bc, err := compileScriptCode(file, wtf8.FromValidUTF8Poll(src, poll), poll)
 	if err != nil {
 		return nil, err
 	}
