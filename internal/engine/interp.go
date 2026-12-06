@@ -6850,6 +6850,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			if !this.IsCallable() {
 				return f, this, argBase, argc
 			}
+			var plainArr *storage.Object
 			var list []storage.Value
 			if argc > 1 {
 				if a := cx.stack[argBase+1]; !a.IsNullish() {
@@ -6862,8 +6863,9 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 							rcx.ThrowRangeError("too many arguments")
 						})
 					}
-					var ok bool
-					if list, ok = a.O.PlainElems(); !ok {
+					if a.O.ElementsPlain() {
+						plainArr = a.O
+					} else {
 						prevSP := cx.sp
 						if argBase+argc > cx.sp {
 							cx.ensureStack(argBase + argc)
@@ -6882,12 +6884,18 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 				this = cx.stack[argBase]
 			}
 			argBase = cx.sp
-			argc = len(list)
-			cx.ensureStack(argBase + argc)
-			if argc > storage.PollChunk {
-				CopyPolled(cx, cx.stack[argBase:argBase+argc], list)
+			if plainArr != nil {
+				argc = plainArr.ElemCount()
+				cx.ensureStack(argBase + argc)
+				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], plainArr)
 			} else {
-				copy(cx.stack[argBase:], list)
+				argc = len(list)
+				cx.ensureStack(argBase + argc)
+				if argc > storage.PollChunk {
+					CopyPolled(cx, cx.stack[argBase:argBase+argc], list)
+				} else {
+					copy(cx.stack[argBase:], list)
+				}
 			}
 			continue
 		case r.Intrinsics[storage.IntrinsicReflectApply]:
@@ -6906,8 +6914,11 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 					rcx.ThrowRangeError("too many arguments")
 				})
 			}
-			list, ok := a.O.PlainElems()
-			if !ok {
+			var plainArr *storage.Object
+			var list []storage.Value
+			if a.O.ElementsPlain() {
+				plainArr = a.O
+			} else {
 				prevSP := cx.sp
 				if argBase+argc > cx.sp {
 					cx.ensureStack(argBase + argc)
@@ -6921,12 +6932,18 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			}
 			f, this = target.O, thisArg
 			argBase = cx.sp
-			argc = len(list)
-			cx.ensureStack(argBase + argc)
-			if argc > storage.PollChunk {
-				CopyPolled(cx, cx.stack[argBase:argBase+argc], list)
+			if plainArr != nil {
+				argc = plainArr.ElemCount()
+				cx.ensureStack(argBase + argc)
+				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], plainArr)
 			} else {
-				copy(cx.stack[argBase:], list)
+				argc = len(list)
+				cx.ensureStack(argBase + argc)
+				if argc > storage.PollChunk {
+					CopyPolled(cx, cx.stack[argBase:argBase+argc], list)
+				} else {
+					copy(cx.stack[argBase:], list)
+				}
 			}
 			continue
 		}

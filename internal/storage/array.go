@@ -524,16 +524,6 @@ func (o *Object) ElementsPlain() bool {
 	return o != nil && o.elemsComplete() && (o.isPacked() || !containsHole(o.elems))
 }
 
-// PlainElems returns the elements of o, which the caller must not modify, when o is an array
-// whose elements can be read without running any JavaScript. o may be nil.
-func (o *Object) PlainElems() ([]Value, bool) {
-	if !o.ElementsPlain() {
-		return nil, false
-	}
-	o.ensureUnpacked()
-	return o.elems, true
-}
-
 // isDense reports whether o is an array whose elements are all present in elems
 // and that accepts changes to its elements and its length.
 func (o *Object) isDense() bool {

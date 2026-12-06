@@ -1124,15 +1124,42 @@ func (cx *ExecutionContext) Call(f *storage.Object, this storage.Value, args ...
 
 // CallWithArray calls f with a snapshot of the elements of arr if they can all be read directly.
 func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.Value) (storage.Value, bool) {
-	if arr.IsObject() && arr.O.Kind == storage.KindArray && arr.O.Length() > MaxCallArgs {
-		cx.ThrowRangeError("too many arguments")
-	}
-	elems, ok := arr.O.PlainElems()
-	if !ok {
+	if !arr.IsObject() {
 		return storage.Undefined, false
 	}
-	// callOnStack copies the arguments before the callee can mutate arr.
-	return cx.callOnStack(f, this, elems), true
+	if arr.O.Kind == storage.KindArray && arr.O.Length() > MaxCallArgs {
+		cx.ThrowRangeError("too many arguments")
+	}
+	if !arr.O.ElementsPlain() {
+		return storage.Undefined, false
+	}
+	n := arr.O.ElemCount()
+	if n > MaxCallArgs {
+		cx.ThrowRangeError("too many arguments")
+	}
+	base := cx.sp
+	if fn := f.Fn; fn != nil && fn.Bound == nil && fn.Info == nil && !fn.ClassConstructor &&
+		!fn.Code.IsGenerator && !fn.Code.IsAsync && !cx.InterruptFlag.Load() && len(cx.frames) < maxFrames {
+		// A plain closure gets its arguments written once, where its frame starts.
+		cx.ensureStack(base + n + fn.Code.Nregs + 1)
+		cx.CopyElementsTo(cx.stack[base:base+n], arr.O)
+		cx.pushFrame(f, this, base, n, 0, false, nil)
+		r := cx.run(len(cx.frames)-1, fn.Code.Realm)
+		cx.sp = base
+		return r, true
+	}
+	cx.ensureStack(base + n)
+	cx.CopyElementsTo(cx.stack[base:base+n], arr.O)
+	cx.sp = base + n
+	var r storage.Value
+	if fn := f.Fn; fn != nil && fn.Info != nil && !cx.InterruptFlag.Load() {
+		// A native function needs none of the other checks of callSlow.
+		r = cx.callNative(f, this, cx.stack[base:base+n:base+n], nil)
+	} else {
+		r = cx.callSlow(f, this, cx.stack[base:base+n:base+n], false, nil)
+	}
+	cx.sp = base
+	return r, true
 }
 
 // CallValue calls f, which must be callable, or throws a TypeError.

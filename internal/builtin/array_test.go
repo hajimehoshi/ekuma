@@ -1980,3 +1980,60 @@ func BenchmarkArrayBuiltinOptimizations(b *testing.B) {
 		})
 	}
 }
+
+func TestApplyPreservesPackedArrays(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	fixtures := evalBuiltinScript(t, cx, "apply_packed.js", `
+		"use strict";
+		const packedInts = [];
+		for (let i = 0; i < 200; i++) packedInts.push(i);
+		const packedNums = [];
+		for (let i = 0; i < 200; i++) packedNums.push(i + 0.5);
+
+		function sum() {
+			let s = 0;
+			for (let i = 0; i < arguments.length; i++) s += arguments[i];
+			return s;
+		}
+		function tailApply(fn, arr) {
+			return fn.apply(null, arr);
+		}
+		function tailReflectApply(fn, arr) {
+			return Reflect.apply(fn, null, arr);
+		}
+
+		const wantInts = 199 * 200 / 2;
+		const wantNums = wantInts + 200 * 0.5;
+		if (sum.apply(null, packedInts) !== wantInts) throw new Error("apply packedInts");
+		if (Reflect.apply(sum, null, packedInts) !== wantInts) throw new Error("Reflect.apply packedInts");
+		if (tailApply(sum, packedInts) !== wantInts) throw new Error("tail apply packedInts");
+		if (tailReflectApply(sum, packedInts) !== wantInts) throw new Error("tail Reflect.apply packedInts");
+		if (Math.max.apply(null, packedInts) !== 199) throw new Error("native apply packedInts");
+
+		if (sum.apply(null, packedNums) !== wantNums) throw new Error("apply packedNums");
+		if (Reflect.apply(sum, null, packedNums) !== wantNums) throw new Error("Reflect.apply packedNums");
+		if (tailApply(sum, packedNums) !== wantNums) throw new Error("tail apply packedNums");
+		if (tailReflectApply(sum, packedNums) !== wantNums) throw new Error("tail Reflect.apply packedNums");
+
+		const boundSum = sum.bind(null, 1000);
+		if (boundSum.apply(null, packedInts) !== wantInts + 1000) throw new Error("bound apply packedInts");
+
+		({ packedInts, packedNums });
+	`).Object()
+
+	getFixture := func(name string) *storage.Object {
+		var o *storage.Object
+		cx.Run(func() {
+			o = cx.Get(fixtures, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object()
+		})
+		return o
+	}
+	if !getFixture("packedInts").Raw().IsPackedInts() {
+		t.Error("packedInts was unpacked by apply / Reflect.apply")
+	}
+	if !getFixture("packedNums").Raw().IsPackedNums() {
+		t.Error("packedNums was unpacked by apply / Reflect.apply")
+	}
+}
