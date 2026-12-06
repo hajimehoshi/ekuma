@@ -495,11 +495,12 @@ func (r *rangeFormat) setSeparate(normDate, normTime, date, time string) bool {
 	}
 	if normTime == "" {
 		r.setInterval(calDate, skel, best, diff, false)
-		ext, extBest, ok := r.setInterval(calMonth, skel, best, diff, true)
-		if ok {
+		if ext, extBest, ok := r.setInterval(calMonth, skel, best, diff, true); ok {
 			skel, best = ext, extBest
 		}
-		r.setInterval(calYear, skel, best, diff, true)
+		if ext, extBest, ok := r.setInterval(calYear, skel, best, diff, true); ok {
+			skel, best = ext, extBest
+		}
 		r.setInterval(calEra, skel, best, diff, true)
 	} else {
 		r.setInterval(calMinute, skel, best, diff, false)

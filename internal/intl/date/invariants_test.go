@@ -85,6 +85,33 @@ func TestDateFormatAndRangeInvariants(t *testing.T) {
 	_ = msPerDay
 }
 
+func TestDateFormatRangeExtendsYearBeforeEra(t *testing.T) {
+	// Regression test: when a day-only skeleton extends through month -> year -> era,
+	// setSeparate must propagate the year-extended skeleton to calEra so cross-era ranges
+	// include month, year, and era instead of falling back to day-only ("31 – 19").
+	f := date.NewFormat("en-US", "gregory", "h12", date.Components{Day: "numeric"})
+	fm := date.NewFormatter(f, "latn", temporal.UTC)
+	parts := fm.FormatRange(-2208988800000, -8640000000000000, false)
+	var b strings.Builder
+	hasEra, hasYear, hasMonth, hasDay := false, false, false, false
+	for _, p := range parts {
+		b.WriteString(p.Value)
+		switch p.Type {
+		case "era":
+			hasEra = true
+		case "year":
+			hasYear = true
+		case "month":
+			hasMonth = true
+		case "day":
+			hasDay = true
+		}
+	}
+	if !hasEra || !hasYear || !hasMonth || !hasDay {
+		t.Fatalf("FormatRange across eras with day-only skeleton got %q (parts=%+v), want era/year/month/day", b.String(), parts)
+	}
+}
+
 func TestDateNegativeYearNoLeadingZeroBeforeMinus(t *testing.T) {
 	// Regression invariant for 1d0ab8b: negative era years with 2-digit or padded year
 	// must never emit leading zeros before the minus sign across calendars and numbering systems.
