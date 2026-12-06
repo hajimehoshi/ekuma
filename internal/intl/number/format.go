@@ -100,6 +100,9 @@ func NewFormatter(o *Options) *Formatter {
 		f.minGrouping = 1
 	case "auto":
 		f.minGrouping = d.minimumGroupingDigits()
+		if o.Notation == "compact" {
+			f.minGrouping = max(2, f.minGrouping)
+		}
 	case "min2":
 		f.minGrouping = max(2, d.minimumGroupingDigits())
 	}
@@ -462,10 +465,7 @@ func (f *Formatter) affixParts(tokens []token, compactPattern bool) []Part {
 		case tokenPermille:
 		case tokenCurrency:
 			if f.o.Style == "currency" {
-				parts = append(parts, Part{
-					Type:  "currency",
-					Value: f.currency,
-				})
+				parts = appendAffixParts(parts, "currency", f.currency, isBidiControl)
 			}
 		}
 	}
@@ -519,8 +519,11 @@ func (f *Formatter) setOuter(r *formatted, category string) {
 		p := f.unitPattern(category)
 		before, after, ok := strings.Cut(p, "{0}")
 		r.omitsNumber = !ok
-		r.outerPrefix = appendAffixParts(nil, "unit", before, unicode.IsSpace)
-		r.outerSuffix = appendAffixParts(nil, "unit", after, unicode.IsSpace)
+		isUnitLiteral := func(r rune) bool {
+			return unicode.IsSpace(r) || isBidiControl(r)
+		}
+		r.outerPrefix = appendAffixParts(nil, "unit", before, isUnitLiteral)
+		r.outerSuffix = appendAffixParts(nil, "unit", after, isUnitLiteral)
 		return
 	}
 	p, ok := f.d.plural(cldr.NumberData, f.d.nu+".U", category)

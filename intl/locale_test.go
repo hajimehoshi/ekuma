@@ -574,4 +574,46 @@ func TestIntlECMA402Regressions(t *testing.T) {
 			t.Errorf("got  %s\nwant %s", got, want)
 		}
 	})
+
+	t.Run("NumberFormatCompactAutoGroupingAndUnitBidiParts", func(t *testing.T) {
+		var vm ekuma.VM
+		got := evalLocale(t, vm.InitialRealm(), `
+			const compactAuto = new Intl.NumberFormat("en-US", {
+				notation: "compact",
+				style: "unit",
+				unit: "byte",
+				unitDisplay: "narrow",
+				useGrouping: "auto",
+			}).format(-9007199254740991);
+			const faParts = new Intl.NumberFormat("fa-IR-u-nu-arabext", {
+				style: "unit",
+				unit: "kilometer-per-hour",
+				unitDisplay: "narrow",
+				signDisplay: "exceptZero",
+			}).formatToParts(0.004);
+			const heParts = new Intl.NumberFormat("he-IL", {
+				style: "unit",
+				unit: "byte",
+				unitDisplay: "narrow",
+				signDisplay: "always",
+			}).formatToParts(-0.001);
+			const arKwdParts = new Intl.NumberFormat("ar-EG-u-nu-arab", {
+				style: "currency",
+				currency: "KWD",
+				currencyDisplay: "symbol",
+				notation: "compact",
+				signDisplay: "never",
+			}).formatToParts(-1234.5);
+			JSON.stringify({
+				compactAuto,
+				faTail: faParts.slice(-2),
+				heHead: heParts.slice(0, 2),
+				arKwdTail: arKwdParts.slice(-2),
+			});
+		`)
+		want := "{\"compactAuto\":\"-9007TB\",\"faTail\":[{\"type\":\"literal\",\"value\":\"\u200e \"},{\"type\":\"unit\",\"value\":\"km/h\"}],\"heHead\":[{\"type\":\"unit\",\"value\":\"B\"},{\"type\":\"literal\",\"value\":\"\u200f\u200e\"}],\"arKwdTail\":[{\"type\":\"currency\",\"value\":\"د.ك.\"},{\"type\":\"literal\",\"value\":\"\u200f\"}]}"
+		if got != want {
+			t.Errorf("got  %s\nwant %s", got, want)
+		}
+	})
 }

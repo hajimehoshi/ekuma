@@ -898,3 +898,114 @@ func BenchmarkNumberFormatHotPaths(b *testing.B) {
 		}
 	})
 }
+
+func TestCompactAutoGroupingUsesMin2(t *testing.T) {
+	digits := number.Digits{
+		MinimumIntegerDigits:     1,
+		MinimumSignificantDigits: 1,
+		MaximumSignificantDigits: 2,
+		MinimumFractionDigits:    0,
+		MaximumFractionDigits:    0,
+		RoundingType:             number.MorePrecision,
+		RoundingIncrement:        1,
+		RoundingMode:             "halfExpand",
+	}
+	fAuto := number.NewFormatter(&number.Options{
+		Locale:          "en-US",
+		NumberingSystem: "latn",
+		Style:           "unit",
+		Unit:            "byte",
+		UnitDisplay:     "narrow",
+		Notation:        "compact",
+		CompactDisplay:  "short",
+		UseGrouping:     "auto",
+		SignDisplay:     "auto",
+		Digits:          digits,
+	})
+	if got, want := fAuto.FormatToString(number.FromFloat(-9007199254740991), nil), "-9007TB"; got != want {
+		t.Errorf("compact useGrouping=auto: got %q, want %q", got, want)
+	}
+	fAlways := number.NewFormatter(&number.Options{
+		Locale:          "en-US",
+		NumberingSystem: "latn",
+		Style:           "unit",
+		Unit:            "byte",
+		UnitDisplay:     "narrow",
+		Notation:        "compact",
+		CompactDisplay:  "short",
+		UseGrouping:     "always",
+		SignDisplay:     "auto",
+		Digits:          digits,
+	})
+	if got, want := fAlways.FormatToString(number.FromFloat(-9007199254740991), nil), "-9,007TB"; got != want {
+		t.Errorf("compact useGrouping=always: got %q, want %q", got, want)
+	}
+}
+
+func TestUnitPartsTrimBidiControlsToLiteral(t *testing.T) {
+	digits := number.Digits{
+		MinimumIntegerDigits:  1,
+		MinimumFractionDigits: 0,
+		MaximumFractionDigits: 3,
+		RoundingType:          number.FractionDigits,
+		RoundingIncrement:     1,
+		RoundingMode:          "halfExpand",
+	}
+	t.Run("fa-IR-kmh", func(t *testing.T) {
+		f := number.NewFormatter(&number.Options{
+			Locale:          "fa-IR",
+			NumberingSystem: "arabext",
+			Style:           "unit",
+			Unit:            "kilometer-per-hour",
+			UnitDisplay:     "narrow",
+			Notation:        "standard",
+			UseGrouping:     "auto",
+			SignDisplay:     "exceptZero",
+			Digits:          digits,
+		})
+		parts := f.Format(number.FromFloat(0.004), nil)
+		last := parts[len(parts)-1]
+		prev := parts[len(parts)-2]
+		if prev.Type != "literal" || prev.Value != "\u200e " || last.Type != "unit" || last.Value != "km/h" {
+			t.Errorf("got trailing parts %+v, %+v; want literal %q + unit %q", prev, last, "\u200e ", "km/h")
+		}
+	})
+	t.Run("he-IL-byte", func(t *testing.T) {
+		f := number.NewFormatter(&number.Options{
+			Locale:          "he-IL",
+			NumberingSystem: "latn",
+			Style:           "unit",
+			Unit:            "byte",
+			UnitDisplay:     "narrow",
+			Notation:        "standard",
+			UseGrouping:     "auto",
+			SignDisplay:     "always",
+			Digits:          digits,
+		})
+		parts := f.Format(number.FromFloat(-0.001), nil)
+		if parts[0].Type != "unit" || parts[0].Value != "B" || parts[1].Type != "literal" || parts[1].Value != "\u200f\u200e" {
+			t.Errorf("got leading parts %+v, %+v; want unit %q + literal %q", parts[0], parts[1], "B", "\u200f\u200e")
+		}
+	})
+	t.Run("ar-EG-KWD-currency", func(t *testing.T) {
+		f := number.NewFormatter(&number.Options{
+			Locale:          "ar-EG",
+			NumberingSystem: "arab",
+			Style:           "currency",
+			Currency:        "KWD",
+			CurrencyDisplay: "symbol",
+			CurrencySign:    "standard",
+			Notation:        "compact",
+			CompactDisplay:  "short",
+			UseGrouping:     "min2",
+			SignDisplay:     "never",
+			Digits:          digits,
+		})
+		parts := f.Format(number.FromFloat(-1234.5), nil)
+		last := parts[len(parts)-1]
+		prev := parts[len(parts)-2]
+		if prev.Type != "currency" || prev.Value != "د.ك." || last.Type != "literal" || last.Value != "\u200f" {
+			t.Errorf("got trailing parts %+v, %+v; want currency %q + literal %q", prev, last, "د.ك.", "\u200f")
+		}
+	})
+}
