@@ -2109,3 +2109,67 @@ func TestArrayFromDenseFastPath(t *testing.T) {
 		t.Error("Array.from(packedNums) did not preserve PackedNums")
 	}
 }
+
+func TestArrayFlatAndFlatMapBulkAppend(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	res := evalBuiltinScript(t, cx, "flat_bulk.js", `
+		const pInts1 = [];
+		const pInts2 = [];
+		for (let i = 0; i < 150; i++) {
+			pInts1.push(i);
+			pInts2.push(i + 150);
+		}
+		const pNums = [];
+		for (let i = 0; i < 150; i++) pNums.push(i + 0.5);
+
+		const flatInts = [pInts1, pInts2].flat();
+		if (flatInts.length !== 300 || flatInts[0] !== 0 || flatInts[299] !== 299) throw new Error("flatInts");
+
+		const flatMixedNum = [pInts1, pNums].flat();
+		if (flatMixedNum.length !== 300 || flatMixedNum[149] !== 149 || flatMixedNum[150] !== 0.5) throw new Error("flatMixedNum");
+
+		const flatMixedObj = [pInts1, ["x", "y"]].flat();
+		if (flatMixedObj.length !== 152 || flatMixedObj[150] !== "x" || flatMixedObj[151] !== "y") throw new Error("flatMixedObj");
+
+		// flat(0) and flat(-1) keep nested arrays unflattened while copying leaf elements.
+		const flatZero = pInts1.flat(0);
+		if (flatZero.length !== 150 || flatZero[149] !== 149) throw new Error("flatZero");
+
+		// Holey inner arrays must skip holes.
+		const flatHoley = [[1, , 3], [4, 5]].flat();
+		if (flatHoley.length !== 4 || flatHoley.join(",") !== "1,3,4,5") throw new Error("flatHoley");
+
+		// flatMap bulk-appends returned dense arrays.
+		const fmInts = [0, 1].flatMap(k => k === 0 ? pInts1 : pInts2);
+		if (fmInts.length !== 300 || fmInts[0] !== 0 || fmInts[299] !== 299) throw new Error("fmInts");
+
+		// Species override still uses custom constructor.
+		class SpeciesArray extends Array {
+			static get [Symbol.species]() { return SpeciesArray; }
+		}
+		const sp = new SpeciesArray([1, 2], [3, 4]);
+		const spFlat = sp.flat();
+		if (!(spFlat instanceof SpeciesArray) || spFlat.join(",") !== "1,2,3,4") throw new Error("species flat");
+
+		({ flatInts, flatMixedNum, fmInts });
+	`).Object()
+
+	getRes := func(name string) *storage.Object {
+		var o *storage.Object
+		cx.Run(func() {
+			o = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object()
+		})
+		return o
+	}
+	if !getRes("flatInts").Raw().IsPackedInts() {
+		t.Error("flatInts is not PackedInts")
+	}
+	if !getRes("flatMixedNum").Raw().IsPackedNums() {
+		t.Error("flatMixedNum is not PackedNums")
+	}
+	if !getRes("fmInts").Raw().IsPackedInts() {
+		t.Error("fmInts is not PackedInts")
+	}
+}

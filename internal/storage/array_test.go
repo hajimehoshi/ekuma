@@ -430,3 +430,18 @@ func TestJoinPackedNumbers(t *testing.T) {
 		t.Fatal("JoinStrings did not poll for interruption")
 	})
 }
+
+func TestArrayBuilderAppendElementsOf(t *testing.T) {
+	r := newTestArrayRealm()
+
+	t.Run("nil_and_holey_declined", func(t *testing.T) {
+		b := r.NewArrayBuilder(8)
+		if b.AppendElementsOf(nil) {
+			t.Error("expected nil to return false")
+		}
+		holey := NewArray(r.Shapes.Array, []Value{Number(1), Hole, Number(3)})
+		if b.AppendElementsOf(holey) {
+			t.Error("expected holey array to return false")
+		}
+	})
+}

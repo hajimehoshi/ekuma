@@ -288,6 +288,17 @@ func (c *flatCollector) append(cx *engine.ExecutionContext, v storage.Value) {
 	c.n++
 }
 
+func (c *flatCollector) appendArray(src *storage.Object, l int64) bool {
+	if c.a != nil || l < 0 || l != int64(storage.ElementCount(storage.ObjectValue(src))) || c.n+l > storage.MaxArrayIndex+1 {
+		return false
+	}
+	if !c.b.AppendElementsOf(src) {
+		return false
+	}
+	c.n += l
+	return true
+}
+
 func (c *flatCollector) result() storage.Value {
 	if c.a == nil {
 		return storage.ObjectValue(c.b.Array(uint32(c.n)))
@@ -314,6 +325,10 @@ func flattenIntoArray(cx *engine.ExecutionContext, c *flatCollector, src *storag
 		cx.PollStep()
 		t := &stack[len(stack)-1]
 		if t.i >= t.l {
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		if t.depth <= 0 && t.i == 0 && c.appendArray(t.src, t.l) {
 			stack = stack[:len(stack)-1]
 			continue
 		}
@@ -1415,7 +1430,11 @@ func arrayFlatMap(cx *engine.ExecutionContext, this storage.Value, args []storag
 		}
 		v := cx.Call(cb, arg(args, 1), e, storage.Number(float64(i)), storage.ObjectValue(o))
 		if cx.IsArray(v) {
-			flattenIntoArray(cx, &c, v.Object(), cx.LengthOfArrayLike(v.Object()), 0)
+			vo := v.Object()
+			vl := cx.LengthOfArrayLike(vo)
+			if !c.appendArray(vo, vl) {
+				flattenIntoArray(cx, &c, vo, vl, 0)
+			}
 			continue
 		}
 		c.append(cx, v)

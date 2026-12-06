@@ -269,6 +269,323 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 	b.vals = append(b.vals, v)
 }
 
+func (b *ArrayBuilder) growCap(curCap, need int) int {
+	return max(need, b.room, min(2*curCap, MaxPresizedElems), curCap+curCap/4)
+}
+
+// AppendElementsOf appends all elements of src to b when src is an array with an own data
+// property at every index below its length. It reports false and leaves b unchanged otherwise.
+func (b *ArrayBuilder) AppendElementsOf(src *Object) bool {
+	if src == nil || !src.elemsComplete() {
+		return false
+	}
+	p := &b.realm.Poller
+	if src.isPackedInts() {
+		ints := *src.ints()
+		if len(ints) == 0 {
+			return true
+		}
+		b.appendInts(ints)
+		return true
+	}
+	if src.isPackedNums() {
+		nums := *src.nums()
+		if len(nums) == 0 {
+			return true
+		}
+		b.appendNums(nums)
+		return true
+	}
+	elems := src.elems
+	if hasHolePolled(p, elems) {
+		return false
+	}
+	if len(elems) == 0 {
+		return true
+	}
+	b.appendValues(elems)
+	return true
+}
+
+func (b *ArrayBuilder) appendInts(src []int32) {
+	p := &b.realm.Poller
+	switch b.kind {
+	case itemsInts:
+		n := len(b.ints)
+		newLen := n + len(src)
+		if newLen > cap(b.ints) {
+			if newLen > PollChunk {
+				p.Poll()
+			}
+			grown := make([]int32, newLen, b.growCap(cap(b.ints), newLen))
+			CopyPolled(p, grown, b.ints)
+			b.ints = grown
+		} else {
+			b.ints = b.ints[:newLen]
+		}
+		CopyPolled(p, b.ints[n:], src)
+		return
+	case itemsNums:
+		if cap(b.nums) == 0 {
+			b.nums = make([]float64, len(src), max(len(src), b.room))
+			widenIntsPolled(p, b.nums, src)
+			return
+		}
+		b.nums = appendIntsToNumsPolled(p, b.nums, src)
+		return
+	}
+	if !b.noPromote && len(b.vals)+len(src) > packElemsThreshold {
+		total := len(b.vals) + len(src)
+		switch classifyItems(p, b.vals) {
+		case itemsBoxed:
+			b.noPromote = true
+		case itemsInts:
+			if total >= packedIntThreshold {
+				ints := make([]int32, total, b.growCap(cap(b.vals), total))
+				writeInts(p, ints, b.vals)
+				CopyPolled(p, ints[len(b.vals):], src)
+				b.ints = ints
+				b.vals = nil
+				b.kind = itemsInts
+				return
+			}
+			nums := make([]float64, total, b.growCap(cap(b.vals), total))
+			writeNums(p, nums, b.vals)
+			widenIntsPolled(p, nums[len(b.vals):], src)
+			b.nums = nums
+			b.vals = nil
+			b.kind = itemsNums
+			return
+		case itemsNums:
+			nums := make([]float64, total, b.growCap(cap(b.vals), total))
+			writeNums(p, nums, b.vals)
+			widenIntsPolled(p, nums[len(b.vals):], src)
+			b.nums = nums
+			b.vals = nil
+			b.kind = itemsNums
+			b.noPromote = true
+			return
+		}
+	}
+	n := len(b.vals)
+	newLen := n + len(src)
+	if newLen > cap(b.vals) {
+		if newLen > PollChunk {
+			p.Poll()
+		}
+		grown := make([]Value, newLen, b.growCap(cap(b.vals), newLen))
+		CopyPolled(p, grown, b.vals)
+		b.vals = grown
+	} else {
+		b.vals = b.vals[:newLen]
+	}
+	boxInts(p, b.vals[n:], src)
+}
+
+func (b *ArrayBuilder) appendNums(src []float64) {
+	p := &b.realm.Poller
+	switch b.kind {
+	case itemsInts:
+		n := len(b.ints)
+		newLen := n + len(src)
+		nums := make([]float64, newLen, b.growCap(cap(b.ints), newLen))
+		widenIntsPolled(p, nums, b.ints)
+		CopyPolled(p, nums[n:], src)
+		b.nums = nums
+		b.ints = nil
+		b.kind = itemsNums
+		b.noPromote = true
+		return
+	case itemsNums:
+		if len(src) >= packedIntThreshold {
+			b.noPromote = true
+		}
+		n := len(b.nums)
+		newLen := n + len(src)
+		if newLen > cap(b.nums) {
+			if newLen > PollChunk {
+				p.Poll()
+			}
+			grown := make([]float64, newLen, b.growCap(cap(b.nums), newLen))
+			CopyPolled(p, grown, b.nums)
+			b.nums = grown
+		} else {
+			b.nums = b.nums[:newLen]
+		}
+		CopyPolled(p, b.nums[n:], src)
+		return
+	}
+	if !b.noPromote && len(b.vals)+len(src) > packElemsThreshold {
+		if allNumeric(p, b.vals) {
+			total := len(b.vals) + len(src)
+			nums := make([]float64, total, b.growCap(cap(b.vals), total))
+			writeNums(p, nums, b.vals)
+			CopyPolled(p, nums[len(b.vals):], src)
+			b.nums = nums
+			b.vals = nil
+			b.kind = itemsNums
+			if len(src) >= packedIntThreshold {
+				b.noPromote = true
+			}
+			return
+		}
+		b.noPromote = true
+	}
+	n := len(b.vals)
+	newLen := n + len(src)
+	if newLen > cap(b.vals) {
+		if newLen > PollChunk {
+			p.Poll()
+		}
+		grown := make([]Value, newLen, b.growCap(cap(b.vals), newLen))
+		CopyPolled(p, grown, b.vals)
+		b.vals = grown
+	} else {
+		b.vals = b.vals[:newLen]
+	}
+	boxNums(p, b.vals[n:], src)
+}
+
+func (b *ArrayBuilder) appendValues(src []Value) {
+	p := &b.realm.Poller
+	switch b.kind {
+	case itemsInts:
+		n := len(b.ints)
+		newLen := n + len(src)
+		switch classifyItems(p, src) {
+		case itemsInts:
+			if newLen > cap(b.ints) {
+				if newLen > PollChunk {
+					p.Poll()
+				}
+				grown := make([]int32, newLen, b.growCap(cap(b.ints), newLen))
+				CopyPolled(p, grown, b.ints)
+				b.ints = grown
+			} else {
+				b.ints = b.ints[:newLen]
+			}
+			writeInts(p, b.ints[n:], src)
+		case itemsNums:
+			nums := make([]float64, newLen, b.growCap(cap(b.ints), newLen))
+			widenIntsPolled(p, nums, b.ints)
+			writeNums(p, nums[n:], src)
+			b.nums = nums
+			b.ints = nil
+			b.kind = itemsNums
+			b.noPromote = true
+		default:
+			vals := make([]Value, newLen, b.growCap(cap(b.ints), newLen))
+			boxInts(p, vals, b.ints)
+			CopyPolled(p, vals[n:], src)
+			b.vals = vals
+			b.ints = nil
+			b.kind = itemsBoxed
+			b.noPromote = true
+		}
+		return
+	case itemsNums:
+		n := len(b.nums)
+		newLen := n + len(src)
+		if !b.noPromote {
+			switch classifyItems(p, src) {
+			case itemsInts:
+				if newLen > cap(b.nums) {
+					if newLen > PollChunk {
+						p.Poll()
+					}
+					grown := make([]float64, newLen, b.growCap(cap(b.nums), newLen))
+					CopyPolled(p, grown, b.nums)
+					b.nums = grown
+				} else {
+					b.nums = b.nums[:newLen]
+				}
+				writeNums(p, b.nums[n:], src)
+				return
+			case itemsNums:
+				b.noPromote = true
+				if newLen > cap(b.nums) {
+					if newLen > PollChunk {
+						p.Poll()
+					}
+					grown := make([]float64, newLen, b.growCap(cap(b.nums), newLen))
+					CopyPolled(p, grown, b.nums)
+					b.nums = grown
+				} else {
+					b.nums = b.nums[:newLen]
+				}
+				writeNums(p, b.nums[n:], src)
+				return
+			}
+		} else if allNumeric(p, src) {
+			if newLen > cap(b.nums) {
+				if newLen > PollChunk {
+					p.Poll()
+				}
+				grown := make([]float64, newLen, b.growCap(cap(b.nums), newLen))
+				CopyPolled(p, grown, b.nums)
+				b.nums = grown
+			} else {
+				b.nums = b.nums[:newLen]
+			}
+			writeNums(p, b.nums[n:], src)
+			return
+		}
+		vals := make([]Value, newLen, b.growCap(cap(b.nums), newLen))
+		boxNums(p, vals, b.nums)
+		CopyPolled(p, vals[n:], src)
+		b.vals = vals
+		b.nums = nil
+		b.kind = itemsBoxed
+		b.noPromote = true
+		return
+	}
+	if !b.noPromote && len(b.vals)+len(src) > packElemsThreshold {
+		srcKind := classifyItems(p, src)
+		if srcKind == itemsBoxed {
+			b.noPromote = true
+		} else {
+			dstKind := classifyItems(p, b.vals)
+			if dstKind == itemsBoxed {
+				b.noPromote = true
+			} else {
+				total := len(b.vals) + len(src)
+				if dstKind == itemsInts && srcKind == itemsInts && total >= packedIntThreshold {
+					ints := make([]int32, total, b.growCap(cap(b.vals), total))
+					writeInts(p, ints, b.vals)
+					writeInts(p, ints[len(b.vals):], src)
+					b.ints = ints
+					b.vals = nil
+					b.kind = itemsInts
+					return
+				}
+				nums := make([]float64, total, b.growCap(cap(b.vals), total))
+				writeNums(p, nums, b.vals)
+				writeNums(p, nums[len(b.vals):], src)
+				b.nums = nums
+				b.vals = nil
+				b.kind = itemsNums
+				if dstKind == itemsNums || srcKind == itemsNums {
+					b.noPromote = true
+				}
+				return
+			}
+		}
+	}
+	n := len(b.vals)
+	newLen := n + len(src)
+	if newLen > cap(b.vals) {
+		if newLen > PollChunk {
+			p.Poll()
+		}
+		grown := make([]Value, newLen, b.growCap(cap(b.vals), newLen))
+		CopyPolled(p, grown, b.vals)
+		b.vals = grown
+	} else {
+		b.vals = b.vals[:newLen]
+	}
+	CopyPolled(p, b.vals[n:], src)
+}
+
 // Array returns a new array of the length n whose first elements are the elements of b, which
 // must not be used afterwards. n must not be less than the number of the elements.
 func (b *ArrayBuilder) Array(n uint32) *Object {

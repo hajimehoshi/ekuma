@@ -56,6 +56,7 @@ ArrayBuffer.SameDataBlock
 ArrayBuffer.SharedDataBlock
 ArrayBuffer.Unlock
 ArrayBuilder.Append
+ArrayBuilder.AppendElementsOf
 ArrayBuilder.Array
 ArrayBuilder.ArrayWithRoom
 DataView.Buffer
