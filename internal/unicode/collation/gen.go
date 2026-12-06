@@ -31,6 +31,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldrgen"
 	"github.com/hajimehoshi/ekuma/internal/unicode/datafile"
@@ -1707,6 +1708,10 @@ func main() {
 	var contrs []uint32
 	values := make([]uint32, 0x110000)
 	for c := rune(0); c < 0x110000; c++ {
+		if !utf8.ValidRune(c) {
+			// string(c) is U+FFFD for a surrogate code point, which takes implicit weights.
+			continue
+		}
 		e, ok := r.entries[string(c)]
 		cs := r.contractions[c]
 		if !ok && len(cs) == 0 {

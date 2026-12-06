@@ -20,9 +20,9 @@ var Root string
 // Offsets in Root.
 const (
 	RootStage2       = 2176
-	RootLeaves       = 5952
-	RootExpansions   = 174272
-	RootContractions = 215884
+	RootLeaves       = 5888
+	RootExpansions   = 174080
+	RootContractions = 215692
 )
 
 // Tailorings holds the tailorings, each a raw DEFLATE stream.
