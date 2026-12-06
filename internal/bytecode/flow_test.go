@@ -69,6 +69,58 @@ func TestHandlerCovers(t *testing.T) {
 	}
 }
 
+func TestCanContinueAt(t *testing.T) {
+	code := []bytecode.Instr{
+		{Op: bytecode.OpGetPropChain, A: 1, B: 0, C: 0},
+		{Op: bytecode.OpGetProp, A: 2, B: 1, C: 1},
+		{Op: bytecode.OpReturn, A: 2},
+		{Op: bytecode.OpIncGetIndex, A: 1, B: 1},
+	}
+	for _, tc := range []struct {
+		name string
+		pc   int
+		to   int
+		want bool
+	}{
+		{
+			name: "next",
+			pc:   0,
+			to:   1,
+			want: true,
+		},
+		{
+			name: "skip",
+			pc:   0,
+			to:   2,
+			want: true,
+		},
+		{
+			name: "beyond the skip",
+			pc:   0,
+			to:   3,
+			want: false,
+		},
+		{
+			name: "no skip after FlowNext",
+			pc:   1,
+			to:   3,
+			want: false,
+		},
+		{
+			name: "skip past the end",
+			pc:   3,
+			to:   5,
+			want: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := bytecode.CanContinueAt(code, tc.pc, tc.to); got != tc.want {
+				t.Errorf("CanContinueAt(code, %d, %d) = %t, want %t", tc.pc, tc.to, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMayReadWriteRange(t *testing.T) {
 	code := []bytecode.Instr{
 		{Op: bytecode.OpMove, A: 1, B: 0},
@@ -122,6 +174,38 @@ func TestTrimClear(t *testing.T) {
 		}
 		if got := bytecode.TrimClear(f, 1); got != 3 {
 			t.Fatalf("TrimClear = %d, want 3", got)
+		}
+	})
+
+	t.Run("ReadAtSkipTargetKept", func(t *testing.T) {
+		f := &bytecode.Func{
+			NumParams: 1,
+			NumClear:  3,
+			NumRegs:   4,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpGetPropChain, A: 1, B: 0, C: 0},
+				{Op: bytecode.OpReturn, A: 1},
+				{Op: bytecode.OpReturn, A: 2},
+			},
+		}
+		if got := bytecode.TrimClear(f, 1); got != 3 {
+			t.Errorf("TrimClear = %d, want 3", got)
+		}
+	})
+
+	t.Run("WrittenBySkippedInstructionTrimmed", func(t *testing.T) {
+		f := &bytecode.Func{
+			NumParams: 1,
+			NumClear:  3,
+			NumRegs:   4,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpGetPropChain, A: 1, B: 0, C: 0},
+				{Op: bytecode.OpGetProp, A: 2, B: 1, C: 1},
+				{Op: bytecode.OpReturn, A: 2},
+			},
+		}
+		if got := bytecode.TrimClear(f, 1); got != 1 {
+			t.Errorf("TrimClear = %d, want 1", got)
 		}
 	})
 

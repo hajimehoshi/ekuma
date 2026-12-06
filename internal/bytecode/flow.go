@@ -34,8 +34,13 @@ func NextPC(code []Instr, pc int) int {
 func CanContinueAt(code []Instr, pc, to int) bool {
 	in, x, ops := instrAt(code, pc)
 	switch opcodes[in.Op].flow {
-	case FlowNext, FlowNextOrSkip:
+	case FlowNext:
 		if to == NextPC(code, pc) {
+			return true
+		}
+	case FlowNextOrSkip:
+		next := NextPC(code, pc)
+		if to == next || next < len(code) && to == NextPC(code, next) {
 			return true
 		}
 	}
@@ -313,10 +318,15 @@ func TrimClear(f *Func, clearFrom int) int {
 		for _, pc := range slices.Backward(pcs) {
 			in, x, ops := instrAt(code, pc)
 			var out uint64
-			switch opcodes[in.Op].flow {
-			case FlowNext, FlowNextOrSkip:
+			if flow := opcodes[in.Op].flow; flow == FlowNext || flow == FlowNextOrSkip {
 				if next := NextPC(code, pc); next < len(code) {
 					out |= live[next]
+					if flow == FlowNextOrSkip {
+						// A skip does the work of the skipped instruction, its write included.
+						if skip := NextPC(code, next); skip < len(code) {
+							out |= live[skip] &^ clearedDef(code[next], nclear)
+						}
+					}
 				}
 			}
 			for field := FieldA; field <= FieldXB; field++ {
@@ -332,12 +342,8 @@ func TrimClear(f *Func, clearFrom int) int {
 					handlerOut |= live[h.Target]
 				}
 			}
-			var def uint64
-			if !in.Discard() && unconditionalDefA(in.Op) && in.A >= 0 && int(in.A) < nclear {
-				def = 1 << uint(in.A)
-			}
 			use := ops.readMask(in, x, nclear)
-			inLive := ((out &^ def) | handlerOut | use) & cand
+			inLive := ((out &^ clearedDef(in, nclear)) | handlerOut | use) & cand
 			if inLive != live[pc] {
 				live[pc] = inLive
 				changed = true
@@ -352,6 +358,15 @@ func TrimClear(f *Func, clearFrom int) int {
 		nclear--
 	}
 	return nclear
+}
+
+// clearedDef returns the mask of the register below limit that the instruction in always
+// overwrites, or 0.
+func clearedDef(in Instr, limit int) uint64 {
+	if !in.Discard() && unconditionalDefA(in.Op) && in.A >= 0 && int(in.A) < limit {
+		return 1 << uint(in.A)
+	}
+	return 0
 }
 
 func (ops *Operands) readMask(in, x Instr, limit int) uint64 {

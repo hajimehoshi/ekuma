@@ -152,7 +152,8 @@ const (
 	// FlowEnd never continues with the next instruction, as a jump, a return or a throw.
 	FlowEnd
 
-	// FlowNextOrSkip continues with the next instruction or with the one after it.
+	// FlowNextOrSkip continues with the next instruction, or does the work of the next
+	// instruction itself and continues with the one after it.
 	FlowNextOrSkip
 )
 
