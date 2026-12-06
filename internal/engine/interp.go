@@ -2506,8 +2506,53 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								pc++
 							}
 						} else if o.Pinned&storage.PackedInts != 0 {
+							// As for PackedNums.
 							if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {
-								storage.SetNumber(&regs[n.A], float64(ints[j]))
+								val := float64(ints[j])
+								if fuse3 {
+									n2 := &code[pc+1]
+									other := n2.B
+									if other == n.A {
+										other = n2.C
+									}
+									if y := &regs[other]; y.O == storage.NumberObject {
+										if n2.A != n.A && n.Flags&bytecode.FlagDiscard == 0 {
+											storage.SetNumber(&regs[n.A], val)
+										}
+										acc := y.N + val
+										accReg := n2.A
+										if unroll {
+											c := fp.Code[pc+2 : pc+8]
+											x1, x2 := &regs[c[0].B], &regs[c[3].B]
+											if x1.O == storage.NumberObject && x2.O == storage.NumberObject {
+												k1, k2 := x1.N+1, x2.N+1
+												j1, j2 := int(k1), int(k2)
+												if float64(j1) == k1 && float64(j2) == k2 && uint(j1) < uint(len(ints)) && uint(j2) < uint(len(ints)) {
+													storage.SetNumber(x1, k1)
+													storage.SetNumber(x2, k2)
+													v1, v2 := float64(ints[j1]), float64(ints[j2])
+													acc1 := acc + v1
+													if c[1].Flags&bytecode.FlagDiscard == 0 {
+														storage.SetNumber(&regs[c[1].A], v1)
+													}
+													if c[4].Flags&bytecode.FlagDiscard == 0 {
+														storage.SetNumber(&regs[c[4].A], v2)
+													}
+													if c[5].A != accReg {
+														storage.SetNumber(&regs[accReg], acc1)
+													}
+													storage.SetNumber(&regs[c[5].A], acc1+v2)
+													pc += 8
+													continue
+												}
+											}
+										}
+										storage.SetNumber(&regs[accReg], acc)
+										pc += 2
+										continue
+									}
+								}
+								storage.SetNumber(&regs[n.A], val)
 								pc++
 							}
 						} else if uint(j) < uint(o.Raw().ElemCount()) {
@@ -2557,7 +2602,21 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							}
 						} else if o.Pinned&storage.PackedInts != 0 {
 							if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {
-								storage.SetNumber(&regs[n.A], float64(ints[j]))
+								iv := ints[j]
+								if fuse3 {
+									n2 := &code[pc+1]
+									if n2.A != n.A && n.Flags&bytecode.FlagDiscard == 0 {
+										storage.SetNumber(&regs[n.A], float64(iv))
+									}
+									if n2.Op == bytecode.OpShrK {
+										storage.SetNumber(&regs[n2.A], float64(iv>>(uint32(n2.C)&31)))
+									} else {
+										storage.SetNumber(&regs[n2.A], float64(iv&n2.C))
+									}
+									pc += 2
+									continue
+								}
+								storage.SetNumber(&regs[n.A], float64(iv))
 								pc++
 								continue
 							}
