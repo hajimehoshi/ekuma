@@ -512,3 +512,170 @@ func TestArrayPackedResults(t *testing.T) {
 		t.Errorf("pushAfterString: PackedInts %t, PackedNums %t, want boxed", raw.IsPackedInts(), raw.IsPackedNums())
 	}
 }
+
+func TestArrayToSortedAndIteratorToArray(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	res := evalBuiltinScript(t, cx, "tosorted_iter.js", `
+		const dense = [3, 1, 2];
+		const sorted = dense.toSorted((a, b) => a - b);
+		if (dense.join(",") !== "3,1,2" || sorted.join(",") !== "1,2,3") {
+			throw new Error("dense toSorted failed");
+		}
+
+		const withUndef = [undefined, 3, undefined, 1, 2, undefined];
+		const sortedUndef = withUndef.toSorted((a, b) => a - b);
+		if (sortedUndef.length !== 6 || sortedUndef[0] !== 1 || sortedUndef[1] !== 2 || sortedUndef[2] !== 3 ||
+			sortedUndef[3] !== undefined || sortedUndef[4] !== undefined || sortedUndef[5] !== undefined ||
+			!(3 in sortedUndef) || !(5 in sortedUndef)) {
+			throw new Error("withUndef toSorted failed");
+		}
+
+		const allUndef = [undefined, undefined];
+		const sortedAllUndef = allUndef.toSorted();
+		if (sortedAllUndef.length !== 2 || sortedAllUndef[0] !== undefined || sortedAllUndef[1] !== undefined) {
+			throw new Error("allUndef toSorted failed");
+		}
+
+		if ([].toSorted().length !== 0) {
+			throw new Error("empty toSorted failed");
+		}
+
+		const mutated = [3, 1, 2];
+		const sortedMutated = mutated.toSorted((a, b) => {
+			mutated[0] = 99;
+			return a - b;
+		});
+		if (sortedMutated.join(",") !== "1,2,3" || mutated[0] !== 99) {
+			throw new Error("mutated source toSorted failed");
+		}
+
+		const sparse = [3, , 1];
+		const sortedSparse = sparse.toSorted((a, b) => a - b);
+		if (sortedSparse.length !== 3 || sortedSparse[0] !== 1 || sortedSparse[1] !== 3 ||
+			sortedSparse[2] !== undefined || !(2 in sortedSparse)) {
+			throw new Error("sparse toSorted failed");
+		}
+
+		const arrayLike = { length: 3, 0: 3, 1: undefined, 2: 1 };
+		const sortedLike = Array.prototype.toSorted.call(arrayLike, (a, b) => a - b);
+		if (sortedLike.length !== 3 || sortedLike[0] !== 1 || sortedLike[1] !== 3 || sortedLike[2] !== undefined) {
+			throw new Error("arrayLike toSorted failed");
+		}
+
+		const emptyIter = [].values().toArray();
+		if (emptyIter.length !== 0) {
+			throw new Error("empty iterator.toArray failed");
+		}
+
+		const srcInts = [];
+		for (let i = 0; i < 200; i++) srcInts.push(i);
+		const iterInts = srcInts.values().toArray();
+		if (iterInts.length !== 200 || iterInts[0] !== 0 || iterInts[199] !== 199) {
+			throw new Error("iterInts failed");
+		}
+
+		const srcNums = [];
+		for (let i = 0; i < 200; i++) srcNums.push(i + 0.5);
+		const iterNums = srcNums.values().toArray();
+		if (iterNums.length !== 200 || iterNums[0] !== 0.5 || iterNums[199] !== 199.5) {
+			throw new Error("iterNums failed");
+		}
+
+		const iterMixed = [1, "a", 2].values().toArray();
+		if (iterMixed.length !== 3 || iterMixed[0] !== 1 || iterMixed[1] !== "a" || iterMixed[2] !== 2) {
+			throw new Error("iterMixed failed");
+		}
+
+		({ iterInts, iterNums, iterMixed });
+	`).Object()
+
+	checkRaw := func(name string) storage.Raw {
+		var raw storage.Raw
+		cx.Run(func() {
+			raw = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object().Raw()
+		})
+		return raw
+	}
+	if raw := checkRaw("iterInts"); !raw.IsPackedInts() {
+		t.Errorf("iterInts: PackedInts %t, PackedNums %t, want PackedInts", raw.IsPackedInts(), raw.IsPackedNums())
+	}
+	if raw := checkRaw("iterNums"); !raw.IsPackedNums() {
+		t.Errorf("iterNums: PackedInts %t, PackedNums %t, want PackedNums", raw.IsPackedInts(), raw.IsPackedNums())
+	}
+	if raw := checkRaw("iterMixed"); raw.IsPacked() {
+		t.Errorf("iterMixed: PackedInts %t, PackedNums %t, want boxed", raw.IsPackedInts(), raw.IsPackedNums())
+	}
+}
+
+func BenchmarkArrayAndObjectOptimizations(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		setup string
+		src   string
+	}{
+		{
+			name:  "ArraySortDense",
+			setup: `var base = []; for (var i = 0; i < 256; i++) base.push((i * 73) % 256);`,
+			src:   `base.slice().sort((a, b) => a - b)`,
+		},
+		{
+			name:  "ArrayToSortedDense",
+			setup: `var base = []; for (var i = 0; i < 256; i++) base.push((i * 73) % 256);`,
+			src:   `base.toSorted((a, b) => a - b)`,
+		},
+		{
+			name:  "ArrayToSortedDenseWithUndefined",
+			setup: `var base = []; for (var i = 0; i < 256; i++) base.push(i % 8 === 0 ? undefined : (i * 73) % 256);`,
+			src:   `base.toSorted((a, b) => a - b)`,
+		},
+		{
+			name:  "IteratorToArrayInts",
+			setup: `var base = []; for (var i = 0; i < 256; i++) base.push(i);`,
+			src:   `base.values().toArray()`,
+		},
+		{
+			name:  "IteratorToArrayMixed",
+			setup: `var base = []; for (var i = 0; i < 256; i++) base.push(i % 2 === 0 ? i : "s" + i);`,
+			src:   `base.values().toArray()`,
+		},
+		{
+			name: "ObjectDefineProperties",
+			setup: `var props = {};
+				for (var i = 0; i < 32; i++) props["p" + i] = { value: i, enumerable: true, configurable: true, writable: true };`,
+			src: `Object.defineProperties({}, props)`,
+		},
+		{
+			name: "ObjectGetOwnPropertyNames",
+			setup: `var obj = {};
+				for (var i = 0; i < 64; i++) obj["p" + i] = i;`,
+			src: `Object.getOwnPropertyNames(obj)`,
+		},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			if tc.setup != "" {
+				setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup), nil)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if _, _, err := setup.ScriptEvaluation(); err != nil {
+					b.Fatal(err)
+				}
+			}
+			s, err := cx.ParseScript("bench.js", wtf8.String(tc.src), nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				if _, _, err := s.ScriptEvaluation(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
