@@ -2406,6 +2406,9 @@ func (r *RealmPart) NewArraySlice(o *Object, from uint32) (*Object, bool) {
 			boxInts(&r.Poller, a.elems, suffix)
 			return a, true
 		}
+		if len(suffix) >= PollInterval {
+			r.Poll()
+		}
 		return r.newPackedIntArray(appendPolled(&r.Poller, nil, suffix)), true
 	}
 	if o.isPackedNums() {
@@ -2418,6 +2421,9 @@ func (r *RealmPart) NewArraySlice(o *Object, from uint32) (*Object, bool) {
 			a := r.NewArrayWithRoom(len(suffix), 0)
 			boxNums(&r.Poller, a.elems, suffix)
 			return a, true
+		}
+		if len(suffix) >= PollInterval {
+			r.Poll()
 		}
 		return r.newPackedNumArray(appendPolled(&r.Poller, nil, suffix)), true
 	}

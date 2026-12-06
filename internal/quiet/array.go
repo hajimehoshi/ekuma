@@ -168,6 +168,15 @@ func (q Context) ReverseElements(o *storage.Object) bool {
 	return q.Realm.ReverseElements(o)
 }
 
+// CopyArrayFromPlain returns a new array with a copy of the elements of o when o is a dense plain
+// array whose iteration uses the original %Array.prototype.values% and %ArrayIteratorPrototype%.next.
+func (q Context) CopyArrayFromPlain(o *storage.Object) (*storage.Object, bool) {
+	if o.Kind != storage.KindArray || !q.Realm.ArrayIterationPlain(o) {
+		return nil, false
+	}
+	return q.Realm.NewArraySlice(o, 0)
+}
+
 // CopyElementRange returns a new array with the elements of the array o from start up to end,
 // as Array.prototype.slice creates it. A range that ends before it starts is empty.
 func (q Context) CopyElementRange(o *storage.Object, start, end int64) (*storage.Object, bool) {

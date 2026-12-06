@@ -509,6 +509,11 @@ func arrayFrom(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 		return cx.Call(mapFn.Object(), thisArg, v, storage.Number(float64(i)))
 	}
 	if m := cx.GetMethod(items, cx.WellKnownSymbol(storage.SymbolIterator)); m != nil {
+		if !custom && mapFn.IsUndefined() && m == cx.Intrinsic(storage.IntrinsicArrayPrototypeValues) && items.IsObject() {
+			if a, ok := cx.Quiet().CopyArrayFromPlain(items.Object()); ok {
+				return storage.ObjectValue(a)
+			}
+		}
 		// A new array is out of reach of JavaScript until it is returned, so its
 		// elements are collected first while they fit in one.
 		var a *storage.Object

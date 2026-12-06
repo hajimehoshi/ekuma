@@ -2037,3 +2037,75 @@ func TestApplyPreservesPackedArrays(t *testing.T) {
 		t.Error("packedNums was unpacked by apply / Reflect.apply")
 	}
 }
+
+func TestArrayFromDenseFastPath(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	res := evalBuiltinScript(t, cx, "array_from.js", `
+		const packedInts = [];
+		for (let i = 0; i < 200; i++) packedInts.push(i);
+		const packedNums = [];
+		for (let i = 0; i < 200; i++) packedNums.push(i + 0.25);
+
+		const copyInts = Array.from(packedInts);
+		const copyNums = Array.from(packedNums);
+		if (copyInts === packedInts || copyInts.length !== 200 || copyInts[199] !== 199) throw new Error("copyInts");
+		if (copyNums === packedNums || copyNums.length !== 200 || copyNums[199] !== 199.25) throw new Error("copyNums");
+		copyInts[0] = 999;
+		if (packedInts[0] !== 0) throw new Error("mutated source");
+
+		const empty = Array.from([]);
+		if (empty.length !== 0) throw new Error("empty");
+
+		const shortDense = Array.from(["a", "b", "c"]);
+		if (shortDense.join(",") !== "a,b,c") throw new Error("shortDense");
+
+		// Holey array falls back to iterator (holes become undefined).
+		const holey = [1, , 3];
+		const fromHoley = Array.from(holey);
+		if (fromHoley.length !== 3 || !(1 in fromHoley) || fromHoley[1] !== undefined) throw new Error("holey");
+
+		// Subclassed array and custom constructor.
+		class Sub extends Array {}
+		const sub = new Sub(1, 2, 3);
+		const fromSub = Array.from(sub);
+		if (fromSub instanceof Sub || fromSub.join(",") !== "1,2,3") throw new Error("fromSub");
+		const subFrom = Sub.from(packedInts);
+		if (!(subFrom instanceof Sub) || subFrom.length !== 200) throw new Error("Sub.from");
+
+		// mapFn bypasses bulk copy.
+		const mapped = Array.from(packedInts, x => x * 2);
+		if (mapped.length !== 200 || mapped[10] !== 20) throw new Error("mapped");
+
+		// Modified iterator protocol bypasses bulk copy.
+		const origNext = Object.getPrototypeOf([][Symbol.iterator]()).next;
+		let nextCalls = 0;
+		Object.getPrototypeOf([][Symbol.iterator]()).next = function() {
+			nextCalls++;
+			return origNext.call(this);
+		};
+		try {
+			const viaCustomNext = Array.from([10, 20]);
+			if (viaCustomNext.join(",") !== "10,20" || nextCalls !== 3) throw new Error("custom next");
+		} finally {
+			Object.getPrototypeOf([][Symbol.iterator]()).next = origNext;
+		}
+
+		({ copyInts, copyNums });
+	`).Object()
+
+	getRes := func(name string) *storage.Object {
+		var o *storage.Object
+		cx.Run(func() {
+			o = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(name)))).Object()
+		})
+		return o
+	}
+	if !getRes("copyInts").Raw().IsPackedInts() {
+		t.Error("Array.from(packedInts) did not preserve PackedInts")
+	}
+	if !getRes("copyNums").Raw().IsPackedNums() {
+		t.Error("Array.from(packedNums) did not preserve PackedNums")
+	}
+}
