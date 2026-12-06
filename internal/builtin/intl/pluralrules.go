@@ -26,13 +26,13 @@ type pluralRulesData struct {
 }
 
 // resolvePlural implements ResolvePlural for n. It returns the plural category and the
-// formatted string.
-func (pr *pluralRulesData) resolvePlural(n number.Decimal) (string, string) {
+// uncapped formatted identity.
+func (pr *pluralRulesData) resolvePlural(n number.Decimal) (string, number.PluralIdentity) {
 	if n.IsNaN() || n.IsInf() {
-		return "other", ""
+		return "other", number.PluralIdentity{}
 	}
-	s, e := pr.pf.Format(n)
-	return plural.Select(pr.dataLocale, pr.ordinal, s, e), s
+	s, e, id := pr.pf.FormatWithIdentity(n)
+	return plural.Select(pr.dataLocale, pr.ordinal, s, e), id
 }
 
 // newPluralRules implements the Intl.PluralRules constructor.
@@ -146,13 +146,13 @@ func pluralRulesSelectRange(cx *engine.ExecutionContext, this storage.Value, arg
 	if x.IsNaN() || y.IsNaN() {
 		cx.ThrowRangeError("the start or the end of a range is NaN")
 	}
-	xc, xs := pr.resolvePlural(x)
-	yc, ys := pr.resolvePlural(y)
+	xc, xid := pr.resolvePlural(x)
+	yc, yid := pr.resolvePlural(y)
 	// Per ECMA-402 ResolvePluralRange step 8, xp.[[FormattedString]] and yp.[[FormattedString]]
 	// come from FormatNumericToString without a sign, so opposite-sign endpoints with the same
 	// magnitude (e.g. -1 and 1, or -0 and 0) compare equal. V8/ICU4X compares signed values
 	// instead, whereas Ekuma follows the specification.
-	if xs == ys && !x.IsInf() && !y.IsInf() {
+	if xid == yid && !x.IsInf() && !y.IsInf() {
 		return cx.NewString(wtf8.String(xc))
 	}
 	return cx.NewString(wtf8.String(plural.SelectRange(pr.dataLocale, xc, yc)))

@@ -577,6 +577,24 @@ func TestFormatLargeExponentPluralAllocations(t *testing.T) {
 			if bytesPerOp > 4096 {
 				t.Errorf("allocated %d bytes/op, want <= 4096", bytesPerOp)
 			}
+
+			bigPlus3 := number.FromInteger("1" + strings.Repeat("0", exp+3))
+			bigNeg := number.FromInteger("-1" + strings.Repeat("0", exp))
+			s1, e1, id1 := pf.FormatWithIdentity(big)
+			s2, e2, id2 := pf.FormatWithIdentity(bigPlus3)
+			_, _, idNeg := pf.FormatWithIdentity(bigNeg)
+			if s1 != s || e1 != e {
+				t.Errorf("FormatWithIdentity(big) = (%q, %d), want (%q, %d)", s1, e1, s, e)
+			}
+			if s2 != s || e2 != e {
+				t.Errorf("FormatWithIdentity(bigPlus3) = (%q, %d), want (%q, %d)", s2, e2, s, e)
+			}
+			if id1 == id2 {
+				t.Errorf("FormatWithIdentity(%s): distinct exponents %d and %d produced equal identities", notation, exp, exp+3)
+			}
+			if id1 != idNeg {
+				t.Errorf("FormatWithIdentity(%s): opposite-sign equal magnitudes produced distinct identities", notation)
+			}
 		})
 	}
 }

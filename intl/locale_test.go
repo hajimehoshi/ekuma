@@ -5,6 +5,7 @@ package intl_test
 
 import (
 	"context"
+	"runtime"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma"
@@ -244,5 +245,94 @@ func TestDurationFormatTwoDigitHours(t *testing.T) {
 	`)
 	if want := "1 val. 2 min. 3 sek.|long|long|2-digit|long|long|long"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestPluralRulesSelectRangeLargeExponent(t *testing.T) {
+	var vm ekuma.VM
+	r := vm.InitialRealm()
+	got := evalLocale(t, r, `
+		const cases = [];
+		for (const locale of ["fr", "es"]) {
+			const sci = new Intl.PluralRules(locale, { notation: "scientific" });
+			const eng = new Intl.PluralRules(locale, { notation: "engineering" });
+			const std = new Intl.PluralRules(locale);
+			cases.push(
+				sci.selectRange(1e6, 1e7),
+				sci.selectRange(1e20, 1e21),
+				sci.selectRange(1e25, 1e26),
+				sci.selectRange(1e25, 1e25),
+				sci.selectRange(-1e25, 1e25),
+				sci.selectRange(10n ** 500n, 10n ** 501n),
+				sci.selectRange(10n ** 500n, 10n ** 500n),
+				sci.selectRange(-(10n ** 500n), 10n ** 500n),
+				sci.selectRange(1e25, Infinity),
+				sci.selectRange(Infinity, Infinity),
+				eng.selectRange(1e21, 1e24),
+				eng.selectRange(1e21, 1e22),
+				eng.selectRange(1e24, 1e24),
+				eng.selectRange(-1e24, 1e24),
+				eng.selectRange(10n ** 501n, 10n ** 504n),
+				eng.selectRange(10n ** 501n, 10n ** 501n),
+				std.selectRange(-1, 1),
+				std.selectRange(-0, 0),
+			);
+		}
+		cases.join("|")
+	`)
+	wantFr := "other|other|other|many|many|other|many|many|other|other|other|other|many|many|other|many|one|one"
+	wantEs := "other|other|other|many|many|other|many|many|other|other|other|other|many|many|other|many|one|other"
+	if want := wantFr + "|" + wantEs; got != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+
+	// Verify O(1) allocations for large exponents in selectRange.
+	s, err := r.ParseScript(t.Context(), "plural_alloc.js", `
+		globalThis.__sciFR = new Intl.PluralRules("fr", { notation: "scientific" });
+		globalThis.__engFR = new Intl.PluralRules("fr", { notation: "engineering" });
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Evaluate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	const runs = 500
+	for _, tc := range []struct {
+		name string
+		src  string
+		want string
+	}{
+		{name: "scientific", src: `{ let r; for (let i = 0; i < 500; i++) r = __sciFR.selectRange(1e300, 1e301); r }`, want: "other"},
+		{name: "engineering", src: `{ let r; for (let i = 0; i < 500; i++) r = __engFR.selectRange(1e300, 1e303); r }`, want: "other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script, err := r.ParseScript(t.Context(), tc.name+".js", tc.src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Warm up once before measuring.
+			v, err := script.Evaluate(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := v.String(); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			v, err = script.Evaluate(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := v.String(); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			runtime.ReadMemStats(&after)
+			bytesPerOp := (after.TotalAlloc - before.TotalAlloc) / runs
+			if bytesPerOp > 4096 {
+				t.Errorf("allocated %d bytes/op, want <= 4096", bytesPerOp)
+			}
+		})
 	}
 }

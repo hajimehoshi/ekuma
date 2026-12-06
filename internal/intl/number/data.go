@@ -238,12 +238,20 @@ func NewPluralFormatter(dataLocale, notation string, compactLong bool, digits Di
 	return pf
 }
 
-// Format formats the finite decimal x, returning the decimal string for plural rule selection
-// and the compact exponent (0 for other notations).
-func (pf *PluralFormatter) Format(x Decimal) (string, int) {
+// PluralIdentity identifies the uncapped formatted value of a finite decimal for
+// ResolvePluralRange equality checks without materializing large trailing-zero strings.
+type PluralIdentity struct {
+	mantissa string
+	exp      int
+}
+
+// FormatWithIdentity formats the finite decimal x, returning the decimal string for plural
+// rule selection, the compact exponent (0 for other notations), and an uncapped identity for
+// equality comparison in ResolvePluralRange.
+func (pf *PluralFormatter) FormatWithIdentity(x Decimal) (string, int, PluralIdentity) {
 	if pf.o.Notation == "" || pf.o.Notation == "standard" {
 		s, _ := pf.o.Digits.FormatToString(x)
-		return s, 0
+		return s, 0, PluralIdentity{mantissa: s}
 	}
 	f := Formatter{
 		o:       &pf.o,
@@ -251,13 +259,24 @@ func (pf *PluralFormatter) Format(x Decimal) (string, int) {
 	}
 	exp, _ := f.computeExponent(x)
 	s, _ := pf.o.Digits.FormatToString(x.scale(-exp))
+	id := PluralIdentity{
+		mantissa: s,
+		exp:      exp,
+	}
 	if exp != 0 {
 		s = shiftPointForPlural(s, exp)
 	}
 	if pf.o.Notation == "compact" {
-		return s, exp
+		return s, exp, id
 	}
-	return s, 0
+	return s, 0, id
+}
+
+// Format formats the finite decimal x, returning the decimal string for plural rule selection
+// and the compact exponent (0 for other notations).
+func (pf *PluralFormatter) Format(x Decimal) (string, int) {
+	s, exp, _ := pf.FormatWithIdentity(x)
+	return s, exp
 }
 
 // FormatForPlural formats the finite decimal x according to notation and digits, returning the
