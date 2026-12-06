@@ -97,9 +97,17 @@ type ArrayBuilder struct {
 	room  int
 	// kind tells which of ints, nums and vals holds the elements.
 	kind itemsStorage
-	ints []int32
-	nums []float64
-	vals []Value
+	// noPromote reports that b has already seen an element incompatible with a narrower storage
+	// (a non-number for itemsBoxed, or a non-int32 number for itemsNums).
+	noPromote bool
+	ints      []int32
+	nums      []float64
+	vals      []Value
+}
+
+// growPackedCap returns the capacity for newly promoted packed numeric storage of n elements.
+func growPackedCap(n int) int {
+	return max(n+1, min(2*n, MaxPresizedElems), n+n/4)
 }
 
 // NewArrayBuilder returns a builder of an array with room for n elements.
@@ -156,6 +164,13 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 			if iv, ok := isInt32Val(v.N); ok {
 				if cap(b.ints) == 0 {
 					b.ints = make([]int32, 0, b.room)
+				} else if n := len(b.ints); n >= PollChunk {
+					b.ints = appendPolled(p, b.ints, []int32{iv})
+					return
+				} else if n >= packedGrowthThreshold && n < MaxPresizedElems {
+					grown := make([]int32, n, min(2*n, MaxPresizedElems))
+					copy(grown, b.ints)
+					b.ints = grown
 				}
 				b.ints = append(b.ints, iv)
 				return
@@ -165,6 +180,7 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 			b.nums = append(nums, v.N)
 			b.ints = nil
 			b.kind = itemsNums
+			b.noPromote = true
 			return
 		}
 		vals := make([]Value, len(b.ints), max(cap(b.ints), b.room))
@@ -172,10 +188,32 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 		b.vals = append(vals, v)
 		b.ints = nil
 		b.kind = itemsBoxed
+		b.noPromote = true
 		return
 	}
 	if b.kind == itemsNums {
 		if v.O == NumberObject {
+			n := len(b.nums)
+			if !b.noPromote && n >= packedIntThreshold {
+				if iv, ok := isInt32Val(v.N); ok {
+					if ints, ok := intsOf(b.nums, growPackedCap(n)); ok {
+						b.ints = append(ints, iv)
+						b.nums = nil
+						b.kind = itemsInts
+						return
+					}
+				}
+				b.noPromote = true
+			}
+			if n >= PollChunk {
+				b.nums = appendPolled(p, b.nums, []float64{v.N})
+				return
+			}
+			if n >= packedGrowthThreshold && n < MaxPresizedElems {
+				grown := make([]float64, n, min(2*n, MaxPresizedElems))
+				copy(grown, b.nums)
+				b.nums = grown
+			}
 			b.nums = append(b.nums, v.N)
 			return
 		}
@@ -184,7 +222,44 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 		b.vals = append(vals, v)
 		b.nums = nil
 		b.kind = itemsBoxed
+		b.noPromote = true
 		return
+	}
+	if v.O != NumberObject {
+		b.noPromote = true
+	} else if !b.noPromote && len(b.vals) >= packElemsThreshold {
+		n := len(b.vals)
+		switch classifyItems(p, b.vals) {
+		case itemsBoxed:
+			b.noPromote = true
+		case itemsInts:
+			if iv, ok := isInt32Val(v.N); ok {
+				if n >= packedIntThreshold {
+					ints := make([]int32, n, growPackedCap(n))
+					writeInts(p, ints, b.vals)
+					b.ints = append(ints, iv)
+					b.vals = nil
+					b.kind = itemsInts
+					return
+				}
+			} else {
+				b.noPromote = true
+			}
+			nums := make([]float64, n, growPackedCap(n))
+			writeNums(p, nums, b.vals)
+			b.nums = append(nums, v.N)
+			b.vals = nil
+			b.kind = itemsNums
+			return
+		case itemsNums:
+			nums := make([]float64, n, growPackedCap(n))
+			writeNums(p, nums, b.vals)
+			b.nums = append(nums, v.N)
+			b.vals = nil
+			b.kind = itemsNums
+			b.noPromote = true
+			return
+		}
 	}
 	if cap(b.vals) == 0 {
 		b.vals = make([]Value, 0, b.room)
@@ -218,12 +293,22 @@ func (b *ArrayBuilder) Array(n uint32) *Object {
 			boxNums(p, vals, nums)
 			return r.NewArrayOfLength(vals, n)
 		}
+		if !b.noPromote && len(nums) >= packedIntThreshold {
+			if ints, ok := intsOf(nums, len(nums)); ok {
+				a := r.newPackedIntArray(ints)
+				a.length = n
+				return a
+			}
+		}
 		if keptRoom(len(nums), cap(nums)) < cap(nums) {
 			nums = appendPolled(p, nil, nums)
 		}
 		a := r.newPackedNumArray(nums)
 		a.length = n
 		return a
+	}
+	if b.noPromote && int64(len(b.vals)) == int64(n) {
+		return NewArray(r.Shapes.Array, b.vals)
 	}
 	return r.NewArrayOfLength(b.vals, n)
 }

@@ -609,6 +609,223 @@ func TestArrayToSortedAndIteratorToArray(t *testing.T) {
 	}
 }
 
+func TestArrayBuilderPromotion(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	res := evalBuiltinScript(t, cx, "array_builder_promotion.js", `
+		function* genInts(n) {
+			for (let i = 0; i < n; i++) yield i;
+		}
+		function* genFloats(n) {
+			for (let i = 0; i < n; i++) yield i + 0.5;
+		}
+		function* genNegZero(n, negIdx) {
+			for (let i = 0; i < n; i++) yield i === negIdx ? -0 : i;
+		}
+		function* genFloatAt(n, floatIdx) {
+			for (let i = 0; i < n; i++) yield i === floatIdx ? i + 0.5 : i;
+		}
+		function* genStrings(n) {
+			for (let i = 0; i < n; i++) yield "s" + i;
+		}
+		function* genMixedAt(n, strIdx) {
+			for (let i = 0; i < n; i++) yield i === strIdx ? "x" : i;
+		}
+
+		const toArrayInts128 = genInts(128).toArray();
+		const toArrayInts1000 = genInts(1000).toArray();
+		const toArrayInts16 = genInts(16).toArray();
+		const toArrayInts17 = genInts(17).toArray();
+		const toArrayFloats17 = genFloats(17).toArray();
+		const toArrayFloats200 = genFloats(200).toArray();
+		const toArrayNegZeroEarly = genNegZero(200, 5).toArray();
+		const toArrayNegZeroMid = genNegZero(200, 20).toArray();
+		const toArrayNegZeroAt128 = genNegZero(200, 128).toArray();
+		const toArrayFloatAt16 = genFloatAt(200, 16).toArray();
+		const toArrayFloatAt128 = genFloatAt(200, 128).toArray();
+		const toArrayFloatAt150 = genFloatAt(200, 150).toArray();
+		const toArrayStrings200 = genStrings(200).toArray();
+		const toArrayMixedAt10 = genMixedAt(200, 10).toArray();
+		const toArrayMixedAt150 = genMixedAt(200, 150).toArray();
+
+		const fromGenInts128 = Array.from(genInts(128));
+		const fromGenInts1000 = Array.from(genInts(1000));
+		const fromGenInts16 = Array.from(genInts(16));
+		const fromGenFloats17 = Array.from(genFloats(17));
+		const fromGenFloats200 = Array.from(genFloats(200));
+		const fromGenNegZero = Array.from(genNegZero(200, 20));
+		const fromGenStrings200 = Array.from(genStrings(200));
+		const fromGenMixedAt10 = Array.from(genMixedAt(200, 10));
+
+		if (toArrayInts128.length !== 128 || toArrayInts128[0] !== 0 || toArrayInts128[127] !== 127) {
+			throw new Error("toArrayInts128 values mismatch");
+		}
+		if (toArrayInts1000.length !== 1000 || toArrayInts1000[999] !== 999) {
+			throw new Error("toArrayInts1000 values mismatch");
+		}
+		if (!Object.is(toArrayNegZeroEarly[5], -0) || !Object.is(toArrayNegZeroMid[20], -0) ||
+			!Object.is(toArrayNegZeroAt128[128], -0) || !Object.is(fromGenNegZero[20], -0)) {
+			throw new Error("-0 not preserved");
+		}
+		if (toArrayFloatAt16[16] !== 16.5 || toArrayFloatAt128[128] !== 128.5 || toArrayFloatAt150[150] !== 150.5) {
+			throw new Error("float values mismatch");
+		}
+		if (toArrayMixedAt10[10] !== "x" || toArrayMixedAt150[150] !== "x" || fromGenMixedAt10[10] !== "x") {
+			throw new Error("mixed values mismatch");
+		}
+		if (fromGenInts128.length !== 128 || fromGenInts1000.length !== 1000 || fromGenInts1000[999] !== 999) {
+			throw new Error("fromGenInts values mismatch");
+		}
+
+		({
+			toArrayInts128,
+			toArrayInts1000,
+			toArrayInts16,
+			toArrayInts17,
+			toArrayFloats17,
+			toArrayFloats200,
+			toArrayNegZeroEarly,
+			toArrayNegZeroMid,
+			toArrayNegZeroAt128,
+			toArrayFloatAt16,
+			toArrayFloatAt128,
+			toArrayFloatAt150,
+			toArrayStrings200,
+			toArrayMixedAt10,
+			toArrayMixedAt150,
+			fromGenInts128,
+			fromGenInts1000,
+			fromGenInts16,
+			fromGenFloats17,
+			fromGenFloats200,
+			fromGenNegZero,
+			fromGenStrings200,
+			fromGenMixedAt10,
+		});
+	`).Object()
+
+	const (
+		wantBoxed = iota
+		wantNums
+		wantInts
+	)
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{"toArrayInts128", wantInts},
+		{"toArrayInts1000", wantInts},
+		{"toArrayInts16", wantBoxed},
+		{"toArrayInts17", wantNums},
+		{"toArrayFloats17", wantNums},
+		{"toArrayFloats200", wantNums},
+		{"toArrayNegZeroEarly", wantNums},
+		{"toArrayNegZeroMid", wantNums},
+		{"toArrayNegZeroAt128", wantNums},
+		{"toArrayFloatAt16", wantNums},
+		{"toArrayFloatAt128", wantNums},
+		{"toArrayFloatAt150", wantNums},
+		{"toArrayStrings200", wantBoxed},
+		{"toArrayMixedAt10", wantBoxed},
+		{"toArrayMixedAt150", wantBoxed},
+		{"fromGenInts128", wantInts},
+		{"fromGenInts1000", wantInts},
+		{"fromGenInts16", wantBoxed},
+		{"fromGenFloats17", wantNums},
+		{"fromGenFloats200", wantNums},
+		{"fromGenNegZero", wantNums},
+		{"fromGenStrings200", wantBoxed},
+		{"fromGenMixedAt10", wantBoxed},
+	} {
+		var raw storage.Raw
+		cx.Run(func() {
+			raw = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(tc.name)))).Object().Raw()
+		})
+		switch tc.want {
+		case wantInts:
+			if !raw.IsPackedInts() {
+				t.Errorf("%s: PackedInts=%t PackedNums=%t, want PackedInts", tc.name, raw.IsPackedInts(), raw.IsPackedNums())
+			}
+		case wantNums:
+			if !raw.IsPackedNums() {
+				t.Errorf("%s: PackedInts=%t PackedNums=%t, want PackedNums", tc.name, raw.IsPackedInts(), raw.IsPackedNums())
+			}
+		case wantBoxed:
+			if raw.IsPacked() {
+				t.Errorf("%s: PackedInts=%t PackedNums=%t, want boxed", tc.name, raw.IsPackedInts(), raw.IsPackedNums())
+			}
+		}
+	}
+}
+
+func BenchmarkArrayBuilderPromotion(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		setup string
+		src   string
+	}{
+		{
+			name:  "IteratorToArrayInts1000",
+			setup: `function* gen() { for (var i = 0; i < 1000; i++) yield i; }`,
+			src:   `gen().toArray()`,
+		},
+		{
+			name:  "IteratorToArrayFloats1000",
+			setup: `function* gen() { for (var i = 0; i < 1000; i++) yield i + 0.5; }`,
+			src:   `gen().toArray()`,
+		},
+		{
+			name:  "IteratorToArrayStrings1000",
+			setup: `var strs = []; for (var i = 0; i < 1000; i++) strs.push("s" + i); function* gen() { for (var i = 0; i < 1000; i++) yield strs[i]; }`,
+			src:   `gen().toArray()`,
+		},
+		{
+			name:  "ArrayFromGeneratorInts1000",
+			setup: `function* gen() { for (var i = 0; i < 1000; i++) yield i; }`,
+			src:   `Array.from(gen())`,
+		},
+		{
+			name:  "ArrayFromGeneratorFloats1000",
+			setup: `function* gen() { for (var i = 0; i < 1000; i++) yield i + 0.5; }`,
+			src:   `Array.from(gen())`,
+		},
+		{
+			name:  "ArrayFromGeneratorStrings1000",
+			setup: `var strs = []; for (var i = 0; i < 1000; i++) strs.push("s" + i); function* gen() { for (var i = 0; i < 1000; i++) yield strs[i]; }`,
+			src:   `Array.from(gen())`,
+		},
+		{
+			name:  "ArrayFromGeneratorObjects1000",
+			setup: `var objs = []; for (var i = 0; i < 1000; i++) objs.push({ a: i }); function* gen() { for (var i = 0; i < 1000; i++) yield objs[i]; }`,
+			src:   `Array.from(gen())`,
+		},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup), nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if _, _, err := setup.ScriptEvaluation(); err != nil {
+				b.Fatal(err)
+			}
+			s, err := cx.ParseScript("bench.js", wtf8.String(tc.src), nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				if _, _, err := s.ScriptEvaluation(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkArrayAndObjectOptimizations(b *testing.B) {
 	for _, tc := range []struct {
 		name  string
