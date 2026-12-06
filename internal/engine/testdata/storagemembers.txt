@@ -55,6 +55,9 @@ ArrayBuffer.Resize
 ArrayBuffer.SameDataBlock
 ArrayBuffer.SharedDataBlock
 ArrayBuffer.Unlock
+ArrayBuilder.Append
+ArrayBuilder.Array
+ArrayBuilder.ArrayWithRoom
 DataView.Buffer
 DataView.ByteLength
 DataView.ByteOffset

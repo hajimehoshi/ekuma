@@ -606,6 +606,7 @@ func TestChainWalkPolling(t *testing.T) {
 // int(int64|uint64|uint32) or uint(int64|uint64) conversions have been verified against explicit
 // bounds that fit within 32-bit int/uint on GOARCH=386 and GOOS=js GOARCH=wasm.
 var narrowingIntAllowlist = map[string]string{
+	"builtin.arrayMap":              "clamped to min(l.n, int64(storage.ElementCount(...))), an int",
 	"builtin.writeSeparators":       "checked count <= int64(b.Limit) (<= MaxStringLength)",
 	"builtin.flattenIntoArray":      "clamped to [1, storage.PollInterval]",
 	"builtin.arrayBufferResize":     "checked n <= int64(b.MaxByteLength()) (<= MaxBufferLength)",

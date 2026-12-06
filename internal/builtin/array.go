@@ -911,11 +911,14 @@ func arrayMap(cx *engine.ExecutionContext, this storage.Value, args []storage.Va
 			vals, r, hole = mapUntilHole(&l, small[:0])
 			a = cx.Quiet().NewArrayCopyOfLength(vals, uint32(l.n))
 		} else {
-			vals := make([]storage.Value, 0, min(l.n, int64(storage.ElementCount(storage.ObjectValue(l.o)))))
-			vals, r, hole = mapUntilHole(&l, vals)
-			// The elements after a hole are stored one by one, into the room of vals when the
-			// array keeps it.
-			a = cx.Quiet().NewArrayOfLength(vals, uint32(l.n))
+			b := cx.Quiet().NewArrayBuilder(int(min(l.n, int64(storage.ElementCount(storage.ObjectValue(l.o))))))
+			r, hole = mapUntilHoleInto(&l, &b)
+			if hole {
+				// The elements after a hole are stored one by one, into the room of b.
+				a = b.ArrayWithRoom(uint32(l.n))
+			} else {
+				a = b.Array(uint32(l.n))
+			}
 		}
 		if !hole {
 			return storage.ObjectValue(a)
@@ -946,6 +949,20 @@ func mapUntilHole(l *eachLoop, vals []storage.Value) ([]storage.Value, storage.V
 			return vals, r, true
 		}
 		vals = append(vals, r)
+	}
+}
+
+// mapUntilHoleInto is mapUntilHole that appends the results to b.
+func mapUntilHoleInto(l *eachLoop, b *storage.ArrayBuilder) (storage.Value, bool) {
+	for i := int64(0); ; i++ {
+		_, r, ok := l.next()
+		if !ok {
+			return storage.Value{}, false
+		}
+		if l.i != i {
+			return r, true
+		}
+		b.Append(r)
 	}
 }
 

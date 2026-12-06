@@ -40,6 +40,11 @@ func (q Context) NewArrayOfLength(elems []storage.Value, n uint32) *storage.Obje
 	return q.Realm.NewArrayOfLength(elems, n)
 }
 
+// NewArrayBuilder returns a builder of an array with room for n elements.
+func (q Context) NewArrayBuilder(n int) storage.ArrayBuilder {
+	return q.Realm.NewArrayBuilder(n)
+}
+
 // NewArrayCopyOfLength returns a new array of the length n whose first elements are a copy of
 // elems. n must not be less than len(elems).
 func (q Context) NewArrayCopyOfLength(elems []storage.Value, n uint32) *storage.Object {

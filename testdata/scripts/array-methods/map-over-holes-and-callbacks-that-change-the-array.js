@@ -34,6 +34,7 @@ for (const n of [8, 200]) {
 	assertElements(ints(n).map((v) => v / 2), elements(n, (i) => i / 2));
 	assertElements(ints(n).map((v) => v % 3 ? v : "s"), elements(n, (i) => i % 3 ? i : "s"));
 	assertElements(ints(n).map((v) => v === 1 ? -0 : v), elements(n, (i) => i === 1 ? -0 : i));
+	assertElements(ints(n).map((v) => v === n - 1 ? "s" : v / 2), elements(n, (i) => i === n - 1 ? "s" : i / 2));
 }
 {
 	const a = ints(200);
@@ -45,6 +46,19 @@ for (const n of [8, 200]) {
 	delete small[2];
 	small.length = 10;
 	assertElements(small.map((v) => v * 2), elements(10, (i) => i === 2 || i >= 8 ? hole : i * 2));
+}
+{
+	// The callback adds elements that the array did not hold when map started.
+	const a = ints(200);
+	a.length = 300;
+	assertElements(a.map((v, i, a) => {
+		if (i === 0) {
+			for (let j = 200; j < 300; j++) {
+				a[j] = j;
+			}
+		}
+		return v;
+	}), ints(300));
 }
 {
 	const a = [];
@@ -64,27 +78,35 @@ for (const n of [8, 200]) {
 	}
 }
 
-// The callback for the element from (0 by default) makes the change, after which the result has
-// the elements that at returns.
+// The callback for the element from (0 by default) of ints(n) (200 by default) makes the change,
+// after which the result has the elements that at returns, passed to f.
 const changes = [
 	{ change: (a) => { delete a[5]; }, at: (i) => i === 5 ? hole : i },
 	{ change: (a) => { a[5] = "five"; }, at: (i) => i === 5 ? "five" : i },
 	{ change: (a) => { a[7] = 0.5; }, at: (i) => i === 7 ? 0.5 : i },
 	{ change: (a) => { a.push(1, 2, 3); }, at: (i) => i },
+	{ change: (a) => { a.length = 5; }, at: (i) => i < 5 ? i : hole },
 	{ change: (a) => { a.length = 20; }, from: 10, at: (i) => i < 20 ? i : hole },
 	{ change: (a) => { a.length = 20; a[30] = "x"; }, from: 10, at: (i) => i < 20 ? i : i === 30 ? "x" : hole },
+	{ change: (a) => { a.length = 300; }, n: 2000, at: (i) => i < 300 ? i : hole },
+	{ change: (a) => { delete a[5]; }, n: 2000, at: (i) => i === 5 ? hole : i },
 ];
-for (const { change, from = 0, at } of changes) {
-	let calls = 0;
-	const r = ints(200).map((v, i, a) => {
-		calls++;
-		if (i === from) {
-			change(a);
-		}
-		return v;
-	});
-	assertElements(r, elements(200, at));
-	assert.sameValue(calls, Object.keys(r).length);
+for (const { change, from = 0, n = 200, at } of changes) {
+	for (const f of [(v) => v, (v) => v / 2]) {
+		let calls = 0;
+		const r = ints(n).map((v, i, a) => {
+			calls++;
+			if (i === from) {
+				change(a);
+			}
+			return f(v);
+		});
+		assertElements(r, elements(n, (i) => {
+			const v = at(i);
+			return v === hole ? hole : f(v);
+		}));
+		assert.sameValue(calls, Object.keys(r).length);
+	}
 }
 {
 	const a = ints(200);

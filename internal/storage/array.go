@@ -71,8 +71,7 @@ func (r *RealmPart) NewArrayOfLength(elems []Value, n uint32) *Object {
 	if int64(len(elems)) == int64(n) {
 		return r.NewArray(elems)
 	}
-	if cap(elems) > maxPresizedBoxedElems && len(elems) < cap(elems)/4 {
-		// The array would keep the storage of many elements that it does not have.
+	if keptRoom(len(elems), cap(elems)) < cap(elems) {
 		fitted := make([]Value, len(elems))
 		CopyPolled(&r.Poller, fitted, elems)
 		elems = fitted
@@ -80,6 +79,173 @@ func (r *RealmPart) NewArrayOfLength(elems []Value, n uint32) *Object {
 	a := NewArray(r.Shapes.Array, elems)
 	a.length = n
 	return a
+}
+
+// keptRoom returns how many elements a new array keeps room for when its storage for n elements
+// has room for c.
+func keptRoom(n, c int) int {
+	if c > maxPresizedBoxedElems && n < c/4 {
+		// The array would keep the storage of many elements that it does not have.
+		return n
+	}
+	return c
+}
+
+// ArrayBuilder collects the elements of a new array.
+type ArrayBuilder struct {
+	realm *RealmPart
+	room  int
+	// kind tells which of ints, nums and vals holds the elements.
+	kind itemsStorage
+	ints []int32
+	nums []float64
+	vals []Value
+}
+
+// NewArrayBuilder returns a builder of an array with room for n elements.
+func (r *RealmPart) NewArrayBuilder(n int) ArrayBuilder {
+	b := ArrayBuilder{
+		realm: r,
+		room:  n,
+	}
+	// The elements of a long array of numbers end up packed, so they are collected unboxed.
+	if n >= packedIntThreshold {
+		b.kind = itemsInts
+	}
+	return b
+}
+
+// Append adds v after the elements of b.
+func (b *ArrayBuilder) Append(v Value) {
+	// vals has room only while it holds the elements.
+	if vals := b.vals; len(vals) < cap(vals) {
+		b.vals = append(vals, v)
+		return
+	}
+	b.append(v)
+}
+
+// append is Append when vals has no room.
+//
+//go:noinline
+func (b *ArrayBuilder) append(v Value) {
+	// ints and nums have room only while they hold the elements.
+	if v.O == NumberObject {
+		if n := len(b.ints); n < cap(b.ints) {
+			if iv, ok := isInt32Val(v.N); ok {
+				b.ints = b.ints[:n+1]
+				b.ints[n] = iv
+				return
+			}
+		} else if n := len(b.nums); n < cap(b.nums) {
+			b.nums = b.nums[:n+1]
+			b.nums[n] = v.N
+			return
+		}
+	}
+	b.appendSlow(v)
+}
+
+// appendSlow is append when neither ints nor nums has room for v.
+//
+//go:noinline
+func (b *ArrayBuilder) appendSlow(v Value) {
+	p := &b.realm.Poller
+	if b.kind == itemsInts {
+		if v.O == NumberObject {
+			if iv, ok := isInt32Val(v.N); ok {
+				if cap(b.ints) == 0 {
+					b.ints = make([]int32, 0, b.room)
+				}
+				b.ints = append(b.ints, iv)
+				return
+			}
+			nums := make([]float64, len(b.ints), max(cap(b.ints), b.room))
+			widenIntsPolled(p, nums, b.ints)
+			b.nums = append(nums, v.N)
+			b.ints = nil
+			b.kind = itemsNums
+			return
+		}
+		vals := make([]Value, len(b.ints), max(cap(b.ints), b.room))
+		boxInts(p, vals, b.ints)
+		b.vals = append(vals, v)
+		b.ints = nil
+		b.kind = itemsBoxed
+		return
+	}
+	if b.kind == itemsNums {
+		if v.O == NumberObject {
+			b.nums = append(b.nums, v.N)
+			return
+		}
+		vals := make([]Value, len(b.nums), max(cap(b.nums), b.room))
+		boxNums(p, vals, b.nums)
+		b.vals = append(vals, v)
+		b.nums = nil
+		b.kind = itemsBoxed
+		return
+	}
+	if cap(b.vals) == 0 {
+		b.vals = make([]Value, 0, b.room)
+	}
+	b.vals = append(b.vals, v)
+}
+
+// Array returns a new array of the length n whose first elements are the elements of b, which
+// must not be used afterwards. n must not be less than the number of the elements.
+func (b *ArrayBuilder) Array(n uint32) *Object {
+	r := b.realm
+	p := &r.Poller
+	switch b.kind {
+	case itemsInts:
+		ints := b.ints
+		if len(ints) <= packElemsThreshold {
+			vals := make([]Value, len(ints))
+			boxInts(p, vals, ints)
+			return r.NewArrayOfLength(vals, n)
+		}
+		if keptRoom(len(ints), cap(ints)) < cap(ints) {
+			ints = appendPolled(p, nil, ints)
+		}
+		a := r.newPackedIntArray(ints)
+		a.length = n
+		return a
+	case itemsNums:
+		nums := b.nums
+		if len(nums) <= packElemsThreshold {
+			vals := make([]Value, len(nums))
+			boxNums(p, vals, nums)
+			return r.NewArrayOfLength(vals, n)
+		}
+		if keptRoom(len(nums), cap(nums)) < cap(nums) {
+			nums = appendPolled(p, nil, nums)
+		}
+		a := r.newPackedNumArray(nums)
+		a.length = n
+		return a
+	}
+	return r.NewArrayOfLength(b.vals, n)
+}
+
+// ArrayWithRoom is Array for an array to which elements are added later. Its storage has room for
+// them unless b has few elements for its room.
+func (b *ArrayBuilder) ArrayWithRoom(n uint32) *Object {
+	p := &b.realm.Poller
+	vals := b.vals
+	switch b.kind {
+	case itemsInts:
+		vals = make([]Value, len(b.ints), keptRoom(len(b.ints), max(cap(b.ints), b.room)))
+		boxInts(p, vals, b.ints)
+	case itemsNums:
+		vals = make([]Value, len(b.nums), keptRoom(len(b.nums), max(cap(b.nums), b.room)))
+		boxNums(p, vals, b.nums)
+	default:
+		if cap(vals) == 0 {
+			vals = make([]Value, 0, keptRoom(0, b.room))
+		}
+	}
+	return b.realm.NewArrayOfLength(vals, n)
 }
 
 // NewArray returns a new array with the shape s and the given elements, which it keeps.

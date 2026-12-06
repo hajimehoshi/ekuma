@@ -76,6 +76,12 @@ func TestAllocationsPerOperation(t *testing.T) {
 			want:  2,
 		},
 		{
+			name:  "map of a long array of integers",
+			setup: `var src = []; for (var j = 0; j < 200; j++) src.push(j);`,
+			body:  `src.map(x => x);`,
+			want:  3,
+		},
+		{
 			name: "push onto an empty array",
 			body: `var a = []; for (var j = 0; j < 16; j++) a.push(j);`,
 			want: 3,
