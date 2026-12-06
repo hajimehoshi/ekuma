@@ -3054,6 +3054,36 @@ func TestRepeatedCopyInterrupt(t *testing.T) {
 	}
 }
 
+// TestFillInterrupt checks that an interrupted fill leaves each element of the array either as it was
+// or with the new value.
+func TestFillInterrupt(t *testing.T) {
+	var vm ekuma.VM
+	cause := errors.New("interrupted")
+	withdraw := func() {}
+	if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
+		withdraw = ekuma.RequestInterrupt(vm.InitialRealm(), cause)
+		return nil, nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runScript(t.Context(), &vm, "fill", `var a = new Array(200000).fill("x");
+		a.fill(1, { valueOf() { stop(); return 0; } });`); !errors.Is(err, cause) {
+		t.Errorf("got %v, want %v", err, cause)
+	}
+	withdraw()
+	v, err := runScript(t.Context(), &vm, "check", `var others = 0;
+		for (var i = 0; i < a.length; i++) {
+			if (!(i in a) || a[i] !== 1 && a[i] !== "x") others++;
+		}
+		others`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := v.Float(); got != 0 {
+		t.Errorf("%v elements are neither the old value nor the new one", got)
+	}
+}
+
 // TestBigIntInterrupt checks that a context stops long operations on huge BigInts promptly.
 func TestBigIntInterrupt(t *testing.T) {
 	var vm ekuma.VM

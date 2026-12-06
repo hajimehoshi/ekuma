@@ -632,40 +632,134 @@ func (r *RealmPart) FillElements(o *Object, n, start, end int64, v Value) bool {
 	if start >= end {
 		return true
 	}
-	if !o.isPacked() || v.O != NumberObject {
-		o.ownElems()
-	} else if o.isPackedInts() {
-		if _, ok := isInt32Val(v.N); !ok {
-			o.widenIntsToNums()
-		}
-	} else {
-		o.ownNums()
+	if int64(int(end)) != end {
+		return false
 	}
-	for i := start; i < end; i++ {
-		if r.InterruptFlag.Load() {
+	s, e := int(start), int(end)
+	if e > o.ElemCount() {
+		o.touchProtoElems()
+	}
+	p := &r.Poller
+	if v.O != NumberObject {
+		o.ownElems()
+		r.fillBoxed(o, s, e, v)
+		return true
+	}
+	switch {
+	case o.isPackedInts():
+		if iv, ok := isInt32Val(v.N); ok {
+			fillPacked(p, o.ints(), s, e, iv)
+			return true
+		}
+		o.widenIntsToNums()
+	case o.isPackedNums():
+		o.ownNums()
+	case r.fillPacking(o, s, e, v.N):
+		return true
+	default:
+		o.ownElems()
+		r.fillBoxed(o, s, e, v)
+		return true
+	}
+	fillPacked(p, o.nums(), s, e, v.N)
+	return true
+}
+
+// fillPacking packs the elements of the boxed array o, as FillElements is about to store the number
+// x at the indices from start up to end, when they are numbers afterwards and there are enough of
+// them. Then it stores x at those indices too. It reports whether it did.
+func (r *RealmPart) fillPacking(o *Object, start, end int, x float64) bool {
+	elems := o.elems
+	if end <= packElemsThreshold || end < len(elems) || o.flags != 0 {
+		return false
+	}
+	p := &r.Poller
+	kind := classifyItems(p, elems[:start])
+	if kind == itemsBoxed {
+		return false
+	}
+	// The new storage replaces elems only when it has every element of elems, so that an
+	// interruption leaves the elements of o as they were or as the fill makes them.
+	n := len(elems)
+	room := filledRoom(0, max(n, min(start+PollInterval, end)), end)
+	if iv, ok := isInt32Val(x); ok && kind == itemsInts && end >= packedIntThreshold {
+		ints := make([]int32, n, room)
+		writeInts(p, ints, elems[:start])
+		fillPacked(p, &ints, start, n, iv)
+		o.packInts(ints)
+		fillPacked(p, o.ints(), n, end, iv)
+		return true
+	}
+	nums := make([]float64, n, room)
+	writeNums(p, nums, elems[:start])
+	fillPacked(p, &nums, start, n, x)
+	o.packNums(nums)
+	fillPacked(p, o.nums(), n, end, x)
+	return true
+}
+
+// filledRoom returns the capacity of new storage for the elements of an array that a fill up to
+// end extends, when the storage needs room for next elements and room is its current capacity.
+func filledRoom(room, next, end int) int {
+	if end <= MaxPresizedElems {
+		return end
+	}
+	// Grow in steps so that an interruption can stop the fill of a long array.
+	return min(end, max(next, 2*room))
+}
+
+// fillPacked stores v at the indices from start up to end of the packed elements *s, extending *s
+// when end is beyond its length. start must not be beyond the length of *s. It checks for an
+// interruption between runs of PollInterval stores, when *s covers the indices stored so far.
+func fillPacked[T int32 | float64](p *Poller, s *[]T, start, end int, v T) {
+	for i := start; i < end; {
+		if i > start {
+			p.Poll()
+		}
+		next := min(i+PollInterval, end)
+		elems := *s
+		if next > len(elems) {
+			if next > cap(elems) {
+				grown := make([]T, len(elems), filledRoom(cap(elems), next, end))
+				CopyPolled(p, grown, elems)
+				elems = grown
+			}
+			elems = elems[:next]
+			*s = elems
+		}
+		run := elems[i:next]
+		for k := range run {
+			run[k] = v
+		}
+		i = next
+	}
+}
+
+// fillBoxed is fillPacked for the boxed elements of o, which are its own.
+func (r *RealmPart) fillBoxed(o *Object, start, end int, v Value) {
+	for i := start; i < end; {
+		if i > start {
 			r.Poll()
 		}
-		if o.isPackedInts() {
-			ints := *o.ints()
-			if i < int64(len(ints)) {
-				ints[i] = int32(v.N)
-			} else {
-				o.AppendElem(v)
+		next := min(i+PollInterval, end)
+		elems := o.elems
+		if next > len(elems) {
+			if next > cap(elems) {
+				grown := make([]Value, len(elems), filledRoom(cap(elems), next, end))
+				CopyPolled(&r.Poller, grown, elems)
+				o.setElems(grown)
+				o.leaveElems(elems)
+				elems = grown
 			}
-		} else if o.isPackedNums() {
-			nums := *o.nums()
-			if i < int64(len(nums)) {
-				nums[i] = v.N
-			} else {
-				o.AppendElem(v)
-			}
-		} else if i < int64(len(o.elems)) {
-			o.elems[i] = v
-		} else {
-			o.AppendElem(v)
+			elems = elems[:next]
+			o.setElems(elems)
 		}
+		run := elems[i:next]
+		for k := range run {
+			run[k] = v
+		}
+		i = next
 	}
-	return true
 }
 
 func hasHolePolled(p *Poller, s []Value) bool {

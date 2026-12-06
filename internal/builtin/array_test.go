@@ -414,3 +414,51 @@ func TestArrayFilterFastPathAndSpecies(t *testing.T) {
 		t.Errorf("mixedRes is unexpectedly packed")
 	}
 }
+
+func TestArrayPackedResults(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	res := evalBuiltinScript(t, cx, "packed.js", `
+		const prefix = new Array(200);
+		prefix[0] = 1;
+		prefix[1] = 2;
+		prefix[2] = 3;
+		({
+			fillInts: new Array(1000).fill(0),
+			fillShort: new Array(100).fill(0),
+			fillNums: new Array(1000).fill(0.5),
+			fillPrefix: prefix.fill(4, 3),
+		});
+	`).Object()
+
+	for _, tc := range []struct {
+		name string
+		ints bool
+	}{
+		{
+			name: "fillInts",
+			ints: true,
+		},
+		{
+			name: "fillShort",
+			ints: false,
+		},
+		{
+			name: "fillNums",
+			ints: false,
+		},
+		{
+			name: "fillPrefix",
+			ints: true,
+		},
+	} {
+		var raw storage.Raw
+		cx.Run(func() {
+			raw = cx.Get(res, storage.NamedKey(cx.Intern(wtf8.String(tc.name)))).Object().Raw()
+		})
+		if got, want := raw.IsPackedInts(), tc.ints; got != want || !raw.IsPacked() {
+			t.Errorf("%s: PackedInts %t, PackedNums %t, want PackedInts %t", tc.name, got, raw.IsPackedNums(), want)
+		}
+	}
+}
