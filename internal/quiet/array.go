@@ -56,6 +56,15 @@ func (q Context) AppendElement(o *storage.Object, v storage.Value) (uint32, bool
 	return q.Realm.AppendElement(o, v)
 }
 
+// AppendElementAt adds v at index n of the array o when o has length n and accepts it directly.
+func (q Context) AppendElementAt(o *storage.Object, n int64, v storage.Value) bool {
+	if int64(o.Length()) != n {
+		return false
+	}
+	_, ok := q.Realm.AppendElement(o, v)
+	return ok
+}
+
 // AppendElements adds vals at the end of the array o and returns the new length.
 func (q Context) AppendElements(o *storage.Object, vals []storage.Value) (uint32, bool) {
 	return q.Realm.AppendElements(o, vals)
@@ -103,8 +112,9 @@ func (q Context) SearchElements(o *storage.Object, i, end int64, target storage.
 	return q.Realm.SearchElements(o, i, end, target, sameValueZero)
 }
 
-// JoinStrings joins an array of the given length with sep when its elements and sep are
-// ASCII strings and the result fits in [storage.MaxStringLength] bytes. It reports false otherwise.
+// JoinStrings joins an array of the given length with sep when sep is ASCII, the elements are
+// ASCII strings or packed numbers, and the result fits in [storage.MaxStringLength] bytes. It
+// reports false otherwise.
 func (q Context) JoinStrings(o *storage.Object, length int64, sep wtf8.String) (storage.Value, bool) {
 	return q.Realm.JoinStrings(o, length, sep)
 }

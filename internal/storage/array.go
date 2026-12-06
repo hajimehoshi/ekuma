@@ -7,8 +7,10 @@ import (
 	"encoding/binary"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -276,6 +278,11 @@ func (b *ArrayBuilder) Array(n uint32) *Object {
 	case itemsInts:
 		ints := b.ints
 		if len(ints) <= packElemsThreshold {
+			if len(ints) <= MaxInlineObjectValues && uint32(len(ints)) == n {
+				a := r.NewArrayWithRoom(len(ints), 0)
+				boxInts(p, a.elems, ints)
+				return a
+			}
 			vals := make([]Value, len(ints))
 			boxInts(p, vals, ints)
 			return r.NewArrayOfLength(vals, n)
@@ -289,6 +296,11 @@ func (b *ArrayBuilder) Array(n uint32) *Object {
 	case itemsNums:
 		nums := b.nums
 		if len(nums) <= packElemsThreshold {
+			if len(nums) <= MaxInlineObjectValues && uint32(len(nums)) == n {
+				a := r.NewArrayWithRoom(len(nums), 0)
+				boxNums(p, a.elems, nums)
+				return a
+			}
 			vals := make([]Value, len(nums))
 			boxNums(p, vals, nums)
 			return r.NewArrayOfLength(vals, n)
@@ -308,7 +320,13 @@ func (b *ArrayBuilder) Array(n uint32) *Object {
 		return a
 	}
 	if b.noPromote && int64(len(b.vals)) == int64(n) {
-		return NewArray(r.Shapes.Array, b.vals)
+		vals := b.vals
+		if keptRoom(len(vals), cap(vals)) < cap(vals) {
+			fitted := make([]Value, len(vals))
+			CopyPolled(p, fitted, vals)
+			vals = fitted
+		}
+		return NewArray(r.Shapes.Array, vals)
 	}
 	return r.NewArrayOfLength(b.vals, n)
 }
@@ -709,16 +727,35 @@ func (r *RealmPart) PrependElements(o *Object, vals []Value) (uint32, bool) {
 	if _, ok := checkedArrayLength(int64(o.length), len(vals)); !ok {
 		return 0, false
 	}
-	o.ensureUnpacked()
-	n, k := len(o.elems), len(vals)
+	k := len(vals)
 	if k == 0 {
 		return o.length, true
 	}
 	o.touchProtoElems()
+	if o.isPackedInts() {
+		switch classifyItems(&r.Poller, vals) {
+		case itemsInts:
+			r.spliceInts(o, 0, 0, vals)
+			return o.length, true
+		case itemsNums:
+			o.widenIntsToNums()
+			r.spliceNums(o, 0, 0, vals)
+			return o.length, true
+		default:
+			o.unpackNums(k)
+		}
+	} else if o.isPackedNums() {
+		if allNumeric(&r.Poller, vals) {
+			r.spliceNums(o, 0, 0, vals)
+			return o.length, true
+		}
+		o.unpackNums(k)
+	}
+	n := len(o.elems)
 	if n > PollChunk {
 		r.Poll()
 	}
-	if cap(o.elems)-n >= k {
+	if cap(o.elems)-n >= k && o.Pinned&SharedElems == 0 {
 		o.elems = o.elems[:n+k]
 		copy(o.elems[k:], o.elems[:n])
 	} else {
@@ -1231,8 +1268,11 @@ func (r *RealmPart) searchInts(ints []int32, i, end int64, target Value) (int64,
 
 // JoinStrings is quiet.Context.JoinStrings.
 func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value, bool) {
-	if o.Kind != KindArray || o.isPacked() || int64(o.length) != length || int64(len(o.elems)) != length || !wtf8.IsASCII(sep) {
+	if o.Kind != KindArray || int64(o.length) != length || int64(o.ElemCount()) != length || !wtf8.IsASCII(sep) {
 		return Value{}, false
+	}
+	if o.isPacked() {
+		return r.joinPackedNumbers(o, sep)
 	}
 	if sep == "" && length <= PollInterval {
 		if v, ok := r.concatASCIIParts(Value{}, false, o.elems); ok {
@@ -1273,6 +1313,65 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 			b.WriteString(string(sep))
 		}
 		b.WriteString(string(e.O.Str()))
+		if i&(PollInterval-1) == PollInterval-1 {
+			r.Poll()
+		}
+	}
+	return r.newJoined(b.String()), true
+}
+
+// joinPackedNumbers joins a packed numeric array with the ASCII separator sep when the result
+// fits in MaxStringLength bytes.
+func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, bool) {
+	n := o.ElemCount()
+	if n == 0 {
+		return r.NewString(""), true
+	}
+	sepLen := len(sep)
+	sepBytes := int64(sepLen) * int64(n-1)
+	if sepBytes+int64(n) > MaxStringLength {
+		return Value{}, false
+	}
+	var b strings.Builder
+	est := int64(n)*4 + sepBytes
+	if n > PollChunk {
+		est = min(est, 65536)
+	}
+	b.Grow(int(min(est, MaxStringLength)))
+	var buf [32]byte
+	if o.isPackedInts() {
+		ints := *o.ints()
+		for i, v := range ints {
+			if i > 0 {
+				if int64(b.Len())+int64(sepLen) > MaxStringLength {
+					return Value{}, false
+				}
+				b.WriteString(string(sep))
+			}
+			s := strconv.AppendInt(buf[:0], int64(v), 10)
+			if int64(b.Len())+int64(len(s)) > MaxStringLength {
+				return Value{}, false
+			}
+			b.Write(s)
+			if i&(PollInterval-1) == PollInterval-1 {
+				r.Poll()
+			}
+		}
+		return r.newJoined(b.String()), true
+	}
+	nums := *o.nums()
+	for i, v := range nums {
+		if i > 0 {
+			if int64(b.Len())+int64(sepLen) > MaxStringLength {
+				return Value{}, false
+			}
+			b.WriteString(string(sep))
+		}
+		s := numconv.AppendNumber(buf[:0], v)
+		if int64(b.Len())+int64(len(s)) > MaxStringLength {
+			return Value{}, false
+		}
+		b.Write(s)
 		if i&(PollInterval-1) == PollInterval-1 {
 			r.Poll()
 		}
@@ -1687,13 +1786,21 @@ func (r *RealmPart) AppendNumericSpread(dst, src *Object) bool {
 		} else {
 			if !dst.isPacked() {
 				elems := dst.elems
-				if !allNumeric(&r.Poller, elems) {
+				kind := classifyItems(&r.Poller, elems)
+				if kind == itemsBoxed {
 					return false
 				}
-				nums := newPackedNums(int(n))
-				writeNums(&r.Poller, nums, elems)
-				widenIntsPolled(&r.Poller, nums[len(elems):], srcInts)
-				dst.packNums(nums)
+				if kind == itemsInts && int(n) >= packedIntThreshold {
+					ints := make([]int32, int(n))
+					writeInts(&r.Poller, ints, elems)
+					CopyPolled(&r.Poller, ints[len(elems):], srcInts)
+					dst.packInts(ints)
+				} else {
+					nums := newPackedNums(int(n))
+					writeNums(&r.Poller, nums, elems)
+					widenIntsPolled(&r.Poller, nums[len(elems):], srcInts)
+					dst.packNums(nums)
+				}
 			} else {
 				dp := dst.nums()
 				*dp = appendIntsToNumsPolled(&r.Poller, *dp, srcInts)
@@ -1745,71 +1852,151 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 	}
 	if src.isPackedInts() && src.elemsComplete() {
 		ints := *src.ints()
-		if _, ok := checkedArrayLength(n, len(ints)); !ok {
+		total, ok := checkedArrayLength(n, len(ints))
+		if !ok {
 			return false
 		}
+		if len(ints) == 0 {
+			return true
+		}
+		dst.touchProtoElems()
 		if dst.isPackedInts() {
-			if len(ints) != 0 {
-				dst.touchProtoElems()
-			}
 			dp := dst.ints()
 			*dp = appendPolled(&r.Poller, *dp, ints)
-			dst.length = uint32(len(*dp))
+			dst.length = total
 			return true
 		}
 		if dst.isPackedNums() {
-			if len(ints) != 0 {
-				dst.touchProtoElems()
-				dst.ownNums()
-				dp := dst.nums()
-				*dp = appendIntsToNumsPolled(&r.Poller, *dp, ints)
-				dst.length = uint32(len(*dp))
-			}
+			dst.ownNums()
+			dp := dst.nums()
+			*dp = appendIntsToNumsPolled(&r.Poller, *dp, ints)
+			dst.length = total
 			return true
 		}
-		if n == 0 && !dst.isPacked() && dst.flags == 0 {
-			if len(ints) != 0 {
+		if dst.flags == 0 && dst.Pinned&SharedElems == 0 {
+			if n == 0 {
 				dst.packInts(appendPolled(&r.Poller, nil, ints))
-				dst.length = uint32(len(ints))
+				dst.length = total
+				return true
 			}
-			return true
+			elems := dst.elems
+			switch classifyItems(&r.Poller, elems) {
+			case itemsInts:
+				if int(total) >= packedIntThreshold {
+					packed := make([]int32, int(total))
+					writeInts(&r.Poller, packed, elems)
+					CopyPolled(&r.Poller, packed[len(elems):], ints)
+					dst.packInts(packed)
+					dst.length = total
+					return true
+				}
+				packed := newPackedNums(int(total))
+				writeNums(&r.Poller, packed, elems)
+				widenIntsPolled(&r.Poller, packed[len(elems):], ints)
+				dst.packNums(packed)
+				dst.length = total
+				return true
+			case itemsNums:
+				packed := newPackedNums(int(total))
+				writeNums(&r.Poller, packed, elems)
+				widenIntsPolled(&r.Poller, packed[len(elems):], ints)
+				dst.packNums(packed)
+				dst.length = total
+				return true
+			}
 		}
+		old := dst.elems
+		oldLen := len(old)
+		reallocated := int(total) > cap(old) || dst.Pinned&SharedElems != 0
+		var elems []Value
+		if reallocated {
+			room := max(int(total), cap(old)+cap(old)/4, MinElems)
+			elems = make([]Value, int(total), room)
+			CopyPolled(&r.Poller, elems, old)
+		} else {
+			elems = old[:int(total)]
+		}
+		boxInts(&r.Poller, elems[oldLen:], ints)
+		dst.setElems(elems)
+		if reallocated {
+			dst.leaveElems(old)
+		}
+		dst.length = total
+		return true
 	}
 	if src.isPackedNums() && src.elemsComplete() {
 		nums := *src.nums()
-		if _, ok := checkedArrayLength(n, len(nums)); !ok {
+		total, ok := checkedArrayLength(n, len(nums))
+		if !ok {
 			return false
 		}
+		if len(nums) == 0 {
+			return true
+		}
+		dst.touchProtoElems()
 		if dst.isPackedInts() {
 			dst.widenIntsToNums()
 		}
 		if dst.isPackedNums() {
-			if len(nums) != 0 {
-				dst.touchProtoElems()
-				dst.ownNums()
-				dp := dst.nums()
-				*dp = appendPolled(&r.Poller, *dp, nums)
-				dst.length = uint32(len(*dp))
-			}
+			dst.ownNums()
+			dp := dst.nums()
+			*dp = appendPolled(&r.Poller, *dp, nums)
+			dst.length = total
 			return true
 		}
-		if n == 0 && !dst.isPacked() && dst.flags == 0 {
-			if len(nums) != 0 {
+		if dst.flags == 0 && dst.Pinned&SharedElems == 0 {
+			if n == 0 {
 				dst.packNums(appendPolled(&r.Poller, nil, nums))
-				dst.length = uint32(len(nums))
+				dst.length = total
+				return true
 			}
-			return true
+			elems := dst.elems
+			if allNumeric(&r.Poller, elems) {
+				packed := newPackedNums(int(total))
+				writeNums(&r.Poller, packed, elems)
+				CopyPolled(&r.Poller, packed[len(elems):], nums)
+				dst.packNums(packed)
+				dst.length = total
+				return true
+			}
 		}
+		old := dst.elems
+		oldLen := len(old)
+		reallocated := int(total) > cap(old) || dst.Pinned&SharedElems != 0
+		var elems []Value
+		if reallocated {
+			room := max(int(total), cap(old)+cap(old)/4, MinElems)
+			elems = make([]Value, int(total), room)
+			CopyPolled(&r.Poller, elems, old)
+		} else {
+			elems = old[:int(total)]
+		}
+		boxNums(&r.Poller, elems[oldLen:], nums)
+		dst.setElems(elems)
+		if reallocated {
+			dst.leaveElems(old)
+		}
+		dst.length = total
+		return true
 	}
-	elems, ok := src.PlainElems()
+	if !src.elemsComplete() || src.isPacked() {
+		return false
+	}
+	elems := src.elems
+	if hasHolePolled(&r.Poller, elems) {
+		return false
+	}
+	total, ok := checkedArrayLength(n, len(elems))
 	if !ok {
 		return false
 	}
-	if _, ok := checkedArrayLength(n, len(elems)); !ok {
-		return false
+	if len(elems) == 0 {
+		return true
 	}
-	if len(elems) != 0 {
-		dst.touchProtoElems()
+	dst.touchProtoElems()
+	if dst.isPacked() && dst.appendNumericValues(&r.Poller, elems) {
+		dst.length = total
+		return true
 	}
 	dst.ensureUnpacked()
 	old := dst.elems
@@ -1817,7 +2004,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 	if cap(dst.elems) != cap(old) {
 		dst.leaveElems(old)
 	}
-	dst.length = uint32(len(dst.elems))
+	dst.length = total
 	return true
 }
 

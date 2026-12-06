@@ -745,6 +745,10 @@ func arrayConcat(cx *engine.ExecutionContext, this storage.Value, args []storage
 			if n >= numconv.MaxSafeInteger {
 				cx.ThrowTypeError("array too long")
 			}
+			if n <= storage.MaxArrayIndex && cx.Quiet().AppendElementAt(a, n, item) {
+				n++
+				continue
+			}
 			cx.CreateDataPropertyOrThrow(a, bigKey(cx, n), item)
 			n++
 			continue

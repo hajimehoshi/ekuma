@@ -740,8 +740,26 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 	}
 	elems := o.elems
 	n := len(elems) + len(vals)
-	if n <= max(cap(elems), packElemsThreshold) || o.flags != 0 || o.Pinned&SharedElems != 0 ||
-		!allNumeric(p, vals) || !allNumeric(p, elems) {
+	if n <= max(cap(elems), packElemsThreshold) || o.flags != 0 || o.Pinned&SharedElems != 0 {
+		return false
+	}
+	if n >= packedIntThreshold {
+		vk := classifyItems(p, vals)
+		if vk == itemsBoxed {
+			return false
+		}
+		ek := classifyItems(p, elems)
+		if ek == itemsBoxed {
+			return false
+		}
+		if vk == itemsInts && ek == itemsInts {
+			ints := make([]int32, n)
+			writeInts(p, ints, elems)
+			writeInts(p, ints[len(elems):], vals)
+			o.packInts(ints)
+			return true
+		}
+	} else if !allNumeric(p, vals) || !allNumeric(p, elems) {
 		return false
 	}
 	nums := newPackedNums(n)
