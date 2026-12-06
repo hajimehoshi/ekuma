@@ -101,7 +101,9 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 		for _, a := range req.Attributes {
 			r.Attributes[wtf8.ToValidUTF8(a.Key)] = wtf8.ToValidUTF8(a.Value)
 		}
-		m, err := f(vm.ctx, r)
+		ctx := vm.ctx
+		m, err := f(ctx, r)
+		vm.interruptIfDone(ctx)
 		if err != nil {
 			return nil, vm.engineError(err)
 		}
@@ -145,7 +147,9 @@ func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]an
 	}
 	vm.e.SetHostGetImportMetaProperties(func(cx *engine.ExecutionContext, m *engine.Module) []engine.ImportMetaProperty {
 		pm := m.HostDefined().(*Module)
-		props := f(vm.ctx, pm)
+		ctx := vm.ctx
+		props := f(ctx, pm)
+		vm.interruptIfDone(ctx)
 		keys := make([]string, 0, len(props))
 		for k := range props {
 			keys = append(keys, k)

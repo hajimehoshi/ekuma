@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -639,5 +640,190 @@ func TestCallbackContextCancellation(t *testing.T) {
 				t.Errorf("VM after loader interruption = %q, want 3", got)
 			}
 		})
+	})
+}
+
+// lateContext is a context made by [context.WithCancelCause] whose functions registered with
+// [context.AfterFunc] have not run when they are stopped, as when their goroutine is late.
+type lateContext struct {
+	context.Context
+	done chan struct{}
+}
+
+// newLateContext returns a lateContext and the function that cancels it.
+func newLateContext(parent context.Context) (*lateContext, context.CancelCauseFunc) {
+	ctx, cancel := context.WithCancelCause(parent)
+	c := &lateContext{
+		Context: ctx,
+		done:    make(chan struct{}),
+	}
+	closeDone := sync.OnceFunc(func() { close(c.done) })
+	return c, func(cause error) {
+		cancel(cause)
+		closeDone()
+	}
+}
+
+// Done returns a channel of c's own, so that [context.AfterFunc] uses [lateContext.AfterFunc].
+func (c *lateContext) Done() <-chan struct{} {
+	return c.done
+}
+
+// AfterFunc never calls f.
+func (c *lateContext) AfterFunc(f func()) (stop func() bool) {
+	return func() bool { return true }
+}
+
+// TestCallbackContextDoneOnReturn verifies that a callback whose ctx is done when it returns
+// stops the call with the cause of ctx, without running more JavaScript, even when the
+// interruption that ctx requests is not visible yet.
+func TestCallbackContextDoneOnReturn(t *testing.T) {
+	funcTests := []struct {
+		name   string
+		result func(ctx context.Context) (any, error)
+	}{
+		{
+			name: "the error of ctx",
+			result: func(ctx context.Context) (any, error) {
+				return nil, ctx.Err()
+			},
+		},
+		{
+			name: "a value",
+			result: func(context.Context) (any, error) {
+				return "ok", nil
+			},
+		},
+	}
+	for _, tt := range funcTests {
+		t.Run("Func returns "+tt.name, func(t *testing.T) {
+			var vm ekuma.VM
+			cause := errors.New("canceled in Func")
+			ctx, cancel := newLateContext(t.Context())
+			defer cancel(nil)
+
+			stop := vm.FuncOf("stop", func(cbCtx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				cancel(cause)
+				return tt.result(cbCtx)
+			})
+			if err := vm.Global().Set(t.Context(), "stop", stop); err != nil {
+				t.Fatal(err)
+			}
+
+			v, err := runScript(ctx, &vm, "stop.js", `var returned = false, caught = false, finalized = false;
+(function () {
+	try {
+		stop();
+		returned = true;
+	} catch (e) {
+		caught = true;
+		return "caught";
+	} finally {
+		finalized = true;
+	}
+})();`)
+			if err != cause {
+				t.Errorf("Evaluate err = %v, want %v", err, cause)
+			}
+			if !v.IsUndefined() {
+				t.Errorf("Evaluate value = %v, want undefined", v)
+			}
+			if got, want := run(t, &vm, `[returned, caught, finalized].join()`), "false,false,false"; got != want {
+				t.Errorf("returned, caught, finalized = %s, want %s", got, want)
+			}
+		})
+	}
+
+	t.Run("SetModuleLoader for a static import", func(t *testing.T) {
+		var vm ekuma.VM
+		cause := errors.New("canceled in loader")
+		ctx, cancel := newLateContext(t.Context())
+		defer cancel(nil)
+
+		vm.SetModuleLoader(func(cbCtx context.Context, _ ekuma.ModuleRequest) (*ekuma.Module, error) {
+			cancel(cause)
+			return nil, cbCtx.Err()
+		})
+		m, err := vm.ParseModule("main.js", `import "dep.js";`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Evaluate(ctx); err != cause {
+			t.Errorf("Evaluate err = %v, want %v", err, cause)
+		}
+	})
+
+	t.Run("SetModuleLoader for import()", func(t *testing.T) {
+		var vm ekuma.VM
+		cause := errors.New("canceled in loader")
+		ctx, cancel := newLateContext(t.Context())
+		defer cancel(nil)
+
+		vm.SetModuleLoader(func(cbCtx context.Context, _ ekuma.ModuleRequest) (*ekuma.Module, error) {
+			cancel(cause)
+			return nil, cbCtx.Err()
+		})
+		_, err := runScript(ctx, &vm, "main.js", `var caught = false;
+import("dep.js").catch(() => { caught = true; });`)
+		if err != cause {
+			t.Errorf("Evaluate err = %v, want %v", err, cause)
+		}
+		if got := run(t, &vm, `caught`); got != "false" {
+			t.Errorf("caught = %s, want false", got)
+		}
+	})
+
+	t.Run("SetImportMeta", func(t *testing.T) {
+		var vm ekuma.VM
+		cause := errors.New("canceled in import.meta")
+		ctx, cancel := newLateContext(t.Context())
+		defer cancel(nil)
+
+		var calls int
+		vm.SetImportMeta(func(_ context.Context, m *ekuma.Module) map[string]any {
+			calls++
+			if calls == 1 {
+				cancel(cause)
+				return map[string]any{"partial": true}
+			}
+			return map[string]any{"url": m.Name()}
+		})
+		m, err := vm.ParseModule("meta.js", `export function meta() { return import.meta; }`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Evaluate(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		ns, err := m.Namespace(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ns.Call(ctx, "meta"); err != cause {
+			t.Errorf("Call(meta) err = %v, want %v", err, cause)
+		}
+
+		// With a live context, import.meta is initialized again.
+		meta, err := ns.Call(t.Context(), "meta")
+		if err != nil {
+			t.Fatalf("retry Call(meta): %v", err)
+		}
+		if calls != 2 {
+			t.Errorf("SetImportMeta calls = %d, want 2", calls)
+		}
+		url, err := meta.Get(t.Context(), "url")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := url.String(), "meta.js"; got != want {
+			t.Errorf("import.meta.url = %q, want %q", got, want)
+		}
+		partial, err := meta.Get(t.Context(), "partial")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !partial.IsUndefined() {
+			t.Errorf("import.meta.partial = %v, want undefined", partial)
+		}
 	})
 }

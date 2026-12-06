@@ -1996,20 +1996,34 @@ func TestCancelNestedUnobserved(t *testing.T) {
 }
 
 // TestCancelNestedContextUnobserved checks that the context of a nested call that returned
-// does not stop the calls around it.
+// without observing that it was done does not stop the calls around it.
 func TestCancelNestedContextUnobserved(t *testing.T) {
 	var vm ekuma.VM
+	// The clock is a host callback without a context, so its return does not observe one.
+	var cancelNested context.CancelFunc
+	vm.SetClock(func() time.Time {
+		if cancelNested != nil {
+			cancelNested()
+			// The cancellation is requested on another goroutine.
+			time.Sleep(50 * time.Millisecond)
+		}
+		return time.Now()
+	})
 	global := vm.Global()
+	date, err := global.Get(t.Context(), "Date")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	now, err := date.Get(t.Context(), "now")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
 	if err := global.Set(t.Context(), "h", vm.FuncOf("h", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		slow := vm.FuncOf("slow", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
-			cancel()
-			// The cancellation is requested on another goroutine.
-			time.Sleep(50 * time.Millisecond)
-			return nil, nil
-		})
-		return slow.Invoke(ctx)
+		cancelNested = cancel
+		defer func() { cancelNested = nil }()
+		return now.Invoke(ctx)
 	})); err != nil {
 		t.Fatalf("Set: %v", err)
 	}

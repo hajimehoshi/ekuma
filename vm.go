@@ -319,8 +319,10 @@ func hostFunction(cx *engine.ExecutionContext, this storage.Value, args []storag
 			vm.args = append(vm.args, fromEngineIn(cx, a))
 		}
 	}
-	res, err := f(vm.ctx, fromEngineIn(cx, this), vm.args[n:len(vm.args):len(vm.args)])
+	ctx := vm.ctx
+	res, err := f(ctx, fromEngineIn(cx, this), vm.args[n:len(vm.args):len(vm.args)])
 	cx.ResumeInterruption()
+	vm.interruptIfDone(ctx)
 	if err != nil {
 		cx.Throw(vm.thrownValue(cx, err))
 	}
@@ -361,12 +363,8 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 		cause := context.Cause(ctx)
 		if vm.e.Running() {
 			// Inside running JavaScript, the call stops everything, as when ctx becomes done
-			// during the call: the interruption unwinds through the callers to the outermost
-			// call.
-			var req interruptRequest
-			vm.interrupts.request(vm.e, &req, cause)
-			defer vm.interrupts.release(vm.e, &req)
-			vm.e.Poll()
+			// during the call.
+			vm.interrupt(cause)
 		}
 		return Undefined, cause
 	}
@@ -390,6 +388,25 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 	}
 	v, err := f()
 	return fromEngineIn(cx, v), publicErrorIn(cx, err)
+}
+
+// interrupt requests an interruption with cause and stops the running JavaScript. The
+// interruption unwinds through the callers to the outermost call from Go.
+func (vm *VM) interrupt(cause error) {
+	var req interruptRequest
+	vm.interrupts.request(vm.e, &req, cause)
+	defer vm.interrupts.release(vm.e, &req)
+	vm.e.Poll()
+}
+
+// interruptIfDone stops the running JavaScript when ctx, the context of a host callback that
+// has returned, is done.
+func (vm *VM) interruptIfDone(ctx context.Context) {
+	// The interruption that ctx requests once it is done can still be on its way, and the
+	// JavaScript that follows may not poll before the call ends.
+	if ctx.Err() != nil {
+		vm.interrupt(context.Cause(ctx))
+	}
 }
 
 // ErrRunning is returned by [VM.AwaitJobs] when the VM is running JavaScript.
