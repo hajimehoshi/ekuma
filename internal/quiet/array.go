@@ -121,16 +121,16 @@ func (q Context) CopyElementRange(o *storage.Object, start, end int64) (*storage
 }
 
 // CopyElementsReversed returns a new array with the elements of the array o in reverse order, as
-// Array.prototype.toReversed creates it, when o has packed numeric elements. It reports false
-// otherwise.
+// Array.prototype.toReversed creates it. It reports false when it did nothing, as it does unless o
+// has packed numeric elements.
 func (q Context) CopyElementsReversed(o *storage.Object) (*storage.Object, bool) {
 	return q.Realm.CopyElementsReversed(o)
 }
 
 // CopyElementsSpliced returns a new array with the elements of the array o, whose length is n,
-// where items replace skip elements from start, as Array.prototype.toSpliced creates it, when o
-// has packed numeric elements and items are numbers. start and skip must be within the length.
-// It reports false otherwise.
+// where items replace skip elements from start, as Array.prototype.toSpliced creates it. start and
+// skip must be within the length. It reports false when it did nothing, as it does unless o has
+// packed numeric elements and items are numbers.
 func (q Context) CopyElementsSpliced(o *storage.Object, n, start, skip int64, items []storage.Value) (*storage.Object, bool) {
 	return q.Realm.CopyElementsSpliced(o, n, start, skip, items)
 }

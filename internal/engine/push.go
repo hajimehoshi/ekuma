@@ -80,8 +80,8 @@ func observeUnpack(q quiet.Context) {
 	executionContextOf(q.Realm).observeUnpack()
 }
 
-// observeUnpack records that a push in the calling frame's closure unboxed the elements of an
-// array.
+// observeUnpack records that a push in the calling frame's closure boxed the numbers an array
+// stored unboxed.
 func (ag *agent) observeUnpack() {
 	if len(ag.frames) == 0 {
 		return
