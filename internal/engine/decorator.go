@@ -167,13 +167,13 @@ func (cx *ExecutionContext) makeAutoAccessor(k storage.Value) (backing, getter, 
 }
 
 // autoAccessorGetter is the code of the getters of auto-accessors. Their state is the backing
-// private name, an *Object.
+// private name, a *storage.Object.
 func autoAccessorGetter(cx *ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	return cx.PrivateGet(this, cx.ActiveNativeState().(*storage.Object))
 }
 
 // autoAccessorSetter is the code of the setters of auto-accessors. Their state is the backing
-// private name, an *Object.
+// private name, a *storage.Object.
 func autoAccessorSetter(cx *ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	cx.PrivateSet(this, cx.ActiveNativeState().(*storage.Object), argAt(args, 0))
 	return storage.Undefined

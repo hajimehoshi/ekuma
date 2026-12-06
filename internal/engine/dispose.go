@@ -92,7 +92,7 @@ func (cx *ExecutionContext) getDisposeMethod(v storage.Value, hint DisposeHint) 
 }
 
 // asyncDisposeFunction is the code of the functions that GetDisposeMethod makes for a synchronous
-// dispose method. Their state is the method, an *Object.
+// dispose method. Their state is the method, a *storage.Object.
 func asyncDisposeFunction(cx *ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	m := cx.ActiveNativeState().(*storage.Object)
 	c := cx.newIntrinsicCapability()
