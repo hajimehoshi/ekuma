@@ -459,8 +459,8 @@ func fromHost(s string) (string, bool) {
 	return BestAvailableLocale(t.Canonicalize().WithoutUnicode().String())
 }
 
-// parent returns the parent locale of the canonical language tag s in the inheritance chain
-// of CLDR, with "und" for the root locale, and reports false when s is the root locale.
+// parent returns the parent locale of the CLDR locale l in the inheritance chain of CLDR,
+// with "und" for the root locale, and reports false when l is the root locale.
 // collation selects the parents of collation data, where, as in ICU, a locale whose script
 // is not the likely one inherits from its language.
 func parent(l CLDR, collation bool) (CLDR, bool) {
