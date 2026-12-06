@@ -321,6 +321,14 @@ go test -count=1 -v -run '^TestTest262$' . -test262.dir test/intl402/Collator
 go test -count=1 -v -run '^TestV8$' . -v8.dir test/intl/collator
 ```
 
+To run the opt-in differential `Intl` fuzzer against a local Node.js (V8/ICU) binary, set
+`EKUMA_NODE_DIFF=1` (or `EKUMA_NODE=/path/to/node`). Control the seed, case count, and
+comma-separated API filter with `-intl.diff.seed`, `-intl.diff.cases`, and `-intl.diff.api`:
+
+```sh
+EKUMA_NODE_DIFF=1 go test -count=1 -v -run '^TestIntlDiffNode$' ./intl -intl.diff.seed=1 -intl.diff.cases=500
+```
+
 ## License
 
 Ekuma's code is licensed under [0BSD](LICENSE). The data tables Ekuma generates
