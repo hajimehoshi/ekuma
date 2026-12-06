@@ -209,7 +209,7 @@ func (m *Module) Name() string {
 // [*InternalError].
 func (m *Module) LoadRequestedModules(ctx context.Context) error {
 	m.vm.initIfNeeded()
-	_, err := m.vm.run(ctx, func() (storage.Value, error) {
+	_, err := m.vm.run(ctx, m.realm.cx, func() (storage.Value, error) {
 		return storage.Undefined, m.m.LoadRequestedModules()
 	})
 	return err
@@ -227,7 +227,7 @@ func (m *Module) LoadRequestedModules(ctx context.Context) error {
 // [*InternalError].
 func (m *Module) Link(ctx context.Context) error {
 	m.vm.initIfNeeded()
-	_, err := m.vm.run(ctx, func() (storage.Value, error) {
+	_, err := m.vm.run(ctx, m.realm.cx, func() (storage.Value, error) {
 		return storage.Undefined, m.m.Link()
 	})
 	return err
@@ -252,7 +252,7 @@ func (m *Module) Link(ctx context.Context) error {
 func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 	vm := m.vm
 	vm.initIfNeeded()
-	return vm.run(ctx, func() (storage.Value, error) {
+	return vm.run(ctx, m.realm.cx, func() (storage.Value, error) {
 		return m.m.Evaluate()
 	})
 }
@@ -267,7 +267,7 @@ func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 // [*InternalError].
 func (m *Module) Namespace(ctx context.Context) (Value, error) {
 	m.vm.initIfNeeded()
-	return m.vm.run(ctx, func() (storage.Value, error) {
+	return m.vm.run(ctx, m.realm.cx, func() (storage.Value, error) {
 		return m.m.GetModuleNamespace()
 	})
 }

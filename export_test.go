@@ -90,7 +90,7 @@ func IsEnteredRealm(r *Realm) bool {
 	return r.cx.IsEnteredRealm()
 }
 
-// ObjectCreationRealm returns the host realm of the object v, or nil if it has none.
+// ObjectCreationRealm returns the host realm of the object or string v, or nil if it has none.
 func ObjectCreationRealm(v Value) *Realm {
 	o := v.value.Object()
 	cx := engine.CreationContext(o)
@@ -121,8 +121,9 @@ func ParseConservativeScript(r *Realm, name, src string) (*Script, error) {
 		return nil, err
 	}
 	return &Script{
-		vm: r.vm,
-		s:  r.context().NewScript(code),
+		vm:    r.vm,
+		realm: r,
+		s:     r.context().NewScript(code),
 	}, nil
 }
 

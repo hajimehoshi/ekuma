@@ -245,8 +245,8 @@ func (v Value) Get(ctx context.Context, name string) (Value, error) {
 	if err != nil {
 		return Undefined, err
 	}
-	return vm.run(ctx, func() (storage.Value, error) {
-		cx := vm.hostContext()
+	cx := vm.hostContext()
+	return vm.run(ctx, cx, func() (storage.Value, error) {
 		return cx.HostGet(v.value, cx.StringFromGo(name))
 	})
 }
@@ -260,8 +260,9 @@ func (v Value) GetWithValueKey(ctx context.Context, key Value) (Value, error) {
 		return Undefined, err
 	}
 	k := vm.acceptValue(key)
-	return vm.run(ctx, func() (storage.Value, error) {
-		return vm.hostContext().HostGet(v.value, k)
+	cx := vm.hostContext()
+	return vm.run(ctx, cx, func() (storage.Value, error) {
+		return cx.HostGet(v.value, k)
 	})
 }
 
@@ -272,8 +273,8 @@ func (v Value) Set(ctx context.Context, name string, x any) error {
 	if err != nil {
 		return err
 	}
-	_, err = vm.run(ctx, func() (storage.Value, error) {
-		cx := vm.hostContext()
+	cx := vm.hostContext()
+	_, err = vm.run(ctx, cx, func() (storage.Value, error) {
 		return storage.Undefined, cx.HostSet(v.value, cx.StringFromGo(name), vm.valueOf(vm.initialRealm.cx, x))
 	})
 	return err
@@ -286,8 +287,9 @@ func (v Value) SetWithValueKey(ctx context.Context, key Value, x any) error {
 		return err
 	}
 	k := vm.acceptValue(key)
-	_, err = vm.run(ctx, func() (storage.Value, error) {
-		return storage.Undefined, vm.hostContext().HostSet(v.value, k, vm.valueOf(vm.initialRealm.cx, x))
+	cx := vm.hostContext()
+	_, err = vm.run(ctx, cx, func() (storage.Value, error) {
+		return storage.Undefined, cx.HostSet(v.value, k, vm.valueOf(vm.initialRealm.cx, x))
 	})
 	return err
 }
@@ -299,8 +301,8 @@ func (v Value) Delete(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	_, err = vm.run(ctx, func() (storage.Value, error) {
-		cx := vm.hostContext()
+	cx := vm.hostContext()
+	_, err = vm.run(ctx, cx, func() (storage.Value, error) {
 		return storage.Undefined, cx.HostDelete(v.value, cx.StringFromGo(name))
 	})
 	return err
@@ -313,8 +315,9 @@ func (v Value) DeleteWithValueKey(ctx context.Context, key Value) error {
 		return err
 	}
 	k := vm.acceptValue(key)
-	_, err = vm.run(ctx, func() (storage.Value, error) {
-		return storage.Undefined, vm.hostContext().HostDelete(v.value, k)
+	cx := vm.hostContext()
+	_, err = vm.run(ctx, cx, func() (storage.Value, error) {
+		return storage.Undefined, cx.HostDelete(v.value, k)
 	})
 	return err
 }
@@ -333,8 +336,9 @@ func (v Value) Index(ctx context.Context, i int) (Value, error) {
 	if err != nil {
 		return Undefined, err
 	}
-	return vm.run(ctx, func() (storage.Value, error) {
-		return vm.hostContext().HostGet(v.value, vm.indexKey(i))
+	cx := vm.hostContext()
+	return vm.run(ctx, cx, func() (storage.Value, error) {
+		return cx.HostGet(v.value, vm.indexKey(i))
 	})
 }
 
@@ -345,8 +349,9 @@ func (v Value) SetIndex(ctx context.Context, i int, x any) error {
 	if err != nil {
 		return err
 	}
-	_, err = vm.run(ctx, func() (storage.Value, error) {
-		return storage.Undefined, vm.hostContext().HostSet(v.value, vm.indexKey(i), vm.valueOf(vm.initialRealm.cx, x))
+	cx := vm.hostContext()
+	_, err = vm.run(ctx, cx, func() (storage.Value, error) {
+		return storage.Undefined, cx.HostSet(v.value, vm.indexKey(i), vm.valueOf(vm.initialRealm.cx, x))
 	})
 	return err
 }
@@ -363,9 +368,10 @@ func (v Value) Call(ctx context.Context, name string, args ...any) (Value, error
 	if err != nil {
 		return Undefined, err
 	}
-	return vm.run(ctx, func() (storage.Value, error) {
+	cx := vm.hostContext()
+	return vm.run(ctx, cx, func() (storage.Value, error) {
 		return vm.withArgs(args, func(a []storage.Value) (storage.Value, error) {
-			return vm.hostContext().HostCallMethod(v.value, vm.hostContext().StringFromGo(name), a)
+			return cx.HostCallMethod(v.value, cx.StringFromGo(name), a)
 		})
 	})
 }
@@ -377,9 +383,10 @@ func (v Value) CallWithValueKey(ctx context.Context, key Value, args ...any) (Va
 		return Undefined, err
 	}
 	k := vm.acceptValue(key)
-	return vm.run(ctx, func() (storage.Value, error) {
+	cx := vm.hostContext()
+	return vm.run(ctx, cx, func() (storage.Value, error) {
 		return vm.withArgs(args, func(a []storage.Value) (storage.Value, error) {
-			return vm.hostContext().HostCallMethod(v.value, k, a)
+			return cx.HostCallMethod(v.value, k, a)
 		})
 	})
 }
@@ -410,12 +417,13 @@ func (v Value) invoke(ctx context.Context, method string, construct bool, args [
 	if err != nil {
 		return Undefined, err
 	}
-	return vm.run(ctx, func() (storage.Value, error) {
+	cx := vm.hostContext()
+	return vm.run(ctx, cx, func() (storage.Value, error) {
 		return vm.withArgs(args, func(a []storage.Value) (storage.Value, error) {
 			if construct {
-				return vm.hostContext().HostConstruct(v.value, a)
+				return cx.HostConstruct(v.value, a)
 			}
-			return vm.hostContext().HostCall(v.value, storage.Undefined, a)
+			return cx.HostCall(v.value, storage.Undefined, a)
 		})
 	})
 }
@@ -430,8 +438,9 @@ func (v Value) InstanceOf(ctx context.Context, t Value) (bool, error) {
 		return false, err
 	}
 	value := vm.acceptValue(v)
-	r, err := vm.run(ctx, func() (storage.Value, error) {
-		return vm.hostContext().HostInstanceOf(value, t.value)
+	cx := vm.hostContext()
+	r, err := vm.run(ctx, cx, func() (storage.Value, error) {
+		return cx.HostInstanceOf(value, t.value)
 	})
 	return r.Truthy(), err
 }
@@ -475,7 +484,7 @@ func (v Value) PromiseState() (PromiseState, Value) {
 		})
 	}
 	s, r := engine.PromiseStateOf(e)
-	cx := e.HostDefined().(*VM).hostContext()
+	cx := engine.CreationContext(e.Object())
 	switch s {
 	case engine.PromiseFulfilled:
 		return PromiseFulfilled, fromEngineIn(cx, r)

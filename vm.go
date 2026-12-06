@@ -354,8 +354,9 @@ func (vm *VM) withArgs(args []any, f func(args []storage.Value) (storage.Value, 
 	return f(vm.callArgs[n:len(vm.callArgs):len(vm.callArgs)])
 }
 
-// run calls f, which executes JavaScript, and stops it when ctx is done.
-func (vm *VM) run(ctx context.Context, f func() (storage.Value, error)) (Value, error) {
+// run calls f, which executes JavaScript, and stops it when ctx is done. The result and a thrown
+// value of f are converted in cx.
+func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (storage.Value, error)) (Value, error) {
 	if err := ctx.Err(); err != nil {
 		cause := context.Cause(ctx)
 		if vm.e.Running() {
@@ -388,7 +389,6 @@ func (vm *VM) run(ctx context.Context, f func() (storage.Value, error)) (Value, 
 		}()
 	}
 	v, err := f()
-	cx := vm.hostContext()
 	return fromEngineIn(cx, v), publicErrorIn(cx, err)
 }
 
@@ -406,12 +406,13 @@ func (vm *VM) AwaitJobs(ctx context.Context) (bool, error) {
 		return false, ErrRunning
 	}
 	var waited bool
-	_, err := vm.run(ctx, func() (storage.Value, error) {
+	cx := vm.hostContext()
+	_, err := vm.run(ctx, cx, func() (storage.Value, error) {
 		var err error
 		if waited, err = vm.e.AwaitJobs(); !waited {
 			return storage.Undefined, err
 		}
-		return storage.Undefined, vm.hostContext().RunJobs()
+		return storage.Undefined, cx.RunJobs()
 	})
 	return waited, err
 }
@@ -502,8 +503,9 @@ func (vm *VM) SetUnhandledRejection(f func(ctx context.Context, promise, reason 
 		vm.e.SetHostUnhandledRejection(nil)
 		return
 	}
-	vm.e.SetHostUnhandledRejection(func(cx *engine.ExecutionContext, promise, reason storage.Value) {
-		f(vm.ctx, fromEngineIn(cx, promise), fromEngineIn(cx, reason))
+	vm.e.SetHostUnhandledRejection(func(_ *engine.ExecutionContext, promise, reason storage.Value) {
+		// The reason is converted in the realm of the promise, as [Value.PromiseState] converts it.
+		f(vm.ctx, fromEngine(promise), fromEngineIn(engine.CreationContext(promise.Object()), reason))
 	})
 }
 

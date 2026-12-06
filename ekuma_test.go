@@ -286,6 +286,195 @@ func TestSharedStringValues(t *testing.T) {
 	}
 }
 
+// TestStringsOfAnotherRealmToGo covers the strings that a realm other than the initial one
+// returns, throws or settles its promises with: each one, including the strings that all VMs
+// share, belongs to that realm, and a host callback of that realm reads its String.prototype.
+func TestStringsOfAnotherRealmToGo(t *testing.T) {
+	ctx := t.Context()
+	settled := func(t *testing.T, p ekuma.Value, want ekuma.PromiseState) ekuma.Value {
+		t.Helper()
+		state, v := p.PromiseState()
+		if state != want {
+			t.Fatalf("PromiseState: got %v, want %v", state, want)
+		}
+		return v
+	}
+	scriptResult := func(src string) func(t *testing.T, vm *ekuma.VM, r *ekuma.Realm) ekuma.Value {
+		return func(t *testing.T, vm *ekuma.VM, r *ekuma.Realm) ekuma.Value {
+			v, err := runScriptInRealm(ctx, r, "result", src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return v
+		}
+	}
+	jsPromise := func(src string, want ekuma.PromiseState) func(t *testing.T, vm *ekuma.VM, r *ekuma.Realm) ekuma.Value {
+		return func(t *testing.T, vm *ekuma.VM, r *ekuma.Realm) ekuma.Value {
+			p, err := runScriptInRealm(ctx, r, "promise", src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return settled(t, p, want)
+		}
+	}
+	hostPromise := func(x string, reject bool) func(t *testing.T, vm *ekuma.VM, r *ekuma.Realm) ekuma.Value {
+		return func(t *testing.T, vm *ekuma.VM, r *ekuma.Realm) ekuma.Value {
+			p, res := r.NewPromise()
+			settle, want := res.Resolve, ekuma.PromiseFulfilled
+			if reject {
+				settle, want = res.Reject, ekuma.PromiseRejected
+			}
+			if err := settle(ctx, x); err != nil {
+				t.Fatal(err)
+			}
+			return settled(t, p, want)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		value func(t *testing.T, vm *ekuma.VM, r *ekuma.Realm) ekuma.Value
+		want  string
+	}{
+		{
+			name:  "empty result",
+			value: scriptResult(`""`),
+			want:  "",
+		},
+		{
+			name:  "character result",
+			value: scriptResult(`"a"`),
+			want:  "a",
+		},
+		{
+			name:  "common key result",
+			value: scriptResult(`"length"`),
+			want:  "length",
+		},
+		{
+			name:  "typeof result",
+			value: scriptResult(`typeof 1`),
+			want:  "number",
+		},
+		{
+			name:  "unshared result",
+			value: scriptResult(`"hello"`),
+			want:  "hello",
+		},
+		{
+			name: "script exception",
+			value: func(t *testing.T, vm *ekuma.VM, r *ekuma.Realm) ekuma.Value {
+				_, err := runScriptInRealm(ctx, r, "throw", `throw ""`)
+				se, ok := errors.AsType[*ekuma.ScriptError](err)
+				if !ok {
+					t.Fatalf("got %v, want a ScriptError", err)
+				}
+				return se.Value
+			},
+			want: "",
+		},
+		{
+			name: "module exception",
+			value: func(t *testing.T, vm *ekuma.VM, r *ekuma.Realm) ekuma.Value {
+				m, err := r.ParseModule("throw", `throw "a";`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p, err := m.Evaluate(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return settled(t, p, ekuma.PromiseRejected)
+			},
+			want: "a",
+		},
+		{
+			name:  "fulfilled promise",
+			value: jsPromise(`Promise.resolve("a")`, ekuma.PromiseFulfilled),
+			want:  "a",
+		},
+		{
+			name:  "rejected promise",
+			value: jsPromise(`Promise.reject("")`, ekuma.PromiseRejected),
+			want:  "",
+		},
+		{
+			name:  "rejected promise with an unshared string",
+			value: jsPromise(`Promise.reject("hello")`, ekuma.PromiseRejected),
+			want:  "hello",
+		},
+		{
+			name:  "resolved NewPromise",
+			value: hostPromise("a", false),
+			want:  "a",
+		},
+		{
+			name:  "rejected NewPromise",
+			value: hostPromise("", true),
+			want:  "",
+		},
+		{
+			name:  "resolved NewPromise with an unshared string",
+			value: hostPromise("hello", false),
+			want:  "hello",
+		},
+		{
+			name: "unhandled rejection",
+			value: func(t *testing.T, vm *ekuma.VM, r *ekuma.Realm) ekuma.Value {
+				var reason ekuma.Value
+				vm.SetUnhandledRejection(func(_ context.Context, _, v ekuma.Value) {
+					reason = v
+				})
+				if err := vm.Global().Set(ctx, "other", r.Global()); err != nil {
+					t.Fatal(err)
+				}
+				// The initial realm runs the jobs and reports the promise of r.
+				if _, err := runScript(ctx, vm, "reject", `other.Promise.reject("a")`); err != nil {
+					t.Fatal(err)
+				}
+				return reason
+			},
+			want: "a",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			r := vm.NewRealm()
+			for realm, name := range map[*ekuma.Realm]string{
+				vm.InitialRealm(): "initial",
+				r:                 "other",
+			} {
+				src := fmt.Sprintf(`String.prototype.marker = %[1]q; String.prototype.which = function() { return %[1]q; };`, name)
+				if _, err := runScriptInRealm(ctx, realm, "marker", src); err != nil {
+					t.Fatal(err)
+				}
+			}
+			v := tc.value(t, &vm, r)
+			if got := v.String(); v.Type() != ekuma.TypeString || got != tc.want {
+				t.Errorf("got %v, want %q", v, tc.want)
+			}
+			if ekuma.ObjectCreationRealm(v) != r {
+				t.Errorf("the string does not belong to the realm that made it")
+			}
+			var marker, which ekuma.Value
+			read := r.FuncOf("read", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				var err error
+				if marker, err = v.Get(ctx, "marker"); err != nil {
+					return nil, err
+				}
+				which, err = v.Call(ctx, "which")
+				return nil, err
+			})
+			if _, err := read.Invoke(ctx); err != nil {
+				t.Errorf("Get or Call in the realm: %v", err)
+				return
+			}
+			if marker.String() != "other" || which.String() != "other" {
+				t.Errorf("Get and Call in the realm: got %v and %v, want other", marker, which)
+			}
+		})
+	}
+}
+
 // TestSharedStringsInParallelVMs tests that VMs running at the same time each read their own
 // prototypes through the strings that all VMs share.
 func TestSharedStringsInParallelVMs(t *testing.T) {

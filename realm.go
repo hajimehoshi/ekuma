@@ -115,8 +115,9 @@ func (r *Realm) parseScript(name string, src wtf8.String) (*Script, error) {
 		return nil, publicError(err)
 	}
 	return &Script{
-		vm: r.vm,
-		s:  es,
+		vm:    r.vm,
+		realm: r,
+		s:     es,
 	}, nil
 }
 
@@ -125,8 +126,9 @@ func (r *Realm) parseScript(name string, src wtf8.String) (*Script, error) {
 func (r *Realm) BindScript(u *UnboundScript) *Script {
 	es := r.context().BindScript(u.s)
 	return &Script{
-		vm: r.vm,
-		s:  es,
+		vm:    r.vm,
+		realm: r,
+		s:     es,
 	}
 }
 
@@ -163,7 +165,7 @@ func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module,
 	cx := r.context()
 	m := r.newModule(name)
 	var em *engine.Module
-	_, err := r.vm.run(ctx, func() (storage.Value, error) {
+	_, err := r.vm.run(ctx, cx, func() (storage.Value, error) {
 		var err error
 		em, err = cx.ParseJSONModule(src, m)
 		return storage.Undefined, err

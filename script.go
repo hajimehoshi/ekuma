@@ -12,8 +12,9 @@ import (
 
 // Script is a script of a realm, from [Realm.ParseScript] or [Realm.BindScript].
 type Script struct {
-	vm *VM
-	s  *engine.Script
+	vm    *VM
+	realm *Realm
+	s     *engine.Script
 }
 
 // UnboundScript is a script parsed for no particular VM, which [Realm.BindScript] binds to a
@@ -68,7 +69,7 @@ func (s *Script) evaluate(ctx context.Context) (Value, bool, error) {
 	vm := s.vm
 	vm.initIfNeeded()
 	var completed bool
-	v, err := vm.run(ctx, func() (storage.Value, error) {
+	v, err := vm.run(ctx, s.realm.cx, func() (storage.Value, error) {
 		value, done, err := s.s.ScriptEvaluation()
 		completed = done
 		return value, err
