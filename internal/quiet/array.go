@@ -122,7 +122,7 @@ func (q Context) CopyElementRange(o *storage.Object, start, end int64) (*storage
 
 // CopyElementsReversed returns a new array with the elements of the array o in reverse order, as
 // Array.prototype.toReversed creates it. It reports false when it did nothing, as it does unless o
-// has packed numeric elements.
+// has more than [storage.MaxInlineObjectValues] packed numeric elements.
 func (q Context) CopyElementsReversed(o *storage.Object) (*storage.Object, bool) {
 	return q.Realm.CopyElementsReversed(o)
 }
@@ -130,7 +130,8 @@ func (q Context) CopyElementsReversed(o *storage.Object) (*storage.Object, bool)
 // CopyElementsSpliced returns a new array with the elements of the array o, whose length is n,
 // where items replace skip elements from start, as Array.prototype.toSpliced creates it. start and
 // skip must be within the length. It reports false when it did nothing, as it does unless o has
-// packed numeric elements and items are numbers.
+// packed numeric elements, items are numbers, and the new array has more than
+// [storage.MaxInlineObjectValues] elements.
 func (q Context) CopyElementsSpliced(o *storage.Object, n, start, skip int64, items []storage.Value) (*storage.Object, bool) {
 	return q.Realm.CopyElementsSpliced(o, n, start, skip, items)
 }
@@ -142,8 +143,12 @@ func (q Context) SpliceElements(o *storage.Object, length, start, del int64, ite
 	return q.Realm.SpliceElements(o, length, start, del, items)
 }
 
-// AppendElementsOf adds the elements of the array src at the end of the array dst, which must have
-// the length n, n elements, any of which can be holes, and no other property.
+// AppendElementsOf adds the elements of src at the end of the array dst. It does so when dst has
+// the length n and as many elements, any of which can be holes, has the prototype
+// %Array.prototype% and no other property, and accepts changes to its elements and its length,
+// when src is an array with an own data property at every index below its length, and when the
+// new length is at most [storage.MaxArrayIndex]+1. It reports false and leaves dst as it is
+// otherwise.
 func (q Context) AppendElementsOf(dst *storage.Object, n int64, src *storage.Object) bool {
 	return q.Realm.AppendElementsOf(dst, n, src)
 }
