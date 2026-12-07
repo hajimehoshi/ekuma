@@ -227,7 +227,27 @@ func defaultLocale(cx *engine.ExecutionContext) string {
 	return l
 }
 
-const maxCachedLocaleLen = 128
+const (
+	maxCachedLocaleLen    = 128
+	maxCachedCollators    = 64
+	maxCachedCollationLen = 32
+)
+
+type collatorCacheKey struct {
+	defaultLocale  string
+	requested      string
+	usage          string
+	bestFit        bool
+	co             string
+	hasCo          bool
+	kn             string
+	hasKn          bool
+	kf             string
+	hasKf          bool
+	sensitivity    string
+	hasIgnorePunct bool
+	ignorePunct    bool
+}
 
 type numberLocaleCacheEntry struct {
 	defaultLocale string
@@ -246,8 +266,9 @@ type dateLocaleCacheEntry struct {
 }
 
 type realmLocaleCache struct {
-	num  numberLocaleCacheEntry
-	date [3]dateLocaleCacheEntry
+	num       numberLocaleCacheEntry
+	date      [3]dateLocaleCacheEntry
+	collators map[collatorCacheKey]*collatorData
 }
 
 func getRealmLocaleCache(cx *engine.ExecutionContext) *realmLocaleCache {

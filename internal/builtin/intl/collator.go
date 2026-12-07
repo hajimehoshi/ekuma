@@ -46,7 +46,9 @@ func sortCollationTypes(l string) []string {
 }
 
 // createCollator implements the steps of the Intl.Collator constructor after the prototype.
-func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value) *collatorData {
+// When shared is true, the returned collatorData may be shared across calls and must not have
+// per-instance state such as boundCompare populated.
+func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value, shared bool) *collatorData {
 	requested := canonicalizeLocaleList(cx, locales)
 	options := optionsObject(cx, opts)
 	usage := getStringOption(cx, options, "usage", "sort", "sort", "search")
@@ -61,7 +63,53 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value) *c
 		}
 	}
 	kf, hasKf := getOption(cx, options, "caseFirst", "upper", "lower", "false")
+	sensitivity := getStringOption(cx, options, "sensitivity", "variant", "base", "accent", "case", "variant")
+	var ignorePunct, hasIgnorePunct bool
+	if v := getOptionValue(cx, options, "ignorePunctuation"); !v.IsUndefined() {
+		ignorePunct = storage.ToBoolean(v)
+		hasIgnorePunct = true
+	}
 	defLocale := defaultLocale(cx)
+
+	var cacheKey collatorCacheKey
+	cacheable := len(requested) <= 1 && len(co) <= maxCachedCollationLen
+	if cacheable {
+		var req0 string
+		if len(requested) == 1 {
+			if len(requested[0]) > maxCachedLocaleLen {
+				cacheable = false
+			} else {
+				req0 = requested[0]
+			}
+		}
+		if cacheable {
+			cacheKey = collatorCacheKey{
+				defaultLocale:  defLocale,
+				requested:      req0,
+				usage:          usage,
+				bestFit:        bestFit,
+				co:             co,
+				hasCo:          hasCo,
+				kn:             kn,
+				hasKn:          hasKn,
+				kf:             kf,
+				hasKf:          hasKf,
+				sensitivity:    sensitivity,
+				hasIgnorePunct: hasIgnorePunct,
+				ignorePunct:    ignorePunct,
+			}
+			cache := getRealmLocaleCache(cx)
+			if cached := cache.collators[cacheKey]; cached != nil {
+				if shared {
+					return cached
+				}
+				cp := *cached
+				cp.boundCompare = nil
+				return &cp
+			}
+		}
+	}
+
 	resolvedTyp := "standard"
 	coValues := sortCollationTypes
 	if usage == "search" {
@@ -112,21 +160,21 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value) *c
 		},
 	})
 	cd := &collatorData{
-		locale:    res.Locale,
-		usage:     usage,
-		collation: res.Values[0],
-		caseFirst: res.Values[1],
-		numeric:   res.Values[2] == "true",
+		locale:      res.Locale,
+		usage:       usage,
+		sensitivity: sensitivity,
+		collation:   res.Values[0],
+		caseFirst:   res.Values[1],
+		numeric:     res.Values[2] == "true",
 	}
 	if cd.collation == "" {
 		cd.collation = "default"
 	}
 	dataLocale := res.DataLocale
-	cd.sensitivity = getStringOption(cx, options, "sensitivity", "variant", "base", "accent", "case", "variant")
-	_, defaultIgnore := collate.Defaults(dataLocale, resolvedTyp)
-	cd.ignorePunctuation = defaultIgnore
-	if v := getOptionValue(cx, options, "ignorePunctuation"); !v.IsUndefined() {
-		cd.ignorePunctuation = storage.ToBoolean(v)
+	if hasIgnorePunct {
+		cd.ignorePunctuation = ignorePunct
+	} else {
+		_, cd.ignorePunctuation = collate.Defaults(dataLocale, resolvedTyp)
 	}
 
 	o := collate.Options{
@@ -146,6 +194,19 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value) *c
 		o.Strength = 3
 	}
 	cd.c = collate.New(dataLocale, resolvedTyp, o)
+	if cacheable {
+		cache := getRealmLocaleCache(cx)
+		if cache.collators == nil {
+			cache.collators = make(map[collatorCacheKey]*collatorData)
+		} else if len(cache.collators) >= maxCachedCollators {
+			clear(cache.collators)
+		}
+		cached := *cd
+		cached.boundCompare = nil
+		cacheKey.requested = strings.Clone(cacheKey.requested)
+		cacheKey.co = strings.Clone(cacheKey.co)
+		cache.collators[cacheKey] = &cached
+	}
 	return cd
 }
 
@@ -153,7 +214,7 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value) *c
 func newCollator(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	nt := cx.GetNewTarget()
 	proto := cx.GetPrototypeFromConstructor(nt, storage.IntrinsicIntlCollatorPrototype)
-	cd := createCollator(cx, arg(args, 0), arg(args, 1))
+	cd := createCollator(cx, arg(args, 0), arg(args, 1), false)
 	return storage.ObjectValue(cx.NewIntlObject(proto, cd))
 }
 
@@ -223,15 +284,46 @@ type localeCompareState struct {
 	// stored in locale.
 	collator *collatorData
 	locale   string
+
+	// lastCollator caches the most recent call with a string locale and undefined options.
+	lastCollator      *collatorData
+	lastDefaultLocale string
+	lastLocale        wtf8.String
 }
 
 // defaultCollator returns the collator for calls without locales and options.
 func (st *localeCompareState) defaultCollator(cx *engine.ExecutionContext) *collatorData {
 	if l := defaultLocale(cx); st.collator == nil || st.locale != l {
-		st.collator = createCollator(cx, storage.Undefined, storage.Undefined)
+		st.collator = createCollator(cx, storage.Undefined, storage.Undefined, true)
 		st.locale = l
 	}
 	return st.collator
+}
+
+// stringLocaleCollator returns the collator for a string locale argument and undefined options.
+func (st *localeCompareState) stringLocaleCollator(cx *engine.ExecutionContext, locales storage.Value) *collatorData {
+	loc := locales.Str()
+	defLoc := defaultLocale(cx)
+	if st.lastCollator != nil && st.lastDefaultLocale == defLoc && st.lastLocale == loc {
+		return st.lastCollator
+	}
+	cd := createCollator(cx, locales, storage.Undefined, true)
+	if len(loc) <= maxCachedLocaleLen {
+		st.lastCollator = cd
+		st.lastDefaultLocale = defLoc
+		st.lastLocale = cloneCacheLocale(loc)
+	}
+	return cd
+}
+
+// localeCaseState is the state of String.prototype.toLocaleUpperCase and toLocaleLowerCase.
+type localeCaseState struct {
+	base          *storage.Object
+	defaultLocale string
+	hasLocale     bool
+	locale        wtf8.String
+	lang          string
+	valid         bool
 }
 
 var nativeStringLocaleCompare = engine.RegisterNative(stringLocaleCompare)
@@ -242,8 +334,11 @@ func InitStringLocale(cx *engine.ExecutionContext, proto *storage.Object) {
 	cx.Define(proto, cx.Intern("localeCompare"), storage.ObjectValue(f), storage.FlagsHidden)
 	define := func(name string, fn storage.Native) {
 		key := cx.Intern(wtf8.String(name))
-		// The state of the method is that of the base, which maps the case without a language.
-		wrapped := cx.NewNativeWithState(wtf8.String(name), 0, fn, cx.Get(proto, storage.NamedKey(key)).Object())
+		// The state holds the base method and a one-entry case-language cache.
+		st := &localeCaseState{
+			base: cx.Get(proto, storage.NamedKey(key)).Object(),
+		}
+		wrapped := cx.NewNativeWithState(wtf8.String(name), 0, fn, st)
 		cx.Define(proto, key, storage.ObjectValue(wrapped), storage.FlagsHidden)
 	}
 	define("toLocaleUpperCase", nativeStringToLocaleUpperCase)
@@ -258,10 +353,16 @@ func stringLocaleCompare(cx *engine.ExecutionContext, this storage.Value, args [
 	that := cx.ToString(arg(args, 0))
 	locales, options := arg(args, 1), arg(args, 2)
 	var cd *collatorData
-	if locales.IsUndefined() && options.IsUndefined() {
-		cd = cx.ActiveNativeState().(*localeCompareState).defaultCollator(cx)
+	if options.IsUndefined() {
+		if locales.IsUndefined() {
+			cd = cx.ActiveNativeState().(*localeCompareState).defaultCollator(cx)
+		} else if locales.IsString() {
+			cd = cx.ActiveNativeState().(*localeCompareState).stringLocaleCollator(cx, locales)
+		} else {
+			cd = createCollator(cx, locales, options, true)
+		}
 	} else {
-		cd = createCollator(cx, locales, options)
+		cd = createCollator(cx, locales, options, true)
 	}
 	return storage.Number(float64(cd.compare(cx, s, that)))
 }
@@ -285,18 +386,46 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 		}
 		value := cx.ToStringValue(this)
 		// TransformCase.
-		requested := canonicalizeLocaleList(cx, arg(args, 0))
-		var tag string
-		if len(requested) > 0 {
-			tag = requested[0]
+		locArg := arg(args, 0)
+		var lang string
+		if locArg.IsUndefined() || locArg.IsString() {
+			st := cx.ActiveNativeState().(*localeCaseState)
+			hasLoc := locArg.IsString()
+			var loc wtf8.String
+			if hasLoc {
+				loc = locArg.Str()
+			}
+			defLoc := defaultLocale(cx)
+			if st.valid && st.defaultLocale == defLoc && st.hasLocale == hasLoc && st.locale == loc {
+				lang = st.lang
+			} else {
+				requested := canonicalizeLocaleList(cx, locArg)
+				var tag string
+				if len(requested) > 0 {
+					tag = requested[0]
+				} else {
+					tag = defLoc
+				}
+				if t, ok := locale.Parse(tag); ok && slices.Contains(caseLocales, t.Language) {
+					lang = t.Language
+				}
+				if len(loc) <= maxCachedLocaleLen {
+					st.defaultLocale = defLoc
+					st.hasLocale = hasLoc
+					st.locale = cloneCacheLocale(loc)
+					st.lang = lang
+					st.valid = true
+				}
+			}
 		} else {
-			tag = defaultLocale(cx)
-		}
-		lang := ""
-		if t, ok := locale.Parse(tag); ok {
-			// LookupMatchingLocaleByPrefix over the languages, which have no other
-			// subtags.
-			if slices.Contains(caseLocales, t.Language) {
+			requested := canonicalizeLocaleList(cx, locArg)
+			var tag string
+			if len(requested) > 0 {
+				tag = requested[0]
+			} else {
+				tag = defaultLocale(cx)
+			}
+			if t, ok := locale.Parse(tag); ok && slices.Contains(caseLocales, t.Language) {
 				lang = t.Language
 			}
 		}
@@ -339,7 +468,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 
 // baseCaseMethod returns the method of the base that the active case mapping method replaces.
 func baseCaseMethod(cx *engine.ExecutionContext) *storage.Object {
-	return cx.ActiveNativeState().(*storage.Object)
+	return cx.ActiveNativeState().(*localeCaseState).base
 }
 
 // caseChunk is the number of bytes of a string that a language-sensitive case mapping maps
