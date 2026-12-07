@@ -6,8 +6,10 @@ package builtin
 import (
 	"bytes"
 	"cmp"
+	"encoding/binary"
 	"math"
 	"slices"
+	"strconv"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/engine"
@@ -134,12 +136,36 @@ func reverseFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
 	size := t.ElementType().Size()
 	lockedRuns(cx, t, 0, n/2, false, func(b []byte, i, j int) bool {
 		m := min(n, len(b)/size)
-		var tmp [8]byte
-		for k := i; k < j && k < m-1-k; k++ {
-			x, y := b[k*size:(k+1)*size], b[(m-1-k)*size:(m-k)*size]
-			copy(tmp[:size], x)
-			copy(x, y)
-			copy(y, tmp[:size])
+		end := min(j, m/2)
+		if i >= end {
+			return true
+		}
+		switch size {
+		case 1:
+			for k, r := i, m-1-i; k < end; k, r = k+1, r-1 {
+				b[k], b[r] = b[r], b[k]
+			}
+		case 2:
+			for k, r := i*2, (m-1-i)*2; k < end*2; k, r = k+2, r-2 {
+				x := binary.LittleEndian.Uint16(b[k:])
+				y := binary.LittleEndian.Uint16(b[r:])
+				binary.LittleEndian.PutUint16(b[k:], y)
+				binary.LittleEndian.PutUint16(b[r:], x)
+			}
+		case 4:
+			for k, r := i*4, (m-1-i)*4; k < end*4; k, r = k+4, r-4 {
+				x := binary.LittleEndian.Uint32(b[k:])
+				y := binary.LittleEndian.Uint32(b[r:])
+				binary.LittleEndian.PutUint32(b[k:], y)
+				binary.LittleEndian.PutUint32(b[r:], x)
+			}
+		case 8:
+			for k, r := i*8, (m-1-i)*8; k < end*8; k, r = k+8, r-8 {
+				x := binary.LittleEndian.Uint64(b[k:])
+				y := binary.LittleEndian.Uint64(b[r:])
+				binary.LittleEndian.PutUint64(b[k:], y)
+				binary.LittleEndian.PutUint64(b[r:], x)
+			}
 		}
 		return true
 	})
@@ -1144,10 +1170,23 @@ func typedArraySearchNative(name string, backward, sameValueZero bool) engine.Na
 }
 
 func typedArrayJoin(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	o, _, n := validateTypedArray(cx, this, "%TypedArray%.prototype.join")
+	o, t, n := validateTypedArray(cx, this, "%TypedArray%.prototype.join")
 	sep := wtf8.String(",")
+	sepASCII := true
 	if s := arg(args, 0); !s.IsUndefined() {
-		sep = cx.ToString(s)
+		sv := cx.ToStringValue(s)
+		sep = sv.Str()
+		sepASCII = sv.IsASCII()
+	}
+	if n == 0 {
+		return cx.NewString("")
+	}
+	if sepASCII {
+		switch t.ElementType() {
+		case element.Int8, element.Uint8, element.Uint8Clamped,
+			element.Int16, element.Uint16, element.Int32, element.Uint32:
+			return joinIntTypedArray(cx, t, n, string(sep))
+		}
 	}
 	b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
 	for i := range n {
@@ -1163,6 +1202,136 @@ func typedArrayJoin(cx *engine.ExecutionContext, this storage.Value, args []stor
 		}
 	}
 	return cx.NewString(b.String())
+}
+
+// joinIntTypedArray joins the first n elements of a non-BigInt integer typed array with an ASCII separator.
+func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n int, sep string) storage.Value {
+	if len(sep) > 0 && n-1 > storage.MaxStringLength/len(sep) {
+		cx.ThrowRangeError("invalid string length")
+	}
+	sepTotal := (n - 1) * len(sep)
+	sepLen := int64(len(sep))
+	cur, ok := t.Length()
+	live := 0
+	if ok {
+		live = min(n, cur)
+	}
+	typ := t.ElementType()
+	size := typ.Size()
+	est := min(sepTotal+min(live, storage.MaxStringLength/4)*4, storage.MaxStringLength)
+	out := make([]byte, 0, est)
+	var numBuf [16]byte
+	appendNum := func(k int, num []byte) {
+		if k > 0 {
+			if len(out)+len(sep) > storage.MaxStringLength {
+				cx.ThrowRangeError("invalid string length")
+			}
+			out = append(out, sep...)
+		}
+		if len(out)+len(num) > storage.MaxStringLength {
+			cx.ThrowRangeError("invalid string length")
+		}
+		out = append(out, num...)
+	}
+	if live > 0 {
+		lockedRuns(cx, t, 0, live, false, func(b []byte, i, j int) bool {
+			end := min(j, len(b)/size)
+			if i < end && int64(len(out))+int64(end-i)*(sepLen+11) <= storage.MaxStringLength {
+				switch typ {
+				case element.Uint8, element.Uint8Clamped:
+					for k := i; k < end; k++ {
+						if k > 0 {
+							out = append(out, sep...)
+						}
+						out = strconv.AppendUint(out, uint64(b[k]), 10)
+					}
+				case element.Int8:
+					for k := i; k < end; k++ {
+						if k > 0 {
+							out = append(out, sep...)
+						}
+						out = strconv.AppendInt(out, int64(int8(b[k])), 10)
+					}
+				case element.Uint16:
+					for k := i; k < end; k++ {
+						if k > 0 {
+							out = append(out, sep...)
+						}
+						out = strconv.AppendUint(out, uint64(binary.LittleEndian.Uint16(b[k*2:])), 10)
+					}
+				case element.Int16:
+					for k := i; k < end; k++ {
+						if k > 0 {
+							out = append(out, sep...)
+						}
+						out = strconv.AppendInt(out, int64(int16(binary.LittleEndian.Uint16(b[k*2:]))), 10)
+					}
+				case element.Uint32:
+					for k := i; k < end; k++ {
+						if k > 0 {
+							out = append(out, sep...)
+						}
+						out = strconv.AppendUint(out, uint64(binary.LittleEndian.Uint32(b[k*4:])), 10)
+					}
+				case element.Int32:
+					for k := i; k < end; k++ {
+						if k > 0 {
+							out = append(out, sep...)
+						}
+						out = strconv.AppendInt(out, int64(int32(binary.LittleEndian.Uint32(b[k*4:]))), 10)
+					}
+				}
+			} else {
+				switch typ {
+				case element.Uint8, element.Uint8Clamped:
+					for k := i; k < end; k++ {
+						appendNum(k, strconv.AppendUint(numBuf[:0], uint64(b[k]), 10))
+					}
+				case element.Int8:
+					for k := i; k < end; k++ {
+						appendNum(k, strconv.AppendInt(numBuf[:0], int64(int8(b[k])), 10))
+					}
+				case element.Uint16:
+					for k := i; k < end; k++ {
+						appendNum(k, strconv.AppendUint(numBuf[:0], uint64(binary.LittleEndian.Uint16(b[k*2:])), 10))
+					}
+				case element.Int16:
+					for k := i; k < end; k++ {
+						appendNum(k, strconv.AppendInt(numBuf[:0], int64(int16(binary.LittleEndian.Uint16(b[k*2:]))), 10))
+					}
+				case element.Uint32:
+					for k := i; k < end; k++ {
+						appendNum(k, strconv.AppendUint(numBuf[:0], uint64(binary.LittleEndian.Uint32(b[k*4:])), 10))
+					}
+				case element.Int32:
+					for k := i; k < end; k++ {
+						appendNum(k, strconv.AppendInt(numBuf[:0], int64(int32(binary.LittleEndian.Uint32(b[k*4:]))), 10))
+					}
+				}
+			}
+			for k := max(i, end); k < j; k++ {
+				if k > 0 {
+					if len(out)+len(sep) > storage.MaxStringLength {
+						cx.ThrowRangeError("invalid string length")
+					}
+					out = append(out, sep...)
+				}
+			}
+			return true
+		})
+	}
+	if len(sep) > 0 {
+		for k := live; k < n; k++ {
+			cx.PollAt(int64(k))
+			if k > 0 {
+				if len(out)+len(sep) > storage.MaxStringLength {
+					cx.ThrowRangeError("invalid string length")
+				}
+				out = append(out, sep...)
+			}
+		}
+	}
+	return cx.NewASCIIStringBytes(out)
 }
 
 func typedArrayMap(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

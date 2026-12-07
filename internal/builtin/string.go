@@ -686,10 +686,29 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 		}
 		return storage.ObjectValue(cx.NewArray(out))
 	}
+	var pacer engine.Pacer
+	if sep.IsWellFormed() && s.IsWellFormed() {
+		sStr, sepStr := s.Str(), sep.Str()
+		sepBytes := len(sepStr)
+		out := make([]storage.Value, 0, int(min(limit, 16)))
+		var start int
+		for uint32(len(out)) < limit {
+			idx := xstrings.Index(sStr[start:], sepStr, cx.Poll)
+			if idx < 0 {
+				piece := storage.DetachSlice(len(sStr), sStr[start:])
+				out = append(out, cx.NewString(piece))
+				break
+			}
+			piece := storage.DetachSlice(len(sStr), sStr[start:start+idx])
+			out = append(out, cx.NewString(piece))
+			pacer.Steps(cx, idx+sepBytes)
+			start += idx + sepBytes
+		}
+		return storage.ObjectValue(cx.NewArray(out))
+	}
 	var out []storage.Value
 	sepLen := sep.StringLength()
 	var start int
-	var pacer engine.Pacer
 	for uint32(len(out)) < limit {
 		pos := s.UnitIndexOf(sep, start, cx.Poll)
 		if pos < 0 {
