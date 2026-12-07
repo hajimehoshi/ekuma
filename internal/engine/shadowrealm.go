@@ -33,11 +33,31 @@ func (cx *ExecutionContext) ValidateShadowRealmObject(o storage.Value) RealmRef 
 // without a ScriptOrModule. It throws a SyntaxError of the current realm when src is not a valid
 // script. It reports false when the evaluation throws, and the result is the exception then.
 func (cx *ExecutionContext) EvalInRealm(target RealmRef, src wtf8.String) (storage.Value, bool) {
-	bc := cx.compileEval(nil, 0, src)
+	cacheable := len(src) <= maxEvalCacheSource
+	var k evalKey
+	var p *storage.FuncProto
+	if cacheable {
+		k = evalKey{
+			src:    src,
+			script: target.cx.realm.referrer,
+		}
+		p = target.cx.realm.evals.get(k)
+	}
+	var bc *bytecode.Func
+	if p == nil {
+		// Compile in the caller's realm so any SyntaxError is created there.
+		bc = cx.compileEval(nil, 0, src)
+	}
 	var result, e storage.Value
 	var ok bool
 	target.Enter(func(tcx *ExecutionContext) {
-		f := tcx.newScriptFunction(tcx.link(bc, tcx.realm.referrer, tcx.Poll))
+		if p == nil {
+			p = tcx.link(bc, tcx.realm.referrer, tcx.Poll)
+			if cacheable && !hasTemplates(bc) {
+				tcx.realm.evals.add(k, p)
+			}
+		}
+		f := tcx.newScriptFunction(p)
 		e, ok = tcx.Completion(func() {
 			result = tcx.Call(f, storage.Value{O: tcx.realm.GlobalThis})
 		})
