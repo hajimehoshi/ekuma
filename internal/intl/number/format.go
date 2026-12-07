@@ -159,7 +159,7 @@ func NewFormatter(o *Options) *Formatter {
 
 type middleKey struct {
 	sign          signType
-	compactMag    int
+	compactExp    int
 	approximately bool
 }
 
@@ -173,8 +173,10 @@ type formatted struct {
 	middlePrefix, middleSuffix []Part
 	// middleKey identifies the affix of the pattern regardless of plural forms.
 	middleKey middleKey
-	// compactMag is the magnitude of the compact pattern, or -1.
+	// compactMag and compactExp are the magnitude and divisor exponent of the compact
+	// pattern, or -1.
 	compactMag int
+	compactExp int
 	sign       signType
 	// outer is the unit or the currency name around the number.
 	outerPrefix, outerSuffix []Part
@@ -263,6 +265,7 @@ func (f *Formatter) exponentForMagnitude(mag int) (int, int) {
 func (f *Formatter) format(x Decimal, approximately, joined bool, poll func()) *formatted {
 	r := &formatted{
 		compactMag: -1,
+		compactExp: -1,
 	}
 	rounded := x
 	var digits string
@@ -294,6 +297,9 @@ func (f *Formatter) format(x Decimal, approximately, joined bool, poll func()) *
 				r.pluralExponent = exp
 			}
 			r.compactMag = pmag
+			if pmag >= 0 {
+				r.compactExp = exp
+			}
 		}
 		if f.o.Notation == "scientific" || f.o.Notation == "engineering" {
 			r.exponent = f.exponentParts(exp)
@@ -397,7 +403,7 @@ func (f *Formatter) setMiddle(r *formatted, approximately bool, compactPattern s
 	r.middleSuffix = f.affixParts(p.affix(false, r.sign, approximately), useCompact)
 	r.middleKey = middleKey{
 		sign:          r.sign,
-		compactMag:    r.compactMag,
+		compactExp:    r.compactExp,
 		approximately: approximately,
 	}
 	return p.hasNumber

@@ -736,3 +736,22 @@ func TestCrossRealmToLocaleStringCycle(t *testing.T) {
 		t.Fatalf("got %q, want ok", got)
 	}
 }
+
+func TestNumberFormatCompactRangeCollapse(t *testing.T) {
+	var vm ekuma.VM
+	got := evalLocale(t, vm.InitialRealm(), `
+		const ruShort = new Intl.NumberFormat("ru-RU", {notation: "compact", compactDisplay: "short"});
+		const ruLong = new Intl.NumberFormat("ru-RU", {notation: "compact", compactDisplay: "long"});
+		const frLong = new Intl.NumberFormat("fr-FR", {notation: "compact", compactDisplay: "long"});
+		[
+			ruShort.formatRange(44344.84, "1e5"),
+			ruLong.formatRange(1000, "1e5"),
+			ruLong.formatRange(5000, "1e5"),
+			frLong.formatRange(1e6, 2e6),
+		].join("|");
+	`)
+	want := "44\u2013100\u00a0тыс.|1 тысяча \u2013 100 тысяч|5\u2013100 тысяч|1 million \u2013 2 millions"
+	if got != want {
+		t.Errorf("compact formatRange = %q, want %q", got, want)
+	}
+}

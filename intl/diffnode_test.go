@@ -1628,7 +1628,10 @@ func v8CompactPercentDiff(method string, ekumaRes, nodeRes diffNodeResult) bool 
 		if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
 			return false
 		}
-		if es != ns && (strings.ReplaceAll(es, "\u00a0%", " %") == ns || strings.ReplaceAll(es, "%", " %") == ns) {
+		if es != ns && (strings.ReplaceAll(es, "\u00a0%", " %") == ns ||
+			strings.ReplaceAll(es, "%", " %") == ns ||
+			strings.Replace(es, "-%", "%-", 1) == ns ||
+			strings.Replace(es, "+%", "%+", 1) == ns) {
 			return true
 		}
 		return false
@@ -1644,22 +1647,39 @@ func v8CompactPercentDiff(method string, ekumaRes, nodeRes diffNodeResult) bool 
 		if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
 			return false
 		}
-		if len(ep) != len(np) || len(ep) == 0 {
+		if len(ep) == 0 || len(np) == 0 {
 			return false
 		}
-		norm := make([]part, len(ep))
-		copy(norm, ep)
-		// Normalize percentSign -> unit and NBSP literal before percent -> ASCII space.
-		for i := range norm {
-			if norm[i].Type == "percentSign" {
-				norm[i].Type = "unit"
-				if i > 0 && norm[i-1].Type == "literal" && norm[i-1].Value == "\u00a0" {
-					norm[i-1].Value = " "
+		norm := make([]part, 0, len(ep)+1)
+		for i, p := range ep {
+			if p.Type == "percentSign" {
+				if n := len(norm); n > 0 && norm[n-1].Type == "literal" && norm[n-1].Value == "\u00a0" {
+					norm[n-1].Value = " "
 				}
+				norm = append(norm, part{Type: "unit", Value: p.Value})
+				continue
 			}
+			// Arabic compact percent: ICU drops trailing U+061C ALM after '٪'.
+			if i > 0 && ep[i-1].Type == "percentSign" && p.Type == "literal" && p.Value == "\u061c" && len(ep) == len(np)+1 {
+				continue
+			}
+			norm = append(norm, p)
 		}
 		if reflect.DeepEqual(norm, np) {
 			return true
+		}
+		// ICU inserts an ASCII space literal before '%' on some locales (e.g. de-CH).
+		if len(norm)+1 == len(np) {
+			withSpace := make([]part, 0, len(norm)+1)
+			for _, p := range norm {
+				if p.Type == "unit" && p.Value == "%" {
+					withSpace = append(withSpace, part{Type: "literal", Value: " "})
+				}
+				withSpace = append(withSpace, p)
+			}
+			if reflect.DeepEqual(withSpace, np) {
+				return true
+			}
 		}
 		// Turkish compact percent: ICU places '%' before +/- sign.
 		if len(norm) >= 2 && (norm[0].Type == "minusSign" || norm[0].Type == "plusSign") && norm[1].Type == "unit" && norm[1].Value == "%" {
@@ -1667,6 +1687,265 @@ func v8CompactPercentDiff(method string, ekumaRes, nodeRes diffNodeResult) bool 
 			return reflect.DeepEqual(norm, np)
 		}
 		return false
+	default:
+		return false
+	}
+}
+
+// numberFormatOuterPluralOnlyDiff reports whether two NumberFormat results differ solely in
+// the outer unit or currency display-name plural text while all numeric and compact parts match.
+func numberFormatOuterPluralOnlyDiff(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	switch method {
+	case "format", "formatRange":
+		var es, ns string
+		if err := json.Unmarshal(ekumaRes.Value, &es); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
+			return false
+		}
+		if es == ns {
+			return false
+		}
+		ei := strings.LastIndexByte(es, ' ')
+		ni := strings.LastIndexByte(ns, ' ')
+		if ei <= 0 || ei != ni || es[:ei] != ns[:ni] {
+			return false
+		}
+		return es[ei+1:] != ns[ni+1:]
+	case "formatToParts", "formatRangeToParts":
+		type part struct {
+			Type   string `json:"type"`
+			Value  string `json:"value"`
+			Source string `json:"source,omitempty"`
+		}
+		var ep, np []part
+		if err := json.Unmarshal(ekumaRes.Value, &ep); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
+			return false
+		}
+		if len(ep) != len(np) || len(ep) == 0 {
+			return false
+		}
+		diff := false
+		for i := range ep {
+			if ep[i] == np[i] {
+				continue
+			}
+			if ep[i].Type == np[i].Type && ep[i].Source == np[i].Source &&
+				(ep[i].Type == "unit" || ep[i].Type == "currency") {
+				diff = true
+				continue
+			}
+			return false
+		}
+		return diff
+	default:
+		return false
+	}
+}
+
+// hebrewUnitSignOrderDiff reports whether two Hebrew unit formatRange outputs differ solely in
+// ICU swapping the leading shared unit+RLM and LRM+sign compared to single-value ordering.
+func hebrewUnitSignOrderDiff(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	switch method {
+	case "formatRange":
+		var es, ns string
+		if err := json.Unmarshal(ekumaRes.Value, &es); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
+			return false
+		}
+		u, rest, ok := strings.Cut(es, "\u200f\u200e-")
+		if !ok || u == "" {
+			return false
+		}
+		return "\u200e-"+u+"\u200f"+rest == ns
+	case "formatRangeToParts":
+		type part struct {
+			Type   string `json:"type"`
+			Value  string `json:"value"`
+			Source string `json:"source,omitempty"`
+		}
+		var ep, np []part
+		if err := json.Unmarshal(ekumaRes.Value, &ep); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
+			return false
+		}
+		if len(ep) < 4 || len(np) != len(ep)+1 {
+			return false
+		}
+		if ep[0].Type != "unit" || ep[0].Source != "shared" ||
+			ep[1].Type != "literal" || ep[1].Value != "\u200f\u200e" || ep[1].Source != "shared" ||
+			(ep[2].Type != "minusSign" && ep[2].Type != "plusSign") || ep[2].Source != "shared" {
+			return false
+		}
+		wantPrefix := []part{
+			{Type: "literal", Value: "\u200e", Source: "shared"},
+			ep[2],
+			ep[0],
+			{Type: "literal", Value: "\u200f", Source: "shared"},
+		}
+		return reflect.DeepEqual(np[:4], wantPrefix) && reflect.DeepEqual(ep[3:], np[4:])
+	default:
+		return false
+	}
+}
+
+// haCelsiusSymbolOrderOnly reports whether two Hausa narrow Celsius results differ solely in
+// CLDR 49's "°S" vs CLDR 48's "S°".
+func haCelsiusSymbolOrderOnly(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	switch method {
+	case "format", "formatRange":
+		var es, ns string
+		if err := json.Unmarshal(ekumaRes.Value, &es); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
+			return false
+		}
+		return es != ns && strings.ReplaceAll(es, "°S", "S°") == ns
+	case "formatToParts", "formatRangeToParts":
+		type part struct {
+			Type   string `json:"type"`
+			Value  string `json:"value"`
+			Source string `json:"source,omitempty"`
+		}
+		var ep, np []part
+		if err := json.Unmarshal(ekumaRes.Value, &ep); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
+			return false
+		}
+		if len(ep) != len(np) {
+			return false
+		}
+		diff := false
+		for i := range ep {
+			if ep[i] == np[i] {
+				continue
+			}
+			if ep[i].Type == "unit" && np[i].Type == "unit" && ep[i].Source == np[i].Source &&
+				ep[i].Value == "°S" && np[i].Value == "S°" {
+				diff = true
+				continue
+			}
+			return false
+		}
+		return diff
+	default:
+		return false
+	}
+}
+
+// trYMDZeroPadOnly reports whether two Turkish DateTimeFormat outputs differ solely in
+// CLDR 49's unpadded "d.M.y" vs CLDR 48's zero-padded "dd.MM.y".
+func trYMDZeroPadOnly(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	stripDateZeroPad := func(s string) string {
+		var b strings.Builder
+		b.Grow(len(s))
+		for i := 0; i < len(s); i++ {
+			if s[i] == '0' && i+2 < len(s) && s[i+1] >= '1' && s[i+1] <= '9' && s[i+2] == '.' &&
+				(i == 0 || s[i-1] < '0' || s[i-1] > '9') {
+				continue
+			}
+			b.WriteByte(s[i])
+		}
+		return b.String()
+	}
+	switch method {
+	case "format", "formatRange":
+		var es, ns string
+		if err := json.Unmarshal(ekumaRes.Value, &es); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
+			return false
+		}
+		return es != ns && stripDateZeroPad(ns) == es
+	case "formatToParts", "formatRangeToParts":
+		type part struct {
+			Type   string `json:"type"`
+			Value  string `json:"value"`
+			Source string `json:"source,omitempty"`
+		}
+		var ep, np []part
+		if err := json.Unmarshal(ekumaRes.Value, &ep); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
+			return false
+		}
+		if len(ep) != len(np) {
+			return false
+		}
+		diff := false
+		for i := range ep {
+			if ep[i] == np[i] {
+				continue
+			}
+			if ep[i].Type == np[i].Type && ep[i].Source == np[i].Source &&
+				(ep[i].Type == "day" || ep[i].Type == "month") &&
+				"0"+ep[i].Value == np[i].Value {
+				diff = true
+				continue
+			}
+			return false
+		}
+		return diff
+	default:
+		return false
+	}
+}
+
+// haYearCommaOnly reports whether two Hausa DateTimeFormat outputs differ solely in CLDR 49's
+// comma after the year in GyMMMMd ("G y, MMMM d" vs "G y MMMM d").
+func haYearCommaOnly(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	switch method {
+	case "format", "formatRange":
+		var es, ns string
+		if err := json.Unmarshal(ekumaRes.Value, &es); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
+			return false
+		}
+		return es != ns && strings.ReplaceAll(es, ", ", " ") == ns
+	case "formatToParts", "formatRangeToParts":
+		type part struct {
+			Type   string `json:"type"`
+			Value  string `json:"value"`
+			Source string `json:"source,omitempty"`
+		}
+		var ep, np []part
+		if err := json.Unmarshal(ekumaRes.Value, &ep); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
+			return false
+		}
+		if len(ep) != len(np) {
+			return false
+		}
+		diff := false
+		for i := range ep {
+			if ep[i] == np[i] {
+				continue
+			}
+			if ep[i].Type == "literal" && np[i].Type == "literal" && ep[i].Source == np[i].Source &&
+				ep[i].Value == ", " && np[i].Value == " " {
+				diff = true
+				continue
+			}
+			return false
+		}
+		return diff
 	default:
 		return false
 	}
@@ -1898,11 +2177,16 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 				return "available-locales-or-v8-bug (NumberFormat.resolvedOptions)"
 			}
 		}
-		// V8/ICU loses precision on huge BigInt (> 2^53) when selecting plural category for
-		// unit names or currencyDisplay:"name" (e.g. Russian/Serbian 123...890).
+		// V8/ICU loses precision on huge BigInt (> 2^53) or overflows int64 on huge floats (>= 1e19)
+		// when selecting plural category for unit names or currencyDisplay:"name".
 		if (opts["style"] == "unit" || (opts["style"] == "currency" && opts["currencyDisplay"] == "name")) &&
 			hasHugeBigInt(c.Args) {
 			return "v8-bigint-unit-plural-precision"
+		}
+		if c.Method != "resolvedOptions" &&
+			(opts["style"] == "unit" || (opts["style"] == "currency" && opts["currencyDisplay"] == "name")) &&
+			hasHugeFloat(c.Args) {
+			return "icu-numberformat-huge-float-plural-overflow"
 		}
 		// ICU collapses percentSign into a shared unit part on compact percent ranges and
 		// attributes Arabic U+061C ALM differently (see intl/testdata/diff-known.txt).
@@ -1936,12 +2220,25 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			}
 		}
 		// ICU passes negative scientific/engineering exponents (e < 0) into LDML's compact-exponent
-		// operand e, affecting unit plural selection (e.g. French 1e-308 -> "many" instead of "one").
-		if (c.Method == "formatRange" || c.Method == "formatRangeToParts") &&
-			opts["style"] == "unit" &&
+		// operand e, affecting unit/currency plural selection (e.g. French 5e-324 -> "many" instead of "one").
+		if c.Method != "resolvedOptions" &&
+			(opts["style"] == "unit" || (opts["style"] == "currency" && opts["currencyDisplay"] == "name")) &&
 			(opts["notation"] == "scientific" || opts["notation"] == "engineering") &&
 			hasSubUnitNonZeroFloat(c.Args) {
 			return "icu-unit-scientific-negative-exp-plural"
+		}
+		// ICU compact NumberFormatter selects outer unit/currency plurals from unshifted/unrounded
+		// operands (diverging from Intl.PluralRules, e.g. sl-SI "evri" vs "evrov", ru-RU "метр" vs "метров").
+		if opts["notation"] == "compact" &&
+			(opts["style"] == "unit" || (opts["style"] == "currency" && opts["currencyDisplay"] == "name")) &&
+			numberFormatOuterPluralOnlyDiff(c.Method, ekumaRes, nodeRes) {
+			return "icu-compact-outer-plural-bug"
+		}
+		// ICU NumberRangeFormatter swaps leading collapsed unit+RLM and LRM+sign on Hebrew narrow unit ranges.
+		if hasHebrewPrefix(locales) && opts["style"] == "unit" &&
+			(c.Method == "formatRange" || c.Method == "formatRangeToParts") &&
+			hebrewUnitSignOrderDiff(c.Method, ekumaRes, nodeRes) {
+			return "icu-formatRange-he-unit-sign-order"
 		}
 		// CLDR 49 vs Node CLDR < 49: Persian (fa) currency accounting pattern moved currency
 		// symbol after the number.
@@ -1955,10 +2252,14 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			hasLanguagePrefix(locales, "tr") {
 			return "cldr49-drift-tr-currency"
 		}
-		// CLDR 49 vs Node CLDR < 49: Hausa (ha) short/narrow kilometer-per-hour unit pattern.
+		// CLDR 49 vs Node CLDR < 49: Hausa (ha) short/narrow kilometer-per-hour and narrow celsius ("°S" vs "S°").
 		if nodeOlderThanCLDR49 && opts["style"] == "unit" && opts["unit"] == "kilometer-per-hour" &&
 			hasLanguagePrefix(locales, "ha") {
 			return "cldr49-drift-ha-unit-kmh"
+		}
+		if nodeOlderThanCLDR49 && opts["style"] == "unit" && opts["unit"] == "celsius" &&
+			hasLanguagePrefix(locales, "ha") && haCelsiusSymbolOrderOnly(c.Method, ekumaRes, nodeRes) {
+			return "cldr49-drift-ha-unit-celsius"
 		}
 
 	case "PluralRules":
@@ -2080,6 +2381,10 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 				!hasLanguagePrefix(locales, "ko") {
 				return "collator-root-han-order (README.md)"
 			}
+		}
+		// CLDR 49 vs Node CLDR < 49: German (de) added de/eor tailoring with [reorder others digit].
+		if nodeOlderThanCLDR49 && c.Method == "compare" && hasLanguagePrefix(locales, "de") && opts["collation"] == "eor" {
+			return "cldr49-drift-de-eor-collation"
 		}
 		if c.Method == "resolvedOptions" {
 			if resolvedOptionsDiffsOnly(ekumaRes, nodeRes, func(k string, ev, nv any, eHas, nHas bool) bool {
@@ -2213,7 +2518,7 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		// Rule 6 (README.md): Root metazone name resolution (e.g. London winter GMT) and
 		// formatRange interval pattern selection from resolved single-date patterns.
 		hasNamedTZ := isNamedTimeZoneStyle(opts["timeZoneName"]) || opts["timeStyle"] == "long" || opts["timeStyle"] == "full"
-		if tz, _ := opts["timeZone"].(string); tz == "Europe/London" &&
+		if tz, _ := opts["timeZone"].(string); (tz == "Europe/London" || tz == "+00:00") &&
 			hasNamedTZ &&
 			isMetazoneOffsetDiff(c.Method, ekumaRes, nodeRes, c.Method == "formatRange" || c.Method == "formatRangeToParts") {
 			return "datetimeformat-root-metazone (README.md)"
@@ -2276,9 +2581,12 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			if opts["year"] == "2-digit" && hasEnglishOrDefault(locales) && enTwoDigitYearApostropheOnly(c.Method, ekumaRes, nodeRes) {
 				return "cldr49-drift-en-two-digit-year"
 			}
-			// CLDR 49 vs Node CLDR < 49: Serbian (sr) weekday separator, yMMMMd ("d. MMM y."),
-			// and GyM/GyMd patterns.
-			if hasLanguagePrefix(locales, "sr") && (opts["weekday"] != nil || opts["era"] != nil || (opts["month"] == "long" && opts["day"] != nil && opts["year"] != nil)) {
+			// CLDR 49 vs Node CLDR < 49: Serbian (sr/sh) weekday separator, yMMMMd ("d. MMM y."),
+			// M ("L."), MMdd ("d.M."), and GyM/GyMd patterns.
+			if (hasLanguagePrefix(locales, "sr") || hasLanguagePrefix(locales, "sh")) &&
+				(opts["weekday"] != nil || opts["era"] != nil || opts["month"] == "2-digit" ||
+					(opts["month"] == "long" && opts["day"] != nil && opts["year"] != nil) ||
+					((c.Method == "formatRange" || c.Method == "formatRangeToParts") && opts["dateStyle"] == "long")) {
 				return "cldr49-drift-sr-date-pattern"
 			}
 			// CLDR 49 vs Node CLDR < 49: Persian (fa) dateTimeFormat separator updated ("،\u200f " / "، ساعت").
@@ -2289,9 +2597,12 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			if hasLanguagePrefix(locales, "ko") && ((opts["weekday"] != nil && opts["hour"] != nil) || (opts["dateStyle"] == nil && opts["timeStyle"] == nil && opts["month"] != "long" && opts["month"] != "short" && opts["month"] != "narrow")) {
 				return "cldr49-drift-ko-date-pattern"
 			}
-			// CLDR 49 vs Node CLDR < 49: Catalan (ca) yMMMd uses "'del' y".
+			// CLDR 49 vs Node CLDR < 49: Catalan (ca) yMMMd uses "'del' y" and Europe/London daylight name.
 			if hasLanguagePrefix(locales, "ca") && opts["month"] != nil {
 				return "cldr49-drift-ca-del-year"
+			}
+			if hasLanguagePrefix(locales, "ca") && opts["timeZone"] == "Europe/London" && hasNamedTZ {
+				return "cldr49-drift-ca-london-daylight"
 			}
 			// CLDR 49 vs Node CLDR < 49: French (fr) / Arabic (ar) short UTC name updated ("TU" / "التوقيت العالمي").
 			if (hasLanguagePrefix(locales, "fr") || hasLanguagePrefix(locales, "ar")) && hasNamedTZ && (opts["timeZone"] == nil || opts["timeZone"] == "UTC") {
@@ -2319,9 +2630,18 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			if hasLanguagePrefix(locales, "de") && opts["timeZone"] == "Europe/London" && opts["timeZoneName"] == "longGeneric" {
 				return "cldr49-drift-de-ch-london-generic"
 			}
-			// CLDR 49 vs Node CLDR < 49: Turkish (tr) GyMd month width on extreme-date range.
+			// CLDR 49 vs Node CLDR < 49: Turkish (tr) yMd changed from "dd.MM.y" to "d.M.y",
+			// and GyMd month width on extreme-date range.
+			if hasLanguagePrefix(locales, "tr") && opts["dateStyle"] == nil && trYMDZeroPadOnly(c.Method, ekumaRes, nodeRes) {
+				return "cldr49-drift-tr-ymd-pattern"
+			}
 			if hasLanguagePrefix(locales, "tr") && (c.Method == "formatRange" || c.Method == "formatRangeToParts") && hasExtremeTimestamp(c.Args) {
 				return "cldr49-drift-tr-extreme-date-range"
+			}
+			// CLDR 49 vs Node CLDR < 49: Hausa (ha) GyMMMMd added comma after year ("G y, MMMM d").
+			if hasLanguagePrefix(locales, "ha") && opts["era"] != nil && opts["year"] != nil && opts["month"] == "long" && opts["day"] != nil &&
+				haYearCommaOnly(c.Method, ekumaRes, nodeRes) {
+				return "cldr49-drift-ha-gyMMMMd-comma"
 			}
 		}
 		// Hebrew calendar RBNF numerals ("hebr") vs Latin digits, and Thai Buddhist calendar
@@ -2879,5 +3199,169 @@ func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
 	}
 	if got := classifyDocumentedDiff(dnBracket, okJSON("engleski [SAD]"), okJSON("francuski (SAD)"), meta48); got != "" {
 		t.Errorf("DisplayNames dialect brackets wrong language: expected no allowlist match, got %q", got)
+	}
+
+	// 7. Additional CLDR 49 drift and structural ICU rules must be tight.
+	trYMD := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "format",
+		Locales: "tr-TR",
+		Options: map[string]any{},
+	}
+	if got := classifyDocumentedDiff(trYMD, okJSON("1.5.2019"), okJSON("01.05.2019"), meta48); got == "" {
+		t.Errorf("tr yMd zero-pad diff: expected allowlist match for CLDR 48")
+	}
+	if got := classifyDocumentedDiff(trYMD, okJSON("1.5.2019"), okJSON("01.05.2019"), meta49); got != "" {
+		t.Errorf("tr yMd zero-pad diff: expected no allowlist match for CLDR 49, got %q", got)
+	}
+	if got := classifyDocumentedDiff(trYMD, okJSON("1.5.2019"), okJSON("02.05.2019"), meta48); got != "" {
+		t.Errorf("tr yMd wrong day: expected no allowlist match, got %q", got)
+	}
+
+	haCelsius := diffNodeCase{
+		API:     "NumberFormat",
+		Method:  "formatToParts",
+		Locales: "ha-Arab",
+		Options: map[string]any{
+			"localeMatcher": "lookup",
+			"style":         "unit",
+			"unit":          "celsius",
+			"unitDisplay":   "narrow",
+		},
+	}
+	if got := classifyDocumentedDiff(haCelsius,
+		okJSON([]map[string]any{{"type": "unit", "value": "°S"}, {"type": "integer", "value": "5"}}),
+		okJSON([]map[string]any{{"type": "unit", "value": "S°"}, {"type": "integer", "value": "5"}}),
+		meta48); got == "" {
+		t.Errorf("ha celsius symbol order: expected allowlist match for CLDR 48")
+	}
+	if got := classifyDocumentedDiff(haCelsius,
+		okJSON([]map[string]any{{"type": "unit", "value": "°S"}, {"type": "integer", "value": "5"}}),
+		okJSON([]map[string]any{{"type": "unit", "value": "S°"}, {"type": "integer", "value": "5"}}),
+		meta49); got != "" {
+		t.Errorf("ha celsius symbol order: expected no allowlist match for CLDR 49, got %q", got)
+	}
+	if got := classifyDocumentedDiff(haCelsius,
+		okJSON([]map[string]any{{"type": "unit", "value": "°S"}, {"type": "integer", "value": "5"}}),
+		okJSON([]map[string]any{{"type": "unit", "value": "S°"}, {"type": "integer", "value": "6"}}),
+		meta48); got != "" {
+		t.Errorf("ha celsius wrong digit: expected no allowlist match, got %q", got)
+	}
+
+	haComma := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "format",
+		Locales: "ha-Arab",
+		Options: map[string]any{
+			"localeMatcher": "lookup",
+			"era":           "narrow",
+			"year":          "numeric",
+			"month":         "long",
+			"day":           "numeric",
+		},
+	}
+	if got := classifyDocumentedDiff(haComma, okJSON("BHAI 2024, Satumba 13"), okJSON("BHAI 2024 Satumba 13"), meta48); got == "" {
+		t.Errorf("ha GyMMMMd comma: expected allowlist match for CLDR 48")
+	}
+	if got := classifyDocumentedDiff(haComma, okJSON("BHAI 2024, Satumba 13"), okJSON("BHAI 2024 Satumba 13"), meta49); got != "" {
+		t.Errorf("ha GyMMMMd comma: expected no allowlist match for CLDR 49, got %q", got)
+	}
+	if got := classifyDocumentedDiff(haComma, okJSON("BHAI 2024, Satumba 13"), okJSON("BHAI 2025 Satumba 13"), meta48); got != "" {
+		t.Errorf("ha GyMMMMd wrong year: expected no allowlist match, got %q", got)
+	}
+
+	deEOR := diffNodeCase{
+		API:     "Collator",
+		Method:  "compare",
+		Locales: "de-DE",
+		Options: map[string]any{
+			"collation": "eor",
+		},
+		Args: []any{"a", "1"},
+	}
+	if got := classifyDocumentedDiff(deEOR, okJSON(-1), okJSON(1), meta48); got == "" {
+		t.Errorf("de eor collation: expected allowlist match for CLDR 48")
+	}
+	if got := classifyDocumentedDiff(deEOR, okJSON(-1), okJSON(1), meta49); got != "" {
+		t.Errorf("de eor collation: expected no allowlist match for CLDR 49, got %q", got)
+	}
+
+	caLondon := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "format",
+		Locales: "ca-ES-valencia",
+		Options: map[string]any{
+			"timeStyle": "full",
+			"timeZone":  "Europe/London",
+		},
+	}
+	if got := classifyDocumentedDiff(caLondon, okJSON("15:30:00 (Hora d’estiu del Regne Unit)"), okJSON("15:30:00 (Hora d’estiu britànica)"), meta48); got == "" {
+		t.Errorf("ca Europe/London daylight: expected allowlist match for CLDR 48")
+	}
+	if got := classifyDocumentedDiff(caLondon, okJSON("15:30:00 (Hora d’estiu del Regne Unit)"), okJSON("15:30:00 (Hora d’estiu britànica)"), meta49); got != "" {
+		t.Errorf("ca Europe/London daylight: expected no allowlist match for CLDR 49, got %q", got)
+	}
+
+	compactOuter := diffNodeCase{
+		API:     "NumberFormat",
+		Method:  "formatRange",
+		Locales: "ru-RU",
+		Options: map[string]any{
+			"notation":    "compact",
+			"style":       "unit",
+			"unit":        "meter",
+			"unitDisplay": "long",
+		},
+	}
+	if got := classifyDocumentedDiff(compactOuter, okJSON("-0,001 – -9007,2\u00a0трлн метров"), okJSON("-0,001 – -9007,2\u00a0трлн метр"), meta48); got == "" {
+		t.Errorf("compact outer plural diff: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(compactOuter, okJSON("-0,001 – -9007,2\u00a0трлн метров"), okJSON("-0,001 – -9007,3\u00a0трлн метр"), meta48); got != "" {
+		t.Errorf("compact outer plural wrong digit: expected no allowlist match, got %q", got)
+	}
+
+	heUnitSign := diffNodeCase{
+		API:     "NumberFormat",
+		Method:  "formatRangeToParts",
+		Locales: "he-IL",
+		Options: map[string]any{
+			"style":       "unit",
+			"unit":        "byte",
+			"unitDisplay": "narrow",
+		},
+	}
+	if got := classifyDocumentedDiff(heUnitSign,
+		okJSON([]map[string]any{
+			{"source": "shared", "type": "unit", "value": "B"},
+			{"source": "shared", "type": "literal", "value": "\u200f\u200e"},
+			{"source": "shared", "type": "minusSign", "value": "-"},
+			{"source": "startRange", "type": "integer", "value": "9"},
+		}),
+		okJSON([]map[string]any{
+			{"source": "shared", "type": "literal", "value": "\u200e"},
+			{"source": "shared", "type": "minusSign", "value": "-"},
+			{"source": "shared", "type": "unit", "value": "B"},
+			{"source": "shared", "type": "literal", "value": "\u200f"},
+			{"source": "startRange", "type": "integer", "value": "9"},
+		}),
+		meta48); got == "" {
+		t.Errorf("he unit sign order diff: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(heUnitSign,
+		okJSON([]map[string]any{
+			{"source": "shared", "type": "unit", "value": "B"},
+			{"source": "shared", "type": "literal", "value": "\u200f\u200e"},
+			{"source": "shared", "type": "minusSign", "value": "-"},
+			{"source": "startRange", "type": "integer", "value": "9"},
+		}),
+		okJSON([]map[string]any{
+			{"source": "shared", "type": "literal", "value": "\u200e"},
+			{"source": "shared", "type": "minusSign", "value": "-"},
+			{"source": "shared", "type": "unit", "value": "B"},
+			{"source": "shared", "type": "literal", "value": "\u200f"},
+			{"source": "startRange", "type": "integer", "value": "8"},
+		}),
+		meta48); got != "" {
+		t.Errorf("he unit sign order wrong digit: expected no allowlist match, got %q", got)
 	}
 }

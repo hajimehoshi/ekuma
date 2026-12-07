@@ -56,10 +56,9 @@ func (f *Formatter) FormatRange(x, y Decimal, poll func()) []RangePart {
 	// A compact literal that supplies the entire number belongs to its endpoint.
 	collapseMiddle := len(xf.number) > 0 && len(yf.number) > 0 && xf.middleKey == yf.middleKey &&
 		String(xf.middlePrefix)+String(xf.middleSuffix) != "" &&
-		codePoints(xf.middlePrefix, xf.middleSuffix) > 1
-	if xf.compactMag < 0 && collapseMiddle {
-		collapseMiddle = String(xf.middlePrefix) == String(yf.middlePrefix) && String(xf.middleSuffix) == String(yf.middleSuffix)
-	}
+		codePoints(xf.middlePrefix, xf.middleSuffix) > 1 &&
+		String(xf.middlePrefix) == String(yf.middlePrefix) &&
+		String(xf.middleSuffix) == String(yf.middleSuffix)
 
 	rangePattern := f.d.number("R")
 	if !strings.Contains(rangePattern, "{0}") {
@@ -94,22 +93,11 @@ func (f *Formatter) FormatRange(x, y Decimal, poll func()) []RangePart {
 
 	var prefix, suffix []Part
 	if collapseMiddle {
-		m := xf
-		if xf.compactMag >= 0 {
-			// The compact symbol takes the plural form of the range.
-			m = &formatted{
-				compactMag: xf.compactMag,
-				sign:       xf.sign,
-			}
-			c := plural.SelectRange(f.pluralLocale, f.pluralOf(xf.compactString, 0), f.pluralOf(yf.compactString, 0))
-			p, _ := f.compact.pattern(xf.compactMag, c)
-			f.setMiddle(m, false, p)
-		}
 		// The affixes surround the whole range, so the currency spacing depends on the
 		// outermost digits.
-		before, after := f.currencySpacing(m.middlePrefix, append(start[:len(start):len(start)], end...), m.middleSuffix)
-		prefix = append(m.middlePrefix[:len(m.middlePrefix):len(m.middlePrefix)], before...)
-		suffix = append(after, m.middleSuffix...)
+		before, after := f.currencySpacing(xf.middlePrefix, append(start[:len(start):len(start)], end...), xf.middleSuffix)
+		prefix = append(xf.middlePrefix[:len(xf.middlePrefix):len(xf.middlePrefix)], before...)
+		suffix = append(after, xf.middleSuffix...)
 	}
 	if collapseOuter && xf.hasOuter {
 		o := &formatted{}

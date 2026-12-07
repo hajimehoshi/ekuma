@@ -1009,3 +1009,70 @@ func TestUnitPartsTrimBidiControlsToLiteral(t *testing.T) {
 		}
 	})
 }
+
+func TestFormatRangeCompactCollapse(t *testing.T) {
+	digits := number.Digits{
+		MinimumIntegerDigits:     1,
+		MaximumFractionDigits:    0,
+		RoundingType:             number.MorePrecision,
+		MinimumSignificantDigits: 1,
+		MaximumSignificantDigits: 2,
+		RoundingIncrement:        1,
+		RoundingMode:             "halfExpand",
+		StripIfInteger:           true,
+	}
+	cases := []struct {
+		name           string
+		locale         locale.CLDR
+		compactDisplay string
+		x, y           string
+		want           string
+	}{
+		{
+			name:           "ru short collapses across magnitudes with same divisor",
+			locale:         "ru",
+			compactDisplay: "short",
+			x:              "44344.84",
+			y:              "100000",
+			want:           "44–100\u00a0тыс.",
+		},
+		{
+			name:           "ru long does not collapse differing plural affixes",
+			locale:         "ru",
+			compactDisplay: "long",
+			x:              "1000",
+			y:              "100000",
+			want:           "1 тысяча – 100 тысяч",
+		},
+		{
+			name:           "ru long collapses matching plural affixes across magnitudes",
+			locale:         "ru",
+			compactDisplay: "long",
+			x:              "5000",
+			y:              "100000",
+			want:           "5–100 тысяч",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := number.NewFormatter(&number.Options{
+				Locale:          tc.locale,
+				NumberingSystem: "latn",
+				Style:           "decimal",
+				Notation:        "compact",
+				CompactDisplay:  tc.compactDisplay,
+				UseGrouping:     "min2",
+				SignDisplay:     "auto",
+				Digits:          digits,
+			})
+			parts := f.FormatRange(number.Parse(tc.x), number.Parse(tc.y), nil)
+			var b strings.Builder
+			for _, p := range parts {
+				b.WriteString(p.Value)
+			}
+			if got := b.String(); got != tc.want {
+				t.Errorf("FormatRange(%s, %s) = %q, want %q", tc.x, tc.y, got, tc.want)
+			}
+		})
+	}
+}
