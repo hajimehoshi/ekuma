@@ -323,13 +323,3 @@ func SetNumber(r *Value, n float64) {
 		r.O = NumberObject
 	}
 }
-
-// SetValue stores v in dst.
-func SetValue(dst *Value, v Value) {
-	// Leaving the object pointer as it is when it is unchanged needs no write barrier
-	// while the garbage collector marks.
-	dst.N = v.N
-	if dst.O != v.O {
-		dst.O = v.O
-	}
-}

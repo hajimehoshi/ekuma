@@ -61,7 +61,6 @@ var fastPathCalls = map[string]bool{
 	"clearFrameRegs":        true,
 	"storage.SetNumber":     true,
 	"storage.SetBigInt64":   true,
-	"storage.SetValue":      true,
 	"storage.Add64":         true,
 	"storage.Sub64":         true,
 	"storage.HasElem4":      true,
