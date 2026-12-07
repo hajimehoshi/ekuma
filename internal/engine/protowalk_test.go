@@ -32,6 +32,7 @@ var protoReads = useCounts{
 		"space.noArrayIteratorReturn":    1,
 		"Context.delegates":              1,
 		"realmPart.assignDataProperties": 1,
+		"realmPart.mergePlainData":       1,
 		"ExecutionContext.forInAhead":    1,
 	},
 	protoAsks: {

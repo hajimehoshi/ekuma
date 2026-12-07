@@ -476,27 +476,127 @@ func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
 // AssignDataProperties is quiet.Context.AssignDataProperties.
 func (r *RealmPart) AssignDataProperties(to, from *Object) bool {
 	s := takenShape(to, from)
-	if s == nil || len(from.elems) != 0 {
-		return false
-	}
-	// Set creates an own data property when the prototype lookup finds a writable data property or no property.
-	for t := s; t.Parent != nil; t = t.Parent {
-		// The prototype chain can be long.
-		if r.InterruptFlag.Load() {
-			r.Poll()
-		}
-		switch l := r.Lookup(to.shape.Proto, t.Key); l.Kind {
-		case LookupAbsent:
-		case LookupSlot:
-			if l.Prop.Flags&(FlagAccessor|FlagWritable) != FlagWritable {
+	if s != nil && len(from.elems) == 0 {
+		// Set creates an own data property when the prototype lookup finds a writable data property or no property.
+		for t := s; t.Parent != nil; t = t.Parent {
+			// The prototype chain can be long.
+			if r.InterruptFlag.Load() {
+				r.Poll()
+			}
+			switch l := r.Lookup(to.shape.Proto, t.Key); l.Kind {
+			case LookupAbsent:
+			case LookupSlot:
+				if l.Prop.Flags&(FlagAccessor|FlagWritable) != FlagWritable {
+					return false
+				}
+			default:
 				return false
 			}
-		default:
-			return false
+		}
+		to.shape = s
+		to.fillSlots(from.slotsSlice()[:s.Count])
+		return true
+	}
+	return r.mergePlainData(to, from, true)
+}
+
+// MergeDataProperties copies the own enumerable plain data properties of from into dst using
+// CreateDataProperty semantics when both are plain ordinary objects without elements.
+func (r *RealmPart) MergeDataProperties(dst, from *Object) bool {
+	return r.mergePlainData(dst, from, false)
+}
+
+func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
+	if from.Kind != KindObject || from.Class != ClassObject || from.flags&(ObjExotic|ObjSparse) != 0 || len(from.elems) != 0 || from.isPacked() || from.Pinned&PinnedGlobalSlots != 0 {
+		return false
+	}
+	fs := from.shape
+	if fs.Private || fs.flatBased || !fs.plainData {
+		return false
+	}
+	if to.Kind != KindObject || to.Class != ClassObject || to.flags&(ObjExotic|ObjNotExtensible|ObjSparse|ObjIsProto) != 0 || to.Pinned&PinnedGlobalSlots != 0 || !to.shape.plainData {
+		return false
+	}
+	n := int(fs.Count)
+	if n == 0 || to == from {
+		return true
+	}
+	var stackKeys [32]*Object
+	var keys []*Object
+	if fs.Small == nil {
+		if n <= len(stackKeys) {
+			keys = stackKeys[:n]
+		} else {
+			keys = make([]*Object, n)
+		}
+		for t := fs; t.Parent != nil; t = t.Parent {
+			keys[t.Count-1] = t.Key
 		}
 	}
-	to.shape = s
-	to.fillSlots(from.slotsSlice()[:s.Count])
+	if checkProto {
+		if proto := to.shape.Proto; proto != nil {
+			if fs.Small != nil {
+				for _, e := range fs.Small {
+					if r.InterruptFlag.Load() {
+						r.Poll()
+					}
+					if _, ok := to.shape.Lookup(e.Key); ok {
+						continue
+					}
+					switch l := r.Lookup(proto, e.Key); l.Kind {
+					case LookupAbsent:
+					case LookupSlot:
+						if l.Prop.Flags&(FlagAccessor|FlagWritable) != FlagWritable {
+							return false
+						}
+					default:
+						return false
+					}
+				}
+			} else {
+				for _, key := range keys {
+					if r.InterruptFlag.Load() {
+						r.Poll()
+					}
+					if _, ok := to.shape.Lookup(key); ok {
+						continue
+					}
+					switch l := r.Lookup(proto, key); l.Kind {
+					case LookupAbsent:
+					case LookupSlot:
+						if l.Prop.Flags&(FlagAccessor|FlagWritable) != FlagWritable {
+							return false
+						}
+					default:
+						return false
+					}
+				}
+			}
+		}
+	}
+	fromSlots := from.slotsSlice()[:n]
+	to.ReserveSlots(n)
+	if fs.Small != nil {
+		for idx, e := range fs.Small {
+			val := fromSlots[idx]
+			if p, ok := to.shape.Lookup(e.Key); ok {
+				val.Seal()
+				*to.slotAt(int(p.Slot)) = val
+			} else {
+				r.Add(to, e.Key, val, FlagsData)
+			}
+		}
+	} else {
+		for idx, key := range keys {
+			val := fromSlots[idx]
+			if p, ok := to.shape.Lookup(key); ok {
+				val.Seal()
+				*to.slotAt(int(p.Slot)) = val
+			} else {
+				r.Add(to, key, val, FlagsData)
+			}
+		}
+	}
 	return true
 }
 

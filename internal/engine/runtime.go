@@ -1041,7 +1041,7 @@ func (cx *ExecutionContext) copyDataProperties(dst *storage.Object, src storage.
 	if cx.InterruptFlag.Load() {
 		cx.Poll()
 	}
-	if len(excluded) == 0 && dst.TakeDataProperties(from) {
+	if len(excluded) == 0 && (dst.TakeDataProperties(from) || cx.MergeDataProperties(dst, from)) {
 		return
 	}
 	var skip []storage.PropKey
