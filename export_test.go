@@ -280,3 +280,8 @@ func InternalFailureFunc(vm *VM, cause error) Value {
 		})
 	}))
 }
+
+// HasPendingFinalization reports whether vm has a queued FinalizationRegistry cleanup.
+func HasPendingFinalization(vm *VM) bool {
+	return vm.e != nil && vm.e.FinalizationPending()
+}

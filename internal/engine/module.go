@@ -1044,12 +1044,13 @@ func (cx *ExecutionContext) executeAsyncModule(m *Module) {
 		cx.Poll()
 	}
 	p := cx.callAsyncFor(m.fn, storage.Undefined, nil, m)
-	cx.addNativeReaction(p.O, func(cx *ExecutionContext, v storage.Value, rejected bool) {
-		if rejected {
-			cx.asyncModuleExecutionRejected(m, v)
-			return
-		}
-		cx.asyncModuleExecutionFulfilled(m)
+	cx.addReaction(p.O, &pendingReaction{
+		action: reactionAction{
+			kind:   reactionModule,
+			module: m,
+		},
+		continuationData: cx.continuationData,
+		builtinContext:   cx,
 	})
 }
 
@@ -1094,32 +1095,29 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	slices.SortFunc(execList, func(a, b *Module) int {
 		return a.asyncOrder - b.asyncOrder
 	})
-	var running *Module
+	var i int
 	defer func() {
-		if running == nil {
+		if i >= len(execList) {
 			return
 		}
 		if r := recover(); r != nil {
 			if cause, ok := abortCauseForPanic(r); ok {
-				cx.rejectModuleEvaluations([]*Module{running}, cause)
+				cx.rejectModuleEvaluations(execList[i:], cause)
 			}
 			panic(r)
 		}
 	}()
-	for _, p := range execList {
+	for ; i < len(execList); i++ {
+		p := execList[i]
 		switch {
 		case p.status == moduleEvaluated:
 			// An error of an earlier module in the list rejected it.
 		case p.node.Code.HasTLA:
-			running = p
 			cx.executeAsyncModule(p)
-			running = nil
 		default:
-			running = p
 			e, ok := cx.Completion(func() {
 				cx.Call(p.fn, storage.Undefined)
 			})
-			running = nil
 			if !ok {
 				cx.asyncModuleExecutionRejected(p, e)
 				break

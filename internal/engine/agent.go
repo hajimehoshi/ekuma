@@ -150,6 +150,15 @@ func (ag *agent) ClearInterrupt() {
 	ag.InterruptCause.Store(nil)
 }
 
+// ResumeInterruption panics again with an interruption or internal failure that a host callback
+// recovered before it reached the outermost call from Go.
+func (ag *agent) ResumeInterruption() {
+	ag.Poller.ResumeInterruption()
+	if internal, ok := ag.abortCause.(*xerrors.InternalError); ok {
+		panic(internal)
+	}
+}
+
 // Poll stops the script when an interruption was requested. It also takes the notifications of
 // other agents, which raise the interrupt flag too. A loop calls it only between runs of many
 // steps, such as [storage.PollInterval] steps.

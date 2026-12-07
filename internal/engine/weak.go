@@ -221,17 +221,38 @@ func (r *FinalizationRegistry) remove(id uint64, c *finalizationCell) {
 	}
 }
 
-// finalizationPending reports whether a target of a FinalizationRegistry was collected and its
+// FinalizationPending reports whether a target of a FinalizationRegistry was collected and its
 // cleanup callback has not run yet.
-func (ag *agent) finalizationPending() bool {
+func (ag *agent) FinalizationPending() bool {
 	q := ag.finalization
 	return q != nil && q.pending.Load()
+}
+
+// dropFinalizationCleanups discards pending cleanup callbacks and removes their cells.
+func (ag *agent) dropFinalizationCleanups() {
+	if !ag.FinalizationPending() {
+		return
+	}
+	q := ag.finalization
+	for {
+		d, ok := q.pop()
+		if !ok {
+			return
+		}
+		r := d.registry.Value()
+		if r == nil {
+			continue
+		}
+		if c, ok := r.cells[d.id]; ok {
+			r.remove(d.id, c)
+		}
+	}
 }
 
 // runFinalizationCleanups calls the cleanup callbacks for the targets that were collected,
 // and reports whether any callback ran.
 func (cx *ExecutionContext) runFinalizationCleanups() bool {
-	if !cx.finalizationPending() {
+	if !cx.FinalizationPending() {
 		return false
 	}
 	q := cx.finalization

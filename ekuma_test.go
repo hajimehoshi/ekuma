@@ -2688,29 +2688,92 @@ func TestInternalErrorRecoveredByHost(t *testing.T) {
 	var vm ekuma.VM
 	cause := errors.New("broken data")
 	fail := ekuma.InternalFailureFunc(&vm, cause)
-	if err := vm.Global().Set(t.Context(), "host", vm.FuncOf("host", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
-		recovered := recoverHostPanic(func() { _, _ = fail.Invoke(t.Context()) })
+	var secondUnwound, afterSecond bool
+	if err := vm.Global().Set(t.Context(), "host", vm.FuncOf("host", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+		recovered := recoverHostPanic(func() { _, _ = fail.Invoke(ctx) })
 		if recovered == nil {
 			t.Error("inner call did not unwind")
 		}
+		secondUnwound = recoverHostPanic(func() {
+			_, _ = vm.Global().Get(ctx, "jobRan")
+			afterSecond = true
+		}) != nil
 		return 7, nil
 	})); err != nil {
 		t.Fatal(err)
 	}
 	_, err := runScript(t.Context(), &vm, "recovered", `
-  var jobRan = false;
+  var jobRan = false, afterHost = false;
   Promise.resolve().then(() => { jobRan = true; });
   host();
+  afterHost = true;
  `)
 	if !errors.Is(err, cause) {
 		t.Errorf("Evaluate: %v, want recovered internal failure", err)
 	}
-	v, err := runScript(t.Context(), &vm, "after", `jobRan`)
+	if !secondUnwound || afterSecond {
+		t.Errorf("reentrant call after recovered internal failure: unwound=%t afterSecond=%t, want true false", secondUnwound, afterSecond)
+	}
+	v, err := runScript(t.Context(), &vm, "after", `!jobRan && !afterHost`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Bool() {
-		t.Error("jobs ran after a recovered internal failure")
+	if !v.Bool() {
+		t.Error("code or jobs ran after a recovered internal failure")
+	}
+}
+
+func TestCancelDropJobsAbortsAsyncGenerator(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup string
+	}{
+		{
+			name: "Executing",
+			setup: `
+				var resolveAwaited;
+				var p = new Promise(r => { resolveAwaited = r; });
+				async function* gen() { await p; yield 1; }
+				var g = gen();
+				g.next();
+			`,
+		},
+		{
+			name: "DrainingQueue",
+			setup: `
+				var resolveAwaited;
+				var p = new Promise(r => { resolveAwaited = r; });
+				async function* gen() { yield 1; }
+				var g = gen();
+				g.return(p);
+			`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "setup", tc.setup); err != nil {
+				t.Fatal(err)
+			}
+			cancelCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+			defer cancel()
+			if _, err := runScript(cancelCtx, &vm, "settle-and-loop", `resolveAwaited(42); for (;;) {}`); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("loop: got %v, want context.DeadlineExceeded", err)
+			}
+			if _, err := runScript(ctx, &vm, "after", `
+				var result;
+				g.next().then(r => { result = r; });
+			`); err != nil {
+				t.Fatal(err)
+			}
+			doneVal, err := runScript(ctx, &vm, "check", `result && result.done === true && result.value === undefined`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !doneVal.Bool() {
+				t.Error("async generator wedged after its resumption job was dropped")
+			}
+		})
 	}
 }
 

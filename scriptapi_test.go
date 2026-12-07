@@ -705,6 +705,45 @@ registry.register({}, "cleaned");`)
 	}
 }
 
+func TestCancelDropsMailboxNotification(t *testing.T) {
+	skipAgents(t)
+	ctx := t.Context()
+	var vm ekuma.VM
+	sab, err := runScript(ctx, &vm, "wait", `
+		var settled = false;
+		const sab = new SharedArrayBuffer(4);
+		Atomics.waitAsync(new Int32Array(sab), 0, 0).value.then(() => { settled = true; });
+		sab
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("stop")
+	fail := ekuma.InternalFailureFunc(&vm, cause)
+	if err := vm.Global().Set(ctx, "notifyAndFail", vm.FuncOf("notifyAndFail", func(callCtx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+		if n := runIn(t, sab, `String(Atomics.notify(new Int32Array(sab), 0, 1))`); n != "1" {
+			t.Errorf("notify = %s, want 1", n)
+		}
+		return fail.Invoke(callCtx)
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runScript(ctx, &vm, "fail", `notifyAndFail()`); !errors.Is(err, cause) {
+		t.Fatalf("got %v, want %v", err, cause)
+	}
+	ok, err := vm.AwaitJobs(ctx)
+	if err != nil || ok {
+		t.Errorf("AwaitJobs after drop = %t, %v, want false, nil", ok, err)
+	}
+	settled, err := vm.Global().Get(ctx, "settled")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settled.Bool() {
+		t.Error("cross-agent notification survived job drop")
+	}
+}
+
 func TestSharedArrayBufferGrownByAnotherVM(t *testing.T) {
 	skipAgents(t)
 	var vm ekuma.VM

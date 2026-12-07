@@ -77,7 +77,6 @@ Object.RemoveFirstElement
 Object.RemoveLastElement
 Object.SetElement
 Object.Str
-Poller.ResumeInterruption
 PropDesc.Configurable
 PropDesc.Enumerable
 PropDesc.Getter

@@ -362,6 +362,16 @@ func (ag *agent) receiveNotifications() bool {
 	return true
 }
 
+// dropNotifications discards cross-agent waiter notifications and untracks their waiters.
+func (ag *agent) dropNotifications() {
+	if ag.mailbox.isEmpty() {
+		return
+	}
+	for _, w := range ag.mailbox.take() {
+		ag.asyncWaiters.remove(w)
+	}
+}
+
 // AwaitJobs waits for pending jobs, a waiter notification or a timeout. It returns
 // false if there are no jobs or waiters, or an InterruptedError if interrupted.
 func (ag *agent) AwaitJobs() (bool, error) {
@@ -372,7 +382,7 @@ func (ag *agent) AwaitJobs() (bool, error) {
 				Cause: *cause,
 			}
 		}
-		if !ag.jobs.isEmpty() || ag.finalizationPending() || !ag.mailbox.isEmpty() {
+		if !ag.jobs.isEmpty() || ag.FinalizationPending() || !ag.mailbox.isEmpty() {
 			return true, nil
 		}
 		if ag.asyncWaiters.isEmpty() {

@@ -53,6 +53,9 @@ const (
 
 	// reactionNative calls native.
 	reactionNative
+
+	// reactionModule settles an async module evaluation after its body settles.
+	reactionModule
 )
 
 // pendingReaction pairs the fulfill and reject reactions registered by PerformPromiseThen.
@@ -73,6 +76,7 @@ type reactionAction struct {
 	// capability is the [[Capability]], or nil when it is undefined.
 	capability *PromiseCapability
 	gen        *generator
+	module     *Module
 	native     AwaitHandler
 	iterator   *storage.Object
 }
@@ -977,6 +981,13 @@ func (cx *ExecutionContext) promiseReactionJob(j *job) {
 	case reactionNative:
 		r.native(cx, arg, rejected)
 		return
+	case reactionModule:
+		if rejected {
+			cx.asyncModuleExecutionRejected(r.module, arg)
+			return
+		}
+		cx.asyncModuleExecutionFulfilled(r.module)
+		return
 	case reactionUnwrap:
 		if !rejected {
 			cx.ResolveCapability(r.capability, cx.CreateIterResultObject(arg, r.done))
@@ -1101,8 +1112,32 @@ func (cx *ExecutionContext) notifyRejectedPromises() bool {
 	return len(promises) != 0
 }
 
-// dropJobs discards the pending jobs.
-func (ag *agent) dropJobs() {
-	ag.jobs = jobQueue{}
+// dropJobs discards pending jobs, unhandled rejection reports, cross-agent waiter
+// notifications, and finalization cleanups, aborting generators and rejecting async
+// module evaluations whose resumption jobs are discarded.
+func (ag *agent) dropJobs(cause error) {
+	for !ag.jobs.isEmpty() {
+		jobs := ag.jobs.jobs[ag.jobs.head:]
+		ag.jobs = jobQueue{}
+		for i := range jobs {
+			j := &jobs[i]
+			if j.kind != jobReaction {
+				continue
+			}
+			switch {
+			case j.reaction.gen != nil:
+				g := j.reaction.gen
+				mod := g.module
+				g.abort()
+				if mod != nil {
+					j.context.rejectModuleEvaluations([]*Module{mod}, cause)
+				}
+			case j.reaction.kind == reactionModule && j.reaction.module != nil:
+				j.context.rejectModuleEvaluations([]*Module{j.reaction.module}, cause)
+			}
+		}
+	}
 	ag.rejections.reset()
+	ag.dropNotifications()
+	ag.dropFinalizationCleanups()
 }

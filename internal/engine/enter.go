@@ -110,7 +110,7 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 					if internal, ok := cause.(*xerrors.InternalError); ok {
 						result, err = storage.Undefined, internal
 					}
-					cx.dropJobs()
+					cx.dropJobs(cause)
 				}
 				cx.Raised = nil
 				cx.ClearKeptObjects()
@@ -153,7 +153,8 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 				}
 				panic(r)
 			}
-			cx.dropJobs()
+			cause, _ := abortCauseForPanic(sig)
+			cx.dropJobs(cause)
 		}
 	}()
 	if !cx.protect(func() {
