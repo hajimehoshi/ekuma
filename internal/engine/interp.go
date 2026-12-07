@@ -1391,8 +1391,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 					break
 				}
-				if uint(j) < uint(o.Raw().ElemCount()) {
-					if o.Raw().Elem(j).O != storage.HoleObject && !o.Raw().ElemsShared() {
+				if n := o.Raw().ElemCount(); uint(j) < uint(n) {
+					if !o.Raw().ElemsShared() && (o.Raw().Elem(j).O != storage.HoleObject ||
+						o.Flags() == 0 && !ag.ProtoElemsDirty && o.Kind == storage.KindArray && o.Shape() == ag.active.realm.Shapes.Array) {
 						if x := regs[rhsReg]; x.O == storage.NumberObject {
 							storage.SetNumber(o.Raw().ElemRef(j), x.N)
 						} else {
@@ -1400,8 +1401,20 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						}
 						continue
 					}
-					// A store into a hole or into shared elements takes the switch below.
+					// A store into a hole of a non-plain object or into shared elements takes the switch below.
 					break
+				} else if j == n && j < o.Raw().ElemRoom() && !o.Raw().ElemsShared() && o.Flags() == 0 && !ag.ProtoElemsDirty &&
+					o.Kind == storage.KindArray && o.Shape() == ag.active.realm.Shapes.Array && uint32(j) < o.Length() {
+					if validateExec {
+						ag.active.checkObjectAppend(o)
+					}
+					o.Raw().ExtendElems(j + 1)
+					if x := regs[rhsReg]; x.O == storage.NumberObject {
+						storage.SetNumber(o.Raw().ElemRef(j), x.N)
+					} else {
+						o.Raw().SetElem(j, x)
+					}
+					continue
 				}
 				// The stores of a number into a typed array of numbers other than Float16, as in
 				// typedArraySet, with every check before the data is loaded as in OpGetIndex. A
@@ -3780,8 +3793,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 					break
 				}
-				if uint(j) < uint(o.Raw().ElemCount()) {
-					if o.Raw().Elem(j).O != storage.HoleObject && !o.Raw().ElemsShared() {
+				if n := o.Raw().ElemCount(); uint(j) < uint(n) {
+					if !o.Raw().ElemsShared() && (o.Raw().Elem(j).O != storage.HoleObject ||
+						o.Flags() == 0 && !ag.ProtoElemsDirty && o.Kind == storage.KindArray && o.Shape() == ag.active.realm.Shapes.Array) {
 						if v := regs[rhsReg]; v.O == storage.NumberObject {
 							storage.SetNumber(o.Raw().ElemRef(j), v.N)
 						} else {
@@ -3790,6 +3804,18 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						continue
 					}
 					break
+				} else if j == n && j < o.Raw().ElemRoom() && !o.Raw().ElemsShared() && o.Flags() == 0 && !ag.ProtoElemsDirty &&
+					o.Kind == storage.KindArray && o.Shape() == ag.active.realm.Shapes.Array && uint32(j) < o.Length() {
+					if validateExec {
+						ag.active.checkObjectAppend(o)
+					}
+					o.Raw().ExtendElems(j + 1)
+					if v := regs[rhsReg]; v.O == storage.NumberObject {
+						storage.SetNumber(o.Raw().ElemRef(j), v.N)
+					} else {
+						o.Raw().SetElem(j, v)
+					}
+					continue
 				}
 				if t, ok := o.Ext.(*storage.TypedArray); ok && t.NumberStore {
 					if typ := t.Type; typ == element.Int32 || typ == element.Uint32 || typ == element.Float64 {
@@ -5467,7 +5493,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					fnCode.Prepare()
 				}
 				if !validateExec {
-					if sc := fnCode.SimpleCtor; sc != nil && fnCode.Realm == fp.Realm && !ag.InterruptFlag.Load() && len(ag.frames) < maxFrames {
+					if sc := fnCode.SimpleCtor; sc != nil && f.Fn.Fields == nil && fnCode.Realm == fp.Realm && !ag.InterruptFlag.Load() && len(ag.frames) < maxFrames {
 						finalShape := sc.CachedOut
 						if sc.CachedRoot != shape || sc.CachedEpoch != ag.ProtoEpoch {
 							finalShape = storage.ResolveSimpleCtor(sc, shape, proto.O, ag.ProtoEpoch)
@@ -5552,7 +5578,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					}
 				}
 				callThis = storage.Value{O: storage.NewInstance(shape)}
-				if !fp.HeapRegs && fnCode.InlineFrames && fnCode.Realm == fp.Realm && !ag.InterruptFlag.Load() {
+				if !fp.HeapRegs && fnCode.InlineNew && fnCode.Realm == fp.Realm && !ag.InterruptFlag.Load() {
 					n := len(ag.frames)
 					base := ag.frames[n-1].base + b + 2
 					if argc > fnCode.Nparams && fnCode.NeedsExtra {
@@ -5596,7 +5622,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				if fnCode.Caches == nil {
 					fnCode.Prepare()
 				}
-				if !fp.HeapRegs && fnCode.InlineFrames && fnCode.Realm == fp.Realm && !ag.InterruptFlag.Load() {
+				if !fp.HeapRegs && fnCode.InlineNew && fnCode.Realm == fp.Realm && !ag.InterruptFlag.Load() {
 					n := len(ag.frames)
 					base := ag.frames[n-1].base + b + 2
 					if argc > fnCode.Nparams && fnCode.NeedsExtra {
@@ -6482,7 +6508,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 									if fnCode.Caches == nil {
 										fnCode.Prepare()
 									}
-									if sc := fnCode.SimpleCtor; sc != nil && fnCode.Realm == fp.Realm {
+									if sc := fnCode.SimpleCtor; sc != nil && ctor.Fn.Fields == nil && fnCode.Realm == fp.Realm {
 										finalShape := sc.CachedOut
 										if sc.CachedRoot != shape || sc.CachedEpoch != ag.ProtoEpoch {
 											finalShape = storage.ResolveSimpleCtor(sc, shape, proto.O, ag.ProtoEpoch)

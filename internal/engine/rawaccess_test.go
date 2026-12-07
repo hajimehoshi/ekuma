@@ -13,12 +13,12 @@ import (
 
 // rawStoreCalls lists the interpreter's raw writes and accesses to writable storage.
 var rawStoreCalls = map[string]map[string]int{
-	"ExtendElems": {"agent.execFast": 8},
+	"ExtendElems": {"agent.execFast": 10},
 	"ExtendNums":  {"agent.execFast": 8},
 	"ExtendInts":  {"agent.execFast": 5},
 	"ExtendSlots": {"agent.execFast": 2},
-	"ElemRef":     {"agent.execFast": 6},
-	"SetElem":     {"agent.execFast": 10},
+	"ElemRef":     {"agent.execFast": 8},
+	"SetElem":     {"agent.execFast": 12},
 	"SetNum":      {"agent.execFast": 16},
 	"SetInt":      {"agent.execFast": 7},
 	"SetFlags":    {"agent.exec": 1},

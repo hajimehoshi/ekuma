@@ -181,6 +181,9 @@ type FuncProto struct {
 	// functions nor class constructors.
 	InlineFrames bool
 
+	// InlineNew says whether OpNew may push frames of the constructor without re-entering exec.
+	InlineNew bool
+
 	// ReturnedProperty is the cache for x when the function starts with return this.x.
 	ReturnedProperty *PropCache
 
@@ -234,6 +237,7 @@ func (p *FuncProto) Prepare() {
 		p.Caches = make([]PropCache, p.NumCaches)
 		p.Globals = make([]GlobalCache, p.NumGlobalCaches)
 		p.InlineFrames = !p.HeapRegs && !p.IsClassConstructor
+		p.InlineNew = !p.HeapRegs
 		p.prepareLeaf()
 		if p.InlineFrames && p.ThisReg >= 0 && len(p.Code) >= 3 {
 			get, ret := p.Code[1], p.Code[2]
@@ -241,7 +245,7 @@ func (p *FuncProto) Prepare() {
 				p.ReturnedProperty = &p.Caches[get.C]
 			}
 		}
-		if p.InlineFrames && p.ThisReg >= 0 && p.IsConstructor && !p.IsDerived && len(p.Handlers) == 0 && p.ReturnedProperty == nil {
+		if p.InlineNew && p.ThisReg >= 0 && p.IsConstructor && !p.IsDerived && len(p.Handlers) == 0 && p.ReturnedProperty == nil {
 			p.SimpleCtor = p.detectSimpleCtor()
 			if p.SimpleCtor == nil {
 				p.ForwardCtor = p.detectForwardCtor()
@@ -294,6 +298,11 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 		return true
 	}
 	pc := 1
+	if p.IsClassConstructor && len(code) >= 3 &&
+		code[1].Op == bytecode.OpLoadCallee && int(code[1].A) >= p.Nparams &&
+		code[2].Op == bytecode.OpInitFields && code[2].A == code[1].A && code[2].B == thisReg {
+		pc = 3
+	}
 	for pc < len(code) {
 		in := code[pc]
 		switch in.Op {
