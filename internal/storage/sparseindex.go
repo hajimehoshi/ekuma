@@ -128,7 +128,7 @@ const minSparsifyElems = 2048
 
 // sparsifyFactor is the number of slots per live element from which dense elems move to sparse
 // storage. It is larger than denseFactor to avoid oscillating.
-const sparsifyFactor = 8
+const sparsifyFactor = 16
 
 // growElems reports whether storing the index i should extend elems.
 func growElems(elems []Value, i uint32) bool {
@@ -259,14 +259,16 @@ func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, hand
 		uint(i) < uint(len(o.elems)) || !o.InheritsNoIndex() {
 		return false, false
 	}
-	key := r.IndexName(i)
-	if p, ok := o.shape.Lookup(key); ok {
-		if p.Flags&(FlagAccessor|FlagWritable) == FlagWritable {
-			val.Seal()
-			*o.slotAt(int(p.Slot)) = val
-			return true, true
+	key := r.IndexKey(i)
+	if key != nil {
+		if p, ok := o.shape.Lookup(key); ok {
+			if p.Flags&(FlagAccessor|FlagWritable) == FlagWritable {
+				val.Seal()
+				*o.slotAt(int(p.Slot)) = val
+				return true, true
+			}
+			return false, false
 		}
-		return false, false
 	}
 	if o.flags&ObjNotExtensible != 0 {
 		return false, true
@@ -276,6 +278,29 @@ func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, hand
 			return false, true
 		}
 		o.length = i + 1
+	}
+	if growElems(o.elems, i) {
+		if o.isPacked() {
+			o.unpackNums(0)
+		}
+		n := len(o.elems)
+		if int(i) >= cap(o.elems) && n >= minSparsifyElems && r.sparsifyElems(o) {
+			// Dense elems were mostly holes and moved to sparse storage; fall through.
+		} else {
+			val.Seal()
+			o.ReserveElems(int(i) + 1 - n)
+			for uint32(len(o.elems)) < i {
+				o.pushElem(Hole)
+			}
+			o.pushElem(val)
+			if bits.Len(uint(n)) != bits.Len(uint(len(o.elems))) {
+				r.densify(o)
+			}
+			return true, true
+		}
+	}
+	if key == nil {
+		key = r.IndexName(i)
 	}
 	r.Add(o, key, val, FlagsData)
 	if c := int64(o.shape.Count); c&(c-1) == 0 && (int64(len(o.elems))+c)*denseFactor > int64(i) {
