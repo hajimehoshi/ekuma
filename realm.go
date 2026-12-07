@@ -107,8 +107,9 @@ func (r *Realm) NewPromise() (Value, *PromiseResolver) {
 // The error is a [*SyntaxError] when src is not a valid script.
 //
 // If ctx is already done, ParseScript returns the cause of ctx without parsing. When ctx becomes
-// done during the parse, the parse stops, and the error is the cause of ctx. Parsing runs no
-// JavaScript, and no pending jobs.
+// done during the parse, the parse stops, and the error is the cause of ctx. Binding the parsed
+// script to r, as [Realm.BindScript] does, ignores ctx. Parsing runs no JavaScript, and no
+// pending jobs.
 func (r *Realm) ParseScript(ctx context.Context, name, src string) (*Script, error) {
 	cx := r.context()
 	es, err := parseIn(ctx, r.vm, func(poll func()) (*engine.Script, error) {
@@ -140,7 +141,8 @@ func (r *Realm) parseScript(ctx context.Context, name string, src wtf8.String) (
 }
 
 // BindScript returns the script of u for r: the script that [Realm.ParseScript] of r returns
-// for the name and source text of u.
+// for the name and source text of u. Binding takes no context and always runs to completion;
+// the context of [ParseUnboundScript] covers only the parse of u.
 func (r *Realm) BindScript(u *UnboundScript) *Script {
 	es := r.context().BindScript(u.s)
 	return &Script{

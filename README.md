@@ -160,7 +160,7 @@ import _ "github.com/hajimehoshi/ekuma/intl"
 ```
 
 With Go 1.27.4 and default build flags, the import increases the hello-world binary
-from 9.1 to 18.0 MiB on macOS arm64 and from 12.0 to 21.2 MiB on `js/wasm`.
+from 10.9 to 19.8 MiB on macOS arm64 and from 14.4 to 23.7 MiB on `js/wasm`.
 `VM.SetLocale` overrides the host default locale.
 See the [intl package documentation](https://pkg.go.dev/github.com/hajimehoshi/ekuma/intl)
 for host locale selection and [License](#license) for distribution notices.

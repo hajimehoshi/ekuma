@@ -63,6 +63,8 @@ import (
 
 // ValueError reports an operation that is unsupported for a [Value]'s type.
 // Operations that do not return an error panic with a [*ValueError] instead.
+// An operation that returns an error checks the type first: when the type is unsupported,
+// the error is a [*ValueError] even if the operation's context is already done.
 type ValueError struct {
 	Method string
 	Type   Type

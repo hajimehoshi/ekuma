@@ -56,6 +56,12 @@ func ParseUnboundModule(ctx context.Context, name, src string) (*UnboundModule, 
 // ModuleRequest is a request to load a module.
 type ModuleRequest struct {
 	// Realm is the realm of the code requesting the import.
+	//
+	// For import() in code that the indirect eval or the Function constructor of another
+	// realm created, Realm and ReferrerName are those of the script or module that called
+	// eval or Function, while the promise of import() belongs to the other realm.
+	// For ShadowRealm.prototype.importValue, Realm is the realm of the ShadowRealm, which is
+	// neither [VM.InitialRealm] nor a result of [VM.NewRealm].
 	Realm *Realm
 
 	// Referrer is the importing module, or nil if the import is not requested by a module.

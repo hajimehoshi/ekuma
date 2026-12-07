@@ -457,7 +457,8 @@ func (vm *VM) SetLocale(locale string) error {
 // Date uses loc's rules when loc is [time.Local] or the platform does not recognize its
 // name. Otherwise Date uses the platform's rules for that name.
 // Temporal and Intl resolve the zone by identifier even for [time.Local]. If loc has no
-// usable identifier, they use its current UTC offset.
+// usable identifier, they use its current UTC offset in whole minutes when that offset is
+// within ±23:59, and UTC otherwise.
 func (vm *VM) SetTimeZone(loc *time.Location) {
 	vm.initIfNeeded()
 	if loc == nil {
