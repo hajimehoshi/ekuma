@@ -289,7 +289,7 @@ func fusionTriple(seq []Instr) bool {
 // TrimClear returns the smallest prefix end in [clearFrom, f.NumClear] such that every register
 // in [result, f.NumClear) is uncaptured and never read before being unconditionally overwritten
 // on any path from function entry. It returns f.NumClear for generators, async functions,
-// functions with more than 64 such registers, and functions that use eval, with or arguments.
+// functions whose NumClear exceeds 64, and functions that use eval, with or arguments.
 // poll, when not nil, is called periodically during long runs.
 func TrimClear(f *Func, clearFrom int, poll func()) int {
 	nclear := f.NumClear

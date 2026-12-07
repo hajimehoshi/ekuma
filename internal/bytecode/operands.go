@@ -132,7 +132,8 @@ type Operands struct {
 	// it may write. They leave out the registers that no operand names, such as the parameters
 	// behind an arguments object and the variables that closures capture. Reads also leaves out
 	// the strings before a that [OpToString] and [OpToAddString] check, and Writes the register a
-	// of the [OpIterNext] that [OpIterNextPair] skips. They must not be modified.
+	// of the [OpIterNext] that [OpIterNextPair] skips. Reads names the register b+2 of an
+	// [OpSuperSpread] whose c is 1, which does not read it. They must not be modified.
 	Reads, Writes []Regs
 }
 
