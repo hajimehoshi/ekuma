@@ -271,7 +271,7 @@ const (
 	OpNew             // a = new b(args b+2...), c arguments; x.a is a site for the prototype property of b
 	OpNewSpread       // a = new b(...the array b+2)
 	OpSuperCall       // a = super(args b+2...), c arguments, where b is the super constructor and b+1 new.target
-	OpSuperSpread     // a = super(...the array b+2)
+	OpSuperSpread     // a = super(...the array b+2), or super(...arguments) when c is 1
 	OpCheckThisUninit // throw when a is initialized: super was called twice
 
 	// Returns and exceptions.

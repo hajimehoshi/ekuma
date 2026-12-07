@@ -39,12 +39,11 @@ func (c *compiler) defaultConstructor(name wtf8.String, derived bool) *bytecode.
 	}
 	// constructor(...args) { super(...args); }
 	b.NeedsExtra = true
-	b.NumRegs = 4
+	b.NumRegs = 3
 	emit(bytecode.OpLoadCallee, 0, 0, 0)
 	emit(bytecode.OpSuperBase, 0, 0, 0)
 	emit(bytecode.OpLoadNewTarget, 1, 0, 0)
-	emit(bytecode.OpRestArgs, 2, 0, 0)
-	emit(bytecode.OpSuperSpread, 0, 0, 0)
+	emit(bytecode.OpSuperSpread, 0, 0, 1)
 	emit(bytecode.OpLoadCallee, 1, 0, 0)
 	emit(bytecode.OpInitFields, 1, 0, 0)
 	emit(bytecode.OpReturn, 0, 0, 0)

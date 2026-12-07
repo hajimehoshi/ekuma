@@ -5364,6 +5364,18 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			fallthrough
 		case bytecode.OpCallSpread, bytecode.OpNewSpread, bytecode.OpSuperSpread:
 			b := int(i.B)
+			if i.Op == bytecode.OpSuperSpread && i.C != 0 {
+				f, newTarget, ret = regs[b].O, regs[b+1].O, i.A
+				cur := &ag.frames[len(ag.frames)-1]
+				argc = cur.argc
+				argBase = cur.top()
+				ag.ensureStack(argBase + argc)
+				regs = ag.reload(regs, cur.base, fp)
+				n := min(argc, fp.Nparams)
+				copy(ag.stack[argBase:], slices.Clip(regs)[:n])
+				copy(ag.stack[argBase+n:], ag.extraArgs(cur))
+				goto superCall
+			}
 			f, callThis, ret, isNew, newTarget = regs[b].O, regs[b+1], i.A, false, nil
 			argBase = ag.frames[len(ag.frames)-1].top()
 			argc = ag.placeSpreadArgs(ag.active, regs[b+2].O, argBase, pc)
@@ -5578,6 +5590,43 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				argBase = ag.placeCallArgs(b+2, argc)
 				isNew, newTarget = true, f
 				goto call
+			} else if f != nil && f.Fn != nil && f.Fn.Code != nil && f.Fn.Constructor && f.Fn.Derived {
+				fnCode := f.Fn.Code
+				if fnCode.Caches == nil {
+					fnCode.Prepare()
+				}
+				if !fp.HeapRegs && fnCode.InlineFrames && fnCode.Realm == fp.Realm && !ag.InterruptFlag.Load() {
+					n := len(ag.frames)
+					base := ag.frames[n-1].base + b + 2
+					if argc > fnCode.Nparams && fnCode.NeedsExtra {
+						base += argc
+					}
+					end := base + fnCode.Nregs + 1
+					if end+stackHeadroom <= len(ag.stack) && n < cap(ag.frames) {
+						ag.frames[n-1].pc = pc
+						ag.stackHigh = max(ag.stackHigh, end)
+						extraBase := -1
+						if argc > fnCode.Nparams && fnCode.NeedsExtra {
+							argBase := base - argc
+							extraBase = argBase + fnCode.Nparams
+							for j := range fnCode.Nparams {
+								ag.stack[base+j] = ag.stack[argBase+j]
+							}
+						}
+						if from, to := fnCode.FirstCleared(argc), fnCode.Nclear; from < to {
+							clearFrameRegs(ag.stack[base:], from, to)
+						}
+						ag.frames = ag.frames[:n+1]
+						ag.framesHigh = max(ag.framesHigh, n+1)
+						fr := &ag.frames[n]
+						fr.fp, fr.cl, fr.this = fnCode, f, storage.Undefined
+						fr.pc, fr.base, fr.ret, fr.isNew, fr.newTarget, fr.plainReturn, fr.argc, fr.extraBase = 0, base, ret, false, f, false, argc, extraBase
+						ag.sp = end
+						fp, pc = fnCode, 0
+						regs = ag.stack[base:end]
+						continue
+					}
+				}
 			}
 			argBase = ag.placeCallArgs(b+2, argc)
 			goto construct
@@ -6669,6 +6718,36 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			parent := f
 			if parent == nil || parent.Fn == nil || !ag.active.IsConstructor(parent) {
 				ag.active.ThrowTypeError("super constructor is not a constructor")
+			}
+			if pfn := parent.Fn; pfn.Code != nil && pfn.Bound == nil && pfn.Info == nil &&
+				!pfn.Code.IsGenerator && !pfn.Code.IsAsync && pfn.Code.Realm == fp.Realm &&
+				!ag.InterruptFlag.Load() && len(ag.frames) < maxFrames {
+				pCode := pfn.Code
+				if pCode.Caches == nil {
+					pCode.Prepare()
+				}
+				var superThis storage.Value
+				superIsNew := !pfn.Derived
+				if superIsNew {
+					ag.ensureStack(argBase + argc)
+					saved := ag.sp
+					ag.sp = argBase + argc
+					proto := ag.active.GetPrototypeFromConstructor(newTarget, storage.IntrinsicObjectPrototype)
+					ag.sp = saved
+					shape := ag.active.ShapeForRealm(proto, pCode.Realm)
+					superThis = storage.Value{O: storage.NewInstance(shape)}
+				}
+				base := ag.pushFrame(parent, superThis, argBase, argc, ret, superIsNew, newTarget)
+				fp = pCode
+				pc = 0
+				regs = ag.stack[base : base+fp.Nregs+1]
+				if superIsNew {
+					if r := fp.ThisReg; r >= 0 {
+						regs[r] = superThis
+						pc = 1
+					}
+				}
+				continue
 			}
 			ag.ensureStack(argBase + argc)
 			saved := ag.sp

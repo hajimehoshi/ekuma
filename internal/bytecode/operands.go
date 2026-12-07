@@ -1553,9 +1553,15 @@ var opcodes = [...]struct {
 		flow:     FlowNext,
 	},
 	OpSuperSpread: {
-		name:     "OpSuperSpread",
-		operands: callSpreadOperands,
-		flow:     FlowNext,
+		name: "OpSuperSpread",
+		operands: Operands{
+			A:      OperandReg,
+			B:      OperandReg,
+			C:      OperandFlag,
+			Reads:  spreadReads,
+			Writes: regA,
+		},
+		flow: FlowNext,
 	},
 	OpCheckThisUninit: {
 		name:     "OpCheckThisUninit",
