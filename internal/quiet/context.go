@@ -71,6 +71,11 @@ func (q Context) Substring(s storage.Value, start, end int) storage.Value {
 	return q.Realm.Substring(s, start, end)
 }
 
+// SubstringShared is [storage.RealmPart.SubstringShared].
+func (q Context) SubstringShared(s storage.Value, start, end int) storage.Value {
+	return q.Realm.SubstringShared(s, start, end)
+}
+
 // CreationContext returns the quiet context of the creation realm of o.
 func CreationContext(o *storage.Object) Context {
 	return Context{

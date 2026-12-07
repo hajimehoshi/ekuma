@@ -121,6 +121,7 @@ RealmPart.SetIntrinsic
 RealmPart.SharedString
 RealmPart.StringFromCodeUnits
 RealmPart.Substring
+RealmPart.SubstringShared
 RealmPart.UnitString
 Space.AddToKeptObjects
 Space.CanBeHeldWeakly

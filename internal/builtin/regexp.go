@@ -1170,7 +1170,7 @@ func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Valu
 			q = int(quiet.AdvanceStringIndex(s, int64(q), unicodeMatching))
 			continue
 		}
-		out = append(out, cx.Substring(s, p, q))
+		out = append(out, cx.SubstringShared(s, p, q))
 		if uint32(len(out)) == lim {
 			return storage.ObjectValue(cx.NewArray(out))
 		}
@@ -1184,7 +1184,7 @@ func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Valu
 		}
 		q = p
 	}
-	out = append(out, cx.Substring(s, p, size))
+	out = append(out, cx.SubstringShared(s, p, size))
 	return storage.ObjectValue(cx.NewArray(out))
 }
 

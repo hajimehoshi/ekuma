@@ -693,10 +693,10 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 	for uint32(len(out)) < limit {
 		pos := s.UnitIndexOf(sep, start, cx.Poll)
 		if pos < 0 {
-			out = append(out, cx.Substring(s, start, s.StringLength()))
+			out = append(out, cx.SubstringShared(s, start, s.StringLength()))
 			break
 		}
-		out = append(out, cx.Substring(s, start, pos))
+		out = append(out, cx.SubstringShared(s, start, pos))
 		// The search read what precedes the separator.
 		pacer.Steps(cx, pos+sepLen-start)
 		start = pos + sepLen

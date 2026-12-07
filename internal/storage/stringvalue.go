@@ -436,20 +436,116 @@ func (v Value) WriteShortString(b *strings.Builder) {
 	b.Write(data[:len(v.O.Text())])
 }
 
-// DetachSlice returns a standalone copy of piece when it is longer than shortstrings.MaxBytes
-// and holds at most a quarter of a parent string of at least 256 bytes, so short slices do not
-// pin large source strings.
+const (
+	// maxInlineDetachBytes is the byte length up to which an ASCII slice is copied inline
+	// into its textObject unconditionally so chained cuts cannot pin a large backing string.
+	maxInlineDetachBytes = 64
+
+	// maxDetachBytes is the maximum byte length of a slice detached from a large parent.
+	maxDetachBytes = 256
+
+	// minDetachParentBytes is the minimum parent byte length for detaching slices above
+	// maxInlineDetachBytes.
+	minDetachParentBytes = 4096
+)
+
+// DetachSlice returns a standalone copy of piece when it is longer than shortstrings.MaxBytes,
+// at most maxDetachBytes, and holds at most a quarter of a parent string of at least
+// minDetachParentBytes, so small slices do not pin large source strings.
 func DetachSlice(parentLen int, piece wtf8.String) wtf8.String {
-	if len(piece) > shortstrings.MaxBytes && parentLen >= 256 && len(piece) <= parentLen/4 {
+	if len(piece) > shortstrings.MaxBytes && len(piece) <= maxDetachBytes && parentLen >= minDetachParentBytes && len(piece) <= parentLen/4 {
 		return wtf8.String(strings.Clone(string(piece)))
 	}
 	return piece
 }
 
+// newInlineASCIIString allocates an ASCII string of length > shortstrings.MaxBytes and <= 256
+// with its bytes copied inline into the textObject in a single allocation.
+func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
+	n := len(s)
+	switch {
+	case n <= 32:
+		a := &asciiText32{
+			Kind:       KindString,
+			flags:      ObjASCIIKnown | ObjASCII,
+			shape:      r.Shapes.String,
+			objectTail: &zeroTail,
+		}
+		copy(a.buf[:], s)
+		a.text = wtf8.String(unsafe.String(&a.buf[0], n))
+		return Value{O: newText(&a.textObject)}
+	case n <= 64:
+		a := &asciiText64{
+			Kind:       KindString,
+			flags:      ObjASCIIKnown | ObjASCII,
+			shape:      r.Shapes.String,
+			objectTail: &zeroTail,
+		}
+		copy(a.buf[:], s)
+		a.text = wtf8.String(unsafe.String(&a.buf[0], n))
+		return Value{O: newText(&a.textObject)}
+	case n <= 128:
+		a := &asciiText128{
+			Kind:       KindString,
+			flags:      ObjASCIIKnown | ObjASCII,
+			shape:      r.Shapes.String,
+			objectTail: &zeroTail,
+		}
+		copy(a.buf[:], s)
+		a.text = wtf8.String(unsafe.String(&a.buf[0], n))
+		return Value{O: newText(&a.textObject)}
+	default:
+		a := &asciiText256{
+			Kind:       KindString,
+			flags:      ObjASCIIKnown | ObjASCII,
+			shape:      r.Shapes.String,
+			objectTail: &zeroTail,
+		}
+		copy(a.buf[:], s)
+		a.text = wtf8.String(unsafe.String(&a.buf[0], n))
+		return Value{O: newText(&a.textObject)}
+	}
+}
+
 // Substring returns the code units of s from start up to end, which must be in range and in order.
 func (r *RealmPart) Substring(s Value, start, end int) Value {
 	if !s.IsShortString() {
-		sub := DetachSlice(len(s.O.Text()), s.O.Substring(start, end))
+		parentLen := len(s.O.Text())
+		sub := s.O.Substring(start, end)
+		if s.O.IsASCII() {
+			if len(sub) > shortstrings.MaxBytes && (len(sub) <= maxInlineDetachBytes || (len(sub) <= maxDetachBytes && parentLen >= minDetachParentBytes)) {
+				return r.newInlineASCIIString(sub)
+			}
+			return r.NewASCIIString(sub)
+		}
+		n := end - start
+		if len(sub) == n {
+			if len(sub) > shortstrings.MaxBytes && (len(sub) <= maxInlineDetachBytes || (len(sub) <= maxDetachBytes && parentLen >= minDetachParentBytes)) {
+				return r.newInlineASCIIString(sub)
+			}
+			return r.NewASCIIString(sub)
+		}
+		sub = DetachSlice(parentLen, sub)
+		return r.newNonASCIIStringWithLength(sub, n)
+	}
+	if start == end {
+		return EmptyString()
+	}
+	data, n := shortstrings.Slice(math.Float64bits(s.N), start, end)
+	if n == 1 && byte(data) < 0x80 {
+		return Character(byte(data))
+	}
+	return Value{
+		N: math.Float64frombits(data),
+		O: r.Shapes.ShortStrings[n],
+	}
+}
+
+// SubstringShared is like [RealmPart.Substring], but keeps slices sharing the parent's backing
+// storage.
+func (r *RealmPart) SubstringShared(s Value, start, end int) Value {
+	if !s.IsShortString() {
+		sub := s.O.Substring(start, end)
 		if s.O.IsASCII() {
 			return r.NewASCIIString(sub)
 		}

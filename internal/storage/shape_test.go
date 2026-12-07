@@ -58,11 +58,29 @@ func TestTransitionAndDeletionShapesCollected(t *testing.T) {
 	}
 }
 
+var detachSink wtf8.String
+
 func TestDetachSlice(t *testing.T) {
-	parent := wtf8.String(strings.Repeat("a", 512))
-	piece := parent[:24]
-	got := storage.DetachSlice(len(parent), piece)
-	if got != piece {
-		t.Errorf("DetachSlice content = %q, want %q", got, piece)
+	largeParent := wtf8.String(strings.Repeat("a", 8192))
+	smallPiece := largeParent[:24]
+	if got := storage.DetachSlice(len(largeParent), smallPiece); got != smallPiece {
+		t.Errorf("DetachSlice content = %q, want %q", got, smallPiece)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		detachSink = storage.DetachSlice(len(largeParent), smallPiece)
+	}); allocs != 1 {
+		t.Errorf("DetachSlice(8192, 24) allocs = %v, want 1", allocs)
+	}
+	largePiece := largeParent[:512]
+	if allocs := testing.AllocsPerRun(100, func() {
+		detachSink = storage.DetachSlice(len(largeParent), largePiece)
+	}); allocs != 0 {
+		t.Errorf("DetachSlice(8192, 512) allocs = %v, want 0", allocs)
+	}
+	smallParent := wtf8.String(strings.Repeat("a", 512))
+	if allocs := testing.AllocsPerRun(100, func() {
+		detachSink = storage.DetachSlice(len(smallParent), smallParent[:24])
+	}); allocs != 0 {
+		t.Errorf("DetachSlice(512, 24) allocs = %v, want 0", allocs)
 	}
 }
