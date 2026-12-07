@@ -57,6 +57,9 @@ type realm struct {
 	// evals caches the compiled code of eval.
 	evals evalCache
 
+	// funcs caches the compiled code of CreateDynamicFunction.
+	funcs funcCache
+
 	// referrer is the referrer of the code of the realm that has no ScriptOrModule.
 	referrer *scriptOrModule
 
@@ -68,6 +71,9 @@ type realm struct {
 
 	// concatMemo holds the last strings that concatenations of the realm made.
 	concatMemo concatMemo
+
+	// intlCache holds the per-realm Intl formatter cache.
+	intlCache any
 }
 
 func (ag *agent) newRealm() *realm {

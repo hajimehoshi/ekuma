@@ -6,11 +6,13 @@ package intl
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
 	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/temporal"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -223,4 +225,44 @@ func defaultLocale(cx *engine.ExecutionContext) string {
 	}
 	cx.SetAvailableDefaultLocale(l)
 	return l
+}
+
+const maxCachedLocaleLen = 128
+
+type numberLocaleCacheEntry struct {
+	defaultLocale string
+	hasLocale     bool
+	locale        wtf8.String
+	nf            *numberFormatData
+}
+
+type dateLocaleCacheEntry struct {
+	defaultLocale string
+	tzGen         uint64
+	hasLocale     bool
+	locale        wtf8.String
+	dtf           *dateTimeFormatData
+}
+
+type realmLocaleCache struct {
+	num  numberLocaleCacheEntry
+	date [3]dateLocaleCacheEntry
+}
+
+func getRealmLocaleCache(cx *engine.ExecutionContext) *realmLocaleCache {
+	if c, ok := cx.IntlCache().(*realmLocaleCache); ok {
+		return c
+	}
+	c := &realmLocaleCache{}
+	cx.SetIntlCache(c)
+	return c
+}
+
+func canCacheSystemTimeZone(cx *engine.ExecutionContext) bool {
+	_, ok := temporal.SystemTimeZone(cx.DefaultTimeZone())
+	return ok
+}
+
+func cloneCacheLocale(s wtf8.String) wtf8.String {
+	return wtf8.String(strings.Clone(string(s)))
 }

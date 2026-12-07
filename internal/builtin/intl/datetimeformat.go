@@ -750,16 +750,16 @@ var (
 )
 
 var (
-	nativeDateToLocaleString     = engine.RegisterNative(dateToLocaleStringNative("toLocaleString", date.Any, date.All))
-	nativeDateToLocaleDateString = engine.RegisterNative(dateToLocaleStringNative("toLocaleDateString", date.Date, date.Date))
-	nativeDateToLocaleTimeString = engine.RegisterNative(dateToLocaleStringNative("toLocaleTimeString", date.Time, date.Time))
+	nativeDateToLocaleString     = engine.RegisterNative(dateToLocaleStringNative("toLocaleString", 0, date.Any, date.All))
+	nativeDateToLocaleDateString = engine.RegisterNative(dateToLocaleStringNative("toLocaleDateString", 1, date.Date, date.Date))
+	nativeDateToLocaleTimeString = engine.RegisterNative(dateToLocaleStringNative("toLocaleTimeString", 2, date.Time, date.Time))
 )
 
 // dateToLocaleStringNative returns the method name of Date.prototype, which formats a date with the
 // components required and defaults.
 //
 //go:noinline
-func dateToLocaleStringNative(name, required, defaults string) engine.NativeFunc {
+func dateToLocaleStringNative(name string, cacheSlot int, required, defaults string) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		t, ok := storage.ThisTimeValue(this)
 		if !ok {
@@ -768,7 +768,38 @@ func dateToLocaleStringNative(name, required, defaults string) engine.NativeFunc
 		if math.IsNaN(t) {
 			return cx.NewString("Invalid Date")
 		}
-		dtf := createDateTimeFormat(cx, arg(args, 0), arg(args, 1), required, defaults, nil)
+		locales := arg(args, 0)
+		options := arg(args, 1)
+		if options.IsUndefined() && (locales.IsUndefined() || locales.IsString()) {
+			defLoc := defaultLocale(cx)
+			tzGen := cx.DefaultTimeZoneGen()
+			hasLoc := locales.IsString()
+			var loc wtf8.String
+			if hasLoc {
+				loc = locales.Str()
+			}
+			cache := getRealmLocaleCache(cx)
+			e := &cache.date[cacheSlot]
+			if e.dtf != nil && e.defaultLocale == defLoc && e.tzGen == tzGen && e.hasLocale == hasLoc && e.locale == loc {
+				return e.dtf.formatDateTime(cx, formattable{
+					t: t,
+				})
+			}
+			dtf := createDateTimeFormat(cx, locales, options, required, defaults, nil)
+			if len(loc) <= maxCachedLocaleLen && canCacheSystemTimeZone(cx) {
+				*e = dateLocaleCacheEntry{
+					defaultLocale: defLoc,
+					tzGen:         tzGen,
+					hasLocale:     hasLoc,
+					locale:        cloneCacheLocale(loc),
+					dtf:           dtf,
+				}
+			}
+			return dtf.formatDateTime(cx, formattable{
+				t: t,
+			})
+		}
+		dtf := createDateTimeFormat(cx, locales, options, required, defaults, nil)
 		return dtf.formatDateTime(cx, formattable{
 			t: t,
 		})

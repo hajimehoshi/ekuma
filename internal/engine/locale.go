@@ -38,3 +38,13 @@ func (cx *ExecutionContext) IntlFallbackSymbol() *storage.Object {
 	}
 	return r.intlFallbackSymbol
 }
+
+// IntlCache returns the per-realm Intl cache, or nil if unset.
+func (cx *ExecutionContext) IntlCache() any {
+	return cx.realm.intlCache
+}
+
+// SetIntlCache stores the per-realm Intl cache.
+func (cx *ExecutionContext) SetIntlCache(v any) {
+	cx.realm.intlCache = v
+}

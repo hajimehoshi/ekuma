@@ -532,7 +532,32 @@ func formattedString(cx *engine.ExecutionContext, s string) storage.Value {
 }
 
 func formatToLocaleString(cx *engine.ExecutionContext, args []storage.Value, x number.Decimal) storage.Value {
-	nf := createNumberFormat(cx, arg(args, 0), arg(args, 1))
+	locales := arg(args, 0)
+	options := arg(args, 1)
+	if options.IsUndefined() && (locales.IsUndefined() || locales.IsString()) {
+		defLoc := defaultLocale(cx)
+		hasLoc := locales.IsString()
+		var loc wtf8.String
+		if hasLoc {
+			loc = locales.Str()
+		}
+		cache := getRealmLocaleCache(cx)
+		e := &cache.num
+		if e.nf != nil && e.defaultLocale == defLoc && e.hasLocale == hasLoc && e.locale == loc {
+			return formattedString(cx, e.nf.f.FormatToString(x, cx.Poll))
+		}
+		nf := createNumberFormat(cx, locales, options)
+		if len(loc) <= maxCachedLocaleLen {
+			*e = numberLocaleCacheEntry{
+				defaultLocale: defLoc,
+				hasLocale:     hasLoc,
+				locale:        cloneCacheLocale(loc),
+				nf:            nf,
+			}
+		}
+		return formattedString(cx, nf.f.FormatToString(x, cx.Poll))
+	}
+	nf := createNumberFormat(cx, locales, options)
 	return formattedString(cx, nf.f.FormatToString(x, cx.Poll))
 }
 

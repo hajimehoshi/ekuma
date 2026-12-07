@@ -5,6 +5,7 @@ package date
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 )
@@ -189,10 +190,76 @@ func skeletonFor(c Components, hc string) string {
 	return b.String()
 }
 
+type formatCacheKey struct {
+	locale string
+	cal    string
+	hc     string
+	comp   Components
+}
+
+type styleFormatCacheKey struct {
+	locale    string
+	cal       string
+	hc        string
+	dateStyle string
+	timeStyle string
+}
+
+const maxFormatCache = 256
+
+var (
+	formatCacheMu    sync.RWMutex
+	formatCache      = map[formatCacheKey]*Format{}
+	styleFormatCache = map[styleFormatCacheKey]*Format{}
+)
+
+func lookupFormatCache(k formatCacheKey) (*Format, bool) {
+	formatCacheMu.RLock()
+	defer formatCacheMu.RUnlock()
+	f, ok := formatCache[k]
+	return f, ok
+}
+
+func storeFormatCache(k formatCacheKey, f *Format) {
+	formatCacheMu.Lock()
+	defer formatCacheMu.Unlock()
+	if len(formatCache) >= maxFormatCache {
+		clear(formatCache)
+	}
+	formatCache[k] = f
+}
+
+func lookupStyleFormatCache(k styleFormatCacheKey) (*Format, bool) {
+	formatCacheMu.RLock()
+	defer formatCacheMu.RUnlock()
+	f, ok := styleFormatCache[k]
+	return f, ok
+}
+
+func storeStyleFormatCache(k styleFormatCacheKey, f *Format) {
+	formatCacheMu.Lock()
+	defer formatCacheMu.Unlock()
+	if len(styleFormatCache) >= maxFormatCache {
+		clear(styleFormatCache)
+	}
+	styleFormatCache[k] = f
+}
+
 // NewFormat returns the format for the components c in the available locale l, whose Unicode
 // extension keywords apply, and the calendar cal, with the hour cycle hc.
 func NewFormat(l, cal, hc string, c Components) *Format {
-	return newFormatForTag(parseLocale(l), cal, hc, c)
+	k := formatCacheKey{
+		locale: l,
+		cal:    cal,
+		hc:     hc,
+		comp:   c,
+	}
+	if f, ok := lookupFormatCache(k); ok {
+		return f
+	}
+	f := newFormatForTag(parseLocale(l), cal, hc, c)
+	storeFormatCache(k, f)
+	return f
 }
 
 func newFormatForTag(t locale.Tag, cal, hc string, c Components) *Format {
@@ -239,6 +306,16 @@ func styleLetter(s string) string {
 // timeStyle, either of which may be empty, in the available locale l and the calendar cal,
 // with the hour cycle hc.
 func NewStyleFormat(l, cal, hc, dateStyle, timeStyle string) *Format {
+	k := styleFormatCacheKey{
+		locale:    l,
+		cal:       cal,
+		hc:        hc,
+		dateStyle: dateStyle,
+		timeStyle: timeStyle,
+	}
+	if f, ok := lookupStyleFormatCache(k); ok {
+		return f
+	}
 	t := parseLocale(l)
 	g := generatorFor(t, cal)
 	d := g.data
@@ -280,6 +357,7 @@ func NewStyleFormat(l, cal, hc, dateStyle, timeStyle string) *Format {
 	if dateStyle != "" {
 		f.numbers, _ = d.calendar("N" + styleLetter(dateStyle))
 	}
+	storeStyleFormatCache(k, f)
 	return f
 }
 

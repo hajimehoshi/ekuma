@@ -25,6 +25,12 @@ func (ag *agent) DefaultTimeZone() datetime.TimeZone {
 func (ag *agent) SetDefaultTimeZone(tz datetime.TimeZone) {
 	ag.timeZone = tz
 	ag.HasHostTimeZone = tz != nil
+	ag.timeZoneGen++
+}
+
+// DefaultTimeZoneGen returns the generation counter of the default time zone.
+func (ag *agent) DefaultTimeZoneGen() uint64 {
+	return ag.timeZoneGen
 }
 
 // SetClock sets now as the clock of [agent.Now]. A nil now restores [time.Now].

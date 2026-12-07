@@ -17,6 +17,52 @@ import (
 // maxEvalCache is the number of compiled eval codes that evalCache keeps.
 const maxEvalCache = 256
 
+func funcProtoHasTemplates(fp *storage.FuncProto) bool {
+	if len(fp.Templates) > 0 {
+		return true
+	}
+	return slices.ContainsFunc(fp.Protos, funcProtoHasTemplates)
+}
+
+// maxFuncCache is the number of compiled dynamic functions that funcCache keeps.
+const maxFuncCache = 256
+
+// maxFuncCacheSource is the maximum combined byte length of params and body cached in funcCache.
+const maxFuncCacheSource = 4096
+
+type funcKey struct {
+	kind   FunctionKind
+	params wtf8.String
+	body   wtf8.String
+	script *scriptOrModule
+}
+
+type funcCache struct {
+	codes map[funcKey]*storage.FuncProto
+	order []funcKey
+	next  int
+}
+
+func (c *funcCache) get(k funcKey) *storage.FuncProto {
+	return c.codes[k]
+}
+
+func (c *funcCache) add(k funcKey, p *storage.FuncProto) {
+	if c.codes == nil {
+		c.codes = map[funcKey]*storage.FuncProto{}
+	}
+	k.params = wtf8.String(strings.Clone(string(k.params)))
+	k.body = wtf8.String(strings.Clone(string(k.body)))
+	if len(c.order) < maxFuncCache {
+		c.order = append(c.order, k)
+	} else {
+		delete(c.codes, c.order[c.next])
+		c.order[c.next] = k
+		c.next = (c.next + 1) % maxFuncCache
+	}
+	c.codes[k] = p
+}
+
 // evalKey identifies the eval code of a source text at a call site of a direct eval, or of
 // an indirect eval whose ScriptOrModule is script.
 type evalKey struct {
@@ -273,20 +319,28 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind FunctionKind, args []stor
 	}
 	var params, body wtf8.String
 	if len(args) > 0 {
-		var sb []byte
-		for i, a := range args[:len(args)-1] {
-			cx.PollAt(int64(i))
-			if i > 0 {
-				sb = append(sb, ',')
+		switch len(args) {
+		case 1:
+			body = cx.ToString(args[0])
+		case 2:
+			params = cx.ToString(args[0])
+			body = cx.ToString(args[1])
+		default:
+			var sb []byte
+			for i, a := range args[:len(args)-1] {
+				cx.PollAt(int64(i))
+				if i > 0 {
+					sb = append(sb, ',')
+				}
+				p := cx.ToString(a)
+				if len(sb)+len(p) > storage.MaxStringLength {
+					cx.ThrowRangeError("invalid string length")
+				}
+				sb = append(sb, p...)
 			}
-			p := cx.ToString(a)
-			if len(sb)+len(p) > storage.MaxStringLength {
-				cx.ThrowRangeError("invalid string length")
-			}
-			sb = append(sb, p...)
+			params = wtf8.String(sb)
+			body = cx.ToString(args[len(args)-1])
 		}
-		params = wtf8.String(sb)
-		body = cx.ToString(args[len(args)-1])
 	}
 
 	var pkind parser.FunctionKind
@@ -302,9 +356,31 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind FunctionKind, args []stor
 		pkind = parser.AsyncGeneratorFunction
 		fallback = storage.IntrinsicAsyncGeneratorFunctionPrototype
 	}
-	fp, err := cx.compileFunction("<anonymous>", params, body, pkind)
-	if err != nil {
-		cx.throwCompileError("<anonymous>", err)
+	var fp *storage.FuncProto
+	cacheable := len(params)+len(body) <= maxFuncCacheSource
+	var k funcKey
+	if cacheable {
+		k = funcKey{
+			kind:   kind,
+			params: params,
+			body:   body,
+			script: cx.activeScriptOrModule(),
+		}
+		fp = cx.realm.funcs.get(k)
+	}
+	if fp != nil {
+		if cx.InterruptFlag.Load() {
+			cx.Poll()
+		}
+	} else {
+		var err error
+		fp, err = cx.compileFunction("<anonymous>", params, body, pkind)
+		if err != nil {
+			cx.throwCompileError("<anonymous>", err)
+		}
+		if cacheable && !funcProtoHasTemplates(fp) {
+			cx.realm.funcs.add(k, fp)
+		}
 	}
 	proto := cx.GetPrototypeFromConstructor(newTarget, fallback)
 	f := cx.Call(cx.newScriptFunction(fp), storage.Value{O: cx.realm.GlobalThis})

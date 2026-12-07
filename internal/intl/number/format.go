@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -73,11 +74,60 @@ type Formatter struct {
 	compactPatterns map[string]*pattern
 }
 
+type formatterKey struct {
+	locale          locale.CLDR
+	numberingSystem string
+	style           string
+	currency        string
+	currencyDisplay string
+	currencySign    string
+	notation        string
+	compactDisplay  string
+	useGrouping     string
+}
+
+const maxNumberFormatterCache = 256
+
+var (
+	numberFormatterMu    sync.RWMutex
+	numberFormatterCache = map[formatterKey]Formatter{}
+)
+
+func lookupNumberFormatterCache(k formatterKey) (Formatter, bool) {
+	numberFormatterMu.RLock()
+	defer numberFormatterMu.RUnlock()
+	v, ok := numberFormatterCache[k]
+	return v, ok
+}
+
+func storeNumberFormatterCache(k formatterKey, f Formatter) {
+	numberFormatterMu.Lock()
+	defer numberFormatterMu.Unlock()
+	if len(numberFormatterCache) >= maxNumberFormatterCache {
+		clear(numberFormatterCache)
+	}
+	numberFormatterCache[k] = f
+}
+
 // NewFormatter returns a formatter with the options o.
 func NewFormatter(o *Options) *Formatter {
+	k := formatterKey{
+		locale:          o.Locale,
+		numberingSystem: o.NumberingSystem,
+		style:           o.Style,
+		currency:        o.Currency,
+		currencyDisplay: o.CurrencyDisplay,
+		currencySign:    o.CurrencySign,
+		notation:        o.Notation,
+		compactDisplay:  o.CompactDisplay,
+		useGrouping:     o.UseGrouping,
+	}
+	if tmpl, ok := lookupNumberFormatterCache(k); ok {
+		tmpl.o = o
+		return &tmpl
+	}
 	d := newLocaleData(o.Locale, o.NumberingSystem)
-	f := &Formatter{
-		o:             o,
+	f := Formatter{
 		d:             d,
 		pluralLocale:  d.chain[0],
 		decimal:       d.number("d"),
@@ -154,7 +204,9 @@ func NewFormatter(o *Options) *Formatter {
 		c := d.compactOf(kind)
 		f.compact = &c
 	}
-	return f
+	storeNumberFormatterCache(k, f)
+	f.o = o
+	return &f
 }
 
 type middleKey struct {

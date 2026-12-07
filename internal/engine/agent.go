@@ -379,6 +379,9 @@ type agent struct {
 	// joins are the objects that Array.prototype.join is joining, and localeJoins those that
 	// Array.prototype.toLocaleString or TypedArray.prototype.toLocaleString is.
 	joins, localeJoins joinGuard
+
+	// timeZoneGen increments whenever SetDefaultTimeZone is called.
+	timeZoneGen uint64
 }
 
 // initialStackSize is the initial number of stack slots, the size of pooled idle stacks,
