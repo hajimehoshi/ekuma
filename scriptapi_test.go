@@ -705,7 +705,7 @@ registry.register({}, "cleaned");`)
 	}
 }
 
-func TestCancelDropsMailboxNotification(t *testing.T) {
+func TestCancelKeepsMailboxNotification(t *testing.T) {
 	skipAgents(t)
 	ctx := t.Context()
 	var vm ekuma.VM
@@ -732,15 +732,15 @@ func TestCancelDropsMailboxNotification(t *testing.T) {
 		t.Fatalf("got %v, want %v", err, cause)
 	}
 	ok, err := vm.AwaitJobs(ctx)
-	if err != nil || ok {
-		t.Errorf("AwaitJobs after drop = %t, %v, want false, nil", ok, err)
+	if err != nil || !ok {
+		t.Errorf("AwaitJobs after drop = %t, %v, want true, nil", ok, err)
 	}
 	settled, err := vm.Global().Get(ctx, "settled")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if settled.Bool() {
-		t.Error("cross-agent notification survived job drop")
+	if !settled.Bool() {
+		t.Error("cross-agent notification was lost on job drop")
 	}
 }
 
@@ -832,20 +832,18 @@ func TestCancelDropsWaitAsyncReactions(t *testing.T) {
 			t.Fatalf("got %v, want %v", err, cause)
 		}
 		ok, err := vm.AwaitJobs(ctx)
-		if err != nil || ok {
-			t.Errorf("AwaitJobs after drop = %t, %v, want false, nil", ok, err)
+		if err != nil || !ok {
+			t.Errorf("AwaitJobs after drop = %t, %v, want true, nil", ok, err)
 		}
-		if state, reason := evaluation.PromiseState(); state != ekuma.PromiseRejected {
-			t.Errorf("module state = %v, want rejected", state)
-		} else if err := (&ekuma.ScriptError{Value: reason}); !errors.Is(err, cause) {
-			t.Errorf("module reason = %v, want %v", err, cause)
+		if state, _ := evaluation.PromiseState(); state != ekuma.PromiseFulfilled {
+			t.Errorf("module state = %v, want fulfilled", state)
 		}
 		modRan, err := vm.Global().Get(ctx, "modRan")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !modRan.IsUndefined() {
-			t.Error("module body ran after cross-agent waitAsync notification was dropped")
+		if !modRan.Bool() {
+			t.Error("module body did not resume after cross-agent waitAsync notification")
 		}
 		if _, err := runScript(ctx, &vm, "after", `
 			var result;
@@ -858,7 +856,7 @@ func TestCancelDropsWaitAsyncReactions(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !doneVal.Bool() {
-			t.Error("async generator wedged after cross-agent waitAsync notification was dropped")
+			t.Error("async generator did not finish after cross-agent waitAsync notification")
 		}
 	})
 }

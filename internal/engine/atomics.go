@@ -329,10 +329,9 @@ func (cx *ExecutionContext) NotifyWaiters(b *storage.ArrayBuffer, byteIndex int,
 }
 
 // post hands the waiter w of ag, which another agent notified, to ag. It may be called from any
-// goroutine. The interrupt flag makes a running script take it at its next poll.
+// goroutine.
 func (ag *agent) post(w *waiter) {
 	ag.mailbox.add(w)
-	ag.InterruptFlag.Store(true)
 	ag.mailbox.poke()
 }
 
@@ -360,18 +359,6 @@ func (ag *agent) receiveNotifications() bool {
 		ag.resolveWaiter(w, "ok")
 	}
 	return true
-}
-
-// dropNotifications discards cross-agent waiter notifications, untracks their waiters,
-// and aborts any pending reactions on their promises.
-func (ag *agent) dropNotifications(cause error) {
-	if ag.mailbox.isEmpty() {
-		return
-	}
-	for _, w := range ag.mailbox.take() {
-		ag.asyncWaiters.remove(w)
-		abortPromiseReactions(w.Data.promiseContext, w.Data.promise, cause)
-	}
 }
 
 // AwaitJobs waits for pending jobs, a waiter notification or a timeout. It returns

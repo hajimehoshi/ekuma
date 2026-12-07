@@ -1149,15 +1149,10 @@ func abortPromiseReactions(fallback *ExecutionContext, p *storage.Object, cause 
 	}
 }
 
-// dropJobs discards pending jobs, unhandled rejection reports, cross-agent waiter
-// notifications, and finalization cleanups, aborting generators and rejecting async
-// module evaluations whose resumption jobs are discarded.
+// dropJobs discards pending jobs and unhandled rejection reports, aborting generators and
+// rejecting async module evaluations whose resumption jobs are discarded.
 func (ag *agent) dropJobs(cause error) {
-	for {
-		ag.dropNotifications(cause)
-		if ag.jobs.isEmpty() {
-			break
-		}
+	for !ag.jobs.isEmpty() {
 		jobs := ag.jobs.jobs[ag.jobs.head:]
 		ag.jobs = jobQueue{}
 		for i := range jobs {
@@ -1171,5 +1166,4 @@ func (ag *agent) dropJobs(cause error) {
 		}
 	}
 	ag.rejections.reset()
-	ag.dropFinalizationCleanups()
 }

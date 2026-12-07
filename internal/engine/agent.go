@@ -161,15 +161,13 @@ func (ag *agent) ResumeInterruption() {
 	}
 }
 
-// Poll stops the script when an interruption was requested. It also takes the notifications of
-// other agents, which raise the interrupt flag too. A loop calls it only between runs of many
-// steps, such as [storage.PollInterval] steps.
+// Poll stops the script when an interruption was requested. A loop calls it only between
+// runs of many steps, such as [storage.PollInterval] steps.
 func (ag *agent) Poll() {
 	ag.PollYield()
 	ag.ResumeInterruption()
 	if ag.InterruptFlag.Load() {
 		ag.InterruptFlag.Store(false)
-		ag.receiveNotifications()
 		ag.Raise()
 	}
 }
