@@ -197,6 +197,7 @@ func (sp *Space) removeFromPrivate(o *Object, key *Object) {
 	if n-int(s.Count) > int(s.Count) {
 		o.compact()
 	}
+	o.shrinkPrivate()
 	sp.sparseIndices.remove(old, s, key)
 	sp.TouchProto(o)
 }

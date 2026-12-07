@@ -17,6 +17,9 @@ import (
 // maxEvalCache is the number of compiled eval codes that evalCache keeps.
 const maxEvalCache = 256
 
+// maxEvalCacheSource is the maximum source byte length cached in evalCache.
+const maxEvalCacheSource = 4096
+
 func funcProtoHasTemplates(fp *storage.FuncProto) bool {
 	if len(fp.Templates) > 0 {
 		return true
@@ -91,6 +94,7 @@ func (c *evalCache) add(k evalKey, p *storage.FuncProto) {
 	if c.codes == nil {
 		c.codes = map[evalKey]*storage.FuncProto{}
 	}
+	k.src = wtf8.String(strings.Clone(string(k.src)))
 	if len(c.order) < maxEvalCache {
 		c.order = append(c.order, k)
 	} else {
@@ -203,19 +207,23 @@ func (cx *ExecutionContext) evalCode(fp *storage.FuncProto, site int, src wtf8.S
 	} else {
 		script = cx.activeScriptOrModule()
 	}
-	k := evalKey{
-		fp:     fp,
-		site:   site,
-		src:    src,
-		script: script,
-	}
-	if p := cx.realm.evals.get(k); p != nil {
-		return p
+	cacheable := len(src) <= maxEvalCacheSource
+	var k evalKey
+	if cacheable {
+		k = evalKey{
+			fp:     fp,
+			site:   site,
+			src:    src,
+			script: script,
+		}
+		if p := cx.realm.evals.get(k); p != nil {
+			return p
+		}
 	}
 	bc := cx.compileEval(fp, site, src)
 	p := cx.link(bc, script, cx.Poll)
 	// Every evaluation of a tagged template in new eval code has template objects of its own.
-	if !hasTemplates(bc) {
+	if cacheable && !hasTemplates(bc) {
 		cx.realm.evals.add(k, p)
 	}
 	return p

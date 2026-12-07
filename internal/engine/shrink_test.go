@@ -112,3 +112,58 @@ func TestJobQueueReleased(t *testing.T) {
 		t.Errorf("got storage for %d jobs, want fewer than %d", got, jobs)
 	}
 }
+
+// TestEvalCacheSkipsLargeSource tests that eval does not cache large source strings.
+func TestEvalCacheSkipsLargeSource(t *testing.T) {
+	cx := newTestContext(t)
+	if _, err := runScript(cx, "eval", `
+		var big = '(' + '1+'.repeat(3000) + '0)';
+		(0, eval)(big);
+	`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if got := engine.EvalCacheLen(cx); got != 0 {
+		t.Errorf("eval cache has %d entries after large eval, want 0", got)
+	}
+	if _, err := runScript(cx, "small", `(0, eval)('1 + 2')`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if got := engine.EvalCacheLen(cx); got != 1 {
+		t.Errorf("eval cache has %d entries after small eval, want 1", got)
+	}
+}
+
+// TestRegExpCacheSkipsLargePattern tests that RegExp compilation does not cache large patterns.
+func TestRegExpCacheSkipsLargePattern(t *testing.T) {
+	cx := newTestContext(t)
+	if _, err := runScript(cx, "regexp", `new RegExp('a'.repeat(5000));`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if got := engine.RegExpCacheLen(cx); got != 0 {
+		t.Errorf("regexp cache has %d entries after large pattern, want 0", got)
+	}
+	if _, err := runScript(cx, "small", `new RegExp('abc');`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if got := engine.RegExpCacheLen(cx); got != 1 {
+		t.Errorf("regexp cache has %d entries after small pattern, want 1", got)
+	}
+}
+
+// TestPrivateShapeShrinksOnDelete tests that deleting most properties of a private-shaped
+// object releases its Order and Table capacity.
+func TestPrivateShapeShrinksOnDelete(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "delete", `
+		var cache = {};
+		for (var i = 0; i < 2000; i++) cache['k' + i] = i;
+		for (var i = 0; i < 2000; i++) delete cache['k' + i];
+		cache;
+	`)
+	if err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if got := engine.PrivateOrderCap(v); got >= 100 {
+		t.Errorf("private shape Order cap = %d after deleting all keys, want < 100", got)
+	}
+}

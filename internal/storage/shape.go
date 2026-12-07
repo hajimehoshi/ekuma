@@ -717,6 +717,36 @@ func (o *Object) compact() {
 	o.truncateSlots(n)
 }
 
+const minPrivateShrinkCap = 64
+
+// shrinkPrivate rebuilds the table, order slice, and slot buffer of a private shape when
+// fewer than a quarter of their capacity is in use.
+func (o *Object) shrinkPrivate() {
+	s := o.shape
+	if cap(s.Order) < minPrivateShrinkCap || len(s.Order) > cap(s.Order)/4 {
+		return
+	}
+	if len(s.Order) == 0 {
+		s.Order = nil
+	} else {
+		order := make([]*Object, len(s.Order))
+		copy(order, s.Order)
+		s.Order = order
+	}
+	table := make(map[*Object]Prop, len(s.Table))
+	maps.Copy(table, s.Table)
+	s.Table = table
+	if slots := o.slotsSlice(); cap(slots) >= minPrivateShrinkCap && len(slots) <= cap(slots)/4 {
+		if len(slots) == 0 {
+			o.setSlots(nil)
+		} else {
+			next := make([]Value, len(slots))
+			copy(next, slots)
+			o.setSlots(next)
+		}
+	}
+}
+
 // rebuildShape preserves the slots of o when its prototype or named property behavior changes.
 func (sp *Space) rebuildShape(o *Object, proto *Object, family shapeFamily) {
 	old := o.shape

@@ -620,3 +620,18 @@ const (
 	MemoWindow = memoWindow
 	MemoSkip   = memoSkip
 )
+
+// EvalCacheLen returns the number of entries in the realm's eval cache.
+func EvalCacheLen(cx *ExecutionContext) int {
+	return len(cx.realm.evals.codes)
+}
+
+// RegExpCacheLen returns the number of entries in the agent's compiled RegExp cache.
+func RegExpCacheLen(cx *ExecutionContext) int {
+	return len(cx.regExps)
+}
+
+// PrivateOrderCap returns the capacity of the Order slice of a private-shaped object.
+func PrivateOrderCap(v storage.Value) int {
+	return cap(v.O.Shape().Order)
+}
