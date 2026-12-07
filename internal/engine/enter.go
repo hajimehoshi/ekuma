@@ -73,10 +73,21 @@ func (cx *ExecutionContext) parsePoll(poll func()) func() {
 		// An interruption ends a call from Go, and there is none outside running JavaScript.
 		return poll
 	}
+	if poll == nil {
+		return cx.Poll
+	}
 	return func() {
 		cx.Poll()
 		poll()
 	}
+}
+
+// runningPoll returns cx.Poll while JavaScript is running, or nil otherwise.
+func (cx *ExecutionContext) runningPoll() func() {
+	if cx.Running() {
+		return cx.Poll
+	}
+	return nil
 }
 
 // enterBoundary implements [ExecutionContext.enter].

@@ -203,11 +203,12 @@ type UnboundModule struct {
 // when src is not a valid module. poll is called now and then during a long parse, and may stop
 // it by panicking. While JavaScript is running, an interruption also stops the parse.
 func (cx *ExecutionContext) ParseModule(file, src string, hostDefined any, poll func()) (*Module, error) {
-	u, err := compileModuleCode(file, src, cx.parsePoll(poll))
+	p := cx.parsePoll(poll)
+	u, err := compileModuleCode(file, src, p)
 	if err != nil {
 		return nil, err
 	}
-	return cx.newSourceTextModule(u, hostDefined, true), nil
+	return cx.newSourceTextModule(u, hostDefined, true, p), nil
 }
 
 // ParseUnboundModule parses src as a source text module for no particular agent. poll, when not
@@ -222,7 +223,7 @@ func ParseUnboundModule(file, src string, poll func()) (*UnboundModule, error) {
 
 // BindModule creates a fresh module record of u in the current realm.
 func (cx *ExecutionContext) BindModule(u *UnboundModule, hostDefined any) *Module {
-	return cx.newSourceTextModule(*u, hostDefined, false)
+	return cx.newSourceTextModule(*u, hostDefined, false, cx.runningPoll())
 }
 
 // compileModuleCode parses and compiles the module src. The error is a [*SyntaxError] when src
@@ -245,7 +246,7 @@ func compileModuleCode(file, src string, poll func()) (UnboundModule, error) {
 	}, nil
 }
 
-func (cx *ExecutionContext) newSourceTextModule(u UnboundModule, hostDefined any, consume bool) *Module {
+func (cx *ExecutionContext) newSourceTextModule(u UnboundModule, hostDefined any, consume bool, poll func()) *Module {
 	m := &Module{
 		hostDefined: hostDefined,
 		env:         make([]*storage.Upvalue, len(u.code.Bindings)),
@@ -260,7 +261,7 @@ func (cx *ExecutionContext) newSourceTextModule(u UnboundModule, hostDefined any
 		module: m,
 		realm:  cx.realm,
 	}
-	m.body = cx.linkFunc(u.body, &m.ref, consume)
+	m.body = cx.linkFunc(u.body, &m.ref, consume, poll)
 	for i := range m.env {
 		m.env[i] = newCell(tdz)
 	}
@@ -390,10 +391,17 @@ func (m *Module) GetModuleNamespace() (storage.Value, error) {
 // SyntaxError.
 func (cx *ExecutionContext) ParseJSONModule(src string, hostDefined any) (*Module, error) {
 	v, err := cx.enter(func() storage.Value {
-		if cx.realm.parseJSON != nil {
-			return cx.realm.parseJSON(cx, wtf8.FromValidUTF8Poll(src, cx.Poll))
+		if len(src) > storage.MaxStringLength {
+			cx.ThrowRangeError("invalid string length")
 		}
-		return cx.Call(cx.Intrinsic(storage.IntrinsicJSONParse), storage.Undefined, cx.StringFromGo(src))
+		if cx.realm.parseJSON != nil {
+			w := wtf8.FromValidUTF8Poll(src, cx.Poll)
+			if len(w) > storage.MaxStringLength {
+				cx.ThrowRangeError("invalid string length")
+			}
+			return cx.realm.parseJSON(cx, w)
+		}
+		return cx.Call(cx.Intrinsic(storage.IntrinsicJSONParse), storage.Undefined, cx.HostString(src, true))
 	})
 	if err != nil {
 		return nil, err
@@ -729,6 +737,11 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 	if m.topLevelCapability != nil {
 		return storage.Value{O: m.topLevelCapability.promise}
 	}
+	if m.status == moduleEvaluating {
+		c := cx.newIntrinsicCapability()
+		m.topLevelCapability = c
+		return storage.Value{O: c.promise}
+	}
 	c := cx.newIntrinsicCapability()
 	m.topLevelCapability = c
 	var stack []*Module
@@ -745,6 +758,9 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 			s.status = moduleEvaluated
 			s.evalError = e
 			s.hasError = true
+			if s != m && s.topLevelCapability != nil {
+				cx.RejectCapability(s.topLevelCapability, e)
+			}
 		}
 		cx.RejectCapability(c, e)
 	} else if m.asyncOrder == asyncOrderUnset || m.asyncOrder == asyncOrderDone {
@@ -854,6 +870,26 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 					s.status = moduleEvaluatingAsync
 				}
 				s.cycleRoot = m
+				if s.topLevelCapability != nil {
+					if m.asyncOrder == asyncOrderUnset {
+						if s != root {
+							cx.ResolveCapability(s.topLevelCapability, storage.Undefined)
+						}
+					} else if s != m {
+						if m.topLevelCapability == nil {
+							m.topLevelCapability = s.topLevelCapability
+						} else {
+							sc := s.topLevelCapability
+							cx.addNativeReaction(m.topLevelCapability.promise, func(cx *ExecutionContext, v storage.Value, rejected bool) {
+								if rejected {
+									cx.RejectCapability(sc, v)
+									return
+								}
+								cx.ResolveCapability(sc, storage.Undefined)
+							})
+						}
+					}
+				}
 				if s == m {
 					break
 				}

@@ -3,7 +3,10 @@
 
 package bytecode
 
-import "slices"
+import (
+	"math/bits"
+	"slices"
+)
 
 // IsTailCall reports whether an instruction of op can replace the running frame with the frame
 // of a callee.
@@ -287,7 +290,8 @@ func fusionTriple(seq []Instr) bool {
 // in [result, f.NumClear) is uncaptured and never read before being unconditionally overwritten
 // on any path from function entry. It returns f.NumClear for generators, async functions,
 // functions with more than 64 such registers, and functions that use eval, with or arguments.
-func TrimClear(f *Func, clearFrom int) int {
+// poll, when not nil, is called periodically during long runs.
+func TrimClear(f *Func, clearFrom int, poll func()) int {
 	nclear := f.NumClear
 	code := f.Code
 	if clearFrom >= nclear || nclear > 64 || f.IsGenerator || f.IsAsync || len(code) == 0 {
@@ -303,6 +307,9 @@ func TrimClear(f *Func, clearFrom int) int {
 	}
 	pcs := make([]int, 0, len(code))
 	for pc := 0; pc < len(code); pc = NextPC(code, pc) {
+		if poll != nil && len(pcs)&1023 == 1023 {
+			poll()
+		}
 		switch code[pc].Op {
 		case OpEvalScope, OpWith, OpArguments, OpCallEval, OpCallEvalSpread,
 			OpTailCallEval, OpTailCallEvalSpread, OpYield, OpAwait:
@@ -314,10 +321,79 @@ func TrimClear(f *Func, clearFrom int) int {
 	if captured&cand == cand {
 		return nclear
 	}
+	// Bucket handler start/end boundaries so each backward pass maintains the union of
+	// live[h.Target] over active handlers in O(len(code) + len(f.Handlers)) time.
+	var enterHead, leaveHead []int32
+	var enterNext, leaveNext []int32
+	var hMask []uint64
+	hasHandlers := false
+	if len(f.Handlers) > 0 {
+		enterHead = make([]int32, len(code))
+		leaveHead = make([]int32, len(code))
+		for i := range enterHead {
+			enterHead[i] = -1
+			leaveHead[i] = -1
+		}
+		enterNext = make([]int32, len(f.Handlers))
+		leaveNext = make([]int32, len(f.Handlers))
+		hMask = make([]uint64, len(f.Handlers))
+		for i, h := range f.Handlers {
+			if poll != nil && i&1023 == 1023 {
+				poll()
+			}
+			start := max(int(h.Start), 0)
+			end := min(int(h.End), len(code))
+			if start >= end || h.Target < 0 || int(h.Target) >= len(code) {
+				continue
+			}
+			hasHandlers = true
+			enterNext[i] = enterHead[end-1]
+			enterHead[end-1] = int32(i)
+			if start > 0 {
+				leaveNext[i] = leaveHead[start-1]
+				leaveHead[start-1] = int32(i)
+			}
+		}
+	}
 	live := make([]uint64, len(code))
+	var steps int
 	for {
 		changed := false
+		var activeMask uint64
+		var bitCount [64]int32
+		evPC := len(code) - 1
 		for _, pc := range slices.Backward(pcs) {
+			if poll != nil {
+				steps++
+				if steps&1023 == 0 {
+					poll()
+				}
+			}
+			if hasHandlers {
+				for ; evPC >= pc; evPC-- {
+					for hi := enterHead[evPC]; hi >= 0; hi = enterNext[hi] {
+						m := live[f.Handlers[hi].Target] & cand
+						hMask[hi] = m
+						for x := m; x != 0; x &= x - 1 {
+							b := bits.TrailingZeros64(x)
+							if bitCount[b] == 0 {
+								activeMask |= 1 << uint(b)
+							}
+							bitCount[b]++
+						}
+					}
+					for hi := leaveHead[evPC]; hi >= 0; hi = leaveNext[hi] {
+						m := hMask[hi]
+						for x := m; x != 0; x &= x - 1 {
+							b := bits.TrailingZeros64(x)
+							bitCount[b]--
+							if bitCount[b] == 0 {
+								activeMask &^= 1 << uint(b)
+							}
+						}
+					}
+				}
+			}
 			in, x, ops := instrAt(code, pc)
 			var out uint64
 			if flow := opcodes[in.Op].flow; flow == FlowNext || flow == FlowNextOrSkip {
@@ -338,14 +414,8 @@ func TrimClear(f *Func, clearFrom int) int {
 					}
 				}
 			}
-			var handlerOut uint64
-			for _, h := range f.Handlers {
-				if h.Covers(pc) && int(h.Target) < len(code) {
-					handlerOut |= live[h.Target]
-				}
-			}
 			use := ops.readMask(in, x, nclear)
-			inLive := ((out &^ clearedDef(in, nclear)) | handlerOut | use) & cand
+			inLive := ((out &^ clearedDef(in, nclear)) | activeMask | use) & cand
 			if inLive != live[pc] {
 				live[pc] = inLive
 				changed = true

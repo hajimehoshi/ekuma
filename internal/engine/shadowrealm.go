@@ -37,7 +37,7 @@ func (cx *ExecutionContext) EvalInRealm(target RealmRef, src wtf8.String) (stora
 	var result, e storage.Value
 	var ok bool
 	target.Enter(func(tcx *ExecutionContext) {
-		f := tcx.newScriptFunction(tcx.link(bc, tcx.realm.referrer))
+		f := tcx.newScriptFunction(tcx.link(bc, tcx.realm.referrer, tcx.Poll))
 		e, ok = tcx.Completion(func() {
 			result = tcx.Call(f, storage.Value{O: tcx.realm.GlobalThis})
 		})

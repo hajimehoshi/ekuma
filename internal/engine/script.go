@@ -62,11 +62,17 @@ type Script struct {
 // then during a long parse, and may stop it by panicking. While JavaScript is running, an
 // interruption also stops the parse.
 func (cx *ExecutionContext) ParseScript(file string, src wtf8.String, poll func()) (*Script, error) {
-	bc, err := compileScriptCode(file, src, cx.parsePoll(poll))
+	p := cx.parsePoll(poll)
+	bc, err := compileScriptCode(file, src, p)
 	if err != nil {
 		return nil, err
 	}
-	return cx.NewScript(bc), nil
+	return &Script{
+		code: cx.link(bc, &scriptOrModule{
+			file:  bc.File,
+			realm: cx.realm,
+		}, p),
+	}, nil
 }
 
 // NewScript binds a compiled script to the current realm and takes ownership of its bytecode.
@@ -75,7 +81,7 @@ func (cx *ExecutionContext) NewScript(code *bytecode.Func) *Script {
 		code: cx.link(code, &scriptOrModule{
 			file:  code.File,
 			realm: cx.realm,
-		}),
+		}, cx.runningPoll()),
 	}
 }
 
@@ -164,7 +170,7 @@ func (cx *ExecutionContext) compileFunction(file string, params, body wtf8.Strin
 		return nil, toSyntaxError(file, err)
 	}
 	// The function has the active ScriptOrModule of its creation.
-	return cx.link(bc, cx.activeScriptOrModule()), nil
+	return cx.link(bc, cx.activeScriptOrModule(), cx.Poll), nil
 }
 
 // toSyntaxError converts an error of the parser or the compiler for the source file to a

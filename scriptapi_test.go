@@ -1537,3 +1537,11 @@ func TestSegmenterSegmentCancellation(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestParseManyHandlers(t *testing.T) {
+	var vm ekuma.VM
+	src := "function f(){var a=1,b=2;" + strings.Repeat("[a,b]=[b,a];", 40000) + "}"
+	if _, err := vm.ParseScript(t.Context(), "many-handlers.js", src); err != nil {
+		t.Fatal(err)
+	}
+}

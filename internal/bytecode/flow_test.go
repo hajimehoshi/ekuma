@@ -157,7 +157,7 @@ func TestTrimClear(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 2},
 			},
 		}
-		if got := bytecode.TrimClear(f, 1); got != 1 {
+		if got := bytecode.TrimClear(f, 1, nil); got != 1 {
 			t.Fatalf("TrimClear = %d, want 1", got)
 		}
 	})
@@ -172,7 +172,7 @@ func TestTrimClear(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 1},
 			},
 		}
-		if got := bytecode.TrimClear(f, 1); got != 3 {
+		if got := bytecode.TrimClear(f, 1, nil); got != 3 {
 			t.Fatalf("TrimClear = %d, want 3", got)
 		}
 	})
@@ -188,7 +188,7 @@ func TestTrimClear(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 2},
 			},
 		}
-		if got := bytecode.TrimClear(f, 1); got != 3 {
+		if got := bytecode.TrimClear(f, 1, nil); got != 3 {
 			t.Errorf("TrimClear = %d, want 3", got)
 		}
 	})
@@ -204,7 +204,7 @@ func TestTrimClear(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 2},
 			},
 		}
-		if got := bytecode.TrimClear(f, 1); got != 1 {
+		if got := bytecode.TrimClear(f, 1, nil); got != 1 {
 			t.Errorf("TrimClear = %d, want 1", got)
 		}
 	})
@@ -222,7 +222,7 @@ func TestTrimClear(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 1},
 			},
 		}
-		if got := bytecode.TrimClear(f, 1); got != 2 {
+		if got := bytecode.TrimClear(f, 1, nil); got != 2 {
 			t.Fatalf("TrimClear = %d, want 2", got)
 		}
 	})
@@ -241,7 +241,7 @@ func TestTrimClear(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 1},
 			},
 		}
-		if got := bytecode.TrimClear(f, 1); got != 2 {
+		if got := bytecode.TrimClear(f, 1, nil); got != 2 {
 			t.Fatalf("TrimClear = %d, want 2", got)
 		}
 	})
@@ -257,8 +257,71 @@ func TestTrimClear(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 1},
 			},
 		}
-		if got := bytecode.TrimClear(f, 1); got != 2 {
+		if got := bytecode.TrimClear(f, 1, nil); got != 2 {
 			t.Fatalf("TrimClear = %d, want 2", got)
+		}
+	})
+
+	t.Run("NestedHandlers", func(t *testing.T) {
+		// Inner handler covers [1, 3) and reads reg 2; outer covers [0, 4) and reads reg 1.
+		// pc 0 assigns reg 2, so reg 2 is overwritten before entering the inner handler,
+		// while reg 1 is live at pc 0 via the outer handler.
+		f := &bytecode.Func{
+			NumParams: 1,
+			NumClear:  3,
+			NumRegs:   4,
+			Handlers: []bytecode.Handler{
+				{Start: 1, End: 3, Target: 4, Reg: 3},
+				{Start: 0, End: 4, Target: 5, Reg: 3},
+			},
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpLoadInt, A: 2, B: 1},
+				{Op: bytecode.OpCallUndef, A: 1, B: 0, C: 0},
+				{Op: bytecode.OpReturn, A: 1},
+				{Op: bytecode.OpReturn, A: 1},
+				{Op: bytecode.OpReturn, A: 2},
+				{Op: bytecode.OpReturn, A: 1},
+			},
+		}
+		if got := bytecode.TrimClear(f, 1, nil); got != 2 {
+			t.Errorf("TrimClear = %d, want 2", got)
+		}
+	})
+
+	t.Run("PollStops", func(t *testing.T) {
+		const n = 3000
+		code := make([]bytecode.Instr, n+1)
+		handlers := make([]bytecode.Handler, n)
+		for i := range n {
+			code[i] = bytecode.Instr{Op: bytecode.OpLoadInt, A: 1, B: int32(i)}
+			handlers[i] = bytecode.Handler{Start: int32(i), End: int32(i + 1), Target: n, Reg: 2}
+		}
+		code[n] = bytecode.Instr{Op: bytecode.OpReturn, A: 1}
+		f := &bytecode.Func{
+			NumParams: 1,
+			NumClear:  2,
+			NumRegs:   3,
+			Code:      code,
+			Handlers:  handlers,
+		}
+		type stop struct{}
+		var polls int
+		var stopped bool
+		func() {
+			defer func() {
+				if r := recover(); r == (stop{}) {
+					stopped = true
+				} else if r != nil {
+					panic(r)
+				}
+			}()
+			bytecode.TrimClear(f, 1, func() {
+				polls++
+				panic(stop{})
+			})
+		}()
+		if !stopped || polls == 0 {
+			t.Errorf("stopped=%v polls=%d, want stopped=true and polls>0", stopped, polls)
 		}
 	})
 }

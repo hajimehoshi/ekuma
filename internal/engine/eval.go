@@ -167,7 +167,7 @@ func (cx *ExecutionContext) evalCode(fp *storage.FuncProto, site int, src wtf8.S
 		return p
 	}
 	bc := cx.compileEval(fp, site, src)
-	p := cx.link(bc, script)
+	p := cx.link(bc, script, cx.Poll)
 	// Every evaluation of a tagged template in new eval code has template objects of its own.
 	if !hasTemplates(bc) {
 		cx.realm.evals.add(k, p)

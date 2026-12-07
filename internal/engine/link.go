@@ -15,20 +15,23 @@ func scriptOrModuleOf(p *storage.FuncProto) *scriptOrModule {
 
 // link converts the compiled function f and the functions nested in it to their runtime form.
 // script is their [[ScriptOrModule]]. The constants and keys of f are no longer available
-// afterwards.
-func (cx *ExecutionContext) link(f *bytecode.Func, script *scriptOrModule) *storage.FuncProto {
-	return cx.linkFunc(f, script, true)
+// afterwards. poll, when not nil, is called periodically during long links.
+func (cx *ExecutionContext) link(f *bytecode.Func, script *scriptOrModule, poll func()) *storage.FuncProto {
+	return cx.linkFunc(f, script, true, poll)
 }
 
 // linkShared is like [ExecutionContext.link], but leaves f unchanged, so that any number of agents can link f,
 // also at the same time.
 func (cx *ExecutionContext) linkShared(f *bytecode.Func, script *scriptOrModule) *storage.FuncProto {
-	return cx.linkFunc(f, script, false)
+	return cx.linkFunc(f, script, false, cx.runningPoll())
 }
 
 // linkFunc implements [ExecutionContext.link] and [ExecutionContext.linkShared]. consume says whether the constants and keys
 // of f are dropped.
-func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, consume bool) *storage.FuncProto {
+func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, consume bool, poll func()) *storage.FuncProto {
+	if poll != nil {
+		poll()
+	}
 	legacy := !f.Strict && !f.IsArrow && !f.IsMethod && !f.IsGenerator && !f.IsAsync && !f.IsClassConstructor
 	p := &storage.FuncProto{
 		Func:               f,
@@ -79,8 +82,11 @@ func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, c
 		}
 		break
 	}
-	p.Nclear = bytecode.TrimClear(f, p.ClearFrom)
+	p.Nclear = bytecode.TrimClear(f, p.ClearFrom, poll)
 	for i, c := range f.Consts {
+		if poll != nil && i&1023 == 1023 {
+			poll()
+		}
 		switch c.Kind {
 		case bytecode.ConstUndefined:
 			p.Consts[i] = storage.Undefined
@@ -101,6 +107,9 @@ func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, c
 		}
 	}
 	for i, k := range f.Keys {
+		if poll != nil && i&1023 == 1023 {
+			poll()
+		}
 		p.Keys[i] = cx.Intern(k)
 	}
 	for _, d := range f.Upvals {
@@ -109,12 +118,15 @@ func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, c
 		}
 	}
 	for i, q := range f.Protos {
-		p.Protos[i] = cx.linkFunc(q, script, consume)
+		p.Protos[i] = cx.linkFunc(q, script, consume, poll)
 	}
 	for i, r := range f.RegExps {
 		p.RegExps[i].Literal = r
 	}
 	for i, t := range f.Templates {
+		if poll != nil && i&1023 == 1023 {
+			poll()
+		}
 		site := storage.TemplateSite{
 			Cooked: make([]storage.Value, len(t.Cooked)),
 			Raw:    make([]storage.Value, len(t.Raw)),
@@ -132,6 +144,9 @@ func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, c
 	if len(f.ObjectLits) > 0 {
 		p.ObjectLitShapes = make([]*storage.Shape, len(f.ObjectLits))
 		for i, keys := range f.ObjectLits {
+			if poll != nil && i&1023 == 1023 {
+				poll()
+			}
 			s := cx.realmPart.Shapes.Object
 			for _, k := range keys {
 				s = s.With(p.Keys[k], storage.FlagsData)
