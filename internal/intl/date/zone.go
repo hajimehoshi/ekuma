@@ -283,6 +283,56 @@ func (z *zoneFormatter) territoryName(r string) string {
 	return v
 }
 
+type specificZoneKey struct {
+	locale locale.CLDR
+	id     string
+	mz     string
+	long   bool
+	dst    bool
+}
+
+const maxSpecificZoneCache = 256
+
+var (
+	specificZoneMu    sync.RWMutex
+	specificZoneCache = map[specificZoneKey]string{}
+)
+
+func lookupSpecificZoneCache(k specificZoneKey) (string, bool) {
+	specificZoneMu.RLock()
+	defer specificZoneMu.RUnlock()
+	v, ok := specificZoneCache[k]
+	return v, ok
+}
+
+func storeSpecificZoneCache(k specificZoneKey, v string) {
+	specificZoneMu.Lock()
+	defer specificZoneMu.Unlock()
+	if len(specificZoneCache) >= maxSpecificZoneCache {
+		clear(specificZoneCache)
+	}
+	specificZoneCache[k] = v
+}
+
+func (z *zoneFormatter) lookupSpecific(id, mzName string, long, dst bool) string {
+	key := "ss"
+	switch {
+	case long && dst:
+		key = "ld"
+	case long:
+		key = "ls"
+	case dst:
+		key = "sd"
+	}
+	if s := z.name("z" + id + "|" + key); s != "" {
+		return s
+	}
+	if mzName != "" {
+		return z.name("m" + mzName + "|" + key)
+	}
+	return ""
+}
+
 // specific returns the specific name of tz at Unix millisecond t, or empty if unavailable.
 func (z *zoneFormatter) specific(tz temporal.TimeZone, t int64, long bool) string {
 	id := cldrZoneID(tz.ID())
@@ -294,22 +344,20 @@ func (z *zoneFormatter) specific(tz temporal.TimeZone, t int64, long bool) strin
 		id = "Etc/GMT"
 	}
 	mz := metazoneOf(id, floorDiv(t, 1000))
-	key := "s"
-	if long {
-		key = "l"
+	dst := mz.isDST(tz, t)
+	k := specificZoneKey{
+		locale: z.data.chain[0],
+		id:     id,
+		mz:     mz.name,
+		long:   long,
+		dst:    dst,
 	}
-	if mz.isDST(tz, t) {
-		key += "d"
-	} else {
-		key += "s"
-	}
-	if s := z.name("z" + id + "|" + key); s != "" {
+	if s, ok := lookupSpecificZoneCache(k); ok {
 		return s
 	}
-	if mz.name != "" {
-		return z.name("m" + mz.name + "|" + key)
-	}
-	return ""
+	s := z.lookupSpecific(id, mz.name, long, dst)
+	storeSpecificZoneCache(k, s)
+	return s
 }
 
 // DateTimeZoneName returns a localized name for tz at Unix millisecond t with the given
@@ -324,10 +372,25 @@ func DateTimeZoneName(l locale.CLDR, tz datetime.TimeZone, t, offset int64) stri
 	if offsetAt(z, t)/60000 != offset/60000 {
 		return ""
 	}
+	id := cldrZoneID(z.ID())
+	mz := metazoneOf(id, floorDiv(t, 1000))
+	dst := mz.isDST(z, t)
+	k := specificZoneKey{
+		locale: l,
+		id:     id,
+		mz:     mz.name,
+		long:   true,
+		dst:    dst,
+	}
+	if s, ok := lookupSpecificZoneCache(k); ok {
+		return s
+	}
 	f := zoneFormatter{
 		data: localeDataFor(l, "gregory"),
 	}
-	return f.specific(z, t, true)
+	s := f.lookupSpecific(id, mz.name, true, dst)
+	storeSpecificZoneCache(k, s)
+	return s
 }
 
 // genericLocation returns the generic location name of the zone id.
