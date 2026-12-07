@@ -1301,17 +1301,50 @@ func typedArraySubarray(cx *engine.ExecutionContext, this storage.Value, args []
 	n, _ := t.Length()
 	start := numconv.RelativeIndex(cx.ToIntegerOrInfinity(arg(args, 0)), n)
 	size := t.ElementType().Size()
-	begin := storage.Number(float64(t.ByteOffset() + start*size))
-	buf := storage.ObjectValue(t.Buffer())
-	var a *storage.Object
-	if end := arg(args, 1); t.IsLengthTracking() && end.IsUndefined() {
-		a, _ = typedArraySpeciesCreate(cx, this.Object(), t, []storage.Value{buf, begin}, false)
-	} else {
+	beginByteOffset := t.ByteOffset() + start*size
+	bufObj := t.Buffer()
+	end := arg(args, 1)
+	tracking := t.IsLengthTracking() && end.IsUndefined()
+	var newLen int
+	if !tracking {
 		e := n
 		if !end.IsUndefined() {
 			e = numconv.RelativeIndex(cx.ToIntegerOrInfinity(end), n)
 		}
-		a, _ = typedArraySpeciesCreate(cx, this.Object(), t, []storage.Value{buf, begin, storage.Number(float64(max(e-start, 0)))}, false)
+		newLen = max(e-start, 0)
+	}
+	typ := t.ElementType()
+	defaultCtor := cx.Intrinsic(engine.TypedArrayConstructorIntrinsic(typ))
+	c := speciesConstructor(cx, this.Object(), defaultCtor)
+	if c == defaultCtor {
+		b := storage.ArrayBufferData(storage.ObjectValue(bufObj))
+		if b.IsDetached() {
+			cx.ThrowTypeError("cannot construct " + typedArrayNames[typ] + " on a detached ArrayBuffer")
+		}
+		bl := b.ByteLength()
+		proto := cx.Intrinsic(engine.TypedArrayPrototypeIntrinsic(typ))
+		if tracking {
+			if beginByteOffset > bl {
+				cx.ThrowRangeError("start offset " + itoa(int64(beginByteOffset)) + " is outside the bounds of the buffer")
+			}
+			return storage.ObjectValue(cx.NewTypedArrayObject(proto, typ, bufObj, beginByteOffset, -1))
+		}
+		if beginByteOffset+newLen*size > bl {
+			cx.ThrowRangeError("invalid typed array length: " + itoa(int64(newLen)))
+		}
+		return storage.ObjectValue(cx.NewTypedArrayObject(proto, typ, bufObj, beginByteOffset, newLen))
+	}
+	buf := storage.ObjectValue(bufObj)
+	begin := storage.Number(float64(beginByteOffset))
+	var speciesArgs []storage.Value
+	if tracking {
+		speciesArgs = []storage.Value{buf, begin}
+	} else {
+		speciesArgs = []storage.Value{buf, begin, storage.Number(float64(newLen))}
+	}
+	a, r := createFromConstructor(cx, c, speciesArgs, false)
+	if r.ElementType().IsBigInt() != typ.IsBigInt() {
+		cx.ThrowTypeError("typed array species constructor returned a typed array of a different content type")
 	}
 	return storage.ObjectValue(a)
 }
