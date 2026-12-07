@@ -14,7 +14,7 @@ require (
 	github.com/robertkrimen/otto v0.5.1
 	github.com/tommie/v8go v0.45.0
 	golang.org/x/mod v0.43.0
-	modernc.org/quickjs v0.27.0
+	modernc.org/quickjs v0.28.0
 )
 
 require (
@@ -41,10 +41,10 @@ require (
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 	gopkg.in/sourcemap.v1 v1.0.5 // indirect
-	modernc.org/libc v1.79.0 // indirect
-	modernc.org/libquickjs v0.14.0 // indirect
+	modernc.org/libc v1.83.0 // indirect
+	modernc.org/libquickjs v0.16.0 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
-	modernc.org/memory v1.12.1 // indirect
+	modernc.org/memory v1.13.1 // indirect
 )
 
 replace github.com/hajimehoshi/ekuma => ../

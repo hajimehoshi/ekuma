@@ -23,7 +23,7 @@ import (
 const QuickJSRepository = "github.com/bellard/quickjs"
 
 // QuickJSVersion is the version of QuickJS in C as a pseudo-version of its repository: the
-// release 2026-06-04, which modernc.org/libquickjs v0.14.0 translates.
+// release 2026-06-04, which modernc.org/libquickjs v0.16.0 translates.
 const QuickJSVersion = "v0.0.0-20260604125329-3d5e064e9dd6"
 
 const (
