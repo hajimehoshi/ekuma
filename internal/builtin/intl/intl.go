@@ -239,6 +239,7 @@ type numberLocaleCacheEntry struct {
 type dateLocaleCacheEntry struct {
 	defaultLocale string
 	tzGen         uint64
+	tzName        string
 	hasLocale     bool
 	locale        wtf8.String
 	dtf           *dateTimeFormatData

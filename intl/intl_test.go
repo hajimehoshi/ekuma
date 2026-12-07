@@ -755,3 +755,35 @@ func TestNumberFormatCompactRangeCollapse(t *testing.T) {
 		t.Errorf("compact formatRange = %q, want %q", got, want)
 	}
 }
+
+func TestDateToLocaleStringHostTimeZoneChange(t *testing.T) {
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newYork, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := time.Local
+	t.Cleanup(func() { time.Local = original })
+
+	var vm ekuma.VM
+	realm := vm.InitialRealm()
+
+	time.Local = tokyo
+	gotTokyo := evalLocale(t, realm, `
+		[new Date(0).toLocaleString("en-US"), new Date(0).toLocaleDateString("en-US"), new Date(0).toLocaleTimeString("en-US")].join("|");
+	`)
+	if want := "1/1/1970, 9:00:00 AM|1/1/1970|9:00:00 AM"; gotTokyo != want {
+		t.Errorf("Asia/Tokyo: got %q, want %q", gotTokyo, want)
+	}
+
+	time.Local = newYork
+	gotNY := evalLocale(t, realm, `
+		[new Date(0).toLocaleString("en-US"), new Date(0).toLocaleDateString("en-US"), new Date(0).toLocaleTimeString("en-US")].join("|");
+	`)
+	if want := "12/31/1969, 7:00:00 PM|12/31/1969|7:00:00 PM"; gotNY != want {
+		t.Errorf("America/New_York: got %q, want %q", gotNY, want)
+	}
+}
