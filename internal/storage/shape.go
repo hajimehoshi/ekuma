@@ -93,9 +93,13 @@ type Shape struct {
 	// property with FlagsData.
 	plainData bool
 
-	// branchSlots is, for a shared shape that has had more than one transition, the largest
-	// number of properties that objects were given after its own, up to maxInstanceSlots.
-	branchSlots uint8
+	// extraSlots is the largest number of properties that objects were given after this shape's
+	// own, up to maxInstanceSlots.
+	extraSlots uint8
+
+	// transSlot indexes [Space.transCache] for fast strong lookup of a recent transition from
+	// this shape.
+	transSlot uint8
 
 	// ReadID identifies this shape in its agent's megamorphic read caches. Zero is unassigned.
 	ReadID uint32
@@ -121,6 +125,14 @@ type deletion struct {
 type ShapeEntry struct {
 	Key *Object
 	Prop
+}
+
+// transCacheEntry caches one recent shape transition strongly in [Space.transCache].
+type transCacheEntry struct {
+	from  *Shape
+	key   *Object
+	to    *Shape
+	flags uint8
 }
 
 // transitionTable maps a property to the shared shape that adds it to a shape.
@@ -157,12 +169,12 @@ func (t *transitionTable) put(s *Shape) {
 		t.rest.put(ShapeKey{
 			Key:   only.Key,
 			Flags: only.Flags,
-		}, only, transitionsMinSweep, nil)
+		}, only, transitionsMinSweep, true, nil)
 	}
 	t.rest.put(ShapeKey{
 		Key:   s.Key,
 		Flags: s.Flags,
-	}, s, transitionsMinSweep, nil)
+	}, s, transitionsMinSweep, true, nil)
 }
 
 // empty reports whether no transition was ever added.
@@ -317,15 +329,35 @@ func (s *Shape) sharedHasEnumerableString() bool {
 
 // With returns the shared shape that has key in addition to the properties of s.
 func (s *Shape) With(key *Object, flags uint8) *Shape {
+	sp := s.Space
+	if sp != nil {
+		e := &sp.transCache[s.transSlot]
+		if e.from == s && e.key == key && e.flags == flags {
+			return e.to
+		}
+	}
 	k := ShapeKey{
 		Key:   key,
 		Flags: flags,
 	}
 	if t := s.Transitions.Get(k); t != nil {
+		if sp != nil {
+			sp.transCache[s.transSlot] = transCacheEntry{
+				from:  s,
+				key:   key,
+				to:    t,
+				flags: flags,
+			}
+		}
 		return t
 	}
+	var transSlot uint8
+	if sp != nil {
+		sp.nextTransSlot++
+		transSlot = sp.nextTransSlot
+	}
 	t := &Shape{
-		Space:     s.Space,
+		Space:     sp,
 		Realm:     s.Realm,
 		Proto:     s.Proto,
 		Family:    s.Family,
@@ -335,6 +367,7 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 		Flags:     flags,
 		Count:     s.Count + 1,
 		plainData: s.plainData && flags == FlagsData && key.Kind == KindString,
+		transSlot: transSlot,
 	}
 	if t.Count <= smallShapeSize {
 		t.Small = append(make([]ShapeEntry, 0, t.Count), s.Small...)
@@ -370,11 +403,17 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 		}
 	}
 	s.Transitions.put(t)
+	if sp != nil {
+		sp.transCache[s.transSlot] = transCacheEntry{
+			from:  s,
+			key:   key,
+			to:    t,
+			flags: flags,
+		}
+	}
 	d := 1
 	for p := s; p != nil && d <= maxInstanceSlots; p = p.Parent {
-		if p.Transitions.rest.Entries != nil {
-			p.branchSlots = max(p.branchSlots, uint8(d))
-		}
+		p.extraSlots = max(p.extraSlots, uint8(d))
 		d++
 	}
 	return t
@@ -607,6 +646,7 @@ func (sp *Space) NewShape(proto *Object, r *RealmPart, family shapeFamily) *Shap
 	if proto != nil {
 		sp.markPrototype(proto)
 	}
+	sp.nextTransSlot++
 	s := &Shape{
 		Space:     sp,
 		Realm:     r,
@@ -614,6 +654,7 @@ func (sp *Space) NewShape(proto *Object, r *RealmPart, family shapeFamily) *Shap
 		Family:    family,
 		Small:     []ShapeEntry{},
 		plainData: true,
+		transSlot: sp.nextTransSlot,
 	}
 	s.root = s
 	return s

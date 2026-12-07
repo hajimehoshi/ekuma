@@ -39,6 +39,9 @@ type Space struct {
 
 	lastReadShapeID uint32
 
+	nextTransSlot uint8
+	transCache    [256]transCacheEntry
+
 	sparseIndices sparseIndexCache
 
 	// IndexStrings holds the pre-packed strings of the smallest array indices that were made, by

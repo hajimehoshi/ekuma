@@ -258,7 +258,7 @@ func (t *stringTable) add(s wtf8.String, stringShape *Shape) *Object {
 		t.Interned.sweep(isKept)
 		t.addedBytes = 0
 	}
-	t.Interned.put(s, o, internedMinSweep, isKept)
+	t.Interned.put(s, o, internedMinSweep, len(s) > 1024, isKept)
 	return o
 }
 

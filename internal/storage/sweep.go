@@ -46,9 +46,10 @@ func (t *sweptTable[K, V]) get(key K) *V {
 }
 
 // put sets the value under key to v, which must not be nil. A table that has fewer than
-// minSweep entries is not swept. The values for which keep reports true are kept alive by the
-// table; keep may be nil.
-func (t *sweptTable[K, V]) put(key K, v *V, minSweep int, keep func(*V) bool) {
+// minSweep entries is not swept. When storeWeak is true, entries for which keep reports false are
+// stored weak immediately; otherwise they are stored strong until the next sweep. The values for
+// which keep reports true are kept alive by the table; keep may be nil.
+func (t *sweptTable[K, V]) put(key K, v *V, minSweep int, storeWeak bool, keep func(*V) bool) {
 	if t.Entries == nil {
 		t.Entries = map[K]sweptRef[V]{}
 	}
@@ -62,7 +63,7 @@ func (t *sweptTable[K, V]) put(key K, v *V, minSweep int, keep func(*V) bool) {
 			}
 		}
 	}
-	if keep != nil && keep(v) {
+	if !storeWeak || (keep != nil && keep(v)) {
 		t.Entries[key] = sweptRef[V]{strong: v}
 		return
 	}
