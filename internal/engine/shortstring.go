@@ -80,7 +80,7 @@ func (cx *ExecutionContext) TrimString(s storage.Value, start, end bool) storage
 	if len(trimmed) == len(text) {
 		return s
 	}
-	return cx.NewString(trimmed)
+	return cx.NewString(storage.DetachSlice(len(text), trimmed))
 }
 
 func (cx *ExecutionContext) trimShortString(s storage.Value, start, end bool) storage.Value {

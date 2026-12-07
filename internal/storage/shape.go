@@ -112,7 +112,7 @@ type Shape struct {
 // deletion is the shared shape that deleting the property key from a shared shape gives.
 type deletion struct {
 	key          *Object
-	shape        *Shape
+	shape        weak.Pointer[Shape]
 	slot         int32
 	configurable bool
 }
@@ -126,9 +126,9 @@ type ShapeEntry struct {
 // transitionTable maps a property to the shared shape that adds it to a shape.
 // The zero value is an empty table.
 type transitionTable struct {
-	// only is the shape of the sole transition while there is only one, and nil otherwise.
+	// only is the shape of the sole transition while there is only one, and zero otherwise.
 	// Its Key and Flags are the key of the transition.
-	only *Shape
+	only weak.Pointer[Shape]
 
 	// rest holds the transitions once there is more than one.
 	rest sweptTable[ShapeKey, Shape]
@@ -136,7 +136,7 @@ type transitionTable struct {
 
 // Get returns the shape under k, or nil.
 func (t *transitionTable) Get(k ShapeKey) *Shape {
-	if s := t.only; s != nil {
+	if s := t.only.Value(); s != nil {
 		if s.Key == k.Key && s.Flags == k.Flags {
 			return s
 		}
@@ -147,12 +147,13 @@ func (t *transitionTable) Get(k ShapeKey) *Shape {
 
 // put adds s under the key that s adds to its parent, which the table must not have.
 func (t *transitionTable) put(s *Shape) {
-	if t.only == nil && t.rest.Entries == nil {
-		t.only = s
-		return
-	}
-	if only := t.only; only != nil {
-		t.only = nil
+	if t.rest.Entries == nil {
+		only := t.only.Value()
+		if only == nil {
+			t.only = weak.Make(s)
+			return
+		}
+		t.only = weak.Pointer[Shape]{}
 		t.rest.put(ShapeKey{
 			Key:   only.Key,
 			Flags: only.Flags,
@@ -166,12 +167,12 @@ func (t *transitionTable) put(s *Shape) {
 
 // empty reports whether no transition was ever added.
 func (t *transitionTable) empty() bool {
-	return t.only == nil && t.rest.Entries == nil
+	return t.only == (weak.Pointer[Shape]{}) && t.rest.Entries == nil
 }
 
 // Len returns the number of entries.
 func (t *transitionTable) Len() int {
-	if t.only != nil {
+	if t.only.Value() != nil {
 		return 1
 	}
 	return len(t.rest.Entries)
@@ -371,7 +372,7 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 	s.Transitions.put(t)
 	d := 1
 	for p := s; p != nil && d <= maxInstanceSlots; p = p.Parent {
-		if p.Transitions.only == nil {
+		if p.Transitions.rest.Entries != nil {
 			p.branchSlots = max(p.branchSlots, uint8(d))
 		}
 		d++
@@ -388,7 +389,9 @@ const maxReadded = 16
 // key or adds more than maxReadded properties after it.
 func (s *Shape) Without(key *Object) *Shape {
 	if d := s.deletion; d != nil && d.key == key {
-		return d.shape
+		if t := d.shape.Value(); t != nil {
+			return t
+		}
 	}
 	// The properties after key, from the last one. Each can make a shape that the tree of shapes
 	// did not have yet.
@@ -416,7 +419,7 @@ func (s *Shape) Without(key *Object) *Shape {
 		s.deletion = &deletion{}
 	}
 	s.deletion.key = key
-	s.deletion.shape = t
+	s.deletion.shape = weak.Make(t)
 	s.deletion.slot = p.Count - 1
 	s.deletion.configurable = p.Flags&FlagConfigurable != 0
 	return t

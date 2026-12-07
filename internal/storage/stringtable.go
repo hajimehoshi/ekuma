@@ -4,6 +4,8 @@
 package storage
 
 import (
+	"strings"
+
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -235,6 +237,9 @@ func (t *stringTable) lookup(s wtf8.String) *Object {
 // add creates the property key of the string s, which must not be interned, with the shape
 // stringShape.
 func (t *stringTable) add(s wtf8.String, stringShape *Shape) *Object {
+	if len(s) > shortstrings.MaxBytes {
+		s = wtf8.String(strings.Clone(string(s)))
+	}
 	o := newText(&textObject{
 		Kind:       KindString,
 		flags:      ObjInterned,

@@ -5,6 +5,7 @@ Bool
 CompareStrings
 CopyBufferBytes
 DataViewData
+DetachSlice
 DisposableStackState
 Element
 ElementBits

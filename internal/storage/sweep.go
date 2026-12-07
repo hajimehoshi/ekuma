@@ -18,10 +18,14 @@ type sweptTable[K comparable, V any] struct {
 
 	// sweepAt is the number of entries at which the next insertion sweeps the table.
 	sweepAt int
+
+	// inserts counts insertions since the last GC epoch check, and epoch is the GC epoch at
+	// the last sweep.
+	inserts uint32
+	epoch   uint32
 }
 
-// sweptRef is the value of an entry of a [sweptTable]: strong until the first sweep after its
-// insertion, and weak from then on.
+// sweptRef is the value of an entry of a [sweptTable]: strong for kept values, weak otherwise.
 type sweptRef[V any] struct {
 	strong *V
 	weak   weak.Pointer[V]
@@ -48,15 +52,23 @@ func (t *sweptTable[K, V]) put(key K, v *V, minSweep int, keep func(*V) bool) {
 	}
 	if len(t.Entries) >= max(t.sweepAt, minSweep) {
 		t.sweep(keep)
+	} else if len(t.Entries) >= minSweep {
+		t.inserts++
+		if t.inserts&255 == 0 {
+			if ep := currentGCEpoch(); ep != t.epoch {
+				t.sweep(keep)
+			}
+		}
 	}
-	t.Entries[key] = sweptRef[V]{strong: v}
+	if keep != nil && keep(v) {
+		t.Entries[key] = sweptRef[V]{strong: v}
+		return
+	}
+	t.Entries[key] = sweptRef[V]{weak: weak.Make(v)}
 }
 
-// sweep removes the entries whose values were collected and makes the others weak, except
-// those for which keep reports true.
+// sweep removes the entries whose values were collected.
 func (t *sweptTable[K, V]) sweep(keep func(*V) bool) {
-	// A weak pointer costs far more to make than a lookup, so only the entries that live
-	// until a sweep get one.
 	n := len(t.Entries)
 	for k, r := range t.Entries {
 		if r.strong != nil {
@@ -77,10 +89,7 @@ func (t *sweptTable[K, V]) sweep(keep func(*V) bool) {
 		maps.Copy(m, t.Entries)
 		t.Entries = m
 	}
-	// The entries made weak now are counted as alive although many may be collected by the
-	// next sweep. Growing by half before that keeps the size within about three times the
-	// number of entries that stay alive, and the time of the sweeps within a constant per
-	// insertion.
 	n = len(t.Entries)
 	t.sweepAt = n + n/2
+	t.epoch = currentGCEpoch()
 }

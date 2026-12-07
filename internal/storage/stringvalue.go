@@ -401,13 +401,24 @@ func (v Value) WriteShortString(b *strings.Builder) {
 	b.Write(data[:len(v.O.Text())])
 }
 
+// DetachSlice returns a standalone copy of piece when it is longer than shortstrings.MaxBytes
+// and holds at most a quarter of a parent string of at least 256 bytes, so short slices do not
+// pin large source strings.
+func DetachSlice(parentLen int, piece wtf8.String) wtf8.String {
+	if len(piece) > shortstrings.MaxBytes && parentLen >= 256 && len(piece) <= parentLen/4 {
+		return wtf8.String(strings.Clone(string(piece)))
+	}
+	return piece
+}
+
 // Substring returns the code units of s from start up to end, which must be in range and in order.
 func (r *RealmPart) Substring(s Value, start, end int) Value {
 	if !s.IsShortString() {
+		sub := DetachSlice(len(s.O.Text()), s.O.Substring(start, end))
 		if s.O.IsASCII() {
-			return r.NewASCIIString(s.O.Substring(start, end))
+			return r.NewASCIIString(sub)
 		}
-		return r.NewString(s.O.Substring(start, end))
+		return r.NewString(sub)
 	}
 	if start == end {
 		return EmptyString()

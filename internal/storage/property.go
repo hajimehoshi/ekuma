@@ -824,10 +824,12 @@ func (sp *Space) DeletePlainNamed(o, key *Object) (deleted, handled bool) {
 	old := o.shape
 	if !old.Private {
 		if d := old.deletion; d != nil && d.key == key && d.configurable {
-			o.removeSlot(int(d.slot))
-			o.shape = d.shape
-			sp.TouchProto(o)
-			return true, true
+			if next := d.shape.Value(); next != nil {
+				o.removeSlot(int(d.slot))
+				o.shape = next
+				sp.TouchProto(o)
+				return true, true
+			}
 		}
 	}
 	p, ok := old.Lookup(key)

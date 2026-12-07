@@ -578,10 +578,11 @@ const branchedInstanceSlots = 4
 // more when they went on with different properties.
 func NewInstance(s *Shape) *Object {
 	n := 0
-	for t := s; n < maxInstanceSlots; t = t.Transitions.only {
-		if t.Transitions.only == nil {
+	for t := s; n < maxInstanceSlots; {
+		next := t.Transitions.only.Value()
+		if next == nil {
 			switch {
-			case t.Transitions.empty():
+			case t.Transitions.rest.Entries == nil:
 			case t == s:
 				// The prototype of a subclass also starts with s.
 				n = branchedInstanceSlots
@@ -592,6 +593,7 @@ func NewInstance(s *Shape) *Object {
 			break
 		}
 		n++
+		t = next
 	}
 	o, slots := NewObjectWithStorage(min(n, maxInstanceSlots))
 	o.Kind = KindObject
@@ -638,7 +640,7 @@ func ctorFalsyDefault(v, def Value) Value {
 func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object {
 	fields := sc.Fields
 	nf := len(fields)
-	if finalShape.Transitions.only == nil && finalShape.Transitions.empty() {
+	if finalShape.Transitions.empty() {
 		switch nf {
 		case 1:
 			var v0 Value
@@ -727,14 +729,16 @@ func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object 
 		}
 	}
 	room := nf
-	for t := finalShape; room < maxInstanceSlots; t = t.Transitions.only {
-		if t.Transitions.only == nil {
-			if !t.Transitions.empty() {
+	for t := finalShape; room < maxInstanceSlots; {
+		next := t.Transitions.only.Value()
+		if next == nil {
+			if t.Transitions.rest.Entries != nil {
 				room += int(t.branchSlots)
 			}
 			break
 		}
 		room++
+		t = next
 	}
 	o, slots := NewObjectWithStorage(min(max(room, nf), maxInstanceSlots))
 	o.Kind = KindObject
@@ -750,7 +754,7 @@ func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object 
 // vals (1 <= len(vals) <= 4).
 func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 	nf := len(vals)
-	if finalShape.Transitions.only == nil && finalShape.Transitions.empty() {
+	if finalShape.Transitions.empty() {
 		switch nf {
 		case 1:
 			w := &objectWith[[1]Value]{
@@ -795,14 +799,16 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 		}
 	}
 	room := nf
-	for t := finalShape; room < maxInstanceSlots; t = t.Transitions.only {
-		if t.Transitions.only == nil {
-			if !t.Transitions.empty() {
+	for t := finalShape; room < maxInstanceSlots; {
+		next := t.Transitions.only.Value()
+		if next == nil {
+			if t.Transitions.rest.Entries != nil {
 				room += int(t.branchSlots)
 			}
 			break
 		}
 		room++
+		t = next
 	}
 	o, slots := NewObjectWithStorage(min(max(room, nf), maxInstanceSlots))
 	o.Kind = KindObject
