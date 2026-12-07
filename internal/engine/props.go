@@ -1010,7 +1010,7 @@ func (cx *ExecutionContext) DeleteProp(o *storage.Object, k storage.PropKey) boo
 	}
 	if k.Key == nil {
 		if o.HasElementAt(k.Idx) {
-			o.StoreElement(k.Idx, storage.Hole)
+			cx.DeleteElement(o, k.Idx)
 			return true
 		}
 		switch o.Class {

@@ -122,10 +122,62 @@ func (c *sparseIndexCache) addedKeys(s *Shape, buf []*Object) ([]*Object, bool) 
 // array index properties of an object into elems.
 const denseFactor = 4
 
+// minSparsifyElems is the smallest dense elems length at which deletions or growth check whether
+// mostly-hole elements should move to sparse storage.
+const minSparsifyElems = 2048
+
+// sparsifyFactor is the number of slots per live element above which dense elems move to sparse
+// storage. It is larger than denseFactor to avoid oscillating.
+const sparsifyFactor = 8
+
 // growElems reports whether storing the index i should extend elems.
 func growElems(elems []Value, i uint32) bool {
 	n := int64(len(elems))
 	return int64(i) < int64(cap(elems)) || int64(i) <= n+n/2+16
+}
+
+// DeleteElement deletes the dense element at index i of o, which must exist, and moves the
+// remaining elements of o to sparse storage when o.elems has become mostly holes.
+func (r *RealmPart) DeleteElement(o *Object, i uint32) {
+	o.StoreElement(i, Hole)
+	n := len(o.elems)
+	if n >= minSparsifyElems {
+		mask := uint32(1)<<(bits.Len(uint(n))-4) - 1
+		if i&mask == 0 {
+			r.sparsifyElems(o)
+		}
+	}
+}
+
+// sparsifyElems moves the non-hole elements of o.elems into o's shape and releases o.elems when
+// o.elems is sparser than 1/sparsifyFactor. It reports whether it sparsified o.
+func (r *RealmPart) sparsifyElems(o *Object) bool {
+	if o.Kind != KindArray && o.Class != ClassObject || o.flags&(ObjExotic|ObjNotExtensible) != 0 {
+		return false
+	}
+	elems := o.elems
+	threshold := len(elems) / sparsifyFactor
+	live := 0
+	for _, e := range elems {
+		if !e.IsHole() {
+			live++
+			if live > threshold {
+				return false
+			}
+		}
+	}
+	o.flags |= ObjSparse
+	elems = o.detachElems()
+	if live > PrivateShapeThreshold && !o.shape.Private {
+		o.MakePrivate()
+	}
+	for idx, e := range elems {
+		if !e.IsHole() {
+			r.Add(o, r.IndexName(uint32(idx)), e, FlagsData)
+		}
+	}
+	o.leaveElems(elems)
+	return true
 }
 
 // AddIndex creates the data property with the array index i on o, which has no such own property.
@@ -167,17 +219,21 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 			return true
 		}
 		if growElems(o.elems, i) {
-			o.ReserveElems(int(i) + 1 - n)
-			for uint32(len(o.elems)) < i {
-				o.pushElem(Hole)
+			if int(i) >= cap(o.elems) && len(o.elems) >= minSparsifyElems && r.sparsifyElems(o) {
+				// Dense elems were mostly holes and moved to sparse storage; fall through.
+			} else {
+				o.ReserveElems(int(i) + 1 - n)
+				for uint32(len(o.elems)) < i {
+					o.pushElem(Hole)
+				}
+				o.pushElem(val)
+				// The elements may have reached the indices in the shape. Checking only when their
+				// number passes a power of two bounds the cost of the checks by that of the growth.
+				if o.flags&ObjSparse != 0 && bits.Len(uint(n)) != bits.Len(uint(len(o.elems))) {
+					r.densify(o)
+				}
+				return true
 			}
-			o.pushElem(val)
-			// The elements may have reached the indices in the shape. Checking only when their
-			// number passes a power of two bounds the cost of the checks by that of the growth.
-			if o.flags&ObjSparse != 0 && bits.Len(uint(n)) != bits.Len(uint(len(o.elems))) {
-				r.densify(o)
-			}
-			return true
 		}
 	}
 	o.flags |= ObjSparse

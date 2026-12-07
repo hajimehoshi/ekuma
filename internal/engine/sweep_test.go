@@ -80,3 +80,46 @@ func TestDynamicKeysCollected(t *testing.T) {
 		})
 	}
 }
+
+func TestSlidingWindowSparsifiesElems(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		init string
+	}{
+		{name: "object", init: "{}"},
+		{name: "array", init: "[]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			v, err := runScript(cx, "window", `
+				const p = `+tc.init+`;
+				for (let i = 0; i < 4000; i++) {
+					p[i] = i;
+					if (i >= 100) delete p[i - 100];
+				}
+				p;
+			`)
+			if err != nil {
+				t.Fatalf("runScript: %v", err)
+			}
+			obj := v.Object()
+			if obj.ElemCount() != 0 {
+				t.Errorf("ElemCount() = %d, want 0 (dense elems should have been sparsified)", obj.ElemCount())
+			}
+			if obj.Flags()&storage.ObjSparse == 0 {
+				t.Errorf("ObjSparse not set after sliding-window deletions")
+			}
+			check, err := runScript(cx, "check", `
+				let ok = Object.keys(p).length === 100;
+				for (let i = 3900; i < 4000; i++) ok = ok && p[i] === i;
+				ok && (Array.isArray(p) ? p.length === 4000 : true);
+			`)
+			if err != nil {
+				t.Fatalf("check: %v", err)
+			}
+			if !storage.ToBoolean(check) {
+				t.Errorf("live elements or length corrupted after sparsification")
+			}
+		})
+	}
+}

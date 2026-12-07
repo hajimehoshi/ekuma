@@ -96,7 +96,7 @@ func TestLongPassesPoll(t *testing.T) {
 		},
 		{
 			name: "search for an element",
-			src:  `for (i = 0; i < 1 << 16; i++) o[i] = 0; for (i in o) delete o[i];`,
+			src:  `for (i = 0; i < 1 << 17; i++) o[i] = 0; for (i = 0; i < 1 << 16; i++) delete o[i];`,
 			pass: func(cx *engine.ExecutionContext, o *storage.Object) {
 				o.HasElement()
 			},

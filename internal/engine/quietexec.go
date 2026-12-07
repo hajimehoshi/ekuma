@@ -716,7 +716,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			if k.O == storage.NumberObject {
 				if idx := uint32(k.N); float64(idx) == k.N && idx <= storage.MaxArrayIndex && o.IsPlainIndexedDeleteTarget() {
 					if o.HasElementAt(idx) {
-						o.StoreElement(idx, storage.Hole)
+						cx.DeleteElement(o, idx)
 					}
 					regs[i.A] = storage.True
 					continue

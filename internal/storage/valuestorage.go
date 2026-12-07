@@ -318,6 +318,13 @@ func (o *Object) detachSlots(n, room int) []Value {
 	return old
 }
 
+// detachElems detaches and returns the dense elements slice of o, leaving o with no dense elements.
+func (o *Object) detachElems() []Value {
+	old := o.elems
+	o.elems = nil
+	return old
+}
+
 // truncateSlots removes the slots beyond the first n.
 func (o *Object) truncateSlots(n int) {
 	o.setSlots(Truncated(o.slotsSlice(), n))

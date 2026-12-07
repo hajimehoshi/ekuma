@@ -94,10 +94,8 @@ var unguardedUses = map[string]map[string]int{
 		"ExecutionContext.setPrivate":         1,
 	},
 	"Object.StoreElement": {
-		"ExecutionContext.DeleteProp": 1,
 		"ExecutionContext.setIndex":   1,
 		"ExecutionContext.storeValue": 1,
-		"agent.execQuiet":             1,
 	},
 	"Object.StoreMapped": {
 		"ExecutionContext.defineMappedArgument": 3,
