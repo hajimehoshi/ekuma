@@ -2094,8 +2094,8 @@ func trYMDZeroPadOnly(method string, ekumaRes, nodeRes diffNodeResult) bool {
 	}
 }
 
-// haYearCommaOnly reports whether two Hausa DateTimeFormat outputs differ solely in CLDR 49's
-// comma after the year in GyMMMMd ("G y, MMMM d" vs "G y MMMM d").
+// haYearCommaOnly reports whether two DateTimeFormat outputs differ solely in CLDR 49's
+// extra ", " separator where CLDR 48 used " " (e.g. Hausa GyMMMMd "G y, MMMM d", Hindi yMMMMd "d MMMM, y").
 func haYearCommaOnly(method string, ekumaRes, nodeRes diffNodeResult) bool {
 	switch method {
 	case "format", "formatRange":
@@ -2106,7 +2106,8 @@ func haYearCommaOnly(method string, ekumaRes, nodeRes diffNodeResult) bool {
 		if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
 			return false
 		}
-		return es != ns && strings.ReplaceAll(es, ", ", " ") == ns
+		return es != ns && strings.Count(es, ", ") > strings.Count(ns, ", ") &&
+			strings.ReplaceAll(es, ", ", " ") == strings.ReplaceAll(ns, ", ", " ")
 	case "formatToParts", "formatRangeToParts":
 		type part struct {
 			Type   string `json:"type"`
@@ -2131,6 +2132,81 @@ func haYearCommaOnly(method string, ekumaRes, nodeRes diffNodeResult) bool {
 			if ep[i].Type == "literal" && np[i].Type == "literal" && ep[i].Source == np[i].Source &&
 				ep[i].Value == ", " && np[i].Value == " " {
 				diff = true
+				continue
+			}
+			return false
+		}
+		return diff
+	default:
+		return false
+	}
+}
+
+// slGyMNumericVsAbbrevMonth reports whether two Slovenian GyM DateTimeFormat outputs differ
+// solely in CLDR 49's "M/y G" (numeric month + "/") vs CLDR 48's "MMM y G" (abbreviated month + " ").
+func slGyMNumericVsAbbrevMonth(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	isDigits := func(s string) bool {
+		if len(s) == 0 || len(s) > 2 {
+			return false
+		}
+		for i := range len(s) {
+			if s[i] < '0' || s[i] > '9' {
+				return false
+			}
+		}
+		return true
+	}
+	isAbbrevSlMonth := func(s string) bool {
+		if s == "" {
+			return false
+		}
+		for _, r := range s {
+			if r != '.' && !unicode.IsLetter(r) {
+				return false
+			}
+		}
+		return true
+	}
+	switch method {
+	case "format":
+		var es, ns string
+		if err := json.Unmarshal(ekumaRes.Value, &es); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
+			return false
+		}
+		em, eRest, okE := strings.Cut(es, "/")
+		nm, nRest, okN := strings.Cut(ns, " ")
+		return okE && okN && isDigits(em) && isAbbrevSlMonth(nm) && eRest == nRest
+	case "formatToParts", "formatRangeToParts":
+		type part struct {
+			Type   string `json:"type"`
+			Value  string `json:"value"`
+			Source string `json:"source,omitempty"`
+		}
+		var ep, np []part
+		if err := json.Unmarshal(ekumaRes.Value, &ep); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
+			return false
+		}
+		if len(ep) != len(np) {
+			return false
+		}
+		diff := false
+		for i := 0; i < len(ep); i++ {
+			if ep[i] == np[i] {
+				continue
+			}
+			if ep[i].Type == "month" && np[i].Type == "month" && ep[i].Source == np[i].Source &&
+				isDigits(ep[i].Value) && isAbbrevSlMonth(np[i].Value) &&
+				i+1 < len(ep) &&
+				ep[i+1].Type == "literal" && np[i+1].Type == "literal" && ep[i+1].Source == np[i+1].Source &&
+				ep[i+1].Value == "/" && np[i+1].Value == " " {
+				diff = true
+				i++
 				continue
 			}
 			return false
@@ -2805,12 +2881,14 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 				return "cldr49-drift-en-two-digit-year"
 			}
 			// CLDR 49 vs Node CLDR < 49: Serbian (sr/sh) weekday separator, yMMMMd ("d. MMM y."),
-			// M ("L."), MMdd ("d.M."), MMMdd ("d.MMM"), and GyM/GyMd patterns.
+			// M ("L."), MMdd ("d.M."), MMMdd ("d.MMM"), and GyM/GyMd ("d.M.y. GGGGG") patterns.
 			if (hasLanguagePrefix(locales, "sr") || hasLanguagePrefix(locales, "sh")) &&
 				(opts["weekday"] != nil || opts["era"] != nil || opts["month"] == "2-digit" ||
 					(opts["month"] == "short" && opts["day"] == "2-digit") ||
+					(opts["month"] == "numeric" && opts["day"] == "2-digit" && trYMDZeroPadOnly(c.Method, ekumaRes, nodeRes)) ||
 					(opts["month"] == "long" && opts["day"] != nil && opts["year"] != nil) ||
-					((c.Method == "formatRange" || c.Method == "formatRangeToParts") && opts["dateStyle"] == "long")) {
+					((c.Method == "formatRange" || c.Method == "formatRangeToParts") && opts["dateStyle"] == "long") ||
+					((c.Method == "formatRange" || c.Method == "formatRangeToParts") && hasExtremeTimestamp(c.Args) && trYMDZeroPadOnly(c.Method, ekumaRes, nodeRes))) {
 				return "cldr49-drift-sr-date-pattern"
 			}
 			// CLDR 49 vs Node CLDR < 49: Persian (fa) dateTimeFormat separator updated ("،\u200f " / "، ساعت").
@@ -2917,6 +2995,17 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			// CLDR 49 vs Node CLDR < 49: German (de) added GyMMMMEd ("d MMMM Y G, E").
 			if hasLanguagePrefix(locales, "de") && opts["era"] != nil && opts["year"] != nil && opts["month"] == "long" && opts["day"] != nil && opts["weekday"] != nil {
 				return "cldr49-drift-de-gyMMMMEd"
+			}
+			// CLDR 49 vs Node CLDR < 49: Slovenian (sl) updated GyM to "M/y G" (CLDR 48 used "MMM y G").
+			if hasLanguagePrefix(locales, "sl") && opts["era"] != nil && opts["year"] != nil &&
+				(opts["month"] == "numeric" || opts["month"] == "2-digit") && opts["day"] == nil && opts["weekday"] == nil &&
+				slGyMNumericVsAbbrevMonth(c.Method, ekumaRes, nodeRes) {
+				return "cldr49-drift-sl-gyM"
+			}
+			// CLDR 49 vs Node CLDR < 49: Hindi (hi) added comma after month in yMMMMd/GyMMMMd ("d MMMM, y").
+			if hasLanguagePrefix(locales, "hi") && opts["month"] == "long" && opts["day"] != nil && opts["year"] != nil &&
+				haYearCommaOnly(c.Method, ekumaRes, nodeRes) {
+				return "cldr49-drift-hi-yMMMMd-comma"
 			}
 		}
 		// Hebrew calendar RBNF numerals ("hebr") vs Latin digits, Thai Buddhist calendar
@@ -3968,5 +4057,113 @@ func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
 	}
 	if got := classifyDocumentedDiff(prNonSubnormal, okJSON("one"), okJSON("other"), meta48); got != "" {
 		t.Errorf("PluralRules selectRange 0..1: expected no allowlist match, got %q", got)
+	}
+
+	slGyM := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "formatToParts",
+		Locales: "sl-rozaj",
+		Options: map[string]any{
+			"era":          "short",
+			"month":        "numeric",
+			"timeZone":     "UTC",
+			"timeZoneName": "shortGeneric",
+			"year":         "numeric",
+		},
+	}
+	if got := classifyDocumentedDiff(slGyM,
+		okJSON([]map[string]any{{"type": "month", "value": "5"}, {"type": "literal", "value": "/"}, {"type": "year", "value": "1970"}, {"type": "literal", "value": " "}, {"type": "era", "value": "po Kr."}}),
+		okJSON([]map[string]any{{"type": "month", "value": "maj"}, {"type": "literal", "value": " "}, {"type": "year", "value": "1970"}, {"type": "literal", "value": " "}, {"type": "era", "value": "po Kr."}}),
+		meta48); got == "" {
+		t.Errorf("sl GyM: expected allowlist match for CLDR 48")
+	}
+	if got := classifyDocumentedDiff(slGyM,
+		okJSON([]map[string]any{{"type": "month", "value": "5"}, {"type": "literal", "value": "/"}, {"type": "year", "value": "1970"}, {"type": "literal", "value": " "}, {"type": "era", "value": "po Kr."}}),
+		okJSON([]map[string]any{{"type": "month", "value": "maj"}, {"type": "literal", "value": " "}, {"type": "year", "value": "1970"}, {"type": "literal", "value": " "}, {"type": "era", "value": "po Kr."}}),
+		meta49); got != "" {
+		t.Errorf("sl GyM: expected no allowlist match for CLDR 49, got %q", got)
+	}
+	if got := classifyDocumentedDiff(slGyM,
+		okJSON([]map[string]any{{"type": "month", "value": "5"}, {"type": "literal", "value": "/"}, {"type": "year", "value": "1970"}, {"type": "literal", "value": " "}, {"type": "era", "value": "po Kr."}}),
+		okJSON([]map[string]any{{"type": "month", "value": "maj"}, {"type": "literal", "value": " "}, {"type": "year", "value": "1971"}, {"type": "literal", "value": " "}, {"type": "era", "value": "po Kr."}}),
+		meta48); got != "" {
+		t.Errorf("sl GyM wrong year: expected no allowlist match, got %q", got)
+	}
+
+	hiComma := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "formatToParts",
+		Locales: "hi-IN",
+		Options: map[string]any{
+			"day":   "numeric",
+			"month": "long",
+			"year":  "numeric",
+		},
+	}
+	if got := classifyDocumentedDiff(hiComma,
+		okJSON([]map[string]any{{"type": "day", "value": "1"}, {"type": "literal", "value": " "}, {"type": "month", "value": "मई"}, {"type": "literal", "value": ", "}, {"type": "year", "value": "2019"}}),
+		okJSON([]map[string]any{{"type": "day", "value": "1"}, {"type": "literal", "value": " "}, {"type": "month", "value": "मई"}, {"type": "literal", "value": " "}, {"type": "year", "value": "2019"}}),
+		meta48); got == "" {
+		t.Errorf("hi yMMMMd comma: expected allowlist match for CLDR 48")
+	}
+	if got := classifyDocumentedDiff(hiComma,
+		okJSON([]map[string]any{{"type": "day", "value": "1"}, {"type": "literal", "value": " "}, {"type": "month", "value": "मई"}, {"type": "literal", "value": ", "}, {"type": "year", "value": "2019"}}),
+		okJSON([]map[string]any{{"type": "day", "value": "1"}, {"type": "literal", "value": " "}, {"type": "month", "value": "मई"}, {"type": "literal", "value": " "}, {"type": "year", "value": "2019"}}),
+		meta49); got != "" {
+		t.Errorf("hi yMMMMd comma: expected no allowlist match for CLDR 49, got %q", got)
+	}
+	if got := classifyDocumentedDiff(hiComma,
+		okJSON([]map[string]any{{"type": "day", "value": "1"}, {"type": "literal", "value": " "}, {"type": "month", "value": "मई"}, {"type": "literal", "value": ", "}, {"type": "year", "value": "2019"}}),
+		okJSON([]map[string]any{{"type": "day", "value": "2"}, {"type": "literal", "value": " "}, {"type": "month", "value": "मई"}, {"type": "literal", "value": " "}, {"type": "year", "value": "2019"}}),
+		meta48); got != "" {
+		t.Errorf("hi yMMMMd wrong day: expected no allowlist match, got %q", got)
+	}
+
+	srMdd := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "format",
+		Locales: "sr-Latn-RS",
+		Options: map[string]any{
+			"day":   "2-digit",
+			"month": "numeric",
+		},
+	}
+	if got := classifyDocumentedDiff(srMdd, okJSON("1.1."), okJSON("01.1."), meta48); got == "" {
+		t.Errorf("sr Mdd zero-pad: expected allowlist match for CLDR 48")
+	}
+	if got := classifyDocumentedDiff(srMdd, okJSON("1.1."), okJSON("01.1."), meta49); got != "" {
+		t.Errorf("sr Mdd zero-pad: expected no allowlist match for CLDR 49, got %q", got)
+	}
+	if got := classifyDocumentedDiff(srMdd, okJSON("1.1."), okJSON("02.1."), meta48); got != "" {
+		t.Errorf("sr Mdd wrong day: expected no allowlist match, got %q", got)
+	}
+
+	shCrossEra := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "formatRangeToParts",
+		Locales: "sh",
+		Options: map[string]any{
+			"dateStyle": "short",
+			"timeStyle": "short",
+		},
+		Args: []any{738218769458.0, -8640000000000000.0},
+	}
+	if got := classifyDocumentedDiff(shCrossEra,
+		okJSON([]map[string]any{{"source": "startRange", "type": "month", "value": "5"}, {"source": "endRange", "type": "month", "value": "4"}}),
+		okJSON([]map[string]any{{"source": "startRange", "type": "month", "value": "05"}, {"source": "endRange", "type": "month", "value": "04"}}),
+		meta48); got == "" {
+		t.Errorf("sh cross-era GyMd month zero-pad: expected allowlist match for CLDR 48")
+	}
+	if got := classifyDocumentedDiff(shCrossEra,
+		okJSON([]map[string]any{{"source": "startRange", "type": "month", "value": "5"}, {"source": "endRange", "type": "month", "value": "4"}}),
+		okJSON([]map[string]any{{"source": "startRange", "type": "month", "value": "05"}, {"source": "endRange", "type": "month", "value": "04"}}),
+		meta49); got != "" {
+		t.Errorf("sh cross-era GyMd month zero-pad: expected no allowlist match for CLDR 49, got %q", got)
+	}
+	if got := classifyDocumentedDiff(shCrossEra,
+		okJSON([]map[string]any{{"source": "startRange", "type": "month", "value": "5"}, {"source": "endRange", "type": "month", "value": "4"}}),
+		okJSON([]map[string]any{{"source": "startRange", "type": "month", "value": "06"}, {"source": "endRange", "type": "month", "value": "04"}}),
+		meta48); got != "" {
+		t.Errorf("sh cross-era GyMd wrong month: expected no allowlist match, got %q", got)
 	}
 }
