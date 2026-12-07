@@ -34,7 +34,9 @@
 // [Realm.ParseModule], [VM.ParseScript] or [VM.ParseModule] runs no JavaScript and no pending
 // jobs, while [Realm.ParseJSONModule] and [VM.ParseJSONModule] run pending jobs. Calls reentered
 // from host callbacks leave jobs to the outermost call. An interruption discards pending jobs and
-// closes generators whose execution it unwinds.
+// closes generators whose execution it unwinds. It also rejects the evaluation of a module that
+// is suspended at a top-level await, but the rest of the module's body still runs if the awaited
+// promise settles later.
 // [VM.AwaitJobs] waits for asynchronous notifications and runs their jobs.
 //
 // A panic in a [Func], or in another host function called by JavaScript, passes
