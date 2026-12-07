@@ -254,8 +254,7 @@ func (t *stringTable) add(s wtf8.String, stringShape *Shape) *Object {
 	return o
 }
 
-// internedMinSweep is the number of interned strings below which they are kept alive with the
-// agent.
+// internedMinSweep is the number of interned strings below which the table is not swept.
 const internedMinSweep = 1 << 10
 
 // lookupInterned returns the interned property key for s, or nil if s is not interned.

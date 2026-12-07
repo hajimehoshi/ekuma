@@ -20,11 +20,11 @@ type ConcatCount uint8
 
 const (
 	// BufferAfter is the number of concatenations in a row after which the next one makes its
-	// result the tail or the head of a builder.
+	// result the tail, the head or both ends of a builder.
 	BufferAfter ConcatCount = 3
 
-	// MinBufferedLength is the smallest length in bytes of a string that is the tail or the head
-	// of a builder.
+	// MinBufferedLength is the smallest length in bytes of a string that is the tail, the head or
+	// both ends of a builder.
 	MinBufferedLength = 32
 
 	// MaxStackConcatBytes bounds scratch space for multi-part concatenation.
@@ -540,7 +540,8 @@ type DequeBuf struct {
 	End   int
 }
 
-// NewDequeBuf returns a double-ended buffer with at least initialCap bytes of capacity.
+// NewDequeBuf returns a double-ended buffer with room for initialCap bytes, at least 64 and at
+// most [MaxStringLength].
 func NewDequeBuf(initialCap int) *DequeBuf {
 	c := min(max(64, initialCap), MaxStringLength)
 	mid := c / 2

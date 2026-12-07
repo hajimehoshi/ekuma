@@ -93,8 +93,8 @@ type Shape struct {
 	// property with FlagsData.
 	plainData bool
 
-	// branchSlots is, for a shared shape with more than one transition, the largest number of
-	// properties that objects were given after its own, up to maxInstanceSlots.
+	// branchSlots is, for a shared shape that has had more than one transition, the largest
+	// number of properties that objects were given after its own, up to maxInstanceSlots.
 	branchSlots uint8
 
 	// ReadID identifies this shape in its agent's megamorphic read caches. Zero is unassigned.
@@ -178,8 +178,8 @@ func (t *transitionTable) Len() int {
 	return len(t.rest.Entries)
 }
 
-// transitionsMinSweep is the number of transitions from one shape below which they are kept
-// alive with the shape.
+// transitionsMinSweep is the number of transitions from one shape below which its table is not
+// swept.
 const transitionsMinSweep = 8
 
 // smallShapeSize is the number of properties up to which a shared shape is searched linearly.
@@ -505,7 +505,9 @@ func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
 	return t
 }
 
-// SealOrFreezePlain seals or freezes o in one pass if o is an ordinary object without elements.
+// SealOrFreezePlain seals or freezes o in one pass and reports whether it did. It does nothing
+// unless o is an ordinary object that has no elements and no sparse storage, is not a global
+// object, and has at most [PollInterval] properties.
 func (o *Object) SealOrFreezePlain(frozen bool) bool {
 	if o.Kind != KindObject || o.Class != ClassObject || o.flags&(ObjExotic|ObjSparse) != 0 || len(o.elems) != 0 || o.Pinned&PinnedGlobalSlots != 0 {
 		return false

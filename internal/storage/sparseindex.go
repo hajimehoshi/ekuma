@@ -126,7 +126,7 @@ const denseFactor = 4
 // mostly-hole elements should move to sparse storage.
 const minSparsifyElems = 2048
 
-// sparsifyFactor is the number of slots per live element above which dense elems move to sparse
+// sparsifyFactor is the number of slots per live element from which dense elems move to sparse
 // storage. It is larger than denseFactor to avoid oscillating.
 const sparsifyFactor = 8
 
@@ -136,8 +136,10 @@ func growElems(elems []Value, i uint32) bool {
 	return int64(i) < int64(cap(elems)) || int64(i) <= n+n/2+16
 }
 
-// DeleteElement deletes the dense element at index i of o, which must exist, and moves the
-// remaining elements of o to sparse storage when o.elems has become mostly holes.
+// DeleteElement deletes the dense element at index i of o, which must exist. It moves the
+// remaining elements of o to sparse storage when o.elems has become mostly holes, which it
+// checks only if o.elems has at least minSparsifyElems slots and i is a multiple of a power of
+// two between a sixteenth and an eighth of their number.
 func (r *RealmPart) DeleteElement(o *Object, i uint32) {
 	o.StoreElement(i, Hole)
 	n := len(o.elems)
@@ -150,7 +152,8 @@ func (r *RealmPart) DeleteElement(o *Object, i uint32) {
 }
 
 // sparsifyElems moves the non-hole elements of o.elems into o's shape and releases o.elems when
-// o.elems is sparser than 1/sparsifyFactor. It reports whether it sparsified o.
+// o is an extensible array or ordinary object and at most one in sparsifyFactor of the slots of
+// o.elems holds an element. It reports whether it sparsified o.
 func (r *RealmPart) sparsifyElems(o *Object) bool {
 	if o.Kind != KindArray && o.Class != ClassObject || o.flags&(ObjExotic|ObjNotExtensible) != 0 {
 		return false

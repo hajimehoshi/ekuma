@@ -14,8 +14,9 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// The builder of a string that a concatenation made (see [storage.TailBuilder] and
-// [storage.HeadBuilder]), or its concatenation count, tells how a concatenation onto it proceeds.
+// The builder of a string that a concatenation made (see [storage.TailBuilder],
+// [storage.HeadBuilder] and [storage.DequeBuilder]), or its concatenation count, tells how a
+// concatenation onto it proceeds.
 //
 // A *storage.StringBuf whose contents are the string makes the string the tail of its builder: a
 // concatenation onto it appends to the builder, and the result becomes the tail in its place.
@@ -27,6 +28,13 @@ import (
 // [storage.ObjReversed]) makes the string the head of its builder in the same way: a concatenation
 // that prepends to it appends the prepended bytes in reverse order to the builder, and the result
 // becomes the head in its place. Only a head refers to its builder.
+//
+// A *storage.DequeBuf whose contents are the string makes the string both ends of its builder: a
+// concatenation that appends or prepends to it writes the other operand at that end of the
+// builder, and the result becomes both ends in its place. Only the string at both ends refers to
+// its builder. A concatenation makes such a builder when it extends a string that earlier ones
+// extended on both sides, prepends to a tail, or puts a tail or a string that earlier ones
+// extended between two other strings.
 //
 // A storage.ConcatCount counts the concatenations in a row that made the string without a builder.
 

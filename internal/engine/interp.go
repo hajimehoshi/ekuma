@@ -247,8 +247,9 @@ func (ag *agent) appendFrame() *frame {
 // pushFrame starts the activation of the closure f, whose argc arguments are already at base.
 // It returns the stack index of register 0 of the new frame.
 func (ag *agent) pushFrame(f *storage.Object, this storage.Value, base, argc int, ret int32, isNew bool, newTarget *storage.Object) int {
-	// execFast builds the same frame inline. The OpApplyFwd case in exec does so when the
-	// callee needs no surplus arguments.
+	// execFast builds the same frame inline. So do two cases in exec: OpApplyFwd, when the
+	// callee needs no surplus arguments, and OpNew, for a constructor and for the constructor
+	// that it forwards its arguments to.
 	fp := f.Fn.Code
 	fp.Prepare()
 	extraBase := -1

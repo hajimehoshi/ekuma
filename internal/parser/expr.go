@@ -63,7 +63,9 @@ func (p *parser) parseAssign() ast.Expr {
 }
 
 // parseAssignCover parses an assignment expression that may turn out to be a pattern.
-// A non-zero cover is the offset plus one of an error that applies unless the result is converted to a pattern.
+// cover is zero for none, the offset plus one of a shorthand initializer, or the negation of the
+// offset plus one of a duplicate __proto__ (see failCover). The error applies unless the result
+// is converted to a pattern.
 // inPattern reports that the result can become part of a pattern, which defers the names that it
 // assigns to.
 func (p *parser) parseAssignCover(inPattern bool) (result ast.Expr, cover int32) {

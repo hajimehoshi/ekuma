@@ -326,8 +326,9 @@ type parser struct {
 	// plainAsync is the most recent identifier node that was the unescaped word async.
 	plainAsync *ast.Identifier
 
-	// cover is the offset plus one of an error that applies when coverNode stays an expression
-	// instead of becoming a pattern. Zero means none.
+	// cover is zero for none, the offset plus one of a shorthand initializer, or the negation of
+	// the offset plus one of a duplicate __proto__ (see failCover). The error applies when
+	// coverNode stays an expression instead of becoming a pattern.
 	cover     int32
 	coverNode ast.Expr
 
@@ -688,7 +689,7 @@ type nameFlags uint8
 const (
 	// nLexical marks a let, const, class, import, catch parameter or lexical function declaration.
 	nLexical nameFlags = 1 << iota
-	// nVar marks a name declared with var, or as a var-like function, in this scope or hoisted through it.
+	// nVar marks a name declared with var, or as a var-like function, in this var scope or in a block nested in it.
 	nVar
 	// nVarListed marks a name that has a DeclVar entry in the scope record.
 	nVarListed
@@ -702,8 +703,11 @@ const (
 )
 
 type nameEntry struct {
-	name   string
-	flags  nameFlags
+	name  string
+	flags nameFlags
+
+	// varSeq is the seq of the scope pushed last before the latest declaration of the name with
+	// nVar. That declaration is inside an open scope s when varSeq >= s.seq.
 	varSeq uint32
 }
 
@@ -717,8 +721,11 @@ type hoistCand struct {
 
 // scope is the parser's working state for one [ast.Scope].
 type scope struct {
-	ast      *ast.Scope
-	parent   *scope
+	ast    *ast.Scope
+	parent *scope
+
+	// varOwner is the scope that var declarations in this scope are hoisted to: the scope itself
+	// or its nearest ancestor that is a var scope.
 	varOwner *scope
 
 	// seq is the monotonic push order of this scope within the parse.

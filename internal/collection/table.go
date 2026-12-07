@@ -768,8 +768,8 @@ func (t *Table) deleteAt(i int) {
 	}
 }
 
-// oversized reports whether the storage of the entries is large enough and at most a quarter
-// used by live entries, so that compaction gives up most of it.
+// oversized reports whether the storage of the entries is large enough and live entries use
+// fewer than a quarter of it, so that compaction gives up most of it.
 func (t *Table) oversized() bool {
 	return t.capacity() > minShrinkEntries && t.live < t.capacity()/4
 }

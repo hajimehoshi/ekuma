@@ -16,11 +16,13 @@ import (
 type sweptTable[K comparable, V any] struct {
 	Entries map[K]sweptRef[V]
 
-	// sweepAt is the number of entries at which the next insertion sweeps the table.
+	// sweepAt is the number of entries from which an insertion sweeps the table. A table with
+	// fewer entries than the minimum that put is given is not swept.
 	sweepAt int
 
-	// inserts counts insertions since the last GC epoch check, and epoch is the GC epoch at
-	// the last sweep.
+	// inserts counts the insertions into a table of at least that minimum and fewer than sweepAt
+	// entries. Every 256th of them sweeps the table if a GC cycle ended since epoch, the GC
+	// epoch at the last sweep.
 	inserts uint32
 	epoch   uint32
 }
@@ -67,7 +69,8 @@ func (t *sweptTable[K, V]) put(key K, v *V, minSweep int, keep func(*V) bool) {
 	t.Entries[key] = sweptRef[V]{weak: weak.Make(v)}
 }
 
-// sweep removes the entries whose values were collected.
+// sweep removes the entries whose values were collected, and stops keeping alive the values for
+// which keep no longer reports true.
 func (t *sweptTable[K, V]) sweep(keep func(*V) bool) {
 	n := len(t.Entries)
 	for k, r := range t.Entries {

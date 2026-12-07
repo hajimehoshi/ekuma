@@ -41,8 +41,8 @@ const minWeakSweep = 8
 // remain.
 const minShrinkWeakMap = 64
 
-// weakMapOversized reports whether a map with room for room entries is large enough and at most
-// a quarter used by its n entries.
+// weakMapOversized reports whether a map with room for room entries is large enough and its n
+// entries use fewer than a quarter of it.
 func weakMapOversized(n, room int) bool {
 	return room > minShrinkWeakMap && n < room/4
 }

@@ -38,7 +38,8 @@ func (q Context) ArraySpeciesPlain(o *storage.Object) bool {
 
 // ArraySpeciesCreatePlain returns a new array of the length n with the prototype
 // %Array.prototype% when that is what ArraySpeciesCreate for o creates, because o is an array
-// with the original constructor of the current realm. It reports false otherwise.
+// with the original constructor of the current realm. It reports false otherwise, and when n
+// exceeds the largest array length.
 func (q Context) ArraySpeciesCreatePlain(o *storage.Object, n int64) (*storage.Object, bool) {
 	r := q.Realm
 	if !q.ArrayCtorPlain(o) || n > storage.MaxArrayIndex+1 {
