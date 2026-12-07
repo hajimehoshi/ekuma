@@ -815,6 +815,9 @@ func (cx *ExecutionContext) setIndex(v storage.Value, i uint32, val storage.Valu
 	if o.IndicesInElements() && o.InheritsNoIndex() {
 		return nil, cx.AddIndex(o, i, val, storage.FlagsData)
 	}
+	if stored, handled := cx.SetSparseIndex(o, i, val); handled {
+		return nil, stored
+	}
 	return nil, cx.setProp(o, storage.IndexKey(i), val, v)
 }
 

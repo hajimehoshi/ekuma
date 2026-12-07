@@ -247,6 +247,40 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 	return true
 }
 
+// SetSparseIndex stores val at sparse array index i on o when o is a plain sparse array or object
+// with no indexed prototype properties. It returns (stored, handled); when handled is false the
+// caller must take the general [[Set]] path.
+func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, handled bool) {
+	if o.flags&(ObjSparse|ObjExotic|ObjIsProto) != ObjSparse ||
+		(o.Class != ClassArray && o.Class != ClassObject) ||
+		uint(i) < uint(len(o.elems)) || !o.InheritsNoIndex() {
+		return false, false
+	}
+	key := r.IndexName(i)
+	if p, ok := o.shape.Lookup(key); ok {
+		if p.Flags&(FlagAccessor|FlagWritable) == FlagWritable {
+			val.Seal()
+			*o.slotAt(int(p.Slot)) = val
+			return true, true
+		}
+		return false, false
+	}
+	if o.flags&ObjNotExtensible != 0 {
+		return false, true
+	}
+	if o.Kind == KindArray && i >= o.length {
+		if o.flags&ObjFrozenLength != 0 {
+			return false, true
+		}
+		o.length = i + 1
+	}
+	r.Add(o, key, val, FlagsData)
+	if c := int64(o.shape.Count); c&(c-1) == 0 && (int64(len(o.elems))+c)*denseFactor > int64(i) {
+		r.densify(o)
+	}
+	return true, true
+}
+
 // densify moves the array index properties of o from its shape to elems, and clears ObjSparse,
 // when they are all writable, enumerable and configurable data properties and elems would have
 // at most denseFactor slots per element.
