@@ -258,9 +258,18 @@ func (p *parser) popCover(saved coverState) {
 // restores the outer state.
 func (p *parser) popCoverCheck(saved coverState) {
 	if p.cover != 0 {
-		p.fail(int(p.cover-1), "invalid shorthand property initializer")
+		p.failCover(p.cover)
 	}
 	p.cover, p.coverNode = saved.cover, saved.coverNode
+}
+
+// failCover reports a cover-grammar error encoded as +(offset+1) for an invalid shorthand
+// property initializer or -(offset+1) for a duplicate __proto__ property.
+func (p *parser) failCover(cover int32) {
+	if cover < 0 {
+		p.fail(int(-cover-1), "duplicate __proto__ fields are not allowed in object literals")
+	}
+	p.fail(int(cover-1), "invalid shorthand property initializer")
 }
 
 // awaitIsReserved reports whether await is reserved as an identifier in this function state.
@@ -294,9 +303,11 @@ type parser struct {
 	// tokens counts the tokens toward the next call of the Poll option.
 	tokens int
 
-	f     fnState
-	scope *scope
-	pool  []*scope
+	f        fnState
+	scope    *scope
+	scopeSeq uint32
+	pool     []*scope
+	hoist    []hoistCand
 
 	labels []label
 
@@ -691,32 +702,45 @@ const (
 )
 
 type nameEntry struct {
-	name  string
-	flags nameFlags
+	name   string
+	flags  nameFlags
+	varSeq uint32
 }
 
 // hoistCand is a block-level function declaration that is a candidate for Annex B var hoisting.
 type hoistCand struct {
 	decl *ast.FuncDecl
 
-	// own reports that the declaration is directly in the scope that holds the candidate.
-	own bool
+	// ownerSeq is the seq of the scope that directly declares decl.
+	ownerSeq uint32
 }
 
 // scope is the parser's working state for one [ast.Scope].
 type scope struct {
-	ast    *ast.Scope
-	parent *scope
+	ast      *ast.Scope
+	parent   *scope
+	varOwner *scope
+
+	// seq is the monotonic push order of this scope within the parse.
+	seq uint32
+
+	// hoistBase is the index in parser.hoist where this scope's candidates start.
+	hoistBase int
+
+	// nestedLex counts open descendant non-var scopes that have lexical declarations.
+	nestedLex int
 
 	// varScope reports whether var declarations are hoisted to this scope.
 	varScope bool
+
+	// hasLex reports whether this non-var scope has any lexical declarations.
+	hasLex bool
 
 	// catchBody reports that the scope is the block of a catch clause whose parent holds the parameter.
 	catchBody bool
 
 	names []nameEntry
 	index map[string]int32
-	hoist []hoistCand
 }
 
 func (s *scope) lookup(name string) int {
@@ -767,9 +791,17 @@ func (p *parser) pushScope(kind ast.ScopeKind, varScope bool) *scope {
 			p.pending = append(p.pending, as)
 		}
 	}
+	p.scopeSeq++
 	s.ast = as
 	s.parent = p.scope
+	s.seq = p.scopeSeq
+	s.hoistBase = len(p.hoist)
 	s.varScope = varScope
+	if varScope {
+		s.varOwner = s
+	} else {
+		s.varOwner = p.scope.varOwner
+	}
 	p.scope = s
 	return s
 }
@@ -780,42 +812,58 @@ func (p *parser) popScope() {
 	if parent != nil && s.ast.ContainsDirectEval {
 		parent.ast.ContainsDirectEval = true
 	}
-	for _, c := range s.hoist {
-		id := c.decl.Func.Name
-		i := s.lookup(id.Name)
-		if !c.own && i >= 0 && s.names[i].flags&nLexical != 0 && s.names[i].flags&nSimpleCatch == 0 {
-			continue
-		}
+	if !s.varScope && s.hasLex {
+		s.varOwner.nestedLex--
+	}
+	if s.hoistBase < len(p.hoist) {
 		if !s.varScope {
-			parent.hoist = append(parent.hoist, hoistCand{
-				decl: c.decl,
-			})
-			continue
-		}
-		if i >= 0 && s.names[i].flags&nParam != 0 {
-			continue
-		}
-		c.decl.AnnexBHoist = true
-		if i < 0 {
-			s.add(id.Name, nAnnexB)
-		} else if s.names[i].flags&nAnnexB != 0 {
-			continue
+			if s.hasLex {
+				dst := s.hoistBase
+				for _, c := range p.hoist[s.hoistBase:] {
+					if c.ownerSeq != s.seq {
+						if i := s.lookup(c.decl.Func.Name.Name); i >= 0 && s.names[i].flags&nLexical != 0 && s.names[i].flags&nSimpleCatch == 0 {
+							continue
+						}
+					}
+					p.hoist[dst] = c
+					dst++
+				}
+				clear(p.hoist[dst:])
+				p.hoist = p.hoist[:dst]
+			}
 		} else {
-			s.names[i].flags |= nAnnexB
+			for _, c := range p.hoist[s.hoistBase:] {
+				id := c.decl.Func.Name
+				i := s.lookup(id.Name)
+				if c.ownerSeq != s.seq && i >= 0 && s.names[i].flags&nLexical != 0 && s.names[i].flags&nSimpleCatch == 0 {
+					continue
+				}
+				if i >= 0 && s.names[i].flags&nParam != 0 {
+					continue
+				}
+				c.decl.AnnexBHoist = true
+				if i < 0 {
+					s.add(id.Name, nAnnexB)
+				} else if s.names[i].flags&nAnnexB != 0 {
+					continue
+				} else {
+					s.names[i].flags |= nAnnexB
+				}
+				s.ast.Decls = append(s.ast.Decls, ast.Decl{
+					Name: id.Name,
+					Kind: ast.DeclAnnexBVar,
+					Pos:  id.StartOff,
+				})
+			}
+			clear(p.hoist[s.hoistBase:])
+			p.hoist = p.hoist[:s.hoistBase]
 		}
-		s.ast.Decls = append(s.ast.Decls, ast.Decl{
-			Name: id.Name,
-			Kind: ast.DeclAnnexBVar,
-			Pos:  id.StartOff,
-		})
 	}
 
 	p.scope = parent
 	clear(s.names)
-	clear(s.hoist)
 	*s = scope{
 		names: s.names[:0],
-		hoist: s.hoist[:0],
 	}
 	p.pool = append(p.pool, s)
 }
@@ -826,36 +874,44 @@ func (p *parser) redeclared(name string, pos int32) {
 
 // declareVar declares a var, or a var-like function when fn is not nil, hoisting it to the enclosing var scope.
 func (p *parser) declareVar(name string, pos int32, fn *ast.Function) {
-	for s := p.scope; ; s = s.parent {
-		i := s.lookup(name)
-		if i < 0 {
-			s.add(name, nVar)
-			i = len(s.names) - 1
-		} else {
-			if f := s.names[i].flags; f&nLexical != 0 && f&nSimpleCatch == 0 {
-				p.redeclared(name, pos)
+	v := p.scope.varOwner
+	if v.nestedLex > 0 {
+		for s := p.scope; s != v; s = s.parent {
+			if !s.hasLex {
+				continue
 			}
-			s.names[i].flags |= nVar
+			if i := s.lookup(name); i >= 0 {
+				if f := s.names[i].flags; f&nLexical != 0 && f&nSimpleCatch == 0 {
+					p.redeclared(name, pos)
+				}
+			}
 		}
-		if !s.varScope {
-			continue
+	}
+	i := v.lookup(name)
+	if i < 0 {
+		v.add(name, nVar)
+		i = len(v.names) - 1
+	} else {
+		if f := v.names[i].flags; f&nLexical != 0 && f&nSimpleCatch == 0 {
+			p.redeclared(name, pos)
 		}
-		if fn != nil {
-			s.ast.Decls = append(s.ast.Decls, ast.Decl{
-				Name: name,
-				Kind: ast.DeclFunction,
-				Pos:  pos,
-				Func: fn,
-			})
-		} else if s.names[i].flags&nVarListed == 0 {
-			s.names[i].flags |= nVarListed
-			s.ast.Decls = append(s.ast.Decls, ast.Decl{
-				Name: name,
-				Kind: ast.DeclVar,
-				Pos:  pos,
-			})
-		}
-		return
+		v.names[i].flags |= nVar
+	}
+	v.names[i].varSeq = p.scopeSeq
+	if fn != nil {
+		v.ast.Decls = append(v.ast.Decls, ast.Decl{
+			Name: name,
+			Kind: ast.DeclFunction,
+			Pos:  pos,
+			Func: fn,
+		})
+	} else if v.names[i].flags&nVarListed == 0 {
+		v.names[i].flags |= nVarListed
+		v.ast.Decls = append(v.ast.Decls, ast.Decl{
+			Name: name,
+			Kind: ast.DeclVar,
+			Pos:  pos,
+		})
 	}
 }
 
@@ -873,6 +929,16 @@ func (p *parser) declareLexical(name string, pos int32, kind ast.DeclKind, fn *a
 		}
 	} else {
 		s.add(name, flags)
+	}
+	if !s.varScope {
+		v := s.varOwner
+		if vi := v.lookup(name); vi >= 0 && v.names[vi].flags&nVar != 0 && v.names[vi].varSeq >= s.seq {
+			p.redeclared(name, pos)
+		}
+		if !s.hasLex {
+			s.hasLex = true
+			v.nestedLex++
+		}
 	}
 	if s.catchBody {
 		if i := s.parent.lookup(name); i >= 0 && s.parent.names[i].flags&nLexical != 0 {

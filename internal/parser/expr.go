@@ -56,7 +56,7 @@ func (p *parser) parseAssign() ast.Expr {
 	deferred := len(p.deferred)
 	e, cover := p.parseAssignCover(false)
 	if cover != 0 {
-		p.fail(int(cover-1), "invalid shorthand property initializer")
+		p.failCover(cover)
 	}
 	p.commitDeferred(deferred)
 	return e
@@ -107,7 +107,7 @@ func (p *parser) parseAssignCover(inPattern bool) (result ast.Expr, cover int32)
 
 	cover = p.cover
 	if cover != 0 && p.coverNode != result {
-		p.fail(int(cover-1), "invalid shorthand property initializer")
+		p.failCover(cover)
 	}
 	p.popCover(savedCover)
 	p.leave()
@@ -692,7 +692,7 @@ func (p *parser) parseAsyncCall(id *ast.Identifier) (e ast.Expr, arrow bool) {
 	if p.t.kind != tArrow || p.t.nl {
 		p.endArrowHead(&h, false, false)
 		if cover != 0 {
-			p.fail(int(cover-1), "invalid shorthand property initializer")
+			p.failCover(cover)
 		}
 		node := alloc(&p.nodes.call)
 		node.Span = span(id.StartOff, p.prevEnd)
@@ -804,7 +804,7 @@ func (p *parser) parseParen() ast.Expr {
 		p.fail(int(trailingComma-1), "unexpected token ','")
 	}
 	if cover != 0 {
-		p.fail(int(cover-1), "invalid shorthand property initializer")
+		p.failCover(cover)
 	}
 	result := first
 	if exprs != nil {
@@ -1461,7 +1461,7 @@ func (p *parser) parseProperty(prop *ast.Property, cover, patErr *int32, hasProt
 			}
 			if isProto {
 				if *hasProto && *cover == 0 {
-					*cover = prop.Key.Start() + 1
+					*cover = -(prop.Key.Start() + 1)
 				}
 				*hasProto = true
 			}

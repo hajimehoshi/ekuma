@@ -66,6 +66,7 @@ func (p *parser) parseImportAttributes() []ast.ImportAttribute {
 	}
 	p.expect(tLBrace)
 	attrs := []ast.ImportAttribute{}
+	var seen map[wtf8.String]struct{}
 	for p.t.kind != tRBrace {
 		startOff := p.t.start
 		var key string
@@ -81,9 +82,23 @@ func (p *parser) parseImportAttributes() []ast.ImportAttribute {
 			Key:      wtf8.String(key),
 			StartOff: startOff,
 		}
-		for i := range attrs {
-			if attrs[i].Key == a.Key {
+		if seen != nil {
+			if _, ok := seen[a.Key]; ok {
 				p.fail(int(startOff), "duplicate import attribute '"+wtf8.ToValidUTF8(a.Key)+"'")
+			}
+			seen[a.Key] = struct{}{}
+		} else {
+			for i := range attrs {
+				if attrs[i].Key == a.Key {
+					p.fail(int(startOff), "duplicate import attribute '"+wtf8.ToValidUTF8(a.Key)+"'")
+				}
+			}
+			if len(attrs) == 16 {
+				seen = make(map[wtf8.String]struct{}, 32)
+				for i := range attrs {
+					seen[attrs[i].Key] = struct{}{}
+				}
+				seen[a.Key] = struct{}{}
 			}
 		}
 		p.expect(tColon)

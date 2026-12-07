@@ -23,16 +23,16 @@ type scratch struct {
 	assigned []string
 	deferred []string
 	labels   []label
+	hoist    []hoistCand
 }
 
 // Limits of what is kept for later parses, so that parsing a large program does not keep its
-// memory alive: the number of scratch sets in freeScratch, and what each set holds. The name and
-// hoist limits are per scope record.
+// memory alive: the number of scratch sets in freeScratch, and what each set holds. The name
+// limit is per scope record.
 const (
 	maxFreeScratch = 4
 	maxFreeScopes  = 32
 	maxFreeNames   = 128
-	maxFreeHoists  = 32
 	maxFreeItems   = 1024
 	maxFreeList    = 256
 )
@@ -78,6 +78,7 @@ func (p *parser) takeScratch(s *scratch) {
 	p.assigned = s.assigned
 	p.deferred = s.deferred
 	p.labels = s.labels
+	p.hoist = s.hoist
 }
 
 // release gives the storage of p that is not part of the syntax tree back for later parses.
@@ -105,6 +106,7 @@ func (p *parser) giveBack() *scratch {
 		assigned: kept(p.assigned, maxFreeList),
 		deferred: kept(p.deferred, maxFreeList),
 		labels:   kept(p.labels, maxFreeList),
+		hoist:    kept(p.hoist, maxFreeList),
 	}
 	return s
 }
@@ -131,9 +133,6 @@ func keptScopes(pool []*scope) []*scope {
 	for _, s := range pool {
 		if cap(s.names) > maxFreeNames {
 			s.names = nil
-		}
-		if cap(s.hoist) > maxFreeHoists {
-			s.hoist = nil
 		}
 	}
 	return pool

@@ -487,7 +487,7 @@ func (p *parser) parseFor() ast.Stmt {
 	}
 	if init != nil && p.t.kind == tComma {
 		if cover != 0 {
-			p.fail(int(cover-1), "invalid shorthand property initializer")
+			p.failCover(cover)
 		}
 		exprs := []ast.Expr{init}
 		for p.eat(tComma) {
@@ -563,7 +563,7 @@ func (p *parser) parseFor() ast.Stmt {
 		p.failTok("for await requires an of clause")
 	}
 	if cover != 0 {
-		p.fail(int(cover-1), "invalid shorthand property initializer")
+		p.failCover(cover)
 	}
 	f := &ast.ForStmt{
 		Scope: scope,

@@ -347,9 +347,9 @@ func (p *parser) declareFunction(decl *ast.FuncDecl, plain bool) {
 	sloppy := plain && !p.f.strict
 	p.declareLexical(fn.Name.Name, fn.Name.StartOff, ast.DeclFunction, fn, sloppy)
 	if sloppy {
-		s.hoist = append(s.hoist, hoistCand{
-			decl: decl,
-			own:  true,
+		p.hoist = append(p.hoist, hoistCand{
+			decl:     decl,
+			ownerSeq: s.seq,
 		})
 	}
 }

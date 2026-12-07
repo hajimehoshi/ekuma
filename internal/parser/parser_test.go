@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -2972,5 +2973,94 @@ func TestIsPropertyName(t *testing.T) {
 		if got := parser.IsPropertyName(tc.src); got != tc.want {
 			t.Errorf("IsPropertyName(%q) = %v, want %v", tc.src, got, tc.want)
 		}
+	}
+}
+
+func TestVarAndHoistScopeSemantics(t *testing.T) {
+	for _, tc := range []struct {
+		src   string
+		valid bool
+	}{
+		{src: "{ { var x; } { let x; } }", valid: true},
+		{src: "{ var x; { let x; } }", valid: true},
+		{src: "{ { var x; } let x; }", valid: false},
+		{src: "{ let x; { var x; } }", valid: false},
+		{src: "{ var x; let x; }", valid: false},
+		{src: "{ function f() { var x; } let x; }", valid: true},
+		{src: "{ { var f; } function f() {} }", valid: false},
+		{src: "{ function f() {} { var f; } }", valid: false},
+		{src: "{ { function f() {} } { var f; } }", valid: true},
+		{src: "try {} catch (e) { { var e; } }", valid: true},
+		{src: "try {} catch ({e}) { { var e; } }", valid: false},
+		{src: "try {} catch (e) { { var x; } let x; }", valid: false},
+	} {
+		_, err := parser.ParseScript(wtf8.FromValidUTF8(tc.src), parser.Options{})
+		if (err == nil) != tc.valid {
+			t.Errorf("ParseScript(%q): err = %v, want valid=%v", tc.src, err, tc.valid)
+		}
+	}
+
+	// Deeply nested blocks with many vars (B2) and sloppy block functions (B3) must not
+	// allocate O(depth * count) scope storage.
+	const depth = 200
+	var b strings.Builder
+	b.WriteString(strings.Repeat("{", depth))
+	b.WriteString("var ")
+	for i := range 2000 {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('v')
+		b.WriteString(strconv.Itoa(i))
+	}
+	b.WriteByte(';')
+	b.WriteString(strings.Repeat("}", depth))
+	if _, err := parser.ParseScript(wtf8.FromValidUTF8(b.String()), parser.Options{}); err != nil {
+		t.Fatalf("ParseScript(deep vars): %v", err)
+	}
+
+	b.Reset()
+	b.WriteString(strings.Repeat("{", depth))
+	for i := range 2000 {
+		b.WriteString("{function f")
+		b.WriteString(strconv.Itoa(i))
+		b.WriteString("(){}}")
+	}
+	b.WriteString(strings.Repeat("}", depth))
+	if _, err := parser.ParseScript(wtf8.FromValidUTF8(b.String()), parser.Options{}); err != nil {
+		t.Fatalf("ParseScript(deep hoist): %v", err)
+	}
+}
+
+func TestParseManyImportAttributes(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("import a from 'm' with {")
+	for i := range 50000 {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('k')
+		b.WriteString(strconv.Itoa(i))
+		b.WriteString(":'v'")
+	}
+	b.WriteByte('}')
+	if _, err := parser.ParseModule(wtf8.FromValidUTF8(b.String()), parser.Options{}); err != nil {
+		t.Fatalf("ParseModule(50000 unique attrs): %v", err)
+	}
+
+	// Duplicate past the map-switching threshold must still be rejected.
+	b.Reset()
+	b.WriteString("import a from 'm' with {")
+	for i := range 20 {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('k')
+		b.WriteString(strconv.Itoa(i))
+		b.WriteString(":'v'")
+	}
+	b.WriteString(",k0:'v'}")
+	if _, err := parser.ParseModule(wtf8.FromValidUTF8(b.String()), parser.Options{}); err == nil {
+		t.Errorf("ParseModule(duplicate attr past threshold): got nil error, want syntax error")
 	}
 }
