@@ -2725,8 +2725,9 @@ func TestInternalErrorRecoveredByHost(t *testing.T) {
 
 func TestCancelDropJobsAbortsAsyncGenerator(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		setup string
+		name    string
+		setup   string
+		trigger string
 	}{
 		{
 			name: "Executing",
@@ -2737,6 +2738,7 @@ func TestCancelDropJobsAbortsAsyncGenerator(t *testing.T) {
 				var g = gen();
 				g.next();
 			`,
+			trigger: `resolveAwaited(42); for (;;) {}`,
 		},
 		{
 			name: "DrainingQueue",
@@ -2747,6 +2749,23 @@ func TestCancelDropJobsAbortsAsyncGenerator(t *testing.T) {
 				var g = gen();
 				g.return(p);
 			`,
+			trigger: `resolveAwaited(42); for (;;) {}`,
+		},
+		{
+			name: "ExecutingThenable",
+			setup: `
+				async function* gen() { await { then(r) { r(42); } }; yield 1; }
+				var g = gen();
+			`,
+			trigger: `g.next(); for (;;) {}`,
+		},
+		{
+			name: "DrainingQueueThenable",
+			setup: `
+				async function* gen() { yield 1; }
+				var g = gen();
+			`,
+			trigger: `g.return({ then(r) { r(42); } }); for (;;) {}`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2757,7 +2776,7 @@ func TestCancelDropJobsAbortsAsyncGenerator(t *testing.T) {
 			}
 			cancelCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
 			defer cancel()
-			if _, err := runScript(cancelCtx, &vm, "settle-and-loop", `resolveAwaited(42); for (;;) {}`); !errors.Is(err, context.DeadlineExceeded) {
+			if _, err := runScript(cancelCtx, &vm, "settle-and-loop", tc.trigger); !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("loop: got %v, want context.DeadlineExceeded", err)
 			}
 			if _, err := runScript(ctx, &vm, "after", `

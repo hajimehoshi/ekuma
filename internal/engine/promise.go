@@ -1112,32 +1112,64 @@ func (cx *ExecutionContext) notifyRejectedPromises() bool {
 	return len(promises) != 0
 }
 
+func abortReactionAction(cx *ExecutionContext, r *reactionAction, cause error) {
+	switch {
+	case r.gen != nil:
+		g := r.gen
+		mod := g.module
+		g.abort()
+		if mod != nil {
+			cx.rejectModuleEvaluations([]*Module{mod}, cause)
+		}
+	case r.kind == reactionModule && r.module != nil:
+		cx.rejectModuleEvaluations([]*Module{r.module}, cause)
+	}
+}
+
+func abortPromiseReactions(fallback *ExecutionContext, p *storage.Object, cause error) {
+	if p == nil {
+		return
+	}
+	d := promiseOf(p)
+	if len(d.reactions) == 0 {
+		return
+	}
+	reactions := d.reactions
+	d.reactions = nil
+	for i := range reactions {
+		r := &reactions[i]
+		rcx := r.builtinContext
+		if rcx == nil {
+			rcx = CreationContext(p)
+		}
+		if rcx == nil {
+			rcx = fallback
+		}
+		abortReactionAction(rcx, &r.action, cause)
+	}
+}
+
 // dropJobs discards pending jobs, unhandled rejection reports, cross-agent waiter
 // notifications, and finalization cleanups, aborting generators and rejecting async
 // module evaluations whose resumption jobs are discarded.
 func (ag *agent) dropJobs(cause error) {
-	for !ag.jobs.isEmpty() {
+	for {
+		ag.dropNotifications(cause)
+		if ag.jobs.isEmpty() {
+			break
+		}
 		jobs := ag.jobs.jobs[ag.jobs.head:]
 		ag.jobs = jobQueue{}
 		for i := range jobs {
 			j := &jobs[i]
-			if j.kind != jobReaction {
-				continue
-			}
-			switch {
-			case j.reaction.gen != nil:
-				g := j.reaction.gen
-				mod := g.module
-				g.abort()
-				if mod != nil {
-					j.context.rejectModuleEvaluations([]*Module{mod}, cause)
-				}
-			case j.reaction.kind == reactionModule && j.reaction.module != nil:
-				j.context.rejectModuleEvaluations([]*Module{j.reaction.module}, cause)
+			switch j.kind {
+			case jobReaction:
+				abortReactionAction(j.context, &j.reaction, cause)
+			case jobThenable, jobResolve:
+				abortPromiseReactions(j.context, j.promise, cause)
 			}
 		}
 	}
 	ag.rejections.reset()
-	ag.dropNotifications()
 	ag.dropFinalizationCleanups()
 }

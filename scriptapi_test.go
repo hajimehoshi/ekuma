@@ -744,6 +744,125 @@ func TestCancelDropsMailboxNotification(t *testing.T) {
 	}
 }
 
+func TestCancelDropsWaitAsyncReactions(t *testing.T) {
+	t.Run("SameAgentAsyncGenerator", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup", `
+			const sab = new SharedArrayBuffer(4);
+			const ta = new Int32Array(sab);
+			async function* gen() {
+				await Atomics.waitAsync(ta, 0, 0).value;
+				yield 1;
+			}
+			var g = gen();
+			g.next();
+		`); err != nil {
+			t.Fatal(err)
+		}
+		cancelCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+		defer cancel()
+		if _, err := runScript(cancelCtx, &vm, "notify-and-loop", `Atomics.notify(ta, 0, 1); for (;;) {}`); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("loop: got %v, want context.DeadlineExceeded", err)
+		}
+		ok, err := vm.AwaitJobs(ctx)
+		if err != nil || ok {
+			t.Errorf("AwaitJobs after drop = %t, %v, want false, nil", ok, err)
+		}
+		if _, err := runScript(ctx, &vm, "after", `
+			var result;
+			g.next().then(r => { result = r; });
+		`); err != nil {
+			t.Fatal(err)
+		}
+		doneVal, err := runScript(ctx, &vm, "check", `result && result.done === true && result.value === undefined`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !doneVal.Bool() {
+			t.Error("async generator wedged after same-agent waitAsync resolve job was dropped")
+		}
+	})
+
+	t.Run("CrossAgentAsyncGeneratorAndModule", func(t *testing.T) {
+		skipAgents(t)
+		ctx := t.Context()
+		var vm ekuma.VM
+		sab, err := runScript(ctx, &vm, "setup", `
+			const sab = new SharedArrayBuffer(4);
+			const ta = new Int32Array(sab);
+			globalThis.ta = ta;
+			async function* gen() {
+				await Atomics.waitAsync(ta, 0, 0).value;
+				yield 1;
+			}
+			var g = gen();
+			g.next();
+			sab
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := vm.ParseModule(ctx, "m", `
+			await Atomics.waitAsync(ta, 0, 0).value;
+			globalThis.modRan = true;
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Link(ctx); err != nil {
+			t.Fatal(err)
+		}
+		evaluation, err := m.Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		cause := errors.New("stop")
+		fail := ekuma.InternalFailureFunc(&vm, cause)
+		if err := vm.Global().Set(ctx, "notifyAndFail", vm.FuncOf("notifyAndFail", func(callCtx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			if n := runIn(t, sab, `String(Atomics.notify(new Int32Array(sab), 0, 2))`); n != "2" {
+				t.Errorf("notify = %s, want 2", n)
+			}
+			return fail.Invoke(callCtx)
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runScript(ctx, &vm, "fail", `notifyAndFail()`); !errors.Is(err, cause) {
+			t.Fatalf("got %v, want %v", err, cause)
+		}
+		ok, err := vm.AwaitJobs(ctx)
+		if err != nil || ok {
+			t.Errorf("AwaitJobs after drop = %t, %v, want false, nil", ok, err)
+		}
+		if state, reason := evaluation.PromiseState(); state != ekuma.PromiseRejected {
+			t.Errorf("module state = %v, want rejected", state)
+		} else if err := (&ekuma.ScriptError{Value: reason}); !errors.Is(err, cause) {
+			t.Errorf("module reason = %v, want %v", err, cause)
+		}
+		modRan, err := vm.Global().Get(ctx, "modRan")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !modRan.IsUndefined() {
+			t.Error("module body ran after cross-agent waitAsync notification was dropped")
+		}
+		if _, err := runScript(ctx, &vm, "after", `
+			var result;
+			g.next().then(r => { result = r; });
+		`); err != nil {
+			t.Fatal(err)
+		}
+		doneVal, err := runScript(ctx, &vm, "check", `result && result.done === true && result.value === undefined`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !doneVal.Bool() {
+			t.Error("async generator wedged after cross-agent waitAsync notification was dropped")
+		}
+	})
+}
+
 func TestSharedArrayBufferGrownByAnotherVM(t *testing.T) {
 	skipAgents(t)
 	var vm ekuma.VM

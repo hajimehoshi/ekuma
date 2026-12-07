@@ -1149,7 +1149,7 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Va
 		m.asyncOrder = asyncOrderDone
 		// The promise of a module is rejected before those of the modules that wait for it.
 		if c := m.topLevelCapability; c != nil {
-			cx.RejectCapability(c, e)
+			cx.contextOf(c.resolvingRealm()).RejectCapability(c, e)
 		}
 		frames = append(frames, frame{m: m})
 		return true

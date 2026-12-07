@@ -362,13 +362,15 @@ func (ag *agent) receiveNotifications() bool {
 	return true
 }
 
-// dropNotifications discards cross-agent waiter notifications and untracks their waiters.
-func (ag *agent) dropNotifications() {
+// dropNotifications discards cross-agent waiter notifications, untracks their waiters,
+// and aborts any pending reactions on their promises.
+func (ag *agent) dropNotifications(cause error) {
 	if ag.mailbox.isEmpty() {
 		return
 	}
 	for _, w := range ag.mailbox.take() {
 		ag.asyncWaiters.remove(w)
+		abortPromiseReactions(w.Data.promiseContext, w.Data.promise, cause)
 	}
 }
 
