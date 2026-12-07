@@ -441,8 +441,8 @@ func isClassElementNameStart(k tokKind) bool {
 }
 
 // parseDecorators parses a DecoratorList. The current token is the @ of the first decorator.
-// Per ECMA-262 §11.2.2, all parts of a ClassDeclaration or ClassExpression — including its
-// leading DecoratorList — are strict mode code.
+// Per ECMA-262 §11.2.2, all parts of a ClassDeclaration or ClassExpression, including its
+// leading DecoratorList, are strict mode code.
 func (p *parser) parseDecorators() []ast.Expr {
 	savedStrict := p.f.strict
 	p.f.strict = true

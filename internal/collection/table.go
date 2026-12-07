@@ -32,7 +32,7 @@ const minShrinkEntries = 64
 const blockShift = 7
 
 // blockSize is the number of entries of a block. A table that has room for at most blockSize
-// entries keeps them in one slice instead of blocks.
+// entries keeps them in a single slice.
 const blockSize = 1 << blockShift
 
 // minSlots is the smallest number of slots of an indexed table.

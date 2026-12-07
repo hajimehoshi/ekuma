@@ -96,14 +96,14 @@ func (z locationZone) Transition(sec int64, next bool) (int64, bool) {
 	return 0, false
 }
 
-// loadedZone is a time zone that loadZone found, or not.
+// loadedZone is a time zone that [LoadZone] found, or not.
 type loadedZone struct {
 	id, primary string
 	zone        Zone
 	ok          bool
 }
 
-// loadedZones caches the time zones that loadZone found by the lower-case name, as the results
+// loadedZones caches the time zones that [LoadZone] found by the lower-case name, as the results
 // must not change while a program runs. Names that were not found are not cached, so that the
 // cache is bounded by the size of the time zone database.
 var loadedZones sync.Map

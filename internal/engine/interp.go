@@ -2459,7 +2459,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										acc := y.N + val
 										accReg := n2.A
 										if unroll {
-											// Slice from fp.Code rather than code so code.cap need not stay live across the dispatch loop.
+											// fp.Code is sliced so that the capacity of code need not stay live across the dispatch loop.
 											c := fp.Code[pc+2 : pc+8]
 											x1, x2 := &regs[c[0].B], &regs[c[3].B]
 											if x1.O == storage.NumberObject && x2.O == storage.NumberObject {
@@ -5303,9 +5303,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if i.Op == bytecode.OpApplyFwd {
 				// f.apply(this, arguments) for an ordinary function f written in JavaScript: the
 				// arguments of the running function go above its registers, and it resumes after
-				// the OpExtra that follows the instruction. This is not a fast path above, as the
-				// registers its tests take there made the loop store the values it carries
-				// before every instruction where registers are few, as on amd64.
+				// the OpExtra that follows the instruction. It stays out of the fast paths above, so
+				// that its tests do not add to the registers that the dispatch loop keeps live.
 				if f := regs[b+1].O; !fp.HeapRegs && f != nil && f.Fn != nil && !ag.InterruptFlag.Load() {
 					if c := f.Fn.Code; c != nil && c.InlineFrames && c.Realm == fp.Realm {
 						n := len(ag.frames)
@@ -6698,7 +6697,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 
 	enter:
 		// The frame that runs from here on belongs to another realm than the active context.
-		// The branch on ok predicts well, where a selection would delay the loads through the context.
+		// The branch on ok is well predicted, so the loads through the context need not wait for it.
 		if cx, ok := fp.Realm.Owner.(*ExecutionContext); ok {
 			ag.install(cx)
 		}

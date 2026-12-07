@@ -273,7 +273,7 @@ func weakPrimRoom(slots int) int {
 	return slots * 7 / 10
 }
 
-// oversized reports whether the slots are large enough and n entries use at most a quarter of
+// oversized reports whether the slots are large enough and n entries use fewer than a quarter of
 // their room.
 func (p *weakPrims) oversized(n int) bool {
 	return len(p.slots) > minShrinkWeakPrimSlots && n < weakPrimRoom(len(p.slots))/4

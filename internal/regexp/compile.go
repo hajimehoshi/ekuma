@@ -14,23 +14,23 @@ type instOp uint8
 
 const (
 	iMatch     instOp = iota
-	iChar             // the character r
+	iChar             // the character n
 	iSet              // a character of the class cls
-	iStr              // the WTF-8 bytes str (forward only)
+	iStr              // the WTF-8 bytes strs[n] (forward only)
 	iJmp              // goto x
 	iSplit            // try x, then y
 	iSave             // caps[n] = pos
 	iLineStart        // ^; multiline when n is 1
 	iLineEnd          // $; multiline when n is 1
 	iWordB            // \b, or \B when neg; n is 1 when the word characters include ſ and K
-	iBackref          // refs; fold
+	iBackref          // the groups refs[n]; fold
 	iLookStart        // neg, back; x is the instruction after the matching iLookEnd
 	iLookEnd
 	iRepStart // reg n
-	iRepCheck // reg n; min, max, greedy; x is the exit
+	iRepCheck // reg n; min y, max z, greedy; x is the exit
 	iRepBody  // reg n; clears captures from y to z
-	iRepEnd   // reg n; min; x is the iRepCheck
-	iStar     // the single character of r or cls, from min to max times; greedy
+	iRepEnd   // reg n; min y; x is the iRepCheck
+	iStar     // the character n, or a character of cls when cls is set, from x to y times; greedy
 )
 
 type inst struct {

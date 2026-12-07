@@ -82,7 +82,7 @@ jobs:
       - name: Fuzz
         run: |
           # The kernel kills a worker that reaches the memory limit, which fails the run without recording the input.
-          # With another OOMPolicy, systemd would stop the whole run before it reports anything.
+          # OOMPolicy=continue keeps the scope running after the kill, so the run reports the failure.
           sudo systemd-run --scope --quiet --uid="$(id -u)" --gid="$(id -g)" \
             -p MemoryMax=6G -p MemorySwapMax=0 -p OOMPolicy=continue \
             env HOME="$HOME" PATH="$PATH" go test -run='^$' -fuzz="^$FUNC\$" -fuzztime="$FUZZTIME" "./$PACKAGE"

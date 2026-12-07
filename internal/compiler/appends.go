@@ -122,8 +122,8 @@ func (f *fn) appends(b *binding, value ast.Expr) bool {
 	if !stringValued(value) {
 		return false
 	}
-	// An append outside the loops of the function runs once each time the code runs, so that
-	// extending its result in place gains little, and the reads of the variable would need seals.
+	// Only the appends in the loops of the function, which repeat, extend their result in place,
+	// since extending in place requires seals before the other reads of the variable.
 	if !f.inLoop() {
 		return false
 	}
