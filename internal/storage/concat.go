@@ -31,6 +31,7 @@ const (
 	MaxStackConcatBytes = 64
 
 	PrependShift = 2
+	bothShift    = 4
 )
 
 // Appends returns the number of concatenations in a row each onto the result of the one before
@@ -42,7 +43,12 @@ func (c ConcatCount) Appends() ConcatCount {
 // Prepends returns the number of concatenations in a row each onto the result of the one before
 // as its right operand.
 func (c ConcatCount) Prepends() ConcatCount {
-	return c >> PrependShift
+	return (c >> PrependShift) & (1<<PrependShift - 1)
+}
+
+// Both returns the number of two-sided concatenation steps in a row.
+func (c ConcatCount) Both() ConcatCount {
+	return (c >> bothShift) & (1<<PrependShift - 1)
 }
 
 // StringBuf is an append-only byte buffer shared by a chain of concatenated strings.
@@ -103,7 +109,17 @@ func ShortStringsJoinPair(a Value, aN int, b Value, bN int) bool {
 // NextCount returns the [ConcatCount] of the result of a concatenation without a builder whose
 // left and right operands have the counts ca and cb.
 func NextCount(ca, cb ConcatCount) ConcatCount {
-	return min(ca.Appends()+1, BufferAfter) | min(cb.Prepends()+1, BufferAfter)<<PrependShift
+	both := max(ca.Both(), cb.Both())
+	if ca.Both() > 0 || cb.Both() > 0 || ca.Prepends() > ca.Appends() || cb.Appends() > cb.Prepends() {
+		both = min(both+1, BufferAfter)
+	}
+	return min(ca.Appends()+1, BufferAfter) | min(cb.Prepends()+1, BufferAfter)<<PrependShift | both<<bothShift
+}
+
+// NextWrapCount returns the [ConcatCount] of a three-part wrap (pre + mid + suf).
+func NextWrapCount(ca, cm, cb ConcatCount) ConcatCount {
+	both := min(max(ca.Both(), cm.Both(), cb.Both())+1, BufferAfter)
+	return min(ca.Appends()+1, BufferAfter) | min(cb.Prepends()+1, BufferAfter)<<PrependShift | both<<bothShift
 }
 
 // TailBuilder returns the builder whose tail the string o is, or nil.
@@ -540,15 +556,15 @@ type DequeBuf struct {
 	End   int
 }
 
-// NewDequeBuf returns a double-ended buffer with room for initialCap bytes, at least 64 and at
-// most [MaxStringLength].
-func NewDequeBuf(initialCap int) *DequeBuf {
-	c := min(max(64, initialCap), MaxStringLength)
-	mid := c / 2
+// NewDequeBuf returns a double-ended buffer sized for initialLen bytes centered with slack.
+func NewDequeBuf(initialLen int) *DequeBuf {
+	slack := max(initialLen/4, 64)
+	c := min(max(64, initialLen+slack), MaxStringLength)
+	start := (c - initialLen) / 2
 	return &DequeBuf{
 		Buf:   make([]byte, c),
-		Start: mid,
-		End:   mid,
+		Start: start,
+		End:   start,
 	}
 }
 
@@ -562,7 +578,7 @@ func (d *DequeBuf) String() wtf8.String {
 func (d *DequeBuf) grow(pre, suf int) {
 	live := d.End - d.Start
 	total := pre + live + suf
-	newCap := max(2*len(d.Buf), 4*total, 64)
+	newCap := max(len(d.Buf)+len(d.Buf)/2, total+total/2, 64)
 	if newCap > MaxStringLength {
 		newCap = max(total, MaxStringLength)
 	}

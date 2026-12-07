@@ -167,7 +167,11 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 			d.Prepend(x)
 			return cx.NewDequeString(d, storage.IsASCII(a, x) && b.O.IsASCII())
 		}
-		cb = b.O.ExtConcatCount()
+		if storage.TailBuilder(b.O) != nil {
+			cb = storage.BufferAfter
+		} else {
+			cb = b.O.ExtConcatCount()
+		}
 	}
 	if n >= storage.MinBufferedLength {
 		if ca.Appends() >= storage.BufferAfter {
@@ -184,10 +188,8 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 			storage.WriteReversed(&rb.Sb, x)
 			return cx.newHead(rb, storage.IsASCII(a, x) && storage.IsASCII(b, y))
 		}
-		if (ca.Appends() > 0 && ca.Prepends() > 0 && ca.Appends()+ca.Prepends() >= storage.BufferAfter) ||
-			(cb.Appends() > 0 && cb.Prepends() > 0 && cb.Appends()+cb.Prepends() >= storage.BufferAfter) ||
-			(b.IsString() && storage.TailBuilder(b.O) != nil) {
-			d := storage.NewDequeBuf(4 * n)
+		if ca.Both() >= storage.BufferAfter || cb.Both() >= storage.BufferAfter {
+			d := storage.NewDequeBuf(n)
 			d.Append(x)
 			d.Append(y)
 			return cx.NewDequeString(d, storage.IsASCII(a, x) && storage.IsASCII(b, y))
@@ -428,7 +430,13 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 			ca := parts[0].O.ExtConcatCount()
 			cb := parts[len(parts)-1].O.ExtConcatCount()
 			if written < storage.MinBufferedLength || ca.Appends() < storage.BufferAfter && cb.Prepends() < storage.BufferAfter {
-				return cx.memoizedConcat(&buf, written, storage.NextCount(ca, cb))
+				var count storage.ConcatCount
+				if len(parts) == 3 && nonEmpty == 3 {
+					count = storage.NextWrapCount(ca, parts[1].O.ExtConcatCount(), cb)
+				} else {
+					count = storage.NextCount(ca, cb)
+				}
+				return cx.memoizedConcat(&buf, written, count)
 			}
 		}
 	}
@@ -491,11 +499,12 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 	}
 	ca := first.ExtConcatCount()
 	cb := parts[len(parts)-1].O.ExtConcatCount()
-	if len(parts) == 3 {
+	var count storage.ConcatCount
+	if len(parts) == 3 && nonEmpty == 3 {
 		mid := parts[1].O
 		cm := mid.ExtConcatCount()
-		if n >= storage.MinBufferedLength && (cm.Appends()+cm.Prepends() >= storage.BufferAfter || storage.TailBuilder(mid) != nil) {
-			d := storage.NewDequeBuf(4 * n)
+		if n >= storage.MinBufferedLength && cm.Both() >= storage.BufferAfter {
+			d := storage.NewDequeBuf(n)
 			pre := parts[0].RawString()
 			m := parts[1].RawString()
 			suf := parts[2].RawString()
@@ -504,12 +513,13 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 			d.Append(suf)
 			return cx.NewDequeString(d, storage.IsASCII(parts[0], pre) && storage.IsASCII(parts[1], m) && storage.IsASCII(parts[2], suf))
 		}
-		ca = max(ca, cm)
-		cb = max(cb, cm)
+		count = storage.NextWrapCount(ca, cm, cb)
+	} else {
+		count = storage.NextCount(ca, cb)
 	}
 	if n < storage.MinBufferedLength || ca.Appends() < storage.BufferAfter && cb.Prepends() < storage.BufferAfter {
 		if n <= storage.MaxStackConcatBytes {
-			return cx.concatSmall(parts, n, storage.NextCount(ca, cb), needsUnpacking)
+			return cx.concatSmall(parts, n, count, needsUnpacking)
 		}
 		var sb strings.Builder
 		sb.Grow(n)
@@ -526,7 +536,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 				sb.WriteString(string(p.O.Text()))
 			}
 		}
-		return cx.concatenated(wtf8.String(sb.String()), storage.NextCount(ca, cb))
+		return cx.concatenated(wtf8.String(sb.String()), count)
 	}
 	return cx.newBuffered(parts, n, ca.Appends() >= storage.BufferAfter)
 }
