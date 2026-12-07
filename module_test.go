@@ -2625,3 +2625,72 @@ func TestModuleEvaluateReentrant(t *testing.T) {
 		}
 	})
 }
+
+func TestModuleEvaluatePanicRejection(t *testing.T) {
+	ctx := t.Context()
+	sentinel := errors.New("sentinel")
+	for _, tc := range []struct {
+		name      string
+		panicVal  any
+		wantIsErr bool
+	}{
+		{
+			name:     "StringPanic",
+			panicVal: "BOOM",
+		},
+		{
+			name:      "ErrorPanic",
+			panicVal:  sentinel,
+			wantIsErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			if err := vm.Global().Set(ctx, "boom", vm.FuncOf("boom", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				panic(tc.panicVal)
+			})); err != nil {
+				t.Fatal(err)
+			}
+			m, err := vm.ParseModule(ctx, "b", "await 1; boom()")
+			if err != nil {
+				t.Fatal(err)
+			}
+			func() {
+				defer func() {
+					if r := recover(); r != tc.panicVal {
+						t.Errorf("recovered %v, want %v", r, tc.panicVal)
+					}
+				}()
+				_, _ = m.Evaluate(ctx)
+			}()
+			p, err := m.Evaluate(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state, reason := p.PromiseState()
+			if state != ekuma.PromiseRejected {
+				t.Fatalf("module state = %v, want PromiseRejected", state)
+			}
+			se := &ekuma.ScriptError{
+				Value: reason,
+			}
+			pe, ok := errors.AsType[*ekuma.PanicError](se)
+			if !ok {
+				t.Fatalf("ScriptError.Unwrap() = %T, want *ekuma.PanicError", se.Unwrap())
+			}
+			if pe.Value != tc.panicVal {
+				t.Errorf("PanicError.Value = %v, want %v", pe.Value, tc.panicVal)
+			}
+			if tc.wantIsErr && !errors.Is(se, sentinel) {
+				t.Error("errors.Is(se, sentinel) = false, want true")
+			}
+			msgVal, err := reason.Get(ctx, "message")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := msgVal.String(); got != "ekuma: panic" {
+				t.Errorf("reason.message = %q, want %q", got, "ekuma: panic")
+			}
+		})
+	}
+}

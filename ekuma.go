@@ -119,6 +119,22 @@ func (e *InternalError) Unwrap() error {
 	return e.Err
 }
 
+// PanicError is the cause of a module evaluation rejected because a Go panic unwound it.
+type PanicError struct {
+	// Value is the recovered panic value.
+	Value any
+}
+
+func (e *PanicError) Error() string {
+	return "ekuma: panic"
+}
+
+// Unwrap returns e.Value if it implements error, or nil otherwise.
+func (e *PanicError) Unwrap() error {
+	err, _ := e.Value.(error)
+	return err
+}
+
 // ScriptError is a JavaScript exception: one that reached Go, or one for a [Func] to throw.
 type ScriptError struct {
 	// Value is the thrown value.
@@ -178,6 +194,11 @@ func publicInternalError(err error) error {
 	if e, ok := err.(*xerrors.InternalError); ok {
 		return &InternalError{
 			Err: e,
+		}
+	}
+	if e, ok := err.(*engine.PanicError); ok {
+		return &PanicError{
+			Value: e.Value,
 		}
 	}
 	return err

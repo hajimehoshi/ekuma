@@ -1182,7 +1182,11 @@ func (cx *ExecutionContext) rejectModuleEvaluations(modules []*Module, cause err
 		}
 		if !hasError {
 			// The message is fixed, so that scripts do not see the text of cause.
-			e = cx.newGoError("ekuma: interrupted", cause)
+			msg := "ekuma: interrupted"
+			if _, ok := cause.(*PanicError); ok {
+				msg = "ekuma: panic"
+			}
+			e = cx.newGoError(msg, cause)
 			hasError = true
 		}
 		cx.asyncModuleExecutionRejected(m, e)
