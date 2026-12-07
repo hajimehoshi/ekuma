@@ -145,3 +145,40 @@ func TestLargeInternedKeysSwept(t *testing.T) {
 		t.Errorf("got %d added interned entries after 20 large dead keys, want fewer than 20", got)
 	}
 }
+
+func TestArrayStoreGap(t *testing.T) {
+	for _, tc := range []struct {
+		src  string
+		want int
+	}{
+		{
+			src:  "var a = []; a[1023] = 1; a",
+			want: 1024,
+		},
+		{
+			src:  "var a = []; a[1024] = 1; a",
+			want: 0,
+		},
+		{
+			src:  "var a = [1, 2, 3]; a[500] = 1; a",
+			want: 501,
+		},
+		{
+			src:  "var a = []; a[1024] = 1; a[500] = 2; a",
+			want: 501,
+		},
+		{
+			src:  "var a = {}; a[127] = 1; a",
+			want: 0,
+		},
+	} {
+		cx := newTestContext(t)
+		v, err := runScript(cx, "gap", tc.src)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.src, err)
+		}
+		if got := v.Object().ElemCount(); got != tc.want {
+			t.Errorf("%s: ElemCount() = %d, want %d", tc.src, got, tc.want)
+		}
+	}
+}

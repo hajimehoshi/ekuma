@@ -130,10 +130,15 @@ const minSparsifyElems = 2048
 // storage. It is larger than denseFactor to avoid oscillating.
 const sparsifyFactor = 16
 
-// growElems reports whether storing the index i should extend elems.
-func growElems(elems []Value, i uint32) bool {
-	n := int64(len(elems))
-	return int64(i) < int64(cap(elems)) || int64(i) <= n+n/2+16
+// denseArrayIndices is the number of leading indices of an array that a store extends elems to
+// with holes, regardless of the current element count. This keeps reverse fills (such as
+// a[--n] = x) in elems instead of creating shape transitions until densify moves them back.
+const denseArrayIndices = 1024
+
+// growElems reports whether storing the index i in o should extend elems.
+func growElems(o *Object, i uint32) bool {
+	n := int64(len(o.elems))
+	return int64(i) < int64(cap(o.elems)) || int64(i) <= n+n/2+16 || o.Kind == KindArray && i < denseArrayIndices
 }
 
 // DeleteElement deletes the dense element at index i of o, which must exist. It moves the
@@ -221,7 +226,7 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 			o.tryPackNums(val.N) {
 			return true
 		}
-		if growElems(o.elems, i) {
+		if growElems(o, i) {
 			if int(i) >= cap(o.elems) && len(o.elems) >= minSparsifyElems && r.sparsifyElems(o) {
 				// Dense elems were mostly holes and moved to sparse storage; fall through.
 			} else {
@@ -279,7 +284,7 @@ func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, hand
 		}
 		o.length = i + 1
 	}
-	if growElems(o.elems, i) {
+	if growElems(o, i) {
 		if o.isPacked() {
 			o.unpackNums(0)
 		}
