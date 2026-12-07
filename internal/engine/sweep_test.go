@@ -123,3 +123,25 @@ func TestSlidingWindowSparsifiesElems(t *testing.T) {
 		})
 	}
 }
+
+func TestLargeInternedKeysSwept(t *testing.T) {
+	cx := newTestContext(t)
+	if _, err := runScript(cx, "setup", `var big = 'a'.repeat(512 * 1024);`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	base := engine.InternedCount(cx)
+	for round := range 20 {
+		if _, err := runScript(cx, "round", `
+			(function() {
+				var o = {};
+				o['k`+string(rune('a'+round))+`' + big] = 1;
+			})();
+		`); err != nil {
+			t.Fatalf("runScript: %v", err)
+		}
+		runtime.GC()
+	}
+	if got := engine.InternedCount(cx) - base; got >= 20 {
+		t.Errorf("got %d added interned entries after 20 large dead keys, want fewer than 20", got)
+	}
+}

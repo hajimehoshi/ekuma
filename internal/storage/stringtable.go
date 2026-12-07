@@ -15,6 +15,9 @@ type stringTable struct {
 	// Interned maps a string to its property key.
 	Interned sweptTable[wtf8.String, Object]
 
+	// addedBytes tracks key bytes added since the last byte-triggered sweep.
+	addedBytes int
+
 	// keepNew is set while the agent and its built-in objects are created. The strings interned
 	// meanwhile are kept alive with the agent.
 	keepNew bool
@@ -250,12 +253,23 @@ func (t *stringTable) add(s wtf8.String, stringShape *Shape) *Object {
 	if t.keepNew {
 		o.flags |= objKept
 	}
+	t.addedBytes += len(s)
+	if t.addedBytes >= internedBytesMinSweep {
+		t.Interned.sweep(isKept)
+		t.addedBytes = 0
+	}
 	t.Interned.put(s, o, internedMinSweep, isKept)
 	return o
 }
 
-// internedMinSweep is the number of interned strings below which the table is not swept.
-const internedMinSweep = 1 << 10
+const (
+	// internedMinSweep is the number of interned strings below which the table is not swept.
+	internedMinSweep = 1 << 10
+
+	// internedBytesMinSweep is the accumulated key byte budget that triggers a sweep of dead
+	// interned strings even when the entry count is below internedMinSweep.
+	internedBytesMinSweep = 4 << 20
+)
 
 // lookupInterned returns the interned property key for s, or nil if s is not interned.
 func (sp *Space) lookupInterned(s wtf8.String) *Object {
