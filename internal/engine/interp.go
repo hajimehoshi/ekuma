@@ -538,7 +538,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 		pc++
 		switch i.Op {
 		case bytecode.OpLoadK:
-			regs[i.A] = fp.Consts[i.B]
+			storage.SetValue(&regs[i.A], fp.Consts[i.B])
 			continue
 		case bytecode.OpLoadInt:
 			storage.SetNumber(&regs[i.A], float64(i.B))
@@ -559,7 +559,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			regs[i.A] = tdz
 			continue
 		case bytecode.OpMove:
-			regs[i.A] = regs[i.B]
+			storage.SetValue(&regs[i.A], regs[i.B])
 			continue
 		case bytecode.OpSeal:
 			if o := regs[i.A].O; o != nil && (o.Kind == storage.KindString || o.Kind == storage.KindBigInt) && o.Flags()&storage.ObjExclusive != 0 {
@@ -582,7 +582,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				if validateExec {
 					ag.active.checkGlobalHit(fp, pc-1, fp.Keys[i.B], c, false)
 				}
-				regs[i.A] = *c.Ref
+				storage.SetValue(&regs[i.A], *c.Ref)
 				if i.FuseNext {
 					goto addLoaded
 				}
@@ -596,14 +596,14 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				if validateExec {
 					ag.active.checkGlobalHit(fp, pc-1, fp.Keys[i.B], c, true)
 				}
-				*c.Ref = regs[i.A]
+				storage.SetValue(c.Ref, regs[i.A])
 				continue
 			}
 		case bytecode.OpGetUpval:
-			regs[i.A] = *ag.frames[len(ag.frames)-1].cl.Fn.Upvals[i.B].P
+			storage.SetValue(&regs[i.A], *ag.frames[len(ag.frames)-1].cl.Fn.Upvals[i.B].P)
 			continue
 		case bytecode.OpSetUpval:
-			*ag.frames[len(ag.frames)-1].cl.Fn.Upvals[i.B].P = regs[i.A]
+			storage.SetValue(ag.frames[len(ag.frames)-1].cl.Fn.Upvals[i.B].P, regs[i.A])
 			continue
 		case bytecode.OpIncUpval:
 			if p := ag.frames[len(ag.frames)-1].cl.Fn.Upvals[i.A].P; p.O == storage.NumberObject {
@@ -655,8 +655,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			if validateExec {
 				ag.active.checkEntryRead(fp, pc, regs[i.B], o, fp.Keys[code[pc].C], &c.CacheEntry)
 			}
-			regs[i.A+1] = v
-			*g.Ref = v
+			storage.SetValue(&regs[i.A+1], v)
+			storage.SetValue(g.Ref, v)
 			pc = int(i.C)
 			continue
 		case bytecode.OpResolveGlobal:
@@ -675,7 +675,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					if validateExec {
 						ag.active.checkEntryRead(fp, pc, regs[n.B], o, fp.Keys[n.C], &c.CacheEntry)
 					}
-					regs[n.A] = o.Raw().Slot(int(c.Slot))
+					storage.SetValue(&regs[n.A], o.Raw().Slot(int(c.Slot)))
 					pc++
 				}
 			}
@@ -702,7 +702,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							cur := &code[pc-1]
 							ag.active.checkEntryRead(fp, pc-1, regs[cur.B], o, fp.Keys[cur.C], e)
 						}
-						regs[a] = *e.Ref
+						storage.SetValue(&regs[a], *e.Ref)
 						if fuse {
 							goto addLoaded
 						}
@@ -712,7 +712,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						cur := &code[pc-1]
 						ag.active.checkEntryRead(fp, pc-1, regs[cur.B], o, fp.Keys[cur.C], e)
 					}
-					regs[a] = o.Raw().Slot(int(e.Slot))
+					storage.SetValue(&regs[a], o.Raw().Slot(int(e.Slot)))
 					if fuse {
 						goto addLoaded
 					}
@@ -790,12 +790,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							if validateExec {
 								ag.active.checkEntryRead(fp, pc, w, o, fp.Keys[n.C], e)
 							}
-							regs[n.A] = *e.Ref
+							storage.SetValue(&regs[n.A], *e.Ref)
 						} else {
 							if validateExec {
 								ag.active.checkEntryRead(fp, pc, w, o, fp.Keys[n.C], e)
 							}
-							regs[n.A] = o.Raw().Slot(int(e.Slot))
+							storage.SetValue(&regs[n.A], o.Raw().Slot(int(e.Slot)))
 						}
 						pc++
 					}
@@ -980,7 +980,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						if validateExec {
 							ag.active.checkEntryRead(fp, pc-1, regs[b], o, ag.Key(storage.KeyLength), e)
 						}
-						regs[a] = o.Raw().Slot(int(e.Slot))
+						storage.SetValue(&regs[a], o.Raw().Slot(int(e.Slot)))
 						if fuse {
 							goto addLoaded
 						}
@@ -990,7 +990,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						if validateExec {
 							ag.active.checkEntryRead(fp, pc-1, regs[b], o, ag.Key(storage.KeyLength), e)
 						}
-						regs[a] = *e.Ref
+						storage.SetValue(&regs[a], *e.Ref)
 						if fuse {
 							goto addLoaded
 						}
@@ -1111,7 +1111,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				if uint(j) < uint(o.Raw().ElemCount()) {
 					if e := o.Raw().Elem(j); e.O != storage.HoleObject {
 						if !fuse {
-							regs[a] = e
+							storage.SetValue(&regs[a], e)
 							continue
 						}
 						if n := &code[pc]; n.Op != bytecode.OpAdd && e.O == storage.NumberObject && numconv.InInt64Range(e.N) {
@@ -1127,7 +1127,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							pc++
 							continue
 						}
-						regs[a] = e
+						storage.SetValue(&regs[a], e)
 						goto addLoadedIfAdd
 					}
 				}
@@ -1249,7 +1249,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				if uint(j) < uint(o.Raw().ElemCount()) {
 					if e := o.Raw().Elem(j); e.O != storage.HoleObject {
 						if !fuse3 {
-							regs[a] = e
+							storage.SetValue(&regs[a], e)
 							if fuse {
 								goto addLoaded
 							}
@@ -1264,7 +1264,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										res = e.N - y.N
 									}
 									if n.A != a {
-										regs[a] = e
+										storage.SetNumber(&regs[a], e.N)
 									}
 									storage.SetNumber(&regs[n.A], res)
 									o.Raw().ElemRef(j).N = res
@@ -1284,7 +1284,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								}
 								res := e.N + dy
 								if n.A != a {
-									regs[a] = e
+									storage.SetNumber(&regs[a], e.N)
 								}
 								storage.SetNumber(&regs[n.A], res)
 								o.Raw().ElemRef(j).N = res
@@ -1292,7 +1292,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								continue
 							}
 						}
-						regs[a] = e
+						storage.SetValue(&regs[a], e)
 						continue
 					}
 				}
@@ -2201,7 +2201,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpPlus:
 			if x := regs[i.B]; x.O == storage.NumberObject {
-				regs[i.A] = x
+				storage.SetNumber(&regs[i.A], x.N)
 				continue
 			}
 		case bytecode.OpInc:
@@ -2583,7 +2583,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							}
 						} else if uint(j) < uint(o.Raw().ElemCount()) {
 							if e := o.Raw().Elem(j); e.O != storage.HoleObject {
-								regs[n.A] = e
+								storage.SetValue(&regs[n.A], e)
 								pc++
 							}
 						}
@@ -2651,7 +2651,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								if fuse3 && e.O == storage.NumberObject && numconv.InInt64Range(e.N) {
 									n2 := &code[pc+1]
 									if n2.A != n.A && n.Flags&bytecode.FlagDiscard == 0 {
-										regs[n.A] = e
+										storage.SetNumber(&regs[n.A], e.N)
 									}
 									iv := int32(int64(e.N))
 									if n2.Op == bytecode.OpShrK {
@@ -2662,7 +2662,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									pc += 2
 									continue
 								}
-								regs[n.A] = e
+								storage.SetValue(&regs[n.A], e)
 								pc++
 								continue
 							}
@@ -2960,7 +2960,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							if validateExec {
 								ag.active.checkInstanceofHit(fp, pc-1, regs[i.B], co, c.Slot, r)
 							}
-							regs[i.A] = storage.Bool(r)
+							storage.SetValue(&regs[i.A], storage.Bool(r))
 							pc++
 							if i.FuseCompound {
 								n := &code[pc]
@@ -3110,7 +3110,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								if lk == storage.LeafReturnParam && int(c.LeafIndex) < argc {
 									v = regs[first+int(c.LeafIndex)]
 								}
-								regs[a] = v
+								storage.SetValue(&regs[a], v)
 								if fuse && v.O == storage.NumberObject {
 									goto addLoaded
 								}
@@ -3149,14 +3149,14 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 											if e := c.LeafCache.Entry(po.Shape()); e != nil {
 												if e.Kind == storage.CacheOwn {
 													v := po.Raw().Slot(int(e.Slot))
-													regs[a] = v
+													storage.SetValue(&regs[a], v)
 													if fuse && v.O == storage.NumberObject {
 														goto addLoaded
 													}
 													continue
 												} else if e.Kind == storage.CacheProto && e.Epoch == ag.ProtoEpoch {
 													v := *e.Ref
-													regs[a] = v
+													storage.SetValue(&regs[a], v)
 													if fuse && v.O == storage.NumberObject {
 														goto addLoaded
 													}
@@ -3224,7 +3224,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 														if kv := regs[first+int(c.LeafIndex)]; kv.O == storage.NumberObject {
 															if j := int(kv.N); float64(j) == kv.N && uint(j) < uint(ao.Raw().ElemCount()) {
 																if ev := ao.Raw().Elem(j); ev.O != storage.HoleObject {
-																	regs[a] = ev
+																	storage.SetValue(&regs[a], ev)
 																	if fuse && ev.O == storage.NumberObject {
 																		goto addLoaded
 																	}
@@ -3326,7 +3326,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 																		ec = c.LeafCache3
 																	}
 																	if e3 := ec.Entry(to.Shape()); e3 != nil && e3.Kind == storage.CacheOwn {
-																		regs[a] = to.Raw().Slot(int(e3.Slot))
+																		storage.SetValue(&regs[a], to.Raw().Slot(int(e3.Slot)))
 																		continue
 																	}
 																}
@@ -3380,13 +3380,13 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									if validateExec {
 										ag.active.checkReturnedProperty(c, this, e)
 									}
-									regs[a] = this.O.Raw().Slot(int(e.Slot))
+									storage.SetValue(&regs[a], this.O.Raw().Slot(int(e.Slot)))
 									continue
 								} else if e.Kind == storage.CacheProto && e.Epoch == ag.ProtoEpoch {
 									if validateExec {
 										ag.active.checkReturnedProperty(c, this, e)
 									}
-									regs[a] = *e.Ref
+									storage.SetValue(&regs[a], *e.Ref)
 									continue
 								}
 							}
@@ -3400,7 +3400,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							argBase := base - argc
 							extraBase = argBase + c.Nparams
 							for j := range c.Nparams {
-								ag.stack[base+j] = ag.stack[argBase+j]
+								storage.SetValue(&ag.stack[base+j], ag.stack[argBase+j])
 							}
 						}
 						if from, to := c.FirstCleared(argc), c.Nclear; from < to {
@@ -3413,7 +3413,13 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						ag.frames = ag.frames[:n+1]
 						ag.framesHigh = max(ag.framesHigh, n+1)
 						fr := &ag.frames[n]
-						fr.fp, fr.cl, fr.this = c, f, this
+						if fr.fp != c {
+							fr.fp = c
+						}
+						if fr.cl != f {
+							fr.cl = f
+						}
+						fr.this = this
 						// The callee belongs to the current realm, which is that of the running frame.
 						fr.pc, fr.base, fr.ret, fr.plainReturn, fr.argc, fr.extraBase = 0, base, a, true, argc, extraBase
 						fp, code, pc = c, c.Code, 0
@@ -3546,7 +3552,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									o.Raw().SetElem(n-1, storage.Value{})
 								}
 								o.Raw().ExtendElems(n - 1)
-								regs[a] = v
+								storage.SetValue(&regs[a], v)
 							}
 							o.Raw().SetLength(uint32(n - 1))
 							continue
@@ -3588,7 +3594,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				} else {
 					regs = ag.stack[fr.base : fr.base+fp.Nregs+1]
 				}
-				regs[ret] = r
+				storage.SetValue(&regs[ret], r)
 				if r.O == storage.NumberObject && pc > 0 {
 					if caller := &code[pc-1]; caller.Op == bytecode.OpCallUndef && caller.FuseNext {
 						goto addLoaded
@@ -3651,7 +3657,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				} else if uint(j) < uint(o.Raw().ElemCount()) {
 					if e := o.Raw().Elem(int(j)); e.O != storage.HoleObject {
 						regs[b].N = idx.N + 1
-						regs[a] = e
+						storage.SetValue(&regs[a], e)
 						if fuse {
 							goto addLoaded
 						}
@@ -3704,9 +3710,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					fr := &ag.frames[len(ag.frames)-1]
 					if j := int(k.N); float64(j) == k.N && uint(j) < uint(fr.argc) {
 						if n := fp.Nparams; j < n {
-							*a = regs[j]
+							storage.SetValue(a, regs[j])
 						} else {
-							*a = ag.stack[fr.extraBase+j-n]
+							storage.SetValue(a, ag.stack[fr.extraBase+j-n])
 						}
 						if fuse {
 							goto addLoaded
@@ -3715,7 +3721,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 				} else if j := int(k.N); float64(j) == k.N && uint(j) < uint(o.Raw().ElemCount()) {
 					if e := o.Raw().Elem(j); e.O != storage.HoleObject {
-						*a = e
+						storage.SetValue(a, e)
 						if fuse {
 							goto addLoaded
 						}
@@ -3730,9 +3736,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				fr := &ag.frames[len(ag.frames)-1]
 				if uint(j) < uint(fr.argc) {
 					if n := fp.Nparams; j < n {
-						regs[a] = regs[j]
+						storage.SetValue(&regs[a], regs[j])
 					} else {
-						regs[a] = ag.stack[fr.extraBase+j-n]
+						storage.SetValue(&regs[a], ag.stack[fr.extraBase+j-n])
 					}
 					if fuse {
 						goto addLoaded
@@ -3741,7 +3747,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			} else if uint(j) < uint(o.Raw().ElemCount()) {
 				if e := o.Raw().Elem(j); e.O != storage.HoleObject {
-					regs[a] = e
+					storage.SetValue(&regs[a], e)
 					if fuse {
 						goto addLoaded
 					}
@@ -4065,7 +4071,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							}
 							res := v.N + y.N
 							if nA != a {
-								regs[a] = v
+								storage.SetNumber(&regs[a], v.N)
 							}
 							storage.SetNumber(&regs[nA], res)
 							ref := o.Raw().SlotRef(int(c2.Slot))
@@ -4103,7 +4109,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								}
 								res := v.N + dy
 								if nA != a {
-									regs[a] = v
+									storage.SetNumber(&regs[a], v.N)
 								}
 								storage.SetNumber(&regs[nA], res)
 								ref := o.Raw().SlotRef(int(e2.Slot))
