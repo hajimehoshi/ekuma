@@ -1573,16 +1573,101 @@ func hasSubUnitNonZeroFloat(args []any) bool {
 	return false
 }
 
-func isZeroArg(a any) (isZero bool, isNegZero bool) {
-	if m, ok := a.(map[string]any); ok && m["$t"] == "bigint" {
-		if s, _ := m["v"].(string); s == "0" {
-			return true, false
+func argSignbit(a any) (neg bool, ok bool) {
+	if m, isMap := a.(map[string]any); isMap && m["$t"] == "bigint" {
+		if s, isStr := m["v"].(string); isStr && s != "" {
+			return strings.HasPrefix(s, "-"), true
 		}
 	}
-	if f, ok := argFloat(a); ok && f == 0 {
-		return true, math.Signbit(f)
+	if f, isFloat := argFloat(a); isFloat && !math.IsNaN(f) {
+		return math.Signbit(f), true
 	}
 	return false, false
+}
+
+func hasOnlyZeroDigits(s string) bool {
+	hasDigit := false
+	for _, r := range s {
+		if !unicode.IsDigit(r) {
+			continue
+		}
+		hasDigit = true
+		switch r {
+		case '0', '\u0660', '\u06f0', '\u0966', '\u09e6', '\u0e50':
+		default:
+			return false
+		}
+	}
+	return hasDigit
+}
+
+// icuSignedZeroRangeNotCollapsed reports whether Ekuma collapsed an opposite-signed
+// zero-rounding range to FormatApproximately ("~0") while ICU formatted "0–0".
+func icuSignedZeroRangeNotCollapsed(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	switch method {
+	case "formatRange":
+		var es, ns string
+		if err := json.Unmarshal(ekumaRes.Value, &es); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &ns); err != nil {
+			return false
+		}
+		hasApprox := strings.ContainsAny(es, "~≈≃")
+		nodeApprox := strings.ContainsAny(ns, "~≈≃")
+		nodeSep := strings.ContainsAny(ns, "–-")
+		return hasApprox && !nodeApprox && nodeSep && hasOnlyZeroDigits(es) && hasOnlyZeroDigits(ns)
+	case "formatRangeToParts":
+		type part struct {
+			Type   string `json:"type"`
+			Value  string `json:"value"`
+			Source string `json:"source"`
+		}
+		var ep, np []part
+		if err := json.Unmarshal(ekumaRes.Value, &ep); err != nil {
+			return false
+		}
+		if err := json.Unmarshal(nodeRes.Value, &np); err != nil {
+			return false
+		}
+		hasApprox := false
+		for _, p := range ep {
+			if p.Source != "shared" {
+				return false
+			}
+			if p.Type == "approximatelySign" {
+				hasApprox = true
+			}
+			if (p.Type == "integer" || p.Type == "fraction") && !hasOnlyZeroDigits(p.Value) {
+				return false
+			}
+		}
+		if !hasApprox {
+			return false
+		}
+		type tv struct {
+			Type  string
+			Value string
+		}
+		var startParts, endParts []tv
+		for _, p := range np {
+			if p.Type == "approximatelySign" || p.Type == "minusSign" {
+				return false
+			}
+			if (p.Type == "integer" || p.Type == "fraction") && !hasOnlyZeroDigits(p.Value) {
+				return false
+			}
+			switch p.Source {
+			case "startRange":
+				startParts = append(startParts, tv{Type: p.Type, Value: p.Value})
+			case "endRange":
+				endParts = append(endParts, tv{Type: p.Type, Value: p.Value})
+			}
+		}
+		return len(startParts) > 0 && reflect.DeepEqual(startParts, endParts)
+	default:
+		return false
+	}
 }
 
 // formatRangeToPartsSourceOnlyDiff reports whether two formatRangeToParts outputs have the
@@ -1630,6 +1715,7 @@ func v8CompactPercentDiff(method string, ekumaRes, nodeRes diffNodeResult) bool 
 		}
 		if es != ns && (strings.ReplaceAll(es, "\u00a0%", " %") == ns ||
 			strings.ReplaceAll(es, "%", " %") == ns ||
+			strings.ReplaceAll(es, "٪\u061c", "٪") == ns ||
 			strings.Replace(es, "-%", "%-", 1) == ns ||
 			strings.Replace(es, "+%", "%+", 1) == ns) {
 			return true
@@ -2210,13 +2296,17 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		if c.Method == "formatRangeToParts" && opts["style"] == "currency" && formatRangeToPartsSourceOnlyDiff(ekumaRes, nodeRes) {
 			return "icu-formatRangeToParts-currency-source-bug"
 		}
-		// ECMA-402 PartitionNumberRangePattern step 5 collapses [0, -0] to FormatApproximately ("~0")
-		// when both format to "0" under signDisplay:"exceptZero", whereas ICU formats "0–0".
-		if (c.Method == "formatRange" || c.Method == "formatRangeToParts") && opts["signDisplay"] == "exceptZero" && len(c.Args) == 2 {
-			z0, neg0 := isZeroArg(c.Args[0])
-			z1, neg1 := isZeroArg(c.Args[1])
-			if z0 && z1 && neg0 != neg1 {
-				return "icu-formatRange-signed-zero-exceptZero"
+		// ECMA-402 PartitionNumberRangePattern collapses opposite-signed inputs that both
+		// format to unsigned zero under signDisplay "exceptZero"/"never"/"negative" to
+		// FormatApproximately ("~0"), whereas ICU compares signs before suppression and
+		// formats "0–0".
+		if (c.Method == "formatRange" || c.Method == "formatRangeToParts") &&
+			(opts["signDisplay"] == "exceptZero" || opts["signDisplay"] == "never" || opts["signDisplay"] == "negative") &&
+			len(c.Args) == 2 {
+			neg0, ok0 := argSignbit(c.Args[0])
+			neg1, ok1 := argSignbit(c.Args[1])
+			if ok0 && ok1 && neg0 != neg1 && icuSignedZeroRangeNotCollapsed(c.Method, ekumaRes, nodeRes) {
+				return "icu-formatRange-signed-zero-signDisplay"
 			}
 		}
 		// ICU passes negative scientific/engineering exponents (e < 0) into LDML's compact-exponent
@@ -2363,10 +2453,16 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 					return "cldr49-drift-he-auto-next-year-month"
 				}
 			}
-			// CLDR 49 vs Node CLDR < 49: Slovenian (sl) narrow year updated to "l.".
+			// CLDR 49 vs Node CLDR < 49: Slovenian (sl) narrow/short year updated to "l.".
 			if hasLanguagePrefix(locales, "sl") && opts["style"] == "narrow" &&
 				(unit == "year" || unit == "years") {
 				return "cldr49-drift-sl-narrow-year"
+			}
+			if hasLanguagePrefix(locales, "sl") && opts["style"] == "short" &&
+				(unit == "year" || unit == "years") &&
+				(strings.ReplaceAll(string(ekumaRes.Value), " l.", " letom") == string(nodeRes.Value) ||
+					strings.ReplaceAll(string(ekumaRes.Value), " l.", " letoma") == string(nodeRes.Value)) {
+				return "cldr49-drift-sl-short-year"
 			}
 		}
 
@@ -2578,13 +2674,17 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 		}
 		if nodeOlderThanCLDR49 {
 			// CLDR 49 vs Node CLDR < 49: English 2-digit year patterns added leading U+2019 ("’yy").
-			if opts["year"] == "2-digit" && hasEnglishOrDefault(locales) && enTwoDigitYearApostropheOnly(c.Method, ekumaRes, nodeRes) {
+			// art-lojban / jbo is unsupported in DateTimeFormat and falls back to default en-US.
+			if opts["year"] == "2-digit" &&
+				(hasEnglishOrDefault(locales) || hasLanguagePrefix(locales, "art-lojban") || hasLanguagePrefix(locales, "jbo")) &&
+				enTwoDigitYearApostropheOnly(c.Method, ekumaRes, nodeRes) {
 				return "cldr49-drift-en-two-digit-year"
 			}
 			// CLDR 49 vs Node CLDR < 49: Serbian (sr/sh) weekday separator, yMMMMd ("d. MMM y."),
-			// M ("L."), MMdd ("d.M."), and GyM/GyMd patterns.
+			// M ("L."), MMdd ("d.M."), MMMdd ("d.MMM"), and GyM/GyMd patterns.
 			if (hasLanguagePrefix(locales, "sr") || hasLanguagePrefix(locales, "sh")) &&
 				(opts["weekday"] != nil || opts["era"] != nil || opts["month"] == "2-digit" ||
+					(opts["month"] == "short" && opts["day"] == "2-digit") ||
 					(opts["month"] == "long" && opts["day"] != nil && opts["year"] != nil) ||
 					((c.Method == "formatRange" || c.Method == "formatRangeToParts") && opts["dateStyle"] == "long")) {
 				return "cldr49-drift-sr-date-pattern"
@@ -2643,15 +2743,46 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 				haYearCommaOnly(c.Method, ekumaRes, nodeRes) {
 				return "cldr49-drift-ha-gyMMMMd-comma"
 			}
+			// CLDR 49 vs Node CLDR < 49: Polish (pl) Europe/London daylight name lowercased ("brytyjski czas letni").
+			if hasLanguagePrefix(locales, "pl") && opts["timeZone"] == "Europe/London" && hasNamedTZ &&
+				strings.ReplaceAll(string(ekumaRes.Value), "brytyjski czas letni", "Brytyjski czas letni") == string(nodeRes.Value) {
+				return "cldr49-drift-pl-london-daylight"
+			}
+			// CLDR 49 vs Node CLDR < 49: Greek (el) Europe/London longGeneric ("Ώρα Βρετανίας").
+			if hasLanguagePrefix(locales, "el") && opts["timeZone"] == "Europe/London" && opts["timeZoneName"] == "longGeneric" &&
+				strings.ReplaceAll(string(ekumaRes.Value), "Ώρα Βρετανίας", "Ώρα (Ηνωμένο Βασίλειο)") == string(nodeRes.Value) {
+				return "cldr49-drift-el-london-generic"
+			}
+			// CLDR 49 vs Node CLDR < 49: Traditional Chinese (zh-Hant) yMMMMEd added space before weekday ("y年M月d日 E").
+			if hasLanguagePrefix(locales, "zh") && opts["month"] == "long" && opts["day"] != nil && opts["weekday"] != nil && opts["year"] != nil &&
+				strings.ReplaceAll(string(ekumaRes.Value), "日 星期", "日星期") == string(nodeRes.Value) {
+				return "cldr49-drift-zh-hant-yMMMMEd-space"
+			}
+			// CLDR 49 vs Node CLDR < 49: Swedish (sv) GyMEd updated to "E, y-MM-dd GGGGG".
+			if hasLanguagePrefix(locales, "sv") && opts["era"] != nil && opts["year"] != nil && opts["month"] != nil && opts["day"] != nil && opts["weekday"] != nil {
+				return "cldr49-drift-sv-gyMEd"
+			}
+			// CLDR 49 vs Node CLDR < 49: Turkish (tr) GyM era moved before month/year ("G M/y").
+			if hasLanguagePrefix(locales, "tr") && opts["era"] != nil && opts["year"] != nil && opts["month"] != nil && opts["day"] == nil {
+				return "cldr49-drift-tr-gyM-era-order"
+			}
+			// CLDR 49 vs Node CLDR < 49: German (de) added GyMMMMEd ("d MMMM Y G, E").
+			if hasLanguagePrefix(locales, "de") && opts["era"] != nil && opts["year"] != nil && opts["month"] == "long" && opts["day"] != nil && opts["weekday"] != nil {
+				return "cldr49-drift-de-gyMMMMEd"
+			}
 		}
-		// Hebrew calendar RBNF numerals ("hebr") vs Latin digits, and Thai Buddhist calendar
-		// (default calendar for th-TH, proleptic Gregorian vs ICU Julian + CLDR 49 "น."/"ที่").
+		// Hebrew calendar RBNF numerals ("hebr") vs Latin digits, Thai Buddhist calendar
+		// (default calendar for th-TH, proleptic Gregorian vs ICU Julian + CLDR 49 "น."/"ที่"),
+		// and Japanese calendar pre-Meiji extreme dates (proleptic Gregorian + BCE/CE vs ICU Julian + Taika).
 		for _, loc := range locales {
 			if strings.Contains(strings.ToLower(loc), "-u-ca-hebrew") {
 				return "datetimeformat-hebrew-calendar-rbnf"
 			}
 			if strings.Contains(strings.ToLower(loc), "-u-ca-buddhist") || hasLanguagePrefix(locales, "th") {
 				return "datetimeformat-buddhist-calendar (diff-known.txt)"
+			}
+			if strings.Contains(strings.ToLower(loc), "-u-ca-japanese") && hasExtremeTimestamp(c.Args) {
+				return "datetimeformat-japanese-calendar-pre-meiji"
 			}
 		}
 		// Implementation-defined BestFitFormatMatcher / appendItems ordering for unusual
@@ -3363,5 +3494,145 @@ func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
 		}),
 		meta48); got != "" {
 		t.Errorf("he unit sign order wrong digit: expected no allowlist match, got %q", got)
+	}
+
+	// 8. Tight allowlists for signed-zero formatRange, Arabic compact percent ALM,
+	// pre-Meiji Japanese calendar, and additional CLDR 49 drift rules.
+	signedZeroRange := diffNodeCase{
+		API:     "NumberFormat",
+		Method:  "formatRange",
+		Locales: "es-ES",
+		Options: map[string]any{
+			"signDisplay": "never",
+			"style":       "unit",
+			"unit":        "meter",
+		},
+		Args: []any{jsSpecialNum("-0"), 1e-308},
+	}
+	if got := classifyDocumentedDiff(signedZeroRange, okJSON("~0 m"), okJSON("0-0 m"), meta48); got == "" {
+		t.Errorf("signed-zero formatRange: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(signedZeroRange, okJSON("~1 m"), okJSON("1-1 m"), meta48); got != "" {
+		t.Errorf("signed-zero formatRange non-zero: expected no allowlist match, got %q", got)
+	}
+
+	arCompactPct := diffNodeCase{
+		API:     "NumberFormat",
+		Method:  "format",
+		Locales: "ar-EG",
+		Options: map[string]any{
+			"notation": "compact",
+			"style":    "percent",
+		},
+	}
+	if got := classifyDocumentedDiff(arCompactPct, okJSON("\u061c-١٢٣\u00a0ألف٪\u061c"), okJSON("\u061c-١٢٣\u00a0ألف٪"), meta48); got == "" {
+		t.Errorf("ar compact percent trailing ALM: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(arCompactPct, okJSON("\u061c-١٢٣\u00a0ألف٪\u061c"), okJSON("\u061c-١٢٤\u00a0ألف٪"), meta48); got != "" {
+		t.Errorf("ar compact percent wrong digit: expected no allowlist match, got %q", got)
+	}
+
+	plLondon := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "format",
+		Locales: "pl-PL",
+		Options: map[string]any{
+			"timeStyle": "full",
+			"timeZone":  "Europe/London",
+		},
+	}
+	if got := classifyDocumentedDiff(plLondon, okJSON("13:00:00 brytyjski czas letni"), okJSON("13:00:00 Brytyjski czas letni"), meta48); got == "" {
+		t.Errorf("pl London daylight: expected allowlist match for CLDR 48")
+	}
+	if got := classifyDocumentedDiff(plLondon, okJSON("13:00:00 brytyjski czas letni"), okJSON("13:00:00 Brytyjski czas letni"), meta49); got != "" {
+		t.Errorf("pl London daylight: expected no allowlist match for CLDR 49, got %q", got)
+	}
+	if got := classifyDocumentedDiff(plLondon, okJSON("13:00:00 brytyjski czas letni"), okJSON("14:00:00 Brytyjski czas letni"), meta48); got != "" {
+		t.Errorf("pl London daylight wrong hour: expected no allowlist match, got %q", got)
+	}
+
+	elLondon := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "format",
+		Locales: "el-GR",
+		Options: map[string]any{
+			"timeZone":     "Europe/London",
+			"timeZoneName": "longGeneric",
+		},
+	}
+	if got := classifyDocumentedDiff(elLondon, okJSON("1982, Ώρα Βρετανίας"), okJSON("1982, Ώρα (Ηνωμένο Βασίλειο)"), meta48); got == "" {
+		t.Errorf("el London longGeneric: expected allowlist match for CLDR 48")
+	}
+	if got := classifyDocumentedDiff(elLondon, okJSON("1982, Ώρα Βρετανίας"), okJSON("1982, Ώρα (Ηνωμένο Βασίλειο)"), meta49); got != "" {
+		t.Errorf("el London longGeneric: expected no allowlist match for CLDR 49, got %q", got)
+	}
+	if got := classifyDocumentedDiff(elLondon, okJSON("1982, Ώρα Βρετανίας"), okJSON("1983, Ώρα (Ηνωμένο Βασίλειο)"), meta48); got != "" {
+		t.Errorf("el London longGeneric wrong year: expected no allowlist match, got %q", got)
+	}
+
+	slShortYear := diffNodeCase{
+		API:     "RelativeTimeFormat",
+		Method:  "format",
+		Locales: "sl-SI",
+		Options: map[string]any{
+			"style":   "short",
+			"numeric": "always",
+		},
+		Args: []any{-1, "years"},
+	}
+	if got := classifyDocumentedDiff(slShortYear, okJSON("pred 1 l."), okJSON("pred 1 letom"), meta48); got == "" {
+		t.Errorf("sl short year: expected allowlist match for CLDR 48")
+	}
+	if got := classifyDocumentedDiff(slShortYear, okJSON("pred 1 l."), okJSON("pred 1 letom"), meta49); got != "" {
+		t.Errorf("sl short year: expected no allowlist match for CLDR 49, got %q", got)
+	}
+	if got := classifyDocumentedDiff(slShortYear, okJSON("pred 1 l."), okJSON("pred 2 letom"), meta48); got != "" {
+		t.Errorf("sl short year wrong count: expected no allowlist match, got %q", got)
+	}
+
+	zhHantSpace := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "format",
+		Locales: "zh-Hant-TW",
+		Options: map[string]any{
+			"year":    "2-digit",
+			"month":   "long",
+			"day":     "numeric",
+			"weekday": "long",
+		},
+	}
+	if got := classifyDocumentedDiff(zhHantSpace, okJSON("22年4月20日 星期二"), okJSON("22年4月20日星期二"), meta48); got == "" {
+		t.Errorf("zh-Hant yMMMMEd space: expected allowlist match for CLDR 48")
+	}
+	if got := classifyDocumentedDiff(zhHantSpace, okJSON("22年4月20日 星期二"), okJSON("22年4月20日星期二"), meta49); got != "" {
+		t.Errorf("zh-Hant yMMMMEd space: expected no allowlist match for CLDR 49, got %q", got)
+	}
+	if got := classifyDocumentedDiff(zhHantSpace, okJSON("22年4月20日 星期二"), okJSON("22年4月21日星期二"), meta48); got != "" {
+		t.Errorf("zh-Hant yMMMMEd wrong day: expected no allowlist match, got %q", got)
+	}
+
+	jaPreMeiji := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "format",
+		Locales: "ja-JP-u-ca-japanese",
+		Options: map[string]any{
+			"dateStyle": "short",
+		},
+		Args: []any{float64(-8640000000000000)},
+	}
+	if got := classifyDocumentedDiff(jaPreMeiji, okJSON("BC271822/4/20"), okJSON("大化-272460/11/20"), meta48); got == "" {
+		t.Errorf("ja japanese pre-Meiji: expected allowlist match")
+	}
+	jaModern := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "format",
+		Locales: "ja-JP-u-ca-japanese",
+		Options: map[string]any{
+			"dateStyle": "short",
+		},
+		Args: []any{float64(1700000000000)},
+	}
+	if got := classifyDocumentedDiff(jaModern, okJSON("R5/11/14"), okJSON("R5/11/15"), meta48); got != "" {
+		t.Errorf("ja japanese modern wrong day: expected no allowlist match, got %q", got)
 	}
 }
