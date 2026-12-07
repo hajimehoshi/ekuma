@@ -726,16 +726,14 @@ type scope struct {
 
 	// varOwner is the scope that var declarations in this scope are hoisted to: the scope itself
 	// or its nearest ancestor that is a var scope.
-	varOwner *scope
+	varOwner  *scope
+	lexParent *scope
 
 	// seq is the monotonic push order of this scope within the parse.
 	seq uint32
 
 	// hoistBase is the index in parser.hoist where this scope's candidates start.
 	hoistBase int
-
-	// nestedLex counts open descendant non-var scopes that have lexical declarations.
-	nestedLex int
 
 	// varScope reports whether var declarations are hoisted to this scope.
 	varScope bool
@@ -808,6 +806,11 @@ func (p *parser) pushScope(kind ast.ScopeKind, varScope bool) *scope {
 		s.varOwner = s
 	} else {
 		s.varOwner = p.scope.varOwner
+		if p.scope.hasLex {
+			s.lexParent = p.scope
+		} else {
+			s.lexParent = p.scope.lexParent
+		}
 	}
 	p.scope = s
 	return s
@@ -818,9 +821,6 @@ func (p *parser) popScope() {
 	parent := s.parent
 	if parent != nil && s.ast.ContainsDirectEval {
 		parent.ast.ContainsDirectEval = true
-	}
-	if !s.varScope && s.hasLex {
-		s.varOwner.nestedLex--
 	}
 	if s.hoistBase < len(p.hoist) {
 		if !s.varScope {
@@ -882,15 +882,14 @@ func (p *parser) redeclared(name string, pos int32) {
 // declareVar declares a var, or a var-like function when fn is not nil, hoisting it to the enclosing var scope.
 func (p *parser) declareVar(name string, pos int32, fn *ast.Function) {
 	v := p.scope.varOwner
-	if v.nestedLex > 0 {
-		for s := p.scope; s != v; s = s.parent {
-			if !s.hasLex {
-				continue
-			}
-			if i := s.lookup(name); i >= 0 {
-				if f := s.names[i].flags; f&nLexical != 0 && f&nSimpleCatch == 0 {
-					p.redeclared(name, pos)
-				}
+	s := p.scope
+	if !s.hasLex {
+		s = s.lexParent
+	}
+	for ; s != nil; s = s.lexParent {
+		if i := s.lookup(name); i >= 0 {
+			if f := s.names[i].flags; f&nLexical != 0 && f&nSimpleCatch == 0 {
+				p.redeclared(name, pos)
 			}
 		}
 	}
@@ -944,7 +943,6 @@ func (p *parser) declareLexical(name string, pos int32, kind ast.DeclKind, fn *a
 		}
 		if !s.hasLex {
 			s.hasLex = true
-			v.nestedLex++
 		}
 	}
 	if s.catchBody {

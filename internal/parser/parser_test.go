@@ -3064,3 +3064,29 @@ func TestParseManyImportAttributes(t *testing.T) {
 		t.Errorf("ParseModule(duplicate attr past threshold): got nil error, want syntax error")
 	}
 }
+
+func TestParseVarUnderDeepBlocksWithLexical(t *testing.T) {
+	const depth = 200
+	var b strings.Builder
+	b.WriteString("{let z;")
+	b.WriteString(strings.Repeat("{", depth))
+	b.WriteString("var ")
+	for i := range 200 {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('v')
+		b.WriteString(strconv.Itoa(i))
+	}
+	b.WriteByte(';')
+	b.WriteString(strings.Repeat("}", depth))
+	b.WriteByte('}')
+	if _, err := parser.ParseScript(wtf8.FromValidUTF8(b.String()), parser.Options{}); err != nil {
+		t.Fatalf("ParseScript(non-conflicting vars): %v", err)
+	}
+
+	conflict := "{let z;" + strings.Repeat("{", depth) + "var z;" + strings.Repeat("}", depth) + "}"
+	if _, err := parser.ParseScript(wtf8.FromValidUTF8(conflict), parser.Options{}); err == nil {
+		t.Errorf("ParseScript(conflicting var under deep blocks): got nil error, want syntax error")
+	}
+}

@@ -34,7 +34,7 @@ func KeptScratch(srcs ...string) (scopes, names, items int, cleared bool) {
 	cleared = zero(s.stmts) && zero(s.exprs) && zero(s.props) && zero(s.pending) && zero(s.assigned) && zero(s.deferred) && zero(s.labels) && zero(s.hoist)
 	for _, sc := range s.scopes {
 		names = max(names, cap(sc.names))
-		cleared = cleared && zero(sc.names) && sc.ast == nil && sc.parent == nil && sc.varOwner == nil && sc.index == nil
+		cleared = cleared && zero(sc.names) && sc.ast == nil && sc.parent == nil && sc.varOwner == nil && sc.lexParent == nil && sc.index == nil
 	}
 	return len(s.scopes), names, max(cap(s.stmts), cap(s.exprs), cap(s.props)), cleared
 }
