@@ -23,10 +23,13 @@ import (
 
 type timeChart struct {
 	Title       string
+	Measurement string
 	Height      int
 	PlotStartX  int
 	PlotEndX    int
+	PlotStartY  int
 	PlotEndY    int
+	TickLabelY  int
 	Ticks       []timeTick
 	Bars        []timeBar
 	HasOverflow bool
@@ -53,14 +56,22 @@ func (r *results) timeChart(s suite, engines []string) timeChart {
 		plotStart = 184
 		plotEnd   = 576
 		plotWidth = plotEnd - plotStart
-		firstRowY = 118
 		rowHeight = 23
 	)
+	measurement := measuredOn(r)
+	plotStartY := 104
+	if measurement != "" {
+		plotStartY += 24
+	}
+	firstRowY := plotStartY + 14
 	chart := timeChart{
-		Title:      s.title,
-		PlotStartX: plotStart,
-		PlotEndX:   plotEnd,
-		PlotEndY:   firstRowY + rowHeight*len(engines) - rowHeight/2,
+		Title:       s.title,
+		Measurement: measurement,
+		PlotStartX:  plotStart,
+		PlotEndX:    plotEnd,
+		PlotStartY:  plotStartY,
+		PlotEndY:    firstRowY + rowHeight*len(engines) - rowHeight/2,
+		TickLabelY:  plotStartY - 9,
 	}
 	chart.Height = chart.PlotEndY + 15
 	maxRatio := 1.0
@@ -190,14 +201,17 @@ func chartMarkdown(documentPath string, charts []chartImage) (string, error) {
 
 var timeChartTemplate = template.Must(template.New("time chart").Parse(`<svg xmlns="http://www.w3.org/2000/svg" width="720" height="{{.Height}}" viewBox="0 0 720 {{.Height}}" role="img" aria-labelledby="title description">
   <title id="title">{{.Title}}</title>
-  <desc id="description">Benchmark times relative to Ekuma, ranked from fastest to slowest. Bars start at zero and Ekuma's time is 1×.{{if .HasOverflow}} An arrow marks a time beyond the axis limit.{{end}}</desc>
+  <desc id="description">Benchmark times relative to Ekuma, ranked from fastest to slowest. Bars start at zero and Ekuma's time is 1×.{{if .HasOverflow}} An arrow marks a time beyond the axis limit.{{end}}{{with .Measurement}} {{.}}{{end}}</desc>
   <rect width="720" height="{{.Height}}" rx="12" fill="#f8fafc" />
   <g font-family="system-ui, sans-serif" fill="#18273a" font-size="14">
     <text x="24" y="36" font-size="22" font-weight="700">{{.Title}}</text>
-    <text x="24" y="60" fill="#475569">Time relative to Ekuma (1×) · Shorter is better</text>
+    <text x="24" y="60"><tspan fill="#475569">Time relative to Ekuma (1×) ·</tspan> <tspan font-weight="700">Shorter is better</tspan></text>
+    {{- with .Measurement}}
+    <text x="24" y="80" fill="#475569" font-size="13">{{.}}</text>
+    {{- end}}
     {{- range .Ticks}}
-    <line x1="{{printf "%.2f" .X}}" x2="{{printf "%.2f" .X}}" y1="104" y2="{{$.PlotEndY}}" stroke="{{if eq .Label "0×"}}#697d94{{else}}#d6dee8{{end}}" />
-    <text x="{{printf "%.2f" .X}}" y="95" text-anchor="middle" fill="#475569" font-size="12">{{.Label}}</text>
+    <line x1="{{printf "%.2f" .X}}" x2="{{printf "%.2f" .X}}" y1="{{$.PlotStartY}}" y2="{{$.PlotEndY}}" stroke="{{if eq .Label "0×"}}#697d94{{else}}#d6dee8{{end}}" />
+    <text x="{{printf "%.2f" .X}}" y="{{$.TickLabelY}}" text-anchor="middle" fill="#475569" font-size="12">{{.Label}}</text>
     {{- end}}
     {{- range .Bars}}
     <g transform="translate(0 {{.Y}})"{{if .Baseline}} font-weight="700"{{end}}>

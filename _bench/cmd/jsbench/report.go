@@ -273,7 +273,10 @@ func (b *benchmarkResults) report() map[string]string {
 		summaryHead = append(summaryHead, s.title)
 	}
 	summaryHead = append(summaryHead, "Version")
-	sections["summary"] = textTable("l"+strings.Repeat(".", len(found))+"l", summaryHead, summary) + "\n" + measuredOn(rs[found[0].name])
+	sections["summary"] = textTable("l"+strings.Repeat(".", len(found))+"l", summaryHead, summary)
+	if measurement := measuredOn(rs[found[0].name]); measurement != "" {
+		sections["summary"] += "\n" + measurement + "\n"
+	}
 
 	var titles []string
 	for _, e := range engines {
@@ -338,7 +341,25 @@ func (r *results) configValue(key string) string {
 // measuredOn returns a sentence that tells when and on what r was measured.
 func measuredOn(r *results) string {
 	date, _, _ := strings.Cut(r.configValue("date"), "T")
-	return fmt.Sprintf("Measured on %s: %s, %s, %s.\n", date, r.configValue("cpu"), r.configValue("os"), r.configValue("go"))
+	osName := r.configValue("os")
+	if osName == "" {
+		osName = r.configValue("goos")
+	}
+	fields := []string{r.configValue("cpu"), osName, r.configValue("go")}
+	fields = slices.DeleteFunc(fields, func(value string) bool {
+		return value == ""
+	})
+	environment := strings.Join(fields, ", ")
+	switch {
+	case date != "" && environment != "":
+		return "Measured on " + date + ": " + environment + "."
+	case date != "":
+		return "Measured on " + date + "."
+	case environment != "":
+		return "Measured on " + environment + "."
+	default:
+		return ""
+	}
 }
 
 // environmentTable returns the table of the configuration lines of the results files of
