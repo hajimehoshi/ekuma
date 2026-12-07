@@ -84,6 +84,9 @@ func reflectApply(cx *engine.ExecutionContext, this storage.Value, args []storag
 		cx.ThrowTypeError("Reflect.apply requires a function as the target")
 	}
 	requireReflectArgumentList(cx, arg(args, 2), "apply")
+	if r, ok := cx.CallWithArray(f.Object(), args[1], args[2]); ok {
+		return r
+	}
 	return cx.Call(f.Object(), args[1], listFromArrayLike(cx, args[2])...)
 }
 
