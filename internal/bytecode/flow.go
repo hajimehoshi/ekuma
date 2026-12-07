@@ -30,7 +30,8 @@ func NextPC(code []Instr, pc int) int {
 }
 
 // CanContinueAt reports whether the instruction at pc of code, which must be valid, can continue
-// at to by itself, without throwing.
+// at to by itself, without throwing. The skips of [FlowNext] count as continuing with the next
+// instruction.
 func CanContinueAt(code []Instr, pc, to int) bool {
 	in, x, ops := instrAt(code, pc)
 	switch opcodes[in.Op].flow {
@@ -284,7 +285,8 @@ func fusionTriple(seq []Instr) bool {
 
 // TrimClear returns the smallest prefix end in [clearFrom, f.NumClear] such that every register
 // in [result, f.NumClear) is uncaptured and never read before being unconditionally overwritten
-// on any path from function entry.
+// on any path from function entry. It returns f.NumClear for generators, async functions,
+// functions with more than 64 such registers, and functions that use eval, with or arguments.
 func TrimClear(f *Func, clearFrom int) int {
 	nclear := f.NumClear
 	code := f.Code

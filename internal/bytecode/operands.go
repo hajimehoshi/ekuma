@@ -130,8 +130,9 @@ type Operands struct {
 
 	// Reads are the registers that the instruction may read, and Writes are the registers that
 	// it may write. They leave out the registers that no operand names, such as the parameters
-	// behind an arguments object and the variables that closures capture. They must not be
-	// modified.
+	// behind an arguments object and the variables that closures capture. Reads also leaves out
+	// the strings before a that [OpToString] and [OpToAddString] check, and Writes the register a
+	// of the [OpIterNext] that [OpIterNextPair] skips. They must not be modified.
 	Reads, Writes []Regs
 }
 
@@ -146,14 +147,17 @@ func (op Opcode) Operands() Operands {
 type Flow uint8
 
 const (
-	// FlowNext continues with the next instruction.
+	// FlowNext continues with the next instruction. As a fusion or a fast path, it may also do
+	// the work of one or more of the instructions that follow and continue after them.
 	FlowNext Flow = iota + 1
 
 	// FlowEnd never continues with the next instruction, as a jump, a return or a throw.
 	FlowEnd
 
 	// FlowNextOrSkip continues with the next instruction, or does the work of the next
-	// instruction itself and continues with the one after it.
+	// instruction itself and continues with the one after it. Unlike the skips of [FlowNext],
+	// this skip is one that the flow passes model, and only the opcodes whose skip they model
+	// have this flow.
 	FlowNextOrSkip
 )
 

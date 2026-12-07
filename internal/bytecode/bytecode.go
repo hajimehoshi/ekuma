@@ -172,8 +172,8 @@ const (
 	OpPostDec         // a = b converted to a number or BigInt, then b = a - 1
 	OpIncGetIndex     // like [OpInc], followed by an [OpGetIndex] with the key a, which it may run too
 	OpPostIncGetIndex // like [OpPostInc], followed by an [OpGetIndex] with the key a, which it may run too
-	OpToString        // a = b converted to a string; when c > 0 and b is not a string, first check the c strings before a against MaxStringLength
-	OpToAddString     // a = "" + b; when c > 0 and b is not a string, first check the c strings before a against MaxStringLength
+	OpToString        // a = b converted to a string; when c > 0 and b is not a string, first check the c strings before a against MaxStringLength, which [Operands.Reads] leaves out
+	OpToAddString     // a = "" + b; when c > 0 and b is not a string, first check the c strings before a against MaxStringLength, which [Operands.Reads] leaves out
 	OpConcat          // a = the concatenation of the c strings from b on
 	OpCheckConcat     // throw a RangeError when the concatenation of the c strings from b on exceeds MaxStringLength
 	OpAppend          // a = a + b. The next OpAppend to a may extend the string that it leaves there in place, so any other read of a must follow an [OpSeal] of a
@@ -287,7 +287,7 @@ const (
 	OpAwait               // suspend until the value b, as a promise, settles; a receives its value
 	OpYieldDelegateResult // a = the value of the iterator result b; jump to c when it is not done, yielding b as it is
 	OpGenResumeMode       // a = the Resume kind with which the generator was resumed
-	OpGenFinally          // enter a finally handler with the exception in a+1: a = 1 for a throw, or a = b and a+1 = the returned value for a generator return
+	OpGenFinally          // enter a finally handler with the exception in a+1: a = 1 for a throw, or a = the integer b and a+1 = the returned value for a generator return
 
 	// Literals.
 	OpNewObject       // a = {}, with room for c properties; the flag b reserves inline indexed storage
@@ -300,7 +300,7 @@ const (
 	OpCopyProps       // copy the own enumerable properties of b to a, as an object spread
 	OpCopyPropsExcept // a = an object with the own enumerable properties of b except the x.a keys from c on
 	OpSetProto        // set the prototype of the object literal a to b when b is an object or null
-	OpTemplate        // a = the template object b of the function
+	OpTemplate        // a = the template object of Templates[b]
 	OpRegExp          // a = a new RegExp object for the literal RegExps[b]
 	OpRegExpArg       // a = the RegExp object for the literal RegExps[b] as the this value, when a is c+1, or the first argument, when a is c+2, of the call of c that follows
 	OpRegExpMethod    // a = the property Keys[c] of a RegExp object a+1 for the literal RegExps[b]; c is a site. An [OpRegExpArg] for the this value replaces a+1 before the call
@@ -338,7 +338,7 @@ const (
 	OpIterReturn      // a, a+1 = the result of calling the return method of the iterator b without arguments and true, or undefined and false when there is none; b becomes undefined
 	OpIterCheckResult // throw a TypeError when the iterator result a is not an object
 	OpIterResultValue // a = the value of the iterator result b; jump to c when it is done
-	OpIterNextPair    // step b, b+1 when it yields a pair, writing its elements to a, x.a and jumping to c when destructuring is plain; otherwise write the pair as the value of the following OpIterNext and skip it, or leave it to step the iterator; b becomes undefined when the iterator is done
+	OpIterNextPair    // step b, b+1 when it yields a pair, writing its elements to a, x.a and jumping to c when destructuring is plain; otherwise write the pair as the value of the following OpIterNext, a write that [Operands.Writes] leaves out, and skip it, or leave it to step the iterator; b becomes undefined when the iterator is done
 
 	// Disposal of resources.
 	OpUsing        // add the resource b with the Dispose hint c to the dispose capability a, which is created when a is undefined
