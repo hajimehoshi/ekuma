@@ -691,3 +691,112 @@ func TestDecoratorComputedNumericKeyName(t *testing.T) {
 		t.Errorf("decorator context.name = %s, want %s", got, want)
 	}
 }
+
+func TestTypedNilError(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("FuncScriptError", func(t *testing.T) {
+		var vm ekuma.VM
+		if err := vm.Global().Set(ctx, "fail", vm.FuncOf("fail", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			var se *ekuma.ScriptError
+			return nil, se
+		})); err != nil {
+			t.Fatal(err)
+		}
+		_, err := runScript(ctx, &vm, "typednil.js", "fail()")
+		var se *ekuma.ScriptError
+		if !errors.As(err, &se) {
+			t.Fatalf("got %T (%v), want *ekuma.ScriptError", err, err)
+		}
+		errorCtor, err := vm.Global().Get(ctx, "Error")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := se.Value.InstanceOf(ctx, errorCtor); err != nil || !ok {
+			t.Errorf("se.Value instanceof Error = %v, %v, want true, nil", ok, err)
+		}
+	})
+
+	t.Run("LoaderScriptError", func(t *testing.T) {
+		var vm ekuma.VM
+		vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+			var se *ekuma.ScriptError
+			return nil, se
+		})
+		m, err := vm.ParseModule(ctx, "a", "import 'b';")
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = m.LoadRequestedModules(ctx)
+		if _, ok := errors.AsType[*ekuma.ScriptError](err); !ok {
+			t.Fatalf("got %T (%v), want *ekuma.ScriptError", err, err)
+		}
+	})
+
+	t.Run("LoaderSyntaxError", func(t *testing.T) {
+		var vm ekuma.VM
+		vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+			var syn *ekuma.SyntaxError
+			return nil, syn
+		})
+		m, err := vm.ParseModule(ctx, "a", "import 'b';")
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = m.LoadRequestedModules(ctx)
+		if _, ok := errors.AsType[*ekuma.ScriptError](err); !ok {
+			t.Fatalf("got %T (%v), want *ekuma.ScriptError", err, err)
+		}
+	})
+}
+
+func TestValueOfDepthLimit(t *testing.T) {
+	const overLimit = 3001
+	var deepSlice any = 1
+	for range overLimit {
+		deepSlice = []any{deepSlice}
+	}
+	var deepMap any = 1
+	for range overLimit {
+		deepMap = map[string]any{"a": deepMap}
+	}
+
+	var vm ekuma.VM
+	for _, tc := range []struct {
+		name string
+		val  any
+	}{
+		{name: "slice", val: deepSlice},
+		{name: "map", val: deepMap},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := recoverHostPanic(func() { vm.ValueOf(tc.val) }); got == nil {
+				t.Errorf("ValueOf(%s) did not panic, want panic", tc.name)
+			}
+
+			if err := vm.Global().Set(t.Context(), "retDeep", vm.FuncOf("retDeep", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return tc.val, nil
+			})); err != nil {
+				t.Fatal(err)
+			}
+			_, err := runScript(t.Context(), &vm, "deep.js", "retDeep()")
+			var se *ekuma.ScriptError
+			if !errors.As(err, &se) {
+				t.Fatalf("runScript error = %T (%v), want *ekuma.ScriptError", err, err)
+			}
+			rangeErrorCtor, err := vm.Global().Get(t.Context(), "RangeError")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := se.Value.InstanceOf(t.Context(), rangeErrorCtor); err != nil || !ok {
+				t.Errorf("se.Value instanceof RangeError = %v, %v, want true, nil", ok, err)
+			}
+		})
+	}
+
+	// Ensure vm.valuePath was unwound cleanly after hitting the depth limit.
+	okVal := vm.ValueOf([]any{map[string]any{"ok": 42}})
+	if okVal.Type() != ekuma.TypeObject {
+		t.Errorf("ValueOf after depth limit = %v, want object", okVal.Type())
+	}
+}

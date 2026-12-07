@@ -141,9 +141,11 @@ func (vm *VM) initIfNeeded() {
 // A string is taken to be UTF-8. The keys of a map become properties in sorted order.
 // A function of the type underlying [Func] is taken as a [Func].
 // ValueOf panics when x is not one of the expected types, or is a nil pointer, a nil [Func],
-// a pointer to a zero [SharedDataBlock], or a *big.Int of more than 2^30 bits, the largest BigInt.
+// a pointer to a zero [SharedDataBlock], a *big.Int of more than 2^30 bits, the largest BigInt,
+// or a string exceeding the maximum string length.
 // It panics for a string, symbol, object or function of another VM,
-// including values nested in arrays and maps, and for a map or slice that contains itself.
+// including values nested in arrays and maps, for a map or slice that contains itself,
+// and for containers nested beyond the nesting depth limit.
 //
 // The objects that ValueOf creates belong to the initial realm.
 func (vm *VM) ValueOf(x any) Value {
@@ -156,9 +158,10 @@ func (vm *VM) valueOf(cx *engine.ExecutionContext, x any) storage.Value {
 	return vm.valueOfWith(cx, x, false)
 }
 
-// valueOfWith converts x into a JavaScript value in cx. When throwBigIntOverflow is true,
-// an oversized *big.Int anywhere in x throws a JavaScript RangeError on cx instead of panicking.
-func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwBigIntOverflow bool) storage.Value {
+// valueOfWith converts x into a JavaScript value in cx. When throwRangeError is true,
+// an oversized *big.Int or excessive container nesting anywhere in x throws a JavaScript
+// RangeError on cx instead of panicking.
+func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwRangeError bool) storage.Value {
 	switch x := x.(type) {
 	case Value:
 		return vm.acceptValue(x)
@@ -196,13 +199,13 @@ func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwBigIntOverflo
 		if x == nil {
 			panic("ekuma: ValueOf: nil *big.Int")
 		}
-		return cx.HostBigInt(x, throwBigIntOverflow)
+		return cx.HostBigInt(x, throwRangeError)
 	case string:
-		return cx.StringFromGo(x)
+		return cx.HostString(x, throwRangeError)
 	case func(context.Context, Value, []Value) (any, error):
-		return vm.objectOf(cx, Func(x), throwBigIntOverflow)
+		return vm.objectOf(cx, Func(x), throwRangeError)
 	case Func, *SharedDataBlock, []any, map[string]any:
-		return vm.objectOf(cx, x, throwBigIntOverflow)
+		return vm.objectOf(cx, x, throwRangeError)
 	}
 	panic(fmt.Sprintf("ekuma: ValueOf: invalid value of type %T", x))
 }
@@ -216,7 +219,7 @@ func (vm *VM) acceptValue(v Value) storage.Value {
 }
 
 // objectOf converts a host value into an object of the execution realm.
-func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, throwBigIntOverflow bool) storage.Value {
+func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, throwRangeError bool) storage.Value {
 	switch x := x.(type) {
 	case Func:
 		if x == nil {
@@ -231,16 +234,16 @@ func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, throwBigIntOverflow b
 		return storage.ObjectValue(cx.NewSharedArrayBufferObject(proto, x.b))
 	case []any:
 		if len(x) > 0 {
-			defer vm.leaveContainer(vm.enterContainer(containerID{elem0: &x[0], len: len(x)}))
+			defer vm.leaveContainer(vm.enterContainer(cx, containerID{elem0: &x[0], len: len(x)}, throwRangeError))
 		}
 		elems := make([]storage.Value, len(x))
 		for i, e := range x {
-			elems[i] = vm.valueOfWith(cx, e, throwBigIntOverflow)
+			elems[i] = vm.valueOfWith(cx, e, throwRangeError)
 		}
 		return cx.NewArrayOf(elems)
 	case map[string]any:
 		if len(x) > 0 {
-			defer vm.leaveContainer(vm.enterContainer(containerID{mapPtr: reflect.ValueOf(x).Pointer()}))
+			defer vm.leaveContainer(vm.enterContainer(cx, containerID{mapPtr: reflect.ValueOf(x).Pointer()}, throwRangeError))
 		}
 		keys := make([]string, 0, len(x))
 		for k := range x {
@@ -249,7 +252,7 @@ func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, throwBigIntOverflow b
 		slices.Sort(keys)
 		o := cx.NewPlainObject()
 		for _, k := range keys {
-			cx.CreateDataPropertyOrThrow(o.Object(), cx.ToPropertyKey(cx.StringFromGo(k)), vm.valueOfWith(cx, x[k], throwBigIntOverflow))
+			cx.CreateDataPropertyOrThrow(o.Object(), cx.ToPropertyKey(cx.HostString(k, throwRangeError)), vm.valueOfWith(cx, x[k], throwRangeError))
 		}
 		return o
 	}
@@ -257,10 +260,16 @@ func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, throwBigIntOverflow b
 }
 
 // enterContainer adds id to vm.valuePath and returns its index there. It panics when id is
-// already on the path.
-func (vm *VM) enterContainer(id containerID) int {
+// already on the path, and panics or throws a RangeError when the nesting depth limit is exceeded.
+func (vm *VM) enterContainer(cx *engine.ExecutionContext, id containerID, throwRangeError bool) int {
 	if slices.Contains(vm.valuePath, id) {
 		panic("ekuma: ValueOf: cyclic value")
+	}
+	if len(vm.valuePath) >= maxValueDepth {
+		if throwRangeError {
+			cx.ThrowRangeError("maximum nesting depth exceeded")
+		}
+		panic("ekuma: ValueOf: nesting depth exceeded")
 	}
 	vm.valuePath = append(vm.valuePath, id)
 	return len(vm.valuePath) - 1
@@ -278,8 +287,9 @@ func (vm *VM) leaveContainer(i int) {
 // draining pending jobs when the function runs in a job.
 //
 // args is valid only until the function returns. The result is converted with [Realm.ValueOf]
-// of the realm of the function, except that a *big.Int in the result of more than 2^30 bits
-// throws a RangeError, as a BigInt operation of JavaScript with such a result does.
+// of the realm of the function, except that a *big.Int in the result of more than 2^30 bits,
+// a string exceeding the maximum string length, or containers nested beyond the nesting depth
+// limit throw a RangeError.
 //
 // A non-nil error is thrown as a JavaScript exception: a [*ScriptError] throws its value,
 // and any other error throws a new Error object made from the error, with its message.

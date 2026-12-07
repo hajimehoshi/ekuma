@@ -5,6 +5,7 @@ package engine
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/quiet"
@@ -823,8 +824,29 @@ func (cx *ExecutionContext) templateObject(t *storage.TemplateSite) *storage.Obj
 }
 
 // StringFromGo returns the Go string s, which is taken to be UTF-8, as a value.
+// It panics when the encoded string exceeds [storage.MaxStringLength] bytes.
 func (cx *ExecutionContext) StringFromGo(s string) storage.Value {
-	return cx.NewString(wtf8.FromValidUTF8(s))
+	return cx.HostString(s, false)
+}
+
+// HostString returns the Go string s, which is taken to be UTF-8, as a value. When
+// throwOnOverflow is true, a string whose encoded form exceeds [storage.MaxStringLength] bytes
+// throws a RangeError; otherwise it panics.
+func (cx *ExecutionContext) HostString(s string, throwOnOverflow bool) storage.Value {
+	if len(s) > storage.MaxStringLength {
+		if throwOnOverflow {
+			cx.ThrowRangeError("invalid string length")
+		}
+		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(s), storage.MaxStringLength))
+	}
+	w := wtf8.FromValidUTF8(s)
+	if len(w) > storage.MaxStringLength {
+		if throwOnOverflow {
+			cx.ThrowRangeError("invalid string length")
+		}
+		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(w), storage.MaxStringLength))
+	}
+	return cx.NewString(w)
 }
 
 // iterReturn calls the return method of the iterator it without arguments, as

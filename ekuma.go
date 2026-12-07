@@ -92,6 +92,9 @@ type SyntaxError struct {
 }
 
 func (e *SyntaxError) Error() string {
+	if e == nil {
+		return "<nil>"
+	}
 	if e.Column > 0 {
 		return "SyntaxError: " + e.Message + " (" + e.File + ":" + strconv.Itoa(e.Line) + ":" + strconv.Itoa(e.Column) + ")"
 	}
@@ -122,11 +125,17 @@ type ScriptError struct {
 // Error returns the stack trace or the message of a thrown error object,
 // and a description of any other thrown value. It runs no JavaScript.
 func (e *ScriptError) Error() string {
+	if e == nil {
+		return "<nil>"
+	}
 	return engine.ThrownMessage(e.Value.value)
 }
 
 // Unwrap returns the Go error that e.Value was made from, or nil when it was not.
 func (e *ScriptError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
 	return publicInternalError(storage.GoError(e.Value.value))
 }
 
@@ -221,7 +230,7 @@ func parseIn[T any](ctx context.Context, vm *VM, f func(poll func()) (T, error))
 
 // thrownValue returns the JavaScript value that the error of a [Func] throws.
 func (vm *VM) thrownValue(cx *engine.ExecutionContext, err error) storage.Value {
-	if ex, ok := errors.AsType[*ScriptError](err); ok {
+	if ex, ok := errors.AsType[*ScriptError](err); ok && ex != nil {
 		return vm.acceptValue(ex.Value)
 	}
 	return cx.NewGoError(err)
