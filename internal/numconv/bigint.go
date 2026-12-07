@@ -29,6 +29,13 @@ func ParseBigInt(s string, radix int, poll func()) (*big.Int, bool) {
 	if bits.OnesCount(uint(radix)) == 1 {
 		return parsePow2Digits(s, bits.TrailingZeros(uint(radix)), poll), true
 	}
+	if radix == 10 && len(s) <= 18 {
+		var u uint64
+		for i := 0; i < len(s); i++ {
+			u = u*10 + uint64(s[i]-'0')
+		}
+		return new(big.Int).SetUint64(u), true
+	}
 	if len(s) <= parseLeafDigits {
 		return new(big.Int).SetString(s, radix)
 	}

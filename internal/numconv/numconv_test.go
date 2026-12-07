@@ -753,3 +753,70 @@ func BenchmarkFormatBigIntDecimal(b *testing.B) {
 		}
 	}
 }
+
+func TestNumberToRadixStringMatchesRef(t *testing.T) {
+	check := func(f float64, radix int) {
+		t.Helper()
+		got := numconv.NumberToRadixString(f, radix)
+		want := numconv.NumberToRadixStringRef(f, radix)
+		if got != want {
+			t.Errorf("NumberToRadixString(%g / %#x, %d) = %q, want %q", f, math.Float64bits(f), radix, got, want)
+		}
+	}
+	special := []float64{
+		0.1, 0.2, 0.3, 0.5, 0.25, 0.125, 1.5, 2.5, 3.141592653589793,
+		1.0 / 3.0, 1.0 / 7.0, 1.0 / 36.0, 1.0 / 35.0,
+		0.00390625, 0.0039062499999999996, 0.0039062500000000004,
+		math.Nextafter(1, 0), math.Nextafter(1, 2),
+		math.Nextafter(2, 0), math.Nextafter(2, 4),
+		math.Nextafter(0.5, 0), math.Nextafter(0.5, 1),
+		math.SmallestNonzeroFloat64, math.SmallestNonzeroFloat64 * 15,
+		math.MaxFloat64, -0.1, -1.5,
+	}
+	for radix := 2; radix <= 36; radix++ {
+		if radix == 10 {
+			continue
+		}
+		for _, f := range special {
+			check(f, radix)
+		}
+	}
+	rng := rand.New(rand.NewPCG(42, 99))
+	// Power-of-two radices: random raw bit patterns including subnormals and extremes.
+	for _, radix := range []int{2, 4, 8, 16, 32} {
+		for range 500 {
+			f := math.Float64frombits(rng.Uint64())
+			if math.IsNaN(f) || math.IsInf(f, 0) {
+				continue
+			}
+			check(f, radix)
+		}
+		for i := uint64(1); i <= 64; i++ {
+			check(math.Float64frombits(i), radix)
+		}
+		for exp := -60; exp <= 60; exp++ {
+			f := math.Ldexp(1, exp)
+			check(f, radix)
+			check(math.Nextafter(f, 0), radix)
+			check(math.Nextafter(f, math.Inf(1)), radix)
+		}
+	}
+	// Non-power-of-two radices: random doubles in [0, 1) and [0, 1e6).
+	for radix := 3; radix <= 36; radix++ {
+		if radix == 10 || radix&(radix-1) == 0 {
+			continue
+		}
+		for range 200 {
+			check(rng.Float64(), radix)
+			check(float64(rng.IntN(100000))+rng.Float64(), radix)
+		}
+		// Powers of radix and neighbors.
+		p := 1.0
+		for range 6 {
+			p /= float64(radix)
+			check(p, radix)
+			check(math.Nextafter(p, 0), radix)
+			check(math.Nextafter(p, 1), radix)
+		}
+	}
+}

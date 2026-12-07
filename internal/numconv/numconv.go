@@ -9,6 +9,7 @@ import (
 	"errors"
 	"math"
 	"math/big"
+	"math/bits"
 	"strconv"
 	"strings"
 
@@ -320,6 +321,12 @@ func NumberToRadixString(n float64, radix int) wtf8.String {
 	if n <= MaxSafeInteger && math.Trunc(n) == n {
 		return wtf8.String(strconv.FormatUint(uint64(n), radix))
 	}
+	if radix&(radix-1) == 0 {
+		return formatPow2Radix(n, radix)
+	}
+	if s, ok := formatSmallRadix(n, radix); ok {
+		return s
+	}
 	digits, exponent := shortestRadixDigits(n, radix)
 	if exponent >= 0 {
 		return wtf8.String(digits + strings.Repeat("0", exponent))
@@ -329,6 +336,208 @@ func NumberToRadixString(n float64, radix int) wtf8.String {
 		return wtf8.String("0." + strings.Repeat("0", -point) + digits)
 	}
 	return wtf8.String(digits[:point] + "." + digits[point:])
+}
+
+const radixDigits = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+// formatPow2Radix formats a positive finite non-zero float64 in a power-of-two radix (2, 4, 8, 16, 32).
+func formatPow2Radix(n float64, radix int) wtf8.String {
+	shift := bits.TrailingZeros(uint(radix))
+	mask := uint64(radix - 1)
+	b := math.Float64bits(n)
+	expBits := int((b >> 52) & 0x7ff)
+	mant := b & (1<<52 - 1)
+	var exp int
+	var sig uint64
+	if expBits == 0 {
+		exp = -1074
+		sig = mant
+	} else {
+		exp = expBits - 1075
+		sig = (1 << 52) | mant
+	}
+	tz := bits.TrailingZeros64(sig)
+	sig >>= tz
+	exp += tz
+
+	rem := exp % shift
+	if rem < 0 {
+		rem += shift
+	}
+	sig <<= rem
+	digitExp := (exp - rem) / shift
+
+	var d [64]byte
+	pos := len(d)
+	for sig > 0 {
+		pos--
+		d[pos] = radixDigits[sig&mask]
+		sig >>= shift
+	}
+	digits := d[pos:]
+	if digitExp >= 0 {
+		total := len(digits) + digitExp
+		var stack [128]byte
+		var out []byte
+		if total <= len(stack) {
+			out = stack[:total]
+		} else {
+			out = make([]byte, total)
+		}
+		copy(out, digits)
+		for i := len(digits); i < total; i++ {
+			out[i] = '0'
+		}
+		return wtf8.String(out)
+	}
+	point := len(digits) + digitExp
+	if point <= 0 {
+		zeros := -point
+		total := 2 + zeros + len(digits)
+		var stack [128]byte
+		var out []byte
+		if total <= len(stack) {
+			out = stack[:total]
+		} else {
+			out = make([]byte, total)
+		}
+		out[0] = '0'
+		out[1] = '.'
+		for i := 2; i < 2+zeros; i++ {
+			out[i] = '0'
+		}
+		copy(out[2+zeros:], digits)
+		return wtf8.String(out)
+	}
+	total := len(digits) + 1
+	var stack [128]byte
+	out := stack[:total]
+	copy(out, digits[:point])
+	out[point] = '.'
+	copy(out[point+1:], digits[point:])
+	return wtf8.String(out)
+}
+
+// formatSmallRadix formats a positive non-integer float64 in a non-power-of-two radix using
+// uint64 arithmetic when the binary exponent is in [-60, -1].
+func formatSmallRadix(n float64, radix int) (wtf8.String, bool) {
+	b := math.Float64bits(n)
+	expBits := int((b >> 52) & 0x7ff)
+	if expBits == 0 {
+		return "", false
+	}
+	exp := expBits - 1075
+	if exp < -60 || exp >= 0 {
+		return "", false
+	}
+	mant := b & (1<<52 - 1)
+	sig := (uint64(1) << 52) | mant
+	even := sig&1 == 0
+	shift := uint(-exp + 2)
+	one := uint64(1) << shift
+	mask := one - 1
+	m := sig << 2
+	deltaHi := uint64(2)
+	deltaLo := uint64(2)
+	if mant == 0 && expBits > 1 {
+		deltaLo = 1
+	}
+
+	intPart := m >> shift
+	frac := m & mask
+	r := uint64(radix)
+	oddRadix := radix&1 != 0
+	belowOdd := intPart&1 != 0
+	hasNonZero := intPart != 0
+
+	var fracBuf [96]byte
+	nf := 0
+	for {
+		if deltaHi > math.MaxUint64/r || nf >= len(fracBuf) {
+			return "", false
+		}
+		deltaLo *= r
+		deltaHi *= r
+		hi, lo := bits.Mul64(frac, r)
+		digit := (hi << (64 - shift)) | (lo >> shift)
+		frac = lo & mask
+		belowOdd = (belowOdd && oddRadix) != (digit&1 != 0)
+
+		var loOK, hiOK bool
+		if even {
+			loOK = frac <= deltaLo
+			hiOK = one-frac <= deltaHi
+		} else {
+			loOK = frac < deltaLo
+			hiOK = one-frac < deltaHi
+		}
+		if !hasNonZero && digit == 0 {
+			loOK = false
+		}
+		if loOK || hiOK {
+			var roundUp bool
+			if loOK && hiOK {
+				half := one >> 1
+				if frac > half || (frac == half && belowOdd) {
+					roundUp = true
+				}
+			} else if hiOK {
+				roundUp = true
+			}
+			if roundUp {
+				digit++
+			}
+			if digit == r {
+				carry := uint64(1)
+				for k := nf - 1; k >= 0 && carry > 0; k-- {
+					d := uint64(fracBuf[k]) + carry
+					if d == r {
+						fracBuf[k] = 0
+					} else {
+						fracBuf[k] = byte(d)
+						carry = 0
+					}
+				}
+				if carry > 0 {
+					intPart++
+				}
+			} else {
+				fracBuf[nf] = byte(digit)
+				nf++
+			}
+			for nf > 0 && fracBuf[nf-1] == 0 {
+				nf--
+			}
+			break
+		}
+		hasNonZero = hasNonZero || digit != 0
+		fracBuf[nf] = byte(digit)
+		nf++
+	}
+
+	var intBuf [64]byte
+	ip := len(intBuf)
+	if intPart == 0 {
+		ip--
+		intBuf[ip] = '0'
+	} else {
+		for intPart > 0 {
+			ip--
+			intBuf[ip] = radixDigits[intPart%r]
+			intPart /= r
+		}
+	}
+	intLen := len(intBuf) - ip
+	if nf == 0 {
+		return wtf8.String(intBuf[ip:]), true
+	}
+	var out [160]byte
+	copy(out[:], intBuf[ip:])
+	out[intLen] = '.'
+	for i := range nf {
+		out[intLen+1+i] = radixDigits[fracBuf[i]]
+	}
+	return wtf8.String(out[:intLen+1+nf]), true
 }
 
 // shortestRadixDigits returns the digits and exponent of the closest shortest radix representation of n.
@@ -497,6 +706,45 @@ var (
 	// ErrBigIntTooLarge is the error of a BigInt literal with too many bits.
 	ErrBigIntTooLarge = errors.New("numconv: BigInt too large")
 )
+
+// ParseSmallBigInt parses a decimal BigInt string of at most 18 digits (with optional ASCII
+// whitespace and sign) directly into an int64 without heap allocation. It reports false for
+// strings that need the general [StringToBigInt] path.
+func ParseSmallBigInt(str wtf8.String) (int64, bool) {
+	i, j := 0, len(str)
+	for i < j && (str[i] == ' ' || str[i] == '\t' || str[i] == '\n' || str[i] == '\r') {
+		i++
+	}
+	for j > i && (str[j-1] == ' ' || str[j-1] == '\t' || str[j-1] == '\n' || str[j-1] == '\r') {
+		j--
+	}
+	if i == j {
+		return 0, true
+	}
+	neg := false
+	switch str[i] {
+	case '-':
+		neg = true
+		i++
+	case '+':
+		i++
+	}
+	if i == j || j-i > 18 {
+		return 0, false
+	}
+	var u uint64
+	for k := i; k < j; k++ {
+		c := str[k]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		u = u*10 + uint64(c-'0')
+	}
+	if neg {
+		return -int64(u), true
+	}
+	return int64(u), true
+}
 
 // StringToBigInt implements StringToBigInt. It returns [ErrNotBigInt] when str is not a BigInt
 // literal, and -1 or 1, the sign of the value, with [ErrBigIntTooLarge] when the value has more

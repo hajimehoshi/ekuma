@@ -246,7 +246,11 @@ func (cx *ExecutionContext) ToBigInt(v storage.Value) storage.Value {
 	case storage.KindTrue:
 		return storage.BigIntFromInt64(1)
 	case storage.KindString:
-		i, err := numconv.StringToBigInt(p.Str(), MaxBigIntBits, cx.Poll)
+		s := p.Str()
+		if n, ok := numconv.ParseSmallBigInt(s); ok {
+			return storage.BigIntFromInt64(n)
+		}
+		i, err := numconv.StringToBigInt(s, MaxBigIntBits, cx.Poll)
 		switch {
 		case errors.Is(err, numconv.ErrNotBigInt):
 			cx.ThrowSyntaxError("cannot convert " + cx.DisplayString(p) + " to a BigInt")
