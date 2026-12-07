@@ -60,6 +60,40 @@ func TestInterruptBetweenNumericStepAndLoopBackedge(t *testing.T) {
 	}
 }
 
+func TestInterruptOnLongFunctionReturn(t *testing.T) {
+	cx := newTestContext(t)
+	cause := errors.New("stop")
+	stop := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+		cx.Interrupt(cause)
+		return storage.Undefined
+	})
+	if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
+		t.Fatal(err)
+	}
+	src := `var returned = 0;
+		function f(n) {
+			var x = 0;
+			if (n === 0) {
+				stop();
+			} else {
+				f(n - 1);
+			}
+			` + strings.Repeat("x++;", storage.PollReturnCodeLen) + `
+			returned++;
+		}
+		f(3);`
+	if _, err := runScript(cx, "return", src); !errors.Is(err, cause) {
+		t.Errorf("got %v, want %v", err, cause)
+	}
+	v, err := runScript(cx, "after interruption", "returned")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.IsNumber() || v.Number() != 1 {
+		t.Errorf("returned = %v, want 1", v)
+	}
+}
+
 // TestSearchPollsForLongPattern checks that preparing the search for a long pattern that could
 // match inside a surrogate pair polls.
 func TestSearchPollsForLongPattern(t *testing.T) {

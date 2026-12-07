@@ -40,7 +40,8 @@ type frame struct {
 	isNew bool
 
 	// plainReturn permits a fast pop in the caller's realm. The frame has no generator state,
-	// has opened no dynamic scopes, and creates its own this if it constructs.
+	// has opened no dynamic scopes, creates its own this if it constructs, and has code shorter
+	// than storage.PollReturnCodeLen.
 	plainReturn bool
 
 	argc int
@@ -274,7 +275,7 @@ func (ag *agent) pushFrame(f *storage.Object, this storage.Value, base, argc int
 	fr.fp, fr.cl, fr.this, fr.newTarget, fr.gen, fr.scopes = fp, f, this, newTarget, nil, nil
 	fr.pc, fr.base, fr.ret, fr.isNew, fr.argc, fr.extraBase = 0, base, ret, isNew, argc, extraBase
 	n := len(ag.frames) - 1
-	fr.plainReturn = n > 0 && (isNew || newTarget == nil) && ag.frames[n-1].fp.Realm == fp.Realm
+	fr.plainReturn = n > 0 && (isNew || newTarget == nil) && ag.frames[n-1].fp.Realm == fp.Realm && len(fp.Code) < storage.PollReturnCodeLen
 	ag.sp = base + fp.Nregs + 1
 	return base
 }
@@ -3568,8 +3569,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			n := len(ag.frames) - 1
 			if done := &ag.frames[n]; done.plainReturn && n != stop && (len(ag.openUpvals) == 0 || ag.openUpvals[len(ag.openUpvals)-1].Index < done.base) {
 				if validateExec {
-					if len(done.scopes) != 0 || done.gen != nil {
-						panic("engine: plainReturn frame has active scopes or generator")
+					if len(done.scopes) != 0 || done.gen != nil || len(done.fp.Code) >= storage.PollReturnCodeLen {
+						panic("engine: plainReturn frame has active scopes, generator, or long code")
 					}
 				}
 				if done.isNew {
@@ -5703,11 +5704,15 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpReturn, bytecode.OpReturnUndef, bytecode.OpReturnDerived:
 			// The fast switch above pops the frame the same way for the returns that need none
 			// of the calls here.
+			n := len(ag.frames) - 1
+			if n != stop && ag.InterruptFlag.Load() {
+				ag.frames[n].pc = pc
+				ag.Poll()
+			}
 			r := storage.Undefined
 			if i.Op != bytecode.OpReturnUndef {
 				r = regs[i.A]
 			}
-			n := len(ag.frames) - 1
 			done := &ag.frames[n]
 			if i.Op == bytecode.OpReturnDerived {
 				if !r.IsObject() {
