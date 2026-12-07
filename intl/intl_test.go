@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -757,6 +758,9 @@ func TestNumberFormatCompactRangeCollapse(t *testing.T) {
 }
 
 func TestDateToLocaleStringHostTimeZoneChange(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("the host time zone is the JavaScript host's on js, which time.Local does not change")
+	}
 	tokyo, err := time.LoadLocation("Asia/Tokyo")
 	if err != nil {
 		t.Fatal(err)
