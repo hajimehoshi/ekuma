@@ -17,7 +17,11 @@ import (
 func (q Context) MatchRegExp(re *regexp.Regexp, s storage.Value, start int) []int {
 	m := &q.Realm.RegExpMatcher
 	str := s.Str()
-	m.SetASCII(str, s.IsASCII())
+	ascii := s.IsASCII()
+	m.SetASCII(str, ascii)
+	if !ascii && start > 0 && !s.IsShortString() {
+		m.SetPosition(str, s.O.Seek(start))
+	}
 	return re.Match(m, str, start, q.Realm)
 }
 
@@ -26,7 +30,11 @@ func (q Context) MatchRegExp(re *regexp.Regexp, s storage.Value, start int) []in
 func (q Context) FindRegExp(re *regexp.Regexp, s storage.Value, start int) []int {
 	m := &q.Realm.RegExpMatcher
 	str := s.Str()
-	m.SetASCII(str, s.IsASCII())
+	ascii := s.IsASCII()
+	m.SetASCII(str, ascii)
+	if !ascii && start > 0 && !s.IsShortString() {
+		m.SetPosition(str, s.O.Seek(start))
+	}
 	return re.Find(m, str, start, q.Realm)
 }
 

@@ -112,13 +112,39 @@ func (o *Object) KnownArrayIndex() (uint32, bool) {
 	return o.length - 1, o.length != 0
 }
 
+// Seek returns the position of the code unit i of the non-ASCII string o.
+func (o *Object) Seek(i int) wtf8.Pos {
+	return o.seek(i)
+}
+
 // seek returns the position of the code unit i of the non-ASCII string o.
 func (o *Object) seek(i int) wtf8.Pos {
 	s := o.Str()
+	if i <= 0 {
+		return wtf8.Pos{}
+	}
 	if !o.cachesUTF16() {
 		return wtf8.Seek(s, wtf8.Pos{}, i)
 	}
 	m := o.ensureMeta()
+	if m.Length > 0 {
+		if i >= int(m.Length) {
+			p := wtf8.Pos{
+				Unit: int(m.Length),
+				Byte: len(s),
+			}
+			m.Cursor = newStringPos(p)
+			return p
+		}
+		if int(m.Length)-i <= checkpointInterval {
+			p := wtf8.Seek(s, wtf8.Pos{
+				Unit: int(m.Length),
+				Byte: len(s),
+			}, i)
+			m.Cursor = newStringPos(p)
+			return p
+		}
+	}
 	from := m.Cursor.pos()
 	if d := i - from.Unit; (d > checkpointInterval || d < -checkpointInterval) && i >= checkpointInterval {
 		if m.checkpoints == nil && len(s) >= minCheckpointedLength {
@@ -222,9 +248,14 @@ func (o *Object) Substring(start, end int) wtf8.String {
 		return s[start:end]
 	}
 	a := o.seek(start)
-	b := wtf8.Seek(s, a, end)
-	if o.cachesUTF16() {
-		o.Meta().Cursor = newStringPos(b)
+	var b wtf8.Pos
+	if end-start <= checkpointInterval {
+		b = wtf8.Seek(s, a, end)
+		if o.cachesUTF16() {
+			o.Meta().Cursor = newStringPos(b)
+		}
+	} else {
+		b = o.seek(end)
 	}
 	return wtf8.Slice(s, a, b)
 }

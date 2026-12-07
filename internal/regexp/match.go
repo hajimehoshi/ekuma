@@ -82,6 +82,11 @@ func (m *Matcher) SetASCII(s wtf8.String, ascii bool) {
 	m.asciiS, m.ascii = s, ascii
 }
 
+// SetPosition records a known code-unit position in s to speed up index conversions.
+func (m *Matcher) SetPosition(s wtf8.String, p wtf8.Pos) {
+	m.lastS, m.last = s, p
+}
+
 // Match matches re against s at the code unit index start, or after it unless re is sticky.
 // It returns the start and end code unit indices of the whole match and of each capturing
 // group, -1 for the groups that did not participate, or nil when there is no match.

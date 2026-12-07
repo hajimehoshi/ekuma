@@ -227,6 +227,41 @@ func (r *RealmPart) shortStringBytes(b []byte) Value {
 	}
 }
 
+type nonASCIIText struct {
+	textObject
+	tail objectTail
+	meta ObjectMeta
+}
+
+func (r *RealmPart) newNonASCIIStringWithLength(s wtf8.String, unitLen int) Value {
+	if len(s) <= shortstrings.MaxBytes {
+		return r.ShortString(s)
+	}
+	if len(s) > maxUncachedLength && len(s) <= MaxStringLength {
+		a := &nonASCIIText{
+			Kind:  KindString,
+			flags: ObjASCIIKnown,
+			shape: r.Shapes.String,
+			text:  s,
+			meta: ObjectMeta{
+				Length: int32(unitLen),
+			},
+		}
+		a.tail.Ext = &a.meta
+		a.textObject.objectTail = &a.tail
+		return Value{O: newText(&a.textObject)}
+	}
+	return Value{
+		O: newText(&textObject{
+			Kind:       KindString,
+			flags:      ObjASCIIKnown,
+			shape:      r.Shapes.String,
+			text:       s,
+			objectTail: &zeroTail,
+		}),
+	}
+}
+
 func (r *RealmPart) newLongASCIIString(s wtf8.String) Value {
 	return Value{
 		O: newText(&textObject{
@@ -418,7 +453,11 @@ func (r *RealmPart) Substring(s Value, start, end int) Value {
 		if s.O.IsASCII() {
 			return r.NewASCIIString(sub)
 		}
-		return r.NewString(sub)
+		n := end - start
+		if len(sub) == n {
+			return r.NewASCIIString(sub)
+		}
+		return r.newNonASCIIStringWithLength(sub, n)
 	}
 	if start == end {
 		return EmptyString()
