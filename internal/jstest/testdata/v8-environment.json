@@ -3,6 +3,10 @@
     "comment": "The test compares formatting Date.now() with formatting the implicit current time. An hour or date change between those reads can make the results differ.",
     "fixedTime": "2006-01-02T15:04:05Z"
   },
+  "test/mjsunit/regress/regress-crbug-808192.js": {
+    "comment": "V8 marks this test SLOW. Its 2,048 class constructors run about 537 million property stores, which can exceed the ordinary retry deadline on 386 or with bytecode validation.",
+    "timeoutMultiplier": 12
+  },
   "test/mozilla/data/ecma/Date/15.9.2.1.js": {
     "comment": "The one-sided comparison with new Date() needs a clock earlier than every date supplied to Date().",
     "fixedTime": "1800-01-01T00:00:00Z"
