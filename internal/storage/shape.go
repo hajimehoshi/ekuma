@@ -427,9 +427,13 @@ func (s *Shape) Without(key *Object) *Shape {
 
 // privateCopy returns a private shape with the properties of s in the same slots.
 func (s *Shape) privateCopy() *Shape {
-	order := s.Order
-	if !s.Private {
-		order = s.Keys()
+	return s.privateCopyBuilt(false, false, false)
+}
+
+func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
+	hint := int(s.Count)
+	if !exact {
+		hint += 8
 	}
 	t := &Shape{
 		Space:   s.Space,
@@ -437,17 +441,111 @@ func (s *Shape) privateCopy() *Shape {
 		Proto:   s.Proto,
 		Family:  s.Family,
 		Count:   s.Count,
-		Table:   make(map[*Object]Prop, s.Count+8),
+		Table:   make(map[*Object]Prop, hint),
 		Private: true,
-		Order:   slices.Clone(order),
 	}
-	for _, k := range t.Order {
-		if k != nil {
-			p, _ := s.Lookup(k)
+	if s.Private {
+		t.Order = slices.Clone(s.Order)
+		for k, p := range s.Table {
+			if seal && k.Class != ClassPrivateName {
+				p.Flags &^= FlagConfigurable
+				if freeze && p.Flags&FlagAccessor == 0 {
+					p.Flags &^= FlagWritable
+				}
+			}
 			t.Table[k] = p
 		}
+		return t
 	}
+	if s.Count == 0 {
+		return t
+	}
+	order := make([]*Object, s.Count)
+	cur := s
+	for ; cur.Parent != nil; cur = cur.Parent {
+		idx := cur.Count - 1
+		order[idx] = cur.Key
+		f := cur.Flags
+		if seal && cur.Key.Class != ClassPrivateName {
+			f &^= FlagConfigurable
+			if freeze && f&FlagAccessor == 0 {
+				f &^= FlagWritable
+			}
+		}
+		t.Table[cur.Key] = Prop{
+			Slot:  idx,
+			Flags: f,
+		}
+	}
+	for _, e := range cur.Small {
+		order[e.Slot] = e.Key
+		f := e.Flags
+		if seal && e.Key.Class != ClassPrivateName {
+			f &^= FlagConfigurable
+			if freeze && f&FlagAccessor == 0 {
+				f &^= FlagWritable
+			}
+		}
+		t.Table[e.Key] = Prop{
+			Slot:  e.Slot,
+			Flags: f,
+		}
+	}
+	for key, p := range cur.Table {
+		order[p.Slot] = key
+		if seal && key.Class != ClassPrivateName {
+			p.Flags &^= FlagConfigurable
+			if freeze && p.Flags&FlagAccessor == 0 {
+				p.Flags &^= FlagWritable
+			}
+		}
+		t.Table[key] = p
+	}
+	t.Order = order
 	return t
+}
+
+// SealOrFreezePlain seals or freezes o in one pass if o is an ordinary object without elements.
+func (o *Object) SealOrFreezePlain(frozen bool) bool {
+	if o.Kind != KindObject || o.Class != ClassObject || o.flags&(ObjExotic|ObjSparse) != 0 || len(o.elems) != 0 || o.Pinned&PinnedGlobalSlots != 0 {
+		return false
+	}
+	s := o.shape
+	if s.Count > PollInterval {
+		return false
+	}
+	o.flags |= ObjNotExtensible
+	if !s.Private {
+		o.shape = s.privateCopyBuilt(true, true, frozen)
+		if o.flags&ObjIsProto != 0 {
+			o.shape.Space.ProtoEpoch++
+		}
+		return true
+	}
+	changedWritable := false
+	for k, p := range s.Table {
+		if k.Class == ClassPrivateName {
+			continue
+		}
+		f := p.Flags &^ FlagConfigurable
+		if frozen && f&FlagAccessor == 0 {
+			if f&FlagWritable != 0 {
+				changedWritable = true
+			}
+			f &^= FlagWritable
+		}
+		if f != p.Flags {
+			p.Flags = f
+			s.Table[k] = p
+		}
+	}
+	if changedWritable {
+		o.shape = s.handOver()
+		if o.flags&ObjIsProto != 0 {
+			o.shape.Space.ProtoEpoch++
+		}
+	}
+	return true
 }
 
 // handOver returns a new private shape with the properties of the private shape s, which

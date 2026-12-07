@@ -304,6 +304,9 @@ func objectToString(cx *engine.ExecutionContext, o *storage.Object) storage.Valu
 
 // setIntegrity implements SetIntegrityLevel. frozen selects frozen over sealed.
 func setIntegrity(cx *engine.ExecutionContext, o *storage.Object, frozen bool) {
+	if cx.Quiet().SealOrFreezePlain(o, frozen) {
+		return
+	}
 	if !cx.PreventExtensions(o) {
 		cx.ThrowTypeError("cannot prevent extensions")
 	}
@@ -350,6 +353,9 @@ func testIntegrity(cx *engine.ExecutionContext, o *storage.Object, frozen bool) 
 // enumerableOwn returns the values of the enumerable own string-keyed properties of o, or their
 // key-value pairs when entries is set.
 func enumerableOwn(cx *engine.ExecutionContext, o *storage.Object, entries bool) []storage.Value {
+	if out, ok := cx.Quiet().PlainEnumerableOwn(o, entries); ok {
+		return out
+	}
 	ks := cx.OwnKeys(o)
 	out := make([]storage.Value, 0, len(ks))
 	var pacer engine.Pacer

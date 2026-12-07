@@ -67,3 +67,14 @@ func (q Context) InheritsMethod(o, proto, key, method *storage.Object) bool {
 func (q Context) AssignDataProperties(to, from *storage.Object) bool {
 	return q.Realm.AssignDataProperties(to, from)
 }
+
+// PlainEnumerableOwn returns the values or [key, value] pairs of the own enumerable string-keyed
+// properties of o when o is an ordinary object with only plain data properties and no elements.
+func (q Context) PlainEnumerableOwn(o *storage.Object, entries bool) ([]storage.Value, bool) {
+	return q.Realm.PlainEnumerableOwn(o, entries)
+}
+
+// SealOrFreezePlain seals or freezes o in one pass when o is an ordinary object without elements.
+func (q Context) SealOrFreezePlain(o *storage.Object, frozen bool) bool {
+	return o.SealOrFreezePlain(frozen)
+}

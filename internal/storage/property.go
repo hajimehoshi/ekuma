@@ -499,6 +499,38 @@ func (r *RealmPart) AssignDataProperties(to, from *Object) bool {
 	return true
 }
 
+// PlainEnumerableOwn returns the values of the own enumerable string-keyed properties of o,
+// or their [key, value] pairs when entries is set, if o is an ordinary object with only plain
+// data properties and no elements.
+func (r *RealmPart) PlainEnumerableOwn(o *Object, entries bool) ([]Value, bool) {
+	if o.Kind != KindObject || o.Class != ClassObject || o.flags&(ObjExotic|ObjSparse) != 0 || len(o.elems) != 0 || o.Pinned&PinnedGlobalSlots != 0 {
+		return nil, false
+	}
+	s := o.shape
+	if s.Private || s.flatBased || !s.plainData {
+		return nil, false
+	}
+	n := int(s.Count)
+	if n == 0 {
+		return nil, true
+	}
+	slots := o.slotsSlice()[:n]
+	if !entries {
+		out := make([]Value, n)
+		copy(out, slots)
+		return out, true
+	}
+	out := make([]Value, n)
+	var i int64
+	for t := s; t.Parent != nil; t = t.Parent {
+		r.PollAtIndex(i)
+		i++
+		idx := int(t.Count) - 1
+		out[idx] = ObjectValue(r.NewArrayPair(ObjectValue(t.Key), slots[idx]))
+	}
+	return out, true
+}
+
 // takenShape returns the shape that dst, an empty ordinary object, would have after creating
 // the properties of from other than its elements on it one by one, when that shape is the shape
 // of from and from has only enumerable, writable and configurable data properties with string

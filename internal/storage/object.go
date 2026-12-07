@@ -1022,7 +1022,9 @@ func (o *Object) MakeNonExtensible() {
 	o.ensureUnpacked()
 	o.flags |= ObjNotExtensible
 	// The inline caches that add properties are keyed by shared shapes.
-	o.MakePrivate()
+	if !o.shape.Private {
+		o.shape = o.shape.privateCopyBuilt(true, false, false)
+	}
 }
 
 // EndLazy makes the lazy object o an ordinary object without properties.
