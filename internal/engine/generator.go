@@ -71,6 +71,9 @@ type generator struct {
 
 	// async is the state of an async function or async generator.
 	async *asyncState
+
+	// module is the async module whose body this activation runs, or nil.
+	module *Module
 }
 
 // abortOnPanic closes an activation abandoned by an interruption, internal failure or host panic.

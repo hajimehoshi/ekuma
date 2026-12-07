@@ -43,7 +43,7 @@ func (cx *ExecutionContext) enterJob(continuationData any, f func()) {
 // enters the engine again, the signal passes through that inner call and the Go code.
 //
 // A Go panic restores each boundary it escapes. The outermost boundary discards pending
-// jobs and rejects unfinished module evaluations, including after a recovered inner panic.
+// jobs, including after a recovered inner panic.
 func (cx *ExecutionContext) enter(f func() storage.Value) (result storage.Value, err error) {
 	if previous := cx.activate(); previous != cx {
 		defer previous.activate()
@@ -99,7 +99,6 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 					if internal, ok := cause.(*xerrors.InternalError); ok {
 						result, err = storage.Undefined, internal
 					}
-					cx.abortModuleEvaluations(cause)
 					cx.dropJobs()
 				}
 				cx.Raised = nil
@@ -124,17 +123,12 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 			cx.sp, cx.depth = sp, depth
 			cx.callerRealm = callerRealm
 			cx.thrown, cx.thrownAt = thrown, site
-			var cause error
 			if interrupted {
 				if !outermost {
 					panic(r)
 				}
 				result, err = storage.Undefined, &InterruptedError{
 					Cause: sig.Cause,
-				}
-				cause = sig.Cause
-				if cause == nil {
-					cause = err
 				}
 			} else if failed {
 				cx.abortCause = internal
@@ -148,8 +142,6 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 				}
 				panic(r)
 			}
-			// The rejections of the modules queue jobs, which are dropped as well.
-			cx.abortModuleEvaluations(cause)
 			cx.dropJobs()
 		}
 	}()

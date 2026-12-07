@@ -533,6 +533,159 @@ func TestCancelModule(t *testing.T) {
 	}
 }
 
+// TestCancelUnrelatedSuspendedModule checks that interrupting an unrelated call leaves a module
+// suspended at a top-level await pending, and that the module completes when its promise settles.
+func TestCancelUnrelatedSuspendedModule(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	p, resolver := vm.NewPromise()
+	if err := vm.Global().Set(ctx, "hostPromise", p); err != nil {
+		t.Fatal(err)
+	}
+	m, err := vm.ParseModule(ctx, "m.js", `
+		globalThis.log = [];
+		await hostPromise;
+		log.push("rest");
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Link(ctx); err != nil {
+		t.Fatal(err)
+	}
+	evaluation, err := m.Evaluate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := evaluation.PromiseState(); state != ekuma.PromisePending {
+		t.Fatalf("after Evaluate: got %v, want pending", state)
+	}
+
+	cancelCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if _, err := runScript(cancelCtx, &vm, "loop.js", `for (;;) {}`); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("loop: got %v, want context.DeadlineExceeded", err)
+	}
+	if state, _ := evaluation.PromiseState(); state != ekuma.PromisePending {
+		t.Errorf("after interruption: got %v, want pending", state)
+	}
+
+	if err := resolver.Resolve(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if state, reason := evaluation.PromiseState(); state != ekuma.PromiseFulfilled {
+		t.Errorf("after resolving hostPromise: got %v (%v), want fulfilled", state, reason)
+	}
+	logVal, err := vm.Global().Get(ctx, "log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined, err := logVal.Call(ctx, "join", ",")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := joined.String(); got != "rest" {
+		t.Errorf("log = %q, want %q", got, "rest")
+	}
+}
+
+// TestCancelModuleAbortsBody checks that a module cut off by an interruption is rejected and its
+// body does not run afterwards, including a suspended member of an unwound cycle and a synchronous
+// importer resumed after an async dependency fulfills.
+func TestCancelModuleAbortsBody(t *testing.T) {
+	t.Run("CycleMember", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		p, resolver := vm.NewPromise()
+		if err := vm.Global().Set(ctx, "hostPromise", p); err != nil {
+			t.Fatal(err)
+		}
+		l := newMemoryModules(&vm, map[string]string{
+			"b": `import "a"; globalThis.ran = false; await hostPromise; globalThis.ran = true;`,
+			"c": `for (;;) {}`,
+		})
+		a, err := vm.ParseModule(ctx, "a", `import "b"; import "c";`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.modules["a"] = a
+		if err := a.Link(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		cancelCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+		defer cancel()
+		if _, err := a.Evaluate(cancelCtx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Evaluate a: got %v, want context.DeadlineExceeded", err)
+		}
+
+		evalA, err := a.Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state, reason := evalA.PromiseState(); state != ekuma.PromiseRejected {
+			t.Errorf("a state = %v, want rejected", state)
+		} else if err := (&ekuma.ScriptError{Value: reason}); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("a reason = %v, want context.DeadlineExceeded", err)
+		}
+
+		if err := resolver.Resolve(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+		ran, err := vm.Global().Get(ctx, "ran")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ran.Bool() {
+			t.Error("aborted cycle member body ran after hostPromise settled")
+		}
+	})
+
+	t.Run("SyncImporterAfterAsyncDep", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		p, resolver := vm.NewPromise()
+		if err := vm.Global().Set(ctx, "hostPromise", p); err != nil {
+			t.Fatal(err)
+		}
+		newMemoryModules(&vm, map[string]string{
+			"dep": `await hostPromise;`,
+		})
+		importer, err := vm.ParseModule(ctx, "importer", `import "dep"; globalThis.after = false; for (;;) {} globalThis.after = true;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := importer.Link(ctx); err != nil {
+			t.Fatal(err)
+		}
+		evaluation, err := importer.Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state, _ := evaluation.PromiseState(); state != ekuma.PromisePending {
+			t.Fatalf("after Evaluate: got %v, want pending", state)
+		}
+
+		cancelCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+		defer cancel()
+		if err := resolver.Resolve(cancelCtx, nil); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Resolve: got %v, want context.DeadlineExceeded", err)
+		}
+		if state, reason := evaluation.PromiseState(); state != ekuma.PromiseRejected {
+			t.Errorf("importer state = %v, want rejected", state)
+		} else if err := (&ekuma.ScriptError{Value: reason}); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("importer reason = %v, want context.DeadlineExceeded", err)
+		}
+		after, err := vm.Global().Get(ctx, "after")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.Bool() {
+			t.Error("interrupted importer body ran past interruption")
+		}
+	})
+}
+
 // TestModuleSteps checks that the steps of a module can be taken in any order and again.
 func TestModuleSteps(t *testing.T) {
 	var vm ekuma.VM

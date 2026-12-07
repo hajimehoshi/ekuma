@@ -15,6 +15,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
+	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
 // NativeFunc is a function implemented in Go.
@@ -114,20 +115,29 @@ func (e *PanicError) Unwrap() error {
 	return err
 }
 
-func isHostPanic(value any) bool {
-	switch value.(type) {
-	case *throwSignal, *storage.InterruptSignal:
-		return false
+func abortCauseForPanic(value any) (error, bool) {
+	switch v := value.(type) {
+	case *throwSignal:
+		return nil, false
+	case *storage.InterruptSignal:
+		if v.Cause != nil {
+			return v.Cause, true
+		}
+		return &InterruptedError{}, true
+	case *xerrors.InternalError:
+		return v, true
 	default:
-		return true
+		return &PanicError{
+			Value: value,
+		}, true
 	}
 }
 
 // Interrupt stops execution with an [InterruptedError] carrying cause at the next loop
 // or call. It may be called from any goroutine and remains pending until observed or
-// cleared. Interrupted module evaluations are rejected with an Error whose message is
-// "ekuma: interrupted" and whose [storage.GoError] is cause, or the [InterruptedError] when
-// cause is nil.
+// cleared. Module evaluations whose execution is unwound are rejected with an Error whose
+// message is "ekuma: interrupted" and whose [storage.GoError] is cause, or the
+// [InterruptedError] when cause is nil.
 func (ag *agent) Interrupt(cause error) {
 	ag.InterruptCause.Store(&cause)
 	ag.InterruptFlag.Store(true)
@@ -299,7 +309,7 @@ type agent struct {
 	// entered is the number of calls from Go code outside the engine that are running.
 	entered int
 
-	// abortCause defers job and module abandonment until the outermost call ends.
+	// abortCause defers job abandonment until the outermost call ends.
 	abortCause error
 
 	thrown   storage.Value

@@ -15,7 +15,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
-	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
 // scriptOrModule is what a Script Record or a Module Record is as the referrer of an import,
@@ -101,40 +100,16 @@ func (ag *agent) SetHostGetImportMetaProperties(f HostGetImportMetaPropertiesFun
 	ag.modules.meta = f
 }
 
-// moduleEvaluations tracks the evaluations of the modules of an agent.
+// moduleEvaluations tracks the asynchronous evaluation order of the modules of an agent.
 type moduleEvaluations struct {
 	// asyncOrder is the last [[AsyncEvaluationOrder]] that was given out.
 	asyncOrder int
-
-	// evaluating holds the modules whose evaluation started, in the order it did. It includes
-	// every module that is evaluating or evaluating-async, and may include evaluated ones.
-	evaluating []*Module
 }
 
 // nextAsyncOrder returns a new [[AsyncEvaluationOrder]], greater than all the earlier ones.
 func (e *moduleEvaluations) nextAsyncOrder() int {
 	e.asyncOrder++
 	return e.asyncOrder
-}
-
-// add adds m, whose evaluation starts.
-func (e *moduleEvaluations) add(m *Module) {
-	e.evaluating = append(e.evaluating, m)
-}
-
-// dropEvaluated removes the modules that are evaluated.
-func (e *moduleEvaluations) dropEvaluated() {
-	e.evaluating = slices.DeleteFunc(e.evaluating, func(m *Module) bool {
-		return m.status == moduleEvaluated
-	})
-}
-
-// takeAll removes all the modules and returns them in the order their evaluation started, possibly
-// with evaluated ones among them.
-func (e *moduleEvaluations) takeAll() []*Module {
-	modules := e.evaluating
-	e.evaluating = nil
-	return modules
 }
 
 type moduleStatus uint8
@@ -193,6 +168,9 @@ type Module struct {
 	topLevelCapability *PromiseCapability
 	asyncParents       []*Module
 	pendingAsyncDeps   int
+
+	// asyncGen is the active body activation of an async module while its evaluation is in progress.
+	asyncGen *generator
 
 	namespace         *storage.Object
 	deferredNamespace *storage.Object
@@ -751,18 +729,13 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 	if m.topLevelCapability != nil {
 		return storage.Value{O: m.topLevelCapability.promise}
 	}
-	cx.moduleEvaluations.dropEvaluated()
 	c := cx.newIntrinsicCapability()
 	m.topLevelCapability = c
 	var stack []*Module
 	defer func() {
 		if r := recover(); r != nil {
-			if e, ok := r.(*xerrors.InternalError); ok {
-				cx.rejectModuleEvaluations(stack, e)
-			} else if isHostPanic(r) {
-				cx.rejectModuleEvaluations(stack, &PanicError{
-					Value: r,
-				})
+			if cause, ok := abortCauseForPanic(r); ok {
+				cx.rejectModuleEvaluations(stack, cause)
 			}
 			panic(r)
 		}
@@ -809,7 +782,6 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			return storage.Undefined, true, false
 		}
 		m.status = moduleEvaluating
-		cx.moduleEvaluations.add(m)
 		m.dfsIndex = index
 		m.dfsAncestorIndex = index
 		m.pendingAsyncDeps = 0
@@ -1032,7 +1004,10 @@ func (cx *ExecutionContext) evaluateModuleSync(m *Module) {
 
 // executeAsyncModule implements ExecuteAsyncModule.
 func (cx *ExecutionContext) executeAsyncModule(m *Module) {
-	p := cx.Call(m.fn, storage.Undefined)
+	if cx.InterruptFlag.Load() {
+		cx.Poll()
+	}
+	p := cx.callAsyncFor(m.fn, storage.Undefined, nil, m)
 	cx.addNativeReaction(p.O, func(cx *ExecutionContext, v storage.Value, rejected bool) {
 		if rejected {
 			cx.asyncModuleExecutionRejected(m, v)
@@ -1047,6 +1022,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	if m.status == moduleEvaluated {
 		return
 	}
+	m.asyncGen = nil
 	m.asyncOrder = asyncOrderDone
 	m.status = moduleEvaluated
 	if c := m.topLevelCapability; c != nil {
@@ -1082,16 +1058,33 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	slices.SortFunc(execList, func(a, b *Module) int {
 		return a.asyncOrder - b.asyncOrder
 	})
+	var running *Module
+	defer func() {
+		if running == nil {
+			return
+		}
+		if r := recover(); r != nil {
+			if cause, ok := abortCauseForPanic(r); ok {
+				cx.rejectModuleEvaluations([]*Module{running}, cause)
+			}
+			panic(r)
+		}
+	}()
 	for _, p := range execList {
 		switch {
 		case p.status == moduleEvaluated:
 			// An error of an earlier module in the list rejected it.
 		case p.node.Code.HasTLA:
+			running = p
 			cx.executeAsyncModule(p)
+			running = nil
 		default:
-			if e, ok := cx.Completion(func() {
+			running = p
+			e, ok := cx.Completion(func() {
 				cx.Call(p.fn, storage.Undefined)
-			}); !ok {
+			})
+			running = nil
+			if !ok {
 				cx.asyncModuleExecutionRejected(p, e)
 				break
 			}
@@ -1115,6 +1108,7 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Va
 		if m.status == moduleEvaluated {
 			return false
 		}
+		m.asyncGen = nil
 		m.evalError = e
 		m.hasError = true
 		m.status = moduleEvaluated
@@ -1139,20 +1133,18 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Va
 	}
 }
 
-// abortModuleEvaluations rejects every module whose evaluation is in progress with an Error
-// that [storage.GoError] maps to cause, as an exception of the module does. An interruption cuts
-// these evaluations off: it unwinds the modules that run and drops the jobs that the others wait
-// for.
-func (cx *ExecutionContext) abortModuleEvaluations(cause error) {
-	cx.rejectModuleEvaluations(cx.moduleEvaluations.takeAll(), cause)
-}
-
+// rejectModuleEvaluations rejects each unfinished module in modules with an Error that
+// [storage.GoError] maps to cause, closing any suspended async module activation first.
 func (cx *ExecutionContext) rejectModuleEvaluations(modules []*Module, cause error) {
 	var e storage.Value
 	var hasError bool
 	for _, m := range modules {
 		if m.status == moduleEvaluated {
 			continue
+		}
+		if m.asyncGen != nil {
+			m.asyncGen.abort()
+			m.asyncGen = nil
 		}
 		if !hasError {
 			// The message is fixed, so that scripts do not see the text of cause.
