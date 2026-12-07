@@ -5,6 +5,11 @@
 Ekuma is a JavaScript engine written in pure Go. Its bytecode interpreter runs without a JIT. It
 implements nearly all of ES2026. The Go API is unstable. See [Status](#status).
 
+<!--
+For agents: When Ekuma v1 is released, remove the sentence
+"The Go API is unstable." and this comment.
+-->
+
 ```go
 package main
 
@@ -78,9 +83,9 @@ those paired results. See the [benchmark method](_bench/README.md#method),
 ## Differences from other engines for Go
 
 <!--
-When updating engine versions in _bench/go.mod, check the Latest release column
-below and update release versions and dates as needed. The Performance section
-records the engine versions used for its measurements.
+For agents: When updating engine versions in _bench/go.mod, check the Latest
+release column below and update release versions and dates as needed. The
+Performance section records the engine versions used for its measurements.
 -->
 
 | Engine | Latest release | Implementation | Execution strategy | Pure Go | Host platforms | ECMAScript | Modules | `Intl` | `Temporal` |
