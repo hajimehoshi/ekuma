@@ -265,6 +265,51 @@ func TypedArrayLength(o *Object) int {
 	return n
 }
 
+// CopyTypedArrayTo copies the elements of the non-BigInt typed array t into dst.
+func CopyTypedArrayTo(dst []Value, t *TypedArray) {
+	b := t.Lock()
+	defer t.Unlock()
+	size := t.Type.Size()
+	n := min(len(dst), len(b)/size)
+	switch t.Type {
+	case element.Uint8, element.Uint8Clamped:
+		for i := range n {
+			dst[i] = Number(float64(b[i]))
+		}
+	case element.Int8:
+		for i := range n {
+			dst[i] = Number(float64(int8(b[i])))
+		}
+	case element.Uint16:
+		for i := range n {
+			dst[i] = Number(float64(binary.LittleEndian.Uint16(b[i*2:])))
+		}
+	case element.Int16:
+		for i := range n {
+			dst[i] = Number(float64(int16(binary.LittleEndian.Uint16(b[i*2:]))))
+		}
+	case element.Uint32:
+		for i := range n {
+			dst[i] = Number(float64(binary.LittleEndian.Uint32(b[i*4:])))
+		}
+	case element.Int32:
+		for i := range n {
+			dst[i] = Number(float64(int32(binary.LittleEndian.Uint32(b[i*4:]))))
+		}
+	case element.Float64:
+		for i := range n {
+			dst[i] = Number(math.Float64frombits(binary.LittleEndian.Uint64(b[i*8:])))
+		}
+	default:
+		for i := range n {
+			dst[i] = ElementFromBytes(t.Type, b[i*size:])
+		}
+	}
+	for i := n; i < len(dst); i++ {
+		dst[i] = Undefined
+	}
+}
+
 // StoreTypedArrayNumbers stores the leading elements of src from 0 up to n that are numbers
 // reading which runs no JavaScript into the non-BigInt typed array t from the element offset on,
 // as far as they reach, and returns how many it stored.

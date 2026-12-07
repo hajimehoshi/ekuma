@@ -532,3 +532,107 @@ func (r *RealmPart) NewBufferedString(s wtf8.String, flags uint8, builder any, m
 	p.object.tail.Ext = &p.meta
 	return Value{O: p.object.Init()}
 }
+
+// DequeBuf is a double-ended byte buffer shared by a chain of two-sided concatenated strings.
+type DequeBuf struct {
+	Buf   []byte
+	Start int
+	End   int
+}
+
+// NewDequeBuf returns a double-ended buffer with at least initialCap bytes of capacity.
+func NewDequeBuf(initialCap int) *DequeBuf {
+	c := min(max(64, initialCap), MaxStringLength)
+	mid := c / 2
+	return &DequeBuf{
+		Buf:   make([]byte, c),
+		Start: mid,
+		End:   mid,
+	}
+}
+
+func (d *DequeBuf) String() wtf8.String {
+	if d.End == d.Start {
+		return ""
+	}
+	return wtf8.String(unsafe.String(&d.Buf[d.Start], d.End-d.Start))
+}
+
+func (d *DequeBuf) grow(pre, suf int) {
+	live := d.End - d.Start
+	total := pre + live + suf
+	newCap := max(2*len(d.Buf), 4*total, 64)
+	if newCap > MaxStringLength {
+		newCap = max(total, MaxStringLength)
+	}
+	nb := make([]byte, newCap)
+	newStart := (newCap - total) / 2
+	copy(nb[newStart+pre:], d.Buf[d.Start:d.End])
+	d.Buf = nb
+	d.Start = newStart + pre
+	d.End = d.Start + live
+}
+
+func (d *DequeBuf) Prepend(s wtf8.String) {
+	if len(s) == 0 {
+		return
+	}
+	if len(s) > d.Start {
+		d.grow(len(s), 0)
+	}
+	d.Start -= len(s)
+	copy(d.Buf[d.Start:], s)
+}
+
+func (d *DequeBuf) Append(s wtf8.String) {
+	if len(s) == 0 {
+		return
+	}
+	if d.End+len(s) > len(d.Buf) {
+		d.grow(0, len(s))
+	}
+	copy(d.Buf[d.End:], s)
+	d.End += len(s)
+}
+
+func (d *DequeBuf) Wrap(pre, suf wtf8.String) {
+	if len(pre) > d.Start || d.End+len(suf) > len(d.Buf) {
+		d.grow(len(pre), len(suf))
+	}
+	if len(pre) > 0 {
+		d.Start -= len(pre)
+		copy(d.Buf[d.Start:], pre)
+	}
+	if len(suf) > 0 {
+		copy(d.Buf[d.End:], suf)
+		d.End += len(suf)
+	}
+}
+
+// DequeBuilder returns the double-ended builder whose current contents are the string o, or nil.
+func DequeBuilder(o *Object) *DequeBuf {
+	if o.Ext == nil {
+		return nil
+	}
+	d, ok := o.ExtState().(*DequeBuf)
+	if !ok || d == nil || d.End-d.Start != len(o.Text()) {
+		return nil
+	}
+	return d
+}
+
+// NewDequeString returns a string backed by d.
+func (r *RealmPart) NewDequeString(d *DequeBuf, ascii bool) Value {
+	flags := uint8(ObjASCIIKnown)
+	if ascii {
+		flags |= ObjASCII
+	}
+	p := &textTailObject{
+		Kind:  KindString,
+		flags: flags,
+		shape: r.Shapes.String,
+		text:  d.String(),
+	}
+	p.tail.Ext = d
+	return Value{O: p.Init()}
+}

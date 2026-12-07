@@ -1127,29 +1127,61 @@ func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.V
 	if !arr.IsObject() {
 		return storage.Undefined, false
 	}
-	if arr.O.Kind == storage.KindArray && arr.O.Length() > MaxCallArgs {
-		cx.ThrowRangeError("too many arguments")
-	}
-	if !arr.O.ElementsPlain() {
-		return storage.Undefined, false
-	}
-	n := arr.O.ElemCount()
-	if n > MaxCallArgs {
-		cx.ThrowRangeError("too many arguments")
+	var ta *storage.TypedArray
+	var n int
+	if arr.O.Class == storage.ClassTypedArray {
+		lr := cx.Lookup(arr.O, cx.Key(storage.KeyLength))
+		if lr.Kind != storage.LookupSlot {
+			return storage.Undefined, false
+		}
+		_, getter, _ := cx.space.ReadNamedSlot(arr.O, lr.Holder, lr.Prop, nil)
+		if getter != cx.Intrinsic(storage.IntrinsicTypedArrayPrototypeLengthGetter) {
+			return storage.Undefined, false
+		}
+		ta = arr.O.ExtState().(*storage.TypedArray)
+		if ta.Type.IsBigInt() {
+			return storage.Undefined, false
+		}
+		n, _ = ta.Length()
+		if n > MaxCallArgs {
+			cx.ThrowRangeError("too many arguments")
+		}
+		if cx.InterruptFlag.Load() {
+			cx.Poll()
+		}
+	} else {
+		if arr.O.Kind == storage.KindArray && arr.O.Length() > MaxCallArgs {
+			cx.ThrowRangeError("too many arguments")
+		}
+		if !arr.O.ElementsPlain() {
+			return storage.Undefined, false
+		}
+		n = arr.O.ElemCount()
+		if n > MaxCallArgs {
+			cx.ThrowRangeError("too many arguments")
+		}
 	}
 	base := cx.sp
 	if fn := f.Fn; fn != nil && fn.Bound == nil && fn.Info == nil && !fn.ClassConstructor &&
 		!fn.Code.IsGenerator && !fn.Code.IsAsync && !cx.InterruptFlag.Load() && len(cx.frames) < maxFrames {
 		// A plain closure gets its arguments written once, where its frame starts.
 		cx.ensureStack(base + n + fn.Code.Nregs + 1)
-		cx.CopyElementsTo(cx.stack[base:base+n], arr.O)
+		if ta != nil {
+			storage.CopyTypedArrayTo(cx.stack[base:base+n], ta)
+		} else {
+			cx.CopyElementsTo(cx.stack[base:base+n], arr.O)
+		}
 		cx.pushFrame(f, this, base, n, 0, false, nil)
 		r := cx.run(len(cx.frames)-1, fn.Code.Realm)
 		cx.sp = base
 		return r, true
 	}
 	cx.ensureStack(base + n)
-	cx.CopyElementsTo(cx.stack[base:base+n], arr.O)
+	if ta != nil {
+		storage.CopyTypedArrayTo(cx.stack[base:base+n], ta)
+	} else {
+		cx.CopyElementsTo(cx.stack[base:base+n], arr.O)
+	}
 	cx.sp = base + n
 	var r storage.Value
 	if fn := f.Fn; fn != nil && fn.Info != nil && !cx.InterruptFlag.Load() {

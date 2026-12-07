@@ -4,6 +4,7 @@
 package builtin
 
 import (
+	"encoding/binary"
 	"math"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
+	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -206,17 +208,60 @@ func stringConstructor(cx *engine.ExecutionContext, this storage.Value, args []s
 }
 
 func stringFromCharCode(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	if len(args) == 0 {
+		return cx.NewString("")
+	}
 	if len(args) == 1 {
-		return cx.UnitString(uint16(cx.ToUint32(args[0])))
+		a := args[0]
+		var u uint16
+		if a.IsNumber() {
+			n := a.Number()
+			if n >= 0 && n < 0x10000 && n == math.Trunc(n) {
+				u = uint16(n)
+			} else {
+				u = uint16(cx.ToUint32(a))
+			}
+		} else {
+			u = uint16(cx.ToUint32(a))
+		}
+		return cx.UnitString(u)
 	}
-	var buf [charactersOnStack]uint16
-	units := slices.Grow(buf[:0], len(args))
-	for _, a := range args {
-		units = append(units, uint16(cx.ToUint32(a)))
+	var asciiBuf [256]byte
+	var ascii []byte
+	if len(args) <= len(asciiBuf) {
+		ascii = asciiBuf[:len(args)]
+	} else {
+		ascii = make([]byte, len(args))
 	}
-	s := cx.StringFromCodeUnits(units)
-	checkStringLength(cx, s.StringByteLength())
-	return s
+	for i, a := range args {
+		var u uint16
+		if a.IsNumber() {
+			n := a.Number()
+			if n >= 0 && n < 0x10000 && n == math.Trunc(n) {
+				u = uint16(n)
+			} else {
+				u = uint16(cx.ToUint32(a))
+			}
+		} else {
+			u = uint16(cx.ToUint32(a))
+		}
+		if u >= 0x80 {
+			var ubuf [charactersOnStack]uint16
+			units := slices.Grow(ubuf[:0], len(args))
+			for j := range i {
+				units = append(units, uint16(ascii[j]))
+			}
+			units = append(units, u)
+			for _, b := range args[i+1:] {
+				units = append(units, uint16(cx.ToUint32(b)))
+			}
+			s := cx.StringFromCodeUnits(units)
+			checkStringLength(cx, s.StringByteLength())
+			return s
+		}
+		ascii[i] = byte(u)
+	}
+	return cx.NewASCIIStringBytes(ascii)
 }
 
 func stringFromCodePoint(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -376,38 +421,11 @@ func stringSubstr(cx *engine.ExecutionContext, this storage.Value, args []storag
 func stringConcat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	cx.RequireObjectCoercible(this, "String.prototype.concat")
 	s := cx.ToStringValue(this)
-	byteLength := s.StringByteLength()
-	reserve := byteLength <= storage.MaxStringLength
-	for _, a := range args {
-		if !a.IsString() {
-			reserve = false
-			break
-		}
-		n := a.StringByteLength()
-		if n > storage.MaxStringLength-byteLength {
-			reserve = false
-			break
-		}
-		byteLength += n
+	if len(args) == 0 {
+		return s
 	}
-	// Two surrogate pairs can occupy twelve input bytes and fit after joining.
-	if byteLength > 12 {
-		if reserve && len(args) > 0 {
-			if v, ok := cx.Quiet().ConcatASCIIStrings(s, args, byteLength); ok {
-				return v
-			}
-		}
-		b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
-		if reserve {
-			b.Grow(byteLength)
-		}
-		if !s.TryWriteStringTo(&b) {
-			cx.ThrowRangeError("invalid string length")
-		}
-		for _, a := range args {
-			writeStringLimited(cx, &b, a)
-		}
-		return cx.NewString(b.String())
+	if len(args) == 1 {
+		return cx.Concat(s, cx.ToStringValue(args[0]))
 	}
 	var buf [stringPartsOnStack]storage.Value
 	parts, length := append(buf[:0], s), s.StringByteLength()
@@ -487,20 +505,23 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		text := fill.Str()
 		fl := int64(fill.StringLength())
 		reps := need / fl
-		b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
-		if !atStart && !s.TryWriteStringTo(&b) {
-			cx.ThrowRangeError("invalid string length")
+		var pad storage.Value
+		if reps == 1 && need%fl == 0 {
+			pad = fill
+		} else {
+			b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
+			if int64(int(reps)) != reps || !b.TryWriteRepeated(text, int(reps), cx.Poll) {
+				cx.ThrowRangeError("invalid string length")
+			}
+			if rem := int(need % fl); rem != 0 && !b.TryWriteString(fill.Substring(0, rem)) {
+				cx.ThrowRangeError("invalid string length")
+			}
+			pad = cx.NewString(b.String())
 		}
-		if int64(int(reps)) != reps || !b.TryWriteRepeated(text, int(reps), cx.Poll) {
-			cx.ThrowRangeError("invalid string length")
+		if atStart {
+			return cx.Concat(pad, s)
 		}
-		if rem := int(need % fl); rem != 0 && !b.TryWriteString(fill.Substring(0, rem)) {
-			cx.ThrowRangeError("invalid string length")
-		}
-		if atStart && !s.TryWriteStringTo(&b) {
-			cx.ThrowRangeError("invalid string length")
-		}
-		return cx.NewString(b.String())
+		return cx.Concat(s, pad)
 	}
 }
 
@@ -909,35 +930,131 @@ var lowerMapping = stringMapping{
 	boundary: runeBoundary,
 }
 
-// upperASCII is the function of the uppercase mapping of ASCII strings.
-func upperASCII(s string, start, end int, poll func()) string {
-	return strings.ToUpper(s[start:end])
+func firstASCIICaseChange(cx *engine.ExecutionContext, src string, toUpper bool) int {
+	n := len(src)
+	pos := 0
+	for pos < n {
+		if pos > 0 {
+			cx.Poll()
+		}
+		end := min(pos+mapChunk, n)
+		i := pos
+		if toUpper {
+			for ; i+8 <= end; i += 8 {
+				s := src[i : i+8]
+				w := uint64(s[0]) | uint64(s[1])<<8 | uint64(s[2])<<16 | uint64(s[3])<<24 |
+					uint64(s[4])<<32 | uint64(s[5])<<40 | uint64(s[6])<<48 | uint64(s[7])<<56
+				if shortstrings.ToUpperASCII(w) != w {
+					return i
+				}
+			}
+			for ; i < end; i++ {
+				if c := src[i]; c >= 'a' && c <= 'z' {
+					return i
+				}
+			}
+		} else {
+			for ; i+8 <= end; i += 8 {
+				s := src[i : i+8]
+				w := uint64(s[0]) | uint64(s[1])<<8 | uint64(s[2])<<16 | uint64(s[3])<<24 |
+					uint64(s[4])<<32 | uint64(s[5])<<40 | uint64(s[6])<<48 | uint64(s[7])<<56
+				if shortstrings.ToLowerASCII(w) != w {
+					return i
+				}
+			}
+			for ; i < end; i++ {
+				if c := src[i]; c >= 'A' && c <= 'Z' {
+					return i
+				}
+			}
+		}
+		pos = end
+	}
+	return -1
 }
 
-// lowerASCII is the function of the lowercase mapping of ASCII strings.
-func lowerASCII(s string, start, end int, poll func()) string {
-	return strings.ToLower(s[start:end])
+func mapASCIICaseBytes(dst []byte, src string, toUpper bool) {
+	i := 0
+	if toUpper {
+		for ; i+8 <= len(src); i += 8 {
+			s := src[i : i+8]
+			w := uint64(s[0]) | uint64(s[1])<<8 | uint64(s[2])<<16 | uint64(s[3])<<24 |
+				uint64(s[4])<<32 | uint64(s[5])<<40 | uint64(s[6])<<48 | uint64(s[7])<<56
+			binary.LittleEndian.PutUint64(dst[i:], shortstrings.ToUpperASCII(w))
+		}
+		for ; i < len(src); i++ {
+			c := src[i]
+			if c >= 'a' && c <= 'z' {
+				c -= 'a' - 'A'
+			}
+			dst[i] = c
+		}
+	} else {
+		for ; i+8 <= len(src); i += 8 {
+			s := src[i : i+8]
+			w := uint64(s[0]) | uint64(s[1])<<8 | uint64(s[2])<<16 | uint64(s[3])<<24 |
+				uint64(s[4])<<32 | uint64(s[5])<<40 | uint64(s[6])<<48 | uint64(s[7])<<56
+			binary.LittleEndian.PutUint64(dst[i:], shortstrings.ToLowerASCII(w))
+		}
+		for ; i < len(src); i++ {
+			c := src[i]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			dst[i] = c
+		}
+	}
+}
+
+func mapASCIICase(cx *engine.ExecutionContext, s storage.Value, toUpper bool) storage.Value {
+	str := string(s.Str())
+	first := firstASCIICaseChange(cx, str, toUpper)
+	if first < 0 {
+		return s
+	}
+	if len(str) <= 256 {
+		var buf [256]byte
+		copy(buf[:first], str[:first])
+		mapASCIICaseBytes(buf[first:len(str)], str[first:], toUpper)
+		return cx.NewASCIIStringBytes(buf[:len(str)])
+	}
+	var b strings.Builder
+	b.Grow(len(str))
+	b.WriteString(str[:first])
+	var chunk [1024]byte
+	nextPoll := ((first / mapChunk) + 1) * mapChunk
+	for pos := first; pos < len(str); {
+		if pos >= nextPoll {
+			cx.Poll()
+			nextPoll += mapChunk
+		}
+		end := min(pos+len(chunk), len(str))
+		mapASCIICaseBytes(chunk[:end-pos], str[pos:end], toUpper)
+		b.Write(chunk[:end-pos])
+		pos = end
+	}
+	return cx.Quiet().NewASCIIString(wtf8.String(b.String()))
 }
 
 var (
-	nativeStringToUpperCase       = engine.RegisterNative(stringCaseNative("toUpperCase", true, upperASCII, upperMapping))
-	nativeStringToLowerCase       = engine.RegisterNative(stringCaseNative("toLowerCase", false, lowerASCII, lowerMapping))
-	nativeStringToLocaleUpperCase = engine.RegisterNative(stringCaseNative("toLocaleUpperCase", true, upperASCII, upperMapping))
-	nativeStringToLocaleLowerCase = engine.RegisterNative(stringCaseNative("toLocaleLowerCase", false, lowerASCII, lowerMapping))
+	nativeStringToUpperCase       = engine.RegisterNative(stringCaseNative("toUpperCase", true, upperMapping))
+	nativeStringToLowerCase       = engine.RegisterNative(stringCaseNative("toLowerCase", false, lowerMapping))
+	nativeStringToLocaleUpperCase = engine.RegisterNative(stringCaseNative("toLocaleUpperCase", true, upperMapping))
+	nativeStringToLocaleLowerCase = engine.RegisterNative(stringCaseNative("toLocaleLowerCase", false, lowerMapping))
 )
 
-// stringCaseNative returns the method name of String.prototype, which maps a string with ascii when
-// it is an ASCII string and with m otherwise.
+// stringCaseNative returns the method name of String.prototype, which maps an ASCII string with
+// mapASCIICase and other strings with m.
 //
 //go:noinline
-func stringCaseNative(name string, toUpper bool, ascii func(s string, start, end int, poll func()) string, m stringMapping) engine.NativeFunc {
+func stringCaseNative(name string, toUpper bool, m stringMapping) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisStringValue(cx, this, name)
 		if mapped, ok := cx.MapASCII(s, toUpper); ok {
 			return mapped
 		}
 		if s.IsASCII() {
-			return cx.NewString(wtf8.String(mapInChunks(cx, string(s.Str()), ascii, anyBoundary)))
+			return mapASCIICase(cx, s, toUpper)
 		}
 		return cx.NewString(mapLimited(cx, s.Str(), m))
 	}
@@ -967,11 +1084,6 @@ func lastBoundary(form unorm.Form) func(s string) int {
 	return func(s string) int {
 		return unorm.LastBoundary(form, s)
 	}
-}
-
-// anyBoundary is the boundary function of a mapping of ASCII strings.
-func anyBoundary(s string) int {
-	return len(s)
 }
 
 // runeBoundary returns the offset of the start of the last character of s, which may be cut

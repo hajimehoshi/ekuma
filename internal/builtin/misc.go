@@ -536,7 +536,13 @@ func mathRandom(cx *engine.ExecutionContext, this storage.Value, args []storage.
 func mathMax(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	r := math.Inf(-1)
 	for _, a := range args {
-		r = max(r, cx.ToNumber(a))
+		var v float64
+		if a.IsNumber() {
+			v = a.Number()
+		} else {
+			v = cx.ToNumber(a)
+		}
+		r = max(r, v)
 	}
 	return storage.Number(r)
 }
@@ -548,7 +554,13 @@ func mathMaxKernel(x, y float64) float64 {
 func mathMin(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	r := math.Inf(1)
 	for _, a := range args {
-		r = min(r, cx.ToNumber(a))
+		var v float64
+		if a.IsNumber() {
+			v = a.Number()
+		} else {
+			v = cx.ToNumber(a)
+		}
+		r = min(r, v)
 	}
 	return storage.Number(r)
 }
@@ -565,7 +577,13 @@ func mathHypot(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	var scale, sum, correction float64
 	var inf, nan bool
 	for _, a := range args {
-		n := math.Abs(cx.ToNumber(a))
+		var v float64
+		if a.IsNumber() {
+			v = a.Number()
+		} else {
+			v = cx.ToNumber(a)
+		}
+		n := math.Abs(v)
 		switch {
 		case math.IsInf(n, 0):
 			inf = true

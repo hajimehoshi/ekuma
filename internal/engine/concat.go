@@ -137,6 +137,14 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 			sb.WriteString(string(y))
 			return cx.extendTail(a.O, sb, storage.IsASCII(b, y))
 		}
+		if d := storage.DequeBuilder(a.O); d != nil {
+			if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
+				return cx.NewString(wtf8.Concat(x, y))
+			}
+			a.O.SetExtState(nil)
+			d.Append(y)
+			return cx.NewDequeString(d, a.O.IsASCII() && storage.IsASCII(b, y))
+		}
 		if a.O.Flags()&storage.ObjReversed != 0 {
 			return cx.concatReversed(a, x, b, y)
 		}
@@ -146,6 +154,11 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 		return cx.NewString(wtf8.Concat(x, y))
 	}
 	if b.IsString() {
+		if d := storage.DequeBuilder(b.O); d != nil {
+			b.O.SetExtState(nil)
+			d.Prepend(x)
+			return cx.NewDequeString(d, storage.IsASCII(a, x) && b.O.IsASCII())
+		}
 		cb = b.O.ExtConcatCount()
 	}
 	if n >= storage.MinBufferedLength {
@@ -162,6 +175,14 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 			storage.WriteReversed(&rb.Sb, y)
 			storage.WriteReversed(&rb.Sb, x)
 			return cx.newHead(rb, storage.IsASCII(a, x) && storage.IsASCII(b, y))
+		}
+		if (ca.Appends() > 0 && ca.Prepends() > 0 && ca.Appends()+ca.Prepends() >= storage.BufferAfter) ||
+			(cb.Appends() > 0 && cb.Prepends() > 0 && cb.Appends()+cb.Prepends() >= storage.BufferAfter) ||
+			(b.IsString() && storage.TailBuilder(b.O) != nil) {
+			d := storage.NewDequeBuf(4 * n)
+			d.Append(x)
+			d.Append(y)
+			return cx.NewDequeString(d, storage.IsASCII(a, x) && storage.IsASCII(b, y))
 		}
 	}
 	if n <= shortstrings.MaxBytes {
@@ -450,8 +471,34 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 		}
 		return cx.extendTail(first, sb, ascii)
 	}
+	if len(parts) == 3 {
+		mid := parts[1].O
+		if d := storage.DequeBuilder(mid); d != nil {
+			pre := parts[0].RawString()
+			suf := parts[2].RawString()
+			mid.SetExtState(nil)
+			d.Wrap(pre, suf)
+			return cx.NewDequeString(d, storage.IsASCII(parts[0], pre) && mid.IsASCII() && storage.IsASCII(parts[2], suf))
+		}
+	}
 	ca := first.ExtConcatCount()
 	cb := parts[len(parts)-1].O.ExtConcatCount()
+	if len(parts) == 3 {
+		mid := parts[1].O
+		cm := mid.ExtConcatCount()
+		if n >= storage.MinBufferedLength && (cm.Appends()+cm.Prepends() >= storage.BufferAfter || storage.TailBuilder(mid) != nil) {
+			d := storage.NewDequeBuf(4 * n)
+			pre := parts[0].RawString()
+			m := parts[1].RawString()
+			suf := parts[2].RawString()
+			d.Append(pre)
+			d.Append(m)
+			d.Append(suf)
+			return cx.NewDequeString(d, storage.IsASCII(parts[0], pre) && storage.IsASCII(parts[1], m) && storage.IsASCII(parts[2], suf))
+		}
+		ca = max(ca, cm)
+		cb = max(cb, cm)
+	}
 	if n < storage.MinBufferedLength || ca.Appends() < storage.BufferAfter && cb.Prepends() < storage.BufferAfter {
 		if n <= storage.MaxStackConcatBytes {
 			return cx.concatSmall(parts, n, storage.NextCount(ca, cb), needsUnpacking)
