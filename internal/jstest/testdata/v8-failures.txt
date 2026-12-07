@@ -292,8 +292,6 @@ test/mjsunit/regress/regress-948307.js
 test/mjsunit/measure-memory-multiple-realms.js
 test/mjsunit/measure-memory.js
 
-# Ekuma reaches its call stack limit in the generated class hierarchy.
-
 # The generated expression exceeds Ekuma's parser nesting limit.
 test/mjsunit/compiler/conditional-chain.js
 
