@@ -138,7 +138,8 @@ func (vm *VM) initIfNeeded() {
 //	| []any                  | new array              |
 //	| map[string]any         | new object             |
 //
-// A string is taken to be UTF-8. The keys of a map become properties in sorted order.
+// A string is taken to be UTF-8. The keys of a map become properties in sorted order;
+// JavaScript lists array index keys first, in numeric order.
 // A function of the type underlying [Func] is taken as a [Func].
 // ValueOf panics when x is not one of the expected types, or is a nil pointer, a nil [Func],
 // a pointer to a zero [SharedDataBlock], a *big.Int of more than 2^30 bits, the largest BigInt,

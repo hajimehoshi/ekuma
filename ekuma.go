@@ -26,25 +26,28 @@
 //
 // Internal operation failures return an [*InternalError] from the outermost Go call
 // executing JavaScript. They stop execution without running JavaScript catch or finally
-// blocks, discard pending jobs, and reject module evaluations whose execution they unwind.
-// Side effects remain, and promises for abandoned async work may remain pending.
+// blocks, discard pending jobs, and reject module evaluations whose execution they unwind or
+// whose resumption is among the discarded jobs. Side effects remain, and promises for abandoned
+// async work may remain pending.
 //
 // Pending promise jobs run before the outermost Go call that takes a [context.Context] returns,
 // including property operations, module operations and calls that throw. Parsing JavaScript
 // source text with [ParseUnboundScript], [ParseUnboundModule], [Realm.ParseScript],
 // [Realm.ParseModule], [VM.ParseScript] or [VM.ParseModule] runs no JavaScript and no pending
 // jobs, while [Realm.ParseJSONModule] and [VM.ParseJSONModule] run pending jobs. Calls reentered
-// from host callbacks leave jobs to the outermost call. An interruption discards pending jobs,
-// closes generators whose execution it unwinds, and rejects module evaluations whose execution
-// it unwinds. Modules suspended at a top-level await remain pending and resume if the awaited
-// promise settles later; promises for abandoned async work may remain pending.
+// from host callbacks leave jobs to the outermost call. An interruption discards pending jobs.
+// It closes the generators and rejects the module evaluations whose execution it unwinds or
+// whose resumption is among the discarded jobs. A module suspended at a top-level await on a
+// promise that is still pending remains pending and resumes if that promise settles later;
+// promises for abandoned async work may remain pending.
 // [VM.AwaitJobs] waits for asynchronous notifications and runs their jobs.
 //
 // A panic in a [Func], or in another host function called by JavaScript, passes
 // through Go calls unchanged after restoring the VM's execution state. Host callbacks
 // may recover panics from reentrant calls. At the outermost boundary, pending jobs and
 // unhandled rejection reports are discarded. Module evaluations whose execution a panic
-// unwinds are rejected before returning to the host.
+// unwinds, or whose resumption is among the discarded jobs, are rejected before returning to
+// the host.
 // Aborted generators are closed without running JavaScript catch or finally blocks.
 // Side effects remain, and promises for abandoned async work may remain pending.
 // Host callbacks must not call [runtime.Goexit], which leaves the VM unusable.

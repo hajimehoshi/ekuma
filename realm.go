@@ -107,8 +107,8 @@ func (r *Realm) NewPromise() (Value, *PromiseResolver) {
 // The error is a [*SyntaxError] when src is not a valid script.
 //
 // If ctx is already done, ParseScript returns the cause of ctx without parsing. When ctx becomes
-// done during the parse, the parse stops, and the error is the cause of ctx. Binding the parsed
-// script to r, as [Realm.BindScript] does, ignores ctx. Parsing runs no JavaScript, and no
+// done during the parse, the parse stops, and the error is the cause of ctx. ctx covers the
+// whole call, including binding the parsed script to r. Parsing runs no JavaScript, and no
 // pending jobs.
 func (r *Realm) ParseScript(ctx context.Context, name, src string) (*Script, error) {
 	cx := r.context()
@@ -182,7 +182,7 @@ func (r *Realm) BindModule(u *UnboundModule) *Module {
 // ParseJSONModule returns a JSON module of r: a module whose only export is default, with the
 // value of src parsed as JSON in r, as the built-in JSON.parse does. Changes to the JSON global
 // of r do not affect the result. The error is a [*ScriptError] holding a JavaScript SyntaxError
-// when src is not valid JSON.
+// when src is not valid JSON, or a RangeError when src exceeds the maximum string length.
 //
 // Pending promise jobs run before the outermost Go call returns, unless it is called from a
 // host callback. If ctx is already done or interrupts parsing or its jobs, the error is the

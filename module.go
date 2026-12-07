@@ -269,9 +269,11 @@ func (m *Module) Link(ctx context.Context) error {
 // The error is the error of [Module.Link]. If ctx is already done, Evaluate returns the cause of
 // ctx without linking or evaluating m. When ctx becomes done during the evaluation, the
 // evaluation stops at its next loop iteration or call, and the error is the cause of ctx.
-// Any call that a context stops ends the evaluations in progress with an Error, which rejects
-// their promises:
+// A call that a context stops rejects, with an Error, the promises of the module evaluations
+// that it unwinds and of those whose resumption is among the pending jobs that it discards:
 // [ScriptError.Unwrap] of a [*ScriptError] holding such a reason returns the cause of ctx.
+// An evaluation suspended at a top-level await on a promise that is still pending is left
+// pending, as the package documentation describes.
 // Internal operation failures return an [*InternalError].
 func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 	vm := m.vm

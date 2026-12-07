@@ -160,7 +160,7 @@ import _ "github.com/hajimehoshi/ekuma/intl"
 ```
 
 With Go 1.27.4 and default build flags, the import increases the hello-world binary
-from 10.9 to 19.8 MiB on macOS arm64 and from 14.4 to 23.7 MiB on `js/wasm`.
+from 10.9 to 19.9 MiB on macOS arm64 and from 14.5 to 23.9 MiB on `js/wasm`.
 `VM.SetLocale` overrides the host default locale.
 See the [intl package documentation](https://pkg.go.dev/github.com/hajimehoshi/ekuma/intl)
 for host locale selection and [License](#license) for distribution notices.
@@ -221,6 +221,8 @@ no unexpected failures. See the [ICU coverage inventory](internal/icutest/upstre
   - The `Error.prototype.stack` accessor (Error Stack Accessor)
   - `ShadowRealm`
   - Decorators, auto-accessors (`accessor`) and decorator metadata (`Symbol.metadata`)
+  - Private fields, methods and accessors cannot be added to an object that is not extensible
+    (Non-extensible Applies to Private)
 
 ### Notes on behavior
 
