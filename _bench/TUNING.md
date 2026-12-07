@@ -5,9 +5,9 @@ These notes measure Ekuma alone, to find where it spends its time and to check a
 
 ## CPU profiling
 
-On 2026-12-07, Ekuma's fast interpreter loop (`(*agent).execFast`) accounted for 48.1% of
-CPU samples directly. The interpreter (`(*agent).exec`) accounted for 74.4% including its
-callees. The profile covers all ten V8 benchmarks at `b4301ef428d0` on an Apple M3 Pro
+On 2026-12-08, Ekuma's fast interpreter loop (`(*agent).execFast`) accounted for 45.1% of
+CPU samples directly. The interpreter (`(*agent).exec`) accounted for 70.5% including its
+callees. The profile covers all ten V8 benchmarks at `4f0e01c5f019` on an Apple M3 Pro
 running macOS 27.2 and go1.27.4. It includes parsing, setup, benchmark calibration, and
 garbage collection. See the
 [profile summary](results/darwin_arm64/ekuma-v8-cpu.txt).
