@@ -638,7 +638,7 @@ func initIterators(cx *engine.ExecutionContext) {
 	cx.SetIntrinsic(storage.IntrinsicArrayIteratorPrototypeNext, arrayIterNext)
 	cx.Define(arrayIterProto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("Array Iterator"), storage.FlagConfigurable)
 
-	method(cx, stringIterProto, "next", 0, nativeStringIteratorNext)
+	cx.SetIntrinsic(storage.IntrinsicStringIteratorPrototypeNext, method(cx, stringIterProto, "next", 0, nativeStringIteratorNext))
 	cx.Define(stringIterProto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString("String Iterator"), storage.FlagConfigurable)
 
 	cx.SetIntrinsic(storage.IntrinsicGeneratorPrototypeNext, method(cx, gp, "next", 1, nativeGeneratorNext))

@@ -17,8 +17,11 @@ import (
 // maxEvalCache is the number of compiled eval codes that evalCache keeps.
 const maxEvalCache = 256
 
+// maxEvalCacheBytes is the maximum total source byte length retained by evalCache.
+const maxEvalCacheBytes = 256 << 10
+
 // maxEvalCacheSource is the maximum source byte length cached in evalCache.
-const maxEvalCacheSource = 4096
+const maxEvalCacheSource = 128 << 10
 
 func funcProtoHasTemplates(fp *storage.FuncProto) bool {
 	if len(fp.Templates) > 0 {
@@ -30,8 +33,64 @@ func funcProtoHasTemplates(fp *storage.FuncProto) bool {
 // maxFuncCache is the number of compiled dynamic functions that funcCache keeps.
 const maxFuncCache = 256
 
+// maxFuncCacheBytes is the maximum total source byte length retained by funcCache.
+const maxFuncCacheBytes = 256 << 10
+
 // maxFuncCacheSource is the maximum combined byte length of params and body cached in funcCache.
-const maxFuncCacheSource = 4096
+const maxFuncCacheSource = 128 << 10
+
+type sizedCacheEntry[K comparable] struct {
+	key  K
+	size int
+}
+
+// sizedCache is a FIFO cache bounded by both entry count and total key byte size.
+type sizedCache[K comparable, V any] struct {
+	entries map[K]V
+	order   []sizedCacheEntry[K]
+	head    int
+	bytes   int
+}
+
+func (c *sizedCache[K, V]) get(k K) (V, bool) {
+	v, ok := c.entries[k]
+	return v, ok
+}
+
+func (c *sizedCache[K, V]) len() int {
+	return len(c.entries)
+}
+
+func (c *sizedCache[K, V]) add(k K, v V, size, maxEntries, maxBytes int) {
+	if size > maxBytes {
+		return
+	}
+	if c.entries == nil {
+		c.entries = map[K]V{}
+	}
+	if _, ok := c.entries[k]; ok {
+		return
+	}
+	for c.head < len(c.order) && (len(c.entries) >= maxEntries || c.bytes+size > maxBytes) {
+		old := c.order[c.head]
+		c.order[c.head] = sizedCacheEntry[K]{}
+		c.head++
+		c.bytes -= old.size
+		delete(c.entries, old.key)
+	}
+	if c.head > 0 && (c.head == len(c.order) || (c.head >= 16 && c.head >= len(c.order)/2)) {
+		n := copy(c.order, c.order[c.head:])
+		clear(c.order[n:])
+		c.order = c.order[:n]
+		c.head = 0
+	}
+	c.entries[k] = v
+	c.order = append(c.order, sizedCacheEntry[K]{
+		key:  k,
+		size: size,
+	})
+	c.bytes += size
+}
 
 type funcKey struct {
 	kind   FunctionKind
@@ -41,29 +100,18 @@ type funcKey struct {
 }
 
 type funcCache struct {
-	codes map[funcKey]*storage.FuncProto
-	order []funcKey
-	next  int
+	cache sizedCache[funcKey, *storage.FuncProto]
 }
 
 func (c *funcCache) get(k funcKey) *storage.FuncProto {
-	return c.codes[k]
+	p, _ := c.cache.get(k)
+	return p
 }
 
 func (c *funcCache) add(k funcKey, p *storage.FuncProto) {
-	if c.codes == nil {
-		c.codes = map[funcKey]*storage.FuncProto{}
-	}
-	k.params = wtf8.String(strings.Clone(string(k.params)))
-	k.body = wtf8.String(strings.Clone(string(k.body)))
-	if len(c.order) < maxFuncCache {
-		c.order = append(c.order, k)
-	} else {
-		delete(c.codes, c.order[c.next])
-		c.order[c.next] = k
-		c.next = (c.next + 1) % maxFuncCache
-	}
-	c.codes[k] = p
+	k.params = wtf8.Clone(k.params)
+	k.body = wtf8.Clone(k.body)
+	c.cache.add(k, p, len(k.params)+len(k.body), maxFuncCache, maxFuncCacheBytes)
 }
 
 // evalKey identifies the eval code of a source text at a call site of a direct eval, or of
@@ -79,30 +127,16 @@ type evalKey struct {
 // ShadowRealm.prototype.evaluate. The code depends only on its evalKey, because the call site of
 // a direct eval fixes the scope that the code sees, and the other code sees the global scope.
 type evalCache struct {
-	codes map[evalKey]*storage.FuncProto
-
-	// order holds the keys of codes, used as a ring: next is the oldest entry once it is full.
-	order []evalKey
-	next  int
+	cache sizedCache[evalKey, *storage.FuncProto]
 }
 
 func (c *evalCache) get(k evalKey) *storage.FuncProto {
-	return c.codes[k]
+	p, _ := c.cache.get(k)
+	return p
 }
 
 func (c *evalCache) add(k evalKey, p *storage.FuncProto) {
-	if c.codes == nil {
-		c.codes = map[evalKey]*storage.FuncProto{}
-	}
-	k.src = wtf8.String(strings.Clone(string(k.src)))
-	if len(c.order) < maxEvalCache {
-		c.order = append(c.order, k)
-	} else {
-		delete(c.codes, c.order[c.next])
-		c.order[c.next] = k
-		c.next = (c.next + 1) % maxEvalCache
-	}
-	c.codes[k] = p
+	c.cache.add(k, p, len(k.src), maxEvalCache, maxEvalCacheBytes)
 }
 
 // evalArg returns the first argument of a direct eval: args holds the argc arguments, or the
@@ -219,6 +253,10 @@ func (cx *ExecutionContext) evalCode(fp *storage.FuncProto, site int, src wtf8.S
 		if p := cx.realm.evals.get(k); p != nil {
 			return p
 		}
+		// Clone before compiling so neither the cache key nor bytecode.Func.Source pins a
+		// larger backing string.
+		src = wtf8.Clone(src)
+		k.src = src
 	}
 	bc := cx.compileEval(fp, site, src)
 	p := cx.link(bc, script, cx.Poll)

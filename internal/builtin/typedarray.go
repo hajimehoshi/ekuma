@@ -1218,7 +1218,11 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n int
 	}
 	typ := t.ElementType()
 	size := typ.Size()
-	est := min(sepTotal+min(live, storage.MaxStringLength/4)*4, storage.MaxStringLength)
+	perElem := 4
+	if typ == element.Uint8 || typ == element.Uint8Clamped {
+		perElem = 3
+	}
+	est := min(sepTotal+min(live, storage.MaxStringLength/perElem)*perElem, storage.MaxStringLength)
 	out := make([]byte, 0, est)
 	var numBuf [16]byte
 	appendNum := func(k int, num []byte) {
@@ -1451,7 +1455,8 @@ func typedArraySort(cx *engine.ExecutionContext, this storage.Value, args []stor
 		sortFirst(cx, t, n)
 		return storage.ObjectValue(o)
 	}
-	vals := make([]storage.Value, n)
+	vals := cx.TakeValueScratch(n)[:n]
+	defer cx.PutValueScratch(vals)
 	for i := range vals {
 		vals[i] = getAt(cx, o, int64(i))
 	}
@@ -1556,7 +1561,8 @@ func typedArrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []
 		sortFirst(cx, at, n)
 		return storage.ObjectValue(a)
 	}
-	vals := make([]storage.Value, n)
+	vals := cx.TakeValueScratch(n)[:n]
+	defer cx.PutValueScratch(vals)
 	for i := range vals {
 		vals[i] = getAt(cx, o, int64(i))
 	}

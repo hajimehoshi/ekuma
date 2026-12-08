@@ -947,6 +947,68 @@ func ElementCount(v Value) int {
 	return v.O.ElemCount()
 }
 
+// AppendStringElements appends each code point of the string primitive v as a single-code-point
+// string to the plain dense array o.
+func (r *RealmPart) AppendStringElements(o *Object, v Value) {
+	text := v.Str()
+	if len(text) == 0 {
+		return
+	}
+	unitLen := v.StringLength()
+	o.ReserveElems(unitLen)
+	if v.O.Flags()&(ObjASCIIKnown|ObjASCII) == ObjASCIIKnown|ObjASCII {
+		for i := 0; i < len(text); i++ {
+			r.PollAtIndex(int64(i))
+			o.pushElem(Character(text[i]))
+		}
+		o.length = uint32(len(o.elems))
+		return
+	}
+	for pos, count := 0, int64(0); pos < len(text); count++ {
+		r.PollAtIndex(count)
+		if b := text[pos]; b < 0x80 {
+			o.pushElem(Character(b))
+			pos++
+			continue
+		}
+		_, size := wtf8.DecodeRune(text[pos:])
+		o.pushElem(r.NewString(text[pos : pos+size]))
+		pos += size
+	}
+	o.length = uint32(len(o.elems))
+}
+
+// CopyElementList copies the dense elements of o into dst when reading them cannot run any
+// JavaScript. It returns the resulting slice and whether the copy succeeded.
+func (r *RealmPart) CopyElementList(dst []Value, o *Object) ([]Value, bool) {
+	if o == nil || !o.elemsComplete() {
+		return nil, false
+	}
+	n := int(o.length)
+	if o.isPackedInts() {
+		ints := *o.ints()
+		if n > len(ints) {
+			return nil, false
+		}
+		dst = slices.Grow(dst[:0], n)[:n]
+		boxInts(&r.Poller, dst, ints[:n])
+		return dst, true
+	}
+	if o.isPackedNums() {
+		nums := *o.nums()
+		if n > len(nums) {
+			return nil, false
+		}
+		dst = slices.Grow(dst[:0], n)[:n]
+		boxNums(&r.Poller, dst, nums[:n])
+		return dst, true
+	}
+	if containsHole(o.elems) {
+		return nil, false
+	}
+	return appendPolled(&r.Poller, dst[:0], o.elems), true
+}
+
 // ElementList returns a copy of the elements of the array o
 // when reading them cannot run any JavaScript.
 func (o *Object) ElementList() ([]Value, bool) {

@@ -153,22 +153,30 @@ func TestArrayStoreGap(t *testing.T) {
 	}{
 		{
 			src:  "var a = []; a[1023] = 1; a",
-			want: 1024,
-		},
-		{
-			src:  "var a = []; a[1024] = 1; a",
 			want: 0,
 		},
 		{
+			src:  "var a = []; a[1023] = 1; a[1022] = 2; a",
+			want: 1024,
+		},
+		{
+			src:  "var a = []; a[1024] = 1; a[1023] = 2; a",
+			want: 0,
+		},
+		{
+			src:  "var a = []; a[500] = 1; a[3] = 2; a",
+			want: 4,
+		},
+		{
 			src:  "var a = [1, 2, 3]; a[500] = 1; a",
-			want: 501,
+			want: 3,
 		},
 		{
 			src:  "var a = []; a[1024] = 1; a[500] = 2; a",
-			want: 501,
+			want: 0,
 		},
 		{
-			src:  "var a = {}; a[127] = 1; a",
+			src:  "var a = {}; a[127] = 1; a[126] = 2; a",
 			want: 0,
 		},
 	} {

@@ -578,6 +578,27 @@ func (cx *ExecutionContext) spreadArgs(v storage.Value) *storage.Object {
 	return o
 }
 
+// stringIterationPlain reports whether %String.prototype%[@@iterator] and
+// %StringIteratorPrototype%.next are the original intrinsic functions.
+func (cx *ExecutionContext) stringIterationPlain() bool {
+	strProto := cx.Intrinsic(storage.IntrinsicStringPrototype)
+	iterOrig := cx.Intrinsic(storage.IntrinsicStringPrototypeIterator)
+	if strProto == nil || iterOrig == nil {
+		return false
+	}
+	iter := cx.LookupDataSlot(strProto, cx.WellKnownSymbol(storage.SymbolIterator))
+	if iter.Holder == nil || iter.Value().O != iterOrig {
+		return false
+	}
+	iterProto := cx.Intrinsic(storage.IntrinsicStringIteratorPrototype)
+	nextOrig := cx.Intrinsic(storage.IntrinsicStringIteratorPrototypeNext)
+	if iterProto == nil || nextOrig == nil {
+		return false
+	}
+	next := cx.LookupDataSlot(iterProto, cx.Key(storage.KeyNext))
+	return next.Holder != nil && next.Value().O == nextOrig
+}
+
 // appendIterable appends the values that iterating v yields to the array o.
 // When limit >= 0, it throws a RangeError if the resulting length would exceed limit.
 func (cx *ExecutionContext) appendIterable(o *storage.Object, v storage.Value, limit int) {
@@ -595,6 +616,20 @@ func (cx *ExecutionContext) appendIterable(o *storage.Object, v storage.Value, l
 				return
 			}
 			cx.ReserveElementsForIteration(o, s)
+		}
+	} else if v.IsString() && o.Kind == storage.KindArray && o.Flags() == 0 && cx.stringIterationPlain() {
+		if cx.InterruptFlag.Load() {
+			cx.Poll()
+		}
+		isASCII := v.O.Flags()&(storage.ObjASCIIKnown|storage.ObjASCII) == storage.ObjASCIIKnown|storage.ObjASCII
+		unitLen := v.StringLength()
+		if limit >= 0 && int64(o.ElemCount())+int64(unitLen) > int64(limit) {
+			if isASCII && cx.NoArrayIteratorReturn(cx.Intrinsic(storage.IntrinsicStringIteratorPrototype)) {
+				cx.ThrowRangeError("too many arguments")
+			}
+		} else {
+			cx.Quiet().AppendStringElements(o, v)
+			return
 		}
 	}
 	cx.Iterate(v, func(e storage.Value) bool {

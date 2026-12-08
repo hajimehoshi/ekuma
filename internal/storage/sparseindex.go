@@ -130,15 +130,14 @@ const minSparsifyElems = 2048
 // storage. It is larger than denseFactor to avoid oscillating.
 const sparsifyFactor = 16
 
-// denseArrayIndices is the number of leading indices of an array that a store extends elems to
-// with holes, regardless of the current element count, so that a fill from the end (such as
-// a[--n] = x) stays in elems.
+// denseArrayIndices is the maximum array length for which a descending second store
+// (such as a[--n] = x) promotes a sparse single-element array into dense elems.
 const denseArrayIndices = 1024
 
-// growElems reports whether storing the index i in o should extend elems.
-func growElems(o *Object, i uint32) bool {
-	n := int64(len(o.elems))
-	return int64(i) < int64(cap(o.elems)) || int64(i) <= n+n/2+16 || o.Kind == KindArray && i < denseArrayIndices
+// growElems reports whether storing the index i should extend elems.
+func growElems(elems []Value, i uint32) bool {
+	n := int64(len(elems))
+	return int64(i) < int64(cap(elems)) || int64(i) <= n+n/2+16
 }
 
 // DeleteElement deletes the dense element at index i of o, which must exist. It moves the
@@ -226,7 +225,7 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 			o.tryPackNums(val.N) {
 			return true
 		}
-		if growElems(o, i) {
+		if growElems(o.elems, i) {
 			if int(i) >= cap(o.elems) && len(o.elems) >= minSparsifyElems && r.sparsifyElems(o) {
 				// Dense elems were mostly holes and moved to sparse storage; fall through.
 			} else {
@@ -284,7 +283,12 @@ func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, hand
 		}
 		o.length = i + 1
 	}
-	if growElems(o, i) {
+	if o.Kind == KindArray && len(o.elems) == 0 && o.length <= denseArrayIndices && i+2 == o.length {
+		if promoteReverseFill(o, i, val) {
+			return true, true
+		}
+	}
+	if growElems(o.elems, i) {
 		if o.isPacked() {
 			o.unpackNums(0)
 		}
@@ -312,6 +316,105 @@ func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, hand
 		r.densify(o)
 	}
 	return true, true
+}
+
+// promoteReverseFill promotes an array holding a single sparse data property at i+1 into dense
+// elems when i is stored next, keeping reverse fills (such as a[--n] = x) in dense storage.
+func promoteReverseFill(o *Object, i uint32, val Value) bool {
+	s := o.shape
+	if s.Private || s.Count != 1 || s.Parent == nil || s.Parent.Count != 0 || s.Key.Kind != KindString {
+		return false
+	}
+	prev, ok := StringIndex(s.Key.Text())
+	if !ok || prev != i+1 {
+		return false
+	}
+	p, ok := s.Lookup(s.Key)
+	if !ok || p.Flags != FlagsData {
+		return false
+	}
+	prevVal := *o.slotAt(int(p.Slot))
+	val.Seal()
+	o.ReserveElems(int(o.length))
+	for uint32(len(o.elems)) < i {
+		o.pushElem(Hole)
+	}
+	o.pushElem(val)
+	o.pushElem(prevVal)
+	o.ensureArraySlotMeta()
+	o.shape = s.Parent
+	slots := o.detachSlots(0, 0)
+	o.leaveSlots(slots)
+	o.flags &^= ObjSparse
+	return true
+}
+
+// ShiftSparseElements removes the first element of a plain sparse array whose elements are stored
+// in a private shape, shifts its remaining sparse index properties down by one, and returns the
+// removed value. It reports false and leaves o unchanged when the general shift path is needed.
+func (r *RealmPart) ShiftSparseElements(o *Object) (Value, bool) {
+	if o.Kind != KindArray || o.flags&(ObjSparse|ObjExotic|ObjIsProto|ObjNotExtensible|ObjFrozenLength) != ObjSparse ||
+		len(o.elems) != 0 || !o.shape.Private || !o.InheritsNoIndex() {
+		return Undefined, false
+	}
+	if o.length == 0 {
+		return Undefined, true
+	}
+	old := o.shape
+	for slot, k := range old.Order {
+		r.PollAtIndex(int64(slot))
+		if k == nil {
+			continue
+		}
+		if k.Kind != KindString {
+			return Undefined, false
+		}
+		if _, ok := StringIndex(k.Text()); !ok {
+			return Undefined, false
+		}
+		if old.Table[k].Flags != FlagsData {
+			return Undefined, false
+		}
+	}
+	o.ensureArraySlotMeta()
+	s := old.handOver()
+	o.shape = s
+	clear(s.Table)
+	first := Undefined
+	for slot, k := range s.Order {
+		if k == nil {
+			continue
+		}
+		idx, _ := StringIndex(k.Text())
+		if idx == 0 {
+			first = *o.slotAt(slot)
+			s.Order[slot] = nil
+			*o.slotAt(slot) = Value{}
+			s.Count--
+			continue
+		}
+		nk := r.IndexName(idx - 1)
+		s.Order[slot] = nk
+		s.Table[nk] = Prop{
+			Slot:  int32(slot),
+			Flags: FlagsData,
+		}
+	}
+	n := len(s.Order)
+	for n > 0 && s.Order[n-1] == nil {
+		n--
+	}
+	s.Order = s.Order[:n]
+	o.truncateSlots(n)
+	if n-int(s.Count) > int(s.Count) {
+		o.compact()
+	}
+	o.shrinkPrivate()
+	if s.Count == 0 {
+		o.flags &^= ObjSparse
+	}
+	o.length--
+	return first, true
 }
 
 // densify moves the array index properties of o from its shape to elems, and clears ObjSparse,

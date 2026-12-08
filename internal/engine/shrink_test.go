@@ -113,40 +113,96 @@ func TestJobQueueReleased(t *testing.T) {
 	}
 }
 
-// TestEvalCacheSkipsLargeSource tests that eval does not cache large source strings.
-func TestEvalCacheSkipsLargeSource(t *testing.T) {
+// TestEvalCacheBudget tests that eval caches medium sources, skips oversized ones, and evicts
+// older entries once total cached source bytes exceed the budget.
+func TestEvalCacheBudget(t *testing.T) {
 	cx := newTestContext(t)
-	if _, err := runScript(cx, "eval", `
-		var big = '(' + '1+'.repeat(3000) + '0)';
-		(0, eval)(big);
+	if _, err := runScript(cx, "oversized", `
+		var huge = '(' + '1+'.repeat(70000) + '0)';
+		(0, eval)(huge);
 	`); err != nil {
 		t.Fatalf("runScript: %v", err)
 	}
 	if got := engine.EvalCacheLen(cx); got != 0 {
-		t.Errorf("eval cache has %d entries after large eval, want 0", got)
+		t.Errorf("eval cache has %d entries after oversized eval, want 0", got)
 	}
-	if _, err := runScript(cx, "small", `(0, eval)('1 + 2')`); err != nil {
+	if _, err := runScript(cx, "medium", `
+		var med = '(' + '1+'.repeat(3000) + '0)';
+		(0, eval)(med);
+	`); err != nil {
 		t.Fatalf("runScript: %v", err)
 	}
 	if got := engine.EvalCacheLen(cx); got != 1 {
-		t.Errorf("eval cache has %d entries after small eval, want 1", got)
+		t.Errorf("eval cache has %d entries after 6 KB eval, want 1", got)
+	}
+	if _, err := runScript(cx, "budget", `
+		var pad = '0,'.repeat(30000);
+		for (var i = 0; i < 10; i++) (0, eval)('([' + pad + i + '])');
+	`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if got := engine.EvalCacheLen(cx); got < 1 || got > 5 {
+		t.Errorf("eval cache has %d entries after 10 distinct 60 KB evals, want 1..5", got)
 	}
 }
 
-// TestRegExpCacheSkipsLargePattern tests that RegExp compilation does not cache large patterns.
-func TestRegExpCacheSkipsLargePattern(t *testing.T) {
+// TestFuncCacheBudget tests that new Function caches medium bodies, skips oversized ones, and
+// evicts older entries once total cached source bytes exceed the budget.
+func TestFuncCacheBudget(t *testing.T) {
 	cx := newTestContext(t)
-	if _, err := runScript(cx, "regexp", `new RegExp('a'.repeat(5000));`); err != nil {
+	if _, err := runScript(cx, "oversized", `
+		var huge = 'return ' + '1+'.repeat(70000) + '0;';
+		new Function(huge)();
+	`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if got := engine.FuncCacheLen(cx); got != 0 {
+		t.Errorf("func cache has %d entries after oversized Function, want 0", got)
+	}
+	if _, err := runScript(cx, "medium", `
+		var med = 'return ' + '1+'.repeat(3000) + '0;';
+		new Function(med)();
+	`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if got := engine.FuncCacheLen(cx); got != 1 {
+		t.Errorf("func cache has %d entries after 6 KB Function, want 1", got)
+	}
+	if _, err := runScript(cx, "budget", `
+		var pad = '0,'.repeat(30000);
+		for (var i = 0; i < 10; i++) new Function('return [' + pad + i + '];')();
+	`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if got := engine.FuncCacheLen(cx); got < 1 || got > 5 {
+		t.Errorf("func cache has %d entries after 10 distinct 60 KB Functions, want 1..5", got)
+	}
+}
+
+// TestRegExpCacheBudget tests that RegExp compilation caches medium patterns, skips oversized
+// ones, and evicts older entries once total cached key bytes exceed the budget.
+func TestRegExpCacheBudget(t *testing.T) {
+	cx := newTestContext(t)
+	if _, err := runScript(cx, "oversized", `new RegExp('a'.repeat(140000));`); err != nil {
 		t.Fatalf("runScript: %v", err)
 	}
 	if got := engine.RegExpCacheLen(cx); got != 0 {
-		t.Errorf("regexp cache has %d entries after large pattern, want 0", got)
+		t.Errorf("regexp cache has %d entries after oversized pattern, want 0", got)
 	}
-	if _, err := runScript(cx, "small", `new RegExp('abc');`); err != nil {
+	if _, err := runScript(cx, "medium", `new RegExp('a'.repeat(5000));`); err != nil {
 		t.Fatalf("runScript: %v", err)
 	}
 	if got := engine.RegExpCacheLen(cx); got != 1 {
-		t.Errorf("regexp cache has %d entries after small pattern, want 1", got)
+		t.Errorf("regexp cache has %d entries after 5 KB pattern, want 1", got)
+	}
+	if _, err := runScript(cx, "budget", `
+		var pad = 'a'.repeat(60000);
+		for (var i = 0; i < 10; i++) new RegExp('x' + i + pad);
+	`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if got := engine.RegExpCacheLen(cx); got < 1 || got > 5 {
+		t.Errorf("regexp cache has %d entries after 10 distinct 60 KB patterns, want 1..5", got)
 	}
 }
 

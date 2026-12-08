@@ -5,7 +5,6 @@ package engine
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
@@ -16,8 +15,28 @@ import (
 // regExpCacheLimit bounds the number of compiled patterns that an agent keeps.
 const regExpCacheLimit = 1024
 
-// maxRegExpCachePattern is the maximum pattern byte length cached in the agent's RegExp cache.
-const maxRegExpCachePattern = 4096
+// maxRegExpCacheBytes is the maximum total key byte length retained by regExpCache.
+const maxRegExpCacheBytes = 256 << 10
+
+// maxRegExpCachePattern is the maximum pattern and flags byte length cached in regExpCache.
+const maxRegExpCachePattern = 128 << 10
+
+type regExpCache struct {
+	cache sizedCache[bytecode.RegExp, *regexp.Regexp]
+}
+
+func (c *regExpCache) get(k bytecode.RegExp) *regexp.Regexp {
+	re, _ := c.cache.get(k)
+	return re
+}
+
+func (c *regExpCache) add(k bytecode.RegExp, re *regexp.Regexp) {
+	k = bytecode.RegExp{
+		Pattern: wtf8.Clone(k.Pattern),
+		Flags:   wtf8.Clone(k.Flags),
+	}
+	c.cache.add(k, re, len(k.Pattern)+len(k.Flags), regExpCacheLimit, maxRegExpCacheBytes)
+}
 
 func (cx *ExecutionContext) regExpShape() *storage.Shape {
 	cx.Intrinsic(storage.IntrinsicRegExpPrototype)
@@ -76,9 +95,9 @@ func (cx *ExecutionContext) newRegExpState(r bytecode.RegExp, legacy bool, realm
 
 // compileRegExp compiles r or throws a SyntaxError.
 func (cx *ExecutionContext) compileRegExp(r bytecode.RegExp) *regexp.Regexp {
-	cacheable := len(r.Pattern) <= maxRegExpCachePattern
+	cacheable := len(r.Pattern)+len(r.Flags) <= maxRegExpCachePattern
 	if cacheable {
-		if re, ok := cx.regExps[r]; ok {
+		if re := cx.regExps.get(r); re != nil {
 			return re
 		}
 	}
@@ -91,14 +110,7 @@ func (cx *ExecutionContext) compileRegExp(r bytecode.RegExp) *regexp.Regexp {
 		cx.ThrowSyntaxError(err.Error())
 	}
 	if cacheable {
-		if cx.regExps == nil || len(cx.regExps) >= regExpCacheLimit {
-			cx.regExps = map[bytecode.RegExp]*regexp.Regexp{}
-		}
-		k := bytecode.RegExp{
-			Pattern: wtf8.String(strings.Clone(string(r.Pattern))),
-			Flags:   wtf8.String(strings.Clone(string(r.Flags))),
-		}
-		cx.regExps[k] = re
+		cx.regExps.add(r, re)
 	}
 	return re
 }

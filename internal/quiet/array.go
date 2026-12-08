@@ -94,10 +94,25 @@ func (q Context) PrependElements(o *storage.Object, vals []storage.Value) (uint3
 	return q.Realm.PrependElements(o, vals)
 }
 
+// ShiftSparseElements removes the first element of a plain sparse array and returns it.
+func (q Context) ShiftSparseElements(o *storage.Object) (storage.Value, bool) {
+	return q.Realm.ShiftSparseElements(o)
+}
+
 // FillElements stores v as the elements of the array o from start up to end, as
 // Array.prototype.fill does when the length of o is n. It reports false when it did nothing.
 func (q Context) FillElements(o *storage.Object, n, start, end int64, v storage.Value) bool {
 	return q.Realm.FillElements(o, n, start, end, v)
+}
+
+// AppendStringElements appends the code points of string v to the plain dense array o.
+func (q Context) AppendStringElements(o *storage.Object, v storage.Value) {
+	q.Realm.AppendStringElements(o, v)
+}
+
+// CopyElementList copies the dense elements of o into dst when o has no holes.
+func (q Context) CopyElementList(dst []storage.Value, o *storage.Object) ([]storage.Value, bool) {
+	return q.Realm.CopyElementList(dst, o)
 }
 
 // SetDenseElements replaces all elements of the plain dense array o with vals followed by

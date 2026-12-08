@@ -45,6 +45,12 @@ func (cx *ExecutionContext) EvalInRealm(target RealmRef, src wtf8.String) (stora
 	}
 	var bc *bytecode.Func
 	if p == nil {
+		if cacheable {
+			// Clone before compiling so neither the cache key nor bytecode.Func.Source pins a
+			// larger backing string.
+			src = wtf8.Clone(src)
+			k.src = src
+		}
 		// Compile in the caller's realm so any SyntaxError is created there.
 		bc = cx.compileEval(nil, 0, src)
 	}

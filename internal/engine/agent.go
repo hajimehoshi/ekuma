@@ -352,7 +352,7 @@ type agent struct {
 	finalization *finalizationQueue
 
 	// regExps caches compiled patterns by their flags and source.
-	regExps map[bytecode.RegExp]*regexp.Regexp
+	regExps regExpCache
 
 	active *ExecutionContext
 
@@ -393,6 +393,48 @@ type agent struct {
 
 	// timeZoneGen increments whenever SetDefaultTimeZone is called.
 	timeZoneGen uint64
+
+	// valueScratch is a LIFO free list of cleared []storage.Value scratch slices.
+	valueScratch [][]storage.Value
+}
+
+const (
+	maxValueScratchEntries = 8
+	maxValueScratchCap     = 4096
+	minValueScratchShrink  = 256
+)
+
+// TakeValueScratch returns a zero-length slice with capacity at least minCap from the agent's
+// scratch free list, or allocates a new one. Callers must return it with PutValueScratch.
+func (cx *ExecutionContext) TakeValueScratch(minCap int) []storage.Value {
+	if n := len(cx.valueScratch); n > 0 {
+		buf := cx.valueScratch[n-1]
+		cx.valueScratch[n-1] = nil
+		cx.valueScratch = cx.valueScratch[:n-1]
+		if cap(buf) >= minCap {
+			if cap(buf) > minValueScratchShrink && minCap <= cap(buf)/4 {
+				return make([]storage.Value, 0, minCap)
+			}
+			return buf[:0]
+		}
+	}
+	return make([]storage.Value, 0, minCap)
+}
+
+// PutValueScratch clears buf and returns it to the agent's scratch free list if within budget.
+func (cx *ExecutionContext) PutValueScratch(buf []storage.Value) {
+	if cap(buf) == 0 || len(cx.valueScratch) >= maxValueScratchEntries || cap(buf) > maxValueScratchCap {
+		return
+	}
+	total := cap(buf)
+	for _, b := range cx.valueScratch {
+		total += cap(b)
+	}
+	if total > maxValueScratchCap {
+		return
+	}
+	clear(buf[:cap(buf)])
+	cx.valueScratch = append(cx.valueScratch, buf[:0])
 }
 
 // initialStackSize is the initial number of stack slots, the size of pooled idle stacks,

@@ -643,6 +643,9 @@ func arrayShift(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	if v, ok := o.RemoveFirstElement(); ok {
 		return v
 	}
+	if v, ok := cx.Quiet().ShiftSparseElements(o); ok {
+		return v
+	}
 	n := cx.LengthOfArrayLike(o)
 	if n == 0 {
 		setLength(cx, o, 0)
@@ -1348,25 +1351,27 @@ func arraySort(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	}
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
-	var vals []storage.Value
+	capHint := int(min(n, int64(storage.ElementCount(storage.ObjectValue(o)))))
+	vals := cx.TakeValueScratch(capHint)
+	defer func() { cx.PutValueScratch(vals) }()
 	var undefs int64
-	if elems, ok := o.ElementList(); ok && int64(len(elems)) == n {
-		if len(elems) >= storage.PollInterval {
+	if elems, ok := cx.Quiet().CopyElementList(vals, o); ok && int64(len(elems)) == n {
+		vals = elems
+		if len(vals) >= storage.PollInterval {
 			cx.Poll()
 		}
 		w := 0
-		for i, v := range elems {
+		for i, v := range vals {
 			cx.PollAt(int64(i))
 			if !v.IsUndefined() {
-				elems[w] = v
+				vals[w] = v
 				w++
 			}
 		}
-		vals = elems[:w]
-		undefs = int64(len(elems) - w)
+		undefs = int64(len(vals) - w)
+		clear(vals[w:])
+		vals = vals[:w]
 	} else {
-		capHint := int(min(n, int64(storage.ElementCount(storage.ObjectValue(o)))))
-		vals = make([]storage.Value, 0, capHint)
 		for i := int64(0); i < n; i++ {
 			v, ok := storage.Element(o, i)
 			if ok {
@@ -1597,21 +1602,27 @@ func arrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []stora
 	}
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
-	if elems, ok := o.ElementList(); ok && int64(len(elems)) == n {
-		if len(elems) >= storage.PollInterval {
-			cx.Poll()
-		}
-		w := 0
-		for i, v := range elems {
-			cx.PollAt(int64(i))
-			if !v.IsUndefined() {
-				elems[w] = v
-				w++
+	if capHint := storage.ElementCount(storage.ObjectValue(o)); capHint > 0 && int64(capHint) == n {
+		elems := cx.TakeValueScratch(capHint)
+		if got, ok := cx.Quiet().CopyElementList(elems, o); ok && int64(len(got)) == n {
+			elems = got
+			defer func() { cx.PutValueScratch(elems) }()
+			if len(elems) >= storage.PollInterval {
+				cx.Poll()
 			}
+			w := 0
+			for i, v := range elems {
+				cx.PollAt(int64(i))
+				if !v.IsUndefined() {
+					elems[w] = v
+					w++
+				}
+			}
+			sortValues(cx, elems[:w], cmp)
+			clear(elems[w:])
+			return storage.ObjectValue(cx.Quiet().NewArrayCopy(elems))
 		}
-		sortValues(cx, elems[:w], cmp)
-		clear(elems[w:])
-		return cx.NewArrayOf(elems)
+		cx.PutValueScratch(elems)
 	}
 	vals := newArrayOfLength(cx, n)
 	undefs := 0
@@ -1810,12 +1821,22 @@ func sortValues(cx *engine.ExecutionContext, vals []storage.Value, cmp storage.V
 		}
 		return
 	}
-	mergeSort(vals, func(a, b storage.Value) int {
+	mergeSortValues(cx, vals, func(a, b storage.Value) int {
 		if cx.ToNumber(cx.Call(cmp.Object(), storage.Undefined, a, b)) < 0 {
 			return -1
 		}
 		return 0
 	})
+}
+
+func mergeSortValues(cx *engine.ExecutionContext, s []storage.Value, compare func(a, b storage.Value) int) {
+	if len(s) <= insertionSortLength {
+		insertionSort(s, compare)
+		return
+	}
+	buf := cx.TakeValueScratch(len(s) / 2)[:len(s)/2]
+	defer cx.PutValueScratch(buf)
+	mergeSortBuf(s, buf, compare)
 }
 
 func mergeSortPolled[E any](cx *engine.ExecutionContext, s []E, compare func(a, b E) int) {

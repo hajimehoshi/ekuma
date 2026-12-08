@@ -623,12 +623,17 @@ const (
 
 // EvalCacheLen returns the number of entries in the realm's eval cache.
 func EvalCacheLen(cx *ExecutionContext) int {
-	return len(cx.realm.evals.codes)
+	return cx.realm.evals.cache.len()
+}
+
+// FuncCacheLen returns the number of entries in the realm's dynamic function cache.
+func FuncCacheLen(cx *ExecutionContext) int {
+	return cx.realm.funcs.cache.len()
 }
 
 // RegExpCacheLen returns the number of entries in the agent's compiled RegExp cache.
 func RegExpCacheLen(cx *ExecutionContext) int {
-	return len(cx.regExps)
+	return cx.regExps.cache.len()
 }
 
 // PrivateOrderCap returns the capacity of the Order slice of a private-shaped object.

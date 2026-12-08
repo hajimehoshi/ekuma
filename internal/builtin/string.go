@@ -187,7 +187,7 @@ func initString(cx *engine.ExecutionContext) {
 	cx.LendRegExpLiterals(method(cx, proto, "match", 1, nativeStringMatch))
 	method(cx, proto, "matchAll", 1, nativeStringMatchAll)
 	cx.LendRegExpLiterals(method(cx, proto, "search", 1, nativeStringSearch))
-	symMethod(cx, proto, cx.WellKnownSymbol(storage.SymbolIterator), "[Symbol.iterator]", 0, nativeStringIteratorMethod)
+	cx.SetIntrinsic(storage.IntrinsicStringPrototypeIterator, symMethod(cx, proto, cx.WellKnownSymbol(storage.SymbolIterator), "[Symbol.iterator]", 0, nativeStringIteratorMethod))
 }
 
 func stringConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

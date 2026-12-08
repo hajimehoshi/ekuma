@@ -138,12 +138,14 @@ const (
 	IntrinsicFunctionPrototypeApply
 	IntrinsicReflectApply
 	IntrinsicStringPrototypeConcat
+	IntrinsicStringPrototypeIterator
 	IntrinsicEval
 	IntrinsicFunctionPrototypeHasInstance
 	IntrinsicArrayPrototypeValues
 	IntrinsicArrayPrototypePush
 	IntrinsicArrayPrototypePop
 	IntrinsicArrayIteratorPrototypeNext
+	IntrinsicStringIteratorPrototypeNext
 	IntrinsicArraySpeciesGetter
 	IntrinsicGeneratorPrototypeNext
 	IntrinsicDateNow
@@ -239,7 +241,7 @@ func (i Intrinsic) Family() BuiltinFamily {
 	case i == IntrinsicArray || i == IntrinsicArrayPrototypeValues || i == IntrinsicArrayPrototypePush ||
 		i == IntrinsicArrayPrototypePop || i == IntrinsicArraySpeciesGetter || i == IntrinsicArrayPrototypeToString:
 		return FamilyArray
-	case i == IntrinsicStringPrototypeConcat:
+	case i == IntrinsicStringPrototypeConcat || i == IntrinsicStringPrototypeIterator:
 		return FamilyString
 	case i == IntrinsicRegExp || i == IntrinsicRegExpPrototype || i == IntrinsicRegExpPrototypeExec ||
 		i == IntrinsicRegExpStringIteratorPrototype:
@@ -256,7 +258,7 @@ func (i Intrinsic) Family() BuiltinFamily {
 		i == IntrinsicStringIteratorPrototype || i == IntrinsicIteratorHelperPrototype ||
 		i == IntrinsicWrapForValidIteratorPrototype || i == IntrinsicGeneratorPrototype ||
 		i == IntrinsicGeneratorFunctionPrototype || i == IntrinsicArrayIteratorPrototypeNext ||
-		i == IntrinsicGeneratorPrototypeNext:
+		i == IntrinsicStringIteratorPrototypeNext || i == IntrinsicGeneratorPrototypeNext:
 		return FamilyIterators
 	case i == IntrinsicJSONParse:
 		return FamilyJSON
