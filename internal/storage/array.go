@@ -1707,7 +1707,14 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 		return Value{}, false, false
 	}
 	if !wtf8.IsASCII(sep) {
-		return Value{}, false, r.joinWouldOverflow(o, sep)
+		if o.isPacked() && o.ElemCount() > 0 {
+			sepMin := int64(minJoinedBytes(sep))
+			count := int64(o.ElemCount())
+			if sepMin*(count-1)+count > MaxStringLength {
+				return Value{}, false, true
+			}
+		}
+		return Value{}, false, false
 	}
 	if o.isPacked() {
 		return r.joinPackedNumbers(o, sep)
@@ -1718,25 +1725,21 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 		}
 	}
 	elems := o.elems
-	totalSep := int64(len(sep)) * int64(max(len(elems)-1, 0))
-	n := totalSep
+	n := int64(len(sep)) * int64(max(len(elems)-1, 0))
 	var short bool
 	for i, e := range elems {
 		if e.O == nil || e.O.Kind != KindString {
-			soFar := n - totalSep + int64(len(sep))*int64(max(i-1, 0))
-			return Value{}, false, r.joinWouldOverflowFrom(o, i, soFar, sep)
+			return Value{}, false, false
 		}
 		// The bits of a short string tell whether it is ASCII.
 		m := len(e.O.Text())
 		short = short || m <= shortstrings.MaxBytes
 		if m <= shortstrings.MaxBytes {
 			if !shortstrings.IsASCII(math.Float64bits(e.N)) {
-				soFar := n - totalSep + int64(len(sep))*int64(max(i-1, 0))
-				return Value{}, false, r.joinWouldOverflowFrom(o, i, soFar, sep)
+				return Value{}, false, false
 			}
 		} else if !e.IsASCII() {
-			soFar := n - totalSep + int64(len(sep))*int64(max(i-1, 0))
-			return Value{}, false, r.joinWouldOverflowFrom(o, i, soFar, sep)
+			return Value{}, false, false
 		}
 		if n += int64(m); n > MaxStringLength {
 			return Value{}, false, true
@@ -1772,18 +1775,12 @@ func minJoinedBytes(s wtf8.String) int {
 	return m
 }
 
-// joinWouldOverflow reports whether joining the dense array o with sep is guaranteed to exceed
-// MaxStringLength before encountering any object, symbol, or inherited hole.
-func (r *RealmPart) joinWouldOverflow(o *Object, sep wtf8.String) bool {
-	count := o.ElemCount()
-	if count == 0 {
+// JoinWouldOverflowFrom is quiet.Context.JoinWouldOverflowFrom.
+func (r *RealmPart) JoinWouldOverflowFrom(o *Object, length, start, written int64, sep wtf8.String) bool {
+	if o.Kind != KindArray || int64(o.length) != length || int64(o.ElemCount()) != length || o.isPacked() || start < 0 || start >= length {
 		return false
 	}
-	if o.isPacked() {
-		sepMin := int64(minJoinedBytes(sep))
-		return sepMin*int64(count-1)+int64(count) > MaxStringLength
-	}
-	return r.joinWouldOverflowFrom(o, 0, 0, sep)
+	return r.joinWouldOverflowFrom(o, int(start), written, sep)
 }
 
 // joinWouldOverflowFrom continues checking whether joining o.elems from index start with running

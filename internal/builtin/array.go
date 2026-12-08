@@ -200,18 +200,23 @@ func tryWriteString(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, v storag
 // or ToString(Invoke(e, method)) when method is not nil.
 func joinElements(cx *engine.ExecutionContext, o *storage.Object, n int64, sep wtf8.String, method *storage.Object) storage.Value {
 	b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
+	checkOverflowAt := math.MaxInt
+	if method == nil {
+		checkOverflowAt = 1 << 20
+	}
 	for i := int64(0); i < n; {
 		if i > 0 {
 			cx.Poll()
 		}
-		i = joinRun(cx, &b, o, i, min(n, i+storage.PollInterval), n, sep, method)
+		i, checkOverflowAt = joinRun(cx, &b, o, i, min(n, i+storage.PollInterval), n, sep, method, checkOverflowAt)
 	}
 	return cx.NewString(b.String())
 }
 
 // joinRun writes the elements of o from i up to end, or further when holes follow, to b as
-// joinElements joins the first n elements, and returns the index after the last one it wrote.
-func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, o *storage.Object, i, end, n int64, sep wtf8.String, method *storage.Object) int64 {
+// joinElements joins the first n elements, and returns the index after the last one it wrote
+// along with the updated overflow-check threshold.
+func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, o *storage.Object, i, end, n int64, sep wtf8.String, method *storage.Object, checkOverflowAt int) (int64, int) {
 	for ; i < end; i++ {
 		if i > 0 {
 			if !b.TryWriteString(sep) {
@@ -240,8 +245,14 @@ func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, o *storage.Obje
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
+		if b.Len() >= checkOverflowAt {
+			checkOverflowAt = math.MaxInt
+			if cx.Quiet().JoinWouldOverflowFrom(o, n, i+1, int64(b.Len()), sep) {
+				cx.ThrowRangeError("invalid string length")
+			}
+		}
 	}
-	return i
+	return i, checkOverflowAt
 }
 
 // writeSeparators writes sep count times to b, and throws a RangeError instead when b would get

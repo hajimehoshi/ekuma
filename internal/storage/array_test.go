@@ -445,28 +445,32 @@ func TestJoinPackedNumbers(t *testing.T) {
 		// One number among strings.
 		e1 := makeElems()
 		e1[5] = Number(1.5)
-		if _, ok, overflow := r.JoinStrings(r.NewArray(e1), int64(count), ""); ok || !overflow {
-			t.Errorf("mixed number overflow: got ok=%t overflow=%t, want false, true", ok, overflow)
+		if !r.JoinWouldOverflowFrom(r.NewArray(e1), int64(count), 0, 0, "") {
+			t.Errorf("mixed number overflow: got false, want true")
 		}
 
 		// One non-ASCII element.
 		e2 := makeElems()
 		e2[5] = r.NewString("éééééééé")
-		if _, ok, overflow := r.JoinStrings(r.NewArray(e2), int64(count), ""); ok || !overflow {
-			t.Errorf("non-ASCII element overflow: got ok=%t overflow=%t, want false, true", ok, overflow)
+		if !r.JoinWouldOverflowFrom(r.NewArray(e2), int64(count), 0, 0, "") {
+			t.Errorf("non-ASCII element overflow: got false, want true")
 		}
 
 		// Non-ASCII separator.
 		e3 := makeElems()
-		if _, ok, overflow := r.JoinStrings(r.NewArray(e3), int64(count), "é"); ok || !overflow {
-			t.Errorf("non-ASCII sep overflow: got ok=%t overflow=%t, want false, true", ok, overflow)
+		if !r.JoinWouldOverflowFrom(r.NewArray(e3), int64(count), 0, 0, "é") {
+			t.Errorf("non-ASCII sep overflow: got false, want true")
 		}
 
 		// Object before overflow must decline so toString runs in index order.
 		e4 := makeElems()
 		e4[5] = ObjectValue(NewObject(r.Shapes.Object))
-		if _, ok, overflow := r.JoinStrings(r.NewArray(e4), int64(count), ""); ok || overflow {
-			t.Errorf("object before overflow: got ok=%t overflow=%t, want false, false", ok, overflow)
+		if r.JoinWouldOverflowFrom(r.NewArray(e4), int64(count), 0, 0, "") {
+			t.Errorf("object before overflow: got true, want false")
+		}
+		// Once past the object, continuing from index 6 reports overflow.
+		if !r.JoinWouldOverflowFrom(r.NewArray(e4), int64(count), 6, 5*(1<<16), "") {
+			t.Errorf("after object overflow: got false, want true")
 		}
 	})
 

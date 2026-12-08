@@ -179,6 +179,13 @@ func (q Context) JoinStrings(o *storage.Object, length int64, sep wtf8.String) (
 	return q.Realm.JoinStrings(o, length, sep)
 }
 
+// JoinWouldOverflowFrom reports whether joining the remaining elements of the dense array o from
+// start with sep, after written bytes have already been emitted, is guaranteed to exceed
+// [storage.MaxStringLength] without observable side effects.
+func (q Context) JoinWouldOverflowFrom(o *storage.Object, length, start, written int64, sep wtf8.String) bool {
+	return q.Realm.JoinWouldOverflowFrom(o, length, start, written, sep)
+}
+
 // AppendPackedJSONNumbers appends the comma-separated JSON number representations of o to dst when
 // o is a packed numeric array of length n. It reports overflow when the result exceeds
 // [storage.MaxStringLength] bytes.
