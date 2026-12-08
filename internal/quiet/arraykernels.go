@@ -28,7 +28,8 @@ func ArrayShiftKernel(q Context, this storage.Value) (storage.Value, bool) {
 }
 
 func ArrayAtKernel(q Context, this, index storage.Value) (storage.Value, bool) {
-	if !this.IsObject() || this.O.Kind != storage.KindArray {
+	o := this.Object()
+	if o == nil || o.Kind != storage.KindArray {
 		return storage.Undefined, false
 	}
 	var i float64
@@ -38,7 +39,6 @@ func ArrayAtKernel(q Context, this, index storage.Value) (storage.Value, bool) {
 		}
 		i = numconv.ToIntegerOrInfinity(index.Number())
 	}
-	o := this.O
 	n := float64(o.Length())
 	if i < 0 {
 		i += n
@@ -73,10 +73,11 @@ func ArraySliceKernel1(q Context, this, start storage.Value) (storage.Value, boo
 }
 
 func ArraySliceKernel2(q Context, this, start, end storage.Value) (storage.Value, bool) {
-	if !this.IsObject() || this.O.Kind != storage.KindArray {
+	o := this.Object()
+	if o == nil || o.Kind != storage.KindArray {
 		return storage.Undefined, false
 	}
-	n := int64(this.O.Length())
+	n := int64(o.Length())
 	var i int64
 	if !start.IsUndefined() {
 		if !start.IsNumber() {
@@ -94,15 +95,16 @@ func ArraySliceKernel2(q Context, this, start, end storage.Value) (storage.Value
 	if j-i > storage.PollInterval {
 		return storage.Undefined, false
 	}
-	a, ok := q.CopyElementRange(this.O, i, j)
+	a, ok := q.CopyElementRange(o, i, j)
 	return storage.ObjectValue(a), ok
 }
 
 func ArrayReverseKernel(q Context, this storage.Value) (storage.Value, bool) {
-	if !this.IsObject() || this.O.Kind != storage.KindArray {
+	o := this.Object()
+	if o == nil || o.Kind != storage.KindArray {
 		return storage.Undefined, false
 	}
-	if !q.ReverseElements(this.O) {
+	if !q.ReverseElements(o) {
 		return storage.Undefined, false
 	}
 	return this, true
@@ -113,21 +115,23 @@ func ArrayFillKernel0(q Context, this storage.Value) (storage.Value, bool) {
 }
 
 func ArrayFillKernel1(q Context, this, v storage.Value) (storage.Value, bool) {
-	if !this.IsObject() || this.O.Kind != storage.KindArray {
+	o := this.Object()
+	if o == nil || o.Kind != storage.KindArray {
 		return storage.Undefined, false
 	}
-	n := int64(this.O.Length())
-	if !q.FillElements(this.O, n, 0, n, v) {
+	n := int64(o.Length())
+	if !q.FillElements(o, n, 0, n, v) {
 		return storage.Undefined, false
 	}
 	return this, true
 }
 
 func ArrayFillKernel2(q Context, this, v, start storage.Value) (storage.Value, bool) {
-	if !this.IsObject() || this.O.Kind != storage.KindArray {
+	o := this.Object()
+	if o == nil || o.Kind != storage.KindArray {
 		return storage.Undefined, false
 	}
-	n := int64(this.O.Length())
+	n := int64(o.Length())
 	var s int64
 	if !start.IsUndefined() {
 		if !start.IsNumber() {
@@ -135,7 +139,7 @@ func ArrayFillKernel2(q Context, this, v, start storage.Value) (storage.Value, b
 		}
 		s = numconv.ClampRelativeIndex(numconv.ToIntegerOrInfinity(start.Number()), n)
 	}
-	if !q.FillElements(this.O, n, s, n, v) {
+	if !q.FillElements(o, n, s, n, v) {
 		return storage.Undefined, false
 	}
 	return this, true

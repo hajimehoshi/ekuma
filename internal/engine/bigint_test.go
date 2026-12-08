@@ -191,7 +191,7 @@ func TestBigIntSub64BitResultLimit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.ContainsFunc(mulAddFn.O.Fn.Code.Code, func(i bytecode.Instr) bool { return i.Op == bytecode.OpMulAdd }) {
+			if !slices.ContainsFunc(mulAddFn.RawObject().Fn.Code.Code, func(i bytecode.Instr) bool { return i.Op == bytecode.OpMulAdd }) {
 				t.Fatal("expected mulAdd to compile with OpMulAdd")
 			}
 			for _, expr := range tc.exprs {
@@ -347,7 +347,7 @@ func TestBigIntMultiplyAddErrorPositions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code := fn.O.Fn.Code
+	code := fn.RawObject().Fn.Code
 	pc := slices.IndexFunc(code.Code, func(i bytecode.Instr) bool { return i.Op == bytecode.OpMulAdd })
 	if pc < 0 {
 		t.Fatal("expected a multiply followed by an add")
@@ -368,7 +368,7 @@ func TestBigIntMultiplyAddErrorPositions(t *testing.T) {
 	var loc engine.ExceptionLocation
 	cx.SetExceptionReporter(func(thrown storage.Value, site engine.ExceptionLocation) {
 		loc = site
-		if cx.ProtoOf(thrown.O) != cx.Intrinsic(storage.IntrinsicRangeErrorPrototype) {
+		if cx.ProtoOf(thrown.RawObject()) != cx.Intrinsic(storage.IntrinsicRangeErrorPrototype) {
 			t.Error("expected a RangeError")
 		}
 	})

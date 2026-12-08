@@ -106,7 +106,7 @@ func (cx *ExecutionContext) getGlobal(key *storage.Object, c *storage.GlobalCach
 	case storage.LookupSlot:
 		v, getter, _ := cx.readNamedSlot(g, l.Holder, l.Prop, nil)
 		if getter != nil {
-			return cx.Call(getter, storage.Value{O: r.GlobalThis})
+			return cx.Call(getter, storage.RawObjectValue(r.GlobalThis))
 		}
 		return v
 	}
@@ -128,7 +128,7 @@ func (cx *ExecutionContext) getGlobal(key *storage.Object, c *storage.GlobalCach
 		}
 		return storage.Undefined
 	}
-	return cx.getProp(g, k, storage.Value{O: r.GlobalThis})
+	return cx.getProp(g, k, storage.RawObjectValue(r.GlobalThis))
 }
 
 func (cx *ExecutionContext) getGlobalLexical(key *storage.Object, c *storage.GlobalCache) (storage.Value, bool) {
@@ -138,7 +138,7 @@ func (cx *ExecutionContext) getGlobalLexical(key *storage.Object, c *storage.Glo
 		return storage.Undefined, false
 	}
 	v := r.GlobalLex.SlotValue(p)
-	if v.O == tdzObject {
+	if v.RawObject() == tdzObject {
 		cx.throwTDZ(key)
 	}
 	// Only initialized bindings enter the cache, and they stay initialized.
@@ -171,7 +171,7 @@ func (cx *ExecutionContext) setGlobal(key *storage.Object, val storage.Value, c 
 	r := cx.realm
 	g := r.Global
 	if p, ok := r.GlobalLex.Shape().Lookup(key); ok {
-		if r.GlobalLex.SlotValue(p).O == tdzObject {
+		if r.GlobalLex.SlotValue(p).RawObject() == tdzObject {
 			cx.throwTDZ(key)
 		}
 		if !r.GlobalLex.StoreData(p, val) {
@@ -189,7 +189,7 @@ func (cx *ExecutionContext) setGlobal(key *storage.Object, val storage.Value, c 
 	} else if spec, id, pending := cx.realmPart.PendingBuiltinGlobal(key); pending {
 		if spec.Flags&storage.FlagWritable == 0 {
 			if strict {
-				cx.throwReadOnly(storage.Value{O: g}, storage.NamedKey(key))
+				cx.throwReadOnly(storage.RawObjectValue(g), storage.NamedKey(key))
 			}
 			return
 		}
@@ -203,8 +203,8 @@ func (cx *ExecutionContext) setGlobal(key *storage.Object, val storage.Value, c 
 	if !cx.HasProperty(g, k) && strict {
 		cx.ThrowReferenceError(wtf8.ToValidUTF8(key.Text()) + " is not defined")
 	}
-	if !cx.setProp(g, k, val, storage.Value{O: r.GlobalThis}) && strict {
-		cx.throwReadOnly(storage.Value{O: g}, k)
+	if !cx.setProp(g, k, val, storage.RawObjectValue(r.GlobalThis)) && strict {
+		cx.throwReadOnly(storage.RawObjectValue(g), k)
 	}
 }
 
@@ -212,7 +212,7 @@ func (cx *ExecutionContext) setGlobal(key *storage.Object, val storage.Value, c 
 // right after ResolveBinding.
 func (cx *ExecutionContext) putGlobal(key *storage.Object, val storage.Value, c *storage.GlobalCache, strict bool) {
 	// The resolution does not fill c, which holds the slot only for the store.
-	if cx.resolveGlobal(key, nil).O == storage.NullObject {
+	if cx.resolveGlobal(key, nil).IsNull() {
 		cx.setScoped(storage.NullObject, key, val, strict)
 		return
 	}
@@ -316,9 +316,9 @@ func (cx *ExecutionContext) initGlobalLex(key *storage.Object, val storage.Value
 
 // getValue returns v[k], or the getter to call.
 func (cx *ExecutionContext) getValue(v, k storage.Value) (storage.Value, *storage.Object) {
-	if ko := k.O; ko == storage.NumberObject {
-		if i, ok := storage.NumberIndex(k.N); ok {
-			if o := v.O; o != nil && o.Class == storage.ClassTypedArray {
+	if ko := k.RawObject(); ko == storage.NumberObject {
+		if i, ok := storage.NumberIndex(k.Number()); ok {
+			if o := v.RawObject(); o != nil && o.Class == storage.ClassTypedArray {
 				return storage.TypedArrayGet(o, i), nil
 			}
 			return cx.getIndex(v, i)
@@ -326,7 +326,7 @@ func (cx *ExecutionContext) getValue(v, k storage.Value) (storage.Value, *storag
 	} else if ko != nil && ko.Kind == storage.KindString {
 		// An element in elems is an own data property, whatever object v is.
 		if i, ok := ko.KnownArrayIndex(); ok {
-			if o := v.O; o != nil {
+			if o := v.RawObject(); o != nil {
 				if e, ok := o.ElementAt(i); ok {
 					return e, nil
 				}
@@ -360,9 +360,9 @@ func (cx *ExecutionContext) setValue(v, k, val storage.Value, strict bool) *stor
 // storeValue stores v[k] = val. The first two results are those of setNamed, and the last is k
 // converted to a property key when the store fails.
 func (cx *ExecutionContext) storeValue(v, k, val storage.Value) (*storage.Object, bool, storage.PropKey) {
-	if ko := k.O; ko == storage.NumberObject {
-		if i, ok := storage.NumberIndex(k.N); ok {
-			if o := v.O; o != nil && o.Class == storage.ClassTypedArray {
+	if ko := k.RawObject(); ko == storage.NumberObject {
+		if i, ok := storage.NumberIndex(k.Number()); ok {
+			if o := v.RawObject(); o != nil && o.Class == storage.ClassTypedArray {
 				return nil, cx.typedArraySet(o, i, val), storage.IndexKey(i)
 			}
 			setter, ok := cx.setIndex(v, i, val)
@@ -371,7 +371,7 @@ func (cx *ExecutionContext) storeValue(v, k, val storage.Value) (*storage.Object
 	} else if ko != nil && ko.Kind == storage.KindString {
 		// An element in elems is a writable own data property, whatever object v is.
 		if i, ok := ko.KnownArrayIndex(); ok {
-			if o := v.O; o != nil && o.HasProperties() && o.HasElementAt(i) {
+			if o := v.RawObject(); o != nil && o.HasProperties() && o.HasElementAt(i) {
 				o.StoreElement(i, val)
 				return nil, true, storage.PropKey{}
 			}
@@ -408,7 +408,7 @@ func (cx *ExecutionContext) superBase(home storage.Value) storage.Value {
 	if !home.IsObject() {
 		cx.ThrowSyntaxError("'super' keyword unexpected here")
 	}
-	if p := cx.ProtoOf(home.O); p != nil {
+	if p := cx.ProtoOf(home.RawObject()); p != nil {
 		return storage.ObjectValue(p)
 	}
 	return storage.Null
@@ -419,7 +419,7 @@ func (cx *ExecutionContext) superObject(base storage.Value) *storage.Object {
 	if base.IsNull() {
 		cx.ThrowTypeError("cannot access a property of a null prototype through 'super'")
 	}
-	return base.O
+	return base.RawObject()
 }
 
 // getSuper reads the property k of the super base base with the this value this,
@@ -448,7 +448,7 @@ func (cx *ExecutionContext) instanceOf(v, c storage.Value, site *storage.PropCac
 	for i := int64(0); ; i++ {
 		cx.PollAt(i)
 		method := defaultMethod
-		if !cx.InheritsHasInstance(c.O) {
+		if !cx.InheritsHasInstance(c.RawObject()) {
 			site = nil
 			method = cx.GetMethod(c, cx.WellKnownSymbol(storage.SymbolHasInstance))
 		}
@@ -457,8 +457,8 @@ func (cx *ExecutionContext) instanceOf(v, c storage.Value, site *storage.PropCac
 				cx.ThrowTypeError("right-hand side of 'instanceof' is not callable")
 			}
 			// OrdinaryHasInstance of a bound function is InstanceofOperator of its target.
-			if b := c.O.Fn.Bound; b != nil {
-				c = storage.Value{O: b.Target}
+			if b := c.RawObject().Fn.Bound; b != nil {
+				c = storage.RawObjectValue(b.Target)
 				continue
 			}
 			return cx.OrdinaryHasInstance(c, v)
@@ -466,7 +466,7 @@ func (cx *ExecutionContext) instanceOf(v, c storage.Value, site *storage.PropCac
 		if method == defaultMethod && !cx.InterruptFlag.Load() {
 			call := defaultHasInstanceCall{
 				method:   method,
-				receiver: c.O,
+				receiver: c.RawObject(),
 			}
 			return call.run(cx, v, site)
 		}
@@ -485,7 +485,7 @@ type defaultHasInstanceCall struct {
 func (call defaultHasInstanceCall) enterThrough(cx *ExecutionContext, last *storage.Object) int {
 	depth := len(cx.natives)
 	for ctor := call.receiver; ; ctor = ctor.Fn.Bound.Target {
-		cx.pushNative(call.method, storage.Value{O: ctor}, nil)
+		cx.pushNative(call.method, storage.RawObjectValue(ctor), nil)
 		if ctor == last {
 			return depth
 		}
@@ -500,7 +500,7 @@ func (call defaultHasInstanceCall) run(cx *ExecutionContext, v storage.Value, si
 		if cx.InterruptFlag.Load() || !cx.InheritsHasInstance(target) {
 			// Looking up the target's method can observe the enclosing calls.
 			depth := call.enterThrough(cx, ctor)
-			result := cx.instanceOf(v, storage.Value{O: target}, nil)
+			result := cx.instanceOf(v, storage.RawObjectValue(target), nil)
 			cx.truncateNatives(depth)
 			return result
 		}
@@ -510,12 +510,12 @@ func (call defaultHasInstanceCall) run(cx *ExecutionContext, v storage.Value, si
 		return false
 	}
 	slot := cx.OwnFunctionPrototypeSlot(ctor, site)
-	h := v.O
+	h := v.RawObject()
 	if slot != nil && slot.IsObject() {
 		for i := int64(0); h.Class != storage.ClassProxy; i++ {
 			cx.PollAt(i)
 			h = h.Shape().Proto
-			if h == slot.O {
+			if h == slot.RawObject() {
 				return true
 			}
 			if h == nil {
@@ -534,36 +534,36 @@ func (cx *ExecutionContext) OrdinaryHasInstance(c, v storage.Value) bool {
 	if !c.IsCallable() {
 		return false
 	}
-	if b := c.O.Fn.Bound; b != nil {
+	if b := c.RawObject().Fn.Bound; b != nil {
 		var result bool
 		cx.Run(func() {
-			result = cx.instanceOf(v, storage.Value{O: b.Target}, nil)
+			result = cx.instanceOf(v, storage.RawObjectValue(b.Target), nil)
 		})
 		return result
 	}
 	if !v.IsObject() {
 		return false
 	}
-	slot := cx.OwnFunctionPrototypeSlot(c.O, nil)
-	return cx.hasPrototype(v.O, cx.readInstancePrototype(c.O, slot))
+	slot := cx.OwnFunctionPrototypeSlot(c.RawObject(), nil)
+	return cx.hasPrototype(v.RawObject(), cx.readInstancePrototype(c.RawObject(), slot))
 }
 
 func (cx *ExecutionContext) readInstancePrototype(ctor *storage.Object, slot *storage.Value) *storage.Object {
 	var p storage.Value
 	if slot == nil {
-		p = cx.GetV(storage.Value{O: ctor}, cx.Key(storage.KeyPrototype))
+		p = cx.GetV(storage.RawObjectValue(ctor), cx.Key(storage.KeyPrototype))
 	} else {
 		p = *slot
-		if p.O != nil && p.O.Kind == storage.KindAccessor {
+		if !p.IsUndefined() && p.RawObject().Kind == storage.KindAccessor {
 			if getter := p.Accessor().Getter; getter != nil {
-				p = cx.Call(getter, storage.Value{O: ctor})
+				p = cx.Call(getter, storage.RawObjectValue(ctor))
 			}
 		}
 	}
 	if !p.IsObject() {
 		cx.ThrowTypeError("function has non-object prototype in instanceof check")
 	}
-	return p.O
+	return p.RawObject()
 }
 
 func (cx *ExecutionContext) hasPrototype(o, proto *storage.Object) bool {
@@ -593,7 +593,7 @@ func (cx *ExecutionContext) privateStorage(o *storage.Object) *storage.Object {
 // getPrivate returns the private element name of v, or the getter to call.
 func (cx *ExecutionContext) getPrivate(v storage.Value, name *storage.Object) (storage.Value, *storage.Object) {
 	if v.IsObject() {
-		o := cx.privateStorage(v.O)
+		o := cx.privateStorage(v.RawObject())
 		if p, ok := o.Shape().Lookup(name); ok {
 			val := o.SlotValue(p)
 			if p.Flags&storage.FlagAccessor != 0 {
@@ -613,7 +613,7 @@ func (cx *ExecutionContext) getPrivate(v storage.Value, name *storage.Object) (s
 // setPrivate stores val as the private element name of v, or returns the setter to call.
 func (cx *ExecutionContext) setPrivate(v storage.Value, name *storage.Object, val storage.Value) *storage.Object {
 	if v.IsObject() {
-		o := cx.privateStorage(v.O)
+		o := cx.privateStorage(v.RawObject())
 		if p, ok := o.Shape().Lookup(name); ok {
 			if p.Flags&storage.FlagAccessor != 0 {
 				s := o.SlotValue(p).Accessor().Setter
@@ -637,13 +637,13 @@ func (cx *ExecutionContext) definePrivate(v storage.Value, name *storage.Object,
 	if !v.IsObject() {
 		cx.ThrowTypeError("cannot define a private member on a non-object")
 	}
-	o := cx.privateStorage(v.O)
+	o := cx.privateStorage(v.RawObject())
 	if _, ok := o.Shape().Lookup(name); ok {
 		cx.ThrowTypeError("cannot initialize #" + wtf8.ToValidUTF8(name.Text()) + " twice on the same object")
 	}
 	flags := storage.FlagWritable
 	switch {
-	case val.O != nil && val.O.Kind == storage.KindAccessor:
+	case !val.IsUndefined() && val.RawObject().Kind == storage.KindAccessor:
 		flags = storage.FlagAccessor
 	case name.Flags()&storage.ObjFrozenLength != 0:
 		// The name stands for a method, which cannot be assigned to.
@@ -655,7 +655,7 @@ func (cx *ExecutionContext) definePrivate(v storage.Value, name *storage.Object,
 // ensureCanAddPrivate throws a TypeError if the private element name cannot be added to v
 // because v is not extensible.
 func (cx *ExecutionContext) ensureCanAddPrivate(v storage.Value, name *storage.Object) {
-	if v.IsObject() && !cx.IsExtensible(cx.privateStorage(v.O)) {
+	if v.IsObject() && !cx.IsExtensible(cx.privateStorage(v.RawObject())) {
 		cx.ThrowTypeError("cannot define private member #" + wtf8.ToValidUTF8(name.Text()) + " on an object that is not extensible")
 	}
 }
@@ -671,8 +671,8 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y storage.Value) storag
 	}
 	x = cx.ToNumeric(x)
 	y = cx.ToNumeric(y)
-	if x.O == storage.NumberObject && y.O == storage.NumberObject {
-		a, b := x.N, y.N
+	if x.IsNumber() && y.IsNumber() {
+		a, b := x.Number(), y.Number()
 		switch op {
 		case bytecode.OpSub:
 			return storage.Number(a - b)
@@ -699,7 +699,7 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y storage.Value) storag
 		}
 		panic("engine: not an arithmetic opcode")
 	}
-	if x.O == storage.NumberObject || y.O == storage.NumberObject {
+	if x.IsNumber() || y.IsNumber() {
 		cx.ThrowTypeError("cannot mix BigInt and other types, use explicit conversions")
 	}
 	switch op {
@@ -794,8 +794,8 @@ func (cx *ExecutionContext) negate(x storage.Value) storage.Value {
 		return storage.BigIntFromInt64(-i)
 	}
 	x = cx.ToNumeric(x)
-	if x.O == storage.NumberObject {
-		return storage.Number(-x.N)
+	if x.IsNumber() {
+		return storage.Number(-x.Number())
 	}
 	return storage.NewBigInt(new(big.Int).Neg(x.BigInt()))
 }
@@ -805,8 +805,8 @@ func (cx *ExecutionContext) bitNot(x storage.Value) storage.Value {
 		return storage.BigIntFromInt64(^i)
 	}
 	x = cx.ToNumeric(x)
-	if x.O == storage.NumberObject {
-		return storage.Number(float64(^numconv.ToInt32(x.N)))
+	if x.IsNumber() {
+		return storage.Number(float64(^numconv.ToInt32(x.Number())))
 	}
 	r := new(big.Int).Not(x.BigInt())
 	cx.CheckBigIntBits(int64(r.BitLen()))
@@ -821,8 +821,8 @@ func (cx *ExecutionContext) step(x storage.Value, d int64) storage.Value {
 		}
 	}
 	x = cx.ToNumeric(x)
-	if x.O == storage.NumberObject {
-		return storage.Number(x.N + float64(d))
+	if x.IsNumber() {
+		return storage.Number(x.Number() + float64(d))
 	}
 	return cx.addBigInts(x, storage.BigIntFromInt64(d))
 }
@@ -838,10 +838,10 @@ func (cx *ExecutionContext) addClassElement(ctor *storage.Object, key storage.Va
 	if kind&bytecode.ElemValue != 0 {
 		e.Init = v
 	} else {
-		e.Val = v.O
+		e.Val = v.RawObject()
 	}
 	if kind&bytecode.ElemStatic != 0 {
-		cx.defineClassElement(storage.Value{O: ctor}, &e)
+		cx.defineClassElement(storage.RawObjectValue(ctor), &e)
 		return
 	}
 	if ctor.Fn.Fields == nil {
@@ -858,7 +858,7 @@ func (cx *ExecutionContext) initFields(ctor *storage.Object, this storage.Value)
 	for i := range fields {
 		if e := &fields[i]; e.Kind != bytecode.ElemField && e.Kind != elemInitializer {
 			if !checked {
-				cx.ensureCanAddPrivate(this, e.Key.O)
+				cx.ensureCanAddPrivate(this, e.Key.RawObject())
 				checked = true
 			}
 			cx.defineClassElement(this, e)
@@ -875,7 +875,7 @@ func (cx *ExecutionContext) initFields(ctor *storage.Object, this storage.Value)
 }
 
 func (cx *ExecutionContext) defineClassElement(this storage.Value, e *storage.ClassElement) {
-	private := e.Key.O != nil && e.Key.O.Class == storage.ClassPrivateName
+	private := !e.Key.IsUndefined() && e.Key.RawObject().Class == storage.ClassPrivateName
 	switch e.Kind {
 	case bytecode.ElemField:
 		v := e.Init
@@ -888,10 +888,10 @@ func (cx *ExecutionContext) defineClassElement(this storage.Value, e *storage.Cl
 			}
 		}
 		if private {
-			cx.ensureCanAddPrivate(this, e.Key.O)
-			cx.definePrivate(this, e.Key.O, v)
+			cx.ensureCanAddPrivate(this, e.Key.RawObject())
+			cx.definePrivate(this, e.Key.RawObject(), v)
 		} else {
-			cx.definePublicField(this.O, e.Key, v, &e.Cache)
+			cx.definePublicField(this.RawObject(), e.Key, v, &e.Cache)
 		}
 		if e.Dec != nil {
 			for _, init := range e.Dec.Extra {
@@ -899,11 +899,11 @@ func (cx *ExecutionContext) defineClassElement(this storage.Value, e *storage.Cl
 			}
 		}
 	case bytecode.ElemMethod:
-		cx.definePrivate(this, e.Key.O, storage.Value{O: e.Val})
+		cx.definePrivate(this, e.Key.RawObject(), storage.RawObjectValue(e.Val))
 	case bytecode.ElemGetter, bytecode.ElemSetter:
 		if this.IsObject() {
-			o := cx.privateStorage(this.O)
-			if p, ok := o.Shape().Lookup(e.Key.O); ok && p.Flags&storage.FlagAccessor != 0 {
+			o := cx.privateStorage(this.RawObject())
+			if p, ok := o.Shape().Lookup(e.Key.RawObject()); ok && p.Flags&storage.FlagAccessor != 0 {
 				a := o.SlotValue(p).Accessor()
 				if e.Kind == bytecode.ElemGetter && a.AddGetter(e.Val) {
 					return
@@ -914,9 +914,9 @@ func (cx *ExecutionContext) defineClassElement(this storage.Value, e *storage.Cl
 			}
 		}
 		if e.Kind == bytecode.ElemGetter {
-			cx.definePrivate(this, e.Key.O, storage.NewAccessor(e.Val, nil))
+			cx.definePrivate(this, e.Key.RawObject(), storage.NewAccessor(e.Val, nil))
 		} else {
-			cx.definePrivate(this, e.Key.O, storage.NewAccessor(nil, e.Val))
+			cx.definePrivate(this, e.Key.RawObject(), storage.NewAccessor(nil, e.Val))
 		}
 	}
 }
@@ -963,7 +963,7 @@ func (cx *ExecutionContext) definePublicField(o *storage.Object, k, val storage.
 
 // defineMethod defines the method f under the key k of o.
 func (cx *ExecutionContext) defineMethod(o *storage.Object, k, f storage.Value) {
-	f.O.OwnFunction().Home = o
+	f.RawObject().OwnFunction().Home = o
 	cx.DefinePropertyOrThrow(o, cx.ToPropertyKey(k), storage.DataDesc(f, storage.FlagsHidden))
 }
 
@@ -985,14 +985,14 @@ func (cx *ExecutionContext) defineAccessor(o *storage.Object, k storage.Value, f
 func (cx *ExecutionContext) funcNameOfKey(k storage.Value) wtf8.String {
 	switch {
 	case k.IsSymbol():
-		if k.O.Class == storage.ClassPrivateName {
-			return "#" + k.O.Text()
+		if k.RawObject().Class == storage.ClassPrivateName {
+			return "#" + k.RawObject().Text()
 		}
-		if k.O.ExtState() != nil {
-			if len(k.O.Text())+2 > storage.MaxStringLength {
+		if k.RawObject().ExtState() != nil {
+			if len(k.RawObject().Text())+2 > storage.MaxStringLength {
 				cx.ThrowRangeError("invalid string length")
 			}
-			return "[" + k.O.Text() + "]"
+			return "[" + k.RawObject().Text() + "]"
 		}
 		return ""
 	case k.IsString():
@@ -1016,7 +1016,7 @@ func (cx *ExecutionContext) setFuncName(f, k storage.Value, prefix int) {
 	if len(name) > storage.MaxStringLength {
 		cx.ThrowRangeError("invalid string length")
 	}
-	o := f.O
+	o := f.RawObject()
 	if o.Fn.Materialized {
 		if _, ok := o.Shape().Lookup(cx.Key(storage.KeyName)); ok {
 			if d, _ := cx.GetOwnProperty(o, storage.NamedKey(cx.Key(storage.KeyName))); d.IsAccessor() || !d.Value().IsString() || d.Value().RawString() != "" {
@@ -1072,7 +1072,7 @@ keys:
 		}
 		val := d.Value()
 		if d.IsAccessor() || from.Class == storage.ClassProxy {
-			val = cx.getProp(from, k, storage.Value{O: from})
+			val = cx.getProp(from, k, storage.RawObjectValue(from))
 		}
 		cx.CreateDataPropertyOrThrow(dst, k, val)
 	}
@@ -1087,19 +1087,19 @@ func (cx *ExecutionContext) setupClass(ctor *storage.Object, parent storage.Valu
 		switch {
 		case parent.IsNull():
 			protoParent = nil
-		case !parent.IsCallable() || !cx.IsConstructor(parent.O):
+		case !parent.IsCallable() || !cx.IsConstructor(parent.RawObject()):
 			cx.ThrowTypeError("class extends value " + cx.DisplayString(parent) + " is not a constructor or null")
 		default:
 			p := cx.GetV(parent, cx.Key(storage.KeyPrototype))
 			switch {
 			case p.IsObject():
-				protoParent = p.O
+				protoParent = p.RawObject()
 			case p.IsNull():
 				protoParent = nil
 			default:
 				cx.ThrowTypeError("class extends value does not have valid prototype property")
 			}
-			ctorParent = parent.O
+			ctorParent = parent.RawObject()
 		}
 	}
 	proto := cx.NewObject(protoParent)
@@ -1107,8 +1107,8 @@ func (cx *ExecutionContext) setupClass(ctor *storage.Object, parent storage.Valu
 	fn.Home = proto
 	cx.Add(ctor, cx.Key(storage.KeyLength), storage.Number(float64(fn.Code.Length)), storage.FlagConfigurable)
 	cx.Add(ctor, cx.Key(storage.KeyName), cx.NewString(fn.Code.Name), storage.FlagConfigurable)
-	cx.Add(ctor, cx.Key(storage.KeyPrototype), storage.Value{O: proto}, 0)
-	cx.Add(proto, cx.Key(storage.KeyConstructor), storage.Value{O: ctor}, storage.FlagsHidden)
+	cx.Add(ctor, cx.Key(storage.KeyPrototype), storage.RawObjectValue(proto), 0)
+	cx.Add(proto, cx.Key(storage.KeyConstructor), storage.RawObjectValue(ctor), storage.FlagsHidden)
 	return proto
 }
 
@@ -1129,16 +1129,16 @@ func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.V
 	}
 	var ta *storage.TypedArray
 	var n int
-	if arr.O.Class == storage.ClassTypedArray {
-		lr := cx.Lookup(arr.O, cx.Key(storage.KeyLength))
+	if arr.RawObject().Class == storage.ClassTypedArray {
+		lr := cx.Lookup(arr.RawObject(), cx.Key(storage.KeyLength))
 		if lr.Kind != storage.LookupSlot {
 			return storage.Undefined, false
 		}
-		_, getter, _ := cx.space.ReadNamedSlot(arr.O, lr.Holder, lr.Prop, nil)
+		_, getter, _ := cx.space.ReadNamedSlot(arr.RawObject(), lr.Holder, lr.Prop, nil)
 		if getter != cx.Intrinsic(storage.IntrinsicTypedArrayPrototypeLengthGetter) {
 			return storage.Undefined, false
 		}
-		ta = arr.O.ExtState().(*storage.TypedArray)
+		ta = arr.RawObject().ExtState().(*storage.TypedArray)
 		if ta.Type.IsBigInt() {
 			return storage.Undefined, false
 		}
@@ -1150,13 +1150,13 @@ func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.V
 			cx.Poll()
 		}
 	} else {
-		if arr.O.Kind == storage.KindArray && arr.O.Length() > MaxCallArgs {
+		if arr.RawObject().Kind == storage.KindArray && arr.RawObject().Length() > MaxCallArgs {
 			cx.ThrowRangeError("too many arguments")
 		}
-		if !arr.O.ElementsPlain() {
+		if !arr.RawObject().ElementsPlain() {
 			return storage.Undefined, false
 		}
-		n = arr.O.ElemCount()
+		n = arr.RawObject().ElemCount()
 		if n > MaxCallArgs {
 			cx.ThrowRangeError("too many arguments")
 		}
@@ -1169,7 +1169,7 @@ func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.V
 		if ta != nil {
 			storage.CopyTypedArrayTo(cx.stack[base:base+n], ta)
 		} else {
-			cx.CopyElementsTo(cx.stack[base:base+n], arr.O)
+			cx.CopyElementsTo(cx.stack[base:base+n], arr.RawObject())
 		}
 		cx.pushFrame(f, this, base, n, 0, false, nil)
 		r := cx.run(len(cx.frames)-1, fn.Code.Realm)
@@ -1180,7 +1180,7 @@ func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.V
 	if ta != nil {
 		storage.CopyTypedArrayTo(cx.stack[base:base+n], ta)
 	} else {
-		cx.CopyElementsTo(cx.stack[base:base+n], arr.O)
+		cx.CopyElementsTo(cx.stack[base:base+n], arr.RawObject())
 	}
 	cx.sp = base + n
 	var r storage.Value
@@ -1199,7 +1199,7 @@ func (cx *ExecutionContext) CallValue(f, this storage.Value, args ...storage.Val
 	if !f.IsCallable() {
 		cx.ThrowTypeError(cx.DisplayString(f) + " is not a function")
 	}
-	return cx.callOnStack(f.O, this, args)
+	return cx.callOnStack(f.RawObject(), this, args)
 }
 
 // callOnStack calls f with a copy of args on the agent stack, so that args does not escape.
@@ -1243,7 +1243,7 @@ func (cx *ExecutionContext) callSlow(f *storage.Object, this storage.Value, args
 	}
 	fn := f.Fn
 	if fn == nil {
-		cx.ThrowTypeError(cx.DisplayString(storage.Value{O: f}) + " is not a function")
+		cx.ThrowTypeError(cx.DisplayString(storage.RawObjectValue(f)) + " is not a function")
 	}
 	if fn.Bound != nil {
 		return cx.callBound(f, args)
@@ -1366,18 +1366,18 @@ func (cx *ExecutionContext) Construct(f *storage.Object, args []storage.Value, n
 		if !r.IsObject() {
 			cx.ThrowTypeError("constructor did not return an object")
 		}
-		return r.O
+		return r.RawObject()
 	}
 	this := tdz
 	if !fn.Derived {
 		proto := cx.GetPrototypeFromConstructor(newTarget, storage.IntrinsicObjectPrototype)
-		this = storage.Value{O: storage.NewInstance(cx.ShapeForRealm(proto, fn.Code.Realm))}
+		this = storage.RawObjectValue(storage.NewInstance(cx.ShapeForRealm(proto, fn.Code.Realm)))
 	}
 	r := cx.callSlow(f, this, args, !fn.Derived, newTarget)
 	if !r.IsObject() {
 		cx.ThrowTypeError("constructor did not return an object")
 	}
-	return r.O
+	return r.RawObject()
 }
 
 // GetPrototypeFromConstructor implements GetPrototypeFromConstructor.
@@ -1388,8 +1388,8 @@ func (cx *ExecutionContext) GetPrototypeFromConstructor(ctor *storage.Object, de
 		if f := ctor.Fn; f != nil && f.Info != nil && f.Info.FixedPrototype {
 			return f.Info.Realm.Intrinsics[f.Info.Prototype]
 		}
-		if p := cx.GetV(storage.Value{O: ctor}, cx.Key(storage.KeyPrototype)); p.IsObject() {
-			return p.O
+		if p := cx.GetV(storage.RawObjectValue(ctor), cx.Key(storage.KeyPrototype)); p.IsObject() {
+			return p.RawObject()
 		}
 		r = cx.functionContext(ctor).realm
 	}
@@ -1503,7 +1503,7 @@ func (cx *ExecutionContext) NewNativeConstructor(name wtf8.String, length int, f
 // NewNativeConstructor returned in the current realm, as the intrinsic id, which the property
 // then holds for good.
 func (cx *ExecutionContext) DefineConstructorPrototype(c *storage.Object, id storage.Intrinsic) {
-	cx.Define(c, cx.Key(storage.KeyPrototype), storage.Value{O: cx.Intrinsic(id)}, 0)
+	cx.Define(c, cx.Key(storage.KeyPrototype), storage.RawObjectValue(cx.Intrinsic(id)), 0)
 	info := c.Fn.ChangeableInfo()
 	info.Prototype, info.FixedPrototype = id, true
 }
@@ -1544,8 +1544,8 @@ func (cx *ExecutionContext) findScope(cl *storage.Object, key *storage.Object, d
 			if o.Class == storage.ClassEvalScope {
 				return o
 			}
-			if u := cx.getProp(o, storage.NamedKey(cx.WellKnownSymbol(storage.SymbolUnscopables)), storage.Value{O: o}); u.IsObject() {
-				if storage.ToBoolean(cx.getProp(u.O, k, u)) {
+			if u := cx.getProp(o, storage.NamedKey(cx.WellKnownSymbol(storage.SymbolUnscopables)), storage.RawObjectValue(o)); u.IsObject() {
+				if storage.ToBoolean(cx.getProp(u.RawObject(), k, u)) {
 					continue
 				}
 			}
@@ -1574,7 +1574,7 @@ func (cx *ExecutionContext) getScoped(o *storage.Object, key *storage.Object, st
 		}
 		return storage.Undefined
 	}
-	return cx.getProp(o, k, storage.Value{O: o})
+	return cx.getProp(o, k, storage.RawObjectValue(o))
 }
 
 // setScoped writes to a dynamic scope or performs PutValue on an unresolvable reference.
@@ -1585,14 +1585,14 @@ func (cx *ExecutionContext) setScoped(o *storage.Object, key *storage.Object, va
 			cx.ThrowReferenceError(wtf8.ToValidUTF8(key.Text()) + " is not defined")
 		}
 		r := cx.realm
-		cx.setProp(r.Global, k, val, storage.Value{O: r.GlobalThis})
+		cx.setProp(r.Global, k, val, storage.RawObjectValue(r.GlobalThis))
 		return
 	}
 	if !cx.HasProperty(o, k) && strict {
 		cx.ThrowReferenceError(wtf8.ToValidUTF8(key.Text()) + " is not defined")
 	}
-	if !cx.setProp(o, k, val, storage.Value{O: o}) && strict {
-		cx.throwReadOnly(storage.Value{O: o}, k)
+	if !cx.setProp(o, k, val, storage.RawObjectValue(o)) && strict {
+		cx.throwReadOnly(storage.RawObjectValue(o), k)
 	}
 }
 

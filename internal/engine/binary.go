@@ -227,7 +227,7 @@ func (cx *ExecutionContext) ToElementValue(t element.Type, v storage.Value) stor
 	if t.IsBigInt() {
 		return cx.ToBigInt(v)
 	}
-	if v.O == storage.NumberObject {
+	if v.IsNumber() {
 		return v
 	}
 	return storage.Number(cx.ToNumber(v))
@@ -237,8 +237,8 @@ func (cx *ExecutionContext) ToElementValue(t element.Type, v storage.Value) stor
 // It reports false when the buffer is immutable.
 func (cx *ExecutionContext) typedArraySet(o *storage.Object, i uint32, val storage.Value) bool {
 	t := o.ExtState().(*storage.TypedArray)
-	if val.O == storage.NumberObject && t.NumberStore {
-		if data, f := t.Data.Data, val.N; !t.Tracking && uint(i) < uint(t.FixedLength) {
+	if val.IsNumber() && t.NumberStore {
+		if data, f := t.Data.Data, val.Number(); !t.Tracking && uint(i) < uint(t.FixedLength) {
 			switch t.Type {
 			case element.Int32:
 				if p := t.Offset + int(i)*4; t.Offset+t.FixedLength*4 <= len(data) && f >= -2147483648 && f <= 2147483647 {
@@ -258,7 +258,7 @@ func (cx *ExecutionContext) typedArraySet(o *storage.Object, i uint32, val stora
 			}
 		}
 		if b, ok := t.ElementBytes(i); ok {
-			element.StoreNumber(b, t.Type, val.N)
+			element.StoreNumber(b, t.Type, val.Number())
 		}
 		return true
 	}
@@ -324,7 +324,7 @@ func (cx *ExecutionContext) typedArrayDefine(o *storage.Object, i uint32, d stor
 // typedArraySetNamed implements [[Set]] of the typed array o for a canonical numeric string that is
 // not an array index, which is never a valid integer index.
 func (cx *ExecutionContext) typedArraySetNamed(o *storage.Object, val storage.Value, receiver storage.Value) {
-	if receiver.O == o {
+	if receiver.RawObject() == o {
 		cx.ToElementValue(o.ExtState().(*storage.TypedArray).Type, val)
 	}
 }

@@ -14,7 +14,7 @@ import (
 func newKeys(n int) []storage.Value {
 	keys := make([]storage.Value, n)
 	for i := range keys {
-		keys[i] = storage.Value{O: storage.NewObject(nil)}
+		keys[i] = storage.ObjectValue(storage.NewObject(nil))
 	}
 	return keys
 }
@@ -99,14 +99,14 @@ func TestWeakTableShrinkKeepsValueCleanup(t *testing.T) {
 	table := storage.NewWeakTable()
 	keys := newKeys(n)
 	for _, k := range keys {
-		table.Set(k, storage.Value{O: storage.NewObject(nil)})
+		table.Set(k, storage.ObjectValue(storage.NewObject(nil)))
 	}
 	for _, k := range keys[2*kept:] {
 		table.Delete(k)
 	}
 	keys = keys[:2*kept]
 	useLightly(table, keys[kept:], func(int) storage.Value {
-		return storage.Value{O: storage.NewObject(nil)}
+		return storage.ObjectValue(storage.NewObject(nil))
 	}, func() bool {
 		return false
 	})
@@ -114,7 +114,7 @@ func TestWeakTableShrinkKeepsValueCleanup(t *testing.T) {
 	values := make([]weak.Pointer[storage.Object], len(keys))
 	for i, k := range keys {
 		v, _ := table.Get(k)
-		values[i] = weak.Make(v.O)
+		values[i] = weak.Make(v.RawObject())
 	}
 	table = nil
 	released := func() bool {

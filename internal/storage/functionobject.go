@@ -265,16 +265,16 @@ func (r *RealmPart) Materialize(o *Object) {
 				proto = c.Realm.Intrinsics[IntrinsicAsyncGeneratorPrototype]
 			}
 			p := NewObject(r.ShapeForRealm(proto, c.Realm))
-			r.Add(o, r.Key(KeyPrototype), Value{O: p}, FlagWritable)
+			r.Add(o, r.Key(KeyPrototype), Value{o: p}, FlagWritable)
 		case f.Constructor:
 			proto := c.Realm.Intrinsics[IntrinsicObjectPrototype]
 			p := NewObject(r.ShapeForRealm(proto, c.Realm))
-			r.Add(p, r.Key(KeyConstructor), Value{O: o}, FlagsHidden)
+			r.Add(p, r.Key(KeyConstructor), Value{o: o}, FlagsHidden)
 			flags := FlagWritable
 			if f.ClassConstructor {
 				flags = 0
 			}
-			r.Add(o, r.Key(KeyPrototype), Value{O: p}, flags)
+			r.Add(o, r.Key(KeyPrototype), Value{o: p}, flags)
 		}
 		return
 	}

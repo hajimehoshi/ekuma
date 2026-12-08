@@ -222,7 +222,7 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 	if ns := timeout * float64(time.Millisecond); ns < math.MaxInt64 {
 		cx.asyncWaiters.setDeadline(w, cx.Now().Add(time.Duration(ns)))
 	}
-	return storage.Value{O: w.Data.promise}, true
+	return storage.RawObjectValue(w.Data.promise), true
 }
 
 // compareAndAdd reports whether the element of the type t at byteIndex of blk has the encoding v,

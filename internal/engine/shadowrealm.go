@@ -23,10 +23,10 @@ func (cx *ExecutionContext) NewShadowRealmObject(proto *storage.Object, target R
 // ValidateShadowRealmObject implements ValidateShadowRealmObject, and returns a [RealmRef]
 // for its shadow realm.
 func (cx *ExecutionContext) ValidateShadowRealmObject(o storage.Value) RealmRef {
-	if !o.IsObject() || o.O.Class != storage.ClassShadowRealm {
+	if !o.IsObject() || o.RawObject().Class != storage.ClassShadowRealm {
 		cx.ThrowTypeError("the receiver is not a ShadowRealm")
 	}
-	return RealmRef{cx: &o.O.ExtState().(*realm).context}
+	return RealmRef{cx: &o.RawObject().ExtState().(*realm).context}
 }
 
 // EvalInRealm evaluates the script src in the target realm as an indirect eval there would, as code
@@ -65,7 +65,7 @@ func (cx *ExecutionContext) EvalInRealm(target RealmRef, src wtf8.String) (stora
 		}
 		f := tcx.newScriptFunction(p)
 		e, ok = tcx.Completion(func() {
-			result = tcx.Call(f, storage.Value{O: tcx.realm.GlobalThis})
+			result = tcx.Call(f, storage.RawObjectValue(tcx.realm.GlobalThis))
 		})
 	})
 	if !ok {

@@ -110,7 +110,7 @@ const MaxCallArgs = 1 << 24
 var tdzObject = storage.NewMarker(nil)
 
 // tdz is the content of a binding that is not initialized yet.
-var tdz = storage.Value{O: tdzObject}
+var tdz = storage.RawObjectValue(tdzObject)
 
 type execStatus uint8
 
@@ -283,7 +283,7 @@ func (ag *agent) pushFrame(f *storage.Object, this storage.Value, base, argc int
 
 func clearFrameRegs(regs []storage.Value, first, end int) {
 	for j := first; j < end; j++ {
-		if regs[j].O != nil {
+		if !regs[j].IsUndefined() {
 			regs[j] = storage.Value{}
 		}
 	}
@@ -408,7 +408,7 @@ func (ag *agent) unwind(stop int) (storage.Value, execStatus) {
 		n := len(ag.frames) - 1
 		fr := &ag.frames[n]
 		pc := int32(fr.pc - 1)
-		closing := ag.thrown.O == closeSignal
+		closing := ag.thrown.RawObject() == closeSignal
 		for _, h := range fr.fp.Handlers {
 			if pc < h.Start || pc >= h.End || (closing && !h.Finally) {
 				continue
@@ -564,7 +564,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			regs[i.A] = regs[i.B]
 			continue
 		case bytecode.OpSeal:
-			if o := regs[i.A].O; o != nil && (o.Kind == storage.KindString || o.Kind == storage.KindBigInt) && o.Flags()&storage.ObjExclusive != 0 {
+			if o := regs[i.A].RawObject(); o != nil && (o.Kind == storage.KindString || o.Kind == storage.KindBigInt) && o.Flags()&storage.ObjExclusive != 0 {
 				o.Share()
 			}
 			continue
@@ -574,7 +574,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpToPropertyKey:
 			v := regs[i.B]
-			if v.O != nil && (v.O.Kind == storage.KindString || v.O.Kind == storage.KindSymbol) || v.O == storage.NumberObject && i.C >= 0 && float64(uint32(v.N)) == v.N {
+			if !v.IsUndefined() && (v.RawObject().Kind == storage.KindString || v.RawObject().Kind == storage.KindSymbol) || v.IsNumber() && i.C >= 0 && float64(uint32(v.Number())) == v.Number() {
 				regs[i.A] = v
 				continue
 			}
@@ -608,16 +608,16 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			*ag.frames[len(ag.frames)-1].cl.Fn.Upvals[i.B].P = regs[i.A]
 			continue
 		case bytecode.OpIncUpval:
-			if p := ag.frames[len(ag.frames)-1].cl.Fn.Upvals[i.A].P; p.O == storage.NumberObject {
-				p.N++
+			if p := ag.frames[len(ag.frames)-1].cl.Fn.Upvals[i.A].P; p.IsNumber() {
+				p.UpdateNumber(p.Number() + 1)
 				if i.FuseNext {
 					goto loopStep
 				}
 				continue
 			}
 		case bytecode.OpDecUpval:
-			if p := ag.frames[len(ag.frames)-1].cl.Fn.Upvals[i.A].P; p.O == storage.NumberObject {
-				p.N--
+			if p := ag.frames[len(ag.frames)-1].cl.Fn.Upvals[i.A].P; p.IsNumber() {
+				p.UpdateNumber(p.Number() - 1)
 				if i.FuseNext {
 					goto loopStep
 				}
@@ -633,7 +633,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 			regs[i.A] = storage.Value{}
 			c := &fp.Caches[code[pc].C]
-			o := regs[i.B].O
+			o := regs[i.B].RawObject()
 			if o == nil || c.Shape != o.Shape() {
 				continue
 			}
@@ -673,7 +673,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// A named read may supply the value of the assignment.
 			if n := &code[pc]; n.Op == bytecode.OpGetProp {
 				c := &fp.Caches[n.C]
-				if o := regs[n.B].O; o != nil && c.Kind == storage.CacheOwn && c.Shape == o.Shape() {
+				if o := regs[n.B].RawObject(); o != nil && c.Kind == storage.CacheOwn && c.Shape == o.Shape() {
 					if validateExec {
 						ag.active.checkEntryRead(fp, pc, regs[n.B], o, fp.Keys[n.C], &c.CacheEntry)
 					}
@@ -685,7 +685,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 		case bytecode.OpGetProp:
 			// The destination, cache, and fusion flag are read first, so that the instruction
 			// need not stay in registers across the tests of the cache.
-			if a, c, fuse, o := i.A, &fp.Caches[i.C], i.FuseNext, regs[i.B].O; o != nil {
+			if a, c, fuse, o := i.A, &fp.Caches[i.C], i.FuseNext, regs[i.B].RawObject(); o != nil {
 			getProp:
 				{
 					e := &c.CacheEntry
@@ -748,7 +748,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpGetPropChain:
-			if a, c, o := i.A, &fp.Caches[i.C], regs[i.B].O; o != nil {
+			if a, c, o := i.A, &fp.Caches[i.C], regs[i.B].RawObject(); o != nil {
 			getPropChain:
 				{
 					var w storage.Value
@@ -775,7 +775,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					regs[a] = w
 					// Consume the next named read of w if its cache supplies a data property.
 					// The next instruction reads a number on its own.
-					if o := w.O; o != nil {
+					if o := w.RawObject(); o != nil {
 						n := &code[pc]
 						c := &fp.Caches[n.C]
 						e := &c.CacheEntry
@@ -829,7 +829,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpSetProp, bytecode.OpSetPropStrict:
-			if keyIdx, rhsReg, o := i.B, i.C, regs[i.A].O; o != nil {
+			if keyIdx, rhsReg, o := i.B, i.C, regs[i.A].RawObject(); o != nil {
 				c := &fp.Caches[keyIdx]
 				e := &c.CacheEntry
 				if o.Shape() != e.Shape {
@@ -852,8 +852,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						}
 						if !found {
 							if o.Kind == storage.KindArray && o.Flags() == 0 && fp.Keys[keyIdx] == ag.Key(storage.KeyLength) {
-								if v := regs[rhsReg]; v.O == storage.NumberObject {
-									if n := uint32(v.N); float64(n) == v.N && n <= o.Length() {
+								if v := regs[rhsReg]; v.IsNumber() {
+									if n := uint32(v.Number()); float64(n) == v.Number() && n <= o.Length() {
 										if o.Pinned&storage.PackedMask != 0 {
 											count := o.Raw().NumCount()
 											if uint(n) >= uint(count) {
@@ -879,7 +879,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 											if count-int(n) < storage.PollChunk && o.Ext == nil && !o.Raw().ElemsShared() &&
 												!storage.ElemsStorageOversized(int(n), room) {
 												for j := int(n); j < count; j++ {
-													if e := o.Raw().Elem(j); e.O != storage.NumberObject && e.O != storage.HoleObject {
+													if e := o.Raw().Elem(j); !e.IsNumber() && !e.IsHole() {
 														o.Raw().SetElem(j, storage.Value{})
 													}
 												}
@@ -917,7 +917,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 		case bytecode.OpGetArgsLength:
 			// The argument count, while the arguments object is not materialized. Once it is,
 			// the length of the object, as in OpGetLength.
-			if a, fuse := &regs[i.A], i.FuseNext; regs[i.B].O == nil {
+			if a, fuse := &regs[i.A], i.FuseNext; regs[i.B].IsUndefined() {
 				storage.SetNumber(a, float64(ag.frames[len(ag.frames)-1].argc))
 				if fuse {
 					goto addLoaded
@@ -929,7 +929,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// The destination, cache, and fusion flag are read first, so that the instruction
 			// need not stay in registers across the tests, as in OpGetProp.
 			a, b, c, fuse := i.A, i.B, &fp.Caches[i.C], i.FuseNext
-			if o := regs[b].O; o != nil {
+			if o := regs[b].RawObject(); o != nil {
 				if o.Kind == storage.KindArray {
 					if validateExec {
 						ag.active.checkLengthHit(fp, pc-1, regs[b], float64(o.Length()))
@@ -945,7 +945,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					// the sentinel's flags, which do not describe any particular string.
 					length := len(o.Text())
 					if o.Flags()&(storage.ObjASCIIKnown|storage.ObjASCII) == storage.ObjASCIIKnown|storage.ObjASCII ||
-						length <= shortstrings.MaxBytes && shortstrings.IsASCII(math.Float64bits(regs[b].N)) {
+						length <= shortstrings.MaxBytes && shortstrings.IsASCII(regs[b].ShortStringBits()) {
 						if validateExec {
 							ag.active.checkLengthHit(fp, pc-1, regs[b], float64(length))
 						}
@@ -1002,9 +1002,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpGetIndex:
 			a, fuse, fuse3, v, k := i.A, i.FuseNext, i.FuseCompound, regs[i.B], regs[i.C]
-			if o := v.O; o != nil && k.O == storage.NumberObject {
-				j := int(k.N)
-				if float64(j) != k.N {
+			if o := v.RawObject(); o != nil && k.IsNumber() {
+				j := int(k.Number())
+				if float64(j) != k.Number() {
 					break
 				}
 				if o.Pinned&storage.PackedMask != 0 {
@@ -1020,12 +1020,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 											other = n.C
 										}
 										if other != a {
-											if y := regs[other]; y.O == storage.NumberObject {
+											if y := regs[other]; y.IsNumber() {
 												storage.SetNumber(&regs[a], val)
 												if validateExec {
 													ag.checkStep(fp, pc, slices.Clip(regs))
 												}
-												regs[n.A].N = y.N + val
+												regs[n.A].UpdateNumber(y.Number() + val)
 												pc++
 												continue
 											}
@@ -1052,22 +1052,22 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							var dy float64
 							if n.Op == bytecode.OpAdd {
 								y := regs[n.C]
-								if y.O != storage.NumberObject {
+								if !y.IsNumber() {
 									storage.SetNumber(&regs[a], x)
 									continue
 								}
-								dy = y.N
+								dy = y.Number()
 							} else if n.Op == bytecode.OpSub {
 								y := regs[n.C]
-								if y.O != storage.NumberObject {
+								if !y.IsNumber() {
 									storage.SetNumber(&regs[a], x)
 									continue
 								}
-								dy = -y.N
+								dy = -y.Number()
 							} else if n.Op == bytecode.OpAddK {
-								dy = fp.Consts[n.C].N
+								dy = fp.Consts[n.C].Number()
 							} else if n.Op == bytecode.OpSubK {
-								dy = -fp.Consts[n.C].N
+								dy = -fp.Consts[n.C].Number()
 							} else if n.Op == bytecode.OpInc {
 								dy = 1
 							} else {
@@ -1111,16 +1111,16 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					break
 				}
 				if uint(j) < uint(o.Raw().ElemCount()) {
-					if e := o.Raw().Elem(j); e.O != storage.HoleObject {
+					if e := o.Raw().Elem(j); !e.IsHole() {
 						if !fuse {
 							regs[a] = e
 							continue
 						}
-						if n := &code[pc]; n.Op != bytecode.OpAdd && e.O == storage.NumberObject && numconv.InInt64Range(e.N) {
+						if n := &code[pc]; n.Op != bytecode.OpAdd && e.IsNumber() && numconv.InInt64Range(e.Number()) {
 							if n.A != a {
-								storage.SetNumber(&regs[a], e.N)
+								storage.SetNumber(&regs[a], e.Number())
 							}
-							iv := int32(int64(e.N))
+							iv := int32(int64(e.Number()))
 							if n.Op == bytecode.OpBitAndK {
 								storage.SetNumber(&regs[n.A], float64(iv&n.C))
 							} else {
@@ -1193,7 +1193,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpGetIndexInt:
 			a, j, fuse, fuse3 := i.A, int(i.C), i.FuseNext, i.FuseCompound
-			if o := regs[i.B].O; o != nil {
+			if o := regs[i.B].RawObject(); o != nil {
 				if o.Pinned&storage.PackedMask != 0 {
 					if o.Pinned&storage.PackedNums != 0 {
 						if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
@@ -1209,22 +1209,22 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							var dy float64
 							if n.Op == bytecode.OpAdd {
 								y := regs[n.C]
-								if y.O != storage.NumberObject {
+								if !y.IsNumber() {
 									storage.SetNumber(&regs[a], x)
 									continue
 								}
-								dy = y.N
+								dy = y.Number()
 							} else if n.Op == bytecode.OpSub {
 								y := regs[n.C]
-								if y.O != storage.NumberObject {
+								if !y.IsNumber() {
 									storage.SetNumber(&regs[a], x)
 									continue
 								}
-								dy = -y.N
+								dy = -y.Number()
 							} else if n.Op == bytecode.OpAddK {
-								dy = fp.Consts[n.C].N
+								dy = fp.Consts[n.C].Number()
 							} else if n.Op == bytecode.OpSubK {
-								dy = -fp.Consts[n.C].N
+								dy = -fp.Consts[n.C].Number()
 							} else if n.Op == bytecode.OpInc {
 								dy = 1
 							} else {
@@ -1249,7 +1249,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					break
 				}
 				if uint(j) < uint(o.Raw().ElemCount()) {
-					if e := o.Raw().Elem(j); e.O != storage.HoleObject {
+					if e := o.Raw().Elem(j); !e.IsHole() {
 						if !fuse3 {
 							regs[a] = e
 							if fuse {
@@ -1257,39 +1257,39 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							}
 							continue
 						}
-						if e.O == storage.NumberObject && !o.Raw().ElemsShared() {
+						if e.IsNumber() && !o.Raw().ElemsShared() {
 							n := &code[pc]
 							if n.Op == bytecode.OpAdd || n.Op == bytecode.OpSub {
-								if y := regs[n.C]; y.O == storage.NumberObject {
-									res := e.N + y.N
+								if y := regs[n.C]; y.IsNumber() {
+									res := e.Number() + y.Number()
 									if n.Op == bytecode.OpSub {
-										res = e.N - y.N
+										res = e.Number() - y.Number()
 									}
 									if n.A != a {
-										storage.SetNumber(&regs[a], e.N)
+										storage.SetNumber(&regs[a], e.Number())
 									}
 									storage.SetNumber(&regs[n.A], res)
-									o.Raw().ElemRef(j).N = res
+									o.Raw().ElemRef(j).UpdateNumber(res)
 									pc += 2
 									continue
 								}
 							} else {
 								var dy float64
 								if n.Op == bytecode.OpAddK {
-									dy = fp.Consts[n.C].N
+									dy = fp.Consts[n.C].Number()
 								} else if n.Op == bytecode.OpSubK {
-									dy = -fp.Consts[n.C].N
+									dy = -fp.Consts[n.C].Number()
 								} else if n.Op == bytecode.OpInc {
 									dy = 1
 								} else {
 									dy = -1
 								}
-								res := e.N + dy
+								res := e.Number() + dy
 								if n.A != a {
-									storage.SetNumber(&regs[a], e.N)
+									storage.SetNumber(&regs[a], e.Number())
 								}
 								storage.SetNumber(&regs[n.A], res)
-								o.Raw().ElemRef(j).N = res
+								o.Raw().ElemRef(j).UpdateNumber(res)
 								pc += 2
 								continue
 							}
@@ -1351,29 +1351,29 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// its Int32Array, Uint32Array and Float64Array stores also do a fused store of the next
 			// instruction; a change to a shared one belongs in both.
 			v, k, rhsReg := regs[i.A], regs[i.B], i.C
-			if o := v.O; o != nil && k.O == storage.NumberObject {
-				j := int(k.N)
-				if float64(j) != k.N {
+			if o := v.RawObject(); o != nil && k.IsNumber() {
+				j := int(k.Number())
+				if float64(j) != k.Number() {
 					break
 				}
 				if o.Pinned&storage.PackedMask != 0 {
 					if o.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 						nums := o.Raw().Nums()
 						if uint(j) < uint(len(nums)) {
-							if x := regs[rhsReg]; x.O == storage.NumberObject {
-								o.Raw().SetNum(j, x.N)
+							if x := regs[rhsReg]; x.IsNumber() {
+								o.Raw().SetNum(j, x.Number())
 								continue
 							}
 							break
 						} else if j == len(nums) && j < cap(nums) && o.Flags() == 0 && !ag.ProtoElemsDirty && uint(j) <= storage.MaxArrayIndex {
-							if x := regs[rhsReg]; x.O == storage.NumberObject {
+							if x := regs[rhsReg]; x.IsNumber() {
 								switch {
 								case o.Kind == storage.KindArray && uint32(j) == o.Length() && o.Shape() == ag.active.realm.Shapes.Array:
 									if validateExec {
 										ag.active.checkAppend(o)
 									}
 									o.Raw().ExtendNums(j + 1)
-									o.Raw().SetNum(j, x.N)
+									o.Raw().SetNum(j, x.Number())
 									o.Raw().SetLength(uint32(j + 1))
 									continue
 								case o.Kind == storage.KindObject && o.Class == storage.ClassObject &&
@@ -1382,22 +1382,22 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										ag.active.checkObjectAppend(o)
 									}
 									o.Raw().ExtendNums(j + 1)
-									o.Raw().SetNum(j, x.N)
+									o.Raw().SetNum(j, x.Number())
 									continue
 								}
 							}
 						}
 					} else if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {
-						if x := regs[rhsReg]; x.O == storage.NumberObject {
-							if iv := int32(x.N); float64(iv) == x.N && (iv != 0 || math.Float64bits(x.N) == 0) {
+						if x := regs[rhsReg]; x.IsNumber() {
+							if iv := int32(x.Number()); float64(iv) == x.Number() && (iv != 0 || math.Float64bits(x.Number()) == 0) {
 								o.Raw().SetInt(j, iv)
 								continue
 							}
 						}
 					} else if j == len(ints) && j < cap(ints) && o.Flags() == 0 && !ag.ProtoElemsDirty &&
 						uint(j) <= storage.MaxArrayIndex && uint32(j) == o.Length() && o.Shape() == ag.active.realm.Shapes.Array {
-						if x := regs[rhsReg]; x.O == storage.NumberObject {
-							if iv := int32(x.N); float64(iv) == x.N && (iv != 0 || math.Float64bits(x.N) == 0) {
+						if x := regs[rhsReg]; x.IsNumber() {
+							if iv := int32(x.Number()); float64(iv) == x.Number() && (iv != 0 || math.Float64bits(x.Number()) == 0) {
 								if validateExec {
 									ag.active.checkAppend(o)
 								}
@@ -1411,10 +1411,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					break
 				}
 				if n := o.Raw().ElemCount(); uint(j) < uint(n) {
-					if !o.Raw().ElemsShared() && (o.Raw().Elem(j).O != storage.HoleObject ||
+					if !o.Raw().ElemsShared() && (!o.Raw().Elem(j).IsHole() ||
 						o.Flags() == 0 && !ag.ProtoElemsDirty && o.Kind == storage.KindArray && o.Shape() == ag.active.realm.Shapes.Array) {
-						if x := regs[rhsReg]; x.O == storage.NumberObject {
-							storage.SetNumber(o.Raw().ElemRef(j), x.N)
+						if x := regs[rhsReg]; x.IsNumber() {
+							storage.SetNumber(o.Raw().ElemRef(j), x.Number())
 						} else {
 							o.Raw().SetElem(j, x)
 						}
@@ -1428,8 +1428,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						ag.active.checkObjectAppend(o)
 					}
 					o.Raw().ExtendElems(j + 1)
-					if x := regs[rhsReg]; x.O == storage.NumberObject {
-						storage.SetNumber(o.Raw().ElemRef(j), x.N)
+					if x := regs[rhsReg]; x.IsNumber() {
+						storage.SetNumber(o.Raw().ElemRef(j), x.Number())
 					} else {
 						o.Raw().SetElem(j, x)
 					}
@@ -1440,9 +1440,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				// number beyond the range of int64, NaN included, goes to the switch below, so that
 				// an integer element takes the low bytes of int64(f).
 				if t, ok := o.Ext.(*storage.TypedArray); ok && t.NumberStore && t.Type != element.Float16 {
-					if x := regs[rhsReg]; x.O == storage.NumberObject && !t.Tracking && uint(j) < uint(t.FixedLength) && numconv.InInt64Range(x.N) {
+					if x := regs[rhsReg]; x.IsNumber() && !t.Tracking && uint(j) < uint(t.FixedLength) && numconv.InInt64Range(x.Number()) {
 						if s := t.Type.Size(); t.Offset+t.FixedLength*s <= len(t.Data.Data) {
-							b, f := t.Data.Data[t.Offset+j*s:], x.N
+							b, f := t.Data.Data[t.Offset+j*s:], x.Number()
 							// The most common types are tested first.
 							if u := uint64(int64(f)); t.Type == element.Int32 || t.Type == element.Uint32 {
 								_ = b[3]
@@ -1520,12 +1520,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpAdd:
 			a, b := i.A, i.B
-			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				res := x.N + y.N
+			if x, y := &regs[b], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				res := x.Number() + y.Number()
 				if i.FuseNext {
 					n := &code[pc]
 					if j := int(res); float64(j) == res {
-						if o := regs[n.B].O; o != nil && o.Pinned&storage.PackedNums != 0 {
+						if o := regs[n.B].RawObject(); o != nil && o.Pinned&storage.PackedNums != 0 {
 							if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
 								if n.A != a {
 									storage.SetNumber(&regs[a], res)
@@ -1538,21 +1538,21 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 				}
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
 				continue
-			} else if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
-				if result, ok := storage.Add64(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))); ok {
+			} else if x.IsBigInt64() && y.IsBigInt64() && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				if result, ok := storage.Add64(x.BigInt64Value(), y.BigInt64Value()); ok {
 					storage.SetBigInt64(&regs[a], result)
 					continue
 				}
 			}
 		case bytecode.OpConcatK:
 			x := regs[i.B]
-			if x.O == storage.NumberObject && fp.Consts[i.C].O == storage.EmptyString().O {
-				if n := uint64(x.N); n < 1000 && float64(n) == x.N {
+			if x.IsNumber() && fp.Consts[i.C].RawObject() == storage.EmptyString().RawObject() {
+				if n := uint64(x.Number()); n < 1000 && float64(n) == x.Number() {
 					r := ag.active.realm
 					if n < 10 {
 						regs[i.A] = storage.Character('0' + byte(n))
@@ -1565,10 +1565,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						data = data<<8 | (tens/10 + '0')
 						length = 3
 					}
-					regs[i.A] = storage.Value{
-						N: math.Float64frombits(data),
-						O: r.Shapes.ShortStrings[length],
-					}
+					regs[i.A] = r.PackedShortString(data, length)
 					continue
 				}
 			}
@@ -1577,7 +1574,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				break
 			}
 			x := regs[i.A]
-			ao := x.O
+			ao := x.RawObject()
 			if ao == nil || ao.Kind != storage.KindString {
 				break
 			}
@@ -1587,7 +1584,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			} else {
 				y = regs[i.B]
 			}
-			bo := y.O
+			bo := y.RawObject()
 			if bo == nil || bo.Kind != storage.KindString {
 				break
 			}
@@ -1608,7 +1605,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						old := sb.Len()
 						if old == len(ao.Text()) && old+n <= sb.Room() && old+n <= storage.MaxStringLength {
 							if n <= shortstrings.MaxBytes {
-								if data := math.Float64bits(y.N); shortstrings.IsASCII(data) {
+								if data := y.ShortStringBits(); shortstrings.IsASCII(data) {
 									if isPrepend {
 										data = bits.ReverseBytes64(data) >> (8 * (8 - uint(n)))
 									}
@@ -1670,7 +1667,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				regs[i.A] = y
 				continue
 			}
-			a, b := math.Float64bits(x.N), math.Float64bits(y.N)
+			a, b := x.ShortStringBits(), y.ShortStringBits()
 			if !shortstrings.IsASCII(a | b) {
 				break
 			}
@@ -1679,41 +1676,38 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			if i.Op == bytecode.OpPrepend || i.Op == bytecode.OpPrependK {
 				data = b | a<<(8*yLen)
 			}
-			regs[i.A] = storage.Value{
-				N: math.Float64frombits(data),
-				O: ag.active.realm.Shapes.ShortStrings[length],
-			}
+			regs[i.A] = ag.active.realm.PackedShortString(data, length)
 			continue
 		case bytecode.OpSub:
 			a, b := i.A, i.B
-			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				res := x.N - y.N
+			if x, y := &regs[b], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				res := x.Number() - y.Number()
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
 				continue
-			} else if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
-				if result, ok := storage.Sub64(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))); ok {
+			} else if x.IsBigInt64() && y.IsBigInt64() && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				if result, ok := storage.Sub64(x.BigInt64Value(), y.BigInt64Value()); ok {
 					storage.SetBigInt64(&regs[a], result)
 					continue
 				}
 			}
 		case bytecode.OpMul:
 			a, b, fuse := i.A, i.B, i.FuseNext
-			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				prod := float64(x.N * y.N)
+			if x, y := &regs[b], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				prod := float64(x.Number() * y.Number())
 				if a == b {
-					x.N = prod
+					x.UpdateNumber(prod)
 				} else {
 					storage.SetNumber(&regs[a], prod)
 				}
 				if fuse {
 					n := &code[pc]
 					if n.Op == bytecode.OpSetIndex || n.Op == bytecode.OpSetIndexStrict {
-						if ao, ak := regs[n.A].O, regs[n.B]; ao != nil && ak.O == storage.NumberObject {
-							if j := int(ak.N); float64(j) == ak.N && ao.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
+						if ao, ak := regs[n.A].RawObject(), regs[n.B]; ao != nil && ak.IsNumber() {
+							if j := int(ak.Number()); float64(j) == ak.Number() && ao.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 								if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
 									if validateExec {
 										ag.checkStep(fp, pc, slices.Clip(regs))
@@ -1729,8 +1723,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					goto addLoaded
 				}
 				continue
-			} else if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
-				xa, xb := int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))
+			} else if x.IsBigInt64() && y.IsBigInt64() && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				xa, xb := x.BigInt64Value(), y.BigInt64Value()
 				hi, lo := bits.Mul64(uint64(xa), uint64(xb))
 				hi -= uint64(xa>>63)&uint64(xb) + uint64(xb>>63)&uint64(xa)
 				if product := int64(lo); hi == uint64(product>>63) {
@@ -1740,15 +1734,15 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpMulAdd:
 			a, b, fuse, fuse3 := i.A, i.B, i.FuseNext, i.FuseCompound
-			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				prod := float64(x.N * y.N)
+			if x, y := &regs[b], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				prod := float64(x.Number() * y.Number())
 				next := &code[pc]
 				other := next.C
 				if other == a {
 					other = next.B
 				}
-				if z := &regs[other]; z.O == storage.NumberObject {
-					combined := prod + z.N
+				if z := &regs[other]; z.IsNumber() {
+					combined := prod + z.Number()
 					if fuse3 {
 						n2 := &code[pc+1]
 						if n2.Op == bytecode.OpMul {
@@ -1756,11 +1750,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							if mulOther == next.A {
 								mulOther = n2.B
 							}
-							if w := regs[mulOther]; w.O == storage.NumberObject {
-								prod2 := float64(combined * w.N)
+							if w := regs[mulOther]; w.IsNumber() {
+								prod2 := float64(combined * w.Number())
 								if next.A != n2.A {
 									if next.A == other {
-										z.N = combined
+										z.UpdateNumber(combined)
 									} else {
 										storage.SetNumber(&regs[next.A], combined)
 									}
@@ -1769,8 +1763,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								if n2.FuseNext {
 									n3 := &code[pc+2]
 									if n3.Op == bytecode.OpSetIndex || n3.Op == bytecode.OpSetIndexStrict {
-										if ao, ak := regs[n3.A].O, regs[n3.B]; ao != nil && ak.O == storage.NumberObject {
-											if j := int(ak.N); float64(j) == ak.N && ao.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
+										if ao, ak := regs[n3.A].RawObject(), regs[n3.B]; ao != nil && ak.IsNumber() {
+											if j := int(ak.Number()); float64(j) == ak.Number() && ao.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 												if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
 													if validateExec {
 														ag.checkStep(fp, pc+2, slices.Clip(regs))
@@ -1788,12 +1782,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							}
 						} else {
 							if next.A == other {
-								z.N = combined
+								z.UpdateNumber(combined)
 							} else {
 								storage.SetNumber(&regs[next.A], combined)
 							}
-							if ao, ak := regs[n2.A].O, regs[n2.B]; ao != nil && ak.O == storage.NumberObject {
-								if j := int(ak.N); float64(j) == ak.N && ao.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
+							if ao, ak := regs[n2.A].RawObject(), regs[n2.B]; ao != nil && ak.IsNumber() {
+								if j := int(ak.Number()); float64(j) == ak.Number() && ao.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 									if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
 										if validateExec {
 											ag.checkStep(fp, pc+1, slices.Clip(regs))
@@ -1809,7 +1803,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						}
 					}
 					if next.A == other {
-						z.N = combined
+						z.UpdateNumber(combined)
 					} else {
 						storage.SetNumber(&regs[next.A], combined)
 					}
@@ -1817,7 +1811,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					continue
 				}
 				if a == b {
-					x.N = prod
+					x.UpdateNumber(prod)
 				} else {
 					storage.SetNumber(&regs[a], prod)
 				}
@@ -1825,8 +1819,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					goto addLoaded
 				}
 				continue
-			} else if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
-				xa, xb := int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))
+			} else if x.IsBigInt64() && y.IsBigInt64() && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				xa, xb := x.BigInt64Value(), y.BigInt64Value()
 				hi, lo := bits.Mul64(uint64(xa), uint64(xb))
 				hi -= uint64(xa>>63)&uint64(xb) + uint64(xb>>63)&uint64(xa)
 				if product := int64(lo); hi == uint64(product>>63) {
@@ -1835,8 +1829,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					if addend == a {
 						addend = next.B
 					}
-					if z := regs[addend]; z.O == storage.BigInt64Object {
-						if sum, ok := storage.Add64(product, int64(math.Float64bits(z.N))); ok {
+					if z := regs[addend]; z.IsBigInt64() {
+						if sum, ok := storage.Add64(product, z.BigInt64Value()); ok {
 							storage.SetBigInt64(&regs[next.A], sum)
 							pc++
 							continue
@@ -1848,24 +1842,24 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpMulSub:
 			a, b, fuse3 := i.A, i.B, i.FuseCompound
-			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				prod := float64(x.N * y.N)
+			if x, y := &regs[b], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				prod := float64(x.Number() * y.Number())
 				next := &code[pc]
 				other := next.C
 				if other == a {
 					other = next.B
 				}
-				if z := &regs[other]; z.O == storage.NumberObject {
-					combined := z.N - prod
+				if z := &regs[other]; z.IsNumber() {
+					combined := z.Number() - prod
 					if next.A == other {
-						z.N = combined
+						z.UpdateNumber(combined)
 					} else {
 						storage.SetNumber(&regs[next.A], combined)
 					}
 					if fuse3 {
 						n2 := &code[pc+1]
-						if ao, ak := regs[n2.A].O, regs[n2.B]; ao != nil && ak.O == storage.NumberObject {
-							if j := int(ak.N); float64(j) == ak.N && ao.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
+						if ao, ak := regs[n2.A].RawObject(), regs[n2.B]; ao != nil && ak.IsNumber() {
+							if j := int(ak.Number()); float64(j) == ak.Number() && ao.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 								if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
 									if validateExec {
 										ag.checkStep(fp, pc+1, slices.Clip(regs))
@@ -1881,19 +1875,19 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					continue
 				}
 				if a == b {
-					x.N = prod
+					x.UpdateNumber(prod)
 				} else {
 					storage.SetNumber(&regs[a], prod)
 				}
 				continue
-			} else if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
-				xa, xb := int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))
+			} else if x.IsBigInt64() && y.IsBigInt64() && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				xa, xb := x.BigInt64Value(), y.BigInt64Value()
 				hi, lo := bits.Mul64(uint64(xa), uint64(xb))
 				hi -= uint64(xa>>63)&uint64(xb) + uint64(xb>>63)&uint64(xa)
 				if product := int64(lo); hi == uint64(product>>63) {
 					next := &code[pc]
-					if z := regs[next.B]; z.O == storage.BigInt64Object {
-						if diff, ok := storage.Sub64(int64(math.Float64bits(z.N)), product); ok {
+					if z := regs[next.B]; z.IsBigInt64() {
+						if diff, ok := storage.Sub64(z.BigInt64Value(), product); ok {
 							storage.SetBigInt64(&regs[next.A], diff)
 							pc++
 							continue
@@ -1905,10 +1899,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpDiv:
 			a, b := i.A, i.B
-			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				res := x.N / y.N
+			if x, y := &regs[b], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				res := x.Number() / y.Number()
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
@@ -1916,11 +1910,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpMod:
 			a, b := i.A, i.B
-			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				if xi, yi := int32(x.N), int32(y.N); (xi > 0 || math.Float64bits(x.N) == 0) && yi > 0 && float64(xi) == x.N && float64(yi) == y.N {
+			if x, y := &regs[b], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				if xi, yi := int32(x.Number()), int32(y.Number()); (xi > 0 || math.Float64bits(x.Number()) == 0) && yi > 0 && float64(xi) == x.Number() && float64(yi) == y.Number() {
 					res := float64(xi % yi)
 					if a == b {
-						x.N = res
+						x.UpdateNumber(res)
 					} else {
 						storage.SetNumber(&regs[a], res)
 					}
@@ -1929,10 +1923,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpBitAnd:
 			a, b := i.A, i.B
-			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
-				res := float64(int32(int64(x.N)) & int32(int64(y.N)))
+			if x, y := &regs[b], regs[i.C]; x.IsNumber() && y.IsNumber() && numconv.InInt64Range(x.Number()) && numconv.InInt64Range(y.Number()) {
+				res := float64(int32(int64(x.Number())) & int32(int64(y.Number())))
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
@@ -1940,10 +1934,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpBitOr:
 			a, b := i.A, i.B
-			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
-				res := float64(int32(int64(x.N)) | int32(int64(y.N)))
+			if x, y := &regs[b], regs[i.C]; x.IsNumber() && y.IsNumber() && numconv.InInt64Range(x.Number()) && numconv.InInt64Range(y.Number()) {
+				res := float64(int32(int64(x.Number())) | int32(int64(y.Number())))
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
@@ -1951,10 +1945,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpBitXor:
 			a, b := i.A, i.B
-			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
-				res := float64(int32(int64(x.N)) ^ int32(int64(y.N)))
+			if x, y := &regs[b], regs[i.C]; x.IsNumber() && y.IsNumber() && numconv.InInt64Range(x.Number()) && numconv.InInt64Range(y.Number()) {
+				res := float64(int32(int64(x.Number())) ^ int32(int64(y.Number())))
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
@@ -1962,10 +1956,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpShl:
 			a, b := i.A, i.B
-			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
-				res := float64(int32(int64(x.N)) << (uint32(int64(y.N)) & 31))
+			if x, y := &regs[b], regs[i.C]; x.IsNumber() && y.IsNumber() && numconv.InInt64Range(x.Number()) && numconv.InInt64Range(y.Number()) {
+				res := float64(int32(int64(x.Number())) << (uint32(int64(y.Number())) & 31))
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
@@ -1973,10 +1967,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpShr:
 			a, b := i.A, i.B
-			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
-				res := float64(int32(int64(x.N)) >> (uint32(int64(y.N)) & 31))
+			if x, y := &regs[b], regs[i.C]; x.IsNumber() && y.IsNumber() && numconv.InInt64Range(x.Number()) && numconv.InInt64Range(y.Number()) {
+				res := float64(int32(int64(x.Number())) >> (uint32(int64(y.Number())) & 31))
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
@@ -1984,10 +1978,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpUShr:
 			a, b := i.A, i.B
-			if x, y := &regs[b], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject && numconv.InInt64Range(x.N) && numconv.InInt64Range(y.N) {
-				res := float64(uint32(int64(x.N)) >> (uint32(int64(y.N)) & 31))
+			if x, y := &regs[b], regs[i.C]; x.IsNumber() && y.IsNumber() && numconv.InInt64Range(x.Number()) && numconv.InInt64Range(y.Number()) {
+				res := float64(uint32(int64(x.Number())) >> (uint32(int64(y.Number())) & 31))
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
@@ -1995,10 +1989,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpAddK:
 			a, b := i.A, i.B
-			if x := &regs[b]; x.O == storage.NumberObject {
-				res := x.N + fp.Consts[i.C].N
+			if x := &regs[b]; x.IsNumber() {
+				res := x.Number() + fp.Consts[i.C].Number()
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
@@ -2009,10 +2003,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpSubK:
 			a, b := i.A, i.B
-			if x := &regs[b]; x.O == storage.NumberObject {
-				res := x.N - fp.Consts[i.C].N
+			if x := &regs[b]; x.IsNumber() {
+				res := x.Number() - fp.Consts[i.C].Number()
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
@@ -2023,10 +2017,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpMulK:
 			a, b := i.A, i.B
-			if x := &regs[b]; x.O == storage.NumberObject {
-				res := float64(x.N * fp.Consts[i.C].N)
+			if x := &regs[b]; x.IsNumber() {
+				res := float64(x.Number() * fp.Consts[i.C].Number())
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
@@ -2037,10 +2031,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpDivK:
 			a, b := i.A, i.B
-			if x := &regs[b]; x.O == storage.NumberObject {
-				res := x.N / fp.Consts[i.C].N
+			if x := &regs[b]; x.IsNumber() {
+				res := x.Number() / fp.Consts[i.C].Number()
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
@@ -2048,11 +2042,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpModK:
 			a, b := i.A, i.B
-			if x, y := &regs[b], fp.Consts[i.C]; x.O == storage.NumberObject {
-				if xi, yi := int32(x.N), int32(y.N); (xi > 0 || math.Float64bits(x.N) == 0) && yi > 0 && float64(xi) == x.N && float64(yi) == y.N {
+			if x, y := &regs[b], fp.Consts[i.C]; x.IsNumber() {
+				if xi, yi := int32(x.Number()), int32(y.Number()); (xi > 0 || math.Float64bits(x.Number()) == 0) && yi > 0 && float64(xi) == x.Number() && float64(yi) == y.Number() {
 					res := float64(xi % yi)
 					if a == b {
-						x.N = res
+						x.UpdateNumber(res)
 					} else {
 						storage.SetNumber(&regs[a], res)
 					}
@@ -2061,8 +2055,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpBitAndK:
 			a, b, mask, fuse := i.A, i.B, i.C, i.FuseNext
-			if x := &regs[b]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-				v := int32(int64(x.N)) & mask
+			if x := &regs[b]; x.IsNumber() && numconv.InInt64Range(x.Number()) {
+				v := int32(int64(x.Number())) & mask
 				if fuse {
 					n := &code[pc]
 					if n.Op == bytecode.OpShlK {
@@ -2077,14 +2071,14 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							if other == nA {
 								other = n2.C
 							}
-							if y := &regs[other]; y.O == storage.NumberObject {
+							if y := &regs[other]; y.IsNumber() {
 								if n.Flags&bytecode.FlagDiscard == 0 {
 									storage.SetNumber(&regs[nA], shl)
 								}
 								if validateExec {
 									ag.checkStep(fp, pc+1, slices.Clip(regs))
 								}
-								y.N += shl
+								y.UpdateNumber(y.Number() + shl)
 								pc += 2
 								continue
 							}
@@ -2094,13 +2088,13 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						continue
 					}
 					if a == b {
-						x.N = float64(v)
+						x.UpdateNumber(float64(v))
 					} else {
 						storage.SetNumber(&regs[a], float64(v))
 					}
 					if n.Op == bytecode.OpSetIndex || n.Op == bytecode.OpSetIndexStrict {
-						if ao, ak := regs[n.A].O, regs[n.B]; ao != nil && ak.O == storage.NumberObject {
-							if j := int(ak.N); float64(j) == ak.N {
+						if ao, ak := regs[n.A].RawObject(), regs[n.B]; ao != nil && ak.IsNumber() {
+							if j := int(ak.Number()); float64(j) == ak.Number() {
 								if ao.Pinned&storage.PackedMask != 0 {
 									if ao.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 										if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
@@ -2113,7 +2107,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										pc++
 										continue
 									}
-								} else if uint(j) < uint(ao.Raw().ElemCount()) && ao.Raw().Elem(j).O != storage.HoleObject && !ao.Raw().ElemsShared() {
+								} else if uint(j) < uint(ao.Raw().ElemCount()) && !ao.Raw().Elem(j).IsHole() && !ao.Raw().ElemsShared() {
 									storage.SetNumber(ao.Raw().ElemRef(j), float64(v))
 									pc++
 									continue
@@ -2125,7 +2119,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					goto addLoaded
 				}
 				if a == b {
-					x.N = float64(v)
+					x.UpdateNumber(float64(v))
 				} else {
 					storage.SetNumber(&regs[a], float64(v))
 				}
@@ -2133,10 +2127,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpBitOrK:
 			a, b := i.A, i.B
-			if x := &regs[b]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-				res := float64(int32(int64(x.N)) | i.C)
+			if x := &regs[b]; x.IsNumber() && numconv.InInt64Range(x.Number()) {
+				res := float64(int32(int64(x.Number())) | i.C)
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
@@ -2144,10 +2138,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpShlK:
 			a, b := i.A, i.B
-			if x := &regs[b]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-				res := float64(int32(int64(x.N)) << (uint32(i.C) & 31))
+			if x := &regs[b]; x.IsNumber() && numconv.InInt64Range(x.Number()) {
+				res := float64(int32(int64(x.Number())) << (uint32(i.C) & 31))
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
@@ -2158,12 +2152,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpShrK:
 			a, b, fuse, fuse3 := i.A, i.B, i.FuseNext, i.FuseCompound
-			if x := &regs[b]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-				res := float64(int32(int64(x.N)) >> (uint32(i.C) & 31))
+			if x := &regs[b]; x.IsNumber() && numconv.InInt64Range(x.Number()) {
+				res := float64(int32(int64(x.Number())) >> (uint32(i.C) & 31))
 				if fuse3 {
 					n := &code[pc]
-					if y := regs[n.B]; y.O == storage.NumberObject && numconv.InInt64Range(y.N) {
-						res2 := float64(int32(int64(y.N)) >> (uint32(n.C) & 31))
+					if y := regs[n.B]; y.IsNumber() && numconv.InInt64Range(y.Number()) {
+						res2 := float64(int32(int64(y.Number())) >> (uint32(n.C) & 31))
 						n2 := &code[pc+1]
 						if n2.A != a {
 							storage.SetNumber(&regs[a], res)
@@ -2177,7 +2171,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 				}
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
@@ -2187,11 +2181,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					if other == a {
 						other = n.C
 					}
-					if y := &regs[other]; y.O == storage.NumberObject {
+					if y := &regs[other]; y.IsNumber() {
 						if validateExec {
 							ag.checkStep(fp, pc, slices.Clip(regs))
 						}
-						y.N += res
+						y.UpdateNumber(y.Number() + res)
 						pc++
 					}
 				}
@@ -2199,10 +2193,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpUShrK:
 			a, b := i.A, i.B
-			if x := &regs[b]; x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-				res := float64(uint32(int64(x.N)) >> (uint32(i.C) & 31))
+			if x := &regs[b]; x.IsNumber() && numconv.InInt64Range(x.Number()) {
+				res := float64(uint32(int64(x.Number())) >> (uint32(i.C) & 31))
 				if a == b {
-					x.N = res
+					x.UpdateNumber(res)
 				} else {
 					storage.SetNumber(&regs[a], res)
 				}
@@ -2210,25 +2204,25 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpNeg:
 			a, b := i.A, i.B
-			if x := &regs[b]; x.O == storage.NumberObject {
+			if x := &regs[b]; x.IsNumber() {
 				if a == b {
-					x.N = -x.N
+					x.UpdateNumber(-x.Number())
 				} else {
-					storage.SetNumber(&regs[a], -x.N)
+					storage.SetNumber(&regs[a], -x.Number())
 				}
 				continue
 			}
 		case bytecode.OpPlus:
-			if x := regs[i.B]; x.O == storage.NumberObject {
-				storage.SetNumber(&regs[i.A], x.N)
+			if x := regs[i.B]; x.IsNumber() {
+				storage.SetNumber(&regs[i.A], x.Number())
 				continue
 			}
 		case bytecode.OpInc:
 			a, b, fuse, fuse3 := i.A, i.B, i.FuseNext, i.FuseCompound
-			if x := &regs[b]; x.O == storage.NumberObject {
-				k := x.N + 1
+			if x := &regs[b]; x.IsNumber() {
+				k := x.Number() + 1
 				if a == b {
-					x.N = k
+					x.UpdateNumber(k)
 				} else {
 					storage.SetNumber(&regs[a], k)
 				}
@@ -2236,12 +2230,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					// The comparison can use the value just written to its left operand.
 					n := &code[pc]
 					if n.Op == bytecode.OpLoopLt && n.B == a {
-						if y := regs[n.C]; y.O == storage.NumberObject {
+						if y := regs[n.C]; y.IsNumber() {
 							if validateExec {
 								ag.checkStep(fp, pc, slices.Clip(regs))
 							}
 							pc++
-							if k < y.N {
+							if k < y.Number() {
 								if ag.InterruptFlag.Load() {
 									goto slow
 								}
@@ -2252,12 +2246,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					} else if n.B == a {
 						switch n.Op {
 						case bytecode.OpLoopLe:
-							if y := regs[n.C]; y.O == storage.NumberObject {
+							if y := regs[n.C]; y.IsNumber() {
 								if validateExec {
 									ag.checkStep(fp, pc, slices.Clip(regs))
 								}
 								pc++
-								if k <= y.N {
+								if k <= y.Number() {
 									if ag.InterruptFlag.Load() {
 										goto slow
 									}
@@ -2270,7 +2264,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								ag.checkStep(fp, pc, slices.Clip(regs))
 							}
 							pc++
-							if k < fp.Consts[n.C].N {
+							if k < fp.Consts[n.C].Number() {
 								if ag.InterruptFlag.Load() {
 									goto slow
 								}
@@ -2282,7 +2276,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								ag.checkStep(fp, pc, slices.Clip(regs))
 							}
 							pc++
-							if k <= fp.Consts[n.C].N {
+							if k <= fp.Consts[n.C].Number() {
 								if ag.InterruptFlag.Load() {
 									goto slow
 								}
@@ -2296,17 +2290,17 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				if fuse3 && !ag.InterruptFlag.Load() {
 					n := &code[pc]
 					n2 := &code[pc+1]
-					if y := *ag.frames[len(ag.frames)-1].cl.Fn.Upvals[n.B].P; y.O == storage.NumberObject {
+					if y := *ag.frames[len(ag.frames)-1].cl.Fn.Upvals[n.B].P; y.IsNumber() {
 						var taken bool
 						if n2.Op == bytecode.OpLoopLt {
-							taken = k < y.N
+							taken = k < y.Number()
 						} else {
-							taken = k <= y.N
+							taken = k <= y.Number()
 						}
 						if taken {
 							pc = int(n2.A)
 						} else {
-							storage.SetNumber(&regs[n.A], y.N)
+							storage.SetNumber(&regs[n.A], y.Number())
 							pc += 2
 						}
 						continue
@@ -2316,10 +2310,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpDec:
 			a, b, fuse := i.A, i.B, i.FuseNext
-			if x := &regs[b]; x.O == storage.NumberObject {
-				k := x.N - 1
+			if x := &regs[b]; x.IsNumber() {
+				k := x.Number() - 1
 				if a == b {
-					x.N = k
+					x.UpdateNumber(k)
 				} else {
 					storage.SetNumber(&regs[a], k)
 				}
@@ -2334,7 +2328,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							ag.checkStep(fp, pc, slices.Clip(regs))
 						}
 						pc++
-						if k >= fp.Consts[n.C].N {
+						if k >= fp.Consts[n.C].Number() {
 							if ag.InterruptFlag.Load() {
 								goto slow
 							}
@@ -2346,7 +2340,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							ag.checkStep(fp, pc, slices.Clip(regs))
 						}
 						pc++
-						if k > fp.Consts[n.C].N {
+						if k > fp.Consts[n.C].Number() {
 							if ag.InterruptFlag.Load() {
 								goto slow
 							}
@@ -2371,9 +2365,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpPostInc:
 			a, b := i.A, i.B
-			if x := &regs[b]; x.O == storage.NumberObject {
-				k := x.N
-				x.N = k + 1
+			if x := &regs[b]; x.IsNumber() {
+				k := x.Number()
+				x.UpdateNumber(k + 1)
 				if !i.FuseCompound {
 					if a != b {
 						storage.SetNumber(&regs[a], k)
@@ -2394,10 +2388,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					continue
 				}
 				n := &code[pc]
-				if bv := regs[n.B]; bv.O == storage.NumberObject && numconv.InInt64Range(bv.N) {
-					v := int32(int64(bv.N)) & n.C
+				if bv := regs[n.B]; bv.IsNumber() && numconv.InInt64Range(bv.Number()) {
+					v := int32(int64(bv.Number())) & n.C
 					n2 := &code[pc+1]
-					if ao := regs[n2.A].O; ao != nil {
+					if ao := regs[n2.A].RawObject(); ao != nil {
 						if ao.Pinned&storage.PackedMask != 0 {
 							if ao.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 								if nums := ao.Raw().Nums(); uint(j) < uint(len(nums)) {
@@ -2412,7 +2406,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								pc += 2
 								continue
 							}
-						} else if uint(j) < uint(ao.Raw().ElemCount()) && ao.Raw().Elem(j).O != storage.HoleObject && !ao.Raw().ElemsShared() {
+						} else if uint(j) < uint(ao.Raw().ElemCount()) && !ao.Raw().Elem(j).IsHole() && !ao.Raw().ElemsShared() {
 							storage.SetNumber(&regs[n.A], float64(v))
 							storage.SetNumber(ao.Raw().ElemRef(j), float64(v))
 							pc += 2
@@ -2436,12 +2430,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpPostDec:
 			a, b := i.A, i.B
-			if x := &regs[b]; x.O == storage.NumberObject {
-				k := x.N
+			if x := &regs[b]; x.IsNumber() {
+				k := x.Number()
 				if a != b {
 					storage.SetNumber(&regs[a], k)
 				}
-				x.N = k - 1
+				x.UpdateNumber(k - 1)
 				if !i.FuseNext {
 					continue
 				}
@@ -2452,7 +2446,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						ag.checkStep(fp, pc, slices.Clip(regs))
 					}
 					pc++
-					if k > fp.Consts[n.C].N {
+					if k > fp.Consts[n.C].Number() {
 						if ag.InterruptFlag.Load() {
 							goto slow
 						}
@@ -2464,17 +2458,17 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpIncGetIndex:
 			fuse3, unroll := i.FuseCompound, i.Flags&bytecode.FlagUnrollIncGetIndex != 0
-			if x := &regs[i.B]; x.O == storage.NumberObject {
-				k := x.N + 1
+			if x := &regs[i.B]; x.IsNumber() {
+				k := x.Number() + 1
 				if i.A == i.B {
-					x.N = k
+					x.UpdateNumber(k)
 				} else {
 					storage.SetNumber(&regs[i.A], k)
 				}
 				// The next instruction is an OpGetIndex with the key k. It runs here only when it
 				// reads an element, as in its own fast path, and runs on its own otherwise.
 				n := &code[pc]
-				if o := regs[n.B].O; o != nil {
+				if o := regs[n.B].RawObject(); o != nil {
 					if j := int(k); float64(j) == k {
 						if o.Pinned&storage.PackedNums != 0 {
 							if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
@@ -2485,22 +2479,22 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									if other == n.A {
 										other = n2.C
 									}
-									if y := &regs[other]; y.O == storage.NumberObject {
+									if y := &regs[other]; y.IsNumber() {
 										if n2.A != n.A && n.Flags&bytecode.FlagDiscard == 0 {
 											storage.SetNumber(&regs[n.A], val)
 										}
-										acc := y.N + val
+										acc := y.Number() + val
 										accReg := n2.A
 										if unroll {
 											// fp.Code is sliced so that the capacity of code need not stay live across the dispatch loop.
 											c := fp.Code[pc+2 : pc+8]
 											x1, x2 := &regs[c[0].B], &regs[c[3].B]
-											if x1.O == storage.NumberObject && x2.O == storage.NumberObject {
-												k1, k2 := x1.N+1, x2.N+1
+											if x1.IsNumber() && x2.IsNumber() {
+												k1, k2 := x1.Number()+1, x2.Number()+1
 												j1, j2 := int(k1), int(k2)
 												if float64(j1) == k1 && float64(j2) == k2 && uint(j1) < uint(len(nums)) && uint(j2) < uint(len(nums)) {
-													x1.N = k1
-													x2.N = k2
+													x1.UpdateNumber(k1)
+													x2.UpdateNumber(k2)
 													v1, v2 := nums[j1], nums[j2]
 													acc1 := acc + v1
 													if c[1].Flags&bytecode.FlagDiscard == 0 {
@@ -2511,13 +2505,13 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 													}
 													if ma2A := c[5].A; ma2A != accReg {
 														if accReg == other {
-															y.N = acc1
+															y.UpdateNumber(acc1)
 														} else {
 															storage.SetNumber(&regs[accReg], acc1)
 														}
 														storage.SetNumber(&regs[ma2A], acc1+v2)
 													} else if accReg == other {
-														y.N = acc1 + v2
+														y.UpdateNumber(acc1 + v2)
 													} else {
 														storage.SetNumber(&regs[ma2A], acc1+v2)
 													}
@@ -2527,7 +2521,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 											}
 										}
 										if accReg == other {
-											y.N = acc
+											y.UpdateNumber(acc)
 										} else {
 											storage.SetNumber(&regs[accReg], acc)
 										}
@@ -2548,21 +2542,21 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									if other == n.A {
 										other = n2.C
 									}
-									if y := &regs[other]; y.O == storage.NumberObject {
+									if y := &regs[other]; y.IsNumber() {
 										if n2.A != n.A && n.Flags&bytecode.FlagDiscard == 0 {
 											storage.SetNumber(&regs[n.A], val)
 										}
-										acc := y.N + val
+										acc := y.Number() + val
 										accReg := n2.A
 										if unroll {
 											c := fp.Code[pc+2 : pc+8]
 											x1, x2 := &regs[c[0].B], &regs[c[3].B]
-											if x1.O == storage.NumberObject && x2.O == storage.NumberObject {
-												k1, k2 := x1.N+1, x2.N+1
+											if x1.IsNumber() && x2.IsNumber() {
+												k1, k2 := x1.Number()+1, x2.Number()+1
 												j1, j2 := int(k1), int(k2)
 												if float64(j1) == k1 && float64(j2) == k2 && uint(j1) < uint(len(ints)) && uint(j2) < uint(len(ints)) {
-													x1.N = k1
-													x2.N = k2
+													x1.UpdateNumber(k1)
+													x2.UpdateNumber(k2)
 													v1, v2 := float64(ints[j1]), float64(ints[j2])
 													acc1 := acc + v1
 													if c[1].Flags&bytecode.FlagDiscard == 0 {
@@ -2573,13 +2567,13 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 													}
 													if ma2A := c[5].A; ma2A != accReg {
 														if accReg == other {
-															y.N = acc1
+															y.UpdateNumber(acc1)
 														} else {
 															storage.SetNumber(&regs[accReg], acc1)
 														}
 														storage.SetNumber(&regs[ma2A], acc1+v2)
 													} else if accReg == other {
-														y.N = acc1 + v2
+														y.UpdateNumber(acc1 + v2)
 													} else {
 														storage.SetNumber(&regs[ma2A], acc1+v2)
 													}
@@ -2589,7 +2583,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 											}
 										}
 										if accReg == other {
-											y.N = acc
+											y.UpdateNumber(acc)
 										} else {
 											storage.SetNumber(&regs[accReg], acc)
 										}
@@ -2601,7 +2595,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								pc++
 							}
 						} else if uint(j) < uint(o.Raw().ElemCount()) {
-							if e := o.Raw().Elem(j); e.O != storage.HoleObject {
+							if e := o.Raw().Elem(j); !e.IsHole() {
 								regs[n.A] = e
 								pc++
 							}
@@ -2614,16 +2608,16 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// Only an integer key can read an element, and a counter that is not one takes the
 			// switch below. The test comes before the stores: a write barrier does not keep
 			// floating-point registers, so no float may be needed after the second store.
-			if x := &regs[i.B]; x.O == storage.NumberObject {
-				if k, j := x.N, int(x.N); float64(j) == k {
+			if x := &regs[i.B]; x.IsNumber() {
+				if k, j := x.Number(), int(x.Number()); float64(j) == k {
 					fuse3 := i.FuseCompound
 					if i.Flags&bytecode.FlagDiscard == 0 {
 						storage.SetNumber(&regs[i.A], k)
 					}
-					x.N = k + 1
+					x.UpdateNumber(k + 1)
 					// As in OpIncGetIndex.
 					n := &code[pc]
-					if o := regs[n.B].O; o != nil {
+					if o := regs[n.B].RawObject(); o != nil {
 						if o.Pinned&storage.PackedNums != 0 {
 							if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
 								val := nums[j]
@@ -2666,13 +2660,13 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								continue
 							}
 						} else if uint(j) < uint(o.Raw().ElemCount()) {
-							if e := o.Raw().Elem(j); e.O != storage.HoleObject {
-								if fuse3 && e.O == storage.NumberObject && numconv.InInt64Range(e.N) {
+							if e := o.Raw().Elem(j); !e.IsHole() {
+								if fuse3 && e.IsNumber() && numconv.InInt64Range(e.Number()) {
 									n2 := &code[pc+1]
 									if n2.A != n.A && n.Flags&bytecode.FlagDiscard == 0 {
-										storage.SetNumber(&regs[n.A], e.N)
+										storage.SetNumber(&regs[n.A], e.Number())
 									}
-									iv := int32(int64(e.N))
+									iv := int32(int64(e.Number()))
 									if n2.Op == bytecode.OpShrK {
 										storage.SetNumber(&regs[n2.A], float64(iv>>(uint32(n2.C)&31)))
 									} else {
@@ -2694,23 +2688,23 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpLt:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				regs[i.A] = storage.Bool(x.N < y.N)
+			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				regs[i.A] = storage.Bool(x.Number() < y.Number())
 				continue
 			}
 		case bytecode.OpLe:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				regs[i.A] = storage.Bool(x.N <= y.N)
+			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				regs[i.A] = storage.Bool(x.Number() <= y.Number())
 				continue
 			}
 		case bytecode.OpGt:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				regs[i.A] = storage.Bool(x.N > y.N)
+			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				regs[i.A] = storage.Bool(x.Number() > y.Number())
 				continue
 			}
 		case bytecode.OpGe:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				regs[i.A] = storage.Bool(x.N >= y.N)
+			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				regs[i.A] = storage.Bool(x.Number() >= y.Number())
 				continue
 			}
 		case bytecode.OpEq, bytecode.OpNe:
@@ -2719,15 +2713,15 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// interned strings, which differ in content when they are different objects.
 			x, y := regs[i.B], regs[i.C]
 			eq, known := false, true
-			if x.O == storage.NumberObject && y.O == storage.NumberObject {
-				eq = x.N == y.N
-			} else if x.O == y.O && math.Float64bits(x.N) == math.Float64bits(y.N) {
+			if x.IsNumber() && y.IsNumber() {
+				eq = x.Number() == y.Number()
+			} else if x.RawObject() == y.RawObject() && x.RawBits() == y.RawBits() {
 				eq = true
 			} else if xn, yn := x.IsNullish(), y.IsNullish(); xn || yn {
 				eq = xn && yn || x.IsHTMLDDA() || y.IsHTMLDDA()
-			} else if x.O.Kind >= storage.KindFirstObject && y.O.Kind >= storage.KindFirstObject {
-				eq = x.O == y.O
-			} else if x.O == y.O || x.O.Flags()&y.O.Flags()&storage.ObjInterned == 0 {
+			} else if x.RawObject().Kind >= storage.KindFirstObject && y.RawObject().Kind >= storage.KindFirstObject {
+				eq = x.RawObject() == y.RawObject()
+			} else if x.RawObject() == y.RawObject() || x.RawObject().Flags()&y.RawObject().Flags()&storage.ObjInterned == 0 {
 				known = false
 			}
 			if known {
@@ -2736,10 +2730,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpNot:
 			// ToBoolean, for the kinds it can tell without a call, as in OpJumpIf.
-			if v := regs[i.B]; v.O == storage.NumberObject {
-				regs[i.A] = storage.Bool(v.N == 0 || v.N != v.N)
+			if v := regs[i.B]; v.IsNumber() {
+				regs[i.A] = storage.Bool(v.Number() == 0 || v.Number() != v.Number())
 				continue
-			} else if o := v.O; o == nil || o.Kind <= storage.KindFalse {
+			} else if o := v.RawObject(); o == nil || o.Kind <= storage.KindFalse {
 				regs[i.A] = storage.Bool(true)
 				continue
 			} else if o.Kind == storage.KindTrue || o.Kind >= storage.KindObject {
@@ -2756,8 +2750,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// ToBoolean, for the kinds it can tell without a call.
 			v := regs[i.B]
 			t, known := false, true
-			if o := v.O; o == storage.NumberObject {
-				t = v.N != 0 && v.N == v.N
+			if o := v.RawObject(); o == storage.NumberObject {
+				t = v.Number() != 0 && v.Number() == v.Number()
 			} else if o == nil {
 				t = false
 			} else if k := o.Kind; k == storage.KindTrue {
@@ -2787,39 +2781,39 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 			continue
 		case bytecode.OpJumpIfUndef:
-			if regs[i.B].O == nil {
+			if regs[i.B].IsUndefined() {
 				pc = int(i.A)
 			}
 			continue
 		case bytecode.OpJumpIfNotUndef:
-			if regs[i.B].O != nil {
+			if !regs[i.B].IsUndefined() {
 				pc = int(i.A)
 			}
 			continue
 		case bytecode.OpJumpNotLt:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				if !(x.N < y.N) {
+			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				if !(x.Number() < y.Number()) {
 					pc = int(i.A)
 				}
 				continue
 			}
 		case bytecode.OpJumpNotLe:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				if !(x.N <= y.N) {
+			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				if !(x.Number() <= y.Number()) {
 					pc = int(i.A)
 				}
 				continue
 			}
 		case bytecode.OpJumpNotGt:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				if !(x.N > y.N) {
+			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				if !(x.Number() > y.Number()) {
 					pc = int(i.A)
 				}
 				continue
 			}
 		case bytecode.OpJumpNotGe:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				if !(x.N >= y.N) {
+			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				if !(x.Number() >= y.Number()) {
 					pc = int(i.A)
 				}
 				continue
@@ -2828,15 +2822,15 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// The same cases as OpEq.
 			x, y := regs[i.B], regs[i.C]
 			eq, known := false, true
-			if x.O == storage.NumberObject && y.O == storage.NumberObject {
-				eq = x.N == y.N
-			} else if x.O == y.O && math.Float64bits(x.N) == math.Float64bits(y.N) {
+			if x.IsNumber() && y.IsNumber() {
+				eq = x.Number() == y.Number()
+			} else if x.RawObject() == y.RawObject() && x.RawBits() == y.RawBits() {
 				eq = true
 			} else if xn, yn := x.IsNullish(), y.IsNullish(); xn || yn {
 				eq = xn && yn || x.IsHTMLDDA() || y.IsHTMLDDA()
-			} else if x.O.Kind >= storage.KindFirstObject && y.O.Kind >= storage.KindFirstObject {
-				eq = x.O == y.O
-			} else if x.O == y.O || x.O.Flags()&y.O.Flags()&storage.ObjInterned == 0 {
+			} else if x.RawObject().Kind >= storage.KindFirstObject && y.RawObject().Kind >= storage.KindFirstObject {
+				eq = x.RawObject() == y.RawObject()
+			} else if x.RawObject() == y.RawObject() || x.RawObject().Flags()&y.RawObject().Flags()&storage.ObjInterned == 0 {
 				known = false
 			}
 			if known {
@@ -2847,103 +2841,103 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpJumpNotSEq:
 			// All cases of IsStrictlyEqual except two distinct string or BigInt heap values.
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				if x.N != y.N {
+			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				if x.Number() != y.Number() {
 					pc = int(i.A)
 				}
 				continue
-			} else if x.O == y.O {
-				if math.Float64bits(x.N) != math.Float64bits(y.N) {
+			} else if x.RawObject() == y.RawObject() {
+				if x.RawBits() != y.RawBits() {
 					pc = int(i.A)
 				}
 				continue
-			} else if x.O == nil || y.O == nil || x.O.Kind != y.O.Kind ||
-				(x.O.Kind != storage.KindString && x.O.Kind != storage.KindBigInt) ||
-				x.O.Flags()&y.O.Flags()&storage.ObjInterned != 0 {
+			} else if x.IsUndefined() || y.IsUndefined() || x.RawObject().Kind != y.RawObject().Kind ||
+				(x.RawObject().Kind != storage.KindString && x.RawObject().Kind != storage.KindBigInt) ||
+				x.RawObject().Flags()&y.RawObject().Flags()&storage.ObjInterned != 0 {
 				pc = int(i.A)
 				continue
 			}
 		case bytecode.OpJumpNotSNe:
 			// The same cases as OpJumpNotSEq.
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				if x.N == y.N {
+			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				if x.Number() == y.Number() {
 					pc = int(i.A)
 				}
 				continue
-			} else if x.O == y.O {
-				if math.Float64bits(x.N) == math.Float64bits(y.N) {
+			} else if x.RawObject() == y.RawObject() {
+				if x.RawBits() == y.RawBits() {
 					pc = int(i.A)
 				}
 				continue
-			} else if x.O == nil || y.O == nil || x.O.Kind != y.O.Kind ||
-				(x.O.Kind != storage.KindString && x.O.Kind != storage.KindBigInt) ||
-				x.O.Flags()&y.O.Flags()&storage.ObjInterned != 0 {
+			} else if x.IsUndefined() || y.IsUndefined() || x.RawObject().Kind != y.RawObject().Kind ||
+				(x.RawObject().Kind != storage.KindString && x.RawObject().Kind != storage.KindBigInt) ||
+				x.RawObject().Flags()&y.RawObject().Flags()&storage.ObjInterned != 0 {
 				continue
 			}
 		case bytecode.OpStrictEq, bytecode.OpStrictNe:
 			// The same cases as OpJumpNotSEq.
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				regs[i.A] = storage.Bool((x.N == y.N) == (i.Op == bytecode.OpStrictEq))
+			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				regs[i.A] = storage.Bool((x.Number() == y.Number()) == (i.Op == bytecode.OpStrictEq))
 				continue
-			} else if x.O == y.O {
-				regs[i.A] = storage.Bool((math.Float64bits(x.N) == math.Float64bits(y.N)) == (i.Op == bytecode.OpStrictEq))
+			} else if x.RawObject() == y.RawObject() {
+				regs[i.A] = storage.Bool((x.RawBits() == y.RawBits()) == (i.Op == bytecode.OpStrictEq))
 				continue
-			} else if x.O == nil || y.O == nil || x.O.Kind != y.O.Kind ||
-				(x.O.Kind != storage.KindString && x.O.Kind != storage.KindBigInt) ||
-				x.O.Flags()&y.O.Flags()&storage.ObjInterned != 0 {
+			} else if x.IsUndefined() || y.IsUndefined() || x.RawObject().Kind != y.RawObject().Kind ||
+				(x.RawObject().Kind != storage.KindString && x.RawObject().Kind != storage.KindBigInt) ||
+				x.RawObject().Flags()&y.RawObject().Flags()&storage.ObjInterned != 0 {
 				regs[i.A] = storage.Bool(i.Op != bytecode.OpStrictEq)
 				continue
 			}
 		case bytecode.OpJumpNotLtK:
-			if x := regs[i.B]; x.O == storage.NumberObject {
-				if !(x.N < fp.Consts[i.C].N) {
+			if x := regs[i.B]; x.IsNumber() {
+				if !(x.Number() < fp.Consts[i.C].Number()) {
 					pc = int(i.A)
 				}
 				continue
 			}
 		case bytecode.OpJumpNotLeK:
-			if x := regs[i.B]; x.O == storage.NumberObject {
-				if !(x.N <= fp.Consts[i.C].N) {
+			if x := regs[i.B]; x.IsNumber() {
+				if !(x.Number() <= fp.Consts[i.C].Number()) {
 					pc = int(i.A)
 				}
 				continue
 			}
 		case bytecode.OpJumpNotGtK:
-			if x := regs[i.B]; x.O == storage.NumberObject {
-				if !(x.N > fp.Consts[i.C].N) {
+			if x := regs[i.B]; x.IsNumber() {
+				if !(x.Number() > fp.Consts[i.C].Number()) {
 					pc = int(i.A)
 				}
 				continue
 			}
 		case bytecode.OpJumpNotGeK:
-			if x := regs[i.B]; x.O == storage.NumberObject {
-				if !(x.N >= fp.Consts[i.C].N) {
+			if x := regs[i.B]; x.IsNumber() {
+				if !(x.Number() >= fp.Consts[i.C].Number()) {
 					pc = int(i.A)
 				}
 				continue
 			}
 		case bytecode.OpJumpNotSEqK:
-			if x := regs[i.B]; x.O != storage.NumberObject || x.N != fp.Consts[i.C].N {
+			if x := regs[i.B]; !x.IsNumber() || x.Number() != fp.Consts[i.C].Number() {
 				pc = int(i.A)
 			}
 			continue
 		case bytecode.OpJumpNotSNeK:
-			if x := regs[i.B]; x.O == storage.NumberObject && x.N == fp.Consts[i.C].N {
+			if x := regs[i.B]; x.IsNumber() && x.Number() == fp.Consts[i.C].Number() {
 				pc = int(i.A)
 			}
 			continue
 		case bytecode.OpJumpNotSEqP:
-			if regs[i.B].O != primObjects[i.C] {
+			if regs[i.B].RawObject() != primObjects[i.C] {
 				pc = int(i.A)
 			}
 			continue
 		case bytecode.OpJumpNotSNeP:
-			if regs[i.B].O == primObjects[i.C] {
+			if regs[i.B].RawObject() == primObjects[i.C] {
 				pc = int(i.A)
 			}
 			continue
 		case bytecode.OpJumpIfInt:
-			if x := regs[i.B]; x.O == storage.NumberObject && x.N == float64(i.C) {
+			if x := regs[i.B]; x.IsNumber() && x.Number() == float64(i.C) {
 				pc = int(i.A)
 			}
 			continue
@@ -2951,12 +2945,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// An ordinary function whose prototype property the cache holds, with the
 			// @@hasInstance of %Function.prototype%: OrdinaryHasInstance walks the prototype
 			// chain of b, unless a proxy is on it.
-			if co := regs[i.C].O; co != nil && !ag.InterruptFlag.Load() {
+			if co := regs[i.C].RawObject(); co != nil && !ag.InterruptFlag.Load() {
 				c := &fp.Caches[code[pc].A]
 				if co.Shape() == c.Shape && c.Kind == storage.CacheOwn && c.Epoch == ag.ProtoEpoch && co.Class == storage.ClassFunction && co.Fn != nil && co.Fn.Bound == nil {
-					if p := co.Raw().Slot(int(c.Slot)).O; p != nil && p.Kind >= storage.KindFirstObject {
+					if p := co.Raw().Slot(int(c.Slot)).RawObject(); p != nil && p.Kind >= storage.KindFirstObject {
 						r, known := false, true
-						if o := regs[i.B].O; o != nil && o.Kind >= storage.KindFirstObject {
+						if o := regs[i.B].RawObject(); o != nil && o.Kind >= storage.KindFirstObject {
 							for steps, h := 0, o; ; steps++ {
 								if steps >= storage.PollInterval {
 									known = false
@@ -2995,19 +2989,19 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpArrayPush:
-			if o := regs[i.A].O; o.Pinned&storage.PackedMask != 0 {
+			if o := regs[i.A].RawObject(); o.Pinned&storage.PackedMask != 0 {
 				if o.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
-					if v := regs[i.B]; v.O == storage.NumberObject {
+					if v := regs[i.B]; v.IsNumber() {
 						if nums := o.Raw().Nums(); len(nums) < cap(nums) {
 							n := len(nums)
 							o.Raw().ExtendNums(n + 1)
-							o.Raw().SetNum(n, v.N)
+							o.Raw().SetNum(n, v.Number())
 							o.Raw().SetLength(uint32(n + 1))
 							continue
 						}
 					}
-				} else if v := regs[i.B]; v.O == storage.NumberObject {
-					if iv := int32(v.N); float64(iv) == v.N && (iv != 0 || math.Float64bits(v.N) == 0) {
+				} else if v := regs[i.B]; v.IsNumber() {
+					if iv := int32(v.Number()); float64(iv) == v.Number() && (iv != 0 || math.Float64bits(v.Number()) == 0) {
 						if ints := o.Raw().Ints(); len(ints) < cap(ints) {
 							n := len(ints)
 							o.Raw().ExtendInts(n + 1)
@@ -3024,7 +3018,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				continue
 			}
 		case bytecode.OpDefineFieldK:
-			o := regs[i.A].O
+			o := regs[i.A].RawObject()
 			if c := &fp.Caches[i.B]; o.Shape() == c.Shape && c.Kind == storage.CacheAdd {
 				if n := o.Raw().SlotCount(); n < o.Raw().SlotRoom() {
 					if validateExec {
@@ -3045,7 +3039,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				// does not stay in registers across the tests of the cache.
 				v := regs[b]
 				regs[a+1] = v
-				o := v.O
+				o := v.RawObject()
 				if o == nil {
 					break
 				}
@@ -3110,12 +3104,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// f is the callee and first the register of its first argument. The this value is in
 			// the register before first, and is read only once the frame is certain, so that it
 			// takes no registers while the frame is checked.
-			f, first, argc := regs[b].O, int(b)+2, int(cArg)
+			f, first, argc := regs[b].RawObject(), int(b)+2, int(cArg)
 			if op == bytecode.OpCallCall {
 				if f == nil || f != ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeCall] {
 					f = nil
 				} else {
-					f, first, argc = regs[b+1].O, int(b)+3, max(argc-1, 0)
+					f, first, argc = regs[b+1].RawObject(), int(b)+3, max(argc-1, 0)
 				}
 			}
 			if !fp.HeapRegs && f != nil && f.Fn != nil {
@@ -3130,7 +3124,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									v = regs[first+int(c.LeafIndex)]
 								}
 								regs[a] = v
-								if fuse && v.O == storage.NumberObject {
+								if fuse && v.IsNumber() {
 									goto addLoaded
 								}
 								continue
@@ -3138,22 +3132,22 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							if lk < storage.LeafThisPropLength {
 								switch lk {
 								case storage.LeafStepUpval:
-									if p := f.Fn.Upvals[c.LeafIndex].P; p.O == storage.NumberObject {
-										p.N += c.LeafStep
+									if p := f.Fn.Upvals[c.LeafIndex].P; p.IsNumber() {
+										p.UpdateNumber(p.Number() + c.LeafStep)
 										regs[a] = storage.Undefined
 										continue
 									}
 								case storage.LeafBinaryNum:
 									if int(c.LeafIndex) < argc && int(c.LeafIndex2) < argc {
-										if x, y := regs[first+int(c.LeafIndex)], regs[first+int(c.LeafIndex2)]; x.O == storage.NumberObject && y.O == storage.NumberObject {
+										if x, y := regs[first+int(c.LeafIndex)], regs[first+int(c.LeafIndex2)]; x.IsNumber() && y.IsNumber() {
 											var res float64
 											switch c.LeafOp {
 											case bytecode.OpAdd:
-												res = x.N + y.N
+												res = x.Number() + y.Number()
 											case bytecode.OpSub:
-												res = x.N - y.N
+												res = x.Number() - y.Number()
 											default:
-												res = x.N * y.N
+												res = x.Number() * y.Number()
 											}
 											storage.SetNumber(&regs[a], res)
 											if fuse {
@@ -3164,19 +3158,19 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									}
 								case storage.LeafParamProp:
 									if int(c.LeafIndex) < argc {
-										if po := regs[first+int(c.LeafIndex)].O; po != nil && po.Kind >= storage.KindFirstObject {
+										if po := regs[first+int(c.LeafIndex)].RawObject(); po != nil && po.Kind >= storage.KindFirstObject {
 											if e := c.LeafCache.Entry(po.Shape()); e != nil {
 												if e.Kind == storage.CacheOwn {
 													v := po.Raw().Slot(int(e.Slot))
 													regs[a] = v
-													if fuse && v.O == storage.NumberObject {
+													if fuse && v.IsNumber() {
 														goto addLoaded
 													}
 													continue
 												} else if e.Kind == storage.CacheProto && e.Epoch == ag.ProtoEpoch {
 													v := *e.Ref
 													regs[a] = v
-													if fuse && v.O == storage.NumberObject {
+													if fuse && v.IsNumber() {
 														goto addLoaded
 													}
 													continue
@@ -3187,13 +3181,13 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								case storage.LeafParamInstanceof:
 									if gc := c.LeafGlobal; gc.Holder != nil && gc.Holder.Shape() == gc.Shape && !ag.InterruptFlag.Load() {
 										gv := *gc.Ref
-										if co := gv.O; co != nil {
+										if co := gv.RawObject(); co != nil {
 											lc := c.LeafCache
 											if co.Shape() == lc.Shape && lc.Kind == storage.CacheOwn && lc.Epoch == ag.ProtoEpoch && co.Class == storage.ClassFunction && co.Fn != nil && co.Fn.Bound == nil {
-												if p := co.Raw().Slot(int(lc.Slot)).O; p != nil && p.Kind >= storage.KindFirstObject {
+												if p := co.Raw().Slot(int(lc.Slot)).RawObject(); p != nil && p.Kind >= storage.KindFirstObject {
 													r, known := false, true
 													if int(c.LeafIndex) < argc {
-														if o := regs[first+int(c.LeafIndex)].O; o != nil && o.Kind >= storage.KindFirstObject {
+														if o := regs[first+int(c.LeafIndex)].RawObject(); o != nil && o.Kind >= storage.KindFirstObject {
 															for steps, h := 0, o; ; steps++ {
 																if steps >= storage.PollInterval {
 																	known = false
@@ -3224,11 +3218,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								}
 							} else {
 								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
-									if to := regs[first-1].O; to != nil && to.Kind >= storage.KindFirstObject {
+									if to := regs[first-1].RawObject(); to != nil && to.Kind >= storage.KindFirstObject {
 										switch lk {
 										case storage.LeafThisPropLength:
 											if e := c.LeafCache.Entry(to.Shape()); e != nil && e.Kind == storage.CacheOwn {
-												if ao := to.Raw().Slot(int(e.Slot)).O; ao != nil && ao.Kind == storage.KindArray {
+												if ao := to.Raw().Slot(int(e.Slot)).RawObject(); ao != nil && ao.Kind == storage.KindArray {
 													storage.SetNumber(&regs[a], float64(ao.Length()))
 													if fuse {
 														goto addLoaded
@@ -3239,12 +3233,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										case storage.LeafThisPropIndex:
 											if int(c.LeafIndex) < argc {
 												if e := c.LeafCache.Entry(to.Shape()); e != nil && e.Kind == storage.CacheOwn {
-													if ao := to.Raw().Slot(int(e.Slot)).O; ao != nil && ao.Kind == storage.KindArray && ao.Pinned&storage.PackedMask == 0 {
-														if kv := regs[first+int(c.LeafIndex)]; kv.O == storage.NumberObject {
-															if j := int(kv.N); float64(j) == kv.N && uint(j) < uint(ao.Raw().ElemCount()) {
-																if ev := ao.Raw().Elem(j); ev.O != storage.HoleObject {
+													if ao := to.Raw().Slot(int(e.Slot)).RawObject(); ao != nil && ao.Kind == storage.KindArray && ao.Pinned&storage.PackedMask == 0 {
+														if kv := regs[first+int(c.LeafIndex)]; kv.IsNumber() {
+															if j := int(kv.Number()); float64(j) == kv.Number() && uint(j) < uint(ao.Raw().ElemCount()) {
+																if ev := ao.Raw().Elem(j); !ev.IsHole() {
 																	regs[a] = ev
-																	if fuse && ev.O == storage.NumberObject {
+																	if fuse && ev.IsNumber() {
 																		goto addLoaded
 																	}
 																	continue
@@ -3266,11 +3260,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										case storage.LeafThisPropBitGlobal:
 											s := to.Shape()
 											if e := c.LeafCache.Entry(s); e != nil && e.Kind == storage.CacheOwn {
-												if x := to.Raw().Slot(int(e.Slot)); x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
+												if x := to.Raw().Slot(int(e.Slot)); x.IsNumber() && numconv.InInt64Range(x.Number()) {
 													if gc := c.LeafGlobal; gc.Holder != nil && gc.Holder.Shape() == gc.Shape {
-														if y := *gc.Ref; y.O == storage.NumberObject && numconv.InInt64Range(y.N) {
+														if y := *gc.Ref; y.IsNumber() && numconv.InInt64Range(y.Number()) {
 															if e2 := c.LeafCache2.Entry(s); e2 != nil && e2.Kind == storage.CacheOwn {
-																xi, yi := int32(int64(x.N)), int32(int64(y.N))
+																xi, yi := int32(int64(x.Number())), int32(int64(y.Number()))
 																var res int32
 																switch c.LeafOp {
 																case bytecode.OpBitAnd:
@@ -3282,7 +3276,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 																}
 																ref := to.Raw().SlotRef(int(e2.Slot))
 																if e2.Slot == e.Slot {
-																	ref.N = float64(res)
+																	ref.UpdateNumber(float64(res))
 																} else {
 																	storage.SetNumber(ref, float64(res))
 																}
@@ -3301,12 +3295,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 											}
 										case storage.LeafThisPropBitOrEqGlobal:
 											if e := c.LeafCache.Entry(to.Shape()); e != nil && e.Kind == storage.CacheOwn {
-												if x := to.Raw().Slot(int(e.Slot)); x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
+												if x := to.Raw().Slot(int(e.Slot)); x.IsNumber() && numconv.InInt64Range(x.Number()) {
 													if gc1 := c.LeafGlobal; gc1.Holder != nil && gc1.Holder.Shape() == gc1.Shape {
-														if y1 := *gc1.Ref; y1.O == storage.NumberObject && numconv.InInt64Range(y1.N) {
+														if y1 := *gc1.Ref; y1.IsNumber() && numconv.InInt64Range(y1.Number()) {
 															if gc2 := c.LeafGlobal2; gc2.Holder != nil && gc2.Holder.Shape() == gc2.Shape {
-																if y2 := *gc2.Ref; y2.O == storage.NumberObject {
-																	regs[a] = storage.Bool((int32(int64(x.N))&int32(int64(y1.N))) != 0 || x.N == y2.N)
+																if y2 := *gc2.Ref; y2.IsNumber() {
+																	regs[a] = storage.Bool((int32(int64(x.Number()))&int32(int64(y1.Number()))) != 0 || x.Number() == y2.Number())
 																	continue
 																}
 															}
@@ -3316,12 +3310,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 											}
 										case storage.LeafThisPropCmpGlobalProp:
 											if e1 := c.LeafCache.Entry(to.Shape()); e1 != nil && e1.Kind == storage.CacheOwn {
-												if v1 := to.Raw().Slot(int(e1.Slot)); v1.O == storage.NumberObject {
+												if v1 := to.Raw().Slot(int(e1.Slot)); v1.IsNumber() {
 													if gc := c.LeafGlobal; gc.Holder != nil && gc.Holder.Shape() == gc.Shape {
-														if goObj := (*gc.Ref).O; goObj != nil && goObj.Kind >= storage.KindFirstObject {
+														if goObj := (*gc.Ref).RawObject(); goObj != nil && goObj.Kind >= storage.KindFirstObject {
 															if e2 := c.LeafCache2.Entry(goObj.Shape()); e2 != nil && e2.Kind == storage.CacheOwn {
-																if v2 := goObj.Raw().Slot(int(e2.Slot)); v2.O == storage.NumberObject {
-																	cond := v1.N == v2.N
+																if v2 := goObj.Raw().Slot(int(e2.Slot)); v2.IsNumber() {
+																	cond := v1.Number() == v2.Number()
 																	if c.LeafOp == bytecode.OpNe || c.LeafOp == bytecode.OpStrictNe {
 																		cond = !cond
 																	}
@@ -3335,13 +3329,13 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 											}
 										case storage.LeafThisPropSelect:
 											if e1 := c.LeafCache.Entry(to.Shape()); e1 != nil && e1.Kind == storage.CacheOwn {
-												if v1 := to.Raw().Slot(int(e1.Slot)); v1.O == storage.NumberObject {
+												if v1 := to.Raw().Slot(int(e1.Slot)); v1.IsNumber() {
 													if gc := c.LeafGlobal; gc.Holder != nil && gc.Holder.Shape() == gc.Shape {
-														if goObj := (*gc.Ref).O; goObj != nil && goObj.Kind >= storage.KindFirstObject {
+														if goObj := (*gc.Ref).RawObject(); goObj != nil && goObj.Kind >= storage.KindFirstObject {
 															if e2 := c.LeafCache2.Entry(goObj.Shape()); e2 != nil && e2.Kind == storage.CacheOwn {
-																if v2 := goObj.Raw().Slot(int(e2.Slot)); v2.O == storage.NumberObject {
+																if v2 := goObj.Raw().Slot(int(e2.Slot)); v2.IsNumber() {
 																	ec := c.LeafCache4
-																	if v1.N == v2.N {
+																	if v1.Number() == v2.Number() {
 																		ec = c.LeafCache3
 																	}
 																	if e3 := ec.Entry(to.Shape()); e3 != nil && e3.Kind == storage.CacheOwn {
@@ -3377,7 +3371,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							this = regs[first-1]
 						}
 						if site := c.ReturnedProperty; site != nil && this.IsObject() {
-							s := this.O.Shape()
+							s := this.RawObject().Shape()
 							e := site.Entry(s)
 							if e == nil {
 								if rd := site.Reads; rd != nil && rd.Poly != nil {
@@ -3399,7 +3393,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									if validateExec {
 										ag.active.checkReturnedProperty(c, this, e)
 									}
-									regs[a] = this.O.Raw().Slot(int(e.Slot))
+									regs[a] = this.RawObject().Raw().Slot(int(e.Slot))
 									continue
 								} else if e.Kind == storage.CacheProto && e.Epoch == ag.ProtoEpoch {
 									if validateExec {
@@ -3424,7 +3418,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						}
 						if from, to := c.FirstCleared(argc), c.Nclear; from < to {
 							for j := from; j < to; j++ {
-								if ag.stack[base+j].O != nil {
+								if !ag.stack[base+j].IsUndefined() {
 									ag.stack[base+j] = storage.Value{}
 								}
 							}
@@ -3437,7 +3431,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						fr.pc, fr.base, fr.ret, fr.plainReturn, fr.argc, fr.extraBase = 0, base, a, c.PlainReturn, argc, extraBase
 						fp, code, pc = c, c.Code, 0
 						regs = ag.stack[base:end]
-						if r := c.ThisReg; r >= 0 && (!c.ThisSloppy || this.O != nil && this.O.Kind >= storage.KindFirstObject) {
+						if r := c.ThisReg; r >= 0 && (!c.ThisSloppy || !this.IsUndefined() && this.RawObject().Kind >= storage.KindFirstObject) {
 							// Do what the first instruction does, and start after it.
 							regs[r] = this
 							pc = 1
@@ -3449,11 +3443,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					case 2:
 						// Go's min and max of floats handle NaN and signed zero as Math.min and Math.max do.
 						if info := f.Fn.Info; info != nil && info.Extremum != ExtremumNone {
-							if x, y := regs[first], regs[first+1]; x.O == storage.NumberObject && y.O == storage.NumberObject {
+							if x, y := regs[first], regs[first+1]; x.IsNumber() && y.IsNumber() {
 								if info.Extremum == ExtremumMin {
-									storage.SetNumber(&regs[a], min(x.N, y.N))
+									storage.SetNumber(&regs[a], min(x.Number(), y.Number()))
 								} else {
-									storage.SetNumber(&regs[a], max(x.N, y.N))
+									storage.SetNumber(&regs[a], max(x.Number(), y.Number()))
 								}
 								continue
 							}
@@ -3463,7 +3457,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							break
 						}
 						r := ag.active.realm
-						o := regs[first-1].O
+						o := regs[first-1].RawObject()
 						if o == nil || o.Kind != storage.KindArray || o.Flags() != 0 || o.Shape() != r.Shapes.Array {
 							break
 						}
@@ -3485,7 +3479,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							v := regs[first]
 							if o.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 								room := o.Raw().NumRoom()
-								if v.O != storage.NumberObject || n != o.Raw().NumCount() || n >= room {
+								if !v.IsNumber() || n != o.Raw().NumCount() || n >= room {
 									break
 								}
 								if n+1 <= maxPushSampleElems && pushSample(uint32(n+1), room) {
@@ -3495,14 +3489,14 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									ag.active.checkAppend(o)
 								}
 								o.Raw().ExtendNums(n + 1)
-								o.Raw().SetNum(n, v.N)
+								o.Raw().SetNum(n, v.Number())
 							} else if o.Pinned&storage.PackedInts != 0 {
 								room := o.Raw().NumRoom()
-								if v.O != storage.NumberObject || n != o.Raw().NumCount() || n >= room {
+								if !v.IsNumber() || n != o.Raw().NumCount() || n >= room {
 									break
 								}
-								iv := int32(v.N)
-								if float64(iv) != v.N || (iv == 0 && math.Float64bits(v.N) != 0) {
+								iv := int32(v.Number())
+								if float64(iv) != v.Number() || (iv == 0 && math.Float64bits(v.Number()) != 0) {
 									break
 								}
 								if n+1 <= maxPushSampleElems && pushSample(uint32(n+1), room) {
@@ -3558,10 +3552,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									break
 								}
 								v := o.Raw().Elem(n - 1)
-								if v.O == storage.HoleObject {
+								if v.IsHole() {
 									break
 								}
-								if v.O != storage.NumberObject {
+								if !v.IsNumber() {
 									o.Raw().SetElem(n-1, storage.Value{})
 								}
 								o.Raw().ExtendElems(n - 1)
@@ -3592,7 +3586,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 				}
 				if done.isNew {
-					if r.O == nil || r.O.Kind < storage.KindFirstObject {
+					if r.IsUndefined() || r.RawObject().Kind < storage.KindFirstObject {
 						r = done.this
 					}
 					// Unused frames keep no construction state.
@@ -3608,7 +3602,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					regs = ag.stack[fr.base : fr.base+fp.Nregs+1]
 				}
 				regs[ret] = r
-				if r.O == storage.NumberObject && pc > 0 {
+				if r.IsNumber() && pc > 0 {
 					if caller := &code[pc-1]; caller.Op == bytecode.OpCallUndef && caller.FuseNext {
 						goto addLoaded
 					}
@@ -3618,11 +3612,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 		case bytecode.OpGetIterator:
 			v := regs[i.B]
 			r := ag.active.realm
-			if o := v.O; i.C == bytecode.IterSync && o != nil && o.Kind == storage.KindArray && o.Shape() == r.Shapes.Array && o.Flags() == 0 {
+			if o := v.RawObject(); i.C == bytecode.IterSync && o != nil && o.Kind == storage.KindArray && o.Shape() == r.Shapes.Array && o.Flags() == 0 {
 				if c := &r.ArrayIter; c.Epoch == ag.ProtoEpoch {
 					iter, next := c.IterRef, c.NextRef
-					if iter != nil && iter.O == r.Intrinsics[storage.IntrinsicArrayPrototypeValues] &&
-						next.O == r.Intrinsics[storage.IntrinsicArrayIteratorPrototypeNext] {
+					if iter != nil && iter.RawObject() == r.Intrinsics[storage.IntrinsicArrayPrototypeValues] &&
+						next.RawObject() == r.Intrinsics[storage.IntrinsicArrayIteratorPrototypeNext] {
 						if validateExec {
 							r.CheckPlainArrayIteration(o)
 						}
@@ -3634,13 +3628,13 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpIterNext:
 			a, b, c, fuse := i.A, i.B, i.C, i.FuseNext
-			if idx := regs[b]; idx.O == nil {
+			if idx := regs[b]; idx.IsUndefined() {
 				regs[a] = storage.Undefined
 				pc = int(c)
 				continue
-			} else if idx.O == storage.NumberObject {
-				o := regs[b+1].O
-				j := uint32(idx.N)
+			} else if idx.IsNumber() {
+				o := regs[b+1].RawObject()
+				j := uint32(idx.Number())
 				if j >= o.Length() {
 					// Closing an exhausted iterator does nothing.
 					regs[b] = storage.Undefined
@@ -3651,7 +3645,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 				if o.Pinned&storage.PackedNums != 0 {
 					if nums := o.Raw().Nums(); uint(j) < uint(len(nums)) {
-						regs[b].N = idx.N + 1
+						regs[b].UpdateNumber(idx.Number() + 1)
 						storage.SetNumber(&regs[a], nums[j])
 						if fuse {
 							goto addLoaded
@@ -3660,7 +3654,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 				} else if o.Pinned&storage.PackedInts != 0 {
 					if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {
-						regs[b].N = idx.N + 1
+						regs[b].UpdateNumber(idx.Number() + 1)
 						storage.SetNumber(&regs[a], float64(ints[j]))
 						if fuse {
 							goto addLoaded
@@ -3668,8 +3662,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						continue
 					}
 				} else if uint(j) < uint(o.Raw().ElemCount()) {
-					if e := o.Raw().Elem(int(j)); e.O != storage.HoleObject {
-						regs[b].N = idx.N + 1
+					if e := o.Raw().Elem(int(j)); !e.IsHole() {
+						regs[b].UpdateNumber(idx.Number() + 1)
 						regs[a] = e
 						if fuse {
 							goto addLoaded
@@ -3679,11 +3673,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpIterElision:
-			if idx := regs[i.A]; idx.O == nil {
+			if idx := regs[i.A]; idx.IsUndefined() {
 				continue
-			} else if idx.O == storage.NumberObject {
-				o := regs[i.A+1].O
-				j := uint32(idx.N)
+			} else if idx.IsNumber() {
+				o := regs[i.A+1].RawObject()
+				j := uint32(idx.Number())
 				if j >= o.Length() {
 					regs[i.A] = storage.Undefined
 					regs[i.A+1] = storage.Undefined
@@ -3693,15 +3687,15 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				if o.Pinned&storage.PackedMask != 0 {
 					has = uint(j) < uint(o.Raw().NumCount())
 				} else {
-					has = uint(j) < uint(o.Raw().ElemCount()) && o.Raw().Elem(int(j)).O != storage.HoleObject
+					has = uint(j) < uint(o.Raw().ElemCount()) && o.Raw().Elem(int(j)).RawObject() != storage.HoleObject
 				}
 				if has {
-					regs[i.A].N = idx.N + 1
+					regs[i.A].UpdateNumber(idx.Number() + 1)
 					continue
 				}
 			}
 		case bytecode.OpIterClose:
-			if it := regs[i.A].O; it == nil {
+			if it := regs[i.A].RawObject(); it == nil {
 				continue
 			} else if it == storage.NumberObject {
 				if c := &ag.active.realm.ArrayIter; c.Epoch == ag.ProtoEpoch && c.NoReturn {
@@ -3718,10 +3712,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// it: in a parameter register, or among the surplus arguments below the registers.
 			// Once it is, an element that the object stores, as in OpGetIndex. The destination
 			// is read before the tests and the argument after them, as in OpGetIndex.
-			if a, fuse, k := &regs[i.A], i.FuseNext, regs[i.C]; k.O == storage.NumberObject {
-				if o := regs[i.B].O; o == nil {
+			if a, fuse, k := &regs[i.A], i.FuseNext, regs[i.C]; k.IsNumber() {
+				if o := regs[i.B].RawObject(); o == nil {
 					fr := &ag.frames[len(ag.frames)-1]
-					if j := int(k.N); float64(j) == k.N && uint(j) < uint(fr.argc) {
+					if j := int(k.Number()); float64(j) == k.Number() && uint(j) < uint(fr.argc) {
 						if n := fp.Nparams; j < n {
 							*a = regs[j]
 						} else {
@@ -3732,8 +3726,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						}
 						continue
 					}
-				} else if j := int(k.N); float64(j) == k.N && uint(j) < uint(o.Raw().ElemCount()) {
-					if e := o.Raw().Elem(j); e.O != storage.HoleObject {
+				} else if j := int(k.Number()); float64(j) == k.Number() && uint(j) < uint(o.Raw().ElemCount()) {
+					if e := o.Raw().Elem(j); !e.IsHole() {
 						*a = e
 						if fuse {
 							goto addLoaded
@@ -3745,7 +3739,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 		case bytecode.OpGetArgsIndexInt:
 			// The fast paths of OpGetArgsIndex's case for the index c.
 			a, j, fuse := i.A, int(i.C), i.FuseNext
-			if o := regs[i.B].O; o == nil {
+			if o := regs[i.B].RawObject(); o == nil {
 				fr := &ag.frames[len(ag.frames)-1]
 				if uint(j) < uint(fr.argc) {
 					if n := fp.Nparams; j < n {
@@ -3759,7 +3753,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					continue
 				}
 			} else if uint(j) < uint(o.Raw().ElemCount()) {
-				if e := o.Raw().Elem(j); e.O != storage.HoleObject {
+				if e := o.Raw().Elem(j); !e.IsHole() {
 					regs[a] = e
 					if fuse {
 						goto addLoaded
@@ -3772,25 +3766,25 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// typed arrays of Int32, Uint32 and Float64 elements also do a fused store of the next
 			// instruction.
 			j, rhsReg, fuse := int(i.B), i.C, i.FuseNext
-			if o := regs[i.A].O; o != nil {
+			if o := regs[i.A].RawObject(); o != nil {
 				if o.Pinned&storage.PackedMask != 0 {
 					if o.Pinned&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 						nums := o.Raw().Nums()
 						if uint(j) < uint(len(nums)) {
-							if v := regs[rhsReg]; v.O == storage.NumberObject {
-								o.Raw().SetNum(j, v.N)
+							if v := regs[rhsReg]; v.IsNumber() {
+								o.Raw().SetNum(j, v.Number())
 								continue
 							}
 							break
 						} else if j == len(nums) && j < cap(nums) && o.Flags() == 0 && !ag.ProtoElemsDirty && uint(j) <= storage.MaxArrayIndex {
-							if v := regs[rhsReg]; v.O == storage.NumberObject {
+							if v := regs[rhsReg]; v.IsNumber() {
 								switch {
 								case o.Kind == storage.KindArray && uint32(j) == o.Length() && o.Shape() == ag.active.realm.Shapes.Array:
 									if validateExec {
 										ag.active.checkAppend(o)
 									}
 									o.Raw().ExtendNums(j + 1)
-									o.Raw().SetNum(j, v.N)
+									o.Raw().SetNum(j, v.Number())
 									o.Raw().SetLength(uint32(j + 1))
 									continue
 								case o.Kind == storage.KindObject && o.Class == storage.ClassObject &&
@@ -3799,22 +3793,22 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										ag.active.checkObjectAppend(o)
 									}
 									o.Raw().ExtendNums(j + 1)
-									o.Raw().SetNum(j, v.N)
+									o.Raw().SetNum(j, v.Number())
 									continue
 								}
 							}
 						}
 					} else if ints := o.Raw().Ints(); uint(j) < uint(len(ints)) {
-						if v := regs[rhsReg]; v.O == storage.NumberObject {
-							if iv := int32(v.N); float64(iv) == v.N && (iv != 0 || math.Float64bits(v.N) == 0) {
+						if v := regs[rhsReg]; v.IsNumber() {
+							if iv := int32(v.Number()); float64(iv) == v.Number() && (iv != 0 || math.Float64bits(v.Number()) == 0) {
 								o.Raw().SetInt(j, iv)
 								continue
 							}
 						}
 					} else if j == len(ints) && j < cap(ints) && o.Flags() == 0 && !ag.ProtoElemsDirty &&
 						uint(j) <= storage.MaxArrayIndex && uint32(j) == o.Length() && o.Shape() == ag.active.realm.Shapes.Array {
-						if v := regs[rhsReg]; v.O == storage.NumberObject {
-							if iv := int32(v.N); float64(iv) == v.N && (iv != 0 || math.Float64bits(v.N) == 0) {
+						if v := regs[rhsReg]; v.IsNumber() {
+							if iv := int32(v.Number()); float64(iv) == v.Number() && (iv != 0 || math.Float64bits(v.Number()) == 0) {
 								if validateExec {
 									ag.active.checkAppend(o)
 								}
@@ -3828,10 +3822,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					break
 				}
 				if n := o.Raw().ElemCount(); uint(j) < uint(n) {
-					if !o.Raw().ElemsShared() && (o.Raw().Elem(j).O != storage.HoleObject ||
+					if !o.Raw().ElemsShared() && (!o.Raw().Elem(j).IsHole() ||
 						o.Flags() == 0 && !ag.ProtoElemsDirty && o.Kind == storage.KindArray && o.Shape() == ag.active.realm.Shapes.Array) {
-						if v := regs[rhsReg]; v.O == storage.NumberObject {
-							storage.SetNumber(o.Raw().ElemRef(j), v.N)
+						if v := regs[rhsReg]; v.IsNumber() {
+							storage.SetNumber(o.Raw().ElemRef(j), v.Number())
 						} else {
 							o.Raw().SetElem(j, v)
 						}
@@ -3844,8 +3838,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						ag.active.checkObjectAppend(o)
 					}
 					o.Raw().ExtendElems(j + 1)
-					if v := regs[rhsReg]; v.O == storage.NumberObject {
-						storage.SetNumber(o.Raw().ElemRef(j), v.N)
+					if v := regs[rhsReg]; v.IsNumber() {
+						storage.SetNumber(o.Raw().ElemRef(j), v.Number())
 					} else {
 						o.Raw().SetElem(j, v)
 					}
@@ -3853,10 +3847,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 				if t, ok := o.Ext.(*storage.TypedArray); ok && t.NumberStore {
 					if typ := t.Type; typ != element.Float16 {
-						if x := regs[rhsReg]; x.O == storage.NumberObject && !t.Tracking && uint(j) < uint(t.FixedLength) && numconv.InInt64Range(x.N) {
+						if x := regs[rhsReg]; x.IsNumber() && !t.Tracking && uint(j) < uint(t.FixedLength) && numconv.InInt64Range(x.Number()) {
 							if s := t.Type.Size(); t.Offset+t.FixedLength*s <= len(t.Data.Data) {
 								data := t.Data.Data[t.Offset : t.Offset+t.FixedLength*s]
-								b, f := data[j*s:], x.N
+								b, f := data[j*s:], x.Number()
 								if typ == element.Float64 {
 									bits := math.Float64bits(f)
 									_ = b[7]
@@ -3871,8 +3865,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									if fuse {
 										n := &code[pc]
 										if storage.HasElem8(len(data), n.B) {
-											if y := regs[n.C]; y.O == storage.NumberObject {
-												bits2 := math.Float64bits(y.N)
+											if y := regs[n.C]; y.IsNumber() {
+												bits2 := math.Float64bits(y.Number())
 												b2 := data[uint(n.B)*8:]
 												_ = b2[7]
 												b2[0] = byte(bits2)
@@ -3897,8 +3891,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									if fuse {
 										n := &code[pc]
 										if storage.HasElem4(len(data), n.B) {
-											if y := regs[n.C]; y.O == storage.NumberObject && numconv.InInt64Range(y.N) {
-												u2 := uint64(int64(y.N))
+											if y := regs[n.C]; y.IsNumber() && numconv.InInt64Range(y.Number()) {
+												u2 := uint64(int64(y.Number()))
 												b2 := data[uint(n.B)*4:]
 												_ = b2[3]
 												b2[0] = byte(u2)
@@ -3967,8 +3961,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			// The ToBoolean of OpJumpIf. A pending interruption is handled by exec.
 			v := regs[i.B]
 			t, known := false, true
-			if o := v.O; o == storage.NumberObject {
-				t = v.N != 0 && v.N == v.N
+			if o := v.RawObject(); o == storage.NumberObject {
+				t = v.Number() != 0 && v.Number() == v.Number()
 			} else if o == nil {
 				t = false
 			} else if k := o.Kind; k == storage.KindTrue {
@@ -3990,8 +3984,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpLoopLt:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				if !(x.N < y.N) {
+			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				if !(x.Number() < y.Number()) {
 					continue
 				}
 				if !ag.InterruptFlag.Load() {
@@ -4000,8 +3994,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpLoopLe:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				if !(x.N <= y.N) {
+			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				if !(x.Number() <= y.Number()) {
 					continue
 				}
 				if !ag.InterruptFlag.Load() {
@@ -4010,8 +4004,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpLoopGt:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				if !(x.N > y.N) {
+			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				if !(x.Number() > y.Number()) {
 					continue
 				}
 				if !ag.InterruptFlag.Load() {
@@ -4020,8 +4014,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpLoopGe:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				if !(x.N >= y.N) {
+			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				if !(x.Number() >= y.Number()) {
 					continue
 				}
 				if !ag.InterruptFlag.Load() {
@@ -4030,8 +4024,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpLoopLtK:
-			if x := regs[i.B]; x.O == storage.NumberObject {
-				if !(x.N < fp.Consts[i.C].N) {
+			if x := regs[i.B]; x.IsNumber() {
+				if !(x.Number() < fp.Consts[i.C].Number()) {
 					continue
 				}
 				if !ag.InterruptFlag.Load() {
@@ -4040,8 +4034,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpLoopLeK:
-			if x := regs[i.B]; x.O == storage.NumberObject {
-				if !(x.N <= fp.Consts[i.C].N) {
+			if x := regs[i.B]; x.IsNumber() {
+				if !(x.Number() <= fp.Consts[i.C].Number()) {
 					continue
 				}
 				if !ag.InterruptFlag.Load() {
@@ -4050,8 +4044,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpLoopGtK:
-			if x := regs[i.B]; x.O == storage.NumberObject {
-				if !(x.N > fp.Consts[i.C].N) {
+			if x := regs[i.B]; x.IsNumber() {
+				if !(x.Number() > fp.Consts[i.C].Number()) {
 					continue
 				}
 				if !ag.InterruptFlag.Load() {
@@ -4060,8 +4054,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpLoopGeK:
-			if x := regs[i.B]; x.O == storage.NumberObject {
-				if !(x.N >= fp.Consts[i.C].N) {
+			if x := regs[i.B]; x.IsNumber() {
+				if !(x.Number() >= fp.Consts[i.C].Number()) {
 					continue
 				}
 				if !ag.InterruptFlag.Load() {
@@ -4070,7 +4064,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpLoopSEqP:
-			if regs[i.B].O != primObjects[i.C] {
+			if regs[i.B].RawObject() != primObjects[i.C] {
 				continue
 			}
 			if !ag.InterruptFlag.Load() {
@@ -4078,7 +4072,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				continue
 			}
 		case bytecode.OpLoopSNeP:
-			if regs[i.B].O == primObjects[i.C] {
+			if regs[i.B].RawObject() == primObjects[i.C] {
 				continue
 			}
 			if !ag.InterruptFlag.Load() {
@@ -4111,25 +4105,25 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			nA, nOp, nC := n.A, n.Op, n.C
 			n2 := &code[pc+1]
 			n2B := n2.B
-			if o := regs[b].O; o != nil {
+			if o := regs[b].RawObject(); o != nil {
 				s := o.Shape()
 				c := &fp.Caches[keyIdx]
 				c2 := &fp.Caches[n2B]
 				if s == c.Shape && c.Kind == storage.CacheOwn && s == c2.Shape && c2.Kind == storage.CacheOwn && nOp == bytecode.OpAdd {
-					if v := o.Raw().Slot(int(c.Slot)); v.O == storage.NumberObject {
-						if y := regs[nC]; y.O == storage.NumberObject {
+					if v := o.Raw().Slot(int(c.Slot)); v.IsNumber() {
+						if y := regs[nC]; y.IsNumber() {
 							if validateExec {
 								ag.active.checkEntryRead(fp, pc-1, regs[b], o, fp.Keys[keyIdx], c.Entry(s))
 								ag.active.checkStoreHit(fp, pc+1, regs[b], fp.Keys[n2B], o, c2.Slot)
 							}
-							res := v.N + y.N
+							res := v.Number() + y.Number()
 							if nA != a {
-								storage.SetNumber(&regs[a], v.N)
+								storage.SetNumber(&regs[a], v.Number())
 							}
 							storage.SetNumber(&regs[nA], res)
 							ref := o.Raw().SlotRef(int(c2.Slot))
 							if c2.Slot == c.Slot {
-								ref.N = res
+								ref.UpdateNumber(res)
 							} else {
 								storage.SetNumber(ref, res)
 							}
@@ -4138,18 +4132,18 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						}
 					}
 				} else if e := c.Entry(s); e != nil && e.Kind == storage.CacheOwn {
-					if v := o.Raw().Slot(int(e.Slot)); v.O == storage.NumberObject {
+					if v := o.Raw().Slot(int(e.Slot)); v.IsNumber() {
 						if e2 := c2.Entry(s); e2 != nil && e2.Kind == storage.CacheOwn {
 							var dy float64
 							ok := true
 							if nOp == bytecode.OpAdd {
-								if y := regs[nC]; y.O == storage.NumberObject {
-									dy = y.N
+								if y := regs[nC]; y.IsNumber() {
+									dy = y.Number()
 								} else {
 									ok = false
 								}
 							} else if nOp == bytecode.OpAddK {
-								dy = fp.Consts[nC].N
+								dy = fp.Consts[nC].Number()
 							} else if nOp == bytecode.OpInc {
 								dy = 1
 							} else {
@@ -4160,14 +4154,14 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									ag.active.checkEntryRead(fp, pc-1, regs[b], o, fp.Keys[keyIdx], e)
 									ag.active.checkStoreHit(fp, pc+1, regs[b], fp.Keys[n2B], o, e2.Slot)
 								}
-								res := v.N + dy
+								res := v.Number() + dy
 								if nA != a {
-									storage.SetNumber(&regs[a], v.N)
+									storage.SetNumber(&regs[a], v.Number())
 								}
 								storage.SetNumber(&regs[nA], res)
 								ref := o.Raw().SlotRef(int(e2.Slot))
 								if e2.Slot == e.Slot {
-									ref.N = res
+									ref.UpdateNumber(res)
 								} else {
 									storage.SetNumber(ref, res)
 								}
@@ -4195,12 +4189,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 		// accumulator, or alias a source, an iterator slot or an open upvalue.
 		{
 			n := &code[pc]
-			if x, y := regs[n.B], regs[n.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
+			if x, y := regs[n.B], regs[n.C]; x.IsNumber() && y.IsNumber() {
 				if validateExec {
 					ag.checkStep(fp, pc, slices.Clip(regs))
 				}
 				// The accumulator is one of the addends, so it already has the number tag.
-				regs[n.A].N = x.N + y.N
+				regs[n.A].UpdateNumber(x.Number() + y.Number())
 				pc++
 			}
 		}
@@ -4216,35 +4210,35 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			taken = true
 		case bytecode.OpLoopIf:
 			x := regs[n.B]
-			if x.O != storage.NumberObject {
+			if !x.IsNumber() {
 				continue
 			}
-			taken = x.N != 0 && x.N == x.N
+			taken = x.Number() != 0 && x.Number() == x.Number()
 		case bytecode.OpLoopLt, bytecode.OpLoopLe, bytecode.OpLoopGt, bytecode.OpLoopGe,
 			bytecode.OpLoopLtK, bytecode.OpLoopLeK, bytecode.OpLoopGtK, bytecode.OpLoopGeK:
 			x := regs[n.B]
-			if x.O != storage.NumberObject {
+			if !x.IsNumber() {
 				continue
 			}
 			var y float64
 			if n.Op >= bytecode.OpLoopLtK {
-				y = fp.Consts[n.C].N
+				y = fp.Consts[n.C].Number()
 			} else {
 				v := regs[n.C]
-				if v.O != storage.NumberObject {
+				if !v.IsNumber() {
 					continue
 				}
-				y = v.N
+				y = v.Number()
 			}
 			switch n.Op {
 			case bytecode.OpLoopLt, bytecode.OpLoopLtK:
-				taken = x.N < y
+				taken = x.Number() < y
 			case bytecode.OpLoopLe, bytecode.OpLoopLeK:
-				taken = x.N <= y
+				taken = x.Number() <= y
 			case bytecode.OpLoopGt, bytecode.OpLoopGtK:
-				taken = x.N > y
+				taken = x.Number() > y
 			case bytecode.OpLoopGe, bytecode.OpLoopGeK:
-				taken = x.N >= y
+				taken = x.Number() >= y
 			}
 		default:
 			continue
@@ -4267,7 +4261,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 	defer func() {
 		if r := recover(); r != nil {
 			if r == any(regexp.ErrStackOverflow) {
-				ag.thrown = storage.Value{O: ag.active.newError(ErrorKindRange, "maximum call stack size exceeded")}
+				ag.thrown = storage.RawObjectValue(ag.active.newError(ErrorKindRange, "maximum call stack size exceeded"))
 				r = any(errThrow)
 			}
 			if r != any(errThrow) {
@@ -4315,7 +4309,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		switch i.Op {
 		case bytecode.OpGetUpvalChecked:
 			v := *ag.frames[len(ag.frames)-1].cl.Fn.Upvals[i.B].P
-			if v.O == tdzObject {
+			if v.RawObject() == tdzObject {
 				ag.frames[len(ag.frames)-1].pc = pc
 				ag.active.throwTDZ(fp.Keys[i.C])
 			}
@@ -4325,7 +4319,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			u := fr.cl.Fn.Upvals[i.A]
 			x := *u.P
 			fr.pc = pc
-			if x.O == tdzObject {
+			if x.RawObject() == tdzObject {
 				ag.active.throwTDZ(fp.Keys[i.B])
 			}
 			d := int64(1)
@@ -4337,7 +4331,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			// Coercion can move the stack and repoint the upvalue.
 			*u.P = v
 		case bytecode.OpCheckTDZ:
-			if regs[i.A].O == tdzObject {
+			if regs[i.A].RawObject() == tdzObject {
 				ag.frames[len(ag.frames)-1].pc = pc
 				ag.active.throwTDZ(fp.Keys[i.B])
 			}
@@ -4347,7 +4341,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpThrowError:
 			ag.frames[len(ag.frames)-1].pc = pc
 			// Error text is an interned constant.
-			ag.active.throwError(thrownErrorKinds[i.A], wtf8.ToValidUTF8(fp.Consts[i.B].O.Text()))
+			ag.active.throwError(thrownErrorKinds[i.A], wtf8.ToValidUTF8(fp.Consts[i.B].RawObject().Text()))
 
 		case bytecode.OpGetGlobal, bytecode.OpGetGlobalStrict, bytecode.OpGetGlobalOrUndef, bytecode.OpGetGlobalOrUndefStrict:
 			goto readProperty
@@ -4403,37 +4397,37 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					fn.Upvals[j] = ag.captureRegister(cur, int(d.Index))
 				}
 			}
-			regs[i.A] = storage.Value{O: o}
+			regs[i.A] = storage.RawObjectValue(o)
 
 		case bytecode.OpLoadThis:
 			regs[i.A] = ag.frames[len(ag.frames)-1].this
 		case bytecode.OpLoadThisSloppy:
 			t := ag.frames[len(ag.frames)-1].this
-			if t.O == nil || t.O.Kind < storage.KindFirstObject {
+			if t.IsUndefined() || t.RawObject().Kind < storage.KindFirstObject {
 				if t.IsNullish() {
-					t = storage.Value{O: ag.active.realm.GlobalThis}
+					t = storage.RawObjectValue(ag.active.realm.GlobalThis)
 				} else {
-					t = storage.Value{O: ag.active.ToObject(t)}
+					t = storage.RawObjectValue(ag.active.ToObject(t))
 				}
 			}
 			regs[i.A] = t
 		case bytecode.OpLoadCallee:
-			regs[i.A] = storage.Value{O: ag.frames[len(ag.frames)-1].cl}
+			regs[i.A] = storage.RawObjectValue(ag.frames[len(ag.frames)-1].cl)
 		case bytecode.OpLoadNewTarget:
 			if nt := ag.frames[len(ag.frames)-1].newTarget; nt != nil {
-				regs[i.A] = storage.Value{O: nt}
+				regs[i.A] = storage.RawObjectValue(nt)
 			} else {
 				regs[i.A] = storage.Undefined
 			}
 		case bytecode.OpLoadHome:
 			if h := ag.frames[len(ag.frames)-1].cl.Fn.Home; h != nil {
-				regs[i.A] = storage.Value{O: h}
+				regs[i.A] = storage.RawObjectValue(h)
 			} else {
 				regs[i.A] = storage.Undefined
 			}
 		case bytecode.OpArguments:
 			cur := &ag.frames[len(ag.frames)-1]
-			regs[i.A] = storage.Value{O: ag.active.newArguments(cur, i.B != 0)}
+			regs[i.A] = storage.RawObjectValue(ag.active.newArguments(cur, i.B != 0))
 		case bytecode.OpRestArgs:
 			cur := &ag.frames[len(ag.frames)-1]
 			var rest *storage.Object
@@ -4442,7 +4436,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			} else {
 				rest = ag.active.NewArray(nil)
 			}
-			regs[i.A] = storage.Value{O: rest}
+			regs[i.A] = storage.RawObjectValue(rest)
 		case bytecode.OpGetArgsLength, bytecode.OpGetArgsIndex, bytecode.OpGetArgsIndexInt:
 			receiver = regs[i.B]
 			if receiver.IsUndefined() {
@@ -4467,7 +4461,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			// that ends up here, the next instruction runs on its own.
 			v := regs[i.B]
 			c := &fp.Caches[i.C]
-			o := v.O
+			o := v.RawObject()
 			if o == storage.NumberObject {
 				// getNamed starts at Number.prototype for a number. Its own slot
 				// stays valid for its shape, and the method receives v as this.
@@ -4508,7 +4502,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpSetProp, bytecode.OpSetPropStrict:
 			v := regs[i.A]
 			c := &fp.Caches[i.B]
-			if o := v.O; o != nil {
+			if o := v.RawObject(); o != nil {
 				if e := c.Entry(o.Shape()); e != nil {
 					switch e.Kind {
 					case storage.CacheAdd:
@@ -4535,9 +4529,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				// The kind turns most other receivers away with one load.
 				if o.Kind == storage.KindArray && o.Shape() == ag.active.realm.Shapes.Array && fp.Keys[i.B] == ag.Key(storage.KeyLength) {
 					// NaN fails the comparison.
-					if k := regs[i.C]; k.O == storage.NumberObject && k.N >= 0 && k.N <= float64(o.Length()) && float64(uint32(k.N)) == k.N {
+					if k := regs[i.C]; k.IsNumber() && k.Number() >= 0 && k.Number() <= float64(o.Length()) && float64(uint32(k.Number())) == k.Number() {
 						ag.frames[len(ag.frames)-1].pc = pc
-						if ag.active.truncateArray(o, uint32(k.N)) {
+						if ag.active.truncateArray(o, uint32(k.Number())) {
 							continue
 						}
 					}
@@ -4570,8 +4564,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			} else {
 				k = storage.Number(float64(i.B))
 			}
-			if o := v.O; o != nil && k.O == storage.NumberObject {
-				if j := int(k.N); j == o.ElemCount() && float64(j) == k.N && o.Flags() == 0 {
+			if o := v.RawObject(); o != nil && k.IsNumber() {
+				if j := int(k.Number()); j == o.ElemCount() && float64(j) == k.Number() && o.Flags() == 0 {
 					if o.Kind == storage.KindArray && uint32(j) == o.Length() && o.Shape() == ag.active.realm.Shapes.Array && ag.active.ArrayProtoPlain() {
 						// Appending to a plain array, as in the first switch.
 						if validateExec {
@@ -4633,9 +4627,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 			var r bool
 			if k := ag.active.QueryKey(regs[i.C]); k.Missing() {
-				r = ag.active.queryMissing(o.O, k)
+				r = ag.active.queryMissing(o.RawObject(), k)
 			} else {
-				r = ag.active.HasProperty(o.O, storage.PropKey(k))
+				r = ag.active.HasProperty(o.RawObject(), storage.PropKey(k))
 			}
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = storage.Bool(r)
@@ -4652,12 +4646,12 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if !o.IsObject() {
 				ag.active.ThrowTypeError("cannot use 'in' operator to search for a private field in a non-object")
 			}
-			_, ok := ag.active.privateStorage(o.O).Shape().Lookup(regs[i.C].O)
+			_, ok := ag.active.privateStorage(o.RawObject()).Shape().Lookup(regs[i.C].RawObject())
 			regs[i.A] = storage.Bool(ok)
 		case bytecode.OpGetPrivate:
 			v := regs[i.B]
 			ag.frames[len(ag.frames)-1].pc = pc
-			val, getter := ag.active.getPrivate(v, regs[i.C].O)
+			val, getter := ag.active.getPrivate(v, regs[i.C].RawObject())
 			if getter != nil {
 				f, callThis, argc, ret = getter, v, 0, i.A
 				goto callAbove
@@ -4666,7 +4660,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpSetPrivate:
 			v := regs[i.A]
 			ag.frames[len(ag.frames)-1].pc = pc
-			if setter := ag.active.setPrivate(v, regs[i.B].O, regs[i.C]); setter != nil {
+			if setter := ag.active.setPrivate(v, regs[i.B].RawObject(), regs[i.C]); setter != nil {
 				val := regs[i.C]
 				argBase = ag.frames[len(ag.frames)-1].top()
 				ag.ensureStack(argBase + 1)
@@ -4678,7 +4672,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpToPropertyKey:
 			v := regs[i.B]
 			// The read and the write of a compound assignment convert an index alike.
-			if v.O != nil && (v.O.Kind == storage.KindString || v.O.Kind == storage.KindSymbol) || v.O == storage.NumberObject && i.C >= 0 && float64(uint32(v.N)) == v.N {
+			if !v.IsUndefined() && (v.RawObject().Kind == storage.KindString || v.RawObject().Kind == storage.KindSymbol) || v.IsNumber() && i.C >= 0 && float64(uint32(v.Number())) == v.Number() {
 				regs[i.A] = v
 				continue
 			}
@@ -4715,8 +4709,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpAppend:
 			x, y := regs[i.A], regs[i.B]
 			ag.frames[len(ag.frames)-1].pc = pc
-			if x.O != nil && y.O != nil && x.O.Kind == storage.KindString && y.O.Kind == storage.KindString {
-				if x.O.Flags()&storage.ObjExclusive != 0 {
+			if !x.IsUndefined() && !y.IsUndefined() && x.RawObject().Kind == storage.KindString && y.RawObject().Kind == storage.KindString {
+				if x.RawObject().Flags()&storage.ObjExclusive != 0 {
 					// A string that grows in place stays in the register.
 					if ag.active.appendInPlace(x, y) {
 						continue
@@ -4731,8 +4725,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpAppendK:
 			x, y := regs[i.A], fp.Consts[i.B]
 			ag.frames[len(ag.frames)-1].pc = pc
-			if x.O != nil && x.O.Kind == storage.KindString {
-				if x.O.Flags()&storage.ObjExclusive != 0 {
+			if !x.IsUndefined() && x.RawObject().Kind == storage.KindString {
+				if x.RawObject().Flags()&storage.ObjExclusive != 0 {
 					// A string that grows in place stays in the register.
 					if ag.active.appendInPlace(x, y) {
 						continue
@@ -4748,7 +4742,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			x, y := regs[i.A], regs[i.B]
 			ag.frames[len(ag.frames)-1].pc = pc
 			if x.IsString() && y.IsString() {
-				if x.O.Flags()&storage.ObjExclusive != 0 && ag.active.prependInPlace(x, y) {
+				if x.RawObject().Flags()&storage.ObjExclusive != 0 && ag.active.prependInPlace(x, y) {
 					continue
 				}
 				regs[i.A] = ag.active.Prepend(x, y)
@@ -4769,13 +4763,13 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					}
 					continue
 				}
-				if x.O.Flags()&storage.ObjExclusive != 0 && ag.active.prependInPlace(x, y) {
+				if x.RawObject().Flags()&storage.ObjExclusive != 0 && ag.active.prependInPlace(x, y) {
 					continue
 				}
 				regs[i.A] = ag.active.Prepend(x, y)
 				continue
 			case x.IsNumber() && y.StringByteLength() == 0:
-				regs[i.A] = ag.active.NumberToString(x.N)
+				regs[i.A] = ag.active.NumberToString(x.Number())
 				if !fp.HeapRegs {
 					pc = ag.execQuiet(ag.active, fp, pc, regs)
 				}
@@ -4792,7 +4786,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			case x.IsString():
 				regs[i.A] = ag.active.Concat(x, suffix)
 			case x.IsNumber() && suffix.StringByteLength() == 0:
-				regs[i.A] = ag.active.NumberToString(x.N)
+				regs[i.A] = ag.active.NumberToString(x.Number())
 			default:
 				v := ag.active.addValues(x, suffix)
 				regs = ag.reload(regs, ag.frameBase(), fp)
@@ -4803,11 +4797,11 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				pc = ag.execQuiet(ag.active, fp, pc, regs)
 			}
 		case bytecode.OpMod:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.NumberObject && y.O == storage.NumberObject {
-				regs[i.A] = storage.Number(math.Mod(x.N, y.N))
+			if x, y := regs[i.B], regs[i.C]; x.IsNumber() && y.IsNumber() {
+				regs[i.A] = storage.Number(math.Mod(x.Number(), y.Number()))
 				continue
-			} else if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
-				if r, ok := storage.ArithBigInt64(bytecode.OpMod, int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))); ok {
+			} else if x.IsBigInt64() && y.IsBigInt64() && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				if r, ok := storage.ArithBigInt64(bytecode.OpMod, x.BigInt64Value(), y.BigInt64Value()); ok {
 					regs[i.A] = r
 					if !fp.HeapRegs {
 						pc = ag.execQuiet(ag.active, fp, pc, regs)
@@ -4823,14 +4817,14 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				regs[i.A] = ag.active.subBigInts(x, y)
 				continue
 			}
-			if (x.O == storage.NumberObject || x.IsString()) && (y.O == storage.NumberObject || y.IsString()) {
+			if (x.IsNumber() || x.IsString()) && (y.IsNumber() || y.IsString()) {
 				ag.frames[len(ag.frames)-1].pc = pc
-				a := x.N
-				if x.O != storage.NumberObject {
+				a := x.Number()
+				if !x.IsNumber() {
 					a = stringToNumberFast(x, ag.active.Poll)
 				}
-				b := y.N
-				if y.O != storage.NumberObject {
+				b := y.Number()
+				if !y.IsNumber() {
 					b = stringToNumberFast(y, ag.active.Poll)
 				}
 				storage.SetNumber(&regs[i.A], a-b)
@@ -4858,14 +4852,14 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			goto arith
 		case bytecode.OpBitOr:
 			x, y := regs[i.B], regs[i.C]
-			if (x.O == storage.NumberObject || x.IsString()) && (y.O == storage.NumberObject || y.IsString()) {
+			if (x.IsNumber() || x.IsString()) && (y.IsNumber() || y.IsString()) {
 				ag.frames[len(ag.frames)-1].pc = pc
-				a := x.N
-				if x.O != storage.NumberObject {
+				a := x.Number()
+				if !x.IsNumber() {
 					a = stringToNumberFast(x, ag.active.Poll)
 				}
-				b := y.N
-				if y.O != storage.NumberObject {
+				b := y.Number()
+				if !y.IsNumber() {
 					b = stringToNumberFast(y, ag.active.Poll)
 				}
 				storage.SetNumber(&regs[i.A], float64(numconv.ToInt32(a)|numconv.ToInt32(b)))
@@ -4874,8 +4868,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				}
 				continue
 			}
-			if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
-				storage.SetBigInt64(&regs[i.A], int64(math.Float64bits(x.N))|int64(math.Float64bits(y.N)))
+			if x.IsBigInt64() && y.IsBigInt64() && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				storage.SetBigInt64(&regs[i.A], x.BigInt64Value()|y.BigInt64Value())
 				if !fp.HeapRegs {
 					pc = ag.execQuiet(ag.active, fp, pc, regs)
 				}
@@ -4883,8 +4877,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 			goto arith
 		case bytecode.OpDiv, bytecode.OpBitAnd, bytecode.OpBitXor, bytecode.OpShl, bytecode.OpShr:
-			if x, y := regs[i.B], regs[i.C]; x.O == storage.BigInt64Object && y.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
-				if r, ok := storage.ArithBigInt64(i.Op, int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))); ok {
+			if x, y := regs[i.B], regs[i.C]; x.IsBigInt64() && y.IsBigInt64() && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				if r, ok := storage.ArithBigInt64(i.Op, x.BigInt64Value(), y.BigInt64Value()); ok {
 					regs[i.A] = r
 					if !fp.HeapRegs {
 						pc = ag.execQuiet(ag.active, fp, pc, regs)
@@ -4897,8 +4891,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			goto arith
 		case bytecode.OpExp:
 			x, y := regs[i.B], regs[i.C]
-			if x.O == storage.NumberObject && y.O == storage.NumberObject {
-				regs[i.A] = storage.Number(numconv.NumberPow(x.N, y.N))
+			if x.IsNumber() && y.IsNumber() {
+				regs[i.A] = storage.Number(numconv.NumberPow(x.Number(), y.Number()))
 				continue
 			}
 			goto arith
@@ -4909,15 +4903,15 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
 		case bytecode.OpModK:
-			if x := regs[i.B]; x.O == storage.NumberObject {
-				regs[i.A] = storage.Number(math.Mod(x.N, fp.Consts[i.C].N))
+			if x := regs[i.B]; x.IsNumber() {
+				regs[i.A] = storage.Number(math.Mod(x.Number(), fp.Consts[i.C].Number()))
 				continue
 			}
 			goto arithK
 		case bytecode.OpSubK:
 			if x := regs[i.B]; x.IsString() {
 				ag.frames[len(ag.frames)-1].pc = pc
-				storage.SetNumber(&regs[i.A], stringToNumberFast(x, ag.active.Poll)-fp.Consts[i.C].N)
+				storage.SetNumber(&regs[i.A], stringToNumberFast(x, ag.active.Poll)-fp.Consts[i.C].Number())
 				if !fp.HeapRegs {
 					pc = ag.execQuiet(ag.active, fp, pc, regs)
 				}
@@ -4939,8 +4933,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			goto arithK
 		case bytecode.OpNeg:
 			x := regs[i.B]
-			if x.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
-				if xi := int64(math.Float64bits(x.N)); xi != math.MinInt64 {
+			if x.IsBigInt64() && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				if xi := x.BigInt64Value(); xi != math.MinInt64 {
 					storage.SetBigInt64(&regs[i.A], -xi)
 					if !fp.HeapRegs {
 						pc = ag.execQuiet(ag.active, fp, pc, regs)
@@ -4954,7 +4948,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs[i.A] = v
 		case bytecode.OpPlus:
 			x := regs[i.B]
-			if x.O == storage.NumberObject {
+			if x.IsNumber() {
 				regs[i.A] = x
 				continue
 			}
@@ -4974,12 +4968,12 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs[i.A] = storage.Bool(!storage.ToBoolean(regs[i.B]))
 		case bytecode.OpBitNot:
 			x := regs[i.B]
-			if x.O == storage.NumberObject && numconv.InInt64Range(x.N) {
-				regs[i.A] = storage.Number(float64(^int32(int64(x.N))))
+			if x.IsNumber() && numconv.InInt64Range(x.Number()) {
+				regs[i.A] = storage.Number(float64(^int32(int64(x.Number()))))
 				continue
 			}
-			if x.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
-				storage.SetBigInt64(&regs[i.A], ^int64(math.Float64bits(x.N)))
+			if x.IsBigInt64() && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				storage.SetBigInt64(&regs[i.A], ^x.BigInt64Value())
 				if !fp.HeapRegs {
 					pc = ag.execQuiet(ag.active, fp, pc, regs)
 				}
@@ -4991,7 +4985,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs[i.A] = v
 		case bytecode.OpToNumeric:
 			x := regs[i.B]
-			if x.O == storage.NumberObject {
+			if x.IsNumber() {
 				regs[i.A] = x
 				continue
 			}
@@ -5006,8 +5000,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if i.Op == bytecode.OpPostDec {
 				d = -1
 			}
-			if x.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
-				if s, ok := storage.Add64(int64(math.Float64bits(x.N)), d); ok {
+			if x.IsBigInt64() && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				if s, ok := storage.Add64(x.BigInt64Value(), d); ok {
 					regs[i.A] = x
 					storage.SetBigInt64(&regs[i.B], s)
 					if !fp.HeapRegs {
@@ -5024,7 +5018,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs[i.B] = ag.active.step(v, d)
 		case bytecode.OpToString:
 			x := regs[i.B]
-			if x.O != nil && x.O.Kind == storage.KindString {
+			if !x.IsUndefined() && x.RawObject().Kind == storage.KindString {
 				regs[i.A] = x
 				if !fp.HeapRegs {
 					pc = ag.execQuiet(ag.active, fp, pc, regs)
@@ -5040,7 +5034,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs[i.A] = v
 		case bytecode.OpToAddString:
 			x := regs[i.B]
-			if x.O != nil && x.O.Kind == storage.KindString {
+			if !x.IsUndefined() && x.RawObject().Kind == storage.KindString {
 				regs[i.A] = x
 				if !fp.HeapRegs {
 					pc = ag.execQuiet(ag.active, fp, pc, regs)
@@ -5075,8 +5069,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if i.Op == bytecode.OpDec {
 				d = -1
 			}
-			if x.O == storage.BigInt64Object && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
-				if s, ok := storage.Add64(int64(math.Float64bits(x.N)), d); ok {
+			if x.IsBigInt64() && ag.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+				if s, ok := storage.Add64(x.BigInt64Value(), d); ok {
 					storage.SetBigInt64(&regs[i.A], s)
 					if !fp.HeapRegs {
 						pc = ag.execQuiet(ag.active, fp, pc, regs)
@@ -5091,8 +5085,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 
 		case bytecode.OpLt:
 			x, y := regs[i.B], regs[i.C]
-			if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object {
-				regs[i.A] = storage.Bool(storage.CompareInt64s(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))) == storage.CmpLess)
+			if x.IsBigInt64() && y.IsBigInt64() {
+				regs[i.A] = storage.Bool(storage.CompareInt64s(x.BigInt64Value(), y.BigInt64Value()) == storage.CmpLess)
 				if !fp.HeapRegs {
 					pc = ag.execQuiet(ag.active, fp, pc, regs)
 				}
@@ -5104,8 +5098,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs[i.A] = storage.Bool(r)
 		case bytecode.OpLe:
 			x, y := regs[i.B], regs[i.C]
-			if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object {
-				regs[i.A] = storage.Bool(storage.CompareInt64s(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))) != storage.CmpGreater)
+			if x.IsBigInt64() && y.IsBigInt64() {
+				regs[i.A] = storage.Bool(storage.CompareInt64s(x.BigInt64Value(), y.BigInt64Value()) != storage.CmpGreater)
 				if !fp.HeapRegs {
 					pc = ag.execQuiet(ag.active, fp, pc, regs)
 				}
@@ -5117,8 +5111,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs[i.A] = storage.Bool(c == storage.CmpGreater || c == storage.CmpEqual)
 		case bytecode.OpGt:
 			x, y := regs[i.B], regs[i.C]
-			if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object {
-				regs[i.A] = storage.Bool(storage.CompareInt64s(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))) == storage.CmpGreater)
+			if x.IsBigInt64() && y.IsBigInt64() {
+				regs[i.A] = storage.Bool(storage.CompareInt64s(x.BigInt64Value(), y.BigInt64Value()) == storage.CmpGreater)
 				if !fp.HeapRegs {
 					pc = ag.execQuiet(ag.active, fp, pc, regs)
 				}
@@ -5130,8 +5124,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs[i.A] = storage.Bool(r)
 		case bytecode.OpGe:
 			x, y := regs[i.B], regs[i.C]
-			if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object {
-				regs[i.A] = storage.Bool(storage.CompareInt64s(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N))) != storage.CmpLess)
+			if x.IsBigInt64() && y.IsBigInt64() {
+				regs[i.A] = storage.Bool(storage.CompareInt64s(x.BigInt64Value(), y.BigInt64Value()) != storage.CmpLess)
 				if !fp.HeapRegs {
 					pc = ag.execQuiet(ag.active, fp, pc, regs)
 				}
@@ -5212,66 +5206,66 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 		case bytecode.OpJumpNotLtK:
 			x := regs[i.B]
-			if x.O != storage.NumberObject {
+			if !x.IsNumber() {
 				ag.frames[len(ag.frames)-1].pc = pc
 				x = ag.active.ToNumeric(ag.active.ToPrimitive(x, HintNumber))
 				regs = ag.reload(regs, ag.frameBase(), fp)
-				if x.O != storage.NumberObject {
+				if !x.IsNumber() {
 					if ag.active.compareBigIntMixed(x, fp.Consts[i.C]) != storage.CmpLess {
 						pc = int(i.A)
 					}
 					continue
 				}
 			}
-			if !(x.N < fp.Consts[i.C].N) {
+			if !(x.Number() < fp.Consts[i.C].Number()) {
 				pc = int(i.A)
 			}
 		case bytecode.OpJumpNotLeK:
 			x := regs[i.B]
-			if x.O != storage.NumberObject {
+			if !x.IsNumber() {
 				ag.frames[len(ag.frames)-1].pc = pc
 				x = ag.active.ToNumeric(ag.active.ToPrimitive(x, HintNumber))
 				regs = ag.reload(regs, ag.frameBase(), fp)
-				if x.O != storage.NumberObject {
+				if !x.IsNumber() {
 					if c := ag.active.compareBigIntMixed(x, fp.Consts[i.C]); c != storage.CmpLess && c != storage.CmpEqual {
 						pc = int(i.A)
 					}
 					continue
 				}
 			}
-			if !(x.N <= fp.Consts[i.C].N) {
+			if !(x.Number() <= fp.Consts[i.C].Number()) {
 				pc = int(i.A)
 			}
 		case bytecode.OpJumpNotGtK:
 			x := regs[i.B]
-			if x.O != storage.NumberObject {
+			if !x.IsNumber() {
 				ag.frames[len(ag.frames)-1].pc = pc
 				x = ag.active.ToNumeric(ag.active.ToPrimitive(x, HintNumber))
 				regs = ag.reload(regs, ag.frameBase(), fp)
-				if x.O != storage.NumberObject {
+				if !x.IsNumber() {
 					if ag.active.compareBigIntMixed(x, fp.Consts[i.C]) != storage.CmpGreater {
 						pc = int(i.A)
 					}
 					continue
 				}
 			}
-			if !(x.N > fp.Consts[i.C].N) {
+			if !(x.Number() > fp.Consts[i.C].Number()) {
 				pc = int(i.A)
 			}
 		case bytecode.OpJumpNotGeK:
 			x := regs[i.B]
-			if x.O != storage.NumberObject {
+			if !x.IsNumber() {
 				ag.frames[len(ag.frames)-1].pc = pc
 				x = ag.active.ToNumeric(ag.active.ToPrimitive(x, HintNumber))
 				regs = ag.reload(regs, ag.frameBase(), fp)
-				if x.O != storage.NumberObject {
+				if !x.IsNumber() {
 					if c := ag.active.compareBigIntMixed(x, fp.Consts[i.C]); c != storage.CmpGreater && c != storage.CmpEqual {
 						pc = int(i.A)
 					}
 					continue
 				}
 			}
-			if !(x.N >= fp.Consts[i.C].N) {
+			if !(x.Number() >= fp.Consts[i.C].Number()) {
 				pc = int(i.A)
 			}
 		case bytecode.OpLoopIf:
@@ -5284,8 +5278,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 		case bytecode.OpLoopLt, bytecode.OpLoopLe, bytecode.OpLoopGt, bytecode.OpLoopGe:
 			x, y := regs[i.B], regs[i.C]
-			if x.O == storage.BigInt64Object && y.O == storage.BigInt64Object {
-				cmp := storage.CompareInt64s(int64(math.Float64bits(x.N)), int64(math.Float64bits(y.N)))
+			if x.IsBigInt64() && y.IsBigInt64() {
+				cmp := storage.CompareInt64s(x.BigInt64Value(), y.BigInt64Value())
 				var r bool
 				switch i.Op {
 				case bytecode.OpLoopLt:
@@ -5343,7 +5337,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpCall:
 			// Calls of ordinary functions that fit take the inline frame of the fast path above.
 			b := int(i.B)
-			f, callThis, firstArgReg, argc, ret, isNew, newTarget = regs[b].O, regs[b+1], b+2, int(i.C), i.A, false, nil
+			f, callThis, firstArgReg, argc, ret, isNew, newTarget = regs[b].RawObject(), regs[b+1], b+2, int(i.C), i.A, false, nil
 			// These kernels only need the caller's PC and can read the arguments in place.
 			if f != nil && argc <= 1 && !ag.InterruptFlag.Load() {
 				switch {
@@ -5366,24 +5360,24 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			goto callRegs
 		case bytecode.OpCallCall:
 			b := int(i.B)
-			if regs[b].O != nil && regs[b].O == ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeCall] {
-				f, callThis, firstArgReg, argc, ret, isNew, newTarget = regs[b+1].O, regs[b+2], b+3, int(i.C)-1, i.A, false, nil
+			if !regs[b].IsUndefined() && regs[b].RawObject() == ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeCall] {
+				f, callThis, firstArgReg, argc, ret, isNew, newTarget = regs[b+1].RawObject(), regs[b+2], b+3, int(i.C)-1, i.A, false, nil
 				if argc < 0 {
 					callThis, argc = storage.Undefined, 0
 				}
 			} else {
-				f, callThis, firstArgReg, argc, ret, isNew, newTarget = regs[b].O, regs[b+1], b+2, int(i.C), i.A, false, nil
+				f, callThis, firstArgReg, argc, ret, isNew, newTarget = regs[b].RawObject(), regs[b+1], b+2, int(i.C), i.A, false, nil
 			}
 			goto callRegs
 		case bytecode.OpApplyFwd, bytecode.OpTailApplyFwd:
 			argsReg := fp.Code[pc].A
 			pc++
 			b := int(i.B)
-			if !regs[argsReg].IsUndefined() || regs[b].O == nil || regs[b].O != ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] {
+			if !regs[argsReg].IsUndefined() || regs[b].IsUndefined() || regs[b].RawObject() != ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] {
 				// Once exposed, the arguments object's length and indexed properties can change.
 				regs[b+2] = regs[i.C]
 				regs[b+3] = ag.active.forwardedArguments(argsReg)
-				f, callThis, firstArgReg, argc, ret, isNew, newTarget = regs[b].O, regs[b+1], b+2, 2, i.A, false, nil
+				f, callThis, firstArgReg, argc, ret, isNew, newTarget = regs[b].RawObject(), regs[b+1], b+2, 2, i.A, false, nil
 				if i.Op == bytecode.OpTailApplyFwd {
 					argBase = ag.frameBase() + firstArgReg
 					goto tailCall
@@ -5395,7 +5389,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				// arguments of the running function go above its registers, and it resumes after
 				// the OpExtra that follows the instruction. It stays out of the fast paths above, so
 				// that its tests do not add to the registers that the dispatch loop keeps live.
-				if f := regs[b+1].O; !fp.HeapRegs && f != nil && f.Fn != nil && !ag.InterruptFlag.Load() {
+				if f := regs[b+1].RawObject(); !fp.HeapRegs && f != nil && f.Fn != nil && !ag.InterruptFlag.Load() {
 					if c := f.Fn.Code; c != nil && c.InlineFrames && c.Realm == fp.Realm {
 						n := len(ag.frames)
 						cur := &ag.frames[n-1]
@@ -5427,7 +5421,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 							ag.sp = argBase + c.Nregs + 1
 							fp, pc = c, 0
 							regs = ag.stack[argBase:ag.sp]
-							if r := c.ThisReg; r >= 0 && (!c.ThisSloppy || this.O != nil && this.O.Kind >= storage.KindFirstObject) {
+							if r := c.ThisReg; r >= 0 && (!c.ThisSloppy || !this.IsUndefined() && this.RawObject().Kind >= storage.KindFirstObject) {
 								regs[r] = this
 								pc = 1
 							}
@@ -5436,11 +5430,11 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					}
 				}
 			}
-			f, callThis = regs[b+1].O, regs[i.C]
+			f, callThis = regs[b+1].RawObject(), regs[i.C]
 			goto forward
 		case bytecode.OpCallFwd, bytecode.OpTailCallFwd:
 			b := int(i.B)
-			f, callThis = regs[b].O, regs[b+1]
+			f, callThis = regs[b].RawObject(), regs[b+1]
 			goto forward
 		case bytecode.OpCallEvalSpread:
 			// A direct eval, or the spread call of the case below for any other function.
@@ -5455,7 +5449,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpCallSpread, bytecode.OpNewSpread, bytecode.OpSuperSpread:
 			b := int(i.B)
 			if i.Op == bytecode.OpSuperSpread && i.C != 0 {
-				f, newTarget, ret = regs[b].O, regs[b+1].O, i.A
+				f, newTarget, ret = regs[b].RawObject(), regs[b+1].RawObject(), i.A
 				cur := &ag.frames[len(ag.frames)-1]
 				argc = cur.argc
 				argBase = cur.top()
@@ -5466,15 +5460,15 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				copy(ag.stack[argBase+n:], ag.extraArgs(cur))
 				goto superCall
 			}
-			f, callThis, ret, isNew, newTarget = regs[b].O, regs[b+1], i.A, false, nil
+			f, callThis, ret, isNew, newTarget = regs[b].RawObject(), regs[b+1], i.A, false, nil
 			argBase = ag.frames[len(ag.frames)-1].top()
-			argc = ag.placeSpreadArgs(ag.active, regs[b+2].O, argBase, pc)
+			argc = ag.placeSpreadArgs(ag.active, regs[b+2].RawObject(), argBase, pc)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			switch i.Op {
 			case bytecode.OpNewSpread:
 				goto construct
 			case bytecode.OpSuperSpread:
-				newTarget = regs[b+1].O
+				newTarget = regs[b+1].RawObject()
 				goto superCall
 			}
 			goto call
@@ -5487,7 +5481,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				regs[i.A] = v
 				continue
 			}
-			f, callThis, firstArgReg, argc, ret, isNew, newTarget = regs[b].O, regs[b+1], b+2, int(i.C), i.A, false, nil
+			f, callThis, firstArgReg, argc, ret, isNew, newTarget = regs[b].RawObject(), regs[b+1], b+2, int(i.C), i.A, false, nil
 			if i.Op == bytecode.OpTailCallEval {
 				argBase = ag.frameBase() + firstArgReg
 				goto tailCall
@@ -5498,7 +5492,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			fallthrough
 		case bytecode.OpTailCall:
 			b := int(i.B)
-			f, callThis, argBase, argc, ret, isNew, newTarget = regs[b].O, regs[b+1], ag.frameBase()+b+2, int(i.C), i.A, false, nil
+			f, callThis, argBase, argc, ret, isNew, newTarget = regs[b].RawObject(), regs[b+1], ag.frameBase()+b+2, int(i.C), i.A, false, nil
 			goto tailCall
 		case bytecode.OpTailCallEvalSpread:
 			// A direct eval, or the spread call of the case below for any other function.
@@ -5512,16 +5506,16 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			fallthrough
 		case bytecode.OpTailCallSpread:
 			b := int(i.B)
-			f, callThis, ret, isNew, newTarget = regs[b].O, regs[b+1], i.A, false, nil
+			f, callThis, ret, isNew, newTarget = regs[b].RawObject(), regs[b+1], i.A, false, nil
 			argBase = ag.sp
-			argc = ag.placeSpreadArgs(ag.active, regs[b+2].O, argBase, pc)
+			argc = ag.placeSpreadArgs(ag.active, regs[b+2].RawObject(), argBase, pc)
 			goto tailCall
 		case bytecode.OpNew:
 		opNew:
 			b := int(i.B)
 			site := fp.Code[pc].A
 			pc++
-			f, argc, ret = regs[b].O, int(i.C), i.A
+			f, argc, ret = regs[b].RawObject(), int(i.C), i.A
 			if f != nil && f.Fn != nil && f.Fn.Code != nil && f.Fn.Constructor && !f.Fn.Derived {
 				// The common case: a plain constructor function, whose prototype property is cached.
 				fnCode := f.Fn.Code
@@ -5529,27 +5523,27 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				var proto storage.Value
 				if f.Shape() == c.Shape && c.Kind == storage.CacheOwn {
 					if validateExec {
-						ag.active.checkEntryRead(fp, pc-2, storage.Value{O: f}, f, ag.Key(storage.KeyPrototype), &c.CacheEntry)
+						ag.active.checkEntryRead(fp, pc-2, storage.RawObjectValue(f), f, ag.Key(storage.KeyPrototype), &c.CacheEntry)
 					}
 					proto = f.Raw().Slot(int(c.Slot))
 				} else {
 					ag.frames[len(ag.frames)-1].pc = pc
-					proto, _ = ag.active.getNamed(storage.Value{O: f}, ag.Key(storage.KeyPrototype), c)
+					proto, _ = ag.active.getNamed(storage.RawObjectValue(f), ag.Key(storage.KeyPrototype), c)
 					regs = ag.reload(regs, ag.frameBase(), fp)
 				}
-				if proto.O == nil || proto.O.Kind < storage.KindFirstObject {
-					proto = storage.Value{O: fnCode.Realm.Intrinsics[storage.IntrinsicObjectPrototype]}
+				if proto.IsUndefined() || proto.RawObject().Kind < storage.KindFirstObject {
+					proto = storage.RawObjectValue(fnCode.Realm.Intrinsics[storage.IntrinsicObjectPrototype])
 				}
 				var shape *storage.Shape
-				if proto.O == c.Holder && c.Next != nil && c.Next.Realm == fnCode.Realm {
+				if proto.RawObject() == c.Holder && c.Next != nil && c.Next.Realm == fnCode.Realm {
 					if validateExec {
-						ag.active.checkInstanceShape(fp, pc-2, proto.O, fnCode.Realm, c.Next)
+						ag.active.checkInstanceShape(fp, pc-2, proto.RawObject(), fnCode.Realm, c.Next)
 					}
 					shape = c.Next
 				} else {
-					shape = ag.active.ShapeForRealm(proto.O, fnCode.Realm)
+					shape = ag.active.ShapeForRealm(proto.RawObject(), fnCode.Realm)
 					if c.Kind == storage.CacheOwn {
-						c.Holder, c.Next = proto.O, shape
+						c.Holder, c.Next = proto.RawObject(), shape
 					}
 				}
 				if fnCode.Caches == nil {
@@ -5559,19 +5553,19 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					if sc := fnCode.SimpleCtor; sc != nil && f.Fn.Fields == nil && fnCode.Realm == fp.Realm && !ag.InterruptFlag.Load() && len(ag.frames) < maxFrames {
 						finalShape := sc.CachedOut
 						if sc.CachedRoot != shape || sc.CachedEpoch != ag.ProtoEpoch {
-							finalShape = storage.ResolveSimpleCtor(sc, shape, proto.O, ag.ProtoEpoch)
+							finalShape = storage.ResolveSimpleCtor(sc, shape, proto.RawObject(), ag.ProtoEpoch)
 						}
 						if finalShape != nil {
-							regs[ret] = storage.Value{O: storage.NewSimpleInstance(finalShape, sc, regs[b+2:b+2+argc])}
+							regs[ret] = storage.RawObjectValue(storage.NewSimpleInstance(finalShape, sc, regs[b+2:b+2+argc]))
 							goto afterSimpleNew
 						}
 					}
 					if fc := fnCode.ForwardCtor; fc != nil && fnCode.Realm == fp.Realm && fp.Realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] != nil && !ag.InterruptFlag.Load() && len(ag.frames)+1 < maxFrames {
 						applyFn := fp.Realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply]
-						if target, finalShape := fc.Resolve(shape, proto.O, applyFn, ag.ProtoEpoch); target != nil {
+						if target, finalShape := fc.Resolve(shape, proto.RawObject(), applyFn, ag.ProtoEpoch); target != nil {
 							tCode := target.Fn.Code
 							if finalShape != nil {
-								regs[ret] = storage.Value{O: storage.NewSimpleInstance(finalShape, tCode.SimpleCtor, regs[b+2:b+2+argc])}
+								regs[ret] = storage.RawObjectValue(storage.NewSimpleInstance(finalShape, tCode.SimpleCtor, regs[b+2:b+2+argc]))
 								goto afterSimpleNew
 							}
 							if !fp.HeapRegs && tCode.InlineFrames {
@@ -5587,7 +5581,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 								}
 								end := tBase + tCode.Nregs + 1
 								if end+stackHeadroom <= len(ag.stack) && n+2 <= cap(ag.frames) {
-									callThis = storage.Value{O: storage.NewInstance(shape)}
+									callThis = storage.RawObjectValue(storage.NewInstance(shape))
 									ag.frames[n-1].pc = pc
 									ag.stackHigh = max(ag.stackHigh, end)
 									argSrc := ag.frames[n-1].base + b + 2
@@ -5640,7 +5634,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 						}
 					}
 				}
-				callThis = storage.Value{O: storage.NewInstance(shape)}
+				callThis = storage.RawObjectValue(storage.NewInstance(shape))
 				if !fp.HeapRegs && fnCode.InlineNew && fnCode.Realm == fp.Realm && !ag.InterruptFlag.Load() {
 					n := len(ag.frames)
 					base := ag.frames[n-1].base + b + 2
@@ -5731,7 +5725,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					}
 					r := regs[next.A]
 					if done.isNew {
-						if r.O == nil || r.O.Kind < storage.KindFirstObject {
+						if r.IsUndefined() || r.RawObject().Kind < storage.KindFirstObject {
 							r = done.this
 						}
 						done.isNew, done.newTarget = false, nil
@@ -5759,7 +5753,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			continue
 		case bytecode.OpSuperCall:
 			b := int(i.B)
-			f, newTarget, argc, ret = regs[b].O, regs[b+1].O, int(i.C), i.A
+			f, newTarget, argc, ret = regs[b].RawObject(), regs[b+1].RawObject(), int(i.C), i.A
 			argBase = ag.placeCallArgs(b+2, argc)
 			goto superCall
 
@@ -5782,11 +5776,11 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 						ag.active.throwReturnError(stop, n, pc, ErrorKindType, "derived constructors may only return object or undefined")
 					}
 					r = regs[i.B]
-					if r.O == tdzObject {
+					if r.RawObject() == tdzObject {
 						ag.active.throwReturnError(stop, n, pc, ErrorKindReference, "must call super constructor in derived class before accessing 'this' or returning from derived constructor")
 					}
 				}
-			} else if done.isNew && (r.O == nil || r.O.Kind < storage.KindFirstObject) {
+			} else if done.isNew && (r.IsUndefined() || r.RawObject().Kind < storage.KindFirstObject) {
 				r = done.this
 			}
 			if g := done.gen; g != nil {
@@ -5820,7 +5814,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			goto throw
 		case bytecode.OpRethrow:
 			v := regs[i.A]
-			if i.B >= 0 && v.O == closeSignal {
+			if i.B >= 0 && v.RawObject() == closeSignal {
 				v = regs[i.B]
 			}
 			ag.restoreException(v)
@@ -5838,14 +5832,14 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			*cur = frame{}
 			ag.frames = ag.frames[:n]
 			if n == stop {
-				return storage.Value{O: o}, execReturn
+				return storage.RawObjectValue(o), execReturn
 			}
 			fr := &ag.frames[n-1]
 			fp = fr.fp
 			pc = fr.pc
 			regs = fr.registers(ag.stack)
 			ag.sp = fr.top()
-			regs[ret] = storage.Value{O: o}
+			regs[ret] = storage.RawObjectValue(o)
 			if fp.Realm != ag.active.realmPart {
 				goto enter
 			}
@@ -5865,7 +5859,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			// A generator only ever runs as the frame its loop was started for.
 			return v, execYield
 		case bytecode.OpGenFinally:
-			if regs[i.A+1].O == closeSignal {
+			if regs[i.A+1].RawObject() == closeSignal {
 				g := ag.frames[len(ag.frames)-1].gen
 				regs[i.A+1] = g.closeValue
 				g.closeValue = storage.Undefined
@@ -5897,8 +5891,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if i.FuseNext && !ag.InterruptFlag.Load() {
 				next := &fp.Code[pc]
 				if src := regs[next.B]; src.IsObject() {
-					if clone, ok := ag.active.CloneOrdinaryObject(src.O); ok {
-						regs[i.A] = storage.Value{O: clone}
+					if clone, ok := ag.active.CloneOrdinaryObject(src.RawObject()); ok {
+						regs[i.A] = storage.RawObjectValue(clone)
 						pc++
 						if !fp.HeapRegs {
 							pc = ag.execQuiet(ag.active, fp, pc, regs)
@@ -5908,39 +5902,39 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				}
 			}
 			if i.B != 0 {
-				regs[i.A] = storage.Value{O: ag.active.NewOrdinaryObjectWithTailRoom(int(i.C))}
+				regs[i.A] = storage.RawObjectValue(ag.active.NewOrdinaryObjectWithTailRoom(int(i.C)))
 				continue
 			}
 			o, slots := storage.NewObjectWithStorage(int(i.C))
 			o.Kind = storage.KindObject
 			o.Raw().SetShape(ag.active.realm.Shapes.Object)
 			o.InitSlots(slots[:0])
-			regs[i.A] = storage.Value{O: o}
+			regs[i.A] = storage.RawObjectValue(o)
 		case bytecode.OpNewObjectLit:
 			n := int(fp.Code[pc].A)
 			base := int(i.C)
 			pc++
-			regs[i.A] = storage.Value{O: storage.NewObjectLit(fp.ObjectLitShapes[i.B], regs[base:base+n])}
+			regs[i.A] = storage.RawObjectValue(storage.NewObjectLit(fp.ObjectLitShapes[i.B], regs[base:base+n]))
 		case bytecode.OpNewArray:
 			o, elems := storage.NewTailObjectWithStorage(int(i.C))
 			o.Kind = storage.KindArray
 			o.Class = storage.ClassArray
 			o.Raw().SetShape(ag.active.realm.Shapes.Array)
 			o.InitElems(elems[:0])
-			regs[i.A] = storage.Value{O: o}
+			regs[i.A] = storage.RawObjectValue(o)
 		case bytecode.OpNewArrayK:
-			regs[i.A] = storage.Value{O: ag.active.NewArrayOfConstants(fp.Consts[i.B : i.B+i.C])}
+			regs[i.A] = storage.RawObjectValue(ag.active.NewArrayOfConstants(fp.Consts[i.B : i.B+i.C]))
 		case bytecode.OpArrayPush:
 			ag.frames[len(ag.frames)-1].pc = pc
-			o := regs[i.A].O
+			o := regs[i.A].RawObject()
 			o.PushElement(regs[i.B])
 		case bytecode.OpArrayHole:
 			ag.frames[len(ag.frames)-1].pc = pc
-			o := regs[i.A].O
+			o := regs[i.A].RawObject()
 			o.PushElement(storage.Hole)
 		case bytecode.OpArraySpread:
 			ag.frames[len(ag.frames)-1].pc = pc
-			o := regs[i.A].O
+			o := regs[i.A].RawObject()
 			limit := -1
 			if i.C != 0 {
 				limit = MaxCallArgs
@@ -5951,10 +5945,10 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			ag.frames[len(ag.frames)-1].pc = pc
 			o := ag.active.spreadArgs(regs[i.B])
 			regs = ag.reload(regs, ag.frameBase(), fp)
-			regs[i.A] = storage.Value{O: o}
+			regs[i.A] = storage.RawObjectValue(o)
 		case bytecode.OpRegExp:
 			ag.frames[len(ag.frames)-1].pc = pc
-			regs[i.A] = storage.Value{O: ag.active.newRegExpLiteral(&fp.RegExps[i.B])}
+			regs[i.A] = storage.RawObjectValue(ag.active.newRegExpLiteral(&fp.RegExps[i.B]))
 		case bytecode.OpRegExpArg:
 			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.lendRegExpLiteral(slices.Clip(regs), i.A, i.C, &fp.RegExps[i.B])
@@ -5966,20 +5960,20 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			m, this, ok := ag.active.regExpLiteralMethodFast(site, key, &fp.Caches[i.C])
 			if !ok {
 				this = ag.active.newRegExpLiteral(site)
-				m = ag.active.GetV(storage.Value{O: this}, key)
+				m = ag.active.GetV(storage.RawObjectValue(this), key)
 			}
 			if !compiled || !ok {
 				regs = ag.reload(regs, ag.frameBase(), fp)
 			}
-			regs[i.A], regs[i.A+1] = m, storage.Value{O: this}
+			regs[i.A], regs[i.A+1] = m, storage.RawObjectValue(this)
 		case bytecode.OpTemplate:
-			regs[i.A] = storage.Value{O: ag.active.templateObject(&fp.Templates[i.B])}
+			regs[i.A] = storage.RawObjectValue(ag.active.templateObject(&fp.Templates[i.B]))
 		case bytecode.OpDefineField:
 			ag.frames[len(ag.frames)-1].pc = pc
-			ag.active.defineField(regs[i.A].O, regs[i.B], regs[i.C])
+			ag.active.defineField(regs[i.A].RawObject(), regs[i.B], regs[i.C])
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpDefineFieldK:
-			o := regs[i.A].O
+			o := regs[i.A].RawObject()
 			c := &fp.Caches[i.B]
 			if o.Shape() == c.Shape && c.Kind == storage.CacheAdd {
 				if validateExec {
@@ -5993,22 +5987,22 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			ag.active.defineFieldK(o, fp.Keys[i.B], regs[i.C], c)
 		case bytecode.OpDefineMethod:
 			ag.frames[len(ag.frames)-1].pc = pc
-			ag.active.defineMethod(regs[i.A].O, regs[i.B], regs[i.C])
+			ag.active.defineMethod(regs[i.A].RawObject(), regs[i.B], regs[i.C])
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpDefineAccessor:
 			ag.frames[len(ag.frames)-1].pc = pc + 1
 			x := fp.Code[pc]
 			pc++
-			ag.active.defineAccessor(regs[i.A].O, regs[i.B], regs[i.C].O, x.B != 0, x.A != 0)
+			ag.active.defineAccessor(regs[i.A].RawObject(), regs[i.B], regs[i.C].RawObject(), x.B != 0, x.A != 0)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpSetFuncName:
 			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.setFuncName(regs[i.A], regs[i.B], int(i.C))
 		case bytecode.OpSetHome:
-			regs[i.A].O.OwnFunction().Home = regs[i.B].O
+			regs[i.A].RawObject().OwnFunction().Home = regs[i.B].RawObject()
 		case bytecode.OpCopyProps:
 			ag.frames[len(ag.frames)-1].pc = pc
-			ag.active.copyDataProperties(regs[i.A].O, regs[i.B], nil)
+			ag.active.copyDataProperties(regs[i.A].RawObject(), regs[i.B], nil)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpCopyPropsExcept:
 			ag.frames[len(ag.frames)-1].pc = pc + 1
@@ -6018,12 +6012,12 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			excluded := append([]storage.Value(nil), slices.Clip(regs)[i.C:int(i.C)+n]...)
 			ag.active.copyDataProperties(o, regs[i.B], excluded)
 			regs = ag.reload(regs, ag.frameBase(), fp)
-			regs[i.A] = storage.Value{O: o}
+			regs[i.A] = storage.RawObjectValue(o)
 		case bytecode.OpSetProto:
 			if p := regs[i.B]; p.IsObject() {
-				ag.active.SetProto(regs[i.A].O, p.O)
+				ag.active.SetProto(regs[i.A].RawObject(), p.RawObject())
 			} else if p.IsNull() {
-				ag.active.SetProto(regs[i.A].O, nil)
+				ag.active.SetProto(regs[i.A].RawObject(), nil)
 			}
 		case bytecode.OpClass:
 			ag.frames[len(ag.frames)-1].pc = pc
@@ -6031,29 +6025,29 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if i.C >= 0 {
 				parent = regs[i.C]
 			}
-			proto := ag.active.setupClass(regs[i.B].O, parent)
+			proto := ag.active.setupClass(regs[i.B].RawObject(), parent)
 			regs = ag.reload(regs, ag.frameBase(), fp)
-			regs[i.A] = storage.Value{O: proto}
+			regs[i.A] = storage.RawObjectValue(proto)
 		case bytecode.OpPrivateName:
 			name := storage.NewPrivateName(fp.Keys[i.B].Text())
 			if i.C != 0 {
 				name.FreezeLength()
 			}
-			regs[i.A] = storage.Value{O: name}
+			regs[i.A] = storage.RawObjectValue(name)
 		case bytecode.OpInitFields:
-			if regs[i.A].O.Fn.Fields != nil {
+			if regs[i.A].RawObject().Fn.Fields != nil {
 				ag.frames[len(ag.frames)-1].pc = pc
-				ag.active.initFields(regs[i.A].O, regs[i.B])
+				ag.active.initFields(regs[i.A].RawObject(), regs[i.B])
 				regs = ag.reload(regs, ag.frameBase(), fp)
 			}
 		case bytecode.OpAddField:
 			ag.frames[len(ag.frames)-1].pc = pc + 1
 			kind := int(fp.Code[pc].A)
 			pc++
-			ag.active.addClassElement(regs[i.A].O, regs[i.B], regs[i.C], kind)
+			ag.active.addClassElement(regs[i.A].RawObject(), regs[i.B], regs[i.C], kind)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpCheckThisUninit:
-			if regs[i.A].O != tdzObject {
+			if regs[i.A].RawObject() != tdzObject {
 				ag.frames[len(ag.frames)-1].pc = pc
 				ag.active.ThrowReferenceError("super constructor may only be called once")
 			}
@@ -6074,7 +6068,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 		case bytecode.OpForInNext:
 			ag.frames[len(ag.frames)-1].pc = pc
-			k, ok := ag.active.forInNext(regs[i.B].O)
+			k, ok := ag.active.forInNext(regs[i.B].RawObject())
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			if !ok {
 				pc = int(i.C)
@@ -6086,7 +6080,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 		case bytecode.OpGetIterator:
 			v := regs[i.B]
-			if i.C == bytecode.IterSync && v.O != nil && v.O.Kind == storage.KindArray && ag.active.ArrayIterationPlain(v.O) {
+			if i.C == bytecode.IterSync && !v.IsUndefined() && v.RawObject().Kind == storage.KindArray && ag.active.ArrayIterationPlain(v.RawObject()) {
 				// A numeric iterator slot identifies an indexed array with the original next method.
 				regs[i.A] = storage.Number(0)
 				regs[i.A+1] = v
@@ -6098,17 +6092,17 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs[i.A] = it
 			regs[i.A+1] = next
 		case bytecode.OpIterNext:
-			if idx := regs[i.B]; idx.O == storage.NumberObject {
-				o := regs[i.B+1].O
-				j := uint32(idx.N)
+			if idx := regs[i.B]; idx.IsNumber() {
+				o := regs[i.B+1].RawObject()
+				j := uint32(idx.Number())
 				ag.frames[len(ag.frames)-1].pc = pc
 				// A getter that throws finishes the iterator.
 				regs[i.B] = storage.Undefined
 				regs[i.B+1] = storage.Undefined
 				v := ag.active.plainArrayIteratorIndex(o, j)
 				regs = ag.reload(regs, ag.frameBase(), fp)
-				regs[i.B] = storage.Number(idx.N + 1)
-				regs[i.B+1] = storage.Value{O: o}
+				regs[i.B] = storage.Number(idx.Number() + 1)
+				regs[i.B+1] = storage.RawObjectValue(o)
 				regs[i.A] = v
 				continue
 			}
@@ -6136,9 +6130,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			// A throw from next, done or an index getter finishes the iterator.
 			regs[i.A] = storage.Undefined
 			regs[i.A+1] = storage.Undefined
-			if it.O == storage.NumberObject {
-				ag.active.plainArrayIteratorIndex(next.O, uint32(it.N))
-				it = storage.Number(it.N + 1)
+			if it.IsNumber() {
+				ag.active.plainArrayIteratorIndex(next.RawObject(), uint32(it.Number()))
+				it = storage.Number(it.Number() + 1)
 			} else if !ag.active.IteratorStep(it, next) {
 				it, next = storage.Undefined, storage.Undefined
 			}
@@ -6153,15 +6147,15 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			it, next := regs[i.B], regs[i.B+1]
 			regs[i.B] = storage.Undefined
 			regs[i.B+1] = storage.Undefined
-			if it.O == storage.NumberObject {
-				if a, ok := ag.active.NewArraySlice(next.O, uint32(it.N)); ok {
-					regs[i.A] = storage.Value{O: a}
+			if it.IsNumber() {
+				if a, ok := ag.active.NewArraySlice(next.RawObject(), uint32(it.Number())); ok {
+					regs[i.A] = storage.RawObjectValue(a)
 					continue
 				}
 			}
 			a := ag.active.iteratorRest(it, next)
 			regs = ag.reload(regs, ag.frameBase(), fp)
-			regs[i.A] = storage.Value{O: a}
+			regs[i.A] = storage.RawObjectValue(a)
 		case bytecode.OpIterNextPair:
 			// The elements of the next value go to their registers without the value when nothing
 			// can tell. When the step has run and something can tell, the pair becomes the value of
@@ -6170,17 +6164,17 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			b := fp.Code[pc].A
 			pc++
 			it, next := regs[i.B], regs[i.B+1]
-			if it.O == nil {
+			if it.IsUndefined() {
 				continue
 			}
-			if it.O == storage.NumberObject {
+			if it.IsNumber() {
 				// A plain array iterated by index, whose element is itself a plain array of at
 				// least two elements.
-				o, j := next.O, uint32(it.N)
+				o, j := next.RawObject(), uint32(it.Number())
 				if j >= o.Length() || uint(j) >= uint(o.Raw().ElemCount()) {
 					continue
 				}
-				e := o.Raw().Elem(int(j)).O
+				e := o.Raw().Elem(int(j)).RawObject()
 				if e == nil || e.Shape() != ag.active.realm.Shapes.Array || e.Length() < 2 || !ag.PairDestructuringPlain(ag.active.realmPart) {
 					continue
 				}
@@ -6198,24 +6192,24 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				} else {
 					continue
 				}
-				regs[i.B].N = it.N + 1
+				regs[i.B].UpdateNumber(it.Number() + 1)
 				regs[i.A] = v0
 				regs[b] = v1
 				pc = int(i.C)
 				continue
 			}
-			if next.O == nil || next.O.Fn == nil || ag.InterruptFlag.Load() {
+			if next.IsUndefined() || next.RawObject().Fn == nil || ag.InterruptFlag.Load() {
 				continue
 			}
 			var x, y storage.Value
 			var st quiet.PairStep
 			pairRealm := ag.active.realmPart
-			if step := iteratorPairStepOf(next.O.Fn, ag.active.realmPart); step != nil {
+			if step := iteratorPairStepOf(next.RawObject().Fn, ag.active.realmPart); step != nil {
 				x, y, st = step(storage.IteratorState(it))
 				if st == quiet.PairYielded {
-					pairRealm = it.O.Shape().Realm
+					pairRealm = it.RawObject().Shape().Realm
 				}
-			} else if next.O == ag.active.realm.Intrinsics[storage.IntrinsicArrayIteratorPrototypeNext] {
+			} else if next.RawObject() == ag.active.realm.Intrinsics[storage.IntrinsicArrayIteratorPrototypeNext] {
 				// Reading an array entry can run JavaScript. A throwing step finishes the iterator.
 				ag.frames[len(ag.frames)-1].pc = pc
 				regs[i.B] = storage.Undefined
@@ -6229,7 +6223,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			case quiet.PairYielded:
 				if !ag.PairDestructuringPlain(pairRealm) {
 					// The outer iterator has stepped. Supply its pair to the ordinary binding.
-					regs[fp.Code[pc].A] = storage.Value{O: pairRealm.NewArrayPair(x, y)}
+					regs[fp.Code[pc].A] = storage.RawObjectValue(pairRealm.NewArrayPair(x, y))
 					pc++
 					continue
 				}
@@ -6244,11 +6238,11 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			it := regs[i.A]
 			regs[i.A] = storage.Undefined
 			ag.frames[len(ag.frames)-1].pc = pc
-			pending := i.B >= 0 && regs[i.B].O != closeSignal
-			if it.O == storage.NumberObject {
-				o := regs[i.A+1].O
+			pending := i.B >= 0 && regs[i.B].RawObject() != closeSignal
+			if it.IsNumber() {
+				o := regs[i.A+1].RawObject()
 				regs[i.A+1] = storage.Undefined
-				ag.active.closePlainArrayIterator(o, uint32(it.N), pending)
+				ag.active.closePlainArrayIterator(o, uint32(it.Number()), pending)
 			} else {
 				ag.active.iteratorClose(it, pending)
 			}
@@ -6317,7 +6311,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				regs[i.A] = v
 			}
 		case bytecode.OpDisposeError:
-			ag.active.disposeError(regs[i.A].O.Ext.(*DisposeCapability), regs[i.B])
+			ag.active.disposeError(regs[i.A].RawObject().Ext.(*DisposeCapability), regs[i.B])
 		case bytecode.OpDisposeEnd:
 			if v, thrown := endDisposeOp(regs[i.A]); thrown {
 				regs[i.A] = storage.Undefined
@@ -6339,22 +6333,22 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			o := ag.active.findScope(ag.frames[len(ag.frames)-1].cl, fp.Keys[i.B], int(i.C))
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			if o != nil {
-				regs[i.A] = storage.Value{O: o}
+				regs[i.A] = storage.RawObjectValue(o)
 			} else {
 				regs[i.A] = storage.Undefined
 			}
 		case bytecode.OpGetScoped, bytecode.OpGetScopedStrict:
 			ag.frames[len(ag.frames)-1].pc = pc
-			v := ag.active.getScoped(regs[i.B].O, fp.Keys[i.C], i.Op == bytecode.OpGetScopedStrict)
+			v := ag.active.getScoped(regs[i.B].RawObject(), fp.Keys[i.C], i.Op == bytecode.OpGetScopedStrict)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = v
 		case bytecode.OpSetScoped, bytecode.OpSetScopedStrict:
 			ag.frames[len(ag.frames)-1].pc = pc
-			ag.active.setScoped(regs[i.B].O, fp.Keys[i.C], regs[i.A], i.Op == bytecode.OpSetScopedStrict)
+			ag.active.setScoped(regs[i.B].RawObject(), fp.Keys[i.C], regs[i.A], i.Op == bytecode.OpSetScopedStrict)
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpDeleteScoped:
 			ag.frames[len(ag.frames)-1].pc = pc
-			ok := ag.active.DeleteProp(regs[i.B].O, storage.PropKey{Key: fp.Keys[i.C]})
+			ok := ag.active.DeleteProp(regs[i.B].RawObject(), storage.PropKey{Key: fp.Keys[i.C]})
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = storage.Bool(ok)
 		case bytecode.OpDeleteName:
@@ -6363,7 +6357,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = storage.Bool(ok)
 		case bytecode.OpCaptureScopes:
-			regs[i.A].O.OwnFunction().Scopes = ag.openScopes(ag.frames[len(ag.frames)-1].cl)
+			regs[i.A].RawObject().OwnFunction().Scopes = ag.openScopes(ag.frames[len(ag.frames)-1].cl)
 		case bytecode.OpEvalScope:
 			ag.active.pushEvalScope()
 		case bytecode.OpScopeThis:
@@ -6551,26 +6545,26 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					ag.active.ThrowRangeError("maximum call stack size exceeded")
 				}
 				if site := c.ReturnedProperty; site != nil && !isNew && newTarget == nil && c.Realm == fp.Realm && callThis.IsObject() {
-					if e := site.Entry(callThis.O.Shape()); e != nil && e.Kind == storage.CacheOwn {
+					if e := site.Entry(callThis.RawObject().Shape()); e != nil && e.Kind == storage.CacheOwn {
 						if validateExec {
 							ag.active.checkReturnedProperty(c, callThis, e)
 						}
-						regs[ret] = callThis.O.Raw().Slot(int(e.Slot))
+						regs[ret] = callThis.RawObject().Raw().Slot(int(e.Slot))
 						continue
 					}
 				}
 				if nw := c.SimpleNewWrapper; nw != nil && !validateExec && !isNew && newTarget == nil && c.Realm == fp.Realm && !ag.InterruptFlag.Load() {
 					if gc := nw.Global; gc.Holder != nil && gc.Holder.Shape() == gc.Shape {
 						gv := *gc.Ref
-						if ctor := gv.O; ctor != nil && ctor.Fn != nil && ctor.Fn.Code != nil && ctor.Fn.Constructor && !ctor.Fn.Derived {
+						if ctor := gv.RawObject(); ctor != nil && ctor.Fn != nil && ctor.Fn.Code != nil && ctor.Fn.Constructor && !ctor.Fn.Derived {
 							fnCode := ctor.Fn.Code
 							site := nw.Site
 							if ctor.Shape() == site.Shape && site.Kind == storage.CacheOwn {
 								proto := ctor.Raw().Slot(int(site.Slot))
-								if proto.O == nil || proto.O.Kind < storage.KindFirstObject {
-									proto = storage.Value{O: fnCode.Realm.Intrinsics[storage.IntrinsicObjectPrototype]}
+								if proto.IsUndefined() || proto.RawObject().Kind < storage.KindFirstObject {
+									proto = storage.RawObjectValue(fnCode.Realm.Intrinsics[storage.IntrinsicObjectPrototype])
 								}
-								if proto.O == site.Holder && site.Next != nil && site.Next.Realm == fnCode.Realm {
+								if proto.RawObject() == site.Holder && site.Next != nil && site.Next.Realm == fnCode.Realm {
 									shape := site.Next
 									if fnCode.Caches == nil {
 										fnCode.Prepare()
@@ -6578,7 +6572,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 									if sc := fnCode.SimpleCtor; sc != nil && ctor.Fn.Fields == nil && fnCode.Realm == fp.Realm {
 										finalShape := sc.CachedOut
 										if sc.CachedRoot != shape || sc.CachedEpoch != ag.ProtoEpoch {
-											finalShape = storage.ResolveSimpleCtor(sc, shape, proto.O, ag.ProtoEpoch)
+											finalShape = storage.ResolveSimpleCtor(sc, shape, proto.RawObject(), ag.ProtoEpoch)
 										}
 										if finalShape != nil {
 											var ctorArgs []storage.Value
@@ -6599,7 +6593,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 													}
 												}
 											}
-											regs[ret] = storage.Value{O: storage.NewSimpleInstance(finalShape, sc, ctorArgs)}
+											regs[ret] = storage.RawObjectValue(storage.NewSimpleInstance(finalShape, sc, ctorArgs))
 											continue
 										}
 									}
@@ -6615,7 +6609,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				pc = 0
 				if r := c.ThisReg; r >= 0 {
 					// Do what the first instruction does, and start after it.
-					if t := ag.frames[len(ag.frames)-1].this; !c.ThisSloppy || t.O != nil && t.O.Kind >= storage.KindFirstObject {
+					if t := ag.frames[len(ag.frames)-1].this; !c.ThisSloppy || !t.IsUndefined() && t.RawObject().Kind >= storage.KindFirstObject {
 						regs[r] = t
 						pc = 1
 					}
@@ -6630,10 +6624,10 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				if validateExec && (isNew || newTarget != nil) {
 					panic("engine: construction in a call of a native function")
 				}
-				if argc == 2 && f == ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] && callThis.O != nil && callThis.O == ag.active.realm.Intrinsics[storage.IntrinsicStringPrototypeConcat] {
+				if argc == 2 && f == ag.active.realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] && !callThis.IsUndefined() && callThis.RawObject() == ag.active.realm.Intrinsics[storage.IntrinsicStringPrototypeConcat] {
 					arg0, arg1 := ag.stack[argBase], ag.stack[argBase+1]
-					if arg0.IsString() && arg1.IsObject() && arg1.O.ElemCount() <= MaxCallArgs {
-						if v, ok := ag.active.ConcatASCIIStringsFromArray(arg0, arg1.O); ok {
+					if arg0.IsString() && arg1.IsObject() && arg1.RawObject().ElemCount() <= MaxCallArgs {
+						if v, ok := ag.active.ConcatASCIIStringsFromArray(arg0, arg1.RawObject()); ok {
 							regs[ret] = v
 							if !fp.HeapRegs && (i.Op == bytecode.OpCall || i.Op == bytecode.OpCallUndef) {
 								pc = ag.execQuiet(ag.active, fp, pc, regs)
@@ -6650,16 +6644,16 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 						f != ag.active.realm.Intrinsics[storage.IntrinsicArrayPrototypePop] &&
 						k.contract.Frame == FrameUnobservable && (k.contract.Pace == PaceShort || k.contract.Pace == PacePolled)
 					if argc == 1 && k.number1 != nil {
-						if a := ag.stack[argBase]; a.O == storage.NumberObject {
-							storage.SetNumber(&regs[ret], k.number1(a.N))
+						if a := ag.stack[argBase]; a.IsNumber() {
+							storage.SetNumber(&regs[ret], k.number1(a.Number()))
 							if canQuiet {
 								pc = ag.execQuiet(ag.active, fp, pc, regs)
 							}
 							continue
 						}
 					} else if argc == 2 && k.number2 != nil {
-						if a, b := ag.stack[argBase], ag.stack[argBase+1]; a.O == storage.NumberObject && b.O == storage.NumberObject {
-							storage.SetNumber(&regs[ret], k.number2(a.N, b.N))
+						if a, b := ag.stack[argBase], ag.stack[argBase+1]; a.IsNumber() && b.IsNumber() {
+							storage.SetNumber(&regs[ret], k.number2(a.Number(), b.Number()))
 							if canQuiet {
 								pc = ag.execQuiet(ag.active, fp, pc, regs)
 							}
@@ -6801,7 +6795,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			r := ag.active.Construct(f, ag.stack[argBase:argBase+argc:argBase+argc], f)
 			ag.sp = saved
 			regs = ag.reload(regs, ag.frameBase(), fp)
-			regs[ret] = storage.Value{O: r}
+			regs[ret] = storage.RawObjectValue(r)
 			continue
 		}
 
@@ -6829,7 +6823,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					proto := ag.active.GetPrototypeFromConstructor(newTarget, storage.IntrinsicObjectPrototype)
 					ag.sp = saved
 					shape := ag.active.ShapeForRealm(proto, pCode.Realm)
-					superThis = storage.Value{O: storage.NewInstance(shape)}
+					superThis = storage.RawObjectValue(storage.NewInstance(shape))
 				}
 				base := ag.pushFrame(parent, superThis, argBase, argc, ret, superIsNew, newTarget)
 				fp = pCode
@@ -6849,7 +6843,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			r := ag.active.Construct(parent, ag.stack[argBase:argBase+argc:argBase+argc], newTarget)
 			ag.sp = saved
 			regs = ag.reload(regs, ag.frameBase(), fp)
-			regs[ret] = storage.Value{O: r}
+			regs[ret] = storage.RawObjectValue(r)
 			continue
 		}
 
@@ -6994,11 +6988,11 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			})
 			argBase = cx.sp
 			cx.ensureStack(argBase + 3)
-			cx.stack[argBase] = storage.Value{O: target}
+			cx.stack[argBase] = storage.RawObjectValue(target)
 			cx.stack[argBase+1] = this
-			cx.stack[argBase+2] = storage.Value{O: argArray}
+			cx.stack[argBase+2] = storage.RawObjectValue(argArray)
 			argc = 3
-			f, this = trap, storage.Value{O: handler}
+			f, this = trap, storage.RawObjectValue(handler)
 			continue
 		}
 		info := f.Fn.Info
@@ -7014,7 +7008,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			if r != cx.realmPart {
 				cx = cx.contextOf(r)
 			}
-			f, this = this.O, storage.Undefined
+			f, this = this.RawObject(), storage.Undefined
 			if argc > 0 {
 				this = cx.stack[argBase]
 				argBase++
@@ -7036,7 +7030,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 					if !a.IsObject() {
 						return f, this, argBase, argc
 					}
-					if a.O.Kind == storage.KindArray && a.O.Length() > MaxCallArgs {
+					if a.RawObject().Kind == storage.KindArray && a.RawObject().Length() > MaxCallArgs {
 						rcx := cx.contextOf(r)
 						rcx.Run(func() {
 							rcx.ThrowRangeError("too many arguments")
@@ -7048,15 +7042,15 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			if r != cx.realmPart {
 				cx = cx.contextOf(r)
 			}
-			f, this = this.O, thisArg
+			f, this = this.RawObject(), thisArg
 			argBase = cx.sp
 			extra := tailCalleeRegs(f)
 			if !hasList {
 				argc = 0
-			} else if a.O.ElementsPlain() {
-				argc = a.O.ElemCount()
+			} else if a.RawObject().ElementsPlain() {
+				argc = a.RawObject().ElemCount()
 				cx.ensureStack(argBase + argc + extra)
-				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], a.O)
+				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], a.RawObject())
 			} else if ta, n, ok := cx.tailTypedArray(r, a); ok {
 				argc = n
 				cx.ensureStack(argBase + argc + extra)
@@ -7075,7 +7069,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			if !target.IsCallable() || !a.IsObject() {
 				return f, this, argBase, argc
 			}
-			if a.O.Kind == storage.KindArray && a.O.Length() > MaxCallArgs {
+			if a.RawObject().Kind == storage.KindArray && a.RawObject().Length() > MaxCallArgs {
 				rcx := cx.contextOf(r)
 				rcx.Run(func() {
 					rcx.ThrowRangeError("too many arguments")
@@ -7084,13 +7078,13 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			if r != cx.realmPart {
 				cx = cx.contextOf(r)
 			}
-			f, this = target.O, thisArg
+			f, this = target.RawObject(), thisArg
 			argBase = cx.sp
 			extra := tailCalleeRegs(f)
-			if a.O.ElementsPlain() {
-				argc = a.O.ElemCount()
+			if a.RawObject().ElementsPlain() {
+				argc = a.RawObject().ElemCount()
 				cx.ensureStack(argBase + argc + extra)
-				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], a.O)
+				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], a.RawObject())
 			} else if ta, n, ok := cx.tailTypedArray(r, a); ok {
 				argc = n
 				cx.ensureStack(argBase + argc + extra)
@@ -7121,19 +7115,19 @@ func tailCalleeRegs(f *storage.Object) int {
 // tailTypedArray returns the TypedArray state and length of a in realm r when its elements can
 // be copied directly during tail call unwrapping.
 func (cx *ExecutionContext) tailTypedArray(r *storage.RealmPart, a storage.Value) (*storage.TypedArray, int, bool) {
-	if a.O.Class != storage.ClassTypedArray {
+	if a.RawObject().Class != storage.ClassTypedArray {
 		return nil, 0, false
 	}
 	rcx := cx.contextOf(r)
-	lr := rcx.Lookup(a.O, rcx.Key(storage.KeyLength))
+	lr := rcx.Lookup(a.RawObject(), rcx.Key(storage.KeyLength))
 	if lr.Kind != storage.LookupSlot {
 		return nil, 0, false
 	}
-	_, getter, _ := rcx.space.ReadNamedSlot(a.O, lr.Holder, lr.Prop, nil)
+	_, getter, _ := rcx.space.ReadNamedSlot(a.RawObject(), lr.Holder, lr.Prop, nil)
 	if getter != rcx.Intrinsic(storage.IntrinsicTypedArrayPrototypeLengthGetter) {
 		return nil, 0, false
 	}
-	ta := a.O.ExtState().(*storage.TypedArray)
+	ta := a.RawObject().ExtState().(*storage.TypedArray)
 	if ta.Type.IsBigInt() {
 		return nil, 0, false
 	}
@@ -7170,7 +7164,7 @@ func (cx *ExecutionContext) tailArrayLike(r *storage.RealmPart, v storage.Value,
 		cx.sp = prevSP
 	}()
 	reserved := InitialArrayLikeCap(n)
-	if ta, ok := v.O.TypedArrayState(); ok {
+	if ta, ok := v.RawObject().TypedArrayState(); ok {
 		if taLen, ok := ta.Length(); ok && total <= taLen {
 			reserved = total
 		}
@@ -7254,9 +7248,9 @@ func (cx *ExecutionContext) loopHolds(op bytecode.Opcode, x, y storage.Value) bo
 // loopHoldsK reports whether the comparison of the loop jump op, one of [bytecode.OpLoopLtK]
 // through [bytecode.OpLoopGeK], holds for x and the number k.
 func (cx *ExecutionContext) loopHoldsK(op bytecode.Opcode, x, k storage.Value) bool {
-	if x.O != storage.NumberObject {
+	if !x.IsNumber() {
 		x = cx.ToNumeric(cx.ToPrimitive(x, HintNumber))
-		if x.O != storage.NumberObject {
+		if !x.IsNumber() {
 			c := cx.compareBigIntMixed(x, k)
 			switch op {
 			case bytecode.OpLoopLtK:
@@ -7272,13 +7266,13 @@ func (cx *ExecutionContext) loopHoldsK(op bytecode.Opcode, x, k storage.Value) b
 	}
 	switch op {
 	case bytecode.OpLoopLtK:
-		return x.N < k.N
+		return x.Number() < k.Number()
 	case bytecode.OpLoopLeK:
-		return x.N <= k.N
+		return x.Number() <= k.Number()
 	case bytecode.OpLoopGtK:
-		return x.N > k.N
+		return x.Number() > k.Number()
 	default:
-		return x.N >= k.N
+		return x.Number() >= k.Number()
 	}
 }
 
@@ -7287,9 +7281,9 @@ func (cx *ExecutionContext) loopHoldsK(op bytecode.Opcode, x, k storage.Value) b
 func (ag *agent) loopHoldsP(op bytecode.Opcode, x storage.Value, c int32) bool {
 	switch op {
 	case bytecode.OpLoopSEqP:
-		return x.O == primObjects[c]
+		return x.RawObject() == primObjects[c]
 	case bytecode.OpLoopSNeP:
-		return x.O != primObjects[c]
+		return x.RawObject() != primObjects[c]
 	case bytecode.OpLoopNullish:
 		return x.IsNullish() || c != 0 && x.IsHTMLDDA()
 	default:

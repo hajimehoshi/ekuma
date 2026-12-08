@@ -15,10 +15,10 @@ func (cx *ExecutionContext) CanAccessReceiver(receiver storage.Value) bool {
 	if receiver.IsNullish() {
 		receiver = storage.ObjectValue(cx.realm.GlobalThis)
 	}
-	if !receiver.IsObject() || receiver.O.Class != storage.ClassProxy {
+	if !receiver.IsObject() || receiver.RawObject().Class != storage.ClassProxy {
 		return true
 	}
-	st := receiver.O.ExtState().(*storage.ProxyState)
+	st := receiver.RawObject().ExtState().(*storage.ProxyState)
 	return !st.IsGlobal() || st.AllowsGlobalAccess(cx.realm.globalProxyHandler)
 }
 
@@ -28,18 +28,18 @@ func (cx *ExecutionContext) ProxyCreate(target, handler storage.Value) *storage.
 		cx.ThrowTypeError("cannot create proxy with a non-object as target or handler")
 	}
 	var fn *storage.Function
-	if target.O.Fn != nil {
+	if target.RawObject().Fn != nil {
 		// The native function is the [[Call]] and [[Construct]] of the proxy, so that every way
 		// of calling a function reaches them.
 		fn = &storage.Function{
 			Info:         &storage.ProxyInfo,
 			Materialized: true,
-			Constructor:  cx.IsConstructor(target.O),
+			Constructor:  cx.IsConstructor(target.RawObject()),
 		}
 	}
 	return storage.NewProxyObject(cx.realm.Shapes.Proxy, &storage.ProxyState{
-		Target:  target.O,
-		Handler: handler.O,
+		Target:  target.RawObject(),
+		Handler: handler.RawObject(),
 	}, fn)
 }
 
@@ -113,7 +113,7 @@ func RevokeProxy(p *storage.Object) {
 
 // IsArray implements IsArray.
 func (cx *ExecutionContext) IsArray(v storage.Value) bool {
-	o := v.O
+	o := v.RawObject()
 	for i := int64(0); o != nil && o.Class == storage.ClassProxy; i++ {
 		cx.PollAt(i)
 		st := o.ExtState().(*storage.ProxyState)
@@ -200,12 +200,12 @@ func (ag *agent) proxyLeave() {
 
 // proxyTrap returns the trap key of handler, or nil when the operation forwards to the target.
 func (cx *ExecutionContext) proxyTrap(handler *storage.Object, key storage.CommonKey) *storage.Object {
-	return cx.GetMethod(storage.Value{O: handler}, cx.Key(key))
+	return cx.GetMethod(storage.RawObjectValue(handler), cx.Key(key))
 }
 
 // callTrap calls trap with handler as this.
 func (cx *ExecutionContext) callTrap(trap, handler *storage.Object, args ...storage.Value) storage.Value {
-	return cx.callOnStack(trap, storage.Value{O: handler}, args)
+	return cx.callOnStack(trap, storage.RawObjectValue(handler), args)
 }
 
 func (cx *ExecutionContext) throwTrapError(trap, msg string) {
@@ -220,13 +220,13 @@ func (cx *ExecutionContext) proxyGetPrototypeOf(o *storage.Object) *storage.Obje
 	if trap == nil {
 		return cx.ProtoOf(target)
 	}
-	r := cx.callTrap(trap, handler, storage.Value{O: target})
+	r := cx.callTrap(trap, handler, storage.RawObjectValue(target))
 	if !r.IsObject() && !r.IsNull() {
 		cx.throwTrapError("getPrototypeOf", "trap returned neither object nor null")
 	}
 	var proto *storage.Object
 	if r.IsObject() {
-		proto = r.O
+		proto = r.RawObject()
 	}
 	if cx.IsExtensible(target) {
 		return proto
@@ -247,9 +247,9 @@ func (cx *ExecutionContext) proxySetPrototypeOf(o *storage.Object, proto *storag
 	}
 	v := storage.Null
 	if proto != nil {
-		v = storage.Value{O: proto}
+		v = storage.RawObjectValue(proto)
 	}
-	if !storage.ToBoolean(cx.callTrap(trap, handler, storage.Value{O: target}, v)) {
+	if !storage.ToBoolean(cx.callTrap(trap, handler, storage.RawObjectValue(target), v)) {
 		return false
 	}
 	if cx.IsExtensible(target) {
@@ -269,7 +269,7 @@ func (cx *ExecutionContext) proxyIsExtensible(o *storage.Object) bool {
 	if trap == nil {
 		return cx.IsExtensible(target)
 	}
-	r := storage.ToBoolean(cx.callTrap(trap, handler, storage.Value{O: target}))
+	r := storage.ToBoolean(cx.callTrap(trap, handler, storage.RawObjectValue(target)))
 	if r != cx.IsExtensible(target) {
 		cx.throwTrapError("isExtensible", "trap result does not reflect extensibility of proxy target")
 	}
@@ -284,7 +284,7 @@ func (cx *ExecutionContext) proxyPreventExtensions(o *storage.Object) bool {
 	if trap == nil {
 		return cx.PreventExtensions(target)
 	}
-	r := storage.ToBoolean(cx.callTrap(trap, handler, storage.Value{O: target}))
+	r := storage.ToBoolean(cx.callTrap(trap, handler, storage.RawObjectValue(target)))
 	if r && cx.IsExtensible(target) {
 		cx.throwTrapError("preventExtensions", "trap returned truish but the proxy target is extensible")
 	}
@@ -300,7 +300,7 @@ func (cx *ExecutionContext) proxyGetOwnProperty(o *storage.Object, k storage.Pro
 		return cx.GetOwnProperty(target, k)
 	}
 	const name = "getOwnPropertyDescriptor"
-	r := cx.callTrap(trap, handler, storage.Value{O: target}, cx.KeyValue(k))
+	r := cx.callTrap(trap, handler, storage.RawObjectValue(target), cx.KeyValue(k))
 	if !r.IsObject() && !r.IsUndefined() {
 		cx.throwTrapError(name, "trap returned neither object nor undefined for property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"'")
 	}
@@ -343,7 +343,7 @@ func (cx *ExecutionContext) proxyDefineOwnProperty(o *storage.Object, k storage.
 		return cx.defineOwnProperty(target, k, d)
 	}
 	const name = "defineProperty"
-	if !storage.ToBoolean(cx.callTrap(trap, handler, storage.Value{O: target}, cx.KeyValue(k), cx.FromPropertyDescriptor(d))) {
+	if !storage.ToBoolean(cx.callTrap(trap, handler, storage.RawObjectValue(target), cx.KeyValue(k), cx.FromPropertyDescriptor(d))) {
 		return false
 	}
 	targetDesc, targetHas := cx.GetOwnProperty(target, k)
@@ -378,7 +378,7 @@ func (cx *ExecutionContext) proxyHas(o *storage.Object, k storage.PropKey) bool 
 	if trap == nil {
 		return cx.HasProperty(target, k)
 	}
-	if storage.ToBoolean(cx.callTrap(trap, handler, storage.Value{O: target}, cx.KeyValue(k))) {
+	if storage.ToBoolean(cx.callTrap(trap, handler, storage.RawObjectValue(target), cx.KeyValue(k))) {
 		return true
 	}
 	if targetDesc, ok := cx.GetOwnProperty(target, k); ok {
@@ -400,7 +400,7 @@ func (cx *ExecutionContext) proxyGet(o *storage.Object, k storage.PropKey, recei
 	if trap == nil {
 		return cx.getProp(target, k, receiver)
 	}
-	r := cx.callTrap(trap, handler, storage.Value{O: target}, cx.KeyValue(k), receiver)
+	r := cx.callTrap(trap, handler, storage.RawObjectValue(target), cx.KeyValue(k), receiver)
 	if targetDesc, ok := cx.GetOwnProperty(target, k); ok && !targetDesc.Configurable() {
 		if !targetDesc.IsAccessor() && !targetDesc.Writable() && !storage.SameValue(r, targetDesc.Value()) {
 			cx.throwTrapError("get", "property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value")
@@ -420,7 +420,7 @@ func (cx *ExecutionContext) proxySet(o *storage.Object, k storage.PropKey, val, 
 	if trap == nil {
 		return cx.setProp(target, k, val, receiver)
 	}
-	if !storage.ToBoolean(cx.callTrap(trap, handler, storage.Value{O: target}, cx.KeyValue(k), val, receiver)) {
+	if !storage.ToBoolean(cx.callTrap(trap, handler, storage.RawObjectValue(target), cx.KeyValue(k), val, receiver)) {
 		return false
 	}
 	if targetDesc, ok := cx.GetOwnProperty(target, k); ok && !targetDesc.Configurable() {
@@ -442,7 +442,7 @@ func (cx *ExecutionContext) proxyDelete(o *storage.Object, k storage.PropKey) bo
 	if trap == nil {
 		return cx.DeleteProp(target, k)
 	}
-	if !storage.ToBoolean(cx.callTrap(trap, handler, storage.Value{O: target}, cx.KeyValue(k))) {
+	if !storage.ToBoolean(cx.callTrap(trap, handler, storage.RawObjectValue(target), cx.KeyValue(k))) {
 		return false
 	}
 	targetDesc, ok := cx.GetOwnProperty(target, k)
@@ -467,7 +467,7 @@ func (cx *ExecutionContext) proxyOwnKeys(o *storage.Object) []storage.PropKey {
 		return cx.OwnKeys(target)
 	}
 	const name = "ownKeys"
-	keys := cx.propertyKeyList(cx.callTrap(trap, handler, storage.Value{O: target}))
+	keys := cx.propertyKeyList(cx.callTrap(trap, handler, storage.RawObjectValue(target)))
 	var p Pacer
 	unchecked := make(map[storage.PropKey]struct{}, len(keys))
 	for _, k := range keys {
@@ -518,7 +518,7 @@ func (cx *ExecutionContext) propertyKeyList(v storage.Value) []storage.PropKey {
 	if !v.IsObject() {
 		cx.ThrowTypeError("CreateListFromArrayLike called on non-object")
 	}
-	n := cx.LengthOfArrayLike(v.O)
+	n := cx.LengthOfArrayLike(v.RawObject())
 	keys := make([]storage.PropKey, 0, InitialArrayLikeCap(n))
 	for i := range n {
 		cx.PollStep()
@@ -526,7 +526,7 @@ func (cx *ExecutionContext) propertyKeyList(v storage.Value) []storage.PropKey {
 		if i > storage.MaxArrayIndex {
 			k = cx.KeyOfString(wtf8.String(strconv.FormatInt(i, 10)))
 		}
-		e := cx.getProp(v.O, k, v)
+		e := cx.getProp(v.RawObject(), k, v)
 		if !e.IsString() && !e.IsSymbol() {
 			cx.ThrowTypeError(cx.DisplayString(e) + " is not a valid property name")
 		}
@@ -539,7 +539,7 @@ func (cx *ExecutionContext) propertyKeyList(v storage.Value) []storage.PropKey {
 func proxyFunction(cx *ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	p := cx.activeNative()
 	if nt := cx.GetNewTarget(); nt != nil {
-		return storage.Value{O: cx.proxyConstruct(p, args, nt)}
+		return storage.RawObjectValue(cx.proxyConstruct(p, args, nt))
 	}
 	return cx.proxyCall(p, this, args)
 }
@@ -553,7 +553,7 @@ func (cx *ExecutionContext) proxyCall(o *storage.Object, this storage.Value, arg
 		return cx.Call(target, this, args...)
 	}
 	argArray := cx.NewArray(append([]storage.Value(nil), args...))
-	return cx.callTrap(trap, handler, storage.Value{O: target}, this, storage.Value{O: argArray})
+	return cx.callTrap(trap, handler, storage.RawObjectValue(target), this, storage.RawObjectValue(argArray))
 }
 
 // proxyConstruct implements [[Construct]] of a proxy.
@@ -565,11 +565,11 @@ func (cx *ExecutionContext) proxyConstruct(o *storage.Object, args []storage.Val
 		return cx.Construct(target, args, newTarget)
 	}
 	argArray := cx.NewArray(append([]storage.Value(nil), args...))
-	r := cx.callTrap(trap, handler, storage.Value{O: target}, storage.Value{O: argArray}, storage.Value{O: newTarget})
+	r := cx.callTrap(trap, handler, storage.RawObjectValue(target), storage.RawObjectValue(argArray), storage.RawObjectValue(newTarget))
 	if !r.IsObject() {
 		cx.throwTrapError("construct", "trap returned non-object ('"+cx.DisplayString(r)+"')")
 	}
-	return r.O
+	return r.RawObject()
 }
 
 // ToPropertyDescriptor implements ToPropertyDescriptor.
@@ -577,7 +577,7 @@ func (cx *ExecutionContext) ToPropertyDescriptor(v storage.Value) storage.PropDe
 	if !v.IsObject() {
 		cx.ThrowTypeError("property description must be an object: " + cx.DisplayString(v))
 	}
-	o := v.O
+	o := v.RawObject()
 	var d storage.PropDesc
 	field := func(key storage.CommonKey) (storage.Value, bool) {
 		k := storage.NamedKey(cx.Key(key))
@@ -604,7 +604,7 @@ func (cx *ExecutionContext) ToPropertyDescriptor(v storage.Value) storage.PropDe
 		}
 		var f *storage.Object
 		if x.IsObject() {
-			f = x.O
+			f = x.RawObject()
 		}
 		d.SetGetter(f)
 	}
@@ -614,7 +614,7 @@ func (cx *ExecutionContext) ToPropertyDescriptor(v storage.Value) storage.PropDe
 		}
 		var f *storage.Object
 		if x.IsObject() {
-			f = x.O
+			f = x.RawObject()
 		}
 		d.SetSetter(f)
 	}
@@ -631,7 +631,7 @@ func (cx *ExecutionContext) FromPropertyDescriptor(d storage.PropDesc) storage.V
 		if f == nil {
 			return storage.Undefined
 		}
-		return storage.Value{O: f}
+		return storage.RawObjectValue(f)
 	}
 	if d.HasField(storage.HasValue) {
 		cx.Add(o, cx.Key(storage.KeyValue), d.Value(), storage.FlagsData)
@@ -651,5 +651,5 @@ func (cx *ExecutionContext) FromPropertyDescriptor(d storage.PropDesc) storage.V
 	if d.HasField(storage.HasConfigurable) {
 		cx.Add(o, cx.Key(storage.KeyConfigurable), storage.Bool(d.Configurable()), storage.FlagsData)
 	}
-	return storage.Value{O: o}
+	return storage.RawObjectValue(o)
 }

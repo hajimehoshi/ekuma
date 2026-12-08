@@ -99,7 +99,7 @@ func (cx *ExecutionContext) checkLengthHit(fp *storage.FuncProto, pc int, v stor
 func (cx *ExecutionContext) checkTypedArrayLengthHit(fp *storage.FuncProto, pc int, v storage.Value, n float64) {
 	getter := cx.Intrinsic(storage.IntrinsicTypedArrayPrototypeLengthGetter)
 	cx.checkGetterHit(fp, pc, v, cx.Key(storage.KeyLength), getter)
-	if want := float64(storage.TypedArrayLength(v.O)); n != want {
+	if want := float64(storage.TypedArrayLength(v.RawObject())); n != want {
 		panic(cx.cacheFailure(fp, pc, "the typed array length cache", nil, fmt.Sprint(n), fmt.Sprint(want)))
 	}
 }
@@ -109,7 +109,7 @@ func (cx *ExecutionContext) checkTypedArrayLengthHit(fp *storage.FuncProto, pc i
 func (cx *ExecutionContext) checkStoreHit(fp *storage.FuncProto, pc int, v storage.Value, key *storage.Object, o *storage.Object, slot int32) {
 	ref := o.Raw().SlotRef(int(slot))
 	p := cx.Peek(v, key)
-	if !v.IsObject() || p.Kind != peekData || p.Holder != v.O || p.Prop.Flags&storage.FlagWritable == 0 || p.Slot() != ref {
+	if !v.IsObject() || p.Kind != peekData || p.Holder != v.RawObject() || p.Prop.Flags&storage.FlagWritable == 0 || p.Slot() != ref {
 		panic(cx.cacheFailure(fp, pc, "the store cache", key, fmt.Sprintf("the own data property at %p", ref), p.String()))
 	}
 }
@@ -176,7 +176,7 @@ func (cx *ExecutionContext) checkGlobalExists(fp *storage.FuncProto, pc int, key
 // if write is set.
 func (cx *ExecutionContext) checkGlobalHit(fp *storage.FuncProto, pc int, key *storage.Object, c *storage.GlobalCache, write bool) {
 	p := cx.peekGlobal(key)
-	if c.Holder != cx.realm.Global || p.Kind != peekData || p.Slot() != c.Ref || c.Ref.O == tdzObject || c.Ref.IsPendingGlobal() || write && p.Prop.Flags&storage.FlagWritable == 0 {
+	if c.Holder != cx.realm.Global || p.Kind != peekData || p.Slot() != c.Ref || c.Ref.RawObject() == tdzObject || c.Ref.IsPendingGlobal() || write && p.Prop.Flags&storage.FlagWritable == 0 {
 		panic(cx.cacheFailure(fp, pc, "the global cache", key, fmt.Sprintf("the initialized binding at %p of the global object %p", c.Ref, c.Holder), p.String()))
 	}
 }
@@ -209,23 +209,23 @@ func (cx *ExecutionContext) checkInstanceofHit(fp *storage.FuncProto, pc int, v 
 	ref := c.Raw().SlotRef(int(slot))
 	key := cx.WellKnownSymbol(storage.SymbolHasInstance)
 	hasInstance := cx.Intrinsic(storage.IntrinsicFunctionPrototypeHasInstance)
-	if p := cx.PeekFrom(c, key); p.Kind != peekData || p.Slot().O != hasInstance {
+	if p := cx.PeekFrom(c, key); p.Kind != peekData || p.Slot().RawObject() != hasInstance {
 		panic(cx.cacheFailure(fp, pc, "the instanceof cache", key, fmt.Sprintf("the function %p", hasInstance), p.String()))
 	}
 	if c.Fn == nil || c.Fn.Bound != nil {
 		panic(cx.cacheFailure(fp, pc, "the instanceof cache", nil, "an ordinary function", "another object"))
 	}
-	cx.checkReadHit(fp, pc, storage.Value{O: c}, cx.Key(storage.KeyPrototype), ref)
+	cx.checkReadHit(fp, pc, storage.RawObjectValue(c), cx.Key(storage.KeyPrototype), ref)
 	want := false
-	if v.IsObject() && v.O.Class != storage.ClassProxy {
-		for h := v.O.Shape().Proto; h != nil && !want; h = h.Shape().Proto {
-			want = h == ref.O
+	if v.IsObject() && v.RawObject().Class != storage.ClassProxy {
+		for h := v.RawObject().Shape().Proto; h != nil && !want; h = h.Shape().Proto {
+			want = h == ref.RawObject()
 			if h.Class == storage.ClassProxy && !want {
 				panic(cx.cacheFailure(fp, pc, "the instanceof cache", nil, fmt.Sprint(r), "a proxy on the prototype chain"))
 			}
 		}
 	}
-	if v.IsObject() && v.O.Class == storage.ClassProxy || r != want {
+	if v.IsObject() && v.RawObject().Class == storage.ClassProxy || r != want {
 		panic(cx.cacheFailure(fp, pc, "the instanceof cache", nil, fmt.Sprint(r), "another result"))
 	}
 }
@@ -244,7 +244,7 @@ func (cx *ExecutionContext) checkReturnedProperty(c *storage.FuncProto, this sto
 	if get.Op != bytecode.OpGetProp {
 		panic(validationFailure(c, 1, "the property that the function returns is not read here"))
 	}
-	cx.contextOf(c.Realm).checkEntryRead(c, 1, this, this.O, c.Keys[get.C], e)
+	cx.contextOf(c.Realm).checkEntryRead(c, 1, this, this.RawObject(), c.Keys[get.C], e)
 }
 
 const peekAccessor = storage.PeekAccessor

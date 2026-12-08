@@ -28,19 +28,19 @@ var pendingGlobalMarker = NewMarker(nil)
 // PendingGlobal returns a marker value for an uninitialized global property of family.
 func PendingGlobal(family BuiltinFamily) Value {
 	return Value{
-		N: float64(family),
-		O: pendingGlobalMarker,
+		n: float64(family),
+		o: pendingGlobalMarker,
 	}
 }
 
 // IsPendingGlobal reports whether v marks an uninitialized global property.
 func (v Value) IsPendingGlobal() bool {
-	return v.O == pendingGlobalMarker
+	return v.o == pendingGlobalMarker
 }
 
 // PendingGlobalFamily returns the built-in family of a pending global marker.
 func (v Value) PendingGlobalFamily() BuiltinFamily {
-	return BuiltinFamily(v.N)
+	return BuiltinFamily(v.n)
 }
 
 // ReserveGlobal creates the global property key before its value is available.
@@ -685,7 +685,7 @@ func (r *RealmPart) InheritsHasInstance(c *Object) bool {
 // GetVWithoutCall is quiet.Context.GetVWithoutCall. It fills c, which may be nil, when the lookup can be
 // repeated from the cache.
 func (r *RealmPart) GetVWithoutCall(v Value, key *Object, c *PropCache) (val Value, ok bool) {
-	start := v.O
+	start := v.o
 	switch {
 	case v.IsObject():
 	case v.IsNumber():
@@ -733,7 +733,7 @@ func (o *Object) HasOwnMethod(key, method *Object) bool {
 		return false
 	}
 	p, ok := o.shape.Lookup(key)
-	return ok && p.Flags&FlagAccessor == 0 && o.slotAt(int(p.Slot)).O == method
+	return ok && p.Flags&FlagAccessor == 0 && o.slotAt(int(p.Slot)).o == method
 }
 
 // InheritsMethod is quiet.Context.InheritsMethod.
@@ -771,15 +771,15 @@ func (r *RealmPart) HasOwnPropertyPlain(o *Object, k Value) (has, ok bool) {
 	var key QueryKey
 	switch {
 	case k.IsNumber():
-		i, ok := NumberIndex(k.N)
+		i, ok := NumberIndex(k.n)
 		if !ok {
 			return false, false
 		}
 		key = QueryKey(IndexKey(i))
 	case k.IsString():
-		if k.IsShortString() && k.O.flags&ObjInterned == 0 {
-			data := shortstrings.Bytes(math.Float64bits(k.N))
-			n := len(k.O.Text())
+		if k.IsShortString() && k.o.flags&ObjInterned == 0 {
+			data := shortstrings.Bytes(math.Float64bits(k.n))
+			n := len(k.o.Text())
 			// s does not escape through StringIndex, lookupInterned, or pendingBuiltinGlobalName.
 			s := wtf8.String(unsafe.String(&data[0], n))
 			if i, ok := StringIndex(s); ok {
@@ -800,10 +800,10 @@ func (r *RealmPart) HasOwnPropertyPlain(o *Object, k Value) (has, ok bool) {
 				return false, true
 			}
 		} else {
-			key = r.QueryStringKey(k.O)
+			key = r.QueryStringKey(k.o)
 		}
-	case k.O != nil && k.O.Kind == KindSymbol:
-		key = QueryKey(NamedKey(k.O))
+	case k.o != nil && k.o.Kind == KindSymbol:
+		key = QueryKey(NamedKey(k.o))
 	default:
 		return false, false
 	}
@@ -1026,12 +1026,12 @@ func ResolveSimpleCtor(sc *SimpleCtor, root *Shape, proto *Object, epoch uint32)
 // root shape. It returns the target method and, when the target is a SimpleCtor, its resolved
 // final instance shape.
 func (fc *ForwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint32) (*Object, *Shape) {
-	if fc.ApplyEpoch == epoch && fc.ApplyRef != nil && fc.ApplyRef.O == applyFn {
+	if fc.ApplyEpoch == epoch && fc.ApplyRef != nil && fc.ApplyRef.o == applyFn {
 		fnShape := root.Realm.Shapes.Function
 		for i := range fc.EntryCount {
 			e := &fc.Entries[i]
 			if e.Root == root && e.Epoch == epoch && e.Target != nil &&
-				e.Ref.O == e.Target && e.Target.shape == fnShape {
+				e.Ref.o == e.Target && e.Target.shape == fnShape {
 				return e.Target, e.Final
 			}
 		}
@@ -1088,7 +1088,7 @@ func (fc *ForwardCtor) resolveTarget(r *RealmPart, proto, applyFn *Object) (*Obj
 		return nil, nil, nil
 	}
 	methodRef := lm.Holder.slotAt(int(lm.Prop.Slot))
-	m := methodRef.O
+	m := methodRef.o
 	if m == nil || m.Fn == nil || m.Fn.Code == nil || m.Fn.Bound != nil {
 		return nil, nil, nil
 	}
@@ -1103,7 +1103,7 @@ func (fc *ForwardCtor) resolveTarget(r *RealmPart, proto, applyFn *Object) (*Obj
 		return nil, nil, nil
 	}
 	applyRef := la.Holder.slotAt(int(la.Prop.Slot))
-	if applyRef.O != applyFn {
+	if applyRef.o != applyFn {
 		return nil, nil, nil
 	}
 	return m, methodRef, applyRef

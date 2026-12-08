@@ -155,7 +155,7 @@ func RegisterPlainIteratorNext[T ReleasableIteratorState](yieldRealm IteratorYie
 		if !ok {
 			cx.ThrowTypeError(receiverError)
 		}
-		v, ok := step(cx.Quiet(), this.O, state)
+		v, ok := step(cx.Quiet(), this.RawObject(), state)
 		if !ok {
 			state.Release()
 			return cx.CreateIterResultObject(storage.Undefined, true)
@@ -177,14 +177,14 @@ func RegisterPlainIteratorNext[T ReleasableIteratorState](yieldRealm IteratorYie
 	return registerNative(code, &nativeFast{
 		step: func(cx *ExecutionContext, this storage.Value) (storage.Value, bool) {
 			if state, ok := storage.IteratorState(this).(T); ok {
-				v, ok := step(cx.Quiet(), this.O, state)
+				v, ok := step(cx.Quiet(), this.RawObject(), state)
 				if !ok {
 					state.Release()
 				}
 				return v, ok
 			}
 			// The receiver error belongs to the native next call.
-			return storage.Value{O: stepDeclined}, false
+			return storage.RawObjectValue(stepDeclined), false
 		},
 		pairStep: wrappedPairStep,
 		contract: ShortcutContract{
@@ -197,7 +197,7 @@ func RegisterPlainIteratorNext[T ReleasableIteratorState](yieldRealm IteratorYie
 // newIteratorResult returns the result of the next method of the built-in iterator this that yields v.
 func newIteratorResult(cx *ExecutionContext, yieldRealm IteratorYieldRealm, this, v storage.Value) storage.Value {
 	if yieldRealm == IteratorClosureRealm {
-		return CreationContext(this.O).CreateIterResultObject(v, false)
+		return CreationContext(this.RawObject()).CreateIterResultObject(v, false)
 	}
 	return cx.CreateIterResultObject(v, false)
 }

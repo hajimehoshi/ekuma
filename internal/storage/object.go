@@ -634,7 +634,7 @@ func ctorFieldVal(f CtorField, args []Value) Value {
 		}
 		return Undefined
 	case CtorFieldParamOrDefault:
-		if int(f.Param) < len(args) && args[f.Param].O != nil {
+		if int(f.Param) < len(args) && args[f.Param].o != nil {
 			return args[f.Param]
 		}
 		return f.Val
@@ -648,8 +648,8 @@ func ctorFieldVal(f CtorField, args []Value) Value {
 }
 
 func ctorFalsyDefault(v, def Value) Value {
-	if v.O == NumberObject {
-		if v.N != 0 && v.N == v.N {
+	if v.o == NumberObject {
+		if v.n != 0 && v.n == v.n {
 			return v
 		}
 		return def

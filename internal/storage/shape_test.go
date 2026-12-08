@@ -15,9 +15,9 @@ import (
 
 func TestTransitionAndDeletionShapesCollected(t *testing.T) {
 	root := &storage.Shape{}
-	k1 := storage.Character('a').O
-	k2 := storage.Character('b').O
-	k3 := storage.Character('c').O
+	k1 := storage.Character('a').RawObject()
+	k2 := storage.Character('b').RawObject()
+	k3 := storage.Character('c').RawObject()
 
 	var wOnly, wBranch, wDel weak.Pointer[storage.Shape]
 	func() {

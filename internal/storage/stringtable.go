@@ -95,18 +95,18 @@ func (o *Object) IsSharedString() bool {
 // LocalString returns v, or a copy that belongs to the realm r when v is a string shared by all
 // agents.
 func (r *RealmPart) LocalString(v Value) Value {
-	if v.O == nil || !v.O.IsSharedString() {
+	if v.o == nil || !v.o.IsSharedString() {
 		return v
 	}
 	// The empty string and the strings of one character are never short strings of a realm.
-	if s := v.O.Text(); len(s) > 1 && len(s) <= shortstrings.MaxBytes {
+	if s := v.o.Text(); len(s) > 1 && len(s) <= shortstrings.MaxBytes {
 		return r.ShortString(s)
 	}
 	return ObjectValue(newText(&textObject{
 		Kind:       KindString,
 		flags:      ObjASCIIKnown | ObjASCII,
 		shape:      r.Shapes.String,
-		text:       v.O.Text(),
+		text:       v.o.Text(),
 		objectTail: &zeroTail,
 	}))
 }
@@ -273,10 +273,10 @@ const (
 // lookupInterned returns the interned property key for s, or nil if s is not interned.
 func (sp *Space) lookupInterned(s wtf8.String) *Object {
 	if len(s) == 0 {
-		return sharedStrings.empty.O
+		return sharedStrings.empty.o
 	}
 	if len(s) == 1 && s[0] < 0x80 {
-		return sharedStrings.ascii[s[0]].O
+		return sharedStrings.ascii[s[0]].o
 	}
 	if o := sp.Strings.lookup(s); o != nil {
 		return o
@@ -285,7 +285,7 @@ func (sp *Space) lookupInterned(s wtf8.String) *Object {
 		if ref.kind == fixedCommonKey {
 			return sharedStrings.common[ref.idx]
 		}
-		return sharedStrings.typeofs[ref.idx].O
+		return sharedStrings.typeofs[ref.idx].o
 	}
 	return nil
 }

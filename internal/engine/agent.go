@@ -485,9 +485,7 @@ func TypedArrayPrototypeIntrinsic(t element.Type) storage.Intrinsic {
 
 // IntrinsicValue returns the intrinsic object id of the execution realm, which must be set, as a value.
 func (cx *ExecutionContext) IntrinsicValue(id storage.Intrinsic) storage.Value {
-	return storage.Value{
-		O: cx.Intrinsic(id),
-	}
+	return storage.RawObjectValue(cx.Intrinsic(id))
 }
 
 // ErrorKind is a native error type.
@@ -550,15 +548,15 @@ type savedException struct {
 }
 
 func (ag *agent) saveException() storage.Value {
-	return storage.Value{O: storage.NewMarker(&savedException{
+	return storage.RawObjectValue(storage.NewMarker(&savedException{
 		value: ag.thrown,
 		at:    ag.thrownAt,
-	})}
+	}))
 }
 
 func unpackException(v storage.Value) (storage.Value, *throwSite) {
-	if v.O != nil && v.O.Kind == storage.KindHole {
-		if saved, ok := v.O.Ext.(*savedException); ok {
+	if !v.IsUndefined() && v.RawObject().Kind == storage.KindHole {
+		if saved, ok := v.RawObject().Ext.(*savedException); ok {
 			return saved.value, &saved.at
 		}
 	}
@@ -583,7 +581,7 @@ func (cx *ExecutionContext) newError(kind ErrorKind, msg string) *storage.Object
 }
 
 func (cx *ExecutionContext) throwError(kind ErrorKind, msg string) {
-	cx.Throw(storage.Value{O: cx.newError(kind, msg)})
+	cx.Throw(storage.RawObjectValue(cx.newError(kind, msg)))
 }
 
 // ThrowTypeError throws a TypeError in the execution realm with the given message. It does not return.
@@ -680,7 +678,7 @@ func (ag *agent) newErrorData(e *storage.Object, msg string, frames, natives int
 // receiverName returns the type name that a stack trace shows for a call with this, or an
 // empty string when the call shows no receiver.
 func (ag *agent) receiverName(globalThis *storage.Object, isNew bool, this storage.Value) wtf8.String {
-	if isNew || this.IsObject() && this.O == globalThis || this.IsNullish() {
+	if isNew || this.IsObject() && this.RawObject() == globalThis || this.IsNullish() {
 		return ""
 	}
 	return ag.typeName(this)
@@ -701,7 +699,7 @@ func (ag *agent) typeName(v storage.Value) wtf8.String {
 	case v.IsBigInt():
 		return "BigInt"
 	}
-	o := v.O
+	o := v.RawObject()
 	if v.IsCallable() {
 		if n, ok := storage.DiagnosticDataProperty(o, ag.Key(storage.KeyName)); ok && n.IsString() && n.Str() != "" {
 			return n.Str()
@@ -709,7 +707,7 @@ func (ag *agent) typeName(v storage.Value) wtf8.String {
 		return "Function"
 	}
 	if c, ok := storage.DiagnosticDataProperty(o, ag.Key(storage.KeyConstructor)); ok && c.IsCallable() {
-		if n, ok := storage.DiagnosticDataProperty(c.O, ag.Key(storage.KeyName)); ok && n.IsString() && n.Str() != "" && n.Str() != "Object" {
+		if n, ok := storage.DiagnosticDataProperty(c.RawObject(), ag.Key(storage.KeyName)); ok && n.IsString() && n.Str() != "" && n.Str() != "Object" {
 			return n.Str()
 		}
 	}
@@ -728,7 +726,7 @@ func (ag *agent) takeException() error {
 
 // NewError returns a new error object of the given type in the execution realm with the message msg, which is UTF-8.
 func (cx *ExecutionContext) NewError(kind ErrorKind, msg string) storage.Value {
-	return storage.Value{O: cx.newError(kind, msg)}
+	return storage.RawObjectValue(cx.newError(kind, msg))
 }
 
 // DisplayString describes v for messages, without running any JavaScript. A long string is
@@ -748,7 +746,7 @@ func (cx *ExecutionContext) protect(f func()) (ok bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			if r == any(regexp.ErrStackOverflow) {
-				cx.thrown = storage.Value{O: cx.active.newError(ErrorKindRange, "maximum call stack size exceeded")}
+				cx.thrown = storage.RawObjectValue(cx.active.newError(ErrorKindRange, "maximum call stack size exceeded"))
 				r = any(errThrow)
 			}
 			if r != any(errThrow) {

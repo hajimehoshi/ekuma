@@ -12,43 +12,43 @@ import (
 
 // IsStrictlyEqual implements IsStrictlyEqual.
 func IsStrictlyEqual(a, b Value) bool {
-	if a.O == NumberObject || b.O == NumberObject {
-		return a.O == b.O && a.N == b.N
+	if a.o == NumberObject || b.o == NumberObject {
+		return a.o == b.o && a.n == b.n
 	}
 	if a.IsShortString() || b.IsShortString() {
-		return a.IsString() && b.IsString() && len(a.O.Text()) == len(b.O.Text()) && math.Float64bits(a.N) == math.Float64bits(b.N)
+		return a.IsString() && b.IsString() && len(a.o.Text()) == len(b.o.Text()) && math.Float64bits(a.n) == math.Float64bits(b.n)
 	}
-	if a.O == b.O {
-		return a.O != BigInt64Object || math.Float64bits(a.N) == math.Float64bits(b.N)
+	if a.o == b.o {
+		return a.o != BigInt64Object || math.Float64bits(a.n) == math.Float64bits(b.n)
 	}
-	if a.O == nil || b.O == nil || a.O.Kind != b.O.Kind {
+	if a.o == nil || b.o == nil || a.o.Kind != b.o.Kind {
 		return false
 	}
-	switch a.O.Kind {
+	switch a.o.Kind {
 	case KindString:
-		return sameStrings(a.O, b.O)
+		return sameStrings(a.o, b.o)
 	case KindBigInt:
 		// A BigInt that fits in an int64 never equals one that does not.
-		return a.O != BigInt64Object && b.O != BigInt64Object && a.O.heapBigInt().Cmp(b.O.heapBigInt()) == 0
+		return a.o != BigInt64Object && b.o != BigInt64Object && a.o.heapBigInt().Cmp(b.o.heapBigInt()) == 0
 	}
 	return false
 }
 
 // SameValueZero implements SameValueZero.
 func SameValueZero(a, b Value) bool {
-	if a.O == NumberObject && b.O == NumberObject {
-		return a.N == b.N || (a.N != a.N && b.N != b.N)
+	if a.o == NumberObject && b.o == NumberObject {
+		return a.n == b.n || (a.n != a.n && b.n != b.n)
 	}
 	return IsStrictlyEqual(a, b)
 }
 
 // SameValue implements SameValue.
 func SameValue(a, b Value) bool {
-	if a.O == NumberObject && b.O == NumberObject {
-		if a.N != a.N {
-			return b.N != b.N
+	if a.o == NumberObject && b.o == NumberObject {
+		if a.n != a.n {
+			return b.n != b.n
 		}
-		return a.N == b.N && math.Signbit(a.N) == math.Signbit(b.N)
+		return a.n == b.n && math.Signbit(a.n) == math.Signbit(b.n)
 	}
 	return IsStrictlyEqual(a, b)
 }
@@ -118,7 +118,7 @@ func CompareInt64s(x, y int64) CmpResult {
 func CompareStrings(a, b Value) int {
 	aN, bN := a.StringByteLength(), b.StringByteLength()
 	if aN <= shortstrings.MaxBytes && bN <= shortstrings.MaxBytes {
-		return shortstrings.Compare(math.Float64bits(a.N), aN, math.Float64bits(b.N), bN)
+		return shortstrings.Compare(math.Float64bits(a.n), aN, math.Float64bits(b.n), bN)
 	}
 	return wtf8.Compare(a.Str(), b.Str())
 }

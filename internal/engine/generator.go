@@ -189,8 +189,8 @@ func (cx *ExecutionContext) newGeneratorObject(g *generator) *storage.Object {
 	if g.async != nil {
 		proto = rcx.Intrinsic(storage.IntrinsicAsyncGeneratorPrototype)
 	}
-	if p := cx.GetV(storage.Value{O: g.f}, cx.Key(storage.KeyPrototype)); p.IsObject() {
-		proto = p.O
+	if p := cx.GetV(storage.RawObjectValue(g.f), cx.Key(storage.KeyPrototype)); p.IsObject() {
+		proto = p.RawObject()
 	}
 	o := storage.NewObjectWithState(cx.ShapeForRealm(proto, r), storage.ClassGenerator, g)
 	g.object = o
@@ -283,7 +283,7 @@ func (g *generator) resume(caller *ExecutionContext, mode ResumeMode, v storage.
 			caller.thrown = v
 		case ResumeReturn:
 			g.closeValue = v
-			caller.thrown = storage.Value{O: closeSignal}
+			caller.thrown = storage.RawObjectValue(closeSignal)
 		}
 		g.mode = ResumeNext
 		r, status := caller.unwind(stop)
@@ -309,7 +309,7 @@ func isSyncGenerator(v storage.Value) bool {
 	if !v.IsObject() {
 		return false
 	}
-	g, _ := v.O.ExtState().(*generator)
+	g, _ := v.RawObject().ExtState().(*generator)
 	return g != nil && g.async == nil
 }
 
@@ -318,7 +318,7 @@ func isSyncGenerator(v storage.Value) bool {
 func (cx *ExecutionContext) ResumeGenerator(gen storage.Value, mode ResumeMode, v storage.Value) (storage.Value, bool) {
 	var g *generator
 	if gen.IsObject() {
-		g, _ = gen.O.ExtState().(*generator)
+		g, _ = gen.RawObject().ExtState().(*generator)
 	}
 	if g == nil || g.async != nil {
 		return storage.Undefined, false

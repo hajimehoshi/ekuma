@@ -298,7 +298,7 @@ var weakPrimObjects = [...]*Object{
 }
 
 func isWeakPrimitive(v Value) bool {
-	return v.O == nil || v.O.Kind <= KindTrue || v.O == BigInt64Object
+	return v.o == nil || v.o.Kind <= KindTrue || v.o == BigInt64Object
 }
 
 var weakKeyID atomic.Uint64
@@ -464,12 +464,12 @@ func (p *weakPrims) set(ex *weakExtra, v Value) {
 		slot, _ = p.probe(ex.key, ex.keyHash)
 	}
 	kind := KindUndefined
-	if v.O != nil {
-		kind = v.O.Kind
+	if v.o != nil {
+		kind = v.o.Kind
 	}
 	entry := weakPrimEntry{
 		key:  ex.key,
-		n:    v.N,
+		n:    v.n,
 		hash: ex.keyHash,
 		kind: kind,
 	}
@@ -540,7 +540,7 @@ func NewWeakTable() *WeakTable {
 
 // Get returns the value of the entry with the key k.
 func (t *WeakTable) Get(k Value) (Value, bool) {
-	w := k.O.weak()
+	w := k.o.weak()
 	if w == nil || t.self == (weak.Pointer[WeakTable]{}) {
 		return Undefined, false
 	}
@@ -550,8 +550,8 @@ func (t *WeakTable) Get(k Value) (Value, bool) {
 	}
 	if entry := t.findPrim(w.extra); entry != nil {
 		return Value{
-			N: entry.n,
-			O: weakPrimObjects[entry.kind],
+			n: entry.n,
+			o: weakPrimObjects[entry.kind],
 		}, true
 	}
 	return Undefined, false
@@ -582,14 +582,14 @@ func (t *WeakTable) Has(k Value) bool {
 // Set sets the value of the entry with the key k.
 func (t *WeakTable) Set(k, v Value) {
 	defer runtime.KeepAlive(t)
-	defer runtime.KeepAlive(k.O)
+	defer runtime.KeepAlive(k.o)
 	if t.self == (weak.Pointer[WeakTable]{}) {
 		t.self = weak.Make(t)
 	}
 
-	w := k.O.ensureWeak()
+	w := k.o.ensureWeak()
 	primitive := isWeakPrimitive(v)
-	wasTracked := w.set(t, k.O, v, primitive)
+	wasTracked := w.set(t, k.o, v, primitive)
 	if primitive {
 		if wasTracked {
 			t.keys.remove(w.extra.self)
@@ -648,7 +648,7 @@ func (w *weakEntries) set(t *WeakTable, k *Object, v Value, primitive bool) bool
 
 // Delete deletes the entry with the key k and reports whether there was one.
 func (t *WeakTable) Delete(k Value) bool {
-	w := k.O.weak()
+	w := k.o.weak()
 	if w == nil || t.self == (weak.Pointer[WeakTable]{}) {
 		return false
 	}

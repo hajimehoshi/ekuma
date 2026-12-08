@@ -4,8 +4,6 @@
 package engine
 
 import (
-	"math"
-
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -15,9 +13,9 @@ import (
 // ToWellFormed returns s with lone surrogates replaced by U+FFFD.
 func (cx *ExecutionContext) ToWellFormed(s storage.Value) storage.Value {
 	if s.IsShortString() {
-		return cx.toWellFormedShort(s, math.Float64bits(s.N), len(s.O.Text()))
+		return cx.toWellFormedShort(s, s.ShortStringBits(), len(s.RawObject().Text()))
 	}
-	text := s.O.Str()
+	text := s.RawObject().Str()
 	repaired := wtf8.String(wtf8.ToValidUTF8(text))
 	if repaired == text {
 		return s
@@ -30,16 +28,13 @@ func (cx *ExecutionContext) toWellFormedShort(s storage.Value, data uint64, n in
 	if repaired == data {
 		return s
 	}
-	return storage.Value{
-		N: math.Float64frombits(repaired),
-		O: cx.realm.Shapes.ShortStrings[n],
-	}
+	return cx.realm.PackedShortString(repaired, n)
 }
 
 // MapASCII converts s to uppercase if upper is true, or lowercase otherwise.
 // s must be a string; false means it is non-ASCII or too long to pack.
 func (cx *ExecutionContext) MapASCII(s storage.Value, upper bool) (mapped storage.Value, ok bool) {
-	if len(s.O.Text()) > shortstrings.MaxBytes {
+	if len(s.RawObject().Text()) > shortstrings.MaxBytes {
 		return
 	}
 	mapped, ok = cx.mapASCII(s, upper)
@@ -47,11 +42,11 @@ func (cx *ExecutionContext) MapASCII(s storage.Value, upper bool) (mapped storag
 }
 
 func (cx *ExecutionContext) mapASCII(s storage.Value, upper bool) (storage.Value, bool) {
-	data := math.Float64bits(s.N)
+	data := s.ShortStringBits()
 	if !shortstrings.IsASCII(data) {
 		return storage.Value{}, false
 	}
-	n := len(s.O.Text())
+	n := len(s.RawObject().Text())
 	var mapped uint64
 	if upper {
 		mapped = shortstrings.ToUpperASCII(data)
@@ -64,10 +59,7 @@ func (cx *ExecutionContext) mapASCII(s storage.Value, upper bool) (storage.Value
 	if n == 1 {
 		return storage.Character(byte(mapped)), true
 	}
-	return storage.Value{
-		N: math.Float64frombits(mapped),
-		O: cx.realm.Shapes.ShortStrings[n],
-	}, true
+	return cx.realm.PackedShortString(mapped, n), true
 }
 
 // TrimString trims whitespace from the selected ends of the string s.
@@ -75,21 +67,21 @@ func (cx *ExecutionContext) TrimString(s storage.Value, start, end bool) storage
 	if s.IsShortString() {
 		return cx.trimShortString(s, start, end)
 	}
-	text := s.O.Str()
+	text := s.RawObject().Str()
 	trimmed := xstrings.TrimWhiteSpace(text, start, end)
 	if len(trimmed) == len(text) {
 		return s
 	}
 	trimmed = storage.DetachSlice(len(text), trimmed)
-	if s.O.IsASCII() {
+	if s.RawObject().IsASCII() {
 		return cx.NewASCIIString(trimmed)
 	}
 	return cx.NewString(trimmed)
 }
 
 func (cx *ExecutionContext) trimShortString(s storage.Value, start, end bool) storage.Value {
-	data := math.Float64bits(s.N)
-	n := len(s.O.Text())
+	data := s.ShortStringBits()
+	n := len(s.RawObject().Text())
 	var trimmed uint64
 	var trimmedN int
 	if shortstrings.IsASCII(data) {
@@ -112,16 +104,13 @@ func (cx *ExecutionContext) trimShortString(s storage.Value, start, end bool) st
 	if trimmedN == 1 && byte(trimmed) < 0x80 {
 		return storage.Character(byte(trimmed))
 	}
-	return storage.Value{
-		N: math.Float64frombits(trimmed),
-		O: cx.realm.Shapes.ShortStrings[trimmedN],
-	}
+	return cx.realm.PackedShortString(trimmed, trimmedN)
 }
 
 // RepeatShort returns count copies of s and reports whether the result fits a packed string.
 // s must be a string, and count must be nonnegative.
 func (cx *ExecutionContext) RepeatShort(s storage.Value, count int) (repeated storage.Value, ok bool) {
-	if len(s.O.Text()) > shortstrings.MaxBytes && count != 0 {
+	if len(s.RawObject().Text()) > shortstrings.MaxBytes && count != 0 {
 		return
 	}
 	repeated, ok = cx.repeatShort(s, count)
@@ -142,15 +131,12 @@ func (cx *ExecutionContext) repeatShort(s storage.Value, count int) (storage.Val
 	if count == 1 {
 		return s, true
 	}
-	data := math.Float64bits(s.N)
+	data := s.ShortStringBits()
 	repeated, repeatedN, ok := shortstrings.Repeat(data, n, count)
 	if !ok {
 		return storage.Value{}, false
 	}
-	return storage.Value{
-		N: math.Float64frombits(repeated),
-		O: cx.realm.Shapes.ShortStrings[repeatedN],
-	}, true
+	return cx.realm.PackedShortString(repeated, repeatedN), true
 }
 
 // PadShort pads s with fill to target UTF-16 units and reports whether the result fits.
@@ -168,13 +154,13 @@ func (cx *ExecutionContext) padShort(s, fill storage.Value, need int, atStart bo
 	if n > shortstrings.MaxBytes {
 		return storage.Value{}, false
 	}
-	data := math.Float64bits(s.N)
+	data := s.ShortStringBits()
 	var fillData uint64
 	fillN := fill.StringByteLength()
 	var fillLen int
 	if fillN > shortstrings.MaxBytes {
 		// Only the required prefix contributes to the result.
-		text := fill.O.Str()
+		text := fill.RawObject().Str()
 		end := wtf8.Seek(text, wtf8.Pos{}, need)
 		fillN = end.Byte
 		if end.Low {
@@ -192,7 +178,7 @@ func (cx *ExecutionContext) padShort(s, fill storage.Value, need int, atStart bo
 		}
 		fillLen = end.Unit
 	} else {
-		fillData = math.Float64bits(fill.N)
+		fillData = fill.ShortStringBits()
 		fillLen = shortstrings.Len(fillData, fillN)
 	}
 	padding, paddingN, ok := shortstrings.Repeat(fillData, fillN, need/fillLen)
@@ -217,10 +203,7 @@ func (cx *ExecutionContext) padShort(s, fill storage.Value, need int, atStart bo
 	if n == 1 && byte(data) < 0x80 {
 		return storage.Character(byte(data)), true
 	}
-	return storage.Value{
-		N: math.Float64frombits(data),
-		O: cx.realm.Shapes.ShortStrings[n],
-	}, true
+	return cx.realm.PackedShortString(data, n), true
 }
 
 // NewStringBytes returns a string value containing the canonical WTF-8 bytes s.

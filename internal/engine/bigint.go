@@ -185,7 +185,7 @@ func (cx *ExecutionContext) makeBigIntInto(words []big.Word, negative bool, accu
 	if int64(len(words))*bits.UintSize > cx.MaxBigIntResultBits {
 		cx.CheckBigIntBits(wordBitLen(words))
 	}
-	if accumulator.O != nil {
+	if !accumulator.IsUndefined() {
 		return accumulator.AccumulateBigInt(words, negative)
 	}
 	return storage.NewBigIntFromWords(words, negative)

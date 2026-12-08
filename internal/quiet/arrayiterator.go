@@ -28,7 +28,7 @@ func (it *ArrayIterator) Result(q Context, key, value storage.Value) storage.Val
 	case IterateValues:
 		return value
 	default:
-		return storage.Value{O: q.NewArrayPair(key, value)}
+		return storage.RawObjectValue(q.NewArrayPair(key, value))
 	}
 }
 

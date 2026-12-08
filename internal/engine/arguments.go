@@ -21,7 +21,7 @@ func (cx *ExecutionContext) forwardedArguments(argsReg int32) storage.Value {
 	regs := cx.frameRegs(fr)
 	if regs[argsReg].IsUndefined() {
 		// Only functions with a simple parameter list forward their arguments.
-		regs[argsReg] = storage.Value{O: cx.newArguments(fr, !fr.fp.Strict)}
+		regs[argsReg] = storage.RawObjectValue(cx.newArguments(fr, !fr.fp.Strict))
 	}
 	return regs[argsReg]
 }
@@ -32,7 +32,7 @@ func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *storage.Object
 	cx.Intrinsic(storage.IntrinsicArrayPrototypeValues)
 	o := cx.NewArgumentsObject(cx.frameRegs(fr)[:min(fr.argc, fr.fp.Nparams)], cx.extraArgs(fr))
 	if !mapped {
-		if cx.realm.StrictCallee.O == nil {
+		if cx.realm.StrictCallee.IsUndefined() {
 			// An accessor pair is never changed in place, so the objects share it.
 			throwTypeError := cx.Intrinsic(storage.IntrinsicThrowTypeError)
 			cx.realm.StrictCallee = storage.NewAccessor(throwTypeError, throwTypeError)
@@ -54,7 +54,7 @@ func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *storage.Object
 		}
 		o.SetExtState(m)
 	}
-	cx.Add(o, cx.Key(storage.KeyCallee), storage.Value{O: fr.cl}, storage.FlagsHidden)
+	cx.Add(o, cx.Key(storage.KeyCallee), storage.RawObjectValue(fr.cl), storage.FlagsHidden)
 	return o
 }
 

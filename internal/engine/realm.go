@@ -126,7 +126,7 @@ func (cx *ExecutionContext) initRealmGlobals() {
 	r := cx.realm
 	stringProto := r.Intrinsics[storage.IntrinsicStringPrototype]
 	stringProto.Class = storage.ClassString
-	stringProto.SetExtState(storage.EmptyString().O)
+	stringProto.SetExtState(storage.EmptyString().RawObject())
 	cx.Add(stringProto, cx.Key(storage.KeyLength), storage.Number(0), 0)
 	// Give the global object a private shape from the start so inline caches warmed on
 	// ordinary objects never apply to it and deleting a property cannot restore a shared shape.
@@ -171,7 +171,7 @@ func ValueCreationContext(v storage.Value) *ExecutionContext {
 	if !v.IsObject() && !v.IsString() {
 		return nil
 	}
-	return CreationContext(v.O)
+	return CreationContext(v.RawObject())
 }
 
 // IsEnteredRealm reports whether the execution realm is the agent's entered realm.

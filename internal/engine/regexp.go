@@ -147,15 +147,15 @@ func (cx *ExecutionContext) LendRegExpLiteralReceivers(f *storage.Object) {
 // regs for the call of the callee in the register callee: dst is the first argument, or the
 // this value, which it sets only when [ExecutionContext.regExpLiteralMethodFast] left the lent object there.
 func (cx *ExecutionContext) lendRegExpLiteral(regs []storage.Value, dst, callee int32, site *storage.RegExpSite) {
-	f := regs[callee].O
+	f := regs[callee].RawObject()
 	if dst == callee+2 {
-		regs[dst] = storage.Value{O: cx.regExpLiteralFor(f, site, cx.realm.regExpBorrowers)}
+		regs[dst] = storage.RawObjectValue(cx.regExpLiteralFor(f, site, cx.realm.regExpBorrowers))
 		return
 	}
-	if o := regs[dst].O; o != nil && o == site.Lent {
+	if o := regs[dst].RawObject(); o != nil && o == site.Lent {
 		// The register keeps the lent object, without a write barrier, when f borrows it.
 		if lent := cx.regExpLiteralFor(f, site, cx.realm.regExpReceiverBorrowers); lent != o {
-			regs[dst] = storage.Value{O: lent}
+			regs[dst] = storage.RawObjectValue(lent)
 		}
 	}
 }
@@ -197,11 +197,11 @@ func (cx *ExecutionContext) regExpLiteralMethodFast(site *storage.RegExpSite, ke
 	}
 	if o.Shape() == e.Shape && e.Kind == storage.CacheProto && e.Epoch == cx.ProtoEpoch {
 		if validateExec {
-			cx.checkEntryRead(nil, 0, storage.Value{O: o}, o, key, e)
+			cx.checkEntryRead(nil, 0, storage.RawObjectValue(o), o, key, e)
 		}
 		return *e.Ref, o, true
 	}
-	if v, ok := cx.GetVWithoutCall(storage.Value{O: o}, key, c); ok {
+	if v, ok := cx.GetVWithoutCall(storage.RawObjectValue(o), key, c); ok {
 		return v, o, true
 	}
 	return storage.Undefined, nil, false
@@ -211,11 +211,11 @@ func (cx *ExecutionContext) regExpLiteralMethodFast(site *storage.RegExpSite, ke
 // lent under [ExecutionContext.LendRegExpLiterals] or [ExecutionContext.LendRegExpLiteralReceivers].
 // v must not have been used since it was lent.
 func (cx *ExecutionContext) OwnRegExp(v storage.Value) storage.Value {
-	if o := v.O; o != nil && o.Class == storage.ClassRegExp {
+	if o := v.RawObject(); o != nil && o.Class == storage.ClassRegExp {
 		if st := o.ExtState().(*storage.RegExpState); st.Lent {
 			own := *st
 			own.Lent = false
-			return storage.Value{O: storage.NewRegExpObject(cx.regExpShape(), &own)}
+			return storage.RawObjectValue(storage.NewRegExpObject(cx.regExpShape(), &own))
 		}
 	}
 	return v

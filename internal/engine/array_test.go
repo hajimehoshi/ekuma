@@ -208,7 +208,7 @@ func TestNumericArrayOperationsKeepPackedStorage(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if n := v.O.Raw().NumCount(); n != storage.ElementCount(v) || n == 0 {
+			if n := v.RawObject().Raw().NumCount(); n != storage.ElementCount(v) || n == 0 {
 				t.Errorf("got %d packed numbers in an array of %d elements", n, storage.ElementCount(v))
 			}
 		})
@@ -228,14 +228,14 @@ func TestUnpackedSliceReleasesNumbers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.O.Raw().NumCount() == 0 {
+	if v.RawObject().Raw().NumCount() == 0 {
 		t.Fatal("the slice of a packed array is not packed")
 	}
-	w := weak.Make(&v.O.Raw().Nums()[0])
+	w := weak.Make(&v.RawObject().Raw().Nums()[0])
 	if _, err := runScript(cx, "unpack", `b[0] = "x";`); err != nil {
 		t.Fatal(err)
 	}
-	if v.O.Raw().NumCount() != 0 {
+	if v.RawObject().Raw().NumCount() != 0 {
 		t.Fatal("the slice is still packed after a store of a string")
 	}
 	runtime.GC()
@@ -997,7 +997,7 @@ func TestAppendNumericValuesPreservesPackedInts(t *testing.T) {
 		t.Errorf("widenedNegZero[201] = %v (signbit=%t), want -0", got, math.Signbit(got))
 	}
 
-	if n, ok := cx.AppendElements(unpacked, []storage.Value{storage.Number(1), {O: cx.Intern("x")}, storage.Number(3)}); !ok || n != 203 {
+	if n, ok := cx.AppendElements(unpacked, []storage.Value{storage.Number(1), storage.ObjectValue(cx.Intern("x")), storage.Number(3)}); !ok || n != 203 {
 		t.Fatalf("AppendElements(unpacked) = (%d, %t), want (203, true)", n, ok)
 	}
 	if unpacked.Raw().IsPacked() {
@@ -1055,26 +1055,26 @@ func TestIterNextPairPackedNumericArrays(t *testing.T) {
 	if !get("numPair").Object().Raw().IsPackedNums() {
 		t.Fatal("numPair is not PackedNums")
 	}
-	if got := get("litSum").N; got != 107.5 {
+	if got := get("litSum").Number(); got != 107.5 {
 		t.Errorf("litSum = %v, want 107.5", got)
 	}
-	if get("out0a").N != 10 || get("out0b").N != 11 {
-		t.Errorf("intPair destructuring = (%v, %v), want (10, 11)", get("out0a").N, get("out0b").N)
+	if get("out0a").Number() != 10 || get("out0b").Number() != 11 {
+		t.Errorf("intPair destructuring = (%v, %v), want (10, 11)", get("out0a").Number(), get("out0b").Number())
 	}
-	if get("out1a").N != 0.5 || get("out1b").N != 1.5 {
-		t.Errorf("numPair destructuring = (%v, %v), want (0.5, 1.5)", get("out1a").N, get("out1b").N)
+	if get("out1a").Number() != 0.5 || get("out1b").Number() != 1.5 {
+		t.Errorf("numPair destructuring = (%v, %v), want (0.5, 1.5)", get("out1a").Number(), get("out1b").Number())
 	}
-	if !storage.ToBoolean(get("out2NegZero")) || get("out2b").N != 1 {
-		t.Errorf("negZeroPair destructuring = (isNegZero=%v, %v), want (true, 1)", storage.ToBoolean(get("out2NegZero")), get("out2b").N)
+	if !storage.ToBoolean(get("out2NegZero")) || get("out2b").Number() != 1 {
+		t.Errorf("negZeroPair destructuring = (isNegZero=%v, %v), want (true, 1)", storage.ToBoolean(get("out2NegZero")), get("out2b").Number())
 	}
-	if get("out3a").N != 7 || get("out3b").N != 8 {
-		t.Errorf("literal pair destructuring = (%v, %v), want (7, 8)", get("out3a").N, get("out3b").N)
+	if get("out3a").Number() != 7 || get("out3b").Number() != 8 {
+		t.Errorf("literal pair destructuring = (%v, %v), want (7, 8)", get("out3a").Number(), get("out3b").Number())
 	}
 	if get("out4a").Str() != "k" || get("out4b").Str() != "v" {
 		t.Errorf("boxed pair destructuring = (%q, %q), want (k, v)", get("out4a").Str(), get("out4b").Str())
 	}
-	if get("out5a").N != 99 || !storage.ToBoolean(get("out5bUndef")) {
-		t.Errorf("short pair destructuring = (%v, undef=%v), want (99, true)", get("out5a").N, storage.ToBoolean(get("out5bUndef")))
+	if get("out5a").Number() != 99 || !storage.ToBoolean(get("out5bUndef")) {
+		t.Errorf("short pair destructuring = (%v, undef=%v), want (99, true)", get("out5a").Number(), storage.ToBoolean(get("out5bUndef")))
 	}
 
 	// Modified Array.prototype[Symbol.iterator] must bypass the fast path.
@@ -1108,10 +1108,10 @@ func TestIterNextPairPackedNumericArrays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cx2.Get(v2.Object(), storage.NamedKey(cx2.Intern("sum"))).N; got != 1000 {
+	if got := cx2.Get(v2.Object(), storage.NamedKey(cx2.Intern("sum"))).Number(); got != 1000 {
 		t.Errorf("modified Array.prototype sum = %v, want 1000", got)
 	}
-	if got := cx2.Get(v2.Object(), storage.NamedKey(cx2.Intern("customCalls"))).N; got != 3 {
+	if got := cx2.Get(v2.Object(), storage.NamedKey(cx2.Intern("customCalls"))).Number(); got != 3 {
 		t.Errorf("modified Array.prototype customCalls = %v, want 3", got)
 	}
 }

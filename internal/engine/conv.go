@@ -42,7 +42,7 @@ func (cx *ExecutionContext) ToPrimitive(v storage.Value, h Hint) storage.Value {
 		}
 		return r
 	}
-	return cx.OrdinaryToPrimitive(v.O, h)
+	return cx.OrdinaryToPrimitive(v.RawObject(), h)
 }
 
 // OrdinaryToPrimitive implements OrdinaryToPrimitive. h is [HintString] or [HintNumber].
@@ -51,10 +51,10 @@ func (cx *ExecutionContext) OrdinaryToPrimitive(o *storage.Object, h Hint) stora
 	if h == HintString {
 		first, second = second, first
 	}
-	v := storage.Value{O: o}
+	v := storage.RawObjectValue(o)
 	for _, name := range [2]*storage.Object{first, second} {
 		if m := cx.GetV(v, name); m.IsCallable() {
-			if r := cx.Call(m.O, v); !r.IsObject() {
+			if r := cx.Call(m.RawObject(), v); !r.IsObject() {
 				return r
 			}
 		}
@@ -72,17 +72,17 @@ func (cx *ExecutionContext) GetMethod(v storage.Value, key *storage.Object) *sto
 	if !m.IsCallable() {
 		cx.ThrowTypeError(wtf8.ToValidUTF8(cx.KeyString(storage.NamedKey(key))) + " is not a function")
 	}
-	return m.O
+	return m.RawObject()
 }
 
 // ToNumber implements ToNumber.
 func (cx *ExecutionContext) ToNumber(v storage.Value) float64 {
-	o := v.O
+	o := v.RawObject()
 	if o == nil {
 		return math.NaN()
 	}
 	if o == storage.NumberObject {
-		return v.N
+		return v.Number()
 	}
 	switch o.Kind {
 	case storage.KindNull, storage.KindFalse:
@@ -91,7 +91,7 @@ func (cx *ExecutionContext) ToNumber(v storage.Value) float64 {
 		return 1
 	case storage.KindString:
 		if n := len(o.Text()); n > 0 && n <= shortstrings.MaxBytes {
-			if f, ok := shortstrings.ParseShortFloat(math.Float64bits(v.N), n); ok {
+			if f, ok := shortstrings.ParseShortFloat(v.ShortStringBits(), n); ok {
 				return f
 			}
 		}
@@ -106,13 +106,13 @@ func (cx *ExecutionContext) ToNumber(v storage.Value) float64 {
 
 // ToNumeric implements ToNumeric: the result is a number or a BigInt.
 func (cx *ExecutionContext) ToNumeric(v storage.Value) storage.Value {
-	if v.O == storage.NumberObject {
+	if v.IsNumber() {
 		return v
 	}
 	if v.IsObject() {
 		v = cx.ToPrimitive(v, HintNumber)
 	}
-	if v.O != nil && v.O.Kind == storage.KindBigInt {
+	if !v.IsUndefined() && v.RawObject().Kind == storage.KindBigInt {
 		return v
 	}
 	return storage.Number(cx.ToNumber(v))
@@ -120,36 +120,36 @@ func (cx *ExecutionContext) ToNumeric(v storage.Value) storage.Value {
 
 // ToIntegerOrInfinity implements ToIntegerOrInfinity.
 func (cx *ExecutionContext) ToIntegerOrInfinity(v storage.Value) float64 {
-	if v.O == storage.NumberObject {
-		return numconv.ToIntegerOrInfinity(v.N)
+	if v.IsNumber() {
+		return numconv.ToIntegerOrInfinity(v.Number())
 	}
 	return numconv.ToIntegerOrInfinity(cx.ToNumber(v))
 }
 
 // ToInt32 implements ToInt32.
 func (cx *ExecutionContext) ToInt32(v storage.Value) int32 {
-	if v.O == storage.NumberObject {
-		return numconv.ToInt32(v.N)
+	if v.IsNumber() {
+		return numconv.ToInt32(v.Number())
 	}
 	return numconv.ToInt32(cx.ToNumber(v))
 }
 
 // ToUint32 implements ToUint32.
 func (cx *ExecutionContext) ToUint32(v storage.Value) uint32 {
-	if v.O == storage.NumberObject {
-		return numconv.ToUint32(v.N)
+	if v.IsNumber() {
+		return numconv.ToUint32(v.Number())
 	}
 	return numconv.ToUint32(cx.ToNumber(v))
 }
 
 // ToString implements ToString.
 func (cx *ExecutionContext) ToString(v storage.Value) wtf8.String {
-	o := v.O
+	o := v.RawObject()
 	if o == nil {
 		return "undefined"
 	}
 	if o == storage.NumberObject {
-		return numconv.NumberToString(v.N)
+		return numconv.NumberToString(v.Number())
 	}
 	switch o.Kind {
 	case storage.KindString:
@@ -170,7 +170,7 @@ func (cx *ExecutionContext) ToString(v storage.Value) wtf8.String {
 
 // ToStringValue implements ToString and returns the result as a value.
 func (cx *ExecutionContext) ToStringValue(v storage.Value) storage.Value {
-	if v.O != nil && v.O.Kind == storage.KindString {
+	if !v.IsUndefined() && v.RawObject().Kind == storage.KindString {
 		return v
 	}
 	return cx.toStringValue(v)
@@ -181,14 +181,14 @@ func (cx *ExecutionContext) toStringValue(v storage.Value) storage.Value {
 		return cx.ToStringValue(cx.ToPrimitive(v, HintString))
 	}
 	if v.IsNumber() {
-		return cx.Quiet().NumberToString(v.N)
+		return cx.Quiet().NumberToString(v.Number())
 	}
 	return cx.NewString(cx.ToString(v))
 }
 
 // ToObject implements ToObject.
 func (cx *ExecutionContext) ToObject(v storage.Value) *storage.Object {
-	o := v.O
+	o := v.RawObject()
 	if o != nil && o.Kind >= storage.KindFirstObject {
 		return o
 	}
@@ -196,7 +196,7 @@ func (cx *ExecutionContext) ToObject(v storage.Value) *storage.Object {
 		cx.ThrowTypeError("cannot convert undefined or null to object")
 	}
 	if o == storage.NumberObject {
-		return storage.NewObjectWithState(cx.ShapeFor(cx.Intrinsic(storage.IntrinsicNumberPrototype)), storage.ClassNumber, v.N)
+		return storage.NewObjectWithState(cx.ShapeFor(cx.Intrinsic(storage.IntrinsicNumberPrototype)), storage.ClassNumber, v.Number())
 	}
 	switch o.Kind {
 	case storage.KindNull:
@@ -231,13 +231,13 @@ func (cx *ExecutionContext) RequireObjectCoercible(v storage.Value, what string)
 // ToBigInt implements ToBigInt. The result is a BigInt.
 func (cx *ExecutionContext) ToBigInt(v storage.Value) storage.Value {
 	p := cx.ToPrimitive(v, HintNumber)
-	if p.O == storage.NumberObject {
-		cx.ThrowTypeError("cannot convert " + wtf8.ToValidUTF8(numconv.NumberToString(p.N)) + " to a BigInt")
+	if p.IsNumber() {
+		cx.ThrowTypeError("cannot convert " + wtf8.ToValidUTF8(numconv.NumberToString(p.Number())) + " to a BigInt")
 	}
 	if p.IsUndefined() {
 		cx.ThrowTypeError("cannot convert undefined to a BigInt")
 	}
-	switch p.O.Kind {
+	switch p.RawObject().Kind {
 	case storage.KindBigInt:
 		return p
 	case storage.KindNull:
@@ -268,10 +268,10 @@ func (cx *ExecutionContext) ToBigInt(v storage.Value) storage.Value {
 // looseEquals implements IsLooselyEqual.
 func (cx *ExecutionContext) looseEquals(a, b storage.Value) bool {
 	for {
-		if a.O == storage.NumberObject && b.O == storage.NumberObject {
-			return a.N == b.N
+		if a.IsNumber() && b.IsNumber() {
+			return a.Number() == b.Number()
 		}
-		if a.O != nil && b.O != nil && a.O.Kind == b.O.Kind {
+		if !a.IsUndefined() && !b.IsUndefined() && a.RawObject().Kind == b.RawObject().Kind {
 			return storage.IsStrictlyEqual(a, b)
 		}
 		an, bn := a.IsNullish(), b.IsNullish()
@@ -282,7 +282,7 @@ func (cx *ExecutionContext) looseEquals(a, b storage.Value) bool {
 		ak, bk := kindOf(a), kindOf(b)
 		switch {
 		case a.IsObject() && b.IsObject():
-			return a.O == b.O
+			return a.RawObject() == b.RawObject()
 		case a.IsObject():
 			a = cx.ToPrimitive(a, HintDefault)
 		case b.IsObject():
@@ -304,10 +304,10 @@ func (cx *ExecutionContext) looseEquals(a, b storage.Value) bool {
 
 // kindOf returns the kind of v.
 func kindOf(v storage.Value) storage.Kind {
-	if v.O == nil {
+	if v.IsUndefined() {
 		return storage.KindUndefined
 	}
-	return v.O.Kind
+	return v.RawObject().Kind
 }
 
 // compareBigIntMixed compares a BigInt with a BigInt, a number or a string, in either order.
@@ -316,22 +316,22 @@ func (cx *ExecutionContext) compareBigIntMixed(a, b storage.Value) storage.CmpRe
 		if y, ok := b.BigInt64(); ok {
 			return storage.CompareInt64s(x, y)
 		}
-		if b.O == storage.NumberObject {
-			return storage.CompareInt64Number(x, b.N)
+		if b.IsNumber() {
+			return storage.CompareInt64Number(x, b.Number())
 		}
-	} else if y, ok := b.BigInt64(); ok && a.O == storage.NumberObject {
-		return storage.CompareInt64Number(y, a.N).Reverse()
+	} else if y, ok := b.BigInt64(); ok && a.IsNumber() {
+		return storage.CompareInt64Number(y, a.Number()).Reverse()
 	}
 	// toBig converts v to a BigInt or a number. huge is the sign of a string whose value is
 	// beyond the size of BigInts, or 0.
 	toBig := func(v storage.Value) (i *big.Int, f float64, huge int, ok bool) {
-		if v.O == storage.NumberObject {
-			return nil, v.N, 0, true
+		if v.IsNumber() {
+			return nil, v.Number(), 0, true
 		}
-		if v.O == nil {
+		if v.IsUndefined() {
 			return nil, 0, 0, false
 		}
-		switch v.O.Kind {
+		switch v.RawObject().Kind {
 		case storage.KindBigInt:
 			return v.BigInt(), 0, 0, true
 		case storage.KindString:
@@ -421,8 +421,8 @@ func compareBigFloat(x *big.Int, f float64) storage.CmpResult {
 
 // compare implements IsLessThan for a and b, converting a first when leftFirst is set.
 func (cx *ExecutionContext) compare(a, b storage.Value, leftFirst bool) storage.CmpResult {
-	if a.O == storage.NumberObject && b.O == storage.NumberObject {
-		return storage.CompareNumbers(a.N, b.N)
+	if a.IsNumber() && b.IsNumber() {
+		return storage.CompareNumbers(a.Number(), b.Number())
 	}
 	if leftFirst {
 		a = cx.ToPrimitive(a, HintNumber)
@@ -468,19 +468,19 @@ func (cx *ExecutionContext) addValues(a, b storage.Value) storage.Value {
 	if as || bs {
 		// The sum of a number and the empty string, in either order, is the string of the number.
 		// The str of every kind of string has the byte length of its contents.
-		if as && b.O == storage.NumberObject {
-			if len(a.O.Text()) == 0 {
+		if as && b.IsNumber() {
+			if len(a.RawObject().Text()) == 0 {
 				return cx.toStringValue(b)
 			}
 			var buf [32]byte
-			return cx.concatStringASCIIBytes(a, numconv.AppendNumber(buf[:0], b.N))
+			return cx.concatStringASCIIBytes(a, numconv.AppendNumber(buf[:0], b.Number()))
 		}
-		if bs && a.O == storage.NumberObject {
-			if len(b.O.Text()) == 0 {
+		if bs && a.IsNumber() {
+			if len(b.RawObject().Text()) == 0 {
 				return cx.toStringValue(a)
 			}
 			var buf [32]byte
-			return cx.concatASCIIBytesString(numconv.AppendNumber(buf[:0], a.N), b)
+			return cx.concatASCIIBytesString(numconv.AppendNumber(buf[:0], a.Number()), b)
 		}
 		var x, y wtf8.String
 		if as {
@@ -496,10 +496,10 @@ func (cx *ExecutionContext) addValues(a, b storage.Value) storage.Value {
 		return cx.concat(a, x, b, y)
 	}
 	a, b = cx.ToNumeric(a), cx.ToNumeric(b)
-	if a.O == storage.NumberObject && b.O == storage.NumberObject {
-		return storage.Number(a.N + b.N)
+	if a.IsNumber() && b.IsNumber() {
+		return storage.Number(a.Number() + b.Number())
 	}
-	if a.O == storage.NumberObject || b.O == storage.NumberObject {
+	if a.IsNumber() || b.IsNumber() {
 		cx.ThrowTypeError("cannot mix BigInt and other types, use explicit conversions")
 	}
 	return cx.addBigInts(a, b)
@@ -510,7 +510,7 @@ func (cx *ExecutionContext) LengthOfArrayLike(o *storage.Object) int64 {
 	if o.Kind == storage.KindArray {
 		return int64(o.Length())
 	}
-	return numconv.ToLength(cx.ToNumber(cx.GetV(storage.Value{O: o}, cx.Key(storage.KeyLength))))
+	return numconv.ToLength(cx.ToNumber(cx.GetV(storage.RawObjectValue(o), cx.Key(storage.KeyLength))))
 }
 
 // InitialArrayLikeCap returns a bounded initial slice capacity for collecting elements from an

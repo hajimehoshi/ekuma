@@ -38,11 +38,11 @@ func (it *SetIterator) Release() {
 
 // MapData returns the [[MapData]] of this, or nil when this is not a Map object.
 func MapData(this storage.Value) *collection.Table {
-	if this.IsObject() && this.O.Class == storage.ClassMap {
-		if t, ok := this.O.Ext.(*collection.Table); ok {
+	if o := this.Object(); o != nil && o.Class == storage.ClassMap {
+		if t, ok := o.Ext.(*collection.Table); ok {
 			return t
 		}
-		t, _ := this.O.ExtState().(*collection.Table)
+		t, _ := o.ExtState().(*collection.Table)
 		return t
 	}
 	return nil
@@ -50,11 +50,11 @@ func MapData(this storage.Value) *collection.Table {
 
 // SetData returns the [[SetData]] of this, or nil when this is not a Set object.
 func SetData(this storage.Value) *collection.Table {
-	if this.IsObject() && this.O.Class == storage.ClassSet {
-		if t, ok := this.O.Ext.(*collection.Table); ok {
+	if o := this.Object(); o != nil && o.Class == storage.ClassSet {
+		if t, ok := o.Ext.(*collection.Table); ok {
 			return t
 		}
-		t, _ := this.O.ExtState().(*collection.Table)
+		t, _ := o.ExtState().(*collection.Table)
 		return t
 	}
 	return nil
@@ -244,22 +244,22 @@ func SetIteratorPairStep(state any) (storage.Value, storage.Value, PairStep) {
 
 // WeakMapData returns the [[WeakMapData]] of this, or nil when this is not a WeakMap object.
 func WeakMapData(this storage.Value) *storage.WeakTable {
-	if this.IsObject() && this.O.Class == storage.ClassWeakMap {
-		if t, ok := this.O.Ext.(*storage.WeakTable); ok {
+	if o := this.Object(); o != nil && o.Class == storage.ClassWeakMap {
+		if t, ok := o.Ext.(*storage.WeakTable); ok {
 			return t
 		}
-		return this.O.ExtState().(*storage.WeakTable)
+		return o.ExtState().(*storage.WeakTable)
 	}
 	return nil
 }
 
 // WeakSetData returns the [[WeakSetData]] of this, or nil when this is not a WeakSet object.
 func WeakSetData(this storage.Value) *storage.WeakTable {
-	if this.IsObject() && this.O.Class == storage.ClassWeakSet {
-		if t, ok := this.O.Ext.(*storage.WeakTable); ok {
+	if o := this.Object(); o != nil && o.Class == storage.ClassWeakSet {
+		if t, ok := o.Ext.(*storage.WeakTable); ok {
 			return t
 		}
-		return this.O.ExtState().(*storage.WeakTable)
+		return o.ExtState().(*storage.WeakTable)
 	}
 	return nil
 }

@@ -37,7 +37,7 @@ const shiftCopyElems = 32
 
 // NewArray returns a new array with the given elements, which it may keep.
 func (r *RealmPart) NewArray(elems []Value) *Object {
-	if len(elems) > packElemsThreshold && elems[0].O == NumberObject && allNumeric(&r.Poller, elems) {
+	if len(elems) > packElemsThreshold && elems[0].o == NumberObject && allNumeric(&r.Poller, elems) {
 		return r.newPackedFromValues(elems)
 	}
 	return NewArray(r.Shapes.Array, elems)
@@ -51,7 +51,7 @@ func (r *RealmPart) newPackedFromValues(elems []Value) *Object {
 			if i > 0 && i&(PollInterval-1) == 0 {
 				p.Poll()
 			}
-			iv, ok := isInt32Val(v.N)
+			iv, ok := isInt32Val(v.n)
 			if !ok {
 				nums := make([]float64, len(elems))
 				widenIntsPolled(p, nums[:i], ints[:i])
@@ -141,16 +141,16 @@ func (b *ArrayBuilder) Append(v Value) {
 //go:noinline
 func (b *ArrayBuilder) append(v Value) {
 	// ints and nums have room only while they hold the elements.
-	if v.O == NumberObject {
+	if v.o == NumberObject {
 		if n := len(b.ints); n < cap(b.ints) {
-			if iv, ok := isInt32Val(v.N); ok {
+			if iv, ok := isInt32Val(v.n); ok {
 				b.ints = b.ints[:n+1]
 				b.ints[n] = iv
 				return
 			}
 		} else if n := len(b.nums); n < cap(b.nums) {
 			b.nums = b.nums[:n+1]
-			b.nums[n] = v.N
+			b.nums[n] = v.n
 			return
 		}
 	}
@@ -163,8 +163,8 @@ func (b *ArrayBuilder) append(v Value) {
 func (b *ArrayBuilder) appendSlow(v Value) {
 	p := &b.realm.Poller
 	if b.kind == itemsInts {
-		if v.O == NumberObject {
-			if iv, ok := isInt32Val(v.N); ok {
+		if v.o == NumberObject {
+			if iv, ok := isInt32Val(v.n); ok {
 				if cap(b.ints) == 0 {
 					b.ints = make([]int32, 0, b.room)
 				} else if n := len(b.ints); n >= PollChunk {
@@ -180,7 +180,7 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 			}
 			nums := make([]float64, len(b.ints), max(cap(b.ints), b.room))
 			widenIntsPolled(p, nums, b.ints)
-			b.nums = append(nums, v.N)
+			b.nums = append(nums, v.n)
 			b.ints = nil
 			b.kind = itemsNums
 			b.noPromote = true
@@ -195,10 +195,10 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 		return
 	}
 	if b.kind == itemsNums {
-		if v.O == NumberObject {
+		if v.o == NumberObject {
 			n := len(b.nums)
 			if !b.noPromote && n >= packedIntThreshold {
-				if iv, ok := isInt32Val(v.N); ok {
+				if iv, ok := isInt32Val(v.n); ok {
 					if ints, ok := intsOf(b.nums, growPackedCap(n)); ok {
 						b.ints = append(ints, iv)
 						b.nums = nil
@@ -209,7 +209,7 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 				b.noPromote = true
 			}
 			if n >= PollChunk {
-				b.nums = appendPolled(p, b.nums, []float64{v.N})
+				b.nums = appendPolled(p, b.nums, []float64{v.n})
 				return
 			}
 			if n >= packedGrowthThreshold && n < MaxPresizedElems {
@@ -217,7 +217,7 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 				copy(grown, b.nums)
 				b.nums = grown
 			}
-			b.nums = append(b.nums, v.N)
+			b.nums = append(b.nums, v.n)
 			return
 		}
 		vals := make([]Value, len(b.nums), max(cap(b.nums), b.room))
@@ -228,7 +228,7 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 		b.noPromote = true
 		return
 	}
-	if v.O != NumberObject {
+	if v.o != NumberObject {
 		b.noPromote = true
 	} else if !b.noPromote && len(b.vals) >= packElemsThreshold {
 		n := len(b.vals)
@@ -236,7 +236,7 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 		case itemsBoxed:
 			b.noPromote = true
 		case itemsInts:
-			if iv, ok := isInt32Val(v.N); ok {
+			if iv, ok := isInt32Val(v.n); ok {
 				if n >= packedIntThreshold {
 					ints := make([]int32, n, growPackedCap(n))
 					writeInts(p, ints, b.vals)
@@ -250,14 +250,14 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 			}
 			nums := make([]float64, n, growPackedCap(n))
 			writeNums(p, nums, b.vals)
-			b.nums = append(nums, v.N)
+			b.nums = append(nums, v.n)
 			b.vals = nil
 			b.kind = itemsNums
 			return
 		case itemsNums:
 			nums := make([]float64, n, growPackedCap(n))
 			writeNums(p, nums, b.vals)
-			b.nums = append(nums, v.N)
+			b.nums = append(nums, v.n)
 			b.vals = nil
 			b.kind = itemsNums
 			b.noPromote = true
@@ -941,10 +941,10 @@ func (r *RealmPart) SetDenseElements(o *Object, vals []Value, undefs int64) bool
 // ElementCount returns how many elements the array v holds in memory, holes included, or 0
 // when v is not an array.
 func ElementCount(v Value) int {
-	if v.O == nil || v.O.Kind != KindArray {
+	if v.o == nil || v.o.Kind != KindArray {
 		return 0
 	}
-	return v.O.ElemCount()
+	return v.o.ElemCount()
 }
 
 // AppendStringElements appends each code point of the string primitive v as a single-code-point
@@ -1041,11 +1041,11 @@ func (r *RealmPart) ArrayCtorPlain(o *Object) bool {
 	ctor := r.Intrinsic(IntrinsicArray)
 	if c := &r.arrayCtor; c.protoShape == proto.shape && c.ctorShape == ctor.shape {
 		// Values can change without changing either shape.
-		return proto.slotAt(int(c.ctorSlot)).O == ctor &&
+		return proto.slotAt(int(c.ctorSlot)).o == ctor &&
 			ctor.slotAt(int(c.speciesSlot)).Accessor().Getter == r.Intrinsic(IntrinsicArraySpeciesGetter)
 	}
 	c := r.LookupDataSlot(proto, r.Key(KeyConstructor))
-	if c.Holder == nil || c.Value().O != ctor {
+	if c.Holder == nil || c.Value().o != ctor {
 		return false
 	}
 	p, found := ctor.getOwn(r.WellKnownSymbol(SymbolSpecies))
@@ -1380,28 +1380,28 @@ func (r *RealmPart) FillElements(o *Object, n, start, end int64, v Value) bool {
 		o.touchProtoElems()
 	}
 	p := &r.Poller
-	if v.O != NumberObject {
+	if v.o != NumberObject {
 		o.ownElems()
 		r.fillBoxed(o, s, e, v)
 		return true
 	}
 	switch {
 	case o.isPackedInts():
-		if iv, ok := isInt32Val(v.N); ok {
+		if iv, ok := isInt32Val(v.n); ok {
 			fillPacked(p, o.ints(), s, e, iv)
 			return true
 		}
 		o.widenIntsToNums()
 	case o.isPackedNums():
 		o.ownNums()
-	case r.fillPacking(o, s, e, v.N):
+	case r.fillPacking(o, s, e, v.n):
 		return true
 	default:
 		o.ownElems()
 		r.fillBoxed(o, s, e, v)
 		return true
 	}
-	fillPacked(p, o.nums(), s, e, v.N)
+	fillPacked(p, o.nums(), s, e, v.n)
 	return true
 }
 
@@ -1572,7 +1572,7 @@ func (r *RealmPart) SearchElements(o *Object, i, end int64, target Value, sameVa
 		return r.searchNums(*o.nums(), i, end, target, sameValueZero)
 	}
 	// Only strings and BigInts can take long to compare.
-	if t := target.O; t != nil && (t.Kind == KindString && len(t.Text()) > maxQuickCompare || t.Kind == KindBigInt) {
+	if t := target.o; t != nil && (t.Kind == KindString && len(t.Text()) > maxQuickCompare || t.Kind == KindBigInt) {
 		return r.searchElementsSlow(o, i, end, target)
 	}
 	eq := IsStrictlyEqual
@@ -1629,17 +1629,17 @@ func clampSearchEnd(length int, i, end int64) int64 {
 }
 
 func (r *RealmPart) searchNums(nums []float64, i, end int64, target Value, sameValueZero bool) (int64, int64) {
-	if target.O != NumberObject {
+	if target.o != NumberObject {
 		return -1, clampSearchEnd(len(nums), i, end)
 	}
 	step := int64(1)
 	if end < i {
 		step = -1
 	}
-	isNaN := sameValueZero && math.IsNaN(target.N)
+	isNaN := sameValueZero && math.IsNaN(target.n)
 	for ; i != end && uint64(i) < uint64(len(nums)); i += step {
 		n := nums[i]
-		if n == target.N || isNaN && math.IsNaN(n) {
+		if n == target.n || isNaN && math.IsNaN(n) {
 			return i, i
 		}
 		if (i+step)&(PollInterval-1) == 0 {
@@ -1679,11 +1679,11 @@ func (r *RealmPart) searchElementsSlow(o *Object, i, end int64, target Value) (f
 }
 
 func (r *RealmPart) searchInts(ints []int32, i, end int64, target Value) (int64, int64) {
-	if target.O != NumberObject {
+	if target.o != NumberObject {
 		return -1, clampSearchEnd(len(ints), i, end)
 	}
-	iv := int32(target.N)
-	if float64(iv) != target.N {
+	iv := int32(target.n)
+	if float64(iv) != target.n {
 		return -1, clampSearchEnd(len(ints), i, end)
 	}
 	step := int64(1)
@@ -1728,14 +1728,14 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 	n := int64(len(sep)) * int64(max(len(elems)-1, 0))
 	var short bool
 	for i, e := range elems {
-		if e.O == nil || e.O.Kind != KindString {
+		if e.o == nil || e.o.Kind != KindString {
 			return Value{}, false, false
 		}
 		// The bits of a short string tell whether it is ASCII.
-		m := len(e.O.Text())
+		m := len(e.o.Text())
 		short = short || m <= shortstrings.MaxBytes
 		if m <= shortstrings.MaxBytes {
-			if !shortstrings.IsASCII(math.Float64bits(e.N)) {
+			if !shortstrings.IsASCII(math.Float64bits(e.n)) {
 				return Value{}, false, false
 			}
 		} else if !e.IsASCII() {
@@ -1757,7 +1757,7 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 		if i > 0 {
 			b.WriteString(string(sep))
 		}
-		b.WriteString(string(e.O.Str()))
+		b.WriteString(string(e.o.Str()))
 		if i&(PollInterval-1) == PollInterval-1 {
 			r.Poll()
 		}
@@ -1806,15 +1806,15 @@ func (r *RealmPart) joinWouldOverflowFrom(o *Object, start int, n int64, sep wtf
 		case e.IsNullish():
 		case e.IsNumber():
 			n++
-		case e.O.Kind == KindString:
-			n += int64(minJoinedBytes(e.O.Text()))
+		case e.o.Kind == KindString:
+			n += int64(minJoinedBytes(e.o.Text()))
 		case e.IsBool():
-			if e.O == TrueObject {
+			if e.o == TrueObject {
 				n += 4
 			} else {
 				n += 5
 			}
-		case e.O.Kind == KindBigInt:
+		case e.o.Kind == KindBigInt:
 			n++
 		default:
 			// Objects may run user code via ToString and Symbols throw TypeError.
@@ -1968,13 +1968,13 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 				w.sb.WriteString(string(sep))
 			}
 		}
-		if m := len(e.O.Text()); m <= shortstrings.MaxBytes {
-			w.writePacked(math.Float64bits(e.N), m)
+		if m := len(e.o.Text()); m <= shortstrings.MaxBytes {
+			w.writePacked(math.Float64bits(e.n), m)
 		} else {
 			if w.k > 0 {
 				w.flush()
 			}
-			w.sb.WriteString(string(e.O.Str()))
+			w.sb.WriteString(string(e.o.Str()))
 		}
 		if i&(PollInterval-1) == PollInterval-1 {
 			r.Poll()
@@ -1989,7 +1989,7 @@ func (r *RealmPart) newJoined(s string) Value {
 	v := r.NewString(wtf8.String(s))
 	if !v.IsShortString() {
 		// A string longer than a short one is a new object.
-		v.O.flags |= ObjASCIIKnown | ObjASCII
+		v.o.flags |= ObjASCIIKnown | ObjASCII
 	}
 	return v
 }
@@ -2722,18 +2722,18 @@ func (o *Object) StoreElement(i uint32, v Value) {
 }
 
 func (o *Object) storeElem(i uint32, v Value) {
-	if o.isPackedInts() && v.O == NumberObject {
-		if iv, ok := isInt32Val(v.N); ok {
+	if o.isPackedInts() && v.o == NumberObject {
+		if iv, ok := isInt32Val(v.n); ok {
 			(*o.ints())[i] = iv
 			return
 		}
 		o.widenIntsToNums()
-		(*o.nums())[i] = v.N
+		(*o.nums())[i] = v.n
 		return
 	}
-	if o.isPackedNums() && v.O == NumberObject {
+	if o.isPackedNums() && v.o == NumberObject {
 		o.ownNums()
-		(*o.nums())[i] = v.N
+		(*o.nums())[i] = v.n
 		return
 	}
 	o.ownElems()
@@ -2886,7 +2886,7 @@ func (r *RealmPart) NewArrayCopy(elems []Value) *Object {
 	if len(elems) <= MaxInlineObjectValues {
 		return r.NewArrayCopyOfLength(elems, uint32(len(elems)))
 	}
-	if len(elems) > packElemsThreshold && elems[0].O == NumberObject && allNumeric(&r.Poller, elems) {
+	if len(elems) > packElemsThreshold && elems[0].o == NumberObject && allNumeric(&r.Poller, elems) {
 		return r.newPackedFromValues(elems)
 	}
 	return NewArray(r.Shapes.Array, appendPolled(&r.Poller, nil, elems))
@@ -2970,7 +2970,7 @@ func (r *RealmPart) NewArraySlice(o *Object, from uint32) (*Object, bool) {
 // clears the rest of run. The returned arrays share its elements until their own change.
 func (r *RealmPart) NewArrayOfConstants(run []Value) *Object {
 	// A constant is never an array.
-	t := run[0].O
+	t := run[0].o
 	if t == nil || t.Kind != KindArray {
 		// The arrays keep only t and its elements reachable, not all the constants of the
 		// function.
@@ -2982,7 +2982,7 @@ func (r *RealmPart) NewArrayOfConstants(run []Value) *Object {
 			t = r.NewArrayCopy(run)
 		}
 		t.clipElems()
-		run[0] = Value{O: t}
+		run[0] = Value{o: t}
 		clear(run[1:])
 	}
 	return &Object{

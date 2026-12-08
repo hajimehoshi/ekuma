@@ -125,8 +125,8 @@ func ShortStringsJoinPair(a Value, aN int, b Value, bN int) bool {
 	if aN < 3 || bN < 3 {
 		return false
 	}
-	tail := math.Float64bits(a.N) >> (8 * (aN - 3))
-	return tail&0xf0ff == 0xa0ed && math.Float64bits(b.N)&0xf0ff == 0xb0ed
+	tail := math.Float64bits(a.n) >> (8 * (aN - 3))
+	return tail&0xf0ff == 0xa0ed && math.Float64bits(b.n)&0xf0ff == 0xb0ed
 }
 
 // NextCount returns the [ConcatCount] of the result of a concatenation without a builder whose
@@ -177,7 +177,7 @@ func (o *Object) Share() {
 
 // Seal makes an exclusive string or BigInt safe to share.
 func (v Value) Seal() {
-	if o := v.O; o != nil && (o.Kind == KindString || o.Kind == KindBigInt) && o.flags&ObjExclusive != 0 {
+	if o := v.o; o != nil && (o.Kind == KindString || o.Kind == KindBigInt) && o.flags&ObjExclusive != 0 {
 		o.Share()
 	}
 }
@@ -303,19 +303,19 @@ func (r *RealmPart) ConcatASCIIStrings(first Value, rest []Value, length int) (V
 }
 
 func flatASCIIString(v Value) bool {
-	if !v.IsString() || v.O.flags&ObjReversed != 0 {
+	if !v.IsString() || v.o.flags&ObjReversed != 0 {
 		return false
 	}
 	if v.StringByteLength() <= shortstrings.MaxBytes {
-		return shortstrings.IsASCII(math.Float64bits(v.N))
+		return shortstrings.IsASCII(math.Float64bits(v.n))
 	}
-	return v.O.flags&(ObjASCIIKnown|ObjASCII) == ObjASCIIKnown|ObjASCII
+	return v.o.flags&(ObjASCIIKnown|ObjASCII) == ObjASCIIKnown|ObjASCII
 }
 
 func writeFlatString(w *joinWriter, v Value) {
-	text := v.O.Text()
+	text := v.o.Text()
 	if len(text) <= shortstrings.MaxBytes {
-		w.writePacked(math.Float64bits(v.N), len(text))
+		w.writePacked(math.Float64bits(v.n), len(text))
 		return
 	}
 	if w.k != 0 {
@@ -328,7 +328,7 @@ func writeFlatString(w *joinWriter, v Value) {
 // concatenation count count.
 func (r *RealmPart) NewConcatenatedString(s wtf8.String, count ConcatCount) Value {
 	return Value{
-		O: newText(&textObject{
+		o: newText(&textObject{
 			Kind:       KindString,
 			Pinned:     uint8(count),
 			shape:      r.Shapes.String,
@@ -341,7 +341,7 @@ func (r *RealmPart) NewConcatenatedString(s wtf8.String, count ConcatCount) Valu
 // NewTailString returns the string s with flags as the tail of sb.
 func (r *RealmPart) NewTailString(s wtf8.String, flags uint8, sb *StringBuf) Value {
 	return Value{
-		O: newText(&textObject{
+		o: newText(&textObject{
 			Kind:       KindString,
 			flags:      flags,
 			shape:      r.Shapes.String,
@@ -363,13 +363,13 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 	if sb == nil {
 		return Value{}, false
 	}
-	bo := b.O
+	bo := b.o
 	if bo == nil || bo.Kind != KindString || bo.flags&ObjReversed != 0 {
 		return Value{}, false
 	}
 	bLen := len(bo.Text())
 	if bLen == 0 {
-		return Value{O: a}, true
+		return Value{o: a}, true
 	}
 	old := len(sb.Buf)
 	if bLen > MaxStringLength-old {
@@ -377,13 +377,13 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 	}
 	switch {
 	case bLen == 1:
-		data := math.Float64bits(b.N)
+		data := math.Float64bits(b.n)
 		if data >= 0x80 {
 			return Value{}, false
 		}
 		sb.WriteByte(byte(data))
 	case bLen <= shortstrings.MaxBytes:
-		data := math.Float64bits(b.N)
+		data := math.Float64bits(b.n)
 		if !shortstrings.IsASCII(data) {
 			return Value{}, false
 		}
@@ -403,7 +403,7 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 	}
 	if exclusive && a.flags&ObjExclusive != 0 {
 		a.SetText(wtf8.String(sb.String()))
-		return Value{O: a}, true
+		return Value{o: a}, true
 	}
 	a.ClearBuilder()
 	return r.NewTailString(wtf8.String(sb.String()), ObjASCIIKnown|ObjASCII, sb), true
@@ -422,7 +422,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	var buf [256]byte
 	written := 0
 	appendPart := func(v Value) (int, bool) {
-		o := v.O
+		o := v.o
 		if o == nil || o.Kind != KindString || o.flags&ObjReversed != 0 {
 			return -1, false
 		}
@@ -431,7 +431,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 			return 0, true
 		}
 		if m <= shortstrings.MaxBytes {
-			data := math.Float64bits(v.N)
+			data := math.Float64bits(v.n)
 			if !shortstrings.IsASCII(data) {
 				return -1, false
 			}
@@ -490,7 +490,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	total := int64(written)
 	startIdx := overflowIdx
 	if overflowIdx == -2 {
-		total += int64(len(first.O.Text()))
+		total += int64(len(first.o.Text()))
 		startIdx = 0
 	}
 	for i, e := range elems[startIdx:] {
@@ -498,7 +498,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 		if !flatASCIIString(e) {
 			return Value{}, false
 		}
-		total += int64(len(e.O.Text()))
+		total += int64(len(e.o.Text()))
 		if total > MaxStringLength {
 			return Value{}, false
 		}
@@ -506,19 +506,19 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	out := make([]byte, total)
 	pos := copy(out, buf[:written])
 	if overflowIdx == -2 {
-		pos += copy(out[pos:], first.O.Text())
+		pos += copy(out[pos:], first.o.Text())
 	}
 	for i, e := range elems[startIdx:] {
 		r.PollAtIndex(int64(i))
-		m := len(e.O.Text())
+		m := len(e.o.Text())
 		if m == 0 {
 			continue
 		}
 		if m <= shortstrings.MaxBytes {
-			b := shortstrings.Bytes(math.Float64bits(e.N))
+			b := shortstrings.Bytes(math.Float64bits(e.n))
 			pos += copy(out[pos:], b[:m])
 		} else {
-			pos += copy(out[pos:], e.O.Text())
+			pos += copy(out[pos:], e.o.Text())
 		}
 	}
 	return r.newLongASCIIString(wtf8.String(unsafe.String(&out[0], len(out)))), true
@@ -541,7 +541,7 @@ func (r *RealmPart) NewBufferedString(s wtf8.String, flags uint8, builder any, m
 	}
 	if meta == nil {
 		return Value{
-			O: newText(&textObject{
+			o: newText(&textObject{
 				Kind:       KindString,
 				flags:      flags,
 				shape:      r.Shapes.String,
@@ -566,7 +566,7 @@ func (r *RealmPart) NewBufferedString(s wtf8.String, flags uint8, builder any, m
 		meta: *meta,
 	}
 	p.object.tail.Ext = &p.meta
-	return Value{O: p.object.Init()}
+	return Value{o: p.object.Init()}
 }
 
 // DequeBuf is a double-ended byte buffer shared by a chain of two-sided concatenated strings.
@@ -671,5 +671,5 @@ func (r *RealmPart) NewDequeString(d *DequeBuf, ascii bool) Value {
 		text:  d.String(),
 	}
 	p.tail.Ext = d
-	return Value{O: p.Init()}
+	return Value{o: p.Init()}
 }

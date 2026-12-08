@@ -126,7 +126,7 @@ func (cx *ExecutionContext) callAsyncFor(f *storage.Object, this storage.Value, 
 		g.object = promise
 		g.resumeAsyncFunction(body, ResumeNext, storage.Undefined)
 	})
-	return storage.Value{O: promise}
+	return storage.RawObjectValue(promise)
 }
 
 // takeThrown returns the pending exception and clears it.
@@ -307,7 +307,7 @@ func (cx *ExecutionContext) ResumeAsyncGenerator(gen storage.Value, mode ResumeM
 	c := cx.newIntrinsicCapability()
 	var g *generator
 	if gen.IsObject() {
-		g, _ = gen.O.ExtState().(*generator)
+		g, _ = gen.RawObject().ExtState().(*generator)
 	}
 	if g == nil || g.async == nil || g.async == asyncFunction {
 		cx.RejectCapability(c, cx.NewError(ErrorKindType, "method called on an object that is not an async generator"))
@@ -370,7 +370,7 @@ func (cx *ExecutionContext) asyncFromSyncIterator(it, next storage.Value) (stora
 		iterator: it,
 		next:     next,
 	})
-	return storage.Value{O: o}, cx.GetV(storage.Value{O: o}, cx.Key(storage.KeyNext))
+	return storage.RawObjectValue(o), cx.GetV(storage.RawObjectValue(o), cx.Key(storage.KeyNext))
 }
 
 // CreateAsyncFromSyncIterator implements CreateAsyncFromSyncIterator for the iterator it and
@@ -382,7 +382,7 @@ func (cx *ExecutionContext) CreateAsyncFromSyncIterator(it, next storage.Value) 
 func (cx *ExecutionContext) thisAsyncFromSyncIterator(this storage.Value) *asyncFromSyncIterator {
 	var s *asyncFromSyncIterator
 	if this.IsObject() {
-		s, _ = this.O.ExtState().(*asyncFromSyncIterator)
+		s, _ = this.RawObject().ExtState().(*asyncFromSyncIterator)
 	}
 	if s == nil {
 		cx.ThrowTypeError("method called on an object that is not an async-from-sync iterator")
@@ -394,9 +394,9 @@ func (cx *ExecutionContext) thisAsyncFromSyncIterator(this storage.Value) *async
 func (cx *ExecutionContext) initAsyncFromSyncIteratorPrototype() {
 	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicAsyncIteratorPrototype))
 	cx.realm.AsyncFromSyncProto = proto
-	cx.Define(proto, cx.Key(storage.KeyNext), storage.Value{O: cx.NewNative("next", 0, nativeAsyncFromSyncIteratorNext)}, storage.FlagsHidden)
-	cx.Define(proto, cx.Key(storage.KeyReturn), storage.Value{O: cx.NewNative("return", 0, nativeAsyncFromSyncIteratorReturn)}, storage.FlagsHidden)
-	cx.Define(proto, cx.Key(storage.KeyThrow), storage.Value{O: cx.NewNative("throw", 0, nativeAsyncFromSyncIteratorThrow)}, storage.FlagsHidden)
+	cx.Define(proto, cx.Key(storage.KeyNext), storage.RawObjectValue(cx.NewNative("next", 0, nativeAsyncFromSyncIteratorNext)), storage.FlagsHidden)
+	cx.Define(proto, cx.Key(storage.KeyReturn), storage.RawObjectValue(cx.NewNative("return", 0, nativeAsyncFromSyncIteratorReturn)), storage.FlagsHidden)
+	cx.Define(proto, cx.Key(storage.KeyThrow), storage.RawObjectValue(cx.NewNative("throw", 0, nativeAsyncFromSyncIteratorThrow)), storage.FlagsHidden)
 }
 
 // asyncFromSyncIteratorNext is the code of %AsyncFromSyncIteratorPrototype%.next.
@@ -498,7 +498,7 @@ func (cx *ExecutionContext) asyncFromSyncIteratorContinuation(result storage.Val
 		capability: c,
 	}
 	if !done && closeOnRejection {
-		r.iterator = it.O
+		r.iterator = it.RawObject()
 	}
 	if !cx.protect(func() {
 		cx.awaitValue(value, r)

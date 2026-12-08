@@ -53,7 +53,7 @@ func (r *RealmPart) KeyOfString(s wtf8.String) PropKey {
 // IndexName returns the key under which the array index i is stored in a shape.
 func (r *RealmPart) IndexName(i uint32) *Object {
 	if i < 10 {
-		return Character(byte('0' + i)).O
+		return Character(byte('0' + i)).o
 	}
 	var buf [10]byte
 	s := wtf8.String(strconv.AppendUint(buf[:0], uint64(i), 10))
@@ -67,7 +67,7 @@ func (r *RealmPart) IndexName(i uint32) *Object {
 // in which case no object has a property with that key.
 func (sp *Space) IndexKey(i uint32) *Object {
 	if i < 10 {
-		return Character(byte('0' + i)).O
+		return Character(byte('0' + i)).o
 	}
 	var buf [10]byte
 	return sp.Strings.lookup(wtf8.String(strconv.AppendUint(buf[:0], uint64(i), 10)))
@@ -95,8 +95,8 @@ type shortText struct {
 
 // ShortQueryKey returns the query key for the short string v, which is not interned.
 func (sp *Space) ShortQueryKey(v Value) QueryKey {
-	data := shortstrings.Bytes(math.Float64bits(v.N))
-	n := len(v.O.Text())
+	data := shortstrings.Bytes(math.Float64bits(v.n))
+	n := len(v.o.Text())
 	// s does not escape through StringIndex or lookupInterned.
 	s := wtf8.String(unsafe.String(&data[0], n))
 	if i, ok := StringIndex(s); ok {
@@ -107,7 +107,7 @@ func (sp *Space) ShortQueryKey(v Value) QueryKey {
 	}
 	t := &shortText{
 		Kind:       KindString,
-		shape:      v.O.shape,
+		shape:      v.o.shape,
 		objectTail: &zeroTail,
 		buf:        data,
 	}

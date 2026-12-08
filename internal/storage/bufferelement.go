@@ -24,7 +24,7 @@ func ElementBits(t element.Type, v Value) uint64 {
 		}
 		return element.EncodeBigInt(v.BigInt())
 	}
-	return element.EncodeNumber(t, v.N)
+	return element.EncodeNumber(t, v.n)
 }
 
 // ElementFromBits returns the value that the encoding x of an element of the type t stands for.

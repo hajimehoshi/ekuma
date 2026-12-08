@@ -15,22 +15,22 @@ func (sp *Space) CanBeHeldWeakly(v Value) bool {
 	if !v.IsSymbol() {
 		return false
 	}
-	_, registered := sp.KeyForSymbol(v.O)
+	_, registered := sp.KeyForSymbol(v.o)
 	return !registered
 }
 
 // WeakRefDeref implements WeakRefDeref for the WeakRef object v.
 // It reports false when v is not a WeakRef object.
 func (sp *Space) WeakRefDeref(v Value) (Value, bool) {
-	if !v.IsObject() || v.O.Class != ClassWeakRef {
+	if !v.IsObject() || v.o.Class != ClassWeakRef {
 		return Undefined, false
 	}
-	t := v.O.ExtState().(weak.Pointer[Object]).Value()
+	t := v.o.ExtState().(weak.Pointer[Object]).Value()
 	if t == nil {
 		return Undefined, true
 	}
 	sp.AddToKeptObjects(t)
-	return Value{O: t}, true
+	return Value{o: t}, true
 }
 
 // keptObjects is a [[KeptAlive]] list: the objects and symbols that must stay alive until the

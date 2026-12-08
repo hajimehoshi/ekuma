@@ -27,11 +27,11 @@ func (e *Error) Error() string {
 func (sp *Space) ErrorOf(v Value) *Error {
 	var msg string
 	if v.IsObject() {
-		if s, ok := DiagnosticDataProperty(v.O, sp.Key(KeyStack)); ok && s.IsString() {
+		if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyStack)); ok && s.IsString() {
 			msg = wtf8.ToValidUTF8(s.Str())
 		} else if s, ok := ErrorStack(v); ok {
 			msg = wtf8.ToValidUTF8(s)
-		} else if s, ok := DiagnosticDataProperty(v.O, sp.Key(KeyMessage)); ok && s.IsString() {
+		} else if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyMessage)); ok && s.IsString() {
 			msg = wtf8.ToValidUTF8(s.Str())
 		} else {
 			msg = "uncaught exception"
@@ -63,7 +63,7 @@ type ErrorData struct {
 
 // IsError reports whether v is an object with an [[ErrorData]] internal slot.
 func IsError(v Value) bool {
-	return v.IsObject() && v.O.Class == ClassError
+	return v.IsObject() && v.o.Class == ClassError
 }
 
 // ErrorStack returns the stack trace that agent.RecordStack recorded for the error object v.
@@ -72,7 +72,7 @@ func ErrorStack(v Value) (wtf8.String, bool) {
 	if !IsError(v) {
 		return "", false
 	}
-	d, ok := v.O.ExtState().(*ErrorData)
+	d, ok := v.o.ExtState().(*ErrorData)
 	if !ok {
 		return "", false
 	}
@@ -89,7 +89,7 @@ func GoError(v Value) error {
 	if !IsError(v) {
 		return nil
 	}
-	if d, ok := v.O.ExtState().(*ErrorData); ok {
+	if d, ok := v.o.ExtState().(*ErrorData); ok {
 		return d.GoErr
 	}
 	return nil

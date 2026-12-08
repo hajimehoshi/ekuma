@@ -37,7 +37,7 @@ func (cx *ExecutionContext) indexString(i uint32) storage.Value {
 		t = t[:cap(t)]
 		cx.IndexStrings = t
 	}
-	if v := t[i]; v.O != nil {
+	if v := t[i]; !v.IsUndefined() {
 		return v
 	}
 	v := cx.newIndexString(i)
@@ -52,7 +52,7 @@ func (cx *ExecutionContext) indexString(i uint32) storage.Value {
 func (cx *ExecutionContext) newIndexString(i uint32) storage.Value {
 	v := cx.NewString(wtf8.String(strconv.FormatUint(uint64(i), 10)))
 	if !v.IsShortString() {
-		v.O.SetArrayIndex(i)
+		v.RawObject().SetArrayIndex(i)
 	}
 	return v
 }

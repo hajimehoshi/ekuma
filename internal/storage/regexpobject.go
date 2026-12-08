@@ -56,8 +56,8 @@ func (r *RealmPart) SetRegExpLastIndex(o *Object, v Value) bool {
 	if !r.hasRegExpShape(o) {
 		return false
 	}
-	if v.O == NumberObject {
-		SetNumber(o.slotAt(0), v.N)
+	if v.o == NumberObject {
+		SetNumber(o.slotAt(0), v.n)
 	} else {
 		*o.slotAt(0) = v
 	}
@@ -144,7 +144,7 @@ func (r *RealmPart) RecordRegExpOriginals(protoKeys, ctorKeys []*Object) {
 			if p.Flags&FlagAccessor != 0 {
 				val = v.Accessor().Getter
 			} else {
-				val = v.O
+				val = v.o
 			}
 			if val == nil {
 				panic("storage: RecordRegExpOriginals: property " + k.Text() + " holds no object")
@@ -199,7 +199,7 @@ func (r *RealmPart) UnmodifiedRegExpMatcher(o *Object) *regexp.Regexp {
 		return nil
 	}
 	for _, d := range rec.data {
-		if d.ref.O != d.value {
+		if d.ref.o != d.value {
 			return nil
 		}
 	}

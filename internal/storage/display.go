@@ -20,12 +20,12 @@ func DisplayString(v Value) string {
 	if ValidateExec {
 		CheckValue(v)
 	}
-	o := v.O
+	o := v.o
 	if o == nil {
 		return "undefined"
 	}
 	if o == NumberObject {
-		return string(numconv.NumberToString(v.N))
+		return string(numconv.NumberToString(v.n))
 	}
 	switch o.Kind {
 	case KindNull:

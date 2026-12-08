@@ -324,7 +324,7 @@ func (cx *ExecutionContext) getModuleSource(m *Module) (storage.Value, bool) {
 	if m.source == nil {
 		return cx.NewError(ErrorKindSyntax, "a source phase import is not available for this module"), false
 	}
-	return storage.Value{O: m.source}, true
+	return storage.RawObjectValue(m.source), true
 }
 
 // isCyclic reports whether m is a Cyclic Module Record.
@@ -383,7 +383,7 @@ func (m *Module) GetModuleNamespace() (storage.Value, error) {
 	cx := &m.ref.realm.context
 	return cx.enter(func() storage.Value {
 		cx.loadAndLink(m)
-		return storage.Value{O: cx.moduleNamespace(m)}
+		return storage.RawObjectValue(cx.moduleNamespace(m))
 	})
 }
 
@@ -554,7 +554,7 @@ func (cx *ExecutionContext) loadRequestedModules(m *Module) storage.Value {
 	} else {
 		cx.RejectCapability(c, e)
 	}
-	return storage.Value{O: c.promise}
+	return storage.RawObjectValue(c.promise)
 }
 
 // linkModule implements Link and InnerModuleLinking. ok is false when linking fails, and the
@@ -650,7 +650,7 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 		}
 		switch r.Binding {
 		case modulegraph.BindingNamespace:
-			m.env[ie.Binding] = newCell(storage.Value{O: cx.moduleNamespace(r.Module)})
+			m.env[ie.Binding] = newCell(storage.RawObjectValue(cx.moduleNamespace(r.Module)))
 		case modulegraph.BindingSource:
 			v, ok := cx.getModuleSource(r.Module)
 			if !ok {
@@ -664,10 +664,10 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 	for i, b := range code.Bindings {
 		switch b.Kind {
 		case bytecode.ModuleNamespace:
-			m.env[i] = newCell(storage.Value{O: cx.moduleNamespace(m.node.Requested[b.Request].Module)})
+			m.env[i] = newCell(storage.RawObjectValue(cx.moduleNamespace(m.node.Requested[b.Request].Module)))
 		case bytecode.ModuleDeferredNamespace:
 			// A circular importer may already refer to this cell.
-			*m.env[i].P = storage.Value{O: cx.deferredModuleNamespace(m.node.Requested[b.Request].Module)}
+			*m.env[i].P = storage.RawObjectValue(cx.deferredModuleNamespace(m.node.Requested[b.Request].Module))
 		case bytecode.ModuleSource:
 			v, ok := cx.getModuleSource(m.node.Requested[b.Request].Module)
 			if !ok {
@@ -686,7 +686,7 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 		Upvals: upvals,
 	})
 	for _, f := range code.Funcs {
-		*m.env[f.Binding].P = storage.Value{O: cx.newClosure(m.body.Protos[f.Proto], upvals)}
+		*m.env[f.Binding].P = storage.RawObjectValue(cx.newClosure(m.body.Protos[f.Proto], upvals))
 	}
 	return storage.Undefined, true
 }
@@ -728,7 +728,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 	if !m.isCyclic() {
 		c := cx.newIntrinsicCapability()
 		cx.ResolveCapability(c, storage.Undefined)
-		return storage.Value{O: c.promise}
+		return storage.RawObjectValue(c.promise)
 	}
 	if m.status == moduleEvaluatingAsync || m.status == moduleEvaluated {
 		if m.cycleRoot != nil {
@@ -736,12 +736,12 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 		}
 	}
 	if m.topLevelCapability != nil {
-		return storage.Value{O: m.topLevelCapability.promise}
+		return storage.RawObjectValue(m.topLevelCapability.promise)
 	}
 	if m.status == moduleEvaluating {
 		c := cx.newIntrinsicCapability()
 		m.topLevelCapability = c
-		return storage.Value{O: c.promise}
+		return storage.RawObjectValue(c.promise)
 	}
 	c := cx.newIntrinsicCapability()
 	m.topLevelCapability = c
@@ -768,7 +768,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 		// m finished evaluating, possibly asynchronously as a dependency of another module.
 		cx.ResolveCapability(c, storage.Undefined)
 	}
-	return storage.Value{O: c.promise}
+	return storage.RawObjectValue(c.promise)
 }
 
 // innerModuleEvaluation implements InnerModuleEvaluation for the module root and the index 0.
@@ -1030,7 +1030,7 @@ func (cx *ExecutionContext) evaluateModuleSync(m *Module) {
 	if m.isCyclic() && !m.isSCCEvaluated() && !m.readyForSyncExecution() {
 		cx.ThrowTypeError("the deferred module cannot be evaluated synchronously")
 	}
-	p := cx.evaluateModule(m).O
+	p := cx.evaluateModule(m).RawObject()
 	if d := promiseOf(p); d.state == PromiseRejected {
 		if !d.isHandled {
 			cx.hostPromiseRejectionTracker(p, true)
@@ -1046,7 +1046,7 @@ func (cx *ExecutionContext) executeAsyncModule(m *Module) {
 		cx.Poll()
 	}
 	p := cx.callAsyncFor(m.fn, storage.Undefined, nil, m)
-	cx.addReaction(p.O, &pendingReaction{
+	cx.addReaction(p.RawObject(), &pendingReaction{
 		action: reactionAction{
 			kind:   reactionModule,
 			module: m,
@@ -1209,29 +1209,29 @@ func (cx *ExecutionContext) importCall(specifier, options storage.Value, phase b
 		if !options.IsObject() {
 			cx.ThrowTypeError("the options of import() must be an object")
 		}
-		attrs := cx.Get(options.O, storage.NamedKey(cx.Intern("with")))
+		attrs := cx.Get(options.RawObject(), storage.NamedKey(cx.Intern("with")))
 		if attrs.IsUndefined() {
 			return
 		}
 		if !attrs.IsObject() {
 			cx.ThrowTypeError("the attributes of import() must be an object")
 		}
-		req.Attributes = cx.dynamicImportAttributes(attrs.O)
+		req.Attributes = cx.dynamicImportAttributes(attrs.RawObject())
 	})
 	if !ok {
-		return storage.Value{O: c.promise}
+		return storage.RawObjectValue(c.promise)
 	}
 	if cx.hasDetachedGlobal(cx.realm) {
 		cx.RejectCapability(c, cx.NewError(ErrorKindError, "Cannot import module from an inactive context"))
-		return storage.Value{O: c.promise}
+		return storage.RawObjectValue(c.promise)
 	}
 	m, e, ok := cx.loadImportedModule(ref, req)
 	if !ok {
 		cx.RejectCapability(c, e)
-		return storage.Value{O: c.promise}
+		return storage.RawObjectValue(c.promise)
 	}
 	cx.continueDynamicImport(c, m, phase)
-	return storage.Value{O: c.promise}
+	return storage.RawObjectValue(c.promise)
 }
 
 // dynamicImportAttributes reads and validates the attributes of an import() call.
@@ -1287,7 +1287,7 @@ func (cx *ExecutionContext) continueDynamicImport(c *PromiseCapability, m *Modul
 		return
 	}
 	load := cx.loadRequestedModules(m)
-	cx.addNativeReaction(load.O, func(cx *ExecutionContext, v storage.Value, rejected bool) {
+	cx.addNativeReaction(load.RawObject(), func(cx *ExecutionContext, v storage.Value, rejected bool) {
 		if rejected {
 			cx.RejectCapability(c, v)
 			return
@@ -1302,7 +1302,7 @@ func (cx *ExecutionContext) continueDynamicImport(c *PromiseCapability, m *Modul
 		} else {
 			p = cx.evaluateModule(m)
 		}
-		cx.addNativeReaction(p.O, func(cx *ExecutionContext, v storage.Value, rejected bool) {
+		cx.addNativeReaction(p.RawObject(), func(cx *ExecutionContext, v storage.Value, rejected bool) {
 			if rejected {
 				cx.RejectCapability(c, v)
 				return
@@ -1311,7 +1311,7 @@ func (cx *ExecutionContext) continueDynamicImport(c *PromiseCapability, m *Modul
 			if phase == bytecode.PhaseDefer {
 				ns = cx.deferredModuleNamespace(m)
 			}
-			cx.ResolveCapability(c, storage.Value{O: ns})
+			cx.ResolveCapability(c, storage.RawObjectValue(ns))
 		})
 	})
 }
@@ -1322,12 +1322,12 @@ func (cx *ExecutionContext) evaluateAll(modules []*Module) storage.Value {
 	c := cx.newIntrinsicCapability()
 	if len(modules) == 0 {
 		cx.ResolveCapability(c, storage.Undefined)
-		return storage.Value{O: c.promise}
+		return storage.RawObjectValue(c.promise)
 	}
 	remaining := len(modules)
 	for _, m := range modules {
 		p := cx.evaluateModule(m)
-		cx.addNativeReaction(p.O, func(cx *ExecutionContext, v storage.Value, rejected bool) {
+		cx.addNativeReaction(p.RawObject(), func(cx *ExecutionContext, v storage.Value, rejected bool) {
 			if rejected {
 				cx.RejectCapability(c, v)
 				return
@@ -1337,7 +1337,7 @@ func (cx *ExecutionContext) evaluateAll(modules []*Module) storage.Value {
 			}
 		})
 	}
-	return storage.Value{O: c.promise}
+	return storage.RawObjectValue(c.promise)
 }
 
 // importMeta returns the object import.meta of the running module.
@@ -1359,7 +1359,7 @@ func (cx *ExecutionContext) importMeta() storage.Value {
 			}
 		}
 	}
-	return storage.Value{O: m.meta}
+	return storage.RawObjectValue(m.meta)
 }
 
 // importOp performs the instruction i, an [bytecode.OpImport] or an [bytecode.OpImportMeta], on
@@ -1368,5 +1368,5 @@ func (cx *ExecutionContext) importOp(regs []storage.Value, i *bytecode.Instr) st
 	if i.Op == bytecode.OpImportMeta {
 		return cx.importMeta()
 	}
-	return cx.importCall(regs[i.B], regs[i.C], bytecode.Phase(regs[i.C+1].N))
+	return cx.importCall(regs[i.B], regs[i.C], bytecode.Phase(regs[i.C+1].Number()))
 }

@@ -42,7 +42,7 @@ func ArrayPushKernel(q quiet.Context, this, v storage.Value) (storage.Value, boo
 	if !this.IsObject() {
 		return storage.Undefined, false
 	}
-	n, ok := pushElement(q, this.O, v)
+	n, ok := pushElement(q, this.RawObject(), v)
 	if !ok {
 		return storage.Undefined, false
 	}
@@ -50,7 +50,7 @@ func ArrayPushKernel(q quiet.Context, this, v storage.Value) (storage.Value, boo
 }
 
 func pushElement(q quiet.Context, o *storage.Object, v storage.Value) (uint32, bool) {
-	unpacks := v.O != storage.NumberObject && o.Pinned&storage.PackedMask != 0
+	unpacks := !v.IsNumber() && o.Pinned&storage.PackedMask != 0
 	n, ok := q.AppendElement(o, v)
 	if !ok {
 		return n, false

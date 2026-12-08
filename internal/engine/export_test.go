@@ -37,7 +37,7 @@ func ObjectTransitionCount(cx *ExecutionContext) int {
 // ElementStorage returns the number of values that the storage of the elements of the object
 // v has room for, including those that removing its first elements left unused.
 func ElementStorage(v storage.Value) int {
-	return v.O.ElemsStorage()
+	return v.RawObject().ElemsStorage()
 }
 
 // StackSize returns the number of slots of the stack of cx.
@@ -57,7 +57,7 @@ const MaxNatives = maxNatives
 // execution of its single op site. bypass forces that site to take its generic path.
 func TraceShortcut(t *testing.T, f storage.Value, op bytecode.Opcode, bypass bool, distances *[]int) {
 	t.Helper()
-	fp := f.O.Fn.Code
+	fp := f.RawObject().Fn.Code
 	site := -1
 	for pc, i := range fp.Code {
 		if i.Op == op {
@@ -149,7 +149,7 @@ const ValidateExec = validateExec
 
 // TraceQuietMultiplications counts annotated multiplies of f dispatched by execQuiet.
 func TraceQuietMultiplications(f storage.Value, count *int) {
-	fp := f.O.Fn.Code
+	fp := f.RawObject().Fn.Code
 	executionContextOf(fp.Realm).checks.observeSteps(func(current *storage.FuncProto, pc int) {
 		if current != fp || fp.Code[pc].Op != bytecode.OpMulAdd {
 			return
@@ -336,7 +336,7 @@ func ParseUnfusedScript(cx *ExecutionContext, file string, src wtf8.String) (*Sc
 // CorruptCaches makes every filled cache of the function f answer wrongly for the receivers that
 // it already answers for.
 func CorruptCaches(f storage.Value) {
-	fp := f.O.Fn.Code
+	fp := f.RawObject().Fn.Code
 	for i := range fp.Caches {
 		e := &fp.Caches[i].CacheEntry
 		switch e.Kind {
@@ -346,7 +346,7 @@ func CorruptCaches(f storage.Value) {
 			v := *e.Ref
 			e.Ref = &v
 		case storage.CacheGetter, storage.CacheSetter:
-			e.Holder = f.O
+			e.Holder = f.RawObject()
 		case storage.CacheAdd:
 			e.Next = e.Shape
 		}
@@ -375,7 +375,7 @@ func InitAllBuiltins(cx *ExecutionContext) {
 // RunningFunction returns the innermost running function written in JavaScript, or undefined.
 func RunningFunction(cx *ExecutionContext) storage.Value {
 	if n := len(cx.frames); n > 0 {
-		return storage.Value{O: cx.frames[n-1].cl}
+		return storage.RawObjectValue(cx.frames[n-1].cl)
 	}
 	return storage.Undefined
 }
@@ -401,7 +401,7 @@ func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, ob
 	var objects []*storage.Object
 	names := map[*storage.Object]string{}
 	visit := func(o *storage.Object, name string) {
-		if o == nil || !(storage.Value{O: o}).IsObject() || o.Class == storage.ClassProxy {
+		if o == nil || !(storage.RawObjectValue(o)).IsObject() || o.Class == storage.ClassProxy {
 			return
 		}
 		if old, ok := names[o]; !ok {
@@ -425,7 +425,7 @@ func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, ob
 		for _, k := range cx.OwnKeys(o) {
 			if d, ok := cx.GetOwnProperty(o, k); ok {
 				name := holderName(cx, o) + string(cx.KeyString(k))
-				visit(d.Value().O, name)
+				visit(d.Value().RawObject(), name)
 				visit(d.Getter(), name)
 				visit(d.Setter(), name)
 			}
@@ -443,7 +443,7 @@ func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, ob
 		}
 		s := &Shortcut{
 			Name:      names[o],
-			Func:      storage.Value{O: o},
+			Func:      storage.RawObjectValue(o),
 			Frameless: o.Fn.Frameless(),
 		}
 		if s.Name == "" {
@@ -464,9 +464,9 @@ func holderName(cx *ExecutionContext, o *storage.Object) string {
 	if o.Fn != nil {
 		return string(o.Fn.NativeName()) + "."
 	}
-	if v, ok := storage.DiagnosticDataProperty(o, cx.Key(storage.KeyConstructor)); ok && v.O.Fn != nil {
-		if d, ok := cx.GetOwnProperty(v.O, storage.PropKey{Key: cx.Key(storage.KeyPrototype)}); ok && d.Value().O == o {
-			return string(v.O.Fn.NativeName()) + ".prototype."
+	if v, ok := storage.DiagnosticDataProperty(o, cx.Key(storage.KeyConstructor)); ok && v.RawObject().Fn != nil {
+		if d, ok := cx.GetOwnProperty(v.RawObject(), storage.PropKey{Key: cx.Key(storage.KeyPrototype)}); ok && d.Value().RawObject() == o {
+			return string(v.RawObject().Fn.NativeName()) + ".prototype."
 		}
 	}
 	if v, ok := storage.DiagnosticDataProperty(o, cx.WellKnownSymbol(storage.SymbolToStringTag)); ok && v.IsString() {
@@ -478,7 +478,7 @@ func holderName(cx *ExecutionContext, o *storage.Object) string {
 // wrap fills in the forms of s and makes them call observe.
 func (s *Shortcut) wrap(t *testing.T, observe func(s *Shortcut, form, event string)) {
 	t.Helper()
-	fn := s.Func.O.Fn
+	fn := s.Func.RawObject().Fn
 	ObserveNative(s.Func, func() {
 		observe(s, "native", "start")
 	})
@@ -509,7 +509,7 @@ func (s *Shortcut) wrap(t *testing.T, observe func(s *Shortcut, form, event stri
 			wrapped.step = func(cx *ExecutionContext, this storage.Value) (storage.Value, bool) {
 				observe(s, form, "start")
 				v, ok := fast.step(cx, this)
-				ended(form, ok || v.O != stepDeclined)
+				ended(form, ok || v.RawObject() != stepDeclined)
 				return v, ok
 			}
 		case "framedStep":
@@ -582,16 +582,16 @@ var nativeObserved = RegisterNative(func(cx *ExecutionContext, this storage.Valu
 })
 
 func observer(f *storage.Object) NativeFunc {
-	v, _ := observers.Get(storage.Value{O: f})
-	return v.O.ExtState().(NativeFunc)
+	v, _ := observers.Get(storage.RawObjectValue(f))
+	return v.RawObject().ExtState().(NativeFunc)
 }
 
 // ObserveNative makes the native function f call observe whenever it starts.
 func ObserveNative(f storage.Value, observe func()) {
-	info := f.O.Fn.ChangeableInfo()
+	info := f.RawObject().Fn.ChangeableInfo()
 	code := nativeCodeOf(info.Native)
 	if info.Native.Index == nativeObserved.Index {
-		code = observer(f.O)
+		code = observer(f.RawObject())
 	}
 	observers.Set(f, executionContextOf(info.Realm).NewFunction("", func(cx *ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		observe()
@@ -602,7 +602,7 @@ func ObserveNative(f storage.Value, observe func()) {
 
 // NewGoConstructor returns a function with the code f that can be called with new.
 func NewGoConstructor(cx *ExecutionContext, name string, f NativeFunc) *storage.Object {
-	o := cx.NewFunction(name, f).O
+	o := cx.NewFunction(name, f).RawObject()
 	o.Fn.Constructor = true
 	return o
 }
@@ -638,5 +638,5 @@ func RegExpCacheLen(cx *ExecutionContext) int {
 
 // PrivateOrderCap returns the capacity of the Order slice of a private-shaped object.
 func PrivateOrderCap(v storage.Value) int {
-	return cap(v.O.Shape().Order)
+	return cap(v.RawObject().Shape().Order)
 }

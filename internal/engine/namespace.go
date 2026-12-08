@@ -107,15 +107,15 @@ func (cx *ExecutionContext) namespaceGet(o *storage.Object, k storage.PropKey) s
 	r := ns.targets[i]
 	switch r.Binding {
 	case modulegraph.BindingNamespace:
-		return storage.Value{O: cx.moduleNamespace(r.Module)}
+		return storage.RawObjectValue(cx.moduleNamespace(r.Module))
 	case modulegraph.BindingSource:
 		if r.Module.source == nil {
 			cx.ThrowReferenceError("the module source of '" + wtf8.ToValidUTF8(cx.KeyString(k)) + "' is not available")
 		}
-		return storage.Value{O: r.Module.source}
+		return storage.RawObjectValue(r.Module.source)
 	}
 	v := *r.Module.env[r.Binding].P
-	if v.O == tdzObject {
+	if v.RawObject() == tdzObject {
 		cx.ThrowReferenceError("cannot access '" + wtf8.ToValidUTF8(cx.KeyString(k)) + "' before initialization")
 	}
 	return v

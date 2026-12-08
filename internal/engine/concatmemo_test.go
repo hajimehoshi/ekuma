@@ -36,7 +36,7 @@ func TestConcatMemo(t *testing.T) {
 	// none of their results alive.
 	var unique []weak.Pointer[storage.Object]
 	for i := range engine.MemoWindow {
-		unique = append(unique, weak.Make(cx.Concat(a, cx.NewString(wtf8.String(strconv.Itoa(i)))).O))
+		unique = append(unique, weak.Make(cx.Concat(a, cx.NewString(wtf8.String(strconv.Itoa(i)))).RawObject()))
 	}
 	runtime.GC()
 	var kept int

@@ -34,15 +34,15 @@ func (ag *agent) KeyString(k storage.PropKey) wtf8.String {
 
 // ToPropertyKey implements ToPropertyKey.
 func (cx *ExecutionContext) ToPropertyKey(v storage.Value) storage.PropKey {
-	if v.IsShortString() && v.O.Flags()&storage.ObjInterned == 0 {
+	if v.IsShortString() && v.RawObject().Flags()&storage.ObjInterned == 0 {
 		return cx.KeyOfString(v.ShortText())
 	}
-	o := v.O
+	o := v.RawObject()
 	if o == storage.NumberObject {
-		if i, ok := storage.NumberIndex(v.N); ok {
+		if i, ok := storage.NumberIndex(v.Number()); ok {
 			return storage.IndexKey(i)
 		}
-		return storage.NamedKey(cx.Intern(numconv.NumberToString(v.N)))
+		return storage.NamedKey(cx.Intern(numconv.NumberToString(v.Number())))
 	}
 	if o == nil {
 		return cx.KeyOfString("undefined")
@@ -67,7 +67,7 @@ func (cx *ExecutionContext) ToPropertyKey(v storage.Value) storage.PropKey {
 // QueryKey returns ToPropertyKey(v) as a query key, which is valid until code runs or a property
 // key is made.
 func (cx *ExecutionContext) QueryKey(v storage.Value) storage.QueryKey {
-	if o := v.O; o != nil && o.Kind == storage.KindString {
+	if o := v.RawObject(); o != nil && o.Kind == storage.KindString {
 		if v.IsShortString() && o.Flags()&storage.ObjInterned == 0 {
 			return cx.ShortQueryKey(v)
 		}
@@ -194,7 +194,7 @@ func (ag *agent) InitLazyObject(o *storage.Object) {
 // protoStart returns the object at which a property lookup on the value v starts.
 // It throws a TypeError for undefined and null.
 func (cx *ExecutionContext) protoStart(v storage.Value, key storage.PropKey) *storage.Object {
-	o := v.O
+	o := v.RawObject()
 	if o == storage.NumberObject {
 		return cx.Intrinsic(storage.IntrinsicNumberPrototype)
 	}
@@ -230,7 +230,7 @@ func (cx *ExecutionContext) protoStart(v storage.Value, key storage.PropKey) *st
 // getNamedAtSite reads a named property through the additional shapes recorded at the site.
 func (cx *ExecutionContext) getNamedAtSite(v storage.Value, key *storage.Object, c *storage.PropCache) (storage.Value, *storage.Object) {
 	if r := c.Reads; r != nil && r.Space == cx.space && r.Epoch == cx.ProtoEpoch {
-		if o := v.O; o != nil && o.Kind == storage.KindObject && o.Class == storage.ClassObject && o.Flags()&storage.ObjExotic == 0 && o.Shape().Space == cx.space {
+		if o := v.RawObject(); o != nil && o.Kind == storage.KindObject && o.Class == storage.ClassObject && o.Flags()&storage.ObjExotic == 0 && o.Shape().Space == cx.space {
 			if e, ok := r.Shapes[o.Shape().ReadID]; ok && e.Count == o.Shape().Count {
 				h := o
 				for i := range e.Depth {
@@ -252,7 +252,7 @@ func (cx *ExecutionContext) getNamedAtSite(v storage.Value, key *storage.Object,
 // call; the caller has to call it with v as this.
 // getNamed fills c, which may be nil, when the lookup can be repeated from the cache.
 func (cx *ExecutionContext) getNamed(v storage.Value, key *storage.Object, c *storage.PropCache) (val storage.Value, getter *storage.Object) {
-	if o := v.O; o != nil && o.Class == storage.ClassProxy {
+	if o := v.RawObject(); o != nil && o.Class == storage.ClassProxy {
 		return cx.proxyGet(o, storage.NamedKey(key), v), nil
 	}
 	start := cx.protoStart(v, storage.NamedKey(key))
@@ -285,7 +285,7 @@ func (cx *ExecutionContext) getNamed(v storage.Value, key *storage.Object, c *st
 	case storage.LookupSlot:
 		pending := r.Holder.IsPendingGlobalSlot(r.Prop)
 		val, getter, displaced := cx.readNamedSlot(start, r.Holder, r.Prop, c)
-		if displaced && start == v.O && start.Kind == storage.KindObject && start.Class == storage.ClassObject && start.Flags()&storage.ObjExotic == 0 &&
+		if displaced && start == v.RawObject() && start.Kind == storage.KindObject && start.Class == storage.ClassObject && start.Flags()&storage.ObjExotic == 0 &&
 			s == start.Shape() && s.Space == cx.space && epoch == cx.ProtoEpoch && !pending {
 			c.RememberRead(cx.space, start, r.Holder, r.Prop)
 		}
@@ -310,8 +310,8 @@ func (cx *ExecutionContext) readPendingGlobal(holder *storage.Object, p storage.
 
 // GetV returns the named property key of v, calling a getter.
 func (cx *ExecutionContext) GetV(v storage.Value, key *storage.Object) storage.Value {
-	if v.IsObject() && v.O.Shape().Family == storage.OrdinaryRoot {
-		return cx.getProp(v.O, storage.NamedKey(key), v)
+	if v.IsObject() && v.RawObject().Shape().Family == storage.OrdinaryRoot {
+		return cx.getProp(v.RawObject(), storage.NamedKey(key), v)
 	}
 	val, getter := cx.getNamed(v, key, nil)
 	if getter != nil {
@@ -340,7 +340,7 @@ func (cx *ExecutionContext) GetVCached(v storage.Value, k storage.PropKey, c *Pr
 			key:   k,
 		}
 	}
-	if o := v.O; o != nil {
+	if o := v.RawObject(); o != nil {
 		e := &c.c.CacheEntry
 		if o.Shape() != e.Shape {
 			e = &c.c.Second
@@ -395,7 +395,7 @@ func (cx *ExecutionContext) Index(v storage.Value, i uint32) storage.Value {
 
 // getIndex returns the property of v whose key is the array index i, or the getter to call.
 func (cx *ExecutionContext) getIndex(v storage.Value, i uint32) (storage.Value, *storage.Object) {
-	start := v.O
+	start := v.RawObject()
 	if v.IsObject() {
 		if start.Class == storage.ClassTypedArray {
 			return storage.TypedArrayGet(start, i), nil
@@ -692,7 +692,7 @@ func (cx *ExecutionContext) truncateArray(o *storage.Object, n uint32) bool {
 // and the caller has to call it with v as this. ok is false when the store was refused,
 // which is a TypeError in strict code.
 func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val storage.Value, c *storage.PropCache) (setter *storage.Object, ok bool) {
-	o := v.O
+	o := v.RawObject()
 	start := o
 	if !v.IsObject() {
 		if v.IsNullish() {
@@ -793,7 +793,7 @@ func (cx *ExecutionContext) toArrayLength(val storage.Value) uint32 {
 // setIndex stores val as the property of v whose key is the array index i. It calls any setter
 // itself, so setter is always nil. ok is false when the store was refused.
 func (cx *ExecutionContext) setIndex(v storage.Value, i uint32, val storage.Value) (setter *storage.Object, ok bool) {
-	o := v.O
+	o := v.RawObject()
 	if o == nil || o.Kind < storage.KindFirstObject {
 		if v.IsNullish() {
 			cx.ThrowTypeError("cannot set properties of " + cx.DisplayString(v) + " (setting '" + wtf8.ToValidUTF8(cx.KeyString(storage.IndexKey(i))) + "')")
@@ -841,7 +841,7 @@ func (cx *ExecutionContext) setProp(o *storage.Object, k storage.PropKey, val st
 				cx.typedArraySetNamed(h, val, receiver)
 				return true
 			}
-			if receiver.O == h {
+			if receiver.RawObject() == h {
 				cx.typedArraySetElement(h.ExtState().(*storage.TypedArray), k.Idx, val)
 				return true
 			}
@@ -866,7 +866,7 @@ func (cx *ExecutionContext) setProp(o *storage.Object, k storage.PropKey, val st
 	if !receiver.IsObject() {
 		return false
 	}
-	r := receiver.O
+	r := receiver.RawObject()
 	if o == cx.realm.Global && r == cx.realm.GlobalThis {
 		// A global binding stores on the backing object even after detachment.
 		r = o
@@ -882,7 +882,7 @@ func (cx *ExecutionContext) setProp(o *storage.Object, k storage.PropKey, val st
 
 // Set stores val as the property k of o and throws a TypeError when the store is refused.
 func (cx *ExecutionContext) Set(o *storage.Object, k storage.PropKey, val storage.Value) {
-	if !cx.setProp(o, k, val, storage.Value{O: o}) {
+	if !cx.setProp(o, k, val, storage.RawObjectValue(o)) {
 		cx.ThrowTypeError("cannot assign to read only property '" + wtf8.ToValidUTF8(cx.KeyString(k)) + "'")
 	}
 }
@@ -1275,7 +1275,7 @@ func (cx *ExecutionContext) DefinePropertyOrThrow(o *storage.Object, k storage.P
 
 // Get implements Get.
 func (cx *ExecutionContext) Get(o *storage.Object, k storage.PropKey) storage.Value {
-	return cx.getProp(o, k, storage.Value{O: o})
+	return cx.getProp(o, k, storage.RawObjectValue(o))
 }
 
 // GetWithReceiver implements o.[[Get]](k, receiver).

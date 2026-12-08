@@ -26,14 +26,14 @@ func (cx *ExecutionContext) FunctionArguments(f storage.Value) storage.Value {
 	if i < 0 {
 		return storage.Null
 	}
-	return storage.Value{O: cx.callArguments(i)}
+	return storage.RawObjectValue(cx.callArguments(i))
 }
 
 // innermostCall returns the index of the frame of the innermost running call of the non-strict
 // ordinary function f, or -1 when f is not running. It throws a TypeError when f is not such a
 // function.
 func (cx *ExecutionContext) innermostCall(f storage.Value) int {
-	o := f.O
+	o := f.RawObject()
 	if o == nil || o.Fn == nil || o.Fn.Code == nil || !o.Fn.Code.LegacyCallerArguments {
 		cx.ThrowTypeError("'caller' and 'arguments' are only available on non-strict functions")
 	}
@@ -55,7 +55,7 @@ func (cx *ExecutionContext) callArguments(i int) *storage.Object {
 	}
 	cx.Intrinsic(storage.IntrinsicArrayPrototypeValues)
 	o := cx.NewArgumentsObject(params, cx.extraArgs(fr))
-	cx.Add(o, cx.Key(storage.KeyCallee), storage.Value{O: fr.cl}, storage.FlagsHidden)
+	cx.Add(o, cx.Key(storage.KeyCallee), storage.RawObjectValue(fr.cl), storage.FlagsHidden)
 	return o
 }
 
@@ -83,5 +83,5 @@ func (ag *agent) callerOf(i int) storage.Value {
 	if fp.IsScript || fp.Strict || fp.IsGenerator || fp.IsAsync {
 		return storage.Null
 	}
-	return storage.Value{O: ag.frames[j].cl}
+	return storage.RawObjectValue(ag.frames[j].cl)
 }

@@ -10,7 +10,7 @@ import (
 
 // IsArrayPlain is IsArray of v when v is not a proxy. It reports false as ok for a proxy.
 func (q Context) IsArrayPlain(v storage.Value) (is, ok bool) {
-	o := v.O
+	o := v.RawObject()
 	if o != nil && o.Class == storage.ClassProxy {
 		return false, false
 	}
@@ -132,7 +132,7 @@ func (q Context) CopyElementsWithin(o *storage.Object, n, to, from, count int64)
 // comparing with SameValueZero when sameValueZero is set and with IsStrictlyEqual otherwise. It
 // reports false when v is not an Array or reading one of its elements could run JavaScript.
 func (q Context) SearchArray(v, target storage.Value, sameValueZero bool) (int64, bool) {
-	o := v.O
+	o := v.RawObject()
 	if o == nil || o.Kind != storage.KindArray {
 		return -1, false
 	}
@@ -148,7 +148,7 @@ func (q Context) SearchArray(v, target storage.Value, sameValueZero bool) (int64
 // with IsStrictlyEqual, or -1. It reports false when v is not an Array or reading one of its
 // elements could run JavaScript.
 func (q Context) SearchArrayBackward(v, target storage.Value) (int64, bool) {
-	o := v.O
+	o := v.RawObject()
 	if o == nil || o.Kind != storage.KindArray {
 		return -1, false
 	}
@@ -260,7 +260,7 @@ func (q Context) SkipHolesBackward(o *storage.Object, i, end int64) int64 {
 // PlainDenseArray returns the object and element count of v when v is a plain dense array whose
 // iteration uses the original %Array.prototype.values% and %ArrayIteratorPrototype%.next.
 func (q Context) PlainDenseArray(v storage.Value) (*storage.Object, int, bool) {
-	o := v.O
+	o := v.RawObject()
 	if o == nil || o.Kind != storage.KindArray || !q.Realm.ArrayIterationPlain(o) || !o.ElementsPlain() {
 		return nil, 0, false
 	}

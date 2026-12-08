@@ -42,8 +42,8 @@ func NewDisposeCapability() *DisposeCapability {
 // AddDisposableResource implements AddDisposableResource. A nil method is not present.
 func (cx *ExecutionContext) AddDisposableResource(dc *DisposeCapability, v storage.Value, hint DisposeHint, method *storage.Object) {
 	if method != nil {
-		if !(storage.Value{O: method}).IsCallable() {
-			cx.ThrowTypeError(cx.DisplayString(storage.Value{O: method}) + " is not a function")
+		if !(storage.RawObjectValue(method)).IsCallable() {
+			cx.ThrowTypeError(cx.DisplayString(storage.RawObjectValue(method)) + " is not a function")
 		}
 		dc.stack = append(dc.stack, disposableResource{
 			value:  storage.Undefined,
@@ -100,10 +100,10 @@ func asyncDisposeFunction(cx *ExecutionContext, this storage.Value, args []stora
 		cx.Call(m, this)
 	}); !ok {
 		cx.RejectCapability(c, e)
-		return storage.Value{O: c.promise}
+		return storage.RawObjectValue(c.promise)
 	}
 	cx.ResolveCapability(c, storage.Undefined)
-	return storage.Value{O: c.promise}
+	return storage.RawObjectValue(c.promise)
 }
 
 // beginDispose starts DisposeResources on dc for the completion v, which is a throw
@@ -161,7 +161,7 @@ func (cx *ExecutionContext) disposeError(dc *DisposeCapability, e storage.Value)
 	suppressed, _ := unpackException(dc.completion)
 	cx.Define(s, cx.Key(storage.KeySuppressed), suppressed, storage.FlagsHidden)
 	s.SetExtState(cx.newErrorData(s, "", len(cx.frames), len(cx.natives)))
-	dc.completion = storage.Value{O: s}
+	dc.completion = storage.RawObjectValue(s)
 }
 
 // endDispose ends DisposeResources on dc and returns its completion.
@@ -206,9 +206,9 @@ func (cx *ExecutionContext) continueDispose(dc *DisposeCapability, k AwaitHandle
 // creating it when d is undefined, and returns the new register value.
 func (cx *ExecutionContext) addDisposableOp(v, d storage.Value, hint DisposeHint) storage.Value {
 	if d.IsUndefined() {
-		d = storage.Value{O: storage.NewObjectWithState(nil, storage.ClassObject, NewDisposeCapability())}
+		d = storage.RawObjectValue(storage.NewObjectWithState(nil, storage.ClassObject, NewDisposeCapability()))
 	}
-	cx.AddDisposableResource(d.O.ExtState().(*DisposeCapability), v, hint, nil)
+	cx.AddDisposableResource(d.RawObject().ExtState().(*DisposeCapability), v, hint, nil)
 	return d
 }
 
@@ -219,7 +219,7 @@ func beginDisposeOp(d, v, k storage.Value) {
 	if d.IsUndefined() {
 		return
 	}
-	d.O.ExtState().(*DisposeCapability).beginDispose(v, k.O == storage.NumberObject && k.N == 1 && v.O != closeSignal)
+	d.RawObject().ExtState().(*DisposeCapability).beginDispose(v, k.IsNumber() && k.Number() == 1 && v.RawObject() != closeSignal)
 }
 
 // disposeStepOp is disposeStep on the dispose capability that the register value d holds, if any.
@@ -227,7 +227,7 @@ func (cx *ExecutionContext) disposeStepOp(d storage.Value) (storage.Value, bool)
 	if d.IsUndefined() {
 		return storage.Undefined, false
 	}
-	return cx.disposeStep(d.O.ExtState().(*DisposeCapability))
+	return cx.disposeStep(d.RawObject().ExtState().(*DisposeCapability))
 }
 
 // endDisposeOp is endDispose on the dispose capability that the register value d holds.
@@ -236,5 +236,5 @@ func endDisposeOp(d storage.Value) (storage.Value, bool) {
 	if d.IsUndefined() {
 		return storage.Undefined, false
 	}
-	return d.O.ExtState().(*DisposeCapability).endDispose()
+	return d.RawObject().ExtState().(*DisposeCapability).endDispose()
 }

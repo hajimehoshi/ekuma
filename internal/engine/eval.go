@@ -146,7 +146,7 @@ func evalArg(args []storage.Value, argc int) storage.Value {
 	case argc > 0:
 		return args[0]
 	case argc < 0:
-		if v, ok := args[0].O.ElementAt(0); ok {
+		if v, ok := args[0].RawObject().ElementAt(0); ok {
 			return v
 		}
 	}
@@ -157,10 +157,10 @@ func evalArg(args []storage.Value, argc int) storage.Value {
 // call site site, when the callee is the eval function, and reports whether it did. argc is as
 // for evalArg. The registers may move when it returns.
 func (cx *ExecutionContext) callEval(regs []storage.Value, i *bytecode.Instr, site, argc int) (storage.Value, bool) {
-	if argc < 0 && regs[i.B+2].O.ElemCount() > MaxCallArgs {
+	if argc < 0 && regs[i.B+2].RawObject().ElemCount() > MaxCallArgs {
 		cx.ThrowRangeError("too many arguments")
 	}
-	if regs[i.B].O != cx.Intrinsic(storage.IntrinsicEval) {
+	if regs[i.B].RawObject() != cx.Intrinsic(storage.IntrinsicEval) {
 		return storage.Undefined, false
 	}
 	return cx.directEval(evalArg(regs[i.B+2:], argc), site), true
@@ -202,7 +202,7 @@ func (cx *ExecutionContext) PerformEval(x storage.Value) storage.Value {
 	if !x.IsString() {
 		return x
 	}
-	return cx.Call(cx.newScriptFunction(cx.evalCode(nil, 0, x.Str())), storage.Value{O: cx.realm.GlobalThis})
+	return cx.Call(cx.newScriptFunction(cx.evalCode(nil, 0, x.Str())), storage.RawObjectValue(cx.realm.GlobalThis))
 }
 
 // createLazyArguments creates the arguments object of the frame fr, whose direct eval at the
@@ -220,8 +220,8 @@ func (cx *ExecutionContext) createLazyArguments(fr *frame, es *bytecode.EvalScop
 			continue
 		}
 		regs := cx.frameRegs(fr)
-		if regs[reg].O == tdzObject {
-			regs[reg] = storage.Value{O: cx.newArguments(fr, true)}
+		if regs[reg].RawObject() == tdzObject {
+			regs[reg] = storage.RawObjectValue(cx.newArguments(fr, true))
 		}
 		return
 	}
@@ -315,7 +315,7 @@ func (cx *ExecutionContext) pushEvalScope() {
 
 // scopeThis returns the this value of a call of a function found in the dynamic scope s.
 func scopeThis(s storage.Value) storage.Value {
-	if s.O.Class == storage.ClassEvalScope {
+	if s.RawObject().Class == storage.ClassEvalScope {
 		return storage.Undefined
 	}
 	return s
@@ -342,7 +342,7 @@ func (cx *ExecutionContext) declareEvalVar(cl *storage.Object, key *storage.Obje
 		}
 		cx.DefinePropertyOrThrow(o, k, storage.DataDesc(v, storage.FlagsData))
 	case fn >= 0:
-		cx.setProp(o, k, regs[fn], storage.Value{O: o})
+		cx.setProp(o, k, regs[fn], storage.RawObjectValue(o))
 	}
 }
 
@@ -429,9 +429,9 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind FunctionKind, args []stor
 		}
 	}
 	proto := cx.GetPrototypeFromConstructor(newTarget, fallback)
-	f := cx.Call(cx.newScriptFunction(fp), storage.Value{O: cx.realm.GlobalThis})
+	f := cx.Call(cx.newScriptFunction(fp), storage.RawObjectValue(cx.realm.GlobalThis))
 	if proto != cx.Intrinsic(fallback) {
-		cx.SetPrototypeOf(f.O, proto)
+		cx.SetPrototypeOf(f.RawObject(), proto)
 	}
 	return f
 }

@@ -28,7 +28,7 @@ func (cx *ExecutionContext) NewWeakSetObject(proto *storage.Object) *storage.Obj
 // NewWeakRefObject returns a WeakRef object with the prototype proto whose target is v,
 // for which CanBeHeldWeakly must hold.
 func (cx *ExecutionContext) NewWeakRefObject(proto *storage.Object, v storage.Value) *storage.Object {
-	return storage.NewObjectWithState(cx.ShapeFor(proto), storage.ClassWeakRef, weak.Make(v.O))
+	return storage.NewObjectWithState(cx.ShapeFor(proto), storage.ClassWeakRef, weak.Make(v.RawObject()))
 }
 
 // FinalizationRegistry is the state of a FinalizationRegistry object.
@@ -144,8 +144,8 @@ func (cx *ExecutionContext) NewFinalizationRegistryObject(proto *storage.Object,
 // FinalizationRegistryData returns the state of the FinalizationRegistry object v,
 // or nil when v is not a FinalizationRegistry object.
 func FinalizationRegistryData(v storage.Value) *FinalizationRegistry {
-	if v.IsObject() && v.O.Class == storage.ClassFinalizationRegistry {
-		return v.O.ExtState().(*FinalizationRegistry)
+	if v.IsObject() && v.RawObject().Class == storage.ClassFinalizationRegistry {
+		return v.RawObject().ExtState().(*FinalizationRegistry)
 	}
 	return nil
 }
@@ -158,7 +158,7 @@ func (r *FinalizationRegistry) Register(target, held, token storage.Value) {
 	id := r.lastID
 	c := &finalizationCell{held: held}
 	if !token.IsUndefined() {
-		c.token = weak.Make(token.O)
+		c.token = weak.Make(token.RawObject())
 		c.hasToken = true
 		if r.tokens == nil {
 			r.tokens = map[weak.Pointer[storage.Object]][]uint64{}
@@ -167,7 +167,7 @@ func (r *FinalizationRegistry) Register(target, held, token storage.Value) {
 		r.tokens[c.token] = append(r.tokens[c.token], id)
 	}
 	q := r.queue
-	r.cleanups.m[id] = runtime.AddCleanup(target.O, func(d deadCell) {
+	r.cleanups.m[id] = runtime.AddCleanup(target.RawObject(), func(d deadCell) {
 		q.push(d)
 	}, deadCell{
 		registry: r.self,
@@ -181,7 +181,7 @@ func (r *FinalizationRegistry) Register(target, held, token storage.Value) {
 // and then over many cells and may stop the removal by panicking, leaving the cells that were
 // not removed yet.
 func (r *FinalizationRegistry) Unregister(token storage.Value, poll func()) bool {
-	w := weak.Make(token.O)
+	w := weak.Make(token.RawObject())
 	ids, ok := r.tokens[w]
 	if !ok {
 		return false

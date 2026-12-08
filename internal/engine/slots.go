@@ -35,7 +35,7 @@ func (cx *ExecutionContext) NewGoError(err error) storage.Value {
 func (cx *ExecutionContext) newGoError(msg string, err error) storage.Value {
 	e := cx.newError(ErrorKindError, msg)
 	e.ExtState().(*storage.ErrorData).GoErr = err
-	return storage.Value{O: e}
+	return storage.RawObjectValue(e)
 }
 
 // NewIteratorObject returns a built-in iterator object with the prototype proto.
@@ -78,8 +78,8 @@ func (cx *ExecutionContext) NewDateObject(proto *storage.Object, tv float64) *st
 // IteratorStateAndRealm returns the state and creation realm of a built-in iterator.
 // For other values it returns nil and a zero [RealmRef].
 func IteratorStateAndRealm(v storage.Value) (any, RealmRef) {
-	if v.IsObject() && v.O.Class == storage.ClassIterator {
-		return v.O.ExtState(), RealmRef{cx: executionContextOf(v.O.Shape().Realm)}
+	if v.IsObject() && v.RawObject().Class == storage.ClassIterator {
+		return v.RawObject().ExtState(), RealmRef{cx: executionContextOf(v.RawObject().Shape().Realm)}
 	}
 	return nil, RealmRef{}
 }
@@ -88,7 +88,7 @@ func IteratorStateAndRealm(v storage.Value) (any, RealmRef) {
 // when o has no Symbol.toStringTag property.
 func (cx *ExecutionContext) BuiltinTag(o *storage.Object) wtf8.String {
 	switch {
-	case cx.IsArray(storage.Value{O: o}):
+	case cx.IsArray(storage.RawObjectValue(o)):
 		return "Array"
 	case o.Fn != nil:
 		return "Function"

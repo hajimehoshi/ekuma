@@ -75,16 +75,16 @@ func (p *Poller) PollAtIndex(i int64) {
 // comparedBytes returns the largest number of bytes that a comparison of v with another value by
 // [IsStrictlyEqual] reads, or 0 when that is a small constant.
 func comparedBytes(v Value) int {
-	if v.O == nil {
+	if v.o == nil {
 		return 0
 	}
-	switch v.O.Kind {
+	switch v.o.Kind {
 	case KindString:
 		// Only strings of the same length are compared.
-		return len(v.O.Text())
+		return len(v.o.Text())
 	case KindBigInt:
-		if v.O != BigInt64Object {
-			return v.O.heapBigInt().BitLen() / 8
+		if v.o != BigInt64Object {
+			return v.o.heapBigInt().BitLen() / 8
 		}
 	}
 	return 0

@@ -101,7 +101,7 @@ type PromiseCapability struct {
 
 // Promise returns the [[Promise]] of c.
 func (c *PromiseCapability) Promise() storage.Value {
-	return storage.Value{O: c.promise}
+	return storage.RawObjectValue(c.promise)
 }
 
 type jobKind uint8
@@ -141,12 +141,12 @@ type job struct {
 
 // IsPromise implements IsPromise.
 func IsPromise(v storage.Value) bool {
-	return v.IsObject() && v.O.Class == storage.ClassPromise
+	return v.IsObject() && v.RawObject().Class == storage.ClassPromise
 }
 
 // PromiseStateOf returns the [[PromiseState]] and the [[PromiseResult]] of the promise p.
 func PromiseStateOf(p storage.Value) (PromiseState, storage.Value) {
-	d := promiseOf(p.O)
+	d := promiseOf(p.RawObject())
 	return d.state, d.result
 }
 
@@ -232,10 +232,10 @@ func argAt(args []storage.Value, i int) storage.Value {
 
 // NewPromiseCapability implements NewPromiseCapability.
 func (cx *ExecutionContext) NewPromiseCapability(c storage.Value) *PromiseCapability {
-	if !c.IsObject() || !cx.IsConstructor(c.O) {
+	if !c.IsObject() || !cx.IsConstructor(c.RawObject()) {
 		cx.ThrowTypeError(cx.DisplayString(c) + " is not a constructor")
 	}
-	if c.O == cx.Intrinsic(storage.IntrinsicPromise) {
+	if c.RawObject() == cx.Intrinsic(storage.IntrinsicPromise) {
 		// Constructing %Promise% with an executor observes nothing that this does not.
 		return cx.newIntrinsicCapability()
 	}
@@ -244,7 +244,7 @@ func (cx *ExecutionContext) NewPromiseCapability(c storage.Value) *PromiseCapabi
 		reject:  storage.Undefined,
 	}
 	executor := cx.NewNativeWithState("", 2, nativeCapabilityExecutor, fs)
-	p := cx.Construct(c.O, []storage.Value{{O: executor}}, c.O)
+	p := cx.Construct(c.RawObject(), []storage.Value{storage.RawObjectValue(executor)}, c.RawObject())
 	if !fs.resolve.IsCallable() {
 		cx.ThrowTypeError("promise capability resolve function is not callable")
 	}
@@ -253,8 +253,8 @@ func (cx *ExecutionContext) NewPromiseCapability(c storage.Value) *PromiseCapabi
 	}
 	return &PromiseCapability{
 		promise: p,
-		resolve: fs.resolve.O,
-		reject:  fs.reject.O,
+		resolve: fs.resolve.RawObject(),
+		reject:  fs.reject.RawObject(),
 	}
 }
 
@@ -287,13 +287,13 @@ func (ag *agent) ensureResolvingFunctions(c *PromiseCapability) {
 // CapabilityResolve returns the [[Resolve]] function of c.
 func (ag *agent) CapabilityResolve(c *PromiseCapability) storage.Value {
 	ag.ensureResolvingFunctions(c)
-	return storage.Value{O: c.resolve}
+	return storage.RawObjectValue(c.resolve)
 }
 
 // CapabilityReject returns the [[Reject]] function of c.
 func (ag *agent) CapabilityReject(c *PromiseCapability) storage.Value {
 	ag.ensureResolvingFunctions(c)
-	return storage.Value{O: c.reject}
+	return storage.RawObjectValue(c.reject)
 }
 
 // resolvingRealm returns the realm of an intrinsic capability's resolving functions.
@@ -319,14 +319,14 @@ func (cx *ExecutionContext) ResolveCapability(c *PromiseCapability, v storage.Va
 		}
 		return storage.Undefined
 	}
-	return cx.Call(cx.CapabilityResolve(c).O, storage.Undefined, v)
+	return cx.Call(cx.CapabilityResolve(c).RawObject(), storage.Undefined, v)
 }
 
 // CallCapabilityResolve calls the [[Resolve]] function of c with v, as [ExecutionContext.ResolveCapability]
 // does, and shows the frame of the function where the call can be observed.
 func (cx *ExecutionContext) CallCapabilityResolve(c *PromiseCapability, v storage.Value) {
 	if !cx.quietJobs().tryCallCapabilityResolve(c, v) {
-		cx.Call(cx.CapabilityResolve(c).O, storage.Undefined, v)
+		cx.Call(cx.CapabilityResolve(c).RawObject(), storage.Undefined, v)
 	}
 }
 
@@ -355,7 +355,7 @@ func (cx *ExecutionContext) RejectCapability(c *PromiseCapability, v storage.Val
 		}
 		return storage.Undefined
 	}
-	return cx.Call(cx.CapabilityReject(c).O, storage.Undefined, v)
+	return cx.Call(cx.CapabilityReject(c).RawObject(), storage.Undefined, v)
 }
 
 // IfAbruptRejectPromise implements IfAbruptRejectPromise for what f does: when f throws,
@@ -373,7 +373,7 @@ func (cx *ExecutionContext) IfAbruptRejectPromise(c *PromiseCapability, f func()
 // resolvePromise is what a promise resolve function does with resolution once it was not
 // already resolved: the promise resolution procedure.
 func (cx *ExecutionContext) resolvePromise(resolverRealm *storage.RealmPart, p *storage.Object, resolution storage.Value) {
-	if resolution.O == p {
+	if resolution.RawObject() == p {
 		cx.rejectPromise(p, executionContextOf(resolverRealm).NewError(ErrorKindType, "chaining cycle detected for promise"))
 		return
 	}
@@ -415,11 +415,11 @@ func (cx *ExecutionContext) resolvePromiseWithThen(p *storage.Object, resolution
 func (cx *ExecutionContext) enqueueThenableJob(p *storage.Object, thenable, then storage.Value) {
 	cx.enqueuePromiseJob(job{
 		kind:             jobThenable,
-		context:          cx.promiseJobContext(then.O),
+		context:          cx.promiseJobContext(then.RawObject()),
 		continuationData: cx.continuationData,
 		argument:         thenable,
 		promise:          p,
-		callback:         then.O,
+		callback:         then.RawObject(),
 	})
 }
 
@@ -464,16 +464,16 @@ func (cx *ExecutionContext) PerformPromiseThen(p storage.Value, onFulfilled, onR
 		continuationData: cx.continuationData,
 	}
 	if onFulfilled.IsCallable() {
-		r.onFulfilled = onFulfilled.O
+		r.onFulfilled = onFulfilled.RawObject()
 	}
 	if onRejected.IsCallable() {
-		r.onRejected = onRejected.O
+		r.onRejected = onRejected.RawObject()
 	}
-	cx.addReaction(p.O, &r)
+	cx.addReaction(p.RawObject(), &r)
 	if c == nil {
 		return storage.Undefined
 	}
-	return storage.Value{O: c.promise}
+	return storage.RawObjectValue(c.promise)
 }
 
 // addReaction is the part of PerformPromiseThen after the reaction records are created.
@@ -534,13 +534,13 @@ func (cx *ExecutionContext) enqueueReactionJob(r *pendingReaction, arg storage.V
 // PromiseResolve implements PromiseResolve for the constructor c.
 func (cx *ExecutionContext) PromiseResolve(c *storage.Object, x storage.Value) storage.Value {
 	if IsPromise(x) {
-		if ctor := cx.GetV(x, cx.Key(storage.KeyConstructor)); ctor.O == c {
+		if ctor := cx.GetV(x, cx.Key(storage.KeyConstructor)); ctor.RawObject() == c {
 			return x
 		}
 	}
-	pc := cx.NewPromiseCapability(storage.Value{O: c})
+	pc := cx.NewPromiseCapability(storage.RawObjectValue(c))
 	cx.ResolveCapability(pc, x)
-	return storage.Value{O: pc.promise}
+	return storage.RawObjectValue(pc.promise)
 }
 
 // Await implements Await for a built-in async function: k continues the function in
@@ -588,12 +588,12 @@ func (q quietJobs) tryAwait(v storage.Value, action reactionAction) bool {
 		builtinContext:   cx,
 	}
 	if IsPromise(v) {
-		ctor := cx.LookupDataSlot(v.O, cx.Key(storage.KeyConstructor))
+		ctor := cx.LookupDataSlot(v.RawObject(), cx.Key(storage.KeyConstructor))
 		if ctor.Holder == nil {
 			return false
 		}
-		if ctor.Value().O == cx.realmPart.Intrinsic(storage.IntrinsicPromise) {
-			cx.addReaction(v.O, &r)
+		if ctor.Value().RawObject() == cx.realmPart.Intrinsic(storage.IntrinsicPromise) {
+			cx.addReaction(v.RawObject(), &r)
 			return true
 		}
 	}
@@ -618,8 +618,8 @@ func (cx *ExecutionContext) awaitValue(v storage.Value, action reactionAction) {
 	var rejected bool
 	switch {
 	case IsPromise(v):
-		if ctor := cx.GetV(v, cx.Key(storage.KeyConstructor)); ctor.O == cx.Intrinsic(storage.IntrinsicPromise) {
-			p = v.O
+		if ctor := cx.GetV(v, cx.Key(storage.KeyConstructor)); ctor.RawObject() == cx.Intrinsic(storage.IntrinsicPromise) {
+			p = v.RawObject()
 		} else {
 			p = cx.NewPromiseObject(cx.Intrinsic(storage.IntrinsicPromisePrototype))
 			cx.resolvePromise(cx.realmPart, p, v)
@@ -921,9 +921,9 @@ func (cx *ExecutionContext) QueueMicrotask(callback storage.Value) {
 	}
 	cx.jobs.enqueue(job{
 		kind:             jobCallback,
-		context:          CreationContext(callback.O),
+		context:          CreationContext(callback.RawObject()),
 		continuationData: cx.continuationData,
-		callback:         callback.O,
+		callback:         callback.RawObject(),
 	})
 }
 
@@ -999,7 +999,7 @@ func (cx *ExecutionContext) promiseReactionJob(j *job) {
 			return
 		}
 		if r.iterator != nil {
-			cx.iteratorClose(storage.Value{O: r.iterator}, true)
+			cx.iteratorClose(storage.RawObjectValue(r.iterator), true)
 		}
 		cx.RejectCapability(r.capability, arg)
 		return
@@ -1029,7 +1029,7 @@ func (cx *ExecutionContext) promiseReactionJob(j *job) {
 func (cx *ExecutionContext) promiseResolveThenableJob(p *storage.Object, thenable storage.Value, then *storage.Object) {
 	c := cx.CreateResolvingFunctions(p)
 	if !cx.protect(func() {
-		cx.Call(then, thenable, storage.Value{O: c.resolve}, storage.Value{O: c.reject})
+		cx.Call(then, thenable, storage.RawObjectValue(c.resolve), storage.RawObjectValue(c.reject))
 	}) {
 		cx.RejectCapability(c, cx.takeThrown())
 	}
@@ -1114,7 +1114,7 @@ func (cx *ExecutionContext) notifyRejectedPromises() bool {
 		if cx.InterruptFlag.Load() {
 			cx.Poll()
 		}
-		t.notify(cx, storage.Value{O: p}, d.result)
+		t.notify(cx, storage.RawObjectValue(p), d.result)
 		cx.ResumeInterruption()
 		if cx.InterruptFlag.Load() {
 			cx.Poll()

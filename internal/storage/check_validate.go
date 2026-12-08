@@ -19,8 +19,8 @@ const ValidateExec = true
 // StalePoison fills the stack storage that the interpreter has moved away from. It has no shape,
 // so that most uses as an object fail at once.
 var StalePoison = Value{
-	N: math.Inf(-1),
-	O: &Object{
+	n: math.Inf(-1),
+	o: &Object{
 		Kind:       KindObject,
 		objectTail: &zeroTail,
 	},
@@ -28,7 +28,7 @@ var StalePoison = Value{
 
 // IsStale reports whether v was read from storage that the stack has moved away from.
 func IsStale(v Value) bool {
-	return v.O == StalePoison.O
+	return v.o == StalePoison.o
 }
 
 // CheckValue checks that v was not read from stale registers.

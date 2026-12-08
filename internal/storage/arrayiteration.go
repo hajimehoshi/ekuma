@@ -20,8 +20,8 @@ type arrayIterCache struct {
 // hasOriginalMethods reports whether the cached slots still hold the original iterator methods.
 func (c *arrayIterCache) hasOriginalMethods(r *RealmPart) bool {
 	// Existing data slots can change value while the epoch stays the same.
-	return c.IterRef != nil && c.IterRef.O == r.Intrinsics[IntrinsicArrayPrototypeValues] &&
-		c.NextRef.O == r.Intrinsics[IntrinsicArrayIteratorPrototypeNext]
+	return c.IterRef != nil && c.IterRef.o == r.Intrinsics[IntrinsicArrayPrototypeValues] &&
+		c.NextRef.o == r.Intrinsics[IntrinsicArrayIteratorPrototypeNext]
 }
 
 // ArrayIterationPlain reports whether o uses the original array values and next methods.

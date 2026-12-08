@@ -283,7 +283,7 @@ func TestHostCallAndConstructMaxCallArgs(t *testing.T) {
 	}
 
 	called := getGlobal("called")
-	if !called.IsNumber() || called.N != 0 {
+	if !called.IsNumber() || called.Number() != 0 {
 		t.Fatalf("expected called == 0, got %v", called)
 	}
 }

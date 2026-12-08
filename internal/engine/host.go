@@ -39,7 +39,7 @@ func FunctionSourceText(f *storage.Object) wtf8.String {
 
 // GlobalObject returns the global object.
 func (cx *ExecutionContext) GlobalObject() storage.Value {
-	return storage.Value{O: cx.realm.Global}
+	return storage.RawObjectValue(cx.realm.Global)
 }
 
 // ExceptionLocation identifies the throw site. Line and Column are 1-based,
@@ -65,13 +65,13 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 	if !v.IsObject() {
 		return storage.Undefined
 	}
-	o := v.O
+	o := v.RawObject()
 	for i := int64(0); o.Class == storage.ClassProxy; i++ {
 		cx.PollAt(i)
 		st := o.ExtState().(*storage.ProxyState)
 		if st.IsGlobal() {
 			// Shell globals are ordinary receivers for exception reporting.
-			if o == v.O {
+			if o == v.RawObject() {
 				return storage.Undefined
 			}
 			break
@@ -81,7 +81,7 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 			return cx.NewString("null")
 		}
 	}
-	if o == v.O && o.Class != storage.ClassError {
+	if o == v.RawObject() && o.Class != storage.ClassError {
 		return storage.Undefined
 	}
 	if o.Fn != nil {
@@ -108,8 +108,8 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 	}
 	if storage.IsStrictlyEqual(method, objectToString) {
 		ctor, _ := storage.DiagnosticDataProperty(o, cx.Key(storage.KeyConstructor))
-		if ctor.IsCallable() && ctor.O.Class != storage.ClassProxy {
-			if name := diagnosticFunctionName(ctor.O.Fn); name != "" {
+		if ctor.IsCallable() && ctor.RawObject().Class != storage.ClassProxy {
+			if name := diagnosticFunctionName(ctor.RawObject().Fn); name != "" {
 				return cx.NewString("#<" + name + ">")
 			}
 		}
@@ -137,7 +137,7 @@ func diagnosticFunctionName(fn *storage.Function) wtf8.String {
 
 // NewFunction returns a function implemented by f. name is UTF-8.
 func (cx *ExecutionContext) NewFunction(name string, f NativeFunc) storage.Value {
-	return storage.Value{O: cx.newGoFunction(wtf8.FromValidUTF8(name), f)}
+	return storage.RawObjectValue(cx.newGoFunction(wtf8.FromValidUTF8(name), f))
 }
 
 // newGoFunction returns a function with the code f, which need not be registered.
@@ -158,17 +158,17 @@ func (cx *ExecutionContext) NewHTMLDDA(f NativeFunc) storage.Value {
 	o := cx.newGoFunction("", f)
 	o.MakeHTMLDDA()
 	cx.madeHTMLDDA = true
-	return storage.Value{O: o}
+	return storage.RawObjectValue(o)
 }
 
 // NewPlainObject returns a new empty object.
 func (cx *ExecutionContext) NewPlainObject() storage.Value {
-	return storage.Value{O: cx.NewOrdinaryObject()}
+	return storage.RawObjectValue(cx.NewOrdinaryObject())
 }
 
 // NewArrayOf returns a new array with the given elements, which it keeps.
 func (cx *ExecutionContext) NewArrayOf(elems []storage.Value) storage.Value {
-	return storage.Value{O: cx.NewArray(elems)}
+	return storage.RawObjectValue(cx.NewArray(elems))
 }
 
 // GoString returns the content of the string v as UTF-8, with lone surrogates replaced by U+FFFD.
@@ -230,10 +230,10 @@ func (cx *ExecutionContext) HostCallMethod(v, key storage.Value, args []storage.
 // HostConstruct implements new f(...args).
 func (cx *ExecutionContext) HostConstruct(f storage.Value, args []storage.Value) (storage.Value, error) {
 	return cx.enter(func() storage.Value {
-		if !f.IsCallable() || !cx.IsConstructor(f.O) {
+		if !f.IsCallable() || !cx.IsConstructor(f.RawObject()) {
 			cx.ThrowTypeError(cx.DisplayString(f) + " is not a constructor")
 		}
-		return storage.Value{O: cx.Construct(f.O, args, f.O)}
+		return storage.RawObjectValue(cx.Construct(f.RawObject(), args, f.RawObject()))
 	})
 }
 
@@ -264,11 +264,11 @@ func (cx *ExecutionContext) HostInstanceOf(v, t storage.Value) (storage.Value, e
 
 // ThrownMessage describes the thrown value v for a Go error, without running any JavaScript.
 func ThrownMessage(v storage.Value) string {
-	if v.O == nil || v.O.Shape() == nil || v.O.IsSharedString() {
+	if v.IsUndefined() || v.RawObject().Shape() == nil || v.RawObject().IsSharedString() {
 		// A primitive other than a string that an agent owns: its description needs no space.
 		return "uncaught " + storage.DisplayString(v)
 	}
-	return v.O.Shape().Space.ErrorOf(v).Error()
+	return v.RawObject().Shape().Space.ErrorOf(v).Error()
 }
 
 // ContinuationData returns the continuation data, the value of the host that promise

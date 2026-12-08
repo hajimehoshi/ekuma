@@ -38,7 +38,7 @@ func makeMixedObject(r *RealmPart, nElems, nSlots int) *Object {
 func assertAllZero(t *testing.T, label string, vals []Value) {
 	t.Helper()
 	for i, v := range vals {
-		if v.O != nil || v.N != 0 {
+		if v.o != nil || v.n != 0 {
 			t.Fatalf("%s[%d] was not cleared after leaving shared backing array", label, i)
 		}
 	}

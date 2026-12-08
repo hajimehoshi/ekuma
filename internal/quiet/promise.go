@@ -8,7 +8,7 @@ import (
 )
 
 func (q Context) ResolutionThen(p *storage.Object, v storage.Value) (storage.Value, bool) {
-	if v.O == p {
+	if v.RawObject() == p {
 		// The self-resolution TypeError records the frame.
 		return storage.Undefined, false
 	}

@@ -92,7 +92,7 @@ func (r *RealmPart) CreateIterResultObject(v Value, done bool) Value {
 		props:      [2]Value{v, Bool(done)},
 	}
 	result.initInlineSlots(&result.props[0], 2, 2)
-	return Value{O: &result.Object}
+	return Value{o: &result.Object}
 }
 
 // NewArgumentsObject returns an arguments object of args followed by extra, without its callee.
@@ -127,7 +127,7 @@ func (r *RealmPart) NewArgumentsObject(args, extra []Value) *Object {
 	}
 	o := a.initWithClass(s, ClassArguments)
 	a.elems = elems
-	a.storage = [3]Value{Number(float64(argc)), {O: r.Intrinsic(IntrinsicArrayPrototypeValues)}}
+	a.storage = [3]Value{Number(float64(argc)), {o: r.Intrinsic(IntrinsicArrayPrototypeValues)}}
 	a.initInlineSlots(&a.storage[0], 2, 3)
 	a.Pinned = PinnedSlots | PinnedElems
 	return o

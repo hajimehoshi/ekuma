@@ -83,17 +83,17 @@ type decorationState struct {
 
 // newClassDecoration returns a new state for the evaluation of the class with the name name.
 func (ag *agent) newClassDecoration(name storage.Value) storage.Value {
-	return storage.Value{O: storage.NewObjectWithState(nil, storage.ClassObject, &classDecoration{
+	return storage.RawObjectValue(storage.NewObjectWithState(nil, storage.ClassObject, &classDecoration{
 		name: classDecoratorName{raw: name},
-	})}
+	}))
 }
 
 // autoAccessorOp performs the instruction i, an [bytecode.OpAutoAccessor], on the registers regs.
 func (cx *ExecutionContext) autoAccessorOp(regs []storage.Value, i *bytecode.Instr) {
 	privateName, getter, setter := cx.makeAutoAccessor(regs[i.B])
-	regs[i.A] = storage.Value{O: privateName}
-	regs[i.A+1] = storage.Value{O: getter}
-	regs[i.A+2] = storage.Value{O: setter}
+	regs[i.A] = storage.RawObjectValue(privateName)
+	regs[i.A+1] = storage.RawObjectValue(getter)
+	regs[i.A+2] = storage.RawObjectValue(setter)
 }
 
 // decorateOp performs the instruction i, one of [bytecode.OpDecorateBegin] through
@@ -105,9 +105,9 @@ func (cx *ExecutionContext) decorateOp(regs []storage.Value, i, x *bytecode.Inst
 	case bytecode.OpDecorateBegin:
 		return cx.newClassDecoration(regs[i.B]), true
 	case bytecode.OpDecorateApply:
-		return cx.applyClassDecorators(regs[i.B].O.ExtState().(*classDecoration), regs[i.C].O), true
+		return cx.applyClassDecorators(regs[i.B].RawObject().ExtState().(*classDecoration), regs[i.C].RawObject()), true
 	}
-	st := regs[i.A].O.ExtState().(*classDecoration)
+	st := regs[i.A].RawObject().ExtState().(*classDecoration)
 	switch i.Op {
 	case bytecode.OpDecorateAdd:
 		st.pending = append(st.pending, decoratorDef{
@@ -125,7 +125,7 @@ func (cx *ExecutionContext) decorateOp(regs []storage.Value, i, x *bytecode.Inst
 		if i.C >= 0 {
 			v = regs[i.C]
 		}
-		cx.addDecoratedElement(st, int(x.A), k, v.O)
+		cx.addDecoratedElement(st, int(x.A), k, v.RawObject())
 	case bytecode.OpDecorateFinish:
 		cx.finishClass(st, regs[i.B])
 	}
@@ -157,8 +157,8 @@ func (cx *ExecutionContext) makeAutoAccessor(k storage.Value) (backing, getter, 
 		cx.ThrowRangeError("invalid string length")
 	}
 	storageName := name
-	if k.O.Class == storage.ClassPrivateName {
-		storageName = k.O.Text()
+	if k.RawObject().Class == storage.ClassPrivateName {
+		storageName = k.RawObject().Text()
 	}
 	backing = storage.NewPrivateName(storageName + " accessor storage")
 	getter = cx.NewNativeWithState("get "+name, 0, nativeAutoAccessorGetter, backing)
@@ -207,7 +207,7 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 	parent := cx.Get(f.Shape().Proto, storage.NamedKey(cx.WellKnownSymbol(storage.SymbolMetadata)))
 	var metadataProto *storage.Object
 	if parent.IsObject() {
-		metadataProto = parent.O
+		metadataProto = parent.RawObject()
 	} else if !parent.IsNullish() {
 		cx.ThrowTypeError("parent metadata must be an object, null, or undefined")
 	}
@@ -265,15 +265,15 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 		f.OwnFunction().Fields = &fields
 	}
 
-	newF := cx.applyDecoratorsToClassDefinition(st, storage.Value{O: f})
-	cx.DefinePropertyOrThrow(newF.O, storage.NamedKey(cx.WellKnownSymbol(storage.SymbolMetadata)), storage.DataDesc(storage.Value{O: st.metadata}, storage.FlagsHidden))
+	newF := cx.applyDecoratorsToClassDefinition(st, storage.RawObjectValue(f))
+	cx.DefinePropertyOrThrow(newF.RawObject(), storage.NamedKey(cx.WellKnownSymbol(storage.SymbolMetadata)), storage.DataDesc(storage.RawObjectValue(st.metadata), storage.FlagsHidden))
 	return newF
 }
 
 // appendElements appends the elements that the element e adds to an object to elems: the
 // private methods and accessors and the fields, including the backing storage of an auto-accessor.
 func (e *elementDef) appendElements(elems []storage.ClassElement) []storage.ClassElement {
-	private := e.key.O != nil && e.key.O.Class == storage.ClassPrivateName
+	private := !e.key.IsUndefined() && e.key.RawObject().Class == storage.ClassPrivateName
 	switch e.kind {
 	case bytecode.ElemMethod, bytecode.ElemGetter, bytecode.ElemSetter:
 		if private {
@@ -297,7 +297,7 @@ func (e *elementDef) appendElements(elems []storage.ClassElement) []storage.Clas
 		}
 		elems = append(elems, storage.ClassElement{
 			Kind: bytecode.ElemField,
-			Key:  storage.Value{O: e.storage},
+			Key:  storage.RawObjectValue(e.storage),
 			Val:  e.value,
 			Dec:  &e.dec,
 		})
@@ -315,7 +315,7 @@ func (e *elementDef) appendElements(elems []storage.ClassElement) []storage.Clas
 // defineMethodProperty implements DefineMethodProperty for the method, getter, setter or
 // auto-accessor e of the class with the home object home.
 func (cx *ExecutionContext) defineMethodProperty(home *storage.Object, e *elementDef) {
-	if e.key.O != nil && e.key.O.Class == storage.ClassPrivateName {
+	if !e.key.IsUndefined() && e.key.RawObject().Class == storage.ClassPrivateName {
 		return
 	}
 	var d storage.PropDesc
@@ -323,7 +323,7 @@ func (cx *ExecutionContext) defineMethodProperty(home *storage.Object, e *elemen
 	d.SetConfigurable(true)
 	switch e.kind {
 	case bytecode.ElemMethod:
-		d = storage.DataDesc(storage.Value{O: e.value}, storage.FlagsHidden)
+		d = storage.DataDesc(storage.RawObjectValue(e.value), storage.FlagsHidden)
 	case bytecode.ElemGetter:
 		d.SetGetter(e.value)
 	case bytecode.ElemSetter:
@@ -345,12 +345,12 @@ func (cx *ExecutionContext) applyDecoratorsToElementDefinition(e *elementDef, ex
 		value := storage.Undefined
 		switch e.kind {
 		case bytecode.ElemMethod, bytecode.ElemGetter, bytecode.ElemSetter:
-			value = storage.Value{O: e.value}
+			value = storage.RawObjectValue(e.value)
 		case bytecode.ElemAccessor:
 			o := cx.NewOrdinaryObject()
-			cx.CreateDataPropertyOrThrow(o, storage.NamedKey(cx.Key(storage.KeyGet)), storage.Value{O: e.getter})
-			cx.CreateDataPropertyOrThrow(o, storage.NamedKey(cx.Key(storage.KeySet)), storage.Value{O: e.setter})
-			value = storage.Value{O: o}
+			cx.CreateDataPropertyOrThrow(o, storage.NamedKey(cx.Key(storage.KeyGet)), storage.RawObjectValue(e.getter))
+			cx.CreateDataPropertyOrThrow(o, storage.NamedKey(cx.Key(storage.KeySet)), storage.RawObjectValue(e.setter))
+			value = storage.RawObjectValue(o)
 		}
 		nv := func() storage.Value {
 			defer func() {
@@ -361,7 +361,7 @@ func (cx *ExecutionContext) applyDecoratorsToElementDefinition(e *elementDef, ex
 		switch e.kind {
 		case bytecode.ElemField:
 			if nv.IsCallable() {
-				e.dec.Initializers = append(e.dec.Initializers, nv.O)
+				e.dec.Initializers = append(e.dec.Initializers, nv.RawObject())
 			} else if !nv.IsUndefined() {
 				cx.ThrowTypeError("a field decorator must return a function or undefined")
 			}
@@ -381,7 +381,7 @@ func (cx *ExecutionContext) applyDecoratorsToElementDefinition(e *elementDef, ex
 			}
 		default:
 			if nv.IsCallable() {
-				e.value = nv.O
+				e.value = nv.RawObject()
 			} else if !nv.IsUndefined() {
 				cx.ThrowTypeError("a method decorator must return a function or undefined")
 			}
@@ -394,9 +394,9 @@ func (cx *ExecutionContext) applyDecoratorsToElementDefinition(e *elementDef, ex
 // decoratorResultFunction returns the property key of the object that an accessor decorator
 // returned when it is a function, or nil when it is undefined.
 func (cx *ExecutionContext) decoratorResultFunction(o storage.Value, key *storage.Object) *storage.Object {
-	v := cx.Get(o.O, storage.NamedKey(key))
+	v := cx.Get(o.RawObject(), storage.NamedKey(key))
 	if v.IsCallable() {
-		return v.O
+		return v.RawObject()
 	}
 	if !v.IsUndefined() {
 		cx.ThrowTypeError("the " + wtf8.ToValidUTF8(key.Text()) + " property that an accessor decorator returned must be a function or undefined")
@@ -441,7 +441,7 @@ func (cx *ExecutionContext) finishClass(st *classDecoration, f storage.Value) {
 		for _, c := range e.appendElements(nil) {
 			if c.Kind != bytecode.ElemField {
 				if !checked {
-					cx.ensureCanAddPrivate(f, c.Key.O)
+					cx.ensureCanAddPrivate(f, c.Key.RawObject())
 					checked = true
 				}
 				cx.defineClassElement(f, &c)
@@ -495,9 +495,9 @@ func (cx *ExecutionContext) createDecoratorContextObject(kind int, name storage.
 	}
 	def("kind", cx.NewString(kindStr))
 	if !isClass {
-		private := name.O != nil && name.O.Class == storage.ClassPrivateName
+		private := !name.IsUndefined() && name.RawObject().Class == storage.ClassPrivateName
 		if private {
-			def("name", cx.NewString("#"+name.O.Text()))
+			def("name", cx.NewString("#"+name.RawObject().Text()))
 		} else {
 			def("name", name)
 		}
@@ -507,12 +507,12 @@ func (cx *ExecutionContext) createDecoratorContextObject(kind int, name storage.
 	} else {
 		def("name", name)
 	}
-	def("addInitializer", storage.Value{O: cx.NewNativeWithState("", 1, nativeAddInitializerFunction, &addInitializerState{
+	def("addInitializer", storage.RawObjectValue(cx.NewNativeWithState("", 1, nativeAddInitializerFunction, &addInitializerState{
 		initializers: initializers,
 		decoration:   state,
-	})})
-	def("metadata", storage.Value{O: metadata})
-	return storage.Value{O: ctx}
+	})))
+	def("metadata", storage.RawObjectValue(metadata))
+	return storage.RawObjectValue(ctx)
 }
 
 // addInitializerState is the state of an addInitializer function of a decorator context.
@@ -532,7 +532,7 @@ func addInitializerFunction(cx *ExecutionContext, this storage.Value, args []sto
 	if !init.IsCallable() {
 		cx.ThrowTypeError("an initializer must be a function")
 	}
-	*st.initializers = append(*st.initializers, init.O)
+	*st.initializers = append(*st.initializers, init.RawObject())
 	return storage.Undefined
 }
 
@@ -543,16 +543,16 @@ func (cx *ExecutionContext) createDecoratorAccessObject(kind int, name storage.V
 		name: name,
 	}
 	has := cx.NewNativeWithState("", 1, nativeDecoratorAccessHas, st)
-	cx.CreateDataPropertyOrThrow(access, storage.NamedKey(cx.Intern("has")), storage.Value{O: has})
+	cx.CreateDataPropertyOrThrow(access, storage.NamedKey(cx.Intern("has")), storage.RawObjectValue(has))
 	if kind != bytecode.ElemSetter {
 		getter := cx.NewNativeWithState("", 1, nativeDecoratorAccessGetter, st)
-		cx.CreateDataPropertyOrThrow(access, storage.NamedKey(cx.Key(storage.KeyGet)), storage.Value{O: getter})
+		cx.CreateDataPropertyOrThrow(access, storage.NamedKey(cx.Key(storage.KeyGet)), storage.RawObjectValue(getter))
 	}
 	if kind == bytecode.ElemField || kind == bytecode.ElemAccessor || kind == bytecode.ElemSetter {
 		setter := cx.NewNativeWithState("", 2, nativeDecoratorAccessSetter, st)
-		cx.CreateDataPropertyOrThrow(access, storage.NamedKey(cx.Key(storage.KeySet)), storage.Value{O: setter})
+		cx.CreateDataPropertyOrThrow(access, storage.NamedKey(cx.Key(storage.KeySet)), storage.RawObjectValue(setter))
 	}
-	return storage.Value{O: access}
+	return storage.RawObjectValue(access)
 }
 
 // decoratorAccess is the state of the functions of a decorator access object.
@@ -563,7 +563,7 @@ type decoratorAccess struct {
 
 // private reports whether the name is a private name.
 func (a *decoratorAccess) private() bool {
-	return a.name.O != nil && a.name.O.Class == storage.ClassPrivateName
+	return !a.name.IsUndefined() && a.name.RawObject().Class == storage.ClassPrivateName
 }
 
 // checkDecoratorAccessObject throws when o, which a decorator access function was called for, is
@@ -581,9 +581,9 @@ func decoratorAccessGetter(cx *ExecutionContext, this storage.Value, args []stor
 	o := argAt(args, 0)
 	cx.checkDecoratorAccessObject(o)
 	if a.private() {
-		return cx.PrivateGet(o, a.name.O)
+		return cx.PrivateGet(o, a.name.RawObject())
 	}
-	return cx.Get(o.O, cx.ToPropertyKey(a.name))
+	return cx.Get(o.RawObject(), cx.ToPropertyKey(a.name))
 }
 
 // decoratorAccessSetter is the code of the set functions of decorator access objects. Their state
@@ -593,9 +593,9 @@ func decoratorAccessSetter(cx *ExecutionContext, this storage.Value, args []stor
 	o := argAt(args, 0)
 	cx.checkDecoratorAccessObject(o)
 	if a.private() {
-		cx.PrivateSet(o, a.name.O, argAt(args, 1))
+		cx.PrivateSet(o, a.name.RawObject(), argAt(args, 1))
 	} else {
-		cx.Set(o.O, cx.ToPropertyKey(a.name), argAt(args, 1))
+		cx.Set(o.RawObject(), cx.ToPropertyKey(a.name), argAt(args, 1))
 	}
 	return storage.Undefined
 }
@@ -607,8 +607,8 @@ func decoratorAccessHas(cx *ExecutionContext, this storage.Value, args []storage
 	o := argAt(args, 0)
 	cx.checkDecoratorAccessObject(o)
 	if a.private() {
-		_, ok := cx.privateStorage(o.O).Shape().Lookup(a.name.O)
+		_, ok := cx.privateStorage(o.RawObject()).Shape().Lookup(a.name.RawObject())
 		return storage.Bool(ok)
 	}
-	return storage.Bool(cx.HasProperty(o.O, cx.ToPropertyKey(a.name)))
+	return storage.Bool(cx.HasProperty(o.RawObject(), cx.ToPropertyKey(a.name)))
 }

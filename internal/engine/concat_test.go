@@ -24,7 +24,7 @@ func newTail(t *testing.T, cx *engine.ExecutionContext) (storage.Value, wtf8.Str
 		acc = cx.Concat(acc, cx.NewString("ab"))
 		want += "ab"
 	}
-	if storage.TailBuilder(acc.O) == nil {
+	if storage.TailBuilder(acc.RawObject()) == nil {
 		t.Fatal("the appends made no tail of a builder")
 	}
 	return acc, want
@@ -48,7 +48,7 @@ func TestConcatShortSuffix(t *testing.T) {
 		if got := tail.StringLength(); got != len(want) {
 			t.Errorf("length: got %d, want %d", got, len(want))
 		}
-		if storage.TailBuilder(tail.O) == nil {
+		if storage.TailBuilder(tail.RawObject()) == nil {
 			t.Error("the result is not the tail of the builder")
 		}
 	})
@@ -77,7 +77,7 @@ func TestConcatShortSuffix(t *testing.T) {
 		if got.Str() != want {
 			t.Errorf("got %q, want %q", got.Str(), want)
 		}
-		if storage.TailBuilder(tail.O) == nil {
+		if storage.TailBuilder(tail.RawObject()) == nil {
 			t.Error("the string is no longer the tail of the builder")
 		}
 	})

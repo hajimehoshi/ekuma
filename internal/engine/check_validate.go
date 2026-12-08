@@ -568,7 +568,7 @@ func (cx *ExecutionContext) checkObjectAppend(o *storage.Object) {
 
 // sameBits reports whether a and b are the same bits.
 func sameBits(a, b storage.Value) bool {
-	return a.O == b.O && math.Float64bits(a.N) == math.Float64bits(b.N)
+	return storage.SameBits(a, b)
 }
 
 const validateExec = storage.ValidateExec

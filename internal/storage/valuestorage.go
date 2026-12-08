@@ -488,17 +488,17 @@ func (o *Object) moveElems(n int) {
 func (o *Object) AppendElem(v Value) {
 	o.touchProtoElems()
 	if o.isPacked() {
-		if v.O == NumberObject {
-			o.appendNum(v.N)
+		if v.o == NumberObject {
+			o.appendNum(v.n)
 			return
 		}
 		o.unpackNums(1)
 	}
 	elems := o.elems
 	// Keep small arrays and plain objects in their initial storage until they need a new allocation.
-	if len(elems) == cap(elems) && v.O == NumberObject &&
+	if len(elems) == cap(elems) && v.o == NumberObject &&
 		(len(elems) == packElemsThreshold || o.Kind == KindObject && len(elems) == packObjectElemsThreshold) &&
-		o.tryPackNums(v.N) {
+		o.tryPackNums(v.n) {
 		return
 	}
 	if cap(elems) == 0 {
@@ -597,7 +597,7 @@ func (o *Object) tryPackNums(v float64) bool {
 		return false
 	}
 	for _, e := range elems {
-		if e.O != NumberObject {
+		if e.o != NumberObject {
 			return false
 		}
 	}
@@ -607,7 +607,7 @@ func (o *Object) tryPackNums(v float64) bool {
 	}
 	nums := make([]float64, n+1, capHint)
 	for i, e := range elems {
-		nums[i] = e.N
+		nums[i] = e.n
 	}
 	nums[n] = v
 	o.packNums(nums)
@@ -616,7 +616,7 @@ func (o *Object) tryPackNums(v float64) bool {
 
 func allNumeric(p *Poller, vals []Value) bool {
 	for i, v := range vals {
-		if v.O != NumberObject {
+		if v.o != NumberObject {
 			return false
 		}
 		if i%PollInterval == PollInterval-1 {
@@ -637,11 +637,11 @@ const (
 func classifyItems(p *Poller, vals []Value) itemsStorage {
 	kind := itemsInts
 	for i, v := range vals {
-		if v.O != NumberObject {
+		if v.o != NumberObject {
 			return itemsBoxed
 		}
 		if kind == itemsInts {
-			if _, ok := isInt32Val(v.N); !ok {
+			if _, ok := isInt32Val(v.n); !ok {
 				kind = itemsNums
 			}
 		}
@@ -657,7 +657,7 @@ func writeNums(p *Poller, dst []float64, vals []Value) {
 		if i > 0 && i%PollInterval == 0 {
 			p.Poll()
 		}
-		dst[i] = v.N
+		dst[i] = v.n
 	}
 }
 
@@ -666,7 +666,7 @@ func writeInts(p *Poller, dst []int32, vals []Value) {
 		if i > 0 && i%PollInterval == 0 {
 			p.Poll()
 		}
-		dst[i] = int32(v.N)
+		dst[i] = int32(v.n)
 	}
 }
 
@@ -980,7 +980,7 @@ func (o *Object) clearShiftedElems() {
 // is a number.
 func clearLeft(v *Value) {
 	// A number left in the storage keeps nothing alive.
-	if v.O != NumberObject {
+	if v.o != NumberObject {
 		*v = Value{}
 	}
 }

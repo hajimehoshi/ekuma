@@ -27,7 +27,7 @@ const (
 func (o *bigIntObject) init(words []big.Word, negative bool) Value {
 	o.Kind = KindBigInt
 	setBigIntWords(&o.integer, words, negative)
-	return Value{O: o.plainObject.Init()}
+	return Value{o: o.plainObject.Init()}
 }
 
 func setBigIntWords(i *big.Int, words []big.Word, negative bool) {
@@ -49,7 +49,7 @@ func (v Value) BigInt() *big.Int {
 	if i, ok := v.BigInt64(); ok {
 		return big.NewInt(i)
 	}
-	return v.O.heapBigInt()
+	return v.o.heapBigInt()
 }
 
 // maxSpareBigIntWords is the number of unused words of storage that NewBigInt keeps with a
@@ -143,8 +143,8 @@ func (v Value) AccumulateBigInt(words []big.Word, negative bool) Value {
 	if result, ok := bigIntFromWords64(words, negative); ok {
 		return result
 	}
-	if v.O.flags&ObjExclusive != 0 {
-		i := v.O.heapBigInt()
+	if v.o.flags&ObjExclusive != 0 {
+		i := v.o.heapBigInt()
 		// Exclusive BigInts retain the capacity of their own backing array across updates.
 		if room := i.Bits(); cap(room) >= len(words) {
 			magnitude := room[:len(words)]

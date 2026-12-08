@@ -4,8 +4,6 @@
 package quiet
 
 import (
-	"math"
-
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -20,7 +18,7 @@ func (q Context) MatchRegExp(re *regexp.Regexp, s storage.Value, start int) []in
 	ascii := s.IsASCII()
 	m.SetASCII(str, ascii)
 	if !ascii && start > 0 && !s.IsShortString() {
-		m.SetPosition(str, s.O.Seek(start))
+		m.SetPosition(str, s.RawObject().Seek(start))
 	}
 	return re.Match(m, str, start, q.Realm)
 }
@@ -33,7 +31,7 @@ func (q Context) FindRegExp(re *regexp.Regexp, s storage.Value, start int) []int
 	ascii := s.IsASCII()
 	m.SetASCII(str, ascii)
 	if !ascii && start > 0 && !s.IsShortString() {
-		m.SetPosition(str, s.O.Seek(start))
+		m.SetPosition(str, s.RawObject().Seek(start))
 	}
 	return re.Find(m, str, start, q.Realm)
 }
@@ -53,7 +51,7 @@ func (q Context) MatchCapture(s storage.Value, caps []int, i int) storage.Value 
 		return Capture(q, s, caps, i)
 	}
 	start, end := q.RegExpMatchSpan(i)
-	text := s.O.Str()
+	text := s.RawObject().Str()
 	if start.Byte == 0 && !start.Low && end.Byte == len(text) && !end.Low {
 		return s
 	}
@@ -92,10 +90,10 @@ func (q Context) RecordRegExpMatch2(r *storage.Object, s storage.Value, start, e
 
 func (q Context) setLegacyRegExpSubject(s storage.Value) {
 	l := &q.Realm.LegacyRegExp
-	if l.Input.O != s.O || math.Float64bits(l.Input.N) != math.Float64bits(s.N) {
+	if !storage.SameBits(l.Input, s) {
 		l.Input = s
 	}
-	if l.Str.O != s.O || math.Float64bits(l.Str.N) != math.Float64bits(s.N) {
+	if !storage.SameBits(l.Str, s) {
 		l.Str = s
 	}
 }

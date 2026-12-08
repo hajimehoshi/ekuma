@@ -57,7 +57,7 @@ func (p *Peeked) String() string {
 		return fmt.Sprintf("a data property in slot %d of the object %p with the attributes %#x", p.Prop.Slot, p.Holder, p.Prop.Flags)
 	case PeekAccessor:
 		v := p.Slot()
-		if v.O.Class == classDeferredAccessor {
+		if v.o.Class == classDeferredAccessor {
 			return fmt.Sprintf("a deferred accessor property in slot %d of the object %p", p.Prop.Slot, p.Holder)
 		}
 		a := v.Accessor()
@@ -70,14 +70,14 @@ func (p *Peeked) String() string {
 
 // Peek looks the named property key of v up without running JavaScript.
 func (r *RealmPart) Peek(v Value, key *Object) Peeked {
-	start := v.O
+	start := v.o
 	switch {
 	case v.IsNullish():
 		return Peeked{
 			Kind: PeekOpaque,
 			Why:  "a value without properties",
 		}
-	case v.O == NumberObject:
+	case v.o == NumberObject:
 		start = r.Intrinsic(IntrinsicNumberPrototype)
 	case v.IsString():
 		if key == r.Key(KeyLength) {
@@ -224,7 +224,7 @@ func (r *RealmPart) CheckPlainArrayIteration(o *Object) {
 
 // checkOriginal checks that the property key of o is a data property whose value is want.
 func (r *RealmPart) checkOriginal(o, key, want *Object) {
-	if p := r.PeekFrom(o, key); p.Kind != PeekData || p.Slot().O != want {
+	if p := r.PeekFrom(o, key); p.Kind != PeekData || p.Slot().o != want {
 		panic(originalFailure("the cache of original properties", key, fmt.Sprintf("the function %p", want), p.String()))
 	}
 }
@@ -243,7 +243,7 @@ func (r *RealmPart) checkUnmodifiedRegExp(o *Object) {
 		ok := p.Holder == q.holder
 		switch p.Kind {
 		case PeekData:
-			ok = ok && q.flags&FlagAccessor == 0 && p.Slot().O == q.value
+			ok = ok && q.flags&FlagAccessor == 0 && p.Slot().o == q.value
 		case PeekAccessor:
 			ok = ok && q.flags&FlagAccessor != 0 && p.Slot().Accessor().Getter == q.value
 		default:

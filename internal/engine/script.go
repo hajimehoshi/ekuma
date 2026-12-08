@@ -104,7 +104,7 @@ func (s *Script) CallScript() storage.Value {
 	previous := cx.enteredRealm
 	cx.enteredRealm = cx.realm
 	defer func() { cx.enteredRealm = previous }()
-	return cx.Call(cx.newScriptFunction(s.code), storage.Value{O: cx.realm.GlobalThis})
+	return cx.Call(cx.newScriptFunction(s.code), storage.RawObjectValue(cx.realm.GlobalThis))
 }
 
 // compileScriptCode parses and compiles the script src. The error is a [*SyntaxError] when src is

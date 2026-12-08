@@ -79,11 +79,11 @@ func (cx *ExecutionContext) memoizedConcat(buf *[storage.MaxStackConcatBytes]byt
 	for _, s := range &m.recent {
 		if s != nil && string(s.Text()) == string(k) {
 			m.gate.hits++
-			return storage.Value{O: s}
+			return storage.RawObjectValue(s)
 		}
 	}
 	v := cx.NewConcatenatedString(wtf8.String(k), count)
-	m.recent[m.next&1] = v.O
+	m.recent[m.next&1] = v.RawObject()
 	m.next++
 	if m.gate.miss() {
 		// A memo that is skipped keeps no string alive.

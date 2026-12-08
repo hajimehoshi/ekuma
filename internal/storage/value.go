@@ -47,14 +47,14 @@ type Value struct {
 	// _ makes [Value] uncomparable.
 	_ [0]func()
 
-	N float64
+	n float64
 
-	// O is nil for undefined, NumberObject for the number N, BigInt64Object for the BigInt
-	// whose two's complement bits N holds, and the object for anything else.
-	// Every string of at most shortstrings.MaxBytes bytes holds its bytes in N.
+	// o is nil for undefined, NumberObject for the number n, BigInt64Object for the BigInt
+	// whose two's complement bits n holds, and the object for anything else.
+	// Every string of at most shortstrings.MaxBytes bytes holds its bytes in n.
 	// Its object carries the byte length and, unless all agents share the string, the realm,
 	// and may also be an interned key.
-	O *Object
+	o *Object
 }
 
 var NumberObject = &Object{Kind: KindNumber, objectTail: &zeroTail}
@@ -67,7 +67,7 @@ var TrueObject = &Object{Kind: KindTrue, objectTail: &zeroTail}
 
 var HoleObject = &Object{Kind: KindHole, objectTail: &zeroTail}
 
-// BigInt64Object is the O of every BigInt that fits in an int64. Every other BigInt is an
+// BigInt64Object is the o of every BigInt that fits in an int64. Every other BigInt is an
 // object of its own, so each BigInt has exactly one representation.
 var BigInt64Object = &Object{Kind: KindBigInt, objectTail: &zeroTail}
 
@@ -75,15 +75,15 @@ var BigInt64Object = &Object{Kind: KindBigInt, objectTail: &zeroTail}
 var Undefined Value
 
 // Null is the value null.
-var Null = Value{O: NullObject}
+var Null = Value{o: NullObject}
 
 // False is the value false.
-var False = Value{O: FalseObject}
+var False = Value{o: FalseObject}
 
 // True is the value true.
-var True = Value{O: TrueObject}
+var True = Value{o: TrueObject}
 
-var Hole = Value{O: HoleObject}
+var Hole = Value{o: HoleObject}
 
 // NewMarker returns a new value with the internal state state that never reaches JavaScript.
 func NewMarker(state any) *Object {
@@ -96,16 +96,16 @@ func NewMarker(state any) *Object {
 // Number returns the number n as a value.
 func Number(n float64) Value {
 	return Value{
-		N: n,
-		O: NumberObject,
+		n: n,
+		o: NumberObject,
 	}
 }
 
 // BigIntFromInt64 returns the BigInt i.
 func BigIntFromInt64(i int64) Value {
 	return Value{
-		N: math.Float64frombits(uint64(i)),
-		O: BigInt64Object,
+		n: math.Float64frombits(uint64(i)),
+		o: BigInt64Object,
 	}
 }
 
@@ -115,115 +115,154 @@ func Bool(b bool) Value {
 	if b {
 		o = TrueObject
 	}
-	return Value{O: o}
+	return Value{o: o}
 }
 
 // ObjectValue returns o as a value.
 func ObjectValue(o *Object) Value {
 	v := Value{
-		O: o,
+		o: o,
 	}
 	if v.IsShortString() {
-		v.N = math.Float64frombits(shortstrings.Pack(o.Str()))
+		v.n = math.Float64frombits(shortstrings.Pack(o.Str()))
 	}
 	return v
 }
 
+// RawObjectValue returns o as a value. o must not be a short string.
+func RawObjectValue(o *Object) Value {
+	v := Value{
+		o: o,
+	}
+	if ValidateExec && v.IsShortString() {
+		panic("storage: RawObjectValue on a short string")
+	}
+	return v
+}
+
+// RawObject returns the underlying object pointer of v, or nil for undefined.
+func (v Value) RawObject() *Object {
+	return v.o
+}
+
+// RawBits returns the raw 64-bit payload of v.
+func (v Value) RawBits() uint64 {
+	return math.Float64bits(v.n)
+}
+
+// SameBits reports whether a and b have the same representation.
+func SameBits(a, b Value) bool {
+	return a.o == b.o && math.Float64bits(a.n) == math.Float64bits(b.n)
+}
+
 // Object returns the JavaScript object that v is, or nil if v is not an object.
 func (v Value) Object() *Object {
-	if v.O != nil && v.O.Kind >= KindFirstObject {
-		return v.O
+	if v.o != nil && v.o.Kind >= KindFirstObject {
+		return v.o
 	}
 	return nil
 }
 
 // Symbol returns the symbol that v is, or nil if v is not a symbol.
 func (v Value) Symbol() *Object {
-	if v.O != nil && v.O.Kind == KindSymbol {
-		return v.O
+	if v.o != nil && v.o.Kind == KindSymbol {
+		return v.o
 	}
 	return nil
 }
 
 // Number returns the number v. v must be a number.
 func (v Value) Number() float64 {
-	return v.N
+	return v.n
 }
 
 // IsNumber reports whether v is a number.
 func (v Value) IsNumber() bool {
-	return v.O == NumberObject
+	return v.o == NumberObject
 }
 
 // IsUndefined reports whether v is undefined.
 func (v Value) IsUndefined() bool {
-	return v.O == nil
+	return v.o == nil
 }
 
 // IsNull reports whether v is null.
 func (v Value) IsNull() bool {
-	return v.O == NullObject
+	return v.o == NullObject
 }
 
 // IsBool reports whether v is a boolean.
 func (v Value) IsBool() bool {
-	return v.O == TrueObject || v.O == FalseObject
+	return v.o == TrueObject || v.o == FalseObject
 }
 
 // IsString reports whether v is a string.
 func (v Value) IsString() bool {
-	return v.O != nil && v.O.Kind == KindString
+	return v.o != nil && v.o.Kind == KindString
 }
 
 // IsSymbol reports whether v is a symbol.
 func (v Value) IsSymbol() bool {
-	return v.O != nil && v.O.Kind == KindSymbol
+	return v.o != nil && v.o.Kind == KindSymbol
 }
 
 // IsBigInt reports whether v is a BigInt.
 func (v Value) IsBigInt() bool {
-	return v.O != nil && v.O.Kind == KindBigInt
+	return v.o != nil && v.o.Kind == KindBigInt
+}
+
+// IsBigInt64 reports whether v is a BigInt that fits in an int64.
+func (v Value) IsBigInt64() bool {
+	return v.o == BigInt64Object
 }
 
 // BigInt64 returns the BigInt v as an int64, and reports whether v is a BigInt that fits in one.
 func (v Value) BigInt64() (int64, bool) {
-	if v.O != BigInt64Object {
+	if v.o != BigInt64Object {
 		return 0, false
 	}
-	return int64(math.Float64bits(v.N)), true
+	return int64(math.Float64bits(v.n)), true
+}
+
+// BigInt64Value returns the int64 of v. v must be an int64 BigInt.
+func (v Value) BigInt64Value() int64 {
+	if ValidateExec && v.o != BigInt64Object {
+		panic("storage: BigInt64Value on a non-int64 BigInt")
+	}
+	return int64(math.Float64bits(v.n))
 }
 
 // IsObject reports whether v is an object, which includes functions and arrays.
 func (v Value) IsObject() bool {
-	return v.O != nil && v.O.Kind >= KindFirstObject
+	return v.o != nil && v.o.Kind >= KindFirstObject
 }
 
 // IsNullish reports whether v is undefined or null.
 func (v Value) IsNullish() bool {
-	return v.O == nil || v.O == NullObject
+	return v.o == nil || v.o == NullObject
 }
 
 func (v Value) IsHTMLDDA() bool {
-	return v.O != nil && v.O.Kind == KindHTMLDDA
+	return v.o != nil && v.o.Kind == KindHTMLDDA
 }
 
 func (v Value) IsHole() bool {
-	return v.O == HoleObject
+	return v.o == HoleObject
 }
 
 // IsCallable implements IsCallable.
 func (v Value) IsCallable() bool {
-	return v.O != nil && v.O.Fn != nil
+	return v.o != nil && v.o.Fn != nil
 }
 
 // ToBoolean implements ToBoolean.
 func ToBoolean(v Value) bool {
-	o := v.O
+	o := v.o
 	if o == nil {
 		return false
 	}
 	if o == NumberObject {
-		return v.N != 0 && v.N == v.N
+		return v.n != 0 && v.n == v.n
 	}
 	switch o.Kind {
 	case KindNull, KindFalse, KindHTMLDDA:
@@ -232,7 +271,7 @@ func ToBoolean(v Value) bool {
 		return len(o.Text()) != 0
 	case KindBigInt:
 		// Zero fits in an int64.
-		return o != BigInt64Object || math.Float64bits(v.N) != 0
+		return o != BigInt64Object || math.Float64bits(v.n) != 0
 	}
 	return true
 }
@@ -252,7 +291,7 @@ const (
 
 // typeOf returns the typeof constant of the result of the typeof operator for v.
 func typeOf(v Value) int {
-	o := v.O
+	o := v.o
 	if o == nil {
 		return TypeofUndefined
 	}
@@ -311,20 +350,28 @@ func StringIndex(s wtf8.String) (uint32, bool) {
 
 // SetBigInt64 stores the BigInt i in the register r.
 func SetBigInt64(r *Value, i int64) {
-	// Over an int64 BigInt only N changes. Leaving the object pointer as it is needs no write
+	// Over an int64 BigInt only n changes. Leaving the object pointer as it is needs no write
 	// barrier while the garbage collector marks.
-	r.N = math.Float64frombits(uint64(i))
-	if r.O != BigInt64Object {
-		r.O = BigInt64Object
+	r.n = math.Float64frombits(uint64(i))
+	if r.o != BigInt64Object {
+		r.o = BigInt64Object
 	}
 }
 
 // SetNumber stores the number n in the register r.
 func SetNumber(r *Value, n float64) {
-	// Over a number only N changes. Leaving the object pointer as it is needs no write barrier
+	// Over a number only n changes. Leaving the object pointer as it is needs no write barrier
 	// while the garbage collector marks.
-	r.N = n
-	if r.O != NumberObject {
-		r.O = NumberObject
+	r.n = n
+	if r.o != NumberObject {
+		r.o = NumberObject
 	}
+}
+
+// UpdateNumber replaces the number in v. v must already be a number.
+func (v *Value) UpdateNumber(n float64) {
+	if ValidateExec && v.o != NumberObject {
+		panic("storage: UpdateNumber on a non-number")
+	}
+	v.n = n
 }

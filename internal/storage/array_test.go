@@ -90,8 +90,8 @@ func TestArrayBuilderPromotionStates(t *testing.T) {
 			t.Fatalf("array with -0 is not PackedNums")
 		}
 		v, ok := Element(a, 20)
-		if !ok || math.Float64bits(v.N) != math.Float64bits(math.Copysign(0, -1)) {
-			t.Fatalf("Element(20) = %v (ok=%t), want -0", v.N, ok)
+		if !ok || math.Float64bits(v.Number()) != math.Float64bits(math.Copysign(0, -1)) {
+			t.Fatalf("Element(20) = %v (ok=%t), want -0", v.Number(), ok)
 		}
 	})
 
@@ -183,8 +183,8 @@ func TestPrependElementsPacked(t *testing.T) {
 		}
 		v0, _ := Element(a, 0)
 		v2, _ := Element(a, 2)
-		if v0.N != -2 || v2.N != 0 {
-			t.Fatalf("elems[0]=%v elems[2]=%v, want -2, 0", v0.N, v2.N)
+		if v0.Number() != -2 || v2.Number() != 0 {
+			t.Fatalf("elems[0]=%v elems[2]=%v, want -2, 0", v0.Number(), v2.Number())
 		}
 	})
 
@@ -204,8 +204,8 @@ func TestPrependElementsPacked(t *testing.T) {
 			t.Fatalf("ok=%t n=%d packedNums=%t", ok, n, a.isPackedNums())
 		}
 		v0, _ := Element(a, 0)
-		if math.Float64bits(v0.N) != math.Float64bits(negZero) {
-			t.Fatalf("elems[0] = %v, want -0", v0.N)
+		if math.Float64bits(v0.Number()) != math.Float64bits(negZero) {
+			t.Fatalf("elems[0] = %v, want -0", v0.Number())
 		}
 	})
 
@@ -250,8 +250,8 @@ func TestPrependElementsPacked(t *testing.T) {
 		if a2.length != 3 {
 			t.Fatalf("a2.length = %d, want 3", a2.length)
 		}
-		if v0, _ := Element(a2, 0); v0.N != 1 {
-			t.Fatalf("a2[0] = %v, want 1", v0.N)
+		if v0, _ := Element(a2, 0); v0.Number() != 1 {
+			t.Fatalf("a2[0] = %v, want 1", v0.Number())
 		}
 	})
 }
@@ -300,7 +300,7 @@ func TestAppendElementsOfPackedPreservation(t *testing.T) {
 		if !src.isPackedInts() {
 			t.Fatal("src was unexpectedly unpacked")
 		}
-		if v2, _ := Element(dst, 2); v2.N != 0 {
+		if v2, _ := Element(dst, 2); v2.Number() != 0 {
 			t.Fatalf("dst[2] = %v, want 0", v2)
 		}
 	})
@@ -349,7 +349,7 @@ func TestRemoveFirstElementInPlace(t *testing.T) {
 			t.Fatal("expected RemoveFirstElementInPlace to decline SharedElems")
 		}
 		v, ok := a.RemoveFirstElement()
-		if !ok || v.N != 1 || a.length != 2 {
+		if !ok || v.Number() != 1 || a.length != 2 {
 			t.Fatalf("RemoveFirstElement: v=%v ok=%t len=%d", v, ok, a.length)
 		}
 	})
