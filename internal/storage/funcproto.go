@@ -38,10 +38,10 @@ const (
 )
 
 type CtorField struct {
-	Key   *Object
-	Kind  CtorFieldKind
-	Param int32
-	Val   Value
+	key   *Object
+	kind  CtorFieldKind
+	param int32
+	val   Value
 }
 
 const (
@@ -54,34 +54,34 @@ const (
 // properties of this and then returns this or nothing. The field initializers of a class
 // constructor are not part of what it describes.
 type SimpleCtor struct {
-	Fields      []CtorField
-	FastKind    uint8
+	fields      []CtorField
+	fastKind    uint8
 	CachedRoot  *Shape
 	CachedOut   *Shape
 	CachedEpoch uint32
 }
 
 func newSimpleCtor(fields []CtorField) *SimpleCtor {
-	sc := &SimpleCtor{Fields: fields}
+	sc := &SimpleCtor{fields: fields}
 	if len(fields) >= 1 && len(fields) <= 4 {
 		allDirect, allFalsy := true, true
 		for i, f := range fields {
-			if f.Param != int32(i) {
+			if f.param != int32(i) {
 				allDirect, allFalsy = false, false
 				break
 			}
-			if f.Kind != CtorFieldParam {
+			if f.kind != CtorFieldParam {
 				allDirect = false
 			}
-			if f.Kind != CtorFieldParamOrFalsyDefault {
+			if f.kind != CtorFieldParamOrFalsyDefault {
 				allFalsy = false
 			}
 		}
 		switch {
 		case allDirect:
-			sc.FastKind = simpleCtorDirectParams
+			sc.fastKind = simpleCtorDirectParams
 		case allFalsy:
-			sc.FastKind = simpleCtorFalsyDefaultParams
+			sc.fastKind = simpleCtorFalsyDefaultParams
 		}
 	}
 	return sc
@@ -98,23 +98,23 @@ type SimpleNewWrapper struct {
 // ForwardCtorEntry caches one resolved forwarding target and optional SimpleCtor final shape
 // keyed by the instance root shape.
 type ForwardCtorEntry struct {
-	Root   *Shape
-	Final  *Shape
-	Target *Object
-	Ref    *Value
-	Epoch  uint32
+	root   *Shape
+	final  *Shape
+	target *Object
+	ref    *Value
+	epoch  uint32
 }
 
-// ForwardCtor describes a constructor whose body is `this.<MethodKey>.apply(this, arguments)`
+// ForwardCtor describes a constructor whose body is `this.<methodKey>.apply(this, arguments)`
 // followed by returning `this` (or `undefined`).
 type ForwardCtor struct {
-	MethodKey  *Object
-	ApplyKey   *Object
-	ApplyRef   *Value
-	ApplyEpoch uint32
-	Entries    [8]ForwardCtorEntry
-	EntryCount int
-	NextSlot   int
+	methodKey  *Object
+	applyKey   *Object
+	applyRef   *Value
+	applyEpoch uint32
+	entries    [8]ForwardCtorEntry
+	entryCount int
+	nextSlot   int
 }
 
 // FuncProto is the compiled code of a function in the form the interpreter runs,
@@ -299,7 +299,7 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 			return false
 		}
 		for _, f := range fields {
-			if f.Key == key {
+			if f.key == key {
 				return false
 			}
 		}
@@ -384,10 +384,10 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 			}
 			key := p.Keys[set.B]
 			if !addField(key, CtorField{
-				Key:   key,
-				Kind:  CtorFieldParamOrFalsyDefault,
-				Param: param,
-				Val:   val,
+				key:   key,
+				kind:  CtorFieldParamOrFalsyDefault,
+				param: param,
+				val:   val,
 			}) {
 				return nil
 			}
@@ -425,10 +425,10 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 			}
 			key := p.Keys[set.B]
 			if !addField(key, CtorField{
-				Key:   key,
-				Kind:  CtorFieldParamOrFalsyDefault,
-				Param: param,
-				Val:   val,
+				key:   key,
+				kind:  CtorFieldParamOrFalsyDefault,
+				param: param,
+				val:   val,
 			}) {
 				return nil
 			}
@@ -439,13 +439,13 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 			}
 			key := p.Keys[in.B]
 			cf := CtorField{
-				Key:   key,
-				Kind:  CtorFieldParam,
-				Param: in.C,
+				key:   key,
+				kind:  CtorFieldParam,
+				param: in.C,
 			}
 			if int(in.C) < len(defaultKind) && defaultKind[in.C] != 0 {
-				cf.Kind = defaultKind[in.C]
-				cf.Val = paramDefaults[in.C]
+				cf.kind = defaultKind[in.C]
+				cf.val = paramDefaults[in.C]
 			}
 			if !addField(key, cf) {
 				return nil
@@ -462,9 +462,9 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 			key := p.Keys[set.B]
 			val, _ := p.loadConstValue(in)
 			if !addField(key, CtorField{
-				Key:  key,
-				Kind: CtorFieldConst,
-				Val:  val,
+				key:  key,
+				kind: CtorFieldConst,
+				val:  val,
 			}) {
 				return nil
 			}
@@ -509,8 +509,8 @@ func (p *FuncProto) detectForwardCtor() *ForwardCtor {
 		return nil
 	}
 	return &ForwardCtor{
-		MethodKey: p.Keys[get.C],
-		ApplyKey:  p.Keys[gm.C],
+		methodKey: p.Keys[get.C],
+		applyKey:  p.Keys[gm.C],
 	}
 }
 

@@ -737,9 +737,9 @@ func regExpMatchAll(cx *engine.ExecutionContext, this storage.Value, args []stor
 	s := cx.ToStringValue(arg(args, 0))
 	var flags storage.Value
 	var matcher *storage.Object
-	if p, ok := quiet.UnmodifiedPattern(cx.Quiet(), r); ok {
-		flags = cx.RegExpFlagsString(p.Matcher.Flags())
-		matcher = cloneRegExp(cx, p.Source, flags)
+	if src, m, ok := quiet.UnmodifiedPattern(cx.Quiet(), r); ok {
+		flags = cx.RegExpFlagsString(m.Flags())
+		matcher = cloneRegExp(cx, src, flags)
 	} else {
 		c := speciesConstructor(cx, r, cx.Intrinsic(storage.IntrinsicRegExp))
 		flags = getFlags(cx, r)
@@ -1111,13 +1111,13 @@ func substituteMatch(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, re *re
 func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Value, limit storage.Value) storage.Value {
 	// For an unmodified rx, finding the constructor and constructing the splitter run no
 	// JavaScript, so the splitter is only made when the algorithm can observe it.
-	pattern, unmodified := quiet.UnmodifiedPattern(cx.Quiet(), rx)
+	patternSource, patternMatcher, unmodified := quiet.UnmodifiedPattern(cx.Quiet(), rx)
 	var c *storage.Object
 	var splitter *storage.Object
 	var unicodeMatching bool
 	if unmodified {
 		c = cx.Intrinsic(storage.IntrinsicRegExp)
-		unicodeMatching = pattern.Matcher.Flags()&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
+		unicodeMatching = patternMatcher.Flags()&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
 	} else {
 		c = speciesConstructor(cx, rx, cx.Intrinsic(storage.IntrinsicRegExp))
 		flags := getFlags(cx, rx).Str()
@@ -1139,11 +1139,11 @@ func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Valu
 	// one, searching for the next match is the same as trying every position. The matcher of rx
 	// finds the same matches as that of the splitter, which differs only in the sticky flag.
 	if splitter == nil {
-		if v, ok := quiet.SplitUnmodified(cx.Quiet(), rx, pattern.Matcher, s, lim, unicodeMatching); ok {
+		if v, ok := quiet.SplitUnmodified(cx.Quiet(), rx, patternMatcher, s, lim, unicodeMatching); ok {
 			return v
 		}
 		// ToUint32 changed rx or %RegExp.prototype%.
-		splitter = cloneRegExp(cx, pattern.Source, cx.RegExpFlagsString(pattern.Matcher.Flags()|regexp.FlagSticky))
+		splitter = cloneRegExp(cx, patternSource, cx.RegExpFlagsString(patternMatcher.Flags()|regexp.FlagSticky))
 	}
 	// Reading exec from a splitter that is not unmodified can run JavaScript, so it is read
 	// only where RegExpExec reads it.

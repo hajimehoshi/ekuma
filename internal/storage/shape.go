@@ -17,8 +17,8 @@ type Prop struct {
 }
 
 type ShapeKey struct {
-	Key   *Object
-	Flags uint8
+	key   *Object
+	flags uint8
 }
 
 // PrivateShapeThreshold is the number of properties above which an object stops sharing its shape.
@@ -160,7 +160,7 @@ type transitionTable struct {
 // Get returns the shape under k, or nil.
 func (t *transitionTable) Get(k ShapeKey) *Shape {
 	if s := t.only.Value(); s != nil {
-		if s.Key == k.Key && s.Flags == k.Flags {
+		if s.Key == k.key && s.Flags == k.flags {
 			return s
 		}
 		return nil
@@ -170,7 +170,7 @@ func (t *transitionTable) Get(k ShapeKey) *Shape {
 
 // put adds s under the key that s adds to its parent, which the table must not have.
 func (t *transitionTable) put(s *Shape) {
-	if t.rest.Entries == nil {
+	if t.rest.entries == nil {
 		only := t.only.Value()
 		if only == nil {
 			t.only = weak.Make(s)
@@ -178,22 +178,22 @@ func (t *transitionTable) put(s *Shape) {
 		}
 		t.only = weak.Pointer[Shape]{}
 		t.rest.put(ShapeKey{
-			Key:   only.Key,
-			Flags: only.Flags,
+			key:   only.Key,
+			flags: only.Flags,
 		}, only, transitionsMinSweep, true, nil)
 	}
-	if len(s.Key.Text()) > 1024 && len(t.rest.Entries) > 0 && currentGCEpoch() != t.rest.epoch {
+	if len(s.Key.Text()) > 1024 && len(t.rest.entries) > 0 && currentGCEpoch() != t.rest.epoch {
 		t.rest.sweep(nil)
 	}
 	t.rest.put(ShapeKey{
-		Key:   s.Key,
-		Flags: s.Flags,
+		key:   s.Key,
+		flags: s.Flags,
 	}, s, transitionsMinSweep, true, nil)
 }
 
 // empty reports whether no transition was ever added.
 func (t *transitionTable) empty() bool {
-	return t.only == (weak.Pointer[Shape]{}) && t.rest.Entries == nil
+	return t.only == (weak.Pointer[Shape]{}) && t.rest.entries == nil
 }
 
 // Len returns the number of entries.
@@ -201,7 +201,7 @@ func (t *transitionTable) Len() int {
 	if t.only.Value() != nil {
 		return 1
 	}
-	return len(t.rest.Entries)
+	return len(t.rest.entries)
 }
 
 // transitionsMinSweep is the number of transitions from one shape below which its table is not
@@ -354,8 +354,8 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 		}
 	}
 	k := ShapeKey{
-		Key:   key,
-		Flags: flags,
+		key:   key,
+		flags: flags,
 	}
 	if t := s.Transitions.Get(k); t != nil {
 		if sp != nil {
@@ -465,9 +465,9 @@ func (s *Shape) refreshExtraSlots() {
 			t = next
 			continue
 		}
-		if t.Transitions.rest.Entries != nil {
+		if t.Transitions.rest.entries != nil {
 			var best uint8
-			for _, ref := range t.Transitions.rest.Entries {
+			for _, ref := range t.Transitions.rest.entries {
 				c := ref.strong
 				if c == nil {
 					c = ref.weak.Value()
@@ -506,8 +506,8 @@ func (s *Shape) Without(key *Object) *Shape {
 			return nil
 		}
 		later = append(later, ShapeKey{
-			Key:   p.Key,
-			Flags: p.Flags,
+			key:   p.Key,
+			flags: p.Flags,
 		})
 		p = p.Parent
 	}
@@ -516,7 +516,7 @@ func (s *Shape) Without(key *Object) *Shape {
 	}
 	t := p.Parent
 	for _, k := range slices.Backward(later) {
-		t = t.With(k.Key, k.Flags)
+		t = t.With(k.key, k.flags)
 	}
 	if s.deletion == nil {
 		s.deletion = &deletion{}
@@ -888,28 +888,28 @@ type builtinLayout struct {
 	// building is set between [Space.StartBuiltins] and [Space.FinishBuiltins].
 	building bool
 
-	// Objects are the objects that a property addition gave a private shape while building.
-	Objects []*Object
+	// objects are the objects that a property addition gave a private shape while building.
+	objects []*Object
 }
 
 // StartBuiltins starts the creation of built-in objects if no creation is in progress.
 // The caller that starts creation must end it with [Space.FinishBuiltins].
 func (sp *Space) StartBuiltins() bool {
-	if sp.Builtins.building {
+	if sp.builtins.building {
 		return false
 	}
-	sp.Builtins.building = true
-	sp.Strings.StartKeeping()
+	sp.builtins.building = true
+	sp.strings.StartKeeping()
 	return true
 }
 
 // FinishBuiltins ends the creation of the built-in objects.
 func (sp *Space) FinishBuiltins() {
-	for _, o := range sp.Builtins.Objects {
+	for _, o := range sp.builtins.objects {
 		o.shareShape()
 	}
-	sp.Builtins = builtinLayout{}
-	sp.Strings.EndKeeping()
+	sp.builtins = builtinLayout{}
+	sp.strings.EndKeeping()
 	sp.ProtoEpoch++
 }
 

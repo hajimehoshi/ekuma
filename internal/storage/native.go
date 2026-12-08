@@ -26,9 +26,9 @@ type NativeInfo struct {
 	// Native is the native function.
 	Native Native
 
-	// Name and Length are the initial values of the properties name and length.
-	Name   wtf8.String
-	Length int32
+	// name and length are the initial values of the properties name and length.
+	name   wtf8.String
+	length int32
 
 	// Extremum says that the function is Math.min or Math.max, which the interpreter computes
 	// for two numbers.
@@ -58,8 +58,8 @@ func (r *RealmPart) NewNativeWithState(name wtf8.String, length int, f Native, s
 	n := &nativeObject{
 		info: NativeInfo{
 			Native: f,
-			Name:   name,
-			Length: int32(length),
+			name:   name,
+			length: int32(length),
 			Realm:  r,
 		},
 	}

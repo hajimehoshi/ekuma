@@ -61,7 +61,7 @@ func (f *Function) NativeName() wtf8.String {
 	if f.Info == nil {
 		return ""
 	}
-	return f.Info.Name
+	return f.Info.name
 }
 
 // Frameless reports whether f, which may be nil, is a native function whose calls show no frame.

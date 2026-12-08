@@ -38,11 +38,11 @@ var ErrSyntax = errors.New("regexp: syntax error")
 
 // Error is a syntax error in a pattern or in flags.
 type Error struct {
-	Msg string
+	msg string
 }
 
 func (e *Error) Error() string {
-	return "invalid regular expression: " + e.Msg
+	return "invalid regular expression: " + e.msg
 }
 
 // Is reports whether target is [ErrSyntax].
@@ -56,12 +56,12 @@ func ParseFlags(s wtf8.String) (Flags, error) {
 	for i := 0; i < len(s); i++ {
 		j := strings.IndexByte(flagLetters, s[i])
 		if j < 0 || f&(1<<j) != 0 {
-			return 0, &Error{Msg: "invalid flags '" + wtf8.ToValidUTF8(s) + "'"}
+			return 0, &Error{msg: "invalid flags '" + wtf8.ToValidUTF8(s) + "'"}
 		}
 		f |= 1 << j
 	}
 	if f&FlagUnicode != 0 && f&FlagUnicodeSets != 0 {
-		return 0, &Error{Msg: "invalid flags '" + wtf8.ToValidUTF8(s) + "'"}
+		return 0, &Error{msg: "invalid flags '" + wtf8.ToValidUTF8(s) + "'"}
 	}
 	return f, nil
 }

@@ -47,7 +47,7 @@ func (r *RealmPart) KeyOfString(s wtf8.String) PropKey {
 	if o := r.lookupInterned(s); o != nil {
 		return PropKey{Key: o}
 	}
-	return PropKey{Key: r.Strings.add(wtf8.Clone(s), r.Shapes.String)}
+	return PropKey{Key: r.strings.add(wtf8.Clone(s), r.Shapes.String)}
 }
 
 // IndexName returns the key under which the array index i is stored in a shape.
@@ -57,10 +57,10 @@ func (r *RealmPart) IndexName(i uint32) *Object {
 	}
 	var buf [10]byte
 	s := wtf8.String(strconv.AppendUint(buf[:0], uint64(i), 10))
-	if o := r.Strings.lookup(s); o != nil {
+	if o := r.strings.lookup(s); o != nil {
 		return o
 	}
-	return r.Strings.add(wtf8.Clone(s), r.Shapes.String)
+	return r.strings.add(wtf8.Clone(s), r.Shapes.String)
 }
 
 // IndexKey returns the interned key for the index i, or nil when the key is not interned,
@@ -70,7 +70,7 @@ func (sp *Space) IndexKey(i uint32) *Object {
 		return Character(byte('0' + i)).o
 	}
 	var buf [10]byte
-	return sp.Strings.lookup(wtf8.String(strconv.AppendUint(buf[:0], uint64(i), 10)))
+	return sp.strings.lookup(wtf8.String(strconv.AppendUint(buf[:0], uint64(i), 10)))
 }
 
 // QueryKey is a property key for an operation that only reads properties. It may be a string that

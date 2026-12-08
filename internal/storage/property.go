@@ -80,11 +80,11 @@ func (sp *Space) Add(o *Object, key *Object, val Value, flags uint8) {
 	}
 	o.ensureArraySlotMeta()
 	s := o.shape
-	if !s.Private && (s.Count >= PrivateShapeThreshold || sp.Builtins.building) {
+	if !s.Private && (s.Count >= PrivateShapeThreshold || sp.builtins.building) {
 		s = s.privateCopy()
 		o.shape = s
-		if sp.Builtins.building {
-			sp.Builtins.Objects = append(sp.Builtins.Objects, o)
+		if sp.builtins.building {
+			sp.builtins.objects = append(sp.builtins.objects, o)
 		}
 	}
 	if s.Private {
@@ -990,7 +990,7 @@ func (sp *Space) DeletePlainNamed(o, key *Object) (deleted, handled bool) {
 	return true, true
 }
 
-// ResolveSimpleCtor validates that assigning sc.Fields onto a fresh instance with root shape and
+// ResolveSimpleCtor validates that assigning sc.fields onto a fresh instance with root shape and
 // prototype proto cannot invoke prototype setters or fail on non-writable prototype properties,
 // and returns the final shared shape (cached on sc for the current epoch).
 func ResolveSimpleCtor(sc *SimpleCtor, root *Shape, proto *Object, epoch uint32) *Shape {
@@ -998,8 +998,8 @@ func ResolveSimpleCtor(sc *SimpleCtor, root *Shape, proto *Object, epoch uint32)
 		return nil
 	}
 	r := root.Realm
-	for _, f := range sc.Fields {
-		switch l := r.Lookup(proto, f.Key); l.Kind {
+	for _, f := range sc.fields {
+		switch l := r.Lookup(proto, f.key); l.Kind {
 		case LookupAbsent:
 		case LookupSlot:
 			if l.Prop.Flags&(FlagAccessor|FlagWritable) != FlagWritable {
@@ -1010,8 +1010,8 @@ func ResolveSimpleCtor(sc *SimpleCtor, root *Shape, proto *Object, epoch uint32)
 		}
 	}
 	s := root
-	for _, f := range sc.Fields {
-		s = s.With(f.Key, FlagsData)
+	for _, f := range sc.fields {
+		s = s.With(f.key, FlagsData)
 		if s.Private {
 			return nil
 		}
@@ -1026,13 +1026,13 @@ func ResolveSimpleCtor(sc *SimpleCtor, root *Shape, proto *Object, epoch uint32)
 // root shape. It returns the target method and, when the target is a SimpleCtor, its resolved
 // final instance shape.
 func (fc *ForwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint32) (*Object, *Shape) {
-	if fc.ApplyEpoch == epoch && fc.ApplyRef != nil && fc.ApplyRef.o == applyFn {
+	if fc.applyEpoch == epoch && fc.applyRef != nil && fc.applyRef.o == applyFn {
 		fnShape := root.Realm.Shapes.Function
-		for i := range fc.EntryCount {
-			e := &fc.Entries[i]
-			if e.Root == root && e.Epoch == epoch && e.Target != nil &&
-				e.Ref.o == e.Target && e.Target.shape == fnShape {
-				return e.Target, e.Final
+		for i := range fc.entryCount {
+			e := &fc.entries[i]
+			if e.root == root && e.epoch == epoch && e.target != nil &&
+				e.ref.o == e.target && e.target.shape == fnShape {
+				return e.target, e.final
 			}
 		}
 	}
@@ -1053,37 +1053,37 @@ func (fc *ForwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch ui
 		}
 	}
 	if m.shape == r.Shapes.Function {
-		fc.ApplyRef = applyRef
-		fc.ApplyEpoch = epoch
+		fc.applyRef = applyRef
+		fc.applyEpoch = epoch
 		slot := -1
-		for i := range fc.EntryCount {
-			if fc.Entries[i].Root == root {
+		for i := range fc.entryCount {
+			if fc.entries[i].root == root {
 				slot = i
 				break
 			}
 		}
 		if slot < 0 {
-			if fc.EntryCount < len(fc.Entries) {
-				slot = fc.EntryCount
-				fc.EntryCount++
+			if fc.entryCount < len(fc.entries) {
+				slot = fc.entryCount
+				fc.entryCount++
 			} else {
-				slot = fc.NextSlot
-				fc.NextSlot = (fc.NextSlot + 1) % len(fc.Entries)
+				slot = fc.nextSlot
+				fc.nextSlot = (fc.nextSlot + 1) % len(fc.entries)
 			}
 		}
-		fc.Entries[slot] = ForwardCtorEntry{
-			Root:   root,
-			Final:  finalShape,
-			Target: m,
-			Ref:    methodRef,
-			Epoch:  epoch,
+		fc.entries[slot] = ForwardCtorEntry{
+			root:   root,
+			final:  finalShape,
+			target: m,
+			ref:    methodRef,
+			epoch:  epoch,
 		}
 	}
 	return m, finalShape
 }
 
 func (fc *ForwardCtor) resolveTarget(r *RealmPart, proto, applyFn *Object) (*Object, *Value, *Value) {
-	lm := r.Lookup(proto, fc.MethodKey)
+	lm := r.Lookup(proto, fc.methodKey)
 	if lm.Kind != LookupSlot || lm.Prop.Flags&FlagAccessor != 0 {
 		return nil, nil, nil
 	}
@@ -1098,7 +1098,7 @@ func (fc *ForwardCtor) resolveTarget(r *RealmPart, proto, applyFn *Object) (*Obj
 	if !m.fn.Code.InlineFrames {
 		return nil, nil, nil
 	}
-	la := r.Lookup(m, fc.ApplyKey)
+	la := r.Lookup(m, fc.applyKey)
 	if la.Kind != LookupSlot || la.Prop.Flags&FlagAccessor != 0 {
 		return nil, nil, nil
 	}

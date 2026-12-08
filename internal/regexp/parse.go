@@ -112,7 +112,7 @@ type namedRef struct {
 type syntaxPanic struct{}
 
 func (p *parser) fail(msg string) {
-	p.err = &Error{Msg: msg}
+	p.err = &Error{msg: msg}
 	panic(syntaxPanic{})
 }
 

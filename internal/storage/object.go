@@ -236,7 +236,7 @@ func (o *Object) headBuf() *StringBuf {
 
 // setBufText updates the text of an exclusive builder string to sb's current contents.
 func (o *Object) setBufText(sb *StringBuf) {
-	(*textObject)(unsafe.Pointer(o)).text = wtf8.String(unsafe.String(unsafe.SliceData(sb.Buf), len(sb.Buf)))
+	(*textObject)(unsafe.Pointer(o)).text = wtf8.String(unsafe.String(unsafe.SliceData(sb.buf), len(sb.buf)))
 }
 
 func (o *Object) checkSetBufText(sb *StringBuf) {
@@ -604,7 +604,7 @@ const branchedInstanceSlots = 4
 func NewInstance(s *Shape) *Object {
 	var n int
 	var sample bool
-	if s.Transitions.rest.Entries != nil {
+	if s.Transitions.rest.entries != nil {
 		// The prototype of a subclass also starts with s.
 		n = branchedInstanceSlots
 	} else {
@@ -627,24 +627,24 @@ func NewInstance(s *Shape) *Object {
 }
 
 func ctorFieldVal(f CtorField, args []Value) Value {
-	switch f.Kind {
+	switch f.kind {
 	case CtorFieldParam:
-		if int(f.Param) < len(args) {
-			return args[f.Param]
+		if int(f.param) < len(args) {
+			return args[f.param]
 		}
 		return Undefined
 	case CtorFieldParamOrDefault:
-		if int(f.Param) < len(args) && args[f.Param].o != nil {
-			return args[f.Param]
+		if int(f.param) < len(args) && args[f.param].o != nil {
+			return args[f.param]
 		}
-		return f.Val
+		return f.val
 	case CtorFieldParamOrFalsyDefault:
-		if int(f.Param) < len(args) && ToBoolean(args[f.Param]) {
-			return args[f.Param]
+		if int(f.param) < len(args) && ToBoolean(args[f.param]) {
+			return args[f.param]
 		}
-		return f.Val
+		return f.val
 	}
-	return f.Val
+	return f.val
 }
 
 func ctorFalsyDefault(v, def Value) Value {
@@ -662,16 +662,16 @@ func ctorFalsyDefault(v, def Value) Value {
 
 // NewSimpleInstance creates an instance directly at finalShape with fields populated from args.
 func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object {
-	fields := sc.Fields
+	fields := sc.fields
 	nf := len(fields)
 	if finalShape.extraSlots == 0 {
 		switch nf {
 		case 1:
 			var v0 Value
-			if sc.FastKind == simpleCtorDirectParams && len(args) >= 1 {
+			if sc.fastKind == simpleCtorDirectParams && len(args) >= 1 {
 				v0 = args[0]
-			} else if sc.FastKind == simpleCtorFalsyDefaultParams && len(args) >= 1 {
-				v0 = ctorFalsyDefault(args[0], fields[0].Val)
+			} else if sc.fastKind == simpleCtorFalsyDefaultParams && len(args) >= 1 {
+				v0 = ctorFalsyDefault(args[0], fields[0].val)
 			} else {
 				v0 = ctorFieldVal(fields[0], args)
 			}
@@ -686,11 +686,11 @@ func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object 
 			return &w.Object
 		case 2:
 			var v0, v1 Value
-			if sc.FastKind == simpleCtorDirectParams && len(args) >= 2 {
+			if sc.fastKind == simpleCtorDirectParams && len(args) >= 2 {
 				v0, v1 = args[0], args[1]
-			} else if sc.FastKind == simpleCtorFalsyDefaultParams && len(args) >= 2 {
-				v0 = ctorFalsyDefault(args[0], fields[0].Val)
-				v1 = ctorFalsyDefault(args[1], fields[1].Val)
+			} else if sc.fastKind == simpleCtorFalsyDefaultParams && len(args) >= 2 {
+				v0 = ctorFalsyDefault(args[0], fields[0].val)
+				v1 = ctorFalsyDefault(args[1], fields[1].val)
 			} else {
 				v0 = ctorFieldVal(fields[0], args)
 				v1 = ctorFieldVal(fields[1], args)
@@ -706,12 +706,12 @@ func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object 
 			return &w.Object
 		case 3:
 			var v0, v1, v2 Value
-			if sc.FastKind == simpleCtorDirectParams && len(args) >= 3 {
+			if sc.fastKind == simpleCtorDirectParams && len(args) >= 3 {
 				v0, v1, v2 = args[0], args[1], args[2]
-			} else if sc.FastKind == simpleCtorFalsyDefaultParams && len(args) >= 3 {
-				v0 = ctorFalsyDefault(args[0], fields[0].Val)
-				v1 = ctorFalsyDefault(args[1], fields[1].Val)
-				v2 = ctorFalsyDefault(args[2], fields[2].Val)
+			} else if sc.fastKind == simpleCtorFalsyDefaultParams && len(args) >= 3 {
+				v0 = ctorFalsyDefault(args[0], fields[0].val)
+				v1 = ctorFalsyDefault(args[1], fields[1].val)
+				v2 = ctorFalsyDefault(args[2], fields[2].val)
 			} else {
 				v0 = ctorFieldVal(fields[0], args)
 				v1 = ctorFieldVal(fields[1], args)
@@ -728,13 +728,13 @@ func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object 
 			return &w.Object
 		case 4:
 			var v0, v1, v2, v3 Value
-			if sc.FastKind == simpleCtorDirectParams && len(args) >= 4 {
+			if sc.fastKind == simpleCtorDirectParams && len(args) >= 4 {
 				v0, v1, v2, v3 = args[0], args[1], args[2], args[3]
-			} else if sc.FastKind == simpleCtorFalsyDefaultParams && len(args) >= 4 {
-				v0 = ctorFalsyDefault(args[0], fields[0].Val)
-				v1 = ctorFalsyDefault(args[1], fields[1].Val)
-				v2 = ctorFalsyDefault(args[2], fields[2].Val)
-				v3 = ctorFalsyDefault(args[3], fields[3].Val)
+			} else if sc.fastKind == simpleCtorFalsyDefaultParams && len(args) >= 4 {
+				v0 = ctorFalsyDefault(args[0], fields[0].val)
+				v1 = ctorFalsyDefault(args[1], fields[1].val)
+				v2 = ctorFalsyDefault(args[2], fields[2].val)
+				v3 = ctorFalsyDefault(args[3], fields[3].val)
 			} else {
 				v0 = ctorFieldVal(fields[0], args)
 				v1 = ctorFieldVal(fields[1], args)

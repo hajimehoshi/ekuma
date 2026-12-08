@@ -32,7 +32,7 @@ type Test262 struct {
 	NewSourceModule      func(*ekuma.Realm, string, string) *ekuma.Module
 
 	// ParseConservativeScript is [ekuma.Realm.ParseScript] without the compiler's assignment shortcuts.
-	ParseConservativeScript parseFunc
+	ParseConservativeScript func(context.Context, *ekuma.Realm, string, string) (*ekuma.Script, error)
 }
 
 // parseFunc parses a script of a realm with a name and a source text.

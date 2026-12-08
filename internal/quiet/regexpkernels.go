@@ -870,24 +870,15 @@ func replaceRegExpSubst(q Context, r *storage.Object, re *regexp.Regexp, s stora
 	return q.NewASCIIString(wtf8.String(b.String())), true
 }
 
-// regExpPattern is the pattern that a RegExp object had.
-type regExpPattern struct {
-	Source  wtf8.String
-	Matcher *regexp.Regexp
-}
-
-// UnmodifiedPattern returns the pattern of r when [Context.UnmodifiedRegExpMatcher]
+// UnmodifiedPattern returns the source and matcher of r when [Context.UnmodifiedRegExpMatcher]
 // accepts r. It reports false otherwise.
-func UnmodifiedPattern(q Context, r *storage.Object) (regExpPattern, bool) {
+func UnmodifiedPattern(q Context, r *storage.Object) (wtf8.String, *regexp.Regexp, bool) {
 	m := q.UnmodifiedRegExpMatcher(r)
 	if m == nil {
-		return regExpPattern{}, false
+		return "", nil, false
 	}
 	src, _ := r.RegExpOriginal()
-	return regExpPattern{
-		Source:  src,
-		Matcher: m,
-	}, true
+	return src, m, true
 }
 
 // AdvanceStringIndex implements AdvanceStringIndex.

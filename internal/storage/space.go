@@ -4,6 +4,7 @@
 package storage
 
 import (
+	"slices"
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/regexp"
@@ -23,9 +24,9 @@ type Space struct {
 	// Poller comes first, as the interpreter loop reads its flag often.
 	Poller
 
-	Keys keys
+	keys keys
 
-	Strings stringTable
+	strings stringTable
 
 	// MissHolder holds undefined in its one slot, where the cache entries of properties that
 	// were not found point.
@@ -57,14 +58,14 @@ type Space struct {
 	// matchResultShapes are the shapes of RegExp match results of the realm that made them last.
 	matchResultShapes matchResultShapes
 
-	Builtins builtinLayout
+	builtins builtinLayout
 
 	// MaxBigIntResultBits is the bit limit for checked BigInt results.
 	// Tests lower it to exercise overflow with small operands.
 	MaxBigIntResultBits int64
 
-	// SymbolRegistry is the GlobalSymbolRegistry List, by key.
-	SymbolRegistry map[wtf8.String]*Object
+	// symbolRegistry is the GlobalSymbolRegistry List, by key.
+	symbolRegistry map[wtf8.String]*Object
 
 	// keptObjects is the [[KeptAlive]] list.
 	keptObjects keptObjects
@@ -122,4 +123,15 @@ func (sp *Space) InitMissHolder(s *Shape) {
 	o.pinned = PinnedSlots
 	o.InitSlots(w.storage[:])
 	sp.MissHolder = o
+}
+
+// InternedStringCount returns the number of entries in the interned string table of sp.
+func (sp *Space) InternedStringCount() int {
+	return len(sp.strings.interned.entries)
+}
+
+// BuiltinHolders returns a copy of the objects that received a private shape during built-in
+// initialization.
+func (sp *Space) BuiltinHolders() []*Object {
+	return slices.Clone(sp.builtins.objects)
 }

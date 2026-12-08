@@ -54,25 +54,25 @@ func (c ConcatCount) Both() ConcatCount {
 
 // StringBuf is an append-only byte buffer shared by a chain of concatenated strings.
 type StringBuf struct {
-	Buf []byte
+	buf []byte
 }
 
 func (b *StringBuf) Len() int {
-	return len(b.Buf)
+	return len(b.buf)
 }
 
 func (b *StringBuf) Room() int {
-	return cap(b.Buf)
+	return cap(b.buf)
 }
 
 func (b *StringBuf) Extend(n int) []byte {
-	b.Buf = b.Buf[:n]
-	return b.Buf
+	b.buf = b.buf[:n]
+	return b.buf
 }
 
 func (b *StringBuf) Grow(n int) {
-	if cap(b.Buf)-len(b.Buf) < n {
-		b.Buf = slices.Grow(b.Buf, n)
+	if cap(b.buf)-len(b.buf) < n {
+		b.buf = slices.Grow(b.buf, n)
 	}
 }
 
@@ -80,39 +80,39 @@ func (b *StringBuf) Grow(n int) {
 const maxDoubleCap = 1 << 20
 
 func (b *StringBuf) growDouble(need int) {
-	newCap := max(cap(b.Buf)*2, len(b.Buf)+need)
-	if newCap > MaxStringLength && len(b.Buf)+need <= MaxStringLength {
+	newCap := max(cap(b.buf)*2, len(b.buf)+need)
+	if newCap > MaxStringLength && len(b.buf)+need <= MaxStringLength {
 		newCap = MaxStringLength
 	}
-	nb := make([]byte, len(b.Buf), newCap)
-	copy(nb, b.Buf)
-	b.Buf = nb
+	nb := make([]byte, len(b.buf), newCap)
+	copy(nb, b.buf)
+	b.buf = nb
 }
 
 func (b *StringBuf) WriteString(s string) {
-	if len(s) > cap(b.Buf)-len(b.Buf) && cap(b.Buf) < maxDoubleCap {
+	if len(s) > cap(b.buf)-len(b.buf) && cap(b.buf) < maxDoubleCap {
 		b.growDouble(len(s))
 	}
-	b.Buf = append(b.Buf, s...)
+	b.buf = append(b.buf, s...)
 }
 
 func (b *StringBuf) Write(p []byte) {
-	if len(p) > cap(b.Buf)-len(b.Buf) && cap(b.Buf) < maxDoubleCap {
+	if len(p) > cap(b.buf)-len(b.buf) && cap(b.buf) < maxDoubleCap {
 		b.growDouble(len(p))
 	}
-	b.Buf = append(b.Buf, p...)
+	b.buf = append(b.buf, p...)
 }
 
 func (b *StringBuf) WriteByte(c byte) error {
-	if cap(b.Buf) == len(b.Buf) && cap(b.Buf) < maxDoubleCap {
+	if cap(b.buf) == len(b.buf) && cap(b.buf) < maxDoubleCap {
 		b.growDouble(1)
 	}
-	b.Buf = append(b.Buf, c)
+	b.buf = append(b.buf, c)
 	return nil
 }
 
 func (b *StringBuf) String() string {
-	return unsafe.String(unsafe.SliceData(b.Buf), len(b.Buf))
+	return unsafe.String(unsafe.SliceData(b.buf), len(b.buf))
 }
 
 // ReversedBuilder holds the reversed contents of the reversed strings made from it.
@@ -148,7 +148,7 @@ func NextWrapCount(ca, cm, cb ConcatCount) ConcatCount {
 // TailBuilder returns the builder whose tail the string o is, or nil.
 func TailBuilder(o *Object) *StringBuf {
 	if p := o.stringBuilder(); p != nil && o.flags&ObjReversed == 0 {
-		if sb := (*StringBuf)(p); len(sb.Buf) == len(o.Text()) {
+		if sb := (*StringBuf)(p); len(sb.buf) == len(o.Text()) {
 			return sb
 		}
 	}
@@ -158,7 +158,7 @@ func TailBuilder(o *Object) *StringBuf {
 // HeadBuilder returns the builder whose head the string o is, or nil.
 func HeadBuilder(o *Object) *ReversedBuilder {
 	if p := o.stringBuilder(); p != nil && o.flags&ObjReversed != 0 {
-		if rb := (*ReversedBuilder)(p); len(rb.Sb.Buf) == len(o.Text()) {
+		if rb := (*ReversedBuilder)(p); len(rb.Sb.buf) == len(o.Text()) {
 			return rb
 		}
 	}
@@ -371,7 +371,7 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 	if bLen == 0 {
 		return Value{o: a}, true
 	}
-	old := len(sb.Buf)
+	old := len(sb.buf)
 	if bLen > MaxStringLength-old {
 		return Value{}, false
 	}
@@ -387,10 +387,10 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 		if !shortstrings.IsASCII(data) {
 			return Value{}, false
 		}
-		if old+8 <= cap(sb.Buf) {
-			dst := sb.Buf[:old+bLen]
+		if old+8 <= cap(sb.buf) {
+			dst := sb.buf[:old+bLen]
 			binary.LittleEndian.PutUint64(dst[old:old+8], data)
-			sb.Buf = dst
+			sb.buf = dst
 		} else {
 			bytes := shortstrings.Bytes(data)
 			sb.Write(bytes[:bLen])
@@ -606,9 +606,9 @@ func (r *RealmPart) newBufferedString(s wtf8.String, flags uint8, builder any, m
 
 // DequeBuf is a double-ended byte buffer shared by a chain of two-sided concatenated strings.
 type DequeBuf struct {
-	Buf   []byte
-	Start int
-	End   int
+	buf   []byte
+	start int
+	end   int
 }
 
 // NewDequeBuf returns a double-ended buffer sized for initialLen bytes centered with slack.
@@ -617,67 +617,67 @@ func NewDequeBuf(initialLen int) *DequeBuf {
 	c := min(max(64, initialLen+slack), MaxStringLength)
 	start := (c - initialLen) / 2
 	return &DequeBuf{
-		Buf:   make([]byte, c),
-		Start: start,
-		End:   start,
+		buf:   make([]byte, c),
+		start: start,
+		end:   start,
 	}
 }
 
 func (d *DequeBuf) String() wtf8.String {
-	if d.End == d.Start {
+	if d.end == d.start {
 		return ""
 	}
-	return wtf8.String(unsafe.String(&d.Buf[d.Start], d.End-d.Start))
+	return wtf8.String(unsafe.String(&d.buf[d.start], d.end-d.start))
 }
 
 func (d *DequeBuf) grow(pre, suf int) {
-	live := d.End - d.Start
+	live := d.end - d.start
 	total := pre + live + suf
-	newCap := max(len(d.Buf)+len(d.Buf)/2, total+total/2, 64)
+	newCap := max(len(d.buf)+len(d.buf)/2, total+total/2, 64)
 	if newCap > MaxStringLength {
 		newCap = max(total, MaxStringLength)
 	}
 	nb := make([]byte, newCap)
 	newStart := (newCap - total) / 2
-	copy(nb[newStart+pre:], d.Buf[d.Start:d.End])
-	d.Buf = nb
-	d.Start = newStart + pre
-	d.End = d.Start + live
+	copy(nb[newStart+pre:], d.buf[d.start:d.end])
+	d.buf = nb
+	d.start = newStart + pre
+	d.end = d.start + live
 }
 
 func (d *DequeBuf) Prepend(s wtf8.String) {
 	if len(s) == 0 {
 		return
 	}
-	if len(s) > d.Start {
+	if len(s) > d.start {
 		d.grow(len(s), 0)
 	}
-	d.Start -= len(s)
-	copy(d.Buf[d.Start:], s)
+	d.start -= len(s)
+	copy(d.buf[d.start:], s)
 }
 
 func (d *DequeBuf) Append(s wtf8.String) {
 	if len(s) == 0 {
 		return
 	}
-	if d.End+len(s) > len(d.Buf) {
+	if d.end+len(s) > len(d.buf) {
 		d.grow(0, len(s))
 	}
-	copy(d.Buf[d.End:], s)
-	d.End += len(s)
+	copy(d.buf[d.end:], s)
+	d.end += len(s)
 }
 
 func (d *DequeBuf) Wrap(pre, suf wtf8.String) {
-	if len(pre) > d.Start || d.End+len(suf) > len(d.Buf) {
+	if len(pre) > d.start || d.end+len(suf) > len(d.buf) {
 		d.grow(len(pre), len(suf))
 	}
 	if len(pre) > 0 {
-		d.Start -= len(pre)
-		copy(d.Buf[d.Start:], pre)
+		d.start -= len(pre)
+		copy(d.buf[d.start:], pre)
 	}
 	if len(suf) > 0 {
-		copy(d.Buf[d.End:], suf)
-		d.End += len(suf)
+		copy(d.buf[d.end:], suf)
+		d.end += len(suf)
 	}
 }
 
@@ -687,7 +687,7 @@ func DequeBuilder(o *Object) *DequeBuf {
 		return nil
 	}
 	d, ok := o.ExtState().(*DequeBuf)
-	if !ok || d == nil || d.End-d.Start != len(o.Text()) {
+	if !ok || d == nil || d.end-d.start != len(o.Text()) {
 		return nil
 	}
 	return d

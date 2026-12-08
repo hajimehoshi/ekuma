@@ -101,7 +101,7 @@ const (
 
 // keys are the symbol property keys that the engine itself uses.
 type keys struct {
-	WellKnown [WellKnownSymbolCount]*Object
+	wellKnown [WellKnownSymbolCount]*Object
 }
 
 // Key returns the string property key k.
@@ -111,5 +111,5 @@ func (sp *Space) Key(k CommonKey) *Object {
 
 // WellKnownSymbol returns the well-known symbol s.
 func (sp *Space) WellKnownSymbol(s WellKnownSymbol) *Object {
-	return sp.Keys.WellKnown[s]
+	return sp.keys.wellKnown[s]
 }

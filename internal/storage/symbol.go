@@ -38,21 +38,21 @@ func NewPrivateName(desc wtf8.String) *Object {
 // RegisteredSymbol returns the symbol of the GlobalSymbolRegistry List with the key key,
 // which it adds when there is none.
 func (sp *Space) RegisteredSymbol(key wtf8.String) *Object {
-	if s, ok := sp.SymbolRegistry[key]; ok {
+	if s, ok := sp.symbolRegistry[key]; ok {
 		return s
 	}
-	if sp.SymbolRegistry == nil {
-		sp.SymbolRegistry = map[wtf8.String]*Object{}
+	if sp.symbolRegistry == nil {
+		sp.symbolRegistry = map[wtf8.String]*Object{}
 	}
 	s := sp.NewSymbol(key, true)
-	sp.SymbolRegistry[key] = s
+	sp.symbolRegistry[key] = s
 	return s
 }
 
 // KeyForSymbol implements KeyForSymbol: it returns the key of the symbol sym in the
 // GlobalSymbolRegistry List, and reports whether sym is in it.
 func (sp *Space) KeyForSymbol(sym *Object) (wtf8.String, bool) {
-	if r, ok := sp.SymbolRegistry[sym.Text()]; !ok || r != sym {
+	if r, ok := sp.symbolRegistry[sym.Text()]; !ok || r != sym {
 		return "", false
 	}
 	return sym.Text(), true

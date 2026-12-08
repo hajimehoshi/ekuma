@@ -11,7 +11,7 @@ import (
 
 // BuiltinGlobalSpec describes a standard global property installed lazily on a realm's global object.
 type BuiltinGlobalSpec struct {
-	Name   wtf8.String
+	name   wtf8.String
 	Flags  uint8
 	Family BuiltinFamily
 }
@@ -27,74 +27,74 @@ const (
 // builtinGlobalSpecs lists all standard global properties in canonical creation order.
 // Intl is last so it can be enabled conditionally when package intl is imported.
 var builtinGlobalSpecs = [...]BuiltinGlobalSpec{
-	builtinGlobalThis:      {Name: "globalThis", Flags: FlagsHidden},
-	builtinGlobalUndefined: {Name: "undefined", Flags: 0},
-	builtinGlobalNaN:       {Name: "NaN", Flags: 0},
-	builtinGlobalInfinity:  {Name: "Infinity", Flags: 0},
+	builtinGlobalThis:      {name: "globalThis", Flags: FlagsHidden},
+	builtinGlobalUndefined: {name: "undefined", Flags: 0},
+	builtinGlobalNaN:       {name: "NaN", Flags: 0},
+	builtinGlobalInfinity:  {name: "Infinity", Flags: 0},
 
-	{Name: "Object", Flags: FlagsHidden, Family: FamilyObject},
-	{Name: "Function", Flags: FlagsHidden, Family: FamilyFunction},
-	{Name: "Error", Flags: FlagsHidden, Family: FamilyError},
-	{Name: "TypeError", Flags: FlagsHidden, Family: FamilyError},
-	{Name: "RangeError", Flags: FlagsHidden, Family: FamilyError},
-	{Name: "ReferenceError", Flags: FlagsHidden, Family: FamilyError},
-	{Name: "SyntaxError", Flags: FlagsHidden, Family: FamilyError},
-	{Name: "EvalError", Flags: FlagsHidden, Family: FamilyError},
-	{Name: "URIError", Flags: FlagsHidden, Family: FamilyError},
-	{Name: "AggregateError", Flags: FlagsHidden, Family: FamilyError},
-	{Name: "SuppressedError", Flags: FlagsHidden, Family: FamilyError},
-	{Name: "Array", Flags: FlagsHidden, Family: FamilyArray},
-	{Name: "String", Flags: FlagsHidden, Family: FamilyString},
-	{Name: "RegExp", Flags: FlagsHidden, Family: FamilyRegExp},
-	{Name: "Number", Flags: FlagsHidden, Family: FamilyNumber},
-	{Name: "Boolean", Flags: FlagsHidden, Family: FamilyBoolean},
-	{Name: "Symbol", Flags: FlagsHidden, Family: FamilySymbol},
-	{Name: "BigInt", Flags: FlagsHidden, Family: FamilyBigInt},
-	{Name: "Math", Flags: FlagsHidden, Family: FamilyMath},
-	{Name: "Iterator", Flags: FlagsHidden, Family: FamilyIterators},
-	{Name: "JSON", Flags: FlagsHidden, Family: FamilyJSON},
-	{Name: "Reflect", Flags: FlagsHidden, Family: FamilyReflect},
-	{Name: "Proxy", Flags: FlagsHidden, Family: FamilyProxy},
-	{Name: "Map", Flags: FlagsHidden, Family: FamilyMap},
-	{Name: "Set", Flags: FlagsHidden, Family: FamilySet},
-	{Name: "WeakMap", Flags: FlagsHidden, Family: FamilyWeakMap},
-	{Name: "WeakSet", Flags: FlagsHidden, Family: FamilyWeakSet},
-	{Name: "WeakRef", Flags: FlagsHidden, Family: FamilyWeakRef},
-	{Name: "FinalizationRegistry", Flags: FlagsHidden, Family: FamilyFinalizationRegistry},
-	{Name: "Date", Flags: FlagsHidden, Family: FamilyDate},
-	{Name: "Temporal", Flags: FlagsHidden, Family: FamilyTemporal},
-	{Name: "ShadowRealm", Flags: FlagsHidden, Family: FamilyShadowRealm},
-	{Name: "Promise", Flags: FlagsHidden, Family: FamilyPromise},
-	{Name: "DisposableStack", Flags: FlagsHidden, Family: FamilyDisposableStacks},
-	{Name: "AsyncDisposableStack", Flags: FlagsHidden, Family: FamilyDisposableStacks},
-	{Name: "ArrayBuffer", Flags: FlagsHidden, Family: FamilyBinary},
-	{Name: "SharedArrayBuffer", Flags: FlagsHidden, Family: FamilyBinary},
-	{Name: "Int8Array", Flags: FlagsHidden, Family: FamilyBinary},
-	{Name: "Uint8Array", Flags: FlagsHidden, Family: FamilyBinary},
-	{Name: "Uint8ClampedArray", Flags: FlagsHidden, Family: FamilyBinary},
-	{Name: "Int16Array", Flags: FlagsHidden, Family: FamilyBinary},
-	{Name: "Uint16Array", Flags: FlagsHidden, Family: FamilyBinary},
-	{Name: "Int32Array", Flags: FlagsHidden, Family: FamilyBinary},
-	{Name: "Uint32Array", Flags: FlagsHidden, Family: FamilyBinary},
-	{Name: "Float16Array", Flags: FlagsHidden, Family: FamilyBinary},
-	{Name: "Float32Array", Flags: FlagsHidden, Family: FamilyBinary},
-	{Name: "Float64Array", Flags: FlagsHidden, Family: FamilyBinary},
-	{Name: "BigInt64Array", Flags: FlagsHidden, Family: FamilyBinary},
-	{Name: "BigUint64Array", Flags: FlagsHidden, Family: FamilyBinary},
-	{Name: "DataView", Flags: FlagsHidden, Family: FamilyBinary},
-	{Name: "Atomics", Flags: FlagsHidden, Family: FamilyAtomics},
-	{Name: "eval", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
-	{Name: "isNaN", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
-	{Name: "isFinite", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
-	{Name: "parseFloat", Flags: FlagsHidden, Family: FamilyParseFunctions},
-	{Name: "parseInt", Flags: FlagsHidden, Family: FamilyParseFunctions},
-	{Name: "decodeURI", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
-	{Name: "decodeURIComponent", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
-	{Name: "encodeURI", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
-	{Name: "encodeURIComponent", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
-	{Name: "escape", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
-	{Name: "unescape", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
-	{Name: "Intl", Flags: FlagsHidden, Family: FamilyIntl},
+	{name: "Object", Flags: FlagsHidden, Family: FamilyObject},
+	{name: "Function", Flags: FlagsHidden, Family: FamilyFunction},
+	{name: "Error", Flags: FlagsHidden, Family: FamilyError},
+	{name: "TypeError", Flags: FlagsHidden, Family: FamilyError},
+	{name: "RangeError", Flags: FlagsHidden, Family: FamilyError},
+	{name: "ReferenceError", Flags: FlagsHidden, Family: FamilyError},
+	{name: "SyntaxError", Flags: FlagsHidden, Family: FamilyError},
+	{name: "EvalError", Flags: FlagsHidden, Family: FamilyError},
+	{name: "URIError", Flags: FlagsHidden, Family: FamilyError},
+	{name: "AggregateError", Flags: FlagsHidden, Family: FamilyError},
+	{name: "SuppressedError", Flags: FlagsHidden, Family: FamilyError},
+	{name: "Array", Flags: FlagsHidden, Family: FamilyArray},
+	{name: "String", Flags: FlagsHidden, Family: FamilyString},
+	{name: "RegExp", Flags: FlagsHidden, Family: FamilyRegExp},
+	{name: "Number", Flags: FlagsHidden, Family: FamilyNumber},
+	{name: "Boolean", Flags: FlagsHidden, Family: FamilyBoolean},
+	{name: "Symbol", Flags: FlagsHidden, Family: FamilySymbol},
+	{name: "BigInt", Flags: FlagsHidden, Family: FamilyBigInt},
+	{name: "Math", Flags: FlagsHidden, Family: FamilyMath},
+	{name: "Iterator", Flags: FlagsHidden, Family: FamilyIterators},
+	{name: "JSON", Flags: FlagsHidden, Family: FamilyJSON},
+	{name: "Reflect", Flags: FlagsHidden, Family: FamilyReflect},
+	{name: "Proxy", Flags: FlagsHidden, Family: FamilyProxy},
+	{name: "Map", Flags: FlagsHidden, Family: FamilyMap},
+	{name: "Set", Flags: FlagsHidden, Family: FamilySet},
+	{name: "WeakMap", Flags: FlagsHidden, Family: FamilyWeakMap},
+	{name: "WeakSet", Flags: FlagsHidden, Family: FamilyWeakSet},
+	{name: "WeakRef", Flags: FlagsHidden, Family: FamilyWeakRef},
+	{name: "FinalizationRegistry", Flags: FlagsHidden, Family: FamilyFinalizationRegistry},
+	{name: "Date", Flags: FlagsHidden, Family: FamilyDate},
+	{name: "Temporal", Flags: FlagsHidden, Family: FamilyTemporal},
+	{name: "ShadowRealm", Flags: FlagsHidden, Family: FamilyShadowRealm},
+	{name: "Promise", Flags: FlagsHidden, Family: FamilyPromise},
+	{name: "DisposableStack", Flags: FlagsHidden, Family: FamilyDisposableStacks},
+	{name: "AsyncDisposableStack", Flags: FlagsHidden, Family: FamilyDisposableStacks},
+	{name: "ArrayBuffer", Flags: FlagsHidden, Family: FamilyBinary},
+	{name: "SharedArrayBuffer", Flags: FlagsHidden, Family: FamilyBinary},
+	{name: "Int8Array", Flags: FlagsHidden, Family: FamilyBinary},
+	{name: "Uint8Array", Flags: FlagsHidden, Family: FamilyBinary},
+	{name: "Uint8ClampedArray", Flags: FlagsHidden, Family: FamilyBinary},
+	{name: "Int16Array", Flags: FlagsHidden, Family: FamilyBinary},
+	{name: "Uint16Array", Flags: FlagsHidden, Family: FamilyBinary},
+	{name: "Int32Array", Flags: FlagsHidden, Family: FamilyBinary},
+	{name: "Uint32Array", Flags: FlagsHidden, Family: FamilyBinary},
+	{name: "Float16Array", Flags: FlagsHidden, Family: FamilyBinary},
+	{name: "Float32Array", Flags: FlagsHidden, Family: FamilyBinary},
+	{name: "Float64Array", Flags: FlagsHidden, Family: FamilyBinary},
+	{name: "BigInt64Array", Flags: FlagsHidden, Family: FamilyBinary},
+	{name: "BigUint64Array", Flags: FlagsHidden, Family: FamilyBinary},
+	{name: "DataView", Flags: FlagsHidden, Family: FamilyBinary},
+	{name: "Atomics", Flags: FlagsHidden, Family: FamilyAtomics},
+	{name: "eval", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
+	{name: "isNaN", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
+	{name: "isFinite", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
+	{name: "parseFloat", Flags: FlagsHidden, Family: FamilyParseFunctions},
+	{name: "parseInt", Flags: FlagsHidden, Family: FamilyParseFunctions},
+	{name: "decodeURI", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
+	{name: "decodeURIComponent", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
+	{name: "encodeURI", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
+	{name: "encodeURIComponent", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
+	{name: "escape", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
+	{name: "unescape", Flags: FlagsHidden, Family: FamilyGlobalFunctions},
+	{name: "Intl", Flags: FlagsHidden, Family: FamilyIntl},
 }
 
 const (
@@ -110,7 +110,7 @@ var (
 func init() {
 	builtinGlobalByName = make(map[wtf8.String]uint8, len(builtinGlobalSpecs))
 	for i, spec := range builtinGlobalSpecs {
-		builtinGlobalByName[spec.Name] = uint8(i)
+		builtinGlobalByName[spec.name] = uint8(i)
 		bit := uint64(1) << (uint(i) & 63)
 		builtinGlobalsMaskIntl[i>>6] |= bit
 		if spec.Family != FamilyIntl {
@@ -225,7 +225,7 @@ func (r *RealmPart) FlushPendingGlobals() {
 		if r.pendingGlobals[id>>6]&(1<<(uint(id)&63)) == 0 {
 			continue
 		}
-		r.MaterializePendingGlobalSlot(uint8(id), r.Intern(spec.Name))
+		r.MaterializePendingGlobalSlot(uint8(id), r.Intern(spec.name))
 	}
 }
 
@@ -236,7 +236,7 @@ func (r *RealmPart) AppendCanonicalGlobalKeys(keys []PropKey) []PropKey {
 		if r.canonicalGlobals[id>>6]&(1<<(uint(id)&63)) == 0 {
 			continue
 		}
-		keys = append(keys, NamedKey(r.Intern(spec.Name)))
+		keys = append(keys, NamedKey(r.Intern(spec.name)))
 	}
 	return keys
 }

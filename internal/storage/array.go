@@ -3059,8 +3059,8 @@ func (r *RealmPart) NewObjectFromProperties(keys []PropKey, vals []Value) *Objec
 		// A transition exists only for a key that the shape does not have.
 		if s := o.shape; !s.Private {
 			if t := s.Transitions.Get(ShapeKey{
-				Key:   k.Key,
-				Flags: FlagsData,
+				key:   k.Key,
+				flags: FlagsData,
 			}); t != nil {
 				o.shape = t
 				o.AppendSlot(v)

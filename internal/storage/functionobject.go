@@ -286,7 +286,7 @@ func (r *RealmPart) Materialize(o *Object) {
 	}
 	var length int32
 	if f.Info != nil {
-		length = f.Info.Length
+		length = f.Info.length
 	}
 	r.Add(o, r.Key(KeyLength), Number(float64(length)), FlagConfigurable)
 	r.Add(o, r.Key(KeyName), r.SharedString(f.NativeName()), FlagConfigurable)

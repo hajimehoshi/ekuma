@@ -10,8 +10,8 @@ import (
 
 // stringTable holds the dynamically interned strings of an agent.
 type stringTable struct {
-	// Interned maps a string to its property key.
-	Interned sweptTable[wtf8.String, Object]
+	// interned maps a string to its property key.
+	interned sweptTable[wtf8.String, Object]
 
 	// addedBytes tracks key bytes added since the last byte-triggered sweep.
 	addedBytes int
@@ -206,7 +206,7 @@ func (sp *Space) InitWellKnownSymbols() {
 			text:  name,
 			tail:  objectTail{ext: true},
 		}
-		sp.Keys.WellKnown[i] = t.Init()
+		sp.keys.wellKnown[i] = t.Init()
 	}
 }
 
@@ -232,7 +232,7 @@ func EmptyString() Value {
 
 // lookup returns the property key of the string s, or nil if s is not interned.
 func (t *stringTable) lookup(s wtf8.String) *Object {
-	return t.Interned.get(s)
+	return t.interned.get(s)
 }
 
 // add creates the property key of the string s, which must not be interned, with the shape
@@ -253,10 +253,10 @@ func (t *stringTable) add(s wtf8.String, stringShape *Shape) *Object {
 	}
 	t.addedBytes += len(s)
 	if t.addedBytes >= internedBytesMinSweep {
-		t.Interned.sweep(isKept)
+		t.interned.sweep(isKept)
 		t.addedBytes = 0
 	}
-	t.Interned.put(s, o, internedMinSweep, len(s) > 1024, isKept)
+	t.interned.put(s, o, internedMinSweep, len(s) > 1024, isKept)
 	return o
 }
 
@@ -278,7 +278,7 @@ func (sp *Space) lookupInterned(s wtf8.String) *Object {
 	if len(s) == 1 && s[0] < 0x80 {
 		return sharedStrings.ascii[s[0]].o
 	}
-	if o := sp.Strings.lookup(s); o != nil {
+	if o := sp.strings.lookup(s); o != nil {
 		return o
 	}
 	if ref, ok := fixedStringMap[s]; ok {
@@ -295,7 +295,7 @@ func (r *RealmPart) Intern(s wtf8.String) *Object {
 	if o := r.lookupInterned(s); o != nil {
 		return o
 	}
-	return r.Strings.add(s, r.Shapes.String)
+	return r.strings.add(s, r.Shapes.String)
 }
 
 // isKept reports whether the interned string o is kept alive with its agent.

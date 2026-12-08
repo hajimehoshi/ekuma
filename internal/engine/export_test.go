@@ -25,7 +25,7 @@ func NewExecutionContextWithBigIntResultLimit(maxBits int64) *ExecutionContext {
 
 // InternedCount returns the number of entries in the table of interned strings of cx.
 func InternedCount(cx *ExecutionContext) int {
-	return len(cx.Strings.Interned.Entries)
+	return cx.InternedStringCount()
 }
 
 // ObjectTransitionCount returns the number of transitions from the empty shape of the objects
@@ -362,7 +362,7 @@ func CorruptCaches(f storage.Value) {
 // BuiltinHolders returns the objects that have got a private shape since the creation of the
 // built-in objects of cx started. It is empty once their creation has ended.
 func BuiltinHolders(cx *ExecutionContext) []*storage.Object {
-	return slices.Clone(cx.Builtins.Objects)
+	return cx.BuiltinHolders()
 }
 
 // InitAllBuiltins initializes all lazy built-in families of cx.
