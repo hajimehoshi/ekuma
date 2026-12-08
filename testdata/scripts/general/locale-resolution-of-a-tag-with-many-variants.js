@@ -8,11 +8,7 @@ flags: [onlyStrict]
 
 var variants = [];
 for (var i = 0; i < 400000; i++) {
-	var v = "a";
-	for (var k = 0, x = i; k < 5; k++, x = Math.floor(x / 26)) {
-		v += String.fromCharCode(97 + x % 26);
-	}
-	variants.push(v + "b");
+	variants.push(100000 + i);
 }
 var tag = "en-" + variants.join("-");
 assert.sameValue(new Intl.NumberFormat(tag).resolvedOptions().locale, "en", "NumberFormat");
