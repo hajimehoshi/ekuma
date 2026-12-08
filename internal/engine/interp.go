@@ -1347,9 +1347,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpSetIndex, bytecode.OpSetIndexStrict:
-			// OpSetIndexInt's case below has these fast paths for the key in the instruction, apart
-			// from the append to packed ints and the typed arrays other than Int32Array,
-			// Uint32Array and Float64Array; a change to a shared one belongs in both.
+			// OpSetIndexInt's case below has these fast paths for the key in the instruction, and
+			// its Int32Array, Uint32Array and Float64Array stores also do a fused store of the next
+			// instruction; a change to a shared one belongs in both.
 			v, k, rhsReg := regs[i.A], regs[i.B], i.C
 			if o := v.O; o != nil && k.O == storage.NumberObject {
 				j := int(k.N)
@@ -3768,9 +3768,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpSetIndexInt, bytecode.OpSetIndexIntStrict:
-			// The fast paths of OpSetIndex's case, in the same order, for the key b, without the
-			// append to packed ints and with only the typed arrays of Int32, Uint32 and Float64
-			// elements, whose store also does a fused store of the next instruction.
+			// The fast paths of OpSetIndex's case, in the same order, for the key b. The stores to
+			// typed arrays of Int32, Uint32 and Float64 elements also do a fused store of the next
+			// instruction.
 			j, rhsReg, fuse := int(i.B), i.C, i.FuseNext
 			if o := regs[i.A].O; o != nil {
 				if o.Pinned&storage.PackedMask != 0 {
@@ -7050,14 +7050,19 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			}
 			f, this = this.O, thisArg
 			argBase = cx.sp
+			extra := tailCalleeRegs(f)
 			if !hasList {
 				argc = 0
 			} else if a.O.ElementsPlain() {
 				argc = a.O.ElemCount()
-				cx.ensureStack(argBase + argc)
+				cx.ensureStack(argBase + argc + extra)
 				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], a.O)
+			} else if ta, n, ok := cx.tailTypedArray(r, a); ok {
+				argc = n
+				cx.ensureStack(argBase + argc + extra)
+				storage.CopyTypedArrayTo(cx.stack[argBase:argBase+argc], ta)
 			} else {
-				argc = cx.tailArrayLike(r, a, argBase)
+				argc = cx.tailArrayLike(r, a, argBase, extra)
 			}
 			continue
 		case r.Intrinsics[storage.IntrinsicReflectApply]:
@@ -7081,12 +7086,17 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			}
 			f, this = target.O, thisArg
 			argBase = cx.sp
+			extra := tailCalleeRegs(f)
 			if a.O.ElementsPlain() {
 				argc = a.O.ElemCount()
-				cx.ensureStack(argBase + argc)
+				cx.ensureStack(argBase + argc + extra)
 				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], a.O)
+			} else if ta, n, ok := cx.tailTypedArray(r, a); ok {
+				argc = n
+				cx.ensureStack(argBase + argc + extra)
+				storage.CopyTypedArrayTo(cx.stack[argBase:argBase+argc], ta)
 			} else {
-				argc = cx.tailArrayLike(r, a, argBase)
+				argc = cx.tailArrayLike(r, a, argBase, extra)
 			}
 			continue
 		}
@@ -7095,9 +7105,54 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 	return f, this, argBase, argc
 }
 
+// tailCalleeRegs returns the stack slots that replaceFrame needs above the arguments of f.
+func tailCalleeRegs(f *storage.Object) int {
+	if f == nil || f.Fn == nil {
+		return 0
+	}
+	c := f.Fn.Code
+	if c == nil || c.IsGenerator || c.IsAsync || f.Fn.ClassConstructor {
+		return 0
+	}
+	c.Prepare()
+	return c.Nregs + 1
+}
+
+// tailTypedArray returns the TypedArray state and length of a in realm r when its elements can
+// be copied directly during tail call unwrapping.
+func (cx *ExecutionContext) tailTypedArray(r *storage.RealmPart, a storage.Value) (*storage.TypedArray, int, bool) {
+	if a.O.Class != storage.ClassTypedArray {
+		return nil, 0, false
+	}
+	rcx := cx.contextOf(r)
+	lr := rcx.Lookup(a.O, rcx.Key(storage.KeyLength))
+	if lr.Kind != storage.LookupSlot {
+		return nil, 0, false
+	}
+	_, getter, _ := rcx.space.ReadNamedSlot(a.O, lr.Holder, lr.Prop, nil)
+	if getter != rcx.Intrinsic(storage.IntrinsicTypedArrayPrototypeLengthGetter) {
+		return nil, 0, false
+	}
+	ta := a.O.ExtState().(*storage.TypedArray)
+	if ta.Type.IsBigInt() {
+		return nil, 0, false
+	}
+	n, _ := ta.Length()
+	if n > MaxCallArgs {
+		rcx.Run(func() {
+			rcx.ThrowRangeError("too many arguments")
+		})
+	}
+	if rcx.InterruptFlag.Load() {
+		rcx.Poll()
+	}
+	return ta, n, true
+}
+
 // tailArrayLike implements CreateListFromArrayLike for an object v in the realm r during
 // tail call unwrapping, writing the elements directly into the stack starting at dstBase.
-func (cx *ExecutionContext) tailArrayLike(r *storage.RealmPart, v storage.Value, dstBase int) int {
+// extra reserves stack space above the arguments for the callee's frame.
+func (cx *ExecutionContext) tailArrayLike(r *storage.RealmPart, v storage.Value, dstBase, extra int) int {
 	rcx := cx.contextOf(r)
 	if prev := rcx.activate(); prev != rcx {
 		defer prev.activate()
@@ -7120,13 +7175,13 @@ func (cx *ExecutionContext) tailArrayLike(r *storage.RealmPart, v storage.Value,
 			reserved = total
 		}
 	}
-	cx.ensureStack(dstBase + reserved)
+	cx.ensureStack(dstBase + reserved + extra)
 	cx.sp = dstBase + reserved
 	for i := range total {
 		rcx.PollStep()
 		if i == reserved {
 			reserved = min(reserved*2, total)
-			cx.ensureStack(dstBase + reserved)
+			cx.ensureStack(dstBase + reserved + extra)
 			cx.sp = dstBase + reserved
 		}
 		val := rcx.Index(v, uint32(i))
