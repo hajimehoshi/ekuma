@@ -1035,3 +1035,27 @@ func TestClassEscapeCaseFold(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultMaxStackLargeMatch(t *testing.T) {
+	re := mustCompile(t, `^(.|\n)*x`, "")
+	// 400,000 characters exceeds the former 1<<20 cap (~259k) and fits in 2<<20 (~518k).
+	input := wtf8.String(strings.Repeat("ab", 200000) + "x")
+	var m regexp.Matcher
+	got := re.Match(&m, input, 0, nil)
+	if !slices.Equal(got, []int{0, 400001, 399999, 400000}) {
+		t.Errorf("got %v, want [0 400001 399999 400000]", got)
+	}
+
+	// Lowering MaxStack on a reused Matcher must still enforce the smaller limit.
+	m.MaxStack = 100
+	var panicked any
+	func() {
+		defer func() {
+			panicked = recover()
+		}()
+		re.Match(&m, wtf8.String(strings.Repeat("a", 500)+"x"), 0, nil)
+	}()
+	if panicked != regexp.ErrStackOverflow {
+		t.Errorf("reused Matcher with lowered MaxStack: panic = %v, want ErrStackOverflow", panicked)
+	}
+}
