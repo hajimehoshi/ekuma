@@ -744,6 +744,168 @@ func TestCancelKeepsMailboxNotification(t *testing.T) {
 	}
 }
 
+func TestCancelInResolveWindowKeepsWaiter(t *testing.T) {
+	skipAgents(t)
+	for _, mode := range []string{"notified", "timed-out"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			var a, b ekuma.VM
+			sab, err := runScript(ctx, &a, "setup", `
+				const sab = new SharedArrayBuffer(16);
+				const ia = new Int32Array(sab);
+				var st = { w1: "pending", w2: "pending" };
+				Atomics.waitAsync(ia, 0, 0).value.then(v => { st.w1 = v; });
+				Atomics.waitAsync(ia, 1, 0, 5).value.then(v => { st.w2 = v; });
+				sab
+			`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := b.Global().Set(ctx, "sab", sab.SharedDataBlock()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &b, "notify", `Atomics.notify(new Int32Array(sab), 0)`); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(10 * time.Millisecond)
+
+			cause := errors.New("window-cancel")
+			cancelCtx, cancel := context.WithCancelCause(ctx)
+			defer cancel(nil)
+			var calls int
+			a.SetClock(func() time.Time {
+				calls++
+				if calls == 1 {
+					cancel(cause)
+					time.Sleep(2 * time.Millisecond)
+				}
+				return time.Now()
+			})
+			src := "1"
+			if mode == "timed-out" {
+				src = "Promise.resolve().then(() => 0); 1"
+			}
+			_, _ = runScript(cancelCtx, &a, "window", src)
+			a.SetClock(nil)
+
+			ok, err := a.AwaitJobs(ctx)
+			if err != nil {
+				t.Fatalf("AwaitJobs: %v", err)
+			}
+			if !ok {
+				t.Errorf("AwaitJobs = false, want true")
+			}
+			got, err := runScript(ctx, &a, "check", `st.w1 + "," + st.w2`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.String() != "ok,timed-out" {
+				t.Errorf("st = %q, want %q", got.String(), "ok,timed-out")
+			}
+		})
+	}
+}
+
+func TestWaitAsyncNotifyDuringMicrotasks(t *testing.T) {
+	skipAgents(t)
+	ctx := t.Context()
+	var a, b ekuma.VM
+	sab, err := runScript(ctx, &a, "setup", `
+		const sab = new SharedArrayBuffer(16);
+		const ia = new Int32Array(sab);
+		sab
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Global().Set(ctx, "sab", sab.SharedDataBlock()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Global().Set(ctx, "notifyB", a.FuncOf("notifyB", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+		v, err := runScript(ctx, &b, "notify", `Atomics.notify(new Int32Array(sab), 0)`)
+		return v.Float(), err
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runScript(ctx, &a, "starve", `
+		var done = false;
+		var steps = 0;
+		Atomics.waitAsync(ia, 0, 0).value.then(v => { done = v; });
+		(async function() {
+			while (!done && steps < 50000) {
+				await null;
+				steps++;
+				if (steps === 100) {
+					notifyB();
+				}
+			}
+		})();
+	`); err != nil {
+		t.Fatal(err)
+	}
+	done, err := a.Global().Get(ctx, "done")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.String() != "ok" {
+		t.Errorf("done = %q, want %q", done.String(), "ok")
+	}
+	steps, err := a.Global().Get(ctx, "steps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if steps.Float() >= 50000 {
+		t.Errorf("steps = %v, want < 50000", steps.Float())
+	}
+}
+
+func TestWaitAsyncNotifyBeforeTimeoutOrder(t *testing.T) {
+	skipAgents(t)
+	ctx := t.Context()
+	var a, b ekuma.VM
+	sab, err := runScript(ctx, &a, "setup", `
+		const sab = new SharedArrayBuffer(16);
+		const ia = new Int32Array(sab);
+		var order = [];
+		sab
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Global().Set(ctx, "sab", sab.SharedDataBlock()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Global().Set(ctx, "sleepMs", a.FuncOf("sleepMs", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+		time.Sleep(time.Duration(args[0].Float()) * time.Millisecond)
+		return nil, nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Global().Set(ctx, "notifyB", a.FuncOf("notifyB", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+		v, err := runScript(ctx, &b, "notify", `Atomics.notify(new Int32Array(sab), 0)`)
+		return v.Float(), err
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runScript(ctx, &a, "order", `
+		Atomics.waitAsync(ia, 0, 0, 50).value.then(v => order.push("w1:" + v));
+		Atomics.waitAsync(ia, 1, 0, 15).value.then(v => order.push("w2:" + v));
+		Promise.resolve().then(() => order.push("job"));
+		sleepMs(5);
+		notifyB();
+		sleepMs(30);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := runScript(ctx, &a, "check", `order.join(",")`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != "job,w1:ok,w2:timed-out" {
+		t.Errorf("order = %q, want %q", got.String(), "job,w1:ok,w2:timed-out")
+	}
+}
+
 func TestCancelDropsWaitAsyncReactions(t *testing.T) {
 	t.Run("SameAgentAsyncGenerator", func(t *testing.T) {
 		ctx := t.Context()

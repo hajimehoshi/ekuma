@@ -59,6 +59,10 @@ type waiterData struct {
 	// deadline is [[TimeoutTime]] of a waiter with a finite timeout.
 	deadline time.Time
 
+	// timedOut records that the waiter expired rather than being notified, so a discarded
+	// resolve job re-queued into the mailbox settles with "timed-out".
+	timedOut bool
+
 	// seq orders the waiters with the same deadline by their creation.
 	seq uint64
 
@@ -320,7 +324,7 @@ func (cx *ExecutionContext) NotifyWaiters(b *storage.ArrayBuffer, byteIndex int,
 		case w.Data.done != nil:
 			close(w.Data.done)
 		case w.Data.agent == cx.agent:
-			cx.resolveWaiter(w, "ok")
+			cx.resolveWaiter(w, "ok", false)
 		default:
 			w.Data.agent.post(w)
 		}
@@ -336,9 +340,15 @@ func (ag *agent) post(w *waiter) {
 }
 
 // resolveWaiter implements EnqueueResolveInAgentJob for the asynchronous waiter w of ag, which is
-// no longer in its list.
-func (ag *agent) resolveWaiter(w *waiter, result wtf8.String) {
+// no longer in its list. When preserve is true, dropJobs re-queues w into the mailbox if an
+// interruption discards the resolve job before it runs.
+func (ag *agent) resolveWaiter(w *waiter, result wtf8.String, preserve bool) {
 	ag.asyncWaiters.remove(w)
+	var saved *waiter
+	if preserve {
+		w.Data.timedOut = result == "timed-out"
+		saved = w
+	}
 	// Settling a waiter is an agent task. Its promise reactions use their own
 	// realms' microtask queues.
 	ag.jobs.enqueue(job{
@@ -346,17 +356,22 @@ func (ag *agent) resolveWaiter(w *waiter, result wtf8.String) {
 		promise:  w.Data.promise,
 		argument: w.Data.promiseContext.NewString(result),
 		context:  w.Data.promiseContext,
+		waiter:   saved,
 	})
 }
 
-// receiveNotifications queues the resolve jobs of the waiters that other agents notified,
-// and reports whether there were any.
+// receiveNotifications queues the resolve jobs of the waiters that other agents notified
+// (or whose resolve jobs were preserved across an interruption), and reports whether there were any.
 func (ag *agent) receiveNotifications() bool {
 	if ag.mailbox.isEmpty() {
 		return false
 	}
 	for _, w := range ag.mailbox.take() {
-		ag.resolveWaiter(w, "ok")
+		result := wtf8.String("ok")
+		if w.Data.timedOut {
+			result = "timed-out"
+		}
+		ag.resolveWaiter(w, result, true)
 	}
 	return true
 }
@@ -441,7 +456,7 @@ func (cx *ExecutionContext) expireWaiters() bool {
 		}
 		// A waiter that another agent notified first is in the mailbox.
 		if unlist(w) {
-			cx.resolveWaiter(w, "timed-out")
+			cx.resolveWaiter(w, "timed-out", true)
 			expired = true
 		}
 	}

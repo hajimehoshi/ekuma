@@ -133,6 +133,10 @@ type job struct {
 	// callback is the selected reaction handler, the then method, or the callback of
 	// [ExecutionContext.QueueMicrotask].
 	callback *storage.Object
+
+	// waiter is set on a jobResolve whose waiter should be re-queued into the mailbox if
+	// dropJobs discards the job before it runs.
+	waiter *waiter
 }
 
 // IsPromise implements IsPromise.
@@ -1054,8 +1058,10 @@ func (cx *ExecutionContext) runJobs() {
 					return
 				}
 				cx.ClearKeptObjects()
-				// A timeout job runs as soon as its time has passed, even while promise jobs keep
-				// queuing more.
+				// Notifications and timeouts run as soon as they are ready, even while promise
+				// jobs keep queuing more. Notifications are taken before timeouts so an arrived
+				// notification is delivered before a later timeout.
+				cx.receiveNotifications()
 				if cx.asyncWaiters.hasDeadline() {
 					cx.expireWaiters()
 				}
@@ -1162,7 +1168,13 @@ func (ag *agent) dropJobs(cause error) {
 			switch j.kind {
 			case jobReaction:
 				abortReactionAction(j.context, &j.reaction, cause)
-			case jobThenable, jobResolve:
+			case jobThenable:
+				abortPromiseReactions(j.context, j.promise, cause)
+			case jobResolve:
+				if j.waiter != nil {
+					ag.mailbox.add(j.waiter)
+					continue
+				}
 				abortPromiseReactions(j.context, j.promise, cause)
 			}
 		}
