@@ -1640,14 +1640,15 @@ func setTypedArrayFrom(cx *engine.ExecutionContext, target *storage.Object, t *s
 			cx.ThrowTypeError("cannot mix BigInt and other types, use explicit conversions")
 		}
 		// A shared source is copied directly to a target that is not shared, without the copy that
-		// elementsOf makes.
+		// elementsOf makes. Host-backed buffers have a detach key and may alias the same Go slice.
 		from, to := src.ArrayBuffer(), t.ArrayBuffer()
-		if srcType == typ && (from.SameDataBlock(to) || from.IsShared() && !to.IsShared()) {
+		mayAlias := from.SameDataBlock(to) || from.HasDetachKey() && to.HasDetachKey()
+		if srcType == typ && (mayAlias || from.IsShared() && !to.IsShared()) {
 			copyElements(t, int(offset), src, srcLen)
 			return
 		}
 		sb := elementsOf(src)
-		if src.ArrayBuffer() == t.ArrayBuffer() && !src.ArrayBuffer().IsShared() {
+		if mayAlias && !from.IsShared() {
 			// Conversion needs the original elements when the views overlap.
 			sb = slices.Clone(sb)
 		}

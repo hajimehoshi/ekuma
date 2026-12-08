@@ -1355,6 +1355,54 @@ func TestNewArrayBufferTransfer(t *testing.T) {
 	}
 }
 
+// TestNewArrayBufferAliasedSet tests that %TypedArray%.prototype.set does not corrupt data when
+// two host-created ArrayBuffers alias the same Go slice, on both the converting and same-type paths.
+func TestNewArrayBufferAliasedSet(t *testing.T) {
+	t.Run("converting", func(t *testing.T) {
+		var vm ekuma.VM
+		b := make([]byte, 8)
+		if err := vm.Global().Set(t.Context(), "x", vm.NewArrayBuffer(b)); err != nil {
+			t.Fatalf("Set x: %v", err)
+		}
+		if err := vm.Global().Set(t.Context(), "y", vm.NewArrayBuffer(b)); err != nil {
+			t.Fatalf("Set y: %v", err)
+		}
+		got := run(t, &vm, `
+			new Uint8Array(x).set([1, 2, 3, 4]);
+			const d = new Uint16Array(y);
+			d.set(new Uint8Array(x, 0, 4));
+			[...d].join()`)
+		if want := "1,2,3,4"; got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+		if want := []byte{1, 0, 2, 0, 3, 0, 4, 0}; !slices.Equal(b, want) {
+			t.Errorf("backing bytes: got %v, want %v", b, want)
+		}
+	})
+
+	t.Run("same-type", func(t *testing.T) {
+		var vm ekuma.VM
+		n := storage.PollInterval + 16
+		b := make([]byte, n+1)
+		for i := range b {
+			b[i] = byte(i%251 + 1)
+		}
+		want := slices.Clone(b[:n])
+		if err := vm.Global().Set(t.Context(), "x", vm.NewArrayBuffer(b)); err != nil {
+			t.Fatalf("Set x: %v", err)
+		}
+		if err := vm.Global().Set(t.Context(), "y", vm.NewArrayBuffer(b)); err != nil {
+			t.Fatalf("Set y: %v", err)
+		}
+		run(t, &vm, fmt.Sprintf(`new Uint8Array(y, 1, %d).set(new Uint8Array(x, 0, %d))`, n, n))
+		if !slices.Equal(b[1:], want) {
+			t.Errorf("same-type aliased set corrupted data at poll boundary: got %v, want %v",
+				b[storage.PollInterval:storage.PollInterval+8],
+				want[storage.PollInterval-1:storage.PollInterval+7])
+		}
+	})
+}
+
 func TestFuncErrors(t *testing.T) {
 	ctx := t.Context()
 	var vm ekuma.VM
