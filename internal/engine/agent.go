@@ -136,12 +136,12 @@ func abortCauseForPanic(value any) (error, bool) {
 
 // Interrupt stops execution with an [InterruptedError] carrying cause at the next loop, call,
 // return from a long function, or entry to a catch or finally handler. It may be called from any
-// goroutine and remains pending until observed or cleared. Module evaluations whose execution is unwound, or whose
-// resumption is among the pending jobs that the interruption discards (including the job that
-// calls the then method of an awaited thenable whose constructor is not Promise), are rejected
-// with an Error whose message is "ekuma: interrupted" and whose [storage.GoError] is cause, or an
-// [InterruptedError] when cause is nil. A module suspended at a top-level await on a promise
-// that is still pending otherwise remains pending and resumes if that promise settles later.
+// goroutine and remains pending until observed or cleared. Module evaluations whose execution is
+// unwound, or whose resumption is among the pending jobs that the interruption discards (including
+// the job that calls the then method of an awaited thenable whose constructor is not Promise), are
+// rejected with an Error whose message is "ekuma: interrupted" and whose [storage.GoError] is
+// cause, or an [InterruptedError] when cause is nil. A module suspended at a top-level await on a
+// promise that is still pending otherwise remains pending and resumes if that promise settles later.
 func (ag *agent) Interrupt(cause error) {
 	ag.InterruptCause.Store(&cause)
 	ag.InterruptFlag.Store(true)
