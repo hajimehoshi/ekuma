@@ -78,31 +78,42 @@ func makeGeneratorKey(t locale.Tag, cal string) generatorKey {
 	}
 }
 
+const maxGeneratorCache = 256
+
 var (
 	generatorsMu sync.RWMutex
 	generators   = map[generatorKey]*generator{}
 )
+
+func lookupGenerator(k generatorKey) (*generator, bool) {
+	generatorsMu.RLock()
+	defer generatorsMu.RUnlock()
+	g, ok := generators[k]
+	return g, ok
+}
+
+func storeGenerator(k generatorKey, g *generator) *generator {
+	generatorsMu.Lock()
+	defer generatorsMu.Unlock()
+	if existing, ok := generators[k]; ok {
+		return existing
+	}
+	if len(generators) >= maxGeneratorCache {
+		clear(generators)
+	}
+	generators[k] = g
+	return g
+}
 
 // generatorFor returns the generator of the available locale tag t for the calendar cal.
 // Its construction depends only on t's base name, effective region, and "hc" and "nu"
 // Unicode extension keywords.
 func generatorFor(t locale.Tag, cal string) *generator {
 	k := makeGeneratorKey(t, cal)
-	generatorsMu.RLock()
-	g, ok := generators[k]
-	generatorsMu.RUnlock()
-	if ok {
+	if g, ok := lookupGenerator(k); ok {
 		return g
 	}
-	g = newGenerator(t, cal)
-	generatorsMu.Lock()
-	if existing, ok := generators[k]; ok {
-		generatorsMu.Unlock()
-		return existing
-	}
-	generators[k] = g
-	generatorsMu.Unlock()
-	return g
+	return storeGenerator(k, newGenerator(t, cal))
 }
 
 // canonicalItems are the patterns of single fields that every generator has.
