@@ -133,8 +133,8 @@ func ValueDesc(v Value) PropDesc {
 // the attributes flags, which include [FlagAccessor].
 func AccessorDesc(a *accessorPair, flags uint8) PropDesc {
 	return PropDesc{
-		getter: a.Getter,
-		setter: a.Setter,
+		getter: a.getter,
+		setter: a.setter,
 		flags:  flags,
 		has:    HasGet | HasSet | HasEnumerable | HasConfigurable,
 	}
@@ -307,8 +307,8 @@ func NewAccessor(getter, setter *Object) Value {
 		o: (&PropertyObject{
 			kind: KindAccessor,
 			ext: &accessorPair{
-				Getter: getter,
-				Setter: setter,
+				getter: getter,
+				setter: setter,
 			},
 		}).Init(),
 	}
@@ -366,28 +366,31 @@ func (o *Object) materializeAccessor(slot int32, a *deferredNativeAccessor) Valu
 }
 
 type accessorPair struct {
-	Getter *Object
-	Setter *Object
+	getter *Object
+	setter *Object
 }
 
 func (v Value) Accessor() *accessorPair {
 	return v.o.ext.(*accessorPair)
 }
 
+func (a *accessorPair) Getter() *Object { return a.getter }
+func (a *accessorPair) Setter() *Object { return a.setter }
+
 // AddGetter makes f the getter of a, and reports false when a has a getter.
 func (a *accessorPair) AddGetter(f *Object) bool {
-	if a.Getter != nil {
+	if a.getter != nil {
 		return false
 	}
-	a.Getter = f
+	a.getter = f
 	return true
 }
 
 // AddSetter makes f the setter of a, and reports false when a has a setter.
 func (a *accessorPair) AddSetter(f *Object) bool {
-	if a.Setter != nil {
+	if a.setter != nil {
 		return false
 	}
-	a.Setter = f
+	a.setter = f
 	return true
 }

@@ -147,7 +147,7 @@ func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, c
 			if poll != nil && i&1023 == 1023 {
 				poll()
 			}
-			s := cx.realmPart.Shapes.Object
+			s := cx.realmPart.ObjectShape()
 			for _, k := range keys {
 				s = s.With(p.Keys[k], storage.FlagsData)
 			}

@@ -679,7 +679,7 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 	for j, d := range m.body.Upvals {
 		upvals[j] = m.env[d.Index]
 	}
-	m.fn = storage.NewScriptFunction(cx.realm.Shapes.Function, m.body, upvals, nil)
+	m.fn = storage.NewScriptFunction(cx.realm.FunctionShape(), m.body, upvals, nil)
 	for _, f := range code.Funcs {
 		m.env[f.Binding].Set(storage.RawObjectValue(cx.newClosure(m.body.Protos[f.Proto], upvals)))
 	}
@@ -698,7 +698,7 @@ func (cx *ExecutionContext) resolutionError(m *Module, n string, r modulegraph.R
 // newClosure returns a closure of p whose enclosing function has the upvalues upvals. p must
 // not refer to registers of the enclosing function.
 func (cx *ExecutionContext) newClosure(p *storage.FuncProto, upvals []*storage.Upvalue) *storage.Object {
-	s := cx.realm.Shapes.Function
+	s := cx.realm.FunctionShape()
 	if p.IsGenerator || p.IsAsync {
 		s = cx.FunctionShapeFor(cx.contextOf(p.Realm).Intrinsic(p.ClosurePrototypeIntrinsic()))
 	}
@@ -1031,7 +1031,7 @@ func (cx *ExecutionContext) evaluateModuleSync(m *Module) {
 
 // executeAsyncModule implements ExecuteAsyncModule.
 func (cx *ExecutionContext) executeAsyncModule(m *Module) {
-	if cx.InterruptFlag.Load() {
+	if cx.Interrupted() {
 		cx.Poll()
 	}
 	p := cx.callAsyncFor(m.fn, storage.Undefined, nil, m)

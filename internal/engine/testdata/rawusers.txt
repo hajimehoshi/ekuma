@@ -7,14 +7,13 @@ ExecutionContext.EnumerableOwnKeys Shape.Order:ref
 ExecutionContext.GetVCached PropCache.CacheEntry:ref PropCache.Second:ref
 ExecutionContext.defineFieldK CacheEntry.Kind:write CacheEntry.Next:write CacheEntry.Shape:write shape.lookup:read
 ExecutionContext.getNamed PropCache.CacheEntry:ref PropCache.Second:ref
-ExecutionContext.initRealmPrototypes realmPart.intrinsics:write*4 shapeTable.Array:write shapeTable.Function:write shapeTable.MaterializedFunction:write shapeTable.NullProto:write shapeTable.Object:write shapeTable.Proxy:write shapeTable.String:write
 ExecutionContext.propKey PropKey.Key:lit
 ExecutionContext.regExpLiteralMethodFast PropCache.CacheEntry:ref PropCache.Second:ref
 ExecutionContext.resolveGlobal GlobalCache.Holder:write GlobalCache.Shape:write shape.lookup:read
 ExecutionContext.setNamed CacheEntry.Epoch:write CacheEntry.Holder:write CacheEntry.Kind:write*2 CacheEntry.Next:write CacheEntry.Shape:write*2 CacheEntry.Slot:write
 NewExecutionContext Shape.Small:lit Shape.Space:lit
 agent.exec CacheEntry.Holder:write CacheEntry.Next:write PropCache.CacheEntry:ref*2 PropKey.Key:lit*2 shape.lookup:read
-agent.execFast GlobalCache.Ref:write*2 PropCache.CacheEntry:ref*8 PropCache.Second:ref*6 arrayIterCache.IterRef:ref arrayIterCache.NextRef:ref
+agent.execFast GlobalCache.Ref:write*2 PropCache.CacheEntry:ref*8 PropCache.Second:ref*6
 agent.execQuiet GlobalCache.Ref:write
 
 # Read properties without the guards of the property operations.

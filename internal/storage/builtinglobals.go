@@ -194,7 +194,7 @@ func (r *RealmPart) ClearCanonicalGlobal(key *Object) {
 func (r *RealmPart) BuiltinGlobalInitialValue(id uint8) Value {
 	switch id {
 	case builtinGlobalThis:
-		return ObjectValue(r.GlobalThis)
+		return ObjectValue(r.globalThis)
 	case builtinGlobalUndefined:
 		return Undefined
 	case builtinGlobalNaN:
@@ -206,17 +206,17 @@ func (r *RealmPart) BuiltinGlobalInitialValue(id uint8) Value {
 	}
 }
 
-// MaterializePendingGlobalSlot creates the own slot for pending built-in global id on r.Global.
+// MaterializePendingGlobalSlot creates the own slot for pending built-in global id on r.global.
 func (r *RealmPart) MaterializePendingGlobalSlot(id uint8, key *Object) (Prop, Value) {
 	r.ClearPendingGlobal(id)
 	spec := builtinGlobalSpecs[id]
 	val := r.BuiltinGlobalInitialValue(id)
-	r.Add(r.Global, key, val, spec.Flags)
-	p, _ := r.Global.shape.Lookup(key)
+	r.Add(r.global, key, val, spec.Flags)
+	p, _ := r.global.shape.Lookup(key)
 	return p, val
 }
 
-// FlushPendingGlobals adds slots for all remaining unmaterialized built-in globals on r.Global.
+// FlushPendingGlobals adds slots for all remaining unmaterialized built-in globals on r.global.
 func (r *RealmPart) FlushPendingGlobals() {
 	if !r.HasPendingGlobals() {
 		return

@@ -54,11 +54,9 @@ func TestValueObjectAndSymbol(t *testing.T) {
 	r := &storage.RealmPart{
 		Space: sp,
 	}
-	r.Shapes.Object = sp.NewShape(nil, r, storage.OrdinaryRoot)
-	r.Shapes.String = sp.NewShape(nil, r, storage.PrimitiveStringRoot)
-	r.InitShortStrings()
+	r.InitCorePrototypes(storage.Native{})
 
-	obj := storage.NewObject(r.Shapes.Object)
+	obj := storage.NewObject(r.ObjectShape())
 	objVal := storage.ObjectValue(obj)
 	sym := sp.NewSymbol("s", true)
 	symVal := storage.ObjectValue(sym)

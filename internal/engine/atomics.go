@@ -203,7 +203,7 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 		w.Data.promiseContext = cx
 	} else {
 		w.Data.done = make(chan struct{})
-		if cx.InterruptFlag.Load() {
+		if cx.Interrupted() {
 			cx.Poll()
 		}
 	}
@@ -287,7 +287,7 @@ func (cx *ExecutionContext) suspend(w *waiter, timeout float64) storage.Value {
 		expired = timer.C
 	}
 	wake := cx.mailbox.wakeChan()
-	if cx.InterruptCause.Load() != nil {
+	if cx.PendingInterruptCause() != nil {
 		cx.Poll()
 	}
 	for {
@@ -307,7 +307,7 @@ func (cx *ExecutionContext) suspend(w *waiter, timeout float64) storage.Value {
 			return cx.NewString("ok")
 		case <-wake:
 			// The posted waiters wait for the end of the wait.
-			if cx.InterruptCause.Load() != nil {
+			if cx.PendingInterruptCause() != nil {
 				cx.Poll()
 			}
 		}
@@ -381,7 +381,7 @@ func (ag *agent) receiveNotifications() bool {
 func (ag *agent) AwaitJobs() (bool, error) {
 	var wake <-chan struct{}
 	for {
-		if cause := ag.InterruptCause.Load(); cause != nil {
+		if cause := ag.PendingInterruptCause(); cause != nil {
 			return false, &InterruptedError{
 				Cause: *cause,
 			}

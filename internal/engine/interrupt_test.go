@@ -476,7 +476,7 @@ func TestPrototypeChainWalksPoll(t *testing.T) {
 
 func TestRegExpBacktrackStackLimit(t *testing.T) {
 	cx := newTestContext(t)
-	cx.RegExpMatcher.MaxStack = 64
+	cx.RegExpMatcher().MaxStack = 64
 	v, err := runScript(cx, "overflow", `
 		var caught = false;
 		try {

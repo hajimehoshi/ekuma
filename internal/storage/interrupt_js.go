@@ -42,5 +42,5 @@ func (f *interruptFlag) yield() {
 // between runs of many steps. The goroutines that request an interruption may need more than one
 // yield to run.
 func (p *Poller) PollYield() {
-	p.InterruptFlag.yield()
+	p.interruptFlag.yield()
 }

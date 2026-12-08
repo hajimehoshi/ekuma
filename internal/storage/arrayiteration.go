@@ -5,23 +5,50 @@ package storage
 
 // arrayIterCache is what [Space.ArrayIterationUnmodified] found for arrays with the initial shape.
 type arrayIterCache struct {
-	// IterRef and NextRef point to the live data slots for iteration at Epoch, or are both nil.
+	// iterRef and nextRef point to the live data slots for iteration at epoch, or are both nil.
 	// The interpreter reads these slots without modifying them.
-	IterRef *Value
-	NextRef *Value
+	iterRef *Value
+	nextRef *Value
 
-	// Epoch is the value of [Space.ProtoEpoch] at which the slots were found.
-	Epoch   uint32
+	// epoch is the value of [Space.ProtoEpoch] at which the slots were found.
+	epoch   uint32
 	checked bool
-	// NoReturn reports whether array iterators had no return method at Epoch.
-	NoReturn bool
+	// noReturn reports whether array iterators had no return method at epoch.
+	noReturn bool
 }
 
 // hasOriginalMethods reports whether the cached slots still hold the original iterator methods.
 func (c *arrayIterCache) hasOriginalMethods(r *RealmPart) bool {
 	// Existing data slots can change value while the epoch stays the same.
-	return c.IterRef != nil && c.IterRef.o == r.Intrinsics[IntrinsicArrayPrototypeValues] &&
-		c.NextRef.o == r.Intrinsics[IntrinsicArrayIteratorPrototypeNext]
+	return c.iterRef != nil && c.iterRef.o == r.intrinsics[IntrinsicArrayPrototypeValues] &&
+		c.nextRef.o == r.intrinsics[IntrinsicArrayIteratorPrototypeNext]
+}
+
+// ArrayIterEpoch returns the prototype epoch at which the cached array iterator slots were recorded.
+func (r *RealmPart) ArrayIterEpoch() uint32 {
+	return r.arrayIter.epoch
+}
+
+// ArrayIterValues returns the current object in the cached %Array.prototype%[@@iterator] slot,
+// or nil when no slot is cached.
+func (r *RealmPart) ArrayIterValues() *Object {
+	if r.arrayIter.iterRef == nil {
+		return nil
+	}
+	return r.arrayIter.iterRef.o
+}
+
+// ArrayIterNext returns the current object in the cached %ArrayIteratorPrototype%.next slot.
+// The caller must have checked that [RealmPart.ArrayIterValues] is non-nil.
+func (r *RealmPart) ArrayIterNext() *Object {
+	return r.arrayIter.nextRef.o
+}
+
+// ArrayIterFastNoReturn reports whether the cached array iterator state for r is current at epoch
+// and has no return method.
+func (r *RealmPart) ArrayIterFastNoReturn(epoch uint32) bool {
+	c := &r.arrayIter
+	return c.epoch == epoch && c.noReturn
 }
 
 // ArrayIterationPlain reports whether o uses the original array values and next methods.
@@ -30,10 +57,10 @@ func (r *RealmPart) ArrayIterationPlain(o *Object) bool {
 	if ValidateExec {
 		r.CheckPlainArrayIteration(o)
 	}
-	return o.shape == r.Shapes.Array && r.ArrayIterationUnmodified(r)
+	return o.shape == r.shapes.array && r.ArrayIterationUnmodified(r)
 }
 
-// uninitializedArrayIterNext is the zero Value pointed to by arrayIterCache.NextRef while
+// uninitializedArrayIterNext is the zero Value pointed to by arrayIterCache.nextRef while
 // %ArrayIteratorPrototype% has not been initialized yet (so IntrinsicArrayIteratorPrototypeNext
 // is also nil). Once %ArrayIteratorPrototype% initializes, the intrinsic becomes non-nil and
 // cached pointer comparisons fail immediately.
@@ -42,32 +69,32 @@ var uninitializedArrayIterNext Value
 // ArrayIterationUnmodified reports whether %Array.prototype%[@@iterator] and
 // %ArrayIteratorPrototype%.next are the original functions.
 func (sp *Space) ArrayIterationUnmodified(r *RealmPart) bool {
-	c := &r.ArrayIter
-	if c.Epoch != sp.ProtoEpoch || !c.checked {
-		arrayProto := r.Intrinsics[IntrinsicArrayPrototype]
-		arrayIterProto := r.Intrinsics[IntrinsicArrayIteratorPrototype]
-		c.IterRef, c.NextRef = nil, nil
+	c := &r.arrayIter
+	if c.epoch != sp.protoEpoch || !c.checked {
+		arrayProto := r.intrinsics[IntrinsicArrayPrototype]
+		arrayIterProto := r.intrinsics[IntrinsicArrayIteratorPrototype]
+		c.iterRef, c.nextRef = nil, nil
 		if arrayProto.IsLazyPrototype() {
 			sp.markPrototype(arrayProto)
-			c.IterRef = &uninitializedArrayIterNext
-		} else if iter := r.LookupDataSlot(arrayProto, sp.WellKnownSymbol(SymbolIterator)); iter.Holder != nil && r.Intrinsics[IntrinsicArrayPrototypeValues] != nil {
-			c.IterRef = iter.Holder.slotAt(int(iter.slot))
+			c.iterRef = &uninitializedArrayIterNext
+		} else if iter := r.LookupDataSlot(arrayProto, sp.WellKnownSymbol(SymbolIterator)); iter.holder != nil && r.intrinsics[IntrinsicArrayPrototypeValues] != nil {
+			c.iterRef = iter.holder.slotAt(int(iter.slot))
 		}
 		if arrayIterProto == nil {
-			if c.IterRef != nil {
-				c.NextRef = &uninitializedArrayIterNext
+			if c.iterRef != nil {
+				c.nextRef = &uninitializedArrayIterNext
 			}
-			c.NoReturn = sp.NoArrayIteratorReturn(r.Intrinsics[IntrinsicObjectPrototype])
+			c.noReturn = sp.NoArrayIteratorReturn(r.intrinsics[IntrinsicObjectPrototype])
 		} else {
-			if next := r.LookupDataSlot(arrayIterProto, sp.Key(KeyNext)); next.Holder != nil && c.IterRef != nil {
-				c.NextRef = next.Holder.slotAt(int(next.slot))
+			if next := r.LookupDataSlot(arrayIterProto, sp.Key(KeyNext)); next.holder != nil && c.iterRef != nil {
+				c.nextRef = next.holder.slotAt(int(next.slot))
 			} else {
-				c.IterRef = nil
+				c.iterRef = nil
 			}
-			c.NoReturn = sp.NoArrayIteratorReturn(arrayIterProto)
+			c.noReturn = sp.NoArrayIteratorReturn(arrayIterProto)
 		}
 		c.checked = true
-		c.Epoch = sp.ProtoEpoch
+		c.epoch = sp.protoEpoch
 	}
 	if ValidateExec {
 		r.checkArrayIteration()
@@ -93,5 +120,5 @@ func (sp *Space) NoArrayIteratorReturn(proto *Object) bool {
 // PairDestructuringPlain reports whether destructuring a new array of two elements into two
 // bindings runs nothing that JavaScript could observe.
 func (sp *Space) PairDestructuringPlain(r *RealmPart) bool {
-	return sp.ArrayIterationUnmodified(r) && r.ArrayIter.NoReturn
+	return sp.ArrayIterationUnmodified(r) && r.arrayIter.noReturn
 }

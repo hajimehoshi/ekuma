@@ -623,7 +623,7 @@ func (o *Object) SealOrFreezePlain(frozen bool) bool {
 	if !s.Private {
 		o.shape = s.privateCopyBuilt(true, true, frozen)
 		if o.flags&ObjIsProto != 0 {
-			o.shape.Space.ProtoEpoch++
+			o.shape.Space.protoEpoch++
 		}
 		return true
 	}
@@ -647,7 +647,7 @@ func (o *Object) SealOrFreezePlain(frozen bool) bool {
 	if changedWritable {
 		o.shape = s.handOver()
 		if o.flags&ObjIsProto != 0 {
-			o.shape.Space.ProtoEpoch++
+			o.shape.Space.protoEpoch++
 		}
 	}
 	return true
@@ -674,35 +674,35 @@ func (s *Shape) handOver() *Shape {
 // DateShape returns the shape of a new Date with %Date.prototype% as its prototype.
 func (r *RealmPart) DateShape() *Shape {
 	proto := r.Intrinsic(IntrinsicDatePrototype)
-	if s := r.Shapes.date; s != nil && s.Proto == proto {
+	if s := r.shapes.date; s != nil && s.Proto == proto {
 		return s
 	}
 	s := r.ShapeFor(proto)
-	r.Shapes.date = s
+	r.shapes.date = s
 	return s
 }
 
 // shapeTable holds the shapes that new objects start with.
 type shapeTable struct {
-	// ShortStrings are immutable sentinels. Per-string caches belong to materialized objects.
-	ShortStrings         *[shortstrings.MaxBytes + 1]*Object
-	NullProto            [DelegatedRoot]*Shape
-	Object               *Shape
-	Array                *Shape
-	Function             *Shape
-	MaterializedFunction *Shape
-	String               *Shape
-	IterResult           *Shape
-	Arguments            *Shape
+	// shortStrings are immutable sentinels. Per-string caches belong to materialized objects.
+	shortStrings         *[shortstrings.MaxBytes + 1]*Object
+	nullProto            [DelegatedRoot]*Shape
+	object               *Shape
+	array                *Shape
+	function             *Shape
+	materializedFunction *Shape
+	str                  *Shape
+	iterResult           *Shape
+	arguments            *Shape
 	date                 *Shape
 
 	// regExp is the shape of a new RegExp object whose prototype is %RegExp.prototype%,
 	// once one was made.
 	regExp *Shape
 
-	// Proxy is the shape of a new Proxy object. It has no prototype, so that a lookup in shapes
+	// proxy is the shape of a new Proxy object. It has no prototype, so that a lookup in shapes
 	// stops at a proxy, and only ever gains private names.
-	Proxy *Shape
+	proxy *Shape
 }
 
 // NewShape returns a new empty shared shape for objects whose prototype is proto.
@@ -732,7 +732,7 @@ func (r *RealmPart) ShapeFor(proto *Object) *Shape {
 // ShapeForRealm returns the ordinary root shape in r for prototype proto, which may be nil.
 func (sp *Space) ShapeForRealm(proto *Object, r *RealmPart) *Shape {
 	if proto == nil {
-		return r.Shapes.NullProto[OrdinaryRoot]
+		return r.shapes.nullProto[OrdinaryRoot]
 	}
 	return proto.ensureMeta().protoShapes.forRealm(sp, proto, r, OrdinaryRoot)
 }
@@ -748,7 +748,7 @@ func (sp *Space) RootShape(proto *Object, r *RealmPart, family shapeFamily) *Sha
 		return sp.NewShape(proto, r, family)
 	}
 	if proto == nil {
-		s := &r.Shapes.NullProto[family]
+		s := &r.shapes.nullProto[family]
 		if *s == nil {
 			*s = sp.NewShape(nil, r, family)
 		}
@@ -910,7 +910,7 @@ func (sp *Space) FinishBuiltins() {
 	}
 	sp.builtins = builtinLayout{}
 	sp.strings.EndKeeping()
-	sp.ProtoEpoch++
+	sp.protoEpoch++
 }
 
 // shareShape turns the private shape of o, unless o is not extensible, into a shared shape

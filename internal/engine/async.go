@@ -363,10 +363,10 @@ type asyncFromSyncIterator struct {
 // asyncFromSyncIterator implements CreateAsyncFromSyncIterator for the iterator it and
 // its next method, and returns the async iterator and its next method.
 func (cx *ExecutionContext) asyncFromSyncIterator(it, next storage.Value) (storage.Value, storage.Value) {
-	if cx.realm.AsyncFromSyncProto == nil {
+	if cx.realm.AsyncFromSyncProto() == nil {
 		cx.initAsyncFromSyncIteratorPrototype()
 	}
-	o := storage.NewObjectWithState(cx.ShapeFor(cx.realm.AsyncFromSyncProto), storage.ClassIterator, &asyncFromSyncIterator{
+	o := storage.NewObjectWithState(cx.ShapeFor(cx.realm.AsyncFromSyncProto()), storage.ClassIterator, &asyncFromSyncIterator{
 		iterator: it,
 		next:     next,
 	})
@@ -393,7 +393,7 @@ func (cx *ExecutionContext) thisAsyncFromSyncIterator(this storage.Value) *async
 // initAsyncFromSyncIteratorPrototype creates %AsyncFromSyncIteratorPrototype%.
 func (cx *ExecutionContext) initAsyncFromSyncIteratorPrototype() {
 	proto := cx.NewObject(cx.Intrinsic(storage.IntrinsicAsyncIteratorPrototype))
-	cx.realm.AsyncFromSyncProto = proto
+	cx.realm.SetAsyncFromSyncProto(proto)
 	cx.Define(proto, cx.Key(storage.KeyNext), storage.RawObjectValue(cx.NewNative("next", 0, nativeAsyncFromSyncIteratorNext)), storage.FlagsHidden)
 	cx.Define(proto, cx.Key(storage.KeyReturn), storage.RawObjectValue(cx.NewNative("return", 0, nativeAsyncFromSyncIteratorReturn)), storage.FlagsHidden)
 	cx.Define(proto, cx.Key(storage.KeyThrow), storage.RawObjectValue(cx.NewNative("throw", 0, nativeAsyncFromSyncIteratorThrow)), storage.FlagsHidden)

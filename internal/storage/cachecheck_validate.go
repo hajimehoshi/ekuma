@@ -61,7 +61,7 @@ func (p *Peeked) String() string {
 			return fmt.Sprintf("a deferred accessor property in slot %d of the object %p", p.Prop.Slot, p.Holder)
 		}
 		a := v.Accessor()
-		return fmt.Sprintf("an accessor property in slot %d of the object %p with the getter %p and the setter %p", p.Prop.Slot, p.Holder, a.Getter, a.Setter)
+		return fmt.Sprintf("an accessor property in slot %d of the object %p with the getter %p and the setter %p", p.Prop.Slot, p.Holder, a.getter, a.setter)
 	case PeekLength:
 		return fmt.Sprintf("the length %v", p.Length)
 	}
@@ -126,7 +126,7 @@ func (sp *Space) PeekOwn(h, key *Object) (p Peeked, why string) {
 	case h.class == ClassLazy:
 		return Peeked{}, "an object whose properties are not defined yet"
 	case h.IsLazyPrototype():
-		if h == h.shape.Realm.Intrinsics[IntrinsicObjectPrototype] && !IsObjectPrototypeKey(key) {
+		if h == h.shape.Realm.intrinsics[IntrinsicObjectPrototype] && !IsObjectPrototypeKey(key) {
 			return Peeked{Kind: PeekMiss}, ""
 		}
 		return Peeked{}, "a prototype whose properties are not defined yet"
@@ -146,7 +146,7 @@ func (sp *Space) PeekOwn(h, key *Object) (p Peeked, why string) {
 	}
 	q, ok := h.shape.Lookup(key)
 	if !ok {
-		if h.pinned&PinnedGlobalSlots != 0 && h == h.shape.Realm.Global {
+		if h.pinned&PinnedGlobalSlots != 0 && h == h.shape.Realm.global {
 			if _, _, pending := h.shape.Realm.PendingBuiltinGlobal(key); pending {
 				return Peeked{}, "an unmaterialized built-in global"
 			}
@@ -180,18 +180,18 @@ func CacheMismatch(cache, got, want string) string {
 // checkArrayIteration checks what r.ArrayIter, which [Space.ArrayIterationUnmodified] has brought up
 // to date, says about the iteration of the arrays of r.
 func (r *RealmPart) checkArrayIteration() {
-	c := &r.ArrayIter
-	values := r.Intrinsics[IntrinsicArrayPrototypeValues]
-	next := r.Intrinsics[IntrinsicArrayIteratorPrototypeNext]
+	c := &r.arrayIter
+	values := r.intrinsics[IntrinsicArrayPrototypeValues]
+	next := r.intrinsics[IntrinsicArrayIteratorPrototypeNext]
 	if c.hasOriginalMethods(r) {
-		if ap := r.Intrinsics[IntrinsicArrayPrototype]; !ap.IsLazyPrototype() {
+		if ap := r.intrinsics[IntrinsicArrayPrototype]; !ap.IsLazyPrototype() {
 			r.checkOriginal(ap, r.WellKnownSymbol(SymbolIterator), values)
 		}
-		if proto := r.Intrinsics[IntrinsicArrayIteratorPrototype]; proto != nil {
+		if proto := r.intrinsics[IntrinsicArrayIteratorPrototype]; proto != nil {
 			r.checkOriginal(proto, r.Key(KeyNext), next)
 		}
 	}
-	if c.NoReturn {
+	if c.noReturn {
 		r.CheckNoIteratorReturn()
 	}
 }
@@ -199,9 +199,9 @@ func (r *RealmPart) checkArrayIteration() {
 // CheckNoIteratorReturn checks that the array iterators of r have no return method.
 func (r *RealmPart) CheckNoIteratorReturn() {
 	key := r.Key(KeyReturn)
-	proto := r.Intrinsics[IntrinsicArrayIteratorPrototype]
+	proto := r.intrinsics[IntrinsicArrayIteratorPrototype]
 	if proto == nil {
-		proto = r.Intrinsics[IntrinsicObjectPrototype]
+		proto = r.intrinsics[IntrinsicObjectPrototype]
 		if proto.IsLazyPrototype() {
 			return
 		}
@@ -213,10 +213,10 @@ func (r *RealmPart) CheckNoIteratorReturn() {
 
 // CheckPlainArrayIteration checks the array iteration cache for o.
 func (r *RealmPart) CheckPlainArrayIteration(o *Object) {
-	if o.shape != r.Shapes.Array || !r.ArrayIterationUnmodified(r) {
+	if o.shape != r.shapes.array || !r.ArrayIterationUnmodified(r) {
 		return
 	}
-	if r.Intrinsics[IntrinsicArrayPrototype].IsLazyPrototype() {
+	if r.intrinsics[IntrinsicArrayPrototype].IsLazyPrototype() {
 		return
 	}
 	r.checkOriginal(o, r.WellKnownSymbol(SymbolIterator), r.Intrinsic(IntrinsicArrayPrototypeValues))
@@ -245,7 +245,7 @@ func (r *RealmPart) checkUnmodifiedRegExp(o *Object) {
 		case PeekData:
 			ok = ok && q.flags&FlagAccessor == 0 && p.Slot().o == q.value
 		case PeekAccessor:
-			ok = ok && q.flags&FlagAccessor != 0 && p.Slot().Accessor().Getter == q.value
+			ok = ok && q.flags&FlagAccessor != 0 && p.Slot().Accessor().getter == q.value
 		default:
 			ok = false
 		}
@@ -258,7 +258,7 @@ func (r *RealmPart) checkUnmodifiedRegExp(o *Object) {
 // checkRegExpShape checks that the own lastIndex property of o is a writable data property in slot
 // 0, if o has the shape that says so.
 func (r *RealmPart) checkRegExpShape(o *Object) {
-	s := r.Shapes.regExp
+	s := r.shapes.regExp
 	if s == nil || o.shape != s {
 		return
 	}

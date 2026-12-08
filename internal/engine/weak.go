@@ -237,7 +237,7 @@ func (cx *ExecutionContext) runFinalizationCleanups() bool {
 	q := cx.finalization
 	ran := false
 	for {
-		if cx.InterruptFlag.Load() {
+		if cx.Interrupted() {
 			cx.Poll()
 		}
 		d, ok := q.pop()

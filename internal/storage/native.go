@@ -94,7 +94,7 @@ func (r *RealmPart) NewNativeWithState(name wtf8.String, length int, f Native, s
 		},
 	}
 	n.state.info = &n.info
-	return n.InitFunction(r.Shapes.Function, &n.state, state)
+	return n.InitFunction(r.shapes.function, &n.state, state)
 }
 
 // NewNativeFunctionWithShape returns a native function object of r with shape s.

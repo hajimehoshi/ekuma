@@ -104,7 +104,7 @@ func (s *Script) CallScript() storage.Value {
 	previous := cx.enteredRealm
 	cx.enteredRealm = cx.realm
 	defer func() { cx.enteredRealm = previous }()
-	return cx.Call(cx.newScriptFunction(s.code), storage.RawObjectValue(cx.realm.GlobalThis))
+	return cx.Call(cx.newScriptFunction(s.code), storage.RawObjectValue(cx.realm.GlobalThis()))
 }
 
 // compileScriptCode parses and compiles the script src. The error is a [*SyntaxError] when src is
@@ -197,5 +197,5 @@ func toSyntaxError(file string, err error) error {
 
 // newScriptFunction returns the function that runs the script fp.
 func (cx *ExecutionContext) newScriptFunction(fp *storage.FuncProto) *storage.Object {
-	return storage.NewScriptFunction(cx.realm.Shapes.Function, fp, nil, nil)
+	return storage.NewScriptFunction(cx.realm.FunctionShape(), fp, nil, nil)
 }

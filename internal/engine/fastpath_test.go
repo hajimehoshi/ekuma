@@ -70,7 +70,7 @@ var fastPathCalls = map[string]bool{
 	"bits.ReverseBytes64":    true,
 	"numconv.InInt64Range":   true,
 	"shortstrings.IsASCII":   true,
-	"ag.InterruptFlag.Load":  true,
+	"ag.Interrupted":         true,
 	"math.Float32frombits":   true,
 	"math.Float32bits":       true,
 	"math.Float64frombits":   true,
@@ -108,6 +108,17 @@ var fastPathMethods = map[string]bool{
 	"PackedShortString": true,
 	"RawObject":         true,
 	"RawBits":           true,
+
+	// Space and RealmPart accessors.
+	"ProtoEpoch":            true,
+	"ProtoElemsDirty":       true,
+	"MaxBigIntResultBits":   true,
+	"Intrinsic":             true,
+	"ArrayShape":            true,
+	"ArrayIterEpoch":        true,
+	"ArrayIterValues":       true,
+	"ArrayIterNext":         true,
+	"ArrayIterFastNoReturn": true,
 
 	// The property storage of an object.
 	"Kind":   true,

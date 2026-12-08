@@ -104,7 +104,7 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 		cx.entered--
 		if outermost {
 			defer func() {
-				cx.Raised = nil
+				cx.ClearRaised()
 				if cx.abortCause != nil {
 					cause := cx.abortCause
 					cx.abortCause = nil
@@ -154,7 +154,7 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 				panic(r)
 			}
 			cause, _ := abortCauseForPanic(sig)
-			cx.Raised = nil
+			cx.ClearRaised()
 			cx.dropJobs(cause)
 		}
 	}()

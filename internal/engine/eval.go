@@ -169,7 +169,7 @@ func (cx *ExecutionContext) callEval(regs []storage.Value, i *bytecode.Instr, si
 // directEval implements PerformEval for a direct eval of x by the running function at its
 // call site site.
 func (cx *ExecutionContext) directEval(x storage.Value, site int) storage.Value {
-	if cx.InterruptFlag.Load() {
+	if cx.Interrupted() {
 		cx.Poll()
 	}
 	if !x.IsString() {
@@ -193,7 +193,7 @@ func (cx *ExecutionContext) directEval(x storage.Value, site int) storage.Value 
 			}
 		}
 	}
-	return cx.Call(storage.NewScriptFunction(cx.realm.Shapes.Function, p, upvals, cx.openScopes(fr.cl)), storage.Undefined)
+	return cx.Call(storage.NewScriptFunction(cx.realm.FunctionShape(), p, upvals, cx.openScopes(fr.cl)), storage.Undefined)
 }
 
 // PerformEval implements PerformEval for an indirect eval.
@@ -201,7 +201,7 @@ func (cx *ExecutionContext) PerformEval(x storage.Value) storage.Value {
 	if !x.IsString() {
 		return x
 	}
-	return cx.Call(cx.newScriptFunction(cx.evalCode(nil, 0, x.Str())), storage.RawObjectValue(cx.realm.GlobalThis))
+	return cx.Call(cx.newScriptFunction(cx.evalCode(nil, 0, x.Str())), storage.RawObjectValue(cx.realm.GlobalThis()))
 }
 
 // createLazyArguments creates the arguments object of the frame fr, whose direct eval at the
@@ -414,7 +414,7 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind FunctionKind, args []stor
 		fp = cx.realm.funcs.get(k)
 	}
 	if fp != nil {
-		if cx.InterruptFlag.Load() {
+		if cx.Interrupted() {
 			cx.Poll()
 		}
 	} else {
@@ -428,7 +428,7 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind FunctionKind, args []stor
 		}
 	}
 	proto := cx.GetPrototypeFromConstructor(newTarget, fallback)
-	f := cx.Call(cx.newScriptFunction(fp), storage.RawObjectValue(cx.realm.GlobalThis))
+	f := cx.Call(cx.newScriptFunction(fp), storage.RawObjectValue(cx.realm.GlobalThis()))
 	if proto != cx.Intrinsic(fallback) {
 		cx.SetPrototypeOf(f.RawObject(), proto)
 	}

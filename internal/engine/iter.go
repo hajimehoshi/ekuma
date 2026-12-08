@@ -237,7 +237,7 @@ func (cx *ExecutionContext) iterNext(it, next storage.Value) (storage.Value, int
 	f := next.RawObject()
 	if f != nil && f.Fn() != nil && cx.hasIteratorFast(f.Fn()) {
 		if fast := nativeFastOf(f.Fn().Info().Native()); fast.step != nil {
-			if cx.InterruptFlag.Load() {
+			if cx.Interrupted() {
 				cx.Poll()
 			}
 			v, ok := fast.step(cx, it)
@@ -258,7 +258,7 @@ func (cx *ExecutionContext) iterNext(it, next storage.Value) (storage.Value, int
 	var r storage.Value
 	switch {
 	case f != nil && f == cx.realmPart.Intrinsic(storage.IntrinsicGeneratorPrototypeNext) && isSyncGenerator(it):
-		if cx.InterruptFlag.Load() {
+		if cx.Interrupted() {
 			cx.Poll()
 		}
 		g := it.RawObject().ExtState().(*generator)
@@ -297,7 +297,7 @@ func (cx *ExecutionContext) iterNext(it, next storage.Value) (storage.Value, int
 
 // stepFramed steps the iterator it with step in the frame of its next method next.
 func (cx *ExecutionContext) stepFramed(next *storage.Object, step IteratorStepFunc, it storage.Value) (storage.Value, bool) {
-	if cx.InterruptFlag.Load() {
+	if cx.Interrupted() {
 		cx.Poll()
 	}
 	cx.pushNative(next, it, nil)
@@ -317,7 +317,7 @@ func (cx *ExecutionContext) IteratorStepValue(it, next storage.Value) (storage.V
 func (cx *ExecutionContext) IteratorStep(it, next storage.Value) bool {
 	if f := next.RawObject(); f != nil && f.Fn() != nil && cx.hasIteratorFast(f.Fn()) {
 		if fast := nativeFastOf(f.Fn().Info().Native()); fast.step != nil {
-			if cx.InterruptFlag.Load() {
+			if cx.Interrupted() {
 				cx.Poll()
 			}
 			if v, ok := fast.step(cx, it); ok || v.RawObject() != stepDeclined {
@@ -451,7 +451,7 @@ func (cx *ExecutionContext) iteratorCloseAll(its []storage.Value, pending bool) 
 // closePlainArrayIterator materializes an array iterator at nextIndex if looking up return
 // can expose it to JavaScript.
 func (cx *ExecutionContext) closePlainArrayIterator(o *storage.Object, nextIndex uint32, pending bool) {
-	if c := &cx.realm.ArrayIter; c.Epoch == cx.ProtoEpoch && c.NoReturn {
+	if cx.realm.ArrayIterFastNoReturn(cx.ProtoEpoch()) {
 		if validateExec {
 			cx.CheckNoIteratorReturn()
 		}
@@ -497,7 +497,7 @@ func (cx *ExecutionContext) iteratePlainArray(o *storage.Object, f func(storage.
 		if i >= o.Length() {
 			return storage.Undefined, false
 		}
-		if cx.InterruptFlag.Load() {
+		if cx.Interrupted() {
 			cx.Poll()
 		}
 		nextIndex++
@@ -518,7 +518,7 @@ func (cx *ExecutionContext) plainArrayIteratorIndex(o *storage.Object, i uint32)
 	}
 	// ArrayIterationPlain proved this method was selected when iteration started.
 	next := cx.Intrinsic(storage.IntrinsicArrayIteratorPrototypeNext)
-	if cx.InterruptFlag.Load() {
+	if cx.Interrupted() {
 		cx.Poll()
 	}
 	return nativeFastOf(next.Fn().Info().Native()).arrayIndex(cx, o, i)
@@ -587,7 +587,7 @@ func (cx *ExecutionContext) stringIterationPlain() bool {
 		return false
 	}
 	iter := cx.LookupDataSlot(strProto, cx.WellKnownSymbol(storage.SymbolIterator))
-	if iter.Holder == nil || iter.Value().RawObject() != iterOrig {
+	if iter.Holder() == nil || iter.Value().RawObject() != iterOrig {
 		return false
 	}
 	iterProto := cx.Intrinsic(storage.IntrinsicStringIteratorPrototype)
@@ -596,14 +596,14 @@ func (cx *ExecutionContext) stringIterationPlain() bool {
 		return false
 	}
 	next := cx.LookupDataSlot(iterProto, cx.Key(storage.KeyNext))
-	return next.Holder != nil && next.Value().RawObject() == nextOrig
+	return next.Holder() != nil && next.Value().RawObject() == nextOrig
 }
 
 // appendIterable appends the values that iterating v yields to the array o.
 // When limit >= 0, it throws a RangeError if the resulting length would exceed limit.
 func (cx *ExecutionContext) appendIterable(o *storage.Object, v storage.Value, limit int) {
 	if s := v.RawObject(); s != nil && s.Kind() == storage.KindArray {
-		if cx.InterruptFlag.Load() {
+		if cx.Interrupted() {
 			cx.Poll()
 		}
 		plain := cx.ArrayIterationPlain(s)
@@ -618,7 +618,7 @@ func (cx *ExecutionContext) appendIterable(o *storage.Object, v storage.Value, l
 			cx.ReserveElementsForIteration(o, s)
 		}
 	} else if v.IsString() && o.Kind() == storage.KindArray && o.Flags() == 0 && cx.stringIterationPlain() {
-		if cx.InterruptFlag.Load() {
+		if cx.Interrupted() {
 			cx.Poll()
 		}
 		isASCII := v.IsASCII()

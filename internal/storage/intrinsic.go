@@ -308,10 +308,10 @@ func (i Intrinsic) Family() BuiltinFamily {
 
 // Intrinsic returns the intrinsic object id of r, or nil before it is set.
 func (r *RealmPart) Intrinsic(id Intrinsic) *Object {
-	return r.Intrinsics[id]
+	return r.intrinsics[id]
 }
 
 // SetIntrinsic makes o the intrinsic object id.
 func (r *RealmPart) SetIntrinsic(id Intrinsic, o *Object) {
-	r.Intrinsics[id] = o
+	r.intrinsics[id] = o
 }

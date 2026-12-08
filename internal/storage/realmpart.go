@@ -9,51 +9,101 @@ import (
 
 // RealmPart is the storage state of a realm, which the realm embeds.
 type RealmPart struct {
-	Intrinsics [intrinsicCount]*Object
+	intrinsics [intrinsicCount]*Object
 
-	Shapes shapeTable
+	shapes shapeTable
 
-	ArrayIter arrayIterCache
+	arrayIter arrayIterCache
 
 	arrayCtor arrayCtorCache
 
 	regExpOriginals regExpOriginals
 
-	Global *Object
+	global *Object
 
-	// GlobalThis is the global this value, which a host can set to a global proxy.
-	GlobalThis *Object
+	// globalThis is the global this value, which a host can set to a global proxy.
+	globalThis *Object
 
-	// GlobalLex holds the top-level let, const and class declarations.
-	GlobalLex *Object
+	// globalLex holds the top-level let, const and class declarations.
+	globalLex *Object
 
-	// pendingGlobals marks built-in globals not yet materialized as slots on Global.
+	// pendingGlobals marks built-in globals not yet materialized as slots on global.
 	// canonicalGlobals marks built-in globals still occupying their canonical OwnKeys positions.
 	pendingGlobals   [2]uint64
 	canonicalGlobals [2]uint64
 
-	// ObjectTagStrings are results of Object.prototype.toString, by tag.
-	ObjectTagStrings map[wtf8.String]Value
+	// objectTagStrings are results of Object.prototype.toString, by tag.
+	objectTagStrings map[wtf8.String]Value
 
-	// StrictCallee is the callee property of unmapped arguments objects, or the zero value
+	// strictCallee is the callee property of unmapped arguments objects, or the zero value
 	// until it is needed.
-	StrictCallee Value
+	strictCallee Value
 
-	// RegExpFlagStrings holds the value of the flags getter for each set of the 8 flags, once
+	// regExpFlagStrings holds the value of the flags getter for each set of the 8 flags, once
 	// computed. It is nil until it is needed.
-	RegExpFlagStrings *[1 << 8]Value
+	regExpFlagStrings *[1 << 8]Value
 
-	// AsyncFromSyncProto is %AsyncFromSyncIteratorPrototype%, or nil until it is needed.
-	AsyncFromSyncProto *Object
+	// asyncFromSyncProto is %AsyncFromSyncIteratorPrototype%, or nil until it is needed.
+	asyncFromSyncProto *Object
 
-	LegacyRegExp legacyRegExpStatics
+	legacyRegExp legacyRegExpStatics
 
 	// Space is the space of the agent of the realm.
 	*Space
 
-	// Owner is the execution context of the realm. Only executionContextOf and the
+	// owner is the execution context of the realm. Only executionContextOf and the
 	// interpreter loop read it.
-	Owner any
+	owner any
+}
+
+func (r *RealmPart) Global() *Object                             { return r.global }
+func (r *RealmPart) SetGlobal(o *Object)                         { r.global = o }
+func (r *RealmPart) GlobalThis() *Object                         { return r.globalThis }
+func (r *RealmPart) SetGlobalThis(o *Object)                     { r.globalThis = o }
+func (r *RealmPart) GlobalLex() *Object                          { return r.globalLex }
+func (r *RealmPart) SetGlobalLex(o *Object)                      { r.globalLex = o }
+func (r *RealmPart) ObjectTagStrings() map[wtf8.String]Value     { return r.objectTagStrings }
+func (r *RealmPart) SetObjectTagStrings(m map[wtf8.String]Value) { r.objectTagStrings = m }
+func (r *RealmPart) StrictCallee() Value                         { return r.strictCallee }
+func (r *RealmPart) SetStrictCallee(v Value)                     { r.strictCallee = v }
+func (r *RealmPart) RegExpFlagStrings() *[1 << 8]Value           { return r.regExpFlagStrings }
+func (r *RealmPart) SetRegExpFlagStrings(t *[1 << 8]Value)       { r.regExpFlagStrings = t }
+func (r *RealmPart) AsyncFromSyncProto() *Object                 { return r.asyncFromSyncProto }
+func (r *RealmPart) SetAsyncFromSyncProto(o *Object)             { r.asyncFromSyncProto = o }
+func (r *RealmPart) Owner() any                                  { return r.owner }
+func (r *RealmPart) SetOwner(owner any)                          { r.owner = owner }
+func (r *RealmPart) AllIntrinsics() []*Object                    { return r.intrinsics[:] }
+
+func (r *RealmPart) ObjectShape() *Shape               { return r.shapes.object }
+func (r *RealmPart) ArrayShape() *Shape                { return r.shapes.array }
+func (r *RealmPart) FunctionShape() *Shape             { return r.shapes.function }
+func (r *RealmPart) MaterializedFunctionShape() *Shape { return r.shapes.materializedFunction }
+func (r *RealmPart) StringShape() *Shape               { return r.shapes.str }
+func (r *RealmPart) ProxyShape() *Shape                { return r.shapes.proxy }
+func (r *RealmPart) NullProtoShape(f shapeFamily) *Shape {
+	return r.shapes.nullProto[f]
+}
+
+// InitCorePrototypes creates the core prototypes and initial shapes of r.
+func (r *RealmPart) InitCorePrototypes(functionProtoNative Native) {
+	r.shapes.nullProto[OrdinaryRoot] = r.NewShape(nil, r, OrdinaryRoot)
+	r.shapes.proxy = r.RootShape(nil, r, DelegatedRoot)
+	objectProto := NewObject(r.shapes.nullProto[OrdinaryRoot])
+	r.intrinsics[IntrinsicObjectPrototype] = objectProto
+	r.shapes.object = r.ShapeFor(objectProto)
+	functionProto := r.NewNativeFunctionWithShape(r.FunctionShapeFor(objectProto), functionProtoNative)
+	r.intrinsics[IntrinsicFunctionPrototype] = functionProto
+	r.shapes.function = r.FunctionShapeFor(functionProto)
+	r.shapes.materializedFunction = r.ShapeFor(functionProto)
+	arrayProto := NewArray(r.RootShape(objectProto, r, ArrayRoot), nil)
+	r.intrinsics[IntrinsicArrayPrototype] = arrayProto
+	r.shapes.array = r.RootShape(arrayProto, r, ArrayRoot)
+	stringProto := NewObjectWithState(r.ShapeFor(objectProto), ClassString, EmptyString().RawObject())
+	r.intrinsics[IntrinsicStringPrototype] = stringProto
+	// A primitive string has its own length even when an ordinary object with the same
+	// prototype inherits its length.
+	r.shapes.str = r.RootShape(stringProto, r, PrimitiveStringRoot)
+	r.InitShortStrings()
 }
 
 func (o *Object) CreationRealm() *RealmPart {

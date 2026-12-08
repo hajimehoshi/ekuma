@@ -40,7 +40,7 @@ func (r *RealmPart) NewArray(elems []Value) *Object {
 	if len(elems) > packElemsThreshold && elems[0].o == NumberObject && allNumeric(&r.Poller, elems) {
 		return r.newPackedFromValues(elems)
 	}
-	return NewArray(r.Shapes.Array, elems)
+	return NewArray(r.shapes.array, elems)
 }
 
 func (r *RealmPart) newPackedFromValues(elems []Value) *Object {
@@ -78,7 +78,7 @@ func (r *RealmPart) NewArrayOfLength(elems []Value, n uint32) *Object {
 		CopyPolled(&r.Poller, fitted, elems)
 		elems = fitted
 	}
-	a := NewArray(r.Shapes.Array, elems)
+	a := NewArray(r.shapes.array, elems)
 	a.length = n
 	return a
 }
@@ -644,7 +644,7 @@ func (b *ArrayBuilder) Array(n uint32) *Object {
 			CopyPolled(p, fitted, vals)
 			vals = fitted
 		}
-		return NewArray(r.Shapes.Array, vals)
+		return NewArray(r.shapes.array, vals)
 	}
 	return r.NewArrayOfLength(b.vals, n)
 }
@@ -685,7 +685,7 @@ func (r *RealmPart) newPackedNumArray(nums []float64) *Object {
 		kind:   KindArray,
 		class:  ClassArray,
 		pinned: PackedNums,
-		shape:  r.Shapes.Array,
+		shape:  r.shapes.array,
 		length: uint32(len(nums)),
 	}).Init()
 	*a.nums() = nums
@@ -697,7 +697,7 @@ func (r *RealmPart) newPackedIntArray(ints []int32) *Object {
 		kind:   KindArray,
 		class:  ClassArray,
 		pinned: PackedInts,
-		shape:  r.Shapes.Array,
+		shape:  r.shapes.array,
 		length: uint32(len(ints)),
 	}).Init()
 	*a.ints() = ints
@@ -713,7 +713,7 @@ func (r *RealmPart) ArrayCreate(length uint32, proto *Object) *Object {
 		a, elems = NewTailObjectWithStorage(int(length))
 		a.kind = KindArray
 		a.class = ClassArray
-		a.shape = r.Shapes.Array
+		a.shape = r.shapes.array
 		a.InitElems(elems[:0])
 	} else {
 		a = r.NewArray(nil)
@@ -736,7 +736,7 @@ func (r *RealmPart) NewArrayPair(a, b Value) *Object {
 		kind:   KindArray,
 		class:  ClassArray,
 		pinned: PinnedElems,
-		shape:  r.Shapes.Array,
+		shape:  r.shapes.array,
 		length: 2,
 		pair:   [2]Value{a, b},
 	}
@@ -786,7 +786,7 @@ func (o *Object) HolesAreAbsent() bool {
 // ArrayProtoPlain is [Object.InheritsNoIndex] for the objects whose prototype is %Array.prototype%,
 // except that it also reports false when %Object.prototype% does not follow in the prototype chain.
 func (r *RealmPart) ArrayProtoPlain() bool {
-	plain := !r.ProtoElemsDirty
+	plain := !r.protoElemsDirty
 	if !plain {
 		// %Array.prototype% is an array and %Object.prototype% an ordinary object from the start,
 		// neither of which can become exotic later.
@@ -810,7 +810,7 @@ func (r *RealmPart) NewElementsPlain(o *Object) bool {
 // NewObjectElementsPlain reports whether storing a new element in the plain ordinary object o
 // defines it as an own data property without consulting a prototype.
 func (r *RealmPart) NewObjectElementsPlain(o *Object) bool {
-	if r.ProtoElemsDirty {
+	if r.protoElemsDirty {
 		return false
 	}
 	return o.shape.Proto == r.Intrinsic(IntrinsicObjectPrototype)
@@ -1034,7 +1034,7 @@ type arrayCtorCache struct {
 // ArrayCtorPlain reports whether creating the result of a method for the array o
 // makes a plain array, because o has the original constructor.
 func (r *RealmPart) ArrayCtorPlain(o *Object) bool {
-	if o.shape != r.Shapes.Array {
+	if o.shape != r.shapes.array {
 		return false
 	}
 	proto := r.Intrinsic(IntrinsicArrayPrototype)
@@ -1042,17 +1042,17 @@ func (r *RealmPart) ArrayCtorPlain(o *Object) bool {
 	if c := &r.arrayCtor; c.protoShape == proto.shape && c.ctorShape == ctor.shape {
 		// Values can change without changing either shape.
 		return proto.slotAt(int(c.ctorSlot)).o == ctor &&
-			ctor.slotAt(int(c.speciesSlot)).Accessor().Getter == r.Intrinsic(IntrinsicArraySpeciesGetter)
+			ctor.slotAt(int(c.speciesSlot)).Accessor().getter == r.Intrinsic(IntrinsicArraySpeciesGetter)
 	}
 	c := r.LookupDataSlot(proto, r.Key(KeyConstructor))
-	if c.Holder == nil || c.Value().o != ctor {
+	if c.holder == nil || c.Value().o != ctor {
 		return false
 	}
 	p, found := ctor.getOwn(r.WellKnownSymbol(SymbolSpecies))
-	if !found || p.Flags&FlagAccessor == 0 || ctor.slotAt(int(p.Slot)).Accessor().Getter != r.Intrinsic(IntrinsicArraySpeciesGetter) {
+	if !found || p.Flags&FlagAccessor == 0 || ctor.slotAt(int(p.Slot)).Accessor().getter != r.Intrinsic(IntrinsicArraySpeciesGetter) {
 		return false
 	}
-	if c.Holder == proto {
+	if c.holder == proto {
 		r.arrayCtor = arrayCtorCache{
 			protoShape:  proto.shape,
 			ctorShape:   ctor.shape,
@@ -2420,7 +2420,7 @@ func (r *RealmPart) ReserveElementsForIteration(dst, src *Object) {
 
 // AppendElementsOf is quiet.Context.AppendElementsOf.
 func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
-	if !dst.ElemsResizable() || int64(dst.length) != n || dst.shape != r.Shapes.Array {
+	if !dst.ElemsResizable() || int64(dst.length) != n || dst.shape != r.shapes.array {
 		return false
 	}
 	if src.isPackedInts() && src.elemsComplete() {
@@ -2595,7 +2595,7 @@ func (r *RealmPart) SkipHoles(o *Object, i, end int64) int64 {
 	}
 	// The callers check for an interruption only at some of the elements, which holes may separate,
 	// and the prototype chain can be long.
-	if r.InterruptFlag.Load() {
+	if r.interruptFlag.Load() {
 		r.Poll()
 	}
 	if !o.HolesAreAbsent() {
@@ -2639,7 +2639,7 @@ func (r *RealmPart) SkipHolesBackward(o *Object, i, end int64) int64 {
 		return i
 	}
 	// See [RealmPart.SkipHoles].
-	if r.InterruptFlag.Load() {
+	if r.interruptFlag.Load() {
 		r.Poll()
 	}
 	if !o.HolesAreAbsent() {
@@ -2889,7 +2889,7 @@ func (r *RealmPart) NewArrayCopy(elems []Value) *Object {
 	if len(elems) > packElemsThreshold && elems[0].o == NumberObject && allNumeric(&r.Poller, elems) {
 		return r.newPackedFromValues(elems)
 	}
-	return NewArray(r.Shapes.Array, appendPolled(&r.Poller, nil, elems))
+	return NewArray(r.shapes.array, appendPolled(&r.Poller, nil, elems))
 }
 
 // NewArrayCopyOfLength returns a new array of the length n whose first elements are a copy of elems.
@@ -2898,7 +2898,7 @@ func (r *RealmPart) NewArrayCopyOfLength(elems []Value, n uint32) *Object {
 	a, values := NewTailObjectWithStorage(int(n))
 	a.kind = KindArray
 	a.class = ClassArray
-	a.shape = r.Shapes.Array
+	a.shape = r.shapes.array
 	a.elems = values[:copy(values, elems)]
 	a.length = n
 	return a
@@ -2910,7 +2910,7 @@ func (r *RealmPart) NewArraySlice(o *Object, from uint32) (*Object, bool) {
 	if from >= end {
 		return r.NewArray(nil), true
 	}
-	if o.kind != KindArray || o.shape != r.Shapes.Array || o.flags != 0 || !r.ArrayProtoPlain() {
+	if o.kind != KindArray || o.shape != r.shapes.array || o.flags != 0 || !r.ArrayProtoPlain() {
 		return nil, false
 	}
 	if o.isPackedInts() {
@@ -2990,7 +2990,7 @@ func (r *RealmPart) NewArrayOfConstants(run []Value) *Object {
 		class:      ClassArray,
 		pinned:     SharedElems | SharedTail | (t.pinned & PackedNums),
 		length:     t.length,
-		shape:      r.Shapes.Array,
+		shape:      r.shapes.array,
 		objectTail: t.objectTail,
 	}
 }
@@ -3000,7 +3000,7 @@ func (r *RealmPart) NewEmptyArrayWithRoom(n int) *Object {
 	a, values := NewTailObjectWithStorage(n)
 	a.kind = KindArray
 	a.class = ClassArray
-	a.shape = r.Shapes.Array
+	a.shape = r.shapes.array
 	a.InitElems(values[:0])
 	return a
 }
@@ -3022,7 +3022,7 @@ func (r *RealmPart) NewArrayWithRoom(length, n int) *Object {
 	}
 	a.kind = KindArray
 	a.class = ClassArray
-	a.shape = r.Shapes.Array
+	a.shape = r.shapes.array
 	a.length = uint32(length)
 	if n > 0 {
 		a.initArraySlotRoom(values[:0:n])
@@ -3036,7 +3036,7 @@ func (r *RealmPart) NewArrayWithRoom(length, n int) *Object {
 func (r *RealmPart) NewObjectFromProperties(keys []PropKey, vals []Value) *Object {
 	o, slots := NewObjectWithStorage(len(vals))
 	o.kind = KindObject
-	o.shape = r.Shapes.Object
+	o.shape = r.shapes.object
 	o.InitSlots(slots[:0])
 	for i, k := range keys {
 		v := vals[i]

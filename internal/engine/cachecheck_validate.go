@@ -45,12 +45,12 @@ func (cx *ExecutionContext) checkReadHit(fp *storage.FuncProto, pc int, v storag
 			return
 		}
 	case peekMiss, peekNumericMiss:
-		if ref == cx.MissHolder.Raw().SlotRef(0) && sameBits(*ref, storage.Undefined) {
+		if ref == cx.MissHolder().Raw().SlotRef(0) && sameBits(*ref, storage.Undefined) {
 			return
 		}
 	}
 	got := "the data property at " + fmt.Sprintf("%p", ref)
-	if ref == cx.MissHolder.Raw().SlotRef(0) {
+	if ref == cx.MissHolder().Raw().SlotRef(0) {
 		got = "a miss"
 	}
 	panic(cx.cacheFailure(fp, pc, "the read cache", key, got, p.String()))
@@ -75,7 +75,7 @@ func (cx *ExecutionContext) checkRememberedRead(v storage.Value, key, holder *st
 
 // checkGetterHit checks that getter is the getter of the property key of v.
 func (cx *ExecutionContext) checkGetterHit(fp *storage.FuncProto, pc int, v storage.Value, key, getter *storage.Object) {
-	if p := cx.Peek(v, key); p.Kind != peekAccessor || p.Slot().Accessor().Getter != getter {
+	if p := cx.Peek(v, key); p.Kind != peekAccessor || p.Slot().Accessor().Getter() != getter {
 		panic(cx.cacheFailure(fp, pc, "the getter cache", key, fmt.Sprintf("the getter %p", getter), p.String()))
 	}
 }
@@ -160,14 +160,14 @@ func (cx *ExecutionContext) checkAddedShape(fp *storage.FuncProto, pc int, o, ke
 
 // checkSetterHit checks that setter is the setter of the property key of v.
 func (cx *ExecutionContext) checkSetterHit(fp *storage.FuncProto, pc int, v storage.Value, key, setter *storage.Object) {
-	if p := cx.Peek(v, key); !v.IsObject() || p.Kind != peekAccessor || p.Slot().Accessor().Setter != setter {
+	if p := cx.Peek(v, key); !v.IsObject() || p.Kind != peekAccessor || p.Slot().Accessor().Setter() != setter {
 		panic(cx.cacheFailure(fp, pc, "the setter cache", key, fmt.Sprintf("the setter %p", setter), p.String()))
 	}
 }
 
 // checkGlobalExists checks that the global variable key exists, as c says.
 func (cx *ExecutionContext) checkGlobalExists(fp *storage.FuncProto, pc int, key *storage.Object, c *storage.GlobalCache) {
-	if p := cx.peekGlobal(key); c.Holder != cx.realm.Global || p.Kind != peekData && p.Kind != peekAccessor {
+	if p := cx.peekGlobal(key); c.Holder != cx.realm.Global() || p.Kind != peekData && p.Kind != peekAccessor {
 		panic(cx.cacheFailure(fp, pc, "the cache of existing globals", key, fmt.Sprintf("a binding of the global object %p", c.Holder), p.String()))
 	}
 }
@@ -176,7 +176,7 @@ func (cx *ExecutionContext) checkGlobalExists(fp *storage.FuncProto, pc int, key
 // if write is set.
 func (cx *ExecutionContext) checkGlobalHit(fp *storage.FuncProto, pc int, key *storage.Object, c *storage.GlobalCache, write bool) {
 	p := cx.peekGlobal(key)
-	if c.Holder != cx.realm.Global || p.Kind != peekData || p.Slot() != c.Ref || c.Ref.RawObject() == tdzObject || c.Ref.IsPendingGlobal() || write && p.Prop.Flags&storage.FlagWritable == 0 {
+	if c.Holder != cx.realm.Global() || p.Kind != peekData || p.Slot() != c.Ref || c.Ref.RawObject() == tdzObject || c.Ref.IsPendingGlobal() || write && p.Prop.Flags&storage.FlagWritable == 0 {
 		panic(cx.cacheFailure(fp, pc, "the global cache", key, fmt.Sprintf("the initialized binding at %p of the global object %p", c.Ref, c.Holder), p.String()))
 	}
 }
@@ -185,18 +185,18 @@ func (cx *ExecutionContext) checkGlobalHit(fp *storage.FuncProto, pc int, key *s
 // properties of the global object.
 func (cx *ExecutionContext) peekGlobal(key *storage.Object) peeked {
 	r := cx.realm
-	if q, ok := r.GlobalLex.Shape().Lookup(key); ok {
+	if q, ok := r.GlobalLex().Shape().Lookup(key); ok {
 		return peeked{
 			Kind:   peekData,
-			Holder: r.GlobalLex,
+			Holder: r.GlobalLex(),
 			Prop:   q,
 		}
 	}
-	p, why := cx.PeekOwn(r.Global, key)
+	p, why := cx.PeekOwn(r.Global(), key)
 	if why != "" {
 		return peeked{
 			Kind:   peekOpaque,
-			Holder: r.Global,
+			Holder: r.Global(),
 			Why:    why,
 		}
 	}

@@ -81,7 +81,7 @@ func (cx *ExecutionContext) throwNotConstructor(fp *storage.FuncProto, pc int, r
 // not exist, it throws a ReferenceError unless orUndef is set.
 func (cx *ExecutionContext) getGlobal(key *storage.Object, c *storage.GlobalCache, orUndef, strict bool) storage.Value {
 	r := cx.realmPart
-	g := r.Global
+	g := r.Global()
 	if v, ok := cx.getGlobalLexical(key, c); ok {
 		return v
 	}
@@ -106,7 +106,7 @@ func (cx *ExecutionContext) getGlobal(key *storage.Object, c *storage.GlobalCach
 	case storage.LookupSlot:
 		v, getter, _ := cx.readNamedSlot(g, l.Holder, l.Prop, nil)
 		if getter != nil {
-			return cx.Call(getter, storage.RawObjectValue(r.GlobalThis))
+			return cx.Call(getter, storage.RawObjectValue(r.GlobalThis()))
 		}
 		return v
 	}
@@ -128,28 +128,28 @@ func (cx *ExecutionContext) getGlobal(key *storage.Object, c *storage.GlobalCach
 		}
 		return storage.Undefined
 	}
-	return cx.getProp(g, k, storage.RawObjectValue(r.GlobalThis))
+	return cx.getProp(g, k, storage.RawObjectValue(r.GlobalThis()))
 }
 
 func (cx *ExecutionContext) getGlobalLexical(key *storage.Object, c *storage.GlobalCache) (storage.Value, bool) {
 	r := cx.realmPart
-	p, ok := r.GlobalLex.Shape().Lookup(key)
+	p, ok := r.GlobalLex().Shape().Lookup(key)
 	if !ok {
 		return storage.Undefined, false
 	}
-	v := r.GlobalLex.SlotValue(p)
+	v := r.GlobalLex().SlotValue(p)
 	if v.RawObject() == tdzObject {
 		cx.throwTDZ(key)
 	}
 	// Only initialized bindings enter the cache, and they stay initialized.
-	c.Remember(r.Global, r.GlobalLex, p)
+	c.Remember(r.Global(), r.GlobalLex(), p)
 	return v, true
 }
 
 // resolveGlobal returns undefined for a global binding and null for an unresolvable name.
 func (cx *ExecutionContext) resolveGlobal(key *storage.Object, c *storage.GlobalCache) storage.Value {
-	g := cx.realm.Global
-	_, lex := cx.realm.GlobalLex.Shape().Lookup(key)
+	g := cx.realm.Global()
+	_, lex := cx.realm.GlobalLex().Shape().Lookup(key)
 	if _, own := g.Shape().Lookup(key); lex || own {
 		if c != nil {
 			c.Holder = g
@@ -169,16 +169,16 @@ func (cx *ExecutionContext) resolveGlobal(key *storage.Object, c *storage.Global
 // setGlobal writes a resolved binding in the global environment.
 func (cx *ExecutionContext) setGlobal(key *storage.Object, val storage.Value, c *storage.GlobalCache, strict bool) {
 	r := cx.realm
-	g := r.Global
-	if p, ok := r.GlobalLex.Shape().Lookup(key); ok {
-		if r.GlobalLex.SlotValue(p).RawObject() == tdzObject {
+	g := r.Global()
+	if p, ok := r.GlobalLex().Shape().Lookup(key); ok {
+		if r.GlobalLex().SlotValue(p).RawObject() == tdzObject {
 			cx.throwTDZ(key)
 		}
-		if !r.GlobalLex.StoreData(p, val) {
+		if !r.GlobalLex().StoreData(p, val) {
 			cx.ThrowTypeError("assignment to constant variable '" + wtf8.ToValidUTF8(key.Text()) + "'")
 		}
 		// As in getGlobal, c refers only to initialized bindings.
-		c.Remember(g, r.GlobalLex, p)
+		c.Remember(g, r.GlobalLex(), p)
 		return
 	}
 	if p, ok := g.Shape().Lookup(key); ok {
@@ -203,7 +203,7 @@ func (cx *ExecutionContext) setGlobal(key *storage.Object, val storage.Value, c 
 	if !cx.HasProperty(g, k) && strict {
 		cx.ThrowReferenceError(wtf8.ToValidUTF8(key.Text()) + " is not defined")
 	}
-	if !cx.setProp(g, k, val, storage.RawObjectValue(r.GlobalThis)) && strict {
+	if !cx.setProp(g, k, val, storage.RawObjectValue(r.GlobalThis())) && strict {
 		cx.throwReadOnly(storage.RawObjectValue(g), k)
 	}
 }
@@ -223,13 +223,13 @@ func (cx *ExecutionContext) putGlobal(key *storage.Object, val storage.Value, c 
 // with an existing declaration. what is a bytecode Decl kind.
 func (cx *ExecutionContext) checkGlobalDecl(key *storage.Object, what int) {
 	r := cx.realm
-	_, lex := r.GlobalLex.Shape().Lookup(key)
+	_, lex := r.GlobalLex().Shape().Lookup(key)
 	switch what {
 	case bytecode.DeclVar:
 		if lex {
 			cx.ThrowSyntaxError("identifier '" + wtf8.ToValidUTF8(key.Text()) + "' has already been declared")
 		}
-		if !cx.HasOwnProperty(r.Global, storage.NamedKey(key)) && !cx.IsExtensible(r.Global) {
+		if !cx.HasOwnProperty(r.Global(), storage.NamedKey(key)) && !cx.IsExtensible(r.Global()) {
 			cx.ThrowTypeError("cannot declare global variable '" + wtf8.ToValidUTF8(key.Text()) + "'")
 		}
 	case bytecode.DeclLexical:
@@ -237,17 +237,17 @@ func (cx *ExecutionContext) checkGlobalDecl(key *storage.Object, what int) {
 			cx.ThrowSyntaxError("identifier '" + wtf8.ToValidUTF8(key.Text()) + "' has already been declared")
 		}
 		// A lexical declaration may not hide a global property that cannot be reconfigured.
-		if d, ok := cx.getOwnProperty(r.Global, storage.NamedKey(key), false); ok && !d.Configurable() {
+		if d, ok := cx.getOwnProperty(r.Global(), storage.NamedKey(key), false); ok && !d.Configurable() {
 			cx.ThrowSyntaxError("identifier '" + wtf8.ToValidUTF8(key.Text()) + "' has already been declared")
 		}
 	case bytecode.DeclFunction:
 		if lex {
 			cx.ThrowSyntaxError("identifier '" + wtf8.ToValidUTF8(key.Text()) + "' has already been declared")
 		}
-		d, ok := cx.getOwnProperty(r.Global, storage.NamedKey(key), false)
+		d, ok := cx.getOwnProperty(r.Global(), storage.NamedKey(key), false)
 		switch {
 		case !ok:
-			if !cx.IsExtensible(r.Global) {
+			if !cx.IsExtensible(r.Global()) {
 				cx.ThrowTypeError("cannot declare global function '" + wtf8.ToValidUTF8(key.Text()) + "'")
 			}
 		case d.Configurable():
@@ -260,7 +260,7 @@ func (cx *ExecutionContext) checkGlobalDecl(key *storage.Object, what int) {
 // declareGlobalVar implements CreateGlobalVarBinding, and CreateGlobalFunctionBinding when
 // flags has [bytecode.GlobalVarFunc]. flags is a set of the bytecode GlobalVar flags.
 func (cx *ExecutionContext) declareGlobalVar(key *storage.Object, flags int, fn storage.Value) {
-	g := cx.realm.Global
+	g := cx.realm.Global()
 	k := storage.NamedKey(key)
 	d, ok := cx.getOwnProperty(g, k, false)
 	attrs := storage.FlagEnumerable | storage.FlagWritable
@@ -286,10 +286,10 @@ func (cx *ExecutionContext) declareGlobalVar(key *storage.Object, flags int, fn 
 // flags is a set of the bytecode GlobalVar flags.
 func (cx *ExecutionContext) declareGlobalAnnexB(key *storage.Object, flags int) bool {
 	r := cx.realm
-	if _, lex := r.GlobalLex.Shape().Lookup(key); lex {
+	if _, lex := r.GlobalLex().Shape().Lookup(key); lex {
 		return false
 	}
-	if !cx.HasOwnProperty(r.Global, storage.NamedKey(key)) && !cx.IsExtensible(r.Global) {
+	if !cx.HasOwnProperty(r.Global(), storage.NamedKey(key)) && !cx.IsExtensible(r.Global()) {
 		return false
 	}
 	cx.declareGlobalVar(key, flags&^bytecode.GlobalVarFunc, storage.Undefined)
@@ -303,15 +303,15 @@ func (cx *ExecutionContext) declareGlobalLex(key *storage.Object, isConst bool) 
 	if isConst {
 		flags = storage.FlagEnumerable | storage.FlagConfigurable
 	}
-	cx.Add(r.GlobalLex, key, tdz, flags)
+	cx.Add(r.GlobalLex(), key, tdz, flags)
 	// The binding may hide a property of the global object, and the bindings may have moved,
 	// so the global variable caches must not apply any longer.
-	r.Global.RenewShape()
+	r.Global().RenewShape()
 }
 
 func (cx *ExecutionContext) initGlobalLex(key *storage.Object, val storage.Value) {
 	r := cx.realm
-	r.GlobalLex.InitBinding(key, val)
+	r.GlobalLex().InitBinding(key, val)
 }
 
 // getValue returns v[k], or the getter to call.
@@ -463,7 +463,7 @@ func (cx *ExecutionContext) instanceOf(v, c storage.Value, site *storage.PropCac
 			}
 			return cx.OrdinaryHasInstance(c, v)
 		}
-		if method == defaultMethod && !cx.InterruptFlag.Load() {
+		if method == defaultMethod && !cx.Interrupted() {
 			call := defaultHasInstanceCall{
 				method:   method,
 				receiver: c.RawObject(),
@@ -497,7 +497,7 @@ func (call defaultHasInstanceCall) run(cx *ExecutionContext, v storage.Value, si
 	for i := int64(0); ctor.Fn() != nil && ctor.Fn().Bound() != nil; i++ {
 		cx.PollAt(i)
 		target := ctor.Fn().Bound().Target()
-		if cx.InterruptFlag.Load() || !cx.InheritsHasInstance(target) {
+		if cx.Interrupted() || !cx.InheritsHasInstance(target) {
 			// Looking up the target's method can observe the enclosing calls.
 			depth := call.enterThrough(cx, ctor)
 			result := cx.instanceOf(v, storage.RawObjectValue(target), nil)
@@ -555,7 +555,7 @@ func (cx *ExecutionContext) readInstancePrototype(ctor *storage.Object, slot *st
 	} else {
 		p = *slot
 		if !p.IsUndefined() && p.RawObject().Kind() == storage.KindAccessor {
-			if getter := p.Accessor().Getter; getter != nil {
+			if getter := p.Accessor().Getter(); getter != nil {
 				p = cx.Call(getter, storage.RawObjectValue(ctor))
 			}
 		}
@@ -597,7 +597,7 @@ func (cx *ExecutionContext) getPrivate(v storage.Value, name *storage.Object) (s
 		if p, ok := o.Shape().Lookup(name); ok {
 			val := o.SlotValue(p)
 			if p.Flags&storage.FlagAccessor != 0 {
-				g := val.Accessor().Getter
+				g := val.Accessor().Getter()
 				if g == nil {
 					cx.ThrowTypeError("'#" + wtf8.ToValidUTF8(name.Text()) + "' was defined without a getter")
 				}
@@ -616,7 +616,7 @@ func (cx *ExecutionContext) setPrivate(v storage.Value, name *storage.Object, va
 		o := cx.privateStorage(v.RawObject())
 		if p, ok := o.Shape().Lookup(name); ok {
 			if p.Flags&storage.FlagAccessor != 0 {
-				s := o.SlotValue(p).Accessor().Setter
+				s := o.SlotValue(p).Accessor().Setter()
 				if s == nil {
 					cx.ThrowTypeError("'#" + wtf8.ToValidUTF8(name.Text()) + "' was defined without a setter")
 				}
@@ -662,7 +662,7 @@ func (cx *ExecutionContext) ensureCanAddPrivate(v storage.Value, name *storage.O
 
 // arith implements the binary arithmetic operators other than + for operands that are not both numbers.
 func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y storage.Value) storage.Value {
-	if xi, ok := x.BigInt64(); ok && cx.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+	if xi, ok := x.BigInt64(); ok && cx.MaxBigIntResultBits() >= storage.MaxBigInt64Bits {
 		if yi, ok := y.BigInt64(); ok {
 			if r, ok := storage.ArithBigInt64(op, xi, yi); ok {
 				return r
@@ -710,7 +710,7 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y storage.Value) storag
 	}
 	// The bitwise operations and the shifts on huge BigInts cannot stop once they start, so a
 	// pending interruption is taken before them.
-	if cx.InterruptFlag.Load() {
+	if cx.Interrupted() {
 		cx.Poll()
 	}
 	a, b := x.BigInt(), y.BigInt()
@@ -801,7 +801,7 @@ func (cx *ExecutionContext) negate(x storage.Value) storage.Value {
 }
 
 func (cx *ExecutionContext) bitNot(x storage.Value) storage.Value {
-	if i, ok := x.BigInt64(); ok && cx.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+	if i, ok := x.BigInt64(); ok && cx.MaxBigIntResultBits() >= storage.MaxBigInt64Bits {
 		return storage.BigIntFromInt64(^i)
 	}
 	x = cx.ToNumeric(x)
@@ -815,7 +815,7 @@ func (cx *ExecutionContext) bitNot(x storage.Value) storage.Value {
 
 // step implements ++ and -- for an operand that is not a number: it adds d to x.
 func (cx *ExecutionContext) step(x storage.Value, d int64) storage.Value {
-	if i, ok := x.BigInt64(); ok && cx.MaxBigIntResultBits >= storage.MaxBigInt64Bits {
+	if i, ok := x.BigInt64(); ok && cx.MaxBigIntResultBits() >= storage.MaxBigInt64Bits {
 		if s, ok := storage.Add64(i, d); ok {
 			return storage.BigIntFromInt64(s)
 		}
@@ -1035,7 +1035,7 @@ func (cx *ExecutionContext) copyDataProperties(dst *storage.Object, src storage.
 		return
 	}
 	from := cx.ToObject(src)
-	if cx.InterruptFlag.Load() {
+	if cx.Interrupted() {
 		cx.Poll()
 	}
 	if len(excluded) == 0 && (dst.TakeDataProperties(from) || cx.MergeDataProperties(dst, from)) {
@@ -1144,7 +1144,7 @@ func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.V
 		if n > MaxCallArgs {
 			cx.ThrowRangeError("too many arguments")
 		}
-		if cx.InterruptFlag.Load() {
+		if cx.Interrupted() {
 			cx.Poll()
 		}
 	} else {
@@ -1161,7 +1161,7 @@ func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.V
 	}
 	base := cx.sp
 	if fn := f.Fn(); fn != nil && fn.Bound() == nil && fn.Info() == nil && !fn.IsClassConstructor() &&
-		!fn.Code().IsGenerator && !fn.Code().IsAsync && !cx.InterruptFlag.Load() && len(cx.frames) < maxFrames {
+		!fn.Code().IsGenerator && !fn.Code().IsAsync && !cx.Interrupted() && len(cx.frames) < maxFrames {
 		// A plain closure gets its arguments written once, where its frame starts.
 		cx.ensureStack(base + n + fn.Code().Nregs + 1)
 		if ta != nil {
@@ -1182,7 +1182,7 @@ func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.V
 	}
 	cx.sp = base + n
 	var r storage.Value
-	if fn := f.Fn(); fn != nil && fn.Info() != nil && !cx.InterruptFlag.Load() {
+	if fn := f.Fn(); fn != nil && fn.Info() != nil && !cx.Interrupted() {
 		// A native function needs none of the other checks of callSlow.
 		r = cx.callNative(f, this, cx.stack[base:base+n:base+n], nil)
 	} else {
@@ -1208,7 +1208,7 @@ func (cx *ExecutionContext) callOnStack(f *storage.Object, this storage.Value, a
 	}
 	base := cx.sp
 	if fn := f.Fn(); fn != nil && fn.Bound() == nil && fn.Info() == nil && !fn.IsClassConstructor() &&
-		!fn.Code().IsGenerator && !fn.Code().IsAsync && !cx.InterruptFlag.Load() && len(cx.frames) < maxFrames {
+		!fn.Code().IsGenerator && !fn.Code().IsAsync && !cx.Interrupted() && len(cx.frames) < maxFrames {
 		// A plain closure gets its arguments written once, where its frame starts.
 		cx.ensureStack(base + n + fn.Code().Nregs + 1)
 		copy(cx.stack[base:], args)
@@ -1221,7 +1221,7 @@ func (cx *ExecutionContext) callOnStack(f *storage.Object, this storage.Value, a
 	copy(cx.stack[base:], args)
 	cx.sp = base + n
 	var r storage.Value
-	if fn := f.Fn(); fn != nil && fn.Info() != nil && !cx.InterruptFlag.Load() {
+	if fn := f.Fn(); fn != nil && fn.Info() != nil && !cx.Interrupted() {
 		// A native function needs none of the other checks of callSlow.
 		r = cx.callNative(f, this, cx.stack[base:base+n:base+n], nil)
 	} else {
@@ -1236,7 +1236,7 @@ func (cx *ExecutionContext) callSlow(f *storage.Object, this storage.Value, args
 	if validateExec {
 		defer cx.releaseArgs(cx.holdArgs(args))
 	}
-	if cx.InterruptFlag.Load() {
+	if cx.Interrupted() {
 		cx.Poll()
 	}
 	fn := f.Fn()
@@ -1322,7 +1322,7 @@ func (cx *ExecutionContext) Construct(f *storage.Object, args []storage.Value, n
 	if validateExec {
 		defer cx.releaseArgs(cx.holdArgs(args))
 	}
-	if cx.InterruptFlag.Load() {
+	if cx.Interrupted() {
 		cx.Poll()
 	}
 	head := f
@@ -1384,7 +1384,7 @@ func (cx *ExecutionContext) GetPrototypeFromConstructor(ctor *storage.Object, de
 	r := cx.realm
 	if ctor != nil {
 		if f := ctor.Fn(); f != nil && f.Info() != nil && f.Info().HasFixedPrototype() {
-			return f.Info().Realm().Intrinsics[f.Info().Prototype()]
+			return f.Info().Realm().Intrinsic(f.Info().Prototype())
 		}
 		if p := cx.GetV(storage.RawObjectValue(ctor), cx.Key(storage.KeyPrototype)); p.IsObject() {
 			return p.RawObject()
@@ -1582,7 +1582,7 @@ func (cx *ExecutionContext) setScoped(o *storage.Object, key *storage.Object, va
 			cx.ThrowReferenceError(wtf8.ToValidUTF8(key.Text()) + " is not defined")
 		}
 		r := cx.realm
-		cx.setProp(r.Global, k, val, storage.RawObjectValue(r.GlobalThis))
+		cx.setProp(r.Global(), k, val, storage.RawObjectValue(r.GlobalThis()))
 		return
 	}
 	if !cx.HasProperty(o, k) && strict {
@@ -1596,10 +1596,10 @@ func (cx *ExecutionContext) setScoped(o *storage.Object, key *storage.Object, va
 // deleteName deletes the global variable key.
 func (cx *ExecutionContext) deleteName(key *storage.Object) bool {
 	r := cx.realm
-	if _, ok := r.GlobalLex.Shape().Lookup(key); ok {
+	if _, ok := r.GlobalLex().Shape().Lookup(key); ok {
 		return false
 	}
-	g := r.Global
+	g := r.Global()
 	if p, ok := g.Shape().Lookup(key); ok {
 		if !cx.deleteOwnSlot(g, key, p) {
 			return false
@@ -1619,7 +1619,7 @@ func (cx *ExecutionContext) deleteName(key *storage.Object) bool {
 	if !cx.Quiet().Delegates(g) || !cx.HasProperty(g, k) {
 		return true
 	}
-	if _, ok := r.GlobalLex.Shape().Lookup(key); ok {
+	if _, ok := r.GlobalLex().Shape().Lookup(key); ok {
 		return false
 	}
 	return cx.DeleteProp(g, k)

@@ -69,11 +69,11 @@ func (cx *ExecutionContext) EnableLazyGlobals(includeIntl bool) {
 // own methods are populated on first property access or constructor use.
 func (cx *ExecutionContext) MarkCorePrototypesLazy() {
 	r := cx.realm
-	cx.MarkLazyPrototype(r.Intrinsics[storage.IntrinsicObjectPrototype])
-	cx.MarkLazyPrototype(r.Intrinsics[storage.IntrinsicFunctionPrototype])
-	cx.MarkLazyPrototype(r.Intrinsics[storage.IntrinsicArrayPrototype])
-	cx.MarkLazyPrototype(r.Intrinsics[storage.IntrinsicStringPrototype])
-	if np := r.Intrinsics[storage.IntrinsicNumberPrototype]; np != nil {
+	cx.MarkLazyPrototype(r.Intrinsic(storage.IntrinsicObjectPrototype))
+	cx.MarkLazyPrototype(r.Intrinsic(storage.IntrinsicFunctionPrototype))
+	cx.MarkLazyPrototype(r.Intrinsic(storage.IntrinsicArrayPrototype))
+	cx.MarkLazyPrototype(r.Intrinsic(storage.IntrinsicStringPrototype))
+	if np := r.Intrinsic(storage.IntrinsicNumberPrototype); np != nil {
 		cx.MarkLazyPrototype(np)
 	}
 }
@@ -82,15 +82,15 @@ func (cx *ExecutionContext) endLazyPrototypeForFamily(f storage.BuiltinFamily) {
 	r := cx.realm
 	switch f {
 	case storage.FamilyObject:
-		cx.EndLazyPrototype(r.Intrinsics[storage.IntrinsicObjectPrototype], storage.OrdinaryRoot)
+		cx.EndLazyPrototype(r.Intrinsic(storage.IntrinsicObjectPrototype), storage.OrdinaryRoot)
 	case storage.FamilyFunction:
-		cx.EndLazyPrototype(r.Intrinsics[storage.IntrinsicFunctionPrototype], storage.LazyFunctionRoot)
+		cx.EndLazyPrototype(r.Intrinsic(storage.IntrinsicFunctionPrototype), storage.LazyFunctionRoot)
 	case storage.FamilyArray:
-		cx.EndLazyPrototype(r.Intrinsics[storage.IntrinsicArrayPrototype], storage.ArrayRoot)
+		cx.EndLazyPrototype(r.Intrinsic(storage.IntrinsicArrayPrototype), storage.ArrayRoot)
 	case storage.FamilyString:
-		cx.EndLazyPrototype(r.Intrinsics[storage.IntrinsicStringPrototype], storage.OrdinaryRoot)
+		cx.EndLazyPrototype(r.Intrinsic(storage.IntrinsicStringPrototype), storage.OrdinaryRoot)
 	case storage.FamilyNumber:
-		if np := r.Intrinsics[storage.IntrinsicNumberPrototype]; np != nil {
+		if np := r.Intrinsic(storage.IntrinsicNumberPrototype); np != nil {
 			cx.EndLazyPrototype(np, storage.OrdinaryRoot)
 		}
 	}
@@ -100,15 +100,15 @@ func (cx *ExecutionContext) initLazyPrototype(o *storage.Object) {
 	rcx := cx.contextOf(o.CreationRealm())
 	r := rcx.realm
 	switch o {
-	case r.Intrinsics[storage.IntrinsicObjectPrototype]:
+	case r.Intrinsic(storage.IntrinsicObjectPrototype):
 		rcx.initBuiltinFamily(storage.FamilyObject)
-	case r.Intrinsics[storage.IntrinsicFunctionPrototype]:
+	case r.Intrinsic(storage.IntrinsicFunctionPrototype):
 		rcx.initBuiltinFamily(storage.FamilyFunction)
-	case r.Intrinsics[storage.IntrinsicArrayPrototype]:
+	case r.Intrinsic(storage.IntrinsicArrayPrototype):
 		rcx.initBuiltinFamily(storage.FamilyArray)
-	case r.Intrinsics[storage.IntrinsicStringPrototype]:
+	case r.Intrinsic(storage.IntrinsicStringPrototype):
 		rcx.initBuiltinFamily(storage.FamilyString)
-	case r.Intrinsics[storage.IntrinsicNumberPrototype]:
+	case r.Intrinsic(storage.IntrinsicNumberPrototype):
 		rcx.initBuiltinFamily(storage.FamilyNumber)
 	}
 }

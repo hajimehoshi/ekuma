@@ -42,7 +42,7 @@ func (v Value) PackedShortString() (uint64, int, bool) {
 func (r *RealmPart) PackedShortString(data uint64, n int) Value {
 	return Value{
 		n: math.Float64frombits(data),
-		o: r.Shapes.ShortStrings[n],
+		o: r.shapes.shortStrings[n],
 	}
 }
 
@@ -50,7 +50,7 @@ func (r *RealmPart) ShortString(s wtf8.String) Value {
 	// The immutable sentinel carries the byte length and the originating realm.
 	return Value{
 		n: math.Float64frombits(shortstrings.Pack(s)),
-		o: r.Shapes.ShortStrings[len(s)],
+		o: r.shapes.shortStrings[len(s)],
 	}
 }
 
@@ -70,7 +70,7 @@ func (r *RealmPart) NewString(s wtf8.String) Value {
 	return Value{
 		o: newText(&textObject{
 			kind:       KindString,
-			shape:      r.Shapes.String,
+			shape:      r.shapes.str,
 			text:       s,
 			objectTail: &zeroTail,
 		}),
@@ -139,7 +139,7 @@ func (r *RealmPart) builtString(b *shortstrings.Builder) Value {
 	}
 	return Value{
 		n: math.Float64frombits(data),
-		o: r.Shapes.ShortStrings[n],
+		o: r.shapes.shortStrings[n],
 	}
 }
 
@@ -194,7 +194,7 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 		a := &asciiText32{
 			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
-			shape:      r.Shapes.String,
+			shape:      r.shapes.str,
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], b)
@@ -204,7 +204,7 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 		a := &asciiText64{
 			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
-			shape:      r.Shapes.String,
+			shape:      r.shapes.str,
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], b)
@@ -214,7 +214,7 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 		a := &asciiText128{
 			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
-			shape:      r.Shapes.String,
+			shape:      r.shapes.str,
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], b)
@@ -224,7 +224,7 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 		a := &asciiText256{
 			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
-			shape:      r.Shapes.String,
+			shape:      r.shapes.str,
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], b)
@@ -239,7 +239,7 @@ func (r *RealmPart) shortStringBytes(b []byte) Value {
 	copy(data[:], b)
 	return Value{
 		n: math.Float64frombits(binary.LittleEndian.Uint64(data[:])),
-		o: r.Shapes.ShortStrings[len(b)],
+		o: r.shapes.shortStrings[len(b)],
 	}
 }
 
@@ -257,7 +257,7 @@ func (r *RealmPart) newNonASCIIStringWithLength(s wtf8.String, unitLen int) Valu
 		a := &nonASCIIText{
 			kind:  KindString,
 			flags: ObjASCIIKnown,
-			shape: r.Shapes.String,
+			shape: r.shapes.str,
 			text:  s,
 			meta: objectMeta{
 				length: int32(unitLen),
@@ -271,7 +271,7 @@ func (r *RealmPart) newNonASCIIStringWithLength(s wtf8.String, unitLen int) Valu
 		o: newText(&textObject{
 			kind:       KindString,
 			flags:      ObjASCIIKnown,
-			shape:      r.Shapes.String,
+			shape:      r.shapes.str,
 			text:       s,
 			objectTail: &zeroTail,
 		}),
@@ -283,7 +283,7 @@ func (r *RealmPart) newLongASCIIString(s wtf8.String) Value {
 		o: newText(&textObject{
 			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
-			shape:      r.Shapes.String,
+			shape:      r.shapes.str,
 			text:       s,
 			objectTail: &zeroTail,
 		}),
@@ -313,7 +313,7 @@ func (r *RealmPart) NumberToString(n float64) Value {
 		}
 		return Value{
 			n: math.Float64frombits(data),
-			o: r.Shapes.ShortStrings[length],
+			o: r.shapes.shortStrings[length],
 		}
 	}
 	var buf [32]byte
@@ -481,7 +481,7 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 		a := &asciiText32{
 			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
-			shape:      r.Shapes.String,
+			shape:      r.shapes.str,
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], s)
@@ -491,7 +491,7 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 		a := &asciiText64{
 			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
-			shape:      r.Shapes.String,
+			shape:      r.shapes.str,
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], s)
@@ -501,7 +501,7 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 		a := &asciiText128{
 			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
-			shape:      r.Shapes.String,
+			shape:      r.shapes.str,
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], s)
@@ -511,7 +511,7 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 		a := &asciiText256{
 			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
-			shape:      r.Shapes.String,
+			shape:      r.shapes.str,
 			objectTail: &zeroTail,
 		}
 		copy(a.buf[:], s)
@@ -551,7 +551,7 @@ func (r *RealmPart) Substring(s Value, start, end int) Value {
 	}
 	return Value{
 		n: math.Float64frombits(data),
-		o: r.Shapes.ShortStrings[n],
+		o: r.shapes.shortStrings[n],
 	}
 }
 
@@ -646,14 +646,14 @@ func IsASCII(v Value, s wtf8.String) bool {
 // InitShortStrings creates the sentinels of short strings with the shape of strings.
 func (r *RealmPart) InitShortStrings() {
 	sentinels := new([shortstrings.MaxBytes + 1]textObject)
-	r.Shapes.ShortStrings = new([shortstrings.MaxBytes + 1]*Object)
+	r.shapes.shortStrings = new([shortstrings.MaxBytes + 1]*Object)
 	for i := range sentinels {
 		sentinels[i] = textObject{
 			kind:       KindString,
-			shape:      r.Shapes.String,
+			shape:      r.shapes.str,
 			objectTail: &zeroTail,
 			text:       wtf8.String("\x00\x00\x00\x00\x00\x00\x00\x00")[:i],
 		}
-		r.Shapes.ShortStrings[i] = newText(&sentinels[i])
+		r.shapes.shortStrings[i] = newText(&sentinels[i])
 	}
 }

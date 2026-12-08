@@ -23,7 +23,7 @@ func regExpEscapeFunc(tb testing.TB, cx *engine.ExecutionContext) (storage.Value
 	tb.Helper()
 	var ctor, escapeFn storage.Value
 	cx.Run(func() {
-		ctor = cx.Get(cx.Global, cx.KeyOfString("RegExp"))
+		ctor = cx.Get(cx.Global(), cx.KeyOfString("RegExp"))
 		escapeFn = cx.Get(ctor.Object(), cx.KeyOfString("escape"))
 	})
 	return ctor, escapeFn

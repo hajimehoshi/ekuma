@@ -589,7 +589,7 @@ func (q quietJobs) tryAwait(v storage.Value, action reactionAction) bool {
 	}
 	if IsPromise(v) {
 		ctor := cx.LookupDataSlot(v.RawObject(), cx.Key(storage.KeyConstructor))
-		if ctor.Holder == nil {
+		if ctor.Holder() == nil {
 			return false
 		}
 		if ctor.Value().RawObject() == cx.realmPart.Intrinsic(storage.IntrinsicPromise) {
@@ -1046,7 +1046,7 @@ func (cx *ExecutionContext) runJobs() {
 	for {
 		for {
 			for !cx.jobs.isEmpty() {
-				if cx.InterruptFlag.Load() {
+				if cx.Interrupted() {
 					cx.Poll()
 				}
 				j := cx.jobs.dequeue()
@@ -1111,12 +1111,12 @@ func (cx *ExecutionContext) notifyRejectedPromises() bool {
 		if t.notify == nil {
 			break
 		}
-		if cx.InterruptFlag.Load() {
+		if cx.Interrupted() {
 			cx.Poll()
 		}
 		t.notify(cx, storage.RawObjectValue(p), d.result)
 		cx.ResumeInterruption()
-		if cx.InterruptFlag.Load() {
+		if cx.Interrupted() {
 			cx.Poll()
 		}
 		if cx.abortCause != nil {

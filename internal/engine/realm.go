@@ -12,7 +12,7 @@ import (
 func executionContextOf(r *storage.RealmPart) *ExecutionContext {
 	// The two-value form compiles to no call, so that the interpreter loop makes none at a change of
 	// realm.
-	cx, _ := r.Owner.(*ExecutionContext)
+	cx, _ := r.Owner().(*ExecutionContext)
 	return cx
 }
 
@@ -84,7 +84,7 @@ func (ag *agent) newRealm() *realm {
 		realmPart: &r.realmPart,
 		space:     &ag.space,
 	}
-	r.Owner = &r.context
+	r.SetOwner(&r.context)
 	r.Space = &ag.space
 	r.referrer = &scriptOrModule{
 		realm: r,
@@ -95,38 +95,21 @@ func (ag *agent) newRealm() *realm {
 // initRealmPrototypes creates the prototypes of the current realm that the strings, the keys
 // and the other objects of the agent depend on.
 func (cx *ExecutionContext) initRealmPrototypes() {
-	r := cx.realm
-	r.Shapes.NullProto[storage.OrdinaryRoot] = cx.NewShape(nil, cx.realmPart, storage.OrdinaryRoot)
-	r.Shapes.Proxy = cx.RootShape(nil, cx.realmPart, storage.DelegatedRoot)
-	objectProto := storage.NewObject(r.Shapes.NullProto[storage.OrdinaryRoot])
-	r.Intrinsics[storage.IntrinsicObjectPrototype] = objectProto
-	r.Shapes.Object = cx.ShapeFor(objectProto)
-	functionProto := cx.NewNativeFunctionWithShape(cx.FunctionShapeFor(objectProto), nativeFunctionPrototype)
-	r.Intrinsics[storage.IntrinsicFunctionPrototype] = functionProto
-	r.Shapes.Function = cx.FunctionShapeFor(functionProto)
-	r.Shapes.MaterializedFunction = cx.ShapeFor(functionProto)
-	arrayProto := storage.NewArray(cx.RootShape(objectProto, cx.realmPart, storage.ArrayRoot), nil)
-	r.Intrinsics[storage.IntrinsicArrayPrototype] = arrayProto
-	r.Shapes.Array = cx.RootShape(arrayProto, cx.realmPart, storage.ArrayRoot)
-	stringProto := storage.NewObjectWithState(cx.ShapeFor(objectProto), storage.ClassString, storage.EmptyString().RawObject())
-	r.Intrinsics[storage.IntrinsicStringPrototype] = stringProto
-	// A primitive string has its own length even when an ordinary object with the same
-	// prototype inherits its length.
-	r.Shapes.String = cx.RootShape(stringProto, cx.realmPart, storage.PrimitiveStringRoot)
-	r.InitShortStrings()
+	cx.realmPart.InitCorePrototypes(nativeFunctionPrototype)
 }
 
 // initRealmGlobals finishes the prototypes of the current realm and creates its global object.
 func (cx *ExecutionContext) initRealmGlobals() {
 	r := cx.realm
-	stringProto := r.Intrinsics[storage.IntrinsicStringPrototype]
+	stringProto := r.Intrinsic(storage.IntrinsicStringPrototype)
 	cx.Add(stringProto, cx.Key(storage.KeyLength), storage.Number(0), 0)
 	// Give the global object a private shape from the start so inline caches warmed on
 	// ordinary objects never apply to it and deleting a property cannot restore a shared shape.
-	r.Global = storage.NewGlobalObject(cx.ShapeFor(r.Intrinsics[storage.IntrinsicObjectPrototype]), storage.PrivateShapeThreshold)
-	r.Global.MakePrivate()
-	r.GlobalThis = r.Global
-	r.GlobalLex = storage.NewGlobalObject(cx.ShapeFor(nil), 0)
+	g := storage.NewGlobalObject(cx.ShapeFor(r.Intrinsic(storage.IntrinsicObjectPrototype)), storage.PrivateShapeThreshold)
+	g.MakePrivate()
+	r.SetGlobal(g)
+	r.SetGlobalThis(g)
+	r.SetGlobalLex(storage.NewGlobalObject(cx.ShapeFor(nil), 0))
 }
 
 // CreateRealm returns the context of a new realm after calling install with that context active.
@@ -146,7 +129,7 @@ func (ag *agent) CreateRealm(install func(*ExecutionContext)) *ExecutionContext 
 // GetFunctionRealm(f), and that realm is not the current one.
 func (cx *ExecutionContext) IsIntrinsicOfOtherRealm(f *storage.Object, id storage.Intrinsic) bool {
 	r := cx.functionContext(f).realm
-	return r != cx.realm && r.Intrinsics[id] == f
+	return r != cx.realm && r.Intrinsic(id) == f
 }
 
 // CreationContext returns the creation realm's context for the JavaScript object o,

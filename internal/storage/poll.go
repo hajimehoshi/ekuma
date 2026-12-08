@@ -13,40 +13,46 @@ type InterruptSignal struct {
 
 // Poller is what a long operation needs to stop at an interruption.
 type Poller struct {
-	InterruptFlag interruptFlag
+	interruptFlag interruptFlag
 
-	// InterruptCause is the cause of the pending interruption.
-	InterruptCause atomic.Pointer[error]
+	// interruptCause is the cause of the pending interruption.
+	interruptCause atomic.Pointer[error]
 
-	// Raised is the interruption that is unwinding to the outermost call from Go.
-	Raised *InterruptSignal
+	// raised is the interruption that is unwinding to the outermost call from Go.
+	raised *InterruptSignal
 }
+
+func (p *Poller) Interrupted() bool              { return p.interruptFlag.Load() }
+func (p *Poller) SetInterrupted(v bool)          { p.interruptFlag.Store(v) }
+func (p *Poller) PendingInterruptCause() *error  { return p.interruptCause.Load() }
+func (p *Poller) SetInterruptCause(cause *error) { p.interruptCause.Store(cause) }
+func (p *Poller) ClearRaised()                   { p.raised = nil }
 
 // Poll panics again with an interruption that a host callback recovered, or with the pending
 // interruption if one was requested. It leaves the flag set.
 func (p *Poller) Poll() {
 	p.PollYield()
 	p.ResumeInterruption()
-	if p.InterruptFlag.Load() {
+	if p.interruptFlag.Load() {
 		p.Raise()
 	}
 }
 
 // Raise panics with the pending interruption, if there is one.
 func (p *Poller) Raise() {
-	if c := p.InterruptCause.Swap(nil); c != nil {
-		p.Raised = &InterruptSignal{
+	if c := p.interruptCause.Swap(nil); c != nil {
+		p.raised = &InterruptSignal{
 			Cause: *c,
 		}
-		panic(p.Raised)
+		panic(p.raised)
 	}
 }
 
 // ResumeInterruption panics again with an interruption that a host callback recovered before
 // the interruption reached the outermost call from Go.
 func (p *Poller) ResumeInterruption() {
-	if p.Raised != nil {
-		panic(p.Raised)
+	if p.raised != nil {
+		panic(p.raised)
 	}
 }
 

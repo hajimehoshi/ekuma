@@ -79,10 +79,10 @@ type iterResult struct {
 
 // CreateIterResultObject creates an iterator result in the realm r.
 func (r *RealmPart) CreateIterResultObject(v Value, done bool) Value {
-	s := r.Shapes.IterResult
+	s := r.shapes.iterResult
 	if s == nil {
-		s = r.Shapes.Object.With(r.Key(KeyValue), FlagsData).With(r.Key(KeyDone), FlagsData)
-		r.Shapes.IterResult = s
+		s = r.shapes.object.With(r.Key(KeyValue), FlagsData).With(r.Key(KeyDone), FlagsData)
+		r.shapes.iterResult = s
 	}
 	result := &iterResult{
 		kind:       KindObject,
@@ -120,10 +120,10 @@ func (r *RealmPart) NewArgumentsObject(args, extra []Value) *Object {
 	}
 	elems = append(elems, args...)
 	elems = append(elems, extra...)
-	s := r.Shapes.Arguments
+	s := r.shapes.arguments
 	if s == nil {
-		s = r.Shapes.Object.With(r.Key(KeyLength), FlagsHidden).With(r.WellKnownSymbol(SymbolIterator), FlagsHidden)
-		r.Shapes.Arguments = s
+		s = r.shapes.object.With(r.Key(KeyLength), FlagsHidden).With(r.WellKnownSymbol(SymbolIterator), FlagsHidden)
+		r.shapes.arguments = s
 	}
 	o := a.initWithClass(s, ClassArguments)
 	a.elems = elems

@@ -13,7 +13,7 @@ import (
 )
 
 func TestLazyIntrinsicsInitialize(t *testing.T) {
-	count := len(storage.RealmPart{}.Intrinsics)
+	count := len((&storage.RealmPart{}).AllIntrinsics())
 	for i := range count {
 		id := storage.Intrinsic(i)
 		if id.Family() == storage.FamilyIntl {

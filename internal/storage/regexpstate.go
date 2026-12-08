@@ -119,9 +119,45 @@ func (o *Object) RegExpLegacyFeaturesEnabled() bool {
 
 // legacyRegExpStatics holds the internal slots of %RegExp% for its legacy static properties.
 type legacyRegExpStatics struct {
-	// Input and Str are undefined when their respective properties are unavailable.
-	Input Value
-	// Str and Caps are the subject and the capture indices of the last match, if any.
-	Str  Value
-	Caps []int
+	// input and str are undefined when their respective properties are unavailable.
+	input Value
+	// str and caps are the subject and the capture indices of the last match, if any.
+	str  Value
+	caps []int
+}
+
+func (r *RealmPart) LegacyRegExpInput() Value     { return r.legacyRegExp.input }
+func (r *RealmPart) SetLegacyRegExpInput(s Value) { r.legacyRegExp.input = s }
+func (r *RealmPart) LegacyRegExpMatch() (Value, []int) {
+	return r.legacyRegExp.str, r.legacyRegExp.caps
+}
+
+func (r *RealmPart) setLegacyRegExpSubject(s Value) {
+	l := &r.legacyRegExp
+	if !SameBits(l.input, s) {
+		l.input = s
+	}
+	if !SameBits(l.str, s) {
+		l.str = s
+	}
+}
+
+// UpdateLegacyRegExpStaticProperties records the subject and capture indices of a RegExp match.
+func (r *RealmPart) UpdateLegacyRegExpStaticProperties(s Value, caps []int) {
+	r.setLegacyRegExpSubject(s)
+	r.legacyRegExp.caps = append(r.legacyRegExp.caps[:0], caps...)
+}
+
+// UpdateLegacyRegExpStaticProperties2 records a match with a single span from start to end.
+func (r *RealmPart) UpdateLegacyRegExpStaticProperties2(s Value, start, end int) {
+	r.setLegacyRegExpSubject(s)
+	r.legacyRegExp.caps = append(r.legacyRegExp.caps[:0], start, end)
+}
+
+// InvalidateLegacyRegExpStaticProperties clears the legacy RegExp static properties of r.
+func (r *RealmPart) InvalidateLegacyRegExpStaticProperties() {
+	l := &r.legacyRegExp
+	l.input = Undefined
+	l.str = Undefined
+	l.caps = l.caps[:0]
 }

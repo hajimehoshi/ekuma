@@ -25,11 +25,11 @@ func NewRegExpObject(s *Shape, state *RegExpState) *Object {
 // RegExpShape returns the shape of a new RegExp object whose prototype is %RegExp.prototype%.
 func (r *RealmPart) RegExpShape() *Shape {
 	proto := r.Intrinsic(IntrinsicRegExpPrototype)
-	if s := r.Shapes.regExp; s != nil && s.Proto == proto {
+	if s := r.shapes.regExp; s != nil && s.Proto == proto {
 		return s
 	}
 	s := r.ShapeFor(proto).With(r.Key(KeyLastIndex), FlagWritable)
-	r.Shapes.regExp = s
+	r.shapes.regExp = s
 	return s
 }
 
@@ -39,7 +39,7 @@ func (r *RealmPart) hasRegExpShape(o *Object) bool {
 	if ValidateExec {
 		r.checkRegExpShape(o)
 	}
-	s := r.Shapes.regExp
+	s := r.shapes.regExp
 	return s != nil && o.shape == s
 }
 
@@ -118,7 +118,7 @@ func (p *originalProp) find() bool {
 	}
 	p.slot = q.Slot
 	if q.Flags&FlagAccessor != 0 {
-		return p.holder.slotAt(int(q.Slot)).Accessor().Getter == p.value
+		return p.holder.slotAt(int(q.Slot)).Accessor().getter == p.value
 	}
 	return true
 }
@@ -142,7 +142,7 @@ func (r *RealmPart) RecordRegExpOriginals(protoKeys, ctorKeys []*Object) {
 			v := *holder.slotAt(int(p.Slot))
 			var val *Object
 			if p.Flags&FlagAccessor != 0 {
-				val = v.Accessor().Getter
+				val = v.Accessor().getter
 			} else {
 				val = v.o
 			}
@@ -176,7 +176,7 @@ func (r *RealmPart) UnmodifiedRegExpMatcher(o *Object) *regexp.Regexp {
 		return nil
 	}
 	rec := &r.regExpOriginals
-	if !rec.checked || rec.epoch != r.ProtoEpoch {
+	if !rec.checked || rec.epoch != r.protoEpoch {
 		rec.found = true
 		rec.data = rec.data[:0]
 		for i := range rec.props {
@@ -192,7 +192,7 @@ func (r *RealmPart) UnmodifiedRegExpMatcher(o *Object) *regexp.Regexp {
 				})
 			}
 		}
-		rec.epoch = r.ProtoEpoch
+		rec.epoch = r.protoEpoch
 		rec.checked = true
 	}
 	if !rec.found {
@@ -239,7 +239,7 @@ func (r *RealmPart) NewLiteralMatchResult(matched, index, input Value) *Object {
 	a, values := NewTailObjectWithStorage(4)
 	a.kind = KindArray
 	a.class = ClassArray
-	a.shape = r.matchResultShapesFor(r.Shapes.Array).plain
+	a.shape = r.matchResultShapesFor(r.shapes.array).plain
 	a.length = 1
 	values[0], values[1], values[2] = matched, index, input
 	a.InitElems(values[:1:1])
@@ -256,7 +256,7 @@ func (r *RealmPart) NewMatchResultStorage(elemCount int, index, input Value) (*O
 		a, values := NewTailObjectWithStorage(elemCount + 3)
 		a.kind = KindArray
 		a.class = ClassArray
-		a.shape = r.matchResultShapesFor(r.Shapes.Array).plain
+		a.shape = r.matchResultShapesFor(r.shapes.array).plain
 		a.length = uint32(elemCount)
 		values[elemCount], values[elemCount+1], values[elemCount+2] = index, input, Undefined
 		a.InitElems(values[:elemCount:elemCount])
@@ -268,7 +268,7 @@ func (r *RealmPart) NewMatchResultStorage(elemCount int, index, input Value) (*O
 	elems := make([]Value, elemCount)
 	a.kind = KindArray
 	a.class = ClassArray
-	a.shape = r.matchResultShapesFor(r.Shapes.Array).plain
+	a.shape = r.matchResultShapesFor(r.shapes.array).plain
 	a.length = uint32(elemCount)
 	slots[0], slots[1], slots[2] = index, input, Undefined
 	a.InitElems(elems)
@@ -280,7 +280,7 @@ func (r *RealmPart) NewMatchResultStorage(elemCount int, index, input Value) (*O
 // result on a, in that order, as CreateDataPropertyOrThrow does. a must be an array from
 // [RealmPart.NewArrayWithRoom] that has no named properties.
 func (r *RealmPart) DefineMatchResultProperties(a *Object, index, input, groups Value) {
-	if a.shape != r.Shapes.Array || a.SlotCount() != 0 || a.slots == nil {
+	if a.shape != r.shapes.array || a.SlotCount() != 0 || a.slots == nil {
 		panic("storage: DefineMatchResultProperties on an array that is not new")
 	}
 	a.shape = r.matchResultShapesFor(a.shape).plain
@@ -291,7 +291,7 @@ func (r *RealmPart) DefineMatchResultProperties(a *Object, index, input, groups 
 // DefineMatchResultPropertiesWithIndices is like [RealmPart.DefineMatchResultProperties] and creates
 // the data property indices after groups.
 func (r *RealmPart) DefineMatchResultPropertiesWithIndices(a *Object, index, input, groups, indices Value) {
-	if a.shape != r.Shapes.Array || a.SlotCount() != 0 || a.slots == nil {
+	if a.shape != r.shapes.array || a.SlotCount() != 0 || a.slots == nil {
 		panic("storage: DefineMatchResultPropertiesWithIndices on an array that is not new")
 	}
 	a.shape = r.matchResultShapesFor(a.shape).withIndices

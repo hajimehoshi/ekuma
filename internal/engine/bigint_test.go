@@ -237,7 +237,7 @@ func TestBigIntAsUintNSizeLimit(t *testing.T) {
 	if _, err := runScript(cx, "setup-big-neg", `const bigNeg = -(1n << 100n) - 1n;`); err != nil {
 		t.Fatal(err)
 	}
-	cx.MaxBigIntResultBits = 32
+	cx.SetMaxBigIntResultBits(32)
 	for _, expr := range []string{
 		`BigInt.asUintN(32, -1n) === 0xffffffffn`,
 		`throwsRangeError(() => BigInt.asUintN(33, -1n))`,
@@ -287,7 +287,7 @@ func TestBigIntNumberConversionSizeLimit(t *testing.T) {
 	if _, err := runScript(cx, "setup-big", `const big = 1n << 100n;`); err != nil {
 		t.Fatal(err)
 	}
-	cx.MaxBigIntResultBits = 32
+	cx.SetMaxBigIntResultBits(32)
 	for _, expr := range []string{
 		`BigInt(0xffffffff) === 0xffffffffn`,
 		`throwsRangeError(() => BigInt(0x100000000))`,
@@ -415,7 +415,7 @@ func TestBigIntMultiplyAddErrorPositions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			loc = engine.ExceptionLocation{}
-			cx.MaxBigIntResultBits = tc.limit
+			cx.SetMaxBigIntResultBits(tc.limit)
 			args := []storage.Value{tc.left, storage.BigIntFromInt64(tc.factor), tc.addend}
 			if _, err := cx.HostCall(fn, storage.Undefined, args); err == nil {
 				t.Error("expected a RangeError")

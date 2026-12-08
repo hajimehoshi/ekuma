@@ -841,7 +841,7 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 func (r *RealmPart) NewEmptyObjectWithRoom(n int) *Object {
 	o, slots := NewObjectWithStorage(n)
 	o.kind = KindObject
-	o.shape = r.Shapes.Object
+	o.shape = r.shapes.object
 	o.InitSlots(slots[:0])
 	return o
 }
@@ -852,7 +852,7 @@ func (r *RealmPart) NewOrdinaryObjectWithTailRoom(n int) *Object {
 	o, slots := NewTailObjectWithStorage(n)
 	o.kind = KindObject
 	o.pinned &^= PinnedElems
-	o.shape = r.Shapes.Object
+	o.shape = r.shapes.object
 	o.InitSlots(slots[:0])
 	return o
 }
@@ -1004,7 +1004,7 @@ type tailObjectWith[S any] struct {
 // properties in slots only.
 func (sp *Space) TouchProto(o *Object) {
 	if o.flags&ObjIsProto != 0 {
-		sp.ProtoEpoch++
+		sp.protoEpoch++
 	}
 }
 
@@ -1014,13 +1014,13 @@ func (sp *Space) markPrototype(o *Object) {
 	}
 	o.flags |= ObjIsProto
 	if o.ElemCount() != 0 || o.flags&ObjSparse != 0 {
-		sp.ProtoElemsDirty = true
+		sp.protoElemsDirty = true
 	}
 }
 
 func (o *Object) touchProtoElems() {
 	if o.flags&ObjIsProto != 0 {
-		o.shape.Space.ProtoElemsDirty = true
+		o.shape.Space.protoElemsDirty = true
 	}
 }
 
@@ -1030,7 +1030,7 @@ func (o *Object) touchProtoElems() {
 func (sp *Space) SetProto(o *Object, proto *Object) {
 	if o.shape.Proto != proto {
 		sp.rebuildShape(o, proto, o.shape.Family)
-		sp.ProtoEpoch++
+		sp.protoEpoch++
 		o.touchProtoElems()
 	}
 }

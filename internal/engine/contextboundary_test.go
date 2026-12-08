@@ -48,8 +48,12 @@ func TestExecutionContextBoundary(t *testing.T) {
 			owners: []string{"agent.exec"},
 		},
 		useRule{
-			what:   "owner of a realm part",
-			objs:   []types.Object{prog.field(t, "realmPart", "owner")},
+			what: "owner of a realm part",
+			objs: slices.Concat(
+				[]types.Object{prog.field(t, "realmPart", "owner")},
+				prog.function(t, "RealmPart.Owner"),
+				prog.function(t, "RealmPart.SetOwner"),
+			),
 			owners: []string{"agent.newRealm", "executionContextOf", "agent.exec"},
 		},
 		useRule{

@@ -142,7 +142,7 @@ func TestNumberBigIntOverflow(t *testing.T) {
 	builtin.Install(cx)
 	var numberCtor *storage.Object
 	cx.Run(func() {
-		numberCtor = cx.Get(cx.Global, cx.KeyOfString("Number")).Object()
+		numberCtor = cx.Get(cx.Global(), cx.KeyOfString("Number")).Object()
 	})
 
 	callNumber := func(v storage.Value) float64 {
@@ -200,7 +200,7 @@ func BenchmarkNumberBigIntOverflow(b *testing.B) {
 	builtin.Install(cx)
 	var numberCtor *storage.Object
 	cx.Run(func() {
-		numberCtor = cx.Get(cx.Global, cx.KeyOfString("Number")).Object()
+		numberCtor = cx.Get(cx.Global(), cx.KeyOfString("Number")).Object()
 	})
 	hugeVal := cx.NewBigInt(new(big.Int).Lsh(big.NewInt(1), 100000))
 	b.ReportAllocs()

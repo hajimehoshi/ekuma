@@ -343,7 +343,7 @@ func (r *RealmPart) NewConcatenatedString(s wtf8.String, count ConcatCount) Valu
 		o: newText(&textObject{
 			kind:       KindString,
 			pinned:     uint8(count),
-			shape:      r.Shapes.String,
+			shape:      r.shapes.str,
 			text:       s,
 			objectTail: &zeroTail,
 		}),
@@ -356,7 +356,7 @@ func (r *RealmPart) NewTailString(s wtf8.String, flags uint8, sb *StringBuf) Val
 		o: newText(&textObject{
 			kind:       KindString,
 			flags:      flags,
-			shape:      r.Shapes.String,
+			shape:      r.shapes.str,
 			text:       s,
 			builder:    unsafe.Pointer(sb),
 			objectTail: &zeroTail,
@@ -591,7 +591,7 @@ func (r *RealmPart) newBufferedString(s wtf8.String, flags uint8, builder any, m
 			o: newText(&textObject{
 				kind:       KindString,
 				flags:      flags,
-				shape:      r.Shapes.String,
+				shape:      r.shapes.str,
 				text:       s,
 				builder:    b,
 				objectTail: &zeroTail,
@@ -606,7 +606,7 @@ func (r *RealmPart) newBufferedString(s wtf8.String, flags uint8, builder any, m
 		object: textTailObject{
 			kind:    KindString,
 			flags:   flags,
-			shape:   r.Shapes.String,
+			shape:   r.shapes.str,
 			text:    s,
 			builder: b,
 		},
@@ -714,7 +714,7 @@ func (r *RealmPart) NewDequeString(d *DequeBuf, ascii bool) Value {
 	p := &textTailObject{
 		kind:  KindString,
 		flags: flags,
-		shape: r.Shapes.String,
+		shape: r.shapes.str,
 		text:  d.String(),
 	}
 	p.tail.ext = d

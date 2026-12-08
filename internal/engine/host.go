@@ -39,7 +39,7 @@ func FunctionSourceText(f *storage.Object) wtf8.String {
 
 // GlobalObject returns the global object.
 func (cx *ExecutionContext) GlobalObject() storage.Value {
-	return storage.RawObjectValue(cx.realm.Global)
+	return storage.RawObjectValue(cx.realm.Global())
 }
 
 // ExceptionLocation identifies the throw site. Line and Column are 1-based,

@@ -97,7 +97,7 @@ func (cx *ExecutionContext) QueryOwnProperty(o *storage.Object, k storage.QueryK
 	if k.Missing() {
 		if !o.DelegatesPropertyAccess() {
 			if o.Pinned()&storage.PinnedGlobalSlots != 0 {
-				if r := o.CreationRealm(); r != nil && o == r.Global {
+				if r := o.CreationRealm(); r != nil && o == r.Global() {
 					_, _, ok := r.PendingBuiltinGlobal(k.Key)
 					return ok
 				}
@@ -109,7 +109,7 @@ func (cx *ExecutionContext) QueryOwnProperty(o *storage.Object, k storage.QueryK
 			return true
 		}
 		if o.Pinned()&storage.PinnedGlobalSlots != 0 {
-			if r := o.CreationRealm(); r != nil && o == r.Global {
+			if r := o.CreationRealm(); r != nil && o == r.Global() {
 				_, _, ok := r.PendingBuiltinGlobal(k.Key)
 				return ok
 			}
@@ -159,7 +159,7 @@ func (cx *ExecutionContext) resolveForKey(o *storage.Object, key *storage.Object
 		return
 	}
 	if o.IsLazyPrototype() {
-		if r := o.CreationRealm(); r != nil && o == r.Intrinsics[storage.IntrinsicObjectPrototype] && !storage.IsObjectPrototypeKey(key) {
+		if r := o.CreationRealm(); r != nil && o == r.Intrinsic(storage.IntrinsicObjectPrototype) && !storage.IsObjectPrototypeKey(key) {
 			return
 		}
 		cx.initLazyPrototype(o)
@@ -229,7 +229,7 @@ func (cx *ExecutionContext) protoStart(v storage.Value, key storage.PropKey) *st
 
 // getNamedAtSite reads a named property through the additional shapes recorded at the site.
 func (cx *ExecutionContext) getNamedAtSite(v storage.Value, key *storage.Object, c *storage.PropCache) (storage.Value, *storage.Object) {
-	if r := c.Reads; r != nil && r.Space == cx.space && r.Epoch == cx.ProtoEpoch {
+	if r := c.Reads; r != nil && r.Space == cx.space && r.Epoch == cx.ProtoEpoch() {
 		if o := v.RawObject(); o != nil && o.Kind() == storage.KindObject && o.Class() == storage.ClassObject && o.Flags()&storage.ObjExotic == 0 && o.Shape().Space == cx.space {
 			if e, ok := r.Shapes[o.Shape().ReadID]; ok && e.Count == o.Shape().Count {
 				h := o
@@ -262,14 +262,14 @@ func (cx *ExecutionContext) getNamed(v storage.Value, key *storage.Object, c *st
 		if e.Shape != start.Shape() {
 			e = &c.Second
 		}
-		if e.Shape == start.Shape() && e.Kind == storage.CacheGetter && e.Epoch == cx.ProtoEpoch && e.Holder == cx.realmPart.Intrinsic(storage.IntrinsicTypedArrayPrototypeLengthGetter) {
+		if e.Shape == start.Shape() && e.Kind == storage.CacheGetter && e.Epoch == cx.ProtoEpoch() && e.Holder == cx.realmPart.Intrinsic(storage.IntrinsicTypedArrayPrototypeLengthGetter) {
 			if validateExec {
 				cx.checkTypedArrayLengthHit(nil, 0, v, float64(storage.TypedArrayLength(start)))
 			}
 			return storage.Number(float64(storage.TypedArrayLength(start))), nil
 		}
 	}
-	s, epoch := start.Shape(), cx.ProtoEpoch
+	s, epoch := start.Shape(), cx.ProtoEpoch()
 	r := cx.Lookup(start, key)
 	switch r.Kind {
 	case storage.LookupDelegate:
@@ -286,7 +286,7 @@ func (cx *ExecutionContext) getNamed(v storage.Value, key *storage.Object, c *st
 		pending := r.Holder.IsPendingGlobalSlot(r.Prop)
 		val, getter, displaced := cx.readNamedSlot(start, r.Holder, r.Prop, c)
 		if displaced && start == v.RawObject() && start.Kind() == storage.KindObject && start.Class() == storage.ClassObject && start.Flags()&storage.ObjExotic == 0 &&
-			s == start.Shape() && s.Space == cx.space && epoch == cx.ProtoEpoch && !pending {
+			s == start.Shape() && s.Space == cx.space && epoch == cx.ProtoEpoch() && !pending {
 			c.RememberRead(cx.space, start, r.Holder, r.Prop)
 		}
 		return val, getter
@@ -352,7 +352,7 @@ func (cx *ExecutionContext) GetVCached(v storage.Value, k storage.PropKey, c *Pr
 				}
 				return e.OwnValue(o)
 			}
-			if e.Epoch == cx.ProtoEpoch {
+			if e.Epoch == cx.ProtoEpoch() {
 				switch e.Kind {
 				case storage.CacheProto:
 					if validateExec {
@@ -370,7 +370,7 @@ func (cx *ExecutionContext) GetVCached(v storage.Value, k storage.PropKey, c *Pr
 				if validateExec {
 					cx.checkOwnGetterHit(nil, 0, v, k.Key, o, e.Slot)
 				}
-				if g := o.AccessorAt(e.Slot).Getter; g != nil {
+				if g := o.AccessorAt(e.Slot).Getter(); g != nil {
 					return cx.Call(g, v)
 				}
 				return storage.Undefined
@@ -434,7 +434,7 @@ func (cx *ExecutionContext) getIndex(v storage.Value, i uint32) (storage.Value, 
 			if p, ok := h.Shape().Lookup(cx.IndexKey(i)); ok {
 				val := h.SlotValue(p)
 				if p.Flags&storage.FlagAccessor != 0 {
-					return storage.Undefined, val.Accessor().Getter
+					return storage.Undefined, val.Accessor().Getter()
 				}
 				if u := mappedParam(h, i); u != nil {
 					return u.Get(), nil
@@ -512,7 +512,7 @@ func (cx *ExecutionContext) getOwnProperty(o *storage.Object, k storage.PropKey,
 	p, ok := o.Shape().Lookup(name)
 	if !ok {
 		if o.Pinned()&storage.PinnedGlobalSlots != 0 {
-			if r := o.CreationRealm(); r != nil && o == r.Global {
+			if r := o.CreationRealm(); r != nil && o == r.Global() {
 				if spec, id, pending := r.PendingBuiltinGlobal(name); pending {
 					if !resolvePending {
 						return storage.DataDesc(r.BuiltinGlobalInitialValue(id), spec.Flags), true
@@ -548,7 +548,7 @@ func (cx *ExecutionContext) HasOwnProperty(o *storage.Object, k storage.PropKey)
 			return true
 		}
 		if o.Pinned()&storage.PinnedGlobalSlots != 0 {
-			if r := o.CreationRealm(); r != nil && o == r.Global {
+			if r := o.CreationRealm(); r != nil && o == r.Global() {
 				_, _, ok := r.PendingBuiltinGlobal(k.Key)
 				return ok
 			}
@@ -729,10 +729,10 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 	if r.Kind == storage.LookupSlot {
 		p := r.Prop
 		if p.Flags&storage.FlagAccessor != 0 {
-			setter := r.Holder.AccessorAt(p.Slot).Setter
+			setter := r.Holder.AccessorAt(p.Slot).Setter()
 			if setter != nil && c != nil && r.Holder != o && !o.Shape().Private {
 				c.Keep(o.Shape())
-				c.SetInherited(o.Shape(), storage.CacheSetter, cx.ProtoEpoch)
+				c.SetInherited(o.Shape(), storage.CacheSetter, cx.ProtoEpoch())
 				c.Holder = setter
 			}
 			return setter, setter != nil
@@ -761,7 +761,7 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 		c.Shape = old
 		c.Kind = storage.CacheAdd
 		c.Next = o.Shape()
-		c.Epoch = cx.ProtoEpoch
+		c.Epoch = cx.ProtoEpoch()
 	}
 	return nil, true
 }
@@ -867,7 +867,7 @@ func (cx *ExecutionContext) setProp(o *storage.Object, k storage.PropKey, val st
 		return false
 	}
 	r := receiver.RawObject()
-	if o == cx.realm.Global && r == cx.realm.GlobalThis {
+	if o == cx.realm.Global() && r == cx.realm.GlobalThis() {
 		// A global binding stores on the backing object even after detachment.
 		r = o
 	}
@@ -1043,7 +1043,7 @@ func (cx *ExecutionContext) DeleteProp(o *storage.Object, k storage.PropKey) boo
 	p, ok := o.Shape().Lookup(k.Key)
 	if !ok {
 		if o.Pinned()&storage.PinnedGlobalSlots != 0 {
-			if r := o.CreationRealm(); r != nil && o == r.Global {
+			if r := o.CreationRealm(); r != nil && o == r.Global() {
 				if spec, id, pending := r.PendingBuiltinGlobal(k.Key); pending {
 					if spec.Flags&storage.FlagConfigurable == 0 {
 						return false
@@ -1059,7 +1059,7 @@ func (cx *ExecutionContext) DeleteProp(o *storage.Object, k storage.PropKey) boo
 		return false
 	}
 	if o.Pinned()&storage.PinnedGlobalSlots != 0 {
-		if r := o.CreationRealm(); r != nil && o == r.Global {
+		if r := o.CreationRealm(); r != nil && o == r.Global() {
 			r.ClearCanonicalGlobal(k.Key)
 		}
 	}
@@ -1119,7 +1119,7 @@ func (cx *ExecutionContext) OwnKeys(o *storage.Object) []storage.PropKey {
 	}
 	var globalRealm *storage.RealmPart
 	if o.Pinned()&storage.PinnedGlobalSlots != 0 {
-		if r := o.CreationRealm(); r != nil && o == r.Global && r.HasCanonicalGlobals() {
+		if r := o.CreationRealm(); r != nil && o == r.Global() && r.HasCanonicalGlobals() {
 			globalRealm = r
 			keys = r.AppendCanonicalGlobalKeys(keys)
 		}
@@ -1210,7 +1210,7 @@ func (cx *ExecutionContext) PreventExtensions(o *storage.Object) bool {
 			cx.resolve(o)
 		}
 		if o.Pinned()&storage.PinnedGlobalSlots != 0 {
-			if r := o.CreationRealm(); r != nil && o == r.Global {
+			if r := o.CreationRealm(); r != nil && o == r.Global() {
 				r.FlushPendingGlobals()
 			}
 		}
@@ -1227,7 +1227,7 @@ func (cx *ExecutionContext) SetPrototypeOf(o *storage.Object, proto *storage.Obj
 	if o.Shape().Proto == proto {
 		return true
 	}
-	if o.Flags()&storage.ObjNotExtensible != 0 || o.Shape().Proto == nil && o == o.Shape().Realm.Intrinsics[storage.IntrinsicObjectPrototype] {
+	if o.Flags()&storage.ObjNotExtensible != 0 || o.Shape().Proto == nil && o == o.Shape().Realm.Intrinsic(storage.IntrinsicObjectPrototype) {
 		return false
 	}
 	for i, p := int64(0), proto; p != nil; i, p = i+1, p.Shape().Proto {
@@ -1323,7 +1323,7 @@ func (cx *ExecutionContext) EnumerableOwnKeys(o *storage.Object, keys []storage.
 	if o.Flags()&storage.ObjExotic != 0 {
 		cx.resolve(o)
 	}
-	if cx.InterruptFlag.Load() {
+	if cx.Interrupted() {
 		cx.Poll()
 	}
 	if !o.IsPlainOwnKeysTarget() {

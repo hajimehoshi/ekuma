@@ -14,7 +14,7 @@ import (
 
 func TestArrayBuilderPromotionStates(t *testing.T) {
 	r := newTestRealmPart()
-	r.Shapes.Array = r.Space.NewShape(nil, r, OrdinaryRoot)
+	r.shapes.array = r.Space.NewShape(nil, r, OrdinaryRoot)
 
 	t.Run("room0_ints_promote_to_nums_then_ints", func(t *testing.T) {
 		b := r.NewArrayBuilder(0)
@@ -153,7 +153,7 @@ func newTestArrayRealm() *RealmPart {
 	arrProto := NewArray(r.Space.NewShape(objProto, r, OrdinaryRoot), nil)
 	r.SetIntrinsic(IntrinsicObjectPrototype, objProto)
 	r.SetIntrinsic(IntrinsicArrayPrototype, arrProto)
-	r.Shapes.Array = r.Space.NewShape(arrProto, r, OrdinaryRoot)
+	r.shapes.array = r.Space.NewShape(arrProto, r, OrdinaryRoot)
 	return r
 }
 
@@ -275,7 +275,7 @@ func TestAppendElementsOfPackedPreservation(t *testing.T) {
 	}
 
 	t.Run("boxed_int_dst_plus_packedInts_src_promotes_and_keeps_src_packed", func(t *testing.T) {
-		dst := NewArray(r.Shapes.Array, []Value{Number(10), Number(20)})
+		dst := NewArray(r.shapes.array, []Value{Number(10), Number(20)})
 		src := makePackedInts(200)
 		if !r.AppendElementsOf(dst, 2, src) {
 			t.Fatal("AppendElementsOf returned false")
@@ -289,7 +289,7 @@ func TestAppendElementsOfPackedPreservation(t *testing.T) {
 	})
 
 	t.Run("boxed_mixed_dst_plus_packedInts_src_keeps_src_packed", func(t *testing.T) {
-		dst := NewArray(r.Shapes.Array, []Value{Undefined, True})
+		dst := NewArray(r.shapes.array, []Value{Undefined, True})
 		src := makePackedInts(200)
 		if !r.AppendElementsOf(dst, 2, src) {
 			t.Fatal("AppendElementsOf returned false")
@@ -306,7 +306,7 @@ func TestAppendElementsOfPackedPreservation(t *testing.T) {
 	})
 
 	t.Run("boxed_num_dst_plus_packedNums_src_promotes_and_keeps_src_packed", func(t *testing.T) {
-		dst := NewArray(r.Shapes.Array, []Value{Number(1), Number(2)})
+		dst := NewArray(r.shapes.array, []Value{Number(1), Number(2)})
 		src := makePackedNums(200)
 		if !r.AppendElementsOf(dst, 2, src) {
 			t.Fatal("AppendElementsOf returned false")
@@ -321,7 +321,7 @@ func TestAppendElementsOfPackedPreservation(t *testing.T) {
 
 	t.Run("packedInts_dst_plus_boxed_int_src_stays_packedInts", func(t *testing.T) {
 		dst := makePackedInts(200)
-		src := NewArray(r.Shapes.Array, []Value{Number(1000), Number(1001)})
+		src := NewArray(r.shapes.array, []Value{Number(1000), Number(1001)})
 		if !r.AppendElementsOf(dst, 200, src) {
 			t.Fatal("AppendElementsOf returned false")
 		}
@@ -335,7 +335,7 @@ func TestRemoveFirstElementInPlace(t *testing.T) {
 	r := newTestArrayRealm()
 
 	t.Run("empty_array_returns_undefined", func(t *testing.T) {
-		a := NewArray(r.Shapes.Array, nil)
+		a := NewArray(r.shapes.array, nil)
 		v, ok := a.RemoveFirstElementInPlace()
 		if !ok || !v.IsUndefined() || a.length != 0 {
 			t.Fatalf("v=%v ok=%t len=%d", v, ok, a.length)
@@ -464,7 +464,7 @@ func TestJoinPackedNumbers(t *testing.T) {
 
 		// Object before overflow must decline so toString runs in index order.
 		e4 := makeElems()
-		e4[5] = ObjectValue(NewObject(r.Shapes.Object))
+		e4[5] = ObjectValue(NewObject(r.shapes.object))
 		if r.JoinWouldOverflowFrom(r.NewArray(e4), int64(count), 0, 0, "") {
 			t.Errorf("object before overflow: got true, want false")
 		}
@@ -477,8 +477,8 @@ func TestJoinPackedNumbers(t *testing.T) {
 	t.Run("interruption_polled", func(t *testing.T) {
 		r2 := newTestArrayRealm()
 		cause := errors.New("cancelled")
-		r2.Poller.InterruptCause.Store(&cause)
-		r2.Poller.InterruptFlag.Store(true)
+		r2.Poller.SetInterruptCause(&cause)
+		r2.Poller.SetInterrupted(true)
 		a := r2.newPackedIntArray(make([]int32, 2*PollInterval))
 		defer func() {
 			rec := recover()
@@ -500,7 +500,7 @@ func TestArrayBuilderAppendElementsOf(t *testing.T) {
 		if b.AppendElementsOf(nil) {
 			t.Error("expected nil to return false")
 		}
-		holey := NewArray(r.Shapes.Array, []Value{Number(1), Hole, Number(3)})
+		holey := NewArray(r.shapes.array, []Value{Number(1), Hole, Number(3)})
 		if b.AppendElementsOf(holey) {
 			t.Error("expected holey array to return false")
 		}
@@ -538,7 +538,7 @@ func TestAppendPackedJSONNumbersOverflow(t *testing.T) {
 func TestCopyElementsReversedAndSplicedShort(t *testing.T) {
 	r := newTestArrayRealm()
 
-	holey := NewArray(r.Shapes.Array, []Value{Number(1), Hole, Number(3)})
+	holey := NewArray(r.shapes.array, []Value{Number(1), Hole, Number(3)})
 	if _, ok := r.CopyElementsReversed(holey); ok {
 		t.Error("expected holey CopyElementsReversed to return false")
 	}

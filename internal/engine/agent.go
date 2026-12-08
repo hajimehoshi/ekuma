@@ -144,15 +144,15 @@ func abortCauseForPanic(value any) (error, bool) {
 // cause, or an [InterruptedError] when cause is nil. A module suspended at a top-level await on a
 // promise that is still pending otherwise remains pending and resumes if that promise settles later.
 func (ag *agent) Interrupt(cause error) {
-	ag.InterruptCause.Store(&cause)
-	ag.InterruptFlag.Store(true)
+	ag.SetInterruptCause(&cause)
+	ag.SetInterrupted(true)
 	ag.mailbox.poke()
 }
 
 // ClearInterrupt withdraws a request of [agent.Interrupt] that no script has observed.
 func (ag *agent) ClearInterrupt() {
-	ag.InterruptFlag.Store(false)
-	ag.InterruptCause.Store(nil)
+	ag.SetInterrupted(false)
+	ag.SetInterruptCause(nil)
 }
 
 // ResumeInterruption panics again with an interruption or internal failure that a host callback
@@ -169,8 +169,8 @@ func (ag *agent) ResumeInterruption() {
 func (ag *agent) Poll() {
 	ag.PollYield()
 	ag.ResumeInterruption()
-	if ag.InterruptFlag.Load() {
-		ag.InterruptFlag.Store(false)
+	if ag.Interrupted() {
+		ag.SetInterrupted(false)
 		ag.Raise()
 	}
 }
@@ -450,21 +450,21 @@ const initialStackSize = 1 << 11 // On 64-bit Go, the 32 KiB backing array gets 
 // The realm starts without the standard built-ins.
 func NewExecutionContext(hostDefined any) (*ExecutionContext, *Host) {
 	host := &Host{
-		HostDefinedValue:    hostDefined,
-		thrown:              storage.Undefined,
-		MaxBigIntResultBits: MaxBigIntBits,
+		thrown: storage.Undefined,
 	}
+	host.SetHostDefined(hostDefined)
+	host.SetMaxBigIntResultBits(MaxBigIntBits)
 	r := host.newRealm()
 	cx := &r.context
 	cx.activate()
-	cx.SymbolShape = &storage.Shape{
+	cx.SetSymbolShape(&storage.Shape{
 		Space: cx.space,
 		Small: []storage.ShapeEntry{},
-	}
+	})
 	cx.initRealmPrototypes()
 
 	cx.InitWellKnownSymbols()
-	cx.InitMissHolder(r.Shapes.NullProto[storage.OrdinaryRoot])
+	cx.InitMissHolder(r.NullProtoShape(storage.OrdinaryRoot))
 	cx.initRealmGlobals()
 	return cx, host
 }
@@ -639,7 +639,7 @@ func (ag *agent) newErrorData(e *storage.Object, msg string, frames, natives int
 	if n := min(frames+natives, maxStackFrames); n > 0 {
 		calls = make([]storage.StackCall, 0, n)
 	}
-	globalThis := e.CreationRealm().GlobalThis
+	globalThis := e.CreationRealm().GlobalThis()
 	j := natives - 1
 	for i := frames - 1; len(calls) < maxStackFrames; i-- {
 		// A native function called from the frame i runs inside it.

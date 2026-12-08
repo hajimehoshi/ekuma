@@ -48,7 +48,7 @@ func hasShortcut(p *storage.FuncProto) bool {
 func TestShortcutRegisterAliasing(t *testing.T) {
 	sp := &storage.Space{}
 	r := &storage.RealmPart{Space: sp}
-	r.Shapes.String = sp.NewShape(nil, r, storage.PrimitiveStringRoot)
+	r.InitCorePrototypes(storage.Native{})
 	var keys []*storage.Object
 	for i := range 4 {
 		keys = append(keys, r.Intern(wtf8.String("k"+strconv.Itoa(i))))

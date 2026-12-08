@@ -19,7 +19,7 @@ import (
 // NewExecutionContextWithBigIntResultLimit limits checked BigInt results to maxBits bits.
 func NewExecutionContextWithBigIntResultLimit(maxBits int64) *ExecutionContext {
 	cx, _ := NewExecutionContext(nil)
-	cx.MaxBigIntResultBits = maxBits
+	cx.SetMaxBigIntResultBits(maxBits)
 	return cx
 }
 
@@ -31,7 +31,7 @@ func InternedCount(cx *ExecutionContext) int {
 // ObjectTransitionCount returns the number of transitions from the empty shape of the objects
 // whose prototype is %Object.prototype%.
 func ObjectTransitionCount(cx *ExecutionContext) int {
-	return cx.realm.Shapes.Object.Transitions.Len()
+	return cx.realm.ObjectShape().Transitions.Len()
 }
 
 // ElementStorage returns the number of values that the storage of the elements of the object
@@ -414,8 +414,8 @@ func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, ob
 	for _, o := range holders {
 		visit(o, "")
 	}
-	visit(cx.realm.Global, "")
-	for _, o := range cx.realm.Intrinsics {
+	visit(cx.realm.Global(), "")
+	for _, o := range cx.realm.AllIntrinsics() {
 		visit(o, "")
 	}
 	// The slice grows while it is visited.
@@ -450,7 +450,7 @@ func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, ob
 			s.Name = string(o.Fn().NativeName())
 		}
 		s.wrap(t, observe)
-		if o == cx.realm.Intrinsics[storage.IntrinsicArrayPrototypePush] || o == cx.realm.Intrinsics[storage.IntrinsicArrayPrototypePop] {
+		if o == cx.realm.Intrinsic(storage.IntrinsicArrayPrototypePush) || o == cx.realm.Intrinsic(storage.IntrinsicArrayPrototypePop) {
 			// The interpreter runs calls of the function itself.
 			s.Forms = append(s.Forms, "intrinsic")
 		}

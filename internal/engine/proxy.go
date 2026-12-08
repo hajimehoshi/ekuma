@@ -13,7 +13,7 @@ import (
 // CanAccessReceiver reports whether a non-strict host call may use receiver in the current realm.
 func (cx *ExecutionContext) CanAccessReceiver(receiver storage.Value) bool {
 	if receiver.IsNullish() {
-		receiver = storage.ObjectValue(cx.realm.GlobalThis)
+		receiver = storage.ObjectValue(cx.realm.GlobalThis())
 	}
 	if !receiver.IsObject() || receiver.RawObject().Class() != storage.ClassProxy {
 		return true
@@ -33,7 +33,7 @@ func (cx *ExecutionContext) ProxyCreate(target, handler storage.Value) *storage.
 		// of calling a function reaches them.
 		fn = storage.NewProxyFunction(cx.IsConstructor(target.RawObject()))
 	}
-	return storage.NewProxyObject(cx.realm.Shapes.Proxy, storage.NewProxyState(target.RawObject(), handler.RawObject()), fn)
+	return storage.NewProxyObject(cx.realm.ProxyShape(), storage.NewProxyState(target.RawObject(), handler.RawObject()), fn)
 }
 
 // InstallGlobalProxy makes a proxy the global this value of the current realm.
@@ -46,7 +46,7 @@ func (cx *ExecutionContext) InstallGlobalProxy(foreignView *storage.Object, prev
 	if previous != nil {
 		previous.Run(func() {
 			previous.DetachGlobalProxy()
-			proxy = previous.realm.GlobalThis
+			proxy = previous.realm.GlobalThis()
 			if shareAccess {
 				handler = previous.realm.globalProxyHandler
 			}
@@ -62,14 +62,14 @@ func (cx *ExecutionContext) InstallGlobalProxy(foreignView *storage.Object, prev
 	cx.realm.foreignGlobalView = foreignView
 	if proxy == nil {
 		// A global proxy can outlive its first realm and acquire a new target on navigation.
-		proxy = storage.NewProxyObject(cx.RootShape(nil, nil, storage.DelegatedRoot), storage.NewProxyState(cx.realm.Global, handler), nil)
+		proxy = storage.NewProxyObject(cx.RootShape(nil, nil, storage.DelegatedRoot), storage.NewProxyState(cx.realm.Global(), handler), nil)
 	} else {
 		state := proxy.ExtState().(*storage.ProxyState)
-		state.SetTarget(cx.realm.Global)
+		state.SetTarget(cx.realm.Global())
 		state.SetHandler(handler)
 	}
-	cx.realm.GlobalThis = proxy
-	cx.Define(cx.realm.Global, cx.Intern("globalThis"), storage.ObjectValue(proxy), storage.FlagsHidden)
+	cx.realm.SetGlobalThis(proxy)
+	cx.Define(cx.realm.Global(), cx.Intern("globalThis"), storage.ObjectValue(proxy), storage.FlagsHidden)
 	return storage.ObjectValue(proxy)
 }
 
@@ -82,8 +82,8 @@ func (cx *ExecutionContext) defaultGlobalHandler() *storage.Object {
 
 // DetachGlobalProxy disconnects the current realm's installed global proxy.
 func (cx *ExecutionContext) DetachGlobalProxy() {
-	st := cx.realm.GlobalThis.ExtState().(*storage.ProxyState)
-	if st.Target() != cx.realm.Global {
+	st := cx.realm.GlobalThis().ExtState().(*storage.ProxyState)
+	if st.Target() != cx.realm.Global() {
 		return
 	}
 	st.SetTarget(nil)
@@ -91,7 +91,7 @@ func (cx *ExecutionContext) DetachGlobalProxy() {
 }
 
 func (ag *agent) hasDetachedGlobal(r *realm) bool {
-	return r != nil && r.globalProxyHandler != nil && r.GlobalThis.ExtState().(*storage.ProxyState).Target() != r.Global
+	return r != nil && r.globalProxyHandler != nil && r.GlobalThis().ExtState().(*storage.ProxyState).Target() != r.Global()
 }
 
 // RevokeProxy revokes the proxy p: every internal method of p throws a TypeError from then on.
@@ -165,7 +165,7 @@ func (cx *ExecutionContext) proxyEnter(o *storage.Object, op string) (target, ha
 	if st.Handler() == nil {
 		cx.throwRevoked(op)
 	}
-	if cx.InterruptFlag.Load() {
+	if cx.Interrupted() {
 		cx.Poll()
 	}
 	if cx.depth >= maxDepth {

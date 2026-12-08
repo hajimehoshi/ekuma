@@ -32,12 +32,12 @@ func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *storage.Object
 	cx.Intrinsic(storage.IntrinsicArrayPrototypeValues)
 	o := cx.NewArgumentsObject(cx.frameRegs(fr)[:min(fr.argc, fr.fp.Nparams)], cx.extraArgs(fr))
 	if !mapped {
-		if cx.realm.StrictCallee.IsUndefined() {
+		if cx.realm.StrictCallee().IsUndefined() {
 			// An accessor pair is never changed in place, so the objects share it.
 			throwTypeError := cx.Intrinsic(storage.IntrinsicThrowTypeError)
-			cx.realm.StrictCallee = storage.NewAccessor(throwTypeError, throwTypeError)
+			cx.realm.SetStrictCallee(storage.NewAccessor(throwTypeError, throwTypeError))
 		}
-		cx.Add(o, cx.Key(storage.KeyCallee), cx.realm.StrictCallee, storage.FlagAccessor)
+		cx.Add(o, cx.Key(storage.KeyCallee), cx.realm.StrictCallee(), storage.FlagAccessor)
 		return o
 	}
 	if n := min(fr.argc, fr.fp.Nparams); n > 0 {

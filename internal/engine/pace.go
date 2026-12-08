@@ -42,7 +42,7 @@ func (ag *agent) PollAt(i int64) {
 // PollStep calls [agent.Poll] when an interruption may be pending. It is for every step of a loop
 // whose steps can be long, such as looking up a property in a long prototype chain.
 func (ag *agent) PollStep() {
-	if ag.InterruptFlag.Load() {
+	if ag.Interrupted() {
 		ag.Poll()
 	}
 }

@@ -45,12 +45,12 @@ func (v Value) PendingGlobalFamily() BuiltinFamily {
 
 // ReserveGlobal creates the global property key before its value is available.
 func (r *RealmPart) ReserveGlobal(key *Object, family BuiltinFamily) {
-	r.Add(r.Global, key, PendingGlobal(family), FlagsHidden)
+	r.Add(r.global, key, PendingGlobal(family), FlagsHidden)
 }
 
 // FillPendingGlobal supplies the value of the global property key if it is still pending.
 func (r *RealmPart) FillPendingGlobal(key *Object, v Value) {
-	g := r.Global
+	g := r.global
 	if p, ok := g.shape.Lookup(key); ok {
 		if g.IsPendingGlobalSlot(p) {
 			*g.slotAt(int(p.Slot)) = v
@@ -118,7 +118,7 @@ func (r *RealmPart) Define(o *Object, key *Object, val Value, flags uint8) {
 		r.Materialize(o)
 	}
 	if o.pinned&PinnedGlobalSlots != 0 {
-		if or := o.CreationRealm(); or != nil && o == or.Global {
+		if or := o.CreationRealm(); or != nil && o == or.global {
 			if _, id, ok := or.PendingBuiltinGlobal(key); ok {
 				or.ClearPendingGlobal(id)
 			}
@@ -241,7 +241,7 @@ func (r *RealmPart) Lookup(o *Object, key *Object) NamedLookup {
 		r.PollAtIndex(i)
 		switch h.shape.Family {
 		case DelegatedRoot:
-			if h.IsLazyPrototype() && h == h.shape.Realm.Intrinsics[IntrinsicObjectPrototype] && !IsObjectPrototypeKey(key) {
+			if h.IsLazyPrototype() && h == h.shape.Realm.intrinsics[IntrinsicObjectPrototype] && !IsObjectPrototypeKey(key) {
 				continue
 			}
 			return NamedLookup{
@@ -280,7 +280,7 @@ func (r *RealmPart) Lookup(o *Object, key *Object) NamedLookup {
 				Prop:   p,
 			}
 		}
-		if h.pinned&PinnedGlobalSlots != 0 && h == h.shape.Realm.Global {
+		if h.pinned&PinnedGlobalSlots != 0 && h == h.shape.Realm.global {
 			if _, _, ok := h.shape.Realm.PendingBuiltinGlobal(key); ok {
 				return NamedLookup{
 					Kind:   LookupDelegate,
@@ -312,13 +312,13 @@ func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val
 			c.Kind = CacheOwnGetter
 			c.Slot = p.Slot
 		}
-		g := holder.AccessorAt(p.Slot).Getter
+		g := holder.AccessorAt(p.Slot).getter
 		if g == nil {
 			return Undefined, nil, displaced
 		}
 		if c != nil && holder != start {
 			displaced = c.Keep(start.shape)
-			c.SetInherited(start.shape, CacheGetter, sp.ProtoEpoch)
+			c.SetInherited(start.shape, CacheGetter, sp.protoEpoch)
 			c.Holder = g
 		}
 		return Undefined, g, displaced
@@ -330,7 +330,7 @@ func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val
 			c.Slot = p.Slot
 			c.Kind = CacheOwn
 		} else {
-			c.SetInherited(start.shape, CacheProto, sp.ProtoEpoch)
+			c.SetInherited(start.shape, CacheProto, sp.protoEpoch)
 			c.Ref = holder.slotAt(int(p.Slot))
 		}
 	}
@@ -339,9 +339,11 @@ func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val
 
 // dataSlot is the slot of a data property in the object that holds it.
 type dataSlot struct {
-	Holder *Object
+	holder *Object
 	slot   int32
 }
+
+func (d dataSlot) Holder() *Object { return d.holder }
 
 // LookupDataSlot returns the named data slot on o or its prototypes, or a zero slot
 // if the lookup cannot establish one without running code.
@@ -351,14 +353,14 @@ func (r *RealmPart) LookupDataSlot(o, key *Object) dataSlot {
 		return dataSlot{}
 	}
 	return dataSlot{
-		Holder: l.Holder,
+		holder: l.Holder,
 		slot:   l.Prop.Slot,
 	}
 }
 
 // Value returns the current value of the slot.
 func (d *dataSlot) Value() Value {
-	return *d.Holder.slotAt(int(d.slot))
+	return *d.holder.slotAt(int(d.slot))
 }
 
 // TakeDataProperties gives the empty ordinary object dst the properties and elements of from, as
@@ -419,7 +421,7 @@ func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
 		return nil, false
 	}
 	s := from.shape
-	if s.Private || s.flatBased || s.Count == 0 || !s.plainData || s.root != r.Shapes.Object {
+	if s.Private || s.flatBased || s.Count == 0 || !s.plainData || s.root != r.shapes.object {
 		return nil, false
 	}
 	if from.isPacked() {
@@ -483,7 +485,7 @@ func (r *RealmPart) AssignDataProperties(to, from *Object) bool {
 		// Set creates an own data property when the prototype lookup finds a writable data property or no property.
 		for t := s; t.Parent != nil; t = t.Parent {
 			// The prototype chain can be long.
-			if r.InterruptFlag.Load() {
+			if r.interruptFlag.Load() {
 				r.Poll()
 			}
 			switch l := r.Lookup(to.shape.Proto, t.Key); l.Kind {
@@ -542,7 +544,7 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 		if proto := to.shape.Proto; proto != nil {
 			if fs.Small != nil {
 				for _, e := range fs.Small {
-					if r.InterruptFlag.Load() {
+					if r.interruptFlag.Load() {
 						r.Poll()
 					}
 					if _, ok := to.shape.Lookup(e.Key); ok {
@@ -560,7 +562,7 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 				}
 			} else {
 				for _, key := range keys {
-					if r.InterruptFlag.Load() {
+					if r.interruptFlag.Load() {
 						r.Poll()
 					}
 					if _, ok := to.shape.Lookup(key); ok {
@@ -710,8 +712,8 @@ func (r *RealmPart) GetVWithoutCall(v Value, key *Object, c *PropCache) (val Val
 		if c != nil {
 			// Both misses are stable for this shape and prototype epoch.
 			c.Keep(start.shape)
-			c.SetInherited(start.shape, CacheProto, r.ProtoEpoch)
-			c.Ref = r.MissHolder.slotAt(0)
+			c.SetInherited(start.shape, CacheProto, r.protoEpoch)
+			c.Ref = r.missHolder.slotAt(0)
 		}
 		return Undefined, true
 	case LookupLength:
@@ -792,7 +794,7 @@ func (r *RealmPart) HasOwnPropertyPlain(o *Object, k Value) (has, ok bool) {
 				default:
 					return false, false
 				}
-				if o.pinned&PinnedGlobalSlots != 0 && o == o.shape.Realm.Global {
+				if o.pinned&PinnedGlobalSlots != 0 && o == o.shape.Realm.global {
 					if _, _, ok := o.shape.Realm.pendingBuiltinGlobalName(s); ok {
 						return true, true
 					}
@@ -853,7 +855,7 @@ func (r *RealmPart) HasOwnPropertyPlain(o *Object, k Value) (has, ok bool) {
 		return false, false
 	}
 	if key.Missing() {
-		if o.pinned&PinnedGlobalSlots != 0 && o == o.shape.Realm.Global {
+		if o.pinned&PinnedGlobalSlots != 0 && o == o.shape.Realm.global {
 			if _, _, ok := o.shape.Realm.PendingBuiltinGlobal(key.Key); ok {
 				return true, true
 			}
@@ -863,7 +865,7 @@ func (r *RealmPart) HasOwnPropertyPlain(o *Object, k Value) (has, ok bool) {
 	if _, has = o.shape.Lookup(key.Key); has {
 		return true, true
 	}
-	if o.pinned&PinnedGlobalSlots != 0 && o == o.shape.Realm.Global {
+	if o.pinned&PinnedGlobalSlots != 0 && o == o.shape.Realm.global {
 		if _, _, ok := o.shape.Realm.PendingBuiltinGlobal(key.Key); ok {
 			return true, true
 		}
@@ -1027,7 +1029,7 @@ func ResolveSimpleCtor(sc *SimpleCtor, root *Shape, proto *Object, epoch uint32)
 // final instance shape.
 func (fc *ForwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint32) (*Object, *Shape) {
 	if fc.applyEpoch == epoch && fc.applyRef != nil && fc.applyRef.o == applyFn {
-		fnShape := root.Realm.Shapes.Function
+		fnShape := root.Realm.shapes.function
 		for i := range fc.entryCount {
 			e := &fc.entries[i]
 			if e.root == root && e.epoch == epoch && e.target != nil &&
@@ -1052,7 +1054,7 @@ func (fc *ForwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch ui
 			finalShape = ResolveSimpleCtor(sc, root, proto, epoch)
 		}
 	}
-	if m.shape == r.Shapes.Function {
+	if m.shape == r.shapes.function {
 		fc.applyRef = applyRef
 		fc.applyEpoch = epoch
 		slot := -1

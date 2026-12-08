@@ -12,14 +12,14 @@ func (sp *Space) NewSymbol(desc wtf8.String, hasDesc bool) *Object {
 	if hasDesc {
 		return (&textTailObject{
 			kind:  KindSymbol,
-			shape: sp.SymbolShape,
+			shape: sp.symbolShape,
 			text:  desc,
 			tail:  objectTail{ext: true},
 		}).Init()
 	}
 	return newText(&textObject{
 		kind:       KindSymbol,
-		shape:      sp.SymbolShape,
+		shape:      sp.symbolShape,
 		text:       desc,
 		objectTail: &zeroTail,
 	})

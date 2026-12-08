@@ -13,7 +13,7 @@ import (
 // is sticky. It returns the code unit indices of the captures, or nil when there is no match. They
 // are valid until the next match.
 func (q Context) MatchRegExp(re *regexp.Regexp, s storage.Value, start int) []int {
-	m := &q.Realm.RegExpMatcher
+	m := q.Realm.RegExpMatcher()
 	str := s.Str()
 	ascii := s.IsASCII()
 	m.SetASCII(str, ascii)
@@ -26,7 +26,7 @@ func (q Context) MatchRegExp(re *regexp.Regexp, s storage.Value, start int) []in
 // FindRegExp is like [Context.MatchRegExp], but it finds the first match at start or after it
 // even when re is sticky.
 func (q Context) FindRegExp(re *regexp.Regexp, s storage.Value, start int) []int {
-	m := &q.Realm.RegExpMatcher
+	m := q.Realm.RegExpMatcher()
 	str := s.Str()
 	ascii := s.IsASCII()
 	m.SetASCII(str, ascii)
@@ -39,7 +39,7 @@ func (q Context) FindRegExp(re *regexp.Regexp, s storage.Value, start int) []int
 // RegExpMatchSpan returns the positions in the subject of the capture i of the last match, which
 // must have succeeded.
 func (q Context) RegExpMatchSpan(i int) (start, end wtf8.Pos) {
-	return q.Realm.RegExpMatcher.Span(i)
+	return q.Realm.RegExpMatcher().Span(i)
 }
 
 // MatchCapture returns capture i of the match the matcher still holds, or undefined.
@@ -70,7 +70,7 @@ func (q Context) RecordRegExpMatch(r *storage.Object, s storage.Value, caps []in
 		q.UpdateLegacyRegExpStaticProperties(s, caps)
 		return
 	}
-	q.invalidateLegacyRegExpStaticProperties()
+	q.Realm.InvalidateLegacyRegExpStaticProperties()
 }
 
 // RecordRegExpMatch2 is like [Context.RecordRegExpMatch] for a match without capturing groups
@@ -81,35 +81,16 @@ func (q Context) RecordRegExpMatch2(r *storage.Object, s storage.Value, start, e
 		return
 	}
 	if st.Legacy() {
-		q.setLegacyRegExpSubject(s)
-		q.Realm.LegacyRegExp.Caps = append(q.Realm.LegacyRegExp.Caps[:0], start, end)
+		q.Realm.UpdateLegacyRegExpStaticProperties2(s, start, end)
 		return
 	}
-	q.invalidateLegacyRegExpStaticProperties()
-}
-
-func (q Context) setLegacyRegExpSubject(s storage.Value) {
-	l := &q.Realm.LegacyRegExp
-	if !storage.SameBits(l.Input, s) {
-		l.Input = s
-	}
-	if !storage.SameBits(l.Str, s) {
-		l.Str = s
-	}
-}
-
-func (q Context) invalidateLegacyRegExpStaticProperties() {
-	l := &q.Realm.LegacyRegExp
-	l.Input = storage.Undefined
-	l.Str = storage.Undefined
-	l.Caps = l.Caps[:0]
+	q.Realm.InvalidateLegacyRegExpStaticProperties()
 }
 
 // UpdateLegacyRegExpStaticProperties implements UpdateLegacyRegExpStaticProperties for %RegExp%
 // after a match against s with the capture indices caps.
 func (q Context) UpdateLegacyRegExpStaticProperties(s storage.Value, caps []int) {
-	q.setLegacyRegExpSubject(s)
-	q.Realm.LegacyRegExp.Caps = append(q.Realm.LegacyRegExp.Caps[:0], caps...)
+	q.Realm.UpdateLegacyRegExpStaticProperties(s, caps)
 }
 
 // RegExpLastIndex returns the value of the own lastIndex property of o, or false when o may not

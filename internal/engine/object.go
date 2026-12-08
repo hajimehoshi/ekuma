@@ -17,7 +17,7 @@ func (cx *ExecutionContext) NewInstance(proto *storage.Object) *storage.Object {
 
 // NewOrdinaryObject returns a new empty ordinary object whose prototype is %Object.prototype%.
 func (cx *ExecutionContext) NewOrdinaryObject() *storage.Object {
-	return storage.NewObject(cx.realm.Shapes.Object)
+	return storage.NewObject(cx.realm.ObjectShape())
 }
 
 // indexStringCount is the number of the smallest array indices whose strings are shared.
@@ -31,11 +31,11 @@ func (cx *ExecutionContext) indexString(i uint32) storage.Value {
 	if i >= indexStringCount {
 		return cx.newIndexString(i)
 	}
-	t := cx.IndexStrings
+	t := cx.IndexStrings()
 	if int(i) >= len(t) {
 		t = append(t, make([]storage.Value, int(i)+1-len(t))...)
 		t = t[:cap(t)]
-		cx.IndexStrings = t
+		cx.SetIndexStrings(t)
 	}
 	if v := t[i]; !v.IsUndefined() {
 		return v

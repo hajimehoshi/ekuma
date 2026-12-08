@@ -13,19 +13,20 @@ import (
 // callableExceptions are the fields and parameters of TestQuietCallables that can hold a function or
 // a value with methods, with the reasons. The caller of a function answers for what it passes.
 var callableExceptions = map[string]string{
-	"storage.ErrorData.goErr":                "kept for the host",
-	"(*storage.ErrorData).SetGoErr.err":      "kept for the host",
-	"storage.Poller.InterruptCause":          "kept for the host",
-	"storage.InterruptSignal.Cause":          "kept for the host",
-	"regexp.Matcher.poller":                  "quiet passes the context of each match",
-	"(*storage.sweptTable[K, V]).put.keep":   "the storage package passes it",
-	"(*storage.sweptTable[K, V]).sweep.keep": "the storage package passes it",
-	"(storage.Value).UnitIndexOf.poll":       "called during the call",
-	"(storage.Value).UnitLastIndexOf.poll":   "called during the call",
-	"(storage.Value).shortStringIndex.poll":  "called during the call",
-	"(*storage.Object).UnitIndexOf.poll":     "called during the call",
-	"(*storage.Object).UnitLastIndexOf.poll": "called during the call",
-	"(*storage.Object).findUnits.poll":       "called during the call",
+	"storage.ErrorData.goErr":                   "kept for the host",
+	"(*storage.ErrorData).SetGoErr.err":         "kept for the host",
+	"storage.Poller.interruptCause":             "kept for the host",
+	"(*storage.Poller).SetInterruptCause.cause": "kept for the host",
+	"storage.InterruptSignal.Cause":             "kept for the host",
+	"regexp.Matcher.poller":                     "quiet passes the context of each match",
+	"(*storage.sweptTable[K, V]).put.keep":      "the storage package passes it",
+	"(*storage.sweptTable[K, V]).sweep.keep":    "the storage package passes it",
+	"(storage.Value).UnitIndexOf.poll":          "called during the call",
+	"(storage.Value).UnitLastIndexOf.poll":      "called during the call",
+	"(storage.Value).shortStringIndex.poll":     "called during the call",
+	"(*storage.Object).UnitIndexOf.poll":        "called during the call",
+	"(*storage.Object).UnitLastIndexOf.poll":    "called during the call",
+	"(*storage.Object).findUnits.poll":          "called during the call",
 }
 
 // TestQuietCallables tests that the fields, the variables and the parameters of the storage and

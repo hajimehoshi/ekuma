@@ -24,7 +24,7 @@ func (ag *agent) DefaultTimeZone() datetime.TimeZone {
 // zone of the host.
 func (ag *agent) SetDefaultTimeZone(tz datetime.TimeZone) {
 	ag.timeZone = tz
-	ag.HasHostTimeZone = tz != nil
+	ag.SetHasHostTimeZone(tz != nil)
 	ag.timeZoneGen++
 }
 
@@ -36,12 +36,12 @@ func (ag *agent) DefaultTimeZoneGen() uint64 {
 // SetClock sets now as the clock of [agent.Now]. A nil now restores [time.Now].
 func (ag *agent) SetClock(now func() time.Time) {
 	ag.clock = now
-	ag.HasHostClock = now != nil
+	ag.SetHasHostClock(now != nil)
 }
 
 // HasCustomClock reports whether reading the clock calls a host function.
 func (ag *agent) HasCustomClock() bool {
-	return ag.HasHostClock
+	return ag.HasHostClock()
 }
 
 // Now returns the current time of the clock, clamped to the range of time values. It
@@ -58,7 +58,7 @@ func (ag *agent) Now() time.Time {
 
 // SystemUTCEpochMilliseconds returns the current time as a time value.
 func (ag *agent) SystemUTCEpochMilliseconds() float64 {
-	if !ag.HasHostClock {
+	if !ag.HasHostClock() {
 		const maxTimeMillis = 8.64e15
 		ms := time.Now().UnixMilli()
 		if ms > maxTimeMillis {

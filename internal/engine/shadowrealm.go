@@ -65,7 +65,7 @@ func (cx *ExecutionContext) EvalInRealm(target RealmRef, src wtf8.String) (stora
 		}
 		f := tcx.newScriptFunction(p)
 		e, ok = tcx.Completion(func() {
-			result = tcx.Call(f, storage.RawObjectValue(tcx.realm.GlobalThis))
+			result = tcx.Call(f, storage.RawObjectValue(tcx.realm.GlobalThis()))
 		})
 	})
 	if !ok {

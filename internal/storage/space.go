@@ -19,7 +19,7 @@ import (
 // matcher.
 //
 // It must not refer to the agent, a realm, a frame or an execution context, except that a shape
-// records its realm. HostDefinedValue belongs to the host and is opaque to the engine.
+// records its realm. hostDefinedValue belongs to the host and is opaque to the engine.
 type Space struct {
 	// Poller comes first, as the interpreter loop reads its flag often.
 	Poller
@@ -28,17 +28,17 @@ type Space struct {
 
 	strings stringTable
 
-	// MissHolder holds undefined in its one slot, where the cache entries of properties that
+	// missHolder holds undefined in its one slot, where the cache entries of properties that
 	// were not found point.
-	MissHolder *Object
+	missHolder *Object
 
-	// ProtoEpoch changes whenever the prototype of an object changes, the properties of a
+	// protoEpoch changes whenever the prototype of an object changes, the properties of a
 	// prototype object change, or the slots of a prototype object move.
-	ProtoEpoch uint32
+	protoEpoch uint32
 
-	// ProtoElemsDirty is set if a prototype may have had a stored index or changed its own
+	// protoElemsDirty is set if a prototype may have had a stored index or changed its own
 	// prototype.
-	ProtoElemsDirty bool
+	protoElemsDirty bool
 
 	lastReadShapeID uint32
 
@@ -47,22 +47,22 @@ type Space struct {
 
 	sparseIndices sparseIndexCache
 
-	// IndexStrings holds the pre-packed strings of the smallest array indices that were made, by
+	// indexStrings holds the pre-packed strings of the smallest array indices that were made, by
 	// index, and zero values for the others.
-	IndexStrings []Value
+	indexStrings []Value
 
-	// SymbolShape is the shape of the symbols of the agent. It records the space that they belong
+	// symbolShape is the shape of the symbols of the agent. It records the space that they belong
 	// to, and no lookup starts from it.
-	SymbolShape *Shape
+	symbolShape *Shape
 
 	// matchResultShapes are the shapes of RegExp match results of the realm that made them last.
 	matchResultShapes matchResultShapes
 
 	builtins builtinLayout
 
-	// MaxBigIntResultBits is the bit limit for checked BigInt results.
+	// maxBigIntResultBits is the bit limit for checked BigInt results.
 	// Tests lower it to exercise overflow with small operands.
-	MaxBigIntResultBits int64
+	maxBigIntResultBits int64
 
 	// symbolRegistry is the GlobalSymbolRegistry List, by key.
 	symbolRegistry map[wtf8.String]*Object
@@ -70,22 +70,38 @@ type Space struct {
 	// keptObjects is the [[KeptAlive]] list.
 	keptObjects keptObjects
 
-	// HasHostClock is set if a host function gives the current time.
-	HasHostClock bool
+	// hasHostClock is set if a host function gives the current time.
+	hasHostClock bool
 
-	// HasHostTimeZone is set if the host configured the local time zone.
-	HasHostTimeZone bool
+	// hasHostTimeZone is set if the host configured the local time zone.
+	hasHostTimeZone bool
 
-	// RegExpMatcher matches regular expressions. Nothing that a match runs starts another one.
-	RegExpMatcher regexp.Matcher
+	// regExpMatcher matches regular expressions. Nothing that a match runs starts another one.
+	regExpMatcher regexp.Matcher
 
-	// HostDefinedValue is the value that [Space.HostDefined] returns.
-	HostDefinedValue any
+	// hostDefinedValue is the value that [Space.HostDefined] returns.
+	hostDefinedValue any
 }
+
+func (sp *Space) MissHolder() *Object            { return sp.missHolder }
+func (sp *Space) ProtoEpoch() uint32             { return sp.protoEpoch }
+func (sp *Space) ProtoElemsDirty() bool          { return sp.protoElemsDirty }
+func (sp *Space) IndexStrings() []Value          { return sp.indexStrings }
+func (sp *Space) SetIndexStrings(s []Value)      { sp.indexStrings = s }
+func (sp *Space) SymbolShape() *Shape            { return sp.symbolShape }
+func (sp *Space) SetSymbolShape(s *Shape)        { sp.symbolShape = s }
+func (sp *Space) MaxBigIntResultBits() int64     { return sp.maxBigIntResultBits }
+func (sp *Space) SetMaxBigIntResultBits(n int64) { sp.maxBigIntResultBits = n }
+func (sp *Space) HasHostClock() bool             { return sp.hasHostClock }
+func (sp *Space) SetHasHostClock(v bool)         { sp.hasHostClock = v }
+func (sp *Space) HasHostTimeZone() bool          { return sp.hasHostTimeZone }
+func (sp *Space) SetHasHostTimeZone(v bool)      { sp.hasHostTimeZone = v }
+func (sp *Space) RegExpMatcher() *regexp.Matcher { return &sp.regExpMatcher }
+func (sp *Space) SetHostDefined(v any)           { sp.hostDefinedValue = v }
 
 // HostDefined returns the host-defined value of the agent.
 func (sp *Space) HostDefined() any {
-	return sp.HostDefinedValue
+	return sp.hostDefinedValue
 }
 
 // HostDefined returns the host-defined value of the agent that owns o, or nil for shared values.
@@ -93,7 +109,7 @@ func (o *Object) HostDefined() any {
 	if o.shape == nil || o.shape.Space == nil {
 		return nil
 	}
-	return o.shape.Space.HostDefinedValue
+	return o.shape.Space.hostDefinedValue
 }
 
 // HostDefined returns the host-defined value of the agent that owns v, or nil for shared values.
@@ -114,7 +130,7 @@ func (sp *Space) OwnsValue(v Value) bool {
 	return v.o == nil || sp.Owns(v.o)
 }
 
-// InitMissHolder creates the object that MissHolder describes, with the shape s.
+// InitMissHolder creates the object that missHolder describes, with the shape s.
 func (sp *Space) InitMissHolder(s *Shape) {
 	w := &tailObjectWith[[1]Value]{}
 	o := w.Init()
@@ -122,7 +138,7 @@ func (sp *Space) InitMissHolder(s *Shape) {
 	o.shape = s
 	o.pinned = PinnedSlots
 	o.InitSlots(w.storage[:])
-	sp.MissHolder = o
+	sp.missHolder = o
 }
 
 // InternedStringCount returns the number of entries in the interned string table of sp.

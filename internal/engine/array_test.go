@@ -119,11 +119,11 @@ func TestIndexedPrototypePromotion(t *testing.T) {
 				t.Fatal("prototype fixture has no packed elements")
 			}
 			space := o.Shape().Space
-			if space.ProtoElemsDirty {
+			if space.ProtoElemsDirty() {
 				t.Fatal("indexed object dirtied the prototype summary before promotion")
 			}
 			cx.NewObject(o)
-			if !space.ProtoElemsDirty {
+			if !space.ProtoElemsDirty() {
 				t.Error("promoting an indexed object left the prototype summary clear")
 			}
 		})

@@ -181,10 +181,10 @@ func (c *PropCache) RememberRead(sp *Space, start, holder *Object, p Prop) {
 	} else if r.Shapes == nil {
 		r.Shapes = make(map[uint32]namedRead)
 	}
-	if r.Space != sp || r.Epoch != sp.ProtoEpoch || len(r.Shapes) >= 64 {
+	if r.Space != sp || r.Epoch != sp.protoEpoch || len(r.Shapes) >= 64 {
 		clear(r.Shapes)
 		r.Space = sp
-		r.Epoch = sp.ProtoEpoch
+		r.Epoch = sp.protoEpoch
 	}
 	var depth int32
 	for h := start; h != holder; h = h.shape.Proto {
@@ -207,8 +207,8 @@ func (e *CacheEntry) OwnValue(o *Object) Value {
 // RememberAbsent records that a receiver with the shape s has no property of the name.
 func (c *PropCache) RememberAbsent(sp *Space, s *Shape) {
 	c.Keep(s)
-	c.SetInherited(s, CacheProto, sp.ProtoEpoch)
-	c.Ref = sp.MissHolder.slotAt(0)
+	c.SetInherited(s, CacheProto, sp.protoEpoch)
+	c.Ref = sp.missHolder.slotAt(0)
 }
 
 // Remember records that a binding of the realm with the global object global is p of holder,

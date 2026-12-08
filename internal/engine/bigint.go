@@ -22,7 +22,7 @@ const MaxBigIntBits = numconv.MaxBigIntBits
 
 // CheckBigIntBits throws a RangeError when a BigInt result of n bits exceeds the limit.
 func (cx *ExecutionContext) CheckBigIntBits(n int64) {
-	if n > cx.MaxBigIntResultBits {
+	if n > cx.MaxBigIntResultBits() {
 		cx.ThrowRangeError("maximum BigInt size exceeded")
 	}
 }
@@ -40,7 +40,7 @@ func (cx *ExecutionContext) NewBigInt(i *big.Int) storage.Value {
 // NewBigIntInt64 returns i as a BigInt, throwing a RangeError when its magnitude exceeds
 // the BigInt bit limit.
 func (cx *ExecutionContext) NewBigIntInt64(i int64) storage.Value {
-	if cx.MaxBigIntResultBits < storage.MaxBigInt64Bits {
+	if cx.MaxBigIntResultBits() < storage.MaxBigInt64Bits {
 		mag := uint64(i)
 		if i < 0 {
 			mag = -mag
@@ -182,7 +182,7 @@ func (cx *ExecutionContext) makeBigInt(words []big.Word, negative bool) storage.
 }
 
 func (cx *ExecutionContext) makeBigIntInto(words []big.Word, negative bool, accumulator storage.Value) storage.Value {
-	if int64(len(words))*bits.UintSize > cx.MaxBigIntResultBits {
+	if int64(len(words))*bits.UintSize > cx.MaxBigIntResultBits() {
 		cx.CheckBigIntBits(wordBitLen(words))
 	}
 	if !accumulator.IsUndefined() {
@@ -196,7 +196,7 @@ func (cx *ExecutionContext) addBigInts(a, b storage.Value) storage.Value {
 }
 
 func (cx *ExecutionContext) subBigInts(a, b storage.Value) storage.Value {
-	if cx.InterruptFlag.Load() {
+	if cx.Interrupted() {
 		cx.Poll()
 	}
 	return cx.addSubBigInts(a, b, true, false)
@@ -219,7 +219,7 @@ func (cx *ExecutionContext) addSubBigInts(a, b storage.Value, subtract, accumula
 		return b
 	}
 	if max(len(x), len(y)) > bigIntInlineWords {
-		if !subtract && cx.InterruptFlag.Load() {
+		if !subtract && cx.Interrupted() {
 			cx.Poll()
 		}
 		z := new(big.Int)
@@ -258,7 +258,7 @@ func addSignedWords(dst, x, y []big.Word, xNegative, yNegative bool) (int, bool)
 }
 
 func (cx *ExecutionContext) mulBigInts(a, b storage.Value) storage.Value {
-	if cx.InterruptFlag.Load() {
+	if cx.Interrupted() {
 		cx.Poll()
 	}
 	var xBuf, yBuf [64 / bits.UintSize]big.Word
@@ -311,7 +311,7 @@ func (cx *ExecutionContext) mulAddBigInts(a, b, c storage.Value, addPC int, accu
 	if hasProduct && (len(x)+len(y) > bigIntInlineWords || len(z) > bigIntInlineWords) {
 		return storage.Value{}, false
 	}
-	if cx.InterruptFlag.Load() {
+	if cx.Interrupted() {
 		cx.Poll()
 	}
 	if !hasProduct {
@@ -324,7 +324,7 @@ func (cx *ExecutionContext) mulAddBigInts(a, b, c storage.Value, addPC int, accu
 	}
 	var product [bigIntInlineWords]big.Word
 	n := mulWords(product[:], x, y)
-	if int64(n)*bits.UintSize > cx.MaxBigIntResultBits {
+	if int64(n)*bits.UintSize > cx.MaxBigIntResultBits() {
 		cx.CheckBigIntBits(wordBitLen(product[:n]))
 	}
 	cx.frames[len(cx.frames)-1].pc = addPC

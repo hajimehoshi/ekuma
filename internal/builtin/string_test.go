@@ -113,7 +113,7 @@ func TestReplaceSurrogateMergeAtMaxStringLength(t *testing.T) {
 		cx, _ := engine.NewExecutionContext(nil)
 		builtin.Install(cx)
 		cx.Run(func() {
-			cx.Set(cx.Global, cx.KeyOfString("s"), cx.NewString(makeInput()))
+			cx.Set(cx.Global(), cx.KeyOfString("s"), cx.NewString(makeInput()))
 		})
 		script, err := cx.ParseScript("replace.js", wtf8.String(expr), nil)
 		if err != nil {
@@ -179,7 +179,7 @@ func TestStringConcatObjectOverflowNoBufferDoubling(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
 	cx.Run(func() {
-		cx.Set(cx.Global, cx.KeyOfString("maxStr"), cx.NewString(wtf8.String(strings.Repeat("a", storage.MaxStringLength))))
+		cx.Set(cx.Global(), cx.KeyOfString("maxStr"), cx.NewString(wtf8.String(strings.Repeat("a", storage.MaxStringLength))))
 	})
 
 	for _, receiver := range []string{`"0123456789abcdef"`, `"a"`} {

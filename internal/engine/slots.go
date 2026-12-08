@@ -122,18 +122,20 @@ const (
 // ObjectTagString returns the string "[object tag]". It throws a RangeError when that is too long.
 func (cx *ExecutionContext) ObjectTagString(tag wtf8.String) storage.Value {
 	r := cx.realm
-	if v, ok := r.ObjectTagStrings[tag]; ok {
+	m := r.ObjectTagStrings()
+	if v, ok := m[tag]; ok {
 		return v
 	}
 	if len(tag)+9 > storage.MaxStringLength {
 		cx.ThrowRangeError("invalid string length")
 	}
 	v := cx.NewString("[object " + tag + "]")
-	if len(tag) <= objectTagMaxLen && len(r.ObjectTagStrings) < objectTagStringsLimit {
-		if r.ObjectTagStrings == nil {
-			r.ObjectTagStrings = map[wtf8.String]storage.Value{}
+	if len(tag) <= objectTagMaxLen && len(m) < objectTagStringsLimit {
+		if m == nil {
+			m = map[wtf8.String]storage.Value{}
+			r.SetObjectTagStrings(m)
 		}
-		r.ObjectTagStrings[tag] = v
+		m[tag] = v
 	}
 	return v
 }

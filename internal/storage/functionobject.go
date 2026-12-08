@@ -297,8 +297,8 @@ func (r *RealmPart) Materialize(o *Object) {
 	f := o.OwnFunction()
 	f.materialized = true
 	o.flags &^= ObjExotic
-	if r := o.shape.Realm; o.shape == r.Shapes.Function {
-		o.shape = r.Shapes.MaterializedFunction
+	if r := o.shape.Realm; o.shape == r.shapes.function {
+		o.shape = r.shapes.materializedFunction
 	} else {
 		r.rebuildShape(o, o.shape.Proto, OrdinaryRoot)
 	}
@@ -308,19 +308,19 @@ func (r *RealmPart) Materialize(o *Object) {
 		if c.LegacyCallerArguments {
 			// Accessors, as the values change while the properties are neither writable nor
 			// configurable.
-			r.Add(o, r.Key(KeyArguments), NewAccessor(c.Realm.Intrinsics[IntrinsicFunctionArgumentsGetter], nil), FlagAccessor)
-			r.Add(o, r.Key(KeyCaller), NewAccessor(c.Realm.Intrinsics[IntrinsicFunctionCallerGetter], nil), FlagAccessor)
+			r.Add(o, r.Key(KeyArguments), NewAccessor(c.Realm.intrinsics[IntrinsicFunctionArgumentsGetter], nil), FlagAccessor)
+			r.Add(o, r.Key(KeyCaller), NewAccessor(c.Realm.intrinsics[IntrinsicFunctionCallerGetter], nil), FlagAccessor)
 		}
 		switch {
 		case c.IsGenerator:
-			proto := c.Realm.Intrinsics[IntrinsicGeneratorPrototype]
+			proto := c.Realm.intrinsics[IntrinsicGeneratorPrototype]
 			if c.IsAsync {
-				proto = c.Realm.Intrinsics[IntrinsicAsyncGeneratorPrototype]
+				proto = c.Realm.intrinsics[IntrinsicAsyncGeneratorPrototype]
 			}
 			p := NewObject(r.ShapeForRealm(proto, c.Realm))
 			r.Add(o, r.Key(KeyPrototype), Value{o: p}, FlagWritable)
 		case f.constructor:
-			proto := c.Realm.Intrinsics[IntrinsicObjectPrototype]
+			proto := c.Realm.intrinsics[IntrinsicObjectPrototype]
 			p := NewObject(r.ShapeForRealm(proto, c.Realm))
 			r.Add(p, r.Key(KeyConstructor), Value{o: o}, FlagsHidden)
 			flags := FlagWritable
@@ -351,7 +351,7 @@ func (o *Object) NeedsFunctionIntrinsics() bool {
 		return false
 	}
 	c := o.fn.code
-	return c.LegacyCallerArguments && c.Realm.Intrinsics[IntrinsicFunctionArgumentsGetter] == nil
+	return c.LegacyCallerArguments && c.Realm.intrinsics[IntrinsicFunctionArgumentsGetter] == nil
 }
 
 // OwnFunctionPrototypeSlot returns the own prototype slot of an ordinary function, or nil.
@@ -372,7 +372,7 @@ func (r *RealmPart) OwnFunctionPrototypeSlot(ctor *Object, site *PropCache) *Val
 	slot := ctor.slotAt(int(p.Slot))
 	if site != nil && ctor.flags&ObjExotic == 0 && slot.IsObject() {
 		// Caching the constructor's own prototype slot also relies on @@hasInstance staying inherited.
-		site.SetInherited(ctor.shape, CacheOwn, r.ProtoEpoch)
+		site.SetInherited(ctor.shape, CacheOwn, r.protoEpoch)
 		site.Slot = p.Slot
 	}
 	return slot

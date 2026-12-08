@@ -185,7 +185,7 @@ func (cx *ExecutionContext) regExpLiteralMethodFast(site *storage.RegExpSite, ke
 	if o.Shape() != e.Shape {
 		e = &c.Second
 	}
-	if o.Shape() == e.Shape && e.Kind == storage.CacheProto && e.Epoch == cx.ProtoEpoch {
+	if o.Shape() == e.Shape && e.Kind == storage.CacheProto && e.Epoch == cx.ProtoEpoch() {
 		if validateExec {
 			cx.checkEntryRead(nil, 0, storage.RawObjectValue(o), o, key, e)
 		}
@@ -218,10 +218,10 @@ func (cx *ExecutionContext) IsRegExpOfCurrentRealm(o *storage.Object) bool {
 
 // RegExpFlagsString returns the string of the flags f in the order of the flags getter.
 func (cx *ExecutionContext) RegExpFlagsString(f regexp.Flags) storage.Value {
-	t := cx.realm.RegExpFlagStrings
+	t := cx.realm.RegExpFlagStrings()
 	if t == nil {
 		t = new([1 << 8]storage.Value)
-		cx.realm.RegExpFlagStrings = t
+		cx.realm.SetRegExpFlagStrings(t)
 	}
 	v := &t[f]
 	if !v.IsString() {
@@ -232,18 +232,17 @@ func (cx *ExecutionContext) RegExpFlagsString(f regexp.Flags) storage.Value {
 
 // LegacyRegExpInput returns the [[RegExpInput]] slot of %RegExp%, or undefined for empty.
 func (cx *ExecutionContext) LegacyRegExpInput() storage.Value {
-	return cx.realm.LegacyRegExp.Input
+	return cx.realm.LegacyRegExpInput()
 }
 
 // SetLegacyRegExpInput sets the [[RegExpInput]] slot of %RegExp% to the string s.
 func (cx *ExecutionContext) SetLegacyRegExpInput(s storage.Value) {
-	cx.realm.LegacyRegExp.Input = s
+	cx.realm.SetLegacyRegExpInput(s)
 }
 
 // LegacyRegExpMatch returns the subject and the capture indices of the last match that the legacy
 // static properties of %RegExp% show. s is undefined when they are unavailable. Before the first
 // match, s is the empty string and caps is empty. caps is valid until the next match.
 func (cx *ExecutionContext) LegacyRegExpMatch() (s storage.Value, caps []int) {
-	l := &cx.realm.LegacyRegExp
-	return l.Str, l.Caps
+	return cx.realm.LegacyRegExpMatch()
 }

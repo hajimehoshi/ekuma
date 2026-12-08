@@ -57,7 +57,7 @@ func RegExpExecKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 		}
 		return storage.ObjectValue(q.Realm.NewLiteralMatchResult(matched, storage.Number(float64(start)), s)), true
 	}
-	m := &q.Realm.RegExpMatcher
+	m := q.Realm.RegExpMatcher()
 	m.SetASCII(text, s.IsASCII())
 	caps := re.Match(m, text, from, q.Realm)
 	if caps == nil {
@@ -128,7 +128,7 @@ func RegExpTestKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 		q.RecordRegExpMatch2(r, s, start, end)
 		return storage.True, true
 	}
-	m := &q.Realm.RegExpMatcher
+	m := q.Realm.RegExpMatcher()
 	m.SetASCII(text, s.IsASCII())
 	caps := re.Match(m, text, from, q.Realm)
 	if caps == nil {
@@ -406,7 +406,7 @@ func recordRegExpMatch(q Context, r *storage.Object, s storage.Value, groupCount
 }
 
 func replaceRegExp(q Context, r *storage.Object, re *regexp.Regexp, s storage.Value, text, rep wtf8.String, global bool) storage.Value {
-	m := &q.Realm.RegExpMatcher
+	m := q.Realm.RegExpMatcher()
 	m.SetASCII(text, true)
 	caps := re.Match(m, text, 0, q.Realm)
 	if caps == nil {
@@ -759,7 +759,7 @@ func replaceLiteralRegExpSubst(q Context, r *storage.Object, s storage.Value, te
 }
 
 func replaceRegExpSubst(q Context, r *storage.Object, re *regexp.Regexp, s storage.Value, text, rep wtf8.String, global bool) (storage.Value, bool) {
-	m := &q.Realm.RegExpMatcher
+	m := q.Realm.RegExpMatcher()
 	m.SetASCII(text, true)
 	caps := re.Match(m, text, 0, q.Realm)
 	if caps == nil {
@@ -945,7 +945,7 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 	ascii := this.IsASCII()
 	unicodeMatching := flags&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
 	size := this.StringLength()
-	m := &q.Realm.RegExpMatcher
+	m := q.Realm.RegExpMatcher()
 	m.SetASCII(text, ascii)
 	groupCount := re.GroupCount()
 	var out []storage.Value

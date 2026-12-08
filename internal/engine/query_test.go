@@ -80,11 +80,11 @@ func TestShortQueryKeyAndHasOwnPropertyPlainAllocs(t *testing.T) {
 
 	// Pending builtin global on the global object is still found without allocating.
 	pending := cx.NewString("Math")
-	if has, ok := cx.HasOwnPropertyPlain(cx.Global, pending); !has || !ok {
+	if has, ok := cx.HasOwnPropertyPlain(cx.Global(), pending); !has || !ok {
 		t.Fatalf("HasOwnPropertyPlain(Global, Math) = (%t, %t), want (true, true)", has, ok)
 	}
 	if allocs := testing.AllocsPerRun(100, func() {
-		has, ok := cx.HasOwnPropertyPlain(cx.Global, pending)
+		has, ok := cx.HasOwnPropertyPlain(cx.Global(), pending)
 		if !has || !ok {
 			t.Fatal("unexpected result")
 		}
@@ -93,7 +93,7 @@ func TestShortQueryKeyAndHasOwnPropertyPlainAllocs(t *testing.T) {
 	}
 
 	if allocs := testing.AllocsPerRun(100, func() {
-		has, ok := cx.HasOwnPropertyPlain(cx.Global, miss)
+		has, ok := cx.HasOwnPropertyPlain(cx.Global(), miss)
 		if has || !ok {
 			t.Fatal("unexpected result")
 		}

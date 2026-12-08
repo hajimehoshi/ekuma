@@ -105,7 +105,7 @@ func (r *RealmPart) LocalString(v Value) Value {
 	return ObjectValue(newText(&textObject{
 		kind:       KindString,
 		flags:      ObjASCIIKnown | ObjASCII,
-		shape:      r.Shapes.String,
+		shape:      r.shapes.str,
 		text:       v.o.Text(),
 		objectTail: &zeroTail,
 	}))
@@ -197,7 +197,7 @@ func (sp *Space) InitWellKnownSymbols() {
 	// A well-known symbol can be a weak collection key, which writes to it, so each agent has
 	// its own.
 	wellKnown := new([WellKnownSymbolCount]textTailObject)
-	symShape := sp.SymbolShape
+	symShape := sp.symbolShape
 	for i, name := range wellKnownSymbolNames {
 		t := &wellKnown[i]
 		*t = textTailObject{
@@ -295,7 +295,7 @@ func (r *RealmPart) Intern(s wtf8.String) *Object {
 	if o := r.lookupInterned(s); o != nil {
 		return o
 	}
-	return r.strings.add(s, r.Shapes.String)
+	return r.strings.add(s, r.shapes.str)
 }
 
 // isKept reports whether the interned string o is kept alive with its agent.

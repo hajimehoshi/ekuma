@@ -13,22 +13,22 @@ import (
 func newTestRealmPart() *RealmPart {
 	sp := &Space{}
 	r := &RealmPart{Space: sp}
-	r.Shapes.Object = sp.NewShape(nil, r, OrdinaryRoot)
-	r.Shapes.String = sp.NewShape(nil, r, PrimitiveStringRoot)
+	r.shapes.object = sp.NewShape(nil, r, OrdinaryRoot)
+	r.shapes.str = sp.NewShape(nil, r, PrimitiveStringRoot)
 	return r
 }
 
 func makeMixedObject(r *RealmPart, nElems, nSlots int) *Object {
 	o := (&PropertyObject{
 		kind:  KindObject,
-		shape: r.Shapes.Object,
+		shape: r.shapes.object,
 	}).Init()
 	for range nElems {
-		o.AppendElem(ObjectValue((&PropertyObject{kind: KindObject, shape: r.Shapes.Object}).Init()))
+		o.AppendElem(ObjectValue((&PropertyObject{kind: KindObject, shape: r.shapes.object}).Init()))
 	}
 	for i := range nSlots {
 		k := r.Intern(wtf8.String("p" + strconv.Itoa(i)))
-		v := ObjectValue((&PropertyObject{kind: KindObject, shape: r.Shapes.Object}).Init())
+		v := ObjectValue((&PropertyObject{kind: KindObject, shape: r.shapes.object}).Init())
 		o.shape = o.shape.With(k, FlagsData)
 		o.AppendSlot(v)
 	}
@@ -87,7 +87,7 @@ func TestSharedElemsSlotsPinnedOnCopy(t *testing.T) {
 		src := makeMixedObject(r, 4, 8)
 		dst := (&PropertyObject{
 			kind:  KindObject,
-			shape: r.Shapes.Object,
+			shape: r.shapes.object,
 		}).Init()
 		if !dst.TakeDataProperties(src) {
 			t.Fatal("TakeDataProperties returned false")
@@ -130,7 +130,7 @@ func TestLeaveOverlapValidation(t *testing.T) {
 	t.Run("leaveSlots_panics_on_unpinned_overlap", func(t *testing.T) {
 		o := (&PropertyObject{
 			kind:  KindObject,
-			shape: r.Shapes.Object,
+			shape: r.shapes.object,
 		}).Init()
 		buf := make([]Value, 6)
 		buf[0] = Number(1)
@@ -149,7 +149,7 @@ func TestLeaveOverlapValidation(t *testing.T) {
 	t.Run("leaveElems_panics_on_unpinned_overlap", func(t *testing.T) {
 		o := (&PropertyObject{
 			kind:  KindObject,
-			shape: r.Shapes.Object,
+			shape: r.shapes.object,
 		}).Init()
 		buf := make([]Value, 6)
 		buf[0] = Number(1)
