@@ -1049,7 +1049,7 @@ func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage
 			q = int(AdvanceStringIndex(s, int64(q), unicodeMatching))
 			continue
 		}
-		out = append(out, qx.SubstringShared(s, p, q))
+		out = append(out, qx.Substring(s, p, q))
 		if uint32(len(out)) == lim {
 			return storage.ObjectValue(qx.NewArray(out)), true
 		}
@@ -1062,6 +1062,6 @@ func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage
 		}
 		q = p
 	}
-	out = append(out, qx.SubstringShared(s, p, size))
+	out = append(out, qx.Substring(s, p, size))
 	return storage.ObjectValue(qx.NewArray(out)), true
 }

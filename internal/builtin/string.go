@@ -712,10 +712,10 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 	for uint32(len(out)) < limit {
 		pos := s.UnitIndexOf(sep, start, cx.Poll)
 		if pos < 0 {
-			out = append(out, cx.SubstringShared(s, start, s.StringLength()))
+			out = append(out, cx.Substring(s, start, s.StringLength()))
 			break
 		}
-		out = append(out, cx.SubstringShared(s, start, pos))
+		out = append(out, cx.Substring(s, start, pos))
 		// The search read what precedes the separator.
 		pacer.Steps(cx, pos+sepLen-start)
 		start = pos + sepLen
@@ -771,12 +771,52 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		n := s.StringLength()
 		searchLen := search.StringLength()
 		advance := max(1, searchLen)
+		var pacer engine.Pacer
+		if !functional {
+			pos := s.UnitIndexOf(search, 0, cx.Poll)
+			if pos < 0 {
+				return s
+			}
+			if all && !hasDollar && searchLen == 0 && len(repStr) > 0 {
+				if int64(len(repStr)) > (storage.MaxStringLength-int64(s.StringByteLength()))/int64(n+1) {
+					cx.ThrowRangeError("invalid string length")
+				}
+			}
+			b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+			if !all {
+				b.Grow(replacementCapacity(s.StringByteLength(), search.StringByteLength(), len(repStr), 1))
+			} else if len(repStr) <= search.StringByteLength() {
+				b.Grow(s.StringByteLength())
+			}
+			end := 0
+			for {
+				pacer.Steps(cx, pos+advance-end)
+				writeLimited(cx, &b, s.Substring(end, pos))
+				if !hasDollar {
+					writeLimited(cx, &b, repStr)
+				} else {
+					writeSubstitution(cx, &b, search.Str(), s, pos, substCaptures{}, storage.Undefined, repStr)
+				}
+				end = pos + searchLen
+				from := pos + advance
+				if !all || from > n {
+					break
+				}
+				pos = s.UnitIndexOf(search, from, cx.Poll)
+				if pos < 0 {
+					break
+				}
+			}
+			if end < n {
+				writeLimited(cx, &b, s.Substring(end, n))
+			}
+			return cx.NewString(b.String())
+		}
 		var firstPosition [1]int
 		var positions []int
 		if !all {
 			positions = firstPosition[:0]
 		}
-		var pacer engine.Pacer
 		from := 0
 		for pos := s.UnitIndexOf(search, 0, cx.Poll); pos >= 0; {
 			// The search read what precedes the match.
@@ -792,20 +832,11 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			return s
 		}
 		b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
-		if !functional {
-			b.Grow(replacementCapacity(s.StringByteLength(), search.StringByteLength(), len(repStr), len(positions)))
-		}
 		end := 0
 		for _, p := range positions {
 			pacer.Step(cx)
 			writeLimited(cx, &b, s.Substring(end, p))
-			if functional {
-				writeLimited(cx, &b, cx.ToString(cx.Call(rep.Object(), storage.Undefined, search, storage.Number(float64(p)), s)))
-			} else if !hasDollar {
-				writeLimited(cx, &b, repStr)
-			} else {
-				writeSubstitution(cx, &b, search.Str(), s, p, substCaptures{}, storage.Undefined, repStr)
-			}
+			writeLimited(cx, &b, cx.ToString(cx.Call(rep.Object(), storage.Undefined, search, storage.Number(float64(p)), s)))
 			end = p + searchLen
 		}
 		if end < n {
