@@ -276,7 +276,7 @@ func (ag *agent) pushFrame(f *storage.Object, this storage.Value, base, argc int
 	fr.fp, fr.cl, fr.this, fr.newTarget, fr.gen, fr.scopes = fp, f, this, newTarget, nil, nil
 	fr.pc, fr.base, fr.ret, fr.isNew, fr.argc, fr.extraBase = 0, base, ret, isNew, argc, extraBase
 	n := len(ag.frames) - 1
-	fr.plainReturn = n > 0 && (isNew || newTarget == nil) && ag.frames[n-1].fp.Realm == fp.Realm && len(fp.Code) < storage.PollReturnCodeLen
+	fr.plainReturn = n > 0 && (isNew || newTarget == nil) && ag.frames[n-1].fp.Realm == fp.Realm && fp.PlainReturn
 	ag.sp = base + fp.Nregs + 1
 	return base
 }
@@ -1298,8 +1298,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						continue
 					}
 				}
-				// The same as OpGetIndex for Int32/Uint32/Float64 typed arrays.
-				if t, ok := o.Ext.(*storage.TypedArray); ok && (t.Type == element.Int32 || t.Type == element.Float64 || t.Type == element.Uint32) && !t.Tracking && uint(j) < uint(t.FixedLength) {
+				// The same as OpGetIndex for typed arrays of numbers other than Float16.
+				if t, ok := o.Ext.(*storage.TypedArray); ok && t.Type < element.BigInt64 && t.Type != element.Float16 && !t.Tracking && uint(j) < uint(t.FixedLength) {
 					if r, s := &regs[a], t.Type.Size(); t.Offset+t.FixedLength*s <= len(t.Data.Data) {
 						b := t.Data.Data[t.Offset+j*s:]
 						var x float64
@@ -1310,9 +1310,25 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							_ = b[7]
 							x = math.Float64frombits(uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 |
 								uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56)
-						} else {
+						} else if t.Type == element.Uint32 {
 							_ = b[3]
 							x = float64(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24)
+						} else {
+							switch t.Type {
+							case element.Int8:
+								x = float64(int8(b[0]))
+							case element.Uint8, element.Uint8Clamped:
+								x = float64(b[0])
+							case element.Int16:
+								_ = b[1]
+								x = float64(int16(uint16(b[0]) | uint16(b[1])<<8))
+							case element.Uint16:
+								_ = b[1]
+								x = float64(uint16(b[0]) | uint16(b[1])<<8)
+							default:
+								_ = b[3]
+								x = float64(math.Float32frombits(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24))
+							}
 						}
 						storage.SetNumber(r, x)
 						if fuse {
@@ -3418,7 +3434,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						fr := &ag.frames[n]
 						fr.fp, fr.cl, fr.this = c, f, this
 						// The callee belongs to the current realm, which is that of the running frame.
-						fr.pc, fr.base, fr.ret, fr.plainReturn, fr.argc, fr.extraBase = 0, base, a, true, argc, extraBase
+						fr.pc, fr.base, fr.ret, fr.plainReturn, fr.argc, fr.extraBase = 0, base, a, c.PlainReturn, argc, extraBase
 						fp, code, pc = c, c.Code, 0
 						regs = ag.stack[base:end]
 						if r := c.ThisReg; r >= 0 && (!c.ThisSloppy || this.O != nil && this.O.Kind >= storage.KindFirstObject) {
@@ -3795,6 +3811,19 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								continue
 							}
 						}
+					} else if j == len(ints) && j < cap(ints) && o.Flags() == 0 && !ag.ProtoElemsDirty &&
+						uint(j) <= storage.MaxArrayIndex && uint32(j) == o.Length() && o.Shape() == ag.active.realm.Shapes.Array {
+						if v := regs[rhsReg]; v.O == storage.NumberObject {
+							if iv := int32(v.N); float64(iv) == v.N && (iv != 0 || math.Float64bits(v.N) == 0) {
+								if validateExec {
+									ag.active.checkAppend(o)
+								}
+								o.Raw().ExtendInts(j + 1)
+								o.Raw().SetInt(j, iv)
+								o.Raw().SetLength(uint32(j + 1))
+								continue
+							}
+						}
 					}
 					break
 				}
@@ -3823,7 +3852,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					continue
 				}
 				if t, ok := o.Ext.(*storage.TypedArray); ok && t.NumberStore {
-					if typ := t.Type; typ == element.Int32 || typ == element.Uint32 || typ == element.Float64 {
+					if typ := t.Type; typ != element.Float16 {
 						if x := regs[rhsReg]; x.O == storage.NumberObject && !t.Tracking && uint(j) < uint(t.FixedLength) && numconv.InInt64Range(x.N) {
 							if s := t.Type.Size(); t.Offset+t.FixedLength*s <= len(t.Data.Data) {
 								data := t.Data.Data[t.Offset : t.Offset+t.FixedLength*s]
@@ -3858,7 +3887,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 											}
 										}
 									}
-								} else {
+								} else if typ == element.Int32 || typ == element.Uint32 {
 									u := uint64(int64(f))
 									_ = b[3]
 									b[0] = byte(u)
@@ -3880,6 +3909,31 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 											}
 										}
 									}
+								} else if typ == element.Int8 || typ == element.Uint8 {
+									b[0] = byte(int64(f))
+								} else if typ == element.Float32 {
+									bits := math.Float32bits(float32(f))
+									_ = b[3]
+									b[0] = byte(bits)
+									b[1] = byte(bits >> 8)
+									b[2] = byte(bits >> 16)
+									b[3] = byte(bits >> 24)
+								} else if typ == element.Uint8Clamped {
+									c := byte(0)
+									if f >= 255 {
+										c = 255
+									} else if f > 0 {
+										c = byte(f)
+										if r := f - float64(c); r > 0.5 || r == 0.5 && c&1 != 0 {
+											c++
+										}
+									}
+									b[0] = c
+								} else {
+									u := uint64(int64(f))
+									_ = b[1]
+									b[0] = byte(u)
+									b[1] = byte(u >> 8)
 								}
 								continue
 							}
@@ -5369,7 +5423,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 							fr := &ag.frames[n]
 							fr.fp, fr.cl, fr.this = c, f, this
 							// The callee belongs to the current realm, which is that of the running frame.
-							fr.pc, fr.base, fr.ret, fr.plainReturn, fr.argc, fr.extraBase = 0, argBase, i.A, true, argc, -1
+							fr.pc, fr.base, fr.ret, fr.plainReturn, fr.argc, fr.extraBase = 0, argBase, i.A, c.PlainReturn, argc, -1
 							ag.sp = argBase + c.Nregs + 1
 							fp, pc = c, 0
 							regs = ag.stack[argBase:ag.sp]
@@ -5566,13 +5620,13 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 									ag.framesHigh = max(ag.framesHigh, n+2)
 									outerFr := &ag.frames[n]
 									outerFr.fp, outerFr.cl, outerFr.this = fnCode, f, callThis
-									outerFr.pc, outerFr.base, outerFr.ret, outerFr.isNew, outerFr.newTarget, outerFr.plainReturn, outerFr.argc, outerFr.extraBase = len(fnCode.Code)-1, outerBase, ret, true, f, true, argc, outerExtraBase
+									outerFr.pc, outerFr.base, outerFr.ret, outerFr.isNew, outerFr.newTarget, outerFr.plainReturn, outerFr.argc, outerFr.extraBase = len(fnCode.Code)-1, outerBase, ret, true, f, fnCode.PlainReturn, argc, outerExtraBase
 									if fnCode.ThisReg >= 0 {
 										ag.stack[outerBase+int(fnCode.ThisReg)] = callThis
 									}
 									innerFr := &ag.frames[n+1]
 									innerFr.fp, innerFr.cl, innerFr.this = tCode, target, callThis
-									innerFr.pc, innerFr.base, innerFr.ret, innerFr.isNew, innerFr.newTarget, innerFr.plainReturn, innerFr.argc, innerFr.extraBase = 0, tBase, int32(fnCode.Nregs), false, nil, true, argc, tExtraBase
+									innerFr.pc, innerFr.base, innerFr.ret, innerFr.isNew, innerFr.newTarget, innerFr.plainReturn, innerFr.argc, innerFr.extraBase = 0, tBase, int32(fnCode.Nregs), false, nil, tCode.PlainReturn, argc, tExtraBase
 									ag.sp = end
 									fp, pc = tCode, 0
 									regs = ag.stack[tBase:end]
@@ -5612,7 +5666,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 						ag.framesHigh = max(ag.framesHigh, n+1)
 						fr := &ag.frames[n]
 						fr.fp, fr.cl, fr.this = fnCode, f, callThis
-						fr.pc, fr.base, fr.ret, fr.isNew, fr.newTarget, fr.plainReturn, fr.argc, fr.extraBase = 0, base, ret, true, f, true, argc, extraBase
+						fr.pc, fr.base, fr.ret, fr.isNew, fr.newTarget, fr.plainReturn, fr.argc, fr.extraBase = 0, base, ret, true, f, fnCode.PlainReturn, argc, extraBase
 						ag.sp = end
 						fp, pc = fnCode, 0
 						regs = ag.stack[base:end]

@@ -154,6 +154,28 @@ func TestInterruptOnExceptionUnwind(t *testing.T) {
 	}
 }
 
+func TestLongDerivedConstructorDepth(t *testing.T) {
+	cx := newTestContext(t)
+	src := `class B {}
+		class C extends B {
+			constructor(n) {
+				var x = 0;
+				` + strings.Repeat("x++;", storage.PollReturnCodeLen) + `
+				if (n > 0) new C(n - 1);
+				super();
+			}
+		}
+		new C(600);
+		1;`
+	v, err := runScript(cx, "derived-depth", src)
+	if err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if !v.IsNumber() || v.Number() != 1 {
+		t.Errorf("got %v, want 1", v)
+	}
+}
+
 // TestSearchPollsForLongPattern checks that preparing the search for a long pattern that could
 // match inside a surrogate pair polls.
 func TestSearchPollsForLongPattern(t *testing.T) {

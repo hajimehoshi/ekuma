@@ -178,12 +178,15 @@ type FuncProto struct {
 	HeapRegs bool
 
 	// InlineFrames says whether the fast paths of the interpreter loop may push frames of the
-	// functions: the inline caches exist, the code is shorter than PollReturnCodeLen, and the
-	// functions are neither generators, async functions nor class constructors.
+	// functions: the inline caches exist, and the functions are neither generators, async
+	// functions nor class constructors.
 	InlineFrames bool
 
 	// InlineNew says whether OpNew may push frames of the constructor without re-entering exec.
 	InlineNew bool
+
+	// PlainReturn says whether returns from frames of the function may skip polling interrupts.
+	PlainReturn bool
 
 	// ReturnedProperty is the cache for x when the function starts with return this.x.
 	ReturnedProperty *PropCache
@@ -241,8 +244,9 @@ func (p *FuncProto) Prepare() {
 	if p.Caches == nil {
 		p.Caches = make([]PropCache, p.NumCaches)
 		p.Globals = make([]GlobalCache, p.NumGlobalCaches)
-		p.InlineFrames = !p.HeapRegs && !p.IsClassConstructor && len(p.Code) < PollReturnCodeLen
-		p.InlineNew = !p.HeapRegs && len(p.Code) < PollReturnCodeLen
+		p.InlineFrames = !p.HeapRegs && !p.IsClassConstructor
+		p.InlineNew = !p.HeapRegs
+		p.PlainReturn = len(p.Code) < PollReturnCodeLen
 		p.prepareLeaf()
 		if p.InlineFrames && p.ThisReg >= 0 && len(p.Code) >= 3 {
 			get, ret := p.Code[1], p.Code[2]
