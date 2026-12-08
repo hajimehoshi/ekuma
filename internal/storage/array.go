@@ -766,8 +766,8 @@ func (o *Object) FreezeLength() {
 // InheritsNoIndex reports whether no prototype of o has a property with an array index, and
 // looking for one runs no JavaScript. It says nothing about o itself.
 func (o *Object) InheritsNoIndex() bool {
-	for i, h := int64(0), o.shape.Proto; h != nil; i, h = i+1, h.shape.Proto {
-		o.shape.Space.PollAtIndex(i)
+	for i, h := int64(0), o.shape.proto; h != nil; i, h = i+1, h.shape.proto {
+		o.shape.space.PollAtIndex(i)
 		if h.ElemCount() != 0 || h.flags&ObjSparse != 0 || (h.flags&ObjExotic != 0 && !h.IsLazyPrototype()) ||
 			h.class != ClassObject && h.class != ClassArray && h.class != ClassFunction {
 			return false
@@ -792,7 +792,7 @@ func (r *RealmPart) ArrayProtoPlain() bool {
 		// neither of which can become exotic later.
 		a := r.Intrinsic(IntrinsicArrayPrototype)
 		o := r.Intrinsic(IntrinsicObjectPrototype)
-		plain = a.shape.Proto == o && o.shape.Proto == nil &&
+		plain = a.shape.proto == o && o.shape.proto == nil &&
 			a.ElemCount() == 0 && o.ElemCount() == 0 && (a.flags|o.flags)&ObjSparse == 0
 	}
 	if ValidateExec && plain {
@@ -804,7 +804,7 @@ func (r *RealmPart) ArrayProtoPlain() bool {
 // NewElementsPlain reports whether storing a new element in the array o defines it as an own
 // data property without consulting a prototype, when o accepts it.
 func (r *RealmPart) NewElementsPlain(o *Object) bool {
-	return o.shape.Proto == r.Intrinsic(IntrinsicArrayPrototype) && r.ArrayProtoPlain()
+	return o.shape.proto == r.Intrinsic(IntrinsicArrayPrototype) && r.ArrayProtoPlain()
 }
 
 // NewObjectElementsPlain reports whether storing a new element in the plain ordinary object o
@@ -813,7 +813,7 @@ func (r *RealmPart) NewObjectElementsPlain(o *Object) bool {
 	if r.protoElemsDirty {
 		return false
 	}
-	return o.shape.Proto == r.Intrinsic(IntrinsicObjectPrototype)
+	return o.shape.proto == r.Intrinsic(IntrinsicObjectPrototype)
 }
 
 // elemsComplete reports whether o is an array whose index properties are exactly those in elems
@@ -1016,7 +1016,7 @@ func (o *Object) ElementList() ([]Value, bool) {
 		return nil, false
 	}
 	if o.isPacked() {
-		return o.shape.Space.CopyDenseElements(o)
+		return o.shape.space.CopyDenseElements(o)
 	}
 	if containsHole(o.elems) {
 		return nil, false
@@ -1049,7 +1049,7 @@ func (r *RealmPart) ArrayCtorPlain(o *Object) bool {
 		return false
 	}
 	p, found := ctor.getOwn(r.WellKnownSymbol(SymbolSpecies))
-	if !found || p.Flags&FlagAccessor == 0 || ctor.slotAt(int(p.Slot)).Accessor().getter != r.Intrinsic(IntrinsicArraySpeciesGetter) {
+	if !found || p.flags&FlagAccessor == 0 || ctor.slotAt(int(p.slot)).Accessor().getter != r.Intrinsic(IntrinsicArraySpeciesGetter) {
 		return false
 	}
 	if c.holder == proto {
@@ -1057,7 +1057,7 @@ func (r *RealmPart) ArrayCtorPlain(o *Object) bool {
 			protoShape:  proto.shape,
 			ctorShape:   ctor.shape,
 			ctorSlot:    c.slot,
-			speciesSlot: p.Slot,
+			speciesSlot: p.slot,
 		}
 	}
 	return true
@@ -1196,7 +1196,7 @@ func (o *Object) removeLastElement(resize bool) (Value, bool) {
 		*ip = ints[:n]
 		o.length = uint32(n)
 		if oversized {
-			o.shape.Space.reallocElems(o)
+			o.shape.space.reallocElems(o)
 		}
 		return v, true
 	}
@@ -1214,13 +1214,13 @@ func (o *Object) removeLastElement(resize bool) (Value, bool) {
 		}
 		v := Number(nums[n])
 		if shared {
-			o.setSharedNums(appendPolled(&o.shape.Space.Poller, nil, nums[:n]))
+			o.setSharedNums(appendPolled(&o.shape.space.Poller, nil, nums[:n]))
 		} else {
 			*np = nums[:n]
 		}
 		o.length = uint32(n)
 		if oversized {
-			o.shape.Space.reallocElems(o)
+			o.shape.space.reallocElems(o)
 		}
 		return v, true
 	}
@@ -1240,13 +1240,13 @@ func (o *Object) removeLastElement(resize bool) (Value, bool) {
 		return Value{}, false
 	}
 	if shared {
-		o.replaceElems(appendPolled(&o.shape.Space.Poller, nil, elems[:n]))
+		o.replaceElems(appendPolled(&o.shape.space.Poller, nil, elems[:n]))
 	} else {
 		o.removeLastElem(elems)
 	}
 	o.length = uint32(n)
 	if oversized {
-		o.shape.Space.reallocElems(o)
+		o.shape.space.reallocElems(o)
 	}
 	return v, true
 }
@@ -1291,7 +1291,7 @@ func (o *Object) removeFirstElement(resize bool) (Value, bool) {
 		}
 		o.length = uint32(n)
 		if oversized {
-			o.shape.Space.reallocElems(o)
+			o.shape.space.reallocElems(o)
 		}
 		return v, true
 	}
@@ -1319,7 +1319,7 @@ func (o *Object) removeFirstElement(resize bool) (Value, bool) {
 		}
 		o.length = uint32(n)
 		if oversized {
-			o.shape.Space.reallocElems(o)
+			o.shape.space.reallocElems(o)
 		}
 		return v, true
 	}
@@ -1335,7 +1335,7 @@ func (o *Object) removeFirstElement(resize bool) (Value, bool) {
 			return Value{}, false
 		}
 		// Avoid walking arbitrary prototype chains or scanning elements for holes in a short kernel.
-		if r := o.shape.Realm; r == nil || !r.NewElementsPlain(o) {
+		if r := o.shape.realm; r == nil || !r.NewElementsPlain(o) {
 			return Value{}, false
 		}
 	} else if !o.HolesAreAbsent() && containsHole(o.elems) {
@@ -1355,7 +1355,7 @@ func (o *Object) removeFirstElement(resize bool) (Value, bool) {
 	}
 	o.length = uint32(n)
 	if oversized {
-		o.shape.Space.reallocElems(o)
+		o.shape.space.reallocElems(o)
 	}
 	return v, true
 }
@@ -2751,7 +2751,7 @@ func (o *Object) HasElement() bool {
 			return true
 		}
 		if i%PollInterval == PollInterval-1 {
-			o.shape.Space.Poll()
+			o.shape.space.Poll()
 		}
 	}
 	return false
@@ -3040,26 +3040,26 @@ func (r *RealmPart) NewObjectFromProperties(keys []PropKey, vals []Value) *Objec
 	o.InitSlots(slots[:0])
 	for i, k := range keys {
 		v := vals[i]
-		if k.Key == nil {
-			if o.HasElementAt(k.Idx) {
-				o.storeElem(k.Idx, v)
+		if k.key == nil {
+			if o.HasElementAt(k.idx) {
+				o.storeElem(k.idx, v)
 				continue
 			}
 			if o.flags&ObjSparse != 0 {
-				if key := r.IndexKey(k.Idx); key != nil {
+				if key := r.IndexKey(k.idx); key != nil {
 					if _, ok := o.shape.Lookup(key); ok {
 						r.Define(o, key, v, FlagsData)
 						continue
 					}
 				}
 			}
-			r.AddIndex(o, k.Idx, v, FlagsData)
+			r.AddIndex(o, k.idx, v, FlagsData)
 			continue
 		}
 		// A transition exists only for a key that the shape does not have.
-		if s := o.shape; !s.Private {
-			if t := s.Transitions.Get(ShapeKey{
-				key:   k.Key,
+		if s := o.shape; !s.private {
+			if t := s.transitions.Get(ShapeKey{
+				key:   k.key,
 				flags: FlagsData,
 			}); t != nil {
 				o.shape = t
@@ -3067,7 +3067,7 @@ func (r *RealmPart) NewObjectFromProperties(keys []PropKey, vals []Value) *Objec
 				continue
 			}
 		}
-		r.Define(o, k.Key, v, FlagsData)
+		r.Define(o, k.key, v, FlagsData)
 	}
 	return o
 }

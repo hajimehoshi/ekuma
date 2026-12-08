@@ -778,7 +778,7 @@ func (cx *ExecutionContext) forInNextObject(it *forIn) {
 // forInAhead returns the first of o and its prototypes whose keys a for-in loop might visit. When
 // it returns nil, visiting the keys of those objects would have no observable effect.
 func (cx *ExecutionContext) forInAhead(o *storage.Object) *storage.Object {
-	for ; o != nil; o = o.Shape().Proto {
+	for ; o != nil; o = o.Shape().Proto() {
 		cx.PollStep()
 		if o.Class() == storage.ClassProxy || o.Class() == storage.ClassModuleNamespace {
 			return o
@@ -818,7 +818,7 @@ func (ag *agent) forInVisitReceiver(it *forIn) {
 	}
 	// The missing indices below receiverIndices come first.
 	n, _ := slices.BinarySearchFunc(it.missing, it.receiverIndices, func(k storage.PropKey, end uint32) int {
-		if k.IsIndex() && k.Idx < end {
+		if k.IsIndex() && k.Idx() < end {
 			return -1
 		}
 		return 1
@@ -833,9 +833,9 @@ func (ag *agent) forInVisitReceiver(it *forIn) {
 // hasVisited reports whether the for-in iterator it visited the key k. It must have moved on to a
 // prototype.
 func (it *forIn) hasVisited(k storage.PropKey) bool {
-	if k.IsIndex() && k.Idx < it.receiverIndices {
-		_, missing := slices.BinarySearchFunc(it.missing, k.Idx, func(k storage.PropKey, i uint32) int {
-			return cmp.Compare(k.Idx, i)
+	if k.IsIndex() && k.Idx() < it.receiverIndices {
+		_, missing := slices.BinarySearchFunc(it.missing, k.Idx(), func(k storage.PropKey, i uint32) int {
+			return cmp.Compare(k.Idx(), i)
 		})
 		if !missing {
 			return true

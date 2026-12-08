@@ -106,10 +106,10 @@ func (sp *Space) HostDefined() any {
 
 // HostDefined returns the host-defined value of the agent that owns o, or nil for shared values.
 func (o *Object) HostDefined() any {
-	if o.shape == nil || o.shape.Space == nil {
+	if o.shape == nil || o.shape.space == nil {
 		return nil
 	}
-	return o.shape.Space.hostDefinedValue
+	return o.shape.space.hostDefinedValue
 }
 
 // HostDefined returns the host-defined value of the agent that owns v, or nil for shared values.
@@ -122,7 +122,7 @@ func (v Value) HostDefined() any {
 
 // Owns reports whether o belongs to the agent of sp or is shared by all agents.
 func (sp *Space) Owns(o *Object) bool {
-	return o.shape == nil || o.shape.Space == sp || o.shape.Space == nil
+	return o.shape == nil || o.shape.space == sp || o.shape.space == nil
 }
 
 // OwnsValue reports whether v belongs to the agent of sp or is shared by all agents.

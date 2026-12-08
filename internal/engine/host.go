@@ -268,7 +268,7 @@ func ThrownMessage(v storage.Value) string {
 		// A primitive other than a string that an agent owns: its description needs no space.
 		return "uncaught " + storage.DisplayString(v)
 	}
-	return v.RawObject().Shape().Space.ErrorOf(v).Error()
+	return v.RawObject().Shape().Space().ErrorOf(v).Error()
 }
 
 // ContinuationData returns the continuation data, the value of the host that promise

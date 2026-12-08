@@ -31,41 +31,74 @@ const (
 )
 
 type Peeked struct {
-	Kind   peekKind
-	Holder *Object
-	Prop   Prop
+	kind   peekKind
+	holder *Object
+	prop   Prop
 
-	// Length is the value of a PeekLength.
-	Length float64
+	// length is the value of a PeekLength.
+	length float64
 
-	// Why describes the object of a PeekOpaque.
-	Why string
+	// why describes the object of a PeekOpaque.
+	why string
+}
+
+func NewPeekedData(holder *Object, prop Prop) Peeked {
+	return Peeked{
+		kind:   PeekData,
+		holder: holder,
+		prop:   prop,
+	}
+}
+
+func NewPeekedOpaque(holder *Object, why string) Peeked {
+	return Peeked{
+		kind:   PeekOpaque,
+		holder: holder,
+		why:    why,
+	}
+}
+
+func (p Peeked) Kind() peekKind  { return p.kind }
+func (p Peeked) Holder() *Object { return p.holder }
+func (p Peeked) Prop() Prop      { return p.prop }
+func (p Peeked) Length() float64 { return p.length }
+func (p Peeked) Why() string     { return p.why }
+
+// IsAddedDataShape reports whether next is the shared shape that adds the data property key to s.
+func (s *Shape) IsAddedDataShape(key *Object, next *Shape) bool {
+	return next.parent == s && next.key == key && next.flags == FlagsData && next.count == s.count+1 &&
+		!next.private && next.proto == s.proto && next.realm == s.realm && next.family == s.family
+}
+
+// IsEmptyOrdinaryRoot reports whether s is an empty shared ordinary root shape for proto in r and sp.
+func (s *Shape) IsEmptyOrdinaryRoot(proto *Object, r *RealmPart, sp *Space) bool {
+	return s.proto == proto && s.realm == r && s.space == sp && s.family == OrdinaryRoot && s.parent == nil && s.count == 0 && !s.private
 }
 
 // Slot returns the slot of a data property or an accessor property.
 func (p *Peeked) Slot() *Value {
-	return p.Holder.slotAt(int(p.Prop.Slot))
+	return p.holder.slotAt(int(p.prop.slot))
 }
 
 func (p *Peeked) String() string {
-	switch p.Kind {
+	switch p.kind {
 	case PeekMiss:
 		return "no property"
 	case PeekNumericMiss:
 		return "no property of a typed array"
 	case PeekData:
-		return fmt.Sprintf("a data property in slot %d of the object %p with the attributes %#x", p.Prop.Slot, p.Holder, p.Prop.Flags)
+		return fmt.Sprintf("a data property in slot %d of the object %p with the attributes %#x", p.prop.slot, p.holder, p.prop.flags)
 	case PeekAccessor:
 		v := p.Slot()
 		if v.o.class == classDeferredAccessor {
-			return fmt.Sprintf("a deferred accessor property in slot %d of the object %p", p.Prop.Slot, p.Holder)
+			return fmt.Sprintf("a deferred accessor property in slot %d of the object %p", p.prop.slot, p.holder)
 		}
 		a := v.Accessor()
-		return fmt.Sprintf("an accessor property in slot %d of the object %p with the getter %p and the setter %p", p.Prop.Slot, p.Holder, a.getter, a.setter)
+		return fmt.Sprintf("an accessor property in slot %d of the object %p with the getter %p and the setter %p", p.prop.slot, p.holder, a.getter, a.setter)
 	case PeekLength:
-		return fmt.Sprintf("the length %v", p.Length)
+		return fmt.Sprintf("the length %v", p.length)
 	}
-	return "an operation of " + p.Why
+	return "an operation of " + p.why
 }
 
 // Peek looks the named property key of v up without running JavaScript.
@@ -74,16 +107,16 @@ func (r *RealmPart) Peek(v Value, key *Object) Peeked {
 	switch {
 	case v.IsNullish():
 		return Peeked{
-			Kind: PeekOpaque,
-			Why:  "a value without properties",
+			kind: PeekOpaque,
+			why:  "a value without properties",
 		}
 	case v.o == NumberObject:
 		start = r.Intrinsic(IntrinsicNumberPrototype)
 	case v.IsString():
 		if key == r.Key(KeyLength) {
 			return Peeked{
-				Kind:   PeekLength,
-				Length: float64(v.StringLength()),
+				kind:   PeekLength,
+				length: float64(v.StringLength()),
 			}
 		}
 		start = r.Intrinsic(IntrinsicStringPrototype)
@@ -99,16 +132,16 @@ func (r *RealmPart) Peek(v Value, key *Object) Peeked {
 
 // PeekFrom is [RealmPart.Peek] from the object start on.
 func (r *RealmPart) PeekFrom(start, key *Object) Peeked {
-	for h := start; h != nil; h = h.shape.Proto {
+	for h := start; h != nil; h = h.shape.proto {
 		p, why := r.PeekOwn(h, key)
 		if why != "" {
 			return Peeked{
-				Kind:   PeekOpaque,
-				Holder: h,
-				Why:    why,
+				kind:   PeekOpaque,
+				holder: h,
+				why:    why,
 			}
 		}
-		if p.Kind != PeekMiss {
+		if p.kind != PeekMiss {
 			return p
 		}
 	}
@@ -126,40 +159,40 @@ func (sp *Space) PeekOwn(h, key *Object) (p Peeked, why string) {
 	case h.class == ClassLazy:
 		return Peeked{}, "an object whose properties are not defined yet"
 	case h.IsLazyPrototype():
-		if h == h.shape.Realm.intrinsics[IntrinsicObjectPrototype] && !IsObjectPrototypeKey(key) {
-			return Peeked{Kind: PeekMiss}, ""
+		if h == h.shape.realm.intrinsics[IntrinsicObjectPrototype] && !IsObjectPrototypeKey(key) {
+			return Peeked{kind: PeekMiss}, ""
 		}
 		return Peeked{}, "a prototype whose properties are not defined yet"
 	case h.fn != nil && !h.fn.materialized && sp.IsLazyKey(key):
 		return Peeked{}, "a function whose initial properties are not stored yet"
 	case h.kind == KindArray && key == sp.Key(KeyLength):
 		return Peeked{
-			Kind:   PeekLength,
-			Holder: h,
-			Length: float64(h.length),
+			kind:   PeekLength,
+			holder: h,
+			length: float64(h.length),
 		}, ""
 	case h.class == ClassTypedArray && IsCanonicalNumericString(key):
 		return Peeked{
-			Kind:   PeekNumericMiss,
-			Holder: h,
+			kind:   PeekNumericMiss,
+			holder: h,
 		}, ""
 	}
 	q, ok := h.shape.Lookup(key)
 	if !ok {
-		if h.pinned&PinnedGlobalSlots != 0 && h == h.shape.Realm.global {
-			if _, _, pending := h.shape.Realm.PendingBuiltinGlobal(key); pending {
+		if h.pinned&PinnedGlobalSlots != 0 && h == h.shape.realm.global {
+			if _, _, pending := h.shape.realm.PendingBuiltinGlobal(key); pending {
 				return Peeked{}, "an unmaterialized built-in global"
 			}
 		}
 		return Peeked{}, ""
 	}
 	p = Peeked{
-		Kind:   PeekData,
-		Holder: h,
-		Prop:   q,
+		kind:   PeekData,
+		holder: h,
+		prop:   q,
 	}
-	if q.Flags&FlagAccessor != 0 {
-		p.Kind = PeekAccessor
+	if q.flags&FlagAccessor != 0 {
+		p.kind = PeekAccessor
 	}
 	return p, ""
 }
@@ -206,7 +239,7 @@ func (r *RealmPart) CheckNoIteratorReturn() {
 			return
 		}
 	}
-	if p := r.PeekFrom(proto, key); p.Kind != PeekMiss {
+	if p := r.PeekFrom(proto, key); p.kind != PeekMiss {
 		panic(originalFailure("the array iteration cache", key, "no property", p.String()))
 	}
 }
@@ -224,7 +257,7 @@ func (r *RealmPart) CheckPlainArrayIteration(o *Object) {
 
 // checkOriginal checks that the property key of o is a data property whose value is want.
 func (r *RealmPart) checkOriginal(o, key, want *Object) {
-	if p := r.PeekFrom(o, key); p.Kind != PeekData || p.Slot().o != want {
+	if p := r.PeekFrom(o, key); p.kind != PeekData || p.Slot().o != want {
 		panic(originalFailure("the cache of original properties", key, fmt.Sprintf("the function %p", want), p.String()))
 	}
 }
@@ -240,8 +273,8 @@ func (r *RealmPart) checkUnmodifiedRegExp(o *Object) {
 			start = o
 		}
 		p := r.PeekFrom(start, q.key)
-		ok := p.Holder == q.holder
-		switch p.Kind {
+		ok := p.holder == q.holder
+		switch p.kind {
 		case PeekData:
 			ok = ok && q.flags&FlagAccessor == 0 && p.Slot().o == q.value
 		case PeekAccessor:
@@ -263,7 +296,7 @@ func (r *RealmPart) checkRegExpShape(o *Object) {
 		return
 	}
 	p, _ := r.PeekOwn(o, r.Key(KeyLastIndex))
-	if p.Kind != PeekData || p.Prop.Slot != 0 || p.Prop.Flags != FlagWritable || s.Proto != r.Intrinsic(IntrinsicRegExpPrototype) {
+	if p.kind != PeekData || p.prop.slot != 0 || p.prop.flags != FlagWritable || s.proto != r.Intrinsic(IntrinsicRegExpPrototype) {
 		panic(originalFailure("the RegExp shape", r.Key(KeyLastIndex), "the slot 0", p.String()))
 	}
 }
@@ -281,7 +314,7 @@ const maxCheckedSparseIndices = 4096
 
 // checkSparseIndices checks the array indices that c remembers of the shape s.
 func (c *sparseIndexCache) checkSparseIndices(s *Shape) {
-	if s.Count > maxCheckedSparseIndices {
+	if s.count > maxCheckedSparseIndices {
 		return
 	}
 	var want []uint32

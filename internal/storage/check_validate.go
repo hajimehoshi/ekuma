@@ -44,7 +44,7 @@ func (r *RealmPart) checkArrayProtoPlain() {
 	a := r.Intrinsic(IntrinsicArrayPrototype)
 	o := r.Intrinsic(IntrinsicObjectPrototype)
 	if a.kind != KindArray || (a.flags&ObjExotic != 0 && !a.IsLazyPrototype()) || a.flags&ObjSparse != 0 || a.ElemCount() != 0 ||
-		a.shape.Proto != o || o.shape.Proto != nil || !a.InheritsNoIndex() {
+		a.shape.proto != o || o.shape.proto != nil || !a.InheritsNoIndex() {
 		panic("storage: the prototypes of plain arrays are not plain")
 	}
 }

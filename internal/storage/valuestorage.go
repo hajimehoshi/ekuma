@@ -42,10 +42,10 @@ func shapeSlotCount(s *Shape) int {
 	if s == nil {
 		return 0
 	}
-	if s.Private {
-		return len(s.Order)
+	if s.private {
+		return len(s.order)
 	}
-	return int(s.Count)
+	return int(s.count)
 }
 
 // slotAt returns a pointer to slot i of o.
@@ -525,7 +525,7 @@ func (o *Object) appendNum(v float64) {
 			if n == cap(ints) {
 				switch {
 				case n >= PollChunk:
-					*p = appendPolled(&o.shape.Space.Poller, ints, []int32{iv})
+					*p = appendPolled(&o.shape.space.Poller, ints, []int32{iv})
 					return
 				case n >= packedGrowthThreshold && n < MaxPresizedElems:
 					grown := make([]int32, n, min(2*n, MaxPresizedElems))
@@ -563,7 +563,7 @@ func (o *Object) appendNum(v float64) {
 		}
 		switch {
 		case n >= PollChunk:
-			*p = appendPolled(&o.shape.Space.Poller, nums, []float64{v})
+			*p = appendPolled(&o.shape.space.Poller, nums, []float64{v})
 			return
 		case n >= packedGrowthThreshold && n < MaxPresizedElems:
 			grown := make([]float64, n, min(2*n, MaxPresizedElems))
@@ -590,7 +590,7 @@ func (o *Object) tryPackNums(v float64) bool {
 		if o.class != ClassObject || (n != packObjectElemsThreshold && n != packElemsThreshold) {
 			return false
 		}
-		if o.shape == nil || o.shape.Realm == nil || !o.shape.Realm.NewObjectElementsPlain(o) {
+		if o.shape == nil || o.shape.realm == nil || !o.shape.realm.NewObjectElementsPlain(o) {
 			return false
 		}
 	default:
@@ -793,7 +793,7 @@ func (o *Object) unpackNums(extra int) {
 			room = max(n+extra, room+room/4)
 		}
 		elems := make([]Value, n, room)
-		boxInts(&o.shape.Space.Poller, elems, ints)
+		boxInts(&o.shape.space.Poller, elems, ints)
 		o.setBoxedElems(elems)
 		return
 	}
@@ -804,7 +804,7 @@ func (o *Object) unpackNums(extra int) {
 		room = max(n+extra, room+room/4)
 	}
 	elems := make([]Value, n, room)
-	boxNums(&o.shape.Space.Poller, elems, nums)
+	boxNums(&o.shape.space.Poller, elems, nums)
 	// Overwrite the shared slice header with the boxed elements so the old float64 storage is released.
 	o.setBoxedElems(elems)
 }
@@ -925,7 +925,7 @@ func (o *Object) packElemsTo(room int) bool {
 	if o.kind != KindArray || o.flags != 0 || o.pinned&SharedElems != 0 {
 		return false
 	}
-	p := &o.shape.Space.Poller
+	p := &o.shape.space.Poller
 	elems := o.elems
 	switch classifyItems(p, elems) {
 	case itemsBoxed:

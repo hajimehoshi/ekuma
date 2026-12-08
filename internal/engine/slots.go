@@ -79,7 +79,7 @@ func (cx *ExecutionContext) NewDateObject(proto *storage.Object, tv float64) *st
 // For other values it returns nil and a zero [RealmRef].
 func IteratorStateAndRealm(v storage.Value) (any, RealmRef) {
 	if v.IsObject() && v.RawObject().Class() == storage.ClassIterator {
-		return v.RawObject().ExtState(), RealmRef{cx: executionContextOf(v.RawObject().Shape().Realm)}
+		return v.RawObject().ExtState(), RealmRef{cx: executionContextOf(v.RawObject().Shape().Realm())}
 	}
 	return nil, RealmRef{}
 }

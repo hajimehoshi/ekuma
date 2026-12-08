@@ -148,6 +148,7 @@ var fastPathMethods = map[string]bool{
 	"IsNumberStore":    true,
 	"Size":             true,
 	"Shape":            true,
+	"Proto":            true,
 	"Flags":            true,
 	"Length":           true,
 	"HasProperties":    true,

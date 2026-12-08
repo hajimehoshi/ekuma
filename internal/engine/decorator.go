@@ -204,7 +204,7 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 	// Nothing has had access to F yet, so its [[Prototype]] is still constructorParent. Without
 	// a ClassHeritage it is %Function.prototype%, whose non-configurable, non-writable
 	// @@metadata is null, as the spec gives for that case.
-	parent := cx.Get(f.Shape().Proto, storage.NamedKey(cx.WellKnownSymbol(storage.SymbolMetadata)))
+	parent := cx.Get(f.Shape().Proto(), storage.NamedKey(cx.WellKnownSymbol(storage.SymbolMetadata)))
 	var metadataProto *storage.Object
 	if parent.IsObject() {
 		metadataProto = parent.RawObject()

@@ -39,7 +39,7 @@ func (ag *agent) cacheFailure(fp *storage.FuncProto, pc int, cache string, key *
 // is the slot for misses.
 func (cx *ExecutionContext) checkReadHit(fp *storage.FuncProto, pc int, v storage.Value, key *storage.Object, ref *storage.Value) {
 	p := cx.Peek(v, key)
-	switch p.Kind {
+	switch p.Kind() {
 	case peekData:
 		if ref == p.Slot() && !ref.IsPendingGlobal() && sameBits(*ref, *p.Slot()) {
 			return
@@ -68,14 +68,14 @@ func (cx *ExecutionContext) checkEntryRead(fp *storage.FuncProto, pc int, v stor
 
 // checkRememberedRead checks that the property key of v is the property q of holder.
 func (cx *ExecutionContext) checkRememberedRead(v storage.Value, key, holder *storage.Object, q storage.Prop) {
-	if p := cx.Peek(v, key); p.Kind != peekData && p.Kind != peekAccessor || p.Holder != holder || p.Prop != q || p.Slot().IsPendingGlobal() {
-		panic(cx.cacheFailure(nil, 0, "the cache of further shapes", key, fmt.Sprintf("the slot %d of the object %p", q.Slot, holder), p.String()))
+	if p := cx.Peek(v, key); p.Kind() != peekData && p.Kind() != peekAccessor || p.Holder() != holder || p.Prop() != q || p.Slot().IsPendingGlobal() {
+		panic(cx.cacheFailure(nil, 0, "the cache of further shapes", key, fmt.Sprintf("the slot %d of the object %p", q.Slot(), holder), p.String()))
 	}
 }
 
 // checkGetterHit checks that getter is the getter of the property key of v.
 func (cx *ExecutionContext) checkGetterHit(fp *storage.FuncProto, pc int, v storage.Value, key, getter *storage.Object) {
-	if p := cx.Peek(v, key); p.Kind != peekAccessor || p.Slot().Accessor().Getter() != getter {
+	if p := cx.Peek(v, key); p.Kind() != peekAccessor || p.Slot().Accessor().Getter() != getter {
 		panic(cx.cacheFailure(fp, pc, "the getter cache", key, fmt.Sprintf("the getter %p", getter), p.String()))
 	}
 }
@@ -83,14 +83,14 @@ func (cx *ExecutionContext) checkGetterHit(fp *storage.FuncProto, pc int, v stor
 // checkOwnGetterHit checks that the property key of v is the accessor property in the slot of o.
 func (cx *ExecutionContext) checkOwnGetterHit(fp *storage.FuncProto, pc int, v storage.Value, key *storage.Object, o *storage.Object, slot int32) {
 	ref := o.Raw().SlotRef(int(slot))
-	if p := cx.Peek(v, key); p.Kind != peekAccessor || p.Slot() != ref {
+	if p := cx.Peek(v, key); p.Kind() != peekAccessor || p.Slot() != ref {
 		panic(cx.cacheFailure(fp, pc, "the own getter cache", key, fmt.Sprintf("the accessor property at %p", ref), p.String()))
 	}
 }
 
 // checkLengthHit checks that n is the implicit length of v.
 func (cx *ExecutionContext) checkLengthHit(fp *storage.FuncProto, pc int, v storage.Value, n float64) {
-	if p := cx.Peek(v, cx.Key(storage.KeyLength)); p.Kind != peekLength || p.Length != n {
+	if p := cx.Peek(v, cx.Key(storage.KeyLength)); p.Kind() != peekLength || p.Length() != n {
 		panic(cx.cacheFailure(fp, pc, "the implicit length", nil, fmt.Sprint(n), p.String()))
 	}
 }
@@ -109,7 +109,7 @@ func (cx *ExecutionContext) checkTypedArrayLengthHit(fp *storage.FuncProto, pc i
 func (cx *ExecutionContext) checkStoreHit(fp *storage.FuncProto, pc int, v storage.Value, key *storage.Object, o *storage.Object, slot int32) {
 	ref := o.Raw().SlotRef(int(slot))
 	p := cx.Peek(v, key)
-	if !v.IsObject() || p.Kind != peekData || p.Holder != v.RawObject() || p.Prop.Flags&storage.FlagWritable == 0 || p.Slot() != ref {
+	if !v.IsObject() || p.Kind() != peekData || p.Holder() != v.RawObject() || p.Prop().Flags()&storage.FlagWritable == 0 || p.Slot() != ref {
 		panic(cx.cacheFailure(fp, pc, "the store cache", key, fmt.Sprintf("the own data property at %p", ref), p.String()))
 	}
 }
@@ -117,8 +117,8 @@ func (cx *ExecutionContext) checkStoreHit(fp *storage.FuncProto, pc int, v stora
 // checkAddHit checks that a store to the property key of o adds it and gives o the shape next.
 func (cx *ExecutionContext) checkAddHit(fp *storage.FuncProto, pc int, o, key *storage.Object, next *storage.Shape) {
 	p := cx.PeekFrom(o, key)
-	inherited := p.Kind == peekData && p.Holder != o && p.Prop.Flags&storage.FlagWritable != 0
-	if p.Kind != peekMiss && !inherited {
+	inherited := p.Kind() == peekData && p.Holder() != o && p.Prop().Flags()&storage.FlagWritable != 0
+	if p.Kind() != peekMiss && !inherited {
 		panic(cx.cacheFailure(fp, pc, "the add cache", key, "a new property", p.String()))
 	}
 	cx.checkAddedShape(fp, pc, o, key, next)
@@ -129,7 +129,7 @@ func (cx *ExecutionContext) checkAddHit(fp *storage.FuncProto, pc int, o, key *s
 func (cx *ExecutionContext) checkDefineHit(fp *storage.FuncProto, pc int, o, key *storage.Object, next *storage.Shape) {
 	if p, why := cx.PeekOwn(o, key); why != "" {
 		panic(cx.cacheFailure(fp, pc, "the define cache", key, "a new property", "an operation of "+why))
-	} else if p.Kind != peekMiss {
+	} else if p.Kind() != peekMiss {
 		panic(cx.cacheFailure(fp, pc, "the define cache", key, "a new property", p.String()))
 	}
 	cx.checkAddedShape(fp, pc, o, key, next)
@@ -145,12 +145,11 @@ func (cx *ExecutionContext) checkAddedShape(fp *storage.FuncProto, pc int, o, ke
 		want = "an object that is not extensible"
 	case o.Flags()&storage.ObjIsProto != 0:
 		want = "a prototype"
-	case s.Private:
+	case s.Private():
 		want = "an object with a private shape"
-	case o.SlotCount() != int(s.Count):
-		want = fmt.Sprintf("%d slots for %d properties", o.SlotCount(), s.Count)
-	case next.Parent != s || next.Key != key || next.Flags != storage.FlagsData || next.Count != s.Count+1 ||
-		next.Private || next.Proto != s.Proto || next.Realm != s.Realm || next.Family != s.Family:
+	case o.SlotCount() != int(s.Count()):
+		want = fmt.Sprintf("%d slots for %d properties", o.SlotCount(), s.Count())
+	case !s.IsAddedDataShape(key, next):
 		want = "another shape"
 	default:
 		return
@@ -160,14 +159,14 @@ func (cx *ExecutionContext) checkAddedShape(fp *storage.FuncProto, pc int, o, ke
 
 // checkSetterHit checks that setter is the setter of the property key of v.
 func (cx *ExecutionContext) checkSetterHit(fp *storage.FuncProto, pc int, v storage.Value, key, setter *storage.Object) {
-	if p := cx.Peek(v, key); !v.IsObject() || p.Kind != peekAccessor || p.Slot().Accessor().Setter() != setter {
+	if p := cx.Peek(v, key); !v.IsObject() || p.Kind() != peekAccessor || p.Slot().Accessor().Setter() != setter {
 		panic(cx.cacheFailure(fp, pc, "the setter cache", key, fmt.Sprintf("the setter %p", setter), p.String()))
 	}
 }
 
 // checkGlobalExists checks that the global variable key exists, as c says.
 func (cx *ExecutionContext) checkGlobalExists(fp *storage.FuncProto, pc int, key *storage.Object, c *storage.GlobalCache) {
-	if p := cx.peekGlobal(key); c.Holder != cx.realm.Global() || p.Kind != peekData && p.Kind != peekAccessor {
+	if p := cx.peekGlobal(key); c.Holder != cx.realm.Global() || p.Kind() != peekData && p.Kind() != peekAccessor {
 		panic(cx.cacheFailure(fp, pc, "the cache of existing globals", key, fmt.Sprintf("a binding of the global object %p", c.Holder), p.String()))
 	}
 }
@@ -176,7 +175,7 @@ func (cx *ExecutionContext) checkGlobalExists(fp *storage.FuncProto, pc int, key
 // if write is set.
 func (cx *ExecutionContext) checkGlobalHit(fp *storage.FuncProto, pc int, key *storage.Object, c *storage.GlobalCache, write bool) {
 	p := cx.peekGlobal(key)
-	if c.Holder != cx.realm.Global() || p.Kind != peekData || p.Slot() != c.Ref || c.Ref.RawObject() == tdzObject || c.Ref.IsPendingGlobal() || write && p.Prop.Flags&storage.FlagWritable == 0 {
+	if c.Holder != cx.realm.Global() || p.Kind() != peekData || p.Slot() != c.Ref || c.Ref.RawObject() == tdzObject || c.Ref.IsPendingGlobal() || write && p.Prop().Flags()&storage.FlagWritable == 0 {
 		panic(cx.cacheFailure(fp, pc, "the global cache", key, fmt.Sprintf("the initialized binding at %p of the global object %p", c.Ref, c.Holder), p.String()))
 	}
 }
@@ -186,19 +185,11 @@ func (cx *ExecutionContext) checkGlobalHit(fp *storage.FuncProto, pc int, key *s
 func (cx *ExecutionContext) peekGlobal(key *storage.Object) peeked {
 	r := cx.realm
 	if q, ok := r.GlobalLex().Shape().Lookup(key); ok {
-		return peeked{
-			Kind:   peekData,
-			Holder: r.GlobalLex(),
-			Prop:   q,
-		}
+		return storage.NewPeekedData(r.GlobalLex(), q)
 	}
 	p, why := cx.PeekOwn(r.Global(), key)
 	if why != "" {
-		return peeked{
-			Kind:   peekOpaque,
-			Holder: r.Global(),
-			Why:    why,
-		}
+		return storage.NewPeekedOpaque(r.Global(), why)
 	}
 	return p
 }
@@ -209,7 +200,7 @@ func (cx *ExecutionContext) checkInstanceofHit(fp *storage.FuncProto, pc int, v 
 	ref := c.Raw().SlotRef(int(slot))
 	key := cx.WellKnownSymbol(storage.SymbolHasInstance)
 	hasInstance := cx.Intrinsic(storage.IntrinsicFunctionPrototypeHasInstance)
-	if p := cx.PeekFrom(c, key); p.Kind != peekData || p.Slot().RawObject() != hasInstance {
+	if p := cx.PeekFrom(c, key); p.Kind() != peekData || p.Slot().RawObject() != hasInstance {
 		panic(cx.cacheFailure(fp, pc, "the instanceof cache", key, fmt.Sprintf("the function %p", hasInstance), p.String()))
 	}
 	if c.Fn() == nil || c.Fn().Bound() != nil {
@@ -218,7 +209,7 @@ func (cx *ExecutionContext) checkInstanceofHit(fp *storage.FuncProto, pc int, v 
 	cx.checkReadHit(fp, pc, storage.RawObjectValue(c), cx.Key(storage.KeyPrototype), ref)
 	want := false
 	if v.IsObject() && v.RawObject().Class() != storage.ClassProxy {
-		for h := v.RawObject().Shape().Proto; h != nil && !want; h = h.Shape().Proto {
+		for h := v.RawObject().Shape().Proto(); h != nil && !want; h = h.Shape().Proto() {
 			want = h == ref.RawObject()
 			if h.Class() == storage.ClassProxy && !want {
 				panic(cx.cacheFailure(fp, pc, "the instanceof cache", nil, fmt.Sprint(r), "a proxy on the prototype chain"))
@@ -233,8 +224,8 @@ func (cx *ExecutionContext) checkInstanceofHit(fp *storage.FuncProto, pc int, v 
 // checkInstanceShape checks that s is the shape of a new instance in the realm r whose prototype
 // is proto.
 func (cx *ExecutionContext) checkInstanceShape(fp *storage.FuncProto, pc int, proto *storage.Object, r *storage.RealmPart, s *storage.Shape) {
-	if s.Proto != proto || s.Realm != r || s.Space != cx.space || s.Family != storage.OrdinaryRoot || s.Parent != nil || s.Count != 0 || s.Private {
-		panic(cx.cacheFailure(fp, pc, "the cache of the instance shape", nil, fmt.Sprintf("a shape for the prototype %p", s.Proto), fmt.Sprintf("the prototype %p", proto)))
+	if !s.IsEmptyOrdinaryRoot(proto, r, cx.space) {
+		panic(cx.cacheFailure(fp, pc, "the cache of the instance shape", nil, fmt.Sprintf("a shape for the prototype %p", s.Proto()), fmt.Sprintf("the prototype %p", proto)))
 	}
 }
 

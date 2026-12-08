@@ -13,41 +13,44 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// PropKey is a property key: an array index when Key is nil, otherwise an interned string or a symbol.
+// PropKey is a property key: an array index when key is nil, otherwise an interned string or a symbol.
 type PropKey struct {
-	Key *Object
-	Idx uint32
+	key *Object
+	idx uint32
 }
 
 // IndexKey returns the property key for the array index i.
 func IndexKey(i uint32) PropKey {
-	return PropKey{Idx: i}
+	return PropKey{idx: i}
 }
 
 // NamedKey returns the property key for key, which is an interned string or a symbol.
 func NamedKey(key *Object) PropKey {
-	return PropKey{Key: key}
+	return PropKey{key: key}
 }
 
+func (k PropKey) Key() *Object { return k.key }
+func (k PropKey) Idx() uint32  { return k.idx }
+
 func (k PropKey) IsIndex() bool {
-	return k.Key == nil
+	return k.key == nil
 }
 
 // IsSymbol reports whether k is a symbol.
 func (k PropKey) IsSymbol() bool {
-	return k.Key != nil && k.Key.kind == KindSymbol
+	return k.key != nil && k.key.kind == KindSymbol
 }
 
 // KeyOfString returns the property key for the string s.
 // It does not keep s.
 func (r *RealmPart) KeyOfString(s wtf8.String) PropKey {
 	if i, ok := StringIndex(s); ok {
-		return PropKey{Idx: i}
+		return PropKey{idx: i}
 	}
 	if o := r.lookupInterned(s); o != nil {
-		return PropKey{Key: o}
+		return PropKey{key: o}
 	}
-	return PropKey{Key: r.strings.add(wtf8.Clone(s), r.shapes.str)}
+	return PropKey{key: r.strings.add(wtf8.Clone(s), r.shapes.str)}
 }
 
 // IndexName returns the key under which the array index i is stored in a shape.
@@ -76,16 +79,34 @@ func (sp *Space) IndexKey(i uint32) *Object {
 // QueryKey is a property key for an operation that only reads properties. It may be a string that
 // no property key has.
 type QueryKey struct {
-	// Key and Idx are as in [PropKey], except that Key is not interned when Idx is MissingKey.
-	Key *Object
-	Idx uint32
+	// key and idx are as in [PropKey], except that key is not interned when idx is MissingKey.
+	key *Object
+	idx uint32
 }
 
-// MissingKey is the Idx of a query key whose Key has the contents of no property key.
+// MissingKey is the idx of a query key whose key has the contents of no property key.
 const MissingKey = 1
 
+// IndexQueryKey returns the query key for the array index i.
+func IndexQueryKey(i uint32) QueryKey {
+	return QueryKey{idx: i}
+}
+
+// NamedQueryKey returns the query key for key, which is an interned string or a symbol.
+func NamedQueryKey(key *Object) QueryKey {
+	return QueryKey{key: key}
+}
+
+// MissingQueryKey returns the query key for key, which is a string that is not interned.
+func MissingQueryKey(key *Object) QueryKey {
+	return QueryKey{key: key, idx: MissingKey}
+}
+
+func (k QueryKey) Key() *Object { return k.key }
+func (k QueryKey) Idx() uint32  { return k.idx }
+
 func (k QueryKey) Missing() bool {
-	return k.Key != nil && k.Idx == MissingKey
+	return k.key != nil && k.idx == MissingKey
 }
 
 type shortText struct {
@@ -100,10 +121,10 @@ func (sp *Space) ShortQueryKey(v Value) QueryKey {
 	// s does not escape through StringIndex or lookupInterned.
 	s := wtf8.String(unsafe.String(&data[0], n))
 	if i, ok := StringIndex(s); ok {
-		return QueryKey{Idx: i}
+		return QueryKey{idx: i}
 	}
 	if o := sp.lookupInterned(s); o != nil {
-		return QueryKey{Key: o}
+		return QueryKey{key: o}
 	}
 	t := &shortText{
 		kind:       KindString,
@@ -113,8 +134,8 @@ func (sp *Space) ShortQueryKey(v Value) QueryKey {
 	}
 	t.text = wtf8.String(unsafe.String(&t.buf[0], n))
 	return QueryKey{
-		Key: newText(&t.textObject),
-		Idx: MissingKey,
+		key: newText(&t.textObject),
+		idx: MissingKey,
 	}
 }
 
@@ -123,23 +144,23 @@ func (sp *Space) QueryStringKey(o *Object) QueryKey {
 	c := o.Str()
 	if len(c) > 0 && c[0] >= '0' && c[0] <= '9' {
 		if i, ok := o.ArrayIndex(); ok {
-			return QueryKey{Idx: i}
+			return QueryKey{idx: i}
 		}
 	}
 	if o.flags&ObjInterned != 0 {
-		return QueryKey{Key: o}
+		return QueryKey{key: o}
 	}
 	if k, ok := o.ExtObject(); ok {
-		return QueryKey{Key: k}
+		return QueryKey{key: k}
 	}
 	if k := sp.lookupInterned(c); k != nil {
 		o.SetExtState(k)
-		return QueryKey{Key: k}
+		return QueryKey{key: k}
 	}
 	// Not interning o keeps a read of a missing key from adding to the interned strings.
 	return QueryKey{
-		Key: o,
-		Idx: MissingKey,
+		key: o,
+		idx: MissingKey,
 	}
 }
 
@@ -148,11 +169,11 @@ func isEnumerableString(key *Object, flags uint8) bool {
 	return key.kind == KindString && flags&FlagEnumerable != 0
 }
 
-// EnumerableKey returns key as a property key when it is a string and flags make it enumerable,
+// enumerableKey returns key as a property key when it is a string and flags make it enumerable,
 // and the zero PropKey otherwise.
-func EnumerableKey(key *Object, flags uint8) PropKey {
+func enumerableKey(key *Object, flags uint8) PropKey {
 	if isEnumerableString(key, flags) {
-		return PropKey{Key: key}
+		return PropKey{key: key}
 	}
 	return PropKey{}
 }
@@ -205,11 +226,11 @@ func AppendElemRun(keys []PropKey, o *Object, start, end int) []PropKey {
 	return keys
 }
 
-// AppendEnumerableNames appends the enumerable string keys among names, which are keys of the
+// appendEnumerableNames appends the enumerable string keys among names, which are keys of the
 // private shape s, to keys.
-func AppendEnumerableNames(keys []PropKey, s *Shape, names []*Object) []PropKey {
+func appendEnumerableNames(keys []PropKey, s *Shape, names []*Object) []PropKey {
 	for _, k := range names {
-		if k != nil && k.kind == KindString && s.Table[k].Flags&FlagEnumerable != 0 {
+		if k != nil && k.kind == KindString && s.table[k].flags&FlagEnumerable != 0 {
 			keys = append(keys, NamedKey(k))
 		}
 	}

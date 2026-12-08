@@ -10,7 +10,7 @@ import (
 // HasPropertyPlain is HasProperty of o and the named key when finding out runs no code. ok is
 // false otherwise.
 func (q Context) HasPropertyPlain(o, key *storage.Object) (has, ok bool) {
-	switch q.Realm.Lookup(o, key).Kind {
+	switch q.Realm.Lookup(o, key).Kind() {
 	case storage.LookupSlot, storage.LookupLength:
 		return true, true
 	case storage.LookupAbsent, storage.LookupNumericMiss:
@@ -34,9 +34,9 @@ func (q Context) LookupNamed(o, key *storage.Object) storage.NamedLookup {
 // Delegates reports whether looking up a property that is not found on o and its prototype chain
 // can run code.
 func (q Context) Delegates(o *storage.Object) bool {
-	for i, h := int64(0), o; h != nil; i, h = i+1, h.Shape().Proto {
+	for i, h := int64(0), o; h != nil; i, h = i+1, h.Shape().Proto() {
 		q.Realm.PollAtIndex(i)
-		if h.Shape().Family == storage.DelegatedRoot {
+		if h.Shape().Family() == storage.DelegatedRoot {
 			return true
 		}
 	}

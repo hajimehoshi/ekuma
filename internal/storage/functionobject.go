@@ -297,10 +297,10 @@ func (r *RealmPart) Materialize(o *Object) {
 	f := o.OwnFunction()
 	f.materialized = true
 	o.flags &^= ObjExotic
-	if r := o.shape.Realm; o.shape == r.shapes.function {
+	if r := o.shape.realm; o.shape == r.shapes.function {
 		o.shape = r.shapes.materializedFunction
 	} else {
-		r.rebuildShape(o, o.shape.Proto, OrdinaryRoot)
+		r.rebuildShape(o, o.shape.proto, OrdinaryRoot)
 	}
 	if c := f.code; c != nil {
 		r.Add(o, r.Key(KeyLength), Number(float64(c.Length)), FlagConfigurable)
@@ -369,11 +369,11 @@ func (r *RealmPart) OwnFunctionPrototypeSlot(ctor *Object, site *PropCache) *Val
 	if !ok {
 		return nil
 	}
-	slot := ctor.slotAt(int(p.Slot))
+	slot := ctor.slotAt(int(p.slot))
 	if site != nil && ctor.flags&ObjExotic == 0 && slot.IsObject() {
 		// Caching the constructor's own prototype slot also relies on @@hasInstance staying inherited.
 		site.SetInherited(ctor.shape, CacheOwn, r.protoEpoch)
-		site.Slot = p.Slot
+		site.Slot = p.slot
 	}
 	return slot
 }

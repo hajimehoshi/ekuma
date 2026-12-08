@@ -107,7 +107,7 @@ func (sp *Space) ArrayIterationUnmodified(r *RealmPart) bool {
 // property to one moves ProtoEpoch.
 func (sp *Space) NoArrayIteratorReturn(proto *Object) bool {
 	key := sp.Key(KeyReturn)
-	for i, p := int64(0), proto; p != nil; i, p = i+1, p.shape.Proto {
+	for i, p := int64(0), proto; p != nil; i, p = i+1, p.shape.proto {
 		sp.PollAtIndex(i)
 		sp.markPrototype(p)
 		if _, ok := p.getOwn(key); ok || p.flags&ObjExotic != 0 && !p.IsLazyPrototype() {

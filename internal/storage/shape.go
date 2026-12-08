@@ -12,9 +12,12 @@ import (
 )
 
 type Prop struct {
-	Slot  int32
-	Flags uint8
+	slot  int32
+	flags uint8
 }
+
+func (p Prop) Slot() int32  { return p.slot }
+func (p Prop) Flags() uint8 { return p.flags }
 
 type ShapeKey struct {
 	key   *Object
@@ -46,39 +49,39 @@ const (
 // A shared shape never changes, so an inline cache that remembers one stays valid for as long
 // as the prototypes it looked through keep their properties.
 type Shape struct {
-	// Space and Realm identify where the objects with this shape were created.
-	Space *Space
-	Realm *RealmPart
+	// space and realm identify where the objects with this shape were created.
+	space *Space
+	realm *RealmPart
 
-	Proto  *Object
-	Parent *Shape
+	proto  *Object
+	parent *Shape
 	root   *Shape
 
-	// Key is the property this shape adds to Parent, stored in slot Count-1.
+	// key is the property this shape adds to parent, stored in slot count-1.
 	// It is an interned string or a symbol.
-	Key    *Object
-	Flags  uint8
-	Family shapeFamily
+	key    *Object
+	flags  uint8
+	family shapeFamily
 
 	// enumerable tells whether a shared shape has an enumerable property whose key is a
 	// string, once that is known: one of the enumerable* values.
 	enumerable uint8
 
-	Count int32
+	count int32
 
-	// Table maps every property of the shape to its slot. A private shape always has one.
+	// table maps every property of the shape to its slot. A private shape always has one.
 	// A shared shape with more than smallShapeSize properties builds it on first lookup,
 	// or takes it over from its parent.
-	Table map[*Object]Prop
+	table map[*Object]Prop
 
-	// Transitions maps a property to the shared shape that adds it to this one.
-	Transitions transitionTable
+	// transitions maps a property to the shared shape that adds it to this one.
+	transitions transitionTable
 
-	// Small lists the properties of a shared shape with at most smallShapeSize properties,
+	// small lists the properties of a shared shape with at most smallShapeSize properties,
 	// by slot. It is nil for any other shape.
-	Small []ShapeEntry
+	small []ShapeEntry
 
-	Private bool
+	private bool
 
 	// renewOnAdd is set on a private shape when a cache relies on a key being absent.
 	// Adding a property must then give the object a new shape.
@@ -111,16 +114,61 @@ type Shape struct {
 	// actual property count reached by typical instances.
 	sample weak.Pointer[Object]
 
-	// ReadID identifies this shape in its agent's megamorphic read caches. Zero is unassigned.
-	ReadID uint32
+	// readID identifies this shape in its agent's megamorphic read caches. Zero is unassigned.
+	readID uint32
 
-	// Order lists the keys of a private shape in insertion order, at the indices of their
-	// slots. A deleted key leaves nil behind until the shape is compacted, so Count is the number
-	// of keys and len(Order) the number of slots.
-	Order []*Object
+	// order lists the keys of a private shape in insertion order, at the indices of their
+	// slots. A deleted key leaves nil behind until the shape is compacted, so count is the number
+	// of keys and len(order) the number of slots.
+	order []*Object
 
 	// deletion is the result of the last deletion of a property from a shared shape, or nil.
 	deletion *deletion
+}
+
+func (s *Shape) Space() *Space        { return s.space }
+func (s *Shape) Realm() *RealmPart    { return s.realm }
+func (s *Shape) Proto() *Object       { return s.proto }
+func (s *Shape) Count() int32         { return s.count }
+func (s *Shape) Private() bool        { return s.private }
+func (s *Shape) Family() shapeFamily  { return s.family }
+func (s *Shape) ReadID() uint32       { return s.readID }
+func (s *Shape) TransitionCount() int { return s.transitions.Len() }
+func (s *Shape) OrderCap() int        { return cap(s.order) }
+
+// AppendEnumerableKeys appends the enumerable string keys of s to keys in property order.
+func (s *Shape) AppendEnumerableKeys(keys []PropKey) []PropKey {
+	if s.private {
+		for i := 0; i < len(s.order); i += PollInterval {
+			if i > 0 {
+				s.space.Poll()
+			}
+			keys = appendEnumerableNames(keys, s, s.order[i:min(i+PollInterval, len(s.order))])
+		}
+		return keys
+	}
+	// The chain of a shared shape lists its keys from the last one.
+	base := len(keys)
+	keys = slices.Grow(keys, int(s.count))[:base+int(s.count)]
+	t := s
+	for ; t.parent != nil; t = t.parent {
+		keys[base+int(t.count)-1] = enumerableKey(t.key, t.flags)
+	}
+	for _, e := range t.small {
+		keys[base+int(e.slot)] = enumerableKey(e.key, e.flags)
+	}
+	for key, p := range t.table {
+		keys[base+int(p.slot)] = enumerableKey(key, p.flags)
+	}
+	n := base
+	for _, k := range keys[base:] {
+		if k.key != nil {
+			keys[n] = k
+			n++
+		}
+	}
+	clear(keys[n:])
+	return keys[:n]
 }
 
 // deletion is the shared shape that deleting the property key from a shared shape gives.
@@ -133,7 +181,7 @@ type deletion struct {
 
 // ShapeEntry is a property of a shape and where it is.
 type ShapeEntry struct {
-	Key *Object
+	key *Object
 	Prop
 }
 
@@ -160,7 +208,7 @@ type transitionTable struct {
 // Get returns the shape under k, or nil.
 func (t *transitionTable) Get(k ShapeKey) *Shape {
 	if s := t.only.Value(); s != nil {
-		if s.Key == k.key && s.Flags == k.flags {
+		if s.key == k.key && s.flags == k.flags {
 			return s
 		}
 		return nil
@@ -178,16 +226,16 @@ func (t *transitionTable) put(s *Shape) {
 		}
 		t.only = weak.Pointer[Shape]{}
 		t.rest.put(ShapeKey{
-			key:   only.Key,
-			flags: only.Flags,
+			key:   only.key,
+			flags: only.flags,
 		}, only, transitionsMinSweep, true, nil)
 	}
-	if len(s.Key.Text()) > 1024 && len(t.rest.entries) > 0 && currentGCEpoch() != t.rest.epoch {
+	if len(s.key.Text()) > 1024 && len(t.rest.entries) > 0 && currentGCEpoch() != t.rest.epoch {
 		t.rest.sweep(nil)
 	}
 	t.rest.put(ShapeKey{
-		key:   s.Key,
-		flags: s.Flags,
+		key:   s.key,
+		flags: s.flags,
 	}, s, transitionsMinSweep, true, nil)
 }
 
@@ -212,21 +260,21 @@ const transitionsMinSweep = 8
 const smallShapeSize = 8
 
 func (s *Shape) Lookup(key *Object) (Prop, bool) {
-	if s.Small == nil {
-		if s.Table == nil {
-			s.Table = make(map[*Object]Prop, s.Count)
-			for t := s; t.Parent != nil; t = t.Parent {
-				s.Table[t.Key] = Prop{
-					Slot:  t.Count - 1,
-					Flags: t.Flags,
+	if s.small == nil {
+		if s.table == nil {
+			s.table = make(map[*Object]Prop, s.count)
+			for t := s; t.parent != nil; t = t.parent {
+				s.table[t.key] = Prop{
+					slot:  t.count - 1,
+					flags: t.flags,
 				}
 			}
 		}
-		p, ok := s.Table[key]
+		p, ok := s.table[key]
 		return p, ok
 	}
-	for _, e := range s.Small {
-		if e.Key == key {
+	for _, e := range s.small {
+		if e.key == key {
 			return e.Prop, true
 		}
 	}
@@ -235,50 +283,50 @@ func (s *Shape) Lookup(key *Object) (Prop, bool) {
 
 // Keys returns the property keys in insertion order. The result must not be modified.
 func (s *Shape) Keys() []*Object {
-	if s.Private {
-		if len(s.Order) != int(s.Count) {
-			return slices.DeleteFunc(slices.Clone(s.Order), func(k *Object) bool {
+	if s.private {
+		if len(s.order) != int(s.count) {
+			return slices.DeleteFunc(slices.Clone(s.order), func(k *Object) bool {
 				return k == nil
 			})
 		}
-		return s.Order
+		return s.order
 	}
-	keys := make([]*Object, s.Count)
+	keys := make([]*Object, s.count)
 	t := s
-	for ; t.Parent != nil; t = t.Parent {
-		keys[t.Count-1] = t.Key
+	for ; t.parent != nil; t = t.parent {
+		keys[t.count-1] = t.key
 	}
 	// A shared shape without parent may have properties of its own: see [Space.FinishBuiltins].
-	for _, e := range t.Small {
-		keys[e.Slot] = e.Key
+	for _, e := range t.small {
+		keys[e.slot] = e.key
 	}
-	for k, p := range t.Table {
-		keys[p.Slot] = k
+	for k, p := range t.table {
+		keys[p.slot] = k
 	}
 	return keys
 }
 
 // StringKeys returns the property keys of s that are strings, in insertion order.
 func (s *Shape) StringKeys() []PropKey {
-	if s.Private {
-		keys := make([]PropKey, 0, len(s.Order))
-		for _, k := range s.Order {
+	if s.private {
+		keys := make([]PropKey, 0, len(s.order))
+		for _, k := range s.order {
 			if k != nil && k.kind == KindString {
 				keys = append(keys, NamedKey(k))
 			}
 		}
 		return keys
 	}
-	keys := make([]PropKey, s.Count)
+	keys := make([]PropKey, s.count)
 	t := s
-	for ; t.Parent != nil; t = t.Parent {
-		keys[t.Count-1] = NamedKey(t.Key)
+	for ; t.parent != nil; t = t.parent {
+		keys[t.count-1] = NamedKey(t.key)
 	}
-	for _, e := range t.Small {
-		keys[e.Slot] = NamedKey(e.Key)
+	for _, e := range t.small {
+		keys[e.slot] = NamedKey(e.key)
 	}
-	for k, p := range t.Table {
-		keys[p.Slot] = NamedKey(k)
+	for k, p := range t.table {
+		keys[p.slot] = NamedKey(k)
 	}
 	return slices.DeleteFunc(keys, PropKey.IsSymbol)
 }
@@ -293,14 +341,14 @@ const (
 // HasEnumerableString reports whether s has an enumerable property whose key is a string, checking
 // for an interruption while it looks at many.
 func (s *Shape) HasEnumerableString() bool {
-	if s.Private {
+	if s.private {
 		var n int
-		for k, p := range s.Table {
-			if isEnumerableString(k, p.Flags) {
+		for k, p := range s.table {
+			if isEnumerableString(k, p.flags) {
 				return true
 			}
 			if n++; n%PollInterval == 0 {
-				s.Space.Poll()
+				s.space.Poll()
 			}
 		}
 		return false
@@ -322,19 +370,19 @@ func (s *Shape) HasEnumerableString() bool {
 // whose key is a string.
 func (s *Shape) sharedHasEnumerableString() bool {
 	t := s
-	for ; t.Parent != nil; t = t.Parent {
-		if isEnumerableString(t.Key, t.Flags) {
+	for ; t.parent != nil; t = t.parent {
+		if isEnumerableString(t.key, t.flags) {
 			return true
 		}
 	}
 	// A shared shape without parent may have properties of its own: see [Space.FinishBuiltins].
-	for _, e := range t.Small {
-		if isEnumerableString(e.Key, e.Flags) {
+	for _, e := range t.small {
+		if isEnumerableString(e.key, e.flags) {
 			return true
 		}
 	}
-	for k, p := range t.Table {
-		if isEnumerableString(k, p.Flags) {
+	for k, p := range t.table {
+		if isEnumerableString(k, p.flags) {
 			return true
 		}
 	}
@@ -343,7 +391,7 @@ func (s *Shape) sharedHasEnumerableString() bool {
 
 // With returns the shared shape that has key in addition to the properties of s.
 func (s *Shape) With(key *Object, flags uint8) *Shape {
-	sp := s.Space
+	sp := s.space
 	var cache *[256]transCacheEntry
 	if sp != nil {
 		if cache = sp.transCache.Value(); cache != nil {
@@ -357,7 +405,7 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 		key:   key,
 		flags: flags,
 	}
-	if t := s.Transitions.Get(k); t != nil {
+	if t := s.transitions.Get(k); t != nil {
 		if sp != nil {
 			if cache == nil {
 				cache = new([256]transCacheEntry)
@@ -378,54 +426,54 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 		transSlot = sp.nextTransSlot
 	}
 	t := &Shape{
-		Space:     sp,
-		Realm:     s.Realm,
-		Proto:     s.Proto,
-		Family:    s.Family,
-		Parent:    s,
+		space:     sp,
+		realm:     s.realm,
+		proto:     s.proto,
+		family:    s.family,
+		parent:    s,
 		root:      s.root,
-		Key:       key,
-		Flags:     flags,
-		Count:     s.Count + 1,
+		key:       key,
+		flags:     flags,
+		count:     s.count + 1,
 		plainData: s.plainData && flags == FlagsData && key.kind == KindString,
 		transSlot: transSlot,
 	}
-	if t.Count <= smallShapeSize {
-		t.Small = append(make([]ShapeEntry, 0, t.Count), s.Small...)
-		t.Small = append(t.Small, ShapeEntry{
-			Key:   key,
-			Slot:  s.Count,
-			Flags: flags,
+	if t.count <= smallShapeSize {
+		t.small = append(make([]ShapeEntry, 0, t.count), s.small...)
+		t.small = append(t.small, ShapeEntry{
+			key:   key,
+			slot:  s.count,
+			flags: flags,
 		})
 	}
 	switch {
 	case s.flatBased:
 		t.flatBased = true
-		if t.Small == nil {
+		if t.small == nil {
 			// The chain of t does not list the properties of its base, so t cannot build its
 			// table from the chain.
-			t.Table = make(map[*Object]Prop, t.Count)
-			maps.Copy(t.Table, s.Table)
-			for _, e := range s.Small {
-				t.Table[e.Key] = e.Prop
+			t.table = make(map[*Object]Prop, t.count)
+			maps.Copy(t.table, s.table)
+			for _, e := range s.small {
+				t.table[e.key] = e.Prop
 			}
-			t.Table[key] = Prop{
-				Slot:  s.Count,
-				Flags: flags,
+			t.table[key] = Prop{
+				slot:  s.count,
+				flags: flags,
 			}
 		}
-	case s.Table != nil && s.Transitions.empty() && !s.Private:
+	case s.table != nil && s.transitions.empty() && !s.private:
 		// An object that gains properties one by one looks each intermediate shape up once, so the
 		// first child takes over the table, and s builds a new one only if it is looked up again.
-		t.Table, s.Table = s.Table, nil
-		t.Table[key] = Prop{
-			Slot:  s.Count,
-			Flags: flags,
+		t.table, s.table = s.table, nil
+		t.table[key] = Prop{
+			slot:  s.count,
+			flags: flags,
 		}
 	}
-	s.Transitions.put(t)
+	s.transitions.put(t)
 	d := 1
-	for p := s; p != nil && d <= maxInstanceSlots; p = p.Parent {
+	for p := s; p != nil && d <= maxInstanceSlots; p = p.parent {
 		p.extraSlots = max(p.extraSlots, uint8(d))
 		d++
 	}
@@ -438,7 +486,7 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 func (s *Shape) checkExtraSlots() bool {
 	if prev := s.sample.Value(); prev != nil {
 		s.sample = weak.Pointer[Object]{}
-		used := max(int(prev.shape.Count)-int(s.Count), 0)
+		used := max(int(prev.shape.count)-int(s.count), 0)
 		s.extraSlots = uint8(min(used, maxInstanceSlots))
 		s.extraEpoch = currentGCEpoch()
 		return false
@@ -459,15 +507,15 @@ func (s *Shape) checkExtraSlots() bool {
 func (s *Shape) refreshExtraSlots() {
 	var n uint8
 	for t := s; n < maxInstanceSlots; {
-		next := t.Transitions.only.Value()
+		next := t.transitions.only.Value()
 		if next != nil {
 			n++
 			t = next
 			continue
 		}
-		if t.Transitions.rest.entries != nil {
+		if t.transitions.rest.entries != nil {
 			var best uint8
-			for _, ref := range t.Transitions.rest.entries {
+			for _, ref := range t.transitions.rest.entries {
 				c := ref.strong
 				if c == nil {
 					c = ref.weak.Value()
@@ -501,20 +549,20 @@ func (s *Shape) Without(key *Object) *Shape {
 	var buf [maxReadded]ShapeKey
 	later := buf[:0]
 	p := s
-	for p != nil && p.Key != key {
+	for p != nil && p.key != key {
 		if len(later) == maxReadded {
 			return nil
 		}
 		later = append(later, ShapeKey{
-			key:   p.Key,
-			flags: p.Flags,
+			key:   p.key,
+			flags: p.flags,
 		})
-		p = p.Parent
+		p = p.parent
 	}
 	if p == nil {
 		return nil
 	}
-	t := p.Parent
+	t := p.parent
 	for _, k := range slices.Backward(later) {
 		t = t.With(k.key, k.flags)
 	}
@@ -523,8 +571,8 @@ func (s *Shape) Without(key *Object) *Shape {
 	}
 	s.deletion.key = key
 	s.deletion.shape = weak.Make(t)
-	s.deletion.slot = p.Count - 1
-	s.deletion.configurable = p.Flags&FlagConfigurable != 0
+	s.deletion.slot = p.count - 1
+	s.deletion.configurable = p.flags&FlagConfigurable != 0
 	return t
 }
 
@@ -534,77 +582,77 @@ func (s *Shape) privateCopy() *Shape {
 }
 
 func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
-	hint := int(s.Count)
+	hint := int(s.count)
 	if !exact {
 		hint += 8
 	}
 	t := &Shape{
-		Space:   s.Space,
-		Realm:   s.Realm,
-		Proto:   s.Proto,
-		Family:  s.Family,
-		Count:   s.Count,
-		Table:   make(map[*Object]Prop, hint),
-		Private: true,
+		space:   s.space,
+		realm:   s.realm,
+		proto:   s.proto,
+		family:  s.family,
+		count:   s.count,
+		table:   make(map[*Object]Prop, hint),
+		private: true,
 	}
-	if s.Private {
-		t.Order = slices.Clone(s.Order)
-		for k, p := range s.Table {
+	if s.private {
+		t.order = slices.Clone(s.order)
+		for k, p := range s.table {
 			if seal && k.class != ClassPrivateName {
-				p.Flags &^= FlagConfigurable
-				if freeze && p.Flags&FlagAccessor == 0 {
-					p.Flags &^= FlagWritable
+				p.flags &^= FlagConfigurable
+				if freeze && p.flags&FlagAccessor == 0 {
+					p.flags &^= FlagWritable
 				}
 			}
-			t.Table[k] = p
+			t.table[k] = p
 		}
 		return t
 	}
-	if s.Count == 0 {
+	if s.count == 0 {
 		return t
 	}
-	order := make([]*Object, s.Count)
+	order := make([]*Object, s.count)
 	cur := s
-	for ; cur.Parent != nil; cur = cur.Parent {
-		idx := cur.Count - 1
-		order[idx] = cur.Key
-		f := cur.Flags
-		if seal && cur.Key.class != ClassPrivateName {
+	for ; cur.parent != nil; cur = cur.parent {
+		idx := cur.count - 1
+		order[idx] = cur.key
+		f := cur.flags
+		if seal && cur.key.class != ClassPrivateName {
 			f &^= FlagConfigurable
 			if freeze && f&FlagAccessor == 0 {
 				f &^= FlagWritable
 			}
 		}
-		t.Table[cur.Key] = Prop{
-			Slot:  idx,
-			Flags: f,
+		t.table[cur.key] = Prop{
+			slot:  idx,
+			flags: f,
 		}
 	}
-	for _, e := range cur.Small {
-		order[e.Slot] = e.Key
-		f := e.Flags
-		if seal && e.Key.class != ClassPrivateName {
+	for _, e := range cur.small {
+		order[e.slot] = e.key
+		f := e.flags
+		if seal && e.key.class != ClassPrivateName {
 			f &^= FlagConfigurable
 			if freeze && f&FlagAccessor == 0 {
 				f &^= FlagWritable
 			}
 		}
-		t.Table[e.Key] = Prop{
-			Slot:  e.Slot,
-			Flags: f,
+		t.table[e.key] = Prop{
+			slot:  e.slot,
+			flags: f,
 		}
 	}
-	for key, p := range cur.Table {
-		order[p.Slot] = key
+	for key, p := range cur.table {
+		order[p.slot] = key
 		if seal && key.class != ClassPrivateName {
-			p.Flags &^= FlagConfigurable
-			if freeze && p.Flags&FlagAccessor == 0 {
-				p.Flags &^= FlagWritable
+			p.flags &^= FlagConfigurable
+			if freeze && p.flags&FlagAccessor == 0 {
+				p.flags &^= FlagWritable
 			}
 		}
-		t.Table[key] = p
+		t.table[key] = p
 	}
-	t.Order = order
+	t.order = order
 	return t
 }
 
@@ -616,38 +664,38 @@ func (o *Object) SealOrFreezePlain(frozen bool) bool {
 		return false
 	}
 	s := o.shape
-	if s.Count > PollInterval {
+	if s.count > PollInterval {
 		return false
 	}
 	o.flags |= ObjNotExtensible
-	if !s.Private {
+	if !s.private {
 		o.shape = s.privateCopyBuilt(true, true, frozen)
 		if o.flags&ObjIsProto != 0 {
-			o.shape.Space.protoEpoch++
+			o.shape.space.protoEpoch++
 		}
 		return true
 	}
 	changedWritable := false
-	for k, p := range s.Table {
+	for k, p := range s.table {
 		if k.class == ClassPrivateName {
 			continue
 		}
-		f := p.Flags &^ FlagConfigurable
+		f := p.flags &^ FlagConfigurable
 		if frozen && f&FlagAccessor == 0 {
 			if f&FlagWritable != 0 {
 				changedWritable = true
 			}
 			f &^= FlagWritable
 		}
-		if f != p.Flags {
-			p.Flags = f
-			s.Table[k] = p
+		if f != p.flags {
+			p.flags = f
+			s.table[k] = p
 		}
 	}
 	if changedWritable {
 		o.shape = s.handOver()
 		if o.flags&ObjIsProto != 0 {
-			o.shape.Space.protoEpoch++
+			o.shape.space.protoEpoch++
 		}
 	}
 	return true
@@ -657,24 +705,24 @@ func (o *Object) SealOrFreezePlain(frozen bool) bool {
 // it takes from s. Only the object that has s may call it.
 func (s *Shape) handOver() *Shape {
 	t := &Shape{
-		Space:   s.Space,
-		Realm:   s.Realm,
-		Proto:   s.Proto,
-		Family:  s.Family,
-		Count:   s.Count,
-		Table:   s.Table,
-		Private: true,
-		Order:   s.Order,
+		space:   s.space,
+		realm:   s.realm,
+		proto:   s.proto,
+		family:  s.family,
+		count:   s.count,
+		table:   s.table,
+		private: true,
+		order:   s.order,
 	}
-	s.Table = nil
-	s.Order = nil
+	s.table = nil
+	s.order = nil
 	return t
 }
 
 // DateShape returns the shape of a new Date with %Date.prototype% as its prototype.
 func (r *RealmPart) DateShape() *Shape {
 	proto := r.Intrinsic(IntrinsicDatePrototype)
-	if s := r.shapes.date; s != nil && s.Proto == proto {
+	if s := r.shapes.date; s != nil && s.proto == proto {
 		return s
 	}
 	s := r.ShapeFor(proto)
@@ -712,11 +760,11 @@ func (sp *Space) NewShape(proto *Object, r *RealmPart, family shapeFamily) *Shap
 	}
 	sp.nextTransSlot++
 	s := &Shape{
-		Space:     sp,
-		Realm:     r,
-		Proto:     proto,
-		Family:    family,
-		Small:     []ShapeEntry{},
+		space:     sp,
+		realm:     r,
+		proto:     proto,
+		family:    family,
+		small:     []ShapeEntry{},
 		plainData: true,
 		transSlot: sp.nextTransSlot,
 	}
@@ -768,8 +816,8 @@ type prototypeShapeCache struct {
 }
 
 func (c *prototypeShapeCache) forRealm(sp *Space, proto *Object, r *RealmPart, family shapeFamily) *Shape {
-	if proto.shape.Realm != r {
-		if s := c.foreign.Value(); s != nil && s.Realm == r {
+	if proto.shape.realm != r {
+		if s := c.foreign.Value(); s != nil && s.realm == r {
 			return s
 		}
 		s := sp.NewShape(proto, r, family)
@@ -792,7 +840,7 @@ func (r *RealmPart) FunctionShapeFor(proto *Object) *Shape {
 // RenewShape gives o a private shape with the properties of its shape, which no inline cache
 // has seen.
 func (o *Object) RenewShape() {
-	if o.shape.Private {
+	if o.shape.private {
 		o.shape = o.shape.handOver()
 	} else {
 		o.shape = o.shape.privateCopy()
@@ -802,25 +850,25 @@ func (o *Object) RenewShape() {
 // compact removes the deleted slots of the private shape of o.
 func (o *Object) compact() {
 	s := o.shape
-	if !s.Private || len(s.Order) == int(s.Count) {
+	if !s.private || len(s.order) == int(s.count) {
 		return
 	}
 	o.ensureArraySlotMeta()
 	slots := o.slotsSlice()
 	n := 0
-	for i, k := range s.Order {
+	for i, k := range s.order {
 		if k == nil {
 			continue
 		}
-		p := s.Table[k]
-		p.Slot = int32(n)
-		s.Table[k] = p
-		s.Order[n] = k
+		p := s.table[k]
+		p.slot = int32(n)
+		s.table[k] = p
+		s.order[n] = k
 		slots[n] = slots[i]
 		n++
 	}
-	clear(s.Order[n:])
-	s.Order = s.Order[:n]
+	clear(s.order[n:])
+	s.order = s.order[:n]
 	o.truncateSlots(n)
 }
 
@@ -831,19 +879,19 @@ const minPrivateShrinkCap = 64
 // slot buffer of o under the same rule.
 func (o *Object) shrinkPrivate() {
 	s := o.shape
-	if cap(s.Order) < minPrivateShrinkCap || len(s.Order) > cap(s.Order)/4 {
+	if cap(s.order) < minPrivateShrinkCap || len(s.order) > cap(s.order)/4 {
 		return
 	}
-	if len(s.Order) == 0 {
-		s.Order = nil
+	if len(s.order) == 0 {
+		s.order = nil
 	} else {
-		order := make([]*Object, len(s.Order))
-		copy(order, s.Order)
-		s.Order = order
+		order := make([]*Object, len(s.order))
+		copy(order, s.order)
+		s.order = order
 	}
-	table := make(map[*Object]Prop, len(s.Table))
-	maps.Copy(table, s.Table)
-	s.Table = table
+	table := make(map[*Object]Prop, len(s.table))
+	maps.Copy(table, s.table)
+	s.table = table
 	if slots := o.slotsSlice(); cap(slots) >= minPrivateShrinkCap && len(slots) <= cap(slots)/4 {
 		if len(slots) == 0 {
 			o.setSlots(nil)
@@ -858,27 +906,27 @@ func (o *Object) shrinkPrivate() {
 // rebuildShape preserves the slots of o when its prototype or named property behavior changes.
 func (sp *Space) rebuildShape(o *Object, proto *Object, family shapeFamily) {
 	old := o.shape
-	if old.Private {
+	if old.private {
 		s := old.privateCopy()
-		s.Proto = proto
-		s.Family = family
+		s.proto = proto
+		s.family = family
 		if proto != nil {
 			sp.markPrototype(proto)
 		}
 		o.shape = s
 		return
 	}
-	s := sp.RootShape(proto, old.Realm, family)
+	s := sp.RootShape(proto, old.realm, family)
 	for _, k := range old.Keys() {
 		p, _ := old.Lookup(k)
-		s = s.With(k, p.Flags)
+		s = s.With(k, p.flags)
 	}
 	o.shape = s
 }
 
 // MakePrivate gives o a shape of its own, so that no inline cache filled for another object applies to it.
 func (o *Object) MakePrivate() {
-	if !o.shape.Private {
+	if !o.shape.private {
 		o.shape = o.shape.privateCopy()
 	}
 }
@@ -918,24 +966,24 @@ func (sp *Space) FinishBuiltins() {
 // shape must not change afterwards.
 func (o *Object) shareShape() {
 	s := o.shape
-	if !s.Private || o.flags&ObjNotExtensible != 0 {
+	if !s.private || o.flags&ObjNotExtensible != 0 {
 		return
 	}
 	o.compact()
 	s = o.shape
 	// The keys of a private shape are in the order of their slots.
-	s.Private = false
+	s.private = false
 	s.flatBased = true
-	order := s.Order
-	s.Order = nil
-	if s.Count <= smallShapeSize {
-		s.Small = make([]ShapeEntry, len(order))
+	order := s.order
+	s.order = nil
+	if s.count <= smallShapeSize {
+		s.small = make([]ShapeEntry, len(order))
 		for i, k := range order {
-			s.Small[i] = ShapeEntry{
-				Key:  k,
-				Prop: s.Table[k],
+			s.small[i] = ShapeEntry{
+				key:  k,
+				Prop: s.table[k],
 			}
 		}
-		s.Table = nil
+		s.table = nil
 	}
 }

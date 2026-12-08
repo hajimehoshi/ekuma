@@ -118,7 +118,7 @@ func TestIndexedPrototypePromotion(t *testing.T) {
 			if tc.name == "packed" && o.Raw().NumCount() == 0 {
 				t.Fatal("prototype fixture has no packed elements")
 			}
-			space := o.Shape().Space
+			space := o.Shape().Space()
 			if space.ProtoElemsDirty() {
 				t.Fatal("indexed object dirtied the prototype summary before promotion")
 			}

@@ -53,7 +53,7 @@ func (r *RealmPart) FillPendingGlobal(key *Object, v Value) {
 	g := r.global
 	if p, ok := g.shape.Lookup(key); ok {
 		if g.IsPendingGlobalSlot(p) {
-			*g.slotAt(int(p.Slot)) = v
+			*g.slotAt(int(p.slot)) = v
 		}
 		return
 	}
@@ -65,7 +65,7 @@ func (r *RealmPart) FillPendingGlobal(key *Object, v Value) {
 
 // IsPendingGlobalSlot reports whether p is an uninitialized global property of o.
 func (o *Object) IsPendingGlobalSlot(p Prop) bool {
-	return o.slotAt(int(p.Slot)).IsPendingGlobal()
+	return o.slotAt(int(p.slot)).IsPendingGlobal()
 }
 
 // getOwn returns the own named property key of o.
@@ -80,26 +80,26 @@ func (sp *Space) Add(o *Object, key *Object, val Value, flags uint8) {
 	}
 	o.ensureArraySlotMeta()
 	s := o.shape
-	if !s.Private && (s.Count >= PrivateShapeThreshold || sp.builtins.building) {
+	if !s.private && (s.count >= PrivateShapeThreshold || sp.builtins.building) {
 		s = s.privateCopy()
 		o.shape = s
 		if sp.builtins.building {
 			sp.builtins.objects = append(sp.builtins.objects, o)
 		}
 	}
-	if s.Private {
+	if s.private {
 		// Growing the slots moves the addresses held by global variable caches, which
 		// rely on the shape.
 		if s.renewOnAdd || o.SlotCount() == o.slotRoom() {
 			s = s.handOver()
 			o.shape = s
 		}
-		s.Table[key] = Prop{
-			Slot:  int32(len(s.Order)),
-			Flags: flags,
+		s.table[key] = Prop{
+			slot:  int32(len(s.order)),
+			flags: flags,
 		}
-		s.Order = append(s.Order, key)
-		s.Count++
+		s.order = append(s.order, key)
+		s.count++
 	} else {
 		o.shape = s.With(key, flags)
 	}
@@ -129,10 +129,10 @@ func (r *RealmPart) Define(o *Object, key *Object, val Value, flags uint8) {
 		r.Add(o, key, val, flags)
 		return
 	}
-	if p.Flags != flags {
+	if p.flags != flags {
 		r.setFlags(o, key, p, flags)
 	}
-	*o.slotAt(int(p.Slot)) = val
+	*o.slotAt(int(p.slot)) = val
 	r.TouchProto(o)
 }
 
@@ -146,30 +146,30 @@ func (r *RealmPart) DefineAccessor(o *Object, key *Object, getter, setter *Objec
 func (sp *Space) setFlags(o *Object, key *Object, p Prop, flags uint8) {
 	// An inline cache may remember the shape, so the changed layout needs another one.
 	o.RenewShape()
-	o.shape.Table[key] = Prop{
-		Slot:  p.Slot,
-		Flags: flags,
+	o.shape.table[key] = Prop{
+		slot:  p.slot,
+		flags: flags,
 	}
 	sp.TouchProto(o)
 }
 
 // ReplaceOwn stores the value and attributes of the existing own property k of o.
 func (r *RealmPart) ReplaceOwn(o *Object, k PropKey, val Value, flags uint8) {
-	name := k.Key
+	name := k.key
 	if name == nil {
-		if o.HasElementAt(k.Idx) {
+		if o.HasElementAt(k.idx) {
 			if flags == FlagsData {
-				o.storeElem(k.Idx, val)
+				o.storeElem(k.idx, val)
 				return
 			}
 			// The property no longer fits in elems.
 			o.ownElems()
-			o.elems[k.Idx] = Hole
+			o.elems[k.idx] = Hole
 			o.flags |= ObjSparse
-			r.Add(o, r.IndexName(k.Idx), val, flags)
+			r.Add(o, r.IndexName(k.idx), val, flags)
 			return
 		}
-		name = r.IndexName(k.Idx)
+		name = r.IndexName(k.idx)
 	}
 	r.Define(o, name, val, flags)
 }
@@ -181,20 +181,20 @@ func (sp *Space) removeFromPrivate(o *Object, key *Object) {
 	old := o.shape
 	s := old.handOver()
 	o.shape = s
-	s.Count--
-	i := s.Table[key].Slot
-	delete(s.Table, key)
-	s.Order[i] = nil
+	s.count--
+	i := s.table[key].slot
+	delete(s.table, key)
+	s.order[i] = nil
 	*o.slotAt(int(i)) = Value{}
 	// Trailing deleted slots go at once, and the others once they outnumber the keys, which
 	// bounds the cost of compacting by that of the deletions.
-	n := len(s.Order)
-	for n > 0 && s.Order[n-1] == nil {
+	n := len(s.order)
+	for n > 0 && s.order[n-1] == nil {
 		n--
 	}
-	s.Order = s.Order[:n]
+	s.order = s.order[:n]
 	o.truncateSlots(n)
-	if n-int(s.Count) > int(s.Count) {
+	if n-int(s.count) > int(s.count) {
 		o.compact()
 	}
 	o.shrinkPrivate()
@@ -213,16 +213,20 @@ const (
 )
 
 type NamedLookup struct {
-	Kind   namedLookupKind
-	Holder *Object
-	Prop   Prop
+	kind   namedLookupKind
+	holder *Object
+	prop   Prop
 }
 
+func (r NamedLookup) Kind() namedLookupKind { return r.kind }
+func (r NamedLookup) Holder() *Object       { return r.holder }
+func (r NamedLookup) Prop() Prop            { return r.prop }
+
 func (r NamedLookup) Length(receiver Value) Value {
-	if r.Holder.kind == KindString {
+	if r.holder.kind == KindString {
 		return Number(float64(receiver.StringLength()))
 	}
-	return Number(float64(r.Holder.length))
+	return Number(float64(r.holder.length))
 }
 
 // Lookup finds the named property key on o and its prototype chain. A string inherits from the
@@ -231,43 +235,43 @@ func (r *RealmPart) Lookup(o *Object, key *Object) NamedLookup {
 	if o.kind == KindString {
 		if key == r.Key(KeyLength) {
 			return NamedLookup{
-				Kind:   LookupLength,
-				Holder: o,
+				kind:   LookupLength,
+				holder: o,
 			}
 		}
 		o = r.Intrinsic(IntrinsicStringPrototype)
 	}
-	for i, h := int64(0), o; h != nil; i, h = i+1, h.shape.Proto {
+	for i, h := int64(0), o; h != nil; i, h = i+1, h.shape.proto {
 		r.PollAtIndex(i)
-		switch h.shape.Family {
+		switch h.shape.family {
 		case DelegatedRoot:
-			if h.IsLazyPrototype() && h == h.shape.Realm.intrinsics[IntrinsicObjectPrototype] && !IsObjectPrototypeKey(key) {
+			if h.IsLazyPrototype() && h == h.shape.realm.intrinsics[IntrinsicObjectPrototype] && !IsObjectPrototypeKey(key) {
 				continue
 			}
 			return NamedLookup{
-				Kind:   LookupDelegate,
-				Holder: h,
+				kind:   LookupDelegate,
+				holder: h,
 			}
 		case ArrayRoot, PrimitiveStringRoot:
 			if key == r.Key(KeyLength) {
 				return NamedLookup{
-					Kind:   LookupLength,
-					Holder: h,
+					kind:   LookupLength,
+					holder: h,
 				}
 			}
 		case TypedArrayRoot:
 			if IsCanonicalNumericString(key) {
 				return NamedLookup{
-					Kind:   LookupNumericMiss,
-					Holder: h,
+					kind:   LookupNumericMiss,
+					holder: h,
 				}
 			}
 		case LazyFunctionRoot:
 			if r.IsLazyKey(key) {
 				if h.NeedsFunctionIntrinsics() {
 					return NamedLookup{
-						Kind:   LookupDelegate,
-						Holder: h,
+						kind:   LookupDelegate,
+						holder: h,
 					}
 				}
 				r.Materialize(h)
@@ -275,22 +279,22 @@ func (r *RealmPart) Lookup(o *Object, key *Object) NamedLookup {
 		}
 		if p, ok := h.shape.Lookup(key); ok {
 			return NamedLookup{
-				Kind:   LookupSlot,
-				Holder: h,
-				Prop:   p,
+				kind:   LookupSlot,
+				holder: h,
+				prop:   p,
 			}
 		}
-		if h.pinned&PinnedGlobalSlots != 0 && h == h.shape.Realm.global {
-			if _, _, ok := h.shape.Realm.PendingBuiltinGlobal(key); ok {
+		if h.pinned&PinnedGlobalSlots != 0 && h == h.shape.realm.global {
+			if _, _, ok := h.shape.realm.PendingBuiltinGlobal(key); ok {
 				return NamedLookup{
-					Kind:   LookupDelegate,
-					Holder: h,
+					kind:   LookupDelegate,
+					holder: h,
 				}
 			}
 		}
 	}
 	return NamedLookup{
-		Kind: LookupAbsent,
+		kind: LookupAbsent,
 	}
 }
 
@@ -299,20 +303,20 @@ func (r *RealmPart) Lookup(o *Object, key *Object) NamedLookup {
 // getter, which reads as undefined. displaced reports whether filling c displaced an entry for a
 // third distinct shape.
 func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val Value, getter *Object, displaced bool) {
-	val = *holder.slotAt(int(p.Slot))
+	val = *holder.slotAt(int(p.slot))
 	if val.IsPendingGlobal() {
 		return val, nil, false
 	}
-	if p.Flags&FlagAccessor != 0 {
+	if p.flags&FlagAccessor != 0 {
 		// Objects of one shape can hold different own accessors, and replacing an own accessor
 		// keeps the shape, so the cache of an own accessor remembers its slot, not its getter.
 		if c != nil && holder == start {
 			displaced = c.Keep(start.shape)
 			c.Shape = start.shape
 			c.Kind = CacheOwnGetter
-			c.Slot = p.Slot
+			c.Slot = p.slot
 		}
-		g := holder.AccessorAt(p.Slot).getter
+		g := holder.AccessorAt(p.slot).getter
 		if g == nil {
 			return Undefined, nil, displaced
 		}
@@ -327,11 +331,11 @@ func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val
 		displaced = c.Keep(start.shape)
 		if holder == start {
 			c.Shape = start.shape
-			c.Slot = p.Slot
+			c.Slot = p.slot
 			c.Kind = CacheOwn
 		} else {
 			c.SetInherited(start.shape, CacheProto, sp.protoEpoch)
-			c.Ref = holder.slotAt(int(p.Slot))
+			c.Ref = holder.slotAt(int(p.slot))
 		}
 	}
 	return val, nil, displaced
@@ -349,12 +353,12 @@ func (d dataSlot) Holder() *Object { return d.holder }
 // if the lookup cannot establish one without running code.
 func (r *RealmPart) LookupDataSlot(o, key *Object) dataSlot {
 	l := r.Lookup(o, key)
-	if l.Kind != LookupSlot || l.Prop.Flags&FlagAccessor != 0 || l.Holder.IsPendingGlobalSlot(l.Prop) {
+	if l.kind != LookupSlot || l.prop.flags&FlagAccessor != 0 || l.holder.IsPendingGlobalSlot(l.prop) {
 		return dataSlot{}
 	}
 	return dataSlot{
-		holder: l.Holder,
-		slot:   l.Prop.Slot,
+		holder: l.holder,
+		slot:   l.prop.slot,
 	}
 }
 
@@ -376,10 +380,10 @@ func (dst *Object) TakeDataProperties(from *Object) bool {
 			return false
 		}
 		nums := *from.nums()
-		ns := int(s.Count)
+		ns := int(s.count)
 		fromSlots := from.slotsSlice()[:ns]
 		if len(nums) > 0 {
-			dst.packNums(appendPolled(&s.Space.Poller, nil, nums))
+			dst.packNums(appendPolled(&s.space.Poller, nil, nums))
 		}
 		dst.shape = s
 		dst.fillSlots(fromSlots)
@@ -391,7 +395,7 @@ func (dst *Object) TakeDataProperties(from *Object) bool {
 	// The keys of the elements come first, in index order, so the elements of dst are those of
 	// from.
 	ne := len(from.elems)
-	ns := int(s.Count)
+	ns := int(s.count)
 	fromSlots := from.slotsSlice()[:ns]
 	if ne > 0 && ne <= PollChunk && dst.slotRoom() < ns {
 		buf := make([]Value, ne+ns)
@@ -403,7 +407,7 @@ func (dst *Object) TakeDataProperties(from *Object) bool {
 	}
 	switch {
 	case ne > PollChunk:
-		dst.InitElems(appendPolled(&s.Space.Poller, nil, from.elems))
+		dst.InitElems(appendPolled(&s.space.Poller, nil, from.elems))
 	case ne > 0:
 		dst.InitElems(slices.Clone(from.elems))
 	}
@@ -421,7 +425,7 @@ func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
 		return nil, false
 	}
 	s := from.shape
-	if s.Private || s.flatBased || s.Count == 0 || !s.plainData || s.root != r.shapes.object {
+	if s.private || s.flatBased || s.count == 0 || !s.plainData || s.root != r.shapes.object {
 		return nil, false
 	}
 	if from.isPacked() {
@@ -432,7 +436,7 @@ func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
 		if len(nums) > PollChunk {
 			return nil, false
 		}
-		ns := int(s.Count)
+		ns := int(s.count)
 		o, buf := NewTailObjectWithStorage(ns)
 		o.kind = KindObject
 		o.pinned &^= PinnedElems
@@ -446,7 +450,7 @@ func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
 	if ne > PollChunk || containsHole(from.elems) {
 		return nil, false
 	}
-	ns := int(s.Count)
+	ns := int(s.count)
 	fromSlots := from.slotsSlice()[:ns]
 	if ne == 0 {
 		o, buf := NewObjectWithStorage(ns)
@@ -483,15 +487,15 @@ func (r *RealmPart) AssignDataProperties(to, from *Object) bool {
 	s := takenShape(to, from)
 	if s != nil && len(from.elems) == 0 {
 		// Set creates an own data property when the prototype lookup finds a writable data property or no property.
-		for t := s; t.Parent != nil; t = t.Parent {
+		for t := s; t.parent != nil; t = t.parent {
 			// The prototype chain can be long.
 			if r.interruptFlag.Load() {
 				r.Poll()
 			}
-			switch l := r.Lookup(to.shape.Proto, t.Key); l.Kind {
+			switch l := r.Lookup(to.shape.proto, t.key); l.kind {
 			case LookupAbsent:
 			case LookupSlot:
-				if l.Prop.Flags&(FlagAccessor|FlagWritable) != FlagWritable {
+				if l.prop.flags&(FlagAccessor|FlagWritable) != FlagWritable {
 					return false
 				}
 			default:
@@ -499,7 +503,7 @@ func (r *RealmPart) AssignDataProperties(to, from *Object) bool {
 			}
 		}
 		to.shape = s
-		to.fillSlots(from.slotsSlice()[:s.Count])
+		to.fillSlots(from.slotsSlice()[:s.count])
 		return true
 	}
 	return r.mergePlainData(to, from, true)
@@ -518,42 +522,42 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 		return false
 	}
 	fs := from.shape
-	if fs.Private || fs.flatBased || !fs.plainData {
+	if fs.private || fs.flatBased || !fs.plainData {
 		return false
 	}
 	if to.kind != KindObject || to.class != ClassObject || to.flags&(ObjExotic|ObjNotExtensible|ObjSparse|ObjIsProto) != 0 || to.pinned&PinnedGlobalSlots != 0 || !to.shape.plainData {
 		return false
 	}
-	n := int(fs.Count)
+	n := int(fs.count)
 	if n == 0 || to == from {
 		return true
 	}
 	var stackKeys [32]*Object
 	var keys []*Object
-	if fs.Small == nil {
+	if fs.small == nil {
 		if n <= len(stackKeys) {
 			keys = stackKeys[:n]
 		} else {
 			keys = make([]*Object, n)
 		}
-		for t := fs; t.Parent != nil; t = t.Parent {
-			keys[t.Count-1] = t.Key
+		for t := fs; t.parent != nil; t = t.parent {
+			keys[t.count-1] = t.key
 		}
 	}
 	if checkProto {
-		if proto := to.shape.Proto; proto != nil {
-			if fs.Small != nil {
-				for _, e := range fs.Small {
+		if proto := to.shape.proto; proto != nil {
+			if fs.small != nil {
+				for _, e := range fs.small {
 					if r.interruptFlag.Load() {
 						r.Poll()
 					}
-					if _, ok := to.shape.Lookup(e.Key); ok {
+					if _, ok := to.shape.Lookup(e.key); ok {
 						continue
 					}
-					switch l := r.Lookup(proto, e.Key); l.Kind {
+					switch l := r.Lookup(proto, e.key); l.kind {
 					case LookupAbsent:
 					case LookupSlot:
-						if l.Prop.Flags&(FlagAccessor|FlagWritable) != FlagWritable {
+						if l.prop.flags&(FlagAccessor|FlagWritable) != FlagWritable {
 							return false
 						}
 					default:
@@ -568,10 +572,10 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 					if _, ok := to.shape.Lookup(key); ok {
 						continue
 					}
-					switch l := r.Lookup(proto, key); l.Kind {
+					switch l := r.Lookup(proto, key); l.kind {
 					case LookupAbsent:
 					case LookupSlot:
-						if l.Prop.Flags&(FlagAccessor|FlagWritable) != FlagWritable {
+						if l.prop.flags&(FlagAccessor|FlagWritable) != FlagWritable {
 							return false
 						}
 					default:
@@ -583,14 +587,14 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 	}
 	fromSlots := from.slotsSlice()[:n]
 	to.ReserveSlots(n)
-	if fs.Small != nil {
-		for idx, e := range fs.Small {
+	if fs.small != nil {
+		for idx, e := range fs.small {
 			val := fromSlots[idx]
-			if p, ok := to.shape.Lookup(e.Key); ok {
+			if p, ok := to.shape.Lookup(e.key); ok {
 				val.Seal()
-				*to.slotAt(int(p.Slot)) = val
+				*to.slotAt(int(p.slot)) = val
 			} else {
-				r.Add(to, e.Key, val, FlagsData)
+				r.Add(to, e.key, val, FlagsData)
 			}
 		}
 	} else {
@@ -598,7 +602,7 @@ func (r *RealmPart) mergePlainData(to, from *Object, checkProto bool) bool {
 			val := fromSlots[idx]
 			if p, ok := to.shape.Lookup(key); ok {
 				val.Seal()
-				*to.slotAt(int(p.Slot)) = val
+				*to.slotAt(int(p.slot)) = val
 			} else {
 				r.Add(to, key, val, FlagsData)
 			}
@@ -615,10 +619,10 @@ func (r *RealmPart) PlainEnumerableOwn(o *Object, entries bool) ([]Value, bool) 
 		return nil, false
 	}
 	s := o.shape
-	if s.Private || s.flatBased || !s.plainData {
+	if s.private || s.flatBased || !s.plainData {
 		return nil, false
 	}
-	n := int(s.Count)
+	n := int(s.count)
 	if n == 0 {
 		return nil, true
 	}
@@ -630,11 +634,11 @@ func (r *RealmPart) PlainEnumerableOwn(o *Object, entries bool) ([]Value, bool) 
 	}
 	out := make([]Value, n)
 	var i int64
-	for t := s; t.Parent != nil; t = t.Parent {
+	for t := s; t.parent != nil; t = t.parent {
 		r.PollAtIndex(i)
 		i++
-		idx := int(t.Count) - 1
-		out[idx] = ObjectValue(r.NewArrayPair(ObjectValue(t.Key), slots[idx]))
+		idx := int(t.count) - 1
+		out[idx] = ObjectValue(r.NewArrayPair(ObjectValue(t.key), slots[idx]))
 	}
 	return out, true
 }
@@ -644,7 +648,7 @@ func (r *RealmPart) PlainEnumerableOwn(o *Object, entries bool) ([]Value, bool) 
 // it one by one, and from then has only enumerable, writable and configurable data properties
 // with string keys besides its elements.
 func takenShape(dst, from *Object) *Shape {
-	if dst.kind != KindObject || dst.class != ClassObject || dst.flags&(ObjNotExtensible|ObjIsProto|ObjExotic|ObjSparse) != 0 || dst.shape.Count != 0 || len(dst.elems) != 0 {
+	if dst.kind != KindObject || dst.class != ClassObject || dst.flags&(ObjNotExtensible|ObjIsProto|ObjExotic|ObjSparse) != 0 || dst.shape.count != 0 || len(dst.elems) != 0 {
 		return nil
 	}
 	// An ordinary object that is not sparse has the properties with array index keys in its
@@ -654,7 +658,7 @@ func takenShape(dst, from *Object) *Shape {
 	}
 	// Global slots can hold pending values that must be resolved individually.
 	s := from.shape
-	if s.Private || s.flatBased || s.Count == 0 || from.pinned&PinnedGlobalSlots != 0 || !s.plainData || s.root != dst.shape {
+	if s.private || s.flatBased || s.count == 0 || from.pinned&PinnedGlobalSlots != 0 || !s.plainData || s.root != dst.shape {
 		return nil
 	}
 	return s
@@ -671,7 +675,7 @@ func (r *RealmPart) InheritsHasInstance(c *Object) bool {
 		return false
 	}
 	key := r.WellKnownSymbol(SymbolHasInstance)
-	for i, h := int64(0), c; h != fp; i, h = i+1, h.shape.Proto {
+	for i, h := int64(0), c; h != fp; i, h = i+1, h.shape.proto {
 		r.PollAtIndex(i)
 		// The properties that an unmaterialized function lacks have string keys.
 		if h == nil || h.class != ClassFunction && (h.class != ClassObject || h.flags&ObjExotic != 0) {
@@ -707,7 +711,7 @@ func (r *RealmPart) GetVWithoutCall(v Value, key *Object, c *PropCache) (val Val
 		return Undefined, false
 	}
 	l := r.Lookup(start, key)
-	switch l.Kind {
+	switch l.kind {
 	case LookupAbsent, LookupNumericMiss:
 		if c != nil {
 			// Both misses are stable for this shape and prototype epoch.
@@ -719,8 +723,8 @@ func (r *RealmPart) GetVWithoutCall(v Value, key *Object, c *PropCache) (val Val
 	case LookupLength:
 		return l.Length(v), true
 	case LookupSlot:
-		if l.Prop.Flags&FlagAccessor == 0 {
-			val, _, _ = r.ReadNamedSlot(start, l.Holder, l.Prop, c)
+		if l.prop.flags&FlagAccessor == 0 {
+			val, _, _ = r.ReadNamedSlot(start, l.holder, l.prop, c)
 			if !val.IsPendingGlobal() {
 				return val, true
 			}
@@ -735,12 +739,12 @@ func (o *Object) HasOwnMethod(key, method *Object) bool {
 		return false
 	}
 	p, ok := o.shape.Lookup(key)
-	return ok && p.Flags&FlagAccessor == 0 && o.slotAt(int(p.Slot)).o == method
+	return ok && p.flags&FlagAccessor == 0 && o.slotAt(int(p.slot)).o == method
 }
 
 // InheritsMethod is quiet.Context.InheritsMethod.
 func (o *Object) InheritsMethod(proto, key, method *Object) bool {
-	if o.flags&ObjExotic != 0 || o.shape.Proto != proto {
+	if o.flags&ObjExotic != 0 || o.shape.proto != proto {
 		return false
 	}
 	if _, ok := o.shape.Lookup(key); ok {
@@ -756,12 +760,12 @@ const maxDiagnosticProtoDepth = 1024
 // DiagnosticDataProperty reads stored properties for stack traces and exception descriptions.
 // It skips the property operations of exotic objects.
 func DiagnosticDataProperty(o, key *Object) (Value, bool) {
-	for i, h := 0, o; h != nil && i < maxDiagnosticProtoDepth; i, h = i+1, h.shape.Proto {
+	for i, h := 0, o; h != nil && i < maxDiagnosticProtoDepth; i, h = i+1, h.shape.proto {
 		if p, ok := h.shape.Lookup(key); ok {
-			if p.Flags&FlagAccessor != 0 {
+			if p.flags&FlagAccessor != 0 {
 				break
 			}
-			return *h.slotAt(int(p.Slot)), true
+			return *h.slotAt(int(p.slot)), true
 		}
 	}
 	return Undefined, false
@@ -785,17 +789,17 @@ func (r *RealmPart) HasOwnPropertyPlain(o *Object, k Value) (has, ok bool) {
 			// s does not escape through StringIndex, lookupInterned, or pendingBuiltinGlobalName.
 			s := wtf8.String(unsafe.String(&data[0], n))
 			if i, ok := StringIndex(s); ok {
-				key = QueryKey{Idx: i}
+				key = QueryKey{idx: i}
 			} else if interned := r.lookupInterned(s); interned != nil {
-				key = QueryKey{Key: interned}
+				key = QueryKey{key: interned}
 			} else {
-				switch o.shape.Family {
+				switch o.shape.family {
 				case OrdinaryRoot, ArrayRoot, LazyFunctionRoot:
 				default:
 					return false, false
 				}
-				if o.pinned&PinnedGlobalSlots != 0 && o == o.shape.Realm.global {
-					if _, _, ok := o.shape.Realm.pendingBuiltinGlobalName(s); ok {
+				if o.pinned&PinnedGlobalSlots != 0 && o == o.shape.realm.global {
+					if _, _, ok := o.shape.realm.pendingBuiltinGlobalName(s); ok {
 						return true, true
 					}
 				}
@@ -809,43 +813,43 @@ func (r *RealmPart) HasOwnPropertyPlain(o *Object, k Value) (has, ok bool) {
 	default:
 		return false, false
 	}
-	if key.Key == nil {
+	if key.key == nil {
 		if o.IndicesInElements() {
-			return o.HasElementAt(key.Idx), true
+			return o.HasElementAt(key.idx), true
 		}
 		if o.DelegatesPropertyAccess() {
 			return false, false
 		}
-		if o.HasElementAt(key.Idx) {
+		if o.HasElementAt(key.idx) {
 			return true, true
 		}
 		switch o.class {
 		case ClassTypedArray:
-			return TypedArrayHas(o, key.Idx), true
+			return TypedArrayHas(o, key.idx), true
 		case ClassString:
 			s := o.ExtState().(*Object)
-			if uint(key.Idx) < uint(s.StringLength()) {
+			if uint(key.idx) < uint(s.StringLength()) {
 				return true, true
 			}
 		}
 		if o.flags&ObjSparse == 0 {
 			return false, true
 		}
-		name := r.IndexKey(key.Idx)
+		name := r.IndexKey(key.idx)
 		if name == nil {
 			return false, true
 		}
 		_, has = o.shape.Lookup(name)
 		return has, true
 	}
-	switch o.shape.Family {
+	switch o.shape.family {
 	case OrdinaryRoot:
 	case ArrayRoot:
-		if key.Key == r.Key(KeyLength) {
+		if key.key == r.Key(KeyLength) {
 			return true, true
 		}
 	case LazyFunctionRoot:
-		if r.IsLazyKey(key.Key) {
+		if r.IsLazyKey(key.key) {
 			if o.NeedsFunctionIntrinsics() {
 				return false, false
 			}
@@ -855,18 +859,18 @@ func (r *RealmPart) HasOwnPropertyPlain(o *Object, k Value) (has, ok bool) {
 		return false, false
 	}
 	if key.Missing() {
-		if o.pinned&PinnedGlobalSlots != 0 && o == o.shape.Realm.global {
-			if _, _, ok := o.shape.Realm.PendingBuiltinGlobal(key.Key); ok {
+		if o.pinned&PinnedGlobalSlots != 0 && o == o.shape.realm.global {
+			if _, _, ok := o.shape.realm.PendingBuiltinGlobal(key.key); ok {
 				return true, true
 			}
 		}
 		return false, true
 	}
-	if _, has = o.shape.Lookup(key.Key); has {
+	if _, has = o.shape.Lookup(key.key); has {
 		return true, true
 	}
-	if o.pinned&PinnedGlobalSlots != 0 && o == o.shape.Realm.global {
-		if _, _, ok := o.shape.Realm.PendingBuiltinGlobal(key.Key); ok {
+	if o.pinned&PinnedGlobalSlots != 0 && o == o.shape.realm.global {
+		if _, _, ok := o.shape.realm.PendingBuiltinGlobal(key.key); ok {
 			return true, true
 		}
 	}
@@ -875,7 +879,7 @@ func (r *RealmPart) HasOwnPropertyPlain(o *Object, k Value) (has, ok bool) {
 
 // SlotValue returns the value or the accessors of p, an own property of o.
 func (o *Object) SlotValue(p Prop) Value {
-	return *o.slotAt(int(p.Slot))
+	return *o.slotAt(int(p.slot))
 }
 
 // SlotCount returns the number of slots of o.
@@ -886,17 +890,17 @@ func (o *Object) SlotCount() int {
 // StoreData stores v in p, an own property of o, if p is a writable data property, and reports
 // whether it did.
 func (o *Object) StoreData(p Prop, v Value) bool {
-	if p.Flags&(FlagAccessor|FlagWritable) != FlagWritable {
+	if p.flags&(FlagAccessor|FlagWritable) != FlagWritable {
 		return false
 	}
-	*o.slotAt(int(p.Slot)) = v
+	*o.slotAt(int(p.slot)) = v
 	return true
 }
 
 // InitBinding sets the value of the binding key of the global lexical bindings o.
 func (o *Object) InitBinding(key *Object, v Value) {
 	p, _ := o.shape.Lookup(key)
-	*o.slotAt(int(p.Slot)) = v
+	*o.slotAt(int(p.slot)) = v
 }
 
 // StoreMapped stores v in p, an index property of the arguments object o that maps to a parameter.
@@ -904,14 +908,14 @@ func (o *Object) StoreMapped(p Prop, v Value) {
 	if ValidateExec && o.class != ClassArguments {
 		panic("storage: StoreMapped on an object of another class")
 	}
-	*o.slotAt(int(p.Slot)) = v
+	*o.slotAt(int(p.slot)) = v
 }
 
 // Remove deletes the own named property key of o, which must exist.
 func (sp *Space) Remove(o, key *Object) {
 	o.ensureArraySlotMeta()
 	old := o.shape
-	if old.Private {
+	if old.private {
 		sp.removeFromPrivate(o, key)
 		return
 	}
@@ -919,7 +923,7 @@ func (sp *Space) Remove(o, key *Object) {
 	// so their values move down by one.
 	if s := old.Without(key); s != nil {
 		p, _ := old.Lookup(key)
-		o.removeSlot(int(p.Slot))
+		o.removeSlot(int(p.slot))
 		o.shape = s
 		sp.TouchProto(o)
 		return
@@ -927,12 +931,12 @@ func (sp *Space) Remove(o, key *Object) {
 	// Otherwise removing a property moves the later ones, so the object gets a shape that no
 	// inline cache has seen.
 	s := &Shape{
-		Space:   old.Space,
-		Realm:   old.Realm,
-		Proto:   old.Proto,
-		Family:  old.Family,
-		Table:   make(map[*Object]Prop, old.Count),
-		Private: true,
+		space:   old.space,
+		realm:   old.realm,
+		proto:   old.proto,
+		family:  old.family,
+		table:   make(map[*Object]Prop, old.count),
+		private: true,
 	}
 	slots := make([]Value, 0, o.SlotCount())
 	for _, k := range old.Keys() {
@@ -940,13 +944,13 @@ func (sp *Space) Remove(o, key *Object) {
 			continue
 		}
 		q, _ := old.Lookup(k)
-		s.Table[k] = Prop{
-			Slot:  s.Count,
-			Flags: q.Flags,
+		s.table[k] = Prop{
+			slot:  s.count,
+			flags: q.flags,
 		}
-		s.Order = append(s.Order, k)
-		s.Count++
-		slots = append(slots, *o.slotAt(int(q.Slot)))
+		s.order = append(s.order, k)
+		s.count++
+		slots = append(slots, *o.slotAt(int(q.slot)))
 	}
 	o.replaceSlots(slots)
 	o.shape = s
@@ -963,7 +967,7 @@ func (sp *Space) DeletePlainNamed(o, key *Object) (deleted, handled bool) {
 		return false, true
 	}
 	old := o.shape
-	if !old.Private {
+	if !old.private {
 		if d := old.deletion; d != nil && d.key == key && d.configurable {
 			if next := d.shape.Value(); next != nil {
 				o.removeSlot(int(d.slot))
@@ -977,12 +981,12 @@ func (sp *Space) DeletePlainNamed(o, key *Object) (deleted, handled bool) {
 	if !ok {
 		return true, true
 	}
-	if p.Flags&FlagConfigurable == 0 {
+	if p.flags&FlagConfigurable == 0 {
 		return false, true
 	}
-	if !old.Private {
+	if !old.private {
 		if s := old.Without(key); s != nil {
-			o.removeSlot(int(p.Slot))
+			o.removeSlot(int(p.slot))
 			o.shape = s
 			sp.TouchProto(o)
 			return true, true
@@ -996,15 +1000,15 @@ func (sp *Space) DeletePlainNamed(o, key *Object) (deleted, handled bool) {
 // prototype proto cannot invoke prototype setters or fail on non-writable prototype properties,
 // and returns the final shared shape (cached on sc for the current epoch).
 func ResolveSimpleCtor(sc *SimpleCtor, root *Shape, proto *Object, epoch uint32) *Shape {
-	if root.Family != OrdinaryRoot || root.Private {
+	if root.family != OrdinaryRoot || root.private {
 		return nil
 	}
-	r := root.Realm
+	r := root.realm
 	for _, f := range sc.fields {
-		switch l := r.Lookup(proto, f.key); l.Kind {
+		switch l := r.Lookup(proto, f.key); l.kind {
 		case LookupAbsent:
 		case LookupSlot:
-			if l.Prop.Flags&(FlagAccessor|FlagWritable) != FlagWritable {
+			if l.prop.flags&(FlagAccessor|FlagWritable) != FlagWritable {
 				return nil
 			}
 		default:
@@ -1014,7 +1018,7 @@ func ResolveSimpleCtor(sc *SimpleCtor, root *Shape, proto *Object, epoch uint32)
 	s := root
 	for _, f := range sc.fields {
 		s = s.With(f.key, FlagsData)
-		if s.Private {
+		if s.private {
 			return nil
 		}
 	}
@@ -1029,7 +1033,7 @@ func ResolveSimpleCtor(sc *SimpleCtor, root *Shape, proto *Object, epoch uint32)
 // final instance shape.
 func (fc *ForwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint32) (*Object, *Shape) {
 	if fc.applyEpoch == epoch && fc.applyRef != nil && fc.applyRef.o == applyFn {
-		fnShape := root.Realm.shapes.function
+		fnShape := root.realm.shapes.function
 		for i := range fc.entryCount {
 			e := &fc.entries[i]
 			if e.root == root && e.epoch == epoch && e.target != nil &&
@@ -1042,7 +1046,7 @@ func (fc *ForwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint32
 }
 
 func (fc *ForwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch uint32) (*Object, *Shape) {
-	r := root.Realm
+	r := root.realm
 	m, methodRef, applyRef := fc.resolveTarget(r, proto, applyFn)
 	if m == nil || m.fn.code.Realm != r {
 		return nil, nil
@@ -1086,10 +1090,10 @@ func (fc *ForwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch ui
 
 func (fc *ForwardCtor) resolveTarget(r *RealmPart, proto, applyFn *Object) (*Object, *Value, *Value) {
 	lm := r.Lookup(proto, fc.methodKey)
-	if lm.Kind != LookupSlot || lm.Prop.Flags&FlagAccessor != 0 {
+	if lm.kind != LookupSlot || lm.prop.flags&FlagAccessor != 0 {
 		return nil, nil, nil
 	}
-	methodRef := lm.Holder.slotAt(int(lm.Prop.Slot))
+	methodRef := lm.holder.slotAt(int(lm.prop.slot))
 	m := methodRef.o
 	if m == nil || m.fn == nil || m.fn.code == nil || m.fn.bound != nil {
 		return nil, nil, nil
@@ -1101,10 +1105,10 @@ func (fc *ForwardCtor) resolveTarget(r *RealmPart, proto, applyFn *Object) (*Obj
 		return nil, nil, nil
 	}
 	la := r.Lookup(m, fc.applyKey)
-	if la.Kind != LookupSlot || la.Prop.Flags&FlagAccessor != 0 {
+	if la.kind != LookupSlot || la.prop.flags&FlagAccessor != 0 {
 		return nil, nil, nil
 	}
-	applyRef := la.Holder.slotAt(int(la.Prop.Slot))
+	applyRef := la.holder.slotAt(int(la.prop.slot))
 	if applyRef.o != applyFn {
 		return nil, nil, nil
 	}

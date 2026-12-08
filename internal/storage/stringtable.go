@@ -45,8 +45,8 @@ var sharedStringShape = newSharedStringShape()
 
 func newSharedStringShape() *Shape {
 	s := &Shape{
-		Family:    PrimitiveStringRoot,
-		Small:     []ShapeEntry{},
+		family:    PrimitiveStringRoot,
+		small:     []ShapeEntry{},
 		plainData: true,
 	}
 	s.root = s

@@ -116,5 +116,5 @@ func (o *Object) CreationRealm() *RealmPart {
 			o = st.target
 		}
 	}
-	return o.shape.Realm
+	return o.shape.realm
 }

@@ -333,5 +333,5 @@ func (cx *ExecutionContext) typedArraySetNamed(o *storage.Object, val storage.Va
 // isNumericKey reports whether k is an array index or a canonical numeric string,
 // which a typed array handles without looking at its properties.
 func isNumericKey(k storage.PropKey) bool {
-	return k.Key == nil || storage.IsCanonicalNumericString(k.Key)
+	return k.Key() == nil || storage.IsCanonicalNumericString(k.Key())
 }

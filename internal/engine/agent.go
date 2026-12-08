@@ -457,10 +457,7 @@ func NewExecutionContext(hostDefined any) (*ExecutionContext, *Host) {
 	r := host.newRealm()
 	cx := &r.context
 	cx.activate()
-	cx.SetSymbolShape(&storage.Shape{
-		Space: cx.space,
-		Small: []storage.ShapeEntry{},
-	})
+	cx.InitSymbolShape()
 	cx.initRealmPrototypes()
 
 	cx.InitWellKnownSymbols()

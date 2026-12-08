@@ -105,7 +105,7 @@ func TestShortQueryKeyAndHasOwnPropertyPlainAllocs(t *testing.T) {
 	idxKey := cx.NewString("12345")
 	if allocs := testing.AllocsPerRun(100, func() {
 		k := cx.ShortQueryKey(idxKey)
-		if k.Key != nil || k.Idx != 12345 {
+		if k.Key() != nil || k.Idx() != 12345 {
 			t.Fatalf("ShortQueryKey(12345) = %+v", k)
 		}
 	}); allocs != 0 {
@@ -115,7 +115,7 @@ func TestShortQueryKeyAndHasOwnPropertyPlainAllocs(t *testing.T) {
 	internedShort := cx.ShortString("length")
 	if allocs := testing.AllocsPerRun(100, func() {
 		k := cx.ShortQueryKey(internedShort)
-		if k.Missing() || k.Key != cx.Key(storage.KeyLength) {
+		if k.Missing() || k.Key() != cx.Key(storage.KeyLength) {
 			t.Fatalf("ShortQueryKey(length) = %+v", k)
 		}
 	}); allocs != 0 {
@@ -125,7 +125,7 @@ func TestShortQueryKeyAndHasOwnPropertyPlainAllocs(t *testing.T) {
 	// ShortQueryKey miss allocates only a single combined shortText object (no duplicate ShortText).
 	if allocs := testing.AllocsPerRun(100, func() {
 		k := cx.ShortQueryKey(miss)
-		if !k.Missing() || k.Key.Str() != "z9x8q7" {
+		if !k.Missing() || k.Key().Str() != "z9x8q7" {
 			t.Fatalf("ShortQueryKey(miss) = %+v", k)
 		}
 	}); allocs > 1 {

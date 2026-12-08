@@ -1372,7 +1372,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									o.Raw().SetLength(uint32(j + 1))
 									continue
 								case o.Kind() == storage.KindObject && o.Class() == storage.ClassObject &&
-									o.Shape().Proto == ag.active.realm.Intrinsic(storage.IntrinsicObjectPrototype):
+									o.Shape().Proto() == ag.active.realm.Intrinsic(storage.IntrinsicObjectPrototype):
 									if validateExec {
 										ag.active.checkObjectAppend(o)
 									}
@@ -1502,7 +1502,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						continue
 					case o.Kind() == storage.KindObject && o.Class() == storage.ClassObject && uint(j) < math.MaxUint32:
 						// %Object.prototype% is an ordinary object with an immutable nil prototype.
-						if o.Shape().Proto == ag.active.realm.Intrinsic(storage.IntrinsicObjectPrototype) {
+						if o.Shape().Proto() == ag.active.realm.Intrinsic(storage.IntrinsicObjectPrototype) {
 							if validateExec {
 								ag.active.checkObjectAppend(o)
 							}
@@ -2957,7 +2957,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									known = false
 									break
 								}
-								if h = h.Shape().Proto; h == nil {
+								if h = h.Shape().Proto(); h == nil {
 									break
 								}
 								if h == p.RawObject() {
@@ -3195,7 +3195,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 																	known = false
 																	break
 																}
-																if h = h.Shape().Proto; h == nil {
+																if h = h.Shape().Proto(); h == nil {
 																	break
 																}
 																if h == p.RawObject() {
@@ -3470,8 +3470,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							if ag.ProtoElemsDirty() {
 								// The summary may describe an indexed prototype in a different chain.
 								a := r.Intrinsic(storage.IntrinsicArrayPrototype)
-								p := a.Shape().Proto
-								if p != r.Intrinsic(storage.IntrinsicObjectPrototype) || p.Shape().Proto != nil ||
+								p := a.Shape().Proto()
+								if p != r.Intrinsic(storage.IntrinsicObjectPrototype) || p.Shape().Proto() != nil ||
 									a.Raw().ElemCount() != 0 || p.Raw().ElemCount() != 0 || a.Raw().NumCount() != 0 || p.Raw().NumCount() != 0 ||
 									(a.Flags()|p.Flags())&storage.ObjSparse != 0 {
 									break
@@ -3788,7 +3788,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									o.Raw().SetLength(uint32(j + 1))
 									continue
 								case o.Kind() == storage.KindObject && o.Class() == storage.ClassObject &&
-									o.Shape().Proto == ag.active.realm.Intrinsic(storage.IntrinsicObjectPrototype):
+									o.Shape().Proto() == ag.active.realm.Intrinsic(storage.IntrinsicObjectPrototype):
 									if validateExec {
 										ag.active.checkObjectAppend(o)
 									}
@@ -3946,7 +3946,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						o.Raw().SetLength(uint32(j + 1))
 						continue
 					case o.Kind() == storage.KindObject && o.Class() == storage.ClassObject:
-						if o.Shape().Proto == ag.active.realm.Intrinsic(storage.IntrinsicObjectPrototype) {
+						if o.Shape().Proto() == ag.active.realm.Intrinsic(storage.IntrinsicObjectPrototype) {
 							if validateExec {
 								ag.active.checkObjectAppend(o)
 							}
@@ -5532,7 +5532,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					proto = storage.RawObjectValue(fnCode.Realm.Intrinsic(storage.IntrinsicObjectPrototype))
 				}
 				var shape *storage.Shape
-				if proto.RawObject() == c.Holder && c.Next != nil && c.Next.Realm == fnCode.Realm {
+				if proto.RawObject() == c.Holder && c.Next != nil && c.Next.Realm() == fnCode.Realm {
 					if validateExec {
 						ag.active.checkInstanceShape(fp, pc-2, proto.RawObject(), fnCode.Realm, c.Next)
 					}
@@ -6195,7 +6195,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if step := iteratorPairStepOf(next.RawObject().Fn(), ag.active.realmPart); step != nil {
 				x, y, st = step(storage.IteratorState(it))
 				if st == quiet.PairYielded {
-					pairRealm = it.RawObject().Shape().Realm
+					pairRealm = it.RawObject().Shape().Realm()
 				}
 			} else if next.RawObject() == ag.active.realm.Intrinsic(storage.IntrinsicArrayIteratorPrototypeNext) {
 				// Reading an array entry can run JavaScript. A throwing step finishes the iterator.
@@ -6336,7 +6336,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs = ag.reload(regs, ag.frameBase(), fp)
 		case bytecode.OpDeleteScoped:
 			ag.frames[len(ag.frames)-1].pc = pc
-			ok := ag.active.DeleteProp(regs[i.B].RawObject(), storage.PropKey{Key: fp.Keys[i.C]})
+			ok := ag.active.DeleteProp(regs[i.B].RawObject(), storage.NamedKey(fp.Keys[i.C]))
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = storage.Bool(ok)
 		case bytecode.OpDeleteName:
@@ -6452,7 +6452,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					var ok bool
 					setter, ok = ag.active.setNamed(receiver, name, rhs, site)
 					if !ok && i.Op == bytecode.OpSetPropStrict {
-						ag.active.throwReadOnly(receiver, storage.PropKey{Key: name})
+						ag.active.throwReadOnly(receiver, storage.NamedKey(name))
 					}
 				}
 			case bytecode.OpSetGlobal, bytecode.OpSetGlobalStrict:
@@ -6552,7 +6552,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 								if !proto.IsObject() {
 									proto = storage.RawObjectValue(fnCode.Realm.Intrinsic(storage.IntrinsicObjectPrototype))
 								}
-								if proto.RawObject() == site.Holder && site.Next != nil && site.Next.Realm == fnCode.Realm {
+								if proto.RawObject() == site.Holder && site.Next != nil && site.Next.Realm() == fnCode.Realm {
 									shape := site.Next
 									if fnCode.Caches == nil {
 										fnCode.Prepare()
@@ -7108,10 +7108,10 @@ func (cx *ExecutionContext) tailTypedArray(r *storage.RealmPart, a storage.Value
 	}
 	rcx := cx.contextOf(r)
 	lr := rcx.Lookup(a.RawObject(), rcx.Key(storage.KeyLength))
-	if lr.Kind != storage.LookupSlot {
+	if lr.Kind() != storage.LookupSlot {
 		return nil, 0, false
 	}
-	_, getter, _ := rcx.space.ReadNamedSlot(a.RawObject(), lr.Holder, lr.Prop, nil)
+	_, getter, _ := rcx.space.ReadNamedSlot(a.RawObject(), lr.Holder(), lr.Prop(), nil)
 	if getter != rcx.Intrinsic(storage.IntrinsicTypedArrayPrototypeLengthGetter) {
 		return nil, 0, false
 	}

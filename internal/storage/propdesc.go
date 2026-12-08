@@ -353,7 +353,7 @@ func (o *Object) AccessorAt(slot int32) *accessorPair {
 }
 
 func (o *Object) materializeAccessor(slot int32, a *deferredNativeAccessor) Value {
-	r := o.shape.Realm
+	r := o.shape.realm
 	get := r.NewNativeWithState(a.getName, 0, a.getter, a.state)
 	var set *Object
 	if a.setter != (Native{}) {

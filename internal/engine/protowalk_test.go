@@ -69,6 +69,7 @@ var protoReads = useCounts{
 		"space.endLazyPrototype":  1,
 		"space.markLazyPrototype": 1,
 		"space.setProto":          1,
+		"Shape.Proto":             1,
 	},
 }
 
@@ -106,7 +107,8 @@ var protoQueries = useCounts{
 func TestPrototypeWalks(t *testing.T) {
 	prog := checkProgram(t, "../../...")
 	proto := prog.field(t, "shape", "proto")
-	prog.checkUseCounts(t, "read of a prototype", []types.Object{proto}, protoReads, func(info *types.Info, file *ast.File) map[*ast.Ident]bool {
+	protoObjs := append([]types.Object{proto}, prog.function(t, "Shape.Proto")...)
+	prog.checkUseCounts(t, "read of a prototype", protoObjs, protoReads, func(info *types.Info, file *ast.File) map[*ast.Ident]bool {
 		return storesAndCopies(info, file, proto)
 	})
 	queries := append(prog.function(t, "ExecutionContext.ProtoOf"), prog.function(t, "ExecutionContext.proxyGetPrototypeOf")...)

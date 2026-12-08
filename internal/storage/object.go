@@ -514,7 +514,7 @@ func (o *Object) ensureWeak() *weakEntries {
 // DelegatesPropertyAccess reports whether a lookup must use the object's property operations
 // even when its storage has no matching key.
 func (o *Object) DelegatesPropertyAccess() bool {
-	return o.flags&ObjExotic != 0 && o.shape.Family == DelegatedRoot
+	return o.flags&ObjExotic != 0 && o.shape.family == DelegatedRoot
 }
 
 // IndicesInElements reports whether elems accounts for all own indexed properties.
@@ -604,7 +604,7 @@ const branchedInstanceSlots = 4
 func NewInstance(s *Shape) *Object {
 	var n int
 	var sample bool
-	if s.Transitions.rest.entries != nil {
+	if s.transitions.rest.entries != nil {
 		// The prototype of a subclass also starts with s.
 		n = branchedInstanceSlots
 	} else {
@@ -1020,7 +1020,7 @@ func (sp *Space) markPrototype(o *Object) {
 
 func (o *Object) touchProtoElems() {
 	if o.flags&ObjIsProto != 0 {
-		o.shape.Space.protoElemsDirty = true
+		o.shape.space.protoElemsDirty = true
 	}
 }
 
@@ -1028,8 +1028,8 @@ func (o *Object) touchProtoElems() {
 //
 //go:noinline
 func (sp *Space) SetProto(o *Object, proto *Object) {
-	if o.shape.Proto != proto {
-		sp.rebuildShape(o, proto, o.shape.Family)
+	if o.shape.proto != proto {
+		sp.rebuildShape(o, proto, o.shape.family)
 		sp.protoEpoch++
 		o.touchProtoElems()
 	}
@@ -1040,7 +1040,7 @@ func (o *Object) MakeNonExtensible() {
 	o.ensureUnpacked()
 	o.flags |= ObjNotExtensible
 	// The inline caches that add properties are keyed by shared shapes.
-	if !o.shape.Private {
+	if !o.shape.private {
 		o.shape = o.shape.privateCopyBuilt(true, false, false)
 	}
 }
@@ -1050,18 +1050,18 @@ func (sp *Space) EndLazy(o *Object) {
 	o.class = ClassObject
 	o.SetExtState(nil)
 	o.flags &^= ObjExotic
-	sp.rebuildShape(o, o.shape.Proto, OrdinaryRoot)
+	sp.rebuildShape(o, o.shape.proto, OrdinaryRoot)
 }
 
 // MarkLazyPrototype marks a core built-in prototype whose own methods are populated on first use.
 func (sp *Space) MarkLazyPrototype(o *Object) {
 	o.flags |= ObjExotic
-	sp.rebuildShape(o, o.shape.Proto, DelegatedRoot)
+	sp.rebuildShape(o, o.shape.proto, DelegatedRoot)
 }
 
 // IsLazyPrototype reports whether o is an uninitialized lazy core built-in prototype.
 func (o *Object) IsLazyPrototype() bool {
-	return o.flags&ObjExotic != 0 && o.shape.Family == DelegatedRoot &&
+	return o.flags&ObjExotic != 0 && o.shape.family == DelegatedRoot &&
 		o.class != ClassProxy && o.class != ClassModuleNamespace && o.class != ClassLazy
 }
 
@@ -1088,7 +1088,7 @@ func (sp *Space) EndLazyPrototype(o *Object, family shapeFamily) {
 	if family != LazyFunctionRoot {
 		o.flags &^= ObjExotic
 	}
-	sp.rebuildShape(o, o.shape.Proto, family)
+	sp.rebuildShape(o, o.shape.proto, family)
 }
 
 // HasProperties reports whether o has property storage, which primitive values lack.

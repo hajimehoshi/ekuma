@@ -84,7 +84,7 @@ func (ag *agent) isNamespaceExportKey(o *storage.Object, k storage.PropKey) bool
 	if k.IsSymbol() {
 		return false
 	}
-	return !namespaceOf(o).deferred || k.Key != ag.Key(storage.KeyThen)
+	return !namespaceOf(o).deferred || k.Key() != ag.Key(storage.KeyThen)
 }
 
 // namespaceExports implements GetModuleExportsList: it returns the namespace data of the

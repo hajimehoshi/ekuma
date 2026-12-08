@@ -25,7 +25,7 @@ func NewRegExpObject(s *Shape, state *RegExpState) *Object {
 // RegExpShape returns the shape of a new RegExp object whose prototype is %RegExp.prototype%.
 func (r *RealmPart) RegExpShape() *Shape {
 	proto := r.Intrinsic(IntrinsicRegExpPrototype)
-	if s := r.shapes.regExp; s != nil && s.Proto == proto {
+	if s := r.shapes.regExp; s != nil && s.proto == proto {
 		return s
 	}
 	s := r.ShapeFor(proto).With(r.Key(KeyLastIndex), FlagWritable)
@@ -113,12 +113,12 @@ type originalData struct {
 // and the recorded getter if it is an accessor property.
 func (p *originalProp) find() bool {
 	q, ok := p.holder.shape.Lookup(p.key)
-	if !ok || q.Slot < 0 || q.Flags != p.flags {
+	if !ok || q.slot < 0 || q.flags != p.flags {
 		return false
 	}
-	p.slot = q.Slot
-	if q.Flags&FlagAccessor != 0 {
-		return p.holder.slotAt(int(q.Slot)).Accessor().getter == p.value
+	p.slot = q.slot
+	if q.flags&FlagAccessor != 0 {
+		return p.holder.slotAt(int(q.slot)).Accessor().getter == p.value
 	}
 	return true
 }
@@ -136,12 +136,12 @@ func (r *RealmPart) RecordRegExpOriginals(protoKeys, ctorKeys []*Object) {
 	record := func(holder *Object, keys []*Object) {
 		for _, k := range keys {
 			p, ok := holder.shape.Lookup(k)
-			if !ok || p.Slot < 0 {
+			if !ok || p.slot < 0 {
 				panic("storage: RecordRegExpOriginals: missing property " + k.Text())
 			}
-			v := *holder.slotAt(int(p.Slot))
+			v := *holder.slotAt(int(p.slot))
 			var val *Object
-			if p.Flags&FlagAccessor != 0 {
+			if p.flags&FlagAccessor != 0 {
 				val = v.Accessor().getter
 			} else {
 				val = v.o
@@ -152,9 +152,9 @@ func (r *RealmPart) RecordRegExpOriginals(protoKeys, ctorKeys []*Object) {
 			o.props = append(o.props, originalProp{
 				holder: holder,
 				key:    k,
-				flags:  p.Flags,
+				flags:  p.flags,
 				value:  val,
-				slot:   p.Slot,
+				slot:   p.slot,
 			})
 		}
 	}

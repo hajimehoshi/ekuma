@@ -105,7 +105,7 @@ func (cx *ExecutionContext) defineMappedArgument(o *storage.Object, i uint32, u 
 // which is mapped to a parameter.
 func (cx *ExecutionContext) deleteMappedArgument(o *storage.Object, i uint32) bool {
 	key := cx.IndexName(i)
-	if p, _ := o.Shape().Lookup(key); p.Flags&storage.FlagConfigurable == 0 {
+	if p, _ := o.Shape().Lookup(key); p.Flags()&storage.FlagConfigurable == 0 {
 		return false
 	}
 	cx.Remove(o, key)

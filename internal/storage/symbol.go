@@ -7,6 +7,14 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
+// InitSymbolShape initializes the shared shape used by all symbols in sp.
+func (sp *Space) InitSymbolShape() {
+	sp.symbolShape = &Shape{
+		space: sp,
+		small: []ShapeEntry{},
+	}
+}
+
 // NewSymbol returns a new symbol. desc is its description when hasDesc is set.
 func (sp *Space) NewSymbol(desc wtf8.String, hasDesc bool) *Object {
 	if hasDesc {

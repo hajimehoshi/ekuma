@@ -85,7 +85,7 @@ func (cx *ExecutionContext) getGlobal(key *storage.Object, c *storage.GlobalCach
 	if v, ok := cx.getGlobalLexical(key, c); ok {
 		return v
 	}
-	if p, ok := g.Shape().Lookup(key); ok && p.Flags&storage.FlagAccessor == 0 {
+	if p, ok := g.Shape().Lookup(key); ok && p.Flags()&storage.FlagAccessor == 0 {
 		v := g.SlotValue(p)
 		if v.IsPendingGlobal() {
 			v = cx.readPendingGlobal(g, p, v.PendingGlobalFamily())
@@ -97,14 +97,14 @@ func (cx *ExecutionContext) getGlobal(key *storage.Object, c *storage.GlobalCach
 		r.MaterializePendingGlobalSlot(id, key)
 		return cx.getGlobal(key, c, orUndef, strict)
 	}
-	switch l := quiet.ContextOf(r).LookupNamed(g, key); l.Kind {
+	switch l := quiet.ContextOf(r).LookupNamed(g, key); l.Kind() {
 	case storage.LookupAbsent, storage.LookupNumericMiss:
 		if orUndef {
 			return storage.Undefined
 		}
 		cx.ThrowReferenceError(wtf8.ToValidUTF8(key.Text()) + " is not defined")
 	case storage.LookupSlot:
-		v, getter, _ := cx.readNamedSlot(g, l.Holder, l.Prop, nil)
+		v, getter, _ := cx.readNamedSlot(g, l.Holder(), l.Prop(), nil)
 		if getter != nil {
 			return cx.Call(getter, storage.RawObjectValue(r.GlobalThis()))
 		}
@@ -338,13 +338,13 @@ func (cx *ExecutionContext) getValue(v, k storage.Value) (storage.Value, *storag
 		cx.ThrowTypeError("cannot read properties of " + cx.DisplayString(v) + " (reading '" + cx.DisplayString(k) + "')")
 	}
 	key := cx.QueryKey(k)
-	if key.Key == nil {
-		return cx.getIndex(v, key.Idx)
+	if key.Key() == nil {
+		return cx.getIndex(v, key.Idx())
 	}
-	if key.Idx == storage.MissingKey {
+	if key.Idx() == storage.MissingKey {
 		return cx.getMissing(v, key)
 	}
-	return cx.getNamed(v, key.Key, nil)
+	return cx.getNamed(v, key.Key(), nil)
 }
 
 // setValue stores v[k] = val and returns the setter to call, if any. A store that fails throws
@@ -381,11 +381,11 @@ func (cx *ExecutionContext) storeValue(v, k, val storage.Value) (*storage.Object
 		cx.ThrowTypeError("cannot set properties of " + cx.DisplayString(v) + " (setting '" + cx.DisplayString(k) + "')")
 	}
 	key := cx.ToPropertyKey(k)
-	if key.Key == nil {
-		setter, ok := cx.setIndex(v, key.Idx, val)
+	if key.Key() == nil {
+		setter, ok := cx.setIndex(v, key.Idx(), val)
 		return setter, ok, key
 	}
-	setter, ok := cx.setNamed(v, key.Key, val, nil)
+	setter, ok := cx.setNamed(v, key.Key(), val, nil)
 	return setter, ok, key
 }
 
@@ -514,7 +514,7 @@ func (call defaultHasInstanceCall) run(cx *ExecutionContext, v storage.Value, si
 	if slot != nil && slot.IsObject() {
 		for i := int64(0); h.Class() != storage.ClassProxy; i++ {
 			cx.PollAt(i)
-			h = h.Shape().Proto
+			h = h.Shape().Proto()
 			if h == slot.RawObject() {
 				return true
 			}
@@ -596,7 +596,7 @@ func (cx *ExecutionContext) getPrivate(v storage.Value, name *storage.Object) (s
 		o := cx.privateStorage(v.RawObject())
 		if p, ok := o.Shape().Lookup(name); ok {
 			val := o.SlotValue(p)
-			if p.Flags&storage.FlagAccessor != 0 {
+			if p.Flags()&storage.FlagAccessor != 0 {
 				g := val.Accessor().Getter()
 				if g == nil {
 					cx.ThrowTypeError("'#" + wtf8.ToValidUTF8(name.Text()) + "' was defined without a getter")
@@ -615,7 +615,7 @@ func (cx *ExecutionContext) setPrivate(v storage.Value, name *storage.Object, va
 	if v.IsObject() {
 		o := cx.privateStorage(v.RawObject())
 		if p, ok := o.Shape().Lookup(name); ok {
-			if p.Flags&storage.FlagAccessor != 0 {
+			if p.Flags()&storage.FlagAccessor != 0 {
 				s := o.SlotValue(p).Accessor().Setter()
 				if s == nil {
 					cx.ThrowTypeError("'#" + wtf8.ToValidUTF8(name.Text()) + "' was defined without a setter")
@@ -900,7 +900,7 @@ func (cx *ExecutionContext) defineClassElement(this storage.Value, e *storage.Cl
 	case bytecode.ElemGetter, bytecode.ElemSetter:
 		if this.IsObject() {
 			o := cx.privateStorage(this.RawObject())
-			if p, ok := o.Shape().Lookup(e.Key.RawObject()); ok && p.Flags&storage.FlagAccessor != 0 {
+			if p, ok := o.Shape().Lookup(e.Key.RawObject()); ok && p.Flags()&storage.FlagAccessor != 0 {
 				a := o.SlotValue(p).Accessor()
 				if e.Kind == bytecode.ElemGetter && a.AddGetter(e.Val) {
 					return
@@ -930,7 +930,7 @@ func (cx *ExecutionContext) defineFieldK(o *storage.Object, key *storage.Object,
 		if _, ok := o.Shape().Lookup(key); !ok {
 			old := o.Shape()
 			cx.Add(o, key, val, storage.FlagsData)
-			if !old.Private && !o.Shape().Private {
+			if !old.Private() && !o.Shape().Private() {
 				c.Shape = old
 				c.Kind = storage.CacheAdd
 				c.Next = o.Shape()
@@ -946,13 +946,13 @@ func (cx *ExecutionContext) defineFieldK(o *storage.Object, key *storage.Object,
 func (cx *ExecutionContext) definePublicField(o *storage.Object, k, val storage.Value, c *storage.PropCache) {
 	if o.IsPlainFieldTarget() && o.Shape() == c.Shape && c.Kind == storage.CacheAdd {
 		if validateExec {
-			cx.checkDefineHit(nil, 0, o, cx.ToPropertyKey(k).Key, c.Next)
+			cx.checkDefineHit(nil, 0, o, cx.ToPropertyKey(k).Key(), c.Next)
 		}
 		c.AddTo(o, val)
 		return
 	}
-	if pk := cx.ToPropertyKey(k); pk.Key != nil {
-		cx.defineFieldK(o, pk.Key, val, c)
+	if pk := cx.ToPropertyKey(k); pk.Key() != nil {
+		cx.defineFieldK(o, pk.Key(), val, c)
 		return
 	}
 	cx.defineField(o, k, val)
@@ -1129,10 +1129,10 @@ func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.V
 	var n int
 	if arr.RawObject().Class() == storage.ClassTypedArray {
 		lr := cx.Lookup(arr.RawObject(), cx.Key(storage.KeyLength))
-		if lr.Kind != storage.LookupSlot {
+		if lr.Kind() != storage.LookupSlot {
 			return storage.Undefined, false
 		}
-		_, getter, _ := cx.space.ReadNamedSlot(arr.RawObject(), lr.Holder, lr.Prop, nil)
+		_, getter, _ := cx.space.ReadNamedSlot(arr.RawObject(), lr.Holder(), lr.Prop(), nil)
 		if getter != cx.Intrinsic(storage.IntrinsicTypedArrayPrototypeLengthGetter) {
 			return storage.Undefined, false
 		}
@@ -1627,6 +1627,6 @@ func (cx *ExecutionContext) deleteName(key *storage.Object) bool {
 
 // BoundFunctionCreate implements BoundFunctionCreate. It copies args.
 func (cx *ExecutionContext) BoundFunctionCreate(target *storage.Object, this storage.Value, args []storage.Value) *storage.Object {
-	s := cx.ShapeForRealm(cx.ProtoOf(target), target.Shape().Realm)
+	s := cx.ShapeForRealm(cx.ProtoOf(target), target.Shape().Realm())
 	return storage.NewBoundFunction(s, target, this, args)
 }

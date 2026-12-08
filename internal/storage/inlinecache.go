@@ -46,7 +46,7 @@ func (e *CacheEntry) SetInherited(s *Shape, kind uint8, epoch uint32) {
 	e.Shape = s
 	e.Kind = kind
 	e.Epoch = epoch
-	if s.Private {
+	if s.private {
 		s.renewOnAdd = true
 	}
 }
@@ -165,12 +165,12 @@ func (c *PropCache) Keep(shape *Shape) bool {
 // RememberRead records the location of p for subsequent reads from start's shape.
 func (c *PropCache) RememberRead(sp *Space, start, holder *Object, p Prop) {
 	s := start.shape
-	if s.ReadID == 0 {
+	if s.readID == 0 {
 		if sp.lastReadShapeID == ^uint32(0) {
 			return
 		}
 		sp.lastReadShapeID++
-		s.ReadID = sp.lastReadShapeID
+		s.readID = sp.lastReadShapeID
 	}
 	r := c.Reads
 	if r == nil {
@@ -187,13 +187,13 @@ func (c *PropCache) RememberRead(sp *Space, start, holder *Object, p Prop) {
 		r.Epoch = sp.protoEpoch
 	}
 	var depth int32
-	for h := start; h != holder; h = h.shape.Proto {
+	for h := start; h != holder; h = h.shape.proto {
 		sp.PollAtIndex(int64(depth))
 		depth++
 	}
-	r.Shapes[s.ReadID] = namedRead{
+	r.Shapes[s.readID] = namedRead{
 		Depth: depth,
-		Count: s.Count,
+		Count: s.count,
 		Prop:  p,
 	}
 }
@@ -216,7 +216,7 @@ func (c *PropCache) RememberAbsent(sp *Space, s *Shape) {
 func (c *GlobalCache) Remember(global, holder *Object, p Prop) {
 	c.Holder = global
 	c.Shape = global.shape
-	c.Ref = holder.slotAt(int(p.Slot))
+	c.Ref = holder.slotAt(int(p.slot))
 }
 
 // AddTo adds the property that e, an entry that adds one, remembers to o, whose shape is that of

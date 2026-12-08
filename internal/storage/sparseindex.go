@@ -21,7 +21,7 @@ type sparseIndexCache struct {
 // The result must not be modified.
 func (c *sparseIndexCache) list(o *Object) []uint32 {
 	s := o.shape
-	if c.shape == s && c.count == s.Count {
+	if c.shape == s && c.count == s.count {
 		if ValidateExec {
 			c.checkSparseIndices(s)
 		}
@@ -42,7 +42,7 @@ func (c *sparseIndexCache) list(o *Object) []uint32 {
 			}
 		}
 		c.shape = s
-		c.count = s.Count
+		c.count = s.count
 		c.indices = idxs
 		return idxs
 	}
@@ -57,14 +57,14 @@ func (c *sparseIndexCache) list(o *Object) []uint32 {
 	}
 	slices.Sort(idxs)
 	c.shape = s
-	c.count = s.Count
+	c.count = s.count
 	c.indices = idxs
 	return idxs
 }
 
 // remove updates the cache for the deletion of key from the shape old, which made the shape s.
 func (c *sparseIndexCache) remove(old, s *Shape, key *Object) {
-	if c.shape != old || c.count != old.Count {
+	if c.shape != old || c.count != old.count {
 		return
 	}
 	if key.kind == KindString {
@@ -75,7 +75,7 @@ func (c *sparseIndexCache) remove(old, s *Shape, key *Object) {
 		}
 	}
 	c.shape = s
-	c.count = s.Count
+	c.count = s.count
 }
 
 // maxSparseIndexInserts is the number of new keys above which sparseIndexCache.list rebuilds
@@ -87,30 +87,30 @@ const maxSparseIndexInserts = 16
 // maxSparseIndexInserts.
 func (c *sparseIndexCache) addedKeys(s *Shape, buf []*Object) ([]*Object, bool) {
 	cached, n := c.shape, c.count
-	if cached == nil || s.Count < n {
+	if cached == nil || s.count < n {
 		return nil, false
 	}
-	if s.Private {
+	if s.private {
 		// A private shape only grows in place.
-		if cached != s || s.Count-n > maxSparseIndexInserts {
+		if cached != s || s.count-n > maxSparseIndexInserts {
 			return nil, false
 		}
 		// Without deletions since, the added keys are the last ones.
-		return s.Order[len(s.Order)-int(s.Count-n):], true
+		return s.order[len(s.order)-int(s.count-n):], true
 	}
-	if cached.Private {
+	if cached.private {
 		return nil, false
 	}
-	if s.Count-n > maxSparseIndexInserts {
+	if s.count-n > maxSparseIndexInserts {
 		return nil, false
 	}
 	added := buf
 	t := s
-	for ; t.Count > n; t = t.Parent {
-		if t.Parent == nil {
+	for ; t.count > n; t = t.parent {
+		if t.parent == nil {
 			return nil, false
 		}
-		added = append(added, t.Key)
+		added = append(added, t.key)
 	}
 	if t != cached {
 		return nil, false
@@ -175,7 +175,7 @@ func (r *RealmPart) sparsifyElems(o *Object) bool {
 	}
 	o.flags |= ObjSparse
 	elems = o.detachElems()
-	if live > PrivateShapeThreshold && !o.shape.Private {
+	if live > PrivateShapeThreshold && !o.shape.private {
 		o.MakePrivate()
 	}
 	for idx, e := range elems {
@@ -248,7 +248,7 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 	// Checking only when the number of properties in the shape reaches a power of two bounds
 	// the cost of the checks by that of the additions. The elements would need more than i
 	// slots.
-	if c := int64(o.shape.Count); flags == FlagsData && c&(c-1) == 0 && (int64(len(o.elems))+c)*denseFactor > int64(i) {
+	if c := int64(o.shape.count); flags == FlagsData && c&(c-1) == 0 && (int64(len(o.elems))+c)*denseFactor > int64(i) {
 		r.densify(o)
 	}
 	return true
@@ -266,9 +266,9 @@ func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, hand
 	key := r.IndexKey(i)
 	if key != nil {
 		if p, ok := o.shape.Lookup(key); ok {
-			if p.Flags&(FlagAccessor|FlagWritable) == FlagWritable {
+			if p.flags&(FlagAccessor|FlagWritable) == FlagWritable {
 				val.Seal()
-				*o.slotAt(int(p.Slot)) = val
+				*o.slotAt(int(p.slot)) = val
 				return true, true
 			}
 			return false, false
@@ -312,7 +312,7 @@ func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, hand
 		key = r.IndexName(i)
 	}
 	r.Add(o, key, val, FlagsData)
-	if c := int64(o.shape.Count); c&(c-1) == 0 && (int64(len(o.elems))+c)*denseFactor > int64(i) {
+	if c := int64(o.shape.count); c&(c-1) == 0 && (int64(len(o.elems))+c)*denseFactor > int64(i) {
 		r.densify(o)
 	}
 	return true, true
@@ -322,18 +322,18 @@ func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, hand
 // elems when i is stored next, keeping reverse fills (such as a[--n] = x) in dense storage.
 func promoteReverseFill(o *Object, i uint32, val Value) bool {
 	s := o.shape
-	if s.Private || s.Count != 1 || s.Parent == nil || s.Parent.Count != 0 || s.Key.kind != KindString {
+	if s.private || s.count != 1 || s.parent == nil || s.parent.count != 0 || s.key.kind != KindString {
 		return false
 	}
-	prev, ok := StringIndex(s.Key.Text())
+	prev, ok := StringIndex(s.key.Text())
 	if !ok || prev != i+1 {
 		return false
 	}
-	p, ok := s.Lookup(s.Key)
-	if !ok || p.Flags != FlagsData {
+	p, ok := s.Lookup(s.key)
+	if !ok || p.flags != FlagsData {
 		return false
 	}
-	prevVal := *o.slotAt(int(p.Slot))
+	prevVal := *o.slotAt(int(p.slot))
 	val.Seal()
 	o.ReserveElems(int(o.length))
 	for uint32(len(o.elems)) < i {
@@ -342,7 +342,7 @@ func promoteReverseFill(o *Object, i uint32, val Value) bool {
 	o.pushElem(val)
 	o.pushElem(prevVal)
 	o.ensureArraySlotMeta()
-	o.shape = s.Parent
+	o.shape = s.parent
 	slots := o.detachSlots(0, 0)
 	o.leaveSlots(slots)
 	o.flags &^= ObjSparse
@@ -354,14 +354,14 @@ func promoteReverseFill(o *Object, i uint32, val Value) bool {
 // removed value. It reports false and leaves o unchanged when the general shift path is needed.
 func (r *RealmPart) ShiftSparseElements(o *Object) (Value, bool) {
 	if o.kind != KindArray || o.flags&(ObjSparse|ObjExotic|ObjIsProto|ObjNotExtensible|ObjFrozenLength) != ObjSparse ||
-		len(o.elems) != 0 || !o.shape.Private || !o.InheritsNoIndex() {
+		len(o.elems) != 0 || !o.shape.private || !o.InheritsNoIndex() {
 		return Undefined, false
 	}
 	if o.length == 0 {
 		return Undefined, true
 	}
 	old := o.shape
-	for slot, k := range old.Order {
+	for slot, k := range old.order {
 		r.PollAtIndex(int64(slot))
 		if k == nil {
 			continue
@@ -372,45 +372,45 @@ func (r *RealmPart) ShiftSparseElements(o *Object) (Value, bool) {
 		if _, ok := StringIndex(k.Text()); !ok {
 			return Undefined, false
 		}
-		if old.Table[k].Flags != FlagsData {
+		if old.table[k].flags != FlagsData {
 			return Undefined, false
 		}
 	}
 	o.ensureArraySlotMeta()
 	s := old.handOver()
 	o.shape = s
-	clear(s.Table)
+	clear(s.table)
 	first := Undefined
-	for slot, k := range s.Order {
+	for slot, k := range s.order {
 		if k == nil {
 			continue
 		}
 		idx, _ := StringIndex(k.Text())
 		if idx == 0 {
 			first = *o.slotAt(slot)
-			s.Order[slot] = nil
+			s.order[slot] = nil
 			*o.slotAt(slot) = Value{}
-			s.Count--
+			s.count--
 			continue
 		}
 		nk := r.IndexName(idx - 1)
-		s.Order[slot] = nk
-		s.Table[nk] = Prop{
-			Slot:  int32(slot),
-			Flags: FlagsData,
+		s.order[slot] = nk
+		s.table[nk] = Prop{
+			slot:  int32(slot),
+			flags: FlagsData,
 		}
 	}
-	n := len(s.Order)
-	for n > 0 && s.Order[n-1] == nil {
+	n := len(s.order)
+	for n > 0 && s.order[n-1] == nil {
 		n--
 	}
-	s.Order = s.Order[:n]
+	s.order = s.order[:n]
 	o.truncateSlots(n)
-	if n-int(s.Count) > int(s.Count) {
+	if n-int(s.count) > int(s.count) {
 		o.compact()
 	}
 	o.shrinkPrivate()
-	if s.Count == 0 {
+	if s.count == 0 {
 		o.flags &^= ObjSparse
 	}
 	o.length--
@@ -429,14 +429,14 @@ func (r *RealmPart) densify(o *Object) {
 	s := o.shape
 	var root *Shape
 	var base int
-	if s.Private {
-		root = r.RootShape(s.Proto, s.Realm, s.Family)
+	if s.private {
+		root = r.RootShape(s.proto, s.realm, s.family)
 	} else {
 		root = s
-		for root.Parent != nil {
-			root = root.Parent
+		for root.parent != nil {
+			root = root.parent
 		}
-		base = int(root.Count)
+		base = int(root.count)
 	}
 	keys := s.Keys()
 	var count int64
@@ -452,7 +452,7 @@ func (r *RealmPart) densify(o *Object) {
 		if j < base {
 			return
 		}
-		if p, _ := s.Lookup(k); p.Flags != FlagsData {
+		if p, _ := s.Lookup(k); p.flags != FlagsData {
 			return
 		}
 		count++
@@ -482,11 +482,11 @@ func (r *RealmPart) densify(o *Object) {
 		p, _ := s.Lookup(k)
 		if k.kind == KindString {
 			if i, ok := StringIndex(k.Text()); ok {
-				o.elems[i] = slots[p.Slot]
+				o.elems[i] = slots[p.slot]
 				continue
 			}
 		}
-		r.Add(o, k, slots[p.Slot], p.Flags)
+		r.Add(o, k, slots[p.slot], p.flags)
 	}
 	o.leaveSlots(slots)
 	o.flags &^= ObjSparse

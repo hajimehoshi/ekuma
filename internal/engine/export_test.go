@@ -31,7 +31,7 @@ func InternedCount(cx *ExecutionContext) int {
 // ObjectTransitionCount returns the number of transitions from the empty shape of the objects
 // whose prototype is %Object.prototype%.
 func ObjectTransitionCount(cx *ExecutionContext) int {
-	return cx.realm.ObjectShape().Transitions.Len()
+	return cx.realm.ObjectShape().TransitionCount()
 }
 
 // ElementStorage returns the number of values that the storage of the elements of the object
@@ -465,7 +465,7 @@ func holderName(cx *ExecutionContext, o *storage.Object) string {
 		return string(o.Fn().NativeName()) + "."
 	}
 	if v, ok := storage.DiagnosticDataProperty(o, cx.Key(storage.KeyConstructor)); ok && v.RawObject().Fn() != nil {
-		if d, ok := cx.GetOwnProperty(v.RawObject(), storage.PropKey{Key: cx.Key(storage.KeyPrototype)}); ok && d.Value().RawObject() == o {
+		if d, ok := cx.GetOwnProperty(v.RawObject(), storage.NamedKey(cx.Key(storage.KeyPrototype))); ok && d.Value().RawObject() == o {
 			return string(v.RawObject().Fn().NativeName()) + ".prototype."
 		}
 	}
@@ -639,5 +639,5 @@ func RegExpCacheLen(cx *ExecutionContext) int {
 
 // PrivateOrderCap returns the capacity of the Order slice of a private-shaped object.
 func PrivateOrderCap(v storage.Value) int {
-	return cap(v.RawObject().Shape().Order)
+	return v.RawObject().Shape().OrderCap()
 }
