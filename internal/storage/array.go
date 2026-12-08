@@ -956,7 +956,7 @@ func (r *RealmPart) AppendStringElements(o *Object, v Value) {
 	}
 	unitLen := v.StringLength()
 	o.ReserveElems(unitLen)
-	if v.O.Flags()&(ObjASCIIKnown|ObjASCII) == ObjASCIIKnown|ObjASCII {
+	if v.IsASCII() {
 		for i := 0; i < len(text); i++ {
 			r.PollAtIndex(int64(i))
 			o.pushElem(Character(text[i]))

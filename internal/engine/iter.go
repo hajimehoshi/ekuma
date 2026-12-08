@@ -621,10 +621,11 @@ func (cx *ExecutionContext) appendIterable(o *storage.Object, v storage.Value, l
 		if cx.InterruptFlag.Load() {
 			cx.Poll()
 		}
-		isASCII := v.O.Flags()&(storage.ObjASCIIKnown|storage.ObjASCII) == storage.ObjASCIIKnown|storage.ObjASCII
+		isASCII := v.IsASCII()
 		unitLen := v.StringLength()
 		if limit >= 0 && int64(o.ElemCount())+int64(unitLen) > int64(limit) {
-			if isASCII && cx.NoArrayIteratorReturn(cx.Intrinsic(storage.IntrinsicStringIteratorPrototype)) {
+			if (isASCII || int64(o.ElemCount())+(int64(unitLen)+1)/2 > int64(limit)) &&
+				cx.NoArrayIteratorReturn(cx.Intrinsic(storage.IntrinsicStringIteratorPrototype)) {
 				cx.ThrowRangeError("too many arguments")
 			}
 		} else {
