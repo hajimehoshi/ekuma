@@ -701,6 +701,10 @@ func (cx *ExecutionContext) protect(f func()) (ok bool) {
 	saved := cx.active
 	defer func() {
 		if r := recover(); r != nil {
+			if r == any(regexp.ErrStackOverflow) {
+				cx.thrown = storage.Value{O: cx.active.newError(ErrorKindRange, "maximum call stack size exceeded")}
+				r = any(errThrow)
+			}
 			if r != any(errThrow) {
 				panic(r)
 			}

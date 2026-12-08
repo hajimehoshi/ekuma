@@ -5,6 +5,7 @@ package regexp
 
 import (
 	"cmp"
+	"errors"
 	"math/bits"
 	"slices"
 	"strings"
@@ -12,6 +13,12 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
+
+// ErrStackOverflow is panicked by [Matcher] when its backtracking stack exceeds the limit.
+var ErrStackOverflow = errors.New("regexp: backtrack stack overflow")
+
+// defaultMaxStack is the maximum number of backtracking stack frames (about 96 MiB at 24 B/frame).
+const defaultMaxStack = 4 << 20
 
 // Positions.
 //
@@ -47,6 +54,10 @@ type Matcher struct {
 	stack []frame
 	looks []int
 	out   []int
+
+	// MaxStack is the backtracking stack frame limit. A non-positive value uses the default.
+	MaxStack int
+	maxStack int
 
 	// dirty is the number of the first captures in the capacity of caps that may hold anything but
 	// -1. The others hold -1, but for the start of the match.
@@ -806,16 +817,31 @@ func (m *Matcher) isWordAt(r rune, extended bool) bool {
 
 var wordASCII = newClass(wordSet).ascii
 
+//go:noinline
+func (m *Matcher) stackOverflow() {
+	m.stack = nil
+	panic(ErrStackOverflow)
+}
+
 func (m *Matcher) push(f frame) {
+	if len(m.stack) >= m.maxStack {
+		m.stackOverflow()
+	}
 	m.stack = append(m.stack, f)
 }
 
 func (m *Matcher) setCap(i, pos int) {
+	if len(m.stack) >= m.maxStack {
+		m.stackOverflow()
+	}
 	m.stack = append(m.stack, frame{kind: fCap, n: i, pos: m.caps[i]})
 	m.caps[i] = pos
 }
 
 func (m *Matcher) setReg(i, v int) {
+	if len(m.stack) >= m.maxStack {
+		m.stackOverflow()
+	}
 	m.stack = append(m.stack, frame{kind: fReg, n: i, pos: m.regs[i]})
 	m.regs[i] = v
 }
@@ -846,6 +872,10 @@ func (m *Matcher) run(prog *program, pos int) bool {
 	m.dirty = len(m.caps)
 	m.stack = m.stack[:0]
 	m.looks = m.looks[:0]
+	m.maxStack = m.MaxStack
+	if m.maxStack <= 0 {
+		m.maxStack = defaultMaxStack
+	}
 	insts := prog.insts
 	uni := prog.unicode
 	s := m.s
@@ -1152,6 +1182,10 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 	m.dirty = len(m.caps)
 	m.stack = m.stack[:0]
 	m.looks = m.looks[:0]
+	m.maxStack = m.MaxStack
+	if m.maxStack <= 0 {
+		m.maxStack = defaultMaxStack
+	}
 	insts := prog.insts
 	uni := prog.unicode
 	s := m.s
@@ -1497,6 +1531,9 @@ func (m *Matcher) repEnd(in *inst, pos int) bool {
 			// compact fRepSkip frame below sub's own frames so backtracking replays iterations
 			// min-1..c+1 (skipping O_1) before unwinding iteration c.
 			tailLen := len(m.stack) - bodyMark
+			if len(m.stack)+2 > m.maxStack {
+				m.stackOverflow()
+			}
 			m.stack = append(m.stack, frame{}, frame{})
 			copy(m.stack[bodyMark+2:], m.stack[bodyMark:bodyMark+tailLen])
 			m.stack[bodyMark] = frame{kind: fReg, n: r, pos: c}

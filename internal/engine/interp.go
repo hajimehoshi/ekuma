@@ -14,6 +14,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
+	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -4211,6 +4212,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 	defer func() {
 		if r := recover(); r != nil {
+			if r == any(regexp.ErrStackOverflow) {
+				ag.thrown = storage.Value{O: ag.active.newError(ErrorKindRange, "maximum call stack size exceeded")}
+				r = any(errThrow)
+			}
 			if r != any(errThrow) {
 				panic(r)
 			}
@@ -6799,6 +6804,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		if v, st := ag.unwind(stop); st != execCatch {
 			return v, st
 		}
+		if ag.InterruptFlag.Load() {
+			ag.Poll()
+		}
 		{
 			fr := &ag.frames[len(ag.frames)-1]
 			fp = fr.fp
@@ -6963,10 +6971,14 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			if !this.IsCallable() {
 				return f, this, argBase, argc
 			}
-			var plainArr *storage.Object
-			var list []storage.Value
+			thisArg := storage.Undefined
+			if argc > 0 {
+				thisArg = cx.stack[argBase]
+			}
+			var a storage.Value
+			hasList := false
 			if argc > 1 {
-				if a := cx.stack[argBase+1]; !a.IsNullish() {
+				if a = cx.stack[argBase+1]; !a.IsNullish() {
 					if !a.IsObject() {
 						return f, this, argBase, argc
 					}
@@ -6976,39 +6988,22 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 							rcx.ThrowRangeError("too many arguments")
 						})
 					}
-					if a.O.ElementsPlain() {
-						plainArr = a.O
-					} else {
-						prevSP := cx.sp
-						if argBase+argc > cx.sp {
-							cx.ensureStack(argBase + argc)
-							cx.sp = argBase + argc
-						}
-						list = cx.tailArrayLike(r, a)
-						cx.sp = prevSP
-					}
+					hasList = true
 				}
 			}
 			if r != cx.realmPart {
 				cx = cx.contextOf(r)
 			}
-			f, this = this.O, storage.Undefined
-			if argc > 0 {
-				this = cx.stack[argBase]
-			}
+			f, this = this.O, thisArg
 			argBase = cx.sp
-			if plainArr != nil {
-				argc = plainArr.ElemCount()
+			if !hasList {
+				argc = 0
+			} else if a.O.ElementsPlain() {
+				argc = a.O.ElemCount()
 				cx.ensureStack(argBase + argc)
-				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], plainArr)
+				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], a.O)
 			} else {
-				argc = len(list)
-				cx.ensureStack(argBase + argc)
-				if argc > storage.PollChunk {
-					CopyPolled(cx, cx.stack[argBase:argBase+argc], list)
-				} else {
-					copy(cx.stack[argBase:], list)
-				}
+				argc = cx.tailArrayLike(r, a, argBase)
 			}
 			continue
 		case r.Intrinsics[storage.IntrinsicReflectApply]:
@@ -7027,36 +7022,17 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 					rcx.ThrowRangeError("too many arguments")
 				})
 			}
-			var plainArr *storage.Object
-			var list []storage.Value
-			if a.O.ElementsPlain() {
-				plainArr = a.O
-			} else {
-				prevSP := cx.sp
-				if argBase+argc > cx.sp {
-					cx.ensureStack(argBase + argc)
-					cx.sp = argBase + argc
-				}
-				list = cx.tailArrayLike(r, a)
-				cx.sp = prevSP
-			}
 			if r != cx.realmPart {
 				cx = cx.contextOf(r)
 			}
 			f, this = target.O, thisArg
 			argBase = cx.sp
-			if plainArr != nil {
-				argc = plainArr.ElemCount()
+			if a.O.ElementsPlain() {
+				argc = a.O.ElemCount()
 				cx.ensureStack(argBase + argc)
-				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], plainArr)
+				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], a.O)
 			} else {
-				argc = len(list)
-				cx.ensureStack(argBase + argc)
-				if argc > storage.PollChunk {
-					CopyPolled(cx, cx.stack[argBase:argBase+argc], list)
-				} else {
-					copy(cx.stack[argBase:], list)
-				}
+				argc = cx.tailArrayLike(r, a, argBase)
 			}
 			continue
 		}
@@ -7065,9 +7041,9 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 	return f, this, argBase, argc
 }
 
-// tailArrayLike implements CreateListFromArrayLike for an object v in the realm r during tail call
-// unwrapping.
-func (cx *ExecutionContext) tailArrayLike(r *storage.RealmPart, v storage.Value) []storage.Value {
+// tailArrayLike implements CreateListFromArrayLike for an object v in the realm r during
+// tail call unwrapping, writing the elements directly into the stack starting at dstBase.
+func (cx *ExecutionContext) tailArrayLike(r *storage.RealmPart, v storage.Value, dstBase int) int {
 	rcx := cx.contextOf(r)
 	if prev := rcx.activate(); prev != rcx {
 		defer prev.activate()
@@ -7076,12 +7052,33 @@ func (cx *ExecutionContext) tailArrayLike(r *storage.RealmPart, v storage.Value)
 	if n > MaxCallArgs {
 		rcx.ThrowRangeError("too many arguments")
 	}
-	list := make([]storage.Value, 0, InitialArrayLikeCap(n))
-	for i := range n {
-		rcx.PollStep()
-		list = append(list, rcx.Index(v, uint32(i)))
+	if n == 0 {
+		return 0
 	}
-	return list
+	total := int(n)
+	prevSP := cx.sp
+	defer func() {
+		cx.sp = prevSP
+	}()
+	reserved := InitialArrayLikeCap(n)
+	if ta, ok := v.O.TypedArrayState(); ok {
+		if taLen, ok := ta.Length(); ok && total <= taLen {
+			reserved = total
+		}
+	}
+	cx.ensureStack(dstBase + reserved)
+	cx.sp = dstBase + reserved
+	for i := range total {
+		rcx.PollStep()
+		if i == reserved {
+			reserved = min(reserved*2, total)
+			cx.ensureStack(dstBase + reserved)
+			cx.sp = dstBase + reserved
+		}
+		val := rcx.Index(v, uint32(i))
+		cx.stack[dstBase+i] = val
+	}
+	return total
 }
 
 // replaceFrame pushes a frame of f at start for the argc arguments at argBase on the stack,
