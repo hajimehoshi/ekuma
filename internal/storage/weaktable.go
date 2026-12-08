@@ -30,7 +30,8 @@ type weakTableKeys struct {
 	entries map[weak.Pointer[weakEntries]]struct{}
 	sweepAt int
 
-	// room is the largest number of entries that a check has seen since entries was made.
+	// room is the largest number of entries that a check has seen since entries was made, or the
+	// size that a shrink made entries with if that is larger.
 	room  int
 	usage weakUsage
 }
@@ -96,9 +97,9 @@ func (u *weakUsage) inserted() bool {
 	return u.inserts&(weakCheckInterval-1) == 0
 }
 
-// recentInserts returns the insertions since the last call that returned them, and reports
-// whether a whole cycle of garbage collection has passed since then. Only a call that reports
-// true starts a new count.
+// recentInserts reports whether a whole cycle of garbage collection has passed since the last
+// call that reported true, and if so returns the insertions since that call and starts a new
+// count.
 func (u *weakUsage) recentInserts() (int, bool) {
 	epoch := currentGCEpoch()
 	if epoch-u.checked < 2 {
@@ -268,7 +269,7 @@ const minWeakPrimSlots = 16
 const minShrinkWeakPrimSlots = 64
 
 // weakPrimRoom returns the number of entries that a table with the given number of slots holds
-// until its next rebuild.
+// before its slots grow or are rebuilt.
 func weakPrimRoom(slots int) int {
 	return slots * 7 / 10
 }
@@ -377,7 +378,7 @@ func (p *weakPrims) rebuild(recent int, shrink bool) {
 	} else {
 		clear(p.slots)
 	}
-	// No entry is stored past the room before the next rebuild.
+	// No entry is stored past the room of these slots until they grow or are rebuilt.
 	if n := weakPrimBlockCount(weakPrimRoom(size)); n < len(p.blocks) {
 		clear(p.blocks[n:])
 		p.blocks = p.blocks[:n]

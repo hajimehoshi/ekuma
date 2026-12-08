@@ -31,8 +31,8 @@ import (
 // list without being notified.
 //
 // A waiter of Atomics.waitAsync that another agent notifies is posted to the mailbox of its agent,
-// which resolves its promise on its own goroutine: at its next poll for an interruption, when
-// it runs the jobs, or in [agent.AwaitJobs].
+// which resolves its promise on its own goroutine when it runs the jobs. [agent.AwaitJobs] returns
+// when the mailbox holds such a waiter.
 //
 // The agent has no timers. A timeout job runs when the jobs run after its time: whenever the
 // promise jobs are drained, the waiters whose time has passed are notified with "timed-out".

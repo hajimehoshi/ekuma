@@ -419,7 +419,8 @@ func formatPow2Radix(n float64, radix int) wtf8.String {
 }
 
 // formatSmallRadix formats a positive non-integer float64 in a non-power-of-two radix using
-// uint64 arithmetic when the binary exponent is in [-60, -1].
+// uint64 arithmetic. It reports false for a value outside [2^-8, 2^52) and when the digits
+// cannot be produced exactly this way.
 func formatSmallRadix(n float64, radix int) (wtf8.String, bool) {
 	b := math.Float64bits(n)
 	expBits := int((b >> 52) & 0x7ff)

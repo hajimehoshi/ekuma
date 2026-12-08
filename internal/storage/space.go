@@ -29,8 +29,8 @@ type Space struct {
 	// were not found point.
 	MissHolder *Object
 
-	// ProtoEpoch changes whenever the properties or the prototype of a prototype object change,
-	// or its slots move.
+	// ProtoEpoch changes whenever the prototype of an object changes, the properties of a
+	// prototype object change, or the slots of a prototype object move.
 	ProtoEpoch uint32
 
 	// ProtoElemsDirty is set if a prototype may have had a stored index or changed its own

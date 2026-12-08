@@ -248,8 +248,8 @@ func (cx *ExecutionContext) getNamedAtSite(v storage.Value, key *storage.Object,
 	return cx.getNamed(v, key, c)
 }
 
-// getNamed returns the named property key of v. When the property is an accessor with a getter,
-// getNamed returns the getter instead and the caller has to call it with v as this.
+// getNamed returns the named property key of v. A non-nil getter is one that getNamed did not
+// call; the caller has to call it with v as this.
 // getNamed fills c, which may be nil, when the lookup can be repeated from the cache.
 func (cx *ExecutionContext) getNamed(v storage.Value, key *storage.Object, c *storage.PropCache) (val storage.Value, getter *storage.Object) {
 	if o := v.O; o != nil && o.Class == storage.ClassProxy {
@@ -790,8 +790,8 @@ func (cx *ExecutionContext) toArrayLength(val storage.Value) uint32 {
 	return u
 }
 
-// setIndex stores val as the property of v whose key is the array index i.
-// The results are those of setNamed.
+// setIndex stores val as the property of v whose key is the array index i. It calls any setter
+// itself, so setter is always nil. ok is false when the store was refused.
 func (cx *ExecutionContext) setIndex(v storage.Value, i uint32, val storage.Value) (setter *storage.Object, ok bool) {
 	o := v.O
 	if o == nil || o.Kind < storage.KindFirstObject {

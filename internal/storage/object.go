@@ -283,8 +283,9 @@ type objectTail struct {
 	Fn *Function
 
 	// Ext is the internal state of a built-in object or the push size hint of a closure.
-	// For a string that is not interned it is the interned string with the same content,
-	// once that was looked up.
+	// For a string it is the [DequeBuf] whose both ends the string is, or, for a string that is
+	// not interned, the interned string with the same content once that was looked up. For a
+	// symbol it is true when the symbol has a description.
 	// When the object has side data, Ext is its *ObjectMeta, or *weakEntries when it only has
 	// weak collection entries, which holds the internal state instead. See [Object.ExtState]
 	// and [Object.Meta].
@@ -500,7 +501,8 @@ func (o *Object) IndicesInElements() bool {
 
 // HasSpecialNamedProperties reports whether o's named properties cannot be resolved or mutated
 // through its shape alone: exotic objects (proxies, lazy objects/prototypes, functions,
-// namespaces, arguments) and global objects with pending lazy built-ins.
+// namespaces, arguments) and the global object and the global lexical bindings object of a
+// realm.
 func (o *Object) HasSpecialNamedProperties() bool {
 	return o.flags&ObjExotic != 0 || o.Pinned&PinnedGlobalSlots != 0
 }

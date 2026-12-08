@@ -62,8 +62,8 @@ func (q Context) InheritsMethod(o, proto, key, method *storage.Object) bool {
 	return o.InheritsMethod(proto, key, method)
 }
 
-// AssignDataProperties copies the own enumerable properties of from to the empty object to as
-// Object.assign does, when that is known to run no code, and reports whether it did.
+// AssignDataProperties copies the own enumerable properties of from to to as Object.assign does,
+// when that is known to run no code, and reports whether it did.
 func (q Context) AssignDataProperties(to, from *storage.Object) bool {
 	return q.Realm.AssignDataProperties(to, from)
 }

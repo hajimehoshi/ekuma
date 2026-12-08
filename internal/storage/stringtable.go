@@ -263,7 +263,8 @@ func (t *stringTable) add(s wtf8.String, stringShape *Shape) *Object {
 }
 
 const (
-	// internedMinSweep is the number of interned strings below which the table is not swept.
+	// internedMinSweep is the minSweep with which strings are put into the table. Below it, the
+	// table is swept only when internedBytesMinSweep bytes of strings were added.
 	internedMinSweep = 1 << 10
 
 	// internedBytesMinSweep is the accumulated key byte budget that triggers a sweep of dead

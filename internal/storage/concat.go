@@ -13,9 +13,10 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// ConcatCount counts the concatenations in a row that made a string, each up to [BufferAfter]:
-// in its low bits those whose left operand was the result of the one before, and from
-// [PrependShift] on those whose right operand was.
+// ConcatCount counts the concatenations in a row that made a string, each count up to
+// [BufferAfter]: in its low bits those whose left operand was the result of the one before, from
+// [PrependShift] on those whose right operand was, and above those the two-sided steps
+// ([ConcatCount.Both]).
 type ConcatCount uint8
 
 const (
@@ -315,7 +316,7 @@ func (r *RealmPart) NewConcatenatedString(s wtf8.String, count ConcatCount) Valu
 	}
 }
 
-// NewTailString allocates a builder tail textObject from the realm's chunked slab.
+// NewTailString returns the string s with flags as the tail of sb.
 func (r *RealmPart) NewTailString(s wtf8.String, flags uint8, sb *StringBuf) Value {
 	if len(r.tailSlab) == 0 {
 		r.tailSlab = make([]textObject, 64)
@@ -333,8 +334,9 @@ func (r *RealmPart) NewTailString(s wtf8.String, flags uint8, sb *StringBuf) Val
 	return Value{O: newText(t)}
 }
 
-// ExtendTailASCII appends the unreversed ASCII string b to the builder tail a, updating a in place
-// when exclusive and ObjExclusive, or returning a new slab-allocated prefix-sharing tail view.
+// ExtendTailASCII appends the unreversed ASCII string b to the ASCII builder tail a and returns
+// the result: a itself when exclusive is set and a is marked [ObjExclusive], and a new tail
+// otherwise. It reports false when it cannot append that way.
 func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, bool) {
 	if a.flags&(ObjASCIIKnown|ObjASCII|ObjReversed) != ObjASCIIKnown|ObjASCII {
 		return Value{}, false
@@ -390,7 +392,7 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 }
 
 // ConcatASCIIStringsFromArray joins first and the elements of the plain dense array arr when all
-// parts are unreversed ASCII strings, using a single-pass stack buffer for results <= 256 bytes.
+// parts are unreversed ASCII strings, and reports whether it did.
 func (r *RealmPart) ConcatASCIIStringsFromArray(first Value, arr *Object) (Value, bool) {
 	if arr.Kind != KindArray || arr.flags&(ObjSparse|ObjExotic) != 0 || arr.isPacked() || int(arr.length) != len(arr.elems) {
 		return Value{}, false

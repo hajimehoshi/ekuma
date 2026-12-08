@@ -1330,8 +1330,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpSetIndex, bytecode.OpSetIndexStrict:
-			// OpSetIndexInt's case at the end of this switch has the same fast paths for the key in
-			// the instruction; a change to one belongs in the other.
+			// OpSetIndexInt's case below has these fast paths for the key in the instruction, apart
+			// from the append to packed ints and the typed arrays other than Int32Array,
+			// Uint32Array and Float64Array; a change to a shared one belongs in both.
 			v, k, rhsReg := regs[i.A], regs[i.B], i.C
 			if o := v.O; o != nil && k.O == storage.NumberObject {
 				j := int(k.N)
@@ -3556,9 +3557,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpReturn, bytecode.OpReturnUndef:
-			// The frame is popped as in the OpReturn case in exec, which handles generators,
-			// upvalues to close, the return out of the loop and a change of realm; a change to
-			// the popping belongs in both. The open upvalues are sorted by stack index, so
+			// The frame is popped as in the OpReturn case in exec, which handles the check for an
+			// interruption, generators, upvalues to close, the return out of the loop and a
+			// change of realm; a change to the popping belongs in both. The open upvalues are sorted by stack index, so
 			// none refers to the registers of the frame when the last one lies below them.
 			// The value is read before the tests, so that the instruction need not stay in
 			// registers across them.
@@ -3750,7 +3751,9 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 			}
 		case bytecode.OpSetIndexInt, bytecode.OpSetIndexIntStrict:
-			// The fast paths of OpSetIndex's case, in the same order, for the key b.
+			// The fast paths of OpSetIndex's case, in the same order, for the key b, without the
+			// append to packed ints and with only the typed arrays of Int32, Uint32 and Float64
+			// elements, whose store also does a fused store of the next instruction.
 			j, rhsReg, fuse := int(i.B), i.C, i.FuseNext
 			if o := regs[i.A].O; o != nil {
 				if o.Pinned&storage.PackedMask != 0 {

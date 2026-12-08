@@ -32,13 +32,13 @@ import (
 // A *storage.DequeBuf whose contents are the string makes the string both ends of its builder: a
 // concatenation that appends or prepends to it writes the other operand at that end of the
 // builder, and the result becomes both ends in its place. Only the string at both ends refers to
-// its builder. A concatenation makes such a builder when it extends a string that earlier ones
-// extended on both sides, prepends to a tail, or puts a tail or a string that earlier ones
-// extended between two other strings.
+// its builder. A concatenation makes such a builder when its result has at least
+// [storage.MinBufferedLength] bytes and the two-sided count ([storage.ConcatCount.Both]) of an
+// operand, or of the middle one of three, has reached [storage.BufferAfter].
 //
 // A storage.ConcatCount counts the concatenations in a row that made the string without a builder.
 
-// Both counts of a storage.ConcatCount must fit in their bits.
+// Each count of a storage.ConcatCount must fit in its bits.
 const _ uint = 1<<storage.PrependShift - 1 - uint(storage.BufferAfter)
 
 const minExclusiveCapacity = 64

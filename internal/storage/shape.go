@@ -673,7 +673,9 @@ func (sp *Space) ShapeForRealm(proto *Object, r *RealmPart) *Shape {
 	return proto.ensureMeta().protoShapes.forRealm(sp, proto, r, OrdinaryRoot)
 }
 
-// RootShape selects the tree of layouts shared by receivers of this family, prototype and realm.
+// RootShape returns the root shape for receivers of family with the prototype proto in r.
+// Receivers of a family before [DelegatedRoot] share it; each call for another family makes a
+// new one.
 func (sp *Space) RootShape(proto *Object, r *RealmPart, family shapeFamily) *Shape {
 	if family == OrdinaryRoot {
 		return sp.ShapeForRealm(proto, r)
@@ -760,8 +762,9 @@ func (o *Object) compact() {
 
 const minPrivateShrinkCap = 64
 
-// shrinkPrivate rebuilds the table, order slice, and slot buffer of a private shape when
-// fewer than a quarter of their capacity is in use.
+// shrinkPrivate rebuilds the table and order slice of o's private shape when the order slice has
+// a capacity of at least minPrivateShrinkCap and at most a quarter of it is in use, and then the
+// slot buffer of o under the same rule.
 func (o *Object) shrinkPrivate() {
 	s := o.shape
 	if cap(s.Order) < minPrivateShrinkCap || len(s.Order) > cap(s.Order)/4 {
@@ -821,7 +824,7 @@ type builtinLayout struct {
 	// building is set between [Space.StartBuiltins] and [Space.FinishBuiltins].
 	building bool
 
-	// Objects are the objects that got a private shape while building.
+	// Objects are the objects that a property addition gave a private shape while building.
 	Objects []*Object
 }
 
@@ -846,8 +849,9 @@ func (sp *Space) FinishBuiltins() {
 	sp.ProtoEpoch++
 }
 
-// shareShape turns the private shape of o into a shared shape without parent that holds all
-// the properties itself, so that inline caches apply to o. The shape must not change afterwards.
+// shareShape turns the private shape of o, unless o is not extensible, into a shared shape
+// without parent that holds all the properties itself, so that inline caches apply to o. The
+// shape must not change afterwards.
 func (o *Object) shareShape() {
 	s := o.shape
 	if !s.Private || o.flags&ObjNotExtensible != 0 {

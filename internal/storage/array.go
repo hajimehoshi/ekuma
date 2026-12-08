@@ -35,7 +35,7 @@ const minShrinkElems = 64
 // the other elements, so that the storage keeps its room for elements added later.
 const shiftCopyElems = 32
 
-// NewArray returns a new array with the given elements, which it keeps.
+// NewArray returns a new array with the given elements, which it may keep.
 func (r *RealmPart) NewArray(elems []Value) *Object {
 	if len(elems) > packElemsThreshold && elems[0].O == NumberObject && allNumeric(&r.Poller, elems) {
 		return r.newPackedFromValues(elems)
@@ -99,8 +99,9 @@ type ArrayBuilder struct {
 	room  int
 	// kind tells which of ints, nums and vals holds the elements.
 	kind itemsStorage
-	// noPromote reports that b has already seen an element incompatible with a narrower storage
-	// (a non-number for itemsBoxed, or a non-int32 number for itemsNums).
+	// noPromote reports that b keeps its kind of storage: it has seen an element incompatible
+	// with a narrower storage (a non-number for itemsBoxed, or a non-int32 number for
+	// itemsNums), or it has taken []float64 elements that are presumed not to be all int32.
 	noPromote bool
 	ints      []int32
 	nums      []float64
@@ -784,12 +785,11 @@ func (o *Object) HolesAreAbsent() bool {
 
 // ArrayProtoPlain is [Object.InheritsNoIndex] for the objects whose prototype is %Array.prototype%,
 // except that it also reports false when %Object.prototype% does not follow in the prototype chain.
-//
-// %Array.prototype% is an array and %Object.prototype% an ordinary object from the start, neither of
-// which can become exotic later.
 func (r *RealmPart) ArrayProtoPlain() bool {
 	plain := !r.ProtoElemsDirty
 	if !plain {
+		// %Array.prototype% is an array and %Object.prototype% an ordinary object from the start,
+		// neither of which can become exotic later.
 		a := r.Intrinsic(IntrinsicArrayPrototype)
 		o := r.Intrinsic(IntrinsicObjectPrototype)
 		plain = a.shape.Proto == o && o.shape.Proto == nil &&
@@ -1195,7 +1195,8 @@ func (o *Object) RemoveFirstElement() (Value, bool) {
 	return o.removeFirstElement(true)
 }
 
-// RemoveFirstElementInPlace is RemoveFirstElement when the array can keep its storage.
+// RemoveFirstElementInPlace is RemoveFirstElement when the array can keep its storage and,
+// if its elements are boxed, [RealmPart.NewElementsPlain] reports true for it.
 func (o *Object) RemoveFirstElementInPlace() (Value, bool) {
 	return o.removeFirstElement(false)
 }
@@ -2270,7 +2271,8 @@ func (r *RealmPart) spliceBoxed(o *Object, start, del int, items []Value) {
 	}
 }
 
-// ReserveElementsForIteration gives dst room to collect the elements of src.
+// ReserveElementsForIteration gives dst room to collect the elements of src, unless the elements
+// of dst are packed.
 func (r *RealmPart) ReserveElementsForIteration(dst, src *Object) {
 	if dst.isPacked() {
 		// Appending grows the numeric storage or unpacks it according to the values read.

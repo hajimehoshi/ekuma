@@ -67,7 +67,7 @@ func (c *funcCache) add(k funcKey, p *storage.FuncProto) {
 }
 
 // evalKey identifies the eval code of a source text at a call site of a direct eval, or of
-// an indirect eval whose ScriptOrModule is script.
+// an indirect eval or ShadowRealm.prototype.evaluate whose referrer is script.
 type evalKey struct {
 	fp     *storage.FuncProto
 	site   int
@@ -75,9 +75,9 @@ type evalKey struct {
 	script *scriptOrModule
 }
 
-// evalCache holds the compiled code of direct and indirect evals. The code depends only on its
-// evalKey, because the call site of a direct eval fixes the scope that the code sees, and the
-// code of an indirect eval sees the global scope.
+// evalCache holds the compiled code of direct and indirect evals and of
+// ShadowRealm.prototype.evaluate. The code depends only on its evalKey, because the call site of
+// a direct eval fixes the scope that the code sees, and the other code sees the global scope.
 type evalCache struct {
 	codes map[evalKey]*storage.FuncProto
 

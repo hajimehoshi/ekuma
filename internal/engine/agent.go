@@ -100,7 +100,8 @@ func (e *InterruptedError) Unwrap() error {
 	return e.Cause
 }
 
-// PanicError is the cause of the end of the module evaluations that a Go panic passed through.
+// PanicError is the cause of a module evaluation that a Go panic rejected: one that the panic
+// unwound, or one whose resumption was among the pending jobs that it discarded.
 type PanicError struct {
 	// Value is the value of the panic.
 	Value any
@@ -133,13 +134,14 @@ func abortCauseForPanic(value any) (error, bool) {
 	}
 }
 
-// Interrupt stops execution with an [InterruptedError] carrying cause at the next loop
-// or call. It may be called from any goroutine and remains pending until observed or
-// cleared. Module evaluations whose execution is unwound, or whose resumption is among the
-// pending jobs that the interruption discards, are rejected with an Error whose message is
-// "ekuma: interrupted" and whose [storage.GoError] is cause, or the [InterruptedError] when
-// cause is nil. A module suspended at a top-level await on a promise that is still pending
-// remains pending and resumes if that promise settles later.
+// Interrupt stops execution with an [InterruptedError] carrying cause at the next loop or
+// call, or return from a long function. It may be called from any goroutine and remains
+// pending until observed or cleared. Module evaluations whose execution is unwound, or whose
+// resumption is among the pending jobs that the interruption discards (including the job that
+// calls the then method of an awaited thenable whose constructor is not Promise), are rejected
+// with an Error whose message is "ekuma: interrupted" and whose [storage.GoError] is cause, or an
+// [InterruptedError] when cause is nil. A module suspended at a top-level await on a promise
+// that is still pending otherwise remains pending and resumes if that promise settles later.
 func (ag *agent) Interrupt(cause error) {
 	ag.InterruptCause.Store(&cause)
 	ag.InterruptFlag.Store(true)
@@ -194,9 +196,9 @@ type nativeCall struct {
 	newTarget *storage.Object
 }
 
-// pushNative records the start of the call of the native function f for newTarget, which is nil
-// in a call. A shortcut records the callee selected by method lookup. It throws a RangeError
-// when maxNatives calls of native functions are running.
+// pushNative records the start of the call of the native function f with the receiver this for
+// newTarget, which is nil in a call. It throws a RangeError when maxNatives calls of native
+// functions are running.
 func (cx *ExecutionContext) pushNative(f *storage.Object, this storage.Value, newTarget *storage.Object) {
 	n := len(cx.natives)
 	if n == cap(cx.natives) {

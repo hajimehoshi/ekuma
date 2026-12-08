@@ -51,7 +51,8 @@ const (
 )
 
 // SimpleCtor describes a plain constructor that only assigns parameters or constants to own
-// properties of this and returns this.
+// properties of this and then returns this or nothing. The field initializers of a class
+// constructor are not part of what it describes.
 type SimpleCtor struct {
 	Fields      []CtorField
 	FastKind    uint8
@@ -231,8 +232,8 @@ func (p *FuncProto) FirstCleared(argc int) int {
 	return p.ClearFrom
 }
 
-// PollReturnCodeLen is the smallest bytecode length of a function whose returns
-// check for a pending interruption.
+// PollReturnCodeLen is the smallest bytecode length of a function whose returns to a JavaScript
+// caller check for a pending interruption.
 const PollReturnCodeLen = 1024
 
 // Prepare allocates the inline caches of p, which a frame of p needs.

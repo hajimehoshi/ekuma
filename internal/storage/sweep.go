@@ -11,13 +11,15 @@ import (
 // sweptTable maps keys to values without keeping alive for good the values that nothing else
 // refers to. The zero value is an empty table.
 //
-// A value is found under its key for as long as anything else refers to it. Once it was
-// collected, its key is not found, and the entry is removed when the table is swept.
+// A value is found under its key for as long as anything else refers to it. A value that the
+// table keeps (see [sweptTable.put]) is also found while the table keeps it, and a value stored
+// strong at least until the next sweep. Once a value was collected, its key is not found, and
+// the entry is removed when the table is swept.
 type sweptTable[K comparable, V any] struct {
 	Entries map[K]sweptRef[V]
 
-	// sweepAt is the number of entries from which an insertion sweeps the table. A table with
-	// fewer entries than the minimum that put is given is not swept.
+	// sweepAt is the number of entries from which an insertion sweeps the table. An insertion
+	// into a table with fewer entries than the minimum that put is given does not sweep it.
 	sweepAt int
 
 	// inserts counts the insertions into a table of at least that minimum and fewer than sweepAt
@@ -27,7 +29,8 @@ type sweptTable[K comparable, V any] struct {
 	epoch   uint32
 }
 
-// sweptRef is the value of an entry of a [sweptTable]: strong for kept values, weak otherwise.
+// sweptRef is the value of an entry of a [sweptTable]: strong for kept values and for values
+// stored strong that no sweep has reached yet, weak otherwise.
 type sweptRef[V any] struct {
 	strong *V
 	weak   weak.Pointer[V]
@@ -45,8 +48,8 @@ func (t *sweptTable[K, V]) get(key K) *V {
 	return r.weak.Value()
 }
 
-// put sets the value under key to v, which must not be nil. A table that has fewer than
-// minSweep entries is not swept. When storeWeak is true, entries for which keep reports false are
+// put sets the value under key to v, which must not be nil. It does not sweep a table that has
+// fewer than minSweep entries. When storeWeak is true, entries for which keep reports false are
 // stored weak immediately; otherwise they are stored strong until the next sweep. The values for
 // which keep reports true are kept alive by the table; keep may be nil.
 func (t *sweptTable[K, V]) put(key K, v *V, minSweep int, storeWeak bool, keep func(*V) bool) {

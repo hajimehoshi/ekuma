@@ -444,8 +444,8 @@ const (
 	// maxDetachBytes is the maximum byte length of a slice detached from a large parent.
 	maxDetachBytes = 256
 
-	// minDetachParentBytes is the minimum parent byte length for detaching slices above
-	// maxInlineDetachBytes.
+	// minDetachParentBytes is the minimum parent byte length for detaching a slice that
+	// maxInlineDetachBytes does not cover.
 	minDetachParentBytes = 4096
 )
 

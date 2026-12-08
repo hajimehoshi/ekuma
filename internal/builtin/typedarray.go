@@ -368,48 +368,11 @@ func copyBytesForwardRun(b *storage.ArrayBuffer, dst, src, n int) {
 	}
 }
 
-// storeNumbers stores the elements of src from 0 on that are numbers that reading runs no
-// JavaScript for in the elements of t from the element offset on, as far as they reach, and
+// storeNumbers stores the leading elements of src from 0 up to n that are numbers reading which
+// runs no JavaScript in the elements of t from the element offset on, as far as they reach, and
 // returns how many it stored.
 func storeNumbers(cx *engine.ExecutionContext, t *storage.TypedArray, offset int, src *storage.Object, n int) int {
 	return cx.Quiet().StoreTypedArrayNumbers(t, offset, src, n)
-}
-
-// storePlainArrayElements copies the n elements of the plain dense array src into the newly
-// created non-BigInt typed array o (with state t), snapshotting any remaining elements before
-// running user-observable conversions when a non-number element is encountered.
-func storePlainArrayElements(cx *engine.ExecutionContext, o *storage.Object, t *storage.TypedArray, src *storage.Object, n int) {
-	i := storeNumbers(cx, t, 0, src, n)
-	if i >= n {
-		return
-	}
-	if i == n-1 {
-		storeAt(cx, o, t, i, getAt(cx, src, int64(i)))
-		return
-	}
-	rem := make([]storage.Value, n-i)
-	for j := i; j < n; j++ {
-		cx.PollAt(int64(j))
-		if e, ok := storage.Element(src, int64(j)); ok {
-			rem[j-i] = e
-		} else {
-			rem[j-i] = storage.Undefined
-		}
-	}
-	for j, v := range rem {
-		storeAt(cx, o, t, i+j, v)
-	}
-}
-
-// builtinNumberTypedArrayType returns the element type of c when c is one of the built-in
-// non-BigInt TypedArray constructors of the current realm.
-func builtinNumberTypedArrayType(cx *engine.ExecutionContext, c *storage.Object) (element.Type, bool) {
-	for typ := range element.BigInt64 {
-		if c == cx.Intrinsic(engine.TypedArrayConstructorIntrinsic(typ)) {
-			return typ, true
-		}
-	}
-	return 0, false
 }
 
 // storeNumberValues stores the leading numbers of vals in the elements of t from 0 on, as far as
@@ -492,6 +455,43 @@ func copyConverted(dst []byte, to element.Type, src []byte, from element.Type, n
 		x := element.Load(src[i*fs:], from)
 		element.Store(dst[i*ts:], to, element.Convert(from, to, x))
 	}
+}
+
+// storePlainArrayElements copies the n elements of the plain dense array src into the newly
+// created non-BigInt typed array o (with state t), snapshotting any remaining elements before
+// running user-observable conversions when a non-number element is encountered.
+func storePlainArrayElements(cx *engine.ExecutionContext, o *storage.Object, t *storage.TypedArray, src *storage.Object, n int) {
+	i := storeNumbers(cx, t, 0, src, n)
+	if i >= n {
+		return
+	}
+	if i == n-1 {
+		storeAt(cx, o, t, i, getAt(cx, src, int64(i)))
+		return
+	}
+	rem := make([]storage.Value, n-i)
+	for j := i; j < n; j++ {
+		cx.PollAt(int64(j))
+		if e, ok := storage.Element(src, int64(j)); ok {
+			rem[j-i] = e
+		} else {
+			rem[j-i] = storage.Undefined
+		}
+	}
+	for j, v := range rem {
+		storeAt(cx, o, t, i+j, v)
+	}
+}
+
+// builtinNumberTypedArrayType returns the element type of c when c is one of the built-in
+// non-BigInt TypedArray constructors of the current realm.
+func builtinNumberTypedArrayType(cx *engine.ExecutionContext, c *storage.Object) (element.Type, bool) {
+	for typ := range element.BigInt64 {
+		if c == cx.Intrinsic(engine.TypedArrayConstructorIntrinsic(typ)) {
+			return typ, true
+		}
+	}
+	return 0, false
 }
 
 // constructTypedArray implements the typed array constructors for the element type typ.
@@ -1045,7 +1045,7 @@ func foundAny(found bool, i int, v storage.Value) storage.Value {
 	return storage.Bool(found)
 }
 
-// typedArrayEvery stops at the first false result instead of the first true one.
+// typedArrayEvery implements %TypedArray%.prototype.every.
 func typedArrayEvery(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	o, _, n := validateTypedArray(cx, this, "%TypedArray%.prototype.every")
 	f := callback(cx, args, "every")
@@ -1661,8 +1661,6 @@ func setTypedArrayFrom(cx *engine.ExecutionContext, target *storage.Object, t *s
 	n := int(srcLen)
 	if !typ.IsBigInt() {
 		// The elements that are numbers that reading runs no JavaScript for are stored directly.
-		// Reading the elements of a typed array on a shared buffer is never direct, so it takes
-		// no lock.
 		i := storeNumbers(cx, t, off, src, n)
 		for ; i < n; i++ {
 			storeAt(cx, target, t, off+i, getAt(cx, src, int64(i)))

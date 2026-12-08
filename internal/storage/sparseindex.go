@@ -131,8 +131,8 @@ const minSparsifyElems = 2048
 const sparsifyFactor = 16
 
 // denseArrayIndices is the number of leading indices of an array that a store extends elems to
-// with holes, regardless of the current element count. This keeps reverse fills (such as
-// a[--n] = x) in elems instead of creating shape transitions until densify moves them back.
+// with holes, regardless of the current element count, so that a fill from the end (such as
+// a[--n] = x) stays in elems.
 const denseArrayIndices = 1024
 
 // growElems reports whether storing the index i in o should extend elems.

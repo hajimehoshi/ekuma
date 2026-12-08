@@ -89,8 +89,8 @@ type AwaitHandler func(cx *ExecutionContext, v storage.Value, rejected bool)
 type PromiseCapability struct {
 	promise *storage.Object
 
-	// resolve and reject are the [[Resolve]] and [[Reject]] functions. For a promise that
-	// the agent created itself, they are nil until something asks for them.
+	// resolve and reject are the [[Resolve]] and [[Reject]] functions. In a capability of
+	// newIntrinsicCapability, they are nil until something asks for them.
 	resolve, reject *storage.Object
 
 	// intrinsic is set when the agent created the promise and its resolving functions are
@@ -130,7 +130,8 @@ type job struct {
 	// promise is the promise to resolve in a thenable or resolve job.
 	promise *storage.Object
 
-	// callback is the selected reaction handler, then method or host callback.
+	// callback is the selected reaction handler, the then method, or the callback of
+	// [ExecutionContext.QueueMicrotask].
 	callback *storage.Object
 }
 
@@ -690,8 +691,8 @@ const maxIdleRejections = 1024
 
 // rejectionTracker holds the rejected promises without a handler.
 type rejectionTracker struct {
-	// promises are the rejected promises without a handler, in the order of rejection.
-	// Removed entries are cleared to nil so removal avoids O(n) shifting.
+	// promises are the rejected promises without a handler, in the order of rejection, among
+	// nil entries left by removals.
 	promises []*storage.Object
 
 	// live is the number of non-nil entries in promises.
@@ -1150,7 +1151,8 @@ func abortPromiseReactions(fallback *ExecutionContext, p *storage.Object, cause 
 }
 
 // dropJobs discards pending jobs and unhandled rejection reports, aborting generators and
-// rejecting async module evaluations whose resumption jobs are discarded.
+// rejecting async module evaluations whose resumption jobs are discarded, and aborting the
+// reactions of the promise of a discarded thenable or resolve job.
 func (ag *agent) dropJobs(cause error) {
 	for !ag.jobs.isEmpty() {
 		jobs := ag.jobs.jobs[ag.jobs.head:]

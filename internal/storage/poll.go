@@ -22,8 +22,8 @@ type Poller struct {
 	Raised *InterruptSignal
 }
 
-// Poll is agent.Poll without taking notifications. It leaves the flag set, so that the next
-// Poll of the agent takes them.
+// Poll panics again with an interruption that a host callback recovered, or with the pending
+// interruption if one was requested. It leaves the flag set.
 func (p *Poller) Poll() {
 	p.PollYield()
 	p.ResumeInterruption()

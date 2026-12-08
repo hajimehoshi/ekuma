@@ -109,7 +109,7 @@ func (sp *Space) Add(o *Object, key *Object, val Value, flags uint8) {
 
 // Define creates or replaces the own named property key of o with the given attributes,
 // without any of the checks of the JavaScript operations. An object of
-// ExecutionContext.NewLazyObject must be initialized already.
+// ExecutionContext.NewLazyObject or a lazy prototype must be initialized already.
 func (r *RealmPart) Define(o *Object, key *Object, val Value, flags uint8) {
 	if ValidateExec && (o.Class == ClassLazy || o.IsLazyPrototype()) {
 		panic("storage: property definition on an uninitialized lazy object")
@@ -294,9 +294,10 @@ func (r *RealmPart) Lookup(o *Object, key *Object) NamedLookup {
 	}
 }
 
-// ReadNamedSlot reads p and returns its getter separately for the caller to invoke.
-// A pending global marker or an inherited getter-less accessor is returned without caching
-// the slot. displaced reports whether filling c displaced an entry for a third distinct shape.
+// ReadNamedSlot reads p and returns its getter separately for the caller to invoke. It does not
+// fill c for a pending global marker, which it returns, or for an inherited accessor without a
+// getter, which reads as undefined. displaced reports whether filling c displaced an entry for a
+// third distinct shape.
 func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val Value, getter *Object, displaced bool) {
 	val = *holder.slotAt(int(p.Slot))
 	if val.IsPendingGlobal() {
@@ -360,9 +361,9 @@ func (d *dataSlot) Value() Value {
 	return *d.Holder.slotAt(int(d.slot))
 }
 
-// TakeDataProperties gives the empty ordinary object dst the properties of from and reports
-// true when creating them on dst one by one would give dst the shape and the elements of from.
-// Otherwise it does nothing and reports false.
+// TakeDataProperties gives the empty ordinary object dst the properties and elements of from, as
+// creating them on dst one by one would, and reports whether it did. It does nothing when it
+// reports false.
 func (dst *Object) TakeDataProperties(from *Object) bool {
 	s := takenShape(dst, from)
 	if s == nil {
@@ -409,8 +410,10 @@ func (dst *Object) TakeDataProperties(from *Object) bool {
 	return true
 }
 
-// CloneOrdinaryObject creates a fresh ordinary object in r with the same own enumerable data
-// properties as from when possible in a single allocation.
+// CloneOrdinaryObject returns a new object of r with the shape, properties and elements of from,
+// and reports whether it made one. It makes one only for an ordinary object of r whose prototype
+// is %Object.prototype%, with at least one property, only plain data properties, and at most
+// [PollChunk] elements without holes.
 func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
 	if from.Kind != KindObject || from.Class != ClassObject || from.flags&ObjSparse != 0 || from.HasSpecialNamedProperties() {
 		return nil, false
@@ -500,8 +503,10 @@ func (r *RealmPart) AssignDataProperties(to, from *Object) bool {
 	return r.mergePlainData(to, from, true)
 }
 
-// MergeDataProperties copies the own enumerable plain data properties of from into dst using
-// CreateDataProperty semantics when both are plain ordinary objects without elements.
+// MergeDataProperties copies the own properties of from into dst as CreateDataProperty does, and
+// reports whether it did. It does so only when both are ordinary objects of [ClassObject] with
+// only plain data properties, from has no elements, and dst is extensible and is neither a
+// prototype nor an object for global bindings.
 func (r *RealmPart) MergeDataProperties(dst, from *Object) bool {
 	return r.mergePlainData(dst, from, false)
 }
@@ -632,10 +637,10 @@ func (r *RealmPart) PlainEnumerableOwn(o *Object, entries bool) ([]Value, bool) 
 	return out, true
 }
 
-// takenShape returns the shape that dst, an empty ordinary object, would have after creating
-// the properties of from other than its elements on it one by one, when that shape is the shape
-// of from and from has only enumerable, writable and configurable data properties with string
-// keys besides its elements. Otherwise it returns nil.
+// takenShape returns the shape of from, or nil. A non-nil result is the shape that dst, an empty
+// ordinary object, would have after creating the properties of from other than its elements on
+// it one by one, and from then has only enumerable, writable and configurable data properties
+// with string keys besides its elements.
 func takenShape(dst, from *Object) *Shape {
 	if dst.Kind != KindObject || dst.Class != ClassObject || dst.flags&(ObjNotExtensible|ObjIsProto|ObjExotic|ObjSparse) != 0 || dst.shape.Count != 0 || len(dst.elems) != 0 {
 		return nil
@@ -876,7 +881,8 @@ func (o *Object) SlotCount() int {
 	return o.slotCount()
 }
 
-// StoreData stores v in p, an own property of o, and reports whether p is a writable data property.
+// StoreData stores v in p, an own property of o, if p is a writable data property, and reports
+// whether it did.
 func (o *Object) StoreData(p Prop, v Value) bool {
 	if p.Flags&(FlagAccessor|FlagWritable) != FlagWritable {
 		return false

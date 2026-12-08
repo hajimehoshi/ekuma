@@ -20,7 +20,8 @@ import (
 // scriptOrModule is what a Script Record or a Module Record is as the referrer of an import,
 // and what the realm is for code that has no ScriptOrModule.
 type scriptOrModule struct {
-	// file names the script or module, and is empty for the realm.
+	// file names the script or source text module, and is empty for a synthetic module and for
+	// the realm.
 	file string
 
 	// module is the Module Record, or nil for a script and for the realm.
@@ -690,8 +691,8 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 	return storage.Undefined, true
 }
 
-// resolutionError returns the SyntaxError of the import or export name of m that did not
-// resolve to r.
+// resolutionError returns the SyntaxError for the import or export name n of m, whose
+// resolution r failed.
 func (cx *ExecutionContext) resolutionError(m *Module, n string, r modulegraph.Resolution[*Module]) storage.Value {
 	if r.Kind == modulegraph.Ambiguous {
 		return m.ref.realm.context.NewError(ErrorKindSyntax, "the export '"+n+"' is ambiguous ("+m.ref.file+")")
@@ -782,8 +783,9 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 	}
 	var frames []frame
 	index := 0
-	// enter starts the evaluation of the module m. It reports false when m needs no frame,
-	// and its error when it was evaluated with one.
+	// enter starts the evaluation of the module m. It returns m's [[EvaluationError]] and false
+	// when m was evaluated with an error, and reports in its last result whether it pushed a
+	// frame for m.
 	enter := func(m *Module) (storage.Value, bool, bool) {
 		if !m.isCyclic() {
 			return storage.Undefined, true, false
@@ -1076,7 +1078,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 		for _, p := range mod.asyncParents {
 			root := p.cycleRoot
 			if root == nil {
-				// The evaluation that p was part of threw before p's cycle was complete.
+				// The evaluation that p was part of ended abruptly before p's cycle was complete.
 				root = p
 			}
 			if inList[p] || root.hasError {

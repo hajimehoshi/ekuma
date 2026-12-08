@@ -346,8 +346,9 @@ const (
 	// dense numeric elements pack into PackedNums on their first growth.
 	packObjectElemsThreshold = 12
 
-	// packedIntThreshold is the length at or above which all-int32 packed numeric arrays are
-	// stored as []int32. appendNum compacts all-int32 []float64 elements that grow past it.
+	// packedIntThreshold is the length from which an all-int32 packed numeric array that an
+	// operation builds is stored as []int32. appendNum compacts the all-int32 []float64
+	// elements of an array that is full at exactly this length.
 	packedIntThreshold = 128
 
 	// Limit the number of buffer allocations when growing to MaxPresizedElems.
