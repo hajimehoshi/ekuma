@@ -436,11 +436,16 @@ func (vm *VM) AwaitJobs(ctx context.Context) (bool, error) {
 	var waited bool
 	cx := vm.hostContext()
 	_, err := vm.run(ctx, cx, func() (storage.Value, error) {
-		var err error
-		if waited, err = vm.e.AwaitJobs(); !waited {
-			return storage.Undefined, err
+		for {
+			var err error
+			if waited, err = vm.e.AwaitJobs(); !waited {
+				return storage.Undefined, err
+			}
+			var ran bool
+			if ran, err = cx.RunJobs(); ran || err != nil {
+				return storage.Undefined, err
+			}
 		}
-		return storage.Undefined, cx.RunJobs()
 	})
 	return waited, err
 }

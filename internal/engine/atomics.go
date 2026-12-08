@@ -431,14 +431,15 @@ func (ag *agent) Running() bool {
 	return ag.entered > 0
 }
 
-// RunJobs runs the pending jobs, as the end of an outermost call into cx does. It must not be
-// called while [agent.Running] reports true.
-func (cx *ExecutionContext) RunJobs() error {
+// RunJobs runs the pending jobs, as the end of an outermost call into cx does, and reports
+// whether any job ran. It must not be called while [agent.Running] reports true.
+func (cx *ExecutionContext) RunJobs() (bool, error) {
+	cx.jobsRan = false
 	// enter drains the pending jobs after this empty callback returns.
 	_, err := cx.enter(func() storage.Value {
 		return storage.Undefined
 	})
-	return err
+	return cx.jobsRan, err
 }
 
 // expireWaiters runs the timeout jobs of the waiters whose deadline has passed, and reports

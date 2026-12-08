@@ -1050,6 +1050,7 @@ func (cx *ExecutionContext) runJobs() {
 					cx.Poll()
 				}
 				j := cx.jobs.dequeue()
+				cx.jobsRan = true
 				// Detachment drops microtasks even if they were already queued.
 				if !cx.trackJobRealms || j.kind == jobResolve || !cx.hasDetachedGlobal(j.context.realm) {
 					j.context.enterJob(j.continuationData, j.run)
@@ -1061,18 +1062,23 @@ func (cx *ExecutionContext) runJobs() {
 				// Notifications and timeouts run as soon as they are ready, even while promise
 				// jobs keep queuing more. Notifications are taken before timeouts so an arrived
 				// notification is delivered before a later timeout.
-				cx.receiveNotifications()
-				if cx.asyncWaiters.hasDeadline() {
-					cx.expireWaiters()
+				if cx.receiveNotifications() {
+					cx.jobsRan = true
+				}
+				if cx.asyncWaiters.hasDeadline() && cx.expireWaiters() {
+					cx.jobsRan = true
 				}
 			}
 			received := cx.receiveNotifications()
-			if !cx.expireWaiters() && !received {
+			expired := cx.expireWaiters()
+			if !expired && !received {
 				break
 			}
+			cx.jobsRan = true
 		}
 		// The reports can queue jobs and reject promises.
 		if cx.notifyRejectedPromises() {
+			cx.jobsRan = true
 			if cx.abortCause != nil {
 				return
 			}
@@ -1081,6 +1087,7 @@ func (cx *ExecutionContext) runJobs() {
 		if cx.abortCause != nil || !cx.runFinalizationCleanups() {
 			break
 		}
+		cx.jobsRan = true
 	}
 }
 

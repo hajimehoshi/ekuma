@@ -134,9 +134,9 @@ func abortCauseForPanic(value any) (error, bool) {
 	}
 }
 
-// Interrupt stops execution with an [InterruptedError] carrying cause at the next loop or
-// call, or return from a long function. It may be called from any goroutine and remains
-// pending until observed or cleared. Module evaluations whose execution is unwound, or whose
+// Interrupt stops execution with an [InterruptedError] carrying cause at the next loop, call,
+// return from a long function, or entry to a catch or finally handler. It may be called from any
+// goroutine and remains pending until observed or cleared. Module evaluations whose execution is unwound, or whose
 // resumption is among the pending jobs that the interruption discards (including the job that
 // calls the then method of an awaited thenable whose constructor is not Promise), are rejected
 // with an Error whose message is "ekuma: interrupted" and whose [storage.GoError] is cause, or an
@@ -343,6 +343,10 @@ type agent struct {
 
 	// mailbox receives the notifications of other agents.
 	mailbox mailbox
+
+	// jobsRan reports whether the most recent runJobs call ran any job, notification,
+	// waiter expiration, rejection report, or finalization cleanup.
+	jobsRan bool
 
 	// canSuspend is AgentCanSuspend.
 	canSuspend bool

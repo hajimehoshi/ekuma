@@ -393,6 +393,39 @@ func TestClockAtomicsWaitAsync(t *testing.T) {
 	})
 }
 
+// TestClockBackwardAwaitJobs checks that a clock that moves backward between waking
+// and expiring waiters does not make [ekuma.VM.AwaitJobs] return true without running
+// a job.
+func TestClockBackwardAwaitJobs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int64
+		var stepBack atomic.Bool
+		var vm ekuma.VM
+		vm.SetClock(func() time.Time {
+			if !stepBack.Load() {
+				return time.UnixMilli(0)
+			}
+			// Call 1 (awaitWake) passes the 10ms deadline, call 2 (expireWaiters) steps
+			// backward before it, and later calls stay past it.
+			if calls.Add(1) == 2 {
+				return time.UnixMilli(5)
+			}
+			return time.UnixMilli(20)
+		})
+		run(t, &vm, `
+			var log = [];
+			Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10).value.then(r => log.push(r));
+		`)
+		stepBack.Store(true)
+		if ok, err := vm.AwaitJobs(t.Context()); err != nil || !ok {
+			t.Errorf("AwaitJobs: got %t, %v, want true, nil", ok, err)
+		}
+		if got, want := run(t, &vm, `log.join()`), "timed-out"; got != want {
+			t.Errorf("log after AwaitJobs: got %q, want %q", got, want)
+		}
+	})
+}
+
 func TestShortStringOwnershipAndBigIntAllocs(t *testing.T) {
 	var vm, otherVM ekuma.VM
 	shortStr, err := runScript(t.Context(), &vm, "short", `"ab" + "cd"`)
