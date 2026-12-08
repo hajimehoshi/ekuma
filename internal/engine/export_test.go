@@ -401,7 +401,7 @@ func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, ob
 	var objects []*storage.Object
 	names := map[*storage.Object]string{}
 	visit := func(o *storage.Object, name string) {
-		if o == nil || !(storage.RawObjectValue(o)).IsObject() || o.Class() == storage.ClassProxy {
+		if o == nil || o.Kind() < storage.KindFirstObject || o.Class() == storage.ClassProxy {
 			return
 		}
 		if old, ok := names[o]; !ok {

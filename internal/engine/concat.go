@@ -59,7 +59,7 @@ func (cx *ExecutionContext) Concat(a, b storage.Value) storage.Value {
 		}
 		// A string of at most shortstrings.MaxBytes bytes holds them in b.N, and its object need not
 		// know that they are ASCII.
-		if data := b.ShortStringBits(); shortstrings.IsASCII(data) {
+		if data := b.RawBits(); shortstrings.IsASCII(data) {
 			if n := b.StringByteLength(); n <= shortstrings.MaxBytes {
 				if n == 0 {
 					return a
@@ -780,7 +780,7 @@ func (cx *ExecutionContext) appendInPlace(a, b storage.Value) bool {
 		return true
 	}
 	// A string of at most shortstrings.MaxBytes bytes holds them in b.N.
-	if data := b.ShortStringBits(); shortstrings.IsASCII(data) {
+	if data := b.RawBits(); shortstrings.IsASCII(data) {
 		if n := b.StringByteLength(); n <= shortstrings.MaxBytes {
 			if n > storage.MaxStringLength-len(x) {
 				cx.ThrowRangeError("invalid string length")

@@ -217,15 +217,15 @@ func (cx *ExecutionContext) checkInstanceofHit(fp *storage.FuncProto, pc int, v 
 	}
 	cx.checkReadHit(fp, pc, storage.RawObjectValue(c), cx.Key(storage.KeyPrototype), ref)
 	want := false
-	if v.IsObject() && v.RawObject().Class != storage.ClassProxy {
+	if v.IsObject() && v.RawObject().Class() != storage.ClassProxy {
 		for h := v.RawObject().Shape().Proto; h != nil && !want; h = h.Shape().Proto {
 			want = h == ref.RawObject()
-			if h.Class == storage.ClassProxy && !want {
+			if h.Class() == storage.ClassProxy && !want {
 				panic(cx.cacheFailure(fp, pc, "the instanceof cache", nil, fmt.Sprint(r), "a proxy on the prototype chain"))
 			}
 		}
 	}
-	if v.IsObject() && v.RawObject().Class == storage.ClassProxy || r != want {
+	if v.IsObject() && v.RawObject().Class() == storage.ClassProxy || r != want {
 		panic(cx.cacheFailure(fp, pc, "the instanceof cache", nil, fmt.Sprint(r), "another result"))
 	}
 }

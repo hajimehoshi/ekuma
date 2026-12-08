@@ -57,7 +57,7 @@ func (p *Peeked) String() string {
 		return fmt.Sprintf("a data property in slot %d of the object %p with the attributes %#x", p.Prop.Slot, p.Holder, p.Prop.Flags)
 	case PeekAccessor:
 		v := p.Slot()
-		if v.o.Class == classDeferredAccessor {
+		if v.o.class == classDeferredAccessor {
 			return fmt.Sprintf("a deferred accessor property in slot %d of the object %p", p.Prop.Slot, p.Holder)
 		}
 		a := v.Accessor()
@@ -119,11 +119,11 @@ func (r *RealmPart) PeekFrom(start, key *Object) Peeked {
 // operation itself.
 func (sp *Space) PeekOwn(h, key *Object) (p Peeked, why string) {
 	switch {
-	case h.Class == ClassProxy:
+	case h.class == ClassProxy:
 		return Peeked{}, "a proxy"
-	case h.Class == ClassModuleNamespace:
+	case h.class == ClassModuleNamespace:
 		return Peeked{}, "a module namespace"
-	case h.Class == ClassLazy:
+	case h.class == ClassLazy:
 		return Peeked{}, "an object whose properties are not defined yet"
 	case h.IsLazyPrototype():
 		if h == h.shape.Realm.Intrinsics[IntrinsicObjectPrototype] && !IsObjectPrototypeKey(key) {
@@ -132,13 +132,13 @@ func (sp *Space) PeekOwn(h, key *Object) (p Peeked, why string) {
 		return Peeked{}, "a prototype whose properties are not defined yet"
 	case h.fn != nil && !h.fn.Materialized && sp.IsLazyKey(key):
 		return Peeked{}, "a function whose initial properties are not stored yet"
-	case h.Kind == KindArray && key == sp.Key(KeyLength):
+	case h.kind == KindArray && key == sp.Key(KeyLength):
 		return Peeked{
 			Kind:   PeekLength,
 			Holder: h,
 			Length: float64(h.length),
 		}, ""
-	case h.Class == ClassTypedArray && IsCanonicalNumericString(key):
+	case h.class == ClassTypedArray && IsCanonicalNumericString(key):
 		return Peeked{
 			Kind:   PeekNumericMiss,
 			Holder: h,
@@ -146,7 +146,7 @@ func (sp *Space) PeekOwn(h, key *Object) (p Peeked, why string) {
 	}
 	q, ok := h.shape.Lookup(key)
 	if !ok {
-		if h.Pinned&PinnedGlobalSlots != 0 && h == h.shape.Realm.Global {
+		if h.pinned&PinnedGlobalSlots != 0 && h == h.shape.Realm.Global {
 			if _, _, pending := h.shape.Realm.PendingBuiltinGlobal(key); pending {
 				return Peeked{}, "an unmaterialized built-in global"
 			}
@@ -286,7 +286,7 @@ func (c *sparseIndexCache) checkSparseIndices(s *Shape) {
 	}
 	var want []uint32
 	for _, k := range s.Keys() {
-		if k.Kind == KindString {
+		if k.kind == KindString {
 			if i, ok := StringIndex(k.Text()); ok {
 				want = append(want, i)
 			}

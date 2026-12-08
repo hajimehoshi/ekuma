@@ -21,7 +21,7 @@ const ValidateExec = true
 var StalePoison = Value{
 	n: math.Inf(-1),
 	o: &Object{
-		Kind:       KindObject,
+		kind:       KindObject,
 		objectTail: &zeroTail,
 	},
 }
@@ -43,7 +43,7 @@ func CheckValue(v Value) {
 func (r *RealmPart) checkArrayProtoPlain() {
 	a := r.Intrinsic(IntrinsicArrayPrototype)
 	o := r.Intrinsic(IntrinsicObjectPrototype)
-	if a.Kind != KindArray || (a.flags&ObjExotic != 0 && !a.IsLazyPrototype()) || a.flags&ObjSparse != 0 || a.ElemCount() != 0 ||
+	if a.kind != KindArray || (a.flags&ObjExotic != 0 && !a.IsLazyPrototype()) || a.flags&ObjSparse != 0 || a.ElemCount() != 0 ||
 		a.shape.Proto != o || o.shape.Proto != nil || !a.InheritsNoIndex() {
 		panic("storage: the prototypes of plain arrays are not plain")
 	}
