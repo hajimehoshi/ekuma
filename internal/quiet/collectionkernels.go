@@ -10,30 +10,48 @@ import (
 
 // MapIterator is the state of a Map Iterator object.
 type MapIterator struct {
-	// Table is nil once the iterator is done.
-	Table  *collection.Table
-	Cursor collection.Cursor
-	Kind   IterationKind
+	// table is nil once the iterator is done.
+	table  *collection.Table
+	cursor collection.Cursor
+	kind   IterationKind
+}
+
+// NewMapIterator returns a map iterator over table.
+func NewMapIterator(table *collection.Table, kind IterationKind) *MapIterator {
+	return &MapIterator{
+		table:  table,
+		cursor: table.Start(),
+		kind:   kind,
+	}
 }
 
 // Release clears the table and cursor references once the iterator is exhausted.
 func (it *MapIterator) Release() {
-	it.Table = nil
-	it.Cursor = collection.Cursor{}
+	it.table = nil
+	it.cursor = collection.Cursor{}
 }
 
 // SetIterator is the state of a Set Iterator object.
 type SetIterator struct {
-	// Table is nil once the iterator is done.
-	Table  *collection.Table
-	Cursor collection.Cursor
-	Kind   IterationKind
+	// table is nil once the iterator is done.
+	table  *collection.Table
+	cursor collection.Cursor
+	kind   IterationKind
+}
+
+// NewSetIterator returns a set iterator over table.
+func NewSetIterator(table *collection.Table, kind IterationKind) *SetIterator {
+	return &SetIterator{
+		table:  table,
+		cursor: table.Start(),
+		kind:   kind,
+	}
 }
 
 // Release clears the table and cursor references once the iterator is exhausted.
 func (it *SetIterator) Release() {
-	it.Table = nil
-	it.Cursor = collection.Cursor{}
+	it.table = nil
+	it.cursor = collection.Cursor{}
 }
 
 // MapData returns the [[MapData]] of this, or nil when this is not a Map object.
@@ -146,15 +164,15 @@ func MapSizeKernel(q Context, this storage.Value) (storage.Value, bool) {
 }
 
 func MapIteratorStep(q Context, iterator *storage.Object, it *MapIterator) (storage.Value, bool) {
-	if it.Table == nil {
+	if it.table == nil {
 		return storage.Undefined, false
 	}
-	k, v, ok := it.Table.Next(&it.Cursor)
+	k, v, ok := it.table.Next(&it.cursor)
 	if !ok {
 		it.Release()
 		return storage.Undefined, false
 	}
-	switch it.Kind {
+	switch it.kind {
 	case IterateKeys:
 		return k, true
 	case IterateValues:
@@ -166,13 +184,13 @@ func MapIteratorStep(q Context, iterator *storage.Object, it *MapIterator) (stor
 // MapIteratorPairStep is the pair step of the next method of Map Iterator objects.
 func MapIteratorPairStep(state any) (storage.Value, storage.Value, PairStep) {
 	it, _ := state.(*MapIterator)
-	if it == nil || it.Kind != IterateEntries {
+	if it == nil || it.kind != IterateEntries {
 		return storage.Undefined, storage.Undefined, PairDeclined
 	}
-	if it.Table == nil {
+	if it.table == nil {
 		return storage.Undefined, storage.Undefined, PairDone
 	}
-	k, v, ok := it.Table.Next(&it.Cursor)
+	k, v, ok := it.table.Next(&it.cursor)
 	if !ok {
 		it.Release()
 		return storage.Undefined, storage.Undefined, PairDone
@@ -211,15 +229,15 @@ func SetSizeKernel(q Context, this storage.Value) (storage.Value, bool) {
 }
 
 func SetIteratorStep(q Context, iterator *storage.Object, it *SetIterator) (storage.Value, bool) {
-	if it.Table == nil {
+	if it.table == nil {
 		return storage.Undefined, false
 	}
-	k, _, ok := it.Table.Next(&it.Cursor)
+	k, _, ok := it.table.Next(&it.cursor)
 	if !ok {
 		it.Release()
 		return storage.Undefined, false
 	}
-	if it.Kind == IterateEntries {
+	if it.kind == IterateEntries {
 		return storage.ObjectValue(CreationContext(iterator).NewArrayPair(k, k)), true
 	}
 	return k, true
@@ -228,13 +246,13 @@ func SetIteratorStep(q Context, iterator *storage.Object, it *SetIterator) (stor
 // SetIteratorPairStep is the pair step of the next method of Set Iterator objects.
 func SetIteratorPairStep(state any) (storage.Value, storage.Value, PairStep) {
 	it, _ := state.(*SetIterator)
-	if it == nil || it.Kind != IterateEntries {
+	if it == nil || it.kind != IterateEntries {
 		return storage.Undefined, storage.Undefined, PairDeclined
 	}
-	if it.Table == nil {
+	if it.table == nil {
 		return storage.Undefined, storage.Undefined, PairDone
 	}
-	k, _, ok := it.Table.Next(&it.Cursor)
+	k, _, ok := it.table.Next(&it.cursor)
 	if !ok {
 		it.Release()
 		return storage.Undefined, storage.Undefined, PairDone

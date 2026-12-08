@@ -32,25 +32,34 @@ const (
 )
 
 type StringIterator struct {
-	Str wtf8.String
+	str wtf8.String
 	pos int
 }
 
+// NewStringIterator returns a string iterator over s.
+func NewStringIterator(s wtf8.String) *StringIterator {
+	return &StringIterator{
+		str: s,
+	}
+}
+
+func (it *StringIterator) Str() wtf8.String { return it.str }
+
 // Release clears the string reference once the iterator is exhausted.
 func (it *StringIterator) Release() {
-	it.Str = ""
+	it.str = ""
 	it.pos = 0
 }
 
 func StringIteratorStep(q Context, _ *storage.Object, it *StringIterator) (storage.Value, bool) {
-	if it.pos >= len(it.Str) {
+	if it.pos >= len(it.str) {
 		it.Release()
 		return storage.Undefined, false
 	}
-	_, size := wtf8.DecodeRune(it.Str[it.pos:])
-	s := it.Str[it.pos : it.pos+size]
+	_, size := wtf8.DecodeRune(it.str[it.pos:])
+	s := it.str[it.pos : it.pos+size]
 	it.pos += size
-	if it.pos >= len(it.Str) {
+	if it.pos >= len(it.str) {
 		it.Release()
 	}
 	return q.NewString(s), true

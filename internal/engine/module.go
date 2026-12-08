@@ -250,11 +250,7 @@ func (cx *ExecutionContext) newSourceTextModule(u UnboundModule, hostDefined any
 		hostDefined: hostDefined,
 		env:         make([]*storage.Upvalue, len(u.code.Bindings)),
 	}
-	m.node = modulegraph.Node[*Module]{
-		Module:    m,
-		Code:      u.code,
-		Requested: make([]*modulegraph.Node[*Module], len(u.code.Requests)),
-	}
+	m.node = modulegraph.NewSourceNode(m, u.code)
 	m.ref = scriptOrModule{
 		file:   u.body.File,
 		module: m,
@@ -281,15 +277,15 @@ func (cx *ExecutionContext) CreateSyntheticModule(exports []SyntheticExport, hos
 		env:         make([]*storage.Upvalue, len(exports)),
 		status:      moduleEvaluated,
 	}
-	m.node.Module = m
-	m.node.SyntheticExportNames = make([]string, len(exports))
+	exportNames := make([]string, len(exports))
 	slices.SortFunc(exports, func(a, b SyntheticExport) int {
 		return strings.Compare(a.Name, b.Name)
 	})
 	for binding, e := range exports {
-		m.node.SyntheticExportNames[binding] = e.Name
+		exportNames[binding] = e.Name
 		m.env[binding] = newCell(e.Value)
 	}
+	m.node = modulegraph.NewSyntheticNode(m, exportNames)
 	m.ref = scriptOrModule{
 		module: m,
 		realm:  cx.realm,
@@ -327,7 +323,7 @@ func (cx *ExecutionContext) getModuleSource(m *Module) (storage.Value, bool) {
 
 // isCyclic reports whether m is a Cyclic Module Record.
 func (m *Module) isCyclic() bool {
-	return m.node.Code != nil
+	return m.node.Code() != nil
 }
 
 // LoadRequestedModules implements LoadRequestedModules for a host whose loading completes
@@ -512,13 +508,13 @@ func (cx *ExecutionContext) loadModuleGraph(root *Module) (storage.Value, bool) 
 	}
 	for len(stack) > 0 {
 		top := &stack[len(stack)-1]
-		if top.i == len(top.m.node.Code.Requests) {
+		if top.i == len(top.m.node.Code().Requests) {
 			stack = stack[:len(stack)-1]
 			continue
 		}
 		m, i := top.m, top.i
 		top.i++
-		req := moduleRequest(m.node.Code.Requests[i])
+		req := moduleRequest(m.node.Code().Requests[i])
 		if !allImportAttributesSupported(req.Attributes) {
 			return m.ref.realm.context.NewError(ErrorKindSyntax, "unsupported import attribute"), false
 		}
@@ -526,7 +522,7 @@ func (cx *ExecutionContext) loadModuleGraph(root *Module) (storage.Value, bool) 
 		if !ok {
 			return e, false
 		}
-		m.node.Requested[i] = &dep.node
+		m.node.Requested()[i] = &dep.node
 		if !visit(dep) {
 			return cx.loadingError(m.ref.realm, dep), false
 		}
@@ -583,8 +579,8 @@ func (cx *ExecutionContext) linkModule(root *Module) (storage.Value, bool) {
 	for len(frames) > 0 {
 		top := &frames[len(frames)-1]
 		m := top.m
-		if top.i < len(m.node.Requested) {
-			dep := m.node.Requested[top.i].Module
+		if top.i < len(m.node.Requested()) {
+			dep := m.node.Requested()[top.i].Module()
 			top.i++
 			if dep.isCyclic() && dep.status == moduleUnlinked {
 				enter(dep)
@@ -626,7 +622,7 @@ func (cx *ExecutionContext) linkModule(root *Module) (storage.Value, bool) {
 // initializeEnvironment implements InitializeEnvironment for the source text module m.
 func (m *Module) initializeEnvironment() (storage.Value, bool) {
 	cx := &m.ref.realm.context
-	code := m.node.Code
+	code := m.node.Code()
 	for _, e := range code.IndirectExports {
 		if r := m.node.ResolveExport(e.Name); r.Kind != modulegraph.Found {
 			return cx.resolutionError(m, e.Name, r), false
@@ -642,7 +638,7 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 		}
 	}
 	for _, ie := range code.Imports {
-		r := m.node.Requested[ie.Request].ResolveExport(ie.ImportName)
+		r := m.node.Requested()[ie.Request].ResolveExport(ie.ImportName)
 		if r.Kind != modulegraph.Found {
 			return cx.resolutionError(m, ie.ImportName, r), false
 		}
@@ -662,12 +658,12 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 	for i, b := range code.Bindings {
 		switch b.Kind {
 		case bytecode.ModuleNamespace:
-			m.env[i] = newCell(storage.RawObjectValue(cx.moduleNamespace(m.node.Requested[b.Request].Module)))
+			m.env[i] = newCell(storage.RawObjectValue(cx.moduleNamespace(m.node.Requested()[b.Request].Module())))
 		case bytecode.ModuleDeferredNamespace:
 			// A circular importer may already refer to this cell.
-			m.env[i].Set(storage.RawObjectValue(cx.deferredModuleNamespace(m.node.Requested[b.Request].Module)))
+			m.env[i].Set(storage.RawObjectValue(cx.deferredModuleNamespace(m.node.Requested()[b.Request].Module())))
 		case bytecode.ModuleSource:
-			v, ok := cx.getModuleSource(m.node.Requested[b.Request].Module)
+			v, ok := cx.getModuleSource(m.node.Requested()[b.Request].Module())
 			if !ok {
 				return v, false
 			}
@@ -841,7 +837,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			continue
 		}
 		frames = frames[:len(frames)-1]
-		if m.pendingAsyncDeps > 0 || m.node.Code.HasTLA {
+		if m.pendingAsyncDeps > 0 || m.node.Code().HasTLA {
 			m.asyncOrder = cx.moduleEvaluations.nextAsyncOrder()
 			if m.pendingAsyncDeps == 0 {
 				cx.executeAsyncModule(m)
@@ -923,8 +919,8 @@ func (m *Module) evaluationList() []*Module {
 			list = append(list, dep)
 		}
 	}
-	for i, r := range m.node.Code.Requests {
-		dep := m.node.Requested[i].Module
+	for i, r := range m.node.Code().Requests {
+		dep := m.node.Requested()[i].Module()
 		switch r.Phase {
 		case bytecode.PhaseDefer:
 			for _, d := range dep.asyncTransitiveDependencies() {
@@ -964,13 +960,13 @@ func (m *Module) asyncTransitiveDependencies() []*Module {
 		if !m.isCyclic() {
 			return
 		}
-		if m.isSCCEvaluated() && (!m.node.Code.HasTLA || !m.hasError) {
+		if m.isSCCEvaluated() && (!m.node.Code().HasTLA || !m.hasError) {
 			return
 		}
 		// A module that is not linked was already visited by InnerModuleEvaluation, so the
 		// importer evaluates it like a non-deferred import: it joins the module's SCC or waits
 		// for its cycle root, and gets the error of a failed asynchronous module.
-		if m.status != moduleLinked || m.node.Code.HasTLA {
+		if m.status != moduleLinked || m.node.Code().HasTLA {
 			// seen keeps m from being added twice.
 			result = append(result, m)
 			return
@@ -980,11 +976,11 @@ func (m *Module) asyncTransitiveDependencies() []*Module {
 	visit(m)
 	for len(frames) > 0 {
 		top := &frames[len(frames)-1]
-		if top.i == len(top.m.node.Requested) {
+		if top.i == len(top.m.node.Requested()) {
 			frames = frames[:len(frames)-1]
 			continue
 		}
-		dep := top.m.node.Requested[top.i].Module
+		dep := top.m.node.Requested()[top.i].Module()
 		top.i++
 		visit(dep)
 	}
@@ -997,7 +993,7 @@ func (m *Module) readyForSyncExecution() bool {
 	seen := map[*Module]bool{}
 	work := []*modulegraph.Node[*Module]{&m.node}
 	for len(work) > 0 {
-		mod := work[len(work)-1].Module
+		mod := work[len(work)-1].Module()
 		work = work[:len(work)-1]
 		if seen[mod] || !mod.isCyclic() {
 			continue
@@ -1006,10 +1002,10 @@ func (m *Module) readyForSyncExecution() bool {
 		if mod.isSCCEvaluated() {
 			continue
 		}
-		if mod.status != moduleLinked || mod.node.Code.HasTLA {
+		if mod.status != moduleLinked || mod.node.Code().HasTLA {
 			return false
 		}
-		work = append(work, mod.node.Requested...)
+		work = append(work, mod.node.Requested()...)
 	}
 	return true
 }
@@ -1077,7 +1073,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 			if p.pendingAsyncDeps == 0 {
 				execList = append(execList, p)
 				inList[p] = true
-				if !p.node.Code.HasTLA {
+				if !p.node.Code().HasTLA {
 					work = append(work, p)
 				}
 			}
@@ -1103,7 +1099,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 		switch {
 		case p.status == moduleEvaluated:
 			// An error of an earlier module in the list rejected it.
-		case p.node.Code.HasTLA:
+		case p.node.Code().HasTLA:
 			cx.executeAsyncModule(p)
 		default:
 			e, ok := cx.Completion(func() {

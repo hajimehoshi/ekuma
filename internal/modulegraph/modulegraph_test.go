@@ -18,23 +18,21 @@ type graph map[string]*modulegraph.Node[string]
 // module returns the node of the source text module name, which it creates.
 func (g graph) module(name string) *modulegraph.Node[string] {
 	if g[name] == nil {
-		g[name] = &modulegraph.Node[string]{
-			Module: name,
-			Code:   &bytecode.Module{},
-		}
+		n := modulegraph.NewSourceNode(name, &bytecode.Module{})
+		g[name] = &n
 	}
 	return g[name]
 }
 
 // request adds a request of dep to n and returns its index.
 func request(n, dep *modulegraph.Node[string]) int32 {
-	n.Requested = append(n.Requested, dep)
-	return int32(len(n.Requested) - 1)
+	n.AppendRequested(dep)
+	return int32(len(n.Requested()) - 1)
 }
 
 // local adds exports of bindings of the module name, whose indices follow the order of exports.
 func (g graph) local(name string, exports ...string) {
-	code := g.module(name).Code
+	code := g.module(name).Code()
 	for _, e := range exports {
 		code.LocalExports = append(code.LocalExports, bytecode.LocalExport{
 			Name:    e,
@@ -46,7 +44,7 @@ func (g graph) local(name string, exports ...string) {
 // indirect adds the export of the binding importName of dep as export to the module name.
 func (g graph) indirect(name, export, dep, importName string) {
 	n := g.module(name)
-	n.Code.IndirectExports = append(n.Code.IndirectExports, bytecode.IndirectExport{
+	n.Code().IndirectExports = append(n.Code().IndirectExports, bytecode.IndirectExport{
 		Name:       export,
 		Request:    request(n, g.module(dep)),
 		ImportName: importName,
@@ -57,7 +55,7 @@ func (g graph) indirect(name, export, dep, importName string) {
 func (g graph) star(name string, deps ...string) {
 	n := g.module(name)
 	for _, dep := range deps {
-		n.Code.StarExports = append(n.Code.StarExports, request(n, g.module(dep)))
+		n.Code().StarExports = append(n.Code().StarExports, request(n, g.module(dep)))
 	}
 }
 
@@ -122,8 +120,7 @@ func TestExportsOfManyNames(t *testing.T) {
 			g.star("lower", "lower1", "lower2")
 
 			// A synthetic module contributes named exports, including conflicting bindings.
-			g["synthetic"].Code = nil
-			g["synthetic"].SyntheticExportNames = []string{"default", "host", "hostClash"}
+			*g["synthetic"] = modulegraph.NewSyntheticNode("synthetic", []string{"default", "host", "hostClash"})
 			g.local("e", "hostClash")
 			want["host"] = "synthetic.1"
 

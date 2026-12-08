@@ -896,7 +896,7 @@ func stringMatchNative(name string, key storage.WellKnownSymbol) engine.NativeFu
 
 func stringIteratorMethod(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	s := thisStringValue(cx, this, "[Symbol.iterator]")
-	return storage.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(storage.IntrinsicStringIteratorPrototype), &quiet.StringIterator{Str: s.Str()}))
+	return storage.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(storage.IntrinsicStringIteratorPrototype), quiet.NewStringIterator(s.Str())))
 }
 
 const (

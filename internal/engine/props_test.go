@@ -253,12 +253,12 @@ func TestReadNamedSlotDoesNotDisplaceCacheOnUncachedPaths(t *testing.T) {
 
 func TestStringIteratorClearsStringOnExhaustion(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
-	it := &quiet.StringIterator{Str: "a"}
+	it := quiet.NewStringIterator("a")
 	if v, ok := quiet.StringIteratorStep(cx.Quiet(), nil, it); !ok || v.Str() != "a" {
 		t.Fatalf("first step = (%q, %v), want (\"a\", true)", v.Str(), ok)
 	}
-	if it.Str != "" {
-		t.Errorf("exhausted StringIterator retained Str = %q", it.Str)
+	if it.Str() != "" {
+		t.Errorf("exhausted StringIterator retained Str = %q", it.Str())
 	}
 	if _, ok := quiet.StringIteratorStep(cx.Quiet(), nil, it); ok {
 		t.Errorf("second step unexpectedly succeeded")

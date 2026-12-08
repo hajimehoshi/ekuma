@@ -93,11 +93,7 @@ func (cx *ExecutionContext) NewArrayIterator(o *storage.Object, kind quiet.Itera
 }
 
 func (cx *ExecutionContext) newArrayIterator(o *storage.Object, kind quiet.IterationKind, nextIndex int64) *storage.Object {
-	return cx.NewIteratorObject(cx.Intrinsic(storage.IntrinsicArrayIteratorPrototype), &quiet.ArrayIterator{
-		Object:    o,
-		NextIndex: nextIndex,
-		Kind:      kind,
-	})
+	return cx.NewIteratorObject(cx.Intrinsic(storage.IntrinsicArrayIteratorPrototype), quiet.NewArrayIterator(o, nextIndex, kind))
 }
 
 var _ ReleasableIteratorState = (*quiet.ArrayIterator)(nil)
@@ -162,7 +158,7 @@ func arrayIteratorIndex(cx *ExecutionContext, o *storage.Object, i uint32) stora
 
 func (cx *ExecutionContext) arrayIteratorPairStep(it, next storage.Value) (storage.Value, storage.Value, quiet.PairStep) {
 	state, _ := storage.IteratorState(it).(*quiet.ArrayIterator)
-	if state == nil || state.Kind != quiet.IterateEntries {
+	if state == nil || state.Kind() != quiet.IterateEntries {
 		return storage.Undefined, storage.Undefined, quiet.PairDeclined
 	}
 	key, value, st := state.StepPlain(cx.Quiet())
@@ -182,12 +178,12 @@ func arrayIteratorStep(it *quiet.ArrayIterator, cx *ExecutionContext) (key, valu
 	if it == nil {
 		cx.ThrowTypeError("next method called on an object that is not an array iterator")
 	}
-	o := it.Object
+	o := it.Object()
 	if o == nil {
 		return storage.Undefined, storage.Undefined, quiet.PairDone
 	}
 	// Reading length can call next on this iterator again.
-	i := it.NextIndex
+	i := it.NextIndex()
 	var length int64
 	if o.Class() == storage.ClassTypedArray {
 		n, ok := o.ExtState().(*storage.TypedArray).Length()
@@ -203,8 +199,8 @@ func arrayIteratorStep(it *quiet.ArrayIterator, cx *ExecutionContext) (key, valu
 		return storage.Undefined, storage.Undefined, quiet.PairDone
 	}
 	key = storage.Number(float64(i))
-	it.NextIndex = i + 1
-	if it.Kind == quiet.IterateKeys {
+	it.SetNextIndex(i + 1)
+	if it.Kind() == quiet.IterateKeys {
 		return key, storage.Undefined, quiet.PairYielded
 	}
 	if e, ok := o.ElementAt(uint32(i)); ok && i <= storage.MaxArrayIndex {

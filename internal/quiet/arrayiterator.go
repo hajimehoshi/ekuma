@@ -9,20 +9,34 @@ import (
 
 // ArrayIterator is the state of an Array Iterator object.
 type ArrayIterator struct {
-	// Object is nil once the iterator is done.
-	Object    *storage.Object
-	NextIndex int64
-	Kind      IterationKind
+	// object is nil once the iterator is done.
+	object    *storage.Object
+	nextIndex int64
+	kind      IterationKind
 }
+
+// NewArrayIterator returns an array iterator over object starting at nextIndex.
+func NewArrayIterator(object *storage.Object, nextIndex int64, kind IterationKind) *ArrayIterator {
+	return &ArrayIterator{
+		object:    object,
+		nextIndex: nextIndex,
+		kind:      kind,
+	}
+}
+
+func (it *ArrayIterator) Object() *storage.Object { return it.object }
+func (it *ArrayIterator) NextIndex() int64        { return it.nextIndex }
+func (it *ArrayIterator) SetNextIndex(i int64)    { it.nextIndex = i }
+func (it *ArrayIterator) Kind() IterationKind     { return it.kind }
 
 // Release clears the target object reference once the iterator is exhausted.
 func (it *ArrayIterator) Release() {
-	it.Object = nil
+	it.object = nil
 }
 
 // Result returns what the iterator yields for key and value.
 func (it *ArrayIterator) Result(q Context, key, value storage.Value) storage.Value {
-	switch it.Kind {
+	switch it.kind {
 	case IterateKeys:
 		return key
 	case IterateValues:
@@ -39,21 +53,21 @@ func (it *ArrayIterator) StepPlain(q Context) (key, value storage.Value, st Pair
 		return storage.Undefined, storage.Undefined, PairDeclined
 	}
 	r := q.Realm
-	o := it.Object
+	o := it.object
 	if o == nil {
 		return storage.Undefined, storage.Undefined, PairDone
 	}
-	i := it.NextIndex
+	i := it.nextIndex
 	var length int64
 	switch {
 	case o.Kind() == storage.KindArray:
 		length = int64(o.Length())
 	case o.Class() == storage.ClassTypedArray:
 		t, _ := o.TypedArrayState()
-		if it.Kind != IterateKeys && i <= storage.MaxArrayIndex {
+		if it.kind != IterateKeys && i <= storage.MaxArrayIndex {
 			if b, ok := t.ElementBytes(uint32(i)); ok {
 				value = storage.ElementFromBytes(t.ElementType(), b)
-				it.NextIndex = i + 1
+				it.nextIndex = i + 1
 				r.PollAtIndex(i)
 				return storage.Number(float64(i)), value, PairYielded
 			}
@@ -74,13 +88,13 @@ func (it *ArrayIterator) StepPlain(q Context) (key, value storage.Value, st Pair
 		return storage.Undefined, storage.Undefined, PairDone
 	}
 	key = storage.Number(float64(i))
-	if it.Kind == IterateKeys {
-		it.NextIndex = i + 1
+	if it.kind == IterateKeys {
+		it.nextIndex = i + 1
 		return key, storage.Undefined, PairYielded
 	}
 	if e, ok := o.ElementAt(uint32(i)); ok && i <= storage.MaxArrayIndex {
 		value = e
-		it.NextIndex = i + 1
+		it.nextIndex = i + 1
 		r.PollAtIndex(i)
 		return key, value, PairYielded
 	}
@@ -89,7 +103,7 @@ func (it *ArrayIterator) StepPlain(q Context) (key, value storage.Value, st Pair
 
 // stepShared is [ArrayIterator.StepPlain] for the next element of t, whose buffer is shared.
 func (it *ArrayIterator) stepShared(q Context, t *storage.TypedArray) (key, value storage.Value, st PairStep) {
-	i := it.NextIndex
+	i := it.nextIndex
 	n, ok := t.Length()
 	if !ok {
 		return storage.Undefined, storage.Undefined, PairDeclined
@@ -102,7 +116,7 @@ func (it *ArrayIterator) stepShared(q Context, t *storage.TypedArray) (key, valu
 	if !ok {
 		return storage.Undefined, storage.Undefined, PairDeclined
 	}
-	it.NextIndex = i + 1
+	it.nextIndex = i + 1
 	q.Realm.PollAtIndex(i)
 	return storage.Number(float64(i)), storage.ElementFromBits(t.ElementType(), x), PairYielded
 }

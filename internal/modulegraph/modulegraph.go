@@ -14,27 +14,50 @@ import (
 // Node is the node of a module in the graph of modules and the modules that they request. M is the
 // type that represents modules outside of the graph.
 type Node[M comparable] struct {
-	// Module is the module of the node, which no other node has.
-	Module M
+	// module is the module of the node, which no other node has.
+	module M
 
-	// Code describes a source text module, and is nil for a synthetic module.
-	Code *bytecode.Module
+	// code describes a source text module, and is nil for a synthetic module.
+	code *bytecode.Module
 
-	// SyntheticExportNames holds the export names of a synthetic module in byte order.
+	// syntheticExportNames holds the export names of a synthetic module in byte order.
 	// Each name's index is its binding index.
-	SyntheticExportNames []string
+	syntheticExportNames []string
 
-	// Requested holds the node of the module of each of Code.Requests once that is loaded.
-	Requested []*Node[M]
+	// requested holds the node of the module of each of code.Requests once that is loaded.
+	requested []*Node[M]
 
-	// exportIndex maps the name of each local export to its index in Code.LocalExports, and
+	// exportIndex maps the name of each local export to its index in code.LocalExports, and
 	// that of each indirect export i to -1-i, once a lookup in a long list has built it.
 	exportIndex map[string]int
 }
 
+// NewSourceNode returns a source text module node for module and code.
+func NewSourceNode[M comparable](module M, code *bytecode.Module) Node[M] {
+	return Node[M]{
+		module:    module,
+		code:      code,
+		requested: make([]*Node[M], len(code.Requests)),
+	}
+}
+
+// NewSyntheticNode returns a synthetic module node for module with the sorted exportNames.
+func NewSyntheticNode[M comparable](module M, exportNames []string) Node[M] {
+	return Node[M]{
+		module:               module,
+		syntheticExportNames: exportNames,
+	}
+}
+
+func (n *Node[M]) Module() M                      { return n.module }
+func (n *Node[M]) Code() *bytecode.Module         { return n.code }
+func (n *Node[M]) SyntheticExportNames() []string { return n.syntheticExportNames }
+func (n *Node[M]) Requested() []*Node[M]          { return n.requested }
+func (n *Node[M]) AppendRequested(dep *Node[M])   { n.requested = append(n.requested, dep) }
+
 // isSourceText reports whether n is the node of a source text module.
 func (n *Node[M]) isSourceText() bool {
-	return n.Code != nil
+	return n.code != nil
 }
 
 // minExportIndex is the number of exports from which ownExport looks them up in a map.
@@ -49,7 +72,7 @@ func (n *Node[M]) hasOwnExport(name string) bool {
 // ownExport returns the index of the local export name of n in Code.LocalExports and -1, or -1
 // and the index of the indirect export name in Code.IndirectExports, or -1 and -1.
 func (n *Node[M]) ownExport(name string) (local, indirect int) {
-	code := n.Code
+	code := n.code
 	if len(code.LocalExports)+len(code.IndirectExports) < minExportIndex {
 		if i := slices.IndexFunc(code.LocalExports, func(e bytecode.LocalExport) bool {
 			return e.Name == name
@@ -144,10 +167,10 @@ func (n *Node[M]) ResolveExport(name string) Resolution[M] {
 		if fr.star < 0 {
 			if !node.isSourceText() {
 				ret = Resolution[M]{}
-				if binding, ok := slices.BinarySearch(node.SyntheticExportNames, fr.name); ok {
+				if binding, ok := slices.BinarySearch(node.syntheticExportNames, fr.name); ok {
 					ret = Resolution[M]{
 						Kind:    Found,
-						Module:  node.Module,
+						Module:  node.module,
 						Binding: binding,
 					}
 				}
@@ -169,19 +192,19 @@ func (n *Node[M]) ResolveExport(name string) Resolution[M] {
 			if local >= 0 {
 				ret = Resolution[M]{
 					Kind:    Found,
-					Module:  node.Module,
-					Binding: int(node.Code.LocalExports[local].Binding),
+					Module:  node.module,
+					Binding: int(node.code.LocalExports[local].Binding),
 				}
 				frames = frames[:len(frames)-1]
 				continue
 			}
 			if j := indirect; j >= 0 {
-				e := node.Code.IndirectExports[j]
-				imported := node.Requested[e.Request]
+				e := node.code.IndirectExports[j]
+				imported := node.requested[e.Request]
 				if e.All || e.Source {
 					ret = Resolution[M]{
 						Kind:    Found,
-						Module:  imported.Module,
+						Module:  imported.module,
 						Binding: BindingNamespace,
 					}
 					if e.Source {
@@ -223,9 +246,9 @@ func (n *Node[M]) ResolveExport(name string) Resolution[M] {
 			}
 			fr.star++
 		}
-		if fr.star < len(node.Code.StarExports) {
+		if fr.star < len(node.code.StarExports) {
 			frames = append(frames, frame{
-				node: node.Requested[node.Code.StarExports[fr.star]],
+				node: node.requested[node.code.StarExports[fr.star]],
 				name: fr.name,
 				star: -1,
 			})
@@ -240,7 +263,7 @@ func (n *Node[M]) ResolveExport(name string) Resolution[M] {
 // exportedNames implements GetExportedNames for the module of n.
 func (n *Node[M]) exportedNames() []string {
 	if !n.isSourceText() {
-		return n.SyntheticExportNames
+		return n.syntheticExportNames
 	}
 	visited := map[*Node[M]]bool{}
 	seen := map[string]bool{}
@@ -261,19 +284,19 @@ func (n *Node[M]) exportedNames() []string {
 		visited[node] = true
 		root := node == n
 		if !node.isSourceText() {
-			for _, name := range node.SyntheticExportNames {
+			for _, name := range node.syntheticExportNames {
 				add(name, root)
 			}
 			continue
 		}
-		for _, e := range node.Code.LocalExports {
+		for _, e := range node.code.LocalExports {
 			add(e.Name, root)
 		}
-		for _, e := range node.Code.IndirectExports {
+		for _, e := range node.code.IndirectExports {
 			add(e.Name, root)
 		}
-		for _, r := range slices.Backward(node.Code.StarExports) {
-			stack = append(stack, node.Requested[r])
+		for _, r := range slices.Backward(node.code.StarExports) {
+			stack = append(stack, node.requested[r])
 		}
 	}
 	return names
@@ -291,7 +314,7 @@ func (n *Node[M]) Exports() []Export[M] {
 	var exports []Export[M]
 	names := n.exportedNames()
 	var star map[string]Resolution[M]
-	if len(names) >= minStarTable && n.isSourceText() && len(n.Code.StarExports) > 0 {
+	if len(names) >= minStarTable && n.isSourceText() && len(n.code.StarExports) > 0 {
 		star = n.starTable()
 	}
 	for _, name := range names {
@@ -340,13 +363,13 @@ func (n *Node[M]) starTable() map[string]Resolution[M] {
 	for len(frames) > 0 {
 		fr := &frames[len(frames)-1]
 		node := fr.node
-		if !node.isSourceText() || fr.i == len(node.Code.StarExports) {
+		if !node.isSourceText() || fr.i == len(node.code.StarExports) {
 			state[node] = visited
 			post = append(post, node)
 			frames = frames[:len(frames)-1]
 			continue
 		}
-		dep := node.Requested[node.Code.StarExports[fr.i]]
+		dep := node.requested[node.code.StarExports[fr.i]]
 		fr.i++
 		parents[dep]++
 		switch state[dep] {
@@ -364,19 +387,19 @@ func (n *Node[M]) starTable() map[string]Resolution[M] {
 	for _, node := range post {
 		var t map[string]Resolution[M]
 		if node.isSourceText() {
-			for _, r := range node.Code.StarExports {
-				t = mergeStarTable(t, provided, parents, node.Requested[r])
+			for _, r := range node.code.StarExports {
+				t = mergeStarTable(t, provided, parents, node.requested[r])
 			}
 		}
 		if node == n {
 			return t
 		}
 		if !node.isSourceText() {
-			for binding, name := range node.SyntheticExportNames {
+			for binding, name := range node.syntheticExportNames {
 				if name != "default" {
 					t = setStarEntry(t, name, Resolution[M]{
 						Kind:    Found,
-						Module:  node.Module,
+						Module:  node.module,
 						Binding: binding,
 					})
 				}
@@ -387,16 +410,16 @@ func (n *Node[M]) starTable() map[string]Resolution[M] {
 			continue
 		}
 		// The own exports of node hide those of its star exports.
-		for _, e := range node.Code.LocalExports {
+		for _, e := range node.code.LocalExports {
 			if e.Name != "default" {
 				t = setStarEntry(t, e.Name, Resolution[M]{
 					Kind:    Found,
-					Module:  node.Module,
+					Module:  node.module,
 					Binding: int(e.Binding),
 				})
 			}
 		}
-		for _, e := range node.Code.IndirectExports {
+		for _, e := range node.code.IndirectExports {
 			if e.Name != "default" {
 				t = setStarEntry(t, e.Name, node.ResolveExport(e.Name))
 			}
