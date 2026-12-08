@@ -834,32 +834,31 @@ func (m *Matcher) growStack(need int) {
 	m.stack = ns
 }
 
+//go:noinline
+func (m *Matcher) growStackOne() {
+	m.growStack(len(m.stack) + 1)
+}
+
 func (m *Matcher) push(f frame) {
-	n := len(m.stack)
-	if n == cap(m.stack) {
-		m.growStack(n + 1)
+	if len(m.stack) == cap(m.stack) {
+		m.growStackOne()
 	}
-	m.stack = m.stack[:n+1]
-	m.stack[n] = f
+	m.stack = append(m.stack, f)
 }
 
 func (m *Matcher) setCap(i, pos int) {
-	n := len(m.stack)
-	if n == cap(m.stack) {
-		m.growStack(n + 1)
+	if len(m.stack) == cap(m.stack) {
+		m.growStackOne()
 	}
-	m.stack = m.stack[:n+1]
-	m.stack[n] = frame{kind: fCap, n: i, pos: m.caps[i]}
+	m.stack = append(m.stack, frame{kind: fCap, n: i, pos: m.caps[i]})
 	m.caps[i] = pos
 }
 
 func (m *Matcher) setReg(i, v int) {
-	n := len(m.stack)
-	if n == cap(m.stack) {
-		m.growStack(n + 1)
+	if len(m.stack) == cap(m.stack) {
+		m.growStackOne()
 	}
-	m.stack = m.stack[:n+1]
-	m.stack[n] = frame{kind: fReg, n: i, pos: m.regs[i]}
+	m.stack = append(m.stack, frame{kind: fReg, n: i, pos: m.regs[i]})
 	m.regs[i] = v
 }
 
