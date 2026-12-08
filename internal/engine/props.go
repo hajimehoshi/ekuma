@@ -1234,12 +1234,12 @@ func (cx *ExecutionContext) SetPrototypeOf(o *storage.Object, proto *storage.Obj
 		cx.PollAt(i)
 		if p.Class() == storage.ClassProxy {
 			st := p.ExtState().(*storage.ProxyState)
-			if !st.IsGlobal() || st.Target == nil {
+			if !st.IsGlobal() || st.Target() == nil {
 				break
 			}
 			// Global proxies forward to the same backing global for cycle
 			// detection regardless of the realm setting the prototype.
-			p = st.Target
+			p = st.Target()
 		}
 		if p == o {
 			return false

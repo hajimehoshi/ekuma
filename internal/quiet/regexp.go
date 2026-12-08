@@ -63,10 +63,10 @@ func (q Context) MatchCapture(s storage.Value, caps []int, i int) storage.Value 
 // the current realm.
 func (q Context) RecordRegExpMatch(r *storage.Object, s storage.Value, caps []int) {
 	st, ok := r.RegExpState()
-	if !ok || st.Realm != q.Realm {
+	if !ok || st.Realm() != q.Realm {
 		return
 	}
-	if st.Legacy {
+	if st.Legacy() {
 		q.UpdateLegacyRegExpStaticProperties(s, caps)
 		return
 	}
@@ -77,10 +77,10 @@ func (q Context) RecordRegExpMatch(r *storage.Object, s storage.Value, caps []in
 // whose span is from start to end.
 func (q Context) RecordRegExpMatch2(r *storage.Object, s storage.Value, start, end int) {
 	st, ok := r.RegExpState()
-	if !ok || st.Realm != q.Realm {
+	if !ok || st.Realm() != q.Realm {
 		return
 	}
-	if st.Legacy {
+	if st.Legacy() {
 		q.setLegacyRegExpSubject(s)
 		q.Realm.LegacyRegExp.Caps = append(q.Realm.LegacyRegExp.Caps[:0], start, end)
 		return

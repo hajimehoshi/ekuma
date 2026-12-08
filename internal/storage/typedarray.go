@@ -13,22 +13,22 @@ import (
 
 // TypedArray is the state of a typed array object.
 type TypedArray struct {
-	// buffer is [[ViewedArrayBuffer]] and Data is its data block.
+	// buffer is [[ViewedArrayBuffer]] and data is its data block.
 	buffer *Object
-	Data   *ArrayBuffer
+	data   *ArrayBuffer
 
-	Offset int
+	offset int
 
-	// FixedLength is [[ArrayLength]] in elements, unless Tracking is set: then the length follows
+	// fixedLength is [[ArrayLength]] in elements, unless tracking is set: then the length follows
 	// the buffer.
-	FixedLength int
-	Tracking    bool
+	fixedLength int
+	tracking    bool
 
-	Type element.Type
+	elemType element.Type
 
-	// NumberStore reports whether the elements are numbers and the buffer is mutable and not
+	// numberStore reports whether the elements are numbers and the buffer is mutable and not
 	// shared, so that a number is stored without a conversion.
-	NumberStore bool
+	numberStore bool
 }
 
 // NewTypedArrayObject returns a typed array with the prototype proto whose elements of the type t
@@ -39,12 +39,12 @@ func (r *RealmPart) NewTypedArrayObject(proto *Object, t element.Type, buffer *O
 	w := &typedArrayObject{
 		state: TypedArray{
 			buffer:      buffer,
-			Data:        data,
-			Offset:      byteOffset,
-			FixedLength: max(length, 0),
-			Tracking:    length < 0,
-			Type:        t,
-			NumberStore: !t.IsBigInt() && !data.Immutable && data.block == nil,
+			data:        data,
+			offset:      byteOffset,
+			fixedLength: max(length, 0),
+			tracking:    length < 0,
+			elemType:    t,
+			numberStore: !t.IsBigInt() && !data.immutable && data.block == nil,
 		},
 	}
 	return w.InitExotic(r.RootShape(proto, r, TypedArrayRoot), ClassTypedArray, &w.state)
@@ -67,7 +67,7 @@ func TypedArrayData(v Value) *TypedArray {
 
 // ElementType returns [[TypedArrayName]] of t as an element type.
 func (t *TypedArray) ElementType() element.Type {
-	return t.Type
+	return t.elemType
 }
 
 // Buffer returns [[ViewedArrayBuffer]] of t.
@@ -77,66 +77,76 @@ func (t *TypedArray) Buffer() *Object {
 
 // ArrayBuffer returns the data block of [[ViewedArrayBuffer]] of t.
 func (t *TypedArray) ArrayBuffer() *ArrayBuffer {
-	return t.Data
+	return t.data
 }
 
 // ByteOffset returns [[ByteOffset]] of t.
 func (t *TypedArray) ByteOffset() int {
-	return t.Offset
+	return t.offset
+}
+
+// FixedLength returns [[ArrayLength]] in elements when t is not length-tracking.
+func (t *TypedArray) FixedLength() int {
+	return t.fixedLength
 }
 
 // IsLengthTracking reports whether [[ArrayLength]] of t is auto.
 func (t *TypedArray) IsLengthTracking() bool {
-	return t.Tracking
+	return t.tracking
+}
+
+// IsNumberStore reports whether elements are numbers in a mutable non-shared buffer.
+func (t *TypedArray) IsNumberStore() bool {
+	return t.numberStore
 }
 
 // Length implements TypedArrayLength. It reports false when the typed array is out of bounds,
 // which includes a detached buffer.
 func (t *TypedArray) Length() (int, bool) {
-	n := len(t.Data.Data)
-	if t.Data.state != bufferPlain {
-		n = int(t.Data.slowLength.Load())
+	n := len(t.data.data)
+	if t.data.state != bufferPlain {
+		n = int(t.data.slowLength.Load())
 	}
 	return t.lengthOf(n)
 }
 
 // lengthOf implements TypedArrayLength given the buffer byte length, or -1 for a detached buffer.
 func (t *TypedArray) lengthOf(n int) (int, bool) {
-	if t.Tracking {
-		if t.Offset > n {
+	if t.tracking {
+		if t.offset > n {
 			return 0, false
 		}
-		return (n - t.Offset) / t.Type.Size(), true
+		return (n - t.offset) / t.elemType.Size(), true
 	}
-	if t.Offset+t.FixedLength*t.Type.Size() > n {
+	if t.offset+t.fixedLength*t.elemType.Size() > n {
 		return 0, false
 	}
-	return t.FixedLength, true
+	return t.fixedLength, true
 }
 
 // IsTypedArrayFixedLength implements IsTypedArrayFixedLength.
 func (t *TypedArray) IsTypedArrayFixedLength() bool {
-	return !t.Tracking && (t.Data.block != nil || !t.Data.IsResizable())
+	return !t.tracking && (t.data.block != nil || !t.data.IsResizable())
 }
 
 // Lock returns the bytes of the elements of t, or nil when t is out of bounds, as
 // [ArrayBuffer.Lock] does for the buffer. It must be paired with [TypedArray.Unlock]. The slice
 // must not be modified when the buffer is immutable.
 func (t *TypedArray) Lock() []byte {
-	b := t.Data.Lock()
-	if t.Data.state == bufferDetached {
+	b := t.data.Lock()
+	if t.data.state == bufferDetached {
 		return nil
 	}
 	n, ok := t.lengthOf(len(b))
 	if !ok {
 		return nil
 	}
-	return b[t.Offset : t.Offset+n*t.Type.Size()]
+	return b[t.offset : t.offset+n*t.elemType.Size()]
 }
 
 // Unlock ends the access of [TypedArray.Lock].
 func (t *TypedArray) Unlock() {
-	t.Data.Unlock()
+	t.data.Unlock()
 }
 
 // LoadElement returns the encoding of the element i of t, or reports false when i is not a valid
@@ -144,11 +154,11 @@ func (t *TypedArray) Unlock() {
 func (t *TypedArray) LoadElement(i int) (uint64, bool) {
 	b := t.Lock()
 	defer t.Unlock()
-	size := t.Type.Size()
+	size := t.elemType.Size()
 	if i < 0 || i >= len(b)/size {
 		return 0, false
 	}
-	return element.Load(b[i*size:], t.Type), true
+	return element.Load(b[i*size:], t.elemType), true
 }
 
 // StoreElement stores the encoding x as the element i of t, which is mutable, when i is a valid
@@ -156,9 +166,9 @@ func (t *TypedArray) LoadElement(i int) (uint64, bool) {
 func (t *TypedArray) StoreElement(i int, x uint64) {
 	b := t.Lock()
 	defer t.Unlock()
-	size := t.Type.Size()
+	size := t.elemType.Size()
 	if i >= 0 && i < len(b)/size {
-		element.Store(b[i*size:], t.Type, x)
+		element.Store(b[i*size:], t.elemType, x)
 	}
 }
 
@@ -177,36 +187,36 @@ func HasElem8(dataLen int, idx int32) bool {
 // ElementBytes returns the bytes of the element i of t. It reports false when i is not a valid
 // integer index or the buffer is shared.
 func (t *TypedArray) ElementBytes(i uint32) ([]byte, bool) {
-	size := t.Type.Size()
-	data := t.Data.Data
+	size := t.elemType.Size()
+	data := t.data.data
 	var n int
-	if t.Tracking {
-		n = (len(data) - t.Offset) / size
-	} else if t.Offset+t.FixedLength*size <= len(data) {
-		n = t.FixedLength
+	if t.tracking {
+		n = (len(data) - t.offset) / size
+	} else if t.offset+t.fixedLength*size <= len(data) {
+		n = t.fixedLength
 	}
 	if n <= 0 || uint(i) >= uint(n) {
 		return nil, false
 	}
-	p := t.Offset + int(i)*size
+	p := t.offset + int(i)*size
 	return data[p : p+size], true
 }
 
 // TypedArrayGet implements TypedArrayGetElement. It returns undefined when i is not a valid integer index.
 func TypedArrayGet(o *Object, i uint32) Value {
 	t := o.ExtState().(*TypedArray)
-	if data := t.Data.Data; !t.Tracking && uint(i) < uint(t.FixedLength) {
-		switch t.Type {
+	if data := t.data.data; !t.tracking && uint(i) < uint(t.fixedLength) {
+		switch t.elemType {
 		case element.Int32:
-			if p := t.Offset + int(i)*4; t.Offset+t.FixedLength*4 <= len(data) {
+			if p := t.offset + int(i)*4; t.offset+t.fixedLength*4 <= len(data) {
 				return Number(float64(int32(binary.LittleEndian.Uint32(data[p:]))))
 			}
 		case element.Float64:
-			if p := t.Offset + int(i)*8; t.Offset+t.FixedLength*8 <= len(data) {
+			if p := t.offset + int(i)*8; t.offset+t.fixedLength*8 <= len(data) {
 				return Number(math.Float64frombits(binary.LittleEndian.Uint64(data[p:])))
 			}
 		case element.Uint8, element.Uint8Clamped:
-			if p := t.Offset + int(i); t.Offset+t.FixedLength <= len(data) {
+			if p := t.offset + int(i); t.offset+t.fixedLength <= len(data) {
 				return Number(float64(data[p]))
 			}
 		}
@@ -215,7 +225,7 @@ func TypedArrayGet(o *Object, i uint32) Value {
 	if !ok {
 		return typedArrayGetSlow(o, i)
 	}
-	return ElementFromBytes(t.Type, b)
+	return ElementFromBytes(t.elemType, b)
 }
 
 // typedArrayGetSlow implements TypedArrayGetElement for the typed array o when the bytes of the
@@ -223,19 +233,19 @@ func TypedArrayGet(o *Object, i uint32) Value {
 // integer index.
 func typedArrayGetSlow(o *Object, i uint32) Value {
 	t := o.ExtState().(*TypedArray)
-	if t.Data.block == nil {
+	if t.data.block == nil {
 		return Undefined
 	}
 	x, ok := t.LoadElement(int(i))
 	if !ok {
 		return Undefined
 	}
-	return ElementFromBits(t.Type, x)
+	return ElementFromBits(t.elemType, x)
 }
 
 // TypedArrayImmutable reports whether the buffer of the typed array o is immutable.
 func TypedArrayImmutable(o *Object) bool {
-	return o.ExtState().(*TypedArray).Data.Immutable
+	return o.ExtState().(*TypedArray).data.immutable
 }
 
 // TypedArrayFlags returns the attributes of the elements of the typed array o.
@@ -252,7 +262,7 @@ func TypedArrayHas(o *Object, i uint32) bool {
 	if _, ok := t.ElementBytes(i); ok {
 		return true
 	}
-	if t.Data.block != nil {
+	if t.data.block != nil {
 		n, ok := t.Length()
 		return ok && uint(i) < uint(n)
 	}
@@ -269,9 +279,9 @@ func TypedArrayLength(o *Object) int {
 func CopyTypedArrayTo(dst []Value, t *TypedArray) {
 	b := t.Lock()
 	defer t.Unlock()
-	size := t.Type.Size()
+	size := t.elemType.Size()
 	n := min(len(dst), len(b)/size)
-	switch t.Type {
+	switch t.elemType {
 	case element.Uint8, element.Uint8Clamped:
 		for i := range n {
 			dst[i] = Number(float64(b[i]))
@@ -302,7 +312,7 @@ func CopyTypedArrayTo(dst []Value, t *TypedArray) {
 		}
 	default:
 		for i := range n {
-			dst[i] = ElementFromBytes(t.Type, b[i*size:])
+			dst[i] = ElementFromBytes(t.elemType, b[i*size:])
 		}
 	}
 	for i := n; i < len(dst); i++ {
@@ -314,7 +324,7 @@ func CopyTypedArrayTo(dst []Value, t *TypedArray) {
 // reading which runs no JavaScript into the non-BigInt typed array t from the element offset on,
 // as far as they reach, and returns how many it stored.
 func (r *RealmPart) StoreTypedArrayNumbers(t *TypedArray, offset int, src *Object, n int) int {
-	if t.Type.IsBigInt() || n <= 0 {
+	if t.elemType.IsBigInt() || n <= 0 {
 		return 0
 	}
 	var stored int
@@ -335,7 +345,7 @@ func (r *RealmPart) StoreTypedArrayNumbers(t *TypedArray, offset int, src *Objec
 func storeTypedArrayNumberRun(t *TypedArray, offset int, src *Object, i, j int) (int, bool) {
 	b := t.Lock()
 	defer t.Unlock()
-	typ := t.Type
+	typ := t.elemType
 	size := typ.Size()
 	capElems := len(b) / size
 	if offset < 0 || offset >= capElems {

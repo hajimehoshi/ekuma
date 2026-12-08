@@ -55,10 +55,7 @@ func (cx *ExecutionContext) RegExpAlloc(newTarget *storage.Object) *storage.Obje
 		proto := cx.GetPrototypeFromConstructor(newTarget, storage.IntrinsicRegExpPrototype)
 		s = cx.ShapeFor(proto).With(cx.Key(storage.KeyLastIndex), storage.FlagWritable)
 	}
-	return storage.NewRegExpObject(s, &storage.RegExpState{
-		Legacy: legacy,
-		Realm:  cx.realmPart,
-	})
+	return storage.NewRegExpObject(s, storage.NewRegExpState(nil, "", "", legacy, cx.realmPart))
 }
 
 // RegExpInitialize implements RegExpInitialize for the RegExp object o and returns o.
@@ -72,23 +69,16 @@ func (cx *ExecutionContext) RegExpInitialize(o *storage.Object, pattern, flags s
 		r.Flags = cx.ToString(flags)
 	}
 	st := o.ExtState().(*storage.RegExpState)
-	o.SetExtState(cx.newRegExpState(r, st.Legacy, st.Realm))
+	o.SetExtState(cx.newRegExpState(r, st.Legacy(), st.Realm()))
 	cx.Set(o, storage.NamedKey(cx.Key(storage.KeyLastIndex)), storage.Number(0))
 	return o
 }
 
 func (cx *ExecutionContext) newRegExpState(r bytecode.RegExp, legacy bool, realm *storage.RealmPart) *storage.RegExpState {
 	re := cx.compileRegExp(r)
-	st := &storage.RegExpState{
-		Matcher: re,
-		Source:  r.Pattern,
-		Flags:   r.Flags,
-		Legacy:  legacy,
-		Realm:   realm,
-	}
+	st := storage.NewRegExpState(re, r.Pattern, r.Flags, legacy, realm)
 	if literal, ok := re.WholeLiteral(); ok {
-		st.Literal = literal
-		st.LiteralValue = cx.NewString(literal)
+		st.SetLiteral(literal, cx.NewString(literal))
 	}
 	return st
 }
@@ -122,10 +112,10 @@ func (cx *ExecutionContext) newRegExpLiteral(site *storage.RegExpSite) *storage.
 
 // regExpLiteralState returns the state that the RegExp objects of the literal site share.
 func (cx *ExecutionContext) regExpLiteralState(site *storage.RegExpSite) *storage.RegExpState {
-	if site.State == nil {
-		site.State = cx.newRegExpState(site.Literal, true, cx.realmPart)
+	if site.State() == nil {
+		site.SetState(cx.newRegExpState(site.Literal(), true, cx.realmPart))
 	}
-	return site.State
+	return site.State()
 }
 
 // LendRegExpLiterals marks the native function f as one that may receive, as the first argument
@@ -152,7 +142,7 @@ func (cx *ExecutionContext) lendRegExpLiteral(regs []storage.Value, dst, callee 
 		regs[dst] = storage.RawObjectValue(cx.regExpLiteralFor(f, site, cx.realm.regExpBorrowers))
 		return
 	}
-	if o := regs[dst].RawObject(); o != nil && o == site.Lent {
+	if o := regs[dst].RawObject(); o != nil && o == site.Lent() {
 		// The register keeps the lent object, without a write barrier, when f borrows it.
 		if lent := cx.regExpLiteralFor(f, site, cx.realm.regExpReceiverBorrowers); lent != o {
 			regs[dst] = storage.RawObjectValue(lent)
@@ -175,12 +165,12 @@ func (cx *ExecutionContext) regExpLiteralFor(f *storage.Object, site *storage.Re
 
 // resetLentRegExp returns the lent object of the literal site in the state of a new RegExp object.
 func (cx *ExecutionContext) resetLentRegExp(site *storage.RegExpSite) *storage.Object {
-	o := site.Lent
+	o := site.Lent()
 	if o == nil {
 		lent := *cx.regExpLiteralState(site)
-		lent.Lent = true
+		lent.SetLent(true)
 		o = storage.NewRegExpObject(cx.regExpShape(), &lent)
-		site.Lent = o
+		site.SetLent(o)
 		return o
 	}
 	// A borrower that runs script code may still hold o, but no longer uses it.
@@ -212,9 +202,9 @@ func (cx *ExecutionContext) regExpLiteralMethodFast(site *storage.RegExpSite, ke
 // v must not have been used since it was lent.
 func (cx *ExecutionContext) OwnRegExp(v storage.Value) storage.Value {
 	if o := v.RawObject(); o != nil && o.Class() == storage.ClassRegExp {
-		if st := o.ExtState().(*storage.RegExpState); st.Lent {
+		if st := o.ExtState().(*storage.RegExpState); st.IsLent() {
 			own := *st
-			own.Lent = false
+			own.SetLent(false)
 			return storage.RawObjectValue(storage.NewRegExpObject(cx.regExpShape(), &own))
 		}
 	}
@@ -223,7 +213,7 @@ func (cx *ExecutionContext) OwnRegExp(v storage.Value) storage.Value {
 
 // IsRegExpOfCurrentRealm reports whether the [[Realm]] of the RegExp object o is the current realm.
 func (cx *ExecutionContext) IsRegExpOfCurrentRealm(o *storage.Object) bool {
-	return o.ExtState().(*storage.RegExpState).Realm == cx.realmPart
+	return o.ExtState().(*storage.RegExpState).Realm() == cx.realmPart
 }
 
 // RegExpFlagsString returns the string of the flags f in the order of the flags getter.

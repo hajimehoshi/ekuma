@@ -60,10 +60,10 @@ func (o *Object) CreationRealm() *RealmPart {
 	if o.class == ClassProxy {
 		st := o.ExtState().(*ProxyState)
 		if st.IsGlobal() {
-			if st.Target == nil {
+			if st.target == nil {
 				return nil
 			}
-			o = st.Target
+			o = st.target
 		}
 	}
 	return o.shape.Realm

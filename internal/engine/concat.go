@@ -179,9 +179,9 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 		}
 		if cb.Prepends() >= storage.BufferAfter {
 			rb := new(storage.ReversedBuilder)
-			rb.Sb.Grow(n)
-			storage.WriteReversed(&rb.Sb, y)
-			storage.WriteReversed(&rb.Sb, x)
+			rb.Grow(n)
+			rb.WriteReversed(y)
+			rb.WriteReversed(x)
 			return cx.newHead(rb, storage.IsASCII(a, x) && storage.IsASCII(b, y))
 		}
 		if ca.Both() >= storage.BufferAfter || cb.Both() >= storage.BufferAfter {
@@ -281,31 +281,31 @@ func (cx *ExecutionContext) concatASCIIBytesString(x []byte, b storage.Value) st
 		rb := storage.HeadBuilder(b.RawObject())
 		if rb == nil {
 			rb = new(storage.ReversedBuilder)
-			rb.Sb.Grow(n)
-			rb.Sb.WriteString(string(b.RawObject().Text()))
+			rb.Grow(n)
+			rb.WriteString(string(b.RawObject().Text()))
 		}
-		writeReversedASCIIBytes(&rb.Sb, x)
+		writeReversedASCIIBytes(rb, x)
 		return cx.extendHead(b.RawObject(), rb, true)
 	}
 	cb := b.RawObject().ExtConcatCount()
 	if n >= storage.MinBufferedLength && cb.Prepends() >= storage.BufferAfter {
 		rb := new(storage.ReversedBuilder)
-		rb.Sb.Grow(n)
+		rb.Grow(n)
 		var ascii bool
 		if bN <= shortstrings.MaxBytes {
 			data := b.ShortStringBits()
 			ascii = shortstrings.IsASCII(data)
 			if ascii {
 				bb := shortstrings.Bytes(data)
-				writeReversedASCIIBytes(&rb.Sb, bb[:bN])
+				writeReversedASCIIBytes(rb, bb[:bN])
 			} else {
-				storage.WriteReversed(&rb.Sb, b.RawString())
+				rb.WriteReversed(b.RawString())
 			}
 		} else {
 			ascii = b.RawObject().IsASCII()
-			storage.WriteReversed(&rb.Sb, b.RawObject().Text())
+			rb.WriteReversed(b.RawObject().Text())
 		}
-		writeReversedASCIIBytes(&rb.Sb, x)
+		writeReversedASCIIBytes(rb, x)
 		return cx.newHead(rb, ascii)
 	}
 	if n <= shortstrings.MaxBytes {
@@ -338,9 +338,9 @@ func (cx *ExecutionContext) concatASCIIBytesString(x []byte, b storage.Value) st
 	return cx.concatenated(wtf8.String(sb.String()), storage.NextCount(0, cb))
 }
 
-func writeReversedASCIIBytes(sb *storage.StringBuf, p []byte) {
+func writeReversedASCIIBytes(rb *storage.ReversedBuilder, p []byte) {
 	for _, v := range slices.Backward(p) {
-		_ = sb.WriteByte(v)
+		_ = rb.WriteByte(v)
 	}
 }
 
@@ -362,13 +362,13 @@ func (cx *ExecutionContext) concatReversed(a storage.Value, x wtf8.String, b sto
 	rb := storage.HeadBuilder(b.RawObject())
 	if rb == nil {
 		rb = new(storage.ReversedBuilder)
-		rb.Sb.Grow(len(x) + len(y))
-		rb.Sb.WriteString(string(y))
+		rb.Grow(len(x) + len(y))
+		rb.WriteString(string(y))
 	}
 	if ar {
-		rb.Sb.WriteString(string(x))
+		rb.WriteString(string(x))
 	} else {
-		storage.WriteReversed(&rb.Sb, x)
+		rb.WriteReversed(x)
 	}
 	return cx.extendHead(b.RawObject(), rb, asciiX)
 }
@@ -640,10 +640,10 @@ func (cx *ExecutionContext) newBuffered(parts []storage.Value, n int, tail bool)
 		return cx.newTail(sb, ascii)
 	}
 	rb := new(storage.ReversedBuilder)
-	rb.Sb.Grow(n)
+	rb.Grow(n)
 	for _, p := range slices.Backward(parts) {
 		s := p.RawString()
-		storage.WriteReversed(&rb.Sb, s)
+		rb.WriteReversed(s)
 		ascii = ascii && storage.IsASCII(p, s)
 	}
 	return cx.newHead(rb, ascii)
@@ -676,7 +676,7 @@ func (cx *ExecutionContext) prependStrings(parts []storage.Value, b *storage.Obj
 		return storage.RawObjectValue(b), true
 	}
 	for _, part := range slices.Backward(parts) {
-		storage.WriteReversed(&rb.Sb, part.RawString())
+		rb.WriteReversed(part.RawString())
 	}
 	return cx.extendHead(b, rb, ascii), true
 }
@@ -720,7 +720,7 @@ func (cx *ExecutionContext) newHead(rb *storage.ReversedBuilder, ascii bool) sto
 	if ascii {
 		flags |= storage.ObjASCII
 	}
-	return cx.NewBufferedString(wtf8.String(rb.Sb.String()), flags, rb)
+	return cx.NewBufferedString(wtf8.String(rb.String()), flags, rb)
 }
 
 // extendHead returns the reversed string whose str is the contents of rb, as the head of rb, after
@@ -728,7 +728,7 @@ func (cx *ExecutionContext) newHead(rb *storage.ReversedBuilder, ascii bool) sto
 // the prepended strings are ASCII.
 func (cx *ExecutionContext) extendHead(b *storage.Object, rb *storage.ReversedBuilder, ascii bool) storage.Value {
 	b.ClearBuilder()
-	s := wtf8.String(rb.Sb.String())
+	s := wtf8.String(rb.String())
 	flags := storage.ObjASCIIKnown | storage.ObjReversed
 	if ascii && b.IsASCII() {
 		flags |= storage.ObjASCII
@@ -815,9 +815,9 @@ func (cx *ExecutionContext) Prepend(a, b storage.Value) storage.Value {
 		if bLen > 0 && bLen <= storage.MaxStringLength-aLen &&
 			b.RawObject().Flags()&storage.ObjReversed == 0 && a.IsASCII() && b.IsASCII() {
 			rb := new(storage.ReversedBuilder)
-			rb.Sb.Grow(max(minExclusiveCapacity, aLen+bLen))
-			storage.WriteReversed(&rb.Sb, a.RawObject().Text())
-			storage.WriteReversed(&rb.Sb, b.Str())
+			rb.Grow(max(minExclusiveCapacity, aLen+bLen))
+			rb.WriteReversed(a.RawObject().Text())
+			rb.WriteReversed(b.Str())
 			v := cx.newHead(rb, true)
 			v.RawObject().MarkExclusive()
 			return v
@@ -854,9 +854,9 @@ func (cx *ExecutionContext) prependInPlace(a, b storage.Value) bool {
 	}
 	ascii := storage.IsASCII(b, y)
 	if reversed {
-		rb.Sb.WriteString(string(y))
+		rb.WriteString(string(y))
 	} else {
-		storage.WriteReversed(&rb.Sb, y)
+		rb.WriteReversed(y)
 	}
 	a.RawObject().ExtendHeadExclusive(rb, ascii)
 	return true
@@ -878,7 +878,7 @@ func (cx *ExecutionContext) writeASCIIPrefix(rb *storage.ReversedBuilder, prefix
 			cx.ThrowRangeError("invalid string length")
 		}
 		bytes := shortstrings.Bytes(bits.ReverseBytes64(data))
-		rb.Sb.Write(bytes[shortstrings.MaxBytes-n:])
+		rb.Write(bytes[shortstrings.MaxBytes-n:])
 		return n, true
 	}
 	if prefix.RawObject().Flags()&(storage.ObjASCIIKnown|storage.ObjASCII|storage.ObjReversed) != storage.ObjASCIIKnown|storage.ObjASCII {
@@ -887,6 +887,6 @@ func (cx *ExecutionContext) writeASCIIPrefix(rb *storage.ReversedBuilder, prefix
 	if n > storage.MaxStringLength-oldLen {
 		cx.ThrowRangeError("invalid string length")
 	}
-	storage.WriteReversed(&rb.Sb, prefix.RawObject().Text())
+	rb.WriteReversed(prefix.RawObject().Text())
 	return n, true
 }

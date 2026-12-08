@@ -889,7 +889,7 @@ func Element(o *Object, i int64) (Value, bool) {
 	if o.class == ClassTypedArray && i >= 0 && i <= MaxArrayIndex {
 		t := o.ExtState().(*TypedArray)
 		if b, ok := t.ElementBytes(uint32(i)); ok {
-			return ElementFromBytes(t.Type, b), true
+			return ElementFromBytes(t.elemType, b), true
 		}
 	}
 	return Value{}, false

@@ -10,8 +10,8 @@ import (
 
 // ArrayBuffer is the data block of an ArrayBuffer or SharedArrayBuffer object.
 type ArrayBuffer struct {
-	// Data is the data block of a buffer that is not shared, and nil for a shared buffer.
-	Data []byte
+	// data is the data block of a buffer that is not shared, and nil for a shared buffer.
+	data []byte
 
 	// block is the data block of a shared buffer, and nil otherwise.
 	block *SharedDataBlock
@@ -19,11 +19,11 @@ type ArrayBuffer struct {
 	// max is [[ArrayBufferMaxByteLength]], or -1 for a buffer whose length is fixed.
 	max int
 
-	// state is bufferDetached or bufferShared for a buffer whose bytes are not in Data,
+	// state is bufferDetached or bufferShared for a buffer whose bytes are not in data,
 	// so that one check sends both to the slow paths.
 	state bufferState
 
-	Immutable bool
+	immutable bool
 
 	// hasDetachKey reports whether [[ArrayBufferDetachKey]] is set, which only the host's buffers
 	// have, so that JavaScript cannot detach them.
@@ -54,7 +54,7 @@ const (
 // until b is resized or detached, and must not be modified when b is immutable. The bytes
 // of a shared buffer are reached with [ArrayBuffer.Lock].
 func (b *ArrayBuffer) Bytes() []byte {
-	return b.Data
+	return b.data
 }
 
 // Lock returns the contents of b. For a shared b, it also keeps the other agents from accessing
@@ -65,7 +65,7 @@ func (b *ArrayBuffer) Lock() []byte {
 		b.block.mu.Lock()
 		return b.block.data
 	}
-	return b.Data
+	return b.data
 }
 
 // Unlock ends the access of [ArrayBuffer.Lock].
@@ -80,7 +80,7 @@ func (b *ArrayBuffer) ByteLength() int {
 	if b.block != nil {
 		return b.block.byteLength()
 	}
-	return len(b.Data)
+	return len(b.data)
 }
 
 // MaxByteLength returns [[ArrayBufferMaxByteLength]] of a resizable or growable b,
@@ -109,7 +109,12 @@ func (b *ArrayBuffer) IsShared() bool {
 
 // IsImmutable implements IsImmutableBuffer.
 func (b *ArrayBuffer) IsImmutable() bool {
-	return b.Immutable
+	return b.immutable
+}
+
+// SetImmutable marks b as immutable or mutable.
+func (b *ArrayBuffer) SetImmutable(immutable bool) {
+	b.immutable = immutable
 }
 
 // HasDetachKey reports whether [[ArrayBufferDetachKey]] of b is not empty.
@@ -132,7 +137,7 @@ func (b *ArrayBuffer) SharedDataBlock() *SharedDataBlock {
 // Resize changes the length of the resizable b, which is not shared, to n, which must not exceed
 // [ArrayBuffer.MaxByteLength]. New bytes are zero.
 func (b *ArrayBuffer) Resize(n int) {
-	b.Data = resizeBytes(b.Data, n, b.max)
+	b.data = resizeBytes(b.data, n, b.max)
 }
 
 // Grow implements the growing of the growable SharedArrayBuffer b to n bytes, which must not exceed
@@ -170,7 +175,7 @@ func resizeBytes(data []byte, n, maxLen int) []byte {
 // two have the same data block. Both ranges must be within the buffers, which are not detached.
 func CopyBufferBytes(dst *ArrayBuffer, dstOffset int, src *ArrayBuffer, srcOffset, n int) {
 	if dst.block == nil && src.block == nil {
-		copy(dst.Data[dstOffset:dstOffset+n], src.Data[srcOffset:srcOffset+n])
+		copy(dst.data[dstOffset:dstOffset+n], src.data[srcOffset:srcOffset+n])
 		return
 	}
 	if dst.SameDataBlock(src) {
@@ -232,7 +237,7 @@ func (r *RealmPart) NewSharedArrayBufferObject(proto *Object, blk *SharedDataBlo
 func (r *RealmPart) NewArrayBufferFromBytes(proto *Object, b []byte, maxByteLength int) *Object {
 	w := &arrayBufferObject{
 		state: ArrayBuffer{
-			Data: b,
+			data: b,
 			max:  maxByteLength,
 		},
 	}
@@ -259,7 +264,7 @@ func ArrayBufferData(v Value) *ArrayBuffer {
 // whose data is b, which it keeps. b must not be modified afterwards.
 func (r *RealmPart) NewImmutableArrayBufferFromBytes(proto *Object, b []byte) *Object {
 	o := r.NewArrayBufferFromBytes(proto, b, -1)
-	o.ExtState().(*ArrayBuffer).Immutable = true
+	o.ExtState().(*ArrayBuffer).immutable = true
 	return o
 }
 
@@ -276,7 +281,7 @@ func (r *RealmPart) NewHostArrayBufferObject(proto *Object, b []byte) *Object {
 // Detach implements the steps of DetachArrayBuffer that follow its checks: b has no data block
 // afterwards. b must be neither shared nor immutable. Detaching a detached b does nothing.
 func (b *ArrayBuffer) Detach() {
-	b.Data = nil
+	b.data = nil
 	b.state = bufferDetached
 	b.slowLength = detachedLength
 }

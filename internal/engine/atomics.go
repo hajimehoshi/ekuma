@@ -189,8 +189,8 @@ func (ag *agent) AgentCanSuspend() bool {
 //
 // An interruption ends a synchronous wait.
 func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout float64, async bool) (storage.Value, bool) {
-	blk := t.Data.SharedDataBlock()
-	byteIndex := t.Offset + i*t.Type.Size()
+	blk := t.ArrayBuffer().SharedDataBlock()
+	byteIndex := t.ByteOffset() + i*t.ElementType().Size()
 	w := &waiter{
 		Data: waiterData{
 			agent:      cx.agent,
@@ -208,7 +208,7 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 		}
 	}
 	add := timeout > 0
-	if !compareAndAdd(blk, w, byteIndex, t.Type, v, add) {
+	if !compareAndAdd(blk, w, byteIndex, t.ElementType(), v, add) {
 		return cx.NewString("not-equal"), false
 	}
 	if !add {
@@ -237,7 +237,7 @@ func compareAndAdd(blk *storage.SharedDataBlock, w *waiter, byteIndex int, t ele
 		lists := waiterListsOf(blk)
 		if lists == nil {
 			lists = &waiterlist.Lists[waiterData]{}
-			blk.WaiterLists = lists
+			blk.SetWaiterLists(lists)
 		}
 		lists.Add(byteIndex, w)
 	}
@@ -248,7 +248,7 @@ func compareAndAdd(blk *storage.SharedDataBlock, w *waiter, byteIndex int, t ele
 // waiter was added. A waiter is held by its agent: by the suspended call of a synchronous wait, and
 // by the agent of an asynchronous one.
 func waiterListsOf(blk *storage.SharedDataBlock) *waiterlist.Lists[waiterData] {
-	lists, _ := blk.WaiterLists.(*waiterlist.Lists[waiterData])
+	lists, _ := blk.WaiterLists().(*waiterlist.Lists[waiterData])
 	return lists
 }
 

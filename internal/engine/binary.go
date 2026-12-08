@@ -205,19 +205,20 @@ func (cx *ExecutionContext) TransferArrayBuffer(o *storage.Object, proto *storag
 	b := o.ExtState().(*storage.ArrayBuffer)
 	n := int(newByteLength)
 	var data []byte
-	if old := len(b.Data); n <= cap(b.Data) && n >= cap(b.Data)/2 {
+	buf := b.Bytes()
+	if old := len(buf); n <= cap(buf) && n >= cap(buf)/2 {
 		// The data block moves to the new buffer.
-		data = b.Data[:n]
+		data = buf[:n]
 		if n > old {
 			clear(data[old:])
 		}
 	} else {
 		data = make([]byte, n)
-		copy(data, b.Data)
+		copy(data, buf)
 	}
 	b.Detach()
 	r := cx.NewArrayBufferFromBytes(proto, data, int(maxByteLength))
-	r.ExtState().(*storage.ArrayBuffer).Immutable = immutable
+	r.ExtState().(*storage.ArrayBuffer).SetImmutable(immutable)
 	return r
 }
 
@@ -237,32 +238,32 @@ func (cx *ExecutionContext) ToElementValue(t element.Type, v storage.Value) stor
 // It reports false when the buffer is immutable.
 func (cx *ExecutionContext) typedArraySet(o *storage.Object, i uint32, val storage.Value) bool {
 	t := o.ExtState().(*storage.TypedArray)
-	if val.IsNumber() && t.NumberStore {
-		if data, f := t.Data.Data, val.Number(); !t.Tracking && uint(i) < uint(t.FixedLength) {
-			switch t.Type {
+	if val.IsNumber() && t.IsNumberStore() {
+		if data, f := t.ArrayBuffer().Bytes(), val.Number(); !t.IsLengthTracking() && uint(i) < uint(t.FixedLength()) {
+			switch t.ElementType() {
 			case element.Int32:
-				if p := t.Offset + int(i)*4; t.Offset+t.FixedLength*4 <= len(data) && f >= -2147483648 && f <= 2147483647 {
+				if p := t.ByteOffset() + int(i)*4; t.ByteOffset()+t.FixedLength()*4 <= len(data) && f >= -2147483648 && f <= 2147483647 {
 					binary.LittleEndian.PutUint32(data[p:], uint32(int32(f)))
 					return true
 				}
 			case element.Float64:
-				if p := t.Offset + int(i)*8; t.Offset+t.FixedLength*8 <= len(data) {
+				if p := t.ByteOffset() + int(i)*8; t.ByteOffset()+t.FixedLength()*8 <= len(data) {
 					binary.LittleEndian.PutUint64(data[p:], math.Float64bits(f))
 					return true
 				}
 			case element.Uint8:
-				if p := t.Offset + int(i); t.Offset+t.FixedLength <= len(data) && f >= -2147483648 && f <= 2147483647 {
+				if p := t.ByteOffset() + int(i); t.ByteOffset()+t.FixedLength() <= len(data) && f >= -2147483648 && f <= 2147483647 {
 					data[p] = byte(int32(f))
 					return true
 				}
 			}
 		}
 		if b, ok := t.ElementBytes(i); ok {
-			element.StoreNumber(b, t.Type, val.Number())
+			element.StoreNumber(b, t.ElementType(), val.Number())
 		}
 		return true
 	}
-	if t.Data.Immutable {
+	if t.ArrayBuffer().IsImmutable() {
 		return false
 	}
 	cx.typedArraySetElement(t, i, val)
@@ -271,14 +272,14 @@ func (cx *ExecutionContext) typedArraySet(o *storage.Object, i uint32, val stora
 
 // typedArraySetElement implements TypedArraySetElement for the typed array t on a mutable buffer.
 func (cx *ExecutionContext) typedArraySetElement(t *storage.TypedArray, i uint32, val storage.Value) {
-	val = cx.ToElementValue(t.Type, val)
-	if t.Data.IsShared() {
-		t.StoreElement(int(i), storage.ElementBits(t.Type, val))
+	val = cx.ToElementValue(t.ElementType(), val)
+	if t.ArrayBuffer().IsShared() {
+		t.StoreElement(int(i), storage.ElementBits(t.ElementType(), val))
 		return
 	}
 	// The conversion may have resized or detached the buffer.
 	if b, ok := t.ElementBytes(i); ok {
-		element.Store(b, t.Type, storage.ElementBits(t.Type, val))
+		element.Store(b, t.ElementType(), storage.ElementBits(t.ElementType(), val))
 	}
 }
 
@@ -325,7 +326,7 @@ func (cx *ExecutionContext) typedArrayDefine(o *storage.Object, i uint32, d stor
 // not an array index, which is never a valid integer index.
 func (cx *ExecutionContext) typedArraySetNamed(o *storage.Object, val storage.Value, receiver storage.Value) {
 	if receiver.RawObject() == o {
-		cx.ToElementValue(o.ExtState().(*storage.TypedArray).Type, val)
+		cx.ToElementValue(o.ExtState().(*storage.TypedArray).ElementType(), val)
 	}
 }
 

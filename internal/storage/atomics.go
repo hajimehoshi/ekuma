@@ -29,8 +29,8 @@ const (
 func (t *TypedArray) AtomicReadModifyWrite(i int, op AtomicOp, v, replacement uint64) uint64 {
 	b := t.Lock()
 	defer t.Unlock()
-	e := b[i*t.Type.Size():]
-	old := element.Load(e, t.Type)
+	e := b[i*t.elemType.Size():]
+	old := element.Load(e, t.elemType)
 	var x uint64
 	switch op {
 	case AtomicAdd:
@@ -46,12 +46,12 @@ func (t *TypedArray) AtomicReadModifyWrite(i int, op AtomicOp, v, replacement ui
 	case AtomicXor:
 		x = old ^ v
 	case AtomicCompareExchange:
-		if !element.Equal(t.Type, old, v) {
+		if !element.Equal(t.elemType, old, v) {
 			return old
 		}
 		x = replacement
 	}
-	element.Store(e, t.Type, x)
+	element.Store(e, t.elemType, x)
 	return old
 }
 

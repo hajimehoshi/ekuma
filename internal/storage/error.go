@@ -49,17 +49,31 @@ func (sp *Space) ErrorOf(v Value) *Error {
 type ErrorData struct {
 	stack wtf8.String
 
-	// Pending is set until stack is formatted from Name, Msg and Calls.
-	Pending bool
+	// pending is set until stack is formatted from name, msg and calls.
+	pending bool
 
-	// Name in WTF-8 and Msg in UTF-8 begin the stack trace, and Calls are its lines.
-	Name  wtf8.String
-	Msg   string
-	Calls []StackCall
+	// name in WTF-8 and msg in UTF-8 begin the stack trace, and calls are its lines.
+	name  wtf8.String
+	msg   string
+	calls []StackCall
 
-	// GoErr is the Go error that the error object was made from, or nil.
-	GoErr error
+	// goErr is the Go error that the error object was made from, or nil.
+	goErr error
 }
+
+// NewErrorData returns a pending ErrorData with the given name and message.
+func NewErrorData(name wtf8.String, msg string) *ErrorData {
+	return &ErrorData{
+		pending: true,
+		name:    name,
+		msg:     msg,
+	}
+}
+
+func (d *ErrorData) SetName(name wtf8.String)   { d.name = name }
+func (d *ErrorData) SetGoErr(err error)         { d.goErr = err }
+func (d *ErrorData) Calls() []StackCall         { return d.calls }
+func (d *ErrorData) SetCalls(calls []StackCall) { d.calls = calls }
 
 // IsError reports whether v is an object with an [[ErrorData]] internal slot.
 func IsError(v Value) bool {
@@ -76,10 +90,10 @@ func ErrorStack(v Value) (wtf8.String, bool) {
 	if !ok {
 		return "", false
 	}
-	if d.Pending {
-		d.stack = formatStack(d.Name, d.Msg, d.Calls)
-		d.Pending = false
-		d.Name, d.Msg, d.Calls = "", "", nil
+	if d.pending {
+		d.stack = formatStack(d.name, d.msg, d.calls)
+		d.pending = false
+		d.name, d.msg, d.calls = "", "", nil
 	}
 	return d.stack, true
 }
@@ -90,7 +104,7 @@ func GoError(v Value) error {
 		return nil
 	}
 	if d, ok := v.o.ExtState().(*ErrorData); ok {
-		return d.GoErr
+		return d.goErr
 	}
 	return nil
 }

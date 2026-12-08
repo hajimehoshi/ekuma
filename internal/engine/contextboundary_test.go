@@ -53,8 +53,12 @@ func TestExecutionContextBoundary(t *testing.T) {
 			owners: []string{"agent.newRealm", "executionContextOf", "agent.exec"},
 		},
 		useRule{
-			what:   "waiter lists of a shared data block",
-			objs:   []types.Object{prog.field(t, "SharedDataBlock", "waiterLists")},
+			what: "waiter lists of a shared data block",
+			objs: slices.Concat(
+				[]types.Object{prog.field(t, "SharedDataBlock", "waiterLists")},
+				prog.function(t, "SharedDataBlock.WaiterLists"),
+				prog.function(t, "SharedDataBlock.SetWaiterLists"),
+			),
 			owners: []string{"waiterListsOf", "compareAndAdd"},
 		},
 		useRule{

@@ -171,7 +171,7 @@ func (r *RealmPart) UnmodifiedRegExpMatcher(o *Object) *regexp.Regexp {
 	if o.class != ClassRegExp || !r.hasRegExpShape(o) {
 		return nil
 	}
-	matcher := o.ExtState().(*RegExpState).Matcher
+	matcher := o.ExtState().(*RegExpState).matcher
 	if matcher == nil {
 		return nil
 	}

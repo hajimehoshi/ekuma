@@ -584,7 +584,7 @@ func (cx *ExecutionContext) privateStorage(o *storage.Object) *storage.Object {
 			if !st.AllowsGlobalAccess(cx.realm.globalProxyHandler) {
 				cx.ThrowTypeError("no access")
 			}
-			return st.Target
+			return st.Target()
 		}
 	}
 	return o
@@ -1137,7 +1137,7 @@ func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.V
 			return storage.Undefined, false
 		}
 		ta = arr.RawObject().ExtState().(*storage.TypedArray)
-		if ta.Type.IsBigInt() {
+		if ta.ElementType().IsBigInt() {
 			return storage.Undefined, false
 		}
 		n, _ = ta.Length()

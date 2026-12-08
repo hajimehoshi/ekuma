@@ -6,8 +6,29 @@ package storage
 // ProxyState holds the internal slots of a proxy object.
 // A detached global proxy has a nil target. A revoked proxy has both slots nil.
 type ProxyState struct {
-	Target  *Object
-	Handler *Object
+	target  *Object
+	handler *Object
+}
+
+// NewProxyState returns a ProxyState with the given target and handler.
+func NewProxyState(target, handler *Object) *ProxyState {
+	return &ProxyState{
+		target:  target,
+		handler: handler,
+	}
+}
+
+func (s *ProxyState) Target() *Object          { return s.target }
+func (s *ProxyState) Handler() *Object         { return s.handler }
+func (s *ProxyState) SetTarget(target *Object) { s.target = target }
+func (s *ProxyState) SetHandler(handler *Object) {
+	s.handler = handler
+}
+
+// Revoke clears the target and handler of s.
+func (s *ProxyState) Revoke() {
+	s.target = nil
+	s.handler = nil
 }
 
 // NewProxyObject is [NewExoticObject] for a proxy, whose [[Call]] and [[Construct]] are fn. fn is
@@ -24,9 +45,9 @@ func NewProxyObject(s *Shape, state *ProxyState, fn *Function) *Object {
 }
 
 func (s *ProxyState) IsGlobal() bool {
-	return s.Handler != nil && s.Handler.class == ClassGlobalProxyHandler
+	return s.handler != nil && s.handler.class == ClassGlobalProxyHandler
 }
 
 func (s *ProxyState) AllowsGlobalAccess(group *Object) bool {
-	return s.Target != nil && s.Handler == group
+	return s.target != nil && s.handler == group
 }

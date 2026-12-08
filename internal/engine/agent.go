@@ -630,33 +630,31 @@ const maxStackFrames = 16
 // frames frames and the first natives calls of native functions. The names that the trace
 // shows are read now, and the trace is formatted when it is first read.
 func (ag *agent) newErrorData(e *storage.Object, msg string, frames, natives int) *storage.ErrorData {
-	d := &storage.ErrorData{
-		Name:    "Error",
-		Msg:     msg,
-		Pending: true,
-	}
+	name := wtf8.String("Error")
 	if v, ok := storage.DiagnosticDataProperty(e, ag.Key(storage.KeyName)); ok && v.IsString() {
-		d.Name = v.Str()
+		name = v.Str()
 	}
+	d := storage.NewErrorData(name, msg)
+	var calls []storage.StackCall
 	if n := min(frames+natives, maxStackFrames); n > 0 {
-		d.Calls = make([]storage.StackCall, 0, n)
+		calls = make([]storage.StackCall, 0, n)
 	}
 	globalThis := e.CreationRealm().GlobalThis
 	j := natives - 1
-	for i := frames - 1; len(d.Calls) < maxStackFrames; i-- {
+	for i := frames - 1; len(calls) < maxStackFrames; i-- {
 		// A native function called from the frame i runs inside it.
-		for ; j >= 0 && ag.natives[j].frames > i && len(d.Calls) < maxStackFrames; j-- {
+		for ; j >= 0 && ag.natives[j].frames > i && len(calls) < maxStackFrames; j-- {
 			c := &ag.natives[j]
 			if !c.showsFrame() {
 				continue
 			}
-			d.Calls = append(d.Calls, storage.StackCall{
+			calls = append(calls, storage.StackCall{
 				Name:  c.f.Fn().NativeName(),
 				Recv:  ag.receiverName(globalThis, c.newTarget != nil, c.receiver),
 				IsNew: c.newTarget != nil,
 			})
 		}
-		if i < 0 || len(d.Calls) >= maxStackFrames {
+		if i < 0 || len(calls) >= maxStackFrames {
 			break
 		}
 		fr := &ag.frames[i]
@@ -671,8 +669,9 @@ func (ag *agent) newErrorData(e *storage.Object, msg string, frames, natives int
 		} else {
 			c.Recv = ag.receiverName(globalThis, c.IsNew, fr.this)
 		}
-		d.Calls = append(d.Calls, c)
+		calls = append(calls, c)
 	}
+	d.SetCalls(calls)
 	return d
 }
 

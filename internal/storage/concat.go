@@ -117,7 +117,19 @@ func (b *StringBuf) String() string {
 
 // ReversedBuilder holds the reversed contents of the reversed strings made from it.
 type ReversedBuilder struct {
-	Sb StringBuf
+	sb StringBuf
+}
+
+func (b *ReversedBuilder) Len() int               { return b.sb.Len() }
+func (b *ReversedBuilder) Room() int              { return b.sb.Room() }
+func (b *ReversedBuilder) Extend(n int) []byte    { return b.sb.Extend(n) }
+func (b *ReversedBuilder) Grow(n int)             { b.sb.Grow(n) }
+func (b *ReversedBuilder) WriteString(s string)   { b.sb.WriteString(s) }
+func (b *ReversedBuilder) Write(p []byte)         { b.sb.Write(p) }
+func (b *ReversedBuilder) WriteByte(c byte) error { return b.sb.WriteByte(c) }
+func (b *ReversedBuilder) String() string         { return b.sb.String() }
+func (b *ReversedBuilder) WriteReversed(s wtf8.String) {
+	WriteReversed(&b.sb, s)
 }
 
 // ShortStringsJoinPair reports whether the unreversed strings form a surrogate pair at their join.
@@ -158,7 +170,7 @@ func TailBuilder(o *Object) *StringBuf {
 // HeadBuilder returns the builder whose head the string o is, or nil.
 func HeadBuilder(o *Object) *ReversedBuilder {
 	if p := o.stringBuilder(); p != nil && o.flags&ObjReversed != 0 {
-		if rb := (*ReversedBuilder)(p); len(rb.Sb.buf) == len(o.Text()) {
+		if rb := (*ReversedBuilder)(p); len(rb.sb.buf) == len(o.Text()) {
 			return rb
 		}
 	}
@@ -197,7 +209,7 @@ func (o *Object) ExtendHeadExclusive(rb *ReversedBuilder, ascii bool) {
 	if ValidateExec && (o.flags&(ObjExclusive|ObjInterned|ObjReversed|ObjASCIIKnown) != ObjExclusive|ObjReversed|ObjASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(rb)) {
 		panic("storage: ExtendHeadExclusive of a string that is not an exclusive head")
 	}
-	o.extendExclusive(wtf8.String(rb.Sb.String()), ascii)
+	o.extendExclusive(wtf8.String(rb.sb.String()), ascii)
 }
 
 func (o *Object) extendExclusive(s wtf8.String, ascii bool) {

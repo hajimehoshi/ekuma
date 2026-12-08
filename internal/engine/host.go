@@ -76,7 +76,7 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 			}
 			break
 		}
-		o = st.Target
+		o = st.Target()
 		if o == nil {
 			return cx.NewString("null")
 		}

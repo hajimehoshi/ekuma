@@ -478,11 +478,11 @@ var unpolledChainWalkAllowlist = map[string]string{
 func TestChainWalkPolling(t *testing.T) {
 	prog := checkProgram(t, "../../...")
 	chainTargets := map[types.Object]string{
-		prog.field(t, "ProxyState", "Target"): "ProxyState.Target",
-		prog.field(t, "Shape", "Proto"):       "Shape.Proto",
+		prog.field(t, "Shape", "Proto"): "Shape.Proto",
 	}
 	for _, name := range []string{
 		"BoundFunc.Target",
+		"ProxyState.Target",
 		"ExecutionContext.ProtoOf",
 	} {
 		for _, obj := range prog.function(t, name) {

@@ -121,7 +121,7 @@ func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, c
 		p.Protos[i] = cx.linkFunc(q, script, consume, poll)
 	}
 	for i, r := range f.RegExps {
-		p.RegExps[i].Literal = r
+		p.RegExps[i].SetLiteral(r)
 	}
 	for i, t := range f.Templates {
 		if poll != nil && i&1023 == 1023 {

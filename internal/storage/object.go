@@ -229,7 +229,7 @@ func (o *Object) tailBuf() *StringBuf {
 // headBuf returns the append-only buffer of a reversed-head builder string, or nil.
 func (o *Object) headBuf() *StringBuf {
 	if p := (*textObject)(unsafe.Pointer(o)).builder; p != nil {
-		return &(*ReversedBuilder)(p).Sb
+		return &(*ReversedBuilder)(p).sb
 	}
 	return nil
 }

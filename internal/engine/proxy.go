@@ -33,10 +33,7 @@ func (cx *ExecutionContext) ProxyCreate(target, handler storage.Value) *storage.
 		// of calling a function reaches them.
 		fn = storage.NewProxyFunction(cx.IsConstructor(target.RawObject()))
 	}
-	return storage.NewProxyObject(cx.realm.Shapes.Proxy, &storage.ProxyState{
-		Target:  target.RawObject(),
-		Handler: handler.RawObject(),
-	}, fn)
+	return storage.NewProxyObject(cx.realm.Shapes.Proxy, storage.NewProxyState(target.RawObject(), handler.RawObject()), fn)
 }
 
 // InstallGlobalProxy makes a proxy the global this value of the current realm.
@@ -65,14 +62,11 @@ func (cx *ExecutionContext) InstallGlobalProxy(foreignView *storage.Object, prev
 	cx.realm.foreignGlobalView = foreignView
 	if proxy == nil {
 		// A global proxy can outlive its first realm and acquire a new target on navigation.
-		proxy = storage.NewProxyObject(cx.RootShape(nil, nil, storage.DelegatedRoot), &storage.ProxyState{
-			Target:  cx.realm.Global,
-			Handler: handler,
-		}, nil)
+		proxy = storage.NewProxyObject(cx.RootShape(nil, nil, storage.DelegatedRoot), storage.NewProxyState(cx.realm.Global, handler), nil)
 	} else {
 		state := proxy.ExtState().(*storage.ProxyState)
-		state.Target = cx.realm.Global
-		state.Handler = handler
+		state.SetTarget(cx.realm.Global)
+		state.SetHandler(handler)
 	}
 	cx.realm.GlobalThis = proxy
 	cx.Define(cx.realm.Global, cx.Intern("globalThis"), storage.ObjectValue(proxy), storage.FlagsHidden)
@@ -89,22 +83,20 @@ func (cx *ExecutionContext) defaultGlobalHandler() *storage.Object {
 // DetachGlobalProxy disconnects the current realm's installed global proxy.
 func (cx *ExecutionContext) DetachGlobalProxy() {
 	st := cx.realm.GlobalThis.ExtState().(*storage.ProxyState)
-	if st.Target != cx.realm.Global {
+	if st.Target() != cx.realm.Global {
 		return
 	}
-	st.Target = nil
+	st.SetTarget(nil)
 	cx.realm.globalProxyHandler = cx.defaultGlobalHandler()
 }
 
 func (ag *agent) hasDetachedGlobal(r *realm) bool {
-	return r != nil && r.globalProxyHandler != nil && r.GlobalThis.ExtState().(*storage.ProxyState).Target != r.Global
+	return r != nil && r.globalProxyHandler != nil && r.GlobalThis.ExtState().(*storage.ProxyState).Target() != r.Global
 }
 
 // RevokeProxy revokes the proxy p: every internal method of p throws a TypeError from then on.
 func RevokeProxy(p *storage.Object) {
-	st := p.ExtState().(*storage.ProxyState)
-	st.Target = nil
-	st.Handler = nil
+	p.ExtState().(*storage.ProxyState).Revoke()
 }
 
 // IsArray implements IsArray.
@@ -113,10 +105,10 @@ func (cx *ExecutionContext) IsArray(v storage.Value) bool {
 	for i := int64(0); o != nil && o.Class() == storage.ClassProxy; i++ {
 		cx.PollAt(i)
 		st := o.ExtState().(*storage.ProxyState)
-		if st.Handler == nil {
+		if st.Handler() == nil {
 			cx.throwRevoked("IsArray")
 		}
-		o = st.Target
+		o = st.Target()
 	}
 	return o != nil && o.Kind() == storage.KindArray
 }
@@ -144,10 +136,10 @@ func (cx *ExecutionContext) functionRealmOrNil(f *storage.Object) *storage.Realm
 			f = f.Fn().Bound().Target()
 		case f.Class() == storage.ClassProxy:
 			st := f.ExtState().(*storage.ProxyState)
-			if st.Handler == nil {
+			if st.Handler() == nil {
 				return nil
 			}
-			f = st.Target
+			f = st.Target()
 		case f.Fn() != nil && f.Fn().Code() != nil:
 			return f.Fn().Code().Realm
 		case f.Fn() != nil && f.Fn().Info() != nil:
@@ -170,7 +162,7 @@ func (cx *ExecutionContext) throwRevoked(op string) {
 // any JavaScript, so they count as nested interpreter loops and poll for interruptions.
 func (cx *ExecutionContext) proxyEnter(o *storage.Object, op string) (target, handler *storage.Object) {
 	st := o.ExtState().(*storage.ProxyState)
-	if st.Handler == nil {
+	if st.Handler() == nil {
 		cx.throwRevoked(op)
 	}
 	if cx.InterruptFlag.Load() {
@@ -179,7 +171,7 @@ func (cx *ExecutionContext) proxyEnter(o *storage.Object, op string) (target, ha
 	if cx.depth >= maxDepth {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
-	target = st.Target
+	target = st.Target()
 	if st.IsGlobal() && !st.AllowsGlobalAccess(cx.realm.globalProxyHandler) {
 		target = cx.realm.foreignGlobalView
 		if target == nil {
@@ -187,7 +179,7 @@ func (cx *ExecutionContext) proxyEnter(o *storage.Object, op string) (target, ha
 		}
 	}
 	cx.depth++
-	return target, st.Handler
+	return target, st.Handler()
 }
 
 func (ag *agent) proxyLeave() {

@@ -860,13 +860,13 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 		case bytecode.OpRegExpArg:
 			site := &fp.RegExps[i.B]
-			if site.State == nil {
+			if site.State() == nil {
 				goto retry
 			}
 			cx.lendRegExpLiteral(slices.Clip(regs), i.A, i.C, site)
 		case bytecode.OpRegExpMethod:
 			site := &fp.RegExps[i.B]
-			if site.State == nil {
+			if site.State() == nil {
 				goto retry
 			}
 			m, o, ok := cx.regExpLiteralMethodFast(site, fp.Keys[i.C], &fp.Caches[i.C])

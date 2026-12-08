@@ -12,32 +12,59 @@ import (
 // RegExpState holds the internal slots of a RegExp object. It does not change once it is
 // set, so objects can share it.
 type RegExpState struct {
-	Matcher *regexp.Regexp
-	Source  wtf8.String
-	Flags   wtf8.String
-	Legacy  bool
+	matcher *regexp.Regexp
+	source  wtf8.String
+	flags   wtf8.String
+	legacy  bool
 
-	Literal      wtf8.String
-	LiteralValue Value
+	literal      wtf8.String
+	literalValue Value
 
-	// Lent marks the state of a RegExp object that ExecutionContext.LendRegExpLiterals lends.
-	Lent bool
+	// lent marks the state of a RegExp object that ExecutionContext.LendRegExpLiterals lends.
+	lent bool
 
-	// Realm is the [[Realm]] of the object.
-	Realm *RealmPart
+	// realm is the [[Realm]] of the object.
+	realm *RealmPart
+}
+
+// NewRegExpState returns a RegExpState for a compiled regular expression.
+func NewRegExpState(matcher *regexp.Regexp, source, flags wtf8.String, legacy bool, realm *RealmPart) *RegExpState {
+	return &RegExpState{
+		matcher: matcher,
+		source:  source,
+		flags:   flags,
+		legacy:  legacy,
+		realm:   realm,
+	}
+}
+
+func (s *RegExpState) Legacy() bool      { return s.legacy }
+func (s *RegExpState) IsLent() bool      { return s.lent }
+func (s *RegExpState) SetLent(lent bool) { s.lent = lent }
+func (s *RegExpState) Realm() *RealmPart { return s.realm }
+func (s *RegExpState) SetLiteral(lit wtf8.String, val Value) {
+	s.literal = lit
+	s.literalValue = val
 }
 
 // RegExpSite is a regular expression literal of a function.
 type RegExpSite struct {
-	Literal bytecode.RegExp
+	literal bytecode.RegExp
 
-	// State is the internal state that the RegExp objects of the literal share, once the
+	// state is the internal state that the RegExp objects of the literal share, once the
 	// pattern is compiled.
-	State *RegExpState
+	state *RegExpState
 
-	// Lent is the RegExp object that ExecutionContext.LendRegExpLiterals lends for the literal, once made.
-	Lent *Object
+	// lent is the RegExp object that ExecutionContext.LendRegExpLiterals lends for the literal, once made.
+	lent *Object
 }
+
+func (s *RegExpSite) Literal() bytecode.RegExp     { return s.literal }
+func (s *RegExpSite) SetLiteral(l bytecode.RegExp) { s.literal = l }
+func (s *RegExpSite) State() *RegExpState          { return s.state }
+func (s *RegExpSite) SetState(st *RegExpState)     { s.state = st }
+func (s *RegExpSite) Lent() *Object                { return s.lent }
+func (s *RegExpSite) SetLent(o *Object)            { s.lent = o }
 
 // IsRegExpObject reports whether o is a RegExp object.
 func (o *Object) IsRegExpObject() bool {
@@ -59,7 +86,7 @@ func (o *Object) RegExpMatcher() *regexp.Regexp {
 	if !ok {
 		return nil
 	}
-	return st.Matcher
+	return st.matcher
 }
 
 // RegExpOriginal returns the original source and flags of the RegExp object o.
@@ -68,7 +95,7 @@ func (o *Object) RegExpOriginal() (source, flags wtf8.String) {
 	if ValidateExec && !ok {
 		panic("storage: RegExpOriginal on non-RegExp object")
 	}
-	return st.Source, st.Flags
+	return st.source, st.flags
 }
 
 // RegExpLiteral returns the text and string value of the whole literal pattern of o, if any.
@@ -77,7 +104,7 @@ func (o *Object) RegExpLiteral() (wtf8.String, Value, bool) {
 	if !ok {
 		return "", Value{}, false
 	}
-	return st.Literal, st.LiteralValue, st.Literal != ""
+	return st.literal, st.literalValue, st.literal != ""
 }
 
 // RegExpLegacyFeaturesEnabled implements the [[LegacyFeaturesEnabled]] slot of the RegExp
@@ -87,7 +114,7 @@ func (o *Object) RegExpLegacyFeaturesEnabled() bool {
 	if ValidateExec && !ok {
 		panic("storage: RegExpLegacyFeaturesEnabled on non-RegExp object")
 	}
-	return st.Legacy
+	return st.legacy
 }
 
 // legacyRegExpStatics holds the internal slots of %RegExp% for its legacy static properties.

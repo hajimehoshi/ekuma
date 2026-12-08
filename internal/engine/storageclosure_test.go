@@ -13,7 +13,8 @@ import (
 // callableExceptions are the fields and parameters of TestQuietCallables that can hold a function or
 // a value with methods, with the reasons. The caller of a function answers for what it passes.
 var callableExceptions = map[string]string{
-	"storage.ErrorData.GoErr":                "kept for the host",
+	"storage.ErrorData.goErr":                "kept for the host",
+	"(*storage.ErrorData).SetGoErr.err":      "kept for the host",
 	"storage.Poller.InterruptCause":          "kept for the host",
 	"storage.InterruptSignal.Cause":          "kept for the host",
 	"regexp.Matcher.poller":                  "quiet passes the context of each match",

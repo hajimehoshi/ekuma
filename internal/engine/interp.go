@@ -955,12 +955,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				// cache says that the length is the original getter, as in getNamed. The data of a
 				// shared or detached buffer is empty, so only an empty view of one passes the
 				// bounds check.
-				if t, ok := o.Raw().Ext().(*storage.TypedArray); ok && !t.Tracking && t.Offset+t.FixedLength*t.Type.Size() <= len(t.Data.Data) {
+				if t, ok := o.Raw().Ext().(*storage.TypedArray); ok && !t.IsLengthTracking() && t.ByteOffset()+t.FixedLength()*t.ElementType().Size() <= len(t.ArrayBuffer().Bytes()) {
 					if o.Shape() == c.Shape && c.Kind == storage.CacheGetter && c.Epoch == ag.ProtoEpoch && c.Holder == ag.active.realm.Intrinsics[storage.IntrinsicTypedArrayPrototypeLengthGetter] {
 						if validateExec {
-							ag.active.checkTypedArrayLengthHit(fp, pc-1, regs[b], float64(t.FixedLength))
+							ag.active.checkTypedArrayLengthHit(fp, pc-1, regs[b], float64(t.FixedLength()))
 						}
-						storage.SetNumber(&regs[a], float64(t.FixedLength))
+						storage.SetNumber(&regs[a], float64(t.FixedLength()))
 						if fuse {
 							goto addLoaded
 						}
@@ -1145,16 +1145,16 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				// a register the load took makes the compiler store loop values at the head of the
 				// loop on amd64. The functions of encoding/binary do not inline into exec, so the
 				// bytes are combined here.
-				if t, ok := o.Raw().Ext().(*storage.TypedArray); ok && t.Type < element.BigInt64 && t.Type != element.Float16 {
-					if !t.Tracking && uint(j) < uint(t.FixedLength) {
-						if r, s := &regs[a], t.Type.Size(); t.Offset+t.FixedLength*s <= len(t.Data.Data) {
-							b := t.Data.Data[t.Offset+j*s:]
+				if t, ok := o.Raw().Ext().(*storage.TypedArray); ok && t.ElementType() < element.BigInt64 && t.ElementType() != element.Float16 {
+					if !t.IsLengthTracking() && uint(j) < uint(t.FixedLength()) {
+						if r, s := &regs[a], t.ElementType().Size(); t.ByteOffset()+t.FixedLength()*s <= len(t.ArrayBuffer().Bytes()) {
+							b := t.ArrayBuffer().Bytes()[t.ByteOffset()+j*s:]
 							var x float64
-							if t.Type == element.Int32 {
+							if t.ElementType() == element.Int32 {
 								_ = b[3]
 								x = float64(int32(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24))
 							} else {
-								switch t.Type {
+								switch t.ElementType() {
 								case element.Float64:
 									_ = b[7]
 									x = math.Float64frombits(uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 |
@@ -1294,22 +1294,22 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 				}
 				// The same as OpGetIndex for typed arrays of numbers other than Float16.
-				if t, ok := o.Raw().Ext().(*storage.TypedArray); ok && t.Type < element.BigInt64 && t.Type != element.Float16 && !t.Tracking && uint(j) < uint(t.FixedLength) {
-					if r, s := &regs[a], t.Type.Size(); t.Offset+t.FixedLength*s <= len(t.Data.Data) {
-						b := t.Data.Data[t.Offset+j*s:]
+				if t, ok := o.Raw().Ext().(*storage.TypedArray); ok && t.ElementType() < element.BigInt64 && t.ElementType() != element.Float16 && !t.IsLengthTracking() && uint(j) < uint(t.FixedLength()) {
+					if r, s := &regs[a], t.ElementType().Size(); t.ByteOffset()+t.FixedLength()*s <= len(t.ArrayBuffer().Bytes()) {
+						b := t.ArrayBuffer().Bytes()[t.ByteOffset()+j*s:]
 						var x float64
-						if t.Type == element.Int32 {
+						if t.ElementType() == element.Int32 {
 							_ = b[3]
 							x = float64(int32(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24))
-						} else if t.Type == element.Float64 {
+						} else if t.ElementType() == element.Float64 {
 							_ = b[7]
 							x = math.Float64frombits(uint64(b[0]) | uint64(b[1])<<8 | uint64(b[2])<<16 | uint64(b[3])<<24 |
 								uint64(b[4])<<32 | uint64(b[5])<<40 | uint64(b[6])<<48 | uint64(b[7])<<56)
-						} else if t.Type == element.Uint32 {
+						} else if t.ElementType() == element.Uint32 {
 							_ = b[3]
 							x = float64(uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24)
 						} else {
-							switch t.Type {
+							switch t.ElementType() {
 							case element.Int8:
 								x = float64(int8(b[0]))
 							case element.Uint8, element.Uint8Clamped:
@@ -1434,18 +1434,18 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				// typedArraySet, with every check before the data is loaded as in OpGetIndex. A
 				// number beyond the range of int64, NaN included, goes to the switch below, so that
 				// an integer element takes the low bytes of int64(f).
-				if t, ok := o.Raw().Ext().(*storage.TypedArray); ok && t.NumberStore && t.Type != element.Float16 {
-					if x := regs[rhsReg]; x.IsNumber() && !t.Tracking && uint(j) < uint(t.FixedLength) && numconv.InInt64Range(x.Number()) {
-						if s := t.Type.Size(); t.Offset+t.FixedLength*s <= len(t.Data.Data) {
-							b, f := t.Data.Data[t.Offset+j*s:], x.Number()
+				if t, ok := o.Raw().Ext().(*storage.TypedArray); ok && t.IsNumberStore() && t.ElementType() != element.Float16 {
+					if x := regs[rhsReg]; x.IsNumber() && !t.IsLengthTracking() && uint(j) < uint(t.FixedLength()) && numconv.InInt64Range(x.Number()) {
+						if s := t.ElementType().Size(); t.ByteOffset()+t.FixedLength()*s <= len(t.ArrayBuffer().Bytes()) {
+							b, f := t.ArrayBuffer().Bytes()[t.ByteOffset()+j*s:], x.Number()
 							// The most common types are tested first.
-							if u := uint64(int64(f)); t.Type == element.Int32 || t.Type == element.Uint32 {
+							if u := uint64(int64(f)); t.ElementType() == element.Int32 || t.ElementType() == element.Uint32 {
 								_ = b[3]
 								b[0] = byte(u)
 								b[1] = byte(u >> 8)
 								b[2] = byte(u >> 16)
 								b[3] = byte(u >> 24)
-							} else if t.Type == element.Float64 {
+							} else if t.ElementType() == element.Float64 {
 								bits := math.Float64bits(f)
 								_ = b[7]
 								b[0] = byte(bits)
@@ -1456,16 +1456,16 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								b[5] = byte(bits >> 40)
 								b[6] = byte(bits >> 48)
 								b[7] = byte(bits >> 56)
-							} else if t.Type == element.Int8 || t.Type == element.Uint8 {
+							} else if t.ElementType() == element.Int8 || t.ElementType() == element.Uint8 {
 								b[0] = byte(u)
-							} else if t.Type == element.Float32 {
+							} else if t.ElementType() == element.Float32 {
 								bits := math.Float32bits(float32(f))
 								_ = b[3]
 								b[0] = byte(bits)
 								b[1] = byte(bits >> 8)
 								b[2] = byte(bits >> 16)
 								b[3] = byte(bits >> 24)
-							} else if t.Type == element.Uint8Clamped {
+							} else if t.ElementType() == element.Uint8Clamped {
 								// ToUint8Clamp, which rounds half to even.
 								c := byte(0)
 								if f >= 255 {
@@ -3840,11 +3840,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 					continue
 				}
-				if t, ok := o.Raw().Ext().(*storage.TypedArray); ok && t.NumberStore {
-					if typ := t.Type; typ != element.Float16 {
-						if x := regs[rhsReg]; x.IsNumber() && !t.Tracking && uint(j) < uint(t.FixedLength) && numconv.InInt64Range(x.Number()) {
-							if s := t.Type.Size(); t.Offset+t.FixedLength*s <= len(t.Data.Data) {
-								data := t.Data.Data[t.Offset : t.Offset+t.FixedLength*s]
+				if t, ok := o.Raw().Ext().(*storage.TypedArray); ok && t.IsNumberStore() {
+					if typ := t.ElementType(); typ != element.Float16 {
+						if x := regs[rhsReg]; x.IsNumber() && !t.IsLengthTracking() && uint(j) < uint(t.FixedLength()) && numconv.InInt64Range(x.Number()) {
+							if s := typ.Size(); t.ByteOffset()+t.FixedLength()*s <= len(t.ArrayBuffer().Bytes()) {
+								data := t.ArrayBuffer().Bytes()[t.ByteOffset() : t.ByteOffset()+t.FixedLength()*s]
 								b, f := data[j*s:], x.Number()
 								if typ == element.Float64 {
 									bits := math.Float64bits(f)
@@ -5939,7 +5939,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			ag.frames[len(ag.frames)-1].pc = pc
 			site := &fp.RegExps[i.B]
 			key := fp.Keys[i.C]
-			compiled := site.State != nil
+			compiled := site.State() != nil
 			m, this, ok := ag.active.regExpLiteralMethodFast(site, key, &fp.Caches[i.C])
 			if !ok {
 				this = ag.active.newRegExpLiteral(site)
@@ -6936,7 +6936,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 		}
 		if f.Class() == storage.ClassProxy {
 			st := f.ExtState().(*storage.ProxyState)
-			if st.Handler == nil {
+			if st.Handler() == nil {
 				cx.Run(func() {
 					cx.throwRevoked("apply")
 				})
@@ -6950,7 +6950,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 				})
 			}
 			hops++
-			target, handler := st.Target, st.Handler
+			target, handler := st.Target(), st.Handler()
 			prevSP := cx.sp
 			if argBase+argc > cx.sp {
 				cx.ensureStack(argBase + argc)
@@ -7111,7 +7111,7 @@ func (cx *ExecutionContext) tailTypedArray(r *storage.RealmPart, a storage.Value
 		return nil, 0, false
 	}
 	ta := a.RawObject().ExtState().(*storage.TypedArray)
-	if ta.Type.IsBigInt() {
+	if ta.ElementType().IsBigInt() {
 		return nil, 0, false
 	}
 	n, _ := ta.Length()
