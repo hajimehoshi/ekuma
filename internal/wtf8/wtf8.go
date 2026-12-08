@@ -18,6 +18,11 @@ import (
 // String is a JavaScript string in canonical WTF-8, of which valid UTF-8 is a subset.
 type String string
 
+// Clone returns a fresh copy of s.
+func Clone(s String) String {
+	return String(strings.Clone(string(s)))
+}
+
 const (
 	surrogateMin     = 0xD800
 	lowSurrogateMin  = 0xDC00

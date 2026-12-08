@@ -4,8 +4,6 @@
 package storage
 
 import (
-	"strings"
-
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -241,7 +239,7 @@ func (t *stringTable) lookup(s wtf8.String) *Object {
 // stringShape.
 func (t *stringTable) add(s wtf8.String, stringShape *Shape) *Object {
 	if len(s) > shortstrings.MaxBytes {
-		s = wtf8.String(strings.Clone(string(s)))
+		s = wtf8.Clone(s)
 	}
 	o := newText(&textObject{
 		Kind:       KindString,

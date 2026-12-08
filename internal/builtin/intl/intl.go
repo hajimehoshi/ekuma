@@ -6,7 +6,6 @@ package intl
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
@@ -286,5 +285,5 @@ func canCacheSystemTimeZone(cx *engine.ExecutionContext) bool {
 }
 
 func cloneCacheLocale(s wtf8.String) wtf8.String {
-	return wtf8.String(strings.Clone(string(s)))
+	return wtf8.Clone(s)
 }

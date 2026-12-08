@@ -6,7 +6,6 @@ package storage
 import (
 	"math"
 	"strconv"
-	"strings"
 	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
@@ -48,7 +47,7 @@ func (r *RealmPart) KeyOfString(s wtf8.String) PropKey {
 	if o := r.lookupInterned(s); o != nil {
 		return PropKey{Key: o}
 	}
-	return PropKey{Key: r.Strings.add(wtf8.String(strings.Clone(string(s))), r.Shapes.String)}
+	return PropKey{Key: r.Strings.add(wtf8.Clone(s), r.Shapes.String)}
 }
 
 // IndexName returns the key under which the array index i is stored in a shape.
@@ -61,7 +60,7 @@ func (r *RealmPart) IndexName(i uint32) *Object {
 	if o := r.Strings.lookup(s); o != nil {
 		return o
 	}
-	return r.Strings.add(wtf8.String(strings.Clone(string(s))), r.Shapes.String)
+	return r.Strings.add(wtf8.Clone(s), r.Shapes.String)
 }
 
 // IndexKey returns the interned key for the index i, or nil when the key is not interned,

@@ -449,7 +449,7 @@ const (
 // minDetachParentBytes, so small slices do not pin large source strings.
 func DetachSlice(parentLen int, piece wtf8.String) wtf8.String {
 	if len(piece) > shortstrings.MaxBytes && len(piece) <= maxDetachBytes && parentLen >= minDetachParentBytes && len(piece) <= parentLen/4 {
-		return wtf8.String(strings.Clone(string(piece)))
+		return wtf8.Clone(piece)
 	}
 	return piece
 }
@@ -520,7 +520,7 @@ func (r *RealmPart) Substring(s Value, start, end int) Value {
 			return r.NewASCIIString(sub)
 		}
 		if len(sub) > shortstrings.MaxBytes && len(sub) <= maxDetachBytes {
-			sub = wtf8.String(strings.Clone(string(sub)))
+			sub = wtf8.Clone(sub)
 		}
 		return r.newNonASCIIStringWithLength(sub, n)
 	}
