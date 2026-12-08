@@ -1702,16 +1702,16 @@ func (r *RealmPart) searchInts(ints []int32, i, end int64, target Value) (int64,
 }
 
 // JoinStrings is quiet.Context.JoinStrings.
-func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value, bool) {
+func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value, bool, bool) {
 	if o.Kind != KindArray || int64(o.length) != length || int64(o.ElemCount()) != length || !wtf8.IsASCII(sep) {
-		return Value{}, false
+		return Value{}, false, false
 	}
 	if o.isPacked() {
 		return r.joinPackedNumbers(o, sep)
 	}
 	if sep == "" && length <= PollInterval {
 		if v, ok := r.concatASCIIParts(Value{}, false, o.elems); ok {
-			return v, true
+			return v, true, false
 		}
 	}
 	elems := o.elems
@@ -1719,27 +1719,27 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 	var short bool
 	for i, e := range elems {
 		if e.O == nil || e.O.Kind != KindString {
-			return Value{}, false
+			return Value{}, false, false
 		}
 		// The bits of a short string tell whether it is ASCII.
 		m := len(e.O.Text())
 		short = short || m <= shortstrings.MaxBytes
 		if m <= shortstrings.MaxBytes {
 			if !shortstrings.IsASCII(math.Float64bits(e.N)) {
-				return Value{}, false
+				return Value{}, false, false
 			}
 		} else if !e.IsASCII() {
-			return Value{}, false
+			return Value{}, false, false
 		}
 		if n += int64(m); n > MaxStringLength {
-			return Value{}, false
+			return Value{}, false, true
 		}
 		if i&(PollInterval-1) == PollInterval-1 {
 			r.Poll()
 		}
 	}
 	if short {
-		return r.joinShort(elems, sep, n), true
+		return r.joinShort(elems, sep, n), true, false
 	}
 	var b strings.Builder
 	b.Grow(int(n))
@@ -1752,20 +1752,20 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 			r.Poll()
 		}
 	}
-	return r.newJoined(b.String()), true
+	return r.newJoined(b.String()), true, false
 }
 
 // joinPackedNumbers joins a packed numeric array with the ASCII separator sep when the result
 // fits in MaxStringLength bytes.
-func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, bool) {
+func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, bool, bool) {
 	n := o.ElemCount()
 	if n == 0 {
-		return r.NewString(""), true
+		return r.NewString(""), true, false
 	}
 	sepLen := len(sep)
 	sepBytes := int64(sepLen) * int64(n-1)
 	if sepBytes+int64(n) > MaxStringLength {
-		return Value{}, false
+		return Value{}, false, true
 	}
 	var b strings.Builder
 	est := int64(n)*4 + sepBytes
@@ -1779,39 +1779,39 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, bool) 
 		for i, v := range ints {
 			if i > 0 {
 				if int64(b.Len())+int64(sepLen) > MaxStringLength {
-					return Value{}, false
+					return Value{}, false, true
 				}
 				b.WriteString(string(sep))
 			}
 			s := strconv.AppendInt(buf[:0], int64(v), 10)
 			if int64(b.Len())+int64(len(s)) > MaxStringLength {
-				return Value{}, false
+				return Value{}, false, true
 			}
 			b.Write(s)
 			if i&(PollInterval-1) == PollInterval-1 {
 				r.Poll()
 			}
 		}
-		return r.newJoined(b.String()), true
+		return r.newJoined(b.String()), true, false
 	}
 	nums := *o.nums()
 	for i, v := range nums {
 		if i > 0 {
 			if int64(b.Len())+int64(sepLen) > MaxStringLength {
-				return Value{}, false
+				return Value{}, false, true
 			}
 			b.WriteString(string(sep))
 		}
 		s := numconv.AppendNumber(buf[:0], v)
 		if int64(b.Len())+int64(len(s)) > MaxStringLength {
-			return Value{}, false
+			return Value{}, false, true
 		}
 		b.Write(s)
 		if i&(PollInterval-1) == PollInterval-1 {
 			r.Poll()
 		}
 	}
-	return r.newJoined(b.String()), true
+	return r.newJoined(b.String()), true, false
 }
 
 // AppendPackedJSONNumbers is quiet.Context.AppendPackedJSONNumbers.

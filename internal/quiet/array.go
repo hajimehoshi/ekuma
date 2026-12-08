@@ -174,8 +174,8 @@ func (q Context) SearchElements(o *storage.Object, i, end int64, target storage.
 
 // JoinStrings joins an array of the given length with sep when sep is ASCII, the elements are
 // ASCII strings or packed numbers, and the result fits in [storage.MaxStringLength] bytes. It
-// reports false otherwise.
-func (q Context) JoinStrings(o *storage.Object, length int64, sep wtf8.String) (storage.Value, bool) {
+// reports overflow when the result exceeds [storage.MaxStringLength] bytes.
+func (q Context) JoinStrings(o *storage.Object, length int64, sep wtf8.String) (storage.Value, bool, bool) {
 	return q.Realm.JoinStrings(o, length, sep)
 }
 

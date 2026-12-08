@@ -6,7 +6,10 @@ package storage
 import (
 	"errors"
 	"math"
+	"strings"
 	"testing"
+
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 func TestArrayBuilderPromotionStates(t *testing.T) {
@@ -375,9 +378,9 @@ func TestJoinPackedNumbers(t *testing.T) {
 			ints[i] = int32(i - 5)
 		}
 		a := r.newPackedIntArray(ints)
-		v, ok := r.JoinStrings(a, 200, ",")
-		if !ok || !v.IsString() {
-			t.Fatalf("JoinStrings packedInts failed: ok=%t", ok)
+		v, ok, overflow := r.JoinStrings(a, 200, ",")
+		if !ok || overflow || !v.IsString() {
+			t.Fatalf("JoinStrings packedInts failed: ok=%t overflow=%t", ok, overflow)
 		}
 		if !v.IsASCII() {
 			t.Fatal("joined packedInts string missing ASCII flag")
@@ -389,9 +392,9 @@ func TestJoinPackedNumbers(t *testing.T) {
 
 	t.Run("packedNums_special_values", func(t *testing.T) {
 		a := r.newPackedNumArray([]float64{math.Copysign(0, -1), 1.5, math.NaN(), math.Inf(1), math.Inf(-1)})
-		v, ok := r.JoinStrings(a, 5, "|")
-		if !ok || string(v.Str()) != "0|1.5|NaN|Infinity|-Infinity" {
-			t.Fatalf("got %q ok=%t", v.Str(), ok)
+		v, ok, overflow := r.JoinStrings(a, 5, "|")
+		if !ok || overflow || string(v.Str()) != "0|1.5|NaN|Infinity|-Infinity" {
+			t.Fatalf("got %q ok=%t overflow=%t", v.Str(), ok, overflow)
 		}
 		if !v.IsASCII() {
 			t.Fatal("joined packedNums string missing ASCII flag")
@@ -400,16 +403,30 @@ func TestJoinPackedNumbers(t *testing.T) {
 
 	t.Run("empty_packed", func(t *testing.T) {
 		a := r.newPackedIntArray(nil)
-		v, ok := r.JoinStrings(a, 0, ",")
-		if !ok || string(v.Str()) != "" {
-			t.Fatalf("got %q ok=%t", v.Str(), ok)
+		v, ok, overflow := r.JoinStrings(a, 0, ",")
+		if !ok || overflow || string(v.Str()) != "" {
+			t.Fatalf("got %q ok=%t overflow=%t", v.Str(), ok, overflow)
 		}
 	})
 
 	t.Run("non_ascii_sep_declined", func(t *testing.T) {
 		a := r.newPackedIntArray([]int32{1, 2, 3})
-		if _, ok := r.JoinStrings(a, 3, "・"); ok {
-			t.Fatal("expected non-ASCII sep to decline")
+		if _, ok, overflow := r.JoinStrings(a, 3, "・"); ok || overflow {
+			t.Fatalf("expected non-ASCII sep to decline: ok=%t overflow=%t", ok, overflow)
+		}
+	})
+
+	t.Run("string_overflow", func(t *testing.T) {
+		chunk := r.NewASCIIString(wtf8.String(strings.Repeat("a", 1<<16)))
+		count := MaxStringLength/(1<<16) + 1
+		elems := make([]Value, count)
+		for i := range elems {
+			elems[i] = chunk
+		}
+		a := r.NewArray(elems)
+		_, ok, overflow := r.JoinStrings(a, int64(count), "")
+		if ok || !overflow {
+			t.Errorf("JoinStrings overflow: got ok=%t overflow=%t, want false, true", ok, overflow)
 		}
 	})
 
@@ -426,7 +443,7 @@ func TestJoinPackedNumbers(t *testing.T) {
 				t.Fatalf("recover = %#v, want InterruptSignal(%v)", rec, cause)
 			}
 		}()
-		_, _ = r2.JoinStrings(a, int64(2*PollInterval), ",")
+		_, _, _ = r2.JoinStrings(a, int64(2*PollInterval), ",")
 		t.Fatal("JoinStrings did not poll for interruption")
 	})
 }
