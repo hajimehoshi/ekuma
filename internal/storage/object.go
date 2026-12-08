@@ -5,6 +5,7 @@ package storage
 
 import (
 	"unsafe"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -580,16 +581,26 @@ const branchedInstanceSlots = 4
 // more when they went on with different properties.
 func NewInstance(s *Shape) *Object {
 	var n int
+	var sample bool
 	if s.Transitions.rest.Entries != nil {
 		// The prototype of a subclass also starts with s.
 		n = branchedInstanceSlots
 	} else {
+		if s.extraSlots > 0 {
+			s.allocCount++
+			if s.allocCount == 0 {
+				sample = s.checkExtraSlots()
+			}
+		}
 		n = int(s.extraSlots)
 	}
 	o, slots := NewObjectWithStorage(min(n, maxInstanceSlots))
 	o.Kind = KindObject
 	o.shape = s
 	o.InitSlots(slots[:0])
+	if sample {
+		s.sample = weak.Make(o)
+	}
 	return o
 }
 
@@ -631,7 +642,7 @@ func ctorFalsyDefault(v, def Value) Value {
 func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object {
 	fields := sc.Fields
 	nf := len(fields)
-	if finalShape.Transitions.empty() {
+	if finalShape.extraSlots == 0 {
 		switch nf {
 		case 1:
 			var v0 Value
@@ -719,6 +730,11 @@ func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object 
 			return &w.Object
 		}
 	}
+	var sample bool
+	finalShape.allocCount++
+	if finalShape.allocCount == 0 {
+		sample = finalShape.checkExtraSlots()
+	}
 	room := nf + int(finalShape.extraSlots)
 	o, slots := NewObjectWithStorage(min(max(room, nf), maxInstanceSlots))
 	o.Kind = KindObject
@@ -727,6 +743,9 @@ func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object 
 		slots[i] = ctorFieldVal(f, args)
 	}
 	o.InitSlots(slots[:nf])
+	if sample {
+		finalShape.sample = weak.Make(o)
+	}
 	return o
 }
 
@@ -734,7 +753,7 @@ func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object 
 // vals (1 <= len(vals) <= 4).
 func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 	nf := len(vals)
-	if finalShape.Transitions.empty() {
+	if finalShape.extraSlots == 0 {
 		switch nf {
 		case 1:
 			w := &objectWith[[1]Value]{
@@ -778,12 +797,20 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 			return &w.Object
 		}
 	}
+	var sample bool
+	finalShape.allocCount++
+	if finalShape.allocCount == 0 {
+		sample = finalShape.checkExtraSlots()
+	}
 	room := nf + int(finalShape.extraSlots)
 	o, slots := NewObjectWithStorage(min(max(room, nf), maxInstanceSlots))
 	o.Kind = KindObject
 	o.shape = finalShape
 	copy(slots, vals)
 	o.InitSlots(slots[:nf])
+	if sample {
+		finalShape.sample = weak.Make(o)
+	}
 	return o
 }
 

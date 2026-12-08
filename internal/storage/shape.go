@@ -93,13 +93,23 @@ type Shape struct {
 	// property with FlagsData.
 	plainData bool
 
-	// extraSlots is the largest number of properties that objects were given after this shape's
-	// own, up to maxInstanceSlots.
+	// extraSlots is the number of extra property slots reserved for new instances of this shape,
+	// up to maxInstanceSlots.
 	extraSlots uint8
 
-	// transSlot indexes [Space.transCache] for fast strong lookup of a recent transition from
+	// transSlot indexes [Space.transCache] for fast lookup of a recent transition from
 	// this shape.
 	transSlot uint8
+
+	// allocCount counts instances allocated at this shape while extraSlots is non-zero.
+	allocCount uint8
+
+	// extraEpoch is the GC epoch in which extraSlots was last checked.
+	extraEpoch uint32
+
+	// sample is a weakly-held recent instance allocated at this shape, used to measure the
+	// actual property count reached by typical instances.
+	sample weak.Pointer[Object]
 
 	// ReadID identifies this shape in its agent's megamorphic read caches. Zero is unassigned.
 	ReadID uint32
@@ -127,7 +137,8 @@ type ShapeEntry struct {
 	Prop
 }
 
-// transCacheEntry caches one recent shape transition strongly in [Space.transCache].
+// transCacheEntry caches one recent shape transition in [Space.transCache].
+// The table itself is held weakly so garbage collection clears all cached references.
 type transCacheEntry struct {
 	from  *Shape
 	key   *Object
@@ -170,6 +181,9 @@ func (t *transitionTable) put(s *Shape) {
 			Key:   only.Key,
 			Flags: only.Flags,
 		}, only, transitionsMinSweep, true, nil)
+	}
+	if len(s.Key.Text()) > 1024 && len(t.rest.Entries) > 0 && currentGCEpoch() != t.rest.epoch {
+		t.rest.sweep(nil)
 	}
 	t.rest.put(ShapeKey{
 		Key:   s.Key,
@@ -330,10 +344,13 @@ func (s *Shape) sharedHasEnumerableString() bool {
 // With returns the shared shape that has key in addition to the properties of s.
 func (s *Shape) With(key *Object, flags uint8) *Shape {
 	sp := s.Space
+	var cache *[256]transCacheEntry
 	if sp != nil {
-		e := &sp.transCache[s.transSlot]
-		if e.from == s && e.key == key && e.flags == flags {
-			return e.to
+		if cache = sp.transCache.Value(); cache != nil {
+			e := &cache[s.transSlot]
+			if e.from == s && e.key == key && e.flags == flags {
+				return e.to
+			}
 		}
 	}
 	k := ShapeKey{
@@ -342,7 +359,11 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 	}
 	if t := s.Transitions.Get(k); t != nil {
 		if sp != nil {
-			sp.transCache[s.transSlot] = transCacheEntry{
+			if cache == nil {
+				cache = new([256]transCacheEntry)
+				sp.transCache = weak.Make(cache)
+			}
+			cache[s.transSlot] = transCacheEntry{
 				from:  s,
 				key:   key,
 				to:    t,
@@ -403,20 +424,63 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 		}
 	}
 	s.Transitions.put(t)
-	if sp != nil {
-		sp.transCache[s.transSlot] = transCacheEntry{
-			from:  s,
-			key:   key,
-			to:    t,
-			flags: flags,
-		}
-	}
 	d := 1
 	for p := s; p != nil && d <= maxInstanceSlots; p = p.Parent {
 		p.extraSlots = max(p.extraSlots, uint8(d))
 		d++
 	}
 	return t
+}
+
+// checkExtraSlots updates extraSlots from a previously sampled instance or, when no live sample
+// is available, from the live shape transition tree. It returns whether the caller should record
+// the newly allocated instance as the next sample.
+func (s *Shape) checkExtraSlots() bool {
+	if prev := s.sample.Value(); prev != nil {
+		s.sample = weak.Pointer[Object]{}
+		used := max(int(prev.shape.Count)-int(s.Count), 0)
+		s.extraSlots = uint8(min(used, maxInstanceSlots))
+		s.extraEpoch = currentGCEpoch()
+		return false
+	}
+	ep := currentGCEpoch()
+	if ep == s.extraEpoch {
+		return false
+	}
+	s.refreshExtraSlots()
+	if s.extraSlots == 0 {
+		s.extraEpoch = ep
+		return false
+	}
+	return true
+}
+
+// refreshExtraSlots recomputes extraSlots by walking live transitions from s.
+func (s *Shape) refreshExtraSlots() {
+	var n uint8
+	for t := s; n < maxInstanceSlots; {
+		next := t.Transitions.only.Value()
+		if next != nil {
+			n++
+			t = next
+			continue
+		}
+		if t.Transitions.rest.Entries != nil {
+			var best uint8
+			for _, ref := range t.Transitions.rest.Entries {
+				c := ref.strong
+				if c == nil {
+					c = ref.weak.Value()
+				}
+				if c != nil {
+					best = max(best, 1+c.extraSlots)
+				}
+			}
+			n = min(n+best, maxInstanceSlots)
+		}
+		break
+	}
+	s.extraSlots = n
 }
 
 // maxReadded is the largest number of properties after a deleted one for which the deletion

@@ -4,6 +4,8 @@
 package storage
 
 import (
+	"weak"
+
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -40,7 +42,7 @@ type Space struct {
 	lastReadShapeID uint32
 
 	nextTransSlot uint8
-	transCache    [256]transCacheEntry
+	transCache    weak.Pointer[[256]transCacheEntry]
 
 	sparseIndices sparseIndexCache
 
