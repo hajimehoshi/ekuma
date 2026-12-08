@@ -165,7 +165,7 @@ import _ "github.com/hajimehoshi/ekuma/intl"
 ```
 
 With Go 1.27.4 and default build flags, the import increases the hello-world binary
-from 10.9 to 19.9 MiB on macOS arm64 and from 14.5 to 23.9 MiB on `js/wasm`.
+from 11.0 to 20.0 MiB on macOS arm64 and from 14.6 to 23.9 MiB on `js/wasm`.
 `VM.SetLocale` overrides the host default locale.
 See the [intl package documentation](https://pkg.go.dev/github.com/hajimehoshi/ekuma/intl)
 for host locale selection and [License](#license) for distribution notices.
@@ -224,6 +224,8 @@ no unexpected failures. See the [ICU coverage inventory](internal/icutest/upstre
   - The `immutable` getter and the `sliceToImmutable` and `transferToImmutable` methods of
     `ArrayBuffer.prototype` (Immutable ArrayBuffer)
   - The `Error.prototype.stack` accessor (Error Stack Accessor)
+  - `RegExp.$1` to `RegExp.$9`, and the `input`, `lastMatch`, `lastParen`, `leftContext` and
+    `rightContext` properties of `RegExp` with their `$` aliases (Legacy RegExp features)
   - `ShadowRealm`
   - Decorators, auto-accessors (`accessor`) and decorator metadata (`Symbol.metadata`)
   - Private fields, methods and accessors cannot be added to an object that is not extensible

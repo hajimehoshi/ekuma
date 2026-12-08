@@ -273,7 +273,7 @@ func (m *Module) Link(ctx context.Context) error {
 // promises of the module evaluations that it unwinds and of those whose resumption is among
 // the pending jobs that it discards: [ScriptError.Unwrap] of a [*ScriptError] holding such a
 // reason returns the cause of ctx, an [*InternalError], or a [*PanicError].
-// An evaluation suspended at a top-level await on a promise that is still pending is left
+// Any other evaluation suspended at a top-level await on a promise that is still pending is left
 // pending, as the package documentation describes.
 // Internal operation failures return an [*InternalError].
 func (m *Module) Evaluate(ctx context.Context) (Value, error) {

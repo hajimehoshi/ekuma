@@ -37,9 +37,10 @@
 // jobs, while [Realm.ParseJSONModule] and [VM.ParseJSONModule] run pending jobs. Calls reentered
 // from host callbacks leave jobs to the outermost call. An interruption discards pending jobs.
 // It closes the generators and rejects the module evaluations whose execution it unwinds or
-// whose resumption is among the discarded jobs. A module suspended at a top-level await on a
-// promise that is still pending remains pending and resumes if that promise settles later;
-// promises for abandoned async work may remain pending.
+// whose resumption is among the discarded jobs, including the job that calls the then method of
+// an awaited thenable whose constructor is not Promise. A module suspended at a top-level await
+// on a promise that is still pending otherwise remains pending and resumes if that promise
+// settles later; promises for abandoned async work may remain pending.
 // [VM.AwaitJobs] waits for asynchronous notifications and runs their jobs.
 //
 // A panic in a [Func], or in another host function called by JavaScript, passes
@@ -119,7 +120,8 @@ func (e *InternalError) Unwrap() error {
 	return e.Err
 }
 
-// PanicError is the cause of a module evaluation rejected because a Go panic unwound it.
+// PanicError is the cause of a module evaluation that a Go panic rejected: one that the panic
+// unwound, or one whose resumption was among the pending jobs that it discarded.
 type PanicError struct {
 	// Value is the recovered panic value.
 	Value any
@@ -141,7 +143,7 @@ type ScriptError struct {
 	Value Value
 }
 
-// Error returns the stack trace or the message of a thrown error object,
+// Error returns the stack trace or the message of a thrown object that has one,
 // and a description of any other thrown value. It runs no JavaScript.
 func (e *ScriptError) Error() string {
 	if e == nil {
