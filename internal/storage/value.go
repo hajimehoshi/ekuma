@@ -57,19 +57,19 @@ type Value struct {
 	o *Object
 }
 
-var NumberObject = &Object{Kind: KindNumber, objectTail: &zeroTail}
+var NumberObject = &Object{kind: KindNumber, objectTail: &zeroTail}
 
-var NullObject = &Object{Kind: KindNull, objectTail: &zeroTail}
+var NullObject = &Object{kind: KindNull, objectTail: &zeroTail}
 
-var FalseObject = &Object{Kind: KindFalse, objectTail: &zeroTail}
+var FalseObject = &Object{kind: KindFalse, objectTail: &zeroTail}
 
-var TrueObject = &Object{Kind: KindTrue, objectTail: &zeroTail}
+var TrueObject = &Object{kind: KindTrue, objectTail: &zeroTail}
 
-var HoleObject = &Object{Kind: KindHole, objectTail: &zeroTail}
+var HoleObject = &Object{kind: KindHole, objectTail: &zeroTail}
 
 // BigInt64Object is the o of every BigInt that fits in an int64. Every other BigInt is an
 // object of its own, so each BigInt has exactly one representation.
-var BigInt64Object = &Object{Kind: KindBigInt, objectTail: &zeroTail}
+var BigInt64Object = &Object{kind: KindBigInt, objectTail: &zeroTail}
 
 // Undefined is the value undefined.
 var Undefined Value
@@ -88,8 +88,8 @@ var Hole = Value{o: HoleObject}
 // NewMarker returns a new value with the internal state state that never reaches JavaScript.
 func NewMarker(state any) *Object {
 	return (&PropertyObject{
-		Kind: KindHole,
-		Ext:  state,
+		kind: KindHole,
+		ext:  state,
 	}).Init()
 }
 
@@ -157,7 +157,7 @@ func SameBits(a, b Value) bool {
 
 // Object returns the JavaScript object that v is, or nil if v is not an object.
 func (v Value) Object() *Object {
-	if v.o != nil && v.o.Kind >= KindFirstObject {
+	if v.o != nil && v.o.kind >= KindFirstObject {
 		return v.o
 	}
 	return nil
@@ -165,7 +165,7 @@ func (v Value) Object() *Object {
 
 // Symbol returns the symbol that v is, or nil if v is not a symbol.
 func (v Value) Symbol() *Object {
-	if v.o != nil && v.o.Kind == KindSymbol {
+	if v.o != nil && v.o.kind == KindSymbol {
 		return v.o
 	}
 	return nil
@@ -198,17 +198,17 @@ func (v Value) IsBool() bool {
 
 // IsString reports whether v is a string.
 func (v Value) IsString() bool {
-	return v.o != nil && v.o.Kind == KindString
+	return v.o != nil && v.o.kind == KindString
 }
 
 // IsSymbol reports whether v is a symbol.
 func (v Value) IsSymbol() bool {
-	return v.o != nil && v.o.Kind == KindSymbol
+	return v.o != nil && v.o.kind == KindSymbol
 }
 
 // IsBigInt reports whether v is a BigInt.
 func (v Value) IsBigInt() bool {
-	return v.o != nil && v.o.Kind == KindBigInt
+	return v.o != nil && v.o.kind == KindBigInt
 }
 
 // IsBigInt64 reports whether v is a BigInt that fits in an int64.
@@ -234,7 +234,7 @@ func (v Value) BigInt64Value() int64 {
 
 // IsObject reports whether v is an object, which includes functions and arrays.
 func (v Value) IsObject() bool {
-	return v.o != nil && v.o.Kind >= KindFirstObject
+	return v.o != nil && v.o.kind >= KindFirstObject
 }
 
 // IsNullish reports whether v is undefined or null.
@@ -243,7 +243,7 @@ func (v Value) IsNullish() bool {
 }
 
 func (v Value) IsHTMLDDA() bool {
-	return v.o != nil && v.o.Kind == KindHTMLDDA
+	return v.o != nil && v.o.kind == KindHTMLDDA
 }
 
 func (v Value) IsHole() bool {
@@ -252,7 +252,7 @@ func (v Value) IsHole() bool {
 
 // IsCallable implements IsCallable.
 func (v Value) IsCallable() bool {
-	return v.o != nil && v.o.Fn != nil
+	return v.o != nil && v.o.fn != nil
 }
 
 // ToBoolean implements ToBoolean.
@@ -264,7 +264,7 @@ func ToBoolean(v Value) bool {
 	if o == NumberObject {
 		return v.n != 0 && v.n == v.n
 	}
-	switch o.Kind {
+	switch o.kind {
 	case KindNull, KindFalse, KindHTMLDDA:
 		return false
 	case KindString:
@@ -298,7 +298,7 @@ func typeOf(v Value) int {
 	if o == NumberObject {
 		return TypeofNumber
 	}
-	switch o.Kind {
+	switch o.kind {
 	case KindHTMLDDA:
 		return TypeofUndefined
 	case KindFalse, KindTrue:
@@ -310,7 +310,7 @@ func typeOf(v Value) int {
 	case KindBigInt:
 		return TypeofBigInt
 	}
-	if o.Fn != nil {
+	if o.fn != nil {
 		return TypeofFunction
 	}
 	return TypeofObject

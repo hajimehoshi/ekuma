@@ -224,7 +224,7 @@ func (cx *ExecutionContext) growNatives() {
 
 // callNative dispatches a native call or construction. A proxy inherits its caller's context.
 func (cx *ExecutionContext) callNative(f *storage.Object, this storage.Value, args []storage.Value, newTarget *storage.Object) storage.Value {
-	if r := f.Fn.Info.Realm; r != nil && r != cx.realmPart {
+	if r := f.Fn().Info.Realm; r != nil && r != cx.realmPart {
 		cx = executionContextOf(r)
 	}
 	if previous := cx.activate(); previous != cx {
@@ -249,7 +249,7 @@ func (cx *ExecutionContext) invokeNative(f *storage.Object, this storage.Value, 
 	ag.natives = ag.natives[:n+1]
 	c := &ag.natives[n]
 	c.f, c.receiver, c.frames, c.newTarget = f, this, len(ag.frames), newTarget
-	r := nativeCodeOf(f.Fn.Info.Native)(cx, this, args)
+	r := nativeCodeOf(f.Fn().Info.Native)(cx, this, args)
 	cx.popNative()
 	return r
 }
@@ -257,7 +257,7 @@ func (cx *ExecutionContext) invokeNative(f *storage.Object, this storage.Value, 
 // showsFrame reports whether stack traces show the call c, and the functions that c calls have
 // no caller. A proxy shows its target or its trap instead, and a frameless function nothing.
 func (c *nativeCall) showsFrame() bool {
-	return c.f.Class != storage.ClassProxy && !c.f.Fn.Frameless()
+	return c.f.Class() != storage.ClassProxy && !c.f.Fn().Frameless()
 }
 
 // popNative records the end of the innermost call of a native function.
@@ -555,8 +555,8 @@ func (ag *agent) saveException() storage.Value {
 }
 
 func unpackException(v storage.Value) (storage.Value, *throwSite) {
-	if !v.IsUndefined() && v.RawObject().Kind == storage.KindHole {
-		if saved, ok := v.RawObject().Ext.(*savedException); ok {
+	if !v.IsUndefined() && v.RawObject().Kind() == storage.KindHole {
+		if saved, ok := v.RawObject().ExtState().(*savedException); ok {
 			return saved.value, &saved.at
 		}
 	}
@@ -650,7 +650,7 @@ func (ag *agent) newErrorData(e *storage.Object, msg string, frames, natives int
 				continue
 			}
 			d.Calls = append(d.Calls, storage.StackCall{
-				Name:  c.f.Fn.NativeName(),
+				Name:  c.f.Fn().NativeName(),
 				Recv:  ag.receiverName(globalThis, c.newTarget != nil, c.receiver),
 				IsNew: c.newTarget != nil,
 			})

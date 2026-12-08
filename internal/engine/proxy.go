@@ -15,7 +15,7 @@ func (cx *ExecutionContext) CanAccessReceiver(receiver storage.Value) bool {
 	if receiver.IsNullish() {
 		receiver = storage.ObjectValue(cx.realm.GlobalThis)
 	}
-	if !receiver.IsObject() || receiver.RawObject().Class != storage.ClassProxy {
+	if !receiver.IsObject() || receiver.RawObject().Class() != storage.ClassProxy {
 		return true
 	}
 	st := receiver.RawObject().ExtState().(*storage.ProxyState)
@@ -28,7 +28,7 @@ func (cx *ExecutionContext) ProxyCreate(target, handler storage.Value) *storage.
 		cx.ThrowTypeError("cannot create proxy with a non-object as target or handler")
 	}
 	var fn *storage.Function
-	if target.RawObject().Fn != nil {
+	if target.RawObject().Fn() != nil {
 		// The native function is the [[Call]] and [[Construct]] of the proxy, so that every way
 		// of calling a function reaches them.
 		fn = &storage.Function{
@@ -114,7 +114,7 @@ func RevokeProxy(p *storage.Object) {
 // IsArray implements IsArray.
 func (cx *ExecutionContext) IsArray(v storage.Value) bool {
 	o := v.RawObject()
-	for i := int64(0); o != nil && o.Class == storage.ClassProxy; i++ {
+	for i := int64(0); o != nil && o.Class() == storage.ClassProxy; i++ {
 		cx.PollAt(i)
 		st := o.ExtState().(*storage.ProxyState)
 		if st.Handler == nil {
@@ -122,7 +122,7 @@ func (cx *ExecutionContext) IsArray(v storage.Value) bool {
 		}
 		o = st.Target
 	}
-	return o != nil && o.Kind == storage.KindArray
+	return o != nil && o.Kind() == storage.KindArray
 }
 
 // functionContext returns the context of GetFunctionRealm(f).
@@ -144,18 +144,18 @@ func (cx *ExecutionContext) functionRealmOrNil(f *storage.Object) *storage.Realm
 	for i := int64(0); ; i++ {
 		cx.PollAt(i)
 		switch {
-		case f.Fn != nil && f.Fn.Bound != nil:
-			f = f.Fn.Bound.Target
-		case f.Class == storage.ClassProxy:
+		case f.Fn() != nil && f.Fn().Bound != nil:
+			f = f.Fn().Bound.Target
+		case f.Class() == storage.ClassProxy:
 			st := f.ExtState().(*storage.ProxyState)
 			if st.Handler == nil {
 				return nil
 			}
 			f = st.Target
-		case f.Fn != nil && f.Fn.Code != nil:
-			return f.Fn.Code.Realm
-		case f.Fn != nil && f.Fn.Info != nil:
-			return f.Fn.Info.Realm
+		case f.Fn() != nil && f.Fn().Code != nil:
+			return f.Fn().Code.Realm
+		case f.Fn() != nil && f.Fn().Info != nil:
+			return f.Fn().Info.Realm
 		default:
 			return cx.realmPart
 		}

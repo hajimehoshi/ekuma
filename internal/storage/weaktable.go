@@ -298,7 +298,7 @@ var weakPrimObjects = [...]*Object{
 }
 
 func isWeakPrimitive(v Value) bool {
-	return v.o == nil || v.o.Kind <= KindTrue || v.o == BigInt64Object
+	return v.o == nil || v.o.kind <= KindTrue || v.o == BigInt64Object
 }
 
 var weakKeyID atomic.Uint64
@@ -465,7 +465,7 @@ func (p *weakPrims) set(ex *weakExtra, v Value) {
 	}
 	kind := KindUndefined
 	if v.o != nil {
-		kind = v.o.Kind
+		kind = v.o.kind
 	}
 	entry := weakPrimEntry{
 		key:  ex.key,

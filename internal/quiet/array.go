@@ -11,26 +11,26 @@ import (
 // IsArrayPlain is IsArray of v when v is not a proxy. It reports false as ok for a proxy.
 func (q Context) IsArrayPlain(v storage.Value) (is, ok bool) {
 	o := v.RawObject()
-	if o != nil && o.Class == storage.ClassProxy {
+	if o != nil && o.Class() == storage.ClassProxy {
 		return false, false
 	}
-	return o != nil && o.Kind == storage.KindArray, true
+	return o != nil && o.Kind() == storage.KindArray, true
 }
 
 // ArrayCtorPlain reports whether creating the result of a method for the array o
 // makes a plain array, because o is an array with the original constructor of the current realm.
 func (q Context) ArrayCtorPlain(o *storage.Object) bool {
-	return o.Kind == storage.KindArray && q.Realm.ArrayCtorPlain(o)
+	return o.Kind() == storage.KindArray && q.Realm.ArrayCtorPlain(o)
 }
 
 // ArraySpeciesPlain reports whether ArraySpeciesCreate(o, n) makes a plain ordinary Array
 // without running JavaScript, either because o is not an Array and not a Proxy, or because o is
 // an Array with the original constructor of the current realm.
 func (q Context) ArraySpeciesPlain(o *storage.Object) bool {
-	if o.Class == storage.ClassProxy {
+	if o.Class() == storage.ClassProxy {
 		return false
 	}
-	if o.Kind != storage.KindArray {
+	if o.Kind() != storage.KindArray {
 		return true
 	}
 	return q.Realm.ArrayCtorPlain(o)
@@ -133,7 +133,7 @@ func (q Context) CopyElementsWithin(o *storage.Object, n, to, from, count int64)
 // reports false when v is not an Array or reading one of its elements could run JavaScript.
 func (q Context) SearchArray(v, target storage.Value, sameValueZero bool) (int64, bool) {
 	o := v.RawObject()
-	if o == nil || o.Kind != storage.KindArray {
+	if o == nil || o.Kind() != storage.KindArray {
 		return -1, false
 	}
 	n := int64(o.Length())
@@ -149,7 +149,7 @@ func (q Context) SearchArray(v, target storage.Value, sameValueZero bool) (int64
 // elements could run JavaScript.
 func (q Context) SearchArrayBackward(v, target storage.Value) (int64, bool) {
 	o := v.RawObject()
-	if o == nil || o.Kind != storage.KindArray {
+	if o == nil || o.Kind() != storage.KindArray {
 		return -1, false
 	}
 	n := int64(o.Length())
@@ -201,7 +201,7 @@ func (q Context) ReverseElements(o *storage.Object) bool {
 // CopyArrayFromPlain returns a new array with a copy of the elements of o when o is a dense plain
 // array whose iteration uses the original %Array.prototype.values% and %ArrayIteratorPrototype%.next.
 func (q Context) CopyArrayFromPlain(o *storage.Object) (*storage.Object, bool) {
-	if o.Kind != storage.KindArray || !q.Realm.ArrayIterationPlain(o) {
+	if o.Kind() != storage.KindArray || !q.Realm.ArrayIterationPlain(o) {
 		return nil, false
 	}
 	return q.Realm.NewArraySlice(o, 0)
@@ -261,7 +261,7 @@ func (q Context) SkipHolesBackward(o *storage.Object, i, end int64) int64 {
 // iteration uses the original %Array.prototype.values% and %ArrayIteratorPrototype%.next.
 func (q Context) PlainDenseArray(v storage.Value) (*storage.Object, int, bool) {
 	o := v.RawObject()
-	if o == nil || o.Kind != storage.KindArray || !q.Realm.ArrayIterationPlain(o) || !o.ElementsPlain() {
+	if o == nil || o.Kind() != storage.KindArray || !q.Realm.ArrayIterationPlain(o) || !o.ElementsPlain() {
 		return nil, 0, false
 	}
 	return o, o.ElemCount(), true

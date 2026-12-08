@@ -61,7 +61,7 @@ func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *storage.Object
 // mappedParam returns the storage of the parameter that the index property i of o is mapped to,
 // or nil when o is not an arguments object that maps i.
 func mappedParam(o *storage.Object, i uint32) *storage.Upvalue {
-	if o.Class != storage.ClassArguments {
+	if o.Class() != storage.ClassArguments {
 		return nil
 	}
 	m, _ := o.ExtState().(*argumentsMap)

@@ -191,7 +191,7 @@ func TestBigIntSub64BitResultLimit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.ContainsFunc(mulAddFn.RawObject().Fn.Code.Code, func(i bytecode.Instr) bool { return i.Op == bytecode.OpMulAdd }) {
+			if !slices.ContainsFunc(mulAddFn.RawObject().Fn().Code.Code, func(i bytecode.Instr) bool { return i.Op == bytecode.OpMulAdd }) {
 				t.Fatal("expected mulAdd to compile with OpMulAdd")
 			}
 			for _, expr := range tc.exprs {
@@ -347,7 +347,7 @@ func TestBigIntMultiplyAddErrorPositions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code := fn.RawObject().Fn.Code
+	code := fn.RawObject().Fn().Code
 	pc := slices.IndexFunc(code.Code, func(i bytecode.Instr) bool { return i.Op == bytecode.OpMulAdd })
 	if pc < 0 {
 		t.Fatal("expected a multiply followed by an add")

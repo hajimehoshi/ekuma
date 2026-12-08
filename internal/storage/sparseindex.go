@@ -32,7 +32,7 @@ func (c *sparseIndexCache) list(o *Object) []uint32 {
 	if added, ok := c.addedKeys(s, buf[:0]); ok {
 		idxs := c.indices
 		for _, k := range added {
-			if k.Kind != KindString {
+			if k.kind != KindString {
 				continue
 			}
 			if i, ok := StringIndex(k.Text()); ok {
@@ -48,7 +48,7 @@ func (c *sparseIndexCache) list(o *Object) []uint32 {
 	}
 	idxs := c.indices[:0]
 	for _, k := range s.Keys() {
-		if k.Kind != KindString {
+		if k.kind != KindString {
 			continue
 		}
 		if i, ok := StringIndex(k.Text()); ok {
@@ -67,7 +67,7 @@ func (c *sparseIndexCache) remove(old, s *Shape, key *Object) {
 	if c.shape != old || c.count != old.Count {
 		return
 	}
-	if key.Kind == KindString {
+	if key.kind == KindString {
 		if i, ok := StringIndex(key.Text()); ok {
 			if p, found := slices.BinarySearch(c.indices, i); found {
 				c.indices = slices.Delete(c.indices, p, p+1)
@@ -159,7 +159,7 @@ func (r *RealmPart) DeleteElement(o *Object, i uint32) {
 // o is an extensible array or ordinary object and at most one in sparsifyFactor of the slots of
 // o.elems holds an element. It reports whether it sparsified o.
 func (r *RealmPart) sparsifyElems(o *Object) bool {
-	if o.Kind != KindArray && o.Class != ClassObject || o.flags&(ObjExotic|ObjNotExtensible) != 0 {
+	if o.kind != KindArray && o.class != ClassObject || o.flags&(ObjExotic|ObjNotExtensible) != 0 {
 		return false
 	}
 	elems := o.elems
@@ -199,7 +199,7 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 		if flags == FlagsData && uint(i) == uint(len(o.elems)) {
 			if val.o == NumberObject {
 				o.appendNum(val.n)
-				if o.Kind == KindArray {
+				if o.kind == KindArray {
 					o.length = max(o.length, i+1)
 				}
 				return true
@@ -208,7 +208,7 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 		}
 		o.unpackNums(extra)
 	}
-	if o.Kind == KindArray && i >= o.length {
+	if o.kind == KindArray && i >= o.length {
 		if o.flags&ObjFrozenLength != 0 {
 			return false
 		}
@@ -221,7 +221,7 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 			return true
 		}
 		if uint(i) == uint(n) && n == cap(o.elems) && val.o == NumberObject &&
-			(n == packElemsThreshold || o.Kind == KindObject && n == packObjectElemsThreshold) &&
+			(n == packElemsThreshold || o.kind == KindObject && n == packObjectElemsThreshold) &&
 			o.tryPackNums(val.n) {
 			return true
 		}
@@ -259,7 +259,7 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 // caller must take the general [[Set]] path.
 func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, handled bool) {
 	if o.flags&(ObjSparse|ObjExotic|ObjIsProto) != ObjSparse ||
-		(o.Class != ClassArray && o.Class != ClassObject) ||
+		(o.class != ClassArray && o.class != ClassObject) ||
 		uint(i) < uint(len(o.elems)) || !o.InheritsNoIndex() {
 		return false, false
 	}
@@ -277,13 +277,13 @@ func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, hand
 	if o.flags&ObjNotExtensible != 0 {
 		return false, true
 	}
-	if o.Kind == KindArray && i >= o.length {
+	if o.kind == KindArray && i >= o.length {
 		if o.flags&ObjFrozenLength != 0 {
 			return false, true
 		}
 		o.length = i + 1
 	}
-	if o.Kind == KindArray && len(o.elems) == 0 && o.length <= denseArrayIndices && i+2 == o.length {
+	if o.kind == KindArray && len(o.elems) == 0 && o.length <= denseArrayIndices && i+2 == o.length {
 		if promoteReverseFill(o, i, val) {
 			return true, true
 		}
@@ -322,7 +322,7 @@ func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, hand
 // elems when i is stored next, keeping reverse fills (such as a[--n] = x) in dense storage.
 func promoteReverseFill(o *Object, i uint32, val Value) bool {
 	s := o.shape
-	if s.Private || s.Count != 1 || s.Parent == nil || s.Parent.Count != 0 || s.Key.Kind != KindString {
+	if s.Private || s.Count != 1 || s.Parent == nil || s.Parent.Count != 0 || s.Key.kind != KindString {
 		return false
 	}
 	prev, ok := StringIndex(s.Key.Text())
@@ -353,7 +353,7 @@ func promoteReverseFill(o *Object, i uint32, val Value) bool {
 // in a private shape, shifts its remaining sparse index properties down by one, and returns the
 // removed value. It reports false and leaves o unchanged when the general shift path is needed.
 func (r *RealmPart) ShiftSparseElements(o *Object) (Value, bool) {
-	if o.Kind != KindArray || o.flags&(ObjSparse|ObjExotic|ObjIsProto|ObjNotExtensible|ObjFrozenLength) != ObjSparse ||
+	if o.kind != KindArray || o.flags&(ObjSparse|ObjExotic|ObjIsProto|ObjNotExtensible|ObjFrozenLength) != ObjSparse ||
 		len(o.elems) != 0 || !o.shape.Private || !o.InheritsNoIndex() {
 		return Undefined, false
 	}
@@ -366,7 +366,7 @@ func (r *RealmPart) ShiftSparseElements(o *Object) (Value, bool) {
 		if k == nil {
 			continue
 		}
-		if k.Kind != KindString {
+		if k.kind != KindString {
 			return Undefined, false
 		}
 		if _, ok := StringIndex(k.Text()); !ok {
@@ -421,7 +421,7 @@ func (r *RealmPart) ShiftSparseElements(o *Object) (Value, bool) {
 // when they are all writable, enumerable and configurable data properties and elems would have
 // at most denseFactor slots per element.
 func (r *RealmPart) densify(o *Object) {
-	if o.Kind != KindArray && o.Class != ClassObject || o.flags&(ObjExotic|ObjNotExtensible) != 0 {
+	if o.kind != KindArray && o.class != ClassObject || o.flags&(ObjExotic|ObjNotExtensible) != 0 {
 		return
 	}
 	// The new shape adds the named properties to root, which keeps its own properties, if any,
@@ -442,7 +442,7 @@ func (r *RealmPart) densify(o *Object) {
 	var count int64
 	end := int64(len(o.elems))
 	for j, k := range keys {
-		if k.Kind != KindString {
+		if k.kind != KindString {
 			continue
 		}
 		i, ok := StringIndex(k.Text())
@@ -480,7 +480,7 @@ func (r *RealmPart) densify(o *Object) {
 	slots := o.detachSlots(base, o.SlotCount()-int(count))
 	for _, k := range keys[base:] {
 		p, _ := s.Lookup(k)
-		if k.Kind == KindString {
+		if k.kind == KindString {
 			if i, ok := StringIndex(k.Text()); ok {
 				o.elems[i] = slots[p.Slot]
 				continue
@@ -490,7 +490,7 @@ func (r *RealmPart) densify(o *Object) {
 	}
 	o.leaveSlots(slots)
 	o.flags &^= ObjSparse
-	if o.Kind != KindArray {
+	if o.kind != KindArray {
 		// The shape may be one that o had before, with other slots. The inline caches of
 		// global variables point into the slots of the global object while it keeps its
 		// shape, so o gets a new one.

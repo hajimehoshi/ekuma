@@ -189,7 +189,7 @@ func arrayIteratorStep(it *quiet.ArrayIterator, cx *ExecutionContext) (key, valu
 	// Reading length can call next on this iterator again.
 	i := it.NextIndex
 	var length int64
-	if o.Class == storage.ClassTypedArray {
+	if o.Class() == storage.ClassTypedArray {
 		n, ok := o.ExtState().(*storage.TypedArray).Length()
 		if !ok {
 			cx.ThrowTypeError("cannot iterate a detached or out of bounds typed array")
@@ -235,8 +235,8 @@ var stepDeclined = storage.NewMarker(nil)
 // the iterator result, whose reading would have no observable effect.
 func (cx *ExecutionContext) iterNext(it, next storage.Value) (storage.Value, int) {
 	f := next.RawObject()
-	if f != nil && f.Fn != nil && cx.hasIteratorFast(f.Fn) {
-		if fast := nativeFastOf(f.Fn.Info.Native); fast.step != nil {
+	if f != nil && f.Fn() != nil && cx.hasIteratorFast(f.Fn()) {
+		if fast := nativeFastOf(f.Fn().Info.Native); fast.step != nil {
 			if cx.InterruptFlag.Load() {
 				cx.Poll()
 			}
@@ -315,8 +315,8 @@ func (cx *ExecutionContext) IteratorStepValue(it, next storage.Value) (storage.V
 // IteratorStep implements IteratorStep for the iterator it and its next method next,
 // without the result: it reports false when the iterator is done.
 func (cx *ExecutionContext) IteratorStep(it, next storage.Value) bool {
-	if f := next.RawObject(); f != nil && f.Fn != nil && cx.hasIteratorFast(f.Fn) {
-		if fast := nativeFastOf(f.Fn.Info.Native); fast.step != nil {
+	if f := next.RawObject(); f != nil && f.Fn() != nil && cx.hasIteratorFast(f.Fn()) {
+		if fast := nativeFastOf(f.Fn().Info.Native); fast.step != nil {
 			if cx.InterruptFlag.Load() {
 				cx.Poll()
 			}
@@ -467,7 +467,7 @@ func (cx *ExecutionContext) closePlainArrayIterator(o *storage.Object, nextIndex
 // Iterate calls f for every value that iterating v yields. When f returns false,
 // the iteration stops and the iterator is closed.
 func (cx *ExecutionContext) Iterate(v storage.Value, f func(storage.Value) bool) {
-	if !v.IsUndefined() && v.RawObject().Kind == storage.KindArray && cx.ArrayIterationPlain(v.RawObject()) {
+	if !v.IsUndefined() && v.RawObject().Kind() == storage.KindArray && cx.ArrayIterationPlain(v.RawObject()) {
 		cx.iteratePlainArray(v.RawObject(), f)
 		return
 	}
@@ -478,7 +478,7 @@ func (cx *ExecutionContext) Iterate(v storage.Value, f func(storage.Value) bool)
 // IterateFromMethod is [ExecutionContext.Iterate] for the iterator that GetIteratorFromMethod(v, method)
 // returns.
 func (cx *ExecutionContext) IterateFromMethod(v storage.Value, method *storage.Object, f func(storage.Value) bool) {
-	if method == cx.Intrinsic(storage.IntrinsicArrayPrototypeValues) && !v.IsUndefined() && v.RawObject().Kind == storage.KindArray && cx.ArrayIterationPlain(v.RawObject()) {
+	if method == cx.Intrinsic(storage.IntrinsicArrayPrototypeValues) && !v.IsUndefined() && v.RawObject().Kind() == storage.KindArray && cx.ArrayIterationPlain(v.RawObject()) {
 		cx.iteratePlainArray(v.RawObject(), f)
 		return
 	}
@@ -521,7 +521,7 @@ func (cx *ExecutionContext) plainArrayIteratorIndex(o *storage.Object, i uint32)
 	if cx.InterruptFlag.Load() {
 		cx.Poll()
 	}
-	return nativeFastOf(next.Fn.Info.Native).arrayIndex(cx, o, i)
+	return nativeFastOf(next.Fn().Info.Native).arrayIndex(cx, o, i)
 }
 
 // IterateRecord is [ExecutionContext.Iterate] for the iterator record of the iterator it and its next method
@@ -562,7 +562,7 @@ func (cx *ExecutionContext) iterate(step func() (storage.Value, bool), closeIter
 // copies them before running any JavaScript. The array is v itself when iterating v reads its
 // elements without running JavaScript.
 func (cx *ExecutionContext) spreadArgs(v storage.Value) *storage.Object {
-	if s := v.RawObject(); s != nil && s.Kind == storage.KindArray && cx.ArrayIterationPlain(s) {
+	if s := v.RawObject(); s != nil && s.Kind() == storage.KindArray && cx.ArrayIterationPlain(s) {
 		if s.ElementsPlain() {
 			if s.ElemCount() > MaxCallArgs {
 				cx.ThrowRangeError("too many arguments")
@@ -602,7 +602,7 @@ func (cx *ExecutionContext) stringIterationPlain() bool {
 // appendIterable appends the values that iterating v yields to the array o.
 // When limit >= 0, it throws a RangeError if the resulting length would exceed limit.
 func (cx *ExecutionContext) appendIterable(o *storage.Object, v storage.Value, limit int) {
-	if s := v.RawObject(); s != nil && s.Kind == storage.KindArray {
+	if s := v.RawObject(); s != nil && s.Kind() == storage.KindArray {
 		if cx.InterruptFlag.Load() {
 			cx.Poll()
 		}
@@ -612,12 +612,12 @@ func (cx *ExecutionContext) appendIterable(o *storage.Object, v storage.Value, l
 			cx.ThrowRangeError("too many arguments")
 		}
 		if limit < 0 || int64(o.ElemCount())+int64(s.ElemCount()) <= int64(limit) {
-			if plain && o.Kind == storage.KindArray && o.Flags() == 0 && cx.Quiet().AppendElementsOf(o, int64(o.Length()), s) {
+			if plain && o.Kind() == storage.KindArray && o.Flags() == 0 && cx.Quiet().AppendElementsOf(o, int64(o.Length()), s) {
 				return
 			}
 			cx.ReserveElementsForIteration(o, s)
 		}
-	} else if v.IsString() && o.Kind == storage.KindArray && o.Flags() == 0 && cx.stringIterationPlain() {
+	} else if v.IsString() && o.Kind() == storage.KindArray && o.Flags() == 0 && cx.stringIterationPlain() {
 		if cx.InterruptFlag.Load() {
 			cx.Poll()
 		}
@@ -687,7 +687,7 @@ func (cx *ExecutionContext) newForIn(v storage.Value) storage.Value {
 // [ExecutionContext.OwnKeys], where symbols may be left out: the indices below indices, then the key length
 // if length is set, then keys.
 func (cx *ExecutionContext) forInOwnKeys(o *storage.Object) (indices uint32, length bool, keys []storage.PropKey) {
-	if o.Class == storage.ClassProxy || o.Class == storage.ClassModuleNamespace {
+	if o.Class() == storage.ClassProxy || o.Class() == storage.ClassModuleNamespace {
 		return 0, false, cx.OwnKeys(o)
 	}
 	if o.Flags()&storage.ObjExotic != 0 {
@@ -698,7 +698,7 @@ func (cx *ExecutionContext) forInOwnKeys(o *storage.Object) (indices uint32, len
 	if !o.IsPlainForInTarget() {
 		return 0, false, cx.OwnKeys(o)
 	}
-	return uint32(o.ElemCount()), o.Kind == storage.KindArray, o.Shape().StringKeys()
+	return uint32(o.ElemCount()), o.Kind() == storage.KindArray, o.Shape().StringKeys()
 }
 
 // forInNext returns the next key of the for-in iterator o.
@@ -780,7 +780,7 @@ func (cx *ExecutionContext) forInNextObject(it *forIn) {
 func (cx *ExecutionContext) forInAhead(o *storage.Object) *storage.Object {
 	for ; o != nil; o = o.Shape().Proto {
 		cx.PollStep()
-		if o.Class == storage.ClassProxy || o.Class == storage.ClassModuleNamespace {
+		if o.Class() == storage.ClassProxy || o.Class() == storage.ClassModuleNamespace {
 			return o
 		}
 		if o.Flags()&storage.ObjExotic != 0 {
@@ -789,7 +789,7 @@ func (cx *ExecutionContext) forInAhead(o *storage.Object) *storage.Object {
 				return o
 			}
 		}
-		if o.Class == storage.ClassString && o.ExtState().(*storage.Object).StringLength() > 0 {
+		if o.Class() == storage.ClassString && o.ExtState().(*storage.Object).StringLength() > 0 {
 			return o
 		}
 		if o.HasElement() {
@@ -916,7 +916,7 @@ func (cx *ExecutionContext) iterResultValue(r storage.Value) (storage.Value, boo
 
 // IteratorToList implements IteratorToList(GetIteratorFromMethod(v, method)).
 func (cx *ExecutionContext) IteratorToList(v storage.Value, method *storage.Object) []storage.Value {
-	if method == cx.Intrinsic(storage.IntrinsicArrayPrototypeValues) && !v.IsUndefined() && v.RawObject().Kind == storage.KindArray && cx.ArrayIterationPlain(v.RawObject()) {
+	if method == cx.Intrinsic(storage.IntrinsicArrayPrototypeValues) && !v.IsUndefined() && v.RawObject().Kind() == storage.KindArray && cx.ArrayIterationPlain(v.RawObject()) {
 		if elems, ok := cx.CopyDenseElements(v.RawObject()); ok {
 			return elems
 		}

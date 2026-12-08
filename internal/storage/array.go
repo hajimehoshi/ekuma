@@ -672,8 +672,8 @@ func (b *ArrayBuilder) ArrayWithRoom(n uint32) *Object {
 // NewArray returns a new array with the shape s and the given elements, which it keeps.
 func NewArray(s *Shape, elems []Value) *Object {
 	return (&PropertyObject{
-		Kind:   KindArray,
-		Class:  ClassArray,
+		kind:   KindArray,
+		class:  ClassArray,
 		shape:  s,
 		elems:  elems,
 		length: uint32(len(elems)),
@@ -682,9 +682,9 @@ func NewArray(s *Shape, elems []Value) *Object {
 
 func (r *RealmPart) newPackedNumArray(nums []float64) *Object {
 	a := (&PropertyObject{
-		Kind:   KindArray,
-		Class:  ClassArray,
-		Pinned: PackedNums,
+		kind:   KindArray,
+		class:  ClassArray,
+		pinned: PackedNums,
 		shape:  r.Shapes.Array,
 		length: uint32(len(nums)),
 	}).Init()
@@ -694,9 +694,9 @@ func (r *RealmPart) newPackedNumArray(nums []float64) *Object {
 
 func (r *RealmPart) newPackedIntArray(ints []int32) *Object {
 	a := (&PropertyObject{
-		Kind:   KindArray,
-		Class:  ClassArray,
-		Pinned: PackedInts,
+		kind:   KindArray,
+		class:  ClassArray,
+		pinned: PackedInts,
 		shape:  r.Shapes.Array,
 		length: uint32(len(ints)),
 	}).Init()
@@ -711,8 +711,8 @@ func (r *RealmPart) ArrayCreate(length uint32, proto *Object) *Object {
 		// The array is usually filled up to its length afterwards.
 		var elems []Value
 		a, elems = NewTailObjectWithStorage(int(length))
-		a.Kind = KindArray
-		a.Class = ClassArray
+		a.kind = KindArray
+		a.class = ClassArray
 		a.shape = r.Shapes.Array
 		a.InitElems(elems[:0])
 	} else {
@@ -733,9 +733,9 @@ type pairArray struct {
 // NewArrayPair returns a new array with the elements a and b.
 func (r *RealmPart) NewArrayPair(a, b Value) *Object {
 	p := &pairArray{
-		Kind:   KindArray,
-		Class:  ClassArray,
-		Pinned: PinnedElems,
+		kind:   KindArray,
+		class:  ClassArray,
+		pinned: PinnedElems,
 		shape:  r.Shapes.Array,
 		length: 2,
 		pair:   [2]Value{a, b},
@@ -769,7 +769,7 @@ func (o *Object) InheritsNoIndex() bool {
 	for i, h := int64(0), o.shape.Proto; h != nil; i, h = i+1, h.shape.Proto {
 		o.shape.Space.PollAtIndex(i)
 		if h.ElemCount() != 0 || h.flags&ObjSparse != 0 || (h.flags&ObjExotic != 0 && !h.IsLazyPrototype()) ||
-			h.Class != ClassObject && h.Class != ClassArray && h.Class != ClassFunction {
+			h.class != ClassObject && h.class != ClassArray && h.class != ClassFunction {
 			return false
 		}
 	}
@@ -780,7 +780,7 @@ func (o *Object) InheritsNoIndex() bool {
 // absent from it and its prototypes, and finding that out runs no JavaScript. An array marked
 // ObjSparse stores some indices in its shape.
 func (o *Object) HolesAreAbsent() bool {
-	return o.Kind == KindArray && o.InheritsNoIndex()
+	return o.kind == KindArray && o.InheritsNoIndex()
 }
 
 // ArrayProtoPlain is [Object.InheritsNoIndex] for the objects whose prototype is %Array.prototype%,
@@ -819,18 +819,18 @@ func (r *RealmPart) NewObjectElementsPlain(o *Object) bool {
 // elemsComplete reports whether o is an array whose index properties are exactly those in elems
 // and whose length is that of elems. There can be holes. It permits reading only.
 func (o *Object) elemsComplete() bool {
-	return o.Kind == KindArray && int(o.length) == o.ElemCount() && o.flags&ObjSparse == 0
+	return o.kind == KindArray && int(o.length) == o.ElemCount() && o.flags&ObjSparse == 0
 }
 
 // elemsChangeable reports whether o is an array whose index properties are exactly those in elems
 // and that accepts changes to its elements and its length, which can be greater than that of elems.
 func (o *Object) elemsChangeable() bool {
-	return o.Kind == KindArray && o.flags&(ObjSparse|ObjNotExtensible|ObjFrozenLength) == 0
+	return o.kind == KindArray && o.flags&(ObjSparse|ObjNotExtensible|ObjFrozenLength) == 0
 }
 
 // ElemsResizable is elemsComplete and elemsChangeable.
 func (o *Object) ElemsResizable() bool {
-	if o.Kind != KindArray || o.flags&(ObjSparse|ObjNotExtensible|ObjFrozenLength) != 0 {
+	if o.kind != KindArray || o.flags&(ObjSparse|ObjNotExtensible|ObjFrozenLength) != 0 {
 		return false
 	}
 	return int(o.length) == o.ElemCount()
@@ -886,7 +886,7 @@ func Element(o *Object, i int64) (Value, bool) {
 			return e, true
 		}
 	}
-	if o.Class == ClassTypedArray && i >= 0 && i <= MaxArrayIndex {
+	if o.class == ClassTypedArray && i >= 0 && i <= MaxArrayIndex {
 		t := o.ExtState().(*TypedArray)
 		if b, ok := t.ElementBytes(uint32(i)); ok {
 			return ElementFromBytes(t.Type, b), true
@@ -906,7 +906,7 @@ func (o *Object) SetElement(i int64, v Value) bool {
 		}
 		return false
 	}
-	if i >= 0 && i < int64(len(o.elems)) && !o.elems[i].IsHole() && o.Pinned&SharedElems == 0 {
+	if i >= 0 && i < int64(len(o.elems)) && !o.elems[i].IsHole() && o.pinned&SharedElems == 0 {
 		o.elems[i] = v
 		return true
 	}
@@ -941,7 +941,7 @@ func (r *RealmPart) SetDenseElements(o *Object, vals []Value, undefs int64) bool
 // ElementCount returns how many elements the array v holds in memory, holes included, or 0
 // when v is not an array.
 func ElementCount(v Value) int {
-	if v.o == nil || v.o.Kind != KindArray {
+	if v.o == nil || v.o.kind != KindArray {
 		return 0
 	}
 	return v.o.ElemCount()
@@ -1149,7 +1149,7 @@ func (r *RealmPart) PrependElements(o *Object, vals []Value) (uint32, bool) {
 	if n > PollChunk {
 		r.Poll()
 	}
-	if cap(o.elems)-n >= k && o.Pinned&SharedElems == 0 {
+	if cap(o.elems)-n >= k && o.pinned&SharedElems == 0 {
 		o.elems = o.elems[:n+k]
 		copy(o.elems[k:], o.elems[:n])
 	} else {
@@ -1207,7 +1207,7 @@ func (o *Object) removeLastElement(resize bool) (Value, bool) {
 			return Value{}, false
 		}
 		n := len(nums) - 1
-		shared := o.Pinned&SharedElems != 0
+		shared := o.pinned&SharedElems != 0
 		oversized := !shared && ElemsStorageOversized(n, o.ElemsStorage())
 		if !resize && (shared || oversized) {
 			return Value{}, false
@@ -1234,7 +1234,7 @@ func (o *Object) removeLastElement(resize bool) (Value, bool) {
 	if v.IsHole() {
 		return Value{}, false
 	}
-	shared := o.Pinned&SharedElems != 0
+	shared := o.pinned&SharedElems != 0
 	oversized := !shared && ElemsStorageOversized(n, o.ElemsStorage())
 	if !resize && (shared || oversized) {
 		return Value{}, false
@@ -1299,7 +1299,7 @@ func (o *Object) removeFirstElement(resize bool) (Value, bool) {
 		np := o.nums()
 		nums := *np
 		n := len(nums) - 1
-		shared := o.Pinned&SharedElems != 0
+		shared := o.pinned&SharedElems != 0
 		oversized := !shared && ElemsStorageOversized(n, o.ElemsStorage())
 		if !resize && (shared || oversized) {
 			return Value{}, false
@@ -1327,7 +1327,7 @@ func (o *Object) removeFirstElement(resize bool) (Value, bool) {
 	if v.IsHole() {
 		return Value{}, false
 	}
-	shared := o.Pinned&SharedElems != 0
+	shared := o.pinned&SharedElems != 0
 	n := len(o.elems) - 1
 	oversized := !shared && ElemsStorageOversized(n, o.ElemsStorage())
 	if !resize {
@@ -1518,7 +1518,7 @@ func hasHolePolled(p *Poller, s []Value) bool {
 
 // CopyElementsWithin is quiet.Context.CopyElementsWithin.
 func (r *RealmPart) CopyElementsWithin(o *Object, n, to, from, count int64) bool {
-	if o.Kind != KindArray || o.flags&ObjSparse != 0 || int64(o.length) != n {
+	if o.kind != KindArray || o.flags&ObjSparse != 0 || int64(o.length) != n {
 		return false
 	}
 	if from < 0 || to < 0 || count < 0 || from+count > n || to+count > n || n > int64(o.ElemCount()) {
@@ -1572,7 +1572,7 @@ func (r *RealmPart) SearchElements(o *Object, i, end int64, target Value, sameVa
 		return r.searchNums(*o.nums(), i, end, target, sameValueZero)
 	}
 	// Only strings and BigInts can take long to compare.
-	if t := target.o; t != nil && (t.Kind == KindString && len(t.Text()) > maxQuickCompare || t.Kind == KindBigInt) {
+	if t := target.o; t != nil && (t.kind == KindString && len(t.Text()) > maxQuickCompare || t.kind == KindBigInt) {
 		return r.searchElementsSlow(o, i, end, target)
 	}
 	eq := IsStrictlyEqual
@@ -1703,7 +1703,7 @@ func (r *RealmPart) searchInts(ints []int32, i, end int64, target Value) (int64,
 
 // JoinStrings is quiet.Context.JoinStrings.
 func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value, bool, bool) {
-	if o.Kind != KindArray || int64(o.length) != length || int64(o.ElemCount()) != length {
+	if o.kind != KindArray || int64(o.length) != length || int64(o.ElemCount()) != length {
 		return Value{}, false, false
 	}
 	if !wtf8.IsASCII(sep) {
@@ -1728,7 +1728,7 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 	n := int64(len(sep)) * int64(max(len(elems)-1, 0))
 	var short bool
 	for i, e := range elems {
-		if e.o == nil || e.o.Kind != KindString {
+		if e.o == nil || e.o.kind != KindString {
 			return Value{}, false, false
 		}
 		// The bits of a short string tell whether it is ASCII.
@@ -1777,7 +1777,7 @@ func minJoinedBytes(s wtf8.String) int {
 
 // JoinWouldOverflowFrom is quiet.Context.JoinWouldOverflowFrom.
 func (r *RealmPart) JoinWouldOverflowFrom(o *Object, length, start, written int64, sep wtf8.String) bool {
-	if o.Kind != KindArray || int64(o.length) != length || int64(o.ElemCount()) != length || o.isPacked() || start < 0 || start >= length {
+	if o.kind != KindArray || int64(o.length) != length || int64(o.ElemCount()) != length || o.isPacked() || start < 0 || start >= length {
 		return false
 	}
 	return r.joinWouldOverflowFrom(o, int(start), written, sep)
@@ -1806,7 +1806,7 @@ func (r *RealmPart) joinWouldOverflowFrom(o *Object, start int, n int64, sep wtf
 		case e.IsNullish():
 		case e.IsNumber():
 			n++
-		case e.o.Kind == KindString:
+		case e.o.kind == KindString:
 			n += int64(minJoinedBytes(e.o.Text()))
 		case e.IsBool():
 			if e.o == TrueObject {
@@ -1814,7 +1814,7 @@ func (r *RealmPart) joinWouldOverflowFrom(o *Object, start int, n int64, sep wtf
 			} else {
 				n += 5
 			}
-		case e.o.Kind == KindBigInt:
+		case e.o.kind == KindBigInt:
 			n++
 		default:
 			// Objects may run user code via ToString and Symbols throw TypeError.
@@ -2446,7 +2446,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 			dst.length = total
 			return true
 		}
-		if dst.flags == 0 && dst.Pinned&SharedElems == 0 {
+		if dst.flags == 0 && dst.pinned&SharedElems == 0 {
 			if n == 0 {
 				dst.packInts(appendPolled(&r.Poller, nil, ints))
 				dst.length = total
@@ -2480,7 +2480,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 		}
 		old := dst.elems
 		oldLen := len(old)
-		reallocated := int(total) > cap(old) || dst.Pinned&SharedElems != 0
+		reallocated := int(total) > cap(old) || dst.pinned&SharedElems != 0
 		var elems []Value
 		if reallocated {
 			room := max(int(total), cap(old)+cap(old)/4, MinElems)
@@ -2517,7 +2517,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 			dst.length = total
 			return true
 		}
-		if dst.flags == 0 && dst.Pinned&SharedElems == 0 {
+		if dst.flags == 0 && dst.pinned&SharedElems == 0 {
 			if n == 0 {
 				dst.packNums(appendPolled(&r.Poller, nil, nums))
 				dst.length = total
@@ -2535,7 +2535,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 		}
 		old := dst.elems
 		oldLen := len(old)
-		reallocated := int(total) > cap(old) || dst.Pinned&SharedElems != 0
+		reallocated := int(total) > cap(old) || dst.pinned&SharedElems != 0
 		var elems []Value
 		if reallocated {
 			room := max(int(total), cap(old)+cap(old)/4, MinElems)
@@ -2834,7 +2834,7 @@ func (p *Poller) TruncateElements(o *Object, n uint32) {
 			if removed >= PollChunk {
 				p.Poll()
 			}
-			if o.Pinned&SharedElems != 0 {
+			if o.pinned&SharedElems != 0 {
 				o.setSharedNums(appendPolled(p, nil, nums[:n]))
 				o.length = n
 				return
@@ -2896,8 +2896,8 @@ func (r *RealmPart) NewArrayCopy(elems []Value) *Object {
 // n must not be less than len(elems).
 func (r *RealmPart) NewArrayCopyOfLength(elems []Value, n uint32) *Object {
 	a, values := NewTailObjectWithStorage(int(n))
-	a.Kind = KindArray
-	a.Class = ClassArray
+	a.kind = KindArray
+	a.class = ClassArray
 	a.shape = r.Shapes.Array
 	a.elems = values[:copy(values, elems)]
 	a.length = n
@@ -2910,7 +2910,7 @@ func (r *RealmPart) NewArraySlice(o *Object, from uint32) (*Object, bool) {
 	if from >= end {
 		return r.NewArray(nil), true
 	}
-	if o.Kind != KindArray || o.shape != r.Shapes.Array || o.flags != 0 || !r.ArrayProtoPlain() {
+	if o.kind != KindArray || o.shape != r.Shapes.Array || o.flags != 0 || !r.ArrayProtoPlain() {
 		return nil, false
 	}
 	if o.isPackedInts() {
@@ -2971,7 +2971,7 @@ func (r *RealmPart) NewArraySlice(o *Object, from uint32) (*Object, bool) {
 func (r *RealmPart) NewArrayOfConstants(run []Value) *Object {
 	// A constant is never an array.
 	t := run[0].o
-	if t == nil || t.Kind != KindArray {
+	if t == nil || t.kind != KindArray {
 		// The arrays keep only t and its elements reachable, not all the constants of the
 		// function.
 		if len(run) > 0 && allNumeric(&r.Poller, run) {
@@ -2986,9 +2986,9 @@ func (r *RealmPart) NewArrayOfConstants(run []Value) *Object {
 		clear(run[1:])
 	}
 	return &Object{
-		Kind:       KindArray,
-		Class:      ClassArray,
-		Pinned:     SharedElems | SharedTail | (t.Pinned & PackedNums),
+		kind:       KindArray,
+		class:      ClassArray,
+		pinned:     SharedElems | SharedTail | (t.pinned & PackedNums),
 		length:     t.length,
 		shape:      r.Shapes.Array,
 		objectTail: t.objectTail,
@@ -2998,8 +2998,8 @@ func (r *RealmPart) NewArrayOfConstants(run []Value) *Object {
 // NewEmptyArrayWithRoom returns a new empty array with room for n elements.
 func (r *RealmPart) NewEmptyArrayWithRoom(n int) *Object {
 	a, values := NewTailObjectWithStorage(n)
-	a.Kind = KindArray
-	a.Class = ClassArray
+	a.kind = KindArray
+	a.class = ClassArray
 	a.shape = r.Shapes.Array
 	a.InitElems(values[:0])
 	return a
@@ -3018,10 +3018,10 @@ func (r *RealmPart) NewArrayWithRoom(length, n int) *Object {
 		// after the array shrinks.
 		a, values = NewTailObjectWithStorage(n)
 		a.InitElems(make([]Value, length))
-		a.Pinned &^= PinnedElems
+		a.pinned &^= PinnedElems
 	}
-	a.Kind = KindArray
-	a.Class = ClassArray
+	a.kind = KindArray
+	a.class = ClassArray
 	a.shape = r.Shapes.Array
 	a.length = uint32(length)
 	if n > 0 {
@@ -3035,7 +3035,7 @@ func (r *RealmPart) NewArrayWithRoom(length, n int) *Object {
 // A repeated key keeps its first position and takes the last value. It does not keep the slices.
 func (r *RealmPart) NewObjectFromProperties(keys []PropKey, vals []Value) *Object {
 	o, slots := NewObjectWithStorage(len(vals))
-	o.Kind = KindObject
+	o.kind = KindObject
 	o.shape = r.Shapes.Object
 	o.InitSlots(slots[:0])
 	for i, k := range keys {

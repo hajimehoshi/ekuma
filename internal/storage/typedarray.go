@@ -59,7 +59,7 @@ type typedArrayObject struct {
 
 // TypedArrayData returns the state of the typed array v, or nil when v is not a typed array.
 func TypedArrayData(v Value) *TypedArray {
-	if v.IsObject() && v.o.Class == ClassTypedArray {
+	if v.IsObject() && v.o.class == ClassTypedArray {
 		return v.o.ExtState().(*TypedArray)
 	}
 	return nil
@@ -362,7 +362,7 @@ func storeTypedArrayNumberRun(t *TypedArray, offset int, src *Object, i, j int) 
 		}
 		return max(end-i, 0), end == j
 	}
-	if src.Class != ClassTypedArray {
+	if src.class != ClassTypedArray {
 		elems := src.elems
 		end := min(limit, len(elems))
 		var wrote int

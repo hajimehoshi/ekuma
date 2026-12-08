@@ -139,19 +139,19 @@ const (
 
 // Object is every heap value: plain objects, arrays, functions, strings, symbols, and the singletons.
 type Object struct {
-	Kind  Kind
-	Class class
+	kind  Kind
+	class class
 	flags uint8
 
-	// Pinned holds the pinned bits of the storage of slots and elems, [SharedElems],
+	// pinned holds the pinned bits of the storage of slots and elems, [SharedElems],
 	// [PackedNums], [PackedInts], and [SharedTail]. A string, which has none of these, holds its
 	// [ConcatCount] in the low bits instead.
-	Pinned uint8
+	pinned uint8
 
 	// length is the length of an array (which is at least its element count), 0 or the array index
 	// plus one for a string (see [Object.ArrayIndex]), or packed slotLen | slotCap<<16 for objects
 	// with properties other than arrays (when slotCap < slotCapOverflow; larger capacities and
-	// array slot counts live in [ObjectMeta]).
+	// array slot counts live in [objectMeta]).
 	length uint32
 
 	// shape is the layout of slots. Only the singletons and internal values have none.
@@ -172,7 +172,7 @@ type Object struct {
 // ObjReversed holds its bytes in reverse order. Packed-string sentinels use zero bytes to carry
 // only the byte length. o must be a string or a symbol.
 func (o *Object) Text() wtf8.String {
-	if ValidateExec && o.Kind != KindString && o.Kind != KindSymbol {
+	if ValidateExec && o.kind != KindString && o.kind != KindSymbol {
 		panic("storage: Text on non-string/symbol object")
 	}
 	return (*textObject)(unsafe.Pointer(o)).text
@@ -180,7 +180,7 @@ func (o *Object) Text() wtf8.String {
 
 // SetText makes s the text of the string or the symbol o.
 func (o *Object) SetText(s wtf8.String) {
-	if ValidateExec && o.Kind != KindString && o.Kind != KindSymbol {
+	if ValidateExec && o.kind != KindString && o.kind != KindSymbol {
 		panic("storage: SetText on non-string/symbol object")
 	}
 	(*textObject)(unsafe.Pointer(o)).text = s
@@ -191,10 +191,10 @@ func (o *Object) SetText(s wtf8.String) {
 // followed by the length word of text and builder. Every string and symbol is allocated as a
 // textObject (or [textTailObject]), so that the collector sees its pointers.
 type textObject struct {
-	Kind   Kind
-	Class  class
+	kind   Kind
+	class  class
 	flags  uint8
-	Pinned uint8
+	pinned uint8
 	length uint32
 	shape  *Shape
 	*objectTail
@@ -246,7 +246,7 @@ func (o *Object) checkSetBufText(sb *StringBuf) {
 	} else {
 		want = o.tailBuf()
 	}
-	if o.Kind != KindString || o.flags&(ObjExclusive|ObjInterned|ObjASCIIKnown|ObjASCII) != ObjExclusive|ObjASCIIKnown|ObjASCII || o.length != 0 || want != sb {
+	if o.kind != KindString || o.flags&(ObjExclusive|ObjInterned|ObjASCIIKnown|ObjASCII) != ObjExclusive|ObjASCIIKnown|ObjASCII || o.length != 0 || want != sb {
 		panic("storage: SetBufText on a string that is not an exclusive ASCII builder")
 	}
 }
@@ -276,21 +276,21 @@ func (t *textTailObject) Init() *Object {
 type objectTail struct {
 	// elems holds the properties whose keys are array indices, by index, when neither
 	// [PackedNums] nor [PackedInts] is set. An element that does not exist holds Hole.
-	// When [PackedNums] or [PackedInts] is set on [Object.Pinned], its slice header holds
+	// When [PackedNums] or [PackedInts] is set on [Object.pinned], its slice header holds
 	// the []float64 or []int32 elements instead.
 	elems []Value
 
-	// Fn is set for a callable object. A closure must call OwnFunction before changing its state.
-	Fn *Function
+	// fn is set for a callable object. A closure must call OwnFunction before changing its state.
+	fn *Function
 
-	// Ext is the internal state of a built-in object or the push size hint of a closure.
+	// ext is the internal state of a built-in object or the push size hint of a closure.
 	// For a string it is the [DequeBuf] whose both ends the string is, or, for a string that is
 	// not interned, the interned string with the same content once that was looked up. For a
 	// symbol it is true when the symbol has a description.
-	// When the object has side data, Ext is its *ObjectMeta, or *weakEntries when it only has
+	// When the object has side data, ext is its *objectMeta, or *weakEntries when it only has
 	// weak collection entries, which holds the internal state instead. See [Object.ExtState]
-	// and [Object.Meta].
-	Ext any
+	// and [Object.meta].
+	ext any
 }
 
 // zeroTail is the tail of the objects that have no elements, function state or internal state.
@@ -298,7 +298,7 @@ var zeroTail objectTail
 
 // ownTail returns the tail of o, which it gives o first if o shares zeroTail or a shared tail.
 func (o *Object) ownTail() *objectTail {
-	if o.objectTail == &zeroTail || o.Pinned&SharedTail != 0 {
+	if o.objectTail == &zeroTail || o.pinned&SharedTail != 0 {
 		o.newTail()
 	}
 	return o.objectTail
@@ -309,9 +309,9 @@ func (o *Object) ownTail() *objectTail {
 //go:noinline
 func (o *Object) newTail() {
 	var elems []Value
-	if o.Pinned&SharedTail != 0 {
+	if o.pinned&SharedTail != 0 {
 		elems = o.elems
-		o.Pinned &^= SharedTail
+		o.pinned &^= SharedTail
 	}
 	o.objectTail = &objectTail{elems: elems}
 }
@@ -344,18 +344,18 @@ type weakTail struct {
 	entries weakEntries
 }
 
-// ObjectMeta is the side data that few objects need: what indexing a non-ASCII string needs,
+// objectMeta is the side data that few objects need: what indexing a non-ASCII string needs,
 // the entries in weak collections of an object or a symbol, the empty shapes of the objects
 // whose prototype is this object, and the room that removing the first elements of an array left.
-type ObjectMeta struct {
-	// Length and Cursor are the cached UTF-16 view of a string that is not ASCII:
+type objectMeta struct {
+	// length and cursor are the cached UTF-16 view of a string that is not ASCII:
 	// its length, or 0 before it is known, and the position of the most recent access.
 	// Only a string of at most MaxStringLength bytes has them, so they fit in 32 bits.
-	Length int32
-	Cursor stringPos
+	length int32
+	cursor stringPos
 
 	// checkpoints holds the positions of the code units of such a string whose indices are
-	// multiples of checkpointInterval, once an access far from Cursor needed one. See
+	// multiples of checkpointInterval, once an access far from cursor needed one. See
 	// [checkpointsOf].
 	checkpoints *[]uint32
 
@@ -381,8 +381,8 @@ type ObjectMeta struct {
 	slotLen int
 	slotCap int
 
-	// Ext is the internal state of the object that has this side data.
-	Ext any
+	// ext is the internal state of the object that has this side data.
+	ext any
 
 	// hostData is the host-defined data associated with the object.
 	hostData any
@@ -390,7 +390,7 @@ type ObjectMeta struct {
 
 // HostData returns the host data associated with o, or nil when it has none.
 func (o *Object) HostData() any {
-	if m := o.Meta(); m != nil {
+	if m := o.meta(); m != nil {
 		return m.hostData
 	}
 	return nil
@@ -399,7 +399,7 @@ func (o *Object) HostData() any {
 // SetHostData associates data with o.
 func (o *Object) SetHostData(data any) {
 	if data == nil {
-		if m := o.Meta(); m != nil {
+		if m := o.meta(); m != nil {
 			m.hostData = nil
 		}
 		return
@@ -409,9 +409,9 @@ func (o *Object) SetHostData(data any) {
 
 // ExtState returns the internal state of o.
 func (o *Object) ExtState() any {
-	switch ext := o.Ext.(type) {
-	case *ObjectMeta:
-		return ext.Ext
+	switch ext := o.ext.(type) {
+	case *objectMeta:
+		return ext.ext
 	case *weakEntries:
 		return nil
 	default:
@@ -421,67 +421,67 @@ func (o *Object) ExtState() any {
 
 // SetExtState sets the internal state of o to v.
 func (o *Object) SetExtState(v any) {
-	switch ext := o.Ext.(type) {
-	case *ObjectMeta:
-		ext.Ext = v
+	switch ext := o.ext.(type) {
+	case *objectMeta:
+		ext.ext = v
 		return
 	case *weakEntries:
 		if v != nil {
-			o.ownTail().Ext = &ObjectMeta{
+			o.ownTail().ext = &objectMeta{
 				weak: ext,
-				Ext:  v,
+				ext:  v,
 			}
 		}
 		return
 	}
 	if v != nil || o.objectTail != &zeroTail {
-		o.ownTail().Ext = v
+		o.ownTail().ext = v
 	}
 }
 
 // ExtConcatCount returns the concatenation count of the string o, or 0.
 func (o *Object) ExtConcatCount() ConcatCount {
-	return ConcatCount(o.Pinned)
+	return ConcatCount(o.pinned)
 }
 
 // ExtObject returns the object in the internal state of o, and reports whether there is one.
 func (o *Object) ExtObject() (*Object, bool) {
-	if k, ok := o.Ext.(*Object); ok {
+	if k, ok := o.ext.(*Object); ok {
 		return k, true
 	}
-	if m, ok := o.Ext.(*ObjectMeta); ok {
-		k, ok := m.Ext.(*Object)
+	if m, ok := o.ext.(*objectMeta); ok {
+		k, ok := m.ext.(*Object)
 		return k, ok
 	}
 	return nil, false
 }
 
-// Meta returns the side data of o, or nil when it has none.
-func (o *Object) Meta() *ObjectMeta {
-	m, _ := o.Ext.(*ObjectMeta)
+// meta returns the side data of o, or nil when it has none.
+func (o *Object) meta() *objectMeta {
+	m, _ := o.ext.(*objectMeta)
 	return m
 }
 
 // ensureMeta returns the side data of o, creating it if needed.
-func (o *Object) ensureMeta() *ObjectMeta {
-	if m := o.Meta(); m != nil {
+func (o *Object) ensureMeta() *objectMeta {
+	if m := o.meta(); m != nil {
 		return m
 	}
-	m := &ObjectMeta{}
-	if w, ok := o.Ext.(*weakEntries); ok {
+	m := &objectMeta{}
+	if w, ok := o.ext.(*weakEntries); ok {
 		m.weak = w
 	} else {
-		m.Ext = o.Ext
+		m.ext = o.ext
 	}
-	o.ownTail().Ext = m
+	o.ownTail().ext = m
 	return m
 }
 
 func (o *Object) weak() *weakEntries {
-	switch ext := o.Ext.(type) {
+	switch ext := o.ext.(type) {
 	case *weakEntries:
 		return ext
-	case *ObjectMeta:
+	case *objectMeta:
 		return ext.weak
 	default:
 		return nil
@@ -489,18 +489,18 @@ func (o *Object) weak() *weakEntries {
 }
 
 func (o *Object) ensureWeak() *weakEntries {
-	switch ext := o.Ext.(type) {
+	switch ext := o.ext.(type) {
 	case *weakEntries:
 		return ext
 	case nil:
 		if o.objectTail == &zeroTail {
 			t := &weakTail{}
-			t.Ext = &t.entries
+			t.ext = &t.entries
 			o.objectTail = &t.objectTail
 			return &t.entries
 		}
 		w := &weakEntries{}
-		o.ownTail().Ext = w
+		o.ownTail().ext = w
 		return w
 	default:
 		m := o.ensureMeta()
@@ -519,7 +519,7 @@ func (o *Object) DelegatesPropertyAccess() bool {
 
 // IndicesInElements reports whether elems accounts for all own indexed properties.
 func (o *Object) IndicesInElements() bool {
-	return (o.Kind == KindObject && o.Class == ClassObject || o.Kind == KindArray) && o.flags&(ObjSparse|ObjExotic) == 0
+	return (o.kind == KindObject && o.class == ClassObject || o.kind == KindArray) && o.flags&(ObjSparse|ObjExotic) == 0
 }
 
 // HasSpecialNamedProperties reports whether o's named properties cannot be resolved or mutated
@@ -527,37 +527,37 @@ func (o *Object) IndicesInElements() bool {
 // namespaces, arguments) and the global object and the global lexical bindings object of a
 // realm.
 func (o *Object) HasSpecialNamedProperties() bool {
-	return o.flags&ObjExotic != 0 || o.Pinned&PinnedGlobalSlots != 0
+	return o.flags&ObjExotic != 0 || o.pinned&PinnedGlobalSlots != 0
 }
 
 // IsPlainFieldTarget reports whether a new enumerable data field can be added directly to o's
 // shape without exotic, prototype, extensibility, or pending-global checks.
 func (o *Object) IsPlainFieldTarget() bool {
-	return o.Class == ClassObject && o.flags&(ObjNotExtensible|ObjIsProto|ObjExotic) == 0 && o.Pinned&PinnedGlobalSlots == 0
+	return o.class == ClassObject && o.flags&(ObjNotExtensible|ObjIsProto|ObjExotic) == 0 && o.pinned&PinnedGlobalSlots == 0
 }
 
 // IsPlainIndexedDeleteTarget reports whether deleting an array index on o can update elems
 // directly without falling back to DeleteProp (excluding exotic, sparse, String, and TypedArray).
 func (o *Object) IsPlainIndexedDeleteTarget() bool {
-	return o.flags&(ObjExotic|ObjSparse) == 0 && o.Class != ClassString && o.Class != ClassTypedArray
+	return o.flags&(ObjExotic|ObjSparse) == 0 && o.class != ClassString && o.class != ClassTypedArray
 }
 
 // IsPlainOwnKeysTarget reports whether o's enumerable own keys can be read directly from its
 // elements and shape without invoking OwnKeys.
 func (o *Object) IsPlainOwnKeysTarget() bool {
-	return (o.Class == ClassObject || o.Class == ClassArray || o.Class == ClassFunction) &&
-		o.flags&(ObjSparse|ObjExotic) == 0 && o.Pinned&PinnedGlobalSlots == 0
+	return (o.class == ClassObject || o.class == ClassArray || o.class == ClassFunction) &&
+		o.flags&(ObjSparse|ObjExotic) == 0 && o.pinned&PinnedGlobalSlots == 0
 }
 
 // IsPlainForInTarget reports whether for-in can enumerate o's own keys from elems and shape
 // without calling OwnKeys.
 func (o *Object) IsPlainForInTarget() bool {
-	return o.flags&(ObjExotic|ObjSparse) == 0 && o.Pinned&PinnedGlobalSlots == 0 && o.Class != ClassString && !o.HasHole()
+	return o.flags&(ObjExotic|ObjSparse) == 0 && o.pinned&PinnedGlobalSlots == 0 && o.class != ClassString && !o.HasHole()
 }
 
 // ProxyState returns the internal state of a Proxy object, or (nil, false) for other classes.
 func (o *Object) ProxyState() (*ProxyState, bool) {
-	if o.Class != ClassProxy {
+	if o.class != ClassProxy {
 		return nil, false
 	}
 	return o.ExtState().(*ProxyState), true
@@ -565,7 +565,7 @@ func (o *Object) ProxyState() (*ProxyState, bool) {
 
 // StringObjectValue returns the boxed primitive string of a String wrapper object, or (nil, false).
 func (o *Object) StringObjectValue() (*Object, bool) {
-	if o.Class != ClassString {
+	if o.class != ClassString {
 		return nil, false
 	}
 	return o.ExtState().(*Object), true
@@ -573,7 +573,7 @@ func (o *Object) StringObjectValue() (*Object, bool) {
 
 // TypedArrayState returns the internal state of a TypedArray object, or (nil, false).
 func (o *Object) TypedArrayState() (*TypedArray, bool) {
-	if o.Class != ClassTypedArray {
+	if o.class != ClassTypedArray {
 		return nil, false
 	}
 	return o.ExtState().(*TypedArray), true
@@ -586,7 +586,7 @@ func (r *RealmPart) NewObject(proto *Object) *Object {
 
 func NewObject(s *Shape) *Object {
 	return (&plainObject{Object{
-		Kind:  KindObject,
+		kind:  KindObject,
 		shape: s,
 	}}).Init()
 }
@@ -617,7 +617,7 @@ func NewInstance(s *Shape) *Object {
 		n = int(s.extraSlots)
 	}
 	o, slots := NewObjectWithStorage(min(n, maxInstanceSlots))
-	o.Kind = KindObject
+	o.kind = KindObject
 	o.shape = s
 	o.InitSlots(slots[:0])
 	if sample {
@@ -676,8 +676,8 @@ func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object 
 				v0 = ctorFieldVal(fields[0], args)
 			}
 			w := &objectWith[[1]Value]{
-				Kind:       KindObject,
-				Pinned:     PinnedSlots | PinnedElems,
+				kind:       KindObject,
+				pinned:     PinnedSlots | PinnedElems,
 				shape:      finalShape,
 				objectTail: &zeroTail,
 				storage:    [1]Value{v0},
@@ -696,8 +696,8 @@ func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object 
 				v1 = ctorFieldVal(fields[1], args)
 			}
 			w := &objectWith[[2]Value]{
-				Kind:       KindObject,
-				Pinned:     PinnedSlots | PinnedElems,
+				kind:       KindObject,
+				pinned:     PinnedSlots | PinnedElems,
 				shape:      finalShape,
 				objectTail: &zeroTail,
 				storage:    [2]Value{v0, v1},
@@ -718,8 +718,8 @@ func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object 
 				v2 = ctorFieldVal(fields[2], args)
 			}
 			w := &objectWith[[3]Value]{
-				Kind:       KindObject,
-				Pinned:     PinnedSlots | PinnedElems,
+				kind:       KindObject,
+				pinned:     PinnedSlots | PinnedElems,
 				shape:      finalShape,
 				objectTail: &zeroTail,
 				storage:    [3]Value{v0, v1, v2},
@@ -742,8 +742,8 @@ func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object 
 				v3 = ctorFieldVal(fields[3], args)
 			}
 			w := &objectWith[[4]Value]{
-				Kind:       KindObject,
-				Pinned:     PinnedSlots | PinnedElems,
+				kind:       KindObject,
+				pinned:     PinnedSlots | PinnedElems,
 				shape:      finalShape,
 				objectTail: &zeroTail,
 				storage:    [4]Value{v0, v1, v2, v3},
@@ -759,7 +759,7 @@ func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object 
 	}
 	room := nf + int(finalShape.extraSlots)
 	o, slots := NewObjectWithStorage(min(max(room, nf), maxInstanceSlots))
-	o.Kind = KindObject
+	o.kind = KindObject
 	o.shape = finalShape
 	for i, f := range fields {
 		slots[i] = ctorFieldVal(f, args)
@@ -779,8 +779,8 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 		switch nf {
 		case 1:
 			w := &objectWith[[1]Value]{
-				Kind:       KindObject,
-				Pinned:     PinnedSlots | PinnedElems,
+				kind:       KindObject,
+				pinned:     PinnedSlots | PinnedElems,
 				shape:      finalShape,
 				objectTail: &zeroTail,
 				storage:    [1]Value{vals[0]},
@@ -789,8 +789,8 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 			return &w.Object
 		case 2:
 			w := &objectWith[[2]Value]{
-				Kind:       KindObject,
-				Pinned:     PinnedSlots | PinnedElems,
+				kind:       KindObject,
+				pinned:     PinnedSlots | PinnedElems,
 				shape:      finalShape,
 				objectTail: &zeroTail,
 				storage:    [2]Value{vals[0], vals[1]},
@@ -799,8 +799,8 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 			return &w.Object
 		case 3:
 			w := &objectWith[[3]Value]{
-				Kind:       KindObject,
-				Pinned:     PinnedSlots | PinnedElems,
+				kind:       KindObject,
+				pinned:     PinnedSlots | PinnedElems,
 				shape:      finalShape,
 				objectTail: &zeroTail,
 				storage:    [3]Value{vals[0], vals[1], vals[2]},
@@ -809,8 +809,8 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 			return &w.Object
 		case 4:
 			w := &objectWith[[4]Value]{
-				Kind:       KindObject,
-				Pinned:     PinnedSlots | PinnedElems,
+				kind:       KindObject,
+				pinned:     PinnedSlots | PinnedElems,
 				shape:      finalShape,
 				objectTail: &zeroTail,
 				storage:    [4]Value{vals[0], vals[1], vals[2], vals[3]},
@@ -826,7 +826,7 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 	}
 	room := nf + int(finalShape.extraSlots)
 	o, slots := NewObjectWithStorage(min(max(room, nf), maxInstanceSlots))
-	o.Kind = KindObject
+	o.kind = KindObject
 	o.shape = finalShape
 	copy(slots, vals)
 	o.InitSlots(slots[:nf])
@@ -840,7 +840,7 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 // with room for n properties.
 func (r *RealmPart) NewEmptyObjectWithRoom(n int) *Object {
 	o, slots := NewObjectWithStorage(n)
-	o.Kind = KindObject
+	o.kind = KindObject
 	o.shape = r.Shapes.Object
 	o.InitSlots(slots[:0])
 	return o
@@ -850,8 +850,8 @@ func (r *RealmPart) NewEmptyObjectWithRoom(n int) *Object {
 // and inline room for n named properties, avoiding a second allocation when elements are added.
 func (r *RealmPart) NewOrdinaryObjectWithTailRoom(n int) *Object {
 	o, slots := NewTailObjectWithStorage(n)
-	o.Kind = KindObject
-	o.Pinned &^= PinnedElems
+	o.kind = KindObject
+	o.pinned &^= PinnedElems
 	o.shape = r.Shapes.Object
 	o.InitSlots(slots[:0])
 	return o
@@ -918,7 +918,7 @@ func NewObjectWithStorage(n int) (*Object, []Value) {
 		return (&plainObject{}).Init(), make([]Value, n)
 	}
 	// The storage becomes the slots, the elements or both.
-	o.Pinned = PinnedSlots | PinnedElems
+	o.pinned = PinnedSlots | PinnedElems
 	return o, storage
 }
 
@@ -984,7 +984,7 @@ func NewTailObjectWithStorage(n int) (*Object, []Value) {
 		return (&PropertyObject{}).Init(), make([]Value, n)
 	}
 	// The storage becomes the slots, the elements or both.
-	o.Pinned = PinnedSlots | PinnedElems
+	o.pinned = PinnedSlots | PinnedElems
 	return o, storage
 }
 
@@ -1047,7 +1047,7 @@ func (o *Object) MakeNonExtensible() {
 
 // EndLazy makes the lazy object o an ordinary object without properties.
 func (sp *Space) EndLazy(o *Object) {
-	o.Class = ClassObject
+	o.class = ClassObject
 	o.SetExtState(nil)
 	o.flags &^= ObjExotic
 	sp.rebuildShape(o, o.shape.Proto, OrdinaryRoot)
@@ -1062,13 +1062,13 @@ func (sp *Space) MarkLazyPrototype(o *Object) {
 // IsLazyPrototype reports whether o is an uninitialized lazy core built-in prototype.
 func (o *Object) IsLazyPrototype() bool {
 	return o.flags&ObjExotic != 0 && o.shape.Family == DelegatedRoot &&
-		o.Class != ClassProxy && o.Class != ClassModuleNamespace && o.Class != ClassLazy
+		o.class != ClassProxy && o.class != ClassModuleNamespace && o.class != ClassLazy
 }
 
 // IsObjectPrototypeKey reports whether key is one of the 12 own properties defined on
 // %Object.prototype% by initialization.
 func IsObjectPrototypeKey(key *Object) bool {
-	if key == nil || key.Kind != KindString {
+	if key == nil || key.kind != KindString {
 		return false
 	}
 	switch key.Text() {
@@ -1093,7 +1093,27 @@ func (sp *Space) EndLazyPrototype(o *Object, family shapeFamily) {
 
 // HasProperties reports whether o has property storage, which primitive values lack.
 func (o *Object) HasProperties() bool {
-	return o.Kind >= KindFirstObject
+	return o.kind >= KindFirstObject
+}
+
+// Kind returns the value kind of o.
+func (o *Object) Kind() Kind {
+	return o.kind
+}
+
+// Class returns the built-in class of o.
+func (o *Object) Class() class {
+	return o.class
+}
+
+// Pinned returns the pinned and element-representation bits of o.
+func (o *Object) Pinned() uint8 {
+	return o.pinned
+}
+
+// Fn returns the function state of o, or nil when o is not callable.
+func (o *Object) Fn() *Function {
+	return o.fn
 }
 
 // Shape returns the layout of the slots of o, or nil for the singletons and internal values.

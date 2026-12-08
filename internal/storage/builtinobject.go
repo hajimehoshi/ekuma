@@ -7,28 +7,28 @@ package storage
 // state, and no properties.
 func NewObjectWithState(s *Shape, c class, state any) *Object {
 	return (&PropertyObject{
-		Kind:  KindObject,
-		Class: c,
+		kind:  KindObject,
+		class: c,
 		shape: s,
-		Ext:   state,
+		ext:   state,
 	}).Init()
 }
 
 // initWithClass makes o, whose internal state and flags must be zero, an object with the shape s
 // and the class c.
 func (o *PropertyObject) initWithClass(s *Shape, c class) *Object {
-	o.Kind = KindObject
-	o.Class = c
+	o.kind = KindObject
+	o.class = c
 	o.shape = s
 	return o.Init()
 }
 
 // InitWithState makes o, which must be zero, what [NewObjectWithState] returns.
 func (o *PropertyObject) InitWithState(s *Shape, c class, state any) *Object {
-	o.Kind = KindObject
-	o.Class = c
+	o.kind = KindObject
+	o.class = c
 	o.shape = s
-	o.Ext = state
+	o.ext = state
 	return o.Init()
 }
 
@@ -36,11 +36,11 @@ func (o *PropertyObject) InitWithState(s *Shape, c class, state any) *Object {
 // looking at its shape alone.
 func NewExoticObject(s *Shape, c class, state any) *Object {
 	return (&PropertyObject{
-		Kind:  KindObject,
-		Class: c,
+		kind:  KindObject,
+		class: c,
 		flags: ObjExotic,
 		shape: s,
-		Ext:   state,
+		ext:   state,
 	}).Init()
 }
 
@@ -53,11 +53,11 @@ func (o *PropertyObject) InitExotic(s *Shape, c class, state any) *Object {
 // NewNamespaceObject is [NewExoticObject] for a module namespace object, which is not extensible.
 func NewNamespaceObject(s *Shape, state any) *Object {
 	return (&PropertyObject{
-		Kind:  KindObject,
-		Class: ClassModuleNamespace,
+		kind:  KindObject,
+		class: ClassModuleNamespace,
 		flags: ObjExotic | ObjNotExtensible,
 		shape: s,
-		Ext:   state,
+		ext:   state,
 	}).Init()
 }
 
@@ -66,7 +66,7 @@ func NewNamespaceObject(s *Shape, state any) *Object {
 func NewGlobalObject(s *Shape, n int) *Object {
 	o := NewObject(s)
 	o.InitSlots(make([]Value, 0, n))
-	o.Pinned = PinnedGlobalSlots
+	o.pinned = PinnedGlobalSlots
 	return o
 }
 
@@ -85,8 +85,8 @@ func (r *RealmPart) CreateIterResultObject(v Value, done bool) Value {
 		r.Shapes.IterResult = s
 	}
 	result := &iterResult{
-		Kind:       KindObject,
-		Pinned:     PinnedSlots,
+		kind:       KindObject,
+		pinned:     PinnedSlots,
 		shape:      s,
 		objectTail: &zeroTail,
 		props:      [2]Value{v, Bool(done)},
@@ -129,7 +129,7 @@ func (r *RealmPart) NewArgumentsObject(args, extra []Value) *Object {
 	a.elems = elems
 	a.storage = [3]Value{Number(float64(argc)), {o: r.Intrinsic(IntrinsicArrayPrototypeValues)}}
 	a.initInlineSlots(&a.storage[0], 2, 3)
-	a.Pinned = PinnedSlots | PinnedElems
+	a.pinned = PinnedSlots | PinnedElems
 	return o
 }
 

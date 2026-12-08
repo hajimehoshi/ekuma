@@ -113,7 +113,7 @@ func (cx *ExecutionContext) initRealmPrototypes() {
 	arrayProto := storage.NewArray(cx.RootShape(objectProto, cx.realmPart, storage.ArrayRoot), nil)
 	r.Intrinsics[storage.IntrinsicArrayPrototype] = arrayProto
 	r.Shapes.Array = cx.RootShape(arrayProto, cx.realmPart, storage.ArrayRoot)
-	stringProto := cx.NewObject(objectProto)
+	stringProto := storage.NewObjectWithState(cx.ShapeFor(objectProto), storage.ClassString, storage.EmptyString().RawObject())
 	r.Intrinsics[storage.IntrinsicStringPrototype] = stringProto
 	// A primitive string has its own length even when an ordinary object with the same
 	// prototype inherits its length.
@@ -125,8 +125,6 @@ func (cx *ExecutionContext) initRealmPrototypes() {
 func (cx *ExecutionContext) initRealmGlobals() {
 	r := cx.realm
 	stringProto := r.Intrinsics[storage.IntrinsicStringPrototype]
-	stringProto.Class = storage.ClassString
-	stringProto.SetExtState(storage.EmptyString().RawObject())
 	cx.Add(stringProto, cx.Key(storage.KeyLength), storage.Number(0), 0)
 	// Give the global object a private shape from the start so inline caches warmed on
 	// ordinary objects never apply to it and deleting a property cannot restore a shared shape.

@@ -75,10 +75,10 @@ func (o *Object) StringLength() int {
 	}
 	m := o.ensureMeta()
 	// A string that is not ASCII is never empty, so 0 means that the length is not known yet.
-	if m.Length == 0 {
-		m.Length = int32(wtf8.Len(o.Text()))
+	if m.length == 0 {
+		m.length = int32(wtf8.Len(o.Text()))
 	}
-	return int(m.Length)
+	return int(m.length)
 }
 
 // cachesUTF16 reports whether the non-ASCII string o keeps its UTF-16 view in its side data.
@@ -87,7 +87,7 @@ func (o *Object) cachesUTF16() bool {
 		// Only a host can make such a string.
 		return false
 	}
-	return o.Meta() != nil || len(o.Text()) > maxUncachedLength
+	return o.meta() != nil || len(o.Text()) > maxUncachedLength
 }
 
 // maxUncachedLength is the length in bytes up to which a non-ASCII string without side data
@@ -127,25 +127,25 @@ func (o *Object) seek(i int) wtf8.Pos {
 		return wtf8.Seek(s, wtf8.Pos{}, i)
 	}
 	m := o.ensureMeta()
-	if m.Length > 0 {
-		if i >= int(m.Length) {
+	if m.length > 0 {
+		if i >= int(m.length) {
 			p := wtf8.Pos{
-				Unit: int(m.Length),
+				Unit: int(m.length),
 				Byte: len(s),
 			}
-			m.Cursor = newStringPos(p)
+			m.cursor = newStringPos(p)
 			return p
 		}
-		if int(m.Length)-i <= checkpointInterval {
+		if int(m.length)-i <= checkpointInterval {
 			p := wtf8.Seek(s, wtf8.Pos{
-				Unit: int(m.Length),
+				Unit: int(m.length),
 				Byte: len(s),
 			}, i)
-			m.Cursor = newStringPos(p)
+			m.cursor = newStringPos(p)
 			return p
 		}
 	}
-	from := m.Cursor.pos()
+	from := m.cursor.pos()
 	if d := i - from.Unit; (d > checkpointInterval || d < -checkpointInterval) && i >= checkpointInterval {
 		if m.checkpoints == nil && len(s) >= minCheckpointedLength {
 			cs := checkpointsOf(s)
@@ -163,7 +163,7 @@ func (o *Object) seek(i int) wtf8.Pos {
 		}
 	}
 	p := wtf8.Seek(s, from, i)
-	m.Cursor = newStringPos(p)
+	m.cursor = newStringPos(p)
 	return p
 }
 
@@ -252,7 +252,7 @@ func (o *Object) Substring(start, end int) wtf8.String {
 	if end-start <= checkpointInterval {
 		b = wtf8.Seek(s, a, end)
 		if o.cachesUTF16() {
-			o.Meta().Cursor = newStringPos(b)
+			o.meta().cursor = newStringPos(b)
 		}
 	} else {
 		b = o.seek(end)

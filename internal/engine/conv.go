@@ -84,7 +84,7 @@ func (cx *ExecutionContext) ToNumber(v storage.Value) float64 {
 	if o == storage.NumberObject {
 		return v.Number()
 	}
-	switch o.Kind {
+	switch o.Kind() {
 	case storage.KindNull, storage.KindFalse:
 		return 0
 	case storage.KindTrue:
@@ -112,7 +112,7 @@ func (cx *ExecutionContext) ToNumeric(v storage.Value) storage.Value {
 	if v.IsObject() {
 		v = cx.ToPrimitive(v, HintNumber)
 	}
-	if !v.IsUndefined() && v.RawObject().Kind == storage.KindBigInt {
+	if !v.IsUndefined() && v.RawObject().Kind() == storage.KindBigInt {
 		return v
 	}
 	return storage.Number(cx.ToNumber(v))
@@ -151,7 +151,7 @@ func (cx *ExecutionContext) ToString(v storage.Value) wtf8.String {
 	if o == storage.NumberObject {
 		return numconv.NumberToString(v.Number())
 	}
-	switch o.Kind {
+	switch o.Kind() {
 	case storage.KindString:
 		return v.Str()
 	case storage.KindNull:
@@ -170,7 +170,7 @@ func (cx *ExecutionContext) ToString(v storage.Value) wtf8.String {
 
 // ToStringValue implements ToString and returns the result as a value.
 func (cx *ExecutionContext) ToStringValue(v storage.Value) storage.Value {
-	if !v.IsUndefined() && v.RawObject().Kind == storage.KindString {
+	if !v.IsUndefined() && v.RawObject().Kind() == storage.KindString {
 		return v
 	}
 	return cx.toStringValue(v)
@@ -189,7 +189,7 @@ func (cx *ExecutionContext) toStringValue(v storage.Value) storage.Value {
 // ToObject implements ToObject.
 func (cx *ExecutionContext) ToObject(v storage.Value) *storage.Object {
 	o := v.RawObject()
-	if o != nil && o.Kind >= storage.KindFirstObject {
+	if o != nil && o.Kind() >= storage.KindFirstObject {
 		return o
 	}
 	if o == nil {
@@ -198,11 +198,11 @@ func (cx *ExecutionContext) ToObject(v storage.Value) *storage.Object {
 	if o == storage.NumberObject {
 		return storage.NewObjectWithState(cx.ShapeFor(cx.Intrinsic(storage.IntrinsicNumberPrototype)), storage.ClassNumber, v.Number())
 	}
-	switch o.Kind {
+	switch o.Kind() {
 	case storage.KindNull:
 		cx.ThrowTypeError("cannot convert undefined or null to object")
 	case storage.KindFalse, storage.KindTrue:
-		return storage.NewObjectWithState(cx.ShapeFor(cx.Intrinsic(storage.IntrinsicBooleanPrototype)), storage.ClassBoolean, o.Kind == storage.KindTrue)
+		return storage.NewObjectWithState(cx.ShapeFor(cx.Intrinsic(storage.IntrinsicBooleanPrototype)), storage.ClassBoolean, o.Kind() == storage.KindTrue)
 	case storage.KindString:
 		return cx.NewStringObject(v, cx.Intrinsic(storage.IntrinsicStringPrototype))
 	case storage.KindSymbol:
@@ -237,7 +237,7 @@ func (cx *ExecutionContext) ToBigInt(v storage.Value) storage.Value {
 	if p.IsUndefined() {
 		cx.ThrowTypeError("cannot convert undefined to a BigInt")
 	}
-	switch p.RawObject().Kind {
+	switch p.RawObject().Kind() {
 	case storage.KindBigInt:
 		return p
 	case storage.KindNull:
@@ -271,7 +271,7 @@ func (cx *ExecutionContext) looseEquals(a, b storage.Value) bool {
 		if a.IsNumber() && b.IsNumber() {
 			return a.Number() == b.Number()
 		}
-		if !a.IsUndefined() && !b.IsUndefined() && a.RawObject().Kind == b.RawObject().Kind {
+		if !a.IsUndefined() && !b.IsUndefined() && a.RawObject().Kind() == b.RawObject().Kind() {
 			return storage.IsStrictlyEqual(a, b)
 		}
 		an, bn := a.IsNullish(), b.IsNullish()
@@ -307,7 +307,7 @@ func kindOf(v storage.Value) storage.Kind {
 	if v.IsUndefined() {
 		return storage.KindUndefined
 	}
-	return v.RawObject().Kind
+	return v.RawObject().Kind()
 }
 
 // compareBigIntMixed compares a BigInt with a BigInt, a number or a string, in either order.
@@ -331,7 +331,7 @@ func (cx *ExecutionContext) compareBigIntMixed(a, b storage.Value) storage.CmpRe
 		if v.IsUndefined() {
 			return nil, 0, 0, false
 		}
-		switch v.RawObject().Kind {
+		switch v.RawObject().Kind() {
 		case storage.KindBigInt:
 			return v.BigInt(), 0, 0, true
 		case storage.KindString:
@@ -507,7 +507,7 @@ func (cx *ExecutionContext) addValues(a, b storage.Value) storage.Value {
 
 // LengthOfArrayLike implements LengthOfArrayLike.
 func (cx *ExecutionContext) LengthOfArrayLike(o *storage.Object) int64 {
-	if o.Kind == storage.KindArray {
+	if o.Kind() == storage.KindArray {
 		return int64(o.Length())
 	}
 	return numconv.ToLength(cx.ToNumber(cx.GetV(storage.RawObjectValue(o), cx.Key(storage.KeyLength))))

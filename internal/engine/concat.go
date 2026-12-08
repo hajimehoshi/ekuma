@@ -707,23 +707,10 @@ func (cx *ExecutionContext) extendTail(a *storage.Object, sb *storage.StringBuf,
 	a.ClearBuilder()
 	s := wtf8.String(sb.String())
 	flags := storage.ObjASCIIKnown
-	var meta *storage.ObjectMeta
 	if ascii && a.IsASCII() {
 		flags |= storage.ObjASCII
-	} else if m := a.Meta(); m != nil {
-		// The UTF-16 view of a stays valid for its prefix of s. Carrying it over keeps
-		// a loop that appends and reads the length or the last code units linear.
-		meta = &storage.ObjectMeta{
-			Cursor: m.Cursor,
-		}
-		if m.Length != 0 {
-			meta.Length = m.Length + int32(wtf8.Len(s[len(a.Text()):]))
-		}
 	}
-	if meta == nil {
-		return cx.NewTailString(s, flags, sb)
-	}
-	return cx.NewBufferedString(s, flags, sb, meta)
+	return cx.ExtendTailString(a, s, flags, sb)
 }
 
 // newHead returns the reversed string whose str is the contents of rb, as the head of rb.
@@ -733,7 +720,7 @@ func (cx *ExecutionContext) newHead(rb *storage.ReversedBuilder, ascii bool) sto
 	if ascii {
 		flags |= storage.ObjASCII
 	}
-	return cx.NewBufferedString(wtf8.String(rb.Sb.String()), flags, rb, nil)
+	return cx.NewBufferedString(wtf8.String(rb.Sb.String()), flags, rb)
 }
 
 // extendHead returns the reversed string whose str is the contents of rb, as the head of rb, after
@@ -743,16 +730,10 @@ func (cx *ExecutionContext) extendHead(b *storage.Object, rb *storage.ReversedBu
 	b.ClearBuilder()
 	s := wtf8.String(rb.Sb.String())
 	flags := storage.ObjASCIIKnown | storage.ObjReversed
-	var meta *storage.ObjectMeta
 	if ascii && b.IsASCII() {
 		flags |= storage.ObjASCII
-	} else if m := b.Meta(); m != nil && m.Length != 0 {
-		// Carrying the length over keeps a loop that prepends and reads the length linear.
-		meta = &storage.ObjectMeta{
-			Length: m.Length + int32(wtf8.Len(s[len(b.Text()):])),
-		}
 	}
-	return cx.NewBufferedString(s, flags, rb, meta)
+	return cx.ExtendHeadString(b, s, flags, rb)
 }
 
 // Append returns the concatenation of the strings a and b for an append to a variable that

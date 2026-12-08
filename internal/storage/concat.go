@@ -177,7 +177,7 @@ func (o *Object) Share() {
 
 // Seal makes an exclusive string or BigInt safe to share.
 func (v Value) Seal() {
-	if o := v.o; o != nil && (o.Kind == KindString || o.Kind == KindBigInt) && o.flags&ObjExclusive != 0 {
+	if o := v.o; o != nil && (o.kind == KindString || o.kind == KindBigInt) && o.flags&ObjExclusive != 0 {
 		o.Share()
 	}
 }
@@ -211,8 +211,8 @@ func (o *Object) extendExclusive(s wtf8.String, ascii bool) {
 	}
 	// Growth changes the length. A tail's UTF-16 positions stay valid, and a
 	// reversed head caches only the length.
-	if m := o.Meta(); m != nil && m.Length != 0 {
-		m.Length += int32(wtf8.Len(s[n:]))
+	if m := o.meta(); m != nil && m.length != 0 {
+		m.length += int32(wtf8.Len(s[n:]))
 	}
 }
 
@@ -329,8 +329,8 @@ func writeFlatString(w *joinWriter, v Value) {
 func (r *RealmPart) NewConcatenatedString(s wtf8.String, count ConcatCount) Value {
 	return Value{
 		o: newText(&textObject{
-			Kind:       KindString,
-			Pinned:     uint8(count),
+			kind:       KindString,
+			pinned:     uint8(count),
 			shape:      r.Shapes.String,
 			text:       s,
 			objectTail: &zeroTail,
@@ -342,7 +342,7 @@ func (r *RealmPart) NewConcatenatedString(s wtf8.String, count ConcatCount) Valu
 func (r *RealmPart) NewTailString(s wtf8.String, flags uint8, sb *StringBuf) Value {
 	return Value{
 		o: newText(&textObject{
-			Kind:       KindString,
+			kind:       KindString,
 			flags:      flags,
 			shape:      r.Shapes.String,
 			text:       s,
@@ -364,7 +364,7 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 		return Value{}, false
 	}
 	bo := b.o
-	if bo == nil || bo.Kind != KindString || bo.flags&ObjReversed != 0 {
+	if bo == nil || bo.kind != KindString || bo.flags&ObjReversed != 0 {
 		return Value{}, false
 	}
 	bLen := len(bo.Text())
@@ -412,7 +412,7 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 // ConcatASCIIStringsFromArray joins first and the elements of the plain dense array arr when all
 // parts are unreversed ASCII strings, and reports whether it did.
 func (r *RealmPart) ConcatASCIIStringsFromArray(first Value, arr *Object) (Value, bool) {
-	if arr.Kind != KindArray || arr.flags&(ObjSparse|ObjExotic) != 0 || arr.isPacked() || int(arr.length) != len(arr.elems) {
+	if arr.kind != KindArray || arr.flags&(ObjSparse|ObjExotic) != 0 || arr.isPacked() || int(arr.length) != len(arr.elems) {
 		return Value{}, false
 	}
 	return r.concatASCIIParts(first, true, arr.elems)
@@ -423,7 +423,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	written := 0
 	appendPart := func(v Value) (int, bool) {
 		o := v.o
-		if o == nil || o.Kind != KindString || o.flags&ObjReversed != 0 {
+		if o == nil || o.kind != KindString || o.flags&ObjReversed != 0 {
 			return -1, false
 		}
 		m := len(o.Text())
@@ -525,8 +525,43 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 }
 
 // NewBufferedString returns a string with its builder, a *StringBuf or, for a string
-// marked ObjReversed, a *ReversedBuilder, and optional UTF-16 metadata.
-func (r *RealmPart) NewBufferedString(s wtf8.String, flags uint8, builder any, meta *ObjectMeta) Value {
+// marked ObjReversed, a *ReversedBuilder.
+func (r *RealmPart) NewBufferedString(s wtf8.String, flags uint8, builder any) Value {
+	return r.newBufferedString(s, flags, builder, nil)
+}
+
+// ExtendTailString returns a tail string backed by sb that replaces prev, carrying over prev's
+// cached UTF-16 length and cursor when s is not ASCII.
+func (r *RealmPart) ExtendTailString(prev *Object, s wtf8.String, flags uint8, sb *StringBuf) Value {
+	if flags&ObjASCII == 0 {
+		if m := prev.meta(); m != nil {
+			meta := objectMeta{
+				cursor: m.cursor,
+			}
+			if m.length != 0 {
+				meta.length = m.length + int32(wtf8.Len(s[len(prev.Text()):]))
+			}
+			return r.newBufferedString(s, flags, sb, &meta)
+		}
+	}
+	return r.NewTailString(s, flags, sb)
+}
+
+// ExtendHeadString returns a reversed head string backed by rb that replaces prev, carrying over
+// prev's cached UTF-16 length when s is not ASCII.
+func (r *RealmPart) ExtendHeadString(prev *Object, s wtf8.String, flags uint8, rb *ReversedBuilder) Value {
+	if flags&ObjASCII == 0 {
+		if m := prev.meta(); m != nil && m.length != 0 {
+			meta := objectMeta{
+				length: m.length + int32(wtf8.Len(s[len(prev.Text()):])),
+			}
+			return r.newBufferedString(s, flags, rb, &meta)
+		}
+	}
+	return r.newBufferedString(s, flags, rb, nil)
+}
+
+func (r *RealmPart) newBufferedString(s wtf8.String, flags uint8, builder any, meta *objectMeta) Value {
 	var b unsafe.Pointer
 	switch x := builder.(type) {
 	case *StringBuf:
@@ -542,7 +577,7 @@ func (r *RealmPart) NewBufferedString(s wtf8.String, flags uint8, builder any, m
 	if meta == nil {
 		return Value{
 			o: newText(&textObject{
-				Kind:       KindString,
+				kind:       KindString,
 				flags:      flags,
 				shape:      r.Shapes.String,
 				text:       s,
@@ -554,10 +589,10 @@ func (r *RealmPart) NewBufferedString(s wtf8.String, flags uint8, builder any, m
 	// The metadata belongs only to this string, so both have the same lifetime.
 	p := &struct {
 		object textTailObject
-		meta   ObjectMeta
+		meta   objectMeta
 	}{
 		object: textTailObject{
-			Kind:    KindString,
+			kind:    KindString,
 			flags:   flags,
 			shape:   r.Shapes.String,
 			text:    s,
@@ -565,7 +600,7 @@ func (r *RealmPart) NewBufferedString(s wtf8.String, flags uint8, builder any, m
 		},
 		meta: *meta,
 	}
-	p.object.tail.Ext = &p.meta
+	p.object.tail.ext = &p.meta
 	return Value{o: p.object.Init()}
 }
 
@@ -648,7 +683,7 @@ func (d *DequeBuf) Wrap(pre, suf wtf8.String) {
 
 // DequeBuilder returns the double-ended builder whose current contents are the string o, or nil.
 func DequeBuilder(o *Object) *DequeBuf {
-	if o.Ext == nil {
+	if o.ext == nil {
 		return nil
 	}
 	d, ok := o.ExtState().(*DequeBuf)
@@ -665,11 +700,11 @@ func (r *RealmPart) NewDequeString(d *DequeBuf, ascii bool) Value {
 		flags |= ObjASCII
 	}
 	p := &textTailObject{
-		Kind:  KindString,
+		kind:  KindString,
 		flags: flags,
 		shape: r.Shapes.String,
 		text:  d.String(),
 	}
-	p.tail.Ext = d
+	p.tail.ext = d
 	return Value{o: p.Init()}
 }

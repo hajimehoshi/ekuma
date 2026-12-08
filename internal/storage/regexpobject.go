@@ -13,12 +13,12 @@ import (
 // and the internal state state.
 func NewRegExpObject(s *Shape, state *RegExpState) *Object {
 	o, slots := NewTailObjectWithStorage(1)
-	o.Kind = KindObject
-	o.Class = ClassRegExp
+	o.kind = KindObject
+	o.class = ClassRegExp
 	o.shape = s
 	slots[0] = Number(0)
 	o.InitSlots(slots)
-	o.Ext = state
+	o.ext = state
 	return o
 }
 
@@ -168,7 +168,7 @@ func (r *RealmPart) RecordRegExpOriginals(protoKeys, ctorKeys []*Object) {
 
 // UnmodifiedRegExpMatcher is quiet.Context.UnmodifiedRegExpMatcher.
 func (r *RealmPart) UnmodifiedRegExpMatcher(o *Object) *regexp.Regexp {
-	if o.Class != ClassRegExp || !r.hasRegExpShape(o) {
+	if o.class != ClassRegExp || !r.hasRegExpShape(o) {
 		return nil
 	}
 	matcher := o.ExtState().(*RegExpState).Matcher
@@ -237,8 +237,8 @@ func (r *RealmPart) matchResultShapesFor(array *Shape) *matchResultShapes {
 // NewLiteralMatchResult creates a match array for a result with no captures or indices.
 func (r *RealmPart) NewLiteralMatchResult(matched, index, input Value) *Object {
 	a, values := NewTailObjectWithStorage(4)
-	a.Kind = KindArray
-	a.Class = ClassArray
+	a.kind = KindArray
+	a.class = ClassArray
 	a.shape = r.matchResultShapesFor(r.Shapes.Array).plain
 	a.length = 1
 	values[0], values[1], values[2] = matched, index, input
@@ -254,8 +254,8 @@ func (r *RealmPart) NewLiteralMatchResult(matched, index, input Value) *Object {
 func (r *RealmPart) NewMatchResultStorage(elemCount int, index, input Value) (*Object, []Value) {
 	if elemCount+3 <= MaxInlineObjectValues {
 		a, values := NewTailObjectWithStorage(elemCount + 3)
-		a.Kind = KindArray
-		a.Class = ClassArray
+		a.kind = KindArray
+		a.class = ClassArray
 		a.shape = r.matchResultShapesFor(r.Shapes.Array).plain
 		a.length = uint32(elemCount)
 		values[elemCount], values[elemCount+1], values[elemCount+2] = index, input, Undefined
@@ -264,10 +264,10 @@ func (r *RealmPart) NewMatchResultStorage(elemCount int, index, input Value) (*O
 		return a, values[:elemCount]
 	}
 	a, slots := NewTailObjectWithStorage(3)
-	a.Pinned = PinnedSlots
+	a.pinned = PinnedSlots
 	elems := make([]Value, elemCount)
-	a.Kind = KindArray
-	a.Class = ClassArray
+	a.kind = KindArray
+	a.class = ClassArray
 	a.shape = r.matchResultShapesFor(r.Shapes.Array).plain
 	a.length = uint32(elemCount)
 	slots[0], slots[1], slots[2] = index, input, Undefined

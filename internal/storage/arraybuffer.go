@@ -249,7 +249,7 @@ type arrayBufferObject struct {
 // ArrayBufferData returns the [[ArrayBufferData]] of v, or nil when v is neither an ArrayBuffer
 // nor a SharedArrayBuffer object.
 func ArrayBufferData(v Value) *ArrayBuffer {
-	if v.IsObject() && v.o.Class == ClassArrayBuffer {
+	if v.IsObject() && v.o.class == ClassArrayBuffer {
 		return v.o.ExtState().(*ArrayBuffer)
 	}
 	return nil

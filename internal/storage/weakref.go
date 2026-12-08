@@ -22,7 +22,7 @@ func (sp *Space) CanBeHeldWeakly(v Value) bool {
 // WeakRefDeref implements WeakRefDeref for the WeakRef object v.
 // It reports false when v is not a WeakRef object.
 func (sp *Space) WeakRefDeref(v Value) (Value, bool) {
-	if !v.IsObject() || v.o.Class != ClassWeakRef {
+	if !v.IsObject() || v.o.class != ClassWeakRef {
 		return Undefined, false
 	}
 	t := v.o.ExtState().(weak.Pointer[Object]).Value()

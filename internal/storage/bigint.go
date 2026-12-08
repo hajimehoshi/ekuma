@@ -25,7 +25,7 @@ const (
 )
 
 func (o *bigIntObject) init(words []big.Word, negative bool) Value {
-	o.Kind = KindBigInt
+	o.kind = KindBigInt
 	setBigIntWords(&o.integer, words, negative)
 	return Value{o: o.plainObject.Init()}
 }
@@ -38,7 +38,7 @@ func setBigIntWords(i *big.Int, words []big.Word, negative bool) {
 }
 
 func (o *Object) heapBigInt() *big.Int {
-	if o == nil || o.Kind != KindBigInt || o == BigInt64Object {
+	if o == nil || o.kind != KindBigInt || o == BigInt64Object {
 		panic("storage: expected a heap BigInt")
 	}
 	return &(*bigIntObject)(unsafe.Pointer(o)).integer

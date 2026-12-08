@@ -78,7 +78,7 @@ func comparedBytes(v Value) int {
 	if v.o == nil {
 		return 0
 	}
-	switch v.o.Kind {
+	switch v.o.kind {
 	case KindString:
 		// Only strings of the same length are compared.
 		return len(v.o.Text())

@@ -63,7 +63,7 @@ type ErrorData struct {
 
 // IsError reports whether v is an object with an [[ErrorData]] internal slot.
 func IsError(v Value) bool {
-	return v.IsObject() && v.o.Class == ClassError
+	return v.IsObject() && v.o.class == ClassError
 }
 
 // ErrorStack returns the stack trace that agent.RecordStack recorded for the error object v.

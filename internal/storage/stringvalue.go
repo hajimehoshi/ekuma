@@ -69,7 +69,7 @@ func (r *RealmPart) NewString(s wtf8.String) Value {
 	}
 	return Value{
 		o: newText(&textObject{
-			Kind:       KindString,
+			kind:       KindString,
 			shape:      r.Shapes.String,
 			text:       s,
 			objectTail: &zeroTail,
@@ -192,7 +192,7 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 	switch {
 	case n <= 32:
 		a := &asciiText32{
-			Kind:       KindString,
+			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
 			shape:      r.Shapes.String,
 			objectTail: &zeroTail,
@@ -202,7 +202,7 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 		return Value{o: newText(&a.textObject)}
 	case n <= 64:
 		a := &asciiText64{
-			Kind:       KindString,
+			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
 			shape:      r.Shapes.String,
 			objectTail: &zeroTail,
@@ -212,7 +212,7 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 		return Value{o: newText(&a.textObject)}
 	case n <= 128:
 		a := &asciiText128{
-			Kind:       KindString,
+			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
 			shape:      r.Shapes.String,
 			objectTail: &zeroTail,
@@ -222,7 +222,7 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 		return Value{o: newText(&a.textObject)}
 	case n <= 256:
 		a := &asciiText256{
-			Kind:       KindString,
+			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
 			shape:      r.Shapes.String,
 			objectTail: &zeroTail,
@@ -246,7 +246,7 @@ func (r *RealmPart) shortStringBytes(b []byte) Value {
 type nonASCIIText struct {
 	textObject
 	tail objectTail
-	meta ObjectMeta
+	meta objectMeta
 }
 
 func (r *RealmPart) newNonASCIIStringWithLength(s wtf8.String, unitLen int) Value {
@@ -255,21 +255,21 @@ func (r *RealmPart) newNonASCIIStringWithLength(s wtf8.String, unitLen int) Valu
 	}
 	if len(s) > maxUncachedLength && len(s) <= MaxStringLength {
 		a := &nonASCIIText{
-			Kind:  KindString,
+			kind:  KindString,
 			flags: ObjASCIIKnown,
 			shape: r.Shapes.String,
 			text:  s,
-			meta: ObjectMeta{
-				Length: int32(unitLen),
+			meta: objectMeta{
+				length: int32(unitLen),
 			},
 		}
-		a.tail.Ext = &a.meta
+		a.tail.ext = &a.meta
 		a.textObject.objectTail = &a.tail
 		return Value{o: newText(&a.textObject)}
 	}
 	return Value{
 		o: newText(&textObject{
-			Kind:       KindString,
+			kind:       KindString,
 			flags:      ObjASCIIKnown,
 			shape:      r.Shapes.String,
 			text:       s,
@@ -281,7 +281,7 @@ func (r *RealmPart) newNonASCIIStringWithLength(s wtf8.String, unitLen int) Valu
 func (r *RealmPart) newLongASCIIString(s wtf8.String) Value {
 	return Value{
 		o: newText(&textObject{
-			Kind:       KindString,
+			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
 			shape:      r.Shapes.String,
 			text:       s,
@@ -374,7 +374,7 @@ func (v Value) MaterializeString() *Object {
 		return v.o
 	}
 	return newText(&textObject{
-		Kind:       KindString,
+		kind:       KindString,
 		shape:      v.o.shape,
 		text:       v.ShortText(),
 		objectTail: &zeroTail,
@@ -479,7 +479,7 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 	switch {
 	case n <= 32:
 		a := &asciiText32{
-			Kind:       KindString,
+			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
 			shape:      r.Shapes.String,
 			objectTail: &zeroTail,
@@ -489,7 +489,7 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 		return Value{o: newText(&a.textObject)}
 	case n <= 64:
 		a := &asciiText64{
-			Kind:       KindString,
+			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
 			shape:      r.Shapes.String,
 			objectTail: &zeroTail,
@@ -499,7 +499,7 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 		return Value{o: newText(&a.textObject)}
 	case n <= 128:
 		a := &asciiText128{
-			Kind:       KindString,
+			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
 			shape:      r.Shapes.String,
 			objectTail: &zeroTail,
@@ -509,7 +509,7 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 		return Value{o: newText(&a.textObject)}
 	default:
 		a := &asciiText256{
-			Kind:       KindString,
+			kind:       KindString,
 			flags:      ObjASCIIKnown | ObjASCII,
 			shape:      r.Shapes.String,
 			objectTail: &zeroTail,
@@ -649,7 +649,7 @@ func (r *RealmPart) InitShortStrings() {
 	r.Shapes.ShortStrings = new([shortstrings.MaxBytes + 1]*Object)
 	for i := range sentinels {
 		sentinels[i] = textObject{
-			Kind:       KindString,
+			kind:       KindString,
 			shape:      r.Shapes.String,
 			objectTail: &zeroTail,
 			text:       wtf8.String("\x00\x00\x00\x00\x00\x00\x00\x00")[:i],

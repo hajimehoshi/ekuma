@@ -57,7 +57,7 @@ const MaxNatives = maxNatives
 // execution of its single op site. bypass forces that site to take its generic path.
 func TraceShortcut(t *testing.T, f storage.Value, op bytecode.Opcode, bypass bool, distances *[]int) {
 	t.Helper()
-	fp := f.RawObject().Fn.Code
+	fp := f.RawObject().Fn().Code
 	site := -1
 	for pc, i := range fp.Code {
 		if i.Op == op {
@@ -149,7 +149,7 @@ const ValidateExec = validateExec
 
 // TraceQuietMultiplications counts annotated multiplies of f dispatched by execQuiet.
 func TraceQuietMultiplications(f storage.Value, count *int) {
-	fp := f.RawObject().Fn.Code
+	fp := f.RawObject().Fn().Code
 	executionContextOf(fp.Realm).checks.observeSteps(func(current *storage.FuncProto, pc int) {
 		if current != fp || fp.Code[pc].Op != bytecode.OpMulAdd {
 			return
@@ -336,7 +336,7 @@ func ParseUnfusedScript(cx *ExecutionContext, file string, src wtf8.String) (*Sc
 // CorruptCaches makes every filled cache of the function f answer wrongly for the receivers that
 // it already answers for.
 func CorruptCaches(f storage.Value) {
-	fp := f.RawObject().Fn.Code
+	fp := f.RawObject().Fn().Code
 	for i := range fp.Caches {
 		e := &fp.Caches[i].CacheEntry
 		switch e.Kind {
@@ -401,7 +401,7 @@ func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, ob
 	var objects []*storage.Object
 	names := map[*storage.Object]string{}
 	visit := func(o *storage.Object, name string) {
-		if o == nil || !(storage.RawObjectValue(o)).IsObject() || o.Class == storage.ClassProxy {
+		if o == nil || !(storage.RawObjectValue(o)).IsObject() || o.Class() == storage.ClassProxy {
 			return
 		}
 		if old, ok := names[o]; !ok {
@@ -438,16 +438,16 @@ func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, ob
 	})
 	var shortcuts []*Shortcut
 	for _, o := range objects {
-		if o.Fn == nil || o.Fn.Info == nil || nativeFastOf(o.Fn.Info.Native) == nil && o.Fn.Info.Extremum == ExtremumNone {
+		if o.Fn() == nil || o.Fn().Info == nil || nativeFastOf(o.Fn().Info.Native) == nil && o.Fn().Info.Extremum == ExtremumNone {
 			continue
 		}
 		s := &Shortcut{
 			Name:      names[o],
 			Func:      storage.RawObjectValue(o),
-			Frameless: o.Fn.Frameless(),
+			Frameless: o.Fn().Frameless(),
 		}
 		if s.Name == "" {
-			s.Name = string(o.Fn.NativeName())
+			s.Name = string(o.Fn().NativeName())
 		}
 		s.wrap(t, observe)
 		if o == cx.realm.Intrinsics[storage.IntrinsicArrayPrototypePush] || o == cx.realm.Intrinsics[storage.IntrinsicArrayPrototypePop] {
@@ -461,12 +461,12 @@ func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, ob
 
 // holderName returns the prefix for the names of the properties of the built-in object o.
 func holderName(cx *ExecutionContext, o *storage.Object) string {
-	if o.Fn != nil {
-		return string(o.Fn.NativeName()) + "."
+	if o.Fn() != nil {
+		return string(o.Fn().NativeName()) + "."
 	}
-	if v, ok := storage.DiagnosticDataProperty(o, cx.Key(storage.KeyConstructor)); ok && v.RawObject().Fn != nil {
+	if v, ok := storage.DiagnosticDataProperty(o, cx.Key(storage.KeyConstructor)); ok && v.RawObject().Fn() != nil {
 		if d, ok := cx.GetOwnProperty(v.RawObject(), storage.PropKey{Key: cx.Key(storage.KeyPrototype)}); ok && d.Value().RawObject() == o {
-			return string(v.RawObject().Fn.NativeName()) + ".prototype."
+			return string(v.RawObject().Fn().NativeName()) + ".prototype."
 		}
 	}
 	if v, ok := storage.DiagnosticDataProperty(o, cx.WellKnownSymbol(storage.SymbolToStringTag)); ok && v.IsString() {
@@ -478,7 +478,7 @@ func holderName(cx *ExecutionContext, o *storage.Object) string {
 // wrap fills in the forms of s and makes them call observe.
 func (s *Shortcut) wrap(t *testing.T, observe func(s *Shortcut, form, event string)) {
 	t.Helper()
-	fn := s.Func.RawObject().Fn
+	fn := s.Func.RawObject().Fn()
 	ObserveNative(s.Func, func() {
 		observe(s, "native", "start")
 	})
@@ -588,7 +588,7 @@ func observer(f *storage.Object) NativeFunc {
 
 // ObserveNative makes the native function f call observe whenever it starts.
 func ObserveNative(f storage.Value, observe func()) {
-	info := f.RawObject().Fn.ChangeableInfo()
+	info := f.RawObject().Fn().ChangeableInfo()
 	code := nativeCodeOf(info.Native)
 	if info.Native.Index == nativeObserved.Index {
 		code = observer(f.RawObject())
@@ -603,7 +603,7 @@ func ObserveNative(f storage.Value, observe func()) {
 // NewGoConstructor returns a function with the code f that can be called with new.
 func NewGoConstructor(cx *ExecutionContext, name string, f NativeFunc) *storage.Object {
 	o := cx.NewFunction(name, f).RawObject()
-	o.Fn.Constructor = true
+	o.Fn().Constructor = true
 	return o
 }
 

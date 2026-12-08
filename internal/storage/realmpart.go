@@ -57,7 +57,7 @@ type RealmPart struct {
 }
 
 func (o *Object) CreationRealm() *RealmPart {
-	if o.Class == ClassProxy {
+	if o.class == ClassProxy {
 		st := o.ExtState().(*ProxyState)
 		if st.IsGlobal() {
 			if st.Target == nil {

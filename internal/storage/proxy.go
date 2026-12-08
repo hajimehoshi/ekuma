@@ -14,17 +14,17 @@ type ProxyState struct {
 // nil for a proxy that is not callable.
 func NewProxyObject(s *Shape, state *ProxyState, fn *Function) *Object {
 	return (&PropertyObject{
-		Kind:  KindObject,
-		Class: ClassProxy,
+		kind:  KindObject,
+		class: ClassProxy,
 		flags: ObjExotic,
 		shape: s,
-		Fn:    fn,
-		Ext:   state,
+		fn:    fn,
+		ext:   state,
 	}).Init()
 }
 
 func (s *ProxyState) IsGlobal() bool {
-	return s.Handler != nil && s.Handler.Class == ClassGlobalProxyHandler
+	return s.Handler != nil && s.Handler.class == ClassGlobalProxyHandler
 }
 
 func (s *ProxyState) AllowsGlobalAccess(group *Object) bool {

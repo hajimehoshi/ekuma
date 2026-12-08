@@ -62,7 +62,7 @@ func newSharedStringTable() sharedStringTable {
 	var t sharedStringTable
 	newString := func(o *textObject, s wtf8.String) *Object {
 		*o = textObject{
-			Kind:       KindString,
+			kind:       KindString,
 			flags:      ObjInterned | ObjASCIIKnown | ObjASCII,
 			shape:      sharedStringShape,
 			text:       s,
@@ -103,7 +103,7 @@ func (r *RealmPart) LocalString(v Value) Value {
 		return r.ShortString(s)
 	}
 	return ObjectValue(newText(&textObject{
-		Kind:       KindString,
+		kind:       KindString,
 		flags:      ObjASCIIKnown | ObjASCII,
 		shape:      r.Shapes.String,
 		text:       v.o.Text(),
@@ -201,10 +201,10 @@ func (sp *Space) InitWellKnownSymbols() {
 	for i, name := range wellKnownSymbolNames {
 		t := &wellKnown[i]
 		*t = textTailObject{
-			Kind:  KindSymbol,
+			kind:  KindSymbol,
 			shape: symShape,
 			text:  name,
-			tail:  objectTail{Ext: true},
+			tail:  objectTail{ext: true},
 		}
 		sp.Keys.WellKnown[i] = t.Init()
 	}
@@ -242,7 +242,7 @@ func (t *stringTable) add(s wtf8.String, stringShape *Shape) *Object {
 		s = wtf8.Clone(s)
 	}
 	o := newText(&textObject{
-		Kind:       KindString,
+		kind:       KindString,
 		flags:      ObjInterned,
 		shape:      stringShape,
 		text:       s,

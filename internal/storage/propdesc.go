@@ -305,8 +305,8 @@ func (d *PropDesc) Complete() {
 func NewAccessor(getter, setter *Object) Value {
 	return Value{
 		o: (&PropertyObject{
-			Kind: KindAccessor,
-			Ext: &accessorPair{
+			kind: KindAccessor,
+			ext: &accessorPair{
 				Getter: getter,
 				Setter: setter,
 			},
@@ -336,9 +336,9 @@ func NewDeferredNativeAccessor(name wtf8.String, getter, setter Native, state an
 	}
 	return Value{
 		o: (&PropertyObject{
-			Kind:  KindAccessor,
-			Class: classDeferredAccessor,
-			Ext:   a,
+			kind:  KindAccessor,
+			class: classDeferredAccessor,
+			ext:   a,
 		}).Init(),
 	}
 }
@@ -346,8 +346,8 @@ func NewDeferredNativeAccessor(name wtf8.String, getter, setter Native, state an
 // AccessorAt returns the accessors of the given own property slot.
 func (o *Object) AccessorAt(slot int32) *accessorPair {
 	v := *o.slotAt(int(slot))
-	if v.o.Class == classDeferredAccessor {
-		v = o.materializeAccessor(slot, v.o.Ext.(*deferredNativeAccessor))
+	if v.o.class == classDeferredAccessor {
+		v = o.materializeAccessor(slot, v.o.ext.(*deferredNativeAccessor))
 	}
 	return v.Accessor()
 }
@@ -371,7 +371,7 @@ type accessorPair struct {
 }
 
 func (v Value) Accessor() *accessorPair {
-	return v.o.Ext.(*accessorPair)
+	return v.o.ext.(*accessorPair)
 }
 
 // AddGetter makes f the getter of a, and reports false when a has a getter.

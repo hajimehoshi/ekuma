@@ -151,7 +151,7 @@ func (g *generator) closeUpvals(from int) {
 
 // newGenerator creates the activation of the generator or async function f without an object.
 func newGenerator(f *storage.Object, this storage.Value, args []storage.Value) *generator {
-	fp := f.Fn.Code
+	fp := f.Fn().Code
 	fp.Prepare()
 	g := &generator{
 		f:    f,
@@ -221,7 +221,7 @@ func (ag *agent) pushGenFrame(g *generator, ret int32) {
 
 // callCoroutine calls the generator, async function or async generator f from Go.
 func (cx *ExecutionContext) callCoroutine(f *storage.Object, this storage.Value, args []storage.Value) storage.Value {
-	c := f.Fn.Code
+	c := f.Fn().Code
 	if c.IsAsync && !c.IsGenerator {
 		return cx.callAsync(f, this, args)
 	}

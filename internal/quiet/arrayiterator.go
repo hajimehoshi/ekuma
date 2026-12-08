@@ -46,9 +46,9 @@ func (it *ArrayIterator) StepPlain(q Context) (key, value storage.Value, st Pair
 	i := it.NextIndex
 	var length int64
 	switch {
-	case o.Kind == storage.KindArray:
+	case o.Kind() == storage.KindArray:
 		length = int64(o.Length())
-	case o.Class == storage.ClassTypedArray:
+	case o.Class() == storage.ClassTypedArray:
 		t, _ := o.TypedArrayState()
 		if it.Kind != IterateKeys && i <= storage.MaxArrayIndex {
 			if b, ok := t.ElementBytes(uint32(i)); ok {

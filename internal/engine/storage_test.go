@@ -285,8 +285,8 @@ func TestSharedTailWrites(t *testing.T) {
 	prog := checkProgram(t, "../../...")
 	tail := prog.field(t, "Object", "objectTail")
 	watched := map[types.Object]bool{
-		prog.field(t, "objectTail", "Fn"):  true,
-		prog.field(t, "objectTail", "Ext"): true,
+		prog.field(t, "objectTail", "fn"):  true,
+		prog.field(t, "objectTail", "ext"): true,
 	}
 	for name := range sharedTailExceptions {
 		prog.checkUnique(t, name)

@@ -211,7 +211,7 @@ func (cx *ExecutionContext) regExpLiteralMethodFast(site *storage.RegExpSite, ke
 // lent under [ExecutionContext.LendRegExpLiterals] or [ExecutionContext.LendRegExpLiteralReceivers].
 // v must not have been used since it was lent.
 func (cx *ExecutionContext) OwnRegExp(v storage.Value) storage.Value {
-	if o := v.RawObject(); o != nil && o.Class == storage.ClassRegExp {
+	if o := v.RawObject(); o != nil && o.Class() == storage.ClassRegExp {
 		if st := o.ExtState().(*storage.RegExpState); st.Lent {
 			own := *st
 			own.Lent = false

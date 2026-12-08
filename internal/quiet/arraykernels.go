@@ -29,7 +29,7 @@ func ArrayShiftKernel(q Context, this storage.Value) (storage.Value, bool) {
 
 func ArrayAtKernel(q Context, this, index storage.Value) (storage.Value, bool) {
 	o := this.Object()
-	if o == nil || o.Kind != storage.KindArray {
+	if o == nil || o.Kind() != storage.KindArray {
 		return storage.Undefined, false
 	}
 	var i float64
@@ -74,7 +74,7 @@ func ArraySliceKernel1(q Context, this, start storage.Value) (storage.Value, boo
 
 func ArraySliceKernel2(q Context, this, start, end storage.Value) (storage.Value, bool) {
 	o := this.Object()
-	if o == nil || o.Kind != storage.KindArray {
+	if o == nil || o.Kind() != storage.KindArray {
 		return storage.Undefined, false
 	}
 	n := int64(o.Length())
@@ -101,7 +101,7 @@ func ArraySliceKernel2(q Context, this, start, end storage.Value) (storage.Value
 
 func ArrayReverseKernel(q Context, this storage.Value) (storage.Value, bool) {
 	o := this.Object()
-	if o == nil || o.Kind != storage.KindArray {
+	if o == nil || o.Kind() != storage.KindArray {
 		return storage.Undefined, false
 	}
 	if !q.ReverseElements(o) {
@@ -116,7 +116,7 @@ func ArrayFillKernel0(q Context, this storage.Value) (storage.Value, bool) {
 
 func ArrayFillKernel1(q Context, this, v storage.Value) (storage.Value, bool) {
 	o := this.Object()
-	if o == nil || o.Kind != storage.KindArray {
+	if o == nil || o.Kind() != storage.KindArray {
 		return storage.Undefined, false
 	}
 	n := int64(o.Length())
@@ -128,7 +128,7 @@ func ArrayFillKernel1(q Context, this, v storage.Value) (storage.Value, bool) {
 
 func ArrayFillKernel2(q Context, this, v, start storage.Value) (storage.Value, bool) {
 	o := this.Object()
-	if o == nil || o.Kind != storage.KindArray {
+	if o == nil || o.Kind() != storage.KindArray {
 		return storage.Undefined, false
 	}
 	n := int64(o.Length())

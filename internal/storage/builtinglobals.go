@@ -141,7 +141,7 @@ func (r *RealmPart) HasCanonicalGlobals() bool {
 
 // PendingBuiltinGlobal reports whether key names an unmaterialized built-in global of r.
 func (r *RealmPart) PendingBuiltinGlobal(key *Object) (BuiltinGlobalSpec, uint8, bool) {
-	if key == nil || key.Kind != KindString {
+	if key == nil || key.kind != KindString {
 		return BuiltinGlobalSpec{}, 0, false
 	}
 	return r.pendingBuiltinGlobalName(key.Text())
@@ -160,7 +160,7 @@ func (r *RealmPart) pendingBuiltinGlobalName(name wtf8.String) (BuiltinGlobalSpe
 
 // IsCanonicalBuiltinGlobal reports whether key currently occupies its canonical built-in position.
 func (r *RealmPart) IsCanonicalBuiltinGlobal(key *Object) bool {
-	if r.canonicalGlobals[0]|r.canonicalGlobals[1] == 0 || key == nil || key.Kind != KindString {
+	if r.canonicalGlobals[0]|r.canonicalGlobals[1] == 0 || key == nil || key.kind != KindString {
 		return false
 	}
 	id, ok := builtinGlobalByName[key.Text()]
@@ -181,7 +181,7 @@ func (r *RealmPart) ClearCanonicalGlobalID(id uint8) {
 
 // ClearCanonicalGlobal removes key from r's canonical built-in global set if present.
 func (r *RealmPart) ClearCanonicalGlobal(key *Object) {
-	if r.canonicalGlobals[0]|r.canonicalGlobals[1] == 0 || key == nil || key.Kind != KindString {
+	if r.canonicalGlobals[0]|r.canonicalGlobals[1] == 0 || key == nil || key.kind != KindString {
 		return
 	}
 	if id, ok := builtinGlobalByName[key.Text()]; ok {

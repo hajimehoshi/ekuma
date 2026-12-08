@@ -99,7 +99,7 @@ func TestConcatShortSuffixLengthLimit(t *testing.T) {
 	for n := storage.MaxStringLength - 4; sb.Len() < n; {
 		sb.WriteString(chunk[:min(len(chunk), n-sb.Len())])
 	}
-	tail := cx.NewBufferedString(wtf8.String(sb.String()), storage.ObjASCIIKnown|storage.ObjASCII, sb, nil)
+	tail := cx.NewBufferedString(wtf8.String(sb.String()), storage.ObjASCIIKnown|storage.ObjASCII, sb)
 	appendTo := cx.NewFunction("appendTo", func(cx *engine.ExecutionContext, _ storage.Value, args []storage.Value) storage.Value {
 		tail = cx.Concat(tail, args[0])
 		return storage.Undefined

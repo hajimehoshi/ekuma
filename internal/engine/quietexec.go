@@ -92,9 +92,9 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			*c.Ref = regs[i.A]
 		case bytecode.OpGetUpval:
-			regs[i.A] = *curFr.cl.Fn.Upvals[i.B].P
+			regs[i.A] = *curFr.cl.Fn().Upvals[i.B].P
 		case bytecode.OpSetUpval:
-			*curFr.cl.Fn.Upvals[i.B].P = regs[i.A]
+			*curFr.cl.Fn().Upvals[i.B].P = regs[i.A]
 		case bytecode.OpGetProp, bytecode.OpGetPropChain, bytecode.OpGetPropAdd, bytecode.OpGetMethod, bytecode.OpGetLength:
 			v := regs[i.B]
 			o := v.RawObject()
@@ -103,7 +103,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			if i.Op == bytecode.OpGetLength {
 				var n float64
-				switch o.Kind {
+				switch o.Kind() {
 				case storage.KindArray:
 					n = float64(o.Length())
 				case storage.KindString:
@@ -239,7 +239,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				j = int64(idx)
 			}
 			o := regs[i.A].RawObject()
-			if o == nil || o.Kind != storage.KindArray {
+			if o == nil || o.Kind() != storage.KindArray {
 				goto retry
 			}
 			v := regs[i.C]
@@ -709,7 +709,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			regs[i.A] = result
 		case bytecode.OpDeleteProp, bytecode.OpDeletePropStrict:
 			o := regs[i.B].RawObject()
-			if o == nil || o.Kind < storage.KindFirstObject || o.Flags()&storage.ObjExotic != 0 {
+			if o == nil || o.Kind() < storage.KindFirstObject || o.Flags()&storage.ObjExotic != 0 {
 				goto retry
 			}
 			k := regs[i.C]
@@ -723,7 +723,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				}
 				goto retry
 			}
-			if !k.IsUndefined() && k.RawObject().Kind == storage.KindString && k.RawObject().Flags()&storage.ObjInterned != 0 {
+			if !k.IsUndefined() && k.RawObject().Kind() == storage.KindString && k.RawObject().Flags()&storage.ObjInterned != 0 {
 				if _, isIdx := k.RawObject().ArrayIndex(); !isIdx {
 					if deleted, handled := ag.DeletePlainNamed(o, k.RawObject()); handled {
 						if !deleted && i.Op == bytecode.OpDeletePropStrict {
@@ -736,7 +736,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			goto retry
 		case bytecode.OpToString, bytecode.OpToAddString:
-			if x := regs[i.B]; !x.IsUndefined() && x.RawObject().Kind == storage.KindString {
+			if x := regs[i.B]; !x.IsUndefined() && x.RawObject().Kind() == storage.KindString {
 				regs[i.A] = x
 				continue
 			}
@@ -769,7 +769,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			regs[i.A] = storage.RawObjectValue(cx.NewArrayOfConstants(fp.Consts[i.B : i.B+i.C]))
 		case bytecode.OpGetIterator:
 			if i.C == bytecode.IterSync {
-				if v := regs[i.B]; !v.IsUndefined() && v.RawObject().Kind == storage.KindArray && cx.ArrayIterationPlain(v.RawObject()) {
+				if v := regs[i.B]; !v.IsUndefined() && v.RawObject().Kind() == storage.KindArray && cx.ArrayIterationPlain(v.RawObject()) {
 					regs[i.A] = storage.Number(0)
 					regs[i.A+1] = v
 					continue
@@ -947,7 +947,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 // quietCall runs a fixed-arity native kernel on arguments already in place. declined reports
 // that a method kernel of f ran and turned the call down.
 func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, args []storage.Value, first, argc, pc int, discard bool) (result storage.Value, ok, declined bool) {
-	if argc > 2 || f == nil || f.Fn == nil || cx.InterruptFlag.Load() {
+	if argc > 2 || f == nil || f.Fn() == nil || cx.InterruptFlag.Load() {
 		return storage.Value{}, false, false
 	}
 	if argc == 2 && f == cx.realm.Intrinsics[storage.IntrinsicFunctionPrototypeApply] && !this.IsUndefined() && this.RawObject() == cx.realm.Intrinsics[storage.IntrinsicStringPrototypeConcat] {
@@ -973,8 +973,8 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 		}
 	case 1:
 		if this.IsObject() {
-			if this.RawObject().Class == storage.ClassMap {
-				if t, ok := this.RawObject().Ext.(*collection.Table); ok {
+			if this.RawObject().Class() == storage.ClassMap {
+				if t, ok := this.RawObject().ExtState().(*collection.Table); ok {
 					switch f {
 					case cx.realm.Intrinsics[storage.IntrinsicMapPrototypeGet]:
 						v, _ := t.Get(args[first])
@@ -985,8 +985,8 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 						return storage.Bool(t.Delete(args[first])), true, false
 					}
 				}
-			} else if this.RawObject().Class == storage.ClassWeakMap {
-				if t, ok := this.RawObject().Ext.(*storage.WeakTable); ok {
+			} else if this.RawObject().Class() == storage.ClassWeakMap {
+				if t, ok := this.RawObject().ExtState().(*storage.WeakTable); ok {
 					k := args[first]
 					switch f {
 					case cx.realm.Intrinsics[storage.IntrinsicWeakMapPrototypeGet]:
@@ -1011,13 +1011,13 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 		}
 	case 2:
 		if this.IsObject() {
-			if this.RawObject().Class == storage.ClassMap && f == cx.realm.Intrinsics[storage.IntrinsicMapPrototypeSet] {
-				if t, ok := this.RawObject().Ext.(*collection.Table); ok {
+			if this.RawObject().Class() == storage.ClassMap && f == cx.realm.Intrinsics[storage.IntrinsicMapPrototypeSet] {
+				if t, ok := this.RawObject().ExtState().(*collection.Table); ok {
 					t.Set(args[first], args[first+1])
 					return this, true, false
 				}
-			} else if this.RawObject().Class == storage.ClassWeakMap && f == cx.realm.Intrinsics[storage.IntrinsicWeakMapPrototypeSet] {
-				if t, ok := this.RawObject().Ext.(*storage.WeakTable); ok {
+			} else if this.RawObject().Class() == storage.ClassWeakMap && f == cx.realm.Intrinsics[storage.IntrinsicWeakMapPrototypeSet] {
+				if t, ok := this.RawObject().ExtState().(*storage.WeakTable); ok {
 					k := args[first]
 					if k.IsObject() || cx.realmPart.CanBeHeldWeakly(k) {
 						t.Set(k, args[first+1])
@@ -1027,7 +1027,7 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 			}
 		}
 	}
-	info := f.Fn.Info
+	info := f.Fn().Info
 	if info == nil || !info.Native.HasFast() || info.Realm != cx.realmPart || info.Extremum != ExtremumNone ||
 		f == cx.realm.Intrinsics[storage.IntrinsicArrayPrototypePush] || f == cx.realm.Intrinsics[storage.IntrinsicArrayPrototypePop] {
 		return storage.Value{}, false, false

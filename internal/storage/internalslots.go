@@ -5,7 +5,7 @@ package storage
 
 // TemporalData returns the internal slots of the Temporal object v, or nil when v is not one.
 func TemporalData(v Value) any {
-	if v.IsObject() && v.o.Class == ClassTemporal {
+	if v.IsObject() && v.o.class == ClassTemporal {
 		return v.o.ExtState()
 	}
 	return nil
@@ -13,7 +13,7 @@ func TemporalData(v Value) any {
 
 // IntlData returns the internal slots of the Intl object v, or nil when v is not one.
 func IntlData(v Value) any {
-	if v.IsObject() && v.o.Class == ClassIntl {
+	if v.IsObject() && v.o.class == ClassIntl {
 		return v.o.ExtState()
 	}
 	return nil
@@ -21,7 +21,7 @@ func IntlData(v Value) any {
 
 // ThisTimeValue implements thisTimeValue. It reports false when the specification throws.
 func ThisTimeValue(v Value) (float64, bool) {
-	if v.IsObject() && v.o.Class == ClassDate {
+	if v.IsObject() && v.o.class == ClassDate {
 		return *v.o.ExtState().(*float64), true
 	}
 	return 0, false
@@ -35,7 +35,7 @@ func SetDateValue(v Value, tv float64) {
 // IteratorState returns the state of the built-in iterator object v,
 // or nil when v is not such an object.
 func IteratorState(v Value) any {
-	if v.o != nil && v.o.Class == ClassIterator {
+	if v.o != nil && v.o.class == ClassIterator {
 		return v.o.ExtState()
 	}
 	return nil
@@ -46,7 +46,7 @@ func ThisNumberValue(v Value) (float64, bool) {
 	if v.o == NumberObject {
 		return v.n, true
 	}
-	if v.IsObject() && v.o.Class == ClassNumber {
+	if v.IsObject() && v.o.class == ClassNumber {
 		return v.o.ExtState().(float64), true
 	}
 	return 0, false
@@ -57,7 +57,7 @@ func ThisBooleanValue(v Value) (bool, bool) {
 	if v.IsBool() {
 		return v.o == TrueObject, true
 	}
-	if v.IsObject() && v.o.Class == ClassBoolean {
+	if v.IsObject() && v.o.class == ClassBoolean {
 		return v.o.ExtState().(bool), true
 	}
 	return false, false
@@ -68,7 +68,7 @@ func ThisStringValue(v Value) (Value, bool) {
 	if v.IsString() {
 		return v, true
 	}
-	if v.IsObject() && v.o.Class == ClassString {
+	if v.IsObject() && v.o.class == ClassString {
 		return ObjectValue(v.o.ExtState().(*Object)), true
 	}
 	return Undefined, false
@@ -79,7 +79,7 @@ func ThisBigIntValue(v Value) (Value, bool) {
 	if v.IsBigInt() {
 		return v, true
 	}
-	if v.IsObject() && v.o.Class == ClassBigInt {
+	if v.IsObject() && v.o.class == ClassBigInt {
 		return v.o.ExtState().(Value), true
 	}
 	return Undefined, false
@@ -90,7 +90,7 @@ func ThisSymbolValue(v Value) (*Object, bool) {
 	if v.IsSymbol() {
 		return v.o, true
 	}
-	if v.IsObject() && v.o.Class == ClassSymbol {
+	if v.IsObject() && v.o.class == ClassSymbol {
 		return v.o.ExtState().(*Object), true
 	}
 	return nil, false
@@ -98,7 +98,7 @@ func ThisSymbolValue(v Value) (*Object, bool) {
 
 // IsRawJSON reports whether o has the internal slot [[IsRawJSON]].
 func (o *Object) IsRawJSON() bool {
-	return o.Class == ClassRawJSON
+	return o.class == ClassRawJSON
 }
 
 // DisposableStackState returns the state of v when it is a DisposableStack object, or
@@ -108,7 +108,7 @@ func DisposableStackState(v Value, async bool) any {
 	if async {
 		c = ClassAsyncDisposableStack
 	}
-	if v.IsObject() && v.o.Class == c {
+	if v.IsObject() && v.o.class == c {
 		return v.o.ExtState()
 	}
 	return nil

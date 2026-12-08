@@ -144,7 +144,7 @@ func (cx *ExecutionContext) NewFinalizationRegistryObject(proto *storage.Object,
 // FinalizationRegistryData returns the state of the FinalizationRegistry object v,
 // or nil when v is not a FinalizationRegistry object.
 func FinalizationRegistryData(v storage.Value) *FinalizationRegistry {
-	if v.IsObject() && v.RawObject().Class == storage.ClassFinalizationRegistry {
+	if v.IsObject() && v.RawObject().Class() == storage.ClassFinalizationRegistry {
 		return v.RawObject().ExtState().(*FinalizationRegistry)
 	}
 	return nil

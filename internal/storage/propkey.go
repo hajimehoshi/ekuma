@@ -35,7 +35,7 @@ func (k PropKey) IsIndex() bool {
 
 // IsSymbol reports whether k is a symbol.
 func (k PropKey) IsSymbol() bool {
-	return k.Key != nil && k.Key.Kind == KindSymbol
+	return k.Key != nil && k.Key.kind == KindSymbol
 }
 
 // KeyOfString returns the property key for the string s.
@@ -106,7 +106,7 @@ func (sp *Space) ShortQueryKey(v Value) QueryKey {
 		return QueryKey{Key: o}
 	}
 	t := &shortText{
-		Kind:       KindString,
+		kind:       KindString,
 		shape:      v.o.shape,
 		objectTail: &zeroTail,
 		buf:        data,
@@ -145,7 +145,7 @@ func (sp *Space) QueryStringKey(o *Object) QueryKey {
 
 // isEnumerableString reports whether key is a string and flags make the property enumerable.
 func isEnumerableString(key *Object, flags uint8) bool {
-	return key.Kind == KindString && flags&FlagEnumerable != 0
+	return key.kind == KindString && flags&FlagEnumerable != 0
 }
 
 // EnumerableKey returns key as a property key when it is a string and flags make it enumerable,
@@ -164,7 +164,7 @@ const maxNumberStringLen = 32
 // IsCanonicalNumericString reports whether CanonicalNumericIndexString returns a number for the string key.
 // The array indices are not named keys, so they are not considered.
 func IsCanonicalNumericString(key *Object) bool {
-	if key.Kind != KindString {
+	if key.kind != KindString {
 		return false
 	}
 	s := key.Text()
@@ -209,7 +209,7 @@ func AppendElemRun(keys []PropKey, o *Object, start, end int) []PropKey {
 // private shape s, to keys.
 func AppendEnumerableNames(keys []PropKey, s *Shape, names []*Object) []PropKey {
 	for _, k := range names {
-		if k != nil && k.Kind == KindString && s.Table[k].Flags&FlagEnumerable != 0 {
+		if k != nil && k.kind == KindString && s.Table[k].Flags&FlagEnumerable != 0 {
 			keys = append(keys, NamedKey(k))
 		}
 	}

@@ -117,9 +117,9 @@ func (sp *Space) OwnsValue(v Value) bool {
 func (sp *Space) InitMissHolder(s *Shape) {
 	w := &tailObjectWith[[1]Value]{}
 	o := w.Init()
-	o.Kind = KindObject
+	o.kind = KindObject
 	o.shape = s
-	o.Pinned = PinnedSlots
+	o.pinned = PinnedSlots
 	o.InitSlots(w.storage[:])
 	sp.MissHolder = o
 }

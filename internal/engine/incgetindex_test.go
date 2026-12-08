@@ -115,7 +115,7 @@ func TestIncGetIndexUnrollAliasing(t *testing.T) {
 		{"fWithState", true},
 		{"control", false},
 	} {
-		fn := get(tc.name).Object().Fn
+		fn := get(tc.name).Object().Fn()
 		if fn == nil || fn.Code == nil {
 			t.Fatalf("%s: missing compiled bytecode", tc.name)
 		}

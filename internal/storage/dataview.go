@@ -26,7 +26,7 @@ type DataView struct {
 
 // DataViewData returns the state of the DataView v, or nil when v is not a DataView.
 func DataViewData(v Value) *DataView {
-	if v.IsObject() && v.o.Class == ClassDataView {
+	if v.IsObject() && v.o.class == ClassDataView {
 		return v.o.ExtState().(*DataView)
 	}
 	return nil

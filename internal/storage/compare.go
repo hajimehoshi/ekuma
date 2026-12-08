@@ -21,10 +21,10 @@ func IsStrictlyEqual(a, b Value) bool {
 	if a.o == b.o {
 		return a.o != BigInt64Object || math.Float64bits(a.n) == math.Float64bits(b.n)
 	}
-	if a.o == nil || b.o == nil || a.o.Kind != b.o.Kind {
+	if a.o == nil || b.o == nil || a.o.kind != b.o.kind {
 		return false
 	}
-	switch a.o.Kind {
+	switch a.o.kind {
 	case KindString:
 		return sameStrings(a.o, b.o)
 	case KindBigInt:

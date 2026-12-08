@@ -13,7 +13,7 @@ import (
 
 // FunctionSourceText returns the result of Function.prototype.toString for the callable object f.
 func FunctionSourceText(f *storage.Object) wtf8.String {
-	fn := f.Fn
+	fn := f.Fn()
 	if fn.Code != nil && fn.Code.Source != "" {
 		return fn.Code.Source
 	}
@@ -66,7 +66,7 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 		return storage.Undefined
 	}
 	o := v.RawObject()
-	for i := int64(0); o.Class == storage.ClassProxy; i++ {
+	for i := int64(0); o.Class() == storage.ClassProxy; i++ {
 		cx.PollAt(i)
 		st := o.ExtState().(*storage.ProxyState)
 		if st.IsGlobal() {
@@ -81,10 +81,10 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 			return cx.NewString("null")
 		}
 	}
-	if o == v.RawObject() && o.Class != storage.ClassError {
+	if o == v.RawObject() && o.Class() != storage.ClassError {
 		return storage.Undefined
 	}
-	if o.Fn != nil {
+	if o.Fn() != nil {
 		src := cx.NewString(FunctionSourceText(o))
 		if n := src.StringLength(); n > 128 {
 			return cx.NewString(src.Substring(0, 111) + "...<omitted>..." + src.Substring(n-2, n))
@@ -92,7 +92,7 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 		return src
 	}
 	method, _ := storage.DiagnosticDataProperty(o, cx.Key(storage.KeyToString))
-	if o.Class == storage.ClassError || storage.IsStrictlyEqual(method, errorToString) {
+	if o.Class() == storage.ClassError || storage.IsStrictlyEqual(method, errorToString) {
 		name, _ := storage.DiagnosticDataProperty(o, cx.Key(storage.KeyName))
 		message, _ := storage.DiagnosticDataProperty(o, cx.Key(storage.KeyMessage))
 		if !message.IsString() {
@@ -108,8 +108,8 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 	}
 	if storage.IsStrictlyEqual(method, objectToString) {
 		ctor, _ := storage.DiagnosticDataProperty(o, cx.Key(storage.KeyConstructor))
-		if ctor.IsCallable() && ctor.RawObject().Class != storage.ClassProxy {
-			if name := diagnosticFunctionName(ctor.RawObject().Fn); name != "" {
+		if ctor.IsCallable() && ctor.RawObject().Class() != storage.ClassProxy {
+			if name := diagnosticFunctionName(ctor.RawObject().Fn()); name != "" {
 				return cx.NewString("#<" + name + ">")
 			}
 		}
@@ -125,7 +125,7 @@ func diagnosticFunctionName(fn *storage.Function) wtf8.String {
 		if prefix.Len() >= limit {
 			return prefix.String()[:limit]
 		}
-		fn = fn.Bound.Target.Fn
+		fn = fn.Bound.Target.Fn()
 	}
 	name := fn.NativeName()
 	if fn.Code != nil {

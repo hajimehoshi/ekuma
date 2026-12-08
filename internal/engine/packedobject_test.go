@@ -337,7 +337,7 @@ func TestPackedNumsPlainObject(t *testing.T) {
 		if !get("obj").Object().Raw().IsPackedNums() {
 			t.Fatal("obj: expected PackedNums")
 		}
-		fn := get("sum3").Object().Fn
+		fn := get("sum3").Object().Fn()
 		found, aliased, unroll := hasUnrollableIncGetIndex(fn.Code.Code)
 		if !found || aliased || !unroll {
 			t.Fatalf("sum3 unroll = (found=%t, aliased=%t, unroll=%t), want (true, false, true)", found, aliased, unroll)

@@ -189,7 +189,7 @@ func (cx *ExecutionContext) directEval(x storage.Value, site int) storage.Value 
 			if d.Local {
 				fn.Upvals[j] = cx.captureRegister(fr, int(d.Index))
 			} else {
-				fn.Upvals[j] = fr.cl.Fn.Upvals[d.Index]
+				fn.Upvals[j] = fr.cl.Fn().Upvals[d.Index]
 			}
 		}
 	}
@@ -315,7 +315,7 @@ func (cx *ExecutionContext) pushEvalScope() {
 
 // scopeThis returns the this value of a call of a function found in the dynamic scope s.
 func scopeThis(s storage.Value) storage.Value {
-	if s.RawObject().Class == storage.ClassEvalScope {
+	if s.RawObject().Class() == storage.ClassEvalScope {
 		return storage.Undefined
 	}
 	return s
@@ -326,7 +326,7 @@ func scopeThis(s storage.Value) storage.Value {
 // register fn of regs holds.
 func (cx *ExecutionContext) declareEvalVar(cl *storage.Object, key *storage.Object, depth int, regs []storage.Value, fn int) {
 	var o *storage.Object
-	for _, scopes := range [...][]*storage.Object{cx.frames[len(cx.frames)-1].scopes, cl.Fn.CapturedScopes()} {
+	for _, scopes := range [...][]*storage.Object{cx.frames[len(cx.frames)-1].scopes, cl.Fn().CapturedScopes()} {
 		if depth <= len(scopes) {
 			o = scopes[len(scopes)-depth]
 			break

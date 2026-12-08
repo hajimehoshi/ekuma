@@ -27,7 +27,7 @@ func DisplayString(v Value) string {
 	if o == NumberObject {
 		return string(numconv.NumberToString(v.n))
 	}
-	switch o.Kind {
+	switch o.kind {
 	case KindNull:
 		return "null"
 	case KindFalse:
@@ -43,7 +43,7 @@ func DisplayString(v Value) string {
 	case KindArray:
 		return "[object Array]"
 	}
-	if o.Fn != nil {
+	if o.fn != nil {
 		return "[object Function]"
 	}
 	return "[object Object]"

@@ -11,14 +11,14 @@ import (
 func (sp *Space) NewSymbol(desc wtf8.String, hasDesc bool) *Object {
 	if hasDesc {
 		return (&textTailObject{
-			Kind:  KindSymbol,
+			kind:  KindSymbol,
 			shape: sp.SymbolShape,
 			text:  desc,
-			tail:  objectTail{Ext: true},
+			tail:  objectTail{ext: true},
 		}).Init()
 	}
 	return newText(&textObject{
-		Kind:       KindSymbol,
+		kind:       KindSymbol,
 		shape:      sp.SymbolShape,
 		text:       desc,
 		objectTail: &zeroTail,
@@ -28,8 +28,8 @@ func (sp *Space) NewSymbol(desc wtf8.String, hasDesc bool) *Object {
 // NewPrivateName returns a new private name whose description is desc.
 func NewPrivateName(desc wtf8.String) *Object {
 	return newText(&textObject{
-		Kind:       KindSymbol,
-		Class:      ClassPrivateName,
+		kind:       KindSymbol,
+		class:      ClassPrivateName,
 		text:       desc,
 		objectTail: &zeroTail,
 	})

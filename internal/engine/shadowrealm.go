@@ -23,7 +23,7 @@ func (cx *ExecutionContext) NewShadowRealmObject(proto *storage.Object, target R
 // ValidateShadowRealmObject implements ValidateShadowRealmObject, and returns a [RealmRef]
 // for its shadow realm.
 func (cx *ExecutionContext) ValidateShadowRealmObject(o storage.Value) RealmRef {
-	if !o.IsObject() || o.RawObject().Class != storage.ClassShadowRealm {
+	if !o.IsObject() || o.RawObject().Class() != storage.ClassShadowRealm {
 		cx.ThrowTypeError("the receiver is not a ShadowRealm")
 	}
 	return RealmRef{cx: &o.RawObject().ExtState().(*realm).context}

@@ -140,7 +140,7 @@ func TestArrayBuilderPromotionStates(t *testing.T) {
 			if a.isPacked() {
 				t.Fatalf("kind=%d: small array unexpectedly packed", kind)
 			}
-			if a.Pinned&PinnedElems == 0 {
+			if a.pinned&PinnedElems == 0 {
 				t.Fatalf("kind=%d: small array does not use inline pinned elems", kind)
 			}
 		}
@@ -240,8 +240,8 @@ func TestPrependElementsPacked(t *testing.T) {
 		run := []Value{Number(1), Number(2), Number(3)}
 		a1 := r.NewArrayOfConstants(run)
 		a2 := r.NewArrayOfConstants(run)
-		if a1.Pinned&SharedElems == 0 || !a1.isPackedNums() {
-			t.Fatalf("expected shared PackedNums, pinned=%v", a1.Pinned)
+		if a1.pinned&SharedElems == 0 || !a1.isPackedNums() {
+			t.Fatalf("expected shared PackedNums, pinned=%v", a1.pinned)
 		}
 		n, ok := r.PrependElements(a1, []Value{Number(0)})
 		if !ok || n != 4 || !a1.isPackedNums() {

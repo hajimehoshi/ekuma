@@ -263,7 +263,7 @@ func (s *Shape) StringKeys() []PropKey {
 	if s.Private {
 		keys := make([]PropKey, 0, len(s.Order))
 		for _, k := range s.Order {
-			if k != nil && k.Kind == KindString {
+			if k != nil && k.kind == KindString {
 				keys = append(keys, NamedKey(k))
 			}
 		}
@@ -387,7 +387,7 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 		Key:       key,
 		Flags:     flags,
 		Count:     s.Count + 1,
-		plainData: s.plainData && flags == FlagsData && key.Kind == KindString,
+		plainData: s.plainData && flags == FlagsData && key.kind == KindString,
 		transSlot: transSlot,
 	}
 	if t.Count <= smallShapeSize {
@@ -550,7 +550,7 @@ func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
 	if s.Private {
 		t.Order = slices.Clone(s.Order)
 		for k, p := range s.Table {
-			if seal && k.Class != ClassPrivateName {
+			if seal && k.class != ClassPrivateName {
 				p.Flags &^= FlagConfigurable
 				if freeze && p.Flags&FlagAccessor == 0 {
 					p.Flags &^= FlagWritable
@@ -569,7 +569,7 @@ func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
 		idx := cur.Count - 1
 		order[idx] = cur.Key
 		f := cur.Flags
-		if seal && cur.Key.Class != ClassPrivateName {
+		if seal && cur.Key.class != ClassPrivateName {
 			f &^= FlagConfigurable
 			if freeze && f&FlagAccessor == 0 {
 				f &^= FlagWritable
@@ -583,7 +583,7 @@ func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
 	for _, e := range cur.Small {
 		order[e.Slot] = e.Key
 		f := e.Flags
-		if seal && e.Key.Class != ClassPrivateName {
+		if seal && e.Key.class != ClassPrivateName {
 			f &^= FlagConfigurable
 			if freeze && f&FlagAccessor == 0 {
 				f &^= FlagWritable
@@ -596,7 +596,7 @@ func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
 	}
 	for key, p := range cur.Table {
 		order[p.Slot] = key
-		if seal && key.Class != ClassPrivateName {
+		if seal && key.class != ClassPrivateName {
 			p.Flags &^= FlagConfigurable
 			if freeze && p.Flags&FlagAccessor == 0 {
 				p.Flags &^= FlagWritable
@@ -612,7 +612,7 @@ func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
 // unless o is an ordinary object that has no elements and no sparse storage, is not a global
 // object, and has at most [PollInterval] properties.
 func (o *Object) SealOrFreezePlain(frozen bool) bool {
-	if o.Kind != KindObject || o.Class != ClassObject || o.flags&(ObjExotic|ObjSparse) != 0 || len(o.elems) != 0 || o.Pinned&PinnedGlobalSlots != 0 {
+	if o.kind != KindObject || o.class != ClassObject || o.flags&(ObjExotic|ObjSparse) != 0 || len(o.elems) != 0 || o.pinned&PinnedGlobalSlots != 0 {
 		return false
 	}
 	s := o.shape
@@ -629,7 +629,7 @@ func (o *Object) SealOrFreezePlain(frozen bool) bool {
 	}
 	changedWritable := false
 	for k, p := range s.Table {
-		if k.Class == ClassPrivateName {
+		if k.class == ClassPrivateName {
 			continue
 		}
 		f := p.Flags &^ FlagConfigurable

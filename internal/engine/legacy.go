@@ -34,7 +34,7 @@ func (cx *ExecutionContext) FunctionArguments(f storage.Value) storage.Value {
 // function.
 func (cx *ExecutionContext) innermostCall(f storage.Value) int {
 	o := f.RawObject()
-	if o == nil || o.Fn == nil || o.Fn.Code == nil || !o.Fn.Code.LegacyCallerArguments {
+	if o == nil || o.Fn() == nil || o.Fn().Code == nil || !o.Fn().Code.LegacyCallerArguments {
 		cx.ThrowTypeError("'caller' and 'arguments' are only available on non-strict functions")
 	}
 	i := len(cx.frames) - 1

@@ -141,7 +141,7 @@ type job struct {
 
 // IsPromise implements IsPromise.
 func IsPromise(v storage.Value) bool {
-	return v.IsObject() && v.RawObject().Class == storage.ClassPromise
+	return v.IsObject() && v.RawObject().Class() == storage.ClassPromise
 }
 
 // PromiseStateOf returns the [[PromiseState]] and the [[PromiseResult]] of the promise p.
@@ -300,7 +300,7 @@ func (ag *agent) CapabilityReject(c *PromiseCapability) storage.Value {
 func (c *PromiseCapability) resolvingRealm() *storage.RealmPart {
 	if c.resolve != nil {
 		// A thenable job creates its own resolving functions in the job's realm.
-		return c.resolve.Fn.Info.Realm
+		return c.resolve.Fn().Info.Realm
 	}
 	return c.promise.CreationRealm()
 }

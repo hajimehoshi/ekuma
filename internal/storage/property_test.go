@@ -20,15 +20,15 @@ func newTestRealmPart() *RealmPart {
 
 func makeMixedObject(r *RealmPart, nElems, nSlots int) *Object {
 	o := (&PropertyObject{
-		Kind:  KindObject,
+		kind:  KindObject,
 		shape: r.Shapes.Object,
 	}).Init()
 	for range nElems {
-		o.AppendElem(ObjectValue((&PropertyObject{Kind: KindObject, shape: r.Shapes.Object}).Init()))
+		o.AppendElem(ObjectValue((&PropertyObject{kind: KindObject, shape: r.Shapes.Object}).Init()))
 	}
 	for i := range nSlots {
 		k := r.Intern(wtf8.String("p" + strconv.Itoa(i)))
-		v := ObjectValue((&PropertyObject{Kind: KindObject, shape: r.Shapes.Object}).Init())
+		v := ObjectValue((&PropertyObject{kind: KindObject, shape: r.Shapes.Object}).Init())
 		o.shape = o.shape.With(k, FlagsData)
 		o.AppendSlot(v)
 	}
@@ -53,8 +53,8 @@ func TestSharedElemsSlotsPinnedOnCopy(t *testing.T) {
 		if !ok {
 			t.Fatal("CloneOrdinaryObject returned false")
 		}
-		if cloned.Pinned&(PinnedSlots|PinnedElems) != PinnedSlots|PinnedElems {
-			t.Fatalf("Pinned = %#x, want PinnedSlots|PinnedElems set", cloned.Pinned)
+		if cloned.pinned&(PinnedSlots|PinnedElems) != PinnedSlots|PinnedElems {
+			t.Fatalf("Pinned = %#x, want PinnedSlots|PinnedElems set", cloned.pinned)
 		}
 		oldSlots := cloned.slotsSlice()
 		oldElems := cloned.elems
@@ -72,8 +72,8 @@ func TestSharedElemsSlotsPinnedOnCopy(t *testing.T) {
 		if !ok {
 			t.Fatal("CloneOrdinaryObject returned false")
 		}
-		if cloned.Pinned&(PinnedSlots|PinnedElems) != PinnedSlots|PinnedElems {
-			t.Fatalf("Pinned = %#x, want PinnedSlots|PinnedElems set", cloned.Pinned)
+		if cloned.pinned&(PinnedSlots|PinnedElems) != PinnedSlots|PinnedElems {
+			t.Fatalf("Pinned = %#x, want PinnedSlots|PinnedElems set", cloned.pinned)
 		}
 		oldSlots := cloned.slotsSlice()
 		oldElems := cloned.elems
@@ -86,14 +86,14 @@ func TestSharedElemsSlotsPinnedOnCopy(t *testing.T) {
 	t.Run("TakeDataProperties_combined", func(t *testing.T) {
 		src := makeMixedObject(r, 4, 8)
 		dst := (&PropertyObject{
-			Kind:  KindObject,
+			kind:  KindObject,
 			shape: r.Shapes.Object,
 		}).Init()
 		if !dst.TakeDataProperties(src) {
 			t.Fatal("TakeDataProperties returned false")
 		}
-		if dst.Pinned&(PinnedSlots|PinnedElems) != PinnedSlots|PinnedElems {
-			t.Fatalf("Pinned = %#x, want PinnedSlots|PinnedElems set", dst.Pinned)
+		if dst.pinned&(PinnedSlots|PinnedElems) != PinnedSlots|PinnedElems {
+			t.Fatalf("Pinned = %#x, want PinnedSlots|PinnedElems set", dst.pinned)
 		}
 		oldSlots := dst.slotsSlice()
 		oldElems := dst.elems
@@ -109,8 +109,8 @@ func TestSharedElemsSlotsPinnedOnCopy(t *testing.T) {
 		if !dst.TakeDataProperties(src) {
 			t.Fatal("TakeDataProperties returned false")
 		}
-		if dst.Pinned&(PinnedSlots|PinnedElems) != PinnedSlots|PinnedElems {
-			t.Fatalf("Pinned = %#x, want PinnedSlots|PinnedElems set", dst.Pinned)
+		if dst.pinned&(PinnedSlots|PinnedElems) != PinnedSlots|PinnedElems {
+			t.Fatalf("Pinned = %#x, want PinnedSlots|PinnedElems set", dst.pinned)
 		}
 		oldSlots := dst.slotsSlice()
 		oldElems := dst.elems
@@ -129,7 +129,7 @@ func TestLeaveOverlapValidation(t *testing.T) {
 
 	t.Run("leaveSlots_panics_on_unpinned_overlap", func(t *testing.T) {
 		o := (&PropertyObject{
-			Kind:  KindObject,
+			kind:  KindObject,
 			shape: r.Shapes.Object,
 		}).Init()
 		buf := make([]Value, 6)
@@ -148,7 +148,7 @@ func TestLeaveOverlapValidation(t *testing.T) {
 
 	t.Run("leaveElems_panics_on_unpinned_overlap", func(t *testing.T) {
 		o := (&PropertyObject{
-			Kind:  KindObject,
+			kind:  KindObject,
 			shape: r.Shapes.Object,
 		}).Init()
 		buf := make([]Value, 6)

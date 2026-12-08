@@ -19,8 +19,8 @@ type closureObjectWith[U, C any] struct {
 	upvals U
 }
 
-// NewClosure returns an object with the function state of a new closure of p, whose upvalues are
-// nil, and the storage for its copied upvalues. The object is zero otherwise.
+// NewClosure returns a function object with the function state of a new closure of p, whose
+// upvalues are nil, and the storage for its copied upvalues.
 func NewClosure(p *FuncProto) (*Object, []Upvalue) {
 	if len(p.Upvals) == 0 && !p.IsMethod && !p.IsClassConstructor {
 		if p.plainFunction == nil {
@@ -31,25 +31,31 @@ func NewClosure(p *FuncProto) (*Object, []Upvalue) {
 			}
 		}
 		return (&PropertyObject{
-			Fn: p.plainFunction,
+			kind:  KindFunction,
+			class: ClassFunction,
+			flags: ObjExotic,
+			fn:    p.plainFunction,
 		}).Init(), nil
 	}
 	o, copies := newClosureObject(len(p.Upvals), p.Ncopied)
-	o.Fn.Code = p
-	o.Fn.Constructor = p.IsConstructor
-	o.Fn.ClassConstructor = p.IsClassConstructor
-	o.Fn.Derived = p.IsDerived
+	o.kind = KindFunction
+	o.class = ClassFunction
+	o.flags = ObjExotic
+	o.fn.Code = p
+	o.fn.Constructor = p.IsConstructor
+	o.fn.ClassConstructor = p.IsClassConstructor
+	o.fn.Derived = p.IsDerived
 	return o, copies
 }
 
 // OwnFunction gives o its own function state before an instance-specific change.
 func (o *Object) OwnFunction() *Function {
-	if o.Fn.shared {
-		f := *o.Fn
+	if o.fn.shared {
+		f := *o.fn
 		f.shared = false
-		o.Fn = &f
+		o.fn = &f
 	}
-	return o.Fn
+	return o.fn
 }
 
 // newClosureObject returns a zero object whose function state has n nil upvalues, and
@@ -93,7 +99,7 @@ func newClosureObject(n, ncopied int) (*Object, []Upvalue) {
 		c, upvals, copies = newLargeClosureObject(n, ncopied)
 	}
 	c.state.Upvals = upvals
-	c.Fn = &c.state
+	c.fn = &c.state
 	return c.Init(), copies
 }
 
@@ -197,23 +203,23 @@ func newLargeClosureObject(n, ncopied int) (*closureObject, []*Upvalue, []Upvalu
 // whose initial properties are implicit (see [RealmPart.FunctionShapeFor]).
 func NewFunctionObject(s *Shape, fn *Function) *Object {
 	return (&PropertyObject{
-		Kind:  KindFunction,
-		Class: ClassFunction,
+		kind:  KindFunction,
+		class: ClassFunction,
 		flags: ObjExotic,
 		shape: s,
-		Fn:    fn,
+		fn:    fn,
 	}).Init()
 }
 
 // InitFunction makes o, which must be zero, what [NewFunctionObject] returns, with the internal
 // state state.
 func (o *PropertyObject) InitFunction(s *Shape, fn *Function, state any) *Object {
-	o.Kind = KindFunction
-	o.Class = ClassFunction
+	o.kind = KindFunction
+	o.class = ClassFunction
 	o.flags = ObjExotic
 	o.shape = s
-	o.Fn = fn
-	o.Ext = state
+	o.fn = fn
+	o.ext = state
 	return o.Init()
 }
 
@@ -221,24 +227,24 @@ func (o *PropertyObject) InitFunction(s *Shape, fn *Function, state any) *Object
 // function state fn, none of whose properties are implicit. room, which is in the allocation of o,
 // is the storage of its properties.
 func (o *PropertyObject) InitMaterializedFunction(s *Shape, fn *Function, room []Value) *Object {
-	o.Kind = KindFunction
-	o.Class = ClassFunction
+	o.kind = KindFunction
+	o.class = ClassFunction
 	o.shape = s
-	o.Fn = fn
+	o.fn = fn
 	o.InitSlots(room[:0])
-	o.Pinned = PinnedSlots
+	o.pinned = PinnedSlots
 	return o.Init()
 }
 
 // MakeHTMLDDA gives the function object o the internal slot [[IsHTMLDDA]].
 func (o *Object) MakeHTMLDDA() {
-	o.Kind = KindHTMLDDA
+	o.kind = KindHTMLDDA
 }
 
 // Materialize creates the properties that a function has from the start but that are only
 // stored once something looks at them.
 func (r *RealmPart) Materialize(o *Object) {
-	if o.Fn.Materialized {
+	if o.fn.Materialized {
 		return
 	}
 	f := o.OwnFunction()
@@ -294,16 +300,16 @@ func (sp *Space) IsLazyKey(key *Object) bool {
 // NeedsFunctionIntrinsics reports whether Materialize(o) needs %Function% intrinsics
 // that are not initialized yet.
 func (o *Object) NeedsFunctionIntrinsics() bool {
-	if o.Fn == nil || o.Fn.Materialized || o.Fn.Code == nil {
+	if o.fn == nil || o.fn.Materialized || o.fn.Code == nil {
 		return false
 	}
-	c := o.Fn.Code
+	c := o.fn.Code
 	return c.LegacyCallerArguments && c.Realm.Intrinsics[IntrinsicFunctionArgumentsGetter] == nil
 }
 
 // OwnFunctionPrototypeSlot returns the own prototype slot of an ordinary function, or nil.
 func (r *RealmPart) OwnFunctionPrototypeSlot(ctor *Object, site *PropCache) *Value {
-	if ctor.Class != ClassFunction {
+	if ctor.class != ClassFunction {
 		return nil
 	}
 	if ctor.flags&ObjExotic != 0 {

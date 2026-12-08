@@ -110,6 +110,11 @@ var fastPathMethods = map[string]bool{
 	"RawBits":           true,
 
 	// The property storage of an object.
+	"Kind":          true,
+	"Class":         true,
+	"Pinned":        true,
+	"Fn":            true,
+	"Ext":           true,
 	"Shape":         true,
 	"Flags":         true,
 	"Length":        true,

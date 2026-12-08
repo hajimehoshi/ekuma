@@ -157,7 +157,7 @@ func (cx *ExecutionContext) makeAutoAccessor(k storage.Value) (backing, getter, 
 		cx.ThrowRangeError("invalid string length")
 	}
 	storageName := name
-	if k.RawObject().Class == storage.ClassPrivateName {
+	if k.RawObject().Class() == storage.ClassPrivateName {
 		storageName = k.RawObject().Text()
 	}
 	backing = storage.NewPrivateName(storageName + " accessor storage")
@@ -199,7 +199,7 @@ func (cx *ExecutionContext) PrivateSet(o storage.Value, name *storage.Object, v 
 // the decorators of the elements to the application of the decorators of the class F, and
 // returns the class that the decorators of the class returned.
 func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage.Object) storage.Value {
-	proto := f.Fn.Home
+	proto := f.Fn().Home
 
 	// Nothing has had access to F yet, so its [[Prototype]] is still constructorParent. Without
 	// a ClassHeritage it is %Function.prototype%, whose non-configurable, non-writable
@@ -273,7 +273,7 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 // appendElements appends the elements that the element e adds to an object to elems: the
 // private methods and accessors and the fields, including the backing storage of an auto-accessor.
 func (e *elementDef) appendElements(elems []storage.ClassElement) []storage.ClassElement {
-	private := !e.key.IsUndefined() && e.key.RawObject().Class == storage.ClassPrivateName
+	private := !e.key.IsUndefined() && e.key.RawObject().Class() == storage.ClassPrivateName
 	switch e.kind {
 	case bytecode.ElemMethod, bytecode.ElemGetter, bytecode.ElemSetter:
 		if private {
@@ -315,7 +315,7 @@ func (e *elementDef) appendElements(elems []storage.ClassElement) []storage.Clas
 // defineMethodProperty implements DefineMethodProperty for the method, getter, setter or
 // auto-accessor e of the class with the home object home.
 func (cx *ExecutionContext) defineMethodProperty(home *storage.Object, e *elementDef) {
-	if !e.key.IsUndefined() && e.key.RawObject().Class == storage.ClassPrivateName {
+	if !e.key.IsUndefined() && e.key.RawObject().Class() == storage.ClassPrivateName {
 		return
 	}
 	var d storage.PropDesc
@@ -495,7 +495,7 @@ func (cx *ExecutionContext) createDecoratorContextObject(kind int, name storage.
 	}
 	def("kind", cx.NewString(kindStr))
 	if !isClass {
-		private := !name.IsUndefined() && name.RawObject().Class == storage.ClassPrivateName
+		private := !name.IsUndefined() && name.RawObject().Class() == storage.ClassPrivateName
 		if private {
 			def("name", cx.NewString("#"+name.RawObject().Text()))
 		} else {
@@ -563,7 +563,7 @@ type decoratorAccess struct {
 
 // private reports whether the name is a private name.
 func (a *decoratorAccess) private() bool {
-	return !a.name.IsUndefined() && a.name.RawObject().Class == storage.ClassPrivateName
+	return !a.name.IsUndefined() && a.name.RawObject().Class() == storage.ClassPrivateName
 }
 
 // checkDecoratorAccessObject throws when o, which a decorator access function was called for, is

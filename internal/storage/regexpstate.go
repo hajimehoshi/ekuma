@@ -41,12 +41,12 @@ type RegExpSite struct {
 
 // IsRegExpObject reports whether o is a RegExp object.
 func (o *Object) IsRegExpObject() bool {
-	return o.Class == ClassRegExp
+	return o.class == ClassRegExp
 }
 
 // RegExpState returns the internal state of a RegExp object, or (nil, false) for other classes.
 func (o *Object) RegExpState() (*RegExpState, bool) {
-	if o.Class != ClassRegExp {
+	if o.class != ClassRegExp {
 		return nil, false
 	}
 	return o.ExtState().(*RegExpState), true
