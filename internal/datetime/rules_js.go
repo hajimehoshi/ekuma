@@ -5,6 +5,7 @@ package datetime
 
 import (
 	"strings"
+	"sync"
 	"syscall/js"
 	"time"
 	_ "time/tzdata" // Supply zone rules on hosts without a zoneinfo filesystem.
@@ -90,12 +91,20 @@ func localZoneName() string {
 	return "UTC"
 }
 
+var (
+	defaultHostZoneOnce sync.Once
+	defaultHostZoneID   string
+)
+
 func platformZoneName(tz TimeZone) string {
 	switch z := tz.(type) {
 	case intlZone:
 		return z.loc.String()
 	case jsZone:
-		return hostZoneID("")
+		defaultHostZoneOnce.Do(func() {
+			defaultHostZoneID = hostZoneID("")
+		})
+		return defaultHostZoneID
 	}
 	return ""
 }
