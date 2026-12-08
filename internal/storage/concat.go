@@ -318,20 +318,16 @@ func (r *RealmPart) NewConcatenatedString(s wtf8.String, count ConcatCount) Valu
 
 // NewTailString returns the string s with flags as the tail of sb.
 func (r *RealmPart) NewTailString(s wtf8.String, flags uint8, sb *StringBuf) Value {
-	if len(r.tailSlab) == 0 {
-		r.tailSlab = make([]textObject, 64)
+	return Value{
+		O: newText(&textObject{
+			Kind:       KindString,
+			flags:      flags,
+			shape:      r.Shapes.String,
+			text:       s,
+			builder:    unsafe.Pointer(sb),
+			objectTail: &zeroTail,
+		}),
 	}
-	t := &r.tailSlab[0]
-	r.tailSlab = r.tailSlab[1:]
-	*t = textObject{
-		Kind:       KindString,
-		flags:      flags,
-		shape:      r.Shapes.String,
-		text:       s,
-		builder:    unsafe.Pointer(sb),
-		objectTail: &zeroTail,
-	}
-	return Value{O: newText(t)}
 }
 
 // ExtendTailASCII appends the unreversed ASCII string b to the ASCII builder tail a and returns

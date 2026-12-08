@@ -48,9 +48,6 @@ type RealmPart struct {
 
 	LegacyRegExp legacyRegExpStatics
 
-	// tailSlab amortizes textObject header allocations for builder tail strings.
-	tailSlab []textObject
-
 	// Space is the space of the agent of the realm.
 	*Space
 
