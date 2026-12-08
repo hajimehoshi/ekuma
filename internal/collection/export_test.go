@@ -154,7 +154,7 @@ func (t *Table) checkIndex() error {
 				at, ok = t.strs[e.key.Str()]
 			} else {
 				objs++
-				at, ok = t.objs[e.key.Object()]
+				at, ok = t.objs[objKey(e.key)]
 			}
 			if !ok || int(at) != i {
 				return fmt.Errorf("a map locates the entry %d at %d, found: %t", i, at, ok)

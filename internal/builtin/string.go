@@ -202,7 +202,7 @@ func stringConstructor(cx *engine.ExecutionContext, this storage.Value, args []s
 		s = cx.ToStringValue(args[0])
 	}
 	if nt := cx.GetNewTarget(); nt != nil {
-		return storage.ObjectValue(cx.NewStringObject(s.Object(), cx.GetPrototypeFromConstructor(nt, storage.IntrinsicStringPrototype)))
+		return storage.ObjectValue(cx.NewStringObject(s, cx.GetPrototypeFromConstructor(nt, storage.IntrinsicStringPrototype)))
 	}
 	return s
 }

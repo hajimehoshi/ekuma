@@ -92,8 +92,7 @@ func IsEnteredRealm(r *Realm) bool {
 
 // ObjectCreationRealm returns the host realm of the object or string v, or nil if it has none.
 func ObjectCreationRealm(v Value) *Realm {
-	o := v.value.Object()
-	cx := engine.CreationContext(o)
+	cx := engine.ValueCreationContext(v.value)
 	if cx == nil {
 		return nil
 	}

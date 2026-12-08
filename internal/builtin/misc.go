@@ -304,7 +304,7 @@ func symbolKeyFor(cx *engine.ExecutionContext, this storage.Value, args []storag
 	if !s.IsSymbol() {
 		cx.ThrowTypeError(cx.DisplayString(s) + " is not a symbol")
 	}
-	key, ok := cx.KeyForSymbol(s.Object())
+	key, ok := cx.KeyForSymbol(s.Symbol())
 	if !ok {
 		return storage.Undefined
 	}

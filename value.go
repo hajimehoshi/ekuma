@@ -260,7 +260,7 @@ func (v Value) vm(method string) (*VM, error) {
 // resultContext returns the execution context in which to localize shared strings
 // returned or thrown by an operation on v.
 func (v Value) resultContext(fallback *engine.ExecutionContext) *engine.ExecutionContext {
-	if cx := engine.CreationContext(v.value.Object()); cx != nil {
+	if cx := engine.ValueCreationContext(v.value); cx != nil {
 		return cx
 	}
 	return fallback

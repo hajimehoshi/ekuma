@@ -129,15 +129,20 @@ func ObjectValue(o *Object) Value {
 	return v
 }
 
-// Object returns the object, string, symbol or BigInt that v is. It returns nil for a number
-// or undefined, and one shared object for null, for each boolean, and for every BigInt that
-// fits in an int64.
-// For primitive strings, the returned object's identity is not guaranteed.
+// Object returns the JavaScript object that v is, or nil if v is not an object.
 func (v Value) Object() *Object {
-	if v.IsNumber() {
-		return nil
+	if v.O != nil && v.O.Kind >= KindFirstObject {
+		return v.O
 	}
-	return v.StringObject()
+	return nil
+}
+
+// Symbol returns the symbol that v is, or nil if v is not a symbol.
+func (v Value) Symbol() *Object {
+	if v.O != nil && v.O.Kind == KindSymbol {
+		return v.O
+	}
+	return nil
 }
 
 // Number returns the number v. v must be a number.

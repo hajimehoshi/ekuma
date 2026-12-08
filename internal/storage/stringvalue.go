@@ -351,7 +351,9 @@ func (v Value) stringLengthSlow() int {
 	return v.O.StringLength()
 }
 
-func (v Value) StringObject() *Object {
+// MaterializeString returns a heap object for the string v, allocating one if v is a
+// non-interned short string. v must be a string.
+func (v Value) MaterializeString() *Object {
 	if !v.IsShortString() || v.O.flags&ObjInterned != 0 {
 		return v.O
 	}

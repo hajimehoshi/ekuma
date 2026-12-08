@@ -204,7 +204,7 @@ func (cx *ExecutionContext) ToObject(v storage.Value) *storage.Object {
 	case storage.KindFalse, storage.KindTrue:
 		return storage.NewObjectWithState(cx.ShapeFor(cx.Intrinsic(storage.IntrinsicBooleanPrototype)), storage.ClassBoolean, o.Kind == storage.KindTrue)
 	case storage.KindString:
-		return cx.NewStringObject(v.StringObject(), cx.Intrinsic(storage.IntrinsicStringPrototype))
+		return cx.NewStringObject(v, cx.Intrinsic(storage.IntrinsicStringPrototype))
 	case storage.KindSymbol:
 		return storage.NewObjectWithState(cx.ShapeFor(cx.Intrinsic(storage.IntrinsicSymbolPrototype)), storage.ClassSymbol, o)
 	case storage.KindBigInt:
@@ -214,9 +214,10 @@ func (cx *ExecutionContext) ToObject(v storage.Value) *storage.Object {
 }
 
 // NewStringObject returns the String object that wraps the string s.
-func (cx *ExecutionContext) NewStringObject(s *storage.Object, proto *storage.Object) *storage.Object {
-	w := storage.NewObjectWithState(cx.ShapeFor(proto), storage.ClassString, s)
-	cx.Add(w, cx.Key(storage.KeyLength), storage.Number(float64(s.StringLength())), 0)
+func (cx *ExecutionContext) NewStringObject(s storage.Value, proto *storage.Object) *storage.Object {
+	so := s.MaterializeString()
+	w := storage.NewObjectWithState(cx.ShapeFor(proto), storage.ClassString, so)
+	cx.Add(w, cx.Key(storage.KeyLength), storage.Number(float64(so.StringLength())), 0)
 	return w
 }
 

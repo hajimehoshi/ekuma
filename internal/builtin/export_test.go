@@ -19,7 +19,7 @@ func RegExpStringIteratorRefs(v storage.Value) (r, s *storage.Object, ok bool) {
 	}
 	var so *storage.Object
 	if !st.s.IsUndefined() {
-		so = st.s.Object()
+		so = st.s.MaterializeString()
 	}
 	return st.r, so, true
 }

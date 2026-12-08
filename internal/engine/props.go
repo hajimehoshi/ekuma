@@ -221,7 +221,7 @@ func (cx *ExecutionContext) protoStart(v storage.Value, key storage.PropKey) *st
 			return cx.Intrinsic(storage.IntrinsicStringPrototype)
 		}
 		if v.IsShortString() && o.Flags()&storage.ObjInterned == 0 {
-			o = v.StringObject()
+			o = v.MaterializeString()
 		}
 	}
 	return o

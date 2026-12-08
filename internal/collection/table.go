@@ -93,12 +93,39 @@ type Table struct {
 	gen *generation
 }
 
-// deletedKey is private to this package and cannot be supplied as a collection key.
-var deletedKey = new(storage.Object)
-
 // deletedEntry is what a deleted entry becomes.
 var deletedEntry = entry{
-	key: storage.ObjectValue(deletedKey),
+	key: storage.Hole,
+}
+
+var (
+	nullKey  = new(storage.Object)
+	falseKey = new(storage.Object)
+	trueKey  = new(storage.Object)
+)
+
+// objKey returns the identity map key for a value that is neither a number, a string, nor a BigInt.
+func objKey(k storage.Value) *storage.Object {
+	if o := k.Object(); o != nil {
+		return o
+	}
+	return objKeySlow(k)
+}
+
+func objKeySlow(k storage.Value) *storage.Object {
+	if s := k.Symbol(); s != nil {
+		return s
+	}
+	if k.IsNull() {
+		return nullKey
+	}
+	if k.IsBool() {
+		if storage.ToBoolean(k) {
+			return trueKey
+		}
+		return falseKey
+	}
+	return nil
 }
 
 type entry struct {
@@ -114,7 +141,7 @@ type slot struct {
 }
 
 func (e *entry) deleted() bool {
-	return !e.key.IsString() && e.key.Object() == deletedKey
+	return e.key.IsHole()
 }
 
 // entryAt returns the entry at the index i of the storage small or blocks of a table.
@@ -256,7 +283,7 @@ func (t *Table) find(k storage.Value) int {
 	if k.IsString() {
 		i, ok = t.strs[k.Str()]
 	} else {
-		i, ok = t.objs[k.Object()]
+		i, ok = t.objs[objKey(k)]
 	}
 	if !ok {
 		return -1
@@ -304,7 +331,7 @@ func (t *Table) mapIndex(k storage.Value, i int) {
 	if t.objs == nil {
 		t.objs = map[*storage.Object]int32{}
 	}
-	t.objs[k.Object()] = int32(i)
+	t.objs[objKey(k)] = int32(i)
 }
 
 // mapUnindex forgets the location of the key k, which the slots do not locate.
@@ -313,7 +340,7 @@ func (t *Table) mapUnindex(k storage.Value) {
 		delete(t.strs, k.Str())
 		return
 	}
-	delete(t.objs, k.Object())
+	delete(t.objs, objKey(k))
 }
 
 // mix mixes a and b into a hash.
@@ -514,9 +541,9 @@ func (t *Table) scan(k storage.Value) int {
 			}
 		}
 	default:
-		o := k.Object()
+		o := objKey(k)
 		for i := range entries {
-			if e := &entries[i]; !e.deleted() && !e.key.IsNumber() && !e.key.IsString() && e.key.Object() == o {
+			if e := &entries[i]; !e.deleted() && !e.key.IsNumber() && !e.key.IsString() && !e.key.IsBigInt() && objKey(e.key) == o {
 				return i
 			}
 		}

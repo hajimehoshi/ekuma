@@ -249,7 +249,11 @@ func weakRefConstructor(cx *engine.ExecutionContext, this storage.Value, args []
 	target := arg(args, 0)
 	requireHoldable(cx, target, "as WeakRef target")
 	r := cx.NewWeakRefObject(cx.GetPrototypeFromConstructor(nt, storage.IntrinsicWeakRefPrototype), target)
-	cx.AddToKeptObjects(target.Object())
+	o := target.Object()
+	if o == nil {
+		o = target.Symbol()
+	}
+	cx.AddToKeptObjects(o)
 	return storage.ObjectValue(r)
 }
 

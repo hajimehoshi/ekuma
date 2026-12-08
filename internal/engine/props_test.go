@@ -14,7 +14,7 @@ import (
 
 func TestPrimitiveElements(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
-	o := cx.NewString("abc").Object()
+	o := cx.NewString("abc").MaterializeString()
 	if _, ok := storage.Element(o, 0); ok {
 		t.Error("Element reported a stored element for a primitive")
 	}
@@ -270,13 +270,13 @@ func TestObjectTagStringDoesNotCacheLongTags(t *testing.T) {
 	long := wtf8.String(make([]byte, 128))
 	v1 := cx.ObjectTagString(long)
 	v2 := cx.ObjectTagString(long)
-	if v1.Object() == v2.Object() {
+	if v1.MaterializeString() == v2.MaterializeString() {
 		t.Errorf("long Symbol.toStringTag was cached permanently in ObjectTagStrings")
 	}
 	short := wtf8.String("CustomTag")
 	s1 := cx.ObjectTagString(short)
 	s2 := cx.ObjectTagString(short)
-	if s1.Object() != s2.Object() {
+	if s1.MaterializeString() != s2.MaterializeString() {
 		t.Errorf("short Symbol.toStringTag was not cached")
 	}
 }

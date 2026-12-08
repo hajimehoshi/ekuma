@@ -3984,7 +3984,7 @@ func TestInlineStringBoundaries(t *testing.T) {
 					t.Error("different payloads compare equal")
 				}
 			}
-			boxed := storage.ObjectValue(v.Object())
+			boxed := storage.ObjectValue(v.MaterializeString())
 			if !storage.IsStrictlyEqual(v, boxed) {
 				t.Error("materialized value differs")
 			}

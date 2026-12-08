@@ -41,7 +41,7 @@ func (cx *ExecutionContext) indexString(i uint32) storage.Value {
 		return v
 	}
 	v := cx.newIndexString(i)
-	o := v.StringObject()
+	o := v.MaterializeString()
 	o.SetArrayIndex(i)
 	v = storage.ObjectValue(o)
 	t[i] = v

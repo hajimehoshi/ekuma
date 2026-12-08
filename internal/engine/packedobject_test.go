@@ -115,7 +115,7 @@ func TestPackedNumsPlainObject(t *testing.T) {
 		if got := get("lit17").Number(); got != 27 {
 			t.Errorf("lit[17] = %v, want 27", got)
 		}
-		if got := string(get("litTag").Object().Str()); got != "ok" {
+		if got := string(get("litTag").Str()); got != "ok" {
 			t.Errorf("lit.tag = %q, want %q", got, "ok")
 		}
 		if got := get("cloned0").Number(); got != 100.5 || get("cloned20").Number() != 200 || get("clonedE").Number() != 50 {
@@ -123,7 +123,7 @@ func TestPackedNumsPlainObject(t *testing.T) {
 				get("cloned0").Number(), get("cloned20").Number(), get("clonedE").Number())
 		}
 		wantKeys := "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,t,s,a,b,c,d,e"
-		if got := string(get("keys").Object().Str()); got != wantKeys {
+		if got := string(get("keys").Str()); got != wantKeys {
 			t.Errorf("Object.keys = %q, want %q", got, wantKeys)
 		}
 	})
@@ -179,7 +179,7 @@ func TestPackedNumsPlainObject(t *testing.T) {
 			"w2Res": `[19,true,"x"]`,
 		}
 		for name, want := range checks {
-			if got := string(get(name).Object().Str()); got != want {
+			if got := string(get(name).Str()); got != want {
 				t.Errorf("%s = %s, want %s", name, got, want)
 			}
 		}
@@ -217,7 +217,7 @@ func TestPackedNumsPlainObject(t *testing.T) {
 			t.Error("obj: expected unpacked after delete")
 		}
 		want := `[true,true,true,false,false,false,true,null,null,80,null,"bi","1,2,3,4,5,6,8,9,10,11,12,13,14,15,16,name","1,2,3,4,5,6,8,9,10,11,12,13,14,15,16,name"]`
-		if got := string(get("res").Object().Str()); got != want {
+		if got := string(get("res").Str()); got != want {
 			t.Errorf("res = %s, want %s", got, want)
 		}
 	})
@@ -304,7 +304,7 @@ func TestPackedNumsPlainObject(t *testing.T) {
 			t.Error("afterDirty: expected boxed storage while ProtoElemsDirty is true")
 		}
 		want := `[55,777,true,false,103,999,103,888,false,["set20:123","set20:456","objProtoSet20:321","objProtoSet20:654"]]`
-		if got := string(get("summary").Object().Str()); got != want {
+		if got := string(get("summary").Str()); got != want {
 			t.Errorf("summary = %s, want %s", got, want)
 		}
 	})
@@ -343,10 +343,10 @@ func TestPackedNumsPlainObject(t *testing.T) {
 			t.Fatalf("sum3 unroll = (found=%t, aliased=%t, unroll=%t), want (true, false, true)", found, aliased, unroll)
 		}
 		// 100 + 1.5 + 11.5 + 21.5 = 134.5
-		if got := string(get("inBounds").Object().Str()); got != `[134.5,1,11,21,"plain"]` {
+		if got := string(get("inBounds").Str()); got != `[134.5,1,11,21,"plain"]` {
 			t.Errorf("inBounds = %s, want [134.5,1,11,21,\"plain\"]", got)
 		}
-		if got := string(get("outOfBounds").Object().Str()); got != `[null,1,11,30,"plain"]` {
+		if got := string(get("outOfBounds").Str()); got != `[null,1,11,30,"plain"]` {
 			t.Errorf("outOfBounds = %s, want [null,1,11,30,\"plain\"]", got)
 		}
 	})
@@ -445,22 +445,22 @@ func TestBoxedGetIndexBitwiseFusionAndPostIncDiscard(t *testing.T) {
 		t.Error("expected backward-filled arrays to exercise boxed elems path")
 	}
 	// sum_{k=0..25} ((k+7) + k) = 2*(25*26/2) + 26*7 = 650 + 182 = 832.
-	if got := string(get("rBoxed").Object().Str()); got != `[832,26,26]` {
+	if got := string(get("rBoxed").Str()); got != `[832,26,26]` {
 		t.Errorf("rBoxed = %s, want [832,26,26]", got)
 	}
 	if got := get("wSum").Number(); got != 832 {
 		t.Errorf("wSum = %v, want 832", got)
 	}
-	if got := string(get("rMixed").Object().Str()); got != `[[52,291],[224,-2],[0,-134217728],[85,5],[0,0],[255,134217727]]` {
+	if got := string(get("rMixed").Str()); got != `[[52,291],[224,-2],[0,-134217728],[85,5],[0,0],[255,134217727]]` {
 		t.Errorf("rMixed = %s", got)
 	}
-	if got := string(get("grow").Object().Str()); got != `[1,2.5,2,1,43981,0,13398]` {
+	if got := string(get("grow").Str()); got != `[1,2.5,2,1,43981,0,13398]` {
 		t.Errorf("grow = %s, want [1,2.5,2,1,43981,0,13398]", got)
 	}
-	if got := string(get("rGet").Object().Str()); got != `[[5,1],[0,2],[0,6],[5,1],[21,1]]` {
+	if got := string(get("rGet").Str()); got != `[[5,1],[0,2],[0,6],[5,1],[21,1]]` {
 		t.Errorf("rGet = %s, want [[5,1],[0,2],[0,6],[5,1],[21,1]]", got)
 	}
-	if got := string(get("rLive").Object().Str()); got != `[10,0,1,1,2,171]` {
+	if got := string(get("rLive").Str()); got != `[10,0,1,1,2,171]` {
 		t.Errorf("rLive = %s, want [10,0,1,1,2,171]", got)
 	}
 }

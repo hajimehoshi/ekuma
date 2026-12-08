@@ -165,6 +165,15 @@ func CreationContext(o *storage.Object) *ExecutionContext {
 	return nil
 }
 
+// ValueCreationContext returns the creation realm's context for the object or string v,
+// or nil if v has none.
+func ValueCreationContext(v storage.Value) *ExecutionContext {
+	if !v.IsObject() && !v.IsString() {
+		return nil
+	}
+	return CreationContext(v.O)
+}
+
 // IsEnteredRealm reports whether the execution realm is the agent's entered realm.
 func (cx *ExecutionContext) IsEnteredRealm() bool {
 	return cx.realm == cx.enteredRealm
