@@ -238,16 +238,16 @@ func TestReadNamedSlotDoesNotDisplaceCacheOnUncachedPaths(t *testing.T) {
 
 	cx.ReadNamedSlot(a, a, pa, &c)
 	cx.ReadNamedSlot(b, b, pb, &c)
-	if c.Shape != b.Shape() || c.Second.Shape != a.Shape() || c.Reads != nil {
-		t.Fatalf("unexpected initial cache state: shape=%p second=%p reads=%p", c.Shape, c.Second.Shape, c.Reads)
+	if c.Shape() != b.Shape() || c.Second().Shape() != a.Shape() || c.Poly() != nil {
+		t.Fatalf("unexpected initial cache state: shape=%p second=%p poly=%p", c.Shape(), c.Second().Shape(), c.Poly())
 	}
 
 	val, getter, displaced := cx.ReadNamedSlot(cObj, proto, pc, &c)
 	if !val.IsUndefined() || getter != nil || displaced {
 		t.Errorf("ReadNamedSlot on inherited setter-only accessor = (%v, %v, %v), want (undefined, nil, false)", val, getter, displaced)
 	}
-	if c.Shape != b.Shape() || c.Second.Shape != a.Shape() || c.Reads != nil {
-		t.Errorf("uncached ReadNamedSlot corrupted cache: shape=%p second=%p reads=%p", c.Shape, c.Second.Shape, c.Reads)
+	if c.Shape() != b.Shape() || c.Second().Shape() != a.Shape() || c.Poly() != nil {
+		t.Errorf("uncached ReadNamedSlot corrupted cache: shape=%p second=%p poly=%p", c.Shape(), c.Second().Shape(), c.Poly())
 	}
 }
 

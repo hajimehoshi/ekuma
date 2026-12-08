@@ -19,7 +19,7 @@ func FunctionSourceText(f *storage.Object) wtf8.String {
 	}
 	name := fn.NativeName()
 	if code := fn.Code(); code != nil {
-		name = code.Name
+		name = code.Name()
 	}
 	// The name is a PropertyName after at most one accessor word, and is left out when it is not.
 	n := string(name)
@@ -129,7 +129,7 @@ func diagnosticFunctionName(fn *storage.Function) wtf8.String {
 	}
 	name := fn.NativeName()
 	if code := fn.Code(); code != nil {
-		name = code.Name
+		name = code.Name()
 	}
 	end := wtf8.Seek(name, wtf8.Pos{}, limit-prefix.Len())
 	return prefix.String() + wtf8.Slice(name, wtf8.Pos{}, end)

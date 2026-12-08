@@ -657,7 +657,7 @@ func (ag *agent) newErrorData(e *storage.Object, msg string, frames, natives int
 		fr := &ag.frames[i]
 		c := storage.StackCall{
 			Fp:    fr.fp,
-			Name:  fr.fp.Name,
+			Name:  fr.fp.Name(),
 			Pc:    fr.pc,
 			IsNew: fr.newTarget != nil,
 		}

@@ -66,8 +66,12 @@ func TestExecutionContextBoundary(t *testing.T) {
 			owners: []string{"waiterListsOf", "compareAndAdd"},
 		},
 		useRule{
-			what:   "ScriptOrModule of linked code",
-			objs:   []types.Object{prog.field(t, "funcProto", "script")},
+			what: "ScriptOrModule of linked code",
+			objs: slices.Concat(
+				[]types.Object{prog.field(t, "funcProto", "script")},
+				prog.function(t, "FuncProto.Script"),
+				prog.function(t, "FuncProto.SetScript"),
+			),
 			owners: []string{"ExecutionContext.linkFunc", "scriptOrModuleOf"},
 		},
 	)

@@ -30,7 +30,7 @@ func (cx *ExecutionContext) throwReadOnly(v storage.Value, k storage.PropKey) {
 // callAt returns the index of the call instruction of fp that ends before pc, past its extra.
 func callAt(fp *storage.FuncProto, pc int) int {
 	pc--
-	for fp.Code[pc].Op == bytecode.OpExtra {
+	for fp.Code()[pc].Op == bytecode.OpExtra {
 		pc--
 	}
 	return pc
@@ -38,17 +38,17 @@ func callAt(fp *storage.FuncProto, pc int) int {
 
 // calleeName names the function that the call instruction at pc calls, for an error message.
 func (ag *agent) calleeName(fp *storage.FuncProto, pc int) wtf8.String {
-	target := fp.Code[pc].B
+	target := fp.Code()[pc].B
 	for j := pc - 1; j >= 0 && j >= pc-64; j-- {
-		in := fp.Code[j]
+		in := fp.Code()[j]
 		if in.Op == bytecode.OpExtra || in.A != target {
 			continue
 		}
 		switch in.Op {
 		case bytecode.OpGetProp, bytecode.OpGetPropChain, bytecode.OpGetPropAdd, bytecode.OpGetMethod:
-			return fp.Keys[in.C].Text()
+			return fp.Keys()[in.C].Text()
 		case bytecode.OpGetGlobal, bytecode.OpGetGlobalStrict:
-			return fp.Keys[in.B].Text()
+			return fp.Keys()[in.B].Text()
 		}
 		break
 	}
@@ -61,7 +61,7 @@ func (cx *ExecutionContext) throwNotCallable(fp *storage.FuncProto, pc int, regs
 	pc = callAt(fp, pc)
 	name := wtf8.ToValidUTF8(cx.calleeName(fp, pc))
 	if name == "" {
-		name = cx.DisplayString(regs[fp.Code[pc].B])
+		name = cx.DisplayString(regs[fp.Code()[pc].B])
 	}
 	cx.ThrowTypeError(name + " is not a function")
 }
@@ -72,7 +72,7 @@ func (cx *ExecutionContext) throwNotConstructor(fp *storage.FuncProto, pc int, r
 	pc = callAt(fp, pc)
 	name := wtf8.ToValidUTF8(cx.calleeName(fp, pc))
 	if name == "" {
-		name = cx.DisplayString(regs[fp.Code[pc].B])
+		name = cx.DisplayString(regs[fp.Code()[pc].B])
 	}
 	cx.ThrowTypeError(name + " is not a constructor")
 }
@@ -152,8 +152,7 @@ func (cx *ExecutionContext) resolveGlobal(key *storage.Object, c *storage.Global
 	_, lex := cx.realm.GlobalLex().Shape().Lookup(key)
 	if _, own := g.Shape().Lookup(key); lex || own {
 		if c != nil {
-			c.Holder = g
-			c.Shape = g.Shape()
+			c.SetGlobal(g, g.Shape())
 		}
 		return storage.Undefined
 	}
@@ -931,9 +930,7 @@ func (cx *ExecutionContext) defineFieldK(o *storage.Object, key *storage.Object,
 			old := o.Shape()
 			cx.Add(o, key, val, storage.FlagsData)
 			if !old.Private() && !o.Shape().Private() {
-				c.Shape = old
-				c.Kind = storage.CacheAdd
-				c.Next = o.Shape()
+				c.SetAdd(old, o.Shape(), 0)
 			}
 			return
 		}
@@ -944,9 +941,9 @@ func (cx *ExecutionContext) defineFieldK(o *storage.Object, key *storage.Object,
 // definePublicField implements CreateDataPropertyOrThrow for the public class field k of o.
 // c caches the shape transition of the field, whose key is always k.
 func (cx *ExecutionContext) definePublicField(o *storage.Object, k, val storage.Value, c *storage.PropCache) {
-	if o.IsPlainFieldTarget() && o.Shape() == c.Shape && c.Kind == storage.CacheAdd {
+	if o.IsPlainFieldTarget() && o.Shape() == c.Shape() && c.Kind() == storage.CacheAdd {
 		if validateExec {
-			cx.checkDefineHit(nil, 0, o, cx.ToPropertyKey(k).Key(), c.Next)
+			cx.checkDefineHit(nil, 0, o, cx.ToPropertyKey(k).Key(), c.Next())
 		}
 		c.AddTo(o, val)
 		return
@@ -1103,8 +1100,8 @@ func (cx *ExecutionContext) setupClass(ctor *storage.Object, parent storage.Valu
 	fn := ctor.StartMaterialized(cx.ShapeFor(ctorParent))
 	fn.SetHome(proto)
 	code := fn.Code()
-	cx.Add(ctor, cx.Key(storage.KeyLength), storage.Number(float64(code.Length)), storage.FlagConfigurable)
-	cx.Add(ctor, cx.Key(storage.KeyName), cx.NewString(code.Name), storage.FlagConfigurable)
+	cx.Add(ctor, cx.Key(storage.KeyLength), storage.Number(float64(code.Length())), storage.FlagConfigurable)
+	cx.Add(ctor, cx.Key(storage.KeyName), cx.NewString(code.Name()), storage.FlagConfigurable)
 	cx.Add(ctor, cx.Key(storage.KeyPrototype), storage.RawObjectValue(proto), 0)
 	cx.Add(proto, cx.Key(storage.KeyConstructor), storage.RawObjectValue(ctor), storage.FlagsHidden)
 	return proto
@@ -1161,16 +1158,16 @@ func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.V
 	}
 	base := cx.sp
 	if fn := f.Fn(); fn != nil && fn.Bound() == nil && fn.Info() == nil && !fn.IsClassConstructor() &&
-		!fn.Code().IsGenerator && !fn.Code().IsAsync && !cx.Interrupted() && len(cx.frames) < maxFrames {
+		!fn.Code().IsGenerator() && !fn.Code().IsAsync() && !cx.Interrupted() && len(cx.frames) < maxFrames {
 		// A plain closure gets its arguments written once, where its frame starts.
-		cx.ensureStack(base + n + fn.Code().Nregs + 1)
+		cx.ensureStack(base + n + fn.Code().Nregs() + 1)
 		if ta != nil {
 			storage.CopyTypedArrayTo(cx.stack[base:base+n], ta)
 		} else {
 			cx.CopyElementsTo(cx.stack[base:base+n], arr.RawObject())
 		}
 		cx.pushFrame(f, this, base, n, 0, false, nil)
-		r := cx.run(len(cx.frames)-1, fn.Code().Realm)
+		r := cx.run(len(cx.frames)-1, fn.Code().Realm())
 		cx.sp = base
 		return r, true
 	}
@@ -1208,12 +1205,12 @@ func (cx *ExecutionContext) callOnStack(f *storage.Object, this storage.Value, a
 	}
 	base := cx.sp
 	if fn := f.Fn(); fn != nil && fn.Bound() == nil && fn.Info() == nil && !fn.IsClassConstructor() &&
-		!fn.Code().IsGenerator && !fn.Code().IsAsync && !cx.Interrupted() && len(cx.frames) < maxFrames {
+		!fn.Code().IsGenerator() && !fn.Code().IsAsync() && !cx.Interrupted() && len(cx.frames) < maxFrames {
 		// A plain closure gets its arguments written once, where its frame starts.
-		cx.ensureStack(base + n + fn.Code().Nregs + 1)
+		cx.ensureStack(base + n + fn.Code().Nregs() + 1)
 		copy(cx.stack[base:], args)
 		cx.pushFrame(f, this, base, n, 0, false, nil)
-		r := cx.run(len(cx.frames)-1, fn.Code().Realm)
+		r := cx.run(len(cx.frames)-1, fn.Code().Realm())
 		cx.sp = base
 		return r
 	}
@@ -1251,19 +1248,19 @@ func (cx *ExecutionContext) callSlow(f *storage.Object, this storage.Value, args
 	}
 	c := fn.Code()
 	if fn.IsClassConstructor() && !isNew && newTarget == nil {
-		executionContextOf(c.Realm).ThrowTypeError("class constructor " + wtf8.ToValidUTF8(c.Name) + " cannot be invoked without 'new'")
+		executionContextOf(c.Realm()).ThrowTypeError("class constructor " + wtf8.ToValidUTF8(c.Name()) + " cannot be invoked without 'new'")
 	}
-	if c.IsGenerator || c.IsAsync {
+	if c.IsGenerator() || c.IsAsync() {
 		return cx.callCoroutine(f, this, args)
 	}
 	if len(cx.frames) >= maxFrames {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
 	base := cx.sp
-	cx.ensureStack(base + len(args) + c.Nregs + 1)
+	cx.ensureStack(base + len(args) + c.Nregs() + 1)
 	copy(cx.stack[base:], args)
 	cx.pushFrame(f, this, base, len(args), 0, isNew, newTarget)
-	r := cx.run(len(cx.frames)-1, c.Realm)
+	r := cx.run(len(cx.frames)-1, c.Realm())
 	cx.sp = base
 	return r
 }
@@ -1369,7 +1366,7 @@ func (cx *ExecutionContext) Construct(f *storage.Object, args []storage.Value, n
 	this := tdz
 	if !fn.IsDerived() {
 		proto := cx.GetPrototypeFromConstructor(newTarget, storage.IntrinsicObjectPrototype)
-		this = storage.RawObjectValue(storage.NewInstance(cx.ShapeForRealm(proto, fn.Code().Realm)))
+		this = storage.RawObjectValue(storage.NewInstance(cx.ShapeForRealm(proto, fn.Code().Realm())))
 	}
 	r := cx.callSlow(f, this, args, !fn.IsDerived(), newTarget)
 	if !r.IsObject() {

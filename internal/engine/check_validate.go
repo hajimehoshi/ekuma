@@ -117,7 +117,7 @@ func (ag *agent) checkStep(fp *storage.FuncProto, pc int, regs []storage.Value) 
 	c := &ag.checks
 	n := len(ag.frames) - 1
 	fr := &ag.frames[n]
-	if want := fr.fp.Nregs + 1; len(regs) != want {
+	if want := fr.fp.Nregs() + 1; len(regs) != want {
 		panic(validationFailure(fp, pc, fmt.Sprintf("register count is %d, want %d", len(regs), want)))
 	}
 	var first *storage.Value
@@ -152,7 +152,7 @@ func (ag *agent) checkStep(fp *storage.FuncProto, pc int, regs []storage.Value) 
 	s.valid = true
 	s.fp, s.base, s.gen, s.pc = fp, fr.base, fr.gen, pc
 	// The slot after the registers receives the results that the loop discards.
-	s.regs = append(s.regs[:0], regs[:fp.Nregs]...)
+	s.regs = append(s.regs[:0], regs[:fp.Nregs()]...)
 	if c.observe != nil {
 		c.observe(fp, pc)
 	}
@@ -329,7 +329,7 @@ func (ag *agent) checkIdleStack() {
 // registers regs. A dispatch may include a second instruction or continue at an exception handler.
 func (ag *agent) checkInstr(s *execStep, pc int, regs []storage.Value) {
 	regs = regs[:len(s.regs)]
-	code := s.fp.Code
+	code := s.fp.Code()
 	bad, reached := ag.fits(s, regs, pc, s.pc, -1)
 	if reached && bad < 0 {
 		return
@@ -460,7 +460,7 @@ func canFuse3(first, second, third bytecode.Instr) bool {
 }
 
 func (ag *agent) fits3(s *execStep, regs []storage.Value, to, first, second, third int) (bad int, reached bool) {
-	code := s.fp.Code
+	code := s.fp.Code()
 	if !bytecode.CanContinueAt(code, third, to) {
 		return -1, false
 	}
@@ -474,7 +474,7 @@ func (ag *agent) fits3(s *execStep, regs []storage.Value, to, first, second, thi
 }
 
 func (ag *agent) fitsRange(s *execStep, regs []storage.Value, to, first, last int) (bad int, reached bool) {
-	code := s.fp.Code
+	code := s.fp.Code()
 	if !bytecode.CanContinueAt(code, last, to) {
 		return -1, false
 	}
@@ -491,7 +491,7 @@ func (ag *agent) fitsRange(s *execStep, regs []storage.Value, to, first, last in
 // first alone when second is -1, can continue at to, and returns a register that they changed
 // without writing it, or -1. The registers of the frame were s.regs before and are regs after.
 func (ag *agent) fits(s *execStep, regs []storage.Value, to, first, second int) (bad int, reached bool) {
-	code := s.fp.Code
+	code := s.fp.Code()
 	var continues bool
 	last := first
 	if second < 0 {
@@ -539,14 +539,14 @@ func (ag *agent) hasOpenUpval(s *execStep, r int) bool {
 
 // validationFailure describes a failed check at pc.
 func validationFailure(fp *storage.FuncProto, pc int, msg string) string {
-	in := fp.Code[pc]
-	return fmt.Sprintf("engine: %s at %d of %s (%s): %s", in.Op, pc, fp.Name, fp.File, msg)
+	in := fp.Code()[pc]
+	return fmt.Sprintf("engine: %s at %d of %s (%s): %s", in.Op, pc, fp.Name(), fp.File, msg)
 }
 
 // checkActive checks that the active context is that of the running frame, whose code is fp.
 func (ag *agent) checkActive(fp *storage.FuncProto) {
-	if ag.active.realmPart != fp.Realm {
-		panic(fmt.Sprintf("engine: active context is not that of the running frame of %s", fp.Name))
+	if ag.active.realmPart != fp.Realm() {
+		panic(fmt.Sprintf("engine: active context is not that of the running frame of %s", fp.Name()))
 	}
 }
 

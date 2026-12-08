@@ -667,7 +667,7 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 			if err := fp.Func.Validate(); err != nil {
 				t.Errorf("%s: unfused Validate failed: %v", name, err)
 			}
-			for pc, in := range fp.Code {
+			for pc, in := range fp.Code() {
 				if in.FuseNext || in.FuseCompound || in.Flags&bytecode.FlagUnrollIncGetIndex != 0 {
 					t.Errorf("%s[%d]: fusion flag remained set: %+v", name, pc, in)
 				}
@@ -676,13 +676,13 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 					t.Errorf("%s[%d]: fused opcode %v was not demoted", name, pc, in.Op)
 				}
 			}
-			if fp.LeafKind != storage.LeafNone || fp.ReturnedProperty != nil || fp.SimpleCtor != nil || fp.ForwardCtor != nil || fp.SimpleNewWrapper != nil {
+			if fp.LeafKind() != storage.LeafNone || fp.ReturnedProperty() != nil || fp.SimpleCtor() != nil || fp.ForwardCtor() != nil || fp.SimpleNewWrapper() != nil {
 				t.Errorf("%s: shortcuts remained enabled: LeafKind=%v ReturnedProperty=%v SimpleCtor=%v ForwardCtor=%v SimpleNewWrapper=%v",
-					name, fp.LeafKind, fp.ReturnedProperty != nil, fp.SimpleCtor != nil, fp.ForwardCtor != nil, fp.SimpleNewWrapper != nil)
+					name, fp.LeafKind(), fp.ReturnedProperty() != nil, fp.SimpleCtor() != nil, fp.ForwardCtor() != nil, fp.SimpleNewWrapper() != nil)
 			}
 			if name == "mulSub" {
 				var hasMul bool
-				for _, in := range fp.Code {
+				for _, in := range fp.Code() {
 					if in.Op == bytecode.OpMul {
 						hasMul = true
 					}
@@ -702,20 +702,20 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 			fp.Prepare()
 			return fp
 		}
-		if getFP("leaf").LeafKind == storage.LeafNone {
+		if getFP("leaf").LeafKind() == storage.LeafNone {
 			t.Error("expected leaf to have LeafKind != LeafNone")
 		}
-		if getFP("retProp").ReturnedProperty == nil {
+		if getFP("retProp").ReturnedProperty() == nil {
 			t.Error("expected retProp to have ReturnedProperty != nil")
 		}
-		if getFP("Simple").SimpleCtor == nil {
+		if getFP("Simple").SimpleCtor() == nil {
 			t.Error("expected Simple to have SimpleCtor != nil")
 		}
-		if getFP("Fwd").ForwardCtor == nil {
+		if getFP("Fwd").ForwardCtor() == nil {
 			t.Error("expected Fwd to have ForwardCtor != nil")
 		}
 		var hasCloneFuse, hasUnrollFlag bool
-		for _, in := range getFP("clone").Code {
+		for _, in := range getFP("clone").Code() {
 			if in.Op == bytecode.OpNewObject && in.FuseNext {
 				hasCloneFuse = true
 			}
@@ -723,7 +723,7 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 		if !hasCloneFuse {
 			t.Error("expected clone to have OpNewObject with FuseNext=true")
 		}
-		for _, in := range getFP("unroll").Code {
+		for _, in := range getFP("unroll").Code() {
 			if in.Op == bytecode.OpIncGetIndex && in.Flags&bytecode.FlagUnrollIncGetIndex != 0 {
 				hasUnrollFlag = true
 			}
@@ -732,7 +732,7 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 			t.Error("expected unroll to have OpIncGetIndex with FlagUnrollIncGetIndex set")
 		}
 		var hasMulSub bool
-		for _, in := range getFP("mulSub").Code {
+		for _, in := range getFP("mulSub").Code() {
 			if in.Op == bytecode.OpMulSub {
 				hasMulSub = true
 			}

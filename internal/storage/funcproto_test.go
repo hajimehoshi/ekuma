@@ -21,26 +21,21 @@ type shortcutCode struct {
 
 // prepareShortcutCode returns a prepared FuncProto of c, linked as the engine links it.
 func prepareShortcutCode(c shortcutCode, keys []*storage.Object) *storage.FuncProto {
-	p := &storage.FuncProto{
-		Func: &bytecode.Func{
-			NumCaches:       len(keys),
-			NumGlobalCaches: 4,
-		},
-		Code:          c.code,
-		Keys:          keys,
-		Nparams:       c.nparams,
-		IsConstructor: c.ctor,
-		ThisReg:       -1,
-	}
-	if c.code[0].Op == bytecode.OpLoadThis {
-		p.ThisReg = c.code[0].A
-	}
+	p := storage.NewFuncProto(&bytecode.Func{
+		Code:            c.code,
+		Keys:            make([]wtf8.String, len(keys)),
+		NumParams:       c.nparams,
+		IsConstructor:   c.ctor,
+		NumCaches:       len(keys),
+		NumGlobalCaches: 4,
+	}, nil)
+	copy(p.Keys(), keys)
 	p.Prepare()
 	return p
 }
 
 func hasShortcut(p *storage.FuncProto) bool {
-	return p.LeafKind != storage.LeafNone || p.ReturnedProperty != nil || p.SimpleCtor != nil || p.ForwardCtor != nil || p.SimpleNewWrapper != nil
+	return p.LeafKind() != storage.LeafNone || p.ReturnedProperty() != nil || p.SimpleCtor() != nil || p.ForwardCtor() != nil || p.SimpleNewWrapper() != nil
 }
 
 // TestShortcutRegisterAliasing checks that code whose registers alias in a way the frameless

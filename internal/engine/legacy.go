@@ -34,7 +34,7 @@ func (cx *ExecutionContext) FunctionArguments(f storage.Value) storage.Value {
 // function.
 func (cx *ExecutionContext) innermostCall(f storage.Value) int {
 	o := f.RawObject()
-	if o == nil || o.Fn() == nil || o.Fn().Code() == nil || !o.Fn().Code().LegacyCallerArguments {
+	if o == nil || o.Fn() == nil || o.Fn().Code() == nil || !o.Fn().Code().LegacyCallerArguments() {
 		cx.ThrowTypeError("'caller' and 'arguments' are only available on non-strict functions")
 	}
 	i := len(cx.frames) - 1
@@ -48,7 +48,7 @@ func (cx *ExecutionContext) innermostCall(f storage.Value) int {
 // frames[i], which are not mapped to its parameters.
 func (cx *ExecutionContext) callArguments(i int) *storage.Object {
 	fr := &cx.frames[i]
-	params := cx.frameRegs(fr)[:min(fr.argc, fr.fp.Nparams)]
+	params := cx.frameRegs(fr)[:min(fr.argc, fr.fp.Nparams())]
 	// The parameters now share their values with the arguments object.
 	for _, v := range params {
 		v.Seal()
@@ -80,7 +80,7 @@ func (ag *agent) callerOf(i int) storage.Value {
 		}
 	}
 	fp := ag.frames[j].fp
-	if fp.IsScript || fp.Strict || fp.IsGenerator || fp.IsAsync {
+	if fp.IsScript || fp.Strict() || fp.IsGenerator() || fp.IsAsync() {
 		return storage.Null
 	}
 	return storage.RawObjectValue(ag.frames[j].cl)

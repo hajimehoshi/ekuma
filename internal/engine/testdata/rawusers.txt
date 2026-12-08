@@ -3,15 +3,6 @@
 
 # Store to raw storage, refer to it, or create objects, short strings or property keys from their parts.
 [stores]
-ExecutionContext.GetVCached PropCache.CacheEntry:ref PropCache.Second:ref
-ExecutionContext.defineFieldK CacheEntry.Kind:write CacheEntry.Next:write CacheEntry.Shape:write shape.lookup:read
-ExecutionContext.getNamed PropCache.CacheEntry:ref PropCache.Second:ref
-ExecutionContext.regExpLiteralMethodFast PropCache.CacheEntry:ref PropCache.Second:ref
-ExecutionContext.resolveGlobal GlobalCache.Holder:write GlobalCache.Shape:write shape.lookup:read
-ExecutionContext.setNamed CacheEntry.Epoch:write CacheEntry.Holder:write CacheEntry.Kind:write*2 CacheEntry.Next:write CacheEntry.Shape:write*2 CacheEntry.Slot:write
-agent.exec CacheEntry.Holder:write CacheEntry.Next:write PropCache.CacheEntry:ref*2 shape.lookup:read
-agent.execFast GlobalCache.Ref:write*2 PropCache.CacheEntry:ref*8 PropCache.Second:ref*6
-agent.execQuiet GlobalCache.Ref:write
 
 # Read properties without the guards of the property operations.
 [reads]
@@ -21,6 +12,7 @@ ExecutionContext.QueryOwnProperty shape.lookup:read
 ExecutionContext.checkGlobalDecl shape.lookup:read
 ExecutionContext.declareGlobalAnnexB shape.lookup:read
 ExecutionContext.defineClassElement Value.accessor:read shape.lookup:read
+ExecutionContext.defineFieldK shape.lookup:read
 ExecutionContext.defineMappedArgument shape.lookup:read
 ExecutionContext.definePrivate shape.lookup:read
 ExecutionContext.deleteMappedArgument shape.lookup:read
@@ -32,8 +24,10 @@ ExecutionContext.getOwnProperty shape.lookup:read
 ExecutionContext.getPrivate Value.accessor:read shape.lookup:read
 ExecutionContext.getProp shape.lookup:read
 ExecutionContext.readInstancePrototype Value.accessor:read
+ExecutionContext.resolveGlobal shape.lookup:read
 ExecutionContext.setArrayLength shape.lookup:read
 ExecutionContext.setFuncName shape.lookup:read
 ExecutionContext.setGlobal shape.lookup:read
 ExecutionContext.setPrivate Value.accessor:read shape.lookup:read
+agent.exec shape.lookup:read
 decoratorAccessHas shape.lookup:read

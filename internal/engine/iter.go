@@ -847,15 +847,15 @@ func (it *forIn) hasVisited(k storage.PropKey) bool {
 
 // templateObject returns the template object of a tagged template, creating it on first use.
 func (cx *ExecutionContext) templateObject(t *storage.TemplateSite) *storage.Object {
-	if t.Object != nil {
-		return t.Object
+	if o := t.Object(); o != nil {
+		return o
 	}
-	raw := cx.NewTemplateArray(t.Raw)
+	raw := cx.NewTemplateArray(t.Raw())
 	raw.MakePrivate()
-	o := cx.NewTemplateArray(t.Cooked)
+	o := cx.NewTemplateArray(t.Cooked())
 	cx.Add(o, cx.Key(storage.KeyRaw), storage.RawObjectValue(raw), 0)
 	o.MakePrivate()
-	t.Object = o
+	t.SetObject(o)
 	return o
 }
 

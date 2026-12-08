@@ -88,7 +88,7 @@ func (cx *ExecutionContext) NewScript(code *bytecode.Func) *Script {
 // ScriptEvaluation evaluates s and runs pending jobs. completed reports whether
 // the script returned normally before the job checkpoint.
 func (s *Script) ScriptEvaluation() (storage.Value, bool, error) {
-	cx := executionContextOf(s.code.Realm)
+	cx := executionContextOf(s.code.Realm())
 	var completed bool
 	value, err := cx.enter(func() storage.Value {
 		v := s.CallScript()
@@ -100,7 +100,7 @@ func (s *Script) ScriptEvaluation() (storage.Value, bool, error) {
 
 // CallScript evaluates s from a running host function and propagates its exception.
 func (s *Script) CallScript() storage.Value {
-	cx := executionContextOf(s.code.Realm)
+	cx := executionContextOf(s.code.Realm())
 	previous := cx.enteredRealm
 	cx.enteredRealm = cx.realm
 	defer func() { cx.enteredRealm = previous }()

@@ -38,9 +38,7 @@ var rawLoadMethods = []string{"Elem", "ElemCount", "ElemRoom", "ElemsShared", "E
 // unguardedUses are the operations of storage that skip the checks of the property operations,
 // with the functions outside storage that use them and how often they do.
 var unguardedUses = map[string]map[string]int{
-	"CacheEntry.AddTo": {
-		"ExecutionContext.definePublicField": 1,
-	},
+	"CacheEntry.AddTo": {},
 	"CacheEntry.OwnValue": {
 		"ExecutionContext.GetVCached": 1,
 		"agent.execQuiet":             1,
@@ -102,6 +100,9 @@ var unguardedUses = map[string]map[string]int{
 	"Poller.TruncateElements": {
 		"ExecutionContext.setArrayLength": 1,
 		"ExecutionContext.truncateArray":  1,
+	},
+	"PropCache.AddTo": {
+		"ExecutionContext.definePublicField": 1,
 	},
 	"PropCache.RememberAbsent": {
 		"ExecutionContext.getNamed": 1,

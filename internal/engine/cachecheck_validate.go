@@ -59,11 +59,11 @@ func (cx *ExecutionContext) checkReadHit(fp *storage.FuncProto, pc int, v storag
 // checkEntryRead checks the answer of e, an entry of the kind storage.CacheOwn or
 // storage.CacheProto for the shape of o, where reading key from v starts at o.
 func (cx *ExecutionContext) checkEntryRead(fp *storage.FuncProto, pc int, v storage.Value, o, key *storage.Object, e *storage.CacheEntry) {
-	if e.Kind == storage.CacheOwn {
-		cx.checkReadHit(fp, pc, v, key, o.Raw().SlotRef(int(e.Slot)))
+	if e.Kind() == storage.CacheOwn {
+		cx.checkReadHit(fp, pc, v, key, o.Raw().SlotRef(int(e.Slot())))
 		return
 	}
-	cx.checkReadHit(fp, pc, v, key, e.Ref)
+	cx.checkReadHit(fp, pc, v, key, e.Ref())
 }
 
 // checkRememberedRead checks that the property key of v is the property q of holder.
@@ -166,7 +166,7 @@ func (cx *ExecutionContext) checkSetterHit(fp *storage.FuncProto, pc int, v stor
 
 // checkGlobalExists checks that the global variable key exists, as c says.
 func (cx *ExecutionContext) checkGlobalExists(fp *storage.FuncProto, pc int, key *storage.Object, c *storage.GlobalCache) {
-	if p := cx.peekGlobal(key); c.Holder != cx.realm.Global() || p.Kind() != peekData && p.Kind() != peekAccessor {
+	if p := cx.peekGlobal(key); c.Holder() != cx.realm.Global() || p.Kind() != peekData && p.Kind() != peekAccessor {
 		panic(cx.cacheFailure(fp, pc, "the cache of existing globals", key, fmt.Sprintf("a binding of the global object %p", c.Holder), p.String()))
 	}
 }
@@ -175,7 +175,7 @@ func (cx *ExecutionContext) checkGlobalExists(fp *storage.FuncProto, pc int, key
 // if write is set.
 func (cx *ExecutionContext) checkGlobalHit(fp *storage.FuncProto, pc int, key *storage.Object, c *storage.GlobalCache, write bool) {
 	p := cx.peekGlobal(key)
-	if c.Holder != cx.realm.Global() || p.Kind() != peekData || p.Slot() != c.Ref || c.Ref.RawObject() == tdzObject || c.Ref.IsPendingGlobal() || write && p.Prop().Flags()&storage.FlagWritable == 0 {
+	if c.Holder() != cx.realm.Global() || p.Kind() != peekData || p.Slot() != c.Ref() || c.Ref().RawObject() == tdzObject || c.Ref().IsPendingGlobal() || write && p.Prop().Flags()&storage.FlagWritable == 0 {
 		panic(cx.cacheFailure(fp, pc, "the global cache", key, fmt.Sprintf("the initialized binding at %p of the global object %p", c.Ref, c.Holder), p.String()))
 	}
 }
@@ -231,11 +231,11 @@ func (cx *ExecutionContext) checkInstanceShape(fp *storage.FuncProto, pc int, pr
 
 // checkReturnedProperty checks the answer of e, the entry of the property that c returns of this.
 func (cx *ExecutionContext) checkReturnedProperty(c *storage.FuncProto, this storage.Value, e *storage.CacheEntry) {
-	get := c.Code[1]
+	get := c.Code()[1]
 	if get.Op != bytecode.OpGetProp {
 		panic(validationFailure(c, 1, "the property that the function returns is not read here"))
 	}
-	cx.contextOf(c.Realm).checkEntryRead(c, 1, this, this.RawObject(), c.Keys[get.C], e)
+	cx.contextOf(c.Realm()).checkEntryRead(c, 1, this, this.RawObject(), c.Keys()[get.C], e)
 }
 
 const peekAccessor = storage.PeekAccessor

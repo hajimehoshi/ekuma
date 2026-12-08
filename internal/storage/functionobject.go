@@ -22,11 +22,11 @@ type closureObjectWith[U, C any] struct {
 // NewClosure returns a function object with the function state of a new closure of p, whose
 // upvalues are nil, and the storage for its copied upvalues.
 func NewClosure(p *FuncProto) (*Object, []Upvalue) {
-	if len(p.Upvals) == 0 && !p.IsMethod && !p.IsClassConstructor {
+	if len(p.Upvals) == 0 && !p.IsMethod && !p.isClassConstructor {
 		if p.plainFunction == nil {
 			p.plainFunction = &Function{
 				code:        p,
-				constructor: p.IsConstructor,
+				constructor: p.isConstructor,
 				shared:      true,
 			}
 		}
@@ -37,14 +37,14 @@ func NewClosure(p *FuncProto) (*Object, []Upvalue) {
 			fn:    p.plainFunction,
 		}).Init(), nil
 	}
-	o, copies := newClosureObject(len(p.Upvals), p.Ncopied)
+	o, copies := newClosureObject(len(p.Upvals), p.ncopied)
 	o.kind = KindFunction
 	o.class = ClassFunction
 	o.flags = ObjExotic
 	o.fn.code = p
-	o.fn.constructor = p.IsConstructor
-	o.fn.classConstructor = p.IsClassConstructor
-	o.fn.derived = p.IsDerived
+	o.fn.constructor = p.isConstructor
+	o.fn.classConstructor = p.isClassConstructor
+	o.fn.derived = p.isDerived
 	return o, copies
 }
 
@@ -213,9 +213,9 @@ func NewModuleClosure(s *Shape, p *FuncProto, upvals []*Upvalue) *Object {
 	return NewFunctionObject(s, &Function{
 		code:             p,
 		upvals:           upvals,
-		constructor:      p.IsConstructor,
-		classConstructor: p.IsClassConstructor,
-		derived:          p.IsDerived,
+		constructor:      p.isConstructor,
+		classConstructor: p.isClassConstructor,
+		derived:          p.isDerived,
 	})
 }
 
@@ -303,25 +303,25 @@ func (r *RealmPart) Materialize(o *Object) {
 		r.rebuildShape(o, o.shape.proto, OrdinaryRoot)
 	}
 	if c := f.code; c != nil {
-		r.Add(o, r.Key(KeyLength), Number(float64(c.Length)), FlagConfigurable)
-		r.Add(o, r.Key(KeyName), r.SharedString(c.Name), FlagConfigurable)
-		if c.LegacyCallerArguments {
+		r.Add(o, r.Key(KeyLength), Number(float64(c.length)), FlagConfigurable)
+		r.Add(o, r.Key(KeyName), r.SharedString(c.name), FlagConfigurable)
+		if c.legacyCallerArguments {
 			// Accessors, as the values change while the properties are neither writable nor
 			// configurable.
-			r.Add(o, r.Key(KeyArguments), NewAccessor(c.Realm.intrinsics[IntrinsicFunctionArgumentsGetter], nil), FlagAccessor)
-			r.Add(o, r.Key(KeyCaller), NewAccessor(c.Realm.intrinsics[IntrinsicFunctionCallerGetter], nil), FlagAccessor)
+			r.Add(o, r.Key(KeyArguments), NewAccessor(c.realm.intrinsics[IntrinsicFunctionArgumentsGetter], nil), FlagAccessor)
+			r.Add(o, r.Key(KeyCaller), NewAccessor(c.realm.intrinsics[IntrinsicFunctionCallerGetter], nil), FlagAccessor)
 		}
 		switch {
-		case c.IsGenerator:
-			proto := c.Realm.intrinsics[IntrinsicGeneratorPrototype]
-			if c.IsAsync {
-				proto = c.Realm.intrinsics[IntrinsicAsyncGeneratorPrototype]
+		case c.isGenerator:
+			proto := c.realm.intrinsics[IntrinsicGeneratorPrototype]
+			if c.isAsync {
+				proto = c.realm.intrinsics[IntrinsicAsyncGeneratorPrototype]
 			}
-			p := NewObject(r.ShapeForRealm(proto, c.Realm))
+			p := NewObject(r.ShapeForRealm(proto, c.realm))
 			r.Add(o, r.Key(KeyPrototype), Value{o: p}, FlagWritable)
 		case f.constructor:
-			proto := c.Realm.intrinsics[IntrinsicObjectPrototype]
-			p := NewObject(r.ShapeForRealm(proto, c.Realm))
+			proto := c.realm.intrinsics[IntrinsicObjectPrototype]
+			p := NewObject(r.ShapeForRealm(proto, c.realm))
 			r.Add(p, r.Key(KeyConstructor), Value{o: o}, FlagsHidden)
 			flags := FlagWritable
 			if f.classConstructor {
@@ -351,7 +351,7 @@ func (o *Object) NeedsFunctionIntrinsics() bool {
 		return false
 	}
 	c := o.fn.code
-	return c.LegacyCallerArguments && c.Realm.intrinsics[IntrinsicFunctionArgumentsGetter] == nil
+	return c.legacyCallerArguments && c.realm.intrinsics[IntrinsicFunctionArgumentsGetter] == nil
 }
 
 // OwnFunctionPrototypeSlot returns the own prototype slot of an ordinary function, or nil.
@@ -373,7 +373,7 @@ func (r *RealmPart) OwnFunctionPrototypeSlot(ctor *Object, site *PropCache) *Val
 	if site != nil && ctor.flags&ObjExotic == 0 && slot.IsObject() {
 		// Caching the constructor's own prototype slot also relies on @@hasInstance staying inherited.
 		site.SetInherited(ctor.shape, CacheOwn, r.protoEpoch)
-		site.Slot = p.slot
+		site.first.slot = p.slot
 	}
 	return slot
 }

@@ -21,7 +21,7 @@ func (cx *ExecutionContext) forwardedArguments(argsReg int32) storage.Value {
 	regs := cx.frameRegs(fr)
 	if regs[argsReg].IsUndefined() {
 		// Only functions with a simple parameter list forward their arguments.
-		regs[argsReg] = storage.RawObjectValue(cx.newArguments(fr, !fr.fp.Strict))
+		regs[argsReg] = storage.RawObjectValue(cx.newArguments(fr, !fr.fp.Strict()))
 	}
 	return regs[argsReg]
 }
@@ -30,7 +30,7 @@ func (cx *ExecutionContext) forwardedArguments(argsReg int32) storage.Value {
 // A mapped object links the indices below both the argument count and the parameter count to the parameters.
 func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *storage.Object {
 	cx.Intrinsic(storage.IntrinsicArrayPrototypeValues)
-	o := cx.NewArgumentsObject(cx.frameRegs(fr)[:min(fr.argc, fr.fp.Nparams)], cx.extraArgs(fr))
+	o := cx.NewArgumentsObject(cx.frameRegs(fr)[:min(fr.argc, fr.fp.Nparams())], cx.extraArgs(fr))
 	if !mapped {
 		if cx.realm.StrictCallee().IsUndefined() {
 			// An accessor pair is never changed in place, so the objects share it.
@@ -40,7 +40,7 @@ func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *storage.Object
 		cx.Add(o, cx.Key(storage.KeyCallee), cx.realm.StrictCallee(), storage.FlagAccessor)
 		return o
 	}
-	if n := min(fr.argc, fr.fp.Nparams); n > 0 {
+	if n := min(fr.argc, fr.fp.Nparams()); n > 0 {
 		m := &argumentsMap{
 			params: make([]*storage.Upvalue, n),
 		}

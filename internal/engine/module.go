@@ -681,7 +681,7 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 	}
 	m.fn = storage.NewScriptFunction(cx.realm.FunctionShape(), m.body, upvals, nil)
 	for _, f := range code.Funcs {
-		m.env[f.Binding].Set(storage.RawObjectValue(cx.newClosure(m.body.Protos[f.Proto], upvals)))
+		m.env[f.Binding].Set(storage.RawObjectValue(cx.newClosure(m.body.Protos()[f.Proto], upvals)))
 	}
 	return storage.Undefined, true
 }
@@ -699,8 +699,8 @@ func (cx *ExecutionContext) resolutionError(m *Module, n string, r modulegraph.R
 // not refer to registers of the enclosing function.
 func (cx *ExecutionContext) newClosure(p *storage.FuncProto, upvals []*storage.Upvalue) *storage.Object {
 	s := cx.realm.FunctionShape()
-	if p.IsGenerator || p.IsAsync {
-		s = cx.FunctionShapeFor(cx.contextOf(p.Realm).Intrinsic(p.ClosurePrototypeIntrinsic()))
+	if p.IsGenerator() || p.IsAsync() {
+		s = cx.FunctionShapeFor(cx.contextOf(p.Realm()).Intrinsic(p.ClosurePrototypeIntrinsic()))
 	}
 	var fnUpvals []*storage.Upvalue
 	if n := len(p.Upvals); n > 0 {

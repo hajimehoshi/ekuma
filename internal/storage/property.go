@@ -312,9 +312,9 @@ func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val
 		// keeps the shape, so the cache of an own accessor remembers its slot, not its getter.
 		if c != nil && holder == start {
 			displaced = c.Keep(start.shape)
-			c.Shape = start.shape
-			c.Kind = CacheOwnGetter
-			c.Slot = p.slot
+			c.first.shape = start.shape
+			c.first.kind = CacheOwnGetter
+			c.first.slot = p.slot
 		}
 		g := holder.AccessorAt(p.slot).getter
 		if g == nil {
@@ -323,19 +323,19 @@ func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val
 		if c != nil && holder != start {
 			displaced = c.Keep(start.shape)
 			c.SetInherited(start.shape, CacheGetter, sp.protoEpoch)
-			c.Holder = g
+			c.first.holder = g
 		}
 		return Undefined, g, displaced
 	}
 	if c != nil {
 		displaced = c.Keep(start.shape)
 		if holder == start {
-			c.Shape = start.shape
-			c.Slot = p.slot
-			c.Kind = CacheOwn
+			c.first.shape = start.shape
+			c.first.slot = p.slot
+			c.first.kind = CacheOwn
 		} else {
 			c.SetInherited(start.shape, CacheProto, sp.protoEpoch)
-			c.Ref = holder.slotAt(int(p.slot))
+			c.first.ref = holder.slotAt(int(p.slot))
 		}
 	}
 	return val, nil, displaced
@@ -717,7 +717,7 @@ func (r *RealmPart) GetVWithoutCall(v Value, key *Object, c *PropCache) (val Val
 			// Both misses are stable for this shape and prototype epoch.
 			c.Keep(start.shape)
 			c.SetInherited(start.shape, CacheProto, r.protoEpoch)
-			c.Ref = r.missHolder.slotAt(0)
+			c.first.ref = r.missHolder.slotAt(0)
 		}
 		return Undefined, true
 	case LookupLength:
@@ -1022,9 +1022,9 @@ func ResolveSimpleCtor(sc *SimpleCtor, root *Shape, proto *Object, epoch uint32)
 			return nil
 		}
 	}
-	sc.CachedRoot = root
-	sc.CachedOut = s
-	sc.CachedEpoch = epoch
+	sc.cachedRoot = root
+	sc.cachedOut = s
+	sc.cachedEpoch = epoch
 	return s
 }
 
@@ -1048,13 +1048,13 @@ func (fc *ForwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint32
 func (fc *ForwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch uint32) (*Object, *Shape) {
 	r := root.realm
 	m, methodRef, applyRef := fc.resolveTarget(r, proto, applyFn)
-	if m == nil || m.fn.code.Realm != r {
+	if m == nil || m.fn.code.realm != r {
 		return nil, nil
 	}
 	var finalShape *Shape
-	if sc := m.fn.code.SimpleCtor; sc != nil {
-		finalShape = sc.CachedOut
-		if sc.CachedRoot != root || sc.CachedEpoch != epoch {
+	if sc := m.fn.code.simpleCtor; sc != nil {
+		finalShape = sc.cachedOut
+		if sc.cachedRoot != root || sc.cachedEpoch != epoch {
 			finalShape = ResolveSimpleCtor(sc, root, proto, epoch)
 		}
 	}
@@ -1098,10 +1098,10 @@ func (fc *ForwardCtor) resolveTarget(r *RealmPart, proto, applyFn *Object) (*Obj
 	if m == nil || m.fn == nil || m.fn.code == nil || m.fn.bound != nil {
 		return nil, nil, nil
 	}
-	if m.fn.code.Caches == nil {
+	if m.fn.code.caches == nil {
 		m.fn.code.Prepare()
 	}
-	if !m.fn.code.InlineFrames {
+	if !m.fn.code.inlineFrames {
 		return nil, nil, nil
 	}
 	la := r.Lookup(m, fc.applyKey)

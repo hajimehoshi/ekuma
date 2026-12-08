@@ -115,7 +115,7 @@ func (g *generator) completeAt(pc int) {
 
 // bodyContext returns the execution context of the generator's own realm.
 func (g *generator) bodyContext() *ExecutionContext {
-	return executionContextOf(g.fp.Realm)
+	return executionContextOf(g.fp.Realm())
 }
 
 func (g *generator) findUpval(index int) *storage.Upvalue {
@@ -153,11 +153,11 @@ func newGenerator(f *storage.Object, this storage.Value, args []storage.Value) *
 		fp:   fp,
 		this: this,
 		argc: len(args),
-		regs: make([]storage.Value, fp.Nregs+1),
+		regs: make([]storage.Value, fp.Nregs()+1),
 	}
-	copy(g.regs[:fp.Nparams], args)
-	if len(args) > fp.Nparams && fp.NeedsExtra {
-		g.extra = append(g.extra, args[fp.Nparams:]...)
+	copy(g.regs[:fp.Nparams()], args)
+	if len(args) > fp.Nparams() && fp.NeedsExtra() {
+		g.extra = append(g.extra, args[fp.Nparams():]...)
 	}
 	return g
 }
@@ -170,7 +170,7 @@ func (cx *ExecutionContext) pushGenerator(f *storage.Object, this storage.Value,
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
 	g := newGenerator(f, this, args)
-	if g.fp.IsAsync {
+	if g.fp.IsAsync() {
 		g.async = &asyncState{}
 	}
 	cx.pushGenFrame(g, ret)
@@ -178,7 +178,7 @@ func (cx *ExecutionContext) pushGenerator(f *storage.Object, this storage.Value,
 
 // newGeneratorObject creates the generator object of g, whose parameters are instantiated.
 func (cx *ExecutionContext) newGeneratorObject(g *generator) *storage.Object {
-	r := g.fp.Realm
+	r := g.fp.Realm()
 	rcx := g.bodyContext()
 	proto := rcx.Intrinsic(storage.IntrinsicGeneratorPrototype)
 	if g.async != nil {
@@ -217,12 +217,12 @@ func (ag *agent) pushGenFrame(g *generator, ret int32) {
 // callCoroutine calls the generator, async function or async generator f from Go.
 func (cx *ExecutionContext) callCoroutine(f *storage.Object, this storage.Value, args []storage.Value) storage.Value {
 	c := f.Fn().Code()
-	if c.IsAsync && !c.IsGenerator {
+	if c.IsAsync() && !c.IsGenerator() {
 		return cx.callAsync(f, this, args)
 	}
 	sp := cx.sp
 	cx.pushGenerator(f, this, args, 0)
-	r := cx.run(len(cx.frames)-1, c.Realm)
+	r := cx.run(len(cx.frames)-1, c.Realm())
 	cx.sp = sp
 	return r
 }
@@ -290,7 +290,7 @@ func (g *generator) resume(caller *ExecutionContext, mode ResumeMode, v storage.
 			panic(errThrow)
 		}
 	}
-	r, ok := caller.runFrame(stop, g.fp.Realm)
+	r, ok := caller.runFrame(stop, g.fp.Realm())
 	caller.sp = sp
 	if !ok {
 		caller.dropNatives(stop)

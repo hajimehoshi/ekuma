@@ -141,7 +141,7 @@ func (cx *ExecutionContext) functionRealmOrNil(f *storage.Object) *storage.Realm
 			}
 			f = st.Target()
 		case f.Fn() != nil && f.Fn().Code() != nil:
-			return f.Fn().Code().Realm
+			return f.Fn().Code().Realm()
 		case f.Fn() != nil && f.Fn().Info() != nil:
 			return f.Fn().Info().Realm()
 		default:

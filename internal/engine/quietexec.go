@@ -28,7 +28,7 @@ func stringToNumberFast(v storage.Value, poll func()) float64 {
 // It returns the PC of the first instruction it leaves to regular dispatch.
 func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, regs []storage.Value) int {
 	curFr := &ag.frames[len(ag.frames)-1]
-	code := fp.Code
+	code := fp.Code()
 	for {
 		if validateExec {
 			ag.checkStep(fp, pc, slices.Clip(regs))
@@ -37,7 +37,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 		pc++
 		switch i.Op {
 		case bytecode.OpLoadK:
-			regs[i.A] = fp.Consts[i.B]
+			regs[i.A] = fp.Consts()[i.B]
 		case bytecode.OpLoadInt:
 			storage.SetNumber(&regs[i.A], float64(i.B))
 		case bytecode.OpLoadUndef:
@@ -74,23 +74,23 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				goto retry
 			}
 		case bytecode.OpGetGlobal, bytecode.OpGetGlobalStrict, bytecode.OpGetGlobalOrUndef, bytecode.OpGetGlobalOrUndefStrict:
-			c := &fp.Globals[i.C]
-			if c.Holder == nil || c.Holder.Shape() != c.Shape {
+			c := &fp.Globals()[i.C]
+			if c.Holder() == nil || c.Holder().Shape() != c.Shape() {
 				goto retry
 			}
 			if validateExec {
-				cx.checkGlobalHit(fp, pc-1, fp.Keys[i.B], c, false)
+				cx.checkGlobalHit(fp, pc-1, fp.Keys()[i.B], c, false)
 			}
-			regs[i.A] = *c.Ref
+			regs[i.A] = *c.Ref()
 		case bytecode.OpSetGlobal, bytecode.OpSetGlobalStrict, bytecode.OpPutGlobal, bytecode.OpPutGlobalStrict:
-			c := &fp.Globals[i.C]
-			if c.Holder == nil || c.Holder.Shape() != c.Shape {
+			c := &fp.Globals()[i.C]
+			if c.Holder() == nil || c.Holder().Shape() != c.Shape() {
 				goto retry
 			}
 			if validateExec {
-				cx.checkGlobalHit(fp, pc-1, fp.Keys[i.B], c, true)
+				cx.checkGlobalHit(fp, pc-1, fp.Keys()[i.B], c, true)
 			}
-			*c.Ref = regs[i.A]
+			*c.Ref() = regs[i.A]
 		case bytecode.OpGetUpval:
 			regs[i.A] = curFr.cl.Fn().Upvals()[i.B].Get()
 		case bytecode.OpSetUpval:
@@ -121,23 +121,23 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			if o == storage.NumberObject {
 				o = cx.realm.Intrinsic(storage.IntrinsicNumberPrototype)
 			}
-			e := fp.Caches[i.C].EntryPoly(o.Shape())
+			e := fp.Caches()[i.C].EntryPoly(o.Shape())
 			if e == nil {
 				goto retry
 			}
 			var value storage.Value
 			switch {
-			case e.Kind == storage.CacheOwn:
+			case e.Kind() == storage.CacheOwn:
 				value = e.OwnValue(o)
-			case e.Kind == storage.CacheProto && e.Epoch == cx.ProtoEpoch():
-				value = *e.Ref
+			case e.Kind() == storage.CacheProto && e.Epoch() == cx.ProtoEpoch():
+				value = *e.Ref()
 			default:
 				goto retry
 			}
 			if validateExec {
 				key := cx.Key(storage.KeyLength)
 				if i.Op != bytecode.OpGetLength {
-					key = fp.Keys[i.C]
+					key = fp.Keys()[i.C]
 				}
 				cx.checkEntryRead(fp, pc-1, v, o, key, e)
 			}
@@ -281,7 +281,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			goto retry
 		case bytecode.OpPrependK:
-			x, y := regs[i.A], fp.Consts[i.B]
+			x, y := regs[i.A], fp.Consts()[i.B]
 			if x.IsString() {
 				curFr.pc = pc
 				if i.C != 0 {
@@ -297,7 +297,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			goto retry
 		case bytecode.OpConcatK:
-			x, suffix := regs[i.B], fp.Consts[i.C]
+			x, suffix := regs[i.B], fp.Consts()[i.C]
 			if x.IsString() {
 				if v, ok := cx.ExtendTailASCII(x.RawObject(), suffix, false); ok {
 					regs[i.A] = v
@@ -392,7 +392,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				if (i.Op == bytecode.OpSub || i.Op == bytecode.OpSubK) && x.IsString() {
 					var y float64
 					if i.Op == bytecode.OpSubK {
-						y = fp.Consts[i.C].Number()
+						y = fp.Consts()[i.C].Number()
 					} else {
 						v := regs[i.C]
 						if v.IsNumber() {
@@ -413,7 +413,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			var y float64
 			switch i.Op {
 			case bytecode.OpAddK, bytecode.OpSubK, bytecode.OpMulK, bytecode.OpDivK, bytecode.OpModK:
-				y = fp.Consts[i.C].Number()
+				y = fp.Consts()[i.C].Number()
 			default:
 				v := regs[i.C]
 				if !v.IsNumber() {
@@ -767,7 +767,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				goto retry
 			}
 		case bytecode.OpNewArrayK:
-			regs[i.A] = storage.RawObjectValue(cx.NewArrayOfConstants(fp.Consts[i.B : i.B+i.C]))
+			regs[i.A] = storage.RawObjectValue(cx.NewArrayOfConstants(fp.Consts()[i.B : i.B+i.C]))
 		case bytecode.OpGetIterator:
 			if i.C == bytecode.IterSync {
 				if v := regs[i.B]; !v.IsUndefined() && v.RawObject().Kind() == storage.KindArray && cx.ArrayIterationPlain(v.RawObject()) {
@@ -860,17 +860,17 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				goto retry
 			}
 		case bytecode.OpRegExpArg:
-			site := &fp.RegExps[i.B]
+			site := &fp.RegExps()[i.B]
 			if site.State() == nil {
 				goto retry
 			}
 			cx.lendRegExpLiteral(slices.Clip(regs), i.A, i.C, site)
 		case bytecode.OpRegExpMethod:
-			site := &fp.RegExps[i.B]
+			site := &fp.RegExps()[i.B]
 			if site.State() == nil {
 				goto retry
 			}
-			m, o, ok := cx.regExpLiteralMethodFast(site, fp.Keys[i.C], &fp.Caches[i.C])
+			m, o, ok := cx.regExpLiteralMethodFast(site, fp.Keys()[i.C], &fp.Caches()[i.C])
 			if !ok {
 				goto retry
 			}
@@ -910,7 +910,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			var y float64
 			if i.Op >= bytecode.OpLoopLtK {
-				y = fp.Consts[i.C].Number()
+				y = fp.Consts()[i.C].Number()
 			} else {
 				v := regs[i.C]
 				if !v.IsNumber() {

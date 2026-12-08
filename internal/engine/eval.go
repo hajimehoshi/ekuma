@@ -24,10 +24,10 @@ const maxEvalCacheBytes = 256 << 10
 const maxEvalCacheSource = 128 << 10
 
 func funcProtoHasTemplates(fp *storage.FuncProto) bool {
-	if len(fp.Templates) > 0 {
+	if len(fp.Templates()) > 0 {
 		return true
 	}
-	return slices.ContainsFunc(fp.Protos, funcProtoHasTemplates)
+	return slices.ContainsFunc(fp.Protos(), funcProtoHasTemplates)
 }
 
 // maxFuncCache is the number of compiled dynamic functions that funcCache keeps.

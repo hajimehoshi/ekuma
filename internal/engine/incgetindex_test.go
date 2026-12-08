@@ -119,7 +119,7 @@ func TestIncGetIndexUnrollAliasing(t *testing.T) {
 		if fn == nil || fn.Code() == nil {
 			t.Fatalf("%s: missing compiled bytecode", tc.name)
 		}
-		found, aliased, unrollFlag := hasUnrollableIncGetIndex(fn.Code().Code)
+		found, aliased, unrollFlag := hasUnrollableIncGetIndex(fn.Code().Code())
 		if !found {
 			t.Fatalf("%s: did not emit 3x OpIncGetIndex fused sequence", tc.name)
 		}

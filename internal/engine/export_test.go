@@ -58,74 +58,78 @@ const MaxNatives = maxNatives
 func TraceShortcut(t *testing.T, f storage.Value, op bytecode.Opcode, bypass bool, distances *[]int) {
 	t.Helper()
 	fp := f.RawObject().Fn().Code()
+	code := fp.Code()
 	site := -1
-	for pc, i := range fp.Code {
+	for pc, i := range code {
 		if i.Op == op {
 			if site >= 0 {
-				t.Fatalf("multiple %v sites in %s", op, fp.Name)
+				t.Fatalf("multiple %v sites in %s", op, fp.Name())
 			}
 			site = pc
 		}
 	}
 	if site < 0 {
-		t.Fatalf("no %v site in %s", op, fp.Name)
+		t.Fatalf("no %v site in %s", op, fp.Name())
 	}
 
 	switch op {
 	case bytecode.OpCopyPropToGlobal:
-		if fp.Code[site+1].Op != bytecode.OpGetProp {
+		if code[site+1].Op != bytecode.OpGetProp {
 			t.Fatal("expected the source property read after OpCopyPropToGlobal")
 		}
 	case bytecode.OpGetPropChain:
-		if fp.Code[site+1].Op != bytecode.OpGetProp {
+		if code[site+1].Op != bytecode.OpGetProp {
 			t.Fatal("expected a second named read after OpGetPropChain")
 		}
 	case bytecode.OpGetMethod:
-		call := fp.Code[site+1]
-		if call.Op != bytecode.OpCall || call.B != fp.Code[site].A {
+		call := code[site+1]
+		if call.Op != bytecode.OpCall || call.B != code[site].A {
 			t.Fatal("expected a call of the loaded method after OpGetMethod")
 		}
 	case bytecode.OpMulAdd:
-		if add := fp.Code[site+1]; add.Op != bytecode.OpAdd || (add.B == fp.Code[site].A) == (add.C == fp.Code[site].A) {
+		if add := code[site+1]; add.Op != bytecode.OpAdd || (add.B == code[site].A) == (add.C == code[site].A) {
 			t.Fatal("expected an addition of the product after OpMulAdd")
 		}
 		if bypass {
-			fp.Code = slices.Clone(fp.Code)
-			fp.Code[site].Op = bytecode.OpMul
+			code = slices.Clone(code)
+			code[site].Op = bytecode.OpMul
+			fp.SetCode(code)
 		}
 	case bytecode.OpIncGetIndex, bytecode.OpPostIncGetIndex:
-		read := fp.Code[site+1]
-		if read.Op != bytecode.OpGetIndex || read.C != fp.Code[site].A {
+		read := code[site+1]
+		if read.Op != bytecode.OpGetIndex || read.C != code[site].A {
 			t.Fatalf("expected an index read with the key of %v after it", op)
 		}
 		if bypass {
 			// Give this VM its own copy, where the increment does not run the read.
-			fp.Code = slices.Clone(fp.Code)
+			code = slices.Clone(code)
 			if op == bytecode.OpIncGetIndex {
-				fp.Code[site].Op = bytecode.OpInc
+				code[site].Op = bytecode.OpInc
 			} else {
-				fp.Code[site].Op = bytecode.OpPostInc
+				code[site].Op = bytecode.OpPostInc
 			}
+			fp.SetCode(code)
 		}
 	case bytecode.OpIterNextPair:
-		if fp.Code[site+1].Op != bytecode.OpExtra || fp.Code[site+2].Op != bytecode.OpIterNext {
+		if code[site+1].Op != bytecode.OpExtra || code[site+2].Op != bytecode.OpIterNext {
 			t.Fatal("expected the extra word and ordinary iterator step after OpIterNextPair")
 		}
 		if bypass {
 			// Give this VM its own copy and keep the offsets of handlers and jumps.
-			fp.Code = slices.Clone(fp.Code)
+			code = slices.Clone(code)
 			jump := bytecode.Instr{
 				Op: bytecode.OpJump,
 				A:  int32(site + 2),
 			}
-			fp.Code[site], fp.Code[site+1] = jump, jump
+			code[site], code[site+1] = jump, jump
+			fp.SetCode(code)
 		}
 	default:
 		t.Fatalf("unsupported shortcut %v", op)
 	}
 
 	var stepping bool
-	executionContextOf(fp.Realm).checks.observeSteps(func(current *storage.FuncProto, pc int) {
+	executionContextOf(fp.Realm()).checks.observeSteps(func(current *storage.FuncProto, pc int) {
 		if current != fp {
 			return
 		}
@@ -134,12 +138,12 @@ func TraceShortcut(t *testing.T, f storage.Value, op bytecode.Opcode, bypass boo
 		}
 		stepping = pc == site
 		if stepping && bypass && op == bytecode.OpCopyPropToGlobal {
-			store := fp.Code[fp.Code[site].C-1]
-			fp.Globals[store.C] = storage.GlobalCache{}
+			store := code[code[site].C-1]
+			fp.Globals()[store.C] = storage.GlobalCache{}
 		}
 		if stepping && bypass && (op == bytecode.OpGetPropChain || op == bytecode.OpGetMethod) {
 			// A cold lookup dispatches the following read or call separately.
-			fp.Caches[fp.Code[site].C] = storage.PropCache{}
+			fp.Caches()[code[site].C] = storage.PropCache{}
 		}
 	})
 }
@@ -150,8 +154,8 @@ const ValidateExec = validateExec
 // TraceQuietMultiplications counts annotated multiplies of f dispatched by execQuiet.
 func TraceQuietMultiplications(f storage.Value, count *int) {
 	fp := f.RawObject().Fn().Code()
-	executionContextOf(fp.Realm).checks.observeSteps(func(current *storage.FuncProto, pc int) {
-		if current != fp || fp.Code[pc].Op != bytecode.OpMulAdd {
+	executionContextOf(fp.Realm()).checks.observeSteps(func(current *storage.FuncProto, pc int) {
+		if current != fp || fp.Code()[pc].Op != bytecode.OpMulAdd {
 			return
 		}
 		var callers [8]uintptr
@@ -178,22 +182,18 @@ type Registers struct {
 
 // NewRegisters starts a frame of f and loads its registers.
 func NewRegisters(f *bytecode.Func) *Registers {
-	fp := &storage.FuncProto{
-		Func:  f,
-		Code:  f.Code,
-		Nregs: f.NumRegs,
-	}
+	fp := storage.NewFuncProto(f, nil)
 	ag := &agent{
 		frames: []frame{{
 			fp: fp,
 		}},
 		active: &ExecutionContext{},
 	}
-	ag.ensureStack(fp.Nregs + 1)
+	ag.ensureStack(fp.Nregs() + 1)
 	return &Registers{
 		ag:   ag,
 		fp:   fp,
-		regs: ag.stack[:fp.Nregs+1],
+		regs: ag.stack[:fp.Nregs()+1],
 	}
 }
 
@@ -204,7 +204,7 @@ func (r *Registers) Step(pc int) {
 
 // EnsureStack makes room on the stack as a call does, without reloading the registers.
 func (r *Registers) EnsureStack() {
-	r.ag.ensureStack(r.fp.Nregs + 1)
+	r.ag.ensureStack(r.fp.Nregs() + 1)
 }
 
 // Reload loads the registers as the interpreter loop does after a call.
@@ -224,17 +224,13 @@ func (r *Registers) Get(i int) storage.Value {
 
 // CheckDispatchSequence checks successive instruction offsets in a frame of f.
 func CheckDispatchSequence(f *bytecode.Func, pcs ...int) {
-	fp := &storage.FuncProto{
-		Func:  f,
-		Code:  f.Code,
-		Nregs: f.NumRegs,
-	}
+	fp := storage.NewFuncProto(f, nil)
 	ag := &agent{
 		frames: []frame{{
 			fp: fp,
 		}},
 		active: &ExecutionContext{},
-		stack:  make([]storage.Value, fp.Nregs+1),
+		stack:  make([]storage.Value, fp.Nregs()+1),
 	}
 	for _, pc := range pcs {
 		ag.checkStep(fp, pc, ag.stack)
@@ -280,19 +276,7 @@ func UnfuseFunc(f *bytecode.Func) *bytecode.Func {
 // DisableScriptShortcuts prepares every FuncProto in s and clears its frameless call/new shortcuts
 // (LeafKind, ReturnedProperty, SimpleCtor, ForwardCtor, SimpleNewWrapper).
 func DisableScriptShortcuts(s *Script) {
-	disableFuncProtoShortcuts(s.code)
-}
-
-func disableFuncProtoShortcuts(fp *storage.FuncProto) {
-	fp.Prepare()
-	fp.LeafKind = storage.LeafNone
-	fp.ReturnedProperty = nil
-	fp.SimpleCtor = nil
-	fp.ForwardCtor = nil
-	fp.SimpleNewWrapper = nil
-	for _, p := range fp.Protos {
-		disableFuncProtoShortcuts(p)
-	}
+	s.code.ClearShortcuts()
 }
 
 // BindUnfusedScript clones u's bytecode into its unfused reference form, validates it, binds it to
@@ -337,26 +321,7 @@ func ParseUnfusedScript(cx *ExecutionContext, file string, src wtf8.String) (*Sc
 // it already answers for.
 func CorruptCaches(f storage.Value) {
 	fp := f.RawObject().Fn().Code()
-	for i := range fp.Caches {
-		e := &fp.Caches[i].CacheEntry
-		switch e.Kind {
-		case storage.CacheOwn:
-			e.Slot ^= 1
-		case storage.CacheProto:
-			v := *e.Ref
-			e.Ref = &v
-		case storage.CacheGetter, storage.CacheSetter:
-			e.Holder = f.RawObject()
-		case storage.CacheAdd:
-			e.Next = e.Shape
-		}
-	}
-	for i := range fp.Globals {
-		if c := &fp.Globals[i]; c.Ref != nil {
-			v := *c.Ref
-			c.Ref = &v
-		}
-	}
+	fp.CorruptCaches(f.RawObject())
 }
 
 // BuiltinHolders returns the objects that have got a private shape since the creation of the

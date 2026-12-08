@@ -132,7 +132,7 @@ func (cx *ExecutionContext) getMissing(v storage.Value, k storage.QueryKey) (sto
 // intrinsics first if o is a sloppy function that needs caller/arguments getters.
 func (cx *ExecutionContext) materializeFunction(o *storage.Object) {
 	if o.NeedsFunctionIntrinsics() {
-		cx.contextOf(o.Fn().Code().Realm).initBuiltinFamily(storage.FamilyFunction)
+		cx.contextOf(o.Fn().Code().Realm()).initBuiltinFamily(storage.FamilyFunction)
 	}
 	cx.Materialize(o)
 }
@@ -229,20 +229,13 @@ func (cx *ExecutionContext) protoStart(v storage.Value, key storage.PropKey) *st
 
 // getNamedAtSite reads a named property through the additional shapes recorded at the site.
 func (cx *ExecutionContext) getNamedAtSite(v storage.Value, key *storage.Object, c *storage.PropCache) (storage.Value, *storage.Object) {
-	if r := c.Reads; r != nil && r.Space == cx.space && r.Epoch == cx.ProtoEpoch() {
-		if o := v.RawObject(); o != nil && o.Kind() == storage.KindObject && o.Class() == storage.ClassObject && o.Flags()&storage.ObjExotic == 0 && o.Shape().Space() == cx.space {
-			if e, ok := r.Shapes[o.Shape().ReadID()]; ok && e.Count == o.Shape().Count() {
-				h := o
-				for i := range e.Depth {
-					cx.PollAt(int64(i))
-					h = h.Shape().Proto()
-				}
-				if validateExec {
-					cx.checkRememberedRead(v, key, h, e.Prop)
-				}
-				val, getter, _ := cx.ReadNamedSlot(o, h, e.Prop, c)
-				return val, getter
+	if o := v.RawObject(); o != nil {
+		if h, prop, ok := c.LookupRead(cx.space, o); ok {
+			if validateExec {
+				cx.checkRememberedRead(v, key, h, prop)
 			}
+			val, getter, _ := cx.ReadNamedSlot(o, h, prop, c)
+			return val, getter
 		}
 	}
 	return cx.getNamed(v, key, c)
@@ -258,11 +251,11 @@ func (cx *ExecutionContext) getNamed(v storage.Value, key *storage.Object, c *st
 	start := cx.protoStart(v, storage.NamedKey(key))
 	if start.Class() == storage.ClassTypedArray && key == cx.Key(storage.KeyLength) && c != nil {
 		// The cache says that the length is the original getter, whose result needs no call.
-		e := &c.CacheEntry
-		if e.Shape != start.Shape() {
-			e = &c.Second
+		e := c.First()
+		if e.Shape() != start.Shape() {
+			e = c.Second()
 		}
-		if e.Shape == start.Shape() && e.Kind == storage.CacheGetter && e.Epoch == cx.ProtoEpoch() && e.Holder == cx.realmPart.Intrinsic(storage.IntrinsicTypedArrayPrototypeLengthGetter) {
+		if e.Shape() == start.Shape() && e.Kind() == storage.CacheGetter && e.Epoch() == cx.ProtoEpoch() && e.Holder() == cx.realmPart.Intrinsic(storage.IntrinsicTypedArrayPrototypeLengthGetter) {
 			if validateExec {
 				cx.checkTypedArrayLengthHit(nil, 0, v, float64(storage.TypedArrayLength(start)))
 			}
@@ -341,36 +334,36 @@ func (cx *ExecutionContext) GetVCached(v storage.Value, k storage.PropKey, c *Pr
 		}
 	}
 	if o := v.RawObject(); o != nil {
-		e := &c.c.CacheEntry
-		if o.Shape() != e.Shape {
-			e = &c.c.Second
+		e := c.c.First()
+		if o.Shape() != e.Shape() {
+			e = c.c.Second()
 		}
-		if o.Shape() == e.Shape {
-			if e.Kind == storage.CacheOwn {
+		if o.Shape() == e.Shape() {
+			if e.Kind() == storage.CacheOwn {
 				if validateExec {
 					cx.checkEntryRead(nil, 0, v, o, k.Key(), e)
 				}
 				return e.OwnValue(o)
 			}
-			if e.Epoch == cx.ProtoEpoch() {
-				switch e.Kind {
+			if e.Epoch() == cx.ProtoEpoch() {
+				switch e.Kind() {
 				case storage.CacheProto:
 					if validateExec {
 						cx.checkEntryRead(nil, 0, v, o, k.Key(), e)
 					}
-					return *e.Ref
+					return *e.Ref()
 				case storage.CacheGetter:
 					if validateExec {
-						cx.checkGetterHit(nil, 0, v, k.Key(), e.Holder)
+						cx.checkGetterHit(nil, 0, v, k.Key(), e.Holder())
 					}
-					return cx.Call(e.Holder, v)
+					return cx.Call(e.Holder(), v)
 				}
 			}
-			if e.Kind == storage.CacheOwnGetter {
+			if e.Kind() == storage.CacheOwnGetter {
 				if validateExec {
-					cx.checkOwnGetterHit(nil, 0, v, k.Key(), o, e.Slot)
+					cx.checkOwnGetterHit(nil, 0, v, k.Key(), o, e.Slot())
 				}
-				if g := o.AccessorAt(e.Slot).Getter(); g != nil {
+				if g := o.AccessorAt(e.Slot()).Getter(); g != nil {
 					return cx.Call(g, v)
 				}
 				return storage.Undefined
@@ -732,8 +725,7 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 			setter := r.Holder().AccessorAt(p.Slot()).Setter()
 			if setter != nil && c != nil && r.Holder() != o && !o.Shape().Private() {
 				c.Keep(o.Shape())
-				c.SetInherited(o.Shape(), storage.CacheSetter, cx.ProtoEpoch())
-				c.Holder = setter
+				c.SetSetter(o.Shape(), setter, cx.ProtoEpoch())
 			}
 			return setter, setter != nil
 		}
@@ -744,9 +736,7 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 			o.StoreData(p, val)
 			if c != nil {
 				c.Keep(o.Shape())
-				c.Shape = o.Shape()
-				c.Kind = storage.CacheOwn
-				c.Slot = p.Slot()
+				c.SetOwn(o.Shape(), p.Slot())
 			}
 			return nil, true
 		}
@@ -758,10 +748,7 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 	cx.Add(o, key, val, storage.FlagsData)
 	if c != nil && !old.Private() && !o.Shape().Private() && o.Flags()&storage.ObjIsProto == 0 {
 		c.Keep(old)
-		c.Shape = old
-		c.Kind = storage.CacheAdd
-		c.Next = o.Shape()
-		c.Epoch = cx.ProtoEpoch()
+		c.SetAdd(old, o.Shape(), cx.ProtoEpoch())
 	}
 	return nil, true
 }

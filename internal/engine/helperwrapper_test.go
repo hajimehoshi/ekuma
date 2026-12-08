@@ -120,8 +120,8 @@ func TestLeafParamInstanceof(t *testing.T) {
 	cx.Run(func() {
 		fn := cx.Get(v.Object(), storage.NamedKey(cx.Intern(wtf8.String("isPair")))).Object().Fn().Code()
 		fn.Prepare()
-		if fn.LeafKind != storage.LeafParamInstanceof {
-			t.Fatalf("expected LeafParamInstanceof, got %v", fn.LeafKind)
+		if fn.LeafKind() != storage.LeafParamInstanceof {
+			t.Fatalf("expected LeafParamInstanceof, got %v", fn.LeafKind())
 		}
 	})
 }
@@ -216,7 +216,7 @@ func TestSimpleNewWrapper(t *testing.T) {
 		for _, name := range []string{"cons", "swapCons", "emptyPair"} {
 			fn := cx.Get(v.Object(), storage.NamedKey(cx.Intern(wtf8.String(name)))).Object().Fn().Code()
 			fn.Prepare()
-			if fn.SimpleNewWrapper == nil {
+			if fn.SimpleNewWrapper() == nil {
 				t.Fatalf("expected %s to have SimpleNewWrapper != nil", name)
 			}
 		}
