@@ -1054,12 +1054,16 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 				if caps[0] >= next {
 					if !b.TryWriteString(s.Substring(next, caps[0])) || !b.TryWriteString(template) {
 						next = -1
+						b = wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 					} else {
 						next = caps[1]
 					}
 				}
 			} else {
 				next = substituteMatch(cx, &b, re, s, caps, template, next)
+				if next < 0 {
+					b = wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+				}
 			}
 		}
 		if !global {

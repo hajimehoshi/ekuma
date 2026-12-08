@@ -430,6 +430,46 @@ func TestJoinPackedNumbers(t *testing.T) {
 		}
 	})
 
+	t.Run("mixed_and_non_ascii_overflow", func(t *testing.T) {
+		chunk := r.NewASCIIString(wtf8.String(strings.Repeat("a", 1<<16)))
+		count := MaxStringLength/(1<<16) + 2
+
+		makeElems := func() []Value {
+			elems := make([]Value, count)
+			for i := range elems {
+				elems[i] = chunk
+			}
+			return elems
+		}
+
+		// One number among strings.
+		e1 := makeElems()
+		e1[5] = Number(1.5)
+		if _, ok, overflow := r.JoinStrings(r.NewArray(e1), int64(count), ""); ok || !overflow {
+			t.Errorf("mixed number overflow: got ok=%t overflow=%t, want false, true", ok, overflow)
+		}
+
+		// One non-ASCII element.
+		e2 := makeElems()
+		e2[5] = r.NewString("éééééééé")
+		if _, ok, overflow := r.JoinStrings(r.NewArray(e2), int64(count), ""); ok || !overflow {
+			t.Errorf("non-ASCII element overflow: got ok=%t overflow=%t, want false, true", ok, overflow)
+		}
+
+		// Non-ASCII separator.
+		e3 := makeElems()
+		if _, ok, overflow := r.JoinStrings(r.NewArray(e3), int64(count), "é"); ok || !overflow {
+			t.Errorf("non-ASCII sep overflow: got ok=%t overflow=%t, want false, true", ok, overflow)
+		}
+
+		// Object before overflow must decline so toString runs in index order.
+		e4 := makeElems()
+		e4[5] = ObjectValue(NewObject(r.Shapes.Object))
+		if _, ok, overflow := r.JoinStrings(r.NewArray(e4), int64(count), ""); ok || overflow {
+			t.Errorf("object before overflow: got ok=%t overflow=%t, want false, false", ok, overflow)
+		}
+	})
+
 	t.Run("interruption_polled", func(t *testing.T) {
 		r2 := newTestArrayRealm()
 		cause := errors.New("cancelled")

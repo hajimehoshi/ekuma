@@ -1703,8 +1703,11 @@ func (r *RealmPart) searchInts(ints []int32, i, end int64, target Value) (int64,
 
 // JoinStrings is quiet.Context.JoinStrings.
 func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value, bool, bool) {
-	if o.Kind != KindArray || int64(o.length) != length || int64(o.ElemCount()) != length || !wtf8.IsASCII(sep) {
+	if o.Kind != KindArray || int64(o.length) != length || int64(o.ElemCount()) != length {
 		return Value{}, false, false
+	}
+	if !wtf8.IsASCII(sep) {
+		return Value{}, false, r.joinWouldOverflow(o, sep)
 	}
 	if o.isPacked() {
 		return r.joinPackedNumbers(o, sep)
@@ -1715,21 +1718,25 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 		}
 	}
 	elems := o.elems
-	n := int64(len(sep)) * int64(max(len(elems)-1, 0))
+	totalSep := int64(len(sep)) * int64(max(len(elems)-1, 0))
+	n := totalSep
 	var short bool
 	for i, e := range elems {
 		if e.O == nil || e.O.Kind != KindString {
-			return Value{}, false, false
+			soFar := n - totalSep + int64(len(sep))*int64(max(i-1, 0))
+			return Value{}, false, r.joinWouldOverflowFrom(o, i, soFar, sep)
 		}
 		// The bits of a short string tell whether it is ASCII.
 		m := len(e.O.Text())
 		short = short || m <= shortstrings.MaxBytes
 		if m <= shortstrings.MaxBytes {
 			if !shortstrings.IsASCII(math.Float64bits(e.N)) {
-				return Value{}, false, false
+				soFar := n - totalSep + int64(len(sep))*int64(max(i-1, 0))
+				return Value{}, false, r.joinWouldOverflowFrom(o, i, soFar, sep)
 			}
 		} else if !e.IsASCII() {
-			return Value{}, false, false
+			soFar := n - totalSep + int64(len(sep))*int64(max(i-1, 0))
+			return Value{}, false, r.joinWouldOverflowFrom(o, i, soFar, sep)
 		}
 		if n += int64(m); n > MaxStringLength {
 			return Value{}, false, true
@@ -1753,6 +1760,77 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 		}
 	}
 	return r.newJoined(b.String()), true, false
+}
+
+// minJoinedBytes returns a lower bound on the WTF-8 bytes added when appending s to a non-empty
+// prefix, accounting for a possible surrogate pair merge at the start of s.
+func minJoinedBytes(s wtf8.String) int {
+	m := len(s)
+	if m >= 3 && s[0] == 0xED && s[1] >= 0xB0 {
+		m -= 2
+	}
+	return m
+}
+
+// joinWouldOverflow reports whether joining the dense array o with sep is guaranteed to exceed
+// MaxStringLength before encountering any object, symbol, or inherited hole.
+func (r *RealmPart) joinWouldOverflow(o *Object, sep wtf8.String) bool {
+	count := o.ElemCount()
+	if count == 0 {
+		return false
+	}
+	if o.isPacked() {
+		sepMin := int64(minJoinedBytes(sep))
+		return sepMin*int64(count-1)+int64(count) > MaxStringLength
+	}
+	return r.joinWouldOverflowFrom(o, 0, 0, sep)
+}
+
+// joinWouldOverflowFrom continues checking whether joining o.elems from index start with running
+// lower-bound byte total n (covering elements and separators before start) is guaranteed to exceed
+// MaxStringLength without observable side effects.
+func (r *RealmPart) joinWouldOverflowFrom(o *Object, start int, n int64, sep wtf8.String) bool {
+	elems := o.elems
+	sepMin := int64(minJoinedBytes(sep))
+	noInherited := o.InheritsNoIndex()
+	for i := start; i < len(elems); i++ {
+		if i > 0 {
+			n += sepMin
+			if n > MaxStringLength {
+				return true
+			}
+		}
+		e := elems[i]
+		switch {
+		case e.IsHole():
+			if !noInherited {
+				return false
+			}
+		case e.IsNullish():
+		case e.IsNumber():
+			n++
+		case e.O.Kind == KindString:
+			n += int64(minJoinedBytes(e.O.Text()))
+		case e.IsBool():
+			if e.O == TrueObject {
+				n += 4
+			} else {
+				n += 5
+			}
+		case e.O.Kind == KindBigInt:
+			n++
+		default:
+			// Objects may run user code via ToString and Symbols throw TypeError.
+			return false
+		}
+		if n > MaxStringLength {
+			return true
+		}
+		if i&(PollInterval-1) == PollInterval-1 {
+			r.Poll()
+		}
+	}
+	return false
 }
 
 // joinPackedNumbers joins a packed numeric array with the ASCII separator sep when the result
