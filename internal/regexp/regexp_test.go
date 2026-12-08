@@ -1059,3 +1059,189 @@ func TestDefaultMaxStackLargeMatch(t *testing.T) {
 		t.Errorf("reused Matcher with lowered MaxStack: panic = %v, want ErrStackOverflow", panicked)
 	}
 }
+
+func matchRecoverOverflow(re *regexp.Regexp, m *regexp.Matcher, s wtf8.String, start int, poller regexp.Poller) (got []int, overflow, stopped bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			if err, ok := r.(error); ok && errors.Is(err, regexp.ErrStackOverflow) {
+				overflow = true
+				return
+			}
+			if _, ok := r.(stop); ok {
+				stopped = true
+				return
+			}
+			panic(r)
+		}
+	}()
+	return slices.Clone(re.Match(m, s, start, poller)), false, false
+}
+
+func TestMaxStackGrowthAndOverflow(t *testing.T) {
+	t.Run("clamp doubled capacity", func(t *testing.T) {
+		re := mustCompile(t, `^(.|\n)*x`, "")
+		// 19 chars need ~76 frames: initial 64 doubles to 128, clamped to MaxStack=100.
+		var m regexp.Matcher
+		m.MaxStack = 100
+		got, overflow, _ := matchRecoverOverflow(re, &m, wtf8.String(strings.Repeat("a", 19)+"x"), 0, nil)
+		if overflow {
+			t.Fatalf("unexpected ErrStackOverflow")
+		}
+		if !slices.Equal(got, []int{0, 20, 18, 19}) {
+			t.Errorf("got %v, want [0 20 18 19]", got)
+		}
+	})
+
+	t.Run("repEnd two-frame growth and overflow", func(t *testing.T) {
+		// 60 outer captures plus repStart's 2 regs and the alternation's choice frame put
+		// len(stack) at 63 when repEnd splices 2 frames (63+2 > 64).
+		pat := wtf8.String(strings.Repeat("(", 60) + `(?:|a){2,}x` + strings.Repeat(")", 60))
+		re := mustCompile(t, pat, "")
+
+		var m regexp.Matcher
+		m.MaxStack = 150
+		got, overflow, _ := matchRecoverOverflow(re, &m, "x", 0, nil)
+		if overflow {
+			t.Fatalf("repEnd growth with MaxStack=150: unexpected ErrStackOverflow")
+		}
+		if len(got) < 2 || got[0] != 0 || got[1] != 1 {
+			t.Errorf("repEnd growth with MaxStack=150: got %v, want match [0 1 ...]", got)
+		}
+
+		// With MaxStack=64, len(stack) reaches 63 before repEnd needs 2 frames (65 > 64).
+		var mOver regexp.Matcher
+		mOver.MaxStack = 64
+		_, overflow, _ = matchRecoverOverflow(re, &mOver, "x", 0, nil)
+		if !overflow {
+			t.Errorf("repEnd with MaxStack=64: did not panic with ErrStackOverflow")
+		}
+	})
+
+	t.Run("overflow from setCap", func(t *testing.T) {
+		pat := wtf8.String(strings.Repeat("(", 65) + "a" + strings.Repeat(")", 65))
+		re := mustCompile(t, pat, "")
+		var m regexp.Matcher
+		m.MaxStack = 64
+		_, overflow, _ := matchRecoverOverflow(re, &m, "a", 0, nil)
+		if !overflow {
+			t.Errorf("setCap overflow: did not panic with ErrStackOverflow")
+		}
+	})
+
+	t.Run("overflow from setReg", func(t *testing.T) {
+		pat := wtf8.String(strings.Repeat("(?:", 33) + "a" + strings.Repeat("){1,2}", 33))
+		re := mustCompile(t, pat, "")
+		var m regexp.Matcher
+		m.MaxStack = 64
+		_, overflow, _ := matchRecoverOverflow(re, &m, "a", 0, nil)
+		if !overflow {
+			t.Errorf("setReg overflow: did not panic with ErrStackOverflow")
+		}
+	})
+
+	t.Run("clamp reused stack in non-ASCII run", func(t *testing.T) {
+		re := mustCompile(t, `^(.|\n)*x`, "")
+		input := wtf8.String("é" + strings.Repeat("a", 200) + "x")
+		var m regexp.Matcher
+		got, overflow, _ := matchRecoverOverflow(re, &m, input, 0, nil)
+		if overflow {
+			t.Fatalf("initial non-ASCII match: unexpected ErrStackOverflow")
+		}
+		if !slices.Equal(got, []int{0, 202, 200, 201}) {
+			t.Errorf("initial non-ASCII match: got %v, want [0 202 200 201]", got)
+		}
+
+		m.MaxStack = 100
+		_, overflow, _ = matchRecoverOverflow(re, &m, input, 0, nil)
+		if !overflow {
+			t.Errorf("reused Matcher non-ASCII match with MaxStack=100: did not panic with ErrStackOverflow")
+		}
+	})
+}
+
+// FuzzMaxStack compares matching with the default MaxStack against a smaller MaxStack on a
+// reused Matcher, and checks that a subsequent default-limit match reproduces the first result.
+func FuzzMaxStack(f *testing.F) {
+	atoms := []string{"a", "b", "ab", "abc", "x", "xyz", "1", ".", `\d`, `\w`, `\s`, "[ab]", "[^a]", "(a)", "(ab|b)", "(?:a|bc)", "a*", "b+", "a?", ".*", ".*?", ".{2}", `\d{1,3}`, "b{2,}", "(a|)", "^", "$", `\b`, "(?=b)", "(?!a)", "(?<=a)", "(?<!b)", `\1`, "é", "😀", `\uD83D`, `\uDE00`, "(?:ab){1,2}", "a{0,2}", "(x)?", "(?:)", "[a-c]{2,}", "日本", "(?<n>b)", `\k<n>`, "(?i:b)", `[\q{ab|c}]`}
+	inputs := []string{"", "a", "abc", "aabbcc", "xabcabcx", "ababab", "aaa bbb ccc abc", "x1 xyz 12 xyz9", "é日本ab😀abc", "\x01ab\x02c\x01\x02", "ccab\nabcc", "xxabab日本abc", "ABCabcAbC xYz"}
+	seed := uint32(1)
+	rnd := func(n int) int {
+		seed = seed*1103515245 + 12345
+		return int(seed>>8) % n
+	}
+	for range 300 {
+		var p strings.Builder
+		for range 1 + rnd(5) {
+			p.WriteString(atoms[rnd(len(atoms))])
+			if rnd(8) == 0 {
+				p.WriteString("|")
+			}
+		}
+		f.Add(p.String(), inputs[rnd(len(inputs))], uint16(8+rnd(4089)))
+	}
+	f.Add(`^(.|\n)*x`, "é"+strings.Repeat("a", 80)+"x", uint16(64))
+	f.Add(`(?:|a){3,}x`, "aaax", uint16(8))
+	f.Add(strings.Repeat("(", 20)+"a"+strings.Repeat(")", 20), "a", uint16(16))
+	flagSets := []wtf8.String{"", "i", "m", "s", "u", "v"}
+	f.Fuzz(func(t *testing.T, pattern, input string, smallLimit uint16) {
+		p := wtf8.FromValidUTF8(pattern)
+		var us []uint16
+		for _, r := range input {
+			switch r {
+			case 1:
+				us = append(us, 0xD83D)
+			case 2:
+				us = append(us, 0xDE00)
+			default:
+				if r >= 0x10000 {
+					r -= 0x10000
+					us = append(us, uint16(0xD800+r>>10), uint16(0xDC00+r&0x3FF))
+				} else {
+					us = append(us, uint16(r))
+				}
+			}
+		}
+		s := wtf8.FromUTF16(us)
+		limit := 8 + int(smallLimit)%4089
+		poller := &stopAtPoller{n: 1 << 10}
+		var m regexp.Matcher
+		for _, flags := range flagSets {
+			fl, err := regexp.ParseFlags(flags)
+			if err != nil {
+				t.Fatal(err)
+			}
+			re, err := regexp.Compile(p, fl, nil)
+			if err != nil {
+				continue
+			}
+			for start := 0; start <= len(us); start++ {
+				m.MaxStack = 0
+				first, overflow1, stopped1 := matchRecoverOverflow(re, &m, s, start, poller)
+				if stopped1 {
+					t.Skip("too slow")
+				}
+				if overflow1 {
+					continue
+				}
+
+				m.MaxStack = limit
+				second, overflow2, stopped2 := matchRecoverOverflow(re, &m, s, start, poller)
+				if stopped2 {
+					t.Skip("too slow")
+				}
+				if !overflow2 && !slices.Equal(second, first) {
+					t.Errorf("MaxStack=%d /%s/%s on %q from %d: got %v, want %v", limit, pattern, flags, input, start, second, first)
+				}
+
+				m.MaxStack = 0
+				third, overflow3, stopped3 := matchRecoverOverflow(re, &m, s, start, poller)
+				if stopped3 {
+					t.Skip("too slow")
+				}
+				if overflow3 || !slices.Equal(third, first) {
+					t.Errorf("reused default MaxStack after %d /%s/%s on %q from %d: overflow=%v got %v, want %v", limit, pattern, flags, input, start, overflow3, third, first)
+				}
+			}
+		}
+	})
+}
