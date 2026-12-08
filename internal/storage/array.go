@@ -1775,6 +1775,30 @@ func minJoinedBytes(s wtf8.String) int {
 	return m
 }
 
+// minJoinedStringBytes returns a lower bound on the WTF-8 bytes added when appending the string
+// value v to a non-empty prefix, accounting for a possible surrogate pair merge at the start of v.
+func minJoinedStringBytes(v Value) int {
+	text := v.o.Text()
+	m := len(text)
+	if m < 3 {
+		return m
+	}
+	var b0, b1 byte
+	switch {
+	case m <= shortstrings.MaxBytes:
+		data := math.Float64bits(v.n)
+		b0, b1 = byte(data), byte(data>>8)
+	case v.o.flags&ObjReversed != 0:
+		b0, b1 = text[m-1], text[m-2]
+	default:
+		b0, b1 = text[0], text[1]
+	}
+	if b0 == 0xED && b1 >= 0xB0 {
+		m -= 2
+	}
+	return m
+}
+
 // JoinWouldOverflowFrom is quiet.Context.JoinWouldOverflowFrom.
 func (r *RealmPart) JoinWouldOverflowFrom(o *Object, length, start, written int64, sep wtf8.String) bool {
 	if o.kind != KindArray || int64(o.length) != length || int64(o.ElemCount()) != length || o.isPacked() || start < 0 || start >= length {
@@ -1807,7 +1831,7 @@ func (r *RealmPart) joinWouldOverflowFrom(o *Object, start int, n int64, sep wtf
 		case e.IsNumber():
 			n++
 		case e.o.kind == KindString:
-			n += int64(minJoinedBytes(e.o.Text()))
+			n += int64(minJoinedStringBytes(e))
 		case e.IsBool():
 			if e.o == TrueObject {
 				n += 4

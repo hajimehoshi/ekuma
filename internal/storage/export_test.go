@@ -20,3 +20,10 @@ func WeakPrimStorage(t *WeakTable) (weak.Pointer[int], weak.Pointer[weakPrimEntr
 	last := p.blocks[len(p.blocks)-1]
 	return weak.Make(&p.slots[0]), weak.Make(&last[0])
 }
+
+// NewTestArrayRealm returns a RealmPart initialized for array and short-string tests.
+func NewTestArrayRealm() *RealmPart {
+	r := newTestArrayRealm()
+	r.InitShortStrings()
+	return r
+}
