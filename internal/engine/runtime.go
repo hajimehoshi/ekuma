@@ -457,8 +457,8 @@ func (cx *ExecutionContext) instanceOf(v, c storage.Value, site *storage.PropCac
 				cx.ThrowTypeError("right-hand side of 'instanceof' is not callable")
 			}
 			// OrdinaryHasInstance of a bound function is InstanceofOperator of its target.
-			if b := c.RawObject().Fn().Bound; b != nil {
-				c = storage.RawObjectValue(b.Target)
+			if b := c.RawObject().Fn().Bound(); b != nil {
+				c = storage.RawObjectValue(b.Target())
 				continue
 			}
 			return cx.OrdinaryHasInstance(c, v)
@@ -484,7 +484,7 @@ type defaultHasInstanceCall struct {
 // bound target was proved to inherit the same method before any observable operation.
 func (call defaultHasInstanceCall) enterThrough(cx *ExecutionContext, last *storage.Object) int {
 	depth := len(cx.natives)
-	for ctor := call.receiver; ; ctor = ctor.Fn().Bound.Target {
+	for ctor := call.receiver; ; ctor = ctor.Fn().Bound().Target() {
 		cx.pushNative(call.method, storage.RawObjectValue(ctor), nil)
 		if ctor == last {
 			return depth
@@ -494,9 +494,9 @@ func (call defaultHasInstanceCall) enterThrough(cx *ExecutionContext, last *stor
 
 func (call defaultHasInstanceCall) run(cx *ExecutionContext, v storage.Value, site *storage.PropCache) bool {
 	ctor := call.receiver
-	for i := int64(0); ctor.Fn() != nil && ctor.Fn().Bound != nil; i++ {
+	for i := int64(0); ctor.Fn() != nil && ctor.Fn().Bound() != nil; i++ {
 		cx.PollAt(i)
-		target := ctor.Fn().Bound.Target
+		target := ctor.Fn().Bound().Target()
 		if cx.InterruptFlag.Load() || !cx.InheritsHasInstance(target) {
 			// Looking up the target's method can observe the enclosing calls.
 			depth := call.enterThrough(cx, ctor)
@@ -534,10 +534,10 @@ func (cx *ExecutionContext) OrdinaryHasInstance(c, v storage.Value) bool {
 	if !c.IsCallable() {
 		return false
 	}
-	if b := c.RawObject().Fn().Bound; b != nil {
+	if b := c.RawObject().Fn().Bound(); b != nil {
 		var result bool
 		cx.Run(func() {
-			result = cx.instanceOf(v, storage.RawObjectValue(b.Target), nil)
+			result = cx.instanceOf(v, storage.RawObjectValue(b.Target()), nil)
 		})
 		return result
 	}
@@ -844,15 +844,12 @@ func (cx *ExecutionContext) addClassElement(ctor *storage.Object, key storage.Va
 		cx.defineClassElement(storage.RawObjectValue(ctor), &e)
 		return
 	}
-	if ctor.Fn().Fields == nil {
-		ctor.OwnFunction().Fields = &[]storage.ClassElement{}
-	}
-	*ctor.Fn().Fields = append(*ctor.Fn().Fields, e)
+	ctor.OwnFunction().AddField(e)
 }
 
 // initFields defines the instance elements of the class ctor on this.
 func (cx *ExecutionContext) initFields(ctor *storage.Object, this storage.Value) {
-	fields := *ctor.Fn().Fields
+	fields := ctor.Fn().Fields()
 	// Private methods and accessors exist before any field initializer runs.
 	checked := false
 	for i := range fields {
@@ -963,13 +960,13 @@ func (cx *ExecutionContext) definePublicField(o *storage.Object, k, val storage.
 
 // defineMethod defines the method f under the key k of o.
 func (cx *ExecutionContext) defineMethod(o *storage.Object, k, f storage.Value) {
-	f.RawObject().OwnFunction().Home = o
+	f.RawObject().OwnFunction().SetHome(o)
 	cx.DefinePropertyOrThrow(o, cx.ToPropertyKey(k), storage.DataDesc(f, storage.FlagsHidden))
 }
 
 // defineAccessor defines the getter or setter f under the key k of o.
 func (cx *ExecutionContext) defineAccessor(o *storage.Object, k storage.Value, f *storage.Object, isSetter, enumerable bool) {
-	f.OwnFunction().Home = o
+	f.OwnFunction().SetHome(o)
 	var d storage.PropDesc
 	d.SetEnumerable(enumerable)
 	d.SetConfigurable(true)
@@ -1017,7 +1014,7 @@ func (cx *ExecutionContext) setFuncName(f, k storage.Value, prefix int) {
 		cx.ThrowRangeError("invalid string length")
 	}
 	o := f.RawObject()
-	if o.Fn().Materialized {
+	if o.Fn().IsMaterialized() {
 		if _, ok := o.Shape().Lookup(cx.Key(storage.KeyName)); ok {
 			if d, _ := cx.GetOwnProperty(o, storage.NamedKey(cx.Key(storage.KeyName))); d.IsAccessor() || !d.Value().IsString() || d.Value().RawString() != "" {
 				return
@@ -1104,9 +1101,10 @@ func (cx *ExecutionContext) setupClass(ctor *storage.Object, parent storage.Valu
 	}
 	proto := cx.NewObject(protoParent)
 	fn := ctor.StartMaterialized(cx.ShapeFor(ctorParent))
-	fn.Home = proto
-	cx.Add(ctor, cx.Key(storage.KeyLength), storage.Number(float64(fn.Code.Length)), storage.FlagConfigurable)
-	cx.Add(ctor, cx.Key(storage.KeyName), cx.NewString(fn.Code.Name), storage.FlagConfigurable)
+	fn.SetHome(proto)
+	code := fn.Code()
+	cx.Add(ctor, cx.Key(storage.KeyLength), storage.Number(float64(code.Length)), storage.FlagConfigurable)
+	cx.Add(ctor, cx.Key(storage.KeyName), cx.NewString(code.Name), storage.FlagConfigurable)
 	cx.Add(ctor, cx.Key(storage.KeyPrototype), storage.RawObjectValue(proto), 0)
 	cx.Add(proto, cx.Key(storage.KeyConstructor), storage.RawObjectValue(ctor), storage.FlagsHidden)
 	return proto
@@ -1114,7 +1112,7 @@ func (cx *ExecutionContext) setupClass(ctor *storage.Object, parent storage.Valu
 
 // IsConstructor implements IsConstructor.
 func (cx *ExecutionContext) IsConstructor(f *storage.Object) bool {
-	return f.Fn() != nil && f.Fn().Constructor
+	return f.Fn() != nil && f.Fn().IsConstructor()
 }
 
 // Call calls the callable object f.
@@ -1162,17 +1160,17 @@ func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.V
 		}
 	}
 	base := cx.sp
-	if fn := f.Fn(); fn != nil && fn.Bound == nil && fn.Info == nil && !fn.ClassConstructor &&
-		!fn.Code.IsGenerator && !fn.Code.IsAsync && !cx.InterruptFlag.Load() && len(cx.frames) < maxFrames {
+	if fn := f.Fn(); fn != nil && fn.Bound() == nil && fn.Info() == nil && !fn.IsClassConstructor() &&
+		!fn.Code().IsGenerator && !fn.Code().IsAsync && !cx.InterruptFlag.Load() && len(cx.frames) < maxFrames {
 		// A plain closure gets its arguments written once, where its frame starts.
-		cx.ensureStack(base + n + fn.Code.Nregs + 1)
+		cx.ensureStack(base + n + fn.Code().Nregs + 1)
 		if ta != nil {
 			storage.CopyTypedArrayTo(cx.stack[base:base+n], ta)
 		} else {
 			cx.CopyElementsTo(cx.stack[base:base+n], arr.RawObject())
 		}
 		cx.pushFrame(f, this, base, n, 0, false, nil)
-		r := cx.run(len(cx.frames)-1, fn.Code.Realm)
+		r := cx.run(len(cx.frames)-1, fn.Code().Realm)
 		cx.sp = base
 		return r, true
 	}
@@ -1184,7 +1182,7 @@ func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.V
 	}
 	cx.sp = base + n
 	var r storage.Value
-	if fn := f.Fn(); fn != nil && fn.Info != nil && !cx.InterruptFlag.Load() {
+	if fn := f.Fn(); fn != nil && fn.Info() != nil && !cx.InterruptFlag.Load() {
 		// A native function needs none of the other checks of callSlow.
 		r = cx.callNative(f, this, cx.stack[base:base+n:base+n], nil)
 	} else {
@@ -1209,13 +1207,13 @@ func (cx *ExecutionContext) callOnStack(f *storage.Object, this storage.Value, a
 		cx.ThrowRangeError("too many arguments")
 	}
 	base := cx.sp
-	if fn := f.Fn(); fn != nil && fn.Bound == nil && fn.Info == nil && !fn.ClassConstructor &&
-		!fn.Code.IsGenerator && !fn.Code.IsAsync && !cx.InterruptFlag.Load() && len(cx.frames) < maxFrames {
+	if fn := f.Fn(); fn != nil && fn.Bound() == nil && fn.Info() == nil && !fn.IsClassConstructor() &&
+		!fn.Code().IsGenerator && !fn.Code().IsAsync && !cx.InterruptFlag.Load() && len(cx.frames) < maxFrames {
 		// A plain closure gets its arguments written once, where its frame starts.
-		cx.ensureStack(base + n + fn.Code.Nregs + 1)
+		cx.ensureStack(base + n + fn.Code().Nregs + 1)
 		copy(cx.stack[base:], args)
 		cx.pushFrame(f, this, base, n, 0, false, nil)
-		r := cx.run(len(cx.frames)-1, fn.Code.Realm)
+		r := cx.run(len(cx.frames)-1, fn.Code().Realm)
 		cx.sp = base
 		return r
 	}
@@ -1223,7 +1221,7 @@ func (cx *ExecutionContext) callOnStack(f *storage.Object, this storage.Value, a
 	copy(cx.stack[base:], args)
 	cx.sp = base + n
 	var r storage.Value
-	if fn := f.Fn(); fn != nil && fn.Info != nil && !cx.InterruptFlag.Load() {
+	if fn := f.Fn(); fn != nil && fn.Info() != nil && !cx.InterruptFlag.Load() {
 		// A native function needs none of the other checks of callSlow.
 		r = cx.callNative(f, this, cx.stack[base:base+n:base+n], nil)
 	} else {
@@ -1245,14 +1243,14 @@ func (cx *ExecutionContext) callSlow(f *storage.Object, this storage.Value, args
 	if fn == nil {
 		cx.ThrowTypeError(cx.DisplayString(storage.RawObjectValue(f)) + " is not a function")
 	}
-	if fn.Bound != nil {
+	if fn.Bound() != nil {
 		return cx.callBound(f, args)
 	}
-	if fn.Info != nil {
+	if fn.Info() != nil {
 		return cx.callNative(f, this, args, nil)
 	}
-	c := fn.Code
-	if fn.ClassConstructor && !isNew && newTarget == nil {
+	c := fn.Code()
+	if fn.IsClassConstructor() && !isNew && newTarget == nil {
 		executionContextOf(c.Realm).ThrowTypeError("class constructor " + wtf8.ToValidUTF8(c.Name) + " cannot be invoked without 'new'")
 	}
 	if c.IsGenerator || c.IsAsync {
@@ -1275,14 +1273,14 @@ func (cx *ExecutionContext) callBound(f *storage.Object, args []storage.Value) s
 	head := f
 	var this storage.Value
 	boundTotal := 0
-	for i, b := int64(0), f.Fn().Bound; b != nil; i, b = i+1, f.Fn().Bound {
+	for i, b := int64(0), f.Fn().Bound(); b != nil; i, b = i+1, f.Fn().Bound() {
 		cx.PollAt(i)
-		if k := len(b.Args); k > MaxCallArgs-boundTotal {
+		if k := len(b.Args()); k > MaxCallArgs-boundTotal {
 			cx.ThrowRangeError("too many arguments")
 		} else {
 			boundTotal += k
 		}
-		f, this = b.Target, b.This
+		f, this = b.Target(), b.This()
 	}
 	if boundTotal == 0 {
 		return cx.callSlow(f, this, args, false, nil)
@@ -1300,12 +1298,12 @@ func (cx *ExecutionContext) callBound(f *storage.Object, args []storage.Value) s
 	pos := boundTotal
 	for i, cur := int64(0), head; cur != f; i++ {
 		cx.PollAt(i)
-		b := cur.Fn().Bound
-		if k := len(b.Args); k > 0 {
+		b := cur.Fn().Bound()
+		if k := len(b.Args()); k > 0 {
 			pos -= k
-			copy(s[pos:], b.Args)
+			copy(s[pos:], b.Args())
 		}
-		cur = b.Target
+		cur = b.Target()
 	}
 	cx.sp = base + total
 	if validateExec {
@@ -1330,17 +1328,17 @@ func (cx *ExecutionContext) Construct(f *storage.Object, args []storage.Value, n
 	head := f
 	fn := f.Fn()
 	boundTotal := 0
-	for i, b := int64(0), fn.Bound; b != nil; i, b = i+1, fn.Bound {
+	for i, b := int64(0), fn.Bound(); b != nil; i, b = i+1, fn.Bound() {
 		cx.PollAt(i)
-		if k := len(b.Args); k > MaxCallArgs-boundTotal {
+		if k := len(b.Args()); k > MaxCallArgs-boundTotal {
 			cx.ThrowRangeError("too many arguments")
 		} else {
 			boundTotal += k
 		}
 		if newTarget == f {
-			newTarget = b.Target
+			newTarget = b.Target()
 		}
-		f = b.Target
+		f = b.Target()
 		fn = f.Fn()
 	}
 	if boundTotal > 0 {
@@ -1352,16 +1350,16 @@ func (cx *ExecutionContext) Construct(f *storage.Object, args []storage.Value, n
 		pos := boundTotal
 		for i, cur := int64(0), head; cur != f; i++ {
 			cx.PollAt(i)
-			b := cur.Fn().Bound
-			if k := len(b.Args); k > 0 {
+			b := cur.Fn().Bound()
+			if k := len(b.Args()); k > 0 {
 				pos -= k
-				copy(combined[pos:], b.Args)
+				copy(combined[pos:], b.Args())
 			}
-			cur = b.Target
+			cur = b.Target()
 		}
 		args = combined
 	}
-	if fn.Info != nil {
+	if fn.Info() != nil {
 		r := cx.callNative(f, storage.Undefined, args, newTarget)
 		if !r.IsObject() {
 			cx.ThrowTypeError("constructor did not return an object")
@@ -1369,11 +1367,11 @@ func (cx *ExecutionContext) Construct(f *storage.Object, args []storage.Value, n
 		return r.RawObject()
 	}
 	this := tdz
-	if !fn.Derived {
+	if !fn.IsDerived() {
 		proto := cx.GetPrototypeFromConstructor(newTarget, storage.IntrinsicObjectPrototype)
-		this = storage.RawObjectValue(storage.NewInstance(cx.ShapeForRealm(proto, fn.Code.Realm)))
+		this = storage.RawObjectValue(storage.NewInstance(cx.ShapeForRealm(proto, fn.Code().Realm)))
 	}
-	r := cx.callSlow(f, this, args, !fn.Derived, newTarget)
+	r := cx.callSlow(f, this, args, !fn.IsDerived(), newTarget)
 	if !r.IsObject() {
 		cx.ThrowTypeError("constructor did not return an object")
 	}
@@ -1385,8 +1383,8 @@ func (cx *ExecutionContext) Construct(f *storage.Object, args []storage.Value, n
 func (cx *ExecutionContext) GetPrototypeFromConstructor(ctor *storage.Object, defaultProto storage.Intrinsic) *storage.Object {
 	r := cx.realm
 	if ctor != nil {
-		if f := ctor.Fn(); f != nil && f.Info != nil && f.Info.FixedPrototype {
-			return f.Info.Realm.Intrinsics[f.Info.Prototype]
+		if f := ctor.Fn(); f != nil && f.Info() != nil && f.Info().HasFixedPrototype() {
+			return f.Info().Realm().Intrinsics[f.Info().Prototype()]
 		}
 		if p := cx.GetV(storage.RawObjectValue(ctor), cx.Key(storage.KeyPrototype)); p.IsObject() {
 			return p.RawObject()
@@ -1473,13 +1471,13 @@ const (
 // SetExtremum says that the native function f is Math.min or Math.max, as e names. The contract of
 // its number kernels holds for what the interpreter computes.
 func (ag *agent) SetExtremum(f *storage.Object, e storage.Extremum) {
-	f.Fn().ChangeableInfo().Extremum = e
+	f.Fn().ChangeableInfo().SetExtremum(e)
 }
 
 // SetFrameless makes calls of the native function f show no frame: stack traces leave them out,
 // and the caller of a function that f calls is the one that called f.
 func (ag *agent) SetFrameless(f *storage.Object) {
-	f.Fn().ChangeableInfo().Frameless = true
+	f.Fn().ChangeableInfo().SetFrameless()
 }
 
 // MethodKernel0, MethodKernel1 and MethodKernel2 compute a function for its this value and no,
@@ -1495,7 +1493,7 @@ type (
 // f learns the constructor it is constructing for from [agent.GetNewTarget].
 func (cx *ExecutionContext) NewNativeConstructor(name wtf8.String, length int, f storage.Native) *storage.Object {
 	o := cx.NewNative(name, length, f)
-	o.Fn().Constructor = true
+	o.Fn().SetConstructor(true)
 	return o
 }
 
@@ -1504,8 +1502,7 @@ func (cx *ExecutionContext) NewNativeConstructor(name wtf8.String, length int, f
 // then holds for good.
 func (cx *ExecutionContext) DefineConstructorPrototype(c *storage.Object, id storage.Intrinsic) {
 	cx.Define(c, cx.Key(storage.KeyPrototype), storage.RawObjectValue(cx.Intrinsic(id)), 0)
-	info := c.Fn().ChangeableInfo()
-	info.Prototype, info.FixedPrototype = id, true
+	c.Fn().ChangeableInfo().SetFixedPrototype(id)
 }
 
 // GetNewTarget implements GetNewTarget for the running native function: it returns the
@@ -1631,27 +1628,5 @@ func (cx *ExecutionContext) deleteName(key *storage.Object) bool {
 // BoundFunctionCreate implements BoundFunctionCreate. It copies args.
 func (cx *ExecutionContext) BoundFunctionCreate(target *storage.Object, this storage.Value, args []storage.Value) *storage.Object {
 	s := cx.ShapeForRealm(cx.ProtoOf(target), target.Shape().Realm)
-	b := &boundObject{
-		bound: storage.BoundFunc{
-			Target: target,
-			This:   this,
-			Args:   append([]storage.Value(nil), args...),
-		},
-	}
-	b.state = storage.Function{
-		Bound:        &b.bound,
-		Materialized: true,
-		// The state of a bound target already says whether its own target is a constructor.
-		Constructor: target.Fn().Constructor,
-	}
-	return b.InitMaterializedFunction(s, &b.state, b.props[:])
-}
-
-// boundObject is a bound function object together with its state and the storage of its
-// length and name properties, so that creating one is a single allocation.
-type boundObject struct {
-	propertyObject
-	state storage.Function
-	bound storage.BoundFunc
-	props [2]storage.Value
+	return storage.NewBoundFunction(s, target, this, args)
 }

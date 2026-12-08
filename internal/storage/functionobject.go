@@ -25,8 +25,8 @@ func NewClosure(p *FuncProto) (*Object, []Upvalue) {
 	if len(p.Upvals) == 0 && !p.IsMethod && !p.IsClassConstructor {
 		if p.plainFunction == nil {
 			p.plainFunction = &Function{
-				Code:        p,
-				Constructor: p.IsConstructor,
+				code:        p,
+				constructor: p.IsConstructor,
 				shared:      true,
 			}
 		}
@@ -41,10 +41,10 @@ func NewClosure(p *FuncProto) (*Object, []Upvalue) {
 	o.kind = KindFunction
 	o.class = ClassFunction
 	o.flags = ObjExotic
-	o.fn.Code = p
-	o.fn.Constructor = p.IsConstructor
-	o.fn.ClassConstructor = p.IsClassConstructor
-	o.fn.Derived = p.IsDerived
+	o.fn.code = p
+	o.fn.constructor = p.IsConstructor
+	o.fn.classConstructor = p.IsClassConstructor
+	o.fn.derived = p.IsDerived
 	return o, copies
 }
 
@@ -98,7 +98,7 @@ func newClosureObject(n, ncopied int) (*Object, []Upvalue) {
 	default:
 		c, upvals, copies = newLargeClosureObject(n, ncopied)
 	}
-	c.state.Upvals = upvals
+	c.state.upvals = upvals
 	c.fn = &c.state
 	return c.Init(), copies
 }
@@ -199,6 +199,53 @@ func newLargeClosureObject(n, ncopied int) (*closureObject, []*Upvalue, []Upvalu
 	}
 }
 
+// NewScriptFunction returns a function object for a script, eval, or module body.
+func NewScriptFunction(s *Shape, code *FuncProto, upvals []*Upvalue, scopes *[]*Object) *Object {
+	return NewFunctionObject(s, &Function{
+		code:   code,
+		upvals: upvals,
+		scopes: scopes,
+	})
+}
+
+// NewModuleClosure returns a closure of p with shape s and the given upvalues.
+func NewModuleClosure(s *Shape, p *FuncProto, upvals []*Upvalue) *Object {
+	return NewFunctionObject(s, &Function{
+		code:             p,
+		upvals:           upvals,
+		constructor:      p.IsConstructor,
+		classConstructor: p.IsClassConstructor,
+		derived:          p.IsDerived,
+	})
+}
+
+// boundObject is a bound function object together with its state and the storage of its
+// length and name properties, so that creating one is a single allocation.
+type boundObject struct {
+	PropertyObject
+	state Function
+	bound BoundFunc
+	props [2]Value
+}
+
+// NewBoundFunction returns a bound function object with shape s, copying args.
+func NewBoundFunction(s *Shape, target *Object, this Value, args []Value) *Object {
+	b := &boundObject{
+		bound: BoundFunc{
+			target: target,
+			this:   this,
+			args:   append([]Value(nil), args...),
+		},
+	}
+	b.state = Function{
+		bound:        &b.bound,
+		materialized: true,
+		// The state of a bound target already says whether its own target is a constructor.
+		constructor: target.fn.constructor,
+	}
+	return b.InitMaterializedFunction(s, &b.state, b.props[:])
+}
+
 // NewFunctionObject returns a new function object with the shape s and the function state fn,
 // whose initial properties are implicit (see [RealmPart.FunctionShapeFor]).
 func NewFunctionObject(s *Shape, fn *Function) *Object {
@@ -244,18 +291,18 @@ func (o *Object) MakeHTMLDDA() {
 // Materialize creates the properties that a function has from the start but that are only
 // stored once something looks at them.
 func (r *RealmPart) Materialize(o *Object) {
-	if o.fn.Materialized {
+	if o.fn.materialized {
 		return
 	}
 	f := o.OwnFunction()
-	f.Materialized = true
+	f.materialized = true
 	o.flags &^= ObjExotic
 	if r := o.shape.Realm; o.shape == r.Shapes.Function {
 		o.shape = r.Shapes.MaterializedFunction
 	} else {
 		r.rebuildShape(o, o.shape.Proto, OrdinaryRoot)
 	}
-	if c := f.Code; c != nil {
+	if c := f.code; c != nil {
 		r.Add(o, r.Key(KeyLength), Number(float64(c.Length)), FlagConfigurable)
 		r.Add(o, r.Key(KeyName), r.SharedString(c.Name), FlagConfigurable)
 		if c.LegacyCallerArguments {
@@ -272,12 +319,12 @@ func (r *RealmPart) Materialize(o *Object) {
 			}
 			p := NewObject(r.ShapeForRealm(proto, c.Realm))
 			r.Add(o, r.Key(KeyPrototype), Value{o: p}, FlagWritable)
-		case f.Constructor:
+		case f.constructor:
 			proto := c.Realm.Intrinsics[IntrinsicObjectPrototype]
 			p := NewObject(r.ShapeForRealm(proto, c.Realm))
 			r.Add(p, r.Key(KeyConstructor), Value{o: o}, FlagsHidden)
 			flags := FlagWritable
-			if f.ClassConstructor {
+			if f.classConstructor {
 				flags = 0
 			}
 			r.Add(o, r.Key(KeyPrototype), Value{o: p}, flags)
@@ -285,8 +332,8 @@ func (r *RealmPart) Materialize(o *Object) {
 		return
 	}
 	var length int32
-	if f.Info != nil {
-		length = f.Info.length
+	if f.info != nil {
+		length = f.info.length
 	}
 	r.Add(o, r.Key(KeyLength), Number(float64(length)), FlagConfigurable)
 	r.Add(o, r.Key(KeyName), r.SharedString(f.NativeName()), FlagConfigurable)
@@ -300,10 +347,10 @@ func (sp *Space) IsLazyKey(key *Object) bool {
 // NeedsFunctionIntrinsics reports whether Materialize(o) needs %Function% intrinsics
 // that are not initialized yet.
 func (o *Object) NeedsFunctionIntrinsics() bool {
-	if o.fn == nil || o.fn.Materialized || o.fn.Code == nil {
+	if o.fn == nil || o.fn.materialized || o.fn.code == nil {
 		return false
 	}
-	c := o.fn.Code
+	c := o.fn.code
 	return c.LegacyCallerArguments && c.Realm.Intrinsics[IntrinsicFunctionArgumentsGetter] == nil
 }
 
@@ -335,7 +382,7 @@ func (r *RealmPart) OwnFunctionPrototypeSlot(ctor *Object, site *PropCache) *Val
 // implicit properties, and returns its state.
 func (o *Object) StartMaterialized(s *Shape) *Function {
 	fn := o.OwnFunction()
-	fn.Materialized = true
+	fn.materialized = true
 	o.flags &^= ObjExotic
 	o.shape = s
 	return fn

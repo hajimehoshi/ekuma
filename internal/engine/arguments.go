@@ -77,10 +77,10 @@ func (cx *ExecutionContext) defineMappedArgument(o *storage.Object, i uint32, u 
 	m := o.ExtState().(*argumentsMap)
 	// The ordinary definition validates against the value in the slot.
 	p, _ := o.Shape().Lookup(cx.IndexName(i))
-	o.StoreMapped(p, *u.P)
+	o.StoreMapped(p, u.Get())
 	readOnly := d.HasFalse(storage.HasWritable, storage.FlagWritable)
 	if d.IsData() && !d.HasField(storage.HasValue) && readOnly {
-		d.SetValue(*u.P)
+		d.SetValue(u.Get())
 	}
 	m.params[i] = nil
 	if !cx.defineOwnProperty(o, storage.IndexKey(i), d) {
@@ -92,7 +92,7 @@ func (cx *ExecutionContext) defineMappedArgument(o *storage.Object, i uint32, u 
 		return true
 	}
 	if d.HasField(storage.HasValue) {
-		*u.P = d.Value()
+		u.Set(d.Value())
 	}
 	if !readOnly {
 		m.params[i] = u

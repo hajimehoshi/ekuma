@@ -14,12 +14,12 @@ import (
 // FunctionSourceText returns the result of Function.prototype.toString for the callable object f.
 func FunctionSourceText(f *storage.Object) wtf8.String {
 	fn := f.Fn()
-	if fn.Code != nil && fn.Code.Source != "" {
-		return fn.Code.Source
+	if code := fn.Code(); code != nil && code.Source != "" {
+		return code.Source
 	}
 	name := fn.NativeName()
-	if fn.Code != nil {
-		name = fn.Code.Name
+	if code := fn.Code(); code != nil {
+		name = code.Name
 	}
 	// The name is a PropertyName after at most one accessor word, and is left out when it is not.
 	n := string(name)
@@ -120,16 +120,16 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 func diagnosticFunctionName(fn *storage.Function) wtf8.String {
 	const limit = 1000
 	var prefix wtf8.Buffer
-	for fn.Bound != nil {
+	for fn.Bound() != nil {
 		prefix.WriteString("bound ")
 		if prefix.Len() >= limit {
 			return prefix.String()[:limit]
 		}
-		fn = fn.Bound.Target.Fn()
+		fn = fn.Bound().Target().Fn()
 	}
 	name := fn.NativeName()
-	if fn.Code != nil {
-		name = fn.Code.Name
+	if code := fn.Code(); code != nil {
+		name = code.Name
 	}
 	end := wtf8.Seek(name, wtf8.Pos{}, limit-prefix.Len())
 	return prefix.String() + wtf8.Slice(name, wtf8.Pos{}, end)

@@ -55,10 +55,7 @@ func registerNative(f NativeFunc, fast *nativeFast) storage.Native {
 	}
 	nativeTable.codes[i] = f
 	nativeTable.count = i
-	return storage.Native{
-		Index:     uint16(i),
-		FastIndex: addNativeFast(fast),
-	}
+	return storage.NewNative(uint16(i), addNativeFast(fast))
 }
 
 // addNativeFast adds fast, which may be nil, to the table and returns its index.
@@ -77,12 +74,12 @@ func addNativeFast(fast *nativeFast) uint8 {
 
 // nativeCodeOf returns the code of n.
 func nativeCodeOf(n storage.Native) NativeFunc {
-	return nativeTable.codes[n.Index%nativeTableSize]
+	return nativeTable.codes[n.Index()%nativeTableSize]
 }
 
 // nativeFastOf returns what the callers of n use instead of calling it, or nil.
 func nativeFastOf(n storage.Native) *nativeFast {
-	return nativeTable.fasts[uint(n.FastIndex)]
+	return nativeTable.fasts[uint(n.FastIndex())]
 }
 
 // Kernels are the kernels of a native function. Any of them may be nil.

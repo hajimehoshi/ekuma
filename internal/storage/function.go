@@ -9,86 +9,165 @@ import (
 
 // Function is the state of a callable object.
 type Function struct {
-	// Code is the compiled code of a function written in JavaScript.
-	Code *FuncProto
+	// code is the compiled code of a function written in JavaScript.
+	code *FuncProto
 
-	// Upvals are the variables of enclosing functions that Code refers to.
-	Upvals []*Upvalue
+	// upvals are the variables of enclosing functions that code refers to.
+	upvals []*Upvalue
 
-	// Info describes a native function. It is nil for any other function.
-	Info *NativeInfo
+	// info describes a native function. It is nil for any other function.
+	info *NativeInfo
 
-	Bound *BoundFunc
+	bound *BoundFunc
 
-	// Home is the object that super property accesses in a method start from.
-	Home *Object
+	// home is the object that super property accesses in a method start from.
+	home *Object
 
-	// Fields are the elements that a class constructor adds to every instance, or nil when
+	// fields are the elements that a class constructor adds to every instance, or nil when
 	// there are none.
-	Fields *[]ClassElement
+	fields *[]ClassElement
 
 	// shared marks the initial state shared by closures of the same function.
 	shared bool
 
-	// Materialized is set once the initial properties, such as length and name, exist as slots.
-	Materialized bool
+	// materialized is set once the initial properties, such as length and name, exist as slots.
+	materialized bool
 
-	// Constructor says whether the function can be called with new.
-	Constructor bool
+	// constructor says whether the function can be called with new.
+	constructor bool
 
-	// Derived marks the constructor of a class with an extends clause.
-	Derived bool
+	// derived marks the constructor of a class with an extends clause.
+	derived bool
 
-	// ClassConstructor marks a function that throws when called without new.
-	ClassConstructor bool
+	// classConstructor marks a function that throws when called without new.
+	classConstructor bool
 
-	// Scopes points to the dynamic scopes that were open where the function was created,
+	// scopes points to the dynamic scopes that were open where the function was created,
 	// innermost last, or is nil when none were.
-	Scopes *[]*Object
+	scopes *[]*Object
+}
+
+func (f *Function) Code() *FuncProto         { return f.code }
+func (f *Function) Upvals() []*Upvalue       { return f.upvals }
+func (f *Function) Info() *NativeInfo        { return f.info }
+func (f *Function) Bound() *BoundFunc        { return f.bound }
+func (f *Function) Home() *Object            { return f.home }
+func (f *Function) HasFields() bool          { return f.fields != nil }
+func (f *Function) IsMaterialized() bool     { return f.materialized }
+func (f *Function) IsConstructor() bool      { return f.constructor }
+func (f *Function) IsDerived() bool          { return f.derived }
+func (f *Function) IsClassConstructor() bool { return f.classConstructor }
+
+// Fields returns the class elements added to every instance of f, or nil.
+func (f *Function) Fields() []ClassElement {
+	if f.fields == nil {
+		return nil
+	}
+	return *f.fields
+}
+
+func (f *Function) SetHome(home *Object)             { f.home = home }
+func (f *Function) SetConstructor(v bool)            { f.constructor = v }
+func (f *Function) SetScopes(scopes *[]*Object)      { f.scopes = scopes }
+func (f *Function) SetFields(fields *[]ClassElement) { f.fields = fields }
+
+// AddField appends e to the class elements of f.
+func (f *Function) AddField(e ClassElement) {
+	if f.fields == nil {
+		f.fields = &[]ClassElement{e}
+		return
+	}
+	*f.fields = append(*f.fields, e)
+}
+
+// NewProxyFunction returns the function state of a callable proxy.
+func NewProxyFunction(constructor bool) *Function {
+	return &Function{
+		info:         &ProxyInfo,
+		materialized: true,
+		constructor:  constructor,
+	}
 }
 
 // ChangeableInfo returns the description of the native function f, which must not be a proxy, for
 // changing it.
 func (f *Function) ChangeableInfo() *NativeInfo {
-	if f.Info == &ProxyInfo {
+	if f.info == &ProxyInfo {
 		panic("storage: change of the description of a proxy")
 	}
-	return f.Info
+	return f.info
 }
 
 // NativeName returns the initial value of the property name of the native function f.
 func (f *Function) NativeName() wtf8.String {
-	if f.Info == nil {
+	if f.info == nil {
 		return ""
 	}
-	return f.Info.name
+	return f.info.name
 }
 
 // Frameless reports whether f, which may be nil, is a native function whose calls show no frame.
 func (f *Function) Frameless() bool {
-	return f != nil && f.Info != nil && f.Info.Frameless
+	return f != nil && f.info != nil && f.info.frameless
 }
 
 // CapturedScopes returns the dynamic scopes that were open where f was created, innermost last.
 func (f *Function) CapturedScopes() []*Object {
-	if f.Scopes == nil {
+	if f.scopes == nil {
 		return nil
 	}
-	return *f.Scopes
+	return *f.scopes
 }
 
 type BoundFunc struct {
-	Target *Object
-	This   Value
-	Args   []Value
+	target *Object
+	this   Value
+	args   []Value
 }
 
-// Upvalue is a variable of an enclosing function. P points to the variable: into the registers
-// of that function while it is running, and to Val afterwards.
-type Upvalue struct {
-	P *Value
+func (b *BoundFunc) Target() *Object { return b.target }
+func (b *BoundFunc) This() Value     { return b.this }
+func (b *BoundFunc) Args() []Value   { return b.args }
 
-	// Index is the stack index or, for a generator, the register that P points to while the upvalue is open.
-	Index int
-	Val   Value
+// Upvalue is a variable of an enclosing function. p points to the variable: into the registers
+// of that function while it is running, and to val afterwards.
+type Upvalue struct {
+	p *Value
+
+	// index is the stack index or, for a generator, the register that p points to while the upvalue is open.
+	index int
+	val   Value
+}
+
+// NewOpenUpvalue returns an open upvalue pointing at p at the given stack or register index.
+func NewOpenUpvalue(p *Value, index int) *Upvalue {
+	return &Upvalue{
+		p:     p,
+		index: index,
+	}
+}
+
+// NewClosedUpvalue returns a closed upvalue initialized with v.
+func NewClosedUpvalue(v Value) *Upvalue {
+	u := &Upvalue{val: v}
+	u.p = &u.val
+	return u
+}
+
+func (u *Upvalue) Ref() *Value       { return u.p }
+func (u *Upvalue) Get() Value        { return *u.p }
+func (u *Upvalue) Set(v Value)       { *u.p = v }
+func (u *Upvalue) Index() int        { return u.index }
+func (u *Upvalue) Relocate(p *Value) { u.p = p }
+
+// Close copies the referenced value into u and repoints u at its own storage.
+func (u *Upvalue) Close() {
+	u.val = *u.p
+	u.p = &u.val
+}
+
+// InitClosed initializes u in place as a closed upvalue holding v.
+func (u *Upvalue) InitClosed(v Value) {
+	u.val = v
+	u.p = &u.val
 }

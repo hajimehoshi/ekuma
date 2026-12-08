@@ -72,16 +72,17 @@ func (k *nativeFast) callMethod(r *storage.RealmPart, this storage.Value, args [
 
 // hasIteratorFast reports whether f is a native function of the realm of cx with fast forms.
 func (cx *ExecutionContext) hasIteratorFast(f *storage.Function) bool {
-	return f.Info != nil && f.Info.Native.HasFast() && f.Info.Realm == cx.realmPart
+	info := f.Info()
+	return info != nil && info.Native().HasFast() && info.Realm() == cx.realmPart
 }
 
 // iteratorPairStepOf returns the pair step of the next method f of a built-in iterator in realm r, or nil.
 func iteratorPairStepOf(f *storage.Function, r *storage.RealmPart) IteratorPairStepFunc {
-	info := f.Info
-	if info == nil || !info.Native.HasFast() || info.Realm != r {
+	info := f.Info()
+	if info == nil || !info.Native().HasFast() || info.Realm() != r {
 		return nil
 	}
-	return nativeFastOf(info.Native).pairStep
+	return nativeFastOf(info.Native()).pairStep
 }
 
 // InterruptedError reports the cause of an interruption by [agent.Interrupt].
@@ -224,7 +225,7 @@ func (cx *ExecutionContext) growNatives() {
 
 // callNative dispatches a native call or construction. A proxy inherits its caller's context.
 func (cx *ExecutionContext) callNative(f *storage.Object, this storage.Value, args []storage.Value, newTarget *storage.Object) storage.Value {
-	if r := f.Fn().Info.Realm; r != nil && r != cx.realmPart {
+	if r := f.Fn().Info().Realm(); r != nil && r != cx.realmPart {
 		cx = executionContextOf(r)
 	}
 	if previous := cx.activate(); previous != cx {
@@ -249,7 +250,7 @@ func (cx *ExecutionContext) invokeNative(f *storage.Object, this storage.Value, 
 	ag.natives = ag.natives[:n+1]
 	c := &ag.natives[n]
 	c.f, c.receiver, c.frames, c.newTarget = f, this, len(ag.frames), newTarget
-	r := nativeCodeOf(f.Fn().Info.Native)(cx, this, args)
+	r := nativeCodeOf(f.Fn().Info().Native())(cx, this, args)
 	cx.popNative()
 	return r
 }

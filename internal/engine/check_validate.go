@@ -171,7 +171,7 @@ func (ag *agent) moveStack() {
 	ag.abandonStack()
 	ag.stack = s
 	for _, u := range ag.openUpvals {
-		u.P = &s[u.Index]
+		u.Relocate(&s[u.Index()])
 	}
 }
 
@@ -532,7 +532,7 @@ func (ag *agent) hasOpenUpval(s *execStep, r int) bool {
 		ups, index = s.gen.openUpvals, r
 	}
 	_, ok := slices.BinarySearchFunc(ups, index, func(u *storage.Upvalue, i int) int {
-		return cmp.Compare(u.Index, i)
+		return cmp.Compare(u.Index(), i)
 	})
 	return ok
 }

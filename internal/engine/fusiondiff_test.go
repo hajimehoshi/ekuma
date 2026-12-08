@@ -663,7 +663,7 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 		o := vRef.Object()
 		for _, name := range []string{"unroll", "post", "chain", "propAdd", "mulAdd", "mulSub", "clone", "leaf", "retProp", "Simple", "Fwd"} {
 			fv := cxRef.Get(o, storage.NamedKey(cxRef.Intern(wtf8.String(name))))
-			fp := fv.Object().Fn().Code
+			fp := fv.Object().Fn().Code()
 			if err := fp.Func.Validate(); err != nil {
 				t.Errorf("%s: unfused Validate failed: %v", name, err)
 			}
@@ -698,7 +698,7 @@ func TestUnfuseFuncStripsFusionsAndShortcuts(t *testing.T) {
 	cxFast.Run(func() {
 		o := vFast.Object()
 		getFP := func(name string) *storage.FuncProto {
-			fp := cxFast.Get(o, storage.NamedKey(cxFast.Intern(wtf8.String(name)))).Object().Fn().Code
+			fp := cxFast.Get(o, storage.NamedKey(cxFast.Intern(wtf8.String(name)))).Object().Fn().Code()
 			fp.Prepare()
 			return fp
 		}

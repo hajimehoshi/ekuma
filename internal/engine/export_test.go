@@ -57,7 +57,7 @@ const MaxNatives = maxNatives
 // execution of its single op site. bypass forces that site to take its generic path.
 func TraceShortcut(t *testing.T, f storage.Value, op bytecode.Opcode, bypass bool, distances *[]int) {
 	t.Helper()
-	fp := f.RawObject().Fn().Code
+	fp := f.RawObject().Fn().Code()
 	site := -1
 	for pc, i := range fp.Code {
 		if i.Op == op {
@@ -149,7 +149,7 @@ const ValidateExec = validateExec
 
 // TraceQuietMultiplications counts annotated multiplies of f dispatched by execQuiet.
 func TraceQuietMultiplications(f storage.Value, count *int) {
-	fp := f.RawObject().Fn().Code
+	fp := f.RawObject().Fn().Code()
 	executionContextOf(fp.Realm).checks.observeSteps(func(current *storage.FuncProto, pc int) {
 		if current != fp || fp.Code[pc].Op != bytecode.OpMulAdd {
 			return
@@ -336,7 +336,7 @@ func ParseUnfusedScript(cx *ExecutionContext, file string, src wtf8.String) (*Sc
 // CorruptCaches makes every filled cache of the function f answer wrongly for the receivers that
 // it already answers for.
 func CorruptCaches(f storage.Value) {
-	fp := f.RawObject().Fn().Code
+	fp := f.RawObject().Fn().Code()
 	for i := range fp.Caches {
 		e := &fp.Caches[i].CacheEntry
 		switch e.Kind {
@@ -438,7 +438,7 @@ func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, ob
 	})
 	var shortcuts []*Shortcut
 	for _, o := range objects {
-		if o.Fn() == nil || o.Fn().Info == nil || nativeFastOf(o.Fn().Info.Native) == nil && o.Fn().Info.Extremum == ExtremumNone {
+		if o.Fn() == nil || o.Fn().Info() == nil || nativeFastOf(o.Fn().Info().Native()) == nil && o.Fn().Info().Extremum() == ExtremumNone {
 			continue
 		}
 		s := &Shortcut{
@@ -482,10 +482,10 @@ func (s *Shortcut) wrap(t *testing.T, observe func(s *Shortcut, form, event stri
 	ObserveNative(s.Func, func() {
 		observe(s, "native", "start")
 	})
-	if fn.Info.Extremum != ExtremumNone {
+	if fn.Info().Extremum() != ExtremumNone {
 		s.Forms = append(s.Forms, "extremum")
 	}
-	fast := nativeFastOf(fn.Info.Native)
+	fast := nativeFastOf(fn.Info().Native())
 	if fast == nil {
 		return
 	}
@@ -570,7 +570,8 @@ func (s *Shortcut) wrap(t *testing.T, observe func(s *Shortcut, form, event stri
 			t.Fatalf("%s has a form %s that the test does not know", s.Name, form)
 		}
 	}
-	fn.Info.Native.FastIndex = addNativeFast(&wrapped)
+	info := fn.ChangeableInfo()
+	info.SetNative(storage.NewNative(info.Native().Index(), addNativeFast(&wrapped)))
 }
 
 // observers maps the functions of [ObserveNative] to functions that observe the calls of the code
@@ -589,21 +590,21 @@ func observer(f *storage.Object) NativeFunc {
 // ObserveNative makes the native function f call observe whenever it starts.
 func ObserveNative(f storage.Value, observe func()) {
 	info := f.RawObject().Fn().ChangeableInfo()
-	code := nativeCodeOf(info.Native)
-	if info.Native.Index == nativeObserved.Index {
+	code := nativeCodeOf(info.Native())
+	if info.Native().Index() == nativeObserved.Index() {
 		code = observer(f.RawObject())
 	}
-	observers.Set(f, executionContextOf(info.Realm).NewFunction("", func(cx *ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	observers.Set(f, executionContextOf(info.Realm()).NewFunction("", func(cx *ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		observe()
 		return code(cx, this, args)
 	}))
-	info.Native.Index = nativeObserved.Index
+	info.SetNative(storage.NewNative(nativeObserved.Index(), info.Native().FastIndex()))
 }
 
 // NewGoConstructor returns a function with the code f that can be called with new.
 func NewGoConstructor(cx *ExecutionContext, name string, f NativeFunc) *storage.Object {
 	o := cx.NewFunction(name, f).RawObject()
-	o.Fn().Constructor = true
+	o.Fn().SetConstructor(true)
 	return o
 }
 

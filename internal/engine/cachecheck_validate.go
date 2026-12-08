@@ -212,7 +212,7 @@ func (cx *ExecutionContext) checkInstanceofHit(fp *storage.FuncProto, pc int, v 
 	if p := cx.PeekFrom(c, key); p.Kind != peekData || p.Slot().RawObject() != hasInstance {
 		panic(cx.cacheFailure(fp, pc, "the instanceof cache", key, fmt.Sprintf("the function %p", hasInstance), p.String()))
 	}
-	if c.Fn() == nil || c.Fn().Bound != nil {
+	if c.Fn() == nil || c.Fn().Bound() != nil {
 		panic(cx.cacheFailure(fp, pc, "the instanceof cache", nil, "an ordinary function", "another object"))
 	}
 	cx.checkReadHit(fp, pc, storage.RawObjectValue(c), cx.Key(storage.KeyPrototype), ref)

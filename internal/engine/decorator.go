@@ -199,7 +199,7 @@ func (cx *ExecutionContext) PrivateSet(o storage.Value, name *storage.Object, v 
 // the decorators of the elements to the application of the decorators of the class F, and
 // returns the class that the decorators of the class returned.
 func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage.Object) storage.Value {
-	proto := f.Fn().Home
+	proto := f.Fn().Home()
 
 	// Nothing has had access to F yet, so its [[Prototype]] is still constructorParent. Without
 	// a ClassHeritage it is %Function.prototype%, whose non-configurable, non-writable
@@ -262,7 +262,7 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 		}
 	}
 	if fields != nil {
-		f.OwnFunction().Fields = &fields
+		f.OwnFunction().SetFields(&fields)
 	}
 
 	newF := cx.applyDecoratorsToClassDefinition(st, storage.RawObjectValue(f))

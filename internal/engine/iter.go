@@ -236,7 +236,7 @@ var stepDeclined = storage.NewMarker(nil)
 func (cx *ExecutionContext) iterNext(it, next storage.Value) (storage.Value, int) {
 	f := next.RawObject()
 	if f != nil && f.Fn() != nil && cx.hasIteratorFast(f.Fn()) {
-		if fast := nativeFastOf(f.Fn().Info.Native); fast.step != nil {
+		if fast := nativeFastOf(f.Fn().Info().Native()); fast.step != nil {
 			if cx.InterruptFlag.Load() {
 				cx.Poll()
 			}
@@ -316,7 +316,7 @@ func (cx *ExecutionContext) IteratorStepValue(it, next storage.Value) (storage.V
 // without the result: it reports false when the iterator is done.
 func (cx *ExecutionContext) IteratorStep(it, next storage.Value) bool {
 	if f := next.RawObject(); f != nil && f.Fn() != nil && cx.hasIteratorFast(f.Fn()) {
-		if fast := nativeFastOf(f.Fn().Info.Native); fast.step != nil {
+		if fast := nativeFastOf(f.Fn().Info().Native()); fast.step != nil {
 			if cx.InterruptFlag.Load() {
 				cx.Poll()
 			}
@@ -521,7 +521,7 @@ func (cx *ExecutionContext) plainArrayIteratorIndex(o *storage.Object, i uint32)
 	if cx.InterruptFlag.Load() {
 		cx.Poll()
 	}
-	return nativeFastOf(next.Fn().Info.Native).arrayIndex(cx, o, i)
+	return nativeFastOf(next.Fn().Info().Native()).arrayIndex(cx, o, i)
 }
 
 // IterateRecord is [ExecutionContext.Iterate] for the iterator record of the iterator it and its next method

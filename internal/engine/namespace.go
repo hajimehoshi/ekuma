@@ -114,7 +114,7 @@ func (cx *ExecutionContext) namespaceGet(o *storage.Object, k storage.PropKey) s
 		}
 		return storage.RawObjectValue(r.Module.source)
 	}
-	v := *r.Module.env[r.Binding].P
+	v := r.Module.env[r.Binding].Get()
 	if v.RawObject() == tdzObject {
 		cx.ThrowReferenceError("cannot access '" + wtf8.ToValidUTF8(cx.KeyString(k)) + "' before initialization")
 	}

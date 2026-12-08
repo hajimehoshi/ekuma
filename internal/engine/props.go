@@ -132,7 +132,7 @@ func (cx *ExecutionContext) getMissing(v storage.Value, k storage.QueryKey) (sto
 // intrinsics first if o is a sloppy function that needs caller/arguments getters.
 func (cx *ExecutionContext) materializeFunction(o *storage.Object) {
 	if o.NeedsFunctionIntrinsics() {
-		cx.contextOf(o.Fn().Code.Realm).initBuiltinFamily(storage.FamilyFunction)
+		cx.contextOf(o.Fn().Code().Realm).initBuiltinFamily(storage.FamilyFunction)
 	}
 	cx.Materialize(o)
 }
@@ -147,7 +147,7 @@ func (cx *ExecutionContext) resolve(o *storage.Object) {
 		cx.initLazyPrototype(o)
 		return
 	}
-	if o.Fn() != nil && !o.Fn().Materialized {
+	if o.Fn() != nil && !o.Fn().IsMaterialized() {
 		cx.materializeFunction(o)
 	}
 }
@@ -437,7 +437,7 @@ func (cx *ExecutionContext) getIndex(v storage.Value, i uint32) (storage.Value, 
 					return storage.Undefined, val.Accessor().Getter
 				}
 				if u := mappedParam(h, i); u != nil {
-					return *u.P, nil
+					return u.Get(), nil
 				}
 				return val, nil
 			}
@@ -494,7 +494,7 @@ func (cx *ExecutionContext) getOwnProperty(o *storage.Object, k storage.PropKey,
 		}
 		if u := mappedParam(o, k.Idx); u != nil {
 			p, _ := o.Shape().Lookup(cx.IndexName(k.Idx))
-			return storage.DataDesc(*u.P, p.Flags), true
+			return storage.DataDesc(u.Get(), p.Flags), true
 		}
 		name = cx.IndexKey(k.Idx)
 		if name == nil {

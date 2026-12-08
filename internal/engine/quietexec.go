@@ -92,9 +92,9 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			*c.Ref = regs[i.A]
 		case bytecode.OpGetUpval:
-			regs[i.A] = *curFr.cl.Fn().Upvals[i.B].P
+			regs[i.A] = curFr.cl.Fn().Upvals()[i.B].Get()
 		case bytecode.OpSetUpval:
-			*curFr.cl.Fn().Upvals[i.B].P = regs[i.A]
+			curFr.cl.Fn().Upvals()[i.B].Set(regs[i.A])
 		case bytecode.OpGetProp, bytecode.OpGetPropChain, bytecode.OpGetPropAdd, bytecode.OpGetMethod, bytecode.OpGetLength:
 			v := regs[i.B]
 			o := v.RawObject()
@@ -1027,12 +1027,12 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 			}
 		}
 	}
-	info := f.Fn().Info
-	if info == nil || !info.Native.HasFast() || info.Realm != cx.realmPart || info.Extremum != ExtremumNone ||
+	info := f.Fn().Info()
+	if info == nil || !info.Native().HasFast() || info.Realm() != cx.realmPart || info.Extremum() != ExtremumNone ||
 		f == cx.realm.Intrinsics[storage.IntrinsicArrayPrototypePush] || f == cx.realm.Intrinsics[storage.IntrinsicArrayPrototypePop] {
 		return storage.Value{}, false, false
 	}
-	k := nativeFastOf(info.Native)
+	k := nativeFastOf(info.Native())
 	if k.contract.Frame != FrameUnobservable || (k.contract.Pace != PaceShort && k.contract.Pace != PacePolled) {
 		return storage.Value{}, false, false
 	}

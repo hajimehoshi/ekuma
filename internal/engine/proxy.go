@@ -31,11 +31,7 @@ func (cx *ExecutionContext) ProxyCreate(target, handler storage.Value) *storage.
 	if target.RawObject().Fn() != nil {
 		// The native function is the [[Call]] and [[Construct]] of the proxy, so that every way
 		// of calling a function reaches them.
-		fn = &storage.Function{
-			Info:         &storage.ProxyInfo,
-			Materialized: true,
-			Constructor:  cx.IsConstructor(target.RawObject()),
-		}
+		fn = storage.NewProxyFunction(cx.IsConstructor(target.RawObject()))
 	}
 	return storage.NewProxyObject(cx.realm.Shapes.Proxy, &storage.ProxyState{
 		Target:  target.RawObject(),
@@ -144,18 +140,18 @@ func (cx *ExecutionContext) functionRealmOrNil(f *storage.Object) *storage.Realm
 	for i := int64(0); ; i++ {
 		cx.PollAt(i)
 		switch {
-		case f.Fn() != nil && f.Fn().Bound != nil:
-			f = f.Fn().Bound.Target
+		case f.Fn() != nil && f.Fn().Bound() != nil:
+			f = f.Fn().Bound().Target()
 		case f.Class() == storage.ClassProxy:
 			st := f.ExtState().(*storage.ProxyState)
 			if st.Handler == nil {
 				return nil
 			}
 			f = st.Target
-		case f.Fn() != nil && f.Fn().Code != nil:
-			return f.Fn().Code.Realm
-		case f.Fn() != nil && f.Fn().Info != nil:
-			return f.Fn().Info.Realm
+		case f.Fn() != nil && f.Fn().Code() != nil:
+			return f.Fn().Code().Realm
+		case f.Fn() != nil && f.Fn().Info() != nil:
+			return f.Fn().Info().Realm()
 		default:
 			return cx.realmPart
 		}

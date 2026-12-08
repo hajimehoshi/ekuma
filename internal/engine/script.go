@@ -197,5 +197,5 @@ func toSyntaxError(file string, err error) error {
 
 // newScriptFunction returns the function that runs the script fp.
 func (cx *ExecutionContext) newScriptFunction(fp *storage.FuncProto) *storage.Object {
-	return storage.NewFunctionObject(cx.realm.Shapes.Function, &storage.Function{Code: fp})
+	return storage.NewScriptFunction(cx.realm.Shapes.Function, fp, nil, nil)
 }

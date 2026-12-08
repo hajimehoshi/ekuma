@@ -101,12 +101,7 @@ func (cx *ExecutionContext) initRealmPrototypes() {
 	objectProto := storage.NewObject(r.Shapes.NullProto[storage.OrdinaryRoot])
 	r.Intrinsics[storage.IntrinsicObjectPrototype] = objectProto
 	r.Shapes.Object = cx.ShapeFor(objectProto)
-	functionProto := storage.NewFunctionObject(cx.FunctionShapeFor(objectProto), &storage.Function{
-		Info: &storage.NativeInfo{
-			Native: nativeFunctionPrototype,
-			Realm:  cx.realmPart,
-		},
-	})
+	functionProto := cx.NewNativeFunctionWithShape(cx.FunctionShapeFor(objectProto), nativeFunctionPrototype)
 	r.Intrinsics[storage.IntrinsicFunctionPrototype] = functionProto
 	r.Shapes.Function = cx.FunctionShapeFor(functionProto)
 	r.Shapes.MaterializedFunction = cx.ShapeFor(functionProto)

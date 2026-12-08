@@ -120,18 +120,15 @@ func (g *generator) bodyContext() *ExecutionContext {
 
 func (g *generator) findUpval(index int) *storage.Upvalue {
 	i := len(g.openUpvals)
-	if i > 0 && g.openUpvals[i-1].Index > index {
+	if i > 0 && g.openUpvals[i-1].Index() > index {
 		i = sort.Search(i-1, func(j int) bool {
-			return g.openUpvals[j].Index > index
+			return g.openUpvals[j].Index() > index
 		})
 	}
-	if i > 0 && g.openUpvals[i-1].Index == index {
+	if i > 0 && g.openUpvals[i-1].Index() == index {
 		return g.openUpvals[i-1]
 	}
-	u := &storage.Upvalue{
-		P:     &g.regs[index],
-		Index: index,
-	}
+	u := storage.NewOpenUpvalue(&g.regs[index], index)
 	g.openUpvals = slices.Insert(g.openUpvals, i, u)
 	return u
 }
@@ -139,11 +136,9 @@ func (g *generator) findUpval(index int) *storage.Upvalue {
 // closeUpvals detaches the upvalues that refer to the registers from index from on.
 func (g *generator) closeUpvals(from int) {
 	n := len(g.openUpvals)
-	for n > 0 && g.openUpvals[n-1].Index >= from {
+	for n > 0 && g.openUpvals[n-1].Index() >= from {
 		n--
-		u := g.openUpvals[n]
-		u.Val = *u.P
-		u.P = &u.Val
+		g.openUpvals[n].Close()
 	}
 	clear(g.openUpvals[n:])
 	g.openUpvals = g.openUpvals[:n]
@@ -151,7 +146,7 @@ func (g *generator) closeUpvals(from int) {
 
 // newGenerator creates the activation of the generator or async function f without an object.
 func newGenerator(f *storage.Object, this storage.Value, args []storage.Value) *generator {
-	fp := f.Fn().Code
+	fp := f.Fn().Code()
 	fp.Prepare()
 	g := &generator{
 		f:    f,
@@ -221,7 +216,7 @@ func (ag *agent) pushGenFrame(g *generator, ret int32) {
 
 // callCoroutine calls the generator, async function or async generator f from Go.
 func (cx *ExecutionContext) callCoroutine(f *storage.Object, this storage.Value, args []storage.Value) storage.Value {
-	c := f.Fn().Code
+	c := f.Fn().Code()
 	if c.IsAsync && !c.IsGenerator {
 		return cx.callAsync(f, this, args)
 	}

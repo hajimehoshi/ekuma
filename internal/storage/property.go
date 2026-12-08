@@ -1042,11 +1042,11 @@ func (fc *ForwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint32
 func (fc *ForwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch uint32) (*Object, *Shape) {
 	r := root.Realm
 	m, methodRef, applyRef := fc.resolveTarget(r, proto, applyFn)
-	if m == nil || m.fn.Code.Realm != r {
+	if m == nil || m.fn.code.Realm != r {
 		return nil, nil
 	}
 	var finalShape *Shape
-	if sc := m.fn.Code.SimpleCtor; sc != nil {
+	if sc := m.fn.code.SimpleCtor; sc != nil {
 		finalShape = sc.CachedOut
 		if sc.CachedRoot != root || sc.CachedEpoch != epoch {
 			finalShape = ResolveSimpleCtor(sc, root, proto, epoch)
@@ -1089,13 +1089,13 @@ func (fc *ForwardCtor) resolveTarget(r *RealmPart, proto, applyFn *Object) (*Obj
 	}
 	methodRef := lm.Holder.slotAt(int(lm.Prop.Slot))
 	m := methodRef.o
-	if m == nil || m.fn == nil || m.fn.Code == nil || m.fn.Bound != nil {
+	if m == nil || m.fn == nil || m.fn.code == nil || m.fn.bound != nil {
 		return nil, nil, nil
 	}
-	if m.fn.Code.Caches == nil {
-		m.fn.Code.Prepare()
+	if m.fn.code.Caches == nil {
+		m.fn.code.Prepare()
 	}
-	if !m.fn.Code.InlineFrames {
+	if !m.fn.code.InlineFrames {
 		return nil, nil, nil
 	}
 	la := r.Lookup(m, fc.applyKey)

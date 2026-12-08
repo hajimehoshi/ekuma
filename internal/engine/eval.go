@@ -182,19 +182,18 @@ func (cx *ExecutionContext) directEval(x storage.Value, site int) storage.Value 
 	}
 
 	// The eval code is a closure of the calling function, made at the call.
-	fn := &storage.Function{Code: p}
+	var upvals []*storage.Upvalue
 	if n := len(p.Upvals); n > 0 {
-		fn.Upvals = make([]*storage.Upvalue, n)
+		upvals = make([]*storage.Upvalue, n)
 		for j, d := range p.Upvals {
 			if d.Local {
-				fn.Upvals[j] = cx.captureRegister(fr, int(d.Index))
+				upvals[j] = cx.captureRegister(fr, int(d.Index))
 			} else {
-				fn.Upvals[j] = fr.cl.Fn().Upvals[d.Index]
+				upvals[j] = fr.cl.Fn().Upvals()[d.Index]
 			}
 		}
 	}
-	fn.Scopes = cx.openScopes(fr.cl)
-	return cx.Call(storage.NewFunctionObject(cx.realm.Shapes.Function, fn), storage.Undefined)
+	return cx.Call(storage.NewScriptFunction(cx.realm.Shapes.Function, p, upvals, cx.openScopes(fr.cl)), storage.Undefined)
 }
 
 // PerformEval implements PerformEval for an indirect eval.

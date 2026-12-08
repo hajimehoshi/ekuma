@@ -188,9 +188,7 @@ func (m *Module) HostDefined() any {
 
 // newCell returns a binding that holds v and refers to no register.
 func newCell(v storage.Value) *storage.Upvalue {
-	u := &storage.Upvalue{Val: v}
-	u.P = &u.Val
-	return u
+	return storage.NewClosedUpvalue(v)
 }
 
 // UnboundModule is a compiled source text module that can be bound by multiple agents.
@@ -638,9 +636,9 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 	for i, b := range code.Bindings {
 		switch b.Kind {
 		case bytecode.ModuleVar:
-			*m.env[i].P = storage.Undefined
+			m.env[i].Set(storage.Undefined)
 		case bytecode.ModuleLexical, bytecode.ModuleFunction:
-			*m.env[i].P = tdz
+			m.env[i].Set(tdz)
 		}
 	}
 	for _, ie := range code.Imports {
@@ -667,7 +665,7 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 			m.env[i] = newCell(storage.RawObjectValue(cx.moduleNamespace(m.node.Requested[b.Request].Module)))
 		case bytecode.ModuleDeferredNamespace:
 			// A circular importer may already refer to this cell.
-			*m.env[i].P = storage.RawObjectValue(cx.deferredModuleNamespace(m.node.Requested[b.Request].Module))
+			m.env[i].Set(storage.RawObjectValue(cx.deferredModuleNamespace(m.node.Requested[b.Request].Module)))
 		case bytecode.ModuleSource:
 			v, ok := cx.getModuleSource(m.node.Requested[b.Request].Module)
 			if !ok {
@@ -681,12 +679,9 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 	for j, d := range m.body.Upvals {
 		upvals[j] = m.env[d.Index]
 	}
-	m.fn = storage.NewFunctionObject(cx.realm.Shapes.Function, &storage.Function{
-		Code:   m.body,
-		Upvals: upvals,
-	})
+	m.fn = storage.NewScriptFunction(cx.realm.Shapes.Function, m.body, upvals, nil)
 	for _, f := range code.Funcs {
-		*m.env[f.Binding].P = storage.RawObjectValue(cx.newClosure(m.body.Protos[f.Proto], upvals))
+		m.env[f.Binding].Set(storage.RawObjectValue(cx.newClosure(m.body.Protos[f.Proto], upvals)))
 	}
 	return storage.Undefined, true
 }
@@ -703,24 +698,18 @@ func (cx *ExecutionContext) resolutionError(m *Module, n string, r modulegraph.R
 // newClosure returns a closure of p whose enclosing function has the upvalues upvals. p must
 // not refer to registers of the enclosing function.
 func (cx *ExecutionContext) newClosure(p *storage.FuncProto, upvals []*storage.Upvalue) *storage.Object {
-	fn := &storage.Function{
-		Code:             p,
-		Constructor:      p.IsConstructor,
-		ClassConstructor: p.IsClassConstructor,
-		Derived:          p.IsDerived,
-	}
 	s := cx.realm.Shapes.Function
 	if p.IsGenerator || p.IsAsync {
 		s = cx.FunctionShapeFor(cx.contextOf(p.Realm).Intrinsic(p.ClosurePrototypeIntrinsic()))
 	}
-	o := storage.NewFunctionObject(s, fn)
+	var fnUpvals []*storage.Upvalue
 	if n := len(p.Upvals); n > 0 {
-		fn.Upvals = make([]*storage.Upvalue, n)
+		fnUpvals = make([]*storage.Upvalue, n)
 		for j, d := range p.Upvals {
-			fn.Upvals[j] = upvals[d.Index]
+			fnUpvals[j] = upvals[d.Index]
 		}
 	}
-	return o
+	return storage.NewModuleClosure(s, p, fnUpvals)
 }
 
 // evaluateModule implements Evaluate: it returns the promise of the evaluation of m.
