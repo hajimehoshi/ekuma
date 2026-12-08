@@ -474,6 +474,9 @@ func (c *Collator) Compare(a, b wtf8.String) int {
 	return c.ComparePolled(a, b, nil)
 }
 
+// maxPooledBufferCap is the largest slice capacity retained in the collate buffer pool.
+const maxPooledBufferCap = 4096
+
 // ComparePolled is [Collator.Compare] that calls poll, which may be nil, now and then during a
 // long comparison. poll may stop the comparison by panicking.
 func (c *Collator) ComparePolled(a, b wtf8.String, poll func()) int {
@@ -483,13 +486,34 @@ func (c *Collator) ComparePolled(a, b wtf8.String, poll func()) int {
 	p := &pacer{
 		poll: poll,
 	}
+	// When no tailoring contractions, numeric runs, or shifted variable states can span across
+	// ASCII characters, an identical ASCII prefix produces identical weights and can be skipped.
+	// Keeping the last matching byte preserves context for a following combining mark or root
+	// contraction.
+	if !c.backwards && !c.numeric && !c.shifted && (c.t == nil || len(c.t.complex) == 0) {
+		n := min(len(a), len(b))
+		i := 0
+		for i < n && a[i] == b[i] && a[i] < utf8.RuneSelf {
+			i++
+			p.step(1)
+		}
+		if i > 1 {
+			skip := i - 1
+			a = a[skip:]
+			b = b[skip:]
+		}
+	}
 	ba := buffers.Get().(*buffer)
 	bb := buffers.Get().(*buffer)
 	defer func() {
-		ba.runes, ba.ces, ba.matched = ba.runes[:0], ba.ces[:0], ba.matched[:0]
-		bb.runes, bb.ces, bb.matched = bb.runes[:0], bb.ces[:0], bb.matched[:0]
-		buffers.Put(ba)
-		buffers.Put(bb)
+		if cap(ba.runes) <= maxPooledBufferCap && cap(ba.ces) <= maxPooledBufferCap {
+			ba.runes, ba.ces, ba.matched = ba.runes[:0], ba.ces[:0], ba.matched[:0]
+			buffers.Put(ba)
+		}
+		if cap(bb.runes) <= maxPooledBufferCap && cap(bb.ces) <= maxPooledBufferCap {
+			bb.runes, bb.ces, bb.matched = bb.runes[:0], bb.ces[:0], bb.matched[:0]
+			buffers.Put(bb)
+		}
 	}()
 	ca := c.appendCEs(ba, a, p)
 	cb := c.appendCEs(bb, b, p)
@@ -557,6 +581,8 @@ func appendNFD(buf *buffer, s string, p *pacer) {
 	}
 	if !ascii {
 		s = unorm.String(unorm.NFD, s, p.poll)
+	} else {
+		buf.runes = slices.Grow(buf.runes, len(s))
 	}
 	for _, r := range s {
 		p.step(1)
@@ -581,8 +607,8 @@ func (t *tailoring) reorderCE(e ce) ce {
 // generate appends the CEs of the NFD code points buf.runes to buf.ces, applying shifted variable
 // weighting when enabled, before script reordering.
 func (c *Collator) generate(buf *buffer, p *pacer) []ce {
-	ces := buf.ces
 	rs := buf.runes
+	ces := slices.Grow(buf.ces, len(rs))
 	t := c.t
 	afterVariable := false
 	for i := 0; i < len(rs); {

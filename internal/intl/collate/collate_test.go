@@ -294,6 +294,47 @@ func TestDiscontiguousContractions(t *testing.T) {
 	}
 }
 
+func TestCommonPrefixCompare(t *testing.T) {
+	c := collate.New("und", "standard", collate.Options{
+		Strength: 3,
+	})
+	prefix := strings.Repeat("x", 1024)
+	for _, tc := range []struct {
+		name string
+		a, b string
+		want int
+	}{
+		{
+			name: "ascii_diff",
+			a:    prefix + "a",
+			b:    prefix + "b",
+			want: -1,
+		},
+		{
+			name: "combining_mark_equal",
+			a:    prefix + "e\u0301",
+			b:    prefix + "\u00e9",
+			want: 0,
+		},
+		{
+			name: "combining_mark_after_shared_base",
+			a:    prefix + "e\u0301",
+			b:    prefix + "e",
+			want: 1,
+		},
+		{
+			name: "root_contraction_after_ascii",
+			a:    prefix + "l\u00b7",
+			b:    prefix + "l\u00b7",
+			want: 0,
+		},
+	} {
+		if got := c.Compare(wtf8.String(tc.a), wtf8.String(tc.b)); got != tc.want {
+			t.Errorf("%s: got %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
 func BenchmarkCompare(b *testing.B) {
 	var words []wtf8.String
 	for w := range strings.FieldsSeq("The quick brown fox jumps over the lazy dog Ångström façade naïve coöperate résumé Zürich") {
