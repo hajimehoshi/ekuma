@@ -276,6 +276,92 @@ func ExampleValue_Invoke() {
 	// Output: 36
 }
 
+// This example backs a JavaScript class with Go state using [Value.SetHostData] and
+// [Value.HostData].
+func ExampleValue_SetHostData() {
+	ctx := context.Background()
+	var vm ekuma.VM
+
+	type counter struct {
+		n int
+	}
+	typeErrorCtor, err := vm.Global().Get(ctx, "TypeError")
+	if err != nil {
+		panic(err)
+	}
+
+	initCounter := vm.FuncOf("initCounter", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
+		var n int
+		if len(args) > 0 && args[0].Type() == ekuma.TypeNumber {
+			n = args[0].Int()
+		}
+		this.SetHostData(&counter{
+			n: n,
+		})
+		return nil, nil
+	})
+	inc := vm.FuncOf("inc", func(ctx context.Context, this ekuma.Value, _ []ekuma.Value) (any, error) {
+		c, ok := this.HostData().(*counter)
+		if !ok {
+			e, err := typeErrorCtor.New(ctx, "incompatible receiver")
+			if err != nil {
+				return nil, err
+			}
+			return nil, &ekuma.ScriptError{
+				Value: e,
+			}
+		}
+		c.n++
+		return c.n, nil
+	})
+
+	s, err := vm.ParseScript(ctx, "counter.js", `
+		(initCounter, inc) => class Counter {
+			constructor(n) {
+				initCounter.call(this, n);
+			}
+			inc() {
+				return inc.call(this);
+			}
+		}
+	`)
+	if err != nil {
+		panic(err)
+	}
+	factory, err := s.Evaluate(ctx)
+	if err != nil {
+		panic(err)
+	}
+	counterClass, err := factory.Invoke(ctx, initCounter, inc)
+	if err != nil {
+		panic(err)
+	}
+	if err := vm.Global().Set(ctx, "Counter", counterClass); err != nil {
+		panic(err)
+	}
+
+	run, err := vm.ParseScript(ctx, "main.js", `
+		const c = new Counter(10);
+		let proxyError = "";
+		try {
+			Counter.prototype.inc.call(new Proxy(c, {}));
+		} catch (e) {
+			proxyError = e.name;
+		}
+		[c.inc(), c.inc(), Reflect.ownKeys(c).length, proxyError].join(",");
+	`)
+	if err != nil {
+		panic(err)
+	}
+	v, err := run.Evaluate(ctx)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(v.String())
+
+	// Output: 11,12,0,TypeError
+}
+
 func ExampleParseUnboundScript() {
 	s, err := ekuma.ParseUnboundScript(context.Background(), "greeting.js", `"Hello, " + name`)
 	if err != nil {

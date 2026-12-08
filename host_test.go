@@ -833,3 +833,313 @@ func TestValueOfDepthLimit(t *testing.T) {
 		t.Errorf("ValueOf after depth limit = %v, want object", okVal.Type())
 	}
 }
+
+func TestHostData(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("LifecycleAndVisibility", func(t *testing.T) {
+		var vm ekuma.VM
+		obj, err := runScript(ctx, &vm, "hostdata", `Object.freeze({})`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := obj.HostData(); got != nil {
+			t.Errorf("initial HostData = %v, want nil", got)
+		}
+
+		type state struct{ n int }
+		s1 := &state{n: 1}
+		s2 := &state{n: 2}
+
+		obj.SetHostData(s1)
+		if got := obj.HostData(); got != s1 {
+			t.Errorf("HostData after first set = %v, want %v", got, s1)
+		}
+
+		// Host data must not appear as a JS property.
+		if err := vm.Global().Set(ctx, "o", obj); err != nil {
+			t.Fatal(err)
+		}
+		if got := run(t, &vm, `Reflect.ownKeys(o).length`); got != "0" {
+			t.Errorf("Reflect.ownKeys(o).length = %s, want 0", got)
+		}
+
+		obj.SetHostData(s2)
+		if got := obj.HostData(); got != s2 {
+			t.Errorf("HostData after replace = %v, want %v", got, s2)
+		}
+
+		obj.SetHostData(nil)
+		if got := obj.HostData(); got != nil {
+			t.Errorf("HostData after clear = %v, want nil", got)
+		}
+
+		// Functions are also valid targets.
+		fn := vm.FuncOf("f", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			return nil, nil
+		})
+		fn.SetHostData(s1)
+		if got := fn.HostData(); got != s1 {
+			t.Errorf("function HostData = %v, want %v", got, s1)
+		}
+	})
+
+	t.Run("NonObjects", func(t *testing.T) {
+		var vm ekuma.VM
+		sym, err := runScript(ctx, &vm, "sym", `Symbol("s")`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cases := []struct {
+			name string
+			val  ekuma.Value
+			typ  ekuma.Type
+		}{
+			{
+				name: "undefined",
+				val:  ekuma.Undefined,
+				typ:  ekuma.TypeUndefined,
+			},
+			{
+				name: "null",
+				val:  ekuma.Null,
+				typ:  ekuma.TypeNull,
+			},
+			{
+				name: "boolean",
+				val:  vm.ValueOf(true),
+				typ:  ekuma.TypeBoolean,
+			},
+			{
+				name: "number",
+				val:  vm.ValueOf(42),
+				typ:  ekuma.TypeNumber,
+			},
+			{
+				name: "string",
+				val:  vm.ValueOf("hello"),
+				typ:  ekuma.TypeString,
+			},
+			{
+				name: "symbol",
+				val:  sym,
+				typ:  ekuma.TypeSymbol,
+			},
+			{
+				name: "bigint",
+				val:  vm.ValueOf(big.NewInt(7)),
+				typ:  ekuma.TypeBigInt,
+			},
+		}
+		for _, tc := range cases {
+			if got := tc.val.HostData(); got != nil {
+				t.Errorf("%s.HostData() = %v, want nil", tc.name, got)
+			}
+			for _, data := range []any{"x", nil} {
+				p := recoverHostPanic(func() {
+					tc.val.SetHostData(data)
+				})
+				ve, ok := p.(*ekuma.ValueError)
+				if !ok {
+					t.Errorf("%s.SetHostData(%v) panic = %T (%v), want *ekuma.ValueError", tc.name, data, p, p)
+					continue
+				}
+				if ve.Method != "Value.SetHostData" || ve.Type != tc.typ {
+					t.Errorf("%s.SetHostData(%v) ValueError = {%q, %v}, want {%q, %v}", tc.name, data, ve.Method, ve.Type, "Value.SetHostData", tc.typ)
+				}
+			}
+		}
+	})
+
+	t.Run("Coexistence", func(t *testing.T) {
+		var vm ekuma.VM
+		// Built-in objects with internal state (Date, TypedArray, Map).
+		d, err := runScript(ctx, &vm, "date", `new Date(1234)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.SetHostData("date-data")
+		if got := d.HostData(); got != "date-data" {
+			t.Errorf("Date HostData = %v, want date-data", got)
+		}
+		if err := vm.Global().Set(ctx, "d", d); err != nil {
+			t.Fatal(err)
+		}
+		if got := run(t, &vm, `d.getTime()`); got != "1234" {
+			t.Errorf("d.getTime() = %s, want 1234", got)
+		}
+
+		ta, err := runScript(ctx, &vm, "ta", `new Uint8Array([10, 20, 30])`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ta.SetHostData("ta-data")
+		if got := ta.HostData(); got != "ta-data" {
+			t.Errorf("Uint8Array HostData = %v, want ta-data", got)
+		}
+		if err := vm.Global().Set(ctx, "ta", ta); err != nil {
+			t.Fatal(err)
+		}
+		if got := run(t, &vm, `ta[1] = 99; ta[0] + ta[1] + ta[2]`); got != "139" {
+			t.Errorf("Uint8Array sum = %s, want 139", got)
+		}
+
+		// WeakMap coexistence in both orders.
+		if _, err := runScript(ctx, &vm, "wm", `var wm = new WeakMap(); var a = {}; var b = {}; wm.set(a, "wa");`); err != nil {
+			t.Fatal(err)
+		}
+		a, err := vm.Global().Get(ctx, "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := vm.Global().Get(ctx, "b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.SetHostData("ha")
+		b.SetHostData("hb")
+		if got := run(t, &vm, `wm.set(b, "wb"); wm.get(a) + "," + wm.get(b)`); got != "wa,wb" {
+			t.Errorf("WeakMap gets = %q, want wa,wb", got)
+		}
+		if got := a.HostData(); got != "ha" {
+			t.Errorf("a.HostData() = %v, want ha", got)
+		}
+		if got := b.HostData(); got != "hb" {
+			t.Errorf("b.HostData() = %v, want hb", got)
+		}
+
+		// Constant array literal sharing a template tail must not leak host data across instances.
+		if _, err := runScript(ctx, &vm, "arr", `function makeArr() { return [1, 2, 3]; } var arr1 = makeArr(); var arr2 = makeArr();`); err != nil {
+			t.Fatal(err)
+		}
+		arr1, err := vm.Global().Get(ctx, "arr1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		arr2, err := vm.Global().Get(ctx, "arr2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		arr1.SetHostData("arr1-data")
+		if got := arr1.HostData(); got != "arr1-data" {
+			t.Errorf("arr1.HostData() = %v, want arr1-data", got)
+		}
+		if got := arr2.HostData(); got != nil {
+			t.Errorf("arr2.HostData() = %v, want nil", got)
+		}
+	})
+
+	t.Run("ProxyIsolation", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "proxy", `
+			var target = {};
+			var trapCalls = 0;
+			var handler = new Proxy({}, {
+				get() {
+					trapCalls++;
+					throw new Error("trap called");
+				}
+			});
+			var p = new Proxy(target, handler);
+		`); err != nil {
+			t.Fatal(err)
+		}
+		target, err := vm.Global().Get(ctx, "target")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := vm.Global().Get(ctx, "p")
+		if err != nil {
+			t.Fatal(err)
+		}
+		target.SetHostData("target-data")
+		if got := p.HostData(); got != nil {
+			t.Errorf("proxy.HostData() = %v, want nil", got)
+		}
+		p.SetHostData("proxy-data")
+		if got := p.HostData(); got != "proxy-data" {
+			t.Errorf("proxy.HostData() after set = %v, want proxy-data", got)
+		}
+		if got := target.HostData(); got != "target-data" {
+			t.Errorf("target.HostData() = %v, want target-data", got)
+		}
+		if got := run(t, &vm, `trapCalls`); got != "0" {
+			t.Errorf("trapCalls = %s, want 0", got)
+		}
+	})
+
+	t.Run("HostBackedClass", func(t *testing.T) {
+		var vm ekuma.VM
+		type counter struct {
+			n int
+		}
+		typeErrCtor, err := vm.Global().Get(ctx, "TypeError")
+		if err != nil {
+			t.Fatal(err)
+		}
+		newTypeError := func(ctx context.Context, msg string) error {
+			e, err := typeErrCtor.New(ctx, msg)
+			if err != nil {
+				return err
+			}
+			return &ekuma.ScriptError{Value: e}
+		}
+
+		initFn := vm.FuncOf("initCounter", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
+			n := 0
+			if len(args) > 0 && args[0].Type() == ekuma.TypeNumber {
+				n = args[0].Int()
+			}
+			this.SetHostData(&counter{n: n})
+			return nil, nil
+		})
+		incFn := vm.FuncOf("inc", func(ctx context.Context, this ekuma.Value, _ []ekuma.Value) (any, error) {
+			c, ok := this.HostData().(*counter)
+			if !ok {
+				return nil, newTypeError(ctx, "incompatible receiver")
+			}
+			c.n++
+			return c.n, nil
+		})
+
+		if err := vm.Global().Set(ctx, "__initCounter", initFn); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(ctx, "__inc", incFn); err != nil {
+			t.Fatal(err)
+		}
+
+		got := run(t, &vm, `
+			class Counter {
+				constructor(n) {
+					__initCounter.call(this, n);
+				}
+				inc() {
+					return __inc.call(this);
+				}
+			}
+			class SubCounter extends Counter {
+				incTwice() {
+					this.inc();
+					return this.inc();
+				}
+			}
+			const c = new Counter(10);
+			const s = new SubCounter(20);
+			const results = [c.inc(), s.incTwice()];
+			for (const bad of [null, undefined, 42, {}, new Proxy(c, {})]) {
+				try {
+					Counter.prototype.inc.call(bad);
+					results.push("no-throw");
+				} catch (e) {
+					results.push(e instanceof TypeError ? "TypeError" : String(e));
+				}
+			}
+			results.join(",");
+		`)
+		want := "11,22,TypeError,TypeError,TypeError,TypeError,TypeError"
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+}

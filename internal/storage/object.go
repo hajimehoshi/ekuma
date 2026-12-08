@@ -383,6 +383,28 @@ type ObjectMeta struct {
 
 	// Ext is the internal state of the object that has this side data.
 	Ext any
+
+	// hostData is the host-defined data associated with the object.
+	hostData any
+}
+
+// HostData returns the host data associated with o, or nil when it has none.
+func (o *Object) HostData() any {
+	if m := o.Meta(); m != nil {
+		return m.hostData
+	}
+	return nil
+}
+
+// SetHostData associates data with o.
+func (o *Object) SetHostData(data any) {
+	if data == nil {
+		if m := o.Meta(); m != nil {
+			m.hostData = nil
+		}
+		return
+	}
+	o.ensureMeta().hostData = data
 }
 
 // ExtState returns the internal state of o.

@@ -222,6 +222,28 @@ func (v Value) Equal(w Value) bool {
 	return storage.IsStrictlyEqual(v.value, w.value)
 }
 
+// SetHostData associates data with the object or function v, replacing any previous host data.
+// The data is inaccessible from JavaScript. It runs no JavaScript and panics with a [*ValueError]
+// when v is not an object or function.
+func (v Value) SetHostData(data any) {
+	if !v.value.IsObject() {
+		panic(&ValueError{
+			Method: "Value.SetHostData",
+			Type:   v.Type(),
+		})
+	}
+	v.value.O.SetHostData(data)
+}
+
+// HostData returns the host data associated with v, or nil when v is not an object or function or
+// has none. It runs no JavaScript.
+func (v Value) HostData() any {
+	if !v.value.IsObject() {
+		return nil
+	}
+	return v.value.O.HostData()
+}
+
 // vm returns the [VM] that the object, function or string v belongs to.
 func (v Value) vm(method string) (*VM, error) {
 	if !v.value.IsSymbol() {
