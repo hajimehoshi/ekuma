@@ -118,7 +118,7 @@ func TestJobQueueReleased(t *testing.T) {
 func TestEvalCacheBudget(t *testing.T) {
 	cx := newTestContext(t)
 	if _, err := runScript(cx, "oversized", `
-		var huge = '(' + '1+'.repeat(70000) + '0)';
+		var huge = '/*' + 'a'.repeat(140000) + '*/0';
 		(0, eval)(huge);
 	`); err != nil {
 		t.Fatalf("runScript: %v", err)
@@ -127,7 +127,7 @@ func TestEvalCacheBudget(t *testing.T) {
 		t.Errorf("eval cache has %d entries after oversized eval, want 0", got)
 	}
 	if _, err := runScript(cx, "medium", `
-		var med = '(' + '1+'.repeat(3000) + '0)';
+		var med = '/*' + 'a'.repeat(6000) + '*/0';
 		(0, eval)(med);
 	`); err != nil {
 		t.Fatalf("runScript: %v", err)
@@ -151,7 +151,7 @@ func TestEvalCacheBudget(t *testing.T) {
 func TestFuncCacheBudget(t *testing.T) {
 	cx := newTestContext(t)
 	if _, err := runScript(cx, "oversized", `
-		var huge = 'return ' + '1+'.repeat(70000) + '0;';
+		var huge = '/*' + 'a'.repeat(140000) + '*/return 0;';
 		new Function(huge)();
 	`); err != nil {
 		t.Fatalf("runScript: %v", err)
@@ -160,7 +160,7 @@ func TestFuncCacheBudget(t *testing.T) {
 		t.Errorf("func cache has %d entries after oversized Function, want 0", got)
 	}
 	if _, err := runScript(cx, "medium", `
-		var med = 'return ' + '1+'.repeat(3000) + '0;';
+		var med = '/*' + 'a'.repeat(6000) + '*/return 0;';
 		new Function(med)();
 	`); err != nil {
 		t.Fatalf("runScript: %v", err)
