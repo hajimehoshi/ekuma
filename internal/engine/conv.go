@@ -188,10 +188,10 @@ func (cx *ExecutionContext) toStringValue(v storage.Value) storage.Value {
 
 // ToObject implements ToObject.
 func (cx *ExecutionContext) ToObject(v storage.Value) *storage.Object {
-	o := v.RawObject()
-	if o != nil && o.Kind() >= storage.KindFirstObject {
-		return o
+	if v.IsObject() {
+		return v.RawObject()
 	}
+	o := v.RawObject()
 	if o == nil {
 		cx.ThrowTypeError("cannot convert undefined or null to object")
 	}

@@ -100,6 +100,7 @@ var fastPathMethods = map[string]bool{
 	"IsNumber":          true,
 	"IsUndefined":       true,
 	"IsNull":            true,
+	"IsObject":          true,
 	"IsHole":            true,
 	"IsBigInt64":        true,
 	"BigInt64Value":     true,

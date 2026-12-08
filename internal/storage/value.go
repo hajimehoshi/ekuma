@@ -36,10 +36,13 @@ const (
 	KindObject
 	KindArray
 	KindFunction
+
+	// kindCount is the number of kinds.
+	kindCount
 )
 
-// Every kind from KindFirstObject on is an object in the JavaScript sense.
-const KindFirstObject = KindHTMLDDA
+// Every kind from kindFirstObject on is an object in the JavaScript sense.
+const kindFirstObject = KindHTMLDDA
 
 // Value is a JavaScript value. The zero value is undefined.
 // Values cannot be compared with ==; use [IsStrictlyEqual], [SameValue], or [SameValueZero].
@@ -157,7 +160,7 @@ func SameBits(a, b Value) bool {
 
 // Object returns the JavaScript object that v is, or nil if v is not an object.
 func (v Value) Object() *Object {
-	if v.o != nil && v.o.kind >= KindFirstObject {
+	if v.o != nil && v.o.kind >= kindFirstObject {
 		return v.o
 	}
 	return nil
@@ -234,7 +237,7 @@ func (v Value) BigInt64Value() int64 {
 
 // IsObject reports whether v is an object, which includes functions and arrays.
 func (v Value) IsObject() bool {
-	return v.o != nil && v.o.kind >= KindFirstObject
+	return v.o != nil && v.o.kind >= kindFirstObject
 }
 
 // IsNullish reports whether v is undefined or null.

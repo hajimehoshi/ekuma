@@ -5,6 +5,14 @@ package storage
 
 import "weak"
 
+const (
+	// KindCount is the number of kinds.
+	KindCount = kindCount
+
+	// KindFirstObject is the first kind of objects.
+	KindFirstObject = kindFirstObject
+)
+
 // WeakPrimStorage returns weak pointers to the slots and the last block of the secondary
 // primitive entries of t.
 func WeakPrimStorage(t *WeakTable) (weak.Pointer[int], weak.Pointer[weakPrimEntry]) {

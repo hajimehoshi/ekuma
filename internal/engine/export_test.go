@@ -401,7 +401,7 @@ func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, ob
 	var objects []*storage.Object
 	names := map[*storage.Object]string{}
 	visit := func(o *storage.Object, name string) {
-		if o == nil || o.Kind() < storage.KindFirstObject || o.Class() == storage.ClassProxy {
+		if o == nil || o.Class() == storage.ClassProxy {
 			return
 		}
 		if old, ok := names[o]; !ok {
@@ -425,7 +425,7 @@ func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, ob
 		for _, k := range cx.OwnKeys(o) {
 			if d, ok := cx.GetOwnProperty(o, k); ok {
 				name := holderName(cx, o) + string(cx.KeyString(k))
-				visit(d.Value().RawObject(), name)
+				visit(d.Value().Object(), name)
 				visit(d.Getter(), name)
 				visit(d.Setter(), name)
 			}

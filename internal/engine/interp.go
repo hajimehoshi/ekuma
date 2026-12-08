@@ -2714,7 +2714,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				eq = true
 			} else if xn, yn := x.IsNullish(), y.IsNullish(); xn || yn {
 				eq = xn && yn || x.IsHTMLDDA() || y.IsHTMLDDA()
-			} else if x.RawObject().Kind() >= storage.KindFirstObject && y.RawObject().Kind() >= storage.KindFirstObject {
+			} else if x.RawObject().HasProperties() && y.RawObject().HasProperties() {
+				// Neither x nor y is nullish, so both have an object.
 				eq = x.RawObject() == y.RawObject()
 			} else if x.RawObject() == y.RawObject() || x.RawObject().Flags()&y.RawObject().Flags()&storage.ObjInterned == 0 {
 				known = false
@@ -2823,7 +2824,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				eq = true
 			} else if xn, yn := x.IsNullish(), y.IsNullish(); xn || yn {
 				eq = xn && yn || x.IsHTMLDDA() || y.IsHTMLDDA()
-			} else if x.RawObject().Kind() >= storage.KindFirstObject && y.RawObject().Kind() >= storage.KindFirstObject {
+			} else if x.RawObject().HasProperties() && y.RawObject().HasProperties() {
+				// Neither x nor y is nullish, so both have an object.
 				eq = x.RawObject() == y.RawObject()
 			} else if x.RawObject() == y.RawObject() || x.RawObject().Flags()&y.RawObject().Flags()&storage.ObjInterned == 0 {
 				known = false
@@ -2943,10 +2945,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			if co := regs[i.C].RawObject(); co != nil && !ag.InterruptFlag.Load() {
 				c := &fp.Caches[code[pc].A]
 				if co.Shape() == c.Shape && c.Kind == storage.CacheOwn && c.Epoch == ag.ProtoEpoch && co.Class() == storage.ClassFunction && co.Fn() != nil && co.Fn().Bound() == nil {
-					if p := co.Raw().Slot(int(c.Slot)).RawObject(); p != nil && p.Kind() >= storage.KindFirstObject {
+					if p := co.Raw().Slot(int(c.Slot)); p.IsObject() {
 						r, known := false, true
-						if o := regs[i.B].RawObject(); o != nil && o.Kind() >= storage.KindFirstObject {
-							for steps, h := 0, o; ; steps++ {
+						if o := regs[i.B]; o.IsObject() {
+							for steps, h := 0, o.RawObject(); ; steps++ {
 								if steps >= storage.PollInterval {
 									known = false
 									break
@@ -2958,7 +2960,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								if h = h.Shape().Proto; h == nil {
 									break
 								}
-								if h == p {
+								if h == p.RawObject() {
 									r = true
 									break
 								}
@@ -3153,7 +3155,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									}
 								case storage.LeafParamProp:
 									if int(c.LeafIndex) < argc {
-										if po := regs[first+int(c.LeafIndex)].RawObject(); po != nil && po.Kind() >= storage.KindFirstObject {
+										if pv := regs[first+int(c.LeafIndex)]; pv.IsObject() {
+											po := pv.RawObject()
 											if e := c.LeafCache.Entry(po.Shape()); e != nil {
 												if e.Kind == storage.CacheOwn {
 													v := po.Raw().Slot(int(e.Slot))
@@ -3179,11 +3182,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										if co := gv.RawObject(); co != nil {
 											lc := c.LeafCache
 											if co.Shape() == lc.Shape && lc.Kind == storage.CacheOwn && lc.Epoch == ag.ProtoEpoch && co.Class() == storage.ClassFunction && co.Fn() != nil && co.Fn().Bound() == nil {
-												if p := co.Raw().Slot(int(lc.Slot)).RawObject(); p != nil && p.Kind() >= storage.KindFirstObject {
+												if p := co.Raw().Slot(int(lc.Slot)); p.IsObject() {
 													r, known := false, true
 													if int(c.LeafIndex) < argc {
-														if o := regs[first+int(c.LeafIndex)].RawObject(); o != nil && o.Kind() >= storage.KindFirstObject {
-															for steps, h := 0, o; ; steps++ {
+														if o := regs[first+int(c.LeafIndex)]; o.IsObject() {
+															for steps, h := 0, o.RawObject(); ; steps++ {
 																if steps >= storage.PollInterval {
 																	known = false
 																	break
@@ -3195,7 +3198,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 																if h = h.Shape().Proto; h == nil {
 																	break
 																}
-																if h == p {
+																if h == p.RawObject() {
 																	r = true
 																	break
 																}
@@ -3213,7 +3216,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								}
 							} else {
 								if op != bytecode.OpCallUndef && (op != bytecode.OpCallCall || cArg > 0) {
-									if to := regs[first-1].RawObject(); to != nil && to.Kind() >= storage.KindFirstObject {
+									if tv := regs[first-1]; tv.IsObject() {
+										to := tv.RawObject()
 										switch lk {
 										case storage.LeafThisPropLength:
 											if e := c.LeafCache.Entry(to.Shape()); e != nil && e.Kind == storage.CacheOwn {
@@ -3307,7 +3311,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 											if e1 := c.LeafCache.Entry(to.Shape()); e1 != nil && e1.Kind == storage.CacheOwn {
 												if v1 := to.Raw().Slot(int(e1.Slot)); v1.IsNumber() {
 													if gc := c.LeafGlobal; gc.Holder != nil && gc.Holder.Shape() == gc.Shape {
-														if goObj := (*gc.Ref).RawObject(); goObj != nil && goObj.Kind() >= storage.KindFirstObject {
+														if gv := *gc.Ref; gv.IsObject() {
+															goObj := gv.RawObject()
 															if e2 := c.LeafCache2.Entry(goObj.Shape()); e2 != nil && e2.Kind == storage.CacheOwn {
 																if v2 := goObj.Raw().Slot(int(e2.Slot)); v2.IsNumber() {
 																	cond := v1.Number() == v2.Number()
@@ -3326,7 +3331,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 											if e1 := c.LeafCache.Entry(to.Shape()); e1 != nil && e1.Kind == storage.CacheOwn {
 												if v1 := to.Raw().Slot(int(e1.Slot)); v1.IsNumber() {
 													if gc := c.LeafGlobal; gc.Holder != nil && gc.Holder.Shape() == gc.Shape {
-														if goObj := (*gc.Ref).RawObject(); goObj != nil && goObj.Kind() >= storage.KindFirstObject {
+														if gv := *gc.Ref; gv.IsObject() {
+															goObj := gv.RawObject()
 															if e2 := c.LeafCache2.Entry(goObj.Shape()); e2 != nil && e2.Kind == storage.CacheOwn {
 																if v2 := goObj.Raw().Slot(int(e2.Slot)); v2.IsNumber() {
 																	ec := c.LeafCache4
@@ -3426,7 +3432,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						fr.pc, fr.base, fr.ret, fr.plainReturn, fr.argc, fr.extraBase = 0, base, a, c.PlainReturn, argc, extraBase
 						fp, code, pc = c, c.Code, 0
 						regs = ag.stack[base:end]
-						if r := c.ThisReg; r >= 0 && (!c.ThisSloppy || !this.IsUndefined() && this.RawObject().Kind() >= storage.KindFirstObject) {
+						if r := c.ThisReg; r >= 0 && (!c.ThisSloppy || this.IsObject()) {
 							// Do what the first instruction does, and start after it.
 							regs[r] = this
 							pc = 1
@@ -3581,7 +3587,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 				}
 				if done.isNew {
-					if r.IsUndefined() || r.RawObject().Kind() < storage.KindFirstObject {
+					if !r.IsObject() {
 						r = done.this
 					}
 					// Unused frames keep no construction state.
@@ -4395,7 +4401,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs[i.A] = ag.frames[len(ag.frames)-1].this
 		case bytecode.OpLoadThisSloppy:
 			t := ag.frames[len(ag.frames)-1].this
-			if t.IsUndefined() || t.RawObject().Kind() < storage.KindFirstObject {
+			if !t.IsObject() {
 				if t.IsNullish() {
 					t = storage.RawObjectValue(ag.active.realm.GlobalThis)
 				} else {
@@ -5413,7 +5419,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 							ag.sp = argBase + c.Nregs + 1
 							fp, pc = c, 0
 							regs = ag.stack[argBase:ag.sp]
-							if r := c.ThisReg; r >= 0 && (!c.ThisSloppy || !this.IsUndefined() && this.RawObject().Kind() >= storage.KindFirstObject) {
+							if r := c.ThisReg; r >= 0 && (!c.ThisSloppy || this.IsObject()) {
 								regs[r] = this
 								pc = 1
 							}
@@ -5523,7 +5529,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					proto, _ = ag.active.getNamed(storage.RawObjectValue(f), ag.Key(storage.KeyPrototype), c)
 					regs = ag.reload(regs, ag.frameBase(), fp)
 				}
-				if proto.IsUndefined() || proto.RawObject().Kind() < storage.KindFirstObject {
+				if !proto.IsObject() {
 					proto = storage.RawObjectValue(fnCode.Realm.Intrinsics[storage.IntrinsicObjectPrototype])
 				}
 				var shape *storage.Shape
@@ -5717,7 +5723,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 					}
 					r := regs[next.A]
 					if done.isNew {
-						if r.IsUndefined() || r.RawObject().Kind() < storage.KindFirstObject {
+						if !r.IsObject() {
 							r = done.this
 						}
 						done.isNew, done.newTarget = false, nil
@@ -5772,7 +5778,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 						ag.active.throwReturnError(stop, n, pc, ErrorKindReference, "must call super constructor in derived class before accessing 'this' or returning from derived constructor")
 					}
 				}
-			} else if done.isNew && (r.IsUndefined() || r.RawObject().Kind() < storage.KindFirstObject) {
+			} else if done.isNew && !r.IsObject() {
 				r = done.this
 			}
 			if g := done.gen; g != nil {
@@ -6544,7 +6550,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 							site := nw.Site
 							if ctor.Shape() == site.Shape && site.Kind == storage.CacheOwn {
 								proto := ctor.Raw().Slot(int(site.Slot))
-								if proto.IsUndefined() || proto.RawObject().Kind() < storage.KindFirstObject {
+								if !proto.IsObject() {
 									proto = storage.RawObjectValue(fnCode.Realm.Intrinsics[storage.IntrinsicObjectPrototype])
 								}
 								if proto.RawObject() == site.Holder && site.Next != nil && site.Next.Realm == fnCode.Realm {
@@ -6592,7 +6598,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				pc = 0
 				if r := c.ThisReg; r >= 0 {
 					// Do what the first instruction does, and start after it.
-					if t := ag.frames[len(ag.frames)-1].this; !c.ThisSloppy || !t.IsUndefined() && t.RawObject().Kind() >= storage.KindFirstObject {
+					if t := ag.frames[len(ag.frames)-1].this; !c.ThisSloppy || t.IsObject() {
 						regs[r] = t
 						pc = 1
 					}

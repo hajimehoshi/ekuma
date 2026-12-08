@@ -58,7 +58,7 @@ func (cx *ExecutionContext) ToPropertyKey(v storage.Value) storage.PropKey {
 	case storage.KindSymbol:
 		return storage.NamedKey(o)
 	}
-	if o.Kind() >= storage.KindFirstObject {
+	if v.IsObject() {
 		return cx.ToPropertyKey(cx.ToPrimitive(v, HintString))
 	}
 	return cx.KeyOfString(cx.ToString(v))
@@ -794,7 +794,7 @@ func (cx *ExecutionContext) toArrayLength(val storage.Value) uint32 {
 // itself, so setter is always nil. ok is false when the store was refused.
 func (cx *ExecutionContext) setIndex(v storage.Value, i uint32, val storage.Value) (setter *storage.Object, ok bool) {
 	o := v.RawObject()
-	if o == nil || o.Kind() < storage.KindFirstObject {
+	if !v.IsObject() {
 		if v.IsNullish() {
 			cx.ThrowTypeError("cannot set properties of " + cx.DisplayString(v) + " (setting '" + wtf8.ToValidUTF8(cx.KeyString(storage.IndexKey(i))) + "')")
 		}

@@ -1093,7 +1093,7 @@ func (sp *Space) EndLazyPrototype(o *Object, family shapeFamily) {
 
 // HasProperties reports whether o has property storage, which primitive values lack.
 func (o *Object) HasProperties() bool {
-	return o.kind >= KindFirstObject
+	return o.kind >= kindFirstObject
 }
 
 // Kind returns the value kind of o.

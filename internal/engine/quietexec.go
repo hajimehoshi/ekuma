@@ -708,10 +708,11 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			regs[i.A] = result
 		case bytecode.OpDeleteProp, bytecode.OpDeletePropStrict:
-			o := regs[i.B].RawObject()
-			if o == nil || o.Kind() < storage.KindFirstObject || o.Flags()&storage.ObjExotic != 0 {
+			ov := regs[i.B]
+			if !ov.IsObject() || ov.RawObject().Flags()&storage.ObjExotic != 0 {
 				goto retry
 			}
+			o := ov.RawObject()
 			k := regs[i.C]
 			if k.IsNumber() {
 				if idx := uint32(k.Number()); float64(idx) == k.Number() && idx <= storage.MaxArrayIndex && o.IsPlainIndexedDeleteTarget() {
