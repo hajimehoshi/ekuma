@@ -67,6 +67,7 @@ DataView.Lock
 DataView.Unlock
 Error.Value
 Object.ElementList
+Object.HostData
 Object.IsRawJSON
 Object.IsRegExpObject
 Object.RegExpLegacyFeaturesEnabled
@@ -76,6 +77,7 @@ Object.RegExpOriginal
 Object.RemoveFirstElement
 Object.RemoveLastElement
 Object.SetElement
+Object.SetHostData
 Object.Str
 PropDesc.Configurable
 PropDesc.Enumerable

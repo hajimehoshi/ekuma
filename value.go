@@ -232,7 +232,7 @@ func (v Value) SetHostData(data any) {
 			Type:   v.Type(),
 		})
 	}
-	v.value.O.SetHostData(data)
+	v.value.Object().SetHostData(data)
 }
 
 // HostData returns the host data associated with v, or nil when v is not an object or function or
@@ -241,7 +241,7 @@ func (v Value) HostData() any {
 	if !v.value.IsObject() {
 		return nil
 	}
-	return v.value.O.HostData()
+	return v.value.Object().HostData()
 }
 
 // vm returns the [VM] that the object, function or string v belongs to.
