@@ -1085,7 +1085,7 @@ func TestMaxStackGrowthAndOverflow(t *testing.T) {
 		m.MaxStack = 100
 		got, overflow, _ := matchRecoverOverflow(re, &m, wtf8.String(strings.Repeat("a", 19)+"x"), 0, nil)
 		if overflow {
-			t.Fatalf("unexpected ErrStackOverflow")
+			t.Errorf("unexpected ErrStackOverflow")
 		}
 		if !slices.Equal(got, []int{0, 20, 18, 19}) {
 			t.Errorf("got %v, want [0 20 18 19]", got)
@@ -1102,7 +1102,7 @@ func TestMaxStackGrowthAndOverflow(t *testing.T) {
 		m.MaxStack = 150
 		got, overflow, _ := matchRecoverOverflow(re, &m, "x", 0, nil)
 		if overflow {
-			t.Fatalf("repEnd growth with MaxStack=150: unexpected ErrStackOverflow")
+			t.Errorf("repEnd growth with MaxStack=150: unexpected ErrStackOverflow")
 		}
 		if len(got) < 2 || got[0] != 0 || got[1] != 1 {
 			t.Errorf("repEnd growth with MaxStack=150: got %v, want match [0 1 ...]", got)

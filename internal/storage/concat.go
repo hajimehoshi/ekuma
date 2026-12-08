@@ -76,6 +76,9 @@ func (b *StringBuf) Grow(n int) {
 	}
 }
 
+// maxDoubleCap is the capacity limit below which StringBuf doubles on growth.
+const maxDoubleCap = 1 << 20
+
 func (b *StringBuf) growDouble(need int) {
 	newCap := max(cap(b.Buf)*2, len(b.Buf)+need)
 	if newCap > MaxStringLength && len(b.Buf)+need <= MaxStringLength {
@@ -87,21 +90,21 @@ func (b *StringBuf) growDouble(need int) {
 }
 
 func (b *StringBuf) WriteString(s string) {
-	if len(s) > cap(b.Buf)-len(b.Buf) {
+	if len(s) > cap(b.Buf)-len(b.Buf) && cap(b.Buf) < maxDoubleCap {
 		b.growDouble(len(s))
 	}
 	b.Buf = append(b.Buf, s...)
 }
 
 func (b *StringBuf) Write(p []byte) {
-	if len(p) > cap(b.Buf)-len(b.Buf) {
+	if len(p) > cap(b.Buf)-len(b.Buf) && cap(b.Buf) < maxDoubleCap {
 		b.growDouble(len(p))
 	}
 	b.Buf = append(b.Buf, p...)
 }
 
 func (b *StringBuf) WriteByte(c byte) error {
-	if cap(b.Buf) == len(b.Buf) {
+	if cap(b.Buf) == len(b.Buf) && cap(b.Buf) < maxDoubleCap {
 		b.growDouble(1)
 	}
 	b.Buf = append(b.Buf, c)

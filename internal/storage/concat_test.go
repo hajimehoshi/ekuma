@@ -64,4 +64,52 @@ func TestStringBufDoublingGrowth(t *testing.T) {
 			t.Errorf("String() mismatch: len=%d", len(got))
 		}
 	})
+
+	t.Run("StopDoublingAt1MiB", func(t *testing.T) {
+		const limit = 1 << 20
+		fill := bytes.Repeat([]byte{'a'}, limit)
+		cases := []struct {
+			name  string
+			write func(*storage.StringBuf)
+		}{
+			{
+				name: "WriteString",
+				write: func(sb *storage.StringBuf) {
+					sb.WriteString("bc")
+				},
+			},
+			{
+				name: "Write",
+				write: func(sb *storage.StringBuf) {
+					sb.Write([]byte("bc"))
+				},
+			},
+			{
+				name: "WriteByte",
+				write: func(sb *storage.StringBuf) {
+					if err := sb.WriteByte('z'); err != nil {
+						t.Errorf("WriteByte: %v", err)
+					}
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var sb storage.StringBuf
+				sb.Grow(limit)
+				sb.Write(fill)
+				prevCap := sb.Room()
+				if prevCap < limit {
+					t.Fatalf("Room() = %d, want >= %d", prevCap, limit)
+				}
+				if slack := prevCap - sb.Len(); slack > 0 {
+					sb.Write(make([]byte, slack))
+				}
+				tc.write(&sb)
+				if got := sb.Room(); got <= prevCap || got >= prevCap*2 {
+					t.Errorf("cap after growth from %d = %d, want in (%d, %d)", prevCap, got, prevCap, prevCap*2)
+				}
+			})
+		}
+	})
 }
