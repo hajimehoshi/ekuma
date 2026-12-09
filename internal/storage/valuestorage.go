@@ -33,7 +33,7 @@ func WithoutLast[T any](s []T) []T {
 }
 
 // slotCapOverflow is the sentinel in [Object.length] meaning the object's slot length and
-// capacity overflow uint16 and are stored in [ObjectMeta]. Because non-overflowed objects satisfy
+// capacity overflow uint16 and are stored in [objectMeta]. Because non-overflowed objects satisfy
 // slotLen <= slotCap < slotCapOverflow, length == slotCapOverflow (slotCap=0, slotLen=0xffff) is
 // unique and automatically makes Raw.SlotCount() < Raw.SlotRoom() false.
 const slotCapOverflow = 0xffff
@@ -165,7 +165,7 @@ func (o *Object) initArraySlotRoom(storage []Value) {
 	}
 }
 
-// ensureArraySlotMeta records slotLen and slotCap in ObjectMeta for an array with exact-fit inline
+// ensureArraySlotMeta records slotLen and slotCap in objectMeta for an array with exact-fit inline
 // slots before its shape changes.
 func (o *Object) ensureArraySlotMeta() {
 	if o.kind == KindArray && o.slots != nil {

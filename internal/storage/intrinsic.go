@@ -307,7 +307,6 @@ func (i Intrinsic) Family() BuiltinFamily {
 }
 
 // Intrinsic returns the intrinsic object id of r, or nil when it is not initialized yet.
-// Unlike engine.ExecutionContext.Intrinsic, it does not initialize built-ins on demand.
 func (r *RealmPart) Intrinsic(id Intrinsic) *Object {
 	return r.intrinsics[id]
 }

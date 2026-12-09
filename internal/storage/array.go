@@ -791,8 +791,9 @@ func (o *Object) HolesAreAbsent() bool {
 func (r *RealmPart) ArrayProtoPlain() bool {
 	plain := !r.protoElemsDirty
 	if !plain {
-		// %Array.prototype% is an array and %Object.prototype% an ordinary object from the start,
-		// neither of which can become exotic later.
+		// %Array.prototype% is an array and %Object.prototype% an ordinary object from the start;
+		// neither gains indexed-property behavior of its own (a lazy prototype's ObjExotic flag
+		// affects only named properties).
 		a := r.Intrinsic(IntrinsicArrayPrototype)
 		o := r.Intrinsic(IntrinsicObjectPrototype)
 		plain = a.shape.proto == o && o.shape.proto == nil &&

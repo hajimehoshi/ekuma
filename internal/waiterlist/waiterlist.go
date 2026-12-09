@@ -97,7 +97,7 @@ func (s *Lists[T]) removeFirst(index int, count float64) []*Waiter[T] {
 	return ws
 }
 
-// minSweep is the length of a waiter list from which adding to it may sweep it.
+// minSweep is half the smallest length of a waiter list at which adding to it sweeps it.
 const minSweep = 16
 
 // list is a waiter list, in the order in which the waiters were added. A removed or

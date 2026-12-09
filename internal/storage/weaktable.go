@@ -55,7 +55,7 @@ func shrunk[M ~map[K]V, K comparable, V any](m M, n int) M {
 	return c
 }
 
-// gcEpoch counts the cycles of garbage collection that the weak tables have seen end.
+// gcEpoch counts the garbage collection cycles that have ended.
 var gcEpoch struct {
 	mu   sync.Mutex
 	n    uint32

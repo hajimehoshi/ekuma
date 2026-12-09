@@ -380,8 +380,8 @@ func (r *RealmPart) NewTailString(s wtf8.String, flags uint8, sb *StringBuf) Val
 }
 
 // ExtendTailASCII appends the unreversed ASCII string b to the ASCII builder tail a and returns
-// the result: a itself when exclusive is set and a is marked [ObjExclusive], and a new tail
-// otherwise. It reports false when it cannot append that way.
+// the result: a itself when b is empty or when exclusive is set and a is marked [ObjExclusive],
+// and a new tail otherwise. It reports false when it cannot append that way.
 func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, bool) {
 	if a.flags&(ObjASCIIKnown|ObjASCII|ObjReversed) != ObjASCIIKnown|ObjASCII {
 		return Value{}, false

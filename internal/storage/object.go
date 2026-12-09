@@ -562,7 +562,7 @@ func (o *Object) HasSpecialNamedProperties() bool {
 }
 
 // IsPlainFieldTarget reports whether a new enumerable data field can be added directly to o's
-// shape without exotic, prototype, extensibility, or pending-global checks.
+// shape without exotic, prototype, extensibility, or global-object checks.
 func (o *Object) IsPlainFieldTarget() bool {
 	if ValidateExec && !o.HasProperties() {
 		panic("storage: IsPlainFieldTarget on non-object")
@@ -642,8 +642,7 @@ const maxInstanceSlots = 16
 const branchedInstanceSlots = 4
 
 // NewInstance returns a new empty ordinary object with the shape s, with room for the
-// properties that the objects with s have been given one after another so far, and for some
-// more when they went on with different properties.
+// properties that objects with s usually gain next.
 func NewInstance(s *Shape) *Object {
 	var n int
 	var sample bool
@@ -1242,7 +1241,7 @@ func (o *Object) SetArrayIndex(i uint32) {
 	o.length = i + 1
 }
 
-// GrowLength makes the length of the array o n, which is greater.
+// GrowLength makes the length of the array o n, which is not smaller.
 func (o *Object) GrowLength(n uint32) {
 	if ValidateExec && o.kind != KindArray {
 		panic("storage: GrowLength on non-array")

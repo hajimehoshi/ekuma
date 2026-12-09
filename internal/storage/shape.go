@@ -104,7 +104,7 @@ type Shape struct {
 	// this shape.
 	transSlot uint8
 
-	// allocCount counts instances allocated at this shape while extraSlots is non-zero.
+	// allocCount counts instances allocated at this shape, modulo 256, to pace extraSlots checks.
 	allocCount uint8
 
 	// extraEpoch is the GC epoch in which extraSlots was last checked.
@@ -198,7 +198,7 @@ type transCacheEntry struct {
 // The zero value is an empty table.
 type transitionTable struct {
 	// only is the shape of the sole transition while there is only one, and zero otherwise.
-	// Its Key and Flags are the key of the transition.
+	// Its key and flags are the key of the transition.
 	only weak.Pointer[Shape]
 
 	// rest holds the transitions once there is more than one.
@@ -252,8 +252,8 @@ func (t *transitionTable) Len() int {
 	return len(t.rest.entries)
 }
 
-// transitionsMinSweep is the number of transitions from one shape below which its table is not
-// swept.
+// transitionsMinSweep is the default minimum number of transitions from one shape before its
+// table is swept on insertion; long keys may trigger an earlier sweep.
 const transitionsMinSweep = 8
 
 // smallShapeSize is the number of properties up to which a shared shape is searched linearly.
