@@ -30,6 +30,7 @@ var Engines = []string{
 	"beastjs",
 	"qjs",
 	"quickjs-c",
+	"go-spidermonkey",
 	"v8go-interpreter",
 	"v8go-jit",
 }

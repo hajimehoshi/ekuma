@@ -20,6 +20,7 @@ import (
 	"github.com/dop251/goja"
 	"github.com/fastschema/qjs"
 	goquickjs "github.com/go-quickjs/go-quickjs"
+	"github.com/goccy/go-spidermonkey"
 	"github.com/grafana/sobek"
 	"github.com/liustack/beastjs"
 	"github.com/nooga/paserati/pkg/driver"
@@ -104,6 +105,14 @@ func newVM(engine string) (vm, error) {
 		}, nil
 	case "quickjs-c":
 		return newQuickJSCVM()
+	case "go-spidermonkey":
+		rt, err := spidermonkey.New(spidermonkey.Config{})
+		if err != nil {
+			return nil, err
+		}
+		return &spiderMonkeyVM{
+			rt: rt,
+		}, nil
 	case "v8go-interpreter":
 		return newV8VM("--jitless")
 	case "v8go-jit":
@@ -351,6 +360,28 @@ func (v *quickJSCVM) close() {
 	v.scripts.Close()
 	v.cmd.Wait()
 	v.replies.Close()
+}
+
+type spiderMonkeyVM struct {
+	rt *spidermonkey.JS
+}
+
+func (v *spiderMonkeyVM) eval(_, src string) error {
+	result, err := v.rt.Eval(context.Background(), src)
+	if err != nil {
+		return err
+	}
+	if result.Error != nil {
+		return result.Error
+	}
+	if object := result.Value.Object(); object != nil {
+		return object.Free()
+	}
+	return nil
+}
+
+func (v *spiderMonkeyVM) close() {
+	_ = v.rt.Close()
 }
 
 var (

@@ -101,6 +101,7 @@ Performance section records the engine versions used for its measurements.
 | [modernc.org/quickjs](https://pkg.go.dev/modernc.org/quickjs) | v0.28.0 (2026-12-07) | QuickJS, translated from C to Go | Bytecode interpreter | ✅ | macOS, FreeBSD, Windows (`amd64`, `arm64`)<br>Linux (`386`, `amd64`, `arm`, `arm64`, `loong64`, `ppc64le`, `riscv64`, `s390x`) | ES2023 | ✅ | ⚠️ `DateTimeFormat` and `NumberFormat` in en-US | ❌ |
 | [BeastJS](https://github.com/liustack/beastjs) | v0.36.0 (2026-12-05) | QuickJS, compiled to Go assembly | Bytecode interpreter | ✅ | Linux, macOS, Windows (`amd64`, `arm64`) | ES2023 | ✅ | ✅ | ✅ |
 | [QJS](https://github.com/fastschema/qjs) | v0.0.6 (2025-10-28) | QuickJS-ng, compiled to WebAssembly and run by wazero | Bytecode interpreter, with wazero AOT where available | ✅ | [wazero targets](https://github.com/wazero/wazero/blob/v1.9.0/README.md#platform) | ES2023 | ✅ | ❌ | ❌ |
+| [go-spidermonkey](https://github.com/goccy/go-spidermonkey) | v0.5.0 (2026-07-27) | SpiderMonkey, compiled to WebAssembly and translated to Go | Portable baseline interpreter | ✅ | Go targets | Much of modern ECMAScript | ✅ | ⚠️ Partial locale coverage | ✅ |
 | [v8go](https://github.com/tommie/v8go) | v0.45.0 (2026-12-05) | Bindings to V8 | JIT compiler, or bytecode interpreter with `--jitless` | ❌ | Android, Linux, macOS (`amd64`, `arm64`)<br>Windows (`amd64`) | ES2025 | ❌ | ✅ | ❌ |
 
 “Go targets” indicates that the core engine has no explicit OS or architecture allowlist.

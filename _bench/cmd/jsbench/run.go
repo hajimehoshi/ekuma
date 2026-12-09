@@ -39,6 +39,7 @@ var engineModules = map[string]string{
 	"beastjs":                "github.com/liustack/beastjs",
 	"qjs":                    "github.com/fastschema/qjs",
 	"quickjs-c":              comparison.QuickJSRepository,
+	"go-spidermonkey":        "github.com/goccy/go-spidermonkey",
 	"v8go-interpreter":       "github.com/tommie/v8go",
 	"v8go-jit":               "github.com/tommie/v8go",
 }

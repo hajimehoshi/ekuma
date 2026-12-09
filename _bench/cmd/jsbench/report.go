@@ -32,6 +32,7 @@ var engineTitles = map[string]string{
 	"beastjs":                "BeastJS",
 	"qjs":                    "QJS",
 	"quickjs-c":              "QuickJS (C)",
+	"go-spidermonkey":        "go-spidermonkey",
 	"v8go-interpreter":       "v8go (interpreter)",
 	"v8go-jit":               "v8go (JIT)",
 }

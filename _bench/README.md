@@ -22,6 +22,7 @@ profiling Ekuma and checking a change to its interpreter.
 | BeastJS | [github.com/liustack/beastjs](https://github.com/liustack/beastjs), QuickJS compiled to Go assembly |
 | QJS | [github.com/fastschema/qjs](https://github.com/fastschema/qjs), QuickJS-ng compiled to WebAssembly and run by wazero |
 | QuickJS (C) | [QuickJS](https://github.com/bellard/quickjs) in C, as a reference |
+| go-spidermonkey | [github.com/goccy/go-spidermonkey](https://github.com/goccy/go-spidermonkey), SpiderMonkey compiled to WebAssembly and translated to Go |
 | v8go (interpreter) | [github.com/tommie/v8go](https://github.com/tommie/v8go) with V8's `--jitless` flag, which leaves only its bytecode interpreter |
 | v8go (JIT) | The same with V8's JIT compilers, as a reference |
 
@@ -73,8 +74,8 @@ sums.
   the geometric mean across benchmarks with paired results. `(k/n)` gives their count when fewer
   than all n benchmarks have results. Failed runs remain in the raw results and appear in
   [Missing results](RESULTS.md#missing-results), even when other rounds succeeded.
-- Only time is compared. The memory of V8, of QuickJS in C and of QJS's WebAssembly instance is
-  not in the Go heap, so allocations are not comparable.
+- Only time is compared. V8, QuickJS in C, QJS, and go-spidermonkey can allocate memory
+  outside the Go heap, so Go allocation counts are not comparable.
 - This measurement used an external watchdog that checked resident memory every 500 ms and
   killed the benchmark process group above 2 GiB per process or 4 GiB overall. The watchdog
   was validated with a bounded allocation before the run.
