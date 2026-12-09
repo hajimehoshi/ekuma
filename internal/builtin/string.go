@@ -502,6 +502,12 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		if padded, ok := cx.PadShort(s, fill, int(target), int(need), atStart); ok {
 			return padded
 		}
+		if need == int64(fill.StringLength()) {
+			if atStart {
+				return cx.Concat(fill, s)
+			}
+			return cx.Concat(s, fill)
+		}
 		if s.IsASCII() && fill.IsASCII() {
 			return padASCIIString(cx, s, fill, int(target), int(need), atStart)
 		}

@@ -1316,6 +1316,22 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, li
 	sepLen := int64(len(sep))
 	typ := t.ElementType()
 	size := typ.Size()
+	maxDigits := 11
+	switch typ {
+	case element.Uint8, element.Uint8Clamped:
+		maxDigits = 3
+	case element.Int8:
+		maxDigits = 4
+	case element.Uint16:
+		maxDigits = 5
+	case element.Int16:
+		maxDigits = 6
+	case element.Uint32:
+		maxDigits = 10
+	}
+	if int64(sepTotal)+int64(live)*int64(maxDigits) <= 256 {
+		return joinIntTypedArrayShort(cx, t, n, live, sep, typ, size)
+	}
 	perElem := 4
 	if typ == element.Uint8 || typ == element.Uint8Clamped {
 		perElem = 3
@@ -1469,6 +1485,83 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, li
 		}
 	}
 	return cx.Quiet().NewASCIIString(wtf8.String(sb.String()))
+}
+
+func joinIntTypedArrayShort(cx *engine.ExecutionContext, t *storage.TypedArray, n, live int, sep string, typ element.Type, size int) storage.Value {
+	var chunk [256]byte
+	buf := chunk[:0]
+	if live > 0 {
+		lockedRuns(cx, t, 0, live, false, func(b []byte, i, j int) bool {
+			end := min(j, len(b)/size)
+			if i < end {
+				switch typ {
+				case element.Uint8, element.Uint8Clamped:
+					for k := i; k < end; k++ {
+						if k > 0 {
+							buf = append(buf, sep...)
+						}
+						v := b[k]
+						if v >= 100 {
+							buf = append(buf, '0'+v/100, '0'+(v/10)%10, '0'+v%10)
+						} else if v >= 10 {
+							buf = append(buf, '0'+v/10, '0'+v%10)
+						} else {
+							buf = append(buf, '0'+v)
+						}
+					}
+				case element.Int8:
+					for k := i; k < end; k++ {
+						if k > 0 {
+							buf = append(buf, sep...)
+						}
+						buf = strconv.AppendInt(buf, int64(int8(b[k])), 10)
+					}
+				case element.Uint16:
+					for k := i; k < end; k++ {
+						if k > 0 {
+							buf = append(buf, sep...)
+						}
+						buf = strconv.AppendUint(buf, uint64(binary.LittleEndian.Uint16(b[k*2:])), 10)
+					}
+				case element.Int16:
+					for k := i; k < end; k++ {
+						if k > 0 {
+							buf = append(buf, sep...)
+						}
+						buf = strconv.AppendInt(buf, int64(int16(binary.LittleEndian.Uint16(b[k*2:]))), 10)
+					}
+				case element.Uint32:
+					for k := i; k < end; k++ {
+						if k > 0 {
+							buf = append(buf, sep...)
+						}
+						buf = strconv.AppendUint(buf, uint64(binary.LittleEndian.Uint32(b[k*4:])), 10)
+					}
+				case element.Int32:
+					for k := i; k < end; k++ {
+						if k > 0 {
+							buf = append(buf, sep...)
+						}
+						buf = strconv.AppendInt(buf, int64(int32(binary.LittleEndian.Uint32(b[k*4:]))), 10)
+					}
+				}
+			}
+			for k := max(i, end); k < j; k++ {
+				if k > 0 {
+					buf = append(buf, sep...)
+				}
+			}
+			return true
+		})
+	}
+	if len(sep) > 0 {
+		for k := live; k < n; k++ {
+			if k > 0 {
+				buf = append(buf, sep...)
+			}
+		}
+	}
+	return cx.NewASCIIStringBytes(buf)
 }
 
 func typedArrayMap(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
