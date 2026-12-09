@@ -131,6 +131,13 @@ func (re *Regexp) match(m *Matcher, s wtf8.String, start int, sticky bool, polle
 	}
 	m.regs = m.regs[:2*prog.nregs]
 
+	m.maxStack = m.MaxStack
+	if m.maxStack <= 0 {
+		m.maxStack = defaultMaxStack
+	}
+	if cap(m.stack) > m.maxStack {
+		m.stack = m.stack[:0:m.maxStack]
+	}
 	pos := m.bytePos(start)
 	if pos < 0 {
 		return nil
@@ -156,7 +163,7 @@ func (re *Regexp) match(m *Matcher, s wtf8.String, start int, sticky bool, polle
 			if from > len(s) {
 				return nil
 			}
-			i := index(s[from:], prog.need, prog.needKey, m.searchPoll())
+			i := index(s[from:], prog.need, prog.needKey, m.poller)
 			if i < 0 {
 				return nil
 			}
@@ -211,7 +218,11 @@ func (re *Regexp) match(m *Matcher, s wtf8.String, start int, sticky bool, polle
 		if sticky || pos >= len(s) {
 			return nil
 		}
-		pos = m.advance(pos, prog.unicode)
+		if m.ascii {
+			pos++
+		} else {
+			pos = m.advance(pos, prog.unicode)
+		}
 	}
 }
 
@@ -219,7 +230,7 @@ func (re *Regexp) match(m *Matcher, s wtf8.String, start int, sticky bool, polle
 func (m *Matcher) skip(prog *program, pos int) int {
 	s := m.s
 	if m.ascii && prog.foldPrefix != "" {
-		i := indexFoldASCII(s[pos:], prog.foldPrefix, prog.foldPrefixKey, m.searchPoll())
+		i := indexFoldASCII(s[pos:], prog.foldPrefix, prog.foldPrefixKey, m.poller)
 		if i < 0 {
 			return -1
 		}
@@ -227,7 +238,7 @@ func (m *Matcher) skip(prog *program, pos int) int {
 		return pos + i
 	}
 	if prog.prefix != "" {
-		i := index(s[pos:], prog.prefix, prog.prefixKey, m.searchPoll())
+		i := index(s[pos:], prog.prefix, prog.prefixKey, m.poller)
 		if i < 0 {
 			return -1
 		}
@@ -266,7 +277,11 @@ func (m *Matcher) skip(prog *program, pos int) int {
 		}
 	} else {
 		for pos < len(s) && !t[s[pos]] {
-			pos = m.advance(pos, prog.unicode)
+			if m.ascii {
+				pos++
+			} else {
+				pos = m.advance(pos, prog.unicode)
+			}
 		}
 	}
 	if pos >= len(s) {
@@ -307,7 +322,7 @@ func equalFoldASCII(s, lower wtf8.String) bool {
 	return true
 }
 
-func indexFoldASCII(s, lower wtf8.String, key int, poll func()) int {
+func indexFoldASCII(s, lower wtf8.String, key int, poller Poller) int {
 	n := len(lower)
 	if n > len(s) {
 		return -1
@@ -318,8 +333,8 @@ func indexFoldASCII(s, lower wtf8.String, key int, poll func()) int {
 	fails := 0
 	for i := key; i < len(s); i++ {
 		if steps >= scanChunk {
-			if poll != nil {
-				poll()
+			if poller != nil {
+				poller.Poll()
 			}
 			steps = 0
 		}
@@ -349,7 +364,7 @@ func indexFoldASCII(s, lower wtf8.String, key int, poll func()) int {
 		// Each failed candidate counts as a comparison of all of lower, and once those exceed a
 		// linear budget, case-folding KMP takes over.
 		if fails++; fails > 16 && fails > 16+4*(start/n) {
-			if k := kmpIndexFoldASCII(s[start+1:], lower, poll); k >= 0 {
+			if k := kmpIndexFoldASCII(s[start+1:], lower, poller); k >= 0 {
 				return start + 1 + k
 			}
 			return -1
@@ -362,7 +377,7 @@ func indexFoldASCII(s, lower wtf8.String, key int, poll func()) int {
 // kmpIndexFoldASCII returns the index of the first ASCII case-insensitive match of lower in s by
 // the Knuth-Morris-Pratt algorithm, or -1. lower must contain only ASCII bytes with all letters
 // lowercased.
-func kmpIndexFoldASCII(s, lower wtf8.String, poll func()) int {
+func kmpIndexFoldASCII(s, lower wtf8.String, poller Poller) int {
 	n := len(lower)
 	if n == 0 {
 		return 0
@@ -373,8 +388,8 @@ func kmpIndexFoldASCII(s, lower wtf8.String, poll func()) int {
 	// border[j] is the length of the longest proper border of the first j+1 bytes of lower.
 	border := make([]int32, n)
 	for j, k := 1, 0; j < n; j++ {
-		if j&(scanChunk-1) == 0 && poll != nil {
-			poll()
+		if j&(scanChunk-1) == 0 && poller != nil {
+			poller.Poll()
 		}
 		c := lower[j]
 		for k > 0 && lower[k] != c {
@@ -386,8 +401,8 @@ func kmpIndexFoldASCII(s, lower wtf8.String, poll func()) int {
 		border[j] = int32(k)
 	}
 	for i, k := 0, 0; i < len(s); i++ {
-		if i > 0 && i&(scanChunk-1) == 0 && poll != nil {
-			poll()
+		if i > 0 && i&(scanChunk-1) == 0 && poller != nil {
+			poller.Poll()
 		}
 		c := s[i]
 		if c >= 'A' && c <= 'Z' {
@@ -434,7 +449,11 @@ func (m *Matcher) skipLong(prog *program, pos int) int {
 			}
 		} else {
 			for pos < stop && !t[s[pos]] {
-				pos = m.advance(pos, prog.unicode)
+				if m.ascii {
+					pos++
+				} else {
+					pos = m.advance(pos, prog.unicode)
+				}
 			}
 		}
 		if pos >= len(s) {
@@ -451,10 +470,13 @@ func (m *Matcher) skipLong(prog *program, pos int) int {
 // index returns the index of the first lit in s, or -1, in time linear in the lengths of s and lit.
 // key is the offset in lit of the byte that the search looks for first. poll is as for
 // [xstrings.Index].
-func index(s, lit wtf8.String, key int, poll func()) int {
+func index(s, lit wtf8.String, key int, poller Poller) int {
 	n := len(lit)
+	if key == 0 && len(s) <= scanChunk {
+		return strings.Index(string(s), string(lit))
+	}
 	if key == 0 || len(s) > scanChunk {
-		return xstrings.Index(s, lit, poll)
+		return xstrings.Index(s, lit, pollFunc(poller))
 	}
 	if n > len(s) {
 		return -1
@@ -477,7 +499,7 @@ func index(s, lit wtf8.String, key int, poll func()) int {
 		// Each failed candidate counts as a comparison of all of lit, and once those exceed a
 		// linear budget, xstrings.Index takes over.
 		if fails++; fails > 16+4*(start/n) {
-			if k := xstrings.Index(s[start+1:], lit, poll); k >= 0 {
+			if k := xstrings.Index(s[start+1:], lit, pollFunc(poller)); k >= 0 {
 				return start + 1 + k
 			}
 			return -1
@@ -867,12 +889,12 @@ func (m *Matcher) setReg(i, v int) {
 	m.regs[i] = v
 }
 
-// searchPoll returns the poll function for a search of the subject, or nil.
-func (m *Matcher) searchPoll() func() {
-	if m.poller == nil {
+// pollFunc returns poller.Poll, or nil when poller is nil.
+func pollFunc(poller Poller) func() {
+	if poller == nil {
 		return nil
 	}
-	return m.poller.Poll
+	return poller.Poll
 }
 
 func (m *Matcher) poll() {
@@ -957,7 +979,10 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			m.push(frame{kind: fChoice, pc: in.y, pos: pos})
 			pc = int(in.x)
 		case iSave:
-			m.setCap(int(in.n), pos)
+			if old := m.caps[in.n]; old != pos {
+				m.push(frame{kind: fCap, n: int(in.n), pos: old})
+				m.caps[in.n] = pos
+			}
 			pc++
 		case iLineStart:
 			if pos != 0 {
@@ -1206,25 +1231,21 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 	m.dirty = len(m.caps)
 	m.stack = m.stack[:0]
 	m.looks = m.looks[:0]
-	m.maxStack = m.MaxStack
-	if m.maxStack <= 0 {
-		m.maxStack = defaultMaxStack
-	}
-	if cap(m.stack) > m.maxStack {
-		m.stack = m.stack[:0:m.maxStack]
-	}
 	insts := prog.insts
 	uni := prog.unicode
 	s := m.s
+	steps := m.steps
 	m.caps[0] = pos
 	pc := 1
 	for {
-		if m.steps--; m.steps <= 0 {
+		if steps--; steps <= 0 {
 			m.poll()
+			steps = m.steps
 		}
 		in := &insts[pc]
 		switch in.op {
 		case iMatch:
+			m.steps = steps
 			return true
 		case iChar:
 			if in.back {
@@ -1273,7 +1294,10 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			m.push(frame{kind: fChoice, pc: in.y, pos: pos})
 			pc = int(in.x)
 		case iSave:
-			m.setCap(int(in.n), pos)
+			if old := m.caps[in.n]; old != pos {
+				m.push(frame{kind: fCap, n: int(in.n), pos: old})
+				m.caps[in.n] = pos
+			}
 			pc++
 		case iLineStart:
 			if pos != 0 {
@@ -1305,7 +1329,9 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			}
 			pc++
 		case iBackref:
+			m.steps = steps
 			p, ok := m.backref(prog, in, pos, uni)
+			steps = m.steps
 			if !ok {
 				goto fail
 			}
@@ -1368,7 +1394,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 					pos2, ok = m.star(in, pc, s, pos, uni)
 				}
 				if pos2-pos > quickScan {
-					m.steps -= pos2 - pos
+					steps -= pos2 - pos
 				}
 				if !ok {
 					goto fail
@@ -1384,7 +1410,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			}
 			hi := starASCIIScan(in, s, pos, limit)
 			if hi-pos > quickScan {
-				m.steps -= hi - pos
+				steps -= hi - pos
 			}
 			if hi-pos < minCount {
 				goto fail
@@ -1423,6 +1449,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 	fail:
 		for {
 			if len(m.stack) == 0 {
+				m.steps = steps
 				m.dirty = 0
 				return false
 			}
