@@ -756,10 +756,9 @@ func (b *LimitedBuffer) TryWriteRepeated(s String, count int, poll func()) bool 
 	return true
 }
 
-// Builder builds a string from code points and strings. [Builder.String] avoids copying the
-// contents, but the string may keep the builder's spare capacity, and a Builder cannot be reset
-// for reuse as a [Buffer] can. The zero value is an empty builder. A Builder must not be copied
-// after its first use.
+// Builder builds a string from code points and strings. A Builder cannot be reset for reuse
+// as a [Buffer] can. The zero value is an empty builder. A Builder must not be copied after
+// its first use.
 type Builder struct {
 	sb strings.Builder
 
@@ -831,13 +830,21 @@ func (b *Builder) WriteString(s String) {
 	b.sb.WriteString(string(s))
 }
 
+// maxBuilderSlack is the largest builder capacity that [Builder.String] keeps behind a
+// short result without copying it into a right-sized string.
+const maxBuilderSlack = 64
+
 // String returns the built string.
 func (b *Builder) String() String {
 	if b.hasHigh {
 		var buf [utf8.UTFMax]byte
 		return String(b.sb.String() + string(AppendRune(buf[:0], b.high)))
 	}
-	return String(b.sb.String())
+	s := b.sb.String()
+	if b.sb.Cap() > maxBuilderSlack && len(s) <= b.sb.Cap()/4 {
+		return String(strings.Clone(s))
+	}
+	return String(s)
 }
 
 // LimitedBuilder wraps [Builder] with a hard WTF-8 byte limit so callers cannot allocate past
