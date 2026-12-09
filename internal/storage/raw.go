@@ -102,7 +102,7 @@ func (r Raw) NumRoom() int {
 
 // Nums returns the packed float64 elements, which the caller must not change.
 func (r Raw) Nums() []float64 {
-	if ValidateExec && !r.o.HasProperties() {
+	if ValidateExec && !r.o.HasProperties() && (len(r.o.elems) != 0 || cap(r.o.elems) != 0) {
 		panic("storage: Raw.Nums on non-object")
 	}
 	if r.o.pinned&PackedNums == 0 {
@@ -130,7 +130,7 @@ func (r Raw) ExtendNums(n int) {
 
 // Ints returns the packed int32 elements, which the caller must not change.
 func (r Raw) Ints() []int32 {
-	if ValidateExec && !r.o.HasProperties() {
+	if ValidateExec && !r.o.HasProperties() && (len(r.o.elems) != 0 || cap(r.o.elems) != 0) {
 		panic("storage: Raw.Ints on non-object")
 	}
 	if r.o.pinned&PackedInts == 0 {
