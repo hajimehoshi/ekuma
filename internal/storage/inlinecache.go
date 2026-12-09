@@ -165,19 +165,20 @@ func (c *PropCache) EntryPoly(s *Shape) *CacheEntry {
 }
 
 // LookupRead returns the remembered holder and property for o in sp, if any.
-// refill reports whether the caller should promote the hit into the inline cache entries.
-func (c *PropCache) LookupRead(sp *Space, o *Object) (holder *Object, prop Prop, ok, refill bool) {
+// refill reports whether the caller should promote the hit into the inline cache entries,
+// and rotate reports whether the promotion should rotate displaced entries into the polymorphic cache.
+func (c *PropCache) LookupRead(sp *Space, o *Object) (holder *Object, prop Prop, ok, refill, rotate bool) {
 	r := c.reads
 	if r == nil || r.space != sp || r.epoch != sp.protoEpoch {
-		return nil, Prop{}, false, false
+		return nil, Prop{}, false, false, false
 	}
 	if o == nil || o.kind != KindObject || o.class != ClassObject || o.flags&ObjExotic != 0 || o.shape.space != sp {
-		return nil, Prop{}, false, false
+		return nil, Prop{}, false, false, false
 	}
 	id := o.shape.readID
 	e, found := r.shapes[id]
 	if !found || e.count != o.shape.count {
-		return nil, Prop{}, false, false
+		return nil, Prop{}, false, false, false
 	}
 	h := o
 	for i := range e.depth {
@@ -185,9 +186,10 @@ func (c *PropCache) LookupRead(sp *Space, o *Object) (holder *Object, prop Prop,
 		h = h.shape.proto
 	}
 	r.hits++
-	refill = r.lastID == id || r.hits&63 == 0
+	rotate = r.hits&63 == 0
+	refill = r.lastID == id || rotate
 	r.lastID = id
-	return h, e.Prop, true, refill
+	return h, e.Prop, true, refill, rotate
 }
 
 // namedReads holds the locations of properties read at a site with several receiver shapes.
@@ -313,8 +315,10 @@ func (e *CacheEntry) OwnValue(o *Object) Value {
 // RememberAbsent records that a receiver with the shape s has no property of the name.
 func (c *PropCache) RememberAbsent(sp *Space, s *Shape) {
 	c.Keep(s)
+	c.first = CacheEntry{
+		ref: sp.missHolder.slotAt(0),
+	}
 	c.first.SetInherited(s, CacheProto, sp.protoEpoch)
-	c.first.ref = sp.missHolder.slotAt(0)
 }
 
 // Remember records that a binding of the realm with the global object global is p of holder,

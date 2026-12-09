@@ -32,9 +32,9 @@ func TestPropCacheMegamorphicSettles(t *testing.T) {
 		if e := c.EntryPoly(o.Shape()); e != nil {
 			return e.OwnValue(o)
 		}
-		if h, prop, ok, refill := c.LookupRead(r.Space, o); ok {
+		if h, prop, ok, refill, rotate := c.LookupRead(r.Space, o); ok {
 			if refill {
-				val, _ := r.Space.RefillNamedSlot(o, h, prop, c)
+				val, _ := r.Space.RefillNamedSlot(o, h, prop, c, rotate)
 				return val
 			}
 			val, _, _ := r.Space.ReadNamedSlot(o, h, prop, nil)
@@ -94,7 +94,7 @@ func TestPropCacheMegamorphicSettles(t *testing.T) {
 				got := read(c, objs[idx])
 				want := float64(idx + 1)
 				if got.Number() != want {
-					t.Fatalf("read(%d) = %v, want %v", idx, got.Number(), want)
+					t.Errorf("read(%d) = %v, want %v", idx, got.Number(), want)
 				}
 			}
 			for _, idx := range tt.active {
@@ -103,5 +103,38 @@ func TestPropCacheMegamorphicSettles(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestReadNamedSlotClearsUnusedFields(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	keyX := r.Intern("x")
+	own := r.NewObjectFromProperties(
+		[]storage.PropKey{storage.NamedKey(keyX)},
+		[]storage.Value{storage.Number(42)},
+	)
+	proto := r.NewObjectFromProperties(
+		[]storage.PropKey{storage.NamedKey(keyX)},
+		[]storage.Value{storage.Number(7)},
+	)
+
+	var c storage.PropCache
+	// Seed c.first with an inherited setter entry (populates holder) and a next shape.
+	c.SetSetter(proto.Shape(), proto, r.Space.ProtoEpoch())
+	c.SetInstanceShape(proto, own.Shape())
+
+	l := r.Lookup(own, keyX)
+	val, _, _ := r.Space.ReadNamedSlot(own, l.Holder(), l.Prop(), &c)
+	if val.Number() != 42 {
+		t.Errorf("ReadNamedSlot = %v, want 42", val.Number())
+	}
+	if c.First().Holder() != nil {
+		t.Errorf("CacheOwn entry retained stale holder %p", c.First().Holder())
+	}
+	if c.First().Ref() != nil {
+		t.Errorf("CacheOwn entry retained stale ref %p", c.First().Ref())
+	}
+	if c.First().Next() != nil {
+		t.Errorf("CacheOwn entry retained stale next %p", c.First().Next())
 	}
 }

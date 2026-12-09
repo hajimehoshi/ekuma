@@ -312,9 +312,11 @@ func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val
 		// keeps the shape, so the cache of an own accessor remembers its slot, not its getter.
 		if c != nil && holder == start {
 			displaced = c.Keep(start.shape)
-			c.first.shape = start.shape
-			c.first.kind = CacheOwnGetter
-			c.first.slot = p.slot
+			c.first = CacheEntry{
+				shape: start.shape,
+				kind:  CacheOwnGetter,
+				slot:  p.slot,
+			}
 		}
 		g := holder.AccessorAt(p.slot).getter
 		if g == nil {
@@ -322,29 +324,35 @@ func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val
 		}
 		if c != nil && holder != start {
 			displaced = c.Keep(start.shape)
+			c.first = CacheEntry{
+				holder: g,
+			}
 			c.SetInherited(start.shape, CacheGetter, sp.protoEpoch)
-			c.first.holder = g
 		}
 		return Undefined, g, displaced
 	}
 	if c != nil {
 		displaced = c.Keep(start.shape)
 		if holder == start {
-			c.first.shape = start.shape
-			c.first.slot = p.slot
-			c.first.kind = CacheOwn
+			c.first = CacheEntry{
+				shape: start.shape,
+				kind:  CacheOwn,
+				slot:  p.slot,
+			}
 		} else {
+			c.first = CacheEntry{
+				ref: holder.slotAt(int(p.slot)),
+			}
 			c.SetInherited(start.shape, CacheProto, sp.protoEpoch)
-			c.first.ref = holder.slotAt(int(p.slot))
 		}
 	}
 	return val, nil, displaced
 }
 
 // RefillNamedSlot reads p from holder and caches the result in c's primary entry.
-// Periodic refills rotate the displaced entry through the second and polymorphic entries.
-func (sp *Space) RefillNamedSlot(start, holder *Object, p Prop, c *PropCache) (val Value, getter *Object) {
-	if c.reads != nil && c.reads.hits&63 == 0 {
+// When rotate is true, the displaced entry is rotated through the second and polymorphic entries.
+func (sp *Space) RefillNamedSlot(start, holder *Object, p Prop, c *PropCache, rotate bool) (val Value, getter *Object) {
+	if rotate {
 		val, getter, _ = sp.ReadNamedSlot(start, holder, p, c)
 		return val, getter
 	}

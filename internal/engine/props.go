@@ -230,12 +230,12 @@ func (cx *ExecutionContext) protoStart(v storage.Value, key storage.PropKey) *st
 // getNamedAtSite reads a named property through the additional shapes recorded at the site.
 func (cx *ExecutionContext) getNamedAtSite(v storage.Value, key *storage.Object, c *storage.PropCache) (storage.Value, *storage.Object) {
 	if o := v.RawObject(); o != nil {
-		if h, prop, ok, refill := c.LookupRead(cx.space, o); ok {
+		if h, prop, ok, refill, rotate := c.LookupRead(cx.space, o); ok {
 			if validateExec {
 				cx.checkRememberedRead(v, key, h, prop)
 			}
 			if refill {
-				return cx.space.RefillNamedSlot(o, h, prop, c)
+				return cx.space.RefillNamedSlot(o, h, prop, c, rotate)
 			}
 			val, getter, _ := cx.ReadNamedSlot(o, h, prop, nil)
 			return val, getter
