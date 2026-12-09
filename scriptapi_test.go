@@ -926,6 +926,53 @@ func TestWaitAsyncClockPanic(t *testing.T) {
 	}
 }
 
+func TestFrozenClockWait(t *testing.T) {
+	skipAgents(t)
+	ctx := t.Context()
+	base := time.Unix(1000, 0)
+
+	t.Run("AwaitJobs", func(t *testing.T) {
+		var vm ekuma.VM
+		var calls int
+		vm.SetClock(func() time.Time {
+			calls++
+			return base
+		})
+		if _, err := runScript(ctx, &vm, "wait", `
+			const ia = new Int32Array(new SharedArrayBuffer(16));
+			Atomics.waitAsync(ia, 0, 0, 0.001);
+		`); err != nil {
+			t.Fatal(err)
+		}
+		calls = 0
+		waitCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		_, _ = vm.AwaitJobs(waitCtx)
+		cancel()
+		if calls > 500 {
+			t.Errorf("clock calls = %d, want <= 500", calls)
+		}
+	})
+
+	t.Run("AtomicsWait", func(t *testing.T) {
+		var vm ekuma.VM
+		vm.SetCanBlock(true)
+		var calls int
+		vm.SetClock(func() time.Time {
+			calls++
+			return base
+		})
+		waitCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		_, _ = runScript(waitCtx, &vm, "wait", `
+			const ia = new Int32Array(new SharedArrayBuffer(16));
+			Atomics.wait(ia, 0, 0, 0.001);
+		`)
+		cancel()
+		if calls > 500 {
+			t.Errorf("clock calls = %d, want <= 500", calls)
+		}
+	})
+}
+
 func TestWaitAsyncNotifyBeforeTimeoutOrder(t *testing.T) {
 	skipAgents(t)
 	ctx := t.Context()

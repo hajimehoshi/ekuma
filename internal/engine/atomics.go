@@ -284,6 +284,9 @@ func removeWaiters(blk *storage.SharedDataBlock, byteIndex int, count float64) [
 	return lists.RemoveFirst(byteIndex, count)
 }
 
+// minClockPoll is the shortest wait before re-checking a host clock that lagged behind a timer.
+const minClockPoll = time.Millisecond
+
 // suspend implements SuspendThisAgent for the synchronous waiter w, which is in its list,
 // and returns the result of the wait.
 func (cx *ExecutionContext) suspend(w *waiter, deadline time.Time, waitDuration time.Duration, hasDeadline bool) storage.Value {
@@ -307,7 +310,7 @@ func (cx *ExecutionContext) suspend(w *waiter, deadline time.Time, waitDuration 
 		case <-expired:
 			// The timer measures real time, which the clock may run behind.
 			if d := deadline.Sub(cx.Now()); d > 0 {
-				timer.Reset(d)
+				timer.Reset(max(d, minClockPoll))
 				continue
 			}
 			if unlist(w) {
@@ -390,6 +393,7 @@ func (ag *agent) receiveNotifications() bool {
 // false if there are no jobs or waiters, or an InterruptedError if interrupted.
 func (ag *agent) AwaitJobs() (bool, error) {
 	var wake <-chan struct{}
+	var minWait time.Duration
 	for {
 		if cause := ag.PendingInterruptCause(); cause != nil {
 			return false, &InterruptedError{
@@ -407,32 +411,42 @@ func (ag *agent) AwaitJobs() (bool, error) {
 			wake = ag.mailbox.wakeChan()
 			continue
 		}
-		if ag.awaitWake(wake) {
+		expired, lagged := ag.awaitWake(wake, minWait)
+		if expired {
 			return true, nil
+		}
+		if lagged {
+			minWait = minClockPoll
+		} else {
+			minWait = 0
 		}
 	}
 }
 
 // awaitWake blocks until the mailbox of ag is poked or the earliest timeout of its waiters
-// passes, and reports whether the timeout passed.
-func (ag *agent) awaitWake(wake <-chan struct{}) bool {
-	var expired <-chan time.Time
+// passes, reporting whether the timeout passed and whether the timer fired before the clock
+// reached the deadline.
+func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired, lagged bool) {
+	var timerCh <-chan time.Time
 	deadline, ok := ag.asyncWaiters.earliestDeadline()
 	if ok {
 		d := deadline.Sub(ag.Now())
 		if d <= 0 {
-			return true
+			return true, false
 		}
-		t := time.NewTimer(d)
+		t := time.NewTimer(max(d, minWait))
 		defer t.Stop()
-		expired = t.C
+		timerCh = t.C
 	}
 	select {
-	case <-expired:
+	case <-timerCh:
 		// The timer measures real time, which the clock may run behind.
-		return !deadline.After(ag.Now())
+		if !deadline.After(ag.Now()) {
+			return true, false
+		}
+		return false, true
 	case <-wake:
-		return false
+		return false, false
 	}
 }
 
