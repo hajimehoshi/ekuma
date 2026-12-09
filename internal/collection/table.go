@@ -99,9 +99,10 @@ var deletedEntry = entry{
 }
 
 var (
-	nullKey  = new(storage.Object)
-	falseKey = new(storage.Object)
-	trueKey  = new(storage.Object)
+	undefinedKey = new(storage.Object)
+	nullKey      = new(storage.Object)
+	falseKey     = new(storage.Object)
+	trueKey      = new(storage.Object)
 )
 
 // objKey returns the identity map key for a value that is neither a number, a string, nor a BigInt.
@@ -116,6 +117,9 @@ func objKeySlow(k storage.Value) *storage.Object {
 	if s := k.Symbol(); s != nil {
 		return s
 	}
+	if k.IsUndefined() {
+		return undefinedKey
+	}
 	if k.IsNull() {
 		return nullKey
 	}
@@ -124,6 +128,9 @@ func objKeySlow(k storage.Value) *storage.Object {
 			return trueKey
 		}
 		return falseKey
+	}
+	if storage.ValidateExec {
+		panic("collection: unexpected key kind")
 	}
 	return nil
 }
