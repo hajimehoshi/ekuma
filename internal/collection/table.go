@@ -19,7 +19,7 @@ import (
 )
 
 // smallSize is the number of live entries up to which a table finds keys by a linear scan.
-const smallSize = 8
+const smallSize = 4
 
 // minDeleted is the number of deleted entries below which a table is never compacted.
 const minDeleted = 8
@@ -36,7 +36,7 @@ const blockShift = 7
 const blockSize = 1 << blockShift
 
 // minSlots is the smallest number of slots of an indexed table.
-const minSlots = 16
+const minSlots = 32
 
 const (
 	slotEmpty   int32 = 0
