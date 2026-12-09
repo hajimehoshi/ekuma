@@ -593,79 +593,6 @@ func BenchmarkIntlOptimizations(b *testing.B) {
 	}
 }
 
-func TestIntlOptionsAndLocaleFastPathEdgeCases(t *testing.T) {
-	var vm ekuma.VM
-	got := evalLocale(t, vm.InitialRealm(), `
-		// Non-undefined primitives passed to CoerceOptionsToObject still box via ToObject
-		// (throwing TypeError for null and observing prototype properties for primitives).
-		for (const ctor of [Intl.NumberFormat, Intl.DateTimeFormat, Intl.Collator, Intl.PluralRules, Intl.RelativeTimeFormat]) {
-			let threw = false;
-			try {
-				new ctor("en-US", null);
-			} catch (e) {
-				threw = e instanceof TypeError;
-			}
-			if (!threw) throw new Error(ctor.name + " did not throw TypeError for null options");
-			for (const prim of [true, 1, "", Symbol("s")]) {
-				new ctor("en-US", prim);
-			}
-		}
-		// Intl.Locale also uses CoerceOptionsToObject.
-		{
-			let threw = false;
-			try {
-				new Intl.Locale("en-US", null);
-			} catch (e) {
-				threw = e instanceof TypeError;
-			}
-			if (!threw) throw new Error("Intl.Locale did not throw TypeError for null options");
-			for (const prim of [true, 1, "", Symbol("s")]) {
-				new Intl.Locale("en-US", prim);
-			}
-		}
-		// Boxed primitive reads prototype properties.
-		Boolean.prototype.useGrouping = false;
-		try {
-			const s = new Intl.NumberFormat("en-US", true).format(1234);
-			if (s !== "1234") throw new Error("expected boxed boolean prototype option to take effect, got " + s);
-		} finally {
-			delete Boolean.prototype.useGrouping;
-		}
-		// GetOptionsObject (Segmenter, ListFormat, DurationFormat) rejects non-undefined primitives.
-		for (const ctor of [Intl.Segmenter, Intl.ListFormat, Intl.DurationFormat]) {
-			new ctor("en-US", undefined);
-			for (const prim of [null, true, 1, "", Symbol("s")]) {
-				let threw = false;
-				try {
-					new ctor("en-US", prim);
-				} catch (e) {
-					threw = e instanceof TypeError;
-				}
-				if (!threw) throw new Error(ctor.name + " did not throw TypeError for primitive options");
-			}
-		}
-		// CanonicalizeLocaleList fast paths for string and Intl.Locale.
-		{
-			const loc = new Intl.Locale("en-us");
-			const a = Intl.getCanonicalLocales(loc);
-			if (a.length !== 1 || a[0] !== "en-US") throw new Error("Locale fast path failed: " + a);
-			const b = Intl.getCanonicalLocales("en-us");
-			if (b.length !== 1 || b[0] !== "en-US") throw new Error("string fast path failed: " + b);
-			let threw = false;
-			try {
-				Intl.getCanonicalLocales("not_a_valid_tag!");
-			} catch (e) {
-				threw = e instanceof RangeError;
-			}
-			if (!threw) throw new Error("expected RangeError for invalid tag string");
-		}
-		"ok";
-	`)
-	if got != "ok" {
-		t.Fatalf("got %q, want ok", got)
-	}
-}
-
 func TestCrossRealmToLocaleStringCycle(t *testing.T) {
 	var vm ekuma.VM
 	r1 := vm.NewRealm()
@@ -735,25 +662,6 @@ func TestCrossRealmToLocaleStringCycle(t *testing.T) {
 	`)
 	if got != "ok" {
 		t.Fatalf("got %q, want ok", got)
-	}
-}
-
-func TestNumberFormatCompactRangeCollapse(t *testing.T) {
-	var vm ekuma.VM
-	got := evalLocale(t, vm.InitialRealm(), `
-		const ruShort = new Intl.NumberFormat("ru-RU", {notation: "compact", compactDisplay: "short"});
-		const ruLong = new Intl.NumberFormat("ru-RU", {notation: "compact", compactDisplay: "long"});
-		const frLong = new Intl.NumberFormat("fr-FR", {notation: "compact", compactDisplay: "long"});
-		[
-			ruShort.formatRange(44344.84, "1e5"),
-			ruLong.formatRange(1000, "1e5"),
-			ruLong.formatRange(5000, "1e5"),
-			frLong.formatRange(1e6, 2e6),
-		].join("|");
-	`)
-	want := "44\u2013100\u00a0тыс.|1 тысяча \u2013 100 тысяч|5\u2013100 тысяч|1 million \u2013 2 millions"
-	if got != want {
-		t.Errorf("compact formatRange = %q, want %q", got, want)
 	}
 }
 

@@ -300,6 +300,10 @@ go test ./...
 Use `go test -short ./...` to run the [local regression tests](testdata/scripts) and skip
 external suites. Add `-tags=ekumavalidate` to check bytecode generation and execution.
 
+Add a regression test to the local regression tests rather than to Go tests when JavaScript can
+observe everything it checks, even for a change to an internal package. Their
+[README](testdata/scripts/README.md) lists what stays in Go.
+
 ### Conformance tests
 
 `go test .` runs the external suites when their checkouts are available. Set the environment

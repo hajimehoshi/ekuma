@@ -22,6 +22,8 @@ For example, run the local proxy tests with:
 go test . -run '^TestScripts$/^proxy$/'
 ```
 
-Keep tests of Go APIs, host configuration, Go constants, script completion
-values, and exact source positions in Go. Module loader integration tests also
+Prefer a test here to a Go test in any package when JavaScript can observe
+everything the test checks. Keep tests of Go APIs, host configuration, Go
+constants, script completion values, exact source positions, internal state,
+garbage collection, and cancellation in Go. Module loader integration tests also
 remain in Go.

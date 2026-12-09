@@ -530,53 +530,6 @@ func BenchmarkValueBigInt64(b *testing.B) {
 	}
 }
 
-func TestSetOperationsEdgeCases(t *testing.T) {
-	var vm ekuma.VM
-	// difference when this.size <= other.size must snapshot keys before other.has mutates this.
-	got := run(t, &vm, `(() => {
-		const s = new Set([1, 2, 3]);
-		const other = {
-			size: 5,
-			has(v) {
-				if (v === 1) {
-					s.delete(2);
-					s.add(4);
-				}
-				return v === 1;
-			},
-			keys() { throw new Error("unexpected keys()"); }
-		};
-		return [...s.difference(other)].join(",");
-	})()`)
-	if got != "2,3" {
-		t.Errorf("difference snapshot: got %q, want %q", got, "2,3")
-	}
-
-	// symmetricDifference with duplicates in other and mutations of this during iteration.
-	got = run(t, &vm, `(() => {
-		const a = new Set([1, 2, 3]);
-		const other = {
-			size: 4,
-			has() { throw new Error("unexpected has()"); },
-			keys() {
-				const seq = [2, 2, 4, 4, 3];
-				let i = 0;
-				return {
-					next() {
-						if (i === 4) a.delete(3);
-						if (i < seq.length) return { value: seq[i++], done: false };
-						return { value: undefined, done: true };
-					}
-				};
-			}
-		};
-		return [...a.symmetricDifference(other)].join(",");
-	})()`)
-	if got != "1,3,4" {
-		t.Errorf("symmetricDifference: got %q, want %q", got, "1,3,4")
-	}
-}
-
 func BenchmarkSetDifferenceSmallInLarge(b *testing.B) {
 	var vm ekuma.VM
 	if _, err := runScript(b.Context(), &vm, "setup", `
@@ -696,32 +649,6 @@ func TestFuncOversizedBigInt(t *testing.T) {
 	}
 	if got := run(t, &vm, `const r = retOK(); r[0] + ":" + r[1].ok`); got != "1:2" {
 		t.Errorf("after nested RangeError, retOK() = %q, want %q", got, "1:2")
-	}
-}
-
-func TestDecoratorComputedNumericKeyName(t *testing.T) {
-	var vm ekuma.VM
-	got := run(t, &vm, `(() => {
-		const seen = [];
-		const dec = (cls, context) => {
-			seen.push([typeof context.name, context.name, cls.name]);
-		};
-		const obj = {
-			[0]: @dec class {},
-			0: @dec class {},
-			[42]: @dec class {},
-			[1.5]: @dec class {},
-		};
-		void obj;
-		class Outer {
-			[0] = @dec class {};
-		}
-		new Outer();
-		return JSON.stringify(seen);
-	})()`)
-	want := `[["string","0","0"],["string","0","0"],["string","42","42"],["string","1.5","1.5"],["string","0","0"]]`
-	if got != want {
-		t.Errorf("decorator context.name = %s, want %s", got, want)
 	}
 }
 

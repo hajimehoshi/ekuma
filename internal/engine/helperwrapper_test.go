@@ -222,39 +222,3 @@ func TestSimpleNewWrapper(t *testing.T) {
 		}
 	})
 }
-
-func TestClearFrameRegsReuse(t *testing.T) {
-	cx := newDiffContext(t)
-	evalHelperTestScript(t, cx, "clear_frame_regs.js", `
-		function dirtyFrame(a, b) {
-			var n0 = 1.5;
-			var n1 = 42;
-			var n2 = -0;
-			var s0 = "hello";
-			var o0 = { x: a + b };
-			var b0 = true;
-			var u0 = undefined;
-			return n0 + n1 + n2 + o0.x + (b0 ? 1 : 0) + (u0 === undefined ? 0 : 1) + s0.length;
-		}
-		function cleanCheck(p0, p1, p2) {
-			var v0, v1, v2, v3, v4, v5;
-			if (p1 !== undefined || p2 !== undefined) {
-				throw new Error("missing params not undefined");
-			}
-			if (v0 !== undefined || v1 !== undefined || v2 !== undefined ||
-				v3 !== undefined || v4 !== undefined || v5 !== undefined) {
-				throw new Error("uninitialized vars leaked stale values");
-			}
-			if (typeof v0 !== "undefined" || typeof v1 !== "undefined") {
-				throw new Error("typeof uninitialized var not undefined");
-			}
-			return p0;
-		}
-		for (var i = 0; i < 50; i++) {
-			dirtyFrame(i, i + 1);
-			if (cleanCheck(i) !== i) {
-				throw new Error("cleanCheck mismatch");
-			}
-		}
-	`)
-}

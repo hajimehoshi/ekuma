@@ -15,6 +15,13 @@ assert.sameValue(format("scientific", "ceil").format(-9.6), "-9E0");
 assert.sameValue(format("scientific", "halfFloor").format(-9.5), "-1E1");
 assert.sameValue(format("scientific", "halfCeil").format(-9.5), "-9E0");
 assert.sameValue(format("engineering", "floor").format(-999.5), "-1E3");
+assert.sameValue(format("engineering", "ceil").format(-999.9), "-999E0");
+assert.sameValue(format("engineering", "halfFloor").format(-999.5), "-1E3");
+assert.sameValue(format("engineering", "halfCeil").format(-999.5), "-999E0");
+assert.sameValue(format("compact", "floor").format(-999.9), "-1K");
+assert.sameValue(format("compact", "ceil").format(-999.9), "-999");
+assert.sameValue(format("compact", "halfFloor").format(-999.5), "-1K");
+assert.sameValue(format("compact", "halfCeil").format(-999.5), "-999");
 
 const compact = new Intl.NumberFormat("en", {notation: "compact", roundingMode: "floor"});
 assert.sameValue(compact.format(-999999), "-1M");
