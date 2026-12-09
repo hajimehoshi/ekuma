@@ -170,14 +170,15 @@ func (p *Parser) skipSpace() {
 	p.pos = SkipSpace(p.src, p.pos, p.cx.Poll)
 }
 
-// parseString parses a string, whose opening quote is at the current position, and returns its contents.
-func (p *Parser) parseString() wtf8.String {
-	str, end, ok := ScanString(p.src, p.pos, &p.buf, p.cx.Poll)
+// parseString parses a string, whose opening quote is at the current position, and returns its
+// contents and whether they are a sub-slice of the source text.
+func (p *Parser) parseString() (wtf8.String, bool) {
+	str, end, sliced, ok := ScanString(p.src, p.pos, &p.buf, p.cx.Poll)
 	p.pos = end
 	if !ok {
 		p.fail()
 	}
-	return str
+	return str, sliced
 }
 
 func (p *Parser) literal(word wtf8.String) {
@@ -193,7 +194,8 @@ func (p *Parser) parseKey() {
 	if p.pos >= len(p.src) || p.src[p.pos] != '"' {
 		p.fail()
 	}
-	p.keys = append(p.keys, p.cx.KeyOfString(p.parseString()))
+	key, _ := p.parseString()
+	p.keys = append(p.keys, p.cx.KeyOfString(key))
 	p.skipSpace()
 	if p.pos >= len(p.src) || p.src[p.pos] != ':' {
 		p.fail()
@@ -245,7 +247,12 @@ func (p *Parser) parseText(withRecords bool) (storage.Value, *Record) {
 			}
 			continue
 		case '"':
-			v = cx.SliceString(p.srcVal, p.parseString())
+			str, sliced := p.parseString()
+			if sliced {
+				v = cx.SliceString(p.srcVal, str)
+			} else {
+				v = cx.NewOwnedString(str)
+			}
 		case 't':
 			p.literal("true")
 			v = storage.True

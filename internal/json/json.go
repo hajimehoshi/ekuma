@@ -167,9 +167,10 @@ func skipDigits(s wtf8.String, i int, poll func()) int {
 }
 
 // ScanString scans a string whose opening quote is at i and returns its contents.
-// The contents of a string without escapes are a substring of s. Otherwise they are built in b,
-// which [ScanString] resets first. poll is as for [ScanNumber].
-func ScanString(s wtf8.String, i int, b *wtf8.Buffer, poll func()) (wtf8.String, int, bool) {
+// The contents of a string without escapes are a substring of s, and sliced is true.
+// Otherwise they are built in b, which [ScanString] resets first, and sliced is false.
+// poll is as for [ScanNumber].
+func ScanString(s wtf8.String, i int, b *wtf8.Buffer, poll func()) (wtf8.String, int, bool, bool) {
 	start := i + 1
 	i = start
 	for i < len(s) {
@@ -177,7 +178,7 @@ func ScanString(s wtf8.String, i int, b *wtf8.Buffer, poll func()) (wtf8.String,
 		for i < end {
 			c := s[i]
 			if c == '"' {
-				return s[start:i], i + 1, true
+				return s[start:i], i + 1, true, true
 			}
 			if c == '\\' || c < 0x20 {
 				goto escaped
@@ -207,14 +208,14 @@ escaped:
 		}
 		b.WriteString(s[run:i])
 		if i >= len(s) || s[i] < 0x20 {
-			return "", i, false
+			return "", i, false, false
 		}
 		if s[i] == '"' {
-			return b.String(), i + 1, true
+			return b.String(), i + 1, false, true
 		}
 		i++
 		if i >= len(s) {
-			return "", i, false
+			return "", i, false, false
 		}
 		c := s[i]
 		switch c {
@@ -235,17 +236,17 @@ escaped:
 			for range 4 {
 				i++
 				if i >= len(s) {
-					return "", i, false
+					return "", i, false, false
 				}
 				d := numconv.DigitValue(s[i])
 				if d >= 16 {
-					return "", i, false
+					return "", i, false, false
 				}
 				u = u<<4 | uint16(d)
 			}
 			b.WriteUnit(u)
 		default:
-			return "", i, false
+			return "", i, false, false
 		}
 		i++
 		if i >= nextPoll {

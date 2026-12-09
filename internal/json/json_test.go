@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/json"
@@ -51,7 +52,7 @@ func TestScanString(t *testing.T) {
 	}
 	var b wtf8.Buffer
 	for _, tt := range tests {
-		got, end, ok := json.ScanString(tt.text, 0, &b, nil)
+		got, end, _, ok := json.ScanString(tt.text, 0, &b, nil)
 		if !ok || end != len(tt.text) || got != tt.want {
 			t.Errorf("%s: got %q, %d, %v, want %q, %d, true", tt.name, got, end, ok, tt.want, len(tt.text))
 		}
@@ -661,5 +662,43 @@ func BenchmarkStringifyDenseArray(b *testing.B) {
 				_ = s.Stringify(cx, tc.val, storage.Undefined, storage.Undefined)
 			}
 		})
+	}
+}
+
+func sharesBacking(parent, child wtf8.String) bool {
+	if len(parent) == 0 || len(child) == 0 {
+		return false
+	}
+	pBase := uintptr(unsafe.Pointer(unsafe.StringData(string(parent))))
+	cBase := uintptr(unsafe.Pointer(unsafe.StringData(string(child))))
+	return cBase >= pBase && cBase+uintptr(len(child)) <= pBase+uintptr(len(parent))
+}
+
+func TestParseValueStringBacking(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	var p json.Parser
+
+	// Small owned source: unescaped string shares backing.
+	smallOwned := cx.NewOwnedString(wtf8.String(`"` + strings.Repeat("a", 100) + `"`))
+	gotSmall := p.ParseValue(cx, smallOwned)
+	if !sharesBacking(smallOwned.Str(), gotSmall.Str()) {
+		t.Error("ParseValue on small owned source did not share backing for unescaped string")
+	}
+
+	// Large source: unescaped 100-byte string detaches so it does not pin the source.
+	large := cx.NewOwnedString(wtf8.String(`"` + strings.Repeat("a", 100) + `"` + strings.Repeat(" ", 5000)))
+	gotLarge := p.ParseValue(cx, large)
+	if sharesBacking(large.Str(), gotLarge.Str()) {
+		t.Error("ParseValue on large source unexpectedly shared backing for 100-byte string")
+	}
+
+	// Escaped string from small owned source: freshly built, does not share source backing.
+	escapedSrc := cx.NewOwnedString(wtf8.String(`"\u00e9` + strings.Repeat("x", 100) + `"`))
+	gotEscaped := p.ParseValue(cx, escapedSrc)
+	if sharesBacking(escapedSrc.Str(), gotEscaped.Str()) {
+		t.Error("ParseValue on escaped string unexpectedly shared source backing")
+	}
+	if got, want := gotEscaped.StringLength(), 101; got != want {
+		t.Errorf("ParseValue on escaped non-ASCII string length = %d, want %d", got, want)
 	}
 }

@@ -556,6 +556,9 @@ func (r *RealmPart) SliceString(parent Value, piece wtf8.String) Value {
 	}
 	shareBacking := parent.IsString() && !parent.IsShortString() && parent.o.flags&objOwnedText != 0 && len(parent.o.Text()) < minDetachParentBytes
 	if parent.IsString() && !parent.IsShortString() && parent.o.IsASCII() {
+		if ValidateExec && !wtf8.IsASCII(piece) {
+			panic("storage: SliceString non-ASCII piece from ASCII parent")
+		}
 		if !shareBacking && len(piece) <= maxDetachBytes {
 			return r.newInlineASCIIString(piece)
 		}
