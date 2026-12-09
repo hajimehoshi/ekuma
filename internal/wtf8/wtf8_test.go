@@ -492,3 +492,46 @@ func TestFromValidUTF8Poll(t *testing.T) {
 		}
 	})
 }
+
+func TestLimitedBufferTryWriteRepeated(t *testing.T) {
+	fills := []wtf8.String{
+		"a",
+		"ab",
+		"abc",
+		"abcd",
+		"abcde",
+		"abcdef",
+		"abcdefg",
+		"abcdefgh",
+		"abcdefghi",
+		"\xed\xa0\x80", // lone high surrogate U+D800
+	}
+	boundaries := []int{1 << 16, 1 << 17, 1<<17 + 1<<15}
+	for _, fill := range fills {
+		for _, target := range boundaries {
+			base := target / len(fill)
+			for _, count := range []int{base - 1, base, base + 1, base + 2} {
+				if count <= 0 {
+					continue
+				}
+				var polls int
+				b := wtf8.LimitedBuffer{Limit: count*len(fill) + 16}
+				ok := b.TryWriteRepeated(fill, count, func() {
+					polls++
+				})
+				if !ok {
+					t.Errorf("TryWriteRepeated(len=%d, count=%d) returned false", len(fill), count)
+					continue
+				}
+				want := wtf8.String(strings.Repeat(string(fill), count))
+				if got := b.String(); got != want {
+					t.Errorf("TryWriteRepeated(len=%d, count=%d) content mismatch (got len=%d, want len=%d)", len(fill), count, len(got), len(want))
+					break
+				}
+				if count*len(fill) >= 1<<17 && polls == 0 {
+					t.Errorf("TryWriteRepeated(len=%d, count=%d) did not poll", len(fill), count)
+				}
+			}
+		}
+	}
+}

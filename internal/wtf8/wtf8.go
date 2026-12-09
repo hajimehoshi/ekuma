@@ -742,11 +742,12 @@ func (b *LimitedBuffer) TryWriteRepeated(s String, count int, poll func()) bool 
 	b.Grow(n)
 	start := len(b.buf)
 	b.buf = append(b.buf, s...)
+	maxChunk := max((pollChunk/len(s))*len(s), len(s))
 	for w := len(s); w < n; w = len(b.buf) - start {
 		if poll != nil && w >= pollChunk {
 			poll()
 		}
-		b.buf = append(b.buf, b.buf[start:start+min(w, n-w, pollChunk)]...)
+		b.buf = append(b.buf, b.buf[start:start+min(w, n-w, maxChunk)]...)
 	}
 	return true
 }
