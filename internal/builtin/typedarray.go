@@ -1188,11 +1188,19 @@ func typedArrayJoin(cx *engine.ExecutionContext, this storage.Value, args []stor
 	if n == 0 {
 		return cx.NewString("")
 	}
+	cur, ok := t.Length()
+	live := 0
+	if ok {
+		live = min(n, cur)
+	}
+	if typedArrayJoinOverflows(n, live, sep) {
+		cx.ThrowRangeError("invalid string length")
+	}
 	if sepASCII {
 		switch t.ElementType() {
 		case element.Int8, element.Uint8, element.Uint8Clamped,
 			element.Int16, element.Uint16, element.Int32, element.Uint32:
-			return joinIntTypedArray(cx, t, n, string(sep))
+			return joinIntTypedArray(cx, t, n, live, string(sep))
 		}
 	}
 	b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
@@ -1211,18 +1219,35 @@ func typedArrayJoin(cx *engine.ExecutionContext, this storage.Value, args []stor
 	return cx.NewString(b.String())
 }
 
-// joinIntTypedArray joins the first n elements of a non-BigInt integer typed array with an ASCII separator.
-func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n int, sep string) storage.Value {
-	if len(sep) > 0 && n-1 > storage.MaxStringLength/len(sep) {
-		cx.ThrowRangeError("invalid string length")
+// typedArrayJoinOverflows reports whether joining a typed array of length n with live non-undefined
+// elements and separator sep is guaranteed to exceed storage.MaxStringLength bytes.
+func typedArrayJoinOverflows(n, live int, sep wtf8.String) bool {
+	if n <= 0 {
+		return false
 	}
+	if live > storage.MaxStringLength {
+		return true
+	}
+	if n == 1 || len(sep) == 0 {
+		return false
+	}
+	// Each live element formats to at least one ASCII byte, and any adjacent separators around
+	// undefined elements can merge at most one surrogate pair (2 bytes) per boundary.
+	step := len(sep)
+	if wtf8.JoinsPair(sep, sep) {
+		step -= 2
+	}
+	rem := int64(storage.MaxStringLength) - int64(live)
+	if int64(len(sep)) > rem {
+		return true
+	}
+	return int64(n-2) > (rem-int64(len(sep)))/int64(step)
+}
+
+// joinIntTypedArray joins the first n elements of a non-BigInt integer typed array with an ASCII separator.
+func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, live int, sep string) storage.Value {
 	sepTotal := (n - 1) * len(sep)
 	sepLen := int64(len(sep))
-	cur, ok := t.Length()
-	live := 0
-	if ok {
-		live = min(n, cur)
-	}
 	typ := t.ElementType()
 	size := typ.Size()
 	perElem := 4

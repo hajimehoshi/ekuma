@@ -196,30 +196,48 @@ func tryWriteString(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, v storag
 	return b.TryWriteString(cx.ToString(v))
 }
 
+// joinSeparatorsOverflow reports whether the n-1 separators of a join alone exceed
+// storage.MaxStringLength bytes even if every element is empty.
+func joinSeparatorsOverflow(n int64, sep wtf8.String) bool {
+	if n <= 1 || len(sep) == 0 {
+		return false
+	}
+	step := len(sep)
+	if wtf8.JoinsPair(sep, sep) {
+		step -= 2
+	}
+	return n-2 > (int64(storage.MaxStringLength)-int64(len(sep)))/int64(step)
+}
+
 // joinElements joins the strings of the first n elements of the object o that are neither
 // undefined nor null, with sep between elements. The string of an element e is ToString(e),
 // or ToString(Invoke(e, method)) when method is not nil.
 func joinElements(cx *engine.ExecutionContext, o *storage.Object, n int64, sep wtf8.String, method *storage.Object) storage.Value {
+	overflow := joinSeparatorsOverflow(n, sep)
 	b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
 	checkOverflowAt := math.MaxInt
-	if method == nil {
+	if method == nil && !overflow {
 		checkOverflowAt = 1 << 20
 	}
 	for i := int64(0); i < n; {
 		if i > 0 {
 			cx.Poll()
 		}
-		i, checkOverflowAt = joinRun(cx, &b, o, i, min(n, i+storage.PollInterval), n, sep, method, checkOverflowAt)
+		i, checkOverflowAt = joinRun(cx, &b, o, i, min(n, i+storage.PollInterval), n, sep, method, checkOverflowAt, overflow)
+	}
+	if overflow {
+		cx.ThrowRangeError("invalid string length")
 	}
 	return cx.NewString(b.String())
 }
 
 // joinRun writes the elements of o from i up to end, or further when holes follow, to b as
 // joinElements joins the first n elements, and returns the index after the last one it wrote
-// along with the updated overflow-check threshold.
-func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, o *storage.Object, i, end, n int64, sep wtf8.String, method *storage.Object, checkOverflowAt int) (int64, int) {
+// along with the updated overflow-check threshold. When overflow is true, elements are still
+// read and converted in order without writing to b.
+func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, o *storage.Object, i, end, n int64, sep wtf8.String, method *storage.Object, checkOverflowAt int, overflow bool) (int64, int) {
 	for ; i < end; i++ {
-		if i > 0 {
+		if i > 0 && !overflow {
 			if !b.TryWriteString(sep) {
 				cx.ThrowRangeError("invalid string length")
 			}
@@ -228,7 +246,9 @@ func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, o *storage.Obje
 		if !ok {
 			if j := cx.Quiet().SkipHoles(o, i, n); j > i {
 				// The indices from i to j-1 read as undefined.
-				writeSeparators(cx, b, sep, j-1-i)
+				if !overflow {
+					writeSeparators(cx, b, sep, j-1-i)
+				}
 				i = j - 1
 				e = storage.Undefined
 			} else {
@@ -238,9 +258,12 @@ func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, o *storage.Obje
 		switch {
 		case e.IsNullish():
 		case method != nil:
-			if !b.TryWriteString(cx.ToString(cx.CallValue(cx.GetV(e, method), e))) {
+			s := cx.ToString(cx.CallValue(cx.GetV(e, method), e))
+			if !overflow && !b.TryWriteString(s) {
 				cx.ThrowRangeError("invalid string length")
 			}
+		case overflow:
+			cx.ToString(e)
 		default:
 			if !tryWriteString(cx, b, e) {
 				cx.ThrowRangeError("invalid string length")

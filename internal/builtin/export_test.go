@@ -6,8 +6,10 @@ package builtin
 import "github.com/hajimehoshi/ekuma/internal/storage"
 
 var (
-	ReplacementCapacity = replacementCapacity
-	RegExpEscape        = regExpEscape
+	ReplacementCapacity     = replacementCapacity
+	RegExpEscape            = regExpEscape
+	TypedArrayJoinOverflows = typedArrayJoinOverflows
+	JoinSeparatorsOverflow  = joinSeparatorsOverflow
 )
 
 // RegExpStringIteratorRefs returns the matcher and input string objects held by a RegExp String
