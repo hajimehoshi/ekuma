@@ -50,3 +50,8 @@ func SharesStringBacking(parent, child Value) bool {
 func MarkReversedShared(b *ReversedBuilder, n int) {
 	b.sb.MarkShared(n)
 }
+
+// HasOwnedText reports whether v carries the owned-text mark.
+func HasOwnedText(v Value) bool {
+	return v.IsString() && !v.IsShortString() && v.o.flags&objOwnedText != 0
+}

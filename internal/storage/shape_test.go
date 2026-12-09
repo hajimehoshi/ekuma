@@ -255,3 +255,25 @@ func TestSliceStringOwnedBacking(t *testing.T) {
 		t.Error("ASCII Substring(sliced-from-large 2000B, 100B) unexpectedly shared backing")
 	}
 }
+
+func TestExtendTailASCIIClearsOwnedMark(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	sb := new(storage.StringBuf)
+	sb.Grow(2048)
+	sb.WriteString(strings.Repeat("a", 2048))
+	tail := r.NewTailString(wtf8.String(sb.String()), storage.ObjASCIIKnown|storage.ObjASCII|storage.ObjExclusive, sb)
+	if !storage.HasOwnedText(tail) {
+		t.Fatal("initial 2048-byte tail should carry owned-text mark")
+	}
+	// Growing by 1 byte doubles sb's capacity to 4096 (>= minDetachParentBytes) while length is 2049 (< 4096).
+	ext, ok := r.ExtendTailASCII(tail.RawObject(), r.NewASCIIString("b"), true)
+	if !ok {
+		t.Fatal("ExtendTailASCII returned false")
+	}
+	if storage.HasOwnedText(ext) {
+		t.Error("ExtendTailASCII did not clear owned-text mark after room reached 4096")
+	}
+	if sub := r.SliceString(ext, ext.Str()[10:160]); storage.SharesStringBacking(ext, sub) {
+		t.Error("short slice of 4096-cap tail unexpectedly shared backing")
+	}
+}

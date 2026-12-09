@@ -380,15 +380,19 @@ func (cx *ExecutionContext) concatReversed(a storage.Value, x wtf8.String, b sto
 	ar := a.IsString() && a.RawObject().Flags()&storage.ObjReversed != 0
 	br := b.IsString() && b.RawObject().Flags()&storage.ObjReversed != 0
 	asciiX := storage.IsASCII(a, x)
-	if !br || !asciiX && !b.RawObject().IsASCII() && storage.JoinsPair(x, ar, y, true) {
+	if !br {
 		// Only a prepend keeps the result reversed.
 		if ar {
 			x = a.Str()
 		}
-		if br {
-			y = b.Str()
-		}
 		return cx.concat(a, x, b, y)
+	}
+	if !asciiX && !b.RawObject().IsASCII() && storage.JoinsPair(x, ar, y, true) {
+		rb := new(storage.ReversedBuilder)
+		rb.Grow(len(x) + len(y) - 2)
+		rb.WriteString(string(y))
+		rb.WriteJoinedPair(x, ar)
+		return cx.newHead(rb, false)
 	}
 	rb := storage.HeadBuilder(b.RawObject())
 	if rb == nil {
