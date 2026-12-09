@@ -10,9 +10,28 @@ import (
 
 // Parse returns the time value that the string s represents, or NaN. It accepts the
 // date time string format of ECMAScript, the formats of [String] and [UTCString], and some
-// common legacy formats. A time without an offset is local to tz and requires a non-nil tz.
+// common legacy formats. A time without an offset is local to tz, which must be non-nil.
 func Parse(s string, tz TimeZone) float64 {
 	return ParsePolled(s, tz, nil)
+}
+
+// ParseUTCOnly parses s without a local time zone. It reports false when s has no offset and
+// needs a local time zone; otherwise it returns the parsed time value (or NaN when invalid).
+func ParseUTCOnly(s string) (float64, bool) {
+	var u utcOnlyZone
+	t := ParsePolled(s, &u, nil)
+	if u.needed {
+		return math.NaN(), false
+	}
+	return t, true
+}
+
+type utcOnlyZone struct {
+	needed bool
+}
+
+func (*utcOnlyZone) Offset(float64) (float64, string) {
+	return 0, ""
 }
 
 // Poller checks whether a long parse should stop.
@@ -21,7 +40,11 @@ type Poller interface {
 }
 
 // ParsePolled is like [Parse] and checks poll, if non-nil, while parsing a long string.
+// tz must be non-nil.
 func ParsePolled(s string, tz TimeZone, poll Poller) float64 {
+	if tz == nil {
+		panic("datetime: ParsePolled requires a non-nil TimeZone")
+	}
 	if f, ok := parseDateTime(s, tz, poll); ok {
 		return f
 	}
@@ -50,7 +73,8 @@ func (f *fields) timeValue(tz TimeZone) float64 {
 	if f.hasOffset {
 		t -= f.offset
 	} else {
-		if tz == nil {
+		if u, ok := tz.(*utcOnlyZone); ok {
+			u.needed = true
 			return math.NaN()
 		}
 		t = UTC(t, tz)
