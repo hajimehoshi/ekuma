@@ -1056,8 +1056,11 @@ func TestAppendNestedLoopHoistedSeal(t *testing.T) {
 	}
 }
 
-// TestAppendLoopScanLimitMultiCandidate tests that a function with two append accumulators
-// and a loop body exceeding MaxLoopScanNodes compiles and preserves snapshot values.
+// TestAppendLoopScanLimitMultiCandidate tests that a multi-candidate loop scan exceeding
+// MaxLoopScanNodes skips hoisting OpSeal ahead of the loop (leaving settleAppends to seal each
+// read branch inside the loop) while preserving in-place appends and runtime snapshot values.
+// Only the post-walk budget check in sealLoop is observable in bytecode; the pre-walk and
+// in-walk checks only avoid extra walking when the post-walk check is active.
 func TestAppendLoopScanLimitMultiCandidate(t *testing.T) {
 	// Each "k += 1;" is 4 AST nodes (ExprStmt, AssignExpr, Identifier, NumberLit).
 	stmts := compiler.MaxLoopScanNodes/4 + 100
@@ -1066,7 +1069,11 @@ func TestAppendLoopScanLimitMultiCandidate(t *testing.T) {
 		let a = "", b = "", out = [], k = 0;
 		for (let i = 0; i < n; i++) { a += "a"; b += "b"; }
 		for (let i = 0; i < 2; i++) {
-			out.push(a, b);
+			if (i === 0) {
+				out.push(a, b);
+			} else {
+				out.push(a, b);
+			}
 			if (false) {
 `)
 	for range stmts {
@@ -1080,9 +1087,36 @@ func TestAppendLoopScanLimitMultiCandidate(t *testing.T) {
 	}
 	f(5);
 `)
+	src := wtf8.String(b.String())
+
+	prog, err := parser.ParseScript(src, parser.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	compiled, err := compiler.CompileScript(prog, "multi_candidate_scan_limit.js", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := findFunc(compiled, "f")
+	var appends int
+	for _, in := range f.Code {
+		if in.Op == bytecode.OpAppendK && grows(in) {
+			appends++
+		}
+	}
+	if appends != 4 {
+		t.Errorf("OpAppendK instructions that extend strings in place: got %d, want %d", appends, 4)
+	}
+	// Without loop-hoisted seals, settleAppends emits one OpSeal per accumulator in each branch
+	// of the if/else (4 inside the loop) plus 2 for the final return expression (6 total).
+	// With loop-hoisted seals, sealLoop emits only 2 ahead of the loop (4 total).
+	if got := countOps(f, bytecode.OpSeal); got != 6 {
+		t.Errorf("OpSeal instructions: got %d, want 6", got)
+	}
+
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	s, err := cx.ParseScript("multi_candidate_scan_limit.js", wtf8.String(b.String()), nil)
+	s, err := cx.ParseScript("multi_candidate_scan_limit.js", src, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
