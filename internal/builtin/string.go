@@ -629,7 +629,7 @@ func padASCIIString(cx *engine.ExecutionContext, s, fill storage.Value, target, 
 	if atStart {
 		writeASCII(s)
 	}
-	return cx.Quiet().NewASCIIString(wtf8.String(b.String()))
+	return cx.NewOwnedASCIIString(wtf8.String(b.String()))
 }
 
 var (
@@ -915,7 +915,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			if end < n {
 				writeLimited(cx, &b, s.Substring(end, n))
 			}
-			return cx.NewString(b.String())
+			return cx.NewOwnedString(b.String())
 		}
 		var firstPosition [1]int
 		var positions []int
@@ -947,7 +947,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		if end < n {
 			writeLimited(cx, &b, s.Substring(end, n))
 		}
-		return cx.NewString(b.String())
+		return cx.NewOwnedString(b.String())
 	}
 }
 

@@ -238,12 +238,16 @@ func (t *stringTable) lookup(s wtf8.String) *Object {
 // add creates the property key of the string s, which must not be interned, with the shape
 // stringShape.
 func (t *stringTable) add(s wtf8.String, stringShape *Shape) *Object {
+	flags := ObjInterned
 	if len(s) > shortstrings.MaxBytes {
 		s = wtf8.Clone(s)
+		if len(s) < minDetachParentBytes {
+			flags |= objOwnedText
+		}
 	}
 	o := newText(&textObject{
 		kind:       KindString,
-		flags:      ObjInterned,
+		flags:      flags,
 		shape:      stringShape,
 		text:       s,
 		objectTail: &zeroTail,

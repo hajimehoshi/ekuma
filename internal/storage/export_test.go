@@ -3,7 +3,10 @@
 
 package storage
 
-import "weak"
+import (
+	"unsafe"
+	"weak"
+)
 
 const (
 	// KindCount is the number of kinds.
@@ -26,4 +29,24 @@ func NewTestArrayRealm() *RealmPart {
 	r := newTestArrayRealm()
 	r.InitShortStrings()
 	return r
+}
+
+// SharesStringBacking reports whether child's text points within parent's backing byte array.
+func SharesStringBacking(parent, child Value) bool {
+	if parent.IsShortString() || child.IsShortString() {
+		return false
+	}
+	p := parent.Str()
+	c := child.Str()
+	if len(p) == 0 || len(c) == 0 {
+		return false
+	}
+	pBase := uintptr(unsafe.Pointer(unsafe.StringData(string(p))))
+	cBase := uintptr(unsafe.Pointer(unsafe.StringData(string(c))))
+	return cBase >= pBase && cBase+uintptr(len(c)) <= pBase+uintptr(len(p))
+}
+
+// MarkReversedShared marks the first n bytes of b as shared.
+func MarkReversedShared(b *ReversedBuilder, n int) {
+	b.sb.MarkShared(n)
 }

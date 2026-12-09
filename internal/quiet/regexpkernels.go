@@ -293,10 +293,17 @@ func replacedString(q Context, b []byte, ascii bool) storage.Value {
 	if ascii {
 		return q.NewASCIIStringBytes(b)
 	}
-	return q.NewString(wtf8.String(b))
+	return q.NewOwnedString(wtf8.String(b))
 }
 
-func replacedText(q Context, s wtf8.String, ascii bool) storage.Value {
+func replacedBuilder(q Context, b *strings.Builder, ascii bool) storage.Value {
+	s := wtf8.String(b.String())
+	if b.Cap() < 4096 {
+		if ascii {
+			return q.NewOwnedASCIIString(s)
+		}
+		return q.NewOwnedString(s)
+	}
 	if ascii {
 		return q.NewASCIIString(s)
 	}
@@ -317,7 +324,7 @@ func replaceOnce(q Context, text wtf8.String, start, end int, rep wtf8.String, a
 	b.WriteString(string(text[:start]))
 	b.WriteString(string(rep))
 	b.WriteString(string(text[end:]))
-	return replacedText(q, wtf8.String(b.String()), ascii)
+	return replacedBuilder(q, &b, ascii)
 }
 
 func literalReplaceCapacity(textLen, litLen, repLen int) int {
@@ -394,7 +401,7 @@ func replaceLiteralRegExp(q Context, r *storage.Object, s storage.Value, text, l
 	b.WriteString(string(text[next:]))
 	q.SetRegExpLastIndex(r, storage.Number(0))
 	recordLiteralMatch(q, r, s, text, lastStart, next)
-	return replacedText(q, wtf8.String(b.String()), ascii)
+	return replacedBuilder(q, &b, ascii)
 }
 
 func recordRegExpMatch(q Context, r *storage.Object, s storage.Value, groupCount int, caps []int, start, end int) {
@@ -498,7 +505,7 @@ func replaceRegExp(q Context, r *storage.Object, re *regexp.Regexp, s storage.Va
 	b.WriteString(string(text[next:]))
 	q.SetRegExpLastIndex(r, storage.Number(0))
 	recordRegExpMatch(q, r, s, groupCount, last, lastStart, next)
-	return q.NewASCIIString(wtf8.String(b.String()))
+	return replacedBuilder(q, &b, true)
 }
 
 func writeLimitedASCII(b *strings.Builder, s wtf8.String) bool {
@@ -676,7 +683,7 @@ func replaceOnceSubst(q Context, text wtf8.String, start, end int, caps []int, g
 		!writeLimitedASCII(&b, text[end:]) {
 		return storage.Undefined, false
 	}
-	return q.NewASCIIString(wtf8.String(b.String())), true
+	return replacedBuilder(q, &b, true), true
 }
 
 func replaceLiteralRegExpSubst(q Context, r *storage.Object, s storage.Value, text, literal, rep wtf8.String, global, sticky bool) (storage.Value, bool) {
@@ -755,7 +762,7 @@ func replaceLiteralRegExpSubst(q Context, r *storage.Object, s storage.Value, te
 	}
 	q.SetRegExpLastIndex(r, storage.Number(0))
 	q.RecordRegExpMatch2(r, s, lastStart, next)
-	return q.NewASCIIString(wtf8.String(b.String())), true
+	return replacedBuilder(q, &b, true), true
 }
 
 func replaceRegExpSubst(q Context, r *storage.Object, re *regexp.Regexp, s storage.Value, text, rep wtf8.String, global bool) (storage.Value, bool) {
@@ -867,7 +874,7 @@ func replaceRegExpSubst(q Context, r *storage.Object, re *regexp.Regexp, s stora
 	}
 	q.SetRegExpLastIndex(r, storage.Number(0))
 	recordRegExpMatch(q, r, s, groupCount, last, lastStart, next)
-	return q.NewASCIIString(wtf8.String(b.String())), true
+	return replacedBuilder(q, &b, true), true
 }
 
 // UnmodifiedPattern returns the source and matcher of r when [Context.UnmodifiedRegExpMatcher]

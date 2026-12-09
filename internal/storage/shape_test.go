@@ -112,26 +112,31 @@ func TestTransCacheChurnNoAlloc(t *testing.T) {
 		targets[i] = root.With(keys[i], storage.FlagsData)
 	}
 	var idx int
-	allocs := testing.AllocsPerRun(500, func() {
-		k := keys[idx%len(keys)]
-		idx++
-		shapeSink = root.With(k, storage.FlagsData)
+	// Run 64 churning puts per iteration so 2 allocs per 16 puts cannot round to 0.
+	allocs := testing.AllocsPerRun(200, func() {
+		for range 64 {
+			k := keys[idx%len(keys)]
+			idx++
+			shapeSink = root.With(k, storage.FlagsData)
+		}
 	})
 	runtime.KeepAlive(targets)
 	if allocs != 0 {
-		t.Errorf("churning Shape.With allocs = %v, want 0", allocs)
+		t.Errorf("64 churning Shape.With calls allocs = %v, want 0", allocs)
 	}
 }
 
 func TestTransCacheCollectedDuringMissLoop(t *testing.T) {
 	var sp storage.Space
 	root := sp.NewShape(nil, nil, storage.OrdinaryRoot)
+	hotRoot := sp.NewShape(nil, nil, storage.OrdinaryRoot)
 	var keys [20]*storage.Object
 	var targets [20]*storage.Shape
 	for i := range keys {
 		keys[i] = storage.Character(byte('a' + i)).RawObject()
 		targets[i] = root.With(keys[i], storage.FlagsData)
 	}
+	hotTarget := hotRoot.With(keys[0], storage.FlagsData)
 
 	var deadWeak weak.Pointer[storage.Shape]
 	func() {
@@ -142,16 +147,25 @@ func TestTransCacheCollectedDuringMissLoop(t *testing.T) {
 		deadWeak = weak.Make(s1)
 	}()
 
+	// Non-churning miss loop (8 hits per put) staying under 4096 hits so only the GC epoch check clears the dead entry.
+	var n int
 	for range 8 {
 		runtime.GC()
-		for i := range 32 {
-			_ = root.With(keys[i%len(keys)], storage.FlagsData)
+		for range 40 {
+			for range 8 {
+				if hotRoot.With(keys[0], storage.FlagsData) != hotTarget {
+					t.Fatal("unexpected shape")
+				}
+			}
+			n++
+			_ = root.With(keys[n%len(keys)], storage.FlagsData)
 		}
 		if deadWeak.Value() == nil {
 			break
 		}
 	}
 	runtime.KeepAlive(root)
+	runtime.KeepAlive(hotRoot)
 	runtime.KeepAlive(targets)
 	runtime.KeepAlive(&sp)
 
@@ -207,24 +221,37 @@ func TestSliceStringOwnedBacking(t *testing.T) {
 		t.Errorf("SliceString(sliced-from-large 2000B, 100B) allocs = %v, want 2", allocs)
 	}
 
-	// ASCII branch: verify content and allocation count (1 alloc in both shared and inline-detached cases).
+	// ASCII branch: verify content and backing sharing deterministically.
 	largeASCII := r.NewOwnedASCIIString(wtf8.String(strings.Repeat("a", 8192)))
 	midASCIIFromLarge := r.SliceString(largeASCII, largeASCII.Str()[:2000])
+	midASCIIUnmarked := r.NewASCIIString(wtf8.String(strings.Repeat("a", 2000)))
 	midASCIIOwned := r.NewOwnedASCIIString(wtf8.String(strings.Repeat("a", 2000)))
+	midInterned := storage.ObjectValue(r.Intern(wtf8.String(strings.Repeat("b", 2000))))
+	largeInterned := storage.ObjectValue(r.Intern(wtf8.String(strings.Repeat("c", 8192))))
+
+	if got := r.SliceString(midASCIIOwned, midASCIIOwned.Str()[:100]); !storage.SharesStringBacking(midASCIIOwned, got) {
+		t.Error("ASCII SliceString(owned 2000B, 100B) did not share backing")
+	}
+	if got := r.Substring(midASCIIOwned, 0, 100); !storage.SharesStringBacking(midASCIIOwned, got) {
+		t.Error("ASCII Substring(owned 2000B, 100B) did not share backing")
+	}
+	if got := r.SliceString(midInterned, midInterned.Str()[:100]); !storage.SharesStringBacking(midInterned, got) {
+		t.Error("ASCII SliceString(interned 2000B, 100B) did not share backing")
+	}
+	if got := r.SliceString(largeInterned, largeInterned.Str()[:100]); storage.SharesStringBacking(largeInterned, got) {
+		t.Error("ASCII SliceString(interned 8192B, 100B) unexpectedly shared backing")
+	}
+	if got := r.SliceString(midASCIIUnmarked, midASCIIUnmarked.Str()[:100]); storage.SharesStringBacking(midASCIIUnmarked, got) {
+		t.Error("ASCII SliceString(unmarked 2000B, 100B) unexpectedly shared backing")
+	}
 	if got := r.SliceString(midASCIIFromLarge, midASCIIFromLarge.Str()[:100]); got.Str() != wtf8.String(strings.Repeat("a", 100)) {
 		t.Errorf("ASCII SliceString content mismatch: len = %d", len(got.Str()))
+	} else if storage.SharesStringBacking(largeASCII, got) {
+		t.Error("ASCII SliceString(sliced-from-large 2000B, 100B) unexpectedly shared backing")
 	}
 	if got := r.Substring(midASCIIFromLarge, 0, 100); got.Str() != wtf8.String(strings.Repeat("a", 100)) {
 		t.Errorf("ASCII Substring content mismatch: len = %d", len(got.Str()))
-	}
-	if allocs := testing.AllocsPerRun(100, func() {
-		sliceValSink = r.Substring(midASCIIOwned, 0, 100)
-	}); allocs != 1 {
-		t.Errorf("ASCII Substring(owned 2000B, 100B) allocs = %v, want 1", allocs)
-	}
-	if allocs := testing.AllocsPerRun(100, func() {
-		sliceValSink = r.SliceString(midASCIIFromLarge, midASCIIFromLarge.Str()[:100])
-	}); allocs != 1 {
-		t.Errorf("ASCII SliceString(sliced-from-large 2000B, 100B) allocs = %v, want 1", allocs)
+	} else if storage.SharesStringBacking(largeASCII, got) {
+		t.Error("ASCII Substring(sliced-from-large 2000B, 100B) unexpectedly shared backing")
 	}
 }

@@ -51,9 +51,19 @@ func (q Context) NewString(s wtf8.String) storage.Value {
 	return q.Realm.NewString(s)
 }
 
+// NewOwnedString is [storage.RealmPart.NewOwnedString].
+func (q Context) NewOwnedString(s wtf8.String) storage.Value {
+	return q.Realm.NewOwnedString(s)
+}
+
 // NewASCIIString is [storage.RealmPart.NewASCIIString].
 func (q Context) NewASCIIString(s wtf8.String) storage.Value {
 	return q.Realm.NewASCIIString(s)
+}
+
+// NewOwnedASCIIString is [storage.RealmPart.NewOwnedASCIIString].
+func (q Context) NewOwnedASCIIString(s wtf8.String) storage.Value {
+	return q.Realm.NewOwnedASCIIString(s)
 }
 
 // NewASCIIStringBytes is [storage.RealmPart.NewASCIIStringBytes].
