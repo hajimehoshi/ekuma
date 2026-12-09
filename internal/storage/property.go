@@ -228,7 +228,7 @@ func (r NamedLookup) Length(receiver Value) Value {
 // Lookup finds the named property key on o and its prototype chain. A string inherits from the
 // String.prototype of r.
 func (r *RealmPart) Lookup(o *Object, key *Object) NamedLookup {
-	if o.Kind == KindString {
+	if o != nil && o.Kind == KindString {
 		if key == r.Key(KeyLength) {
 			return NamedLookup{
 				Kind:   LookupLength,
@@ -478,19 +478,21 @@ func (r *RealmPart) AssignDataProperties(to, from *Object) bool {
 	s := takenShape(to, from)
 	if s != nil && len(from.elems) == 0 {
 		// Set creates an own data property when the prototype lookup finds a writable data property or no property.
-		for t := s; t.Parent != nil; t = t.Parent {
-			// The prototype chain can be long.
-			if r.InterruptFlag.Load() {
-				r.Poll()
-			}
-			switch l := r.Lookup(to.shape.Proto, t.Key); l.Kind {
-			case LookupAbsent:
-			case LookupSlot:
-				if l.Prop.Flags&(FlagAccessor|FlagWritable) != FlagWritable {
+		if proto := to.shape.Proto; proto != nil {
+			for t := s; t.Parent != nil; t = t.Parent {
+				// The prototype chain can be long.
+				if r.InterruptFlag.Load() {
+					r.Poll()
+				}
+				switch l := r.Lookup(proto, t.Key); l.Kind {
+				case LookupAbsent:
+				case LookupSlot:
+					if l.Prop.Flags&(FlagAccessor|FlagWritable) != FlagWritable {
+						return false
+					}
+				default:
 					return false
 				}
-			default:
-				return false
 			}
 		}
 		to.shape = s
