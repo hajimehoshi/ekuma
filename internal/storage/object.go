@@ -94,6 +94,10 @@ const PackedMask = PackedNums | PackedInts
 // tail). Any write to the tail must give the object a tail of its own first via [Object.ownTail].
 const SharedTail = PackedInts << 1
 
+// pinnedSampled is the bit of [Object.pinned] that marks an object recorded as a shape's
+// sampled instance.
+const pinnedSampled = SharedTail << 1
+
 // class distinguishes the built-in objects that have internal state or exotic behavior.
 type class uint8
 
@@ -684,6 +688,7 @@ func NewInstance(s *Shape) *Object {
 	o.InitSlots(slots[:0])
 	if sample {
 		s.sample = weak.Make(o)
+		o.pinned |= pinnedSampled
 	}
 	return o
 }
@@ -829,6 +834,7 @@ func NewSimpleInstance(finalShape *Shape, sc *SimpleCtor, args []Value) *Object 
 	o.InitSlots(slots[:nf])
 	if sample {
 		finalShape.sample = weak.Make(o)
+		o.pinned |= pinnedSampled
 	}
 	return o
 }
@@ -894,6 +900,7 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 	o.InitSlots(slots[:nf])
 	if sample {
 		finalShape.sample = weak.Make(o)
+		o.pinned |= pinnedSampled
 	}
 	return o
 }

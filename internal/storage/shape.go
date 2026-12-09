@@ -557,6 +557,7 @@ func (s *Shape) checkExtraSlots() bool {
 	s.samplePeak = 0
 	if prev := s.sample.Value(); prev != nil {
 		s.sample = weak.Pointer[Object]{}
+		prev.pinned &^= pinnedSampled
 		peak = max(peak, int(prev.shape.count))
 		used := max(peak-int(s.count), 0)
 		s.extraSlots = uint8(min(used, maxInstanceSlots))
