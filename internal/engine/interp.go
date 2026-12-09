@@ -14,6 +14,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
+	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -4208,6 +4209,10 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 	defer func() {
 		if r := recover(); r != nil {
+			if r == any(regexp.ErrStackOverflow) {
+				ag.thrown = storage.Value{O: ag.active.newError(ErrorKindRange, "maximum call stack size exceeded")}
+				r = any(errThrow)
+			}
 			if r != any(errThrow) {
 				panic(r)
 			}
@@ -6795,6 +6800,9 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		ag.frames[len(ag.frames)-1].pc = pc
 		if v, st := ag.unwind(stop); st != execCatch {
 			return v, st
+		}
+		if ag.InterruptFlag.Load() {
+			ag.Poll()
 		}
 		{
 			fr := &ag.frames[len(ag.frames)-1]

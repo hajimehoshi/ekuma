@@ -133,13 +133,13 @@ func abortCauseForPanic(value any) (error, bool) {
 	}
 }
 
-// Interrupt stops execution with an [InterruptedError] carrying cause at the next loop
-// or call. It may be called from any goroutine and remains pending until observed or
-// cleared. Module evaluations whose execution is unwound, or whose resumption is among the
-// pending jobs that the interruption discards, are rejected with an Error whose message is
-// "ekuma: interrupted" and whose [storage.GoError] is cause, or the [InterruptedError] when
-// cause is nil. A module suspended at a top-level await on a promise that is still pending
-// remains pending and resumes if that promise settles later.
+// Interrupt stops execution with an [InterruptedError] carrying cause at the next loop, call,
+// return from a long function, or entry to a catch or finally handler. It may be called from any
+// goroutine and remains pending until observed or cleared. Module evaluations whose execution is
+// unwound, or whose resumption is among the pending jobs that the interruption discards, are
+// rejected with an Error whose message is "ekuma: interrupted" and whose [storage.GoError] is
+// cause, or the [InterruptedError] when cause is nil. A module suspended at a top-level await on a
+// promise that is still pending remains pending and resumes if that promise settles later.
 func (ag *agent) Interrupt(cause error) {
 	ag.InterruptCause.Store(&cause)
 	ag.InterruptFlag.Store(true)
@@ -699,6 +699,10 @@ func (cx *ExecutionContext) protect(f func()) (ok bool) {
 	saved := cx.active
 	defer func() {
 		if r := recover(); r != nil {
+			if r == any(regexp.ErrStackOverflow) {
+				cx.thrown = storage.Value{O: cx.active.newError(ErrorKindRange, "maximum call stack size exceeded")}
+				r = any(errThrow)
+			}
 			if r != any(errThrow) {
 				panic(r)
 			}

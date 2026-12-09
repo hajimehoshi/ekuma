@@ -94,6 +94,66 @@ func TestInterruptOnLongFunctionReturn(t *testing.T) {
 	}
 }
 
+func TestInterruptOnExceptionUnwind(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{
+			name: "finally",
+			body: `function f(n) {
+				try {
+					if (n === 0) {
+						stop();
+						throw 1;
+					}
+					f(n - 1);
+				} finally {
+					handlers++;
+				}
+			}`,
+		},
+		{
+			name: "catch",
+			body: `function f(n) {
+				try {
+					if (n === 0) {
+						stop();
+						throw 1;
+					}
+					f(n - 1);
+				} catch (e) {
+					handlers++;
+					throw e;
+				}
+			}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			cause := errors.New("stop")
+			stop := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+				cx.Interrupt(cause)
+				return storage.Undefined
+			})
+			if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
+				t.Fatal(err)
+			}
+			src := `var handlers = 0;` + tc.body + `try { f(3); } catch (e) {}`
+			if _, err := runScript(cx, tc.name, src); !errors.Is(err, cause) {
+				t.Errorf("got %v, want %v", err, cause)
+			}
+			v, err := runScript(cx, "after interruption", "handlers")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !v.IsNumber() || v.Number() != 0 {
+				t.Errorf("handlers = %v, want 0", v)
+			}
+		})
+	}
+}
+
 // TestSearchPollsForLongPattern checks that preparing the search for a long pattern that could
 // match inside a surrogate pair polls.
 func TestSearchPollsForLongPattern(t *testing.T) {
@@ -389,5 +449,25 @@ func TestPrototypeChainWalksPoll(t *testing.T) {
 				t.Errorf("got %v, want %v", err, cause)
 			}
 		})
+	}
+}
+
+func TestRegExpBacktrackStackLimit(t *testing.T) {
+	cx := newTestContext(t)
+	cx.RegExpMatcher.MaxStack = 64
+	v, err := runScript(cx, "overflow", `
+		var caught = false;
+		try {
+			/^(a|b)*$/.exec("ab".repeat(50) + "c");
+		} catch (e) {
+			caught = e instanceof RangeError;
+		}
+		caught && /^(a|b)*$/.test("ab");
+	`)
+	if err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if !storage.ToBoolean(v) {
+		t.Errorf("got %v, want true", v)
 	}
 }
