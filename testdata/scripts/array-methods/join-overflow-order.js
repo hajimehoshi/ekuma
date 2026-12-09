@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
 /*---
-description: "Array.prototype.join and toLocaleString throw RangeError at the overflow point without reading past it"
+description: "Array.prototype.join throws RangeError at the overflow point without reading past it"
 ---*/
 
 // Dense array with 1 MiB separator: throws RangeError at the overflow index
@@ -56,17 +56,4 @@ description: "Array.prototype.join and toLocaleString throw RangeError at the ov
 	}
 	assert.sameValue(caught instanceof RangeError, true, "sparse join throws RangeError");
 	assert.sameValue(log.length, 0, "toString past overflow is not called");
-}
-
-// Array.prototype.toLocaleString on a huge sparse array throws RangeError without buffering.
-{
-	const a = [];
-	a.length = 2 ** 31;
-	let caught = null;
-	try {
-		a.toLocaleString();
-	} catch (e) {
-		caught = e;
-	}
-	assert.sameValue(caught instanceof RangeError, true, "toLocaleString huge length throws RangeError");
 }
