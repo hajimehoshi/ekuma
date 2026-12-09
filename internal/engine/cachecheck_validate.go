@@ -143,7 +143,7 @@ func (cx *ExecutionContext) checkAddedShape(fp *storage.FuncProto, pc int, o, ke
 	switch {
 	case o.Flags()&storage.ObjNotExtensible != 0:
 		want = "an object that is not extensible"
-	case o.Flags()&storage.ObjIsProto != 0:
+	case o.IsProto():
 		want = "a prototype"
 	case s.Private():
 		want = "an object with a private shape"

@@ -77,7 +77,7 @@ func (q Context) AppendElement(o *storage.Object, v storage.Value) (uint32, bool
 
 // AppendElementAt adds v at index n of the array o when o has length n and accepts it directly.
 func (q Context) AppendElementAt(o *storage.Object, n int64, v storage.Value) bool {
-	if int64(o.Length()) != n {
+	if o.Kind() != storage.KindArray || int64(o.Length()) != n {
 		return false
 	}
 	_, ok := q.Realm.AppendElement(o, v)
@@ -172,10 +172,19 @@ func (q Context) SearchElements(o *storage.Object, i, end int64, target storage.
 	return q.Realm.SearchElements(o, i, end, target, sameValueZero)
 }
 
+// FastResult is [storage.FastResult].
+type FastResult = storage.FastResult
+
+const (
+	FastDeclined = storage.FastDeclined
+	FastOK       = storage.FastOK
+	FastOverflow = storage.FastOverflow
+)
+
 // JoinStrings joins an array of the given length with sep when sep is ASCII, the elements are
 // ASCII strings or packed numbers, and the result fits in [storage.MaxStringLength] bytes. It
-// reports overflow when the result exceeds [storage.MaxStringLength] bytes.
-func (q Context) JoinStrings(o *storage.Object, length int64, sep wtf8.String) (storage.Value, bool, bool) {
+// returns [FastOverflow] when the result exceeds [storage.MaxStringLength] bytes.
+func (q Context) JoinStrings(o *storage.Object, length int64, sep wtf8.String) (storage.Value, FastResult) {
 	return q.Realm.JoinStrings(o, length, sep)
 }
 
@@ -187,9 +196,9 @@ func (q Context) JoinWouldOverflowFrom(o *storage.Object, length, start, written
 }
 
 // AppendPackedJSONNumbers appends the comma-separated JSON number representations of o to dst when
-// o is a packed numeric array of length n. It reports overflow when the result exceeds
+// o is a packed numeric array of length n. It returns [FastOverflow] when the result exceeds
 // [storage.MaxStringLength] bytes.
-func (q Context) AppendPackedJSONNumbers(dst []byte, o *storage.Object, n int64) ([]byte, bool, bool) {
+func (q Context) AppendPackedJSONNumbers(dst []byte, o *storage.Object, n int64) ([]byte, FastResult) {
 	return q.Realm.AppendPackedJSONNumbers(dst, o, n)
 }
 

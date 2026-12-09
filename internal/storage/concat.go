@@ -159,6 +159,9 @@ func NextWrapCount(ca, cm, cb ConcatCount) ConcatCount {
 
 // TailBuilder returns the builder whose tail the string o is, or nil.
 func TailBuilder(o *Object) *StringBuf {
+	if ValidateExec && o.kind != KindString {
+		panic("storage: TailBuilder on non-string")
+	}
 	if p := o.stringBuilder(); p != nil && o.flags&ObjReversed == 0 {
 		if sb := (*StringBuf)(p); len(sb.buf) == len(o.Text()) {
 			return sb
@@ -169,6 +172,9 @@ func TailBuilder(o *Object) *StringBuf {
 
 // HeadBuilder returns the builder whose head the string o is, or nil.
 func HeadBuilder(o *Object) *ReversedBuilder {
+	if ValidateExec && o.kind != KindString {
+		panic("storage: HeadBuilder on non-string")
+	}
 	if p := o.stringBuilder(); p != nil && o.flags&ObjReversed != 0 {
 		if rb := (*ReversedBuilder)(p); len(rb.sb.buf) == len(o.Text()) {
 			return rb
@@ -179,11 +185,17 @@ func HeadBuilder(o *Object) *ReversedBuilder {
 
 // MarkExclusive marks o as a new builder tail or head owned by one variable's register.
 func (o *Object) MarkExclusive() {
+	if ValidateExec && (o.kind != KindString && o.kind != KindBigInt || o.isShortPlaceholder()) {
+		panic("storage: MarkExclusive on non-string/BigInt or short-string placeholder")
+	}
 	o.flags |= ObjExclusive
 }
 
 // Share clears [ObjExclusive] of o, which must be a string or BigInt.
 func (o *Object) Share() {
+	if ValidateExec && (o.kind != KindString && o.kind != KindBigInt || o.isShortPlaceholder()) {
+		panic("storage: Share on non-string/BigInt or short-string placeholder")
+	}
 	o.flags &^= ObjExclusive
 }
 
@@ -230,6 +242,9 @@ func (o *Object) extendExclusive(s wtf8.String, ascii bool) {
 
 // Unreverse makes the reversed string o hold its contents in order.
 func (o *Object) Unreverse() {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: Unreverse on non-string or short-string placeholder")
+	}
 	var sb StringBuf
 	sb.Grow(len(o.Text()))
 	WriteReversed(&sb, o.Text())

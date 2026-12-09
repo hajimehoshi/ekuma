@@ -471,18 +471,18 @@ func (s *Shortcut) wrap(t *testing.T, observe func(s *Shortcut, form, event stri
 		s.Forms = append(s.Forms, form)
 		switch form {
 		case "step":
-			wrapped.step = func(cx *ExecutionContext, this storage.Value) (storage.Value, bool) {
+			wrapped.step = func(cx *ExecutionContext, this storage.Value) (storage.Value, IteratorStepStatus) {
 				observe(s, form, "start")
-				v, ok := fast.step(cx, this)
-				ended(form, ok || v.RawObject() != stepDeclined)
-				return v, ok
+				v, st := fast.step(cx, this)
+				ended(form, st != IteratorStepDeclined)
+				return v, st
 			}
 		case "framedStep":
-			wrapped.framedStep = func(cx *ExecutionContext, this storage.Value) (storage.Value, bool) {
+			wrapped.framedStep = func(cx *ExecutionContext, this storage.Value) (storage.Value, IteratorStepStatus) {
 				observe(s, form, "start")
-				v, ok := fast.framedStep(cx, this)
+				v, st := fast.framedStep(cx, this)
 				ended(form, true)
-				return v, ok
+				return v, st
 			}
 		case "arrayIndex":
 			wrapped.arrayIndex = func(cx *ExecutionContext, o *storage.Object, i uint32) storage.Value {

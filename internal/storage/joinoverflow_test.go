@@ -42,7 +42,7 @@ func TestJoinWouldOverflowFromLowSurrogate(t *testing.T) {
 		if r.JoinWouldOverflowFrom(arr, 1, 0, storage.MaxStringLength-minBytes, "") {
 			t.Errorf("JoinWouldOverflowFrom(written=MaxStringLength-%d) = true, want false", minBytes)
 		}
-		if rev.RawObject().Flags()&storage.ObjReversed == 0 {
+		if !rev.RawObject().IsReversed() {
 			t.Errorf("JoinWouldOverflowFrom unreversed the string")
 		}
 		if !r.JoinWouldOverflowFrom(arr, 1, 0, storage.MaxStringLength-minBytes+1, "") {

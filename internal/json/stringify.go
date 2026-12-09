@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -467,11 +468,12 @@ func (w *writer) serializeArray(o *storage.Object) {
 	n := cx.LengthOfArrayLike(o)
 	w.buf = append(w.buf, '[')
 	if w.replacer == nil && w.gap == "" {
-		if buf, ok, overflow := cx.Quiet().AppendPackedJSONNumbers(w.buf, o, n); ok {
+		switch buf, res := cx.Quiet().AppendPackedJSONNumbers(w.buf, o, n); res {
+		case quiet.FastOverflow:
 			w.buf = buf
-			if overflow {
-				cx.ThrowRangeError("invalid string length")
-			}
+			cx.ThrowRangeError("invalid string length")
+		case quiet.FastOK:
+			w.buf = buf
 			w.buf = append(w.buf, ']')
 			w.checkLength()
 			return

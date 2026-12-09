@@ -236,14 +236,14 @@ func (cx *ExecutionContext) checkGlobalDecl(key *storage.Object, what int) {
 			cx.ThrowSyntaxError("identifier '" + wtf8.ToValidUTF8(key.Text()) + "' has already been declared")
 		}
 		// A lexical declaration may not hide a global property that cannot be reconfigured.
-		if d, ok := cx.getOwnProperty(r.Global(), storage.NamedKey(key), false); ok && !d.Configurable() {
+		if d, ok := cx.getOwnPropertyAttrs(r.Global(), storage.NamedKey(key)); ok && !d.Configurable() {
 			cx.ThrowSyntaxError("identifier '" + wtf8.ToValidUTF8(key.Text()) + "' has already been declared")
 		}
 	case bytecode.DeclFunction:
 		if lex {
 			cx.ThrowSyntaxError("identifier '" + wtf8.ToValidUTF8(key.Text()) + "' has already been declared")
 		}
-		d, ok := cx.getOwnProperty(r.Global(), storage.NamedKey(key), false)
+		d, ok := cx.getOwnPropertyAttrs(r.Global(), storage.NamedKey(key))
 		switch {
 		case !ok:
 			if !cx.IsExtensible(r.Global()) {
@@ -261,7 +261,7 @@ func (cx *ExecutionContext) checkGlobalDecl(key *storage.Object, what int) {
 func (cx *ExecutionContext) declareGlobalVar(key *storage.Object, flags int, fn storage.Value) {
 	g := cx.realm.Global()
 	k := storage.NamedKey(key)
-	d, ok := cx.getOwnProperty(g, k, false)
+	d, ok := cx.getOwnPropertyAttrs(g, k)
 	attrs := storage.FlagEnumerable | storage.FlagWritable
 	if flags&bytecode.GlobalVarDeletable != 0 {
 		attrs |= storage.FlagConfigurable
@@ -324,7 +324,7 @@ func (cx *ExecutionContext) getValue(v, k storage.Value) (storage.Value, *storag
 		}
 	} else if ko != nil && ko.Kind() == storage.KindString {
 		// An element in elems is an own data property, whatever object v is.
-		if i, ok := ko.KnownArrayIndex(); ok {
+		if i, ok := k.KnownArrayIndex(); ok {
 			if o := v.RawObject(); o != nil {
 				if e, ok := o.ElementAt(i); ok {
 					return e, nil
@@ -369,7 +369,7 @@ func (cx *ExecutionContext) storeValue(v, k, val storage.Value) (*storage.Object
 		}
 	} else if ko != nil && ko.Kind() == storage.KindString {
 		// An element in elems is a writable own data property, whatever object v is.
-		if i, ok := ko.KnownArrayIndex(); ok {
+		if i, ok := k.KnownArrayIndex(); ok {
 			if o := v.RawObject(); o != nil && o.HasProperties() && o.HasElementAt(i) {
 				o.StoreElement(i, val)
 				return nil, true, storage.PropKey{}
@@ -644,7 +644,7 @@ func (cx *ExecutionContext) definePrivate(v storage.Value, name *storage.Object,
 	switch {
 	case !val.IsUndefined() && val.RawObject().Kind() == storage.KindAccessor:
 		flags = storage.FlagAccessor
-	case name.Flags()&storage.ObjFrozenLength != 0:
+	case name.IsPrivateMethod():
 		// The name stands for a method, which cannot be assigned to.
 		flags = 0
 	}

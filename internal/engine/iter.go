@@ -67,10 +67,24 @@ type ReleasableIteratorState interface {
 	Release()
 }
 
-// IteratorStepFunc is the next method of a built-in iterator, without the iterator result:
-// it returns the next value of the iterator this, or reports false when the iterator is done.
-// It throws a TypeError when this is not an iterator of its kind.
-type IteratorStepFunc func(cx *ExecutionContext, this storage.Value) (storage.Value, bool)
+// IteratorStepStatus reports the outcome of an [IteratorStepFunc] call.
+type IteratorStepStatus uint8
+
+const (
+	// IteratorStepDeclined reports that the fast step does not apply and the caller must invoke
+	// the iterator's next method instead.
+	IteratorStepDeclined IteratorStepStatus = iota
+	// IteratorStepYielded reports that the step produced a value.
+	IteratorStepYielded
+	// IteratorStepDone reports that the iterator is exhausted.
+	IteratorStepDone
+)
+
+// IteratorStepFunc is the fast step of a built-in iterator's next method, without the iterator
+// result. It returns the yielded value with [IteratorStepYielded], [IteratorStepDone] when
+// exhausted, or [IteratorStepDeclined] without advancing when the caller must fall back to the
+// native next call.
+type IteratorStepFunc func(cx *ExecutionContext, this storage.Value) (storage.Value, IteratorStepStatus)
 
 // IteratorPairStepFunc advances an entries iterator that yields pairs in its creation realm.
 // It must decline incompatible state without advancing, and must neither throw nor run JavaScript.
@@ -128,7 +142,7 @@ func arrayIteratorNext(cx *ExecutionContext, this storage.Value, args []storage.
 }
 
 // arrayIteratorFastStep is the step of the next method of array iterators of the running realm.
-func arrayIteratorFastStep(cx *ExecutionContext, this storage.Value) (storage.Value, bool) {
+func arrayIteratorFastStep(cx *ExecutionContext, this storage.Value) (storage.Value, IteratorStepStatus) {
 	it, _ := storage.IteratorState(this).(*quiet.ArrayIterator)
 	key, value, st := it.StepPlain(cx.Quiet())
 	if st == quiet.PairDeclined {
@@ -138,9 +152,9 @@ func arrayIteratorFastStep(cx *ExecutionContext, this storage.Value) (storage.Va
 	}
 	if st != quiet.PairYielded {
 		it.Release()
-		return storage.Undefined, false
+		return storage.Undefined, IteratorStepDone
 	}
-	return it.Result(cx.Quiet(), key, value), true
+	return it.Result(cx.Quiet(), key, value), IteratorStepYielded
 }
 
 // arrayIteratorIndex reads the element i of o for the next method of array iterators of the running
@@ -219,9 +233,6 @@ const (
 	iterFailed
 )
 
-// stepDeclined is the value of a step that declines. No iterator yields it.
-var stepDeclined = storage.NewMarker(nil)
-
 // iterNext calls the next method next of the iterator it, as for-of and destructuring do.
 // It returns the value with iterValue, or iterDone when the iterator is done. When the result
 // is not an object or reading it throws, it returns iterFailed with the exception pending:
@@ -236,16 +247,16 @@ func (cx *ExecutionContext) iterNext(it, next storage.Value) (storage.Value, int
 			if cx.Interrupted() {
 				cx.Poll()
 			}
-			v, ok := fast.step(cx, it)
-			if ok {
+			v, st := fast.step(cx, it)
+			switch st {
+			case IteratorStepYielded:
 				return v, iterValue
-			}
-			if v.RawObject() != stepDeclined {
+			case IteratorStepDone:
 				return storage.Undefined, iterDone
 			}
 		} else if fast.framedStep != nil {
-			v, ok := cx.stepFramed(f, fast.framedStep, it)
-			if !ok {
+			v, st := cx.stepFramed(f, fast.framedStep, it)
+			if st != IteratorStepYielded {
 				return storage.Undefined, iterDone
 			}
 			return v, iterValue
@@ -292,14 +303,14 @@ func (cx *ExecutionContext) iterNext(it, next storage.Value) (storage.Value, int
 }
 
 // stepFramed steps the iterator it with step in the frame of its next method next.
-func (cx *ExecutionContext) stepFramed(next *storage.Object, step IteratorStepFunc, it storage.Value) (storage.Value, bool) {
+func (cx *ExecutionContext) stepFramed(next *storage.Object, step IteratorStepFunc, it storage.Value) (storage.Value, IteratorStepStatus) {
 	if cx.Interrupted() {
 		cx.Poll()
 	}
 	cx.pushNative(next, it, nil)
-	v, ok := step(cx, it)
+	v, st := step(cx, it)
 	cx.popNative()
-	return v, ok
+	return v, st
 }
 
 // IteratorStepValue implements IteratorStepValue for the iterator it and its next method next:
@@ -316,12 +327,15 @@ func (cx *ExecutionContext) IteratorStep(it, next storage.Value) bool {
 			if cx.Interrupted() {
 				cx.Poll()
 			}
-			if v, ok := fast.step(cx, it); ok || v.RawObject() != stepDeclined {
-				return ok
+			switch _, st := fast.step(cx, it); st {
+			case IteratorStepYielded:
+				return true
+			case IteratorStepDone:
+				return false
 			}
 		} else if fast.framedStep != nil {
-			_, ok := cx.stepFramed(f, fast.framedStep, it)
-			return ok
+			_, st := cx.stepFramed(f, fast.framedStep, it)
+			return st == IteratorStepYielded
 		}
 	}
 	r := cx.CallValue(next, it)
@@ -565,7 +579,7 @@ func (cx *ExecutionContext) spreadArgs(v storage.Value) *storage.Object {
 			}
 			return s
 		}
-		if s.Flags()&storage.ObjSparse == 0 && s.HolesAreAbsent() && s.Length() > MaxCallArgs {
+		if !s.IsSparse() && s.HolesAreAbsent() && s.Length() > MaxCallArgs {
 			cx.ThrowRangeError("too many arguments")
 		}
 	}
@@ -730,7 +744,7 @@ func (cx *ExecutionContext) forInNext(o *storage.Object) (storage.Value, bool) {
 			}
 			// A property that was deleted in the meantime is skipped, and one that is not
 			// enumerable still hides the properties of the same name further up.
-			d, ok := cx.getOwnProperty(it.obj, k, false)
+			d, ok := cx.getOwnPropertyAttrs(it.obj, k)
 			if !ok {
 				if it.visited == nil {
 					it.missing = append(it.missing, k)

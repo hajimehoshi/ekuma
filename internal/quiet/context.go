@@ -83,7 +83,8 @@ func (q Context) Poll() {
 	q.Realm.Poll()
 }
 
-// Intrinsic is [storage.RealmPart.Intrinsic].
+// Intrinsic returns the intrinsic object id of q's realm, or nil when it is not initialized yet.
+// It does not initialize built-ins on demand.
 func (q Context) Intrinsic(id storage.Intrinsic) *storage.Object {
 	return q.Realm.Intrinsic(id)
 }

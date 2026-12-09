@@ -341,6 +341,8 @@ func (v Value) stringSlow() wtf8.String {
 	return v.o.Str()
 }
 
+// RawString returns the WTF-8 bytes of the string v, in reverse order when [ObjReversed] is set.
+// v must be a string.
 func (v Value) RawString() wtf8.String {
 	if v.IsShortString() && v.o.flags&ObjInterned == 0 {
 		return v.ShortText()
@@ -555,6 +557,15 @@ func (r *RealmPart) Substring(s Value, start, end int) Value {
 	}
 }
 
+// KnownArrayIndex returns the array index that the string v stands for, if it is known already.
+// It reports false otherwise, even when v is an array index. v must be a string.
+func (v Value) KnownArrayIndex() (uint32, bool) {
+	if ValidateExec && (v.o == nil || v.o.kind != KindString) {
+		panic("storage: Value.KnownArrayIndex on non-string")
+	}
+	return v.o.length - 1, v.o.length != 0
+}
+
 // StringByteLength returns the byte length of the string's canonical WTF-8 encoding.
 func (v Value) StringByteLength() int {
 	return len(v.o.Text())
@@ -650,6 +661,7 @@ func (r *RealmPart) InitShortStrings() {
 	for i := range sentinels {
 		sentinels[i] = textObject{
 			kind:       KindString,
+			flags:      objShortPlaceholder,
 			shape:      r.shapes.str,
 			objectTail: &zeroTail,
 			text:       wtf8.String("\x00\x00\x00\x00\x00\x00\x00\x00")[:i],

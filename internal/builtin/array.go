@@ -175,9 +175,10 @@ func joinArray(cx *engine.ExecutionContext, o *storage.Object, n int64, sep wtf8
 		return cx.NewString("")
 	}
 	defer cx.LeaveJoin()
-	if v, ok, overflow := cx.Quiet().JoinStrings(o, n, sep); overflow {
+	switch v, res := cx.Quiet().JoinStrings(o, n, sep); res {
+	case quiet.FastOverflow:
 		cx.ThrowRangeError("invalid string length")
-	} else if ok {
+	case quiet.FastOK:
 		return v
 	}
 	return joinElements(cx, o, n, sep, nil)

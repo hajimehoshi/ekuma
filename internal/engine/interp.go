@@ -862,8 +862,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 												o.Raw().SetLength(n)
 												continue
 											}
-										} else if room := o.Raw().ElemRoom(); room != 0 {
-											count := o.Raw().ElemCount()
+										} else if room := o.Raw().BoxedElemRoom(); room != 0 {
+											count := o.Raw().BoxedElemCount()
 											if uint(n) >= uint(count) {
 												o.Raw().SetLength(n)
 												continue
@@ -895,14 +895,16 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					continue
 				}
 				if e.Kind() == storage.CacheAdd && o.HasProperties() && e.Epoch() == ag.ProtoEpoch() && o.Flags()&storage.ObjIsProto == 0 {
-					if n := o.Raw().SlotCount(); n < o.Raw().SlotRoom() {
-						if validateExec {
-							ag.active.checkAddHit(fp, pc-1, o, fp.Keys()[keyIdx], e.Next())
+					if room := o.Raw().SlotRoom(); room != 0 {
+						if n := o.Raw().SlotCount(); n < room {
+							if validateExec {
+								ag.active.checkAddHit(fp, pc-1, o, fp.Keys()[keyIdx], e.Next())
+							}
+							o.Raw().SetShape(e.Next())
+							o.Raw().ExtendSlots(n + 1)
+							o.Raw().SetSlot(n, regs[rhsReg])
+							continue
 						}
-						o.Raw().SetShape(e.Next())
-						o.Raw().ExtendSlots(n + 1)
-						o.Raw().SetSlot(n, regs[rhsReg])
-						continue
 					}
 				}
 			}
@@ -1102,7 +1104,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 					break
 				}
-				if uint(j) < uint(o.Raw().ElemCount()) {
+				if uint(j) < uint(o.Raw().BoxedElemCount()) {
 					if e := o.Raw().Elem(j); !e.IsHole() {
 						if !fuse {
 							regs[a] = e
@@ -1240,7 +1242,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 					break
 				}
-				if uint(j) < uint(o.Raw().ElemCount()) {
+				if uint(j) < uint(o.Raw().BoxedElemCount()) {
 					if e := o.Raw().Elem(j); !e.IsHole() {
 						if !fuse3 {
 							regs[a] = e
@@ -1402,7 +1404,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 					break
 				}
-				if n := o.Raw().ElemCount(); uint(j) < uint(n) {
+				if n := o.Raw().BoxedElemCount(); uint(j) < uint(n) {
 					if !o.Raw().ElemsShared() && (!o.Raw().Elem(j).IsHole() ||
 						o.Flags() == 0 && !ag.ProtoElemsDirty() && o.Kind() == storage.KindArray && o.Shape() == ag.active.realm.ArrayShape()) {
 						if x := regs[rhsReg]; x.IsNumber() {
@@ -1414,7 +1416,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 					// A store into a hole of a non-plain object or into shared elements takes the switch below.
 					break
-				} else if j == n && j < o.Raw().ElemRoom() && !o.Raw().ElemsShared() && o.Flags() == 0 && !ag.ProtoElemsDirty() &&
+				} else if j == n && j < o.Raw().BoxedElemRoom() && !o.Raw().ElemsShared() && o.Flags() == 0 && !ag.ProtoElemsDirty() &&
 					o.Kind() == storage.KindArray && o.Shape() == ag.active.realm.ArrayShape() && uint32(j) < o.Length() {
 					if validateExec {
 						ag.active.checkObjectAppend(o)
@@ -1487,7 +1489,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 				// A dense append in place requires an extensible receiver with no indexed
 				// properties stored in its shape or inherited from its prototypes.
-				if j == o.Raw().ElemCount() && j < o.Raw().ElemRoom() && o.Flags() == 0 && !ag.ProtoElemsDirty() {
+				if j == o.Raw().BoxedElemCount() && j < o.Raw().BoxedElemRoom() && o.Flags() == 0 && !ag.ProtoElemsDirty() {
 					switch {
 					case o.Kind() == storage.KindArray && uint32(j) == o.Length() && o.Shape() == ag.active.realm.ArrayShape():
 						if validateExec {
@@ -2099,7 +2101,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 										pc++
 										continue
 									}
-								} else if uint(j) < uint(ao.Raw().ElemCount()) && !ao.Raw().Elem(j).IsHole() && !ao.Raw().ElemsShared() {
+								} else if uint(j) < uint(ao.Raw().BoxedElemCount()) && !ao.Raw().Elem(j).IsHole() && !ao.Raw().ElemsShared() {
 									storage.SetNumber(ao.Raw().ElemRef(j), float64(v))
 									pc++
 									continue
@@ -2398,7 +2400,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								pc += 2
 								continue
 							}
-						} else if uint(j) < uint(ao.Raw().ElemCount()) && !ao.Raw().Elem(j).IsHole() && !ao.Raw().ElemsShared() {
+						} else if uint(j) < uint(ao.Raw().BoxedElemCount()) && !ao.Raw().Elem(j).IsHole() && !ao.Raw().ElemsShared() {
 							storage.SetNumber(&regs[n.A], float64(v))
 							storage.SetNumber(ao.Raw().ElemRef(j), float64(v))
 							pc += 2
@@ -2586,7 +2588,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								storage.SetNumber(&regs[n.A], val)
 								pc++
 							}
-						} else if uint(j) < uint(o.Raw().ElemCount()) {
+						} else if uint(j) < uint(o.Raw().BoxedElemCount()) {
 							if e := o.Raw().Elem(j); !e.IsHole() {
 								regs[n.A] = e
 								pc++
@@ -2651,7 +2653,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								pc++
 								continue
 							}
-						} else if uint(j) < uint(o.Raw().ElemCount()) {
+						} else if uint(j) < uint(o.Raw().BoxedElemCount()) {
 							if e := o.Raw().Elem(j); !e.IsHole() {
 								if fuse3 && e.IsNumber() && numconv.InInt64Range(e.Number()) {
 									n2 := &code[pc+1]
@@ -3005,7 +3007,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						}
 					}
 				}
-			} else if n := o.Raw().ElemCount(); n < o.Raw().ElemRoom() {
+			} else if n := o.Raw().BoxedElemCount(); n < o.Raw().BoxedElemRoom() {
 				o.Raw().ExtendElems(n + 1)
 				o.Raw().SetElem(n, regs[i.B])
 				o.Raw().SetLength(uint32(n + 1))
@@ -3014,14 +3016,16 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 		case bytecode.OpDefineFieldK:
 			o := regs[i.A].RawObject()
 			if c := &fp.Caches()[i.B]; o.Shape() == c.Shape() && c.Kind() == storage.CacheAdd {
-				if n := o.Raw().SlotCount(); n < o.Raw().SlotRoom() {
-					if validateExec {
-						ag.active.checkDefineHit(fp, pc-1, o, fp.Keys()[i.B], c.Next())
+				if room := o.Raw().SlotRoom(); room != 0 {
+					if n := o.Raw().SlotCount(); n < room {
+						if validateExec {
+							ag.active.checkDefineHit(fp, pc-1, o, fp.Keys()[i.B], c.Next())
+						}
+						o.Raw().SetShape(c.Next())
+						o.Raw().ExtendSlots(n + 1)
+						o.Raw().SetSlot(n, regs[i.C])
+						continue
 					}
-					o.Raw().SetShape(c.Next())
-					o.Raw().ExtendSlots(n + 1)
-					o.Raw().SetSlot(n, regs[i.C])
-					continue
 				}
 			}
 		case bytecode.OpGetMethod, bytecode.OpCall, bytecode.OpCallUndef, bytecode.OpCallCall:
@@ -3230,7 +3234,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 												if e := c.LeafCache().Entry(to.Shape()); e != nil && e.Kind() == storage.CacheOwn {
 													if ao := to.Raw().Slot(int(e.Slot())).RawObject(); ao != nil && ao.Kind() == storage.KindArray && ao.Pinned()&storage.PackedMask == 0 {
 														if kv := regs[first+int(c.LeafIndex())]; kv.IsNumber() {
-															if j := int(kv.Number()); float64(j) == kv.Number() && uint(j) < uint(ao.Raw().ElemCount()) {
+															if j := int(kv.Number()); float64(j) == kv.Number() && uint(j) < uint(ao.Raw().BoxedElemCount()) {
 																if ev := ao.Raw().Elem(j); !ev.IsHole() {
 																	regs[a] = ev
 																	if fuse && ev.IsNumber() {
@@ -3467,7 +3471,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								a := r.Intrinsic(storage.IntrinsicArrayPrototype)
 								p := a.Shape().Proto()
 								if p != r.Intrinsic(storage.IntrinsicObjectPrototype) || p.Shape().Proto() != nil ||
-									a.Raw().ElemCount() != 0 || p.Raw().ElemCount() != 0 || a.Raw().NumCount() != 0 || p.Raw().NumCount() != 0 ||
+									a.Raw().BoxedElemCount() != 0 || p.Raw().BoxedElemCount() != 0 || a.Raw().NumCount() != 0 || p.Raw().NumCount() != 0 ||
 									(a.Flags()|p.Flags())&storage.ObjSparse != 0 {
 									break
 								}
@@ -3504,8 +3508,8 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								o.Raw().ExtendInts(n + 1)
 								o.Raw().SetInt(n, iv)
 							} else {
-								room := o.Raw().ElemRoom()
-								if n != o.Raw().ElemCount() || n >= room {
+								room := o.Raw().BoxedElemRoom()
+								if n != o.Raw().BoxedElemCount() || n >= room {
 									break
 								}
 								if n+1 > storage.MinElems && n+1 <= maxPushSampleElems && pushSample(uint32(n+1), room) {
@@ -3544,7 +3548,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 								storage.SetNumber(&regs[a], float64(ints[n-1]))
 								o.Raw().ExtendInts(n - 1)
 							} else {
-								if n != o.Raw().ElemCount() || o.Raw().ElemsShared() || storage.ElemsStorageOversized(n-1, o.Raw().ElemRoom()) {
+								if n != o.Raw().BoxedElemCount() || o.Raw().ElemsShared() || storage.ElemsStorageOversized(n-1, o.Raw().BoxedElemRoom()) {
 									break
 								}
 								v := o.Raw().Elem(n - 1)
@@ -3656,7 +3660,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						}
 						continue
 					}
-				} else if uint(j) < uint(o.Raw().ElemCount()) {
+				} else if uint(j) < uint(o.Raw().BoxedElemCount()) {
 					if e := o.Raw().Elem(int(j)); !e.IsHole() {
 						regs[b].UpdateNumber(idx.Number() + 1)
 						regs[a] = e
@@ -3682,7 +3686,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				if o.Pinned()&storage.PackedMask != 0 {
 					has = uint(j) < uint(o.Raw().NumCount())
 				} else {
-					has = uint(j) < uint(o.Raw().ElemCount()) && o.Raw().Elem(int(j)).RawObject() != storage.HoleObject
+					has = uint(j) < uint(o.Raw().BoxedElemCount()) && o.Raw().Elem(int(j)).RawObject() != storage.HoleObject
 				}
 				if has {
 					regs[i.A].UpdateNumber(idx.Number() + 1)
@@ -3721,7 +3725,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						}
 						continue
 					}
-				} else if j := int(k.Number()); float64(j) == k.Number() && uint(j) < uint(o.Raw().ElemCount()) {
+				} else if j := int(k.Number()); float64(j) == k.Number() && uint(j) < uint(o.Raw().BoxedElemCount()) {
 					if e := o.Raw().Elem(j); !e.IsHole() {
 						*a = e
 						if fuse {
@@ -3747,7 +3751,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 					continue
 				}
-			} else if uint(j) < uint(o.Raw().ElemCount()) {
+			} else if uint(j) < uint(o.Raw().BoxedElemCount()) {
 				if e := o.Raw().Elem(j); !e.IsHole() {
 					regs[a] = e
 					if fuse {
@@ -3816,7 +3820,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 					break
 				}
-				if n := o.Raw().ElemCount(); uint(j) < uint(n) {
+				if n := o.Raw().BoxedElemCount(); uint(j) < uint(n) {
 					if !o.Raw().ElemsShared() && (!o.Raw().Elem(j).IsHole() ||
 						o.Flags() == 0 && !ag.ProtoElemsDirty() && o.Kind() == storage.KindArray && o.Shape() == ag.active.realm.ArrayShape()) {
 						if v := regs[rhsReg]; v.IsNumber() {
@@ -3827,7 +3831,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						continue
 					}
 					break
-				} else if j == n && j < o.Raw().ElemRoom() && !o.Raw().ElemsShared() && o.Flags() == 0 && !ag.ProtoElemsDirty() &&
+				} else if j == n && j < o.Raw().BoxedElemRoom() && !o.Raw().ElemsShared() && o.Flags() == 0 && !ag.ProtoElemsDirty() &&
 					o.Kind() == storage.KindArray && o.Shape() == ag.active.realm.ArrayShape() && uint32(j) < o.Length() {
 					if validateExec {
 						ag.active.checkObjectAppend(o)
@@ -3930,7 +3934,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 					break
 				}
-				if j == o.Raw().ElemCount() && j < o.Raw().ElemRoom() && o.Flags() == 0 && !ag.ProtoElemsDirty() {
+				if j == o.Raw().BoxedElemCount() && j < o.Raw().BoxedElemRoom() && o.Flags() == 0 && !ag.ProtoElemsDirty() {
 					switch {
 					case o.Kind() == storage.KindArray && uint32(j) == o.Length() && o.Shape() == ag.active.realm.ArrayShape():
 						if validateExec {
@@ -6154,7 +6158,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				// A plain array iterated by index, whose element is itself a plain array of at
 				// least two elements.
 				o, j := next.RawObject(), uint32(it.Number())
-				if j >= o.Length() || uint(j) >= uint(o.Raw().ElemCount()) {
+				if j >= o.Length() || uint(j) >= uint(o.Raw().BoxedElemCount()) {
 					continue
 				}
 				e := o.Raw().Elem(int(j)).RawObject()
@@ -6163,7 +6167,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				}
 				raw := e.Raw()
 				var v0, v1 storage.Value
-				if raw.ElemCount() >= 2 {
+				if raw.BoxedElemCount() >= 2 {
 					v0, v1 = raw.Elem(0), raw.Elem(1)
 					if v0.IsHole() || v1.IsHole() {
 						continue

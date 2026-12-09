@@ -28,7 +28,7 @@ type NativeFunc func(cx *ExecutionContext, this storage.Value, args []storage.Va
 type nativeFast struct {
 	// step or framedStep is set for the next method of a built-in iterator. It is what the
 	// function does without creating the iterator result. step records the frame of the function
-	// where it has to, or declines, returning stepDeclined and false without doing anything. The
+	// where it has to, or declines, returning [IteratorStepDeclined] without doing anything. The
 	// caller of framedStep records it.
 	step       IteratorStepFunc
 	framedStep IteratorStepFunc

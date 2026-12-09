@@ -106,7 +106,7 @@ func TestSlidingWindowSparsifiesElems(t *testing.T) {
 			if obj.ElemCount() != 0 {
 				t.Errorf("ElemCount() = %d, want 0 (dense elems should have been sparsified)", obj.ElemCount())
 			}
-			if obj.Flags()&storage.ObjSparse == 0 {
+			if !obj.IsSparse() {
 				t.Errorf("ObjSparse not set after sliding-window deletions")
 			}
 			check, err := runScript(cx, "check", `

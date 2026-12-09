@@ -53,6 +53,10 @@ const ObjExclusive = ObjSparse
 // that of ObjIsProto, which strings never use.
 const objKept = ObjIsProto
 
+// objShortPlaceholder marks the shared per-length placeholder objects of packed short strings.
+// Its bit is that of ObjNotExtensible, which strings never use.
+const objShortPlaceholder = ObjNotExtensible
+
 // [Object] pinned bits, which mark storage that stays reachable after the slots or the elements
 // of the object move out of it.
 const (
@@ -178,10 +182,15 @@ func (o *Object) Text() wtf8.String {
 	return (*textObject)(unsafe.Pointer(o)).text
 }
 
+// isShortPlaceholder reports whether o is a shared per-length placeholder for packed short strings.
+func (o *Object) isShortPlaceholder() bool {
+	return o.kind == KindString && o.flags&objShortPlaceholder != 0
+}
+
 // SetText makes s the text of the string or the symbol o.
 func (o *Object) SetText(s wtf8.String) {
-	if ValidateExec && o.kind != KindString && o.kind != KindSymbol {
-		panic("storage: SetText on non-string/symbol object")
+	if ValidateExec && (o.kind != KindString && o.kind != KindSymbol || o.isShortPlaceholder()) {
+		panic("storage: SetText on non-string/symbol or short-string placeholder")
 	}
 	(*textObject)(unsafe.Pointer(o)).text = s
 }
@@ -253,6 +262,9 @@ func (o *Object) checkSetBufText(sb *StringBuf) {
 
 // ClearBuilder records that the string o is no longer the tail or the head of a builder.
 func (o *Object) ClearBuilder() {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: ClearBuilder on non-string or short-string placeholder")
+	}
 	(*textObject)(unsafe.Pointer(o)).builder = nil
 }
 
@@ -421,6 +433,9 @@ func (o *Object) ExtState() any {
 
 // SetExtState sets the internal state of o to v.
 func (o *Object) SetExtState(v any) {
+	if ValidateExec && o.isShortPlaceholder() {
+		panic("storage: SetExtState on short-string placeholder")
+	}
 	switch ext := o.ext.(type) {
 	case *objectMeta:
 		ext.ext = v
@@ -441,11 +456,18 @@ func (o *Object) SetExtState(v any) {
 
 // ExtConcatCount returns the concatenation count of the string o, or 0.
 func (o *Object) ExtConcatCount() ConcatCount {
+	if ValidateExec && o.kind != KindString {
+		panic("storage: ExtConcatCount on non-string")
+	}
 	return ConcatCount(o.pinned)
 }
 
-// ExtObject returns the object in the internal state of o, and reports whether there is one.
-func (o *Object) ExtObject() (*Object, bool) {
+// CachedKey returns the cached interned property key for the string o, and reports whether there
+// is one.
+func (o *Object) CachedKey() (*Object, bool) {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: CachedKey on non-string or short-string placeholder")
+	}
 	if k, ok := o.ext.(*Object); ok {
 		return k, true
 	}
@@ -464,6 +486,9 @@ func (o *Object) meta() *objectMeta {
 
 // ensureMeta returns the side data of o, creating it if needed.
 func (o *Object) ensureMeta() *objectMeta {
+	if ValidateExec && o.isShortPlaceholder() {
+		panic("storage: ensureMeta on short-string placeholder")
+	}
 	if m := o.meta(); m != nil {
 		return m
 	}
@@ -514,6 +539,9 @@ func (o *Object) ensureWeak() *weakEntries {
 // DelegatesPropertyAccess reports whether a lookup must use the object's property operations
 // even when its storage has no matching key.
 func (o *Object) DelegatesPropertyAccess() bool {
+	if ValidateExec && !o.HasProperties() {
+		panic("storage: DelegatesPropertyAccess on non-object")
+	}
 	return o.flags&ObjExotic != 0 && o.shape.family == DelegatedRoot
 }
 
@@ -527,24 +555,36 @@ func (o *Object) IndicesInElements() bool {
 // namespaces, arguments) and the global object and the global lexical bindings object of a
 // realm.
 func (o *Object) HasSpecialNamedProperties() bool {
+	if ValidateExec && !o.HasProperties() {
+		panic("storage: HasSpecialNamedProperties on non-object")
+	}
 	return o.flags&ObjExotic != 0 || o.pinned&PinnedGlobalSlots != 0
 }
 
 // IsPlainFieldTarget reports whether a new enumerable data field can be added directly to o's
 // shape without exotic, prototype, extensibility, or pending-global checks.
 func (o *Object) IsPlainFieldTarget() bool {
+	if ValidateExec && !o.HasProperties() {
+		panic("storage: IsPlainFieldTarget on non-object")
+	}
 	return o.class == ClassObject && o.flags&(ObjNotExtensible|ObjIsProto|ObjExotic) == 0 && o.pinned&PinnedGlobalSlots == 0
 }
 
 // IsPlainIndexedDeleteTarget reports whether deleting an array index on o can update elems
 // directly without falling back to DeleteProp (excluding exotic, sparse, String, and TypedArray).
 func (o *Object) IsPlainIndexedDeleteTarget() bool {
+	if ValidateExec && !o.HasProperties() {
+		panic("storage: IsPlainIndexedDeleteTarget on non-object")
+	}
 	return o.flags&(ObjExotic|ObjSparse) == 0 && o.class != ClassString && o.class != ClassTypedArray
 }
 
 // IsPlainOwnKeysTarget reports whether o's enumerable own keys can be read directly from its
 // elements and shape without invoking OwnKeys.
 func (o *Object) IsPlainOwnKeysTarget() bool {
+	if ValidateExec && !o.HasProperties() {
+		panic("storage: IsPlainOwnKeysTarget on non-object")
+	}
 	return (o.class == ClassObject || o.class == ClassArray || o.class == ClassFunction) &&
 		o.flags&(ObjSparse|ObjExotic) == 0 && o.pinned&PinnedGlobalSlots == 0
 }
@@ -552,6 +592,9 @@ func (o *Object) IsPlainOwnKeysTarget() bool {
 // IsPlainForInTarget reports whether for-in can enumerate o's own keys from elems and shape
 // without calling OwnKeys.
 func (o *Object) IsPlainForInTarget() bool {
+	if ValidateExec && !o.HasProperties() {
+		panic("storage: IsPlainForInTarget on non-object")
+	}
 	return o.flags&(ObjExotic|ObjSparse) == 0 && o.pinned&PinnedGlobalSlots == 0 && o.class != ClassString && !o.HasHole()
 }
 
@@ -1037,6 +1080,9 @@ func (sp *Space) SetProto(o *Object, proto *Object) {
 
 // MakeNonExtensible makes o refuse new properties.
 func (o *Object) MakeNonExtensible() {
+	if ValidateExec && !o.HasProperties() {
+		panic("storage: MakeNonExtensible on non-object")
+	}
 	o.ensureUnpacked()
 	o.flags |= ObjNotExtensible
 	// The inline caches that add properties are keyed by shared shapes.
@@ -1055,12 +1101,18 @@ func (sp *Space) EndLazy(o *Object) {
 
 // MarkLazyPrototype marks a core built-in prototype whose own methods are populated on first use.
 func (sp *Space) MarkLazyPrototype(o *Object) {
+	if ValidateExec && !o.HasProperties() {
+		panic("storage: MarkLazyPrototype on non-object")
+	}
 	o.flags |= ObjExotic
 	sp.rebuildShape(o, o.shape.proto, DelegatedRoot)
 }
 
 // IsLazyPrototype reports whether o is an uninitialized lazy core built-in prototype.
 func (o *Object) IsLazyPrototype() bool {
+	if ValidateExec && !o.HasProperties() {
+		panic("storage: IsLazyPrototype on non-object")
+	}
 	return o.flags&ObjExotic != 0 && o.shape.family == DelegatedRoot &&
 		o.class != ClassProxy && o.class != ClassModuleNamespace && o.class != ClassLazy
 }
@@ -1126,18 +1178,75 @@ func (o *Object) Flags() uint8 {
 	return o.flags
 }
 
+// IsReversed reports whether the string o holds its bytes in reverse order.
+func (o *Object) IsReversed() bool {
+	if ValidateExec && o.kind != KindString {
+		panic("storage: IsReversed on non-string")
+	}
+	return o.flags&ObjReversed != 0
+}
+
+// IsExclusive reports whether the string or BigInt o is exclusively owned by a register.
+func (o *Object) IsExclusive() bool {
+	if ValidateExec && o.kind != KindString && o.kind != KindBigInt {
+		panic("storage: IsExclusive on non-string/BigInt")
+	}
+	return o.flags&ObjExclusive != 0
+}
+
+// IsFrozenLength reports whether the length of the array o is read-only.
+func (o *Object) IsFrozenLength() bool {
+	if ValidateExec && o.kind != KindArray {
+		panic("storage: IsFrozenLength on non-array")
+	}
+	return o.flags&ObjFrozenLength != 0
+}
+
+// IsPrivateMethod reports whether the private name o represents a method.
+func (o *Object) IsPrivateMethod() bool {
+	if ValidateExec && o.class != ClassPrivateName {
+		panic("storage: IsPrivateMethod on non-private-name")
+	}
+	return o.flags&ObjFrozenLength != 0
+}
+
+// IsSparse reports whether the object o has array-index properties outside its elements slice.
+func (o *Object) IsSparse() bool {
+	if ValidateExec && !o.HasProperties() {
+		panic("storage: IsSparse on non-object")
+	}
+	return o.flags&ObjSparse != 0
+}
+
+// IsProto reports whether the object o is the prototype of some shape.
+func (o *Object) IsProto() bool {
+	if ValidateExec && !o.HasProperties() {
+		panic("storage: IsProto on non-object")
+	}
+	return o.flags&ObjIsProto != 0
+}
+
 // Length returns the length of the array o.
 func (o *Object) Length() uint32 {
+	if ValidateExec && o.kind != KindArray {
+		panic("storage: Length on non-array")
+	}
 	return o.length
 }
 
 // SetArrayIndex records that the string o stands for the array index i.
 func (o *Object) SetArrayIndex(i uint32) {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: SetArrayIndex on non-string or short-string placeholder")
+	}
 	o.length = i + 1
 }
 
 // GrowLength makes the length of the array o n, which is greater.
 func (o *Object) GrowLength(n uint32) {
+	if ValidateExec && o.kind != KindArray {
+		panic("storage: GrowLength on non-array")
+	}
 	if ValidateExec && n < o.length {
 		panic("storage: GrowLength to a smaller length")
 	}

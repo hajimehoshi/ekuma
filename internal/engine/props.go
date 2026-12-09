@@ -393,10 +393,12 @@ func (cx *ExecutionContext) getIndex(v storage.Value, i uint32) (storage.Value, 
 		if start.Class() == storage.ClassTypedArray {
 			return storage.TypedArrayGet(start, i), nil
 		}
-	} else {
-		if v.IsShortString() && uint(i) < uint(v.StringLength()) {
+	} else if v.IsString() {
+		if uint(i) < uint(v.StringLength()) {
 			return cx.UnitString(v.UnitAt(int(i))), nil
 		}
+		start = cx.Intrinsic(storage.IntrinsicStringPrototype)
+	} else {
 		start = cx.protoStart(v, storage.IndexKey(i))
 	}
 	for step, h := int64(0), start; h != nil; step, h = step+1, h.Shape().Proto() {
@@ -414,16 +416,13 @@ func (cx *ExecutionContext) getIndex(v storage.Value, i uint32) (storage.Value, 
 			// An integer-indexed object answers for every index and never defers to its prototype.
 			return storage.TypedArrayGet(h, i), nil
 		}
-		if h.Kind() == storage.KindString || h.Class() == storage.ClassString {
-			s := h
-			if h.Class() == storage.ClassString {
-				s = h.ExtState().(*storage.Object)
-			}
+		if h.Class() == storage.ClassString {
+			s := h.ExtState().(*storage.Object)
 			if uint(i) < uint(s.StringLength()) {
 				return cx.UnitString(s.UnitAt(int(i))), nil
 			}
 		}
-		if h.Flags()&storage.ObjSparse != 0 {
+		if h.IsSparse() {
 			if p, ok := h.Shape().Lookup(cx.IndexKey(i)); ok {
 				val := h.SlotValue(p)
 				if p.Flags()&storage.FlagAccessor != 0 {
@@ -442,6 +441,48 @@ func (cx *ExecutionContext) getIndex(v storage.Value, i uint32) (storage.Value, 
 // GetOwnProperty implements [[GetOwnProperty]].
 func (cx *ExecutionContext) GetOwnProperty(o *storage.Object, k storage.PropKey) (storage.PropDesc, bool) {
 	return cx.getOwnProperty(o, k, true)
+}
+
+// ownPropertyAttrs holds the attributes (and setter for accessors) of an own property without
+// its data value, so callers cannot observe an unresolved pending-global marker.
+type ownPropertyAttrs struct {
+	accessor     bool
+	writable     bool
+	enumerable   bool
+	configurable bool
+	setter       *storage.Object
+}
+
+func (a ownPropertyAttrs) IsAccessor() bool        { return a.accessor }
+func (a ownPropertyAttrs) Writable() bool          { return a.writable }
+func (a ownPropertyAttrs) Enumerable() bool        { return a.enumerable }
+func (a ownPropertyAttrs) Configurable() bool      { return a.configurable }
+func (a ownPropertyAttrs) Setter() *storage.Object { return a.setter }
+
+// getOwnPropertyAttrs returns the attributes of o's own property k without resolving a pending
+// global value.
+func (cx *ExecutionContext) getOwnPropertyAttrs(o *storage.Object, k storage.PropKey) (ownPropertyAttrs, bool) {
+	d, ok := cx.getOwnProperty(o, k, false)
+	if !ok {
+		return ownPropertyAttrs{}, false
+	}
+	var setter *storage.Object
+	if d.IsAccessor() {
+		setter = d.Setter()
+	}
+	return ownPropertyAttrs{
+		accessor:     d.IsAccessor(),
+		writable:     d.Writable(),
+		enumerable:   d.Enumerable(),
+		configurable: d.Configurable(),
+		setter:       setter,
+	}, true
+}
+
+// getOwnPropertyUnresolved returns o's own property descriptor for defineOwnProperty, leaving a
+// pending global value unresolved so it can be written back unchanged.
+func (cx *ExecutionContext) getOwnPropertyUnresolved(o *storage.Object, k storage.PropKey) (storage.PropDesc, bool) {
+	return cx.getOwnProperty(o, k, false)
 }
 
 // getOwnProperty can leave a global value pending for operations that use only its attributes.
@@ -482,11 +523,14 @@ func (cx *ExecutionContext) getOwnProperty(o *storage.Object, k storage.PropKey,
 				return storage.DataDesc(cx.UnitString(s.UnitAt(int(k.Idx()))), storage.FlagEnumerable), true
 			}
 		}
-		if o.Flags()&storage.ObjSparse == 0 {
+		if !o.IsSparse() {
 			return storage.PropDesc{}, false
 		}
 		if u := mappedParam(o, k.Idx()); u != nil {
-			p, _ := o.Shape().Lookup(cx.IndexName(k.Idx()))
+			p, ok := o.Shape().Lookup(cx.IndexName(k.Idx()))
+			if validateExec && !ok {
+				panic("engine: mapped argument missing from shape")
+			}
 			return storage.DataDesc(u.Get(), p.Flags()), true
 		}
 		name = cx.IndexKey(k.Idx())
@@ -496,7 +540,7 @@ func (cx *ExecutionContext) getOwnProperty(o *storage.Object, k storage.PropKey,
 	} else {
 		if name == cx.Key(storage.KeyLength) && o.Kind() == storage.KindArray {
 			flags := storage.FlagWritable
-			if o.Flags()&storage.ObjFrozenLength != 0 {
+			if o.IsFrozenLength() {
 				flags = 0
 			}
 			return storage.DataDesc(storage.Number(float64(o.Length())), flags), true
@@ -548,7 +592,7 @@ func (cx *ExecutionContext) HasOwnProperty(o *storage.Object, k storage.PropKey)
 		}
 		return false
 	}
-	_, ok := cx.getOwnProperty(o, k, false)
+	_, ok := cx.getOwnPropertyAttrs(o, k)
 	return ok
 }
 
@@ -634,7 +678,7 @@ func (cx *ExecutionContext) setArrayLength(o *storage.Object, n uint32) bool {
 	if n == o.Length() {
 		return true
 	}
-	if o.Flags()&storage.ObjFrozenLength != 0 {
+	if o.IsFrozenLength() {
 		return false
 	}
 	if n > o.Length() {
@@ -642,7 +686,7 @@ func (cx *ExecutionContext) setArrayLength(o *storage.Object, n uint32) bool {
 		return true
 	}
 	ok := true
-	if o.Flags()&storage.ObjSparse != 0 {
+	if o.IsSparse() {
 		// Delete the stored index properties from the end, stopping at one that is not configurable.
 		var idxs []uint32
 		for _, k := range o.Shape().Keys() {
@@ -658,7 +702,11 @@ func (cx *ExecutionContext) setArrayLength(o *storage.Object, n uint32) bool {
 		for _, idx := range slices.Backward(idxs) {
 			p.Step(cx)
 			k := cx.IndexKey(idx)
-			if p, _ := o.Shape().Lookup(k); p.Flags()&storage.FlagConfigurable == 0 {
+			p, found := o.Shape().Lookup(k)
+			if validateExec && !found {
+				panic("engine: sparse index key missing from shape")
+			}
+			if p.Flags()&storage.FlagConfigurable == 0 {
 				n = idx + 1
 				ok = false
 				break
@@ -746,7 +794,7 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 	}
 	old := o.Shape()
 	cx.Add(o, key, val, storage.FlagsData)
-	if c != nil && !old.Private() && !o.Shape().Private() && o.Flags()&storage.ObjIsProto == 0 {
+	if c != nil && !old.Private() && !o.Shape().Private() && !o.IsProto() {
 		c.Keep(old)
 		c.SetAdd(old, o.Shape(), cx.ProtoEpoch())
 	}
@@ -755,7 +803,7 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 
 // setArrayLengthValue implements the store of an arbitrary value to the length of an array.
 func (cx *ExecutionContext) setArrayLengthValue(o *storage.Object, val storage.Value) bool {
-	if o.Flags()&storage.ObjFrozenLength != 0 {
+	if o.IsFrozenLength() {
 		return false
 	}
 	return cx.setArrayLength(o, cx.toArrayLength(val))
@@ -810,7 +858,7 @@ func (cx *ExecutionContext) setIndex(v storage.Value, i uint32, val storage.Valu
 
 // setProp implements [[Set]] with a receiver. It reports false when the store was refused.
 func (cx *ExecutionContext) setProp(o *storage.Object, k storage.PropKey, val storage.Value, receiver storage.Value) bool {
-	var d storage.PropDesc
+	var d ownPropertyAttrs
 	found := false
 	for i, h := int64(0), o; h != nil; i, h = i+1, h.Shape().Proto() {
 		cx.PollAt(i)
@@ -836,7 +884,7 @@ func (cx *ExecutionContext) setProp(o *storage.Object, k storage.PropKey, val st
 				return true
 			}
 		}
-		if d, found = cx.getOwnProperty(h, k, false); found {
+		if d, found = cx.getOwnPropertyAttrs(h, k); found {
 			break
 		}
 	}
@@ -858,7 +906,7 @@ func (cx *ExecutionContext) setProp(o *storage.Object, k storage.PropKey, val st
 		// A global binding stores on the backing object even after detachment.
 		r = o
 	}
-	if existing, ok := cx.getOwnProperty(r, k, false); ok {
+	if existing, ok := cx.getOwnPropertyAttrs(r, k); ok {
 		if existing.IsAccessor() || !existing.Writable() {
 			return false
 		}
@@ -900,12 +948,12 @@ func (cx *ExecutionContext) defineOwnProperty(o *storage.Object, k storage.PropK
 			return cx.defineMappedArgument(o, k.Idx(), u, d)
 		}
 	}
-	cur, exists := cx.getOwnProperty(o, k, false)
+	cur, exists := cx.getOwnPropertyUnresolved(o, k)
 	if !exists {
 		if o.Flags()&storage.ObjNotExtensible != 0 {
 			return false
 		}
-		if o.Kind() == storage.KindArray && k.Key() == nil && k.Idx() >= o.Length() && o.Flags()&storage.ObjFrozenLength != 0 {
+		if o.Kind() == storage.KindArray && k.Key() == nil && k.Idx() >= o.Length() && o.IsFrozenLength() {
 			return false
 		}
 		if o.Flags()&storage.ObjExotic != 0 {
@@ -963,7 +1011,7 @@ func (cx *ExecutionContext) defineArrayLength(o *storage.Object, d storage.PropD
 	if d.HasTrue(storage.HasEnumerable, storage.FlagEnumerable) {
 		return false
 	}
-	frozen := o.Flags()&storage.ObjFrozenLength != 0
+	frozen := o.IsFrozenLength()
 	if frozen && d.HasTrue(storage.HasWritable, storage.FlagWritable) {
 		return false
 	}
@@ -1011,7 +1059,7 @@ func (cx *ExecutionContext) DeleteProp(o *storage.Object, k storage.PropKey) boo
 				return false
 			}
 		}
-		if o.Flags()&storage.ObjSparse == 0 {
+		if !o.IsSparse() {
 			return true
 		}
 		if mappedParam(o, k.Idx()) != nil {
@@ -1083,7 +1131,7 @@ func (cx *ExecutionContext) OwnKeys(o *storage.Object) []storage.PropKey {
 	}
 	keys = cx.appendElemKeys(keys, o)
 	names := o.Shape().Keys()
-	if o.Flags()&storage.ObjSparse != 0 {
+	if o.IsSparse() {
 		sorted := true
 		for j, k := range names {
 			cx.pollAt(j)
@@ -1116,7 +1164,7 @@ func (cx *ExecutionContext) OwnKeys(o *storage.Object) []storage.PropKey {
 		if k.Kind() != storage.KindString {
 			continue
 		}
-		if o.Flags()&storage.ObjSparse != 0 {
+		if o.IsSparse() {
 			if _, ok := k.KnownArrayIndex(); ok {
 				continue
 			}
@@ -1319,7 +1367,7 @@ func (cx *ExecutionContext) EnumerableOwnKeys(o *storage.Object, keys []storage.
 			if k.IsSymbol() {
 				continue
 			}
-			if d, ok := cx.getOwnProperty(o, k, false); ok && d.Enumerable() {
+			if d, ok := cx.getOwnPropertyAttrs(o, k); ok && d.Enumerable() {
 				keys = append(keys, k)
 			}
 		}

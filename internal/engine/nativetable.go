@@ -114,7 +114,7 @@ func RegisterNativeWithKernels(f NativeFunc, k Kernels) storage.Native {
 // RegisterIteratorNext registers the next method of built-in iterators with state T, which returns
 // the iterator result for what step returns. It must be called only in the initialization of a package.
 func RegisterIteratorNext[T ReleasableIteratorState](yieldRealm IteratorYieldRealm, receiverError string, step func(*ExecutionContext, storage.Value, T) (storage.Value, bool)) storage.Native {
-	framedStep := func(cx *ExecutionContext, this storage.Value) (storage.Value, bool) {
+	framedStep := func(cx *ExecutionContext, this storage.Value) (storage.Value, IteratorStepStatus) {
 		state, ok := storage.IteratorState(this).(T)
 		if !ok {
 			cx.ThrowTypeError(receiverError)
@@ -122,13 +122,13 @@ func RegisterIteratorNext[T ReleasableIteratorState](yieldRealm IteratorYieldRea
 		v, ok := step(cx, this, state)
 		if !ok {
 			state.Release()
-			return storage.Undefined, false
+			return storage.Undefined, IteratorStepDone
 		}
-		return v, true
+		return v, IteratorStepYielded
 	}
 	code := func(cx *ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		v, ok := framedStep(cx, this)
-		if !ok {
+		v, st := framedStep(cx, this)
+		if st != IteratorStepYielded {
 			return cx.CreateIterResultObject(storage.Undefined, true)
 		}
 		return newIteratorResult(cx, yieldRealm, this, v)
@@ -172,16 +172,17 @@ func RegisterPlainIteratorNext[T ReleasableIteratorState](yieldRealm IteratorYie
 		}
 	}
 	return registerNative(code, &nativeFast{
-		step: func(cx *ExecutionContext, this storage.Value) (storage.Value, bool) {
+		step: func(cx *ExecutionContext, this storage.Value) (storage.Value, IteratorStepStatus) {
 			if state, ok := storage.IteratorState(this).(T); ok {
 				v, ok := step(cx.Quiet(), this.RawObject(), state)
 				if !ok {
 					state.Release()
+					return storage.Undefined, IteratorStepDone
 				}
-				return v, ok
+				return v, IteratorStepYielded
 			}
 			// The receiver error belongs to the native next call.
-			return storage.RawObjectValue(stepDeclined), false
+			return storage.Undefined, IteratorStepDeclined
 		},
 		pairStep: wrappedPairStep,
 		contract: ShortcutContract{

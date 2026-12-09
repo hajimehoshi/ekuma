@@ -40,6 +40,9 @@ func newStringPos(p wtf8.Pos) stringPos {
 
 // Str returns the content of the string o in WTF-8.
 func (o *Object) Str() wtf8.String {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: Str on non-string or short-string placeholder")
+	}
 	if o.flags&ObjReversed != 0 {
 		o.Unreverse()
 	}
@@ -48,6 +51,9 @@ func (o *Object) Str() wtf8.String {
 
 // IsASCII reports whether the string o consists of ASCII characters only.
 func (o *Object) IsASCII() bool {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: IsASCII on non-string or short-string placeholder")
+	}
 	if o.flags&ObjASCIIKnown == 0 {
 		o.classifyASCII()
 	}
@@ -59,6 +65,9 @@ func (o *Object) IsASCII() bool {
 //
 //go:noinline
 func (o *Object) classifyASCII() {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: classifyASCII on non-string or short-string placeholder")
+	}
 	o.flags |= ObjASCIIKnown
 	if wtf8.IsASCII(o.Text()) {
 		o.flags |= ObjASCII
@@ -67,6 +76,9 @@ func (o *Object) classifyASCII() {
 
 // StringLength returns the length of the string o in UTF-16 code units.
 func (o *Object) StringLength() int {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: StringLength on non-string or short-string placeholder")
+	}
 	if o.IsASCII() {
 		return len(o.Text())
 	}
@@ -96,6 +108,9 @@ const maxUncachedLength = 32
 
 // ArrayIndex returns the array index whose canonical string form is the string o.
 func (o *Object) ArrayIndex() (uint32, bool) {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: ArrayIndex on non-string or short-string placeholder")
+	}
 	if i, ok := o.KnownArrayIndex(); ok {
 		return i, true
 	}
@@ -109,11 +124,17 @@ func (o *Object) ArrayIndex() (uint32, bool) {
 // KnownArrayIndex returns the array index that the string o stands for, if it is known
 // already. It reports false otherwise, even when o is an array index.
 func (o *Object) KnownArrayIndex() (uint32, bool) {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: KnownArrayIndex on non-string or short-string placeholder")
+	}
 	return o.length - 1, o.length != 0
 }
 
 // Seek returns the position of the code unit i of the non-ASCII string o.
 func (o *Object) Seek(i int) wtf8.Pos {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: Seek on non-string or short-string placeholder")
+	}
 	return o.seek(i)
 }
 
@@ -209,6 +230,9 @@ func checkpointsOf(s wtf8.String) []uint32 {
 
 // UnitAt returns the code unit i of the string o. i must be in range.
 func (o *Object) UnitAt(i int) uint16 {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: UnitAt on non-string or short-string placeholder")
+	}
 	if o.IsASCII() {
 		return o.asciiUnitAt(i)
 	}
@@ -225,6 +249,9 @@ func (o *Object) asciiUnitAt(i int) uint16 {
 
 // CodePointAt returns the code point starting at UTF-16 index i. i must be in range.
 func (o *Object) CodePointAt(i int) rune {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: CodePointAt on non-string or short-string placeholder")
+	}
 	if o.IsASCII() {
 		return rune(o.asciiUnitAt(i))
 	}
@@ -243,6 +270,9 @@ func (o *Object) CodePointAt(i int) rune {
 // Substring returns the code units from start up to end of the string o.
 // The indices must be in range and in order.
 func (o *Object) Substring(start, end int) wtf8.String {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: Substring on non-string or short-string placeholder")
+	}
 	s := o.Str()
 	if o.IsASCII() {
 		return s[start:end]
@@ -263,6 +293,9 @@ func (o *Object) Substring(start, end int) wtf8.String {
 // UnitIndexOf returns the index in code units of the first occurrence of sub in the string o
 // at or after from, or -1. poll, which may be nil, is called now and then during a long search.
 func (o *Object) UnitIndexOf(sub wtf8.String, from int, poll func()) int {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: UnitIndexOf on non-string or short-string placeholder")
+	}
 	s := o.Str()
 	n := o.StringLength()
 	if from > n {
@@ -296,6 +329,9 @@ func (o *Object) UnitIndexOf(sub wtf8.String, from int, poll func()) int {
 // UnitLastIndexOf returns the index in code units of the last occurrence of sub in the string o
 // that starts at or before from, or -1. poll is as for [Object.UnitIndexOf].
 func (o *Object) UnitLastIndexOf(sub wtf8.String, from int, poll func()) int {
+	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
+		panic("storage: UnitLastIndexOf on non-string or short-string placeholder")
+	}
 	n := o.StringLength()
 	subLen := wtf8.Len(sub)
 	from = min(from, n-subLen)

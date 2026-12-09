@@ -150,7 +150,7 @@ func (sp *Space) QueryStringKey(o *Object) QueryKey {
 	if o.flags&ObjInterned != 0 {
 		return QueryKey{key: o}
 	}
-	if k, ok := o.ExtObject(); ok {
+	if k, ok := o.CachedKey(); ok {
 		return QueryKey{key: k}
 	}
 	if k := sp.lookupInterned(c); k != nil {

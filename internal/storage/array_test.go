@@ -378,9 +378,9 @@ func TestJoinPackedNumbers(t *testing.T) {
 			ints[i] = int32(i - 5)
 		}
 		a := r.newPackedIntArray(ints)
-		v, ok, overflow := r.JoinStrings(a, 200, ",")
-		if !ok || overflow || !v.IsString() {
-			t.Fatalf("JoinStrings packedInts failed: ok=%t overflow=%t", ok, overflow)
+		v, res := r.JoinStrings(a, 200, ",")
+		if res != FastOK || !v.IsString() {
+			t.Fatalf("JoinStrings packedInts failed: res=%v", res)
 		}
 		if !v.IsASCII() {
 			t.Fatal("joined packedInts string missing ASCII flag")
@@ -392,9 +392,9 @@ func TestJoinPackedNumbers(t *testing.T) {
 
 	t.Run("packedNums_special_values", func(t *testing.T) {
 		a := r.newPackedNumArray([]float64{math.Copysign(0, -1), 1.5, math.NaN(), math.Inf(1), math.Inf(-1)})
-		v, ok, overflow := r.JoinStrings(a, 5, "|")
-		if !ok || overflow || string(v.Str()) != "0|1.5|NaN|Infinity|-Infinity" {
-			t.Fatalf("got %q ok=%t overflow=%t", v.Str(), ok, overflow)
+		v, res := r.JoinStrings(a, 5, "|")
+		if res != FastOK || string(v.Str()) != "0|1.5|NaN|Infinity|-Infinity" {
+			t.Fatalf("got %q res=%v", v.Str(), res)
 		}
 		if !v.IsASCII() {
 			t.Fatal("joined packedNums string missing ASCII flag")
@@ -403,16 +403,16 @@ func TestJoinPackedNumbers(t *testing.T) {
 
 	t.Run("empty_packed", func(t *testing.T) {
 		a := r.newPackedIntArray(nil)
-		v, ok, overflow := r.JoinStrings(a, 0, ",")
-		if !ok || overflow || string(v.Str()) != "" {
-			t.Fatalf("got %q ok=%t overflow=%t", v.Str(), ok, overflow)
+		v, res := r.JoinStrings(a, 0, ",")
+		if res != FastOK || string(v.Str()) != "" {
+			t.Fatalf("got %q res=%v", v.Str(), res)
 		}
 	})
 
 	t.Run("non_ascii_sep_declined", func(t *testing.T) {
 		a := r.newPackedIntArray([]int32{1, 2, 3})
-		if _, ok, overflow := r.JoinStrings(a, 3, "・"); ok || overflow {
-			t.Fatalf("expected non-ASCII sep to decline: ok=%t overflow=%t", ok, overflow)
+		if _, res := r.JoinStrings(a, 3, "・"); res != FastDeclined {
+			t.Fatalf("expected non-ASCII sep to decline: res=%v", res)
 		}
 	})
 
@@ -424,9 +424,9 @@ func TestJoinPackedNumbers(t *testing.T) {
 			elems[i] = chunk
 		}
 		a := r.NewArray(elems)
-		_, ok, overflow := r.JoinStrings(a, int64(count), "")
-		if ok || !overflow {
-			t.Errorf("JoinStrings overflow: got ok=%t overflow=%t, want false, true", ok, overflow)
+		_, res := r.JoinStrings(a, int64(count), "")
+		if res != FastOverflow {
+			t.Errorf("JoinStrings overflow: got res=%v, want FastOverflow", res)
 		}
 	})
 
@@ -487,7 +487,7 @@ func TestJoinPackedNumbers(t *testing.T) {
 				t.Fatalf("recover = %#v, want InterruptSignal(%v)", rec, cause)
 			}
 		}()
-		_, _, _ = r2.JoinStrings(a, int64(2*PollInterval), ",")
+		_, _ = r2.JoinStrings(a, int64(2*PollInterval), ",")
 		t.Fatal("JoinStrings did not poll for interruption")
 	})
 }
@@ -512,25 +512,25 @@ func TestAppendPackedJSONNumbersOverflow(t *testing.T) {
 
 	t.Run("upfront_overflow", func(t *testing.T) {
 		a := r.newPackedIntArray([]int32{1, 2, 3, 4})
-		_, ok, overflow := r.appendPackedJSONNumbers([]byte{'['}, a, 4, 7)
-		if !ok || !overflow {
-			t.Errorf("ok=%t overflow=%t, want true/true", ok, overflow)
+		_, res := r.appendPackedJSONNumbers([]byte{'['}, a, 4, 7)
+		if res != FastOverflow {
+			t.Errorf("res=%v, want FastOverflow", res)
 		}
 	})
 
 	t.Run("in_loop_overflow", func(t *testing.T) {
 		a := r.newPackedIntArray([]int32{1000, 2000, 3000})
-		_, ok, overflow := r.appendPackedJSONNumbers([]byte{'['}, a, 3, 10)
-		if !ok || !overflow {
-			t.Errorf("ok=%t overflow=%t, want true/true", ok, overflow)
+		_, res := r.appendPackedJSONNumbers([]byte{'['}, a, 3, 10)
+		if res != FastOverflow {
+			t.Errorf("res=%v, want FastOverflow", res)
 		}
 	})
 
 	t.Run("length_mismatch_declined", func(t *testing.T) {
 		a := r.newPackedIntArray([]int32{1, 2})
-		_, ok, overflow := r.AppendPackedJSONNumbers(nil, a, 3)
-		if ok || overflow {
-			t.Errorf("ok=%t overflow=%t, want false/false", ok, overflow)
+		_, res := r.AppendPackedJSONNumbers(nil, a, 3)
+		if res != FastDeclined {
+			t.Errorf("res=%v, want FastDeclined", res)
 		}
 	})
 }

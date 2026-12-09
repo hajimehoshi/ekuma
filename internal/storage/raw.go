@@ -20,16 +20,16 @@ func (r Raw) ElemsShared() bool {
 	return r.o.pinned&SharedElems != 0
 }
 
-// ElemCount returns the number of boxed elements.
-func (r Raw) ElemCount() int {
+// BoxedElemCount returns the number of boxed elements, or 0 for packed arrays.
+func (r Raw) BoxedElemCount() int {
 	if r.o.pinned&PackedMask != 0 {
 		return 0
 	}
 	return len(r.o.elems)
 }
 
-// ElemRoom returns the capacity of the boxed elements.
-func (r Raw) ElemRoom() int {
+// BoxedElemRoom returns the capacity of the boxed elements, or 0 for packed arrays.
+func (r Raw) BoxedElemRoom() int {
 	if r.o.pinned&PackedMask != 0 {
 		return 0
 	}
@@ -102,6 +102,9 @@ func (r Raw) NumRoom() int {
 
 // Nums returns the packed float64 elements, which the caller must not change.
 func (r Raw) Nums() []float64 {
+	if ValidateExec && !r.o.HasProperties() {
+		panic("storage: Raw.Nums on non-object")
+	}
 	if r.o.pinned&PackedNums == 0 {
 		return nil
 	}
@@ -110,16 +113,16 @@ func (r Raw) Nums() []float64 {
 
 // SetNum sets the packed float64 element at i.
 func (r Raw) SetNum(i int, n float64) {
-	if ValidateExec && r.o.pinned&PackedNums == 0 {
-		panic("storage: writing packed element on a boxed array")
+	if ValidateExec && (!r.o.HasProperties() || r.o.pinned&PackedNums == 0) {
+		panic("storage: writing packed element on a boxed array or non-object")
 	}
 	(*r.o.nums())[i] = n
 }
 
 // ExtendNums sets the number of packed float64 elements within their existing capacity.
 func (r Raw) ExtendNums(n int) {
-	if ValidateExec && r.o.pinned&PackedNums == 0 {
-		panic("storage: extending packed storage on a boxed array")
+	if ValidateExec && (!r.o.HasProperties() || r.o.pinned&PackedNums == 0) {
+		panic("storage: extending packed storage on a boxed array or non-object")
 	}
 	p := r.o.nums()
 	*p = (*p)[:n]
@@ -127,6 +130,9 @@ func (r Raw) ExtendNums(n int) {
 
 // Ints returns the packed int32 elements, which the caller must not change.
 func (r Raw) Ints() []int32 {
+	if ValidateExec && !r.o.HasProperties() {
+		panic("storage: Raw.Ints on non-object")
+	}
 	if r.o.pinned&PackedInts == 0 {
 		return nil
 	}
@@ -135,24 +141,24 @@ func (r Raw) Ints() []int32 {
 
 // Int returns the packed int32 element at i.
 func (r Raw) Int(i int) int32 {
-	if ValidateExec && r.o.pinned&PackedInts == 0 {
-		panic("storage: reading packed int element on a non-int array")
+	if ValidateExec && (!r.o.HasProperties() || r.o.pinned&PackedInts == 0) {
+		panic("storage: reading packed int element on a non-int array or non-object")
 	}
 	return (*r.o.ints())[i]
 }
 
 // SetInt sets the packed int32 element at i.
 func (r Raw) SetInt(i int, v int32) {
-	if ValidateExec && r.o.pinned&PackedInts == 0 {
-		panic("storage: writing packed int element on a non-int array")
+	if ValidateExec && (!r.o.HasProperties() || r.o.pinned&PackedInts == 0) {
+		panic("storage: writing packed int element on a non-int array or non-object")
 	}
 	(*r.o.ints())[i] = v
 }
 
 // ExtendInts sets the number of packed int32 elements within their existing capacity.
 func (r Raw) ExtendInts(n int) {
-	if ValidateExec && r.o.pinned&PackedInts == 0 {
-		panic("storage: extending packed int storage on a non-int array")
+	if ValidateExec && (!r.o.HasProperties() || r.o.pinned&PackedInts == 0) {
+		panic("storage: extending packed int storage on a non-int array or non-object")
 	}
 	p := r.o.ints()
 	*p = (*p)[:n]
@@ -161,6 +167,9 @@ func (r Raw) ExtendInts(n int) {
 // SlotCount returns the number of slots. Only meaningful on non-array, non-overflowed objects
 // when checked against [Raw.SlotRoom].
 func (r Raw) SlotCount() int {
+	if ValidateExec && (!r.o.HasProperties() || r.o.kind == KindArray) {
+		panic("storage: Raw.SlotCount on array or non-object")
+	}
 	return int(uint16(r.o.length))
 }
 

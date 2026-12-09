@@ -76,7 +76,10 @@ func mappedParam(o *storage.Object, i uint32) *storage.Upvalue {
 func (cx *ExecutionContext) defineMappedArgument(o *storage.Object, i uint32, u *storage.Upvalue, d storage.PropDesc) bool {
 	m := o.ExtState().(*argumentsMap)
 	// The ordinary definition validates against the value in the slot.
-	p, _ := o.Shape().Lookup(cx.IndexName(i))
+	p, ok := o.Shape().Lookup(cx.IndexName(i))
+	if validateExec && !ok {
+		panic("engine: mapped argument missing from shape")
+	}
 	o.StoreMapped(p, u.Get())
 	readOnly := d.HasFalse(storage.HasWritable, storage.FlagWritable)
 	if d.IsData() && !d.HasField(storage.HasValue) && readOnly {
@@ -105,7 +108,11 @@ func (cx *ExecutionContext) defineMappedArgument(o *storage.Object, i uint32, u 
 // which is mapped to a parameter.
 func (cx *ExecutionContext) deleteMappedArgument(o *storage.Object, i uint32) bool {
 	key := cx.IndexName(i)
-	if p, _ := o.Shape().Lookup(key); p.Flags()&storage.FlagConfigurable == 0 {
+	p, ok := o.Shape().Lookup(key)
+	if validateExec && !ok {
+		panic("engine: mapped argument missing from shape")
+	}
+	if p.Flags()&storage.FlagConfigurable == 0 {
 		return false
 	}
 	cx.Remove(o, key)

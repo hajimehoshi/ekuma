@@ -180,7 +180,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					}
 					j = int64(idx)
 				} else if k.IsString() {
-					if idx, ok := k.RawObject().KnownArrayIndex(); ok {
+					if idx, ok := k.KnownArrayIndex(); ok {
 						j = int64(idx)
 					} else if n := len(k.RawObject().Text()); n > 0 && n <= shortstrings.MaxBytes {
 						data := k.ShortStringBits()

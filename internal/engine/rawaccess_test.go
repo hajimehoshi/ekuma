@@ -33,7 +33,7 @@ var rawStoreCalls = map[string]map[string]int{
 }
 
 // rawLoadMethods are the other methods.
-var rawLoadMethods = []string{"Elem", "ElemCount", "ElemRoom", "ElemsShared", "Ext", "Int", "IsPacked", "IsPackedInts", "IsPackedNums", "NumCount", "NumRoom", "Slot", "SlotCount", "SlotRoom"}
+var rawLoadMethods = []string{"BoxedElemCount", "BoxedElemRoom", "Elem", "ElemsShared", "Ext", "Int", "IsPacked", "IsPackedInts", "IsPackedNums", "NumCount", "NumRoom", "Slot", "SlotCount", "SlotRoom"}
 
 // unguardedUses are the operations of storage that skip the checks of the property operations,
 // with the functions outside storage that use them and how often they do.
