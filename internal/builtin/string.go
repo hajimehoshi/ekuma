@@ -796,12 +796,10 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 		for uint32(len(out)) < limit {
 			idx := xstrings.Index(sStr[start:], sepStr, cx.Poll)
 			if idx < 0 {
-				piece := storage.DetachSlice(len(sStr), sStr[start:])
-				out = append(out, cx.NewString(piece))
+				out = append(out, cx.SliceString(s, sStr[start:]))
 				break
 			}
-			piece := storage.DetachSlice(len(sStr), sStr[start:start+idx])
-			out = append(out, cx.NewString(piece))
+			out = append(out, cx.SliceString(s, sStr[start:start+idx]))
 			pacer.Steps(cx, idx+sepBytes)
 			start += idx + sepBytes
 		}

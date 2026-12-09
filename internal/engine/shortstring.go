@@ -72,11 +72,7 @@ func (cx *ExecutionContext) TrimString(s storage.Value, start, end bool) storage
 	if len(trimmed) == len(text) {
 		return s
 	}
-	trimmed = storage.DetachSlice(len(text), trimmed)
-	if s.RawObject().IsASCII() {
-		return cx.NewASCIIString(trimmed)
-	}
-	return cx.NewString(trimmed)
+	return cx.SliceString(s, trimmed)
 }
 
 func (cx *ExecutionContext) trimShortString(s storage.Value, start, end bool) storage.Value {

@@ -931,13 +931,20 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 	}
 	for _, r := range results {
 		var matched wtf8.String
+		var matchedVal storage.Value
+		var matchedUnits int
 		var position int
 		var captures []storage.Value
 		var named storage.Value
 		if re := r.matcher; re != nil {
 			caps := capsBuf[r.capsStart:r.capsEnd]
 			position = caps[0]
-			matched = s.Substring(caps[0], caps[1])
+			matchedUnits = caps[1] - caps[0]
+			if functional {
+				matchedVal = cx.Substring(s, caps[0], caps[1])
+			} else {
+				matched = s.Substring(caps[0], caps[1])
+			}
 			n := len(caps)/2 - 1
 			captures = make([]storage.Value, n)
 			for i := range captures {
@@ -950,7 +957,9 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 		} else {
 			res := r.res
 			n := max(cx.LengthOfArrayLike(res)-1, 0)
-			matched = cx.ToString(cx.Get(res, storage.IndexKey(0)))
+			matchedVal = cx.ToStringValue(cx.Get(res, storage.IndexKey(0)))
+			matched = matchedVal.Str()
+			matchedUnits = matchedVal.StringLength()
 			p := cx.ToIntegerOrInfinity(cx.Get(res, storage.NamedKey(cx.Key(storage.KeyIndex))))
 			position = int(math.Max(math.Min(p, float64(length)), 0))
 			// The length is not trusted to allocate: the values are read one by one, which may throw.
@@ -976,7 +985,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			}
 			writeLimited(cx, &b, s.Substring(next, position))
 			writeSubstitution(cx, &b, matched, s, position, substCaptures{vals: captures}, named, template)
-			next = position + wtf8.Len(matched)
+			next = position + matchedUnits
 			continue
 		}
 		extra := 3
@@ -987,7 +996,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			cx.ThrowRangeError("too many arguments")
 		}
 		callArgs := make([]storage.Value, 0, len(captures)+extra)
-		callArgs = append(callArgs, cx.NewString(matched))
+		callArgs = append(callArgs, matchedVal)
 		callArgs = append(callArgs, captures...)
 		callArgs = append(callArgs, storage.Number(float64(position)), s)
 		if !named.IsUndefined() {
@@ -997,7 +1006,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 		if position >= next {
 			writeLimited(cx, &b, s.Substring(next, position))
 			writeLimited(cx, &b, replacement)
-			next = position + wtf8.Len(matched)
+			next = position + matchedUnits
 		}
 	}
 	if next >= length {

@@ -231,7 +231,7 @@ func (p *Parser) parseText(withRecords bool) (storage.Value, *Record) {
 			}
 			continue
 		case '"':
-			v = cx.NewString(storage.DetachSlice(len(src), p.parseString()))
+			v = cx.SliceStringFromLen(len(src), p.parseString())
 		case 't':
 			p.literal("true")
 			v = storage.True

@@ -540,6 +540,47 @@ func (r *RealmPart) substringASCII(sub wtf8.String, largeBacking bool) Value {
 	return v
 }
 
+func (r *RealmPart) sliceStringUnknown(piece wtf8.String, largeBacking bool) Value {
+	if len(piece) <= shortstrings.MaxBytes {
+		return r.NewString(piece)
+	}
+	if largeBacking {
+		if len(piece) <= maxDetachBytes {
+			return r.NewString(wtf8.Clone(piece))
+		}
+		v := r.NewString(piece)
+		v.o.flags |= objLargeBacking
+		return v
+	}
+	return r.NewString(piece)
+}
+
+// SliceString returns piece, a sub-slice of parent's text, as a string value.
+// parent must be a string.
+func (r *RealmPart) SliceString(parent Value, piece wtf8.String) Value {
+	if len(piece) <= shortstrings.MaxBytes {
+		return r.NewString(piece)
+	}
+	largeBacking := !parent.IsShortString() && (len(parent.o.Text()) >= minDetachParentBytes || parent.o.flags&objLargeBacking != 0)
+	if !parent.IsShortString() && parent.o.IsASCII() {
+		if largeBacking {
+			if len(piece) <= maxDetachBytes {
+				return r.newInlineASCIIString(piece)
+			}
+			v := r.newLongASCIIString(piece)
+			v.o.flags |= objLargeBacking
+			return v
+		}
+		return r.newLongASCIIString(piece)
+	}
+	return r.sliceStringUnknown(piece, largeBacking)
+}
+
+// SliceStringFromLen returns piece, a sub-slice of a string of byte length parentLen, as a string value.
+func (r *RealmPart) SliceStringFromLen(parentLen int, piece wtf8.String) Value {
+	return r.sliceStringUnknown(piece, parentLen >= minDetachParentBytes)
+}
+
 // Substring returns the code units of s from start up to end, which must be in range and in order.
 func (r *RealmPart) Substring(s Value, start, end int) Value {
 	if !s.IsShortString() {

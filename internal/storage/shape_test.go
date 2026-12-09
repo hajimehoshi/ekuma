@@ -126,3 +126,35 @@ func TestDetachSlice(t *testing.T) {
 		t.Errorf("DetachSlice(512, 24) allocs = %v, want 0", allocs)
 	}
 }
+
+var sliceValSink storage.Value
+
+func TestSliceStringLargeBacking(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	// Use non-ASCII strings so detaching (wtf8.Clone + textObject = 2 allocs) is
+	// distinguishable from sharing (textObject only = 1 alloc).
+	large := r.NewString(wtf8.String(strings.Repeat("é", 4096))) // 8192 bytes
+	midFromLarge := r.SliceString(large, large.Str()[:2000])
+	midStandalone := r.NewString(wtf8.String(strings.Repeat("é", 1000))) // 2000 bytes
+
+	if allocs := testing.AllocsPerRun(100, func() {
+		sliceValSink = r.Substring(midStandalone, 0, 50) // 100 bytes, not large backing
+	}); allocs != 1 {
+		t.Errorf("Substring(standalone 2000B, 100B) allocs = %v, want 1", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		sliceValSink = r.Substring(midFromLarge, 0, 50) // 100 bytes, inherits large backing
+	}); allocs != 2 {
+		t.Errorf("Substring(sliced-from-large 2000B, 100B) allocs = %v, want 2", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		sliceValSink = r.SliceString(midStandalone, midStandalone.Str()[:100])
+	}); allocs != 1 {
+		t.Errorf("SliceString(standalone 2000B, 100B) allocs = %v, want 1", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		sliceValSink = r.SliceString(midFromLarge, midFromLarge.Str()[:100])
+	}); allocs != 2 {
+		t.Errorf("SliceString(sliced-from-large 2000B, 100B) allocs = %v, want 2", allocs)
+	}
+}

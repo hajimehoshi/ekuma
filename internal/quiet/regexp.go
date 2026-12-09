@@ -63,7 +63,7 @@ func (q Context) LastMatchCapture(s storage.Value, caps []int, i int) storage.Va
 	if start.Byte == 0 && !start.Low && end.Byte == len(text) && !end.Low {
 		return s
 	}
-	return q.NewString(storage.DetachSlice(len(text), wtf8.Slice(text, start, end)))
+	return q.SliceString(s, wtf8.Slice(text, start, end))
 }
 
 // RecordRegExpMatch updates the legacy static properties of %RegExp% after a match of the RegExp

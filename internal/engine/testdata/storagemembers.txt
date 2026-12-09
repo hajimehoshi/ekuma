@@ -5,7 +5,6 @@ Bool
 CompareStrings
 CopyBufferBytes
 DataViewData
-DetachSlice
 DisposableStackState
 Element
 ElementBits
@@ -122,6 +121,8 @@ RealmPart.NewTypedArrayObject
 RealmPart.RecordRegExpOriginals
 RealmPart.SetIntrinsic
 RealmPart.SharedString
+RealmPart.SliceString
+RealmPart.SliceStringFromLen
 RealmPart.StringFromCodeUnits
 RealmPart.Substring
 RealmPart.UnitString

@@ -71,6 +71,11 @@ func (q Context) Substring(s storage.Value, start, end int) storage.Value {
 	return q.Realm.Substring(s, start, end)
 }
 
+// SliceString is [storage.RealmPart.SliceString].
+func (q Context) SliceString(parent storage.Value, piece wtf8.String) storage.Value {
+	return q.Realm.SliceString(parent, piece)
+}
+
 // CreationContext returns the quiet context of the creation realm of o.
 func CreationContext(o *storage.Object) Context {
 	return Context{
