@@ -58,9 +58,6 @@ type suite struct {
 
 	// chartFile is the filename of the suite's SVG chart.
 	chartFile string
-
-	// chartLimit is the highest ratio the chart can show, or zero to fit the results.
-	chartLimit float64
 }
 
 func (s suite) resultsPath(dir string) string {
@@ -69,12 +66,11 @@ func (s suite) resultsPath(dir string) string {
 
 var suites = []suite{
 	{
-		name:       "V8",
-		title:      "V8 benchmark suite v7",
-		benchtime:  "1s",
-		rounds:     5,
-		chartFile:  "v8-benchmark-suite-time.svg",
-		chartLimit: 12.5,
+		name:      "V8",
+		title:     "V8 benchmark suite v7",
+		benchtime: "1s",
+		rounds:    5,
+		chartFile: "v8-benchmark-suite-time.svg",
 	},
 	{
 		name:      "Micro",

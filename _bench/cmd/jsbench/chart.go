@@ -22,17 +22,21 @@ import (
 )
 
 type timeChart struct {
-	Title       string
-	Measurement string
-	Height      int
-	PlotStartX  int
-	PlotEndX    int
-	PlotStartY  int
-	PlotEndY    int
-	TickLabelY  int
-	Ticks       []timeTick
-	Bars        []timeBar
-	HasOverflow bool
+	Title        string
+	Measurement  string
+	Height       int
+	EngineX      int
+	ModeY        float64
+	ModeFontSize int
+	PlotStartX   int
+	PlotEndX     int
+	PlotStartY   int
+	PlotEndY     int
+	TickLabelY   int
+	ArrowSize    int
+	Ticks        []timeTick
+	Bars         []timeBar
+	HasOverflow  bool
 }
 
 type timeTick struct {
@@ -41,53 +45,67 @@ type timeTick struct {
 }
 
 type timeBar struct {
-	Y          int
-	Name       string
-	ModeSuffix string
-	Width      float64
-	Ratio      float64
-	Label      string
-	Baseline   bool
-	Overflow   bool
+	Y            int
+	Name         string
+	NameY        float64
+	NameFontSize int
+	Mode         string
+	Width        float64
+	Ratio        float64
+	Label        string
+	LabelX       float64
+	Baseline     bool
+	Overflow     bool
 }
 
 func (r *results) timeChart(s suite, engines []string) timeChart {
 	const (
-		plotStart = 184
-		plotEnd   = 576
-		plotWidth = plotEnd - plotStart
-		rowHeight = 23
+		labelGap           = 8
+		plotStart          = 184
+		plotEnd            = 576
+		plotWidth          = plotEnd - plotStart
+		rowHeight          = 28
+		engineFontSize     = 14
+		modeEngineFontSize = 13
+		modeFontSize       = 10
+		labelLineGap       = 2
+		labelOffsetY       = -1
+		axisMax            = 15
+		tickStep           = 5
+		arrowSize          = 9
 	)
 	measurement := measuredOn(r)
 	plotStartY := 104
 	if measurement != "" {
 		plotStartY += 24
 	}
-	firstRowY := plotStartY + 14
 	chart := timeChart{
-		Title:       s.title,
-		Measurement: measurement,
-		PlotStartX:  plotStart,
-		PlotEndX:    plotEnd,
-		PlotStartY:  plotStartY,
-		PlotEndY:    firstRowY + rowHeight*len(engines) - rowHeight/2,
-		TickLabelY:  plotStartY - 9,
+		Title:        s.title,
+		Measurement:  measurement,
+		EngineX:      plotStart - labelGap,
+		ModeY:        labelOffsetY + (modeEngineFontSize+labelLineGap)/2.0,
+		ModeFontSize: modeFontSize,
+		PlotStartX:   plotStart,
+		PlotEndX:     plotEnd,
+		PlotStartY:   plotStartY,
+		TickLabelY:   plotStartY - 9,
+		ArrowSize:    arrowSize,
 	}
-	chart.Height = chart.PlotEndY + 15
-	maxRatio := 1.0
 	var missing []timeBar
 	for _, engine := range engines {
 		bar := timeBar{
-			Name:     engineTitles[engine],
-			Label:    "n/a",
-			Baseline: engine == comparison.Baseline,
+			Name:         engineTitles[engine],
+			NameY:        labelOffsetY,
+			NameFontSize: engineFontSize,
+			Label:        "n/a",
+			Baseline:     engine == comparison.Baseline,
 		}
-		for _, suffix := range []string{"(JIT)", "(interpreter)"} {
-			if name, ok := strings.CutSuffix(bar.Name, " "+suffix); ok {
-				bar.Name = name
-				bar.ModeSuffix = suffix
-				break
-			}
+		if name, ok := strings.CutSuffix(bar.Name, " (interpreter)"); ok {
+			bar.Name = name
+			bar.Mode = "Interpreter"
+		} else if name, ok := strings.CutSuffix(bar.Name, " (JIT)"); ok {
+			bar.Name = name
+			bar.Mode = "JIT"
 		}
 		ratio, paired := r.geomean(engine)
 		if paired == 0 || ratio <= 0 || math.IsNaN(ratio) || math.IsInf(ratio, 0) {
@@ -99,7 +117,6 @@ func (r *results) timeChart(s suite, engines []string) timeChart {
 		if paired < len(r.benchmarks) {
 			bar.Label += fmt.Sprintf(" (%d/%d)", paired, len(r.benchmarks))
 		}
-		maxRatio = max(maxRatio, ratio)
 		chart.Bars = append(chart.Bars, bar)
 	}
 	slices.SortStableFunc(chart.Bars, func(a, b timeBar) int {
@@ -107,41 +124,37 @@ func (r *results) timeChart(s suite, engines []string) timeChart {
 	})
 	chart.Bars = append(chart.Bars, missing...)
 
-	axisLimit := math.Inf(1)
-	if s.chartLimit > 0 {
-		axisLimit = s.chartLimit
-	}
-	step := timeTickSpacing(min(maxRatio, axisLimit))
-	intervals := min(math.Ceil(maxRatio/step), axisLimit/step)
-	for tick := range int(intervals) + 1 {
+	for tick := range axisMax/tickStep + 1 {
+		ratio := tick * tickStep
 		chart.Ticks = append(chart.Ticks, timeTick{
-			X:     plotStart + float64(tick)*plotWidth/intervals,
-			Label: strconv.FormatFloat(float64(tick)*step, 'g', 3, 64) + "×",
+			X:     plotStart + float64(ratio)*plotWidth/axisMax,
+			Label: strconv.Itoa(ratio) + "×",
 		})
 	}
+	rowTop := plotStartY + 3
 	for i := range chart.Bars {
 		bar := &chart.Bars[i]
-		bar.Y = firstRowY + i*rowHeight
-		bar.Width = min(bar.Ratio/step, intervals) * plotWidth / intervals
-		bar.Overflow = bar.Ratio > axisLimit
+		bar.Y = rowTop + rowHeight/2
+		rowTop += rowHeight
+		if bar.Mode != "" {
+			// Keep the label offset relative to the midpoint of the two lines.
+			bar.NameFontSize = modeEngineFontSize
+			bar.NameY -= (modeFontSize + labelLineGap) / 2.0
+		}
+		bar.Width = min(bar.Ratio, axisMax) * plotWidth / axisMax
+		bar.LabelX = plotStart + bar.Width + labelGap
+		bar.Overflow = bar.Ratio > axisMax
+		if bar.Overflow {
+			bar.LabelX += arrowSize
+		}
 		chart.HasOverflow = chart.HasOverflow || bar.Overflow
 	}
+	chart.PlotEndY = rowTop
+	chart.Height = chart.PlotEndY + 15
 	if chart.HasOverflow {
 		chart.Height += 24
 	}
 	return chart
-}
-
-// timeTickSpacing rounds the interval up to a readable increment.
-func timeTickSpacing(maxRatio float64) float64 {
-	interval := maxRatio / 5
-	decade := math.Pow10(int(math.Floor(math.Log10(interval))))
-	for _, multiplier := range []float64{1, 2, 2.5, 5} {
-		if step := multiplier * decade; step >= interval {
-			return step
-		}
-	}
-	return 10 * decade
 }
 
 type chartImage struct {
@@ -215,20 +228,23 @@ var timeChartTemplate = template.Must(template.New("time chart").Parse(`<svg xml
     {{- end}}
     {{- range .Bars}}
     <g transform="translate(0 {{.Y}})"{{if .Baseline}} font-weight="700"{{end}}>
-      <text x="24" y="0" dy="0.35em">{{.Name}}{{with .ModeSuffix}} <tspan fill="#475569" font-size="13">{{.}}</tspan>{{end}}</text>
+      <text x="{{$.EngineX}}" y="{{.NameY}}" dominant-baseline="central" text-anchor="end" font-size="{{.NameFontSize}}">{{.Name}}</text>
+      {{- with .Mode}}
+      <text x="{{$.EngineX}}" y="{{$.ModeY}}" dominant-baseline="central" text-anchor="end" fill="#64748b" font-size="{{$.ModeFontSize}}">{{.}}</text>
+      {{- end}}
       {{- if .Ratio}}
       <g fill="{{if .Baseline}}#1677ff{{else}}#72869f{{end}}">
         <rect x="{{$.PlotStartX}}" y="-6" width="{{printf "%.2f" .Width}}" height="12" />
         {{- if .Overflow}}
-        <path d="M0 -9 L9 0 L0 9 Z" transform="translate({{$.PlotEndX}} 0)" />
+        <path d="M0 -{{$.ArrowSize}} L{{$.ArrowSize}} 0 L0 {{$.ArrowSize}} Z" transform="translate({{$.PlotEndX}} 0)" />
         {{- end}}
       </g>
       {{- end}}
-      <text x="598" y="0" dy="0.35em" font-size="13"{{if not .Ratio}} fill="#475569"{{end}}>{{.Label}}</text>
+      <text x="{{printf "%.2f" .LabelX}}" y="0" dy="0.35em" font-size="13" paint-order="stroke" stroke="#f8fafc" stroke-width="3" stroke-linejoin="round"{{if not .Ratio}} fill="#475569"{{end}}>{{.Label}}</text>
     </g>
     {{- end}}
     {{- if .HasOverflow}}
-    <text x="24" y="{{.PlotEndY}}" dy="23" fill="#475569" font-size="13">An arrow marks a time beyond the axis limit.</text>
+    <text x="696" y="{{.PlotEndY}}" dy="23" text-anchor="end" fill="#475569" font-size="13">An arrow marks a time beyond the axis limit.</text>
     {{- end}}
   </g>
 </svg>
