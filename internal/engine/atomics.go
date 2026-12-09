@@ -255,6 +255,7 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 					if async {
 						cx.mailbox.abort(w)
 					}
+					// Forward the notification to whichever waiter is currently first on byteIndex.
 					cx.notifyBlockWaiters(blk, byteIndex, 1)
 				}
 			}()
@@ -350,6 +351,7 @@ func (cx *ExecutionContext) suspend(w *waiter, byteIndex int, deadline time.Time
 				var ok bool
 				defer func() {
 					if !ok && !unlist(w) {
+						// Forward the notification to whichever waiter is currently first on byteIndex.
 						cx.notifyBlockWaiters(w.Data.block, byteIndex, 1)
 					}
 				}()
