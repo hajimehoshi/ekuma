@@ -26,7 +26,8 @@ type timeChart struct {
 	Measurement  string
 	Height       int
 	EngineX      int
-	ModeY        float64
+	ModeGap      int
+	LabelY       int
 	ModeFontSize int
 	PlotStartX   int
 	PlotEndX     int
@@ -45,34 +46,30 @@ type timeTick struct {
 }
 
 type timeBar struct {
-	Y            int
-	Name         string
-	NameY        float64
-	NameFontSize int
-	Mode         string
-	Width        float64
-	Ratio        float64
-	Label        string
-	LabelX       float64
-	Baseline     bool
-	Overflow     bool
+	Y        int
+	Name     string
+	Mode     string
+	Width    float64
+	Ratio    float64
+	Label    string
+	LabelX   float64
+	Baseline bool
+	Overflow bool
 }
 
 func (r *results) timeChart(s suite, engines []string) timeChart {
 	const (
-		labelGap           = 8
-		plotStart          = 184
-		plotEnd            = 576
-		plotWidth          = plotEnd - plotStart
-		rowHeight          = 28
-		engineFontSize     = 14
-		modeEngineFontSize = 13
-		modeFontSize       = 10
-		labelLineGap       = 2
-		labelOffsetY       = -1
-		axisMax            = 15
-		tickStep           = 5
-		arrowSize          = 9
+		labelGap       = 8
+		modeGap        = 4
+		plotStart      = 184
+		plotEnd        = 576
+		plotWidth      = plotEnd - plotStart
+		rowHeight      = 28
+		modeFontSize   = 10
+		labelBaselineY = 4
+		axisMax        = 15
+		tickStep       = 5
+		arrowSize      = 9
 	)
 	measurement := measuredOn(r)
 	plotStartY := 104
@@ -83,7 +80,8 @@ func (r *results) timeChart(s suite, engines []string) timeChart {
 		Title:        s.title,
 		Measurement:  measurement,
 		EngineX:      plotStart - labelGap,
-		ModeY:        labelOffsetY + (modeEngineFontSize+labelLineGap)/2.0,
+		ModeGap:      modeGap,
+		LabelY:       labelBaselineY,
 		ModeFontSize: modeFontSize,
 		PlotStartX:   plotStart,
 		PlotEndX:     plotEnd,
@@ -94,15 +92,13 @@ func (r *results) timeChart(s suite, engines []string) timeChart {
 	var missing []timeBar
 	for _, engine := range engines {
 		bar := timeBar{
-			Name:         engineTitles[engine],
-			NameY:        labelOffsetY,
-			NameFontSize: engineFontSize,
-			Label:        "n/a",
-			Baseline:     engine == comparison.Baseline,
+			Name:     engineTitles[engine],
+			Label:    "n/a",
+			Baseline: engine == comparison.Baseline,
 		}
 		if name, ok := strings.CutSuffix(bar.Name, " (interpreter)"); ok {
 			bar.Name = name
-			bar.Mode = "Interpreter"
+			bar.Mode = "Interp."
 		} else if name, ok := strings.CutSuffix(bar.Name, " (JIT)"); ok {
 			bar.Name = name
 			bar.Mode = "JIT"
@@ -136,11 +132,6 @@ func (r *results) timeChart(s suite, engines []string) timeChart {
 		bar := &chart.Bars[i]
 		bar.Y = rowTop + rowHeight/2
 		rowTop += rowHeight
-		if bar.Mode != "" {
-			// Keep the label offset relative to the midpoint of the two lines.
-			bar.NameFontSize = modeEngineFontSize
-			bar.NameY -= (modeFontSize + labelLineGap) / 2.0
-		}
 		bar.Width = min(bar.Ratio, axisMax) * plotWidth / axisMax
 		bar.LabelX = plotStart + bar.Width + labelGap
 		bar.Overflow = bar.Ratio > axisMax
@@ -228,10 +219,7 @@ var timeChartTemplate = template.Must(template.New("time chart").Parse(`<svg xml
     {{- end}}
     {{- range .Bars}}
     <g transform="translate(0 {{.Y}})"{{if .Baseline}} font-weight="700"{{end}}>
-      <text x="{{$.EngineX}}" y="{{.NameY}}" dominant-baseline="central" text-anchor="end" font-size="{{.NameFontSize}}">{{.Name}}</text>
-      {{- with .Mode}}
-      <text x="{{$.EngineX}}" y="{{$.ModeY}}" dominant-baseline="central" text-anchor="end" fill="#64748b" font-size="{{$.ModeFontSize}}">{{.}}</text>
-      {{- end}}
+      <text x="{{$.EngineX}}" y="{{$.LabelY}}" dominant-baseline="alphabetic" text-anchor="end">{{.Name}}{{with .Mode}}<tspan dx="{{$.ModeGap}}" alignment-baseline="alphabetic" fill="#64748b" font-size="{{$.ModeFontSize}}">{{.}}</tspan>{{end}}</text>
       {{- if .Ratio}}
       <g fill="{{if .Baseline}}#1677ff{{else}}#72869f{{end}}">
         <rect x="{{$.PlotStartX}}" y="-6" width="{{printf "%.2f" .Width}}" height="12" />
