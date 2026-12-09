@@ -145,8 +145,8 @@ func skipNumber(s wtf8.String, i int, poll func()) (int, bool) {
 	return i, true
 }
 
-// scanStep is the number of bytes of a long number that ScanNumber scans between two calls of
-// its poll function.
+// scanStep is the number of bytes that a scan of a long token or run of white space covers
+// between two calls of its poll function.
 const scanStep = 1 << 16
 
 // skipDigits returns the end of the run of digits in s from i, calling poll between the steps of

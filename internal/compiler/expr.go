@@ -2225,7 +2225,8 @@ func namedProperties(n *ast.ObjectLit) int {
 }
 
 // objectLitFused compiles n into a single OpNewObjectLit when n has 1-4 distinct static data
-// properties (no computed keys, getters/setters, __proto__, array indices, or duplicate keys).
+// properties (no computed keys, getters/setters, __proto__, keys that start with a digit, or
+// duplicate keys).
 func (f *fn) objectLitFused(n *ast.ObjectLit, dst int32) bool {
 	if len(n.Properties) == 0 || len(n.Properties) > 4 {
 		return false

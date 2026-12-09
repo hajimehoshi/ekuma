@@ -106,9 +106,8 @@ func storeGenerator(k generatorKey, g *generator) *generator {
 }
 
 // generatorFor returns the generator of the available locale tag t for the calendar cal.
-// Its construction depends only on t's base name, effective region, and "hc" and "nu"
-// Unicode extension keywords.
 func generatorFor(t locale.Tag, cal string) *generator {
+	// Construction depends only on t's base name, effective region, and "hc" and "nu" keywords.
 	k := makeGeneratorKey(t, cal)
 	if g, ok := lookupGenerator(k); ok {
 		return g

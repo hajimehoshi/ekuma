@@ -458,8 +458,7 @@ func copyConverted(dst []byte, to element.Type, src []byte, from element.Type, n
 }
 
 // storePlainArrayElements copies the n elements of the plain dense array src into the newly
-// created non-BigInt typed array o (with state t), snapshotting any remaining elements before
-// running user-observable conversions when a non-number element is encountered.
+// created non-BigInt typed array o (with state t).
 func storePlainArrayElements(cx *engine.ExecutionContext, o *storage.Object, t *storage.TypedArray, src *storage.Object, n int) {
 	i := storeNumbers(cx, t, 0, src, n)
 	if i >= n {
@@ -469,6 +468,7 @@ func storePlainArrayElements(cx *engine.ExecutionContext, o *storage.Object, t *
 		storeAt(cx, o, t, i, getAt(cx, src, int64(i)))
 		return
 	}
+	// Snapshot the remaining elements before user-observable conversions can mutate src.
 	rem := make([]storage.Value, n-i)
 	for j := i; j < n; j++ {
 		cx.PollAt(int64(j))
@@ -1639,8 +1639,9 @@ func setTypedArrayFrom(cx *engine.ExecutionContext, target *storage.Object, t *s
 		if typ.IsBigInt() != srcType.IsBigInt() {
 			cx.ThrowTypeError("cannot mix BigInt and other types, use explicit conversions")
 		}
-		// A shared source is copied directly to a target that is not shared, without the copy that
-		// elementsOf makes. Host-backed buffers have a detach key and may alias the same Go slice.
+		// Same-type copies run directly when the views may share bytes (including host-backed
+		// buffers with detach keys, which may alias the same Go slice) or when a shared source
+		// goes to an unshared target.
 		from, to := src.ArrayBuffer(), t.ArrayBuffer()
 		mayAlias := from.SameDataBlock(to) || from.HasDetachKey() && to.HasDetachKey()
 		if srcType == typ && (mayAlias || from.IsShared() && !to.IsShared()) {

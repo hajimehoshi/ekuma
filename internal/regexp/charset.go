@@ -188,8 +188,7 @@ var (
 // simple case folding, and the other mode, which uses the upper case mapping.
 
 // noUpperSingle holds the characters whose full upper case mapping has more than one
-// character, although their simple mapping is another single character.
-// Canonicalize leaves them unchanged.
+// character, whatever their simple mapping is. Canonicalize leaves them unchanged.
 var noUpperSingle = charSet{
 	0x1F80, 0x1FAF,
 	0x1FB3, 0x1FB3,

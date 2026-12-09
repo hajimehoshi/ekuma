@@ -17,7 +17,7 @@ import (
 // ErrStackOverflow is panicked by [Matcher] when its backtracking stack exceeds the limit.
 var ErrStackOverflow = errors.New("regexp: backtrack stack overflow")
 
-// defaultMaxStack is the maximum number of backtracking stack frames (48 MiB at 24 B/frame).
+// defaultMaxStack is the maximum number of backtracking stack frames.
 const defaultMaxStack = 2 << 20
 
 // Positions.

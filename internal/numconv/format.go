@@ -196,8 +196,8 @@ func appendExponentialFast(b []byte, n float64, f int) ([]byte, bool) {
 }
 
 // significand returns |n| rounded to p significant digits with ties away from zero, as the digits d
-// (10^(p-1) <= d < 10^p) and the decimal exponent e of the first digit. It reports false when n is
-// 0, when its integer part or the bits of its fraction do not fit in 64 bits, or when p > 19.
+// (10^(p-1) <= d < 10^p) and the decimal exponent e of the first digit. It reports false when the
+// digits cannot be produced exactly in 64-bit arithmetic.
 func significand(n float64, p int) (d uint64, e int, ok bool) {
 	i, f, s, ok := fixedPoint(math.Abs(n))
 	if !ok {
