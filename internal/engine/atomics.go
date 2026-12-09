@@ -65,6 +65,10 @@ type waiterData struct {
 	// resolve job re-queued into the mailbox settles with "timed-out".
 	timedOut bool
 
+	// aborted is set under the agent's mailbox mutex if a panicking wait discards the waiter
+	// before registering it, so a concurrent post ignores it.
+	aborted bool
+
 	// seq orders the waiters with the same deadline by their creation.
 	seq uint64
 
@@ -154,11 +158,31 @@ func (m *mailbox) poke() {
 	}
 }
 
-func (m *mailbox) add(w *waiter) {
+func (m *mailbox) add(w *waiter) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if w.Data.aborted {
+		return false
+	}
 	m.notified = append(m.notified, w)
 	m.count.Store(int32(len(m.notified)))
+	return true
+}
+
+// abort marks w as discarded and removes it from the mailbox if it was already posted.
+func (m *mailbox) abort(w *waiter) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w.Data.aborted = true
+	for i, queued := range m.notified {
+		if queued == w {
+			copy(m.notified[i:], m.notified[i+1:])
+			m.notified[len(m.notified)-1] = nil
+			m.notified = m.notified[:len(m.notified)-1]
+			m.count.Store(int32(len(m.notified)))
+			return
+		}
+	}
 }
 
 // take removes and returns the notified waiters.
@@ -227,8 +251,11 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 		func() {
 			var ok bool
 			defer func() {
-				if !ok {
-					unlist(w)
+				if !ok && !unlist(w) {
+					if async {
+						cx.mailbox.abort(w)
+					}
+					cx.notifyBlockWaiters(blk, byteIndex, 1)
 				}
 			}()
 			now = cx.Now()
@@ -340,7 +367,11 @@ func (cx *ExecutionContext) suspend(w *waiter, deadline time.Time, waitDuration 
 // shared buffer b, which may belong to any agent: it notifies the first count waiters, and returns
 // how many it notified. count must not be negative and may be +Inf.
 func (cx *ExecutionContext) NotifyWaiters(b *storage.ArrayBuffer, byteIndex int, count float64) int {
-	ws := removeWaiters(b.SharedDataBlock(), byteIndex, count)
+	return cx.notifyBlockWaiters(b.SharedDataBlock(), byteIndex, count)
+}
+
+func (cx *ExecutionContext) notifyBlockWaiters(blk *storage.SharedDataBlock, byteIndex int, count float64) int {
+	ws := removeWaiters(blk, byteIndex, count)
 	for _, w := range ws {
 		switch {
 		case w.Data.done != nil:
@@ -357,8 +388,9 @@ func (cx *ExecutionContext) NotifyWaiters(b *storage.ArrayBuffer, byteIndex int,
 // post hands the waiter w of ag, which another agent notified, to ag. It may be called from any
 // goroutine.
 func (ag *agent) post(w *waiter) {
-	ag.mailbox.add(w)
-	ag.mailbox.poke()
+	if ag.mailbox.add(w) {
+		ag.mailbox.poke()
+	}
 }
 
 // resolveWaiter implements EnqueueResolveInAgentJob for the asynchronous waiter w of ag, which is
