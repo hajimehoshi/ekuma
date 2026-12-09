@@ -894,17 +894,15 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					o.Raw().SetSlot(int(e.Slot()), regs[rhsReg])
 					continue
 				}
-				if e.Kind() == storage.CacheAdd && o.HasProperties() && e.Epoch() == ag.ProtoEpoch() && o.Flags()&storage.ObjIsProto == 0 {
-					if room := o.Raw().SlotRoom(); room != 0 {
-						if n := o.Raw().SlotCount(); n < room {
-							if validateExec {
-								ag.active.checkAddHit(fp, pc-1, o, fp.Keys()[keyIdx], e.Next())
-							}
-							o.Raw().SetShape(e.Next())
-							o.Raw().ExtendSlots(n + 1)
-							o.Raw().SetSlot(n, regs[rhsReg])
-							continue
+				if e.Kind() == storage.CacheAdd && o.HasProperties() && o.Kind() != storage.KindArray && e.Epoch() == ag.ProtoEpoch() && o.Flags()&storage.ObjIsProto == 0 {
+					if n := o.Raw().SlotCount(); n < o.Raw().SlotRoom() {
+						if validateExec {
+							ag.active.checkAddHit(fp, pc-1, o, fp.Keys()[keyIdx], e.Next())
 						}
+						o.Raw().SetShape(e.Next())
+						o.Raw().ExtendSlots(n + 1)
+						o.Raw().SetSlot(n, regs[rhsReg])
+						continue
 					}
 				}
 			}
@@ -3015,17 +3013,15 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpDefineFieldK:
 			o := regs[i.A].RawObject()
-			if c := &fp.Caches()[i.B]; o.Shape() == c.Shape() && c.Kind() == storage.CacheAdd {
-				if room := o.Raw().SlotRoom(); room != 0 {
-					if n := o.Raw().SlotCount(); n < room {
-						if validateExec {
-							ag.active.checkDefineHit(fp, pc-1, o, fp.Keys()[i.B], c.Next())
-						}
-						o.Raw().SetShape(c.Next())
-						o.Raw().ExtendSlots(n + 1)
-						o.Raw().SetSlot(n, regs[i.C])
-						continue
+			if c := &fp.Caches()[i.B]; o.Shape() == c.Shape() && c.Kind() == storage.CacheAdd && o.Kind() != storage.KindArray {
+				if n := o.Raw().SlotCount(); n < o.Raw().SlotRoom() {
+					if validateExec {
+						ag.active.checkDefineHit(fp, pc-1, o, fp.Keys()[i.B], c.Next())
 					}
+					o.Raw().SetShape(c.Next())
+					o.Raw().ExtendSlots(n + 1)
+					o.Raw().SetSlot(n, regs[i.C])
+					continue
 				}
 			}
 		case bytecode.OpGetMethod, bytecode.OpCall, bytecode.OpCallUndef, bytecode.OpCallCall:
