@@ -1754,18 +1754,34 @@ func typedArraySubarray(cx *engine.ExecutionContext, this storage.Value, args []
 
 func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	o, _, n := validateTypedArray(cx, this, "%TypedArray%.prototype.toLocaleString")
+	overflow := n-1 > storage.MaxStringLength
 	b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
+	var length int64
 	for i := range n {
 		if i > 0 {
-			if !b.TryWriteString(",") {
+			if overflow {
+				if length >= int64(storage.MaxStringLength) {
+					cx.ThrowRangeError("invalid string length")
+				}
+				length++
+			} else if !b.TryWriteString(",") {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
 		if e := getAt(cx, o, int64(i)); !e.IsNullish() {
-			if !b.TryWriteString(cx.ToString(cx.CallValue(cx.GetV(e, cx.Key(storage.KeyToLocaleString)), e))) {
+			s := cx.ToString(cx.CallValue(cx.GetV(e, cx.Key(storage.KeyToLocaleString)), e))
+			if overflow {
+				if int64(len(s)) > int64(storage.MaxStringLength)-length {
+					cx.ThrowRangeError("invalid string length")
+				}
+				length += int64(len(s))
+			} else if !b.TryWriteString(s) {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
+	}
+	if overflow {
+		cx.ThrowRangeError("invalid string length")
 	}
 	return cx.NewString(b.String())
 }

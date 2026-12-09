@@ -671,22 +671,33 @@ func joinLocaleStrings(cx *engine.ExecutionContext, o *storage.Object, n int64, 
 	defer cx.LeaveLocaleJoin()
 	locales, options := arg(args, 0), arg(args, 1)
 	method := cx.Key(storage.KeyToLocaleString)
+	overflow := n-1 > int64(storage.MaxStringLength)
 	b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
+	var length int64
 	for i := int64(0); i < n; {
 		if i > 0 {
 			cx.Poll()
 		}
-		i = joinLocaleRun(cx, &b, o, i, min(n, i+storage.PollInterval), n, method, locales, options)
+		i = joinLocaleRun(cx, &b, &length, o, i, min(n, i+storage.PollInterval), n, method, locales, options, overflow)
+	}
+	if overflow {
+		cx.ThrowRangeError("invalid string length")
 	}
 	return cx.NewString(b.String())
 }
 
 // joinLocaleRun writes the locale strings of elements of o from i up to end, or further when
-// holes follow, to b, and returns the index after the last one it wrote.
-func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, o *storage.Object, i, end, n int64, method *storage.Object, locales, options storage.Value) int64 {
+// holes follow, to b, and returns the index after the last one it wrote. When overflow is true,
+// lengths are counted in length without writing to b, throwing RangeError when length exceeds MaxStringLength.
+func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, length *int64, o *storage.Object, i, end, n int64, method *storage.Object, locales, options storage.Value, overflow bool) int64 {
 	for ; i < end; i++ {
 		if i > 0 {
-			if !b.TryWriteString(",") {
+			if overflow {
+				if *length >= int64(storage.MaxStringLength) {
+					cx.ThrowRangeError("invalid string length")
+				}
+				*length++
+			} else if !b.TryWriteString(",") {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
@@ -695,7 +706,12 @@ func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, o *storag
 			if j := cx.Quiet().SkipHoles(o, i, n); j > i {
 				// The indices from i to j-1 read as undefined.
 				if count := j - 1 - i; count > 0 {
-					if count > int64(b.Limit) || !b.TryWriteRepeated(",", int(count), cx.Poll) {
+					if overflow {
+						if count > int64(storage.MaxStringLength)-*length {
+							cx.ThrowRangeError("invalid string length")
+						}
+						*length += count
+					} else if count > int64(b.Limit) || !b.TryWriteRepeated(",", int(count), cx.Poll) {
 						cx.ThrowRangeError("invalid string length")
 					}
 				}
@@ -713,7 +729,13 @@ func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, o *storag
 			}
 		}
 		if !e.IsNullish() {
-			if !b.TryWriteString(cx.ToString(cx.CallValue(cx.GetV(e, method), e, locales, options))) {
+			s := cx.ToString(cx.CallValue(cx.GetV(e, method), e, locales, options))
+			if overflow {
+				if int64(len(s)) > int64(storage.MaxStringLength)-*length {
+					cx.ThrowRangeError("invalid string length")
+				}
+				*length += int64(len(s))
+			} else if !b.TryWriteString(s) {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
