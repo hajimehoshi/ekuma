@@ -136,14 +136,18 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 		// A tail is never reversed.
 		if sb := storage.TailBuilder(a.RawObject()); sb != nil {
 			if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
-				return cx.NewString(wtf8.Concat(x, y))
+				nsb := new(storage.StringBuf)
+				nsb.Grow(n - 2)
+				nsb.WriteString(string(x))
+				nsb.WriteJoinedPair(y)
+				return cx.newTail(nsb, false)
 			}
 			sb.WriteString(string(y))
 			return cx.extendTail(a.RawObject(), sb, storage.IsASCII(b, y))
 		}
 		if d := storage.DequeBuilder(a.RawObject()); d != nil {
 			if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
-				return cx.NewString(wtf8.Concat(x, y))
+				return cx.NewOwnedString(wtf8.Concat(x, y))
 			}
 			a.RawObject().SetExtState(nil)
 			d.Append(y)
@@ -155,7 +159,14 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 		ca = a.RawObject().ExtConcatCount()
 	}
 	if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
-		return cx.NewString(wtf8.Concat(x, y))
+		if n-2 >= storage.MinBufferedLength && ca.Appends() >= storage.BufferAfter {
+			sb := new(storage.StringBuf)
+			sb.Grow(n - 2)
+			sb.WriteString(string(x))
+			sb.WriteJoinedPair(y)
+			return cx.newTail(sb, false)
+		}
+		return cx.concatenated(wtf8.Concat(x, y), storage.NextCount(ca, cb))
 	}
 	if b.IsString() {
 		if d := storage.DequeBuilder(b.RawObject()); d != nil {
@@ -797,7 +808,16 @@ func (cx *ExecutionContext) appendInPlace(a, b storage.Value) bool {
 	}
 	y := b.RawString()
 	if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
-		return false
+		if a.RawObject() == b.RawObject() || !sb.CanRewriteTail(3) {
+			return false
+		}
+		if len(y)-2 > storage.MaxStringLength-len(x) {
+			cx.ThrowRangeError("invalid string length")
+			return false
+		}
+		sb.WriteJoinedPair(y)
+		a.RawObject().ExtendExclusiveJoined(sb, len(x), y)
+		return true
 	}
 	if len(y) > storage.MaxStringLength-len(x) {
 		cx.ThrowRangeError("invalid string length")
@@ -847,7 +867,16 @@ func (cx *ExecutionContext) prependInPlace(a, b storage.Value) bool {
 	y := b.RawString()
 	reversed := b.RawObject().Flags()&storage.ObjReversed != 0
 	if !a.RawObject().IsASCII() && storage.JoinsPair(y, reversed, x, true) {
-		return false
+		if a.RawObject() == b.RawObject() || !rb.CanRewriteHead(3) {
+			return false
+		}
+		if len(y)-2 > storage.MaxStringLength-len(x) {
+			cx.ThrowRangeError("invalid string length")
+			return false
+		}
+		rb.WriteJoinedPair(y, reversed)
+		a.RawObject().ExtendHeadExclusiveJoined(rb, b.StringLength())
+		return true
 	}
 	if len(y) > storage.MaxStringLength-len(x) {
 		cx.ThrowRangeError("invalid string length")

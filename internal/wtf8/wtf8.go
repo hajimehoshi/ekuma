@@ -314,6 +314,22 @@ func combine(hi, lo rune) rune {
 	return supplementaryMin + (hi-surrogateMin)<<10 + (lo - lowSurrogateMin)
 }
 
+// JoinPairBytes writes the 4-byte UTF-8 encoding of the supplementary code point formed by
+// the 3-byte high surrogate hi and 3-byte low surrogate lo into dst, returning 4.
+func JoinPairBytes(dst *[utf8.UTFMax]byte, hi, lo [3]byte) int {
+	r := combine(decodeSurrogate(hi[1], hi[2]), decodeSurrogate(lo[1], lo[2]))
+	return utf8.EncodeRune(dst[:], r)
+}
+
+// AppendJoinedPair replaces the trailing 3-byte high surrogate of dst with the supplementary
+// code point formed with the leading 3-byte low surrogate of lo, and appends lo[3:].
+func AppendJoinedPair(dst []byte, lo String) []byte {
+	hi := decodeSurrogate(dst[len(dst)-2], dst[len(dst)-1])
+	surrLo := decodeSurrogate(lo[1], lo[2])
+	dst = utf8.AppendRune(dst[:len(dst)-3], combine(hi, surrLo))
+	return append(dst, lo[3:]...)
+}
+
 // Concat returns the concatenation of a and b.
 func Concat(a, b String) String {
 	if !JoinsPair(a, b) {
