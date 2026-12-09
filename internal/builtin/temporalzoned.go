@@ -445,7 +445,7 @@ func zonedDateTimeStartOfDay(cx *engine.ExecutionContext, this storage.Value, ar
 func zonedDateTimeGetTimeZoneTransition(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	s := thisZonedDateTime(cx, this, "getTimeZoneTransition")
 	opts := roundToOptions(cx, arg(args, 0), "direction")
-	next := temporalOption(cx, opts, "direction", []string{"next", "previous"}, -1) == 0
+	next := temporalRequiredOption(cx, opts, "direction", []string{"next", "previous"}) == 0
 	t, ok := s.tz.Transition(s.ns, next)
 	if !ok {
 		return storage.Null

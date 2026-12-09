@@ -241,17 +241,27 @@ func getOptionsObject(cx *engine.ExecutionContext, v storage.Value) *storage.Obj
 	return nil
 }
 
-// temporalOption implements GetOption for a String option whose allowed values are values. It
-// returns the index of the value, or fallback when the option is undefined. A negative
-// fallback makes the option required.
+// temporalOption implements GetOption for an optional String option whose allowed values are
+// values. It returns the index of the value, or fallback when the option is undefined.
 func temporalOption(cx *engine.ExecutionContext, opts *storage.Object, name string, values []string, fallback int) int {
 	v := get(cx, opts, name)
 	if v.IsUndefined() {
-		if fallback < 0 {
-			cx.ThrowRangeError(name + " is required")
-		}
 		return fallback
 	}
+	return matchTemporalOption(cx, name, values, v)
+}
+
+// temporalRequiredOption implements GetOption for a required String option whose allowed values
+// are values. It throws a RangeError when the option is undefined.
+func temporalRequiredOption(cx *engine.ExecutionContext, opts *storage.Object, name string, values []string) int {
+	v := get(cx, opts, name)
+	if v.IsUndefined() {
+		cx.ThrowRangeError(name + " is required")
+	}
+	return matchTemporalOption(cx, name, values, v)
+}
+
+func matchTemporalOption(cx *engine.ExecutionContext, name string, values []string, v storage.Value) int {
 	s := wtf8.ToValidUTF8(cx.ToString(v))
 	if i := slices.Index(values, s); i >= 0 {
 		return i
