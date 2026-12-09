@@ -106,7 +106,9 @@ func newVM(engine string) (vm, error) {
 	case "quickjs-c":
 		return newQuickJSCVM()
 	case "go-spidermonkey":
-		rt, err := spidermonkey.New(spidermonkey.Config{})
+		rt, err := spidermonkey.New(spidermonkey.Config{
+			MaxMemoryBytes: 1 << 30,
+		})
 		if err != nil {
 			return nil, err
 		}
