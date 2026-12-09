@@ -281,8 +281,8 @@ func (o *Object) Substring(start, end int) wtf8.String {
 	var b wtf8.Pos
 	if end-start <= checkpointInterval {
 		b = wtf8.Seek(s, a, end)
-		if o.cachesUTF16() {
-			o.meta().cursor = newStringPos(b)
+		if m := o.meta(); m != nil && len(s) <= MaxStringLength {
+			m.cursor = newStringPos(b)
 		}
 	} else {
 		b = o.seek(end)
