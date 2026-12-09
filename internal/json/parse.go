@@ -75,9 +75,10 @@ type frame struct {
 // Parser parses JSON text into JavaScript values. The zero value is ready to use.
 // A Parser keeps scratch storage between calls but no references to values.
 type Parser struct {
-	cx  *engine.ExecutionContext
-	src wtf8.String
-	pos int
+	cx     *engine.ExecutionContext
+	src    wtf8.String
+	srcVal storage.Value
+	pos    int
 
 	frames []frame
 	vals   []storage.Value
@@ -92,18 +93,30 @@ type Parser struct {
 
 // Parse parses the JSON text src into a value of cx. It throws a SyntaxError when src is not a JSON text.
 func (p *Parser) Parse(cx *engine.ExecutionContext, src wtf8.String) storage.Value {
-	v, _ := p.parse(cx, src, false)
+	v, _ := p.parse(cx, src, storage.Value{}, false)
+	return v
+}
+
+// ParseValue parses the JSON string value src into a value of cx.
+func (p *Parser) ParseValue(cx *engine.ExecutionContext, src storage.Value) storage.Value {
+	v, _ := p.parse(cx, src.Str(), src, false)
 	return v
 }
 
 // ParseWithRecord is like [Parser.Parse], and also returns the parse record of the value.
 func (p *Parser) ParseWithRecord(cx *engine.ExecutionContext, src wtf8.String) (storage.Value, *Record) {
-	return p.parse(cx, src, true)
+	return p.parse(cx, src, storage.Value{}, true)
 }
 
-func (p *Parser) parse(cx *engine.ExecutionContext, src wtf8.String, withRecords bool) (storage.Value, *Record) {
+// ParseValueWithRecord is like [Parser.ParseValue], and also returns the parse record of the value.
+func (p *Parser) ParseValueWithRecord(cx *engine.ExecutionContext, src storage.Value) (storage.Value, *Record) {
+	return p.parse(cx, src.Str(), src, true)
+}
+
+func (p *Parser) parse(cx *engine.ExecutionContext, src wtf8.String, srcVal storage.Value, withRecords bool) (storage.Value, *Record) {
 	p.cx = cx
 	p.src = src
+	p.srcVal = srcVal
 	p.pos = 0
 	defer p.release()
 	return p.parseText(withRecords)
@@ -113,6 +126,7 @@ func (p *Parser) parse(cx *engine.ExecutionContext, src wtf8.String, withRecords
 func (p *Parser) release() {
 	p.cx = nil
 	p.src = ""
+	p.srcVal = storage.Value{}
 	p.vals = releaseScratch(p.vals)
 	p.keys = releaseScratch(p.keys)
 	if p.recs != nil {
@@ -231,7 +245,7 @@ func (p *Parser) parseText(withRecords bool) (storage.Value, *Record) {
 			}
 			continue
 		case '"':
-			v = cx.SliceStringFromLen(len(src), p.parseString())
+			v = cx.SliceString(p.srcVal, p.parseString())
 		case 't':
 			p.literal("true")
 			v = storage.True

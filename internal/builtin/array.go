@@ -273,7 +273,7 @@ func joinElements(cx *engine.ExecutionContext, o *storage.Object, n int64, sep w
 	if overflow {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return cx.NewString(b.String())
+	return cx.NewOwnedString(b.String())
 }
 
 // joinRun writes the elements of o from i up to end, or further when holes follow, to b as

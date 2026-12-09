@@ -2026,12 +2026,7 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 
 // newJoined returns the ASCII string s that JoinStrings joined.
 func (r *RealmPart) newJoined(s string) Value {
-	v := r.NewString(wtf8.String(s))
-	if !v.IsShortString() {
-		// A string longer than a short one is a new object.
-		v.o.flags |= ObjASCIIKnown | ObjASCII
-	}
-	return v
+	return r.NewOwnedASCIIString(wtf8.String(s))
 }
 
 // joinChunk is the number of bytes of packed strings that a joinWriter collects before it

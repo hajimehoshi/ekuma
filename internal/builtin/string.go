@@ -463,12 +463,12 @@ func stringRepeat(cx *engine.ExecutionContext, this storage.Value, args []storag
 		if !b.TryWriteRepeated(text, int(n), cx.Poll) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		return cx.NewString(b.String())
+		return cx.NewOwnedString(b.String())
 	}
 	if int64(int(n))*int64(byteLength) > storage.MaxStringLength {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return cx.NewString(repeatString(cx, text, int(n)))
+	return cx.NewOwnedString(repeatString(cx, text, int(n)))
 }
 
 var (
@@ -538,7 +538,7 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		if atStart && !s.TryWriteStringTo(&b) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		return cx.NewString(b.String())
+		return cx.NewOwnedString(b.String())
 	}
 }
 
@@ -1188,7 +1188,7 @@ func mapASCIICase(cx *engine.ExecutionContext, s storage.Value, toUpper bool) st
 		b.Write(chunk[:end-pos])
 		pos = end
 	}
-	return cx.Quiet().NewASCIIString(wtf8.String(b.String()))
+	return cx.NewOwnedASCIIString(wtf8.String(b.String()))
 }
 
 var (

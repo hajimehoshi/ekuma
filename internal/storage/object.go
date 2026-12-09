@@ -57,9 +57,9 @@ const objKept = ObjIsProto
 // Its bit is that of ObjNotExtensible, which strings never use.
 const objShortPlaceholder = ObjNotExtensible
 
-// objLargeBacking marks a string slice whose backing text is at least minDetachParentBytes long.
-// Its bit is that of ObjExotic, which strings never use.
-const objLargeBacking = ObjExotic
+// objOwnedText marks a string whose backing text is known to be smaller than minDetachParentBytes
+// and not a slice of a larger string. Its bit is that of ObjExotic, which strings never use.
+const objOwnedText = ObjExotic
 
 // [Object] pinned bits, which mark storage that stays reachable after the slots or the elements
 // of the object move out of it.

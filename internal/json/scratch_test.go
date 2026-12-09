@@ -100,7 +100,7 @@ func TestParserScratchCleared(t *testing.T) {
 		}
 		return args[1]
 	}).Object()
-	_ = Revive(cx, v, rec, reviver)
+	_ = Revive(cx, storage.Value{}, v, rec, reviver)
 	assertParserClean(t, &p)
 
 	// Throwing reviver after ParseWithRecord.
@@ -111,7 +111,7 @@ func TestParserScratchCleared(t *testing.T) {
 		return storage.Undefined
 	}).Object()
 	mustThrow(t, "throwing reviver", func() {
-		_ = Revive(cx, v, rec, throwingReviver)
+		_ = Revive(cx, storage.Value{}, v, rec, throwingReviver)
 	})
 	assertParserClean(t, &p)
 

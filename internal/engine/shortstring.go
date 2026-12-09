@@ -213,5 +213,5 @@ func (cx *ExecutionContext) NewStringBytes(s []byte) storage.Value {
 	if len(s) <= shortstrings.MaxBytes {
 		return cx.ShortString(wtf8.String(s))
 	}
-	return cx.NewString(wtf8.String(s))
+	return cx.NewOwnedString(wtf8.String(s))
 }

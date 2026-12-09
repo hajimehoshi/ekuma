@@ -116,13 +116,14 @@ RealmPart.NewLiteralMatchResult
 RealmPart.NewObject
 RealmPart.NewObjectFromProperties
 RealmPart.NewSharedArrayBufferObject
+RealmPart.NewOwnedASCIIString
+RealmPart.NewOwnedString
 RealmPart.NewString
 RealmPart.NewTypedArrayObject
 RealmPart.RecordRegExpOriginals
 RealmPart.SetIntrinsic
 RealmPart.SharedString
 RealmPart.SliceString
-RealmPart.SliceStringFromLen
 RealmPart.StringFromCodeUnits
 RealmPart.Substring
 RealmPart.UnitString

@@ -33,14 +33,14 @@ func initJSON(cx *engine.ExecutionContext) {
 }
 
 func jsonParse(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	text := cx.ToString(arg(args, 0))
+	textVal := cx.ToStringValue(arg(args, 0))
 	reviver := arg(args, 1)
 	parser := cx.ActiveNativeState().(*json.Parser)
 	if !reviver.IsCallable() {
-		return parser.Parse(cx, text)
+		return parser.ParseValue(cx, textVal)
 	}
-	v, rec := parser.ParseWithRecord(cx, text)
-	return json.Revive(cx, v, rec, reviver.Object())
+	v, rec := parser.ParseValueWithRecord(cx, textVal)
+	return json.Revive(cx, textVal, v, rec, reviver.Object())
 }
 
 func jsonStringify(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

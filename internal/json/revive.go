@@ -20,18 +20,20 @@ func indexKey(cx *engine.ExecutionContext, i int64) storage.PropKey {
 // reviver is the state of one call of [Revive].
 type reviver struct {
 	cx        *engine.ExecutionContext
+	srcVal    storage.Value
 	fn        *storage.Object
 	keySource *storage.Object
 }
 
 // Revive implements the steps of JSON.parse that call the function fn on the value v and
-// its parts. v and rec are the results of ParseWithRecord.
-func Revive(cx *engine.ExecutionContext, v storage.Value, rec *Record, fn *storage.Object) storage.Value {
+// its parts. v and rec are the results of ParseValueWithRecord on srcVal.
+func Revive(cx *engine.ExecutionContext, srcVal, v storage.Value, rec *Record, fn *storage.Object) storage.Value {
 	root := cx.NewOrdinaryObject()
 	k := storage.NamedKey(cx.Intern(""))
 	cx.CreateDataPropertyOrThrow(root, k, v)
 	r := &reviver{
 		cx:        cx,
+		srcVal:    srcVal,
 		fn:        fn,
 		keySource: cx.Intern("source"),
 	}
@@ -48,7 +50,7 @@ func (r *reviver) internalize(holder *storage.Object, name storage.PropKey, rec 
 	ctx := cx.NewOrdinaryObject()
 	if rec != nil && storage.SameValue(rec.value, val) {
 		if !val.IsObject() {
-			cx.CreateDataPropertyOrThrow(ctx, storage.NamedKey(r.keySource), cx.NewString(rec.source))
+			cx.CreateDataPropertyOrThrow(ctx, storage.NamedKey(r.keySource), cx.SliceString(r.srcVal, rec.source))
 		}
 	} else {
 		rec = nil
