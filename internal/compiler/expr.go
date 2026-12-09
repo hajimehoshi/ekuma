@@ -1056,7 +1056,9 @@ func (f *fn) update(n *ast.UpdateExpr, dst int32) {
 	}
 	switch arg := n.Arg.(type) {
 	case *ast.Identifier:
-		if r := f.assignableReg(arg.Name); r >= 0 {
+		if lb := f.assignableLocal(arg.Name); lb != nil {
+			lb.nonStringWrite = true
+			r := lb.reg
 			switch {
 			case dst < 0 || dst == r:
 				f.emit(op, r, r, 0)
@@ -2434,14 +2436,22 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 					}
 				}
 				if f.chainedStore(n.Value, lb) {
-					lb.stringInit = stringValued(n.Value)
+					if stringValued(n.Value) {
+						lb.stringInit = true
+					} else {
+						lb.nonStringWrite = true
+					}
 					if dst >= 0 && dst != local {
 						f.emit(bytecode.OpMove, dst, local, 0)
 					}
 					return
 				}
 				f.assignLocal(n.Value, local, wtf8.String(name), hasName)
-				lb.stringInit = stringValued(n.Value)
+				if stringValued(n.Value) {
+					lb.stringInit = true
+				} else {
+					lb.nonStringWrite = true
+				}
 				f.result(dst, local)
 				return
 			}
@@ -2462,7 +2472,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 			f.storeVarTo(n, name, t, false, scope)
 		case logical:
 			if lb != nil && !stringValued(n.Value) {
-				lb.stringInit = false
+				lb.nonStringWrite = true
 			}
 			t := dst
 			if t < 0 {
@@ -2480,7 +2490,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 					return
 				}
 				if n.Op != ast.OpAdd {
-					lb.stringInit = false
+					lb.nonStringWrite = true
 				}
 				if s, ok := n.Value.(*ast.StringLit); ok && n.Op == ast.OpAdd {
 					f.emitConcatK(local, s, dst)

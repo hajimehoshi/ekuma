@@ -115,6 +115,46 @@ func TestAppend(t *testing.T) {
 			src:  `function f(n, x) { var r; for (var i = 0; i < n; i++) r += x; return r; }`,
 		},
 		{
+			name: "string-initialized variable reassigned number",
+			src:  `function f(n, x) { var r = ""; r = 0; for (var i = 0; i < n; i++) r += x; return r; }`,
+		},
+		{
+			name: "string-initialized variable with compound subtract",
+			src:  `function f(n, x) { var r = ""; r -= 1; for (var i = 0; i < n; i++) r += x; return r; }`,
+		},
+		{
+			name: "string-initialized variable with logical assign number",
+			src:  `function f(n, x) { var r = ""; r ||= 5; for (var i = 0; i < n; i++) r += x; return r; }`,
+		},
+		{
+			name: "string-initialized variable overwritten by array destructuring",
+			src:  `function f(n, x) { var r = ""; [r] = [0]; for (var i = 0; i < n; i++) r += x; return r; }`,
+		},
+		{
+			name: "string-initialized variable overwritten by object destructuring",
+			src:  `function f(n, x, o) { var r = ""; ({r} = o); for (var i = 0; i < n; i++) r += x; return r; }`,
+		},
+		{
+			name: "string-initialized variable incremented",
+			src:  `function f(n, x) { var r = ""; r++; for (var i = 0; i < n; i++) r += x; return r; }`,
+		},
+		{
+			name: "string-initialized variable overwritten by for-of",
+			src:  `function f(n, x, a) { var r = ""; for (r of a) {} for (var i = 0; i < n; i++) r += x; return r; }`,
+		},
+		{
+			name: "string-initialized variable overwritten by for-in",
+			src:  `function f(n, x, o) { var r = ""; for (r in o) {} for (var i = 0; i < n; i++) r += x; return r; }`,
+		},
+		{
+			name: "number-initialized variable with conditional string assign",
+			src:  `function f(n, x) { var r = 0; if (n < 0) r = ""; for (var i = 0; i < n; i++) r += x; return r; }`,
+		},
+		{
+			name: "string-initialized variable reassigned number after append",
+			src:  `function f(n, x) { var r = ""; for (var i = 0; i < n; i++) { r += x; if (i < 0) r = 0; } return r; }`,
+		},
+		{
 			name:    "nested function",
 			src:     `function f(n) { var r = ""; for (var i = 0; i < n; i++) r += "x"; return () => r; }`,
 			concats: 1,

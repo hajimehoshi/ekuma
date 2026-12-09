@@ -88,6 +88,7 @@ func (f *fn) initBinding(n ast.Node, name string, src int32) {
 	b.tdz = false
 	b.unset = false
 	b.initialized = true
+	b.nonStringWrite = true
 }
 
 func (f *fn) varDecl(n *ast.VarDecl) {
@@ -109,7 +110,11 @@ func (f *fn) varDecl(n *ast.VarDecl) {
 			}
 			if b := f.uncheckedLocal(id.Name); b != nil {
 				f.assignLocal(d.Init, b.reg, wtf8.String(id.Name), true)
-				b.stringInit = stringValued(d.Init)
+				if stringValued(d.Init) {
+					b.stringInit = true
+				} else {
+					b.nonStringWrite = true
+				}
 				break
 			}
 			scope := f.assignmentScope(id, id.Name, f.inert(d.Init))
@@ -141,7 +146,11 @@ func (f *fn) varDecl(n *ast.VarDecl) {
 				f.assignLocal(d.Init, b.reg, wtf8.String(id.Name), true)
 				b.tdz = false
 				b.initialized = true
-				b.stringInit = stringValued(d.Init)
+				if stringValued(d.Init) {
+					b.stringInit = true
+				} else {
+					b.nonStringWrite = true
+				}
 			}
 		}
 		f.free(mark)

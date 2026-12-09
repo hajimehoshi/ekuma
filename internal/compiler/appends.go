@@ -4,7 +4,6 @@
 package compiler
 
 import (
-	"math"
 	"math/bits"
 	"slices"
 
@@ -24,16 +23,78 @@ import (
 // endLoop after s.
 func (f *fn) sealLoop(s ast.Stmt) int {
 	mark := len(f.loopSeals)
+	var candidates []*binding
 	for _, b := range f.appendBindings {
 		if b.loopSealed || f.uncheckedLocal(b.name) != b {
 			continue
 		}
-		if mentioned, appended, ok := f.loopUse(s, b.name); !ok || !mentioned || appended {
-			continue
+		candidates = append(candidates, b)
+	}
+	if len(candidates) == 0 {
+		return mark
+	}
+	if len(candidates) == 1 {
+		b := candidates[0]
+		if mentioned, appended, ok := f.loopUse(s, b.name); ok && mentioned && !appended {
+			f.emit(bytecode.OpSeal, b.reg, 0, 0)
+			b.loopSealed = true
+			f.loopSeals = append(f.loopSeals, b)
 		}
-		f.emit(bytecode.OpSeal, b.reg, 0, 0)
-		b.loopSealed = true
-		f.loopSeals = append(f.loopSeals, b)
+		return mark
+	}
+	ls := &f.loopScan
+	if ls.nodes >= maxLoopScanNodes {
+		return mark
+	}
+	byName := make(map[string]int, len(candidates))
+	for i, b := range candidates {
+		byName[b.name] = i
+	}
+	mentioned := make([]bool, len(candidates))
+	appended := make([]bool, len(candidates))
+	walk(s, func(n ast.Node) bool {
+		ls.nodes++
+		if ls.nodes >= maxLoopScanNodes {
+			return false
+		}
+		switch n := n.(type) {
+		case *ast.Identifier:
+			if idx, ok := byName[n.Name]; ok {
+				mentioned[idx] = true
+			}
+		case *ast.AssignExpr:
+			id, ok := n.Target.(*ast.Identifier)
+			if !ok {
+				break
+			}
+			idx, ok := byName[id.Name]
+			if !ok {
+				break
+			}
+			switch n.Op {
+			case ast.OpAdd:
+				appended[idx] = true
+			case ast.OpNone:
+				if v, ok := n.Value.(*ast.BinaryExpr); ok && v.Op == ast.OpAdd {
+					l, lok := v.Left.(*ast.Identifier)
+					r, rok := v.Right.(*ast.Identifier)
+					if lok && l.Name == id.Name || rok && r.Name == id.Name {
+						appended[idx] = true
+					}
+				}
+			}
+		}
+		return true
+	})
+	if ls.nodes >= maxLoopScanNodes {
+		return mark
+	}
+	for i, b := range candidates {
+		if mentioned[i] && !appended[i] {
+			f.emit(bytecode.OpSeal, b.reg, 0, 0)
+			b.loopSealed = true
+			f.loopSeals = append(f.loopSeals, b)
+		}
 	}
 	return mark
 }
@@ -110,6 +171,10 @@ func (ls *loopScan) node(n ast.Node) bool {
 
 // appends prepares b for in-place string growth. The caller must preserve operand evaluation order.
 func (f *fn) appends(b *binding, value ast.Expr) bool {
+	sv := stringValued(value)
+	if sv {
+		b.stringAppended = true
+	}
 	if b.appended {
 		return true
 	}
@@ -117,9 +182,9 @@ func (f *fn) appends(b *binding, value ast.Expr) bool {
 	if f.node == nil || f.eval != nil || f.anyMutated || f.withsAround() > 0 || name == "arguments" {
 		return false
 	}
-	// A variable that is neither string-initialized nor appended with a string-valued
+	// A variable that is neither exclusively string-initialized nor appended with a string-valued
 	// expression is left alone, so that seals do not slow down reads of numeric accumulators.
-	if !b.stringInit && !stringValued(value) {
+	if (!b.stringInit || b.nonStringWrite) && !sv {
 		return false
 	}
 	// Only the appends in the loops of the function, which repeat, extend their result in place,
@@ -242,8 +307,6 @@ func (f *fn) settleAppends() sealPlan {
 	}
 	regs := f.appendRegs
 	f.appendRegs = f.appendRegs[:0]
-	clear(f.appendBindings)
-	f.appendBindings = f.appendBindings[:0]
 	code := f.f.Code
 	var refused uint64
 	var seals []uint64
@@ -251,9 +314,19 @@ func (f *fn) settleAppends() sealPlan {
 	if allRefused {
 		refused = ^uint64(0)
 	} else {
-		refused, seals = f.exclusiveReads(regs, false)
-		refused |= f.hiddenReads(regs)
+		for _, b := range f.appendBindings {
+			if b.nonStringWrite && !b.stringAppended {
+				if k := slices.Index(regs, b.reg); k >= 0 {
+					refused |= uint64(1) << k
+				}
+			}
+		}
+		exRefused, exSeals := f.exclusiveReads(regs, false)
+		refused |= exRefused | f.hiddenReads(regs)
+		seals = exSeals
 	}
+	clear(f.appendBindings)
+	f.appendBindings = f.appendBindings[:0]
 	if allRefused || refused != 0 {
 		isRefused := func(reg int32) bool {
 			k := slices.Index(regs, reg)
@@ -588,6 +661,93 @@ func (f *fn) hiddenReads(regs []int32) uint64 {
 func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []uint64) {
 	code := f.f.Code
 	handlers := f.f.Handlers
+	var maxReg int32
+	var paramMask uint64
+	for k, r := range regs {
+		if r > maxReg {
+			maxReg = r
+		}
+		if int(r) < f.f.NumParams {
+			paramMask |= uint64(1) << k
+		}
+	}
+	regIdx := make([]int8, maxReg+1)
+	for k, r := range regs {
+		regIdx[r] = int8(k + 1)
+	}
+	bitOf := func(r int32) uint64 {
+		if uint32(r) <= uint32(maxReg) {
+			if idx := regIdx[r]; idx != 0 {
+				return uint64(1) << (idx - 1)
+			}
+		}
+		return 0
+	}
+	runMask := func(pc int, fl *opFlow, w bytecode.Regs) uint64 {
+		first, end := writtenRegs(code, pc, fl, w, maxReg)
+		if first >= end {
+			return 0
+		}
+		if first < 0 {
+			first = 0
+		}
+		if end == first+1 {
+			if idx := regIdx[first]; idx != 0 {
+				return uint64(1) << (idx - 1)
+			}
+			return 0
+		}
+		var m uint64
+		if end-first <= int32(len(regs)) {
+			for r := first; r < end; r++ {
+				if idx := regIdx[r]; idx != 0 {
+					m |= uint64(1) << (idx - 1)
+				}
+			}
+		} else {
+			for k, r := range regs {
+				if r >= first && r < end {
+					m |= uint64(1) << k
+				}
+			}
+		}
+		return m
+	}
+	escapeMask := func(pc int, fl *opFlow) uint64 {
+		op := code[pc].Op
+		switch {
+		case op == bytecode.OpCloseUpvals:
+			return 0
+		case op == bytecode.OpRestArgs:
+			return paramMask
+		case !bigint && op == bytecode.OpGetLength:
+			return 0
+		case bigint && readsBigIntWithoutEscape(op):
+			return 0
+		}
+		var m uint64
+		for _, w := range fl.reads {
+			m |= runMask(pc, fl, w)
+		}
+		return m
+	}
+	writeMask := func(pc int, fl *opFlow) uint64 {
+		if fl.targets != 0 {
+			return 0
+		}
+		if fl.headA && len(fl.rest) == 0 {
+			return bitOf(code[pc].A)
+		}
+		var m uint64
+		for _, w := range fl.writes {
+			if w.Len == bytecode.RegsToEnd {
+				continue
+			}
+			m |= runMask(pc, fl, w)
+		}
+		return m
+	}
+
 	// in holds, by instruction, the set of the registers that may own a value before it.
 	in := make([]uint64, len(code))
 	seen := make([]bool, len(code))
@@ -624,8 +784,7 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 		after := before
 		var grewBit uint64
 		if grows {
-			if k := slices.Index(regs, inst.A); k >= 0 {
-				bit := uint64(1) << k
+			if bit := bitOf(inst.A); bit != 0 {
 				grewBit = bit
 				if !bigint && before&bit != 0 {
 					if (inst.Op == bytecode.OpAppend || inst.Op == bytecode.OpPrepend) && inst.B == inst.A {
@@ -639,29 +798,25 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 		}
 		if mask := before &^ grewBit; mask != 0 {
 			if inst.Op == bytecode.OpSeal {
-				if k := slices.Index(regs, inst.A); k >= 0 {
-					bit := uint64(1) << k
+				if bit := bitOf(inst.A); bit != 0 {
 					after &^= bit
 					mask &^= bit
 				}
 			}
-			for ; mask != 0; mask &= mask - 1 {
-				k := bits.TrailingZeros64(mask)
-				bit := uint64(1) << k
-				r := regs[k]
-				if f.escapesExclusive(pc, r, bigint) {
+			if mask != 0 {
+				if esc := mask & escapeMask(pc, fl); esc != 0 {
 					if canInsertSeal(code, pc) {
 						if seals == nil {
 							seals = make([]uint64, len(code))
 						}
-						seals[pc] |= bit
-						after &^= bit
+						seals[pc] |= esc
+						after &^= esc
 					} else {
-						refused |= bit
+						refused |= esc
 					}
 				}
-				if definitelyWrites(code, pc, fl, r) {
-					after &^= bit
+				if wr := mask & writeMask(pc, fl); wr != 0 {
+					after &^= wr
 				}
 			}
 		}
@@ -701,23 +856,6 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 	return refused, seals
 }
 
-func (f *fn) escapesExclusive(pc int, reg int32, bigint bool) bool {
-	code := f.f.Code
-	op := code[pc].Op
-	switch {
-	case op == bytecode.OpCloseUpvals:
-		// hiddenReads already refuses any register an upvalue refers to.
-		return false
-	case op == bytecode.OpRestArgs:
-		return int(reg) < f.f.NumParams
-	case !bigint && op == bytecode.OpGetLength:
-		return false
-	case bigint && readsBigIntWithoutEscape(op):
-		return false
-	}
-	return bytecode.MayRead(code, pc, int(reg))
-}
-
 func readsBigIntWithoutEscape(op bytecode.Opcode) bool {
 	// Addition and subtraction can return a zero operand's counterpart. The engine
 	// seals it when the destination does not own that reference.
@@ -744,23 +882,4 @@ func canInsertSeal(code []bytecode.Instr, pc int) bool {
 		return false
 	}
 	return pc < 2 || prev != bytecode.OpExtra || code[pc-2].Op != bytecode.OpIterNextPair
-}
-
-// definitelyWrites reports whether the instruction at pc of code, whose flow is fl, writes the
-// register r whenever it continues in the function.
-func definitelyWrites(code []bytecode.Instr, pc int, fl *opFlow, r int32) bool {
-	// An instruction that can jump may do so without the write, and a call writes the registers
-	// from its arguments on only when the frame of the callee takes their place.
-	if fl.targets != 0 {
-		return false
-	}
-	for _, w := range fl.writes {
-		if w.Len == bytecode.RegsToEnd {
-			continue
-		}
-		if first, end := writtenRegs(code, pc, fl, w, math.MaxInt32-1); first <= r && r < end {
-			return true
-		}
-	}
-	return false
 }

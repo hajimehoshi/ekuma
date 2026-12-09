@@ -91,9 +91,13 @@ type binding struct {
 	// got its first value.
 	initialized bool
 
-	// stringInit is set when the binding was last initialized or assigned a string-valued
-	// expression, so a subsequent append or prepend in a loop can use exclusive string growth.
-	stringInit bool
+	// stringInit is set when the binding is initialized or assigned a string-valued expression.
+	// nonStringWrite is set when any write to the binding is not a string-valued initializer,
+	// string-valued assignment, or append/prepend.
+	// stringAppended is set when an append or prepend to the binding has a string-valued operand.
+	stringInit     bool
+	nonStringWrite bool
+	stringAppended bool
 
 	// appended is set once exclusive string growth to the binding was compiled.
 	appended bool
@@ -1774,6 +1778,7 @@ func (f *fn) storeStatic(n ast.Node, name string, r ref, src int32, init bool) {
 	}
 	switch r.kind {
 	case refLocal:
+		r.b.nonStringWrite = true
 		if r.b.reg != src {
 			f.emit(bytecode.OpMove, r.b.reg, src, 0)
 		}

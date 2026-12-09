@@ -24,8 +24,10 @@ type copyCandidate struct {
 // opFlow is what promoteCopies needs to know about an opcode, from [bytecode.Opcode.Operands]
 // and [bytecode.Opcode.Flow].
 type opFlow struct {
-	// writes are the runs of registers that the instruction writes. headA says that the first
-	// of them is the register a alone, and rest holds the runs after it, or all of writes.
+	// reads and writes are the runs of registers that the instruction reads and writes.
+	// headA says that the first of writes is the register a alone, and rest holds the runs
+	// after it, or all of writes.
+	reads  []bytecode.Regs
 	writes []bytecode.Regs
 	headA  bool
 	rest   []bytecode.Regs
@@ -74,6 +76,7 @@ func init() {
 		}
 		ops := o.Operands()
 		fl := opFlow{
+			reads:   ops.Reads,
 			writes:  ops.Writes,
 			rest:    ops.Writes,
 			extra:   ops.Extra,
