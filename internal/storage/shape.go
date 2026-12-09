@@ -117,6 +117,10 @@ type Shape struct {
 	// readID identifies this shape in its agent's megamorphic read caches. Zero is unassigned.
 	readID uint32
 
+	// samplePeak is the largest property count observed on sample before a property deletion,
+	// up to maxInstanceSlots.
+	samplePeak uint8
+
 	// order lists the keys of a private shape in insertion order, at the indices of their
 	// slots. A deleted key leaves nil behind until the shape is compacted, so count is the number
 	// of keys and len(order) the number of slots.
@@ -389,15 +393,24 @@ func (s *Shape) sharedHasEnumerableString() bool {
 	return false
 }
 
+// transCacheCheckInterval is the number of transition cache hits between GC epoch checks.
+// It must be a power of two.
+const transCacheCheckInterval = 4096
+
 // With returns the shared shape that has key in addition to the properties of s.
 func (s *Shape) With(key *Object, flags uint8) *Shape {
 	sp := s.space
-	var cache *[256]transCacheEntry
 	if sp != nil {
-		if cache = sp.transCache.Value(); cache != nil {
-			e := &cache[s.transSlot]
-			if e.from == s && e.key == key && e.flags == flags {
-				return e.to
+		if cache := sp.transCache; cache != nil {
+			sp.transCacheHits++
+			if sp.transCacheHits&(transCacheCheckInterval-1) == 0 {
+				cache = sp.checkTransCacheEpoch()
+			}
+			if cache != nil {
+				e := &cache[s.transSlot]
+				if e.from == s && e.key == key && e.flags == flags {
+					return e.to
+				}
 			}
 		}
 	}
@@ -407,16 +420,7 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 	}
 	if t := s.transitions.Get(k); t != nil {
 		if sp != nil {
-			if cache == nil {
-				cache = new([256]transCacheEntry)
-				sp.transCache = weak.Make(cache)
-			}
-			cache[s.transSlot] = transCacheEntry{
-				from:  s,
-				key:   key,
-				to:    t,
-				flags: flags,
-			}
+			sp.putTransCache(s, key, t, flags)
 		}
 		return t
 	}
@@ -480,13 +484,66 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 	return t
 }
 
+func (sp *Space) checkTransCacheEpoch() *[256]transCacheEntry {
+	if ep := currentGCEpoch(); ep != sp.transCacheEpoch {
+		sp.transCache = nil
+		sp.transCacheWeak = weak.Pointer[[256]transCacheEntry]{}
+		sp.transCacheEpoch = ep
+		return nil
+	}
+	return sp.transCache
+}
+
+func (sp *Space) putTransCache(from *Shape, key *Object, to *Shape, flags uint8) {
+	cache := sp.transCache
+	if cache == nil {
+		ep := currentGCEpoch()
+		if ep != sp.transCacheEpoch {
+			sp.transCacheWeak = weak.Pointer[[256]transCacheEntry]{}
+			sp.transCacheEpoch = ep
+		}
+		if cache = sp.transCacheWeak.Value(); cache == nil {
+			cache = new([256]transCacheEntry)
+			sp.transCacheWeak = weak.Make(cache)
+		}
+		sp.transCache = cache
+	}
+	cache[from.transSlot] = transCacheEntry{
+		from:  from,
+		key:   key,
+		to:    to,
+		flags: flags,
+	}
+}
+
+// recordSamplePeak records oldCount on an ancestor shape whose sampled instance is o,
+// so deleting a temporary property does not understate the peak slot count reached by o.
+func (s *Shape) recordSamplePeak(o *Object, oldCount int32) {
+	for p := s; p != nil && oldCount-p.count <= maxInstanceSlots; p = p.parent {
+		if p.sample != (weak.Pointer[Object]{}) && p.sample.Value() == o {
+			p.samplePeak = max(p.samplePeak, uint8(min(oldCount, maxInstanceSlots)))
+			return
+		}
+	}
+}
+
 // checkExtraSlots updates extraSlots from a previously sampled instance or, when no live sample
 // is available, from the live shape transition tree. It returns whether the caller should record
 // the newly allocated instance as the next sample.
 func (s *Shape) checkExtraSlots() bool {
+	peak := int(s.samplePeak)
+	s.samplePeak = 0
 	if prev := s.sample.Value(); prev != nil {
 		s.sample = weak.Pointer[Object]{}
-		used := max(int(prev.shape.count)-int(s.count), 0)
+		peak = max(peak, int(prev.shape.count))
+		used := max(peak-int(s.count), 0)
+		s.extraSlots = uint8(min(used, maxInstanceSlots))
+		s.extraEpoch = currentGCEpoch()
+		return false
+	}
+	if peak > 0 {
+		s.sample = weak.Pointer[Object]{}
+		used := max(peak-int(s.count), 0)
 		s.extraSlots = uint8(min(used, maxInstanceSlots))
 		s.extraEpoch = currentGCEpoch()
 		return false

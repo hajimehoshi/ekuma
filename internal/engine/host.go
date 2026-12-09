@@ -150,6 +150,7 @@ func (cx *ExecutionContext) newGoFunction(name wtf8.String, f NativeFunc) *stora
 
 // goFunction is the code of the functions that newGoFunction makes. Their state is a [NativeFunc].
 func goFunction(cx *ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	cx.ReleaseTransCache()
 	return cx.ActiveNativeState().(NativeFunc)(cx, this, args)
 }
 

@@ -341,9 +341,8 @@ func promoteReverseFill(o *Object, i uint32, val Value) bool {
 	}
 	o.pushElem(val)
 	o.pushElem(prevVal)
-	o.ensureArraySlotMeta()
-	o.shape = s.parent
 	slots := o.detachSlots(0, 0)
+	o.shape = s.parent
 	o.leaveSlots(slots)
 	o.flags &^= ObjSparse
 	return true

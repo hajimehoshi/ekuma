@@ -114,6 +114,7 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 					cx.dropJobs(cause)
 				}
 				cx.ClearKeptObjects()
+				cx.ReleaseTransCache()
 				cx.clearStale()
 				cx.releaseStack()
 			}()

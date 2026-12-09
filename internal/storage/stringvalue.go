@@ -457,10 +457,14 @@ func (v Value) WriteShortString(b *strings.Builder) {
 }
 
 const (
-	// maxDetachBytes is the maximum byte length of a slice detached from a parent string.
+	// maxInlineDetachBytes is the byte length up to which a substring is detached unconditionally.
+	maxInlineDetachBytes = 64
+
+	// maxDetachBytes is the maximum byte length of a slice detached from a large parent string.
 	maxDetachBytes = 256
 
-	// minDetachParentBytes is the minimum parent byte length for DetachSlice.
+	// minDetachParentBytes is the minimum parent byte length for DetachSlice and for detaching
+	// substrings longer than maxInlineDetachBytes.
 	minDetachParentBytes = 4096
 )
 
@@ -522,27 +526,40 @@ func (r *RealmPart) newInlineASCIIString(s wtf8.String) Value {
 	}
 }
 
+func (r *RealmPart) substringASCII(sub wtf8.String, largeBacking bool) Value {
+	if len(sub) <= shortstrings.MaxBytes {
+		return r.NewASCIIString(sub)
+	}
+	if len(sub) <= maxInlineDetachBytes || (largeBacking && len(sub) <= maxDetachBytes) {
+		return r.newInlineASCIIString(sub)
+	}
+	v := r.newLongASCIIString(sub)
+	if largeBacking {
+		v.o.flags |= objLargeBacking
+	}
+	return v
+}
+
 // Substring returns the code units of s from start up to end, which must be in range and in order.
 func (r *RealmPart) Substring(s Value, start, end int) Value {
 	if !s.IsShortString() {
+		largeBacking := len(s.o.Text()) >= minDetachParentBytes || s.o.flags&objLargeBacking != 0
 		sub := s.o.Substring(start, end)
 		if s.o.IsASCII() {
-			if len(sub) > shortstrings.MaxBytes && len(sub) <= maxDetachBytes {
-				return r.newInlineASCIIString(sub)
-			}
-			return r.NewASCIIString(sub)
+			return r.substringASCII(sub, largeBacking)
 		}
 		n := end - start
 		if len(sub) == n {
-			if len(sub) > shortstrings.MaxBytes && len(sub) <= maxDetachBytes {
-				return r.newInlineASCIIString(sub)
-			}
-			return r.NewASCIIString(sub)
+			return r.substringASCII(sub, largeBacking)
 		}
-		if len(sub) > shortstrings.MaxBytes && len(sub) <= maxDetachBytes {
-			sub = wtf8.Clone(sub)
+		if len(sub) > shortstrings.MaxBytes && (len(sub) <= maxInlineDetachBytes || (largeBacking && len(sub) <= maxDetachBytes)) {
+			return r.newNonASCIIStringWithLength(wtf8.Clone(sub), n)
 		}
-		return r.newNonASCIIStringWithLength(sub, n)
+		v := r.newNonASCIIStringWithLength(sub, n)
+		if largeBacking && len(sub) > shortstrings.MaxBytes {
+			v.o.flags |= objLargeBacking
+		}
+		return v
 	}
 	if start == end {
 		return EmptyString()

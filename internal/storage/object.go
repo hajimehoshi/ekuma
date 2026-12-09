@@ -57,6 +57,10 @@ const objKept = ObjIsProto
 // Its bit is that of ObjNotExtensible, which strings never use.
 const objShortPlaceholder = ObjNotExtensible
 
+// objLargeBacking marks a string slice whose backing text is at least minDetachParentBytes long.
+// Its bit is that of ObjExotic, which strings never use.
+const objLargeBacking = ObjExotic
+
 // [Object] pinned bits, which mark storage that stays reachable after the slots or the elements
 // of the object move out of it.
 const (
@@ -398,6 +402,22 @@ type objectMeta struct {
 
 	// hostData is the host-defined data associated with the object.
 	hostData any
+}
+
+// isEmpty reports whether m holds no non-zero side data.
+func (m *objectMeta) isEmpty() bool {
+	return m.length == 0 &&
+		m.cursor == (stringPos{}) &&
+		m.checkpoints == nil &&
+		m.weak == nil &&
+		m.protoShapes == (prototypeShapeCache{}) &&
+		m.otherProtoShapes == nil &&
+		m.shiftedElems == 0 &&
+		m.shiftedCap == 0 &&
+		m.slotLen == 0 &&
+		m.slotCap == 0 &&
+		m.ext == nil &&
+		m.hostData == nil
 }
 
 // HostData returns the host data associated with o, or nil when it has none.

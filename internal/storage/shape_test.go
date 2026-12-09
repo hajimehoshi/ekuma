@@ -58,6 +58,48 @@ func TestTransitionAndDeletionShapesCollected(t *testing.T) {
 	}
 }
 
+func TestTransCacheCollectedDuringHitLoop(t *testing.T) {
+	var sp storage.Space
+	hotRoot := sp.NewShape(nil, nil, storage.OrdinaryRoot)
+	k1 := storage.Character('a').RawObject()
+	k2 := storage.Character('b').RawObject()
+
+	// Warm a hot transition that will be hit repeatedly.
+	hotTarget := hotRoot.With(k1, storage.FlagsData)
+
+	// Populate the transition cache with a dead prototype's transition.
+	var deadWeak weak.Pointer[storage.Shape]
+	func() {
+		deadRoot := sp.NewShape(nil, nil, storage.OrdinaryRoot)
+		s1 := deadRoot.With(k2, storage.FlagsData)
+		// Hit once so s1 is inserted into Space.transCache.
+		_ = deadRoot.With(k2, storage.FlagsData)
+		deadWeak = weak.Make(s1)
+	}()
+
+	// Without calling ReleaseTransCache, run a hot loop of hits across GC cycles.
+	for range 8 {
+		runtime.GC()
+		for range 8192 {
+			if got := hotRoot.With(k1, storage.FlagsData); got != hotTarget {
+				t.Fatalf("hotRoot.With returned unexpected shape")
+			}
+		}
+		if deadWeak.Value() == nil {
+			break
+		}
+	}
+	runtime.KeepAlive(hotRoot)
+	runtime.KeepAlive(hotTarget)
+	runtime.KeepAlive(k1)
+	runtime.KeepAlive(k2)
+	runtime.KeepAlive(&sp)
+
+	if deadWeak.Value() != nil {
+		t.Error("dead shape cached in Space.transCache was not collected during a hot hit loop")
+	}
+}
+
 var detachSink wtf8.String
 
 func TestDetachSlice(t *testing.T) {

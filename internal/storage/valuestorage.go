@@ -121,6 +121,9 @@ func (o *Object) setSlots(s []Value) {
 		if c == 0 {
 			if m := o.meta(); m != nil && m.slotCap != 0 {
 				m.slotLen, m.slotCap = 0, 0
+				if m.isEmpty() {
+					o.objectTail.ext = nil
+				}
 			}
 			return
 		}

@@ -927,6 +927,7 @@ func (sp *Space) Remove(o, key *Object) {
 		p, _ := old.Lookup(key)
 		o.removeSlot(int(p.slot))
 		o.shape = s
+		s.recordSamplePeak(o, old.count)
 		sp.TouchProto(o)
 		return
 	}
@@ -974,6 +975,7 @@ func (sp *Space) DeletePlainNamed(o, key *Object) (deleted, handled bool) {
 			if next := d.shape.Value(); next != nil {
 				o.removeSlot(int(d.slot))
 				o.shape = next
+				next.recordSamplePeak(o, old.count)
 				sp.TouchProto(o)
 				return true, true
 			}
@@ -990,6 +992,7 @@ func (sp *Space) DeletePlainNamed(o, key *Object) (deleted, handled bool) {
 		if s := old.Without(key); s != nil {
 			o.removeSlot(int(p.slot))
 			o.shape = s
+			s.recordSamplePeak(o, old.count)
 			sp.TouchProto(o)
 			return true, true
 		}

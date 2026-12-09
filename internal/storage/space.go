@@ -42,8 +42,11 @@ type Space struct {
 
 	lastReadShapeID uint32
 
-	nextTransSlot uint8
-	transCache    weak.Pointer[[256]transCacheEntry]
+	nextTransSlot   uint8
+	transCacheHits  uint16
+	transCacheEpoch uint32
+	transCache      *[256]transCacheEntry
+	transCacheWeak  weak.Pointer[[256]transCacheEntry]
 
 	sparseIndices sparseIndexCache
 
@@ -98,6 +101,11 @@ func (sp *Space) HasHostTimeZone() bool          { return sp.hasHostTimeZone }
 func (sp *Space) SetHasHostTimeZone(v bool)      { sp.hasHostTimeZone = v }
 func (sp *Space) RegExpMatcher() *regexp.Matcher { return &sp.regExpMatcher }
 func (sp *Space) SetHostDefined(v any)           { sp.hostDefinedValue = v }
+
+// ReleaseTransCache drops the strong pin on the shape transition cache.
+func (sp *Space) ReleaseTransCache() {
+	sp.transCache = nil
+}
 
 // HostDefined returns the host-defined value of the agent.
 func (sp *Space) HostDefined() any {
