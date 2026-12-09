@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
@@ -210,6 +211,125 @@ func TestStringConcatObjectOverflowNoBufferDoubling(t *testing.T) {
 		if delta := after.TotalAlloc - before.TotalAlloc; delta > 16<<20 {
 			t.Errorf("receiver %s: TotalAlloc delta = %d bytes, want <= %d", receiver, delta, 16<<20)
 		}
+	}
+}
+
+func sharesBacking(parent, child wtf8.String) bool {
+	if len(parent) == 0 || len(child) == 0 {
+		return false
+	}
+	pBase := uintptr(unsafe.Pointer(unsafe.StringData(string(parent))))
+	cBase := uintptr(unsafe.Pointer(unsafe.StringData(string(child))))
+	return cBase >= pBase && cBase+uintptr(len(child)) <= pBase+uintptr(len(parent))
+}
+
+func TestStringProducerOwnedBacking(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	tests := []struct {
+		name      string
+		expr      string
+		wantShare bool
+	}{
+		{
+			name:      "padStart ASCII",
+			expr:      `'x'.padStart(2000, 'a')`,
+			wantShare: true,
+		},
+		{
+			name:      "padEnd non-ASCII",
+			expr:      `'é'.padEnd(1000, 'é')`,
+			wantShare: true,
+		},
+		{
+			name:      "replace small string",
+			expr:      `('a'.repeat(500) + 'fox' + 'b'.repeat(500)).replace('fox', 'cat')`,
+			wantShare: true,
+		},
+		{
+			name:      "replaceAll small string",
+			expr:      `('a'.repeat(500) + 'fox' + 'b'.repeat(500)).replaceAll('fox', 'cat')`,
+			wantShare: true,
+		},
+		{
+			name:      "replace small regexp",
+			expr:      `('é' + 'a'.repeat(500) + 'fox' + 'b'.repeat(500)).replace(/fox/g, 'cat')`,
+			wantShare: true,
+		},
+		{
+			name:      "decodeURIComponent",
+			expr:      `decodeURIComponent('%41' + 'a'.repeat(1000))`,
+			wantShare: true,
+		},
+		{
+			name:      "encodeURIComponent",
+			expr:      `encodeURIComponent(' ' + 'a'.repeat(1000))`,
+			wantShare: true,
+		},
+		{
+			name:      "escape",
+			expr:      `escape(' ' + 'a'.repeat(1000))`,
+			wantShare: true,
+		},
+		{
+			name:      "unescape",
+			expr:      `unescape('%41' + 'a'.repeat(1000))`,
+			wantShare: true,
+		},
+		{
+			name:      "replaceAll large builder detached",
+			expr:      `('a'.repeat(3800) + 'Z'.repeat(9600)).replaceAll('Z'.repeat(9600), '')`,
+			wantShare: false,
+		},
+		{
+			name:      "replaceAll single-char large builder detached",
+			expr:      `('a'.repeat(3800) + 'Z'.repeat(9600)).replaceAll('Z', '')`,
+			wantShare: false,
+		},
+		{
+			name:      "replaceAll callback large builder detached",
+			expr:      `('a'.repeat(3800) + 'Z'.repeat(9600)).replaceAll('Z'.repeat(9600), () => '')`,
+			wantShare: false,
+		},
+		{
+			name:      "replace regexp non-ASCII large builder detached",
+			expr:      `('é' + 'a'.repeat(3800) + 'Z'.repeat(9600)).replace(/Z+/g, '')`,
+			wantShare: false,
+		},
+		{
+			name:      "replace regexp callback large builder detached",
+			expr:      `('é' + 'a'.repeat(3800) + 'Z'.repeat(9600)).replace(/Z+/g, () => '')`,
+			wantShare: false,
+		},
+		{
+			name:      "replace regexp ASCII kernel large builder detached",
+			expr:      `('a'.repeat(3800) + 'Z'.repeat(9600)).replace(/Z+/g, '')`,
+			wantShare: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := `(() => { const s = ` + tt.expr + `; return [s, s.slice(10, 160)]; })()`
+			script, err := cx.ParseScript(tt.name+".js", wtf8.String(src), nil)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			v, _, err := script.ScriptEvaluation()
+			if err != nil {
+				t.Fatalf("ScriptEvaluation: %v", err)
+			}
+			var parent, child storage.Value
+			cx.Run(func() {
+				arr := v.Object()
+				parent = cx.Get(arr, storage.IndexKey(0))
+				child = cx.Get(arr, storage.IndexKey(1))
+			})
+			if got := sharesBacking(parent.Str(), child.Str()); got != tt.wantShare {
+				t.Errorf("sharesBacking = %v, want %v (parent len=%d, child len=%d)", got, tt.wantShare, len(parent.Str()), len(child.Str()))
+			}
+		})
 	}
 }
 

@@ -799,6 +799,11 @@ func (b *Builder) Len() int {
 	return b.sb.Len()
 }
 
+// Cap returns the capacity of the builder's underlying byte slice.
+func (b *Builder) Cap() int {
+	return b.sb.Cap()
+}
+
 func (b *Builder) flushHigh() {
 	if b.hasHigh {
 		var buf [utf8.UTFMax]byte

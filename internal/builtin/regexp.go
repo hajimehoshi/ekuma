@@ -1010,10 +1010,10 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 		}
 	}
 	if next >= length {
-		return cx.NewOwnedString(b.String())
+		return newBuiltString(cx, &b)
 	}
 	writeLimited(cx, &b, s.Substring(next, length))
-	return cx.NewOwnedString(b.String())
+	return newBuiltString(cx, &b)
 }
 
 // replaceUnmodified is regExpReplace with the string template for a RegExp object rx whose
@@ -1096,7 +1096,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 	if next < length {
 		writeLimited(cx, &b, s.Substring(next, length))
 	}
-	return cx.NewOwnedString(b.String()), true
+	return newBuiltString(cx, &b), true
 }
 
 // substituteMatch writes to b the part of s from next up to a match of re with the capture

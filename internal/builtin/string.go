@@ -915,7 +915,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			if end < n {
 				writeLimited(cx, &b, s.Substring(end, n))
 			}
-			return cx.NewOwnedString(b.String())
+			return newBuiltString(cx, &b)
 		}
 		var firstPosition [1]int
 		var positions []int
@@ -947,8 +947,18 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		if end < n {
 			writeLimited(cx, &b, s.Substring(end, n))
 		}
-		return cx.NewOwnedString(b.String())
+		return newBuiltString(cx, &b)
 	}
+}
+
+// newBuiltString returns b's text as a string value, marking it as owning its backing text only
+// when the builder's buffer capacity is small enough to share with short substrings.
+func newBuiltString(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder) storage.Value {
+	s := b.String()
+	if b.Cap() < 4096 {
+		return cx.NewOwnedString(s)
+	}
+	return cx.NewString(s)
 }
 
 var (
