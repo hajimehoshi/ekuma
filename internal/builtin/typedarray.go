@@ -10,6 +10,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/engine"
@@ -701,7 +702,8 @@ func searchBits(b []byte, typ element.Type, bits uint64, from, to int, backward 
 	size := typ.Size()
 	// A loaded encoding has no bits above the element size.
 	bits &= 1<<(8*size) - 1
-	if size == 1 {
+	switch size {
+	case 1:
 		if backward {
 			if from < to {
 				return -1
@@ -718,19 +720,83 @@ func searchBits(b []byte, typ element.Type, bits uint64, from, to int, backward 
 			return from + i
 		}
 		return -1
-	}
-	if backward {
-		for i := from; i >= to; i-- {
-			if element.Load(b[i*size:], typ) == bits {
-				return i
+	case 2:
+		want := uint16(bits)
+		if backward {
+			if from < to {
+				return -1
 			}
+			s := b[:(from+1)*2]
+			end := to * 2
+			for off := from * 2; off >= end; off -= 2 {
+				if binary.LittleEndian.Uint16(s[off:off+2]) == want {
+					return off >> 1
+				}
+			}
+			return -1
+		}
+		if from >= to {
+			return -1
+		}
+		s := b[from*2 : to*2]
+		for off := 0; len(s) >= 2; off++ {
+			if binary.LittleEndian.Uint16(s) == want {
+				return from + off
+			}
+			s = s[2:]
 		}
 		return -1
-	}
-	for i := from; i < to; i++ {
-		if element.Load(b[i*size:], typ) == bits {
-			return i
+	case 4:
+		want := uint32(bits)
+		if backward {
+			if from < to {
+				return -1
+			}
+			s := b[:(from+1)*4]
+			end := to * 4
+			for off := from * 4; off >= end; off -= 4 {
+				if binary.LittleEndian.Uint32(s[off:off+4]) == want {
+					return off >> 2
+				}
+			}
+			return -1
 		}
+		if from >= to {
+			return -1
+		}
+		s := b[from*4 : to*4]
+		for off := 0; len(s) >= 4; off++ {
+			if binary.LittleEndian.Uint32(s) == want {
+				return from + off
+			}
+			s = s[4:]
+		}
+		return -1
+	case 8:
+		if backward {
+			if from < to {
+				return -1
+			}
+			s := b[:(from+1)*8]
+			end := to * 8
+			for off := from * 8; off >= end; off -= 8 {
+				if binary.LittleEndian.Uint64(s[off:off+8]) == bits {
+					return off >> 3
+				}
+			}
+			return -1
+		}
+		if from >= to {
+			return -1
+		}
+		s := b[from*8 : to*8]
+		for off := 0; len(s) >= 8; off++ {
+			if binary.LittleEndian.Uint64(s) == bits {
+				return from + off
+			}
+			s = s[8:]
+		}
+		return -1
 	}
 	return -1
 }
@@ -1255,66 +1321,101 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, li
 		perElem = 3
 	}
 	est := min(sepTotal+min(live, storage.MaxStringLength/perElem)*perElem, storage.MaxStringLength)
-	out := make([]byte, 0, est)
+	var sb strings.Builder
+	sb.Grow(est)
 	var numBuf [16]byte
 	appendNum := func(k int, num []byte) {
 		if k > 0 {
-			if len(out)+len(sep) > storage.MaxStringLength {
+			if sb.Len()+len(sep) > storage.MaxStringLength {
 				cx.ThrowRangeError("invalid string length")
 			}
-			out = append(out, sep...)
+			sb.WriteString(sep)
 		}
-		if len(out)+len(num) > storage.MaxStringLength {
+		if sb.Len()+len(num) > storage.MaxStringLength {
 			cx.ThrowRangeError("invalid string length")
 		}
-		out = append(out, num...)
+		sb.Write(num)
 	}
 	if live > 0 {
 		lockedRuns(cx, t, 0, live, false, func(b []byte, i, j int) bool {
 			end := min(j, len(b)/size)
-			if i < end && int64(len(out))+int64(end-i)*(sepLen+11) <= storage.MaxStringLength {
+			if i < end && int64(sb.Len())+int64(end-i)*(sepLen+11) <= storage.MaxStringLength {
 				switch typ {
 				case element.Uint8, element.Uint8Clamped:
-					for k := i; k < end; k++ {
-						if k > 0 {
-							out = append(out, sep...)
+					var chunk [256]byte
+					buf := chunk[:0]
+					if len(sep) <= 1 {
+						hasSep := len(sep) == 1
+						var sepByte byte
+						if hasSep {
+							sepByte = sep[0]
 						}
-						out = strconv.AppendUint(out, uint64(b[k]), 10)
+						for k := i; k < end; k++ {
+							if len(buf) > len(chunk)-5 {
+								sb.Write(buf)
+								buf = chunk[:0]
+							}
+							if k > 0 && hasSep {
+								buf = append(buf, sepByte)
+							}
+							v := b[k]
+							if v >= 100 {
+								buf = append(buf, '0'+v/100, '0'+(v/10)%10, '0'+v%10)
+							} else if v >= 10 {
+								buf = append(buf, '0'+v/10, '0'+v%10)
+							} else {
+								buf = append(buf, '0'+v)
+							}
+						}
+					} else {
+						for k := i; k < end; k++ {
+							if k > 0 {
+								if len(buf) > 0 {
+									sb.Write(buf)
+									buf = chunk[:0]
+								}
+								sb.WriteString(sep)
+							}
+							buf = strconv.AppendUint(buf, uint64(b[k]), 10)
+						}
+					}
+					if len(buf) > 0 {
+						sb.Write(buf)
 					}
 				case element.Int8:
 					for k := i; k < end; k++ {
 						if k > 0 {
-							out = append(out, sep...)
+							sb.WriteString(sep)
 						}
-						out = strconv.AppendInt(out, int64(int8(b[k])), 10)
+						sb.Write(strconv.AppendInt(numBuf[:0], int64(int8(b[k])), 10))
 					}
 				case element.Uint16:
 					for k := i; k < end; k++ {
 						if k > 0 {
-							out = append(out, sep...)
+							sb.WriteString(sep)
 						}
-						out = strconv.AppendUint(out, uint64(binary.LittleEndian.Uint16(b[k*2:])), 10)
+						sb.Write(strconv.AppendUint(numBuf[:0], uint64(binary.LittleEndian.Uint16(b[k*2:])), 10))
 					}
 				case element.Int16:
 					for k := i; k < end; k++ {
 						if k > 0 {
-							out = append(out, sep...)
+							sb.WriteString(sep)
 						}
-						out = strconv.AppendInt(out, int64(int16(binary.LittleEndian.Uint16(b[k*2:]))), 10)
+						sb.Write(strconv.AppendInt(numBuf[:0], int64(int16(binary.LittleEndian.Uint16(b[k*2:]))), 10))
 					}
 				case element.Uint32:
 					for k := i; k < end; k++ {
 						if k > 0 {
-							out = append(out, sep...)
+							sb.WriteString(sep)
 						}
-						out = strconv.AppendUint(out, uint64(binary.LittleEndian.Uint32(b[k*4:])), 10)
+						sb.Write(strconv.AppendUint(numBuf[:0], uint64(binary.LittleEndian.Uint32(b[k*4:])), 10))
 					}
 				case element.Int32:
 					for k := i; k < end; k++ {
 						if k > 0 {
-							out = append(out, sep...)
+							sb.WriteString(sep)
 						}
-						out = strconv.AppendInt(out, int64(int32(binary.LittleEndian.Uint32(b[k*4:]))), 10)
+						sb.Write(strconv.AppendInt(numBuf[:0], int64(int32(binary.LittleEndian.Uint32(b[k*4:]))), 10))
 					}
 				}
 			} else {
@@ -1347,10 +1448,10 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, li
 			}
 			for k := max(i, end); k < j; k++ {
 				if k > 0 {
-					if len(out)+len(sep) > storage.MaxStringLength {
+					if sb.Len()+len(sep) > storage.MaxStringLength {
 						cx.ThrowRangeError("invalid string length")
 					}
-					out = append(out, sep...)
+					sb.WriteString(sep)
 				}
 			}
 			return true
@@ -1360,14 +1461,14 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, li
 		for k := live; k < n; k++ {
 			cx.PollAt(int64(k))
 			if k > 0 {
-				if len(out)+len(sep) > storage.MaxStringLength {
+				if sb.Len()+len(sep) > storage.MaxStringLength {
 					cx.ThrowRangeError("invalid string length")
 				}
-				out = append(out, sep...)
+				sb.WriteString(sep)
 			}
 		}
 	}
-	return cx.NewASCIIStringBytes(out)
+	return cx.Quiet().NewASCIIString(wtf8.String(sb.String()))
 }
 
 func typedArrayMap(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

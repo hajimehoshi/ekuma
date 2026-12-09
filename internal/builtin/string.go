@@ -502,27 +502,128 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		if padded, ok := cx.PadShort(s, fill, int(target), int(need), atStart); ok {
 			return padded
 		}
+		if s.IsASCII() && fill.IsASCII() {
+			return padASCIIString(cx, s, fill, int(target), int(need), atStart)
+		}
 		text := fill.Str()
 		fl := int64(fill.StringLength())
 		reps := need / fl
-		var pad storage.Value
-		if reps == 1 && need%fl == 0 {
-			pad = fill
-		} else {
-			b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
-			if int64(int(reps)) != reps || !b.TryWriteRepeated(text, int(reps), cx.Poll) {
-				cx.ThrowRangeError("invalid string length")
-			}
-			if rem := int(need % fl); rem != 0 && !b.TryWriteString(fill.Substring(0, rem)) {
-				cx.ThrowRangeError("invalid string length")
-			}
-			pad = cx.NewString(b.String())
+		if int64(int(reps)) != reps {
+			cx.ThrowRangeError("invalid string length")
 		}
-		if atStart {
-			return cx.Concat(pad, s)
+		rem := int(need % fl)
+		var remSub wtf8.String
+		if rem != 0 {
+			remSub = fill.Substring(0, rem)
 		}
-		return cx.Concat(s, pad)
+		b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
+		if est := int64(s.StringByteLength()) + reps*int64(len(text)) + int64(len(remSub)); est <= storage.MaxStringLength {
+			b.Grow(int(est))
+		}
+		if !atStart && !s.TryWriteStringTo(&b) {
+			cx.ThrowRangeError("invalid string length")
+		}
+		if !b.TryWriteRepeated(text, int(reps), cx.Poll) {
+			cx.ThrowRangeError("invalid string length")
+		}
+		if rem != 0 && !b.TryWriteString(remSub) {
+			cx.ThrowRangeError("invalid string length")
+		}
+		if atStart && !s.TryWriteStringTo(&b) {
+			cx.ThrowRangeError("invalid string length")
+		}
+		return cx.NewString(b.String())
 	}
+}
+
+func copyASCIIString(dst []byte, s storage.Value) int {
+	if data, n, ok := s.PackedShortString(); ok {
+		b := shortstrings.Bytes(data)
+		return copy(dst, b[:n])
+	}
+	return copy(dst, s.Str())
+}
+
+func fillASCIIBytes(dst []byte, fill storage.Value) {
+	if len(dst) == 0 {
+		return
+	}
+	n := copyASCIIString(dst, fill)
+	for k := n; k < len(dst); k *= 2 {
+		copy(dst[k:], dst[:k])
+	}
+}
+
+func writeRepeatedASCII(b *strings.Builder, fill storage.Value, need int, poll func()) {
+	const chunkSize = 4096
+	const pollChunk = 1 << 16
+	if need <= chunkSize {
+		var chunk [chunkSize]byte
+		fillASCIIBytes(chunk[:need], fill)
+		b.Write(chunk[:need])
+		return
+	}
+	fl := fill.StringByteLength()
+	if fl >= chunkSize {
+		text := fill.Str()
+		written := 0
+		for written < need {
+			if written > 0 && written%pollChunk < fl {
+				poll()
+			}
+			take := min(fl, need-written)
+			b.WriteString(string(text[:take]))
+			written += take
+		}
+		return
+	}
+	// Build a chunk whose length is a multiple of fl so repeating it preserves fill alignment.
+	unit := (chunkSize / fl) * fl
+	var chunk [chunkSize]byte
+	fillASCIIBytes(chunk[:unit], fill)
+	written := 0
+	for written+unit <= need {
+		if written > 0 && written&(pollChunk-1) < unit {
+			poll()
+		}
+		b.Write(chunk[:unit])
+		written += unit
+	}
+	if rem := need - written; rem > 0 {
+		b.Write(chunk[:rem])
+	}
+}
+
+func padASCIIString(cx *engine.ExecutionContext, s, fill storage.Value, target, need int, atStart bool) storage.Value {
+	if target <= 256 {
+		var buf [256]byte
+		if atStart {
+			fillASCIIBytes(buf[:need], fill)
+			copyASCIIString(buf[need:target], s)
+		} else {
+			sn := copyASCIIString(buf[:target], s)
+			fillASCIIBytes(buf[sn:target], fill)
+		}
+		return cx.NewASCIIStringBytes(buf[:target])
+	}
+	var b strings.Builder
+	b.Grow(target)
+	writeASCII := func(v storage.Value) {
+		if data, n, ok := v.PackedShortString(); ok {
+			buf := shortstrings.Bytes(data)
+			b.Write(buf[:n])
+			return
+		}
+		b.WriteString(string(v.Str()))
+	}
+	if !atStart {
+		writeASCII(s)
+	}
+	writeRepeatedASCII(&b, fill, need, cx.Poll)
+	if atStart {
+		writeASCII(s)
+	}
+	return cx.Quiet().NewASCIIString(wtf8.String(b.String()))
 }
 
 var (
