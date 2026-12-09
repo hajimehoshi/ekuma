@@ -127,32 +127,59 @@ func TestAppend(t *testing.T) {
 			src:  `function f(n, x) { var r = ""; r ||= 5; for (var i = 0; i < n; i++) r += x; return r; }`,
 		},
 		{
-			name: "string-initialized variable overwritten by array destructuring",
-			src:  `function f(n, x) { var r = ""; [r] = [0]; for (var i = 0; i < n; i++) r += x; return r; }`,
+			name:    "string-initialized variable overwritten by array destructuring",
+			src:     `function f(n, x) { var r = ""; [r] = [0]; for (var i = 0; i < n; i++) r += x; return r; }`,
+			appends: 1,
 		},
 		{
-			name: "string-initialized variable overwritten by object destructuring",
-			src:  `function f(n, x, o) { var r = ""; ({r} = o); for (var i = 0; i < n; i++) r += x; return r; }`,
+			name:    "string-initialized variable overwritten by object destructuring",
+			src:     `function f(n, x, o) { var r = ""; ({r} = o); for (var i = 0; i < n; i++) r += x; return r; }`,
+			appends: 1,
 		},
 		{
 			name: "string-initialized variable incremented",
 			src:  `function f(n, x) { var r = ""; r++; for (var i = 0; i < n; i++) r += x; return r; }`,
 		},
 		{
-			name: "string-initialized variable overwritten by for-of",
-			src:  `function f(n, x, a) { var r = ""; for (r of a) {} for (var i = 0; i < n; i++) r += x; return r; }`,
+			name:    "string-initialized variable overwritten by for-of",
+			src:     `function f(n, x, a) { var r = ""; for (r of a) {} for (var i = 0; i < n; i++) r += x; return r; }`,
+			appends: 1,
 		},
 		{
-			name: "string-initialized variable overwritten by for-in",
-			src:  `function f(n, x, o) { var r = ""; for (r in o) {} for (var i = 0; i < n; i++) r += x; return r; }`,
+			name:    "string-initialized variable overwritten by for-in",
+			src:     `function f(n, x, o) { var r = ""; for (r in o) {} for (var i = 0; i < n; i++) r += x; return r; }`,
+			appends: 1,
 		},
 		{
 			name: "number-initialized variable with conditional string assign",
 			src:  `function f(n, x) { var r = 0; if (n < 0) r = ""; for (var i = 0; i < n; i++) r += x; return r; }`,
 		},
 		{
+			name: "let number-initialized variable with conditional string assign",
+			src:  `function f(n, x) { let r = 0; if (n < 0) r = ""; for (let i = 0; i < n; i++) r += x; return r; }`,
+		},
+		{
+			name: "string-initialized variable with chained property store of number",
+			src:  `function f(n, x, o) { var r = ""; r = o.p = 0; for (var i = 0; i < n; i++) r += x; return r; }`,
+		},
+		{
 			name: "string-initialized variable reassigned number after append",
 			src:  `function f(n, x) { var r = ""; for (var i = 0; i < n; i++) { r += x; if (i < 0) r = 0; } return r; }`,
+		},
+		{
+			name:    "string-initialized variable trimmed after loop",
+			src:     `function f(s) { let out = ""; for (let i = 0; i < s.length; i++) out += s[i]; out = out.trim(); return out; }`,
+			appends: 1,
+		},
+		{
+			name:    "string-initialized variable reassigned other after loop",
+			src:     `function f(s, other) { let out = ""; for (let i = 0; i < s.length; i++) out += s[i]; out = other; return out; }`,
+			appends: 1,
+		},
+		{
+			name:    "string-initialized variable converted with String before loop",
+			src:     `function f(s) { let out = ""; out = String(out); for (let i = 0; i < s.length; i++) out += s[i]; return out; }`,
+			appends: 1,
 		},
 		{
 			name:    "nested function",
@@ -1026,5 +1053,45 @@ func TestAppendNestedLoopHoistedSeal(t *testing.T) {
 	}
 	if got := string(cx.ToString(v)); got != "ok" {
 		t.Errorf("runtime check = %q, want %q", got, "ok")
+	}
+}
+
+// TestAppendLoopScanLimitMultiCandidate tests that a function with two append accumulators
+// and a loop body exceeding MaxLoopScanNodes compiles and preserves snapshot values.
+func TestAppendLoopScanLimitMultiCandidate(t *testing.T) {
+	// Each "k += 1;" is 4 AST nodes (ExprStmt, AssignExpr, Identifier, NumberLit).
+	stmts := compiler.MaxLoopScanNodes/4 + 100
+	var b strings.Builder
+	b.WriteString(`function f(n) {
+		let a = "", b = "", out = [], k = 0;
+		for (let i = 0; i < n; i++) { a += "a"; b += "b"; }
+		for (let i = 0; i < 2; i++) {
+			out.push(a, b);
+			if (false) {
+`)
+	for range stmts {
+		b.WriteString("k += 1;")
+	}
+	b.WriteString(`
+			}
+		}
+		for (let i = 0; i < n; i++) { a += "x"; b += "y"; }
+		return out.join(",") + "|" + a + "|" + b;
+	}
+	f(5);
+`)
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	s, err := cx.ParseScript("multi_candidate_scan_limit.js", wtf8.String(b.String()), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := s.ScriptEvaluation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "aaaaa,bbbbb,aaaaa,bbbbb|aaaaaxxxxx|bbbbbyyyyy"
+	if got := string(cx.ToString(v)); got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

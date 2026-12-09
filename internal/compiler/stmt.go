@@ -88,7 +88,6 @@ func (f *fn) initBinding(n ast.Node, name string, src int32) {
 	b.tdz = false
 	b.unset = false
 	b.initialized = true
-	b.nonStringWrite = true
 }
 
 func (f *fn) varDecl(n *ast.VarDecl) {
@@ -112,7 +111,7 @@ func (f *fn) varDecl(n *ast.VarDecl) {
 				f.assignLocal(d.Init, b.reg, wtf8.String(id.Name), true)
 				if stringValued(d.Init) {
 					b.stringInit = true
-				} else {
+				} else if nonStringValued(d.Init) {
 					b.nonStringWrite = true
 				}
 				break
@@ -148,7 +147,7 @@ func (f *fn) varDecl(n *ast.VarDecl) {
 				b.initialized = true
 				if stringValued(d.Init) {
 					b.stringInit = true
-				} else {
+				} else if nonStringValued(d.Init) {
 					b.nonStringWrite = true
 				}
 			}

@@ -252,10 +252,48 @@ func stringValued(e ast.Expr) bool {
 	switch e := e.(type) {
 	case *ast.StringLit, *ast.TemplateLit:
 		return true
+	case *ast.UnaryExpr:
+		return e.Op == ast.OpTypeof
 	case *ast.BinaryExpr:
 		return e.Op == ast.OpAdd && (stringValued(e.Left) || stringValued(e.Right))
 	case *ast.CondExpr:
 		return stringValued(e.Consequent) && stringValued(e.Alternate)
+	case *ast.AssignExpr:
+		return e.Op == ast.OpNone && stringValued(e.Value)
+	case *ast.SequenceExpr:
+		return len(e.Exprs) > 0 && stringValued(e.Exprs[len(e.Exprs)-1])
+	}
+	return false
+}
+
+// nonStringValued reports whether the value of e is never a string.
+func nonStringValued(e ast.Expr) bool {
+	switch e := e.(type) {
+	case *ast.NumberLit, *ast.BoolLit, *ast.NullLit, *ast.BigIntLit,
+		*ast.ArrayLit, *ast.ObjectLit, *ast.Function, *ast.Class,
+		*ast.RegExpLit, *ast.NewExpr, *ast.UpdateExpr, *ast.PrivateInExpr:
+		return true
+	case *ast.Identifier:
+		return e.Name == "undefined"
+	case *ast.UnaryExpr:
+		return e.Op != ast.OpTypeof
+	case *ast.BinaryExpr:
+		return e.Op != ast.OpAdd
+	case *ast.LogicalExpr:
+		return nonStringValued(e.Left) && nonStringValued(e.Right)
+	case *ast.CondExpr:
+		return nonStringValued(e.Consequent) && nonStringValued(e.Alternate)
+	case *ast.AssignExpr:
+		switch e.Op {
+		case ast.OpNone:
+			return nonStringValued(e.Value)
+		case ast.OpAdd, ast.OpAnd, ast.OpOr, ast.OpCoalesce:
+			return false
+		default:
+			return true
+		}
+	case *ast.SequenceExpr:
+		return len(e.Exprs) > 0 && nonStringValued(e.Exprs[len(e.Exprs)-1])
 	}
 	return false
 }

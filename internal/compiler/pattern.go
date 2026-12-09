@@ -29,10 +29,9 @@ func (f *fn) destructure(p ast.Pattern, src int32, mode patMode) {
 			f.initBinding(p, p.Name, src)
 			return
 		}
-		if lb := f.assignableLocal(p.Name); lb != nil {
-			lb.nonStringWrite = true
-			if lb.reg != src {
-				f.emit(bytecode.OpMove, lb.reg, src, 0)
+		if r := f.assignableReg(p.Name); r >= 0 {
+			if r != src {
+				f.emit(bytecode.OpMove, r, src, 0)
 			}
 			return
 		}
@@ -229,16 +228,11 @@ func (f *fn) targetReg(e ast.Pattern, mode patMode) int32 {
 	}
 	if mode == patInit {
 		if b, _ := f.lookupLocal(id.Name); b != nil {
-			b.nonStringWrite = true
 			return b.reg
 		}
 		return -1
 	}
-	if lb := f.assignableLocal(id.Name); lb != nil {
-		lb.nonStringWrite = true
-		return lb.reg
-	}
-	return -1
+	return f.assignableReg(id.Name)
 }
 
 // assignableReg returns the register of the local variable name when an assignment to it is a
