@@ -670,7 +670,7 @@ func patternHasExpr(p ast.Pattern) bool {
 
 // bodyDeclaresArguments reports whether the top-level body of node declares "arguments"
 // lexically or as a function declaration, which suppresses the implicit arguments object
-// (ECMA-262 §10.2.11 Steps 16 and 21).
+// in FunctionDeclarationInstantiation.
 func bodyDeclaresArguments(node *ast.Function) bool {
 	if node.Scope == nil {
 		return false

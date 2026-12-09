@@ -687,7 +687,8 @@ func parseFunctionSource(src wtf8.String, opts *Options) (prog *ast.Program, err
 type nameFlags uint8
 
 const (
-	// nLexical marks a let, const, class, import, catch parameter or lexical function declaration.
+	// nLexical marks a let, const, using, await using, class, import, catch parameter or lexical
+	// function declaration.
 	nLexical nameFlags = 1 << iota
 	// nVar marks a name declared with var, or as a var-like function, in this var scope or in a block nested in it.
 	nVar

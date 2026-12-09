@@ -15,8 +15,8 @@ func Parse(s string, tz TimeZone) float64 {
 	return ParsePolled(s, tz, nil)
 }
 
-// ParseUTCOnly parses s without a local time zone. It reports false when s has no offset and
-// needs a local time zone; otherwise it returns the parsed time value (or NaN when invalid).
+// ParseUTCOnly parses s without a local time zone. It reports false when s has no offset;
+// otherwise it returns the parsed time value (or NaN when invalid).
 func ParseUTCOnly(s string) (float64, bool) {
 	var u utcOnlyZone
 	t := ParsePolled(s, &u, nil)

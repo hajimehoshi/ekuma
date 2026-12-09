@@ -94,7 +94,9 @@ func (q Context) PrependElements(o *storage.Object, vals []storage.Value) (uint3
 	return q.Realm.PrependElements(o, vals)
 }
 
-// ShiftSparseElements removes the first element of a plain sparse array and returns it.
+// ShiftSparseElements removes the first element of a plain sparse array stored in a private
+// shape, shifts its remaining sparse indices down by one, and returns the removed value. It
+// reports false and leaves o unchanged when the general shift path is needed.
 func (q Context) ShiftSparseElements(o *storage.Object) (storage.Value, bool) {
 	return q.Realm.ShiftSparseElements(o)
 }

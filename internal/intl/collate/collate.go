@@ -486,10 +486,10 @@ func (c *Collator) ComparePolled(a, b wtf8.String, poll func()) int {
 	p := &pacer{
 		poll: poll,
 	}
-	// When no tailoring contractions, numeric runs, or shifted variable states can span across
-	// ASCII characters, an identical ASCII prefix produces identical weights and can be skipped.
-	// Keeping the last matching byte preserves context for a following combining mark or root
-	// contraction.
+	// When secondary weights are not backwards and no tailoring contractions, numeric runs, or
+	// shifted variable states can span across ASCII characters, an identical ASCII prefix produces
+	// identical weights and can be skipped. Keeping the last matching byte preserves context for a
+	// following combining mark or root contraction.
 	if !c.backwards && !c.numeric && !c.shifted && (c.t == nil || len(c.t.complex) == 0) {
 		n := min(len(a), len(b))
 		i := 0
