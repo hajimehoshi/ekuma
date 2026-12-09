@@ -303,8 +303,28 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 			wantShare: false,
 		},
 		{
+			name:      "replace regexp callback trailing large builder detached",
+			expr:      `('é' + 'a'.repeat(3800) + 'Z'.repeat(9600) + 'tail').replace(/Z+/g, () => '')`,
+			wantShare: false,
+		},
+		{
 			name:      "replace regexp ASCII kernel large builder detached",
 			expr:      `('a'.repeat(3800) + 'Z'.repeat(9600)).replace(/Z+/g, '')`,
+			wantShare: false,
+		},
+		{
+			name:      "encodeURI large builder detached",
+			expr:      `encodeURI('a'.repeat(3200) + ' '.repeat(200))`,
+			wantShare: false,
+		},
+		{
+			name:      "encodeURIComponent large builder detached",
+			expr:      `encodeURIComponent('a'.repeat(3200) + ' '.repeat(200))`,
+			wantShare: false,
+		},
+		{
+			name:      "escape large builder detached",
+			expr:      `escape('a'.repeat(3200) + ' '.repeat(200))`,
 			wantShare: false,
 		},
 	}
