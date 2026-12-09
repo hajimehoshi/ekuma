@@ -951,15 +951,52 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 	if argc > 2 || f == nil || f.Fn() == nil || cx.Interrupted() {
 		return storage.Value{}, false, false
 	}
-	if argc == 2 && f == cx.realm.Intrinsic(storage.IntrinsicFunctionPrototypeApply) && !this.IsUndefined() && this.RawObject() == cx.realm.Intrinsic(storage.IntrinsicStringPrototypeConcat) {
-		arg0, arg1 := args[first], args[first+1]
-		if arg0.IsString() && arg1.IsObject() && arg1.RawObject().ElemCount() <= MaxCallArgs {
-			if v, ok := cx.ConcatASCIIStringsFromArray(arg0, arg1.RawObject()); ok {
-				return v, true, false
-			}
-		}
+	info := f.Fn().Info()
+	if info == nil {
 		return storage.Value{}, false, false
 	}
+	if !info.Native().HasFast() {
+		return cx.quietCallIntrinsic(f, this, args, first, argc)
+	}
+	if info.Realm() != cx.realmPart || info.Extremum() != ExtremumNone ||
+		f == cx.realm.Intrinsic(storage.IntrinsicArrayPrototypePush) || f == cx.realm.Intrinsic(storage.IntrinsicArrayPrototypePop) {
+		return storage.Value{}, false, false
+	}
+	k := nativeFastOf(info.Native())
+	if k.contract.Frame != FrameUnobservable || (k.contract.Pace != PaceShort && k.contract.Pace != PacePolled) {
+		return storage.Value{}, false, false
+	}
+	// A polled kernel needs the continuation PC of the call itself.
+	cx.frames[len(cx.frames)-1].pc = pc
+	switch argc {
+	case 0:
+		if k.method0 != nil {
+			result, ok = k.method0(cx.QuietDiscard(discard), this)
+			return result, ok, !ok
+		}
+	case 1:
+		x := args[first]
+		if k.number1 != nil && x.IsNumber() {
+			return storage.Number(k.number1(x.Number())), true, false
+		}
+		if k.method1 != nil {
+			result, ok = k.method1(cx.QuietDiscard(discard), this, x)
+			return result, ok, !ok
+		}
+	case 2:
+		x, y := args[first], args[first+1]
+		if k.number2 != nil && x.IsNumber() && y.IsNumber() {
+			return storage.Number(k.number2(x.Number(), y.Number())), true, false
+		}
+		if k.method2 != nil {
+			result, ok = k.method2(cx.QuietDiscard(discard), this, x, y)
+			return result, ok, !ok
+		}
+	}
+	return storage.Value{}, false, false
+}
+
+func (cx *ExecutionContext) quietCallIntrinsic(f *storage.Object, this storage.Value, args []storage.Value, first, argc int) (result storage.Value, ok, declined bool) {
 	switch argc {
 	case 0:
 		if f == cx.realm.Intrinsic(storage.IntrinsicDateNow) && !cx.realmPart.HasHostClock() {
@@ -1011,6 +1048,15 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 			}
 		}
 	case 2:
+		if f == cx.realm.Intrinsic(storage.IntrinsicFunctionPrototypeApply) && !this.IsUndefined() && this.RawObject() == cx.realm.Intrinsic(storage.IntrinsicStringPrototypeConcat) {
+			arg0, arg1 := args[first], args[first+1]
+			if arg0.IsString() && arg1.IsObject() && arg1.RawObject().ElemCount() <= MaxCallArgs {
+				if v, ok := cx.ConcatASCIIStringsFromArray(arg0, arg1.RawObject()); ok {
+					return v, true, false
+				}
+			}
+			return storage.Value{}, false, false
+		}
 		if this.IsObject() {
 			if this.RawObject().Class() == storage.ClassMap && f == cx.realm.Intrinsic(storage.IntrinsicMapPrototypeSet) {
 				if t, ok := this.RawObject().ExtState().(*collection.Table); ok {
@@ -1026,42 +1072,6 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 					}
 				}
 			}
-		}
-	}
-	info := f.Fn().Info()
-	if info == nil || !info.Native().HasFast() || info.Realm() != cx.realmPart || info.Extremum() != ExtremumNone ||
-		f == cx.realm.Intrinsic(storage.IntrinsicArrayPrototypePush) || f == cx.realm.Intrinsic(storage.IntrinsicArrayPrototypePop) {
-		return storage.Value{}, false, false
-	}
-	k := nativeFastOf(info.Native())
-	if k.contract.Frame != FrameUnobservable || (k.contract.Pace != PaceShort && k.contract.Pace != PacePolled) {
-		return storage.Value{}, false, false
-	}
-	// A polled kernel needs the continuation PC of the call itself.
-	cx.frames[len(cx.frames)-1].pc = pc
-	switch argc {
-	case 0:
-		if k.method0 != nil {
-			result, ok = k.method0(cx.QuietDiscard(discard), this)
-			return result, ok, !ok
-		}
-	case 1:
-		x := args[first]
-		if k.number1 != nil && x.IsNumber() {
-			return storage.Number(k.number1(x.Number())), true, false
-		}
-		if k.method1 != nil {
-			result, ok = k.method1(cx.QuietDiscard(discard), this, x)
-			return result, ok, !ok
-		}
-	case 2:
-		x, y := args[first], args[first+1]
-		if k.number2 != nil && x.IsNumber() && y.IsNumber() {
-			return storage.Number(k.number2(x.Number(), y.Number())), true, false
-		}
-		if k.method2 != nil {
-			result, ok = k.method2(cx.QuietDiscard(discard), this, x, y)
-			return result, ok, !ok
 		}
 	}
 	return storage.Value{}, false, false
