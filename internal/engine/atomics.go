@@ -26,16 +26,18 @@ import (
 //
 // The waiter lists are stored on their data block, so that a waiter that nothing can notify any
 // more is collected with its block. The lists refer to their waiters weakly, and the agent of a
-// waiter of Atomics.waitAsync holds it until its promise is resolved, so that an agent that is
-// dropped while waiting is collected even when its block lives on. Such a waiter leaves its
-// list without being notified.
+// waiter of Atomics.waitAsync holds it until the job that resolves its promise is queued, so
+// that an agent that is dropped while waiting is collected even when its block lives on. Such a
+// waiter leaves its list without being notified.
 //
 // A waiter of Atomics.waitAsync that another agent notifies is posted to the mailbox of its agent,
-// which resolves its promise on its own goroutine when it runs the jobs. [agent.AwaitJobs] returns
-// when the mailbox holds such a waiter.
+// which resolves its promise on its own goroutine when it runs the jobs. A waiter whose resolve
+// job was discarded on interruption is also returned to the mailbox. [agent.AwaitJobs] returns
+// when the mailbox is not empty.
 //
-// The agent has no timers. A timeout job runs when the jobs run after its time: whenever the
-// promise jobs are drained, the waiters whose time has passed are notified with "timed-out".
+// The agent has no timers. A timeout job runs when the jobs run after its time: after each job
+// and whenever the promise jobs are drained, the waiters whose time has passed are notified with
+// "timed-out".
 
 // waiter is a Waiter Record. The mutex of its block guards its place in the waiter lists.
 type waiter = waiterlist.Waiter[waiterData]
@@ -105,13 +107,13 @@ func (h *waiterHeap) Pop() any {
 	return w
 }
 
-// mailbox receives what the other agents of an agent's cluster send it. Its methods may be called
-// from any goroutine.
+// mailbox holds Atomics.waitAsync waiters waiting for their resolve jobs to be queued: waiters
+// notified by other agents and waiters whose resolve jobs were preserved across an interruption.
+// Its methods may be called from any goroutine.
 type mailbox struct {
 	mu sync.Mutex
 
-	// notified are the waiters of Atomics.waitAsync of the agent that other agents notified, oldest
-	// first. It is guarded by mu.
+	// notified are the queued waiters of Atomics.waitAsync, oldest first. It is guarded by mu.
 	notified []*waiter
 
 	// count is len(notified), for checking without mu.
@@ -464,7 +466,8 @@ func (cx *ExecutionContext) expireWaiters() bool {
 	return expired
 }
 
-// asyncWaiters holds the waiters of Atomics.waitAsync of an agent whose promise is not resolved.
+// asyncWaiters holds the waiters of Atomics.waitAsync of an agent until the job that resolves
+// their promise is queued.
 // The waiter lists of the data blocks refer to them weakly, so that an agent that is dropped while
 // waiting is collected.
 type asyncWaiters struct {
@@ -474,8 +477,9 @@ type asyncWaiters struct {
 	// seq numbers the waiters of timed by their creation.
 	seq uint64
 
-	// all holds all the waiters. A waiter that popExpired returned stays in it until its promise is
-	// resolved, which waits for the mailbox when another agent notified the waiter first.
+	// all holds all the waiters. A waiter that popExpired returned stays in it until the job that
+	// resolves its promise is queued, which waits for the mailbox when another agent notified the
+	// waiter first.
 	all map[*waiter]struct{}
 }
 

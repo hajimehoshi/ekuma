@@ -1165,7 +1165,8 @@ func abortPromiseReactions(fallback *ExecutionContext, p *storage.Object, cause 
 
 // dropJobs discards pending jobs and unhandled rejection reports, aborting generators and
 // rejecting async module evaluations whose resumption jobs are discarded, and aborting the
-// reactions of the promise of a discarded thenable or resolve job.
+// reactions of the promise of a discarded thenable or resolve job. A resolve job of an
+// Atomics.waitAsync waiter is kept by returning its waiter to the mailbox.
 func (ag *agent) dropJobs(cause error) {
 	for !ag.jobs.isEmpty() {
 		jobs := ag.jobs.jobs[ag.jobs.head:]

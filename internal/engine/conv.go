@@ -467,7 +467,7 @@ func (cx *ExecutionContext) addValues(a, b storage.Value) storage.Value {
 	}
 	if as || bs {
 		// The sum of a number and the empty string, in either order, is the string of the number.
-		// The str of every kind of string has the byte length of its contents.
+		// Text() of every kind of string has the byte length of its contents.
 		if as && b.IsNumber() {
 			if len(a.RawObject().Text()) == 0 {
 				return cx.toStringValue(b)

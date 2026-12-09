@@ -444,7 +444,7 @@ func (cx *ExecutionContext) GetOwnProperty(o *storage.Object, k storage.PropKey)
 }
 
 // ownPropertyAttrs holds the attributes (and setter for accessors) of an own property without
-// its data value, so callers cannot observe an unresolved pending-global marker.
+// its data value.
 type ownPropertyAttrs struct {
 	accessor     bool
 	writable     bool
@@ -479,8 +479,8 @@ func (cx *ExecutionContext) getOwnPropertyAttrs(o *storage.Object, k storage.Pro
 	}, true
 }
 
-// getOwnPropertyUnresolved returns o's own property descriptor for defineOwnProperty, leaving a
-// pending global value unresolved so it can be written back unchanged.
+// getOwnPropertyUnresolved returns o's own property descriptor without resolving a pending
+// global value.
 func (cx *ExecutionContext) getOwnPropertyUnresolved(o *storage.Object, k storage.PropKey) (storage.PropDesc, bool) {
 	return cx.getOwnProperty(o, k, false)
 }

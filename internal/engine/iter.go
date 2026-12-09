@@ -83,7 +83,7 @@ const (
 // IteratorStepFunc is the fast step of a built-in iterator's next method, without the iterator
 // result. It returns the yielded value with [IteratorStepYielded], [IteratorStepDone] when
 // exhausted, or [IteratorStepDeclined] without advancing when the caller must fall back to the
-// native next call.
+// native next call. A framedStep in [nativeFast] must not return [IteratorStepDeclined].
 type IteratorStepFunc func(cx *ExecutionContext, this storage.Value) (storage.Value, IteratorStepStatus)
 
 // IteratorPairStepFunc advances an entries iterator that yields pairs in its creation realm.

@@ -342,7 +342,7 @@ type agent struct {
 	// asyncWaiters are the waiters of Atomics.waitAsync.
 	asyncWaiters asyncWaiters
 
-	// mailbox receives the notifications of other agents.
+	// mailbox holds waiters notified by other agents or preserved across an interruption.
 	mailbox mailbox
 
 	// jobsRan reports whether the most recent runJobs call ran any job, notification,
@@ -409,8 +409,8 @@ const (
 	minValueScratchShrink  = 256
 )
 
-// TakeValueScratch returns a zero-length slice with capacity at least minCap from the agent's
-// scratch free list, or allocates a new one. Callers must return it with PutValueScratch.
+// TakeValueScratch returns a zero-length slice with capacity at least minCap. Callers must
+// return it with [ExecutionContext.PutValueScratch] and must not use it afterwards.
 func (cx *ExecutionContext) TakeValueScratch(minCap int) []storage.Value {
 	if n := len(cx.valueScratch); n > 0 {
 		buf := cx.valueScratch[n-1]
@@ -426,7 +426,8 @@ func (cx *ExecutionContext) TakeValueScratch(minCap int) []storage.Value {
 	return make([]storage.Value, 0, minCap)
 }
 
-// PutValueScratch clears buf and returns it to the agent's scratch free list if within budget.
+// PutValueScratch releases a scratch slice obtained from [ExecutionContext.TakeValueScratch].
+// The caller must not use buf afterwards.
 func (cx *ExecutionContext) PutValueScratch(buf []storage.Value) {
 	if cap(buf) == 0 || len(cx.valueScratch) >= maxValueScratchEntries || cap(buf) > maxValueScratchCap {
 		return

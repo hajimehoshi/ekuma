@@ -57,7 +57,7 @@ func (cx *ExecutionContext) Concat(a, b storage.Value) storage.Value {
 			sb.WriteString(string(y))
 			return cx.extendTail(a.RawObject(), sb, true)
 		}
-		// A string of at most shortstrings.MaxBytes bytes holds them in b.N, and its object need not
+		// A string of at most shortstrings.MaxBytes bytes holds them in b.RawBits(), and its object need not
 		// know that they are ASCII.
 		if data := b.RawBits(); shortstrings.IsASCII(data) {
 			if n := b.StringByteLength(); n <= shortstrings.MaxBytes {
@@ -66,7 +66,7 @@ func (cx *ExecutionContext) Concat(a, b storage.Value) storage.Value {
 				}
 				if n > storage.MaxStringLength-len(a.RawObject().Text()) {
 					cx.ThrowRangeError("invalid string length")
-					// ThrowRangeError does not return. Returning keeps b.N out of what
+					// ThrowRangeError does not return. Returning keeps b's bits out of what
 					// Concat saves on entry.
 					return storage.Undefined
 				}
@@ -779,7 +779,7 @@ func (cx *ExecutionContext) appendInPlace(a, b storage.Value) bool {
 		a.RawObject().ExtendExclusive(sb, true)
 		return true
 	}
-	// A string of at most shortstrings.MaxBytes bytes holds them in b.N.
+	// A string of at most shortstrings.MaxBytes bytes holds them in b.RawBits().
 	if data := b.RawBits(); shortstrings.IsASCII(data) {
 		if n := b.StringByteLength(); n <= shortstrings.MaxBytes {
 			if n > storage.MaxStringLength-len(x) {

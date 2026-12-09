@@ -69,8 +69,8 @@ func (n *Node[M]) hasOwnExport(name string) bool {
 	return local >= 0 || indirect >= 0
 }
 
-// ownExport returns the index of the local export name of n in Code.LocalExports and -1, or -1
-// and the index of the indirect export name in Code.IndirectExports, or -1 and -1.
+// ownExport returns the index of the local export name of n in n.code.LocalExports and -1, or
+// -1 and the index of the indirect export name in n.code.IndirectExports, or -1 and -1.
 func (n *Node[M]) ownExport(name string) (local, indirect int) {
 	code := n.code
 	if len(code.LocalExports)+len(code.IndirectExports) < minExportIndex {

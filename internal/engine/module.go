@@ -136,14 +136,14 @@ type Module struct {
 	ref         scriptOrModule
 	hostDefined any
 
-	// node is the node of m in the graph of modules. Its Code describes a source text module, and
+	// node is the node of m in the graph of modules. Its Code() describes a source text module, and
 	// is nil for a synthetic module.
 	node modulegraph.Node[*Module]
 
 	body *storage.FuncProto
 
-	// env holds the bindings of the top level, in the order of node.Code.Bindings or
-	// node.SyntheticExportNames. An import shares the exporting module's binding.
+	// env holds the bindings of the top level, in the order of node.Code().Bindings or
+	// node.SyntheticExportNames(). An import shares the exporting module's binding.
 	env []*storage.Upvalue
 	fn  *storage.Object
 

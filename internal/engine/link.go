@@ -14,8 +14,8 @@ func scriptOrModuleOf(p *storage.FuncProto) *scriptOrModule {
 }
 
 // link converts the compiled function f and the functions nested in it to their runtime form.
-// script is their [[ScriptOrModule]]. The constants and keys of f are no longer available
-// afterwards. poll, when not nil, is called periodically during long links.
+// script is their [[ScriptOrModule]]. The constants, keys, and object literals of f are no longer
+// available afterwards. poll, when not nil, is called periodically during long links.
 func (cx *ExecutionContext) link(f *bytecode.Func, script *scriptOrModule, poll func()) *storage.FuncProto {
 	return cx.linkFunc(f, script, true, poll)
 }
@@ -26,8 +26,8 @@ func (cx *ExecutionContext) linkShared(f *bytecode.Func, script *scriptOrModule)
 	return cx.linkFunc(f, script, false, cx.runningPoll())
 }
 
-// linkFunc implements [ExecutionContext.link] and [ExecutionContext.linkShared]. consume says whether the constants and keys
-// of f are dropped.
+// linkFunc implements [ExecutionContext.link] and [ExecutionContext.linkShared]. consume says
+// whether the constants, keys, and object literals of f are dropped.
 func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, consume bool, poll func()) *storage.FuncProto {
 	if poll != nil {
 		poll()
