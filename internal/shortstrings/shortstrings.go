@@ -29,8 +29,20 @@ func Bytes(data uint64) [MaxBytes]byte {
 	return b
 }
 
+const ascii1 = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f" +
+	"\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f" +
+	" !\"#$%&'()*+,-./0123456789:;<=>?" +
+	"@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_" +
+	"`abcdefghijklmnopqrstuvwxyz{|}~\x7f"
+
 // String returns the packed string whose byte length is n.
 func String(data uint64, n int) wtf8.String {
+	if n == 0 {
+		return ""
+	}
+	if n == 1 && data < 128 {
+		return wtf8.String(ascii1[data : data+1])
+	}
 	// Keep the conversion separate from the byte fill so callers can inline it on wasm.
 	b := Bytes(data)
 	return wtf8.String(b[:n])

@@ -343,6 +343,48 @@ func (v Value) ShortText() wtf8.String {
 	return shortstrings.String(math.Float64bits(v.n), len(v.o.Text()))
 }
 
+const shortStrCacheSize = 2048
+
+type shortStrCacheEntry struct {
+	data uint64
+	n    uint8
+	s    wtf8.String
+}
+
+// CachedStr returns the content of the string v.
+func (r *RealmPart) CachedStr(v Value) wtf8.String {
+	if v.o.flags&ObjInterned != 0 {
+		return v.o.Text()
+	}
+	if !v.IsShortString() {
+		return v.o.Str()
+	}
+	return r.cachedShortStr(v)
+}
+
+func (r *RealmPart) cachedShortStr(v Value) wtf8.String {
+	n := len(v.o.Text())
+	data := math.Float64bits(v.n)
+	if n <= 1 && data < 128 {
+		return shortstrings.String(data, n)
+	}
+	c := r.shortStrCache
+	if c == nil {
+		c = new([shortStrCacheSize]shortStrCacheEntry)
+		r.shortStrCache = c
+	}
+	idx := (data ^ (data >> 23) ^ uint64(n)*0x9e3779b97f4a7c15) & (shortStrCacheSize - 1)
+	e := &c[idx]
+	if e.data == data && int(e.n) == n {
+		return e.s
+	}
+	s := shortstrings.String(data, n)
+	e.data = data
+	e.n = uint8(n)
+	e.s = s
+	return s
+}
+
 // Str returns the content of the string value.
 func (v Value) Str() wtf8.String {
 	// Keep the cached-text path small enough to inline.

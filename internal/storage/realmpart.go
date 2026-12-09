@@ -48,6 +48,9 @@ type RealmPart struct {
 
 	legacyRegExp legacyRegExpStatics
 
+	// shortStrCache caches unpacked short strings for repeated regexp and string-kernel reads.
+	shortStrCache *[shortStrCacheSize]shortStrCacheEntry
+
 	// Space is the space of the agent of the realm.
 	*Space
 

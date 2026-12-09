@@ -39,7 +39,7 @@ func RegExpExecKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 		}
 		from = int(index)
 	}
-	text := s.Str()
+	text := q.Realm.CachedStr(s)
 	if literal, matched, ok := r.RegExpLiteral(); ok && len(literal) <= maxRegExpKernelBytes {
 		start, end := findLiteral(text, literal, s.IsASCII(), from, flags)
 		if start < 0 {
@@ -113,7 +113,7 @@ func RegExpTestKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 		}
 		from = int(index)
 	}
-	text := s.Str()
+	text := q.Realm.CachedStr(s)
 	if literal, _, ok := r.RegExpLiteral(); ok && len(literal) <= maxRegExpKernelBytes {
 		start, end := findLiteral(text, literal, s.IsASCII(), from, flags)
 		if start < 0 {
@@ -195,20 +195,20 @@ func StringReplaceKernel(q Context, this, pattern, replacement storage.Value) (s
 		this.StringByteLength() > maxRegExpKernelBytes || replacement.StringByteLength() > maxRegExpKernelBytes {
 		return storage.Undefined, false
 	}
-	rep := replacement.Str()
+	rep := q.Realm.CachedStr(replacement)
 	hasDollar := strings.IndexByte(string(rep), '$') >= 0
 	ascii := this.IsASCII() && replacement.IsASCII()
 	if hasDollar && !ascii {
 		return storage.Undefined, false
 	}
-	text := this.Str()
+	text := q.Realm.CachedStr(this)
 	// Follow ECMA-262 #3009: primitive patterns do not consult @@replace, so String.prototype
 	// and Object.prototype do not need to be checked here.
 	if pattern.IsString() {
 		if pattern.StringByteLength() > maxRegExpKernelBytes || !pattern.IsWellFormed() || !ascii && !wellFormedReplace(this, replacement) {
 			return storage.Undefined, false
 		}
-		literal := pattern.Str()
+		literal := q.Realm.CachedStr(pattern)
 		if !hasDollar && !shortReplacement(len(text), len(literal), len(rep), 1) {
 			return storage.Undefined, false
 		}
@@ -948,7 +948,7 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 		return RegExpExecKernel(q, pat, this)
 	}
 	q.SetRegExpLastIndex(r, storage.Number(0))
-	text := this.Str()
+	text := q.Realm.CachedStr(this)
 	ascii := this.IsASCII()
 	unicodeMatching := flags&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
 	size := this.StringLength()
