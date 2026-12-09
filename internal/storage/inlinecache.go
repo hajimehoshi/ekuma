@@ -174,7 +174,8 @@ func (c *PropCache) LookupRead(sp *Space, o *Object) (holder *Object, prop Prop,
 	if o == nil || o.kind != KindObject || o.class != ClassObject || o.flags&ObjExotic != 0 || o.shape.space != sp {
 		return nil, Prop{}, false, false
 	}
-	e, found := r.shapes[o.shape.readID]
+	id := o.shape.readID
+	e, found := r.shapes[id]
 	if !found || e.count != o.shape.count {
 		return nil, Prop{}, false, false
 	}
@@ -183,8 +184,9 @@ func (c *PropCache) LookupRead(sp *Space, o *Object) (holder *Object, prop Prop,
 		sp.PollAtIndex(int64(i))
 		h = h.shape.proto
 	}
-	r.hits++
-	return h, e.Prop, true, r.hits&63 == 0
+	refill = r.lastID == id
+	r.lastID = id
+	return h, e.Prop, true, refill
 }
 
 // namedReads holds the locations of properties read at a site with several receiver shapes.
@@ -194,7 +196,7 @@ type namedReads struct {
 	poly   *[4]CacheEntry
 	space  *Space
 	epoch  uint32
-	hits   uint8
+	lastID uint32
 	shapes map[uint32]namedRead
 }
 
