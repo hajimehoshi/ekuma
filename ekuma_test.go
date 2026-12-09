@@ -4529,3 +4529,14 @@ func TestInvokeWithThis(t *testing.T) {
 		t.Error("InvokeWithThis with canceled ctx called the function")
 	}
 }
+
+func TestObjectAssignNullProto(t *testing.T) {
+	var vm ekuma.VM
+	got := run(t, &vm, `(() => {
+		const r = Object.assign(Object.create(null), { __proto__: null, x: 1, y: 2 });
+		return [r.x, r.y, Object.getPrototypeOf(r) === null].join(",");
+	})()`)
+	if want := "1,2,true"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
