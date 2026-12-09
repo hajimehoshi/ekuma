@@ -2051,3 +2051,73 @@ func TestWaitClockPanicAfterNotify(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitClockPanicSecondRead(t *testing.T) {
+	skipAgents(t)
+	ctx := t.Context()
+	var a, b, c ekuma.VM
+	a.SetCanBlock(true)
+
+	sab, err := runScript(ctx, &a, "init-a", "var sab = new SharedArrayBuffer(4); var ia = new Int32Array(sab); var res = []; sab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, vm := range []*ekuma.VM{&b, &c} {
+		if err := vm.Global().Set(ctx, "sab", sab.SharedDataBlock()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runScript(ctx, vm, "init", "var ia = new Int32Array(sab); var res = []; 0"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var calls int
+	a.SetClock(func() time.Time {
+		calls++
+		if calls == 2 {
+			if _, err := runScript(ctx, &c, "wait-c", "Atomics.waitAsync(ia, 0, 0).value.then(v => res.push('c ' + v)); 0"); err != nil {
+				t.Errorf("c waitAsync: %v", err)
+			}
+			v, err := runScript(ctx, &b, "notify-b", "Atomics.notify(ia, 0, 1)")
+			if err != nil {
+				t.Errorf("b notify: %v", err)
+			} else if v.Float() != 1 {
+				t.Errorf("b notify = %v, want 1", v.Float())
+			}
+			panic("clock panic")
+		}
+		return time.Now()
+	})
+
+	var panicked bool
+	func() {
+		defer func() {
+			if recover() != nil {
+				panicked = true
+			}
+		}()
+		_, _ = runScript(ctx, &a, "wait-a", "res.push('a ' + Atomics.wait(ia, 0, 0, 20)); 0")
+	}()
+	if !panicked {
+		t.Fatal("expected clock panic to propagate out of Eval")
+	}
+
+	a.SetClock(nil)
+	cCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	cHasJobs, err := c.AwaitJobs(cCtx)
+	if err != nil {
+		t.Fatalf("c.AwaitJobs: %v", err)
+	}
+	if !cHasJobs {
+		t.Error("c.AwaitJobs = false, want true")
+	}
+	if got := run(t, &c, "JSON.stringify(res)"); got != `["c ok"]` {
+		t.Errorf("c res = %s, want %s", got, `["c ok"]`)
+	}
+	if got, err := runScript(ctx, &b, "notify-left", "Atomics.notify(ia, 0)"); err != nil {
+		t.Errorf("b trailing notify: %v", err)
+	} else if got.Float() != 0 {
+		t.Errorf("remaining waiters = %v, want 0", got.Float())
+	}
+}

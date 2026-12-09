@@ -264,7 +264,7 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 		deadline = now.Add(waitDuration)
 	}
 	if !async {
-		return cx.suspend(w, deadline, waitDuration, hasDeadline), false
+		return cx.suspend(w, byteIndex, deadline, waitDuration, hasDeadline), false
 	}
 	cx.asyncWaiters.add(w)
 	if hasDeadline {
@@ -325,7 +325,7 @@ const minClockPoll = time.Millisecond
 
 // suspend implements SuspendThisAgent for the synchronous waiter w, which is in its list,
 // and returns the result of the wait.
-func (cx *ExecutionContext) suspend(w *waiter, deadline time.Time, waitDuration time.Duration, hasDeadline bool) storage.Value {
+func (cx *ExecutionContext) suspend(w *waiter, byteIndex int, deadline time.Time, waitDuration time.Duration, hasDeadline bool) storage.Value {
 	// An interruption leaves the list.
 	defer unlist(w)
 	var timer *time.Timer
@@ -345,7 +345,18 @@ func (cx *ExecutionContext) suspend(w *waiter, deadline time.Time, waitDuration 
 			return cx.NewString("ok")
 		case <-expired:
 			// The timer measures real time, which the clock may run behind.
-			if d := deadline.Sub(cx.Now()); d > 0 {
+			var now time.Time
+			func() {
+				var ok bool
+				defer func() {
+					if !ok && !unlist(w) {
+						cx.notifyBlockWaiters(w.Data.block, byteIndex, 1)
+					}
+				}()
+				now = cx.Now()
+				ok = true
+			}()
+			if d := deadline.Sub(now); d > 0 {
 				timer.Reset(max(d, minClockPoll))
 				continue
 			}
