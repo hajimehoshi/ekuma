@@ -307,7 +307,7 @@ func (c *flatCollector) result() storage.Value {
 }
 
 // flattenIntoArray implements FlattenIntoArray for the first l elements of src without a mapper function.
-// The nested arrays are kept on an explicit stack, as their depth is unbounded.
+// Nested arrays are kept on an explicit stack bounded by maxFlatDepth.
 func flattenIntoArray(cx *engine.ExecutionContext, c *flatCollector, src *storage.Object, l int64, depth float64) {
 	type level struct {
 		src   *storage.Object
@@ -352,6 +352,9 @@ func flattenIntoArray(cx *engine.ExecutionContext, c *flatCollector, src *storag
 			v = getAt(cx, t.src, i)
 		}
 		if t.depth > 0 && cx.IsArray(v) {
+			if len(stack) >= maxFlatDepth {
+				cx.ThrowRangeError("maximum call stack size exceeded")
+			}
 			stack = append(stack, level{
 				src:   v.Object(),
 				l:     cx.LengthOfArrayLike(v.Object()),
