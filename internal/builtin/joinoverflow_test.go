@@ -20,6 +20,8 @@ func TestTypedArrayJoinOverflows(t *testing.T) {
 	joinPairBuf.WriteRune(0xD800)
 	joinPairSep := joinPairBuf.String()
 
+	maxSep1M := storage.MaxStringLength / len(sep1M)
+	maxSep1K := storage.MaxStringLength / len(sep1K)
 	cases := []struct {
 		name string
 		n    int
@@ -29,21 +31,21 @@ func TestTypedArrayJoinOverflows(t *testing.T) {
 	}{
 		{
 			name: "separators_alone_overflow",
-			n:    1025,
-			live: 1025,
+			n:    maxSep1M + 2,
+			live: maxSep1M + 2,
 			sep:  sep1M,
 			want: true,
 		},
 		{
 			name: "separators_fit_but_live_elements_overflow",
-			n:    1 << 20,
-			live: 1 << 20,
+			n:    maxSep1K + 1,
+			live: maxSep1K + 1,
 			sep:  sep1K,
 			want: true,
 		},
 		{
 			name: "detached_separators_fit",
-			n:    1 << 20,
+			n:    maxSep1K + 1,
 			live: 0,
 			sep:  sep1K,
 			want: false,
@@ -79,6 +81,7 @@ func TestJoinSeparatorsOverflow(t *testing.T) {
 	joinPairBuf.WriteRune(0xD800)
 	joinPairSep := joinPairBuf.String()
 
+	maxSep1M := int64(storage.MaxStringLength / len(sep1M))
 	cases := []struct {
 		name string
 		n    int64
@@ -87,13 +90,13 @@ func TestJoinSeparatorsOverflow(t *testing.T) {
 	}{
 		{
 			name: "within_limit",
-			n:    1024,
+			n:    maxSep1M + 1,
 			sep:  sep1M,
 			want: false,
 		},
 		{
 			name: "exceeds_limit",
-			n:    1025,
+			n:    maxSep1M + 2,
 			sep:  sep1M,
 			want: true,
 		},
