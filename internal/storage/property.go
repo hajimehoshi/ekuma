@@ -341,6 +341,45 @@ func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val
 	return val, nil, displaced
 }
 
+// RefillNamedSlot reads p from holder and caches the result in c's primary entry without displacing other entries.
+func (sp *Space) RefillNamedSlot(start, holder *Object, p Prop, c *PropCache) (val Value, getter *Object) {
+	val = *holder.slotAt(int(p.slot))
+	if val.IsPendingGlobal() {
+		return val, nil
+	}
+	if p.flags&FlagAccessor != 0 {
+		if holder == start {
+			c.first = CacheEntry{
+				shape: start.shape,
+				kind:  CacheOwnGetter,
+				slot:  p.slot,
+			}
+		}
+		g := holder.AccessorAt(p.slot).getter
+		if g == nil {
+			return Undefined, nil
+		}
+		if holder != start {
+			c.first = CacheEntry{}
+			c.SetInherited(start.shape, CacheGetter, sp.protoEpoch)
+			c.first.holder = g
+		}
+		return Undefined, g
+	}
+	if holder == start {
+		c.first = CacheEntry{
+			shape: start.shape,
+			kind:  CacheOwn,
+			slot:  p.slot,
+		}
+	} else {
+		c.first = CacheEntry{}
+		c.SetInherited(start.shape, CacheProto, sp.protoEpoch)
+		c.first.ref = holder.slotAt(int(p.slot))
+	}
+	return val, nil
+}
+
 // dataSlot is the slot of a data property in the object that holds it.
 type dataSlot struct {
 	holder *Object

@@ -234,11 +234,10 @@ func (cx *ExecutionContext) getNamedAtSite(v storage.Value, key *storage.Object,
 			if validateExec {
 				cx.checkRememberedRead(v, key, h, prop)
 			}
-			var cache *storage.PropCache
 			if refill {
-				cache = c
+				return cx.space.RefillNamedSlot(o, h, prop, c)
 			}
-			val, getter, _ := cx.ReadNamedSlot(o, h, prop, cache)
+			val, getter, _ := cx.ReadNamedSlot(o, h, prop, nil)
 			return val, getter
 		}
 	}
