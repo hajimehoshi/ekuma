@@ -402,16 +402,15 @@ func (s *Shape) With(key *Object, flags uint8) *Shape {
 	sp := s.space
 	if sp != nil {
 		if cache := sp.transCache; cache != nil {
-			sp.transCacheHits++
-			if sp.transCacheHits&(transCacheCheckInterval-1) == 0 {
-				cache = sp.checkTransCacheEpoch()
-			}
-			if cache != nil {
-				e := &cache[s.transSlot]
-				if e.from == s && e.key == key && e.flags == flags {
-					return e.to
+			e := &cache[s.transSlot]
+			if e.from == s && e.key == key && e.flags == flags {
+				sp.transCacheHits++
+				if sp.transCacheHits&(transCacheCheckInterval-1) == 0 {
+					sp.checkTransCacheEpoch()
 				}
+				return e.to
 			}
+			sp.checkTransCacheEpoch()
 		}
 	}
 	k := ShapeKey{
@@ -495,6 +494,17 @@ func (sp *Space) checkTransCacheEpoch() *[256]transCacheEntry {
 }
 
 func (sp *Space) putTransCache(from *Shape, key *Object, to *Shape, flags uint8) {
+	sp.transCachePuts++
+	if sp.transCachePuts >= 16 {
+		churning := uint16(sp.transCacheHits-sp.transCacheHitsAtPuts) < 64
+		sp.transCachePuts = 0
+		sp.transCacheHitsAtPuts = sp.transCacheHits
+		if churning {
+			sp.transCache = nil
+			sp.transCacheWeak = weak.Pointer[[256]transCacheEntry]{}
+			return
+		}
+	}
 	cache := sp.transCache
 	if cache == nil {
 		ep := currentGCEpoch()

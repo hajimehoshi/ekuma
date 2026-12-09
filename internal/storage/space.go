@@ -42,11 +42,13 @@ type Space struct {
 
 	lastReadShapeID uint32
 
-	nextTransSlot   uint8
-	transCacheHits  uint16
-	transCacheEpoch uint32
-	transCache      *[256]transCacheEntry
-	transCacheWeak  weak.Pointer[[256]transCacheEntry]
+	nextTransSlot        uint8
+	transCachePuts       uint8
+	transCacheHits       uint16
+	transCacheHitsAtPuts uint16
+	transCacheEpoch      uint32
+	transCache           *[256]transCacheEntry
+	transCacheWeak       weak.Pointer[[256]transCacheEntry]
 
 	sparseIndices sparseIndexCache
 
