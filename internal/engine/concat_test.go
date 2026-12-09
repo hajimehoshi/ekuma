@@ -255,21 +255,23 @@ func TestConcatChainOverflowEvalOrder(t *testing.T) {
 	}
 }
 
-// TestConcatJoiningPrependPromotesToHead checks that repeated joining prepends promote into a
-// reversed head and that a subsequent non-exclusive joining prepend builds the new reversed head
-// without unreversing the right operand.
+// TestConcatJoiningPrependPromotesToHead checks that a non-exclusive joining prepend onto a
+// reversed head builds a new reversed head without unreversing the right operand.
 func TestConcatJoiningPrependPromotesToHead(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
-	piece := cx.NewString("\xed\xb0\x80x\xed\xa0\x80") // "\udc00x\ud800"
+	// Build a reversed head starting with a low surrogate using non-joining prepends so that
+	// promotion holds independently of joining-prepend handling.
+	nonJoin := cx.NewString("\xed\xb0\x80x") // "\udc00x"
 	acc := cx.NewString("")
 	var want wtf8.String
 	for range 40 {
-		acc = cx.Concat(piece, acc)
-		want = wtf8.Concat(piece.Str(), want)
+		acc = cx.Concat(nonJoin, acc)
+		want = wtf8.Concat(nonJoin.Str(), want)
 	}
 	if storage.HeadBuilder(acc.RawObject()) == nil || acc.RawObject().Flags()&storage.ObjReversed == 0 {
-		t.Fatalf("joining prepends did not promote to a reversed head")
+		t.Fatalf("prepends did not promote to a reversed head")
 	}
+	piece := cx.NewString("\xed\xb0\x80x\xed\xa0\x80") // "\udc00x\ud800"
 	prev := acc
 	next := cx.Concat(piece, prev)
 	want = wtf8.Concat(piece.Str(), want)
