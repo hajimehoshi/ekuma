@@ -210,22 +210,31 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 		}
 	}
 	add := timeout > 0
-	var deadline time.Time
-	var waitDuration time.Duration
-	var hasDeadline bool
-	if add {
-		// A timeout that a time.Duration cannot hold, about 292 years, never expires.
-		if ns := timeout * float64(time.Millisecond); ns < math.MaxInt64 {
-			waitDuration = time.Duration(ns)
-			deadline = cx.Now().Add(waitDuration)
-			hasDeadline = true
-		}
-	}
 	if !compareAndAdd(blk, w, byteIndex, t.ElementType(), v, add) {
 		return cx.NewString("not-equal"), false
 	}
 	if !add {
 		return cx.NewString("timed-out"), false
+	}
+	var deadline time.Time
+	var waitDuration time.Duration
+	var hasDeadline bool
+	// A timeout that a time.Duration cannot hold, about 292 years, never expires.
+	if ns := timeout * float64(time.Millisecond); ns < math.MaxInt64 {
+		waitDuration = time.Duration(ns)
+		hasDeadline = true
+		var now time.Time
+		func() {
+			var ok bool
+			defer func() {
+				if !ok {
+					unlist(w)
+				}
+			}()
+			now = cx.Now()
+			ok = true
+		}()
+		deadline = now.Add(waitDuration)
 	}
 	if !async {
 		return cx.suspend(w, deadline, waitDuration, hasDeadline), false

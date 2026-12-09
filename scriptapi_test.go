@@ -1943,3 +1943,25 @@ func TestParseManyHandlers(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWaitNotEqualDoesNotReadClock(t *testing.T) {
+	var vm ekuma.VM
+	vm.SetCanBlock(true)
+	var calls int
+	vm.SetClock(func() time.Time {
+		calls++
+		return time.Unix(0, 0)
+	})
+	got := run(t, &vm, `
+		const ia = new Int32Array(new SharedArrayBuffer(4));
+		const syncRes = Atomics.wait(ia, 0, 1, 100);
+		const asyncRes = Atomics.waitAsync(ia, 0, 1, 100);
+		syncRes + ":" + asyncRes.async + ":" + asyncRes.value;
+	`)
+	if got != "not-equal:false:not-equal" {
+		t.Errorf("got %q, want %q", got, "not-equal:false:not-equal")
+	}
+	if calls != 0 {
+		t.Errorf("clock called %d times on not-equal waits, want 0", calls)
+	}
+}
