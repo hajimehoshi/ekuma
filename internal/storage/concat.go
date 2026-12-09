@@ -52,7 +52,7 @@ func (c ConcatCount) Both() ConcatCount {
 	return (c >> bothShift) & (1<<PrependShift - 1)
 }
 
-// StringBuf is an append-only byte buffer shared by a chain of concatenated strings.
+// StringBuf is a byte buffer shared by a chain of concatenated strings; bytes below sharedLen are immutable.
 type StringBuf struct {
 	buf       []byte
 	sharedLen int
@@ -534,6 +534,9 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 		sb.WriteString(string(bo.Text()))
 	}
 	if exclusive && a.flags&ObjExclusive != 0 {
+		if sb.Room() >= minDetachParentBytes {
+			a.flags &^= objOwnedText
+		}
 		a.SetText(wtf8.String(sb.String()))
 		return Value{o: a}, true
 	}

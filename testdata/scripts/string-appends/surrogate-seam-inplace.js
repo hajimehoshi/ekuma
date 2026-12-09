@@ -64,9 +64,9 @@ description: "In-place append and prepend across surrogate-pair seams preserve v
 }
 
 // 5. Self-concatenation across a surrogate seam does not alias or corrupt itself.
-{
+(function() {
 	let s = "";
-	for (let i = 0; i < 10; i++) {
+	for (let i = 0; i < 20; i++) {
 		s += "\uDC00x\uD800";
 	}
 	const before = s;
@@ -75,4 +75,17 @@ description: "In-place append and prepend across surrogate-pair seams preserve v
 	assert.sameValue(s.charCodeAt(0), 0xDC00, "self-concat leading low surrogate");
 	assert.sameValue(s.codePointAt(before.length - 1), 0x10000, "self-concat seam joined pair");
 	assert.sameValue(s.charCodeAt(s.length - 1), 0xD800, "self-concat trailing high surrogate");
-}
+})();
+
+// 6. Owned joining prepend loop reaches in-place reversed surrogate pair join.
+(function() {
+	let s = "";
+	for (let i = 0; i < 20; i++) {
+		s = "\uDC00x\uD800" + s;
+	}
+	assert.sameValue(s.length, 60, "owned prepend length");
+	assert.sameValue(s.charCodeAt(0), 0xDC00, "owned prepend leading low surrogate");
+	assert.sameValue(s.charCodeAt(1), 0x78, "owned prepend ascii");
+	assert.sameValue(s.codePointAt(2), 0x10000, "owned prepend joined pair");
+	assert.sameValue(s.charCodeAt(59), 0xD800, "owned prepend trailing high surrogate");
+})();

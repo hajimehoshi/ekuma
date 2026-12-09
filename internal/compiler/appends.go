@@ -117,9 +117,9 @@ func (f *fn) appends(b *binding, value ast.Expr) bool {
 	if f.node == nil || f.eval != nil || f.anyMutated || f.withsAround() > 0 || name == "arguments" {
 		return false
 	}
-	// A variable whose first append may not add a string is left alone, so that seals do not
-	// slow down the reads of variables that hold numbers.
-	if !stringValued(value) {
+	// A variable that is neither string-initialized nor appended with a string-valued
+	// expression is left alone, so that seals do not slow down reads of numeric accumulators.
+	if !b.stringInit && !stringValued(value) {
 		return false
 	}
 	// Only the appends in the loops of the function, which repeat, extend their result in place,

@@ -91,6 +91,10 @@ type binding struct {
 	// got its first value.
 	initialized bool
 
+	// stringInit is set when the binding was last initialized or assigned a string-valued
+	// expression, so a subsequent append or prepend in a loop can use exclusive string growth.
+	stringInit bool
+
 	// appended is set once exclusive string growth to the binding was compiled.
 	appended bool
 

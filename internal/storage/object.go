@@ -234,12 +234,12 @@ func (o *Object) stringBuilder() unsafe.Pointer {
 	return (*textObject)(unsafe.Pointer(o)).builder
 }
 
-// tailBuf returns the append-only buffer of a tail builder string, or nil.
+// tailBuf returns the buffer of a tail builder string, or nil.
 func (o *Object) tailBuf() *StringBuf {
 	return (*StringBuf)((*textObject)(unsafe.Pointer(o)).builder)
 }
 
-// headBuf returns the append-only buffer of a reversed-head builder string, or nil.
+// headBuf returns the buffer of a reversed-head builder string, or nil.
 func (o *Object) headBuf() *StringBuf {
 	if p := (*textObject)(unsafe.Pointer(o)).builder; p != nil {
 		return &(*ReversedBuilder)(p).sb

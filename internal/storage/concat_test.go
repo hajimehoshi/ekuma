@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 func TestStringBufDoublingGrowth(t *testing.T) {
@@ -112,4 +113,71 @@ func TestStringBufDoublingGrowth(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestStringBufSurrogateSeam(t *testing.T) {
+	hi := wtf8.FromUTF16([]uint16{0xD83D})
+	lo := wtf8.FromUTF16([]uint16{0xDE00})
+	emoji := wtf8.FromUTF16([]uint16{0xD83D, 0xDE00})
+
+	// Test wtf8.JoinPairBytes and wtf8.AppendJoinedPair directly.
+	var joined [4]byte
+	wtf8.JoinPairBytes(&joined, [3]byte{hi[0], hi[1], hi[2]}, [3]byte{lo[0], lo[1], lo[2]})
+	if got := wtf8.String(joined[:]); got != emoji {
+		t.Errorf("JoinPairBytes = %x, want %x", got, emoji)
+	}
+	dst := append([]byte("ab"), hi...)
+	dst = wtf8.AppendJoinedPair(dst, lo+"cd")
+	if got, want := wtf8.String(dst), "ab"+emoji+"cd"; got != want {
+		t.Errorf("AppendJoinedPair = %q, want %q", got, want)
+	}
+
+	// Test StringBuf.MarkShared, CanRewriteTail, WriteJoinedPair:
+	// an earlier shared snapshot ending at a high surrogate cannot be rewritten in place,
+	// while an exclusive tail past sharedLen can be rewritten without mutating the snapshot.
+	var sb storage.StringBuf
+	sb.Grow(64)
+	sb.WriteString("prefix")
+	sb.WriteString(string(hi))
+	snap := sb.String()
+	sb.MarkShared(len(snap))
+	if sb.CanRewriteTail(3) {
+		t.Error("CanRewriteTail(3) = true immediately after MarkShared, want false")
+	}
+	sb.WriteString("mid")
+	sb.WriteString(string(hi))
+	if !sb.CanRewriteTail(3) {
+		t.Error("CanRewriteTail(3) = false after extending past sharedLen, want true")
+	}
+	sb.WriteJoinedPair(lo + "end")
+	if snap != "prefix"+string(hi) {
+		t.Errorf("shared snapshot mutated: got %x, want %x", snap, "prefix"+string(hi))
+	}
+	if got, want := wtf8.String(sb.String()), "prefix"+hi+"mid"+emoji+"end"; got != want {
+		t.Errorf("StringBuf after WriteJoinedPair = %q, want %q", got, want)
+	}
+
+	// Test ReversedBuilder.MarkShared, CanRewriteHead, WriteJoinedPair.
+	var rb storage.ReversedBuilder
+	rb.Grow(64)
+	rb.WriteReversed("suffix")
+	rb.WriteReversed(lo)
+	storage.MarkReversedShared(&rb, rb.Len())
+	if rb.CanRewriteHead(3) {
+		t.Error("CanRewriteHead(3) = true immediately after MarkShared, want false")
+	}
+	rb.WriteReversed("mid")
+	rb.WriteReversed(lo)
+	if !rb.CanRewriteHead(3) {
+		t.Error("CanRewriteHead(3) = false after extending past sharedLen, want true")
+	}
+	rb.WriteJoinedPair("start"+hi, false)
+	raw := rb.String()
+	rev := make([]byte, len(raw))
+	for i := range len(raw) {
+		rev[i] = raw[len(raw)-1-i]
+	}
+	if got, want := wtf8.String(rev), "start"+emoji+"mid"+lo+"suffix"; got != want {
+		t.Errorf("ReversedBuilder after WriteJoinedPair = %q, want %q", got, want)
+	}
 }

@@ -102,8 +102,17 @@ func TestAppend(t *testing.T) {
 			appends: 1,
 		},
 		{
-			name: "value that is not a string",
-			src:  `function f(n, x) { var r = ""; for (var i = 0; i < n; i++) r += x; return r; }`,
+			name:    "string-initialized variable appended with unknown value",
+			src:     `function f(n, x) { var r = ""; for (var i = 0; i < n; i++) r += x; return r; }`,
+			appends: 1,
+		},
+		{
+			name: "numeric accumulator appended with unknown value",
+			src:  `function f(n, x) { var r = 0; for (var i = 0; i < n; i++) r += x; return r; }`,
+		},
+		{
+			name: "uninitialized variable appended with unknown value",
+			src:  `function f(n, x) { var r; for (var i = 0; i < n; i++) r += x; return r; }`,
 		},
 		{
 			name:    "nested function",

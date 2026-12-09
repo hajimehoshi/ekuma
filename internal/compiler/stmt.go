@@ -107,8 +107,9 @@ func (f *fn) varDecl(n *ast.VarDecl) {
 			if d.Init == nil {
 				break
 			}
-			if r := f.localReg(id.Name); r >= 0 {
-				f.assignLocal(d.Init, r, wtf8.String(id.Name), true)
+			if b := f.uncheckedLocal(id.Name); b != nil {
+				f.assignLocal(d.Init, b.reg, wtf8.String(id.Name), true)
+				b.stringInit = stringValued(d.Init)
 				break
 			}
 			scope := f.assignmentScope(id, id.Name, f.inert(d.Init))
@@ -135,10 +136,12 @@ func (f *fn) varDecl(n *ast.VarDecl) {
 				f.emit(bytecode.OpLoadUndef, b.reg, 0, 0)
 				b.tdz = false
 				b.initialized = true
+				b.stringInit = false
 			default:
 				f.assignLocal(d.Init, b.reg, wtf8.String(id.Name), true)
 				b.tdz = false
 				b.initialized = true
+				b.stringInit = stringValued(d.Init)
 			}
 		}
 		f.free(mark)

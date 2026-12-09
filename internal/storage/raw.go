@@ -207,12 +207,12 @@ func (r Raw) ExtendSlots(n int) {
 	r.o.length = (r.o.length & 0xffff0000) | uint32(n)
 }
 
-// TailBuf returns the underlying append-only buffer of a tail builder string, or nil.
+// TailBuf returns the underlying buffer of a tail builder string, or nil.
 func (r Raw) TailBuf() *StringBuf {
 	return r.o.tailBuf()
 }
 
-// HeadBuf returns the underlying append-only buffer of a reversed-head builder string, or nil.
+// HeadBuf returns the underlying buffer of a reversed-head builder string, or nil.
 func (r Raw) HeadBuf() *StringBuf {
 	return r.o.headBuf()
 }

@@ -20,7 +20,8 @@ import (
 // A *storage.StringBuf whose contents are the string makes the string the tail of its builder: a
 // concatenation onto it appends to the builder, and the result becomes the tail in its place.
 // The strings made from one builder share its memory, and each keeps its contents, because a
-// builder never changes the bytes it holds. Only the tail refers to the builder, so that the
+// builder never changes bytes below its shared length (only an exclusive tail or head can rewrite
+// its trailing surrogate in place). Only the tail refers to the builder, so that the
 // earlier strings keep no more memory alive than they had when they were made.
 //
 // A *storage.ReversedBuilder whose contents are the str of a reversed string (see
@@ -126,7 +127,14 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 	}
 	n := len(x) + len(y)
 	if n > storage.MaxStringLength {
-		cx.ThrowRangeError("invalid string length")
+		if n-2 > storage.MaxStringLength {
+			cx.ThrowRangeError("invalid string length")
+		}
+		ar := a.IsString() && a.RawObject().Flags()&storage.ObjReversed != 0
+		br := b.IsString() && b.RawObject().Flags()&storage.ObjReversed != 0
+		if !storage.JoinsPair(x, ar, y, br) {
+			cx.ThrowRangeError("invalid string length")
+		}
 	}
 	if b.IsString() && b.RawObject().Flags()&storage.ObjReversed != 0 {
 		return cx.concatReversed(a, x, b, y)
@@ -158,18 +166,11 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 		}
 		ca = a.RawObject().ExtConcatCount()
 	}
-	if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
-		if n-2 >= storage.MinBufferedLength && ca.Appends() >= storage.BufferAfter {
-			sb := new(storage.StringBuf)
-			sb.Grow(n - 2)
-			sb.WriteString(string(x))
-			sb.WriteJoinedPair(y)
-			return cx.newTail(sb, false)
-		}
-		return cx.concatenated(wtf8.Concat(x, y), storage.NextCount(ca, cb))
-	}
 	if b.IsString() {
 		if d := storage.DequeBuilder(b.RawObject()); d != nil {
+			if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
+				return cx.NewOwnedString(wtf8.Concat(x, y))
+			}
 			b.RawObject().SetExtState(nil)
 			d.Prepend(x)
 			return cx.NewDequeString(d, storage.IsASCII(a, x) && b.RawObject().IsASCII())
@@ -179,6 +180,25 @@ func (cx *ExecutionContext) concat(a storage.Value, x wtf8.String, b storage.Val
 		} else {
 			cb = b.RawObject().ExtConcatCount()
 		}
+	}
+	if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
+		if n-2 >= storage.MinBufferedLength {
+			if ca.Appends() >= storage.BufferAfter {
+				sb := new(storage.StringBuf)
+				sb.Grow(n - 2)
+				sb.WriteString(string(x))
+				sb.WriteJoinedPair(y)
+				return cx.newTail(sb, false)
+			}
+			if cb.Prepends() >= storage.BufferAfter {
+				rb := new(storage.ReversedBuilder)
+				rb.Grow(n - 2)
+				rb.WriteReversed(y)
+				rb.WriteJoinedPair(x, false)
+				return cx.newHead(rb, false)
+			}
+		}
+		return cx.concatenated(wtf8.Concat(x, y), storage.NextCount(ca, cb))
 	}
 	if n >= storage.MinBufferedLength {
 		if ca.Appends() >= storage.BufferAfter {

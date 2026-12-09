@@ -2434,12 +2434,14 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 					}
 				}
 				if f.chainedStore(n.Value, lb) {
+					lb.stringInit = stringValued(n.Value)
 					if dst >= 0 && dst != local {
 						f.emit(bytecode.OpMove, dst, local, 0)
 					}
 					return
 				}
 				f.assignLocal(n.Value, local, wtf8.String(name), hasName)
+				lb.stringInit = stringValued(n.Value)
 				f.result(dst, local)
 				return
 			}
@@ -2459,6 +2461,9 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 			f.maybeNamed(n.Value, t, wtf8.String(name), hasName)
 			f.storeVarTo(n, name, t, false, scope)
 		case logical:
+			if lb != nil && !stringValued(n.Value) {
+				lb.stringInit = false
+			}
 			t := dst
 			if t < 0 {
 				t = f.newReg()
@@ -2473,6 +2478,9 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 				if n.Op == ast.OpAdd && f.appends(lb, n.Value) {
 					f.emitStringGrowth(local, n.Value, dst, bytecode.OpAppend)
 					return
+				}
+				if n.Op != ast.OpAdd {
+					lb.stringInit = false
 				}
 				if s, ok := n.Value.(*ast.StringLit); ok && n.Op == ast.OpAdd {
 					f.emitConcatK(local, s, dst)
