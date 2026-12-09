@@ -210,6 +210,17 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 		}
 	}
 	add := timeout > 0
+	var deadline time.Time
+	var waitDuration time.Duration
+	var hasDeadline bool
+	if add {
+		// A timeout that a time.Duration cannot hold, about 292 years, never expires.
+		if ns := timeout * float64(time.Millisecond); ns < math.MaxInt64 {
+			waitDuration = time.Duration(ns)
+			deadline = cx.Now().Add(waitDuration)
+			hasDeadline = true
+		}
+	}
 	if !compareAndAdd(blk, w, byteIndex, t.ElementType(), v, add) {
 		return cx.NewString("not-equal"), false
 	}
@@ -217,12 +228,11 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 		return cx.NewString("timed-out"), false
 	}
 	if !async {
-		return cx.suspend(w, timeout), false
+		return cx.suspend(w, deadline, waitDuration, hasDeadline), false
 	}
 	cx.asyncWaiters.add(w)
-	// A timeout that a time.Duration cannot hold, about 292 years, never expires.
-	if ns := timeout * float64(time.Millisecond); ns < math.MaxInt64 {
-		cx.asyncWaiters.setDeadline(w, cx.Now().Add(time.Duration(ns)))
+	if hasDeadline {
+		cx.asyncWaiters.setDeadline(w, deadline)
 	}
 	return storage.RawObjectValue(w.Data.promise), true
 }
@@ -276,15 +286,13 @@ func removeWaiters(blk *storage.SharedDataBlock, byteIndex int, count float64) [
 
 // suspend implements SuspendThisAgent for the synchronous waiter w, which is in its list,
 // and returns the result of the wait.
-func (cx *ExecutionContext) suspend(w *waiter, timeout float64) storage.Value {
+func (cx *ExecutionContext) suspend(w *waiter, deadline time.Time, waitDuration time.Duration, hasDeadline bool) storage.Value {
 	// An interruption leaves the list.
 	defer unlist(w)
-	var deadline time.Time
 	var timer *time.Timer
 	var expired <-chan time.Time
-	if ns := timeout * float64(time.Millisecond); ns < math.MaxInt64 {
-		deadline = cx.Now().Add(time.Duration(ns))
-		timer = time.NewTimer(time.Duration(ns))
+	if hasDeadline {
+		timer = time.NewTimer(waitDuration)
 		defer timer.Stop()
 		expired = timer.C
 	}

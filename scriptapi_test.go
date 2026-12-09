@@ -859,6 +859,73 @@ func TestWaitAsyncNotifyDuringMicrotasks(t *testing.T) {
 	}
 }
 
+func TestWaitAsyncClockPanic(t *testing.T) {
+	skipAgents(t)
+	ctx := t.Context()
+	var a, b ekuma.VM
+	sab, err := runScript(ctx, &a, "setup", `
+		const sab = new SharedArrayBuffer(16);
+		const ia = new Int32Array(sab);
+		var res = [];
+		sab
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Global().Set(ctx, "sab", sab.SharedDataBlock()); err != nil {
+		t.Fatal(err)
+	}
+
+	panicOnce := true
+	a.SetClock(func() time.Time {
+		if panicOnce {
+			panicOnce = false
+			panic("clock")
+		}
+		return time.Now()
+	})
+	var panicked bool
+	func() {
+		defer func() {
+			if recover() != nil {
+				panicked = true
+			}
+		}()
+		_, _ = runScript(ctx, &a, "wait-panic", `Atomics.waitAsync(ia, 0, 0, 5).value.then(v => res.push("phantom " + v))`)
+	}()
+	if !panicked {
+		t.Fatal("waitAsync with panicking clock did not panic")
+	}
+	a.SetClock(nil)
+
+	waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	ok, err := a.AwaitJobs(waitCtx)
+	cancel()
+	if ok || err != nil {
+		t.Errorf("first AwaitJobs = (%v, %v), want (false, nil)", ok, err)
+	}
+
+	if _, err := runScript(ctx, &a, "wait-real", `Atomics.waitAsync(ia, 0, 0).value.then(v => res.push("real " + v))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runScript(ctx, &b, "notify", `Atomics.notify(new Int32Array(sab), 0, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, cancel = context.WithTimeout(ctx, 100*time.Millisecond)
+	ok, err = a.AwaitJobs(waitCtx)
+	cancel()
+	if !ok || err != nil {
+		t.Errorf("second AwaitJobs = (%v, %v), want (true, nil)", ok, err)
+	}
+	got, err := runScript(ctx, &a, "check", `JSON.stringify(res)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != `["real ok"]` {
+		t.Errorf("res = %s, want %s", got.String(), `["real ok"]`)
+	}
+}
+
 func TestWaitAsyncNotifyBeforeTimeoutOrder(t *testing.T) {
 	skipAgents(t)
 	ctx := t.Context()
