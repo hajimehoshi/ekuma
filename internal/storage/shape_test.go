@@ -100,61 +100,131 @@ func TestTransCacheCollectedDuringHitLoop(t *testing.T) {
 	}
 }
 
-var detachSink wtf8.String
+var shapeSink *storage.Shape
 
-func TestDetachSlice(t *testing.T) {
-	largeParent := wtf8.String(strings.Repeat("a", 8192))
-	smallPiece := largeParent[:24]
-	if got := storage.DetachSlice(len(largeParent), smallPiece); got != smallPiece {
-		t.Errorf("DetachSlice content = %q, want %q", got, smallPiece)
+func TestTransCacheChurnNoAlloc(t *testing.T) {
+	var sp storage.Space
+	root := sp.NewShape(nil, nil, storage.OrdinaryRoot)
+	var keys [20]*storage.Object
+	var targets [20]*storage.Shape
+	for i := range keys {
+		keys[i] = storage.Character(byte('a' + i)).RawObject()
+		targets[i] = root.With(keys[i], storage.FlagsData)
 	}
-	if allocs := testing.AllocsPerRun(100, func() {
-		detachSink = storage.DetachSlice(len(largeParent), smallPiece)
-	}); allocs != 1 {
-		t.Errorf("DetachSlice(8192, 24) allocs = %v, want 1", allocs)
+	var idx int
+	allocs := testing.AllocsPerRun(500, func() {
+		k := keys[idx%len(keys)]
+		idx++
+		shapeSink = root.With(k, storage.FlagsData)
+	})
+	runtime.KeepAlive(targets)
+	if allocs != 0 {
+		t.Errorf("churning Shape.With allocs = %v, want 0", allocs)
 	}
-	largePiece := largeParent[:512]
-	if allocs := testing.AllocsPerRun(100, func() {
-		detachSink = storage.DetachSlice(len(largeParent), largePiece)
-	}); allocs != 0 {
-		t.Errorf("DetachSlice(8192, 512) allocs = %v, want 0", allocs)
+}
+
+func TestTransCacheCollectedDuringMissLoop(t *testing.T) {
+	var sp storage.Space
+	root := sp.NewShape(nil, nil, storage.OrdinaryRoot)
+	var keys [20]*storage.Object
+	var targets [20]*storage.Shape
+	for i := range keys {
+		keys[i] = storage.Character(byte('a' + i)).RawObject()
+		targets[i] = root.With(keys[i], storage.FlagsData)
 	}
-	smallParent := wtf8.String(strings.Repeat("a", 512))
-	if allocs := testing.AllocsPerRun(100, func() {
-		detachSink = storage.DetachSlice(len(smallParent), smallParent[:24])
-	}); allocs != 0 {
-		t.Errorf("DetachSlice(512, 24) allocs = %v, want 0", allocs)
+
+	var deadWeak weak.Pointer[storage.Shape]
+	func() {
+		deadRoot := sp.NewShape(nil, nil, storage.OrdinaryRoot)
+		k := storage.Character('z').RawObject()
+		s1 := deadRoot.With(k, storage.FlagsData)
+		_ = deadRoot.With(k, storage.FlagsData)
+		deadWeak = weak.Make(s1)
+	}()
+
+	for range 8 {
+		runtime.GC()
+		for i := range 32 {
+			_ = root.With(keys[i%len(keys)], storage.FlagsData)
+		}
+		if deadWeak.Value() == nil {
+			break
+		}
+	}
+	runtime.KeepAlive(root)
+	runtime.KeepAlive(targets)
+	runtime.KeepAlive(&sp)
+
+	if deadWeak.Value() != nil {
+		t.Error("dead shape cached in Space.transCache was not collected during a miss loop")
 	}
 }
 
 var sliceValSink storage.Value
 
-func TestSliceStringLargeBacking(t *testing.T) {
+func TestSliceStringOwnedBacking(t *testing.T) {
 	r := storage.NewTestArrayRealm()
-	// Use non-ASCII strings so detaching (wtf8.Clone + textObject = 2 allocs) is
-	// distinguishable from sharing (textObject only = 1 alloc).
-	large := r.NewString(wtf8.String(strings.Repeat("é", 4096))) // 8192 bytes
+	// Non-ASCII strings distinguish detaching (wtf8.Clone + textObject = 2 allocs) from sharing (1 alloc).
+	large := r.NewOwnedString(wtf8.String(strings.Repeat("é", 4096))) // 8192 bytes (>= minDetachParentBytes)
 	midFromLarge := r.SliceString(large, large.Str()[:2000])
-	midStandalone := r.NewString(wtf8.String(strings.Repeat("é", 1000))) // 2000 bytes
+	midUnmarked := r.NewString(wtf8.String(strings.Repeat("é", 1000)))   // 2000 bytes, unknown backing
+	midOwned := r.NewOwnedString(wtf8.String(strings.Repeat("é", 1000))) // 2000 bytes, owned backing
+	midOwnedSlice := r.SliceString(midOwned, midOwned.Str()[:1000])      // 1000 bytes, inherits owned backing
 
 	if allocs := testing.AllocsPerRun(100, func() {
-		sliceValSink = r.Substring(midStandalone, 0, 50) // 100 bytes, not large backing
+		sliceValSink = r.Substring(midOwned, 0, 50) // 100 bytes, shared from owned parent
 	}); allocs != 1 {
-		t.Errorf("Substring(standalone 2000B, 100B) allocs = %v, want 1", allocs)
+		t.Errorf("Substring(owned 2000B, 100B) allocs = %v, want 1", allocs)
 	}
 	if allocs := testing.AllocsPerRun(100, func() {
-		sliceValSink = r.Substring(midFromLarge, 0, 50) // 100 bytes, inherits large backing
+		sliceValSink = r.Substring(midOwnedSlice, 0, 50) // 100 bytes, shared from owned slice
+	}); allocs != 1 {
+		t.Errorf("Substring(owned-slice 1000B, 100B) allocs = %v, want 1", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		sliceValSink = r.Substring(midUnmarked, 0, 50) // 100 bytes, detached from unmarked parent
+	}); allocs != 2 {
+		t.Errorf("Substring(unmarked 2000B, 100B) allocs = %v, want 2", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		sliceValSink = r.Substring(midFromLarge, 0, 50) // 100 bytes, detached from large-sliced parent
 	}); allocs != 2 {
 		t.Errorf("Substring(sliced-from-large 2000B, 100B) allocs = %v, want 2", allocs)
 	}
 	if allocs := testing.AllocsPerRun(100, func() {
-		sliceValSink = r.SliceString(midStandalone, midStandalone.Str()[:100])
+		sliceValSink = r.SliceString(midOwned, midOwned.Str()[:100])
 	}); allocs != 1 {
-		t.Errorf("SliceString(standalone 2000B, 100B) allocs = %v, want 1", allocs)
+		t.Errorf("SliceString(owned 2000B, 100B) allocs = %v, want 1", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		sliceValSink = r.SliceString(midUnmarked, midUnmarked.Str()[:100])
+	}); allocs != 2 {
+		t.Errorf("SliceString(unmarked 2000B, 100B) allocs = %v, want 2", allocs)
 	}
 	if allocs := testing.AllocsPerRun(100, func() {
 		sliceValSink = r.SliceString(midFromLarge, midFromLarge.Str()[:100])
 	}); allocs != 2 {
 		t.Errorf("SliceString(sliced-from-large 2000B, 100B) allocs = %v, want 2", allocs)
+	}
+
+	// ASCII branch: verify content and allocation count (1 alloc in both shared and inline-detached cases).
+	largeASCII := r.NewOwnedASCIIString(wtf8.String(strings.Repeat("a", 8192)))
+	midASCIIFromLarge := r.SliceString(largeASCII, largeASCII.Str()[:2000])
+	midASCIIOwned := r.NewOwnedASCIIString(wtf8.String(strings.Repeat("a", 2000)))
+	if got := r.SliceString(midASCIIFromLarge, midASCIIFromLarge.Str()[:100]); got.Str() != wtf8.String(strings.Repeat("a", 100)) {
+		t.Errorf("ASCII SliceString content mismatch: len = %d", len(got.Str()))
+	}
+	if got := r.Substring(midASCIIFromLarge, 0, 100); got.Str() != wtf8.String(strings.Repeat("a", 100)) {
+		t.Errorf("ASCII Substring content mismatch: len = %d", len(got.Str()))
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		sliceValSink = r.Substring(midASCIIOwned, 0, 100)
+	}); allocs != 1 {
+		t.Errorf("ASCII Substring(owned 2000B, 100B) allocs = %v, want 1", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		sliceValSink = r.SliceString(midASCIIFromLarge, midASCIIFromLarge.Str()[:100])
+	}); allocs != 1 {
+		t.Errorf("ASCII SliceString(sliced-from-large 2000B, 100B) allocs = %v, want 1", allocs)
 	}
 }

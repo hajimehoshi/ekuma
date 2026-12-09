@@ -44,6 +44,7 @@ type Space struct {
 
 	nextTransSlot        uint8
 	transCachePuts       uint8
+	transCacheSkip       uint8
 	transCacheHits       uint16
 	transCacheHitsAtPuts uint16
 	transCacheEpoch      uint32
