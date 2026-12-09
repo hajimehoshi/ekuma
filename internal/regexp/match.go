@@ -728,6 +728,11 @@ func (m *Matcher) resultsNonASCIIMany() []int {
 	return m.out
 }
 
+// HasLastSubject reports whether s is the subject of the last match held by m.
+func (m *Matcher) HasLastSubject(s wtf8.String) bool {
+	return m.s == s
+}
+
 // Span returns the positions in the subject of the start and the end of the capture i of the last
 // match, which must have matched. They are valid until the next match.
 func (m *Matcher) Span(i int) (start, end wtf8.Pos) {

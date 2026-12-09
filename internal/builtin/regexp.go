@@ -141,14 +141,14 @@ func builtinExec(cx *engine.ExecutionContext, r *storage.Object, s storage.Value
 	} else if n == 0 {
 		_, matched, literal := r.RegExpLiteral()
 		if !literal {
-			matched = cx.Quiet().MatchCapture(s, caps, 0)
+			matched = cx.Quiet().LastMatchCapture(s, caps, 0)
 		}
 		return storage.ObjectValue(cx.NewLiteralMatchResult(matched, index, s))
 	}
 	a := cx.NewArrayWithRoom(n+1, nprops)
 	for i := 0; i <= n; i++ {
 		cx.PollAt(int64(i))
-		a.SetElement(int64(i), cx.Quiet().MatchCapture(s, caps, i))
+		a.SetElement(int64(i), cx.Quiet().LastMatchCapture(s, caps, i))
 	}
 	var pairs []storage.Value
 	if re.Flags()&regexp.FlagHasIndices != 0 {

@@ -42,16 +42,24 @@ func (q Context) RegExpMatchSpan(i int) (start, end wtf8.Pos) {
 	return q.Realm.RegExpMatcher().Span(i)
 }
 
-// MatchCapture returns capture i of the match the matcher still holds, or undefined.
-func (q Context) MatchCapture(s storage.Value, caps []int, i int) storage.Value {
+// LastMatchCapture returns capture i of the match the realm matcher still holds, or undefined.
+func (q Context) LastMatchCapture(s storage.Value, caps []int, i int) storage.Value {
 	if caps[2*i] < 0 {
 		return storage.Undefined
 	}
 	if s.IsASCII() || s.IsShortString() {
 		return Capture(q, s, caps, i)
 	}
-	start, end := q.RegExpMatchSpan(i)
 	text := s.RawObject().Str()
+	start, end := q.RegExpMatchSpan(i)
+	if storage.ValidateExec {
+		if !q.Realm.RegExpMatcher().HasLastSubject(text) {
+			panic("quiet: LastMatchCapture subject does not match matcher's last match")
+		}
+		if start.Unit != caps[2*i] || end.Unit != caps[2*i+1] {
+			panic("quiet: LastMatchCapture caps do not match matcher's last match")
+		}
+	}
 	if start.Byte == 0 && !start.Low && end.Byte == len(text) && !end.Low {
 		return s
 	}

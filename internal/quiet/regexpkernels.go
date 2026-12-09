@@ -75,7 +75,7 @@ func RegExpExecKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 		if q.Discard {
 			return storage.Undefined, true
 		}
-		return storage.ObjectValue(q.Realm.NewLiteralMatchResult(q.MatchCapture(s, caps, 0), storage.Number(float64(caps[0])), s)), true
+		return storage.ObjectValue(q.Realm.NewLiteralMatchResult(q.LastMatchCapture(s, caps, 0), storage.Number(float64(caps[0])), s)), true
 	}
 	q.RecordRegExpMatch(r, s, caps)
 	if q.Discard {
@@ -84,7 +84,7 @@ func RegExpExecKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 	index := storage.Number(float64(caps[0]))
 	a, elems := q.Realm.NewMatchResultStorage(n+1, index, s)
 	for i := 0; i <= n; i++ {
-		elems[i] = q.MatchCapture(s, caps, i)
+		elems[i] = q.LastMatchCapture(s, caps, i)
 	}
 	return storage.ObjectValue(a), true
 }
@@ -958,7 +958,7 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 		matched = true
 		recordRegExpMatch(q, r, this, groupCount, caps, caps[0], caps[1])
 		if !q.Discard {
-			out = append(out, q.MatchCapture(this, caps, 0))
+			out = append(out, q.LastMatchCapture(this, caps, 0))
 		}
 		pos = caps[1]
 		if caps[0] == pos {
