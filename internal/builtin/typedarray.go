@@ -348,23 +348,30 @@ func copyBytesWithin(t *storage.TypedArray, to, from, c int) {
 	copy(b[to:to+c], b[from:from+c])
 }
 
-// copyBytesForward copies n bytes of the buffer b from the byte index src to the byte index dst one
-// at a time from the first on.
-func copyBytesForward(cx *engine.ExecutionContext, b *storage.ArrayBuffer, dst, src, n int) {
+// copyBytesForward copies n bytes from srcBuf at srcOff to dstBuf at dstOff one at a time from
+// the first on. dstBuf and srcBuf either share a data block or are both non-shared.
+func copyBytesForward(cx *engine.ExecutionContext, dstBuf *storage.ArrayBuffer, dstOff int, srcBuf *storage.ArrayBuffer, srcOff, n int) {
 	for i := 0; i < n; i += storage.PollInterval {
 		if i > 0 {
 			cx.Poll()
 		}
-		copyBytesForwardRun(b, dst+i, src+i, min(storage.PollInterval, n-i))
+		copyBytesForwardRun(dstBuf, dstOff+i, srcBuf, srcOff+i, min(storage.PollInterval, n-i))
 	}
 }
 
 // copyBytesForwardRun is copyBytesForward under one lock.
-func copyBytesForwardRun(b *storage.ArrayBuffer, dst, src, n int) {
-	data := b.Lock()
-	defer b.Unlock()
+func copyBytesForwardRun(dstBuf *storage.ArrayBuffer, dstOff int, srcBuf *storage.ArrayBuffer, srcOff, n int) {
+	if dstBuf.SameDataBlock(srcBuf) {
+		data := srcBuf.Lock()
+		defer srcBuf.Unlock()
+		for i := range n {
+			data[dstOff+i] = data[srcOff+i]
+		}
+		return
+	}
+	dstData, srcData := dstBuf.Bytes(), srcBuf.Bytes()
 	for i := range n {
-		data[dst+i] = data[src+i]
+		dstData[dstOff+i] = srcData[srcOff+i]
 	}
 }
 
@@ -1436,11 +1443,14 @@ func typedArraySlice(cx *engine.ExecutionContext, this storage.Value, args []sto
 	}
 	size := typ.Size()
 	src, dst := start*size+t.ByteOffset(), at.ByteOffset()
-	if at.ArrayBuffer().SameDataBlock(t.ArrayBuffer()) && src < dst && dst < src+count*size {
+	from, to := t.ArrayBuffer(), at.ArrayBuffer()
+	if to.SameDataBlock(from) && src < dst && dst < src+count*size ||
+		from.HasDetachKey() && to.HasDetachKey() {
 		// The bytes are copied one at a time from the first on, as the specification says.
-		copyBytesForward(cx, t.ArrayBuffer(), dst, src, count*size)
+		// Host-backed buffers have a detach key and may alias the same Go slice.
+		copyBytesForward(cx, to, dst, from, src, count*size)
 	} else {
-		storage.CopyBufferBytes(at.ArrayBuffer(), dst, t.ArrayBuffer(), src, count*size)
+		storage.CopyBufferBytes(to, dst, from, src, count*size)
 	}
 	return storage.ObjectValue(a)
 }
