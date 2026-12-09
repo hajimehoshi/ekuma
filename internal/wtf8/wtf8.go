@@ -492,7 +492,8 @@ func FromValidUTF8Poll(s string, poll func()) String {
 
 // Buffer is a reusable buffer for building a string from code units, code points and strings.
 // [Buffer.String] returns a copy of the contents that keeps no spare capacity. For a string built
-// only once, [Builder] avoids that copy. The zero value is an empty buffer.
+// only once, [Builder] avoids that copy unless the result is much shorter than the grown buffer.
+// The zero value is an empty buffer.
 type Buffer struct {
 	buf []byte
 }
@@ -747,11 +748,12 @@ func (b *LimitedBuffer) TryWriteRepeated(s String, count int, poll func()) bool 
 	b.Grow(n)
 	start := len(b.buf)
 	b.buf = append(b.buf, s...)
+	maxChunk := max((pollChunk/len(s))*len(s), len(s))
 	for w := len(s); w < n; w = len(b.buf) - start {
 		if poll != nil && w >= pollChunk {
 			poll()
 		}
-		b.buf = append(b.buf, b.buf[start:start+min(w, n-w, pollChunk)]...)
+		b.buf = append(b.buf, b.buf[start:start+min(w, n-w, maxChunk)]...)
 	}
 	return true
 }
