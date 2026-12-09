@@ -184,7 +184,8 @@ func (c *PropCache) LookupRead(sp *Space, o *Object) (holder *Object, prop Prop,
 		sp.PollAtIndex(int64(i))
 		h = h.shape.proto
 	}
-	refill = r.lastID == id
+	r.hits++
+	refill = r.lastID == id || r.hits&63 == 0
 	r.lastID = id
 	return h, e.Prop, true, refill
 }
@@ -195,9 +196,10 @@ func (c *PropCache) LookupRead(sp *Space, o *Object) (holder *Object, prop Prop,
 type namedReads struct {
 	poly   *[4]CacheEntry
 	space  *Space
+	shapes map[uint32]namedRead
 	epoch  uint32
 	lastID uint32
-	shapes map[uint32]namedRead
+	hits   uint8
 }
 
 type namedRead struct {

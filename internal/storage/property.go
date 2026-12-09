@@ -341,8 +341,13 @@ func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val
 	return val, nil, displaced
 }
 
-// RefillNamedSlot reads p from holder and caches the result in c's primary entry without displacing other entries.
+// RefillNamedSlot reads p from holder and caches the result in c's primary entry.
+// Periodic refills rotate the displaced entry through the second and polymorphic entries.
 func (sp *Space) RefillNamedSlot(start, holder *Object, p Prop, c *PropCache) (val Value, getter *Object) {
+	if c.reads != nil && c.reads.hits&63 == 0 {
+		val, getter, _ = sp.ReadNamedSlot(start, holder, p, c)
+		return val, getter
+	}
 	val = *holder.slotAt(int(p.slot))
 	if val.IsPendingGlobal() {
 		return val, nil
