@@ -4,6 +4,8 @@
 package builtin_test
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
@@ -330,5 +332,66 @@ func BenchmarkUint8ArrayHex(b *testing.B) {
 				_ = cx.Call(fnObj, storage.Undefined)
 			}
 		})
+	}
+}
+
+func TestBase64HexInterrupt(t *testing.T) {
+	cause := errors.New("decode-stop")
+	for _, tc := range []struct {
+		name string
+		src  string
+		in   wtf8.String
+	}{
+		{
+			name: "fromBase64_whitespace",
+			src:  `(function(s) { return Uint8Array.fromBase64(s); })`,
+			in:   wtf8.String(strings.Repeat(" ", 1<<20)),
+		},
+		{
+			name: "fromBase64_trailing_whitespace",
+			src:  `(function(s) { return Uint8Array.fromBase64(s); })`,
+			in:   wtf8.String("AA==" + strings.Repeat(" ", 1<<20)),
+		},
+		{
+			name: "fromHex_non_ascii",
+			src:  `(function(s) { return Uint8Array.fromHex(s); })`,
+			in:   wtf8.String(strings.Repeat("あ", 1<<18)),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			s, err := cx.ParseScript("test.js", wtf8.String(tc.src), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fn, _, err := s.ScriptEvaluation()
+			if err != nil {
+				t.Fatal(err)
+			}
+			arg := cx.NewString(tc.in)
+			cx.Interrupt(cause)
+			_, err = cx.HostCall(fn, storage.Undefined, []storage.Value{arg})
+			if !errors.Is(err, cause) {
+				t.Errorf("%s: err = %v, want %v", tc.name, err, cause)
+			}
+		})
+	}
+}
+
+func TestBase64HexEarlyFailureBoundedCap(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	bigInvalidB64 := wtf8.String("!" + strings.Repeat("a", 1<<20))
+	if got := builtin.FromBase64CapForTest(cx, bigInvalidB64); got > builtin.MaxInitialDecodeCap {
+		t.Errorf("fromBase64 invalid cap = %d, want <= %d", got, builtin.MaxInitialDecodeCap)
+	}
+	bigWhitespaceB64 := wtf8.String(strings.Repeat(" ", 1<<20))
+	if got := builtin.FromBase64CapForTest(cx, bigWhitespaceB64); got > builtin.MaxInitialDecodeCap {
+		t.Errorf("fromBase64 whitespace cap = %d, want <= %d", got, builtin.MaxInitialDecodeCap)
+	}
+	bigInvalidHex := cx.NewString(wtf8.String("zz" + strings.Repeat("a", 1<<20)))
+	if got := builtin.FromHexCapForTest(cx, bigInvalidHex); got > builtin.MaxInitialDecodeCap {
+		t.Errorf("fromHex invalid cap = %d, want <= %d", got, builtin.MaxInitialDecodeCap)
 	}
 }
