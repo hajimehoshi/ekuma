@@ -284,3 +284,9 @@ func InternalFailureFunc(vm *VM, cause error) Value {
 func HasPendingFinalization(vm *VM) bool {
 	return vm.e != nil && vm.e.FinalizationPending()
 }
+
+// InterruptVM arms a pending engine interruption with cause on vm.
+func InterruptVM(vm *VM, cause error) {
+	vm.initIfNeeded()
+	vm.e.Interrupt(cause)
+}
