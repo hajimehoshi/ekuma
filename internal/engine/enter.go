@@ -171,6 +171,10 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 		if !ok && outermost {
 			cx.reportUncaughtException(thrown, site)
 		}
+		if outermost {
+			cx.ClearKeptObjects()
+			cx.clearStale()
+		}
 		cx.runJobs()
 		cx.ResumeInterruption()
 		if !ok {

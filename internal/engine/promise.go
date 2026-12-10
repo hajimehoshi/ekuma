@@ -1059,6 +1059,7 @@ func (cx *ExecutionContext) runJobs() {
 					return
 				}
 				cx.ClearKeptObjects()
+				cx.clearStale()
 				// Notifications and timeouts run as soon as they are ready, even while promise
 				// jobs keep queuing more. Notifications are taken before timeouts so an arrived
 				// notification is delivered before a later timeout.
@@ -1079,9 +1080,16 @@ func (cx *ExecutionContext) runJobs() {
 			if cx.abortCause != nil {
 				return
 			}
+			cx.ClearKeptObjects()
+			cx.clearStale()
 			continue
 		}
-		if cx.abortCause != nil || !cx.runFinalizationCleanups() {
+		if cx.abortCause != nil {
+			break
+		}
+		cx.ClearKeptObjects()
+		cx.clearStale()
+		if !cx.runFinalizationCleanups() {
 			break
 		}
 		cx.jobsRan = true

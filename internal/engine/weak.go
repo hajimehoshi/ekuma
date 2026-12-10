@@ -268,5 +268,6 @@ func (cx *ExecutionContext) runFinalizationCleanups() bool {
 			return ran
 		}
 		cx.ClearKeptObjects()
+		cx.clearStale()
 	}
 }

@@ -595,6 +595,41 @@ func TestWeakRefTargetKeptDuringJob(t *testing.T) {
 	}
 }
 
+func TestWeakRefClearedBeforeMicrotask(t *testing.T) {
+	var vm ekuma.VM
+	gc := vm.FuncOf("gc", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		for range 3 {
+			runtime.GC()
+		}
+		return nil, nil
+	})
+	if err := vm.Global().Set(t.Context(), "gc", gc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runScript(t.Context(), &vm, "eval", `
+		var collected = false;
+		var ref;
+		(() => {
+			let target = {};
+			ref = new WeakRef(target);
+			ref.deref();
+		})();
+		Promise.resolve().then(() => {
+			gc();
+			collected = ref.deref() === undefined;
+		});
+	`); err != nil {
+		t.Fatal(err)
+	}
+	v, err := runScript(t.Context(), &vm, "check", `collected`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.Bool() {
+		t.Error("WeakRef target dereferenced during top-level script evaluation was not collected in microtask")
+	}
+}
+
 // TestFinalizationRegistrySharedToken checks the cleanup of many cells that share an unregister
 // token, and that unregistering the token then removes the cells that are left.
 func TestFinalizationRegistrySharedToken(t *testing.T) {
