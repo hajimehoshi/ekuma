@@ -166,6 +166,7 @@ func (f *fn) singleWrite(e ast.Expr) bool {
 
 // clobbers reports whether evaluating e can change the local variable name.
 func (f *fn) clobbers(name string, e ast.Expr) bool {
+	f.c.step()
 	return e != nil && !f.pure(e) && (f.otherCodeAssigns(name) || assignsTo(e, name))
 }
 
@@ -422,11 +423,9 @@ func (f *fn) number(n float64, dst int32) {
 
 // binary compiles n after stringChain has ruled out concatenating it in one instruction.
 func (f *fn) binary(n *ast.BinaryExpr, dst int32) {
-	if n.Op == ast.OpAdd {
-		if left, ok := n.Left.(*ast.BinaryExpr); ok && left.Op == ast.OpAdd {
-			f.binaryAddChain(n, dst)
-			return
-		}
+	if _, ok := n.Left.(*ast.BinaryExpr); ok {
+		f.binaryChain(n, dst)
+		return
 	}
 	mark := f.top
 	l := f.operandBefore(n.Left, n.Right)
@@ -459,45 +458,66 @@ func (f *fn) binary(n *ast.BinaryExpr, dst int32) {
 	f.free(mark)
 }
 
-// binaryAddChain compiles a left-nested chain of additions (((e0 + e1) + e2) + ... + ek)
-// reusing a single accumulator register so intermediate additions accumulate in place and
-// trigger OpAdd fusions without allocating a register per nesting level.
-func (f *fn) binaryAddChain(n *ast.BinaryExpr, dst int32) {
-	var rights []ast.Expr
+// binaryChain compiles a left-nested chain of binary expressions (((e0 op e1) op e2) ... op ek)
+// iteratively using a single accumulator register so deep chains neither recurse on the Go stack
+// nor allocate a register per link.
+func (f *fn) binaryChain(n *ast.BinaryExpr, dst int32) {
+	var links []*ast.BinaryExpr
 	cur := ast.Expr(n)
 	for {
 		b, ok := cur.(*ast.BinaryExpr)
-		if !ok || b.Op != ast.OpAdd {
+		if !ok {
 			break
 		}
 		f.c.step()
-		rights = append(rights, b.Right)
+		links = append(links, b)
 		cur = b.Left
 	}
-	// cur is e0; rights holds [ek, ..., e2, e1] in reverse order.
+	// cur is e0; links holds [outermost, ..., innermost].
 	mark := f.top
 	acc := f.newReg()
-	firstRight := rights[len(rights)-1]
+	first := links[len(links)-1]
 	var l int32
 	if _, isIdent := cur.(*ast.Identifier); isIdent {
-		l = f.operandBefore(cur, firstRight)
+		l = f.operandBefore(cur, first.Right)
 	} else {
 		f.expr(cur, acc)
 		l = acc
 	}
-	for i, rhs := range slices.Backward(rights) {
+	for i, b := range slices.Backward(links) {
 
 		out := acc
 		if i == 0 {
 			out = dst
 		}
 		rhsMark := f.top
-		if k, ok := numberLit(rhs); ok {
-			f.emit(bytecode.OpAddK, out, l, f.constArg(bytecode.OpAddK, k))
-		} else {
-			r := f.immediateOperand(rhs)
-			f.markMulAdd(rhsMark, l, r)
-			f.emit(bytecode.OpAdd, out, l, r)
+		if k, ok := numberLit(b.Right); ok {
+			if op, ok := constOps[b.Op]; ok {
+				if (op == bytecode.OpBitAndK || op == bytecode.OpShrK) && len(f.f.Code) > 0 {
+					if p := &f.f.Code[len(f.f.Code)-1]; p.Op == bytecode.OpGetIndex && p.A >= mark && p.A == l {
+						p.Flags |= bytecode.FlagDiscard
+					}
+				}
+				f.emit(op, out, l, f.constArg(op, k))
+				f.free(rhsMark)
+				l = acc
+				continue
+			}
+		}
+		r := f.immediateOperand(b.Right)
+		lhs, rhs := l, r
+		if b.Op == ast.OpIn {
+			// OpIn takes the object before the key.
+			lhs, rhs = rhs, lhs
+		}
+		if b.Op == ast.OpAdd {
+			f.markMulAdd(mark, lhs, rhs)
+		} else if b.Op == ast.OpSub {
+			f.markMulSub(mark, lhs, rhs)
+		}
+		f.emit(binaryOps[b.Op], out, lhs, rhs)
+		if b.Op == ast.OpInstanceof {
+			f.emit(bytecode.OpExtra, f.site("prototype"), 0, 0)
 		}
 		f.free(rhsMark)
 		l = acc
@@ -646,18 +666,47 @@ func (f *fn) stringChain(n *ast.BinaryExpr, dst int32) bool {
 }
 
 func (f *fn) logical(n *ast.LogicalExpr, dst int32) {
-	f.expr(n.Left, dst)
-	var skip int
-	switch n.Op {
-	case ast.OpAnd:
-		skip = f.emit(bytecode.OpJumpIfNot, 0, dst, 0)
-	case ast.OpOr:
-		skip = f.emit(bytecode.OpJumpIf, 0, dst, 0)
-	default:
-		skip = f.emit(bytecode.OpJumpIfNotNullish, 0, dst, 0)
+	if _, ok := n.Left.(*ast.LogicalExpr); !ok {
+		f.expr(n.Left, dst)
+		var skip int
+		switch n.Op {
+		case ast.OpAnd:
+			skip = f.emit(bytecode.OpJumpIfNot, 0, dst, 0)
+		case ast.OpOr:
+			skip = f.emit(bytecode.OpJumpIf, 0, dst, 0)
+		default:
+			skip = f.emit(bytecode.OpJumpIfNotNullish, 0, dst, 0)
+		}
+		f.expr(n.Right, dst)
+		f.patch(skip)
+		return
 	}
-	f.expr(n.Right, dst)
-	f.patch(skip)
+	var links []*ast.LogicalExpr
+	cur := ast.Expr(n)
+	for {
+		l, ok := cur.(*ast.LogicalExpr)
+		if !ok {
+			break
+		}
+		f.c.step()
+		links = append(links, l)
+		cur = l.Left
+	}
+	f.expr(cur, dst)
+	for _, l := range slices.Backward(links) {
+
+		var skip int
+		switch l.Op {
+		case ast.OpAnd:
+			skip = f.emit(bytecode.OpJumpIfNot, 0, dst, 0)
+		case ast.OpOr:
+			skip = f.emit(bytecode.OpJumpIf, 0, dst, 0)
+		default:
+			skip = f.emit(bytecode.OpJumpIfNotNullish, 0, dst, 0)
+		}
+		f.expr(l.Right, dst)
+		f.patch(skip)
+	}
 }
 
 var compareJumps = map[ast.Op]bytecode.Opcode{
@@ -810,11 +859,39 @@ func (f *fn) jumpIfFalse(e ast.Expr) jumps {
 	case *ast.LogicalExpr:
 		switch n.Op {
 		case ast.OpAnd:
-			left := f.jumpIfFalse(n.Left)
-			return left.join(f.jumpIfFalse(n.Right))
+			var rights []ast.Expr
+			cur := ast.Expr(n)
+			for {
+				l, ok := cur.(*ast.LogicalExpr)
+				if !ok || l.Op != ast.OpAnd {
+					break
+				}
+				f.c.step()
+				rights = append(rights, l.Right)
+				cur = l.Left
+			}
+			no := f.jumpIfFalse(cur)
+			for _, right := range slices.Backward(rights) {
+				no = no.join(f.jumpIfFalse(right))
+			}
+			return no
 		case ast.OpOr:
-			yes := f.jumpIfTrue(n.Left)
-			no := f.jumpIfFalse(n.Right)
+			var rights []ast.Expr
+			cur := ast.Expr(n)
+			for {
+				l, ok := cur.(*ast.LogicalExpr)
+				if !ok || l.Op != ast.OpOr {
+					break
+				}
+				f.c.step()
+				rights = append(rights, l.Right)
+				cur = l.Left
+			}
+			yes := f.jumpIfTrue(cur)
+			for i := len(rights) - 1; i >= 1; i-- {
+				yes = yes.join(f.jumpIfTrue(rights[i]))
+			}
+			no := f.jumpIfFalse(rights[0])
 			f.patchJumps(yes)
 			return no
 		}
@@ -860,13 +937,40 @@ func (f *fn) loopBack(e ast.Expr, top int32) {
 	case *ast.LogicalExpr:
 		switch n.Op {
 		case ast.OpAnd:
-			no := f.jumpIfFalse(n.Left)
-			f.loopBack(n.Right, top)
+			var rights []ast.Expr
+			cur := ast.Expr(n)
+			for {
+				l, ok := cur.(*ast.LogicalExpr)
+				if !ok || l.Op != ast.OpAnd {
+					break
+				}
+				f.c.step()
+				rights = append(rights, l.Right)
+				cur = l.Left
+			}
+			no := f.jumpIfFalse(cur)
+			for i := len(rights) - 1; i >= 1; i-- {
+				no = no.join(f.jumpIfFalse(rights[i]))
+			}
+			f.loopBack(rights[0], top)
 			f.patchJumps(no)
 			return
 		case ast.OpOr:
-			f.loopBack(n.Left, top)
-			f.loopBack(n.Right, top)
+			var rights []ast.Expr
+			cur := ast.Expr(n)
+			for {
+				l, ok := cur.(*ast.LogicalExpr)
+				if !ok || l.Op != ast.OpOr {
+					break
+				}
+				f.c.step()
+				rights = append(rights, l.Right)
+				cur = l.Left
+			}
+			f.loopBack(cur, top)
+			for _, right := range slices.Backward(rights) {
+				f.loopBack(right, top)
+			}
 			return
 		}
 	case *ast.UnaryExpr:
@@ -902,11 +1006,39 @@ func (f *fn) jumpIfTrue(e ast.Expr) jumps {
 	case *ast.LogicalExpr:
 		switch n.Op {
 		case ast.OpOr:
-			left := f.jumpIfTrue(n.Left)
-			return left.join(f.jumpIfTrue(n.Right))
+			var rights []ast.Expr
+			cur := ast.Expr(n)
+			for {
+				l, ok := cur.(*ast.LogicalExpr)
+				if !ok || l.Op != ast.OpOr {
+					break
+				}
+				f.c.step()
+				rights = append(rights, l.Right)
+				cur = l.Left
+			}
+			yes := f.jumpIfTrue(cur)
+			for _, right := range slices.Backward(rights) {
+				yes = yes.join(f.jumpIfTrue(right))
+			}
+			return yes
 		case ast.OpAnd:
-			no := f.jumpIfFalse(n.Left)
-			yes := f.jumpIfTrue(n.Right)
+			var rights []ast.Expr
+			cur := ast.Expr(n)
+			for {
+				l, ok := cur.(*ast.LogicalExpr)
+				if !ok || l.Op != ast.OpAnd {
+					break
+				}
+				f.c.step()
+				rights = append(rights, l.Right)
+				cur = l.Left
+			}
+			no := f.jumpIfFalse(cur)
+			for i := len(rights) - 1; i >= 1; i-- {
+				no = no.join(f.jumpIfFalse(rights[i]))
+			}
+			yes := f.jumpIfTrue(rights[0])
 			f.patchJumps(no)
 			return yes
 		}
@@ -1325,6 +1457,80 @@ func (f *fn) storeTarget(t memberTarget, src int32) {
 
 // member compiles the property read n.
 func (f *fn) member(n *ast.MemberExpr, dst int32) {
+	if _, ok := n.Object.(*ast.MemberExpr); ok {
+		f.memberChain(n, dst)
+		return
+	}
+	f.memberSingle(n, dst)
+}
+
+// memberChain compiles a left-nested chain of member reads (o.a.b.c...) iteratively using a single
+// accumulator register so deep chains neither recurse on the Go stack nor allocate a register per
+// link.
+func (f *fn) memberChain(n *ast.MemberExpr, dst int32) {
+	var links []*ast.MemberExpr
+	cur := ast.Expr(n)
+	for {
+		m, ok := cur.(*ast.MemberExpr)
+		if !ok {
+			break
+		}
+		f.c.step()
+		links = append(links, m)
+		cur = m.Object
+	}
+	mark := f.top
+	defer f.free(mark)
+	acc := f.newReg()
+	f.memberSingle(links[len(links)-1], acc)
+	for i := len(links) - 2; i >= 0; i-- {
+		m := links[i]
+		out := acc
+		if i == 0 {
+			out = dst
+		}
+		stepMark := f.top
+		f.chainCheck(m.Optional, acc)
+		if p, ok := m.Property.(*ast.PrivateName); ok && !m.Computed {
+			name := f.newReg()
+			f.loadVar("#"+p.Name, name, false)
+			f.setPos(m.Property.Start())
+			f.emit(bytecode.OpGetPrivate, out, acc, name)
+			f.free(stepMark)
+			continue
+		}
+		if !m.Computed {
+			name := m.Property.(*ast.Identifier).Name
+			f.setPos(m.Property.Start())
+			if name == "length" {
+				f.emit(bytecode.OpGetLength, out, acc, f.site(wtf8.String(name)))
+			} else {
+				f.emitGetProp(out, acc, f.site(wtf8.String(name)))
+			}
+			f.free(stepMark)
+			continue
+		}
+		if idx, ok := literalIndex(m.Property); ok {
+			f.setPos(m.Property.Start())
+			f.emit(bytecode.OpGetIndexInt, out, acc, idx)
+			f.free(stepMark)
+			continue
+		}
+		if s, ok := m.Property.(*ast.StringLit); ok && !isIndexString(s.Value) {
+			f.setPos(m.Property.Start())
+			f.emitGetProp(out, acc, f.site(s.Value))
+			f.free(stepMark)
+			continue
+		}
+		keyMark := f.top
+		key := f.immediateOperand(m.Property)
+		f.setPos(m.Property.Start())
+		f.emitGetIndex(out, acc, key, key >= keyMark)
+		f.free(stepMark)
+	}
+}
+
+func (f *fn) memberSingle(n *ast.MemberExpr, dst int32) {
 	mark := f.top
 	defer f.free(mark)
 	if _, ok := n.Object.(*ast.SuperExpr); ok {

@@ -903,37 +903,45 @@ func (f *fn) loopEnd(t loopTest, test ast.Expr) {
 // loopInvertible reports whether loopBack compiles the condition e to jumps back that are taken
 // when e is true, rather than to a jump over a jump back.
 func (f *fn) loopInvertible(e ast.Expr) bool {
-	switch n := e.(type) {
-	case *ast.BinaryExpr:
-		if _, p := f.primComparison(n); p >= 0 {
+	for {
+		switch n := e.(type) {
+		case *ast.BinaryExpr:
+			if _, p := f.primComparison(n); p >= 0 {
+				return true
+			}
+			if _, ok := loopJumps[n.Op]; ok {
+				return true
+			}
+			_, ok := compareJumps[n.Op]
+			return !ok
+		case *ast.LogicalExpr:
+			switch n.Op {
+			case ast.OpAnd:
+				e = n.Right
+				continue
+			case ast.OpOr:
+				if !f.loopInvertible(n.Right) {
+					return false
+				}
+				e = n.Left
+				continue
+			}
 			return true
-		}
-		if _, ok := loopJumps[n.Op]; ok {
-			return true
-		}
-		_, ok := compareJumps[n.Op]
-		return !ok
-	case *ast.LogicalExpr:
-		switch n.Op {
-		case ast.OpAnd:
-			return f.loopInvertible(n.Right)
-		case ast.OpOr:
-			return f.loopInvertible(n.Left) && f.loopInvertible(n.Right)
-		}
-	case *ast.UnaryExpr:
-		if n.Op != ast.OpNot {
-			return true
-		}
-		b, ok := n.Arg.(*ast.BinaryExpr)
-		if !ok {
+		case *ast.UnaryExpr:
+			if n.Op != ast.OpNot {
+				return true
+			}
+			b, ok := n.Arg.(*ast.BinaryExpr)
+			if !ok {
+				return false
+			}
+			_, p := f.primComparison(b)
+			return p >= 0
+		case *ast.BoolLit:
 			return false
 		}
-		_, p := f.primComparison(b)
-		return p >= 0
-	case *ast.BoolLit:
-		return false
+		return true
 	}
-	return true
 }
 
 // loopTestCopyable reports whether the condition e of a loop is small and made only of names,

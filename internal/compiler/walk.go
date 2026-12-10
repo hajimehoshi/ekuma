@@ -4,6 +4,8 @@
 package compiler
 
 import (
+	"slices"
+
 	"github.com/hajimehoshi/ekuma/internal/ast"
 )
 
@@ -69,11 +71,59 @@ func walk(n ast.Node, visit func(ast.Node) bool) {
 	case *ast.UpdateExpr:
 		w(n.Arg)
 	case *ast.BinaryExpr:
-		w(n.Left)
-		w(n.Right)
+		if _, ok := n.Left.(*ast.BinaryExpr); !ok {
+			w(n.Left)
+			w(n.Right)
+			return
+		}
+		var rights []ast.Expr
+		rights = append(rights, n.Right)
+		cur := n.Left
+		for {
+			b, ok := cur.(*ast.BinaryExpr)
+			if !ok {
+				break
+			}
+			if !visit(b) {
+				cur = nil
+				break
+			}
+			rights = append(rights, b.Right)
+			cur = b.Left
+		}
+		if cur != nil {
+			w(cur)
+		}
+		for _, right := range slices.Backward(rights) {
+			w(right)
+		}
 	case *ast.LogicalExpr:
-		w(n.Left)
-		w(n.Right)
+		if _, ok := n.Left.(*ast.LogicalExpr); !ok {
+			w(n.Left)
+			w(n.Right)
+			return
+		}
+		var rights []ast.Expr
+		rights = append(rights, n.Right)
+		cur := n.Left
+		for {
+			l, ok := cur.(*ast.LogicalExpr)
+			if !ok {
+				break
+			}
+			if !visit(l) {
+				cur = nil
+				break
+			}
+			rights = append(rights, l.Right)
+			cur = l.Left
+		}
+		if cur != nil {
+			w(cur)
+		}
+		for _, right := range slices.Backward(rights) {
+			w(right)
+		}
 	case *ast.PrivateInExpr:
 		w(n.Right)
 	case *ast.AssignExpr:
@@ -94,9 +144,37 @@ func walk(n ast.Node, visit func(ast.Node) bool) {
 			w(a)
 		}
 	case *ast.MemberExpr:
-		w(n.Object)
+		if _, ok := n.Object.(*ast.MemberExpr); !ok {
+			w(n.Object)
+			if n.Computed {
+				w(n.Property)
+			}
+			return
+		}
+		var props []ast.Expr
 		if n.Computed {
-			w(n.Property)
+			props = append(props, n.Property)
+		}
+		cur := n.Object
+		for {
+			m, ok := cur.(*ast.MemberExpr)
+			if !ok {
+				break
+			}
+			if !visit(m) {
+				cur = nil
+				break
+			}
+			if m.Computed {
+				props = append(props, m.Property)
+			}
+			cur = m.Object
+		}
+		if cur != nil {
+			w(cur)
+		}
+		for _, prop := range slices.Backward(props) {
+			w(prop)
 		}
 	case *ast.OptionalChain:
 		w(n.Expr)
@@ -269,16 +347,29 @@ func assignTarget(n ast.Node) ast.Pattern {
 	return nil
 }
 
+// maxAssignsToSteps bounds the AST walk in assignsTo so deeply nested expressions do not cause
+// quadratic compilation time; exceeding the budget conservatively reports true.
+const maxAssignsToSteps = 256
+
 // assignsTo reports whether the code below n, outside the functions in n, assigns to the variable
 // name.
 func assignsTo(n ast.Node, name string) bool {
-	found := false
+	var found bool
+	var steps int
 	match := func(id *ast.Identifier) {
 		if id.Name == name {
 			found = true
 		}
 	}
 	walk(n, func(m ast.Node) bool {
+		if found {
+			return false
+		}
+		steps++
+		if steps > maxAssignsToSteps {
+			found = true
+			return false
+		}
 		if _, ok := m.(*ast.Function); ok {
 			return false
 		}
