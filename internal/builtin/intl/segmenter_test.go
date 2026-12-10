@@ -85,7 +85,7 @@ func TestSegmentsDataASCIIFastPath(t *testing.T) {
 			if tc.wantASCII && d.runes != nil {
 				t.Errorf("runes eagerly materialized for ASCII input")
 			}
-			if got := d.length(); got != tc.wantLen {
+			if got := d.length(cx); got != tc.wantLen {
 				t.Errorf("length(): got %d, want %d", got, tc.wantLen)
 			}
 			if tc.wantLen > 0 {
@@ -98,6 +98,39 @@ func TestSegmentsDataASCIIFastPath(t *testing.T) {
 				}
 			} else if bs := d.boundaries(cx); bs != nil {
 				t.Errorf("boundaries for empty string: got %v, want nil", bs)
+			}
+		})
+	}
+}
+
+func TestSegmentsDataLargeLazyWindow(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	for _, granularity := range []string{"grapheme", "word", "sentence"} {
+		t.Run(granularity, func(t *testing.T) {
+			sd := &segmenterData{
+				locale:      "en",
+				granularity: granularity,
+			}
+			// > segmentLargeThreshold (128 KiB) with non-ASCII and surrogate pairs.
+			unit := "Hello 😀 world!\n"
+			text := wtf8.String(strings.Repeat(unit, 10000))
+			str := cx.NewString(text)
+			d := newSegmentsData(cx, sd, str, str.Str())
+			if !d.large {
+				t.Fatalf("expected large=true for len=%d", len(text))
+			}
+			if d.runes != nil || d.units != nil || d.bytes != nil || d.bounds != nil {
+				t.Error("expected no eager rune/index/boundary materialization for large string")
+			}
+			wantUnits := 10000 * wtf8.Len(wtf8.String(unit))
+			if got := d.length(cx); got != wantUnits {
+				t.Errorf("length = %d, want %d", got, wantUnits)
+			}
+			// Exercise containingLarge near start and middle without materializing full bounds.
+			_ = d.containingLarge(cx, 0)
+			_ = d.containingLarge(cx, wantUnits/2)
+			if d.bounds != nil {
+				t.Error("expected d.bounds to remain nil for large string")
 			}
 		})
 	}
