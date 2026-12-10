@@ -644,9 +644,9 @@ func TestAwaitJobsCancellationAfterLastJob(t *testing.T) {
 		var vm ekuma.VM
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		// Math.random uses a host callback without a context, so canceling ctx during the
-		// last job without a following poll leaves the completed job's result intact.
-		vm.SetRandomSource(&cancelRandSource{cancel: cancel})
+		// An engine-level random source without a context-cancellation check lets the last job
+		// finish without observing the cancellation.
+		ekuma.SetUnobservedRandomSource(&vm, &cancelRandSource{cancel: cancel})
 		run(t, &vm, `Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1)
 			.value.then(() => { Math.random(); });`)
 		if ran, err := vm.AwaitJobs(ctx); !ran || err != nil {

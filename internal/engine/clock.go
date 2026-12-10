@@ -52,6 +52,7 @@ func (ag *agent) Now() time.Time {
 		t = time.Now()
 	} else {
 		t = ag.clock()
+		ag.ResumeInterruption()
 	}
 	return quiet.ClampSystemTime(t)
 }
@@ -84,6 +85,8 @@ func (ag *agent) RandomNumber() float64 {
 	if ag.randomSource == nil {
 		return rand.Float64()
 	}
+	v := ag.randomSource.Uint64()
+	ag.ResumeInterruption()
 	// The low 53 bits, as rand.Rand.Float64 takes them.
-	return float64(ag.randomSource.Uint64()<<11>>11) / (1 << 53)
+	return float64(v<<11>>11) / (1 << 53)
 }

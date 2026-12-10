@@ -2304,9 +2304,10 @@ func TestCancelNestedUnobserved(t *testing.T) {
 // without observing that it was done does not stop the calls around it.
 func TestCancelNestedContextUnobserved(t *testing.T) {
 	var vm ekuma.VM
-	// The clock is a host callback without a context, so its return does not observe one.
+	// An engine-level clock without a context-cancellation check lets the nested call return
+	// without observing its cancelled context.
 	var cancelNested context.CancelFunc
-	vm.SetClock(func() time.Time {
+	ekuma.SetUnobservedClock(&vm, func() time.Time {
 		if cancelNested != nil {
 			cancelNested()
 			// The cancellation is requested on another goroutine.

@@ -159,10 +159,36 @@ func (vm *VM) valueOf(cx *engine.ExecutionContext, x any) storage.Value {
 	return vm.valueOfWith(cx, x, false)
 }
 
+// valueOfState tracks total converted elements across a single ValueOf traversal.
+type valueOfState struct {
+	steps int64
+}
+
+// maxValueElements bounds the total number of elements materialized by a single ValueOf call.
+const maxValueElements = 1 << 24
+
+func (s *valueOfState) step(cx *engine.ExecutionContext, n int64, throwRangeError bool) {
+	s.steps += n
+	if s.steps > maxValueElements {
+		if throwRangeError {
+			cx.ThrowRangeError("maximum value size exceeded")
+		}
+		panic("ekuma: ValueOf: maximum value size exceeded")
+	}
+	if s.steps&(storage.PollInterval-1) == 0 {
+		cx.Poll()
+	}
+}
+
 // valueOfWith converts x into a JavaScript value in cx. When throwRangeError is true,
 // an oversized *big.Int or excessive container nesting anywhere in x throws a JavaScript
 // RangeError on cx instead of panicking.
 func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwRangeError bool) storage.Value {
+	var state valueOfState
+	return vm.valueOfRec(cx, x, throwRangeError, &state)
+}
+
+func (vm *VM) valueOfRec(cx *engine.ExecutionContext, x any, throwRangeError bool, state *valueOfState) storage.Value {
 	switch x := x.(type) {
 	case Value:
 		return vm.acceptValue(x)
@@ -204,9 +230,9 @@ func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwRangeError bo
 	case string:
 		return cx.HostString(x, throwRangeError)
 	case func(context.Context, Value, []Value) (any, error):
-		return vm.objectOf(cx, Func(x), throwRangeError)
+		return vm.objectOf(cx, Func(x), throwRangeError, state)
 	case Func, *SharedDataBlock, []any, map[string]any:
-		return vm.objectOf(cx, x, throwRangeError)
+		return vm.objectOf(cx, x, throwRangeError, state)
 	}
 	panic(fmt.Sprintf("ekuma: ValueOf: invalid value of type %T", x))
 }
@@ -220,7 +246,7 @@ func (vm *VM) acceptValue(v Value) storage.Value {
 }
 
 // objectOf converts a host value into an object of the execution realm.
-func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, throwRangeError bool) storage.Value {
+func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, throwRangeError bool, state *valueOfState) storage.Value {
 	switch x := x.(type) {
 	case Func:
 		if x == nil {
@@ -234,20 +260,37 @@ func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, throwRangeError bool)
 		proto := cx.Intrinsic(storage.IntrinsicSharedArrayBufferPrototype)
 		return storage.ObjectValue(cx.NewSharedArrayBufferObject(proto, x.b))
 	case []any:
+		state.step(cx, 1, throwRangeError)
+		if int64(len(x)) > maxValueElements-state.steps {
+			if throwRangeError {
+				cx.ThrowRangeError("maximum value size exceeded")
+			}
+			panic("ekuma: ValueOf: maximum value size exceeded")
+		}
 		if len(x) > 0 {
-			defer vm.leaveContainer(vm.enterContainer(cx, containerID{elem0: &x[0], len: len(x)}, throwRangeError))
+			defer vm.leaveContainer(vm.enterContainer(cx, containerID{
+				elem0: &x[0],
+				len:   len(x),
+			}, throwRangeError))
 		}
 		elems := make([]storage.Value, len(x))
 		for i, e := range x {
-			if i&(storage.PollInterval-1) == storage.PollInterval-1 {
-				cx.Poll()
-			}
-			elems[i] = vm.valueOfWith(cx, e, throwRangeError)
+			state.step(cx, 1, throwRangeError)
+			elems[i] = vm.valueOfRec(cx, e, throwRangeError, state)
 		}
 		return cx.NewArrayOf(elems)
 	case map[string]any:
+		state.step(cx, 1, throwRangeError)
+		if int64(len(x)) > maxValueElements-state.steps {
+			if throwRangeError {
+				cx.ThrowRangeError("maximum value size exceeded")
+			}
+			panic("ekuma: ValueOf: maximum value size exceeded")
+		}
 		if len(x) > 0 {
-			defer vm.leaveContainer(vm.enterContainer(cx, containerID{mapPtr: reflect.ValueOf(x).Pointer()}, throwRangeError))
+			defer vm.leaveContainer(vm.enterContainer(cx, containerID{
+				mapPtr: reflect.ValueOf(x).Pointer(),
+			}, throwRangeError))
 		}
 		keys := make([]string, 0, len(x))
 		for k := range x {
@@ -255,11 +298,9 @@ func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, throwRangeError bool)
 		}
 		slices.Sort(keys)
 		o := cx.NewPlainObject()
-		for i, k := range keys {
-			if i&(storage.PollInterval-1) == storage.PollInterval-1 {
-				cx.Poll()
-			}
-			cx.CreateDataPropertyOrThrow(o.Object(), cx.ToPropertyKey(cx.HostString(k, throwRangeError)), vm.valueOfWith(cx, x[k], throwRangeError))
+		for _, k := range keys {
+			state.step(cx, 1, throwRangeError)
+			cx.CreateDataPropertyOrThrow(o.Object(), cx.ToPropertyKey(cx.HostString(k, throwRangeError)), vm.valueOfRec(cx, x[k], throwRangeError, state))
 		}
 		return o
 	}
@@ -501,7 +542,32 @@ func (vm *VM) SetTimeZone(loc *time.Location) {
 // the VM.
 func (vm *VM) SetClock(now func() time.Time) {
 	vm.initIfNeeded()
-	vm.e.SetClock(now)
+	if now == nil {
+		vm.e.SetClock(nil)
+		return
+	}
+	vm.e.SetClock(func() time.Time {
+		ctx := vm.ctx
+		t := now()
+		if vm.e.Running() && ctx != nil {
+			vm.interruptIfDone(ctx)
+		}
+		return t
+	})
+}
+
+type vmRandomSource struct {
+	vm  *VM
+	src rand.Source
+}
+
+func (s vmRandomSource) Uint64() uint64 {
+	ctx := s.vm.ctx
+	v := s.src.Uint64()
+	if s.vm.e.Running() && ctx != nil {
+		s.vm.interruptIfDone(ctx)
+	}
+	return v
 }
 
 // SetRandomSource sets src as the source of random numbers for Math.random. A nil src restores
@@ -509,7 +575,14 @@ func (vm *VM) SetClock(now func() time.Time) {
 // Math.random, which return the numbers that [rand.New](src).Float64 would.
 func (vm *VM) SetRandomSource(src rand.Source) {
 	vm.initIfNeeded()
-	vm.e.SetRandomSource(src)
+	if src == nil {
+		vm.e.SetRandomSource(nil)
+		return
+	}
+	vm.e.SetRandomSource(vmRandomSource{
+		vm:  vm,
+		src: src,
+	})
 }
 
 // SetCanBlock sets whether Atomics.wait may block the VM. The default is false.

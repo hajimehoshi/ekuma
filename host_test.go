@@ -800,3 +800,230 @@ func TestValueOfDepthLimit(t *testing.T) {
 		t.Errorf("ValueOf after depth limit = %v, want object", okVal.Type())
 	}
 }
+
+type funcRandSource func() uint64
+
+func (f funcRandSource) Uint64() uint64 { return f() }
+
+func TestClockAndRandomSourceInterruption(t *testing.T) {
+	t.Run("RandomSourceCancelInLoopFreeScript", func(t *testing.T) {
+		var vm ekuma.VM
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		wantCause := errors.New("stop-random")
+		vm.SetRandomSource(funcRandSource(func() uint64 {
+			cancel(wantCause)
+			return 1
+		}))
+		_, err := runScript(ctx, &vm, "rand.js", `
+			globalThis.after = false;
+			Math.random();
+			globalThis.after = true;
+		`)
+		if !errors.Is(err, wantCause) {
+			t.Errorf("err = %v, want %v", err, wantCause)
+		}
+		if got := run(t, &vm, `after`); got != "false" {
+			t.Errorf("after = %q, want false", got)
+		}
+	})
+
+	t.Run("ClockCancelInLoopFreeScript", func(t *testing.T) {
+		var vm ekuma.VM
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		wantCause := errors.New("stop-clock")
+		vm.SetClock(func() time.Time {
+			cancel(wantCause)
+			return time.Unix(0, 0)
+		})
+		_, err := runScript(ctx, &vm, "clock.js", `
+			globalThis.after = false;
+			Date.now();
+			globalThis.after = true;
+		`)
+		if !errors.Is(err, wantCause) {
+			t.Errorf("err = %v, want %v", err, wantCause)
+		}
+		if got := run(t, &vm, `after`); got != "false" {
+			t.Errorf("after = %q, want false", got)
+		}
+	})
+
+	t.Run("RandomSourceRecoveredReentrantStop", func(t *testing.T) {
+		var vm ekuma.VM
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		wantCause := errors.New("reentrant-random")
+		var once atomic.Bool
+		vm.SetRandomSource(funcRandSource(func() uint64 {
+			if once.CompareAndSwap(false, true) {
+				cancel(wantCause)
+				_, _ = runScript(t.Context(), &vm, "inner.js", `1`)
+			}
+			return 1
+		}))
+		_, err := runScript(ctx, &vm, "outer.js", `
+			globalThis.after = false;
+			Math.random();
+			globalThis.after = true;
+		`)
+		if !errors.Is(err, wantCause) {
+			t.Errorf("err = %v, want %v", err, wantCause)
+		}
+		if got := run(t, &vm, `after`); got != "false" {
+			t.Errorf("after = %q, want false", got)
+		}
+	})
+}
+
+func TestValueOfDAGCancellation(t *testing.T) {
+	var vm ekuma.VM
+	node := []any{1, 2}
+	for range 35 {
+		node = []any{node, node}
+	}
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	wantCause := errors.New("cancel-dag")
+	getDAG := vm.FuncOf("getDAG", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		cancel(wantCause)
+		return node, nil
+	})
+	if err := vm.Global().Set(t.Context(), "getDAG", getDAG); err != nil {
+		t.Fatal(err)
+	}
+	_, err := runScript(ctx, &vm, "dag.js", `getDAG()`)
+	if !errors.Is(err, wantCause) {
+		t.Errorf("err = %v, want %v", err, wantCause)
+	}
+}
+
+func TestAtomicsWaitAsyncFIFOOnInterrupt(t *testing.T) {
+	var vm ekuma.VM
+	sabVal, err := runScript(t.Context(), &vm, "sab.js", `new SharedArrayBuffer(16)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sab := sabVal.SharedDataBlock()
+	if err := vm.Global().Set(t.Context(), "sab", sab); err != nil {
+		t.Fatal(err)
+	}
+	var notifier ekuma.VM
+	if err := notifier.Global().Set(t.Context(), "sab", sab); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	wantCause := errors.New("interrupt-microtask")
+
+	interruptAndNotify := vm.FuncOf("interruptAndNotify", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		// Notify the second waiter while the first waiter's job is still queued, then cancel.
+		if _, err := runScript(t.Context(), &notifier, "notify2.js", `Atomics.notify(new Int32Array(sab), 0, 1)`); err != nil {
+			return nil, err
+		}
+		cancel(wantCause)
+		return nil, nil
+	})
+	if err := vm.Global().Set(t.Context(), "interruptAndNotify", interruptAndNotify); err != nil {
+		t.Fatal(err)
+	}
+
+	// Register two async waiters at index 0.
+	run(t, &vm, `
+		globalThis.order = [];
+		const i32 = new Int32Array(sab);
+		const w1 = Atomics.waitAsync(i32, 0, 0);
+		const w2 = Atomics.waitAsync(i32, 0, 0);
+		w1.value.then(v => order.push("w1:" + v));
+		w2.value.then(v => order.push("w2:" + v));
+	`)
+
+	// Notify w1 first from another VM so w1 enters vm's mailbox.
+	run(t, &notifier, `Atomics.notify(new Int32Array(sab), 0, 1)`)
+
+	// Queue a microtask that runs before w1's resolve job, notifies w2, and interrupts vm.
+	_, err = runScript(ctx, &vm, "interrupt.js", `
+		Promise.resolve().then(() => {
+			interruptAndNotify();
+		});
+	`)
+	if !errors.Is(err, wantCause) {
+		t.Fatalf("err = %v, want %v", err, wantCause)
+	}
+
+	// Drain remaining jobs and verify w1 still resolves before w2.
+	if _, err := vm.AwaitJobs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got := run(t, &vm, `order.join(",")`)
+	if got != "w1:ok,w2:ok" {
+		t.Errorf("order = %q, want %q", got, "w1:ok,w2:ok")
+	}
+}
+
+func TestAtomicsWaitCancelForwardsNotification(t *testing.T) {
+	var vm1, vm2, notifier ekuma.VM
+	vm1.SetCanBlock(true)
+	vm2.SetCanBlock(true)
+	sabVal, err := runScript(t.Context(), &notifier, "sab.js", `new SharedArrayBuffer(16)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sab := sabVal.SharedDataBlock()
+	for _, vm := range []*ekuma.VM{&vm1, &vm2, &notifier} {
+		if err := vm.Global().Set(t.Context(), "sab", sab); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for range 20 {
+		ctx1, cancel1 := context.WithCancel(t.Context())
+		ctx2, cancel2 := context.WithTimeout(t.Context(), 5*time.Second)
+
+		err1Ch := make(chan error, 1)
+		res2Ch := make(chan string, 1)
+		err2Ch := make(chan error, 1)
+
+		go func() {
+			_, err := runScript(ctx1, &vm1, "w1.js", `Atomics.wait(new Int32Array(sab), 0, 0)`)
+			err1Ch <- err
+		}()
+		// Give vm1 a moment to enqueue first, then start vm2.
+		time.Sleep(time.Millisecond)
+		go func() {
+			v, err := runScript(ctx2, &vm2, "w2.js", `Atomics.wait(new Int32Array(sab), 0, 0)`)
+			if err != nil {
+				err2Ch <- err
+				return
+			}
+			res2Ch <- v.String()
+		}()
+		time.Sleep(2 * time.Millisecond)
+
+		// Race cancelling vm1 against notifying 1 waiter.
+		go cancel1()
+		notified := run(t, &notifier, `Atomics.notify(new Int32Array(sab), 0, 1)`)
+
+		err1 := <-err1Ch
+		cancel1()
+		if err1 == nil {
+			// vm1 consumed the notification cleanly; wake vm2 so the iteration finishes.
+			run(t, &notifier, `Atomics.notify(new Int32Array(sab), 0, 1)`)
+		} else if notified == "0" {
+			// Neither was waiting yet; wake vm2 if needed.
+			run(t, &notifier, `Atomics.notify(new Int32Array(sab), 0, 1)`)
+		}
+
+		select {
+		case res2 := <-res2Ch:
+			if res2 != "ok" {
+				t.Errorf("vm2 result = %q, want ok", res2)
+			}
+		case err2 := <-err2Ch:
+			t.Errorf("vm2 failed (notification lost?): %v", err2)
+		}
+		cancel2()
+	}
+}

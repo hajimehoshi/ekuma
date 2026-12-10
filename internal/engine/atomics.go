@@ -155,6 +155,16 @@ func (m *mailbox) add(w *waiter) {
 	m.count.Store(int32(len(m.notified)))
 }
 
+func (m *mailbox) prepend(ws []*waiter) {
+	if len(ws) == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.notified = append(ws, m.notified...)
+	m.count.Store(int32(len(m.notified)))
+}
+
 // take removes and returns the notified waiters.
 func (m *mailbox) take() []*waiter {
 	m.mu.Lock()
@@ -211,7 +221,7 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 		return cx.NewString("timed-out"), false
 	}
 	if !async {
-		return cx.suspend(w, timeout), false
+		return cx.suspend(w, byteIndex, timeout), false
 	}
 	cx.asyncWaiters.add(w)
 	// A timeout that a time.Duration cannot hold, about 292 years, never expires.
@@ -270,9 +280,14 @@ func removeWaiters(blk *storage.SharedDataBlock, byteIndex int, count float64) [
 
 // suspend implements SuspendThisAgent for the synchronous waiter w, which is in its list,
 // and returns the result of the wait.
-func (cx *ExecutionContext) suspend(w *waiter, timeout float64) storage.Value {
-	// An interruption leaves the list.
-	defer unlist(w)
+func (cx *ExecutionContext) suspend(w *waiter, byteIndex int, timeout float64) storage.Value {
+	var consumed bool
+	// An interruption or panic leaves the list, forwarding any notification that already popped w.
+	defer func() {
+		if !consumed && !unlist(w) {
+			cx.forwardNotification(w.Data.block, byteIndex)
+		}
+	}()
 	var deadline time.Time
 	var timer *time.Timer
 	var expired <-chan time.Time
@@ -289,6 +304,7 @@ func (cx *ExecutionContext) suspend(w *waiter, timeout float64) storage.Value {
 	for {
 		select {
 		case <-w.Data.done:
+			consumed = true
 			return cx.NewString("ok")
 		case <-expired:
 			// The timer measures real time, which the clock may run behind.
@@ -297,15 +313,31 @@ func (cx *ExecutionContext) suspend(w *waiter, timeout float64) storage.Value {
 				continue
 			}
 			if unlist(w) {
+				consumed = true
 				return cx.NewString("timed-out")
 			}
 			// A notification came first.
+			consumed = true
 			return cx.NewString("ok")
 		case <-wake:
 			// The posted waiters wait for the end of the wait.
 			if cx.InterruptCause.Load() != nil {
 				cx.Poll()
 			}
+		}
+	}
+}
+
+// forwardNotification delivers a single notification to the next waiter on byteIndex of blk.
+func (cx *ExecutionContext) forwardNotification(blk *storage.SharedDataBlock, byteIndex int) {
+	for _, w := range removeWaiters(blk, byteIndex, 1) {
+		switch {
+		case w.Data.done != nil:
+			close(w.Data.done)
+		case w.Data.agent == cx.agent:
+			cx.resolveWaiter(w, "ok", false)
+		default:
+			w.Data.agent.post(w)
 		}
 	}
 }
@@ -320,7 +352,7 @@ func (cx *ExecutionContext) NotifyWaiters(b *storage.ArrayBuffer, byteIndex int,
 		case w.Data.done != nil:
 			close(w.Data.done)
 		case w.Data.agent == cx.agent:
-			cx.resolveWaiter(w, "ok")
+			cx.resolveWaiter(w, "ok", false)
 		default:
 			w.Data.agent.post(w)
 		}
@@ -337,15 +369,20 @@ func (ag *agent) post(w *waiter) {
 
 // resolveWaiter implements EnqueueResolveInAgentJob for the asynchronous waiter w of ag, which is
 // no longer in its list.
-func (ag *agent) resolveWaiter(w *waiter, result wtf8.String) {
+func (ag *agent) resolveWaiter(w *waiter, result wtf8.String, preserve bool) {
 	ag.asyncWaiters.remove(w)
 	// Settling a waiter is an agent task. Its promise reactions use their own
 	// realms' microtask queues.
+	var preserved *waiter
+	if preserve {
+		preserved = w
+	}
 	ag.jobs.enqueue(job{
 		kind:     jobResolve,
 		promise:  w.Data.promise,
 		argument: w.Data.promiseContext.NewString(result),
 		context:  w.Data.promiseContext,
+		waiter:   preserved,
 	})
 }
 
@@ -356,7 +393,7 @@ func (ag *agent) receiveNotifications() bool {
 		return false
 	}
 	for _, w := range ag.mailbox.take() {
-		ag.resolveWaiter(w, "ok")
+		ag.resolveWaiter(w, "ok", true)
 	}
 	return true
 }
@@ -441,7 +478,7 @@ func (cx *ExecutionContext) expireWaiters() bool {
 		}
 		// A waiter that another agent notified first is in the mailbox.
 		if unlist(w) {
-			cx.resolveWaiter(w, "timed-out")
+			cx.resolveWaiter(w, "timed-out", false)
 			expired = true
 		}
 	}

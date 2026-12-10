@@ -130,6 +130,9 @@ type job struct {
 	// promise is the promise to resolve in a thenable or resolve job.
 	promise *storage.Object
 
+	// waiter is the Atomics.waitAsync waiter of a resolve job to preserve across dropJobs.
+	waiter *waiter
+
 	// callback is the selected reaction handler, then method or host callback.
 	callback *storage.Object
 }
@@ -1152,6 +1155,7 @@ func abortPromiseReactions(fallback *ExecutionContext, p *storage.Object, cause 
 // dropJobs discards pending jobs and unhandled rejection reports, aborting generators and
 // rejecting async module evaluations whose resumption jobs are discarded.
 func (ag *agent) dropJobs(cause error) {
+	var waiters []*waiter
 	for !ag.jobs.isEmpty() {
 		jobs := ag.jobs.jobs[ag.jobs.head:]
 		ag.jobs = jobQueue{}
@@ -1160,10 +1164,17 @@ func (ag *agent) dropJobs(cause error) {
 			switch j.kind {
 			case jobReaction:
 				abortReactionAction(j.context, &j.reaction, cause)
-			case jobThenable, jobResolve:
+			case jobThenable:
+				abortPromiseReactions(j.context, j.promise, cause)
+			case jobResolve:
+				if j.waiter != nil {
+					waiters = append(waiters, j.waiter)
+					continue
+				}
 				abortPromiseReactions(j.context, j.promise, cause)
 			}
 		}
 	}
+	ag.mailbox.prepend(waiters)
 	ag.rejections.reset()
 }
