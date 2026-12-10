@@ -1778,7 +1778,7 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 			r.Poll()
 		}
 	}
-	return r.newJoined(b.String()), FastOK
+	return r.newJoined(&b), FastOK
 }
 
 // minJoinedBytes returns a lower bound on the WTF-8 bytes added when appending s to a non-empty
@@ -1907,7 +1907,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 				r.Poll()
 			}
 		}
-		return r.newJoined(b.String()), FastOK
+		return r.newJoined(&b), FastOK
 	}
 	nums := *o.nums()
 	for i, v := range nums {
@@ -1926,7 +1926,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 			r.Poll()
 		}
 	}
-	return r.newJoined(b.String()), FastOK
+	return r.newJoined(&b), FastOK
 }
 
 // AppendPackedJSONNumbers is quiet.Context.AppendPackedJSONNumbers.
@@ -2021,12 +2021,16 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 		}
 	}
 	w.flush()
-	return r.newJoined(w.sb.String())
+	return r.newJoined(&w.sb)
 }
 
-// newJoined returns the ASCII string s that JoinStrings joined.
-func (r *RealmPart) newJoined(s string) Value {
-	return r.NewOwnedASCIIString(wtf8.String(s))
+// newJoined returns b's ASCII text as a string value.
+func (r *RealmPart) newJoined(b *strings.Builder) Value {
+	s := wtf8.String(b.String())
+	if b.Cap() < minDetachParentBytes {
+		return r.NewOwnedASCIIString(s)
+	}
+	return r.NewASCIIString(s)
 }
 
 // joinChunk is the number of bytes of packed strings that a joinWriter collects before it

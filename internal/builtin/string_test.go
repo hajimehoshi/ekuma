@@ -238,8 +238,43 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 			wantShare: true,
 		},
 		{
+			name:      "padEnd ASCII",
+			expr:      `'x'.padEnd(2000, 'a')`,
+			wantShare: true,
+		},
+		{
 			name:      "padEnd non-ASCII",
 			expr:      `'é'.padEnd(1000, 'é')`,
+			wantShare: true,
+		},
+		{
+			name:      "toLowerCase ASCII",
+			expr:      `('A'.repeat(2000)).toLowerCase()`,
+			wantShare: true,
+		},
+		{
+			name:      "toUpperCase ASCII",
+			expr:      `('a'.repeat(2000)).toUpperCase()`,
+			wantShare: true,
+		},
+		{
+			name:      "join packed int32",
+			expr:      `new Array(500).fill(0).join('')`,
+			wantShare: true,
+		},
+		{
+			name:      "join packed float64",
+			expr:      `new Array(500).fill(1.5).join('')`,
+			wantShare: true,
+		},
+		{
+			name:      "join short strings",
+			expr:      `new Array(500).fill('a').join(',')`,
+			wantShare: true,
+		},
+		{
+			name:      "join non-short ASCII strings",
+			expr:      `['a'.repeat(500), 'b'.repeat(500)].join(',')`,
 			wantShare: true,
 		},
 		{
@@ -325,6 +360,51 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 		{
 			name:      "escape large builder detached",
 			expr:      `escape('a'.repeat(3200) + ' '.repeat(200))`,
+			wantShare: false,
+		},
+		{
+			name:      "padStart ASCII large builder detached",
+			expr:      `'x'.padStart(3800, 'a')`,
+			wantShare: false,
+		},
+		{
+			name:      "padEnd ASCII large builder detached",
+			expr:      `'x'.padEnd(3800, 'a')`,
+			wantShare: false,
+		},
+		{
+			name:      "toLowerCase ASCII large builder detached",
+			expr:      `('A'.repeat(3800)).toLowerCase()`,
+			wantShare: false,
+		},
+		{
+			name:      "toUpperCase ASCII large builder detached",
+			expr:      `('a'.repeat(3800)).toUpperCase()`,
+			wantShare: false,
+		},
+		{
+			name:      "join packed int32 large builder detached",
+			expr:      `new Array(4000).fill(0).join('')`,
+			wantShare: false,
+		},
+		{
+			name:      "join packed int32 threshold builder detached",
+			expr:      `new Array(1024).fill(0).join('')`,
+			wantShare: false,
+		},
+		{
+			name:      "join packed float64 large builder detached",
+			expr:      `new Array(1024).fill(1.5).join('')`,
+			wantShare: false,
+		},
+		{
+			name:      "join short strings large builder detached",
+			expr:      `new Array(1900).fill('a').join(',')`,
+			wantShare: false,
+		},
+		{
+			name:      "join non-short ASCII strings large builder detached",
+			expr:      `['a'.repeat(1899), 'b'.repeat(1900)].join(',')`,
 			wantShare: false,
 		},
 	}

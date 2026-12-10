@@ -629,7 +629,7 @@ func padASCIIString(cx *engine.ExecutionContext, s, fill storage.Value, target, 
 	if atStart {
 		writeASCII(s)
 	}
-	return cx.NewOwnedASCIIString(wtf8.String(b.String()))
+	return newBuiltASCIIString(cx, &b)
 }
 
 var (
@@ -1198,7 +1198,7 @@ func mapASCIICase(cx *engine.ExecutionContext, s storage.Value, toUpper bool) st
 		b.Write(chunk[:end-pos])
 		pos = end
 	}
-	return cx.NewOwnedASCIIString(wtf8.String(b.String()))
+	return newBuiltASCIIString(cx, &b)
 }
 
 var (

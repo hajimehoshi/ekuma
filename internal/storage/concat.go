@@ -423,7 +423,7 @@ func (r *RealmPart) ConcatASCIIStrings(first Value, rest []Value, length int) (V
 		writeFlatString(&w, s)
 	}
 	w.flush()
-	return r.newJoined(w.sb.String()), true
+	return r.newJoined(&w.sb), true
 }
 
 func flatASCIIString(v Value) bool {
