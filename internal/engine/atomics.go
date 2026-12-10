@@ -240,6 +240,9 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 	if !add {
 		return cx.NewString("timed-out"), false
 	}
+	if async {
+		cx.asyncWaiters.add(w)
+	}
 	var deadline time.Time
 	var waitDuration time.Duration
 	var hasDeadline bool
@@ -251,12 +254,17 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 		func() {
 			var ok bool
 			defer func() {
-				if !ok && !unlist(w) {
+				if !ok {
 					if async {
-						cx.mailbox.abort(w)
+						cx.asyncWaiters.remove(w)
 					}
-					// Forward the notification to whichever waiter is currently first on byteIndex.
-					cx.forwardNotification(blk, byteIndex)
+					if !unlist(w) {
+						if async {
+							cx.mailbox.abort(w)
+						}
+						// Forward the notification to whichever waiter is currently first on byteIndex.
+						cx.forwardNotification(blk, byteIndex)
+					}
 				}
 			}()
 			now = cx.Now()
@@ -267,8 +275,8 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 	if !async {
 		return cx.suspend(w, byteIndex, deadline, waitDuration, hasDeadline), false
 	}
-	cx.asyncWaiters.add(w)
-	if hasDeadline {
+	// A re-entrant Atomics.notify inside cx.Now may have already resolved and removed w.
+	if hasDeadline && cx.asyncWaiters.has(w) {
 		cx.asyncWaiters.setDeadline(w, deadline)
 	}
 	return storage.RawObjectValue(w.Data.promise), true
@@ -577,6 +585,11 @@ func (s *asyncWaiters) isEmpty() bool {
 
 func (s *asyncWaiters) hasDeadline() bool {
 	return len(s.timed) != 0
+}
+
+func (s *asyncWaiters) has(w *waiter) bool {
+	_, ok := s.all[w]
+	return ok
 }
 
 // add adds w without a deadline.

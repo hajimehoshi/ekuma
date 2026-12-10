@@ -2290,3 +2290,59 @@ func TestWaitClockPanicSameAgentForward(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitAsyncClockReentrantNotify(t *testing.T) {
+	skipAgents(t)
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	if _, err := runScript(ctx, &vm, "init", `
+		var sab = new SharedArrayBuffer(4);
+		var ia = new Int32Array(sab);
+		var res = [];
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Unix(1000, 0)
+	var notified bool
+	vm.SetClock(func() time.Time {
+		if !notified {
+			notified = true
+			v, err := runScript(ctx, &vm, "notify", `Atomics.notify(ia, 0, 1)`)
+			if err != nil {
+				t.Errorf("re-entrant notify: %v", err)
+			} else if v.Float() != 1 {
+				t.Errorf("re-entrant notify = %v, want 1", v.Float())
+			}
+		}
+		return now
+	})
+
+	if _, err := runScript(ctx, &vm, "wait", `
+		Atomics.waitAsync(ia, 0, 0, 5).value.then(v => res.push(v));
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := run(t, &vm, `JSON.stringify(res)`); got != `["ok"]` {
+		t.Errorf("res before clock advance = %s, want %s", got, `["ok"]`)
+	}
+
+	waitCtx1, cancel1 := context.WithTimeout(ctx, time.Second)
+	defer cancel1()
+	if ok, err := vm.AwaitJobs(waitCtx1); ok || err != nil {
+		t.Errorf("AwaitJobs before clock advance = (%t, %v), want (false, nil)", ok, err)
+	}
+
+	now = now.Add(10 * time.Millisecond)
+
+	waitCtx2, cancel2 := context.WithTimeout(ctx, time.Second)
+	defer cancel2()
+	if ok, err := vm.AwaitJobs(waitCtx2); ok || err != nil {
+		t.Errorf("AwaitJobs after clock advance = (%t, %v), want (false, nil)", ok, err)
+	}
+	if got := run(t, &vm, `JSON.stringify(res)`); got != `["ok"]` {
+		t.Errorf("res after clock advance = %s, want %s", got, `["ok"]`)
+	}
+}
