@@ -32,7 +32,7 @@ func poisonDecimals() []poisonDecimal {
 	}
 	out := make([]poisonDecimal, 0, len(raws)+2)
 	for _, s := range raws {
-		out = append(out, poisonDecimal{name: s, val: number.Parse(s)})
+		out = append(out, poisonDecimal{name: s, val: number.Parse(s, nil)})
 	}
 	hugeInt := "1" + strings.Repeat("0", 500)
 	out = append(out,
@@ -101,7 +101,7 @@ func TestNumberFormatPartsAndPluralInvariants(t *testing.T) {
 					}
 				}
 				// Range invariants on finite pairs.
-				x, y := number.Parse("1"), number.Parse("1500")
+				x, y := number.Parse("1", nil), number.Parse("1500", nil)
 				rparts := fm.FormatRange(x, y, nil)
 				if len(rparts) == 0 {
 					t.Errorf("%s/%s/%s: empty FormatRange", l, style, notation)
@@ -277,10 +277,10 @@ func TestPluralFormatterMatchesFormatForPlural(t *testing.T) {
 
 func TestHugeExponentBoundedFormatting(t *testing.T) {
 	hugeValues := []poisonDecimal{
-		{name: "1e308", val: number.Parse("1e308")},
-		{name: "-1e308", val: number.Parse("-1e308")},
-		{name: "1e100000", val: number.Parse("1e100000")},
-		{name: "-1e100000", val: number.Parse("-1e100000")},
+		{name: "1e308", val: number.Parse("1e308", nil)},
+		{name: "-1e308", val: number.Parse("-1e308", nil)},
+		{name: "1e100000", val: number.Parse("1e100000", nil)},
+		{name: "-1e100000", val: number.Parse("-1e100000", nil)},
 		{name: "10^500", val: number.FromInteger("1" + strings.Repeat("0", 500))},
 	}
 	locales := []locale.CLDR{"en-US", "fr-FR", "ar-EG", "pl-PL", "ru-RU", "sl-SI"}
@@ -360,7 +360,7 @@ func TestHugeExponentBoundedFormatting(t *testing.T) {
 	}
 	fm := number.NewFormatter(opts)
 	pf := number.NewPluralFormatter("fr-FR", "scientific", false, digits)
-	huge := number.Parse("1e100000")
+	huge := number.Parse("1e100000", nil)
 	if allocs := testing.AllocsPerRun(5, func() {
 		_ = fm.Format(huge, nil)
 	}); allocs > 500 {
@@ -397,7 +397,7 @@ func TestNumberFormatForPluralMatchesNotationScaling(t *testing.T) {
 		{"en", "engineering", false, "1000", "other"},
 		{"en", "standard", false, "1", "one"},
 	} {
-		s, e := number.FormatForPlural(tc.locale, tc.notation, tc.compactLong, digits, number.Parse(tc.in))
+		s, e := number.FormatForPlural(tc.locale, tc.notation, tc.compactLong, digits, number.Parse(tc.in, nil))
 		if s == "" {
 			t.Errorf("%+v: empty formatted string", tc)
 			continue
@@ -429,7 +429,7 @@ func FuzzNumberFormat(f *testing.F) {
 		if len(raw) > 64 {
 			return
 		}
-		x := number.Parse(raw)
+		x := number.Parse(raw, nil)
 		opts := &number.Options{
 			Locale:                locales[int(locIdx)%len(locales)],
 			NumberingSystem:       "latn",

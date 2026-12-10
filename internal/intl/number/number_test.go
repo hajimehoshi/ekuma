@@ -53,8 +53,40 @@ func TestParse(t *testing.T) {
 			in:   "1e",
 			want: "NaN",
 		},
+		{
+			in:   "1e2147483647",
+			want: "Infinity",
+		},
+		{
+			in:   "1e2147483648",
+			want: "Infinity",
+		},
+		{
+			in:   "1e4294967296",
+			want: "Infinity",
+		},
+		{
+			in:   "-1e-2147483648",
+			want: "-0",
+		},
+		{
+			in:   "-1e-4294967296",
+			want: "-0",
+		},
+		{
+			in:   "-0.0e10000000000000000",
+			want: "-0",
+		},
+		{
+			in:   "1e000000000000000000002",
+			want: "100",
+		},
+		{
+			in:   "1e9999999999999999999x",
+			want: "NaN",
+		},
 	} {
-		d := number.Parse(tc.in)
+		d := number.Parse(tc.in, nil)
 		var got string
 		switch {
 		case d.IsNaN():
@@ -70,6 +102,160 @@ func TestParse(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("Parse(%q): got %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestParseLargeExponentArithmetic(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		digits string
+		expStr string
+		expNeg bool
+		adj    int64
+		want   string
+	}{
+		{
+			name:   "10-digit negative exponent offset by trailing zeros",
+			digits: "1",
+			expStr: "1000000005",
+			expNeg: true,
+			adj:    1_000_000_005,
+			want:   "1",
+		},
+		{
+			name:   "10-digit negative exponent beyond 400 offset by trailing zeros",
+			digits: "1",
+			expStr: "1000000500",
+			expNeg: true,
+			adj:    1_000_000_500,
+			want:   "1",
+		},
+		{
+			name:   "10-digit positive exponent offset by fractional zeros",
+			digits: "1",
+			expStr: "1000000005",
+			expNeg: false,
+			adj:    -1_000_000_005,
+			want:   "1",
+		},
+		{
+			name:   "10-digit positive exponent beyond 400 offset by fractional zeros",
+			digits: "1",
+			expStr: "1000000500",
+			expNeg: false,
+			adj:    -1_000_000_500,
+			want:   "1",
+		},
+		{
+			name:   "int32 boundary negative exponent offset",
+			digits: "1",
+			expStr: "2147483648",
+			expNeg: true,
+			adj:    2_147_483_648,
+			want:   "1",
+		},
+		{
+			name:   "2^32 positive exponent without offset",
+			digits: "1",
+			expStr: "4294967296",
+			expNeg: false,
+			adj:    0,
+			want:   "Infinity",
+		},
+		{
+			name:   "2^32 negative exponent without offset",
+			digits: "1",
+			expStr: "4294967296",
+			expNeg: true,
+			adj:    0,
+			want:   "0",
+		},
+		{
+			name:   "16-digit exact exponent offset",
+			digits: "1",
+			expStr: "9999999999999999",
+			expNeg: true,
+			adj:    9_999_999_999_999_999,
+			want:   "1",
+		},
+		{
+			name:   "17-digit clamped exponent",
+			digits: "1",
+			expStr: "10000000000000000",
+			expNeg: false,
+			adj:    0,
+			want:   "Infinity",
+		},
+	} {
+		exp := number.ParseExponent(tc.expStr, tc.expNeg, nil)
+		d := number.DecimalFromAdjusted(tc.digits, exp, tc.adj)
+		var got string
+		switch {
+		case d.IsInf():
+			got = "Infinity"
+		default:
+			got = d.String()
+		}
+		if got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestParsePoll(t *testing.T) {
+	type stop struct{}
+	for _, tc := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "leading white space",
+			in:   strings.Repeat(" ", 1<<20) + "1",
+			want: "1",
+		},
+		{
+			name: "trailing white space",
+			in:   "1" + strings.Repeat("\u3000", 1<<18),
+			want: "1",
+		},
+		{
+			name: "integer trailing zeros with offsetting exponent",
+			in:   "1" + strings.Repeat("0", 1<<20) + "e-1048576",
+			want: "1",
+		},
+		{
+			name: "fraction leading zeros with offsetting exponent",
+			in:   "0." + strings.Repeat("0", 1<<20) + "1e1048577",
+			want: "1",
+		},
+		{
+			name: "exponent leading zeros",
+			in:   "1e" + strings.Repeat("0", 1<<20) + "2",
+			want: "100",
+		},
+		{
+			name: "hexadecimal leading zeros",
+			in:   "0x" + strings.Repeat("0", 1<<20) + "1",
+			want: "1",
+		},
+	} {
+		polls := 0
+		got := number.Parse(tc.in, func() { polls++ }).String()
+		if got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+		if polls == 0 {
+			t.Errorf("%s: no polls", tc.name)
+		}
+		func() {
+			defer func() {
+				if _, ok := recover().(stop); !ok {
+					t.Errorf("%s: parse did not stop on poll panic", tc.name)
+				}
+			}()
+			number.Parse(tc.in, func() { panic(stop{}) })
+		}()
 	}
 }
 
@@ -145,7 +331,7 @@ func TestFormatToString(t *testing.T) {
 			want: "1.01",
 		},
 	} {
-		got, _ := tc.digits.FormatToString(number.Parse(tc.in))
+		got, _ := tc.digits.FormatToString(number.Parse(tc.in, nil))
 		if got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
@@ -348,7 +534,7 @@ func TestFormat(t *testing.T) {
 		},
 	} {
 		f := number.NewFormatter(&tc.o)
-		x := number.Parse(tc.in)
+		x := number.Parse(tc.in, nil)
 		if got := f.FormatToString(x, nil); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
@@ -389,7 +575,7 @@ func TestCompactPatternSelection(t *testing.T) {
 			want: "1,1 millier",
 		},
 	} {
-		if got := f.FormatToString(number.Parse(tc.in), nil); got != tc.want {
+		if got := f.FormatToString(number.Parse(tc.in, nil), nil); got != tc.want {
 			t.Errorf("formatting %s: got %q, want %q", tc.in, got, tc.want)
 		}
 	}
@@ -642,12 +828,12 @@ func TestPluralFormatterZeroRounded(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.notation+"/minF0", func(t *testing.T) {
 			pf := number.NewPluralFormatter("ru", tc.notation, false, digitsInt)
-			s0, e0, id0 := pf.FormatWithIdentity(number.Parse("0"))
+			s0, e0, id0 := pf.FormatWithIdentity(number.Parse("0", nil))
 			if s0 != "0" || e0 != 0 {
 				t.Fatalf("FormatWithIdentity(0) = (%q, %d), want (%q, 0)", s0, e0, "0")
 			}
 			for _, in := range tc.inputs {
-				s, e, id := pf.FormatWithIdentity(number.Parse(in))
+				s, e, id := pf.FormatWithIdentity(number.Parse(in, nil))
 				if s != "0" || e != 0 {
 					t.Errorf("FormatWithIdentity(%s) = (%q, %d), want (%q, 0)", in, s, e, "0")
 				}
@@ -670,12 +856,12 @@ func TestPluralFormatterZeroRounded(t *testing.T) {
 
 		t.Run(tc.notation+"/minF2", func(t *testing.T) {
 			pf := number.NewPluralFormatter("ru", tc.notation, false, digitsFrac)
-			s0, e0, id0 := pf.FormatWithIdentity(number.Parse("0"))
+			s0, e0, id0 := pf.FormatWithIdentity(number.Parse("0", nil))
 			if s0 != "0.00" || e0 != 0 {
 				t.Fatalf("FormatWithIdentity(0) = (%q, %d), want (%q, 0)", s0, e0, "0.00")
 			}
 			for _, in := range tc.inputs {
-				s, e, id := pf.FormatWithIdentity(number.Parse(in))
+				s, e, id := pf.FormatWithIdentity(number.Parse(in, nil))
 				if s != "0.00" || e != 0 {
 					t.Errorf("FormatWithIdentity(%s) = (%q, %d), want (%q, 0)", in, s, e, "0.00")
 				}
@@ -701,8 +887,8 @@ func TestPluralFormatterZeroRounded(t *testing.T) {
 		SignDisplay:     "auto",
 		Digits:          digitsInt,
 	})
-	zeroUnit := f.FormatToString(number.Parse("0"), nil)
-	negExpUnit := f.FormatToString(number.Parse("0.1"), nil)
+	zeroUnit := f.FormatToString(number.Parse("0", nil), nil)
+	negExpUnit := f.FormatToString(number.Parse("0.1", nil), nil)
 	// Both select the "many" unit form ("метров"), differing only in the exponent part.
 	if !strings.HasSuffix(zeroUnit, "метров") {
 		t.Fatalf("FormatToString(0) = %q, want suffix %q", zeroUnit, "метров")
@@ -768,7 +954,7 @@ func TestComputeExponentNegativeDirectionalRounding(t *testing.T) {
 			SignDisplay:     "auto",
 			Digits:          digits,
 		})
-		x := number.Parse(tc.in)
+		x := number.Parse(tc.in, nil)
 		if got := f.FormatToString(x, nil); got != tc.wantFormat {
 			t.Errorf("Formatter(%s, %s).FormatToString(%s) = %q, want %q", tc.notation, tc.mode, tc.in, got, tc.wantFormat)
 		}
@@ -822,7 +1008,7 @@ func BenchmarkFormatForPluralCompact(b *testing.B) {
 		RoundingIncrement:     1,
 		RoundingMode:          "halfExpand",
 	}
-	x := number.Parse("1234567")
+	x := number.Parse("1234567", nil)
 	b.Run("FormatForPlural", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
@@ -1065,7 +1251,7 @@ func TestFormatRangeCompactCollapse(t *testing.T) {
 				SignDisplay:     "auto",
 				Digits:          digits,
 			})
-			parts := f.FormatRange(number.Parse(tc.x), number.Parse(tc.y), nil)
+			parts := f.FormatRange(number.Parse(tc.x, nil), number.Parse(tc.y, nil), nil)
 			var b strings.Builder
 			for _, p := range parts {
 				b.WriteString(p.Value)
