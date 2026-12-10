@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: 0BSD
+// SPDX-FileCopyrightText: 2026 Hajime Hoshi
+
+package compiler_test
+
+import (
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/hajimehoshi/ekuma/internal/compiler"
+	"github.com/hajimehoshi/ekuma/internal/parser"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
+
+func TestClobberAnalysisNestedChain(t *testing.T) {
+	depth := 2900
+	links := 128000
+	if runtime.GOOS == "js" {
+		depth = 200
+		links = 2000
+	}
+	var b strings.Builder
+	b.WriteString("function f(x) { return ")
+	for range depth {
+		b.WriteString("x-(")
+	}
+	b.WriteString("0")
+	for range links {
+		b.WriteString("+1")
+	}
+	for range depth {
+		b.WriteByte(')')
+	}
+	b.WriteString("; }")
+
+	prog, err := parser.ParseScript(wtf8.String(b.String()), parser.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var polls int
+	if _, err := compiler.CompileScript(prog, "nested.js", func() {
+		polls++
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if polls == 0 && runtime.GOOS != "js" {
+		t.Error("expected poll callback to be invoked during compilation")
+	}
+}
+
+func TestLeftSkewedChainsConstantRegs(t *testing.T) {
+	links := 130000
+	if runtime.GOOS == "js" {
+		links = 2500
+	}
+
+	t.Run("BinarySub", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("function f(a, b) { return (a|0)")
+		for range links {
+			b.WriteString("-b")
+		}
+		b.WriteString("; }")
+		f := compileF(t, b.String())
+		if f.NumRegs > 16 {
+			t.Errorf("NumRegs = %d, want <= 16", f.NumRegs)
+		}
+	})
+
+	t.Run("MemberChain", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("function f(a) { return a")
+		for range links {
+			b.WriteString(".b")
+		}
+		b.WriteString("; }")
+		f := compileF(t, b.String())
+		if f.NumRegs > 16 {
+			t.Errorf("NumRegs = %d, want <= 16", f.NumRegs)
+		}
+	})
+
+	t.Run("LogicalLoop", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("function f(a) { while (a")
+		for range links {
+			b.WriteString("&&a")
+		}
+		b.WriteString(") break; return a")
+		for range 1000 {
+			b.WriteString("||a")
+		}
+		b.WriteString("; }")
+		f := compileF(t, b.String())
+		if f.NumRegs > 16 {
+			t.Errorf("NumRegs = %d, want <= 16", f.NumRegs)
+		}
+	})
+}
