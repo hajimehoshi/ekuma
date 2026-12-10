@@ -574,12 +574,17 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 			var pacer engine.Pacer
 			for i := 0; i < len(v); {
 				pacer.Step(cx)
-				j := strings.IndexByte(string(v[i:]), '"')
+				end := min(i+mapChunk, len(v))
+				j := strings.IndexByte(string(v[i:end]), '"')
 				if j < 0 {
-					if !b.TryWriteString(v[i:]) {
+					if !b.TryWriteString(v[i:end]) {
 						cx.ThrowRangeError("invalid string length")
 					}
-					break
+					i = end
+					if i < len(v) {
+						cx.Poll()
+					}
+					continue
 				}
 				if !b.TryWriteString(v[i:i+j]) || !b.TryWriteString("&quot;") {
 					cx.ThrowRangeError("invalid string length")
@@ -607,7 +612,7 @@ func stringLocaleCompare(cx *engine.ExecutionContext, this storage.Value, args [
 		// An ASCII string is in every normalization form.
 		return storage.Number(float64(storage.CompareStrings(s, that)))
 	}
-	return storage.Number(float64(wtf8.Compare(mapWellFormed(cx, s.Str(), normalizations[unorm.NFC]), mapWellFormed(cx, that.Str(), normalizations[unorm.NFC]))))
+	return storage.Number(float64(wtf8.Compare(mapLimited(cx, s.Str(), normalizations[unorm.NFC]), mapLimited(cx, that.Str(), normalizations[unorm.NFC]))))
 }
 
 func stringNormalize(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -630,14 +635,14 @@ func stringNormalize(cx *engine.ExecutionContext, this storage.Value, args []sto
 		return s
 	}
 	str := s.Str()
-	if wtf8.IsWellFormed(str) && unorm.QuickCheck(form, string(str), cx.Poll) {
+	if wtf8.IsWellFormedPoll(str, cx.Poll) && unorm.QuickCheck(form, string(str), cx.Poll) {
 		return s
 	}
 	return cx.NewString(mapLimited(cx, str, normalizations[form]))
 }
 
 func stringIsWellFormed(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(thisStringValue(cx, this, "isWellFormed").IsWellFormed())
+	return storage.Bool(cx.IsWellFormed(thisStringValue(cx, this, "isWellFormed")))
 }
 
 func stringToWellFormed(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -930,6 +935,9 @@ type stringMapping struct {
 	// poll is called now and then while f maps a long part.
 	f func(s string, start, end int, poll func()) string
 
+	// fLimited is like f, bounded to at most limit output bytes.
+	fLimited func(s string, start, end, limit int, poll func()) (string, bool)
+
 	// boundary returns the offset of the last boundary in s other than its start, or a number
 	// below 1 when there is none. The parts of a string between boundaries map independently.
 	boundary func(s string) int
@@ -1090,8 +1098,8 @@ var normalizations = [...]stringMapping{
 // normalization returns the mapping to the normalization form.
 func normalization(form unorm.Form) stringMapping {
 	return stringMapping{
-		f: func(s string, start, end int, poll func()) string {
-			return unorm.String(form, s[start:end], poll)
+		fLimited: func(s string, start, end, limit int, poll func()) (string, bool) {
+			return unorm.StringLimited(form, s[start:end], limit, poll)
 		},
 		boundary: lastBoundary(form),
 	}
@@ -1119,23 +1127,40 @@ func runeBoundary(s string) int {
 // interruption.
 const mapChunk = 1 << 16
 
-// mapInChunks maps s with f, checking for an interruption between the parts of a long string,
-// which end at boundaries that boundary finds.
-func mapInChunks(cx *engine.ExecutionContext, s string, f func(s string, start, end int, poll func()) string, boundary func(s string) int) string {
+// mapInChunksLimited maps s with m, checking for an interruption between parts and enforcing limit.
+func mapInChunksLimited(cx *engine.ExecutionContext, s string, limit int, m stringMapping) (string, bool) {
+	apply := func(start, end, rem int) (string, bool) {
+		if m.fLimited != nil {
+			return m.fLimited(s, start, end, rem, cx.Poll)
+		}
+		out := m.f(s, start, end, cx.Poll)
+		if len(out) > rem {
+			return "", false
+		}
+		return out, true
+	}
 	if len(s) <= mapChunk {
-		return f(s, 0, len(s), cx.Poll)
+		return apply(0, len(s), limit)
 	}
 	var b strings.Builder
-	b.Grow(len(s))
-	start := 0
+	b.Grow(min(len(s), limit))
+	var start int
 	for len(s)-start > mapChunk {
-		n := nextBoundary(s[start:], boundary)
-		b.WriteString(f(s, start, start+n, cx.Poll))
+		n := nextBoundary(s[start:], m.boundary)
+		out, ok := apply(start, start+n, limit-b.Len())
+		if !ok || b.Len()+len(out) > limit {
+			return "", false
+		}
+		b.WriteString(out)
 		start += n
 		cx.Poll()
 	}
-	b.WriteString(f(s, start, len(s), cx.Poll))
-	return b.String()
+	out, ok := apply(start, len(s), limit-b.Len())
+	if !ok || b.Len()+len(out) > limit {
+		return "", false
+	}
+	b.WriteString(out)
+	return b.String(), true
 }
 
 // nextBoundary returns the offset of a boundary in s, which is longer than mapChunk, other than
@@ -1154,24 +1179,13 @@ func nextBoundary(s string, boundary func(s string) int) int {
 // mapLimited is mapWellFormed, throwing a RangeError instead when the result would be longer than
 // MaxStringLength.
 func mapLimited(cx *engine.ExecutionContext, s wtf8.String, m stringMapping) wtf8.String {
-	var n int
-	f := m.f
-	m.f = func(s string, start, end int, poll func()) string {
-		mapped := f(s, start, end, poll)
-		// The mapped parts make up the result, apart from the lone surrogates between them.
-		n += len(mapped)
-		checkStringLength(cx, n)
-		return mapped
+	mapped, ok := wtf8.MapWellFormedLimitedPoll(s, storage.MaxStringLength, func(part string, remaining int) (string, bool) {
+		return mapInChunksLimited(cx, part, remaining, m)
+	}, cx.Poll)
+	if !ok {
+		cx.ThrowRangeError("invalid string length")
 	}
-	mapped := mapWellFormed(cx, s, m)
-	checkStringLength(cx, len(mapped))
 	return mapped
-}
-
-func mapWellFormed(cx *engine.ExecutionContext, s wtf8.String, m stringMapping) wtf8.String {
-	return wtf8.MapWellFormed(s, func(s string) string {
-		return mapInChunks(cx, s, m.f, m.boundary)
-	})
 }
 
 // repeatChunk is the number of bytes of repeated copies of a string that repeatString writes

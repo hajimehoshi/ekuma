@@ -41,7 +41,7 @@ func newListFormat(cx *engine.ExecutionContext, this storage.Value, args []stora
 	requested := canonicalizeLocaleList(cx, arg(args, 0))
 	options := getOptionsObject(cx, arg(args, 1), "Intl.ListFormat")
 	bestFit := localeMatcher(cx, options)
-	res := locale.ResolveLocale(requested, defaultLocale(cx), bestFit, nil)
+	res := locale.ResolveLocalePolled(requested, defaultLocale(cx), bestFit, nil, cx.Poll)
 	lf := &listFormatData{
 		locale: res.Locale,
 		typ:    getStringOption(cx, options, "type", "conjunction", "conjunction", "disjunction", "unit"),
@@ -102,10 +102,11 @@ func initListFormat(cx *engine.ExecutionContext, ns *storage.Object) {
 
 func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	lf := thisListFormat(cx, this, "format")
-	parts := lf.f.Format(stringListFromIterable(cx, arg(args, 0)))
+	parts := lf.f.FormatPolled(stringListFromIterable(cx, arg(args, 0)), cx.Poll)
 	var n int
 	var previous wtf8.String
-	for _, p := range parts {
+	for i, p := range parts {
+		cx.PollAt(int64(i))
 		v := p.Value
 		if v == "" {
 			continue
@@ -120,7 +121,8 @@ func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []st
 	}
 	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 	b.Grow(n)
-	for _, p := range parts {
+	for i, p := range parts {
+		cx.PollAt(int64(i))
 		if !b.TryWriteString(p.Value) {
 			cx.ThrowRangeError("invalid string length")
 		}
@@ -130,7 +132,7 @@ func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []st
 
 func listFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	lf := thisListFormat(cx, this, "formatToParts")
-	parts := lf.f.Format(stringListFromIterable(cx, arg(args, 0)))
+	parts := lf.f.FormatPolled(stringListFromIterable(cx, arg(args, 0)), cx.Poll)
 	return partsArray(cx, len(parts), func(i int) (string, wtf8.String, string) {
 		return parts[i].Type, parts[i].Value, ""
 	})

@@ -12,13 +12,22 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
 
+// IsWellFormed reports whether the string s contains no lone surrogates, polling periodically
+// over long strings.
+func (cx *ExecutionContext) IsWellFormed(s storage.Value) bool {
+	if s.IsShortString() {
+		return s.IsWellFormed()
+	}
+	return wtf8.IsWellFormedPoll(s.O.Str(), cx.Poll)
+}
+
 // ToWellFormed returns s with lone surrogates replaced by U+FFFD.
 func (cx *ExecutionContext) ToWellFormed(s storage.Value) storage.Value {
 	if s.IsShortString() {
 		return cx.toWellFormedShort(s, math.Float64bits(s.N), len(s.O.Text()))
 	}
 	text := s.O.Str()
-	repaired := wtf8.String(wtf8.ToValidUTF8(text))
+	repaired := wtf8.String(wtf8.ToValidUTF8Poll(text, cx.Poll))
 	if repaired == text {
 		return s
 	}
@@ -76,7 +85,7 @@ func (cx *ExecutionContext) TrimString(s storage.Value, start, end bool) storage
 		return cx.trimShortString(s, start, end)
 	}
 	text := s.O.Str()
-	trimmed := xstrings.TrimWhiteSpace(text, start, end)
+	trimmed := xstrings.TrimWhiteSpacePoll(text, start, end, cx.Poll)
 	if len(trimmed) == len(text) {
 		return s
 	}

@@ -19,9 +19,12 @@ type RangePart struct {
 	Source string
 }
 
-func withSource(parts []Part, source string) []RangePart {
+func withSource(parts []Part, source string, poll func()) []RangePart {
 	out := make([]RangePart, 0, len(parts))
-	for _, p := range parts {
+	for i, p := range parts {
+		if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
+			poll()
+		}
 		out = append(out, RangePart{
 			Type:   p.Type,
 			Value:  p.Value,
@@ -45,10 +48,59 @@ func codePoints(parts ...[]Part) int {
 // not-a-number. poll, which may be nil, is called now and then during a long number, and may
 // stop the formatting by panicking.
 func (f *Formatter) FormatRange(x, y Decimal, poll func()) []RangePart {
-	xf := f.format(x, false, false, poll)
-	yf := f.format(y, false, false, poll)
-	if String(f.parts(xf)) == String(f.parts(yf)) {
-		return withSource(f.parts(f.format(x, true, false, poll)), "shared")
+	parts, _ := f.FormatRangeLimited(x, y, 0, 0, poll)
+	return parts
+}
+
+// FormatRangeLimited is [Formatter.FormatRange] bounded to at most maxBytes bytes and maxParts
+// parts (when positive). It reports false when either bound is exceeded.
+func (f *Formatter) FormatRangeLimited(x, y Decimal, maxBytes, maxParts int, poll func()) ([]RangePart, bool) {
+	return f.formatRangeParts(x, y, false, maxBytes, maxParts, poll)
+}
+
+// FormatRangeToStringLimited formats a range as a string bounded to at most maxBytes bytes (when
+// positive), joining integer digit groups into single parts so range formatting does not
+// materialize per-group part slices.
+func (f *Formatter) FormatRangeToStringLimited(x, y Decimal, maxBytes int, poll func()) (string, bool) {
+	parts, ok := f.formatRangeParts(x, y, true, maxBytes, 0, poll)
+	if !ok {
+		return "", false
+	}
+	var b strings.Builder
+	for i, p := range parts {
+		if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
+			poll()
+		}
+		if maxBytes > 0 && b.Len()+len(p.Value) > maxBytes {
+			return "", false
+		}
+		b.WriteString(p.Value)
+	}
+	return b.String(), true
+}
+
+func (f *Formatter) formatRangeParts(x, y Decimal, joined bool, maxBytes, maxParts int, poll func()) ([]RangePart, bool) {
+	xf := f.format(x, false, joined, maxBytes, maxParts, poll)
+	if xf.tooLarge {
+		return nil, false
+	}
+	yf := f.format(y, false, joined, maxBytes, maxParts, poll)
+	if yf.tooLarge {
+		return nil, false
+	}
+	if StringPolled(f.parts(xf, poll), poll) == StringPolled(f.parts(yf, poll), poll) {
+		af := f.format(x, true, joined, maxBytes, maxParts, poll)
+		if af.tooLarge {
+			return nil, false
+		}
+		out := withSource(f.parts(af, poll), "shared", poll)
+		if maxParts > 0 && len(out) > maxParts {
+			return nil, false
+		}
+		if !rangeBytesWithin(out, maxBytes, poll) {
+			return nil, false
+		}
+		return out, true
 	}
 
 	// The unit or currency name is the same on both sides, so it is shown once.
@@ -111,23 +163,51 @@ func (f *Formatter) FormatRange(x, y Decimal, poll func()) []RangePart {
 		suffix = append(suffix, o.outerSuffix...)
 	}
 
+	if maxParts > 0 && len(prefix)+len(start)+1+len(end)+len(suffix) > maxParts {
+		return nil, false
+	}
+
 	var out []RangePart
-	out = append(out, withSource(prefix, "shared")...)
-	out = append(out, withSource(start, "startRange")...)
+	out = append(out, withSource(prefix, "shared", poll)...)
+	out = append(out, withSource(start, "startRange", poll)...)
 	out = append(out, RangePart{
 		Type:   "literal",
 		Value:  sep,
 		Source: "shared",
 	})
-	out = append(out, withSource(end, "endRange")...)
-	out = append(out, withSource(suffix, "shared")...)
-	return mergeRangeLiterals(out)
+	out = append(out, withSource(end, "endRange", poll)...)
+	out = append(out, withSource(suffix, "shared", poll)...)
+	out = mergeRangeLiterals(out, poll)
+	if !rangeBytesWithin(out, maxBytes, poll) {
+		return nil, false
+	}
+	return out, true
+}
+
+func rangeBytesWithin(parts []RangePart, maxBytes int, poll func()) bool {
+	if maxBytes <= 0 {
+		return true
+	}
+	var total int64
+	for i, p := range parts {
+		if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
+			poll()
+		}
+		total += int64(len(p.Value))
+		if total > int64(maxBytes) {
+			return false
+		}
+	}
+	return true
 }
 
 // mergeRangeLiterals merges adjacent literal parts of the same source.
-func mergeRangeLiterals(parts []RangePart) []RangePart {
+func mergeRangeLiterals(parts []RangePart, poll func()) []RangePart {
 	var out []RangePart
-	for _, p := range parts {
+	for i, p := range parts {
+		if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
+			poll()
+		}
 		if p.Value == "" {
 			continue
 		}

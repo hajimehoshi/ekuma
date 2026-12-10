@@ -174,13 +174,27 @@ func hexDigit(c byte) (byte, bool) {
 	return 0, false
 }
 
+// indexBytePolled returns the index of the first instance of c in s, or -1, polling between chunks.
+func indexBytePolled(cx *engine.ExecutionContext, s wtf8.String, c byte) int {
+	for i := 0; i < len(s); i += uriRun {
+		if i > 0 {
+			cx.Poll()
+		}
+		end := min(i+uriRun, len(s))
+		if j := strings.IndexByte(string(s[i:end]), c); j >= 0 {
+			return i + j
+		}
+	}
+	return -1
+}
+
 // uriDecode implements Decode. Escapes of the ASCII characters in preserveEscapeSet are kept.
 func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet string) wtf8.String {
-	if strings.IndexByte(string(s), '%') < 0 {
+	if indexBytePolled(cx, s, '%') < 0 {
 		return s
 	}
 	var b wtf8.Buffer
-	b.Grow(len(s))
+	b.Grow(min(len(s), uriRun))
 	for i := 0; i < len(s); {
 		i = uriDecodeRun(cx, &b, s, i, i+uriRun, preserveEscapeSet)
 		cx.Poll()
@@ -192,11 +206,12 @@ func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet str
 // stop, and returns the index after the part it decoded.
 func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.Buffer, s wtf8.String, i, stop int, preserveEscapeSet string) int {
 	var octets [utf8.UTFMax]byte
-	for i < len(s) && i < stop {
-		j := strings.IndexByte(string(s[i:]), '%')
+	limit := min(len(s), stop)
+	for i < limit {
+		j := strings.IndexByte(string(s[i:limit]), '%')
 		if j < 0 {
-			b.WriteString(s[i:])
-			return len(s)
+			b.WriteString(s[i:limit])
+			return limit
 		}
 		b.WriteString(s[i : i+j])
 		i += j
@@ -292,11 +307,11 @@ func escapeUnits(b *strings.Builder, us []uint16) {
 
 // unescape implements the Annex B function unescape.
 func unescape(cx *engine.ExecutionContext, s wtf8.String) wtf8.String {
-	if strings.IndexByte(string(s), '%') < 0 {
+	if indexBytePolled(cx, s, '%') < 0 {
 		return s
 	}
 	var b wtf8.Buffer
-	b.Grow(len(s))
+	b.Grow(min(len(s), uriRun))
 	for i := 0; i < len(s); {
 		i = unescapeRun(&b, s, i, i+uriRun)
 		cx.Poll()
@@ -307,11 +322,12 @@ func unescape(cx *engine.ExecutionContext, s wtf8.String) wtf8.String {
 // unescapeRun writes s to b from the index i on as unescape converts it, up to about the index
 // stop, and returns the index after the part it converted.
 func unescapeRun(b *wtf8.Buffer, s wtf8.String, i, stop int) int {
-	for i < len(s) && i < stop {
-		j := strings.IndexByte(string(s[i:]), '%')
+	limit := min(len(s), stop)
+	for i < limit {
+		j := strings.IndexByte(string(s[i:limit]), '%')
 		if j < 0 {
-			b.WriteString(s[i:])
-			return len(s)
+			b.WriteString(s[i:limit])
+			return limit
 		}
 		b.WriteString(s[i : i+j])
 		i += j

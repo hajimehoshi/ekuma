@@ -20,10 +20,24 @@ func IsWhiteSpaceOrLineTerminator(r rune) bool {
 	return r >= 0x2000 && r <= 0x200A
 }
 
+const trimPollInterval = 1 << 14
+
 // TrimWhiteSpace implements TrimString. start and end select the sides to trim.
 func TrimWhiteSpace(s wtf8.String, start, end bool) wtf8.String {
+	return TrimWhiteSpacePoll(s, start, end, nil)
+}
+
+// TrimWhiteSpacePoll is [TrimWhiteSpace] that calls poll periodically over long runs of whitespace.
+func TrimWhiteSpacePoll(s wtf8.String, start, end bool, poll func()) wtf8.String {
+	var steps int
 	if start {
 		for len(s) > 0 {
+			if poll != nil {
+				steps++
+				if steps&(trimPollInterval-1) == 0 {
+					poll()
+				}
+			}
 			if c := s[0]; c < utf8.RuneSelf {
 				if !IsWhiteSpaceOrLineTerminator(rune(c)) {
 					break
@@ -40,6 +54,12 @@ func TrimWhiteSpace(s wtf8.String, start, end bool) wtf8.String {
 	}
 	if end {
 		for len(s) > 0 {
+			if poll != nil {
+				steps++
+				if steps&(trimPollInterval-1) == 0 {
+					poll()
+				}
+			}
 			if c := s[len(s)-1]; c < utf8.RuneSelf {
 				if !IsWhiteSpaceOrLineTerminator(rune(c)) {
 					break

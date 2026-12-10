@@ -381,17 +381,28 @@ func compareUnits(a, b String) int {
 
 // IsWellFormed reports whether s contains no lone surrogate.
 func IsWellFormed(s String) bool {
-	return loneSurrogateIndex(s) == len(s)
+	return loneSurrogateIndex(s, nil) == len(s)
+}
+
+// IsWellFormedPoll is [IsWellFormed] that calls poll periodically over long strings.
+func IsWellFormedPoll(s String, poll func()) bool {
+	return loneSurrogateIndex(s, poll) == len(s)
 }
 
 // ToValidUTF8 returns s with every lone surrogate replaced by U+FFFD.
 func ToValidUTF8(s String) string {
-	i := loneSurrogateIndex(s)
+	return ToValidUTF8Poll(s, nil)
+}
+
+// ToValidUTF8Poll is [ToValidUTF8] that calls poll periodically over long strings.
+func ToValidUTF8Poll(s String, poll func()) string {
+	i := loneSurrogateIndex(s, poll)
 	if i == len(s) {
 		return string(s)
 	}
 	var sb strings.Builder
 	sb.Grow(len(s))
+	var replaced int
 	for {
 		sb.WriteString(string(s[:i]))
 		sb.WriteString("\uFFFD")
@@ -399,7 +410,11 @@ func ToValidUTF8(s String) string {
 		if len(s) == 0 {
 			break
 		}
-		i = loneSurrogateIndex(s)
+		replaced++
+		if poll != nil && replaced&(pollHits-1) == 0 {
+			poll()
+		}
+		i = loneSurrogateIndex(s, poll)
 		if i == len(s) {
 			sb.WriteString(string(s))
 			break

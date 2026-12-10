@@ -133,7 +133,7 @@ func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value 
 // formatToParts, converting them first.
 func (rtf *relativeTimeFormatData) partitionArgs(cx *engine.ExecutionContext, args []storage.Value) []relativeTimePart {
 	value := cx.ToNumber(arg(args, 0))
-	unit := wtf8.ToValidUTF8(cx.ToString(arg(args, 1)))
+	unit := wtf8.ToValidUTF8Poll(cx.ToString(arg(args, 1)), cx.Poll)
 	return rtf.partition(cx, value, unit)
 }
 

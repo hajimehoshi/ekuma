@@ -4,6 +4,7 @@
 package number
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -233,6 +234,8 @@ type formatted struct {
 	// outer is the unit or the currency name around the number.
 	outerPrefix, outerSuffix []Part
 	hasOuter                 bool
+	// tooLarge reports that formatting exceeded the configured byte or part limit.
+	tooLarge bool
 	// omitsNumber reports whether the pattern of the unit or the currency name has no
 	// placeholder for the number, as the Arabic "سنة" for one year.
 	omitsNumber bool
@@ -312,9 +315,10 @@ func (f *Formatter) exponentForMagnitude(mag int) (int, int) {
 }
 
 // format formats x into its layers. approximately adds the approximately sign. joined makes
-// the integer digits and their group separators one part, for a formatted string. poll, which
-// may be nil, is called now and then during a long number.
-func (f *Formatter) format(x Decimal, approximately, joined bool, poll func()) *formatted {
+// the integer digits and their group separators one part, for a formatted string. maxBytes and
+// maxParts, when positive, bound the formatted output. poll, which may be nil, is called now
+// and then during a long number.
+func (f *Formatter) format(x Decimal, approximately, joined bool, maxBytes, maxParts int, poll func()) *formatted {
 	r := &formatted{
 		compactMag: -1,
 		compactExp: -1,
@@ -371,7 +375,12 @@ func (f *Formatter) format(x Decimal, approximately, joined bool, poll func()) *
 		}
 	}
 	if hasNumber := f.setMiddle(r, approximately, compactPattern); hasNumber && digits != "" {
-		r.number = f.digitParts(digits, joined, poll)
+		var ok bool
+		r.number, ok = f.digitParts(digits, joined, maxBytes, maxParts, poll)
+		if !ok {
+			r.tooLarge = true
+			return r
+		}
 	}
 	f.setOuter(r, "", poll)
 	return r
@@ -730,13 +739,22 @@ func (f *Formatter) writeTransliterated(b *strings.Builder, s string) {
 const pollGroups = 1 << 14
 
 // digitParts returns the parts of the formatted string s of ASCII digits and a full stop. joined
-// makes the integer digits and their group separators one part. poll, which may be nil, is
-// called now and then during a long number.
-func (f *Formatter) digitParts(s string, joined bool, poll func()) []Part {
+// makes the integer digits and their group separators one part. maxBytes and maxParts, when
+// positive, bound the output size and part count. poll, which may be nil, is called now and then
+// during a long number.
+func (f *Formatter) digitParts(s string, joined bool, maxBytes, maxParts int, poll func()) ([]Part, bool) {
 	intDigits, frac, hasFrac := strings.Cut(s, ".")
 	var parts []Part
 	p := f.standard
 	n := len(intDigits)
+	digitBytes := 1
+	if f.digits != nil {
+		digitBytes = len(f.digits[0])
+	}
+	var fracBytes int64
+	if hasFrac {
+		fracBytes = int64(len(f.decimal)) + int64(len(frac))*int64(digitBytes)
+	}
 	if f.o.UseGrouping != "" && p.primary > 0 && n-p.primary >= f.minGrouping {
 		sec := p.secondary
 		if sec <= 0 {
@@ -748,13 +766,16 @@ func (f *Formatter) digitParts(s string, joined bool, poll func()) []Part {
 			first = sec
 		}
 		numGroups := 1 + (rem+sec-1)/sec
+		totalIntBytes := int64(n)*int64(digitBytes) + int64(numGroups-1)*int64(len(f.group))
+		if maxBytes > 0 && totalIntBytes+fracBytes > int64(maxBytes) {
+			return nil, false
+		}
 		if joined {
-			digitBytes := 1
-			if f.digits != nil {
-				digitBytes = len(f.digits[0])
+			if totalIntBytes > int64(math.MaxInt) {
+				return nil, false
 			}
 			var b strings.Builder
-			b.Grow(n*digitBytes + (numGroups-1)*len(f.group))
+			b.Grow(int(totalIntBytes))
 			pos := 0
 			size := first
 			for g := range numGroups {
@@ -776,7 +797,19 @@ func (f *Formatter) digitParts(s string, joined bool, poll func()) []Part {
 				Value: b.String(),
 			})
 		} else {
-			parts = slices.Grow(parts, 2*numGroups)
+			needParts := 2*int64(numGroups) - 1
+			if hasFrac {
+				needParts += 2
+			}
+			if maxParts > 0 && needParts > int64(maxParts) {
+				return nil, false
+			}
+			// Guard against 32-bit makeslice overflow on []Part.
+			const maxPartSlice = math.MaxInt / 32
+			if needParts > int64(maxPartSlice) {
+				return nil, false
+			}
+			parts = slices.Grow(parts, int(needParts))
 			pos := 0
 			size := first
 			for g := range numGroups {
@@ -801,6 +834,10 @@ func (f *Formatter) digitParts(s string, joined bool, poll func()) []Part {
 			}
 		}
 	} else {
+		totalIntBytes := int64(n) * int64(digitBytes)
+		if maxBytes > 0 && totalIntBytes+fracBytes > int64(maxBytes) {
+			return nil, false
+		}
 		if poll != nil && n >= scanStep {
 			poll()
 		}
@@ -818,7 +855,7 @@ func (f *Formatter) digitParts(s string, joined bool, poll func()) []Part {
 			Value: TransliteratePolled(f.digits, frac, poll),
 		})
 	}
-	return parts
+	return parts, true
 }
 
 // exponentParts returns the parts of the exponent e of scientific notation.
@@ -882,21 +919,24 @@ func isSymbolOrSeparator(r rune) bool {
 }
 
 // parts returns all the parts of r.
-func (f *Formatter) parts(r *formatted) []Part {
+func (f *Formatter) parts(r *formatted, poll func()) []Part {
 	if r.omitsNumber {
 		// The unit word expresses the magnitude and takes any sign on the number.
-		return mergeLiterals(f.wrapMiddle(r.middlePrefix, r.outerPrefix, r.middleSuffix))
+		return mergeLiterals(f.wrapMiddle(r.middlePrefix, r.outerPrefix, r.middleSuffix), poll)
 	}
 	body := append(r.number[:len(r.number):len(r.number)], r.exponent...)
 	body = f.wrapMiddle(r.middlePrefix, body, r.middleSuffix)
 	out := append(r.outerPrefix[:len(r.outerPrefix):len(r.outerPrefix)], body...)
-	return mergeLiterals(append(out, r.outerSuffix...))
+	return mergeLiterals(append(out, r.outerSuffix...), poll)
 }
 
 // mergeLiterals merges adjacent literal parts.
-func mergeLiterals(parts []Part) []Part {
+func mergeLiterals(parts []Part, poll func()) []Part {
 	var out []Part
-	for _, p := range parts {
+	for i, p := range parts {
+		if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
+			poll()
+		}
 		if p.Value == "" {
 			continue
 		}
@@ -912,7 +952,34 @@ func mergeLiterals(parts []Part) []Part {
 // Format implements PartitionNumberPattern. poll, which may be nil, is called now and then
 // during a long number, and may stop the formatting by panicking.
 func (f *Formatter) Format(x Decimal, poll func()) []Part {
-	return f.parts(f.format(x, false, false, poll))
+	parts, _ := f.FormatLimited(x, 0, 0, poll)
+	return parts
+}
+
+// FormatLimited is [Formatter.Format] bounded to at most maxBytes total bytes and maxParts parts
+// (when positive). It reports false when either bound is exceeded.
+func (f *Formatter) FormatLimited(x Decimal, maxBytes, maxParts int, poll func()) ([]Part, bool) {
+	r := f.format(x, false, false, maxBytes, maxParts, poll)
+	if r.tooLarge {
+		return nil, false
+	}
+	ps := f.parts(r, poll)
+	if maxParts > 0 && len(ps) > maxParts {
+		return nil, false
+	}
+	if maxBytes > 0 {
+		var total int64
+		for i, p := range ps {
+			if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
+				poll()
+			}
+			total += int64(len(p.Value))
+			if total > int64(maxBytes) {
+				return nil, false
+			}
+		}
+	}
+	return ps, true
 }
 
 // FormatWithOptions formats x with options o while reusing f's resolved locale data,
@@ -947,14 +1014,41 @@ func (f *Formatter) FormatWithOptions(o *Options, x Decimal, poll func()) []Part
 // FormatToString implements FormatNumeric: it returns the string of the parts of
 // [Formatter.Format]. poll is as for [Formatter.Format].
 func (f *Formatter) FormatToString(x Decimal, poll func()) string {
-	return String(f.parts(f.format(x, false, true, poll)))
+	s, _ := f.FormatToStringLimited(x, 0, poll)
+	return s
+}
+
+// FormatToStringLimited is [Formatter.FormatToString] bounded to at most maxBytes bytes (when
+// positive). It reports false when the formatted string would exceed maxBytes.
+func (f *Formatter) FormatToStringLimited(x Decimal, maxBytes int, poll func()) (string, bool) {
+	r := f.format(x, false, true, maxBytes, 0, poll)
+	if r.tooLarge {
+		return "", false
+	}
+	return stringLimited(f.parts(r, poll), maxBytes, poll)
 }
 
 // String returns the concatenation of the values of parts.
 func String(parts []Part) string {
+	return StringPolled(parts, nil)
+}
+
+// StringPolled is [String] that calls poll periodically over long part slices.
+func StringPolled(parts []Part, poll func()) string {
+	s, _ := stringLimited(parts, 0, poll)
+	return s
+}
+
+func stringLimited(parts []Part, maxBytes int, poll func()) (string, bool) {
 	var b strings.Builder
-	for _, p := range parts {
+	for i, p := range parts {
+		if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
+			poll()
+		}
+		if maxBytes > 0 && b.Len()+len(p.Value) > maxBytes {
+			return "", false
+		}
 		b.WriteString(p.Value)
 	}
-	return b.String()
+	return b.String(), true
 }

@@ -93,7 +93,7 @@ func canonicalizeLocaleList(cx *engine.ExecutionContext, locales storage.Value) 
 		return []string{l.String()}
 	}
 	if locales.IsString() {
-		tag := wtf8.ToValidUTF8(locales.Str())
+		tag := wtf8.ToValidUTF8Poll(locales.Str(), cx.Poll)
 		c, ok := locale.Canonicalize(tag, cx.Poll)
 		if !ok {
 			cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(cx.NewString(wtf8.String(tag))))
@@ -119,7 +119,7 @@ func canonicalizeLocaleList(cx *engine.ExecutionContext, locales storage.Value) 
 		if l, ok := storage.IntlData(v).(*localeData); ok {
 			tag = l.String()
 		} else {
-			tag = wtf8.ToValidUTF8(cx.ToString(v))
+			tag = wtf8.ToValidUTF8Poll(cx.ToString(v), cx.Poll)
 		}
 		c, ok := locale.Canonicalize(tag, cx.Poll)
 		if !ok {
@@ -215,7 +215,7 @@ func getOption(cx *engine.ExecutionContext, options *storage.Object, name string
 	if v.IsUndefined() {
 		return "", false
 	}
-	s := wtf8.ToValidUTF8(cx.ToString(v))
+	s := wtf8.ToValidUTF8Poll(cx.ToString(v), cx.Poll)
 	if len(values) > 0 && !slices.Contains(values, s) {
 		cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
 	}

@@ -6,6 +6,7 @@ package builtin
 import (
 	"math"
 	"slices"
+	"strconv"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
@@ -1465,6 +1466,10 @@ func arrayValues(cx *engine.ExecutionContext, this storage.Value, args []storage
 	return storage.ObjectValue(cx.NewArrayIterator(cx.ToObject(this), quiet.IterateValues))
 }
 
+// maxDenseValueSliceLen is the maximum length of a dense []storage.Value slice that can be
+// allocated on the current architecture without overflowing Go's slice byte-size limit.
+const maxDenseValueSliceLen int64 = (1-strconv.IntSize/64)*(math.MaxInt32/16) + (strconv.IntSize/64)*(storage.MaxArrayIndex+1)
+
 // newArrayOfLength checks that n is a valid array length as ArrayCreate does, and returns the storage
 // for the elements of a new array of that length.
 func newArrayOfLength(cx *engine.ExecutionContext, n int64) []storage.Value {
@@ -1585,7 +1590,11 @@ func arrayToReversed(cx *engine.ExecutionContext, this storage.Value, args []sto
 	}
 	b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(n))
 	for i := n - 1; i >= 0; i-- {
-		b.Append(getAt(cx, o, i))
+		v := getAt(cx, o, i)
+		if n-1-i >= maxDenseValueSliceLen {
+			cx.ThrowRangeError("invalid array length")
+		}
+		b.Append(v)
 	}
 	return storage.ObjectValue(b.Array(uint32(n)))
 }
@@ -1614,19 +1623,25 @@ func arrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []stora
 		return cx.NewArrayOf(elems)
 	}
 	vals := newArrayOfLength(cx, n)
-	undefs := 0
+	var undefs int64
 	for i := range n {
 		v := getAt(cx, o, i)
 		if v.IsUndefined() {
 			undefs++
 			continue
 		}
+		if int64(len(vals)) >= maxDenseValueSliceLen {
+			cx.ThrowRangeError("invalid array length")
+		}
 		vals = append(vals, v)
 	}
 	sortValues(cx, vals, cmp)
-	vals = slices.Grow(vals, undefs)
+	if int64(len(vals))+undefs > maxDenseValueSliceLen {
+		cx.ThrowRangeError("invalid array length")
+	}
+	vals = slices.Grow(vals, int(undefs))
 	start := len(vals)
-	vals = vals[:start+undefs]
+	vals = vals[:start+int(undefs)]
 	clear(vals[start:])
 	return cx.NewArrayOf(vals)
 }
@@ -1672,6 +1687,9 @@ func arrayToSpliced(cx *engine.ExecutionContext, this storage.Value, args []stor
 			clear(elems[newLen:])
 			return cx.NewArrayOf(elems[:newLen])
 		}
+		if newLen > maxDenseValueSliceLen {
+			cx.ThrowRangeError("invalid array length")
+		}
 		vals := make([]storage.Value, newLen)
 		copy(vals, elems[:start])
 		copy(vals[start:], items)
@@ -1691,15 +1709,30 @@ func arrayToSpliced(cx *engine.ExecutionContext, this storage.Value, args []stor
 		return storage.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(newLen)))
 	}
 	b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(newLen))
+	var written int64
 	for i := range start {
-		b.Append(getAt(cx, o, i))
+		v := getAt(cx, o, i)
+		if written >= maxDenseValueSliceLen {
+			cx.ThrowRangeError("invalid array length")
+		}
+		b.Append(v)
+		written++
 	}
 	for i, v := range items {
 		cx.PollAt(int64(i))
+		if written >= maxDenseValueSliceLen {
+			cx.ThrowRangeError("invalid array length")
+		}
 		b.Append(v)
+		written++
 	}
 	for i := start + skip; i < n; i++ {
-		b.Append(getAt(cx, o, i))
+		v := getAt(cx, o, i)
+		if written >= maxDenseValueSliceLen {
+			cx.ThrowRangeError("invalid array length")
+		}
+		b.Append(v)
+		written++
 	}
 	return storage.ObjectValue(b.Array(uint32(newLen)))
 }
@@ -1745,11 +1778,16 @@ func arrayWith(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	}
 	b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(n))
 	for i := range n {
+		var v storage.Value
 		if i == targetIdx {
-			b.Append(val)
-			continue
+			v = val
+		} else {
+			v = getAt(cx, o, i)
 		}
-		b.Append(getAt(cx, o, i))
+		if i >= maxDenseValueSliceLen {
+			cx.ThrowRangeError("invalid array length")
+		}
+		b.Append(v)
 	}
 	return storage.ObjectValue(b.Array(uint32(n)))
 }

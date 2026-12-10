@@ -111,9 +111,16 @@ func CalendarsOf(t Tag) []string {
 
 // collationsOf returns the collation types of the CLDR locale l and its parents, other
 // than "standard" and "search".
-func collationsOf(l CLDR) []string {
+func collationsOf(l CLDR, poll func()) []string {
 	var types []string
+	var steps int
 	for {
+		if poll != nil {
+			steps++
+			if steps&(localePollInterval-1) == 0 {
+				poll()
+			}
+		}
 		if v, ok := cldr.Collations.Lookup(string(l)); ok {
 			for c := range strings.FieldsSeq(v) {
 				if !slices.Contains(types, c) {
@@ -133,10 +140,15 @@ func collationsOf(l CLDR) []string {
 
 // CollationsOf implements CollationsOfLocale of ECMA-402 for t, which is in canonical form.
 func CollationsOf(t Tag) []string {
+	return CollationsOfPolled(t, nil)
+}
+
+// CollationsOfPolled is [CollationsOf] that calls poll periodically for tags with many variants.
+func CollationsOfPolled(t Tag, poll func()) []string {
 	if v, ok := t.Keyword("co"); ok {
 		return []string{v}
 	}
-	return collationsOf(DataLocale(t.BaseName()))
+	return collationsOf(DataLocale(t.BaseNamePolled(poll)), poll)
 }
 
 var allCollations = sync.OnceValue(func() []string {
@@ -192,10 +204,16 @@ func NumberingSystemOf(l CLDR) string {
 // NumberingSystemsOf implements NumberingSystemsOfLocale of ECMA-402 for t, which is in
 // canonical form.
 func NumberingSystemsOf(t Tag) []string {
+	return NumberingSystemsOfPolled(t, nil)
+}
+
+// NumberingSystemsOfPolled is [NumberingSystemsOf] that calls poll periodically for tags with many
+// variants.
+func NumberingSystemsOfPolled(t Tag, poll func()) []string {
 	if v, ok := t.Keyword("nu"); ok {
 		return []string{v}
 	}
-	if l, ok := BestAvailableLocale(t.BaseName()); ok {
+	if l, ok := BestAvailableLocalePolled(t.BaseNamePolled(poll), poll); ok {
 		return []string{NumberingSystemOf(DataLocale(l))}
 	}
 	return []string{"latn"}

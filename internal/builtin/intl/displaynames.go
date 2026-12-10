@@ -39,7 +39,7 @@ func newDisplayNames(cx *engine.ExecutionContext, this storage.Value, args []sto
 	}
 	options := o.Object()
 	bestFit := localeMatcher(cx, options)
-	res := locale.ResolveLocale(requested, defaultLocale(cx), bestFit, nil)
+	res := locale.ResolveLocalePolled(requested, defaultLocale(cx), bestFit, nil, cx.Poll)
 	dn := &displayNamesData{
 		style: getStringOption(cx, options, "style", "long", "narrow", "short", "long"),
 	}
@@ -85,13 +85,13 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, code string) storage
 		code = ct.StringPolled(cx.Poll)
 		name, ok = dn.names.Language(ct.LanguageID, dn.languageDisplay == "dialect")
 	case "region":
-		if !isASCII(code) || !localetag.IsRegionSubtag(strings.ToLower(code)) {
+		if len(code) != 2 && len(code) != 3 || !isASCII(code) || !localetag.IsRegionSubtag(strings.ToLower(code)) {
 			invalid()
 		}
 		code = strings.ToUpper(code)
 		name, ok = dn.names.Region(code)
 	case "script":
-		if !isASCII(code) || !localetag.IsScriptSubtag(strings.ToLower(code)) {
+		if len(code) != 4 || !isASCII(code) || !localetag.IsScriptSubtag(strings.ToLower(code)) {
 			invalid()
 		}
 		code = strings.ToUpper(code[:1]) + strings.ToLower(code[1:])
@@ -152,7 +152,7 @@ func initDisplayNames(cx *engine.ExecutionContext, ns *storage.Object) {
 
 func displayNamesOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	dn := thisDisplayNames(cx, this, "of")
-	return dn.of(cx, wtf8.ToValidUTF8(cx.ToString(arg(args, 0))))
+	return dn.of(cx, wtf8.ToValidUTF8Poll(cx.ToString(arg(args, 0)), cx.Poll))
 }
 
 func displayNamesResolvedOptions(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

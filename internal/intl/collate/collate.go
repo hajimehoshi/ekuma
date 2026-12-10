@@ -519,14 +519,14 @@ func (p *pacer) step(n int) {
 
 // appendCEs returns the CEs of s with the settings of c applied.
 func (c *Collator) appendCEs(buf *buffer, s wtf8.String, p *pacer) []ce {
-	if wtf8.IsWellFormed(s) {
+	if wtf8.IsWellFormedPoll(s, p.poll) {
 		appendNFD(buf, string(s), p)
 	} else {
 		// A lone surrogate is a starter without a decomposition, so the runs between lone
 		// surrogates normalize independently.
-		s = wtf8.MapWellFormed(s, func(s string) string {
+		s = wtf8.MapWellFormedPoll(s, func(s string) string {
 			return unorm.String(unorm.NFD, s, p.poll)
-		})
+		}, p.poll)
 		for len(s) > 0 {
 			r, n := wtf8.DecodeRune(s)
 			s = s[n:]
@@ -537,6 +537,7 @@ func (c *Collator) appendCEs(buf *buffer, s wtf8.String, p *pacer) []ce {
 	ces := c.generate(buf, p)
 	if c.t != nil && len(c.t.reorder) > 0 {
 		for i, e := range ces {
+			p.step(1)
 			if e.primary() != 0 && !e.continuation() {
 				ces[i] = c.t.reorderCE(e)
 			}
@@ -550,6 +551,9 @@ func (c *Collator) appendCEs(buf *buffer, s wtf8.String, p *pacer) []ce {
 func appendNFD(buf *buffer, s string, p *pacer) {
 	ascii := true
 	for i := 0; i < len(s); i++ {
+		if i&(pollSteps-1) == 0 && i > 0 {
+			p.step(pollSteps)
+		}
 		if s[i] >= utf8.RuneSelf {
 			ascii = false
 			break
@@ -591,7 +595,7 @@ func (c *Collator) generate(buf *buffer, p *pacer) []ce {
 		r := rs[i]
 		if c.numeric {
 			var n int
-			if ces, n = appendNumericSegment(ces, rs[i:]); n > 0 {
+			if ces, n = appendNumericSegment(ces, rs[i:], p); n > 0 {
 				i += n
 				afterVariable = false
 				continue
@@ -693,11 +697,12 @@ func rootShiftedQuaternaries(s wtf8.String) []uint32 {
 }
 
 // appendNumericSegment appends one numeric segment and returns the number of runes consumed.
-func appendNumericSegment(ces []ce, rs []rune) ([]ce, int) {
+func appendNumericSegment(ces []ce, rs []rune, p *pacer) ([]ce, int) {
 	// ICU skips leading zeros before each segment of up to 254 digits.
 	var digits [254]byte
 	var n, length int
 	for n < len(rs) && length < len(digits) {
+		p.step(1)
 		d, ok := digitValue(rs[n])
 		if !ok {
 			break
