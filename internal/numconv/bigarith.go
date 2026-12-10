@@ -22,7 +22,7 @@ func BigIntDigitsTooLarge(s string, radix int, poll func()) bool {
 	}
 	if bits.OnesCount(uint(radix)) == 1 {
 		k := bits.TrailingZeros(uint(radix))
-		return (len(s)-1)*k+bits.Len(uint(DigitValue(s[0]))) > MaxBigIntBits
+		return pow2BitLenExceeds(len(s), k, DigitValue(s[0]), MaxBigIntBits)
 	}
 	// n digits have more than (n-1) log2(radix) and at most n log2(radix) bits. The margin of
 	// a bit covers the rounding of the logarithm.
@@ -35,6 +35,19 @@ func BigIntDigitsTooLarge(s string, radix int, poll func()) bool {
 	}
 	i, _ := ParseBigInt(s, radix, poll)
 	return i.BitLen() > MaxBigIntBits
+}
+
+// pow2BitLenExceeds reports whether a base-(2^k) integer of n digits with non-zero leading digit
+// lead has more than maxBits bits, without overflowing 32-bit int.
+func pow2BitLenExceeds(n, k, lead, maxBits int) bool {
+	if n <= 0 {
+		return false
+	}
+	hi := int64(n - 1)
+	if hi > int64(maxBits)/int64(k) {
+		return true
+	}
+	return hi*int64(k)+int64(bits.Len(uint(lead))) > int64(maxBits)
 }
 
 // arithLeafWords is the size in words up to which MulBigInt multiplies, and QuoRemBigInt divides

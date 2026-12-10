@@ -820,3 +820,25 @@ func TestNumberToRadixStringMatchesRef(t *testing.T) {
 		}
 	}
 }
+
+func TestPow2OverflowGuards(t *testing.T) {
+	// On 32-bit, (1<<29)*4 overflows signed 32-bit int to -2^31.
+	if !numconv.Pow2BitLenExceeds((1<<29)+1, 4, 1, numconv.MaxBigIntBits) {
+		t.Error("Pow2BitLenExceeds((1<<29)+1, 4, 1) = false, want true")
+	}
+	if numconv.Pow2BitLenExceeds(1<<28, 4, 15, numconv.MaxBigIntBits) {
+		t.Error("Pow2BitLenExceeds(1<<28, 4, 15) = true, want false")
+	}
+	if !numconv.Pow2BitLenExceeds((1<<28)+1, 4, 1, numconv.MaxBigIntBits) {
+		t.Error("Pow2BitLenExceeds((1<<28)+1, 4, 1) = false, want true")
+	}
+
+	// On 32-bit (wordBits=32), (1<<29)+1 hex digits overflows signed 32-bit int in len(s)*shift,
+	// while the true word count is (1<<26)+1. When that exceeds maxInt/wordBytes, it returns false.
+	if words, ok := numconv.Pow2WordCount((1<<29)+1, 4, 32, math.MaxInt32); !ok || words != (1<<26)+1 {
+		t.Errorf("Pow2WordCount((1<<29)+1, 4, 32, MaxInt32) = (%d, %v), want (%d, true)", words, ok, (1<<26)+1)
+	}
+	if _, ok := numconv.Pow2WordCount((1<<29)+1, 4, 32, 1<<28); ok {
+		t.Error("Pow2WordCount((1<<29)+1, 4, 32, 1<<28) succeeded, want false")
+	}
+}
