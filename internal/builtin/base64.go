@@ -72,15 +72,30 @@ var hexValues = func() [256]int8 {
 	return t
 }()
 
-// skipASCIIWhitespace implements SkipAsciiWhitespace.
-func skipASCIIWhitespace(s wtf8.String, i int) int {
-	for i < len(s) {
+// skipASCIIWhitespace implements SkipAsciiWhitespace up to stop.
+func skipASCIIWhitespace(s wtf8.String, i, stop int) int {
+	limit := min(len(s), stop)
+	for i < limit {
 		switch s[i] {
 		case '\t', '\n', '\f', '\r', ' ':
 			i++
 			continue
 		}
 		break
+	}
+	return i
+}
+
+// skipASCIIWhitespacePolled skips ASCII whitespace from i to the end of s, polling cx periodically.
+func skipASCIIWhitespacePolled(cx *engine.ExecutionContext, s wtf8.String, i int) int {
+	for i < len(s) {
+		stop := min(len(s), i+decodeRun)
+		next := skipASCIIWhitespace(s, i, stop)
+		if next < stop || next == len(s) {
+			return next
+		}
+		i = next
+		cx.Poll()
 	}
 	return i
 }
@@ -107,13 +122,16 @@ func decodeChunk(dst []byte, chunk []int, strict bool) ([]byte, bool) {
 // interruption.
 const decodeRun = 1 << 16
 
+// maxInitialDecodeCap caps the upfront output slice allocation before decoding validates input.
+const maxInitialDecodeCap = decodeRun
+
 // fromBase64 implements FromBase64 for the string s, which may contain any bytes of WTF-8.
 func fromBase64(cx *engine.ExecutionContext, s wtf8.String, url bool, lastChunkHandling wtf8.String, maxLength int) decodeResult {
 	var r decodeResult
 	if maxLength == 0 {
 		return r
 	}
-	r.bytes = make([]byte, 0, min(maxLength, len(s)/4*3+3))
+	r.bytes = make([]byte, 0, min(maxLength, len(s)/4*3+3, maxInitialDecodeCap))
 	values := &base64Values
 	if url {
 		values = &base64URLValues
@@ -123,7 +141,7 @@ func fromBase64(cx *engine.ExecutionContext, s wtf8.String, url bool, lastChunkH
 	var i int
 	for {
 		var done bool
-		i, chunk, done = fromBase64Run(s, i, i+decodeRun, values, lastChunkHandling, maxLength, &r, chunk)
+		i, chunk, done = fromBase64Run(cx, s, i, i+decodeRun, values, lastChunkHandling, maxLength, &r, chunk)
 		if done {
 			return r
 		}
@@ -134,7 +152,7 @@ func fromBase64(cx *engine.ExecutionContext, s wtf8.String, url bool, lastChunkH
 // fromBase64Run is fromBase64 from the index i, with the chunk of values read so far, up to about
 // the index stop. It returns where it stopped and the chunk then, and reports whether r is the
 // result.
-func fromBase64Run(s wtf8.String, i, stop int, values *[256]int8, lastChunkHandling wtf8.String, maxLength int, r *decodeResult, chunk []int) (int, []int, bool) {
+func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, values *[256]int8, lastChunkHandling wtf8.String, maxLength int, r *decodeResult, chunk []int) (int, []int, bool) {
 	for {
 		if i >= stop {
 			return i, chunk, false
@@ -156,7 +174,10 @@ func fromBase64Run(s wtf8.String, i, stop int, values *[256]int8, lastChunkHandl
 				return i, chunk, true
 			}
 		}
-		i = skipASCIIWhitespace(s, i)
+		i = skipASCIIWhitespace(s, i, stop)
+		if i >= stop && i < len(s) {
+			return i, chunk, false
+		}
 		if i == len(s) {
 			if len(chunk) > 0 {
 				switch lastChunkHandling {
@@ -183,7 +204,7 @@ func fromBase64Run(s wtf8.String, i, stop int, values *[256]int8, lastChunkHandl
 				r.err = "unexpected padding in the base64 string"
 				return i, chunk, true
 			}
-			i = skipASCIIWhitespace(s, i)
+			i = skipASCIIWhitespacePolled(cx, s, i)
 			if len(chunk) == 2 {
 				if i == len(s) {
 					if lastChunkHandling == "stop-before-partial" {
@@ -193,7 +214,7 @@ func fromBase64Run(s wtf8.String, i, stop int, values *[256]int8, lastChunkHandl
 					return i, chunk, true
 				}
 				if s[i] == '=' {
-					i = skipASCIIWhitespace(s, i+1)
+					i = skipASCIIWhitespacePolled(cx, s, i+1)
 				}
 			}
 			if i < len(s) {
@@ -230,20 +251,44 @@ func fromBase64Run(s wtf8.String, i, stop int, values *[256]int8, lastChunkHandl
 	}
 }
 
-// fromHex implements FromHex for the string s.
-func fromHex(cx *engine.ExecutionContext, s wtf8.String, maxLength int) decodeResult {
-	var r decodeResult
-	length := len(s)
-	if !wtf8.IsASCII(s) {
-		length = wtf8.Len(s)
+// stringUTF16LenPolled returns the UTF-16 code unit length of sVal, polling cx periodically for
+// long strings whose ASCII status is not yet cached.
+func stringUTF16LenPolled(cx *engine.ExecutionContext, sVal storage.Value) int {
+	s := sVal.Str()
+	if len(s) <= decodeRun {
+		return sVal.StringLength()
 	}
-	if length%2 != 0 {
+	var n int
+	for i := 0; i < len(s); {
+		if i > 0 {
+			cx.Poll()
+		}
+		end := min(len(s), i+decodeRun)
+		for end < len(s) && s[end]&0xC0 == 0x80 {
+			end++
+		}
+		chunk := s[i:end]
+		if wtf8.IsASCII(chunk) {
+			n += len(chunk)
+		} else {
+			n += wtf8.Len(chunk)
+		}
+		i = end
+	}
+	return n
+}
+
+// fromHex implements FromHex for the string value sVal.
+func fromHex(cx *engine.ExecutionContext, sVal storage.Value, maxLength int) decodeResult {
+	var r decodeResult
+	if stringUTF16LenPolled(cx, sVal)%2 != 0 {
 		r.err = "the hex string has an odd length"
 		return r
 	}
+	s := sVal.Str()
 	// A character that is not ASCII starts within the first len(s)/2 pairs of bytes, and none
 	// of its bytes is a digit.
-	r.bytes = make([]byte, 0, min(maxLength, len(s)/2))
+	r.bytes = make([]byte, 0, min(maxLength, len(s)/2, maxInitialDecodeCap))
 	for r.read < len(s) && len(r.bytes) < maxLength && r.err == "" {
 		if r.read > 0 {
 			cx.Poll()
@@ -321,12 +366,16 @@ func uint8ArrayBytes(cx *engine.ExecutionContext, t *storage.TypedArray, what st
 	return elementsOf(t)
 }
 
-func encodedStringArg(cx *engine.ExecutionContext, args []storage.Value) wtf8.String {
+func encodedStringValueArg(cx *engine.ExecutionContext, args []storage.Value) storage.Value {
 	s := arg(args, 0)
 	if !s.IsString() {
 		cx.ThrowTypeError("the argument must be a string")
 	}
-	return s.Str()
+	return s
+}
+
+func encodedStringArg(cx *engine.ExecutionContext, args []storage.Value) wtf8.String {
+	return encodedStringValueArg(cx, args).Str()
 }
 
 func base64DecodeOptions(cx *engine.ExecutionContext, options storage.Value) (bool, wtf8.String) {
@@ -391,7 +440,7 @@ func uint8ArrayFromBase64(cx *engine.ExecutionContext, this storage.Value, args 
 }
 
 func uint8ArrayFromHex(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	r := fromHex(cx, encodedStringArg(cx, args), math.MaxInt)
+	r := fromHex(cx, encodedStringValueArg(cx, args), math.MaxInt)
 	if r.err != "" {
 		cx.ThrowSyntaxError(r.err)
 	}
@@ -409,7 +458,7 @@ func uint8ArraySetFromBase64(cx *engine.ExecutionContext, this storage.Value, ar
 
 func uint8ArraySetFromHex(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	t := thisUint8Array(cx, this, true, "setFromHex")
-	s := encodedStringArg(cx, args)
+	s := encodedStringValueArg(cx, args)
 	n, ok := t.Length()
 	requireUint8ArrayInBounds(cx, ok, "setFromHex")
 	return storeDecodeResult(cx, t, fromHex(cx, s, n))

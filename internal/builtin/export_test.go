@@ -3,7 +3,23 @@
 
 package builtin
 
-import "github.com/hajimehoshi/ekuma/internal/storage"
+import (
+	"math"
+
+	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
+
+const MaxInitialDecodeCap = maxInitialDecodeCap
+
+func FromBase64CapForTest(cx *engine.ExecutionContext, s wtf8.String) int {
+	return cap(fromBase64(cx, s, false, "loose", math.MaxInt).bytes)
+}
+
+func FromHexCapForTest(cx *engine.ExecutionContext, sVal storage.Value) int {
+	return cap(fromHex(cx, sVal, math.MaxInt).bytes)
+}
 
 var (
 	AppendStringPart        = appendStringPart
