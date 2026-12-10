@@ -41,7 +41,7 @@ func TestDateFormatAndRangeInvariants(t *testing.T) {
 			nu := locale.NumberingSystemOf(locale.DataLocale(l))
 			defHC, _, _ := date.HourCycles(l)
 			for _, c := range compSets {
-				f := date.NewFormat(l, cal, defHC, c)
+				f := date.NewFormat(l, cal, defHC, nu, c)
 				fm := date.NewFormatter(f, nu, temporal.UTC)
 
 				// Same-instant FormatRange must collapse to "shared" matching Format.
@@ -89,7 +89,7 @@ func TestDateFormatRangeExtendsYearBeforeEra(t *testing.T) {
 	// Regression test: when a day-only skeleton extends through month -> year -> era,
 	// setSeparate must propagate the year-extended skeleton to calEra so cross-era ranges
 	// include month, year, and era instead of falling back to day-only ("31 – 19").
-	f := date.NewFormat("en-US", "gregory", "h12", date.Components{Day: "numeric"})
+	f := date.NewFormat("en-US", "gregory", "h12", "latn", date.Components{Day: "numeric"})
 	fm := date.NewFormatter(f, "latn", temporal.UTC)
 	parts := fm.FormatRange(-2208988800000, -8640000000000000, false)
 	var b strings.Builder
@@ -130,7 +130,7 @@ func TestDateNegativeYearNoLeadingZeroBeforeMinus(t *testing.T) {
 		{"en-US", "iso8601", "latn", msYearNeg100},
 	} {
 		for _, yopt := range []string{"numeric", "2-digit"} {
-			f := date.NewFormat(tc.locale, tc.cal, "h23", date.Components{Year: yopt, Month: "2-digit", Day: "2-digit"})
+			f := date.NewFormat(tc.locale, tc.cal, "h23", tc.nu, date.Components{Year: yopt, Month: "2-digit", Day: "2-digit"})
 			fm := date.NewFormatter(f, tc.nu, temporal.UTC)
 			for _, p := range fm.Format(tc.ts, false) {
 				if p.Type != "year" {
@@ -219,7 +219,7 @@ func FuzzDateFormat(f *testing.F) {
 		}
 		defHC, _, _ := date.HourCycles(l)
 		nu := locale.NumberingSystemOf(locale.DataLocale(l))
-		fmtObj := date.NewFormat(l, cal, defHC, c)
+		fmtObj := date.NewFormat(l, cal, defHC, nu, c)
 		fm := date.NewFormatter(fmtObj, nu, temporal.UTC)
 		if len(fm.Format(x, false)) == 0 {
 			t.Fatalf("%s/%s: empty Format", l, cal)
@@ -231,7 +231,7 @@ func FuzzDateFormat(f *testing.F) {
 }
 
 func BenchmarkDateFormat(b *testing.B) {
-	f := date.NewFormat("en-US", "gregory", "h12", date.Components{
+	f := date.NewFormat("en-US", "gregory", "h12", "latn", date.Components{
 		Year:   "numeric",
 		Month:  "long",
 		Day:    "numeric",
@@ -246,7 +246,7 @@ func BenchmarkDateFormat(b *testing.B) {
 }
 
 func BenchmarkDateFormatRange(b *testing.B) {
-	f := date.NewFormat("en-US", "gregory", "h12", date.Components{
+	f := date.NewFormat("en-US", "gregory", "h12", "latn", date.Components{
 		Year:   "numeric",
 		Month:  "short",
 		Day:    "numeric",
@@ -272,7 +272,7 @@ func BenchmarkDateNewFormatAndRangeInit(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		f := date.NewFormat("en-US", "gregory", "h12", c)
+		f := date.NewFormat("en-US", "gregory", "h12", "latn", c)
 		fm := date.NewFormatter(f, "latn", temporal.UTC)
 		_ = fm.FormatRange(1704067200000, 1710460800000, false)
 	}

@@ -264,7 +264,7 @@ func (s *zoneSuite) fullDateTime(block intervalSource) {
 		r := block.from(tc.marker)
 		want := intervalString(s.t, r.lines[0])
 		hc, _, _ := date.HourCycles(tc.locale)
-		f := date.NewStyleFormat(tc.locale, "gregory", hc, "full", "full")
+		f := date.NewStyleFormat(tc.locale, "gregory", hc, "latn", "full", "full")
 		s.executed++
 		if got := date.NewFormatter(f, "latn", tz).FormatLocaleText(instant.UnixMilli()); got != want {
 			s.t.Errorf("%s:%d: %s %s %s %v: got %q, want %q", s.path, r.line, tc.locale, zone, instant, options, got, want)

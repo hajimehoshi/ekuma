@@ -194,6 +194,7 @@ type formatCacheKey struct {
 	locale string
 	cal    string
 	hc     string
+	nu     string
 	comp   Components
 }
 
@@ -201,6 +202,7 @@ type styleFormatCacheKey struct {
 	locale    string
 	cal       string
 	hc        string
+	nu        string
 	dateStyle string
 	timeStyle string
 }
@@ -245,19 +247,24 @@ func storeStyleFormatCache(k styleFormatCacheKey, f *Format) {
 	styleFormatCache[k] = f
 }
 
-// NewFormat returns the format for the components c in the available locale l, whose Unicode
-// extension keywords apply, and the calendar cal, with the hour cycle hc.
-func NewFormat(l, cal, hc string, c Components) *Format {
+// NewFormat returns the format for the components c in the available locale l, calendar cal,
+// hour cycle hc, and numbering system nu.
+func NewFormat(l, cal, hc, nu string, c Components) *Format {
 	k := formatCacheKey{
 		locale: l,
 		cal:    cal,
 		hc:     hc,
+		nu:     nu,
 		comp:   c,
 	}
 	if f, ok := lookupFormatCache(k); ok {
 		return f
 	}
-	f := newFormatForTag(parseLocale(l), cal, hc, c)
+	t := parseLocale(l)
+	if nu != "" {
+		t = t.WithKeyword("nu", nu)
+	}
+	f := newFormatForTag(t, cal, hc, c)
 	storeFormatCache(k, f)
 	return f
 }
@@ -302,14 +309,14 @@ func styleLetter(s string) string {
 	return "s"
 }
 
-// NewStyleFormat returns the format for the date style dateStyle and the time style
-// timeStyle, either of which may be empty, in the available locale l and the calendar cal,
-// with the hour cycle hc.
-func NewStyleFormat(l, cal, hc, dateStyle, timeStyle string) *Format {
+// NewStyleFormat returns the format for dateStyle and timeStyle (either may be empty) in the
+// available locale l, calendar cal, hour cycle hc, and numbering system nu.
+func NewStyleFormat(l, cal, hc, nu, dateStyle, timeStyle string) *Format {
 	k := styleFormatCacheKey{
 		locale:    l,
 		cal:       cal,
 		hc:        hc,
+		nu:        nu,
 		dateStyle: dateStyle,
 		timeStyle: timeStyle,
 	}
@@ -317,6 +324,9 @@ func NewStyleFormat(l, cal, hc, dateStyle, timeStyle string) *Format {
 		return f
 	}
 	t := parseLocale(l)
+	if nu != "" {
+		t = t.WithKeyword("nu", nu)
+	}
 	g := generatorFor(t, cal)
 	d := g.data
 	var p pattern

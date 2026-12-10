@@ -102,7 +102,7 @@ func TestPatterns(t *testing.T) {
 			want: "h a vvvv",
 		},
 	} {
-		if got := date.NewFormat(tc.locale, "gregory", tc.hc, tc.c).Pattern(); got != tc.want {
+		if got := date.NewFormat(tc.locale, "gregory", tc.hc, "", tc.c).Pattern(); got != tc.want {
 			t.Errorf("%s %s %+v: got %q, want %q", tc.locale, tc.hc, tc.c, got, tc.want)
 		}
 	}
@@ -127,7 +127,7 @@ func TestStylePatterns(t *testing.T) {
 			want:      "HH:mm:ss z",
 		},
 	} {
-		if got := date.NewStyleFormat("en-US", "gregory", tc.hc, tc.dateStyle, tc.timeStyle).Pattern(); got != tc.want {
+		if got := date.NewStyleFormat("en-US", "gregory", tc.hc, "", tc.dateStyle, tc.timeStyle).Pattern(); got != tc.want {
 			t.Errorf("%s %s %s: got %q, want %q", tc.hc, tc.dateStyle, tc.timeStyle, got, tc.want)
 		}
 	}
@@ -148,7 +148,7 @@ func TestISO8601DateTimeStyle(t *testing.T) {
 			want:   "y MMMM d, EEEE HH:mm",
 		},
 	} {
-		f := date.NewStyleFormat(tc.locale, "iso8601", "h23", "full", "short")
+		f := date.NewStyleFormat(tc.locale, "iso8601", "h23", "", "full", "short")
 		if got := f.Pattern(); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.locale, got, tc.want)
 		}
@@ -191,7 +191,7 @@ func TestTimeZoneNames(t *testing.T) {
 		{"en-US", "Europe/London", "shortGeneric", "United Kingdom Time"},
 		{"en-US", "UTC", "long", "Coordinated Universal Time"},
 	} {
-		f := date.NewFormat(tc.locale, "gregory", "h23", date.Components{TimeZoneName: tc.name})
+		f := date.NewFormat(tc.locale, "gregory", "h23", "latn", date.Components{TimeZoneName: tc.name})
 		parts := date.NewFormatter(f, "latn", zone(t, tc.zone)).Format(winter, false)
 		var got string
 		for _, p := range parts {
@@ -233,7 +233,7 @@ func TestTimeZoneNameAtInstant(t *testing.T) {
 			want: "Irish Standard Time",
 		},
 	} {
-		f := date.NewFormat("en", "gregory", "h23", date.Components{
+		f := date.NewFormat("en", "gregory", "h23", "latn", date.Components{
 			TimeZoneName: tc.name,
 		})
 		got := join(date.NewFormatter(f, "latn", zone(t, tc.zone)).Format(tc.at.UnixMilli(), false))
@@ -307,7 +307,7 @@ func TestFormat(t *testing.T) {
 			want: "44 BC",
 		},
 	} {
-		f := date.NewFormat(tc.locale, "gregory", "h12", tc.c)
+		f := date.NewFormat(tc.locale, "gregory", "h12", tc.nu, tc.c)
 		if got := join(date.NewFormatter(f, tc.nu, temporal.UTC).Format(tc.t, false)); got != tc.want {
 			t.Errorf("%s %+v: got %q, want %q", tc.locale, tc.c, got, tc.want)
 		}
@@ -438,7 +438,7 @@ func TestCalendarFormat(t *testing.T) {
 			want: "1850 AD",
 		},
 	} {
-		f := date.NewFormat(tc.locale, tc.cal, "h12", tc.c)
+		f := date.NewFormat(tc.locale, tc.cal, "h12", "latn", tc.c)
 		if got := join(date.NewFormatter(f, "latn", temporal.UTC).Format(tc.t, false)); got != tc.want {
 			t.Errorf("%s %s %+v: got %q, want %q", tc.locale, tc.cal, tc.c, got, tc.want)
 		}
@@ -519,7 +519,7 @@ func TestFormatRange(t *testing.T) {
 			want: "1/2019",
 		},
 	} {
-		f := date.NewFormat(tc.locale, "gregory", "h12", tc.c)
+		f := date.NewFormat(tc.locale, "gregory", "h12", "latn", tc.c)
 		var b strings.Builder
 		src := "shared"
 		for _, p := range date.NewFormatter(f, "latn", temporal.UTC).FormatRange(tc.x, tc.y, false) {
@@ -663,7 +663,7 @@ func TestNegativeYearsAndMinusSign(t *testing.T) {
 			want:   "−501(ji-hai)",
 		},
 	} {
-		f := date.NewFormat(tc.locale, tc.cal, "h23", tc.c)
+		f := date.NewFormat(tc.locale, tc.cal, "h23", tc.nu, tc.c)
 		if got := join(date.NewFormatter(f, tc.nu, temporal.UTC).Format(tc.t, false)); got != tc.want {
 			t.Errorf("%s %s %s %+v: got %q, want %q", tc.locale, tc.cal, tc.nu, tc.c, got, tc.want)
 		}
@@ -797,7 +797,7 @@ func TestFormatRangeResolvedPattern(t *testing.T) {
 			want:   "2024/1/5 – 2025/3/9",
 		},
 	} {
-		f := date.NewFormat(tc.locale, tc.cal, "h23", tc.c)
+		f := date.NewFormat(tc.locale, tc.cal, "h23", "latn", tc.c)
 		if got := joinRange(date.NewFormatter(f, "latn", temporal.UTC).FormatRange(tc.x, tc.y, false)); got != tc.want {
 			t.Errorf("%s %s %+v: got %q, want %q", tc.locale, tc.cal, tc.c, got, tc.want)
 		}
@@ -818,7 +818,7 @@ func TestLocalizedGMTOffset(t *testing.T) {
 		{"am", "longOffset", "ጂ ኤም ቲ-004430"},
 		{"am", "shortOffset", "ጂ ኤም ቲ-04430"},
 	} {
-		f := date.NewFormat(tc.locale, "gregory", "h23", date.Components{
+		f := date.NewFormat(tc.locale, "gregory", "h23", "latn", date.Components{
 			Hour:         "numeric",
 			TimeZoneName: tc.name,
 		})
@@ -863,7 +863,7 @@ func TestZeroOffsetTimeZoneNames(t *testing.T) {
 		{"en-US", tzPlus0530, "shortGeneric", "GMT+5:30"},
 		{"en-US", tzPlus0530, "longGeneric", "GMT+05:30"},
 	} {
-		f := date.NewFormat(tc.locale, "gregory", "h23", date.Components{
+		f := date.NewFormat(tc.locale, "gregory", "h23", "latn", date.Components{
 			Year:         "numeric",
 			Month:        "numeric",
 			Day:          "numeric",
@@ -885,7 +885,7 @@ func TestJapanesePreMeijiYear(t *testing.T) {
 	day := func(y, m, d int) int64 {
 		return time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC).UnixMilli()
 	}
-	f := date.NewStyleFormat("ja-JP", "japanese", "h23", "long", "")
+	f := date.NewStyleFormat("ja-JP", "japanese", "h23", "latn", "long", "")
 	fm := date.NewFormatter(f, "latn", temporal.UTC)
 	for _, tc := range []struct {
 		t        int64
@@ -917,7 +917,7 @@ func TestJapanesePreMeijiYear(t *testing.T) {
 func BenchmarkDateNewFormatterAndZoneName(b *testing.B) {
 	epoch := time.Date(2024, 7, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
 	ny := zone(b, "America/New_York")
-	fNoB := date.NewFormat("en-US", "gregory", "h12", date.Components{
+	fNoB := date.NewFormat("en-US", "gregory", "h12", "latn", date.Components{
 		Year:  "numeric",
 		Month: "long",
 		Day:   "numeric",
@@ -932,7 +932,7 @@ func BenchmarkDateNewFormatterAndZoneName(b *testing.B) {
 		}
 	})
 	b.Run("FormatTimeZoneName", func(b *testing.B) {
-		fTZ := date.NewFormat("en-US", "gregory", "h23", date.Components{
+		fTZ := date.NewFormat("en-US", "gregory", "h23", "latn", date.Components{
 			Hour:         "numeric",
 			TimeZoneName: "long",
 		})
@@ -951,7 +951,7 @@ func BenchmarkDateFormatGMT(b *testing.B) {
 	ny := zone(b, "America/New_York")
 	for _, style := range []string{"longOffset", "shortOffset"} {
 		b.Run(style, func(b *testing.B) {
-			fTZ := date.NewFormat("en-US", "gregory", "h23", date.Components{
+			fTZ := date.NewFormat("en-US", "gregory", "h23", "latn", date.Components{
 				Hour:         "numeric",
 				TimeZoneName: style,
 			})
