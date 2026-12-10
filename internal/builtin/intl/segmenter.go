@@ -368,7 +368,7 @@ func (d *segmentsData) segmentDataFromWindow(cx *engine.ExecutionContext, w *seg
 		storage.NamedKey(cx.Intern("index")),
 		storage.NamedKey(cx.Intern("input")),
 	}
-	vals := [4]storage.Value{cx.SliceString(d.str, seg), storage.Number(index), d.str}
+	vals := [4]storage.Value{cx.NewString(seg), storage.Number(index), d.str}
 	propertyCount := 3
 	if d.segmenter.granularity == "word" {
 		keys[3] = storage.NamedKey(cx.Intern("isWordLike"))
