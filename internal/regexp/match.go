@@ -1079,9 +1079,9 @@ func (m *Matcher) run(prog *program, pos int) bool {
 				pos2, ok = m.starLong(in, pc, pos, uni)
 			} else {
 				pos2, ok = m.star(in, pc, s, pos, uni)
-			}
-			if pos2-pos > quickScan {
-				m.steps -= pos2 - pos
+				if pos2-pos > quickScan {
+					m.steps -= pos2 - pos
+				}
 			}
 			if !ok {
 				goto fail
@@ -1389,12 +1389,14 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				var pos2 int
 				var ok bool
 				if len(s)-pos > scanChunk {
+					m.steps = steps
 					pos2, ok = m.starLong(in, pc, pos, uni)
+					steps = m.steps
 				} else {
 					pos2, ok = m.star(in, pc, s, pos, uni)
-				}
-				if pos2-pos > quickScan {
-					steps -= pos2 - pos
+					if pos2-pos > quickScan {
+						steps -= pos2 - pos
+					}
 				}
 				if !ok {
 					goto fail
@@ -1517,8 +1519,9 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				}
 				pc, pos = nextPC, nextPos
 			}
-			if m.steps--; m.steps <= 0 {
+			if steps--; steps <= 0 {
 				m.poll()
+				steps = m.steps
 			}
 			break
 		}
@@ -1745,8 +1748,13 @@ func (m *Matcher) starLong(in *inst, pc, pos int, uni bool) (int, bool) {
 		return m.starCounted(in, pc, pos, uni)
 	}
 	if in.y != unbounded || !in.greedy {
-		return m.star(in, pc, s, pos, uni)
+		pos2, ok := m.star(in, pc, s, pos, uni)
+		if pos2-pos > quickScan {
+			m.steps -= pos2 - pos
+		}
+		return pos2, ok
 	}
+	lastStart := pos
 	stop := min(len(s), pos+scanChunk)
 	pos, ok := m.star(in, pc, s[:stop], pos, uni)
 	// Each part has a frame of its own, which gives back the characters of the part.
@@ -1754,8 +1762,12 @@ func (m *Matcher) starLong(in *inst, pc, pos int, uni bool) (int, bool) {
 	rest.x = 0
 	for ok && pos >= stop && pos < len(s) {
 		m.poll()
+		lastStart = pos
 		stop = min(len(s), pos+scanChunk)
 		pos, ok = m.star(&rest, pc, s[:stop], pos, uni)
+	}
+	if pos-lastStart > quickScan {
+		m.steps -= pos - lastStart
 	}
 	return pos, ok
 }

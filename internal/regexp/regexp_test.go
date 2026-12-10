@@ -542,6 +542,114 @@ func TestPollLongScans(t *testing.T) {
 	}
 }
 
+// TestPollASCIIBacktrackAccounting checks that ASCII and non-ASCII backtracking matches share the
+// same step budget and preserve backtrack steps across repeated Match calls.
+func TestPollASCIIBacktrackAccounting(t *testing.T) {
+	re := mustCompile(t, `^(?:a|a)+$`, "")
+	// The trailing non-ASCII character forces the non-ASCII path without changing the instructions
+	// executed before failing at 'x'.
+	asciiInput := wtf8.String(strings.Repeat("a", 10) + "x")
+	nonASCIIInput := wtf8.String(strings.Repeat("a", 10) + "x\u00e9")
+
+	runRepeated := func(input wtf8.String) int {
+		var m regexp.Matcher
+		var p tickPoller
+		for range 20 {
+			if got := re.Match(&m, input, 0, &p); got != nil {
+				t.Fatalf("Match(%q) = %v, want nil", input, got)
+			}
+		}
+		return p.n
+	}
+
+	asciiPolls := runRepeated(asciiInput)
+	nonASCIIPolls := runRepeated(nonASCIIInput)
+	if asciiPolls == 0 {
+		t.Errorf("ASCII repeated backtracking polled 0 times, want > 0")
+	}
+	if asciiPolls != nonASCIIPolls {
+		t.Errorf("repeated backtracking polls: ASCII = %d, non-ASCII = %d", asciiPolls, nonASCIIPolls)
+	}
+}
+
+// TestPollStarLongAccounting checks that starLong does not double-subtract already-polled steps
+// or leave the step budget negative for subsequent instructions and matches.
+func TestPollStarLongAccounting(t *testing.T) {
+	const scanChunk = 1 << 18
+	warmup := mustCompile(t, `^a`, "")
+
+	// Lookaheads keep the match end at 0 so non-ASCII result index conversion does not add
+	// unrelated unit-counting polls.
+	tests := []struct {
+		name      string
+		pattern   wtf8.String
+		inputLen  int
+		wantPolls int
+	}{
+		{
+			name:      "unbounded greedy",
+			pattern:   `^(?=a*)`,
+			inputLen:  scanChunk + 100,
+			wantPolls: 1,
+		},
+		{
+			name:      "starCounted large bound",
+			pattern:   `^(?=a{270000})`,
+			inputLen:  270000,
+			wantPolls: 16,
+		},
+		{
+			name:      "bounded star inside starLong",
+			pattern:   `^(?=a{0,50000})`,
+			inputLen:  scanChunk + 100,
+			wantPolls: 1,
+		},
+	}
+
+	for _, tc := range tests {
+		re := mustCompile(t, tc.pattern, "")
+		for _, mode := range []struct {
+			name   string
+			suffix string
+		}{
+			{
+				name:   "ASCII",
+				suffix: "",
+			},
+			{
+				name:   "non-ASCII",
+				suffix: "\u00e9",
+			},
+		} {
+			t.Run(tc.name+"/"+mode.name, func(t *testing.T) {
+				input := wtf8.String(strings.Repeat("a", tc.inputLen) + mode.suffix)
+				var m regexp.Matcher
+				var p tickPoller
+				warmup.Match(&m, "a", 0, &p)
+				p.n = 0
+
+				got := re.Match(&m, input, 0, &p)
+				if got == nil {
+					t.Fatalf("Match failed, want match")
+				}
+				if p.n != tc.wantPolls {
+					t.Errorf("starLong match polled %d times, want %d", p.n, tc.wantPolls)
+				}
+
+				before := p.n
+				for range 100 {
+					if warmup.Match(&m, "a", 0, &p) == nil {
+						t.Fatalf("follow-up Match failed")
+					}
+				}
+				if p.n != before {
+					t.Errorf("follow-up cheap matches triggered %d spurious polls", p.n-before)
+				}
+			})
+		}
+	}
+}
+
 // TestLongScans checks the matches of loops over many characters.
 func TestLongScans(t *testing.T) {
 	const n = 600000
