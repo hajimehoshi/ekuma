@@ -350,3 +350,54 @@ func TestTailoringCaseLevelRespectsStrength(t *testing.T) {
 		t.Errorf("cu/standard strength 3: Compare(\"a\", \"A\") = 0, want nonzero")
 	}
 }
+
+func TestDiscontiguousContractionPoll(t *testing.T) {
+	c := collate.New("und", "standard", collate.Options{
+		Strength: 3,
+	})
+	// U+0F71 (ccc=129) + U+0F72 (ccc=130) is a root contraction (same as U+0F73 in NFD).
+	// A second U+0F71 (ccc=129) does not block U+0F72 (ccc=130 > 129).
+	if got := c.Compare("\u0F71\u0F71\u0F72", "\u0F73\u0F71"); got != 0 {
+		t.Errorf("discontiguous Tibetan contraction: got %d, want 0", got)
+	}
+
+	type stopSignal struct{}
+	for _, tc := range []struct {
+		name string
+		a    wtf8.String
+	}{
+		{
+			name: "repeated_0F71",
+			a:    wtf8.String(strings.Repeat("\u0F71", 300_000)),
+		},
+		{
+			name: "repeated_0F71_0F72",
+			a:    wtf8.String(strings.Repeat("\u0F71", 100_000) + strings.Repeat("\u0F72", 100_000)),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var polls int
+			var stopped bool
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						if _, ok := r.(stopSignal); ok {
+							stopped = true
+							return
+						}
+						panic(r)
+					}
+				}()
+				c.ComparePolled(tc.a, "a", func() {
+					polls++
+					if polls >= 50 {
+						panic(stopSignal{})
+					}
+				})
+			}()
+			if !stopped {
+				t.Errorf("%s: ComparePolled did not stop on poll (polls=%d)", tc.name, polls)
+			}
+		})
+	}
+}
