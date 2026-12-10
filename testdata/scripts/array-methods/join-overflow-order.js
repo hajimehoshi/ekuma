@@ -57,3 +57,38 @@ description: "Array.prototype.join throws RangeError at the overflow point witho
 	assert.sameValue(caught instanceof RangeError, true, "sparse join throws RangeError");
 	assert.sameValue(log.length, 0, "toString past overflow is not called");
 }
+
+// Reconfigured dense array with own getter at index 1 that shrinks later elements.
+{
+	const big = "x".repeat(1 << 20);
+	const a = new Array(1025).fill(big);
+	let getterCalled = false;
+	Object.defineProperty(a, 1, {
+		get() {
+			getterCalled = true;
+			a.fill("", 2);
+			return "ok";
+		},
+	});
+	const res = a.join("");
+	assert.sameValue(getterCalled, true, "own sparse getter at index 1 is invoked");
+	assert.sameValue(res.length, (1 << 20) + 2, "join succeeds after getter shrinks later elements");
+	assert.sameValue(res.endsWith("ok"), true, "join includes getter return value");
+}
+
+// Reconfigured dense array with non-writable Symbol at index 1 throws TypeError, not RangeError.
+{
+	const big = "x".repeat(1 << 20);
+	const a = new Array(1025).fill(big);
+	Object.defineProperty(a, 1, {
+		value: Symbol("s"),
+		writable: false,
+	});
+	let caught = null;
+	try {
+		a.join("");
+	} catch (e) {
+		caught = e;
+	}
+	assert.sameValue(caught instanceof TypeError, true, "non-writable Symbol at index 1 throws TypeError");
+}

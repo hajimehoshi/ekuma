@@ -1817,7 +1817,7 @@ func minJoinedStringBytes(v Value) int {
 
 // JoinWouldOverflowFrom is quiet.Context.JoinWouldOverflowFrom.
 func (r *RealmPart) JoinWouldOverflowFrom(o *Object, length, start, written int64, sep wtf8.String) bool {
-	if o.kind != KindArray || int64(o.length) != length || int64(o.ElemCount()) != length || o.isPacked() || start < 0 || start >= length {
+	if o.kind != KindArray || o.flags&ObjSparse != 0 || int64(o.length) != length || int64(o.ElemCount()) != length || o.isPacked() || start < 0 || start >= length {
 		return false
 	}
 	return r.joinWouldOverflowFrom(o, int(start), written, sep)
