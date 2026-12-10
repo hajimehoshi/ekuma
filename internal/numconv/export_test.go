@@ -49,3 +49,13 @@ func NumberToRadixStringRef(n float64, radix int) wtf8.String {
 	}
 	return wtf8.String(digits[:point] + "." + digits[point:])
 }
+
+// Pow2BitLenExceeds exports pow2BitLenExceeds for testing.
+func Pow2BitLenExceeds(n, k, lead, maxBits int) bool {
+	return pow2BitLenExceeds(n, k, lead, maxBits)
+}
+
+// Pow2WordCount exports pow2WordCount for testing.
+func Pow2WordCount(digitLen, shift, wordBits int, maxInt uint64) (int, bool) {
+	return pow2WordCount(digitLen, shift, wordBits, maxInt)
+}

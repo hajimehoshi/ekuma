@@ -27,7 +27,11 @@ func ParseBigInt(s string, radix int, poll func()) (*big.Int, bool) {
 		return nil, false
 	}
 	if bits.OnesCount(uint(radix)) == 1 {
-		return parsePow2Digits(s, bits.TrailingZeros(uint(radix)), poll), true
+		z := parsePow2Digits(s, bits.TrailingZeros(uint(radix)), poll)
+		if z == nil {
+			return nil, false
+		}
+		return z, true
 	}
 	if radix == 10 && len(s) <= 18 {
 		var u uint64
@@ -61,10 +65,33 @@ func validDigits(s string, radix int, poll func()) bool {
 	return true
 }
 
+// pow2WordCount returns the number of words of width wordBits needed to represent digitLen
+// base-(2^shift) digits, or false if the slice length would exceed maxInt bytes / wordBytes.
+func pow2WordCount(digitLen, shift, wordBits int, maxInt uint64) (int, bool) {
+	if digitLen <= 0 {
+		return 0, true
+	}
+	totalBits := uint64(digitLen)*uint64(shift) + uint64(wordBits) - 1
+	words := totalBits / uint64(wordBits)
+	maxWords := maxInt / uint64(wordBits/8)
+	if words > maxWords {
+		return 0, false
+	}
+	return int(words), true
+}
+
 // parsePow2Digits returns the integer that the valid digits s denote in the radix 2 to the
-// power shift.
+// power shift, or nil if the result cannot fit in a []big.Word slice.
 func parsePow2Digits(s string, shift int, poll func()) *big.Int {
-	words := make([]big.Word, (len(s)*shift+bits.UintSize-1)/bits.UintSize)
+	s = s[skipZeros(s, 0, poll):]
+	if s == "" {
+		return new(big.Int)
+	}
+	wordCount, ok := pow2WordCount(len(s), shift, bits.UintSize, uint64(math.MaxInt))
+	if !ok {
+		return nil
+	}
+	words := make([]big.Word, wordCount)
 	var w big.Word
 	var n, wi int
 	for i := len(s) - 1; i >= 0; i-- {
