@@ -2828,3 +2828,67 @@ func TestImportSourceLoadAndLink(t *testing.T) {
 		}
 	})
 }
+
+func TestImportDeferMicrotaskOrder(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("SyncModules", func(t *testing.T) {
+		var vm ekuma.VM
+		newMemoryModules(&vm, map[string]string{
+			"sync1": `globalThis.sync1Evaluated = true; export const a = 1;`,
+			"sync2": `globalThis.sync2Evaluated = true; export const b = 2;`,
+		})
+
+		if _, err := runScript(ctx, &vm, "main.js", `
+			globalThis.log = [];
+			import("sync2").then(() => log.push("import"));
+			import.defer("sync1").then(() => log.push("defer"));
+			Promise.resolve()
+				.then(() => log.push("t1"))
+				.then(() => log.push("t2"))
+				.then(() => log.push("t3"));
+		`); err != nil {
+			t.Fatal(err)
+		}
+
+		got := run(t, &vm, `log.join(",")`)
+		want := "t1,defer,t2,import,t3"
+		if got != want {
+			t.Errorf("microtask order = %q, want %q", got, want)
+		}
+		if got := run(t, &vm, `Boolean(globalThis.sync1Evaluated) + "," + Boolean(globalThis.sync2Evaluated)`); got != "false,true" {
+			t.Errorf("evaluated flags = %q, want %q", got, "false,true")
+		}
+	})
+
+	t.Run("TLADependentModule", func(t *testing.T) {
+		var vm ekuma.VM
+		newMemoryModules(&vm, map[string]string{
+			"tla":      `await Promise.resolve(); log.push("tla-body"); export const x = 7;`,
+			"with_tla": `import { x } from "tla"; log.push("with_tla-body"); export const v = x + 1;`,
+			"sync":     `export const s = 1;`,
+		})
+
+		if _, err := runScript(ctx, &vm, "main.js", `
+			globalThis.log = [];
+			import.defer("with_tla").then(ns => {
+				log.push("defer-settled");
+				log.push("v=" + ns.v);
+			});
+			import("sync").then(() => log.push("import-sync"));
+			Promise.resolve()
+				.then(() => log.push("t1"))
+				.then(() => log.push("t2"));
+		`); err != nil {
+			t.Fatal(err)
+		}
+
+		got := run(t, &vm, `log.join(",")`)
+		// t1 runs at tick 1; tla resumes at tick 2 before t2; import-sync settles at tick 3
+		// before defer-settled, and with_tla-body runs only when ns.v is read.
+		want := "t1,tla-body,t2,import-sync,defer-settled,with_tla-body,v=8"
+		if got != want {
+			t.Errorf("microtask order = %q, want %q", got, want)
+		}
+	})
+}

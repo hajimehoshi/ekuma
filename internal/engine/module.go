@@ -1290,7 +1290,19 @@ func (cx *ExecutionContext) continueDynamicImport(c *PromiseCapability, m *Modul
 		}
 		var p storage.Value
 		if phase == bytecode.PhaseDefer {
-			p = cx.evaluateAll(m.asyncTransitiveDependencies())
+			deps := m.asyncTransitiveDependencies()
+			if len(deps) == 0 {
+				var ns *storage.Object
+				if !cx.protect(func() {
+					ns = cx.deferredModuleNamespace(m)
+				}) {
+					cx.RejectCapability(c, cx.takeThrown())
+					return
+				}
+				cx.ResolveCapability(c, storage.RawObjectValue(ns))
+				return
+			}
+			p = cx.evaluateAll(deps)
 		} else {
 			p = cx.evaluateModule(m)
 		}
