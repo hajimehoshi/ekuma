@@ -161,7 +161,7 @@ func relativeTimeFormatFormat(cx *engine.ExecutionContext, this storage.Value, a
 	for _, p := range rtf.partitionArgs(cx, args) {
 		b.WriteString(p.value)
 	}
-	return cx.NewString(wtf8.String(b.String()))
+	return newString(cx, b.String())
 }
 
 func relativeTimeFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -186,8 +186,11 @@ func unitPartsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ, v
 		storage.NamedKey(cx.Intern("unit")),
 	}
 	vals := make([]storage.Value, n)
+	var p engine.Pacer
 	for i := range n {
+		p.Step(cx)
 		typ, value, unit := part(i)
+		checkStringLength(cx, len(value))
 		props := [3]storage.Value{cx.NewString(wtf8.String(typ)), cx.NewString(wtf8.String(value))}
 		propertyCount := 2
 		if unit != "" {

@@ -374,6 +374,7 @@ func partsArray[S ~string](cx *engine.ExecutionContext, n int, part func(i int) 
 	for i := range n {
 		p.Step(cx)
 		typ, value, source := part(i)
+		checkStringLength(cx, len(value))
 		props := [3]storage.Value{cx.NewString(wtf8.String(typ)), cx.NewString(wtf8.String(value))}
 		propertyCount := 2
 		if source != "" {

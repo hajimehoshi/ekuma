@@ -76,12 +76,13 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, code string) storage
 	var ok bool
 	switch dn.typ {
 	case "language":
-		t, valid := locale.Parse(code)
+		t, valid := locale.ParsePolled(code, cx.Poll)
 		if !valid || t.HasUnicode || t.HasTransformed || len(t.Others) > 0 || t.PrivateUse != "" {
 			invalid()
 		}
 		ct := t.CanonicalizePolled(cx.Poll)
-		code = ct.String()
+		checkStringLength(cx, ct.StringLen())
+		code = ct.StringPolled(cx.Poll)
 		name, ok = dn.names.Language(ct.LanguageID, dn.languageDisplay == "dialect")
 	case "region":
 		if !isASCII(code) || !localetag.IsRegionSubtag(strings.ToLower(code)) {
@@ -96,8 +97,8 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, code string) storage
 		code = strings.ToUpper(code[:1]) + strings.ToLower(code[1:])
 		name, ok = dn.names.Script(code)
 	case "calendar":
-		c := strings.ToLower(code)
-		if !isASCII(code) || !localetag.IsType(c) {
+		c, okASCII := asciiLower(cx, code)
+		if !okASCII || !localetag.IsTypePolled(c, cx.Poll) {
 			invalid()
 		}
 		code = c
@@ -116,9 +117,9 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, code string) storage
 	}
 	switch {
 	case ok:
-		return cx.NewString(wtf8.String(name))
+		return newString(cx, name)
 	case dn.fallback == "code":
-		return cx.NewString(wtf8.String(code))
+		return newString(cx, code)
 	}
 	return storage.Undefined
 }
