@@ -154,9 +154,6 @@ const (
 	IntrinsicArrayPrototypeToString
 	IntrinsicRegExpPrototypeExec
 	IntrinsicMapPrototypeSet
-	IntrinsicMapPrototypeGet
-	IntrinsicMapPrototypeHas
-	IntrinsicMapPrototypeDelete
 	IntrinsicMapPrototypeEntries
 	IntrinsicMapIteratorPrototypeNext
 	IntrinsicSetPrototypeAdd
@@ -164,9 +161,6 @@ const (
 	IntrinsicSetPrototypeValues
 	IntrinsicSetIteratorPrototypeNext
 	IntrinsicWeakMapPrototypeSet
-	IntrinsicWeakMapPrototypeGet
-	IntrinsicWeakMapPrototypeHas
-	IntrinsicWeakMapPrototypeDelete
 	IntrinsicWeakSetPrototypeAdd
 
 	// The engine calls this function to parse a JSON module when no JSON parser is registered.
@@ -270,7 +264,7 @@ func (i Intrinsic) Family() BuiltinFamily {
 	case i == IntrinsicSetPrototype || i == IntrinsicSetIteratorPrototype ||
 		(IntrinsicSetPrototypeAdd <= i && i <= IntrinsicSetIteratorPrototypeNext):
 		return FamilySet
-	case i == IntrinsicWeakMapPrototype || (IntrinsicWeakMapPrototypeSet <= i && i <= IntrinsicWeakMapPrototypeDelete):
+	case i == IntrinsicWeakMapPrototype || i == IntrinsicWeakMapPrototypeSet:
 		return FamilyWeakMap
 	case i == IntrinsicWeakSetPrototype || i == IntrinsicWeakSetPrototypeAdd:
 		return FamilyWeakSet

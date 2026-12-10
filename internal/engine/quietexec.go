@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
-	"github.com/hajimehoshi/ekuma/internal/collection"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -956,7 +955,15 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 		return storage.Value{}, false, false
 	}
 	if !info.Native().HasFast() {
-		return cx.quietCallIntrinsic(f, this, args, first, argc)
+		if argc == 2 && f == cx.realm.Intrinsic(storage.IntrinsicFunctionPrototypeApply) && !this.IsUndefined() && this.RawObject() == cx.realm.Intrinsic(storage.IntrinsicStringPrototypeConcat) {
+			arg0, arg1 := args[first], args[first+1]
+			if arg0.IsString() && arg1.IsObject() && arg1.RawObject().ElemCount() <= MaxCallArgs {
+				if v, ok := cx.ConcatASCIIStringsFromArray(arg0, arg1.RawObject()); ok {
+					return v, true, false
+				}
+			}
+		}
+		return storage.Value{}, false, false
 	}
 	if info.Realm() != cx.realmPart || info.Extremum() != ExtremumNone ||
 		f == cx.realm.Intrinsic(storage.IntrinsicArrayPrototypePush) || f == cx.realm.Intrinsic(storage.IntrinsicArrayPrototypePop) {
@@ -991,87 +998,6 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 		if k.method2 != nil {
 			result, ok = k.method2(cx.QuietDiscard(discard), this, x, y)
 			return result, ok, !ok
-		}
-	}
-	return storage.Value{}, false, false
-}
-
-func (cx *ExecutionContext) quietCallIntrinsic(f *storage.Object, this storage.Value, args []storage.Value, first, argc int) (result storage.Value, ok, declined bool) {
-	switch argc {
-	case 0:
-		if f == cx.realm.Intrinsic(storage.IntrinsicDateNow) && !cx.realmPart.HasHostClock() {
-			const maxTimeMillis = 8.64e15
-			ms := time.Now().UnixMilli()
-			if ms > maxTimeMillis {
-				ms = maxTimeMillis
-			} else if ms < -maxTimeMillis {
-				ms = -maxTimeMillis
-			}
-			return storage.Number(float64(ms)), true, false
-		}
-	case 1:
-		if this.IsObject() {
-			if this.RawObject().Class() == storage.ClassMap {
-				if t, ok := this.RawObject().ExtState().(*collection.Table); ok {
-					switch f {
-					case cx.realm.Intrinsic(storage.IntrinsicMapPrototypeGet):
-						v, _ := t.Get(args[first])
-						return v, true, false
-					case cx.realm.Intrinsic(storage.IntrinsicMapPrototypeHas):
-						return storage.Bool(t.Has(args[first])), true, false
-					case cx.realm.Intrinsic(storage.IntrinsicMapPrototypeDelete):
-						return storage.Bool(t.Delete(args[first])), true, false
-					}
-				}
-			} else if this.RawObject().Class() == storage.ClassWeakMap {
-				if t, ok := this.RawObject().ExtState().(*storage.WeakTable); ok {
-					k := args[first]
-					switch f {
-					case cx.realm.Intrinsic(storage.IntrinsicWeakMapPrototypeGet):
-						if !k.IsObject() && !cx.realmPart.CanBeHeldWeakly(k) {
-							return storage.Undefined, true, false
-						}
-						v, _ := t.Get(k)
-						return v, true, false
-					case cx.realm.Intrinsic(storage.IntrinsicWeakMapPrototypeHas):
-						if !k.IsObject() && !cx.realmPart.CanBeHeldWeakly(k) {
-							return storage.False, true, false
-						}
-						return storage.Bool(t.Has(k)), true, false
-					case cx.realm.Intrinsic(storage.IntrinsicWeakMapPrototypeDelete):
-						if !k.IsObject() && !cx.realmPart.CanBeHeldWeakly(k) {
-							return storage.False, true, false
-						}
-						return storage.Bool(t.Delete(k)), true, false
-					}
-				}
-			}
-		}
-	case 2:
-		if f == cx.realm.Intrinsic(storage.IntrinsicFunctionPrototypeApply) && !this.IsUndefined() && this.RawObject() == cx.realm.Intrinsic(storage.IntrinsicStringPrototypeConcat) {
-			arg0, arg1 := args[first], args[first+1]
-			if arg0.IsString() && arg1.IsObject() && arg1.RawObject().ElemCount() <= MaxCallArgs {
-				if v, ok := cx.ConcatASCIIStringsFromArray(arg0, arg1.RawObject()); ok {
-					return v, true, false
-				}
-			}
-			return storage.Value{}, false, false
-		}
-		if this.IsObject() {
-			if this.RawObject().Class() == storage.ClassMap && f == cx.realm.Intrinsic(storage.IntrinsicMapPrototypeSet) {
-				if t, ok := this.RawObject().ExtState().(*collection.Table); ok {
-					t.Set(args[first], args[first+1])
-					return this, true, false
-				}
-			} else if this.RawObject().Class() == storage.ClassWeakMap && f == cx.realm.Intrinsic(storage.IntrinsicWeakMapPrototypeSet) {
-				if t, ok := this.RawObject().ExtState().(*storage.WeakTable); ok {
-					k := args[first]
-					if k.IsObject() || cx.realmPart.CanBeHeldWeakly(k) {
-						t.Set(k, args[first+1])
-						return this, true, false
-					}
-				}
-			}
 		}
 	}
 	return storage.Value{}, false, false
