@@ -11,12 +11,21 @@ import (
 )
 
 // ToWellFormed returns s with lone surrogates replaced by U+FFFD.
+// IsWellFormed reports whether the string s contains no lone surrogates, polling periodically
+// over long strings.
+func (cx *ExecutionContext) IsWellFormed(s storage.Value) bool {
+	if s.IsShortString() {
+		return s.IsWellFormed()
+	}
+	return wtf8.IsWellFormedPoll(s.RawObject().Str(), cx.Poll)
+}
+
 func (cx *ExecutionContext) ToWellFormed(s storage.Value) storage.Value {
 	if s.IsShortString() {
 		return cx.toWellFormedShort(s, s.ShortStringBits(), len(s.RawObject().Text()))
 	}
 	text := s.RawObject().Str()
-	repaired := wtf8.String(wtf8.ToValidUTF8(text))
+	repaired := wtf8.String(wtf8.ToValidUTF8Poll(text, cx.Poll))
 	if repaired == text {
 		return s
 	}
@@ -68,7 +77,7 @@ func (cx *ExecutionContext) TrimString(s storage.Value, start, end bool) storage
 		return cx.trimShortString(s, start, end)
 	}
 	text := s.RawObject().Str()
-	trimmed := xstrings.TrimWhiteSpace(text, start, end)
+	trimmed := xstrings.TrimWhiteSpacePoll(text, start, end, cx.Poll)
 	if len(trimmed) == len(text) {
 		return s
 	}

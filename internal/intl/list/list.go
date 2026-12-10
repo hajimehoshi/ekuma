@@ -70,8 +70,15 @@ func NewFormatter(l locale.CLDR, typ, style string) *Formatter {
 	}
 }
 
+const listPollInterval = 1 << 14
+
 // Format implements CreatePartsFromList.
 func (f *Formatter) Format(list []wtf8.String) []Part {
+	return f.FormatPolled(list, nil)
+}
+
+// FormatPolled is [Formatter.Format] that calls poll periodically over long lists.
+func (f *Formatter) FormatPolled(list []wtf8.String, poll func()) []Part {
 	switch len(list) {
 	case 0:
 		return nil
@@ -95,11 +102,14 @@ func (f *Formatter) Format(list []wtf8.String) []Part {
 	// every pattern, the parts are written from the front, and the ends of the patterns after
 	// the last element.
 	if !f.startSplit.ok || !f.middleSplit.ok || !endSp.ok {
-		return f.formatNested(list, endPat)
+		return f.formatNested(list, endPat, poll)
 	}
 	parts := make([]Part, 0, 2*len(list)-1)
 	last := len(list) - 1
 	for i := range last {
+		if poll != nil && i > 0 && i&(listPollInterval-1) == 0 {
+			poll()
+		}
 		var sp splitPat
 		switch {
 		case i == 0:
@@ -116,7 +126,10 @@ func (f *Formatter) Format(list []wtf8.String) []Part {
 	parts = append(parts, Part{Type: "element", Value: list[last]})
 	parts = appendLiteral(parts, endSp.post)
 	if f.middleSplit.post != "" {
-		for range len(list) - 3 {
+		for i := range len(list) - 3 {
+			if poll != nil && i > 0 && i&(listPollInterval-1) == 0 {
+				poll()
+			}
 			parts = appendLiteral(parts, f.middleSplit.post)
 		}
 	}
@@ -202,7 +215,7 @@ func appendNestedPieces(out []Part, pieces []nestedPiece, elem wtf8.String) []Pa
 }
 
 // formatNested is Format for arbitrary patterns, using endPat for the final pair.
-func (f *Formatter) formatNested(list []wtf8.String, endPat string) []Part {
+func (f *Formatter) formatNested(list []wtf8.String, endPat string, poll func()) []Part {
 	startNP := parseNestedPattern(f.start)
 	middleNP := parseNestedPattern(f.middle)
 	endNP := parseNestedPattern(endPat)
@@ -218,6 +231,9 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string) []Part {
 		}
 		parts := []Part{{Type: "element", Value: list[len(list)-1]}}
 		for i := len(list) - 2; i >= 0; i-- {
+			if poll != nil && i&(listPollInterval-1) == 0 {
+				poll()
+			}
 			parts = deconstruct(pattern(i), []Part{{Type: "element", Value: list[i]}}, parts)
 		}
 		return parts
@@ -235,6 +251,9 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string) []Part {
 	parts := make([]Part, 0, 2*len(list)-1)
 	depth := last
 	for i := range last {
+		if poll != nil && i > 0 && i&(listPollInterval-1) == 0 {
+			poll()
+		}
 		np := patAt(i)
 		parts = appendNestedPieces(parts, np.before, list[i])
 		if !np.hasOne {
@@ -246,6 +265,9 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string) []Part {
 		parts = append(parts, Part{Type: "element", Value: list[last]})
 	}
 	for i := depth - 1; i >= 0; i-- {
+		if poll != nil && i&(listPollInterval-1) == 0 {
+			poll()
+		}
 		parts = appendNestedPieces(parts, patAt(i).after, list[i])
 	}
 	return parts

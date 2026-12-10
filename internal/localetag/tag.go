@@ -463,8 +463,15 @@ func ParsePolled(s string, poll func()) (Tag, bool) {
 
 // String returns id as a language tag.
 func (id LanguageID) String() string {
+	return id.StringPolled(nil)
+}
+
+// StringPolled is [LanguageID.String] that calls poll, which may be nil, periodically for long
+// variant lists.
+func (id LanguageID) StringPolled(poll func()) string {
 	var b strings.Builder
-	id.write(&b, nil)
+	p := pacer{poll: poll}
+	id.write(&b, &p)
 	return b.String()
 }
 
@@ -692,6 +699,12 @@ func (t Tag) WithoutKeyword(key string) Tag {
 // BaseName returns the unicode_language_id of t as a language tag.
 func (t Tag) BaseName() string {
 	return t.LanguageID.String()
+}
+
+// BaseNamePolled is [Tag.BaseName] that calls poll, which may be nil, periodically for long
+// variant lists.
+func (t Tag) BaseNamePolled(poll func()) string {
+	return t.LanguageID.StringPolled(poll)
 }
 
 // HasDuplicate reports whether v is in list, for the calls that check the strings of one list

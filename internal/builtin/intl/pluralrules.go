@@ -45,7 +45,7 @@ func newPluralRules(cx *engine.ExecutionContext, this storage.Value, args []stor
 	requested := canonicalizeLocaleList(cx, arg(args, 0))
 	options := optionsObject(cx, arg(args, 1))
 	bestFit := localeMatcher(cx, options)
-	res := locale.ResolveLocale(requested, defaultLocale(cx), bestFit, nil)
+	res := locale.ResolveLocalePolled(requested, defaultLocale(cx), bestFit, nil, cx.Poll)
 	pr := &pluralRulesData{
 		locale:     res.Locale,
 		dataLocale: res.DataLocale,

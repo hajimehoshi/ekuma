@@ -116,19 +116,19 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value, sh
 		resolvedTyp = "search"
 		coValues = func(string) []string { return []string{""} }
 	} else {
-		coRes := locale.ResolveLocale(requested, defLocale, bestFit, []locale.ExtensionKey{
+		coRes := locale.ResolveLocalePolled(requested, defLocale, bestFit, []locale.ExtensionKey{
 			{
 				Key:       "co",
 				Option:    co,
 				HasOption: hasCo,
 				Values:    coValues,
 			},
-		})
+		}, cx.Poll)
 		if coRes.Values[0] != "" {
 			resolvedTyp = coRes.Values[0]
 		}
 	}
-	res := locale.ResolveLocale(requested, defLocale, bestFit, []locale.ExtensionKey{
+	res := locale.ResolveLocalePolled(requested, defLocale, bestFit, []locale.ExtensionKey{
 		{
 			Key:       "co",
 			Option:    co,
@@ -158,7 +158,7 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value, sh
 				return []string{"false", "true"}
 			},
 		},
-	})
+	}, cx.Poll)
 	cd := &collatorData{
 		locale:      res.Locale,
 		usage:       usage,
@@ -406,7 +406,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 				} else {
 					tag = defLoc
 				}
-				if t, ok := locale.Parse(tag); ok && slices.Contains(caseLocales, t.Language) {
+				if t, ok := locale.ParsePolled(tag, cx.Poll); ok && slices.Contains(caseLocales, t.Language) {
 					lang = t.Language
 				}
 				if len(loc) <= maxCachedLocaleLen {
@@ -425,7 +425,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 			} else {
 				tag = defaultLocale(cx)
 			}
-			if t, ok := locale.Parse(tag); ok && slices.Contains(caseLocales, t.Language) {
+			if t, ok := locale.ParsePolled(tag, cx.Poll); ok && slices.Contains(caseLocales, t.Language) {
 				lang = t.Language
 			}
 		}
@@ -440,12 +440,12 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 		switch {
 		case lang == "el" && upper:
 			var total int
-			s = wtf8.MapWellFormed(s, func(s string) string {
+			s = wtf8.MapWellFormedPoll(s, func(s string) string {
 				mapped := greekUpper(cx, s, total)
 				total += len(mapped)
 				checkStringLength(cx, total)
 				return mapped
-			})
+			}, cx.Poll)
 		case lang == "hy" && upper:
 			s = mapAtStarters(cx, s, func(s string, poll func()) string {
 				return strings.ReplaceAll(s, "և", "ԵՎ")
@@ -481,7 +481,7 @@ const caseChunk = 1 << 16
 // over a long part.
 func mapAtStarters(cx *engine.ExecutionContext, s wtf8.String, f func(s string, poll func()) string) wtf8.String {
 	var total int
-	return wtf8.MapWellFormed(s, func(s string) string {
+	return wtf8.MapWellFormedPoll(s, func(s string) string {
 		if len(s) <= caseChunk {
 			part := f(s, cx.Poll)
 			total += len(part)
@@ -507,7 +507,7 @@ func mapAtStarters(cx *engine.ExecutionContext, s wtf8.String, f func(s string, 
 		checkStringLength(cx, total)
 		b.WriteString(part)
 		return b.String()
-	})
+	}, cx.Poll)
 }
 
 // lastStarter returns the offset of the last whole character of the combining class 0 in s

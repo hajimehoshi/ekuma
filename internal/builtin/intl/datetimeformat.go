@@ -83,10 +83,11 @@ func typeOption(cx *engine.ExecutionContext, options *storage.Object, name strin
 	if !ok {
 		return "", false
 	}
-	if !localetag.IsType(wtf8.ToLowerASCII(s)) {
+	c, okASCII := asciiLower(cx, s)
+	if !okASCII || !localetag.IsTypePolled(c, cx.Poll) {
 		cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
 	}
-	return s, true
+	return c, true
 }
 
 // componentOptions are the options of the components in the order of Table 16, with their
@@ -133,7 +134,7 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 		hcKey.HasOption = true
 		hcKey.OptionNull = true
 	}
-	res := locale.ResolveLocale(requested, defaultLocale(cx), bestFit, []locale.ExtensionKey{{
+	res := locale.ResolveLocalePolled(requested, defaultLocale(cx), bestFit, []locale.ExtensionKey{{
 		Key:       "ca",
 		Option:    cal,
 		HasOption: hasCal,
@@ -143,7 +144,7 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 		Option:    nu,
 		HasOption: hasNu,
 		Values:    numberingSystemsOf,
-	}})
+	}}, cx.Poll)
 	dtf := &dateTimeFormatData{
 		locale:     res.Locale,
 		calendar:   resolvedCalendar(res.Values[0]),
@@ -173,7 +174,7 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 		if toLocaleStringTZ != nil {
 			cx.ThrowTypeError("the timeZone option is not allowed in Temporal.ZonedDateTime.prototype.toLocaleString")
 		}
-		name := wtf8.ToValidUTF8(cx.ToString(tzv))
+		name := wtf8.ToValidUTF8Poll(cx.ToString(tzv), cx.Poll)
 		id, offset, isOffset, err := temporal.ParseTimeZoneIdentifier(name, cx.Poll)
 		switch {
 		case err != nil:

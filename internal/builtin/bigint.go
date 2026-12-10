@@ -108,18 +108,15 @@ func bigIntAsIntN(cx *engine.ExecutionContext, this storage.Value, args []storag
 	if int64(i.BitLen()) < width {
 		return x
 	}
+	if i.Sign() < 0 && int64(i.BitLen()) == width && int64(i.TrailingZeroBits()) == width-1 {
+		return x
+	}
 	if width <= 64 {
 		s := 64 - width
 		return cx.NewBigIntInt64(int64(low64(i)) << s >> s)
 	}
 	cx.CheckBigIntBits(width)
-	// The low bits of the two's complement of i.
-	m := new(big.Int).Lsh(big.NewInt(1), uint(width))
-	r := new(big.Int).And(i, new(big.Int).Sub(m, big.NewInt(1)))
-	if r.Bit(int(width-1)) != 0 {
-		r.Sub(r, m)
-	}
-	return cx.NewBigInt(r)
+	return cx.NewBigInt(truncateBigIntBits(cx, i, width, true))
 }
 
 func bigIntAsUintN(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -144,9 +141,71 @@ func bigIntAsUintN(cx *engine.ExecutionContext, this storage.Value, args []stora
 		return cx.NewBigIntUint64(u)
 	}
 	cx.CheckBigIntBits(width)
-	// The low bits of the two's complement of i.
-	m := new(big.Int).Lsh(big.NewInt(1), uint(width))
-	return cx.NewBigInt(new(big.Int).And(i, m.Sub(m, big.NewInt(1))))
+	return cx.NewBigInt(truncateBigIntBits(cx, i, width, false))
+}
+
+// truncateBigIntBits returns the low width bits of i in two's complement, interpreted as signed
+// or unsigned, polling periodically over large word slices.
+func truncateBigIntBits(cx *engine.ExecutionContext, i *big.Int, width int64, signed bool) *big.Int {
+	nWords := int((width + bits.UintSize - 1) / bits.UintSize)
+	rem := uint(width % bits.UintSize)
+	topMask := ^big.Word(0)
+	if rem != 0 {
+		topMask = (big.Word(1) << rem) - 1
+	}
+	src := i.Bits()
+	var out []big.Word
+	if i.Sign() >= 0 {
+		low := min(len(src), nWords)
+		out = make([]big.Word, low)
+		for k := range low {
+			cx.PollAt(int64(k))
+			out[k] = src[k]
+		}
+		if low == nWords && nWords > 0 {
+			out[nWords-1] &= topMask
+		}
+	} else {
+		out = make([]big.Word, nWords)
+		carry := uint(1)
+		for k := range nWords {
+			cx.PollAt(int64(k))
+			var w big.Word
+			if k < len(src) {
+				w = src[k]
+			}
+			sum, c := bits.Add(uint(^w), carry, 0)
+			out[k] = big.Word(sum)
+			carry = c
+		}
+		if nWords > 0 {
+			out[nWords-1] &= topMask
+		}
+	}
+	if !signed {
+		return new(big.Int).SetBits(out)
+	}
+	signWord := int((width - 1) / bits.UintSize)
+	signBit := big.Word(1) << uint((width-1)%bits.UintSize)
+	if len(out) <= signWord || out[signWord]&signBit == 0 {
+		return new(big.Int).SetBits(out)
+	}
+	// Negative result: -(2^width - out).
+	if len(out) < nWords {
+		grown := make([]big.Word, nWords)
+		copy(grown, out)
+		out = grown
+	}
+	carry := uint(1)
+	for k := range nWords {
+		cx.PollAt(int64(k))
+		sum, c := bits.Add(uint(^out[k]), carry, 0)
+		out[k] = big.Word(sum)
+		carry = c
+	}
+	out[nWords-1] &= topMask
+	r := new(big.Int).SetBits(out)
+	return r.Neg(r)
 }
 
 func bigIntToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

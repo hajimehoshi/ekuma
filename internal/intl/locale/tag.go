@@ -66,3 +66,9 @@ func (t Tag) WithoutKeyword(key string) Tag {
 func (t Tag) BaseName() string {
 	return localetag.Tag(t).BaseName()
 }
+
+// BaseNamePolled is [Tag.BaseName] that calls poll, which may be nil, periodically for long
+// variant lists.
+func (t Tag) BaseNamePolled(poll func()) string {
+	return localetag.Tag(t).BaseNamePolled(poll)
+}

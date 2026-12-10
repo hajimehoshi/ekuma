@@ -80,7 +80,7 @@ func localeMatcher(cx *engine.ExecutionContext, options *storage.Object) bool {
 func supportedLocalesOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	requested := canonicalizeLocaleList(cx, arg(args, 0))
 	bestFit := localeMatcher(cx, optionsObject(cx, arg(args, 1)))
-	return stringArray(cx, locale.SupportedLocales(requested, bestFit))
+	return stringArray(cx, locale.SupportedLocalesPolled(requested, bestFit, cx.Poll))
 }
 
 // setDigitOptions implements SetNumberFormatDigitOptions.
@@ -212,12 +212,12 @@ func numberingSystemsOf(l string) []string {
 func resolveNumberingSystemLocale(cx *engine.ExecutionContext, requested []string, options *storage.Object) locale.Resolution {
 	bestFit := localeMatcher(cx, options)
 	nu, hasNu := typeOption(cx, options, "numberingSystem")
-	return locale.ResolveLocale(requested, defaultLocale(cx), bestFit, []locale.ExtensionKey{{
+	return locale.ResolveLocalePolled(requested, defaultLocale(cx), bestFit, []locale.ExtensionKey{{
 		Key:       "nu",
 		Option:    nu,
 		HasOption: hasNu,
 		Values:    numberingSystemsOf,
-	}})
+	}}, cx.Poll)
 }
 
 // createNumberFormat implements the steps of the Intl.NumberFormat constructor that resolve
@@ -290,7 +290,7 @@ func createNumberFormat(cx *engine.ExecutionContext, locales, opts storage.Value
 			o.UseGrouping = ""
 			nf.useGrouping = false
 		default:
-			s := wtf8.ToValidUTF8(cx.ToString(v))
+			s := wtf8.ToValidUTF8Poll(cx.ToString(v), cx.Poll)
 			if !slices.Contains([]string{"min2", "auto", "always", "true", "false"}, s) {
 				cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for useGrouping")
 			}
@@ -311,7 +311,7 @@ func toIntlMathematicalValue(cx *engine.ExecutionContext, v storage.Value) numbe
 	case p.IsBigInt():
 		return number.FromIntegerPolled(string(cx.BigIntToString(p, 10)), cx.Poll)
 	case p.IsString():
-		return number.Parse(wtf8.ToValidUTF8(cx.ToString(p)), cx.Poll)
+		return number.Parse(wtf8.ToValidUTF8Poll(cx.ToString(p), cx.Poll), cx.Poll)
 	}
 	return number.FromFloat(cx.ToNumber(p))
 }
@@ -386,9 +386,12 @@ func partsArray[S ~string](cx *engine.ExecutionContext, n int, part func(i int) 
 	return cx.NewArrayOf(vals)
 }
 
-// formatRange checks and converts the arguments start and end of formatRange and
-// formatRangeToParts, and implements PartitionNumberRangePattern for them.
-func (nf *numberFormatData) formatRange(cx *engine.ExecutionContext, args []storage.Value) []number.RangePart {
+// maxNumberFormatParts bounds the number of parts materialized by formatToParts and
+// formatRangeToParts to avoid multi-GiB allocations and 32-bit slice panics on huge BigInts.
+const maxNumberFormatParts = 1 << 20
+
+// parseRangeArgs validates and converts the start and end arguments of formatRange / formatRangeToParts.
+func (nf *numberFormatData) parseRangeArgs(cx *engine.ExecutionContext, args []storage.Value) (number.Decimal, number.Decimal) {
 	start, end := arg(args, 0), arg(args, 1)
 	if start.IsUndefined() || end.IsUndefined() {
 		cx.ThrowTypeError("formatRange requires a start and an end")
@@ -398,7 +401,7 @@ func (nf *numberFormatData) formatRange(cx *engine.ExecutionContext, args []stor
 	if x.IsNaN() || y.IsNaN() {
 		cx.ThrowRangeError("the start or the end of a range is NaN")
 	}
-	return nf.f.FormatRange(x, y, cx.Poll)
+	return x, y
 }
 
 // numberFormatFunction is the code of the number format functions. Their state is a
@@ -406,7 +409,11 @@ func (nf *numberFormatData) formatRange(cx *engine.ExecutionContext, args []stor
 func numberFormatFunction(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	nf := cx.ActiveNativeState().(*numberFormatData)
 	x := toIntlMathematicalValue(cx, arg(args, 0))
-	return formattedString(cx, nf.f.FormatToString(x, cx.Poll))
+	s, ok := nf.f.FormatToStringLimited(x, storage.MaxStringLength, cx.Poll)
+	if !ok {
+		cx.ThrowRangeError("invalid string length")
+	}
+	return formattedString(cx, s)
 }
 
 var (
@@ -449,17 +456,21 @@ func numberFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []
 
 func numberFormatFormatRange(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	nf := thisNumberFormat(cx, this, "formatRange")
-	var b strings.Builder
-	for _, p := range nf.formatRange(cx, args) {
-		b.WriteString(p.Value)
+	x, y := nf.parseRangeArgs(cx, args)
+	s, ok := nf.f.FormatRangeToStringLimited(x, y, storage.MaxStringLength, cx.Poll)
+	if !ok {
+		cx.ThrowRangeError("invalid string length")
 	}
-	checkStringLength(cx, b.Len())
-	return cx.NewString(wtf8.String(b.String()))
+	return cx.NewString(wtf8.String(s))
 }
 
 func numberFormatFormatRangeToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	nf := thisNumberFormat(cx, this, "formatRangeToParts")
-	parts := nf.formatRange(cx, args)
+	x, y := nf.parseRangeArgs(cx, args)
+	parts, ok := nf.f.FormatRangeLimited(x, y, storage.MaxStringLength, maxNumberFormatParts, cx.Poll)
+	if !ok {
+		cx.ThrowRangeError("invalid string length")
+	}
 	return partsArray(cx, len(parts), func(i int) (string, string, string) {
 		return parts[i].Type, parts[i].Value, parts[i].Source
 	})
@@ -467,7 +478,10 @@ func numberFormatFormatRangeToParts(cx *engine.ExecutionContext, this storage.Va
 
 func numberFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	nf := thisNumberFormat(cx, this, "formatToParts")
-	parts := nf.f.Format(toIntlMathematicalValue(cx, arg(args, 0)), cx.Poll)
+	parts, ok := nf.f.FormatLimited(toIntlMathematicalValue(cx, arg(args, 0)), storage.MaxStringLength, maxNumberFormatParts, cx.Poll)
+	if !ok {
+		cx.ThrowRangeError("invalid string length")
+	}
 	return partsArray(cx, len(parts), func(i int) (string, string, string) {
 		return parts[i].Type, parts[i].Value, ""
 	})

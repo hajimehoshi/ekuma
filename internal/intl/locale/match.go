@@ -80,7 +80,12 @@ func CollationParent(l CLDR) (CLDR, bool) {
 // BestAvailableLocale implements BestAvailableLocale of ECMA-402 for the canonical language
 // tag s and the available locales. It reports false when no available locale matches.
 func BestAvailableLocale(s string) (string, bool) {
-	return allLocales.bestAvailableLocale(s)
+	return allLocales.bestAvailableLocalePolled(s, nil)
+}
+
+// BestAvailableLocalePolled is [BestAvailableLocale] that calls poll periodically for long tags.
+func BestAvailableLocalePolled(s string, poll func()) (string, bool) {
+	return allLocales.bestAvailableLocalePolled(s, poll)
 }
 
 // Matcher selects from an ordered set of available locales. Its zero value uses all available locales.
@@ -111,8 +116,17 @@ func (m Matcher) contains(s string) bool {
 	return len(s) <= maxAvailableLen() && IsAvailable(s)
 }
 
-func (m Matcher) bestAvailableLocale(s string) (string, bool) {
+const localePollInterval = 1 << 10
+
+func (m Matcher) bestAvailableLocalePolled(s string, poll func()) (string, bool) {
+	var steps int
 	for {
+		if poll != nil {
+			steps++
+			if steps&(localePollInterval-1) == 0 {
+				poll()
+			}
+		}
 		if m.contains(s) {
 			return s, true
 		}
@@ -324,9 +338,9 @@ func (index likelyIndex) matchLanguage(want LanguageID, explicit subtagMask, lan
 }
 
 // matchingLocale returns the closest available locale and its distance, or an empty name if none matches.
-func (m Matcher) matchingLocale(t Tag, bestFit bool) (string, int) {
-	name := t.BaseName()
-	prefix, _ := m.bestAvailableLocale(name)
+func (m Matcher) matchingLocale(t Tag, bestFit bool, poll func()) (string, int) {
+	name := t.BaseNamePolled(poll)
+	prefix, _ := m.bestAvailableLocalePolled(name, poll)
 	if !bestFit || prefix == name {
 		return prefix, 0
 	}
@@ -386,15 +400,23 @@ var requestDemotion = cldr.RegionDistance("en", "Latn", "US", "GB")
 // Match returns the selected locale and corresponding canonical request.
 // When no request matches, both results use defaultLocale.
 func (m Matcher) Match(requested []string, defaultLocale string, bestFit bool) (string, Tag) {
+	return m.MatchPolled(requested, defaultLocale, bestFit, nil)
+}
+
+// MatchPolled is [Matcher.Match] that calls poll periodically over long lists or tags.
+func (m Matcher) MatchPolled(requested []string, defaultLocale string, bestFit bool, poll func()) (string, Tag) {
 	var best string
 	var request Tag
 	remainingDistance := cldr.DefaultScriptDistance
-	for _, r := range requested {
-		t, ok := Parse(r)
+	for i, r := range requested {
+		if poll != nil && i > 0 && i&(localePollInterval-1) == 0 {
+			poll()
+		}
+		t, ok := ParsePolled(r, poll)
 		if !ok {
 			continue
 		}
-		l, distance := m.matchingLocale(t, bestFit)
+		l, distance := m.matchingLocale(t, bestFit, poll)
 		if l != "" && distance < remainingDistance {
 			best, request = l, t
 			remainingDistance = distance
@@ -412,7 +434,7 @@ func (m Matcher) Match(requested []string, defaultLocale string, bestFit bool) (
 	if best != "" {
 		return best, request
 	}
-	t, ok := Parse(defaultLocale)
+	t, ok := ParsePolled(defaultLocale, poll)
 	if !ok {
 		return defaultLocale, Tag{Language: "und"}
 	}
@@ -421,13 +443,21 @@ func (m Matcher) Match(requested []string, defaultLocale string, bestFit bool) (
 
 // SupportedLocales returns the canonical requested tags that have an available match.
 func SupportedLocales(requested []string, bestFit bool) []string {
+	return SupportedLocalesPolled(requested, bestFit, nil)
+}
+
+// SupportedLocalesPolled is [SupportedLocales] that calls poll periodically over long lists or tags.
+func SupportedLocalesPolled(requested []string, bestFit bool, poll func()) []string {
 	var out []string
-	for _, r := range requested {
-		t, ok := Parse(r)
+	for i, r := range requested {
+		if poll != nil && i > 0 && i&(localePollInterval-1) == 0 {
+			poll()
+		}
+		t, ok := ParsePolled(r, poll)
 		if !ok {
 			continue
 		}
-		if l, _ := allLocales.matchingLocale(t, bestFit); l != "" {
+		if l, _ := allLocales.matchingLocale(t, bestFit, poll); l != "" {
 			out = append(out, r)
 		}
 	}

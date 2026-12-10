@@ -173,7 +173,7 @@ func newLocale(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	if l, ok := storage.IntlData(tagV).(*localeData); ok {
 		tag = l.String()
 	} else {
-		tag = wtf8.ToValidUTF8(cx.ToString(tagV))
+		tag = wtf8.ToValidUTF8Poll(cx.ToString(tagV), cx.Poll)
 	}
 	options := optionsObject(cx, arg(args, 1))
 	t, ok := locale.ParsePolled(tag, cx.Poll)
@@ -330,7 +330,7 @@ func localeToString(cx *engine.ExecutionContext, this storage.Value, args []stor
 }
 
 func localeBaseName(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return newString(cx, thisLocale(cx, this, "baseName").tag.BaseName())
+	return newString(cx, thisLocale(cx, this, "baseName").tag.BaseNamePolled(cx.Poll))
 }
 
 var (
@@ -374,14 +374,25 @@ func localeRegion(cx *engine.ExecutionContext, this storage.Value, args []storag
 
 func localeVariants(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	vs := thisLocale(cx, this, "variants").tag.Variants
-	return stringOrUndefined(cx, strings.Join(vs, "-"), len(vs) > 0)
+	if len(vs) == 0 {
+		return storage.Undefined
+	}
+	var b strings.Builder
+	for i, v := range vs {
+		cx.PollAt(int64(i))
+		if i > 0 {
+			b.WriteByte('-')
+		}
+		b.WriteString(v)
+	}
+	return newString(cx, b.String())
 }
 
 var (
 	nativeLocaleGetCalendars        = engine.RegisterNative(localeListNative("getCalendars", locale.CalendarsOf))
-	nativeLocaleGetCollations       = engine.RegisterNative(localeListNative("getCollations", locale.CollationsOf))
+	nativeLocaleGetCollations       = engine.RegisterNative(localeListPolledNative("getCollations", locale.CollationsOfPolled))
 	nativeLocaleGetHourCycles       = engine.RegisterNative(localeListNative("getHourCycles", locale.HourCyclesOf))
-	nativeLocaleGetNumberingSystems = engine.RegisterNative(localeListNative("getNumberingSystems", locale.NumberingSystemsOf))
+	nativeLocaleGetNumberingSystems = engine.RegisterNative(localeListPolledNative("getNumberingSystems", locale.NumberingSystemsOfPolled))
 )
 
 // localeListNative returns the method name of Intl.Locale.prototype, which returns the array of the
@@ -391,6 +402,13 @@ var (
 func localeListNative(name string, f func(locale.Tag) []string) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		return stringArray(cx, f(thisLocale(cx, this, name).tag))
+	}
+}
+
+//go:noinline
+func localeListPolledNative(name string, f func(locale.Tag, func()) []string) engine.NativeFunc {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+		return stringArray(cx, f(thisLocale(cx, this, name).tag, cx.Poll))
 	}
 }
 

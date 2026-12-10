@@ -21,6 +21,13 @@ const pollRunes = 1 << 14
 // String returns the well-formed string s in the normalization form. poll, which may be nil, is
 // called now and then over a long s and may stop the normalization by panicking.
 func String(form Form, s string, poll func()) string {
+	out, _ := StringLimited(form, s, 0, poll)
+	return out
+}
+
+// StringLimited returns the well-formed string s in the normalization form, or false when the
+// result would exceed maxBytes bytes (when maxBytes > 0).
+func StringLimited(form Form, s string, maxBytes int, poll func()) (string, bool) {
 	var b strings.Builder
 	for {
 		n := len(s)
@@ -28,15 +35,33 @@ func String(form Form, s string, poll func()) string {
 			n = cut(form, s, poll)
 		}
 		if n == len(s) && b.Cap() == 0 {
-			return normalizePart(form, s, poll)
+			return normalizePartLimited(form, s, maxBytes, poll)
 		}
 		if b.Cap() == 0 {
-			b.Grow(len(s))
+			grow := len(s)
+			if maxBytes > 0 && grow > maxBytes {
+				grow = maxBytes
+			}
+			b.Grow(grow)
 		}
-		b.WriteString(normalizePart(form, s[:n], poll))
+		rem := 0
+		if maxBytes > 0 {
+			rem = maxBytes - b.Len()
+			if rem < 0 {
+				return "", false
+			}
+		}
+		part, ok := normalizePartLimited(form, s[:n], rem, poll)
+		if !ok {
+			return "", false
+		}
+		if maxBytes > 0 && b.Len()+len(part) > maxBytes {
+			return "", false
+		}
+		b.WriteString(part)
 		s = s[n:]
 		if s == "" {
-			return b.String()
+			return b.String(), true
 		}
 		if poll != nil {
 			poll()
@@ -65,13 +90,16 @@ func cut(form Form, s string, poll func()) int {
 	return len(s)
 }
 
-// normalizePart returns the well-formed string s, which begins and ends at boundaries, in the
-// normalization form.
-func normalizePart(form Form, s string, poll func()) string {
+// normalizePartLimited returns the well-formed string s, which begins and ends at boundaries,
+// in the normalization form, or false when the result would exceed maxBytes (when maxBytes > 0).
+func normalizePartLimited(form Form, s string, maxBytes int, poll func()) (string, bool) {
 	if QuickCheck(form, s, poll) {
-		return s
+		if maxBytes > 0 && len(s) > maxBytes {
+			return "", false
+		}
+		return s, true
 	}
-	return normalizeRuns(form, s, poll)
+	return normalizeRunsLimited(form, s, maxBytes, poll)
 }
 
 // QuickCheck reports whether the Unicode quick check confirms that s is in form.
@@ -110,30 +138,62 @@ func (c normChar) ccc() uint8 {
 	return uint8(c >> cccShift)
 }
 
-// normalizeRuns returns the well-formed string s in the normalization form by the algorithm of
-// UAX #15, for any length of the runs of non-starters.
-func normalizeRuns(form Form, s string, poll func()) string {
-	chars := make([]normChar, 0, utf8.RuneCountInString(s))
+// normalizeRunsLimited returns the well-formed string s in the normalization form by the algorithm
+// of UAX #15, or false when the result would exceed maxBytes (when maxBytes > 0).
+func normalizeRunsLimited(form Form, s string, maxBytes int, poll func()) (string, bool) {
+	initCap := min(len(s), chunk)
+	chars := make([]normChar, 0, initCap)
 	var n int
+	var minFinalBytes int
+	var nonStarters int
+	composes := form == NFC || form == NFKC
 	for _, r := range s {
 		if n++; poll != nil && n%pollRunes == 0 {
 			poll()
 		}
+		prevLen := len(chars)
 		chars = appendDecomposed(chars, r, form)
+		if maxBytes > 0 {
+			for _, c := range chars[prevLen:] {
+				if !composes {
+					minFinalBytes += utf8.RuneLen(c.r())
+				} else if c.ccc() == 0 {
+					nonStarters = 0
+					minFinalBytes++
+				} else {
+					nonStarters++
+					// At most four non-starters can canonically compose with a preceding starter.
+					if nonStarters > 4 {
+						minFinalBytes += utf8.RuneLen(c.r())
+					}
+				}
+			}
+			if minFinalBytes > maxBytes {
+				return "", false
+			}
+		}
 	}
 	orderCanonically(chars, poll)
-	if form == NFC || form == NFKC {
+	if composes {
 		chars = composeCanonically(chars, poll)
 	}
 	var b strings.Builder
-	b.Grow(len(s))
+	grow := len(s)
+	if maxBytes > 0 && grow > maxBytes {
+		grow = maxBytes
+	}
+	b.Grow(grow)
 	for k, c := range chars {
 		if poll != nil && k%pollRunes == 0 {
 			poll()
 		}
-		b.WriteRune(c.r())
+		r := c.r()
+		if maxBytes > 0 && b.Len()+utf8.RuneLen(r) > maxBytes {
+			return "", false
+		}
+		b.WriteRune(r)
 	}
-	return b.String()
+	return b.String(), true
 }
 
 // orderCanonically sorts each run of non-starters of chars stably by combining class.
