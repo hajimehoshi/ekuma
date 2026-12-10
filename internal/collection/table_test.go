@@ -682,11 +682,12 @@ func TestGenerationChainBounded(t *testing.T) {
 
 	t.Run("NextPolled stops on long generation chain", func(t *testing.T) {
 		var tab collection.Table
-		// Keep one live entry so compactions record removed indices instead of clearing.
+		// Keep one live entry and observe each generation so compactions cannot coalesce.
 		tab.Add(storage.Number(0))
 		c := tab.Start()
 		const rounds = storage.PollInterval + 100
 		for range rounds {
+			_ = tab.Start()
 			for i := 1; i <= 8; i++ {
 				tab.Add(storage.Number(float64(i)))
 			}
@@ -706,6 +707,82 @@ func TestGenerationChainBounded(t *testing.T) {
 		}()
 		if !stopped {
 			t.Errorf("NextPolled did not poll on long generation chain")
+		}
+	})
+
+	t.Run("Coalesces unobserved compactions with live entry", func(t *testing.T) {
+		var tab collection.Table
+		tab.Add(storage.Number(0))
+		c := tab.Start()
+		for range 100000 {
+			for i := 1; i <= 8; i++ {
+				tab.Add(storage.Number(float64(i)))
+			}
+			for i := 1; i <= 8; i++ {
+				tab.Delete(storage.Number(float64(i)))
+			}
+		}
+		if got := collection.GenerationChainLength(&c); got > 2 {
+			t.Errorf("GenerationChainLength = %d, want <= 2", got)
+		}
+		k, _, ok := tab.Next(&c)
+		if !ok || k.Number() != 0 {
+			t.Errorf("Next = (%v, %v), want (0, true)", k, ok)
+		}
+		if _, _, ok := tab.Next(&c); ok {
+			t.Error("expected end of iteration")
+		}
+	})
+
+	t.Run("Coalesces unobserved compactions removing surviving entries", func(t *testing.T) {
+		var tab collection.Table
+		for i := range 20 {
+			tab.Add(storage.Number(float64(i)))
+		}
+		c := tab.Start()
+		// Advance past 0, 1, 2 (cursor now sits at index 3, key 3).
+		for want := range 3 {
+			k, _, ok := tab.Next(&c)
+			if !ok || int(k.Number()) != want {
+				t.Fatalf("Next = (%v, %v), want (%d, true)", k, ok, want)
+			}
+		}
+		// Trigger multiple unobserved compactions deleting entries both before and after cursor.
+		for _, del := range [][]int{
+			{0, 2, 4, 6, 8, 10, 12, 14, 16, 18},
+			{1, 5, 9, 13, 17},
+			{3, 11},
+		} {
+			for _, k := range del {
+				tab.Delete(storage.Number(float64(k)))
+			}
+			for i := 100; i < 110; i++ {
+				tab.Add(storage.Number(float64(i)))
+			}
+			for i := 100; i < 110; i++ {
+				tab.Delete(storage.Number(float64(i)))
+			}
+		}
+		tab.Add(storage.Number(200))
+		if got := collection.GenerationChainLength(&c); got > 2 {
+			t.Errorf("GenerationChainLength = %d, want <= 2", got)
+		}
+		var got []int
+		for {
+			k, _, ok := tab.Next(&c)
+			if !ok {
+				break
+			}
+			got = append(got, int(k.Number()))
+		}
+		want := []int{7, 15, 19, 200}
+		if len(got) != len(want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("got[%d] = %d, want %d (full %v)", i, got[i], want[i], got)
+			}
 		}
 	})
 }

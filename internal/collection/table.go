@@ -204,6 +204,9 @@ type generation struct {
 	// generation removed, in increasing order.
 	removed []int32
 
+	// live is the number of entries surviving from this generation into next.
+	live int32
+
 	// cleared says that the generation ended because the table was cleared.
 	cleared bool
 
@@ -814,11 +817,7 @@ func (t *Table) compact() {
 		if n == 0 {
 			t.advanceGenerationCleared()
 		} else {
-			next := &generation{}
-			t.gen.removed = removed
-			t.gen.next = next
-			t.prevGen = t.gen
-			t.gen = next
+			t.advanceGenerationCompacted(removed, n)
 		}
 	}
 	if t.indexed {
@@ -830,11 +829,58 @@ func (t *Table) compact() {
 	}
 }
 
+func (t *Table) advanceGenerationCompacted(removed []int32, n int) {
+	if t.gen == nil {
+		return
+	}
+	if !t.gen.observed && t.prevGen != nil {
+		prev := t.prevGen
+		if prev.cleared {
+			return
+		}
+		// Only deletions at positions below prev.live affect cursors that were positioned in prev.
+		var count int
+		for count < len(removed) && removed[count] < prev.live {
+			count++
+		}
+		if count == 0 {
+			return
+		}
+		prev.live -= int32(count)
+		if prev.live == 0 {
+			prev.cleared = true
+			prev.removed = nil
+			return
+		}
+		merged := make([]int32, 0, len(prev.removed)+count)
+		var i int
+		for _, r2 := range removed[:count] {
+			for i < len(prev.removed) && prev.removed[i] <= r2+int32(i) {
+				merged = append(merged, prev.removed[i])
+				i++
+			}
+			merged = append(merged, r2+int32(i))
+		}
+		merged = append(merged, prev.removed[i:]...)
+		prev.removed = merged
+		return
+	}
+	next := &generation{}
+	t.gen.removed = removed
+	t.gen.live = int32(n)
+	t.gen.next = next
+	t.prevGen = t.gen
+	t.gen = next
+}
+
 func (t *Table) advanceGenerationCleared() {
 	if t.gen == nil {
 		return
 	}
-	if !t.gen.observed && t.prevGen != nil && t.prevGen.cleared {
+	if !t.gen.observed && t.prevGen != nil {
+		t.prevGen.cleared = true
+		t.prevGen.removed = nil
+		t.prevGen.live = 0
 		return
 	}
 	next := &generation{}
