@@ -234,6 +234,7 @@ func stringFromCharCode(cx *engine.ExecutionContext, this storage.Value, args []
 		ascii = make([]byte, len(args))
 	}
 	for i, a := range args {
+		cx.PollAt(int64(i))
 		var u uint16
 		if a.IsNumber() {
 			n := a.Number()
@@ -249,10 +250,12 @@ func stringFromCharCode(cx *engine.ExecutionContext, this storage.Value, args []
 			var ubuf [charactersOnStack]uint16
 			units := slices.Grow(ubuf[:0], len(args))
 			for j := range i {
+				cx.PollAt(int64(j))
 				units = append(units, uint16(ascii[j]))
 			}
 			units = append(units, u)
-			for _, b := range args[i+1:] {
+			for j, b := range args[i+1:] {
+				cx.PollAt(int64(j))
 				units = append(units, uint16(cx.ToUint32(b)))
 			}
 			s := cx.StringFromCodeUnits(units)
@@ -267,7 +270,8 @@ func stringFromCharCode(cx *engine.ExecutionContext, this storage.Value, args []
 func stringFromCodePoint(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	var buf [charactersOnStack]rune
 	points := slices.Grow(buf[:0], len(args))
-	for _, a := range args {
+	for i, a := range args {
+		cx.PollAt(int64(i))
 		n := cx.ToNumber(a)
 		if n != math.Trunc(n) || n < 0 || n > 0x10FFFF {
 			cx.ThrowRangeError("invalid code point " + string(numconv.NumberToString(n)))
@@ -429,7 +433,8 @@ func stringConcat(cx *engine.ExecutionContext, this storage.Value, args []storag
 	}
 	var buf [stringPartsOnStack]storage.Value
 	parts, length := append(buf[:0], s), s.StringByteLength()
-	for _, a := range args {
+	for i, a := range args {
+		cx.PollAt(int64(i))
 		parts, length = appendStringPart(cx, parts, length, cx.ToStringValue(a))
 	}
 	return cx.ConcatStrings(parts)

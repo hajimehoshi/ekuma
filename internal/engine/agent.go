@@ -531,12 +531,12 @@ type throwSite struct {
 	pc   int
 }
 
-func (s throwSite) location() ExceptionLocation {
+func (s throwSite) location(poll func()) ExceptionLocation {
 	var loc ExceptionLocation
 	if s.code != nil {
 		loc.File = s.code.File
 		if offset := s.code.SourceOffset(s.pc); offset >= 0 {
-			loc.SourceLine, loc.Line, loc.Column = s.code.Lines.SourceLine(offset)
+			loc.SourceLine, loc.Line, loc.Column = s.code.Lines.SourceLinePoll(offset, poll)
 		}
 	}
 	return loc

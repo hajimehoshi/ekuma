@@ -276,47 +276,59 @@ func TypedArrayLength(o *Object) int {
 }
 
 // CopyTypedArrayTo copies the elements of the non-BigInt typed array t into dst.
-func CopyTypedArrayTo(dst []Value, t *TypedArray) {
+func (r *RealmPart) CopyTypedArrayTo(dst []Value, t *TypedArray) {
 	b := t.Lock()
 	defer t.Unlock()
 	size := t.elemType.Size()
 	n := min(len(dst), len(b)/size)
-	switch t.elemType {
-	case element.Uint8, element.Uint8Clamped:
-		for i := range n {
-			dst[i] = Number(float64(b[i]))
+	for k := 0; k < n; k += PollInterval {
+		if k > 0 {
+			r.Poll()
 		}
-	case element.Int8:
-		for i := range n {
-			dst[i] = Number(float64(int8(b[i])))
-		}
-	case element.Uint16:
-		for i := range n {
-			dst[i] = Number(float64(binary.LittleEndian.Uint16(b[i*2:])))
-		}
-	case element.Int16:
-		for i := range n {
-			dst[i] = Number(float64(int16(binary.LittleEndian.Uint16(b[i*2:]))))
-		}
-	case element.Uint32:
-		for i := range n {
-			dst[i] = Number(float64(binary.LittleEndian.Uint32(b[i*4:])))
-		}
-	case element.Int32:
-		for i := range n {
-			dst[i] = Number(float64(int32(binary.LittleEndian.Uint32(b[i*4:]))))
-		}
-	case element.Float64:
-		for i := range n {
-			dst[i] = Number(math.Float64frombits(binary.LittleEndian.Uint64(b[i*8:])))
-		}
-	default:
-		for i := range n {
-			dst[i] = ElementFromBytes(t.elemType, b[i*size:])
+		end := min(k+PollInterval, n)
+		switch t.elemType {
+		case element.Uint8, element.Uint8Clamped:
+			for i := k; i < end; i++ {
+				dst[i] = Number(float64(b[i]))
+			}
+		case element.Int8:
+			for i := k; i < end; i++ {
+				dst[i] = Number(float64(int8(b[i])))
+			}
+		case element.Uint16:
+			for i := k; i < end; i++ {
+				dst[i] = Number(float64(binary.LittleEndian.Uint16(b[i*2:])))
+			}
+		case element.Int16:
+			for i := k; i < end; i++ {
+				dst[i] = Number(float64(int16(binary.LittleEndian.Uint16(b[i*2:]))))
+			}
+		case element.Uint32:
+			for i := k; i < end; i++ {
+				dst[i] = Number(float64(binary.LittleEndian.Uint32(b[i*4:])))
+			}
+		case element.Int32:
+			for i := k; i < end; i++ {
+				dst[i] = Number(float64(int32(binary.LittleEndian.Uint32(b[i*4:]))))
+			}
+		case element.Float64:
+			for i := k; i < end; i++ {
+				dst[i] = Number(math.Float64frombits(binary.LittleEndian.Uint64(b[i*8:])))
+			}
+		default:
+			for i := k; i < end; i++ {
+				dst[i] = ElementFromBytes(t.elemType, b[i*size:])
+			}
 		}
 	}
-	for i := n; i < len(dst); i++ {
-		dst[i] = Undefined
+	for k := n; k < len(dst); k += PollInterval {
+		if k > n {
+			r.Poll()
+		}
+		end := min(k+PollInterval, len(dst))
+		for i := k; i < end; i++ {
+			dst[i] = Undefined
+		}
 	}
 }
 

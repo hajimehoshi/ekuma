@@ -535,7 +535,8 @@ func mathRandom(cx *engine.ExecutionContext, this storage.Value, args []storage.
 
 func mathMax(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	r := math.Inf(-1)
-	for _, a := range args {
+	for i, a := range args {
+		cx.PollAt(int64(i))
 		var v float64
 		if a.IsNumber() {
 			v = a.Number()
@@ -553,7 +554,8 @@ func mathMaxKernel(x, y float64) float64 {
 
 func mathMin(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	r := math.Inf(1)
-	for _, a := range args {
+	for i, a := range args {
+		cx.PollAt(int64(i))
 		var v float64
 		if a.IsNumber() {
 			v = a.Number()
@@ -576,7 +578,8 @@ func mathSumPrecise(cx *engine.ExecutionContext, this storage.Value, args []stor
 func mathHypot(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	var scale, sum, correction float64
 	var inf, nan bool
-	for _, a := range args {
+	for i, a := range args {
+		cx.PollAt(int64(i))
 		var v float64
 		if a.IsNumber() {
 			v = a.Number()

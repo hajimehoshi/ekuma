@@ -10,7 +10,7 @@ Element
 ElementBits
 ElementCount
 ElementFromBits
-ErrorStack
+RealmPart.ErrorStack
 False
 GetValueFromBuffer
 GoError

@@ -108,7 +108,13 @@ func (r *RealmPart) UnitString(u uint16) Value {
 func (r *RealmPart) StringFromCodeUnits(units []uint16) Value {
 	// Every code unit takes at least one byte.
 	if len(units) > shortstrings.MaxBytes {
-		return r.NewOwnedString(wtf8.FromUTF16(units))
+		var b wtf8.Buffer
+		b.Grow(len(units))
+		for i, u := range units {
+			r.PollAtIndex(int64(i))
+			b.WriteUnit(u)
+		}
+		return r.NewOwnedString(b.String())
 	}
 	var b shortstrings.Builder
 	for _, u := range units {
@@ -122,7 +128,9 @@ func (r *RealmPart) CodePointsToString(points []rune) Value {
 	// Every code point takes at least one byte.
 	if len(points) > shortstrings.MaxBytes {
 		var b wtf8.Buffer
-		for _, c := range points {
+		b.Grow(len(points))
+		for i, c := range points {
+			r.PollAtIndex(int64(i))
 			b.WriteRune(c)
 		}
 		return r.NewOwnedString(b.String())

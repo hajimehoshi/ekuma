@@ -1162,7 +1162,7 @@ func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.V
 		// A plain closure gets its arguments written once, where its frame starts.
 		cx.ensureStack(base + n + fn.Code().Nregs() + 1)
 		if ta != nil {
-			storage.CopyTypedArrayTo(cx.stack[base:base+n], ta)
+			cx.CopyTypedArrayTo(cx.stack[base:base+n], ta)
 		} else {
 			cx.CopyElementsTo(cx.stack[base:base+n], arr.RawObject())
 		}
@@ -1173,7 +1173,7 @@ func (cx *ExecutionContext) CallWithArray(f *storage.Object, this, arr storage.V
 	}
 	cx.ensureStack(base + n)
 	if ta != nil {
-		storage.CopyTypedArrayTo(cx.stack[base:base+n], ta)
+		cx.CopyTypedArrayTo(cx.stack[base:base+n], ta)
 	} else {
 		cx.CopyElementsTo(cx.stack[base:base+n], arr.RawObject())
 	}

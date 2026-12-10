@@ -203,7 +203,7 @@ func (h *Host) RecoverInterrupt(r any) error {
 func (cx *ExecutionContext) reportUncaughtException(thrown storage.Value, site throwSite) {
 	if cx.realm.exceptionReporter != nil {
 		cx.protect(func() {
-			cx.realm.exceptionReporter(thrown, site.location())
+			cx.realm.exceptionReporter(thrown, site.location(cx.Poll))
 		})
 		cx.thrown = storage.Undefined
 	}

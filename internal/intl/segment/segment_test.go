@@ -205,4 +205,12 @@ func TestBoundariesPoll(t *testing.T) {
 		// The input is short enough that only dictionary matching needs to poll.
 		check(t, segment.Word, strings.Repeat("研究生命起源", 1800))
 	})
+	t.Run("word ignorable lookahead", func(t *testing.T) {
+		// Shorter than pollSteps so only prev/next ignorable scans trigger polling.
+		check(t, segment.Word, "a"+strings.Repeat("\u0301", 7000)+"'"+strings.Repeat("\u0301", 7000)+"b")
+	})
+	t.Run("sentence ignorable lookahead", func(t *testing.T) {
+		// Shorter than pollSteps so only sentenceBreak lookahead scans trigger polling.
+		check(t, segment.Sentence, "A."+strings.Repeat("\u0301", 6000)+"B."+strings.Repeat("\u0301", 6000)+"C."+strings.Repeat("\u0301", 3000)+"D")
+	})
 }

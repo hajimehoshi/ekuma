@@ -713,7 +713,7 @@ func (c *compiler) release() {
 
 // fail aborts the compilation with an error at the node n.
 func (c *compiler) fail(n ast.Node, format string, args ...any) {
-	line, col := c.lines.Position(n.Start())
+	line, col := c.lines.PositionPoll(n.Start(), c.poll)
 	panic(&Error{
 		Offset:  int(n.Start()),
 		Line:    line,

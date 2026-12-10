@@ -1103,7 +1103,7 @@ func errorStackGetter(cx *engine.ExecutionContext, this storage.Value, args []st
 	if !this.IsObject() {
 		cx.ThrowTypeError("Error.prototype.stack getter called on non-object")
 	}
-	if s, ok := storage.ErrorStack(this); ok {
+	if s, ok := cx.ErrorStack(this); ok {
 		return cx.NewString(s)
 	}
 	return storage.Undefined

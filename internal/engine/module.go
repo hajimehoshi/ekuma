@@ -1357,10 +1357,11 @@ func (cx *ExecutionContext) importMeta() storage.Value {
 			defer func() { m.metaStarted = initialized }()
 			props := f(cx, m)
 			cx.ResumeInterruption()
-			initialized = true
-			for _, p := range props {
+			for i, p := range props {
+				cx.PollAt(int64(i))
 				cx.CreateDataProperty(m.meta, p.Key, p.Value)
 			}
+			initialized = true
 		}
 	}
 	return storage.RawObjectValue(m.meta)

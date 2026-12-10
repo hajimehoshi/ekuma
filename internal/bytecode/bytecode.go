@@ -766,11 +766,16 @@ type EvalVar struct {
 // Position returns the 1-based source line and column of the instruction at pc,
 // or zeros when it has none.
 func (f *Func) Position(pc int) (line, column int) {
+	return f.PositionPoll(pc, nil)
+}
+
+// PositionPoll is [Func.Position] with periodic calls to a non-nil poll during long scans.
+func (f *Func) PositionPoll(pc int, poll func()) (line, column int) {
 	offset := f.SourceOffset(pc)
 	if offset < 0 {
 		return 0, 0
 	}
-	return f.Lines.Position(offset)
+	return f.Lines.PositionPoll(offset, poll)
 }
 
 // SourceOffset returns the byte offset in the source for the instruction at pc, or -1 if unknown.

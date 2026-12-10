@@ -7050,7 +7050,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			} else if ta, n, ok := cx.tailTypedArray(r, a); ok {
 				argc = n
 				cx.ensureStack(argBase + argc + extra)
-				storage.CopyTypedArrayTo(cx.stack[argBase:argBase+argc], ta)
+				cx.CopyTypedArrayTo(cx.stack[argBase:argBase+argc], ta)
 			} else {
 				argc = cx.tailArrayLike(r, a, argBase, extra)
 			}
@@ -7084,7 +7084,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			} else if ta, n, ok := cx.tailTypedArray(r, a); ok {
 				argc = n
 				cx.ensureStack(argBase + argc + extra)
-				storage.CopyTypedArrayTo(cx.stack[argBase:argBase+argc], ta)
+				cx.CopyTypedArrayTo(cx.stack[argBase:argBase+argc], ta)
 			} else {
 				argc = cx.tailArrayLike(r, a, argBase, extra)
 			}

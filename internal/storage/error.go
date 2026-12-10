@@ -83,6 +83,16 @@ func IsError(v Value) bool {
 // ErrorStack returns the stack trace that agent.RecordStack recorded for the error object v.
 // It reports false when v has no [[ErrorData]] internal slot or no recorded stack trace.
 func ErrorStack(v Value) (wtf8.String, bool) {
+	return errorStack(v, nil)
+}
+
+// ErrorStack returns the stack trace that agent.RecordStack recorded for the error object v,
+// polling r during long source position scans.
+func (r *RealmPart) ErrorStack(v Value) (wtf8.String, bool) {
+	return errorStack(v, r)
+}
+
+func errorStack(v Value, r *RealmPart) (wtf8.String, bool) {
 	if !IsError(v) {
 		return "", false
 	}
@@ -91,7 +101,7 @@ func ErrorStack(v Value) (wtf8.String, bool) {
 		return "", false
 	}
 	if d.pending {
-		d.stack = formatStack(d.name, d.msg, d.calls)
+		d.stack = formatStack(d.name, d.msg, d.calls, r)
 		d.pending = false
 		d.name, d.msg, d.calls = "", "", nil
 	}
@@ -130,7 +140,7 @@ const stackFramePrefix = "\n    at "
 
 // formatStack returns a stack trace starting with the WTF-8 name and UTF-8 message,
 // followed by one line per call.
-func formatStack(name wtf8.String, msg string, calls []StackCall) wtf8.String {
+func formatStack(name wtf8.String, msg string, calls []StackCall, r *RealmPart) wtf8.String {
 	// ASCII punctuation separates the WTF-8 fields, so surrogate pairs cannot span writes.
 	var b strings.Builder
 	b.Grow(len(calls) * len(stackFramePrefix))
@@ -140,7 +150,7 @@ func formatStack(name wtf8.String, msg string, calls []StackCall) wtf8.String {
 		b.WriteString(string(wtf8.FromValidUTF8(msg)))
 	}
 	for i := range calls {
-		calls[i].write(&b)
+		calls[i].write(&b, r)
 	}
 	return Clip(wtf8.String(b.String()), MaxStringLength, "")
 }
@@ -149,7 +159,7 @@ func formatStack(name wtf8.String, msg string, calls []StackCall) wtf8.String {
 const maxFrameName = 1 << 10
 
 // write writes the line of the stack trace for c to b.
-func (c *StackCall) write(b *strings.Builder) {
+func (c *StackCall) write(b *strings.Builder, r *RealmPart) {
 	b.WriteString(stackFramePrefix)
 	name := Clip(c.Name, maxFrameName, "...")
 	switch {
@@ -170,7 +180,13 @@ func (c *StackCall) write(b *strings.Builder) {
 	}
 	if fp := c.Fp; fp != nil && fp.File != "" {
 		b.WriteString(string(wtf8.FromValidUTF8(fp.File)))
-		if line, column := fp.Position(max(c.Pc-1, 0)); line > 0 {
+		var line, column int
+		if r != nil {
+			line, column = fp.PositionPoll(max(c.Pc-1, 0), r.Poll)
+		} else {
+			line, column = fp.Position(max(c.Pc-1, 0))
+		}
+		if line > 0 {
 			b.WriteByte(':')
 			b.WriteString(strconv.Itoa(line))
 			b.WriteByte(':')

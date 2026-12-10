@@ -149,6 +149,33 @@ func TestSourceLineASCIIAndSeparators(t *testing.T) {
 	}
 }
 
+func TestTablePollInterruptAndRetry(t *testing.T) {
+	type stop struct{}
+	src := wtf8.String(strings.Repeat("é", 40000) + "\n" + strings.Repeat("a", 40000))
+	tbl := srcpos.NewTable(src)
+	var stopped bool
+	func() {
+		defer func() {
+			if _, ok := recover().(stop); ok {
+				stopped = true
+			}
+		}()
+		tbl.PositionPoll(int32(len(src)-1), func() { panic(stop{}) })
+	}()
+	if !stopped {
+		t.Fatalf("PositionPoll did not invoke poll on long source")
+	}
+	// A subsequent unpolled call must still succeed after the interrupted initialization.
+	line, col := tbl.Position(int32(len(src) - 1))
+	if line != 2 || col != 40000 {
+		t.Errorf("Position after interrupted init: got (%d, %d), want (2, 40000)", line, col)
+	}
+	text, sline, scol := tbl.SourceLine(int32(len(src) - 1))
+	if len(text) != 40000 || sline != 2 || scol != 40000 {
+		t.Errorf("SourceLine after interrupted init: got (len=%d, %d, %d), want (len=40000, 2, 40000)", len(text), sline, scol)
+	}
+}
+
 func BenchmarkTableLocateASCII(b *testing.B) {
 	src := wtf8.String(strings.Repeat("var x = foo(bar, baz, 1234567890);\n", 2000))
 	mid := int32(len(src) / 2)

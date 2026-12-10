@@ -172,11 +172,13 @@ func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]an
 		vm.interruptIfDone(ctx)
 		keys := make([]string, 0, len(props))
 		for k := range props {
+			cx.PollAt(int64(len(keys)))
 			keys = append(keys, k)
 		}
 		slices.Sort(keys)
 		list := make([]engine.ImportMetaProperty, 0, len(keys))
-		for _, k := range keys {
+		for i, k := range keys {
+			cx.PollAt(int64(i))
 			list = append(list, engine.ImportMetaProperty{
 				Key:   cx.ToPropertyKey(cx.StringFromGo(k)),
 				Value: vm.valueOf(pm.realm.cx, props[k]),

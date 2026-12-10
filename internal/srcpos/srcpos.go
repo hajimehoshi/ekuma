@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -17,13 +18,15 @@ import (
 type Table struct {
 	src wtf8.String
 
-	linesOnce  sync.Once
+	linesMu    sync.Mutex
+	linesDone  atomic.Bool
 	lineStarts []int32
 
 	// ascii reports whether src consists of ASCII characters only.
 	ascii bool
 
-	codePointsOnce sync.Once
+	codePointsMu   sync.Mutex
+	codePointsDone atomic.Bool
 
 	// codePoints holds the number of code points before each multiple of codePointBlock in src.
 	codePoints []int32
@@ -32,6 +35,9 @@ type Table struct {
 // codePointBlock is the interval in bytes at which a [Table] counts the code points of its source.
 const codePointBlock = 256
 
+// pollBytes is the number of source bytes scanned between two calls of a poll function.
+const pollBytes = 1 << 16
+
 // NewTable returns a Table for the text src.
 func NewTable(src wtf8.String) *Table {
 	return &Table{
@@ -39,11 +45,41 @@ func NewTable(src wtf8.String) *Table {
 	}
 }
 
-func (t *Table) locate(offset int32) (index int, at int32) {
-	t.linesOnce.Do(func() {
-		t.ascii = wtf8.IsASCII(t.src)
-		t.lineStarts = lineStarts(t.src, t.ascii)
-	})
+func (t *Table) initLines(poll func()) {
+	t.linesMu.Lock()
+	defer t.linesMu.Unlock()
+	if t.linesDone.Load() {
+		return
+	}
+	ascii := isASCII(t.src, poll)
+	starts := lineStarts(t.src, ascii, poll)
+	t.ascii = ascii
+	t.lineStarts = starts
+	t.linesDone.Store(true)
+}
+
+func (t *Table) initCodePoints(poll func()) {
+	t.codePointsMu.Lock()
+	defer t.codePointsMu.Unlock()
+	if t.codePointsDone.Load() {
+		return
+	}
+	cp := make([]int32, len(t.src)/codePointBlock+1)
+	const pollBlocks = pollBytes / codePointBlock
+	for i := 1; i < len(cp); i++ {
+		if poll != nil && i%pollBlocks == 0 {
+			poll()
+		}
+		cp[i] = cp[i-1] + int32(wtf8.CountCodePoints(t.src[(i-1)*codePointBlock:i*codePointBlock]))
+	}
+	t.codePoints = cp
+	t.codePointsDone.Store(true)
+}
+
+func (t *Table) locate(offset int32, poll func()) (index int, at int32) {
+	if !t.linesDone.Load() {
+		t.initLines(poll)
+	}
 	at = min(max(offset, 0), int32(len(t.src)))
 	index = sort.Search(len(t.lineStarts), func(i int) bool {
 		return t.lineStarts[i] > at
@@ -53,39 +89,46 @@ func (t *Table) locate(offset int32) (index int, at int32) {
 
 // Position converts a byte offset into a 1-based line and a 1-based column counted in code points.
 func (t *Table) Position(offset int32) (line, column int) {
-	i, at := t.locate(offset)
-	return i + 1, t.column(t.lineStarts[i], at, t.ascii)
+	return t.PositionPoll(offset, nil)
+}
+
+// PositionPoll is [Table.Position] with periodic calls to a non-nil poll during long scans.
+func (t *Table) PositionPoll(offset int32, poll func()) (line, column int) {
+	i, at := t.locate(offset, poll)
+	return i + 1, t.column(t.lineStarts[i], at, t.ascii, poll)
 }
 
 // SourceLine returns the line containing offset and its 1-based line and UTF-16 column numbers.
 func (t *Table) SourceLine(offset int32) (text wtf8.String, line, column int) {
-	i, at := t.locate(offset)
+	return t.SourceLinePoll(offset, nil)
+}
+
+// SourceLinePoll is [Table.SourceLine] with periodic calls to a non-nil poll during long scans.
+func (t *Table) SourceLinePoll(offset int32, poll func()) (text wtf8.String, line, column int) {
+	i, at := t.locate(offset, poll)
 	start, end := t.lineStarts[i], int32(len(t.src))
 	if i+1 < len(t.lineStarts) {
 		end = t.lineStarts[i+1]
 	}
 	column = int(at-start) + 1
 	if !t.ascii {
-		column = wtf8.Len(t.src[start:at]) + 1
+		column = utf16Len(t.src[start:at], poll) + 1
 	}
 	return wtf8.String(strings.TrimRight(string(t.src[start:end]), "\r\n\u2028\u2029")), i + 1, column
 }
 
 // column returns the 1-based column of offset on the line starting at lineStart. ascii reports
 // whether the source consists of ASCII characters only.
-func (t *Table) column(lineStart, offset int32, ascii bool) int {
+func (t *Table) column(lineStart, offset int32, ascii bool, poll func()) int {
 	if ascii {
 		return int(offset-lineStart) + 1
 	}
 	if offset-lineStart <= 2*codePointBlock {
 		return wtf8.CountCodePoints(t.src[lineStart:offset]) + 1
 	}
-	t.codePointsOnce.Do(func() {
-		t.codePoints = make([]int32, len(t.src)/codePointBlock+1)
-		for i := 1; i < len(t.codePoints); i++ {
-			t.codePoints[i] = t.codePoints[i-1] + int32(wtf8.CountCodePoints(t.src[(i-1)*codePointBlock:i*codePointBlock]))
-		}
-	})
+	if !t.codePointsDone.Load() {
+		t.initCodePoints(poll)
+	}
 	return t.codePointsBefore(offset) - t.codePointsBefore(lineStart) + 1
 }
 
@@ -126,22 +169,86 @@ func Position(src wtf8.String, offset int) (line, column int) {
 	return line, wtf8.CountCodePoints(src[lineStart:offset]) + 1
 }
 
-// lineStarts returns the offsets at which the lines of src start. ascii reports whether src
-// consists of ASCII characters only.
-func lineStarts(src wtf8.String, ascii bool) []int32 {
-	starts := make([]int32, 1, 1+strings.Count(string(src), "\n"))
-	if strings.IndexByte(string(src), '\r') < 0 && (ascii || !hasLineSeparator(src)) {
-		// Every line ends with LF.
-		for i := 0; ; {
-			j := strings.IndexByte(string(src[i:]), '\n')
-			if j < 0 {
-				return starts
-			}
-			i += j + 1
-			starts = append(starts, int32(i))
+func isASCII(src wtf8.String, poll func()) bool {
+	for i := 0; i < len(src); i += pollBytes {
+		if poll != nil && i > 0 {
+			poll()
+		}
+		if !wtf8.IsASCII(src[i:min(i+pollBytes, len(src))]) {
+			return false
 		}
 	}
+	return true
+}
+
+func utf16Len(s wtf8.String, poll func()) int {
+	if len(s) <= pollBytes || poll == nil {
+		return wtf8.Len(s)
+	}
+	var n int
+	nextPoll := pollBytes
+	for i := 0; i < len(s); {
+		if i >= nextPoll {
+			poll()
+			nextPoll = i + pollBytes
+		}
+		if s[i] < 0x80 {
+			n++
+			i++
+			continue
+		}
+		r, size := wtf8.DecodeRune(s[i:])
+		if r >= 0x10000 {
+			n += 2
+		} else {
+			n++
+		}
+		i += size
+	}
+	return n
+}
+
+func hasByte(s wtf8.String, b byte, poll func()) bool {
+	for i := 0; i < len(s); i += pollBytes {
+		if poll != nil && i > 0 {
+			poll()
+		}
+		if strings.IndexByte(string(s[i:min(i+pollBytes, len(s))]), b) >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// lineStarts returns the offsets at which the lines of src start. ascii reports whether src
+// consists of ASCII characters only.
+func lineStarts(src wtf8.String, ascii bool, poll func()) []int32 {
+	if !hasByte(src, '\r', poll) && (ascii || !hasLineSeparator(src, poll)) {
+		// Every line ends with LF.
+		starts := []int32{0}
+		for base := 0; base < len(src); base += pollBytes {
+			if poll != nil && base > 0 {
+				poll()
+			}
+			chunk := src[base:min(base+pollBytes, len(src))]
+			for i := 0; ; {
+				j := strings.IndexByte(string(chunk[i:]), '\n')
+				if j < 0 {
+					break
+				}
+				i += j + 1
+				starts = append(starts, int32(base+i))
+			}
+		}
+		return starts
+	}
+	starts := []int32{0}
+	nextPoll := pollBytes
 	for i := 0; i < len(src); i++ {
+		if poll != nil && i >= nextPoll {
+			poll()
+			nextPoll = i + pollBytes
+		}
 		switch c := src[i]; {
 		case c == '\n':
 			starts = append(starts, int32(i+1))
@@ -159,8 +266,14 @@ func lineStarts(src wtf8.String, ascii bool) []int32 {
 }
 
 // hasLineSeparator reports whether s contains U+2028 or U+2029.
-func hasLineSeparator(s wtf8.String) bool {
+func hasLineSeparator(s wtf8.String, poll func()) bool {
+	var scanned int
+	nextPoll := pollBytes
 	for {
+		if poll != nil && scanned >= nextPoll {
+			poll()
+			nextPoll = scanned + pollBytes
+		}
 		i := strings.IndexByte(string(s), 0xe2)
 		if i < 0 || i+2 >= len(s) {
 			return false
@@ -169,5 +282,6 @@ func hasLineSeparator(s wtf8.String) bool {
 			return true
 		}
 		s = s[i+1:]
+		scanned += i + 1
 	}
 }
