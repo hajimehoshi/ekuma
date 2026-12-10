@@ -2694,3 +2694,79 @@ func TestModuleEvaluatePanicRejection(t *testing.T) {
 		})
 	}
 }
+func TestModuleLoaderScriptErrorWrappingSyntaxError(t *testing.T) {
+	ctx := t.Context()
+
+	makeScriptSyntaxErr := func(t *testing.T, vm *ekuma.VM) (*ekuma.ScriptError, ekuma.Value) {
+		t.Helper()
+		fail := vm.FuncOf("fail", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			return nil, &ekuma.SyntaxError{
+				File:    "bad.js",
+				Line:    1,
+				Column:  1,
+				Message: "unexpected token",
+			}
+		})
+		if err := vm.Global().Set(ctx, "fail", fail); err != nil {
+			t.Fatal(err)
+		}
+		_, err := runScript(ctx, vm, "make.js", `
+			try {
+				fail();
+			} catch (e) {
+				e.tag = "preserved";
+				globalThis.origErr = e;
+				throw e;
+			}
+		`)
+		se, ok := errors.AsType[*ekuma.ScriptError](err)
+		if !ok || se == nil {
+			t.Fatalf("got err %T (%v), want *ScriptError", err, err)
+		}
+		orig, err := vm.Global().Get(ctx, "origErr")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return se, orig
+	}
+
+	t.Run("SameVMPreservesIdentity", func(t *testing.T) {
+		var vm ekuma.VM
+		se, _ := makeScriptSyntaxErr(t, &vm)
+		vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+			return nil, se
+		})
+		got := run(t, &vm, `
+			let matched = false;
+			import("dep").catch(e => {
+				matched = (e === globalThis.origErr && e.tag === "preserved");
+			});
+			matched;
+		`)
+		// Wait for promise reaction already drained by runScript; check matched.
+		got = run(t, &vm, `matched`)
+		if got != "true" {
+			t.Errorf("matched = %q, want %q", got, "true")
+		}
+	})
+
+	t.Run("CrossVMPanics", func(t *testing.T) {
+		var vm1, vm2 ekuma.VM
+		se, _ := makeScriptSyntaxErr(t, &vm1)
+		vm2.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+			return nil, se
+		})
+		var panicked bool
+		func() {
+			defer func() {
+				if recover() != nil {
+					panicked = true
+				}
+			}()
+			_, _ = runScript(ctx, &vm2, "main.js", `import("dep")`)
+		}()
+		if !panicked {
+			t.Error("expected panic when module loader returns *ScriptError from another VM")
+		}
+	})
+}
