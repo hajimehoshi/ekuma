@@ -36,18 +36,24 @@ type Digits struct {
 // FormatToString implements FormatNumericToString for the finite x: it returns x rounded and
 // formatted as a decimal string with ASCII digits and a full stop, and the rounded value.
 func (d *Digits) FormatToString(x Decimal) (string, Decimal) {
+	return d.FormatToStringPolled(x, nil)
+}
+
+// FormatToStringPolled is [Digits.FormatToString] that calls poll, which may be nil, periodically
+// for large numbers.
+func (d *Digits) FormatToStringPolled(x Decimal, poll func()) (string, Decimal) {
 	neg := x.neg
 	x = x.abs()
 	m := unsignedRoundingModeOf(d.RoundingMode, neg)
 	var result rawResult
 	switch d.RoundingType {
 	case SignificantDigits:
-		result = toRawPrecision(x, d.MinimumSignificantDigits, d.MaximumSignificantDigits, m)
+		result = toRawPrecision(x, d.MinimumSignificantDigits, d.MaximumSignificantDigits, m, poll)
 	case FractionDigits:
-		result = toRawFixed(x, d.MinimumFractionDigits, d.MaximumFractionDigits, d.RoundingIncrement, m)
+		result = toRawFixed(x, d.MinimumFractionDigits, d.MaximumFractionDigits, d.RoundingIncrement, m, poll)
 	default:
-		sr := toRawPrecision(x, d.MinimumSignificantDigits, d.MaximumSignificantDigits, m)
-		fr := toRawFixed(x, d.MinimumFractionDigits, d.MaximumFractionDigits, d.RoundingIncrement, m)
+		sr := toRawPrecision(x, d.MinimumSignificantDigits, d.MaximumSignificantDigits, m, poll)
+		fr := toRawFixed(x, d.MinimumFractionDigits, d.MaximumFractionDigits, d.RoundingIncrement, m, poll)
 		fixedIsMorePrecise := fr.roundingMagnitude < sr.roundingMagnitude
 		switch {
 		case d.RoundingType == MorePrecision && fixedIsMorePrecise:

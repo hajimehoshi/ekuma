@@ -278,13 +278,13 @@ func (f *Formatter) signOf(x Decimal) signType {
 
 // computeExponent implements ComputeExponent for the finite x. It also returns the magnitude
 // of the compact pattern, or -1.
-func (f *Formatter) computeExponent(x Decimal) (int, int) {
+func (f *Formatter) computeExponent(x Decimal, poll func()) (int, int) {
 	if f.o.Notation == "standard" || x.IsZero() {
 		return 0, -1
 	}
 	mag := x.magnitude()
 	exp, pmag := f.exponentForMagnitude(mag)
-	_, r := f.o.Digits.FormatToString(x.scale(-exp))
+	_, r := f.o.Digits.FormatToStringPolled(x.scale(-exp), poll)
 	if r.IsZero() {
 		return exp, pmag
 	}
@@ -340,8 +340,8 @@ func (f *Formatter) format(x Decimal, approximately, joined bool, poll func()) *
 		if f.o.Style == "percent" {
 			x = x.scale(2)
 		}
-		exp, pmag := f.computeExponent(x)
-		digits, rounded = f.o.Digits.FormatToString(x.scale(-exp))
+		exp, pmag := f.computeExponent(x, poll)
+		digits, rounded = f.o.Digits.FormatToStringPolled(x.scale(-exp), poll)
 		r.compactString = digits
 		r.pluralString = digits
 		if f.o.Notation == "compact" {
@@ -367,19 +367,19 @@ func (f *Formatter) format(x Decimal, approximately, joined bool, poll func()) *
 		var ok bool
 		compactPattern, ok = f.compact.exactPattern(r.compactMag, rounded)
 		if !ok {
-			compactPattern, _ = f.compact.pattern(r.compactMag, f.pluralOf(r.compactString, 0))
+			compactPattern, _ = f.compact.pattern(r.compactMag, f.pluralOf(r.compactString, 0, poll))
 		}
 	}
 	if hasNumber := f.setMiddle(r, approximately, compactPattern); hasNumber && digits != "" {
 		r.number = f.digitParts(digits, joined, poll)
 	}
-	f.setOuter(r, "")
+	f.setOuter(r, "", poll)
 	return r
 }
 
 // pluralOf returns the plural category of the formatted number s with the compact exponent
 // e. An empty s, as for not-a-number and infinity, is of the category "other".
-func (f *Formatter) pluralOf(s string, e int) string {
+func (f *Formatter) pluralOf(s string, e int, poll func()) string {
 	if s == "" {
 		return "other"
 	}
@@ -387,7 +387,7 @@ func (f *Formatter) pluralOf(s string, e int) string {
 		// The operands are those of the number that the compact notation stands for.
 		s = shiftPointForPlural(s, e)
 	}
-	return plural.Select(f.pluralLocale, false, s, e)
+	return plural.SelectPolled(f.pluralLocale, false, s, e, poll)
 }
 
 // pluralShiftZeros caps trailing zeros appended when shifting a decimal string for CLDR plural
@@ -565,12 +565,12 @@ func (f *Formatter) hasOuter() bool {
 
 // setOuter sets the unit or the currency name around the number of r. A non-empty category
 // overrides the plural category.
-func (f *Formatter) setOuter(r *formatted, category string) {
+func (f *Formatter) setOuter(r *formatted, category string, poll func()) {
 	if !f.hasOuter() {
 		return
 	}
 	if category == "" {
-		category = f.pluralOf(r.pluralString, r.pluralExponent)
+		category = f.pluralOf(r.pluralString, r.pluralExponent, poll)
 	}
 	r.hasOuter = true
 	if f.o.Style == "unit" {
@@ -688,11 +688,20 @@ func DigitsOf(nu string) []string {
 // Transliterate replaces the ASCII digits of s with digits, the digits of a numbering system
 // from [DigitsOf].
 func Transliterate(digits []string, s string) string {
+	return TransliteratePolled(digits, s, nil)
+}
+
+// TransliteratePolled is [Transliterate] that calls poll, which may be nil, periodically for long strings.
+func TransliteratePolled(digits []string, s string, poll func()) string {
 	if digits == nil {
 		return s
 	}
 	var b strings.Builder
+	b.Grow(len(s) * len(digits[0]))
 	for i := range len(s) {
+		if poll != nil && i&(scanStep-1) == scanStep-1 {
+			poll()
+		}
 		if c := s[i]; '0' <= c && c <= '9' {
 			b.WriteString(digits[c-'0'])
 		} else {
@@ -700,6 +709,20 @@ func Transliterate(digits []string, s string) string {
 		}
 	}
 	return b.String()
+}
+
+func (f *Formatter) writeTransliterated(b *strings.Builder, s string) {
+	if f.digits == nil {
+		b.WriteString(s)
+		return
+	}
+	for i := range len(s) {
+		if c := s[i]; '0' <= c && c <= '9' {
+			b.WriteString(f.digits[c-'0'])
+		} else {
+			b.WriteByte(c)
+		}
+	}
 }
 
 // pollGroups is the number of digit groups between two calls of the poll function of a
@@ -715,54 +738,75 @@ func (f *Formatter) digitParts(s string, joined bool, poll func()) []Part {
 	p := f.standard
 	n := len(intDigits)
 	if f.o.UseGrouping != "" && p.primary > 0 && n-p.primary >= f.minGrouping {
-		// The groups from the least significant one.
-		var groups []string
-		rest := intDigits
-		size := p.primary
-		for len(rest) > size {
-			if poll != nil && len(groups)%pollGroups == pollGroups-1 {
-				poll()
-			}
-			groups = append(groups, rest[len(rest)-size:])
-			rest = rest[:len(rest)-size]
-			size = p.secondary
+		sec := p.secondary
+		if sec <= 0 {
+			sec = p.primary
 		}
-		groups = append(groups, rest)
+		rem := n - p.primary
+		first := rem % sec
+		if first == 0 {
+			first = sec
+		}
+		numGroups := 1 + (rem+sec-1)/sec
 		if joined {
+			digitBytes := 1
+			if f.digits != nil {
+				digitBytes = len(f.digits[0])
+			}
 			var b strings.Builder
-			b.Grow(n + (len(groups)-1)*len(f.group))
-			for i, group := range slices.Backward(groups) {
-				b.WriteString(group)
-				if i > 0 {
+			b.Grow(n*digitBytes + (numGroups-1)*len(f.group))
+			pos := 0
+			size := first
+			for g := range numGroups {
+				if poll != nil && g&(pollGroups-1) == pollGroups-1 {
+					poll()
+				}
+				if g == numGroups-1 {
+					size = p.primary
+				}
+				f.writeTransliterated(&b, intDigits[pos:pos+size])
+				pos += size
+				if g < numGroups-1 {
 					b.WriteString(f.group)
 				}
+				size = sec
 			}
 			parts = append(parts, Part{
 				Type:  "integer",
-				Value: f.transliterate(b.String()),
+				Value: b.String(),
 			})
 		} else {
-			parts = slices.Grow(parts, 2*len(groups))
-			for i, group := range slices.Backward(groups) {
-				if poll != nil && i%pollGroups == 0 {
+			parts = slices.Grow(parts, 2*numGroups)
+			pos := 0
+			size := first
+			for g := range numGroups {
+				if poll != nil && g&(pollGroups-1) == pollGroups-1 {
 					poll()
+				}
+				if g == numGroups-1 {
+					size = p.primary
 				}
 				parts = append(parts, Part{
 					Type:  "integer",
-					Value: f.transliterate(group),
+					Value: TransliteratePolled(f.digits, intDigits[pos:pos+size], poll),
 				})
-				if i > 0 {
+				pos += size
+				if g < numGroups-1 {
 					parts = append(parts, Part{
 						Type:  "group",
 						Value: f.group,
 					})
 				}
+				size = sec
 			}
 		}
 	} else {
+		if poll != nil && n >= scanStep {
+			poll()
+		}
 		parts = append(parts, Part{
 			Type:  "integer",
-			Value: f.transliterate(intDigits),
+			Value: TransliteratePolled(f.digits, intDigits, poll),
 		})
 	}
 	if hasFrac {
@@ -771,7 +815,7 @@ func (f *Formatter) digitParts(s string, joined bool, poll func()) []Part {
 			Value: f.decimal,
 		}, Part{
 			Type:  "fraction",
-			Value: f.transliterate(frac),
+			Value: TransliteratePolled(f.digits, frac, poll),
 		})
 	}
 	return parts
