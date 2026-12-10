@@ -699,3 +699,97 @@ func TestDateToLocaleStringHostTimeZoneChange(t *testing.T) {
 		t.Errorf("America/New_York: got %q, want %q", gotNY, want)
 	}
 }
+
+func TestDateTimeFormatNumberingSystemFractionalSeconds(t *testing.T) {
+	var vm ekuma.VM
+	realm := vm.InitialRealm()
+
+	// Warm the format and generator caches with the default numbering systems first so
+	// subsequent overrides on the same base locales also exercise cache key separation.
+	_ = evalLocale(t, realm, `
+		const warmOpts = {
+			minute: "numeric",
+			second: "numeric",
+			fractionalSecondDigits: 3,
+			timeZone: "UTC",
+		};
+		new Intl.DateTimeFormat("en", warmOpts).format(123);
+		new Intl.DateTimeFormat("ar-EG", warmOpts).format(123);
+	`)
+
+	for _, tc := range []struct {
+		name      string
+		locale    string
+		nu        string
+		tagLocale string
+		wantFmt   string
+	}{
+		{
+			name:      "en with arab option",
+			locale:    "en",
+			nu:        "arab",
+			tagLocale: "en-u-nu-arab",
+			wantFmt:   "٠٠:٠٠\u066b١٢٣",
+		},
+		{
+			name:      "ar-EG with latn option",
+			locale:    "ar-EG",
+			nu:        "latn",
+			tagLocale: "ar-EG-u-nu-latn",
+			wantFmt:   "00:00.123",
+		},
+		{
+			name:      "en-u-nu-arab overridden by latn option",
+			locale:    "en-u-nu-arab",
+			nu:        "latn",
+			tagLocale: "en-u-nu-latn",
+			wantFmt:   "00:00.123",
+		},
+	} {
+		src := `(() => {
+			const baseOpts = {
+				minute: "numeric",
+				second: "numeric",
+				fractionalSecondDigits: 3,
+				timeZone: "UTC",
+			};
+			const optOpts = Object.assign({ numberingSystem: "` + tc.nu + `" }, baseOpts);
+			const fromOpt = new Intl.DateTimeFormat("` + tc.locale + `", optOpts);
+			const fromTag = new Intl.DateTimeFormat("` + tc.tagLocale + `", baseOpts);
+
+			const fmtOpt = fromOpt.format(123);
+			const fmtTag = fromTag.format(123);
+			if (fmtOpt !== fmtTag) {
+				return "format mismatch: opt=" + fmtOpt + " tag=" + fmtTag;
+			}
+
+			const partsOpt = JSON.stringify(fromOpt.formatToParts(123));
+			const partsTag = JSON.stringify(fromTag.formatToParts(123));
+			if (partsOpt !== partsTag) {
+				return "formatToParts mismatch: opt=" + partsOpt + " tag=" + partsTag;
+			}
+
+			const rangeOpt = fromOpt.formatRange(123, 4567);
+			const rangeTag = fromTag.formatRange(123, 4567);
+			if (rangeOpt !== rangeTag) {
+				return "formatRange mismatch: opt=" + rangeOpt + " tag=" + rangeTag;
+			}
+
+			const rangePartsOpt = JSON.stringify(fromOpt.formatRangeToParts(123, 4567));
+			const rangePartsTag = JSON.stringify(fromTag.formatRangeToParts(123, 4567));
+			if (rangePartsOpt !== rangePartsTag) {
+				return "formatRangeToParts mismatch: opt=" + rangePartsOpt + " tag=" + rangePartsTag;
+			}
+
+			const localeTime = new Date(123).toLocaleTimeString("` + tc.locale + `", optOpts);
+			if (localeTime !== fmtOpt) {
+				return "toLocaleTimeString mismatch: got=" + localeTime + " want=" + fmtOpt;
+			}
+
+			return fmtOpt;
+		})()`
+		if got := evalLocale(t, realm, src); got != tc.wantFmt {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.wantFmt)
+		}
+	}
+}

@@ -672,6 +672,9 @@ func (fm *Formatter) rangeFormat() *rangeFormat {
 		if hc := fm.f.hourCycle; hc != "" {
 			t = t.WithKeyword("hc", hc)
 		}
+		if fm.numberingSystem != "" {
+			t = t.WithKeyword("nu", fm.numberingSystem)
+		}
 		fm.ranges = newRangeFormat(generatorFor(t, fm.f.calendar), newSkeletonItems(fm.f.items).String())
 	}
 	return fm.ranges

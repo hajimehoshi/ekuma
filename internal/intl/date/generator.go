@@ -179,7 +179,7 @@ func newGenerator(t locale.Tag, cal string) *generator {
 		}
 	}
 	nu := locale.NumberingSystemOf(cldrLocale)
-	if v, ok := t.Keyword("nu"); ok {
+	if v, ok := t.Keyword("nu"); ok && v != "" {
 		nu = v
 	}
 	g.decimal = d.numberSymbol(nu, "d")

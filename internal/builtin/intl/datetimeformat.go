@@ -223,7 +223,7 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 		if required == date.Time && dtf.dateStyle != "" {
 			cx.ThrowTypeError("dateStyle is not allowed for a time")
 		}
-		best := date.NewStyleFormat(l, c, hc, dtf.dateStyle, dtf.timeStyle)
+		best := date.NewStyleFormat(l, c, hc, dtf.nu, dtf.dateStyle, dtf.timeStyle)
 		if dtf.dateStyle != "" {
 			dtf.plainDate = best.Adjust(hc, "weekday", "era", "year", "month", "day")
 			dtf.plainYearMonth = best.Adjust(hc, "era", "year", "month")
@@ -241,7 +241,7 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 			if !ok {
 				return nil
 			}
-			return date.NewFormat(l, c, hc, fc)
+			return date.NewFormat(l, c, hc, dtf.nu, fc)
 		}
 		dtf.format = format(required, defaults, date.InheritAll)
 		dtf.plainDate = format(date.Date, date.Date, date.InheritRelevant)
