@@ -5,6 +5,8 @@ package ekuma
 
 import (
 	"context"
+	"math/rand/v2"
+	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/compiler"
 	"github.com/hajimehoshi/ekuma/internal/engine"
@@ -13,6 +15,20 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
+
+// SetUnobservedClock installs now directly on the engine without VM context-cancellation checks,
+// for testing cancellation paths that return without polling.
+func SetUnobservedClock(vm *VM, now func() time.Time) {
+	vm.initIfNeeded()
+	vm.e.SetClock(now)
+}
+
+// SetUnobservedRandomSource installs src directly on the engine without VM context-cancellation
+// checks, for testing cancellation paths that return without polling.
+func SetUnobservedRandomSource(vm *VM, src rand.Source) {
+	vm.initIfNeeded()
+	vm.e.SetRandomSource(src)
+}
 
 // InvokeInRealm calls f with r as the entered realm.
 func InvokeInRealm(ctx context.Context, r *Realm, f Value) error {

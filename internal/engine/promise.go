@@ -1173,6 +1173,7 @@ func abortPromiseReactions(fallback *ExecutionContext, p *storage.Object, cause 
 // reactions of the promise of a discarded thenable or resolve job. A resolve job of an
 // Atomics.waitAsync waiter is kept by returning its waiter to the mailbox.
 func (ag *agent) dropJobs(cause error) {
+	var waiters []*waiter
 	for !ag.jobs.isEmpty() {
 		jobs := ag.jobs.jobs[ag.jobs.head:]
 		ag.jobs = jobQueue{}
@@ -1185,12 +1186,13 @@ func (ag *agent) dropJobs(cause error) {
 				abortPromiseReactions(j.context, j.promise, cause)
 			case jobResolve:
 				if j.waiter != nil {
-					ag.mailbox.add(j.waiter)
+					waiters = append(waiters, j.waiter)
 					continue
 				}
 				abortPromiseReactions(j.context, j.promise, cause)
 			}
 		}
 	}
+	ag.mailbox.prepend(waiters)
 	ag.rejections.reset()
 }

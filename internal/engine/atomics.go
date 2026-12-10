@@ -170,6 +170,25 @@ func (m *mailbox) add(w *waiter) bool {
 	return true
 }
 
+func (m *mailbox) prepend(ws []*waiter) {
+	if len(ws) == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	kept := make([]*waiter, 0, len(ws)+len(m.notified))
+	for _, w := range ws {
+		if !w.Data.aborted {
+			kept = append(kept, w)
+		}
+	}
+	if len(kept) == 0 {
+		return
+	}
+	m.notified = append(kept, m.notified...)
+	m.count.Store(int32(len(m.notified)))
+}
+
 // abort marks w as discarded and removes it from the mailbox if it was already posted.
 func (m *mailbox) abort(w *waiter) {
 	m.mu.Lock()
@@ -336,8 +355,13 @@ const minClockPoll = time.Millisecond
 // suspend implements SuspendThisAgent for the synchronous waiter w, which is in its list,
 // and returns the result of the wait.
 func (cx *ExecutionContext) suspend(w *waiter, byteIndex int, deadline time.Time, waitDuration time.Duration, hasDeadline bool) storage.Value {
-	// An interruption leaves the list.
-	defer unlist(w)
+	var consumed bool
+	// An interruption or panic leaves the list, forwarding any notification that already popped w.
+	defer func() {
+		if !consumed && !unlist(w) {
+			cx.forwardNotification(w.Data.block, byteIndex)
+		}
+	}()
 	var timer *time.Timer
 	var expired <-chan time.Time
 	if hasDeadline {
@@ -352,29 +376,21 @@ func (cx *ExecutionContext) suspend(w *waiter, byteIndex int, deadline time.Time
 	for {
 		select {
 		case <-w.Data.done:
+			consumed = true
 			return cx.NewString("ok")
 		case <-expired:
 			// The timer measures real time, which the clock may run behind.
-			var now time.Time
-			func() {
-				var ok bool
-				defer func() {
-					if !ok && !unlist(w) {
-						// Forward the notification to whichever waiter is currently first on byteIndex.
-						cx.forwardNotification(w.Data.block, byteIndex)
-					}
-				}()
-				now = cx.Now()
-				ok = true
-			}()
+			now := cx.Now()
 			if d := deadline.Sub(now); d > 0 {
 				timer.Reset(max(d, minClockPoll))
 				continue
 			}
 			if unlist(w) {
+				consumed = true
 				return cx.NewString("timed-out")
 			}
 			// A notification came first.
+			consumed = true
 			return cx.NewString("ok")
 		case <-wake:
 			// The posted waiters wait for the end of the wait.
