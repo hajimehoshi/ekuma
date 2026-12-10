@@ -674,6 +674,176 @@ func TestAwaitJobsWhileRunning(t *testing.T) {
 	}
 }
 
+func TestAwaitJobsCanceledBeforeFirstJob(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var vm ekuma.VM
+		base := time.Unix(1000, 0)
+		vm.SetClock(func() time.Time { return base })
+		run(t, &vm, `Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1)
+			.value.then(() => { globalThis.ran = true; });`)
+
+		cause := errors.New("canceled before first job")
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+
+		var calls int
+		vm.SetClock(func() time.Time {
+			calls++
+			if calls == 2 {
+				// First call wakes AwaitJobs on the expired deadline; second call runs inside
+				// expireWaiters before any job executes.
+				cancel(cause)
+				synctest.Wait()
+			}
+			return base.Add(time.Second)
+		})
+
+		ran, err := vm.AwaitJobs(ctx)
+		if ran || !errors.Is(err, cause) {
+			t.Errorf("AwaitJobs = %t, %v, want false, %v", ran, err, cause)
+		}
+		v, err := vm.Global().Get(t.Context(), "ran")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !v.IsUndefined() {
+			t.Errorf("globalThis.ran = %v, want undefined", v)
+		}
+	})
+}
+
+func TestAwaitJobsReentrantInSetClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var vm ekuma.VM
+		base := time.Unix(1000, 0)
+		vm.SetClock(func() time.Time { return base })
+		run(t, &vm, `Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1)
+			.value.then(v => { globalThis.result = v; });`)
+
+		var checked bool
+		var reentrantRan bool
+		var reentrantErr error
+		var obj ekuma.Value
+		var getErr error
+		vm.SetClock(func() time.Time {
+			if !checked {
+				checked = true
+				reentrantRan, reentrantErr = vm.AwaitJobs(t.Context())
+				obj, getErr = vm.Global().Get(t.Context(), "Object")
+			}
+			return base.Add(time.Second)
+		})
+
+		ran, err := vm.AwaitJobs(t.Context())
+		if !ran || err != nil {
+			t.Errorf("AwaitJobs = %t, %v, want true, nil", ran, err)
+		}
+		if !checked {
+			t.Fatal("SetClock was not called")
+		}
+		if reentrantRan || !errors.Is(reentrantErr, ekuma.ErrRunning) {
+			t.Errorf("reentrant AwaitJobs = %t, %v, want false, %v", reentrantRan, reentrantErr, ekuma.ErrRunning)
+		}
+		if getErr != nil || obj.Type() != ekuma.TypeFunction {
+			t.Errorf("reentrant Get(Object) = %v, %v, want function, nil", obj.Type(), getErr)
+		}
+		got, err := vm.Global().Get(t.Context(), "result")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != "timed-out" {
+			t.Errorf("globalThis.result = %q, want %q", got.String(), "timed-out")
+		}
+	})
+}
+
+func TestAwaitJobsChildContextCancelInSetClock(t *testing.T) {
+	t.Run("AlreadyCanceled", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var vm ekuma.VM
+			base := time.Unix(1000, 0)
+			vm.SetClock(func() time.Time { return base })
+			run(t, &vm, `Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);`)
+
+			childCause := errors.New("child context canceled")
+			childCtx, childCancel := context.WithCancelCause(t.Context())
+			childCancel(childCause)
+
+			vm.SetClock(func() time.Time {
+				_, _ = vm.Global().Get(childCtx, "Object")
+				return base
+			})
+
+			outerCtx, outerCancel := context.WithTimeout(t.Context(), time.Second)
+			defer outerCancel()
+			ran, err := vm.AwaitJobs(outerCtx)
+			if ran || !errors.Is(err, childCause) {
+				t.Errorf("AwaitJobs = %t, %v, want false, %v", ran, err, childCause)
+			}
+		})
+	})
+
+	t.Run("RecoveredInSetClock", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var vm ekuma.VM
+			base := time.Unix(1000, 0)
+			vm.SetClock(func() time.Time { return base })
+			run(t, &vm, `Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);`)
+
+			childCause := errors.New("child context canceled and recovered")
+			childCtx, childCancel := context.WithCancelCause(t.Context())
+			childCancel(childCause)
+
+			vm.SetClock(func() time.Time {
+				defer func() { _ = recover() }()
+				_, _ = vm.Global().Get(childCtx, "Object")
+				return base
+			})
+
+			outerCtx, outerCancel := context.WithTimeout(t.Context(), time.Second)
+			defer outerCancel()
+			ran, err := vm.AwaitJobs(outerCtx)
+			if ran || !errors.Is(err, childCause) {
+				t.Errorf("AwaitJobs = %t, %v, want false, %v", ran, err, childCause)
+			}
+		})
+	})
+
+	t.Run("CanceledDuringNestedCall", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var vm ekuma.VM
+			base := time.Unix(1000, 0)
+			vm.SetClock(func() time.Time { return base })
+			run(t, &vm, `Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);`)
+
+			childCause := errors.New("child canceled during nested script")
+			childCtx, childCancel := context.WithCancelCause(t.Context())
+			defer childCancel(nil)
+
+			cancelFn := vm.FuncOf("cancelChild", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
+				childCancel(childCause)
+				synctest.Wait()
+				return nil, nil
+			})
+			if err := vm.Global().Set(t.Context(), "cancelChild", cancelFn); err != nil {
+				t.Fatal(err)
+			}
+
+			vm.SetClock(func() time.Time {
+				_, _ = runScript(childCtx, &vm, "nested", `cancelChild(); for (;;) {}`)
+				return base
+			})
+
+			outerCtx, outerCancel := context.WithTimeout(t.Context(), time.Second)
+			defer outerCancel()
+			ran, err := vm.AwaitJobs(outerCtx)
+			if ran || !errors.Is(err, childCause) {
+				t.Errorf("AwaitJobs = %t, %v, want false, %v", ran, err, childCause)
+			}
+		})
+	})
+}
+
 func TestAwaitJobsRunsFinalization(t *testing.T) {
 	var vm ekuma.VM
 	run(t, &vm, `

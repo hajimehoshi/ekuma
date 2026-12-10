@@ -104,14 +104,16 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 		cx.entered--
 		if outermost {
 			defer func() {
-				cx.ClearRaised()
-				if cx.abortCause != nil {
-					cause := cx.abortCause
-					cx.abortCause = nil
-					if internal, ok := cause.(*xerrors.InternalError); ok {
-						result, err = storage.Undefined, internal
+				if !cx.awaiting {
+					cx.ClearRaised()
+					if cx.abortCause != nil {
+						cause := cx.abortCause
+						cx.abortCause = nil
+						if internal, ok := cause.(*xerrors.InternalError); ok {
+							result, err = storage.Undefined, internal
+						}
+						cx.dropJobs(cause)
 					}
-					cx.dropJobs(cause)
 				}
 				cx.ClearKeptObjects()
 				cx.ReleaseTransCache()
@@ -136,7 +138,7 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 			cx.callerRealm = callerRealm
 			cx.thrown, cx.thrownAt = thrown, site
 			if interrupted {
-				if !outermost {
+				if !outermost || cx.awaiting {
 					panic(r)
 				}
 				result, err = storage.Undefined, &InterruptedError{
@@ -144,7 +146,7 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 				}
 			} else if failed {
 				cx.abortCause = internal
-				if !outermost {
+				if !outermost || cx.awaiting {
 					panic(r)
 				}
 				return

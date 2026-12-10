@@ -14,6 +14,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/waiterlist"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
+	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
 // This file holds the Atomics operations on shared data blocks and the waiters of Atomics.wait
@@ -465,7 +466,47 @@ func (ag *agent) receiveNotifications() bool {
 
 // AwaitJobs waits for pending jobs, a waiter notification or a timeout. It returns
 // false if there are no jobs or waiters, or an InterruptedError if interrupted.
-func (ag *agent) AwaitJobs() (bool, error) {
+func (ag *agent) AwaitJobs() (waited bool, err error) {
+	ag.awaiting = true
+	defer func() {
+		ag.awaiting = false
+		if r := recover(); r != nil {
+			switch sig := r.(type) {
+			case *storage.InterruptSignal:
+				ag.ClearRaised()
+				cause, _ := abortCauseForPanic(sig)
+				ag.dropJobs(cause)
+				waited = false
+				err = &InterruptedError{
+					Cause: sig.Cause,
+				}
+			case *xerrors.InternalError:
+				ag.abortCause = nil
+				ag.ClearRaised()
+				ag.dropJobs(sig)
+				waited = false
+				err = sig
+			default:
+				ag.abortCause = nil
+				ag.ClearRaised()
+				ag.dropJobs(&PanicError{
+					Value: r,
+				})
+				panic(r)
+			}
+			return
+		}
+		ag.ClearRaised()
+		if ag.abortCause != nil {
+			cause := ag.abortCause
+			ag.abortCause = nil
+			if internal, ok := cause.(*xerrors.InternalError); ok {
+				waited = false
+				err = internal
+			}
+			ag.dropJobs(cause)
+		}
+	}()
 	var wake <-chan struct{}
 	var minWait time.Duration
 	for {
@@ -508,6 +549,9 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 		if d <= 0 {
 			return true, false
 		}
+		if !ag.jobs.isEmpty() || ag.FinalizationPending() || !ag.mailbox.isEmpty() {
+			return false, false
+		}
 		t := time.NewTimer(max(d, minWait))
 		defer t.Stop()
 		timerCh = t.C
@@ -526,7 +570,7 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 
 // Running reports whether a call from Go into ag is running.
 func (ag *agent) Running() bool {
-	return ag.entered > 0
+	return ag.entered > 0 || ag.awaiting
 }
 
 // RunJobs runs the pending jobs, as the end of an outermost call into cx does, and reports

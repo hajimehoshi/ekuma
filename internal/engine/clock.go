@@ -52,6 +52,7 @@ func (ag *agent) Now() time.Time {
 		t = time.Now()
 	} else {
 		t = ag.clock()
+		ag.ResumeInterruption()
 	}
 	return quiet.ClampSystemTime(t)
 }

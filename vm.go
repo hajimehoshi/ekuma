@@ -433,21 +433,22 @@ func (vm *VM) AwaitJobs(ctx context.Context) (bool, error) {
 	if vm.e.Running() {
 		return false, ErrRunning
 	}
-	var waited bool
+	var anyRan bool
 	cx := vm.hostContext()
 	_, err := vm.run(ctx, cx, func() (storage.Value, error) {
 		for {
-			var err error
-			if waited, err = vm.e.AwaitJobs(); !waited {
+			waited, err := vm.e.AwaitJobs()
+			if !waited {
 				return storage.Undefined, err
 			}
-			var ran bool
-			if ran, err = cx.RunJobs(); ran || err != nil {
+			ran, err := cx.RunJobs()
+			anyRan = anyRan || ran
+			if ran || err != nil {
 				return storage.Undefined, err
 			}
 		}
 	})
-	return waited, err
+	return anyRan, err
 }
 
 // SetLocale sets the default locale for locale-sensitive operations in every realm.

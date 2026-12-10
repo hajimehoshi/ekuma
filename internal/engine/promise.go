@@ -1040,7 +1040,7 @@ func (cx *ExecutionContext) promiseResolveThenableJob(p *storage.Object, thenabl
 // FinalizationRegistry objects. It does nothing unless it is called by the outermost call
 // into the engine, as jobs only run when no other JavaScript is running.
 func (cx *ExecutionContext) runJobs() {
-	if cx.entered != 1 || cx.abortCause != nil {
+	if cx.entered != 1 || cx.awaiting || cx.abortCause != nil {
 		return
 	}
 	for {
@@ -1062,11 +1062,9 @@ func (cx *ExecutionContext) runJobs() {
 				// Notifications and timeouts run as soon as they are ready, even while promise
 				// jobs keep queuing more. Notifications are taken before timeouts so an arrived
 				// notification is delivered before a later timeout.
-				if cx.receiveNotifications() {
-					cx.jobsRan = true
-				}
-				if cx.asyncWaiters.hasDeadline() && cx.expireWaiters() {
-					cx.jobsRan = true
+				cx.receiveNotifications()
+				if cx.asyncWaiters.hasDeadline() {
+					cx.expireWaiters()
 				}
 			}
 			received := cx.receiveNotifications()
@@ -1074,7 +1072,6 @@ func (cx *ExecutionContext) runJobs() {
 			if !expired && !received {
 				break
 			}
-			cx.jobsRan = true
 		}
 		// The reports can queue jobs and reject promises.
 		if cx.notifyRejectedPromises() {

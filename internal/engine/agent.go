@@ -349,6 +349,9 @@ type agent struct {
 	// waiter expiration, rejection report, or finalization cleanup.
 	jobsRan bool
 
+	// awaiting reports whether AwaitJobs is active.
+	awaiting bool
+
 	// canSuspend is AgentCanSuspend.
 	canSuspend bool
 
