@@ -256,7 +256,7 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 						cx.mailbox.abort(w)
 					}
 					// Forward the notification to whichever waiter is currently first on byteIndex.
-					cx.notifyBlockWaiters(blk, byteIndex, 1)
+					cx.forwardNotification(blk, byteIndex)
 				}
 			}()
 			now = cx.Now()
@@ -352,7 +352,7 @@ func (cx *ExecutionContext) suspend(w *waiter, byteIndex int, deadline time.Time
 				defer func() {
 					if !ok && !unlist(w) {
 						// Forward the notification to whichever waiter is currently first on byteIndex.
-						cx.notifyBlockWaiters(w.Data.block, byteIndex, 1)
+						cx.forwardNotification(w.Data.block, byteIndex)
 					}
 				}()
 				now = cx.Now()
@@ -380,11 +380,7 @@ func (cx *ExecutionContext) suspend(w *waiter, byteIndex int, deadline time.Time
 // shared buffer b, which may belong to any agent: it notifies the first count waiters, and returns
 // how many it notified. count must not be negative and may be +Inf.
 func (cx *ExecutionContext) NotifyWaiters(b *storage.ArrayBuffer, byteIndex int, count float64) int {
-	return cx.notifyBlockWaiters(b.SharedDataBlock(), byteIndex, count)
-}
-
-func (cx *ExecutionContext) notifyBlockWaiters(blk *storage.SharedDataBlock, byteIndex int, count float64) int {
-	ws := removeWaiters(blk, byteIndex, count)
+	ws := removeWaiters(b.SharedDataBlock(), byteIndex, count)
 	for _, w := range ws {
 		switch {
 		case w.Data.done != nil:
@@ -396,6 +392,22 @@ func (cx *ExecutionContext) notifyBlockWaiters(blk *storage.SharedDataBlock, byt
 		}
 	}
 	return len(ws)
+}
+
+// forwardNotification delivers a single notification to the next waiter on byteIndex of blk.
+func (cx *ExecutionContext) forwardNotification(blk *storage.SharedDataBlock, byteIndex int) {
+	ws := removeWaiters(blk, byteIndex, 1)
+	if len(ws) == 0 {
+		return
+	}
+	w := ws[0]
+	if w.Data.done != nil {
+		close(w.Data.done)
+		return
+	}
+	// Post even same-agent waiters to the mailbox: forwarding runs during a panic unwind whose
+	// outer enterBoundary will run dropJobs, so a queued resolve job would be discarded.
+	w.Data.agent.post(w)
 }
 
 // post hands the waiter w of ag, which another agent notified, to ag. It may be called from any

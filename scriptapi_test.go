@@ -2197,3 +2197,96 @@ func TestWaitClockPanicNoNotify(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitClockPanicSameAgentForward(t *testing.T) {
+	skipAgents(t)
+	tests := []struct {
+		name      string
+		src       string
+		panicCall int
+	}{
+		{
+			name:      "waitAsync",
+			src:       "Atomics.waitAsync(ia, 0, 0, 50).value.then(v => res.push('a ' + v)); 0",
+			panicCall: 1,
+		},
+		{
+			name:      "wait",
+			src:       "res.push('a ' + Atomics.wait(ia, 0, 0, 50)); 0",
+			panicCall: 1,
+		},
+		{
+			name:      "suspend",
+			src:       "res.push('a ' + Atomics.wait(ia, 0, 0, 20)); 0",
+			panicCall: 2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			var a, b ekuma.VM
+			a.SetCanBlock(true)
+
+			sab, err := runScript(ctx, &a, "init-a", "var sab = new SharedArrayBuffer(4); var ia = new Int32Array(sab); var res = []; sab")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := b.Global().Set(ctx, "sab", sab.SharedDataBlock()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &b, "init-b", "var ia = new Int32Array(sab); 0"); err != nil {
+				t.Fatal(err)
+			}
+
+			var calls int
+			a.SetClock(func() time.Time {
+				calls++
+				if calls == tt.panicCall {
+					if _, err := runScript(ctx, &a, "wait-a2", "Atomics.waitAsync(ia, 0, 0).value.then(v => res.push('a2 ' + v)); 0"); err != nil {
+						t.Errorf("a re-entrant waitAsync: %v", err)
+					}
+					v, err := runScript(ctx, &b, "notify-b", "Atomics.notify(ia, 0, 1)")
+					if err != nil {
+						t.Errorf("b notify: %v", err)
+					} else if v.Float() != 1 {
+						t.Errorf("b notify = %v, want 1", v.Float())
+					}
+					panic("clock panic")
+				}
+				return time.Now()
+			})
+
+			var panicked bool
+			func() {
+				defer func() {
+					if recover() != nil {
+						panicked = true
+					}
+				}()
+				_, _ = runScript(ctx, &a, "wait-a", tt.src)
+			}()
+			if !panicked {
+				t.Fatal("expected clock panic to propagate out of Eval")
+			}
+
+			a.SetClock(nil)
+			aCtx, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			aHasJobs, err := a.AwaitJobs(aCtx)
+			if err != nil {
+				t.Fatalf("a.AwaitJobs: %v", err)
+			}
+			if !aHasJobs {
+				t.Error("a.AwaitJobs = false, want true")
+			}
+			if got := run(t, &a, "JSON.stringify(res)"); got != `["a2 ok"]` {
+				t.Errorf("a res = %s, want %s", got, `["a2 ok"]`)
+			}
+			if got, err := runScript(ctx, &b, "notify-left", "Atomics.notify(ia, 0)"); err != nil {
+				t.Errorf("b trailing notify: %v", err)
+			} else if got.Float() != 0 {
+				t.Errorf("remaining waiters = %v, want 0", got.Float())
+			}
+		})
+	}
+}
