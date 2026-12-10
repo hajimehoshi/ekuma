@@ -2280,6 +2280,15 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					n := &code[pc]
 					n2 := &code[pc+1]
 					if y := *ag.frames[len(ag.frames)-1].cl.Fn.Upvals[n.B].P; y.O == storage.NumberObject {
+						if validateExec {
+							ag.checkStep(fp, pc, slices.Clip(regs))
+						}
+						if n.Flags&bytecode.FlagDiscard == 0 {
+							storage.SetNumber(&regs[n.A], y.N)
+						}
+						if validateExec {
+							ag.checkStep(fp, pc+1, slices.Clip(regs))
+						}
 						var taken bool
 						if n2.Op == bytecode.OpLoopLt {
 							taken = k < y.N
@@ -2289,7 +2298,6 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						if taken {
 							pc = int(n2.A)
 						} else {
-							storage.SetNumber(&regs[n.A], y.N)
 							pc += 2
 						}
 						continue
