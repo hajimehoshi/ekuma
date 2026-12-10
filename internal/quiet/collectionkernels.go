@@ -167,7 +167,7 @@ func MapIteratorStep(q Context, iterator *storage.Object, it *MapIterator) (stor
 	if it.table == nil {
 		return storage.Undefined, false
 	}
-	k, v, ok := it.table.Next(&it.cursor)
+	k, v, ok := it.table.NextPolled(&it.cursor, q.Poll)
 	if !ok {
 		it.Release()
 		return storage.Undefined, false
@@ -189,6 +189,9 @@ func MapIteratorPairStep(state any) (storage.Value, storage.Value, PairStep) {
 	}
 	if it.table == nil {
 		return storage.Undefined, storage.Undefined, PairDone
+	}
+	if it.table.HasPendingGenerations(&it.cursor) {
+		return storage.Undefined, storage.Undefined, PairDeclined
 	}
 	k, v, ok := it.table.Next(&it.cursor)
 	if !ok {
@@ -232,7 +235,7 @@ func SetIteratorStep(q Context, iterator *storage.Object, it *SetIterator) (stor
 	if it.table == nil {
 		return storage.Undefined, false
 	}
-	k, _, ok := it.table.Next(&it.cursor)
+	k, _, ok := it.table.NextPolled(&it.cursor, q.Poll)
 	if !ok {
 		it.Release()
 		return storage.Undefined, false
@@ -251,6 +254,9 @@ func SetIteratorPairStep(state any) (storage.Value, storage.Value, PairStep) {
 	}
 	if it.table == nil {
 		return storage.Undefined, storage.Undefined, PairDone
+	}
+	if it.table.HasPendingGenerations(&it.cursor) {
+		return storage.Undefined, storage.Undefined, PairDeclined
 	}
 	k, _, ok := it.table.Next(&it.cursor)
 	if !ok {
