@@ -6536,7 +6536,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 						continue
 					}
 				}
-				if nw := c.SimpleNewWrapper(); nw != nil && !validateExec && !isNew && newTarget == nil && c.Realm() == fp.Realm() && !ag.Interrupted() {
+				if nw := c.SimpleNewWrapper(); nw != nil && !validateExec && !isNew && newTarget == nil && c.Realm() == fp.Realm() && !ag.Interrupted() && len(ag.frames)+1 < maxFrames {
 					if gc := nw.Global(); gc.Holder() != nil && gc.Holder().Shape() == gc.Shape() {
 						gv := *gc.Ref()
 						if ctor := gv.RawObject(); ctor != nil && ctor.Fn() != nil && ctor.Fn().Code() != nil && ctor.Fn().IsConstructor() && !ctor.Fn().IsDerived() {

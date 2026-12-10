@@ -222,3 +222,77 @@ func TestSimpleNewWrapper(t *testing.T) {
 		}
 	})
 }
+
+func TestSimpleNewWrapperStackOverflowDepth(t *testing.T) {
+	cx := newDiffContext(t)
+	v := evalHelperTestScript(t, cx, "simple_new_wrapper_depth.js", `
+		function Pair(a, b) {
+			this.a = a;
+			this.b = b;
+		}
+		function cons(a, b) {
+			return new Pair(a, b);
+		}
+		var count = 0;
+		function plainCons(a, b) {
+			count++;
+			return new Pair(a, b);
+		}
+		for (var i = 0; i < 20; i++) {
+			cons(i, i + 1);
+			plainCons(i, i + 1);
+		}
+		function maxDepth(fn) {
+			function rec(d) {
+				if (d > 0) {
+					return rec(d - 1);
+				}
+				return fn(1, 2);
+			}
+			var lo = 1, hi = 1;
+			for (;;) {
+				try {
+					rec(hi);
+					lo = hi;
+					hi *= 2;
+				} catch (e) {
+					if (!(e instanceof RangeError)) {
+						throw e;
+					}
+					break;
+				}
+			}
+			while (lo + 1 < hi) {
+				var mid = (lo + hi) >> 1;
+				try {
+					rec(mid);
+					lo = mid;
+				} catch (e) {
+					if (!(e instanceof RangeError)) {
+						throw e;
+					}
+					hi = mid;
+				}
+			}
+			return lo;
+		}
+		var warmDepth = maxDepth(cons);
+		var plainDepth = maxDepth(plainCons);
+		if (warmDepth !== plainDepth) {
+			throw new Error("stack overflow depth mismatch: warm=" + warmDepth + " plain=" + plainDepth);
+		}
+		({ cons, plainCons });
+	`)
+	cx.Run(func() {
+		consFP := cx.Get(v.Object(), storage.NamedKey(cx.Intern("cons"))).Object().Fn().Code()
+		consFP.Prepare()
+		if consFP.SimpleNewWrapper() == nil {
+			t.Errorf("expected cons to have SimpleNewWrapper != nil")
+		}
+		plainFP := cx.Get(v.Object(), storage.NamedKey(cx.Intern("plainCons"))).Object().Fn().Code()
+		plainFP.Prepare()
+		if plainFP.SimpleNewWrapper() != nil {
+			t.Errorf("expected plainCons to have SimpleNewWrapper == nil")
+		}
+	})
+}
