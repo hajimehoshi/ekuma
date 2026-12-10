@@ -140,6 +140,42 @@ func (b Boundary) IsWordLike() bool {
 	return b&wordLikeFlag != 0
 }
 
+// SafeBreak reports whether UAX #29 guarantees a segment boundary between prev and next for
+// granularity g regardless of any surrounding context before prev or after next.
+func SafeBreak(g Granularity, prev, next rune) bool {
+	pPrev := props(prev)
+	switch g {
+	case Grapheme:
+		gPrev := graphemeOf(pPrev)
+		if gPrev == gLF || gPrev == gControl {
+			return true
+		}
+		if gPrev != gOther || pictographic(pPrev) || incbOf(pPrev) != incbNone {
+			return false
+		}
+		pNext := props(next)
+		return graphemeOf(pNext) == gOther && !pictographic(pNext) && incbOf(pNext) == incbNone
+	case Word:
+		wPrev := wordOf(pPrev)
+		if wPrev == wLF || wPrev == wNewline {
+			return true
+		}
+		pNext := props(next)
+		wNext := wordOf(pNext)
+		if wPrev == wWSegSpace {
+			return wNext != wWSegSpace && !wordIgnorable(wNext)
+		}
+		if wPrev == wOther && !pictographic(pPrev) && !joinsCJ(pPrev) && scriptOf(pPrev) == otherScript {
+			return wNext == wOther && !pictographic(pNext) && !joinsCJ(pNext) && scriptOf(pNext) == otherScript
+		}
+		return false
+	case Sentence:
+		sPrev := sentenceOf(pPrev)
+		return sPrev == sLF || sPrev == sSep
+	}
+	return false
+}
+
 // Boundaries returns the segment boundaries for locale from 0 to len(rs),
 // which must be less than 2^31. An empty locale uses the default rules. An empty
 // input has no boundaries. A non-nil poll may interrupt the operation by panicking.
