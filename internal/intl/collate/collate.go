@@ -628,7 +628,7 @@ func (c *Collator) generate(buf *buffer, p *pacer) []ce {
 		if t != nil && (r >= lowLimit || t.low[r] != 0) {
 			if es, ok := t.complex[r]; ok {
 				var cs []ce
-				cs, consumed, rs = matchComplex(es, rs, i, &buf.matched)
+				cs, consumed, rs = matchComplex(es, rs, i, &buf.matched, p)
 				if cs != nil {
 					ces = append(ces, cs...)
 					handled = true
@@ -656,7 +656,7 @@ func (c *Collator) generate(buf *buffer, p *pacer) []ce {
 			v := rootValue(r)
 			if v&3 == 2 {
 				var nv uint32
-				nv, consumed, rs = matchRootContraction(v, rs, i, &buf.matched)
+				nv, consumed, rs = matchRootContraction(v, rs, i, &buf.matched, p)
 				v = nv
 			}
 			ces = appendRootValue(ces, v, r)
@@ -765,7 +765,7 @@ func digitValue(r rune) (byte, bool) {
 // candidates are the strings of contractions that start with one code point, matched by the
 // code points after the first one.
 type candidates interface {
-	longestPrefix(after []rune) (id int, length int)
+	longestPrefix(after []rune) (id int, length int, maxLen int)
 	find(want []rune) int
 }
 
@@ -773,17 +773,21 @@ type candidates interface {
 // discontiguous as UTS #10 does. It returns the candidate identifier (or -1 for the starter
 // alone), the number of code points from rs[i] that the match consumes, and rs with the code
 // points of a discontiguous match removed in place.
-func matchContraction[C candidates](cs C, rs []rune, i int, matchedBuf *[]rune) (int, int, []rune) {
-	best, bestLen := cs.longestPrefix(rs[i+1:])
+func matchContraction[C candidates](cs C, rs []rune, i int, matchedBuf *[]rune, p *pacer) (int, int, []rune) {
+	best, bestLen, maxLen := cs.longestPrefix(rs[i+1:])
+	if bestLen >= maxLen {
+		return best, 1 + bestLen, rs
+	}
 	// Discontiguous matches: unblocked non-starters after the match.
-	if j := i + 1 + bestLen; j >= len(rs) || unorm.CombiningClass(rs[j]) == 0 {
+	j := i + 1 + bestLen
+	if j >= len(rs) || unorm.CombiningClass(rs[j]) == 0 {
 		return best, 1 + bestLen, rs
 	}
 	matched := append((*matchedBuf)[:0], rs[i+1:i+1+bestLen]...)
 	var skippedMax uint8
 	skipped := false
-	j := i + 1 + bestLen
 	for j < len(rs) {
+		p.step(1)
 		cc := unorm.CombiningClass(rs[j])
 		if cc == 0 {
 			break
@@ -794,9 +798,15 @@ func matchContraction[C candidates](cs C, rs []rune, i int, matchedBuf *[]rune) 
 				best = found
 				if skipped {
 					rs = slices.Delete(rs, j, j+1)
+					if rem := len(rs) - j; rem > 0 {
+						p.step(rem)
+					}
 				} else {
 					bestLen++
 					j++
+				}
+				if len(matched) >= maxLen {
+					break
 				}
 				continue
 			}
@@ -804,6 +814,9 @@ func matchContraction[C candidates](cs C, rs []rune, i int, matchedBuf *[]rune) 
 		}
 		skipped = true
 		skippedMax = max(skippedMax, cc)
+		if skippedMax == 254 {
+			break
+		}
 		j++
 	}
 	*matchedBuf = matched[:0]
@@ -815,12 +828,15 @@ type rootCandidates struct {
 	n   int
 }
 
-func (r rootCandidates) longestPrefix(after []rune) (int, int) {
-	best, bestLen := -1, 0
+func (r rootCandidates) longestPrefix(after []rune) (int, int, int) {
+	best, bestLen, maxLen := -1, 0, 0
 	pos := r.off
 	for range r.n {
 		l := int(u32(pos))
 		pos += 4
+		if l > maxLen {
+			maxLen = l
+		}
 		if l > bestLen && l <= len(after) {
 			match := true
 			for x := range l {
@@ -835,7 +851,7 @@ func (r rootCandidates) longestPrefix(after []rune) (int, int) {
 		}
 		pos += (l + 1) * 4
 	}
-	return best, bestLen
+	return best, bestLen, maxLen
 }
 
 func (r rootCandidates) find(want []rune) int {
@@ -861,14 +877,14 @@ func (r rootCandidates) find(want []rune) int {
 }
 
 // matchRootContraction matches a root contraction of the value v at rs[i].
-func matchRootContraction(v uint32, rs []rune, i int, matchedBuf *[]rune) (uint32, int, []rune) {
+func matchRootContraction(v uint32, rs []rune, i int, matchedBuf *[]rune, p *pacer) (uint32, int, []rune) {
 	off := collation.RootContractions + int(v>>2)*4
 	def := u32(off)
 	cands := rootCandidates{
 		off: off + 8,
 		n:   int(u32(off + 4)),
 	}
-	valOff, consumed, rs := matchContraction(cands, rs, i, matchedBuf)
+	valOff, consumed, rs := matchContraction(cands, rs, i, matchedBuf, p)
 	if valOff < 0 {
 		return def, 1, rs
 	}
@@ -877,15 +893,18 @@ func matchRootContraction(v uint32, rs []rune, i int, matchedBuf *[]rune) (uint3
 
 type complexCandidates []complexEntry
 
-func (c complexCandidates) longestPrefix(after []rune) (int, int) {
-	best, bestLen := -1, 0
+func (c complexCandidates) longestPrefix(after []rune) (int, int, int) {
+	best, bestLen, maxLen := -1, 0, 0
 	for k := range c {
 		rest := c[k].rest
+		if len(rest) > maxLen {
+			maxLen = len(rest)
+		}
 		if len(rest) > bestLen && len(rest) <= len(after) && slices.Equal(after[:len(rest)], rest) {
 			best, bestLen = k, len(rest)
 		}
 	}
-	return best, bestLen
+	return best, bestLen, maxLen
 }
 
 func (c complexCandidates) find(want []rune) int {
@@ -899,7 +918,7 @@ func (c complexCandidates) find(want []rune) int {
 
 // matchComplex matches the tailored strings es at rs[i]. Prefixed strings come first, the
 // one with the longest prefix (and then the longest rest) winning.
-func matchComplex(es *complexEntries, rs []rune, i int, matchedBuf *[]rune) ([]ce, int, []rune) {
+func matchComplex(es *complexEntries, rs []rune, i int, matchedBuf *[]rune, p *pacer) ([]ce, int, []rune) {
 	bestPrefix := -1
 	bestRest := -1
 	var best *complexEntry
@@ -921,7 +940,7 @@ func matchComplex(es *complexEntries, rs []rune, i int, matchedBuf *[]rune) ([]c
 	if len(es.plain) == 0 {
 		return nil, 1, rs
 	}
-	k, consumed, rs := matchContraction(es.plain, rs, i, matchedBuf)
+	k, consumed, rs := matchContraction(es.plain, rs, i, matchedBuf, p)
 	if k < 0 {
 		return nil, 1, rs
 	}

@@ -19,7 +19,8 @@ func TestMatchComplexPrefersLongerRestOnSamePrefix(t *testing.T) {
 		},
 	}
 	var buf []rune
-	got, consumed, _ := matchComplex(es, []rune{'a', 'b', 'c'}, 1, &buf)
+	var p pacer
+	got, consumed, _ := matchComplex(es, []rune{'a', 'b', 'c'}, 1, &buf, &p)
 	if !slices.Equal(got, longCE) || consumed != 2 {
 		t.Errorf("matchComplex = (%v, %d), want (%v, 2)", got, consumed, longCE)
 	}
