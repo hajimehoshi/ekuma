@@ -22,10 +22,12 @@ type localeData struct {
 	str string
 }
 
-func newLocaleData(t locale.Tag) *localeData {
+func newLocaleData(cx *engine.ExecutionContext, t locale.Tag) *localeData {
+	checkStringLength(cx, t.StringLen())
+	str := t.StringPolled(cx.Poll)
 	return &localeData{
 		tag: t,
-		str: t.String(),
+		str: str,
 	}
 }
 
@@ -44,12 +46,51 @@ func thisLocale(cx *engine.ExecutionContext, this storage.Value, name string) *l
 	return l
 }
 
-// asciiLower returns s in lower case, and reports whether s is ASCII.
-func asciiLower(s string) (string, bool) {
-	if !wtf8.IsASCII(wtf8.String(s)) {
-		return "", false
+// asciiLower returns s in lower case, and reports whether s is ASCII, polling cx for long strings.
+func asciiLower(cx *engine.ExecutionContext, s string) (string, bool) {
+	firstUpper := -1
+	for i := 0; i < len(s); {
+		end := min(i+storage.PollChunk, len(s))
+		for j := i; j < end; j++ {
+			c := s[j]
+			if c >= 0x80 {
+				return "", false
+			}
+			if firstUpper < 0 && 'A' <= c && c <= 'Z' {
+				firstUpper = j
+			}
+		}
+		if end < len(s) {
+			cx.Poll()
+		}
+		i = end
 	}
-	return wtf8.ToLowerASCII(s), true
+	if firstUpper < 0 {
+		return s, true
+	}
+	buf := make([]byte, len(s))
+	for i := 0; i < firstUpper; i += storage.PollChunk {
+		end := min(i+storage.PollChunk, firstUpper)
+		copy(buf[i:end], s[i:end])
+		if end < len(s) {
+			cx.Poll()
+		}
+	}
+	for i := firstUpper; i < len(s); {
+		end := min(i+storage.PollChunk, len(s))
+		for j := i; j < end; j++ {
+			c := s[j]
+			if 'A' <= c && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			buf[j] = c
+		}
+		if end < len(s) {
+			cx.Poll()
+		}
+		i = end
+	}
+	return string(buf), true
 }
 
 // subtagOption returns the option name of options in lower case if it is a subtag that valid
@@ -60,24 +101,40 @@ func subtagOption(cx *engine.ExecutionContext, options *storage.Object, name str
 	if !ok {
 		return fallback
 	}
-	l, ok := asciiLower(s)
+	l, ok := asciiLower(cx, s)
 	if !ok || !valid(l) {
 		cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
 	}
 	return l
 }
 
-// validVariants reports whether s, in lower case, is a sequence of variant subtags without
-// duplicates.
-func validVariants(s string) bool {
-	vs := strings.Split(s, "-")
-	var seen map[string]struct{}
-	for i, v := range vs {
-		if !localetag.IsVariantSubtag(v) || localetag.HasDuplicate(&seen, vs[:i], v) {
-			return false
-		}
+// parseVariants parses s, in lower case, as a sequence of distinct variant subtags, polling cx
+// periodically for long inputs.
+func parseVariants(cx *engine.ExecutionContext, s string) ([]string, bool) {
+	if s == "" {
+		return nil, false
 	}
-	return true
+	var vs []string
+	var seen map[string]struct{}
+	var count int
+	for start := 0; ; {
+		if count++; count&(storage.PollInterval-1) == 0 {
+			cx.Poll()
+		}
+		end := start
+		for end < len(s) && s[end] != '-' {
+			end++
+		}
+		v := s[start:end]
+		if !localetag.IsVariantSubtag(v) || localetag.HasDuplicate(&seen, vs, v) {
+			return nil, false
+		}
+		vs = append(vs, v)
+		if end == len(s) {
+			return vs, true
+		}
+		start = end + 1
+	}
 }
 
 // weekdayToString implements WeekdayToString.
@@ -119,7 +176,7 @@ func newLocale(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 		tag = wtf8.ToValidUTF8(cx.ToString(tagV))
 	}
 	options := optionsObject(cx, arg(args, 1))
-	t, ok := locale.Parse(tag)
+	t, ok := locale.ParsePolled(tag, cx.Poll)
 	if !ok {
 		cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(cx.NewString(wtf8.String(tag))))
 	}
@@ -131,8 +188,16 @@ func newLocale(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 		t.Script = strings.ToUpper(s[:1]) + s[1:]
 	}
 	t.Region = strings.ToUpper(subtagOption(cx, options, "region", localetag.IsRegionSubtag, t.Region))
-	if vs := subtagOption(cx, options, "variants", validVariants, ""); vs != "" {
-		t.Variants = strings.Split(vs, "-")
+	if s, ok := getOption(cx, options, "variants"); ok {
+		l, ok := asciiLower(cx, s)
+		if !ok {
+			cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for variants")
+		}
+		vs, ok := parseVariants(cx, l)
+		if !ok {
+			cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for variants")
+		}
+		t.Variants = vs
 	}
 
 	// The options of the relevant extension keys, in the order that they are read.
@@ -145,8 +210,8 @@ func newLocale(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 		if conv != nil {
 			s = conv(s)
 		}
-		l, ok := asciiLower(s)
-		if !ok || !localetag.IsType(l) {
+		l, ok := asciiLower(cx, s)
+		if !ok || !localetag.IsTypePolled(l, cx.Poll) {
 			cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
 		}
 		kws = append(kws, locale.Keyword{
@@ -191,12 +256,12 @@ func newLocale(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 			}
 		}
 	}
-	return storage.ObjectValue(cx.NewIntlObject(proto, newLocaleData(t.CanonicalizePolled(cx.Poll))))
+	return storage.ObjectValue(cx.NewIntlObject(proto, newLocaleData(cx, t.CanonicalizePolled(cx.Poll))))
 }
 
 // localeFromTag returns a new Intl.Locale for t.
 func localeFromTag(cx *engine.ExecutionContext, t locale.Tag) storage.Value {
-	return storage.ObjectValue(cx.NewIntlObject(cx.Intrinsic(storage.IntrinsicIntlLocalePrototype), newLocaleData(t)))
+	return storage.ObjectValue(cx.NewIntlObject(cx.Intrinsic(storage.IntrinsicIntlLocalePrototype), newLocaleData(cx, t)))
 }
 
 var (
@@ -261,11 +326,11 @@ func localeMinimize(cx *engine.ExecutionContext, this storage.Value, args []stor
 }
 
 func localeToString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return cx.NewString(wtf8.String(thisLocale(cx, this, "toString").String()))
+	return newString(cx, thisLocale(cx, this, "toString").String())
 }
 
 func localeBaseName(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return cx.NewString(wtf8.String(thisLocale(cx, this, "baseName").tag.BaseName()))
+	return newString(cx, thisLocale(cx, this, "baseName").tag.BaseName())
 }
 
 var (
@@ -294,7 +359,7 @@ func localeNumeric(cx *engine.ExecutionContext, this storage.Value, args []stora
 }
 
 func localeLanguage(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return cx.NewString(wtf8.String(thisLocale(cx, this, "language").tag.Language))
+	return newString(cx, thisLocale(cx, this, "language").tag.Language)
 }
 
 func localeScript(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

@@ -97,6 +97,7 @@ func canonicalizeLocaleList(cx *engine.ExecutionContext, locales storage.Value) 
 		if !ok {
 			cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(cx.NewString(wtf8.String(tag))))
 		}
+		checkStringLength(cx, len(c))
 		return []string{c}
 	}
 	o := cx.ToObject(locales)
@@ -123,6 +124,7 @@ func canonicalizeLocaleList(cx *engine.ExecutionContext, locales storage.Value) 
 		if !ok {
 			cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(cx.NewString(wtf8.String(tag))))
 		}
+		checkStringLength(cx, len(c))
 		if !localetag.HasDuplicate(&seenSet, seen, c) {
 			seen = append(seen, c)
 		}
@@ -138,11 +140,20 @@ func arg(args []storage.Value, i int) storage.Value {
 	return storage.Undefined
 }
 
+// maxStringLength is the maximum byte length for created strings; tests may lower it.
+var maxStringLength = storage.MaxStringLength
+
 // checkStringLength throws a RangeError when n is more bytes than a string may have.
 func checkStringLength(cx *engine.ExecutionContext, n int) {
-	if n > storage.MaxStringLength {
+	if n > maxStringLength {
 		cx.ThrowRangeError("invalid string length")
 	}
+}
+
+// newString returns s as a String, throwing a RangeError when it exceeds MaxStringLength.
+func newString(cx *engine.ExecutionContext, s string) storage.Value {
+	checkStringLength(cx, len(s))
+	return cx.NewString(wtf8.String(s))
 }
 
 // constructor creates the constructor function name with the intrinsic prototype protoID, and
@@ -171,7 +182,7 @@ func getter(cx *engine.ExecutionContext, o *storage.Object, name string, f stora
 func stringArray(cx *engine.ExecutionContext, ss []string) storage.Value {
 	vals := make([]storage.Value, len(ss))
 	for i, s := range ss {
-		vals[i] = cx.NewString(wtf8.String(s))
+		vals[i] = newString(cx, s)
 	}
 	return cx.NewArrayOf(vals)
 }
@@ -181,7 +192,7 @@ func stringOrUndefined(cx *engine.ExecutionContext, s string, ok bool) storage.V
 	if !ok {
 		return storage.Undefined
 	}
-	return cx.NewString(wtf8.String(s))
+	return newString(cx, s)
 }
 
 // getOptionValue returns the property name of options, or undefined when options is nil.
