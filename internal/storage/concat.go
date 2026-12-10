@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"math"
 	"slices"
+	"strings"
 	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
@@ -451,8 +452,18 @@ func writeFlatString(w *joinWriter, v Value) {
 // NewConcatenatedString returns the string s, which is longer than a short string, with the
 // concatenation count count.
 func (r *RealmPart) NewConcatenatedString(s wtf8.String, count ConcatCount) Value {
+	return r.newConcatenatedString(s, count, len(s) < minDetachParentBytes)
+}
+
+// NewConcatenatedBuilderString returns the contents of sb, which must be longer than a short
+// string, with the concatenation count count.
+func (r *RealmPart) NewConcatenatedBuilderString(sb *strings.Builder, count ConcatCount) Value {
+	return r.newConcatenatedString(wtf8.String(sb.String()), count, sb.Cap() < minDetachParentBytes)
+}
+
+func (r *RealmPart) newConcatenatedString(s wtf8.String, count ConcatCount, owned bool) Value {
 	var flags uint8
-	if len(s) < minDetachParentBytes {
+	if owned {
 		flags = objOwnedText
 	}
 	return Value{

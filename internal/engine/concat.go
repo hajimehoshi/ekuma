@@ -297,7 +297,7 @@ func (cx *ExecutionContext) concatStringASCIIBytes(a storage.Value, y []byte) st
 		sb.WriteString(string(a.RawObject().Text()))
 	}
 	sb.Write(y)
-	return cx.concatenated(wtf8.String(sb.String()), storage.NextCount(ca, 0))
+	return cx.NewConcatenatedBuilderString(&sb, storage.NextCount(ca, 0))
 }
 
 // concatASCIIBytesString returns the concatenation of the non-empty ASCII bytes x and the
@@ -366,7 +366,7 @@ func (cx *ExecutionContext) concatASCIIBytesString(x []byte, b storage.Value) st
 	} else {
 		sb.WriteString(string(b.RawObject().Text()))
 	}
-	return cx.concatenated(wtf8.String(sb.String()), storage.NextCount(0, cb))
+	return cx.NewConcatenatedBuilderString(&sb, storage.NextCount(0, cb))
 }
 
 func writeReversedASCIIBytes(rb *storage.ReversedBuilder, p []byte) {
@@ -567,7 +567,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 				sb.WriteString(string(p.RawObject().Text()))
 			}
 		}
-		return cx.concatenated(wtf8.String(sb.String()), count)
+		return cx.NewConcatenatedBuilderString(&sb, count)
 	}
 	return cx.newBuffered(parts, n, ca.Appends() >= storage.BufferAfter)
 }

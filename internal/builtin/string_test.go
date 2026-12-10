@@ -278,6 +278,26 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 			wantShare: true,
 		},
 		{
+			name:      "concat three strings",
+			expr:      `'c' + 'a'.repeat(1000) + 'b'.repeat(999)`,
+			wantShare: true,
+		},
+		{
+			name:      "String.prototype.concat",
+			expr:      `('a'.repeat(1000)).concat('b'.repeat(999), 'c')`,
+			wantShare: true,
+		},
+		{
+			name:      "string plus number",
+			expr:      `'a'.repeat(1990) + 1234567890`,
+			wantShare: true,
+		},
+		{
+			name:      "number plus string",
+			expr:      `1234567890 + 'a'.repeat(1990)`,
+			wantShare: true,
+		},
+		{
 			name:      "replace small string",
 			expr:      `('a'.repeat(500) + 'fox' + 'b'.repeat(500)).replace('fox', 'cat')`,
 			wantShare: true,
@@ -405,6 +425,26 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 		{
 			name:      "join non-short ASCII strings large builder detached",
 			expr:      `['a'.repeat(1899), 'b'.repeat(1900)].join(',')`,
+			wantShare: false,
+		},
+		{
+			name:      "concat three strings large builder detached",
+			expr:      `'c' + 'a'.repeat(1900) + 'b'.repeat(1899)`,
+			wantShare: false,
+		},
+		{
+			name:      "String.prototype.concat large builder detached",
+			expr:      `('a'.repeat(1900)).concat('b'.repeat(1899), 'c')`,
+			wantShare: false,
+		},
+		{
+			name:      "string plus number large builder detached",
+			expr:      `'a'.repeat(3790) + 1234567890`,
+			wantShare: false,
+		},
+		{
+			name:      "number plus string large builder detached",
+			expr:      `1234567890 + 'a'.repeat(3790)`,
 			wantShare: false,
 		},
 	}
