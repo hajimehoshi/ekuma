@@ -61,7 +61,7 @@ func RegionOfSubdivision(v string) (string, bool) {
 	if !isSubdivisionSuffix(suffix) {
 		return "", false
 	}
-	return canonicalizeLanguageID(LanguageID{Language: "und", Region: reg}).Region, true
+	return canonicalizeLanguageID(LanguageID{Language: "und", Region: reg}, nil).Region, true
 }
 
 // EffectiveRegion implements RegionPreference of ECMA-402 for t, which is in canonical form,

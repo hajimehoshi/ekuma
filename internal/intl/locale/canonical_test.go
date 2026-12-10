@@ -50,3 +50,57 @@ func TestCanonicalizeManySubtags(t *testing.T) {
 	}()
 	locale.Canonicalize(tag, func() { panic(stop{}) })
 }
+
+func TestCanonicalizePollCoverage(t *testing.T) {
+	const count = 40_000
+
+	var variantsB strings.Builder
+	variantsB.WriteString("en")
+	for i := range count {
+		fmt.Fprintf(&variantsB, "-v%05d", count-i)
+	}
+
+	cases := []struct {
+		name string
+		tag  string
+	}{
+		{
+			name: "private_use",
+			tag:  "en-x" + strings.Repeat("-a", count),
+		},
+		{
+			name: "variants",
+			tag:  variantsB.String(),
+		},
+		{
+			name: "unicode_keywords",
+			tag:  "en-u" + strings.Repeat("-aa-bbb", count),
+		},
+		{
+			name: "transformed_fields",
+			tag:  "en-t" + strings.Repeat("-a0-bbb", count),
+		},
+	}
+
+	type stop struct{}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stopped bool
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						if _, ok := r.(stop); ok {
+							stopped = true
+							return
+						}
+						panic(r)
+					}
+				}()
+				locale.Canonicalize(tc.tag, func() { panic(stop{}) })
+			}()
+			if !stopped {
+				t.Errorf("Canonicalize(%s) did not stop on poll", tc.name)
+			}
+		})
+	}
+}

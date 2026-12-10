@@ -21,9 +21,25 @@ func Parse(s string) (Tag, bool) {
 	return Tag(t), ok
 }
 
+// ParsePolled is [Parse] that calls poll, which may be nil, periodically for long inputs.
+func ParsePolled(s string, poll func()) (Tag, bool) {
+	t, ok := localetag.ParsePolled(s, poll)
+	return Tag(t), ok
+}
+
 // String returns t as a language tag.
 func (t Tag) String() string {
 	return localetag.Tag(t).String()
+}
+
+// StringPolled is [Tag.String] that calls poll, which may be nil, periodically for large tags.
+func (t Tag) StringPolled(poll func()) string {
+	return localetag.Tag(t).StringPolled(poll)
+}
+
+// StringLen returns the byte length of t.String() without allocating.
+func (t Tag) StringLen() int {
+	return localetag.Tag(t).StringLen()
 }
 
 // Keyword returns the value of the Unicode extension key and whether it is present.

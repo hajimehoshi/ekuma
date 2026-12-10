@@ -94,6 +94,25 @@ func isAlphanum(s string) bool {
 	return true
 }
 
+// pollStep is the number of subtags or items processed between poll calls.
+const pollStep = 1 << 14
+
+type pacer struct {
+	poll  func()
+	steps int
+}
+
+func (p *pacer) step(n int) {
+	if p.poll == nil {
+		return
+	}
+	p.steps += n
+	if p.steps >= pollStep {
+		p.steps = 0
+		p.poll()
+	}
+}
+
 // lower returns s in ASCII lower case.
 func lower(s string) string {
 	for i := range len(s) {
@@ -102,6 +121,47 @@ func lower(s string) string {
 		}
 	}
 	return s
+}
+
+// lowerPolled returns s in ASCII lower case, polling p periodically for long strings.
+func lowerPolled(s string, p *pacer) string {
+	firstUpper := -1
+	for i := 0; i < len(s); {
+		end := min(i+pollStep, len(s))
+		for j := i; j < end; j++ {
+			if c := s[j]; 'A' <= c && c <= 'Z' {
+				firstUpper = j
+				break
+			}
+		}
+		if firstUpper >= 0 {
+			break
+		}
+		p.step(end - i)
+		i = end
+	}
+	if firstUpper < 0 {
+		return s
+	}
+	buf := make([]byte, len(s))
+	for i := 0; i < firstUpper; i += pollStep {
+		end := min(i+pollStep, firstUpper)
+		copy(buf[i:end], s[i:end])
+		p.step(end - i)
+	}
+	for i := firstUpper; i < len(s); {
+		end := min(i+pollStep, len(s))
+		for j := i; j < end; j++ {
+			c := s[j]
+			if 'A' <= c && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			buf[j] = c
+		}
+		p.step(end - i)
+		i = end
+	}
+	return string(buf)
 }
 
 // IsLanguageSubtag reports whether s, in lower case, is a unicode_language_subtag.
@@ -127,12 +187,30 @@ func IsVariantSubtag(s string) bool {
 // IsType reports whether s, in lower case, matches the type production of a Unicode locale
 // identifier: one or more subtags of three to eight alphanumeric characters.
 func IsType(s string) bool {
-	for t := range strings.SplitSeq(s, "-") {
+	return IsTypePolled(s, nil)
+}
+
+// IsTypePolled is [IsType] that calls poll, which may be nil, periodically for long inputs.
+func IsTypePolled(s string, poll func()) bool {
+	if s == "" {
+		return false
+	}
+	p := pacer{poll: poll}
+	for start := 0; ; {
+		p.step(1)
+		end := start
+		for end < len(s) && s[end] != '-' {
+			end++
+		}
+		t := s[start:end]
 		if len(t) < 3 || len(t) > 8 || !isAlphanum(t) {
 			return false
 		}
+		if end == len(s) {
+			return true
+		}
+		start = end + 1
 	}
-	return true
 }
 
 func isKey(s string) bool {
@@ -147,60 +225,129 @@ func title(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// parseLanguageID parses the unicode_language_id at the start of subtags, which are in lower
-// case, and returns it with the number of subtags it takes. It reports false when the
-// variants repeat.
-func parseLanguageID(subtags []string) (LanguageID, int, bool) {
+type subtagScanner struct {
+	s        string
+	pos      int
+	cur      string
+	curStart int
+	curEnd   int
+	done     bool
+	bad      bool
+	p        pacer
+}
+
+func newSubtagScanner(s string, poll func()) subtagScanner {
+	sc := subtagScanner{
+		s: s,
+		p: pacer{poll: poll},
+	}
+	sc.advance()
+	return sc
+}
+
+func (sc *subtagScanner) advance() {
+	if sc.pos > len(sc.s) {
+		sc.done = true
+		sc.cur = ""
+		return
+	}
+	sc.p.step(1)
+	start := sc.pos
+	i := start
+	hasUpper := false
+	for i < len(sc.s) && sc.s[i] != '-' {
+		c := sc.s[i]
+		if c >= 0x80 || i-start >= 8 {
+			sc.bad = true
+			sc.done = true
+			sc.cur = ""
+			return
+		}
+		if 'A' <= c && c <= 'Z' {
+			hasUpper = true
+		}
+		i++
+	}
+	if i == start {
+		sc.bad = true
+		sc.done = true
+		sc.cur = ""
+		return
+	}
+	sc.curStart = start
+	sc.curEnd = i
+	raw := sc.s[start:i]
+	if hasUpper {
+		var buf [8]byte
+		for j := range len(raw) {
+			c := raw[j]
+			if 'A' <= c && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			buf[j] = c
+		}
+		sc.cur = string(buf[:len(raw)])
+	} else {
+		sc.cur = raw
+	}
+	if i < len(sc.s) {
+		sc.pos = i + 1
+	} else {
+		sc.pos = len(sc.s) + 1
+	}
+}
+
+// parseLanguageID parses the unicode_language_id at the current position of sc. It reports false
+// when the language subtag is missing or variants repeat.
+func parseLanguageID(sc *subtagScanner) (LanguageID, bool) {
 	var id LanguageID
-	i := 0
-	if i >= len(subtags) || !IsLanguageSubtag(subtags[i]) {
-		return id, 0, false
+	if sc.done || !IsLanguageSubtag(sc.cur) {
+		return id, false
 	}
-	id.Language = subtags[i]
-	i++
-	if i < len(subtags) && IsScriptSubtag(subtags[i]) {
-		id.Script = title(subtags[i])
-		i++
+	id.Language = sc.cur
+	sc.advance()
+	if !sc.done && IsScriptSubtag(sc.cur) {
+		id.Script = title(sc.cur)
+		sc.advance()
 	}
-	if i < len(subtags) && IsRegionSubtag(subtags[i]) {
-		id.Region = strings.ToUpper(subtags[i])
-		i++
+	if !sc.done && IsRegionSubtag(sc.cur) {
+		id.Region = strings.ToUpper(sc.cur)
+		sc.advance()
 	}
 	var seen map[string]struct{}
-	for i < len(subtags) && IsVariantSubtag(subtags[i]) {
-		if HasDuplicate(&seen, id.Variants, subtags[i]) {
-			return id, 0, false
+	for !sc.done && IsVariantSubtag(sc.cur) {
+		if HasDuplicate(&seen, id.Variants, sc.cur) {
+			return id, false
 		}
-		id.Variants = append(id.Variants, subtags[i])
-		i++
+		id.Variants = append(id.Variants, sc.cur)
+		sc.advance()
 	}
-	return id, i, true
+	return id, !sc.bad
 }
 
 // Parse parses s as a structurally valid language tag in the sense of ECMA-402: a Unicode
 // BCP 47 locale identifier without duplicate variants or singletons. It keeps the order of
 // the subtags.
 func Parse(s string) (Tag, bool) {
+	return ParsePolled(s, nil)
+}
+
+// ParsePolled is [Parse] that calls poll, which may be nil, periodically for long inputs.
+func ParsePolled(s string, poll func()) (Tag, bool) {
 	var t Tag
-	for i := range len(s) {
-		if s[i] >= 0x80 {
-			return t, false
-		}
+	sc := newSubtagScanner(s, poll)
+	if sc.bad || sc.done {
+		return t, false
 	}
-	subtags := strings.Split(lower(s), "-")
-	for _, st := range subtags {
-		if st == "" || len(st) > 8 {
-			return t, false
-		}
-	}
-	id, i, ok := parseLanguageID(subtags)
+	id, ok := parseLanguageID(&sc)
 	if !ok {
 		return t, false
 	}
 	t.LanguageID = id
 	var singletons []byte
-	for i < len(subtags) {
-		st := subtags[i]
+	for !sc.done {
+		st := sc.cur
+		extStart := sc.curStart
 		if len(st) != 1 || !isAlphanum(st) {
 			return t, false
 		}
@@ -208,78 +355,108 @@ func Parse(s string) (Tag, bool) {
 			return t, false
 		}
 		singletons = append(singletons, st[0])
-		i++
-		start := i
+		sc.advance()
+		if sc.bad {
+			return t, false
+		}
 		switch st[0] {
 		case 'x':
-			for i < len(subtags) && isAlphanum(subtags[i]) {
-				i++
+			hasAny := false
+			var end int
+			for !sc.done && isAlphanum(sc.cur) {
+				hasAny = true
+				end = sc.curEnd
+				sc.advance()
 			}
-			if i == start || i != len(subtags) {
+			if sc.bad || !hasAny || !sc.done {
 				return t, false
 			}
-			t.PrivateUse = "x-" + strings.Join(subtags[start:], "-")
+			t.PrivateUse = lowerPolled(s[extStart:end], &sc.p)
 		case 'u':
 			t.HasUnicode = true
-			for i < len(subtags) && len(subtags[i]) >= 3 && isAlphanum(subtags[i]) {
-				t.Attributes = append(t.Attributes, subtags[i])
-				i++
+			hasAny := false
+			for !sc.done && len(sc.cur) >= 3 && isAlphanum(sc.cur) {
+				hasAny = true
+				t.Attributes = append(t.Attributes, sc.cur)
+				sc.advance()
 			}
-			for i < len(subtags) && len(subtags[i]) == 2 {
-				if !isKey(subtags[i]) {
+			for !sc.done && len(sc.cur) == 2 {
+				if !isKey(sc.cur) {
 					return t, false
 				}
+				hasAny = true
 				k := Keyword{
-					Key: subtags[i],
+					Key: sc.cur,
 				}
-				i++
-				vstart := i
-				for i < len(subtags) && len(subtags[i]) >= 3 && isAlphanum(subtags[i]) {
-					i++
+				sc.advance()
+				valStart := -1
+				valEnd := 0
+				for !sc.done && len(sc.cur) >= 3 && isAlphanum(sc.cur) {
+					if valStart < 0 {
+						valStart = sc.curStart
+					}
+					valEnd = sc.curEnd
+					sc.advance()
 				}
-				k.Value = strings.Join(subtags[vstart:i], "-")
+				if valStart >= 0 {
+					k.Value = lowerPolled(s[valStart:valEnd], &sc.p)
+				}
 				t.Keywords = append(t.Keywords, k)
 			}
-			if i == start {
+			if sc.bad || !hasAny {
 				return t, false
 			}
 		case 't':
 			t.HasTransformed = true
-			if i < len(subtags) && IsLanguageSubtag(subtags[i]) {
-				tlang, n, ok := parseLanguageID(subtags[i:])
+			hasAny := false
+			if !sc.done && IsLanguageSubtag(sc.cur) {
+				tlang, ok := parseLanguageID(&sc)
 				if !ok {
 					return t, false
 				}
+				hasAny = true
 				t.TLang = tlang
-				i += n
 			}
-			for i < len(subtags) && isTKey(subtags[i]) {
+			for !sc.done && isTKey(sc.cur) {
+				hasAny = true
 				k := Keyword{
-					Key: subtags[i],
+					Key: sc.cur,
 				}
-				i++
-				vstart := i
-				for i < len(subtags) && len(subtags[i]) >= 3 && isAlphanum(subtags[i]) {
-					i++
+				sc.advance()
+				valStart := -1
+				valEnd := 0
+				for !sc.done && len(sc.cur) >= 3 && isAlphanum(sc.cur) {
+					if valStart < 0 {
+						valStart = sc.curStart
+					}
+					valEnd = sc.curEnd
+					sc.advance()
 				}
-				if i == vstart {
+				if sc.bad || valStart < 0 {
 					return t, false
 				}
-				k.Value = strings.Join(subtags[vstart:i], "-")
+				k.Value = lowerPolled(s[valStart:valEnd], &sc.p)
 				t.TFields = append(t.TFields, k)
 			}
-			if i == start {
+			if sc.bad || !hasAny {
 				return t, false
 			}
 		default:
-			for i < len(subtags) && len(subtags[i]) >= 2 && isAlphanum(subtags[i]) {
-				i++
+			hasAny := false
+			var end int
+			for !sc.done && len(sc.cur) >= 2 && isAlphanum(sc.cur) {
+				hasAny = true
+				end = sc.curEnd
+				sc.advance()
 			}
-			if i == start {
+			if sc.bad || !hasAny {
 				return t, false
 			}
-			t.Others = append(t.Others, st+"-"+strings.Join(subtags[start:i], "-"))
+			t.Others = append(t.Others, lowerPolled(s[extStart:end], &sc.p))
 		}
+	}
+	if sc.bad {
+		return t, false
 	}
 	return t, true
 }
@@ -287,11 +464,25 @@ func Parse(s string) (Tag, bool) {
 // String returns id as a language tag.
 func (id LanguageID) String() string {
 	var b strings.Builder
-	id.write(&b)
+	id.write(&b, nil)
 	return b.String()
 }
 
-func (id LanguageID) write(b *strings.Builder) {
+func (id LanguageID) stringLen() int {
+	n := len(id.Language)
+	if id.Script != "" {
+		n += 1 + len(id.Script)
+	}
+	if id.Region != "" {
+		n += 1 + len(id.Region)
+	}
+	for _, v := range id.Variants {
+		n += 1 + len(v)
+	}
+	return n
+}
+
+func (id LanguageID) write(b *strings.Builder, p *pacer) {
 	b.WriteString(id.Language)
 	if id.Script != "" {
 		b.WriteByte('-')
@@ -302,25 +493,69 @@ func (id LanguageID) write(b *strings.Builder) {
 		b.WriteString(id.Region)
 	}
 	for _, v := range id.Variants {
+		if p != nil {
+			p.step(1)
+		}
 		b.WriteByte('-')
 		b.WriteString(v)
 	}
 }
 
+// StringLen returns the byte length of t.String() without allocating.
+func (t Tag) StringLen() int {
+	n := t.LanguageID.stringLen()
+	for _, e := range t.Others {
+		n += 1 + len(e)
+	}
+	if t.HasTransformed {
+		n += 2 // "-t"
+		if t.TLang.Language != "" {
+			n += 1 + t.TLang.stringLen()
+		}
+		for _, k := range t.TFields {
+			n += 1 + len(k.Key) + 1 + len(k.Value)
+		}
+	}
+	if t.HasUnicode {
+		n += 2 // "-u"
+		for _, a := range t.Attributes {
+			n += 1 + len(a)
+		}
+		for _, k := range t.Keywords {
+			n += 1 + len(k.Key)
+			if k.Value != "" {
+				n += 1 + len(k.Value)
+			}
+		}
+	}
+	if t.PrivateUse != "" {
+		n += 1 + len(t.PrivateUse)
+	}
+	return n
+}
+
 // String returns t as a language tag, with the extensions in alphabetical order of their
 // singletons.
 func (t Tag) String() string {
+	return t.StringPolled(nil)
+}
+
+// StringPolled is [Tag.String] that calls poll, which may be nil, periodically for large tags.
+func (t Tag) StringPolled(poll func()) string {
+	p := pacer{poll: poll}
 	var b strings.Builder
-	t.LanguageID.write(&b)
+	b.Grow(t.StringLen())
+	t.LanguageID.write(&b, &p)
 	exts := slices.Clone(t.Others)
 	if t.HasTransformed {
-		exts = append(exts, t.transformed())
+		exts = append(exts, t.transformed(&p))
 	}
 	if t.HasUnicode {
-		exts = append(exts, t.unicode())
+		exts = append(exts, t.unicode(&p))
 	}
 	slices.Sort(exts)
 	for _, e := range exts {
+		p.step(1)
 		b.WriteByte('-')
 		b.WriteString(e)
 	}
@@ -332,14 +567,16 @@ func (t Tag) String() string {
 }
 
 // unicode returns the Unicode locale extension of t with its singleton.
-func (t Tag) unicode() string {
+func (t Tag) unicode(p *pacer) string {
 	var b strings.Builder
 	b.WriteByte('u')
 	for _, a := range t.Attributes {
+		p.step(1)
 		b.WriteByte('-')
 		b.WriteString(a)
 	}
 	for _, k := range t.Keywords {
+		p.step(1)
 		b.WriteByte('-')
 		b.WriteString(k.Key)
 		if k.Value != "" {
@@ -351,14 +588,17 @@ func (t Tag) unicode() string {
 }
 
 // transformed returns the transformed extension of t with its singleton.
-func (t Tag) transformed() string {
+func (t Tag) transformed(p *pacer) string {
 	var b strings.Builder
 	b.WriteByte('t')
 	if t.TLang.Language != "" {
 		b.WriteByte('-')
-		b.WriteString(lower(t.TLang.String()))
+		var tb strings.Builder
+		t.TLang.write(&tb, p)
+		b.WriteString(lowerPolled(tb.String(), p))
 	}
 	for _, k := range t.TFields {
+		p.step(1)
 		b.WriteByte('-')
 		b.WriteString(k.Key)
 		b.WriteByte('-')

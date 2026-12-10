@@ -5,6 +5,7 @@ package localetag_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/localetag"
@@ -122,5 +123,35 @@ func BenchmarkTagWithoutKeyword(b *testing.B) {
 				_ = tag.WithoutKeyword(tc.key)
 			}
 		})
+	}
+}
+
+func TestParsePrivateUseNoSplitAllocs(t *testing.T) {
+	tag := "en-x" + strings.Repeat("-a", 1000)
+	allocs := testing.AllocsPerRun(10, func() {
+		got, ok := localetag.ParsePolled(tag, nil)
+		if !ok || got.PrivateUse != tag[3:] {
+			t.Fatalf("ParsePolled failed: ok=%t", ok)
+		}
+	})
+	if allocs > 1 {
+		t.Errorf("ParsePolled(private-use) allocs = %.1f, want <= 1", allocs)
+	}
+}
+
+func TestIsTypePolled(t *testing.T) {
+	in := strings.Repeat("aaa-", 40_000) + "aaa"
+	type stop struct{}
+	var stopped bool
+	func() {
+		defer func() {
+			if _, ok := recover().(stop); ok {
+				stopped = true
+			}
+		}()
+		localetag.IsTypePolled(in, func() { panic(stop{}) })
+	}()
+	if !stopped {
+		t.Error("IsTypePolled did not stop on poll")
 	}
 }
