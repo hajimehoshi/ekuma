@@ -6732,7 +6732,20 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			if ag.sp < end {
 				clear(ag.stack[ag.sp:end])
 			}
-			f, callThis, argBase, argc = ag.active.unbind(f, callThis, argBase, argc)
+			callerRealm := ag.callerRealm
+			if n > stop {
+				callerRealm = ag.frames[n-1].fp.Realm()
+			}
+			if callerRealm != ag.active.realmPart {
+				if cx, ok := callerRealm.Owner().(*ExecutionContext); ok {
+					ag.install(cx)
+				}
+			}
+			var ucx *ExecutionContext
+			ucx, f, callThis, argBase, argc = ag.active.unbind(f, callThis, argBase, argc)
+			if ucx != ag.active {
+				ag.install(ucx)
+			}
 			if ag.active.replaceFrame(f, callThis, start, argBase, argc, callerRet) {
 				fr := &ag.frames[len(ag.frames)-1]
 				fp = fr.fp
@@ -6872,7 +6885,7 @@ func (ag *agent) unbindPlain(f *storage.Object) (*storage.Object, storage.Value)
 // the stack index and count of its arguments, for the argc arguments at argBase on the stack.
 // It unwraps bound functions, callable proxies (with or without an apply trap), and
 // Function.prototype.call, Function.prototype.apply, and Reflect.apply from any realm.
-func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBase, argc int) (*storage.Object, storage.Value, int, int) {
+func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBase, argc int) (*ExecutionContext, *storage.Object, storage.Value, int, int) {
 	hops := 0
 	var steps int64
 	for f != nil && f.Fn() != nil {
@@ -6986,7 +6999,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 		switch f {
 		case r.Intrinsic(storage.IntrinsicFunctionPrototypeCall):
 			if !this.IsCallable() {
-				return f, this, argBase, argc
+				return cx, f, this, argBase, argc
 			}
 			if r != cx.realmPart {
 				cx = cx.contextOf(r)
@@ -7000,7 +7013,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			continue
 		case r.Intrinsic(storage.IntrinsicFunctionPrototypeApply):
 			if !this.IsCallable() {
-				return f, this, argBase, argc
+				return cx, f, this, argBase, argc
 			}
 			thisArg := storage.Undefined
 			if argc > 0 {
@@ -7011,7 +7024,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			if argc > 1 {
 				if a = cx.stack[argBase+1]; !a.IsNullish() {
 					if !a.IsObject() {
-						return f, this, argBase, argc
+						return cx, f, this, argBase, argc
 					}
 					if a.RawObject().Kind() == storage.KindArray && a.RawObject().Length() > MaxCallArgs {
 						rcx := cx.contextOf(r)
@@ -7044,13 +7057,13 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 			continue
 		case r.Intrinsic(storage.IntrinsicReflectApply):
 			if argc < 3 {
-				return f, this, argBase, argc
+				return cx, f, this, argBase, argc
 			}
 			target := cx.stack[argBase]
 			thisArg := cx.stack[argBase+1]
 			a := cx.stack[argBase+2]
 			if !target.IsCallable() || !a.IsObject() {
-				return f, this, argBase, argc
+				return cx, f, this, argBase, argc
 			}
 			if a.RawObject().Kind() == storage.KindArray && a.RawObject().Length() > MaxCallArgs {
 				rcx := cx.contextOf(r)
@@ -7079,7 +7092,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 		}
 		break
 	}
-	return f, this, argBase, argc
+	return cx, f, this, argBase, argc
 }
 
 // tailCalleeRegs returns the stack slots that replaceFrame needs above the arguments of f.

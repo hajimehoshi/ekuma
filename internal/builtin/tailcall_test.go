@@ -282,3 +282,137 @@ func TestTailCallFrameLifetime(t *testing.T) {
 		t.Errorf("topTailNative(throw) did not return an error")
 	}
 }
+
+func TestCrossRealmTailCall(t *testing.T) {
+	cxA, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cxA)
+	cxB := cxA.CreateRealm(builtin.Install)
+
+	if err := cxA.HostSet(storage.ObjectValue(cxA.Global()), cxA.StringFromGo("realmB"), storage.ObjectValue(cxB.Global())); err != nil {
+		t.Fatalf("set realmB: %v", err)
+	}
+
+	evalTestScript(t, cxA, "cross_realm_tail.js", `
+		function assertEq(got, want, msg) {
+			if (got !== want) {
+				throw new Error(msg + ": got " + String(got) + ", want " + String(want));
+			}
+		}
+
+		// 1. Strict tail call from realm B into a Proxy: caller is realm A, so the apply
+		// trap's argArray is created in realm A.
+		{
+			const tailCallProxy = realmB.eval('(function tailCallProxy(p) { "use strict"; return p(1, 2); })');
+			let seenArgs;
+			const p = new realmB.Proxy(function() {}, {
+				apply(target, thisArg, argArray) {
+					seenArgs = argArray;
+					return argArray.length;
+				},
+			});
+			assertEq(tailCallProxy(p), 2, "proxy tail call return");
+			assertEq(Object.getPrototypeOf(seenArgs), Array.prototype, "proxy argArray uses caller realm Array.prototype");
+			assertEq(seenArgs instanceof realmB.Array, false, "proxy argArray does not use retired tail-caller realm Array");
+		}
+
+		// 2. Strict tail call from realm B into a revoked Proxy: TypeError comes from caller realm A.
+		{
+			const tailCallProxy = realmB.eval('(function tailCallProxy(p) { "use strict"; return p(); })');
+			const rev = realmB.Proxy.revocable(function() {}, {});
+			rev.revoke();
+			let caught;
+			try {
+				tailCallProxy(rev.proxy);
+			} catch (e) {
+				caught = e;
+			}
+			assertEq(caught instanceof TypeError, true, "revoked proxy throws caller realm TypeError");
+			assertEq(caught instanceof realmB.TypeError, false, "revoked proxy does not throw retired realm TypeError");
+		}
+
+		// 3. Cross-realm Function.prototype.call / apply / Reflect.apply wrapping a non-inlineable
+		// target (generator) at the call-stack limit: RangeError comes from the wrapper's realm B.
+		{
+			function* gen() {}
+			const callB = realmB.Function.prototype.call;
+			const applyB = realmB.Function.prototype.apply;
+			const reflectApplyB = realmB.Reflect.apply;
+
+			function tailCallWrapper() {
+				"use strict";
+				return callB.call(gen, null);
+			}
+			function tailApplyWrapper() {
+				"use strict";
+				return applyB.call(gen, null, []);
+			}
+			function tailReflectApplyWrapper() {
+				"use strict";
+				return reflectApplyB(gen, null, []);
+			}
+
+			for (const [name, fn] of [
+				["Function.prototype.call", tailCallWrapper],
+				["Function.prototype.apply", tailApplyWrapper],
+				["Reflect.apply", tailReflectApplyWrapper],
+			]) {
+				let caught;
+				let ran = false;
+				function reachLimit() {
+					try {
+						[0].forEach(reachLimit);
+					} catch (e) {
+						if (!ran) {
+							ran = true;
+							try {
+								fn();
+							} catch (err) {
+								caught = err;
+							}
+						}
+					}
+				}
+				reachLimit();
+				assertEq(caught instanceof realmB.RangeError, true, name + " throws wrapper realm RangeError");
+				assertEq(caught instanceof RangeError, false, name + " does not throw caller realm RangeError");
+			}
+		}
+	`)
+
+	// Also verify n == stop (direct host call from realm A into realm B's strict tail-caller).
+	tailFromB := evalTestScript(t, cxB, "tail_from_b.js", `
+		(function tailFromB(p) { "use strict"; return p(10, 20); })
+	`)
+	proxyFromB := evalTestScript(t, cxA, "proxy_for_top.js", `
+		globalThis.topSeenArgs = null;
+		new realmB.Proxy(function() {}, {
+			apply(target, thisArg, argArray) {
+				globalThis.topSeenArgs = argArray;
+				return argArray.length;
+			},
+		});
+	`)
+	res, err := cxA.HostCall(tailFromB, storage.Undefined, []storage.Value{proxyFromB})
+	if err != nil {
+		t.Fatalf("HostCall(tailFromB, proxy): %v", err)
+	}
+	if !res.IsNumber() || res.Number() != 2 {
+		t.Errorf("HostCall(tailFromB, proxy) = %v, want 2", res)
+	}
+	okVal := evalTestScript(t, cxA, "check_top_args.js", `
+		Object.getPrototypeOf(globalThis.topSeenArgs) === Array.prototype && !(globalThis.topSeenArgs instanceof realmB.Array)
+	`)
+	if !okVal.IsBool() || !storage.ToBoolean(okVal) {
+		t.Errorf("top-level host tail call into Proxy created argArray in wrong realm")
+	}
+
+	revokedProxy := evalTestScript(t, cxA, "revoked_for_top.js", `
+		const r = realmB.Proxy.revocable(function() {}, {});
+		r.revoke();
+		r.proxy;
+	`)
+	_, err = cxA.HostCall(tailFromB, storage.Undefined, []storage.Value{revokedProxy})
+	if err == nil {
+		t.Errorf("HostCall(tailFromB, revokedProxy) did not return an error")
+	}
+}
