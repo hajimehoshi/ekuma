@@ -8,6 +8,7 @@ import (
 	"errors"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1020,4 +1021,127 @@ func TestCallbackRecoveredChildInterruption(t *testing.T) {
 			t.Errorf("SetImportMeta calls = %d, want 2", calls)
 		}
 	})
+}
+
+func TestConvertInterruptRecovery(t *testing.T) {
+	const count = 110_000
+	bigSlice := make([]any, count)
+	for i := range bigSlice {
+		bigSlice[i] = i
+	}
+	bigMap := make(map[string]any, count)
+	for i := range count {
+		bigMap["k"+strconv.Itoa(i)] = i
+	}
+
+	payloads := []struct {
+		name string
+		val  any
+	}{
+		{
+			name: "slice",
+			val:  bigSlice,
+		},
+		{
+			name: "map",
+			val:  bigMap,
+		},
+	}
+
+	var vm ekuma.VM
+	eval := func(ctx context.Context, src string) (ekuma.Value, error) {
+		s, err := vm.ParseScript(ctx, "test.js", src)
+		if err != nil {
+			return ekuma.Undefined, err
+		}
+		return s.Evaluate(ctx)
+	}
+	obj, err := eval(context.Background(), `({ fn(x) { return x; } })`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn, err := eval(context.Background(), `(function(x) { this.x = x; return x; })`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := vm.ValueOf("prop")
+
+	ops := []struct {
+		name string
+		run  func(ctx context.Context, v any) error
+	}{
+		{
+			name: "Set",
+			run: func(ctx context.Context, v any) error {
+				return obj.Set(ctx, "prop", v)
+			},
+		},
+		{
+			name: "SetWithValueKey",
+			run: func(ctx context.Context, v any) error {
+				return obj.SetWithValueKey(ctx, key, v)
+			},
+		},
+		{
+			name: "SetIndex",
+			run: func(ctx context.Context, v any) error {
+				return obj.SetIndex(ctx, 0, v)
+			},
+		},
+		{
+			name: "Call",
+			run: func(ctx context.Context, v any) error {
+				_, err := obj.Call(ctx, "fn", v)
+				return err
+			},
+		},
+		{
+			name: "Invoke",
+			run: func(ctx context.Context, v any) error {
+				_, err := fn.Invoke(ctx, v)
+				return err
+			},
+		},
+		{
+			name: "New",
+			run: func(ctx context.Context, v any) error {
+				_, err := fn.New(ctx, v)
+				return err
+			},
+		},
+		{
+			name: "PromiseResolver.Resolve",
+			run: func(ctx context.Context, v any) error {
+				_, res := vm.NewPromise()
+				return res.Resolve(ctx, v)
+			},
+		},
+		{
+			name: "PromiseResolver.Reject",
+			run: func(ctx context.Context, v any) error {
+				_, res := vm.NewPromise()
+				return res.Reject(ctx, v)
+			},
+		},
+	}
+
+	for _, payload := range payloads {
+		for _, op := range ops {
+			t.Run(op.name+"/"+payload.name, func(t *testing.T) {
+				cause := errors.New("canceled during conversion")
+				ekuma.InterruptVM(&vm, cause)
+				err := op.run(context.Background(), payload.val)
+				if !errors.Is(err, cause) {
+					t.Errorf("%s(%s) err = %v, want %v", op.name, payload.name, err, cause)
+				}
+				v, err := eval(context.Background(), "1 + 2")
+				if err != nil {
+					t.Fatalf("subsequent Run failed: %v", err)
+				}
+				if got := v.Int(); got != 3 {
+					t.Errorf("subsequent Run = %d, want 3", got)
+				}
+			})
+		}
+	}
 }

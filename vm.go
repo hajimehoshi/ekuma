@@ -239,6 +239,9 @@ func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, throwRangeError bool)
 		}
 		elems := make([]storage.Value, len(x))
 		for i, e := range x {
+			if i&(storage.PollInterval-1) == storage.PollInterval-1 {
+				cx.Poll()
+			}
 			elems[i] = vm.valueOfWith(cx, e, throwRangeError)
 		}
 		return cx.NewArrayOf(elems)
@@ -252,7 +255,10 @@ func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, throwRangeError bool)
 		}
 		slices.Sort(keys)
 		o := cx.NewPlainObject()
-		for _, k := range keys {
+		for i, k := range keys {
+			if i&(storage.PollInterval-1) == storage.PollInterval-1 {
+				cx.Poll()
+			}
 			cx.CreateDataPropertyOrThrow(o.Object(), cx.ToPropertyKey(cx.HostString(k, throwRangeError)), vm.valueOfWith(cx, x[k], throwRangeError))
 		}
 		return o
@@ -369,7 +375,7 @@ func (vm *VM) withArgs(args []any, f func(args []storage.Value) (storage.Value, 
 
 // run calls f, which executes JavaScript, and stops it when ctx is done. The result and a thrown
 // value of f are converted in cx.
-func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (storage.Value, error)) (Value, error) {
+func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (storage.Value, error)) (res Value, err error) {
 	if err := ctx.Err(); err != nil {
 		cause := context.Cause(ctx)
 		if vm.e.Running() {
@@ -381,23 +387,24 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 	}
 	prevCtx := vm.ctx
 	vm.ctx = ctx
+	var stop func() bool
+	var req interruptRequest
 	if ctx.Done() != nil {
-		var req interruptRequest
-		stop := context.AfterFunc(ctx, func() {
+		stop = context.AfterFunc(ctx, func() {
 			vm.interrupts.request(vm.e, &req, context.Cause(ctx))
 		})
-		defer func() {
-			vm.ctx = prevCtx
-			if !stop() {
-				vm.interrupts.release(vm.e, &req)
-			}
-		}()
-	} else {
-		defer func() {
-			vm.ctx = prevCtx
-		}()
 	}
-	v, err := f()
+	defer func() {
+		vm.ctx = prevCtx
+		if stop != nil && !stop() {
+			vm.interrupts.release(vm.e, &req)
+		}
+		if r := recover(); r != nil {
+			res, err = Undefined, publicErrorIn(cx, vm.e.RecoverInterrupt(r))
+		}
+	}()
+	var v storage.Value
+	v, err = f()
 	return fromEngineIn(cx, v), publicErrorIn(cx, err)
 }
 

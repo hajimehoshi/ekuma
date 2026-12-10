@@ -92,8 +92,6 @@ func (cx *ExecutionContext) runningPoll() func() {
 
 // enterBoundary implements [ExecutionContext.enter].
 func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storage.Value, err error) {
-	// A host callback that recovered an interruption runs no more JavaScript.
-	cx.ResumeInterruption()
 	frames, natives, sp, depth := len(cx.frames), len(cx.natives), cx.sp, cx.depth
 	callerRealm := cx.callerRealm
 	thrown, site := cx.thrown, cx.thrownAt
@@ -158,6 +156,8 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 			cx.dropJobs(cause)
 		}
 	}()
+	// A host callback that recovered an interruption runs no more JavaScript.
+	cx.ResumeInterruption()
 	if !cx.protect(func() {
 		ok := cx.protect(func() {
 			result = f()
@@ -178,6 +178,19 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 		return storage.Undefined, cx.takeException()
 	}
 	return result, nil
+}
+
+// RecoverInterrupt converts a recovered interruption panic outside [ExecutionContext.enter] into
+// an [*InterruptedError] when no engine entry is active, clearing the raised state. Any other
+// panic, or an interruption while an engine entry is active, is re-panicked.
+func (h *Host) RecoverInterrupt(r any) error {
+	if sig, ok := r.(*storage.InterruptSignal); ok && !h.Running() {
+		h.Raised = nil
+		return &InterruptedError{
+			Cause: sig.Cause,
+		}
+	}
+	panic(r)
 }
 
 func (cx *ExecutionContext) reportUncaughtException(thrown storage.Value, site throwSite) {
