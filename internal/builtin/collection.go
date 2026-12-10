@@ -296,7 +296,7 @@ func mapForEach(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	argv := []storage.Value{storage.Undefined, storage.Undefined, this}
 	c := t.Start()
 	for {
-		k, v, ok := t.Next(&c)
+		k, v, ok := t.NextPolled(&c, cx.Poll)
 		if !ok {
 			return storage.Undefined
 		}
@@ -541,7 +541,7 @@ func setForEach(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	argv := []storage.Value{storage.Undefined, storage.Undefined, this}
 	c := t.Start()
 	for {
-		k, _, ok := t.Next(&c)
+		k, _, ok := t.NextPolled(&c, cx.Poll)
 		if !ok {
 			return storage.Undefined
 		}
@@ -573,7 +573,7 @@ func setIntersection(cx *engine.ExecutionContext, this storage.Value, args []sto
 	if float64(t.Size()) <= r.size {
 		c := t.Start()
 		for {
-			e, _, ok := t.Next(&c)
+			e, _, ok := t.NextPolled(&c, cx.Poll)
 			if !ok {
 				break
 			}
@@ -639,7 +639,7 @@ func setIsSubsetOf(cx *engine.ExecutionContext, this storage.Value, args []stora
 	}
 	c := t.Start()
 	for {
-		e, _, ok := t.Next(&c)
+		e, _, ok := t.NextPolled(&c, cx.Poll)
 		if !ok {
 			return storage.True
 		}
@@ -669,7 +669,7 @@ func setIsDisjointFrom(cx *engine.ExecutionContext, this storage.Value, args []s
 	if float64(t.Size()) <= r.size {
 		c := t.Start()
 		for {
-			e, _, ok := t.Next(&c)
+			e, _, ok := t.NextPolled(&c, cx.Poll)
 			if !ok {
 				return storage.True
 			}

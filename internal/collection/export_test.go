@@ -41,6 +41,15 @@ func CheckSlotRoom(t *Table) error {
 	return nil
 }
 
+// GenerationChainLength returns the number of generation nodes from c.gen to the current generation.
+func GenerationChainLength(c *Cursor) int {
+	n := 0
+	for g := c.gen; g != nil; g = g.next {
+		n++
+	}
+	return n
+}
+
 // CheckInvariants returns an error when the structure of t is inconsistent.
 func CheckInvariants(t *Table) error {
 	if err := t.checkEntries(); err != nil {

@@ -91,6 +91,9 @@ type Table struct {
 
 	// gen is the generation that cursors start in, or nil when no cursor was ever created.
 	gen *generation
+
+	// prevGen is the generation immediately preceding gen, or nil.
+	prevGen *generation
 }
 
 // deletedKey is private to this package and cannot be supplied as a collection key.
@@ -203,6 +206,9 @@ type generation struct {
 
 	// cleared says that the generation ended because the table was cleared.
 	cleared bool
+
+	// observed says that at least one cursor has pointed directly to this generation.
+	observed bool
 }
 
 // Cursor is a position in a table that stays valid across insertions, deletions,
@@ -763,7 +769,7 @@ func (t *Table) deleteAt(i int) {
 	}
 	// Iterations skip the deleted entries before head at once, so a table whose deleted entries
 	// are mostly before head is compacted only to give up storage.
-	if dead := t.n - t.live; dead >= minDeleted && dead >= t.live && (dead-t.head >= t.live || t.oversized()) {
+	if dead := t.n - t.live; dead >= minDeleted && dead >= t.live && ((dead-t.head > 0 && dead-t.head >= t.live) || t.oversized()) {
 		t.compact()
 	}
 }
@@ -777,14 +783,14 @@ func (t *Table) oversized() bool {
 // compact removes the deleted entries.
 func (t *Table) compact() {
 	var removed []int32
-	if t.gen != nil {
+	if t.gen != nil && t.live > 0 {
 		removed = make([]int32, 0, t.n-t.live)
 	}
 	n := 0
 	for i := range t.n {
 		e := t.at(i)
 		if e.deleted() {
-			if t.gen != nil {
+			if removed != nil {
 				removed = append(removed, int32(i))
 			}
 			continue
@@ -805,10 +811,15 @@ func (t *Table) compact() {
 		t.shrink()
 	}
 	if t.gen != nil {
-		next := &generation{}
-		t.gen.removed = removed
-		t.gen.next = next
-		t.gen = next
+		if n == 0 {
+			t.advanceGenerationCleared()
+		} else {
+			next := &generation{}
+			t.gen.removed = removed
+			t.gen.next = next
+			t.prevGen = t.gen
+			t.gen = next
+		}
 	}
 	if t.indexed {
 		if shrink {
@@ -817,6 +828,20 @@ func (t *Table) compact() {
 		}
 		t.reindex()
 	}
+}
+
+func (t *Table) advanceGenerationCleared() {
+	if t.gen == nil {
+		return
+	}
+	if !t.gen.observed && t.prevGen != nil && t.prevGen.cleared {
+		return
+	}
+	next := &generation{}
+	t.gen.cleared = true
+	t.gen.next = next
+	t.prevGen = t.gen
+	t.gen = next
 }
 
 // shrink moves the entries to storage with room for twice as many.
@@ -846,17 +871,15 @@ func (t *Table) trimBlocks(n int) {
 
 // Clear deletes every entry.
 func (t *Table) Clear() {
+	wasEmpty := t.n == 0
 	t.small, t.blocks = nil, nil
 	t.n = 0
 	t.live = 0
 	t.head = 0
 	t.indexed = false
 	t.slots, t.strs, t.objs = nil, nil, nil
-	if t.gen != nil {
-		next := &generation{}
-		t.gen.cleared = true
-		t.gen.next = next
-		t.gen = next
+	if !wasEmpty {
+		t.advanceGenerationCleared()
 	}
 }
 
@@ -975,12 +998,24 @@ func (t *Table) Start() Cursor {
 	if t.gen == nil {
 		t.gen = &generation{}
 	}
+	t.gen.observed = true
 	return Cursor{gen: t.gen}
+}
+
+// HasPendingGenerations reports whether c is behind the table's current generation.
+func (t *Table) HasPendingGenerations(c *Cursor) bool {
+	return c.gen != t.gen
 }
 
 // Next returns the entry at the cursor c, which must have been created by [Table.Start] of t,
 // and moves c past it. It reports false when there is no entry left.
 func (t *Table) Next(c *Cursor) (key, value storage.Value, ok bool) {
+	return t.NextPolled(c, nil)
+}
+
+// NextPolled is [Table.Next] that calls poll, which may be nil, periodically when traversing
+// long generation chains or runs of deleted entries.
+func (t *Table) NextPolled(c *Cursor, poll func()) (key, value storage.Value, ok bool) {
 	if c.gen == t.gen && t.n == t.live {
 		i := c.pos
 		if i >= t.n {
@@ -990,11 +1025,18 @@ func (t *Table) Next(c *Cursor) (key, value storage.Value, ok bool) {
 		c.pos = i + 1
 		return e.key, e.value, true
 	}
-	return t.nextAfterDeletion(c)
+	return t.nextAfterDeletion(c, poll)
 }
 
-func (t *Table) nextAfterDeletion(c *Cursor) (key, value storage.Value, ok bool) {
+func (t *Table) nextAfterDeletion(c *Cursor, poll func()) (key, value storage.Value, ok bool) {
+	var steps int
 	for c.gen.next != nil {
+		if poll != nil {
+			steps++
+			if steps&(storage.PollInterval-1) == 0 {
+				poll()
+			}
+		}
 		g := c.gen
 		if g.cleared {
 			c.pos = 0
@@ -1005,9 +1047,16 @@ func (t *Table) nextAfterDeletion(c *Cursor) (key, value storage.Value, ok bool)
 		}
 		c.gen = g.next
 	}
+	c.gen.observed = true
 	// The entries before head are deleted.
 	c.pos = max(c.pos, t.head)
 	for c.pos < t.n {
+		if poll != nil {
+			steps++
+			if steps&(storage.PollInterval-1) == 0 {
+				poll()
+			}
+		}
 		e := t.at(c.pos)
 		c.pos++
 		if !e.deleted() {

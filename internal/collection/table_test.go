@@ -591,3 +591,121 @@ func TestAddNegativeZero(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerationChainBounded(t *testing.T) {
+	t.Run("repeated Clear on empty table", func(t *testing.T) {
+		var tab collection.Table
+		c := tab.Start()
+		for range 100_000 {
+			tab.Clear()
+		}
+		if got := collection.GenerationChainLength(&c); got != 1 {
+			t.Errorf("GenerationChainLength = %d, want 1", got)
+		}
+	})
+
+	t.Run("repeated Add and Clear with idle cursor", func(t *testing.T) {
+		var tab collection.Table
+		c := tab.Start()
+		k := storage.Number(1)
+		for range 100_000 {
+			tab.Add(k)
+			tab.Clear()
+		}
+		if got := collection.GenerationChainLength(&c); got > 2 {
+			t.Errorf("GenerationChainLength = %d, want <= 2", got)
+		}
+		tab.Add(storage.Number(42))
+		got, _, ok := tab.Next(&c)
+		if !ok || got.Number() != 42 {
+			t.Errorf("Next = (%v, %t), want (42, true)", got, ok)
+		}
+		if _, _, ok := tab.Next(&c); ok {
+			t.Errorf("expected cursor to be exhausted")
+		}
+	})
+
+	t.Run("repeated Add and Delete with idle cursor", func(t *testing.T) {
+		var tab collection.Table
+		c := tab.Start()
+		k := storage.Number(1)
+		for range 100_000 {
+			tab.Add(k)
+			tab.Delete(k)
+		}
+		if got := collection.GenerationChainLength(&c); got > 2 {
+			t.Errorf("GenerationChainLength = %d, want <= 2", got)
+		}
+		tab.Add(storage.Number(99))
+		got, _, ok := tab.Next(&c)
+		if !ok || got.Number() != 99 {
+			t.Errorf("Next = (%v, %t), want (99, true)", got, ok)
+		}
+		if _, _, ok := tab.Next(&c); ok {
+			t.Errorf("expected cursor to be exhausted")
+		}
+	})
+
+	t.Run("interleaved cursors across clears and deletions", func(t *testing.T) {
+		var tab collection.Table
+		tab.Add(storage.Number(1))
+		tab.Add(storage.Number(2))
+		c1 := tab.Start()
+		if k, _, ok := tab.Next(&c1); !ok || k.Number() != 1 {
+			t.Fatalf("c1 step 1 = (%v, %t), want (1, true)", k, ok)
+		}
+		tab.Clear()
+		tab.Add(storage.Number(10))
+		tab.Add(storage.Number(20))
+		c2 := tab.Start()
+		if k, _, ok := tab.Next(&c2); !ok || k.Number() != 10 {
+			t.Fatalf("c2 step 1 = (%v, %t), want (10, true)", k, ok)
+		}
+		tab.Clear()
+		tab.Add(storage.Number(100))
+		tab.Add(storage.Number(200))
+
+		for name, c := range map[string]*collection.Cursor{"c1": &c1, "c2": &c2} {
+			var got []float64
+			for {
+				k, _, ok := tab.Next(c)
+				if !ok {
+					break
+				}
+				got = append(got, k.Number())
+			}
+			if len(got) != 2 || got[0] != 100 || got[1] != 200 {
+				t.Errorf("%s yielded %v, want [100 200]", name, got)
+			}
+		}
+	})
+
+	t.Run("NextPolled stops on long generation chain", func(t *testing.T) {
+		var tab collection.Table
+		// Keep one live entry so compactions record removed indices instead of clearing.
+		tab.Add(storage.Number(0))
+		c := tab.Start()
+		const rounds = storage.PollInterval + 100
+		for range rounds {
+			for i := 1; i <= 8; i++ {
+				tab.Add(storage.Number(float64(i)))
+			}
+			for i := 1; i <= 8; i++ {
+				tab.Delete(storage.Number(float64(i)))
+			}
+		}
+		type stop struct{}
+		var stopped bool
+		func() {
+			defer func() {
+				if _, ok := recover().(stop); ok {
+					stopped = true
+				}
+			}()
+			tab.NextPolled(&c, func() { panic(stop{}) })
+		}()
+		if !stopped {
+			t.Errorf("NextPolled did not poll on long generation chain")
+		}
+	})
+}
