@@ -864,6 +864,36 @@ func buildFuzzedFusionProgram(data []byte) string {
 })()`, body.String(), initA, initB, initI, initS)
 }
 
+func TestOpIncUpvalLoopDstWrite(t *testing.T) {
+	cxFast := newDiffContext(t)
+	cxRef := newDiffContext(t)
+	assertFusionDiff(t, cxFast, cxRef, `(function() {
+		let limit = 5;
+		function runLt() {
+			let i = 0;
+			let n = -1;
+			const seen = [];
+			do {
+				seen.push(n);
+				if (i === 2) {
+					break;
+				}
+			} while (++i < (n = limit));
+			return [i, n, seen];
+		}
+		function runLe() {
+			let i = 0;
+			let n = -1;
+			const seen = [];
+			do {
+				seen.push(n);
+			} while (++i <= (n = limit));
+			return [i, n, seen];
+		}
+		return [runLt(), runLe()];
+	})()`)
+}
+
 func FuzzFusionDifferential(f *testing.F) {
 	// Seed corpus covering each fusion template and aliasing pattern.
 	seeds := [][]byte{
