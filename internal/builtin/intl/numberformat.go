@@ -309,7 +309,7 @@ func toIntlMathematicalValue(cx *engine.ExecutionContext, v storage.Value) numbe
 	p := cx.ToPrimitive(v, engine.HintNumber)
 	switch {
 	case p.IsBigInt():
-		return number.FromInteger(string(cx.BigIntToString(p, 10)))
+		return number.FromIntegerPolled(string(cx.BigIntToString(p, 10)), cx.Poll)
 	case p.IsString():
 		return number.Parse(wtf8.ToValidUTF8(cx.ToString(p)), cx.Poll)
 	}
@@ -586,5 +586,5 @@ func bigIntToLocaleString(cx *engine.ExecutionContext, this storage.Value, args 
 	if !ok {
 		cx.ThrowTypeError("BigInt.prototype.toLocaleString requires that 'this' be a BigInt")
 	}
-	return formatToLocaleString(cx, args, number.FromInteger(string(cx.BigIntToString(x, 10))))
+	return formatToLocaleString(cx, args, number.FromIntegerPolled(string(cx.BigIntToString(x, 10)), cx.Poll))
 }

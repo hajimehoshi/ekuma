@@ -584,32 +584,132 @@ func TestCompactPatternSelection(t *testing.T) {
 // TestFormatPoll checks that the poll function can stop the formatting of a long number.
 func TestFormatPoll(t *testing.T) {
 	type stop struct{}
-	f := number.NewFormatter(&number.Options{
-		Locale:               "en",
-		NumberingSystem:      "latn",
-		Style:                "decimal",
-		Notation:             "standard",
-		UseGrouping:          "auto",
-		SignDisplay:          "auto",
-		MinimumIntegerDigits: 1,
-		RoundingType:         number.FractionDigits,
-		RoundingIncrement:    1,
-		RoundingMode:         "halfExpand",
-	})
 	x := number.FromInteger(strings.Repeat("9", 1<<20))
-	for _, format := range []func(func()){
-		func(poll func()) { f.Format(x, poll) },
-		func(poll func()) { f.FormatToString(x, poll) },
-	} {
+	cases := []struct {
+		name string
+		opts number.Options
+	}{
+		{
+			name: "grouped_latn",
+			opts: number.Options{
+				Locale:          "en",
+				NumberingSystem: "latn",
+				Style:           "decimal",
+				Notation:        "standard",
+				UseGrouping:     "auto",
+				SignDisplay:     "auto",
+				Digits: number.Digits{
+					MinimumIntegerDigits: 1,
+					RoundingType:         number.FractionDigits,
+					RoundingIncrement:    1,
+					RoundingMode:         "halfExpand",
+				},
+			},
+		},
+		{
+			name: "ungrouped_latn",
+			opts: number.Options{
+				Locale:          "en",
+				NumberingSystem: "latn",
+				Style:           "decimal",
+				Notation:        "standard",
+				UseGrouping:     "",
+				SignDisplay:     "auto",
+				Digits: number.Digits{
+					MinimumIntegerDigits: 1,
+					RoundingType:         number.FractionDigits,
+					RoundingIncrement:    1,
+					RoundingMode:         "halfExpand",
+				},
+			},
+		},
+		{
+			name: "rounding_increment_5",
+			opts: number.Options{
+				Locale:          "en",
+				NumberingSystem: "latn",
+				Style:           "decimal",
+				Notation:        "standard",
+				UseGrouping:     "",
+				SignDisplay:     "auto",
+				Digits: number.Digits{
+					MinimumIntegerDigits: 1,
+					RoundingType:         number.FractionDigits,
+					RoundingIncrement:    5,
+					RoundingMode:         "halfExpand",
+				},
+			},
+		},
+		{
+			name: "non_latn_supplementary",
+			opts: number.Options{
+				Locale:          "en",
+				NumberingSystem: "adlm",
+				Style:           "decimal",
+				Notation:        "standard",
+				UseGrouping:     "",
+				SignDisplay:     "auto",
+				Digits: number.Digits{
+					MinimumIntegerDigits: 1,
+					RoundingType:         number.FractionDigits,
+					RoundingIncrement:    1,
+					RoundingMode:         "halfExpand",
+				},
+			},
+		},
+		{
+			name: "unit_plural",
+			opts: number.Options{
+				Locale:          "ru",
+				NumberingSystem: "latn",
+				Style:           "unit",
+				Unit:            "meter",
+				UnitDisplay:     "long",
+				Notation:        "standard",
+				UseGrouping:     "",
+				SignDisplay:     "auto",
+				Digits: number.Digits{
+					MinimumIntegerDigits: 1,
+					RoundingType:         number.FractionDigits,
+					RoundingIncrement:    1,
+					RoundingMode:         "halfExpand",
+				},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := number.NewFormatter(&tc.opts)
+			for _, format := range []func(func()){
+				func(poll func()) { f.Format(x, poll) },
+				func(poll func()) { f.FormatToString(x, poll) },
+			} {
+				func() {
+					defer func() {
+						if _, ok := recover().(stop); !ok {
+							t.Errorf("the formatting did not stop")
+						}
+					}()
+					format(func() { panic(stop{}) })
+				}()
+			}
+		})
+	}
+	t.Run("FromIntegerPolled", func(t *testing.T) {
+		raw := "1" + strings.Repeat("0", 1<<18)
+		var stopped bool
 		func() {
 			defer func() {
-				if _, ok := recover().(stop); !ok {
-					t.Errorf("the formatting did not stop")
+				if _, ok := recover().(stop); ok {
+					stopped = true
 				}
 			}()
-			format(func() { panic(stop{}) })
+			number.FromIntegerPolled(raw, func() { panic(stop{}) })
 		}()
-	}
+		if !stopped {
+			t.Errorf("FromIntegerPolled did not stop")
+		}
+	})
 }
 
 func TestScientificEngineeringShiftPointGuard(t *testing.T) {

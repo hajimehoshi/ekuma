@@ -69,9 +69,13 @@ func (d Decimal) Neg() bool {
 // newDecimal returns the value of the digits s, which may have leading and trailing zeros,
 // times ten to the power of exp.
 func newDecimal(neg bool, s string, exp int) Decimal {
-	s = strings.TrimLeft(s, "0")
+	return newDecimalPolled(neg, s, exp, nil)
+}
+
+func newDecimalPolled(neg bool, s string, exp int, poll func()) Decimal {
+	s = trimLeftZeros(s, poll)
 	n := len(s)
-	s = strings.TrimRight(s, "0")
+	s = trimRightZeros(s, poll)
 	exp += n - len(s)
 	if s == "" {
 		exp = 0
@@ -105,8 +109,13 @@ func FromFloat(f float64) Decimal {
 // FromInteger returns the Intl mathematical value of the integer whose decimal digits are s,
 // which may start with a minus sign.
 func FromInteger(s string) Decimal {
+	return FromIntegerPolled(s, nil)
+}
+
+// FromIntegerPolled is [FromInteger] that calls poll, which may be nil, periodically for long inputs.
+func FromIntegerPolled(s string, poll func()) Decimal {
 	neg := strings.HasPrefix(s, "-")
-	return newDecimal(neg, strings.TrimPrefix(s, "-"), 0)
+	return newDecimalPolled(neg, strings.TrimPrefix(s, "-"), 0, poll)
 }
 
 // scanStep is the number of bytes scanned between two calls of a poll function.
@@ -470,10 +479,40 @@ func unsignedRoundingModeOf(mode string, neg bool) unsignedRoundingMode {
 	return roundHalfInfinity
 }
 
+func concatZeros(prefix string, zeros int, poll func()) string {
+	if zeros <= 0 {
+		return prefix
+	}
+	if poll == nil || len(prefix)+zeros <= scanStep {
+		return prefix + strings.Repeat("0", zeros)
+	}
+	const zeroChunk = "0000000000000000000000000000000000000000000000000000000000000000"
+	var b strings.Builder
+	b.Grow(len(prefix) + zeros)
+	for i := 0; i < len(prefix); i += scanStep {
+		if i > 0 {
+			poll()
+		}
+		b.WriteString(prefix[i:min(i+scanStep, len(prefix))])
+	}
+	var written int
+	for zeros > 0 {
+		if written >= scanStep {
+			written = 0
+			poll()
+		}
+		k := min(zeros, len(zeroChunk))
+		b.WriteString(zeroChunk[:k])
+		zeros -= k
+		written += k
+	}
+	return b.String()
+}
+
 // roundTo returns the non-negative finite x rounded to a multiple of inc times ten to the
 // power of mag with the mode m, as the decimal digits of the coefficient of that multiple
 // without leading zeros. inc is from 1 to 5000.
-func roundTo(x Decimal, mag int, inc int64, m unsignedRoundingMode) string {
+func roundTo(x Decimal, mag int, inc int64, m unsignedRoundingMode, poll func()) string {
 	if x.digits == "" {
 		return "0"
 	}
@@ -483,7 +522,7 @@ func roundTo(x Decimal, mag int, inc int64, m unsignedRoundingMode) string {
 	var lead int
 	switch e := x.exp - mag; {
 	case e >= 0:
-		n = x.digits + strings.Repeat("0", e)
+		n = concatZeros(x.digits, e, poll)
 	case len(x.digits)+e > 0:
 		k := len(x.digits) + e
 		n, f = x.digits[:k], x.digits[k:]
@@ -491,7 +530,7 @@ func roundTo(x Decimal, mag int, inc int64, m unsignedRoundingMode) string {
 		n, f = "0", x.digits
 		lead = -(len(x.digits) + e)
 	}
-	q, rem := divSmall(n, inc)
+	q, rem := divSmall(n, inc, poll)
 	if rem == 0 && f == "" {
 		return q
 	}
@@ -530,7 +569,7 @@ func roundTo(x Decimal, mag int, inc int64, m unsignedRoundingMode) string {
 		}
 	}
 	if up {
-		q = addOne(q)
+		q = addOne(q, poll)
 	}
 	return q
 }
@@ -547,13 +586,16 @@ func cmpInt(a, b int64) int {
 
 // divSmall returns the quotient and the remainder of the non-negative integer of the decimal
 // digits n divided by d, which is from 1 to 5000. The quotient has no leading zeros.
-func divSmall(n string, d int64) (string, int64) {
+func divSmall(n string, d int64, poll func()) (string, int64) {
 	if d == 1 {
 		return n, 0
 	}
 	q := make([]byte, 0, len(n))
 	var r int64
 	for i := 0; i < len(n); i++ {
+		if poll != nil && i&(scanStep-1) == scanStep-1 {
+			poll()
+		}
 		r = r*10 + int64(n[i]-'0')
 		if len(q) > 0 || r >= d {
 			q = append(q, byte('0'+r/d))
@@ -568,13 +610,16 @@ func divSmall(n string, d int64) (string, int64) {
 
 // mulSmall returns the decimal digits of the non-negative integer of the decimal digits n
 // without leading zeros times m, which is from 1 to 5000.
-func mulSmall(n string, m int64) string {
+func mulSmall(n string, m int64, poll func()) string {
 	if m == 1 || n == "0" {
 		return n
 	}
 	out := make([]byte, len(n)+4)
 	var carry int64
 	for i := len(n) - 1; i >= 0; i-- {
+		if poll != nil && (len(n)-1-i)&(scanStep-1) == scanStep-1 {
+			poll()
+		}
 		p := int64(n[i]-'0')*m + carry
 		out[i+4] = byte('0' + p%10)
 		carry = p / 10
@@ -590,9 +635,12 @@ func mulSmall(n string, m int64) string {
 
 // addOne returns the decimal digits of the non-negative integer of the decimal digits n plus
 // one.
-func addOne(n string) string {
+func addOne(n string, poll func()) string {
 	b := []byte(n)
 	for i := len(b) - 1; i >= 0; i-- {
+		if poll != nil && (len(b)-1-i)&(scanStep-1) == scanStep-1 {
+			poll()
+		}
 		if b[i] != '9' {
 			b[i]++
 			return string(b)
@@ -611,7 +659,7 @@ type rawResult struct {
 }
 
 // toRawPrecision implements ToRawPrecision for the non-negative finite x.
-func toRawPrecision(x Decimal, minP, maxP int, m unsignedRoundingMode) rawResult {
+func toRawPrecision(x Decimal, minP, maxP int, m unsignedRoundingMode, poll func()) rawResult {
 	p := maxP
 	var digits string
 	var e int
@@ -620,19 +668,19 @@ func toRawPrecision(x Decimal, minP, maxP int, m unsignedRoundingMode) rawResult
 		digits = strings.Repeat("0", p)
 	} else {
 		e = x.magnitude()
-		digits = roundTo(x, e-p+1, 1, m)
+		digits = roundTo(x, e-p+1, 1, m, poll)
 		if len(digits) > p {
 			// The value rounded up to the next power of ten.
 			e++
 			digits = digits[:p]
 		}
-		final = newDecimal(false, digits, e-p+1)
+		final = newDecimalPolled(false, digits, e-p+1, poll)
 	}
 	var s string
 	var intDigits int
 	switch {
 	case e >= p-1:
-		s = digits + strings.Repeat("0", e-p+1)
+		s = concatZeros(digits, e-p+1, poll)
 		intDigits = e + 1
 	case e >= 0:
 		s = digits[:e+1] + "." + digits[e+1:]
@@ -658,10 +706,10 @@ func toRawPrecision(x Decimal, minP, maxP int, m unsignedRoundingMode) rawResult
 }
 
 // toRawFixed implements ToRawFixed for the non-negative finite x.
-func toRawFixed(x Decimal, minF, maxF, inc int, m unsignedRoundingMode) rawResult {
+func toRawFixed(x Decimal, minF, maxF, inc int, m unsignedRoundingMode, poll func()) rawResult {
 	f := maxF
-	s := mulSmall(roundTo(x, -f, int64(inc), m), int64(inc))
-	final := newDecimal(false, s, -f)
+	s := mulSmall(roundTo(x, -f, int64(inc), m, poll), int64(inc), poll)
+	final := newDecimalPolled(false, s, -f, poll)
 	var intDigits int
 	if f != 0 {
 		k := len(s)

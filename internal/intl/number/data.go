@@ -257,7 +257,7 @@ func (pf *PluralFormatter) FormatWithIdentity(x Decimal) (string, int, PluralIde
 		o:       &pf.o,
 		compact: pf.compact,
 	}
-	exp, _ := f.computeExponent(x)
+	exp, _ := f.computeExponent(x, nil)
 	s, rounded := pf.o.Digits.FormatToString(x.scale(-exp))
 	if rounded.IsZero() {
 		return s, 0, PluralIdentity{mantissa: s}

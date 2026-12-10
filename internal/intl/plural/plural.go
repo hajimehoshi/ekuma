@@ -130,9 +130,66 @@ type operands struct {
 	e int
 }
 
-func newOperands(s string, e int) operands {
-	i, f, _ := strings.Cut(s, ".")
-	i = strings.TrimLeft(i, "0")
+const pollStep = 1 << 16
+
+func indexDot(s string, poll func()) int {
+	if poll == nil || len(s) <= pollStep {
+		return strings.IndexByte(s, '.')
+	}
+	for i := 0; i < len(s); i += pollStep {
+		if i > 0 {
+			poll()
+		}
+		end := min(i+pollStep, len(s))
+		if k := strings.IndexByte(s[i:end], '.'); k >= 0 {
+			return i + k
+		}
+	}
+	return -1
+}
+
+func trimLeftZeros(s string, poll func()) string {
+	if poll == nil || len(s) <= pollStep {
+		return strings.TrimLeft(s, "0")
+	}
+	i := 0
+	for {
+		end := min(len(s), i+pollStep)
+		for i < end && s[i] == '0' {
+			i++
+		}
+		if i < end || i == len(s) {
+			return s[i:]
+		}
+		poll()
+	}
+}
+
+func trimRightZeros(s string, poll func()) string {
+	if poll == nil || len(s) <= pollStep {
+		return strings.TrimRight(s, "0")
+	}
+	i := len(s)
+	for {
+		start := max(0, i-pollStep)
+		for i > start && s[i-1] == '0' {
+			i--
+		}
+		if i > start || i == 0 {
+			return s[:i]
+		}
+		poll()
+	}
+}
+
+func newOperands(s string, e int, poll func()) operands {
+	var i, f string
+	if dot := indexDot(s, poll); dot >= 0 {
+		i, f = s[:dot], s[dot+1:]
+	} else {
+		i = s
+	}
+	i = trimLeftZeros(i, poll)
 	if i == "" {
 		i = "0"
 	}
@@ -145,36 +202,58 @@ func newOperands(s string, e int) operands {
 
 // value returns the value of the operand op as decimal digits, and reports whether the value
 // has a fraction that is not zero.
-func (o operands) value(op byte) (string, bool) {
+func (o operands) value(op byte, poll func()) (string, bool) {
 	switch op {
 	case 'n':
-		return o.i, strings.Trim(o.f, "0") != ""
+		return o.i, trimLeftZeros(o.f, poll) != ""
 	case 'i':
 		return o.i, false
 	case 'v':
 		return strconv.Itoa(len(o.f)), false
 	case 'w':
-		return strconv.Itoa(len(strings.TrimRight(o.f, "0"))), false
+		return strconv.Itoa(len(trimRightZeros(o.f, poll))), false
 	case 'f':
 		return o.f, false
 	case 't':
-		return strings.TrimRight(o.f, "0"), false
+		return trimRightZeros(o.f, poll), false
 	case 'c', 'e':
 		return strconv.Itoa(o.e), false
 	}
 	return "0", false
 }
 
-func (r relation) matches(o operands) bool {
-	digits, frac := o.value(r.operand)
+func (r relation) matches(o operands, poll func()) bool {
+	digits, frac := o.value(r.operand, poll)
 	var v int64
 	huge := false
 	if r.mod > 0 {
-		for i := range len(digits) {
-			v = (v*10 + int64(digits[i]-'0')) % r.mod
+		d := digits
+		switch r.mod {
+		case 10:
+			if len(d) > 1 {
+				d = d[len(d)-1:]
+			}
+		case 100:
+			if len(d) > 2 {
+				d = d[len(d)-2:]
+			}
+		case 1000:
+			if len(d) > 3 {
+				d = d[len(d)-3:]
+			}
+		case 1000000:
+			if len(d) > 6 {
+				d = d[len(d)-6:]
+			}
+		}
+		for i := range len(d) {
+			if poll != nil && i&(pollStep-1) == pollStep-1 {
+				poll()
+			}
+			v = (v*10 + int64(d[i]-'0')) % r.mod
 		}
 	} else {
-		digits = strings.TrimLeft(digits, "0")
+		digits = trimLeftZeros(digits, poll)
 		if len(digits) > 18 {
 			huge = true
 		} else {
@@ -193,11 +272,11 @@ func (r relation) matches(o operands) bool {
 	return in != r.negate
 }
 
-func (c orCondition) matches(o operands) bool {
+func (c orCondition) matches(o operands, poll func()) bool {
 	for _, and := range c {
 		ok := true
 		for _, r := range and {
-			if !r.matches(o) {
+			if !r.matches(o, poll) {
 				ok = false
 				break
 			}
@@ -214,9 +293,14 @@ func (c orCondition) matches(o operands) bool {
 // exponent of compact decimal notation that s was formatted with, 0 for other notations.
 // ordinal selects the ordinal rules instead of the cardinal rules.
 func Select(l locale.CLDR, ordinal bool, s string, e int) string {
-	o := newOperands(s, e)
+	return SelectPolled(l, ordinal, s, e, nil)
+}
+
+// SelectPolled is [Select] that calls poll, which may be nil, periodically for long inputs.
+func SelectPolled(l locale.CLDR, ordinal bool, s string, e int, poll func()) string {
+	o := newOperands(s, e, poll)
 	for _, r := range rules(l, ordinal) {
-		if r.cond.matches(o) {
+		if r.cond.matches(o, poll) {
 			return r.category
 		}
 	}
