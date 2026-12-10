@@ -27,6 +27,52 @@ func TestReplacementCapacity(t *testing.T) {
 	}
 }
 
+func TestAppendStringPartSurrogateBoundary(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	const hi = "\xed\xa0\x80" // U+D800 (3 WTF-8 bytes)
+	const lo = "\xed\xb8\x80" // U+DE00 (3 WTF-8 bytes)
+
+	// Joining a high surrogate and low surrogate saves 2 WTF-8 bytes (3 + 3 -> 4),
+	// so length MaxStringLength-1 + "" + lo must succeed at exactly MaxStringLength.
+	callAppend := cx.NewFunction("callAppend", func(cx *engine.ExecutionContext, _ storage.Value, args []storage.Value) storage.Value {
+		p := []storage.Value{cx.NewString(hi)}
+		l := storage.MaxStringLength - 1
+		p, l = builtin.AppendStringPart(cx, p, l, cx.NewString(""))
+		_, l = builtin.AppendStringPart(cx, p, l, args[0])
+		return storage.Number(float64(l))
+	})
+
+	v, err := cx.HostCall(callAppend, storage.Undefined, []storage.Value{cx.NewString(lo)})
+	if err != nil {
+		t.Fatalf("AppendStringPart joining surrogate at MaxStringLength threw: %v", err)
+	}
+	if !v.IsNumber() || int(v.Number()) != storage.MaxStringLength {
+		t.Errorf("joined length = %v, want %d", v, storage.MaxStringLength)
+	}
+
+	// One extra byte past MaxStringLength after joining must still throw RangeError.
+	if _, err := cx.HostCall(callAppend, storage.Undefined, []storage.Value{cx.NewString(lo + "a")}); err == nil {
+		t.Errorf("AppendStringPart(lo + \"a\") at MaxStringLength-1 did not throw RangeError")
+	}
+
+	// Non-joining 3-byte string at MaxStringLength-1 must throw RangeError.
+	if _, err := cx.HostCall(callAppend, storage.Undefined, []storage.Value{cx.NewString(hi)}); err == nil {
+		t.Errorf("AppendStringPart(hi) at MaxStringLength-1 did not throw RangeError")
+	}
+
+	// Verify multi-arg String.prototype.concat and String.raw merge surrogates across empty parts.
+	res := evalTestScript(t, cx, "surrogate_concat_raw.js", `
+		const c = "\uD800".concat("", "\uDE00");
+		const r = String.raw({ raw: ["\uD800", "\uDE00"] }, "");
+		(c === "\u{10200}") + "," + (r === "\u{10200}") + "," + c.isWellFormed() + "," + r.isWellFormed();
+	`)
+	if got, want := string(res.Str()), "true,true,true,true"; got != want {
+		t.Errorf("concat/raw surrogate merge = %q, want %q", got, want)
+	}
+}
+
 func TestStringHTMLEscaping(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)

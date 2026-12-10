@@ -285,3 +285,72 @@ func TestConcatJoiningPrependPromotesToHead(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// TestConcatStringsReversedSurrogatePair checks that ConcatStrings detects surrogate-pair joins
+// across ObjReversed operands and computes the merged byte length accurately.
+func TestConcatStringsReversedSurrogatePair(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+
+	const hi = "\xed\xa0\x80" // U+D800
+	const lo = "\xed\xb0\x80" // U+DC00
+
+	// Build a reversed head ending with a lone high surrogate.
+	revHigh := cx.NewString(hi)
+	for range 40 {
+		revHigh = cx.Concat(cx.NewString("aaaa"), revHigh)
+	}
+	if revHigh.RawObject().Flags()&storage.ObjReversed == 0 {
+		t.Fatalf("revHigh is not ObjReversed")
+	}
+
+	// Build a reversed head starting with a lone low surrogate.
+	revLow := cx.NewString("aaaa")
+	for range 40 {
+		revLow = cx.Concat(cx.NewString("aaaa"), revLow)
+	}
+	revLow = cx.Concat(cx.NewString(lo), revLow)
+	if revLow.RawObject().Flags()&storage.ObjReversed == 0 {
+		t.Fatalf("revLow is not ObjReversed")
+	}
+
+	got1 := cx.ConcatStrings([]storage.Value{revHigh, cx.NewString(""), cx.NewString(lo)})
+	if want := revHigh.StringByteLength() + 1; got1.StringByteLength() != want {
+		t.Errorf("revHigh + lo byte length = %d, want %d", got1.StringByteLength(), want)
+	}
+	if !got1.IsWellFormed() {
+		t.Error("revHigh + lo is not well-formed")
+	}
+
+	// Rebuild revHigh/revLow since ConcatStrings may unreverse operands.
+	revHigh2 := cx.NewString(hi)
+	for range 40 {
+		revHigh2 = cx.Concat(cx.NewString("aaaa"), revHigh2)
+	}
+	revLow2 := cx.NewString("aaaa")
+	for range 40 {
+		revLow2 = cx.Concat(cx.NewString("aaaa"), revLow2)
+	}
+	revLow2 = cx.Concat(cx.NewString(lo), revLow2)
+
+	got2 := cx.ConcatStrings([]storage.Value{cx.NewString(hi), cx.NewString(""), revLow2})
+	if want := revLow2.StringByteLength() + 1; got2.StringByteLength() != want {
+		t.Errorf("hi + revLow byte length = %d, want %d", got2.StringByteLength(), want)
+	}
+	if !got2.IsWellFormed() {
+		t.Error("hi + revLow is not well-formed")
+	}
+
+	revLow3 := cx.NewString("aaaa")
+	for range 40 {
+		revLow3 = cx.Concat(cx.NewString("aaaa"), revLow3)
+	}
+	revLow3 = cx.Concat(cx.NewString(lo), revLow3)
+
+	got3 := cx.ConcatStrings([]storage.Value{revHigh2, revLow3})
+	if want := revHigh2.StringByteLength() + revLow3.StringByteLength() - 2; got3.StringByteLength() != want {
+		t.Errorf("revHigh + revLow byte length = %d, want %d", got3.StringByteLength(), want)
+	}
+	if !got3.IsWellFormed() {
+		t.Error("revHigh + revLow is not well-formed")
+	}
+}

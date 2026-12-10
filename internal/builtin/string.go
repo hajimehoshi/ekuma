@@ -1046,7 +1046,17 @@ func checkStringLength(cx *engine.ExecutionContext, n int) {
 // MaxStringLength. The strings of a full parts are first joined into one, so parts never grows
 // beyond its capacity.
 func appendStringPart(cx *engine.ExecutionContext, parts []storage.Value, length int, s storage.Value) ([]storage.Value, int) {
-	length += s.StringByteLength()
+	n := s.StringByteLength()
+	if n == 0 {
+		return parts, length
+	}
+	if len(parts) > 0 && n >= 3 && !s.IsASCII() {
+		prev := parts[len(parts)-1]
+		if prev.StringByteLength() >= 3 && !prev.IsASCII() && wtf8.JoinsPair(prev.Str(), s.Str()) {
+			length -= 2
+		}
+	}
+	length += n
 	checkStringLength(cx, length)
 	if len(parts) == cap(parts) {
 		parts = append(parts[:0], cx.ConcatStrings(parts))

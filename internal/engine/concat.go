@@ -482,7 +482,10 @@ func (cx *ExecutionContext) ConcatStrings(parts []storage.Value) storage.Value {
 			continue
 		}
 		// A lone surrogate occupies three bytes in WTF-8.
-		if previousBytes >= 3 && nbytes >= 3 && wtf8.JoinsPair(parts[last].RawString(), p.RawString()) {
+		if previousBytes >= 3 && nbytes >= 3 && storage.JoinsPair(
+			parts[last].RawString(), parts[last].RawObject().Flags()&storage.ObjReversed != 0,
+			p.RawString(), p.RawObject().Flags()&storage.ObjReversed != 0,
+		) {
 			acc := parts[0]
 			for _, p := range parts[1:] {
 				acc = cx.Concat(acc, p)

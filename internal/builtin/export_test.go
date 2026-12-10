@@ -6,6 +6,7 @@ package builtin
 import "github.com/hajimehoshi/ekuma/internal/storage"
 
 var (
+	AppendStringPart        = appendStringPart
 	ReplacementCapacity     = replacementCapacity
 	RegExpEscape            = regExpEscape
 	TypedArrayJoinOverflows = typedArrayJoinOverflows
