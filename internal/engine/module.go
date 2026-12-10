@@ -523,6 +523,9 @@ func (cx *ExecutionContext) loadModuleGraph(root *Module) (storage.Value, bool) 
 			return e, false
 		}
 		m.node.Requested()[i] = &dep.node
+		if m.node.Code().Requests[i].Phase == bytecode.PhaseSource {
+			continue
+		}
 		if !visit(dep) {
 			return cx.loadingError(m.ref.realm, dep), false
 		}
@@ -580,8 +583,12 @@ func (cx *ExecutionContext) linkModule(root *Module) (storage.Value, bool) {
 		top := &frames[len(frames)-1]
 		m := top.m
 		if top.i < len(m.node.Requested()) {
-			dep := m.node.Requested()[top.i].Module()
+			i := top.i
 			top.i++
+			if m.node.Code().Requests[i].Phase == bytecode.PhaseSource {
+				continue
+			}
+			dep := m.node.Requested()[i].Module()
 			if dep.isCyclic() && dep.status == moduleUnlinked {
 				enter(dep)
 				continue

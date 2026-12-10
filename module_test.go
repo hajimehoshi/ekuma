@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -2693,4 +2694,137 @@ func TestModuleEvaluatePanicRejection(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestImportSourceLoadAndLink(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("NoRecursiveLoadOrLink", func(t *testing.T) {
+		var vm ekuma.VM
+		var requested []string
+		target, err := vm.ParseModule(ctx, "target", `import { missing } from "dep"; export const x = missing;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dep, err := vm.ParseModule(ctx, "dep", `export const other = 1;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			requested = append(requested, req.Specifier)
+			switch req.Specifier {
+			case "target":
+				return target, nil
+			case "dep":
+				return dep, nil
+			default:
+				return nil, errors.New("unexpected specifier: " + req.Specifier)
+			}
+		})
+
+		main, err := vm.ParseModule(ctx, "main", `import source s from "target";`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := main.LoadRequestedModules(ctx); err != nil {
+			t.Fatalf("LoadRequestedModules: %v", err)
+		}
+		if !slices.Equal(requested, []string{"target"}) {
+			t.Errorf("requested during LoadRequestedModules = %v, want [target]", requested)
+		}
+
+		// Link must fail with SyntaxError from GetModuleSource without linking target
+		// (which would otherwise surface a missing-export SyntaxError on dep or crash on
+		// unloaded dep).
+		err = main.Link(ctx)
+		var se *ekuma.ScriptError
+		if !errors.As(err, &se) {
+			t.Fatalf("Link error = %v, want *ScriptError", err)
+		}
+		syntaxErrorCtor, err := vm.Global().Get(ctx, "SyntaxError")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := se.Value.InstanceOf(ctx, syntaxErrorCtor); err != nil || !ok {
+			t.Errorf("Link error instanceof SyntaxError = %v, %v, want true, nil", ok, err)
+		}
+		if !slices.Equal(requested, []string{"target"}) {
+			t.Errorf("requested after Link = %v, want [target]", requested)
+		}
+
+		// target itself was not prematurely moved past moduleNew, so loading it directly
+		// still requests dep.
+		if err := target.LoadRequestedModules(ctx); err != nil {
+			t.Fatalf("target.LoadRequestedModules: %v", err)
+		}
+		if !slices.Equal(requested, []string{"target", "dep"}) {
+			t.Errorf("requested after target.LoadRequestedModules = %v, want [target dep]", requested)
+		}
+	})
+
+	t.Run("MixedSourceAndEvaluationEdge", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			src  string
+		}{
+			{
+				name: "Evaluation",
+				src:  `import source s from "target"; import { x } from "target";`,
+			},
+			{
+				name: "Defer",
+				src:  `import source s from "target"; import defer * as ns from "target";`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var vm ekuma.VM
+				var requested []string
+				target, err := vm.ParseModule(ctx, "target", `import { y } from "dep"; export const x = y;`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				dep, err := vm.ParseModule(ctx, "dep", `export const y = 42;`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+					requested = append(requested, req.Specifier)
+					switch req.Specifier {
+					case "target":
+						return target, nil
+					case "dep":
+						return dep, nil
+					default:
+						return nil, errors.New("unexpected specifier: " + req.Specifier)
+					}
+				})
+
+				main, err := vm.ParseModule(ctx, "main", tc.src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := main.LoadRequestedModules(ctx); err != nil {
+					t.Fatalf("LoadRequestedModules: %v", err)
+				}
+				if !slices.Contains(requested, "dep") {
+					t.Errorf("requested = %v, want dep to be loaded via non-source edge", requested)
+				}
+				// target and dep are both loaded and can be linked and evaluated.
+				if err := target.Link(ctx); err != nil {
+					t.Fatalf("target.Link: %v", err)
+				}
+				if _, err := target.Evaluate(ctx); err != nil {
+					t.Fatalf("target.Evaluate: %v", err)
+				}
+				ns, err := target.Namespace(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				x, err := ns.Get(ctx, "x")
+				if err != nil || !x.Equal(vm.ValueOf(42)) {
+					t.Errorf("target.x = %v, %v, want 42, nil", x, err)
+				}
+			})
+		}
+	})
 }
