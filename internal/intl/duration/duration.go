@@ -186,7 +186,7 @@ func (o *Options) nextUnitFractional(unit int) bool {
 // decimal returns the exact decimal value of r, which has a denominator that divides 10^9.
 func decimal(r *big.Rat) number.Decimal {
 	s := strings.TrimRight(r.FloatString(9), "0")
-	return number.Parse(strings.TrimSuffix(s, "."))
+	return number.Parse(strings.TrimSuffix(s, "."), nil)
 }
 
 // numberOptions returns the options of a NumberFormat with the default options of the

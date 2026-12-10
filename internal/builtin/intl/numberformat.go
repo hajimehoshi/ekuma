@@ -311,7 +311,7 @@ func toIntlMathematicalValue(cx *engine.ExecutionContext, v storage.Value) numbe
 	case p.IsBigInt():
 		return number.FromInteger(string(cx.BigIntToString(p, 10)))
 	case p.IsString():
-		return number.Parse(wtf8.ToValidUTF8(cx.ToString(p)))
+		return number.Parse(wtf8.ToValidUTF8(cx.ToString(p)), cx.Poll)
 	}
 	return number.FromFloat(cx.ToNumber(p))
 }

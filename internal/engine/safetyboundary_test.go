@@ -93,7 +93,7 @@ var nilPollAllowlist = map[string]string{
 	"temporal.SystemTimeZone":               "bounded host time zone identifier",
 	"intl/locale.Tag.Canonicalize":          "unpolled convenience wrapper",
 	"intl/collate.Collator.Compare":         "unpolled convenience wrapper",
-	"intl/number.roundedToNumber":           "bounded formatted decimal digits",
+	"intl/duration.decimal":                 "bounded duration decimal value",
 	"intl/duration.Formatter.formatNumeric": "bounded duration numeric field",
 	"intl/duration.Formatter.Format":        "bounded duration numeric field",
 	"icutest.identicalOrder":                "ICU conformance test harness",

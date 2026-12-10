@@ -57,7 +57,7 @@ func TestReltimeBoundaryInvariants(t *testing.T) {
 				}
 				// Verify end-to-end plural category -> pattern selection on boundary numbers.
 				for _, raw := range numericValues {
-					x := number.Parse(raw)
+					x := number.Parse(raw, nil)
 					s, e := number.FormatForPlural(loc, "standard", false, digits, x)
 					cat := plural.Select(loc, false, s, e)
 					p := ps.Pattern(strings.HasPrefix(raw, "-"), cat)
