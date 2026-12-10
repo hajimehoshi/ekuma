@@ -172,7 +172,14 @@ func arrayBufferSlice(cx *engine.ExecutionContext, this storage.Value, args []st
 		cx.ThrowTypeError("cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer")
 	}
 	if cur := b.ByteLength(); first < cur {
-		copy(nb.Bytes()[:min(newLen, cur-first)], b.Bytes()[first:])
+		count := min(newLen, cur-first)
+		if b.HasDetachKey() && nb.HasDetachKey() {
+			// The bytes are copied one at a time from the first on, as the specification says.
+			// Host-backed buffers have a detach key and may alias the same Go slice.
+			copyBytesForward(cx, nb, 0, b, first, count)
+		} else {
+			storage.CopyBufferBytes(nb, 0, b, first, count)
+		}
 	}
 	return storage.ObjectValue(r)
 }

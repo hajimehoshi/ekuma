@@ -1404,22 +1404,42 @@ func TestNewArrayBufferAliasedSet(t *testing.T) {
 }
 
 func TestNewArrayBufferAliasedSlice(t *testing.T) {
-	var vm ekuma.VM
-	b := []byte{1, 2, 3, 4, 5, 6, 7, 8}
-	if err := vm.Global().Set(t.Context(), "buf1", vm.NewArrayBuffer(b)); err != nil {
-		t.Fatalf("Set buf1: %v", err)
-	}
-	if err := vm.Global().Set(t.Context(), "buf2", vm.NewArrayBuffer(b)); err != nil {
-		t.Fatalf("Set buf2: %v", err)
-	}
-	got := run(t, &vm, `
-		var a = new Uint8Array(buf1, 0, 6);
-		a.constructor = { [Symbol.species]: function (n) { return new Uint8Array(buf2, 2, n); } };
-		a.slice();
-		new Uint8Array(buf1).join()`)
-	if want := "1,2,1,2,1,2,1,2"; got != want {
-		t.Errorf("got %s, want %s", got, want)
-	}
+	t.Run("TypedArray", func(t *testing.T) {
+		var vm ekuma.VM
+		b := []byte{1, 2, 3, 4, 5, 6, 7, 8}
+		if err := vm.Global().Set(t.Context(), "buf1", vm.NewArrayBuffer(b)); err != nil {
+			t.Fatalf("Set buf1: %v", err)
+		}
+		if err := vm.Global().Set(t.Context(), "buf2", vm.NewArrayBuffer(b)); err != nil {
+			t.Fatalf("Set buf2: %v", err)
+		}
+		got := run(t, &vm, `
+			var a = new Uint8Array(buf1, 0, 6);
+			a.constructor = { [Symbol.species]: function (n) { return new Uint8Array(buf2, 2, n); } };
+			a.slice();
+			new Uint8Array(buf1).join()`)
+		if want := "1,2,1,2,1,2,1,2"; got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	})
+
+	t.Run("ArrayBuffer", func(t *testing.T) {
+		var vm ekuma.VM
+		b := []byte{1, 2, 3, 4, 5, 6, 7, 8}
+		if err := vm.Global().Set(t.Context(), "buf1", vm.NewArrayBuffer(b[:6])); err != nil {
+			t.Fatalf("Set buf1: %v", err)
+		}
+		if err := vm.Global().Set(t.Context(), "buf2", vm.NewArrayBuffer(b[2:8])); err != nil {
+			t.Fatalf("Set buf2: %v", err)
+		}
+		got := run(t, &vm, `
+			buf1.constructor = { [Symbol.species]: function () { return buf2; } };
+			buf1.slice();
+			new Uint8Array(buf1).join() + "|" + new Uint8Array(buf2).join()`)
+		if want := "1,2,1,2,1,2|1,2,1,2,1,2"; got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	})
 }
 
 func TestFuncErrors(t *testing.T) {
