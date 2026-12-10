@@ -368,6 +368,11 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 			wantShare: false,
 		},
 		{
+			name:      "replace regexp ASCII kernel shrunk under 4K cloned as owned",
+			expr:      `('a'.repeat(200) + 'Z'.repeat(3200)).replace(/Z/g, '')`,
+			wantShare: true,
+		},
+		{
 			name:      "encodeURI large builder detached",
 			expr:      `encodeURI('a'.repeat(3200) + ' '.repeat(200))`,
 			wantShare: false,

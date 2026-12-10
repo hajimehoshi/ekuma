@@ -296,9 +296,16 @@ func replacedString(q Context, b []byte, ascii bool) storage.Value {
 	return q.NewOwnedString(wtf8.String(b))
 }
 
+const maxBuilderSlack = 64
+
 func replacedBuilder(q Context, b *strings.Builder, ascii bool) storage.Value {
-	s := wtf8.String(b.String())
-	if b.Cap() < 4096 {
+	raw := b.String()
+	cloned := b.Cap() > maxBuilderSlack && len(raw) <= b.Cap()/4
+	if cloned {
+		raw = strings.Clone(raw)
+	}
+	s := wtf8.String(raw)
+	if cloned || b.Cap() < 4096 {
 		if ascii {
 			return q.NewOwnedASCIIString(s)
 		}
