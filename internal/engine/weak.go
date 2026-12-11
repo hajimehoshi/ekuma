@@ -38,7 +38,8 @@ type FinalizationRegistry struct {
 	// callback is the [[CleanupCallback]].
 	callback *storage.Object
 
-	// Cleanup callbacks enter the context captured when the registry was created.
+	// context is the execution context captured when the registry was created, used to resolve
+	// the cleanup job's realm and as its fallback context.
 	context          *ExecutionContext
 	continuationData any
 
@@ -253,17 +254,17 @@ func (cx *ExecutionContext) runFinalizationCleanups() bool {
 			continue
 		}
 		r.remove(d.id, c)
-		if cx.trackJobRealms && cx.hasDetachedGlobal(r.context.realm) {
+		jobContext := r.context.promiseJobContext(r.callback)
+		if cx.trackJobRealms && cx.hasDetachedGlobal(jobContext.realm) {
 			continue
 		}
 		ran = true
-		r.context.enterJob(r.continuationData, func() {
-			cx := r.context
-			if !cx.protect(func() {
-				cx.Call(r.callback, storage.Undefined, c.held)
+		jobContext.enterJob(r.continuationData, func() {
+			if !jobContext.protect(func() {
+				jobContext.Call(r.callback, storage.Undefined, c.held)
 			}) {
-				thrown := cx.takeThrown()
-				cx.reportUncaughtException(thrown, cx.thrownAt)
+				thrown := jobContext.takeThrown()
+				jobContext.reportUncaughtException(thrown, jobContext.thrownAt)
 			}
 		})
 		cx.ResumeInterruption()

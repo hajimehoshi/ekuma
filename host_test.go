@@ -587,8 +587,10 @@ func TestFinalizationRegistryDetachedRealmSuppressed(t *testing.T) {
 	var vm ekuma.VM
 	detached := vm.NewRealm()
 	ekuma.InstallGlobalProxy(detached, ekuma.Undefined, nil, false)
+	live := vm.NewRealm()
 
-	var detachedCalls, liveCalls atomic.Int32
+	var detachedCalls, liveCalls, crossLiveCalls atomic.Int32
+	var crossLiveEntered atomic.Bool
 	onDetached := vm.FuncOf("onDetached", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		detachedCalls.Add(1)
 		return nil, nil
@@ -597,23 +599,75 @@ func TestFinalizationRegistryDetachedRealmSuppressed(t *testing.T) {
 		liveCalls.Add(1)
 		return nil, nil
 	})
+	onCrossLive := live.FuncOf("onCrossLive", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		crossLiveEntered.Store(ekuma.IsEnteredRealm(live))
+		crossLiveCalls.Add(1)
+		return nil, nil
+	})
 	if err := detached.Global().Set(t.Context(), "onDetached", onDetached); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.Global().Set(t.Context(), "onCrossLive", onCrossLive); err != nil {
 		t.Fatal(err)
 	}
 	if err := vm.Global().Set(t.Context(), "onLive", onLive); err != nil {
 		t.Fatal(err)
 	}
 
-	s1, err := detached.ParseScript(t.Context(), "detached", `
+	sDetachedCb, err := detached.ParseScript(t.Context(), "detached", `
 		globalThis.reg = new FinalizationRegistry(() => onDetached());
 		reg.register({}, 1);
+		() => onDetached();
 	`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s1.Evaluate(t.Context()); err != nil {
+	detachedCb, err := sDetachedCb.Evaluate(t.Context())
+	if err != nil {
 		t.Fatal(err)
 	}
+
+	sLiveCb, err := live.ParseScript(t.Context(), "liveCb", `() => onCrossLive()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveCb, err := sLiveCb.Evaluate(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := live.Global().Set(t.Context(), "detachedCb", detachedCb); err != nil {
+		t.Fatal(err)
+	}
+	sLiveRegs, err := live.ParseScript(t.Context(), "liveRegs", `
+		globalThis.regDirect = new FinalizationRegistry(detachedCb);
+		regDirect.register({}, 1);
+		globalThis.regBound = new FinalizationRegistry(detachedCb.bind(null));
+		regBound.register({}, 2);
+		globalThis.regProxy = new FinalizationRegistry(new Proxy(detachedCb, {}));
+		regProxy.register({}, 3);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sLiveRegs.Evaluate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := detached.Global().Set(t.Context(), "liveCb", liveCb); err != nil {
+		t.Fatal(err)
+	}
+	sDetachedRegLiveCb, err := detached.ParseScript(t.Context(), "detachedRegLiveCb", `
+		globalThis.crossReg = new FinalizationRegistry(liveCb);
+		crossReg.register({}, 1);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sDetachedRegLiveCb.Evaluate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
 	ekuma.DetachGlobalProxy(detached)
 
 	if _, err := runScript(t.Context(), &vm, "live", `
@@ -624,22 +678,30 @@ func TestFinalizationRegistryDetachedRealmSuppressed(t *testing.T) {
 	}
 
 	deadline := time.Now().Add(10 * time.Second)
-	for liveCalls.Load() == 0 {
+	for liveCalls.Load() == 0 || crossLiveCalls.Load() == 0 {
 		runtime.GC()
 		if _, err := vm.AwaitJobs(t.Context()); err != nil {
 			t.Fatalf("AwaitJobs: %v", err)
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("AwaitJobs: live cleanup never ran")
+			t.Fatalf("AwaitJobs: live cleanups never ran (live=%d, crossLive=%d)", liveCalls.Load(), crossLiveCalls.Load())
 		}
 		time.Sleep(time.Millisecond)
 	}
 	if got := detachedCalls.Load(); got != 0 {
 		t.Errorf("detached realm FinalizationRegistry callback ran %d times, want 0", got)
 	}
+	if got := crossLiveCalls.Load(); got != 1 {
+		t.Errorf("detached-registry live-callback ran %d times, want 1", got)
+	}
+	if !crossLiveEntered.Load() {
+		t.Error("detached-registry live-callback did not enter live realm")
+	}
 	if ok, err := vm.AwaitJobs(t.Context()); ok || err != nil {
 		t.Errorf("subsequent AwaitJobs = %t, %v, want false, nil", ok, err)
 	}
+	runtime.KeepAlive(detached)
+	runtime.KeepAlive(live)
 }
 
 func TestAwaitJobsClockRecoveredPanicAborts(t *testing.T) {
