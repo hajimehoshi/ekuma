@@ -72,6 +72,13 @@ func NewFormatter(l locale.CLDR, typ, style string) *Formatter {
 
 const listPollInterval = 1 << 14
 
+func initialPartsCap(n int) int {
+	if n > listPollInterval/2 {
+		return listPollInterval
+	}
+	return 2*n - 1
+}
+
 // Format implements CreatePartsFromList.
 func (f *Formatter) Format(list []wtf8.String) []Part {
 	return f.FormatPolled(list, nil)
@@ -79,32 +86,54 @@ func (f *Formatter) Format(list []wtf8.String) []Part {
 
 // FormatPolled is [Formatter.Format] that calls poll periodically over long lists.
 func (f *Formatter) FormatPolled(list []wtf8.String, poll func()) []Part {
+	parts, _ := f.FormatLimited(list, 0, poll)
+	return parts
+}
+
+// FormatLimited is [Formatter.FormatPolled] bounded to at most maxParts parts (when positive).
+// It reports false when maxParts is exceeded.
+func (f *Formatter) FormatLimited(list []wtf8.String, maxParts int, poll func()) ([]Part, bool) {
 	switch len(list) {
 	case 0:
-		return nil
+		return nil, true
 	case 1:
-		return []Part{{Type: "element", Value: list[0]}}
+		if maxParts > 0 && 1 > maxParts {
+			return nil, false
+		}
+		return []Part{{Type: "element", Value: list[0]}}, true
 	case 2:
 		p, sp := f.contextualSplit(f.pair, f.pairSplit, list[1])
+		var parts []Part
 		if sp.ok {
-			parts := make([]Part, 0, 5)
+			parts = make([]Part, 0, 5)
 			parts = appendLiteral(parts, sp.pre)
 			parts = append(parts, Part{Type: "element", Value: list[0]})
 			parts = appendLiteral(parts, sp.mid)
 			parts = append(parts, Part{Type: "element", Value: list[1]})
 			parts = appendLiteral(parts, sp.post)
-			return parts
+		} else {
+			parts = deconstruct(p, []Part{{Type: "element", Value: list[0]}}, []Part{{Type: "element", Value: list[1]}})
 		}
-		return deconstruct(p, []Part{{Type: "element", Value: list[0]}}, []Part{{Type: "element", Value: list[1]}})
+		if maxParts > 0 && len(parts) > maxParts {
+			return nil, false
+		}
+		return parts, true
 	}
 	endPat, endSp := f.contextualSplit(f.end, f.endSplit, list[len(list)-1])
 	// Each pattern nests the parts of the elements after i in its {1}. When {0} comes first in
 	// every pattern, the parts are written from the front, and the ends of the patterns after
 	// the last element.
 	if !f.startSplit.ok || !f.middleSplit.ok || !endSp.ok {
-		return f.formatNested(list, endPat, poll)
+		return f.formatNested(list, endPat, maxParts, poll)
 	}
-	parts := make([]Part, 0, 2*len(list)-1)
+	if maxParts > 0 && len(list) > maxParts {
+		return nil, false
+	}
+	capHint := initialPartsCap(len(list))
+	if maxParts > 0 && capHint > maxParts {
+		capHint = maxParts
+	}
+	parts := make([]Part, 0, capHint)
 	last := len(list) - 1
 	for i := range last {
 		if poll != nil && i > 0 && i&(listPollInterval-1) == 0 {
@@ -122,19 +151,31 @@ func (f *Formatter) FormatPolled(list []wtf8.String, poll func()) []Part {
 		parts = appendLiteral(parts, sp.pre)
 		parts = append(parts, Part{Type: "element", Value: list[i]})
 		parts = appendLiteral(parts, sp.mid)
+		if maxParts > 0 && len(parts) > maxParts {
+			return nil, false
+		}
 	}
 	parts = append(parts, Part{Type: "element", Value: list[last]})
 	parts = appendLiteral(parts, endSp.post)
+	if maxParts > 0 && len(parts) > maxParts {
+		return nil, false
+	}
 	if f.middleSplit.post != "" {
 		for i := range len(list) - 3 {
 			if poll != nil && i > 0 && i&(listPollInterval-1) == 0 {
 				poll()
 			}
 			parts = appendLiteral(parts, f.middleSplit.post)
+			if maxParts > 0 && len(parts) > maxParts {
+				return nil, false
+			}
 		}
 	}
 	parts = appendLiteral(parts, f.startSplit.post)
-	return parts
+	if maxParts > 0 && len(parts) > maxParts {
+		return nil, false
+	}
+	return parts, true
 }
 
 type nestedPiece struct {
@@ -215,7 +256,7 @@ func appendNestedPieces(out []Part, pieces []nestedPiece, elem wtf8.String) []Pa
 }
 
 // formatNested is Format for arbitrary patterns, using endPat for the final pair.
-func (f *Formatter) formatNested(list []wtf8.String, endPat string, poll func()) []Part {
+func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int, poll func()) ([]Part, bool) {
 	startNP := parseNestedPattern(f.start)
 	middleNP := parseNestedPattern(f.middle)
 	endNP := parseNestedPattern(endPat)
@@ -230,13 +271,19 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, poll func())
 			return endPat
 		}
 		parts := []Part{{Type: "element", Value: list[len(list)-1]}}
+		if maxParts > 0 && len(parts) > maxParts {
+			return nil, false
+		}
 		for i := len(list) - 2; i >= 0; i-- {
 			if poll != nil && i&(listPollInterval-1) == 0 {
 				poll()
 			}
 			parts = deconstruct(pattern(i), []Part{{Type: "element", Value: list[i]}}, parts)
+			if maxParts > 0 && len(parts) > maxParts {
+				return nil, false
+			}
 		}
-		return parts
+		return parts, true
 	}
 	last := len(list) - 1
 	patAt := func(i int) nestedPat {
@@ -248,7 +295,11 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, poll func())
 		}
 		return endNP
 	}
-	parts := make([]Part, 0, 2*len(list)-1)
+	capHint := initialPartsCap(len(list))
+	if maxParts > 0 && capHint > maxParts {
+		capHint = maxParts
+	}
+	parts := make([]Part, 0, capHint)
 	depth := last
 	for i := range last {
 		if poll != nil && i > 0 && i&(listPollInterval-1) == 0 {
@@ -256,6 +307,9 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, poll func())
 		}
 		np := patAt(i)
 		parts = appendNestedPieces(parts, np.before, list[i])
+		if maxParts > 0 && len(parts) > maxParts {
+			return nil, false
+		}
 		if !np.hasOne {
 			depth = i
 			break
@@ -263,14 +317,20 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, poll func())
 	}
 	if depth == last {
 		parts = append(parts, Part{Type: "element", Value: list[last]})
+		if maxParts > 0 && len(parts) > maxParts {
+			return nil, false
+		}
 	}
 	for i := depth - 1; i >= 0; i-- {
 		if poll != nil && i&(listPollInterval-1) == 0 {
 			poll()
 		}
 		parts = appendNestedPieces(parts, patAt(i).after, list[i])
+		if maxParts > 0 && len(parts) > maxParts {
+			return nil, false
+		}
 	}
-	return parts
+	return parts, true
 }
 
 // makeSplitPattern splits the pattern p into the text before {0}, between {0} and {1}, and after
