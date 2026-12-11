@@ -718,6 +718,33 @@ func TestSystemTimeZoneNormalizesLinks(t *testing.T) {
 	}
 }
 
+func TestParseTimeZoneIdentifierPollsSingleCharComponents(t *testing.T) {
+	in := strings.Repeat("a/", 1<<16) + "a"
+	var polls int
+	if _, _, _, err := temporal.ParseTimeZoneIdentifier(in, func() { polls++ }); err != nil {
+		t.Fatalf("ParseTimeZoneIdentifier: %v", err)
+	}
+	if polls == 0 {
+		t.Error("ParseTimeZoneIdentifier did not poll on single-char slash-separated components")
+	}
+
+	type stop struct{}
+	var stopped bool
+	func() {
+		defer func() {
+			if _, ok := recover().(stop); ok {
+				stopped = true
+			}
+		}()
+		_, _, _, _ = temporal.ParseTimeZoneIdentifier(in, func() {
+			panic(stop{})
+		})
+	}()
+	if !stopped {
+		t.Error("ParseTimeZoneIdentifier did not stop on poll")
+	}
+}
+
 func BenchmarkUnitFromString(b *testing.B) {
 	for _, s := range []string{"nanosecond", "nanoseconds", "auto", "invalid"} {
 		b.Run(s, func(b *testing.B) {

@@ -154,6 +154,16 @@ func TestIsTypePolled(t *testing.T) {
 	if !stopped {
 		t.Error("IsTypePolled did not stop on poll")
 	}
+
+	if !localetag.IsTypePolled("abcdefgh", nil) {
+		t.Error("IsTypePolled rejected valid 8-char subtag")
+	}
+	if localetag.IsTypePolled("abcdefghi", nil) {
+		t.Error("IsTypePolled accepted 9-char subtag")
+	}
+	if localetag.IsTypePolled(strings.Repeat("a", 1<<20), nil) {
+		t.Error("IsTypePolled accepted oversized non-hyphenated subtag")
+	}
 }
 
 func TestParsePolledLargeUppercase(t *testing.T) {

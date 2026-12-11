@@ -354,6 +354,7 @@ func isTZChar(c byte) bool {
 func (p *scanner) tzIANAName() bool {
 	start := p.i
 	for {
+		p.step()
 		if !isTZLeadingChar(p.peek()) || p.eof() {
 			p.i = start
 			return false

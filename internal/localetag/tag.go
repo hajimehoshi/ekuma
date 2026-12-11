@@ -213,7 +213,7 @@ func IsTypePolled(s string, poll func()) bool {
 	for start := 0; ; {
 		p.step(1)
 		end := start
-		for end < len(s) && s[end] != '-' {
+		for end < len(s) && s[end] != '-' && end-start <= 8 {
 			end++
 		}
 		t := s[start:end]

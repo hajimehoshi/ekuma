@@ -584,7 +584,7 @@ func lithuanianDots(s string, poll func()) string {
 		switch r {
 		case 'I', 'J', '\u012E':
 			b.WriteRune(unicode.ToLower(r))
-			if moreAbove(s[i+utf8.RuneLen(r):]) {
+			if moreAbove(s[i+utf8.RuneLen(r):], poll) {
 				b.WriteRune('\u0307')
 			}
 		case '\u00CC':
@@ -643,7 +643,7 @@ func turkicLowerI(s string, poll func()) string {
 		switch {
 		case r == '\u0130':
 			b.WriteByte('i')
-		case r == 'I' && !beforeDot(s[i+1:]):
+		case r == 'I' && !beforeDot(s[i+1:], poll):
 			b.WriteRune('\u0131')
 		case r == '\u0307' && afterI:
 			// The dot above of an I is removed.
@@ -662,8 +662,12 @@ func turkicLowerI(s string, poll func()) string {
 
 // moreAbove reports whether s starts with combining marks that include one of the combining
 // class Above (230).
-func moreAbove(s string) bool {
+func moreAbove(s string, poll func()) bool {
+	var k int
 	for _, r := range s {
+		if k++; poll != nil && k%pollRunes == 0 {
+			poll()
+		}
 		switch unorm.CombiningClass(r) {
 		case 0:
 			return false
@@ -676,8 +680,12 @@ func moreAbove(s string) bool {
 
 // beforeDot reports whether s starts with combining marks that include U+0307 COMBINING DOT
 // ABOVE before any other of the combining class Above (230).
-func beforeDot(s string) bool {
+func beforeDot(s string, poll func()) bool {
+	var k int
 	for _, r := range s {
+		if k++; poll != nil && k%pollRunes == 0 {
+			poll()
+		}
 		if r == '\u0307' {
 			return true
 		}

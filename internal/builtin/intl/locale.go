@@ -139,7 +139,7 @@ func parseVariants(cx *engine.ExecutionContext, s string) ([]string, bool) {
 			cx.Poll()
 		}
 		end := start
-		for end < len(s) && s[end] != '-' {
+		for end < len(s) && s[end] != '-' && end-start <= 8 {
 			end++
 		}
 		v := s[start:end]
