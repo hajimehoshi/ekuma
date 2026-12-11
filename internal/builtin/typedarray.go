@@ -55,6 +55,7 @@ func validateTypedArrayAccess(cx *engine.ExecutionContext, this storage.Value, w
 
 // storeAt implements TypedArraySetElement for the typed array o, whose state is t, and the index i.
 func storeAt(cx *engine.ExecutionContext, o *storage.Object, t *storage.TypedArray, i int, v storage.Value) {
+	cx.PollAt(int64(i))
 	typ := t.ElementType()
 	if v.IsNumber() && !typ.IsBigInt() {
 		t.StoreElement(i, storage.ElementBits(typ, v))

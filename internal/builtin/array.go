@@ -1952,6 +1952,7 @@ func sortValues(cx *engine.ExecutionContext, vals []storage.Value, cmp storage.V
 			mergeSortLong(cx, keyed, keyedValue.keyLength, compareKeyedValues)
 		}
 		for i := range vals {
+			cx.PollAt(int64(i))
 			vals[i] = keyed[i].v
 		}
 		return

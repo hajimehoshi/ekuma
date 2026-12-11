@@ -707,6 +707,7 @@ func objectGroupBy(cx *engine.ExecutionContext, this storage.Value, args []stora
 	})
 	o := cx.NewObject(nil)
 	for _, k := range keys {
+		cx.PollStep()
 		cx.CreateDataPropertyOrThrow(o, k, storage.ObjectValue(groups[k]))
 	}
 	return storage.ObjectValue(o)

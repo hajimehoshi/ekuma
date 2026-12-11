@@ -374,6 +374,7 @@ func (h *zipHelper) step(cx *engine.ExecutionContext) (storage.Value, bool) {
 	}
 	o := cx.NewObject(nil)
 	for i, key := range h.keys {
+		cx.PollStep()
 		cx.CreateDataPropertyOrThrow(o, key, results[i])
 	}
 	return storage.ObjectValue(o), true
@@ -384,6 +385,7 @@ func (h *zipHelper) nextRow(cx *engine.ExecutionContext) []storage.Value {
 	results := make([]storage.Value, len(h.open))
 	var yielded bool
 	for i, it := range h.open {
+		cx.PollAt(int64(i))
 		if it.IsUndefined() {
 			results[i] = h.padding[i]
 			continue
