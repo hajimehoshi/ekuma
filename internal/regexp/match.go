@@ -1420,7 +1420,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			}
 			minCount, maxCount := int(in.x), int(in.y)
 			limit := len(s)
-			if maxCount != unbounded && pos+maxCount < limit {
+			if maxCount != unbounded && maxCount < limit-pos {
 				limit = pos + maxCount
 			}
 			hi := starASCIIScan(in, s, pos, limit)
@@ -1696,7 +1696,7 @@ func (m *Matcher) star(in *inst, pc int, s wtf8.String, pos int, uni bool) (int,
 	n := minCount
 	if m.ascii {
 		limit := len(s)
-		if maxCount != unbounded && pos+(maxCount-n) < limit {
+		if maxCount != unbounded && maxCount-n < limit-pos {
 			limit = pos + (maxCount - n)
 		}
 		pos = starASCIIScan(in, s, pos, limit)
