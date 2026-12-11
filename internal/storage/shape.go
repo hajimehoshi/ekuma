@@ -755,24 +755,22 @@ func (o *Object) SealOrFreezePlain(frozen bool) bool {
 		}
 		return true
 	}
-	changedWritable := false
+	changed := false
 	for k, p := range s.table {
 		if k.class == ClassPrivateName {
 			continue
 		}
 		f := p.flags &^ FlagConfigurable
 		if frozen && f&FlagAccessor == 0 {
-			if f&FlagWritable != 0 {
-				changedWritable = true
-			}
 			f &^= FlagWritable
 		}
 		if f != p.flags {
 			p.flags = f
 			s.table[k] = p
+			changed = true
 		}
 	}
-	if changedWritable {
+	if changed {
 		o.shape = s.handOver()
 		if o.flags&ObjIsProto != 0 {
 			o.shape.space.protoEpoch++

@@ -280,3 +280,51 @@ func TestObjectTagStringDoesNotCacheLongTags(t *testing.T) {
 		t.Errorf("short Symbol.toStringTag was not cached")
 	}
 }
+
+func TestSealOrFreezePrivateShapeInvalidatesReadIC(t *testing.T) {
+	cx := newTestContext(t)
+	script, err := cx.ParseScript("seal_ic.js", wtf8.String(`
+		function read(o) { return o.x; }
+		// Make read(o) megamorphic so shapes are recorded in namedReads.
+		for (let i = 0; i < 16; i++) {
+			const m = {};
+			m["p" + i] = i;
+			m.x = i;
+			read(m);
+		}
+		// Private shape via delete; Object.seal clears FlagConfigurable without changing FlagWritable.
+		const a = { tmp: 1, x: 42 };
+		delete a.tmp;
+		const r1 = read(a);
+		Object.seal(a);
+		const r2 = read(a);
+
+		// Private shape with non-writable, configurable property; Object.freeze clears only FlagConfigurable.
+		const b = { tmp: 1 };
+		delete b.tmp;
+		Object.defineProperty(b, "x", { value: 99, writable: false, configurable: true, enumerable: true });
+		const r3 = read(b);
+		Object.freeze(b);
+		const r4 = read(b);
+
+		// Prototype with private shape sealed after megamorphic read.
+		const proto = { tmp: 1, x: 7 };
+		delete proto.tmp;
+		const child = Object.create(proto);
+		const r5 = read(child);
+		Object.seal(proto);
+		const r6 = read(child);
+
+		[r1, r2, r3, r4, r5, r6].join(",");
+	`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := script.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	if got, want := string(v.Str()), "42,42,99,99,7,7"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
