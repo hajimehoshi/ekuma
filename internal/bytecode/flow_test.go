@@ -4,6 +4,7 @@
 package bytecode_test
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -367,5 +368,38 @@ func TestMarkFusionsClearsStalePostIncDiscard(t *testing.T) {
 	}
 	if err := f.Validate(); err != nil {
 		t.Errorf("Validate() = %v, want nil", err)
+	}
+}
+
+func TestFlowRegisterRangeOverflow(t *testing.T) {
+	code := []bytecode.Instr{
+		{
+			Op: bytecode.OpConcat,
+			A:  0,
+			B:  3,
+			C:  math.MaxInt32 - 1,
+		},
+		{
+			Op: bytecode.OpReturn,
+			A:  0,
+		},
+	}
+	for _, r := range []int{3, 4, 7} {
+		if !bytecode.MayRead(code, 0, r) {
+			t.Errorf("MayRead(OpConcat{B:3, C:MaxInt32-1}, %d) = false, want true", r)
+		}
+	}
+	if bytecode.MayRead(code, 0, 2) {
+		t.Error("MayRead(OpConcat{B:3, C:MaxInt32-1}, 2) = true, want false")
+	}
+
+	f := &bytecode.Func{
+		NumParams: 1,
+		NumClear:  5,
+		NumRegs:   6,
+		Code:      code,
+	}
+	if got := bytecode.TrimClear(f, 1, nil); got < 5 {
+		t.Errorf("TrimClear = %d, want >= 5", got)
 	}
 }

@@ -5,6 +5,7 @@ package bytecode_test
 
 import (
 	"errors"
+	"math"
 	"math/rand/v2"
 	"testing"
 
@@ -1090,4 +1091,27 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 			t.Fatalf("invalid OpShrK with FlagDiscard: got %v, want ErrValue", err)
 		}
 	})
+}
+
+func TestValidateRegisterRangeOverflow(t *testing.T) {
+	f := &bytecode.Func{
+		Name:    "concatOverflow",
+		File:    "test.js",
+		NumRegs: 8,
+		Code: []bytecode.Instr{
+			{
+				Op: bytecode.OpConcat,
+				A:  0,
+				B:  3,
+				C:  math.MaxInt32 - 1,
+			},
+			{
+				Op: bytecode.OpReturn,
+				A:  0,
+			},
+		},
+	}
+	if err := f.Validate(); !errors.Is(err, bytecode.ErrRegister) {
+		t.Errorf("Validate() = %v, want ErrRegister", err)
+	}
 }

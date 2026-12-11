@@ -100,18 +100,18 @@ func (ops *Operands) covers(in, x Instr, rs []Regs, r int) bool {
 		if start < 0 {
 			continue
 		}
-		first := int(start) + w.Offset
-		if r < first {
+		first := int64(start) + int64(w.Offset)
+		if int64(r) < first {
 			continue
 		}
 		if w.Len == RegsToEnd {
 			return true
 		}
-		n := w.Len
+		n := int64(w.Len)
 		if w.Counted {
-			n += ops.count(in, x)
+			n += int64(ops.count(in, x))
 		}
-		if r < first+n {
+		if int64(r) < first+n {
 			return true
 		}
 	}
@@ -452,21 +452,21 @@ func (ops *Operands) readMask(in, x Instr, limit int) uint64 {
 		if start < 0 {
 			continue
 		}
-		first := int(start) + r.Offset
-		if first >= limit {
+		first := int64(start) + int64(r.Offset)
+		if first >= int64(limit) {
 			continue
 		}
 		var end int
 		if r.Len == RegsToEnd {
 			end = limit
 		} else {
-			n := r.Len
+			n := int64(r.Len)
 			if r.Counted {
-				n += ops.count(in, x)
+				n += int64(ops.count(in, x))
 			}
-			end = min(first+n, limit)
+			end = int(min(max(first+n, 0), int64(limit)))
 		}
-		for reg := max(first, 0); reg < end; reg++ {
+		for reg := int(max(first, 0)); reg < end; reg++ {
 			mask |= 1 << uint(reg)
 		}
 	}
