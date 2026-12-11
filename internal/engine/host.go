@@ -171,6 +171,11 @@ func (cx *ExecutionContext) NewArrayOf(elems []storage.Value) storage.Value {
 	return storage.Value{O: cx.NewArray(elems)}
 }
 
+// NewArrayOfUnpolled returns a new array with the given elements without polling for interruptions.
+func (cx *ExecutionContext) NewArrayOfUnpolled(elems []storage.Value) storage.Value {
+	return storage.Value{O: cx.NewArrayUnpolled(elems)}
+}
+
 // GoString returns the content of the string v as UTF-8, with lone surrogates replaced by U+FFFD.
 func GoString(v storage.Value) string {
 	return wtf8.ToValidUTF8(v.Str())

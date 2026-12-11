@@ -4627,3 +4627,96 @@ func TestURIChunkBoundarySurrogates(t *testing.T) {
 		}
 	}
 }
+
+func TestValueOfInCanceledCallback(t *testing.T) {
+	const largeSliceSize = 70000
+	const largeMapSize = 8192
+	largeSlice := make([]any, largeSliceSize)
+	for i := range largeSliceSize {
+		largeSlice[i] = i
+	}
+	largeMap := make(map[string]any, largeMapSize)
+	for i := range largeMapSize {
+		largeMap[strconv.Itoa(i)] = i
+	}
+
+	for _, tc := range []struct {
+		name  string
+		realm bool
+		input any
+	}{
+		{
+			name:  "VM/Slice",
+			input: largeSlice,
+		},
+		{
+			name:  "VM/Map",
+			input: largeMap,
+		},
+		{
+			name:  "Realm/Slice",
+			realm: true,
+			input: largeSlice,
+		},
+		{
+			name:  "Realm/Map",
+			realm: true,
+			input: largeMap,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var vm ekuma.VM
+				r := vm.NewRealm()
+
+				cause := errors.New("canceled in callback")
+				ctx, cancel := context.WithCancelCause(t.Context())
+				defer cancel(nil)
+
+				var converted ekuma.Value
+				var afterValueOf bool
+				var panicked any
+				fn := vm.FuncOf("trigger", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					defer func() {
+						panicked = recover()
+					}()
+					cancel(cause)
+					synctest.Wait()
+					if tc.realm {
+						converted = r.ValueOf(tc.input)
+					} else {
+						converted = vm.ValueOf(tc.input)
+					}
+					afterValueOf = true
+					return nil, nil
+				})
+				if err := vm.Global().Set(t.Context(), "trigger", fn); err != nil {
+					t.Fatal(err)
+				}
+				s, err := vm.ParseScript(t.Context(), "main.js", `trigger(); globalThis.after = true;`)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				_, err = s.Evaluate(ctx)
+				if !errors.Is(err, cause) {
+					t.Errorf("Evaluate error = %v, want %v", err, cause)
+				}
+				if panicked != nil {
+					t.Errorf("ValueOf panicked with %T (%v)", panicked, panicked)
+				}
+				if !afterValueOf {
+					t.Error("host callback did not reach statement after ValueOf")
+				}
+				if converted.Type() != ekuma.TypeObject {
+					t.Errorf("converted.Type() = %v, want TypeObject", converted.Type())
+				}
+				if v, err := vm.Global().Get(t.Context(), "after"); err != nil {
+					t.Fatal(err)
+				} else if !v.IsUndefined() {
+					t.Errorf("globalThis.after = %v, want undefined", v)
+				}
+			})
+		})
+	}
+}

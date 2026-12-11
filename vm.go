@@ -151,17 +151,18 @@ func (vm *VM) initIfNeeded() {
 // The objects that ValueOf creates belong to the initial realm.
 func (vm *VM) ValueOf(x any) Value {
 	vm.initIfNeeded()
-	return fromEngineIn(vm.initialRealm.cx, vm.valueOf(vm.initialRealm.cx, x))
+	return fromEngineIn(vm.initialRealm.cx, vm.valueOfWith(vm.initialRealm.cx, x, false, false))
 }
 
-// valueOf implements [Realm.ValueOf] in the execution realm.
+// valueOf converts x into a JavaScript value in cx inside an interrupt-protected execution boundary.
 func (vm *VM) valueOf(cx *engine.ExecutionContext, x any) storage.Value {
-	return vm.valueOfWith(cx, x, false)
+	return vm.valueOfWith(cx, x, false, true)
 }
 
 // valueOfState tracks total converted elements across a single ValueOf traversal.
 type valueOfState struct {
 	steps int64
+	poll  bool
 }
 
 // maxValueElements bounds the total number of elements materialized by a single ValueOf call.
@@ -175,16 +176,19 @@ func (s *valueOfState) step(cx *engine.ExecutionContext, n int64, throwRangeErro
 		}
 		panic("ekuma: ValueOf: maximum value size exceeded")
 	}
-	if s.steps&(storage.PollInterval-1) == 0 {
+	if s.poll && s.steps&(storage.PollInterval-1) == 0 {
 		cx.Poll()
 	}
 }
 
 // valueOfWith converts x into a JavaScript value in cx. When throwRangeError is true,
 // an oversized *big.Int or excessive container nesting anywhere in x throws a JavaScript
-// RangeError on cx instead of panicking.
-func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwRangeError bool) storage.Value {
-	var state valueOfState
+// RangeError on cx instead of panicking. When poll is true, large traversals poll cx for
+// pending interruptions.
+func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwRangeError, poll bool) storage.Value {
+	state := valueOfState{
+		poll: poll,
+	}
 	return vm.valueOfRec(cx, x, throwRangeError, &state)
 }
 
@@ -277,6 +281,9 @@ func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, throwRangeError bool,
 		for i, e := range x {
 			state.step(cx, 1, throwRangeError)
 			elems[i] = vm.valueOfRec(cx, e, throwRangeError, state)
+		}
+		if !state.poll {
+			return cx.NewArrayOfUnpolled(elems)
 		}
 		return cx.NewArrayOf(elems)
 	case map[string]any:
@@ -384,7 +391,7 @@ func hostFunction(cx *engine.ExecutionContext, this storage.Value, args []storag
 	if err != nil {
 		cx.Throw(vm.thrownValue(cx, err))
 	}
-	return vm.valueOfWith(cx, res, true)
+	return vm.valueOfWith(cx, res, true, true)
 }
 
 // dropArgs removes the arguments from the index n on.
