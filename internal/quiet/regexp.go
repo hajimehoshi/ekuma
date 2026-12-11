@@ -36,6 +36,19 @@ func (q Context) FindRegExp(re *regexp.Regexp, s storage.Value, start int) []int
 	return re.Find(m, str, start, q.Realm)
 }
 
+// FindRegExpBeforeEnd is like [Context.FindRegExp], but when s is non-empty it only attempts
+// matches starting strictly before the end of s.
+func (q Context) FindRegExpBeforeEnd(re *regexp.Regexp, s storage.Value, start int) []int {
+	m := q.Realm.RegExpMatcher()
+	str := s.Str()
+	ascii := s.IsASCII()
+	m.SetASCII(str, ascii)
+	if !ascii && start > 0 && !s.IsShortString() {
+		m.SetPosition(str, s.RawObject().Seek(start))
+	}
+	return re.FindBeforeEnd(m, str, start, q.Realm)
+}
+
 // RegExpMatchSpan returns the positions in the subject of the capture i of the last match, which
 // must have succeeded.
 func (q Context) RegExpMatchSpan(i int) (start, end wtf8.Pos) {

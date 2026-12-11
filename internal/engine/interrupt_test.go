@@ -493,3 +493,119 @@ func TestRegExpBacktrackStackLimit(t *testing.T) {
 		t.Errorf("got %v, want true", v)
 	}
 }
+
+func TestRegExpBacktrackStackLimitKernels(t *testing.T) {
+	cx := newTestContext(t)
+	cx.RegExpMatcher().MaxStack = 64
+
+	// SplitUnmodified must not attempt a match at pos == size for non-empty strings,
+	// while still matching at pos == 0 for empty strings.
+	v, err := runScript(cx, "split-before-end", `
+		const ascii = "a".repeat(40);
+		const splitAscii = ascii.split(/$(?<=(a|b){40})/);
+		const nonAscii = "😀".repeat(20);
+		const splitNonAscii = nonAscii.split(/$(?<=(😀|😁){20})/u);
+		const splitEmpty = "".split(/(?:)/);
+		splitAscii.length === 1 && splitAscii[0] === ascii &&
+			splitNonAscii.length === 1 && splitNonAscii[0] === nonAscii &&
+			splitEmpty.length === 0;
+	`)
+	if err != nil {
+		t.Fatalf("split-before-end: %v", err)
+	}
+	if !storage.ToBoolean(v) {
+		t.Errorf("split-before-end: got %v, want true", v)
+	}
+
+	// replaceRegExp and replaceRegExpSubst must keep lastIndex and legacy RegExp statics
+	// consistent with the slow path when a backtrack limit RangeError is thrown.
+	v, err = runScript(cx, "replace-overflow-state", `
+		const tail = "ab".repeat(30);
+
+		const r1 = /(a|b){40}/g;
+		r1.lastIndex = 7;
+		let c1 = false;
+		try { tail.replace(r1, "X"); } catch (e) { c1 = e instanceof RangeError; }
+
+		const r2 = /(a|b){40}/g;
+		r2.lastIndex = 9;
+		let c2 = false;
+		try { tail.replace(r2, "[$1]"); } catch (e) { c2 = e instanceof RangeError; }
+
+		const r3 = /x|((a|b){40})/g;
+		r3.lastIndex = 99;
+		let c3 = false;
+		try { ("x" + tail).replace(r3, "Y"); } catch (e) { c3 = e instanceof RangeError; }
+		const r3LastIndex = r3.lastIndex;
+		const r3LastMatch = RegExp.lastMatch;
+
+		const r4 = /(x)|((a|b){40})/g;
+		r4.lastIndex = 99;
+		let c4 = false;
+		try { ("x" + tail).replace(r4, "[$1]"); } catch (e) { c4 = e instanceof RangeError; }
+		const r4LastIndex = r4.lastIndex;
+		const r4LastMatch = RegExp.lastMatch;
+		const r4Cap1 = RegExp.$1;
+
+		const r5 = /(?<=x)|((a|b){40})/g;
+		let c5 = false;
+		try { ("x" + tail).replace(r5, "Z"); } catch (e) { c5 = e instanceof RangeError; }
+		const r5LastIndex = r5.lastIndex;
+		const r5LastMatch = RegExp.lastMatch;
+
+		const r6 = /x|((a|b){40})/g;
+		let c6 = false;
+		try { ("😀x" + tail).replace(r6, "W"); } catch (e) { c6 = e instanceof RangeError; }
+		const r6LastIndex = r6.lastIndex;
+		const r6LastMatch = RegExp.lastMatch;
+
+		c1 && r1.lastIndex === 0 &&
+			c2 && r2.lastIndex === 0 &&
+			c3 && r3LastIndex === 1 && r3LastMatch === "x" &&
+			c4 && r4LastIndex === 1 && r4LastMatch === "x" && r4Cap1 === "x" &&
+			c5 && r5LastIndex === 2 && r5LastMatch === "" &&
+			c6 && r6LastIndex === 3 && r6LastMatch === "x";
+	`)
+	if err != nil {
+		t.Fatalf("replace-overflow-state: %v", err)
+	}
+	if !storage.ToBoolean(v) {
+		t.Errorf("replace-overflow-state: got %v, want true", v)
+	}
+
+	// StringMatchKernel must update lastIndex after each global match using UTF-16 code-unit
+	// indices, including AdvanceStringIndex on empty matches across surrogate pairs.
+	v, err = runScript(cx, "match-overflow-state", `
+		(() => {
+			const tail = "ab".repeat(30);
+
+			const m1 = /x|((a|b){40})/g;
+			m1.lastIndex = 50;
+			let c1 = false;
+			try { ("x" + tail).match(m1); } catch (e) { c1 = e instanceof RangeError; }
+			const m1LastIndex = m1.lastIndex;
+			const m1LastMatch = RegExp.lastMatch;
+
+			const m2 = /x|((a|b){40})/g;
+			let c2 = false;
+			try { ("😀x" + tail).match(m2); } catch (e) { c2 = e instanceof RangeError; }
+			const m2LastIndex = m2.lastIndex;
+			const m2LastMatch = RegExp.lastMatch;
+
+			const m3 = /(?=😀)|((a|b){40})/gu;
+			let c3 = false;
+			try { ("😀" + tail).match(m3); } catch (e) { c3 = e instanceof RangeError; }
+			const m3LastIndex = m3.lastIndex;
+
+			return c1 && m1LastIndex === 1 && m1LastMatch === "x" &&
+				c2 && m2LastIndex === 3 && m2LastMatch === "x" &&
+				c3 && m3LastIndex === 2;
+		})();
+	`)
+	if err != nil {
+		t.Fatalf("match-overflow-state: %v", err)
+	}
+	if !storage.ToBoolean(v) {
+		t.Errorf("match-overflow-state: got %v, want true", v)
+	}
+}

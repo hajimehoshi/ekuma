@@ -103,16 +103,26 @@ func (m *Matcher) SetPosition(s wtf8.String, p wtf8.Pos) {
 // group, -1 for the groups that did not participate, or nil when there is no match.
 // The result is valid until the next use of m. poller may be nil.
 func (re *Regexp) Match(m *Matcher, s wtf8.String, start int, poller Poller) []int {
-	return re.match(m, s, start, re.flags&FlagSticky != 0, poller)
+	return re.match(m, s, start, len(s), re.flags&FlagSticky != 0, poller)
 }
 
 // Find is like [Regexp.Match], but it finds the first match at start or after it even when re is
 // sticky.
 func (re *Regexp) Find(m *Matcher, s wtf8.String, start int, poller Poller) []int {
-	return re.match(m, s, start, false, poller)
+	return re.match(m, s, start, len(s), false, poller)
 }
 
-func (re *Regexp) match(m *Matcher, s wtf8.String, start int, sticky bool, poller Poller) []int {
+// FindBeforeEnd is like [Regexp.Find], but when s is non-empty it only attempts matches starting
+// strictly before the end of s.
+func (re *Regexp) FindBeforeEnd(m *Matcher, s wtf8.String, start int, poller Poller) []int {
+	maxStart := len(s)
+	if maxStart > 0 {
+		maxStart--
+	}
+	return re.match(m, s, start, maxStart, false, poller)
+}
+
+func (re *Regexp) match(m *Matcher, s wtf8.String, start, maxStart int, sticky bool, poller Poller) []int {
 	prog := re.prog
 	m.s = s
 	if s != m.asciiS || len(s) == 0 {
@@ -139,7 +149,7 @@ func (re *Regexp) match(m *Matcher, s wtf8.String, start int, sticky bool, polle
 		m.stack = m.stack[:0:m.maxStack]
 	}
 	pos := m.bytePos(start)
-	if pos < 0 {
+	if pos < 0 || pos > maxStart {
 		return nil
 	}
 	if prog.unicode && m.isMiddle(pos) {
@@ -175,11 +185,14 @@ func (re *Regexp) match(m *Matcher, s wtf8.String, start int, sticky bool, polle
 			// In an ASCII subject, a character spans exactly one byte.
 			if !sticky && m.ascii && prog.needMax != unbounded && need-prog.needMax > pos {
 				pos = need - prog.needMax
+				if pos > maxStart {
+					return nil
+				}
 			}
 		}
 		if !sticky {
 			p := m.skip(prog, pos)
-			if p < 0 {
+			if p < 0 || p > maxStart {
 				return nil
 			}
 			if p != pos {
@@ -215,13 +228,16 @@ func (re *Regexp) match(m *Matcher, s wtf8.String, start int, sticky bool, polle
 		} else if m.run(prog, pos) {
 			return m.results()
 		}
-		if sticky || pos >= len(s) {
+		if sticky || pos >= maxStart {
 			return nil
 		}
 		if m.ascii {
 			pos++
 		} else {
 			pos = m.advance(pos, prog.unicode)
+			if pos > maxStart {
+				return nil
+			}
 		}
 	}
 }
