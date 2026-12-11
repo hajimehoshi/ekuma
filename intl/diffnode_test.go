@@ -2489,6 +2489,13 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 				return "icu-formatRange-signed-zero-signDisplay"
 			}
 		}
+		// ECMA-402 FormatApproximately emits approximatelySign even for parenthesized
+		// negative accounting currency patterns (e.g. "~($1.00)"), whereas ICU drops it ("($1.00)").
+		if (c.Method == "formatRange" || c.Method == "formatRangeToParts") &&
+			opts["style"] == "currency" && opts["currencySign"] == "accounting" &&
+			icuAccountingApproximatelySignDropped(c.Method, ekumaRes, nodeRes) {
+			return "icu-formatRange-accounting-approximately-sign"
+		}
 		// V8/ICU collapses formatRange on a high-precision decimal string whose float64 value
 		// equals the other endpoint (e.g. "1.00000000000000000001" vs 1 under roundingMode:"ceil")
 		// to approximatelySign even though format() produces distinct rounded endpoints ("1.01" vs "1.00").
@@ -2820,6 +2827,18 @@ func classifyDocumentedDiff(c diffNodeCase, ekumaRes, nodeRes diffNodeResult, me
 			return "datetimeformat-root-metazone (README.md)"
 		}
 		if c.Method == "formatRange" || c.Method == "formatRangeToParts" {
+			if (opts["timeZoneName"] == "shortOffset" || opts["timeZoneName"] == "longOffset") &&
+				icuFormatRangeDropsOffsetZone(c.Method, ekumaRes, nodeRes) {
+				return "icu-formatRange-drops-offset-zone"
+			}
+			if opts["timeZoneName"] != nil &&
+				icuFormatRangeCollapsesDistinctZone(c.Method, ekumaRes, nodeRes) {
+				return "icu-formatRange-collapses-distinct-zone"
+			}
+			if opts["dayPeriod"] != nil &&
+				icuFormatRangeCollapsesFlexibleDayPeriod(c.Method, ekumaRes, nodeRes) {
+				return "icu-formatRange-collapses-flexible-dayperiod"
+			}
 			if formatRangeEnglishSpaceOnly(c.Method, ekumaRes, nodeRes) {
 				return "datetimeformat-formatRange-en-space (README.md)"
 			}
@@ -4166,4 +4185,167 @@ func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
 		meta48); got != "" {
 		t.Errorf("sh cross-era GyMd wrong month: expected no allowlist match, got %q", got)
 	}
+
+	acctApprox := diffNodeCase{
+		API:     "NumberFormat",
+		Method:  "formatRange",
+		Locales: "en-US",
+		Options: map[string]any{
+			"style":        "currency",
+			"currency":     "USD",
+			"currencySign": "accounting",
+		},
+	}
+	if got := classifyDocumentedDiff(acctApprox, okJSON("~($1.00)"), okJSON("($1.00)"), meta49); got == "" {
+		t.Errorf("accounting approximatelySign: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(acctApprox, okJSON("~($1.00)"), okJSON("($2.00)"), meta49); got != "" {
+		t.Errorf("accounting approximatelySign wrong value: expected no allowlist match, got %q", got)
+	}
+
+	shortOffsetRange := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "formatRange",
+		Locales: "en-US",
+		Options: map[string]any{
+			"hour":         "numeric",
+			"minute":       "2-digit",
+			"timeZone":     "UTC",
+			"timeZoneName": "shortOffset",
+		},
+	}
+	if got := classifyDocumentedDiff(shortOffsetRange, okJSON("10:00 AM GMT+0 – 12:00 PM GMT+0"), okJSON("10:00 AM – 12:00 PM"), meta49); got == "" {
+		t.Errorf("shortOffset dropped: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(shortOffsetRange, okJSON("10:00 AM GMT+0 – 12:00 PM GMT+0"), okJSON("10:00 AM GMT+1 – 12:00 PM GMT+1"), meta49); got != "" {
+		t.Errorf("shortOffset wrong offset: expected no allowlist match, got %q", got)
+	}
+
+	dstFallback := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "formatRange",
+		Locales: "en-US",
+		Options: map[string]any{
+			"hour":         "numeric",
+			"minute":       "2-digit",
+			"timeZone":     "America/New_York",
+			"timeZoneName": "short",
+		},
+	}
+	if got := classifyDocumentedDiff(dstFallback, okJSON("1:30 AM EDT – 1:30 AM EST"), okJSON("1:30 AM EDT"), meta49); got == "" {
+		t.Errorf("DST fall-back distinct zone: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(dstFallback, okJSON("1:30 AM EDT – 1:30 AM EST"), okJSON("2:30 AM EDT"), meta49); got != "" {
+		t.Errorf("DST fall-back wrong time: expected no allowlist match, got %q", got)
+	}
+
+	flexDayPeriod := diffNodeCase{
+		API:     "DateTimeFormat",
+		Method:  "formatRange",
+		Locales: "en-US",
+		Options: map[string]any{
+			"dayPeriod": "long",
+			"timeZone":  "UTC",
+		},
+	}
+	if got := classifyDocumentedDiff(flexDayPeriod, okJSON("in the afternoon – in the evening"), okJSON("in the afternoon"), meta49); got == "" {
+		t.Errorf("flexible dayPeriod collapse: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(flexDayPeriod, okJSON("in the afternoon – in the evening"), okJSON("in the morning"), meta49); got != "" {
+		t.Errorf("flexible dayPeriod wrong period: expected no allowlist match, got %q", got)
+	}
+}
+
+func icuAccountingApproximatelySignDropped(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	switch method {
+	case "formatRange":
+		var es, ns string
+		if json.Unmarshal(ekumaRes.Value, &es) != nil || json.Unmarshal(nodeRes.Value, &ns) != nil {
+			return false
+		}
+		return strings.HasPrefix(es, "~") && es[1:] == ns
+	case "formatRangeToParts":
+		var ep, np []map[string]any
+		if json.Unmarshal(ekumaRes.Value, &ep) != nil || json.Unmarshal(nodeRes.Value, &np) != nil {
+			return false
+		}
+		if len(ep) != len(np)+1 || ep[0]["type"] != "approximatelySign" {
+			return false
+		}
+		return reflect.DeepEqual(ep[1:], np)
+	}
+	return false
+}
+
+func icuFormatRangeDropsOffsetZone(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	switch method {
+	case "formatRange":
+		var es, ns string
+		if json.Unmarshal(ekumaRes.Value, &es) != nil || json.Unmarshal(nodeRes.Value, &ns) != nil {
+			return false
+		}
+		return strings.Contains(es, "GMT") && !strings.Contains(ns, "GMT")
+	case "formatRangeToParts":
+		var ep, np []map[string]any
+		if json.Unmarshal(ekumaRes.Value, &ep) != nil || json.Unmarshal(nodeRes.Value, &np) != nil {
+			return false
+		}
+		hasTZ := func(parts []map[string]any) bool {
+			for _, p := range parts {
+				if p["type"] == "timeZoneName" {
+					return true
+				}
+			}
+			return false
+		}
+		return hasTZ(ep) && !hasTZ(np)
+	}
+	return false
+}
+
+func icuFormatRangeCollapsesDistinctZone(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	return icuFormatRangeCollapsedToFirstEndpoint(method, ekumaRes, nodeRes)
+}
+
+func icuFormatRangeCollapsesFlexibleDayPeriod(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	return icuFormatRangeCollapsedToFirstEndpoint(method, ekumaRes, nodeRes)
+}
+
+func icuFormatRangeCollapsedToFirstEndpoint(method string, ekumaRes, nodeRes diffNodeResult) bool {
+	switch method {
+	case "formatRange":
+		var es, ns string
+		if json.Unmarshal(ekumaRes.Value, &es) != nil || json.Unmarshal(nodeRes.Value, &ns) != nil {
+			return false
+		}
+		if ns == "" || !strings.HasPrefix(es, ns) || len(es) <= len(ns) {
+			return false
+		}
+		rest := es[len(ns):]
+		return strings.Contains(rest, "–") || strings.Contains(rest, "-") || strings.Contains(rest, "～")
+	case "formatRangeToParts":
+		var ep, np []map[string]any
+		if json.Unmarshal(ekumaRes.Value, &ep) != nil || json.Unmarshal(nodeRes.Value, &np) != nil {
+			return false
+		}
+		if len(np) == 0 || len(ep) <= len(np) {
+			return false
+		}
+		for _, p := range np {
+			if p["source"] != "shared" {
+				return false
+			}
+		}
+		hasStart, hasEnd := false, false
+		for _, p := range ep {
+			if p["source"] == "startRange" {
+				hasStart = true
+			}
+			if p["source"] == "endRange" {
+				hasEnd = true
+			}
+		}
+		return hasStart && hasEnd
+	}
+	return false
 }

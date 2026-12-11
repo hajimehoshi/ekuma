@@ -259,7 +259,12 @@ no unexpected failures. See the [ICU coverage inventory](internal/icutest/upstre
   another one, such as `Greenwich Mean Time` for London in winter, where ICU uses the offset
 - `Intl.DateTimeFormat.prototype.formatRange` selects interval patterns from the resolved
   single-date pattern (as ECMA-402 requires and browsers do), whereas ICU's `DateIntervalFormat`
-  fixtures test raw input skeletons directly
+  fixtures test raw input skeletons directly. It also preserves `shortOffset`/`longOffset` time
+  zone names, keeps distinct time zone names or offsets across DST fall-back transitions instead
+  of collapsing to `"shared"`, and distinguishes flexible `dayPeriod` values within the same
+  AM/PM half
+- `Intl.NumberFormat.prototype.formatRange` emits `approximatelySign` for collapsed negative
+  `accounting` currency ranges (such as `~($1.00)`), where ICU omits it
 - Best-fit locale matching keeps the lookup match of a request whose script is too far from
   every available locale, such as `ha` for `ha-Arab`, where ICU selects the default locale
 - A BigInt has at most 2^30 bits, as in V8: an operation or a conversion whose result would be

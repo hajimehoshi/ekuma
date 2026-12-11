@@ -306,7 +306,7 @@ func splitSkeleton(s string) (date, normDate, time, normTime string) {
 		case 'a':
 			// The day period goes with the hour.
 			t.WriteByte(c)
-		case 'V', 'Z', 'j', 's', 'S', 'A', 'b', 'B':
+		case 'V', 'Z', 'O', 'j', 's', 'S', 'A', 'b', 'B':
 			t.WriteByte(c)
 			nt.WriteByte(c)
 		}
@@ -627,13 +627,77 @@ type fieldPart struct {
 	letter byte
 }
 
+// flexibleDayPeriodDiffers reports whether p contains a flexible day period field whose
+// formatted value differs between a and b.
+func (fm *Formatter) flexibleDayPeriodDiffers(p pattern, a, b localTime) bool {
+	var n int
+	hasMinute, hasSecond := false, false
+	for _, it := range p {
+		switch it.ch {
+		case 'B':
+			n = it.n
+		case 'm':
+			hasMinute = true
+		case 's':
+			hasSecond = true
+		}
+	}
+	if n == 0 {
+		return false
+	}
+	return fm.flexibleDayPeriod(a, n, hasMinute, hasSecond) != fm.flexibleDayPeriod(b, n, hasMinute, hasSecond)
+}
+
+// timeZoneDiffers reports whether p contains a time zone field whose formatted value differs
+// between zx and zy.
+func (fm *Formatter) timeZoneDiffers(p pattern, zx, zy zoneAt) bool {
+	if zx.t == zy.t {
+		return false
+	}
+	for _, it := range p {
+		switch it.ch {
+		case 'z', 'O', 'v', 'V':
+			if fm.zones.format(it.ch, it.n, zx) != fm.zones.format(it.ch, it.n, zy) {
+				return true
+			}
+		case 'Z':
+			if zx.offset != zy.offset {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// fallbackReversed reports whether the fallback message pattern places {1} before {0}.
+func fallbackReversed(p string) bool {
+	seen1 := false
+	for i := 0; i+2 < len(p); i++ {
+		if p[i] != '{' || p[i+2] != '}' {
+			continue
+		}
+		switch p[i+1] {
+		case '0':
+			return seen1
+		case '1':
+			seen1 = true
+		}
+	}
+	return false
+}
+
 // FormatRange returns the parts of the range of dates from x to y, in milliseconds since the
 // epoch.
 func (fm *Formatter) FormatRange(x, y int64, plain bool) []RangePart {
 	r := fm.rangeFormat()
-	ax := fm.localTime(x + fm.zoneAt(x, plain).offset)
-	ay := fm.localTime(y + fm.zoneAt(y, plain).offset)
+	zx := fm.zoneAt(x, plain)
+	zy := fm.zoneAt(y, plain)
+	ax := fm.localTime(x + zx.offset)
+	ay := fm.localTime(y + zy.offset)
 	field := largestDifference(ax, ay)
+	if field > calAmPm && fm.flexibleDayPeriodDiffers(r.full, ax, ay) {
+		field = calAmPm
+	}
 	shared := func() []RangePart {
 		var out []RangePart
 		for _, p := range fm.Format(x, plain) {
@@ -645,24 +709,32 @@ func (fm *Formatter) FormatRange(x, y int64, plain bool) []RangePart {
 		}
 		return out
 	}
-	if field == calCount {
-		return shared()
-	}
 	var parts []fieldPart
-	ip := r.patterns[field]
-	switch {
-	case ip.isEmpty():
-		if isFieldIgnored(r.full, field) {
+	reversed := false
+	if field == calCount {
+		if !fm.timeZoneDiffers(r.full, zx, zy) {
 			return shared()
 		}
-		parts = fm.fallback(r, r.full, x, y, plain, field >= calAmPm)
-	case len(ip.first) == 0:
-		parts = fm.fallback(r, ip.second, x, y, plain, field >= calAmPm)
-	default:
-		parts = fm.fieldParts(ip.first, x, plain)
-		parts = append(parts, fm.fieldParts(ip.second, y, plain)...)
+		parts = fm.fallback(r, r.full, x, y, plain, true)
+		reversed = fallbackReversed(r.info.fallback)
+	} else {
+		ip := r.patterns[field]
+		switch {
+		case ip.isEmpty():
+			if isFieldIgnored(r.full, field) && !fm.timeZoneDiffers(r.full, zx, zy) {
+				return shared()
+			}
+			parts = fm.fallback(r, r.full, x, y, plain, field >= calAmPm)
+			reversed = fallbackReversed(r.info.fallback)
+		case len(ip.first) == 0:
+			parts = fm.fallback(r, ip.second, x, y, plain, field >= calAmPm)
+			reversed = fallbackReversed(r.info.fallback)
+		default:
+			parts = fm.fieldParts(ip.first, x, plain)
+			parts = append(parts, fm.fieldParts(ip.second, y, plain)...)
+		}
 	}
-	return withSources(mergeLiterals(parts))
+	return withSources(mergeLiterals(parts), reversed)
 }
 
 // rangeFormat returns the range format of the formatter.
@@ -756,8 +828,9 @@ func mergeLiterals(parts []fieldPart) []fieldPart {
 }
 
 // withSources returns parts with the sources of ICU's spans: the fields that appear twice,
-// and what is between them, come from the start and the end.
-func withSources(parts []fieldPart) []RangePart {
+// and what is between them, come from the start and the end. When reversed is true, the first
+// span comes from the end and the second from the start.
+func withSources(parts []fieldPart, reversed bool) []RangePart {
 	s1a, s1b, s2a, s2b := len(parts), -1, len(parts), -1
 	for i, p := range parts {
 		if p.letter == 0 {
@@ -774,14 +847,18 @@ func withSources(parts []fieldPart) []RangePart {
 			break
 		}
 	}
+	firstSource, secondSource := "startRange", "endRange"
+	if reversed {
+		firstSource, secondSource = "endRange", "startRange"
+	}
 	out := make([]RangePart, len(parts))
 	for i, p := range parts {
 		src := "shared"
 		switch {
 		case s1a <= i && i <= s1b:
-			src = "startRange"
+			src = firstSource
 		case s2a <= i && i <= s2b:
-			src = "endRange"
+			src = secondSource
 		}
 		out[i] = RangePart{
 			Type:   p.Type,
