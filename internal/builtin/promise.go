@@ -111,7 +111,7 @@ func (el *promiseElement) resolveWith(cx *engine.ExecutionContext, v storage.Val
 	e := el.elements
 	e.values[el.index] = v
 	if e.complete() {
-		return cx.ResolveCapability(el.capability, storage.ObjectValue(cx.NewArray(e.take())))
+		return cx.CallCapabilityResolve(el.capability, storage.ObjectValue(cx.NewArray(e.take())))
 	}
 	return storage.Undefined
 }
@@ -195,7 +195,7 @@ func (e *keyedPromiseElements) resolveIfDone(cx *engine.ExecutionContext, pc *en
 	if e.complete() {
 		keys, vals := e.keys, e.take()
 		e.keys = nil
-		return cx.ResolveCapability(pc, storage.ObjectValue(createKeyedPromiseCombinatorResultObject(cx, keys, vals)))
+		return cx.CallCapabilityResolve(pc, storage.ObjectValue(createKeyedPromiseCombinatorResultObject(cx, keys, vals)))
 	}
 	return storage.Undefined
 }

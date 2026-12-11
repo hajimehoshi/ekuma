@@ -323,12 +323,14 @@ func (cx *ExecutionContext) ResolveCapability(c *PromiseCapability, v storage.Va
 	return cx.Call(cx.CapabilityResolve(c).RawObject(), storage.Undefined, v)
 }
 
-// CallCapabilityResolve calls the [[Resolve]] function of c with v, as [ExecutionContext.ResolveCapability]
-// does, and shows the frame of the function where the call can be observed.
-func (cx *ExecutionContext) CallCapabilityResolve(c *PromiseCapability, v storage.Value) {
-	if !cx.quietJobs().tryCallCapabilityResolve(c, v) {
-		cx.Call(cx.CapabilityResolve(c).RawObject(), storage.Undefined, v)
+// CallCapabilityResolve calls the [[Resolve]] function of c with v and returns its result, as
+// [ExecutionContext.ResolveCapability] does, and shows the frame of the function where the call
+// can be observed.
+func (cx *ExecutionContext) CallCapabilityResolve(c *PromiseCapability, v storage.Value) storage.Value {
+	if cx.quietJobs().tryCallCapabilityResolve(c, v) {
+		return storage.Undefined
 	}
+	return cx.Call(cx.CapabilityResolve(c).RawObject(), storage.Undefined, v)
 }
 
 func (q quietJobs) tryCallCapabilityResolve(c *PromiseCapability, v storage.Value) bool {
@@ -539,7 +541,7 @@ func (cx *ExecutionContext) PromiseResolve(c *storage.Object, x storage.Value) s
 		}
 	}
 	pc := cx.NewPromiseCapability(storage.RawObjectValue(c))
-	cx.ResolveCapability(pc, x)
+	cx.CallCapabilityResolve(pc, x)
 	return storage.RawObjectValue(pc.promise)
 }
 
@@ -991,7 +993,7 @@ func (cx *ExecutionContext) promiseReactionJob(j *job) {
 		return
 	case reactionUnwrap:
 		if !rejected {
-			cx.ResolveCapability(r.capability, cx.CreateIterResultObject(arg, r.done))
+			cx.CallCapabilityResolve(r.capability, cx.CreateIterResultObject(arg, r.done))
 			return
 		}
 		if r.iterator != nil {
@@ -1017,7 +1019,7 @@ func (cx *ExecutionContext) promiseReactionJob(j *job) {
 	if abrupt {
 		cx.RejectCapability(r.capability, result)
 	} else {
-		cx.ResolveCapability(r.capability, result)
+		cx.CallCapabilityResolve(r.capability, result)
 	}
 }
 
