@@ -424,13 +424,13 @@ func (f *fn) settleAppends() sealPlan {
 			}
 			switch in.Op {
 			case bytecode.OpAppend:
-				in.Op, in.B, in.C = bytecode.OpAdd, in.A, in.B
+				rewriteInstr(in, bytecode.OpAdd, in.A, in.A, in.B, 0)
 			case bytecode.OpAppendK:
-				in.Op, in.B, in.C = bytecode.OpConcatK, in.A, in.B
+				rewriteInstr(in, bytecode.OpConcatK, in.A, in.A, in.B, 0)
 			case bytecode.OpPrepend:
-				in.Op, in.C = bytecode.OpAdd, in.A
+				rewriteInstr(in, bytecode.OpAdd, in.A, in.B, in.A, 0)
 			case bytecode.OpPrependK:
-				in.C = 1
+				rewriteInstr(in, bytecode.OpPrependK, in.A, in.B, 1, 0)
 			}
 		}
 	}
@@ -594,11 +594,11 @@ func (f *fn) pruneDeadOps() {
 			}
 		}
 		if in.Op == bytecode.OpMove && in.A == in.B {
-			if pc == 0 || opFlows[code[pc-1].Op].flow != bytecode.FlowNextOrSkip {
+			if !hasCoupledPredecessor(code, pc) {
 				hasSelfMove = true
 			}
 		} else if in.Op == bytecode.OpSeal {
-			if pc == 0 || opFlows[code[pc-1].Op].flow != bytecode.FlowNextOrSkip {
+			if !hasCoupledPredecessor(code, pc) {
 				hasSeal = true
 			}
 		}
@@ -615,8 +615,7 @@ func (f *fn) pruneDeadOps() {
 		}
 		anyDeadSeal := false
 		for pc, in := range code {
-			if in.Op == bytecode.OpSeal && !isExclusive(in.A) &&
-				(pc == 0 || opFlows[code[pc-1].Op].flow != bytecode.FlowNextOrSkip) {
+			if in.Op == bytecode.OpSeal && !isExclusive(in.A) && !hasCoupledPredecessor(code, pc) {
 				anyDeadSeal = true
 				break
 			}
@@ -630,7 +629,7 @@ func (f *fn) pruneDeadOps() {
 	removed := 0
 	for pc, in := range code {
 		newPCs[pc] = int32(len(out))
-		canDrop := pc == 0 || opFlows[code[pc-1].Op].flow != bytecode.FlowNextOrSkip
+		canDrop := !hasCoupledPredecessor(code, pc)
 		if canDrop && ((in.Op == bytecode.OpMove && in.A == in.B) || (in.Op == bytecode.OpSeal && !isExclusive(in.A))) {
 			removed++
 			continue
@@ -959,13 +958,17 @@ func readsBigIntWithoutEscape(op bytecode.Opcode) bool {
 	return false
 }
 
-func canInsertSeal(code []bytecode.Instr, pc int) bool {
+func hasCoupledPredecessor(code []bytecode.Instr, pc int) bool {
 	if pc == 0 {
-		return true
+		return false
 	}
 	prev := code[pc-1].Op
 	if opFlows[prev].flow == bytecode.FlowNextOrSkip || prev == bytecode.OpCopyPropToGlobal || prev == bytecode.OpMulAdd || prev == bytecode.OpMulSub {
-		return false
+		return true
 	}
-	return pc < 2 || prev != bytecode.OpExtra || code[pc-2].Op != bytecode.OpIterNextPair
+	return pc >= 2 && prev == bytecode.OpExtra && code[pc-2].Op == bytecode.OpIterNextPair
+}
+
+func canInsertSeal(code []bytecode.Instr, pc int) bool {
+	return !hasCoupledPredecessor(code, pc)
 }

@@ -140,27 +140,50 @@ func (ops *Operands) count(in, x Instr) int {
 	return 0
 }
 
+// canAccumulate reports whether in satisfies the structural preconditions for FlagAccumulate.
+func canAccumulate(in Instr) bool {
+	return in.Op == OpAdd && in.A == in.B
+}
+
+// canDiscard reports whether code[pc] satisfies the structural preconditions for FlagDiscard.
+func canDiscard(code []Instr, pc int) bool {
+	in := code[pc]
+	switch in.Op {
+	case OpCall, OpCallUndef, OpCallCall:
+		return in.A == in.B
+	case OpPostIncGetIndex:
+		return in.A != in.B && pc+1 < len(code) && code[pc+1].Op == OpGetIndex && code[pc+1].C == in.A
+	case OpPostInc:
+		return in.FuseCompound
+	case OpGetIndex:
+		if pc+1 >= len(code) {
+			return false
+		}
+		next := code[pc+1]
+		return next.Op == OpAdd && (next.B == in.A) != (next.C == in.A) ||
+			(next.Op == OpBitAndK || next.Op == OpShrK) && next.B == in.A
+	case OpShrK, OpShlK:
+		if pc+1 >= len(code) {
+			return false
+		}
+		next := code[pc+1]
+		return next.Op == OpAdd && (next.B == in.A) != (next.C == in.A)
+	default:
+		return false
+	}
+}
+
 // MarkFusions records which consecutive instructions can run together.
 func (f *Func) MarkFusions() {
 	for pc := range f.Code {
 		first := &f.Code[pc]
 		first.Flags &^= FlagUnrollIncGetIndex
-		if first.Flags&FlagDiscard != 0 {
-			switch first.Op {
-			case OpGetIndex:
-				if pc+1 >= len(f.Code) || !(f.Code[pc+1].Op == OpAdd && (f.Code[pc+1].B == first.A) != (f.Code[pc+1].C == first.A) ||
-					(f.Code[pc+1].Op == OpBitAndK || f.Code[pc+1].Op == OpShrK) && f.Code[pc+1].B == first.A) {
-					first.Flags &^= FlagDiscard
-				}
-			case OpShrK, OpShlK:
-				if pc+1 >= len(f.Code) || f.Code[pc+1].Op != OpAdd || (f.Code[pc+1].B == first.A) == (f.Code[pc+1].C == first.A) {
-					first.Flags &^= FlagDiscard
-				}
-			}
-		}
 		first.FuseNext = pc+1 < len(f.Code) && fusionPair(*first, f.Code[pc+1], pc)
 		first.FuseCompound = pc+2 < len(f.Code) && fusionTriple(f.Code[pc:pc+3])
-		if first.Op == OpPostInc && !first.FuseCompound {
+		if first.Flags&FlagAccumulate != 0 && !canAccumulate(*first) {
+			first.Flags &^= FlagAccumulate
+		}
+		if first.Flags&FlagDiscard != 0 && !canDiscard(f.Code, pc) {
 			first.Flags &^= FlagDiscard
 		}
 	}

@@ -4531,3 +4531,88 @@ func TestHighArrayAndTypedArrayIndices(t *testing.T) {
 		t.Errorf("result = %v, want true", v)
 	}
 }
+
+func TestDefineFieldKFastPathBoundaries(t *testing.T) {
+	var vm ekuma.VM
+	const script = `
+		class Base {
+			constructor(o) {
+				return o;
+			}
+		}
+		class SubFast extends Base {
+			x = 1;
+		}
+		class SubSlow extends Base {
+			// Direct eval forces the field initializer to run in the slow interpreter (exec).
+			x = (eval(""), 1);
+		}
+
+		function readX(o) {
+			return o.x;
+		}
+
+		for (const Sub of [SubFast, SubSlow]) {
+			// Warm CacheAdd on ordinary objects with the empty shape.
+			for (let i = 0; i < 5; i++) {
+				const o = {};
+				new Sub(o);
+				if (o.x !== 1) throw new Error("warm failed");
+			}
+
+			// 1. Prototype object (ObjIsProto set on shared empty shape):
+			// defining x on p must invalidate the cached absent read on child.x.
+			const p = {};
+			const child = Object.create(p);
+			for (let i = 0; i < 5; i++) {
+				if (readX(child) !== undefined) throw new Error("expected undefined before define");
+			}
+			new Sub(p);
+			if (p.x !== 1) throw new Error("p.x not defined");
+			if (readX(child) !== 1) throw new Error("child.x returned stale cached miss: " + readX(child));
+
+			// 2. Non-extensible object (ObjNotExtensible): must throw TypeError.
+			const sealed = Object.preventExtensions({});
+			let threw = false;
+			try {
+				new Sub(sealed);
+			} catch (e) {
+				threw = e instanceof TypeError;
+			}
+			if (!threw) throw new Error("expected TypeError on non-extensible object");
+
+			// 3. Proxy target (ObjExotic): defineProperty trap must be invoked.
+			let trappedKey = null;
+			let trappedValue = null;
+			const proxy = new Proxy({}, {
+				defineProperty(target, key, desc) {
+					trappedKey = key;
+					trappedValue = desc.value;
+					return Reflect.defineProperty(target, key, desc);
+				},
+			});
+			new Sub(proxy);
+			if (trappedKey !== "x" || trappedValue !== 1) {
+				throw new Error("proxy trap missed: " + trappedKey + "=" + trappedValue);
+			}
+
+			// 4. globalThis (PinnedGlobalSlots): must define cleanly without corrupting caches.
+			delete globalThis.x;
+			new Sub(globalThis);
+			if (globalThis.x !== 1) throw new Error("globalThis.x not defined");
+			delete globalThis.x;
+		}
+		true;
+	`
+	s, err := vm.ParseScript(t.Context(), "definefieldk.js", script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.Evaluate(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Type() != ekuma.TypeBoolean || !v.Bool() {
+		t.Errorf("result = %v, want true", v)
+	}
+}

@@ -22,7 +22,7 @@ var rawStoreCalls = map[string]map[string]int{
 	"SetNum":      {"agent.execFast": 16},
 	"SetInt":      {"agent.execFast": 8},
 	"SetLength":   {"agent.exec": 1, "agent.execFast": 15},
-	"SetShape":    {"agent.exec": 4, "agent.execFast": 2},
+	"SetShape":    {"agent.exec": 2, "agent.execFast": 2},
 	"SetSlot":     {"agent.execFast": 5},
 	"Nums":        {"agent.exec": 1, "agent.execFast": 16},
 	"Ints":        {"agent.exec": 1, "agent.execFast": 11},
@@ -38,7 +38,9 @@ var rawLoadMethods = []string{"BoxedElemCount", "BoxedElemRoom", "Elem", "ElemsS
 // unguardedUses are the operations of storage that skip the checks of the property operations,
 // with the functions outside storage that use them and how often they do.
 var unguardedUses = map[string]map[string]int{
-	"CacheEntry.AddTo": {},
+	"CacheEntry.AddTo": {
+		"agent.exec": 1,
+	},
 	"CacheEntry.OwnValue": {
 		"ExecutionContext.GetVCached": 1,
 		"agent.execQuiet":             1,
@@ -57,9 +59,7 @@ var unguardedUses = map[string]map[string]int{
 	"Object.AppendElem": {
 		"agent.exec": 2,
 	},
-	"Object.AppendSlot": {
-		"agent.exec": 2,
-	},
+	"Object.AppendSlot": {},
 	"Object.FreezeLength": {
 		"ExecutionContext.defineArrayLength": 1,
 		"agent.exec":                         1,
@@ -103,6 +103,7 @@ var unguardedUses = map[string]map[string]int{
 	},
 	"PropCache.AddTo": {
 		"ExecutionContext.definePublicField": 1,
+		"agent.exec":                         1,
 	},
 	"PropCache.RememberAbsent": {
 		"ExecutionContext.getNamed": 1,

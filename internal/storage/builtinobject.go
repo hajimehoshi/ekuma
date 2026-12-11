@@ -67,6 +67,7 @@ func NewGlobalObject(s *Shape, n int) *Object {
 	o := NewObject(s)
 	o.InitSlots(make([]Value, 0, n))
 	o.pinned = PinnedGlobalSlots
+	o.MakePrivate()
 	return o
 }
 

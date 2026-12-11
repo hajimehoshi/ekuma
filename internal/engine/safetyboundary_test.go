@@ -6,6 +6,7 @@ package engine_test
 import (
 	"go/ast"
 	"go/constant"
+	"go/token"
 	"go/types"
 	"maps"
 	"slices"
@@ -3341,6 +3342,338 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 			}
 			slices.Reverse(chain)
 			t.Errorf("context-free API %s reaches forbidden %s: %s", nameOf(root), forbidden[hit], strings.Join(chain, " > "))
+		}
+	}
+}
+
+// TestCompleteCacheMutations checks that individual fields of storage.CacheEntry and
+// storage.GlobalCache are never mutated piecemeal outside CacheEntry.SetInstanceShape
+// (which only updates holder and next on CacheOwn) and FuncProto.CorruptCaches, and that
+// every *CacheEntry / *GlobalCache dereference write assigns a complete composite literal.
+func TestCompleteCacheMutations(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+	cacheEntryType := prog.typ(t, "CacheEntry")
+	globalCacheType := prog.typ(t, "GlobalCache")
+
+	cacheFields := map[types.Object]string{}
+	addStructFields := func(named *types.Named, typeName string) {
+		st, ok := named.Underlying().(*types.Struct)
+		if !ok {
+			t.Fatalf("%s is not a struct", typeName)
+		}
+		for f := range st.Fields() {
+			cacheFields[f] = typeName + "." + f.Name()
+		}
+	}
+	addStructFields(cacheEntryType, "CacheEntry")
+	addStructFields(globalCacheType, "GlobalCache")
+
+	usedAllow := map[string]bool{}
+	for _, p := range prog.pkgs {
+		for _, file := range p.files {
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				owner := shortOwner(&p, fn)
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					switch n := n.(type) {
+					case *ast.IncDecStmt:
+						if sel, ok := ast.Unparen(n.X).(*ast.SelectorExpr); ok {
+							if what := cacheFields[used(p.info.Uses[sel.Sel])]; what != "" {
+								t.Errorf("%v: %s mutates %s via %s (must assign a complete struct literal)", p.fset.Position(sel.Pos()), owner, what, n.Tok)
+							}
+						}
+					case *ast.AssignStmt:
+						for i, lhs := range n.Lhs {
+							switch lhs := ast.Unparen(lhs).(type) {
+							case *ast.SelectorExpr:
+								what := cacheFields[used(p.info.Uses[lhs.Sel])]
+								if what == "" {
+									continue
+								}
+								switch owner {
+								case "storage.CacheEntry.SetInstanceShape":
+									if what == "CacheEntry.holder" || what == "CacheEntry.next" {
+										usedAllow[owner] = true
+										continue
+									}
+								case "storage.FuncProto.CorruptCaches":
+									usedAllow[owner] = true
+									continue
+								}
+								t.Errorf("%v: %s mutates %s directly (must assign a complete struct literal)", p.fset.Position(lhs.Pos()), owner, what)
+							case *ast.StarExpr:
+								typ := p.info.TypeOf(lhs)
+								if typ == nil || (!types.Identical(typ, cacheEntryType) && !types.Identical(typ, globalCacheType)) {
+									continue
+								}
+								if n.Tok != token.ASSIGN || i >= len(n.Rhs) {
+									t.Errorf("%v: %s writes *%s without a complete struct literal", p.fset.Position(lhs.Pos()), owner, typ)
+									continue
+								}
+								lit, ok := ast.Unparen(n.Rhs[i]).(*ast.CompositeLit)
+								if !ok || !types.Identical(p.info.TypeOf(lit), typ) {
+									t.Errorf("%v: %s writes *%s with %T instead of a complete struct literal", p.fset.Position(lhs.Pos()), owner, typ, n.Rhs[i])
+								}
+							}
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+
+	for _, name := range []string{"storage.CacheEntry.SetInstanceShape", "storage.FuncProto.CorruptCaches"} {
+		if !usedAllow[name] {
+			t.Errorf("%s needs no cache-mutation allowlist entry", name)
+		}
+	}
+}
+
+// TestBytecodeInstrRewriteBoundary checks that non-test code in internal/compiler and
+// internal/bytecode never mutates bytecode.Instr.Op directly, requiring whole-struct
+// replacement so Flags, FuseNext, and FuseCompound cannot be left stale.
+func TestBytecodeInstrRewriteBoundary(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+	var instrOpField *types.Var
+	for _, p := range prog.pkgs {
+		if p.path != modulePath+"/internal/bytecode" {
+			continue
+		}
+		obj := p.pkg.Scope().Lookup("Instr")
+		if obj == nil {
+			t.Fatal("bytecode.Instr not found")
+		}
+		st, ok := obj.Type().Underlying().(*types.Struct)
+		if !ok {
+			t.Fatal("bytecode.Instr is not a struct")
+		}
+		for f := range st.Fields() {
+			if f.Name() == "Op" {
+				instrOpField = f
+				break
+			}
+		}
+	}
+	if instrOpField == nil {
+		t.Fatal("bytecode.Instr.Op not found")
+	}
+
+	for _, p := range prog.pkgs {
+		if p.path != modulePath+"/internal/compiler" && p.path != modulePath+"/internal/bytecode" {
+			continue
+		}
+		for _, file := range p.files {
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				owner := shortOwner(&p, fn)
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					as, ok := n.(*ast.AssignStmt)
+					if !ok {
+						return true
+					}
+					for _, lhs := range as.Lhs {
+						sel, ok := ast.Unparen(lhs).(*ast.SelectorExpr)
+						if !ok {
+							continue
+						}
+						if used(p.info.Uses[sel.Sel]) == instrOpField {
+							t.Errorf("%v: %s mutates bytecode.Instr.Op directly (must replace whole bytecode.Instr via rewriteInstr)", p.fset.Position(sel.Pos()), owner)
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+}
+
+// TestObjectFlagShapeBoundary checks that mutations to storage.Object's flags and pinned
+// fields stay confined to an explicit allowlist of internal/storage constructors and
+// transition helpers, with tight per-flag allowlists for ObjIsProto, ObjNotExtensible,
+// and PinnedGlobalSlots.
+func TestObjectFlagShapeBoundary(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+	flagsField := prog.field(t, "Object", "flags")
+	pinnedField := prog.field(t, "Object", "pinned")
+
+	var storagePkg *types.Package
+	for _, p := range prog.pkgs {
+		if p.path == storagePath {
+			storagePkg = p.pkg
+			break
+		}
+	}
+	if storagePkg == nil {
+		t.Fatal("internal/storage package not found")
+	}
+	lookupConst := func(name string) types.Object {
+		obj := storagePkg.Scope().Lookup(name)
+		if obj == nil {
+			t.Fatalf("storage.%s not found", name)
+		}
+		return obj
+	}
+	capabilityConsts := map[types.Object]string{
+		lookupConst("ObjIsProto"):        "ObjIsProto",
+		lookupConst("ObjNotExtensible"):  "ObjNotExtensible",
+		lookupConst("PinnedGlobalSlots"): "PinnedGlobalSlots",
+	}
+	capabilityAllow := map[string]map[string]bool{
+		"ObjIsProto": {
+			"storage.Space.markPrototype": true,
+		},
+		"ObjNotExtensible": {
+			"storage.Object.MakeNonExtensible":   true,
+			"storage.Object.SealOrFreezePlain":   true,
+			"storage.RealmPart.NewTemplateArray": true,
+		},
+		"PinnedGlobalSlots": {
+			"storage.NewGlobalObject": true,
+		},
+	}
+
+	allow := map[string]bool{
+		"storage.NewClosure":                                true,
+		"storage.NewGlobalObject":                           true,
+		"storage.NewInstance":                               true,
+		"storage.NewObjectLit":                              true,
+		"storage.NewObjectWithStorage":                      true,
+		"storage.NewSimpleInstance":                         true,
+		"storage.NewTailObjectWithStorage":                  true,
+		"storage.Object.ExtendExclusive":                    true,
+		"storage.Object.ExtendExclusiveJoined":              true,
+		"storage.Object.ExtendHeadExclusive":                true,
+		"storage.Object.ExtendHeadExclusiveJoined":          true,
+		"storage.Object.FreezeLength":                       true,
+		"storage.Object.MakeNonExtensible":                  true,
+		"storage.Object.MarkExclusive":                      true,
+		"storage.Object.MoveElemsTo":                        true,
+		"storage.Object.SealOrFreezePlain":                  true,
+		"storage.Object.Share":                              true,
+		"storage.Object.StartMaterialized":                  true,
+		"storage.Object.Unreverse":                          true,
+		"storage.Object.appendNum":                          true,
+		"storage.Object.classifyASCII":                      true,
+		"storage.Object.copySharedElems":                    true,
+		"storage.Object.extendExclusive":                    true,
+		"storage.Object.initCombinedElemsAndSlots":          true,
+		"storage.Object.leaveElems":                         true,
+		"storage.Object.leaveSlots":                         true,
+		"storage.Object.newTail":                            true,
+		"storage.Object.packInts":                           true,
+		"storage.Object.packNums":                           true,
+		"storage.Object.setBoxedElems":                      true,
+		"storage.Object.setSharedNums":                      true,
+		"storage.Object.widenIntsToNums":                    true,
+		"storage.Poller.reallocElems":                       true,
+		"storage.PropertyObject.InitExotic":                 true,
+		"storage.PropertyObject.InitFunction":               true,
+		"storage.PropertyObject.InitMaterializedFunction":   true,
+		"storage.RealmPart.AddIndex":                        true,
+		"storage.RealmPart.AddMappedElement":                true,
+		"storage.RealmPart.CloneOrdinaryObject":             true,
+		"storage.RealmPart.ExtendTailASCII":                 true,
+		"storage.RealmPart.Materialize":                     true,
+		"storage.RealmPart.NewArgumentsObject":              true,
+		"storage.RealmPart.NewArrayWithRoom":                true,
+		"storage.RealmPart.NewBuilderString":                true,
+		"storage.RealmPart.NewMatchResultStorage":           true,
+		"storage.RealmPart.NewObjectFromPropertiesUnpolled": true,
+		"storage.RealmPart.NewOrdinaryObjectWithTailRoom":   true,
+		"storage.RealmPart.NewOwnedASCIIString":             true,
+		"storage.RealmPart.NewOwnedString":                  true,
+		"storage.RealmPart.NewStringBuilder":                true,
+		"storage.RealmPart.NewTemplateArray":                true,
+		"storage.RealmPart.ReplaceOwn":                      true,
+		"storage.RealmPart.ShiftSparseElements":             true,
+		"storage.RealmPart.SliceString":                     true,
+		"storage.RealmPart.Substring":                       true,
+		"storage.RealmPart.densify":                         true,
+		"storage.RealmPart.sparsifyElems":                   true,
+		"storage.RealmPart.substringASCII":                  true,
+		"storage.Shape.checkExtraSlots":                     true,
+		"storage.Space.EndLazy":                             true,
+		"storage.Space.EndLazyPrototype":                    true,
+		"storage.Space.InitMissHolder":                      true,
+		"storage.Space.MarkLazyPrototype":                   true,
+		"storage.Space.markPrototype":                       true,
+		"storage.Value.AccumulateBigInt":                    true,
+		"storage.promoteReverseFill":                        true,
+		"storage.stringTable.add":                           true,
+	}
+	usedAllow := map[string]bool{}
+	usedCap := map[string]map[string]bool{}
+
+	for _, p := range prog.pkgs {
+		for _, file := range p.files {
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				owner := shortOwner(&p, fn)
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					as, ok := n.(*ast.AssignStmt)
+					if !ok {
+						return true
+					}
+					for i, lhs := range as.Lhs {
+						sel, ok := ast.Unparen(lhs).(*ast.SelectorExpr)
+						if !ok {
+							continue
+						}
+						obj := used(p.info.Uses[sel.Sel])
+						if obj != flagsField && obj != pinnedField {
+							continue
+						}
+						if allow[owner] {
+							usedAllow[owner] = true
+						} else {
+							t.Errorf("%v: %s mutates Object.%s outside the storage flag/pinned boundary allowlist", p.fset.Position(sel.Pos()), owner, sel.Sel.Name)
+						}
+						if i < len(as.Rhs) {
+							ast.Inspect(as.Rhs[i], func(rn ast.Node) bool {
+								id, ok := rn.(*ast.Ident)
+								if !ok {
+									return true
+								}
+								if capName := capabilityConsts[used(p.info.Uses[id])]; capName != "" {
+									if capabilityAllow[capName][owner] {
+										if usedCap[capName] == nil {
+											usedCap[capName] = map[string]bool{}
+										}
+										usedCap[capName][owner] = true
+									} else {
+										t.Errorf("%v: %s mutates Object.%s with %s outside its allowlist", p.fset.Position(id.Pos()), owner, sel.Sel.Name, capName)
+									}
+								}
+								return true
+							})
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(allow)) {
+		if !usedAllow[name] {
+			t.Errorf("%s needs no Object.flags/pinned allowlist entry", name)
+		}
+	}
+	for _, capName := range slices.Sorted(maps.Keys(capabilityAllow)) {
+		for _, owner := range slices.Sorted(maps.Keys(capabilityAllow[capName])) {
+			if !usedCap[capName][owner] {
+				t.Errorf("%s needs no %s allowlist entry", owner, capName)
+			}
 		}
 	}
 }

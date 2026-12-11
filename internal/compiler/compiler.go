@@ -847,7 +847,7 @@ func (f *fn) finish() *bytecode.Func {
 				(second.Op == bytecode.OpAddK || second.Op == bytecode.OpInc || second.Op == bytecode.OpDec) && second.B == first.A) &&
 			second.A != first.B && first.A != first.B &&
 			(third.Op == bytecode.OpSetProp || third.Op == bytecode.OpSetPropStrict) && third.A == first.B && third.C == second.A {
-			first.Op = bytecode.OpGetPropAdd
+			rewriteInstr(first, bytecode.OpGetPropAdd, first.A, first.B, first.C, 0)
 		}
 	}
 
@@ -913,6 +913,16 @@ func (f *fn) finish() *bytecode.Func {
 	return b
 }
 
+func rewriteInstr(in *bytecode.Instr, op bytecode.Opcode, a, b, c int32, flags bytecode.InstrFlags) {
+	*in = bytecode.Instr{
+		Op:    op,
+		Flags: flags,
+		A:     a,
+		B:     b,
+		C:     c,
+	}
+}
+
 func (f *fn) emit(op bytecode.Opcode, a, b, c int32) int {
 	f.f.Code = append(f.f.Code, bytecode.Instr{
 		Op: op,
@@ -929,7 +939,7 @@ func (f *fn) emitGetProp(dst, obj, site int32) {
 	// both. A jump to the new instruction still runs it on its own.
 	if n := len(f.f.Code); n > 0 {
 		if p := &f.f.Code[n-1]; p.Op == bytecode.OpGetProp && p.A == obj {
-			p.Op = bytecode.OpGetPropChain
+			rewriteInstr(p, bytecode.OpGetPropChain, p.A, p.B, p.C, 0)
 		}
 	}
 	f.emit(bytecode.OpGetProp, dst, obj, site)
@@ -943,12 +953,13 @@ func (f *fn) emitGetIndex(dst, obj, key int32, discardKey bool) {
 	if n := len(f.f.Code); n > 0 {
 		switch p := &f.f.Code[n-1]; {
 		case p.Op == bytecode.OpInc && p.A == key:
-			p.Op = bytecode.OpIncGetIndex
+			rewriteInstr(p, bytecode.OpIncGetIndex, p.A, p.B, p.C, 0)
 		case p.Op == bytecode.OpPostInc && p.A == key && p.B != key:
-			p.Op = bytecode.OpPostIncGetIndex
+			var flags bytecode.InstrFlags
 			if discardKey {
-				p.Flags |= bytecode.FlagDiscard
+				flags = bytecode.FlagDiscard
 			}
+			rewriteInstr(p, bytecode.OpPostIncGetIndex, p.A, p.B, p.C, flags)
 		}
 	}
 	f.emit(bytecode.OpGetIndex, dst, obj, key)

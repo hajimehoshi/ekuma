@@ -119,8 +119,8 @@ func TestReadNamedSlotClearsUnusedFields(t *testing.T) {
 	)
 
 	var c storage.PropCache
-	// Seed c.first with an inherited setter entry (populates holder) and a next shape.
-	c.SetSetter(proto.Shape(), proto, r.Space.ProtoEpoch())
+	// Seed c.first with a CacheOwn entry augmented with holder and next via SetInstanceShape.
+	c.SetOwn(proto.Shape(), 3)
 	c.SetInstanceShape(proto, own.Shape())
 
 	l := r.Lookup(own, keyX)
@@ -137,4 +137,158 @@ func TestReadNamedSlotClearsUnusedFields(t *testing.T) {
 	if c.First().Next() != nil {
 		t.Errorf("CacheOwn entry retained stale next %p", c.First().Next())
 	}
+}
+
+func TestCacheSettersClearUnusedFields(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	emptyShape := r.NewObjectFromProperties(nil, nil).Shape()
+	r.Space.InitMissHolder(emptyShape)
+	keyX := r.Intern("x")
+	keyY := r.Intern("y")
+	objA := r.NewObjectFromProperties(
+		[]storage.PropKey{storage.NamedKey(keyX)},
+		[]storage.Value{storage.Number(1)},
+	)
+	objB := r.NewObjectFromProperties(
+		[]storage.PropKey{storage.NamedKey(keyY)},
+		[]storage.Value{storage.Number(2)},
+	)
+	dummyVal := storage.Number(99)
+
+	makeDirty := func() storage.CacheEntry {
+		var e storage.CacheEntry
+		e.SetOwn(objA.Shape(), 7)
+		e.SetInstanceShape(objA, objB.Shape())
+		return e
+	}
+
+	t.Run("CacheEntrySetters", func(t *testing.T) {
+		epoch := r.Space.ProtoEpoch() + 5
+
+		e := makeDirty()
+		e.SetOwn(objB.Shape(), 2)
+		if e.Shape() != objB.Shape() || e.Kind() != storage.CacheOwn || e.Slot() != 2 ||
+			e.Holder() != nil || e.Next() != nil || e.Ref() != nil || e.Epoch() != 0 {
+			t.Errorf("SetOwn left stale fields: %+v", e)
+		}
+
+		e = makeDirty()
+		e.SetInheritedOwn(objB.Shape(), 3, epoch)
+		if e.Shape() != objB.Shape() || e.Kind() != storage.CacheOwn || e.Slot() != 3 || e.Epoch() != epoch ||
+			e.Holder() != nil || e.Next() != nil || e.Ref() != nil {
+			t.Errorf("SetInheritedOwn left stale fields: %+v", e)
+		}
+
+		e = makeDirty()
+		e.SetOwnGetter(objB.Shape(), 4)
+		if e.Shape() != objB.Shape() || e.Kind() != storage.CacheOwnGetter || e.Slot() != 4 ||
+			e.Holder() != nil || e.Next() != nil || e.Ref() != nil || e.Epoch() != 0 {
+			t.Errorf("SetOwnGetter left stale fields: %+v", e)
+		}
+
+		e = makeDirty()
+		e.SetProto(objB.Shape(), &dummyVal, epoch)
+		if e.Shape() != objB.Shape() || e.Kind() != storage.CacheProto || e.Ref() != &dummyVal || e.Epoch() != epoch ||
+			e.Holder() != nil || e.Next() != nil || e.Slot() != 0 {
+			t.Errorf("SetProto left stale fields: %+v", e)
+		}
+
+		e = makeDirty()
+		e.SetGetter(objB.Shape(), objB, epoch)
+		if e.Shape() != objB.Shape() || e.Kind() != storage.CacheGetter || e.Holder() != objB || e.Epoch() != epoch ||
+			e.Next() != nil || e.Ref() != nil || e.Slot() != 0 {
+			t.Errorf("SetGetter left stale fields: %+v", e)
+		}
+
+		e = makeDirty()
+		e.SetSetter(objB.Shape(), objB, epoch)
+		if e.Shape() != objB.Shape() || e.Kind() != storage.CacheSetter || e.Holder() != objB || e.Epoch() != epoch ||
+			e.Next() != nil || e.Ref() != nil || e.Slot() != 0 {
+			t.Errorf("SetSetter left stale fields: %+v", e)
+		}
+
+		e = makeDirty()
+		e.SetAdd(objA.Shape(), objB.Shape(), epoch)
+		if e.Shape() != objA.Shape() || e.Kind() != storage.CacheAdd || e.Next() != objB.Shape() || e.Epoch() != epoch ||
+			e.Holder() != nil || e.Ref() != nil || e.Slot() != 0 {
+			t.Errorf("SetAdd left stale fields: %+v", e)
+		}
+	})
+
+	t.Run("GlobalCache", func(t *testing.T) {
+		emptyShape := r.NewObjectFromProperties(nil, nil).Shape()
+		g := storage.NewGlobalObject(emptyShape, 4)
+		if !g.Shape().Private() {
+			t.Errorf("NewGlobalObject shape is not private")
+		}
+		r.Add(g, keyX, storage.Number(10), storage.FlagsData)
+		p, ok := g.Shape().Lookup(keyX)
+		if !ok {
+			t.Fatal("global property x missing")
+		}
+		var gc storage.GlobalCache
+		gc.Remember(g, g, p)
+		if gc.Holder() != g || gc.Shape() != g.Shape() || gc.Ref() == nil {
+			t.Errorf("Remember did not populate GlobalCache: holder=%p shape=%p ref=%p", gc.Holder(), gc.Shape(), gc.Ref())
+		}
+		gc.SetGlobal(g, g.Shape())
+		if gc.Holder() != g || gc.Shape() != g.Shape() || gc.Ref() != nil {
+			t.Errorf("SetGlobal retained stale ref=%p", gc.Ref())
+		}
+	})
+
+	t.Run("GetVWithoutCallAbsent", func(t *testing.T) {
+		var c storage.PropCache
+		c.SetOwn(objA.Shape(), 5)
+		c.SetInstanceShape(objA, objB.Shape())
+		val, ok := r.GetVWithoutCall(storage.ObjectValue(objB), keyX, &c)
+		if !ok || !val.IsUndefined() {
+			t.Errorf("GetVWithoutCall = (%v, %t), want (undefined, true)", val, ok)
+		}
+		e := c.First()
+		if e.Shape() != objB.Shape() || e.Kind() != storage.CacheProto || e.Ref() == nil ||
+			e.Holder() != nil || e.Next() != nil || e.Slot() != 0 {
+			t.Errorf("GetVWithoutCall absent entry retained stale fields: %+v", *e)
+		}
+	})
+
+	t.Run("OwnFunctionPrototypeSlot", func(t *testing.T) {
+		makeCtor := func(extraKey *storage.Object) *storage.Object {
+			emptyShape := r.NewObjectFromProperties(nil, nil).Shape()
+			ctor := storage.NewFunctionObject(emptyShape, &storage.Function{})
+			ctor.StartMaterialized(emptyShape)
+			if extraKey != nil {
+				r.Add(ctor, extraKey, storage.Number(1), storage.FlagsData)
+			}
+			r.Add(ctor, r.Key(storage.KeyPrototype), storage.ObjectValue(objA), storage.FlagsData)
+			return ctor
+		}
+		ctor1 := makeCtor(nil)
+		ctor2 := makeCtor(keyY)
+
+		var c storage.PropCache
+		c.SetOwn(objA.Shape(), 9)
+		c.SetInstanceShape(objA, objB.Shape())
+
+		if slot := r.OwnFunctionPrototypeSlot(ctor1, &c); slot == nil || slot.RawObject() != objA {
+			t.Fatalf("OwnFunctionPrototypeSlot(ctor1) = %v, want objA", slot)
+		}
+		if e := c.First(); e.Shape() != ctor1.Shape() || e.Kind() != storage.CacheOwn ||
+			e.Holder() != nil || e.Next() != nil || e.Ref() != nil {
+			t.Errorf("OwnFunctionPrototypeSlot(ctor1) retained stale fields: %+v", *e)
+		}
+		if c.Second().Shape() != objA.Shape() {
+			t.Errorf("OwnFunctionPrototypeSlot(ctor1) did not preserve previous entry in second")
+		}
+
+		if slot := r.OwnFunctionPrototypeSlot(ctor2, &c); slot == nil || slot.RawObject() != objA {
+			t.Fatalf("OwnFunctionPrototypeSlot(ctor2) = %v, want objA", slot)
+		}
+		if c.First().Shape() != ctor2.Shape() || c.Second().Shape() != ctor1.Shape() {
+			t.Errorf("OwnFunctionPrototypeSlot(ctor2) did not rotate ctor1 into second")
+		}
+		if e := c.First(); e.Holder() != nil || e.Next() != nil || e.Ref() != nil {
+			t.Errorf("OwnFunctionPrototypeSlot(ctor2) retained stale fields: %+v", *e)
+		}
+	})
 }

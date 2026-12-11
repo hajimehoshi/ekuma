@@ -415,42 +415,11 @@ func (v *validator) special(pc int, in Instr) error {
 		return v.errorf(pc, ErrValue, "unknown instruction flags %#x", uint8(in.Flags&^knownFlags))
 	}
 	code := v.f.Code
-	if in.Accumulate() && (in.Op != OpAdd || in.A != in.B) {
+	if in.Accumulate() && !canAccumulate(in) {
 		return v.errorf(pc, ErrValue, "accumulation requires an OpAdd with a == b")
 	}
-	if in.Discard() {
-		switch in.Op {
-		case OpCall, OpCallUndef, OpCallCall:
-			if in.A != in.B {
-				return v.errorf(pc, ErrValue, "discard requires an OpCall, OpCallUndef, or OpCallCall with a == b")
-			}
-		case OpPostIncGetIndex:
-			// Validated below to have a != b and a following OpGetIndex reading a.
-		case OpPostInc:
-			if !in.FuseCompound {
-				return v.errorf(pc, ErrValue, "discard on OpPostInc requires FuseCompound")
-			}
-		case OpGetIndex:
-			if pc+1 >= len(code) {
-				return v.errorf(pc, ErrValue, "discard on OpGetIndex requires a following consumer")
-			}
-			next := code[pc+1]
-			ok := next.Op == OpAdd && (next.B == in.A) != (next.C == in.A) ||
-				(next.Op == OpBitAndK || next.Op == OpShrK) && next.B == in.A
-			if !ok {
-				return v.errorf(pc, ErrValue, "discard on OpGetIndex requires a following OpAdd, OpBitAndK, or OpShrK reading a")
-			}
-		case OpShrK, OpShlK:
-			if pc+1 >= len(code) {
-				return v.errorf(pc, ErrValue, "discard on shift requires a following OpAdd")
-			}
-			next := code[pc+1]
-			if next.Op != OpAdd || (next.B == in.A) == (next.C == in.A) {
-				return v.errorf(pc, ErrValue, "discard on shift requires a following OpAdd reading a")
-			}
-		default:
-			return v.errorf(pc, ErrValue, "discard requires an OpCall, OpCallUndef, OpCallCall, OpPostIncGetIndex, fused OpPostInc, OpGetIndex, or shift")
-		}
+	if in.Discard() && !canDiscard(code, pc) {
+		return v.errorf(pc, ErrValue, "invalid discard flag on %s", in.Op)
 	}
 	if in.Flags&FlagUnrollIncGetIndex != 0 && (!in.FuseCompound || pc+8 >= len(code) || !canUnrollIncGetIndex(code[pc:pc+9])) {
 		return v.errorf(pc, ErrSequence, "unroll requires three non-aliasing OpIncGetIndex triples on the same array")

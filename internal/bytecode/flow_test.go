@@ -403,3 +403,112 @@ func TestFlowRegisterRangeOverflow(t *testing.T) {
 		t.Errorf("TrimClear = %d, want >= 5", got)
 	}
 }
+
+func TestMarkFusionsStripsInvalidFlagsAndValidates(t *testing.T) {
+	tests := []struct {
+		name      string
+		numRegs   int
+		code      []bytecode.Instr
+		wantFlags bytecode.InstrFlags
+	}{
+		{
+			name:    "OpCall_discard_mismatch",
+			numRegs: 4,
+			code: []bytecode.Instr{
+				{Op: bytecode.OpCall, A: 0, B: 1, C: 0, Flags: bytecode.FlagDiscard},
+				{Op: bytecode.OpReturn, A: 0},
+			},
+		},
+		{
+			name:    "OpCallUndef_discard_mismatch",
+			numRegs: 4,
+			code: []bytecode.Instr{
+				{Op: bytecode.OpCallUndef, A: 0, B: 1, C: 0, Flags: bytecode.FlagDiscard},
+				{Op: bytecode.OpReturn, A: 0},
+			},
+		},
+		{
+			name:    "OpCallCall_discard_mismatch",
+			numRegs: 4,
+			code: []bytecode.Instr{
+				{Op: bytecode.OpCallCall, A: 0, B: 1, C: 0, Flags: bytecode.FlagDiscard},
+				{Op: bytecode.OpReturn, A: 0},
+			},
+		},
+		{
+			name:    "OpGetIndex_discard_no_consumer",
+			numRegs: 4,
+			code: []bytecode.Instr{
+				{Op: bytecode.OpGetIndex, A: 2, B: 0, C: 1, Flags: bytecode.FlagDiscard},
+				{Op: bytecode.OpReturn, A: 2},
+			},
+		},
+		{
+			name:    "OpShrK_discard_no_add",
+			numRegs: 4,
+			code: []bytecode.Instr{
+				{Op: bytecode.OpShrK, A: 2, B: 0, C: 1, Flags: bytecode.FlagDiscard},
+				{Op: bytecode.OpReturn, A: 2},
+			},
+		},
+		{
+			name:    "OpShlK_discard_both_same_operand",
+			numRegs: 4,
+			code: []bytecode.Instr{
+				{Op: bytecode.OpShlK, A: 2, B: 0, C: 1, Flags: bytecode.FlagDiscard},
+				{Op: bytecode.OpAdd, A: 3, B: 2, C: 2},
+				{Op: bytecode.OpReturn, A: 3},
+			},
+		},
+		{
+			name:    "OpMove_discard_unsupported",
+			numRegs: 3,
+			code: []bytecode.Instr{
+				{Op: bytecode.OpMove, A: 1, B: 0, Flags: bytecode.FlagDiscard},
+				{Op: bytecode.OpReturn, A: 1},
+			},
+		},
+		{
+			name:    "OpAdd_accumulate_mismatch",
+			numRegs: 4,
+			code: []bytecode.Instr{
+				{Op: bytecode.OpAdd, A: 2, B: 0, C: 1, Flags: bytecode.FlagAccumulate},
+				{Op: bytecode.OpReturn, A: 2},
+			},
+		},
+		{
+			name:    "OpSub_accumulate_unsupported",
+			numRegs: 4,
+			code: []bytecode.Instr{
+				{Op: bytecode.OpSub, A: 0, B: 0, C: 1, Flags: bytecode.FlagAccumulate},
+				{Op: bytecode.OpReturn, A: 0},
+			},
+		},
+		{
+			name:    "OpPostIncGetIndex_discard_kept_when_valid",
+			numRegs: 4,
+			code: []bytecode.Instr{
+				{Op: bytecode.OpPostIncGetIndex, A: 2, B: 1, Flags: bytecode.FlagDiscard},
+				{Op: bytecode.OpGetIndex, A: 3, B: 0, C: 2},
+				{Op: bytecode.OpReturn, A: 3},
+			},
+			wantFlags: bytecode.FlagDiscard,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &bytecode.Func{
+				NumRegs: tc.numRegs,
+				Code:    tc.code,
+			}
+			f.MarkFusions()
+			if got := f.Code[0].Flags; got != tc.wantFlags {
+				t.Errorf("Code[0].Flags = %#x, want %#x", uint8(got), uint8(tc.wantFlags))
+			}
+			if err := f.Validate(); err != nil {
+				t.Errorf("Validate() = %v, want nil", err)
+			}
+		})
+	}
+}

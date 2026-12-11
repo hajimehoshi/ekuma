@@ -536,7 +536,7 @@ func (f *fn) markMulAdd(mark, left, right int32) {
 	if p := &f.f.Code[len(f.f.Code)-1]; p.A >= mark && (p.A == left || p.A == right) {
 		switch p.Op {
 		case bytecode.OpMul:
-			p.Op = bytecode.OpMulAdd
+			rewriteInstr(p, bytecode.OpMulAdd, p.A, p.B, p.C, 0)
 		case bytecode.OpGetIndex, bytecode.OpShrK, bytecode.OpShlK:
 			p.Flags |= bytecode.FlagDiscard
 		}
@@ -549,7 +549,7 @@ func (f *fn) markMulSub(mark, left, right int32) {
 	}
 	// Only a right operand allocated by this expression can be dead after the sub.
 	if p := &f.f.Code[len(f.f.Code)-1]; p.Op == bytecode.OpMul && p.A >= mark && p.A == right {
-		p.Op = bytecode.OpMulSub
+		rewriteInstr(p, bytecode.OpMulSub, p.A, p.B, p.C, 0)
 	}
 }
 

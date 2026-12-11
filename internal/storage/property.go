@@ -312,11 +312,7 @@ func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val
 		// keeps the shape, so the cache of an own accessor remembers its slot, not its getter.
 		if c != nil && holder == start {
 			displaced = c.Keep(start.shape)
-			c.first = CacheEntry{
-				shape: start.shape,
-				kind:  CacheOwnGetter,
-				slot:  p.slot,
-			}
+			c.SetOwnGetter(start.shape, p.slot)
 		}
 		g := holder.AccessorAt(p.slot).getter
 		if g == nil {
@@ -324,26 +320,16 @@ func (sp *Space) ReadNamedSlot(start, holder *Object, p Prop, c *PropCache) (val
 		}
 		if c != nil && holder != start {
 			displaced = c.Keep(start.shape)
-			c.first = CacheEntry{
-				holder: g,
-			}
-			c.SetInherited(start.shape, CacheGetter, sp.protoEpoch)
+			c.SetGetter(start.shape, g, sp.protoEpoch)
 		}
 		return Undefined, g, displaced
 	}
 	if c != nil {
 		displaced = c.Keep(start.shape)
 		if holder == start {
-			c.first = CacheEntry{
-				shape: start.shape,
-				kind:  CacheOwn,
-				slot:  p.slot,
-			}
+			c.SetOwn(start.shape, p.slot)
 		} else {
-			c.first = CacheEntry{
-				ref: holder.slotAt(int(p.slot)),
-			}
-			c.SetInherited(start.shape, CacheProto, sp.protoEpoch)
+			c.SetProto(start.shape, holder.slotAt(int(p.slot)), sp.protoEpoch)
 		}
 	}
 	return val, nil, displaced
@@ -362,33 +348,21 @@ func (sp *Space) RefillNamedSlot(start, holder *Object, p Prop, c *PropCache, ro
 	}
 	if p.flags&FlagAccessor != 0 {
 		if holder == start {
-			c.first = CacheEntry{
-				shape: start.shape,
-				kind:  CacheOwnGetter,
-				slot:  p.slot,
-			}
+			c.SetOwnGetter(start.shape, p.slot)
 		}
 		g := holder.AccessorAt(p.slot).getter
 		if g == nil {
 			return Undefined, nil
 		}
 		if holder != start {
-			c.first = CacheEntry{}
-			c.SetInherited(start.shape, CacheGetter, sp.protoEpoch)
-			c.first.holder = g
+			c.SetGetter(start.shape, g, sp.protoEpoch)
 		}
 		return Undefined, g
 	}
 	if holder == start {
-		c.first = CacheEntry{
-			shape: start.shape,
-			kind:  CacheOwn,
-			slot:  p.slot,
-		}
+		c.SetOwn(start.shape, p.slot)
 	} else {
-		c.first = CacheEntry{}
-		c.SetInherited(start.shape, CacheProto, sp.protoEpoch)
-		c.first.ref = holder.slotAt(int(p.slot))
+		c.SetProto(start.shape, holder.slotAt(int(p.slot)), sp.protoEpoch)
 	}
 	return val, nil
 }
@@ -769,9 +743,7 @@ func (r *RealmPart) GetVWithoutCall(v Value, key *Object, c *PropCache) (val Val
 	case LookupAbsent, LookupNumericMiss:
 		if c != nil {
 			// Both misses are stable for this shape and prototype epoch.
-			c.Keep(start.shape)
-			c.SetInherited(start.shape, CacheProto, r.protoEpoch)
-			c.first.ref = r.missHolder.slotAt(0)
+			c.RememberAbsent(r.Space, start.shape)
 		}
 		return Undefined, true
 	case LookupLength:

@@ -3021,7 +3021,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpDefineFieldK:
 			o := regs[i.A].RawObject()
-			if c := &fp.Caches()[i.B]; o.Shape() == c.Shape() && c.Kind() == storage.CacheAdd && o.Kind() != storage.KindArray {
+			if c := &fp.Caches()[i.B]; o.Shape() == c.Shape() && c.Kind() == storage.CacheAdd && o.Kind() != storage.KindArray && o.IsPlainFieldTarget() {
 				if n := o.Raw().SlotCount(); n < o.Raw().SlotRoom() {
 					if validateExec {
 						ag.active.checkDefineHit(fp, pc-1, o, fp.Keys()[i.B], c.Next())
@@ -4512,8 +4512,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 							if validateExec {
 								ag.active.checkAddHit(fp, pc-1, o, fp.Keys()[i.B], e.Next())
 							}
-							o.AppendSlot(regs[i.C])
-							o.Raw().SetShape(e.Next())
+							e.AddTo(o, regs[i.C])
 							continue
 						}
 					case storage.CacheSetter:
@@ -5968,12 +5967,11 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpDefineFieldK:
 			o := regs[i.A].RawObject()
 			c := &fp.Caches()[i.B]
-			if o.Shape() == c.Shape() && c.Kind() == storage.CacheAdd {
+			if o.IsPlainFieldTarget() && o.Shape() == c.Shape() && c.Kind() == storage.CacheAdd {
 				if validateExec {
 					ag.active.checkDefineHit(fp, pc-1, o, fp.Keys()[i.B], c.Next())
 				}
-				o.AppendSlot(regs[i.C])
-				o.Raw().SetShape(c.Next())
+				c.AddTo(o, regs[i.C])
 				continue
 			}
 			ag.frames[len(ag.frames)-1].pc = pc

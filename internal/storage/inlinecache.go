@@ -51,24 +51,57 @@ func (e *CacheEntry) Ref() *Value     { return e.ref }
 
 // SetOwn records an own property at slot for shape s.
 func (e *CacheEntry) SetOwn(s *Shape, slot int32) {
-	e.shape = s
-	e.kind = CacheOwn
-	e.slot = slot
+	*e = CacheEntry{
+		shape: s,
+		kind:  CacheOwn,
+		slot:  slot,
+	}
 }
 
-// SetAdd records a property addition from shape old to shape next at epoch.
-func (e *CacheEntry) SetAdd(old, next *Shape, epoch uint32) {
-	e.shape = old
-	e.kind = CacheAdd
-	e.next = next
-	e.epoch = epoch
+// SetInheritedOwn records an own property at slot for shape s that also depends on
+// prototype-chain invariants at epoch.
+func (e *CacheEntry) SetInheritedOwn(s *Shape, slot int32, epoch uint32) {
+	*e = CacheEntry{
+		shape: s,
+		kind:  CacheOwn,
+		slot:  slot,
+		epoch: epoch,
+	}
+	if s.private {
+		s.renewOnAdd = true
+	}
 }
 
-// SetInherited records a lookup that depends on the receiver having no own property of that name.
-func (e *CacheEntry) SetInherited(s *Shape, kind uint8, epoch uint32) {
-	e.shape = s
-	e.kind = kind
-	e.epoch = epoch
+// SetOwnGetter records an own accessor property at slot for shape s.
+func (e *CacheEntry) SetOwnGetter(s *Shape, slot int32) {
+	*e = CacheEntry{
+		shape: s,
+		kind:  CacheOwnGetter,
+		slot:  slot,
+	}
+}
+
+// SetProto records an inherited data slot or cached miss ref for shape s at epoch.
+func (e *CacheEntry) SetProto(s *Shape, ref *Value, epoch uint32) {
+	*e = CacheEntry{
+		shape: s,
+		kind:  CacheProto,
+		epoch: epoch,
+		ref:   ref,
+	}
+	if s.private {
+		s.renewOnAdd = true
+	}
+}
+
+// SetGetter records an inherited getter for shape s at epoch.
+func (e *CacheEntry) SetGetter(s *Shape, getter *Object, epoch uint32) {
+	*e = CacheEntry{
+		shape:  s,
+		kind:   CacheGetter,
+		holder: getter,
+		epoch:  epoch,
+	}
 	if s.private {
 		s.renewOnAdd = true
 	}
@@ -76,12 +109,32 @@ func (e *CacheEntry) SetInherited(s *Shape, kind uint8, epoch uint32) {
 
 // SetSetter records an inherited setter for shape s at epoch.
 func (e *CacheEntry) SetSetter(s *Shape, setter *Object, epoch uint32) {
-	e.SetInherited(s, CacheSetter, epoch)
-	e.holder = setter
+	*e = CacheEntry{
+		shape:  s,
+		kind:   CacheSetter,
+		holder: setter,
+		epoch:  epoch,
+	}
+	if s.private {
+		s.renewOnAdd = true
+	}
+}
+
+// SetAdd records a property addition from shape old to shape next at epoch.
+func (e *CacheEntry) SetAdd(old, next *Shape, epoch uint32) {
+	*e = CacheEntry{
+		shape: old,
+		kind:  CacheAdd,
+		epoch: epoch,
+		next:  next,
+	}
 }
 
 // SetInstanceShape records the prototype and initial instance shape on an own-prototype cache entry.
 func (e *CacheEntry) SetInstanceShape(proto *Object, next *Shape) {
+	if ValidateExec && e.kind != CacheOwn {
+		panic("storage: SetInstanceShape on non-CacheOwn entry")
+	}
 	e.holder = proto
 	e.next = next
 }
@@ -105,14 +158,21 @@ func (c *PropCache) Epoch() uint32   { return c.first.epoch }
 func (c *PropCache) Next() *Shape    { return c.first.next }
 func (c *PropCache) Ref() *Value     { return c.first.ref }
 
-func (c *PropCache) SetOwn(s *Shape, slot int32)           { c.first.SetOwn(s, slot) }
-func (c *PropCache) SetAdd(old, next *Shape, epoch uint32) { c.first.SetAdd(old, next, epoch) }
-func (c *PropCache) SetInherited(s *Shape, kind uint8, epoch uint32) {
-	c.first.SetInherited(s, kind, epoch)
+func (c *PropCache) SetOwn(s *Shape, slot int32) { c.first.SetOwn(s, slot) }
+func (c *PropCache) SetInheritedOwn(s *Shape, slot int32, epoch uint32) {
+	c.first.SetInheritedOwn(s, slot, epoch)
+}
+func (c *PropCache) SetOwnGetter(s *Shape, slot int32) { c.first.SetOwnGetter(s, slot) }
+func (c *PropCache) SetProto(s *Shape, ref *Value, epoch uint32) {
+	c.first.SetProto(s, ref, epoch)
+}
+func (c *PropCache) SetGetter(s *Shape, getter *Object, epoch uint32) {
+	c.first.SetGetter(s, getter, epoch)
 }
 func (c *PropCache) SetSetter(s *Shape, setter *Object, epoch uint32) {
 	c.first.SetSetter(s, setter, epoch)
 }
+func (c *PropCache) SetAdd(old, next *Shape, epoch uint32) { c.first.SetAdd(old, next, epoch) }
 func (c *PropCache) SetInstanceShape(proto *Object, next *Shape) {
 	c.first.SetInstanceShape(proto, next)
 }
@@ -231,8 +291,10 @@ func (c *GlobalCache) Holder() *Object { return c.holder }
 
 // SetGlobal records that the global binding exists on global with shape s.
 func (c *GlobalCache) SetGlobal(global *Object, s *Shape) {
-	c.holder = global
-	c.shape = s
+	*c = GlobalCache{
+		shape:  s,
+		holder: global,
+	}
 }
 
 // Keep saves the current entry before c is filled for shape. It reports whether this
@@ -315,18 +377,17 @@ func (e *CacheEntry) OwnValue(o *Object) Value {
 // RememberAbsent records that a receiver with the shape s has no property of the name.
 func (c *PropCache) RememberAbsent(sp *Space, s *Shape) {
 	c.Keep(s)
-	c.first = CacheEntry{
-		ref: sp.missHolder.slotAt(0),
-	}
-	c.first.SetInherited(s, CacheProto, sp.protoEpoch)
+	c.first.SetProto(s, sp.missHolder.slotAt(0), sp.protoEpoch)
 }
 
 // Remember records that a binding of the realm with the global object global is p of holder,
 // which is global or the global lexical bindings.
 func (c *GlobalCache) Remember(global, holder *Object, p Prop) {
-	c.holder = global
-	c.shape = global.shape
-	c.ref = holder.slotAt(int(p.slot))
+	*c = GlobalCache{
+		shape:  global.shape,
+		ref:    holder.slotAt(int(p.slot)),
+		holder: global,
+	}
 }
 
 // AddTo adds the property that e, an entry that adds one, remembers to o, whose shape is that of
