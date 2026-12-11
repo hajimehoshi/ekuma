@@ -93,6 +93,53 @@ run("A", () => {
 });`},
 			want: "A,B",
 		},
+		{
+			name: "queued async generator next calls",
+			srcs: []string{`
+var seen = [];
+var resolveFirst;
+async function* gen() {
+	seen.push("step1:" + current());
+	await new Promise(r => { resolveFirst = r; });
+	seen.push("after1:" + current());
+	yield 1;
+	seen.push("step2:" + current());
+	await 0;
+	seen.push("after2:" + current());
+	yield 2;
+}
+var g = gen();
+run("A", () => g.next());
+run("B", () => g.next());`, `
+run("C", () => resolveFirst());`},
+			want: "step1:A,after1:A,step2:B,after2:B",
+		},
+		{
+			name: "queued async generator return thenable while executing and draining",
+			srcs: []string{`
+var seen = [];
+var resolveFirst;
+async function* gen() {
+	await new Promise(r => { resolveFirst = r; });
+	yield 1;
+}
+var g = gen();
+run("A", () => g.next());
+run("B", () => g.return({
+	then(resolve) {
+		seen.push("retB:" + current());
+		resolve(2);
+	},
+}));
+run("C", () => g.return({
+	then(resolve) {
+		seen.push("retC:" + current());
+		resolve(3);
+	},
+}));`, `
+run("D", () => resolveFirst());`},
+			want: "retB:B,retC:C",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -73,6 +73,7 @@ type asyncGeneratorRequest struct {
 	mode       ResumeMode
 	value      storage.Value
 	capability *PromiseCapability
+	env        jobEnvelope
 }
 
 type asyncGeneratorState uint8
@@ -214,45 +215,59 @@ func (g *generator) underFrame(f func()) {
 func (g *generator) resumeAsync(caller *ExecutionContext, mode ResumeMode, v storage.Value) {
 	a := g.async
 	for {
-		var r storage.Value
-		var done bool
-		ok := caller.protect(func() {
-			r, done = g.resume(caller, mode, v)
+		var stopped bool
+		a.front().env.withContext(caller).enter(func(cx *ExecutionContext) {
+			var r storage.Value
+			var done bool
+			ok := cx.protect(func() {
+				r, done = g.resume(cx, mode, v)
+			})
+			if !ok || done {
+				if !ok {
+					r = cx.takeThrown()
+				}
+				// A resume refused at the depth limit consumes only the current request.
+				a.draining = g.state == genCompleted
+				g.completeAsyncStep(cx, r, !ok, true)
+				if a.draining {
+					g.drainAsyncQueue(cx)
+					stopped = true
+					return
+				}
+			} else if g.awaiting {
+				if g.tryAwait(r, reactionAwait) {
+					stopped = true
+					return
+				}
+				mode, v = ResumeThrow, cx.takeThrown()
+				return
+			} else {
+				// AsyncGeneratorYield: the generator stays executing while it settles the request.
+				g.awaiting = true
+				g.completeAsyncStep(g.bodyContext(), r, false, false)
+			}
+			if a.isEmpty() {
+				g.awaiting = false
+				stopped = true
+				return
+			}
+			next := a.front()
+			mode, v = next.mode, next.value
+			if mode == ResumeReturn {
+				// AsyncGeneratorUnwrapYieldResumption awaits the value to return.
+				var awaited bool
+				next.env.withContext(cx).enter(func(*ExecutionContext) {
+					awaited = g.tryAwait(v, reactionAwaitReturn)
+				})
+				if awaited {
+					stopped = true
+					return
+				}
+				mode, v = ResumeThrow, cx.takeThrown()
+			}
 		})
-		if !ok || done {
-			if !ok {
-				r = caller.takeThrown()
-			}
-			// A resume refused at the depth limit consumes only the current request.
-			a.draining = g.state == genCompleted
-			g.completeAsyncStep(caller, r, !ok, true)
-			if a.draining {
-				g.drainAsyncQueue(caller)
-				return
-			}
-		} else if g.awaiting {
-			if g.tryAwait(r, reactionAwait) {
-				return
-			}
-			mode, v = ResumeThrow, caller.takeThrown()
-			continue
-		} else {
-			// AsyncGeneratorYield: the generator stays executing while it settles the request.
-			g.awaiting = true
-			g.completeAsyncStep(g.bodyContext(), r, false, false)
-		}
-		if a.isEmpty() {
-			g.awaiting = false
+		if stopped {
 			return
-		}
-		next := a.front()
-		mode, v = next.mode, next.value
-		if mode == ResumeReturn {
-			// AsyncGeneratorUnwrapYieldResumption awaits the value to return.
-			if g.tryAwait(v, reactionAwaitReturn) {
-				return
-			}
-			mode, v = ResumeThrow, caller.takeThrown()
 		}
 	}
 }
@@ -273,15 +288,21 @@ func (g *generator) drainAsyncQueue(stepRealm *ExecutionContext) {
 	a := g.async
 	for !a.isEmpty() {
 		next := a.front()
-		switch next.mode {
-		case ResumeReturn:
-			if g.awaitAsyncReturn(stepRealm) {
-				return
+		var stopped bool
+		next.env.withContext(stepRealm).enter(func(cx *ExecutionContext) {
+			switch next.mode {
+			case ResumeReturn:
+				if g.awaitAsyncReturn(cx) {
+					stopped = true
+				}
+			case ResumeThrow:
+				g.completeAsyncStep(cx, next.value, true, true)
+			default:
+				g.completeAsyncStep(cx, storage.Undefined, false, true)
 			}
-		case ResumeThrow:
-			g.completeAsyncStep(stepRealm, next.value, true, true)
-		default:
-			g.completeAsyncStep(stepRealm, storage.Undefined, false, true)
+		})
+		if stopped {
+			return
 		}
 	}
 	a.draining = false
@@ -338,6 +359,7 @@ func (cx *ExecutionContext) ResumeAsyncGenerator(gen storage.Value, mode ResumeM
 		mode:       mode,
 		value:      v,
 		capability: c,
+		env:        cx.currentJobEnvelope(),
 	})
 	switch state {
 	case asyncGenSuspendedStart:
