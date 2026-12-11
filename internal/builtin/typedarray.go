@@ -1754,6 +1754,10 @@ func typedArraySubarray(cx *engine.ExecutionContext, this storage.Value, args []
 
 func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	o, _, n := validateTypedArray(cx, this, "%TypedArray%.prototype.toLocaleString")
+	if !cx.EnterLocaleJoin(o) {
+		return cx.NewString("")
+	}
+	defer cx.LeaveLocaleJoin()
 	overflow := n-1 > storage.MaxStringLength
 	b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
 	var length int64

@@ -247,3 +247,45 @@ func TestCrossRealmJoinCycleWithoutIntl(t *testing.T) {
 		t.Errorf("after interruption: got %q, want %q", got, want)
 	}
 }
+
+func TestTypedArrayToLocaleStringCycleWithoutIntl(t *testing.T) {
+	var vm ekuma.VM
+	v, err := runScript(&vm, `
+		const ta = new Uint8Array([1, 2]);
+		const orig = Number.prototype.toLocaleString;
+		let throwOnce = false;
+		Number.prototype.toLocaleString = function () {
+			if (throwOnce) {
+				throwOnce = false;
+				throw new Error("boom");
+			}
+			if (this.valueOf() === 1) {
+				return ta.toLocaleString();
+			}
+			return "two";
+		};
+		try {
+			const first = ta.toLocaleString();
+			throwOnce = true;
+			let threw = false;
+			try {
+				ta.toLocaleString();
+			} catch (e) {
+				threw = e.message === "boom";
+			}
+			if (!threw) {
+				throw new Error("expected throw");
+			}
+			const second = ta.toLocaleString();
+			first + "|" + second;
+		} finally {
+			Number.prototype.toLocaleString = orig;
+		}
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := v.String(), ",two|,two"; got != want {
+		t.Errorf("direct cyclic TypedArray.prototype.toLocaleString = %q, want %q", got, want)
+	}
+}
