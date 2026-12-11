@@ -784,30 +784,39 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 	return storage.RawObjectValue(c.promise)
 }
 
-// activeCycleRoot returns the lowest-dfsIndex reachable ancestor of m on its active
-// innerModuleEvaluation stack.
+// activeCycleRoot returns the module that the active innerModuleEvaluation of m visited first
+// among those of the strongly connected component of m, counting the requests that it has not
+// followed yet.
 func activeCycleRoot(m *Module) *Module {
 	if m.evalStack == nil {
 		return m
 	}
-	stack := *m.evalStack
-	target := m.dfsAncestorIndex
-	for {
-		var anc *Module
-		for _, s := range slices.Backward(stack) {
-			if s.dfsIndex == target {
-				anc = s
-				break
+	// Each module on the stack reaches the modules above it, so those that m reaches are in its
+	// component. The paths can pass through modules that the evaluation has not visited yet.
+	root := m
+	seen := map[*Module]bool{m: true}
+	work := []*Module{m}
+	for len(work) > 0 {
+		s := work[len(work)-1]
+		work = work[:len(work)-1]
+		for _, d := range s.evaluationList() {
+			if seen[d] || !d.isCyclic() {
+				continue
 			}
+			seen[d] = true
+			switch {
+			case d.status == moduleEvaluating && d.evalStack == m.evalStack:
+				if d.dfsIndex < root.dfsIndex {
+					root = d
+				}
+			case d.status == moduleLinked:
+			default:
+				continue
+			}
+			work = append(work, d)
 		}
-		if anc == nil {
-			return m
-		}
-		if anc.dfsAncestorIndex == target {
-			return anc
-		}
-		target = anc.dfsAncestorIndex
 	}
+	return root
 }
 
 // adoptTopLevelCapabilities moves any top-level capabilities from s onto the cycle root m

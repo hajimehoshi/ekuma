@@ -1014,6 +1014,52 @@ func TestModuleEvaluationError(t *testing.T) {
 	}
 }
 
+// TestReentrantEvaluateBeforeCycleIsClosed checks that evaluating a module of a cycle again while
+// it runs returns the promise of the cycle, even when the evaluation has not yet followed the
+// request that closes the cycle through the module where it started.
+func TestReentrantEvaluateBeforeCycleIsClosed(t *testing.T) {
+	var vm ekuma.VM
+	// root -> a -> b -> a and a -> c -> root are one cycle. b runs before a requests c.
+	l := newMemoryModules(&vm, map[string]string{
+		"root": `import "a";`,
+		"a":    `import "b"; import "c";`,
+		"b":    `import "a"; reenter();`,
+		"c":    `import "root";`,
+	})
+	var during ekuma.Value
+	if err := vm.Global().Set(t.Context(), "reenter", vm.FuncOf("reenter", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+		p, err := l.modules["b"].Evaluate(ctx)
+		if err != nil {
+			return nil, err
+		}
+		during = p
+		return nil, nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+	root, err := l.load(t.Context(), ekuma.ModuleRequest{Specifier: "root"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := root.Evaluate(t.Context())
+	if err != nil {
+		t.Fatalf("Evaluate: %v", err)
+	}
+	if st, r := p.PromiseState(); st != ekuma.PromiseFulfilled {
+		t.Fatalf("the evaluation is %v: %v", st, r)
+	}
+	after, err := l.modules["b"].Evaluate(t.Context())
+	if err != nil {
+		t.Fatalf("Evaluate: %v", err)
+	}
+	if !during.Equal(p) {
+		t.Errorf("Evaluate during the evaluation returned another promise than that of the cycle")
+	}
+	if !after.Equal(p) {
+		t.Errorf("Evaluate after the evaluation returned another promise than that of the cycle")
+	}
+}
+
 func TestDeferredModuleRejectionReporting(t *testing.T) {
 	var vm ekuma.VM
 	var reported []ekuma.Value
