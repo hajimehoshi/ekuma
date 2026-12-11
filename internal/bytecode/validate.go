@@ -391,15 +391,15 @@ func (v *validator) regs(pc int, in, x Instr, ops *Operands, r Regs) error {
 	if start == -1 && ops.kind(r.At) == OperandOptReg {
 		return nil
 	}
-	first := int(start) + r.Offset
-	n := r.Len
+	first := int64(start) + int64(r.Offset)
+	n := int64(r.Len)
 	switch {
 	case r.Len == RegsToEnd:
-		n = v.f.NumRegs - first
+		n = int64(v.f.NumRegs) - first
 	case r.Counted:
-		n += ops.count(in, x)
+		n += int64(ops.count(in, x))
 	}
-	if n < 0 || first < 0 || first+n > v.f.NumRegs {
+	if n < 0 || first < 0 || first+n > int64(v.f.NumRegs) {
 		return v.errorf(pc, ErrRegister, "%d registers from %d with %d registers", n, first, v.f.NumRegs)
 	}
 	return nil
