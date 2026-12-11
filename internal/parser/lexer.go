@@ -664,6 +664,9 @@ func (p *parser) scanUnicodeEscape() (rune, bool) {
 		var r rune
 		digits := 0
 		for pos < len(src) {
+			if digits > 0 && digits%pollBytes == 0 {
+				p.poll()
+			}
 			v := hexValue(src[pos])
 			if v < 0 {
 				break

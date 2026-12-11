@@ -3126,6 +3126,10 @@ func TestParsePollLargeTokensAndErrors(t *testing.T) {
 			src:  wtf8.String(`"` + strings.Repeat("a", big) + `\n` + strings.Repeat("b", big) + `";`),
 		},
 		{
+			name: "long unicode escape",
+			src:  wtf8.String(`"\u{` + strings.Repeat("0", big) + `41}";`),
+		},
+		{
 			name: "template with CR",
 			src:  wtf8.String("`" + strings.Repeat("\r", big) + "`;"),
 		},

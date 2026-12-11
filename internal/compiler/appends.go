@@ -847,7 +847,13 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 	}
 	s := &f.c.scratch.copies
 	s.innerHandlers, s.innerFinals, s.handlerNext = buildHandlerCovers(s.innerHandlers, s.innerFinals, s.handlerNext, handlers, len(code))
+	poll := f.c.poll
+	var steps int
 	for len(stack) > 0 {
+		steps++
+		if steps&1023 == 0 && poll != nil {
+			poll()
+		}
 		pc := int(stack[len(stack)-1])
 		stack = stack[:len(stack)-1]
 		inst := code[pc]

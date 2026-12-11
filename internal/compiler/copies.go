@@ -210,8 +210,12 @@ func (f *fn) promoteCopies() {
 // promoteCands does the work of promoteCopies for the candidates cands of f.
 func (f *fn) promoteCands(cands []copyCandidate) {
 	code := f.f.Code
+	poll := f.c.poll
 	first := -1
 	for pc := range code {
+		if pc&1023 == 1023 && poll != nil {
+			poll()
+		}
 		op := code[pc].Op
 		if op == bytecode.OpWith || op == bytecode.OpResolveName {
 			// A dynamic scope can reach the variables by name.
@@ -233,7 +237,7 @@ func (f *fn) promoteCands(cands []copyCandidate) {
 		clear(s.runs)
 		s.runs = s.runs[:0]
 	}()
-	open := s.settle(code, f.f.Handlers, cands, first)
+	open := s.settle(code, f.f.Handlers, cands, first, poll)
 	if open < 0 {
 		return
 	}
@@ -250,7 +254,7 @@ func (f *fn) promoteCands(cands []copyCandidate) {
 	clear(s.wanted)
 	s.innerHandlers, s.innerFinals, s.handlerNext = buildHandlerCovers(s.innerHandlers, s.innerFinals, s.handlerNext, f.f.Handlers, len(code))
 	for _, pc := range s.sites {
-		s.search(code, f.f.Handlers, cands, pc)
+		s.search(code, f.f.Handlers, cands, pc, poll)
 	}
 	f.promote(cands, s.opens, copyOpen)
 }
@@ -340,7 +344,7 @@ func (s *copyScratch) setCands(cands []copyCandidate, protos []*bytecode.Func) {
 // closure is at first. It decides the candidates that the order of the code decides, and
 // leaves open the others whose closure is created. settle returns the number of open
 // candidates, or -1 when a dynamic scope can reach the variables by name.
-func (s *copyScratch) settle(code []bytecode.Instr, handlers []bytecode.Handler, cands []copyCandidate, first int) int {
+func (s *copyScratch) settle(code []bytecode.Instr, handlers []bytecode.Handler, cands []copyCandidate, first int, poll func()) int {
 	writes := resize(s.writes, int(s.top)+1)
 	s.writes = writes
 	for r := range writes {
@@ -381,6 +385,9 @@ func (s *copyScratch) settle(code []bytecode.Instr, handlers []bytecode.Handler,
 		// The instructions that do not need the rest of the loop take the inner loop, which
 		// calls nothing.
 		for ; pc >= first; pc-- {
+			if pc&1023 == 0 && poll != nil {
+				poll()
+			}
 			in := &code[pc]
 			k := opScans[in.Op]
 			if k&scanEnd != 0 {
@@ -466,7 +473,7 @@ func (s *copyScratch) settle(code []bytecode.Instr, handlers []bytecode.Handler,
 // search decides the open candidates of the closure that the instruction at site of code
 // creates. A candidate is shared when an instruction that can run after the creation writes
 // its register. s.wanted must be zero, and search leaves it so.
-func (s *copyScratch) search(code []bytecode.Instr, handlers []bytecode.Handler, cands []copyCandidate, site int32) {
+func (s *copyScratch) search(code []bytecode.Instr, handlers []bytecode.Handler, cands []copyCandidate, site int32, poll func()) {
 	wanted := s.wanted
 	n := 0
 	for j := s.protoRuns[code[site].B]; j >= 0; j = s.runs[j].next {
@@ -493,7 +500,12 @@ func (s *copyScratch) search(code []bytecode.Instr, handlers []bytecode.Handler,
 		}
 	}
 	push(site)
+	var steps int
 	for n > 0 && len(stack) > 0 {
+		steps++
+		if steps&1023 == 0 && poll != nil {
+			poll()
+		}
 		pc := int(stack[len(stack)-1])
 		stack = stack[:len(stack)-1]
 		in := &code[pc]
