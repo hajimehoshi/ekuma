@@ -238,7 +238,6 @@ var nilPollAllowlist = map[string]string{
 	"intl/duration.Formatter.listParts":                "bounded duration fields (<= 10 units)",
 	"builtin/intl.sortCollationTypes":                  "bounded resolved CLDR available locale",
 	"builtin/intl.calendarsOf":                         "bounded resolved CLDR available locale",
-	"builtin/intl.pluralRulesData.resolvePlural":       "bounded formatted plural number",
 	"icutest.identicalOrder":                           "ICU conformance test harness",
 	"icutest.runOrderedCollation":                      "ICU conformance test harness",
 	"icutest.localeCollationSettings":                  "ICU conformance test harness",

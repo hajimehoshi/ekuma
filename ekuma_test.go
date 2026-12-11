@@ -4616,3 +4616,69 @@ func TestDefineFieldKFastPathBoundaries(t *testing.T) {
 		t.Errorf("result = %v, want true", v)
 	}
 }
+
+func TestIntlPluralRulesIMVAndPoll(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("IMV", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "plural-imv", `
+			const en = new Intl.PluralRules("en");
+			if (en.select(1n) !== "one") throw new Error("en.select(1n) = " + en.select(1n));
+			if (en.select(2n) !== "other") throw new Error("en.select(2n) = " + en.select(2n));
+			if (en.selectRange(1n, 2n) !== "other") throw new Error("en.selectRange(1n, 2n) = " + en.selectRange(1n, 2n));
+			if (en.selectRange(1n, 1n) !== "one") throw new Error("en.selectRange(1n, 1n) = " + en.selectRange(1n, 1n));
+
+			// > 2^53 integer string: 18014398509481985 ends in 5 -> "many" in ru (float64 rounds to ...4 -> "few").
+			const ru = new Intl.PluralRules("ru");
+			if (ru.select("18014398509481985") !== "many") {
+				throw new Error("ru.select(>2^53) = " + ru.select("18014398509481985"));
+			}
+			if (ru.select(18014398509481985n) !== "many") {
+				throw new Error("ru.select(BigInt >2^53) = " + ru.select(18014398509481985n));
+			}
+
+			// Sub-ULP fractional digit under directional rounding: ceil(1.00000000000000000001) -> 2 -> "other".
+			const ceilPR = new Intl.PluralRules("en", { roundingMode: "ceil", maximumFractionDigits: 0 });
+			if (ceilPR.select("1.00000000000000000001") !== "other") {
+				throw new Error("ceil select = " + ceilPR.select("1.00000000000000000001"));
+			}
+
+			// Distinct decimal string endpoints in selectRange must not collapse via float64 rounding.
+			const sl = new Intl.PluralRules("sl", { maximumFractionDigits: 20 });
+			if (sl.selectRange("1", "1.00000000000000000001") !== "few") {
+				throw new Error("sl selectRange = " + sl.selectRange("1", "1.00000000000000000001"));
+			}
+
+			// NaN and Infinity handling.
+			if (en.select(undefined) !== "other") throw new Error("select(undefined)");
+			if (en.select("Infinity") !== "other") throw new Error("select(Infinity)");
+			let threw = false;
+			try {
+				en.selectRange("NaN", 1);
+			} catch (e) {
+				threw = e instanceof RangeError;
+			}
+			if (!threw) throw new Error("selectRange(NaN, 1) must throw RangeError");
+		`); err != nil {
+			t.Errorf("IMV checks failed: %v", err)
+		}
+	})
+
+	t.Run("Poll", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup", `
+			var pr = new Intl.PluralRules("en");
+			var big = "1" + "0".repeat(200000);
+		`); err != nil {
+			t.Fatal(err)
+		}
+		var runErr error
+		polls, _ := ekuma.MeasureVMPoll(&vm, 2, func() {
+			_, runErr = runScript(ctx, &vm, "select", `pr.select(big);`)
+		})
+		if !errors.Is(runErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("pr.select(big) err = %v (polls=%d), want ErrPollBudgetExceeded", runErr, polls)
+		}
+	})
+}

@@ -27,12 +27,12 @@ type pluralRulesData struct {
 
 // resolvePlural implements ResolvePlural for n. It returns the plural category and the
 // uncapped formatted identity.
-func (pr *pluralRulesData) resolvePlural(n number.Decimal) (string, number.PluralIdentity) {
+func (pr *pluralRulesData) resolvePlural(n number.Decimal, poll func()) (string, number.PluralIdentity) {
 	if n.IsNaN() || n.IsInf() {
 		return "other", number.PluralIdentity{}
 	}
-	s, e, id := pr.pf.FormatWithIdentity(n)
-	return plural.SelectPolled(pr.dataLocale, pr.ordinal, s, e, nil), id
+	s, e, id := pr.pf.FormatWithIdentityPolled(n, poll)
+	return plural.SelectPolled(pr.dataLocale, pr.ordinal, s, e, poll), id
 }
 
 // newPluralRules implements the Intl.PluralRules constructor.
@@ -131,7 +131,8 @@ func pluralRulesResolvedOptions(cx *engine.ExecutionContext, this storage.Value,
 
 func pluralRulesSelect(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	pr := thisPluralRules(cx, this, "select")
-	c, _ := pr.resolvePlural(number.FromFloat(cx.ToNumber(arg(args, 0))))
+	n := toIntlMathematicalValue(cx, arg(args, 0))
+	c, _ := pr.resolvePlural(n, cx.Poll)
 	return cx.NewString(wtf8.String(c))
 }
 
@@ -141,13 +142,13 @@ func pluralRulesSelectRange(cx *engine.ExecutionContext, this storage.Value, arg
 	if start.IsUndefined() || end.IsUndefined() {
 		cx.ThrowTypeError("selectRange requires a start and an end")
 	}
-	x := number.FromFloat(cx.ToNumber(start))
-	y := number.FromFloat(cx.ToNumber(end))
+	x := toIntlMathematicalValue(cx, start)
+	y := toIntlMathematicalValue(cx, end)
 	if x.IsNaN() || y.IsNaN() {
 		cx.ThrowRangeError("the start or the end of a range is NaN")
 	}
-	xc, xid := pr.resolvePlural(x)
-	yc, yid := pr.resolvePlural(y)
+	xc, xid := pr.resolvePlural(x, cx.Poll)
+	yc, yid := pr.resolvePlural(y, cx.Poll)
 	// Per ECMA-402 ResolvePluralRange step 8, xp.[[FormattedString]] and yp.[[FormattedString]]
 	// come from FormatNumericToString without a sign, so opposite-sign endpoints with the same
 	// magnitude (e.g. -1 and 1, or -0 and 0) compare equal. V8/ICU4X compares signed values
