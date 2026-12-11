@@ -4311,3 +4311,50 @@ func TestInvokeWithThis(t *testing.T) {
 		t.Error("InvokeWithThis with canceled ctx called the function")
 	}
 }
+
+func TestURIChunkBoundarySurrogates(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	// unescape: escaped high surrogate (%uD800) ending 1 or 2 bytes before the 65536-byte
+	// chunk boundary, followed by an unescaped lone low surrogate (\uDC00) straddling the
+	// boundary, must merge into the canonical astral codepoint U+10000.
+	for _, offset := range []int{1, 2} {
+		v, err := runScript(ctx, &vm, "unescape_boundary.js", fmt.Sprintf(`(() => {
+			const pad = "a".repeat(65536 - 6 - %d);
+			const s = unescape(pad + "%%uD800" + "\uDC00" + "z");
+			return [
+				s.length === pad.length + 3,
+				s.codePointAt(pad.length) === 0x10000,
+				s.slice(pad.length) === "\u{10000}z",
+				encodeURIComponent(s.slice(pad.length)) === "%%F0%%90%%80%%80z",
+			].every(Boolean);
+		})()`, offset))
+		if err != nil {
+			t.Fatalf("unescape offset %d: %v", offset, err)
+		}
+		if !v.Bool() {
+			t.Errorf("unescape offset %d produced non-canonical WTF-8", offset)
+		}
+	}
+
+	// decodeURI: multi-byte UTF-8 character straddling the 65536-byte chunk boundary
+	// must not be sliced mid-codepoint.
+	for _, offset := range []int{1, 2, 3} {
+		v, err := runScript(ctx, &vm, "decodeuri_boundary.js", fmt.Sprintf(`(() => {
+			const pad = "%%20" + "a".repeat(65536 - 3 - %d);
+			const s = decodeURI(pad + "\u{10000}z");
+			return [
+				s.codePointAt(s.length - 3) === 0x10000,
+				s.endsWith("\u{10000}z"),
+				encodeURIComponent(s.slice(-3)) === "%%F0%%90%%80%%80z",
+			].every(Boolean);
+		})()`, offset))
+		if err != nil {
+			t.Fatalf("decodeURI offset %d: %v", offset, err)
+		}
+		if !v.Bool() {
+			t.Errorf("decodeURI offset %d corrupted codepoint across chunk boundary", offset)
+		}
+	}
+}
