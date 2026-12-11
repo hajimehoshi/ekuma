@@ -127,32 +127,51 @@ func TestCalendarAddUntilRoundtrip(t *testing.T) {
 }
 
 func TestCalendarNonexistentLeapMonthCodeWithExplicitMonth(t *testing.T) {
-	// A nonexistent leap monthCode combined with an explicit month must always be rejected
-	// instead of being constrained before comparison against month.
-	for _, id := range nonISOCalendars {
-		tc := calendar.Temporal.Lookup(id)
-		d := calendar.Lookup(id).Date(epochDays(2024, 3, 15))
-		// Find a non-leap year near d.Year.
-		year := d.Year
-		for off := range 20 {
-			cand := calendar.Lookup(id).Date(epochDays(2024+off, 6, 15))
-			if !cand.InLeapYear {
-				year = cand.Year
-				break
-			}
-		}
-		fields := &temporal.CalendarFields{
-			Year:         float64(year),
+	// A leap monthCode that the year lacks matches the month of the month code it is
+	// constrained to, and only overflow reject refuses it.
+	tests := []struct {
+		id    string
+		year  float64
+		month float64
+		want  temporal.ISODate
+	}{
+		{
+			id:    "chinese",
+			year:  2021,
+			month: 5,
+			want:  temporal.ISODate{Year: 2021, Month: 6, Day: 10},
+		},
+		{
+			id:    "hebrew",
+			year:  5785,
+			month: 6,
+			want:  temporal.ISODate{Year: 2025, Month: 3, Day: 1},
+		},
+	}
+	for _, tt := range tests {
+		tc := calendar.Temporal.Lookup(tt.id)
+		f := &temporal.CalendarFields{
+			Year:         tt.year,
 			HasYear:      true,
-			Month:        5,
+			Month:        tt.month,
 			HasMonth:     true,
 			MonthCode:    "M05L",
 			HasMonthCode: true,
 			Day:          1,
 			HasDay:       true,
 		}
-		if err := tc.ResolveFields(fields, temporal.FieldsDate); err == nil {
-			t.Errorf("%s year %d: ResolveFields accepted nonexistent M05L with explicit month 5", id, year)
+		if err := tc.ResolveFields(f, temporal.FieldsDate); err != nil {
+			t.Errorf("%s: ResolveFields: %v", tt.id, err)
+			continue
+		}
+		if got, err := tc.DateToISO(f, temporal.OverflowConstrain); err != nil || got != tt.want {
+			t.Errorf("%s: DateToISO with constrain: got %v, %v, want %v", tt.id, got, err, tt.want)
+		}
+		if _, err := tc.DateToISO(f, temporal.OverflowReject); err == nil {
+			t.Errorf("%s: DateToISO with reject accepted M05L", tt.id)
+		}
+		if _, err := tc.MonthDayToISOReferenceDate(f, temporal.OverflowReject); err == nil {
+			t.Errorf("%s: MonthDayToISOReferenceDate with reject accepted M05L", tt.id)
 		}
 	}
 }

@@ -139,11 +139,10 @@ func (t temporalCalendar) ResolveFields(f *temporal.CalendarFields, typ temporal
 				return errOutOfRange
 			}
 			y := int(f.Year)
+			// A leap month code that the year lacks is compared as constrained. The fields keep
+			// it, so that overflow reject still refuses it.
 			m, ok := c.Ordinal(y, mc)
 			if !ok {
-				if f.HasMonth {
-					return rangeError("month and monthCode differ")
-				}
 				m, _ = c.Ordinal(y, c.ConstrainMonthCode(mc))
 			}
 			if f.HasMonth && f.Month != float64(m) {

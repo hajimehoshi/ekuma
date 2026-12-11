@@ -549,7 +549,8 @@ func TestResolveFields(t *testing.T) {
 			wantErr: temporal.RangeError,
 			err:     true,
 		},
-		// A nonexistent leap monthCode conflicts with an explicit month.
+		// A nonexistent leap monthCode conflicts with an explicit month other than that of the
+		// month code it is constrained to.
 		{
 			cal: "hebrew",
 			f: temporal.CalendarFields{
@@ -557,7 +558,7 @@ func TestResolveFields(t *testing.T) {
 				HasYear:      true,
 				MonthCode:    "M05L",
 				HasMonthCode: true,
-				Month:        6,
+				Month:        5,
 				HasMonth:     true,
 				Day:          1,
 				HasDay:       true,
@@ -572,7 +573,7 @@ func TestResolveFields(t *testing.T) {
 				HasYear:      true,
 				MonthCode:    "M02L",
 				HasMonthCode: true,
-				Month:        2,
+				Month:        3,
 				HasMonth:     true,
 				Day:          1,
 				HasDay:       true,
