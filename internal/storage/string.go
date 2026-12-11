@@ -4,7 +4,6 @@
 package storage
 
 import (
-	"slices"
 	"strconv"
 
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -393,7 +392,12 @@ func (o *Object) findUnits(sub wtf8.String, from int, backward bool, poll func()
 	units = wtf8.AppendUTF16(units, rest)
 	m := len(units)
 	if backward {
-		slices.Reverse(units)
+		for i, j := 0, m-1; i < j; i, j = i+1, j-1 {
+			if i > 0 && i%findUnitsPollSteps == 0 && poll != nil {
+				poll()
+			}
+			units[i], units[j] = units[j], units[i]
+		}
 	}
 	// border[j] is the length of the longest proper border of units[:j+1].
 	border := make([]int32, m)

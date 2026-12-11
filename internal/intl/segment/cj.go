@@ -4,8 +4,6 @@
 package segment
 
 import (
-	"slices"
-
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 )
 
@@ -99,6 +97,9 @@ func appendCJBreaks(out []Boundary, input []rune, start int, p *dictionaryPoller
 			out = append(out, b)
 		}
 	}
-	slices.Reverse(out[base:])
+	for i, j := base, len(out)-1; i < j; i, j = i+1, j-1 {
+		p.step()
+		out[i], out[j] = out[j], out[i]
+	}
 	return out
 }

@@ -1003,19 +1003,20 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"quiet.replaceRegExpSubst":        "bounded to maxRegExpKernelBytes (64 KiB)",
 
 	// internal/engine
-	"engine.ExecutionContext.concatStringASCIIBytes":        "bounded to short ASCII byte suffix",
-	"engine.ExecutionContext.concatASCIIBytesString":        "bounded to short ASCII byte prefix",
-	"engine.ExecutionContext.ConcatStrings":                 "exact checked output length after polled size sum",
-	"engine.joinGuard.enter":                                "bounded by call stack recursion depth",
-	"engine.ExecutionContext.CreateSyntheticModule":         "sorts host-supplied export names",
-	"engine.Module.evaluationList":                          "bounded by module graph size",
-	"engine.ExecutionContext.asyncModuleExecutionFulfilled": "sorts async parent module list",
-	"engine.ExecutionContext.dynamicImportAttributes":       "sorts import attributes list",
-	"engine.ExecutionContext.namespaceOwnKeys":              "clones module namespace export keys",
-	"engine.ExecutionContext.setArrayLength":                "sorts sparse array keys during length truncation",
-	"engine.ExecutionContext.sortIndexKeys":                 "sorts object index keys",
-	"engine.ExecutionContext.regExpLiteralFor":              "bounded to short literal cache",
-	"engine.ExecutionContext.arith":                         "BigInt ops guarded by CheckBigIntBits and MaxBigIntResultBits",
+	"engine.ExecutionContext.concatStringASCIIBytes":             "bounded to short ASCII byte suffix",
+	"engine.ExecutionContext.concatASCIIBytesString":             "bounded to short ASCII byte prefix",
+	"engine.ExecutionContext.ConcatStrings":                      "exact checked output length after polled size sum",
+	"engine.joinGuard.enter":                                     "bounded by call stack recursion depth",
+	"engine.ExecutionContext.CreateSyntheticModule":              "sorts host-supplied export names",
+	"engine.Module.evaluationList":                               "bounded by module graph size",
+	"engine.ExecutionContext.asyncModuleExecutionFulfilled":      "sorts async parent module list",
+	"engine.ExecutionContext.dynamicImportAttributes":            "sorts import attributes list",
+	"engine.ExecutionContext.namespaceOwnKeys":                   "clones module namespace export keys",
+	"engine.ExecutionContext.setArrayLength":                     "sorts sparse array keys during length truncation",
+	"engine.ExecutionContext.sortIndexKeys":                      "sorts object index keys",
+	"engine.ExecutionContext.regExpLiteralFor":                   "bounded to short literal cache",
+	"engine.ExecutionContext.arith":                              "BigInt ops guarded by CheckBigIntBits and MaxBigIntResultBits",
+	"engine.ExecutionContext.applyDecoratorsToElementDefinition": "reverses element decorator initializers (bounded by decorator syntax count)",
 
 	// internal/builtin
 	"builtin.arrayBufferSliceToImmutable": "clones buffer slice bounded by MaxBufferLength",
@@ -1193,7 +1194,7 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 			"RuneCount": true, "RuneCountInString": true, "Valid": true, "ValidString": true,
 		},
 		"slices": {
-			"Clone": true, "Sort": true, "SortFunc": true, "SortStableFunc": true,
+			"Clone": true, "Reverse": true, "Sort": true, "SortFunc": true, "SortStableFunc": true,
 			"Equal": true, "Compare": true, "Contains": true,
 		},
 	}
