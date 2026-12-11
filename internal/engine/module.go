@@ -1117,14 +1117,15 @@ func (cx *ExecutionContext) executeAsyncModule(m *Module) {
 	if cx.InterruptFlag.Load() {
 		cx.Poll()
 	}
-	p := cx.callAsyncFor(m.fn, storage.Undefined, nil, m)
-	cx.addReaction(p.O, &pendingReaction{
+	mcx := &m.ref.realm.context
+	p := mcx.callAsyncFor(m.fn, storage.Undefined, nil, m)
+	mcx.addReaction(p.O, &pendingReaction{
 		action: reactionAction{
 			kind:   reactionModule,
 			module: m,
 		},
 		continuationData: cx.continuationData,
-		builtinContext:   cx,
+		builtinContext:   mcx,
 	})
 }
 
