@@ -173,6 +173,9 @@ type Module struct {
 	// asyncGen is the active body activation of an async module while its evaluation is in progress.
 	asyncGen *generator
 
+	// continuationData is the host continuation data captured when evaluation begins.
+	continuationData any
+
 	namespace         *storage.Object
 	deferredNamespace *storage.Object
 	meta              *storage.Object
@@ -753,6 +756,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 			s.status = moduleEvaluated
 			s.evalError = e
 			s.hasError = true
+			s.continuationData = nil
 			if s != m && s.topLevelCapability != nil {
 				cx.RejectCapability(s.topLevelCapability, e)
 			}
@@ -797,6 +801,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		m.dfsIndex = index
 		m.dfsAncestorIndex = index
 		m.pendingAsyncDeps = 0
+		m.continuationData = cx.continuationData
 		index++
 		*stack = append(*stack, m)
 		frames = append(frames, frame{
@@ -862,6 +867,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 				*stack = (*stack)[:len(*stack)-1]
 				if s.asyncOrder == asyncOrderUnset {
 					s.status = moduleEvaluated
+					s.continuationData = nil
 				} else {
 					s.status = moduleEvaluatingAsync
 				}
@@ -1058,6 +1064,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	m.asyncGen = nil
 	m.asyncOrder = asyncOrderDone
 	m.status = moduleEvaluated
+	m.continuationData = nil
 	if c := m.topLevelCapability; c != nil {
 		cx.ResolveCapability(c, storage.Undefined)
 	}
@@ -1109,10 +1116,16 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 		case p.status == moduleEvaluated:
 			// An error of an earlier module in the list rejected it.
 		case p.node.Code().HasTLA:
-			cx.executeAsyncModule(p)
+			cx.withContinuationData(p.continuationData, func() {
+				cx.executeAsyncModule(p)
+			})
 		default:
-			e, ok := cx.Completion(func() {
-				cx.Call(p.fn, storage.Undefined)
+			var e storage.Value
+			var ok bool
+			cx.withContinuationData(p.continuationData, func() {
+				e, ok = cx.Completion(func() {
+					cx.Call(p.fn, storage.Undefined)
+				})
 			})
 			if !ok {
 				cx.asyncModuleExecutionRejected(p, e)
@@ -1120,11 +1133,19 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 			}
 			p.asyncOrder = asyncOrderDone
 			p.status = moduleEvaluated
+			p.continuationData = nil
 			if c := p.topLevelCapability; c != nil {
 				cx.ResolveCapability(c, storage.Undefined)
 			}
 		}
 	}
+}
+
+func (cx *ExecutionContext) withContinuationData(data any, f func()) {
+	previous := cx.continuationData
+	cx.continuationData = data
+	defer cx.SetContinuationData(previous)
+	f()
 }
 
 // asyncModuleExecutionRejected implements AsyncModuleExecutionRejected.
@@ -1143,6 +1164,7 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Va
 		m.hasError = true
 		m.status = moduleEvaluated
 		m.asyncOrder = asyncOrderDone
+		m.continuationData = nil
 		// The promise of a module is rejected before those of the modules that wait for it.
 		if c := m.topLevelCapability; c != nil {
 			cx.contextOf(c.resolvingRealm()).RejectCapability(c, e)

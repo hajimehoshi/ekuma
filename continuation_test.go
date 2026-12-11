@@ -210,3 +210,152 @@ registry.register({}, 0);`)
 		t.Errorf("seen: got %q, want %q", got, want)
 	}
 }
+
+func TestContinuationDataAsyncModuleImporters(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	setUpContinuationData(t, &vm)
+	run(t, &vm, `
+globalThis.log = [];
+globalThis.leafPromise = new Promise(r => { globalThis.resolveLeaf = r; });
+`)
+
+	leaf, err := vm.ParseModule(ctx, "leaf", `
+log.push("leaf-before:" + String(current()));
+await leafPromise;
+log.push("leaf-after:" + String(current()));
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+		if req.Specifier == "leaf" {
+			return leaf, nil
+		}
+		return nil, errors.New("unknown module: " + req.Specifier)
+	})
+
+	parseAndLink := func(name, src string) *ekuma.Module {
+		t.Helper()
+		m, err := vm.ParseModule(ctx, name, src)
+		if err != nil {
+			t.Fatalf("ParseModule(%s): %v", name, err)
+		}
+		if err := m.LoadRequestedModules(ctx); err != nil {
+			t.Fatalf("LoadRequestedModules(%s): %v", name, err)
+		}
+		if err := m.Link(ctx); err != nil {
+			t.Fatalf("Link(%s): %v", name, err)
+		}
+		return m
+	}
+
+	if err := leaf.Link(ctx); err != nil {
+		t.Fatal(err)
+	}
+	syncB := parseAndLink("sync-B", `
+import "leaf";
+log.push("sync-B-top:" + String(current()));
+Promise.resolve().then(() => log.push("sync-B-then:" + String(current())));
+`)
+	asyncB := parseAndLink("async-B", `
+import "leaf";
+log.push("async-B-before:" + String(current()));
+Promise.resolve().then(() => log.push("async-B-then:" + String(current())));
+await 0;
+log.push("async-B-after:" + String(current()));
+`)
+	syncNil := parseAndLink("sync-nil", `
+import "leaf";
+log.push("sync-nil-top:" + String(current()));
+Promise.resolve().then(() => log.push("sync-nil-then:" + String(current())));
+`)
+	asyncNil := parseAndLink("async-nil", `
+import "leaf";
+log.push("async-nil-before:" + String(current()));
+Promise.resolve().then(() => log.push("async-nil-then:" + String(current())));
+await 0;
+log.push("async-nil-after:" + String(current()));
+`)
+
+	var leafEval, syncBEval, asyncBEval, syncNilEval, asyncNilEval ekuma.Value
+	vm.WithContinuationData("tenant-A", func() {
+		leafEval, err = leaf.Evaluate(ctx)
+	})
+	if err != nil {
+		t.Fatalf("leaf.Evaluate: %v", err)
+	}
+	vm.WithContinuationData("tenant-B", func() {
+		syncBEval, err = syncB.Evaluate(ctx)
+		if err == nil {
+			asyncBEval, err = asyncB.Evaluate(ctx)
+		}
+	})
+	if err != nil {
+		t.Fatalf("tenant-B Evaluate: %v", err)
+	}
+	syncNilEval, err = syncNil.Evaluate(ctx)
+	if err != nil {
+		t.Fatalf("syncNil.Evaluate: %v", err)
+	}
+	asyncNilEval, err = asyncNil.Evaluate(ctx)
+	if err != nil {
+		t.Fatalf("asyncNil.Evaluate: %v", err)
+	}
+
+	if err := vm.Global().Set(ctx, "syncBEval", syncBEval); err != nil {
+		t.Fatal(err)
+	}
+	vm.WithContinuationData("tenant-C", func() {
+		run(t, &vm, `syncBEval.then(() => log.push("sync-B-eval-then:" + String(current())));`)
+	})
+
+	run(t, &vm, `resolveLeaf()`)
+
+	for _, tc := range []struct {
+		name string
+		val  ekuma.Value
+	}{
+		{
+			name: "leaf",
+			val:  leafEval,
+		},
+		{
+			name: "sync-B",
+			val:  syncBEval,
+		},
+		{
+			name: "async-B",
+			val:  asyncBEval,
+		},
+		{
+			name: "sync-nil",
+			val:  syncNilEval,
+		},
+		{
+			name: "async-nil",
+			val:  asyncNilEval,
+		},
+	} {
+		if state, _ := tc.val.PromiseState(); state != ekuma.PromiseFulfilled {
+			t.Errorf("%s state = %v, want fulfilled", tc.name, state)
+		}
+	}
+
+	want := "leaf-before:tenant-A," +
+		"leaf-after:tenant-A," +
+		"sync-B-top:tenant-B," +
+		"async-B-before:tenant-B," +
+		"sync-nil-top:null," +
+		"async-nil-before:null," +
+		"sync-B-then:tenant-B," +
+		"sync-B-eval-then:tenant-C," +
+		"async-B-then:tenant-B," +
+		"async-B-after:tenant-B," +
+		"sync-nil-then:null," +
+		"async-nil-then:null," +
+		"async-nil-after:null"
+	if got := run(t, &vm, `log.join(",")`); got != want {
+		t.Errorf("log:\n got %q\nwant %q", got, want)
+	}
+}
