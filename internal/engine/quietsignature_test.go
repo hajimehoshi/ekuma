@@ -14,7 +14,7 @@ import (
 var codeTypes = []string{
 	"agent", "realm", "ExecutionContext", "RealmRef", "Host",
 	"frame", "nativeCall", "generator", "asyncState",
-	"job", "Module", "waiterData",
+	"job", "jobEnvelope", "Module", "waiterData",
 	"quietJobs", "Script", "scriptOrModule", "asyncWaiters", "waiterHeap", "mailbox", "moduleEvaluations", "jobQueue", "rejectionTracker",
 }
 

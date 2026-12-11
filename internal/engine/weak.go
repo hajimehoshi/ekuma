@@ -38,10 +38,9 @@ type FinalizationRegistry struct {
 	// callback is the [[CleanupCallback]].
 	callback *storage.Object
 
-	// context is the execution context captured when the registry was created, used to resolve
+	// env is the job envelope captured when the registry was created, used to resolve
 	// the cleanup job's realm and as its fallback context.
-	context          *ExecutionContext
-	continuationData any
+	env jobEnvelope
 
 	queue *finalizationQueue
 
@@ -128,11 +127,10 @@ func (cx *ExecutionContext) NewFinalizationRegistryObject(proto *storage.Object,
 		cx.finalization = &finalizationQueue{}
 	}
 	r := &FinalizationRegistry{
-		callback:         callback,
-		context:          cx,
-		continuationData: cx.continuationData,
-		queue:            cx.finalization,
-		cells:            map[uint64]*finalizationCell{},
+		callback: callback,
+		env:      cx.currentJobEnvelope(),
+		queue:    cx.finalization,
+		cells:    map[uint64]*finalizationCell{},
 		cleanups: &cellCleanups{
 			m: map[uint64]runtime.Cleanup{},
 		},
@@ -254,19 +252,18 @@ func (cx *ExecutionContext) runFinalizationCleanups() bool {
 			continue
 		}
 		r.remove(d.id, c)
-		jobContext := r.context.promiseJobContext(r.callback)
-		if cx.trackJobRealms && cx.hasDetachedGlobal(jobContext.realm) {
+		cleanupEnv := r.env.forCallback(r.callback)
+		if !cleanupEnv.runIfAttached(func(jobCx *ExecutionContext) {
+			if !jobCx.protect(func() {
+				jobCx.Call(r.callback, storage.Undefined, c.held)
+			}) {
+				thrown := jobCx.takeThrown()
+				jobCx.reportUncaughtException(thrown, jobCx.thrownAt)
+			}
+		}) {
 			continue
 		}
 		ran = true
-		jobContext.enterJob(r.continuationData, func() {
-			if !jobContext.protect(func() {
-				jobContext.Call(r.callback, storage.Undefined, c.held)
-			}) {
-				thrown := jobContext.takeThrown()
-				jobContext.reportUncaughtException(thrown, jobContext.thrownAt)
-			}
-		})
 		cx.ResumeInterruption()
 		if cx.abortCause != nil {
 			return ran

@@ -68,6 +68,115 @@ func TestFrameInvariantBoundary(t *testing.T) {
 	})
 }
 
+// TestHostContextBoundary checks that hostContext mutations, SetContinuationData calls, and
+// hasDetachedGlobal checks inside internal/engine stay confined to the unified jobEnvelope
+// entry points and explicitly allowlisted boundaries.
+func TestHostContextBoundary(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+	hostFields := map[types.Object]string{
+		prog.field(t, "hostContext", "continuationData"): "hostContext.continuationData",
+		prog.field(t, "hostContext", "enteredRealm"):     "hostContext.enteredRealm",
+		prog.field(t, "agent", "hostContext"):            "agent.hostContext",
+	}
+	setContFuncs := prog.function(t, "agent.SetContinuationData")
+	detachedFuncs := prog.function(t, "agent.hasDetachedGlobal")
+
+	writeOwners := []string{
+		"agent.SetContinuationData",
+		"jobEnvelope.enter",
+		"ExecutionContext.enter",
+		"ExecutionContext.enterBoundary",
+		"Script.CallScript",
+	}
+	setContOwners := []string{
+		"jobEnvelope.enter",
+	}
+	detachedOwners := []string{
+		"jobEnvelope.hasDetachedGlobal",
+		"ExecutionContext.QueueMicrotask",
+		"ExecutionContext.importCall",
+	}
+
+	usedWrite := map[string]bool{}
+	usedSetCont := map[string]bool{}
+	usedDetached := map[string]bool{}
+
+	for _, p := range prog.pkgs {
+		if !p.isEngine() {
+			continue
+		}
+		for _, file := range p.files {
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				writeOwner := prog.owner(&p, decl, writeOwners)
+				writeAllowed := slices.Contains(writeOwners, writeOwner)
+				setContOwner := prog.owner(&p, decl, setContOwners)
+				setContAllowed := slices.Contains(setContOwners, setContOwner)
+				detachedOwner := prog.owner(&p, decl, detachedOwners)
+				detachedAllowed := slices.Contains(detachedOwners, detachedOwner)
+
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					switch n := n.(type) {
+					case *ast.AssignStmt:
+						for _, lhs := range n.Lhs {
+							sel, ok := ast.Unparen(lhs).(*ast.SelectorExpr)
+							if !ok {
+								continue
+							}
+							if what := hostFields[used(p.info.Uses[sel.Sel])]; what != "" {
+								if writeAllowed {
+									usedWrite[writeOwner] = true
+								} else {
+									t.Errorf("%v: %s writes %s directly (must use jobEnvelope)", p.fset.Position(sel.Pos()), writeOwner, what)
+								}
+							}
+						}
+					case *ast.Ident:
+						obj := used(p.info.Uses[n])
+						if obj == nil {
+							return true
+						}
+						if slices.Contains(setContFuncs, obj) {
+							if setContAllowed {
+								usedSetCont[setContOwner] = true
+							} else {
+								t.Errorf("%v: %s calls agent.SetContinuationData directly (must use jobEnvelope.enter)", p.fset.Position(n.Pos()), setContOwner)
+							}
+						}
+						if slices.Contains(detachedFuncs, obj) {
+							if detachedAllowed {
+								usedDetached[detachedOwner] = true
+							} else {
+								t.Errorf("%v: %s calls agent.hasDetachedGlobal directly (must use jobEnvelope.hasDetachedGlobal)", p.fset.Position(n.Pos()), detachedOwner)
+							}
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+
+	for _, name := range writeOwners {
+		if !usedWrite[name] {
+			t.Errorf("%s needs no hostContext write allowlist entry", name)
+		}
+	}
+	for _, name := range setContOwners {
+		if !usedSetCont[name] {
+			t.Errorf("%s needs no agent.SetContinuationData allowlist entry", name)
+		}
+	}
+	for _, name := range detachedOwners {
+		if !usedDetached[name] {
+			t.Errorf("%s needs no agent.hasDetachedGlobal allowlist entry", name)
+		}
+	}
+}
+
 // shortOwner returns a compact package-qualified name for a function declaration.
 func shortOwner(p *checkedPackage, fn *ast.FuncDecl) string {
 	f, ok := p.info.Defs[fn.Name].(*types.Func)

@@ -18,8 +18,52 @@ type hostContext struct {
 	enteredRealm *realm
 }
 
-// enterJob installs the job's host state across calls in its execution realm.
-func (cx *ExecutionContext) enterJob(continuationData any, f func()) {
+// jobEnvelope bundles the execution realm and captured continuation data for an asynchronous
+// job, cleanup callback, or module resumption.
+type jobEnvelope struct {
+	context          *ExecutionContext
+	continuationData any
+}
+
+func (cx *ExecutionContext) currentJobEnvelope() jobEnvelope {
+	return jobEnvelope{
+		context:          cx,
+		continuationData: cx.continuationData,
+	}
+}
+
+func (cx *ExecutionContext) contextJobEnvelope(target *ExecutionContext) jobEnvelope {
+	return jobEnvelope{
+		context:          target,
+		continuationData: cx.continuationData,
+	}
+}
+
+func (cx *ExecutionContext) promiseJobEnvelope(callback *storage.Object) jobEnvelope {
+	return jobEnvelope{
+		context:          cx.promiseJobContext(callback),
+		continuationData: cx.continuationData,
+	}
+}
+
+func (e jobEnvelope) withContext(target *ExecutionContext) jobEnvelope {
+	return jobEnvelope{
+		context:          target,
+		continuationData: e.continuationData,
+	}
+}
+
+func (e jobEnvelope) forCallback(callback *storage.Object) jobEnvelope {
+	return e.withContext(e.context.promiseJobContext(callback))
+}
+
+func (e jobEnvelope) hasDetachedGlobal() bool {
+	return e.context.trackJobRealms && e.context.hasDetachedGlobal(e.context.realm)
+}
+
+// enter installs the envelope's host state across calls in its execution realm.
+func (e jobEnvelope) enter(f func(cx *ExecutionContext)) {
+	cx := e.context
 	// The outer host call already entered the only realm in a single-realm agent.
 	if cx.trackJobRealms {
 		caller := cx.activate()
@@ -31,9 +75,18 @@ func (cx *ExecutionContext) enterJob(continuationData any, f func()) {
 		}()
 	}
 	previous := cx.continuationData
-	cx.continuationData = continuationData
+	cx.continuationData = e.continuationData
 	defer cx.SetContinuationData(previous)
-	f()
+	f(cx)
+}
+
+// runIfAttached runs f inside e when its realm is attached, and reports whether f ran.
+func (e jobEnvelope) runIfAttached(f func(cx *ExecutionContext)) bool {
+	if e.hasDetachedGlobal() {
+		return false
+	}
+	e.enter(f)
+	return true
 }
 
 // enter runs f as a call from Go and drains jobs at the outermost boundary, including

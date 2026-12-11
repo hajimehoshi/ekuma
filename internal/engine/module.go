@@ -182,8 +182,8 @@ type Module struct {
 	// asyncGen is the active body activation of an async module while its evaluation is in progress.
 	asyncGen *generator
 
-	// continuationData is the host continuation data captured when evaluation begins.
-	continuationData any
+	// evalEnv is the job envelope captured when evaluation begins.
+	evalEnv jobEnvelope
 
 	namespace         *storage.Object
 	deferredNamespace *storage.Object
@@ -770,7 +770,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 			s.status = moduleEvaluated
 			s.evalError = e
 			s.hasError = true
-			s.continuationData = nil
+			s.evalEnv = jobEnvelope{}
 			s.evalStack = nil
 			if s != m {
 				cx.rejectTopLevelCapabilities(s, e)
@@ -885,7 +885,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		m.dfsIndex = index
 		m.dfsAncestorIndex = index
 		m.pendingAsyncDeps = 0
-		m.continuationData = cx.continuationData
+		m.evalEnv = cx.contextJobEnvelope(&m.ref.realm.context)
 		m.evalStack = stack
 		index++
 		*stack = append(*stack, m)
@@ -953,7 +953,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 				s.evalStack = nil
 				if s.asyncOrder == asyncOrderUnset {
 					s.status = moduleEvaluated
-					s.continuationData = nil
+					s.evalEnv = jobEnvelope{}
 				} else {
 					s.status = moduleEvaluatingAsync
 				}
@@ -1126,8 +1126,7 @@ func (cx *ExecutionContext) executeAsyncModule(m *Module) {
 			kind:   reactionModule,
 			module: m,
 		},
-		continuationData: cx.continuationData,
-		builtinContext:   mcx,
+		env: cx.contextJobEnvelope(mcx),
 	})
 }
 
@@ -1139,7 +1138,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	m.asyncGen = nil
 	m.asyncOrder = asyncOrderDone
 	m.status = moduleEvaluated
-	m.continuationData = nil
+	m.evalEnv = jobEnvelope{}
 	m.cycleMembers = nil
 	cx.resolveTopLevelCapabilities(m)
 
@@ -1190,15 +1189,17 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 		case p.status == moduleEvaluated:
 			// An error of an earlier module in the list rejected it.
 		case p.node.Code().HasTLA:
-			cx.withContinuationData(p.continuationData, func() {
-				cx.executeAsyncModule(p)
+			env := p.evalEnv
+			env.enter(func(pcx *ExecutionContext) {
+				pcx.executeAsyncModule(p)
 			})
 		default:
 			var e storage.Value
 			var ok bool
-			cx.withContinuationData(p.continuationData, func() {
-				e, ok = cx.Completion(func() {
-					cx.Call(p.fn, storage.Undefined)
+			env := p.evalEnv
+			env.enter(func(pcx *ExecutionContext) {
+				e, ok = pcx.Completion(func() {
+					pcx.Call(p.fn, storage.Undefined)
 				})
 			})
 			if !ok {
@@ -1207,18 +1208,11 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 			}
 			p.asyncOrder = asyncOrderDone
 			p.status = moduleEvaluated
-			p.continuationData = nil
+			p.evalEnv = jobEnvelope{}
 			p.cycleMembers = nil
 			cx.resolveTopLevelCapabilities(p)
 		}
 	}
-}
-
-func (cx *ExecutionContext) withContinuationData(data any, f func()) {
-	previous := cx.continuationData
-	cx.continuationData = data
-	defer cx.SetContinuationData(previous)
-	f()
 }
 
 // asyncModuleExecutionRejected implements AsyncModuleExecutionRejected.
@@ -1244,7 +1238,7 @@ func (cx *ExecutionContext) rejectAsyncModule(m *Module, e storage.Value, abort 
 		m.hasError = true
 		m.status = moduleEvaluated
 		m.asyncOrder = asyncOrderDone
-		m.continuationData = nil
+		m.evalEnv = jobEnvelope{}
 		// The promise of a module is rejected before those of the modules that wait for it.
 		cx.rejectTopLevelCapabilities(m, e)
 		frames = append(frames, frame{m: m})

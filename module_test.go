@@ -3504,15 +3504,15 @@ func TestCrossRealmAsyncModuleDetachedDepRealm(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var enteredImpRealm bool
+	enteredByStage := map[string]bool{}
 	if err := rImp.Global().Set(ctx, "detachDep", rImp.FuncOf("detachDep", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		ekuma.DetachGlobalProxy(rDep)
 		return nil, nil
 	})); err != nil {
 		t.Fatal(err)
 	}
-	if err := rImp.Global().Set(ctx, "checkRealm", rImp.FuncOf("checkRealm", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
-		enteredImpRealm = ekuma.IsEnteredRealm(rImp)
+	if err := rImp.Global().Set(ctx, "checkRealm", rImp.FuncOf("checkRealm", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+		enteredByStage[args[0].String()] = ekuma.IsEnteredRealm(rImp)
 		return nil, nil
 	})); err != nil {
 		t.Fatal(err)
@@ -3522,11 +3522,20 @@ func TestCrossRealmAsyncModuleDetachedDepRealm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	syncImpMod, err := rImp.ParseModule(ctx, "syncImp.mjs", `
+		import { x } from "dep.mjs";
+		checkRealm("sync-imp");
+		detachDep();
+		globalThis.syncResult = x;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
 	impMod, err := rImp.ParseModule(ctx, "imp.mjs", `
 		import { x } from "dep.mjs";
-		detachDep();
+		checkRealm("async-before-await");
 		await impPromise;
-		checkRealm();
+		checkRealm("async-after-await");
 		globalThis.result = x;
 	`)
 	if err != nil {
@@ -3540,6 +3549,13 @@ func TestCrossRealmAsyncModuleDetachedDepRealm(t *testing.T) {
 		return nil, nil
 	})
 
+	syncEvalP, err := syncImpMod.Evaluate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := syncEvalP.PromiseState(); state != ekuma.PromisePending {
+		t.Fatalf("initial syncEvalP state = %v, want PromisePending", state)
+	}
 	evalP, err := impMod.Evaluate(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -3555,11 +3571,24 @@ func TestCrossRealmAsyncModuleDetachedDepRealm(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if state, _ := syncEvalP.PromiseState(); state != ekuma.PromiseFulfilled {
+		t.Errorf("syncEvalP state after detaching dep realm = %v, want PromiseFulfilled", state)
+	}
 	if state, _ := evalP.PromiseState(); state != ekuma.PromiseFulfilled {
 		t.Errorf("evalP state after detaching dep realm = %v, want PromiseFulfilled", state)
 	}
-	if !enteredImpRealm {
-		t.Error("imp.mjs did not run with rImp as entered realm")
+	for _, stage := range []string{"sync-imp", "async-before-await", "async-after-await"} {
+		if !enteredByStage[stage] {
+			t.Errorf("%s did not run with rImp as entered realm", stage)
+		}
+	}
+	if ekuma.IsEnteredRealm(rImp) || ekuma.IsEnteredRealm(rDep) {
+		t.Error("entered realm was not restored after evaluation")
+	}
+	if res, err := rImp.Global().Get(ctx, "syncResult"); err != nil {
+		t.Fatal(err)
+	} else if res.Int() != 42 {
+		t.Errorf("rImp.globalThis.syncResult = %v, want 42", res)
 	}
 	if res, err := rImp.Global().Get(ctx, "result"); err != nil {
 		t.Fatal(err)

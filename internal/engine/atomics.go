@@ -455,8 +455,10 @@ func (ag *agent) resolveWaiter(w *waiter, result wtf8.String) {
 		kind:     jobResolve,
 		promise:  w.Data.promise,
 		argument: w.Data.promiseContext.NewString(result),
-		context:  w.Data.promiseContext,
-		waiter:   w,
+		env: jobEnvelope{
+			context: w.Data.promiseContext,
+		},
+		waiter: w,
 	})
 }
 

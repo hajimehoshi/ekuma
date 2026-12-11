@@ -359,3 +359,166 @@ log.push("async-nil-after:" + String(current()));
 		t.Errorf("log:\n got %q\nwant %q", got, want)
 	}
 }
+
+func TestCrossRealmContinuationDataAsyncModuleImporters(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	rDep := vm.NewRealm()
+	rImp := vm.NewRealm()
+
+	depP, depRes := rDep.NewPromise()
+	if err := rDep.Global().Set(ctx, "depPromise", depP); err != nil {
+		t.Fatal(err)
+	}
+
+	type entry struct {
+		label      string
+		enteredDep bool
+		enteredImp bool
+		data       any
+	}
+	var entries []entry
+	record := func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+		entries = append(entries, entry{
+			label:      args[0].String(),
+			enteredDep: ekuma.IsEnteredRealm(rDep),
+			enteredImp: ekuma.IsEnteredRealm(rImp),
+			data:       vm.ContinuationData(),
+		})
+		return nil, nil
+	}
+	if err := rDep.Global().Set(ctx, "record", rDep.FuncOf("record", record)); err != nil {
+		t.Fatal(err)
+	}
+	if err := rImp.Global().Set(ctx, "record", rImp.FuncOf("record", record)); err != nil {
+		t.Fatal(err)
+	}
+
+	depMod, err := rDep.ParseModule(ctx, "dep.mjs", `
+record("dep-before");
+await depPromise;
+record("dep-after");
+export const x = 7;
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	syncImpMod, err := rImp.ParseModule(ctx, "syncImp.mjs", `
+import { x } from "dep.mjs";
+record("sync-imp:" + x);
+Promise.resolve().then(() => record("sync-imp-then"));
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asyncImpMod, err := rImp.ParseModule(ctx, "asyncImp.mjs", `
+import { x } from "dep.mjs";
+record("async-imp-before:" + x);
+await 0;
+record("async-imp-after");
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+		if req.Specifier == "dep.mjs" {
+			return depMod, nil
+		}
+		return nil, errors.New("unknown module: " + req.Specifier)
+	})
+
+	var depEval, syncEval, asyncEval ekuma.Value
+	vm.WithContinuationData("tenant-A", func() {
+		depEval, err = depMod.Evaluate(ctx)
+	})
+	if err != nil {
+		t.Fatalf("depMod.Evaluate: %v", err)
+	}
+	vm.WithContinuationData("tenant-B", func() {
+		syncEval, err = syncImpMod.Evaluate(ctx)
+		if err == nil {
+			asyncEval, err = asyncImpMod.Evaluate(ctx)
+		}
+	})
+	if err != nil {
+		t.Fatalf("importer Evaluate: %v", err)
+	}
+
+	vm.WithContinuationData("tenant-C", func() {
+		err = depRes.Resolve(ctx, nil)
+	})
+	if err != nil {
+		t.Fatalf("depRes.Resolve: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		val  ekuma.Value
+	}{
+		{
+			name: "dep",
+			val:  depEval,
+		},
+		{
+			name: "syncImp",
+			val:  syncEval,
+		},
+		{
+			name: "asyncImp",
+			val:  asyncEval,
+		},
+	} {
+		if state, _ := tc.val.PromiseState(); state != ekuma.PromiseFulfilled {
+			t.Errorf("%s state = %v, want fulfilled", tc.name, state)
+		}
+	}
+
+	want := []entry{
+		{
+			label:      "dep-before",
+			enteredDep: true,
+			enteredImp: false,
+			data:       "tenant-A",
+		},
+		{
+			label:      "dep-after",
+			enteredDep: true,
+			enteredImp: false,
+			data:       "tenant-A",
+		},
+		{
+			label:      "sync-imp:7",
+			enteredDep: false,
+			enteredImp: true,
+			data:       "tenant-B",
+		},
+		{
+			label:      "async-imp-before:7",
+			enteredDep: false,
+			enteredImp: true,
+			data:       "tenant-B",
+		},
+		{
+			label:      "sync-imp-then",
+			enteredDep: false,
+			enteredImp: true,
+			data:       "tenant-B",
+		},
+		{
+			label:      "async-imp-after",
+			enteredDep: false,
+			enteredImp: true,
+			data:       "tenant-B",
+		},
+	}
+	if len(entries) != len(want) {
+		t.Fatalf("entries: got %v, want %v", entries, want)
+	}
+	for i := range want {
+		if entries[i] != want[i] {
+			t.Errorf("entries[%d]: got %+v, want %+v", i, entries[i], want[i])
+		}
+	}
+}

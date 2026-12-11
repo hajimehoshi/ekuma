@@ -62,10 +62,7 @@ const (
 type pendingReaction struct {
 	action                  reactionAction
 	onFulfilled, onRejected *storage.Object
-	continuationData        any
-
-	// builtinContext binds an implicit built-in handler at registration.
-	builtinContext *ExecutionContext
+	env                     jobEnvelope
 }
 
 // reactionAction describes what the selected reaction does with its argument.
@@ -120,9 +117,8 @@ type job struct {
 	// rejected is set for a rejection reaction.
 	rejected bool
 
-	context          *ExecutionContext
-	continuationData any
-	reaction         reactionAction
+	env      jobEnvelope
+	reaction reactionAction
 
 	// argument is the settlement value, rejection reason or thenable.
 	argument storage.Value
@@ -414,12 +410,11 @@ func (cx *ExecutionContext) resolvePromiseWithThen(p *storage.Object, resolution
 // enqueueThenableJob enqueues NewPromiseResolveThenableJob with the current continuation data.
 func (cx *ExecutionContext) enqueueThenableJob(p *storage.Object, thenable, then storage.Value) {
 	cx.enqueuePromiseJob(job{
-		kind:             jobThenable,
-		context:          cx.promiseJobContext(then.RawObject()),
-		continuationData: cx.continuationData,
-		argument:         thenable,
-		promise:          p,
-		callback:         then.RawObject(),
+		kind:     jobThenable,
+		env:      cx.promiseJobEnvelope(then.RawObject()),
+		argument: thenable,
+		promise:  p,
+		callback: then.RawObject(),
 	})
 }
 
@@ -461,7 +456,9 @@ func (cx *ExecutionContext) PerformPromiseThen(p storage.Value, onFulfilled, onR
 			kind:       reactionHandlers,
 			capability: c,
 		},
-		continuationData: cx.continuationData,
+		env: jobEnvelope{
+			continuationData: cx.continuationData,
+		},
 	}
 	if onFulfilled.IsCallable() {
 		r.onFulfilled = onFulfilled.RawObject()
@@ -499,8 +496,7 @@ func (cx *ExecutionContext) addNativeReaction(p *storage.Object, handler AwaitHa
 			kind:   reactionNative,
 			native: handler,
 		},
-		continuationData: cx.continuationData,
-		builtinContext:   cx,
+		env: cx.currentJobEnvelope(),
 	})
 }
 
@@ -510,7 +506,7 @@ func (cx *ExecutionContext) enqueueReactionJob(r *pendingReaction, arg storage.V
 	if rejected {
 		handler, other = other, handler
 	}
-	jobContext := r.builtinContext
+	env := r.env
 	if r.action.kind == reactionHandlers {
 		// The host uses the other handler's realm for an absent handler,
 		// falling back to the enqueueing realm when both are absent.
@@ -518,16 +514,15 @@ func (cx *ExecutionContext) enqueueReactionJob(r *pendingReaction, arg storage.V
 		if callback == nil {
 			callback = other
 		}
-		jobContext = cx.promiseJobContext(callback)
+		env = env.withContext(cx.promiseJobContext(callback))
 	}
 	cx.enqueuePromiseJob(job{
-		kind:             jobReaction,
-		context:          jobContext,
-		continuationData: r.continuationData,
-		reaction:         r.action,
-		rejected:         rejected,
-		argument:         arg,
-		callback:         handler,
+		kind:     jobReaction,
+		env:      env,
+		reaction: r.action,
+		rejected: rejected,
+		argument: arg,
+		callback: handler,
 	})
 }
 
@@ -583,9 +578,8 @@ func (g *generator) tryAwait(v storage.Value, kind reactionKind) bool {
 func (q quietJobs) tryAwait(v storage.Value, action reactionAction) bool {
 	cx := q.cx
 	r := pendingReaction{
-		action:           action,
-		continuationData: cx.continuationData,
-		builtinContext:   cx,
+		action: action,
+		env:    cx.currentJobEnvelope(),
 	}
 	if IsPromise(v) {
 		ctor := cx.LookupDataSlot(v.RawObject(), cx.Key(storage.KeyConstructor))
@@ -636,9 +630,8 @@ func (cx *ExecutionContext) awaitValue(v storage.Value, action reactionAction) {
 		}
 	}
 	r := pendingReaction{
-		action:           action,
-		continuationData: cx.continuationData,
-		builtinContext:   cx,
+		action: action,
+		env:    cx.currentJobEnvelope(),
 	}
 	if p != nil {
 		cx.addReaction(p, &r)
@@ -903,7 +896,7 @@ func (cx *ExecutionContext) promiseJobContext(callback *storage.Object) *Executi
 }
 
 func (ag *agent) enqueuePromiseJob(j job) {
-	if ag.trackJobRealms && ag.hasDetachedGlobal(j.context.realm) {
+	if j.env.hasDetachedGlobal() {
 		return
 	}
 	ag.jobs.enqueue(j)
@@ -920,15 +913,13 @@ func (cx *ExecutionContext) QueueMicrotask(callback storage.Value) {
 		return
 	}
 	cx.jobs.enqueue(job{
-		kind:             jobCallback,
-		context:          CreationContext(callback.RawObject()),
-		continuationData: cx.continuationData,
-		callback:         callback.RawObject(),
+		kind:     jobCallback,
+		env:      cx.contextJobEnvelope(CreationContext(callback.RawObject())),
+		callback: callback.RawObject(),
 	})
 }
 
-func (j *job) run() {
-	cx := j.context
+func (j *job) run(cx *ExecutionContext) {
 	switch j.kind {
 	case jobCallback:
 		if thrown, ok := cx.Completion(func() {
@@ -1052,8 +1043,10 @@ func (cx *ExecutionContext) runJobs() {
 				j := cx.jobs.dequeue()
 				cx.jobsRan = true
 				// Detachment drops microtasks even if they were already queued.
-				if !cx.trackJobRealms || j.kind == jobResolve || !cx.hasDetachedGlobal(j.context.realm) {
-					j.context.enterJob(j.continuationData, j.run)
+				if j.kind == jobResolve {
+					j.env.enter(j.run)
+				} else {
+					j.env.runIfAttached(j.run)
 				}
 				if cx.abortCause != nil {
 					return
@@ -1157,7 +1150,7 @@ func abortPromiseReactions(fallback *ExecutionContext, p *storage.Object, cause 
 	d.reactions = nil
 	for i := range reactions {
 		r := &reactions[i]
-		rcx := r.builtinContext
+		rcx := r.env.context
 		if rcx == nil {
 			rcx = CreationContext(p)
 		}
@@ -1181,15 +1174,15 @@ func (ag *agent) dropJobs(cause error) {
 			j := &jobs[i]
 			switch j.kind {
 			case jobReaction:
-				abortReactionAction(j.context, &j.reaction, cause)
+				abortReactionAction(j.env.context, &j.reaction, cause)
 			case jobThenable:
-				abortPromiseReactions(j.context, j.promise, cause)
+				abortPromiseReactions(j.env.context, j.promise, cause)
 			case jobResolve:
 				if j.waiter != nil {
 					waiters = append(waiters, j.waiter)
 					continue
 				}
-				abortPromiseReactions(j.context, j.promise, cause)
+				abortPromiseReactions(j.env.context, j.promise, cause)
 			}
 		}
 	}
