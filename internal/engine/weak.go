@@ -253,6 +253,9 @@ func (cx *ExecutionContext) runFinalizationCleanups() bool {
 			continue
 		}
 		r.remove(d.id, c)
+		if cx.trackJobRealms && cx.hasDetachedGlobal(r.context.realm) {
+			continue
+		}
 		ran = true
 		r.context.enterJob(r.continuationData, func() {
 			cx := r.context

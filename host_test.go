@@ -10,6 +10,7 @@ import (
 	"math"
 	"math/big"
 	"math/rand/v2"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -579,6 +580,65 @@ func TestIntlLargeInputPolling(t *testing.T) {
 				t.Errorf("%s: got err=%v, want %v", tc.name, err, context.Canceled)
 			}
 		})
+	}
+}
+
+func TestFinalizationRegistryDetachedRealmSuppressed(t *testing.T) {
+	var vm ekuma.VM
+	detached := vm.NewRealm()
+	ekuma.InstallGlobalProxy(detached, ekuma.Undefined, nil, false)
+
+	var detachedCalls, liveCalls atomic.Int32
+	onDetached := vm.FuncOf("onDetached", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		detachedCalls.Add(1)
+		return nil, nil
+	})
+	onLive := vm.FuncOf("onLive", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		liveCalls.Add(1)
+		return nil, nil
+	})
+	if err := detached.Global().Set(t.Context(), "onDetached", onDetached); err != nil {
+		t.Fatal(err)
+	}
+	if err := vm.Global().Set(t.Context(), "onLive", onLive); err != nil {
+		t.Fatal(err)
+	}
+
+	s1, err := detached.ParseScript(t.Context(), "detached", `
+		globalThis.reg = new FinalizationRegistry(() => onDetached());
+		reg.register({}, 1);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s1.Evaluate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ekuma.DetachGlobalProxy(detached)
+
+	if _, err := runScript(t.Context(), &vm, "live", `
+		globalThis.liveReg = new FinalizationRegistry(() => onLive());
+		liveReg.register({}, 1);
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for liveCalls.Load() == 0 {
+		runtime.GC()
+		if _, err := vm.AwaitJobs(t.Context()); err != nil {
+			t.Fatalf("AwaitJobs: %v", err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("AwaitJobs: live cleanup never ran")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got := detachedCalls.Load(); got != 0 {
+		t.Errorf("detached realm FinalizationRegistry callback ran %d times, want 0", got)
+	}
+	if ok, err := vm.AwaitJobs(t.Context()); ok || err != nil {
+		t.Errorf("subsequent AwaitJobs = %t, %v, want false, nil", ok, err)
 	}
 }
 
