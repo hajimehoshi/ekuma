@@ -1191,29 +1191,57 @@ func TestWaitAsyncNotifyBeforeTimeoutOrder(t *testing.T) {
 }
 
 func TestCancelDropsWaitAsyncReactions(t *testing.T) {
-	t.Run("SameAgentAsyncGenerator", func(t *testing.T) {
+	t.Run("SameAgentAsyncGeneratorAndModule", func(t *testing.T) {
 		ctx := t.Context()
 		var vm ekuma.VM
 		if _, err := runScript(ctx, &vm, "setup", `
 			const sab = new SharedArrayBuffer(4);
 			const ta = new Int32Array(sab);
+			globalThis.ta = ta;
 			async function* gen() {
 				await Atomics.waitAsync(ta, 0, 0).value;
 				yield 1;
 			}
 			var g = gen();
-			g.next();
+			var first;
+			g.next().then(r => { first = r; });
 		`); err != nil {
+			t.Fatal(err)
+		}
+		m, err := vm.ParseModule(ctx, "m", `
+			globalThis.modResult = await Atomics.waitAsync(ta, 0, 0).value;
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Link(ctx); err != nil {
+			t.Fatal(err)
+		}
+		evaluation, err := m.Evaluate(ctx)
+		if err != nil {
 			t.Fatal(err)
 		}
 		cancelCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
 		defer cancel()
-		if _, err := runScript(cancelCtx, &vm, "notify-and-loop", `Atomics.notify(ta, 0, 1); for (;;) {}`); !errors.Is(err, context.DeadlineExceeded) {
+		if _, err := runScript(cancelCtx, &vm, "notify-and-loop", `Atomics.notify(ta, 0, 2); for (;;) {}`); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("loop: got %v, want context.DeadlineExceeded", err)
 		}
+		if state, _ := evaluation.PromiseState(); state != ekuma.PromisePending {
+			t.Errorf("module state after cancel = %v, want pending", state)
+		}
 		ok, err := vm.AwaitJobs(ctx)
-		if err != nil || ok {
-			t.Errorf("AwaitJobs after drop = %t, %v, want false, nil", ok, err)
+		if err != nil || !ok {
+			t.Errorf("AwaitJobs after drop = %t, %v, want true, nil", ok, err)
+		}
+		if state, _ := evaluation.PromiseState(); state != ekuma.PromiseFulfilled {
+			t.Errorf("module state after AwaitJobs = %v, want fulfilled", state)
+		}
+		modResult, err := vm.Global().Get(ctx, "modResult")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := modResult.String(), "ok"; got != want {
+			t.Errorf("modResult = %q, want %q", got, want)
 		}
 		if _, err := runScript(ctx, &vm, "after", `
 			var result;
@@ -1221,12 +1249,12 @@ func TestCancelDropsWaitAsyncReactions(t *testing.T) {
 		`); err != nil {
 			t.Fatal(err)
 		}
-		doneVal, err := runScript(ctx, &vm, "check", `result && result.done === true && result.value === undefined`)
+		doneVal, err := runScript(ctx, &vm, "check", `first && first.done === false && first.value === 1 && result && result.done === true && result.value === undefined`)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !doneVal.Bool() {
-			t.Error("async generator wedged after same-agent waitAsync resolve job was dropped")
+			t.Error("async generator did not resume and finish after same-agent waitAsync notification")
 		}
 	})
 

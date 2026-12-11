@@ -411,7 +411,7 @@ func (cx *ExecutionContext) NotifyWaiters(b *storage.ArrayBuffer, byteIndex int,
 		case w.Data.done != nil:
 			close(w.Data.done)
 		case w.Data.agent == cx.agent:
-			cx.resolveWaiter(w, "ok", false)
+			cx.resolveWaiter(w, "ok")
 		default:
 			w.Data.agent.post(w)
 		}
@@ -444,15 +444,11 @@ func (ag *agent) post(w *waiter) {
 }
 
 // resolveWaiter implements EnqueueResolveInAgentJob for the asynchronous waiter w of ag, which is
-// no longer in its list. When preserve is true, dropJobs re-queues w into the mailbox if an
-// interruption discards the resolve job before it runs.
-func (ag *agent) resolveWaiter(w *waiter, result wtf8.String, preserve bool) {
+// no longer in its list. dropJobs re-queues w into the mailbox if an interruption discards the
+// resolve job before it runs.
+func (ag *agent) resolveWaiter(w *waiter, result wtf8.String) {
 	ag.asyncWaiters.remove(w)
-	var saved *waiter
-	if preserve {
-		w.Data.timedOut = result == "timed-out"
-		saved = w
-	}
+	w.Data.timedOut = result == "timed-out"
 	// Settling a waiter is an agent task. Its promise reactions use their own
 	// realms' microtask queues.
 	ag.jobs.enqueue(job{
@@ -460,7 +456,7 @@ func (ag *agent) resolveWaiter(w *waiter, result wtf8.String, preserve bool) {
 		promise:  w.Data.promise,
 		argument: w.Data.promiseContext.NewString(result),
 		context:  w.Data.promiseContext,
-		waiter:   saved,
+		waiter:   w,
 	})
 }
 
@@ -475,7 +471,7 @@ func (ag *agent) receiveNotifications() bool {
 		if w.Data.timedOut {
 			result = "timed-out"
 		}
-		ag.resolveWaiter(w, result, true)
+		ag.resolveWaiter(w, result)
 	}
 	return true
 }
@@ -615,7 +611,7 @@ func (cx *ExecutionContext) expireWaiters() bool {
 		}
 		// A waiter that another agent notified first is in the mailbox.
 		if unlist(w) {
-			cx.resolveWaiter(w, "timed-out", true)
+			cx.resolveWaiter(w, "timed-out")
 			expired = true
 		}
 	}
