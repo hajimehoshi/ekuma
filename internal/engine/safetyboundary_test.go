@@ -5,11 +5,13 @@ package engine_test
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/types"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // TestFrameInvariantBoundary checks that dynamic scopes and generator attachments go through
@@ -1548,6 +1550,312 @@ func TestRecursiveFunctionPolling(t *testing.T) {
 	for _, name := range slices.Sorted(maps.Keys(recursivePollAllowlist)) {
 		if !usedAllow[name] {
 			t.Errorf("%s needs no recursivePollAllowlist entry", name)
+		}
+	}
+}
+
+// wtf8StringConversionAllowlist lists non-test functions outside internal/wtf8 whose dynamic
+// wtf8.String(...) conversions have been audited to produce canonical WTF-8.
+var wtf8StringConversionAllowlist = map[string]string{
+	// internal/numconv
+	"numconv.FormatBigInt":          "ASCII radix digits",
+	"numconv.formatPow2Digits":      "ASCII radix digits",
+	"numconv.NumberToString":        "ASCII number formatting",
+	"numconv.NumberToRadixString":   "ASCII radix number formatting",
+	"numconv.formatPow2Radix":       "ASCII radix number formatting",
+	"numconv.formatSmallRadix":      "ASCII radix number formatting",
+	"numconv.ParseValidatedDecimal": "validated ASCII decimal string",
+
+	// internal/shortstrings
+	"shortstrings.Builder.WriteRune": "single code point from wtf8.AppendRune",
+	"shortstrings.String":            "packed canonical WTF-8 short string bytes",
+
+	// internal/srcpos
+	"srcpos.Table.SourceLinePoll": "line trimmed of line terminators from canonical WTF-8 source",
+
+	// internal/bytecode
+	"bytecode.BigIntConst": "validated ASCII BigInt decimal bytes",
+
+	// internal/modulegraph
+	"modulegraph.Node.Exports": "module export names from validated UTF-8/WTF-8 AST",
+
+	// internal/parser
+	"parser.ParseFunction":                "ASCII wrapper concatenated with canonical WTF-8 params/body",
+	"parser.appendSourceByte":             "canonical WTF-8 source slice at code-point boundary",
+	"parser.parser.fail":                  "parser source converted from canonical WTF-8 input",
+	"parser.parser.parseClassMember":      "validated JS identifier UTF-8",
+	"parser.parser.parseImportAttributes": "canonical WTF-8 attribute key from lexer",
+	"parser.parser.parsePrimary":          "canonical WTF-8 regexp pattern and flags from lexer",
+	"parser.parser.parseStringLit":        "canonical WTF-8 string literal from lexer",
+	"parser.parser.parseTemplate":         "canonical WTF-8 template cooked/raw text from lexer",
+	"parser.parser.scanEscape":            "canonical WTF-8 source slice at code-point boundary",
+
+	// internal/compiler
+	"compiler.compiler.compileEval":     "validated JS identifier UTF-8",
+	"compiler.compiler.compileFunction": "validated JS identifier UTF-8",
+	"compiler.compiler.compileModule":   "validated JS identifier UTF-8",
+	"compiler.compiler.compileScript":   "validated JS identifier UTF-8",
+	"compiler.fn.assign":                "validated JS identifier UTF-8",
+	"compiler.fn.assignmentScope":       "validated JS identifier UTF-8",
+	"compiler.fn.call":                  "validated JS identifier UTF-8",
+	"compiler.fn.callReference":         "validated JS identifier UTF-8",
+	"compiler.fn.checkTDZ":              "validated JS identifier UTF-8",
+	"compiler.fn.class":                 "validated JS identifier / private name UTF-8",
+	"compiler.fn.declareAnnexBGlobal":   "validated JS identifier UTF-8",
+	"compiler.fn.declareLexical":        "validated JS identifier UTF-8",
+	"compiler.fn.decoratedMembers":      "validated JS private name UTF-8",
+	"compiler.fn.delete":                "validated JS identifier UTF-8",
+	"compiler.fn.destructure":           "validated JS identifier UTF-8",
+	"compiler.fn.exprInto":              "validated JS identifier UTF-8",
+	"compiler.fn.fieldInit":             "validated JS private name UTF-8",
+	"compiler.fn.hoistLoopUpvals":       "validated JS identifier UTF-8",
+	"compiler.fn.loadStatic":            "validated JS identifier UTF-8",
+	"compiler.fn.loadVarFrom":           "validated JS identifier UTF-8",
+	"compiler.fn.loadTarget":            "validated JS identifier UTF-8",
+	"compiler.fn.memberChain":           "validated JS identifier UTF-8",
+	"compiler.fn.memberSingle":          "validated JS identifier UTF-8",
+	"compiler.fn.method":                "validated JS private name UTF-8",
+	"compiler.fn.methodReference":       "validated JS identifier UTF-8",
+	"compiler.fn.propertyKey":           "validated JS identifier UTF-8",
+	"compiler.fn.resolveName":           "validated JS identifier UTF-8",
+	"compiler.fn.setAnnexBGlobal":       "validated JS identifier UTF-8",
+	"compiler.fn.stmt":                  "validated JS identifier UTF-8",
+	"compiler.fn.storeElement":          "validated JS identifier UTF-8",
+	"compiler.fn.storeEvalVar":          "validated JS identifier UTF-8",
+	"compiler.fn.storeStatic":           "validated JS identifier UTF-8",
+	"compiler.fn.storeTarget":           "validated JS identifier UTF-8",
+	"compiler.fn.storeVarTo":            "validated JS identifier UTF-8",
+	"compiler.fn.targetBefore":          "validated JS identifier UTF-8",
+	"compiler.fn.update":                "validated JS identifier UTF-8",
+	"compiler.fn.varDecl":               "validated JS identifier UTF-8",
+	"compiler.keyName":                  "validated JS identifier UTF-8",
+
+	// internal/regexp
+	"regexp.compiler.analyze":           "single code point from wtf8.AppendRune",
+	"regexp.compiler.analyzeFoldPrefix": "ASCII case-folded literal bytes",
+	"regexp.compiler.analyzeNeed":       "non-surrogate scalar run encoded via wtf8.AppendRune",
+	"regexp.compiler.literalRun":        "surrogate-pair-merged literal run via wtf8.AppendRune",
+
+	// internal/storage
+	"storage.DequeBuf.String":                        "canonical WTF-8 deque buffer contents",
+	"storage.JoinsPair":                              "3-byte boundary probes for surrogate pair check",
+	"storage.Object.ExtendExclusive":                 "canonical WTF-8 exclusive string builder contents",
+	"storage.Object.ExtendExclusiveJoined":           "canonical WTF-8 exclusive string builder contents",
+	"storage.Object.ExtendHeadExclusive":             "reversed builder bytes stored under ObjReversed",
+	"storage.Object.ExtendHeadExclusiveJoined":       "reversed builder bytes stored under ObjReversed",
+	"storage.Object.Unreverse":                       "unreversed canonical WTF-8 bytes",
+	"storage.Object.setBufText":                      "canonical WTF-8 backing buffer",
+	"storage.RealmPart.ExtendTailASCII":              "ASCII string builder contents",
+	"storage.RealmPart.HasOwnPropertyPlain":          "packed canonical WTF-8 short string bytes",
+	"storage.RealmPart.IndexName":                    "ASCII uint32 index digits",
+	"storage.RealmPart.NewASCIIStringBytes":          "validated ASCII bytes",
+	"storage.RealmPart.NewConcatenatedBuilderString": "canonical WTF-8 concatenated builder contents",
+	"storage.RealmPart.UnitString":                   "single code unit from wtf8.AppendRune",
+	"storage.RealmPart.concatASCIIParts":             "concatenated ASCII string parts",
+	"storage.RealmPart.newInlineASCIIString":         "validated ASCII string bytes",
+	"storage.RealmPart.newJoined":                    "canonical WTF-8 joined string builder contents",
+	"storage.Space.IndexKey":                         "ASCII uint32 index digits",
+	"storage.Space.ShortQueryKey":                    "packed canonical WTF-8 short string bytes",
+	"storage.Value.shortStringIndex":                 "packed canonical WTF-8 short string bytes",
+	"storage.formatStack":                            "canonical WTF-8 stack frames separated by ASCII",
+
+	// internal/quiet
+	"quiet.DateToStringKernel": "ASCII check on date formatting buffer",
+	"quiet.replacedBuilder":    "canonical WTF-8 regexp replacement builder",
+	"quiet.replacedString":     "canonical WTF-8 regexp replacement bytes",
+
+	// internal/engine
+	"engine.ExecutionContext.BigIntToString":         "ASCII radix digits from strconv.FormatInt",
+	"engine.ExecutionContext.ConcatStrings":          "canonical WTF-8 short concat buffer",
+	"engine.ExecutionContext.CreateDynamicFunction":  "canonical WTF-8 parameter strings joined by ASCII comma",
+	"engine.ExecutionContext.NewStringBytes":         "canonical WTF-8 byte slice",
+	"engine.ExecutionContext.RegExpFlagsString":      "ASCII regexp flags string",
+	"engine.ExecutionContext.ToWellFormed":           "valid UTF-8 from wtf8.ToValidUTF8Poll",
+	"engine.ExecutionContext.concat":                 "canonical WTF-8 short concat buffer",
+	"engine.ExecutionContext.concatASCIIBytesString": "canonical WTF-8 short concat buffer",
+	"engine.ExecutionContext.concatStringASCIIBytes": "canonical WTF-8 short concat buffer",
+	"engine.ExecutionContext.extendHead":             "reversed builder bytes stored under ObjReversed",
+	"engine.ExecutionContext.extendTail":             "canonical WTF-8 string builder contents",
+	"engine.ExecutionContext.memoizedConcat":         "canonical WTF-8 memoized concat buffer",
+	"engine.ExecutionContext.newHead":                "reversed builder bytes stored under ObjReversed",
+	"engine.ExecutionContext.newIndexString":         "ASCII uint32 index digits",
+	"engine.ExecutionContext.newModuleNamespace":     "validated module export name UTF-8",
+	"engine.ExecutionContext.newTail":                "canonical WTF-8 string builder contents",
+	"engine.ExecutionContext.padShort":               "single surrogate from wtf8.AppendRune",
+	"engine.ExecutionContext.propertyKeyList":        "ASCII int64 index digits",
+	"engine.FunctionSourceText":                      "ASCII prefix stripped from canonical WTF-8 function name",
+	"engine.agent.KeyString":                         "ASCII uint32 index digits",
+
+	// internal/json
+	"json.Stringifier.Stringify": "ASCII space repetition",
+	"json.writer.appendString":   "canonical WTF-8 bytes from Value.AppendStringBytes",
+
+	// internal/temporal
+	"temporal.CanonicalizeCalendar": "valid UTF-8 calendar identifier from caller",
+
+	// internal/intl/...
+	"intl/duration.Formatter.listParts": "valid UTF-8 formatted duration part",
+	"intl/list.appendLiteral":           "valid UTF-8 CLDR list literal",
+	"intl/list.appendNestedPieces":      "valid UTF-8 CLDR list literal",
+	"intl/list.deconstruct":             "valid UTF-8 CLDR list literal",
+	"intl/number.Parse":                 "valid UTF-8 string from ToValidUTF8Poll or numeric formatter",
+	"intl/number.roundedToNumber":       "validated ASCII numeric string",
+
+	// internal/builtin
+	"builtin.calendarFieldNative":        "valid UTF-8 calendar/era/monthCode identifier",
+	"builtin.dateToISOString":            "ASCII ISO 8601 date string",
+	"builtin.durationToJSONNative":       "ASCII ISO 8601 duration string",
+	"builtin.durationToString":           "ASCII ISO 8601 duration string",
+	"builtin.escapeRegExpPattern":        "canonical WTF-8 pattern with ASCII escapes",
+	"builtin.get":                        "ASCII Temporal option property name",
+	"builtin.getRelativeToOption":        "validated UTF-8 Temporal time zone annotation",
+	"builtin.init":                       "ASCII legacy RegExp $1..$9 static property names",
+	"builtin.initError":                  "ASCII built-in Error constructor names",
+	"builtin.initMathProperties":         "ASCII Math constant names",
+	"builtin.initRegExp":                 "ASCII RegExp flag property names",
+	"builtin.initSymbol":                 "ASCII well-known Symbol names",
+	"builtin.initTypedArrays":            "ASCII TypedArray constructor names",
+	"builtin.instantToJSONNative":        "ASCII ISO 8601 instant string",
+	"builtin.instantToString":            "ASCII ISO 8601 instant string",
+	"builtin.joinIntTypedArray":          "ASCII integer digits and separator",
+	"builtin.newBuiltASCIIString":        "ASCII URI/escape output builder",
+	"builtin.parseCalendarString":        "valid UTF-8 from requireString (ToValidUTF8Poll)",
+	"builtin.plainDateTimeToJSONNative":  "ASCII ISO 8601 date-time string",
+	"builtin.plainDateTimeToString":      "ASCII ISO 8601 date-time string",
+	"builtin.plainDateToJSONNative":      "ASCII ISO 8601 date string",
+	"builtin.plainDateToString":          "ASCII ISO 8601 date string",
+	"builtin.plainMonthDayToJSONNative":  "ASCII ISO 8601 month-day string",
+	"builtin.plainMonthDayToString":      "ASCII ISO 8601 month-day string",
+	"builtin.plainTimeToJSONNative":      "ASCII ISO 8601 time string",
+	"builtin.plainTimeToString":          "ASCII ISO 8601 time string",
+	"builtin.plainYearMonthToJSONNative": "ASCII ISO 8601 year-month string",
+	"builtin.plainYearMonthToString":     "ASCII ISO 8601 year-month string",
+	"builtin.regExpEscape":               "canonical WTF-8 input with ASCII escapes",
+	"builtin.repeatString":               "non-pair-joining repetition of canonical WTF-8 string",
+	"builtin.roundToOptions":             "ASCII Temporal option property name",
+	"builtin.stringOption":               "ASCII option property name",
+	"builtin.temporalNowTimeZoneId":      "valid UTF-8 IANA/offset time zone identifier",
+	"builtin.toTemporalZonedDateTime":    "validated UTF-8 Temporal time zone annotation",
+	"builtin.typedArrayToStringTag":      "ASCII TypedArray name",
+	"builtin.zonedDateTimeOffset":        "ASCII UTC offset string",
+	"builtin.zonedDateTimeTimeZoneId":    "valid UTF-8 IANA/offset time zone identifier",
+	"builtin.zonedDateTimeToJSONNative":  "ASCII ISO 8601 zoned date-time string",
+	"builtin.zonedDateTimeToString":      "ASCII ISO 8601 zoned date-time string",
+
+	// internal/builtin/intl
+	"builtin/intl.InitStringLocale":                   "ASCII built-in method names",
+	"builtin/intl.InitTemporalToLocaleString":         "ASCII Temporal constructor names",
+	"builtin/intl.canonicalizeLocaleList":             "valid UTF-8 from wtf8.ToValidUTF8Poll",
+	"builtin/intl.collatorResolvedOptions":            "ASCII option names and valid UTF-8 resolved values",
+	"builtin/intl.createDateTimeFormat":               "valid UTF-8 from getOption (ToValidUTF8Poll)",
+	"builtin/intl.createNumberFormat":                 "valid UTF-8 from getOption/ToValidUTF8Poll",
+	"builtin/intl.dateTimeFormatData.formatDateTime":  "valid UTF-8 CLDR formatted date/time",
+	"builtin/intl.dateTimeFormatData.resolvedOptions": "ASCII option names and valid UTF-8 resolved values",
+	"builtin/intl.dateTimeFormatFormatRange":          "valid UTF-8 CLDR formatted date/time range",
+	"builtin/intl.displayNamesData.of":                "valid UTF-8 from wtf8.ToValidUTF8Poll",
+	"builtin/intl.durationFormatFormat":               "valid UTF-8 CLDR formatted duration",
+	"builtin/intl.durationToLocaleString":             "valid UTF-8 CLDR formatted duration",
+	"builtin/intl.formattedString":                    "valid UTF-8 CLDR formatted number",
+	"builtin/intl.getNumberOption":                    "ASCII option property name",
+	"builtin/intl.getOption":                          "ASCII option name and valid UTF-8 from ToValidUTF8Poll",
+	"builtin/intl.getOptionValue":                     "ASCII option property name",
+	"builtin/intl.getter":                             "ASCII accessor property name",
+	"builtin/intl.method":                             "ASCII method property name",
+	"builtin/intl.newLocale":                          "valid UTF-8 from getOption/ToValidUTF8Poll",
+	"builtin/intl.newString":                          "valid UTF-8 CLDR/locale string",
+	"builtin/intl.numberFormatData.resolvedOptions":   "ASCII option names and valid UTF-8 resolved values",
+	"builtin/intl.partsArray":                         "valid UTF-8 CLDR formatted number part",
+	"builtin/intl.pluralRulesResolvedOptions":         "ASCII option names and valid UTF-8 resolved values",
+	"builtin/intl.pluralRulesSelect":                  "ASCII CLDR plural category",
+	"builtin/intl.pluralRulesSelectRange":             "ASCII CLDR plural category",
+	"builtin/intl.relativeTimeFormatData.partition":   "valid UTF-8 from wtf8.ToValidUTF8Poll",
+	"builtin/intl.resolvedOptions":                    "ASCII option names and valid UTF-8 resolved values",
+	"builtin/intl.segmenterResolvedOptions":           "valid UTF-8 resolved locale and ASCII granularity",
+	"builtin/intl.subtagOption":                       "valid UTF-8 from getOption (ToValidUTF8Poll)",
+	"builtin/intl.toDurationRecord":                   "ASCII duration unit property names",
+	"builtin/intl.typeOption":                         "valid UTF-8 from getOption (ToValidUTF8Poll)",
+	"builtin/intl.unitPartsArray":                     "valid UTF-8 CLDR formatted relative time part",
+}
+
+// TestWTF8StringConversions checks that dynamic wtf8.String(...) conversions outside
+// internal/wtf8 either use safe wtf8 constructors or are explicitly allowlisted with an
+// invariant justification. Compile-time constant strings that are valid UTF-8 are always allowed.
+func TestWTF8StringConversions(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+	var wtf8StringObj types.Object
+	for _, p := range prog.pkgs {
+		if p.path == modulePath+"/internal/wtf8" {
+			wtf8StringObj = p.pkg.Scope().Lookup("String")
+			break
+		}
+	}
+	if wtf8StringObj == nil {
+		t.Fatal("wtf8.String not found")
+	}
+
+	usedAllow := map[string]bool{}
+	inspect := func(p *checkedPackage, node ast.Node, owner string) {
+		ast.Inspect(node, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) != 1 || !p.info.Types[call.Fun].IsType() {
+				return true
+			}
+			dst, ok := types.Unalias(p.info.TypeOf(call.Fun)).(*types.Named)
+			if !ok || dst.Obj() != wtf8StringObj {
+				return true
+			}
+			arg := call.Args[0]
+			if tv, ok := p.info.Types[arg]; ok && tv.Value != nil && tv.Value.Kind() == constant.String {
+				if utf8.ValidString(constant.StringVal(tv.Value)) {
+					return true
+				}
+			}
+			if src, ok := types.Unalias(p.info.TypeOf(arg)).(*types.Named); ok && src.Obj() == wtf8StringObj {
+				return true
+			}
+			if wtf8StringConversionAllowlist[owner] != "" {
+				usedAllow[owner] = true
+			} else {
+				t.Errorf("%v: %s converts %s directly to wtf8.String; use wtf8.FromValidUTF8Poll/Buffer/Builder or audit and allowlist",
+					p.fset.Position(call.Pos()), owner, p.info.TypeOf(arg))
+			}
+			return true
+		})
+	}
+
+	for _, p := range prog.pkgs {
+		if !strings.HasPrefix(p.path, modulePath) || p.path == modulePath+"/internal/wtf8" {
+			continue
+		}
+		pkgOwner := "ekuma.init"
+		if p.path != modulePath {
+			pkgOwner = strings.TrimPrefix(strings.TrimPrefix(p.path, modulePath+"/"), "internal/") + ".init"
+		}
+		for _, file := range p.files {
+			for _, decl := range file.Decls {
+				switch d := decl.(type) {
+				case *ast.GenDecl:
+					for _, spec := range d.Specs {
+						vs, ok := spec.(*ast.ValueSpec)
+						if !ok {
+							continue
+						}
+						for _, val := range vs.Values {
+							inspect(&p, val, pkgOwner)
+						}
+					}
+				case *ast.FuncDecl:
+					if d.Body == nil {
+						continue
+					}
+					inspect(&p, d.Body, shortOwner(&p, d))
+				}
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(wtf8StringConversionAllowlist)) {
+		if !usedAllow[name] {
+			t.Errorf("%s needs no wtf8StringConversionAllowlist entry", name)
 		}
 	}
 }

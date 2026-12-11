@@ -44,6 +44,9 @@ func (o *Object) Str() wtf8.String {
 	}
 	if o.flags&ObjReversed != 0 {
 		o.Unreverse()
+		if ValidateExec && !wtf8.IsCanonical(o.Text()) {
+			panic("storage: Str returned non-canonical WTF-8")
+		}
 	}
 	return o.Text()
 }
@@ -378,11 +381,7 @@ func (o *Object) findUnits(sub wtf8.String, from int, backward bool, poll func()
 	var units []uint16
 	rest := sub
 	for len(rest) > findUnitsPollSteps {
-		// A part ends before the first byte of a character.
-		n := findUnitsPollSteps
-		for n < len(rest) && rest[n]&0xC0 == 0x80 {
-			n++
-		}
+		n := wtf8.ChunkEnd(rest, findUnitsPollSteps)
 		units = wtf8.AppendUTF16(units, rest[:n])
 		rest = rest[n:]
 		if poll != nil {

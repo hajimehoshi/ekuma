@@ -47,6 +47,9 @@ func (r *RealmPart) PackedShortString(data uint64, n int) Value {
 }
 
 func (r *RealmPart) ShortString(s wtf8.String) Value {
+	if ValidateExec && !wtf8.IsCanonical(s) {
+		panic("storage: ShortString with non-canonical WTF-8")
+	}
 	// The immutable sentinel carries the byte length and the originating realm.
 	return Value{
 		n: math.Float64frombits(shortstrings.Pack(s)),
@@ -56,6 +59,9 @@ func (r *RealmPart) ShortString(s wtf8.String) Value {
 
 // NewString returns the string s as a value.
 func (r *RealmPart) NewString(s wtf8.String) Value {
+	if ValidateExec && !wtf8.IsCanonical(s) {
+		panic("storage: NewString with non-canonical WTF-8")
+	}
 	switch len(s) {
 	case 0:
 		return EmptyString()

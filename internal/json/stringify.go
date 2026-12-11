@@ -219,11 +219,7 @@ func (w *writer) appendQuote(s wtf8.String) {
 	}
 	w.buf = append(w.buf, '"')
 	for len(s) > 0 {
-		// A chunk ends before the first byte of a character.
-		n := min(quoteChunk, len(s))
-		for n < len(s) && s[n]&0xc0 == 0x80 {
-			n++
-		}
+		n := wtf8.ChunkEnd(s, quoteChunk)
 		w.buf = appendEscaped(w.buf, s[:n])
 		s = s[n:]
 		w.cx.Poll()

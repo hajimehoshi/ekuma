@@ -33,6 +33,119 @@ const (
 	ReplacementChar = 0xFFFD
 )
 
+// IsCanonical reports whether s is canonical WTF-8: valid UTF-8 for scalar values,
+// three-byte encodings for lone surrogates, and no adjacent high and low surrogates.
+func IsCanonical(s String) bool {
+	return isCanonical(s)
+}
+
+func isCanonical[S ~string | ~[]byte](s S) bool {
+	var prevHigh bool
+	for i := 0; i < len(s); {
+		b0 := s[i]
+		if b0 < 0x80 {
+			prevHigh = false
+			i++
+			for i+8 <= len(s) {
+				w := uint64(s[i]) | uint64(s[i+1])<<8 | uint64(s[i+2])<<16 | uint64(s[i+3])<<24 |
+					uint64(s[i+4])<<32 | uint64(s[i+5])<<40 | uint64(s[i+6])<<48 | uint64(s[i+7])<<56
+				if w&highBits != 0 {
+					break
+				}
+				i += 8
+			}
+			continue
+		}
+		switch {
+		case b0 < 0xC2:
+			return false
+		case b0 <= 0xDF:
+			if i+1 >= len(s) || s[i+1]&0xC0 != 0x80 {
+				return false
+			}
+			prevHigh = false
+			i += 2
+		case b0 <= 0xEF:
+			if i+2 >= len(s) {
+				return false
+			}
+			b1, b2 := s[i+1], s[i+2]
+			if b2&0xC0 != 0x80 {
+				return false
+			}
+			switch b0 {
+			case 0xE0:
+				if b1 < 0xA0 || b1 > 0xBF {
+					return false
+				}
+				prevHigh = false
+			case 0xED:
+				if b1&0xC0 != 0x80 {
+					return false
+				}
+				if b1 < 0xA0 {
+					prevHigh = false
+				} else if b1 < 0xB0 {
+					prevHigh = true
+				} else {
+					if prevHigh {
+						return false
+					}
+					prevHigh = false
+				}
+			default:
+				if b1&0xC0 != 0x80 {
+					return false
+				}
+				prevHigh = false
+			}
+			i += 3
+		case b0 <= 0xF4:
+			if i+3 >= len(s) {
+				return false
+			}
+			b1, b2, b3 := s[i+1], s[i+2], s[i+3]
+			if b2&0xC0 != 0x80 || b3&0xC0 != 0x80 {
+				return false
+			}
+			switch b0 {
+			case 0xF0:
+				if b1 < 0x90 || b1 > 0xBF {
+					return false
+				}
+			case 0xF4:
+				if b1 < 0x80 || b1 > 0x8F {
+					return false
+				}
+			default:
+				if b1&0xC0 != 0x80 {
+					return false
+				}
+			}
+			prevHigh = false
+			i += 4
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// ChunkEnd returns the smallest index at or after stop, clamped to [0, len(s)], that does not
+// split a multi-byte UTF-8 or WTF-8 sequence in s.
+func ChunkEnd(s String, stop int) int {
+	if stop <= 0 {
+		return 0
+	}
+	if stop >= len(s) {
+		return len(s)
+	}
+	for stop < len(s) && s[stop]&0xC0 == 0x80 {
+		stop++
+	}
+	return stop
+}
+
 // IsASCII reports whether every byte of s is below 0x80.
 func IsASCII(s String) bool {
 	for len(s) >= 8 {
@@ -291,7 +404,9 @@ func At(s String, p Pos) uint16 {
 // Slice returns the code units of s from a up to b. a must not be after b.
 func Slice(s String, a, b Pos) String {
 	if !a.Low && !b.Low {
-		return s[a.Byte:b.Byte]
+		res := s[a.Byte:b.Byte]
+		checkCanonical(res)
+		return res
 	}
 	if a.Unit >= b.Unit {
 		return ""
@@ -303,13 +418,17 @@ func Slice(s String, a, b Pos) String {
 		start += 4
 	}
 	if !b.Low {
-		return String(append(buf, s[start:b.Byte]...))
+		res := String(append(buf, s[start:b.Byte]...))
+		checkCanonical(res)
+		return res
 	}
 	if start <= b.Byte {
 		buf = append(buf, s[start:b.Byte]...)
 	}
 	buf = AppendRune(buf, rune(At(s, Pos{Byte: b.Byte})))
-	return String(buf)
+	res := String(buf)
+	checkCanonical(res)
+	return res
 }
 
 // endsWithHigh reports whether s ends with a lone high surrogate.
@@ -351,8 +470,12 @@ func AppendJoinedPair(dst []byte, lo String) []byte {
 
 // Concat returns the concatenation of a and b.
 func Concat(a, b String) String {
+	checkCanonical(a)
+	checkCanonical(b)
 	if !JoinsPair(a, b) {
-		return a + b
+		res := a + b
+		checkCanonical(res)
+		return res
 	}
 	hi := decodeSurrogate(a[len(a)-2], a[len(a)-1])
 	lo := decodeSurrogate(b[1], b[2])
@@ -360,7 +483,9 @@ func Concat(a, b String) String {
 	buf = append(buf, a[:len(a)-3]...)
 	buf = utf8.AppendRune(buf, combine(hi, lo))
 	buf = append(buf, b[3:]...)
-	return String(buf)
+	res := String(buf)
+	checkCanonical(res)
+	return res
 }
 
 // Compare compares a and b by their UTF-16 code units and returns -1, 0 or 1.
@@ -628,6 +753,7 @@ func (b *Buffer) WriteUnit(u uint16) {
 
 // WriteString appends the JavaScript string s.
 func (b *Buffer) WriteString(s String) {
+	checkCanonical(s)
 	if startsWithLow(s) {
 		if hi, ok := b.endsWithHigh(); ok {
 			lo := decodeSurrogate(s[1], s[2])
@@ -640,6 +766,7 @@ func (b *Buffer) WriteString(s String) {
 
 // WriteStringBytes appends a JavaScript string encoded in WTF-8.
 func (b *Buffer) WriteStringBytes(s []byte) {
+	checkCanonicalBytes(s)
 	if startsWithLow(s) {
 		if hi, ok := b.endsWithHigh(); ok {
 			lo := decodeSurrogate(s[1], s[2])
@@ -676,6 +803,7 @@ func (b *Buffer) WriteRepeated(s String, count int) {
 
 // String returns the built string.
 func (b *Buffer) String() String {
+	checkCanonicalBytes(b.buf)
 	return String(b.buf)
 }
 
@@ -868,6 +996,7 @@ func (b *Builder) WriteRune(r rune) {
 
 // WriteString appends the JavaScript string s.
 func (b *Builder) WriteString(s String) {
+	checkCanonical(s)
 	if s == "" {
 		return
 	}
@@ -899,13 +1028,19 @@ const maxBuilderSlack = 64
 func (b *Builder) String() String {
 	if b.hasHigh {
 		var buf [utf8.UTFMax]byte
-		return String(b.sb.String() + string(AppendRune(buf[:0], b.high)))
+		res := String(b.sb.String() + string(AppendRune(buf[:0], b.high)))
+		checkCanonical(res)
+		return res
 	}
 	s := b.sb.String()
 	if b.sb.Cap() > maxBuilderSlack && len(s) <= b.sb.Cap()/4 {
-		return String(strings.Clone(s))
+		res := String(strings.Clone(s))
+		checkCanonical(res)
+		return res
 	}
-	return String(s)
+	res := String(s)
+	checkCanonical(res)
+	return res
 }
 
 // LimitedBuilder wraps [Builder] with a hard WTF-8 byte limit so callers cannot allocate past

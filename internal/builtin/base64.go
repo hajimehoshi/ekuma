@@ -263,10 +263,7 @@ func stringUTF16LenPolled(cx *engine.ExecutionContext, sVal storage.Value) int {
 		if i > 0 {
 			cx.Poll()
 		}
-		end := min(len(s), i+decodeRun)
-		for end < len(s) && s[end]&0xC0 == 0x80 {
-			end++
-		}
+		end := wtf8.ChunkEnd(s, i+decodeRun)
 		chunk := s[i:end]
 		if wtf8.IsASCII(chunk) {
 			n += len(chunk)

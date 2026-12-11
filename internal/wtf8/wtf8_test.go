@@ -535,3 +535,216 @@ func TestLimitedBufferTryWriteRepeated(t *testing.T) {
 		}
 	}
 }
+
+func TestIsCanonical(t *testing.T) {
+	hi := wtf8.String("\xed\xa0\x80")    // U+D800
+	hiMax := wtf8.String("\xed\xaf\xbf") // U+DBFF
+	lo := wtf8.String("\xed\xb0\x80")    // U+DC00
+	loMax := wtf8.String("\xed\xbf\xbf") // U+DFFF
+
+	cases := []struct {
+		name string
+		in   wtf8.String
+		want bool
+	}{
+		{
+			name: "empty",
+			in:   "",
+			want: true,
+		},
+		{
+			name: "short ascii",
+			in:   "hello",
+			want: true,
+		},
+		{
+			name: "long ascii word scan",
+			in:   wtf8.String(strings.Repeat("abcdefgh", 4) + "xyz"),
+			want: true,
+		},
+		{
+			name: "valid utf8 multi-byte boundaries",
+			in:   "\u0080\u07ff\u0800\ud7ff\ue000\uffff\U00010000\U0010ffff",
+			want: true,
+		},
+		{
+			name: "lone high surrogate",
+			in:   hi,
+			want: true,
+		},
+		{
+			name: "lone low surrogate",
+			in:   lo,
+			want: true,
+		},
+		{
+			name: "high followed by high",
+			in:   hi + hiMax,
+			want: true,
+		},
+		{
+			name: "low followed by high",
+			in:   loMax + hi,
+			want: true,
+		},
+		{
+			name: "high separated from low by ascii",
+			in:   hi + "a" + lo,
+			want: true,
+		},
+		{
+			name: "high separated from low by non-surrogate",
+			in:   hi + "한" + lo,
+			want: true,
+		},
+		{
+			name: "unmerged high then low pair",
+			in:   hi + lo,
+			want: false,
+		},
+		{
+			name: "high high low unmerged at end",
+			in:   hi + hiMax + loMax,
+			want: false,
+		},
+		{
+			name: "leading continuation byte",
+			in:   "\x80",
+			want: false,
+		},
+		{
+			name: "trailing continuation byte",
+			in:   "a\xbf",
+			want: false,
+		},
+		{
+			name: "truncated 2-byte",
+			in:   "\xc2",
+			want: false,
+		},
+		{
+			name: "truncated 3-byte",
+			in:   "\xe0\xa0",
+			want: false,
+		},
+		{
+			name: "truncated 4-byte",
+			in:   "\xf0\x90\x80",
+			want: false,
+		},
+		{
+			name: "overlong 2-byte lead 0xc0",
+			in:   "\xc0\x80",
+			want: false,
+		},
+		{
+			name: "overlong 2-byte lead 0xc1",
+			in:   "\xc1\xbf",
+			want: false,
+		},
+		{
+			name: "overlong 3-byte 0xe0 0x9f",
+			in:   "\xe0\x9f\xbf",
+			want: false,
+		},
+		{
+			name: "overlong 4-byte 0xf0 0x8f",
+			in:   "\xf0\x8f\xbf\xbf",
+			want: false,
+		},
+		{
+			name: "above U+10FFFF 0xf4 0x90",
+			in:   "\xf4\x90\x80\x80",
+			want: false,
+		},
+		{
+			name: "invalid lead 0xf5",
+			in:   "\xf5\x80\x80\x80",
+			want: false,
+		},
+		{
+			name: "non-continuation byte in surrogate",
+			in:   "\xed\xa0\x7f",
+			want: false,
+		},
+		{
+			name: "non-continuation second byte in 3-byte",
+			in:   "\xe1\x7f\x80",
+			want: false,
+		},
+		{
+			name: "non-continuation third byte in 4-byte",
+			in:   "\xf1\x80\x7f\x80",
+			want: false,
+		},
+	}
+
+	for _, tc := range cases {
+		if got := wtf8.IsCanonical(tc.in); got != tc.want {
+			t.Errorf("IsCanonical(%s, %x) = %t, want %t", tc.name, string(tc.in), got, tc.want)
+		}
+	}
+}
+
+func TestChunkEnd(t *testing.T) {
+	// "a" (1 byte) + "é" (2 bytes) + "\xed\xa0\x80" (3 bytes) + "😀" (4 bytes) = 10 bytes.
+	s := wtf8.String("aé\xed\xa0\x80😀")
+	cases := []struct {
+		stop int
+		want int
+	}{
+		{
+			stop: -5,
+			want: 0,
+		},
+		{
+			stop: 0,
+			want: 0,
+		},
+		{
+			stop: 1,
+			want: 1,
+		},
+		{
+			stop: 2, // inside 2-byte "é"
+			want: 3,
+		},
+		{
+			stop: 3,
+			want: 3,
+		},
+		{
+			stop: 4, // inside 3-byte lone surrogate
+			want: 6,
+		},
+		{
+			stop: 5, // inside 3-byte lone surrogate
+			want: 6,
+		},
+		{
+			stop: 6,
+			want: 6,
+		},
+		{
+			stop: 7, // inside 4-byte "😀"
+			want: 10,
+		},
+		{
+			stop: 9, // last byte of 4-byte "😀"
+			want: 10,
+		},
+		{
+			stop: 10,
+			want: 10,
+		},
+		{
+			stop: 99,
+			want: 10,
+		},
+	}
+	for _, tc := range cases {
+		if got := wtf8.ChunkEnd(s, tc.stop); got != tc.want {
+			t.Errorf("ChunkEnd(%q, %d) = %d, want %d", s, tc.stop, got, tc.want)
+		}
+	}
+}

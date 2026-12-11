@@ -621,10 +621,7 @@ func (m *Matcher) countUnitsPolled(s wtf8.String) int {
 	}
 	u := 0
 	for len(s) > 0 {
-		n := min(len(s), scanChunk)
-		for n < len(s) && s[n]&0xC0 == 0x80 {
-			n++
-		}
+		n := wtf8.ChunkEnd(s, scanChunk)
 		u += countUnits(s[:n])
 		s = s[n:]
 		m.poll()

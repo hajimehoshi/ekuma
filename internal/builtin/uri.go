@@ -132,11 +132,7 @@ func uriEncode(cx *engine.ExecutionContext, s wtf8.String, extraUnescaped *[256]
 	b.Grow(min(len(s), uriRun))
 	b.WriteString(string(s[:i]))
 	for i < len(s) {
-		// A part ends before the first byte of a character.
-		n := min(len(s), i+uriRun)
-		for n < len(s) && s[n]&0xc0 == 0x80 {
-			n++
-		}
+		n := wtf8.ChunkEnd(s, i+uriRun)
 		uriEncodeRun(cx, &b, s[i:n], extraUnescaped)
 		checkStringLength(cx, b.Len())
 		i = n
@@ -222,10 +218,7 @@ func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet str
 // stop, and returns the index after the part it decoded.
 func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.Buffer, s wtf8.String, i, stop int, preserveEscapeSet string) int {
 	var octets [utf8.UTFMax]byte
-	limit := min(len(s), stop)
-	for limit < len(s) && s[limit]&0xc0 == 0x80 {
-		limit++
-	}
+	limit := wtf8.ChunkEnd(s, stop)
 	for i < limit {
 		j := strings.IndexByte(string(s[i:limit]), '%')
 		if j < 0 {
@@ -286,11 +279,7 @@ func escape(cx *engine.ExecutionContext, s wtf8.String) storage.Value {
 	b.Grow(min(len(s), escapeRun))
 	var units []uint16
 	for len(s) > 0 {
-		// A part ends before the first byte of a character.
-		n := min(len(s), escapeRun)
-		for n < len(s) && s[n]&0xc0 == 0x80 {
-			n++
-		}
+		n := wtf8.ChunkEnd(s, escapeRun)
 		units = wtf8.AppendUTF16(units[:0], s[:n])
 		escapeUnits(&b, units)
 		checkStringLength(cx, b.Len())
@@ -341,10 +330,7 @@ func unescape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.String, bool) {
 // unescapeRun writes s to b from the index i on as unescape converts it, up to about the index
 // stop, and returns the index after the part it converted.
 func unescapeRun(b *wtf8.Buffer, s wtf8.String, i, stop int) int {
-	limit := min(len(s), stop)
-	for limit < len(s) && s[limit]&0xc0 == 0x80 {
-		limit++
-	}
+	limit := wtf8.ChunkEnd(s, stop)
 	for i < limit {
 		j := strings.IndexByte(string(s[i:limit]), '%')
 		if j < 0 {
