@@ -250,7 +250,7 @@ func (z *zoneFormatter) gmt(offset int64, short bool) string {
 // wrapGMT returns the offset s in the GMT format of the locale.
 func (z *zoneFormatter) wrapGMT(s string) string {
 	z.initGMT()
-	return formatMessage(z.gmtFormat, number.Transliterate(z.digits, s))
+	return formatMessage(z.gmtFormat, number.TransliteratePolled(z.digits, s, nil))
 }
 
 // padUint returns n in decimal with at least w digits.

@@ -20,7 +20,7 @@ import (
 func rest(t *collection.Table, c *collection.Cursor) []float64 {
 	var out []float64
 	for {
-		k, _, ok := t.Next(c)
+		k, _, ok := t.NextPolled(c, nil)
 		if !ok {
 			return out
 		}
@@ -47,7 +47,7 @@ func TestCursorAcrossCompaction(t *testing.T) {
 	}
 	c = tab.Start()
 	for range 10 {
-		tab.Next(&c)
+		tab.NextPolled(&c, nil)
 	}
 	// Deleting most entries compacts the table several times, and a deleted key that is
 	// added again moves to the end.
@@ -64,7 +64,7 @@ func TestCursorAcrossCompaction(t *testing.T) {
 	}
 
 	c = tab.Start()
-	tab.Next(&c)
+	tab.NextPolled(&c, nil)
 	tab.Clear()
 	tab.Set(storage.Number(1), storage.Undefined)
 	tab.Set(storage.Number(2), storage.Undefined)
@@ -119,7 +119,7 @@ func TestSameValueZero(t *testing.T) {
 		}
 		c := tab.Start()
 		for {
-			k, _, ok := tab.Next(&c)
+			k, _, ok := tab.NextPolled(&c, nil)
 			if !ok {
 				t.Errorf("filler %d: no zero key", filler)
 				break
@@ -322,10 +322,10 @@ func TestCopyFromAfterDeletingAllEntries(t *testing.T) {
 	src.Set(storage.Number(1), storage.Number(42))
 	dst.Set(storage.Number(2), storage.Undefined)
 	cursor := dst.Start()
-	dst.Next(&cursor)
+	dst.NextPolled(&cursor, nil)
 	dst.Delete(storage.Number(2))
 	dst.CopyFrom(&src, nil)
-	key, value, ok := dst.Next(&cursor)
+	key, value, ok := dst.NextPolled(&cursor, nil)
 	if !ok || key.Number() != 1 || value.Number() != 42 {
 		t.Errorf("next copied entry = (%v, %v, %t), want (1, 42, true)", key, value, ok)
 	}
@@ -454,12 +454,12 @@ func TestDeletedUndefinedKey(t *testing.T) {
 		}
 		c := tab.Start()
 		for range filler {
-			tab.Next(&c)
+			tab.NextPolled(&c, nil)
 		}
-		if k, v, ok := tab.Next(&c); !ok || !k.IsUndefined() || !v.IsUndefined() {
+		if k, v, ok := tab.NextPolled(&c, nil); !ok || !k.IsUndefined() || !v.IsUndefined() {
 			t.Errorf("filler %d: reinserted undefined entry is not last", filler)
 		}
-		if _, _, ok := tab.Next(&c); ok {
+		if _, _, ok := tab.NextPolled(&c, nil); ok {
 			t.Errorf("filler %d: iteration returned a deleted entry", filler)
 		}
 	}
@@ -471,8 +471,8 @@ func TestCursorAfterFrontDeletes(t *testing.T) {
 		tab.Set(storage.Number(float64(i)), storage.Undefined)
 	}
 	c := tab.Start()
-	tab.Next(&c)
-	tab.Next(&c)
+	tab.NextPolled(&c, nil)
+	tab.NextPolled(&c, nil)
 	// Too few deletions to compact the table: the deleted entries stay in place.
 	for _, k := range []float64{0, 1, 2, 3, 4, 7, 5, 6} {
 		tab.Delete(storage.Number(k))
@@ -539,12 +539,12 @@ func TestTableAddAndKeys(t *testing.T) {
 	}
 	c := tab.Start()
 	for i, k := range keys {
-		ck, _, ok := tab.Next(&c)
+		ck, _, ok := tab.NextPolled(&c, nil)
 		if !ok || !storage.SameValueZero(k, ck) {
 			t.Fatalf("Keys[%d] = %v, cursor = (%v, %t)", i, cx.DisplayString(k), cx.DisplayString(ck), ok)
 		}
 	}
-	if _, _, ok := tab.Next(&c); ok {
+	if _, _, ok := tab.NextPolled(&c, nil); ok {
 		t.Fatal("cursor had more entries than Keys")
 	}
 
@@ -580,9 +580,9 @@ func TestAddNegativeZero(t *testing.T) {
 		}
 		c := tab.Start()
 		for range filler {
-			tab.Next(&c)
+			tab.NextPolled(&c, nil)
 		}
-		k, val, ok := tab.Next(&c)
+		k, val, ok := tab.NextPolled(&c, nil)
 		if !ok {
 			t.Fatalf("filler %d: Next did not yield added entry", filler)
 		}
@@ -616,11 +616,11 @@ func TestGenerationChainBounded(t *testing.T) {
 			t.Errorf("GenerationChainLength = %d, want <= 2", got)
 		}
 		tab.Add(storage.Number(42))
-		got, _, ok := tab.Next(&c)
+		got, _, ok := tab.NextPolled(&c, nil)
 		if !ok || got.Number() != 42 {
 			t.Errorf("Next = (%v, %t), want (42, true)", got, ok)
 		}
-		if _, _, ok := tab.Next(&c); ok {
+		if _, _, ok := tab.NextPolled(&c, nil); ok {
 			t.Errorf("expected cursor to be exhausted")
 		}
 	})
@@ -637,11 +637,11 @@ func TestGenerationChainBounded(t *testing.T) {
 			t.Errorf("GenerationChainLength = %d, want <= 2", got)
 		}
 		tab.Add(storage.Number(99))
-		got, _, ok := tab.Next(&c)
+		got, _, ok := tab.NextPolled(&c, nil)
 		if !ok || got.Number() != 99 {
 			t.Errorf("Next = (%v, %t), want (99, true)", got, ok)
 		}
-		if _, _, ok := tab.Next(&c); ok {
+		if _, _, ok := tab.NextPolled(&c, nil); ok {
 			t.Errorf("expected cursor to be exhausted")
 		}
 	})
@@ -651,14 +651,14 @@ func TestGenerationChainBounded(t *testing.T) {
 		tab.Add(storage.Number(1))
 		tab.Add(storage.Number(2))
 		c1 := tab.Start()
-		if k, _, ok := tab.Next(&c1); !ok || k.Number() != 1 {
+		if k, _, ok := tab.NextPolled(&c1, nil); !ok || k.Number() != 1 {
 			t.Fatalf("c1 step 1 = (%v, %t), want (1, true)", k, ok)
 		}
 		tab.Clear()
 		tab.Add(storage.Number(10))
 		tab.Add(storage.Number(20))
 		c2 := tab.Start()
-		if k, _, ok := tab.Next(&c2); !ok || k.Number() != 10 {
+		if k, _, ok := tab.NextPolled(&c2, nil); !ok || k.Number() != 10 {
 			t.Fatalf("c2 step 1 = (%v, %t), want (10, true)", k, ok)
 		}
 		tab.Clear()
@@ -668,7 +668,7 @@ func TestGenerationChainBounded(t *testing.T) {
 		for name, c := range map[string]*collection.Cursor{"c1": &c1, "c2": &c2} {
 			var got []float64
 			for {
-				k, _, ok := tab.Next(c)
+				k, _, ok := tab.NextPolled(c, nil)
 				if !ok {
 					break
 				}
@@ -725,11 +725,11 @@ func TestGenerationChainBounded(t *testing.T) {
 		if got := collection.GenerationChainLength(&c); got > 2 {
 			t.Errorf("GenerationChainLength = %d, want <= 2", got)
 		}
-		k, _, ok := tab.Next(&c)
+		k, _, ok := tab.NextPolled(&c, nil)
 		if !ok || k.Number() != 0 {
 			t.Errorf("Next = (%v, %v), want (0, true)", k, ok)
 		}
-		if _, _, ok := tab.Next(&c); ok {
+		if _, _, ok := tab.NextPolled(&c, nil); ok {
 			t.Error("expected end of iteration")
 		}
 	})
@@ -742,7 +742,7 @@ func TestGenerationChainBounded(t *testing.T) {
 		c := tab.Start()
 		// Advance past 0, 1, 2 (cursor now sits at index 3, key 3).
 		for want := range 3 {
-			k, _, ok := tab.Next(&c)
+			k, _, ok := tab.NextPolled(&c, nil)
 			if !ok || int(k.Number()) != want {
 				t.Fatalf("Next = (%v, %v), want (%d, true)", k, ok, want)
 			}
@@ -769,7 +769,7 @@ func TestGenerationChainBounded(t *testing.T) {
 		}
 		var got []int
 		for {
-			k, _, ok := tab.Next(&c)
+			k, _, ok := tab.NextPolled(&c, nil)
 			if !ok {
 				break
 			}

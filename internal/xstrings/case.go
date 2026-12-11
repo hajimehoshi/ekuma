@@ -38,8 +38,8 @@ func (ranges caseTable) lookup(r rune) *caseRange {
 }
 
 // ToUpperCase returns the full default uppercase mapping of a valid UTF-8 string.
-func ToUpperCase(s string) string {
-	return mapCase(s, 0, len(s), true, nil)
+func ToUpperCase(s string, poll func()) string {
+	return mapCase(s, 0, len(s), true, poll)
 }
 
 // ToLowerCase maps s[start:end] to full default lowercase in the context of s.
@@ -78,7 +78,7 @@ func mapCase(s string, start, end int, upper bool, poll func()) string {
 			}
 			i := start + k
 			if b.Cap() == 0 {
-				b.Grow(end - start)
+				b.Grow(min(end-start, pollRunes))
 			}
 			b.WriteString(s[copied:i])
 			b.WriteByte(mapped)

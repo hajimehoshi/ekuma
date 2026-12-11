@@ -184,13 +184,8 @@ func IsVariantSubtag(s string) bool {
 	return len(s) >= 5 && len(s) <= 8 && isAlphanum(s) || len(s) == 4 && isDigit(s[:1]) && isAlphanum(s)
 }
 
-// IsType reports whether s, in lower case, matches the type production of a Unicode locale
-// identifier: one or more subtags of three to eight alphanumeric characters.
-func IsType(s string) bool {
-	return IsTypePolled(s, nil)
-}
-
-// IsTypePolled is [IsType] that calls poll, which may be nil, periodically for long inputs.
+// IsTypePolled reports whether s, in lower case, matches the type production of a Unicode locale
+// identifier, calling poll periodically for long inputs.
 func IsTypePolled(s string, poll func()) bool {
 	if s == "" {
 		return false
@@ -328,11 +323,7 @@ func parseLanguageID(sc *subtagScanner) (LanguageID, bool) {
 // Parse parses s as a structurally valid language tag in the sense of ECMA-402: a Unicode
 // BCP 47 locale identifier without duplicate variants or singletons. It keeps the order of
 // the subtags.
-func Parse(s string) (Tag, bool) {
-	return ParsePolled(s, nil)
-}
-
-// ParsePolled is [Parse] that calls poll, which may be nil, periodically for long inputs.
+// ParsePolled parses a Unicode BCP 47 locale identifier, calling poll periodically for long inputs.
 func ParsePolled(s string, poll func()) (Tag, bool) {
 	var t Tag
 	sc := newSubtagScanner(s, poll)
@@ -461,13 +452,7 @@ func ParsePolled(s string, poll func()) (Tag, bool) {
 	return t, true
 }
 
-// String returns id as a language tag.
-func (id LanguageID) String() string {
-	return id.StringPolled(nil)
-}
-
-// StringPolled is [LanguageID.String] that calls poll, which may be nil, periodically for long
-// variant lists.
+// StringPolled returns id as a language tag, calling poll periodically for long variant lists.
 func (id LanguageID) StringPolled(poll func()) string {
 	var b strings.Builder
 	p := pacer{poll: poll}
@@ -541,17 +526,12 @@ func (t Tag) StringLen() int {
 	return n
 }
 
-// String returns t as a language tag, with the extensions in alphabetical order of their
-// singletons.
-func (t Tag) String() string {
-	return t.StringPolled(nil)
-}
-
-// StringPolled is [Tag.String] that calls poll, which may be nil, periodically for large tags.
+// StringPolled returns t as a language tag, with the extensions in alphabetical order of their
+// singletons, calling poll periodically for large tags.
 func (t Tag) StringPolled(poll func()) string {
 	p := pacer{poll: poll}
 	var b strings.Builder
-	b.Grow(t.StringLen())
+	b.Grow(min(t.StringLen(), 1<<16))
 	t.LanguageID.write(&b, &p)
 	exts := slices.Clone(t.Others)
 	if t.HasTransformed {
@@ -696,13 +676,8 @@ func (t Tag) WithoutKeyword(key string) Tag {
 	return t
 }
 
-// BaseName returns the unicode_language_id of t as a language tag.
-func (t Tag) BaseName() string {
-	return t.LanguageID.String()
-}
-
-// BaseNamePolled is [Tag.BaseName] that calls poll, which may be nil, periodically for long
-// variant lists.
+// BaseNamePolled returns the unicode_language_id of t as a language tag, calling poll periodically
+// for long variant lists.
 func (t Tag) BaseNamePolled(poll func()) string {
 	return t.LanguageID.StringPolled(poll)
 }

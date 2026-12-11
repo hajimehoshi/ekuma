@@ -138,15 +138,43 @@ func collationsOf(l CLDR, poll func()) []string {
 	return types
 }
 
-// CollationsOf implements CollationsOfLocale of ECMA-402 for t, which is in canonical form.
-func CollationsOf(t Tag) []string {
-	return CollationsOfPolled(t, nil)
-}
+var maxCollationParentKeyLen = sync.OnceValue(func() int {
+	n := maxAvailableLen()
+	for i := range cldr.Collations.Len() {
+		n = max(n, len(cldr.Collations.Key(i)))
+	}
+	for i := range cldr.CollationParentLocales.Len() {
+		n = max(n, len(cldr.CollationParentLocales.Key(i)))
+	}
+	for i := range cldr.ParentLocales.Len() {
+		n = max(n, len(cldr.ParentLocales.Key(i)))
+	}
+	return n
+})
 
-// CollationsOfPolled is [CollationsOf] that calls poll periodically for tags with many variants.
+// CollationsOfPolled implements CollationsOfLocale of ECMA-402 for t, which is in canonical form,
+// calling poll periodically for tags with many variants.
 func CollationsOfPolled(t Tag, poll func()) []string {
 	if v, ok := t.Keyword("co"); ok {
 		return []string{v}
+	}
+	if len(t.Variants) > 0 {
+		maxLen := maxCollationParentKeyLen()
+		base := t.LanguageID
+		base.Variants = nil
+		n := len(base.StringPolled(poll))
+		keep := 0
+		for i, v := range t.Variants {
+			if poll != nil && i > 0 && i&(localePollInterval-1) == 0 {
+				poll()
+			}
+			if n+1+len(v) > maxLen {
+				break
+			}
+			n += 1 + len(v)
+			keep = i + 1
+		}
+		t.Variants = t.Variants[:keep]
 	}
 	return collationsOf(DataLocale(t.BaseNamePolled(poll)), poll)
 }
@@ -201,14 +229,8 @@ func NumberingSystemOf(l CLDR) string {
 	return "latn"
 }
 
-// NumberingSystemsOf implements NumberingSystemsOfLocale of ECMA-402 for t, which is in
-// canonical form.
-func NumberingSystemsOf(t Tag) []string {
-	return NumberingSystemsOfPolled(t, nil)
-}
-
-// NumberingSystemsOfPolled is [NumberingSystemsOf] that calls poll periodically for tags with many
-// variants.
+// NumberingSystemsOfPolled implements NumberingSystemsOfLocale of ECMA-402 for t, which is in
+// canonical form, calling poll periodically for tags with many variants.
 func NumberingSystemsOfPolled(t Tag, poll func()) []string {
 	if v, ok := t.Keyword("nu"); ok {
 		return []string{v}

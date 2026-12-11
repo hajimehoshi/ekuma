@@ -105,7 +105,7 @@ func TestFormatNestedEquivalence(t *testing.T) {
 				middleSplit: makeSplitPattern(tc.middle),
 				endSplit:    makeSplitPattern(tc.end),
 			}
-			got := f.Format(in)
+			got := f.FormatPolled(in, nil)
 			want := refNested(f, in)
 			if !slices.Equal(got, want) {
 				t.Errorf("got  %v\nwant %v", got, want)
@@ -161,7 +161,7 @@ func TestLiteralBracePatterns(t *testing.T) {
 					pair:      tc.pattern,
 					pairSplit: makeSplitPattern(tc.pattern),
 				}
-				got := f.Format([]wtf8.String{"a", "b"})
+				got := f.FormatPolled([]wtf8.String{"a", "b"}, nil)
 				if !slices.Equal(got, tc.want) {
 					t.Errorf("Format(%q) = %v, want %v", tc.pattern, got, tc.want)
 				}
@@ -225,7 +225,7 @@ func TestLiteralBracePatterns(t *testing.T) {
 					middleSplit: makeSplitPattern(tc.middle),
 					endSplit:    makeSplitPattern(tc.end),
 				}
-				got := f.Format(tc.in)
+				got := f.FormatPolled(tc.in, nil)
 				if !slices.Equal(got, tc.want) {
 					t.Errorf("Format(%q) =\n got  %v\n want %v", tc.in, got, tc.want)
 				}

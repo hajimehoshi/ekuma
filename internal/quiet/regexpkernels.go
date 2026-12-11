@@ -205,7 +205,7 @@ func StringReplaceKernel(q Context, this, pattern, replacement storage.Value) (s
 	// Follow ECMA-262 #3009: primitive patterns do not consult @@replace, so String.prototype
 	// and Object.prototype do not need to be checked here.
 	if pattern.IsString() {
-		if pattern.StringByteLength() > maxRegExpKernelBytes || !pattern.IsWellFormed() || !ascii && !wellFormedReplace(this, replacement) {
+		if pattern.StringByteLength() > maxRegExpKernelBytes || !isWellFormedBounded(pattern) || !ascii && !wellFormedReplace(this, replacement) {
 			return storage.Undefined, false
 		}
 		literal := q.Realm.CachedStr(pattern)
@@ -276,10 +276,21 @@ func StringReplaceKernel(q Context, this, pattern, replacement storage.Value) (s
 	return replaceRegExp(q, r, re, this, text, rep, global), true
 }
 
-// wellFormedReplace reports whether s and its replacement text are well formed. Removing a match
-// or inserting replacement text can join lone surrogates.
+// isWellFormedBounded reports whether s is well formed and within maxRegExpKernelBytes.
+func isWellFormedBounded(s storage.Value) bool {
+	if s.IsShortString() {
+		return shortstrings.IsWellFormed(s.ShortStringBits())
+	}
+	if s.StringByteLength() > maxRegExpKernelBytes {
+		return false
+	}
+	return wtf8.IsWellFormedPoll(s.RawObject().Str(), nil)
+}
+
+// wellFormedReplace reports whether s and its replacement text are well formed and within
+// maxRegExpKernelBytes. Removing a match or inserting replacement text can join lone surrogates.
 func wellFormedReplace(s, replacement storage.Value) bool {
-	return s.IsWellFormed() && replacement.IsWellFormed()
+	return isWellFormedBounded(s) && isWellFormedBounded(replacement)
 }
 
 // Limit the output before setting lastIndex or recording matches. Larger results and any

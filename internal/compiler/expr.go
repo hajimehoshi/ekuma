@@ -83,6 +83,7 @@ func numberLit(e ast.Expr) (float64, bool) {
 
 // pure reports whether evaluating e cannot run any other code.
 func (f *fn) pure(e ast.Expr) bool {
+	f.c.step()
 	switch e := e.(type) {
 	case *ast.NumberLit, *ast.StringLit, *ast.BoolLit, *ast.NullLit, *ast.ThisExpr, *ast.BigIntLit:
 		return true
@@ -101,6 +102,7 @@ func (f *fn) pure(e ast.Expr) bool {
 // inert reports whether evaluating e can neither run other code nor throw, and gives a value
 // that other code cannot change.
 func (f *fn) inert(e ast.Expr) bool {
+	f.c.step()
 	switch e := e.(type) {
 	case *ast.NumberLit, *ast.StringLit, *ast.BoolLit, *ast.NullLit, *ast.BigIntLit:
 		return true
@@ -123,6 +125,7 @@ func (f *fn) inert(e ast.Expr) bool {
 // singleWrite reports whether compiling e into a register writes that register only
 // after everything e reads was read, so that the register may be one that e reads.
 func (f *fn) singleWrite(e ast.Expr) bool {
+	f.c.step()
 	if f.c.conservativeAssignments {
 		return false
 	}
@@ -167,7 +170,7 @@ func (f *fn) singleWrite(e ast.Expr) bool {
 // clobbers reports whether evaluating e can change the local variable name.
 func (f *fn) clobbers(name string, e ast.Expr) bool {
 	f.c.step()
-	return e != nil && !f.pure(e) && (f.otherCodeAssigns(name) || assignsTo(e, name))
+	return e != nil && !f.pure(e) && (f.otherCodeAssigns(name) || f.c.assignsTo(e, name))
 }
 
 // otherCodeAssigns reports whether code run by an operation, such as a getter or a function
@@ -1360,7 +1363,7 @@ func (f *fn) targetBefore(n *ast.MemberExpr, next ast.Expr, storeOnly, opaque, r
 // sourceOperand evaluates e and keeps its value through destructuring to p.
 func (f *fn) sourceOperand(e ast.Expr, p ast.Pattern) int32 {
 	return f.heldOperand(e, func(name string) bool {
-		return f.otherCodeAssigns(name) || patternAssigns(p, name)
+		return f.otherCodeAssigns(name) || f.c.patternAssigns(p, name)
 	})
 }
 
@@ -2642,9 +2645,9 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 					}
 				}
 				if f.chainedStore(n.Value, lb) {
-					if stringValued(n.Value) {
+					if f.c.stringValued(n.Value) {
 						lb.stringInit = true
-					} else if nonStringValued(n.Value) {
+					} else if f.c.nonStringValued(n.Value) {
 						lb.nonStringWrite = true
 					}
 					if dst >= 0 && dst != local {
@@ -2653,9 +2656,9 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 					return
 				}
 				f.assignLocal(n.Value, local, wtf8.String(name), hasName)
-				if stringValued(n.Value) {
+				if f.c.stringValued(n.Value) {
 					lb.stringInit = true
-				} else if nonStringValued(n.Value) {
+				} else if f.c.nonStringValued(n.Value) {
 					lb.nonStringWrite = true
 				}
 				f.result(dst, local)
@@ -2677,7 +2680,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 			f.maybeNamed(n.Value, t, wtf8.String(name), hasName)
 			f.storeVarTo(n, name, t, false, scope)
 		case logical:
-			if lb != nil && nonStringValued(n.Value) {
+			if lb != nil && f.c.nonStringValued(n.Value) {
 				lb.nonStringWrite = true
 			}
 			t := dst
@@ -2718,7 +2721,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 					f.markMulSub(mark, local, r)
 				}
 				pc := f.emit(compoundOp(n.Op), local, local, r)
-				if n.Op == ast.OpAdd && !stringValued(n.Value) && f.canAccumulate(local) {
+				if n.Op == ast.OpAdd && !f.c.stringValued(n.Value) && f.canAccumulate(local) {
 					f.f.Code[pc].Flags |= bytecode.FlagAccumulate
 				}
 				if dst >= 0 && dst != local {
@@ -2811,7 +2814,7 @@ func (f *fn) chainedStore(e ast.Expr, lb *binding) bool {
 	name, local := lb.name, lb.reg
 	// The variable gets the value before the store, which can throw, so only code that cannot
 	// see the variable may run between them, and the reference must not read the variable.
-	if !f.unobserved(name) || mentions(m, name) || !f.singleWrite(inner.Value) {
+	if !f.unobserved(name) || f.c.mentions(m, name) || !f.singleWrite(inner.Value) {
 		return false
 	}
 	mark := f.top
@@ -2847,7 +2850,7 @@ func (f *fn) unobserved(name string) bool {
 func (f *fn) isParam(name string) bool {
 	found := false
 	for _, p := range f.node.Params {
-		patternNames(p, func(id *ast.Identifier) {
+		f.c.patternNames(p, func(id *ast.Identifier) {
 			if id.Name == name {
 				found = true
 			}
@@ -2857,9 +2860,9 @@ func (f *fn) isParam(name string) bool {
 }
 
 // mentions reports whether the identifier name occurs in n.
-func mentions(n ast.Node, name string) bool {
+func (c *compiler) mentions(n ast.Node, name string) bool {
 	found := false
-	walk(n, func(m ast.Node) bool {
+	c.walk(n, func(m ast.Node) bool {
 		if id, ok := m.(*ast.Identifier); ok && id.Name == name {
 			found = true
 		}

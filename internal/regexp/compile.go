@@ -385,6 +385,7 @@ func (c *compiler) literalRun(run []rune) {
 // singleChar reports whether n matches exactly one character and has no captures,
 // and returns the instruction that matches it.
 func (c *compiler) singleChar(n *node) (inst, bool) {
+	c.step(1)
 	switch n.op {
 	case opChar:
 		return c.charInst(n, n.r, false), true
@@ -552,29 +553,30 @@ func (c *compiler) first(n *node) firstInfo {
 }
 
 // anchoredAtStart reports whether every match of n must start at the beginning of the input.
-func anchoredAtStart(n *node) bool {
+func (c *compiler) anchoredAtStart(n *node) bool {
+	c.step(1)
 	switch n.op {
 	case opLineStart:
 		return n.flags&FlagMultiline == 0
 	case opSeq:
-		return len(n.subs) > 0 && anchoredAtStart(n.subs[0])
+		return len(n.subs) > 0 && c.anchoredAtStart(n.subs[0])
 	case opAlt:
 		for _, s := range n.subs {
-			if !anchoredAtStart(s) {
+			if !c.anchoredAtStart(s) {
 				return false
 			}
 		}
 		return true
 	case opCapture, opGroup:
-		return anchoredAtStart(n.subs[0])
+		return c.anchoredAtStart(n.subs[0])
 	case opLook:
-		return !n.neg && !n.behind && anchoredAtStart(n.subs[0])
+		return !n.neg && !n.behind && c.anchoredAtStart(n.subs[0])
 	}
 	return false
 }
 
 func (c *compiler) analyze(root *node) {
-	c.prog.anchored = anchoredAtStart(root)
+	c.prog.anchored = c.anchoredAtStart(root)
 	if f := c.first(root); !f.any && !f.empty {
 		t := new([256]bool)
 		set := f.set
@@ -636,7 +638,7 @@ func (c *compiler) analyze(root *node) {
 // analyzeFoldPrefix extracts a leading ASCII case-insensitive literal for ASCII subjects when
 // ignoreCase prevented exact literal prefix extraction.
 func (c *compiler) analyzeFoldPrefix(root *node) {
-	nodes := appendSeq(nil, root)
+	nodes := c.appendSeq(nil, root)
 	var b []byte
 	allConsumed := len(nodes) > 0
 	for _, n := range nodes {
@@ -713,7 +715,7 @@ var byteRarity = func() [256]uint8 {
 
 // analyzeNeed finds the longest literal that every match contains in its top-level sequence.
 func (c *compiler) analyzeNeed(root *node) {
-	nodes := appendSeq(nil, root)
+	nodes := c.appendSeq(nil, root)
 	// lo and hi are the bounds of the offset of the current character from the start of a
 	// match, and runLo and runHi those of the start of the literal b.
 	var lo, hi, runLo, runHi int
@@ -751,15 +753,16 @@ func (c *compiler) analyzeNeed(root *node) {
 }
 
 // appendSeq appends the nodes that every match of n matches one after another.
-func appendSeq(nodes []*node, n *node) []*node {
+func (c *compiler) appendSeq(nodes []*node, n *node) []*node {
+	c.step(1)
 	switch n.op {
 	case opSeq:
 		for _, s := range n.subs {
-			nodes = appendSeq(nodes, s)
+			nodes = c.appendSeq(nodes, s)
 		}
 		return nodes
 	case opCapture, opGroup:
-		return appendSeq(nodes, n.subs[0])
+		return c.appendSeq(nodes, n.subs[0])
 	}
 	return append(nodes, n)
 }

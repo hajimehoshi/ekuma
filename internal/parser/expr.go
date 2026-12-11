@@ -100,7 +100,7 @@ func (p *parser) parseAssignCover(inPattern bool) (result ast.Expr, cover int32)
 			node.Value = value
 			result = node
 			if inPattern {
-				p.deferred = appendTargetNames(p.deferred, target)
+				p.deferred = p.appendTargetNames(p.deferred, target)
 			} else {
 				p.noteAssigned(target)
 			}

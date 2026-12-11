@@ -85,12 +85,12 @@ func TestResolveLocale(t *testing.T) {
 			wantValue:  "thai",
 		},
 	} {
-		r := locale.ResolveLocale(tc.requested, "en-US", true, []locale.ExtensionKey{{
+		r := locale.ResolveLocalePolled(tc.requested, "en-US", true, []locale.ExtensionKey{{
 			Key:       "nu",
 			Option:    tc.option,
 			HasOption: tc.hasOption,
 			Values:    values,
-		}})
+		}}, nil)
 		if r.Locale != tc.wantLocale || r.DataLocale != tc.wantData || !slices.Equal(r.Values, []string{tc.wantValue}) {
 			t.Errorf("%s: got %q, %q, %q; want %q, %q, %q", tc.name, r.Locale, r.DataLocale, r.Values, tc.wantLocale, tc.wantData, tc.wantValue)
 		}
@@ -99,14 +99,14 @@ func TestResolveLocale(t *testing.T) {
 
 func TestResolveLocaleNullOption(t *testing.T) {
 	// A null option, which hour12 makes of hourCycle, removes the keyword from the locale.
-	r := locale.ResolveLocale([]string{"en-u-hc-h12"}, "en-US", true, []locale.ExtensionKey{{
+	r := locale.ResolveLocalePolled([]string{"en-u-hc-h12"}, "en-US", true, []locale.ExtensionKey{{
 		Key:        "hc",
 		HasOption:  true,
 		OptionNull: true,
 		Values: func(l string) []string {
 			return []string{"", "h11", "h12", "h23", "h24"}
 		},
-	}})
+	}}, nil)
 	if r.Locale != "en" || !slices.Equal(r.Values, []string{""}) {
 		t.Errorf("got %q, %q; want %q, %q", r.Locale, r.Values, "en", []string{""})
 	}

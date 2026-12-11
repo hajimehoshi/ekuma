@@ -43,6 +43,7 @@ func Revive(cx *engine.ExecutionContext, srcVal, v storage.Value, rec *Record, f
 // internalize implements InternalizeJSONProperty.
 func (r *reviver) internalize(holder *storage.Object, name storage.PropKey, rec *Record, depth int) storage.Value {
 	cx := r.cx
+	cx.PollStep()
 	if depth > maxDepth {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}

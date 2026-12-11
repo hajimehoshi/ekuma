@@ -146,7 +146,7 @@ const (
 
 // hasDirectEval reports whether a direct eval call occurs in the nodes, or in the functions
 // nested in them that nested, one of the eval constants, says.
-func hasDirectEval(nested int, nodes ...ast.Node) bool {
+func (c *compiler) hasDirectEval(nested int, nodes ...ast.Node) bool {
 	found := false
 	var visit func(ast.Node) bool
 	visit = func(n ast.Node) bool {
@@ -162,16 +162,16 @@ func hasDirectEval(nested int, nodes ...ast.Node) bool {
 	}
 	for _, n := range nodes {
 		if !isNil(n) {
-			walk(n, visit)
+			c.walk(n, visit)
 		}
 	}
 	return found
 }
 
 // mayCapture reports whether e can create a closure or run a direct eval.
-func mayCapture(e ast.Expr) bool {
+func (c *compiler) mayCapture(e ast.Expr) bool {
 	found := false
-	walk(e, func(n ast.Node) bool {
+	c.walk(e, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.Function, *ast.Class:
 			found = true
@@ -187,9 +187,9 @@ func mayCapture(e ast.Expr) bool {
 
 // arrowsHaveDirectEval reports whether a direct eval call occurs in an arrow function
 // nested in the function node, or in one nested in such an arrow function.
-func arrowsHaveDirectEval(node *ast.Function) bool {
+func (c *compiler) arrowsHaveDirectEval(node *ast.Function) bool {
 	found := false
-	walk(node, func(n ast.Node) bool {
+	c.walk(node, func(n ast.Node) bool {
 		if g, ok := n.(*ast.Function); ok && g != node {
 			if g.Arrow && g.HasDirectEval {
 				found = true

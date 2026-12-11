@@ -83,55 +83,68 @@ func shortOwner(p *checkedPackage, fn *ast.FuncDecl) string {
 	return pkg + "." + f.Name()
 }
 
-// nilPollAllowlist lists non-test functions that intentionally pass nil to a poll func()
-// parameter on bounded inputs or as unpolled convenience wrappers.
+// nilPollAllowlist lists non-test terminal callers that intentionally pass nil to a poll func()
+// parameter on provably bounded inputs, context-free public Go APIs, or test/conformance harnesses.
+// Generic "unpolled convenience wrapper" entries are forbidden.
 var nilPollAllowlist = map[string]string{
-	"xstrings.ToUpperCase":                           "unpolled convenience wrapper",
-	"xstrings.TrimWhiteSpace":                        "unpolled convenience wrapper",
-	"wtf8.MapWellFormed":                             "unpolled convenience wrapper",
-	"wtf8.IsWellFormed":                              "unpolled convenience wrapper",
-	"wtf8.ToValidUTF8":                               "unpolled convenience wrapper",
-	"storage.displayBigInt":                          "bounded to maxDisplayBigIntBits",
-	"storage.IsCanonicalNumericString":               "bounded numeric property key string",
-	"srcpos.Table.Position":                          "unpolled convenience wrapper",
-	"srcpos.Table.SourceLine":                        "unpolled convenience wrapper",
-	"bytecode.Func.Position":                         "unpolled convenience wrapper",
-	"compiler.CompileConservativeScript":             "unpolled convenience wrapper",
-	"temporal.SystemTimeZone":                        "bounded host time zone identifier",
-	"intl/locale.Tag.Canonicalize":                   "unpolled convenience wrapper",
-	"intl/locale.RegionOfSubdivision":                "bounded subdivision identifier",
-	"intl/locale.BestAvailableLocale":                "unpolled convenience wrapper",
-	"intl/locale.Matcher.Match":                      "unpolled convenience wrapper",
-	"intl/locale.SupportedLocales":                   "unpolled convenience wrapper",
-	"intl/locale.ResolveLocale":                      "unpolled convenience wrapper",
-	"intl/locale.CollationsOf":                       "unpolled convenience wrapper",
-	"intl/locale.NumberingSystemsOf":                 "unpolled convenience wrapper",
-	"intl/list.Formatter.Format":                     "unpolled convenience wrapper",
-	"intl/collate.Collator.Compare":                  "unpolled convenience wrapper",
-	"intl/plural.Select":                             "unpolled convenience wrapper",
-	"intl/number.FromInteger":                        "unpolled convenience wrapper",
-	"intl/number.newDecimal":                         "bounded float decimal value",
-	"intl/number.Digits.FormatToString":              "unpolled convenience wrapper",
-	"intl/number.String":                             "unpolled convenience wrapper",
-	"intl/number.Transliterate":                      "unpolled convenience wrapper",
-	"intl/number.PluralFormatter.FormatWithIdentity": "bounded plural number format",
-	"localetag.Parse":                                "unpolled convenience wrapper",
-	"localetag.IsType":                               "unpolled convenience wrapper",
-	"localetag.LanguageID.String":                    "unpolled convenience wrapper",
-	"localetag.Tag.String":                           "unpolled convenience wrapper",
-	"collection.Table.Next":                          "unpolled convenience wrapper",
-	"intl/duration.decimal":                          "bounded duration decimal value",
-	"intl/duration.Formatter.formatNumeric":          "bounded duration numeric field",
-	"intl/duration.Formatter.Format":                 "bounded duration numeric field",
-	"icutest.identicalOrder":                         "ICU conformance test harness",
-	"icutest.runLocaleMatcher":                       "ICU conformance test harness",
-	"icutest.matcherGroup.inputs":                    "ICU conformance test harness",
-	"icutest.matcherLocaleList":                      "ICU conformance test harness",
+	"wtf8.DisplayUTF8":                                 "bounded to maxDisplayBytes (1 KiB)",
+	"bytecode.disassembler.position":                   "debug bytecode disassembler",
+	"storage.Space.ErrorOf":                            "context-free public Go API (ScriptError.Error)",
+	"storage.StackCall.write":                          "context-free public Go API (ScriptError.Error) when RealmPart is nil",
+	"storage.displayBigInt":                            "bounded to maxDisplayBigIntBits",
+	"storage.IsCanonicalNumericString":                 "bounded numeric property key string",
+	"quiet.isWellFormedBounded":                        "bounded to maxRegExpKernelBytes (64 KiB)",
+	"engine.GoString":                                  "context-free public Go API (Value.String)",
+	"engine.ExecutionContext.trimShortString":          "bounded to shortstrings.MaxBytes (8 bytes)",
+	"temporal.SystemTimeZone":                          "bounded host time zone identifier",
+	"temporal.CanonicalizeCalendar":                    "bounded to maxCalendarIDLen (32 bytes)",
+	"ekuma.VM.SetLocale":                               "context-free public Go API (VM.SetLocale)",
+	"intl/locale.parseReplacement":                     "bounded CLDR alias replacement entry",
+	"intl/locale.lookupLikelySubtags":                  "bounded CLDR likely-subtags entry",
+	"intl/locale.newRegionalLocale":                    "bounded CLDR available locale without variants",
+	"intl/locale.likelyIndex.add":                      "bounded CLDR available locale identifier",
+	"intl/locale.likelyIndex.matchLanguage":            "bounded CLDR available locale prefix",
+	"intl/locale.fromHost":                             "bounded host environment locale name",
+	"intl/locale.parent":                               "bounded CLDR locale identifier",
+	"intl/locale.RegionOfSubdivision":                  "bounded subdivision identifier",
+	"intl/number.newDecimal":                           "bounded float decimal value",
+	"intl/number.PluralFormatter.FormatWithIdentity":   "bounded plural number format",
+	"intl/number.Formatter.exponentParts":              "bounded int exponent string",
+	"intl/date.NewFormatter":                           "bounded resolved CLDR locale tag",
+	"intl/date.Formatter.signedNum":                    "bounded formatted date/time numeric field",
+	"intl/date.Formatter.field":                        "bounded fractional second digits",
+	"intl/date.dayPeriodRulesOf":                       "bounded resolved CLDR locale tag",
+	"intl/date.makeGeneratorKey":                       "bounded resolved CLDR locale tag",
+	"intl/date.newGenerator":                           "bounded resolved CLDR locale tag",
+	"intl/date.parseLocale":                            "bounded resolved CLDR locale identifier",
+	"intl/date.zoneFormatter.wrapGMT":                  "bounded GMT offset string",
+	"intl/duration.decimal":                            "bounded duration decimal value",
+	"intl/duration.Formatter.formatNumeric":            "bounded duration numeric field",
+	"intl/duration.Formatter.Format":                   "bounded duration numeric field",
+	"intl/duration.Formatter.listParts":                "bounded duration fields (<= 10 units)",
+	"builtin/intl.sortCollationTypes":                  "bounded resolved CLDR available locale",
+	"builtin/intl.calendarsOf":                         "bounded resolved CLDR available locale",
+	"builtin/intl.pluralRulesData.resolvePlural":       "bounded formatted plural number",
+	"icutest.identicalOrder":                           "ICU conformance test harness",
+	"icutest.runOrderedCollation":                      "ICU conformance test harness",
+	"icutest.localeCollationSettings":                  "ICU conformance test harness",
+	"icutest.collationSettings.compareAt":              "ICU conformance test harness",
+	"icutest.jsCollationString":                        "ICU conformance test harness",
+	"icutest.datePatternSuite.checkDefaultHourPattern": "ICU conformance test harness",
+	"icutest.runLocaleMatcher":                         "ICU conformance test harness",
+	"icutest.matcherGroup.inputs":                      "ICU conformance test harness",
+	"icutest.matcherLocaleList":                        "ICU conformance test harness",
 }
 
 // TestNoNilPoll checks that non-test code does not pass literal nil to a poll func()
 // parameter unless explicitly allowlisted, preventing uninterruptible loops on large inputs.
 func TestNoNilPoll(t *testing.T) {
+	for name, reason := range nilPollAllowlist {
+		lower := strings.ToLower(reason)
+		if strings.Contains(lower, "wrapper") || strings.Contains(lower, "convenience") {
+			t.Errorf("nilPollAllowlist[%q] uses forbidden wrapper justification %q", name, reason)
+		}
+	}
 	prog := checkProgram(t, "../../...")
 	usedAllow := map[string]bool{}
 	for _, p := range prog.pkgs {
@@ -944,6 +957,595 @@ func TestBigIntConstructorBoundary(t *testing.T) {
 	for _, name := range slices.Sorted(maps.Keys(bigIntConstructorUsers)) {
 		if !usedAllow[name] {
 			t.Errorf("%s needs no bigIntConstructorUsers entry", name)
+		}
+	}
+}
+
+// boundedBulkStdlibAllowlist lists non-test functions in JS-input-facing runtime packages whose
+// direct calls to bulk stdlib functions or Grow have been verified to operate on bounded inputs
+// or capped chunks.
+var boundedBulkStdlibAllowlist = map[string]string{
+	// ekuma
+	"ekuma.VM.SetImportMeta":         "host callback metadata keys",
+	"ekuma.Realm.NewSyntheticModule": "host-supplied synthetic module export names",
+	"ekuma.VM.objectOf":              "sorts Go map keys bounded by maxValueElements",
+	"ekuma.VM.enterContainer":        "bounded by maxValueDepth container nesting stack",
+
+	// internal/storage
+	"storage.RealmPart.JoinStrings":         "Grow capped to PollInterval (64 KiB)",
+	"storage.RealmPart.joinPackedNumbers":   "Grow capped to PollInterval (64 KiB)",
+	"storage.RealmPart.joinShort":           "bounded to short joined strings (<= 256 bytes)",
+	"storage.cloneBytes":                    "called per PollChunk in polled buffer copy",
+	"storage.NewBigInt":                     "clones shrunk BigInt words bounded by MaxBigIntBits",
+	"storage.RealmPart.ConcatASCIIStrings":  "exact checked output length for ASCII string concat",
+	"storage.displayBigInt":                 "Rsh/Text bounded to 64 leading bits for display",
+	"storage.formatStack":                   "Grow bounded by call stack frame count",
+	"storage.Object.TakeDataProperties":     "clones object property slot slice",
+	"storage.RealmPart.CloneOrdinaryObject": "clones ordinary object property slot slice",
+	"storage.Shape.Keys":                    "clones shape key slice",
+	"storage.Shape.privateCopyBuilt":        "clones private member shape slice",
+	"storage.Space.BuiltinHolders":          "clones fixed built-in holder table",
+	"storage.sparseIndexCache.list":         "sorts cached sparse array index keys",
+	"storage.Object.copySharedElems":        "clones shared dense array elements on COW",
+	"storage.Object.copySharedNums":         "clones shared dense numeric elements on COW",
+
+	// internal/quiet (all guarded by maxRegExpKernelBytes = 64 KiB)
+	"quiet.literalByteIndex":          "bounded to maxRegExpKernelBytes (64 KiB)",
+	"quiet.StringReplaceKernel":       "bounded to maxRegExpKernelBytes (64 KiB)",
+	"quiet.replacedBuilder":           "bounded to maxRegExpKernelBytes (64 KiB)",
+	"quiet.replaceOnce":               "bounded to maxRegExpKernelBytes (64 KiB)",
+	"quiet.replaceLiteralRegExp":      "bounded to maxRegExpKernelBytes (64 KiB)",
+	"quiet.replaceRegExp":             "bounded to maxRegExpKernelBytes (64 KiB)",
+	"quiet.appendSubstitutionASCII":   "bounded to maxRegExpKernelBytes (64 KiB)",
+	"quiet.substLenASCII":             "bounded to maxRegExpKernelBytes (64 KiB)",
+	"quiet.replaceOnceSubst":          "bounded to maxRegExpKernelBytes (64 KiB)",
+	"quiet.replaceLiteralRegExpSubst": "bounded to maxRegExpKernelBytes (64 KiB)",
+	"quiet.replaceRegExpSubst":        "bounded to maxRegExpKernelBytes (64 KiB)",
+
+	// internal/engine
+	"engine.ExecutionContext.concatStringASCIIBytes":        "bounded to short ASCII byte suffix",
+	"engine.ExecutionContext.concatASCIIBytesString":        "bounded to short ASCII byte prefix",
+	"engine.ExecutionContext.ConcatStrings":                 "exact checked output length after polled size sum",
+	"engine.joinGuard.enter":                                "bounded by call stack recursion depth",
+	"engine.ExecutionContext.CreateSyntheticModule":         "sorts host-supplied export names",
+	"engine.Module.evaluationList":                          "bounded by module graph size",
+	"engine.ExecutionContext.asyncModuleExecutionFulfilled": "sorts async parent module list",
+	"engine.ExecutionContext.dynamicImportAttributes":       "sorts import attributes list",
+	"engine.ExecutionContext.namespaceOwnKeys":              "clones module namespace export keys",
+	"engine.ExecutionContext.setArrayLength":                "sorts sparse array keys during length truncation",
+	"engine.ExecutionContext.sortIndexKeys":                 "sorts object index keys",
+	"engine.ExecutionContext.regExpLiteralFor":              "bounded to short literal cache",
+	"engine.ExecutionContext.arith":                         "BigInt ops guarded by CheckBigIntBits and MaxBigIntResultBits",
+
+	// internal/builtin
+	"builtin.arrayBufferSliceToImmutable": "clones buffer slice bounded by MaxBufferLength",
+	"builtin.stringOption":                "slices.Contains over small fixed option list",
+	"builtin.getMatchFlags":               "scans short RegExp flags string (<= 8 chars)",
+	"builtin.requireGlobalRegExp":         "scans short RegExp flags string (<= 8 chars)",
+	"builtin.escapeRegExpPattern":         "chunked by mapChunk (64 KiB) with Grow capped to mapChunk",
+	"builtin.regExpMatchAll":              "scans short RegExp flags string (<= 8 chars)",
+	"builtin.regExpReplace":               "scans short RegExp flags string (<= 8 chars)",
+	"builtin.replaceUnmodified":           "scans short RegExp flags string (<= 8 chars)",
+	"builtin.regExpSplit":                 "scans short RegExp flags string (<= 8 chars)",
+	"builtin.tryWriteSubstitution":        "chunked by pollChunk inside polled substitution loop",
+	"builtin.prepareRegExpEscape":         "Grow capped to mapChunk (64 KiB)",
+	"builtin.padASCIIString":              "checked against MaxStringLength with polled copy",
+	"builtin.stringHTMLNative":            "chunked by mapChunk (64 KiB)",
+	"builtin.stringReplaceNative":         "scans short RegExp flags string (<= 8 chars)",
+	"builtin.mapASCIICase":                "Grow capped to mapChunk (64 KiB)",
+	"builtin.mapInChunksLimited":          "Grow capped to mapChunk (64 KiB)",
+	"builtin.repeatString":                "small fast path (<= mapChunk) or polled chunk loop",
+	"builtin.validateUnit":                "slices.Contains over fixed Temporal unit list",
+	"builtin.getDifferenceSettings":       "slices.Contains over fixed Temporal unit list",
+	"builtin.elementsOf":                  "clones slice bounded by PollChunk",
+	"builtin.sortFirst":                   "sorts bounded run (<= sortRunLength) inside polled merge sort",
+	"builtin.searchBits":                  "chunked by PollChunk in typed array search",
+	"builtin.joinIntTypedArray":           "Grow capped to PollInterval (64 KiB)",
+	"builtin.setTypedArrayFrom":           "clones source bytes bounded by PollChunk",
+	"builtin.uriEncode":                   "Grow capped to uriRun (64 KiB)",
+	"builtin.uriDecodeRun":                "chunked to uriRun (64 KiB) by uriDecode",
+	"builtin.escape":                      "Grow capped to escapeRun (64 KiB)",
+	"builtin.unescapeRun":                 "chunked to uriRun (64 KiB) by unescape",
+
+	// internal/builtin/intl
+	"builtin/intl.createCollator":         "clones short cached locale string (<= maxCachedLocaleLen)",
+	"builtin/intl.stringLocaleCaseNative": "slices.Contains over fixed 2-letter language list",
+	"builtin/intl.mapAtStarters":          "Grow capped to caseChunk (64 KiB)",
+	"builtin/intl.replaceAllPolled":       "Grow capped to caseChunk (64 KiB)",
+	"builtin/intl.lithuanianDots":         "Grow capped to caseChunk (64 KiB)",
+	"builtin/intl.lithuanianUndot":        "Grow capped to caseChunk (64 KiB)",
+	"builtin/intl.turkicLowerI":           "Grow capped to caseChunk (64 KiB)",
+	"builtin/intl.displayNamesData.of":    "guarded by length bounds (region <= 3, script == 4, currency == 3)",
+	"builtin/intl.greekUpper":             "ContainsRune over tiny fixed Greek accent table",
+	"builtin/intl.getOption":              "slices.Contains over small fixed option list",
+	"builtin/intl.newLocale":              "bounded subtag options (<= 4 chars) and small keyword slice",
+	"builtin/intl.setDigitOptions":        "slices.Contains over fixed rounding mode list",
+	"builtin/intl.createNumberFormat":     "currency code validated to 3 ASCII letters; small option list",
+
+	// internal/json
+	"json.Stringifier.Stringify": "strings.Repeat bounded to maxGap (10 spaces)",
+
+	// internal/temporal
+	"temporal.Int128.mul":                     "128-bit fixed-width integer arithmetic",
+	"temporal.Int128.QuoRem":                  "128-bit fixed-width integer arithmetic",
+	"temporal.Int128.Big":                     "128-bit fixed-width integer arithmetic",
+	"temporal.Int128FromBig":                  "128-bit fixed-width integer arithmetic",
+	"temporal.TimeZone.namedEpochNanoseconds": "bounded to <= 2 IANA transition candidates",
+
+	// internal/intl/collate
+	"intl/collate.decodeTailoring":                 "clones fixed CLDR tailoring table",
+	"intl/collate.CompareRootShiftedQuaternary":    "used only by ICU conformance harness",
+	"intl/collate.complexCandidates.longestPrefix": "compares short CLDR contraction prefix (<= 8 runes)",
+	"intl/collate.complexCandidates.find":          "compares short CLDR contraction entry (<= 8 runes)",
+	"intl/collate.matchComplex":                    "compares short CLDR contraction entry (<= 8 runes)",
+
+	// internal/intl/date (all operate on small fixed CLDR patterns/skeletons/zones)
+	"intl/date.localeData.tables":          "scans short CLDR format pattern",
+	"intl/date.sortedKeys":                 "sorts small CLDR pattern table keys",
+	"intl/date.webCompatible":              "operates on short CLDR date pattern",
+	"intl/date.Formatter.field":            "pads fractional second to <= 9 digits",
+	"intl/date.dayPeriodRulesOf":           "scans short CLDR day-period locale key",
+	"intl/date.newGenerator":               "sorts fixed CLDR available formats table",
+	"intl/date.newIntervalInfo":            "operates on short CLDR interval pattern",
+	"intl/date.intervalInfo.bestSkeleton":  "operates on short CLDR skeleton",
+	"intl/date.rangeFormat.normalizeHours": "operates on short CLDR skeleton",
+	"intl/date.splitSkeleton":              "operates on short CLDR skeleton",
+	"intl/date.replaceUnquotedFields":      "operates on short CLDR pattern",
+	"intl/date.fieldInSkeleton":            "operates on short CLDR skeleton",
+	"intl/date.splitMessage":               "operates on short CLDR message pattern",
+	"intl/date.pattern.hasLiteralRune":     "operates on short CLDR pattern",
+	"intl/date.pattern.clone":              "clones short CLDR pattern slice",
+	"intl/date.zoneFormatter.exemplarCity": "operates on bounded IANA time zone ID",
+
+	// internal/intl/displaynames
+	"intl/displaynames.Names.Language": "uppercases 2-3 char region subtag",
+	"intl/displaynames.replacePair":    "operates on short CLDR display-name pattern",
+
+	// internal/intl/duration
+	"intl/duration.separator": "operates on short CLDR time separator pattern",
+	"intl/duration.decimal":   "trims bounded float decimal string",
+
+	// internal/intl/list
+	"intl/list.nextPlaceable":    "operates on short CLDR list pattern",
+	"intl/list.makeSplitPattern": "operates on short CLDR list pattern",
+
+	// internal/intl/locale
+	"intl/locale.applyAlias":                        "operates on CLDR alias replacement (bounded)",
+	"intl/locale.replaceAliases":                    "operates on CLDR alias replacement (bounded)",
+	"intl/locale.replacementRegion":                 "slices.Contains over small CLDR region list",
+	"intl/locale.canonicalValue":                    "lowercases 2-3 char CLDR subdivision region",
+	"intl/locale.Tag.CanonicalizePolled":            "clones Others (<= 33 singletons)",
+	"intl/locale.sortKeywordsPolled":                "sorts bounded chunk (<= sortChunk) inside polled merge sort",
+	"intl/locale.sortPolled":                        "sorts bounded chunk (<= sortChunk) inside polled merge sort",
+	"intl/locale.localeFromConfig":                  "trims host config locale string",
+	"intl/locale.RegionOfSubdivision":               "uppercases 2-3 char subdivision prefix",
+	"intl/locale.collationsOf":                      "sorts small CLDR collation list (<= 16 items)",
+	"intl/locale.Collations":                        "clones small CLDR collation list",
+	"intl/locale.WeekInfoOf":                        "sorts <= 7 weekday entries",
+	"intl/locale.TimeZones":                         "clones fixed IANA time zone list",
+	"intl/locale.Matcher.bestAvailableLocalePolled": "truncates tag to maxAvailableLen before scanning",
+	"intl/locale.fromHost":                          "operates on bounded host locale env var",
+	"intl/locale.CanonicalizeUValue":                "operates on bounded U-extension option value",
+	"intl/locale.ResolveLocalePolled":               "slices.Contains over small supported extension values",
+	"intl/locale.systemLocale":                      "scans bounded macOS system locale buffer",
+
+	// internal/intl/number
+	"intl/number.compact.exponentForMagnitude": "counts zeros in short CLDR compact pattern",
+	"intl/number.isOnlyZeros":                  "checks short CLDR compact pattern",
+	"intl/number.Parse":                        "SetString bounded to maxBits = 1100 bits",
+	"intl/number.Decimal.plain":                "called only for small compact/plural decimals",
+	"intl/number.concatZeros":                  "small fast path (<= scanStep) or Grow capped to scanStep",
+	"intl/number.toRawPrecision":               "bounded by MaximumSignificantDigits (<= 21)",
+	"intl/number.toRawFixed":                   "bounded by MaximumFractionDigits (<= 100)",
+	"intl/number.shiftPointForPlural":          "bounded by compact exponent shift (<= 15)",
+	"intl/number.Formatter.unitPattern":        "trims short CLDR unit pattern",
+	"intl/number.TransliteratePolled":          "Grow capped to scanStep (64 KiB)",
+	"intl/number.Formatter.digitParts":         "Grow capped to scanStep (64 KiB)",
+	"intl/number.parsePattern":                 "scans short CLDR number pattern",
+	"intl/number.parseAffix":                   "scans short CLDR number affix",
+	"intl/number.codePoints":                   "counts runes in short CLDR affix parts",
+	"intl/number.Formatter.formatRangeParts":   "checks short CLDR range pattern",
+	"intl/number.Digits.FormatToStringPolled":  "pads bounded fraction digits (<= 100)",
+
+	// internal/intl/plural
+	"intl/plural.parseCondition": "parses fixed CLDR plural rule",
+	"intl/plural.parseRelation":  "parses fixed CLDR plural rule",
+	"intl/plural.indexDot":       "chunked by pollChunk (64 KiB)",
+	"intl/plural.trimLeftZeros":  "chunked by pollChunk (64 KiB)",
+	"intl/plural.trimRightZeros": "chunked by pollChunk (64 KiB)",
+
+	// internal/intl/segment
+	"intl/segment.Boundaries": "clones small stack buffer (len < 32)",
+}
+
+func isBulkStdlibTargetPkg(path string) bool {
+	if path == modulePath {
+		return true
+	}
+	rel, ok := strings.CutPrefix(path, modulePath+"/internal/")
+	if !ok {
+		return false
+	}
+	switch rel {
+	case "engine", "quiet", "storage", "builtin", "builtin/intl", "json", "temporal", "intl":
+		return true
+	}
+	return strings.HasPrefix(rel, "intl/")
+}
+
+// TestBoundedBulkStdlibCalls checks that JS-input-facing runtime packages do not call unbounded
+// O(N) stdlib functions or pre-allocating Grow methods directly without an audited bound.
+func TestBoundedBulkStdlibCalls(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+
+	flaggedFuncs := map[string]map[string]bool{
+		"strings": {
+			"IndexByte": true, "Index": true, "IndexAny": true, "LastIndex": true, "LastIndexByte": true,
+			"Contains": true, "ContainsAny": true, "ContainsRune": true, "Count": true,
+			"ToLower": true, "ToUpper": true, "ToValidUTF8": true,
+			"Repeat": true, "ReplaceAll": true, "Split": true, "Join": true, "Clone": true, "Map": true,
+			"Trim": true, "TrimSpace": true, "TrimLeft": true, "TrimRight": true,
+		},
+		"bytes": {
+			"IndexByte": true, "Index": true, "Count": true, "Repeat": true,
+			"ToLower": true, "ToUpper": true, "Equal": true, "Compare": true, "Clone": true,
+		},
+		"unicode/utf8": {
+			"RuneCount": true, "RuneCountInString": true, "Valid": true, "ValidString": true,
+		},
+		"slices": {
+			"Clone": true, "Sort": true, "SortFunc": true, "SortStableFunc": true,
+			"Equal": true, "Compare": true, "Contains": true,
+		},
+	}
+	flaggedMethods := map[string]map[string]bool{
+		"strings.Builder": {"Grow": true},
+		"bytes.Buffer":    {"Grow": true},
+		"math/big.Int": {
+			"Lsh": true, "Rsh": true, "Mul": true, "Quo": true, "Rem": true, "QuoRem": true,
+			"Div": true, "Mod": true, "Exp": true, "And": true, "Or": true, "Xor": true, "AndNot": true,
+			"Text": true, "SetString": true,
+		},
+	}
+
+	usedAllow := map[string]bool{}
+	for _, p := range prog.pkgs {
+		if !isBulkStdlibTargetPkg(p.path) {
+			continue
+		}
+		for _, file := range p.files {
+			if p.isValidationFile(file) {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				owner := shortOwner(&p, fn)
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					var id *ast.Ident
+					switch fun := ast.Unparen(call.Fun).(type) {
+					case *ast.Ident:
+						id = fun
+					case *ast.SelectorExpr:
+						id = fun.Sel
+					case *ast.IndexExpr:
+						if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+							id = sel.Sel
+						}
+					case *ast.IndexListExpr:
+						if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+							id = sel.Sel
+						}
+					}
+					if id == nil {
+						return true
+					}
+					fobj, ok := used(p.info.Uses[id]).(*types.Func)
+					if !ok || fobj.Pkg() == nil {
+						return true
+					}
+					pkgPath := fobj.Pkg().Path()
+					var matched string
+					if recv := fobj.Signature().Recv(); recv != nil {
+						if nt := namedType(recv.Type()); nt != nil {
+							typeKey := pkgPath + "." + nt.Obj().Name()
+							if flaggedMethods[typeKey][fobj.Name()] {
+								matched = "(*" + typeKey + ")." + fobj.Name()
+							}
+						}
+					} else if flaggedFuncs[pkgPath][fobj.Name()] {
+						matched = pkgPath + "." + fobj.Name()
+					}
+					if matched == "" {
+						return true
+					}
+					if boundedBulkStdlibAllowlist[owner] != "" {
+						usedAllow[owner] = true
+					} else {
+						t.Errorf("%v: %s calls bulk stdlib %s without allowlist", p.fset.Position(call.Pos()), owner, matched)
+					}
+					return true
+				})
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(boundedBulkStdlibAllowlist)) {
+		if !usedAllow[name] {
+			t.Errorf("%s needs no boundedBulkStdlibAllowlist entry", name)
+		}
+	}
+}
+
+// recursivePollAllowlist lists non-test functions participating in recursive call cycles whose
+// recursion depth is provably bounded without calling a cancellation poller.
+var recursivePollAllowlist = map[string]string{
+	"numconv.NumberToRadixString":                   "recurses at most once for negative numbers (depth <= 2)",
+	"bytecode.disassemble":                          "debug bytecode disassembler",
+	"bytecode.validate":                             "internal bytecode validator bounded by function nesting depth",
+	"storage.FuncProto.ClearShortcuts":              "bounded by compiled function nesting depth",
+	"storage.newLargeClosureObject":                 "recurses at most once when ncopied > 8 (depth <= 2)",
+	"engine.ExecutionContext.invokeNative":          "bounded by maxNatives call stack limit",
+	"engine.ExecutionContext.concat":                "recurses at most once via concatReversed (depth <= 2)",
+	"engine.ExecutionContext.concatReversed":        "recurses at most once via concat (depth <= 2)",
+	"engine.ExecutionContext.ConcatStrings":         "recurses at most once via concatReversedStrings (depth <= 2)",
+	"engine.ExecutionContext.concatReversedStrings": "recurses at most once via ConcatStrings (depth <= 2)",
+	"unorm.appendDecomposed":                        "bounded by Unicode canonical/compatibility decomposition depth (<= 4)",
+	"intl/collate.tailoringOf":                      "bounded by CLDR locale parent inheritance chain depth (<= 5)",
+	"intl/date.Formatter.name":                      "recurses at most once falling back from standalone to format (depth <= 2)",
+	"jstest.Test262.new262":                         "test262 harness realm constructor",
+	"jstest.mozillaShells.forDir":                   "V8/Mozilla test harness directory walk",
+	"jstest.v8Realms.add":                           "V8 test harness realm manager",
+	"jstest.v8Realms.change":                        "V8 test harness realm manager",
+	"jstest.v8Realms.newEntry":                      "V8 test harness realm manager",
+}
+
+// TestRecursiveFunctionPolling builds the static direct call graph across all non-test functions
+// in the module, finds all recursive strongly connected components (Tarjan's SCC), and verifies
+// that each recursive SCC either polls for cancellation or is allowlisted with a documented bound.
+func TestRecursiveFunctionPolling(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+
+	pollFuncs := map[types.Object]bool{}
+	for _, name := range []string{
+		"agent.Poll",
+		"Poller.Poll",
+		"agent.PollAt",
+		"agent.PollStep",
+		"Poller.PollAtIndex",
+		"Pacer.Step",
+		"Pacer.Steps",
+		"ExecutionContext.proxyEnter",
+	} {
+		for _, obj := range prog.function(t, name) {
+			pollFuncs[used(obj)] = true
+		}
+	}
+	// Also recognize parser/compiler/intl step/poll helpers.
+	pollNames := map[string]bool{
+		"parser.parser.step":      true,
+		"parser.parser.enter":     true,
+		"compiler.compiler.step":  true,
+		"localetag.pacer.step":    true,
+		"intl/collate.pacer.step": true,
+		"intl/number.callPoll":    true,
+		"numconv.callPoll":        true,
+		"json.Parser.step":        true,
+		"json.writer.step":        true,
+		"regexp.compiler.step":    true,
+		"regexp.parser.step":      true,
+		"regexp.Matcher.poll":     true,
+		"regexp.Matcher.step":     true,
+		"ekuma.valueOfState.step": true,
+	}
+
+	type funcNode struct {
+		obj   *types.Func
+		owner string
+		pos   string
+		polls bool
+		calls []*types.Func
+	}
+	nodes := map[*types.Func]*funcNode{}
+	var order []*types.Func
+
+	for _, p := range prog.pkgs {
+		if !strings.HasPrefix(p.path, modulePath) {
+			continue
+		}
+		for _, file := range p.files {
+			if p.isValidationFile(file) {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				fobj, ok := p.info.Defs[fn.Name].(*types.Func)
+				if !ok {
+					continue
+				}
+				owner := shortOwner(&p, fn)
+				if pollNames[owner] {
+					pollFuncs[fobj] = true
+				}
+				nodes[fobj] = &funcNode{
+					obj:   fobj,
+					owner: owner,
+					pos:   p.fset.Position(fn.Pos()).String(),
+				}
+				order = append(order, fobj)
+			}
+		}
+	}
+
+	for _, p := range prog.pkgs {
+		if !strings.HasPrefix(p.path, modulePath) {
+			continue
+		}
+		for _, file := range p.files {
+			if p.isValidationFile(file) {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				fobj, ok := p.info.Defs[fn.Name].(*types.Func)
+				if !ok {
+					continue
+				}
+				nd := nodes[fobj]
+				seenCall := map[*types.Func]bool{}
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					var id *ast.Ident
+					switch fun := ast.Unparen(call.Fun).(type) {
+					case *ast.Ident:
+						id = fun
+					case *ast.SelectorExpr:
+						id = fun.Sel
+					case *ast.IndexExpr:
+						if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+							id = sel.Sel
+						} else if ident, ok := ast.Unparen(fun.X).(*ast.Ident); ok {
+							id = ident
+						}
+					case *ast.IndexListExpr:
+						if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+							id = sel.Sel
+						} else if ident, ok := ast.Unparen(fun.X).(*ast.Ident); ok {
+							id = ident
+						}
+					}
+					if id == nil {
+						return true
+					}
+					obj := used(p.info.Uses[id])
+					if pollFuncs[obj] {
+						nd.polls = true
+					}
+					// Calling a func() parameter or field named poll counts as polling.
+					if v, ok := obj.(*types.Var); ok && v.Name() == "poll" {
+						if sig, ok := v.Type().Underlying().(*types.Signature); ok && sig.Params().Len() == 0 && sig.Results().Len() == 0 {
+							nd.polls = true
+						}
+					}
+					if callee, ok := obj.(*types.Func); ok && nodes[callee] != nil {
+						if !seenCall[callee] {
+							seenCall[callee] = true
+							nd.calls = append(nd.calls, callee)
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+
+	// Tarjan's strongly connected components algorithm.
+	var (
+		index   = 1
+		indices = map[*types.Func]int{}
+		lowlink = map[*types.Func]int{}
+		onStack = map[*types.Func]bool{}
+		stack   []*types.Func
+		sccs    [][]*types.Func
+	)
+	var strongConnect func(v *types.Func)
+	strongConnect = func(v *types.Func) {
+		indices[v] = index
+		lowlink[v] = index
+		index++
+		stack = append(stack, v)
+		onStack[v] = true
+		for _, w := range nodes[v].calls {
+			if indices[w] == 0 {
+				strongConnect(w)
+				if lowlink[w] < lowlink[v] {
+					lowlink[v] = lowlink[w]
+				}
+			} else if onStack[w] {
+				if indices[w] < lowlink[v] {
+					lowlink[v] = indices[w]
+				}
+			}
+		}
+		if lowlink[v] == indices[v] {
+			var scc []*types.Func
+			for {
+				w := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				onStack[w] = false
+				scc = append(scc, w)
+				if w == v {
+					break
+				}
+			}
+			sccs = append(sccs, scc)
+		}
+	}
+	for _, f := range order {
+		if indices[f] == 0 {
+			strongConnect(f)
+		}
+	}
+
+	usedAllow := map[string]bool{}
+	for _, scc := range sccs {
+		isRecursive := len(scc) > 1
+		if len(scc) == 1 {
+			if slices.Contains(nodes[scc[0]].calls, scc[0]) {
+				isRecursive = true
+			}
+		}
+		if !isRecursive {
+			continue
+		}
+		// Check if any function in the SCC polls directly or calls a non-SCC helper that polls?
+		// Keep it strict: at least one function in the SCC invokes a polling mechanism directly
+		// (or calls a direct 1-hop helper that polls).
+		polled := false
+		for _, f := range scc {
+			if nodes[f].polls {
+				polled = true
+				break
+			}
+		}
+		if polled {
+			continue
+		}
+		allAllowed := true
+		for _, f := range scc {
+			owner := nodes[f].owner
+			if recursivePollAllowlist[owner] != "" {
+				usedAllow[owner] = true
+			} else {
+				allAllowed = false
+			}
+		}
+		if !allAllowed {
+			var names []string
+			for _, f := range scc {
+				names = append(names, nodes[f].owner)
+			}
+			slices.Sort(names)
+			t.Errorf("%s: unpolled recursive SCC: %s", nodes[scc[0]].pos, strings.Join(names, ", "))
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(recursivePollAllowlist)) {
+		if !usedAllow[name] {
+			t.Errorf("%s needs no recursivePollAllowlist entry", name)
 		}
 	}
 }

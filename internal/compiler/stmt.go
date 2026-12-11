@@ -109,9 +109,9 @@ func (f *fn) varDecl(n *ast.VarDecl) {
 			}
 			if b := f.uncheckedLocal(id.Name); b != nil {
 				f.assignLocal(d.Init, b.reg, wtf8.String(id.Name), true)
-				if stringValued(d.Init) {
+				if f.c.stringValued(d.Init) {
 					b.stringInit = true
-				} else if nonStringValued(d.Init) {
+				} else if f.c.nonStringValued(d.Init) {
 					b.nonStringWrite = true
 				}
 				break
@@ -145,9 +145,9 @@ func (f *fn) varDecl(n *ast.VarDecl) {
 				f.assignLocal(d.Init, b.reg, wtf8.String(id.Name), true)
 				b.tdz = false
 				b.initialized = true
-				if stringValued(d.Init) {
+				if f.c.stringValued(d.Init) {
 					b.stringInit = true
-				} else if nonStringValued(d.Init) {
+				} else if f.c.nonStringValued(d.Init) {
 					b.nonStringWrite = true
 				}
 			}
@@ -718,7 +718,7 @@ func (f *fn) forLoop(s *ast.ForStmt, labels []string, scoped bool) {
 	f.patchAll(c.continues)
 	// The update and the condition are compiled after the copy, so the closures and direct
 	// evals in them are not known from the scope yet.
-	if scoped && (f.scope.captured || mayCapture(s.Update) || mayCapture(s.Test)) {
+	if scoped && (f.scope.captured || f.c.mayCapture(s.Update) || f.c.mayCapture(s.Test)) {
 		// Every iteration has its own copy of the loop variables.
 		f.emit(bytecode.OpCloseUpvals, f.scope.firstReg, 0, 0)
 	}
@@ -771,16 +771,16 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 			}
 		}
 		if p := assignTarget(m); p != nil {
-			patternNames(p, func(id *ast.Identifier) {
+			f.c.patternNames(p, func(id *ast.Identifier) {
 				writes[id.Name] = true
 			})
 		}
 		return true
 	}
 
-	walk(test, visit)
-	walk(body, visit)
-	walk(update, visit)
+	f.c.walk(test, visit)
+	f.c.walk(body, visit)
+	f.c.walk(update, visit)
 	if hasDynamic || f.loopScan.nodes >= maxLoopScanNodes || len(candidates) == 0 {
 		return f.top, nil
 	}
@@ -832,6 +832,7 @@ func (f *fn) unhoistLoopUpvals(mark int32, hoisted []string) {
 // evalsUnconditionally reports whether evaluating e is guaranteed to evaluate the identifier name
 // before any throwing or side-effecting operation.
 func (f *fn) evalsUnconditionally(e ast.Expr, name string) bool {
+	f.c.step()
 	switch e := e.(type) {
 	case *ast.Identifier:
 		return e.Name == name
@@ -882,7 +883,7 @@ func (f *fn) loopStart(test ast.Expr) loopTest {
 		t.top = f.pc()
 		t.exit = f.jumpIfFalse(test)
 		return t
-	case loopTestCopyable(test):
+	case f.c.loopTestCopyable(test):
 		t.exit = f.jumpIfFalse(test)
 		t.end = true
 	default:
@@ -914,6 +915,7 @@ func (f *fn) loopEnd(t loopTest, test ast.Expr) {
 // loopInvertible reports whether loopBack compiles the condition e to jumps back that are taken
 // when e is true, rather than to a jump over a jump back.
 func (f *fn) loopInvertible(e ast.Expr) bool {
+	f.c.step()
 	for {
 		switch n := e.(type) {
 		case *ast.BinaryExpr:
@@ -957,10 +959,10 @@ func (f *fn) loopInvertible(e ast.Expr) bool {
 
 // loopTestCopyable reports whether the condition e of a loop is small and made only of names,
 // literals, member reads and operators, whose code can be compiled twice.
-func loopTestCopyable(e ast.Expr) bool {
+func (c *compiler) loopTestCopyable(e ast.Expr) bool {
 	n := 0
 	ok := true
-	walk(e, func(m ast.Node) bool {
+	c.walk(e, func(m ast.Node) bool {
 		n++
 		switch m := m.(type) {
 		case *ast.Identifier, *ast.NumberLit, *ast.StringLit, *ast.BoolLit, *ast.NullLit, *ast.BigIntLit,
@@ -1323,6 +1325,7 @@ func (f *fn) canTailCall() bool {
 
 // markTails records the calls in tail position of e, an expression in tail position.
 func (f *fn) markTails(e ast.Expr) {
+	f.c.step()
 	switch e := e.(type) {
 	case *ast.CallExpr:
 		if _, ok := e.Callee.(*ast.SuperExpr); !ok {

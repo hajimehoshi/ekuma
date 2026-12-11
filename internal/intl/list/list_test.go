@@ -30,7 +30,7 @@ func TestListFormatElementPreservation(t *testing.T) {
 			for _, style := range styles {
 				fm := list.NewFormatter(l, typ, style)
 				for _, in := range inputs {
-					parts := fm.Format(in)
+					parts := fm.FormatPolled(in, nil)
 					var elems []wtf8.String
 					for _, p := range parts {
 						if p.Type != "element" && p.Type != "literal" {
@@ -52,7 +52,7 @@ func TestListFormatElementPreservation(t *testing.T) {
 func TestListFormatHebrewLoneSurrogate(t *testing.T) {
 	fm := list.NewFormatter("he", "conjunction", "long")
 	loneHigh := wtf8.FromUTF16([]uint16{0xD800})
-	parts := fm.Format([]wtf8.String{"א", loneHigh})
+	parts := fm.FormatPolled([]wtf8.String{"א", loneHigh}, nil)
 	want := []list.Part{
 		{Type: "element", Value: "א"},
 		{Type: "literal", Value: " ו-"},
@@ -69,7 +69,7 @@ func BenchmarkListFormat(b *testing.B) {
 		in := []wtf8.String{"apples", "bananas", "cherries", "dates", "elderberries"}
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = fm.Format(in)
+			_ = fm.FormatPolled(in, nil)
 		}
 	})
 	b.Run("SpanishLongElement", func(b *testing.B) {
@@ -78,7 +78,7 @@ func BenchmarkListFormat(b *testing.B) {
 		in := []wtf8.String{"uno", "dos", longItem}
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = fm.Format(in)
+			_ = fm.FormatPolled(in, nil)
 		}
 	})
 	b.Run("LargeList", func(b *testing.B) {
@@ -89,7 +89,7 @@ func BenchmarkListFormat(b *testing.B) {
 		}
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = fm.Format(in)
+			_ = fm.FormatPolled(in, nil)
 		}
 	})
 }

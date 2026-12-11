@@ -433,7 +433,7 @@ func (cx *ExecutionContext) loadImportedModule(ref *scriptOrModule, req ModuleRe
 	}
 	r := ref.realm
 	if cx.modules.load == nil {
-		return nil, r.context.NewError(ErrorKindType, "cannot import '"+wtf8.ToValidUTF8(req.Specifier)+"': there is no module loader"), false
+		return nil, r.context.NewError(ErrorKindType, "cannot import '"+wtf8.DisplayUTF8(req.Specifier)+"': there is no module loader"), false
 	}
 	m, err := cx.modules.load(cx, ref.module, ref.file, &r.context, req)
 	cx.ResumeInterruption()
@@ -441,7 +441,7 @@ func (cx *ExecutionContext) loadImportedModule(ref *scriptOrModule, req ModuleRe
 		return nil, cx.errorValue(r, err), false
 	}
 	if m == nil {
-		return nil, r.context.NewError(ErrorKindType, "cannot import '"+wtf8.ToValidUTF8(req.Specifier)+"'"), false
+		return nil, r.context.NewError(ErrorKindType, "cannot import '"+wtf8.DisplayUTF8(req.Specifier)+"'"), false
 	}
 	if ref.loaded == nil {
 		ref.loaded = map[string]*Module{}
@@ -1252,7 +1252,7 @@ func (cx *ExecutionContext) dynamicImportAttributes(o *storage.Object) []ImportA
 	for i, e := range entries {
 		cx.pollAt(i)
 		if !e.value.IsString() {
-			cx.ThrowTypeError("the value of the import attribute '" + wtf8.ToValidUTF8(e.key) + "' must be a string")
+			cx.ThrowTypeError("the value of the import attribute '" + wtf8.DisplayUTF8(e.key) + "' must be a string")
 		}
 		attrs = append(attrs, ImportAttribute{
 			Key:   e.key,

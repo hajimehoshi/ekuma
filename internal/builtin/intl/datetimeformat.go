@@ -53,7 +53,7 @@ func DateTimeZoneName(cx *engine.ExecutionContext, tz datetime.TimeZone, t, offs
 // its default first.
 func calendarsOf(l string) []string {
 	def := "gregory"
-	if t, ok := locale.Parse(l); ok {
+	if t, ok := locale.ParsePolled(l, nil); ok {
 		if cals := locale.CalendarsOf(t); len(cals) > 0 {
 			def = cals[0]
 		}

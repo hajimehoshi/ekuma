@@ -72,12 +72,7 @@ func NewFormatter(l locale.CLDR, typ, style string) *Formatter {
 
 const listPollInterval = 1 << 14
 
-// Format implements CreatePartsFromList.
-func (f *Formatter) Format(list []wtf8.String) []Part {
-	return f.FormatPolled(list, nil)
-}
-
-// FormatPolled is [Formatter.Format] that calls poll periodically over long lists.
+// FormatPolled implements CreatePartsFromList, calling poll periodically over long lists.
 func (f *Formatter) FormatPolled(list []wtf8.String, poll func()) []Part {
 	switch len(list) {
 	case 0:

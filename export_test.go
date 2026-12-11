@@ -131,7 +131,7 @@ func ParseConservativeScript(ctx context.Context, r *Realm, name, src string) (*
 	if err != nil {
 		return nil, err
 	}
-	code, err := compiler.CompileConservativeScript(prog, name)
+	code, err := compiler.CompileConservativeScript(prog, name, nil)
 	if err != nil {
 		return nil, err
 	}

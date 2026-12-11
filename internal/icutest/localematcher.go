@@ -82,7 +82,7 @@ func runLocaleMatcher(t *testing.T, path string, failures map[int]string) {
 		if !ok {
 			t.Fatalf("%s:%d: invalid expected locale %q", path, line, want)
 		}
-		got, _ := locale.NewMatcher(supported).Match(requested, def, true)
+		got, _ := locale.NewMatcher(supported).MatchPolled(requested, def, true, nil)
 		settings := fmt.Sprintf("group=%q supported=[%s] requested=[%s] default=%s favor=%s threshold=%s ICU match=%s",
 			group.name, group.supported, strings.TrimSpace(request), def, cmp.Or(group.favor, "normal"), cmp.Or(group.threshold, "implicit"), want)
 		f.checkValue(line, op, got, expected, settings)

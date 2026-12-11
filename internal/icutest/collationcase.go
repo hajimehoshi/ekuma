@@ -112,7 +112,7 @@ func localeCollationSettings(id string) (collationSettings, error) {
 	case "el-u-kr-kana-symbol-grek-hani-cyrl-latn-digit-armn-deva-ethi-thai":
 		s.unsupported = "explicit ICU script reordering is unavailable"
 	default:
-		tag, ok := locale.Parse(id)
+		tag, ok := locale.ParsePolled(id, nil)
 		if !ok {
 			return s, fmt.Errorf("invalid or unrecognized ICU locale %q", id)
 		}
@@ -191,7 +191,9 @@ func (s collationSettings) compareAt(t *testing.T, factory ekuma.Value, strength
 			Backwards:         s.backwards,
 			IgnorePunctuation: s.alternate == "shifted",
 		})
-		return goComparison(root.Compare), nil
+		return goComparison(func(a, b wtf8.String) int {
+			return root.ComparePolled(a, b, nil)
+		}), nil
 	}
 	opts := map[string]any{
 		"sensitivity": []string{"base", "accent", "variant"}[strength-1],
@@ -228,7 +230,7 @@ func (s collationSettings) compareAt(t *testing.T, factory ekuma.Value, strength
 }
 
 func jsCollationString(s wtf8.String) any {
-	if wtf8.IsWellFormed(s) {
+	if wtf8.IsWellFormedPoll(s, nil) {
 		return string(s)
 	}
 	var units []any

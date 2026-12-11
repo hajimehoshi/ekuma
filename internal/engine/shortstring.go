@@ -15,7 +15,7 @@ import (
 // over long strings.
 func (cx *ExecutionContext) IsWellFormed(s storage.Value) bool {
 	if s.IsShortString() {
-		return s.IsWellFormed()
+		return shortstrings.IsWellFormed(s.ShortStringBits())
 	}
 	return wtf8.IsWellFormedPoll(s.RawObject().Str(), cx.Poll)
 }
@@ -93,7 +93,7 @@ func (cx *ExecutionContext) trimShortString(s storage.Value, start, end bool) st
 		trimmed, trimmedN = shortstrings.TrimASCII(data, n, start, end)
 	} else {
 		text := shortstrings.String(data, n)
-		part := xstrings.TrimWhiteSpace(text, start, end)
+		part := xstrings.TrimWhiteSpacePoll(text, start, end, nil)
 		trimmedN = len(part)
 		if trimmedN == n {
 			return s

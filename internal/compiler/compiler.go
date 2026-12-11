@@ -645,10 +645,10 @@ func CompileScript(prog *ast.Program, file string, poll func()) (*bytecode.Func,
 
 // CompileConservativeScript compiles a script with assignment shortcuts disabled, for tests that compare
 // the result with that of [CompileScript].
-func CompileConservativeScript(prog *ast.Program, file string) (*bytecode.Func, error) {
+func CompileConservativeScript(prog *ast.Program, file string, poll func()) (*bytecode.Func, error) {
 	c := newCompiler(prog, file)
 	c.conservativeAssignments = true
-	return c.compile(nil, nil)
+	return c.compile(nil, poll)
 }
 
 // CompileFunction compiles the program prog from parser.ParseFunction. The returned script
@@ -1359,6 +1359,7 @@ func (f *fn) resolve(name string) ref {
 // resolveSym is resolve for the symbol sym of name. f must be the innermost function being
 // compiled, or one that the innermost function's resolveSym asks.
 func (f *fn) resolveSym(sym *symbol, name string) ref {
+	f.c.step()
 	b := sym.top
 	switch {
 	case b != nil && b.scope.fn == f:

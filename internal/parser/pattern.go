@@ -129,6 +129,7 @@ func (p *parser) toPattern(e ast.Expr, binding bool) ast.Pattern {
 
 // toElement converts an expression into a pattern element, which may carry a default value.
 func (p *parser) toElement(e ast.Expr, binding bool) ast.Pattern {
+	p.step()
 	if a, ok := e.(*ast.AssignExpr); ok && a.Op == ast.OpNone {
 		// A call is a target of a plain assignment in sloppy mode, but not of a destructuring one.
 		if _, ok := a.Target.(*ast.CallExpr); ok {
@@ -148,6 +149,7 @@ func (p *parser) toElement(e ast.Expr, binding bool) ast.Pattern {
 
 // checkBindingPattern checks that an assignment pattern is also a valid binding pattern.
 func (p *parser) checkBindingPattern(pat ast.Pattern) {
+	p.step()
 	switch pat := pat.(type) {
 	case *ast.Identifier:
 		if pat.Parenthesized {

@@ -70,7 +70,7 @@ func makeGeneratorKey(t locale.Tag, cal string) generatorKey {
 		hc = ""
 	}
 	return generatorKey{
-		base:     t.BaseName(),
+		base:     t.BaseNamePolled(nil),
 		region:   t.EffectiveRegion(),
 		nu:       nu,
 		hc:       hc,
@@ -129,7 +129,7 @@ var (
 var styleLetters = [4]string{"f", "l", "m", "s"}
 
 func newGenerator(t locale.Tag, cal string) *generator {
-	cldrLocale := locale.DataLocale(t.BaseName())
+	cldrLocale := locale.DataLocale(t.BaseNamePolled(nil))
 	d := localeDataFor(cldrLocale, cal)
 	g := &generator{
 		data: d,

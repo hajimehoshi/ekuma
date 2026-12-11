@@ -675,11 +675,6 @@ func (f *Formatter) unitPattern(category string) string {
 	return strings.Replace(strings.Replace(compound, "{0}", p, 1), "{1}", name, 1)
 }
 
-// transliterate replaces the ASCII digits of s with those of the numbering system.
-func (f *Formatter) transliterate(s string) string {
-	return Transliterate(f.digits, s)
-}
-
 // DigitsOf returns the digits from zero to nine of the numbering system nu, or nil for "latn"
 // and the numbering systems that have no digits.
 func DigitsOf(nu string) []string {
@@ -694,19 +689,14 @@ func DigitsOf(nu string) []string {
 	return digits
 }
 
-// Transliterate replaces the ASCII digits of s with digits, the digits of a numbering system
-// from [DigitsOf].
-func Transliterate(digits []string, s string) string {
-	return TransliteratePolled(digits, s, nil)
-}
-
-// TransliteratePolled is [Transliterate] that calls poll, which may be nil, periodically for long strings.
+// TransliteratePolled replaces the ASCII digits of s with digits from [DigitsOf], calling poll
+// periodically for long strings.
 func TransliteratePolled(digits []string, s string, poll func()) string {
 	if digits == nil {
 		return s
 	}
 	var b strings.Builder
-	b.Grow(len(s) * len(digits[0]))
+	b.Grow(min(len(s)*len(digits[0]), scanStep))
 	for i := range len(s) {
 		if poll != nil && i&(scanStep-1) == scanStep-1 {
 			poll()
@@ -775,7 +765,7 @@ func (f *Formatter) digitParts(s string, joined bool, maxBytes, maxParts int, po
 				return nil, false
 			}
 			var b strings.Builder
-			b.Grow(int(totalIntBytes))
+			b.Grow(min(int(totalIntBytes), scanStep))
 			pos := 0
 			size := first
 			for g := range numGroups {
@@ -870,7 +860,7 @@ func (f *Formatter) exponentParts(e int) []Part {
 	}
 	return append(parts, Part{
 		Type:  "exponentInteger",
-		Value: f.transliterate(strconv.Itoa(e)),
+		Value: TransliteratePolled(f.digits, strconv.Itoa(e), nil),
 	})
 }
 
@@ -1028,12 +1018,8 @@ func (f *Formatter) FormatToStringLimited(x Decimal, maxBytes int, poll func()) 
 	return stringLimited(f.parts(r, poll), maxBytes, poll)
 }
 
-// String returns the concatenation of the values of parts.
-func String(parts []Part) string {
-	return StringPolled(parts, nil)
-}
-
-// StringPolled is [String] that calls poll periodically over long part slices.
+// StringPolled returns the concatenation of the values of parts, calling poll periodically over
+// long part slices.
 func StringPolled(parts []Part, poll func()) string {
 	s, _ := stringLimited(parts, 0, poll)
 	return s

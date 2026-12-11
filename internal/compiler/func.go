@@ -60,7 +60,7 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 		}
 	}
 	markNotRead := func(n ast.Node) {
-		walk(n, func(n ast.Node) bool {
+		f.c.walk(n, func(n ast.Node) bool {
 			if m, isMember := n.(*ast.MemberExpr); isMember {
 				notRead[m] = true
 			}
@@ -92,19 +92,19 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 			// but forwarding uses the arguments of the running function.
 			depth++
 			for _, p := range n.Params {
-				walk(p, visit)
+				f.c.walk(p, visit)
 			}
 			for _, s := range n.Body {
-				walk(s, visit)
+				f.c.walk(s, visit)
 			}
-			walk(n.ExprBody, visit)
+			f.c.walk(n.ExprBody, visit)
 			depth--
 			return false
 		case *ast.WithStmt:
-			walk(n.Object, visit)
+			f.c.walk(n.Object, visit)
 			// The with object can supply the arguments binding in the body.
 			depth++
-			walk(n.Body, visit)
+			f.c.walk(n.Body, visit)
 			depth--
 			return false
 		case *ast.CallExpr:
@@ -170,7 +170,7 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 		}
 		return ok
 	}
-	walk(node, visit)
+	f.c.walk(node, visit)
 	if !ok {
 		return "", false
 	}
@@ -233,7 +233,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	b.Source = c.prog.Text(node)
 	f.setPos(node.Start())
 
-	needsArgs := !node.SimpleParams && slices.ContainsFunc(node.Params, patternHasExpr) || !bodyDeclaresArguments(node)
+	needsArgs := !node.SimpleParams && slices.ContainsFunc(node.Params, f.c.patternHasExpr) || !bodyDeclaresArguments(node)
 	if needsArgs && node.UsesArguments && mappedArguments(node) != 0 {
 		// The arguments object can change the parameters.
 		for _, p := range node.Params {
@@ -248,8 +248,8 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	// eval code declares. The calls in a parameter list that is not simple declare them in a
 	// scope of their own, outside the parameters.
 	sloppyEval := node.HasDirectEval && !node.Strict
-	evalInParams := sloppyEval && !node.SimpleParams && hasDirectEval(evalOwn, paramNodes(node.Params)...)
-	evalInBody := sloppyEval && hasDirectEval(evalOwn, bodyNodes(node)...)
+	evalInParams := sloppyEval && !node.SimpleParams && f.c.hasDirectEval(evalOwn, paramNodes(node.Params)...)
+	evalInBody := sloppyEval && f.c.hasDirectEval(evalOwn, bodyNodes(node)...)
 	if evalInParams || node.SimpleParams && evalInBody {
 		f.pushEvalScope()
 		f.scope.withs = f.withDepth
@@ -292,11 +292,11 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 		}
 	}
 	if !node.SimpleParams {
-		early = earlyCaptures(node.Params)
-		if node.Scope.ContainsDirectEval && hasDirectEval(evalAll, paramNodes(node.Params)...) {
+		early = f.c.earlyCaptures(node.Params)
+		if node.Scope.ContainsDirectEval && f.c.hasDirectEval(evalAll, paramNodes(node.Params)...) {
 			// Eval code can see any parameter before it is bound.
 			for _, p := range node.Params {
-				patternNames(p, func(id *ast.Identifier) {
+				f.c.patternNames(p, func(id *ast.Identifier) {
 					early[id.Name] = true
 				})
 			}
@@ -323,7 +323,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	if !node.SimpleParams {
 		paramNames = map[string]bool{}
 		for _, p := range node.Params {
-			patternNames(p, func(id *ast.Identifier) {
+			f.c.patternNames(p, func(id *ast.Identifier) {
 				paramNames[id.Name] = true
 			})
 		}
@@ -379,7 +379,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 				case forwards:
 					f.forwardedArgs = f.declare("arguments", bindVar)
 				case !node.UsesArguments && mappedArguments(node) != 0 &&
-					!arrowsHaveDirectEval(node):
+					!f.c.arrowsHaveDirectEval(node):
 					// Only the direct evals of the function itself can see the arguments object,
 					// which the first of them that needs it creates.
 					args := f.declare("arguments", bindVar)
@@ -492,7 +492,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 					continue
 				}
 			}
-			patternNames(p, func(id *ast.Identifier) {
+			f.c.patternNames(p, func(id *ast.Identifier) {
 				paramTDZ(f.declare(id.Name, bindVar))
 			})
 		}
@@ -643,26 +643,27 @@ func bodyNodes(node *ast.Function) []ast.Node {
 }
 
 // patternHasExpr reports whether the binding pattern p contains a default value or a computed key.
-func patternHasExpr(p ast.Pattern) bool {
+func (c *compiler) patternHasExpr(p ast.Pattern) bool {
+	c.step()
 	switch p := p.(type) {
 	case *ast.AssignPattern:
 		return true
 	case *ast.RestElement:
-		return patternHasExpr(p.Target)
+		return c.patternHasExpr(p.Target)
 	case *ast.ArrayPattern:
 		for _, e := range p.Elements {
-			if e != nil && patternHasExpr(e) {
+			if e != nil && c.patternHasExpr(e) {
 				return true
 			}
 		}
 	case *ast.ObjectPattern:
 		for _, pp := range p.Properties {
-			if pp.Computed || patternHasExpr(pp.Value) {
+			if pp.Computed || c.patternHasExpr(pp.Value) {
 				return true
 			}
 		}
 		if p.Rest != nil {
-			return patternHasExpr(p.Rest)
+			return c.patternHasExpr(p.Rest)
 		}
 	}
 	return false
@@ -689,7 +690,7 @@ func bodyDeclaresArguments(node *ast.Function) bool {
 
 // earlyCaptures returns the names of the parameters in params that a function nested in
 // the parameter list can refer to before the parameter is bound.
-func earlyCaptures(params []ast.Pattern) map[string]bool {
+func (c *compiler) earlyCaptures(params []ast.Pattern) map[string]bool {
 	seen := map[string]bool{}
 	early := map[string]bool{}
 	depth := 0
@@ -699,12 +700,12 @@ func earlyCaptures(params []ast.Pattern) map[string]bool {
 		case *ast.Function:
 			depth++
 			for _, p := range n.Params {
-				walk(p, visit)
+				c.walk(p, visit)
 			}
 			for _, s := range n.Body {
-				walk(s, visit)
+				c.walk(s, visit)
 			}
-			walk(n.ExprBody, visit)
+			c.walk(n.ExprBody, visit)
 			depth--
 			return false
 		case *ast.Identifier:
@@ -715,8 +716,8 @@ func earlyCaptures(params []ast.Pattern) map[string]bool {
 		return true
 	}
 	for _, p := range params {
-		walk(p, visit)
-		patternNames(p, func(id *ast.Identifier) {
+		c.walk(p, visit)
+		c.patternNames(p, func(id *ast.Identifier) {
 			if seen[id.Name] {
 				early[id.Name] = true
 			}

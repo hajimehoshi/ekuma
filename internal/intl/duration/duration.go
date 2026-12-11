@@ -443,7 +443,7 @@ func (f *Formatter) listParts(partitioned [][]Part) []Part {
 	}
 	var out []Part
 	j := 0
-	for _, lp := range f.listFmt.Format(strs) {
+	for _, lp := range f.listFmt.FormatPolled(strs, nil) {
 		if lp.Type == "element" {
 			out = append(out, partitioned[j]...)
 			j++

@@ -735,14 +735,6 @@ func (s Value) isASCIISlow() bool {
 	return s.o.IsASCII()
 }
 
-// IsWellFormed reports whether the string value contains no lone surrogates.
-func (v Value) IsWellFormed() bool {
-	if v.IsShortString() {
-		return shortstrings.IsWellFormed(math.Float64bits(v.n))
-	}
-	return wtf8.IsWellFormed(v.o.Str())
-}
-
 // AppendStringBytes appends the string value's canonical WTF-8 bytes to dst.
 func (v Value) AppendStringBytes(dst []byte) []byte {
 	if v.IsShortString() {

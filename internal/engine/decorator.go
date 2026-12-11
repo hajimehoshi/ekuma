@@ -399,7 +399,7 @@ func (cx *ExecutionContext) decoratorResultFunction(o storage.Value, key *storag
 		return v.RawObject()
 	}
 	if !v.IsUndefined() {
-		cx.ThrowTypeError("the " + wtf8.ToValidUTF8(key.Text()) + " property that an accessor decorator returned must be a function or undefined")
+		cx.ThrowTypeError("the " + wtf8.DisplayUTF8(key.Text()) + " property that an accessor decorator returned must be a function or undefined")
 	}
 	return nil
 }

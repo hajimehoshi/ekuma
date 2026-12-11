@@ -105,6 +105,7 @@ func canonicalizeLocaleList(cx *engine.ExecutionContext, locales storage.Value) 
 	var seen []string
 	var seenSet map[string]struct{}
 	for k := range n {
+		cx.PollAt(k)
 		cx.PollStep()
 		pk := cx.ToPropertyKey(storage.Number(float64(k)))
 		if !cx.HasProperty(o, pk) {
@@ -227,8 +228,8 @@ func defaultLocale(cx *engine.ExecutionContext) string {
 		return l
 	}
 	var l string
-	if t, ok := locale.Parse(cx.DefaultLocale()); ok {
-		l, _ = locale.BestAvailableLocale(t.Canonicalize().WithoutUnicode().String())
+	if t, ok := locale.ParsePolled(cx.DefaultLocale(), cx.Poll); ok {
+		l, _ = locale.BestAvailableLocalePolled(t.CanonicalizePolled(cx.Poll).WithoutUnicode().StringPolled(cx.Poll), cx.Poll)
 	}
 	if l == "" {
 		l = locale.Default()

@@ -290,7 +290,7 @@ func (cx *ExecutionContext) proxyGetOwnProperty(o *storage.Object, k storage.Pro
 	const name = "getOwnPropertyDescriptor"
 	r := cx.callTrap(trap, handler, storage.RawObjectValue(target), cx.KeyValue(k))
 	if !r.IsObject() && !r.IsUndefined() {
-		cx.throwTrapError(name, "trap returned neither object nor undefined for property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"'")
+		cx.throwTrapError(name, "trap returned neither object nor undefined for property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"'")
 	}
 	targetDesc, targetHas := cx.GetOwnProperty(target, k)
 	if r.IsUndefined() {
@@ -298,10 +298,10 @@ func (cx *ExecutionContext) proxyGetOwnProperty(o *storage.Object, k storage.Pro
 			return storage.PropDesc{}, false
 		}
 		if !targetDesc.Configurable() {
-			cx.throwTrapError(name, "trap returned undefined for property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' which is non-configurable in the proxy target")
+			cx.throwTrapError(name, "trap returned undefined for property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' which is non-configurable in the proxy target")
 		}
 		if !cx.IsExtensible(target) {
-			cx.throwTrapError(name, "trap returned undefined for property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' which exists in the non-extensible proxy target")
+			cx.throwTrapError(name, "trap returned undefined for property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' which exists in the non-extensible proxy target")
 		}
 		return storage.PropDesc{}, false
 	}
@@ -309,14 +309,14 @@ func (cx *ExecutionContext) proxyGetOwnProperty(o *storage.Object, k storage.Pro
 	d := cx.ToPropertyDescriptor(r)
 	d.Complete()
 	if !storage.IsCompatiblePropertyDescriptor(extensible, &d, &targetDesc, targetHas) {
-		cx.throwTrapError(name, "trap returned descriptor for property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' that is incompatible with the existing property in the proxy target")
+		cx.throwTrapError(name, "trap returned descriptor for property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' that is incompatible with the existing property in the proxy target")
 	}
 	if !d.Configurable() {
 		if !targetHas || targetDesc.Configurable() {
-			cx.throwTrapError(name, "trap reported non-configurability for property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' which is either non-existent or configurable in the proxy target")
+			cx.throwTrapError(name, "trap reported non-configurability for property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' which is either non-existent or configurable in the proxy target")
 		}
 		if d.HasFalse(storage.HasWritable, storage.FlagWritable) && targetDesc.Writable() {
-			cx.throwTrapError(name, "trap reported non-configurable and non-writable for property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' which is non-configurable, writable in the proxy target")
+			cx.throwTrapError(name, "trap reported non-configurable and non-writable for property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' which is non-configurable, writable in the proxy target")
 		}
 	}
 	return d, true
@@ -339,21 +339,21 @@ func (cx *ExecutionContext) proxyDefineOwnProperty(o *storage.Object, k storage.
 	settingConfigFalse := d.HasFalse(storage.HasConfigurable, storage.FlagConfigurable)
 	if !targetHas {
 		if !extensible {
-			cx.throwTrapError(name, "trap returned truish for adding property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' to the non-extensible proxy target")
+			cx.throwTrapError(name, "trap returned truish for adding property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' to the non-extensible proxy target")
 		}
 		if settingConfigFalse {
-			cx.throwTrapError(name, "trap returned truish for defining non-configurable property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' which is non-existent in the proxy target")
+			cx.throwTrapError(name, "trap returned truish for defining non-configurable property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' which is non-existent in the proxy target")
 		}
 		return true
 	}
 	if !storage.IsCompatiblePropertyDescriptor(extensible, &d, &targetDesc, true) {
-		cx.throwTrapError(name, "trap returned truish for adding property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' that is incompatible with the existing property in the proxy target")
+		cx.throwTrapError(name, "trap returned truish for adding property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' that is incompatible with the existing property in the proxy target")
 	}
 	if settingConfigFalse && targetDesc.Configurable() {
-		cx.throwTrapError(name, "trap returned truish for defining non-configurable property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' which is configurable in the proxy target")
+		cx.throwTrapError(name, "trap returned truish for defining non-configurable property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' which is configurable in the proxy target")
 	}
 	if !targetDesc.IsAccessor() && !targetDesc.Configurable() && targetDesc.Writable() && d.HasFalse(storage.HasWritable, storage.FlagWritable) {
-		cx.throwTrapError(name, "trap returned truish for defining non-configurable property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object")
+		cx.throwTrapError(name, "trap returned truish for defining non-configurable property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object")
 	}
 	return true
 }
@@ -371,10 +371,10 @@ func (cx *ExecutionContext) proxyHas(o *storage.Object, k storage.PropKey) bool 
 	}
 	if targetDesc, ok := cx.GetOwnProperty(target, k); ok {
 		if !targetDesc.Configurable() {
-			cx.throwTrapError("has", "trap returned falsish for property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' which exists in the proxy target as non-configurable")
+			cx.throwTrapError("has", "trap returned falsish for property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' which exists in the proxy target as non-configurable")
 		}
 		if !cx.IsExtensible(target) {
-			cx.throwTrapError("has", "trap returned falsish for property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' but the proxy target is not extensible")
+			cx.throwTrapError("has", "trap returned falsish for property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' but the proxy target is not extensible")
 		}
 	}
 	return false
@@ -391,10 +391,10 @@ func (cx *ExecutionContext) proxyGet(o *storage.Object, k storage.PropKey, recei
 	r := cx.callTrap(trap, handler, storage.RawObjectValue(target), cx.KeyValue(k), receiver)
 	if targetDesc, ok := cx.GetOwnProperty(target, k); ok && !targetDesc.Configurable() {
 		if !targetDesc.IsAccessor() && !targetDesc.Writable() && !storage.SameValue(r, targetDesc.Value()) {
-			cx.throwTrapError("get", "property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value")
+			cx.throwTrapError("get", "property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value")
 		}
 		if targetDesc.IsAccessor() && targetDesc.Getter() == nil && !r.IsUndefined() {
-			cx.throwTrapError("get", "property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined'")
+			cx.throwTrapError("get", "property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined'")
 		}
 	}
 	return r
@@ -413,10 +413,10 @@ func (cx *ExecutionContext) proxySet(o *storage.Object, k storage.PropKey, val, 
 	}
 	if targetDesc, ok := cx.GetOwnProperty(target, k); ok && !targetDesc.Configurable() {
 		if !targetDesc.IsAccessor() && !targetDesc.Writable() && !storage.SameValue(val, targetDesc.Value()) {
-			cx.throwTrapError("set", "trap returned truish for property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' which exists in the proxy target as a non-configurable and non-writable data property with a different value")
+			cx.throwTrapError("set", "trap returned truish for property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' which exists in the proxy target as a non-configurable and non-writable data property with a different value")
 		}
 		if targetDesc.IsAccessor() && targetDesc.Setter() == nil {
-			cx.throwTrapError("set", "trap returned truish for property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' which exists in the proxy target as a non-configurable and non-writable accessor property without a setter")
+			cx.throwTrapError("set", "trap returned truish for property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' which exists in the proxy target as a non-configurable and non-writable accessor property without a setter")
 		}
 	}
 	return true
@@ -438,10 +438,10 @@ func (cx *ExecutionContext) proxyDelete(o *storage.Object, k storage.PropKey) bo
 		return true
 	}
 	if !targetDesc.Configurable() {
-		cx.throwTrapError("deleteProperty", "trap returned truish for property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' which is non-configurable in the proxy target")
+		cx.throwTrapError("deleteProperty", "trap returned truish for property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' which is non-configurable in the proxy target")
 	}
 	if !cx.IsExtensible(target) {
-		cx.throwTrapError("deleteProperty", "trap returned truish for property '"+wtf8.ToValidUTF8(cx.KeyString(k))+"' but the proxy target is non-extensible")
+		cx.throwTrapError("deleteProperty", "trap returned truish for property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' but the proxy target is non-extensible")
 	}
 	return true
 }
@@ -481,7 +481,7 @@ func (cx *ExecutionContext) proxyOwnKeys(o *storage.Object) []storage.PropKey {
 	for _, k := range nonconfigurable {
 		p.Step(cx)
 		if _, ok := unchecked[k]; !ok {
-			cx.throwTrapError(name, "trap result did not include '"+wtf8.ToValidUTF8(cx.KeyString(k))+"'")
+			cx.throwTrapError(name, "trap result did not include '"+wtf8.DisplayUTF8(cx.KeyString(k))+"'")
 		}
 		delete(unchecked, k)
 	}
@@ -491,7 +491,7 @@ func (cx *ExecutionContext) proxyOwnKeys(o *storage.Object) []storage.PropKey {
 	for _, k := range configurable {
 		p.Step(cx)
 		if _, ok := unchecked[k]; !ok {
-			cx.throwTrapError(name, "trap result did not include '"+wtf8.ToValidUTF8(cx.KeyString(k))+"'")
+			cx.throwTrapError(name, "trap result did not include '"+wtf8.DisplayUTF8(cx.KeyString(k))+"'")
 		}
 		delete(unchecked, k)
 	}

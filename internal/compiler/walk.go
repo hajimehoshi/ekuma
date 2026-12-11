@@ -11,12 +11,13 @@ import (
 
 // walk calls visit for n and, while visit returns true, for the nodes below it.
 // Nil nodes are skipped.
-func walk(n ast.Node, visit func(ast.Node) bool) {
+func (c *compiler) walk(n ast.Node, visit func(ast.Node) bool) {
+	c.step()
 	if isNil(n) || !visit(n) {
 		return
 	}
 	w := func(m ast.Node) {
-		walk(m, visit)
+		c.walk(m, visit)
 	}
 	switch n := n.(type) {
 	case *ast.TemplateLit:
@@ -306,27 +307,28 @@ func isNil(n ast.Node) bool {
 }
 
 // patternNames calls f for every identifier that the pattern p binds or assigns.
-func patternNames(p ast.Pattern, f func(*ast.Identifier)) {
+func (c *compiler) patternNames(p ast.Pattern, f func(*ast.Identifier)) {
+	c.step()
 	switch p := p.(type) {
 	case *ast.Identifier:
 		f(p)
 	case *ast.ObjectPattern:
 		for i := range p.Properties {
-			patternNames(p.Properties[i].Value, f)
+			c.patternNames(p.Properties[i].Value, f)
 		}
 		if p.Rest != nil {
-			patternNames(p.Rest, f)
+			c.patternNames(p.Rest, f)
 		}
 	case *ast.ArrayPattern:
 		for _, e := range p.Elements {
 			if e != nil {
-				patternNames(e, f)
+				c.patternNames(e, f)
 			}
 		}
 	case *ast.AssignPattern:
-		patternNames(p.Target, f)
+		c.patternNames(p.Target, f)
 	case *ast.RestElement:
-		patternNames(p.Target, f)
+		c.patternNames(p.Target, f)
 	}
 }
 
@@ -353,7 +355,7 @@ const maxAssignsToSteps = 256
 
 // assignsTo reports whether the code below n, outside the functions in n, assigns to the variable
 // name.
-func assignsTo(n ast.Node, name string) bool {
+func (c *compiler) assignsTo(n ast.Node, name string) bool {
 	var found bool
 	var steps int
 	match := func(id *ast.Identifier) {
@@ -361,7 +363,7 @@ func assignsTo(n ast.Node, name string) bool {
 			found = true
 		}
 	}
-	walk(n, func(m ast.Node) bool {
+	c.walk(n, func(m ast.Node) bool {
 		if found {
 			return false
 		}
@@ -374,7 +376,7 @@ func assignsTo(n ast.Node, name string) bool {
 			return false
 		}
 		if p := assignTarget(m); p != nil {
-			patternNames(p, match)
+			c.patternNames(p, match)
 		}
 		return !found
 	})
@@ -383,12 +385,12 @@ func assignsTo(n ast.Node, name string) bool {
 
 // patternAssigns reports whether destructuring to the pattern p, outside the functions in p,
 // assigns to the variable name.
-func patternAssigns(p ast.Pattern, name string) bool {
+func (c *compiler) patternAssigns(p ast.Pattern, name string) bool {
 	found := false
-	patternNames(p, func(id *ast.Identifier) {
+	c.patternNames(p, func(id *ast.Identifier) {
 		if id.Name == name {
 			found = true
 		}
 	})
-	return found || assignsTo(p, name)
+	return found || c.assignsTo(p, name)
 }

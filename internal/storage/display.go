@@ -35,9 +35,9 @@ func DisplayString(v Value) string {
 	case KindTrue:
 		return "true"
 	case KindString:
-		return wtf8.ToValidUTF8(Clip(v.Str(), maxDisplayString, "..."))
+		return wtf8.DisplayUTF8(v.Str())
 	case KindSymbol:
-		return "Symbol(" + wtf8.ToValidUTF8(o.Text()) + ")"
+		return "Symbol(" + wtf8.DisplayUTF8(o.Text()) + ")"
 	case KindBigInt:
 		return displayBigInt(v)
 	case KindArray:

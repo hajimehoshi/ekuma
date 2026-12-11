@@ -44,7 +44,7 @@ func (p *parser) enterFunction(fn *ast.Function) fnState {
 
 // leaveFunction records the collected facts in fn and restores the state of the enclosing function.
 func (p *parser) leaveFunction(fn *ast.Function, saved fnState) {
-	if hasArgumentsObject(fn) {
+	if p.hasArgumentsObject(fn) {
 		// The arguments object counts as a parameter, which a block-level function is not
 		// hoisted over.
 		s := p.scope
@@ -73,11 +73,11 @@ func (p *parser) leaveFunction(fn *ast.Function, saved fnState) {
 
 // hasArgumentsObject reports whether the function fn, whose scope is complete, binds its
 // own arguments object.
-func hasArgumentsObject(fn *ast.Function) bool {
+func (p *parser) hasArgumentsObject(fn *ast.Function) bool {
 	if fn.Arrow {
 		return false
 	}
-	params := !fn.SimpleParams && slices.ContainsFunc(fn.Params, hasExpression)
+	params := !fn.SimpleParams && slices.ContainsFunc(fn.Params, p.hasExpression)
 	for _, d := range fn.Scope.Decls {
 		if d.Name != "arguments" {
 			continue
@@ -94,27 +94,28 @@ func hasArgumentsObject(fn *ast.Function) bool {
 	return true
 }
 
-// hasExpression reports whether the binding pattern p contains a default value or a computed key.
-func hasExpression(p ast.Pattern) bool {
-	switch p := p.(type) {
+// hasExpression reports whether the binding pattern pat contains a default value or a computed key.
+func (p *parser) hasExpression(pat ast.Pattern) bool {
+	p.step()
+	switch pat := pat.(type) {
 	case *ast.AssignPattern:
 		return true
 	case *ast.RestElement:
-		return hasExpression(p.Target)
+		return p.hasExpression(pat.Target)
 	case *ast.ArrayPattern:
-		for _, e := range p.Elements {
-			if e != nil && hasExpression(e) {
+		for _, e := range pat.Elements {
+			if e != nil && p.hasExpression(e) {
 				return true
 			}
 		}
 	case *ast.ObjectPattern:
-		for _, pp := range p.Properties {
-			if pp.Computed || hasExpression(pp.Value) {
+		for _, pp := range pat.Properties {
+			if pp.Computed || p.hasExpression(pp.Value) {
 				return true
 			}
 		}
-		if p.Rest != nil {
-			return hasExpression(p.Rest)
+		if pat.Rest != nil {
+			return p.hasExpression(pat.Rest)
 		}
 	}
 	return false
@@ -615,7 +616,7 @@ func (p *parser) parseClassMember(cls *ast.Class, m *ast.ClassMember) {
 			m.Kind = ast.MemberAccessor
 		}
 		if name == "constructor" || m.Static && name == "prototype" {
-			p.fail(int(key.Start()), "invalid class field name '"+wtf8.ToValidUTF8(name)+"'")
+			p.fail(int(key.Start()), "invalid class field name '"+wtf8.DisplayUTF8(name)+"'")
 		}
 		if private != nil {
 			flags := uint8(privOther)

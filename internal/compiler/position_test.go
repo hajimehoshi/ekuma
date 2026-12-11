@@ -114,7 +114,7 @@ func TestPosition(t *testing.T) {
 			if pc < 0 {
 				t.Fatalf("no instruction with opcode %d", tc.op)
 			}
-			if line, column := fn.Position(pc); line != tc.line || column != tc.column {
+			if line, column := fn.PositionPoll(pc, nil); line != tc.line || column != tc.column {
 				t.Errorf("Position: got %d:%d, want %d:%d", line, column, tc.line, tc.column)
 			}
 		})

@@ -288,15 +288,8 @@ func (c orCondition) matches(o operands, poll func()) bool {
 	return false
 }
 
-// Select returns the plural category of the number s in the CLDR locale l. s is a
-// non-negative decimal string of ASCII digits with an optional full stop, and e is the
-// exponent of compact decimal notation that s was formatted with, 0 for other notations.
-// ordinal selects the ordinal rules instead of the cardinal rules.
-func Select(l locale.CLDR, ordinal bool, s string, e int) string {
-	return SelectPolled(l, ordinal, s, e, nil)
-}
-
-// SelectPolled is [Select] that calls poll, which may be nil, periodically for long inputs.
+// SelectPolled returns the plural category of the number s in the CLDR locale l, calling poll
+// periodically for long inputs.
 func SelectPolled(l locale.CLDR, ordinal bool, s string, e int, poll func()) string {
 	o := newOperands(s, e, poll)
 	for _, r := range rules(l, ordinal) {

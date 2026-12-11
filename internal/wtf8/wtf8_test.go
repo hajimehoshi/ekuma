@@ -70,7 +70,7 @@ func TestWordScans(t *testing.T) {
 func TestToLowerASCII(t *testing.T) {
 	const s = "ÉA\xed\xa0\x80Z\xff"
 	const want = "Éa\xed\xa0\x80z\xff"
-	if got := wtf8.ToLowerASCII(s); got != want {
+	if got := wtf8.ToLowerASCIIPoll(s, nil); got != want {
 		t.Errorf("ToLowerASCII(%q) = %q, want %q", s, got, want)
 	}
 }
@@ -183,7 +183,7 @@ func TestCompare(t *testing.T) {
 
 func TestToValidUTF8(t *testing.T) {
 	// The last two lone surrogates are in a row, and each becomes a U+FFFD of its own.
-	got := wtf8.ToValidUTF8(wtf8.FromUTF16([]uint16{'a', 0xD83D, 'b', 0xD83D, 0xDE00, 0xDE00, 0xD83D}))
+	got := wtf8.ToValidUTF8Poll(wtf8.FromUTF16([]uint16{'a', 0xD83D, 'b', 0xD83D, 0xDE00, 0xDE00, 0xD83D}), nil)
 	want := "a�b\U0001F600��"
 	if got != want {
 		t.Errorf("ToValidUTF8 = %q, want %q", got, want)
@@ -392,7 +392,7 @@ func TestToValidUTF8Runs(t *testing.T) {
 		{lo + hi, "\uFFFD\uFFFD"},
 	}
 	for _, tc := range cases {
-		if got := wtf8.ToValidUTF8(tc.in); got != tc.want {
+		if got := wtf8.ToValidUTF8Poll(tc.in, nil); got != tc.want {
 			t.Errorf("ToValidUTF8(%x) = %q, want %q", string(tc.in), got, tc.want)
 		}
 	}
@@ -403,10 +403,10 @@ func TestMapWellFormedSkipsEmptyRuns(t *testing.T) {
 	lo := wtf8.String("\xed\xb0\x80")
 	in := lo + hi + "abc" + hi + hi + "def" + lo
 	var seen []string
-	got := wtf8.MapWellFormed(in, func(s string) string {
+	got := wtf8.MapWellFormedPoll(in, func(s string) string {
 		seen = append(seen, s)
 		return strings.ToUpper(s)
-	})
+	}, nil)
 	want := lo + hi + "ABC" + hi + hi + "DEF" + lo
 	if got != want {
 		t.Errorf("MapWellFormed = %x, want %x", string(got), string(want))
@@ -420,7 +420,7 @@ func BenchmarkToValidUTF8(b *testing.B) {
 	s := wtf8.String(strings.Repeat("hello world ", 1000) + "\xed\xa0\x80" + strings.Repeat("tail ", 100))
 	b.ReportAllocs()
 	for b.Loop() {
-		if got := wtf8.ToValidUTF8(s); len(got) != len(s) {
+		if got := wtf8.ToValidUTF8Poll(s, nil); len(got) != len(s) {
 			b.Fatalf("len = %d, want %d", len(got), len(s))
 		}
 	}

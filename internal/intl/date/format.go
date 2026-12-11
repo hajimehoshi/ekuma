@@ -175,7 +175,7 @@ type Formatter struct {
 // NewFormatter returns a formatter of f with the numbering system nu in the time zone tz.
 func NewFormatter(f *Format, nu string, tz temporal.TimeZone) *Formatter {
 	t := f.tag
-	d := localeDataFor(locale.DataLocale(t.BaseName()), f.calendar)
+	d := localeDataFor(locale.DataLocale(t.BaseNamePolled(nil)), f.calendar)
 	digits := number.DigitsOf(nu)
 	var rules []dayPeriodRule
 	var rulesLoaded bool
@@ -335,7 +335,7 @@ func (fm *Formatter) minusSign() string {
 // signedNum returns mag in decimal with at least w digits in the numbering system, prefixed
 // with the locale's minus sign when neg is true.
 func (fm *Formatter) signedNum(neg bool, mag uint64, w int) string {
-	s := number.Transliterate(fm.digits, padUint(mag, w))
+	s := number.TransliteratePolled(fm.digits, padUint(mag, w), nil)
 	if neg {
 		return fm.minusSign() + s
 	}
@@ -540,7 +540,7 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 		for len(s) < n {
 			s += "0"
 		}
-		return "fractionalSecond", number.Transliterate(fm.digits, s[:n])
+		return "fractionalSecond", number.TransliteratePolled(fm.digits, s[:n], nil)
 	case 'z', 'v', 'V', 'O':
 		return "timeZoneName", fm.zones.format(it.ch, n, za)
 	}
@@ -613,7 +613,7 @@ type dayPeriodRule struct {
 // dayPeriodRulesOf returns the rules of the day periods of the locale tag t, or nil when it
 // has none.
 func dayPeriodRulesOf(t locale.Tag) []dayPeriodRule {
-	l := t.BaseName()
+	l := t.BaseNamePolled(nil)
 	for {
 		if v, ok := cldr.DayPeriodRules.Lookup(l); ok {
 			var rules []dayPeriodRule

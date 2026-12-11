@@ -74,7 +74,7 @@ func (r *moduleRequests) add(s *ast.StringLit, attrs []ast.ImportAttribute, phas
 }
 
 // hasTopLevelAwait reports whether the statements contain await outside of functions.
-func hasTopLevelAwait(body []ast.Stmt) bool {
+func (c *compiler) hasTopLevelAwait(body []ast.Stmt) bool {
 	found := false
 	visit := func(n ast.Node) bool {
 		switch n := n.(type) {
@@ -94,7 +94,7 @@ func hasTopLevelAwait(body []ast.Stmt) bool {
 		return !found
 	}
 	for _, s := range body {
-		walk(s, visit)
+		c.walk(s, visit)
 	}
 	return found
 }
@@ -102,7 +102,7 @@ func hasTopLevelAwait(body []ast.Stmt) bool {
 func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 	prog := c.prog
 	m := &bytecode.Module{
-		HasTLA: hasTopLevelAwait(prog.Body),
+		HasTLA: c.hasTopLevelAwait(prog.Body),
 	}
 
 	// env holds the bindings of the top level. It emits no code: its registers are the indices
@@ -201,7 +201,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 		case *ast.ExportNamedDecl:
 			switch {
 			case s.Decl != nil:
-				for _, name := range declaredNames(s.Decl) {
+				for _, name := range c.declaredNames(s.Decl) {
 					locals = append(locals, exportEntry{
 						name:  name,
 						local: name,
@@ -327,12 +327,12 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 }
 
 // declaredNames returns the names that the declaration s binds.
-func declaredNames(s ast.Stmt) []string {
+func (c *compiler) declaredNames(s ast.Stmt) []string {
 	var names []string
 	switch s := s.(type) {
 	case *ast.VarDecl:
 		for i := range s.Decls {
-			patternNames(s.Decls[i].Target, func(id *ast.Identifier) {
+			c.patternNames(s.Decls[i].Target, func(id *ast.Identifier) {
 				names = append(names, id.Name)
 			})
 		}

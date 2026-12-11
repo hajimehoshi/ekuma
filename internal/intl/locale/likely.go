@@ -46,7 +46,7 @@ func lookupLikelySubtags(id LanguageID, key string) (LanguageID, bool) {
 	if !ok {
 		return id, false
 	}
-	t, ok := Parse(v)
+	t, ok := ParsePolled(v, nil)
 	if !ok {
 		return id, false
 	}

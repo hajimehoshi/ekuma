@@ -20,7 +20,7 @@ const maxAliasSteps = 16
 // parseReplacement parses the replacement of an alias rule, ignoring a private use part.
 func parseReplacement(s string) LanguageID {
 	s, _, _ = strings.Cut(s, "-x-")
-	t, ok := Parse(s)
+	t, ok := ParsePolled(s, nil)
 	if !ok {
 		return LanguageID{}
 	}
@@ -171,7 +171,7 @@ func replacementRegion(id LanguageID, regions []string) string {
 
 // canonicalizeLanguageID returns id in canonical form, with sorted variants and the aliases replaced.
 func canonicalizeLanguageID(id LanguageID, poll func()) LanguageID {
-	id.Variants = slices.Clone(id.Variants)
+	id.Variants = cloneStringsPolled(id.Variants, poll)
 	sortPolled(id.Variants, poll)
 	replaceAliases(&id, poll)
 	return id
@@ -194,17 +194,12 @@ func canonicalValue(key, v string) string {
 	return v
 }
 
-// Canonicalize returns t in the canonical form of ECMA-402's CanonicalizeUnicodeLocaleId.
-func (t Tag) Canonicalize() Tag {
-	return t.CanonicalizePolled(nil)
-}
-
-// CanonicalizePolled is [Tag.Canonicalize] that calls poll, which may be nil, now and then
-// for a tag of many subtags. poll may stop the canonicalization by panicking.
+// CanonicalizePolled returns t in the canonical form of ECMA-402's CanonicalizeUnicodeLocaleId,
+// calling poll periodically for a tag of many subtags.
 func (t Tag) CanonicalizePolled(poll func()) Tag {
 	t.LanguageID = canonicalizeLanguageID(t.LanguageID, poll)
 
-	attrs := slices.Clone(t.Attributes)
+	attrs := cloneStringsPolled(t.Attributes, poll)
 	sortPolled(attrs, poll)
 	t.Attributes = compactPolled(attrs, poll)
 	var kws []Keyword
@@ -260,6 +255,22 @@ func Canonicalize(s string, poll func()) (string, bool) {
 		return "", false
 	}
 	return t.CanonicalizePolled(poll).StringPolled(poll), true
+}
+
+// cloneStringsPolled copies s while polling periodically on long slices.
+func cloneStringsPolled(s []string, poll func()) []string {
+	if len(s) == 0 {
+		return nil
+	}
+	out := make([]string, len(s))
+	for i := 0; i < len(s); i += sortChunk {
+		if poll != nil && i > 0 {
+			poll()
+		}
+		end := min(i+sortChunk, len(s))
+		copy(out[i:end], s[i:end])
+	}
+	return out
 }
 
 // compactPolled is slices.Compact with periodic polling for long slices.

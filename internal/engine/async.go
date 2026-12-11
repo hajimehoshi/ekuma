@@ -288,6 +288,7 @@ func (g *generator) drainAsyncQueue(stepRealm *ExecutionContext) {
 
 // awaitAsyncReturn implements AsyncGeneratorAwaitReturn.
 func (g *generator) awaitAsyncReturn(stepRealm *ExecutionContext) {
+	stepRealm.PollStep()
 	g.async.draining = true
 	v := g.async.front().value
 	if !stepRealm.protect(func() {

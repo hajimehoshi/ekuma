@@ -52,32 +52,9 @@ func skipZeros(s string, i int, poll func()) int {
 	}
 }
 
-// trimWhiteSpace is [xstrings.TrimWhiteSpace], calling poll between the steps over long runs of
-// white space.
+// trimWhiteSpace is [xstrings.TrimWhiteSpacePoll], calling poll over long runs of white space.
 func trimWhiteSpace(s wtf8.String, start, end bool, poll func()) wtf8.String {
-	if start {
-		for len(s) > scanStep {
-			w := s[:scanStep]
-			n := len(w) - len(xstrings.TrimWhiteSpace(w, true, false))
-			if n == 0 {
-				break
-			}
-			s = s[n:]
-			callPoll(poll)
-		}
-	}
-	if end {
-		for len(s) > scanStep {
-			w := s[len(s)-scanStep:]
-			n := len(w) - len(xstrings.TrimWhiteSpace(w, false, true))
-			if n == 0 {
-				break
-			}
-			s = s[:len(s)-n]
-			callPoll(poll)
-		}
-	}
-	return xstrings.TrimWhiteSpace(s, start, end)
+	return xstrings.TrimWhiteSpacePoll(s, start, end, poll)
 }
 
 // maxDecimalDigits is the number of significant digits that ParseDecimal keeps. Together with a

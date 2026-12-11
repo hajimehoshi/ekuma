@@ -84,13 +84,13 @@ func (p *parser) parseImportAttributes() []ast.ImportAttribute {
 		}
 		if seen != nil {
 			if _, ok := seen[a.Key]; ok {
-				p.fail(int(startOff), "duplicate import attribute '"+wtf8.ToValidUTF8(a.Key)+"'")
+				p.fail(int(startOff), "duplicate import attribute '"+wtf8.DisplayUTF8(a.Key)+"'")
 			}
 			seen[a.Key] = struct{}{}
 		} else {
 			for i := range attrs {
 				if attrs[i].Key == a.Key {
-					p.fail(int(startOff), "duplicate import attribute '"+wtf8.ToValidUTF8(a.Key)+"'")
+					p.fail(int(startOff), "duplicate import attribute '"+wtf8.DisplayUTF8(a.Key)+"'")
 				}
 			}
 			if len(attrs) == 16 {
@@ -242,6 +242,7 @@ func (p *parser) addExport(name string, pos int32) {
 
 // addPatternExports records every name bound by pat as an export.
 func (p *parser) addPatternExports(pat ast.Pattern) {
+	p.step()
 	switch pat := pat.(type) {
 	case *ast.Identifier:
 		p.addExport(pat.Name, pat.StartOff)

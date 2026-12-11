@@ -1087,14 +1087,24 @@ func (t *Table) HasPendingGenerations(c *Cursor) bool {
 	return c.gen != t.gen
 }
 
-// Next returns the entry at the cursor c, which must have been created by [Table.Start] of t,
-// and moves c past it. It reports false when there is no entry left.
-func (t *Table) Next(c *Cursor) (key, value storage.Value, ok bool) {
-	return t.NextPolled(c, nil)
+// NextDirect returns the next entry at c in O(1) when c is at the current generation and the table
+// has no deleted entries. It reports fast=false when callers must fall back to [Table.NextPolled].
+func (t *Table) NextDirect(c *Cursor) (key, value storage.Value, ok, fast bool) {
+	if c.gen != t.gen || t.n != t.live {
+		return storage.Undefined, storage.Undefined, false, false
+	}
+	i := c.pos
+	if i >= t.n {
+		return storage.Undefined, storage.Undefined, false, true
+	}
+	e := t.at(i)
+	c.pos = i + 1
+	return e.key, e.value, true, true
 }
 
-// NextPolled is [Table.Next] that calls poll, which may be nil, periodically when traversing
-// long generation chains or runs of deleted entries.
+// NextPolled returns the entry at the cursor c, which must have been created by [Table.Start] of t,
+// and moves c past it, calling poll periodically when traversing long generation chains or runs of
+// deleted entries. It reports false when there is no entry left.
 func (t *Table) NextPolled(c *Cursor, poll func()) (key, value storage.Value, ok bool) {
 	if c.gen == t.gen && t.n == t.live {
 		i := c.pos

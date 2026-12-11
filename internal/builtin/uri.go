@@ -129,7 +129,7 @@ func uriEncode(cx *engine.ExecutionContext, s wtf8.String, extraUnescaped *[256]
 		return storage.Undefined, false
 	}
 	var b strings.Builder
-	b.Grow(len(s))
+	b.Grow(min(len(s), uriRun))
 	b.WriteString(string(s[:i]))
 	for i < len(s) {
 		// A part ends before the first byte of a character.
@@ -204,23 +204,9 @@ func hexDigit(c byte) (byte, bool) {
 	return 0, false
 }
 
-// indexBytePolled returns the index of the first instance of c in s, or -1, polling between chunks.
-func indexBytePolled(cx *engine.ExecutionContext, s wtf8.String, c byte) int {
-	for i := 0; i < len(s); i += uriRun {
-		if i > 0 {
-			cx.Poll()
-		}
-		end := min(i+uriRun, len(s))
-		if j := strings.IndexByte(string(s[i:end]), c); j >= 0 {
-			return i + j
-		}
-	}
-	return -1
-}
-
 // uriDecode implements Decode. Escapes of the ASCII characters in preserveEscapeSet are kept.
 func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet string) (wtf8.String, bool) {
-	if indexBytePolled(cx, s, '%') < 0 {
+	if wtf8.IndexBytePoll(s, '%', cx.Poll) < 0 {
 		return s, false
 	}
 	var b wtf8.Buffer
@@ -294,7 +280,7 @@ func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.Buffer, s wtf8.String, i,
 // escape implements the Annex B function escape.
 func escape(cx *engine.ExecutionContext, s wtf8.String) storage.Value {
 	var b strings.Builder
-	b.Grow(len(s))
+	b.Grow(min(len(s), escapeRun))
 	var units []uint16
 	for len(s) > 0 {
 		// A part ends before the first byte of a character.
@@ -337,7 +323,7 @@ func escapeUnits(b *strings.Builder, us []uint16) {
 
 // unescape implements the Annex B function unescape.
 func unescape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.String, bool) {
-	if indexBytePolled(cx, s, '%') < 0 {
+	if wtf8.IndexBytePoll(s, '%', cx.Poll) < 0 {
 		return s, false
 	}
 	var b wtf8.Buffer

@@ -115,7 +115,7 @@ func setterThatIgnoresPrototypeProperties(cx *engine.ExecutionContext, this stor
 	}
 	o := this.Object()
 	if o == home {
-		cx.ThrowTypeError("cannot assign to read only property '" + wtf8.ToValidUTF8(cx.KeyString(key)) + "'")
+		cx.ThrowTypeError("cannot assign to read only property '" + wtf8.DisplayUTF8(cx.KeyString(key)) + "'")
 	}
 	if _, ok := cx.GetOwnProperty(o, key); !ok {
 		cx.CreateDataPropertyOrThrow(o, key, v)
@@ -1090,7 +1090,7 @@ func errorConstructorNative(kind engine.ErrorKind) engine.NativeFunc {
 			cx.Define(e, cx.Key(storage.KeyError), arg(args, 0), storage.FlagsHidden)
 			cx.Define(e, cx.Key(storage.KeySuppressed), arg(args, 1), storage.FlagsHidden)
 		}
-		cx.RecordStack(e, wtf8.ToValidUTF8(msg), nt)
+		cx.RecordStack(e, wtf8.ToValidUTF8Poll(msg, cx.Poll), nt)
 		return storage.ObjectValue(e)
 	}
 }

@@ -75,7 +75,7 @@ func runOrderedCollation(t *testing.T, path string, shifted bool, failures map[i
 	results := newCollationResults(t, path, failures)
 	settings := fmt.Sprintf("root strength=identical shifted=%t normalization=on caseFirst=off caseLevel=off maxVariable=punct", shifted)
 	compare := func(a, b wtf8.String, identical int) int {
-		if order := root.Compare(a, b); order != 0 {
+		if order := root.ComparePolled(a, b, nil); order != 0 {
 			return order
 		}
 		if shifted {
@@ -121,8 +121,8 @@ func identicalOrder(a, b wtf8.String) int {
 	nfd := func(s string) string {
 		return unorm.String(unorm.NFD, s, nil)
 	}
-	a = wtf8.MapWellFormed(a, nfd)
-	b = wtf8.MapWellFormed(b, nfd)
+	a = wtf8.MapWellFormedPoll(a, nfd, nil)
+	b = wtf8.MapWellFormedPoll(b, nfd, nil)
 	for a != "" && b != "" {
 		x, nx := wtf8.DecodeRune(a)
 		y, ny := wtf8.DecodeRune(b)

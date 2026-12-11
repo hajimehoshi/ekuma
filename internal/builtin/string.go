@@ -804,7 +804,7 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 		return storage.ObjectValue(cx.NewArray(out))
 	}
 	var pacer engine.Pacer
-	if sep.IsWellFormed() && s.IsWellFormed() {
+	if cx.IsWellFormed(sep) && cx.IsWellFormed(s) {
 		sStr, sepStr := s.Str(), sep.Str()
 		sepBytes := len(sepStr)
 		out := make([]storage.Value, 0, int(min(limit, 16)))
@@ -1107,7 +1107,7 @@ type stringMapping struct {
 // upperMapping is the uppercase mapping without a language, which maps each character on its own.
 var upperMapping = stringMapping{
 	f: func(s string, start, end int, poll func()) string {
-		return xstrings.ToUpperCase(s[start:end])
+		return xstrings.ToUpperCase(s[start:end], poll)
 	},
 	boundary: runeBoundary,
 }
@@ -1207,7 +1207,7 @@ func mapASCIICase(cx *engine.ExecutionContext, s storage.Value, toUpper bool) st
 		return cx.NewASCIIStringBytes(buf[:len(str)])
 	}
 	var b strings.Builder
-	b.Grow(len(str))
+	b.Grow(min(len(str), mapChunk))
 	b.WriteString(str[:first])
 	var chunk [1024]byte
 	nextPoll := ((first / mapChunk) + 1) * mapChunk
@@ -1304,7 +1304,7 @@ func mapInChunksLimited(cx *engine.ExecutionContext, s string, limit int, m stri
 		return apply(0, len(s), limit)
 	}
 	var b strings.Builder
-	b.Grow(min(len(s), limit))
+	b.Grow(min(len(s), limit, mapChunk))
 	var start int
 	for len(s)-start > mapChunk {
 		n := nextBoundary(s[start:], m.boundary)

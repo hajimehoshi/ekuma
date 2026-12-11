@@ -49,17 +49,36 @@ func IsASCII(s String) bool {
 	return true
 }
 
-// ToLowerASCII lowercases the ASCII letters of s, preserving all other bytes.
-func ToLowerASCII[S ~string](s S) S {
+// IndexBytePoll returns the index of the first instance of c in s, or -1,
+// calling poll periodically over long strings.
+func IndexBytePoll[S ~string](s S, c byte, poll func()) int {
+	for i := 0; i < len(s); i += pollChunk {
+		if poll != nil && i > 0 {
+			poll()
+		}
+		end := min(i+pollChunk, len(s))
+		if j := strings.IndexByte(string(s[i:end]), c); j >= 0 {
+			return i + j
+		}
+	}
+	return -1
+}
+
+// ToLowerASCIIPoll lowercases the ASCII letters of s, preserving all other bytes,
+// and calls poll periodically over long strings.
+func ToLowerASCIIPoll[S ~string](s S, poll func()) S {
 	var b strings.Builder
 	var start int
 	for i := range len(s) {
+		if poll != nil && i > 0 && i&(pollChunk-1) == 0 {
+			poll()
+		}
 		c := s[i]
 		if c < 'A' || c > 'Z' {
 			continue
 		}
 		if start == 0 {
-			b.Grow(len(s))
+			b.Grow(min(len(s), pollChunk))
 		}
 		b.WriteString(string(s[start:i]))
 		b.WriteByte(c + ('a' - 'A'))
@@ -400,29 +419,33 @@ func compareUnits(a, b String) int {
 	return 0
 }
 
-// IsWellFormed reports whether s contains no lone surrogate.
-func IsWellFormed(s String) bool {
-	return loneSurrogateIndex(s, nil) == len(s)
-}
-
-// IsWellFormedPoll is [IsWellFormed] that calls poll periodically over long strings.
+// IsWellFormedPoll reports whether s contains no lone surrogate, calling poll periodically over long strings.
 func IsWellFormedPoll(s String, poll func()) bool {
 	return loneSurrogateIndex(s, poll) == len(s)
 }
 
-// ToValidUTF8 returns s with every lone surrogate replaced by U+FFFD.
-func ToValidUTF8(s String) string {
+const maxDisplayBytes = 1 << 10
+
+// DisplayUTF8 returns s clipped for diagnostic messages with lone surrogates replaced by U+FFFD.
+func DisplayUTF8(s String) string {
+	if len(s) > maxDisplayBytes {
+		i := maxDisplayBytes - len("...")
+		for i > 0 && !utf8.RuneStart(s[i]) {
+			i--
+		}
+		s = s[:i] + "..."
+	}
 	return ToValidUTF8Poll(s, nil)
 }
 
-// ToValidUTF8Poll is [ToValidUTF8] that calls poll periodically over long strings.
+// ToValidUTF8Poll returns s with every lone surrogate replaced by U+FFFD, calling poll periodically over long strings.
 func ToValidUTF8Poll(s String, poll func()) string {
 	i := loneSurrogateIndex(s, poll)
 	if i == len(s) {
 		return string(s)
 	}
 	var sb strings.Builder
-	sb.Grow(len(s))
+	sb.Grow(min(len(s), pollChunk))
 	var replaced int
 	for {
 		sb.WriteString(string(s[:i]))
@@ -482,7 +505,7 @@ func FromValidUTF8Poll(s string, poll func()) String {
 	}
 
 	var b strings.Builder
-	b.Grow(len(s))
+	b.Grow(min(len(s), pollChunkSize))
 	b.WriteString(s[:i])
 	nextPoll := i + pollChunkSize
 	invalid := false

@@ -173,7 +173,7 @@ func (d *disassembler) position(p Pos) string {
 	if d.f.Lines == nil {
 		return strconv.Itoa(int(p.Offset)) + "?"
 	}
-	line, column := d.f.Lines.Position(p.Offset)
+	line, column := d.f.Lines.PositionPoll(p.Offset, nil)
 	return strconv.Itoa(line) + ":" + strconv.Itoa(column)
 }
 

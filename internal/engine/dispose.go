@@ -181,6 +181,7 @@ func (cx *ExecutionContext) DisposeResources(dc *DisposeCapability, v storage.Va
 
 func (cx *ExecutionContext) continueDispose(dc *DisposeCapability, k AwaitHandler) {
 	for {
+		cx.PollStep()
 		v, await := cx.disposeStep(dc)
 		if !await {
 			v, thrown := dc.endDispose()

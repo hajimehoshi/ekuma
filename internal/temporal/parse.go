@@ -791,7 +791,11 @@ func ParseTemporalDurationString(s string, poll func()) (Duration, error) {
 	}
 	toNumber := func(digits string) float64 {
 		// More than 309 significant digits are beyond the numbers.
-		if digits = strings.TrimLeft(digits, "0"); len(digits) > 309 {
+		for len(digits) > 0 && digits[0] == '0' {
+			p.step()
+			digits = digits[1:]
+		}
+		if len(digits) > 309 {
 			return math.Inf(1)
 		}
 		v, _ := strconv.ParseFloat(digits, 64)

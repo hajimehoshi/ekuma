@@ -45,30 +45,30 @@ func TestLocaleRGOverrideMatchesTargetRegion(t *testing.T) {
 	for _, base := range bases {
 		lang, _, _ := strings.Cut(base, "-")
 		for _, target := range targets {
-			rgTag, ok := locale.Parse(base + "-u-rg-" + strings.ToLower(target) + "zzzz")
+			rgTag, ok := locale.ParsePolled(base+"-u-rg-"+strings.ToLower(target)+"zzzz", nil)
 			if !ok {
 				t.Fatalf("Parse rg tag for %s / %s failed", base, target)
 			}
-			rgTag = rgTag.Canonicalize()
-			directTag, ok := locale.Parse(lang + "-" + target)
+			rgTag = rgTag.CanonicalizePolled(nil)
+			directTag, ok := locale.ParsePolled(lang+"-"+target, nil)
 			if !ok {
 				t.Fatalf("Parse direct tag for %s / %s failed", lang, target)
 			}
-			directTag = directTag.Canonicalize()
+			directTag = directTag.CanonicalizePolled(nil)
 
 			if got, want := rgTag.EffectiveRegion(), directTag.EffectiveRegion(); got != want {
-				t.Errorf("%s EffectiveRegion: got %q, want %q", rgTag, got, want)
+				t.Errorf("%s EffectiveRegion: got %q, want %q", rgTag.StringPolled(nil), got, want)
 			}
 			if got, want := locale.CalendarsOf(rgTag), locale.CalendarsOf(directTag); !slices.Equal(got, want) {
-				t.Errorf("%s CalendarsOf: got %v, want %v", rgTag, got, want)
+				t.Errorf("%s CalendarsOf: got %v, want %v", rgTag.StringPolled(nil), got, want)
 			}
 			if got, want := locale.HourCyclesOf(rgTag), locale.HourCyclesOf(directTag); !slices.Equal(got, want) {
-				t.Errorf("%s HourCyclesOf: got %v, want %v", rgTag, got, want)
+				t.Errorf("%s HourCyclesOf: got %v, want %v", rgTag.StringPolled(nil), got, want)
 			}
 			gFirst, gMin := locale.WeekRules(rgTag)
 			wFirst, wMin := locale.WeekRules(directTag)
 			if gFirst != wFirst || gMin != wMin {
-				t.Errorf("%s WeekRules: got (%d,%d), want (%d,%d)", rgTag, gFirst, gMin, wFirst, wMin)
+				t.Errorf("%s WeekRules: got (%d,%d), want (%d,%d)", rgTag.StringPolled(nil), gFirst, gMin, wFirst, wMin)
 			}
 		}
 	}
@@ -88,16 +88,16 @@ func TestLocalePlaceholderSubtagsMatchOmitted(t *testing.T) {
 		{"sr-Zzzz-RS", "sr-RS"},
 	}
 	for _, tc := range cases {
-		a, ok := locale.Parse(tc[0])
+		a, ok := locale.ParsePolled(tc[0], nil)
 		if !ok {
 			t.Fatalf("Parse(%q) failed", tc[0])
 		}
-		b, ok := locale.Parse(tc[1])
+		b, ok := locale.ParsePolled(tc[1], nil)
 		if !ok {
 			t.Fatalf("Parse(%q) failed", tc[1])
 		}
-		maxA, okA := locale.AddLikelySubtags(a.Canonicalize().LanguageID)
-		maxB, okB := locale.AddLikelySubtags(b.Canonicalize().LanguageID)
+		maxA, okA := locale.AddLikelySubtags(a.CanonicalizePolled(nil).LanguageID)
+		maxB, okB := locale.AddLikelySubtags(b.CanonicalizePolled(nil).LanguageID)
 		if okA != okB || maxA.Language != maxB.Language || maxA.Script != maxB.Script || maxA.Region != maxB.Region {
 			t.Errorf("AddLikelySubtags(%q) = (%+v, %v), want same as %q = (%+v, %v)", tc[0], maxA, okA, tc[1], maxB, okB)
 		}
@@ -117,8 +117,8 @@ func TestLocaleBestFitAtLeastAsGoodAsLookup(t *testing.T) {
 		if !ok {
 			t.Fatalf("Canonicalize(%q) failed", req)
 		}
-		lookup := locale.SupportedLocales([]string{c}, false)
-		bestFit := locale.SupportedLocales([]string{c}, true)
+		lookup := locale.SupportedLocalesPolled([]string{c}, false, nil)
+		bestFit := locale.SupportedLocalesPolled([]string{c}, true, nil)
 		if len(lookup) > 0 && len(bestFit) == 0 {
 			t.Errorf("request %q: lookup supported %v, but bestFit returned empty", req, lookup)
 		}
@@ -126,33 +126,33 @@ func TestLocaleBestFitAtLeastAsGoodAsLookup(t *testing.T) {
 }
 
 func TestLocaleKeywordEditingPreservesOtherExtensions(t *testing.T) {
-	tag, ok := locale.Parse("th-TH-u-hc-h12-rg-uszzzz-t-en-x-priv")
+	tag, ok := locale.ParsePolled("th-TH-u-hc-h12-rg-uszzzz-t-en-x-priv", nil)
 	if !ok {
 		t.Fatal("Parse failed")
 	}
 	noHC := tag.WithoutKeyword("hc")
 	if _, ok := noHC.Keyword("hc"); ok {
-		t.Errorf("WithoutKeyword(hc) kept hc in %q", noHC)
+		t.Errorf("WithoutKeyword(hc) kept hc in %q", noHC.StringPolled(nil))
 	}
 	if v, ok := noHC.Keyword("rg"); !ok || v != "uszzzz" {
-		t.Errorf("WithoutKeyword(hc) lost rg in %q", noHC)
+		t.Errorf("WithoutKeyword(hc) lost rg in %q", noHC.StringPolled(nil))
 	}
 	if got := noHC.EffectiveRegion(); got != "US" {
 		t.Errorf("WithoutKeyword(hc) EffectiveRegion = %q, want US", got)
 	}
 	withNU := noHC.WithKeyword("nu", "arab")
 	if v, ok := withNU.Keyword("nu"); !ok || v != "arab" {
-		t.Errorf("WithKeyword(nu, arab) = %q", withNU)
+		t.Errorf("WithKeyword(nu, arab) = %q", withNU.StringPolled(nil))
 	}
-	if got, want := withNU.String(), "th-TH-t-en-u-nu-arab-rg-uszzzz-x-priv"; got != want {
+	if got, want := withNU.StringPolled(nil), "th-TH-t-en-u-nu-arab-rg-uszzzz-x-priv"; got != want {
 		t.Errorf("WithKeyword string = %q, want %q", got, want)
 	}
 	// Removing all keywords clears HasUnicode when there are no attributes.
-	onlyHC, ok := locale.Parse("en-US-u-hc-h23")
+	onlyHC, ok := locale.ParsePolled("en-US-u-hc-h23", nil)
 	if !ok {
 		t.Fatal("Parse failed")
 	}
-	if got := onlyHC.WithoutKeyword("hc").String(); got != "en-US" {
+	if got := onlyHC.WithoutKeyword("hc").StringPolled(nil); got != "en-US" {
 		t.Errorf("WithoutKeyword(hc) on en-US-u-hc-h23 = %q, want en-US", got)
 	}
 }
@@ -188,7 +188,7 @@ func FuzzLocaleCanonicalize(f *testing.F) {
 		if c1 != c2 {
 			t.Fatalf("Canonicalize not idempotent: %q -> %q -> %q", s, c1, c2)
 		}
-		tag, ok := locale.Parse(c1)
+		tag, ok := locale.ParsePolled(c1, nil)
 		if !ok {
 			t.Fatalf("Parse(%q) failed after Canonicalize", c1)
 		}
@@ -222,13 +222,13 @@ func FuzzLocaleMatch(f *testing.F) {
 		if !locale.IsAvailable(cdef) {
 			cdef = "en"
 		}
-		lookup := locale.SupportedLocales([]string{creq}, false)
-		bestFit := locale.SupportedLocales([]string{creq}, true)
+		lookup := locale.SupportedLocalesPolled([]string{creq}, false, nil)
+		bestFit := locale.SupportedLocalesPolled([]string{creq}, true, nil)
 		if len(lookup) > 0 && len(bestFit) == 0 {
 			t.Fatalf("req=%q: lookup=%v but bestFit empty", creq, lookup)
 		}
-		resLookup := locale.ResolveLocale([]string{creq}, cdef, false, nil)
-		resBest := locale.ResolveLocale([]string{creq}, cdef, true, nil)
+		resLookup := locale.ResolveLocalePolled([]string{creq}, cdef, false, nil, nil)
+		resBest := locale.ResolveLocalePolled([]string{creq}, cdef, true, nil, nil)
 		if resLookup.Locale == "" || resBest.Locale == "" {
 			t.Fatalf("req=%q def=%q: empty resolved locale: lookup=%+v best=%+v", creq, cdef, resLookup, resBest)
 		}
@@ -241,7 +241,7 @@ func BenchmarkResolveLocale(b *testing.B) {
 		{
 			Key: "ca",
 			Values: func(l string) []string {
-				t, _ := locale.Parse(l)
+				t, _ := locale.ParsePolled(l, nil)
 				cals := locale.CalendarsOf(t)
 				if len(cals) == 0 {
 					return locale.Calendars
@@ -264,6 +264,6 @@ func BenchmarkResolveLocale(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = locale.ResolveLocale(req, "en-US", true, keys)
+		_ = locale.ResolveLocalePolled(req, "en-US", true, keys, nil)
 	}
 }

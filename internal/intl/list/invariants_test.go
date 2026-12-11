@@ -69,7 +69,7 @@ func TestListFormatInvariants(t *testing.T) {
 			for _, style := range styles {
 				fm := list.NewFormatter(loc, typ, style)
 				for idx, items := range lists {
-					parts := fm.Format(items)
+					parts := fm.FormatPolled(items, nil)
 					if len(items) == 0 {
 						if len(parts) != 0 {
 							t.Errorf("%s/%s/%s (empty): got %+v, want empty", loc, typ, style, parts)
@@ -122,7 +122,7 @@ func TestListFormatInvariants(t *testing.T) {
 			items[i] = wtf8.String(fmt.Sprintf("{%d}", i))
 		}
 		fm := list.NewFormatter("es", "conjunction", "long")
-		parts := fm.Format(items)
+		parts := fm.FormatPolled(items, nil)
 		var elemCount int
 		for _, p := range parts {
 			if p.Type == "element" {

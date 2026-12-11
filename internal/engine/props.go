@@ -199,7 +199,7 @@ func (cx *ExecutionContext) protoStart(v storage.Value, key storage.PropKey) *st
 		return cx.Intrinsic(storage.IntrinsicNumberPrototype)
 	}
 	if o == nil {
-		cx.ThrowTypeError("cannot read properties of undefined (reading '" + wtf8.ToValidUTF8(cx.KeyString(key)) + "')")
+		cx.ThrowTypeError("cannot read properties of undefined (reading '" + wtf8.DisplayUTF8(cx.KeyString(key)) + "')")
 	}
 	switch o.Kind() {
 	case storage.KindFalse, storage.KindTrue:
@@ -209,7 +209,7 @@ func (cx *ExecutionContext) protoStart(v storage.Value, key storage.PropKey) *st
 	case storage.KindBigInt:
 		return cx.Intrinsic(storage.IntrinsicBigIntPrototype)
 	case storage.KindNull:
-		cx.ThrowTypeError("cannot read properties of " + cx.DisplayString(v) + " (reading '" + wtf8.ToValidUTF8(cx.KeyString(key)) + "')")
+		cx.ThrowTypeError("cannot read properties of " + cx.DisplayString(v) + " (reading '" + wtf8.DisplayUTF8(cx.KeyString(key)) + "')")
 	case storage.KindString:
 		if key.Key() != nil {
 			return o
@@ -740,7 +740,7 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 	start := o
 	if !v.IsObject() {
 		if v.IsNullish() {
-			cx.ThrowTypeError("cannot set properties of " + cx.DisplayString(v) + " (setting '" + wtf8.ToValidUTF8(cx.KeyString(storage.NamedKey(key))) + "')")
+			cx.ThrowTypeError("cannot set properties of " + cx.DisplayString(v) + " (setting '" + wtf8.DisplayUTF8(cx.KeyString(storage.NamedKey(key))) + "')")
 		}
 		start = cx.protoStart(v, storage.NamedKey(key))
 		c = nil
@@ -834,7 +834,7 @@ func (cx *ExecutionContext) setIndex(v storage.Value, i uint32, val storage.Valu
 	o := v.RawObject()
 	if !v.IsObject() {
 		if v.IsNullish() {
-			cx.ThrowTypeError("cannot set properties of " + cx.DisplayString(v) + " (setting '" + wtf8.ToValidUTF8(cx.KeyString(storage.IndexKey(i))) + "')")
+			cx.ThrowTypeError("cannot set properties of " + cx.DisplayString(v) + " (setting '" + wtf8.DisplayUTF8(cx.KeyString(storage.IndexKey(i))) + "')")
 		}
 		if o != nil && o.Kind() == storage.KindString && int64(i) < int64(v.StringLength()) {
 			return nil, false
@@ -921,7 +921,7 @@ func (cx *ExecutionContext) setProp(o *storage.Object, k storage.PropKey, val st
 // Set stores val as the property k of o and throws a TypeError when the store is refused.
 func (cx *ExecutionContext) Set(o *storage.Object, k storage.PropKey, val storage.Value) {
 	if !cx.setProp(o, k, val, storage.RawObjectValue(o)) {
-		cx.ThrowTypeError("cannot assign to read only property '" + wtf8.ToValidUTF8(cx.KeyString(k)) + "'")
+		cx.ThrowTypeError("cannot assign to read only property '" + wtf8.DisplayUTF8(cx.KeyString(k)) + "'")
 	}
 }
 
@@ -1290,7 +1290,7 @@ func (cx *ExecutionContext) SetPrototypeOf(o *storage.Object, proto *storage.Obj
 // CreateDataPropertyOrThrow implements CreateDataPropertyOrThrow.
 func (cx *ExecutionContext) CreateDataPropertyOrThrow(o *storage.Object, k storage.PropKey, val storage.Value) {
 	if !cx.CreateDataProperty(o, k, val) {
-		cx.ThrowTypeError("cannot define property '" + wtf8.ToValidUTF8(cx.KeyString(k)) + "'")
+		cx.ThrowTypeError("cannot define property '" + wtf8.DisplayUTF8(cx.KeyString(k)) + "'")
 	}
 }
 
@@ -1307,7 +1307,7 @@ func (cx *ExecutionContext) CreateDataProperty(o *storage.Object, k storage.Prop
 // DefinePropertyOrThrow implements DefinePropertyOrThrow.
 func (cx *ExecutionContext) DefinePropertyOrThrow(o *storage.Object, k storage.PropKey, d storage.PropDesc) {
 	if !cx.defineOwnProperty(o, k, d) {
-		cx.ThrowTypeError("cannot redefine property: " + wtf8.ToValidUTF8(cx.KeyString(k)))
+		cx.ThrowTypeError("cannot redefine property: " + wtf8.DisplayUTF8(cx.KeyString(k)))
 	}
 }
 

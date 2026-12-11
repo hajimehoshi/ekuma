@@ -44,9 +44,14 @@ func SetCalendars(c Calendars) {
 	calendars = c
 }
 
+const maxCalendarIDLen = 32
+
 // CanonicalizeCalendar implements CanonicalizeCalendar.
 func CanonicalizeCalendar(id string) (string, error) {
-	l := wtf8.ToLowerASCII(id)
+	if len(id) > maxCalendarIDLen {
+		return "", rangeErrorf("unknown calendar %s", wtf8.DisplayUTF8(wtf8.String(id)))
+	}
+	l := wtf8.ToLowerASCIIPoll(id, nil)
 	if l == ISO8601 {
 		return ISO8601, nil
 	}

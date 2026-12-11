@@ -1338,7 +1338,7 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, li
 	}
 	est := min(sepTotal+min(live, storage.MaxStringLength/perElem)*perElem, storage.MaxStringLength)
 	var sb strings.Builder
-	sb.Grow(est)
+	sb.Grow(min(est, storage.PollInterval))
 	var numBuf [16]byte
 	appendNum := func(k int, num []byte) {
 		if k > 0 {

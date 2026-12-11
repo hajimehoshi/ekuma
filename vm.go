@@ -175,7 +175,8 @@ func (s *valueOfState) step(cx *engine.ExecutionContext, n int64, throwRangeErro
 		}
 		panic("ekuma: ValueOf: maximum value size exceeded")
 	}
-	if s.steps&(storage.PollInterval-1) == 0 {
+	const valueOfPollInterval = 1 << 13
+	if s.steps&(valueOfPollInterval-1) == 0 {
 		cx.Poll()
 	}
 }
@@ -506,11 +507,11 @@ func (vm *VM) AwaitJobs(ctx context.Context) (bool, error) {
 func (vm *VM) SetLocale(locale string) error {
 	vm.initIfNeeded()
 	if locale != "" {
-		t, ok := localetag.Parse(locale)
+		t, ok := localetag.ParsePolled(locale, nil)
 		if !ok {
 			return fmt.Errorf("ekuma: invalid locale %q", locale)
 		}
-		locale = t.String()
+		locale = t.StringPolled(nil)
 	}
 	vm.e.SetDefaultLocale(locale)
 	return nil

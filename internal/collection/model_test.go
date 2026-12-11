@@ -316,7 +316,7 @@ func (r *modelRun) advance(s *subject, c *modelCursor, what string) {
 		return
 	}
 	c.pos = s.model.skip(c.pos)
-	k, v, ok := s.table.Next(&c.cursor)
+	k, v, ok := s.table.NextPolled(&c.cursor, nil)
 	if c.pos == len(s.model.list) {
 		if ok {
 			r.errorf("%s: an entry with the value %v after the last one", what, v.Number())

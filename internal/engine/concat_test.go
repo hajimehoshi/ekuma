@@ -317,7 +317,7 @@ func TestConcatStringsReversedSurrogatePair(t *testing.T) {
 	if want := revHigh.StringByteLength() + 1; got1.StringByteLength() != want {
 		t.Errorf("revHigh + lo byte length = %d, want %d", got1.StringByteLength(), want)
 	}
-	if !got1.IsWellFormed() {
+	if !cx.IsWellFormed(got1) {
 		t.Error("revHigh + lo is not well-formed")
 	}
 
@@ -336,7 +336,7 @@ func TestConcatStringsReversedSurrogatePair(t *testing.T) {
 	if want := revLow2.StringByteLength() + 1; got2.StringByteLength() != want {
 		t.Errorf("hi + revLow byte length = %d, want %d", got2.StringByteLength(), want)
 	}
-	if !got2.IsWellFormed() {
+	if !cx.IsWellFormed(got2) {
 		t.Error("hi + revLow is not well-formed")
 	}
 
@@ -350,7 +350,7 @@ func TestConcatStringsReversedSurrogatePair(t *testing.T) {
 	if want := revHigh2.StringByteLength() + revLow3.StringByteLength() - 2; got3.StringByteLength() != want {
 		t.Errorf("revHigh + revLow byte length = %d, want %d", got3.StringByteLength(), want)
 	}
-	if !got3.IsWellFormed() {
+	if !cx.IsWellFormed(got3) {
 		t.Error("revHigh + revLow is not well-formed")
 	}
 }

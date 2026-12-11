@@ -78,7 +78,7 @@ func reserveAfter(t *collection.Table, i, n int) {
 func adderOf(cx *engine.ExecutionContext, o *storage.Object, name *storage.Object) *storage.Object {
 	adder := cx.Get(o, storage.NamedKey(name))
 	if !adder.IsCallable() {
-		cx.ThrowTypeError("the " + wtf8.ToValidUTF8(name.Str()) + " method of the new collection is not a function")
+		cx.ThrowTypeError("the " + wtf8.DisplayUTF8(name.Str()) + " method of the new collection is not a function")
 	}
 	return adder.Object()
 }

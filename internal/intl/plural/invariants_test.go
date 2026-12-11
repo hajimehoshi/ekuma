@@ -58,7 +58,7 @@ func TestPluralInvariants(t *testing.T) {
 
 			for _, s := range numericStrings {
 				for _, e := range exponents {
-					got := plural.Select(loc, ordinal, s, e)
+					got := plural.SelectPolled(loc, ordinal, s, e, nil)
 					if !slices.Contains(cats, got) {
 						t.Errorf("%s(ordinal=%v) Select(%q, %d) = %q, not in Categories %v", loc, ordinal, s, e, got, cats)
 					}
@@ -67,7 +67,7 @@ func TestPluralInvariants(t *testing.T) {
 
 			// Boundary / malformed strings must never panic and must return a valid category.
 			for _, bad := range []string{"", "-0", "-1", "NaN", "Infinity", "-Infinity"} {
-				got := plural.Select(loc, ordinal, bad, 0)
+				got := plural.SelectPolled(loc, ordinal, bad, 0, nil)
 				if !validCat[got] {
 					t.Errorf("%s(ordinal=%v) Select(%q, 0) = %q, not a valid category", loc, ordinal, bad, got)
 				}

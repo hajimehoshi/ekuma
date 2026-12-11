@@ -107,12 +107,8 @@ func FromFloat(f float64) Decimal {
 }
 
 // FromInteger returns the Intl mathematical value of the integer whose decimal digits are s,
-// which may start with a minus sign.
-func FromInteger(s string) Decimal {
-	return FromIntegerPolled(s, nil)
-}
-
-// FromIntegerPolled is [FromInteger] that calls poll, which may be nil, periodically for long inputs.
+// FromIntegerPolled returns the decimal value of the base-10 integer string s, which may start
+// with a minus sign, calling poll periodically for long inputs.
 func FromIntegerPolled(s string, poll func()) Decimal {
 	neg := strings.HasPrefix(s, "-")
 	return newDecimalPolled(neg, strings.TrimPrefix(s, "-"), 0, poll)
@@ -182,29 +178,7 @@ func trimRightZeros(s string, poll func()) string {
 }
 
 func trimWhiteSpace(s wtf8.String, start, end bool, poll func()) wtf8.String {
-	if start {
-		for len(s) > scanStep {
-			w := s[:scanStep]
-			n := len(w) - len(xstrings.TrimWhiteSpace(w, true, false))
-			if n == 0 {
-				break
-			}
-			s = s[n:]
-			callPoll(poll)
-		}
-	}
-	if end {
-		for len(s) > scanStep {
-			w := s[len(s)-scanStep:]
-			n := len(w) - len(xstrings.TrimWhiteSpace(w, false, true))
-			if n == 0 {
-				break
-			}
-			s = s[:len(s)-n]
-			callPoll(poll)
-		}
-	}
-	return xstrings.TrimWhiteSpace(s, start, end)
+	return xstrings.TrimWhiteSpacePoll(s, start, end, poll)
 }
 
 // Parse returns the Intl mathematical value of the String s as ToIntlMathematicalValue
@@ -240,7 +214,7 @@ func Parse(s string, poll func()) Decimal {
 			if !ok {
 				return NaN()
 			}
-			return roundedToNumber(FromInteger(i.String()), s, poll)
+			return roundedToNumber(FromIntegerPolled(i.String(), poll), s, poll)
 		}
 	}
 	neg := false
@@ -488,7 +462,7 @@ func concatZeros(prefix string, zeros int, poll func()) string {
 	}
 	const zeroChunk = "0000000000000000000000000000000000000000000000000000000000000000"
 	var b strings.Builder
-	b.Grow(len(prefix) + zeros)
+	b.Grow(min(len(prefix)+zeros, scanStep))
 	for i := 0; i < len(prefix); i += scanStep {
 		if i > 0 {
 			poll()

@@ -81,11 +81,11 @@ func TestDisplayNamesInvariants(t *testing.T) {
 				_, _ = n.DateTimeField(bad, "long")
 			}
 			for _, raw := range langCodes {
-				tag, ok := locale.Parse(raw)
+				tag, ok := locale.ParsePolled(raw, nil)
 				if !ok {
-					t.Fatalf("locale.Parse(%q) failed", raw)
+					t.Fatalf("locale.ParsePolled(%q, nil) failed", raw)
 				}
-				id := tag.Canonicalize().LanguageID
+				id := tag.CanonicalizePolled(nil).LanguageID
 				for _, dialect := range []bool{false, true} {
 					if v, ok := n.Language(id, dialect); ok && v == "" {
 						t.Errorf("%s(short=%v).Language(%q, dialect=%v) returned ok=true with empty value", loc, short, raw, dialect)

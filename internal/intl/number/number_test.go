@@ -331,7 +331,7 @@ func TestFormatToString(t *testing.T) {
 			want: "1.01",
 		},
 	} {
-		got, _ := tc.digits.FormatToString(number.Parse(tc.in, nil))
+		got, _ := tc.digits.FormatToStringPolled(number.Parse(tc.in, nil), nil)
 		if got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
@@ -538,7 +538,7 @@ func TestFormat(t *testing.T) {
 		if got := f.FormatToString(x, nil); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
-		if got := number.String(f.Format(x, nil)); got != tc.want {
+		if got := number.StringPolled(f.Format(x, nil), nil); got != tc.want {
 			t.Errorf("%s: the parts make %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -584,7 +584,7 @@ func TestCompactPatternSelection(t *testing.T) {
 // TestFormatPoll checks that the poll function can stop the formatting of a long number.
 func TestFormatPoll(t *testing.T) {
 	type stop struct{}
-	x := number.FromInteger(strings.Repeat("9", 1<<20))
+	x := number.FromIntegerPolled(strings.Repeat("9", 1<<20), nil)
 	cases := []struct {
 		name string
 		opts number.Options
@@ -720,7 +720,7 @@ func TestScientificEngineeringShiftPointGuard(t *testing.T) {
 		RoundingIncrement:     1,
 		RoundingMode:          "halfExpand",
 	}
-	big := number.FromInteger("1" + strings.Repeat("0", 50000))
+	big := number.FromIntegerPolled("1"+strings.Repeat("0", 50000), nil)
 	for _, tc := range []struct {
 		name string
 		opts number.Options
@@ -754,25 +754,25 @@ func TestScientificEngineeringShiftPointGuard(t *testing.T) {
 		{
 			name: "unit scientific singular",
 			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "unit", Unit: "meter", UnitDisplay: "long", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
-			x:    number.FromInteger("1"),
+			x:    number.FromIntegerPolled("1", nil),
 			want: "1E0 meter",
 		},
 		{
 			name: "unit scientific plural",
 			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "unit", Unit: "meter", UnitDisplay: "long", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
-			x:    number.FromInteger("1000"),
+			x:    number.FromIntegerPolled("1000", nil),
 			want: "1E3 meters",
 		},
 		{
 			name: "currency name scientific singular",
 			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "currency", Currency: "USD", CurrencyDisplay: "name", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
-			x:    number.FromInteger("1"),
+			x:    number.FromIntegerPolled("1", nil),
 			want: "1E0 US dollar",
 		},
 		{
 			name: "currency name scientific plural",
 			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "currency", Currency: "USD", CurrencyDisplay: "name", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
-			x:    number.FromInteger("1000"),
+			x:    number.FromIntegerPolled("1000", nil),
 			want: "1E3 US dollars",
 		},
 	} {
@@ -785,7 +785,7 @@ func TestScientificEngineeringShiftPointGuard(t *testing.T) {
 
 func TestFormatLargeExponentPluralAllocations(t *testing.T) {
 	const exp = 100000
-	big := number.FromInteger("1" + strings.Repeat("0", exp))
+	big := number.FromIntegerPolled("1"+strings.Repeat("0", exp), nil)
 	digits := number.Digits{
 		MinimumIntegerDigits:  1,
 		MaximumFractionDigits: 3,
@@ -847,11 +847,11 @@ func TestFormatLargeExponentPluralAllocations(t *testing.T) {
 			if len(s) > 30 {
 				t.Fatalf("plural string len = %d, want <= 30", len(s))
 			}
-			if got := plural.Select("fr", false, s, e); got != "many" {
-				t.Errorf("plural.Select(fr, %q, %d) = %q, want %q", s, e, got, "many")
+			if got := plural.SelectPolled("fr", false, s, e, nil); got != "many" {
+				t.Errorf("plural.SelectPolled(fr, %q, %d, nil) = %q, want %q", s, e, got, "many")
 			}
-			if got := plural.Select("en", false, s, e); got != "other" {
-				t.Errorf("plural.Select(en, %q, %d) = %q, want %q", s, e, got, "other")
+			if got := plural.SelectPolled("en", false, s, e, nil); got != "other" {
+				t.Errorf("plural.SelectPolled(en, %q, %d, nil) = %q, want %q", s, e, got, "other")
 			}
 			const runs = 100
 			var before, after runtime.MemStats
@@ -865,8 +865,8 @@ func TestFormatLargeExponentPluralAllocations(t *testing.T) {
 				t.Errorf("allocated %d bytes/op, want <= 4096", bytesPerOp)
 			}
 
-			bigPlus3 := number.FromInteger("1" + strings.Repeat("0", exp+3))
-			bigNeg := number.FromInteger("-1" + strings.Repeat("0", exp))
+			bigPlus3 := number.FromIntegerPolled("1"+strings.Repeat("0", exp+3), nil)
+			bigNeg := number.FromIntegerPolled("-1"+strings.Repeat("0", exp), nil)
 			s1, e1, id1 := pf.FormatWithIdentity(big)
 			s2, e2, id2 := pf.FormatWithIdentity(bigPlus3)
 			_, _, idNeg := pf.FormatWithIdentity(bigNeg)
@@ -940,13 +940,13 @@ func TestPluralFormatterZeroRounded(t *testing.T) {
 				if id != id0 {
 					t.Errorf("FormatWithIdentity(%s) identity != identity(0)", in)
 				}
-				if got := plural.Select("ru", false, s, e); got != "many" {
-					t.Errorf("plural.Select(ru, %q, %d) for %s = %q, want %q", s, e, in, got, "many")
+				if got := plural.SelectPolled("ru", false, s, e, nil); got != "many" {
+					t.Errorf("plural.SelectPolled(ru, %q, %d, nil) for %s = %q, want %q", s, e, in, got, "many")
 				}
 			}
 			if tc.hugeExp > 0 {
 				// Huge exponent that rounds to zero stays O(1) and matches zero identity.
-				big := number.FromInteger("1" + strings.Repeat("0", tc.hugeExp))
+				big := number.FromIntegerPolled("1"+strings.Repeat("0", tc.hugeExp), nil)
 				sb, eb, idb := pf.FormatWithIdentity(big)
 				if sb != "0" || eb != 0 || idb != id0 {
 					t.Errorf("FormatWithIdentity(1e%d) = (%q, %d, equal=%v), want (%q, 0, true)", tc.hugeExp, sb, eb, idb == id0, "0")
@@ -968,8 +968,8 @@ func TestPluralFormatterZeroRounded(t *testing.T) {
 				if id != id0 {
 					t.Errorf("FormatWithIdentity(%s) identity != identity(0)", in)
 				}
-				if got := plural.Select("ru", false, s, e); got != "other" {
-					t.Errorf("plural.Select(ru, %q, %d) for %s = %q, want %q", s, e, in, got, "other")
+				if got := plural.SelectPolled("ru", false, s, e, nil); got != "other" {
+					t.Errorf("plural.SelectPolled(ru, %q, %d, nil) for %s = %q, want %q", s, e, in, got, "other")
 				}
 			}
 		})
@@ -1067,7 +1067,7 @@ func TestComputeExponentNegativeDirectionalRounding(t *testing.T) {
 }
 
 func BenchmarkFormatScientificLargeExponent(b *testing.B) {
-	x := number.FromInteger("1" + strings.Repeat("0", 50000))
+	x := number.FromIntegerPolled("1"+strings.Repeat("0", 50000), nil)
 	for _, tc := range []struct {
 		name            string
 		style           string

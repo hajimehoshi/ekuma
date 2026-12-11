@@ -108,8 +108,8 @@ func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value 
 	}
 	past := math.Signbit(value)
 	x := number.FromFloat(math.Abs(value))
-	s, _ := rtf.pluralDigits.FormatToString(x)
-	category := plural.Select(rtf.dataLocale, false, s, 0)
+	s, _ := rtf.pluralDigits.FormatToStringPolled(x, cx.Poll)
+	category := plural.SelectPolled(rtf.dataLocale, false, s, 0, cx.Poll)
 	pattern := patterns.Pattern(past, category)
 	formatted := rtf.nf.Format(x, cx.Poll)
 	var out []relativeTimePart

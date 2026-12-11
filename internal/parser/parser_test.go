@@ -2670,17 +2670,17 @@ func TestPosition(t *testing.T) {
 		t.Errorf("Text: got %q, want %q", got, want)
 	}
 	lines := srcpos.NewTable(prog.Source)
-	if line, col := lines.Position(s.Start()); line != 2 || col != 5 {
+	if line, col := lines.PositionPoll(s.Start(), nil); line != 2 || col != 5 {
 		t.Errorf("Position of b: got %d:%d, want 2:5", line, col)
 	}
-	if line, col := lines.Position(prog.Body[3].Start()); line != 3 || col != 3 {
+	if line, col := lines.PositionPoll(prog.Body[3].Start(), nil); line != 3 || col != 3 {
 		t.Errorf("Position of c: got %d:%d, want 3:3", line, col)
 	}
 
 	// A lone surrogate, in WTF-8, is one code point, also on a line longer than the blocks
 	// that the code points are counted in.
 	prog = mustParse(t, wtf8.String("a;\n'\xed\xa0\x80"+strings.Repeat("x", 300)+"'; d"), script)
-	if line, col := srcpos.NewTable(prog.Source).Position(prog.Body[2].Start()); line != 2 || col != 306 {
+	if line, col := srcpos.NewTable(prog.Source).PositionPoll(prog.Body[2].Start(), nil); line != 2 || col != 306 {
 		t.Errorf("Position of d: got %d:%d, want 2:306", line, col)
 	}
 }

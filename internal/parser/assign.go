@@ -9,27 +9,28 @@ import (
 
 // appendTargetNames appends to names the names of the variables that the assignment target pat
 // assigns to, and returns the extended slice.
-func appendTargetNames(names []string, pat ast.Pattern) []string {
+func (p *parser) appendTargetNames(names []string, pat ast.Pattern) []string {
+	p.step()
 	switch pat := pat.(type) {
 	case *ast.Identifier:
 		names = append(names, pat.Name)
 	case *ast.ObjectPattern:
 		for i := range pat.Properties {
-			names = appendTargetNames(names, pat.Properties[i].Value)
+			names = p.appendTargetNames(names, pat.Properties[i].Value)
 		}
 		if pat.Rest != nil {
-			names = appendTargetNames(names, pat.Rest)
+			names = p.appendTargetNames(names, pat.Rest)
 		}
 	case *ast.ArrayPattern:
 		for _, e := range pat.Elements {
 			if e != nil {
-				names = appendTargetNames(names, e)
+				names = p.appendTargetNames(names, e)
 			}
 		}
 	case *ast.AssignPattern:
-		names = appendTargetNames(names, pat.Target)
+		names = p.appendTargetNames(names, pat.Target)
 	case *ast.RestElement:
-		names = appendTargetNames(names, pat.Target)
+		names = p.appendTargetNames(names, pat.Target)
 	}
 	return names
 }
@@ -46,7 +47,7 @@ func (p *parser) noteAssigned(pat ast.Pattern) {
 	if p.assigned == nil {
 		p.assigned = make([]string, 0, minAssigned)
 	}
-	p.assigned = appendTargetNames(p.assigned, pat)
+	p.assigned = p.appendTargetNames(p.assigned, pat)
 }
 
 // commitDeferred counts the deferred names from the index mark on as names that the own code of

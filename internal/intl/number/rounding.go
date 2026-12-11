@@ -33,14 +33,8 @@ type Digits struct {
 	StripIfInteger bool
 }
 
-// FormatToString implements FormatNumericToString for the finite x: it returns x rounded and
-// formatted as a decimal string with ASCII digits and a full stop, and the rounded value.
-func (d *Digits) FormatToString(x Decimal) (string, Decimal) {
-	return d.FormatToStringPolled(x, nil)
-}
-
-// FormatToStringPolled is [Digits.FormatToString] that calls poll, which may be nil, periodically
-// for large numbers.
+// FormatToStringPolled implements FormatNumericToString for the finite x, calling poll
+// periodically for large numbers.
 func (d *Digits) FormatToStringPolled(x Decimal, poll func()) (string, Decimal) {
 	neg := x.neg
 	x = x.abs()

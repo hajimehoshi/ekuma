@@ -28,7 +28,7 @@ func runAssignment(file, src string, conservative bool) (string, error) {
 		if err != nil {
 			return nil, err
 		}
-		code, err := compiler.CompileConservativeScript(p, file)
+		code, err := compiler.CompileConservativeScript(p, file, nil)
 		if err != nil {
 			return nil, err
 		}

@@ -52,7 +52,7 @@ func (f *fn) sealLoop(s ast.Stmt) int {
 	}
 	mentioned := make([]bool, len(candidates))
 	appended := make([]bool, len(candidates))
-	walk(s, func(n ast.Node) bool {
+	f.c.walk(s, func(n ast.Node) bool {
 		ls.nodes++
 		if ls.nodes >= maxLoopScanNodes {
 			return false
@@ -138,7 +138,7 @@ func (f *fn) loopUse(n ast.Node, name string) (mentioned, appended, ok bool) {
 	ls.name = name
 	ls.mentioned = false
 	ls.appended = false
-	walk(n, ls.visit)
+	f.c.walk(n, ls.visit)
 	return ls.mentioned, ls.appended, ls.nodes < maxLoopScanNodes
 }
 
@@ -171,7 +171,7 @@ func (ls *loopScan) node(n ast.Node) bool {
 
 // appends prepares b for in-place string growth. The caller must preserve operand evaluation order.
 func (f *fn) appends(b *binding, value ast.Expr) bool {
-	sv := stringValued(value)
+	sv := f.c.stringValued(value)
 	if sv {
 		b.stringAppended = true
 	}
@@ -248,26 +248,28 @@ func (f *fn) emitConcatK(local int32, s *ast.StringLit, dst int32) {
 }
 
 // stringValued reports whether the value of e is always a string.
-func stringValued(e ast.Expr) bool {
+func (c *compiler) stringValued(e ast.Expr) bool {
+	c.step()
 	switch e := e.(type) {
 	case *ast.StringLit, *ast.TemplateLit:
 		return true
 	case *ast.UnaryExpr:
 		return e.Op == ast.OpTypeof
 	case *ast.BinaryExpr:
-		return e.Op == ast.OpAdd && (stringValued(e.Left) || stringValued(e.Right))
+		return e.Op == ast.OpAdd && (c.stringValued(e.Left) || c.stringValued(e.Right))
 	case *ast.CondExpr:
-		return stringValued(e.Consequent) && stringValued(e.Alternate)
+		return c.stringValued(e.Consequent) && c.stringValued(e.Alternate)
 	case *ast.AssignExpr:
-		return e.Op == ast.OpNone && stringValued(e.Value)
+		return e.Op == ast.OpNone && c.stringValued(e.Value)
 	case *ast.SequenceExpr:
-		return len(e.Exprs) > 0 && stringValued(e.Exprs[len(e.Exprs)-1])
+		return len(e.Exprs) > 0 && c.stringValued(e.Exprs[len(e.Exprs)-1])
 	}
 	return false
 }
 
 // nonStringValued reports whether the value of e is never a string.
-func nonStringValued(e ast.Expr) bool {
+func (c *compiler) nonStringValued(e ast.Expr) bool {
+	c.step()
 	switch e := e.(type) {
 	case *ast.NumberLit, *ast.BoolLit, *ast.NullLit, *ast.BigIntLit,
 		*ast.ArrayLit, *ast.ObjectLit, *ast.Function, *ast.Class,
@@ -280,20 +282,20 @@ func nonStringValued(e ast.Expr) bool {
 	case *ast.BinaryExpr:
 		return e.Op != ast.OpAdd
 	case *ast.LogicalExpr:
-		return nonStringValued(e.Left) && nonStringValued(e.Right)
+		return c.nonStringValued(e.Left) && c.nonStringValued(e.Right)
 	case *ast.CondExpr:
-		return nonStringValued(e.Consequent) && nonStringValued(e.Alternate)
+		return c.nonStringValued(e.Consequent) && c.nonStringValued(e.Alternate)
 	case *ast.AssignExpr:
 		switch e.Op {
 		case ast.OpNone:
-			return nonStringValued(e.Value)
+			return c.nonStringValued(e.Value)
 		case ast.OpAdd, ast.OpAnd, ast.OpOr, ast.OpCoalesce:
 			return false
 		default:
 			return true
 		}
 	case *ast.SequenceExpr:
-		return len(e.Exprs) > 0 && nonStringValued(e.Exprs[len(e.Exprs)-1])
+		return len(e.Exprs) > 0 && c.nonStringValued(e.Exprs[len(e.Exprs)-1])
 	}
 	return false
 }
@@ -314,18 +316,18 @@ func (f *fn) nestedMentions(name string) bool {
 		visit := func(n ast.Node) bool {
 			switch n.(type) {
 			case *ast.Function, *ast.Class:
-				walk(n, collect)
+				f.c.walk(n, collect)
 				return false
 			}
 			return true
 		}
 		for _, p := range f.node.Params {
-			walk(p, visit)
+			f.c.walk(p, visit)
 		}
 		for _, s := range f.node.Body {
-			walk(s, visit)
+			f.c.walk(s, visit)
 		}
-		walk(f.node.ExprBody, visit)
+		f.c.walk(f.node.ExprBody, visit)
 	}
 	return f.nestedNames[name]
 }

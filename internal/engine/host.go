@@ -174,7 +174,7 @@ func (cx *ExecutionContext) NewArrayOf(elems []storage.Value) storage.Value {
 
 // GoString returns the content of the string v as UTF-8, with lone surrogates replaced by U+FFFD.
 func GoString(v storage.Value) string {
-	return wtf8.ToValidUTF8(v.Str())
+	return wtf8.ToValidUTF8Poll(v.Str(), nil)
 }
 
 // HostGet returns v[key].

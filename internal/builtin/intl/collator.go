@@ -38,11 +38,11 @@ func (cd *collatorData) compare(cx *engine.ExecutionContext, x, y wtf8.String) i
 
 // sortCollationTypes returns the sort collations supported by l, with the default first.
 func sortCollationTypes(l string) []string {
-	t, ok := locale.Parse(l)
+	t, ok := locale.ParsePolled(l, nil)
 	if !ok {
 		return []string{""}
 	}
-	return append([]string{""}, locale.CollationsOf(t)...)
+	return append([]string{""}, locale.CollationsOfPolled(t, nil)...)
 }
 
 // createCollator implements the steps of the Intl.Collator constructor after the prototype.
@@ -448,7 +448,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 			}, cx.Poll)
 		case lang == "hy" && upper:
 			s = mapAtStarters(cx, s, func(s string, poll func()) string {
-				return strings.ReplaceAll(s, "և", "ԵՎ")
+				return replaceAllPolled(s, "և", "ԵՎ", poll)
 			})
 		case lang == "lt" && upper:
 			s = mapAtStarters(cx, s, lithuanianUndot)
@@ -456,7 +456,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 			s = mapAtStarters(cx, s, lithuanianDots)
 		case (lang == "tr" || lang == "az") && upper:
 			s = mapAtStarters(cx, s, func(s string, poll func()) string {
-				return strings.ReplaceAll(s, "i", "\u0130")
+				return replaceAllPolled(s, "i", "\u0130", poll)
 			})
 		case lang == "tr" || lang == "az":
 			s = mapAtStarters(cx, s, turkicLowerI)
@@ -489,7 +489,7 @@ func mapAtStarters(cx *engine.ExecutionContext, s wtf8.String, f func(s string, 
 			return part
 		}
 		var b strings.Builder
-		b.Grow(len(s))
+		b.Grow(min(len(s), caseChunk))
 		for len(s) > caseChunk {
 			i := lastStarter(s[:caseChunk])
 			if i <= 0 {
@@ -544,11 +544,38 @@ func nextStarter(s string, i int, poll func()) int {
 // two calls of its poll function.
 const pollRunes = 1 << 14
 
+// replaceAllPolled replaces all non-overlapping occurrences of old with repl in s, polling periodically.
+func replaceAllPolled(s, old, repl string, poll func()) string {
+	var b strings.Builder
+	var start int
+	for i := 0; i < len(s); {
+		if poll != nil && i > 0 && i&(caseChunk-1) == 0 {
+			poll()
+		}
+		if strings.HasPrefix(s[i:], old) {
+			if b.Cap() == 0 {
+				b.Grow(min(len(s), caseChunk))
+			}
+			b.WriteString(s[start:i])
+			b.WriteString(repl)
+			i += len(old)
+			start = i
+			continue
+		}
+		i++
+	}
+	if start == 0 {
+		return s
+	}
+	b.WriteString(s[start:])
+	return b.String()
+}
+
 // lithuanianDots applies the Lithuanian rules of SpecialCasing.txt for lowercasing that add a
 // dot above to i and j, leaving the rest to the default lowercasing.
 func lithuanianDots(s string, poll func()) string {
 	var b strings.Builder
-	b.Grow(len(s))
+	b.Grow(min(len(s), caseChunk))
 	k := 0
 	for i, r := range s {
 		if k++; k%pollRunes == 0 {
@@ -578,7 +605,7 @@ func lithuanianDots(s string, poll func()) string {
 // uppercasing.
 func lithuanianUndot(s string, poll func()) string {
 	var b strings.Builder
-	b.Grow(len(s))
+	b.Grow(min(len(s), caseChunk))
 	afterSoftDotted := false
 	k := 0
 	for _, r := range s {
@@ -605,7 +632,7 @@ func lithuanianUndot(s string, poll func()) string {
 // lowercasing the dotted and dotless i, leaving the rest to the default lowercasing.
 func turkicLowerI(s string, poll func()) string {
 	var b strings.Builder
-	b.Grow(len(s))
+	b.Grow(min(len(s), caseChunk))
 	afterI := false
 	k := 0
 	for i, r := range s {

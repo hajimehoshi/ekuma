@@ -1768,7 +1768,7 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 		return r.joinShort(elems, sep, n), FastOK
 	}
 	var b strings.Builder
-	b.Grow(int(n))
+	b.Grow(int(min(n, PollInterval)))
 	for i, e := range elems {
 		if i > 0 {
 			b.WriteString(string(sep))
@@ -1884,10 +1884,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 	}
 	var b strings.Builder
 	est := int64(n)*4 + sepBytes
-	if n > PollChunk {
-		est = min(est, 65536)
-	}
-	b.Grow(int(min(est, MaxStringLength)))
+	b.Grow(int(min(est, PollInterval)))
 	var buf [32]byte
 	if o.isPackedInts() {
 		ints := *o.ints()

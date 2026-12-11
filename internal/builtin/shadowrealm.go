@@ -109,7 +109,7 @@ func shadowRealmExportGetter(cx *engine.ExecutionContext, this storage.Value, ar
 	exports := arg(args, 0).Object()
 	k := cx.ToPropertyKey(st.exportName)
 	if !cx.HasOwnProperty(exports, k) {
-		cx.ThrowTypeError("the module '" + wtf8.ToValidUTF8(st.specifier) + "' has no export named '" + wtf8.ToValidUTF8(st.exportName.Str()) + "'")
+		cx.ThrowTypeError("the module '" + wtf8.DisplayUTF8(st.specifier) + "' has no export named '" + wtf8.DisplayUTF8(st.exportName.Str()) + "'")
 	}
 	return getWrappedValue(cx.RealmRef(), st.target, cx.Get(exports, k))
 }
@@ -118,7 +118,7 @@ func shadowRealmExportGetter(cx *engine.ExecutionContext, this storage.Value, ar
 // state is a *shadowRealmImport.
 func shadowRealmImportRejected(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	st := cx.ActiveNativeState().(*shadowRealmImport)
-	cx.ThrowTypeError("cannot import '" + wtf8.ToValidUTF8(st.specifier) + "' in the ShadowRealm")
+	cx.ThrowTypeError("cannot import '" + wtf8.DisplayUTF8(st.specifier) + "' in the ShadowRealm")
 	return storage.Undefined
 }
 

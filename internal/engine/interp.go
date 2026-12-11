@@ -4340,11 +4340,11 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 		case bytecode.OpThrowConstAssign:
 			ag.frames[len(ag.frames)-1].pc = pc
-			ag.active.ThrowTypeError("assignment to constant variable '" + wtf8.ToValidUTF8(fp.Keys()[i.A].Text()) + "'")
+			ag.active.ThrowTypeError("assignment to constant variable '" + wtf8.DisplayUTF8(fp.Keys()[i.A].Text()) + "'")
 		case bytecode.OpThrowError:
 			ag.frames[len(ag.frames)-1].pc = pc
 			// Error text is an interned constant.
-			ag.active.throwError(thrownErrorKinds[i.A], wtf8.ToValidUTF8(fp.Consts()[i.B].RawObject().Text()))
+			ag.active.throwError(thrownErrorKinds[i.A], wtf8.DisplayUTF8(fp.Consts()[i.B].RawObject().Text()))
 
 		case bytecode.OpGetGlobal, bytecode.OpGetGlobalStrict, bytecode.OpGetGlobalOrUndef, bytecode.OpGetGlobalOrUndefStrict:
 			goto readProperty

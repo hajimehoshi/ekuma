@@ -487,6 +487,17 @@ func (p *parser) peek2() (peeked, peeked) {
 	return r[0], r[1]
 }
 
+func (p *parser) step() {
+	if p.opts.Poll == nil {
+		return
+	}
+	p.tokens++
+	if p.tokens >= pollTokens {
+		p.tokens = 0
+		p.opts.Poll()
+	}
+}
+
 func (p *parser) enter() {
 	p.depth++
 	if p.depth > maxDepth {
@@ -993,6 +1004,7 @@ const (
 
 // declarePattern checks and declares every name bound by pat.
 func (p *parser) declarePattern(pat ast.Pattern, mode declMode) {
+	p.step()
 	switch pat := pat.(type) {
 	case *ast.Identifier:
 		p.checkIdent(pat.Name, pat.StartOff, true)

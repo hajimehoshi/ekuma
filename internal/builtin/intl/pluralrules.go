@@ -32,7 +32,7 @@ func (pr *pluralRulesData) resolvePlural(n number.Decimal) (string, number.Plura
 		return "other", number.PluralIdentity{}
 	}
 	s, e, id := pr.pf.FormatWithIdentity(n)
-	return plural.Select(pr.dataLocale, pr.ordinal, s, e), id
+	return plural.SelectPolled(pr.dataLocale, pr.ordinal, s, e, nil), id
 }
 
 // newPluralRules implements the Intl.PluralRules constructor.

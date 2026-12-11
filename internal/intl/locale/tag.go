@@ -15,24 +15,13 @@ type Keyword = localetag.Keyword
 // Tag is a Unicode BCP 47 locale identifier.
 type Tag localetag.Tag
 
-// Parse parses a Unicode BCP 47 locale identifier.
-func Parse(s string) (Tag, bool) {
-	t, ok := localetag.Parse(s)
-	return Tag(t), ok
-}
-
-// ParsePolled is [Parse] that calls poll, which may be nil, periodically for long inputs.
+// ParsePolled parses a Unicode BCP 47 locale identifier, calling poll periodically for long inputs.
 func ParsePolled(s string, poll func()) (Tag, bool) {
 	t, ok := localetag.ParsePolled(s, poll)
 	return Tag(t), ok
 }
 
-// String returns t as a language tag.
-func (t Tag) String() string {
-	return localetag.Tag(t).String()
-}
-
-// StringPolled is [Tag.String] that calls poll, which may be nil, periodically for large tags.
+// StringPolled returns t as a language tag, calling poll periodically for large tags.
 func (t Tag) StringPolled(poll func()) string {
 	return localetag.Tag(t).StringPolled(poll)
 }
@@ -62,13 +51,8 @@ func (t Tag) WithoutKeyword(key string) Tag {
 	return Tag(localetag.Tag(t).WithoutKeyword(key))
 }
 
-// BaseName returns t without its extensions or private use part.
-func (t Tag) BaseName() string {
-	return localetag.Tag(t).BaseName()
-}
-
-// BaseNamePolled is [Tag.BaseName] that calls poll, which may be nil, periodically for long
-// variant lists.
+// BaseNamePolled returns t without its extensions or private use part, calling poll periodically
+// for long variant lists.
 func (t Tag) BaseNamePolled(poll func()) string {
 	return localetag.Tag(t).BaseNamePolled(poll)
 }

@@ -10,13 +10,8 @@ const (
 	pollHits  = 1 << 14
 )
 
-// MapWellFormed applies f to each maximal run without lone surrogates, preserving the lone surrogates.
-// f must return valid UTF-8.
-func MapWellFormed(s String, f func(string) string) String {
-	return MapWellFormedPoll(s, f, nil)
-}
-
-// MapWellFormedPoll is [MapWellFormed] that calls poll periodically over long strings.
+// MapWellFormedPoll applies f to each maximal run without lone surrogates, preserving the lone surrogates,
+// and calls poll periodically over long strings. f must return valid UTF-8.
 func MapWellFormedPoll(s String, f func(string) string, poll func()) String {
 	if len(s) == 0 {
 		return ""
@@ -26,7 +21,7 @@ func MapWellFormedPoll(s String, f func(string) string, poll func()) String {
 		return String(f(string(s)))
 	}
 	var b Buffer
-	b.Grow(len(s))
+	b.Grow(min(len(s), pollChunk))
 	if i > 0 {
 		b.WriteString(String(f(string(s[:i]))))
 	}

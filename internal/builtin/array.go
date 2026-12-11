@@ -125,7 +125,7 @@ func deleteAt(cx *engine.ExecutionContext, o *storage.Object, i int64) {
 	cx.Poll()
 	k := bigKey(cx, i)
 	if !cx.DeleteProp(o, k) {
-		cx.ThrowTypeError("cannot delete property '" + wtf8.ToValidUTF8(cx.KeyString(k)) + "'")
+		cx.ThrowTypeError("cannot delete property '" + wtf8.DisplayUTF8(cx.KeyString(k)) + "'")
 	}
 }
 
@@ -419,6 +419,7 @@ func flattenIntoArray(cx *engine.ExecutionContext, c *flatCollector, src *storag
 	})
 	var pacer engine.Pacer
 	for len(stack) > 0 {
+		pacer.Step(cx)
 		cx.PollStep()
 		t := &stack[len(stack)-1]
 		if t.i >= t.l {
@@ -1970,12 +1971,12 @@ func mergeSortValues(cx *engine.ExecutionContext, s []storage.Value, compare fun
 	}
 	buf := cx.TakeValueScratch(len(s) / 2)[:len(s)/2]
 	defer cx.PutValueScratch(buf)
-	mergeSortBuf(s, buf, compare)
+	mergeSortBuf(cx, s, buf, compare)
 }
 
 func mergeSortPolled[E any](cx *engine.ExecutionContext, s []E, compare func(a, b E) int) {
 	sortPolled(cx, s, sortRunLength, func(run []E) {
-		mergeSort(run, compare)
+		mergeSort(cx, run, compare)
 	}, compare)
 }
 
@@ -1998,23 +1999,24 @@ const insertionSortLength = 12
 
 // mergeSort sorts s stably in the order of compare, which only needs to tell whether its first
 // argument goes before its second. An inconsistent compare leaves s in some order of its elements.
-func mergeSort[E any](s []E, compare func(a, b E) int) {
+func mergeSort[E any](cx *engine.ExecutionContext, s []E, compare func(a, b E) int) {
 	if len(s) <= insertionSortLength {
 		insertionSort(s, compare)
 		return
 	}
-	mergeSortBuf(s, make([]E, len(s)/2), compare)
+	mergeSortBuf(cx, s, make([]E, len(s)/2), compare)
 }
 
 // mergeSortBuf is mergeSort with buf, which has room for half of s, as scratch.
-func mergeSortBuf[E any](s, buf []E, compare func(a, b E) int) {
+func mergeSortBuf[E any](cx *engine.ExecutionContext, s, buf []E, compare func(a, b E) int) {
+	cx.PollStep()
 	if len(s) <= insertionSortLength {
 		insertionSort(s, compare)
 		return
 	}
 	mid := len(s) / 2
-	mergeSortBuf(s[:mid], buf, compare)
-	mergeSortBuf(s[mid:], buf, compare)
+	mergeSortBuf(cx, s[:mid], buf, compare)
+	mergeSortBuf(cx, s[mid:], buf, compare)
 	if compare(s[mid], s[mid-1]) >= 0 {
 		return
 	}

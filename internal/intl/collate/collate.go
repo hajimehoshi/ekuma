@@ -468,17 +468,11 @@ var buffers = sync.Pool{
 	},
 }
 
-// Compare returns -1, 0 or 1 as a sorts before, the same as, or after b. A lone surrogate sorts
-// as an unassigned code point.
-func (c *Collator) Compare(a, b wtf8.String) int {
-	return c.ComparePolled(a, b, nil)
-}
-
 // maxPooledBufferCap is the largest slice capacity retained in the collate buffer pool.
 const maxPooledBufferCap = 4096
 
-// ComparePolled is [Collator.Compare] that calls poll, which may be nil, now and then during a
-// long comparison. poll may stop the comparison by panicking.
+// ComparePolled returns -1, 0 or 1 as a sorts before, the same as, or after b, calling poll
+// periodically during a long comparison. A lone surrogate sorts as an unassigned code point.
 func (c *Collator) ComparePolled(a, b wtf8.String, poll func()) int {
 	if a == b {
 		return 0

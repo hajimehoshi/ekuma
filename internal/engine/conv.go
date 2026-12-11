@@ -70,7 +70,7 @@ func (cx *ExecutionContext) GetMethod(v storage.Value, key *storage.Object) *sto
 		return nil
 	}
 	if !m.IsCallable() {
-		cx.ThrowTypeError(wtf8.ToValidUTF8(cx.KeyString(storage.NamedKey(key))) + " is not a function")
+		cx.ThrowTypeError(wtf8.DisplayUTF8(cx.KeyString(storage.NamedKey(key))) + " is not a function")
 	}
 	return m.RawObject()
 }
@@ -232,7 +232,7 @@ func (cx *ExecutionContext) RequireObjectCoercible(v storage.Value, what string)
 func (cx *ExecutionContext) ToBigInt(v storage.Value) storage.Value {
 	p := cx.ToPrimitive(v, HintNumber)
 	if p.IsNumber() {
-		cx.ThrowTypeError("cannot convert " + wtf8.ToValidUTF8(numconv.NumberToString(p.Number())) + " to a BigInt")
+		cx.ThrowTypeError("cannot convert " + string(numconv.NumberToString(p.Number())) + " to a BigInt")
 	}
 	if p.IsUndefined() {
 		cx.ThrowTypeError("cannot convert undefined to a BigInt")
@@ -241,7 +241,7 @@ func (cx *ExecutionContext) ToBigInt(v storage.Value) storage.Value {
 	case storage.KindBigInt:
 		return p
 	case storage.KindNull:
-		cx.ThrowTypeError("cannot convert " + wtf8.ToValidUTF8(cx.ToString(p)) + " to a BigInt")
+		cx.ThrowTypeError("cannot convert null to a BigInt")
 	case storage.KindFalse:
 		return storage.BigIntFromInt64(0)
 	case storage.KindTrue:

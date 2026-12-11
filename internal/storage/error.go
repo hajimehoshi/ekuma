@@ -28,11 +28,11 @@ func (sp *Space) ErrorOf(v Value) *Error {
 	var msg string
 	if v.IsObject() {
 		if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyStack)); ok && s.IsString() {
-			msg = wtf8.ToValidUTF8(s.Str())
+			msg = wtf8.ToValidUTF8Poll(s.Str(), nil)
 		} else if s, ok := ErrorStack(v); ok {
-			msg = wtf8.ToValidUTF8(s)
+			msg = wtf8.ToValidUTF8Poll(s, nil)
 		} else if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyMessage)); ok && s.IsString() {
-			msg = wtf8.ToValidUTF8(s.Str())
+			msg = wtf8.ToValidUTF8Poll(s.Str(), nil)
 		} else {
 			msg = "uncaught exception"
 		}
@@ -147,7 +147,11 @@ func formatStack(name wtf8.String, msg string, calls []StackCall, r *RealmPart) 
 	b.WriteString(string(name))
 	if msg != "" {
 		b.WriteString(": ")
-		b.WriteString(string(wtf8.FromValidUTF8(msg)))
+		if r != nil {
+			b.WriteString(string(wtf8.FromValidUTF8Poll(msg, r.Poll)))
+		} else {
+			b.WriteString(string(wtf8.FromValidUTF8(msg)))
+		}
 	}
 	for i := range calls {
 		calls[i].write(&b, r)
@@ -184,7 +188,7 @@ func (c *StackCall) write(b *strings.Builder, r *RealmPart) {
 		if r != nil {
 			line, column = fp.PositionPoll(max(c.Pc-1, 0), r.Poll)
 		} else {
-			line, column = fp.Position(max(c.Pc-1, 0))
+			line, column = fp.PositionPoll(max(c.Pc-1, 0), nil)
 		}
 		if line > 0 {
 			b.WriteByte(':')

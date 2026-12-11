@@ -16,7 +16,7 @@ import (
 var defaultRegionLocales = sync.OnceValue(func() map[string]string {
 	m := map[string]string{}
 	for i := range cldr.AvailableLocales.Len() {
-		t, ok := Parse(cldr.AvailableLocales.At(i))
+		t, ok := ParsePolled(cldr.AvailableLocales.At(i), nil)
 		if !ok || t.Script == "" || t.Region == "" || len(t.Variants) > 0 {
 			continue
 		}
@@ -25,7 +25,7 @@ var defaultRegionLocales = sync.OnceValue(func() map[string]string {
 			Region:   t.Region,
 		}
 		if max, ok := AddLikelySubtags(short); ok && max.Script == t.Script {
-			m[short.String()] = t.String()
+			m[short.StringPolled(nil)] = t.StringPolled(nil)
 		}
 	}
 	return m
@@ -77,13 +77,8 @@ func CollationParent(l CLDR) (CLDR, bool) {
 	return parent(l, true)
 }
 
-// BestAvailableLocale implements BestAvailableLocale of ECMA-402 for the canonical language
-// tag s and the available locales. It reports false when no available locale matches.
-func BestAvailableLocale(s string) (string, bool) {
-	return allLocales.bestAvailableLocalePolled(s, nil)
-}
-
-// BestAvailableLocalePolled is [BestAvailableLocale] that calls poll periodically for long tags.
+// BestAvailableLocalePolled implements BestAvailableLocale of ECMA-402 for the canonical language
+// tag s and the available locales, calling poll periodically for long tags.
 func BestAvailableLocalePolled(s string, poll func()) (string, bool) {
 	return allLocales.bestAvailableLocalePolled(s, poll)
 }
@@ -203,7 +198,7 @@ func newRegionalLocale(name string, id LanguageID) regionalLocale {
 		name:         name,
 		script:       id.Script,
 		region:       id.Region,
-		paradigm:     paradigmLocales()[id.String()],
+		paradigm:     paradigmLocales()[id.StringPolled(nil)],
 		likelyRegion: ok && id.Region == likely.Region,
 	}
 }
@@ -225,18 +220,18 @@ type likelyIndex map[string]*languageLocales
 var paradigmLocales = sync.OnceValue(func() map[string]bool {
 	locales := map[string]bool{}
 	for i := range cldr.ParadigmLocales.Len() {
-		t, ok := Parse(cldr.ParadigmLocales.At(i))
+		t, ok := ParsePolled(cldr.ParadigmLocales.At(i), nil)
 		if !ok {
 			continue
 		}
 		max, _ := AddLikelySubtags(t.LanguageID)
-		locales[max.String()] = true
+		locales[max.StringPolled(nil)] = true
 	}
 	return locales
 })
 
 func (index likelyIndex) add(name string) {
-	t, ok := Parse(name)
+	t, ok := ParsePolled(name, nil)
 	if !ok || t.Language == "und" || len(t.Variants) != 0 {
 		return
 	}
@@ -301,7 +296,7 @@ func (index likelyIndex) matchLanguage(want LanguageID, explicit subtagMask, lan
 	bestDistance := cldr.DefaultScriptDistance
 	var best regionalLocale
 	if prefix != "" {
-		if p, ok := Parse(prefix); ok {
+		if p, ok := ParsePolled(prefix, nil); ok {
 			have, ok := AddLikelySubtags(p.LanguageID)
 			if ok && have.Language == language {
 				candidate := scriptRegion{
@@ -397,13 +392,8 @@ const lookupDistance = cldr.DefaultScriptDistance - 1
 // one position down the requested locale list.
 var requestDemotion = cldr.RegionDistance("en", "Latn", "US", "GB")
 
-// Match returns the selected locale and corresponding canonical request.
-// When no request matches, both results use defaultLocale.
-func (m Matcher) Match(requested []string, defaultLocale string, bestFit bool) (string, Tag) {
-	return m.MatchPolled(requested, defaultLocale, bestFit, nil)
-}
-
-// MatchPolled is [Matcher.Match] that calls poll periodically over long lists or tags.
+// MatchPolled returns the selected locale and corresponding canonical request, calling poll
+// periodically over long lists or tags.
 func (m Matcher) MatchPolled(requested []string, defaultLocale string, bestFit bool, poll func()) (string, Tag) {
 	var best string
 	var request Tag
@@ -441,12 +431,8 @@ func (m Matcher) MatchPolled(requested []string, defaultLocale string, bestFit b
 	return defaultLocale, t
 }
 
-// SupportedLocales returns the canonical requested tags that have an available match.
-func SupportedLocales(requested []string, bestFit bool) []string {
-	return SupportedLocalesPolled(requested, bestFit, nil)
-}
-
-// SupportedLocalesPolled is [SupportedLocales] that calls poll periodically over long lists or tags.
+// SupportedLocalesPolled returns the canonical requested tags that have an available match,
+// calling poll periodically over long lists or tags.
 func SupportedLocalesPolled(requested []string, bestFit bool, poll func()) []string {
 	var out []string
 	for i, r := range requested {
@@ -482,11 +468,11 @@ func fromHost(s string) (string, bool) {
 	if s == "" || s == "C" || s == "POSIX" {
 		return "", false
 	}
-	t, ok := Parse(s)
+	t, ok := ParsePolled(s, nil)
 	if !ok {
 		return "", false
 	}
-	return BestAvailableLocale(t.Canonicalize().WithoutUnicode().String())
+	return BestAvailableLocalePolled(t.CanonicalizePolled(nil).WithoutUnicode().StringPolled(nil), nil)
 }
 
 // parent returns the parent locale of the CLDR locale l in the inheritance chain of CLDR,
@@ -506,7 +492,7 @@ func parent(l CLDR, collation bool) (CLDR, bool) {
 	if p, ok := cldr.ParentLocales.Lookup(s); ok && (!collation || p != "und") {
 		return CLDR(p), true
 	}
-	t, ok := Parse(s)
+	t, ok := ParsePolled(s, nil)
 	if !ok {
 		return "und", true
 	}
@@ -529,7 +515,7 @@ func parent(l CLDR, collation bool) (CLDR, bool) {
 	default:
 		return "und", true
 	}
-	return CLDR(id.String()), true
+	return CLDR(id.StringPolled(nil)), true
 }
 
 // LookupField returns the field key of the records in m for the CLDR locale l, inheriting

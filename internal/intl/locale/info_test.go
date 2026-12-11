@@ -83,11 +83,11 @@ func TestNumberingSystemOf(t *testing.T) {
 		if got := locale.NumberingSystemOf(locale.DataLocale(tc.locale)); got != tc.want {
 			t.Errorf("NumberingSystemOf(DataLocale(%q)): got %q, want %q", tc.locale, got, tc.want)
 		}
-		tag, ok := locale.Parse(tc.locale)
+		tag, ok := locale.ParsePolled(tc.locale, nil)
 		if !ok {
 			t.Fatalf("Parse(%q) failed", tc.locale)
 		}
-		if got := locale.NumberingSystemsOf(tag.Canonicalize()); !slices.Equal(got, []string{tc.want}) {
+		if got := locale.NumberingSystemsOfPolled(tag.CanonicalizePolled(nil), nil); !slices.Equal(got, []string{tc.want}) {
 			t.Errorf("NumberingSystemsOf(%q): got %q, want [%q]", tc.locale, got, tc.want)
 		}
 	}

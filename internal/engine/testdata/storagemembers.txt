@@ -168,7 +168,6 @@ Value.IsObject
 Value.IsString
 Value.IsSymbol
 Value.IsUndefined
-Value.IsWellFormed
 Value.Number
 Value.Object
 Value.PackedShortString

@@ -250,7 +250,7 @@ type PluralIdentity struct {
 // equality comparison in ResolvePluralRange.
 func (pf *PluralFormatter) FormatWithIdentity(x Decimal) (string, int, PluralIdentity) {
 	if pf.o.Notation == "" || pf.o.Notation == "standard" {
-		s, _ := pf.o.Digits.FormatToString(x)
+		s, _ := pf.o.Digits.FormatToStringPolled(x, nil)
 		return s, 0, PluralIdentity{mantissa: s}
 	}
 	f := Formatter{
@@ -258,7 +258,7 @@ func (pf *PluralFormatter) FormatWithIdentity(x Decimal) (string, int, PluralIde
 		compact: pf.compact,
 	}
 	exp, _ := f.computeExponent(x, nil)
-	s, rounded := pf.o.Digits.FormatToString(x.scale(-exp))
+	s, rounded := pf.o.Digits.FormatToStringPolled(x.scale(-exp), nil)
 	if rounded.IsZero() {
 		return s, 0, PluralIdentity{mantissa: s}
 	}

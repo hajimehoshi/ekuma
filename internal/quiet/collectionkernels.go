@@ -190,10 +190,10 @@ func MapIteratorPairStep(state any) (storage.Value, storage.Value, PairStep) {
 	if it.table == nil {
 		return storage.Undefined, storage.Undefined, PairDone
 	}
-	if it.table.HasPendingGenerations(&it.cursor) {
+	k, v, ok, fast := it.table.NextDirect(&it.cursor)
+	if !fast {
 		return storage.Undefined, storage.Undefined, PairDeclined
 	}
-	k, v, ok := it.table.Next(&it.cursor)
 	if !ok {
 		it.Release()
 		return storage.Undefined, storage.Undefined, PairDone
@@ -255,10 +255,10 @@ func SetIteratorPairStep(state any) (storage.Value, storage.Value, PairStep) {
 	if it.table == nil {
 		return storage.Undefined, storage.Undefined, PairDone
 	}
-	if it.table.HasPendingGenerations(&it.cursor) {
+	k, _, ok, fast := it.table.NextDirect(&it.cursor)
+	if !fast {
 		return storage.Undefined, storage.Undefined, PairDeclined
 	}
-	k, _, ok := it.table.Next(&it.cursor)
 	if !ok {
 		it.Release()
 		return storage.Undefined, storage.Undefined, PairDone

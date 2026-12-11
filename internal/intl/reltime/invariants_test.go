@@ -59,7 +59,7 @@ func TestReltimeBoundaryInvariants(t *testing.T) {
 				for _, raw := range numericValues {
 					x := number.Parse(raw, nil)
 					s, e := number.FormatForPlural(loc, "standard", false, digits, x)
-					cat := plural.Select(loc, false, s, e)
+					cat := plural.SelectPolled(loc, false, s, e, nil)
 					p := ps.Pattern(strings.HasPrefix(raw, "-"), cat)
 					if p == "" {
 						t.Errorf("%s/%s/%s (%s -> %s): empty pattern", loc, unit, style, raw, cat)

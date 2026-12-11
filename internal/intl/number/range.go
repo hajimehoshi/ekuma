@@ -107,10 +107,10 @@ func (f *Formatter) formatRangeParts(x, y Decimal, joined bool, maxBytes, maxPar
 	collapseOuter := true
 	// A compact literal that supplies the entire number belongs to its endpoint.
 	collapseMiddle := len(xf.number) > 0 && len(yf.number) > 0 && xf.middleKey == yf.middleKey &&
-		String(xf.middlePrefix)+String(xf.middleSuffix) != "" &&
+		StringPolled(xf.middlePrefix, poll)+StringPolled(xf.middleSuffix, poll) != "" &&
 		codePoints(xf.middlePrefix, xf.middleSuffix) > 1 &&
-		String(xf.middlePrefix) == String(yf.middlePrefix) &&
-		String(xf.middleSuffix) == String(yf.middleSuffix)
+		StringPolled(xf.middlePrefix, poll) == StringPolled(yf.middlePrefix, poll) &&
+		StringPolled(xf.middleSuffix, poll) == StringPolled(yf.middleSuffix, poll)
 
 	rangePattern := f.d.number("R")
 	if !strings.Contains(rangePattern, "{0}") {

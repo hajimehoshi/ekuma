@@ -12,7 +12,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/storage"
-	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // low64 returns i modulo 2^64.
@@ -232,7 +231,7 @@ func bigIntValueOf(cx *engine.ExecutionContext, this storage.Value, args []stora
 // numberToBigInt implements NumberToBigInt.
 func numberToBigInt(cx *engine.ExecutionContext, n float64) storage.Value {
 	if n != math.Trunc(n) || math.IsInf(n, 0) {
-		cx.ThrowRangeError("the number " + wtf8.ToValidUTF8(numconv.NumberToString(n)) + " cannot be converted to a BigInt because it is not an integer")
+		cx.ThrowRangeError("the number " + string(numconv.NumberToString(n)) + " cannot be converted to a BigInt because it is not an integer")
 	}
 	if i, ok := numconv.ExactInt64(n); ok {
 		return cx.NewBigIntInt64(i)

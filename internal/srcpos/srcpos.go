@@ -87,23 +87,15 @@ func (t *Table) locate(offset int32, poll func()) (index int, at int32) {
 	return index, at
 }
 
-// Position converts a byte offset into a 1-based line and a 1-based column counted in code points.
-func (t *Table) Position(offset int32) (line, column int) {
-	return t.PositionPoll(offset, nil)
-}
-
-// PositionPoll is [Table.Position] with periodic calls to a non-nil poll during long scans.
+// PositionPoll converts a byte offset into a 1-based line and a 1-based column counted in code points,
+// calling a non-nil poll periodically during long scans.
 func (t *Table) PositionPoll(offset int32, poll func()) (line, column int) {
 	i, at := t.locate(offset, poll)
 	return i + 1, t.column(t.lineStarts[i], at, t.ascii, poll)
 }
 
-// SourceLine returns the line containing offset and its 1-based line and UTF-16 column numbers.
-func (t *Table) SourceLine(offset int32) (text wtf8.String, line, column int) {
-	return t.SourceLinePoll(offset, nil)
-}
-
-// SourceLinePoll is [Table.SourceLine] with periodic calls to a non-nil poll during long scans.
+// SourceLinePoll returns the line containing offset and its 1-based line and UTF-16 column numbers,
+// calling a non-nil poll periodically during long scans.
 func (t *Table) SourceLinePoll(offset int32, poll func()) (text wtf8.String, line, column int) {
 	i, at := t.locate(offset, poll)
 	start, end := t.lineStarts[i], int32(len(t.src))

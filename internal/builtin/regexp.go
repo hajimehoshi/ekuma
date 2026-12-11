@@ -310,7 +310,7 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Stri
 		return src
 	}
 	var b strings.Builder
-	b.Grow(len(src))
+	b.Grow(min(len(src), mapChunk))
 	var pacer engine.Pacer
 	inClass := false
 	for i := 0; i < len(src); i++ {
@@ -1451,7 +1451,7 @@ func prepareRegExpEscape(cx *engine.ExecutionContext, b *strings.Builder, starte
 	checkStringLength(cx, b.Len()+(pos-last)+escLen+(len(s)-nextPos))
 	if !*started {
 		*started = true
-		grow := min(len(s)+max(8, min((len(s)-pos)/2, 32)), storage.MaxStringLength)
+		grow := min(len(s)+max(8, min((len(s)-pos)/2, 32)), storage.MaxStringLength, mapChunk)
 		b.Grow(grow)
 	}
 	if pos > last {

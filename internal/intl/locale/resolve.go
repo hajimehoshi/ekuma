@@ -38,12 +38,8 @@ func CanonicalizeUValue(key, value string) string {
 	return canonicalValue(key, strings.ToLower(value))
 }
 
-// ResolveLocale resolves the requested canonical tags and extension keys using best fit or lookup.
-func ResolveLocale(requested []string, defaultLocale string, bestFit bool, keys []ExtensionKey) Resolution {
-	return ResolveLocalePolled(requested, defaultLocale, bestFit, keys, nil)
-}
-
-// ResolveLocalePolled is [ResolveLocale] that calls poll periodically over long lists or tags.
+// ResolveLocalePolled resolves the requested canonical tags and extension keys using best fit or
+// lookup, calling poll periodically over long lists or tags.
 func ResolveLocalePolled(requested []string, defaultLocale string, bestFit bool, keys []ExtensionKey, poll func()) Resolution {
 	found, request := allLocales.MatchPolled(requested, defaultLocale, bestFit, poll)
 	r := Resolution{
@@ -88,10 +84,10 @@ func ResolveLocalePolled(requested []string, defaultLocale string, bestFit bool,
 		r.Values = append(r.Values, value)
 	}
 	if len(supported) > 0 {
-		if t, ok := Parse(found); ok {
+		if t, ok := ParsePolled(found, poll); ok {
 			t.HasUnicode = true
 			t.Keywords = supported
-			found = t.Canonicalize().String()
+			found = t.CanonicalizePolled(poll).StringPolled(poll)
 		}
 	}
 	r.Locale = found

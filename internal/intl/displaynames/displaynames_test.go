@@ -43,20 +43,20 @@ func TestDisplayNamesUntranslatedRegularVariantUsesCode(t *testing.T) {
 	// Regression invariant for cd23f86: untranslated regular variants qualify the language
 	// name using their canonical subtag instead of failing.
 	n := displaynames.New("en", false)
-	tag, ok := locale.Parse("sl-rozaj")
+	tag, ok := locale.ParsePolled("sl-rozaj", nil)
 	if !ok {
 		t.Fatal("Parse(sl-rozaj) failed")
 	}
-	v, ok := n.Language(tag.Canonicalize().LanguageID, true)
+	v, ok := n.Language(tag.CanonicalizePolled(nil).LanguageID, true)
 	if !ok || v == "" {
 		t.Fatalf("Language(sl-rozaj) = (%q, %v), want non-empty", v, ok)
 	}
 	// Unknown non-regular variant must report false.
-	badTag, ok := locale.Parse("en-zzzzzzzz")
+	badTag, ok := locale.ParsePolled("en-zzzzzzzz", nil)
 	if !ok {
 		t.Fatal("Parse(en-zzzzzzzz) failed")
 	}
-	if v, ok := n.Language(badTag.Canonicalize().LanguageID, false); ok {
+	if v, ok := n.Language(badTag.CanonicalizePolled(nil).LanguageID, false); ok {
 		t.Errorf("Language(en-zzzzzzzz) unexpectedly succeeded with %q", v)
 	}
 	// Nested parentheses in localized language names should be bracket-escaped.
@@ -68,11 +68,11 @@ func TestDisplayNamesUntranslatedRegularVariantUsesCode(t *testing.T) {
 func BenchmarkDisplayNamesLanguage(b *testing.B) {
 	n := displaynames.New("en", false)
 	for _, code := range []string{"en-US", "en-Latn-US", "sl-Latn-SI-rozaj"} {
-		tag, ok := locale.Parse(code)
+		tag, ok := locale.ParsePolled(code, nil)
 		if !ok {
 			b.Fatalf("Parse(%q) failed", code)
 		}
-		id := tag.Canonicalize().LanguageID
+		id := tag.CanonicalizePolled(nil).LanguageID
 		b.Run(code, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {

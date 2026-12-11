@@ -84,14 +84,14 @@ func TestWithoutKeyword(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			orig, ok := localetag.Parse(tc.in)
+			orig, ok := localetag.ParsePolled(tc.in, nil)
 			if !ok {
 				t.Fatalf("Parse(%q) failed", tc.in)
 			}
 			origKeywords := slices.Clone(orig.Keywords)
 			got := orig.WithoutKeyword(tc.remove)
-			if got.String() != tc.want {
-				t.Errorf("WithoutKeyword(%q) = %q, want %q", tc.remove, got.String(), tc.want)
+			if got.StringPolled(nil) != tc.want {
+				t.Errorf("WithoutKeyword(%q) = %q, want %q", tc.remove, got.StringPolled(nil), tc.want)
 			}
 			if got.HasUnicode != tc.wantHasUni {
 				t.Errorf("WithoutKeyword(%q).HasUnicode = %t, want %t", tc.remove, got.HasUnicode, tc.wantHasUni)
@@ -104,7 +104,7 @@ func TestWithoutKeyword(t *testing.T) {
 }
 
 func BenchmarkTagWithoutKeyword(b *testing.B) {
-	tag, ok := localetag.Parse("en-US-u-ca-gregory-co-phonebk-fw-mon-hc-h23-kf-upper-nu-latn")
+	tag, ok := localetag.ParsePolled("en-US-u-ca-gregory-co-phonebk-fw-mon-hc-h23-kf-upper-nu-latn", nil)
 	if !ok {
 		b.Fatal("Parse failed")
 	}
