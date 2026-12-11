@@ -538,6 +538,41 @@ func TestHostStringAndNewErrorPolling(t *testing.T) {
 	})
 }
 
+func TestIntlLargeInputPolling(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "Segmenter large single word",
+			src: `
+				const s = "a".repeat(256 << 10);
+				const seg = new Intl.Segmenter("en", { granularity: "word" });
+				cancelNow();
+				seg.segment(s).containing(0);
+			`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			cancelFn := vm.FuncOf("cancelNow", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				cancel()
+				return nil, nil
+			})
+			if err := vm.Global().Set(t.Context(), "cancelNow", cancelFn); err != nil {
+				t.Fatal(err)
+			}
+			_, err := runScript(ctx, &vm, tc.name, tc.src)
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("%s: got err=%v, want %v", tc.name, err, context.Canceled)
+			}
+		})
+	}
+}
+
 func TestAwaitJobsClockRecoveredPanicAborts(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

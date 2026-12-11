@@ -213,4 +213,19 @@ func TestBoundariesPoll(t *testing.T) {
 		// Shorter than pollSteps so only sentenceBreak lookahead scans trigger polling.
 		check(t, segment.Sentence, "A."+strings.Repeat("\u0301", 6000)+"B."+strings.Repeat("\u0301", 6000)+"C."+strings.Repeat("\u0301", 3000)+"D")
 	})
+	t.Run("large single word", func(t *testing.T) {
+		s := strings.Repeat("a", 1<<18)
+		check(t, segment.Word, s)
+		rs := []rune(s)
+		var polls int
+		bs := segment.Boundaries(segment.Word, rs, "en", func() {
+			polls++
+		})
+		if len(bs) != 2 || bs[0].Index() != 0 || bs[1].Index() != int32(len(rs)) {
+			t.Errorf("Boundaries(large single word) = %v, want [0 %d]", bs, len(rs))
+		}
+		if polls < 16 {
+			t.Errorf("Boundaries(large single word) polled %d times, want >= 16", polls)
+		}
+	})
 }

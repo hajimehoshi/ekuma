@@ -196,17 +196,37 @@ func appendBoundaries(bs []Boundary, g Granularity, rs []rune, locale string, po
 	language, _, _ := strings.Cut(locale, "-")
 	greekSentence := g == Sentence && language == "el"
 	var dictionaryWords bool
-	ps := make([]propertyIndex, len(rs))
-	for i, r := range rs {
-		if poll != nil && i%pollSteps == pollSteps-1 {
-			poll()
+	const smallProps = 1 << 17
+	var ps []propertyIndex
+	if len(rs) <= smallProps || poll == nil {
+		ps = make([]propertyIndex, len(rs))
+		for i, r := range rs {
+			if poll != nil && i%pollSteps == pollSteps-1 {
+				poll()
+			}
+			p := props(r)
+			if g == Word && scriptOf(p) != otherScript {
+				dictionaryWords = true
+			}
+			if greekSentence && (r == ';' || r == '\u037E') {
+				p = props('!')
+			}
+			ps[i] = p
 		}
-		ps[i] = props(r)
-		if g == Word && scriptOf(ps[i]) != otherScript {
-			dictionaryWords = true
-		}
-		if greekSentence && (r == ';' || r == '\u037E') {
-			ps[i] = props('!')
+	} else {
+		ps = make([]propertyIndex, 0, smallProps)
+		for i, r := range rs {
+			if i%pollSteps == 0 {
+				poll()
+			}
+			p := props(r)
+			if g == Word && scriptOf(p) != otherScript {
+				dictionaryWords = true
+			}
+			if greekSentence && (r == ';' || r == '\u037E') {
+				p = props('!')
+			}
+			ps = append(ps, p)
 		}
 	}
 	var gs graphemeState

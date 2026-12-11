@@ -262,16 +262,34 @@ func (d *segmentsData) byteToUnit(cx *engine.ExecutionContext, byteOff int) int 
 	return u
 }
 
-func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endByte int) segmentWindow {
-	s := d.str.Str()[startByte:endByte]
-	startUnit := d.byteToUnit(cx, startByte)
-	if d.ascii {
+func asciiRunesPolled(cx *engine.ExecutionContext, s wtf8.String) []rune {
+	const smallWindow = 1 << 17
+	if len(s) <= smallWindow {
 		runes := make([]rune, len(s))
 		var p engine.Pacer
 		for i := range len(s) {
 			p.Step(cx)
 			runes[i] = rune(s[i])
 		}
+		return runes
+	}
+	const chunk = 1 << 14
+	runes := make([]rune, 0, smallWindow)
+	for i := 0; i < len(s); i += chunk {
+		cx.Poll()
+		end := min(i+chunk, len(s))
+		for j := i; j < end; j++ {
+			runes = append(runes, rune(s[j]))
+		}
+	}
+	return runes
+}
+
+func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endByte int) segmentWindow {
+	s := d.str.Str()[startByte:endByte]
+	startUnit := d.byteToUnit(cx, startByte)
+	if d.ascii {
+		runes := asciiRunesPolled(cx, s)
 		return segmentWindow{
 			startByte: startByte,
 			endByte:   endByte,
@@ -407,12 +425,7 @@ func (d *segmentsData) boundaries(cx *engine.ExecutionContext) []segment.Boundar
 			if len(s) == 0 {
 				return nil
 			}
-			runes = make([]rune, len(s))
-			var p engine.Pacer
-			for i := range len(s) {
-				p.Step(cx)
-				runes[i] = rune(s[i])
-			}
+			runes = asciiRunesPolled(cx, s)
 		}
 		d.bounds = segment.Boundaries(d.segmenter.kind(), runes, d.segmenter.locale, cx.Poll)
 		d.runes = nil
