@@ -511,6 +511,58 @@ func TestRegExpReplaceGetSubstitutionBeforeOverflow(t *testing.T) {
 	}
 }
 
+func TestRegExpReplaceCustomMatchAfterFastPathOverflow(t *testing.T) {
+	if testing.Short() || runtime.GOOS == "js" {
+		t.Skip("allocates strings near MaxStringLength/2")
+	}
+	t.Cleanup(runtime.GC)
+
+	half := wtf8.String(strings.Repeat("x", storage.MaxStringLength/2+2))
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	cx.Run(func() {
+		cx.Set(cx.Global(), cx.KeyOfString("half"), cx.NewString(half))
+	})
+	script, err := cx.ParseScript("regexp_replace_custom_after_overflow.js", wtf8.String(`
+		let step = 0;
+		const rx = /a/g;
+		Object.defineProperty(rx, "exec", {
+			get() {
+				step++;
+				if (step === 1) {
+					return RegExp.prototype.exec;
+				}
+				if (step === 2) {
+					return () => ({
+						0: "b",
+						get index() {
+							throw new TypeError("boom");
+						},
+					});
+				}
+				return () => null;
+			},
+		});
+		let errName = "";
+		try {
+			RegExp.prototype[Symbol.replace].call(rx, half + "ab", half);
+		} catch (e) {
+			errName = e.name;
+		}
+		errName;
+	`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := script.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	if got, want := string(v.Str()), "TypeError"; got != want {
+		t.Errorf("error name = %q, want %q", got, want)
+	}
+}
+
 func TestRegExpSplitFlagsLengthOverflow(t *testing.T) {
 	if testing.Short() || runtime.GOOS == "js" {
 		t.Skip("allocates a string of length MaxStringLength")

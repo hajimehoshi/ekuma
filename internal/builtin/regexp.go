@@ -937,9 +937,6 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 	if !found {
 		return s
 	}
-	if next < 0 {
-		cx.ThrowRangeError("invalid string length")
-	}
 	for _, r := range results {
 		var matched wtf8.String
 		var matchedVal storage.Value
@@ -988,6 +985,13 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			if !named.IsUndefined() {
 				named = storage.ObjectValue(cx.ToObject(named))
 			}
+			if next < 0 {
+				if !named.IsUndefined() && hasDollar {
+					rb := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+					writeSubstitution(cx, &rb, matched, s, position, substCaptures{vals: captures}, named, template)
+				}
+				continue
+			}
 			if position < next {
 				// The replacement is unused, but computing it can run JavaScript.
 				rb := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
@@ -1021,11 +1025,14 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			callArgs = append(callArgs, named)
 		}
 		replacement := cx.ToString(cx.Call(replaceValue.Object(), storage.Undefined, callArgs...))
-		if position >= next {
+		if next >= 0 && position >= next {
 			writeLimited(cx, &b, s.Substring(next, position))
 			writeLimited(cx, &b, replacement)
 			next = position + matchedUnits
 		}
+	}
+	if next < 0 {
+		cx.ThrowRangeError("invalid string length")
 	}
 	if next >= length {
 		return newBuiltString(cx, &b)
