@@ -210,6 +210,21 @@ func TestTrimClear(t *testing.T) {
 		}
 	})
 
+	t.Run("StringCheckedByToStringKept", func(t *testing.T) {
+		f := &bytecode.Func{
+			NumParams: 1,
+			NumClear:  3,
+			NumRegs:   4,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpToString, A: 2, B: 0, C: 1},
+				{Op: bytecode.OpReturn, A: 2},
+			},
+		}
+		if got := bytecode.TrimClear(f, 1, nil); got != 2 {
+			t.Errorf("TrimClear = %d, want 2", got)
+		}
+	})
+
 	t.Run("CapturedByClosureKept", func(t *testing.T) {
 		f := &bytecode.Func{
 			NumParams: 1,

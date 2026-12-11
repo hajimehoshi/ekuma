@@ -493,6 +493,12 @@ func (ops *Operands) readMask(in, x Instr, limit int) uint64 {
 			mask |= 1 << uint(reg)
 		}
 	}
+	if (in.Op == OpToString || in.Op == OpToAddString) && in.C > 0 {
+		// The strings before a that the instruction checks, which Reads leaves out.
+		for reg := max(int(in.A-in.C), 0); reg < min(int(in.A), limit); reg++ {
+			mask |= 1 << uint(reg)
+		}
+	}
 	return mask
 }
 
