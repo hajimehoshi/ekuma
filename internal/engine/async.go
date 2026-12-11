@@ -275,8 +275,9 @@ func (g *generator) drainAsyncQueue(stepRealm *ExecutionContext) {
 		next := a.front()
 		switch next.mode {
 		case ResumeReturn:
-			g.awaitAsyncReturn(stepRealm)
-			return
+			if g.awaitAsyncReturn(stepRealm) {
+				return
+			}
 		case ResumeThrow:
 			g.completeAsyncStep(stepRealm, next.value, true, true)
 		default:
@@ -286,8 +287,10 @@ func (g *generator) drainAsyncQueue(stepRealm *ExecutionContext) {
 	a.draining = false
 }
 
-// awaitAsyncReturn implements AsyncGeneratorAwaitReturn.
-func (g *generator) awaitAsyncReturn(stepRealm *ExecutionContext) {
+// awaitAsyncReturn implements AsyncGeneratorAwaitReturn and reports whether
+// the await was scheduled asynchronously.
+func (g *generator) awaitAsyncReturn(stepRealm *ExecutionContext) bool {
+	stepRealm.PollStep()
 	g.async.draining = true
 	v := g.async.front().value
 	if !stepRealm.protect(func() {
@@ -297,8 +300,9 @@ func (g *generator) awaitAsyncReturn(stepRealm *ExecutionContext) {
 		})
 	}) {
 		g.completeAsyncStep(stepRealm, stepRealm.takeThrown(), true, true)
-		g.drainAsyncQueue(stepRealm)
+		return false
 	}
+	return true
 }
 
 // ResumeAsyncGenerator implements the next, return and throw methods of async generators,
@@ -340,7 +344,7 @@ func (cx *ExecutionContext) ResumeAsyncGenerator(gen storage.Value, mode ResumeM
 		g.resumeAsync(cx, mode, v)
 	case asyncGenCompleted:
 		// Only a return request gets here.
-		g.awaitAsyncReturn(cx)
+		g.drainAsyncQueue(cx)
 	case asyncGenSuspendedYield:
 		if mode == ResumeReturn {
 			// AsyncGeneratorUnwrapYieldResumption awaits the value to return.
