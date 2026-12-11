@@ -828,6 +828,14 @@ func (cx *ExecutionContext) toArrayLength(val storage.Value) uint32 {
 	return u
 }
 
+// checkElemsBoxable throws a RangeError when boxing the elements of o needs more boxed storage
+// than [storage.MaxValueSliceLen] allows.
+func (cx *ExecutionContext) checkElemsBoxable(o *storage.Object) {
+	if o.ElemsOverflow(int64(o.ElemCount()), false) {
+		cx.ThrowRangeError("invalid array length")
+	}
+}
+
 // setIndex stores val as the property of v whose key is the array index i. It calls any setter
 // itself, so setter is always nil. ok is false when the store was refused.
 func (cx *ExecutionContext) setIndex(v storage.Value, i uint32, val storage.Value) (setter *storage.Object, ok bool) {
@@ -843,6 +851,9 @@ func (cx *ExecutionContext) setIndex(v storage.Value, i uint32, val storage.Valu
 		return nil, cx.setProp(cx.protoStart(v, storage.IndexKey(i)), storage.IndexKey(i), val, v)
 	}
 	if o.HasElementAt(i) {
+		if o.ElemOverflows(i, val, storage.FlagsData) {
+			cx.ThrowRangeError("invalid array length")
+		}
 		o.StoreElement(i, val)
 		return nil, true
 	}
@@ -851,6 +862,9 @@ func (cx *ExecutionContext) setIndex(v storage.Value, i uint32, val storage.Valu
 	}
 	// Anything but a plain store into a plain object or array takes the general path.
 	if o.IndicesInElements() && o.InheritsNoIndex() {
+		if o.ElemOverflows(i, val, storage.FlagsData) {
+			cx.ThrowRangeError("invalid array length")
+		}
 		return nil, cx.AddIndex(o, i, val, storage.FlagsData)
 	}
 	if stored, handled := cx.SetSparseIndex(o, i, val); handled {
@@ -971,6 +985,9 @@ func (cx *ExecutionContext) defineOwnProperty(o *storage.Object, k storage.PropK
 			val, flags = d.NewData()
 		}
 		if k.Key() == nil {
+			if o.ElemOverflows(k.Idx(), val, flags) {
+				cx.ThrowRangeError("invalid array length")
+			}
 			return cx.AddIndex(o, k.Idx(), val, flags)
 		}
 		cx.Add(o, k.Key(), val, flags)
@@ -994,6 +1011,11 @@ func (cx *ExecutionContext) defineOwnProperty(o *storage.Object, k storage.PropK
 		val, flags = d.RedefinedData(&cur)
 	} else {
 		val, flags = d.RedefinedProperty(&cur)
+	}
+	if k.Key() == nil {
+		if o.ElemOverflows(k.Idx(), val, flags) {
+			cx.ThrowRangeError("invalid array length")
+		}
 	}
 	cx.ReplaceOwn(o, k, val, flags)
 	return true
@@ -1026,6 +1048,7 @@ func (cx *ExecutionContext) defineArrayLength(o *storage.Object, d storage.PropD
 		ok = cx.setArrayLength(o, n)
 	}
 	if d.HasFalse(storage.HasWritable, storage.FlagWritable) {
+		cx.checkElemsBoxable(o)
 		o.FreezeLength()
 	}
 	return ok
@@ -1252,6 +1275,7 @@ func (cx *ExecutionContext) PreventExtensions(o *storage.Object) bool {
 				r.FlushPendingGlobals()
 			}
 		}
+		cx.checkElemsBoxable(o)
 		o.MakeNonExtensible()
 	}
 	return true
@@ -1299,6 +1323,10 @@ func (cx *ExecutionContext) CreateDataProperty(o *storage.Object, k storage.Prop
 	// An array whose index properties are all in its elements has none at the index just
 	// past them.
 	if k.Key() == nil && o.Kind() == storage.KindArray && int64(k.Idx()) == int64(o.ElemCount()) && o.Flags()&(storage.ObjSparse|storage.ObjExotic) == 0 {
+		// A built-in that creates an array keeps its elements dense.
+		if o.ElemsOverflow(int64(k.Idx())+1, val.IsNumber()) {
+			cx.ThrowRangeError("invalid array length")
+		}
 		return cx.AddIndex(o, k.Idx(), val, storage.FlagsData)
 	}
 	return cx.defineOwnProperty(o, k, storage.DataDesc(val, storage.FlagsData))

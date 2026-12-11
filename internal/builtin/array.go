@@ -716,6 +716,9 @@ func arrayPush(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	if n+int64(len(args)) > numconv.MaxSafeInteger {
 		cx.ThrowTypeError("pushing elements past the maximum length")
 	}
+	if cx.PushOverflows(o, n, args) {
+		cx.ThrowRangeError("invalid array length")
+	}
 	for _, v := range args {
 		cx.PollStep()
 		cx.Set(o, bigKey(cx, n), v)
@@ -1460,7 +1463,7 @@ func arraySort(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	}
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
-	capHint := int(min(n, int64(storage.ElementCount(storage.ObjectValue(o)))))
+	capHint := int(min(n, int64(storage.ElementCount(storage.ObjectValue(o))), storage.MaxValueSliceLen()))
 	vals := cx.TakeValueScratch(capHint)
 	defer func() { cx.PutValueScratch(vals) }()
 	var undefs int64
@@ -1498,7 +1501,9 @@ func arraySort(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 				undefs++
 				continue
 			}
-			vals = append(vals, v)
+			if vals, ok = storage.AppendValue(vals, v); !ok {
+				cx.ThrowRangeError("invalid array length")
+			}
 		}
 	}
 	sortValues(cx, vals, cmp)
@@ -1714,7 +1719,7 @@ func arrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []stora
 	}
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
-	if capHint := storage.ElementCount(storage.ObjectValue(o)); capHint > 0 && int64(capHint) == n {
+	if capHint := storage.ElementCount(storage.ObjectValue(o)); capHint > 0 && int64(capHint) == n && n <= storage.MaxValueSliceLen() {
 		elems := cx.TakeValueScratch(capHint)
 		if got, ok := cx.Quiet().CopyElementList(elems, o); ok && int64(len(got)) == n {
 			elems = got

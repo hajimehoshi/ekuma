@@ -4886,6 +4886,41 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 		}
 	})
 
+	t.Run("array_elements", func(t *testing.T) {
+		prev := ekuma.SetMaxValueSliceLenForTest(5)
+		defer ekuma.SetMaxValueSliceLenForTest(prev)
+
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "array-elements", `
+			function assertRangeError(label, fn) {
+				let threw = false;
+				try {
+					fn();
+				} catch (e) {
+					if (!(e instanceof RangeError)) {
+						throw new Error(label + ": got " + e + ", want RangeError");
+					}
+					threw = true;
+				}
+				if (!threw) {
+					throw new Error(label + ": expected RangeError");
+				}
+			}
+
+			assertRangeError("spread-string", () => [..."abcdef"]);
+			assertRangeError("rest-string", () => { const [...r] = "abcdef"; });
+			assertRangeError("spread-arrays", () => [...["a", "b", "c"], ...["d", "e", "f"]]);
+			const a = ["a", "b", "c", "d", "e"];
+			assertRangeError("push", () => a.push("f"));
+			if (a.length !== 5 || Object.keys(a).length !== 5) {
+				throw new Error("push changed the array: " + Object.keys(a));
+			}
+			assertRangeError("concat", () => ["a"].concat(["b", "c", "d", "e", "f"]));
+		`); err != nil {
+			t.Errorf("array element script failed: %v", err)
+		}
+	})
+
 	t.Run("packed_ints_to_boxed_transition", func(t *testing.T) {
 		prev := ekuma.SetMaxValueSliceLenForTest(140)
 		defer ekuma.SetMaxValueSliceLenForTest(prev)
@@ -4906,6 +4941,29 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 				threw = true;
 			}
 			if (!threw) throw new Error("expected RangeError on PackedInts -> boxed transition");
+
+			// Numbers keep an array packed past the limit; anything else would box its elements.
+			const packed = [];
+			for (let i = 0; i < 150; i++) packed.push(i);
+			if ([...packed, 150].length !== 151) throw new Error("spreading numbers failed");
+			for (const [label, fn] of [
+				["push", () => packed.push("x")],
+				["spread", () => [...packed, "x"]],
+			]) {
+				threw = false;
+				try {
+					fn();
+				} catch (e) {
+					if (!(e instanceof RangeError)) {
+						throw new Error(label + ": got " + e + ", want RangeError");
+					}
+					threw = true;
+				}
+				if (!threw) throw new Error(label + ": expected RangeError");
+			}
+			if (packed.length !== 150 || Object.keys(packed).length !== 150 || packed[149] !== 149) {
+				throw new Error("push changed the packed array");
+			}
 		`); err != nil {
 			t.Errorf("packed transition test failed: %v", err)
 		}

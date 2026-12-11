@@ -463,7 +463,81 @@ func (o *Object) InitElems(storage []Value) {
 	o.setElems(storage)
 }
 
-// ReserveElems gives the elements of o room for n more elements.
+// valueRoom returns a capacity for a slice that holds need values: want or need, whichever is
+// more, but no more than MaxValueSliceLen unless need is.
+func valueRoom(need, want int) int {
+	if int64(want) > maxDenseValueSliceLen {
+		want = int(maxDenseValueSliceLen)
+	}
+	return max(need, want)
+}
+
+// growValues is slices.Grow for values. The capacity of the result exceeds MaxValueSliceLen only
+// when len(s)+n does.
+func growValues(s []Value, n int) []Value {
+	need := len(s) + n
+	if int64(need) <= maxDenseValueSliceLen/4 {
+		// The growth of append stays well below the limit.
+		return slices.Grow(s, n)
+	}
+	if need <= cap(s) {
+		return s
+	}
+	grown := make([]Value, len(s), valueRoom(need, cap(s)+cap(s)/4))
+	copy(grown, s)
+	return grown
+}
+
+// appendValuesPolled is appendPolled for values, growing dst as growValues does.
+func appendValuesPolled(p *Poller, dst, src []Value) []Value {
+	n := len(dst)
+	if n+len(src) <= PollChunk {
+		return append(growValues(dst, len(src)), src...)
+	}
+	p.Poll()
+	if cap(dst)-n < len(src) {
+		grown := make([]Value, n, valueRoom(n+len(src), cap(dst)+cap(dst)/4))
+		CopyPolled(p, grown, dst)
+		dst = grown
+	}
+	dst = dst[:n+len(src)]
+	CopyPolled(p, dst[n:], src)
+	return dst
+}
+
+// elemsFit reports whether the elements of o can number n without boxed storage for more values
+// than MaxValueSliceLen allows, when the values that o gains are all numbers if numeric is true.
+func (o *Object) elemsFit(n int64, numeric bool) bool {
+	return n <= maxDenseValueSliceLen || numeric && o.isPacked()
+}
+
+// ElemsOverflow reports whether giving the elements of o n elements in all needs boxed storage for
+// more values than [MaxValueSliceLen] allows, when the values that o gains are all numbers if
+// numeric is true.
+func (o *Object) ElemsOverflow(n int64, numeric bool) bool {
+	return !o.elemsFit(n, numeric)
+}
+
+// ElemOverflows reports whether storing v as the element i of o, as an own property with the
+// attributes flags, needs boxed storage for more values than [MaxValueSliceLen] allows.
+func (o *Object) ElemOverflows(i uint32, v Value, flags uint8) bool {
+	// Boxed elements past the limit become sparse.
+	return o.isPacked() && o.packedElemOverflows(i, v, flags)
+}
+
+func (o *Object) packedElemOverflows(i uint32, v Value, flags uint8) bool {
+	n := int64(len(o.elems))
+	if flags == FlagsData && v.o == NumberObject && int64(i) <= n {
+		return false
+	}
+	if int64(i) == n {
+		n++
+	}
+	return n > maxDenseValueSliceLen
+}
+
+// ReserveElems gives the elements of o room for n more elements. The elements must fit in boxed
+// storage of len(elements)+n values.
 func (o *Object) ReserveElems(n int) {
 	if o.isPacked() {
 		o.unpackNums(n)
@@ -480,29 +554,37 @@ func (o *Object) ReserveElems(n int) {
 func (o *Object) moveElems(n int) {
 	elems := o.elems
 	if cap(elems) == 0 {
-		o.setElems(make([]Value, 0, max(n, MinElems)))
+		o.setElems(make([]Value, 0, valueRoom(n, MinElems)))
 		return
 	}
-	o.ownTail().elems = slices.Grow(elems, n)
+	o.ownTail().elems = growValues(elems, n)
 	o.leaveElems(elems)
 }
 
-// AppendElem appends v to the elements of o.
-func (o *Object) AppendElem(v Value) {
-	o.touchProtoElems()
+// AppendElem appends v to the elements of o. It reports false without changing o when
+// [Object.ElemsOverflow] reports true for them with one more element.
+func (o *Object) AppendElem(v Value) bool {
 	if o.isPacked() {
 		if v.o == NumberObject {
+			o.touchProtoElems()
 			o.appendNum(v.n)
-			return
+			return true
+		}
+		if !o.elemsFit(int64(len(o.elems))+1, false) {
+			return false
 		}
 		o.unpackNums(1)
 	}
 	elems := o.elems
+	if len(elems) == cap(elems) && !o.elemsFit(int64(len(elems))+1, false) {
+		return false
+	}
+	o.touchProtoElems()
 	// Keep small arrays and plain objects in their initial storage until they need a new allocation.
 	if len(elems) == cap(elems) && v.o == NumberObject &&
 		(len(elems) == packElemsThreshold || o.kind == KindObject && len(elems) == packObjectElemsThreshold) &&
 		o.tryPackNums(v.n) {
-		return
+		return true
 	}
 	if cap(elems) == 0 {
 		// An object without elements may not have a tail of its own.
@@ -510,13 +592,18 @@ func (o *Object) AppendElem(v Value) {
 		if o.kind == KindObject {
 			initCap = packObjectElemsThreshold
 		}
-		o.setElems(make([]Value, 0, initCap))
+		o.setElems(make([]Value, 0, valueRoom(1, initCap)))
 		elems = o.elems
 	}
-	o.ownTail().elems = append(elems, v)
+	grown := elems
+	if len(grown) == cap(grown) {
+		grown = growValues(grown, 1)
+	}
+	o.ownTail().elems = append(grown, v)
 	if cap(o.elems) != cap(elems) {
 		o.leaveElems(elems)
 	}
+	return true
 }
 
 func (o *Object) appendNum(v float64) {
@@ -795,7 +882,7 @@ func (o *Object) unpackNums(extra int) {
 		if room-n < extra {
 			room = max(n+extra, room+room/4)
 		}
-		elems := make([]Value, n, room)
+		elems := make([]Value, n, valueRoom(n+extra, room))
 		boxInts(&o.shape.space.Poller, elems, ints)
 		o.setBoxedElems(elems)
 		return
@@ -806,7 +893,7 @@ func (o *Object) unpackNums(extra int) {
 	if room-n < extra {
 		room = max(n+extra, room+room/4)
 	}
-	elems := make([]Value, n, room)
+	elems := make([]Value, n, valueRoom(n+extra, room))
 	boxNums(&o.shape.space.Poller, elems, nums)
 	// Overwrite the shared slice header with the boxed elements so the old float64 storage is released.
 	o.setBoxedElems(elems)
@@ -873,7 +960,7 @@ func (p *Poller) reallocElems(o *Object) {
 		o.clearShiftedElems()
 		return
 	}
-	elems := make([]Value, len(o.elems), max(2*len(o.elems), MinElems))
+	elems := make([]Value, len(o.elems), valueRoom(len(o.elems), max(2*len(o.elems), MinElems)))
 	CopyPolled(p, elems, o.elems)
 	o.replaceElems(elems)
 }
@@ -908,7 +995,7 @@ func (o *Object) MoveElemsTo(room int) {
 		o.clearShiftedElems()
 		return
 	}
-	elems := make([]Value, len(o.elems), room)
+	elems := make([]Value, len(o.elems), valueRoom(len(o.elems), room))
 	copy(elems, o.elems)
 	o.replaceElems(elems)
 }

@@ -806,6 +806,7 @@ var narrowingIntAllowlist = map[string]string{
 	"storage.ArrayBuilder.appendSlow":           "clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)",
 	"storage.ArrayBuilder.growValueCap":         "clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)",
 	"storage.appendValueSlow":                   "clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)",
+	"storage.valueRoom":                         "clamped to maxDenseValueSliceLen (<= math.MaxInt32/16 on 32-bit)",
 	"storage.RealmPart.ArrayCreate":             "guarded by length <= maxPresizedBoxedElems",
 	"storage.RealmPart.CopyElementsSpliced":     "checked int64(int(newLen)) == newLen and start+skip <= n == len(elems)",
 	"storage.RealmPart.CopyElementsWithin":      "checked to, from, count against int64(o.ElemCount()) (an int)",
@@ -1248,13 +1249,11 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"storage.sparseIndexCache.list":                  "sorts cached sparse array index keys",
 	"storage.Object.copySharedElems":                 "clones shared dense array elements on COW",
 	"storage.Object.copySharedNums":                  "clones shared dense numeric elements on COW",
-	"storage.RealmPart.CopyElementList":              "grows destination slice to existing dense array length before polled boxing",
 	"storage.RealmPart.appendPackedJSONNumbers":      "Grow capped to 65536 and maxLen before polled formatting loop",
-	"storage.RealmPart.spliceBoxed":                  "polls for large tail shifts and grows dense array within checkedArrayLength",
 	"storage.StringBuf.Grow":                         "string builder growth bounded by MaxStringLength",
 	"storage.Shape.AppendEnumerableKeys":             "grows key slice by shared shape count (<= PrivateShapeThreshold)",
 	"storage.Object.ReserveSlots":                    "grows object property slot slice",
-	"storage.Object.moveElems":                       "grows dense element slice within maxDenseElems",
+	"storage.growValues":                             "grows by append only below maxDenseValueSliceLen/4 values",
 
 	// internal/collection
 	"collection.Table.trimBlocks": "shrink-clones block pointer table when <= cap/4",

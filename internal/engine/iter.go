@@ -616,6 +616,10 @@ func (cx *ExecutionContext) arrayAppend(o *storage.Object, v storage.Value) {
 	if o.PushElement(v) {
 		return
 	}
+	if o.Length() <= storage.MaxArrayIndex {
+		// The elements do not fit in boxed storage.
+		cx.ThrowRangeError("invalid array length")
+	}
 	// The length stays the largest array length, and the next indices become string keys. Only
 	// the earlier calls add properties to o, so their number counts the indices past the length.
 	next := int64(storage.MaxArrayIndex+1) + int64(o.Shape().Count())
@@ -661,8 +665,7 @@ func (cx *ExecutionContext) appendIterable(o *storage.Object, v storage.Value, l
 				cx.NoArrayIteratorReturn(cx.Intrinsic(storage.IntrinsicStringIteratorPrototype)) {
 				cx.ThrowRangeError("too many arguments")
 			}
-		} else if int64(o.Length())+int64(unitLen) <= storage.MaxArrayIndex+1 {
-			cx.Quiet().AppendStringElements(o, v)
+		} else if int64(o.Length())+int64(unitLen) <= storage.MaxArrayIndex+1 && cx.Quiet().AppendStringElements(o, v) {
 			return
 		}
 	}
@@ -993,9 +996,9 @@ func (cx *ExecutionContext) IteratorToList(v storage.Value, method *storage.Obje
 			return elems
 		}
 		// The length of a sparse array says nothing about the memory it holds.
-		vals := make([]storage.Value, 0, v.RawObject().ElemCount())
+		vals := make([]storage.Value, 0, min(int64(v.RawObject().ElemCount()), storage.MaxValueSliceLen()))
 		cx.iteratePlainArray(v.RawObject(), func(e storage.Value) bool {
-			vals = append(vals, e)
+			vals = cx.appendListValue(vals, e)
 			return true
 		})
 		return vals
@@ -1006,8 +1009,18 @@ func (cx *ExecutionContext) IteratorToList(v storage.Value, method *storage.Obje
 	}
 	var vals []storage.Value
 	cx.IterateRecord(it, cx.GetV(it, cx.Key(storage.KeyNext)), func(e storage.Value) bool {
-		vals = append(vals, e)
+		vals = cx.appendListValue(vals, e)
 		return true
 	})
+	return vals
+}
+
+// appendListValue appends v to the list vals, throwing a RangeError when the list would be longer
+// than [storage.MaxValueSliceLen].
+func (cx *ExecutionContext) appendListValue(vals []storage.Value, v storage.Value) []storage.Value {
+	vals, ok := storage.AppendValue(vals, v)
+	if !ok {
+		cx.ThrowRangeError("invalid array length")
+	}
 	return vals
 }

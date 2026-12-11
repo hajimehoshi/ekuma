@@ -4575,17 +4575,20 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 							ag.active.checkAppend(o)
 						}
 						ag.frames[len(ag.frames)-1].pc = pc
-						o.AppendElem(regs[i.C])
-						o.Raw().SetLength(o.Length() + 1)
-						continue
+						// The elements may not fit in boxed storage.
+						if o.AppendElem(regs[i.C]) {
+							o.Raw().SetLength(o.Length() + 1)
+							continue
+						}
 					}
 					if o.Kind() == storage.KindObject && o.Class() == storage.ClassObject && uint(j) <= storage.MaxArrayIndex && ag.active.NewObjectElementsPlain(o) {
 						if validateExec {
 							ag.active.checkObjectAppend(o)
 						}
 						ag.frames[len(ag.frames)-1].pc = pc
-						o.AppendElem(regs[i.C])
-						continue
+						if o.AppendElem(regs[i.C]) {
+							continue
+						}
 					}
 				}
 			}

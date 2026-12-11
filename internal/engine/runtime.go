@@ -371,6 +371,9 @@ func (cx *ExecutionContext) storeValue(v, k, val storage.Value) (*storage.Object
 		// An element in elems is a writable own data property, whatever object v is.
 		if i, ok := k.KnownArrayIndex(); ok {
 			if o := v.RawObject(); o != nil && o.HasProperties() && o.HasElementAt(i) {
+				if o.ElemOverflows(i, val, storage.FlagsData) {
+					cx.ThrowRangeError("invalid array length")
+				}
 				o.StoreElement(i, val)
 				return nil, true, storage.PropKey{}
 			}

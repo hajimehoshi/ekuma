@@ -107,9 +107,10 @@ func (q Context) FillElements(o *storage.Object, n, start, end int64, v storage.
 	return q.Realm.FillElements(o, n, start, end, v)
 }
 
-// AppendStringElements appends the code points of string v to the plain dense array o.
-func (q Context) AppendStringElements(o *storage.Object, v storage.Value) {
-	q.Realm.AppendStringElements(o, v)
+// AppendStringElements appends the code points of string v to the plain dense array o. It
+// reports false without changing o when the elements of o might not fit in boxed storage then.
+func (q Context) AppendStringElements(o *storage.Object, v storage.Value) bool {
+	return q.Realm.AppendStringElements(o, v)
 }
 
 // CopyElementList copies the dense elements of o into dst when o has no holes.

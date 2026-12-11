@@ -65,6 +65,26 @@ func pushElement(q quiet.Context, o *storage.Object, v storage.Value) (uint32, b
 	return n, true
 }
 
+// PushOverflows reports whether pushing vals onto the array o, whose length is n, needs boxed
+// storage for more values than [storage.MaxValueSliceLen] allows.
+func (cx *ExecutionContext) PushOverflows(o *storage.Object, n int64, vals []storage.Value) bool {
+	total := n + int64(len(vals))
+	if total > storage.MaxArrayIndex+1 || !o.ElemsResizable() || !o.ElemsOverflow(total, false) || !o.InheritsNoIndex() {
+		return false
+	}
+	if o.ElemsOverflow(total, true) {
+		return true
+	}
+	// Packed elements take more numbers.
+	for i, v := range vals {
+		cx.PollAt(int64(i))
+		if !v.IsNumber() {
+			return true
+		}
+	}
+	return false
+}
+
 // pushSample tests lengths in the sampling range (MinElems, maxPushSampleElems].
 func pushSample(n uint32, room int) bool {
 	return n == storage.MinElems+1 || int64(n) == int64(room) || n%pushSampleInterval == 0

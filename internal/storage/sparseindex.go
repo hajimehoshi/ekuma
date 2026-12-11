@@ -141,7 +141,7 @@ const MaxDenseValueSliceLen int64 = (1-strconv.IntSize/64)*(math.MaxInt32/16) + 
 
 // growElems reports whether storing the index i should extend elems.
 func growElems(elems []Value, i uint32) bool {
-	if int64(i) >= MaxDenseValueSliceLen {
+	if int64(i) >= maxDenseValueSliceLen {
 		return false
 	}
 	n := int64(len(elems))
@@ -196,7 +196,7 @@ func (r *RealmPart) sparsifyElems(o *Object) bool {
 }
 
 // AddIndex creates the data property with the array index i on o, which has no such own property.
-// It reports false when o does not allow it.
+// It reports false when o does not allow it or [Object.ElemOverflows] reports true.
 func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 	if o.flags&ObjNotExtensible != 0 {
 		return false
@@ -213,6 +213,9 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 				return true
 			}
 			extra = 1
+		}
+		if !o.elemsFit(int64(len(o.elems))+int64(extra), false) {
+			return false
 		}
 		o.unpackNums(extra)
 	}
@@ -466,7 +469,7 @@ func (r *RealmPart) densify(o *Object) {
 		count++
 		end = max(end, int64(i)+1)
 	}
-	if end > MaxDenseValueSliceLen || (int64(len(o.elems))+count)*denseFactor < end {
+	if end > maxDenseValueSliceLen || (int64(len(o.elems))+count)*denseFactor < end {
 		return
 	}
 	present := count
