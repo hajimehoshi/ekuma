@@ -320,6 +320,7 @@ var floatToInt64Allowlist = map[string]string{
 	"datetime.clockFields":                                "bounded by maxExactInt",
 	"datetime.DaysInYear":                                 "bounded by maxExactInt",
 	"datetime.WeekDay":                                    "bounded by maxExactInt",
+	"datetime.yearMonth":                                  "bounded by 1<<62",
 	"datetime.HourFromTime":                               "bounded by maxTime",
 	"datetime.MinFromTime":                                "bounded by maxTime",
 	"datetime.SecFromTime":                                "bounded by maxTime",
@@ -784,6 +785,7 @@ var narrowingIntAllowlist = map[string]string{
 
 	// internal/datetime
 	"datetime.clockFields": "clamped to ms/s/min/hour ranges (<= 1000)",
+	"datetime.yearMonth":   "month remainder of a division by 12 (0 to 11)",
 
 	// internal/unorm
 	"unorm.property.mapping": "offset into static Unicode decomposition table",

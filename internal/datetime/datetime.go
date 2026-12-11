@@ -8,6 +8,7 @@ package datetime
 
 import (
 	"math"
+	"math/big"
 )
 
 const (
@@ -235,16 +236,48 @@ func MakeDay(year, month, date float64) float64 {
 		return math.NaN()
 	}
 	y, m, dt := toInteger(year), toInteger(month), toInteger(date)
-	ym := y
+	ym, mn := y, int(m)
 	if m < 0 || m >= 12 {
-		ym += math.Floor(m / 12)
-		m = modulo(m, 12)
+		var ok bool
+		if ym, mn, ok = yearMonth(y, m); !ok {
+			return math.NaN()
+		}
 	}
 	if math.Abs(ym) > maxYear {
 		return math.NaN()
 	}
-	day := DayFromYear(ym) + daysBeforeMonth(int(m), DaysInYear(ym) == 366)
+	day := DayFromYear(ym) + daysBeforeMonth(mn, DaysInYear(ym) == 366)
 	return day + dt - 1
+}
+
+// yearMonth returns the year and the month from 0 to 11 that the integral month m counted from
+// the start of the integral year y falls in. It reports false when the year is beyond maxYear.
+func yearMonth(y, m float64) (float64, int, bool) {
+	// The quotient of a division of a float64 can round up past an integer.
+	const limit = 1 << 62
+	if math.Abs(y) < limit && math.Abs(m) < limit {
+		mi := int64(m)
+		q, r := mi/12, mi%12
+		if r < 0 {
+			q--
+			r += 12
+		}
+		ym := int64(y) + q
+		if ym < -maxYear || ym > maxYear {
+			return 0, 0, false
+		}
+		return float64(ym), int(r), true
+	}
+	var bm, by, q, r big.Int
+	new(big.Float).SetFloat64(m).Int(&bm)
+	new(big.Float).SetFloat64(y).Int(&by)
+	// DivMod divides with a remainder from 0 to 11.
+	q.DivMod(&bm, big.NewInt(12), &r)
+	q.Add(&q, &by)
+	if !q.IsInt64() || q.Int64() < -maxYear || q.Int64() > maxYear {
+		return 0, 0, false
+	}
+	return float64(q.Int64()), int(r.Int64()), true
 }
 
 // MakeDate returns the time value for the given day number and millisecond offset from
