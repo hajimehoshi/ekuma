@@ -146,7 +146,12 @@ func (p *parser) next() {
 // skipLine returns the offset of the first line terminator at or after pos.
 func (p *parser) skipLine(pos int) int {
 	src := p.src
+	nextPoll := pos + pollBytes
 	for pos < len(src) {
+		if pos >= nextPoll {
+			p.poll()
+			nextPoll = pos + pollBytes
+		}
 		c := src[pos]
 		if c == '\n' || c == '\r' {
 			break
@@ -159,14 +164,105 @@ func (p *parser) skipLine(pos int) int {
 	return pos
 }
 
+func (p *parser) scanBlockComment(start int, nl bool) (int, bool) {
+	src := p.src
+	if p.opts.Poll == nil || len(src)-(start+2) <= pollBytes {
+		end := strings.Index(src[start+2:], "*/")
+		if end < 0 {
+			p.fail(start, "unterminated comment")
+		}
+		body := src[start+2 : start+2+end]
+		if !nl && (strings.ContainsAny(body, "\n\r") || strings.Contains(body, "\u2028") || strings.Contains(body, "\u2029")) {
+			nl = true
+		}
+		return start + end + 4, nl
+	}
+	i := start + 2
+	for i < len(src) {
+		if i > start+2 {
+			p.poll()
+		}
+		end := min(i+pollBytes, len(src))
+		// Include 1 extra byte so a "*/" straddling the chunk boundary is found.
+		searchEnd := min(end+1, len(src))
+		if j := strings.Index(src[i:searchEnd], "*/"); j >= 0 {
+			if !nl {
+				body := src[i : i+j]
+				if strings.ContainsAny(body, "\n\r") || strings.Contains(body, "\u2028") || strings.Contains(body, "\u2029") {
+					nl = true
+				}
+			}
+			return i + j + 2, nl
+		}
+		if !nl {
+			// Include 2 extra bytes so U+2028 or U+2029 straddling the boundary is found.
+			chunk := src[i:min(end+2, len(src))]
+			if strings.ContainsAny(chunk, "\n\r") || strings.Contains(chunk, "\u2028") || strings.Contains(chunk, "\u2029") {
+				nl = true
+			}
+		}
+		i = end
+	}
+	p.fail(start, "unterminated comment")
+	return 0, false
+}
+
+func (p *parser) appendPolled(buf []byte, s string) []byte {
+	if p.opts.Poll == nil || len(s) <= pollBytes {
+		return append(buf, s...)
+	}
+	for i := 0; i < len(s); i += pollBytes {
+		if i > 0 {
+			p.poll()
+		}
+		buf = append(buf, s[i:min(i+pollBytes, len(s))]...)
+	}
+	return buf
+}
+
+func (p *parser) stripUnderscores(s string) string {
+	if p.opts.Poll == nil || len(s) <= pollBytes {
+		return strings.ReplaceAll(s, "_", "")
+	}
+	var b strings.Builder
+	b.Grow(pollBytes)
+	start := 0
+	nextPoll := pollBytes
+	for i := 0; i < len(s); i++ {
+		if i >= nextPoll {
+			p.poll()
+			if i > start {
+				b.WriteString(s[start:i])
+				start = i
+			}
+			nextPoll = i + pollBytes
+		}
+		if s[i] == '_' {
+			if i > start {
+				b.WriteString(s[start:i])
+			}
+			start = i + 1
+		}
+	}
+	if start < len(s) {
+		b.WriteString(s[start:])
+	}
+	return b.String()
+}
+
 func (p *parser) scan() {
 	src := p.src
 	pos := p.pos
 	nl := p.t.end == 0
 	t := &p.t
+	nextPoll := pos + pollBytes
 
 skip:
 	for pos < len(src) {
+		if pos >= nextPoll {
+			p.poll()
+			nextPoll = pos + pollBytes
+		}
 		c := src[pos]
 		class := charClass[c]
 		if class&charSkip == 0 {
@@ -189,16 +285,10 @@ skip:
 			switch src[pos+1] {
 			case '/':
 				pos = p.skipLine(pos + 2)
+				nextPoll = pos + pollBytes
 			case '*':
-				end := strings.Index(src[pos+2:], "*/")
-				if end < 0 {
-					p.fail(pos, "unterminated comment")
-				}
-				body := src[pos+2 : pos+2+end]
-				if !nl && (strings.ContainsAny(body, "\n\r") || strings.Contains(body, "\u2028") || strings.Contains(body, "\u2029")) {
-					nl = true
-				}
-				pos += end + 4
+				pos, nl = p.scanBlockComment(pos, nl)
+				nextPoll = pos + pollBytes
 			default:
 				break skip
 			}
@@ -207,11 +297,13 @@ skip:
 				break skip
 			}
 			pos = p.skipLine(pos + 4)
+			nextPoll = pos + pollBytes
 		case '-':
 			if p.module || !nl || !strings.HasPrefix(src[pos:], "-->") {
 				break skip
 			}
 			pos = p.skipLine(pos + 3)
+			nextPoll = pos + pollBytes
 		default:
 			r, size := utf8.DecodeRuneInString(src[pos:])
 			switch {
@@ -239,7 +331,12 @@ skip:
 	c := src[pos]
 	if charClass[c]&charIDStart != 0 {
 		end := pos + 1
+		idNextPoll := pos + pollBytes
 		for end < len(src) && charClass[src[end]]&charIDPart != 0 {
+			if end >= idNextPoll {
+				p.poll()
+				idNextPoll = end + pollBytes
+			}
 			end++
 		}
 		if end >= len(src) || src[end] != '\\' && src[end] < utf8.RuneSelf {
@@ -479,7 +576,12 @@ skip:
 func (p *parser) scanIdentName(start int) (name string, esc bool) {
 	src := p.src
 	pos := start
+	nextPoll := pos + pollBytes
 	for pos < len(src) && charClass[src[pos]]&charIDPart != 0 {
+		if pos >= nextPoll {
+			p.poll()
+			nextPoll = pos + pollBytes
+		}
 		pos++
 	}
 	if pos >= len(src) || (src[pos] != '\\' && src[pos] < utf8.RuneSelf) {
@@ -489,6 +591,10 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 
 	var buf []byte
 	for pos < len(src) {
+		if pos >= nextPoll {
+			p.poll()
+			nextPoll = pos + pollBytes
+		}
 		c := src[pos]
 		if c < utf8.RuneSelf {
 			if charClass[c]&charIDPart != 0 {
@@ -503,7 +609,11 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 			}
 			if !esc {
 				esc = true
-				buf = append(make([]byte, 0, pos-start+16), src[start:pos]...)
+				if pos-start <= pollBytes {
+					buf = append(make([]byte, 0, pos-start+16), src[start:pos]...)
+				} else {
+					buf = p.appendPolled(nil, src[start:pos])
+				}
 			}
 			escStart := pos
 			if pos+1 >= len(src) || src[pos+1] != 'u' {
@@ -536,6 +646,9 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 	}
 	p.pos = pos
 	if esc {
+		if len(buf) > pollBytes {
+			p.poll()
+		}
 		return string(buf), true
 	}
 	return src[start:pos], false
@@ -587,7 +700,12 @@ func (p *parser) scanUnicodeEscape() (rune, bool) {
 func (p *parser) scanDigits(pos int, sep *bool) int {
 	src := p.src
 	begin := pos
+	nextPoll := pos + pollBytes
 	for pos < len(src) {
+		if pos >= nextPoll {
+			p.poll()
+			nextPoll = pos + pollBytes
+		}
 		c := src[pos]
 		if c >= '0' && c <= '9' {
 			pos++
@@ -646,7 +764,12 @@ func (p *parser) scanNumber(start int) {
 		case c >= '0' && c <= '9':
 			t.octal = true
 			octal := true
+			nextPoll := pos + pollBytes
 			for pos < len(src) && charClass[src[pos]]&charDigit != 0 {
+				if pos >= nextPoll {
+					p.poll()
+					nextPoll = pos + pollBytes
+				}
 				if src[pos] >= '8' {
 					octal = false
 				}
@@ -670,7 +793,7 @@ func (p *parser) scanNumber(start int) {
 		t.kind = tBigInt
 		digits := src[start:pos]
 		if sep {
-			digits = strings.ReplaceAll(digits, "_", "")
+			digits = p.stripUnderscores(digits)
 		}
 		if numconv.BigIntDigitsTooLarge(digits, 10, p.opts.Poll) {
 			p.fail(start, "maximum BigInt size exceeded")
@@ -709,7 +832,7 @@ func (p *parser) scanNumber(start int) {
 		t.num = float64(v)
 	} else {
 		if sep {
-			text = strings.ReplaceAll(text, "_", "")
+			text = p.stripUnderscores(text)
 		}
 		t.num = numconv.ParseDecimal(text, p.opts.Poll)
 	}
@@ -722,7 +845,12 @@ func (p *parser) scanRadix(start int, base int) {
 	pos := start + 2
 	begin := pos
 	var sep bool
+	nextPoll := pos + pollBytes
 	for pos < len(src) {
+		if pos >= nextPoll {
+			p.poll()
+			nextPoll = pos + pollBytes
+		}
 		c := src[pos]
 		if v := hexValue(c); v >= 0 && v < base {
 			pos++
@@ -745,7 +873,7 @@ func (p *parser) scanRadix(start int, base int) {
 	}
 	digits := src[begin:pos]
 	if sep {
-		digits = strings.ReplaceAll(digits, "_", "")
+		digits = p.stripUnderscores(digits)
 	}
 	if pos < len(src) && src[pos] == 'n' {
 		if numconv.BigIntDigitsTooLarge(digits, base, p.opts.Poll) {
@@ -781,7 +909,12 @@ func (p *parser) scanString(start int, quote byte) {
 	t := &p.t
 	t.kind = tString
 	pos := start + 1
+	nextPoll := pos + pollBytes
 	for pos < len(src) {
+		if pos >= nextPoll {
+			p.poll()
+			nextPoll = pos + pollBytes
+		}
 		c := src[pos]
 		if charClass[c]&charStringStop == 0 {
 			pos++
@@ -799,14 +932,22 @@ func (p *parser) scanString(start int, quote byte) {
 		pos++
 	}
 
-	buf := append(p.stringBuf[:0], src[start+1:pos]...)
+	buf := p.appendPolled(p.stringBuf[:0], src[start+1:pos])
+	nextPoll = pos + pollBytes
 	for {
 		if pos >= len(src) {
 			p.fail(start, "unterminated string literal")
 		}
+		if pos >= nextPoll {
+			p.poll()
+			nextPoll = pos + pollBytes
+		}
 		c := src[pos]
 		switch c {
 		case quote:
+			if len(buf) > pollBytes {
+				p.poll()
+			}
 			t.str = string(buf)
 			p.stringBuf = buf[:0]
 			p.pos = pos + 1
@@ -825,8 +966,9 @@ func (p *parser) scanString(start int, quote byte) {
 		case 0xed:
 			buf, pos = appendSourceByte(buf, src, pos)
 		default:
+			limit := min(len(src), nextPoll)
 			end := pos + 1
-			for end < len(src) && charClass[src[end]]&charStringStop == 0 && src[end] != 0xed {
+			for end < limit && charClass[src[end]]&charStringStop == 0 && src[end] != 0xed {
 				end++
 			}
 			buf = append(buf, src[pos:end]...)
@@ -961,9 +1103,14 @@ func (p *parser) scanTemplate(tokStart int) {
 	plain := true
 	var buf []byte
 	var hasCR bool
+	nextPoll := pos + pollBytes
 	for {
 		if pos >= len(src) {
 			p.fail(tokStart, "unterminated template literal")
+		}
+		if pos >= nextPoll {
+			p.poll()
+			nextPoll = pos + pollBytes
 		}
 		c := src[pos]
 		if c == '`' {
@@ -987,7 +1134,11 @@ func (p *parser) scanTemplate(tokStart int) {
 		}
 		if plain {
 			plain = false
-			buf = append(make([]byte, 0, pos-contentStart+16), src[contentStart:pos]...)
+			if pos-contentStart <= pollBytes {
+				buf = append(make([]byte, 0, pos-contentStart+16), src[contentStart:pos]...)
+			} else {
+				buf = p.appendPolled(nil, src[contentStart:pos])
+			}
 		}
 		if c == '\r' {
 			hasCR = true
@@ -1015,20 +1166,53 @@ func (p *parser) scanTemplate(tokStart int) {
 
 	raw := src[contentStart:contentEnd]
 	if hasCR {
-		raw = strings.ReplaceAll(raw, "\r\n", "\n")
-		raw = strings.ReplaceAll(raw, "\r", "\n")
+		raw = p.normalizeTemplateRaw(raw)
 	}
 	t.raw = raw
 	switch {
 	case plain:
 		t.str = raw
 	case t.cooked:
+		if len(buf) > pollBytes {
+			p.poll()
+		}
 		t.str = string(buf)
 	default:
 		t.str = ""
 	}
 	p.pos = pos
 	t.end = int32(pos)
+}
+
+func (p *parser) normalizeTemplateRaw(s string) string {
+	var b strings.Builder
+	b.Grow(min(len(s), pollBytes))
+	start := 0
+	nextPoll := pollBytes
+	for i := 0; i < len(s); i++ {
+		if i >= nextPoll {
+			p.poll()
+			if i > start {
+				b.WriteString(s[start:i])
+				start = i
+			}
+			nextPoll = i + pollBytes
+		}
+		if s[i] == '\r' {
+			if i > start {
+				b.WriteString(s[start:i])
+			}
+			b.WriteByte('\n')
+			if i+1 < len(s) && s[i+1] == '\n' {
+				i++
+			}
+			start = i + 1
+		}
+	}
+	if start < len(s) {
+		b.WriteString(s[start:])
+	}
+	return b.String()
 }
 
 // rescanTemplateContinuation replaces the current '}' token with the template token that starts there.
@@ -1043,9 +1227,14 @@ func (p *parser) rescanRegExp() {
 	start := int(p.t.start)
 	pos := start + 1
 	var inClass bool
+	nextPoll := pos + pollBytes
 	for {
 		if pos >= len(src) {
 			p.fail(start, "unterminated regular expression literal")
+		}
+		if pos >= nextPoll {
+			p.poll()
+			nextPoll = pos + pollBytes
 		}
 		c := src[pos]
 		if c == '\\' {
@@ -1071,7 +1260,12 @@ func (p *parser) rescanRegExp() {
 	t.str = src[start+1 : pos]
 	pos++
 	flagStart := pos
+	nextPoll = pos + pollBytes
 	for pos < len(src) {
+		if pos >= nextPoll {
+			p.poll()
+			nextPoll = pos + pollBytes
+		}
 		c := src[pos]
 		if c == '\\' {
 			p.fail(pos, "invalid regular expression flags")

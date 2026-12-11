@@ -59,7 +59,7 @@ func TestPosition(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			lines := srcpos.NewTable(tc.src)
 			for _, p := range tc.positions {
-				if line, column := srcpos.Position(tc.src, int(p.offset)); line != p.line || column != p.column {
+				if line, column := srcpos.PositionPoll(tc.src, int(p.offset), nil); line != p.line || column != p.column {
 					t.Errorf("Position(%d): got %d:%d, want %d:%d", p.offset, line, column, p.line, p.column)
 				}
 				if line, column := lines.PositionPoll(p.offset, nil); line != p.line || column != p.column {
@@ -95,7 +95,7 @@ func TestTable(t *testing.T) {
 
 			lines := srcpos.NewTable(tc.src)
 			for _, o := range offsets {
-				wantLine, wantColumn := srcpos.Position(tc.src, o)
+				wantLine, wantColumn := srcpos.PositionPoll(tc.src, o, nil)
 				if line, column := lines.PositionPoll(int32(o), nil); line != wantLine || column != wantColumn {
 					t.Errorf("Table.Position(%d): got %d:%d, want %d:%d", o, line, column, wantLine, wantColumn)
 				}
@@ -173,6 +173,52 @@ func TestTablePollInterruptAndRetry(t *testing.T) {
 	text, sline, scol := tbl.SourceLinePoll(int32(len(src)-1), nil)
 	if len(text) != 40000 || sline != 2 || scol != 40000 {
 		t.Errorf("SourceLine after interrupted init: got (len=%d, %d, %d), want (len=40000, 2, 40000)", len(text), sline, scol)
+	}
+}
+
+func TestPositionPoll(t *testing.T) {
+	type stop struct{}
+	for _, tc := range []struct {
+		name string
+		src  wtf8.String
+	}{
+		{
+			name: "multi-line",
+			src:  wtf8.String(strings.Repeat("a\n", 100000)),
+		},
+		{
+			name: "single-line non-ASCII",
+			src:  wtf8.String(strings.Repeat("é", 100000)),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var polls int
+			line, col := srcpos.PositionPoll(tc.src, len(tc.src)-1, func() {
+				polls++
+			})
+			wantLine, wantCol := srcpos.PositionPoll(tc.src, len(tc.src)-1, nil)
+			if line != wantLine || col != wantCol {
+				t.Errorf("PositionPoll = (%d, %d), want (%d, %d)", line, col, wantLine, wantCol)
+			}
+			if polls == 0 {
+				t.Errorf("PositionPoll did not invoke poll")
+			}
+
+			var stopped bool
+			func() {
+				defer func() {
+					if _, ok := recover().(stop); ok {
+						stopped = true
+					}
+				}()
+				_, _ = srcpos.PositionPoll(tc.src, len(tc.src)-1, func() {
+					panic(stop{})
+				})
+			}()
+			if !stopped {
+				t.Errorf("PositionPoll did not propagate poll panic")
+			}
+		})
 	}
 }
 

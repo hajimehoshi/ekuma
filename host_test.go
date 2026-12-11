@@ -463,6 +463,31 @@ func TestAwaitJobsClockInterruptDropsJobs(t *testing.T) {
 	})
 }
 
+func TestEvalSyntaxErrorDoesNotSwallowCanceledContext(t *testing.T) {
+	var vm ekuma.VM
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	cancelFn := vm.FuncOf("cancelNow", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		cancel()
+		return nil, nil
+	})
+	if err := vm.Global().Set(t.Context(), "cancelNow", cancelFn); err != nil {
+		t.Fatal(err)
+	}
+	_, err := runScript(ctx, &vm, "eval-cancel", `
+		cancelNow();
+		try {
+			eval("function(");
+		} catch (e) {
+			"swallowed";
+		}
+	`)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("eval with canceled context: got err=%v, want %v", err, context.Canceled)
+	}
+}
+
 func TestAwaitJobsClockRecoveredPanicAborts(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

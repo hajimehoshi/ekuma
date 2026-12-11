@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -130,12 +131,18 @@ func (t *Table) codePointsBefore(offset int32) int {
 	return int(t.codePoints[k]) + wtf8.CountCodePoints(t.src[k*codePointBlock:offset])
 }
 
-// Position converts a byte offset in src into a 1-based line and a 1-based column counted in code points.
-func Position(src wtf8.String, offset int) (line, column int) {
+// PositionPoll converts a byte offset in src into a 1-based line and a 1-based column counted in
+// code points, calling a non-nil poll periodically during long scans.
+func PositionPoll(src wtf8.String, offset int, poll func()) (line, column int) {
 	offset = min(max(offset, 0), len(src))
 	line = 1
 	lineStart := 0
+	nextPoll := pollBytes
 	for i := 0; i < offset; i++ {
+		if poll != nil && i >= nextPoll {
+			poll()
+			nextPoll = i + pollBytes
+		}
 		switch c := src[i]; {
 		case c == '\n':
 			line++
@@ -158,7 +165,28 @@ func Position(src wtf8.String, offset int) (line, column int) {
 			lineStart = i + 1
 		}
 	}
-	return line, wtf8.CountCodePoints(src[lineStart:offset]) + 1
+	return line, countCodePointsPoll(src[lineStart:offset], poll) + 1
+}
+
+func countCodePointsPoll(s wtf8.String, poll func()) int {
+	if poll == nil || len(s) <= pollBytes {
+		return wtf8.CountCodePoints(s)
+	}
+	var n int
+	for i := 0; i < len(s); {
+		if i > 0 {
+			poll()
+		}
+		end := min(i+pollBytes, len(s))
+		if end < len(s) {
+			for k := 0; k < 3 && end > i && !utf8.RuneStart(s[end]); k++ {
+				end--
+			}
+		}
+		n += wtf8.CountCodePoints(s[i:end])
+		i = end
+	}
+	return n
 }
 
 func isASCII(src wtf8.String, poll func()) bool {

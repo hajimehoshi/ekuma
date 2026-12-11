@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
@@ -42,6 +43,9 @@ type Options struct {
 
 // pollTokens is the number of tokens between two calls of [Options.Poll].
 const pollTokens = 1 << 14
+
+// pollBytes is the number of source bytes scanned between two calls of [Options.Poll].
+const pollBytes = 1 << 16
 
 // FunctionKind is the kind of function that [ParseFunction] creates.
 type FunctionKind uint8
@@ -145,8 +149,35 @@ func ParseFunction(params, body wtf8.String, kind FunctionKind, opts Options) (*
 	}
 	prefix += " anonymous("
 	const mid = "\n) {\n"
+	const suffix = "\n}"
+	const maxSrcLen = math.MaxInt32 - 1
+	fixedLen := len(prefix) + len(mid) + len(suffix)
+	if len(params) > maxSrcLen-fixedLen || len(body) > maxSrcLen-fixedLen-len(params) {
+		if opts.Poll != nil {
+			opts.Poll()
+		}
+		return nil, &Error{
+			Offset:  0,
+			Line:    1,
+			Column:  1,
+			Message: "source text is too large",
+		}
+	}
 	// Every join has an ASCII side, so the plain concatenation is canonical.
-	src := wtf8.String(prefix) + params + mid + body + "\n}"
+	var src wtf8.String
+	total := fixedLen + len(params) + len(body)
+	if opts.Poll == nil || total <= pollBytes {
+		src = wtf8.String(prefix) + params + mid + body + suffix
+	} else {
+		var b strings.Builder
+		b.Grow(pollBytes)
+		b.WriteString(prefix)
+		writeStringPolled(&b, string(params), opts.Poll)
+		b.WriteString(mid)
+		writeStringPolled(&b, string(body), opts.Poll)
+		b.WriteString(suffix)
+		src = wtf8.String(b.String())
+	}
 
 	if err := parseFunctionPart(src, len(prefix), params, kind, &opts, true); err != nil {
 		return nil, err
@@ -382,13 +413,20 @@ type exportLocal struct {
 	pos  int32
 }
 
+func (p *parser) poll() {
+	if p.opts.Poll != nil {
+		p.opts.Poll()
+	}
+}
+
 func (p *parser) fail(pos int, msg string) {
+	p.poll()
 	src := wtf8.String(p.src)
 	if p.fullSrc != "" {
 		src = p.fullSrc
 	}
 	pos += p.offset
-	line, col := srcpos.Position(src, pos)
+	line, col := srcpos.PositionPoll(src, pos, p.opts.Poll)
 	panic(&abort{
 		err: &Error{
 			Offset:  pos,
@@ -536,10 +574,8 @@ func (p *parser) init(src string, opts *Options, module bool) {
 	if len(src) > math.MaxInt32-1 {
 		p.fail(0, "source text is too large")
 	}
-	if !utf8.ValidString(src) {
-		if pos := invalidWTF8(src); pos >= 0 {
-			p.fail(pos, "source text is not valid WTF-8")
-		}
+	if pos := validateWTF8(src, opts.Poll); pos >= 0 {
+		p.fail(pos, "source text is not valid WTF-8")
 	}
 	p.f = fnState{
 		topLevel:      true,
@@ -554,10 +590,52 @@ func (p *parser) init(src string, opts *Options, module bool) {
 	p.takeScratch(getScratch())
 }
 
+func writeStringPolled(b *strings.Builder, s string, poll func()) {
+	for i := 0; i < len(s); i += pollBytes {
+		if poll != nil {
+			poll()
+		}
+		b.WriteString(s[i:min(i+pollBytes, len(s))])
+	}
+}
+
+func validateWTF8(src string, poll func()) int {
+	if poll == nil || len(src) <= pollBytes {
+		if utf8.ValidString(src) {
+			return -1
+		}
+		return invalidWTF8(src, poll)
+	}
+	for i := 0; i < len(src); {
+		if i > 0 {
+			poll()
+		}
+		end := min(i+pollBytes, len(src))
+		if end < len(src) {
+			for k := 0; k < 3 && end > i && !utf8.RuneStart(src[end]); k++ {
+				end--
+			}
+		}
+		if !utf8.ValidString(src[i:end]) {
+			if pos := invalidWTF8(src[i:], poll); pos >= 0 {
+				return i + pos
+			}
+			return -1
+		}
+		i = end
+	}
+	return -1
+}
+
 // invalidWTF8 returns the offset of the first byte of src that is not part of a code point
 // in canonical WTF-8, or -1 if there is none.
-func invalidWTF8(src string) int {
+func invalidWTF8(src string, poll func()) int {
+	nextPoll := pollBytes
 	for pos := 0; pos < len(src); {
+		if poll != nil && pos >= nextPoll {
+			poll()
+			nextPoll = pos + pollBytes
+		}
 		c := src[pos]
 		if c < utf8.RuneSelf {
 			pos++

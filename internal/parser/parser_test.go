@@ -3090,3 +3090,101 @@ func TestParseVarUnderDeepBlocksWithLexical(t *testing.T) {
 		t.Errorf("ParseScript(conflicting var under deep blocks): got nil error, want syntax error")
 	}
 }
+
+func TestParsePollLargeTokensAndErrors(t *testing.T) {
+	const big = 256 << 10
+	for _, tc := range []struct {
+		name string
+		src  wtf8.String
+	}{
+		{
+			name: "whitespace",
+			src:  wtf8.String(strings.Repeat(" ", big) + "1;"),
+		},
+		{
+			name: "line comment",
+			src:  wtf8.String("//" + strings.Repeat("a", big) + "\n1;"),
+		},
+		{
+			name: "block comment",
+			src:  wtf8.String("/*" + strings.Repeat("a", big) + "*/1;"),
+		},
+		{
+			name: "plain identifier",
+			src:  wtf8.String(strings.Repeat("a", big) + ";"),
+		},
+		{
+			name: "escaped identifier",
+			src:  wtf8.String(strings.Repeat("a", big) + `\u0061;`),
+		},
+		{
+			name: "plain string",
+			src:  wtf8.String(`"` + strings.Repeat("a", big) + `";`),
+		},
+		{
+			name: "escaped string",
+			src:  wtf8.String(`"` + strings.Repeat("a", big) + `\n` + strings.Repeat("b", big) + `";`),
+		},
+		{
+			name: "template with CR",
+			src:  wtf8.String("`" + strings.Repeat("\r", big) + "`;"),
+		},
+		{
+			name: "template with CRLF",
+			src:  wtf8.String("`" + strings.Repeat("a\r\n", big/3) + "`;"),
+		},
+		{
+			name: "regexp",
+			src:  wtf8.String("/" + strings.Repeat("a", big) + "/g;"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var polls int
+			if _, err := parser.ParseScript(tc.src, parser.Options{
+				Poll: func() {
+					polls++
+				},
+			}); err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			if polls < 3 {
+				t.Errorf("ParseScript polled %d times, want >= 3", polls)
+			}
+		})
+	}
+
+	t.Run("ParseFunction polls", func(t *testing.T) {
+		body := wtf8.String("return `" + strings.Repeat("\r\n", big/2) + "`;")
+		var polls int
+		if _, err := parser.ParseFunction("", body, parser.NormalFunction, parser.Options{
+			Poll: func() {
+				polls++
+			},
+		}); err != nil {
+			t.Fatalf("ParseFunction: %v", err)
+		}
+		if polls < 3 {
+			t.Errorf("ParseFunction polled %d times, want >= 3", polls)
+		}
+	})
+
+	t.Run("fail polls before returning syntax error", func(t *testing.T) {
+		type stop struct{}
+		var stopped bool
+		func() {
+			defer func() {
+				if _, ok := recover().(stop); ok {
+					stopped = true
+				}
+			}()
+			_, _ = parser.ParseScript(wtf8.String("function("), parser.Options{
+				Poll: func() {
+					panic(stop{})
+				},
+			})
+		}()
+		if !stopped {
+			t.Errorf("ParseScript returned syntax error instead of propagating poll panic")
+		}
+	})
+}
