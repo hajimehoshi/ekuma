@@ -15,10 +15,11 @@ import (
 )
 
 // The scripts map a time value to a result. localTimeSrc reads the UTC components of its
-// argument as a local date and time. Both truncate offsets to whole minutes as Ekuma's offsets
-// are, which differs from the host only for local mean time.
+// argument as a local date and time. It truncates the offset to whole minutes, as V8's
+// getTimezoneOffset, which Ekuma's offsets come from on the host, does for local mean time
+// while its Date constructor applies the seconds.
 const (
-	timezoneOffsetSrc = `function (t) { return Math.trunc(new Date(t).getTimezoneOffset()); }`
+	timezoneOffsetSrc = `function (t) { return new Date(t).getTimezoneOffset(); }`
 	localTimeSrc      = `function (t) {
 	var d = new Date(t);
 	var u = new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes()).getTime();

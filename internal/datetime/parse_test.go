@@ -26,7 +26,12 @@ func TestParseFormattedRoundTrip(t *testing.T) {
 		}
 		for _, tv := range values {
 			offset, name := zone.Offset(tv)
-			for _, s := range []string{datetime.UTCString(tv), datetime.String(tv, offset, name)} {
+			strs := []string{datetime.UTCString(tv)}
+			// The string of a local time shows the offset in whole minutes.
+			if math.Mod(offset, 60000) == 0 {
+				strs = append(strs, datetime.String(tv, offset, name))
+			}
+			for _, s := range strs {
 				if got := datetime.Parse(s, zone); got != tv {
 					t.Errorf("%s: Parse(%q) = %v, want %v", loc, s, got, tv)
 				}

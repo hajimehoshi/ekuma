@@ -181,6 +181,38 @@ func TestTimeZoneName(t *testing.T) {
 	}
 }
 
+// TestTimeZoneLocalMeanTime checks that Date keeps the seconds of an offset of local mean time
+// in a named zone, as Temporal does, and whole minutes in a zone without an identifier, whose
+// identifier Temporal takes from the offset in minutes.
+func TestTimeZoneLocalMeanTime(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skipf("no time zone database: %v", err)
+	}
+	const src = `var ms = Date.UTC(1800, 0, 1);
+		[new Date(ms).getTimezoneOffset(), new Date(1800, 0, 1) - ms, new Date(ms).toString().slice(25, 33),
+			Temporal.Instant.fromEpochMilliseconds(ms).toZonedDateTimeISO(Temporal.Now.timeZoneId()).offset].join()`
+	for _, tc := range []struct {
+		loc  *time.Location
+		want string
+	}{
+		{
+			loc:  loc,
+			want: "296.03333333333336,17762000,GMT-0456,-04:56:02",
+		},
+		{
+			loc:  time.FixedZone("CUSTOM", -(4*3600 + 56*60 + 2)),
+			want: "296,17760000,GMT-0456,-04:56",
+		},
+	} {
+		var vm ekuma.VM
+		vm.SetTimeZone(tc.loc)
+		if got := run(t, &vm, src); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.loc, got, tc.want)
+		}
+	}
+}
+
 // TestClock checks that Date and Temporal read the current time from the clock, the time
 // value rounded down, and both clamped to the range of Date.
 func TestClock(t *testing.T) {

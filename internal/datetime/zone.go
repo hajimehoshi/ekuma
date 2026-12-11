@@ -10,8 +10,8 @@ import (
 
 // TimeZone is the time zone of local time.
 type TimeZone interface {
-	// Offset returns the offset from UTC in milliseconds at the finite time value t,
-	// a whole number of minutes, and the abbreviation of the zone, which may be empty.
+	// Offset returns the offset from UTC in milliseconds at the finite time value t and the
+	// abbreviation of the zone, which may be empty.
 	Offset(t float64) (offset float64, name string)
 }
 
@@ -22,20 +22,31 @@ const maxSeconds = 1e13
 // locationZone is a [TimeZone] from the time package.
 type locationZone struct {
 	loc *time.Location
+
+	// wholeMinutes reports whether the offsets are truncated to whole minutes.
+	wholeMinutes bool
 }
 
 // LocationZone returns the [TimeZone] of loc.
 func LocationZone(loc *time.Location) TimeZone {
-	return locationZone{loc: loc}
+	z := locationZone{
+		loc: loc,
+	}
+	// A zone without an identifier of the IANA time zone database stands for the offset time
+	// zone of SystemTimeZoneIdentifier, whose offsets are whole minutes.
+	_, _, _, ok := LoadZone(ZoneName(z))
+	z.wholeMinutes = !ok
+	return z
 }
 
 func (z locationZone) Offset(t float64) (float64, string) {
 	sec := math.Floor(t / msPerSecond)
 	sec = math.Max(-maxSeconds, math.Min(maxSeconds, sec))
 	name, off := time.Unix(int64(sec), 0).In(z.loc).Zone()
-	// The offsets of local mean time have seconds, which the offset in String cannot show.
-	// Whole minutes keep String and Parse inverse to each other.
-	return float64(off/60) * msPerMinute, name
+	if z.wholeMinutes {
+		off = off / 60 * 60
+	}
+	return float64(off) * msPerSecond, name
 }
 
 // LocalTime implements LocalTime with tz as the system time zone.

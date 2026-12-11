@@ -11,5 +11,8 @@ import (
 
 // Local returns the time zone of [time.Local].
 func Local() TimeZone {
-	return LocationZone(time.Local)
+	// The time package loads the local time zone from the time zone database.
+	return locationZone{
+		loc: time.Local,
+	}
 }

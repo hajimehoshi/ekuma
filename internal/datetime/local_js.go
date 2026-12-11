@@ -22,5 +22,5 @@ func (jsZone) Offset(t float64) (float64, string) {
 	t = math.Max(-maxTime, math.Min(maxTime, t))
 	m := jsDate.New(t).Call("getTimezoneOffset").Float()
 	// getTimezoneOffset is positive west of UTC, and may have a fraction for local mean time.
-	return -math.Trunc(m)*msPerMinute + 0, ""
+	return -m*msPerMinute + 0, ""
 }
