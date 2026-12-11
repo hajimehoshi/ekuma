@@ -137,7 +137,9 @@ func TestPollBudgetWatchdog(t *testing.T) {
 				wide[i] = i
 			}
 			polls, maxGap := ekuma.MeasureVMPoll(vm, 0, func() {
-				_ = vm.ValueOf(wide)
+				if err := vm.Global().Set(ctx, "wide", wide); err != nil {
+					t.Errorf("Set: %v", err)
+				}
 			})
 			if polls < 2 {
 				t.Errorf("polls = %d, want >= 2", polls)
@@ -154,7 +156,9 @@ func TestPollBudgetWatchdog(t *testing.T) {
 				m["k"+strconv.Itoa(i)] = i
 			}
 			polls, maxGap := ekuma.MeasureVMPoll(vm, 0, func() {
-				_ = vm.ValueOf(m)
+				if err := vm.Global().Set(ctx, "wide", m); err != nil {
+					t.Errorf("Set: %v", err)
+				}
 			})
 			if polls < 1 {
 				t.Errorf("polls = %d, want >= 1", polls)

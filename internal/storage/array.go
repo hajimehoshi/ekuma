@@ -43,6 +43,11 @@ func (r *RealmPart) NewArray(elems []Value) *Object {
 	return NewArray(r.shapes.array, elems)
 }
 
+// NewArrayUnpolled returns a new array with the given elements without polling for interruptions.
+func (r *RealmPart) NewArrayUnpolled(elems []Value) *Object {
+	return NewArray(r.shapes.array, elems)
+}
+
 func (r *RealmPart) newPackedFromValues(elems []Value) *Object {
 	p := &r.Poller
 	if len(elems) >= packedIntThreshold {
