@@ -4,7 +4,6 @@
 package json
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
@@ -465,7 +464,7 @@ func (w *writer) serializeObject(o *storage.Object) {
 		valEnd := len(w.buf)
 		w.appendObjectKey(k, depth, empty)
 		w.checkLength()
-		rotateBytes(w.buf[mark:], valEnd-mark)
+		w.rotateTail(mark, valEnd)
 		empty = false
 	}
 	clear(w.keys[base:end])
@@ -491,8 +490,10 @@ func (w *writer) appendObjectKey(k storage.PropKey, depth int, first bool) {
 	}
 }
 
-// rotateBytes moves b[k:] before b[:k] in place.
-func rotateBytes(b []byte, k int) {
+// rotateTail moves w.buf[valEnd:] before w.buf[mark:valEnd] in place.
+func (w *writer) rotateTail(mark, valEnd int) {
+	b := w.buf[mark:]
+	k := valEnd - mark
 	if k <= 0 || k >= len(b) {
 		return
 	}
@@ -501,16 +502,59 @@ func rotateBytes(b []byte, k int) {
 	switch {
 	case tail <= len(tmp):
 		copy(tmp[:tail], b[k:])
-		copy(b[tail:], b[:k])
+		if k <= storage.PollChunk {
+			copy(b[tail:], b[:k])
+		} else {
+			for rem := k; rem > 0; {
+				if rem < k {
+					w.cx.Poll()
+				}
+				chunk := min(rem, storage.PollChunk)
+				off := rem - chunk
+				copy(b[tail+off:tail+rem], b[off:rem])
+				rem = off
+			}
+		}
 		copy(b[:tail], tmp[:tail])
 	case k <= len(tmp):
 		copy(tmp[:k], b[:k])
-		copy(b, b[k:])
+		if tail <= storage.PollChunk {
+			copy(b, b[k:])
+		} else {
+			for off := 0; off < tail; off += storage.PollChunk {
+				if off > 0 {
+					w.cx.Poll()
+				}
+				end := min(off+storage.PollChunk, tail)
+				copy(b[off:end], b[k+off:k+end])
+			}
+		}
 		copy(b[tail:], tmp[:k])
 	default:
-		slices.Reverse(b[:k])
-		slices.Reverse(b[k:])
-		slices.Reverse(b)
+		w.reverseBytes(b[:k])
+		if len(b) > storage.PollChunk {
+			w.cx.Poll()
+		}
+		w.reverseBytes(b[k:])
+		if len(b) > storage.PollChunk {
+			w.cx.Poll()
+		}
+		w.reverseBytes(b)
+	}
+}
+
+// reverseBytes reverses b in place, polling on large slices.
+func (w *writer) reverseBytes(b []byte) {
+	const chunk = storage.PollChunk / 2
+	half := len(b) / 2
+	for i, j := 0, len(b)-1; i < half; {
+		if i > 0 {
+			w.cx.Poll()
+		}
+		end := min(i+chunk, half)
+		for ; i < end; i, j = i+1, j-1 {
+			b[i], b[j] = b[j], b[i]
+		}
 	}
 }
 

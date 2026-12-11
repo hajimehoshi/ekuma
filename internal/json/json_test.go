@@ -822,3 +822,55 @@ func TestStringifyObjectValueBeforeKey(t *testing.T) {
 		}
 	})
 }
+
+func TestStringifyRotateTailLarge(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	var s json.Stringifier
+
+	const bigLen = storage.PollChunk + 1024
+	bigStr := strings.Repeat("a", bigLen)
+	medKey := strings.Repeat("k", 512)
+
+	makeWrappedString := func(text string) storage.Value {
+		inner := cx.NewOrdinaryObject()
+		cx.Define(inner, cx.Intern("v"), cx.NewString(wtf8.FromValidUTF8(text)), storage.FlagsData)
+		return storage.ObjectValue(inner)
+	}
+
+	cases := []struct {
+		name string
+		key  string
+		val  storage.Value
+		want string
+	}{
+		{
+			name: "smallKeyLargeValue",
+			key:  "k",
+			val:  makeWrappedString(bigStr),
+			want: `{"k":{"v":"` + bigStr + `"}}`,
+		},
+		{
+			name: "largeKeySmallValue",
+			key:  bigStr,
+			val:  storage.ObjectValue(cx.NewOrdinaryObject()),
+			want: `{"` + bigStr + `":{}}`,
+		},
+		{
+			name: "largeKeyLargeValue",
+			key:  medKey,
+			val:  makeWrappedString(bigStr),
+			want: `{"` + medKey + `":{"v":"` + bigStr + `"}}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			o := cx.NewOrdinaryObject()
+			cx.Define(o, cx.Intern(wtf8.FromValidUTF8(tc.key)), tc.val, storage.FlagsData)
+			got := s.Stringify(cx, storage.ObjectValue(o), storage.Undefined, storage.Undefined)
+			if string(got.Str()) != tc.want {
+				t.Errorf("len(got) = %d, len(want) = %d", len(got.Str()), len(tc.want))
+			}
+		})
+	}
+}
