@@ -3485,3 +3485,85 @@ func TestModuleEvaluateReentrantCycle(t *testing.T) {
 		}
 	})
 }
+
+func TestCrossRealmAsyncModuleDetachedDepRealm(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	rDep := vm.NewRealm()
+	ekuma.InstallGlobalProxy(rDep, ekuma.Undefined, nil, false)
+	rImp := vm.NewRealm()
+	ekuma.InstallGlobalProxy(rImp, ekuma.Undefined, nil, false)
+
+	depP, depRes := rDep.NewPromise()
+	if err := rDep.Global().Set(ctx, "depPromise", depP); err != nil {
+		t.Fatal(err)
+	}
+	impP, impRes := rImp.NewPromise()
+	if err := rImp.Global().Set(ctx, "impPromise", impP); err != nil {
+		t.Fatal(err)
+	}
+
+	var enteredImpRealm bool
+	if err := rImp.Global().Set(ctx, "detachDep", rImp.FuncOf("detachDep", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		ekuma.DetachGlobalProxy(rDep)
+		return nil, nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := rImp.Global().Set(ctx, "checkRealm", rImp.FuncOf("checkRealm", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		enteredImpRealm = ekuma.IsEnteredRealm(rImp)
+		return nil, nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	depMod, err := rDep.ParseModule(ctx, "dep.mjs", `await depPromise; export const x = 42;`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	impMod, err := rImp.ParseModule(ctx, "imp.mjs", `
+		import { x } from "dep.mjs";
+		detachDep();
+		await impPromise;
+		checkRealm();
+		globalThis.result = x;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+		if req.Specifier == "dep.mjs" {
+			return depMod, nil
+		}
+		return nil, nil
+	})
+
+	evalP, err := impMod.Evaluate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := evalP.PromiseState(); state != ekuma.PromisePending {
+		t.Fatalf("initial evalP state = %v, want PromisePending", state)
+	}
+
+	if err := depRes.Resolve(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := impRes.Resolve(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if state, _ := evalP.PromiseState(); state != ekuma.PromiseFulfilled {
+		t.Errorf("evalP state after detaching dep realm = %v, want PromiseFulfilled", state)
+	}
+	if !enteredImpRealm {
+		t.Error("imp.mjs did not run with rImp as entered realm")
+	}
+	if res, err := rImp.Global().Get(ctx, "result"); err != nil {
+		t.Fatal(err)
+	} else if res.Int() != 42 {
+		t.Errorf("rImp.globalThis.result = %v, want 42", res)
+	}
+}
