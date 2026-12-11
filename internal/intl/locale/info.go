@@ -64,30 +64,53 @@ func RegionOfSubdivision(v string) (string, bool) {
 	return canonicalizeLanguageID(LanguageID{Language: "und", Region: reg}, nil).Region, true
 }
 
-// EffectiveRegion implements RegionPreference of ECMA-402 for t, which is in canonical form,
-// returning the region whose regional preferences apply to t.
-func (t Tag) EffectiveRegion() string {
+// RegionPreference implements RegionPreference of ECMA-402 for t, which is in canonical form. It
+// returns the region of t and the region that its keyword "rg" overrides it with, which is empty
+// when t has none.
+func (t Tag) RegionPreference() (region, override string) {
 	if v, ok := t.Keyword("rg"); ok {
 		if r, ok := RegionOfSubdivision(v); ok {
-			return r
+			override = r
 		}
 	}
 	if t.Region != "" {
-		return t.Region
+		return t.Region, override
 	}
 	if v, ok := t.Keyword("sd"); ok {
 		if r, ok := RegionOfSubdivision(v); ok {
-			return r
+			return r, override
 		}
 	}
 	if max, ok := AddLikelySubtags(t.LanguageID); ok && max.Region != "" {
-		return max.Region
+		return max.Region, override
 	}
-	return "001"
+	return "001", override
 }
 
-// regionData returns the value of m for region, or for the world when m has none.
-func regionData(m cldr.Map, region string) string {
+// EffectiveRegion returns the region whose regional preferences apply to t, which is in
+// canonical form: the region override of [Tag.RegionPreference] if any, or else the region.
+func (t Tag) EffectiveRegion() string {
+	region, override := t.RegionPreference()
+	if override != "" {
+		return override
+	}
+	return region
+}
+
+// regionData returns the value of m for the regional preferences of the region region with the
+// region override override, which may be empty. A region without a value of its own takes that
+// of the world when the world contains it, and an override that the world does not contain
+// gives way to the region.
+func regionData(m cldr.Map, region, override string) string {
+	if override != "" {
+		if v, ok := m.Lookup(override); ok {
+			return v
+		}
+		if !localetag.IsUncontainedRegion(override) {
+			v, _ := m.Lookup("001")
+			return v
+		}
+	}
 	if v, ok := m.Lookup(region); ok {
 		return v
 	}
@@ -95,14 +118,26 @@ func regionData(m cldr.Map, region string) string {
 	return v
 }
 
+// preferredCalendar returns the calendar identifier in canonical form for the calendar c of a
+// CLDR calendar preference.
+func preferredCalendar(c string) string {
+	c = canonicalValue("ca", c)
+	if c == "islamic" {
+		return "islamic-civil"
+	}
+	return c
+}
+
 // CalendarsOf implements CalendarsOfLocale of ECMA-402 for t, which is in canonical form.
 func CalendarsOf(t Tag) []string {
 	if v, ok := t.Keyword("ca"); ok {
 		return []string{v}
 	}
+	region, override := t.RegionPreference()
 	var cals []string
-	for c := range strings.FieldsSeq(regionData(cldr.CalendarPreferences, t.EffectiveRegion())) {
-		if _, ok := slices.BinarySearch(Calendars, c); ok {
+	for c := range strings.FieldsSeq(regionData(cldr.CalendarPreferences, region, override)) {
+		c = preferredCalendar(c)
+		if _, ok := slices.BinarySearch(Calendars, c); ok && !slices.Contains(cals, c) {
 			cals = append(cals, c)
 		}
 	}
@@ -202,16 +237,14 @@ func HourCyclesOf(t Tag) []string {
 	if v, ok := t.Keyword("hc"); ok {
 		return []string{v}
 	}
-	lang := t.Language
-	r := t.EffectiveRegion()
-	if lang == "" || lang == "und" {
-		if max, ok := AddLikelySubtags(t.LanguageID); ok {
-			lang = max.Language
-		}
+	region, override := t.RegionPreference()
+	var h string
+	var ok bool
+	if override != "" {
+		h, ok = preferredHours(t.Language, override)
 	}
-	h, ok := cldr.PreferredHours.Lookup(lang + "-" + r)
 	if !ok {
-		h, ok = cldr.PreferredHours.Lookup(r)
+		h, ok = preferredHours(t.Language, region)
 	}
 	if !ok {
 		h, _ = cldr.PreferredHours.Lookup("001")
@@ -225,6 +258,14 @@ func HourCyclesOf(t Tag) []string {
 		return []string{"h24"}
 	}
 	return []string{"h23"}
+}
+
+// preferredHours returns the preferred hour symbol of the language lang in the region r.
+func preferredHours(lang, r string) (string, bool) {
+	if h, ok := cldr.PreferredHours.Lookup(lang + "-" + r); ok {
+		return h, true
+	}
+	return cldr.PreferredHours.Lookup(r)
 }
 
 // NumberingSystemOf returns the default numbering system of the CLDR locale l.
@@ -287,31 +328,31 @@ func Weekday(s string) int {
 	return slices.Index(weekdays, s) + 1
 }
 
-func firstDayOfWeek(t Tag, region string) int {
+func firstDayOfWeek(t Tag, region, override string) int {
 	if v, ok := t.Keyword("fw"); ok {
 		if d := Weekday(v); d > 0 {
 			return d
 		}
 	}
-	return Weekday(regionData(cldr.FirstDays, region))
+	return Weekday(regionData(cldr.FirstDays, region, override))
 }
 
 // WeekRules returns the first weekday (1 for Monday) and the minimum number of days
 // in the first week of the year.
 func WeekRules(t Tag) (firstDay, minDays int) {
-	region := t.EffectiveRegion()
-	days := regionData(cldr.MinDays, region)
-	return firstDayOfWeek(t, region), int(days[0] - '0')
+	region, override := t.RegionPreference()
+	days := regionData(cldr.MinDays, region, override)
+	return firstDayOfWeek(t, region, override), int(days[0] - '0')
 }
 
 // WeekInfoOf implements WeekInfoOfLocale of ECMA-402 for t, which is in canonical form. It
 // returns the first day of the week and the days of the weekend, sorted, numbered from 1 for
 // Monday to 7 for Sunday.
 func WeekInfoOf(t Tag) (firstDay int, weekend []int) {
-	region := t.EffectiveRegion()
-	firstDay = firstDayOfWeek(t, region)
-	start := Weekday(regionData(cldr.WeekendStarts, region))
-	end := Weekday(regionData(cldr.WeekendEnds, region))
+	region, override := t.RegionPreference()
+	firstDay = firstDayOfWeek(t, region, override)
+	start := Weekday(regionData(cldr.WeekendStarts, region, override))
+	end := Weekday(regionData(cldr.WeekendEnds, region, override))
 	for d := start; ; d = d%7 + 1 {
 		weekend = append(weekend, d)
 		if d == end || len(weekend) == 7 {

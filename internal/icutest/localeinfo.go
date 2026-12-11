@@ -111,11 +111,18 @@ func checkCalendarPreferences(f *formatFixture, prefs, mapping resource) {
 	for _, entry := range prefs.children {
 		var names []string
 		for _, name := range entry.values {
-			if !calendarAvailable(name) {
-				f.excluded["regional preference for an observational Islamic calendar"]++
+			if name == "islamic-rgsa" {
+				f.excluded["regional preference for the Saudi observational Islamic calendar"]++
 				continue
 			}
-			names = append(names, unicodeType(f, mapping, name))
+			// The observational Islamic calendar stands for the civil one.
+			name = unicodeType(f, mapping, name)
+			if name == "islamic" {
+				name = "islamic-civil"
+			}
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
 		}
 		want := strings.Join(names, " ")
 		f.check(entry.line, "getCalendars", fn, want, "und-"+entry.name)

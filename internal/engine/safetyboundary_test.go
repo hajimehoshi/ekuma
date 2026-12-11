@@ -1391,6 +1391,7 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"intl/locale.localeFromConfig":                  "trims host config locale string",
 	"intl/locale.RegionOfSubdivision":               "uppercases 2-3 char subdivision prefix",
 	"intl/locale.collationsOf":                      "sorts small CLDR collation list (<= 16 items)",
+	"intl/locale.CalendarsOf":                       "slices.Contains over small CLDR calendar preference list",
 	"intl/locale.Collations":                        "clones small CLDR collation list",
 	"intl/locale.WeekInfoOf":                        "sorts <= 7 weekday entries",
 	"intl/locale.TimeZones":                         "clones fixed IANA time zone list",

@@ -23,7 +23,7 @@ var directRegionReads = map[string]string{
 	"intl/locale.replaceAliases":            "looks up territory aliases on region subtag",
 	"intl/locale.replacementRegion":         "selects likely region replacement for territory alias",
 	"intl/locale.RegionOfSubdivision":       "returns canonicalized region from subdivision subtag",
-	"intl/locale.Tag.EffectiveRegion":       "implements RegionPreference",
+	"intl/locale.Tag.RegionPreference":      "implements RegionPreference",
 	"intl/locale.TimeZonesOf":               "ECMA-402 TimeZonesOfLocale checks explicit region subtag",
 	"intl/locale.AddLikelySubtags":          "expands likely subtags",
 	"intl/locale.lookupLikelySubtags":       "fills missing region subtag from likely subtags",
