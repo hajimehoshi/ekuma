@@ -4,6 +4,7 @@
 package json
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
@@ -435,23 +436,37 @@ func (w *writer) serializeObject(o *storage.Object) {
 		}
 		k := w.keys[i]
 		v := cx.GetVCached(storage.ObjectValue(o), k, cacheAt(&w.getCaches, i))
-		mark := len(w.buf)
-		if !empty {
-			w.buf = append(w.buf, ',')
-		}
-		if w.gap != "" {
-			w.newline(depth)
-		}
-		w.appendQuote(cx.KeyString(k))
-		w.buf = append(w.buf, ':')
-		if w.gap != "" {
-			w.buf = append(w.buf, ' ')
-		}
-		if w.serialize(o, k, v) {
+		if w.replacer == nil && !v.IsObject() && !v.IsBigInt() {
+			if v.IsUndefined() || v.IsSymbol() {
+				continue
+			}
+			w.appendObjectKey(k, depth, empty)
+			switch {
+			case v.IsNull():
+				w.buf = append(w.buf, "null"...)
+			case v.IsBool():
+				if storage.ToBoolean(v) {
+					w.buf = append(w.buf, "true"...)
+				} else {
+					w.buf = append(w.buf, "false"...)
+				}
+			case v.IsString():
+				w.appendString(v)
+			case v.IsNumber():
+				w.appendNumber(v.Number())
+			}
 			empty = false
-		} else {
-			w.buf = w.buf[:mark]
+			continue
 		}
+		mark := len(w.buf)
+		if !w.serialize(o, k, v) {
+			continue
+		}
+		valEnd := len(w.buf)
+		w.appendObjectKey(k, depth, empty)
+		w.checkLength()
+		rotateBytes(w.buf[mark:], valEnd-mark)
+		empty = false
 	}
 	clear(w.keys[base:end])
 	w.keys = w.keys[:base]
@@ -459,6 +474,44 @@ func (w *writer) serializeObject(o *storage.Object) {
 		w.newline(depth - 1)
 	}
 	w.buf = append(w.buf, '}')
+}
+
+// appendObjectKey appends the separator, indentation, quoted key, and colon for an object member.
+func (w *writer) appendObjectKey(k storage.PropKey, depth int, first bool) {
+	if !first {
+		w.buf = append(w.buf, ',')
+	}
+	if w.gap != "" {
+		w.newline(depth)
+	}
+	w.appendQuote(w.cx.KeyString(k))
+	w.buf = append(w.buf, ':')
+	if w.gap != "" {
+		w.buf = append(w.buf, ' ')
+	}
+}
+
+// rotateBytes moves b[k:] before b[:k] in place.
+func rotateBytes(b []byte, k int) {
+	if k <= 0 || k >= len(b) {
+		return
+	}
+	tail := len(b) - k
+	var tmp [256]byte
+	switch {
+	case tail <= len(tmp):
+		copy(tmp[:tail], b[k:])
+		copy(b[tail:], b[:k])
+		copy(b[:tail], tmp[:tail])
+	case k <= len(tmp):
+		copy(tmp[:k], b[:k])
+		copy(b, b[k:])
+		copy(b[tail:], tmp[:k])
+	default:
+		slices.Reverse(b[:k])
+		slices.Reverse(b[k:])
+		slices.Reverse(b)
+	}
 }
 
 // serializeArray implements SerializeJSONArray. o is on the stack.

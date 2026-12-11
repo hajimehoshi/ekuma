@@ -7,10 +7,12 @@ import (
 	"errors"
 	"math"
 	"math/big"
+	"runtime"
 	"strings"
 	"testing"
 	"unsafe"
 
+	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/json"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -701,4 +703,122 @@ func TestParseValueStringBacking(t *testing.T) {
 	if got, want := gotEscaped.StringLength(), 101; got != want {
 		t.Errorf("ParseValue on escaped non-ASCII string length = %d, want %d", got, want)
 	}
+}
+
+func TestStringifyObjectValueBeforeKey(t *testing.T) {
+	t.Run("formatting_and_rotation", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		var s json.Stringifier
+		longKey := strings.Repeat("k", 300)
+		longVal := strings.Repeat("v", 300)
+		o := cx.NewOrdinaryObject()
+		cx.Define(o, cx.Intern("u"), storage.Undefined, storage.FlagsData)
+		cx.Define(o, cx.Intern("a"), storage.Number(1), storage.FlagsData)
+		nested := cx.NewOrdinaryObject()
+		cx.Define(nested, cx.Intern("x"), cx.NewString(wtf8.String(longVal)), storage.FlagsData)
+		cx.Define(o, cx.Intern(wtf8.String(longKey)), storage.ObjectValue(nested), storage.FlagsData)
+		cx.Define(o, cx.Intern("b"), storage.True, storage.FlagsData)
+
+		got := s.Stringify(cx, storage.ObjectValue(o), storage.Undefined, cx.NewString("  "))
+		want := "{\n  \"a\": 1,\n  \"" + longKey + "\": {\n    \"x\": \"" + longVal + "\"\n  },\n  \"b\": true\n}"
+		if string(got.Str()) != want {
+			t.Errorf("Stringify = %q, want %q", got.Str(), want)
+		}
+	})
+
+	t.Run("oversized_key_omitted_or_value_throws_first", func(t *testing.T) {
+		if testing.Short() || runtime.GOOS == "js" {
+			t.Skip("allocates a large key near MaxStringLength/6")
+		}
+		t.Cleanup(runtime.GC)
+
+		cx, _ := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		var s json.Stringifier
+		keyText := wtf8.String(strings.Repeat("\x00", storage.MaxStringLength/6+1))
+		key := cx.Intern(keyText)
+
+		// Omitted values (undefined, symbol, callable) must skip quoting key.
+		omittedVals := []struct {
+			name string
+			val  storage.Value
+		}{
+			{
+				name: "undefined",
+				val:  storage.Undefined,
+			},
+			{
+				name: "symbol",
+				val:  storage.ObjectValue(cx.NewSymbol("s", true)),
+			},
+			{
+				name: "function",
+				val: cx.NewFunction("f", func(*engine.ExecutionContext, storage.Value, []storage.Value) storage.Value {
+					return storage.Undefined
+				}),
+			},
+		}
+		for _, tc := range omittedVals {
+			o := cx.NewOrdinaryObject()
+			cx.Define(o, key, tc.val, storage.FlagsData)
+			got := s.Stringify(cx, storage.ObjectValue(o), storage.Undefined, storage.Undefined)
+			if string(got.Str()) != "{}" {
+				t.Errorf("%s: got %q, want \"{}\"", tc.name, got.Str())
+			}
+		}
+
+		stringifyErrName := func(o *storage.Object) string {
+			t.Helper()
+			fn := cx.NewFunction("run", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+				return s.Stringify(cx, storage.ObjectValue(o), storage.Undefined, storage.Undefined)
+			})
+			cx.Run(func() {
+				cx.Set(cx.Global(), cx.KeyOfString("runStringify"), fn)
+			})
+			sc, err := cx.ParseScript("catch.js", wtf8.String(`
+				(() => {
+					try {
+						runStringify();
+						return "";
+					} catch (e) {
+						return e.name;
+					}
+				})();
+			`), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, _, err := sc.ScriptEvaluation()
+			if err != nil {
+				t.Fatalf("ScriptEvaluation: %v", err)
+			}
+			return string(v.Str())
+		}
+
+		// BigInt value must throw TypeError before key quoting throws RangeError.
+		oBig := cx.NewOrdinaryObject()
+		cx.Define(oBig, key, cx.NewBigInt(big.NewInt(1)), storage.FlagsData)
+		if name := stringifyErrName(oBig); name != "TypeError" {
+			t.Errorf("BigInt error name = %q, want \"TypeError\"", name)
+		}
+
+		// Throwing toJSON must throw its own error before key quoting throws RangeError.
+		oToJSON := cx.NewOrdinaryObject()
+		inner := cx.NewOrdinaryObject()
+		cx.Define(inner, cx.Intern("toJSON"), cx.NewFunction("toJSON", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+			cx.ThrowTypeError("boom")
+			return storage.Undefined
+		}), storage.FlagsData)
+		cx.Define(oToJSON, key, storage.ObjectValue(inner), storage.FlagsData)
+		if name := stringifyErrName(oToJSON); name != "TypeError" {
+			t.Errorf("toJSON error name = %q, want \"TypeError\"", name)
+		}
+
+		// A serializable value with the oversized key still throws RangeError.
+		oNum := cx.NewOrdinaryObject()
+		cx.Define(oNum, key, storage.Number(1), storage.FlagsData)
+		if name := stringifyErrName(oNum); name != "RangeError" {
+			t.Errorf("oversized key error name = %q, want \"RangeError\"", name)
+		}
+	})
 }
