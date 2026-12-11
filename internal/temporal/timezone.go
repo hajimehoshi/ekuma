@@ -79,7 +79,20 @@ func SystemTimeZone(tz datetime.TimeZone) (TimeZone, bool) {
 		return OffsetTimeZone(offset), true
 	}
 	// Use the platform's rules for the host zone's identifier.
-	return GetAvailableNamedTimeZone(name)
+	z, ok := GetAvailableNamedTimeZone(name)
+	if !ok {
+		return TimeZone{}, false
+	}
+	if z.primary == "" || strings.EqualFold(z.primary, "UTC") {
+		return UTC, true
+	}
+	if z.id != z.primary {
+		if p, ok := GetAvailableNamedTimeZone(z.primary); ok {
+			return p, true
+		}
+		z.id = z.primary
+	}
+	return z, true
 }
 
 // SystemOffsetTimeZone returns the time zone of the host tz that has no usable identifier: the

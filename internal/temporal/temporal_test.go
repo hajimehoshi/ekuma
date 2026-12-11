@@ -660,6 +660,64 @@ func TestSystemOffsetTimeZone(t *testing.T) {
 	}
 }
 
+func TestSystemTimeZoneNormalizesLinks(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		wantID  string
+		wantUTC bool
+	}{
+		{
+			name:   "US/Eastern",
+			wantID: "America/New_York",
+		},
+		{
+			name:   "Japan",
+			wantID: "Asia/Tokyo",
+		},
+		{
+			name:   "Asia/Calcutta",
+			wantID: "Asia/Kolkata",
+		},
+		{
+			name:    "Zulu",
+			wantID:  "UTC",
+			wantUTC: true,
+		},
+		{
+			name:    "Universal",
+			wantID:  "UTC",
+			wantUTC: true,
+		},
+		{
+			name:    "GMT0",
+			wantID:  "UTC",
+			wantUTC: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loc, err := time.LoadLocation(tc.name)
+			if err != nil {
+				t.Skipf("time.LoadLocation(%q): %v", tc.name, err)
+			}
+			got, ok := temporal.SystemTimeZone(datetime.LocationZone(loc))
+			if !ok {
+				t.Fatalf("SystemTimeZone(%q) returned ok=false", tc.name)
+			}
+			if got.ID() != tc.wantID {
+				t.Errorf("SystemTimeZone(%q).ID() = %q, want %q", tc.name, got.ID(), tc.wantID)
+			}
+			if tc.wantUTC && got != temporal.UTC {
+				t.Errorf("SystemTimeZone(%q) = %+v, want temporal.UTC", tc.name, got)
+			}
+		})
+	}
+
+	// Explicit named time zone lookup must preserve the caller-supplied link identifier.
+	if z, ok := temporal.GetAvailableNamedTimeZone("Japan"); !ok || z.ID() != "Japan" {
+		t.Errorf("GetAvailableNamedTimeZone(%q) = (%q, %v), want (%q, true)", "Japan", z.ID(), ok, "Japan")
+	}
+}
+
 func BenchmarkUnitFromString(b *testing.B) {
 	for _, s := range []string{"nanosecond", "nanoseconds", "auto", "invalid"} {
 		b.Run(s, func(b *testing.B) {
