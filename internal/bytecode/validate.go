@@ -249,6 +249,9 @@ func (v *validator) instr(pc int, in Instr) error {
 		if x.FuseNext || x.FuseCompound {
 			return v.errorf(pc, ErrSequence, "extra word has a fusion hint")
 		}
+		if x.Flags != 0 {
+			return v.errorf(pc, ErrValue, "extra word has flags %#x, not 0", uint8(x.Flags))
+		}
 		if x.C != 0 {
 			return v.errorf(pc, ErrValue, "x.c is %d, not 0", x.C)
 		}
@@ -407,6 +410,10 @@ func (v *validator) regs(pc int, in, x Instr, ops *Operands, r Regs) error {
 
 // special validates what is particular to the instruction in at pc.
 func (v *validator) special(pc int, in Instr) error {
+	const knownFlags = FlagAccumulate | FlagDiscard | FlagUnrollIncGetIndex
+	if in.Flags&^knownFlags != 0 {
+		return v.errorf(pc, ErrValue, "unknown instruction flags %#x", uint8(in.Flags&^knownFlags))
+	}
 	code := v.f.Code
 	if in.Accumulate() && (in.Op != OpAdd || in.A != in.B) {
 		return v.errorf(pc, ErrValue, "accumulation requires an OpAdd with a == b")

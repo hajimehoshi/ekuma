@@ -1091,6 +1091,60 @@ func TestMarkFusionsCompoundHazards(t *testing.T) {
 			t.Fatalf("invalid OpShrK with FlagDiscard: got %v, want ErrValue", err)
 		}
 	})
+
+	t.Run("UnknownInstrFlags", func(t *testing.T) {
+		f := &bytecode.Func{
+			Name:    "unknownFlags",
+			File:    "test.js",
+			NumRegs: 1,
+			Code: []bytecode.Instr{
+				{
+					Op:    bytecode.OpLoadUndef,
+					Flags: bytecode.InstrFlags(1 << 3),
+					A:     0,
+				},
+				{
+					Op: bytecode.OpReturn,
+					A:  0,
+				},
+			},
+		}
+		if err := f.Validate(); !errors.Is(err, bytecode.ErrValue) {
+			t.Errorf("unknown instruction flag bits: got %v, want ErrValue", err)
+		}
+	})
+
+	t.Run("ExtraWordFlags", func(t *testing.T) {
+		f := &bytecode.Func{
+			Name:    "extraFlags",
+			File:    "test.js",
+			NumRegs: 3,
+			Keys:    []wtf8.String{"k"},
+			ObjectLits: [][]int32{
+				{0},
+			},
+			Code: []bytecode.Instr{
+				{
+					Op: bytecode.OpNewObjectLit,
+					A:  0,
+					B:  0,
+					C:  1,
+				},
+				{
+					Op:    bytecode.OpExtra,
+					Flags: bytecode.FlagAccumulate,
+					A:     1,
+				},
+				{
+					Op: bytecode.OpReturn,
+					A:  0,
+				},
+			},
+		}
+		if err := f.Validate(); !errors.Is(err, bytecode.ErrValue) {
+			t.Errorf("non-zero OpExtra flags: got %v, want ErrValue", err)
+		}
+	})
 }
 
 func TestValidateRegisterRangeOverflow(t *testing.T) {
