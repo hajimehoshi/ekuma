@@ -1020,19 +1020,27 @@ func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage
 			q = int(AdvanceStringIndex(s, int64(q), unicodeMatching))
 			continue
 		}
-		out = append(out, qx.Substring(s, p, q))
+		var ok bool
+		if out, ok = storage.AppendValue(out, qx.Substring(s, p, q)); !ok {
+			return storage.Undefined, false
+		}
 		if uint32(len(out)) == lim {
 			return storage.ObjectValue(qx.NewArray(out)), true
 		}
 		p = end
 		for i := 1; i < len(caps)/2; i++ {
-			out = append(out, Capture(qx, s, caps, i))
+			if out, ok = storage.AppendValue(out, Capture(qx, s, caps, i)); !ok {
+				return storage.Undefined, false
+			}
 			if uint32(len(out)) == lim {
 				return storage.ObjectValue(qx.NewArray(out)), true
 			}
 		}
 		q = p
 	}
-	out = append(out, qx.Substring(s, p, size))
+	var ok bool
+	if out, ok = storage.AppendValue(out, qx.Substring(s, p, size)); !ok {
+		return storage.Undefined, false
+	}
 	return storage.ObjectValue(qx.NewArray(out)), true
 }

@@ -1209,21 +1209,29 @@ func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Valu
 			q = int(quiet.AdvanceStringIndex(s, int64(q), unicodeMatching))
 			continue
 		}
-		out = append(out, cx.Substring(s, p, q))
+		var ok bool
+		if out, ok = storage.AppendValue(out, cx.Substring(s, p, q)); !ok {
+			cx.ThrowRangeError("invalid array length")
+		}
 		if uint32(len(out)) == lim {
 			return storage.ObjectValue(cx.NewArray(out))
 		}
 		p = end
 		n := max(cx.LengthOfArrayLike(z.Object())-1, 0)
 		for i := int64(1); i <= n; i++ {
-			out = append(out, getAt(cx, z.Object(), i))
+			if out, ok = storage.AppendValue(out, getAt(cx, z.Object(), i)); !ok {
+				cx.ThrowRangeError("invalid array length")
+			}
 			if uint32(len(out)) == lim {
 				return storage.ObjectValue(cx.NewArray(out))
 			}
 		}
 		q = p
 	}
-	out = append(out, cx.Substring(s, p, size))
+	var ok bool
+	if out, ok = storage.AppendValue(out, cx.Substring(s, p, size)); !ok {
+		cx.ThrowRangeError("invalid array length")
+	}
 	return storage.ObjectValue(cx.NewArray(out))
 }
 

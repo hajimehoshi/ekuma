@@ -796,7 +796,11 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 		return storage.ObjectValue(cx.NewArray([]storage.Value{s}))
 	}
 	if sep.StringByteLength() == 0 {
-		n := int(min(uint64(s.StringLength()), uint64(limit)))
+		n64 := min(uint64(s.StringLength()), uint64(limit))
+		if n64 > uint64(storage.MaxValueSliceLen()) {
+			cx.ThrowRangeError("invalid array length")
+		}
+		n := int(n64)
 		out := make([]storage.Value, n)
 		for i := 0; i < n; i += storage.PollInterval {
 			if i > 0 {
@@ -810,15 +814,22 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 	if cx.IsWellFormed(sep) && cx.IsWellFormed(s) {
 		sStr, sepStr := s.Str(), sep.Str()
 		sepBytes := len(sepStr)
-		out := make([]storage.Value, 0, int(min(limit, 16)))
+		initCap := min(int64(limit), 16, storage.MaxValueSliceLen())
+		out := make([]storage.Value, 0, int(initCap))
 		var start int
 		for uint32(len(out)) < limit {
 			idx := xstrings.Index(sStr[start:], sepStr, cx.Poll)
 			if idx < 0 {
-				out = append(out, cx.SliceString(s, sStr[start:]))
+				var ok bool
+				if out, ok = storage.AppendValue(out, cx.SliceString(s, sStr[start:])); !ok {
+					cx.ThrowRangeError("invalid array length")
+				}
 				break
 			}
-			out = append(out, cx.SliceString(s, sStr[start:start+idx]))
+			var ok bool
+			if out, ok = storage.AppendValue(out, cx.SliceString(s, sStr[start:start+idx])); !ok {
+				cx.ThrowRangeError("invalid array length")
+			}
 			pacer.Steps(cx, idx+sepBytes)
 			start += idx + sepBytes
 		}
@@ -830,10 +841,16 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 	for uint32(len(out)) < limit {
 		pos := s.UnitIndexOf(sep, start, cx.Poll)
 		if pos < 0 {
-			out = append(out, cx.Substring(s, start, s.StringLength()))
+			var ok bool
+			if out, ok = storage.AppendValue(out, cx.Substring(s, start, s.StringLength())); !ok {
+				cx.ThrowRangeError("invalid array length")
+			}
 			break
 		}
-		out = append(out, cx.Substring(s, start, pos))
+		var ok bool
+		if out, ok = storage.AppendValue(out, cx.Substring(s, start, pos)); !ok {
+			cx.ThrowRangeError("invalid array length")
+		}
 		// The search read what precedes the separator.
 		pacer.Steps(cx, pos+sepLen-start)
 		start = pos + sepLen

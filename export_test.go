@@ -353,3 +353,9 @@ func MeasureParsePoll(limit uint64, fn func(ctx context.Context)) (pollCount, ma
 	fn(ctx)
 	return
 }
+
+// SetMaxValueSliceLenForTest overrides the maximum dense []storage.Value length and returns the
+// previous value.
+func SetMaxValueSliceLenForTest(n int64) int64 {
+	return storage.SetMaxValueSliceLen(n)
+}

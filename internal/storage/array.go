@@ -131,41 +131,94 @@ func (r *RealmPart) NewArrayBuilder(n int) ArrayBuilder {
 	return b
 }
 
-// Append adds v after the elements of b.
-func (b *ArrayBuilder) Append(v Value) {
+var maxDenseValueSliceLen = MaxDenseValueSliceLen
+
+// MaxValueSliceLen returns the active maximum length for dense []Value slices.
+func MaxValueSliceLen() int64 {
+	return maxDenseValueSliceLen
+}
+
+// SetMaxValueSliceLen overrides the active maximum length for dense []Value slices and returns the
+// previous value. It is intended for testing 32-bit slice length limits on 64-bit platforms.
+func SetMaxValueSliceLen(n int64) int64 {
+	prev := maxDenseValueSliceLen
+	maxDenseValueSliceLen = n
+	return prev
+}
+
+// AppendValue appends v to s without exceeding MaxValueSliceLen.
+// It reports false and leaves s unchanged when s is already at the limit.
+func AppendValue(s []Value, v Value) ([]Value, bool) {
+	if len(s) < cap(s) {
+		return append(s, v), true
+	}
+	return appendValueSlow(s, v)
+}
+
+//go:noinline
+func appendValueSlow(s []Value, v Value) ([]Value, bool) {
+	limit := maxDenseValueSliceLen
+	n := len(s)
+	if int64(n) >= limit {
+		return s, false
+	}
+	c := int64(cap(s))
+	var newCap int64
+	if c == 0 {
+		newCap = 8
+	} else if c < 256 {
+		newCap = c * 2
+	} else {
+		newCap = c + c/4
+	}
+	if newCap < int64(n)+1 {
+		newCap = int64(n) + 1
+	}
+	if newCap > limit {
+		newCap = limit
+	}
+	grown := make([]Value, n+1, int(newCap))
+	copy(grown, s)
+	grown[n] = v
+	return grown, true
+}
+
+// Append adds v after the elements of b. It reports false when growing boxed storage would exceed
+// MaxValueSliceLen.
+func (b *ArrayBuilder) Append(v Value) bool {
 	// vals has room only while it holds the elements.
 	if vals := b.vals; len(vals) < cap(vals) {
 		b.vals = append(vals, v)
-		return
+		return true
 	}
-	b.append(v)
+	return b.append(v)
 }
 
 // append is Append when vals has no room.
 //
 //go:noinline
-func (b *ArrayBuilder) append(v Value) {
+func (b *ArrayBuilder) append(v Value) bool {
 	// ints and nums have room only while they hold the elements.
 	if v.o == NumberObject {
 		if n := len(b.ints); n < cap(b.ints) {
 			if iv, ok := isInt32Val(v.n); ok {
 				b.ints = b.ints[:n+1]
 				b.ints[n] = iv
-				return
+				return true
 			}
 		} else if n := len(b.nums); n < cap(b.nums) {
 			b.nums = b.nums[:n+1]
 			b.nums[n] = v.n
-			return
+			return true
 		}
 	}
-	b.appendSlow(v)
+	return b.appendSlow(v)
 }
 
 // appendSlow is append when neither ints nor nums has room for v.
 //
 //go:noinline
-func (b *ArrayBuilder) appendSlow(v Value) {
+func (b *ArrayBuilder) appendSlow(v Value) bool {
 	p := &b.realm.Poller
 	if b.kind == itemsInts {
 		if v.o == NumberObject {
@@ -174,14 +227,14 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 					b.ints = make([]int32, 0, b.room)
 				} else if n := len(b.ints); n >= PollChunk {
 					b.ints = appendPolled(p, b.ints, []int32{iv})
-					return
+					return true
 				} else if n >= packedGrowthThreshold && n < MaxPresizedElems {
 					grown := make([]int32, n, min(2*n, MaxPresizedElems))
 					copy(grown, b.ints)
 					b.ints = grown
 				}
 				b.ints = append(b.ints, iv)
-				return
+				return true
 			}
 			nums := make([]float64, len(b.ints), max(cap(b.ints), b.room))
 			widenIntsPolled(p, nums, b.ints)
@@ -189,15 +242,19 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 			b.ints = nil
 			b.kind = itemsNums
 			b.noPromote = true
-			return
+			return true
 		}
-		vals := make([]Value, len(b.ints), max(cap(b.ints), b.room))
+		limit := maxDenseValueSliceLen
+		if int64(len(b.ints)) >= limit {
+			return false
+		}
+		vals := make([]Value, len(b.ints), b.growValueCap(cap(b.ints), len(b.ints)+1, limit))
 		boxInts(p, vals, b.ints)
 		b.vals = append(vals, v)
 		b.ints = nil
 		b.kind = itemsBoxed
 		b.noPromote = true
-		return
+		return true
 	}
 	if b.kind == itemsNums {
 		if v.o == NumberObject {
@@ -208,14 +265,14 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 						b.ints = append(ints, iv)
 						b.nums = nil
 						b.kind = itemsInts
-						return
+						return true
 					}
 				}
 				b.noPromote = true
 			}
 			if n >= PollChunk {
 				b.nums = appendPolled(p, b.nums, []float64{v.n})
-				return
+				return true
 			}
 			if n >= packedGrowthThreshold && n < MaxPresizedElems {
 				grown := make([]float64, n, min(2*n, MaxPresizedElems))
@@ -223,15 +280,19 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 				b.nums = grown
 			}
 			b.nums = append(b.nums, v.n)
-			return
+			return true
 		}
-		vals := make([]Value, len(b.nums), max(cap(b.nums), b.room))
+		limit := maxDenseValueSliceLen
+		if int64(len(b.nums)) >= limit {
+			return false
+		}
+		vals := make([]Value, len(b.nums), b.growValueCap(cap(b.nums), len(b.nums)+1, limit))
 		boxNums(p, vals, b.nums)
 		b.vals = append(vals, v)
 		b.nums = nil
 		b.kind = itemsBoxed
 		b.noPromote = true
-		return
+		return true
 	}
 	if v.o != NumberObject {
 		b.noPromote = true
@@ -248,7 +309,7 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 					b.ints = append(ints, iv)
 					b.vals = nil
 					b.kind = itemsInts
-					return
+					return true
 				}
 			} else {
 				b.noPromote = true
@@ -258,7 +319,7 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 			b.nums = append(nums, v.n)
 			b.vals = nil
 			b.kind = itemsNums
-			return
+			return true
 		case itemsNums:
 			nums := make([]float64, n, growPackedCap(n))
 			writeNums(p, nums, b.vals)
@@ -266,17 +327,51 @@ func (b *ArrayBuilder) appendSlow(v Value) {
 			b.vals = nil
 			b.kind = itemsNums
 			b.noPromote = true
-			return
+			return true
 		}
 	}
+	limit := maxDenseValueSliceLen
+	n := len(b.vals)
+	if int64(n) >= limit {
+		return false
+	}
 	if cap(b.vals) == 0 {
-		b.vals = make([]Value, 0, b.room)
+		room := b.room
+		if int64(room) > limit {
+			room = int(limit)
+		}
+		if room < 1 {
+			room = 1
+		}
+		b.vals = make([]Value, 0, room)
+	} else if n == cap(b.vals) {
+		if n >= PollChunk {
+			p.Poll()
+		}
+		grown := make([]Value, n, b.growValueCap(cap(b.vals), n+1, limit))
+		CopyPolled(p, grown, b.vals)
+		b.vals = grown
 	}
 	b.vals = append(b.vals, v)
+	return true
 }
 
 func (b *ArrayBuilder) growCap(curCap, need int) int {
 	return max(need, b.room, min(2*curCap, MaxPresizedElems), curCap+curCap/4)
+}
+
+func (b *ArrayBuilder) growValueCap(curCap, need int, limit int64) int {
+	c := int64(curCap)
+	var grown int64
+	if c == 0 {
+		grown = 8
+	} else if c < MaxPresizedElems {
+		grown = min(2*c, MaxPresizedElems)
+	} else {
+		grown = c + c/4
+	}
+	c = min(max(int64(need), int64(b.room), grown), limit)
+	return int(c)
 }
 
 // AppendElementsOf appends all elements of src to b when src is an array with an own data
@@ -291,16 +386,14 @@ func (b *ArrayBuilder) AppendElementsOf(src *Object) bool {
 		if len(ints) == 0 {
 			return true
 		}
-		b.appendInts(ints)
-		return true
+		return b.appendInts(ints)
 	}
 	if src.isPackedNums() {
 		nums := *src.nums()
 		if len(nums) == 0 {
 			return true
 		}
-		b.appendNums(nums)
-		return true
+		return b.appendNums(nums)
 	}
 	elems := src.elems
 	if hasHolePolled(p, elems) {
@@ -309,11 +402,10 @@ func (b *ArrayBuilder) AppendElementsOf(src *Object) bool {
 	if len(elems) == 0 {
 		return true
 	}
-	b.appendValues(elems)
-	return true
+	return b.appendValues(elems)
 }
 
-func (b *ArrayBuilder) appendInts(src []int32) {
+func (b *ArrayBuilder) appendInts(src []int32) bool {
 	p := &b.realm.Poller
 	switch b.kind {
 	case itemsInts:
@@ -330,15 +422,15 @@ func (b *ArrayBuilder) appendInts(src []int32) {
 			b.ints = b.ints[:newLen]
 		}
 		CopyPolled(p, b.ints[n:], src)
-		return
+		return true
 	case itemsNums:
 		if cap(b.nums) == 0 {
 			b.nums = make([]float64, len(src), max(len(src), b.room))
 			widenIntsPolled(p, b.nums, src)
-			return
+			return true
 		}
 		b.nums = appendIntsToNumsPolled(p, b.nums, src)
-		return
+		return true
 	}
 	if !b.noPromote && len(b.vals)+len(src) > packElemsThreshold {
 		total := len(b.vals) + len(src)
@@ -353,7 +445,7 @@ func (b *ArrayBuilder) appendInts(src []int32) {
 				b.ints = ints
 				b.vals = nil
 				b.kind = itemsInts
-				return
+				return true
 			}
 			nums := make([]float64, total, b.growCap(cap(b.vals), total))
 			writeNums(p, nums, b.vals)
@@ -361,7 +453,7 @@ func (b *ArrayBuilder) appendInts(src []int32) {
 			b.nums = nums
 			b.vals = nil
 			b.kind = itemsNums
-			return
+			return true
 		case itemsNums:
 			nums := make([]float64, total, b.growCap(cap(b.vals), total))
 			writeNums(p, nums, b.vals)
@@ -370,25 +462,30 @@ func (b *ArrayBuilder) appendInts(src []int32) {
 			b.vals = nil
 			b.kind = itemsNums
 			b.noPromote = true
-			return
+			return true
 		}
 	}
 	n := len(b.vals)
+	limit := maxDenseValueSliceLen
+	if int64(n)+int64(len(src)) > limit {
+		return false
+	}
 	newLen := n + len(src)
 	if newLen > cap(b.vals) {
 		if newLen > PollChunk {
 			p.Poll()
 		}
-		grown := make([]Value, newLen, b.growCap(cap(b.vals), newLen))
+		grown := make([]Value, newLen, b.growValueCap(cap(b.vals), newLen, limit))
 		CopyPolled(p, grown, b.vals)
 		b.vals = grown
 	} else {
 		b.vals = b.vals[:newLen]
 	}
 	boxInts(p, b.vals[n:], src)
+	return true
 }
 
-func (b *ArrayBuilder) appendNums(src []float64) {
+func (b *ArrayBuilder) appendNums(src []float64) bool {
 	p := &b.realm.Poller
 	switch b.kind {
 	case itemsInts:
@@ -401,7 +498,7 @@ func (b *ArrayBuilder) appendNums(src []float64) {
 		b.ints = nil
 		b.kind = itemsNums
 		b.noPromote = true
-		return
+		return true
 	case itemsNums:
 		if len(src) >= packedIntThreshold {
 			b.noPromote = true
@@ -419,7 +516,7 @@ func (b *ArrayBuilder) appendNums(src []float64) {
 			b.nums = b.nums[:newLen]
 		}
 		CopyPolled(p, b.nums[n:], src)
-		return
+		return true
 	}
 	if !b.noPromote && len(b.vals)+len(src) > packElemsThreshold {
 		if allNumeric(p, b.vals) {
@@ -433,26 +530,31 @@ func (b *ArrayBuilder) appendNums(src []float64) {
 			if len(src) >= packedIntThreshold {
 				b.noPromote = true
 			}
-			return
+			return true
 		}
 		b.noPromote = true
 	}
 	n := len(b.vals)
+	limit := maxDenseValueSliceLen
+	if int64(n)+int64(len(src)) > limit {
+		return false
+	}
 	newLen := n + len(src)
 	if newLen > cap(b.vals) {
 		if newLen > PollChunk {
 			p.Poll()
 		}
-		grown := make([]Value, newLen, b.growCap(cap(b.vals), newLen))
+		grown := make([]Value, newLen, b.growValueCap(cap(b.vals), newLen, limit))
 		CopyPolled(p, grown, b.vals)
 		b.vals = grown
 	} else {
 		b.vals = b.vals[:newLen]
 	}
 	boxNums(p, b.vals[n:], src)
+	return true
 }
 
-func (b *ArrayBuilder) appendValues(src []Value) {
+func (b *ArrayBuilder) appendValues(src []Value) bool {
 	p := &b.realm.Poller
 	switch b.kind {
 	case itemsInts:
@@ -480,7 +582,11 @@ func (b *ArrayBuilder) appendValues(src []Value) {
 			b.kind = itemsNums
 			b.noPromote = true
 		default:
-			vals := make([]Value, newLen, b.growCap(cap(b.ints), newLen))
+			limit := maxDenseValueSliceLen
+			if int64(n)+int64(len(src)) > limit {
+				return false
+			}
+			vals := make([]Value, newLen, b.growValueCap(cap(b.ints), newLen, limit))
 			boxInts(p, vals, b.ints)
 			CopyPolled(p, vals[n:], src)
 			b.vals = vals
@@ -488,7 +594,7 @@ func (b *ArrayBuilder) appendValues(src []Value) {
 			b.kind = itemsBoxed
 			b.noPromote = true
 		}
-		return
+		return true
 	case itemsNums:
 		n := len(b.nums)
 		newLen := n + len(src)
@@ -506,7 +612,7 @@ func (b *ArrayBuilder) appendValues(src []Value) {
 					b.nums = b.nums[:newLen]
 				}
 				writeNums(p, b.nums[n:], src)
-				return
+				return true
 			case itemsNums:
 				b.noPromote = true
 				if newLen > cap(b.nums) {
@@ -520,7 +626,7 @@ func (b *ArrayBuilder) appendValues(src []Value) {
 					b.nums = b.nums[:newLen]
 				}
 				writeNums(p, b.nums[n:], src)
-				return
+				return true
 			}
 		} else if allNumeric(p, src) {
 			if newLen > cap(b.nums) {
@@ -534,16 +640,20 @@ func (b *ArrayBuilder) appendValues(src []Value) {
 				b.nums = b.nums[:newLen]
 			}
 			writeNums(p, b.nums[n:], src)
-			return
+			return true
 		}
-		vals := make([]Value, newLen, b.growCap(cap(b.nums), newLen))
+		limit := maxDenseValueSliceLen
+		if int64(n)+int64(len(src)) > limit {
+			return false
+		}
+		vals := make([]Value, newLen, b.growValueCap(cap(b.nums), newLen, limit))
 		boxNums(p, vals, b.nums)
 		CopyPolled(p, vals[n:], src)
 		b.vals = vals
 		b.nums = nil
 		b.kind = itemsBoxed
 		b.noPromote = true
-		return
+		return true
 	}
 	if !b.noPromote && len(b.vals)+len(src) > packElemsThreshold {
 		srcKind := classifyItems(p, src)
@@ -562,7 +672,7 @@ func (b *ArrayBuilder) appendValues(src []Value) {
 					b.ints = ints
 					b.vals = nil
 					b.kind = itemsInts
-					return
+					return true
 				}
 				nums := make([]float64, total, b.growCap(cap(b.vals), total))
 				writeNums(p, nums, b.vals)
@@ -573,23 +683,28 @@ func (b *ArrayBuilder) appendValues(src []Value) {
 				if dstKind == itemsNums || srcKind == itemsNums {
 					b.noPromote = true
 				}
-				return
+				return true
 			}
 		}
 	}
 	n := len(b.vals)
+	limit := maxDenseValueSliceLen
+	if int64(n)+int64(len(src)) > limit {
+		return false
+	}
 	newLen := n + len(src)
 	if newLen > cap(b.vals) {
 		if newLen > PollChunk {
 			p.Poll()
 		}
-		grown := make([]Value, newLen, b.growCap(cap(b.vals), newLen))
+		grown := make([]Value, newLen, b.growValueCap(cap(b.vals), newLen, limit))
 		CopyPolled(p, grown, b.vals)
 		b.vals = grown
 	} else {
 		b.vals = b.vals[:newLen]
 	}
 	CopyPolled(p, b.vals[n:], src)
+	return true
 }
 
 // Array returns a new array of the length n whose first elements are the elements of b, which

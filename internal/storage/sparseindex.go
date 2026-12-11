@@ -136,13 +136,12 @@ const sparsifyFactor = 16
 // (such as a[--n] = x) promotes a sparse single-element array into dense elems.
 const denseArrayIndices = 1024
 
-// maxDenseElems is the maximum length of a dense []Value element slice on the target platform.
-// Each Value is 16 bytes, so on 32-bit platforms the limit is math.MaxInt32 / 16.
-const maxDenseElems int64 = (1-strconv.IntSize/64)*(math.MaxInt32/16) + (strconv.IntSize/64)*(MaxArrayIndex+1)
+// MaxDenseValueSliceLen is the maximum length of a dense []Value slice on the target platform.
+const MaxDenseValueSliceLen int64 = (1-strconv.IntSize/64)*(math.MaxInt32/16) + (strconv.IntSize/64)*(MaxArrayIndex+1)
 
 // growElems reports whether storing the index i should extend elems.
 func growElems(elems []Value, i uint32) bool {
-	if int64(i) >= maxDenseElems {
+	if int64(i) >= MaxDenseValueSliceLen {
 		return false
 	}
 	n := int64(len(elems))
@@ -467,7 +466,7 @@ func (r *RealmPart) densify(o *Object) {
 		count++
 		end = max(end, int64(i)+1)
 	}
-	if end > maxDenseElems || (int64(len(o.elems))+count)*denseFactor < end {
+	if end > MaxDenseValueSliceLen || (int64(len(o.elems))+count)*denseFactor < end {
 		return
 	}
 	present := count

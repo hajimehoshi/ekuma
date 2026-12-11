@@ -808,7 +808,14 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (storage.Value, bool) {
 			return cx.NewArrayOf(buf), true
 		}
 		if !h.windows {
-			h.buf = append(h.buf, v)
+			var appended bool
+			h.buf, appended = storage.AppendValue(h.buf, v)
+			if !appended {
+				it := h.src.it
+				h.src = iterRecord{}
+				h.buf = nil
+				closeAndThrowRangeError(cx, it, "invalid array length")
+			}
 			if uint32(len(h.buf)) == h.size {
 				buf := h.buf
 				h.buf = nil
@@ -820,7 +827,14 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (storage.Value, bool) {
 			copy(h.buf, h.buf[1:])
 			h.buf[len(h.buf)-1] = v
 		} else {
-			h.buf = append(h.buf, v)
+			var appended bool
+			h.buf, appended = storage.AppendValue(h.buf, v)
+			if !appended {
+				it := h.src.it
+				h.src = iterRecord{}
+				h.buf = nil
+				closeAndThrowRangeError(cx, it, "invalid array length")
+			}
 		}
 		if uint32(len(h.buf)) == h.size {
 			return cx.NewArrayOf(append([]storage.Value(nil), h.buf...)), true
@@ -1014,7 +1028,9 @@ func iteratorToArray(cx *engine.ExecutionContext, this storage.Value, args []sto
 			return storage.ObjectValue(a)
 		}
 		if a == nil && count <= storage.MaxArrayIndex {
-			b.Append(v)
+			if !b.Append(v) {
+				cx.ThrowRangeError("invalid array length")
+			}
 		} else {
 			if a == nil {
 				a = b.Array(uint32(count))

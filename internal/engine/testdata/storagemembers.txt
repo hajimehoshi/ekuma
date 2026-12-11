@@ -1,5 +1,6 @@
 # The functions, variables, methods and fields of the storage package that packages above the engine
 # use (see TestStorageBorder).
+AppendValue
 ArrayBufferData
 Bool
 CompareStrings
@@ -20,6 +21,7 @@ IntlData
 IsError
 IsStrictlyEqual
 IteratorState
+MaxValueSliceLen
 NamedKey
 NewDeferredNativeAccessor
 Null

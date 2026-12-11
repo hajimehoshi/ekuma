@@ -4811,3 +4811,103 @@ func TestDensifyInterruptAtomic(t *testing.T) {
 		}
 	})
 }
+
+func TestMaxValueSliceLenGuards(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("split_and_iterator_and_builder", func(t *testing.T) {
+		prev := ekuma.SetMaxValueSliceLenForTest(5)
+		defer ekuma.SetMaxValueSliceLenForTest(prev)
+
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "guards", `
+			function assertRangeError(label, fn) {
+				let threw = false;
+				try {
+					fn();
+				} catch (e) {
+					if (!(e instanceof RangeError)) {
+						throw new Error(label + ": got " + e + ", want RangeError");
+					}
+					threw = true;
+				}
+				if (!threw) {
+					throw new Error(label + ": expected RangeError");
+				}
+			}
+
+			// String.prototype.split: empty separator, ASCII separator, lone-surrogate separator, RegExp separator.
+			if ("abcde".split("").length !== 5) throw new Error("exact limit empty split failed");
+			assertRangeError("split-empty", () => "abcdef".split(""));
+			if ("a,b,c,d,e".split(",").length !== 5) throw new Error("exact limit ascii split failed");
+			assertRangeError("split-ascii", () => "a,b,c,d,e,f".split(","));
+			assertRangeError("split-surrogate", () => ("\uD800,".repeat(6)).split(","));
+			if ("a,b,c,d,e".split(/,/).length !== 5) throw new Error("exact limit regexp split failed");
+			assertRangeError("split-regexp", () => "a,b,c,d,e,f".split(/,/));
+
+			// Iterator.prototype.chunks / windows: huge size on short iterator must succeed.
+			const shortChunks = [1, 2, 3].values().chunks(0xffffffff).toArray();
+			if (shortChunks.length !== 1 || shortChunks[0].length !== 3) {
+				throw new Error("short chunks(0xffffffff) failed");
+			}
+			const shortWindows = [1, 2, 3].values().windows(0xffffffff, "allow-partial").toArray();
+			if (shortWindows.length !== 1 || shortWindows[0].length !== 3) {
+				throw new Error("short windows(0xffffffff) failed");
+			}
+
+			// chunks / windows exceeding limit must close iterator and throw RangeError.
+			let closedChunks = false;
+			const genChunks = {
+				i: 0,
+				[Symbol.iterator]() { return this; },
+				next() { return { value: this.i++, done: false }; },
+				return() { closedChunks = true; return { value: undefined, done: true }; },
+			};
+			assertRangeError("chunks-limit", () => Iterator.from(genChunks).chunks(10).next());
+			if (!closedChunks) throw new Error("chunks did not close iterator on RangeError");
+
+			let closedWindows = false;
+			const genWindows = {
+				i: 0,
+				[Symbol.iterator]() { return this; },
+				next() { return { value: this.i++, done: false }; },
+				return() { closedWindows = true; return { value: undefined, done: true }; },
+			};
+			assertRangeError("windows-limit", () => Iterator.from(genWindows).windows(10).next());
+			if (!closedWindows) throw new Error("windows did not close iterator on RangeError");
+
+			// ArrayBuilder paths: Iterator.prototype.toArray, Array.from, Array.prototype.flat.
+			assertRangeError("toArray", () => ["a", "b", "c", "d", "e", "f"].values().toArray());
+			assertRangeError("array-from-iter", () => Array.from(["a", "b", "c", "d", "e", "f"].values()));
+			assertRangeError("array-from-like", () => Array.from({ length: 20 }));
+			assertRangeError("array-flat", () => [["a", "b", "c"], ["d", "e", "f"]].flat());
+		`); err != nil {
+			t.Errorf("guard script failed: %v", err)
+		}
+	})
+
+	t.Run("packed_ints_to_boxed_transition", func(t *testing.T) {
+		prev := ekuma.SetMaxValueSliceLenForTest(140)
+		defer ekuma.SetMaxValueSliceLenForTest(prev)
+
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "packed-transition", `
+			function* intsThenString() {
+				for (let i = 0; i < 150; i++) yield i;
+				yield "boom";
+			}
+			let threw = false;
+			try {
+				intsThenString().toArray();
+			} catch (e) {
+				if (!(e instanceof RangeError)) {
+					throw new Error("got " + e + ", want RangeError");
+				}
+				threw = true;
+			}
+			if (!threw) throw new Error("expected RangeError on PackedInts -> boxed transition");
+		`); err != nil {
+			t.Errorf("packed transition test failed: %v", err)
+		}
+	})
+}
