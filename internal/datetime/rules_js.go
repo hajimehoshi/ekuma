@@ -51,12 +51,21 @@ func hostZoneID(name string) (id string) {
 
 // findZone looks an allowlisted IANA identifier id up in the time zones of the JavaScript host.
 func findZone(id string) loadedZone {
-	primary := hostZoneID(id)
-	if primary == "" || primary == "Local" {
+	hostID := hostZoneID(id)
+	if hostID == "" || hostID == "Local" {
 		return loadedZone{}
+	}
+	primary := hostID
+	// JavaScript hosts backed by ICU/CLDR can resolve IANA zones to legacy link names such as
+	// Asia/Calcutta. Resolve those links to their IANA primary identifier.
+	if target, ok := zoneLinks[primary]; ok {
+		primary = target
 	}
 	// Offsets and the boundaries of their periods must come from the same rules.
 	loc, err := time.LoadLocation(primary)
+	if err != nil && hostID != primary {
+		loc, err = time.LoadLocation(hostID)
+	}
 	if err != nil {
 		return loadedZone{}
 	}
