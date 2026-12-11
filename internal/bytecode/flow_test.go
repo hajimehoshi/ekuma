@@ -325,3 +325,47 @@ func TestTrimClear(t *testing.T) {
 		}
 	})
 }
+
+func TestMarkFusionsClearsStalePostIncDiscard(t *testing.T) {
+	f := &bytecode.Func{
+		NumRegs: 5,
+		Code: []bytecode.Instr{
+			{
+				Op:    bytecode.OpPostInc,
+				A:     2,
+				B:     1,
+				Flags: bytecode.FlagDiscard,
+			},
+			{
+				Op: bytecode.OpBitAndK,
+				A:  3,
+				B:  4,
+				C:  0,
+			},
+			{
+				Op: bytecode.OpSeal,
+				A:  3,
+			},
+			{
+				Op: bytecode.OpSetIndex,
+				A:  0,
+				B:  2,
+				C:  3,
+			},
+			{
+				Op: bytecode.OpReturn,
+				A:  0,
+			},
+		},
+	}
+	f.MarkFusions()
+	if f.Code[0].FuseCompound {
+		t.Errorf("Code[0].FuseCompound = true, want false")
+	}
+	if f.Code[0].Flags&bytecode.FlagDiscard != 0 {
+		t.Errorf("Code[0].Flags still has FlagDiscard after MarkFusions")
+	}
+	if err := f.Validate(); err != nil {
+		t.Errorf("Validate() = %v, want nil", err)
+	}
+}

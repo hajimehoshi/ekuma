@@ -160,6 +160,9 @@ func (f *Func) MarkFusions() {
 		}
 		first.FuseNext = pc+1 < len(f.Code) && fusionPair(*first, f.Code[pc+1], pc)
 		first.FuseCompound = pc+2 < len(f.Code) && fusionTriple(f.Code[pc:pc+3])
+		if first.Op == OpPostInc && !first.FuseCompound {
+			first.Flags &^= FlagDiscard
+		}
 	}
 	for pc := 0; pc+8 < len(f.Code); pc++ {
 		if f.Code[pc].FuseCompound && canUnrollIncGetIndex(f.Code[pc:pc+9]) {
