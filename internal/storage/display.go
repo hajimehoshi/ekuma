@@ -79,7 +79,7 @@ func Clip[S ~string](s S, max int, suffix S) S {
 		return s
 	}
 	i := max - len(suffix)
-	for i > 0 && !utf8.RuneStart(s[i]) {
+	for k := 0; k < 3 && i > 0 && !utf8.RuneStart(s[i]); k++ {
 		i--
 	}
 	return s[:i] + suffix

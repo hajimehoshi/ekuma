@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"math/rand/v2"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -486,6 +487,55 @@ func TestEvalSyntaxErrorDoesNotSwallowCanceledContext(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("eval with canceled context: got err=%v, want %v", err, context.Canceled)
 	}
+}
+
+func TestHostStringAndNewErrorPolling(t *testing.T) {
+	largeInvalid := strings.Repeat("a\xff", 256<<10)
+
+	t.Run("Func returning large string polls", func(t *testing.T) {
+		var vm ekuma.VM
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		fn := vm.FuncOf("retBig", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			cancel()
+			return largeInvalid, nil
+		})
+		if err := vm.Global().Set(t.Context(), "retBig", fn); err != nil {
+			t.Fatal(err)
+		}
+		_, err := runScript(ctx, &vm, "host-string-poll", `try { retBig(); } catch (e) { "caught"; }`)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("retBig with canceled context: got err=%v, want %v", err, context.Canceled)
+		}
+	})
+
+	t.Run("Func returning large error polls", func(t *testing.T) {
+		var vm ekuma.VM
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		bigErr := errors.New(largeInvalid)
+		fn := vm.FuncOf("errBig", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			cancel()
+			return nil, bigErr
+		})
+		if err := vm.Global().Set(t.Context(), "errBig", fn); err != nil {
+			t.Fatal(err)
+		}
+		_, err := runScript(ctx, &vm, "new-error-poll", `try { errBig(); } catch (e) { "caught"; }`)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("errBig with canceled context: got err=%v, want %v", err, context.Canceled)
+		}
+	})
+
+	t.Run("ValueOf outside execution does not poll", func(t *testing.T) {
+		var vm ekuma.VM
+		v := vm.ValueOf(largeInvalid)
+		if got := v.String(); len(got) == 0 {
+			t.Errorf("ValueOf returned empty string")
+		}
+	})
 }
 
 func TestAwaitJobsClockRecoveredPanicAborts(t *testing.T) {

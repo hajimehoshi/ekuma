@@ -581,8 +581,14 @@ func (ag *agent) restoreException(v storage.Value) {
 func (cx *ExecutionContext) newError(kind ErrorKind, msg string) *storage.Object {
 	e := cx.NewErrorObject(cx.Intrinsic(ErrorPrototypeIntrinsic(kind)))
 	// A message that quotes a value of the script can be longer than a string may be.
-	cx.Define(e, cx.Key(storage.KeyMessage), cx.NewString(storage.Clip(wtf8.FromValidUTF8(msg), storage.MaxStringLength, "")), storage.FlagsHidden)
-	e.SetExtState(cx.newErrorData(e, msg, len(cx.frames), len(cx.natives)))
+	clipped := storage.Clip(msg, storage.MaxStringLength, "")
+	var poll func()
+	if cx.entered > 0 {
+		poll = cx.Poll
+	}
+	w := storage.Clip(wtf8.FromValidUTF8Poll(clipped, poll), storage.MaxStringLength, "")
+	cx.Define(e, cx.Key(storage.KeyMessage), cx.NewString(w), storage.FlagsHidden)
+	e.SetExtState(cx.newErrorData(e, clipped, len(cx.frames), len(cx.natives)))
 	return e
 }
 

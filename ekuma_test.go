@@ -4370,29 +4370,46 @@ func TestValueOfInCanceledCallback(t *testing.T) {
 	for i := range largeMapSize {
 		largeMap[strconv.Itoa(i)] = i
 	}
+	largeString := strings.Repeat("a\xff", 128<<10)
 
 	for _, tc := range []struct {
-		name  string
-		realm bool
-		input any
+		name     string
+		realm    bool
+		input    any
+		wantType ekuma.Type
 	}{
 		{
-			name:  "VM/Slice",
-			input: largeSlice,
+			name:     "VM/Slice",
+			input:    largeSlice,
+			wantType: ekuma.TypeObject,
 		},
 		{
-			name:  "VM/Map",
-			input: largeMap,
+			name:     "VM/Map",
+			input:    largeMap,
+			wantType: ekuma.TypeObject,
 		},
 		{
-			name:  "Realm/Slice",
-			realm: true,
-			input: largeSlice,
+			name:     "VM/String",
+			input:    largeString,
+			wantType: ekuma.TypeString,
 		},
 		{
-			name:  "Realm/Map",
-			realm: true,
-			input: largeMap,
+			name:     "Realm/Slice",
+			realm:    true,
+			input:    largeSlice,
+			wantType: ekuma.TypeObject,
+		},
+		{
+			name:     "Realm/Map",
+			realm:    true,
+			input:    largeMap,
+			wantType: ekuma.TypeObject,
+		},
+		{
+			name:     "Realm/String",
+			realm:    true,
+			input:    largeString,
+			wantType: ekuma.TypeString,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -4439,8 +4456,8 @@ func TestValueOfInCanceledCallback(t *testing.T) {
 				if !afterValueOf {
 					t.Error("host callback did not reach statement after ValueOf")
 				}
-				if converted.Type() != ekuma.TypeObject {
-					t.Errorf("converted.Type() = %v, want TypeObject", converted.Type())
+				if converted.Type() != tc.wantType {
+					t.Errorf("converted.Type() = %v, want %v", converted.Type(), tc.wantType)
 				}
 				if v, err := vm.Global().Get(t.Context(), "after"); err != nil {
 					t.Fatal(err)

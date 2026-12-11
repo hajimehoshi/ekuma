@@ -233,6 +233,9 @@ func (vm *VM) valueOfRec(cx *engine.ExecutionContext, x any, throwRangeError boo
 		}
 		return cx.HostBigInt(x, throwRangeError)
 	case string:
+		if !state.poll {
+			return cx.HostStringUnpolled(x, throwRangeError)
+		}
 		return cx.HostString(x, throwRangeError)
 	case func(context.Context, Value, []Value) (any, error):
 		return vm.objectOf(cx, Func(x), throwRangeError, state)
@@ -308,7 +311,13 @@ func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, throwRangeError bool,
 		o := cx.NewPlainObject()
 		for _, k := range keys {
 			state.step(cx, 1, throwRangeError)
-			cx.CreateDataPropertyOrThrow(o.Object(), cx.ToPropertyKey(cx.HostString(k, throwRangeError)), vm.valueOfRec(cx, x[k], throwRangeError, state))
+			var keyVal storage.Value
+			if !state.poll {
+				keyVal = cx.HostStringUnpolled(k, throwRangeError)
+			} else {
+				keyVal = cx.HostString(k, throwRangeError)
+			}
+			cx.CreateDataPropertyOrThrow(o.Object(), cx.ToPropertyKey(keyVal), vm.valueOfRec(cx, x[k], throwRangeError, state))
 		}
 		return o
 	}
