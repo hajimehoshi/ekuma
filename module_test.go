@@ -2016,6 +2016,91 @@ func TestImportDeferFailedAsyncDependency(t *testing.T) {
 	}
 }
 
+func TestImportDeferFailedAsyncDependencyGraphs(t *testing.T) {
+	ctx := t.Context()
+	cases := []struct {
+		name    string
+		modules map[string]string
+		first   string
+		target  string
+	}{
+		{
+			name: "evaluated_sync_importing_rejected_tla",
+			modules: map[string]string{
+				"a": `await 0; throw new Error("a");`,
+				"d": `import "a";`,
+				"y": `import defer * as d from "d";`,
+				"z": `await import.defer("d");`,
+			},
+			first:  "d",
+			target: "d",
+		},
+		{
+			name: "cyclic_async_scc_nonroot_tla_member",
+			modules: map[string]string{
+				"a": `import "b"; await 0; throw new Error("a");`,
+				"b": `import "a"; await 0;`,
+				"y": `import defer * as b from "b";`,
+				"z": `await import.defer("b");`,
+			},
+			first:  "a",
+			target: "b",
+		},
+		{
+			name: "cyclic_async_scc_nonroot_sync_member",
+			modules: map[string]string{
+				"a": `import "b"; await 0; throw new Error("a");`,
+				"b": `import "a";`,
+				"y": `import defer * as b from "b";`,
+				"z": `await import.defer("b");`,
+			},
+			first:  "a",
+			target: "b",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			l := newMemoryModules(&vm, tc.modules)
+
+			// Evaluate the initial graph so the dependency or SCC is already evaluated with an error.
+			firstMod, err := l.load(ctx, ekuma.ModuleRequest{Specifier: tc.first})
+			if err != nil {
+				t.Fatal(err)
+			}
+			firstP, err := firstMod.Evaluate(ctx)
+			if err != nil {
+				t.Fatalf("Evaluate %s: %v", tc.first, err)
+			}
+			st, wantReason := firstP.PromiseState()
+			if st != ekuma.PromiseRejected {
+				t.Fatalf("%s: got %v, want rejected", tc.first, st)
+			}
+
+			// Static import defer and dynamic import.defer() must both reject with the same error.
+			for _, name := range []string{"y", "z"} {
+				m, err := l.load(ctx, ekuma.ModuleRequest{Specifier: name})
+				if err != nil {
+					t.Fatal(err)
+				}
+				p, err := m.Evaluate(ctx)
+				if err != nil {
+					t.Fatalf("Evaluate %s: %v", name, err)
+				}
+				gotState, gotReason := p.PromiseState()
+				if gotState != ekuma.PromiseRejected {
+					t.Errorf("%s: got %v, want rejected", name, gotState)
+					continue
+				}
+				if !gotReason.Equal(wantReason) {
+					t.Errorf("%s: got reason %v, want %v", name, gotReason, wantReason)
+				}
+			}
+		})
+	}
+}
+
 // TestModuleOperationCanceledBeforeStart checks that module operations return the cause of an
 // already-done context without starting work, and leave the VM usable.
 func TestModuleOperationCanceledBeforeStart(t *testing.T) {

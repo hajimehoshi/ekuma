@@ -457,6 +457,11 @@ test/mjsunit/arguments-indirect.js
 # function. Ekuma's getter throws a TypeError.
 test/mjsunit/regress/regress-523431532.js
 
+# Per TC39 proposal-defer-import-eval (GatherAsynchronousTransitiveDependencies),
+# deferred-importing a non-root member of a failed cyclic async SCC rejects with
+# the cycle root's error. V8 fulfills the deferred import and throws on access.
+test/mjsunit/regress/regress-564880275-3.js
+
 # The element's toLocaleString returns an array. ToString of that result calls
 # join, which can finish by converting the element to [object Object]. V8
 # elides the nested array as a cycle.

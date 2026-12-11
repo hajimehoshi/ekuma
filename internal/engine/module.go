@@ -1031,6 +1031,11 @@ func (m *Module) isSCCEvaluated() bool {
 	return m.status == moduleEvaluated
 }
 
+// sccHasError reports whether m or its cycle root has recorded an evaluation error.
+func (m *Module) sccHasError() bool {
+	return m.hasError || (m.cycleRoot != nil && m.cycleRoot.hasError)
+}
+
 // asyncTransitiveDependencies implements GatherAsynchronousTransitiveDependencies as amended by
 // https://github.com/tc39/proposal-defer-import-eval/pull/97.
 func (m *Module) asyncTransitiveDependencies() []*Module {
@@ -1049,13 +1054,13 @@ func (m *Module) asyncTransitiveDependencies() []*Module {
 		if !m.isCyclic() {
 			return
 		}
-		if m.isSCCEvaluated() && (!m.node.Code().HasTLA || !m.hasError) {
+		if m.isSCCEvaluated() && !m.sccHasError() {
 			return
 		}
-		// A module that is not linked was already visited by InnerModuleEvaluation, so the
-		// importer evaluates it like a non-deferred import: it joins the module's SCC or waits
-		// for its cycle root, and gets the error of a failed asynchronous module.
-		if m.status != moduleLinked || m.node.Code().HasTLA {
+		// A module that is still evaluating (or in an unfinished SCC) is evaluated like a
+		// non-deferred import so the importer joins its SCC or waits for its cycle root.
+		// A module with TLA (unevaluated, in progress, or failed via its SCC) is collected directly.
+		if m.node.Code().HasTLA || (!m.isSCCEvaluated() && m.status != moduleLinked) {
 			// seen keeps m from being added twice.
 			result = append(result, m)
 			return
@@ -1069,9 +1074,12 @@ func (m *Module) asyncTransitiveDependencies() []*Module {
 			frames = frames[:len(frames)-1]
 			continue
 		}
-		dep := top.m.node.Requested()[top.i].Module()
+		i := top.i
 		top.i++
-		visit(dep)
+		if top.m.node.Code().Requests[i].Phase == bytecode.PhaseSource {
+			continue
+		}
+		visit(top.m.node.Requested()[i].Module())
 	}
 	return result
 }
