@@ -239,6 +239,13 @@ func (p *pattern) affix(prefix bool, sign signType, approximately bool) []token 
 	if prefix {
 		tokens = src.prefix
 	}
+	if prefix && useNegative && approximately && !p.negative.has(tokenMinus) {
+		out := make([]token, 0, len(tokens)+1)
+		out = append(out, token{
+			kind: tokenApproximately,
+		})
+		return append(out, tokens...)
+	}
 	prependSign := prefix && !useNegative && (sign == signMinus || plusReplacesMinus || approximately)
 	if !prependSign {
 		hasMinus := false
