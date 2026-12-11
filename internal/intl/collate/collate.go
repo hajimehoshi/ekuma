@@ -577,10 +577,11 @@ func appendNFD(buf *buffer, s string, p *pacer) {
 			break
 		}
 	}
+	const maxGrow = 1 << 16
 	if !ascii {
 		s = unorm.String(unorm.NFD, s, p.poll)
 	} else {
-		buf.runes = slices.Grow(buf.runes, len(s))
+		buf.runes = slices.Grow(buf.runes, min(len(s), maxGrow))
 	}
 	for _, r := range s {
 		p.step(1)
@@ -605,8 +606,9 @@ func (t *tailoring) reorderCE(e ce) ce {
 // generate appends the CEs of the NFD code points buf.runes to buf.ces, applying shifted variable
 // weighting when enabled, before script reordering.
 func (c *Collator) generate(buf *buffer, p *pacer) []ce {
+	const maxGrow = 1 << 16
 	rs := buf.runes
-	ces := slices.Grow(buf.ces, len(rs))
+	ces := slices.Grow(buf.ces, min(len(rs), maxGrow))
 	t := c.t
 	afterVariable := false
 	for i := 0; i < len(rs); {
@@ -1045,12 +1047,14 @@ func compareLevel(a, b []ce, key func(ce) uint32, p *pacer) int {
 			if wa = key(a[i]); wa != 0 {
 				break
 			}
+			p.step(1)
 			i++
 		}
 		for j < len(b) {
 			if wb = key(b[j]); wb != 0 {
 				break
 			}
+			p.step(1)
 			j++
 		}
 		if i >= len(a) || j >= len(b) {

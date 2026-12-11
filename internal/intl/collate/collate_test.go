@@ -444,3 +444,43 @@ func TestDiscontiguousContractionPoll(t *testing.T) {
 		})
 	}
 }
+
+func TestCompareZeroWeightAndLargePoll(t *testing.T) {
+	c := collate.New("und", "standard", collate.Options{
+		Strength:          3,
+		IgnorePunctuation: true,
+	})
+	spaces := strings.Repeat(" ", 1<<18)
+	a := wtf8.String(spaces + "a")
+	b := wtf8.String(spaces + "b")
+
+	var polls int
+	if got := c.ComparePolled(a, b, func() { polls++ }); got >= 0 {
+		t.Errorf("ComparePolled(spaces+a, spaces+b) = %d, want < 0", got)
+	}
+	if polls == 0 {
+		t.Errorf("ComparePolled(spaces+a, spaces+b) did not poll")
+	}
+
+	// Verify zero-weight skipping in compareLevel polls when comparing two strings with
+	// millions of ignored spaces and a single non-ignored difference.
+	type stopSignal struct{}
+	var stopped bool
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(stopSignal); ok {
+					stopped = true
+					return
+				}
+				panic(r)
+			}
+		}()
+		c.ComparePolled(wtf8.String("a"+spaces), wtf8.String("b"+spaces), func() {
+			panic(stopSignal{})
+		})
+	}()
+	if !stopped {
+		t.Errorf("ComparePolled on large strings did not stop on poll")
+	}
+}
