@@ -4682,3 +4682,132 @@ func TestIntlPluralRulesIMVAndPoll(t *testing.T) {
 		}
 	})
 }
+
+func TestDensifyInterruptAtomic(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("prototype", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup", `
+			const proto = { hot: 123 };
+			for (let i = 0; i < 66000; i++) {
+				proto["p" + i] = i;
+			}
+			Object.defineProperty(proto, "locked", {
+				value: 42,
+				writable: false,
+				enumerable: true,
+				configurable: false,
+			});
+			const child = Object.create(proto);
+			function readHot(o) { return o.hot; }
+			function readLocked(o) { return o.locked; }
+			for (let i = 0; i < 16; i++) {
+				if (readHot(child) !== 123 || readLocked(child) !== 42) {
+					throw new Error("warmup failed");
+				}
+			}
+			proto[1000] = 1;
+			delete proto[1000];
+		`); err != nil {
+			t.Fatal(err)
+		}
+
+		// Interrupt mid-densify (poll 1 is the initial key scan, poll 2 is inside the migration loop).
+		var runErr error
+		ekuma.MeasureVMPoll(&vm, 2, func() {
+			_, runErr = runScript(ctx, &vm, "interrupt", `proto[0] = 7;`)
+		})
+		if !errors.Is(runErr, ekuma.ErrPollBudgetExceeded) {
+			t.Fatalf("interrupted densify err = %v, want ErrPollBudgetExceeded", runErr)
+		}
+
+		// Verify proto and warmed CacheProto readers are intact and synchronized.
+		if _, err := runScript(ctx, &vm, "verify-after-interrupt", `
+			const desc = Object.getOwnPropertyDescriptor(proto, "locked");
+			if (!desc || desc.value !== 42 || desc.configurable !== false || desc.writable !== false) {
+				throw new Error("locked property corrupted after interrupt");
+			}
+			if (proto[0] !== 7) {
+				throw new Error("proto[0] = " + proto[0]);
+			}
+			if (readHot(child) !== 123 || readLocked(child) !== 42) {
+				throw new Error("CacheProto desynchronized after interrupt");
+			}
+			proto.hot = 999;
+			if (readHot(child) !== 999) {
+				throw new Error("CacheProto stale after mutation: " + readHot(child));
+			}
+			// Trigger and complete densify without interruption and re-verify.
+			proto[1] = 8;
+			if (proto[0] !== 7 || proto[1] !== 8 || proto.locked !== 42 || readHot(child) !== 999 || readLocked(child) !== 42) {
+				throw new Error("state corrupted after completed densify");
+			}
+			proto.hot = 777;
+			if (readHot(child) !== 777) {
+				throw new Error("CacheProto stale after densify: " + readHot(child));
+			}
+		`); err != nil {
+			t.Errorf("verification failed: %v", err)
+		}
+	})
+
+	t.Run("globalThis", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup", `
+			var hotGlobal = 123;
+			for (let i = 0; i < 66000; i++) {
+				globalThis["g" + i] = i;
+			}
+			Object.defineProperty(globalThis, "lockedGlobal", {
+				value: 42,
+				writable: false,
+				enumerable: true,
+				configurable: false,
+			});
+			function readGlobal() { return hotGlobal; }
+			function writeGlobal(v) { hotGlobal = v; }
+			for (let i = 0; i < 16; i++) {
+				if (readGlobal() !== 123) {
+					throw new Error("warmup failed");
+				}
+			}
+			globalThis[1000] = 1;
+			delete globalThis[1000];
+		`); err != nil {
+			t.Fatal(err)
+		}
+
+		var runErr error
+		ekuma.MeasureVMPoll(&vm, 2, func() {
+			_, runErr = runScript(ctx, &vm, "interrupt", `globalThis[0] = 7;`)
+		})
+		if !errors.Is(runErr, ekuma.ErrPollBudgetExceeded) {
+			t.Fatalf("interrupted densify err = %v, want ErrPollBudgetExceeded", runErr)
+		}
+
+		if _, err := runScript(ctx, &vm, "verify-after-interrupt", `
+			const desc = Object.getOwnPropertyDescriptor(globalThis, "lockedGlobal");
+			if (!desc || desc.value !== 42 || desc.configurable !== false || desc.writable !== false) {
+				throw new Error("lockedGlobal corrupted after interrupt");
+			}
+			if (globalThis[0] !== 7) {
+				throw new Error("globalThis[0] = " + globalThis[0]);
+			}
+			writeGlobal(999);
+			if (globalThis.hotGlobal !== 999 || readGlobal() !== 999) {
+				throw new Error("GlobalCache desynchronized after interrupt");
+			}
+			globalThis[1] = 8;
+			if (globalThis[0] !== 7 || globalThis[1] !== 8 || globalThis.lockedGlobal !== 42 || readGlobal() !== 999) {
+				throw new Error("globalThis corrupted after completed densify");
+			}
+			writeGlobal(777);
+			if (globalThis.hotGlobal !== 777 || readGlobal() !== 777) {
+				throw new Error("GlobalCache desynchronized after densify");
+			}
+		`); err != nil {
+			t.Errorf("verification failed: %v", err)
+		}
+	})
+}

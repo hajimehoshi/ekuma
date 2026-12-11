@@ -484,26 +484,45 @@ func (r *RealmPart) densify(o *Object) {
 	if end-int64(len(o.elems)) >= PollInterval {
 		r.Poll()
 	}
-	o.ReserveElems(int(end) - len(o.elems))
-	for int64(len(o.elems)) < end {
-		r.PollAtIndex(int64(len(o.elems)))
-		o.pushElem(Hole)
+	var newElems []Value
+	if end > 0 {
+		newElems = make([]Value, int(end))
+		CopyPolled(&r.Poller, newElems, o.elems)
+		for i := len(o.elems); i < int(end); i++ {
+			r.PollAtIndex(int64(i))
+			newElems[i] = Hole
+		}
 	}
-	o.ensureArraySlotMeta()
-	o.shape = root
-	slots := o.detachSlots(base, o.SlotCount()-int(count))
+	oldSlots := o.slotsSlice()
+	room := o.SlotCount() - int(count)
+	stage := Object{
+		kind:       KindObject,
+		shape:      root,
+		objectTail: &zeroTail,
+	}
+	if room > 0 || base > 0 {
+		stage.setSlots(append(make([]Value, 0, max(room, base)), oldSlots[:base]...))
+	}
 	for j, k := range keys[base:] {
 		r.PollAtIndex(int64(j))
 		p, _ := s.Lookup(k)
 		if k.kind == KindString {
 			if i, ok := StringIndex(k.Text()); ok {
-				o.elems[i] = slots[p.slot]
+				newElems[i] = oldSlots[p.slot]
 				continue
 			}
 		}
-		r.Add(o, k, slots[p.slot], p.flags)
+		r.Add(&stage, k, oldSlots[p.slot], p.flags)
 	}
-	o.leaveSlots(slots)
+	// All polled work and allocations have succeeded; commit to o atomically.
+	o.ensureArraySlotMeta()
+	if end > 0 {
+		oldElems := o.elems
+		o.setElems(newElems)
+		o.leaveElems(oldElems)
+	}
+	o.shape = stage.shape
+	o.replaceSlots(stage.slotsSlice())
 	o.flags &^= ObjSparse
 	if o.kind != KindArray {
 		// The shape may be one that o had before, with other slots. The inline caches of
