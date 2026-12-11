@@ -807,3 +807,36 @@ func TestCancelKeepsPendingFinalization(t *testing.T) {
 		t.Error("pending finalization callback did not run after job drop")
 	}
 }
+
+// TestShortCircuitedDecoratorDropsReceiver tests that a decorator that an optional chain
+// short-circuits does not keep the value of an earlier receiver as its own.
+func TestShortCircuitedDecoratorDropsReceiver(t *testing.T) {
+	var vm ekuma.VM
+	if _, err := runScript(t.Context(), &vm, "setup", `
+		var ref;
+		function use() {}
+		function make() {
+			return { m() { ref = new WeakRef(this); } };
+		}
+		function* gen(o) {
+			// The receiver of m is left in the register that receives the receiver of the
+			// first decorator.
+			use(1, 2, make().m());
+			class C {
+				@(o?.dec) @(yield) b() {}
+			}
+		}
+		var it = gen(null);
+		it.next();
+	`); err != nil {
+		t.Fatal(err)
+	}
+	runtime.GC()
+	v, err := runScript(t.Context(), &vm, "check", `String(ref.deref() === undefined)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := v.String(), "true"; got != want {
+		t.Errorf("collected receiver: got %s, want %s", got, want)
+	}
+}

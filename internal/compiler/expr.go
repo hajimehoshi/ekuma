@@ -1830,7 +1830,9 @@ func (f *fn) callReference(callee ast.Expr, base int32) bool {
 			end := f.jump()
 			f.patchAll(f.chains[len(f.chains)-1])
 			f.chains = f.chains[:len(f.chains)-1]
+			// A short circuit can skip the write of the receiver.
 			f.emit(bytecode.OpLoadUndef, base, 0, 0)
+			f.emit(bytecode.OpLoadUndef, base+1, 0, 0)
 			f.patch(end)
 		}
 		return true
