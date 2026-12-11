@@ -73,6 +73,32 @@ func TestFormatLimited(t *testing.T) {
 	if parts, ok := fm.FormatLimited(in, 6, nil); ok || parts != nil {
 		t.Errorf("FormatLimited(maxParts=6) = (%d parts, %v), want (nil, false)", len(parts), ok)
 	}
+
+	// Negative maxParts rejects every input, including empty.
+	for _, listIn := range [][]wtf8.String{
+		{},
+		{"a"},
+		{"a", "b"},
+		{"a", "b", "c", "d"},
+	} {
+		if parts, ok := fm.FormatLimited(listIn, -1, nil); ok || parts != nil {
+			t.Errorf("FormatLimited(len=%d, maxParts=-1) = (%d parts, %v), want (nil, false)", len(listIn), len(parts), ok)
+		}
+	}
+
+	// Zero maxParts accepts only an empty list and rejects non-empty lists in O(1).
+	if parts, ok := fm.FormatLimited(nil, 0, nil); !ok || len(parts) != 0 {
+		t.Errorf("FormatLimited(empty, maxParts=0) = (%d parts, %v), want (0, true)", len(parts), ok)
+	}
+	for _, listIn := range [][]wtf8.String{
+		{"a"},
+		{"a", "b"},
+		{"a", "b", "c", "d"},
+	} {
+		if parts, ok := fm.FormatLimited(listIn, 0, nil); ok || parts != nil {
+			t.Errorf("FormatLimited(len=%d, maxParts=0) = (%d parts, %v), want (nil, false)", len(listIn), len(parts), ok)
+		}
+	}
 }
 
 func BenchmarkListFormat(b *testing.B) {

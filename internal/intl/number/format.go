@@ -316,12 +316,16 @@ func (f *Formatter) exponentForMagnitude(mag int) (int, int) {
 
 // format formats x into its layers. approximately adds the approximately sign. joined makes
 // the integer digits and their group separators one part, for a formatted string. maxBytes and
-// maxParts, when positive, bound the formatted output. poll, which may be nil, is called now
-// and then during a long number.
+// maxParts bound the formatted output. poll, which may be nil, is called now and then during a
+// long number.
 func (f *Formatter) format(x Decimal, approximately, joined bool, maxBytes, maxParts int, poll func()) *formatted {
 	r := &formatted{
 		compactMag: -1,
 		compactExp: -1,
+	}
+	if maxBytes <= 0 || maxParts <= 0 {
+		r.tooLarge = true
+		return r
 	}
 	rounded := x
 	var digits string
@@ -729,9 +733,8 @@ func (f *Formatter) writeTransliterated(b *strings.Builder, s string) {
 const pollGroups = 1 << 14
 
 // digitParts returns the parts of the formatted string s of ASCII digits and a full stop. joined
-// makes the integer digits and their group separators one part. maxBytes and maxParts, when
-// positive, bound the output size and part count. poll, which may be nil, is called now and then
-// during a long number.
+// makes the integer digits and their group separators one part. maxBytes and maxParts bound the
+// output size and part count. poll, which may be nil, is called now and then during a long number.
 func (f *Formatter) digitParts(s string, joined bool, maxBytes, maxParts int, poll func()) ([]Part, bool) {
 	intDigits, frac, hasFrac := strings.Cut(s, ".")
 	var parts []Part
@@ -757,7 +760,7 @@ func (f *Formatter) digitParts(s string, joined bool, maxBytes, maxParts int, po
 		}
 		numGroups := 1 + (rem+sec-1)/sec
 		totalIntBytes := int64(n)*int64(digitBytes) + int64(numGroups-1)*int64(len(f.group))
-		if maxBytes > 0 && totalIntBytes+fracBytes > int64(maxBytes) {
+		if totalIntBytes+fracBytes > int64(maxBytes) {
 			return nil, false
 		}
 		if joined {
@@ -791,7 +794,7 @@ func (f *Formatter) digitParts(s string, joined bool, maxBytes, maxParts int, po
 			if hasFrac {
 				needParts += 2
 			}
-			if maxParts > 0 && needParts > int64(maxParts) {
+			if needParts > int64(maxParts) {
 				return nil, false
 			}
 			// Guard against 32-bit makeslice overflow on []Part.
@@ -825,7 +828,7 @@ func (f *Formatter) digitParts(s string, joined bool, maxBytes, maxParts int, po
 		}
 	} else {
 		totalIntBytes := int64(n) * int64(digitBytes)
-		if maxBytes > 0 && totalIntBytes+fracBytes > int64(maxBytes) {
+		if totalIntBytes+fracBytes > int64(maxBytes) {
 			return nil, false
 		}
 		if poll != nil && n >= scanStep {
@@ -942,31 +945,32 @@ func mergeLiterals(parts []Part, poll func()) []Part {
 // Format implements PartitionNumberPattern. poll, which may be nil, is called now and then
 // during a long number, and may stop the formatting by panicking.
 func (f *Formatter) Format(x Decimal, poll func()) []Part {
-	parts, _ := f.FormatLimited(x, 0, 0, poll)
+	parts, _ := f.FormatLimited(x, math.MaxInt, math.MaxInt, poll)
 	return parts
 }
 
-// FormatLimited is [Formatter.Format] bounded to at most maxBytes total bytes and maxParts parts
-// (when positive). It reports false when either bound is exceeded.
+// FormatLimited is [Formatter.Format] bounded to at most maxBytes total bytes and maxParts parts.
+// It reports false when either bound is exceeded.
 func (f *Formatter) FormatLimited(x Decimal, maxBytes, maxParts int, poll func()) ([]Part, bool) {
+	if maxBytes <= 0 || maxParts <= 0 {
+		return nil, false
+	}
 	r := f.format(x, false, false, maxBytes, maxParts, poll)
 	if r.tooLarge {
 		return nil, false
 	}
 	ps := f.parts(r, poll)
-	if maxParts > 0 && len(ps) > maxParts {
+	if len(ps) > maxParts {
 		return nil, false
 	}
-	if maxBytes > 0 {
-		var total int64
-		for i, p := range ps {
-			if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
-				poll()
-			}
-			total += int64(len(p.Value))
-			if total > int64(maxBytes) {
-				return nil, false
-			}
+	var total int64
+	for i, p := range ps {
+		if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
+			poll()
+		}
+		total += int64(len(p.Value))
+		if total > int64(maxBytes) {
+			return nil, false
 		}
 	}
 	return ps, true
@@ -1004,14 +1008,17 @@ func (f *Formatter) FormatWithOptions(o *Options, x Decimal, poll func()) []Part
 // FormatToString implements FormatNumeric: it returns the string of the parts of
 // [Formatter.Format]. poll is as for [Formatter.Format].
 func (f *Formatter) FormatToString(x Decimal, poll func()) string {
-	s, _ := f.FormatToStringLimited(x, 0, poll)
+	s, _ := f.FormatToStringLimited(x, math.MaxInt, poll)
 	return s
 }
 
-// FormatToStringLimited is [Formatter.FormatToString] bounded to at most maxBytes bytes (when
-// positive). It reports false when the formatted string would exceed maxBytes.
+// FormatToStringLimited is [Formatter.FormatToString] bounded to at most maxBytes bytes.
+// It reports false when the formatted string would exceed maxBytes.
 func (f *Formatter) FormatToStringLimited(x Decimal, maxBytes int, poll func()) (string, bool) {
-	r := f.format(x, false, true, maxBytes, 0, poll)
+	if maxBytes <= 0 {
+		return "", false
+	}
+	r := f.format(x, false, true, maxBytes, math.MaxInt, poll)
 	if r.tooLarge {
 		return "", false
 	}
@@ -1021,17 +1028,20 @@ func (f *Formatter) FormatToStringLimited(x Decimal, maxBytes int, poll func()) 
 // StringPolled returns the concatenation of the values of parts, calling poll periodically over
 // long part slices.
 func StringPolled(parts []Part, poll func()) string {
-	s, _ := stringLimited(parts, 0, poll)
+	s, _ := stringLimited(parts, math.MaxInt, poll)
 	return s
 }
 
 func stringLimited(parts []Part, maxBytes int, poll func()) (string, bool) {
+	if maxBytes < 0 {
+		return "", false
+	}
 	var b strings.Builder
 	for i, p := range parts {
 		if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
 			poll()
 		}
-		if maxBytes > 0 && b.Len()+len(p.Value) > maxBytes {
+		if len(p.Value) > maxBytes-b.Len() {
 			return "", false
 		}
 		b.WriteString(p.Value)

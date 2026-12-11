@@ -6,6 +6,7 @@
 package unorm
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -21,13 +22,22 @@ const pollRunes = 1 << 14
 // String returns the well-formed string s in the normalization form. poll, which may be nil, is
 // called now and then over a long s and may stop the normalization by panicking.
 func String(form Form, s string, poll func()) string {
-	out, _ := StringLimited(form, s, 0, poll)
+	out, _ := StringLimited(form, s, math.MaxInt, poll)
 	return out
 }
 
 // StringLimited returns the well-formed string s in the normalization form, or false when the
-// result would exceed maxBytes bytes (when maxBytes > 0).
+// result would exceed maxBytes bytes.
 func StringLimited(form Form, s string, maxBytes int, poll func()) (string, bool) {
+	if maxBytes < 0 {
+		return "", false
+	}
+	if s == "" {
+		return "", true
+	}
+	if maxBytes == 0 {
+		return "", false
+	}
 	var b strings.Builder
 	for {
 		n := len(s)
@@ -38,24 +48,17 @@ func StringLimited(form Form, s string, maxBytes int, poll func()) (string, bool
 			return normalizePartLimited(form, s, maxBytes, poll)
 		}
 		if b.Cap() == 0 {
-			grow := len(s)
-			if maxBytes > 0 && grow > maxBytes {
-				grow = maxBytes
-			}
-			b.Grow(grow)
+			b.Grow(min(len(s), maxBytes))
 		}
-		rem := 0
-		if maxBytes > 0 {
-			rem = maxBytes - b.Len()
-			if rem <= 0 {
-				return "", false
-			}
+		rem := maxBytes - b.Len()
+		if rem <= 0 {
+			return "", false
 		}
 		part, ok := normalizePartLimited(form, s[:n], rem, poll)
 		if !ok {
 			return "", false
 		}
-		if maxBytes > 0 && b.Len()+len(part) > maxBytes {
+		if len(part) > maxBytes-b.Len() {
 			return "", false
 		}
 		b.WriteString(part)
@@ -63,7 +66,7 @@ func StringLimited(form Form, s string, maxBytes int, poll func()) (string, bool
 		if s == "" {
 			return b.String(), true
 		}
-		if maxBytes > 0 && b.Len() >= maxBytes {
+		if b.Len() >= maxBytes {
 			return "", false
 		}
 		if poll != nil {
@@ -94,10 +97,19 @@ func cut(form Form, s string, poll func()) int {
 }
 
 // normalizePartLimited returns the well-formed string s, which begins and ends at boundaries,
-// in the normalization form, or false when the result would exceed maxBytes (when maxBytes > 0).
+// in the normalization form, or false when the result would exceed maxBytes bytes.
 func normalizePartLimited(form Form, s string, maxBytes int, poll func()) (string, bool) {
+	if maxBytes < 0 {
+		return "", false
+	}
+	if s == "" {
+		return "", true
+	}
+	if maxBytes == 0 {
+		return "", false
+	}
 	if QuickCheck(form, s, poll) {
-		if maxBytes > 0 && len(s) > maxBytes {
+		if len(s) > maxBytes {
 			return "", false
 		}
 		return s, true
@@ -142,12 +154,21 @@ func (c normChar) ccc() uint8 {
 }
 
 // normalizeRunsLimited returns the well-formed string s in the normalization form by the algorithm
-// of UAX #15, or false when the result would exceed maxBytes (when maxBytes > 0).
+// of UAX #15, or false when the result would exceed maxBytes bytes.
 func normalizeRunsLimited(form Form, s string, maxBytes int, poll func()) (string, bool) {
+	if maxBytes < 0 {
+		return "", false
+	}
+	if s == "" {
+		return "", true
+	}
+	if maxBytes == 0 {
+		return "", false
+	}
 	initCap := min(len(s), chunk)
 	chars := make([]normChar, 0, initCap)
 	var n int
-	var minFinalBytes int
+	var minFinalBytes int64
 	var nonStarters int
 	composes := form == NFC || form == NFKC
 	for _, r := range s {
@@ -156,24 +177,22 @@ func normalizeRunsLimited(form Form, s string, maxBytes int, poll func()) (strin
 		}
 		prevLen := len(chars)
 		chars = appendDecomposed(chars, r, form)
-		if maxBytes > 0 {
-			for _, c := range chars[prevLen:] {
-				if !composes {
-					minFinalBytes += utf8.RuneLen(c.r())
-				} else if c.ccc() == 0 {
-					nonStarters = 0
-					minFinalBytes++
-				} else {
-					nonStarters++
-					// At most four non-starters can canonically compose with a preceding starter.
-					if nonStarters > 4 {
-						minFinalBytes += utf8.RuneLen(c.r())
-					}
+		for _, c := range chars[prevLen:] {
+			if !composes {
+				minFinalBytes += int64(utf8.RuneLen(c.r()))
+			} else if c.ccc() == 0 {
+				nonStarters = 0
+				minFinalBytes++
+			} else {
+				nonStarters++
+				// At most four non-starters can canonically compose with a preceding starter.
+				if nonStarters > 4 {
+					minFinalBytes += int64(utf8.RuneLen(c.r()))
 				}
 			}
-			if minFinalBytes > maxBytes {
-				return "", false
-			}
+		}
+		if minFinalBytes > int64(maxBytes) {
+			return "", false
 		}
 	}
 	orderCanonically(chars, poll)
@@ -181,17 +200,13 @@ func normalizeRunsLimited(form Form, s string, maxBytes int, poll func()) (strin
 		chars = composeCanonically(chars, poll)
 	}
 	var b strings.Builder
-	grow := len(s)
-	if maxBytes > 0 && grow > maxBytes {
-		grow = maxBytes
-	}
-	b.Grow(grow)
+	b.Grow(min(len(s), maxBytes))
 	for k, c := range chars {
 		if poll != nil && k%pollRunes == 0 {
 			poll()
 		}
 		r := c.r()
-		if maxBytes > 0 && b.Len()+utf8.RuneLen(r) > maxBytes {
+		if utf8.RuneLen(r) > maxBytes-b.Len() {
 			return "", false
 		}
 		b.WriteRune(r)

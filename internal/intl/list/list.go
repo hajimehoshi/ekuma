@@ -5,6 +5,7 @@
 package list
 
 import (
+	"math"
 	"strings"
 	"unicode"
 
@@ -81,20 +82,24 @@ func initialPartsCap(n int) int {
 
 // FormatPolled implements CreatePartsFromList, calling poll periodically over long lists.
 func (f *Formatter) FormatPolled(list []wtf8.String, poll func()) []Part {
-	parts, _ := f.FormatLimited(list, 0, poll)
+	parts, _ := f.FormatLimited(list, math.MaxInt, poll)
 	return parts
 }
 
-// FormatLimited is [Formatter.FormatPolled] bounded to at most maxParts parts (when positive).
+// FormatLimited is [Formatter.FormatPolled] bounded to at most maxParts parts.
 // It reports false when maxParts is exceeded.
 func (f *Formatter) FormatLimited(list []wtf8.String, maxParts int, poll func()) ([]Part, bool) {
-	switch len(list) {
-	case 0:
+	if maxParts < 0 {
+		return nil, false
+	}
+	if len(list) == 0 {
 		return nil, true
+	}
+	if maxParts == 0 {
+		return nil, false
+	}
+	switch len(list) {
 	case 1:
-		if maxParts > 0 && 1 > maxParts {
-			return nil, false
-		}
 		return []Part{{Type: "element", Value: list[0]}}, true
 	case 2:
 		p, sp := f.contextualSplit(f.pair, f.pairSplit, list[1])
@@ -109,7 +114,7 @@ func (f *Formatter) FormatLimited(list []wtf8.String, maxParts int, poll func())
 		} else {
 			parts = deconstruct(p, []Part{{Type: "element", Value: list[0]}}, []Part{{Type: "element", Value: list[1]}})
 		}
-		if maxParts > 0 && len(parts) > maxParts {
+		if len(parts) > maxParts {
 			return nil, false
 		}
 		return parts, true
@@ -121,13 +126,10 @@ func (f *Formatter) FormatLimited(list []wtf8.String, maxParts int, poll func())
 	if !f.startSplit.ok || !f.middleSplit.ok || !endSp.ok {
 		return f.formatNested(list, endPat, maxParts, poll)
 	}
-	if maxParts > 0 && len(list) > maxParts {
+	if len(list) > maxParts {
 		return nil, false
 	}
-	capHint := initialPartsCap(len(list))
-	if maxParts > 0 && capHint > maxParts {
-		capHint = maxParts
-	}
+	capHint := min(initialPartsCap(len(list)), maxParts)
 	parts := make([]Part, 0, capHint)
 	last := len(list) - 1
 	for i := range last {
@@ -146,13 +148,13 @@ func (f *Formatter) FormatLimited(list []wtf8.String, maxParts int, poll func())
 		parts = appendLiteral(parts, sp.pre)
 		parts = append(parts, Part{Type: "element", Value: list[i]})
 		parts = appendLiteral(parts, sp.mid)
-		if maxParts > 0 && len(parts) > maxParts {
+		if len(parts) > maxParts {
 			return nil, false
 		}
 	}
 	parts = append(parts, Part{Type: "element", Value: list[last]})
 	parts = appendLiteral(parts, endSp.post)
-	if maxParts > 0 && len(parts) > maxParts {
+	if len(parts) > maxParts {
 		return nil, false
 	}
 	if f.middleSplit.post != "" {
@@ -161,13 +163,13 @@ func (f *Formatter) FormatLimited(list []wtf8.String, maxParts int, poll func())
 				poll()
 			}
 			parts = appendLiteral(parts, f.middleSplit.post)
-			if maxParts > 0 && len(parts) > maxParts {
+			if len(parts) > maxParts {
 				return nil, false
 			}
 		}
 	}
 	parts = appendLiteral(parts, f.startSplit.post)
-	if maxParts > 0 && len(parts) > maxParts {
+	if len(parts) > maxParts {
 		return nil, false
 	}
 	return parts, true
@@ -252,6 +254,9 @@ func appendNestedPieces(out []Part, pieces []nestedPiece, elem wtf8.String) []Pa
 
 // formatNested is Format for arbitrary patterns, using endPat for the final pair.
 func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int, poll func()) ([]Part, bool) {
+	if maxParts < 0 {
+		return nil, false
+	}
 	startNP := parseNestedPattern(f.start)
 	middleNP := parseNestedPattern(f.middle)
 	endNP := parseNestedPattern(endPat)
@@ -266,7 +271,7 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int
 			return endPat
 		}
 		parts := []Part{{Type: "element", Value: list[len(list)-1]}}
-		if maxParts > 0 && len(parts) > maxParts {
+		if len(parts) > maxParts {
 			return nil, false
 		}
 		for i := len(list) - 2; i >= 0; i-- {
@@ -274,7 +279,7 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int
 				poll()
 			}
 			parts = deconstruct(pattern(i), []Part{{Type: "element", Value: list[i]}}, parts)
-			if maxParts > 0 && len(parts) > maxParts {
+			if len(parts) > maxParts {
 				return nil, false
 			}
 		}
@@ -290,10 +295,7 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int
 		}
 		return endNP
 	}
-	capHint := initialPartsCap(len(list))
-	if maxParts > 0 && capHint > maxParts {
-		capHint = maxParts
-	}
+	capHint := min(initialPartsCap(len(list)), maxParts)
 	parts := make([]Part, 0, capHint)
 	depth := last
 	for i := range last {
@@ -302,7 +304,7 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int
 		}
 		np := patAt(i)
 		parts = appendNestedPieces(parts, np.before, list[i])
-		if maxParts > 0 && len(parts) > maxParts {
+		if len(parts) > maxParts {
 			return nil, false
 		}
 		if !np.hasOne {
@@ -312,7 +314,7 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int
 	}
 	if depth == last {
 		parts = append(parts, Part{Type: "element", Value: list[last]})
-		if maxParts > 0 && len(parts) > maxParts {
+		if len(parts) > maxParts {
 			return nil, false
 		}
 	}
@@ -321,7 +323,7 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int
 			poll()
 		}
 		parts = appendNestedPieces(parts, patAt(i).after, list[i])
-		if maxParts > 0 && len(parts) > maxParts {
+		if len(parts) > maxParts {
 			return nil, false
 		}
 	}

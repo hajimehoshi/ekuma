@@ -1362,3 +1362,62 @@ func TestFormatRangeCompactCollapse(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatLimitedStrictBounds(t *testing.T) {
+	f := number.NewFormatter(&number.Options{
+		Locale:                "en-US",
+		NumberingSystem:       "latn",
+		Style:                 "decimal",
+		Notation:              "standard",
+		UseGrouping:           "auto",
+		SignDisplay:           "auto",
+		MinimumIntegerDigits:  1,
+		MinimumFractionDigits: 0,
+		MaximumFractionDigits: 3,
+		RoundingType:          number.FractionDigits,
+		RoundingIncrement:     1,
+		RoundingMode:          "halfExpand",
+	})
+	huge := number.FromIntegerPolled("1"+strings.Repeat("0", 50000), nil)
+	huge2 := number.FromIntegerPolled("2"+strings.Repeat("0", 50000), nil)
+
+	for _, limit := range []int{-1, 0} {
+		var polls int
+		poll := func() { polls++ }
+
+		if ps, ok := f.FormatLimited(huge, limit, 10, poll); ok || ps != nil {
+			t.Errorf("FormatLimited(huge, maxBytes=%d, 10) = (%d parts, %v), want (nil, false)", limit, len(ps), ok)
+		}
+		if ps, ok := f.FormatLimited(huge, 10, limit, poll); ok || ps != nil {
+			t.Errorf("FormatLimited(huge, 10, maxParts=%d) = (%d parts, %v), want (nil, false)", limit, len(ps), ok)
+		}
+		if s, ok := f.FormatToStringLimited(huge, limit, poll); ok || s != "" {
+			t.Errorf("FormatToStringLimited(huge, maxBytes=%d) = (%d bytes, %v), want (\"\", false)", limit, len(s), ok)
+		}
+		if ps, ok := f.FormatRangeLimited(huge, huge2, limit, 10, poll); ok || ps != nil {
+			t.Errorf("FormatRangeLimited(huge, huge2, maxBytes=%d, 10) = (%d parts, %v), want (nil, false)", limit, len(ps), ok)
+		}
+		if ps, ok := f.FormatRangeLimited(huge, huge2, 10, limit, poll); ok || ps != nil {
+			t.Errorf("FormatRangeLimited(huge, huge2, 10, maxParts=%d) = (%d parts, %v), want (nil, false)", limit, len(ps), ok)
+		}
+		if s, ok := f.FormatRangeToStringLimited(huge, huge2, limit, poll); ok || s != "" {
+			t.Errorf("FormatRangeToStringLimited(huge, huge2, maxBytes=%d) = (%d bytes, %v), want (\"\", false)", limit, len(s), ok)
+		}
+		if polls != 0 {
+			t.Errorf("limit=%d polled %d times, want 0", limit, polls)
+		}
+	}
+
+	// Unbounded convenience wrappers continue to succeed via math.MaxInt.
+	x := number.FromFloat(1234.5)
+	y := number.FromFloat(6789.5)
+	if got := number.StringPolled(f.Format(x, nil), nil); got != "1,234.5" {
+		t.Errorf("StringPolled(Format(1234.5)) = %q, want %q", got, "1,234.5")
+	}
+	if got := f.FormatToString(x, nil); got != "1,234.5" {
+		t.Errorf("FormatToString(1234.5) = %q, want %q", got, "1,234.5")
+	}
+	if got := f.FormatRange(x, y, nil); len(got) == 0 {
+		t.Errorf("FormatRange(1234.5, 6789.5) returned empty parts")
+	}
+}

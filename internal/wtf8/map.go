@@ -50,6 +50,9 @@ func MapWellFormedPoll(s String, f func(string) string, poll func()) String {
 // MapWellFormedLimitedPoll is [MapWellFormedPoll] bounded to at most limit output bytes.
 // It reports false when the result would exceed limit.
 func MapWellFormedLimitedPoll(s String, limit int, f func(s string, remaining int) (string, bool), poll func()) (String, bool) {
+	if limit < 0 {
+		return "", false
+	}
 	if len(s) == 0 {
 		return "", true
 	}
@@ -60,6 +63,9 @@ func MapWellFormedLimitedPoll(s String, limit int, f func(s string, remaining in
 			return "", false
 		}
 		return String(out), true
+	}
+	if limit < 3 {
+		return "", false
 	}
 	b := LimitedBuffer{Limit: limit}
 	if i > 0 {

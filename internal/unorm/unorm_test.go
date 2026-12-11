@@ -4,6 +4,7 @@
 package unorm_test
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -142,6 +143,39 @@ func TestStringLimitedExactBudgetBeforeSuffix(t *testing.T) {
 	}
 	if got != prefix+"b" {
 		t.Errorf("StringLimited output length = %d, want %d", len(got), len(prefix)+1)
+	}
+}
+
+func TestStringLimitedStrictBounds(t *testing.T) {
+	large := strings.Repeat("é", 1<<17)
+
+	// Negative maxBytes must fail immediately even for empty input.
+	if got, ok := unorm.StringLimited(unorm.NFC, "", -1, nil); ok || got != "" {
+		t.Errorf("StringLimited(NFC, \"\", -1) = (%q, %v), want (\"\", false)", got, ok)
+	}
+	var polls int
+	if got, ok := unorm.StringLimited(unorm.NFD, large, -1, func() { polls++ }); ok || got != "" {
+		t.Errorf("StringLimited(NFD, large, -1) = (%d bytes, %v), want (0, false)", len(got), ok)
+	}
+	if polls != 0 {
+		t.Errorf("StringLimited with maxBytes=-1 polled %d times, want 0", polls)
+	}
+
+	// Zero maxBytes accepts only the empty string and rejects non-empty inputs in O(1).
+	if got, ok := unorm.StringLimited(unorm.NFC, "", 0, nil); !ok || got != "" {
+		t.Errorf("StringLimited(NFC, \"\", 0) = (%q, %v), want (\"\", true)", got, ok)
+	}
+	polls = 0
+	if got, ok := unorm.StringLimited(unorm.NFD, large, 0, func() { polls++ }); ok || got != "" {
+		t.Errorf("StringLimited(NFD, large, 0) = (%d bytes, %v), want (0, false)", len(got), ok)
+	}
+	if polls != 0 {
+		t.Errorf("StringLimited with maxBytes=0 polled %d times, want 0", polls)
+	}
+
+	// math.MaxInt behaves as effectively unbounded without signed-int overflow.
+	if got, ok := unorm.StringLimited(unorm.NFD, "é", math.MaxInt, nil); !ok || got != "e\u0301" {
+		t.Errorf("StringLimited(NFD, \"é\", math.MaxInt) = (%q, %v), want (%q, true)", got, ok, "e\u0301")
 	}
 }
 

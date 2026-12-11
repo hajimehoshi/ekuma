@@ -233,3 +233,45 @@ func TestLiteralBracePatterns(t *testing.T) {
 		}
 	})
 }
+
+func TestFormatNestedLimitedStrictBounds(t *testing.T) {
+	in := []wtf8.String{"a", "b", "c", "d"}
+	for _, tc := range []struct {
+		name               string
+		start, middle, end string
+	}{
+		{
+			name:   "reversed",
+			start:  "{1}, {0}",
+			middle: "{1}; {0}",
+			end:    "{1} & {0}",
+		},
+		{
+			name:   "multi1",
+			start:  "{1}/{0}/{1}",
+			middle: "{0},{1}",
+			end:    "{0}&{1}",
+		},
+	} {
+		f := &Formatter{
+			start:       tc.start,
+			middle:      tc.middle,
+			end:         tc.end,
+			startSplit:  makeSplitPattern(tc.start),
+			middleSplit: makeSplitPattern(tc.middle),
+			endSplit:    makeSplitPattern(tc.end),
+		}
+		for _, maxParts := range []int{-1, 0} {
+			if parts, ok := f.FormatLimited(in, maxParts, nil); ok || parts != nil {
+				t.Errorf("%s: FormatLimited(maxParts=%d) = (%d parts, %v), want (nil, false)", tc.name, maxParts, len(parts), ok)
+			}
+		}
+		want := f.FormatPolled(in, nil)
+		if parts, ok := f.FormatLimited(in, len(want), nil); !ok || !slices.Equal(parts, want) {
+			t.Errorf("%s: FormatLimited(exact=%d) = (%d parts, %v), want (%d, true)", tc.name, len(want), len(parts), ok, len(want))
+		}
+		if parts, ok := f.FormatLimited(in, len(want)-1, nil); ok || parts != nil {
+			t.Errorf("%s: FormatLimited(len-1=%d) = (%d parts, %v), want (nil, false)", tc.name, len(want)-1, len(parts), ok)
+		}
+	}
+}

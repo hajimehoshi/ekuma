@@ -5,6 +5,7 @@ package wtf8_test
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -766,5 +767,56 @@ func TestMapWellFormedLimitedZeroRemaining(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Errorf("callback called %d times, want 1", calls)
+	}
+}
+
+func TestMapWellFormedLimitedStrictBounds(t *testing.T) {
+	hi := wtf8.String("\xed\xa0\x80")
+	identity := func(part string, remaining int) (string, bool) {
+		if len(part) > remaining {
+			return "", false
+		}
+		return part, true
+	}
+
+	// Negative limit rejects empty, well-formed, and lone-surrogate inputs without calling f.
+	for _, in := range []wtf8.String{"", "abc", hi, "a" + hi} {
+		var calls int
+		got, ok := wtf8.MapWellFormedLimitedPoll(in, -1, func(part string, remaining int) (string, bool) {
+			calls++
+			return part, true
+		}, nil)
+		if ok || got != "" {
+			t.Errorf("MapWellFormedLimitedPoll(%q, -1) = (%q, %v), want (\"\", false)", in, got, ok)
+		}
+		if calls != 0 {
+			t.Errorf("MapWellFormedLimitedPoll(%q, -1) called f %d times, want 0", in, calls)
+		}
+	}
+
+	// Zero limit accepts empty input and well-formed input mapped to empty, and rejects non-empty outputs and lone surrogates.
+	if got, ok := wtf8.MapWellFormedLimitedPoll("", 0, identity, nil); !ok || got != "" {
+		t.Errorf("MapWellFormedLimitedPoll(\"\", 0) = (%q, %v), want (\"\", true)", got, ok)
+	}
+	if got, ok := wtf8.MapWellFormedLimitedPoll("abc", 0, func(string, int) (string, bool) { return "", true }, nil); !ok || got != "" {
+		t.Errorf("MapWellFormedLimitedPoll(\"abc\", 0, drop) = (%q, %v), want (\"\", true)", got, ok)
+	}
+	if got, ok := wtf8.MapWellFormedLimitedPoll("abc", 0, func(part string, _ int) (string, bool) { return part, true }, nil); ok || got != "" {
+		t.Errorf("MapWellFormedLimitedPoll(\"abc\", 0, copy) = (%q, %v), want (\"\", false)", got, ok)
+	}
+	var calls int
+	if got, ok := wtf8.MapWellFormedLimitedPoll("a"+hi, 2, func(part string, remaining int) (string, bool) {
+		calls++
+		return part, true
+	}, nil); ok || got != "" {
+		t.Errorf("MapWellFormedLimitedPoll(a+hi, 2) = (%q, %v), want (\"\", false)", got, ok)
+	}
+	if calls != 0 {
+		t.Errorf("MapWellFormedLimitedPoll(a+hi, 2) called f %d times, want 0", calls)
+	}
+
+	// math.MaxInt succeeds without signed-int overflow.
+	if got, ok := wtf8.MapWellFormedLimitedPoll("a"+hi+"b", math.MaxInt, identity, nil); !ok || got != "a"+hi+"b" {
+		t.Errorf("MapWellFormedLimitedPoll(a+hi+b, math.MaxInt) = (%q, %v), want (%q, true)", got, ok, "a"+hi+"b")
 	}
 }

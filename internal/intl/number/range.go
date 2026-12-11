@@ -4,6 +4,7 @@
 package number
 
 import (
+	"math"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -48,21 +49,27 @@ func codePoints(parts ...[]Part) int {
 // not-a-number. poll, which may be nil, is called now and then during a long number, and may
 // stop the formatting by panicking.
 func (f *Formatter) FormatRange(x, y Decimal, poll func()) []RangePart {
-	parts, _ := f.FormatRangeLimited(x, y, 0, 0, poll)
+	parts, _ := f.FormatRangeLimited(x, y, math.MaxInt, math.MaxInt, poll)
 	return parts
 }
 
 // FormatRangeLimited is [Formatter.FormatRange] bounded to at most maxBytes bytes and maxParts
-// parts (when positive). It reports false when either bound is exceeded.
+// parts. It reports false when either bound is exceeded.
 func (f *Formatter) FormatRangeLimited(x, y Decimal, maxBytes, maxParts int, poll func()) ([]RangePart, bool) {
+	if maxBytes <= 0 || maxParts <= 0 {
+		return nil, false
+	}
 	return f.formatRangeParts(x, y, false, maxBytes, maxParts, poll)
 }
 
-// FormatRangeToStringLimited formats a range as a string bounded to at most maxBytes bytes (when
-// positive), joining integer digit groups into single parts so range formatting does not
-// materialize per-group part slices.
+// FormatRangeToStringLimited formats a range as a string bounded to at most maxBytes bytes,
+// joining integer digit groups into single parts so range formatting does not materialize
+// per-group part slices.
 func (f *Formatter) FormatRangeToStringLimited(x, y Decimal, maxBytes int, poll func()) (string, bool) {
-	parts, ok := f.formatRangeParts(x, y, true, maxBytes, 0, poll)
+	if maxBytes <= 0 {
+		return "", false
+	}
+	parts, ok := f.formatRangeParts(x, y, true, maxBytes, math.MaxInt, poll)
 	if !ok {
 		return "", false
 	}
@@ -71,7 +78,7 @@ func (f *Formatter) FormatRangeToStringLimited(x, y Decimal, maxBytes int, poll 
 		if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
 			poll()
 		}
-		if maxBytes > 0 && b.Len()+len(p.Value) > maxBytes {
+		if len(p.Value) > maxBytes-b.Len() {
 			return "", false
 		}
 		b.WriteString(p.Value)
@@ -80,6 +87,9 @@ func (f *Formatter) FormatRangeToStringLimited(x, y Decimal, maxBytes int, poll 
 }
 
 func (f *Formatter) formatRangeParts(x, y Decimal, joined bool, maxBytes, maxParts int, poll func()) ([]RangePart, bool) {
+	if maxBytes <= 0 || maxParts <= 0 {
+		return nil, false
+	}
 	xf := f.format(x, false, joined, maxBytes, maxParts, poll)
 	if xf.tooLarge {
 		return nil, false
@@ -94,7 +104,7 @@ func (f *Formatter) formatRangeParts(x, y Decimal, joined bool, maxBytes, maxPar
 			return nil, false
 		}
 		out := withSource(f.parts(af, poll), "shared", poll)
-		if maxParts > 0 && len(out) > maxParts {
+		if len(out) > maxParts {
 			return nil, false
 		}
 		if !rangeBytesWithin(out, maxBytes, poll) {
@@ -163,7 +173,7 @@ func (f *Formatter) formatRangeParts(x, y Decimal, joined bool, maxBytes, maxPar
 		suffix = append(suffix, o.outerSuffix...)
 	}
 
-	if maxParts > 0 && len(prefix)+len(start)+1+len(end)+len(suffix) > maxParts {
+	if int64(len(prefix))+int64(len(start))+1+int64(len(end))+int64(len(suffix)) > int64(maxParts) {
 		return nil, false
 	}
 
@@ -185,8 +195,8 @@ func (f *Formatter) formatRangeParts(x, y Decimal, joined bool, maxBytes, maxPar
 }
 
 func rangeBytesWithin(parts []RangePart, maxBytes int, poll func()) bool {
-	if maxBytes <= 0 {
-		return true
+	if maxBytes < 0 {
+		return false
 	}
 	var total int64
 	for i, p := range parts {

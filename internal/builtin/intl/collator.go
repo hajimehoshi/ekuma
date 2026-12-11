@@ -439,13 +439,17 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 		// Apply the language-specific rules before the default case mapping.
 		switch {
 		case lang == "el" && upper:
-			var total int
-			s = wtf8.MapWellFormedPoll(s, func(s string) string {
-				mapped := greekUpper(cx, s, total)
-				total += len(mapped)
-				checkStringLength(cx, total)
-				return mapped
+			var ok bool
+			s, ok = wtf8.MapWellFormedLimitedPoll(s, maxStringLength, func(s string, rem int) (string, bool) {
+				mapped := greekUpper(cx, s, maxStringLength-rem)
+				if len(mapped) > rem {
+					return "", false
+				}
+				return mapped, true
 			}, cx.Poll)
+			if !ok {
+				cx.ThrowRangeError("invalid string length")
+			}
 		case lang == "hy" && upper:
 			s = mapAtStarters(cx, s, func(s string, poll func()) string {
 				return replaceAllPolled(s, "և", "ԵՎ", poll)
@@ -480,34 +484,40 @@ const caseChunk = 1 << 16
 // of a long string. f looks at no character beyond such a part, and calls poll now and then
 // over a long part.
 func mapAtStarters(cx *engine.ExecutionContext, s wtf8.String, f func(s string, poll func()) string) wtf8.String {
-	var total int
-	return wtf8.MapWellFormedPoll(s, func(s string) string {
+	out, ok := wtf8.MapWellFormedLimitedPoll(s, maxStringLength, func(s string, rem int) (string, bool) {
 		if len(s) <= caseChunk {
 			part := f(s, cx.Poll)
-			total += len(part)
-			checkStringLength(cx, total)
-			return part
+			if len(part) > rem {
+				return "", false
+			}
+			return part, true
 		}
 		var b strings.Builder
-		b.Grow(min(len(s), caseChunk))
+		b.Grow(min(len(s), caseChunk, rem))
 		for len(s) > caseChunk {
 			i := lastStarter(s[:caseChunk])
 			if i <= 0 {
 				i = nextStarter(s, caseChunk, cx.Poll)
 			}
 			part := f(s[:i], cx.Poll)
-			total += len(part)
-			checkStringLength(cx, total)
+			if len(part) > rem-b.Len() {
+				return "", false
+			}
 			b.WriteString(part)
 			s = s[i:]
 			cx.Poll()
 		}
 		part := f(s, cx.Poll)
-		total += len(part)
-		checkStringLength(cx, total)
+		if len(part) > rem-b.Len() {
+			return "", false
+		}
 		b.WriteString(part)
-		return b.String()
+		return b.String(), true
 	}, cx.Poll)
+	if !ok {
+		cx.ThrowRangeError("invalid string length")
+	}
+	return out
 }
 
 // lastStarter returns the offset of the last whole character of the combining class 0 in s

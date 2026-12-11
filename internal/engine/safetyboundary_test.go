@@ -1860,3 +1860,123 @@ func TestWTF8StringConversions(t *testing.T) {
 		}
 	}
 }
+
+// unboundedFormatterAllowlist lists non-test functions in internal/builtin/... that
+// intentionally call an unbounded formatter or normalizer twin on provably bounded inputs.
+var unboundedFormatterAllowlist = map[string]string{
+	"builtin/intl.greekUpper":                       "normalizes a single UTF-8 rune (<= 4 bytes)",
+	"builtin/intl.relativeTimeFormatData.partition": "formats a finite float64 with default 3 fraction digits",
+}
+
+// TestLimitedFormattersAndNormalizers checks that non-test code in internal/builtin/...
+// calls *Limited formatter/normalizer variants rather than their unbounded twins unless
+// explicitly allowlisted with a documented input bound.
+func TestLimitedFormattersAndNormalizers(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+	pkgByPath := map[string]*checkedPackage{}
+	for i := range prog.pkgs {
+		pkgByPath[prog.pkgs[i].path] = &prog.pkgs[i]
+	}
+
+	lookupFunc := func(relPkg, name string) types.Object {
+		p := pkgByPath[modulePath+"/"+relPkg]
+		if p == nil {
+			t.Fatalf("package %s not found", relPkg)
+		}
+		obj := p.pkg.Scope().Lookup(name)
+		if obj == nil {
+			t.Fatalf("%s.%s not found", relPkg, name)
+		}
+		return used(obj)
+	}
+	lookupMethod := func(relPkg, typeName, methodName string) types.Object {
+		p := pkgByPath[modulePath+"/"+relPkg]
+		if p == nil {
+			t.Fatalf("package %s not found", relPkg)
+		}
+		tn, ok := p.pkg.Scope().Lookup(typeName).(*types.TypeName)
+		if !ok {
+			t.Fatalf("%s.%s type not found", relPkg, typeName)
+		}
+		obj, _, _ := types.LookupFieldOrMethod(types.NewPointer(tn.Type()), true, p.pkg, methodName)
+		if obj == nil {
+			t.Fatalf("(*%s.%s).%s not found", relPkg, typeName, methodName)
+		}
+		return used(obj)
+	}
+
+	unboundedTargets := map[types.Object]string{
+		lookupFunc("internal/unorm", "String"):                                 "unorm.String",
+		lookupFunc("internal/wtf8", "MapWellFormedPoll"):                       "wtf8.MapWellFormedPoll",
+		lookupMethod("internal/intl/number", "Formatter", "Format"):            "(*number.Formatter).Format",
+		lookupMethod("internal/intl/number", "Formatter", "FormatWithOptions"): "(*number.Formatter).FormatWithOptions",
+		lookupMethod("internal/intl/number", "Formatter", "FormatToString"):    "(*number.Formatter).FormatToString",
+		lookupMethod("internal/intl/number", "Formatter", "FormatRange"):       "(*number.Formatter).FormatRange",
+		lookupMethod("internal/intl/list", "Formatter", "FormatPolled"):        "(*list.Formatter).FormatPolled",
+	}
+
+	usedAllow := map[string]bool{}
+	inspect := func(p *checkedPackage, node ast.Node, owner string) {
+		ast.Inspect(node, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			var obj types.Object
+			switch fun := ast.Unparen(call.Fun).(type) {
+			case *ast.Ident:
+				obj = p.info.Uses[fun]
+			case *ast.SelectorExpr:
+				if sel := p.info.Selections[fun]; sel != nil {
+					obj = sel.Obj()
+				} else {
+					obj = p.info.Uses[fun.Sel]
+				}
+			}
+			what := unboundedTargets[used(obj)]
+			if what == "" {
+				return true
+			}
+			if unboundedFormatterAllowlist[owner] != "" {
+				usedAllow[owner] = true
+			} else {
+				t.Errorf("%v: %s calls unbounded %s; use the *Limited variant or allowlist with a documented input bound",
+					p.fset.Position(call.Pos()), owner, what)
+			}
+			return true
+		})
+	}
+
+	for _, p := range prog.pkgs {
+		if p.path != modulePath+"/internal/builtin" && !strings.HasPrefix(p.path, modulePath+"/internal/builtin/") {
+			continue
+		}
+		pkgOwner := strings.TrimPrefix(p.path, modulePath+"/internal/") + ".init"
+		for _, file := range p.files {
+			for _, decl := range file.Decls {
+				switch d := decl.(type) {
+				case *ast.GenDecl:
+					for _, spec := range d.Specs {
+						vs, ok := spec.(*ast.ValueSpec)
+						if !ok {
+							continue
+						}
+						for _, val := range vs.Values {
+							inspect(&p, val, pkgOwner)
+						}
+					}
+				case *ast.FuncDecl:
+					if d.Body == nil {
+						continue
+					}
+					inspect(&p, d.Body, shortOwner(&p, d))
+				}
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(unboundedFormatterAllowlist)) {
+		if !usedAllow[name] {
+			t.Errorf("%s needs no unboundedFormatterAllowlist entry", name)
+		}
+	}
+}
