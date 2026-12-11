@@ -87,8 +87,92 @@ func TestMaxStringLengthEnforcement(t *testing.T) {
 		evalRangeError(t, cx, `(12345678901234567890n).toLocaleString("en-u-nu-mathbold", { useGrouping: true })`)
 	})
 
+	t.Run("Intl.ListFormat.prototype.format exceeds limit", func(t *testing.T) {
+		defer intl.SetMaxStringLengthForTest(8)()
+		evalRangeError(t, cx, `new Intl.ListFormat("en").format(["abcdef", "ghijkl"])`)
+	})
+
 	t.Run("Intl.RelativeTimeFormat.prototype.format exceeds limit", func(t *testing.T) {
 		defer intl.SetMaxStringLengthForTest(8)()
 		evalRangeError(t, cx, `new Intl.RelativeTimeFormat("en").format(12345, "second")`)
+	})
+}
+
+func TestListFormatElementLimit(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	t.Run("zero-width separator exceeds element limit", func(t *testing.T) {
+		evalRangeError(t, cx, `new Intl.ListFormat("ja", { type: "unit", style: "narrow" }).format(new Array((1 << 19) + 1).fill(""))`)
+		evalRangeError(t, cx, `new Intl.ListFormat("ja", { type: "unit", style: "narrow" }).formatToParts(new Array((1 << 19) + 1).fill(""))`)
+	})
+
+	t.Run("iterator closed on element limit and type error preserved", func(t *testing.T) {
+		src := `(() => {
+			let closed = false;
+			const limit = 1 << 19;
+			const makeIter = (lastVal) => ({
+				[Symbol.iterator]() {
+					let i = 0;
+					return {
+						next() {
+							if (i < limit) {
+								i++;
+								return { value: "", done: false };
+							}
+							if (i === limit) {
+								i++;
+								return { value: lastVal, done: false };
+							}
+							return { value: undefined, done: true };
+						},
+						return() {
+							closed = true;
+							return { done: true };
+						},
+					};
+				},
+			});
+			const lf = new Intl.ListFormat("ja", { type: "unit", style: "narrow" });
+			let err1;
+			try { lf.format(makeIter("")); } catch (e) { err1 = e; }
+			const closed1 = closed;
+			closed = false;
+			let err2;
+			try { lf.format(makeIter(123)); } catch (e) { err2 = e; }
+			const closed2 = closed;
+			return (err1 instanceof RangeError) && closed1 && (err2 instanceof TypeError) && closed2;
+		})()`
+		script, err := cx.ParseScript("listlimit.js", wtf8.String(src), nil)
+		if err != nil {
+			t.Fatalf("ParseScript: %v", err)
+		}
+		v, _, err := script.ScriptEvaluation()
+		if err != nil {
+			t.Fatalf("ScriptEvaluation: %v", err)
+		}
+		if !v.IsBool() || !storage.ToBoolean(v) {
+			t.Errorf("got %s, want true", storage.DisplayString(v))
+		}
+	})
+
+	t.Run("chunked multi-byte and surrogate formatting", func(t *testing.T) {
+		src := `(() => {
+			const big = "あ".repeat(30000);
+			const lf = new Intl.ListFormat("ja", { type: "unit", style: "narrow" });
+			const out = lf.format([big + "\uD800", "\uDC00" + big]);
+			return out === big + "\uD800\uDC00" + big;
+		})()`
+		script, err := cx.ParseScript("listchunk.js", wtf8.String(src), nil)
+		if err != nil {
+			t.Fatalf("ParseScript: %v", err)
+		}
+		v, _, err := script.ScriptEvaluation()
+		if err != nil {
+			t.Fatalf("ScriptEvaluation: %v", err)
+		}
+		if !v.IsBool() || !storage.ToBoolean(v) {
+			t.Errorf("got %s, want true", storage.DisplayString(v))
+		}
 	})
 }

@@ -334,6 +334,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			const LOC = new Intl.Locale(LOC_STR);
 			const LOC_LIST = new Array(70000).fill("en-US");
 			const LIST_ITEMS = new Array(100000).fill("a");
+			const LIST_LARGE_STR = new Array(8).fill("a".repeat(1 << 20));
 			const LONG_ZEROS = "0".repeat(500000) + "1";
 			const LONG_RU = "а".repeat(500000);
 			const SEG_STR = "a".repeat(1 << 20);
@@ -347,6 +348,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		runJS(t, "NumberFormat_supportedLocalesOf", "Intl.NumberFormat.supportedLocalesOf(LOC_LIST).length", 1, defaultMaxGap, false)
 		runJS(t, "DisplayNames_of_long_calendar", "new Intl.DisplayNames('en', {type:'calendar'}).of('a'.repeat(1 << 20))", 5, tightMaxGap, true)
 		runJS(t, "ListFormat_format", "new Intl.ListFormat('en').format(LIST_ITEMS).length", 5, defaultMaxGap, false)
+		runJS(t, "ListFormat_format_large_strings", "new Intl.ListFormat('en').format(LIST_LARGE_STR).length", 5, defaultMaxGap, false)
 		runJS(t, "ListFormat_formatToParts", "new Intl.ListFormat('en').formatToParts(LIST_ITEMS).length", 5, defaultMaxGap, false)
 		runJS(t, "Collator_compare_numeric_zeros", "new Intl.Collator('en', {numeric:true}).compare(LONG_ZEROS, LONG_ZEROS + '0')", 5, defaultMaxGap, false)
 		runJS(t, "Collator_compare_ru", "new Intl.Collator('ru').compare(LONG_RU, LONG_RU + 'б')", 5, defaultMaxGap, false)

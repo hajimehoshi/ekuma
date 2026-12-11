@@ -60,6 +60,13 @@ func thisListFormat(cx *engine.ExecutionContext, this storage.Value, name string
 	return lf
 }
 
+// maxListFormatElements bounds the number of elements accepted by Intl.ListFormat
+// methods, and maxListFormatParts bounds the number of parts materialized.
+const (
+	maxListFormatElements = 1 << 19
+	maxListFormatParts    = 1 << 20
+)
+
 // stringListFromIterable implements StringListFromIterable.
 func stringListFromIterable(cx *engine.ExecutionContext, v storage.Value) []wtf8.String {
 	if v.IsUndefined() {
@@ -75,6 +82,11 @@ func stringListFromIterable(cx *engine.ExecutionContext, v storage.Value) []wtf8
 		if !e.IsString() {
 			cx.IfAbruptCloseIterator(it, func() {
 				cx.ThrowTypeError("an element of the list is not a string: " + cx.DisplayString(e))
+			})
+		}
+		if len(out) >= maxListFormatElements {
+			cx.IfAbruptCloseIterator(it, func() {
+				cx.ThrowRangeError("too many list elements")
 			})
 		}
 		// The formatter copies the elements into its parts as they are, lone surrogates included.
@@ -102,7 +114,10 @@ func initListFormat(cx *engine.ExecutionContext, ns *storage.Object) {
 
 func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	lf := thisListFormat(cx, this, "format")
-	parts := lf.f.FormatPolled(stringListFromIterable(cx, arg(args, 0)), cx.Poll)
+	parts, ok := lf.f.FormatLimited(stringListFromIterable(cx, arg(args, 0)), maxListFormatParts, cx.Poll)
+	if !ok {
+		cx.ThrowRangeError("too many list elements")
+	}
 	var n int
 	var previous wtf8.String
 	for i, p := range parts {
@@ -119,12 +134,29 @@ func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []st
 		checkStringLength(cx, n)
 		previous = v
 	}
-	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
-	b.Grow(n)
+	b := wtf8.LimitedBuilder{Limit: maxStringLength}
+	b.Grow(min(n, storage.PollInterval))
+	var sincePoll int
 	for i, p := range parts {
 		cx.PollAt(int64(i))
-		if !b.TryWriteString(p.Value) {
-			cx.ThrowRangeError("invalid string length")
+		v := p.Value
+		for len(v) > 0 {
+			if sincePoll >= storage.PollInterval {
+				cx.Poll()
+				sincePoll = 0
+			}
+			end := min(len(v), storage.PollInterval)
+			if end < len(v) {
+				// Keep multi-byte WTF-8 sequences intact across chunk boundaries.
+				for end > 0 && v[end]&0xC0 == 0x80 {
+					end--
+				}
+			}
+			if !b.TryWriteString(v[:end]) {
+				cx.ThrowRangeError("invalid string length")
+			}
+			sincePoll += end
+			v = v[end:]
 		}
 	}
 	return cx.NewString(b.String())
@@ -132,7 +164,10 @@ func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []st
 
 func listFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	lf := thisListFormat(cx, this, "formatToParts")
-	parts := lf.f.FormatPolled(stringListFromIterable(cx, arg(args, 0)), cx.Poll)
+	parts, ok := lf.f.FormatLimited(stringListFromIterable(cx, arg(args, 0)), maxListFormatParts, cx.Poll)
+	if !ok {
+		cx.ThrowRangeError("too many list elements")
+	}
 	return partsArray(cx, len(parts), func(i int) (string, wtf8.String, string) {
 		return parts[i].Type, parts[i].Value, ""
 	})

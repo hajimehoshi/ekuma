@@ -63,6 +63,18 @@ func TestListFormatHebrewLoneSurrogate(t *testing.T) {
 	}
 }
 
+func TestFormatLimited(t *testing.T) {
+	fm := list.NewFormatter("en-US", "conjunction", "long")
+	in := []wtf8.String{"a", "b", "c", "d"}
+	// "a, b, c, and d" produces 7 parts.
+	if parts, ok := fm.FormatLimited(in, 7, nil); !ok || len(parts) != 7 {
+		t.Errorf("FormatLimited(maxParts=7) = (%d parts, %v), want (7, true)", len(parts), ok)
+	}
+	if parts, ok := fm.FormatLimited(in, 6, nil); ok || parts != nil {
+		t.Errorf("FormatLimited(maxParts=6) = (%d parts, %v), want (nil, false)", len(parts), ok)
+	}
+}
+
 func BenchmarkListFormat(b *testing.B) {
 	b.Run("English", func(b *testing.B) {
 		fm := list.NewFormatter("en-US", "conjunction", "long")
