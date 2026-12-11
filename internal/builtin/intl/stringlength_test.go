@@ -53,9 +53,38 @@ func TestMaxStringLengthEnforcement(t *testing.T) {
 		evalRangeError(t, cx, `new Intl.DisplayNames("en", { type: "language" }).of("en")`)
 	})
 
+	t.Run("Intl.NumberFormat.prototype.format exceeds limit", func(t *testing.T) {
+		defer intl.SetMaxStringLengthForTest(16)()
+		evalRangeError(t, cx, `new Intl.NumberFormat("en", { useGrouping: false }).format(12345678901234567890n)`)
+	})
+
+	t.Run("Intl.NumberFormat.prototype.formatRange exceeds limit", func(t *testing.T) {
+		defer intl.SetMaxStringLengthForTest(16)()
+		evalRangeError(t, cx, `new Intl.NumberFormat("en", { useGrouping: false }).formatRange(123456789n, 987654321n)`)
+	})
+
+	t.Run("Intl.NumberFormat.prototype.formatRangeToParts exceeds limit", func(t *testing.T) {
+		defer intl.SetMaxStringLengthForTest(16)()
+		evalRangeError(t, cx, `new Intl.NumberFormat("en", { useGrouping: false }).formatRangeToParts(123456789n, 987654321n)`)
+	})
+
 	t.Run("Intl.NumberFormat.prototype.formatToParts exceeds limit", func(t *testing.T) {
 		defer intl.SetMaxStringLengthForTest(16)()
 		evalRangeError(t, cx, `new Intl.NumberFormat("en", { useGrouping: false }).formatToParts(12345678901234567890n)`)
+	})
+
+	t.Run("Number.prototype.toLocaleString exceeds limit", func(t *testing.T) {
+		defer intl.SetMaxStringLengthForTest(8)()
+		evalRangeError(t, cx, `(123456789).toLocaleString("en")`)
+		evalRangeError(t, cx, `(123456789).toLocaleString("en")`)
+		evalRangeError(t, cx, `(123456789).toLocaleString("en", { useGrouping: false })`)
+	})
+
+	t.Run("BigInt.prototype.toLocaleString exceeds limit", func(t *testing.T) {
+		defer intl.SetMaxStringLengthForTest(16)()
+		evalRangeError(t, cx, `(12345678901234567890n).toLocaleString("en-u-nu-mathbold")`)
+		evalRangeError(t, cx, `(12345678901234567890n).toLocaleString("en-u-nu-mathbold")`)
+		evalRangeError(t, cx, `(12345678901234567890n).toLocaleString("en-u-nu-mathbold", { useGrouping: true })`)
 	})
 
 	t.Run("Intl.RelativeTimeFormat.prototype.format exceeds limit", func(t *testing.T) {

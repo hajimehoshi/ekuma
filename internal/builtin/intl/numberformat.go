@@ -409,11 +409,7 @@ func (nf *numberFormatData) parseRangeArgs(cx *engine.ExecutionContext, args []s
 func numberFormatFunction(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	nf := cx.ActiveNativeState().(*numberFormatData)
 	x := toIntlMathematicalValue(cx, arg(args, 0))
-	s, ok := nf.f.FormatToStringLimited(x, storage.MaxStringLength, cx.Poll)
-	if !ok {
-		cx.ThrowRangeError("invalid string length")
-	}
-	return formattedString(cx, s)
+	return formatNumberString(cx, nf, x)
 }
 
 var (
@@ -457,17 +453,17 @@ func numberFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []
 func numberFormatFormatRange(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	nf := thisNumberFormat(cx, this, "formatRange")
 	x, y := nf.parseRangeArgs(cx, args)
-	s, ok := nf.f.FormatRangeToStringLimited(x, y, storage.MaxStringLength, cx.Poll)
+	s, ok := nf.f.FormatRangeToStringLimited(x, y, maxStringLength, cx.Poll)
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return cx.NewString(wtf8.String(s))
+	return formattedString(cx, s)
 }
 
 func numberFormatFormatRangeToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	nf := thisNumberFormat(cx, this, "formatRangeToParts")
 	x, y := nf.parseRangeArgs(cx, args)
-	parts, ok := nf.f.FormatRangeLimited(x, y, storage.MaxStringLength, maxNumberFormatParts, cx.Poll)
+	parts, ok := nf.f.FormatRangeLimited(x, y, maxStringLength, maxNumberFormatParts, cx.Poll)
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
@@ -478,7 +474,7 @@ func numberFormatFormatRangeToParts(cx *engine.ExecutionContext, this storage.Va
 
 func numberFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	nf := thisNumberFormat(cx, this, "formatToParts")
-	parts, ok := nf.f.FormatLimited(toIntlMathematicalValue(cx, arg(args, 0)), storage.MaxStringLength, maxNumberFormatParts, cx.Poll)
+	parts, ok := nf.f.FormatLimited(toIntlMathematicalValue(cx, arg(args, 0)), maxStringLength, maxNumberFormatParts, cx.Poll)
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
@@ -546,6 +542,14 @@ func formattedString(cx *engine.ExecutionContext, s string) storage.Value {
 	return cx.NewString(wtf8.String(s))
 }
 
+func formatNumberString(cx *engine.ExecutionContext, nf *numberFormatData, x number.Decimal) storage.Value {
+	s, ok := nf.f.FormatToStringLimited(x, maxStringLength, cx.Poll)
+	if !ok {
+		cx.ThrowRangeError("invalid string length")
+	}
+	return formattedString(cx, s)
+}
+
 func formatToLocaleString(cx *engine.ExecutionContext, args []storage.Value, x number.Decimal) storage.Value {
 	locales := arg(args, 0)
 	options := arg(args, 1)
@@ -559,7 +563,7 @@ func formatToLocaleString(cx *engine.ExecutionContext, args []storage.Value, x n
 		cache := getRealmLocaleCache(cx)
 		e := &cache.num
 		if e.nf != nil && e.defaultLocale == defLoc && e.hasLocale == hasLoc && e.locale == loc {
-			return formattedString(cx, e.nf.f.FormatToString(x, cx.Poll))
+			return formatNumberString(cx, e.nf, x)
 		}
 		nf := createNumberFormat(cx, locales, options)
 		if len(loc) <= maxCachedLocaleLen {
@@ -570,10 +574,10 @@ func formatToLocaleString(cx *engine.ExecutionContext, args []storage.Value, x n
 				nf:            nf,
 			}
 		}
-		return formattedString(cx, nf.f.FormatToString(x, cx.Poll))
+		return formatNumberString(cx, nf, x)
 	}
 	nf := createNumberFormat(cx, locales, options)
-	return formattedString(cx, nf.f.FormatToString(x, cx.Poll))
+	return formatNumberString(cx, nf, x)
 }
 
 var (

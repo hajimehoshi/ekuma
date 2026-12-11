@@ -321,6 +321,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		runJS(t, "NumberFormat_format_BigInt", "new Intl.NumberFormat('en').format(BIG).length", 2, defaultMaxGap, false)
 		runJS(t, "NumberFormat_formatToParts_BigInt", "new Intl.NumberFormat('en').formatToParts(BIG).length", 2, defaultMaxGap, false)
 		runJS(t, "NumberFormat_formatRange_BigInt", "new Intl.NumberFormat('en').formatRange(BIG, BIG + 1n).length", 2, defaultMaxGap, false)
+		runJS(t, "BigInt_toLocaleString_mathbold", "BIG.toLocaleString('en-u-nu-mathbold').length", 2, defaultMaxGap, false)
 	})
 
 	t.Run("IntlAndTemporal", func(t *testing.T) {
