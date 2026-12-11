@@ -202,8 +202,14 @@ func HourCyclesOf(t Tag) []string {
 	if v, ok := t.Keyword("hc"); ok {
 		return []string{v}
 	}
+	lang := t.Language
 	r := t.EffectiveRegion()
-	h, ok := cldr.PreferredHours.Lookup(t.Language + "-" + r)
+	if lang == "" || lang == "und" {
+		if max, ok := AddLikelySubtags(t.LanguageID); ok {
+			lang = max.Language
+		}
+	}
+	h, ok := cldr.PreferredHours.Lookup(lang + "-" + r)
 	if !ok {
 		h, ok = cldr.PreferredHours.Lookup(r)
 	}
