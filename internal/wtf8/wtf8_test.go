@@ -748,3 +748,23 @@ func TestChunkEnd(t *testing.T) {
 		}
 	}
 }
+
+func TestMapWellFormedLimitedZeroRemaining(t *testing.T) {
+	// Lone surrogate fills the exact limit; the following non-empty well-formed suffix must fail
+	// without calling f with remaining == 0.
+	s := wtf8.String("aaa\xed\xa0\x80" + strings.Repeat("\u0344", 1<<14))
+	var calls int
+	_, ok := wtf8.MapWellFormedLimitedPoll(s, 6, func(part string, remaining int) (string, bool) {
+		calls++
+		if remaining <= 0 {
+			t.Errorf("callback invoked with remaining = %d", remaining)
+		}
+		return part, true
+	}, nil)
+	if ok {
+		t.Errorf("MapWellFormedLimitedPoll succeeded past exact limit")
+	}
+	if calls != 1 {
+		t.Errorf("callback called %d times, want 1", calls)
+	}
+}

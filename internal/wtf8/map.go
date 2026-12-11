@@ -85,7 +85,11 @@ func MapWellFormedLimitedPoll(s String, limit int, f func(s string, remaining in
 		}
 		i = loneSurrogateIndex(s, poll)
 		if i > 0 {
-			out, ok := f(string(s[:i]), limit-b.Len())
+			rem := limit - b.Len()
+			if rem <= 0 {
+				return "", false
+			}
+			out, ok := f(string(s[:i]), rem)
 			if !ok || !b.TryWriteString(String(out)) {
 				return "", false
 			}

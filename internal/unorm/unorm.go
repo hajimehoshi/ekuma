@@ -47,7 +47,7 @@ func StringLimited(form Form, s string, maxBytes int, poll func()) (string, bool
 		rem := 0
 		if maxBytes > 0 {
 			rem = maxBytes - b.Len()
-			if rem < 0 {
+			if rem <= 0 {
 				return "", false
 			}
 		}
@@ -62,6 +62,9 @@ func StringLimited(form Form, s string, maxBytes int, poll func()) (string, bool
 		s = s[n:]
 		if s == "" {
 			return b.String(), true
+		}
+		if maxBytes > 0 && b.Len() >= maxBytes {
+			return "", false
 		}
 		if poll != nil {
 			poll()

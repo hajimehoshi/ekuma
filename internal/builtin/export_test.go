@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -19,6 +20,13 @@ func FromBase64CapForTest(cx *engine.ExecutionContext, s wtf8.String) int {
 
 func FromHexCapForTest(cx *engine.ExecutionContext, sVal storage.Value) int {
 	return cap(fromHex(cx, sVal, math.MaxInt).bytes)
+}
+
+func MapInChunksLimitedForTest(cx *engine.ExecutionContext, s string, limit int, fLimited func(s string, start, end, rem int, poll func()) (string, bool)) (string, bool) {
+	return mapInChunksLimited(cx, s, limit, stringMapping{
+		fLimited: fLimited,
+		boundary: lastBoundary(unorm.NFD),
+	})
 }
 
 var (

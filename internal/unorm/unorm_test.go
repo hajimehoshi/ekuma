@@ -121,6 +121,30 @@ func TestOrderCanonicallyPollsWithoutBoundary(t *testing.T) {
 	}
 }
 
+func TestStringLimitedExactBudgetBeforeSuffix(t *testing.T) {
+	// Chunk 1 normalizes to exactly maxBytes, leaving a large boundary-free \u0344 suffix.
+	// StringLimited must fail immediately without scanning or normalizing the suffix with
+	// rem == 0 (unbounded).
+	prefix := strings.Repeat("a", (1<<16)-1)
+	suffix := "b" + strings.Repeat("\u0344", 1<<17)
+	var polls int
+	if _, ok := unorm.StringLimited(unorm.NFD, prefix+suffix, len(prefix), func() { polls++ }); ok {
+		t.Errorf("StringLimited succeeded when suffix exceeded maxBytes")
+	}
+	if polls > 4 {
+		t.Errorf("StringLimited polled %d times, want <= 4 (suffix should not be scanned or normalized)", polls)
+	}
+
+	// Exact maxBytes with no remaining suffix must still succeed.
+	got, ok := unorm.StringLimited(unorm.NFD, prefix+"b", len(prefix)+1, nil)
+	if !ok {
+		t.Errorf("StringLimited failed at exact maxBytes")
+	}
+	if got != prefix+"b" {
+		t.Errorf("StringLimited output length = %d, want %d", len(got), len(prefix)+1)
+	}
+}
+
 func BenchmarkStringExpanding(b *testing.B) {
 	// 100,000 copies of "é" (200,000 UTF-8 bytes) expands to 300,000 bytes in NFD across ~4 chunks.
 	s := strings.Repeat("é", 100_000)

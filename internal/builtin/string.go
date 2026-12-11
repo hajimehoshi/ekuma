@@ -1308,6 +1308,12 @@ func mapInChunksLimited(cx *engine.ExecutionContext, s string, limit int, m stri
 		}
 		return out, true
 	}
+	if len(s) == 0 {
+		return "", true
+	}
+	if limit <= 0 {
+		return "", false
+	}
 	if len(s) <= mapChunk {
 		return apply(0, len(s), limit)
 	}
@@ -1315,8 +1321,12 @@ func mapInChunksLimited(cx *engine.ExecutionContext, s string, limit int, m stri
 	b.Grow(min(len(s), limit, mapChunk))
 	var start int
 	for len(s)-start > mapChunk {
+		rem := limit - b.Len()
+		if rem <= 0 {
+			return "", false
+		}
 		n := nextBoundary(s[start:], m.boundary)
-		out, ok := apply(start, start+n, limit-b.Len())
+		out, ok := apply(start, start+n, rem)
 		if !ok || b.Len()+len(out) > limit {
 			return "", false
 		}
@@ -1324,11 +1334,17 @@ func mapInChunksLimited(cx *engine.ExecutionContext, s string, limit int, m stri
 		start += n
 		cx.Poll()
 	}
-	out, ok := apply(start, len(s), limit-b.Len())
-	if !ok || b.Len()+len(out) > limit {
-		return "", false
+	if start < len(s) {
+		rem := limit - b.Len()
+		if rem <= 0 {
+			return "", false
+		}
+		out, ok := apply(start, len(s), rem)
+		if !ok || b.Len()+len(out) > limit {
+			return "", false
+		}
+		b.WriteString(out)
 	}
-	b.WriteString(out)
 	return b.String(), true
 }
 

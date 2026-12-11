@@ -12,6 +12,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -646,5 +647,45 @@ func TestStringReplaceAllFunctionalOrderBeforeOverflow(t *testing.T) {
 	`)
 	if got, want := string(res.Str()), "2:TypeError"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestMapInChunksLimitedExactBudgetBeforeSuffix(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	// First chunk fills exact limit before a large boundary-free \u0344 suffix; the inner
+	// normalizer must never be called with rem <= 0 or on the suffix.
+	prefix := strings.Repeat("a", (1<<16)-1)
+	suffix := "b" + strings.Repeat("\u0344", 1<<17)
+	var calls int
+	_, ok := builtin.MapInChunksLimitedForTest(cx, prefix+suffix, len(prefix), func(s string, start, end, rem int, poll func()) (string, bool) {
+		calls++
+		if rem <= 0 {
+			t.Errorf("fLimited invoked with rem = %d", rem)
+		}
+		return unorm.StringLimited(unorm.NFD, s[start:end], rem, poll)
+	})
+	if ok {
+		t.Errorf("mapInChunksLimited succeeded past exact limit")
+	}
+	if calls != 1 {
+		t.Errorf("fLimited called %d times, want 1", calls)
+	}
+
+	// Exact limit with no remaining suffix (including when the last chunk reaches len(s) inside
+	// the loop) must still succeed.
+	exact := strings.Repeat("a", (1<<16)+100)
+	got, ok := builtin.MapInChunksLimitedForTest(cx, exact, len(exact), func(s string, start, end, rem int, poll func()) (string, bool) {
+		if rem <= 0 {
+			t.Errorf("fLimited invoked with rem = %d", rem)
+		}
+		return unorm.StringLimited(unorm.NFD, s[start:end], rem, poll)
+	})
+	if !ok {
+		t.Errorf("mapInChunksLimited failed at exact limit")
+	}
+	if got != exact {
+		t.Errorf("mapInChunksLimited output length = %d, want %d", len(got), len(exact))
 	}
 }
