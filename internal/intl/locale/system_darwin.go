@@ -4,7 +4,6 @@
 package locale
 
 import (
-	"bytes"
 	"sync"
 
 	"github.com/ebitengine/purego"
@@ -80,5 +79,10 @@ func systemLocale() string {
 	if !api.getCString(identifier, buffer, len(buffer), utf8Encoding) {
 		return ""
 	}
-	return string(buffer[:bytes.IndexByte(buffer, 0)])
+	for i, b := range buffer {
+		if b == 0 {
+			return string(buffer[:i])
+		}
+	}
+	return string(buffer)
 }

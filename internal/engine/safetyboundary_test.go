@@ -1127,7 +1127,6 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"intl/locale.fromHost":                          "operates on bounded host locale env var",
 	"intl/locale.CanonicalizeUValue":                "operates on bounded U-extension option value",
 	"intl/locale.ResolveLocalePolled":               "slices.Contains over small supported extension values",
-	"intl/locale.systemLocale":                      "scans bounded macOS system locale buffer",
 
 	// internal/intl/number
 	"intl/number.compact.exponentForMagnitude": "counts zeros in short CLDR compact pattern",
