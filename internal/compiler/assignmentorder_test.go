@@ -133,3 +133,11 @@ func TestAssignmentOrderFixtures(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultParamIntermediateNotVisibleInArguments(t *testing.T) {
+	compareAssignment(t, `
+		function f1(a = (1 && f1.arguments[0])) { return a; }
+		function f2(a = (1, f2.arguments[0])) { return a; }
+		String(f1()) + "," + String(f2());
+	`, "undefined,undefined")
+}

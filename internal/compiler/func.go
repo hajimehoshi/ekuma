@@ -504,7 +504,14 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			case *ast.AssignPattern:
 				if id, ok := p.Target.(*ast.Identifier); ok {
 					skip := f.emit(bytecode.OpJumpIfNotUndef, 0, slot, 0)
-					f.named(p.Default, slot, wtf8.String(id.Name))
+					if f.singleWrite(p.Default) {
+						f.named(p.Default, slot, wtf8.String(id.Name))
+					} else {
+						t := f.newReg()
+						f.named(p.Default, t, wtf8.String(id.Name))
+						f.emit(bytecode.OpMove, slot, t, 0)
+						f.free(t)
+					}
 					f.patch(skip)
 					f.initBinding(id, id.Name, slot)
 					break
