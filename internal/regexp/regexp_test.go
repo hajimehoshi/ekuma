@@ -1245,3 +1245,34 @@ func FuzzMaxStack(f *testing.F) {
 		}
 	})
 }
+
+func TestStarMaxInt32Limit(t *testing.T) {
+	var m regexp.Matcher
+	for _, tc := range []struct {
+		pattern wtf8.String
+		input   wtf8.String
+		want    []int
+	}{
+		{
+			pattern: `b[^x]{0,2147483647}`,
+			input:   "ba",
+			want:    []int{0, 2},
+		},
+		{
+			pattern: `b[\s\S]{0,2147483647}a`,
+			input:   "ba",
+			want:    []int{0, 2},
+		},
+		{
+			pattern: `ba{0,2147483647}`,
+			input:   "ba",
+			want:    []int{0, 2},
+		},
+	} {
+		re := mustCompile(t, tc.pattern, "")
+		got := re.Match(&m, tc.input, 0, nil)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("/%s/ on %q: got %v, want %v", tc.pattern, tc.input, got, tc.want)
+		}
+	}
+}
