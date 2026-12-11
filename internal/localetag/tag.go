@@ -143,25 +143,44 @@ func lowerPolled(s string, p *pacer) string {
 	if firstUpper < 0 {
 		return s
 	}
-	buf := make([]byte, len(s))
-	for i := 0; i < firstUpper; i += pollStep {
-		end := min(i+pollStep, firstUpper)
-		copy(buf[i:end], s[i:end])
-		p.step(end - i)
-	}
-	for i := firstUpper; i < len(s); {
-		end := min(i+pollStep, len(s))
-		for j := i; j < end; j++ {
+	if len(s) <= pollStep || p.poll == nil {
+		buf := make([]byte, len(s))
+		copy(buf[:firstUpper], s[:firstUpper])
+		for j := firstUpper; j < len(s); j++ {
 			c := s[j]
 			if 'A' <= c && c <= 'Z' {
 				c += 'a' - 'A'
 			}
 			buf[j] = c
 		}
+		return string(buf)
+	}
+	var b strings.Builder
+	b.Grow(pollStep)
+	for i := 0; i < firstUpper; i += pollStep {
+		end := min(i+pollStep, firstUpper)
+		b.WriteString(s[i:end])
+		p.step(end - i)
+	}
+	var tmp [4096]byte
+	for i := firstUpper; i < len(s); {
+		end := min(i+pollStep, len(s))
+		for pos := i; pos < end; {
+			n := min(len(tmp), end-pos)
+			for j := range n {
+				c := s[pos+j]
+				if 'A' <= c && c <= 'Z' {
+					c += 'a' - 'A'
+				}
+				tmp[j] = c
+			}
+			b.Write(tmp[:n])
+			pos += n
+		}
 		p.step(end - i)
 		i = end
 	}
-	return string(buf)
+	return b.String()
 }
 
 // IsLanguageSubtag reports whether s, in lower case, is a unicode_language_subtag.

@@ -155,3 +155,36 @@ func TestIsTypePolled(t *testing.T) {
 		t.Error("IsTypePolled did not stop on poll")
 	}
 }
+
+func TestParsePolledLargeUppercase(t *testing.T) {
+	in := "en-x-A" + strings.Repeat("-a", 40_000)
+	var polls int
+	tag, ok := localetag.ParsePolled(in, func() {
+		polls++
+	})
+	if !ok {
+		t.Fatalf("ParsePolled failed")
+	}
+	if !strings.HasPrefix(tag.PrivateUse, "x-a-") {
+		t.Errorf("PrivateUse prefix = %q, want x-a-...", tag.PrivateUse[:min(10, len(tag.PrivateUse))])
+	}
+	if polls < 4 {
+		t.Errorf("ParsePolled polled %d times, want >= 4", polls)
+	}
+
+	type stop struct{}
+	var stopped bool
+	func() {
+		defer func() {
+			if _, ok := recover().(stop); ok {
+				stopped = true
+			}
+		}()
+		_, _ = localetag.ParsePolled(in, func() {
+			panic(stop{})
+		})
+	}()
+	if !stopped {
+		t.Error("ParsePolled did not stop on poll")
+	}
+}

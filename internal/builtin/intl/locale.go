@@ -48,9 +48,10 @@ func thisLocale(cx *engine.ExecutionContext, this storage.Value, name string) *l
 
 // asciiLower returns s in lower case, and reports whether s is ASCII, polling cx for long strings.
 func asciiLower(cx *engine.ExecutionContext, s string) (string, bool) {
+	const chunk = 1 << 16
 	firstUpper := -1
 	for i := 0; i < len(s); {
-		end := min(i+storage.PollChunk, len(s))
+		end := min(i+chunk, len(s))
 		for j := i; j < end; j++ {
 			c := s[j]
 			if c >= 0x80 {
@@ -68,29 +69,45 @@ func asciiLower(cx *engine.ExecutionContext, s string) (string, bool) {
 	if firstUpper < 0 {
 		return s, true
 	}
-	buf := make([]byte, len(s))
-	for i := 0; i < firstUpper; i += storage.PollChunk {
-		end := min(i+storage.PollChunk, firstUpper)
-		copy(buf[i:end], s[i:end])
-		if end < len(s) {
-			cx.Poll()
-		}
-	}
-	for i := firstUpper; i < len(s); {
-		end := min(i+storage.PollChunk, len(s))
-		for j := i; j < end; j++ {
+	if len(s) <= chunk {
+		buf := make([]byte, len(s))
+		copy(buf[:firstUpper], s[:firstUpper])
+		for j := firstUpper; j < len(s); j++ {
 			c := s[j]
 			if 'A' <= c && c <= 'Z' {
 				c += 'a' - 'A'
 			}
 			buf[j] = c
 		}
+		return string(buf), true
+	}
+	var b strings.Builder
+	for i := 0; i < firstUpper; i += chunk {
+		end := min(i+chunk, firstUpper)
+		b.WriteString(s[i:end])
+		cx.Poll()
+	}
+	var tmp [4096]byte
+	for i := firstUpper; i < len(s); {
+		end := min(i+chunk, len(s))
+		for pos := i; pos < end; {
+			n := min(len(tmp), end-pos)
+			for j := range n {
+				c := s[pos+j]
+				if 'A' <= c && c <= 'Z' {
+					c += 'a' - 'A'
+				}
+				tmp[j] = c
+			}
+			b.Write(tmp[:n])
+			pos += n
+		}
 		if end < len(s) {
 			cx.Poll()
 		}
 		i = end
 	}
-	return string(buf), true
+	return b.String(), true
 }
 
 // subtagOption returns the option name of options in lower case if it is a subtag that valid

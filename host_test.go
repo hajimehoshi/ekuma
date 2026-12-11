@@ -552,6 +552,15 @@ func TestIntlLargeInputPolling(t *testing.T) {
 				seg.segment(s).containing(0);
 			`,
 		},
+		{
+			name: "DisplayNames large uppercase calendar",
+			src: `
+				const s = "A" + "a".repeat(256 << 10);
+				const dn = new Intl.DisplayNames("en", { type: "calendar" });
+				cancelNow();
+				try { dn.of(s); } catch (e) {}
+			`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var vm ekuma.VM
