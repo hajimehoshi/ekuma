@@ -162,12 +162,21 @@ type Module struct {
 	dfsAncestorIndex int
 	cycleRoot        *Module
 
+	// evalStack points to the active innerModuleEvaluation stack while status == moduleEvaluating.
+	evalStack *[]*Module
+
+	// cycleMembers holds non-root asynchronous members of this cycle root's SCC.
+	cycleMembers []*Module
+
 	// asyncOrder is the [[AsyncEvaluationOrder]]: asyncOrderUnset, asyncOrderDone or a positive order.
 	asyncOrder int
 
 	topLevelCapability *PromiseCapability
-	asyncParents       []*Module
-	pendingAsyncDeps   int
+	// extraCapabilities holds additional top-level capabilities merged into this cycle root
+	// from cycle members evaluated re-entrantly before the full cycle was discovered.
+	extraCapabilities []*PromiseCapability
+	asyncParents      []*Module
+	pendingAsyncDeps  int
 
 	// asyncGen is the active body activation of an async module while its evaluation is in progress.
 	asyncGen *generator
@@ -733,6 +742,8 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 		if m.cycleRoot != nil {
 			m = m.cycleRoot
 		}
+	} else if m.status == moduleEvaluating {
+		m = activeCycleRoot(m)
 	}
 	if m.topLevelCapability != nil {
 		return storage.Value{O: m.topLevelCapability.promise}
@@ -746,6 +757,9 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 	m.topLevelCapability = c
 	var stack []*Module
 	defer func() {
+		for _, s := range stack {
+			s.evalStack = nil
+		}
 		if r := recover(); r != nil {
 			if cause, ok := abortCauseForPanic(r); ok {
 				cx.rejectModuleEvaluations(stack, cause)
@@ -758,16 +772,86 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 			s.status = moduleEvaluated
 			s.evalError = e
 			s.hasError = true
-			if s != m && s.topLevelCapability != nil {
-				cx.RejectCapability(s.topLevelCapability, e)
+			s.evalStack = nil
+			if s != m {
+				cx.rejectTopLevelCapabilities(s, e)
 			}
 		}
-		cx.RejectCapability(c, e)
+		cx.rejectTopLevelCapabilities(m, e)
 	} else if m.asyncOrder == asyncOrderUnset || m.asyncOrder == asyncOrderDone {
 		// m finished evaluating, possibly asynchronously as a dependency of another module.
-		cx.ResolveCapability(c, storage.Undefined)
+		cx.resolveTopLevelCapabilities(m)
 	}
 	return storage.Value{O: c.promise}
+}
+
+// activeCycleRoot returns the lowest-dfsIndex reachable ancestor of m on its active
+// innerModuleEvaluation stack.
+func activeCycleRoot(m *Module) *Module {
+	if m.evalStack == nil {
+		return m
+	}
+	stack := *m.evalStack
+	target := m.dfsAncestorIndex
+	for {
+		var anc *Module
+		for _, s := range slices.Backward(stack) {
+			if s.dfsIndex == target {
+				anc = s
+				break
+			}
+		}
+		if anc == nil {
+			return m
+		}
+		if anc.dfsAncestorIndex == target {
+			return anc
+		}
+		target = anc.dfsAncestorIndex
+	}
+}
+
+// adoptTopLevelCapabilities moves any top-level capabilities from s onto the cycle root m
+// so they settle synchronously with m.
+func (m *Module) adoptTopLevelCapabilities(s *Module) {
+	if s.topLevelCapability != nil {
+		if m.topLevelCapability == nil {
+			m.topLevelCapability = s.topLevelCapability
+		} else if s.topLevelCapability != m.topLevelCapability {
+			m.extraCapabilities = append(m.extraCapabilities, s.topLevelCapability)
+		}
+		s.topLevelCapability = nil
+	}
+	if len(s.extraCapabilities) > 0 {
+		m.extraCapabilities = append(m.extraCapabilities, s.extraCapabilities...)
+		s.extraCapabilities = nil
+	}
+}
+
+func (cx *ExecutionContext) resolveTopLevelCapabilities(m *Module) {
+	if c := m.topLevelCapability; c != nil {
+		cx.contextOf(c.resolvingRealm()).ResolveCapability(c, storage.Undefined)
+	}
+	if len(m.extraCapabilities) > 0 {
+		extras := m.extraCapabilities
+		m.extraCapabilities = nil
+		for _, c := range extras {
+			cx.contextOf(c.resolvingRealm()).ResolveCapability(c, storage.Undefined)
+		}
+	}
+}
+
+func (cx *ExecutionContext) rejectTopLevelCapabilities(m *Module, e storage.Value) {
+	if c := m.topLevelCapability; c != nil {
+		cx.contextOf(c.resolvingRealm()).RejectCapability(c, e)
+	}
+	if len(m.extraCapabilities) > 0 {
+		extras := m.extraCapabilities
+		m.extraCapabilities = nil
+		for _, c := range extras {
+			cx.contextOf(c.resolvingRealm()).RejectCapability(c, e)
+		}
+	}
 }
 
 // innerModuleEvaluation implements InnerModuleEvaluation for the module root and the index 0.
@@ -801,6 +885,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		m.dfsIndex = index
 		m.dfsAncestorIndex = index
 		m.pendingAsyncDeps = 0
+		m.evalStack = stack
 		index++
 		*stack = append(*stack, m)
 		frames = append(frames, frame{
@@ -864,31 +949,20 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			for {
 				s := (*stack)[len(*stack)-1]
 				*stack = (*stack)[:len(*stack)-1]
+				s.evalStack = nil
 				if s.asyncOrder == asyncOrderUnset {
 					s.status = moduleEvaluated
 				} else {
 					s.status = moduleEvaluatingAsync
 				}
 				s.cycleRoot = m
-				if s.topLevelCapability != nil {
-					if m.asyncOrder == asyncOrderUnset {
-						if s != root {
-							cx.ResolveCapability(s.topLevelCapability, storage.Undefined)
-						}
-					} else if s != m {
-						if m.topLevelCapability == nil {
-							m.topLevelCapability = s.topLevelCapability
-						} else {
-							sc := s.topLevelCapability
-							cx.addNativeReaction(m.topLevelCapability.promise, func(cx *ExecutionContext, v storage.Value, rejected bool) {
-								if rejected {
-									cx.RejectCapability(sc, v)
-									return
-								}
-								cx.ResolveCapability(sc, storage.Undefined)
-							})
-						}
+				if s != m {
+					if m.asyncOrder != asyncOrderUnset && s.asyncOrder != asyncOrderUnset {
+						m.cycleMembers = append(m.cycleMembers, s)
 					}
+					m.adoptTopLevelCapabilities(s)
+				} else if m.asyncOrder == asyncOrderUnset && m != root {
+					cx.resolveTopLevelCapabilities(m)
 				}
 				if s == m {
 					break
@@ -1062,9 +1136,8 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	m.asyncGen = nil
 	m.asyncOrder = asyncOrderDone
 	m.status = moduleEvaluated
-	if c := m.topLevelCapability; c != nil {
-		cx.ResolveCapability(c, storage.Undefined)
-	}
+	m.cycleMembers = nil
+	cx.resolveTopLevelCapabilities(m)
 
 	// GatherAvailableAncestors.
 	var execList []*Module
@@ -1124,15 +1197,18 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 			}
 			p.asyncOrder = asyncOrderDone
 			p.status = moduleEvaluated
-			if c := p.topLevelCapability; c != nil {
-				cx.ResolveCapability(c, storage.Undefined)
-			}
+			p.cycleMembers = nil
+			cx.resolveTopLevelCapabilities(p)
 		}
 	}
 }
 
 // asyncModuleExecutionRejected implements AsyncModuleExecutionRejected.
 func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Value) {
+	cx.rejectAsyncModule(m, e, false)
+}
+
+func (cx *ExecutionContext) rejectAsyncModule(m *Module, e storage.Value, abort bool) {
 	type frame struct {
 		m *Module
 		i int
@@ -1142,15 +1218,16 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Va
 		if m.status == moduleEvaluated {
 			return false
 		}
+		if abort && m.asyncGen != nil {
+			m.asyncGen.abort()
+		}
 		m.asyncGen = nil
 		m.evalError = e
 		m.hasError = true
 		m.status = moduleEvaluated
 		m.asyncOrder = asyncOrderDone
 		// The promise of a module is rejected before those of the modules that wait for it.
-		if c := m.topLevelCapability; c != nil {
-			cx.contextOf(c.resolvingRealm()).RejectCapability(c, e)
-		}
+		cx.rejectTopLevelCapabilities(m, e)
 		frames = append(frames, frame{m: m})
 		return true
 	}
@@ -1161,6 +1238,16 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Va
 			p := top.m.asyncParents[top.i]
 			top.i++
 			reject(p)
+			continue
+		}
+		if len(top.m.cycleMembers) > 0 {
+			members := top.m.cycleMembers
+			top.m.cycleMembers = nil
+			for _, member := range members {
+				if abort || member.asyncGen == nil {
+					reject(member)
+				}
+			}
 			continue
 		}
 		frames = frames[:len(frames)-1]
@@ -1176,10 +1263,6 @@ func (cx *ExecutionContext) rejectModuleEvaluations(modules []*Module, cause err
 		if m.status == moduleEvaluated {
 			continue
 		}
-		if m.asyncGen != nil {
-			m.asyncGen.abort()
-			m.asyncGen = nil
-		}
 		if !hasError {
 			// The message is fixed, so that scripts do not see the text of cause.
 			msg := "ekuma: interrupted"
@@ -1189,7 +1272,7 @@ func (cx *ExecutionContext) rejectModuleEvaluations(modules []*Module, cause err
 			e = cx.newGoError(msg, cause)
 			hasError = true
 		}
-		cx.asyncModuleExecutionRejected(m, e)
+		cx.rejectAsyncModule(m, e, true)
 	}
 }
 
