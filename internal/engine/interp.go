@@ -2992,9 +2992,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 			}
 		case bytecode.OpArrayPush:
 			if o := regs[i.A].RawObject(); o.Pinned()&storage.PackedMask != 0 {
+				// A new length of 0 has wrapped around past the largest array length, which the slow
+				// path handles.
 				if o.Pinned()&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 					if v := regs[i.B]; v.IsNumber() {
-						if nums := o.Raw().Nums(); len(nums) < cap(nums) {
+						if nums := o.Raw().Nums(); len(nums) < cap(nums) && uint32(len(nums)+1) != 0 {
 							n := len(nums)
 							o.Raw().ExtendNums(n + 1)
 							o.Raw().SetNum(n, v.Number())
@@ -3004,7 +3006,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 				} else if v := regs[i.B]; v.IsNumber() {
 					if iv := int32(v.Number()); float64(iv) == v.Number() && (iv != 0 || math.Float64bits(v.Number()) == 0) {
-						if ints := o.Raw().Ints(); len(ints) < cap(ints) {
+						if ints := o.Raw().Ints(); len(ints) < cap(ints) && uint32(len(ints)+1) != 0 {
 							n := len(ints)
 							o.Raw().ExtendInts(n + 1)
 							o.Raw().SetInt(n, iv)
@@ -3013,7 +3015,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						}
 					}
 				}
-			} else if n := o.Raw().BoxedElemCount(); n < o.Raw().BoxedElemRoom() {
+			} else if n := o.Raw().BoxedElemCount(); n < o.Raw().BoxedElemRoom() && uint32(n+1) != 0 {
 				o.Raw().ExtendElems(n + 1)
 				o.Raw().SetElem(n, regs[i.B])
 				o.Raw().SetLength(uint32(n + 1))
@@ -5918,12 +5920,10 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs[i.A] = storage.RawObjectValue(ag.active.NewArrayOfConstants(fp.Consts()[i.B : i.B+i.C]))
 		case bytecode.OpArrayPush:
 			ag.frames[len(ag.frames)-1].pc = pc
-			o := regs[i.A].RawObject()
-			o.PushElement(regs[i.B])
+			ag.active.arrayAppend(regs[i.A].RawObject(), regs[i.B])
 		case bytecode.OpArrayHole:
 			ag.frames[len(ag.frames)-1].pc = pc
-			o := regs[i.A].RawObject()
-			o.PushElement(storage.Hole)
+			ag.active.arrayHole(regs[i.A].RawObject())
 		case bytecode.OpArraySpread:
 			ag.frames[len(ag.frames)-1].pc = pc
 			o := regs[i.A].RawObject()

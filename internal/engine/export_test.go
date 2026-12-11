@@ -573,6 +573,36 @@ func NewGoConstructor(cx *ExecutionContext, name string, f NativeFunc) *storage.
 	return o
 }
 
+// NewArrayAtMaxLength returns a new array without elements whose length is the largest array
+// length.
+func NewArrayAtMaxLength(cx *ExecutionContext) storage.Value {
+	a := cx.NewArray(nil)
+	a.GrowLength(storage.MaxArrayIndex + 1)
+	return storage.RawObjectValue(a)
+}
+
+// ArrayLiteralStep evaluates an element of an array literal that builds the array a: the value v
+// when kind is "element", a hole when kind is "hole", and a spread of v when kind is "spread". It
+// returns the exception that the step throws and false, or true when it throws none.
+func ArrayLiteralStep(cx *ExecutionContext, a storage.Value, kind string, v storage.Value) (storage.Value, bool) {
+	ok := cx.protect(func() {
+		switch kind {
+		case "element":
+			cx.arrayAppend(a.RawObject(), v)
+		case "hole":
+			cx.arrayHole(a.RawObject())
+		case "spread":
+			cx.appendIterable(a.RawObject(), v, -1)
+		default:
+			panic("engine: unknown array literal step " + kind)
+		}
+	})
+	if !ok {
+		return cx.thrown, false
+	}
+	return storage.Undefined, true
+}
+
 // ArraysPlain reports whether new arrays of cx meet what the shortcuts for arrays require of the
 // prototypes and the constructor of arrays.
 func ArraysPlain(cx *ExecutionContext) bool {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -367,7 +368,7 @@ func (cx *ExecutionContext) iteratorRest(it, next storage.Value) *storage.Object
 			if !ok {
 				v = cx.plainArrayIteratorIndex(o, j)
 			}
-			a.PushElement(v)
+			cx.arrayAppend(a, v)
 			cx.PollStep()
 		}
 		return a
@@ -380,7 +381,7 @@ func (cx *ExecutionContext) iteratorRest(it, next storage.Value) *storage.Object
 			if !ok {
 				break
 			}
-			a.PushElement(v)
+			cx.arrayAppend(a, v)
 			cx.PollStep()
 		}
 	}
@@ -609,6 +610,28 @@ func (cx *ExecutionContext) stringIterationPlain() bool {
 	return next.Holder() != nil && next.Value().RawObject() == nextOrig
 }
 
+// arrayAppend defines v at the next index of the array o that an array literal, a spread or a
+// rest element builds, whose length is the number of its elements.
+func (cx *ExecutionContext) arrayAppend(o *storage.Object, v storage.Value) {
+	if o.PushElement(v) {
+		return
+	}
+	// The length stays the largest array length, and the next indices become string keys. Only
+	// the earlier calls add properties to o, so their number counts the indices past the length.
+	next := int64(storage.MaxArrayIndex+1) + int64(o.Shape().Count())
+	if next >= 1<<53-1 {
+		cx.ThrowTypeError("too many array elements")
+	}
+	cx.CreateDataPropertyOrThrow(o, storage.NamedKey(cx.Intern(numconv.NumberToString(float64(next)))), v)
+}
+
+// arrayHole adds a hole at the next index of the array o that an array literal builds.
+func (cx *ExecutionContext) arrayHole(o *storage.Object) {
+	if !o.PushElement(storage.Hole) {
+		cx.ThrowRangeError("invalid array length")
+	}
+}
+
 // appendIterable appends the values that iterating v yields to the array o.
 // When limit >= 0, it throws a RangeError if the resulting length would exceed limit.
 func (cx *ExecutionContext) appendIterable(o *storage.Object, v storage.Value, limit int) {
@@ -638,7 +661,7 @@ func (cx *ExecutionContext) appendIterable(o *storage.Object, v storage.Value, l
 				cx.NoArrayIteratorReturn(cx.Intrinsic(storage.IntrinsicStringIteratorPrototype)) {
 				cx.ThrowRangeError("too many arguments")
 			}
-		} else {
+		} else if int64(o.Length())+int64(unitLen) <= storage.MaxArrayIndex+1 {
 			cx.Quiet().AppendStringElements(o, v)
 			return
 		}
@@ -647,7 +670,7 @@ func (cx *ExecutionContext) appendIterable(o *storage.Object, v storage.Value, l
 		if limit >= 0 && o.ElemCount() >= limit {
 			cx.ThrowRangeError("too many arguments")
 		}
-		o.PushElement(e)
+		cx.arrayAppend(o, e)
 		return true
 	})
 }

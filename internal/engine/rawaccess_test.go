@@ -71,9 +71,8 @@ var unguardedUses = map[string]map[string]int{
 		"ExecutionContext.initGlobalLex": 1,
 	},
 	"Object.PushElement": {
-		"ExecutionContext.appendIterable": 1,
-		"ExecutionContext.iteratorRest":   2,
-		"agent.exec":                      2,
+		"ExecutionContext.arrayAppend": 1,
+		"ExecutionContext.arrayHole":   1,
 	},
 	"Object.SetArrayIndex": {
 		"ExecutionContext.indexString":    1,

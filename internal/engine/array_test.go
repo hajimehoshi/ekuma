@@ -1039,3 +1039,45 @@ func TestIterNextPairPackedNumericArrays(t *testing.T) {
 		t.Errorf("modified Array.prototype customCalls = %v, want 3", got)
 	}
 }
+
+// TestArrayLiteralPastMaxLength tests that the elements of an array literal past the largest array
+// length become properties with string keys, and that a hole there throws a RangeError.
+func TestArrayLiteralPastMaxLength(t *testing.T) {
+	cx := newTestContext(t)
+	check, err := runScript(cx, "check", `(a) => a.length + " " + Object.keys(a).map((k) => k + ":" + a[k]).join()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isRangeError, err := runScript(cx, "isRangeError", `(e) => e instanceof RangeError`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := runScript(cx, "pair", `[2, 3]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := engine.NewArrayAtMaxLength(cx)
+	steps := []struct {
+		kind string
+		v    storage.Value
+	}{
+		{kind: "element", v: storage.Number(1)},
+		{kind: "spread", v: pair},
+		{kind: "spread", v: cx.NewString("ab")},
+	}
+	for _, s := range steps {
+		if thrown, ok := engine.ArrayLiteralStep(cx, a, s.kind, s.v); !ok {
+			t.Fatalf("%s: threw %s", s.kind, cx.DisplayString(thrown))
+		}
+	}
+	const want = "4294967295 4294967295:1,4294967296:2,4294967297:3,4294967298:a,4294967299:b"
+	if got := string(cx.Call(check.Object(), storage.Undefined, a).Str()); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+
+	thrown, ok := engine.ArrayLiteralStep(cx, a, "hole", storage.Undefined)
+	if ok || !storage.ToBoolean(cx.Call(isRangeError.Object(), storage.Undefined, thrown)) {
+		t.Errorf("hole: got %s, want a RangeError", cx.DisplayString(thrown))
+	}
+}

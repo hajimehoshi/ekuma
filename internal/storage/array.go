@@ -2914,10 +2914,16 @@ func (o *Object) HasHole() bool {
 	return !o.isPacked() && containsHole(o.elems)
 }
 
-// PushElement appends v to the elements of the array o and sets its length.
-func (o *Object) PushElement(v Value) {
+// PushElement appends v to the elements of the array o, whose length must be the number of its
+// elements, and sets its length. It reports false without changing o when the length is already
+// the largest array length.
+func (o *Object) PushElement(v Value) bool {
+	if o.length > MaxArrayIndex {
+		return false
+	}
 	o.AppendElem(v)
 	o.length = uint32(o.ElemCount())
+	return true
 }
 
 // CopyDenseElements returns a copy of the elements of the array o when none of them is missing.
