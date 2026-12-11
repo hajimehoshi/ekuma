@@ -125,6 +125,9 @@ const (
 
 	// BindingSource is the [[BindingName]] source.
 	BindingSource = -2
+
+	// BindingDeferredNamespace is the [[BindingName]] deferred-namespace.
+	BindingDeferredNamespace = -3
 )
 
 // Resolution is the result of ResolveExport. Module and Binding are set when Kind is [Found].
@@ -133,7 +136,7 @@ type Resolution[M comparable] struct {
 	Module M
 
 	// Binding is the index into [bytecode.Module.Bindings] or [Node.SyntheticExportNames], or
-	// [BindingNamespace] or [BindingSource].
+	// [BindingNamespace], [BindingSource], or [BindingDeferredNamespace].
 	Binding int
 }
 
@@ -201,13 +204,16 @@ func (n *Node[M]) ResolveExport(name string) Resolution[M] {
 			if j := indirect; j >= 0 {
 				e := node.code.IndirectExports[j]
 				imported := node.requested[e.Request]
-				if e.All || e.Source {
+				if e.All || e.DeferAll || e.Source {
 					ret = Resolution[M]{
 						Kind:    Found,
 						Module:  imported.module,
 						Binding: BindingNamespace,
 					}
-					if e.Source {
+					switch {
+					case e.DeferAll:
+						ret.Binding = BindingDeferredNamespace
+					case e.Source:
 						ret.Binding = BindingSource
 					}
 					frames = frames[:len(frames)-1]

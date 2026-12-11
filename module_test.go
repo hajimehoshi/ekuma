@@ -2969,3 +2969,71 @@ func TestModuleLoaderScriptErrorWrappingSyntaxError(t *testing.T) {
 		}
 	})
 }
+
+func TestDeferredNamespaceReExport(t *testing.T) {
+	t.Run("DiamondStarExport", func(t *testing.T) {
+		var vm ekuma.VM
+		l := newMemoryModules(&vm, map[string]string{
+			"leaf": `
+				globalThis.log.push("leaf");
+				export const value = 42;
+			`,
+			"a": `
+				import defer * as ns from "leaf";
+				export { ns };
+			`,
+			"b": `
+				import defer * as ns from "leaf";
+				export { ns };
+			`,
+			"mid": `
+				export * from "a";
+				export * from "b";
+			`,
+			"main": `
+				import { ns } from "mid";
+				import * as midNs from "mid";
+				const before = globalThis.log.length;
+				const same = midNs.ns === ns;
+				const stillBefore = globalThis.log.length;
+				const val = ns.value;
+				const after = globalThis.log.length;
+				globalThis.result = [before, same, stillBefore, val, after].join(",");
+			`,
+		})
+		if _, err := runScript(t.Context(), &vm, "init.js", `globalThis.log = [];`); err != nil {
+			t.Fatal(err)
+		}
+		v := l.run(t, "main")
+		if got, want := v.String(), "0,true,0,42,1"; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("ConflictWithEagerNamespace", func(t *testing.T) {
+		var vm ekuma.VM
+		l := newMemoryModules(&vm, map[string]string{
+			"leaf": `export const value = 1;`,
+			"a": `
+				import defer * as ns from "leaf";
+				export { ns };
+			`,
+			"b": `
+				import * as ns from "leaf";
+				export { ns };
+			`,
+			"mid": `
+				export * from "a";
+				export * from "b";
+			`,
+			"main": `import { ns } from "mid"; void ns;`,
+		})
+		m, err := l.load(t.Context(), ekuma.ModuleRequest{Specifier: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Evaluate(t.Context()); err == nil {
+			t.Errorf("Evaluate succeeded for conflicting eager/deferred namespace star exports, want SyntaxError")
+		}
+	})
+}

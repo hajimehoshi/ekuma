@@ -652,6 +652,8 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 		switch r.Binding {
 		case modulegraph.BindingNamespace:
 			m.env[ie.Binding] = newCell(storage.RawObjectValue(cx.moduleNamespace(r.Module)))
+		case modulegraph.BindingDeferredNamespace:
+			m.env[ie.Binding] = newCell(storage.RawObjectValue(cx.deferredModuleNamespace(r.Module)))
 		case modulegraph.BindingSource:
 			v, ok := cx.getModuleSource(r.Module)
 			if !ok {

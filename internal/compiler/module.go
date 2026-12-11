@@ -144,6 +144,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 	var reqs moduleRequests
 	imports := map[string]bytecode.ImportEntry{}
 	namespaces := map[string]int32{}
+	deferredNamespaces := map[string]int32{}
 	sources := map[string]int32{}
 	type exportEntry struct {
 		name  string
@@ -170,6 +171,8 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 					switch kind {
 					case bytecode.ModuleNamespace:
 						namespaces[sp.Local.Name] = r
+					case bytecode.ModuleDeferredNamespace:
+						deferredNamespaces[sp.Local.Name] = r
 					case bytecode.ModuleSource:
 						sources[sp.Local.Name] = r
 					}
@@ -259,6 +262,16 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 				Name:    e.name,
 				Request: r,
 				All:     true,
+			})
+			continue
+		}
+		if r, ok := deferredNamespaces[e.local]; ok {
+			// Per ECMA-262 ParseModule and proposal-defer-import-eval, re-exporting a
+			// deferred namespace import is an indirect export (unambiguous across export *).
+			m.IndirectExports = append(m.IndirectExports, bytecode.IndirectExport{
+				Name:     e.name,
+				Request:  r,
+				DeferAll: true,
 			})
 			continue
 		}

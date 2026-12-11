@@ -108,6 +108,8 @@ func (cx *ExecutionContext) namespaceGet(o *storage.Object, k storage.PropKey) s
 	switch r.Binding {
 	case modulegraph.BindingNamespace:
 		return storage.RawObjectValue(cx.moduleNamespace(r.Module))
+	case modulegraph.BindingDeferredNamespace:
+		return storage.RawObjectValue(cx.deferredModuleNamespace(r.Module))
 	case modulegraph.BindingSource:
 		if r.Module.source == nil {
 			cx.ThrowReferenceError("the module source of '" + wtf8.DisplayUTF8(cx.KeyString(k)) + "' is not available")

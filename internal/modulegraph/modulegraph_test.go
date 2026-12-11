@@ -154,3 +154,43 @@ func BenchmarkExportsNoStarExports(b *testing.B) {
 		}
 	}
 }
+
+func TestDeferredNamespaceExports(t *testing.T) {
+	g := graph{}
+	leaf := g.module("leaf")
+	a := g.module("a")
+	b := g.module("b")
+	c := g.module("c")
+
+	a.Code().IndirectExports = append(a.Code().IndirectExports, bytecode.IndirectExport{
+		Name:     "ns",
+		Request:  request(a, leaf),
+		DeferAll: true,
+	})
+	b.Code().IndirectExports = append(b.Code().IndirectExports, bytecode.IndirectExport{
+		Name:     "ns",
+		Request:  request(b, leaf),
+		DeferAll: true,
+	})
+	c.Code().IndirectExports = append(c.Code().IndirectExports, bytecode.IndirectExport{
+		Name:    "ns",
+		Request: request(c, leaf),
+		All:     true,
+	})
+
+	g.star("diamond", "a", "b")
+	got := g["diamond"].ResolveExport("ns")
+	want := modulegraph.Resolution[string]{
+		Kind:    modulegraph.Found,
+		Module:  "leaf",
+		Binding: modulegraph.BindingDeferredNamespace,
+	}
+	if got != want {
+		t.Errorf("diamond ResolveExport(ns) = %+v, want %+v", got, want)
+	}
+
+	g.star("conflict", "a", "c")
+	if got := g["conflict"].ResolveExport("ns"); got.Kind != modulegraph.Ambiguous {
+		t.Errorf("conflict ResolveExport(ns) = %+v, want Ambiguous", got)
+	}
+}

@@ -886,13 +886,15 @@ type LocalExport struct {
 }
 
 // IndirectExport exports as [IndirectExport.Name] the export [IndirectExport.ImportName] of
-// Requests[Request], its namespace object when [IndirectExport.All] is set, or its module
-// source when [IndirectExport.Source] is set.
+// Requests[Request], its namespace object when [IndirectExport.All] is set, its deferred
+// namespace object when [IndirectExport.DeferAll] is set, or its module source when
+// [IndirectExport.Source] is set.
 type IndirectExport struct {
 	Name       string
 	Request    int32
 	ImportName string
 	All        bool
+	DeferAll   bool
 	Source     bool
 }
 
