@@ -274,7 +274,9 @@ func (cx *ExecutionContext) typedArraySet(o *storage.Object, i uint32, val stora
 func (cx *ExecutionContext) typedArraySetElement(t *storage.TypedArray, i uint32, val storage.Value) {
 	val = cx.ToElementValue(t.ElementType(), val)
 	if t.ArrayBuffer().IsShared() {
-		t.StoreElement(int(i), storage.ElementBits(t.ElementType(), val))
+		if uint64(i) <= math.MaxInt {
+			t.StoreElement(int(i), storage.ElementBits(t.ElementType(), val))
+		}
 		return
 	}
 	// The conversion may have resized or detached the buffer.

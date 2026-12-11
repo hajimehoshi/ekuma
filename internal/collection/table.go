@@ -266,14 +266,17 @@ func numberKey(n float64) uint64 {
 	return math.Float64bits(n)
 }
 
-// bigKey appends the map key of x to buf and returns the result: its sign and the bytes of its
-// magnitude.
-func bigKey(buf []byte, x *big.Int) []byte {
-	n := (x.BitLen() + 7) / 8
-	buf = slices.Grow(buf, 1+n)[:1+n]
-	buf[0] = byte(x.Sign() + 1)
-	x.FillBytes(buf[1:])
-	return buf
+// hashBigInt returns the hash of x from its sign and canonical magnitude words without allocating.
+func hashBigInt(x *big.Int) uint32 {
+	var h maphash.Hash
+	h.SetSeed(seed)
+	h.WriteByte(byte(x.Sign() + 1))
+	var buf [8]byte
+	for _, w := range x.Bits() {
+		binary.LittleEndian.PutUint64(buf[:], uint64(w))
+		h.Write(buf[:])
+	}
+	return uint32(h.Sum64())
 }
 
 // Size returns the number of entries.
@@ -399,8 +402,7 @@ func hashKey(k storage.Value) uint32 {
 		if n, ok := k.BigInt64(); ok {
 			return hashBigInt64(n)
 		}
-		var buf [64]byte
-		return uint32(maphash.Bytes(seed, bigKey(buf[:0], k.BigInt())))
+		return hashBigInt(k.BigInt())
 	}
 }
 

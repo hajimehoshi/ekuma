@@ -233,7 +233,7 @@ func TypedArrayGet(o *Object, i uint32) Value {
 // integer index.
 func typedArrayGetSlow(o *Object, i uint32) Value {
 	t := o.ExtState().(*TypedArray)
-	if t.data.block == nil {
+	if t.data.block == nil || uint64(i) > math.MaxInt {
 		return Undefined
 	}
 	x, ok := t.LoadElement(int(i))

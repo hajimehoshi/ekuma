@@ -565,7 +565,7 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 // ConcatASCIIStringsFromArray joins first and the elements of the plain dense array arr when all
 // parts are unreversed ASCII strings, and reports whether it did.
 func (r *RealmPart) ConcatASCIIStringsFromArray(first Value, arr *Object) (Value, bool) {
-	if arr.kind != KindArray || arr.flags&(ObjSparse|ObjExotic) != 0 || arr.isPacked() || int(arr.length) != len(arr.elems) {
+	if arr.kind != KindArray || arr.flags&(ObjSparse|ObjExotic) != 0 || arr.isPacked() || int64(arr.length) != int64(len(arr.elems)) {
 		return Value{}, false
 	}
 	return r.concatASCIIParts(first, true, arr.elems)

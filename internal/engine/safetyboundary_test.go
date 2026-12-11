@@ -760,10 +760,146 @@ func TestChainWalkPolling(t *testing.T) {
 	}
 }
 
-// narrowingIntAllowlist lists non-test functions in internal/builtin/... and ekuma whose explicit
+// narrowingIntAllowlist lists non-test functions across runtime packages whose explicit
 // int(int64|uint64|uint32) or uint(int64|uint64) conversions have been verified against explicit
 // bounds that fit within 32-bit int/uint on GOARCH=386 and GOOS=js GOARCH=wasm.
 var narrowingIntAllowlist = map[string]string{
+	// internal/xmath
+	"xmath.logDD": "IEEE 754 float64 exponent bits (<= 2047)",
+
+	// internal/numconv
+	"numconv.ExpBigInt":        "caller checks ExpBigIntBits <= MaxBigIntBits (<= math.MaxInt32)",
+	"numconv.pow2WordCount":    "bit count bounded by MaxBigIntBits (<= math.MaxInt32)",
+	"numconv.fixedPoint":       "IEEE 754 float64 exponent bits (<= 2047)",
+	"numconv.isTie":            "IEEE 754 float64 exponent/shift (<= 2047)",
+	"numconv.formatPow2Radix":  "IEEE 754 float64 exponent bits (<= 2047)",
+	"numconv.formatSmallRadix": "IEEE 754 float64 exponent bits (<= 2047)",
+	"numconv.schubfach":        "IEEE 754 float64 exponent bits (<= 2047)",
+
+	// internal/bytecode
+	"bytecode.Operands.readMask": "register index bounded by bytecode register count (<= 65535)",
+
+	// internal/regexp
+	"regexp.parser.decimal": "clamped to math.MaxInt32 before converting to int",
+
+	// internal/datetime
+	"datetime.clockFields": "clamped to ms/s/min/hour ranges (<= 1000)",
+
+	// internal/unorm
+	"unorm.property.mapping": "offset into static Unicode decomposition table",
+
+	// internal/storage
+	"storage.NewSharedDataBlock":                "byteLength/maxByteLength checked against MaxBufferLength (<= math.MaxInt32)",
+	"storage.SharedDataBlock.byteLength":        "atomic byte length bounded by MaxBufferLength (<= math.MaxInt32)",
+	"storage.Object.seek":                       "stringPos bounded by MaxStringLength (<= math.MaxInt32)",
+	"storage.Object.slotRoom":                   "slot capacity bounded by existing Go slice cap (<= math.MaxInt)",
+	"storage.Object.slotsSlice":                 "slot capacity bounded by existing Go slice cap (<= math.MaxInt)",
+	"storage.Object.tryPackNums":                "checked o.length <= MaxPresizedElems",
+	"storage.Raw.ExtendSlots":                   "slot capacity bounded by existing Go slice cap (<= math.MaxInt)",
+	"storage.Raw.SlotRoom":                      "slot capacity bounded by existing Go slice cap (<= math.MaxInt)",
+	"storage.Poller.TruncateElements":           "guarded by uint64(n) < uint64(len(...)) (an int)",
+	"storage.RealmPart.AddIndex":                "growElems guards int64(i) < maxDenseElems (<= math.MaxInt32/16 on 32-bit)",
+	"storage.RealmPart.AppendElements":          "checked int64(int(n)) == n",
+	"storage.RealmPart.AppendElementsOf":        "total validated by checkedArrayLength (<= math.MaxInt)",
+	"storage.RealmPart.ArrayCreate":             "guarded by length <= maxPresizedBoxedElems",
+	"storage.RealmPart.CopyElementsSpliced":     "checked int64(int(newLen)) == newLen and start+skip <= n == len(elems)",
+	"storage.RealmPart.CopyElementsWithin":      "checked to, from, count against int64(o.ElemCount()) (an int)",
+	"storage.RealmPart.FillElements":            "checked start, end against int64(o.ElemCount()) (an int)",
+	"storage.RealmPart.JoinStrings":             "checked est against MaxStringLength and PollInterval",
+	"storage.RealmPart.JoinWouldOverflowFrom":   "checked start against int64(len(elems)) (an int)",
+	"storage.RealmPart.NewArrayCopyOfLength":    "called only with n <= MaxInlineObjectValues (16)",
+	"storage.RealmPart.SetSparseIndex":          "growElems guards int64(i) < maxDenseElems (<= math.MaxInt32/16 on 32-bit)",
+	"storage.RealmPart.SpliceElements":          "checked int64(int(n)) == n and start+del <= length == o.ElemCount()",
+	"storage.RealmPart.appendPackedJSONNumbers": "est capped to min(est, 65536) and maxLen (<= MaxStringLength)",
+	"storage.RealmPart.densify":                 "checked end <= maxDenseElems and count <= len(keys) (an int)",
+	"storage.RealmPart.joinPackedNumbers":       "checked est against MaxStringLength and PollInterval",
+	"storage.RealmPart.joinShort":               "bounded to short joined strings (<= 256 bytes)",
+	"storage.TypedArray.ElementBytes":           "guarded by uint(i) < uint(n) where n is an int <= MaxBufferLength",
+	"storage.TypedArray.Length":                 "byte length bounded by MaxBufferLength (<= math.MaxInt32)",
+	"storage.TypedArrayGet":                     "guarded by uint(i) < uint(t.fixedLength) (an int)",
+	"storage.typedArrayGetSlow":                 "guarded by uint64(i) <= math.MaxInt",
+	"storage.checkedArrayLength":                "explicit round-trip check int64(int(total)) != total",
+	"storage.promoteReverseFill":                "guarded by o.length <= denseArrayIndices (1024)",
+	"storage.weakPrims.grow":                    "masked by uint32(len(slots)-1) where len(slots) is an int",
+	"storage.weakPrims.probe":                   "masked by uint32(len(slots)-1) where len(slots) is an int",
+
+	// internal/collection
+	"collection.Table.Reserve": "proportional share n * kind / live where kind <= live and n is an int",
+
+	// internal/quiet
+	"quiet.AdvanceStringIndex":       "checked i < int64(s.StringLength()) (<= MaxStringLength)",
+	"quiet.ArrayIterator.stepShared": "guarded by i < int64(n) where n is typed array int length",
+	"quiet.RegExpExecKernel":         "checked 0 <= lastIndex <= int64(s.StringLength()) (<= MaxStringLength)",
+	"quiet.RegExpTestKernel":         "checked 0 <= lastIndex <= int64(s.StringLength()) (<= MaxStringLength)",
+	"quiet.SplitUnmodified":          "clamped to int64(size) and AdvanceStringIndex (<= MaxStringLength + 1)",
+	"quiet.StringMatchKernel":        "AdvanceStringIndex bounded by s.StringLength() (<= MaxStringLength + 1)",
+
+	// internal/engine
+	"engine.ExecutionContext.NewArrayBufferObject": "checked against MaxBufferLength (<= math.MaxInt32)",
+	"engine.ExecutionContext.TransferArrayBuffer":  "checked against MaxBufferLength (<= math.MaxInt32)",
+	"engine.ExecutionContext.arith":                "Lsh checked against MaxBigIntBits (<= math.MaxInt32); Rsh checked <= 1<<30",
+	"engine.ExecutionContext.defineOwnProperty":    "guarded by uint(k.Idx()) < uint(s.StringLength()) (an int)",
+	"engine.ExecutionContext.getIndex":             "guarded by uint(i) < uint(StringLength()) (an int)",
+	"engine.ExecutionContext.getOwnProperty":       "guarded by uint(k.Idx()) < uint(s.StringLength()) (an int)",
+	"engine.ExecutionContext.indexString":          "guarded by i < indexStringCount",
+	"engine.ExecutionContext.tailArrayLike":        "checked n <= MaxCallArgs (1<<24)",
+	"engine.ExecutionContext.typedArraySet":        "guarded by uint(i) < uint(t.FixedLength()) (an int)",
+	"engine.ExecutionContext.typedArraySetElement": "guarded by uint64(i) <= math.MaxInt",
+	"engine.InitialArrayLikeCap":                   "clamped to [0, 1024]",
+	"engine.agent.exec":                            "guarded by uint(j) < uint(o.Raw().BoxedElemCount()) (an int)",
+	"engine.agent.execFast":                        "guarded by int64(length) < math.MaxInt or uint(idx) < uint(count) (an int)",
+	"engine.agent.execQuiet":                       "guarded by 0 <= j < int64(v.StringLength()) (an int)",
+	"engine.bigIntMagnitude":                       "splits uint64 into 32-bit big.Word halves when bits.UintSize == 32",
+	"engine.compareBigFloat":                       "IEEE 754 float64 exponent bits (<= 2047)",
+
+	// internal/temporal
+	"temporal.BalanceISOYearMonth":            "bounded Temporal ISO month/year range",
+	"temporal.CalendarDateUntil":              "bounded Temporal ISO year/month/day range",
+	"temporal.EpochDaysToISODate":             "bounded Temporal epoch days (<= +-1e8)",
+	"temporal.ISODate.DayOfWeek":              "modulo 7 result in [1, 7]",
+	"temporal.ISODate.DayOfYear":              "day of year in [1, 366]",
+	"temporal.ParseTimeZoneIdentifier":        "bounded UTC offset minutes/seconds",
+	"temporal.appendDateTimeUTCOffsetRounded": "bounded UTC offset hours/minutes/seconds",
+	"temporal.appendFractionalSeconds":        "sub-second digits (< 1e9)",
+	"temporal.appendUTCOffsetNanoseconds":     "bounded UTC offset hours/minutes/seconds",
+	"temporal.scanner.timeSpec":               "sub-second ms/us/ns (< 1000)",
+	"temporal.timeFromNanosecondOfDay":        "time-of-day fields (hour/min/sec/ms/us/ns < 1000)",
+
+	// internal/intl/...
+	"intl/calendar.Calendar.Date":               "bounded calendar year/month/day range",
+	"intl/calendar.Calendar.balanceMonths":      "bounded calendar year/month range",
+	"intl/calendar.Calendar.eastAsianDate":      "bounded East Asian calendar year/month/day range",
+	"intl/calendar.coptic.yearOf":               "bounded calendar year range",
+	"intl/calendar.eastAsian.yearOf":            "bounded East Asian calendar year range",
+	"intl/calendar.eastAsianYear.daysInMonth":   "bitfield extracting 29 or 30 days",
+	"intl/calendar.eastAsianYear.leapMonth":     "bitfield extracting month 0..12",
+	"intl/calendar.gregorian.yearOf":            "bounded calendar year range",
+	"intl/calendar.hebrew.yearOf":               "bounded calendar year range",
+	"intl/calendar.indian.yearOf":               "bounded calendar year range",
+	"intl/calendar.isoDate":                     "bounded ISO date year/month/day range",
+	"intl/calendar.persian.yearOf":              "bounded calendar year range",
+	"intl/calendar.tabularHijri.yearOf":         "bounded calendar year range",
+	"intl/calendar.temporalCalendar.DateAdd":    "bounded Temporal calendar date range",
+	"intl/calendar.temporalCalendar.DateUntil":  "bounded Temporal calendar date range",
+	"intl/calendar.temporalCalendar.surpasses":  "bounded Temporal calendar date range",
+	"intl/collate.Collator.generate":            "index into static CLDR collation table",
+	"intl/collate.appendValue":                  "index/length in static CLDR collation table",
+	"intl/collate.decodeTailoring":              "bitfields decoded from static CLDR tailoring entry",
+	"intl/collate.matchRootContraction":         "index/length in static CLDR contraction table",
+	"intl/collate.rootCandidates.find":          "index into static CLDR contraction table",
+	"intl/collate.rootCandidates.longestPrefix": "index into static CLDR contraction table",
+	"intl/collate.rootValue":                    "index into static CLDR trie table",
+	"intl/date.civil":                           "bounded JS Date civil year/month/day/time fields",
+	"intl/number.Formatter.digitParts":          "bounded digit/fraction counts (<= MaxStringLength)",
+	"intl/number.decimalFromAdjusted":           "bounded decimal exponent range",
+	"intl/segment.graphemeOf":                   "index into static Unicode segmenter table",
+	"intl/segment.incbOf":                       "index into static Unicode segmenter table",
+	"intl/segment.scriptOf":                     "index into static Unicode segmenter table",
+	"intl/segment.sentenceOf":                   "index into static Unicode segmenter table",
+	"intl/segment.wordOf":                       "index into static Unicode segmenter table",
+	"intl/segment.wordTrie.child":               "index into static Unicode dictionary trie",
+
+	// internal/builtin
 	"builtin.arrayMap":              "clamped to min(l.n, int64(storage.ElementCount(...))), an int",
 	"builtin.arrayFilter":           "clamped to min(l.n, int64(storage.ElementCount(...))), an int",
 	"builtin.arraySort":             "clamped to min(n, int64(storage.ElementCount(...))), an int",
@@ -791,13 +927,13 @@ var narrowingIntAllowlist = map[string]string{
 }
 
 // TestNarrowingIntConversions checks that explicit int(int64|uint64|uint32) and
-// uint(int64|uint64) conversions in internal/builtin/... and ekuma are audited against 32-bit
-// truncation and sign-wrap bugs.
+// uint(int64|uint64) conversions across all non-test runtime packages in the module are audited
+// against 32-bit truncation and sign-wrap bugs.
 func TestNarrowingIntConversions(t *testing.T) {
 	prog := checkProgram(t, "../../...")
 	usedAllow := map[string]bool{}
 	for _, p := range prog.pkgs {
-		if p.path != modulePath && p.path != modulePath+"/internal/builtin" && !strings.HasPrefix(p.path, modulePath+"/internal/builtin/") {
+		if !isRuntimeModulePkg(p.path) {
 			continue
 		}
 		for _, file := range p.files {
@@ -1107,6 +1243,16 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"storage.sparseIndexCache.list":                  "sorts cached sparse array index keys",
 	"storage.Object.copySharedElems":                 "clones shared dense array elements on COW",
 	"storage.Object.copySharedNums":                  "clones shared dense numeric elements on COW",
+	"storage.RealmPart.CopyElementList":              "grows destination slice to existing dense array length before polled boxing",
+	"storage.RealmPart.appendPackedJSONNumbers":      "Grow capped to 65536 and maxLen before polled formatting loop",
+	"storage.RealmPart.spliceBoxed":                  "polls for large tail shifts and grows dense array within checkedArrayLength",
+	"storage.StringBuf.Grow":                         "string builder growth bounded by MaxStringLength",
+	"storage.Shape.AppendEnumerableKeys":             "grows key slice by shared shape count (<= PrivateShapeThreshold)",
+	"storage.Object.ReserveSlots":                    "grows object property slot slice",
+	"storage.Object.moveElems":                       "grows dense element slice within maxDenseElems",
+
+	// internal/collection
+	"collection.Table.trimBlocks": "shrink-clones block pointer table when <= cap/4",
 
 	// internal/quiet (all guarded by maxRegExpKernelBytes = 64 KiB)
 	"quiet.literalByteIndex":          "bounded to maxRegExpKernelBytes (64 KiB)",
@@ -1135,9 +1281,11 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"engine.ExecutionContext.regExpLiteralFor":                   "bounded to short literal cache",
 	"engine.ExecutionContext.arith":                              "BigInt ops guarded by CheckBigIntBits and MaxBigIntResultBits",
 	"engine.ExecutionContext.applyDecoratorsToElementDefinition": "reverses element decorator initializers (bounded by decorator syntax count)",
+	"engine.ExecutionContext.growNatives":                        "grows native call frame slice capped to maxNatives",
 
 	// internal/builtin
 	"builtin.arrayBufferSliceToImmutable": "clones buffer slice bounded by MaxBufferLength",
+	"builtin.arrayToSorted":               "grows sorted values slice by polled undefs count within maxDenseValueSliceLen",
 	"builtin.stringOption":                "slices.Contains over small fixed option list",
 	"builtin.getMatchFlags":               "scans short RegExp flags string (<= 8 chars)",
 	"builtin.requireGlobalRegExp":         "scans short RegExp flags string (<= 8 chars)",
@@ -1197,6 +1345,8 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"intl/collate.complexCandidates.longestPrefix": "compares short CLDR contraction prefix (<= 8 runes)",
 	"intl/collate.complexCandidates.find":          "compares short CLDR contraction entry (<= 8 runes)",
 	"intl/collate.matchComplex":                    "compares short CLDR contraction entry (<= 8 runes)",
+	"intl/collate.appendNFD":                       "Grow capped to maxGrow (64 KiB) before polled loop",
+	"intl/collate.Collator.generate":               "Grow capped to maxGrow (64 KiB) before polled loop",
 
 	// internal/intl/date (all operate on small fixed CLDR patterns/skeletons/zones)
 	"intl/date.localeData.tables":          "scans short CLDR format pattern",
@@ -1285,7 +1435,7 @@ func isBulkStdlibTargetPkg(path string) bool {
 		return false
 	}
 	switch rel {
-	case "engine", "quiet", "storage", "builtin", "builtin/intl", "json", "temporal", "intl":
+	case "engine", "quiet", "storage", "collection", "builtin", "builtin/intl", "json", "temporal", "intl":
 		return true
 	}
 	return strings.HasPrefix(rel, "intl/")
@@ -1312,7 +1462,7 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 			"RuneCount": true, "RuneCountInString": true, "Valid": true, "ValidString": true,
 		},
 		"slices": {
-			"Clone": true, "Reverse": true, "Sort": true, "SortFunc": true, "SortStableFunc": true,
+			"Clone": true, "Grow": true, "Reverse": true, "Sort": true, "SortFunc": true, "SortStableFunc": true,
 			"Equal": true, "Compare": true, "Contains": true,
 		},
 	}
@@ -1666,6 +1816,478 @@ func TestRecursiveFunctionPolling(t *testing.T) {
 	for _, name := range slices.Sorted(maps.Keys(recursivePollAllowlist)) {
 		if !usedAllow[name] {
 			t.Errorf("%s needs no recursivePollAllowlist entry", name)
+		}
+	}
+}
+
+func isRuntimeModulePkg(path string) bool {
+	if path == modulePath {
+		return true
+	}
+	rel, ok := strings.CutPrefix(path, modulePath+"/")
+	if !ok {
+		return false
+	}
+	if rel == "cmd" || strings.HasPrefix(rel, "cmd/") || rel == "internal/jstest" || rel == "internal/icutest" {
+		return false
+	}
+	return true
+}
+
+// verifiedBoundedRecursion lists non-test functions participating in synchronous recursive call
+// cycles (not cut by a recursion-depth guard) whose Go call-stack depth has a verified bound
+// (constant <= k, O(log N) halving, or AST/function depth bounded by maxDepth, never maxLinks).
+var verifiedBoundedRecursion = map[string]string{
+	// internal/numconv
+	"numconv.mulAbs":              "divide-and-conquer Karatsuba halving operand length (O(log N) <= 32)",
+	"numconv.parseBigDigits":      "divide-and-conquer base conversion halving digit count (O(log N) <= 32)",
+	"numconv.approxReciprocal":    "divide-and-conquer reciprocal halving precision (O(log N) <= 32)",
+	"numconv.formatBigDigits":     "divide-and-conquer base conversion halving digit count (O(log N) <= 32)",
+	"numconv.NumberToRadixString": "recurses at most once for negative numbers (depth <= 2)",
+
+	// internal/bytecode
+	"bytecode.disassemble": "bounded by compiled function nesting depth (<= parser maxDepth)",
+	"bytecode.validate":    "bounded by compiled function nesting depth (<= parser maxDepth)",
+
+	// internal/regexp
+	"regexp.compiler.singleChar":      "bounded by RegExp AST depth (<= regexp parser maxDepth)",
+	"regexp.compiler.width":           "bounded by RegExp AST depth (<= regexp parser maxDepth)",
+	"regexp.compiler.node":            "bounded by RegExp AST depth (<= regexp parser maxDepth)",
+	"regexp.compiler.repeat":          "bounded by RegExp AST depth (<= regexp parser maxDepth)",
+	"regexp.compiler.seq":             "bounded by RegExp AST depth (<= regexp parser maxDepth)",
+	"regexp.compiler.anchoredAtStart": "bounded by RegExp AST depth (<= regexp parser maxDepth)",
+	"regexp.compiler.first":           "bounded by RegExp AST depth (<= regexp parser maxDepth)",
+	"regexp.compiler.appendSeq":       "bounded by RegExp AST depth (<= regexp parser maxDepth)",
+
+	// internal/storage
+	"storage.FuncProto.ClearShortcuts": "bounded by compiled function nesting depth (<= parser maxDepth)",
+	"storage.newLargeClosureObject":    "recurses at most once when ncopied > 8 (depth <= 2)",
+
+	// internal/parser (post-parse walks and fixed-precedence climbing)
+	"parser.parser.parseBinary":         "precedence climbing bounded by fixed operator precedence levels (<= 12)",
+	"parser.parser.appendTargetNames":   "bounded by destructuring pattern nesting depth (<= parser maxDepth)",
+	"parser.parser.declarePattern":      "bounded by destructuring pattern nesting depth (<= parser maxDepth)",
+	"parser.parser.checkBindingPattern": "bounded by destructuring pattern nesting depth (<= parser maxDepth)",
+	"parser.parser.toElement":           "bounded by destructuring pattern nesting depth (<= parser maxDepth)",
+	"parser.parser.toPattern":           "bounded by destructuring pattern nesting depth (<= parser maxDepth)",
+	"parser.parser.hasExpression":       "bounded by destructuring pattern nesting depth (<= parser maxDepth)",
+	"parser.parser.addPatternExports":   "bounded by destructuring pattern nesting depth (<= parser maxDepth)",
+
+	// internal/compiler (iteratively unrolls BinaryExpr, LogicalExpr, and postfix maxLinks chains)
+	"compiler.compiler.walk":            "iteratively unrolls BinaryExpr, LogicalExpr, and postfix chains; remaining depth <= parser maxDepth",
+	"compiler.compiler.walkPostfix":     "iteratively unrolls postfix chains; remaining depth <= parser maxDepth",
+	"compiler.compiler.stringValued":    "iteratively unrolls BinaryExpr chains; recurses only on CondExpr (<= parser maxDepth)",
+	"compiler.compiler.patternNames":    "bounded by destructuring pattern nesting depth (<= parser maxDepth)",
+	"compiler.compiler.patternHasExpr":  "bounded by destructuring pattern nesting depth (<= parser maxDepth)",
+	"compiler.fn.pure":                  "recurses only on UnaryExpr (<= parser maxDepth)",
+	"compiler.fn.inert":                 "recurses only on UnaryExpr (<= parser maxDepth)",
+	"compiler.fn.singleWrite":           "recurses only on SequenceExpr and CondExpr (<= parser maxDepth)",
+	"compiler.fn.resolveSym":            "walks enclosing function scopes (<= parser maxDepth)",
+	"compiler.fn.markTails":             "recurses only on CondExpr, LogicalExpr.Right, and SequenceExpr (<= parser maxDepth)",
+	"compiler.fn.loopInvertible":        "iterates on left spine; recurses only on OpOr right operand (<= parser maxDepth)",
+	"compiler.compiler.compileFunction": "iteratively unrolls binary/logical/postfix chains; remaining AST/function depth <= parser maxDepth",
+	"compiler.fn.arrayLit":              "bounded by parser maxDepth",
+	"compiler.fn.arrayPattern":          "bounded by parser maxDepth",
+	"compiler.fn.assign":                "bounded by parser maxDepth",
+	"compiler.fn.assignLocal":           "bounded by parser maxDepth",
+	"compiler.fn.assignTarget":          "bounded by parser maxDepth",
+	"compiler.fn.assignTargetBefore":    "bounded by parser maxDepth",
+	"compiler.fn.binary":                "iteratively unrolls BinaryExpr chains; remaining depth <= parser maxDepth",
+	"compiler.fn.binaryChain":           "iteratively unrolls BinaryExpr chains; remaining depth <= parser maxDepth",
+	"compiler.fn.bindLoopVar":           "bounded by parser maxDepth",
+	"compiler.fn.bindingOperand":        "bounded by parser maxDepth",
+	"compiler.fn.block":                 "bounded by parser maxDepth",
+	"compiler.fn.call":                  "iteratively unrolls postfix chains; remaining depth <= parser maxDepth",
+	"compiler.fn.callReference":         "bounded by parser maxDepth",
+	"compiler.fn.callSingle":            "bounded by parser maxDepth",
+	"compiler.fn.callStep":              "bounded by parser maxDepth",
+	"compiler.fn.callTarget":            "bounded by parser maxDepth",
+	"compiler.fn.chainedStore":          "bounded by parser maxDepth",
+	"compiler.fn.class":                 "bounded by parser maxDepth",
+	"compiler.fn.closure":               "bounded by parser maxDepth",
+	"compiler.fn.concatPart":            "bounded by parser maxDepth",
+	"compiler.fn.condNew":               "bounded by parser maxDepth",
+	"compiler.fn.declareLexical":        "bounded by parser maxDepth",
+	"compiler.fn.decoratedMembers":      "bounded by parser maxDepth",
+	"compiler.fn.decorator":             "bounded by parser maxDepth",
+	"compiler.fn.delete":                "bounded by parser maxDepth",
+	"compiler.fn.destructure":           "bounded by parser maxDepth",
+	"compiler.fn.effect":                "bounded by parser maxDepth",
+	"compiler.fn.elementRef":            "bounded by parser maxDepth",
+	"compiler.fn.emitStringGrowth":      "bounded by parser maxDepth",
+	"compiler.fn.enterScope":            "bounded by parser maxDepth",
+	"compiler.fn.exportDefault":         "bounded by parser maxDepth",
+	"compiler.fn.expr":                  "bounded by parser maxDepth",
+	"compiler.fn.exprInto":              "bounded by parser maxDepth",
+	"compiler.fn.exprNew":               "bounded by parser maxDepth",
+	"compiler.fn.fieldInit":             "bounded by parser maxDepth",
+	"compiler.fn.fieldValue":            "bounded by parser maxDepth",
+	"compiler.fn.finishCall":            "bounded by parser maxDepth",
+	"compiler.fn.finishTaggedTemplate":  "bounded by parser maxDepth",
+	"compiler.fn.forAwaitOf":            "bounded by parser maxDepth",
+	"compiler.fn.forIn":                 "bounded by parser maxDepth",
+	"compiler.fn.forLoop":               "bounded by parser maxDepth",
+	"compiler.fn.forOf":                 "bounded by parser maxDepth",
+	"compiler.fn.forStmt":               "bounded by parser maxDepth",
+	"compiler.fn.heldOperand":           "bounded by parser maxDepth",
+	"compiler.fn.immediateOperand":      "bounded by parser maxDepth",
+	"compiler.fn.importCall":            "bounded by parser maxDepth",
+	"compiler.fn.jumpIfFalse":           "bounded by parser maxDepth",
+	"compiler.fn.jumpIfTrue":            "bounded by parser maxDepth",
+	"compiler.fn.literalJump":           "bounded by parser maxDepth",
+	"compiler.fn.literalLoop":           "bounded by parser maxDepth",
+	"compiler.fn.logical":               "iteratively unrolls LogicalExpr chains; remaining depth <= parser maxDepth",
+	"compiler.fn.loopBack":              "bounded by parser maxDepth",
+	"compiler.fn.loopBackOver":          "bounded by parser maxDepth",
+	"compiler.fn.loopBody":              "bounded by parser maxDepth",
+	"compiler.fn.loopEnd":               "bounded by parser maxDepth",
+	"compiler.fn.loopStart":             "bounded by parser maxDepth",
+	"compiler.fn.maybeNamed":            "bounded by parser maxDepth",
+	"compiler.fn.member":                "iteratively unrolls postfix chains; remaining depth <= parser maxDepth",
+	"compiler.fn.memberSingle":          "bounded by parser maxDepth",
+	"compiler.fn.memberStep":            "bounded by parser maxDepth",
+	"compiler.fn.method":                "bounded by parser maxDepth",
+	"compiler.fn.methodProperty":        "bounded by parser maxDepth",
+	"compiler.fn.methodReference":       "bounded by parser maxDepth",
+	"compiler.fn.named":                 "bounded by parser maxDepth",
+	"compiler.fn.namedByKey":            "bounded by parser maxDepth",
+	"compiler.fn.newExpr":               "bounded by parser maxDepth",
+	"compiler.fn.objectLit":             "bounded by parser maxDepth",
+	"compiler.fn.objectLitFused":        "bounded by parser maxDepth",
+	"compiler.fn.objectLitIn":           "bounded by parser maxDepth",
+	"compiler.fn.objectPattern":         "bounded by parser maxDepth",
+	"compiler.fn.operandBefore":         "bounded by parser maxDepth",
+	"compiler.fn.optionalChain":         "iteratively unrolls postfix chains; remaining depth <= parser maxDepth",
+	"compiler.fn.postfixChain":          "iteratively unrolls postfix chains; remaining depth <= parser maxDepth",
+	"compiler.fn.propertyKey":           "bounded by parser maxDepth",
+	"compiler.fn.sourceOperand":         "bounded by parser maxDepth",
+	"compiler.fn.spreadArgs":            "bounded by parser maxDepth",
+	"compiler.fn.stmt":                  "bounded by parser maxDepth",
+	"compiler.fn.stmts":                 "bounded by parser maxDepth",
+	"compiler.fn.storeElement":          "bounded by parser maxDepth",
+	"compiler.fn.stringChain":           "iteratively unrolls BinaryExpr chains; remaining depth <= parser maxDepth",
+	"compiler.fn.superCall":             "bounded by parser maxDepth",
+	"compiler.fn.switchStmt":            "bounded by parser maxDepth",
+	"compiler.fn.taggedTemplate":        "iteratively unrolls postfix chains; remaining depth <= parser maxDepth",
+	"compiler.fn.taggedTemplateSingle":  "bounded by parser maxDepth",
+	"compiler.fn.taggedTemplateStep":    "bounded by parser maxDepth",
+	"compiler.fn.target":                "bounded by parser maxDepth",
+	"compiler.fn.targetBefore":          "bounded by parser maxDepth",
+	"compiler.fn.template":              "bounded by parser maxDepth",
+	"compiler.fn.try":                   "bounded by parser maxDepth",
+	"compiler.fn.unary":                 "bounded by parser maxDepth",
+	"compiler.fn.update":                "bounded by parser maxDepth",
+	"compiler.fn.varDecl":               "bounded by parser maxDepth",
+	"compiler.fn.yield":                 "bounded by parser maxDepth",
+	"compiler.fn.yieldDelegate":         "bounded by parser maxDepth",
+
+	// internal/engine
+	"engine.ExecutionContext.ToNumber":                    "recurses at most once after ToPrimitive returns a primitive (depth <= 2)",
+	"engine.ExecutionContext.ToStringValue":               "recurses at most once after ToPrimitive returns a primitive (depth <= 2)",
+	"engine.ExecutionContext.toStringValue":               "recurses at most once after ToPrimitive returns a primitive (depth <= 2)",
+	"engine.ExecutionContext.defineMappedArgument":        "recurses at most once after updating mapped argument (depth <= 2)",
+	"engine.ExecutionContext.defineOwnProperty":           "recurses at most once via defineMappedArgument (depth <= 2)",
+	"engine.ExecutionContext.concat":                      "recurses at most once via concatReversed (depth <= 2)",
+	"engine.ExecutionContext.concatReversed":              "recurses at most once via concat (depth <= 2)",
+	"engine.ExecutionContext.ConcatStrings":               "recurses at most once via concatReversedStrings (depth <= 2)",
+	"engine.ExecutionContext.concatReversedStrings":       "recurses at most once via ConcatStrings (depth <= 2)",
+	"engine.ExecutionContext.linkFunc":                    "bounded by compiled function nesting depth (<= parser maxDepth)",
+	"engine.ExecutionContext.OrdinaryHasInstance":         "delegates at most once to instanceOf before iterative bound unroll or pushNative (depth <= 2)",
+	"engine.ExecutionContext.instanceOf":                  "delegates to iterative defaultHasInstanceCall.run or guarded Call (depth <= 2)",
+	"engine.defaultHasInstanceCall.run":                   "unrolls bound chains iteratively and calls enterThrough (pushNative) before recursing",
+	"engine.ExecutionContext.getIterator":                 "recurses at most once from async=true to async=false (depth <= 2)",
+	"engine.ExecutionContext.getGlobal":                   "recurses at most once after materializing a pending built-in global (depth <= 2)",
+	"engine.ExecutionContext.GetMethod":                   "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.GetOwnProperty":              "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.GetV":                        "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.OrdinaryToPrimitive":         "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.ResolveCapability":           "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.ToPrimitive":                 "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.ToPropertyKey":               "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.ToString":                    "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.deferredModuleNamespace":     "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.evaluateModule":              "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.evaluateModuleSync":          "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.getNamed":                    "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.getOwnProperty":              "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.getProp":                     "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.innerModuleEvaluation":       "iterative DFS using explicit frame stack; resolves top-level capabilities with Undefined",
+	"engine.ExecutionContext.moduleNamespace":             "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.namespaceExports":            "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.namespaceGet":                "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.namespaceGetOwnProperty":     "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.namespaceHas":                "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.newModuleNamespace":          "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.resolvePromise":              "false-positive static cycle through ResolveCapability(Undefined); only reads .then on objects",
+	"engine.ExecutionContext.resolveTopLevelCapabilities": "resolves top-level capability with Undefined (never reads .then)",
+
+	// internal/unorm
+	"unorm.appendDecomposed": "bounded by Unicode canonical/compatibility decomposition depth (<= 4)",
+
+	// internal/builtin
+	"builtin.mergeSortBuf": "top-down merge sort halving slice length (O(log N) <= 32)",
+
+	// internal/intl/...
+	"intl/collate.tailoringOf": "bounded by CLDR locale parent inheritance chain depth (<= 5)",
+	"intl/date.Formatter.name": "recurses at most once falling back from standalone to format (depth <= 2)",
+}
+
+// TestRecursiveFunctionDepthBound checks that every synchronous recursive strongly connected
+// component across non-test runtime packages either passes through an explicit recursion-depth
+// guard or is listed in verifiedBoundedRecursion with a documented Go-stack depth bound.
+func TestRecursiveFunctionDepthBound(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+
+	// Functions that directly enforce an explicit recursion-depth counter on entry.
+	depthGuardBoundary := map[string]bool{
+		"engine.ExecutionContext.runFrame":     true,
+		"engine.ExecutionContext.invokeNative": true,
+		"json.reviver.internalize":             true,
+	}
+	// Leaf depth-guard helpers whose direct callers enforce the counter before recursing.
+	depthGuardHelpers := map[string]bool{
+		"parser.parser.enter":                true,
+		"regexp.parser.enter":                true,
+		"engine.agent.pushFrame":             true,
+		"engine.ExecutionContext.pushNative": true,
+		"engine.ExecutionContext.proxyEnter": true,
+		"engine.generator.resume":            true,
+		"json.writer.enter":                  true,
+		"ekuma.VM.enterContainer":            true,
+		"ekuma.VM.enterContainerUnpolled":    true,
+	}
+	// Async job-queuing sinks whose callback arguments run in a later job, not on the current Go stack.
+	asyncCallbackSinks := map[string]bool{
+		"engine.ExecutionContext.Await":          true,
+		"engine.ExecutionContext.QueueMicrotask": true,
+	}
+
+	type funcNode struct {
+		obj     *types.Func
+		owner   string
+		pos     string
+		guarded bool
+		calls   []*types.Func
+	}
+	nodes := map[*types.Func]*funcNode{}
+	helperObjs := map[*types.Func]bool{}
+	asyncSinkObjs := map[*types.Func]bool{}
+	seenBoundary := map[string]bool{}
+	seenHelpers := map[string]bool{}
+	seenAsyncSinks := map[string]bool{}
+	var order []*types.Func
+
+	for _, p := range prog.pkgs {
+		if !isRuntimeModulePkg(p.path) {
+			continue
+		}
+		for _, file := range p.files {
+			if p.isValidationFile(file) {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				fobj, ok := p.info.Defs[fn.Name].(*types.Func)
+				if !ok {
+					continue
+				}
+				owner := shortOwner(&p, fn)
+				if depthGuardBoundary[owner] {
+					seenBoundary[owner] = true
+				}
+				if depthGuardHelpers[owner] {
+					helperObjs[fobj] = true
+					seenHelpers[owner] = true
+				}
+				if asyncCallbackSinks[owner] {
+					asyncSinkObjs[fobj] = true
+					seenAsyncSinks[owner] = true
+				}
+				nodes[fobj] = &funcNode{
+					obj:     fobj,
+					owner:   owner,
+					pos:     p.fset.Position(fn.Pos()).String(),
+					guarded: depthGuardBoundary[owner],
+				}
+				order = append(order, fobj)
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(depthGuardBoundary)) {
+		if !seenBoundary[name] {
+			t.Errorf("depthGuardBoundary entry %s not found", name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(depthGuardHelpers)) {
+		if !seenHelpers[name] {
+			t.Errorf("depthGuardHelpers entry %s not found", name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(asyncCallbackSinks)) {
+		if !seenAsyncSinks[name] {
+			t.Errorf("asyncCallbackSinks entry %s not found", name)
+		}
+	}
+
+	for _, p := range prog.pkgs {
+		if !isRuntimeModulePkg(p.path) {
+			continue
+		}
+		for _, file := range p.files {
+			if p.isValidationFile(file) {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				fobj, ok := p.info.Defs[fn.Name].(*types.Func)
+				if !ok {
+					continue
+				}
+				nd := nodes[fobj]
+				seenCall := map[*types.Func]bool{}
+				var inspectNode func(root ast.Node)
+				inspectNode = func(root ast.Node) {
+					ast.Inspect(root, func(n ast.Node) bool {
+						call, ok := n.(*ast.CallExpr)
+						if !ok {
+							return true
+						}
+						var id *ast.Ident
+						switch fun := ast.Unparen(call.Fun).(type) {
+						case *ast.Ident:
+							id = fun
+						case *ast.SelectorExpr:
+							id = fun.Sel
+						case *ast.IndexExpr:
+							if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+								id = sel.Sel
+							} else if ident, ok := ast.Unparen(fun.X).(*ast.Ident); ok {
+								id = ident
+							}
+						case *ast.IndexListExpr:
+							if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+								id = sel.Sel
+							} else if ident, ok := ast.Unparen(fun.X).(*ast.Ident); ok {
+								id = ident
+							}
+						}
+						if id == nil {
+							return true
+						}
+						callee, ok := used(p.info.Uses[id]).(*types.Func)
+						if !ok {
+							return true
+						}
+						if helperObjs[callee] {
+							nd.guarded = true
+						}
+						if nodes[callee] != nil && !seenCall[callee] {
+							seenCall[callee] = true
+							nd.calls = append(nd.calls, callee)
+						}
+						if asyncSinkObjs[callee] {
+							inspectNode(call.Fun)
+							for _, arg := range call.Args {
+								if _, isLit := ast.Unparen(arg).(*ast.FuncLit); !isLit {
+									inspectNode(arg)
+								}
+							}
+							return false
+						}
+						return true
+					})
+				}
+				inspectNode(fn.Body)
+			}
+		}
+	}
+
+	// Tarjan's SCC on the subgraph excluding depth-guarded boundary functions.
+	var (
+		index   = 1
+		indices = map[*types.Func]int{}
+		lowlink = map[*types.Func]int{}
+		onStack = map[*types.Func]bool{}
+		stack   []*types.Func
+		sccs    [][]*types.Func
+	)
+	var strongConnect func(v *types.Func)
+	strongConnect = func(v *types.Func) {
+		indices[v] = index
+		lowlink[v] = index
+		index++
+		stack = append(stack, v)
+		onStack[v] = true
+		for _, w := range nodes[v].calls {
+			if nodes[w].guarded {
+				continue
+			}
+			if indices[w] == 0 {
+				strongConnect(w)
+				if lowlink[w] < lowlink[v] {
+					lowlink[v] = lowlink[w]
+				}
+			} else if onStack[w] {
+				if indices[w] < lowlink[v] {
+					lowlink[v] = indices[w]
+				}
+			}
+		}
+		if lowlink[v] == indices[v] {
+			var scc []*types.Func
+			for {
+				w := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				onStack[w] = false
+				scc = append(scc, w)
+				if w == v {
+					break
+				}
+			}
+			sccs = append(sccs, scc)
+		}
+	}
+	for _, f := range order {
+		if nodes[f].guarded {
+			continue
+		}
+		if indices[f] == 0 {
+			strongConnect(f)
+		}
+	}
+
+	usedAllow := map[string]bool{}
+	for _, scc := range sccs {
+		isRecursive := len(scc) > 1
+		if len(scc) == 1 && slices.Contains(nodes[scc[0]].calls, scc[0]) {
+			isRecursive = true
+		}
+		if !isRecursive {
+			continue
+		}
+		var unallowed []string
+		for _, f := range scc {
+			owner := nodes[f].owner
+			if verifiedBoundedRecursion[owner] != "" {
+				usedAllow[owner] = true
+			} else {
+				unallowed = append(unallowed, owner)
+			}
+		}
+		if len(unallowed) > 0 {
+			slices.Sort(unallowed)
+			t.Errorf("%s: unverified recursive SCC (not cut by a depth guard): %s", nodes[scc[0]].pos, strings.Join(unallowed, ", "))
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(verifiedBoundedRecursion)) {
+		if !usedAllow[name] {
+			t.Errorf("%s needs no verifiedBoundedRecursion entry", name)
 		}
 	}
 }

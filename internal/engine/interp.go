@@ -3465,11 +3465,12 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						if o == nil || o.Kind() != storage.KindArray || o.Flags() != 0 || o.Shape() != r.ArrayShape() {
 							break
 						}
-						n := int(o.Length())
+						length := o.Length()
 						if argc == 1 && f == r.Intrinsic(storage.IntrinsicArrayPrototypePush) {
-							if uint64(n) > storage.MaxArrayIndex || o.Raw().ElemsShared() {
+							if uint64(length) > storage.MaxArrayIndex || int64(length) >= math.MaxInt || o.Raw().ElemsShared() {
 								break
 							}
+							n := int(length)
 							if ag.ProtoElemsDirty() {
 								// The summary may describe an indexed prototype in a different chain.
 								a := r.Intrinsic(storage.IntrinsicArrayPrototype)
@@ -3530,13 +3531,14 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 							continue
 						}
 						if argc == 0 && f == r.Intrinsic(storage.IntrinsicArrayPrototypePop) {
-							if n == 0 {
+							if length == 0 {
 								regs[a] = storage.Undefined
 								continue
 							}
-							if o.Raw().Ext() != nil {
+							if int64(length) > math.MaxInt || o.Raw().Ext() != nil {
 								break
 							}
+							n := int(length)
 							if o.Pinned()&(storage.PackedNums|storage.SharedElems) == storage.PackedNums {
 								nums := o.Raw().Nums()
 								if n != len(nums) || storage.ElemsStorageOversized(n-1, cap(nums)) {

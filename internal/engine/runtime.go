@@ -771,8 +771,8 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y storage.Value) storag
 		case n.Sign() >= 0:
 			if a.Sign() != 0 {
 				cx.CheckBigIntBits(int64(a.BitLen()) + n.Int64())
+				r.Lsh(a, uint(n.Int64()))
 			}
-			r.Lsh(a, uint(n.Int64()))
 		case n.Int64() < -(1 << 30):
 			if a.Sign() < 0 {
 				r.SetInt64(-1)

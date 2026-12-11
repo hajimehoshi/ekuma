@@ -828,7 +828,7 @@ func (r *RealmPart) NewObjectElementsPlain(o *Object) bool {
 // elemsComplete reports whether o is an array whose index properties are exactly those in elems
 // and whose length is that of elems. There can be holes. It permits reading only.
 func (o *Object) elemsComplete() bool {
-	return o.kind == KindArray && int(o.length) == o.ElemCount() && o.flags&ObjSparse == 0
+	return o.kind == KindArray && int64(o.length) == int64(o.ElemCount()) && o.flags&ObjSparse == 0
 }
 
 // elemsChangeable reports whether o is an array whose index properties are exactly those in elems
@@ -842,7 +842,7 @@ func (o *Object) ElemsResizable() bool {
 	if o.kind != KindArray || o.flags&(ObjSparse|ObjNotExtensible|ObjFrozenLength) != 0 {
 		return false
 	}
-	return int(o.length) == o.ElemCount()
+	return int64(o.length) == int64(o.ElemCount())
 }
 
 // ElementsPlain reports whether o is an array with an own data property at every index below its length.
@@ -993,7 +993,7 @@ func (r *RealmPart) CopyElementList(dst []Value, o *Object) ([]Value, bool) {
 	if o == nil || !o.elemsComplete() {
 		return nil, false
 	}
-	n := int(o.length)
+	n := o.ElemCount()
 	if o.isPackedInts() {
 		ints := *o.ints()
 		if n > len(ints) {
@@ -1193,7 +1193,7 @@ func (o *Object) removeLastElement(resize bool) (Value, bool) {
 	if o.isPackedInts() {
 		ip := o.ints()
 		ints := *ip
-		if int(o.length) != len(ints) {
+		if int64(o.length) != int64(len(ints)) {
 			return Value{}, false
 		}
 		n := len(ints) - 1
@@ -1212,7 +1212,7 @@ func (o *Object) removeLastElement(resize bool) (Value, bool) {
 	if o.isPackedNums() {
 		np := o.nums()
 		nums := *np
-		if int(o.length) != len(nums) {
+		if int64(o.length) != int64(len(nums)) {
 			return Value{}, false
 		}
 		n := len(nums) - 1
@@ -1234,7 +1234,7 @@ func (o *Object) removeLastElement(resize bool) (Value, bool) {
 		return v, true
 	}
 	elems := o.elems
-	if int(o.length) != len(elems) {
+	if int64(o.length) != int64(len(elems)) {
 		return Value{}, false
 	}
 	// Holes before the last element stay holes after it is removed.
@@ -1279,7 +1279,7 @@ func (o *Object) removeFirstElement(resize bool) (Value, bool) {
 	if o.length == 0 {
 		return Undefined, true
 	}
-	if int(o.length) != o.ElemCount() {
+	if int64(o.length) != int64(o.ElemCount()) {
 		return Value{}, false
 	}
 	if o.isPackedInts() {
@@ -2200,7 +2200,7 @@ func (r *RealmPart) CopyElementsSpliced(o *Object, n, start, skip int64, items [
 		return nil, false
 	}
 	newLen := n - skip + int64(len(items))
-	if newLen < 0 || newLen > MaxArrayIndex+1 {
+	if newLen < 0 || newLen > MaxArrayIndex+1 || int64(int(newLen)) != newLen {
 		return nil, false
 	}
 	if newLen == 0 {

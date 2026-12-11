@@ -67,7 +67,7 @@ func pushElement(q quiet.Context, o *storage.Object, v storage.Value) (uint32, b
 
 // pushSample tests lengths in the sampling range (MinElems, maxPushSampleElems].
 func pushSample(n uint32, room int) bool {
-	return n == storage.MinElems+1 || int(n) == room || n%pushSampleInterval == 0
+	return n == storage.MinElems+1 || int64(n) == int64(room) || n%pushSampleInterval == 0
 }
 
 // observePush is [agent.observePush].

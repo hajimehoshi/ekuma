@@ -4468,3 +4468,66 @@ func TestValueOfInCanceledCallback(t *testing.T) {
 		})
 	}
 }
+
+func TestHighArrayAndTypedArrayIndices(t *testing.T) {
+	var vm ekuma.VM
+	script := `
+		// Sparse array at indices >= 0x80000000 and 0x7fffffff.
+		let a = [];
+		a[0x7fffffff] = 10;
+		a[0x80000000] = 20;
+		a[0x80000001] = 30;
+		if (a.length !== 0x80000002) throw new Error("unexpected length: " + a.length);
+		if (a[0x7fffffff] !== 10 || a[0x80000000] !== 20 || a[0x80000001] !== 30) throw new Error("read mismatch");
+
+		// Array.prototype.push / pop at 0x7fffffff and 0x80000000 boundaries.
+		let b = [];
+		b.length = 0x7fffffff;
+		if (b.push(99) !== 0x80000000) throw new Error("push at 0x7fffffff failed");
+		if (b[0x7fffffff] !== 99) throw new Error("pushed value missing");
+		if (b.pop() !== 99 || b.length !== 0x7fffffff) throw new Error("pop at 0x80000000 failed");
+
+		let c = [];
+		c.length = 0x80000000;
+		if (c.push(77) !== 0x80000001 || c[0x80000000] !== 77) throw new Error("push at 0x80000000 failed");
+		if (c.pop() !== 77 || c.length !== 0x80000000) throw new Error("pop at 0x80000001 failed");
+
+		// SharedArrayBuffer-backed TypedArray out-of-bounds access at >= 0x80000000.
+		let sab = new SharedArrayBuffer(16);
+		let u8 = new Uint8Array(sab);
+		u8[0] = 42;
+		if (u8[0x80000000] !== undefined) throw new Error("u8[0x80000000] should be undefined");
+		u8[0x80000000] = 99;
+		if (u8[0] !== 42 || u8[0x80000000] !== undefined) throw new Error("u8[0x80000000] write corrupted buffer");
+
+		// Multi-word BigInt keys in Map and Set.
+		let m = new Map();
+		let s = new Set();
+		for (let i = 0; i < 20; i++) { m.set(i, i); s.add(i); }
+		let big1 = (1n << 256n) + 123n;
+		let big2 = (1n << 256n) + 123n;
+		let bigNeg = -big1;
+		m.set(big1, "pos");
+		m.set(bigNeg, "neg");
+		s.add(big1);
+		s.add(bigNeg);
+		if (m.get(big2) !== "pos" || m.get(-big2) !== "neg") throw new Error("BigInt Map lookup failed");
+		if (!s.has(big2) || !s.has(-big2)) throw new Error("BigInt Set lookup failed");
+
+		// String.fromCharCode and String.fromCodePoint round-trip.
+		if (String.fromCharCode(65, 66, 0x3042) !== "AB\u3042") throw new Error("fromCharCode failed");
+		if (String.fromCodePoint(65, 0x1f600) !== "A\u{1f600}") throw new Error("fromCodePoint failed");
+		true;
+	`
+	s, err := vm.ParseScript(t.Context(), "highindices.js", script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.Evaluate(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Type() != ekuma.TypeBoolean || !v.Bool() {
+		t.Errorf("result = %v, want true", v)
+	}
+}

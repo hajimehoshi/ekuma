@@ -176,3 +176,60 @@ func TestLeftSkewedChainsConstantRegs(t *testing.T) {
 		}
 	})
 }
+
+func TestWalkBinaryLogicalChainsPoll(t *testing.T) {
+	links := 32768
+	if runtime.GOOS == "js" {
+		links = 2048
+	}
+	for _, tc := range []struct {
+		name string
+		op   string
+	}{
+		{
+			name: "Binary",
+			op:   "+a",
+		},
+		{
+			name: "Logical",
+			op:   "&&a",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b strings.Builder
+			b.WriteString("function f(a) { var x = a")
+			for range links {
+				b.WriteString(tc.op)
+			}
+			b.WriteString("; return x; }")
+
+			prog, err := parser.ParseScript(wtf8.String(b.String()), parser.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			type cancelSentinel struct{}
+			var polls int
+			var cancelled bool
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						if _, ok := r.(cancelSentinel); ok {
+							cancelled = true
+							return
+						}
+						panic(r)
+					}
+				}()
+				_, _ = compiler.CompileScript(prog, "chain.js", func() {
+					polls++
+					if polls >= 2 {
+						panic(cancelSentinel{})
+					}
+				})
+			}()
+			if !cancelled {
+				t.Errorf("compilation of %d-link %s chain did not cancel via poll (polls=%d)", links, tc.name, polls)
+			}
+		})
+	}
+}

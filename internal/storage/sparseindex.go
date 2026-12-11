@@ -4,8 +4,10 @@
 package storage
 
 import (
+	"math"
 	"math/bits"
 	"slices"
+	"strconv"
 )
 
 // sparseIndexCache holds the array indices that the keys of one shape contain.
@@ -134,8 +136,15 @@ const sparsifyFactor = 16
 // (such as a[--n] = x) promotes a sparse single-element array into dense elems.
 const denseArrayIndices = 1024
 
+// maxDenseElems is the maximum length of a dense []Value element slice on the target platform.
+// Each Value is 16 bytes, so on 32-bit platforms the limit is math.MaxInt32 / 16.
+const maxDenseElems int64 = (1-strconv.IntSize/64)*(math.MaxInt32/16) + (strconv.IntSize/64)*(MaxArrayIndex+1)
+
 // growElems reports whether storing the index i should extend elems.
 func growElems(elems []Value, i uint32) bool {
+	if int64(i) >= maxDenseElems {
+		return false
+	}
 	n := int64(len(elems))
 	return int64(i) < int64(cap(elems)) || int64(i) <= n+n/2+16
 }
@@ -226,7 +235,7 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 			return true
 		}
 		if growElems(o.elems, i) {
-			if int(i) >= cap(o.elems) && len(o.elems) >= minSparsifyElems && r.sparsifyElems(o) {
+			if int64(i) >= int64(cap(o.elems)) && len(o.elems) >= minSparsifyElems && r.sparsifyElems(o) {
 				// Dense elems were mostly holes and moved to sparse storage; fall through.
 			} else {
 				o.ReserveElems(int(i) + 1 - n)
@@ -293,7 +302,7 @@ func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, hand
 			o.unpackNums(0)
 		}
 		n := len(o.elems)
-		if int(i) >= cap(o.elems) && n >= minSparsifyElems && r.sparsifyElems(o) {
+		if int64(i) >= int64(cap(o.elems)) && n >= minSparsifyElems && r.sparsifyElems(o) {
 			// Dense elems were mostly holes and moved to sparse storage; fall through.
 		} else {
 			val.Seal()
@@ -441,6 +450,7 @@ func (r *RealmPart) densify(o *Object) {
 	var count int64
 	end := int64(len(o.elems))
 	for j, k := range keys {
+		r.PollAtIndex(int64(j))
 		if k.kind != KindString {
 			continue
 		}
@@ -457,11 +467,12 @@ func (r *RealmPart) densify(o *Object) {
 		count++
 		end = max(end, int64(i)+1)
 	}
-	if (int64(len(o.elems))+count)*denseFactor < end {
+	if end > maxDenseElems || (int64(len(o.elems))+count)*denseFactor < end {
 		return
 	}
 	present := count
-	for _, e := range o.elems {
+	for j, e := range o.elems {
+		r.PollAtIndex(int64(j))
 		if !e.IsHole() {
 			present++
 		}
@@ -470,14 +481,19 @@ func (r *RealmPart) densify(o *Object) {
 		return
 	}
 
+	if end-int64(len(o.elems)) >= PollInterval {
+		r.Poll()
+	}
 	o.ReserveElems(int(end) - len(o.elems))
 	for int64(len(o.elems)) < end {
+		r.PollAtIndex(int64(len(o.elems)))
 		o.pushElem(Hole)
 	}
 	o.ensureArraySlotMeta()
 	o.shape = root
 	slots := o.detachSlots(base, o.SlotCount()-int(count))
-	for _, k := range keys[base:] {
+	for j, k := range keys[base:] {
+		r.PollAtIndex(int64(j))
 		p, _ := s.Lookup(k)
 		if k.kind == KindString {
 			if i, ok := StringIndex(k.Text()); ok {

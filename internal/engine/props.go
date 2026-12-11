@@ -1298,7 +1298,7 @@ func (cx *ExecutionContext) CreateDataPropertyOrThrow(o *storage.Object, k stora
 func (cx *ExecutionContext) CreateDataProperty(o *storage.Object, k storage.PropKey, val storage.Value) bool {
 	// An array whose index properties are all in its elements has none at the index just
 	// past them.
-	if k.Key() == nil && o.Kind() == storage.KindArray && int(k.Idx()) == o.ElemCount() && o.Flags()&(storage.ObjSparse|storage.ObjExotic) == 0 {
+	if k.Key() == nil && o.Kind() == storage.KindArray && int64(k.Idx()) == int64(o.ElemCount()) && o.Flags()&(storage.ObjSparse|storage.ObjExotic) == 0 {
 		return cx.AddIndex(o, k.Idx(), val, storage.FlagsData)
 	}
 	return cx.defineOwnProperty(o, k, storage.DataDesc(val, storage.FlagsData))

@@ -89,6 +89,7 @@ func (c *compiler) walk(n ast.Node, visit func(ast.Node) bool) {
 			if !ok {
 				break
 			}
+			c.step()
 			if !visit(b) {
 				cur = nil
 				break
@@ -116,6 +117,7 @@ func (c *compiler) walk(n ast.Node, visit func(ast.Node) bool) {
 			if !ok {
 				break
 			}
+			c.step()
 			if !visit(l) {
 				cur = nil
 				break

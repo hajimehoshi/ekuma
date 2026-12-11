@@ -6,7 +6,6 @@ package builtin
 import (
 	"encoding/binary"
 	"math"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -227,11 +226,9 @@ func stringFromCharCode(cx *engine.ExecutionContext, this storage.Value, args []
 		return cx.UnitString(u)
 	}
 	var asciiBuf [256]byte
-	var ascii []byte
-	if len(args) <= len(asciiBuf) {
-		ascii = asciiBuf[:len(args)]
-	} else {
-		ascii = make([]byte, len(args))
+	ascii := asciiBuf[:0]
+	if len(args) > len(asciiBuf) {
+		ascii = make([]byte, 0, min(len(args), storage.PollInterval))
 	}
 	for i, a := range args {
 		cx.PollAt(int64(i))
@@ -248,7 +245,10 @@ func stringFromCharCode(cx *engine.ExecutionContext, this storage.Value, args []
 		}
 		if u >= 0x80 {
 			var ubuf [charactersOnStack]uint16
-			units := slices.Grow(ubuf[:0], len(args))
+			units := ubuf[:0]
+			if len(args) > len(ubuf) {
+				units = make([]uint16, 0, min(len(args), storage.PollInterval))
+			}
 			for j := range i {
 				cx.PollAt(int64(j))
 				units = append(units, uint16(ascii[j]))
@@ -262,14 +262,17 @@ func stringFromCharCode(cx *engine.ExecutionContext, this storage.Value, args []
 			checkStringLength(cx, s.StringByteLength())
 			return s
 		}
-		ascii[i] = byte(u)
+		ascii = append(ascii, byte(u))
 	}
 	return cx.NewASCIIStringBytes(ascii)
 }
 
 func stringFromCodePoint(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	var buf [charactersOnStack]rune
-	points := slices.Grow(buf[:0], len(args))
+	points := buf[:0]
+	if len(args) > len(buf) {
+		points = make([]rune, 0, min(len(args), storage.PollInterval))
+	}
 	for i, a := range args {
 		cx.PollAt(int64(i))
 		n := cx.ToNumber(a)

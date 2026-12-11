@@ -786,3 +786,69 @@ func TestGenerationChainBounded(t *testing.T) {
 		}
 	})
 }
+
+func TestBigIntKeysHashAndAllocs(t *testing.T) {
+	maxI64Plus1 := new(big.Int).Add(big.NewInt(math.MaxInt64), big.NewInt(1))
+	minI64Minus1 := new(big.Int).Sub(big.NewInt(math.MinInt64), big.NewInt(1))
+	multiPos := new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(42))
+	multiNeg := new(big.Int).Neg(multiPos)
+	hugePos := new(big.Int).Lsh(big.NewInt(1), 4096)
+
+	nums := []*big.Int{
+		big.NewInt(0),
+		big.NewInt(1),
+		big.NewInt(-1),
+		big.NewInt(math.MinInt64),
+		big.NewInt(math.MaxInt64),
+		maxI64Plus1,
+		minI64Minus1,
+		multiPos,
+		multiNeg,
+		hugePos,
+	}
+
+	var tab collection.Table
+	// Populate enough filler entries to force indexed open-addressing mode.
+	for i := range 20 {
+		tab.Set(storage.Number(float64(i)), storage.Number(float64(i)))
+	}
+	for i, n := range nums {
+		tab.Set(storage.NewBigInt(new(big.Int).Set(n)), storage.Number(float64(100+i)))
+	}
+
+	// Look up each key with a freshly allocated *big.Int to verify hash and equality consistency.
+	for i, n := range nums {
+		probe := storage.NewBigInt(new(big.Int).Set(n))
+		got, ok := tab.Get(probe)
+		if !ok || got.Number() != float64(100+i) {
+			t.Errorf("Get(%s) = (%v, %t), want (%d, true)", n.String(), got, ok, 100+i)
+		}
+		if !tab.Has(probe) {
+			t.Errorf("Has(%s) = false, want true", n.String())
+		}
+	}
+
+	// Distinct signs must not collide to the same entry.
+	if got, ok := tab.Get(storage.NewBigInt(new(big.Int).Neg(hugePos))); ok {
+		t.Errorf("Get(-hugePos) = (%v, true), want absent", got)
+	}
+
+	// Verify multi-word BigInt lookup allocates zero bytes on the heap.
+	probeHuge := storage.NewBigInt(new(big.Int).Set(hugePos))
+	allocs := testing.AllocsPerRun(100, func() {
+		if _, ok := tab.Get(probeHuge); !ok {
+			t.Fatal("probeHuge not found")
+		}
+	})
+	if allocs != 0 {
+		t.Errorf("AllocsPerRun(Table.Get(multiWordBigInt)) = %v, want 0", allocs)
+	}
+
+	// Delete and re-check absence.
+	if !tab.Delete(probeHuge) {
+		t.Error("Delete(probeHuge) = false, want true")
+	}
+	if tab.Has(probeHuge) {
+		t.Error("Has(probeHuge) after Delete = true, want false")
+	}
+}
