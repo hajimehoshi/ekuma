@@ -207,6 +207,9 @@ func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet str
 func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.Buffer, s wtf8.String, i, stop int, preserveEscapeSet string) int {
 	var octets [utf8.UTFMax]byte
 	limit := min(len(s), stop)
+	for limit < len(s) && s[limit]&0xc0 == 0x80 {
+		limit++
+	}
 	for i < limit {
 		j := strings.IndexByte(string(s[i:limit]), '%')
 		if j < 0 {
@@ -323,6 +326,9 @@ func unescape(cx *engine.ExecutionContext, s wtf8.String) wtf8.String {
 // stop, and returns the index after the part it converted.
 func unescapeRun(b *wtf8.Buffer, s wtf8.String, i, stop int) int {
 	limit := min(len(s), stop)
+	for limit < len(s) && s[limit]&0xc0 == 0x80 {
+		limit++
+	}
 	for i < limit {
 		j := strings.IndexByte(string(s[i:limit]), '%')
 		if j < 0 {
