@@ -497,9 +497,9 @@ func (vm *VM) AwaitJobs(ctx context.Context) (bool, error) {
 			if !waited {
 				return storage.Undefined, err
 			}
-			ran, err := cx.RunJobs()
+			ran, aborted, err := cx.RunJobs()
 			anyRan = anyRan || ran
-			if ran || err != nil {
+			if ran || aborted || err != nil {
 				return storage.Undefined, err
 			}
 		}

@@ -512,8 +512,8 @@ func (ag *agent) AwaitJobs() (waited bool, err error) {
 		if ag.abortCause != nil {
 			cause := ag.abortCause
 			ag.abortCause = nil
+			waited = false
 			if internal, ok := cause.(*xerrors.InternalError); ok {
-				waited = false
 				err = internal
 			}
 			ag.dropJobs(cause)
@@ -523,9 +523,14 @@ func (ag *agent) AwaitJobs() (waited bool, err error) {
 	var minWait time.Duration
 	for {
 		if cause := ag.PendingInterruptCause(); cause != nil {
-			return false, &InterruptedError{
+			err := &InterruptedError{
 				Cause: *cause,
 			}
+			ag.dropJobs(err)
+			return false, err
+		}
+		if ag.abortCause != nil {
+			return false, nil
 		}
 		if !ag.jobs.isEmpty() || ag.FinalizationPending() || !ag.mailbox.isEmpty() {
 			return true, nil
@@ -558,6 +563,9 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 	deadline, ok := ag.asyncWaiters.earliestDeadline()
 	if ok {
 		d := deadline.Sub(ag.Now())
+		if ag.abortCause != nil || ag.PendingInterruptCause() != nil {
+			return false, false
+		}
 		if d <= 0 {
 			return true, false
 		}
@@ -571,7 +579,11 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 	select {
 	case <-timerCh:
 		// The timer measures real time, which the clock may run behind.
-		if !deadline.After(ag.Now()) {
+		now := ag.Now()
+		if ag.abortCause != nil || ag.PendingInterruptCause() != nil {
+			return false, false
+		}
+		if !deadline.After(now) {
 			return true, false
 		}
 		return false, true
@@ -586,14 +598,16 @@ func (ag *agent) Running() bool {
 }
 
 // RunJobs runs the pending jobs, as the end of an outermost call into cx does, and reports
-// whether any job ran. It must not be called while [agent.Running] reports true.
-func (cx *ExecutionContext) RunJobs() (bool, error) {
+// whether any job ran and whether execution aborted. It must not be called while
+// [agent.Running] reports true.
+func (cx *ExecutionContext) RunJobs() (ran, aborted bool, err error) {
 	cx.jobsRan = false
+	cx.jobsAborted = false
 	// enter drains the pending jobs after this empty callback returns.
-	_, err := cx.enter(func() storage.Value {
+	_, err = cx.enter(func() storage.Value {
 		return storage.Undefined
 	})
-	return cx.jobsRan, err
+	return cx.jobsRan, cx.jobsAborted, err
 }
 
 // expireWaiters runs the timeout jobs of the waiters whose deadline has passed, and reports
@@ -603,6 +617,9 @@ func (cx *ExecutionContext) expireWaiters() bool {
 		return false
 	}
 	now := cx.Now()
+	if cx.abortCause != nil {
+		return false
+	}
 	var expired bool
 	for {
 		w, ok := cx.asyncWaiters.popExpired(now)

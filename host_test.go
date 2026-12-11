@@ -426,6 +426,106 @@ func TestClockBackwardAwaitJobs(t *testing.T) {
 	})
 }
 
+func TestAwaitJobsClockInterruptDropsJobs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var vm ekuma.VM
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		var trigger atomic.Bool
+		var fired atomic.Bool
+		vm.SetClock(func() time.Time {
+			if trigger.Load() && fired.CompareAndSwap(false, true) {
+				if _, err := runScript(t.Context(), &vm, "reenter", `Promise.resolve().then(() => { ran = true; });`); err != nil {
+					t.Errorf("reentrant eval: %v", err)
+				}
+				cancel()
+			}
+			return time.UnixMilli(0)
+		})
+		run(t, &vm, `
+			var ran = false;
+			Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+		`)
+
+		trigger.Store(true)
+		start := time.Now()
+		ok, err := vm.AwaitJobs(ctx)
+		if ok || !errors.Is(err, context.Canceled) {
+			t.Errorf("AwaitJobs: got %t, %v, want false, %v", ok, err, context.Canceled)
+		}
+		if d := time.Since(start); d >= 100*time.Millisecond {
+			t.Errorf("AwaitJobs waited %v after interrupt", d)
+		}
+		if got := run(t, &vm, `ran`); got != "false" {
+			t.Errorf("ran after interrupted AwaitJobs: got %q, want %q", got, "false")
+		}
+	})
+}
+
+func TestAwaitJobsClockRecoveredPanicAborts(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		clockTime time.Time
+	}{
+		{
+			name:      "before deadline",
+			clockTime: time.UnixMilli(0),
+		},
+		{
+			name:      "past deadline",
+			clockTime: time.UnixMilli(20),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var vm ekuma.VM
+				boomFn := vm.FuncOf("boom", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					panic("clock panic")
+				})
+				if err := vm.Global().Set(t.Context(), "boom", boomFn); err != nil {
+					t.Fatal(err)
+				}
+
+				var trigger atomic.Bool
+				var fired atomic.Bool
+				vm.SetClock(func() time.Time {
+					if trigger.Load() && fired.CompareAndSwap(false, true) {
+						func() {
+							defer func() {
+								_ = recover()
+							}()
+							_, _ = runScript(t.Context(), &vm, "reenter", `
+								Promise.resolve().then(() => log.push("microtask"));
+								boom();
+							`)
+						}()
+						return tc.clockTime
+					}
+					return time.UnixMilli(0)
+				})
+				run(t, &vm, `
+					var log = [];
+					Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10).value.then(r => log.push(r));
+				`)
+
+				trigger.Store(true)
+				start := time.Now()
+				ok, err := vm.AwaitJobs(t.Context())
+				if ok || err != nil {
+					t.Errorf("AwaitJobs: got %t, %v, want false, nil", ok, err)
+				}
+				if d := time.Since(start); d >= 10*time.Millisecond {
+					t.Errorf("AwaitJobs waited %v after recovered panic", d)
+				}
+				if got := run(t, &vm, `log.join()`); got != "" {
+					t.Errorf("log after aborted AwaitJobs: got %q, want empty", got)
+				}
+			})
+		})
+	}
+}
+
 func TestShortStringOwnershipAndBigIntAllocs(t *testing.T) {
 	var vm, otherVM ekuma.VM
 	shortStr, err := runScript(t.Context(), &vm, "short", `"ab" + "cd"`)

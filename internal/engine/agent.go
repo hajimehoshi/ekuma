@@ -350,6 +350,9 @@ type agent struct {
 	// waiter expiration, rejection report, or finalization cleanup.
 	jobsRan bool
 
+	// jobsAborted reports whether the most recent outermost call aborted and dropped jobs.
+	jobsAborted bool
+
 	// awaiting reports whether AwaitJobs is active.
 	awaiting bool
 

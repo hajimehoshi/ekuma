@@ -107,6 +107,7 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 					if cx.abortCause != nil {
 						cause := cx.abortCause
 						cx.abortCause = nil
+						cx.jobsAborted = true
 						if internal, ok := cause.(*xerrors.InternalError); ok {
 							result, err = storage.Undefined, internal
 						}
