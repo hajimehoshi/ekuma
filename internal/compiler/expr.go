@@ -1460,79 +1460,146 @@ func (f *fn) storeTarget(t memberTarget, src int32) {
 	}
 }
 
+func isPostfixChainNode(e ast.Expr) bool {
+	switch e.(type) {
+	case *ast.MemberExpr, *ast.CallExpr, *ast.TaggedTemplate:
+		return true
+	}
+	return false
+}
+
+func isPostfixChainCallee(e ast.Expr) bool {
+	if m, ok := e.(*ast.MemberExpr); ok {
+		return isPostfixChainNode(m.Object)
+	}
+	return isPostfixChainNode(e)
+}
+
 // member compiles the property read n.
 func (f *fn) member(n *ast.MemberExpr, dst int32) {
-	if _, ok := n.Object.(*ast.MemberExpr); ok {
-		f.memberChain(n, dst)
+	if isPostfixChainNode(n.Object) {
+		f.postfixChain(n, dst)
 		return
 	}
 	f.memberSingle(n, dst)
 }
 
-// memberChain compiles a left-nested chain of member reads (o.a.b.c...) iteratively using a single
-// accumulator register so deep chains neither recurse on the Go stack nor allocate a register per
-// link.
-func (f *fn) memberChain(n *ast.MemberExpr, dst int32) {
-	var links []*ast.MemberExpr
-	cur := ast.Expr(n)
+// postfixChain compiles a left-nested chain of member reads, calls, and tagged templates
+// iteratively using a single accumulator register so deep chains neither recurse on the Go stack
+// nor allocate live registers per link.
+func (f *fn) postfixChain(n ast.Expr, dst int32) {
+	var links []ast.Expr
+	var hasCall bool
+	cur := n
 	for {
-		m, ok := cur.(*ast.MemberExpr)
-		if !ok {
-			break
+		switch e := cur.(type) {
+		case *ast.MemberExpr:
+			f.c.step()
+			links = append(links, e)
+			if isPostfixChainNode(e.Object) {
+				cur = e.Object
+				continue
+			}
+		case *ast.CallExpr:
+			f.c.step()
+			hasCall = true
+			links = append(links, e)
+			if m, ok := e.Callee.(*ast.MemberExpr); ok {
+				if isPostfixChainNode(m.Object) {
+					cur = m.Object
+					continue
+				}
+			} else if isPostfixChainNode(e.Callee) {
+				cur = e.Callee
+				continue
+			}
+		case *ast.TaggedTemplate:
+			f.c.step()
+			hasCall = true
+			links = append(links, e)
+			if m, ok := e.Tag.(*ast.MemberExpr); ok {
+				if isPostfixChainNode(m.Object) {
+					cur = m.Object
+					continue
+				}
+			} else if isPostfixChainNode(e.Tag) {
+				cur = e.Tag
+				continue
+			}
 		}
-		f.c.step()
-		links = append(links, m)
-		cur = m.Object
+		break
 	}
 	mark := f.top
 	defer f.free(mark)
-	acc := f.newReg()
-	f.memberSingle(links[len(links)-1], acc)
+	// When the chain includes a call or tagged template, reserve [base, base+1] so the
+	// accumulator sits in base+1 and member calls read their method directly into base
+	// without an intermediate move.
+	var base, acc int32
+	if hasCall {
+		base = f.newRegs(2)
+		acc = base + 1
+	} else {
+		acc = f.newReg()
+	}
+	switch root := links[len(links)-1].(type) {
+	case *ast.MemberExpr:
+		f.memberSingle(root, acc)
+	case *ast.CallExpr:
+		f.callSingle(root, acc)
+	case *ast.TaggedTemplate:
+		f.taggedTemplateSingle(root, acc)
+	}
 	for i := len(links) - 2; i >= 0; i-- {
-		m := links[i]
 		out := acc
 		if i == 0 {
 			out = dst
 		}
-		stepMark := f.top
-		f.chainCheck(m.Optional, acc)
-		if p, ok := m.Property.(*ast.PrivateName); ok && !m.Computed {
-			name := f.newReg()
-			f.loadVar("#"+p.Name, name, false)
-			f.setPos(m.Property.Start())
-			f.emit(bytecode.OpGetPrivate, out, acc, name)
-			f.free(stepMark)
-			continue
+		switch link := links[i].(type) {
+		case *ast.MemberExpr:
+			f.memberStep(link, acc, out)
+		case *ast.CallExpr:
+			f.callStep(link, base, out)
+		case *ast.TaggedTemplate:
+			f.taggedTemplateStep(link, base, out)
 		}
-		if !m.Computed {
-			name := m.Property.(*ast.Identifier).Name
-			f.setPos(m.Property.Start())
-			if name == "length" {
-				f.emit(bytecode.OpGetLength, out, acc, f.site(wtf8.String(name)))
-			} else {
-				f.emitGetProp(out, acc, f.site(wtf8.String(name)))
-			}
-			f.free(stepMark)
-			continue
-		}
-		if idx, ok := literalIndex(m.Property); ok {
-			f.setPos(m.Property.Start())
-			f.emit(bytecode.OpGetIndexInt, out, acc, idx)
-			f.free(stepMark)
-			continue
-		}
-		if s, ok := m.Property.(*ast.StringLit); ok && !isIndexString(s.Value) {
-			f.setPos(m.Property.Start())
-			f.emitGetProp(out, acc, f.site(s.Value))
-			f.free(stepMark)
-			continue
-		}
-		keyMark := f.top
-		key := f.immediateOperand(m.Property)
-		f.setPos(m.Property.Start())
-		f.emitGetIndex(out, acc, key, key >= keyMark)
-		f.free(stepMark)
 	}
+}
+
+func (f *fn) memberStep(m *ast.MemberExpr, acc, out int32) {
+	stepMark := f.top
+	defer f.free(stepMark)
+	f.chainCheck(m.Optional, acc)
+	if p, ok := m.Property.(*ast.PrivateName); ok && !m.Computed {
+		name := f.newReg()
+		f.loadVar("#"+p.Name, name, false)
+		f.setPos(m.Property.Start())
+		f.emit(bytecode.OpGetPrivate, out, acc, name)
+		return
+	}
+	if !m.Computed {
+		name := m.Property.(*ast.Identifier).Name
+		f.setPos(m.Property.Start())
+		if name == "length" {
+			f.emit(bytecode.OpGetLength, out, acc, f.site(wtf8.String(name)))
+		} else {
+			f.emitGetProp(out, acc, f.site(wtf8.String(name)))
+		}
+		return
+	}
+	if idx, ok := literalIndex(m.Property); ok {
+		f.setPos(m.Property.Start())
+		f.emit(bytecode.OpGetIndexInt, out, acc, idx)
+		return
+	}
+	if s, ok := m.Property.(*ast.StringLit); ok && !isIndexString(s.Value) {
+		f.setPos(m.Property.Start())
+		f.emitGetProp(out, acc, f.site(s.Value))
+		return
+	}
+	keyMark := f.top
+	key := f.immediateOperand(m.Property)
+	f.setPos(m.Property.Start())
+	f.emitGetIndex(out, acc, key, key >= keyMark)
 }
 
 func (f *fn) memberSingle(n *ast.MemberExpr, dst int32) {
@@ -1810,6 +1877,13 @@ func (f *fn) methodReference(c *ast.MemberExpr, base int32) {
 		}
 	}
 	f.expr(c.Object, base+1)
+	f.methodProperty(c, base)
+}
+
+// methodProperty reads the property of c from base+1 into base.
+func (f *fn) methodProperty(c *ast.MemberExpr, base int32) {
+	mark := f.top
+	defer f.free(mark)
 	f.chainCheck(c.Optional, base+1)
 	switch p := c.Property.(type) {
 	case *ast.PrivateName:
@@ -1833,6 +1907,14 @@ func (f *fn) methodReference(c *ast.MemberExpr, base int32) {
 
 // call compiles the call n and leaves its result in dst, or drops it when dst is -1.
 func (f *fn) call(n *ast.CallExpr, dst int32) {
+	if isPostfixChainCallee(n.Callee) {
+		f.postfixChain(n, dst)
+		return
+	}
+	f.callSingle(n, dst)
+}
+
+func (f *fn) callSingle(n *ast.CallExpr, dst int32) {
 	mark := f.top
 	defer f.free(mark)
 	f.setPos(n.Start())
@@ -1896,6 +1978,40 @@ func (f *fn) call(n *ast.CallExpr, dst int32) {
 		op = bytecode.OpCallEval
 	}
 	f.chainCheck(n.Optional, base)
+	f.finishCall(n, dst, base, op, pos, argsFirst, regExpArg, receiver)
+}
+
+func (f *fn) callStep(n *ast.CallExpr, base, dst int32) {
+	mark := f.top
+	defer f.free(mark)
+	f.setPos(n.Start())
+	op := bytecode.OpCall
+	var regExpArg *ast.RegExpLit
+	pos := n.Callee.End()
+	if c, ok := n.Callee.(*ast.MemberExpr); ok {
+		pos = c.Property.Start()
+		if p, ok := c.Property.(*ast.Identifier); ok && !c.Computed {
+			switch p.Name {
+			case "call":
+				if !hasSpread(n.Args) {
+					op = bytecode.OpCallCall
+				}
+			case "match", "replace", "replaceAll", "search", "split":
+				if len(n.Args) > 0 && !hasSpread(n.Args) {
+					regExpArg, _ = n.Args[0].(*ast.RegExpLit)
+				}
+			}
+		}
+		f.methodProperty(c, base)
+	} else {
+		f.emit(bytecode.OpMove, base, base+1, 0)
+		op = f.undefinedThis(n.Args, base)
+	}
+	f.chainCheck(n.Optional, base)
+	f.finishCall(n, dst, base, op, pos, false, regExpArg, -1)
+}
+
+func (f *fn) finishCall(n *ast.CallExpr, dst, base int32, op bytecode.Opcode, pos int32, argsFirst bool, regExpArg *ast.RegExpLit, receiver int32) {
 
 	if args := f.forwardedArgs; args != nil && forwardedArgument(n) != nil && f.localReg("arguments") == args.reg {
 		if len(n.Args) == 1 {
@@ -2146,6 +2262,14 @@ func (f *fn) template(n *ast.TemplateLit, dst int32) {
 }
 
 func (f *fn) taggedTemplate(n *ast.TaggedTemplate, dst int32) {
+	if isPostfixChainCallee(n.Tag) {
+		f.postfixChain(n, dst)
+		return
+	}
+	f.taggedTemplateSingle(n, dst)
+}
+
+func (f *fn) taggedTemplateSingle(n *ast.TaggedTemplate, dst int32) {
 	mark := f.top
 	defer f.free(mark)
 	base := f.newRegs(2)
@@ -2153,6 +2277,24 @@ func (f *fn) taggedTemplate(n *ast.TaggedTemplate, dst int32) {
 	if !f.callReference(n.Tag, base) {
 		op, tailOp = bytecode.OpCallUndef, bytecode.OpTailCallUndef
 	}
+	f.finishTaggedTemplate(n, dst, base, op, tailOp)
+}
+
+func (f *fn) taggedTemplateStep(n *ast.TaggedTemplate, base, dst int32) {
+	mark := f.top
+	defer f.free(mark)
+	f.setPos(n.Start())
+	op, tailOp := bytecode.OpCall, bytecode.OpTailCall
+	if c, ok := n.Tag.(*ast.MemberExpr); ok {
+		f.methodProperty(c, base)
+	} else {
+		f.emit(bytecode.OpMove, base, base+1, 0)
+		op, tailOp = bytecode.OpCallUndef, bytecode.OpTailCallUndef
+	}
+	f.finishTaggedTemplate(n, dst, base, op, tailOp)
+}
+
+func (f *fn) finishTaggedTemplate(n *ast.TaggedTemplate, dst, base int32, op, tailOp bytecode.Opcode) {
 	var site bytecode.Template
 	for _, q := range n.Quasi.Quasis {
 		site.Cooked = append(site.Cooked, q.Cooked)

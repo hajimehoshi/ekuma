@@ -856,19 +856,26 @@ func (f *fn) unhoistLoopUpvals(mark int32, hoisted []string) {
 // evalsUnconditionally reports whether evaluating e is guaranteed to evaluate the identifier name
 // before any throwing or side-effecting operation.
 func (f *fn) evalsUnconditionally(e ast.Expr, name string) bool {
-	f.c.step()
-	switch e := e.(type) {
-	case *ast.Identifier:
-		return e.Name == name
-	case *ast.LogicalExpr:
-		return f.evalsUnconditionally(e.Left, name)
-	case *ast.BinaryExpr:
-		if f.evalsUnconditionally(e.Left, name) {
-			return true
+	for {
+		f.c.step()
+		switch x := e.(type) {
+		case *ast.Identifier:
+			return x.Name == name
+		case *ast.LogicalExpr:
+			e = x.Left
+		case *ast.BinaryExpr:
+			if f.inert(x.Left) {
+				if id, ok := x.Left.(*ast.Identifier); ok && id.Name == name {
+					return true
+				}
+				e = x.Right
+				continue
+			}
+			e = x.Left
+		default:
+			return false
 		}
-		return f.inert(e.Left) && f.evalsUnconditionally(e.Right, name)
 	}
-	return false
 }
 
 // maxCopiedTest is the most nodes of a loop condition that is compiled both before and after

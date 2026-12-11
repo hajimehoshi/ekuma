@@ -25,6 +25,10 @@ func (c *compiler) walk(n ast.Node, visit func(ast.Node) bool) {
 			w(e)
 		}
 	case *ast.TaggedTemplate:
+		if isWalkPostfix(n.Tag) {
+			c.walkPostfix(n, visit)
+			return
+		}
 		w(n.Tag)
 		w(n.Quasi)
 	case *ast.ImportCall:
@@ -135,6 +139,10 @@ func (c *compiler) walk(n ast.Node, visit func(ast.Node) bool) {
 		w(n.Consequent)
 		w(n.Alternate)
 	case *ast.CallExpr:
+		if isWalkPostfix(n.Callee) {
+			c.walkPostfix(n, visit)
+			return
+		}
 		w(n.Callee)
 		for _, a := range n.Args {
 			w(a)
@@ -145,39 +153,19 @@ func (c *compiler) walk(n ast.Node, visit func(ast.Node) bool) {
 			w(a)
 		}
 	case *ast.MemberExpr:
-		if _, ok := n.Object.(*ast.MemberExpr); !ok {
-			w(n.Object)
-			if n.Computed {
-				w(n.Property)
-			}
+		if isWalkPostfix(n.Object) {
+			c.walkPostfix(n, visit)
 			return
 		}
-		var props []ast.Expr
+		w(n.Object)
 		if n.Computed {
-			props = append(props, n.Property)
-		}
-		cur := n.Object
-		for {
-			m, ok := cur.(*ast.MemberExpr)
-			if !ok {
-				break
-			}
-			if !visit(m) {
-				cur = nil
-				break
-			}
-			if m.Computed {
-				props = append(props, m.Property)
-			}
-			cur = m.Object
-		}
-		if cur != nil {
-			w(cur)
-		}
-		for _, prop := range slices.Backward(props) {
-			w(prop)
+			w(n.Property)
 		}
 	case *ast.OptionalChain:
+		if isWalkPostfix(n.Expr) {
+			c.walkPostfix(n, visit)
+			return
+		}
 		w(n.Expr)
 	case *ast.SequenceExpr:
 		for _, e := range n.Exprs {
@@ -282,6 +270,61 @@ func (c *compiler) walk(n ast.Node, visit func(ast.Node) bool) {
 	case *ast.ExportDefaultDecl:
 		w(n.Decl)
 		w(n.Expr)
+	}
+}
+
+func isWalkPostfix(e ast.Expr) bool {
+	switch e.(type) {
+	case *ast.MemberExpr, *ast.CallExpr, *ast.TaggedTemplate, *ast.OptionalChain:
+		return true
+	}
+	return false
+}
+
+func walkPostfixChild(n ast.Node) ast.Expr {
+	switch n := n.(type) {
+	case *ast.MemberExpr:
+		return n.Object
+	case *ast.CallExpr:
+		return n.Callee
+	case *ast.TaggedTemplate:
+		return n.Tag
+	case *ast.OptionalChain:
+		return n.Expr
+	}
+	return nil
+}
+
+// walkPostfix walks a left-nested chain of postfix expressions iteratively after n itself has
+// already been visited.
+func (c *compiler) walkPostfix(n ast.Node, visit func(ast.Node) bool) {
+	chain := []ast.Node{n}
+	cur := walkPostfixChild(n)
+	for isWalkPostfix(cur) {
+		c.step()
+		if !visit(cur) {
+			cur = nil
+			break
+		}
+		chain = append(chain, cur)
+		cur = walkPostfixChild(cur)
+	}
+	if cur != nil {
+		c.walk(cur, visit)
+	}
+	for _, link := range slices.Backward(chain) {
+		switch link := link.(type) {
+		case *ast.MemberExpr:
+			if link.Computed {
+				c.walk(link.Property, visit)
+			}
+		case *ast.CallExpr:
+			for _, a := range link.Args {
+				c.walk(a, visit)
+			}
+		case *ast.TaggedTemplate:
+			c.walk(link.Quasi, visit)
+		}
 	}
 }
 

@@ -97,4 +97,82 @@ func TestLeftSkewedChainsConstantRegs(t *testing.T) {
 			t.Errorf("NumRegs = %d, want <= 16", f.NumRegs)
 		}
 	})
+
+	t.Run("CallChain", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("function f(a) { return a")
+		for range links {
+			b.WriteString("()")
+		}
+		b.WriteString("; }")
+		f := compileF(t, b.String())
+		if f.NumRegs > 16 {
+			t.Errorf("NumRegs = %d, want <= 16", f.NumRegs)
+		}
+	})
+
+	t.Run("MethodCallChain", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("function f(a) { return a")
+		for range links / 2 {
+			b.WriteString(".b()")
+		}
+		b.WriteString("; }")
+		f := compileF(t, b.String())
+		if f.NumRegs > 16 {
+			t.Errorf("NumRegs = %d, want <= 16", f.NumRegs)
+		}
+	})
+
+	t.Run("TaggedTemplateChain", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("function f(a) { return a")
+		for range links {
+			b.WriteString("`x`")
+		}
+		b.WriteString("; }")
+		f := compileF(t, b.String())
+		if f.NumRegs > 16 {
+			t.Errorf("NumRegs = %d, want <= 16", f.NumRegs)
+		}
+	})
+
+	t.Run("BinaryAddStringValued", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("function f(a) { let s = a")
+		for range links {
+			b.WriteString("+a")
+		}
+		b.WriteString(`+""; return s; }`)
+		f := compileF(t, b.String())
+		if f.NumRegs > 16 {
+			t.Errorf("NumRegs = %d, want <= 16", f.NumRegs)
+		}
+	})
+
+	t.Run("LogicalNonStringValued", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("function f() { let x = 1")
+		for range links {
+			b.WriteString("&&1")
+		}
+		b.WriteString("; return x; }")
+		f := compileF(t, b.String())
+		if f.NumRegs > 16 {
+			t.Errorf("NumRegs = %d, want <= 16", f.NumRegs)
+		}
+	})
+
+	t.Run("EvalsUnconditionally", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("let u = 1; function f(a) { while (a")
+		for range links {
+			b.WriteString("+a")
+		}
+		b.WriteString("+u) break; }")
+		f := compileF(t, b.String())
+		if f.NumRegs > 16 {
+			t.Errorf("NumRegs = %d, want <= 16", f.NumRegs)
+		}
+	})
 }

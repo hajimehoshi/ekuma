@@ -249,55 +249,95 @@ func (f *fn) emitConcatK(local int32, s *ast.StringLit, dst int32) {
 
 // stringValued reports whether the value of e is always a string.
 func (c *compiler) stringValued(e ast.Expr) bool {
-	c.step()
-	switch e := e.(type) {
-	case *ast.StringLit, *ast.TemplateLit:
-		return true
-	case *ast.UnaryExpr:
-		return e.Op == ast.OpTypeof
-	case *ast.BinaryExpr:
-		return e.Op == ast.OpAdd && (c.stringValued(e.Left) || c.stringValued(e.Right))
-	case *ast.CondExpr:
-		return c.stringValued(e.Consequent) && c.stringValued(e.Alternate)
-	case *ast.AssignExpr:
-		return e.Op == ast.OpNone && c.stringValued(e.Value)
-	case *ast.SequenceExpr:
-		return len(e.Exprs) > 0 && c.stringValued(e.Exprs[len(e.Exprs)-1])
+	var work []ast.Expr
+	for {
+		c.step()
+		switch x := e.(type) {
+		case *ast.StringLit, *ast.TemplateLit:
+			return true
+		case *ast.UnaryExpr:
+			if x.Op == ast.OpTypeof {
+				return true
+			}
+		case *ast.BinaryExpr:
+			if x.Op == ast.OpAdd {
+				work = append(work, x.Right)
+				e = x.Left
+				continue
+			}
+		case *ast.CondExpr:
+			if c.stringValued(x.Consequent) && c.stringValued(x.Alternate) {
+				return true
+			}
+		case *ast.AssignExpr:
+			if x.Op == ast.OpNone {
+				e = x.Value
+				continue
+			}
+		case *ast.SequenceExpr:
+			if len(x.Exprs) > 0 {
+				e = x.Exprs[len(x.Exprs)-1]
+				continue
+			}
+		}
+		if len(work) == 0 {
+			return false
+		}
+		e = work[len(work)-1]
+		work = work[:len(work)-1]
 	}
-	return false
 }
 
 // nonStringValued reports whether the value of e is never a string.
 func (c *compiler) nonStringValued(e ast.Expr) bool {
-	c.step()
-	switch e := e.(type) {
-	case *ast.NumberLit, *ast.BoolLit, *ast.NullLit, *ast.BigIntLit,
-		*ast.ArrayLit, *ast.ObjectLit, *ast.Function, *ast.Class,
-		*ast.RegExpLit, *ast.NewExpr, *ast.UpdateExpr, *ast.PrivateInExpr:
-		return true
-	case *ast.Identifier:
-		return e.Name == "undefined"
-	case *ast.UnaryExpr:
-		return e.Op != ast.OpTypeof
-	case *ast.BinaryExpr:
-		return e.Op != ast.OpAdd
-	case *ast.LogicalExpr:
-		return c.nonStringValued(e.Left) && c.nonStringValued(e.Right)
-	case *ast.CondExpr:
-		return c.nonStringValued(e.Consequent) && c.nonStringValued(e.Alternate)
-	case *ast.AssignExpr:
-		switch e.Op {
-		case ast.OpNone:
-			return c.nonStringValued(e.Value)
-		case ast.OpAdd, ast.OpAnd, ast.OpOr, ast.OpCoalesce:
+	var work []ast.Expr
+	for {
+		c.step()
+		ok := false
+		switch x := e.(type) {
+		case *ast.NumberLit, *ast.BoolLit, *ast.NullLit, *ast.BigIntLit,
+			*ast.ArrayLit, *ast.ObjectLit, *ast.Function, *ast.Class,
+			*ast.RegExpLit, *ast.NewExpr, *ast.UpdateExpr, *ast.PrivateInExpr:
+			ok = true
+		case *ast.Identifier:
+			ok = x.Name == "undefined"
+		case *ast.UnaryExpr:
+			ok = x.Op != ast.OpTypeof
+		case *ast.BinaryExpr:
+			ok = x.Op != ast.OpAdd
+		case *ast.LogicalExpr:
+			work = append(work, x.Right)
+			e = x.Left
+			continue
+		case *ast.CondExpr:
+			work = append(work, x.Alternate)
+			e = x.Consequent
+			continue
+		case *ast.AssignExpr:
+			switch x.Op {
+			case ast.OpNone:
+				e = x.Value
+				continue
+			case ast.OpAdd, ast.OpAnd, ast.OpOr, ast.OpCoalesce:
+				ok = false
+			default:
+				ok = true
+			}
+		case *ast.SequenceExpr:
+			if len(x.Exprs) > 0 {
+				e = x.Exprs[len(x.Exprs)-1]
+				continue
+			}
+		}
+		if !ok {
 			return false
-		default:
+		}
+		if len(work) == 0 {
 			return true
 		}
-	case *ast.SequenceExpr:
-		return len(e.Exprs) > 0 && c.nonStringValued(e.Exprs[len(e.Exprs)-1])
+		e = work[len(work)-1]
+		work = work[:len(work)-1]
 	}
-	return false
 }
 
 // nestedMentions reports whether a function or a class nested in f mentions the name.
