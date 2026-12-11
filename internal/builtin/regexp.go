@@ -994,8 +994,15 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 				writeSubstitution(cx, &rb, matched, s, position, substCaptures{vals: captures}, named, template)
 				continue
 			}
-			writeLimited(cx, &b, s.Substring(next, position))
-			writeSubstitution(cx, &b, matched, s, position, substCaptures{vals: captures}, named, template)
+			if !named.IsUndefined() && hasDollar {
+				rb := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+				writeSubstitution(cx, &rb, matched, s, position, substCaptures{vals: captures}, named, template)
+				writeLimited(cx, &b, s.Substring(next, position))
+				writeLimited(cx, &b, rb.String())
+			} else {
+				writeLimited(cx, &b, s.Substring(next, position))
+				writeSubstitution(cx, &b, matched, s, position, substCaptures{vals: captures}, named, template)
+			}
 			next = position + matchedUnits
 			continue
 		}
@@ -1144,6 +1151,7 @@ func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Valu
 		unicodeMatching = strings.ContainsAny(string(flags), "uv")
 		newFlags := flags
 		if !strings.Contains(string(flags), "y") {
+			checkStringLength(cx, len(newFlags)+1)
 			newFlags += "y"
 		}
 		splitter = cx.Construct(c, []storage.Value{storage.ObjectValue(rx), cx.NewString(newFlags)}, c)

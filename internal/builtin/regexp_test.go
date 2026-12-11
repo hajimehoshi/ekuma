@@ -454,3 +454,94 @@ func TestRegExpStringIteratorReleasesInputAndMatcher(t *testing.T) {
 		})
 	}
 }
+
+func TestRegExpReplaceGetSubstitutionBeforeOverflow(t *testing.T) {
+	if testing.Short() || runtime.GOOS == "js" {
+		t.Skip("allocates strings near MaxStringLength/2")
+	}
+	t.Cleanup(runtime.GC)
+
+	half := wtf8.String(strings.Repeat("a", storage.MaxStringLength/2+2))
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	cx.Run(func() {
+		cx.Set(cx.Global(), cx.KeyOfString("half"), cx.NewString(half))
+	})
+	script, err := cx.ParseScript("regexp_replace_subst_order.js", wtf8.String(`
+		let step = 0;
+		const rx = {
+			flags: "g",
+			exec() {
+				step++;
+				if (step === 1) {
+					const m = ["a"];
+					m.index = 0;
+					m.groups = { a: half, b: "" };
+					return m;
+				}
+				if (step === 2) {
+					const m = ["a"];
+					m.index = half.length;
+					m.groups = {
+						get a() { return "ok"; },
+						get b() { throw new TypeError("boom"); },
+					};
+					return m;
+				}
+				return null;
+			},
+		};
+		let errName = "";
+		try {
+			RegExp.prototype[Symbol.replace].call(rx, half + "a", "$<a>$<b>");
+		} catch (e) {
+			errName = e.name;
+		}
+		errName;
+	`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := script.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	if got, want := string(v.Str()), "TypeError"; got != want {
+		t.Errorf("error name = %q, want %q", got, want)
+	}
+}
+
+func TestRegExpSplitFlagsLengthOverflow(t *testing.T) {
+	if testing.Short() || runtime.GOOS == "js" {
+		t.Skip("allocates a string of length MaxStringLength")
+	}
+	t.Cleanup(runtime.GC)
+
+	maxFlags := wtf8.String(strings.Repeat("g", storage.MaxStringLength))
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	cx.Run(func() {
+		cx.Set(cx.Global(), cx.KeyOfString("maxFlags"), cx.NewString(maxFlags))
+	})
+	script, err := cx.ParseScript("regexp_split_flags.js", wtf8.String(`
+		let errName = "";
+		try {
+			RegExp.prototype[Symbol.split].call({
+				get flags() { return maxFlags; },
+			}, "x");
+		} catch (e) {
+			errName = e.name;
+		}
+		errName;
+	`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := script.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	if got, want := string(v.Str()), "RangeError"; got != want {
+		t.Errorf("error name = %q, want %q", got, want)
+	}
+}
