@@ -5,6 +5,7 @@ package ekuma
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"time"
 
@@ -305,4 +306,50 @@ func HasPendingFinalization(vm *VM) bool {
 func InterruptVM(vm *VM, cause error) {
 	vm.initIfNeeded()
 	vm.e.Interrupt(cause)
+}
+
+// ErrPollBudgetExceeded is the interruption cause used when a test poll watchdog limit is reached.
+var ErrPollBudgetExceeded = errors.New("ekuma: poll budget exceeded")
+
+// MeasureVMPoll runs fn while recording vm's poll count and maximum between-poll allocation gap.
+// If limit > 0, vm is deterministically interrupted with ErrPollBudgetExceeded on the limit-th poll.
+func MeasureVMPoll(vm *VM, limit uint64, fn func()) (pollCount, maxAllocGap uint64) {
+	vm.initIfNeeded()
+	if limit > 0 {
+		cause := ErrPollBudgetExceeded
+		vm.e.SetInterruptCause(&cause)
+	}
+	vm.e.StartPollWatchdog(limit)
+	defer func() {
+		pollCount, maxAllocGap = vm.e.StopPollWatchdog()
+		if limit > 0 {
+			vm.e.SetInterrupted(false)
+			vm.e.SetInterruptCause(nil)
+			vm.e.ClearRaised()
+		}
+	}()
+	fn()
+	return
+}
+
+// MeasureParsePoll runs fn while recording parse/compile pollContext polls and maximum between-poll
+// allocation gap. If limit > 0, ctx is cancelled with ErrPollBudgetExceeded on the limit-th poll.
+func MeasureParsePoll(limit uint64, fn func(ctx context.Context)) (pollCount, maxAllocGap uint64) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	var p storage.Poller
+	p.StartPollWatchdog(limit)
+	prev := parsePollHook
+	parsePollHook = func() {
+		p.Poll()
+		if limit > 0 && p.Interrupted() {
+			cancel(ErrPollBudgetExceeded)
+		}
+	}
+	defer func() {
+		parsePollHook = prev
+		pollCount, maxAllocGap = p.StopPollWatchdog()
+	}()
+	fn(ctx)
+	return
 }

@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: 0BSD
+// SPDX-FileCopyrightText: 2026 Hajime Hoshi
+
+package ekuma_test
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/hajimehoshi/ekuma"
+	_ "github.com/hajimehoshi/ekuma/intl"
+)
+
+func TestPollBudgetWatchdog(t *testing.T) {
+	const (
+		// 12 MiB allocation-gap budget catches upfront Grow(len(s)) or unpolled multi-megabyte
+		// allocations on 4-16 MiB inputs while allowing normal 1.25x slice doubling.
+		defaultMaxGap = 12 << 20
+		// Tighter budget for operations that should scan or reject without huge output growth.
+		tightMaxGap = 8 << 20
+	)
+
+	ctx := context.Background()
+
+	t.Run("ParseAndCompile", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			src      string
+			minPolls uint64
+			maxGap   uint64
+			wantErr  bool
+		}{
+			{
+				name:     "deep_clobber_check_expr",
+				src:      "let x = 1; function g() { return 1; } " + strings.Repeat("x - (", 400) + "g()" + strings.Repeat(" + 1", 20000) + strings.Repeat(")", 400) + ";",
+				minPolls: 2,
+				maxGap:   defaultMaxGap,
+			},
+			{
+				name:     "long_left_skewed_binary_chain",
+				src:      "let a = 1" + strings.Repeat(" + 1", 30000) + ";",
+				minPolls: 2,
+				maxGap:   defaultMaxGap,
+			},
+			{
+				name:     "long_logical_and_member_chain",
+				src:      "let o = {a:1}; let v = o" + strings.Repeat(" && o.a", 25000) + ";",
+				minPolls: 2,
+				maxGap:   defaultMaxGap,
+			},
+			{
+				name:     "large_string_literal",
+				src:      `let s = "` + strings.Repeat("a", 4<<20) + `";`,
+				minPolls: 10,
+				maxGap:   defaultMaxGap,
+			},
+			{
+				name:     "large_bigint_literal",
+				src:      "let b = 0x" + strings.Repeat("f", 200000) + "n;",
+				minPolls: 5,
+				maxGap:   defaultMaxGap,
+			},
+			{
+				name:     "long_line_syntax_error_position",
+				src:      "let a = " + strings.Repeat(" ", 4<<20) + "1 + @;",
+				minPolls: 10,
+				maxGap:   tightMaxGap,
+				wantErr:  true,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var err error
+				polls, maxGap := ekuma.MeasureParsePoll(0, func(pctx context.Context) {
+					_, err = ekuma.ParseUnboundScript(pctx, tc.name+".js", tc.src)
+				})
+				if tc.wantErr && err == nil {
+					t.Errorf("expected parse error, got nil")
+				}
+				if !tc.wantErr && err != nil {
+					t.Errorf("unexpected parse error: %v", err)
+				}
+				if polls < tc.minPolls {
+					t.Errorf("polls = %d, want >= %d", polls, tc.minPolls)
+				}
+				if maxGap > tc.maxGap {
+					t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, tc.maxGap>>20)
+				}
+			})
+		}
+
+		t.Run("error_stack_long_line_position", func(t *testing.T) {
+			vm := new(ekuma.VM)
+			src := "function f() { " + strings.Repeat(" ", 4<<20) + "return new Error('boom').stack; } f();"
+			script, err := vm.ParseScript(ctx, "longline.js", src)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			polls, maxGap := ekuma.MeasureVMPoll(vm, 0, func() {
+				_, err = script.Evaluate(ctx)
+			})
+			if err != nil {
+				t.Errorf("Evaluate: %v", err)
+			}
+			if polls < 10 {
+				t.Errorf("polls = %d, want >= 10", polls)
+			}
+			if maxGap > tightMaxGap {
+				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, tightMaxGap>>20)
+			}
+		})
+	})
+
+	t.Run("GoToJSValueOf", func(t *testing.T) {
+		t.Run("wide_slice", func(t *testing.T) {
+			vm := new(ekuma.VM)
+			wide := make([]any, 200000)
+			for i := range wide {
+				wide[i] = i
+			}
+			polls, maxGap := ekuma.MeasureVMPoll(vm, 0, func() {
+				_ = vm.ValueOf(wide)
+			})
+			if polls < 2 {
+				t.Errorf("polls = %d, want >= 2", polls)
+			}
+			if maxGap > defaultMaxGap {
+				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, defaultMaxGap>>20)
+			}
+		})
+
+		t.Run("wide_map", func(t *testing.T) {
+			vm := new(ekuma.VM)
+			m := make(map[string]any, 100000)
+			for i := range 100000 {
+				m["k"+strconv.Itoa(i)] = i
+			}
+			polls, maxGap := ekuma.MeasureVMPoll(vm, 0, func() {
+				_ = vm.ValueOf(m)
+			})
+			if polls < 1 {
+				t.Errorf("polls = %d, want >= 1", polls)
+			}
+			if maxGap > defaultMaxGap {
+				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, defaultMaxGap>>20)
+			}
+		})
+
+		t.Run("shared_reference_binary_dag_budget_stop", func(t *testing.T) {
+			vm := new(ekuma.VM)
+			var node any = 1
+			for range 24 {
+				node = []any{node, node}
+			}
+			fn := vm.ValueOf(ekuma.Func(func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
+				return node, nil
+			}))
+			if err := vm.Global().Set(ctx, "makeDAG", fn); err != nil {
+				t.Fatalf("Set: %v", err)
+			}
+			script, err := vm.ParseScript(ctx, "dag.js", "makeDAG()")
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			var evalErr error
+			polls, maxGap := ekuma.MeasureVMPoll(vm, 5, func() {
+				_, evalErr = script.Evaluate(ctx)
+			})
+			if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("Evaluate error = %v, want ErrPollBudgetExceeded", evalErr)
+			}
+			if polls < 5 {
+				t.Errorf("polls = %d, want >= 5", polls)
+			}
+			if maxGap > tightMaxGap {
+				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", maxGap>>20, maxGap, tightMaxGap>>20)
+			}
+		})
+	})
+
+	// Shared VM with pre-built large string fixtures so setup cost is paid once.
+	vm := new(ekuma.VM)
+	evalSetup := func(name, src string) {
+		t.Helper()
+		sc, err := vm.ParseScript(ctx, name, src)
+		if err != nil {
+			t.Fatalf("ParseScript %s: %v", name, err)
+		}
+		if _, err := sc.Evaluate(ctx); err != nil {
+			t.Fatalf("Evaluate %s: %v", name, err)
+		}
+	}
+	setupScript := `
+		const S_ASCII = "a".repeat(4 << 20);
+		const S_ASCII_UPPER = "A".repeat(4 << 20);
+		const S_HANGUL = "한".repeat(2 << 20); // ~6 MiB, 0xED-heavy
+		const S_SURROGATE = "\uD800".repeat(2 << 20); // ~6 MiB of lone surrogates
+		const S_WS = "\u3000".repeat(2 << 20) + "x"; // ~6 MiB non-ASCII whitespace
+		const S_WS_END = "x" + "\u3000".repeat(2 << 20); // ~6 MiB trailing non-ASCII whitespace
+		const S_COMBINING = "a" + "\u0344".repeat(512 << 10); // combining non-starters
+		const S_NFKC = "\uFDFA".repeat(200000); // NFKC-expanding
+		const S_PERCENT = "a".repeat(4 << 20);
+		const S_ENCODE = "a".repeat(4 << 20) + " ";
+		const S_ESCAPE_BIG = "a".repeat(4 << 20);
+		const S_QUOTE = "a".repeat(4 << 20) + '"';
+	`
+	evalSetup("setup.js", setupScript)
+
+	runJS := func(t *testing.T, name, code string, minPolls, maxGap uint64, wantErr bool) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			script, err := vm.ParseScript(ctx, name+".js", code)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			var evalErr error
+			polls, gap := ekuma.MeasureVMPoll(vm, 0, func() {
+				_, evalErr = script.Evaluate(ctx)
+			})
+			if tcWantErr := wantErr; tcWantErr && evalErr == nil {
+				t.Errorf("expected error, got nil")
+			} else if !tcWantErr && evalErr != nil {
+				t.Errorf("unexpected error: %v", evalErr)
+			}
+			if polls < minPolls {
+				t.Errorf("polls = %d, want >= %d", polls, minPolls)
+			}
+			if gap > maxGap {
+				t.Errorf("maxAllocGap = %d MiB (%d), want <= %d MiB", gap>>20, gap, maxGap>>20)
+			}
+		})
+	}
+
+	t.Run("Strings", func(t *testing.T) {
+		runJS(t, "isWellFormed_hangul", "S_HANGUL.isWellFormed()", 10, tightMaxGap, false)
+		runJS(t, "toWellFormed_surrogate", "S_SURROGATE.toWellFormed().length", 10, defaultMaxGap, false)
+		runJS(t, "normalize_NFC_combining", "S_COMBINING.normalize('NFC').length", 10, defaultMaxGap, false)
+		runJS(t, "normalize_NFD_combining", "S_COMBINING.normalize('NFD').length", 10, defaultMaxGap, false)
+		runJS(t, "normalize_NFKC_expanding", "S_NFKC.normalize('NFKC').length", 10, defaultMaxGap, false)
+		runJS(t, "normalize_NFKD_expanding", "S_NFKC.normalize('NFKD').length", 10, defaultMaxGap, false)
+		runJS(t, "toLowerCase_ascii", "S_ASCII_UPPER.toLowerCase().length", 10, defaultMaxGap, false)
+		runJS(t, "toUpperCase_ascii", "S_ASCII.toUpperCase().length", 10, defaultMaxGap, false)
+		runJS(t, "toLocaleLowerCase_tr", "S_ASCII_UPPER.toLocaleLowerCase('tr').length", 10, defaultMaxGap, false)
+		runJS(t, "toLocaleUpperCase_tr", "S_ASCII.toLocaleUpperCase('tr').length", 10, defaultMaxGap, false)
+		runJS(t, "trim_non_ascii_ws", "S_WS.trim().length", 10, tightMaxGap, false)
+		runJS(t, "trimStart_non_ascii_ws", "S_WS.trimStart().length", 10, tightMaxGap, false)
+		runJS(t, "trimEnd_non_ascii_ws", "S_WS_END.trimEnd().length", 10, tightMaxGap, false)
+		runJS(t, "split_hangul", "S_HANGUL.split('z').length", 10, tightMaxGap, false)
+		runJS(t, "replace_string", "S_HANGUL.replace('z', 'y').length", 2, tightMaxGap, false)
+		runJS(t, "replaceAll_string", "S_HANGUL.replaceAll('z', 'y').length", 2, tightMaxGap, false)
+		runJS(t, "replace_regexp", "S_ASCII.replace(/z/g, 'y').length", 2, tightMaxGap, false)
+		runJS(t, "replaceAll_regexp", "S_ASCII.replaceAll(/z/g, 'y').length", 2, tightMaxGap, false)
+		runJS(t, "localeCompare", "S_ASCII.localeCompare(S_ASCII + 'b')", 10, tightMaxGap, false)
+		runJS(t, "anchor", "'x'.anchor(S_QUOTE).length", 10, defaultMaxGap, false)
+		runJS(t, "link", "'x'.link(S_QUOTE).length", 10, defaultMaxGap, false)
+		runJS(t, "RegExp_escape", "RegExp.escape(S_ESCAPE_BIG).length", 10, defaultMaxGap, false)
+		runJS(t, "encodeURI", "encodeURI(S_ENCODE).length", 10, defaultMaxGap, false)
+		runJS(t, "decodeURI", "decodeURI(S_PERCENT).length", 10, tightMaxGap, false)
+		runJS(t, "encodeURIComponent", "encodeURIComponent(S_ENCODE).length", 10, defaultMaxGap, false)
+		runJS(t, "decodeURIComponent", "decodeURIComponent(S_PERCENT).length", 10, tightMaxGap, false)
+		runJS(t, "escape", "escape(S_ESCAPE_BIG).length", 10, defaultMaxGap, false)
+		runJS(t, "unescape", "unescape(S_PERCENT).length", 10, tightMaxGap, false)
+		runJS(t, "JSON_stringify", "JSON.stringify(S_ASCII).length", 2, defaultMaxGap, false)
+		runJS(t, "JSON_parse", "JSON.parse('\"' + S_ASCII + '\"').length", 10, defaultMaxGap, false)
+		runJS(t, "new_Error_surrogate", "new Error(S_SURROGATE).message.length", 10, defaultMaxGap, false)
+	})
+
+	t.Run("ArraysTypedArraysBigInts", func(t *testing.T) {
+		setupColl := `
+			const ARR = new Array(200000);
+			for (let i = 0; i < ARR.length; i++) ARR[i] = i;
+			const ARR_NESTED = new Array(100000);
+			for (let i = 0; i < ARR_NESTED.length; i++) ARR_NESTED[i] = [i];
+			const TA = new Int32Array(400000);
+			for (let i = 0; i < TA.length; i++) TA[i] = TA.length - i;
+			const TA_APPLY = new Uint8Array(300000);
+			TA_APPLY.fill(65);
+			const BIG = (1n << 500000n) + 12345n;
+			const BIG_5M = (1n << 5000000n) + 12345n;
+		`
+		evalSetup("setup_coll.js", setupColl)
+
+		runJS(t, "Array_join", "ARR.join(',').length", 2, defaultMaxGap, false)
+		runJS(t, "Array_toSorted", "ARR.toSorted((a, b) => a - b).length", 2, defaultMaxGap, false)
+		runJS(t, "Array_toReversed", "ARR.toReversed().length", 2, defaultMaxGap, false)
+		runJS(t, "Array_toSpliced", "ARR.toSpliced(0, 1, 99).length", 1, defaultMaxGap, false)
+		runJS(t, "Array_flat", "ARR_NESTED.flat().length", 2, defaultMaxGap, false)
+		runJS(t, "TypedArray_sort", "TA.slice().sort().length", 2, defaultMaxGap, false)
+		runJS(t, "TypedArray_toSorted", "TA.toSorted().length", 2, defaultMaxGap, false)
+		runJS(t, "TypedArray_reverse", "TA.slice().reverse().length", 2, defaultMaxGap, false)
+		runJS(t, "TypedArray_join", "TA.join(',').length", 5, defaultMaxGap, false)
+		runJS(t, "apply_Math_hypot", "Math.hypot.apply(null, TA_APPLY)", 2, defaultMaxGap, false)
+		runJS(t, "apply_Math_max", "Math.max.apply(null, TA_APPLY)", 2, defaultMaxGap, false)
+		runJS(t, "apply_String_fromCharCode", "String.fromCharCode.apply(null, TA_APPLY).length", 2, defaultMaxGap, false)
+		runJS(t, "BigInt_asIntN", "BigInt.asIntN(4500000, BIG_5M) > 0n", 1, tightMaxGap, false)
+		runJS(t, "BigInt_asUintN", "BigInt.asUintN(4500000, BIG_5M) > 0n", 1, tightMaxGap, false)
+		runJS(t, "BigInt_toString", "BIG.toString(10).length", 2, defaultMaxGap, false)
+		runJS(t, "BigInt_arith", "(BIG ** 8n) > 0n", 1, defaultMaxGap, false)
+		runJS(t, "NumberFormat_format_BigInt", "new Intl.NumberFormat('en').format(BIG).length", 2, defaultMaxGap, false)
+		runJS(t, "NumberFormat_formatToParts_BigInt", "new Intl.NumberFormat('en').formatToParts(BIG).length", 2, defaultMaxGap, false)
+		runJS(t, "NumberFormat_formatRange_BigInt", "new Intl.NumberFormat('en').formatRange(BIG, BIG + 1n).length", 2, defaultMaxGap, false)
+	})
+
+	t.Run("IntlAndTemporal", func(t *testing.T) {
+		setupIntl := `
+			let vars = [];
+			for (let i = 0; i < 70000; i++) {
+				vars.push("v" + String(i).padStart(5, "0"));
+			}
+			const LOC_STR = "en-" + vars.join("-");
+			const LOC = new Intl.Locale(LOC_STR);
+			const LOC_LIST = new Array(70000).fill("en-US");
+			const LIST_ITEMS = new Array(100000).fill("a");
+			const LONG_ZEROS = "0".repeat(500000) + "1";
+			const LONG_RU = "а".repeat(500000);
+			const SEG_STR = "a".repeat(1 << 20);
+		`
+		evalSetup("setup_intl.js", setupIntl)
+
+		runJS(t, "Locale_baseName", "LOC.baseName.length", 2, defaultMaxGap, false)
+		runJS(t, "Locale_variants", "LOC.variants.length", 1, defaultMaxGap, false)
+		runJS(t, "Locale_getCollations", "LOC.getCollations().length", 0, tightMaxGap, false)
+		runJS(t, "Locale_getNumberingSystems", "LOC.getNumberingSystems().length", 2, tightMaxGap, false)
+		runJS(t, "NumberFormat_supportedLocalesOf", "Intl.NumberFormat.supportedLocalesOf(LOC_LIST).length", 1, defaultMaxGap, false)
+		runJS(t, "DisplayNames_of_long_calendar", "new Intl.DisplayNames('en', {type:'calendar'}).of('a'.repeat(1 << 20))", 5, tightMaxGap, true)
+		runJS(t, "ListFormat_format", "new Intl.ListFormat('en').format(LIST_ITEMS).length", 5, defaultMaxGap, false)
+		runJS(t, "ListFormat_formatToParts", "new Intl.ListFormat('en').formatToParts(LIST_ITEMS).length", 5, defaultMaxGap, false)
+		runJS(t, "Collator_compare_numeric_zeros", "new Intl.Collator('en', {numeric:true}).compare(LONG_ZEROS, LONG_ZEROS + '0')", 5, defaultMaxGap, false)
+		runJS(t, "Collator_compare_ru", "new Intl.Collator('ru').compare(LONG_RU, LONG_RU + 'б')", 5, defaultMaxGap, false)
+		runJS(t, "Segmenter_containing", "new Intl.Segmenter('en', {granularity:'word'}).segment(SEG_STR).containing(0).segment.length", 5, defaultMaxGap, false)
+		runJS(t, "Segmenter_iterator_next", "new Intl.Segmenter('en', {granularity:'word'}).segment(SEG_STR)[Symbol.iterator]().next().value.segment.length", 5, defaultMaxGap, false)
+		runJS(t, "Temporal_PlainDate_from_surrogate", "Temporal.PlainDate.from(S_SURROGATE)", 10, defaultMaxGap, true)
+		runJS(t, "Temporal_Duration_from_surrogate", "Temporal.Duration.from(S_SURROGATE)", 10, defaultMaxGap, true)
+		runJS(t, "Temporal_Instant_from_surrogate", "Temporal.Instant.from(S_SURROGATE)", 10, defaultMaxGap, true)
+	})
+}

@@ -206,6 +206,9 @@ func publicInternalError(err error) error {
 	return err
 }
 
+// parsePollHook is an optional test-only hook invoked on each pollContext poll.
+var parsePollHook func()
+
 // contextDone is what the poll function of [pollContext] panics with.
 type contextDone struct{}
 
@@ -229,6 +232,9 @@ func pollContext[T any](ctx context.Context, f func(poll func()) (T, error)) (re
 		result, err = zero, context.Cause(ctx)
 	}()
 	return f(func() {
+		if parsePollHook != nil {
+			parsePollHook()
+		}
 		if runtime.GOOS == "js" {
 			// The goroutine that makes ctx done runs only when this one yields.
 			runtime.Gosched()

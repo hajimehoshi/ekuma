@@ -3,7 +3,10 @@
 
 package storage
 
-import "sync/atomic"
+import (
+	"runtime/metrics"
+	"sync/atomic"
+)
 
 // InterruptSignal is what an interruption unwinds Go frames with. No JavaScript code can catch it.
 type InterruptSignal struct {
@@ -20,6 +23,13 @@ type Poller struct {
 
 	// raised is the interruption that is unwinding to the outermost call from Go.
 	raised *InterruptSignal
+
+	// Test-only poll and allocation-gap watchdog state (pure numeric/bool fields).
+	trackPolls  bool
+	pollCount   uint64
+	lastAlloc   uint64
+	maxAllocGap uint64
+	pollLimit   uint64
 }
 
 func (p *Poller) Interrupted() bool              { return p.interruptFlag.Load() }
@@ -28,14 +38,72 @@ func (p *Poller) PendingInterruptCause() *error  { return p.interruptCause.Load(
 func (p *Poller) SetInterruptCause(cause *error) { p.interruptCause.Store(cause) }
 func (p *Poller) ClearRaised()                   { p.raised = nil }
 
+// RecordPollIfTracking records a poll when watchdog tracking is enabled.
+func (p *Poller) RecordPollIfTracking() {
+	if p.trackPolls {
+		p.recordPoll()
+	}
+}
+
 // Poll panics again with an interruption that a host callback recovered, or with the pending
 // interruption if one was requested. It leaves the flag set.
 func (p *Poller) Poll() {
+	p.RecordPollIfTracking()
 	p.PollYield()
 	p.ResumeInterruption()
 	if p.interruptFlag.Load() {
 		p.Raise()
 	}
+}
+
+func currentAllocsBytes() uint64 {
+	samples := [1]metrics.Sample{{Name: "/gc/heap/allocs:bytes"}}
+	metrics.Read(samples[:])
+	if samples[0].Value.Kind() == metrics.KindUint64 {
+		return samples[0].Value.Uint64()
+	}
+	return 0
+}
+
+//go:noinline
+func (p *Poller) recordPoll() {
+	p.pollCount++
+	cur := currentAllocsBytes()
+	if cur > p.lastAlloc {
+		if gap := cur - p.lastAlloc; gap > p.maxAllocGap {
+			p.maxAllocGap = gap
+		}
+	}
+	p.lastAlloc = cur
+	if p.pollLimit > 0 && p.pollCount >= p.pollLimit {
+		p.interruptFlag.Store(true)
+	}
+}
+
+// StartPollWatchdog enables deterministic poll counting and between-poll allocation-gap
+// tracking on p. If limit > 0, the poller sets its interrupt flag on reaching limit polls.
+func (p *Poller) StartPollWatchdog(limit uint64) {
+	p.pollCount = 0
+	p.maxAllocGap = 0
+	p.pollLimit = limit
+	p.lastAlloc = currentAllocsBytes()
+	p.trackPolls = true
+}
+
+// StopPollWatchdog disables poll tracking on p, incorporates the final tail allocation gap,
+// and returns the recorded poll count and maximum between-poll allocation gap in bytes.
+func (p *Poller) StopPollWatchdog() (pollCount, maxAllocGap uint64) {
+	cur := currentAllocsBytes()
+	if cur > p.lastAlloc {
+		if gap := cur - p.lastAlloc; gap > p.maxAllocGap {
+			p.maxAllocGap = gap
+		}
+	}
+	pollCount = p.pollCount
+	maxAllocGap = p.maxAllocGap
+	p.trackPolls = false
+	p.pollLimit = 0
+	return pollCount, maxAllocGap
 }
 
 // Raise panics with the pending interruption, if there is one.
