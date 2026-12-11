@@ -2516,3 +2516,154 @@ func TestWaitAsyncClockReentrantNotify(t *testing.T) {
 		t.Errorf("res after clock advance = %s, want %s", got, `["ok"]`)
 	}
 }
+
+// TestBindScriptInCanceledCallback checks that BindScript completes without panicking when
+// called inside a host callback after the active context has been canceled, and that the
+// enclosing evaluation still unwinds with the cancellation cause once the callback returns.
+func TestBindScriptInCanceledCallback(t *testing.T) {
+	u, err := ekuma.ParseUnboundScript(t.Context(), "bound.js", `globalThis.tag`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binders := []struct {
+		name string
+		want string
+		bind func(vm *ekuma.VM, r *ekuma.Realm) *ekuma.Script
+	}{
+		{
+			name: "VM",
+			want: "vm",
+			bind: func(vm *ekuma.VM, _ *ekuma.Realm) *ekuma.Script {
+				return vm.BindScript(u)
+			},
+		},
+		{
+			name: "Realm",
+			want: "realm",
+			bind: func(_ *ekuma.VM, r *ekuma.Realm) *ekuma.Script {
+				return r.BindScript(u)
+			},
+		},
+	}
+	for _, b := range binders {
+		t.Run("Func/"+b.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var vm ekuma.VM
+				r := vm.NewRealm()
+				if err := vm.Global().Set(t.Context(), "tag", "vm"); err != nil {
+					t.Fatal(err)
+				}
+				if err := r.Global().Set(t.Context(), "tag", "realm"); err != nil {
+					t.Fatal(err)
+				}
+
+				cause := errors.New("canceled in Func")
+				ctx, cancel := context.WithCancelCause(t.Context())
+				defer cancel(nil)
+
+				var bound *ekuma.Script
+				var afterBind bool
+				var panicked any
+				fn := vm.FuncOf("trigger", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					defer func() {
+						panicked = recover()
+					}()
+					cancel(cause)
+					synctest.Wait()
+					bound = b.bind(&vm, r)
+					afterBind = true
+					return nil, nil
+				})
+				if err := vm.Global().Set(t.Context(), "trigger", fn); err != nil {
+					t.Fatal(err)
+				}
+				s, err := vm.ParseScript(t.Context(), "main.js", `trigger(); globalThis.after = true;`)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				_, err = s.Evaluate(ctx)
+				if !errors.Is(err, cause) {
+					t.Errorf("Evaluate error = %v, want %v", err, cause)
+				}
+				if panicked != nil {
+					t.Errorf("BindScript panicked with %T (%v)", panicked, panicked)
+				}
+				if !afterBind {
+					t.Errorf("host callback did not reach statement after BindScript")
+				}
+				if bound == nil {
+					t.Fatal("BindScript returned nil")
+				}
+				if v, err := vm.Global().Get(t.Context(), "after"); err != nil {
+					t.Fatal(err)
+				} else if !v.IsUndefined() {
+					t.Errorf("globalThis.after = %v, want undefined", v)
+				}
+				v, err := bound.Evaluate(t.Context())
+				if err != nil {
+					t.Fatalf("bound.Evaluate: %v", err)
+				}
+				if got := v.String(); got != b.want {
+					t.Errorf("bound.Evaluate = %q, want %q", got, b.want)
+				}
+			})
+		})
+
+		t.Run("SetModuleLoader/"+b.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var vm ekuma.VM
+				r := vm.NewRealm()
+				if err := vm.Global().Set(t.Context(), "tag", "vm"); err != nil {
+					t.Fatal(err)
+				}
+				if err := r.Global().Set(t.Context(), "tag", "realm"); err != nil {
+					t.Fatal(err)
+				}
+
+				cause := errors.New("canceled in SetModuleLoader")
+				ctx, cancel := context.WithCancelCause(t.Context())
+				defer cancel(nil)
+
+				var bound *ekuma.Script
+				var afterBind bool
+				var panicked any
+				vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+					defer func() {
+						panicked = recover()
+					}()
+					cancel(cause)
+					synctest.Wait()
+					bound = b.bind(&vm, r)
+					afterBind = true
+					return vm.NewSyntheticModule(req.Specifier, nil), nil
+				})
+				m, err := vm.ParseModule(t.Context(), "main.mjs", `import "dep"; globalThis.after = true;`)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				_, err = m.Evaluate(ctx)
+				if !errors.Is(err, cause) {
+					t.Errorf("Evaluate error = %v, want %v", err, cause)
+				}
+				if panicked != nil {
+					t.Errorf("BindScript panicked with %T (%v)", panicked, panicked)
+				}
+				if !afterBind {
+					t.Errorf("module loader did not reach statement after BindScript")
+				}
+				if bound == nil {
+					t.Fatal("BindScript returned nil")
+				}
+				v, err := bound.Evaluate(t.Context())
+				if err != nil {
+					t.Fatalf("bound.Evaluate: %v", err)
+				}
+				if got := v.String(); got != b.want {
+					t.Errorf("bound.Evaluate = %q, want %q", got, b.want)
+				}
+			})
+		})
+	}
+}

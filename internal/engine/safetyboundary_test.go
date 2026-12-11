@@ -95,6 +95,8 @@ var nilPollAllowlist = map[string]string{
 	"storage.IsCanonicalNumericString":                 "bounded numeric property key string",
 	"quiet.isWellFormedBounded":                        "bounded to maxRegExpKernelBytes (64 KiB)",
 	"engine.GoString":                                  "context-free public Go API (Value.String)",
+	"engine.ExecutionContext.linkShared":               "context-free public Go API (BindScript) must run to completion without throwing InterruptSignal outside enter",
+	"engine.ExecutionContext.BindModule":               "context-free public Go API (BindModule) must run to completion without throwing InterruptSignal outside enter",
 	"engine.ExecutionContext.trimShortString":          "bounded to shortstrings.MaxBytes (8 bytes)",
 	"temporal.SystemTimeZone":                          "bounded host time zone identifier",
 	"temporal.CanonicalizeCalendar":                    "bounded to maxCalendarIDLen (32 bytes)",
