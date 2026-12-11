@@ -3204,3 +3204,284 @@ func TestBindModuleInCanceledCallback(t *testing.T) {
 		})
 	}
 }
+
+func TestModuleEvaluateReentrantCycle(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("SyncCyclePromiseIdentity", func(t *testing.T) {
+		var vm ekuma.VM
+		var a, b *ekuma.Module
+		var pbDuring ekuma.Value
+		var stateDuring ekuma.PromiseState
+
+		vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			switch req.Specifier {
+			case "a":
+				return a, nil
+			case "b":
+				return b, nil
+			}
+			return nil, nil
+		})
+		if err := vm.Global().Set(ctx, "evaluateB", vm.FuncOf("evaluateB", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
+			var err error
+			pbDuring, err = b.Evaluate(ctx)
+			if err != nil {
+				return nil, err
+			}
+			stateDuring, _ = pbDuring.PromiseState()
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		var err error
+		a, err = vm.ParseModule(ctx, "a", `import "b";`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err = vm.ParseModule(ctx, "b", `import "a"; evaluateB();`)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		pa, err := a.Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stateDuring != ekuma.PromisePending {
+			t.Errorf("state during evaluation = %v, want PromisePending", stateDuring)
+		}
+		if paState, _ := pa.PromiseState(); paState != ekuma.PromiseFulfilled {
+			t.Errorf("pa state = %v, want PromiseFulfilled", paState)
+		}
+		if !pbDuring.Equal(pa) {
+			t.Error("b.Evaluate() during sync cycle did not return cycle root's promise")
+		}
+		pbAfter, err := b.Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !pbAfter.Equal(pbDuring) {
+			t.Error("b.Evaluate() after sync cycle did not return the same promise")
+		}
+	})
+
+	t.Run("AsyncCycleCancel", func(t *testing.T) {
+		var vm ekuma.VM
+		var a, b, c *ekuma.Module
+		var pbDuring ekuma.Value
+		var stateDuring ekuma.PromiseState
+
+		vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			switch req.Specifier {
+			case "a":
+				return a, nil
+			case "b":
+				return b, nil
+			case "c":
+				return c, nil
+			}
+			return nil, nil
+		})
+		if err := vm.Global().Set(ctx, "evaluateB", vm.FuncOf("evaluateB", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
+			var err error
+			pbDuring, err = b.Evaluate(ctx)
+			if err != nil {
+				return nil, err
+			}
+			stateDuring, _ = pbDuring.PromiseState()
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		var err error
+		a, err = vm.ParseModule(ctx, "a", `import "b"; import "c";`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err = vm.ParseModule(ctx, "b", `import "a"; evaluateB();`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err = vm.ParseModule(ctx, "c", `await Promise.resolve(); for (;;) {}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		cancelCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+		defer cancel()
+		if _, err := a.Evaluate(cancelCtx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("a.Evaluate(cancelCtx): got %v, want context.DeadlineExceeded", err)
+		}
+
+		if stateDuring != ekuma.PromisePending {
+			t.Errorf("state during evaluation = %v, want PromisePending", stateDuring)
+		}
+		if pbState, pbReason := pbDuring.PromiseState(); pbState != ekuma.PromiseRejected {
+			t.Errorf("pbDuring state = %v, want PromiseRejected", pbState)
+		} else if se := (&ekuma.ScriptError{Value: pbReason}); !errors.Is(se, context.DeadlineExceeded) {
+			t.Errorf("pbDuring reason = %v, want context.DeadlineExceeded", se)
+		}
+
+		paAfter, err := a.Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !paAfter.Equal(pbDuring) {
+			t.Error("a.Evaluate() after cancel did not match pbDuring")
+		}
+		pbAfter, err := b.Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !pbAfter.Equal(pbDuring) {
+			t.Error("b.Evaluate() after cancel did not match pbDuring")
+		}
+		imp, err := runScript(ctx, &vm, "imp.js", `import("b")`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if impState, _ := imp.PromiseState(); impState != ekuma.PromiseRejected {
+			t.Errorf("import('b') state = %v, want PromiseRejected", impState)
+		}
+	})
+
+	t.Run("AsyncCyclePanic", func(t *testing.T) {
+		var vm ekuma.VM
+		var a, b, c *ekuma.Module
+		var pbDuring ekuma.Value
+
+		vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			switch req.Specifier {
+			case "a":
+				return a, nil
+			case "b":
+				return b, nil
+			case "c":
+				return c, nil
+			}
+			return nil, nil
+		})
+		if err := vm.Global().Set(ctx, "evaluateB", vm.FuncOf("evaluateB", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
+			var err error
+			pbDuring, err = b.Evaluate(ctx)
+			return nil, err
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(ctx, "boom", vm.FuncOf("boom", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			panic("cycle-boom")
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		var err error
+		a, err = vm.ParseModule(ctx, "a", `import "b"; import "c";`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err = vm.ParseModule(ctx, "b", `import "a"; evaluateB();`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err = vm.ParseModule(ctx, "c", `await Promise.resolve(); boom();`)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		func() {
+			defer func() {
+				if r := recover(); r != "cycle-boom" {
+					t.Errorf("recovered %v, want %q", r, "cycle-boom")
+				}
+			}()
+			_, _ = a.Evaluate(ctx)
+		}()
+
+		if pbState, pbReason := pbDuring.PromiseState(); pbState != ekuma.PromiseRejected {
+			t.Errorf("pbDuring state = %v, want PromiseRejected", pbState)
+		} else {
+			se := &ekuma.ScriptError{
+				Value: pbReason,
+			}
+			if pe, ok := errors.AsType[*ekuma.PanicError](se); !ok || pe.Value != "cycle-boom" {
+				t.Errorf("pbDuring reason = %v, want PanicError(cycle-boom)", se)
+			}
+		}
+		pbAfter, err := b.Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !pbAfter.Equal(pbDuring) {
+			t.Error("b.Evaluate() after panic did not match pbDuring")
+		}
+	})
+
+	t.Run("AsyncCycleDelayedMergePanic", func(t *testing.T) {
+		// Z -> A -> B -> A, A -> C (TLA panic), A -> Z.
+		// B evaluates before A visits Z, so B's re-entrant Evaluate allocates on A
+		// before {Z, A, B} merges under Z. All capabilities must still settle on abort.
+		var vm ekuma.VM
+		var z, a, b, c *ekuma.Module
+		var pbDuring ekuma.Value
+
+		vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			switch req.Specifier {
+			case "z":
+				return z, nil
+			case "a":
+				return a, nil
+			case "b":
+				return b, nil
+			case "c":
+				return c, nil
+			}
+			return nil, nil
+		})
+		if err := vm.Global().Set(ctx, "evaluateB", vm.FuncOf("evaluateB", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
+			var err error
+			pbDuring, err = b.Evaluate(ctx)
+			return nil, err
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(ctx, "boom", vm.FuncOf("boom", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			panic("delayed-merge-boom")
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		var err error
+		z, err = vm.ParseModule(ctx, "z", `import "a";`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err = vm.ParseModule(ctx, "a", `import "b"; import "c"; import "z";`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err = vm.ParseModule(ctx, "b", `import "a"; evaluateB();`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err = vm.ParseModule(ctx, "c", `await Promise.resolve(); boom();`)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		func() {
+			defer func() {
+				if r := recover(); r != "delayed-merge-boom" {
+					t.Errorf("recovered %v, want %q", r, "delayed-merge-boom")
+				}
+			}()
+			_, _ = z.Evaluate(ctx)
+		}()
+
+		if pbState, _ := pbDuring.PromiseState(); pbState != ekuma.PromiseRejected {
+			t.Errorf("pbDuring state = %v, want PromiseRejected", pbState)
+		}
+	})
+}
