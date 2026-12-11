@@ -1105,7 +1105,7 @@ func iteratorJoin(cx *engine.ExecutionContext, this storage.Value, args []storag
 	for {
 		v, ok := cx.IteratorStepValue(r.it, r.next)
 		if !ok {
-			return cx.NewString(sb.String())
+			return cx.NewBufferString(&sb.Buffer)
 		}
 		// The value is converted before the result grows, so the string length limit throws only
 		// after the steps of the specification for the value.

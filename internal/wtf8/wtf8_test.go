@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -819,4 +820,83 @@ func TestMapWellFormedLimitedStrictBounds(t *testing.T) {
 	if got, ok := wtf8.MapWellFormedLimitedPoll("a"+hi+"b", math.MaxInt, identity, nil); !ok || got != "a"+hi+"b" {
 		t.Errorf("MapWellFormedLimitedPoll(a+hi+b, math.MaxInt) = (%q, %v), want (%q, true)", got, ok, "a"+hi+"b")
 	}
+}
+
+func TestBuilderOwnString(t *testing.T) {
+	t.Run("BoundedSlackRetainsBuffer", func(t *testing.T) {
+		var b wtf8.Builder
+		b.Grow(4096)
+		want := wtf8.String(strings.Repeat("a", 2000))
+		b.WriteString(want)
+
+		s1, c1 := b.OwnString()
+		s2, _ := b.OwnString()
+		if s1 != want {
+			t.Errorf("got len=%d, want len=%d", len(s1), len(want))
+		}
+		if c1 != b.Cap() || c1 < 4096 {
+			t.Errorf("cap = %d, want b.Cap() = %d (>= 4096)", c1, b.Cap())
+		}
+		if unsafe.StringData(string(s1)) != unsafe.StringData(string(s2)) {
+			t.Error("bounded-slack OwnString unexpectedly detached from builder buffer")
+		}
+	})
+
+	t.Run("ExcessSlackDetaches", func(t *testing.T) {
+		var b wtf8.Builder
+		b.Grow(4096)
+		want := wtf8.String("é" + strings.Repeat("a", 200))
+		b.WriteString(want)
+
+		s1, c1 := b.OwnString()
+		s2, _ := b.OwnString()
+		if s1 != want {
+			t.Errorf("got %q, want %q", s1, want)
+		}
+		if c1 != len(want) {
+			t.Errorf("cap = %d, want %d", c1, len(want))
+		}
+		if unsafe.StringData(string(s1)) == unsafe.StringData(string(s2)) {
+			t.Error("excess-slack OwnString retained builder buffer")
+		}
+	})
+
+	t.Run("TrailingHighSurrogateDetaches", func(t *testing.T) {
+		var b wtf8.Builder
+		b.Grow(4096)
+		b.WriteString(wtf8.String(strings.Repeat("a", 2000)))
+		b.WriteRune(0xD800)
+
+		s1, c1 := b.OwnString()
+		s2, _ := b.OwnString()
+		want := wtf8.String(strings.Repeat("a", 2000) + "\xed\xa0\x80")
+		if s1 != want {
+			t.Errorf("got len=%d, want len=%d", len(s1), len(want))
+		}
+		if c1 != len(want) {
+			t.Errorf("cap = %d, want %d", c1, len(want))
+		}
+		if unsafe.StringData(string(s1)) == unsafe.StringData(string(s2)) {
+			t.Error("trailing-high OwnString retained builder buffer")
+		}
+	})
+
+	t.Run("OnlyHighSurrogateDetaches", func(t *testing.T) {
+		var b wtf8.Builder
+		b.Grow(4096)
+		b.WriteRune(0xD800)
+
+		s1, c1 := b.OwnString()
+		s2, _ := b.OwnString()
+		want := wtf8.String("\xed\xa0\x80")
+		if s1 != want {
+			t.Errorf("got %q, want %q", s1, want)
+		}
+		if c1 != len(want) {
+			t.Errorf("cap = %d, want %d", c1, len(want))
+		}
+		if unsafe.StringData(string(s1)) == unsafe.StringData(string(s2)) {
+			t.Error("only-high OwnString retained builder buffer")
+		}
+	})
 }

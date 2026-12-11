@@ -1283,7 +1283,7 @@ func typedArrayJoin(cx *engine.ExecutionContext, this storage.Value, args []stor
 			}
 		}
 	}
-	return cx.NewString(b.String())
+	return cx.NewBufferString(&b.Buffer)
 }
 
 // typedArrayJoinOverflows reports whether joining a typed array of length n with live non-undefined
@@ -1485,7 +1485,7 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, li
 			}
 		}
 	}
-	return cx.Quiet().NewASCIIString(wtf8.String(sb.String()))
+	return cx.NewASCIIBuilderString(&sb)
 }
 
 func joinIntTypedArrayShort(cx *engine.ExecutionContext, t *storage.TypedArray, n, live int, sep string, typ element.Type, size int) storage.Value {
@@ -1788,7 +1788,7 @@ func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, a
 	if overflow {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return cx.NewString(b.String())
+	return cx.NewBufferString(&b.Buffer)
 }
 
 func typedArrayToReversed(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

@@ -14,6 +14,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
+	_ "github.com/hajimehoshi/ekuma/intl"
 )
 
 func TestReplacementCapacity(t *testing.T) {
@@ -420,6 +421,16 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 			wantShare: true,
 		},
 		{
+			name:      "replace regexp non-ASCII shrunk under 4K cloned as owned",
+			expr:      `('é' + 'a'.repeat(200) + 'Z'.repeat(3200)).replace(/Z/g, '')`,
+			wantShare: true,
+		},
+		{
+			name:      "replaceAll non-ASCII shrunk under 4K cloned as owned",
+			expr:      `('é' + 'a'.repeat(200) + 'Z'.repeat(3200)).replaceAll('Z', '')`,
+			wantShare: true,
+		},
+		{
 			name:      "encodeURI large builder detached",
 			expr:      `encodeURI('a'.repeat(3200) + ' '.repeat(200))`,
 			wantShare: false,
@@ -455,14 +466,49 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 			wantShare: false,
 		},
 		{
-			name:      "join packed int32 large builder detached",
+			name:      "join packed int32 shrunk under 4K cloned as owned",
 			expr:      `new Array(4000).fill(0).join('')`,
+			wantShare: true,
+		},
+		{
+			name:      "join packed int32 threshold shrunk under 4K cloned as owned",
+			expr:      `new Array(1024).fill(0).join('')`,
+			wantShare: true,
+		},
+		{
+			name:      "join packed int32 large builder detached",
+			expr:      `new Array(1900).fill(10).join('')`,
 			wantShare: false,
 		},
 		{
 			name:      "join packed int32 threshold builder detached",
-			expr:      `new Array(1024).fill(0).join('')`,
+			expr:      `new Array(1024).fill(10).join('')`,
 			wantShare: false,
+		},
+		{
+			name:      "Int32Array join sub-4K owned",
+			expr:      `new Int32Array(200).fill(0).join(',')`,
+			wantShare: true,
+		},
+		{
+			name:      "Int32Array join shrunk under 4K cloned as owned",
+			expr:      `new Int32Array(1024).fill(0).join('')`,
+			wantShare: true,
+		},
+		{
+			name:      "Int32Array join large builder detached",
+			expr:      `new Int32Array(1024).fill(10).join('')`,
+			wantShare: false,
+		},
+		{
+			name:      "String.prototype.bold sub-4K owned",
+			expr:      `('a'.repeat(1000)).bold()`,
+			wantShare: true,
+		},
+		{
+			name:      "Intl.ListFormat sub-4K owned",
+			expr:      `new Intl.ListFormat('en').format(['a'.repeat(500), 'b'.repeat(500)])`,
+			wantShare: true,
 		},
 		{
 			name:      "join packed float64 large builder detached",

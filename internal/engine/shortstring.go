@@ -210,17 +210,3 @@ func (cx *ExecutionContext) padShort(s, fill storage.Value, need int, atStart bo
 	}
 	return cx.realm.PackedShortString(data, n), true
 }
-
-// NewStringBytes returns a string value containing the canonical WTF-8 bytes s.
-func (cx *ExecutionContext) NewStringBytes(s []byte) storage.Value {
-	if len(s) == 0 {
-		return storage.EmptyString()
-	}
-	if len(s) == 1 && s[0] < 0x80 {
-		return storage.Character(s[0])
-	}
-	if len(s) <= shortstrings.MaxBytes {
-		return cx.ShortString(wtf8.String(s))
-	}
-	return cx.NewOwnedString(wtf8.String(s))
-}

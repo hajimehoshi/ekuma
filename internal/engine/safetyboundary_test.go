@@ -1085,27 +1085,28 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"ekuma.VM.enterContainer":        "bounded by maxValueDepth container nesting stack",
 
 	// internal/storage
-	"storage.RealmPart.JoinStrings":         "Grow capped to PollInterval (64 KiB)",
-	"storage.RealmPart.joinPackedNumbers":   "Grow capped to PollInterval (64 KiB)",
-	"storage.RealmPart.joinShort":           "bounded to short joined strings (<= 256 bytes)",
-	"storage.cloneBytes":                    "called per PollChunk in polled buffer copy",
-	"storage.NewBigInt":                     "clones shrunk BigInt words bounded by MaxBigIntBits",
-	"storage.RealmPart.ConcatASCIIStrings":  "exact checked output length for ASCII string concat",
-	"storage.displayBigInt":                 "Rsh/Text bounded to 64 leading bits for display",
-	"storage.formatStack":                   "Grow bounded by call stack frame count",
-	"storage.Object.TakeDataProperties":     "clones object property slot slice",
-	"storage.RealmPart.CloneOrdinaryObject": "clones ordinary object property slot slice",
-	"storage.Shape.Keys":                    "clones shape key slice",
-	"storage.Shape.privateCopyBuilt":        "clones private member shape slice",
-	"storage.Space.BuiltinHolders":          "clones fixed built-in holder table",
-	"storage.sparseIndexCache.list":         "sorts cached sparse array index keys",
-	"storage.Object.copySharedElems":        "clones shared dense array elements on COW",
-	"storage.Object.copySharedNums":         "clones shared dense numeric elements on COW",
+	"storage.RealmPart.JoinStrings":                  "Grow capped to PollInterval (64 KiB)",
+	"storage.RealmPart.joinPackedNumbers":            "Grow capped to PollInterval (64 KiB)",
+	"storage.RealmPart.joinShort":                    "bounded to short joined strings (<= 256 bytes)",
+	"storage.RealmPart.NewStringBuilder":             "shrink-clones oversized strings.Builder output bounded by MaxStringLength",
+	"storage.RealmPart.NewConcatenatedBuilderString": "shrink-clones oversized strings.Builder output bounded by MaxStringLength",
+	"storage.cloneBytes":                             "called per PollChunk in polled buffer copy",
+	"storage.NewBigInt":                              "clones shrunk BigInt words bounded by MaxBigIntBits",
+	"storage.RealmPart.ConcatASCIIStrings":           "exact checked output length for ASCII string concat",
+	"storage.displayBigInt":                          "Rsh/Text bounded to 64 leading bits for display",
+	"storage.formatStack":                            "Grow bounded by call stack frame count",
+	"storage.Object.TakeDataProperties":              "clones object property slot slice",
+	"storage.RealmPart.CloneOrdinaryObject":          "clones ordinary object property slot slice",
+	"storage.Shape.Keys":                             "clones shape key slice",
+	"storage.Shape.privateCopyBuilt":                 "clones private member shape slice",
+	"storage.Space.BuiltinHolders":                   "clones fixed built-in holder table",
+	"storage.sparseIndexCache.list":                  "sorts cached sparse array index keys",
+	"storage.Object.copySharedElems":                 "clones shared dense array elements on COW",
+	"storage.Object.copySharedNums":                  "clones shared dense numeric elements on COW",
 
 	// internal/quiet (all guarded by maxRegExpKernelBytes = 64 KiB)
 	"quiet.literalByteIndex":          "bounded to maxRegExpKernelBytes (64 KiB)",
 	"quiet.StringReplaceKernel":       "bounded to maxRegExpKernelBytes (64 KiB)",
-	"quiet.replacedBuilder":           "bounded to maxRegExpKernelBytes (64 KiB)",
 	"quiet.replaceOnce":               "bounded to maxRegExpKernelBytes (64 KiB)",
 	"quiet.replaceLiteralRegExp":      "bounded to maxRegExpKernelBytes (64 KiB)",
 	"quiet.replaceRegExp":             "bounded to maxRegExpKernelBytes (64 KiB)",
@@ -1760,10 +1761,11 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"storage.RealmPart.IndexName":                    "ASCII uint32 index digits",
 	"storage.RealmPart.NewASCIIStringBytes":          "validated ASCII bytes",
 	"storage.RealmPart.NewConcatenatedBuilderString": "canonical WTF-8 concatenated builder contents",
+	"storage.RealmPart.NewStringBuilder":             "canonical WTF-8 string builder contents",
+	"storage.RealmPart.NewStringBytes":               "canonical WTF-8 byte slice",
 	"storage.RealmPart.UnitString":                   "single code unit from wtf8.AppendRune",
 	"storage.RealmPart.concatASCIIParts":             "concatenated ASCII string parts",
 	"storage.RealmPart.newInlineASCIIString":         "validated ASCII string bytes",
-	"storage.RealmPart.newJoined":                    "canonical WTF-8 joined string builder contents",
 	"storage.Space.IndexKey":                         "ASCII uint32 index digits",
 	"storage.Space.ShortQueryKey":                    "packed canonical WTF-8 short string bytes",
 	"storage.Value.shortStringIndex":                 "packed canonical WTF-8 short string bytes",
@@ -1771,14 +1773,11 @@ var wtf8StringConversionAllowlist = map[string]string{
 
 	// internal/quiet
 	"quiet.DateToStringKernel": "ASCII check on date formatting buffer",
-	"quiet.replacedBuilder":    "canonical WTF-8 regexp replacement builder",
-	"quiet.replacedString":     "canonical WTF-8 regexp replacement bytes",
 
 	// internal/engine
 	"engine.ExecutionContext.BigIntToString":         "ASCII radix digits from strconv.FormatInt",
 	"engine.ExecutionContext.ConcatStrings":          "canonical WTF-8 short concat buffer",
 	"engine.ExecutionContext.CreateDynamicFunction":  "canonical WTF-8 parameter strings joined by ASCII comma",
-	"engine.ExecutionContext.NewStringBytes":         "canonical WTF-8 byte slice",
 	"engine.ExecutionContext.RegExpFlagsString":      "ASCII regexp flags string",
 	"engine.ExecutionContext.ToWellFormed":           "valid UTF-8 from wtf8.ToValidUTF8Poll",
 	"engine.ExecutionContext.concat":                 "canonical WTF-8 short concat buffer",
@@ -1827,8 +1826,6 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"builtin.initTypedArrays":            "ASCII TypedArray constructor names",
 	"builtin.instantToJSONNative":        "ASCII ISO 8601 instant string",
 	"builtin.instantToString":            "ASCII ISO 8601 instant string",
-	"builtin.joinIntTypedArray":          "ASCII integer digits and separator",
-	"builtin.newBuiltASCIIString":        "ASCII URI/escape output builder",
 	"builtin.parseCalendarString":        "valid UTF-8 from requireString (ToValidUTF8Poll)",
 	"builtin.plainDateTimeToJSONNative":  "ASCII ISO 8601 date-time string",
 	"builtin.plainDateTimeToString":      "ASCII ISO 8601 date-time string",
@@ -1859,9 +1856,7 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"builtin/intl.collatorResolvedOptions":            "ASCII option names and valid UTF-8 resolved values",
 	"builtin/intl.createDateTimeFormat":               "valid UTF-8 from getOption (ToValidUTF8Poll)",
 	"builtin/intl.createNumberFormat":                 "valid UTF-8 from getOption/ToValidUTF8Poll",
-	"builtin/intl.dateTimeFormatData.formatDateTime":  "valid UTF-8 CLDR formatted date/time",
 	"builtin/intl.dateTimeFormatData.resolvedOptions": "ASCII option names and valid UTF-8 resolved values",
-	"builtin/intl.dateTimeFormatFormatRange":          "valid UTF-8 CLDR formatted date/time range",
 	"builtin/intl.displayNamesData.of":                "valid UTF-8 from wtf8.ToValidUTF8Poll",
 	"builtin/intl.durationFormatFormat":               "valid UTF-8 CLDR formatted duration",
 	"builtin/intl.durationToLocaleString":             "valid UTF-8 CLDR formatted duration",
@@ -2086,6 +2081,275 @@ func TestLimitedFormattersAndNormalizers(t *testing.T) {
 	for _, name := range slices.Sorted(maps.Keys(unboundedFormatterAllowlist)) {
 		if !usedAllow[name] {
 			t.Errorf("%s needs no unboundedFormatterAllowlist entry", name)
+		}
+	}
+}
+
+// ownedStringAllowlist lists non-test functions that intentionally call
+// RealmPart.NewOwnedString or RealmPart.NewOwnedASCIIString directly on an exact-sized
+// backing allocation.
+var ownedStringAllowlist = map[string]string{
+	"storage.RealmPart.NewBufferString":     "wtf8.Buffer.String allocates an exact-sized copy",
+	"storage.RealmPart.NewASCIIStringBytes": "string([]byte) allocates an exact-sized copy",
+	"storage.RealmPart.NewStringBytes":      "string([]byte) allocates an exact-sized copy",
+	"storage.RealmPart.SliceString":         "wtf8.Clone allocates an exact-sized detached copy",
+	"storage.RealmPart.builtString":         "shortstrings.Builder.String allocates an exact-sized copy",
+	"engine.ExecutionContext.concat":        "wtf8.Concat allocates an exact-sized pair-joined copy",
+	"json.Parser.parseText":                 "wtf8.Buffer.String from ScanString allocates an exact-sized copy",
+	"builtin.stringRepeat":                  "repeatString allocates an exact-sized repeated string",
+}
+
+// builderStringToNewStringAllowlist lists non-test functions that intentionally pass a
+// builder's .String() result to NewString / NewASCIIString after enforcing slack
+// shrink-cloning and ownership marking.
+var builderStringToNewStringAllowlist = map[string]string{
+	"storage.RealmPart.NewStringBuilder": "centralized strings.Builder finalizer with slack shrink-cloning and ownership marking",
+}
+
+func unwrapWTF8Conversion(p *checkedPackage, expr ast.Expr, wtf8StringObj types.Object) ast.Expr {
+	for {
+		expr = ast.Unparen(expr)
+		call, ok := expr.(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 || !p.info.Types[call.Fun].IsType() {
+			return expr
+		}
+		dst, ok := types.Unalias(p.info.TypeOf(call.Fun)).(*types.Named)
+		if !ok || dst.Obj() != wtf8StringObj {
+			return expr
+		}
+		expr = call.Args[0]
+	}
+}
+
+func builderStringCallKind(p *checkedPackage, expr ast.Expr, wtf8StringObj types.Object) (string, bool) {
+	expr = unwrapWTF8Conversion(p, expr, wtf8StringObj)
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return "", false
+	}
+	var obj types.Object
+	switch fun := ast.Unparen(call.Fun).(type) {
+	case *ast.Ident:
+		obj = p.info.Uses[fun]
+	case *ast.SelectorExpr:
+		if sel := p.info.Selections[fun]; sel != nil {
+			obj = sel.Obj()
+		} else {
+			obj = p.info.Uses[fun.Sel]
+		}
+	}
+	fn, ok := used(obj).(*types.Func)
+	if !ok || fn.Name() != "String" {
+		return "", false
+	}
+	recv := fn.Signature().Recv()
+	if recv == nil {
+		return "", false
+	}
+	rt := recv.Type()
+	if ptr, ok := types.Unalias(rt).(*types.Pointer); ok {
+		rt = ptr.Elem()
+	}
+	named, ok := types.Unalias(rt).(*types.Named)
+	if !ok || named.Obj().Pkg() == nil {
+		return "", false
+	}
+	pkgPath := named.Obj().Pkg().Path()
+	typeName := named.Obj().Name()
+	if pkgPath == "strings" && typeName == "Builder" {
+		return "(*strings.Builder).String", true
+	}
+	if pkgPath == modulePath+"/internal/wtf8" && (typeName == "Builder" || typeName == "LimitedBuilder") {
+		return "(*wtf8." + typeName + ").String", true
+	}
+	return "", false
+}
+
+// TestOwnedStringBoundary enforces two invariants across all non-test packages:
+// 1. Direct calls to RealmPart.NewOwnedString and RealmPart.NewOwnedASCIIString are confined
+// to ownedStringAllowlist.
+// 2. Builder .String() results are never passed directly (or via a local variable) to
+// NewString / NewASCIIString / NewOwnedString / NewOwnedASCIIString; callers must use
+// NewBuilderString, NewStringBuilder, NewASCIIBuilderString, or NewConcatenatedBuilderString.
+func TestOwnedStringBoundary(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+	pkgByPath := map[string]*checkedPackage{}
+	for i := range prog.pkgs {
+		pkgByPath[prog.pkgs[i].path] = &prog.pkgs[i]
+	}
+
+	lookupMethod := func(relPkg, typeName, methodName string, ptrRecv bool) types.Object {
+		p := pkgByPath[modulePath+"/"+relPkg]
+		if p == nil {
+			t.Fatalf("package %s not found", relPkg)
+		}
+		tn, ok := p.pkg.Scope().Lookup(typeName).(*types.TypeName)
+		if !ok {
+			t.Fatalf("%s.%s type not found", relPkg, typeName)
+		}
+		tRecv := tn.Type()
+		if ptrRecv {
+			tRecv = types.NewPointer(tRecv)
+		}
+		obj, _, _ := types.LookupFieldOrMethod(tRecv, true, p.pkg, methodName)
+		if obj == nil {
+			t.Fatalf("(%s.%s).%s not found", relPkg, typeName, methodName)
+		}
+		return used(obj)
+	}
+
+	wtf8Pkg := pkgByPath[modulePath+"/internal/wtf8"]
+	if wtf8Pkg == nil {
+		t.Fatal("internal/wtf8 package not found")
+	}
+	wtf8StringObj := wtf8Pkg.pkg.Scope().Lookup("String")
+	if wtf8StringObj == nil {
+		t.Fatal("wtf8.String not found")
+	}
+
+	ownedTargets := map[types.Object]string{
+		lookupMethod("internal/storage", "RealmPart", "NewOwnedString", true):      "RealmPart.NewOwnedString",
+		lookupMethod("internal/storage", "RealmPart", "NewOwnedASCIIString", true): "RealmPart.NewOwnedASCIIString",
+	}
+
+	newStringTargets := map[types.Object]string{
+		lookupMethod("internal/storage", "RealmPart", "NewString", true):           "RealmPart.NewString",
+		lookupMethod("internal/storage", "RealmPart", "NewASCIIString", true):      "RealmPart.NewASCIIString",
+		lookupMethod("internal/storage", "RealmPart", "NewOwnedString", true):      "RealmPart.NewOwnedString",
+		lookupMethod("internal/storage", "RealmPart", "NewOwnedASCIIString", true): "RealmPart.NewOwnedASCIIString",
+		lookupMethod("internal/quiet", "Context", "NewString", false):              "quiet.Context.NewString",
+		lookupMethod("internal/quiet", "Context", "NewASCIIString", false):         "quiet.Context.NewASCIIString",
+	}
+
+	usedOwned := map[string]bool{}
+	usedBuilderToNew := map[string]bool{}
+
+	for _, p := range prog.pkgs {
+		if !strings.HasPrefix(p.path, modulePath) {
+			continue
+		}
+		for _, file := range p.files {
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				owner := shortOwner(&p, fn)
+
+				// Collect local variables assigned from a builder .String() call (transitively).
+				builderVars := map[*types.Var]string{}
+				exprBuilderKind := func(expr ast.Expr) (string, bool) {
+					if kind, ok := builderStringCallKind(&p, expr, wtf8StringObj); ok {
+						return kind, true
+					}
+					if id, ok := unwrapWTF8Conversion(&p, expr, wtf8StringObj).(*ast.Ident); ok {
+						if v, ok := p.info.Uses[id].(*types.Var); ok {
+							if kind := builderVars[v]; kind != "" {
+								return kind, true
+							}
+						}
+					}
+					return "", false
+				}
+				for {
+					changed := false
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						switch n := n.(type) {
+						case *ast.AssignStmt:
+							if len(n.Lhs) != len(n.Rhs) {
+								return true
+							}
+							for i, rhs := range n.Rhs {
+								kind, ok := exprBuilderKind(rhs)
+								if !ok {
+									continue
+								}
+								id, ok := ast.Unparen(n.Lhs[i]).(*ast.Ident)
+								if !ok {
+									continue
+								}
+								var v *types.Var
+								if def, ok := p.info.Defs[id].(*types.Var); ok {
+									v = def
+								} else if use, ok := p.info.Uses[id].(*types.Var); ok {
+									v = use
+								}
+								if v != nil && builderVars[v] == "" {
+									builderVars[v] = kind
+									changed = true
+								}
+							}
+						case *ast.ValueSpec:
+							if len(n.Names) != len(n.Values) {
+								return true
+							}
+							for i, val := range n.Values {
+								kind, ok := exprBuilderKind(val)
+								if !ok {
+									continue
+								}
+								if v, ok := p.info.Defs[n.Names[i]].(*types.Var); ok && builderVars[v] == "" {
+									builderVars[v] = kind
+									changed = true
+								}
+							}
+						}
+						return true
+					})
+					if !changed {
+						break
+					}
+				}
+
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					var obj types.Object
+					switch fun := ast.Unparen(call.Fun).(type) {
+					case *ast.Ident:
+						obj = p.info.Uses[fun]
+					case *ast.SelectorExpr:
+						if sel := p.info.Selections[fun]; sel != nil {
+							obj = sel.Obj()
+						} else {
+							obj = p.info.Uses[fun.Sel]
+						}
+					}
+					callee := used(obj)
+					if what := ownedTargets[callee]; what != "" {
+						if ownedStringAllowlist[owner] != "" {
+							usedOwned[owner] = true
+						} else {
+							t.Errorf("%v: %s calls %s directly; use NewBufferString, NewBuilderString, NewStringBuilder, NewASCIIBuilderString, or allowlist",
+								p.fset.Position(call.Pos()), owner, what)
+						}
+					}
+					if target := newStringTargets[callee]; target != "" && len(call.Args) == 1 {
+						if kind, ok := exprBuilderKind(call.Args[0]); ok {
+							if builderStringToNewStringAllowlist[owner] != "" {
+								usedBuilderToNew[owner] = true
+							} else {
+								t.Errorf("%v: %s passes %s to %s; use NewBuilderString, NewStringBuilder, NewASCIIBuilderString, or NewConcatenatedBuilderString",
+									p.fset.Position(call.Pos()), owner, kind, target)
+							}
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(ownedStringAllowlist)) {
+		if !usedOwned[name] {
+			t.Errorf("%s needs no ownedStringAllowlist entry", name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(builderStringToNewStringAllowlist)) {
+		if !usedBuilderToNew[name] {
+			t.Errorf("%s needs no builderStringToNewStringAllowlist entry", name)
 		}
 	}
 }

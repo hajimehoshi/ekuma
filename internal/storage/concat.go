@@ -424,7 +424,7 @@ func (r *RealmPart) ConcatASCIIStrings(first Value, rest []Value, length int) (V
 		writeFlatString(&w, s)
 	}
 	w.flush()
-	return r.newJoined(&w.sb), true
+	return r.NewASCIIBuilderString(&w.sb), true
 }
 
 func flatASCIIString(v Value) bool {
@@ -458,7 +458,13 @@ func (r *RealmPart) NewConcatenatedString(s wtf8.String, count ConcatCount) Valu
 // NewConcatenatedBuilderString returns the contents of sb, which must be longer than a short
 // string, with the concatenation count count.
 func (r *RealmPart) NewConcatenatedBuilderString(sb *strings.Builder, count ConcatCount) Value {
-	return r.newConcatenatedString(wtf8.String(sb.String()), count, sb.Cap() < minDetachParentBytes)
+	raw := sb.String()
+	c := sb.Cap()
+	if c > maxBuilderSlack && len(raw) <= c/4 {
+		raw = strings.Clone(raw)
+		c = len(raw)
+	}
+	return r.newConcatenatedString(wtf8.String(raw), count, c < minDetachParentBytes)
 }
 
 func (r *RealmPart) newConcatenatedString(s wtf8.String, count ConcatCount, owned bool) Value {

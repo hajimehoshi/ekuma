@@ -468,7 +468,7 @@ func stringRepeat(cx *engine.ExecutionContext, this storage.Value, args []storag
 		if !b.TryWriteRepeated(text, int(n), cx.Poll) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		return cx.NewOwnedString(b.String())
+		return cx.NewBufferString(&b.Buffer)
 	}
 	if int64(int(n))*int64(byteLength) > storage.MaxStringLength {
 		cx.ThrowRangeError("invalid string length")
@@ -543,7 +543,7 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		if atStart && !s.TryWriteStringTo(&b) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		return cx.NewOwnedString(b.String())
+		return cx.NewBufferString(&b.Buffer)
 	}
 }
 
@@ -634,7 +634,7 @@ func padASCIIString(cx *engine.ExecutionContext, s, fill storage.Value, target, 
 	if atStart {
 		writeASCII(s)
 	}
-	return newBuiltASCIIString(cx, &b)
+	return cx.NewASCIIBuilderString(&b)
 }
 
 var (
@@ -713,7 +713,7 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 		if !b.TryWriteString(">") || !s.TryWriteStringTo(&b) || !b.TryWriteString("</"+tag+">") {
 			cx.ThrowRangeError("invalid string length")
 		}
-		return cx.NewString(b.String())
+		return cx.NewBufferString(&b.Buffer)
 	}
 }
 
@@ -932,7 +932,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			if end < n {
 				writeLimited(cx, &b, s.Substring(end, n))
 			}
-			return newBuiltString(cx, &b)
+			return cx.NewBuilderString(&b.Builder)
 		}
 		var firstPosition [1]int
 		var positions []int
@@ -965,18 +965,8 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		if end < n {
 			writeLimited(cx, &b, s.Substring(end, n))
 		}
-		return newBuiltString(cx, &b)
+		return cx.NewBuilderString(&b.Builder)
 	}
-}
-
-// newBuiltString returns b's text as a string value, marking it as owning its backing text only
-// when the builder's buffer capacity is small enough to share with short substrings.
-func newBuiltString(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder) storage.Value {
-	s := b.String()
-	if b.Cap() < 4096 {
-		return cx.NewOwnedString(s)
-	}
-	return cx.NewString(s)
 }
 
 var (
@@ -1229,7 +1219,7 @@ func mapASCIICase(cx *engine.ExecutionContext, s storage.Value, toUpper bool) st
 		b.Write(chunk[:end-pos])
 		pos = end
 	}
-	return newBuiltASCIIString(cx, &b)
+	return cx.NewASCIIBuilderString(&b)
 }
 
 var (

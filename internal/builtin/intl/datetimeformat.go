@@ -490,7 +490,7 @@ func (dtf *dateTimeFormatData) formatDateTime(cx *engine.ExecutionContext, x for
 	for _, p := range dtf.partitionDateTimePattern(cx, x) {
 		b.WriteString(p.Value)
 	}
-	return cx.NewString(wtf8.String(b.String()))
+	return cx.NewStringBuilder(&b, false)
 }
 
 // partitionDateTimeRangePattern implements PartitionDateTimeRangePattern.
@@ -619,7 +619,7 @@ func dateTimeFormatFormatRange(cx *engine.ExecutionContext, this storage.Value, 
 	for _, p := range dtf.partitionDateTimeRangePattern(cx, x, y) {
 		b.WriteString(p.Value)
 	}
-	return cx.NewString(wtf8.String(b.String()))
+	return cx.NewStringBuilder(&b, false)
 }
 
 func dateTimeFormatFormatRangeToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

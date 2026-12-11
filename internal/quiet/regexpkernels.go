@@ -304,28 +304,11 @@ func replacedString(q Context, b []byte, ascii bool) storage.Value {
 	if ascii {
 		return q.NewASCIIStringBytes(b)
 	}
-	return q.NewOwnedString(wtf8.String(b))
+	return q.NewStringBytes(b)
 }
 
-const maxBuilderSlack = 64
-
 func replacedBuilder(q Context, b *strings.Builder, ascii bool) storage.Value {
-	raw := b.String()
-	cloned := b.Cap() > maxBuilderSlack && len(raw) <= b.Cap()/4
-	if cloned {
-		raw = strings.Clone(raw)
-	}
-	s := wtf8.String(raw)
-	if cloned || b.Cap() < 4096 {
-		if ascii {
-			return q.NewOwnedASCIIString(s)
-		}
-		return q.NewOwnedString(s)
-	}
-	if ascii {
-		return q.NewASCIIString(s)
-	}
-	return q.NewString(s)
+	return q.NewStringBuilder(b, ascii)
 }
 
 func replaceOnce(q Context, text wtf8.String, start, end int, rep wtf8.String, ascii bool) storage.Value {

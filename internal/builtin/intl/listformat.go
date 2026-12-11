@@ -159,7 +159,7 @@ func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []st
 			v = v[end:]
 		}
 	}
-	return cx.NewString(b.String())
+	return cx.NewBuilderString(&b.Builder)
 }
 
 func listFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

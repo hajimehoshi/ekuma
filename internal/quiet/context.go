@@ -7,6 +7,8 @@
 package quiet
 
 import (
+	"strings"
+
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -51,24 +53,24 @@ func (q Context) NewString(s wtf8.String) storage.Value {
 	return q.Realm.NewString(s)
 }
 
-// NewOwnedString is [storage.RealmPart.NewOwnedString].
-func (q Context) NewOwnedString(s wtf8.String) storage.Value {
-	return q.Realm.NewOwnedString(s)
-}
-
 // NewASCIIString is [storage.RealmPart.NewASCIIString].
 func (q Context) NewASCIIString(s wtf8.String) storage.Value {
 	return q.Realm.NewASCIIString(s)
 }
 
-// NewOwnedASCIIString is [storage.RealmPart.NewOwnedASCIIString].
-func (q Context) NewOwnedASCIIString(s wtf8.String) storage.Value {
-	return q.Realm.NewOwnedASCIIString(s)
-}
-
 // NewASCIIStringBytes is [storage.RealmPart.NewASCIIStringBytes].
 func (q Context) NewASCIIStringBytes(b []byte) storage.Value {
 	return q.Realm.NewASCIIStringBytes(b)
+}
+
+// NewStringBytes is [storage.RealmPart.NewStringBytes].
+func (q Context) NewStringBytes(b []byte) storage.Value {
+	return q.Realm.NewStringBytes(b)
+}
+
+// NewStringBuilder is [storage.RealmPart.NewStringBuilder].
+func (q Context) NewStringBuilder(b *strings.Builder, ascii bool) storage.Value {
+	return q.Realm.NewStringBuilder(b, ascii)
 }
 
 // UnitString is [storage.RealmPart.UnitString].

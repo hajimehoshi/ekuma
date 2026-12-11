@@ -1020,27 +1020,33 @@ func (b *Builder) WriteString(s String) {
 	b.sb.WriteString(string(s))
 }
 
-// maxBuilderSlack is the largest builder capacity that [Builder.String] keeps behind a
+// maxBuilderSlack is the largest builder capacity that [Builder.OwnString] keeps behind a
 // short result without copying it into a right-sized string.
 const maxBuilderSlack = 64
 
-// String returns the built string.
-func (b *Builder) String() String {
+// OwnString returns the built string and the capacity in bytes of its backing allocation.
+func (b *Builder) OwnString() (String, int) {
 	if b.hasHigh {
 		var buf [utf8.UTFMax]byte
 		res := String(b.sb.String() + string(AppendRune(buf[:0], b.high)))
 		checkCanonical(res)
-		return res
+		return res, len(res)
 	}
 	s := b.sb.String()
 	if b.sb.Cap() > maxBuilderSlack && len(s) <= b.sb.Cap()/4 {
 		res := String(strings.Clone(s))
 		checkCanonical(res)
-		return res
+		return res, len(res)
 	}
 	res := String(s)
 	checkCanonical(res)
-	return res
+	return res, b.sb.Cap()
+}
+
+// String returns the built string.
+func (b *Builder) String() String {
+	s, _ := b.OwnString()
+	return s
 }
 
 // LimitedBuilder wraps [Builder] with a hard WTF-8 byte limit so callers cannot allocate past

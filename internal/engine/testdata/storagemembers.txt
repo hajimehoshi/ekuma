@@ -103,11 +103,14 @@ RealmPart.DefineMatchResultPropertiesWithIndices
 RealmPart.Intern
 RealmPart.KeyOfString
 RealmPart.LocalString
+RealmPart.NewASCIIBuilderString
 RealmPart.NewASCIIStringBytes
 RealmPart.NewArray
 RealmPart.NewArrayCopy
 RealmPart.NewArrayPair
 RealmPart.NewArrayWithRoom
+RealmPart.NewBufferString
+RealmPart.NewBuilderString
 RealmPart.NewDataViewObject
 RealmPart.NewEmptyArrayWithRoom
 RealmPart.NewHostArrayBufferObject
@@ -116,9 +119,10 @@ RealmPart.NewLiteralMatchResult
 RealmPart.NewObject
 RealmPart.NewObjectFromProperties
 RealmPart.NewSharedArrayBufferObject
-RealmPart.NewOwnedASCIIString
 RealmPart.NewOwnedString
 RealmPart.NewString
+RealmPart.NewStringBuilder
+RealmPart.NewStringBytes
 RealmPart.NewTypedArrayObject
 RealmPart.RecordRegExpOriginals
 RealmPart.SetIntrinsic

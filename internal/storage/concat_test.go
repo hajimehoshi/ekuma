@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -180,4 +181,42 @@ func TestStringBufSurrogateSeam(t *testing.T) {
 	if got, want := wtf8.String(rev), "start"+emoji+"mid"+lo+"suffix"; got != want {
 		t.Errorf("ReversedBuilder after WriteJoinedPair = %q, want %q", got, want)
 	}
+}
+
+func TestOversizedBuilderDetachment(t *testing.T) {
+	var r storage.RealmPart
+
+	t.Run("NewASCIIBuilderString64KTo16K", func(t *testing.T) {
+		var b strings.Builder
+		b.Grow(64000)
+		want := strings.Repeat("0", 16000)
+		b.WriteString(want)
+		bufPtr := unsafe.StringData(b.String())
+
+		v := r.NewASCIIBuilderString(&b)
+		got := string(v.Str())
+		if got != want {
+			t.Errorf("got len=%d, want len=%d", len(got), len(want))
+		}
+		if unsafe.StringData(got) == bufPtr {
+			t.Error("16000-byte output retained 64 KiB builder buffer")
+		}
+	})
+
+	t.Run("NewConcatenatedBuilderString64KTo16K", func(t *testing.T) {
+		var b strings.Builder
+		b.Grow(64000)
+		want := strings.Repeat("0", 16000)
+		b.WriteString(want)
+		bufPtr := unsafe.StringData(b.String())
+
+		v := r.NewConcatenatedBuilderString(&b, 1)
+		got := string(v.Str())
+		if got != want {
+			t.Errorf("got len=%d, want len=%d", len(got), len(want))
+		}
+		if unsafe.StringData(got) == bufPtr {
+			t.Error("16000-byte concatenated output retained 64 KiB builder buffer")
+		}
+	})
 }

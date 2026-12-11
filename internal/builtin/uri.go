@@ -59,7 +59,7 @@ func initURIFunctions(cx *engine.ExecutionContext) {
 func globalDecodeURI(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	s := cx.ToStringValue(arg(args, 0))
 	if decoded, changed := uriDecode(cx, s.Str(), uriReserved+"#"); changed {
-		return cx.NewOwnedString(decoded)
+		return decoded
 	}
 	return s
 }
@@ -67,7 +67,7 @@ func globalDecodeURI(cx *engine.ExecutionContext, this storage.Value, args []sto
 func globalDecodeURIComponent(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	s := cx.ToStringValue(arg(args, 0))
 	if decoded, changed := uriDecode(cx, s.Str(), ""); changed {
-		return cx.NewOwnedString(decoded)
+		return decoded
 	}
 	return s
 }
@@ -95,23 +95,13 @@ func globalEscape(cx *engine.ExecutionContext, this storage.Value, args []storag
 func globalUnescape(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	s := cx.ToStringValue(arg(args, 0))
 	if unescaped, changed := unescape(cx, s.Str()); changed {
-		return cx.NewOwnedString(unescaped)
+		return unescaped
 	}
 	return s
 }
 
 func throwURIError(cx *engine.ExecutionContext, msg string) {
 	cx.Throw(cx.NewError(engine.ErrorKindURI, msg))
-}
-
-// newBuiltASCIIString returns b's ASCII text as a string value, marking it as owning its backing
-// text only when the builder's buffer capacity is small enough to share with short substrings.
-func newBuiltASCIIString(cx *engine.ExecutionContext, b *strings.Builder) storage.Value {
-	s := wtf8.String(b.String())
-	if b.Cap() < 4096 {
-		return cx.NewOwnedASCIIString(s)
-	}
-	return cx.Quiet().NewASCIIString(s)
 }
 
 // uriEncode implements Encode. The ASCII characters in extraUnescaped are not escaped.
@@ -138,7 +128,7 @@ func uriEncode(cx *engine.ExecutionContext, s wtf8.String, extraUnescaped *[256]
 		i = n
 		cx.Poll()
 	}
-	return newBuiltASCIIString(cx, &b), true
+	return cx.NewASCIIBuilderString(&b), true
 }
 
 // uriRun is the number of bytes of a string that the URI functions convert between two checks
@@ -201,9 +191,9 @@ func hexDigit(c byte) (byte, bool) {
 }
 
 // uriDecode implements Decode. Escapes of the ASCII characters in preserveEscapeSet are kept.
-func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet string) (wtf8.String, bool) {
+func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet string) (storage.Value, bool) {
 	if wtf8.IndexBytePoll(s, '%', cx.Poll) < 0 {
-		return s, false
+		return storage.Undefined, false
 	}
 	var b wtf8.Buffer
 	b.Grow(min(len(s), uriRun))
@@ -211,7 +201,7 @@ func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet str
 		i = uriDecodeRun(cx, &b, s, i, i+uriRun, preserveEscapeSet)
 		cx.Poll()
 	}
-	return b.String(), true
+	return cx.NewBufferString(&b), true
 }
 
 // uriDecodeRun writes s to b from the index i on as uriDecode decodes it, up to about the index
@@ -286,7 +276,7 @@ func escape(cx *engine.ExecutionContext, s wtf8.String) storage.Value {
 		s = s[n:]
 		cx.Poll()
 	}
-	return newBuiltASCIIString(cx, &b)
+	return cx.NewASCIIBuilderString(&b)
 }
 
 // escapeRun is the number of bytes of a string that escape converts between two checks for an
@@ -314,9 +304,9 @@ func escapeUnits(b *strings.Builder, us []uint16) {
 }
 
 // unescape implements the Annex B function unescape.
-func unescape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.String, bool) {
+func unescape(cx *engine.ExecutionContext, s wtf8.String) (storage.Value, bool) {
 	if wtf8.IndexBytePoll(s, '%', cx.Poll) < 0 {
-		return s, false
+		return storage.Undefined, false
 	}
 	var b wtf8.Buffer
 	b.Grow(min(len(s), uriRun))
@@ -324,7 +314,7 @@ func unescape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.String, bool) {
 		i = unescapeRun(&b, s, i, i+uriRun)
 		cx.Poll()
 	}
-	return b.String(), true
+	return cx.NewBufferString(&b), true
 }
 
 // unescapeRun writes s to b from the index i on as unescape converts it, up to about the index

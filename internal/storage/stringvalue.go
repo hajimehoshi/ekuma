@@ -92,6 +92,72 @@ func (r *RealmPart) NewOwnedString(s wtf8.String) Value {
 	return v
 }
 
+// NewBufferString returns b's text as a string value whose backing text is owned at its own length.
+func (r *RealmPart) NewBufferString(b *wtf8.Buffer) Value {
+	return r.NewOwnedString(b.String())
+}
+
+// NewBuilderString returns b's text as a string value.
+func (r *RealmPart) NewBuilderString(b *wtf8.Builder) Value {
+	s, c := b.OwnString()
+	v := r.NewString(s)
+	if !v.IsShortString() && c < minDetachParentBytes {
+		v.o.flags |= objOwnedText
+	}
+	return v
+}
+
+// NewStringBuilder returns b's canonical WTF-8 text as a string value.
+// When ascii is true, b must contain ASCII bytes only.
+func (r *RealmPart) NewStringBuilder(b *strings.Builder, ascii bool) Value {
+	raw := b.String()
+	n := len(raw)
+	if n == 0 {
+		return EmptyString()
+	}
+	if n == 1 && raw[0] < 0x80 {
+		return Character(raw[0])
+	}
+	if n <= shortstrings.MaxBytes {
+		s := wtf8.String(raw)
+		if ValidateExec && ascii && !wtf8.IsASCII(s) {
+			panic("storage: NewStringBuilder non-ASCII string with ascii=true")
+		}
+		return r.ShortString(s)
+	}
+	c := b.Cap()
+	if c > maxBuilderSlack && n <= c/4 {
+		if ascii && n <= maxDetachBytes {
+			s := wtf8.String(raw)
+			if ValidateExec && !wtf8.IsASCII(s) {
+				panic("storage: NewStringBuilder non-ASCII string with ascii=true")
+			}
+			return r.newInlineASCIIString(s)
+		}
+		raw = strings.Clone(raw)
+		c = n
+	}
+	s := wtf8.String(raw)
+	var v Value
+	if ascii {
+		if ValidateExec && !wtf8.IsASCII(s) {
+			panic("storage: NewStringBuilder non-ASCII string with ascii=true")
+		}
+		v = r.newLongASCIIString(s)
+	} else {
+		v = r.NewString(s)
+	}
+	if !v.IsShortString() && c < minDetachParentBytes {
+		v.o.flags |= objOwnedText
+	}
+	return v
+}
+
+// NewASCIIBuilderString returns b's ASCII text as a string value.
+func (r *RealmPart) NewASCIIBuilderString(b *strings.Builder) Value {
+	return r.NewStringBuilder(b, true)
+}
+
 // SharedString returns the string s as a value that may be the same object as a property key
 // with the same contents.
 func (r *RealmPart) SharedString(s wtf8.String) Value {
@@ -120,7 +186,7 @@ func (r *RealmPart) StringFromCodeUnits(units []uint16) Value {
 			r.PollAtIndex(int64(i))
 			b.WriteUnit(u)
 		}
-		return r.NewOwnedString(b.String())
+		return r.NewBufferString(&b)
 	}
 	var b shortstrings.Builder
 	for _, u := range units {
@@ -139,7 +205,7 @@ func (r *RealmPart) CodePointsToString(points []rune) Value {
 			r.PollAtIndex(int64(i))
 			b.WriteRune(c)
 		}
-		return r.NewOwnedString(b.String())
+		return r.NewBufferString(&b)
 	}
 	var b shortstrings.Builder
 	for _, c := range points {
@@ -264,6 +330,22 @@ func (r *RealmPart) NewASCIIStringBytes(b []byte) Value {
 		return Value{o: newText(&a.textObject)}
 	}
 	return r.NewOwnedASCIIString(wtf8.String(b))
+}
+
+// NewStringBytes returns the string value for the canonical WTF-8 bytes b.
+func (r *RealmPart) NewStringBytes(b []byte) Value {
+	switch len(b) {
+	case 0:
+		return EmptyString()
+	case 1:
+		if b[0] < 0x80 {
+			return Character(b[0])
+		}
+	}
+	if len(b) <= shortstrings.MaxBytes {
+		return r.ShortString(wtf8.String(b))
+	}
+	return r.NewOwnedString(wtf8.String(b))
 }
 
 func (r *RealmPart) shortStringBytes(b []byte) Value {
@@ -531,6 +613,10 @@ func (v Value) WriteShortString(b *strings.Builder) {
 }
 
 const (
+	// maxBuilderSlack is the largest builder capacity kept behind a short result without
+	// copying it into a right-sized string.
+	maxBuilderSlack = 64
+
 	// maxInlineDetachBytes is the byte length up to which a substring is detached unconditionally.
 	maxInlineDetachBytes = 64
 

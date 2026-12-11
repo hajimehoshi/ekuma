@@ -728,7 +728,7 @@ func joinLocaleStrings(cx *engine.ExecutionContext, o *storage.Object, n int64, 
 	if overflow {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return cx.NewString(b.String())
+	return cx.NewBufferString(&b.Buffer)
 }
 
 // joinLocaleRun writes the locale strings of elements of o from i up to end, or further when
