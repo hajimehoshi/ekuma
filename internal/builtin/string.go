@@ -893,7 +893,14 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 				return s
 			}
 			if all && !hasDollar && searchLen == 0 && len(repStr) > 0 {
-				if int64(len(repStr)) > (storage.MaxStringLength-int64(s.StringByteLength()))/int64(n+1) {
+				minRep := len(repStr)
+				if r, _ := wtf8.DecodeRune(repStr); wtf8.IsLowSurrogate(r) {
+					minRep -= 2
+				}
+				if r, _ := wtf8.DecodeLastRune(repStr); wtf8.IsHighSurrogate(r) {
+					minRep -= 2
+				}
+				if minRep > 0 && int64(minRep) > (storage.MaxStringLength-int64(s.StringByteLength()))/int64(n+1) {
 					cx.ThrowRangeError("invalid string length")
 				}
 			}
@@ -950,8 +957,9 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		end := 0
 		for _, p := range positions {
 			pacer.Step(cx)
+			replacement := cx.ToString(cx.Call(rep.Object(), storage.Undefined, search, storage.Number(float64(p)), s))
 			writeLimited(cx, &b, s.Substring(end, p))
-			writeLimited(cx, &b, cx.ToString(cx.Call(rep.Object(), storage.Undefined, search, storage.Number(float64(p)), s)))
+			writeLimited(cx, &b, replacement)
 			end = p + searchLen
 		}
 		if end < n {

@@ -587,3 +587,64 @@ func BenchmarkStringPadAndCase(b *testing.B) {
 		})
 	}
 }
+
+func TestReplaceAllEmptySurrogateMergePrecheck(t *testing.T) {
+	if testing.Short() || runtime.GOOS == "js" {
+		t.Skip("allocates strings near MaxStringLength")
+	}
+	t.Cleanup(runtime.GC)
+
+	const hi = "\xed\xa0\x80" // U+D800 (3 WTF-8 bytes)
+	const lo = "\xed\xb0\x80" // U+DC00 (3 WTF-8 bytes)
+	n := (storage.MaxStringLength - 3) / 4
+
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	cx.Run(func() {
+		cx.Set(cx.Global(), cx.KeyOfString("s"), cx.NewString(wtf8.String(strings.Repeat(hi, n))))
+		cx.Set(cx.Global(), cx.KeyOfString("rep"), cx.NewString(wtf8.String(lo)))
+	})
+	script, err := cx.ParseScript("replaceall_surrogate.js", wtf8.String(`s.replaceAll("", rep)`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := script.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("replaceAll threw: %v", err)
+	}
+	if got, want := v.StringByteLength(), 3+4*n; got != want {
+		t.Errorf("byte length = %d, want %d", got, want)
+	}
+}
+
+func TestStringReplaceAllFunctionalOrderBeforeOverflow(t *testing.T) {
+	if testing.Short() || runtime.GOOS == "js" {
+		t.Skip("allocates strings near MaxStringLength/2")
+	}
+	t.Cleanup(runtime.GC)
+
+	half := wtf8.String(strings.Repeat("a", storage.MaxStringLength/2+2))
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	cx.Run(func() {
+		cx.Set(cx.Global(), cx.KeyOfString("half"), cx.NewString(half))
+	})
+	res := evalTestScript(t, cx, "replaceall_order.js", `
+		const s = "x" + half + "x";
+		let calls = 0;
+		let errName = "";
+		try {
+			s.replaceAll("x", () => {
+				calls++;
+				if (calls === 1) return half;
+				throw new TypeError("boom");
+			});
+		} catch (e) {
+			errName = e.name;
+		}
+		calls + ":" + errName;
+	`)
+	if got, want := string(res.Str()), "2:TypeError"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
