@@ -6,6 +6,7 @@ package ekuma_test
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,6 +27,19 @@ func TestPollBudgetWatchdog(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("ParseAndCompile", func(t *testing.T) {
+		// On js/wasm, the parser caps nesting depth (400) and expression chain length (3000)
+		// to fit the browser's smaller native stack, so split the chains across statements
+		// to stay within those limits while still exercising parser and compiler polling.
+		deepClobberSrc := "let x = 1; function g() { return 1; } " + strings.Repeat("x - (", 400) + "g()" + strings.Repeat(" + 1", 20000) + strings.Repeat(")", 400) + ";"
+		binaryChainSrc := "let a = 1" + strings.Repeat(" + 1", 30000) + ";"
+		logicalChainSrc := "let o = {a:1}; let v = o" + strings.Repeat(" && o.a", 25000) + ";"
+		if runtime.GOOS == "js" {
+			clobberStmt := strings.Repeat("x - (", 200) + "g()" + strings.Repeat(" + 1", 2000) + strings.Repeat(")", 200) + ";"
+			deepClobberSrc = "let x = 1; function g() { return 1; } " + strings.Repeat(clobberStmt, 10)
+			binaryChainSrc = "let a = 1; " + strings.Repeat("a = 1"+strings.Repeat(" + 1", 2000)+";", 15)
+			logicalChainSrc = "let o = {a:1}; let v = o; " + strings.Repeat("v = o"+strings.Repeat(" && o.a", 1000)+";", 25)
+		}
+
 		cases := []struct {
 			name     string
 			src      string
@@ -35,19 +49,19 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		}{
 			{
 				name:     "deep_clobber_check_expr",
-				src:      "let x = 1; function g() { return 1; } " + strings.Repeat("x - (", 400) + "g()" + strings.Repeat(" + 1", 20000) + strings.Repeat(")", 400) + ";",
+				src:      deepClobberSrc,
 				minPolls: 2,
 				maxGap:   defaultMaxGap,
 			},
 			{
 				name:     "long_left_skewed_binary_chain",
-				src:      "let a = 1" + strings.Repeat(" + 1", 30000) + ";",
+				src:      binaryChainSrc,
 				minPolls: 2,
 				maxGap:   defaultMaxGap,
 			},
 			{
 				name:     "long_logical_and_member_chain",
-				src:      "let o = {a:1}; let v = o" + strings.Repeat(" && o.a", 25000) + ";",
+				src:      logicalChainSrc,
 				minPolls: 2,
 				maxGap:   defaultMaxGap,
 			},
