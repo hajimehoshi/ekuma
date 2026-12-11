@@ -2638,10 +2638,16 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 			room := max(int(total), cap(old)+cap(old)/4, MinElems)
 			elems = make([]Value, int(total), room)
 			CopyPolled(&r.Poller, elems, old)
+			boxInts(&r.Poller, elems[oldLen:], ints)
 		} else {
 			elems = old[:int(total)]
+			spare := spareWrite{
+				elems: old,
+			}
+			defer spare.release()
+			boxInts(&r.Poller, elems[oldLen:], ints)
+			spare.done = true
 		}
-		boxInts(&r.Poller, elems[oldLen:], ints)
 		dst.setElems(elems)
 		if reallocated {
 			dst.leaveElems(old)
@@ -2693,10 +2699,16 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 			room := max(int(total), cap(old)+cap(old)/4, MinElems)
 			elems = make([]Value, int(total), room)
 			CopyPolled(&r.Poller, elems, old)
+			boxNums(&r.Poller, elems[oldLen:], nums)
 		} else {
 			elems = old[:int(total)]
+			spare := spareWrite{
+				elems: old,
+			}
+			defer spare.release()
+			boxNums(&r.Poller, elems[oldLen:], nums)
+			spare.done = true
 		}
-		boxNums(&r.Poller, elems[oldLen:], nums)
 		dst.setElems(elems)
 		if reallocated {
 			dst.leaveElems(old)
@@ -2725,12 +2737,33 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 	}
 	dst.ensureUnpacked()
 	old := dst.elems
+	spare := spareWrite{
+		elems: old,
+	}
+	defer spare.release()
 	dst.ownTail().elems = appendPolled(&r.Poller, old, elems)
+	spare.done = true
 	if cap(dst.elems) != cap(old) {
 		dst.leaveElems(old)
 	}
 	dst.length = total
 	return true
+}
+
+// spareWrite guards a write into the storage of elems past its length.
+type spareWrite struct {
+	elems []Value
+
+	// done reports whether the write has finished.
+	done bool
+}
+
+// release zeroes the storage past the length of the elements unless the write has finished, so
+// that an interruption leaves no values there.
+func (w *spareWrite) release() {
+	if !w.done {
+		clear(w.elems[len(w.elems):cap(w.elems)])
+	}
 }
 
 // SkipHoles is quiet.Context.SkipHoles.

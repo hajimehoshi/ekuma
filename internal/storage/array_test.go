@@ -492,6 +492,55 @@ func TestJoinPackedNumbers(t *testing.T) {
 	})
 }
 
+func TestAppendElementsOfInterruptedLeavesNoSpareValues(t *testing.T) {
+	ints := make([]int32, 2*PollInterval)
+	nums := make([]float64, 2*PollInterval)
+	for i := range ints {
+		ints[i] = 1
+		nums[i] = 1.5
+	}
+	for _, tc := range []struct {
+		name string
+		src  func(r *RealmPart) *Object
+	}{
+		{
+			name: "ints",
+			src:  func(r *RealmPart) *Object { return r.newPackedIntArray(ints) },
+		},
+		{
+			name: "nums",
+			src:  func(r *RealmPart) *Object { return r.newPackedNumArray(nums) },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newTestArrayRealm()
+			dst := r.NewArray([]Value{ObjectValue(NewObject(r.shapes.object))})
+			dst.ReserveElems(len(ints))
+			src := tc.src(r)
+			cause := errors.New("cancelled")
+			r.Poller.SetInterruptCause(&cause)
+			r.Poller.SetInterrupted(true)
+			func() {
+				defer func() {
+					if _, ok := recover().(*InterruptSignal); !ok {
+						t.Fatal("AppendElementsOf was not interrupted")
+					}
+				}()
+				r.AppendElementsOf(dst, 1, src)
+			}()
+			if dst.length != 1 || len(dst.elems) != 1 {
+				t.Errorf("length = %d with %d elements, want 1 and 1", dst.length, len(dst.elems))
+			}
+			for i, v := range dst.elems[1:cap(dst.elems)] {
+				if v.o != nil || v.n != 0 {
+					t.Errorf("storage at %d past the elements holds a value", 1+i)
+					break
+				}
+			}
+		})
+	}
+}
+
 func TestArrayBuilderAppendElementsOf(t *testing.T) {
 	r := newTestArrayRealm()
 
