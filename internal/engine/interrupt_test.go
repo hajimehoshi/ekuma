@@ -609,3 +609,74 @@ func TestRegExpBacktrackStackLimitKernels(t *testing.T) {
 		t.Errorf("match-overflow-state: got %v, want true", v)
 	}
 }
+
+func TestAsyncGeneratorDrainQueueNoRecursion(t *testing.T) {
+	t.Run("interrupt", func(t *testing.T) {
+		cx := newTestContext(t)
+		cause := errors.New("stop")
+		stop := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+			cx.Interrupt(cause)
+			return storage.Undefined
+		})
+		if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
+			t.Fatal(err)
+		}
+		src := `
+			async function* ag() {}
+			const g = ag();
+			const p = Promise.resolve();
+			var count = 0;
+			Object.defineProperty(p, "constructor", {
+				get() {
+					if (++count === 5000) {
+						stop();
+					}
+					g.return(p);
+					throw 0;
+				},
+			});
+			g.return(p);
+		`
+		if _, err := runScript(cx, "drain-interrupt", src); !errors.Is(err, cause) {
+			t.Errorf("got %v, want %v", err, cause)
+		}
+		v, err := runScript(cx, "after interruption", "count")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !v.IsNumber() || v.Number() != 5000 {
+			t.Errorf("count = %v, want 5000", v)
+		}
+	})
+
+	t.Run("bounded", func(t *testing.T) {
+		cx := newTestContext(t)
+		src := `
+			async function* ag() {}
+			const g = ag();
+			const p = Promise.resolve();
+			var count = 0;
+			Object.defineProperty(p, "constructor", {
+				get() {
+					if (++count < 5000) {
+						g.return(p);
+					}
+					throw 0;
+				},
+			});
+			g.return(p).catch(() => {});
+			var done = false;
+			g.next().then(r => { done = r.done === true && r.value === undefined; });
+		`
+		if _, err := runScript(cx, "drain-bounded", src); err != nil {
+			t.Fatalf("drain-bounded: %v", err)
+		}
+		v, err := runScript(cx, "check", "count === 5000 && done")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !storage.ToBoolean(v) {
+			t.Errorf("got %v, want true", v)
+		}
+	})
+}
