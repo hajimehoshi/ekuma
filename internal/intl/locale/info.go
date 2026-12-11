@@ -106,7 +106,7 @@ func regionData(m cldr.Map, region, override string) string {
 		if v, ok := m.Lookup(override); ok {
 			return v
 		}
-		if !localetag.IsUncontainedRegion(override) {
+		if worldContains(override) {
 			v, _ := m.Lookup("001")
 			return v
 		}
@@ -116,6 +116,15 @@ func regionData(m cldr.Map, region, override string) string {
 	}
 	v, _ := m.Lookup("001")
 	return v
+}
+
+// worldContains reports whether the territory containment of CLDR has the region r, in
+// canonical case, in the world.
+func worldContains(r string) bool {
+	// The English names of regions cover the world and the placeholders.
+	names, _ := cldr.TerritoryNames.Lookup("en")
+	_, status := cldr.Field(names, r)
+	return status == cldr.FieldPresent && !localetag.IsPlaceholderRegion(r)
 }
 
 // preferredCalendar returns the calendar identifier in canonical form for the calendar c of a

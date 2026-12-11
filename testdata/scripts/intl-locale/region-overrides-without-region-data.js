@@ -24,8 +24,17 @@ assert.sameValue(antarctica.getWeekInfo().firstDay, 1);
 assertArray(antarctica.getWeekInfo().weekend, [6, 7]);
 assertArray(antarctica.getHourCycles(), ["h12"]);
 
-// No region contains the unknown region or a private use code.
-for (const rg of ["zz", "aa"]) {
+// The world contains Outlying Oceania, a macroregion without data of its own. Hour cycles come
+// from the region of the locale.
+const qoSuffix = "-u-rg-qozzzz";
+assertArray(new Intl.Locale("th-TH" + qoSuffix).getCalendars(), ["gregory"]);
+const qoWeek = new Intl.Locale("ar-SA" + qoSuffix).getWeekInfo();
+assert.sameValue(qoWeek.firstDay, 1);
+assertArray(qoWeek.weekend, [6, 7]);
+assertArray(new Intl.Locale("en-US" + qoSuffix).getHourCycles(), ["h12"]);
+
+// The world contains neither the unknown region, a private use code nor an unassigned code.
+for (const rg of ["zz", "aa", "ab", "999"]) {
 	const suffix = "-u-rg-" + rg + "zzzz";
 	assertArray(new Intl.Locale("th-TH" + suffix).getCalendars(), ["buddhist", "gregory"], rg);
 	const week = new Intl.Locale("ar-SA" + suffix).getWeekInfo();

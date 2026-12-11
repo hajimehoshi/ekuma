@@ -32,20 +32,10 @@ func (id LanguageID) HasExplicitRegion() bool {
 	return id.Region != "" && id.Region != "ZZ"
 }
 
-// IsUncontainedRegion reports whether the region subtag r, in canonical case, is the unknown
-// region or a private use code, which no region contains.
-func IsUncontainedRegion(r string) bool {
-	if len(r) != 2 {
-		return false
-	}
-	switch r[0] {
-	case 'Q':
-		return r[1] >= 'M'
-	case 'X':
-		// CLDR assigns XK to Kosovo.
-		return r != "XK"
-	}
-	return r == "AA" || r == "ZZ"
+// IsPlaceholderRegion reports whether the region subtag r, in canonical case, is the unknown
+// region or a region of a pseudo-locale, which CLDR names although they are no territory.
+func IsPlaceholderRegion(r string) bool {
+	return r == "ZZ" || r == "XA" || r == "XB"
 }
 
 // Keyword is a key of a Unicode locale extension with its value.
