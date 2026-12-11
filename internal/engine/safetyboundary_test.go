@@ -201,7 +201,7 @@ var nilPollAllowlist = map[string]string{
 	"wtf8.DisplayUTF8":                                 "bounded to maxDisplayBytes (1 KiB)",
 	"bytecode.disassembler.position":                   "debug bytecode disassembler",
 	"storage.Space.ErrorOf":                            "context-free public Go API (ScriptError.Error)",
-	"storage.StackCall.write":                          "context-free public Go API (ScriptError.Error) when RealmPart is nil",
+	"storage.StackCall.writeUnpolled":                  "context-free public Go API (ScriptError.Error)",
 	"storage.displayBigInt":                            "bounded to maxDisplayBigIntBits",
 	"storage.IsCanonicalNumericString":                 "bounded numeric property key string",
 	"quiet.isWellFormedBounded":                        "bounded to maxRegExpKernelBytes (64 KiB)",
@@ -963,7 +963,8 @@ var bigIntConstructorUsers = map[string]string{
 	"engine.ExecutionContext.NewBigInt":       "checked wrapper: calls CheckBigIntBits",
 	"engine.ExecutionContext.NewBigIntInt64":  "checked wrapper: calls CheckBigIntBits when below MaxBigInt64Bits",
 	"engine.ExecutionContext.NewBigIntUint64": "checked wrapper: calls CheckBigIntBits",
-	"engine.ExecutionContext.HostBigInt":      "checked wrapper: calls CheckBigIntBits or panics above MaxBigIntBits",
+	"engine.ExecutionContext.HostBigInt":      "checked wrapper: calls CheckBigIntBits before BigIntFromInt64 or NewBigInt",
+	"engine.HostBigIntValue":                  "checked wrapper: panics above MaxBigIntBits",
 	"engine.ExecutionContext.makeBigIntInto":  "calls CheckBigIntBits before NewBigIntFromWords or AccumulateBigInt",
 	"engine.ExecutionContext.addSubBigInts":   "calls CheckBigIntBits before NewBigInt",
 	"engine.ExecutionContext.mulBigInts":      "returns 0n or calls CheckBigIntBits before NewBigInt",
@@ -1079,10 +1080,12 @@ func TestBigIntConstructorBoundary(t *testing.T) {
 // or capped chunks.
 var boundedBulkStdlibAllowlist = map[string]string{
 	// ekuma
-	"ekuma.VM.SetImportMeta":         "host callback metadata keys",
-	"ekuma.Realm.NewSyntheticModule": "host-supplied synthetic module export names",
-	"ekuma.VM.objectOf":              "sorts Go map keys bounded by maxValueElements",
-	"ekuma.VM.enterContainer":        "bounded by maxValueDepth container nesting stack",
+	"ekuma.VM.SetImportMeta":          "host callback metadata keys",
+	"ekuma.Realm.NewSyntheticModule":  "host-supplied synthetic module export names",
+	"ekuma.VM.objectOfUnpolled":       "sorts Go map keys bounded by maxValueElements",
+	"ekuma.VM.objectOfPolled":         "sorts Go map keys bounded by maxValueElements",
+	"ekuma.VM.enterContainerUnpolled": "bounded by maxValueDepth container nesting stack",
+	"ekuma.VM.enterContainer":         "bounded by maxValueDepth container nesting stack",
 
 	// internal/storage
 	"storage.RealmPart.JoinStrings":                  "Grow capped to PollInterval (64 KiB)",
@@ -1095,6 +1098,7 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"storage.RealmPart.ConcatASCIIStrings":           "exact checked output length for ASCII string concat",
 	"storage.displayBigInt":                          "Rsh/Text bounded to 64 leading bits for display",
 	"storage.formatStack":                            "Grow bounded by call stack frame count",
+	"storage.formatStackUnpolled":                    "Grow bounded by call stack frame count",
 	"storage.Object.TakeDataProperties":              "clones object property slot slice",
 	"storage.RealmPart.CloneOrdinaryObject":          "clones ordinary object property slot slice",
 	"storage.Shape.Keys":                             "clones shape key slice",
@@ -1399,6 +1403,8 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 // recursivePollAllowlist lists non-test functions participating in recursive call cycles whose
 // recursion depth is provably bounded without calling a cancellation poller.
 var recursivePollAllowlist = map[string]string{
+	"ekuma.VM.valueOfUnpolledRec":                   "context-free ValueOf bounded by maxValueDepth and maxValueElements",
+	"ekuma.VM.objectOfUnpolled":                     "context-free ValueOf bounded by maxValueDepth and maxValueElements",
 	"numconv.NumberToRadixString":                   "recurses at most once for negative numbers (depth <= 2)",
 	"bytecode.disassemble":                          "debug bytecode disassembler",
 	"bytecode.validate":                             "internal bytecode validator bounded by function nesting depth",
@@ -1770,6 +1776,7 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"storage.Space.ShortQueryKey":                    "packed canonical WTF-8 short string bytes",
 	"storage.Value.shortStringIndex":                 "packed canonical WTF-8 short string bytes",
 	"storage.formatStack":                            "canonical WTF-8 stack frames separated by ASCII",
+	"storage.formatStackUnpolled":                    "canonical WTF-8 stack frames separated by ASCII",
 
 	// internal/quiet
 	"quiet.DateToStringKernel": "ASCII check on date formatting buffer",
@@ -1851,7 +1858,6 @@ var wtf8StringConversionAllowlist = map[string]string{
 
 	// internal/builtin/intl
 	"builtin/intl.InitStringLocale":                   "ASCII built-in method names",
-	"builtin/intl.InitTemporalToLocaleString":         "ASCII Temporal constructor names",
 	"builtin/intl.canonicalizeLocaleList":             "valid UTF-8 from wtf8.ToValidUTF8Poll",
 	"builtin/intl.collatorResolvedOptions":            "ASCII option names and valid UTF-8 resolved values",
 	"builtin/intl.createDateTimeFormat":               "valid UTF-8 from getOption (ToValidUTF8Poll)",
@@ -2350,6 +2356,369 @@ func TestOwnedStringBoundary(t *testing.T) {
 	for _, name := range slices.Sorted(maps.Keys(builderStringToNewStringAllowlist)) {
 		if !usedBuilderToNew[name] {
 			t.Errorf("%s needs no builderStringToNewStringAllowlist entry", name)
+		}
+	}
+}
+
+// TestContextFreeAPINoPoll proves via static call-graph reachability that exported ekuma
+// functions and methods without a context.Context parameter cannot synchronously poll for
+// cancellation, throw a JavaScript exception, or enter JavaScript execution.
+func TestContextFreeAPINoPoll(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+
+	pkgByPath := map[string]*checkedPackage{}
+	for i := range prog.pkgs {
+		pkgByPath[prog.pkgs[i].path] = &prog.pkgs[i]
+	}
+
+	lookupPkgFunc := func(relPkg, name string) *types.Func {
+		p := pkgByPath[modulePath+"/"+relPkg]
+		if p == nil {
+			t.Fatalf("package %s not found", relPkg)
+		}
+		fn, ok := p.pkg.Scope().Lookup(name).(*types.Func)
+		if !ok {
+			t.Fatalf("%s.%s not found", relPkg, name)
+		}
+		return fn.Origin()
+	}
+
+	forbiddenNames := []string{
+		"Poller.Poll",
+		"Poller.PollAtIndex",
+		"Poller.Raise",
+		"Poller.ResumeInterruption",
+		"agent.Poll",
+		"agent.PollAt",
+		"agent.PollStep",
+		"agent.ResumeInterruption",
+		"Pacer.Step",
+		"Pacer.Steps",
+		"agent.Throw",
+		"ExecutionContext.runFrame",
+		"ExecutionContext.callNative",
+		"ExecutionContext.invokeNative",
+		"agent.exec",
+		"agent.execFast",
+		"agent.InitLazyObject",
+	}
+	forbidden := map[*types.Func]string{}
+	for _, name := range forbiddenNames {
+		for _, obj := range prog.function(t, name) {
+			if fn, ok := used(obj).(*types.Func); ok {
+				forbidden[fn] = name
+			}
+		}
+	}
+
+	storedCallbackSinkNames := []string{
+		"agent.SetClock",
+		"agent.SetHostUnhandledRejection",
+		"agent.SetHostLoadImportedModule",
+		"agent.SetHostGetImportMetaProperties",
+		"ExecutionContext.SetJSONParser",
+	}
+	storedCallbackSinks := map[*types.Func]string{}
+	for _, name := range storedCallbackSinkNames {
+		for _, obj := range prog.function(t, name) {
+			if fn, ok := used(obj).(*types.Func); ok {
+				storedCallbackSinks[fn] = name
+			}
+		}
+	}
+
+	isContextParam := func(typ types.Type) bool {
+		named, ok := types.Unalias(typ).(*types.Named)
+		return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "context" && named.Obj().Name() == "Context"
+	}
+
+	type funcNode struct {
+		obj   *types.Func
+		owner string
+		calls []*types.Func
+		seen  map[*types.Func]bool
+	}
+	nodes := map[*types.Func]*funcNode{}
+	addEdge := func(from *funcNode, to *types.Func) {
+		if to == nil || from.seen[to] {
+			return
+		}
+		from.seen[to] = true
+		from.calls = append(from.calls, to)
+	}
+
+	var concreteTypes []types.Type
+	var roots []*types.Func
+
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !strings.HasPrefix(p.path, modulePath) {
+			continue
+		}
+		for _, file := range p.files {
+			filename := p.fset.Position(file.Pos()).Filename
+			if p.isValidationFile(file) || strings.HasSuffix(filename, "_test.go") {
+				continue
+			}
+			for _, decl := range file.Decls {
+				switch d := decl.(type) {
+				case *ast.GenDecl:
+					for _, spec := range d.Specs {
+						ts, ok := spec.(*ast.TypeSpec)
+						if !ok {
+							continue
+						}
+						tn, ok := p.info.Defs[ts.Name].(*types.TypeName)
+						if !ok {
+							continue
+						}
+						if _, isIface := tn.Type().Underlying().(*types.Interface); !isIface {
+							concreteTypes = append(concreteTypes, tn.Type())
+						}
+					}
+				case *ast.FuncDecl:
+					if d.Body == nil {
+						continue
+					}
+					fobj, ok := p.info.Defs[d.Name].(*types.Func)
+					if !ok {
+						continue
+					}
+					fobj = fobj.Origin()
+					owner := shortOwner(p, d)
+					nodes[fobj] = &funcNode{
+						obj:   fobj,
+						owner: owner,
+						seen:  map[*types.Func]bool{},
+					}
+					if p.path == modulePath && ast.IsExported(d.Name.Name) {
+						sig := fobj.Signature()
+						exportedRoot := true
+						if recv := sig.Recv(); recv != nil {
+							if nt := namedType(recv.Type()); nt == nil || !ast.IsExported(nt.Obj().Name()) {
+								exportedRoot = false
+							}
+						}
+						if exportedRoot {
+							hasCtx := false
+							for v := range sig.Params().Variables() {
+								if isContextParam(v.Type()) {
+									hasCtx = true
+									break
+								}
+							}
+							if !hasCtx {
+								roots = append(roots, fobj)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if len(roots) < 50 {
+		t.Fatalf("discovered only %d context-free ekuma roots, want >= 50", len(roots))
+	}
+
+	ifaceImplCache := map[*types.Func][]*types.Func{}
+	ifaceImpls := func(m *types.Func) []*types.Func {
+		if impls, ok := ifaceImplCache[m]; ok {
+			return impls
+		}
+		recv := m.Signature().Recv()
+		if recv == nil {
+			ifaceImplCache[m] = nil
+			return nil
+		}
+		iface, ok := recv.Type().Underlying().(*types.Interface)
+		if !ok {
+			ifaceImplCache[m] = nil
+			return nil
+		}
+		var impls []*types.Func
+		seenImpl := map[*types.Func]bool{}
+		addCandidate := func(t types.Type) {
+			if !types.Implements(t, iface) {
+				return
+			}
+			obj, _, _ := types.LookupFieldOrMethod(t, false, m.Pkg(), m.Name())
+			fn, ok := used(obj).(*types.Func)
+			if !ok || nodes[fn] == nil || seenImpl[fn] {
+				return
+			}
+			seenImpl[fn] = true
+			impls = append(impls, fn)
+		}
+		for _, ct := range concreteTypes {
+			addCandidate(ct)
+			addCandidate(types.NewPointer(ct))
+		}
+		ifaceImplCache[m] = impls
+		return impls
+	}
+
+	calleeIdent := func(expr ast.Expr) *ast.Ident {
+		switch fun := ast.Unparen(expr).(type) {
+		case *ast.Ident:
+			return fun
+		case *ast.SelectorExpr:
+			return fun.Sel
+		case *ast.IndexExpr:
+			switch x := ast.Unparen(fun.X).(type) {
+			case *ast.Ident:
+				return x
+			case *ast.SelectorExpr:
+				return x.Sel
+			}
+		case *ast.IndexListExpr:
+			switch x := ast.Unparen(fun.X).(type) {
+			case *ast.Ident:
+				return x
+			case *ast.SelectorExpr:
+				return x.Sel
+			}
+		}
+		return nil
+	}
+
+	usedStoredSinks := map[string]bool{}
+
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !strings.HasPrefix(p.path, modulePath) {
+			continue
+		}
+		for _, file := range p.files {
+			filename := p.fset.Position(file.Pos()).Filename
+			if p.isValidationFile(file) || strings.HasSuffix(filename, "_test.go") {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				fobj, ok := p.info.Defs[fn.Name].(*types.Func)
+				if !ok {
+					continue
+				}
+				nd := nodes[fobj.Origin()]
+				if nd == nil {
+					continue
+				}
+				var walk func(node ast.Node)
+				walk = func(node ast.Node) {
+					ast.Inspect(node, func(n ast.Node) bool {
+						switch n := n.(type) {
+						case *ast.CallExpr:
+							if id := calleeIdent(n.Fun); id != nil {
+								if callee, ok := used(p.info.Uses[id]).(*types.Func); ok {
+									if sinkName := storedCallbackSinks[callee]; sinkName != "" {
+										usedStoredSinks[sinkName] = true
+										addEdge(nd, callee)
+										// Inspect the receiver/callee expression but skip stored callback arguments.
+										walk(n.Fun)
+										return false
+									}
+								}
+							}
+						case *ast.Ident:
+							if target, ok := used(p.info.Uses[n]).(*types.Func); ok {
+								if nodes[target] != nil || forbidden[target] != "" {
+									addEdge(nd, target)
+								}
+								if recv := target.Signature().Recv(); recv != nil {
+									if _, isIface := recv.Type().Underlying().(*types.Interface); isIface {
+										for _, impl := range ifaceImpls(target) {
+											addEdge(nd, impl)
+										}
+									}
+								}
+							}
+						}
+						return true
+					})
+				}
+				walk(fn.Body)
+			}
+		}
+	}
+
+	for _, name := range storedCallbackSinkNames {
+		if !usedStoredSinks[name] {
+			t.Errorf("%s needs no storedCallbackSinks entry", name)
+		}
+	}
+
+	// Wire lazy built-in initialization hooks explicitly from ExecutionContext.initBuiltinFamily.
+	lazyInitTargets := []*types.Func{
+		lookupPkgFunc("internal/builtin", "Install"),
+		lookupPkgFunc("internal/builtin", "initFamily"),
+		lookupPkgFunc("internal/builtin/intl", "InstallNamespace"),
+		lookupPkgFunc("internal/builtin/intl", "InitStringLocale"),
+		lookupPkgFunc("internal/builtin/intl", "InitTemporalToLocaleString"),
+	}
+	for _, obj := range prog.function(t, "ExecutionContext.initBuiltinFamily") {
+		if fn, ok := used(obj).(*types.Func); ok {
+			nd := nodes[fn]
+			if nd == nil {
+				t.Fatalf("node missing for ExecutionContext.initBuiltinFamily")
+			}
+			for _, target := range lazyInitTargets {
+				addEdge(nd, target)
+			}
+		}
+	}
+
+	nameOf := func(f *types.Func) string {
+		if nd := nodes[f]; nd != nil {
+			return nd.owner
+		}
+		if name := forbidden[f]; name != "" {
+			return name
+		}
+		return f.FullName()
+	}
+
+	slices.SortFunc(roots, func(a, b *types.Func) int {
+		return strings.Compare(nameOf(a), nameOf(b))
+	})
+
+	for _, root := range roots {
+		parent := map[*types.Func]*types.Func{root: nil}
+		queue := []*types.Func{root}
+		var hit *types.Func
+		for len(queue) > 0 && hit == nil {
+			cur := queue[0]
+			queue = queue[1:]
+			if forbidden[cur] != "" {
+				hit = cur
+				break
+			}
+			nd := nodes[cur]
+			if nd == nil {
+				continue
+			}
+			for _, next := range nd.calls {
+				if _, seen := parent[next]; seen {
+					continue
+				}
+				parent[next] = cur
+				if forbidden[next] != "" {
+					hit = next
+					break
+				}
+				queue = append(queue, next)
+			}
+		}
+		if hit != nil {
+			var chain []string
+			for cur := hit; cur != nil; cur = parent[cur] {
+				chain = append(chain, nameOf(cur))
+			}
+			slices.Reverse(chain)
+			t.Errorf("context-free API %s reaches forbidden %s: %s", nameOf(root), forbidden[hit], strings.Join(chain, " > "))
 		}
 	}
 }

@@ -329,20 +329,20 @@ type localeCaseState struct {
 var nativeStringLocaleCompare = engine.RegisterNative(stringLocaleCompare)
 
 // InitStringLocale installs the ECMA-402 String.prototype locale methods on proto.
-func InitStringLocale(cx *engine.ExecutionContext, proto *storage.Object) {
+func InitStringLocale(cx *engine.ExecutionContext, proto, baseUpper, baseLower *storage.Object) {
 	f := cx.NewNativeWithState("localeCompare", 1, nativeStringLocaleCompare, &localeCompareState{})
 	cx.Define(proto, cx.Intern("localeCompare"), storage.ObjectValue(f), storage.FlagsHidden)
-	define := func(name string, fn storage.Native) {
+	define := func(name string, fn storage.Native, base *storage.Object) {
 		key := cx.Intern(wtf8.String(name))
 		// The state holds the base method and a one-entry case-language cache.
 		st := &localeCaseState{
-			base: cx.Get(proto, storage.NamedKey(key)).Object(),
+			base: base,
 		}
 		wrapped := cx.NewNativeWithState(wtf8.String(name), 0, fn, st)
 		cx.Define(proto, key, storage.ObjectValue(wrapped), storage.FlagsHidden)
 	}
-	define("toLocaleUpperCase", nativeStringToLocaleUpperCase)
-	define("toLocaleLowerCase", nativeStringToLocaleLowerCase)
+	define("toLocaleUpperCase", nativeStringToLocaleUpperCase, baseUpper)
+	define("toLocaleLowerCase", nativeStringToLocaleLowerCase, baseLower)
 }
 
 func stringLocaleCompare(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

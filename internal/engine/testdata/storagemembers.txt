@@ -118,6 +118,7 @@ RealmPart.NewImmutableArrayBufferFromBytes
 RealmPart.NewLiteralMatchResult
 RealmPart.NewObject
 RealmPart.NewObjectFromProperties
+RealmPart.NewObjectFromPropertiesUnpolled
 RealmPart.NewSharedArrayBufferObject
 RealmPart.NewOwnedString
 RealmPart.NewString
@@ -140,6 +141,7 @@ Space.KeyForSymbol
 Space.NewSymbol
 Space.OwnsValue
 Space.RegisteredSymbol
+Space.SetProto
 Space.StartBuiltins
 Space.WeakRefDeref
 Space.WellKnownSymbol

@@ -171,6 +171,11 @@ type promiseObject struct {
 	state promiseData
 }
 
+// NewIntrinsicPromiseCapability returns the capability of a new promise of %Promise%.
+func (cx *ExecutionContext) NewIntrinsicPromiseCapability() *PromiseCapability {
+	return cx.newIntrinsicCapability()
+}
+
 // newIntrinsicCapability returns the capability of a new promise of %Promise%,
 // as NewPromiseCapability(%Promise%) does.
 func (cx *ExecutionContext) newIntrinsicCapability() *PromiseCapability {

@@ -14,7 +14,7 @@ import (
 // prototype object is proto, such as GeneratorFunction. It is not a global.
 func functionKindConstructor(cx *engine.ExecutionContext, name wtf8.String, f storage.Native, proto *storage.Object) {
 	c := cx.NewNativeConstructor(name, 1, f)
-	cx.SetPrototypeOf(c, cx.Intrinsic(storage.IntrinsicFunction))
+	cx.SetProto(c, cx.Intrinsic(storage.IntrinsicFunction))
 	cx.Define(c, cx.Key(storage.KeyPrototype), storage.ObjectValue(proto), 0)
 	cx.Define(proto, cx.Key(storage.KeyConstructor), storage.ObjectValue(c), storage.FlagConfigurable)
 	cx.Define(proto, cx.WellKnownSymbol(storage.SymbolToStringTag), cx.SharedString(name), storage.FlagConfigurable)

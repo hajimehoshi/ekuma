@@ -83,16 +83,24 @@ func IsError(v Value) bool {
 // ErrorStack returns the stack trace that agent.RecordStack recorded for the error object v.
 // It reports false when v has no [[ErrorData]] internal slot or no recorded stack trace.
 func ErrorStack(v Value) (wtf8.String, bool) {
-	return errorStack(v, nil)
+	if !IsError(v) {
+		return "", false
+	}
+	d, ok := v.o.ExtState().(*ErrorData)
+	if !ok {
+		return "", false
+	}
+	if d.pending {
+		d.stack = formatStackUnpolled(d.name, d.msg, d.calls)
+		d.pending = false
+		d.name, d.msg, d.calls = "", "", nil
+	}
+	return d.stack, true
 }
 
 // ErrorStack returns the stack trace that agent.RecordStack recorded for the error object v,
 // polling r during long source position scans.
 func (r *RealmPart) ErrorStack(v Value) (wtf8.String, bool) {
-	return errorStack(v, r)
-}
-
-func errorStack(v Value, r *RealmPart) (wtf8.String, bool) {
 	if !IsError(v) {
 		return "", false
 	}
@@ -139,7 +147,7 @@ type StackCall struct {
 const stackFramePrefix = "\n    at "
 
 // formatStack returns a stack trace starting with the WTF-8 name and UTF-8 message,
-// followed by one line per call.
+// followed by one line per call, polling r during long conversions and source scans.
 func formatStack(name wtf8.String, msg string, calls []StackCall, r *RealmPart) wtf8.String {
 	// ASCII punctuation separates the WTF-8 fields, so surrogate pairs cannot span writes.
 	var b strings.Builder
@@ -147,11 +155,7 @@ func formatStack(name wtf8.String, msg string, calls []StackCall, r *RealmPart) 
 	b.WriteString(string(name))
 	if msg != "" {
 		b.WriteString(": ")
-		if r != nil {
-			b.WriteString(string(wtf8.FromValidUTF8Poll(msg, r.Poll)))
-		} else {
-			b.WriteString(string(wtf8.FromValidUTF8(msg)))
-		}
+		b.WriteString(string(wtf8.FromValidUTF8Poll(msg, r.Poll)))
 	}
 	for i := range calls {
 		calls[i].write(&b, r)
@@ -159,11 +163,27 @@ func formatStack(name wtf8.String, msg string, calls []StackCall, r *RealmPart) 
 	return Clip(wtf8.String(b.String()), MaxStringLength, "")
 }
 
+// formatStackUnpolled is formatStack without polling for context-free error formatting.
+func formatStackUnpolled(name wtf8.String, msg string, calls []StackCall) wtf8.String {
+	var b strings.Builder
+	b.Grow(len(calls) * len(stackFramePrefix))
+	b.WriteString(string(name))
+	if msg != "" {
+		b.WriteString(": ")
+		b.WriteString(string(wtf8.FromValidUTF8(msg)))
+	}
+	for i := range calls {
+		calls[i].writeUnpolled(&b)
+	}
+	return Clip(wtf8.String(b.String()), MaxStringLength, "")
+}
+
 // maxFrameName is the length in bytes up to which a stack trace shows a name.
 const maxFrameName = 1 << 10
 
-// write writes the line of the stack trace for c to b.
-func (c *StackCall) write(b *strings.Builder, r *RealmPart) {
+// writeHeader writes the frame prefix and function name to b. It returns whether a file
+// location follows and whether it must be closed with ')'.
+func (c *StackCall) writeHeader(b *strings.Builder) (more, parens bool) {
 	b.WriteString(stackFramePrefix)
 	name := Clip(c.Name, maxFrameName, "...")
 	switch {
@@ -178,18 +198,18 @@ func (c *StackCall) write(b *strings.Builder, r *RealmPart) {
 	if name != "" {
 		b.WriteString(string(name))
 		if c.Fp != nil && c.Fp.File == "" {
-			return
+			return false, false
 		}
 		b.WriteString(" (")
+		return true, true
 	}
-	if fp := c.Fp; fp != nil && fp.File != "" {
-		b.WriteString(string(wtf8.FromValidUTF8(fp.File)))
-		var line, column int
-		if r != nil {
-			line, column = fp.PositionPoll(max(c.Pc-1, 0), r.Poll)
-		} else {
-			line, column = fp.PositionPoll(max(c.Pc-1, 0), nil)
-		}
+	return true, false
+}
+
+// writeLocation finishes writing a stack frame line using the computed source position.
+func writeLocation(b *strings.Builder, file string, line, column int, parens bool) {
+	if file != "" {
+		b.WriteString(string(wtf8.FromValidUTF8(file)))
 		if line > 0 {
 			b.WriteByte(':')
 			b.WriteString(strconv.Itoa(line))
@@ -199,7 +219,35 @@ func (c *StackCall) write(b *strings.Builder, r *RealmPart) {
 	} else {
 		b.WriteString("<anonymous>")
 	}
-	if name != "" {
+	if parens {
 		b.WriteByte(')')
 	}
+}
+
+// write writes the line of the stack trace for c to b, polling r during source position scans.
+func (c *StackCall) write(b *strings.Builder, r *RealmPart) {
+	more, parens := c.writeHeader(b)
+	if !more {
+		return
+	}
+	if fp := c.Fp; fp != nil && fp.File != "" {
+		line, column := fp.PositionPoll(max(c.Pc-1, 0), r.Poll)
+		writeLocation(b, fp.File, line, column, parens)
+		return
+	}
+	writeLocation(b, "", 0, 0, parens)
+}
+
+// writeUnpolled writes the line of the stack trace for c to b without polling.
+func (c *StackCall) writeUnpolled(b *strings.Builder) {
+	more, parens := c.writeHeader(b)
+	if !more {
+		return
+	}
+	if fp := c.Fp; fp != nil && fp.File != "" {
+		line, column := fp.PositionPoll(max(c.Pc-1, 0), nil)
+		writeLocation(b, fp.File, line, column, parens)
+		return
+	}
+	writeLocation(b, "", 0, 0, parens)
 }

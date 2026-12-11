@@ -740,7 +740,13 @@ func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
 // unless o is an ordinary object that has no elements and no sparse storage, is not a global
 // object, and has at most [PollInterval] properties.
 func (o *Object) SealOrFreezePlain(frozen bool) bool {
-	if o.kind != KindObject || o.class != ClassObject || o.flags&(ObjExotic|ObjSparse) != 0 || len(o.elems) != 0 || o.pinned&PinnedGlobalSlots != 0 {
+	if o.kind == KindFunction && o.class == ClassFunction && o.flags&ObjExotic != 0 && o.fn != nil && o.fn.code == nil && !o.IsLazyPrototype() {
+		o.shape.realm.Materialize(o)
+	}
+	if (o.kind != KindObject || o.class != ClassObject) && (o.kind != KindFunction || o.class != ClassFunction) {
+		return false
+	}
+	if o.flags&(ObjExotic|ObjSparse) != 0 || len(o.elems) != 0 || o.pinned&PinnedGlobalSlots != 0 {
 		return false
 	}
 	s := o.shape

@@ -869,25 +869,50 @@ func (cx *ExecutionContext) templateObject(t *storage.TemplateSite) *storage.Obj
 	return o
 }
 
+// HostStringValue returns the Go string s, which is taken to be UTF-8, as a value.
+// It panics when the encoded string exceeds [storage.MaxStringLength] bytes.
+func (cx *ExecutionContext) HostStringValue(s string) storage.Value {
+	return cx.NewString(hostWTF8Panic(s))
+}
+
+// HostPropKeyValue returns the property key for the Go string s, which is taken to be UTF-8.
+// It panics when the encoded string exceeds [storage.MaxStringLength] bytes.
+func (cx *ExecutionContext) HostPropKeyValue(s string) storage.PropKey {
+	return cx.KeyOfString(hostWTF8Panic(s))
+}
+
+func hostWTF8Panic(s string) wtf8.String {
+	if len(s) > storage.MaxStringLength {
+		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(s), storage.MaxStringLength))
+	}
+	w := wtf8.FromValidUTF8(s)
+	if len(w) > storage.MaxStringLength {
+		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(w), storage.MaxStringLength))
+	}
+	return w
+}
+
 // StringFromGo returns the Go string s, which is taken to be UTF-8, as a value.
 // It panics when the encoded string exceeds [storage.MaxStringLength] bytes.
 func (cx *ExecutionContext) StringFromGo(s string) storage.Value {
 	return cx.HostString(s, false)
 }
 
-// HostStringUnpolled is like [ExecutionContext.HostString], but does not poll for interruptions.
-func (cx *ExecutionContext) HostStringUnpolled(s string, throwOnOverflow bool) storage.Value {
-	return cx.hostString(s, throwOnOverflow, false)
-}
-
 // HostString returns the Go string s, which is taken to be UTF-8, as a value. When
 // throwOnOverflow is true, a string whose encoded form exceeds [storage.MaxStringLength] bytes
 // throws a RangeError; otherwise it panics.
 func (cx *ExecutionContext) HostString(s string, throwOnOverflow bool) storage.Value {
-	return cx.hostString(s, throwOnOverflow, cx.entered > 0)
+	return cx.NewString(cx.hostWTF8(s, throwOnOverflow))
 }
 
-func (cx *ExecutionContext) hostString(s string, throwOnOverflow, poll bool) storage.Value {
+// HostPropKey returns the property key for the Go string s, which is taken to be UTF-8.
+// When throwOnOverflow is true, a string whose encoded form exceeds [storage.MaxStringLength]
+// bytes throws a RangeError; otherwise it panics.
+func (cx *ExecutionContext) HostPropKey(s string, throwOnOverflow bool) storage.PropKey {
+	return cx.KeyOfString(cx.hostWTF8(s, throwOnOverflow))
+}
+
+func (cx *ExecutionContext) hostWTF8(s string, throwOnOverflow bool) wtf8.String {
 	if len(s) > storage.MaxStringLength {
 		if throwOnOverflow {
 			cx.ThrowRangeError("invalid string length")
@@ -895,7 +920,7 @@ func (cx *ExecutionContext) hostString(s string, throwOnOverflow, poll bool) sto
 		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(s), storage.MaxStringLength))
 	}
 	var w wtf8.String
-	if poll {
+	if cx.entered > 0 {
 		w = wtf8.FromValidUTF8Poll(s, cx.Poll)
 	} else {
 		w = wtf8.FromValidUTF8(s)
@@ -906,7 +931,7 @@ func (cx *ExecutionContext) hostString(s string, throwOnOverflow, poll bool) sto
 		}
 		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(w), storage.MaxStringLength))
 	}
-	return cx.NewString(w)
+	return w
 }
 
 // iterReturn calls the return method of the iterator it without arguments, as

@@ -60,14 +60,24 @@ func (cx *ExecutionContext) NewBigIntUint64(u uint64) storage.Value {
 	return storage.NewBigInt(new(big.Int).SetUint64(u))
 }
 
+// HostBigIntValue copies x into a BigInt value, panicking when its magnitude exceeds MaxBigIntBits.
+func HostBigIntValue(x *big.Int) storage.Value {
+	if x.BitLen() > MaxBigIntBits {
+		panic(fmt.Sprintf("ekuma: ValueOf: BigInt of %d bits, more than %d", x.BitLen(), MaxBigIntBits))
+	}
+	if x.IsInt64() {
+		return storage.BigIntFromInt64(x.Int64())
+	}
+	return storage.NewBigInt(new(big.Int).Set(x))
+}
+
 // HostBigInt copies x into a BigInt value. When throwOnOverflow is true, a value exceeding
 // MaxBigIntResultBits throws a RangeError. Otherwise, a value exceeding MaxBigIntBits panics.
 func (cx *ExecutionContext) HostBigInt(x *big.Int, throwOnOverflow bool) storage.Value {
-	if throwOnOverflow {
-		cx.CheckBigIntBits(int64(x.BitLen()))
-	} else if x.BitLen() > MaxBigIntBits {
-		panic(fmt.Sprintf("ekuma: ValueOf: BigInt of %d bits, more than %d", x.BitLen(), MaxBigIntBits))
+	if !throwOnOverflow {
+		return HostBigIntValue(x)
 	}
+	cx.CheckBigIntBits(int64(x.BitLen()))
 	if x.IsInt64() {
 		return storage.BigIntFromInt64(x.Int64())
 	}

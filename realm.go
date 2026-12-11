@@ -72,7 +72,7 @@ func (r *Realm) Global() Value {
 // ValueOf is like [VM.ValueOf], but the objects that it creates belong to r.
 func (r *Realm) ValueOf(x any) Value {
 	cx := r.context()
-	return fromEngineIn(cx, r.vm.valueOfWith(cx, x, false, false))
+	return fromEngineIn(cx, r.vm.valueOfUnpolled(cx, x))
 }
 
 // FuncOf is like [VM.FuncOf], but the function belongs to and runs in r.
@@ -96,7 +96,7 @@ func (r *Realm) NewArrayBuffer(b []byte) Value {
 // NewPromise returns a new pending promise of r and the resolver that settles it.
 func (r *Realm) NewPromise() (Value, *PromiseResolver) {
 	cx := r.context()
-	c := cx.NewPromiseCapability(storage.ObjectValue(cx.Intrinsic(storage.IntrinsicPromise)))
+	c := cx.NewIntrinsicPromiseCapability()
 	return fromEngine(c.Promise()), &PromiseResolver{
 		realm: r,
 		c:     c,

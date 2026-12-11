@@ -916,7 +916,7 @@ func initTypedArrays(cx *engine.ExecutionContext) {
 		cx.SetIntrinsic(engine.TypedArrayPrototypeIntrinsic(typ), p)
 		c := cx.NewNativeConstructor(wtf8.String(name), 3, typedArrayConstructors[typ])
 		cx.SetIntrinsic(engine.TypedArrayConstructorIntrinsic(typ), c)
-		cx.SetPrototypeOf(c, ctor)
+		cx.SetProto(c, ctor)
 		cx.DefineConstructorPrototype(c, engine.TypedArrayPrototypeIntrinsic(typ))
 		cx.Define(p, cx.Key(storage.KeyConstructor), storage.ObjectValue(c), storage.FlagsHidden)
 		cx.FillBinaryGlobal(wtf8.String(name), c)

@@ -3108,3 +3108,53 @@ func (r *RealmPart) NewObjectFromProperties(keys []PropKey, vals []Value) *Objec
 	}
 	return o
 }
+
+// NewObjectFromPropertiesUnpolled is [RealmPart.NewObjectFromProperties] without polling for
+// interruptions.
+func (r *RealmPart) NewObjectFromPropertiesUnpolled(keys []PropKey, vals []Value) *Object {
+	o, slots := NewObjectWithStorage(len(vals))
+	o.kind = KindObject
+	o.shape = r.shapes.object
+	o.InitSlots(slots[:0])
+	for i, k := range keys {
+		v := vals[i]
+		if k.key == nil {
+			if o.flags&ObjSparse != 0 {
+				if key := r.IndexKey(k.idx); key != nil {
+					if _, ok := o.shape.Lookup(key); ok {
+						r.Define(o, key, v, FlagsData)
+						continue
+					}
+				}
+			}
+			if uint(k.idx) < uint(len(o.elems)) {
+				o.elems[k.idx] = v
+				continue
+			}
+			if growElems(o.elems, k.idx) {
+				elems := o.elems
+				for uint32(len(elems)) < k.idx {
+					elems = append(elems, Hole)
+				}
+				elems = append(elems, v)
+				o.setElems(elems)
+				continue
+			}
+			o.flags |= ObjSparse
+			r.Define(o, r.IndexName(k.idx), v, FlagsData)
+			continue
+		}
+		if s := o.shape; !s.private {
+			if t := s.transitions.Get(ShapeKey{
+				key:   k.key,
+				flags: FlagsData,
+			}); t != nil {
+				o.shape = t
+				o.AppendSlot(v)
+				continue
+			}
+		}
+		r.Define(o, k.key, v, FlagsData)
+	}
+	return o
+}

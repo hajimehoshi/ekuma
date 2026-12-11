@@ -133,7 +133,7 @@ type IntlHooks struct {
 	DateToLocaleString     storage.Native
 	DateToLocaleDateString storage.Native
 	DateToLocaleTimeString storage.Native
-	InitStringLocale       func(*engine.ExecutionContext, *storage.Object)
+	InitStringLocale       func(*engine.ExecutionContext, *storage.Object, *storage.Object, *storage.Object)
 	InitTemporalLocale     func(*engine.ExecutionContext, *storage.Object)
 }
 
@@ -159,7 +159,9 @@ var nativeThrowRestrictedProperty = engine.RegisterNative(throwRestrictedPropert
 
 func initThrowTypeError(cx *engine.ExecutionContext) {
 	throwTypeError := cx.NewNative("", 0, nativeThrowRestrictedProperty)
-	setIntegrity(cx, throwTypeError, true)
+	if !cx.Quiet().SealOrFreezePlain(throwTypeError, true) {
+		panic("builtin: cannot freeze %ThrowTypeError%")
+	}
 	cx.SetIntrinsic(storage.IntrinsicThrowTypeError, throwTypeError)
 }
 
@@ -1033,7 +1035,7 @@ func initError(cx *engine.ExecutionContext) {
 		if kind == engine.ErrorKindError {
 			base = ctor
 		} else {
-			cx.SetPrototypeOf(ctor, base)
+			cx.SetProto(ctor, base)
 		}
 	}
 	method(cx, base, "isError", 1, nativeErrorIsError)
