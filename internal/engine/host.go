@@ -12,7 +12,7 @@ import (
 )
 
 // FunctionSourceText returns the result of Function.prototype.toString for the callable object f.
-func FunctionSourceText(f *storage.Object) wtf8.String {
+func FunctionSourceText(cx *ExecutionContext, f *storage.Object) wtf8.String {
 	fn := f.Fn()
 	if code := fn.Code(); code != nil && code.Source != "" {
 		return code.Source
@@ -28,7 +28,7 @@ func FunctionSourceText(f *storage.Object) wtf8.String {
 	} else if rest, ok := strings.CutPrefix(n, "set "); ok {
 		n = rest
 	}
-	if !parser.IsPropertyName(wtf8.String(n)) {
+	if !parser.IsPropertyNamePoll(wtf8.String(n), cx.Poll) {
 		name = ""
 	}
 	return "function " + name + "() { [native code] }"
@@ -85,7 +85,7 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 		return storage.Undefined
 	}
 	if o.Fn() != nil {
-		src := cx.NewString(FunctionSourceText(o))
+		src := cx.NewString(FunctionSourceText(cx, o))
 		if n := src.StringLength(); n > 128 {
 			return cx.NewString(src.Substring(0, 111) + "...<omitted>..." + src.Substring(n-2, n))
 		}

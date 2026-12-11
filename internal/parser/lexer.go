@@ -80,10 +80,23 @@ func isIDPartRune(r rune) bool {
 
 // IsIdentifierName reports whether s is an IdentifierName without escapes.
 func IsIdentifierName(s string) bool {
+	return isIdentifierName(s, nil)
+}
+
+func isIdentifierName(s string, opts *Options) bool {
 	if s == "" {
 		return false
 	}
+	var poll func()
+	if opts != nil {
+		poll = opts.Poll
+	}
+	nextPoll := 1 << 16
 	for i, r := range s {
+		if poll != nil && i >= nextPoll {
+			poll()
+			nextPoll = i + (1 << 16)
+		}
 		if i == 0 && !isIDStartRune(r) || i > 0 && !isIDPartRune(r) {
 			return false
 		}

@@ -4,6 +4,7 @@
 package ekuma
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -428,10 +429,22 @@ func (vm *VM) objectOfPolled(cx *engine.ExecutionContext, x any, throwRangeError
 			}, throwRangeError))
 		}
 		keys := make([]string, 0, len(x))
+		var idx int64
 		for k := range x {
+			cx.PollAt(idx)
+			idx++
 			keys = append(keys, k)
 		}
-		slices.Sort(keys)
+		if len(keys) >= storage.PollInterval {
+			var cmpCount int64
+			slices.SortFunc(keys, func(a, b string) int {
+				cx.PollAt(cmpCount)
+				cmpCount++
+				return cmp.Compare(a, b)
+			})
+		} else {
+			slices.Sort(keys)
+		}
 		propKeys := make([]storage.PropKey, len(keys))
 		propVals := make([]storage.Value, len(keys))
 		for i, k := range keys {
@@ -563,6 +576,7 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 		}
 		return Undefined, cause
 	}
+	vm.e.EnterPoll()
 	prevCtx := vm.ctx
 	vm.ctx = ctx
 	var stop func() bool
@@ -573,6 +587,7 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 		})
 	}
 	defer func() {
+		vm.e.LeavePoll()
 		vm.ctx = prevCtx
 		if stop != nil && !stop() {
 			vm.interrupts.release(vm.e, &req)

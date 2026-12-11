@@ -792,6 +792,19 @@ type chunksHelper struct {
 	buf          []storage.Value
 }
 
+func copyValuesPolled(cx *engine.ExecutionContext, dst, src []storage.Value) {
+	n := min(len(dst), len(src))
+	if n >= storage.PollInterval {
+		cx.Poll()
+	}
+	for i := 0; i < n; i += storage.PollChunk {
+		if i > 0 {
+			cx.Poll()
+		}
+		copy(dst[i:n], src[i:min(i+storage.PollChunk, n)])
+	}
+}
+
 func (h *chunksHelper) step(cx *engine.ExecutionContext) (storage.Value, bool) {
 	if h.src.it.IsUndefined() {
 		return storage.Undefined, false
@@ -824,7 +837,9 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (storage.Value, bool) {
 			continue
 		}
 		if uint32(len(h.buf)) == h.size {
-			copy(h.buf, h.buf[1:])
+			if len(h.buf) > 1 {
+				copyValuesPolled(cx, h.buf, h.buf[1:])
+			}
 			h.buf[len(h.buf)-1] = v
 		} else {
 			var appended bool
@@ -837,7 +852,9 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (storage.Value, bool) {
 			}
 		}
 		if uint32(len(h.buf)) == h.size {
-			return cx.NewArrayOf(append([]storage.Value(nil), h.buf...)), true
+			clone := make([]storage.Value, len(h.buf))
+			copyValuesPolled(cx, clone, h.buf)
+			return cx.NewArrayOf(clone), true
 		}
 	}
 }

@@ -958,7 +958,7 @@ func functionToString(cx *engine.ExecutionContext, this storage.Value, args []st
 	if !this.IsCallable() {
 		cx.ThrowTypeError("Function.prototype.toString requires that 'this' be a Function")
 	}
-	src := engine.FunctionSourceText(this.Object())
+	src := engine.FunctionSourceText(cx, this.Object())
 	checkStringLength(cx, len(src))
 	return cx.NewString(src)
 }

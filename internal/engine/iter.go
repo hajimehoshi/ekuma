@@ -920,7 +920,7 @@ func (cx *ExecutionContext) hostWTF8(s string, throwOnOverflow bool) wtf8.String
 		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(s), storage.MaxStringLength))
 	}
 	var w wtf8.String
-	if cx.entered > 0 {
+	if cx.entered > 0 || cx.CanPoll() {
 		w = wtf8.FromValidUTF8Poll(s, cx.Poll)
 	} else {
 		w = wtf8.FromValidUTF8(s)

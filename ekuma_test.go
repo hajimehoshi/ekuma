@@ -4911,3 +4911,98 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 		}
 	})
 }
+
+func TestCooperativeCancellationGaps(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("FunctionToStringLargeSymbolAccessor", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup", `
+			const sym = Symbol("1" + " + 1".repeat(80000));
+			class C {
+				accessor [sym] = 1;
+			}
+			const desc = Object.getOwnPropertyDescriptor(C.prototype, sym);
+			var getter = desc.get;
+		`); err != nil {
+			t.Fatal(err)
+		}
+		var runErr error
+		polls, _ := ekuma.MeasureVMPoll(&vm, 2, func() {
+			_, runErr = runScript(ctx, &vm, "toString", `Function.prototype.toString.call(getter);`)
+		})
+		if !errors.Is(runErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("err = %v (polls=%d), want ErrPollBudgetExceeded", runErr, polls)
+		}
+	})
+
+	t.Run("HostWTF8InContextAPI", func(t *testing.T) {
+		var vm ekuma.VM
+		obj, err := runScript(ctx, &vm, "obj", `({})`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Non-ASCII UTF-8 string (> 64 KiB) forces wtf8.FromValidUTF8Poll scanning.
+		largeKey := strings.Repeat("あ", 40000)
+		var setErr error
+		polls, _ := ekuma.MeasureVMPoll(&vm, 1, func() {
+			setErr = obj.Set(ctx, largeKey, 1)
+		})
+		if !errors.Is(setErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("obj.Set err = %v (polls=%d), want ErrPollBudgetExceeded", setErr, polls)
+		}
+	})
+
+	t.Run("ObjectOfPolledLargeMap", func(t *testing.T) {
+		var vm ekuma.VM
+		obj, err := runScript(ctx, &vm, "obj", `({})`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bigMap := make(map[string]any, 70000)
+		for i := range 70000 {
+			bigMap[strconv.Itoa(i)] = i
+		}
+		var setErr error
+		polls, _ := ekuma.MeasureVMPoll(&vm, 2, func() {
+			setErr = obj.Set(ctx, "m", bigMap)
+		})
+		if !errors.Is(setErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("obj.Set(bigMap) err = %v (polls=%d), want ErrPollBudgetExceeded", setErr, polls)
+		}
+	})
+
+	t.Run("IteratorWindowsPolled", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup", `
+			const arr = new Array(70000).fill(1);
+			var win = arr.values().windows(66000);
+			win.next();
+		`); err != nil {
+			t.Fatal(err)
+		}
+		var runErr error
+		polls, _ := ekuma.MeasureVMPoll(&vm, 1, func() {
+			_, runErr = runScript(ctx, &vm, "step", `win.next();`)
+		})
+		if !errors.Is(runErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("win.next() err = %v (polls=%d), want ErrPollBudgetExceeded", runErr, polls)
+		}
+	})
+
+	t.Run("ArrayBufferSliceToImmutablePolled", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup", `
+			var ab = new ArrayBuffer(4 << 20);
+		`); err != nil {
+			t.Fatal(err)
+		}
+		var runErr error
+		polls, _ := ekuma.MeasureVMPoll(&vm, 2, func() {
+			_, runErr = runScript(ctx, &vm, "slice", `ab.sliceToImmutable();`)
+		})
+		if !errors.Is(runErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("sliceToImmutable err = %v (polls=%d), want ErrPollBudgetExceeded", runErr, polls)
+		}
+	})
+}

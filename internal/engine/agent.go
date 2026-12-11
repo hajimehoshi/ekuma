@@ -322,6 +322,9 @@ type agent struct {
 	// entered is the number of calls from Go code outside the engine that are running.
 	entered int
 
+	// pollDepth is the number of active host-side context-aware calls that recover interruptions.
+	pollDepth int
+
 	// abortCause defers job abandonment until the outermost call ends.
 	abortCause error
 

@@ -241,6 +241,21 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 	return result, nil
 }
 
+// EnterPoll marks a host-side context-aware call that recovers interruption signals.
+func (h *Host) EnterPoll() {
+	h.pollDepth++
+}
+
+// LeavePoll ends a host-side context-aware call started with [Host.EnterPoll].
+func (h *Host) LeavePoll() {
+	h.pollDepth--
+}
+
+// CanPoll reports whether interruption polling is active for cx.
+func (cx *ExecutionContext) CanPoll() bool {
+	return cx.pollDepth > 0
+}
+
 // RecoverInterrupt converts a recovered interruption panic outside [ExecutionContext.enter] into
 // an [*InterruptedError] when no engine entry is active, clearing the raised state. Any other
 // panic, or an interruption while an engine entry is active, is re-panicked.

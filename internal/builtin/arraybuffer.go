@@ -4,8 +4,6 @@
 package builtin
 
 import (
-	"slices"
-
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -204,7 +202,17 @@ func arrayBufferSliceToImmutable(cx *engine.ExecutionContext, this storage.Value
 			// The bytes of an immutable buffer never change, so they can be shared.
 			data = b.Bytes()[first:final:final]
 		} else {
-			data = slices.Clone(b.Bytes()[first:final])
+			data = make([]byte, newLen)
+			src := b.Bytes()[first:final]
+			if newLen >= storage.PollInterval {
+				cx.Poll()
+			}
+			for i := 0; i < newLen; i += storage.PollChunk {
+				if i > 0 {
+					cx.Poll()
+				}
+				copy(data[i:], src[i:min(i+storage.PollChunk, newLen)])
+			}
 		}
 	}
 	return storage.ObjectValue(cx.NewImmutableArrayBufferFromBytes(cx.Intrinsic(storage.IntrinsicArrayBufferPrototype), data))

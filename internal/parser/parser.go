@@ -88,16 +88,30 @@ func ParseModule(src wtf8.String, opts Options) (*ast.Program, error) {
 
 // IsPropertyName reports whether src is an exact, trivia-free PropertyName[~Yield, ~Await].
 func IsPropertyName(src wtf8.String) bool {
+	return isPropertyName(src, &Options{})
+}
+
+// IsPropertyNamePoll is [IsPropertyName] with periodic cancellation checks via poll.
+func IsPropertyNamePoll(src wtf8.String, poll func()) bool {
+	return isPropertyName(src, &Options{
+		Poll: poll,
+	})
+}
+
+func isPropertyName(src wtf8.String, opts *Options) bool {
 	if len(src) == 0 {
 		return false
 	}
-	if IsIdentifierName(string(src)) {
+	if isIdentifierName(string(src), opts) {
 		return true
 	}
-	return isPropertyNameSlow(src)
+	return isPropertyNameSlow(src, opts)
 }
 
-func isPropertyNameSlow(src wtf8.String) (ok bool) {
+func isPropertyNameSlow(src wtf8.String, opts *Options) (ok bool) {
+	if len(src) > math.MaxInt32-1 {
+		return false
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			_ = recovered(r)
@@ -105,8 +119,7 @@ func isPropertyNameSlow(src wtf8.String) (ok bool) {
 		}
 	}()
 	var p parser
-	var opts Options
-	p.init(string(src), &opts, false)
+	p.init(string(src), opts, false)
 	defer p.release()
 	p.scan()
 	if p.t.start != 0 {
