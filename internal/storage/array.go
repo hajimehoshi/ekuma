@@ -1719,7 +1719,7 @@ const (
 
 // JoinStrings is quiet.Context.JoinStrings.
 func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value, FastResult) {
-	if o.kind != KindArray || int64(o.length) != length || int64(o.ElemCount()) != length {
+	if o.kind != KindArray || o.flags&ObjSparse != 0 || int64(o.length) != length || int64(o.ElemCount()) != length {
 		return Value{}, FastDeclined
 	}
 	if !wtf8.IsASCII(sep) {
@@ -1741,9 +1741,14 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 		}
 	}
 	elems := o.elems
-	n := int64(len(sep)) * int64(max(len(elems)-1, 0))
+	var n int64
 	var short bool
 	for i, e := range elems {
+		if i > 0 {
+			if n += int64(len(sep)); n > MaxStringLength {
+				return Value{}, FastOverflow
+			}
+		}
 		if e.o == nil || e.o.kind != KindString {
 			return Value{}, FastDeclined
 		}

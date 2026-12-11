@@ -4,6 +4,7 @@
 package storage_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -49,4 +50,20 @@ func TestJoinWouldOverflowFromLowSurrogate(t *testing.T) {
 			t.Errorf("JoinWouldOverflowFrom(written=MaxStringLength-%d) = false, want true", minBytes-1)
 		}
 	})
+}
+
+func TestJoinStringsDeclinesNonStringBeforeLaterSeparatorOverflow(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	sep := wtf8.String(strings.Repeat("a", 1<<20))
+	n := storage.MaxStringLength/len(sep) + 3
+	elems := make([]storage.Value, n)
+	x := r.NewString("x")
+	for i := range elems {
+		elems[i] = x
+	}
+	elems[1] = storage.Number(1)
+	arr := r.NewArray(elems)
+	if _, res := r.JoinStrings(arr, int64(n), sep); res != storage.FastDeclined {
+		t.Errorf("JoinStrings = %v, want FastDeclined", res)
+	}
 }

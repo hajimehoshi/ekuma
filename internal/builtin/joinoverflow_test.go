@@ -4,10 +4,12 @@
 package builtin_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
+	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -125,5 +127,33 @@ func TestJoinSeparatorsOverflow(t *testing.T) {
 				t.Errorf("JoinSeparatorsOverflow(%d, len=%d) = %v, want %v", tc.n, len(tc.sep), got, tc.want)
 			}
 		})
+	}
+}
+
+func TestArrayJoinSymbolBeforeSeparatorOverflow(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	src := fmt.Sprintf(`
+		const sep = "a".repeat(1 << 20);
+		const arr = new Array(%d).fill("x");
+		arr[1] = Symbol();
+		let errName = "";
+		try {
+			arr.join(sep);
+		} catch (e) {
+			errName = e.name;
+		}
+		errName;
+	`, storage.MaxStringLength/(1<<20)+3)
+	s, err := cx.ParseScript("join_order.js", wtf8.String(src), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := s.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	if got, want := string(v.Str()), "TypeError"; got != want {
+		t.Errorf("error name = %q, want %q", got, want)
 	}
 }
