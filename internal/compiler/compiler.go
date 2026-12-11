@@ -189,12 +189,17 @@ const (
 	exitReturn
 )
 
+type pendingExitKey struct {
+	kind   exitKind
+	target *ctl
+}
+
 // pendingExit continues a jump or return after a finally block or iterator close.
 type pendingExit struct {
 	kind   exitKind
 	target *ctl
-	// For a for-of loop, jump is the instruction that branches to the close.
-	jump int
+	// For a for-of loop, jumps lists the instructions that branch to the close.
+	jumps []int
 }
 
 // ctl is an entry of the stack of constructs that a jump can target or has to unwind.
@@ -213,10 +218,10 @@ type ctl struct {
 	kindReg  int32
 	valueReg int32
 	toFinal  []int
-	returnID int32 // The pending return shared by all exits that return through this finally.
 
 	// Exits that leave a finally region or a for-of loop.
-	pending []pendingExit
+	pending    []pendingExit
+	pendingIdx map[pendingExitKey]int
 
 	// For ctlFinally: the scope whose using declarations it disposes, or nil for a try statement.
 	disposes *scope

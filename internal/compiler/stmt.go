@@ -217,11 +217,8 @@ func (f *fn) exit(kind exitKind, target *ctl, value int32) {
 			if kind == exitReturn && value != c.valueReg {
 				f.emit(bytecode.OpMove, c.valueReg, value, 0)
 			}
-			c.pending = append(c.pending, pendingExit{
-				jump:   f.jump(),
-				kind:   kind,
-				target: target,
-			})
+			idx := c.addPendingExit(kind, target)
+			c.pending[idx].jumps = append(c.pending[idx].jumps, f.jump())
 			return
 		}
 		if c == target {
@@ -241,7 +238,7 @@ func (f *fn) exit(kind exitKind, target *ctl, value int32) {
 			}
 		case ctlFinally:
 			// Continue the jump after the finally block.
-			id := c.addPendingExit(kind, target)
+			id := int32(c.addPendingExit(kind, target)) + firstPendingExit
 			if kind == exitReturn && value != c.valueReg {
 				f.emit(bytecode.OpMove, c.valueReg, value, 0)
 			}
@@ -268,19 +265,43 @@ func (f *fn) exit(kind exitKind, target *ctl, value int32) {
 // A finally block reserves completion kinds 0 and 1 for normal completion and throw.
 const firstPendingExit = 2
 
-func (c *ctl) addPendingExit(kind exitKind, target *ctl) int32 {
-	id := int32(len(c.pending)) + firstPendingExit
-	if kind == exitReturn {
-		if c.returnID != 0 {
-			return c.returnID
-		}
-		c.returnID = id
+func (c *ctl) addPendingExit(kind exitKind, target *ctl) int {
+	key := pendingExitKey{
+		kind:   kind,
+		target: target,
 	}
+	if c.pendingIdx != nil {
+		if idx, ok := c.pendingIdx[key]; ok {
+			return idx
+		}
+		idx := len(c.pending)
+		c.pending = append(c.pending, pendingExit{
+			kind:   kind,
+			target: target,
+		})
+		c.pendingIdx[key] = idx
+		return idx
+	}
+	for i, p := range c.pending {
+		if p.kind == kind && p.target == target {
+			return i
+		}
+	}
+	idx := len(c.pending)
 	c.pending = append(c.pending, pendingExit{
 		kind:   kind,
 		target: target,
 	})
-	return id
+	if len(c.pending) >= 8 {
+		c.pendingIdx = make(map[pendingExitKey]int, len(c.pending)*2)
+		for i, p := range c.pending {
+			c.pendingIdx[pendingExitKey{
+				kind:   p.kind,
+				target: p.target,
+			}] = i
+		}
+	}
+	return idx
 }
 
 // iterClose closes the iterator of the for-of or for-await loop c that is left normally.
@@ -298,8 +319,9 @@ func (f *fn) endForOf(c *ctl, done int) {
 	f.control = f.control[:len(f.control)-1]
 	pos := f.currentPos()
 	for _, exit := range c.pending {
-		f.patch(exit.jump)
-		f.setPos(f.f.SourceOffset(exit.jump))
+		f.c.step()
+		f.patchAll(exit.jumps)
+		f.setPos(f.f.SourceOffset(exit.jumps[0]))
 		f.iterClose(c)
 		if exit.target == c {
 			c.breaks = append(c.breaks, f.jump())
@@ -402,7 +424,7 @@ func (f *fn) enterFinally(fin *ctl, start int32, done []int) {
 	f.addHandler(start, covered, f.pc(), fin.valueReg, true)
 	if f.f.IsGenerator {
 		// A finalizer can yield and receive another return before it finishes.
-		id := fin.addPendingExit(exitReturn, nil)
+		id := int32(fin.addPendingExit(exitReturn, nil)) + firstPendingExit
 		f.emit(bytecode.OpGenFinally, fin.kindReg, id, 0)
 	} else {
 		f.emit(bytecode.OpLoadInt, fin.kindReg, 1, 0)
@@ -417,10 +439,12 @@ func (f *fn) leaveFinally(fin *ctl) {
 	completed := f.emit(bytecode.OpJumpIfInt, 0, fin.kindReg, 0)
 	dispatch := make([]int, len(fin.pending))
 	for i := range fin.pending {
+		f.c.step()
 		dispatch[i] = f.emit(bytecode.OpJumpIfInt, 0, fin.kindReg, int32(i)+firstPendingExit)
 	}
 	f.emit(bytecode.OpRethrow, fin.valueReg, -1, 0)
 	for i, p := range fin.pending {
+		f.c.step()
 		f.patch(dispatch[i])
 		f.exit(p.kind, p.target, fin.valueReg)
 	}
