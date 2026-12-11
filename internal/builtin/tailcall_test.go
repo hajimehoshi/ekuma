@@ -287,9 +287,13 @@ func TestCrossRealmTailCall(t *testing.T) {
 	cxA, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cxA)
 	cxB := cxA.CreateRealm(builtin.Install)
+	cxC := cxA.CreateRealm(builtin.Install)
 
 	if err := cxA.HostSet(storage.ObjectValue(cxA.Global()), cxA.StringFromGo("realmB"), storage.ObjectValue(cxB.Global())); err != nil {
 		t.Fatalf("set realmB: %v", err)
+	}
+	if err := cxA.HostSet(storage.ObjectValue(cxA.Global()), cxA.StringFromGo("realmC"), storage.ObjectValue(cxC.Global())); err != nil {
+		t.Fatalf("set realmC: %v", err)
 	}
 
 	evalTestScript(t, cxA, "cross_realm_tail.js", `
@@ -299,8 +303,8 @@ func TestCrossRealmTailCall(t *testing.T) {
 			}
 		}
 
-		// 1. Strict tail call from realm B into a Proxy: caller is realm A, so the apply
-		// trap's argArray is created in realm A.
+		// 1. Strict tail call from realm B into a Proxy: PrepareForTailCall keeps realm B
+		// active until Call pushes a new context, so the apply trap's argArray is created in realm B.
 		{
 			const tailCallProxy = realmB.eval('(function tailCallProxy(p) { "use strict"; return p(1, 2); })');
 			let seenArgs;
@@ -311,11 +315,12 @@ func TestCrossRealmTailCall(t *testing.T) {
 				},
 			});
 			assertEq(tailCallProxy(p), 2, "proxy tail call return");
-			assertEq(Object.getPrototypeOf(seenArgs), Array.prototype, "proxy argArray uses caller realm Array.prototype");
-			assertEq(seenArgs instanceof realmB.Array, false, "proxy argArray does not use retired tail-caller realm Array");
+			assertEq(Object.getPrototypeOf(seenArgs), realmB.Array.prototype, "proxy argArray uses tail-caller realm B Array.prototype");
+			assertEq(seenArgs instanceof realmB.Array, true, "proxy argArray is an instance of realmB.Array");
+			assertEq(seenArgs instanceof Array, false, "proxy argArray does not use outer caller realm A Array");
 		}
 
-		// 2. Strict tail call from realm B into a revoked Proxy: TypeError comes from caller realm A.
+		// 2. Strict tail call from realm B into a revoked Proxy: TypeError comes from realm B.
 		{
 			const tailCallProxy = realmB.eval('(function tailCallProxy(p) { "use strict"; return p(); })');
 			const rev = realmB.Proxy.revocable(function() {}, {});
@@ -326,8 +331,50 @@ func TestCrossRealmTailCall(t *testing.T) {
 			} catch (e) {
 				caught = e;
 			}
-			assertEq(caught instanceof TypeError, true, "revoked proxy throws caller realm TypeError");
-			assertEq(caught instanceof realmB.TypeError, false, "revoked proxy does not throw retired realm TypeError");
+			assertEq(caught instanceof realmB.TypeError, true, "revoked proxy throws tail-caller realm B TypeError");
+			assertEq(caught instanceof TypeError, false, "revoked proxy does not throw outer caller realm A TypeError");
+		}
+
+		// 2b. Strict tail call from realm B through realm C's Function.prototype.call:
+		// the built-in pushes realm C, so Proxy argArray, revoked Proxy TypeError, and
+		// non-callable TypeError all use realm C.
+		{
+			const tailCallVia = realmB.eval('(function tailCallVia(callFn, target) { "use strict"; return callFn.call(target, null, 1, 2); })');
+			const callC = realmC.Function.prototype.call;
+
+			let seenArgs;
+			const p = new realmB.Proxy(function() {}, {
+				apply(target, thisArg, argArray) {
+					seenArgs = argArray;
+					return argArray.length;
+				},
+			});
+			assertEq(tailCallVia(callC, p), 2, "realmC call.call(proxy) return");
+			assertEq(Object.getPrototypeOf(seenArgs), realmC.Array.prototype, "realmC call.call(proxy) argArray uses realmC.Array.prototype");
+			assertEq(seenArgs instanceof realmC.Array, true, "realmC call.call(proxy) argArray is realmC.Array");
+			assertEq(seenArgs instanceof realmB.Array, false, "realmC call.call(proxy) argArray is not realmB.Array");
+
+			const rev = realmB.Proxy.revocable(function() {}, {});
+			rev.revoke();
+			let caughtRevoked;
+			try {
+				tailCallVia(callC, rev.proxy);
+			} catch (e) {
+				caughtRevoked = e;
+			}
+			assertEq(caughtRevoked instanceof realmC.TypeError, true, "realmC call.call(revokedProxy) throws realmC.TypeError");
+			assertEq(caughtRevoked instanceof realmB.TypeError, false, "realmC call.call(revokedProxy) does not throw realmB.TypeError");
+			assertEq(caughtRevoked instanceof TypeError, false, "realmC call.call(revokedProxy) does not throw realmA.TypeError");
+
+			let caughtNonCallable;
+			try {
+				tailCallVia(callC, 123);
+			} catch (e) {
+				caughtNonCallable = e;
+			}
+			assertEq(caughtNonCallable instanceof realmC.TypeError, true, "realmC call.call(123) throws realmC.TypeError");
+			assertEq(caughtNonCallable instanceof realmB.TypeError, false, "realmC call.call(123) does not throw realmB.TypeError");
+			assertEq(caughtNonCallable instanceof TypeError, false, "realmC call.call(123) does not throw realmA.TypeError");
 		}
 
 		// 3. Cross-realm Function.prototype.call / apply / Reflect.apply wrapping a non-inlineable
@@ -400,7 +447,7 @@ func TestCrossRealmTailCall(t *testing.T) {
 		t.Errorf("HostCall(tailFromB, proxy) = %v, want 2", res)
 	}
 	okVal := evalTestScript(t, cxA, "check_top_args.js", `
-		Object.getPrototypeOf(globalThis.topSeenArgs) === Array.prototype && !(globalThis.topSeenArgs instanceof realmB.Array)
+		Object.getPrototypeOf(globalThis.topSeenArgs) === realmB.Array.prototype && (globalThis.topSeenArgs instanceof realmB.Array) && !(globalThis.topSeenArgs instanceof Array)
 	`)
 	if !okVal.IsBool() || !storage.ToBoolean(okVal) {
 		t.Errorf("top-level host tail call into Proxy created argArray in wrong realm")

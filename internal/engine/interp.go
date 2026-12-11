@@ -6716,8 +6716,10 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				regs = ag.reload(regs, ag.frameBase(), fp)
 				goto call
 			}
-			// PrepareForTailCall: retire the tail-calling frame before entering the callee
-			// or running proxy trap lookups and CreateListFromArrayLike during unbinding.
+			// PrepareForTailCall (ECMA-262 15.10.3): retire the tail-calling frame before
+			// entering the callee or running proxy trap lookups and CreateListFromArrayLike
+			// during unbinding, while keeping the tail-calling frame's realm active until
+			// unbinding switches to a built-in's realm or the callee pushes its own context.
 			start := cur.base
 			if cur.extraBase >= 0 {
 				start = cur.extraBase - cur.fp.Nparams()
@@ -6739,15 +6741,6 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			ag.sp = start + argc
 			if ag.sp < end {
 				clear(ag.stack[ag.sp:end])
-			}
-			callerRealm := ag.callerRealm
-			if n > stop {
-				callerRealm = ag.frames[n-1].fp.Realm()
-			}
-			if callerRealm != ag.active.realmPart {
-				if cx, ok := callerRealm.Owner().(*ExecutionContext); ok {
-					ag.install(cx)
-				}
 			}
 			var ucx *ExecutionContext
 			ucx, f, callThis, argBase, argc = ag.active.unbind(f, callThis, argBase, argc)
