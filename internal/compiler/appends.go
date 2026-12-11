@@ -184,15 +184,28 @@ func (f *fn) emitConcatK(local int32, s *ast.StringLit, dst int32) {
 
 // stringValued reports whether the value of e is always a string.
 func stringValued(e ast.Expr) bool {
-	switch e := e.(type) {
-	case *ast.StringLit, *ast.TemplateLit:
-		return true
-	case *ast.BinaryExpr:
-		return e.Op == ast.OpAdd && (stringValued(e.Left) || stringValued(e.Right))
-	case *ast.CondExpr:
-		return stringValued(e.Consequent) && stringValued(e.Alternate)
+	var work []ast.Expr
+	for {
+		switch x := e.(type) {
+		case *ast.StringLit, *ast.TemplateLit:
+			return true
+		case *ast.BinaryExpr:
+			if x.Op == ast.OpAdd {
+				work = append(work, x.Right)
+				e = x.Left
+				continue
+			}
+		case *ast.CondExpr:
+			if stringValued(x.Consequent) && stringValued(x.Alternate) {
+				return true
+			}
+		}
+		if len(work) == 0 {
+			return false
+		}
+		e = work[len(work)-1]
+		work = work[:len(work)-1]
 	}
-	return false
 }
 
 // nestedMentions reports whether a function or a class nested in f mentions the name.
