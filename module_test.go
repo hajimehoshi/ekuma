@@ -2929,6 +2929,133 @@ func TestCrossRealmAsyncModuleDetachedDepRealm(t *testing.T) {
 	}
 }
 
+func TestReentrantModuleCycleAcrossStacks(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		sources map[string]string
+		want    string
+		reject  bool
+	}{
+		{
+			name: "synchronous chain",
+			sources: map[string]string{
+				"a":  `import "c"; import "b1"; trace += "a"`,
+				"c":  `globalThis.trace = "c"; evaluate("b1")`,
+				"b1": `import "b2"; trace += "b1"`,
+				"b2": `import "a"; trace += "b2"`,
+			},
+			want: "cb2b1a",
+		},
+		{
+			name: "three stacks",
+			sources: map[string]string{
+				"a": `import "c"; import "b"; trace += "a"`,
+				"c": `globalThis.trace = "c"; evaluate("b")`,
+				"b": `import "d"; import "e"; trace += "b"`,
+				"d": `trace += "d"; evaluate("e")`,
+				"e": `import "a"; trace += "e"`,
+			},
+			want: "cdeba",
+		},
+		{
+			name: "outer throw",
+			sources: map[string]string{
+				"a": `import "c"; import "b"; throw 17`,
+				"c": `globalThis.trace = "c"; evaluate("b")`,
+				"b": `import "a"; trace += "b"`,
+			},
+			want:   "cb",
+			reject: true,
+		},
+		{
+			name: "inner throw",
+			sources: map[string]string{
+				"a": `import "c"; import "b"; trace += "a"`,
+				"c": `globalThis.trace = "c"; evaluate("b")`,
+				"b": `import "a"; throw 17`,
+			},
+			want:   "c",
+			reject: true,
+		},
+		{
+			// The outer evaluation reaches the synchronous member b2 first.
+			name: "inner await",
+			sources: map[string]string{
+				"a":  `import "c"; import "b2"; trace += "a"`,
+				"c":  `globalThis.trace = "c"; evaluate("b1")`,
+				"b1": `import "b2"; await 0; trace += "b1"`,
+				"b2": `import "a"; import "b1"; trace += "b2"`,
+			},
+			want: "cb2b1a",
+		},
+		{
+			name: "inner dependency rejects",
+			sources: map[string]string{
+				"a":   `import "c"; import "b"; trace += "a"`,
+				"c":   `globalThis.trace = "c"; evaluate("b")`,
+				"b":   `import "a"; import "tla"; trace += "b"`,
+				"tla": `await 0; throw 17`,
+			},
+			want:   "c",
+			reject: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			l := newMemoryModules(&vm, tc.sources)
+			during := map[string]ekuma.Value{}
+			if err := vm.Global().Set(t.Context(), "evaluate", vm.FuncOf("evaluate", func(ctx context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+				name := args[0].String()
+				p, err := l.modules[name].Evaluate(ctx)
+				if err != nil {
+					return nil, err
+				}
+				during[name] = p
+				if state, _ := p.PromiseState(); state != ekuma.PromisePending {
+					t.Errorf("%s during evaluation = %v, want pending", name, state)
+				}
+				return nil, nil
+			})); err != nil {
+				t.Fatal(err)
+			}
+			a, err := l.load(t.Context(), ekuma.ModuleRequest{
+				Specifier: "a",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := a.Evaluate(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			state, reason := p.PromiseState()
+			if tc.reject {
+				if state != ekuma.PromiseRejected || !reason.Equal(vm.ValueOf(17)) {
+					t.Errorf("evaluation = %v, %v, want rejection with 17", state, reason)
+				}
+			} else if state != ekuma.PromiseFulfilled {
+				t.Errorf("evaluation = %v, %v, want fulfilled", state, reason)
+			}
+			for name, inner := range during {
+				after, err := l.modules[name].Evaluate(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !inner.Equal(p) || !after.Equal(p) {
+					t.Errorf("%s did not share the cycle promise during and after evaluation", name)
+				}
+			}
+			trace, err := vm.Global().Get(t.Context(), "trace")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := trace.String(); got != tc.want {
+				t.Errorf("trace = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestReentrantImporterWaitsForDependency(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -2950,6 +3077,19 @@ func TestReentrantImporterWaitsForDependency(t *testing.T) {
 			source:     `import "callback"; import "tla"; export const x = 42`,
 		},
 		{
+			name:       "reentrant cycle member",
+			callback:   "reenter()",
+			dependency: "a2",
+			source:     `import "tla"; import "callback"; import "a2"; export const x = 42`,
+		},
+		{
+			name:       "outer await rejects",
+			callback:   "reenter()",
+			dependency: "a2",
+			throws:     true,
+			source:     `import "callback"; import "a2"; await 0; throw 17; export const x = 42`,
+		},
+		{
 			name:       "synchronous throw",
 			callback:   "reenter()",
 			dependency: "a",
@@ -2961,6 +3101,7 @@ func TestReentrantImporterWaitsForDependency(t *testing.T) {
 			var vm ekuma.VM
 			l := newMemoryModules(&vm, map[string]string{
 				"a":        tc.source,
+				"a2":       `import {x} from "a"; export {x}`,
 				"tla":      "await 0",
 				"callback": tc.callback,
 				"b":        fmt.Sprintf(`import {x} from %q; globalThis.result = x`, tc.dependency),

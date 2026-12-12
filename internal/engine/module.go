@@ -95,8 +95,11 @@ func (ag *agent) SetHostGetImportMetaProperties(f HostGetImportMetaPropertiesFun
 	ag.modules.meta = f
 }
 
-// moduleEvaluations tracks the asynchronous evaluation order of the modules of an agent.
+// moduleEvaluations tracks the evaluation order of the modules of an agent.
 type moduleEvaluations struct {
+	// Nested evaluations share the discovery order until the outermost one returns.
+	dfsIndex int
+
 	// asyncOrder is the last [[AsyncEvaluationOrder]] that was given out.
 	asyncOrder int
 }
@@ -736,23 +739,32 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 		m.cycleRoot, _ = activeCycleRoot(m, nil)
 		m = m.cycleRoot
 	}
-	if m.topLevelCapability != nil {
-		return storage.RawObjectValue(m.topLevelCapability.promise)
+	if m.topLevelCapability != nil || m.status == moduleEvaluating {
+		return cx.moduleEvaluationPromise(m)
 	}
-	if m.status == moduleEvaluating {
-		c := cx.newIntrinsicCapability()
-		m.topLevelCapability = c
-		return storage.RawObjectValue(c.promise)
-	}
-	c := cx.newIntrinsicCapability()
-	m.topLevelCapability = c
 	var stack []*Module
+	outermost := cx.moduleEvaluations.dfsIndex == 0
+	if outermost {
+		// Create the outer promise in the calling realm before any reentry.
+		m.topLevelCapability = cx.newIntrinsicCapability()
+	}
 	defer func() {
+		if outermost {
+			cx.moduleEvaluations.dfsIndex = 0
+		}
 		for _, s := range stack {
 			s.evalStack = nil
 		}
 	}()
-	if e, ok := cx.innerModuleEvaluation(m, &stack); !ok {
+	e, ok := cx.innerModuleEvaluation(m, &stack)
+	// A reentrant entry can turn out to belong to an enclosing evaluation.
+	// Wait until its owner is known before creating a nested promise.
+	owner := m
+	if m.cycleRoot != nil {
+		owner = m.cycleRoot
+	}
+	promise := cx.moduleEvaluationPromise(owner)
+	if !ok {
 		for _, s := range stack {
 			s.status = moduleEvaluated
 			s.evalError = e
@@ -769,46 +781,87 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 				cx.asyncModuleExecutionRejected(parent, e)
 			}
 		}
-	} else if m.asyncOrder == asyncOrderUnset || m.asyncOrder == asyncOrderDone {
-		// m finished evaluating, possibly asynchronously as a dependency of another module.
+	} else if owner == m && m.asyncOrder <= 0 {
 		cx.resolveTopLevelCapabilities(m)
 	}
-	return storage.RawObjectValue(c.promise)
+	return promise
 }
 
-// activeCycleRoot returns the module that the active innerModuleEvaluation of m visited first
-// among those of the strongly connected component of m, counting the requests that it has not
-// followed yet. It also reports whether the component reaches the reentrant importer.
-func activeCycleRoot(m, importer *Module) (*Module, bool) {
-	// Each module on the stack reaches the modules above it, so those that m reaches are in its
-	// component. The paths can pass through modules that the evaluation has not visited yet.
-	root := m
-	seen := map[*Module]bool{m: true}
+func (cx *ExecutionContext) moduleEvaluationPromise(m *Module) storage.Value {
+	if m.topLevelCapability == nil {
+		m.topLevelCapability = cx.newIntrinsicCapability()
+	}
+	return storage.RawObjectValue(m.topLevelCapability.promise)
+}
+
+// activeCycleRoot finds the earliest active member of m's component, including
+// requests not yet visited. The second result is the first member on the
+// importer's stack, or nil if the importer is outside the component.
+func activeCycleRoot(m, importer *Module) (*Module, *Module) {
+	// A host callback can start another evaluation without an import edge.
+	// Follow the requests from m, then trace the reverse edges to find
+	// which of the reachable modules also have a path back to m.
+	parents := map[*Module][]*Module{m: nil}
 	work := []*Module{m}
 	for len(work) > 0 {
 		s := work[len(work)-1]
 		work = work[:len(work)-1]
 		for _, d := range s.evaluationList() {
-			if seen[d] || !d.isCyclic() {
+			if !d.isCyclic() || d.status == moduleEvaluated {
 				continue
 			}
-			seen[d] = true
-			if d == importer {
-				return nil, true
+			if _, seen := parents[d]; !seen {
+				work = append(work, d)
 			}
-			switch {
-			case d.status == moduleEvaluating && d.evalStack == m.evalStack:
-				if d.dfsIndex < root.dfsIndex {
-					root = d
-				}
-			case d.status == moduleLinked:
-			default:
-				continue
-			}
-			work = append(work, d)
+			parents[d] = append(parents[d], s)
 		}
 	}
-	return root, false
+
+	// The import edge already gives importer a path to m.
+	_, backEdge := parents[importer]
+	root := m
+	var localRoot *Module
+	work = append(work, m)
+	for len(work) > 0 {
+		s := work[len(work)-1]
+		work = work[:len(work)-1]
+		if s.status == moduleEvaluating {
+			if s.dfsIndex < root.dfsIndex {
+				root = s
+			}
+			if backEdge && s.evalStack == importer.evalStack {
+				if localRoot == nil || s.dfsIndex < localRoot.dfsIndex {
+					localRoot = s
+				}
+			}
+		}
+		work = append(work, parents[s]...)
+		delete(parents, s)
+	}
+	return root, localRoot
+}
+
+// joinActiveCycle moves a completed component of a reentrant evaluation
+// next to its outer root, below any unrelated frames still running there.
+func (m *Module) joinActiveCycle(root *Module) {
+	stack := m.evalStack
+	start := slices.Index(*stack, m)
+	members := (*stack)[start:]
+	*stack = (*stack)[:start]
+	outer := root.evalStack
+	at := slices.Index(*outer, root) + 1
+	*outer = slices.Insert(*outer, at, members...)
+	// The outer traversal may enter through a synchronous member whose
+	// back edge to m preceded the assignment of m's async order.
+	if m.asyncOrder > 0 {
+		root.waitForModule(m)
+	}
+	for _, s := range members {
+		s.evalStack = outer
+		s.dfsAncestorIndex = root.dfsIndex
+		s.cycleRoot = root
+		root.adoptTopLevelCapabilities(s)
+	}
 }
 
 // adoptTopLevelCapabilities moves any top-level capabilities from s onto the cycle root m
@@ -859,7 +912,7 @@ func (m *Module) waitForModule(dep *Module) {
 	dep.asyncParents = append(dep.asyncParents, m)
 }
 
-// innerModuleEvaluation implements InnerModuleEvaluation for the module root and the index 0.
+// innerModuleEvaluation implements InnerModuleEvaluation for the module root.
 // ok is false when the evaluation throws, and the result is the exception then.
 func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module) (storage.Value, bool) {
 	type frame struct {
@@ -870,7 +923,6 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		i    int
 	}
 	var frames []frame
-	index := 0
 	// enter starts the evaluation of the module m. It returns m's [[EvaluationError]] and false
 	// when m was evaluated with an error, and reports in its last result whether it pushed a
 	// frame for m.
@@ -888,12 +940,12 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			return storage.Undefined, true, false
 		}
 		m.status = moduleEvaluating
-		m.dfsIndex = index
-		m.dfsAncestorIndex = index
+		m.dfsIndex = cx.moduleEvaluations.dfsIndex
+		m.dfsAncestorIndex = m.dfsIndex
+		cx.moduleEvaluations.dfsIndex++
 		m.pendingAsyncDeps = 0
 		m.evalEnv = cx.contextJobEnvelope(&m.ref.realm.context)
 		m.evalStack = stack
-		index++
 		*stack = append(*stack, m)
 		frames = append(frames, frame{
 			m:    m,
@@ -907,17 +959,19 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			return storage.Undefined, true
 		}
 		if dep.status == moduleEvaluating {
-			// Each reentrant evaluation numbers its own stack from zero.
 			if dep.evalStack == stack {
 				m.dfsAncestorIndex = min(m.dfsAncestorIndex, dep.dfsAncestorIndex)
 			} else {
-				// The outer stack may still discover an async dependency. Wait
-				// for its entire cycle unless this edge closes a cycle across stacks.
-				root, backEdge := activeCycleRoot(dep, m)
-				if !backEdge {
+				root, localRoot := activeCycleRoot(dep, m)
+				if localRoot == nil {
+					// The outer cycle may still discover an async dependency.
 					m.waitForModule(root)
+					return storage.Undefined, true
 				}
-				return storage.Undefined, true
+				// Keep the local members together until the first one returns.
+				m.dfsAncestorIndex = min(m.dfsAncestorIndex, localRoot.dfsIndex)
+				m.cycleRoot = root
+				localRoot.cycleRoot = root
 			}
 		} else {
 			dep = dep.cycleRoot
@@ -962,7 +1016,9 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		}); !ok {
 			return e, false
 		}
-		if m.dfsAncestorIndex == m.dfsIndex {
+		if m.dfsAncestorIndex == m.dfsIndex && m.cycleRoot != nil && m.cycleRoot.evalStack != stack {
+			m.joinActiveCycle(m.cycleRoot)
+		} else if m.dfsAncestorIndex == m.dfsIndex {
 			for {
 				s := (*stack)[len(*stack)-1]
 				*stack = (*stack)[:len(*stack)-1]
