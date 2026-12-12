@@ -330,38 +330,21 @@ func NewStyleFormat(l, cal, hc, nu, dateStyle, timeStyle string) *Format {
 	g := generatorFor(t, cal)
 	d := g.data
 	var p pattern
-	switch {
-	case dateStyle != "" && timeStyle != "":
-		dp, _ := d.calendar("F" + styleLetter(dateStyle))
-		tp, _ := d.calendar("T" + styleLetter(timeStyle))
-		glue, ok := d.calendar("A" + styleLetter(dateStyle))
-		if !ok {
-			glue, _ = d.calendar("C" + styleLetter(dateStyle))
-		}
-		p = substituteMessage(glue, parsePattern(tp), parsePattern(dp))
-	case dateStyle != "":
+	if dateStyle != "" {
 		raw, _ := d.calendar("F" + styleLetter(dateStyle))
 		p = parsePattern(raw)
-	default:
-		raw, _ := d.calendar("T" + styleLetter(timeStyle))
-		p = parsePattern(raw)
 	}
-	if timeStyle != "" && hourCycleOf(p) != hc {
-		s := newSkeletonItems(p).String()
-		c := hourLetters[hc]
-		var b strings.Builder
-		for i := range len(s) {
-			switch s[i] {
-			case 'a', 'b', 'B':
-			case 'h', 'H', 'K', 'k':
-				b.WriteByte(c)
-			default:
-				b.WriteByte(s[i])
+	if timeStyle != "" {
+		tp := g.timeStylePattern(timeStyle, hc)
+		if dateStyle == "" {
+			p = tp
+		} else {
+			glue, ok := d.calendar("A" + styleLetter(dateStyle))
+			if !ok {
+				glue, _ = d.calendar("C" + styleLetter(dateStyle))
 			}
+			p = substituteMessage(glue, tp, p)
 		}
-		p = replaceHourCycle(g.bestPattern(b.String(), matchOptions{
-			hourLength: true,
-		}), hc)
 	}
 	f := newFormat(t, cal, p)
 	if dateStyle != "" {
@@ -369,6 +352,29 @@ func NewStyleFormat(l, cal, hc, nu, dateStyle, timeStyle string) *Format {
 	}
 	storeStyleFormatCache(k, f)
 	return f
+}
+
+func (g *generator) timeStylePattern(style, hc string) pattern {
+	raw, _ := g.data.calendar("T" + styleLetter(style))
+	p := parsePattern(raw)
+	if hourCycleOf(p) == hc {
+		return p
+	}
+	s := newSkeletonItems(p).String()
+	c := hourLetters[hc]
+	var b strings.Builder
+	for i := range len(s) {
+		switch s[i] {
+		case 'a', 'b', 'B':
+		case 'h', 'H', 'K', 'k':
+			b.WriteByte(c)
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return replaceHourCycle(g.bestPattern(b.String(), matchOptions{
+		hourLength: true,
+	}), hc)
 }
 
 // Pattern returns the pattern of f.
