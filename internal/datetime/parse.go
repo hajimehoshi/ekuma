@@ -427,8 +427,21 @@ func parseFormatted(s string, tz TimeZone, poll Poller) (float64, bool) {
 			if len(tail) < 3 || !strings.HasPrefix(tail, " (") || tail[len(tail)-1] != ')' {
 				return 0, false
 			}
-			// The display name can contain unmatched parentheses.
-			sc.pos = len(s)
+			if !sc.singleComment() {
+				// A custom zone name can itself contain an unmatched closing parenthesis.
+				if f.day < 1 || !f.validTime() {
+					return 0, false
+				}
+				tv := f.timeValue(tz)
+				if !isFinite(tv) {
+					return 0, false
+				}
+				_, name := tz.Offset(tv)
+				if tail[2:len(tail)-1] != name {
+					return 0, false
+				}
+				return tv, true
+			}
 		}
 	}
 	if !sc.done() {
@@ -438,6 +451,28 @@ func parseFormatted(s string, tz TimeZone, poll Poller) (float64, bool) {
 		return math.NaN(), true
 	}
 	return f.timeValue(tz), true
+}
+
+// singleComment consumes a tail enclosed in " (" and ")" and reports whether
+// the opening parenthesis stays open until the last byte. A localized display
+// name may contain unmatched opening parentheses.
+func (sc *scanner) singleComment() bool {
+	var depth int
+	single := true
+	for !sc.done() {
+		sc.step()
+		switch sc.s[sc.pos] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 && sc.pos < len(sc.s)-1 {
+				single = false
+			}
+		}
+		sc.pos++
+	}
+	return single
 }
 
 func matchMonth3(s string) int {

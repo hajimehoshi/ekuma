@@ -30,7 +30,12 @@ func DateParseKernel(q Context, this, text storage.Value) (storage.Value, bool) 
 	}
 	tz, ok := q.DefaultTimeZone()
 	if !ok {
-		t, parsed := datetime.ParseUTCOnly(string(text.String()))
+		s := text.String()
+		// A parenthesized suffix can require the host's time zone name.
+		if len(s) > 0 && s[len(s)-1] == ')' {
+			return storage.Undefined, false
+		}
+		t, parsed := datetime.ParseUTCOnly(string(s))
 		if !parsed {
 			return storage.Undefined, false
 		}

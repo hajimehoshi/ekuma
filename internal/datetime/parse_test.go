@@ -60,6 +60,10 @@ func TestParseFormattedFallback(t *testing.T) {
 			equivalent: "2020-01-01T18:04:05Z",
 		},
 		{
+			input:      "Thu Jan 01 1970 00:00:00 GMT+0000 (UTC) (foo)",
+			equivalent: "1970-01-01T00:00:00Z",
+		},
+		{
 			input:      "Thu Jan 02 2020 03:04:05 GMT+0900 (unclosed",
 			equivalent: "2020-01-01T18:04:05Z",
 		},
@@ -90,6 +94,9 @@ func TestParseFormattedFallback(t *testing.T) {
 	}
 	for _, s := range []string{
 		"Thu, 02 Jan 2020 03:04:05 GMT garbage",
+		"Thu Jan 01 1970 00:00:00 GMT+0000 (UTC) INVALID GARBAGE (foo)",
+		"Thu Jan 01 1970 00:00:00 GMT+0000 (UTC) trailing garbage)",
+		"Thu Jan 01 1970 00:00:00 GMT+0000 (unmatched ) paren)",
 		"Thu Jan 02 2020 03:04:05 GMT+09000",
 		"Thu Jan 02 2020 03:04:05 GMT+2400",
 		"Thu Jan 02 2020 03:04:05 GMT+0060",
@@ -180,6 +187,11 @@ func TestParsePolled(t *testing.T) {
 		{
 			name:  "comment",
 			input: "Jan 1 2020 (" + strings.Repeat("x", long) + ")",
+			want:  1577836800000,
+		},
+		{
+			name:  "comment of a formatted date",
+			input: "Wed Jan 01 2020 00:00:00 GMT+0000 (" + strings.Repeat("x", long) + ")",
 			want:  1577836800000,
 		},
 		{
