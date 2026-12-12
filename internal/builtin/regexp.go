@@ -134,6 +134,9 @@ func builtinExec(cx *engine.ExecutionContext, r *storage.Object, s storage.Value
 	}
 	re := r.RegExpMatcher()
 	n := re.GroupCount()
+	if int64(n)+1 > storage.MaxValueSliceLen() || re.Flags()&regexp.FlagHasIndices != 0 && storage.MaxValueSliceLen() < 2 {
+		cx.ThrowRangeError("invalid array length")
+	}
 	index := storage.Number(float64(caps[0]))
 	nprops := 3
 	if re.Flags()&regexp.FlagHasIndices != 0 {
@@ -955,6 +958,9 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 				matched = s.Substring(caps[0], caps[1])
 			}
 			n := len(caps)/2 - 1
+			if int64(n) > storage.MaxValueSliceLen() {
+				cx.ThrowRangeError("invalid array length")
+			}
 			captures = make([]storage.Value, n)
 			for i := range captures {
 				captures[i] = quiet.Capture(cx.Quiet(), s, caps, i+1)
@@ -1017,6 +1023,9 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 		}
 		if len(captures) > engine.MaxCallArgs-extra {
 			cx.ThrowRangeError("too many arguments")
+		}
+		if int64(len(captures))+int64(extra) > storage.MaxValueSliceLen() {
+			cx.ThrowRangeError("invalid array length")
 		}
 		callArgs := make([]storage.Value, 0, len(captures)+extra)
 		callArgs = append(callArgs, matchedVal)

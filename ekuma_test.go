@@ -4586,7 +4586,7 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 		}
 	})
 
-	t.Run("json", func(t *testing.T) {
+	t.Run("json_and_captures", func(t *testing.T) {
 		prev := ekuma.SetMaxValueSliceLenForTest(5)
 		defer ekuma.SetMaxValueSliceLenForTest(prev)
 		var vm ekuma.VM
@@ -4595,6 +4595,11 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 			if (JSON.parse("[1,2,3,4,5]",revive).length !== 5) throw new Error("at limit");
 			assertRangeError("array", () => JSON.parse("[1,2,3,4,5,6]"));
 			assertRangeError("object", () => JSON.parse('{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6}',revive));
+			if (/()()()()/d.exec("").indices.length !== 5) throw new Error("indices at limit");
+			assertRangeError("exec", () => /()()()()()/.exec(""));
+			assertRangeError("indices", () => /()()()()()/d.exec(""));
+			assertRangeError("replace", () => "".replace(/()()()()()()/, () => ""));
+			assertRangeError("arguments", () => "".replace(/()()()/, () => ""));
 		`); err != nil {
 			t.Error(err)
 		}

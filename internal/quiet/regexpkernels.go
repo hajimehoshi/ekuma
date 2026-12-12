@@ -145,7 +145,7 @@ func RegExpTestKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 }
 
 func plainMatchResult(re *regexp.Regexp) bool {
-	return len(re.Names()) == 0 && re.Flags()&regexp.FlagHasIndices == 0 && re.GroupCount() <= maxRegExpKernelBytes
+	return len(re.Names()) == 0 && re.Flags()&regexp.FlagHasIndices == 0 && re.GroupCount() <= maxRegExpKernelBytes && int64(re.GroupCount())+1 <= storage.MaxValueSliceLen()
 }
 
 // findLiteral returns the UTF-16 span of the match or -1, -1 on a miss.
