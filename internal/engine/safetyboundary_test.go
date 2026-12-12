@@ -2019,6 +2019,8 @@ var verifiedBoundedRecursion = map[string]string{
 	"engine.ExecutionContext.resolvePromise":              "false-positive static cycle through ResolveCapability(Undefined); only reads .then on objects",
 	"engine.ExecutionContext.resolveTopLevelCapabilities": "resolves top-level capability with Undefined (never reads .then)",
 
+	"engine.ExecutionContext.asyncModuleExecutionFulfilled": "iterative ancestor traversal resolves capabilities with Undefined and calls module bodies through guarded Call",
+
 	// internal/unorm
 	"unorm.appendDecomposed": "bounded by Unicode canonical/compatibility decomposition depth (<= 4)",
 

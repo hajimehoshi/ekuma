@@ -2929,6 +2929,78 @@ func TestCrossRealmAsyncModuleDetachedDepRealm(t *testing.T) {
 	}
 }
 
+func TestReentrantImporterWaitsForDependency(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		source     string
+		callback   string
+		dependency string
+		throws     bool
+	}{
+		{
+			name:       "pending dependency",
+			callback:   "reenter()",
+			dependency: "a",
+			source:     `import "tla"; import "callback"; export const x = 42`,
+		},
+		{
+			name:       "later dependency of cycle",
+			callback:   `import {x} from "a"; export {x}; reenter()`,
+			dependency: "callback",
+			source:     `import "callback"; import "tla"; export const x = 42`,
+		},
+		{
+			name:       "synchronous throw",
+			callback:   "reenter()",
+			dependency: "a",
+			throws:     true,
+			source:     `import "callback"; throw 17; export const x = 42`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			l := newMemoryModules(&vm, map[string]string{
+				"a":        tc.source,
+				"tla":      "await 0",
+				"callback": tc.callback,
+				"b":        fmt.Sprintf(`import {x} from %q; globalThis.result = x`, tc.dependency),
+			})
+			b, err := l.load(t.Context(), ekuma.ModuleRequest{
+				Specifier: "b",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var inner ekuma.Value
+			if err := vm.Global().Set(t.Context(), "reenter", vm.FuncOf("reenter", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				var err error
+				inner, err = b.Evaluate(ctx)
+				return nil, err
+			})); err != nil {
+				t.Fatal(err)
+			}
+			if tc.throws {
+				a, err := l.load(t.Context(), ekuma.ModuleRequest{
+					Specifier: "a",
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := a.Evaluate(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if st, reason := inner.PromiseState(); st != ekuma.PromiseRejected || !reason.Equal(vm.ValueOf(17)) {
+					t.Errorf("importer = %v, %v, want rejection with 17", st, reason)
+				}
+				return
+			}
+			if got := l.run(t, "a"); !got.Equal(vm.ValueOf(42)) {
+				t.Errorf("importer result = %v, want 42", got)
+			}
+		})
+	}
+}
+
 func TestReentrantCycleSynchronousThrow(t *testing.T) {
 	var vm ekuma.VM
 	l := newMemoryModules(&vm, map[string]string{

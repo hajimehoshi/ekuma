@@ -739,7 +739,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 		}
 	} else if m.status == moduleEvaluating {
 		// Keep the root whose promise escapes even if a throw prevents the SCC pop.
-		m.cycleRoot = activeCycleRoot(m)
+		m.cycleRoot, _ = activeCycleRoot(m, nil)
 		m = m.cycleRoot
 	}
 	if m.topLevelCapability != nil {
@@ -770,6 +770,11 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 			}
 		}
 		cx.rejectTopLevelCapabilities(m, e)
+		for _, s := range stack {
+			for _, parent := range s.asyncParents {
+				cx.asyncModuleExecutionRejected(parent, e)
+			}
+		}
 	} else if m.asyncOrder == asyncOrderUnset || m.asyncOrder == asyncOrderDone {
 		// m finished evaluating, possibly asynchronously as a dependency of another module.
 		cx.resolveTopLevelCapabilities(m)
@@ -779,11 +784,8 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 
 // activeCycleRoot returns the module that the active innerModuleEvaluation of m visited first
 // among those of the strongly connected component of m, counting the requests that it has not
-// followed yet.
-func activeCycleRoot(m *Module) *Module {
-	if m.evalStack == nil {
-		return m
-	}
+// followed yet. It also reports whether the component reaches the reentrant importer.
+func activeCycleRoot(m, importer *Module) (*Module, bool) {
 	// Each module on the stack reaches the modules above it, so those that m reaches are in its
 	// component. The paths can pass through modules that the evaluation has not visited yet.
 	root := m
@@ -797,6 +799,9 @@ func activeCycleRoot(m *Module) *Module {
 				continue
 			}
 			seen[d] = true
+			if d == importer {
+				return nil, true
+			}
 			switch {
 			case d.status == moduleEvaluating && d.evalStack == m.evalStack:
 				if d.dfsIndex < root.dfsIndex {
@@ -809,7 +814,7 @@ func activeCycleRoot(m *Module) *Module {
 			work = append(work, d)
 		}
 	}
-	return root
+	return root, false
 }
 
 // adoptTopLevelCapabilities moves any top-level capabilities from s onto the cycle root m
@@ -853,6 +858,11 @@ func (cx *ExecutionContext) rejectTopLevelCapabilities(m *Module, e storage.Valu
 			cx.contextOf(c.resolvingRealm()).RejectCapability(c, e)
 		}
 	}
+}
+
+func (m *Module) waitForModule(dep *Module) {
+	m.pendingAsyncDeps++
+	dep.asyncParents = append(dep.asyncParents, m)
 }
 
 // innerModuleEvaluation implements InnerModuleEvaluation for the module root and the index 0.
@@ -906,6 +916,14 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			// Each reentrant evaluation numbers its own stack from zero.
 			if dep.evalStack == stack {
 				m.dfsAncestorIndex = min(m.dfsAncestorIndex, dep.dfsAncestorIndex)
+			} else {
+				// The outer stack may still discover an async dependency. Wait
+				// for its entire cycle unless this edge closes a cycle across stacks.
+				root, backEdge := activeCycleRoot(dep, m)
+				if !backEdge {
+					m.waitForModule(root)
+				}
+				return storage.Undefined, true
 			}
 		} else {
 			dep = dep.cycleRoot
@@ -914,8 +932,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			}
 		}
 		if dep.asyncOrder > 0 {
-			m.pendingAsyncDeps++
-			dep.asyncParents = append(dep.asyncParents, m)
+			m.waitForModule(dep)
 		}
 		return storage.Undefined, true
 	}
@@ -956,13 +973,16 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 				s := (*stack)[len(*stack)-1]
 				*stack = (*stack)[:len(*stack)-1]
 				s.evalStack = nil
-				if s.asyncOrder == asyncOrderUnset {
+				s.cycleRoot = m
+				if s.asyncOrder == asyncOrderUnset && len(s.asyncParents) > 0 {
+					// A synchronous root can have importers on a reentrant stack.
+					cx.asyncModuleExecutionFulfilled(s)
+				} else if s.asyncOrder == asyncOrderUnset {
 					s.status = moduleEvaluated
 					s.evalEnv = jobEnvelope{}
 				} else {
 					s.status = moduleEvaluatingAsync
 				}
-				s.cycleRoot = m
 				if s != m {
 					if m.asyncOrder != asyncOrderUnset && s.asyncOrder != asyncOrderUnset {
 						m.cycleMembers = append(m.cycleMembers, s)
@@ -1169,8 +1189,13 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 				// The evaluation that p was part of ended abruptly before p's cycle was complete.
 				root = p
 			}
-			if inList[p] || root.hasError {
+			if inList[p] || root.hasError || p.hasError {
 				continue
+			}
+			// A reentrant importer can receive its order before its dependency.
+			// Keep the execution list in dependency order, including transitive parents.
+			if p.asyncOrder < mod.asyncOrder {
+				p.asyncOrder = cx.moduleEvaluations.nextAsyncOrder()
 			}
 			p.pendingAsyncDeps--
 			if p.pendingAsyncDeps == 0 {
