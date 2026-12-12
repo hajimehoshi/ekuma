@@ -267,11 +267,16 @@ func ZonesOfCountry(country string) []string {
 // CountryOfZone returns the ISO 3166 code of the country that the IANA time zone database
 // gives the zone with the primary identifier zone, or an empty string when it gives none.
 func CountryOfZone(zone string) string {
+	entry, _ := lookupZoneTab(zone)
+	return entry.country
+}
+
+func lookupZoneTab(zone string) (zoneTabEntry, bool) {
 	i, ok := slices.BinarySearchFunc(zoneTab, zone, func(e zoneTabEntry, target string) int {
 		return cmp.Compare(e.zone, target)
 	})
 	if !ok {
-		return ""
+		return zoneTabEntry{}, false
 	}
-	return zoneTab[i].country
+	return zoneTab[i], true
 }

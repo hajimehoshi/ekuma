@@ -4,7 +4,9 @@
 package datetime_test
 
 import (
+	"syscall/js"
 	"testing"
+	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 )
@@ -37,6 +39,11 @@ func TestLoadZoneIdentifier(t *testing.T) {
 			wantID:      "US/Pacific",
 			wantPrimary: "America/Los_Angeles",
 		},
+		{
+			name:        "Antarctica/South_Pole",
+			wantID:      "Antarctica/South_Pole",
+			wantPrimary: "Antarctica/McMurdo",
+		},
 	} {
 		if id, primary, _, ok := datetime.LoadZone(c.name); !ok || id != c.wantID || primary != c.wantPrimary {
 			t.Errorf("LoadZone(%q): got %q, %q, %v, want %q, %q, true", c.name, id, primary, ok, c.wantID, c.wantPrimary)
@@ -52,4 +59,38 @@ func TestLoadZoneRejectsUnlisted(t *testing.T) {
 			t.Errorf("LoadZone(%q): got (%q, true), want false", bad, id)
 		}
 	}
+}
+
+func TestLoadZoneLinkHistory(t *testing.T) {
+	intl := js.Global().Get("Intl")
+	if intl.Type() != js.TypeObject {
+		t.Skip("the host has no Intl")
+	}
+	original := intl.Get("DateTimeFormat")
+	t.Cleanup(func() { intl.Set("DateTimeFormat", original) })
+	// Simulate ICU versions that resolve HST to a fixed offset.
+	intl.Set("DateTimeFormat", js.Global().Get("Function").New(`
+		this.resolvedOptions = () => ({timeZone: "Etc/GMT+10"});
+	`))
+	_, primary, z, ok := datetime.LoadZone("hst")
+	if !ok {
+		t.Fatal("LoadZone(hst) failed")
+	}
+	// Before 1947, Honolulu observed a different offset from Etc/GMT+10.
+	sec := time.Date(1930, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	if off := z.OffsetSeconds(sec); primary != "Pacific/Honolulu" || off != -37800 {
+		t.Errorf("HST in 1930 = %q, %d, want Pacific/Honolulu, -37800", primary, off)
+	}
+}
+
+func TestThrowingSupportedValuesOf(t *testing.T) {
+	intl := js.Global().Get("Intl")
+	if intl.Type() != js.TypeObject {
+		t.Skip("the host has no Intl")
+	}
+	original := intl.Get("supportedValuesOf")
+	t.Cleanup(func() { intl.Set("supportedValuesOf", original) })
+	// JSON.parse throws a SyntaxError for the argument "timeZone".
+	intl.Set("supportedValuesOf", js.Global().Get("JSON").Get("parse"))
+	datetime.AddPlatformZoneIDs(make(map[string]string))
 }

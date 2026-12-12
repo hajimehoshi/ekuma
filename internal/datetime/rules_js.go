@@ -4,6 +4,7 @@
 package datetime
 
 import (
+	"cmp"
 	"strings"
 	"sync"
 	"syscall/js"
@@ -55,15 +56,20 @@ func findZone(id string) loadedZone {
 	if hostID == "" || hostID == "Local" {
 		return loadedZone{}
 	}
-	primary := hostID
-	// JavaScript hosts backed by ICU/CLDR can resolve IANA zones to legacy link names such as
-	// Asia/Calcutta. Resolve those links to their IANA primary identifier.
-	if target, ok := zoneLinks[primary]; ok {
-		primary = target
+	// ICU may map an IANA link to a fixed offset with different historical rules.
+	primary, link := zoneLinks[id]
+	if !link {
+		primary = id
+		if _, known := lookupZoneTab(id); !known {
+			// The host may also supply aliases absent from the IANA tables.
+			primary = cmp.Or(zoneLinks[hostID], hostID)
+		}
 	}
-	// Offsets and the boundaries of their periods must come from the same rules.
 	loc, err := time.LoadLocation(primary)
-	if err != nil && hostID != primary {
+	if err != nil && id != primary {
+		loc, err = time.LoadLocation(id)
+	}
+	if err != nil && hostID != primary && hostID != id {
 		loc, err = time.LoadLocation(hostID)
 	}
 	if err != nil {
@@ -84,12 +90,22 @@ func findZone(id string) loadedZone {
 // addPlatformZoneIDs adds the time zone identifiers reported by the JavaScript host's
 // Intl.supportedValuesOf("timeZone") to ids.
 func addPlatformZoneIDs(ids map[string]string) {
+	defer func() { recover() }()
 	intl := js.Global().Get("Intl")
-	if intl.Type() == js.TypeObject && intl.Get("supportedValuesOf").Type() == js.TypeFunction {
-		list := intl.Call("supportedValuesOf", "timeZone")
-		for i := range list.Length() {
-			id := list.Index(i).String()
-			ids[strings.ToLower(id)] = id
+	if intl.Type() != js.TypeObject {
+		return
+	}
+	// Reflect.get turns a throwing accessor into a recoverable syscall/js call.
+	supported := js.Global().Get("Reflect").Call("get", intl, "supportedValuesOf")
+	if supported.Type() != js.TypeFunction {
+		return
+	}
+	list := supported.Call("call", intl, "timeZone")
+	for i := range list.Length() {
+		id := list.Index(i).String()
+		key := strings.ToLower(id)
+		if _, ok := ids[key]; !ok {
+			ids[key] = id
 		}
 	}
 }
