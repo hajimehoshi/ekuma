@@ -96,7 +96,7 @@ const MissingKey = 1
 // MissingQueryKey returns the query key for key, which is a string that is not interned.
 func MissingQueryKey(key *Object) QueryKey {
 	// Missing keys can be used as names by lookups that read RawString directly.
-	key.String()
+	key.unreverseIfNeeded()
 	return QueryKey{key: key, idx: MissingKey}
 }
 

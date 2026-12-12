@@ -40,16 +40,20 @@ func newStringPos(p wtf8.Pos) stringPos {
 // String returns the WTF-8 contents of o in order.
 // For packed short strings, use [Value.String].
 func (o *Object) String() wtf8.String {
+	o.unreverseIfNeeded()
+	return o.RawString()
+}
+
+func (o *Object) unreverseIfNeeded() {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
-		panic("storage: String on non-string or short-string placeholder")
+		panic("storage: unreverseIfNeeded on non-string or short-string placeholder")
 	}
 	if o.flags&objReversed != 0 {
 		o.Unreverse()
 		if ValidateExec && !wtf8.IsCanonical(o.RawString()) {
-			panic("storage: String returned non-canonical WTF-8")
+			panic("storage: non-canonical WTF-8 after Unreverse")
 		}
 	}
-	return o.RawString()
 }
 
 // IsASCII reports whether the string o consists of ASCII characters only.
