@@ -411,11 +411,11 @@ func parseFormatted(s string, tz TimeZone, poll Poller) (float64, bool) {
 		}
 		sc.pos++
 		h, ok := sc.fixed(2)
-		if !ok {
+		if !ok || h > 23 {
 			return 0, false
 		}
 		m, ok := sc.fixed(2)
-		if !ok {
+		if !ok || m > 59 {
 			return 0, false
 		}
 		f.offset = h*msPerHour + m*msPerMinute
@@ -427,13 +427,7 @@ func parseFormatted(s string, tz TimeZone, poll Poller) (float64, bool) {
 			if len(tail) < 3 || !strings.HasPrefix(tail, " (") || tail[len(tail)-1] != ')' {
 				return 0, false
 			}
-			// The comment has no parentheses of its own.
-			for sc.pos += 2; sc.pos < len(s)-1; sc.pos++ {
-				sc.step()
-				if c := s[sc.pos]; c == '(' || c == ')' {
-					return 0, false
-				}
-			}
+			// The display name can contain unmatched parentheses.
 			sc.pos = len(s)
 		}
 	}
@@ -568,7 +562,7 @@ func parseLegacy(s string, tz TimeZone, poll Poller) float64 {
 	var numNeg [2]bool
 	numCount := 0
 
-	var hasMonth, hasSlashDate, hasTime, hasNumericOffset bool
+	var hasMonth, hasSlashDate, hasTime bool
 	ampm := 0 // 1 for AM and 2 for PM.
 
 	for !sc.done() {
@@ -624,6 +618,10 @@ func parseLegacy(s string, tz TimeZone, poll Poller) float64 {
 				if f.hasOffset {
 					return nan
 				}
+				// GMT and UTC can introduce a signed numeric offset.
+				if (w == "gmt" || w == "utc") && hasTime && (sc.peek() == '+' || sc.peek() == '-') {
+					continue
+				}
 				f.offset = zoneHours * msPerHour
 				f.hasOffset = true
 			default:
@@ -636,28 +634,29 @@ func parseLegacy(s string, tz TimeZone, poll Poller) float64 {
 
 		case (c == '+' || c == '-') && hasTime:
 			// An offset: +hh, +hhmm or +hh:mm.
-			if hasNumericOffset {
+			if f.hasOffset {
 				return nan
 			}
-			hasNumericOffset = true
 			sc.pos++
-			v, n := sc.number()
-			var off float64
-			switch {
-			case n == 4:
-				off = math.Floor(v/100)*msPerHour + modulo(v, 100)*msPerMinute
-			case n == 1 || n == 2:
-				off = v * msPerHour
+			h, n := sc.number()
+			var m float64
+			switch n {
+			case 4:
+				h, m = math.Floor(h/100), modulo(h, 100)
+			case 1, 2:
 				if sc.accept(':') {
-					m, ok := sc.fixed(2)
-					if !ok {
+					var ok bool
+					if m, ok = sc.fixed(2); !ok {
 						return nan
 					}
-					off += m * msPerMinute
 				}
 			default:
 				return nan
 			}
+			if h > 23 || m > 59 {
+				return nan
+			}
+			off := h*msPerHour + m*msPerMinute
 			if c == '-' {
 				off = -off
 			}

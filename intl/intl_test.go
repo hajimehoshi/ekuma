@@ -63,6 +63,18 @@ func TestParseLocalizedDateString(t *testing.T) {
 	}
 }
 
+func TestDateStringWithClosingParenthesis(t *testing.T) {
+	var vm ekuma.VM
+	vm.SetTimeZone(time.FixedZone("Office)", 0))
+	got := evalLocale(t, vm.InitialRealm(), `
+		const s = new Date(0).toString();
+		[s, Date.parse(s)].join();
+	`)
+	if want := "Thu Jan 01 1970 00:00:00 GMT+0000 (Office)),0"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestDateStringWithCustomLocalZone(t *testing.T) {
 	t.Setenv("TZ", "UTC")
 	original := time.Local

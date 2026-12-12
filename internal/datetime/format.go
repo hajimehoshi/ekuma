@@ -108,23 +108,6 @@ func appendTimeZone(b []byte, off float64, name string) []byte {
 	if name == "" || name[0] == '+' || name[0] == '-' {
 		return b
 	}
-	// Date.parse treats the name as a parenthesized comment. Some CLDR names
-	// contain an unmatched parenthesis, including Wolof's Central Daylight Time.
-	var depth int
-	for _, c := range name {
-		switch c {
-		case '(':
-			depth++
-		case ')':
-			if depth == 0 {
-				return b
-			}
-			depth--
-		}
-	}
-	if depth != 0 {
-		return b
-	}
 	b = append(b, " ("...)
 	b = append(b, name...)
 	return append(b, ')')

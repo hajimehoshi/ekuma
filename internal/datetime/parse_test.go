@@ -83,10 +83,6 @@ func TestParseFormattedFallback(t *testing.T) {
 			input:      "Thu, 31 Feb 2020 24:00:00 GMT",
 			equivalent: "2020-03-03T00:00:00Z",
 		},
-		{
-			input:      "Thu Jan 02 2020 03:04:05 GMT+2460",
-			equivalent: "2020-01-01T02:04:05Z",
-		},
 	} {
 		if got, want := datetime.Parse(tc.input, zone), datetime.Parse(tc.equivalent, zone); got != want {
 			t.Errorf("Parse(%q) = %v, want %v", tc.input, got, want)
@@ -95,6 +91,12 @@ func TestParseFormattedFallback(t *testing.T) {
 	for _, s := range []string{
 		"Thu, 02 Jan 2020 03:04:05 GMT garbage",
 		"Thu Jan 02 2020 03:04:05 GMT+09000",
+		"Thu Jan 02 2020 03:04:05 GMT+2400",
+		"Thu Jan 02 2020 03:04:05 GMT+0060",
+		"Jan 1, 1970 00:00:00 +2360",
+		"Jan 1, 1970 00:00:00 -24",
+		"Jan 1, 1970 00:00:00 +01:60",
+		"Jan 1, 1970 00:00:00 EST+0500",
 		"Thu, 02 Jan 2020 24:00:01 GMT",
 		"Thu, 02 Jan 2020 03:60:00 GMT",
 		"Thu, 02 Jan 2020 03:04:60 GMT",
@@ -169,11 +171,6 @@ func TestParsePolled(t *testing.T) {
 			name:  "fraction",
 			input: "2020-01-01T00:00:00.123" + strings.Repeat("9", long) + "Z",
 			want:  1577836800123,
-		},
-		{
-			name:  "comment of a formatted date",
-			input: "Wed Jan 01 2020 00:00:00 GMT+0000 (" + strings.Repeat("x", long) + ")",
-			want:  1577836800000,
 		},
 		{
 			name:  "spaces",
