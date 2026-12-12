@@ -335,6 +335,7 @@ func TestUnusableVMInspection(t *testing.T) {
 	checkUnusable(t, func() { vm.NewRealm() })
 	checkUnusable(t, func() { r.NewArrayBuffer(nil) })
 	checkUnusable(t, func() { r.BindModule(nil) })
+	checkUnusable(t, func() { r.BindScript(nil) })
 	checkUnusable(t, func() { r.NewDefaultExportSyntheticModule("m", obj) })
 	checkUnusable(t, func() { s.Evaluate(ctx) })
 	checkUnusable(t, func() { m.Link(ctx) })

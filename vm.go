@@ -656,6 +656,7 @@ var ErrRunning = errors.New("ekuma: AwaitJobs called while JavaScript runs")
 // if ctx is already done or stops the wait or a job. A stop makes the VM unusable.
 func (vm *VM) AwaitJobs(ctx context.Context) (bool, error) {
 	vm.initIfNeeded()
+	vm.resume()
 	if vm.e.Running() {
 		return false, ErrRunning
 	}

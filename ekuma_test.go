@@ -1918,6 +1918,41 @@ func TestCanceledValuePrecedence(t *testing.T) {
 	vm.Global()
 }
 
+func TestDirectValueOperandPrecedence(t *testing.T) {
+	var vm, other ekuma.VM
+	obj, foreign := vm.Global(), other.Global()
+	sym, err := runScript(t.Context(), &vm, "symbol", "Symbol()")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for name, call := range map[string]func(){
+		"SymbolKey":      func() { sym.GetWithValueKey(ctx, foreign) },
+		"InstanceOf":     func() { foreign.InstanceOf(ctx, sym) },
+		"InvokeWithThis": func() { obj.InvokeWithThis(ctx, foreign) },
+		"Set":            func() { obj.Set(ctx, "x", foreign) },
+		"Call":           func() { obj.Call(ctx, "f", foreign) },
+		"Invoke":         func() { obj.Invoke(ctx, foreign) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, _ := recoverHostPanic(call).(string)
+			if !strings.HasPrefix(got, "ekuma: value belongs to another VM") {
+				t.Errorf("panic = %q, want a foreign value panic", got)
+			}
+		})
+	}
+	vm.Global()
+	if _, err := foreign.Get(ctx, "x"); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	checkUnusable(t, func() { ekuma.Undefined.GetWithValueKey(ctx, foreign) })
+	checkUnusable(t, func() { ekuma.Undefined.SetWithValueKey(ctx, foreign, nil) })
+	checkUnusable(t, func() { ekuma.Undefined.DeleteWithValueKey(ctx, foreign) })
+	checkUnusable(t, func() { ekuma.Undefined.CallWithValueKey(ctx, foreign) })
+	checkUnusable(t, func() { obj.InvokeWithThis(ctx, foreign) })
+}
+
 func TestCanceledBeforeStart(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

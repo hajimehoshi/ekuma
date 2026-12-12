@@ -247,10 +247,32 @@ func (v Value) HostData() any {
 	return v.value.Object().HostData()
 }
 
-// vm returns the [VM] that the object, function or string v belongs to.
-func (v Value) vm(method string) (*VM, error) {
-	if host, ok := v.value.HostDefined().(*VM); ok {
-		host.e.CheckUsable()
+// owner checks the lifetime of the VM that owns v, if any.
+func (v Value) owner() *VM {
+	vm, _ := v.value.HostDefined().(*VM)
+	if vm != nil {
+		vm.e.CheckUsable()
+	}
+	return vm
+}
+
+// vm checks direct Value operands before receiver type and context cancellation.
+// Conversion of Go containers belongs to the interruptible operation.
+func (v Value) vm(method string, operand Value, args ...any) (*VM, error) {
+	host := v.owner()
+	operand.owner()
+	for _, arg := range args {
+		if a, ok := arg.(Value); ok {
+			a.owner()
+		}
+	}
+	if host != nil {
+		host.acceptValue(operand)
+		for _, arg := range args {
+			if a, ok := arg.(Value); ok {
+				host.acceptValue(a)
+			}
+		}
 		if !v.value.IsSymbol() {
 			return host, nil
 		}
@@ -276,7 +298,7 @@ func (v Value) resultContext(fallback *engine.ExecutionContext) *engine.Executio
 // and a [*ScriptError] when the operation throws a JavaScript exception.
 // If ctx is already done or interrupts the operation or its jobs, the error is the cause of ctx.
 func (v Value) Get(ctx context.Context, name string) (Value, error) {
-	vm, err := v.vm("Value.Get")
+	vm, err := v.vm("Value.Get", Undefined)
 	if err != nil {
 		return Undefined, err
 	}
@@ -290,21 +312,20 @@ func (v Value) Get(ctx context.Context, name string) (Value, error) {
 // expression v[key] converts it, and a conversion that throws is a [*ScriptError]. It panics if key
 // belongs to a different VM from v.
 func (v Value) GetWithValueKey(ctx context.Context, key Value) (Value, error) {
-	vm, err := v.vm("Value.GetWithValueKey")
+	vm, err := v.vm("Value.GetWithValueKey", key)
 	if err != nil {
 		return Undefined, err
 	}
-	k := vm.acceptValue(key)
 	cx := vm.hostContext()
 	return vm.run(ctx, v.resultContext(cx), func() (storage.Value, error) {
-		return cx.HostGet(v.value, k)
+		return cx.HostGet(v.value, key.value)
 	})
 }
 
 // Set sets the property named name on v to [VM.ValueOf](x), as an assignment in strict
 // mode does. The errors are those of [Value.Get].
 func (v Value) Set(ctx context.Context, name string, x any) error {
-	vm, err := v.vm("Value.Set")
+	vm, err := v.vm("Value.Set", Undefined, x)
 	if err != nil {
 		return err
 	}
@@ -317,14 +338,13 @@ func (v Value) Set(ctx context.Context, name string, x any) error {
 
 // SetWithValueKey is like [Value.Set], but takes key as [Value.GetWithValueKey] does.
 func (v Value) SetWithValueKey(ctx context.Context, key Value, x any) error {
-	vm, err := v.vm("Value.SetWithValueKey")
+	vm, err := v.vm("Value.SetWithValueKey", key, x)
 	if err != nil {
 		return err
 	}
-	k := vm.acceptValue(key)
 	cx := vm.hostContext()
 	_, err = vm.run(ctx, v.resultContext(cx), func() (storage.Value, error) {
-		return storage.Undefined, cx.HostSet(v.value, k, vm.valueOf(vm.initialRealm.cx, x))
+		return storage.Undefined, cx.HostSet(v.value, key.value, vm.valueOf(vm.initialRealm.cx, x))
 	})
 	return err
 }
@@ -332,7 +352,7 @@ func (v Value) SetWithValueKey(ctx context.Context, key Value, x any) error {
 // Delete deletes the property named name from v, as the delete operator in strict mode does.
 // The errors are those of [Value.Get].
 func (v Value) Delete(ctx context.Context, name string) error {
-	vm, err := v.vm("Value.Delete")
+	vm, err := v.vm("Value.Delete", Undefined)
 	if err != nil {
 		return err
 	}
@@ -345,14 +365,13 @@ func (v Value) Delete(ctx context.Context, name string) error {
 
 // DeleteWithValueKey is like [Value.Delete], but takes key as [Value.GetWithValueKey] does.
 func (v Value) DeleteWithValueKey(ctx context.Context, key Value) error {
-	vm, err := v.vm("Value.DeleteWithValueKey")
+	vm, err := v.vm("Value.DeleteWithValueKey", key)
 	if err != nil {
 		return err
 	}
-	k := vm.acceptValue(key)
 	cx := vm.hostContext()
 	_, err = vm.run(ctx, v.resultContext(cx), func() (storage.Value, error) {
-		return storage.Undefined, cx.HostDelete(v.value, k)
+		return storage.Undefined, cx.HostDelete(v.value, key.value)
 	})
 	return err
 }
@@ -367,7 +386,7 @@ func (vm *VM) indexKey(i int) storage.Value {
 // Index returns the property of v named by the decimal representation of i.
 // The errors are those of [Value.Get].
 func (v Value) Index(ctx context.Context, i int) (Value, error) {
-	vm, err := v.vm("Value.Index")
+	vm, err := v.vm("Value.Index", Undefined)
 	if err != nil {
 		return Undefined, err
 	}
@@ -380,7 +399,7 @@ func (v Value) Index(ctx context.Context, i int) (Value, error) {
 // SetIndex sets the property of v named by the decimal representation of i to [VM.ValueOf](x).
 // The errors are those of [Value.Get].
 func (v Value) SetIndex(ctx context.Context, i int, x any) error {
-	vm, err := v.vm("Value.SetIndex")
+	vm, err := v.vm("Value.SetIndex", Undefined, x)
 	if err != nil {
 		return err
 	}
@@ -397,7 +416,7 @@ func (v Value) SetIndex(ctx context.Context, i int, x any) error {
 // property is missing or its value is not a function, the error is a [*ScriptError] holding a
 // TypeError.
 func (v Value) Call(ctx context.Context, name string, args ...any) (Value, error) {
-	vm, err := v.vm("Value.Call")
+	vm, err := v.vm("Value.Call", Undefined, args...)
 	if err != nil {
 		return Undefined, err
 	}
@@ -411,15 +430,14 @@ func (v Value) Call(ctx context.Context, name string, args ...any) (Value, error
 
 // CallWithValueKey is like [Value.Call], but takes key as [Value.GetWithValueKey] does.
 func (v Value) CallWithValueKey(ctx context.Context, key Value, args ...any) (Value, error) {
-	vm, err := v.vm("Value.CallWithValueKey")
+	vm, err := v.vm("Value.CallWithValueKey", key, args...)
 	if err != nil {
 		return Undefined, err
 	}
-	k := vm.acceptValue(key)
 	cx := vm.hostContext()
 	return vm.run(ctx, v.resultContext(cx), func() (storage.Value, error) {
 		return vm.withArgs(args, func(a []storage.Value) (storage.Value, error) {
-			return cx.HostCallMethod(v.value, k, a)
+			return cx.HostCallMethod(v.value, key.value, a)
 		})
 	})
 }
@@ -444,7 +462,7 @@ func (v Value) New(ctx context.Context, args ...any) (Value, error) {
 }
 
 func (v Value) invoke(ctx context.Context, method string, construct bool, this Value, args []any) (Value, error) {
-	vm, err := v.vm(method)
+	vm, err := v.vm(method, this, args...)
 	if err != nil {
 		return Undefined, err
 	}
@@ -454,14 +472,13 @@ func (v Value) invoke(ctx context.Context, method string, construct bool, this V
 			Type:   v.Type(),
 		}
 	}
-	t := vm.acceptValue(this)
 	cx := vm.hostContext()
 	return vm.run(ctx, v.resultContext(cx), func() (storage.Value, error) {
 		return vm.withArgs(args, func(a []storage.Value) (storage.Value, error) {
 			if construct {
 				return cx.HostConstruct(v.value, a)
 			}
-			return cx.HostCall(v.value, t, a)
+			return cx.HostCall(v.value, this.value, a)
 		})
 	})
 }
@@ -471,17 +488,13 @@ func (v Value) invoke(ctx context.Context, method string, construct bool, this V
 // The errors are those of [Value.Get], for t. It panics if v
 // belongs to a different VM from t.
 func (v Value) InstanceOf(ctx context.Context, t Value) (bool, error) {
-	if owner, ok := v.value.HostDefined().(*VM); ok {
-		owner.e.CheckUsable()
-	}
-	vm, err := t.vm("Value.InstanceOf")
+	vm, err := t.vm("Value.InstanceOf", v)
 	if err != nil {
 		return false, err
 	}
-	value := vm.acceptValue(v)
 	cx := vm.hostContext()
 	r, err := vm.run(ctx, t.resultContext(cx), func() (storage.Value, error) {
-		return cx.HostInstanceOf(value, t.value)
+		return cx.HostInstanceOf(v.value, t.value)
 	})
 	return r.Truthy(), err
 }

@@ -141,7 +141,8 @@ func (r *Realm) parseScript(ctx context.Context, name string, src wtf8.String) (
 // for the name and source text of u. Binding takes no context and always runs to completion;
 // the context of [ParseUnboundScript] covers only the parse of u.
 func (r *Realm) BindScript(u *UnboundScript) *Script {
-	es := r.context().BindScript(u.s)
+	cx := r.context()
+	es := cx.BindScript(u.s)
 	return &Script{
 		vm:    r.vm,
 		realm: r,
