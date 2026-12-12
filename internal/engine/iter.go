@@ -731,7 +731,7 @@ func (cx *ExecutionContext) forInOwnKeys(o *storage.Object) (indices uint32, len
 	}
 	// The own keys of any other object are its elements, the length of an array, and the
 	// keys of its shape.
-	if !o.IsPlainForInTarget() {
+	if !o.IsPlainForInTarget() || int64(o.ElemCount())+int64(o.Shape().Count()) > storage.MaxValueSliceLen() {
 		return 0, false, cx.OwnKeys(o)
 	}
 	return uint32(o.ElemCount()), o.Kind() == storage.KindArray, o.Shape().StringKeys()
@@ -751,7 +751,7 @@ func (cx *ExecutionContext) forInNext(o *storage.Object) (storage.Value, bool) {
 			k := storage.IndexKey(i)
 			d, ok := cx.GetOwnProperty(it.obj, k)
 			if !ok {
-				it.missing = append(it.missing, k)
+				it.missing = cx.appendKey(it.missing, k)
 				continue
 			}
 			if d.Enumerable() {
@@ -773,7 +773,7 @@ func (cx *ExecutionContext) forInNext(o *storage.Object) (storage.Value, bool) {
 			d, ok := cx.getOwnPropertyAttrs(it.obj, k)
 			if !ok {
 				if it.visited == nil {
-					it.missing = append(it.missing, k)
+					it.missing = cx.appendKey(it.missing, k)
 				}
 				continue
 			}

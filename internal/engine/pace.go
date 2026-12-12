@@ -53,6 +53,17 @@ func CopyPolled[T any](cx *ExecutionContext, dst, src []T) int {
 	return storage.CopyPolled(&cx.Poller, dst, src)
 }
 
+// GrowList gives a full list room for another item or throws if it has reached limit.
+func GrowList[S any](cx *ExecutionContext, list []S, limit int64) []S {
+	n := int64(len(list))
+	if n >= limit {
+		cx.ThrowRangeError("invalid array length")
+	}
+	grown := make([]S, len(list), min(limit, max(8, n+n/2)))
+	CopyPolled(cx, grown, list)
+	return grown
+}
+
 // KnownASCII reports whether the string value v is already known to be pure ASCII without
 // scanning its bytes.
 func KnownASCII(v storage.Value) bool {

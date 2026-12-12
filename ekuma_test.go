@@ -4599,14 +4599,31 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 				if (packed[i] !== i) throw new Error("packed element changed at " + i);
 			}
 
+			const exact = new Uint8Array(140);
+			if (Object.keys(exact).length !== 140) throw new Error("lost indices");
+			exact.extra = 1;
+			assertRangeError("indices and name", () => Reflect.ownKeys(exact));
+
 			const bytes = new Uint8Array(150);
 			for (const source of [packed, bytes]) {
 				for (const fn of [Object.keys, Object.values, Object.entries,
-						Object.getOwnPropertyNames, Reflect.ownKeys]) {
+						Object.getOwnPropertyNames, Object.getOwnPropertySymbols, Reflect.ownKeys]) {
 					assertRangeError(fn.name, () => fn(source));
 				}
-				if (Object.getOwnPropertySymbols(source).length) throw new Error("unexpected symbols");
+				const proxy = new Proxy(source, {});
+				assertRangeError("proxy keys", () => Object.keys(proxy));
+				assertRangeError("proxy ownKeys", () => Reflect.ownKeys(proxy));
 			}
+			assertRangeError("defineProperties", () => Object.defineProperties({}, bytes));
+			assertRangeError("descriptors", () => Object.getOwnPropertyDescriptors(bytes));
+			assertRangeError("for-in", () => { for (const k in bytes) break; });
+			assertRangeError("spread properties", () => ({...bytes}));
+			assertRangeError("assign", () => Object.assign({}, bytes));
+			assertRangeError("ownKeys trap length", () => Reflect.ownKeys(new Proxy({}, {
+				ownKeys() { return {length: 141}; }
+			})));
+			Object.preventExtensions(bytes);
+			assertRangeError("isFrozen", () => Object.isFrozen(bytes));
 			assertRangeError("sort", () => bytes.sort((a, b) => a - b));
 			assertRangeError("toSorted", () => bytes.toSorted((a, b) => a - b));
 			assertRangeError("filter", () => bytes.filter(() => true));
@@ -4659,7 +4676,7 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 			if (Object.values(obj).length !== 5) throw new Error("lost enumerable values");
 			for (let i = 0; i < 6; i++) obj[Symbol()] = i;
 			assertRangeError("symbols", () => Object.getOwnPropertySymbols(obj));
-			if (Object.getOwnPropertyNames(obj).length !== 5) throw new Error("symbol filtering");
+			assertRangeError("mixed keys", () => Object.getOwnPropertyNames(obj));
 			assertRangeError("ownKeys", () => Reflect.ownKeys(obj));
 			assertRangeError("match", () => "a".repeat(6).match(/a/g));
 			assertRangeError("generic match", () => /a/g[Symbol.match]("aaaaaa"));

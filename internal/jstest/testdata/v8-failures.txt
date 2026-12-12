@@ -380,11 +380,6 @@ test/mjsunit/weakrefs/basics.js
 test/mjsunit/big-object-literal.js
 test/mjsunit/regress/regress-1215653.js
 
-# CreateListFromArrayLike reads the ownKeys result in order. Index 3 is
-# missing, so undefined triggers a TypeError. V8 expects its allocation
-# limit to trigger a RangeError first because length is 2**33.
-test/mjsunit/es6/proxies-ownkeys.js
-
 # SetMutableBinding throws ReferenceError on assignment to the module's own
 # uninitialized const z. V8 expects TypeError as it does for an import.
 test/mjsunit/modules-init3.mjs

@@ -165,7 +165,13 @@ func (cx *ExecutionContext) namespaceDefineOwnProperty(o *storage.Object, k stor
 
 // namespaceOwnKeys implements [[OwnPropertyKeys]] of the module namespace object o.
 func (cx *ExecutionContext) namespaceOwnKeys(o *storage.Object) []storage.PropKey {
-	keys := slices.Clone(cx.namespaceExports(o).keys)
+	exports := cx.namespaceExports(o).keys
+	n := int64(len(exports)) + int64(o.Shape().Count())
+	if n > storage.MaxValueSliceLen() {
+		cx.ThrowRangeError("invalid array length")
+	}
+	keys := make([]storage.PropKey, len(exports), n)
+	CopyPolled(cx, keys, exports)
 	for _, k := range o.Shape().Keys() {
 		keys = append(keys, storage.NamedKey(k))
 	}

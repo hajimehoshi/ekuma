@@ -1149,14 +1149,26 @@ func (cx *ExecutionContext) OwnKeys(o *storage.Object) []storage.PropKey {
 	if o.Flags()&storage.ObjExotic != 0 {
 		cx.resolve(o)
 	}
-	// Every element, every named property and length.
-	keys := make([]storage.PropKey, 0, o.ElemCount()+int(o.Shape().Count())+1)
+	var indices int
 	switch o.Class() {
 	case storage.ClassString:
-		keys = cx.appendIndexKeys(keys, o.ExtState().(*storage.Object).StringLength())
+		indices = o.ExtState().(*storage.Object).StringLength()
 	case storage.ClassTypedArray:
-		keys = cx.appendIndexKeys(keys, storage.TypedArrayLength(o))
+		indices = storage.TypedArrayLength(o)
 	}
+	var globalRealm *storage.RealmPart
+	var extra int
+	if o.Kind() == storage.KindArray {
+		extra++
+	}
+	if o.Pinned()&storage.PinnedGlobalSlots != 0 {
+		if r := o.CreationRealm(); r != nil && o == r.Global() && r.HasCanonicalGlobals() {
+			globalRealm = r
+			extra += r.CanonicalGlobalKeyCount()
+		}
+	}
+	keys := cx.reserveOwnKeys(nil, o, int64(indices)+int64(extra))
+	keys = cx.appendIndexKeys(keys, indices)
 	keys = cx.appendElemKeys(keys, o)
 	names := o.Shape().Keys()
 	if o.IsSparse() {
@@ -1170,7 +1182,7 @@ func (cx *ExecutionContext) OwnKeys(o *storage.Object) []storage.PropKey {
 				if n := len(keys); n > 0 && keys[n-1].Idx() > i {
 					sorted = false
 				}
-				keys = append(keys, storage.IndexKey(i))
+				keys = cx.appendKey(keys, storage.IndexKey(i))
 			}
 		}
 		if !sorted {
@@ -1178,14 +1190,13 @@ func (cx *ExecutionContext) OwnKeys(o *storage.Object) []storage.PropKey {
 		}
 	}
 	if o.Kind() == storage.KindArray {
-		keys = append(keys, storage.NamedKey(cx.Key(storage.KeyLength)))
+		keys = cx.appendKey(keys, storage.NamedKey(cx.Key(storage.KeyLength)))
 	}
-	var globalRealm *storage.RealmPart
-	if o.Pinned()&storage.PinnedGlobalSlots != 0 {
-		if r := o.CreationRealm(); r != nil && o == r.Global() && r.HasCanonicalGlobals() {
-			globalRealm = r
-			keys = r.AppendCanonicalGlobalKeys(keys)
+	if globalRealm != nil {
+		if globalRealm.CanonicalGlobalKeyCount() > cap(keys)-len(keys) {
+			cx.ThrowRangeError("invalid array length")
 		}
+		keys = globalRealm.AppendCanonicalGlobalKeys(keys)
 	}
 	for j, k := range names {
 		cx.pollAt(j)
@@ -1200,12 +1211,12 @@ func (cx *ExecutionContext) OwnKeys(o *storage.Object) []storage.PropKey {
 		if globalRealm != nil && globalRealm.IsCanonicalBuiltinGlobal(k) {
 			continue
 		}
-		keys = append(keys, storage.NamedKey(k))
+		keys = cx.appendKey(keys, storage.NamedKey(k))
 	}
 	for j, k := range names {
 		cx.pollAt(j)
 		if k.Kind() == storage.KindSymbol && k.Class() != storage.ClassPrivateName {
-			keys = append(keys, storage.NamedKey(k))
+			keys = cx.appendKey(keys, storage.NamedKey(k))
 		}
 	}
 	return keys
@@ -1361,23 +1372,29 @@ func (cx *ExecutionContext) DefineOwnProperty(o *storage.Object, k storage.PropK
 	return cx.defineOwnProperty(o, k, d)
 }
 
-// CheckIndexedKeyCount throws if the enumerable indices alone would overflow a value list.
-func (cx *ExecutionContext) CheckIndexedKeyCount(o *storage.Object) {
-	// Avoid building the key list when the indices are known to be present.
-	var n int
-	switch o.Class() {
-	case storage.ClassTypedArray:
-		n = storage.TypedArrayLength(o)
-	case storage.ClassString:
-		n = o.ExtState().(*storage.Object).StringLength()
-	default:
-		if o.Pinned()&storage.PackedMask != 0 {
-			n = o.ElemCount()
-		}
-	}
-	if int64(n) > storage.MaxValueSliceLen() {
+// reserveOwnKeys reserves space for elements, shape keys and extra keys such as
+// string indices. Holes and filtered names can make the final list shorter.
+func (cx *ExecutionContext) reserveOwnKeys(keys []storage.PropKey, o *storage.Object, extra int64) []storage.PropKey {
+	limit := storage.MaxValueSliceLen()
+	base := int64(len(keys)) + extra
+	n := base + int64(o.ElemCount())
+	if base > limit || n > limit && o.Pinned()&storage.PackedMask != 0 {
 		cx.ThrowRangeError("invalid array length")
 	}
+	room := min(n+int64(o.Shape().Count()), limit)
+	if room <= int64(cap(keys)) {
+		return keys
+	}
+	grown := make([]storage.PropKey, len(keys), room)
+	CopyPolled(cx, grown, keys)
+	return grown
+}
+
+func (cx *ExecutionContext) appendKey(keys []storage.PropKey, k storage.PropKey) []storage.PropKey {
+	if len(keys) == cap(keys) {
+		keys = GrowList(cx, keys, storage.MaxValueSliceLen())
+	}
+	return append(keys, k)
 }
 
 // appendIndexKeys appends the keys of the indices from 0 up to n to keys, checking for an
@@ -1395,6 +1412,16 @@ func (cx *ExecutionContext) appendIndexKeys(keys []storage.PropKey, n int) []sto
 // appendElemKeys appends the keys of the elements of o to keys, checking for an
 // interruption while it appends many.
 func (cx *ExecutionContext) appendElemKeys(keys []storage.PropKey, o *storage.Object) []storage.PropKey {
+	if o.ElemCount() > cap(keys)-len(keys) {
+		// Only the present elements count against the limit.
+		for i := range o.ElemCount() {
+			cx.pollAt(i)
+			if o.HasElementAt(uint32(i)) {
+				keys = cx.appendKey(keys, storage.IndexKey(uint32(i)))
+			}
+		}
+		return keys
+	}
 	for i := 0; i < o.ElemCount(); i += storage.PollInterval {
 		if i > 0 {
 			cx.Poll()
@@ -1413,18 +1440,46 @@ func (cx *ExecutionContext) EnumerableOwnKeys(o *storage.Object, keys []storage.
 	if cx.Interrupted() {
 		cx.Poll()
 	}
+	if limit := storage.MaxValueSliceLen(); int64(cap(keys)) > limit {
+		if int64(len(keys)) > limit {
+			cx.ThrowRangeError("invalid array length")
+		}
+		keys = keys[:len(keys):limit]
+	}
 	if !o.IsPlainOwnKeysTarget() {
-		for i, k := range cx.OwnKeys(o) {
+		own := cx.OwnKeys(o)
+		reuse := len(keys) == 0
+		if reuse {
+			keys = own[:0]
+		}
+		for i, k := range own {
 			cx.pollAt(i)
 			if k.IsSymbol() {
 				continue
 			}
 			if d, ok := cx.getOwnPropertyAttrs(o, k); ok && d.Enumerable() {
-				keys = append(keys, k)
+				keys = cx.appendKey(keys, k)
 			}
+		}
+		if reuse {
+			clear(own[len(keys):])
 		}
 		return keys
 	}
+	keys = cx.reserveOwnKeys(keys, o, 0)
 	keys = cx.appendElemKeys(keys, o)
-	return o.Shape().AppendEnumerableKeys(keys)
+	if int(o.Shape().Count()) <= cap(keys)-len(keys) {
+		return o.Shape().AppendEnumerableKeys(keys)
+	}
+	for i, k := range o.Shape().Keys() {
+		cx.pollAt(i)
+		if k.Kind() != storage.KindString {
+			continue
+		}
+		key := storage.NamedKey(k)
+		if d, ok := cx.getOwnPropertyAttrs(o, key); ok && d.Enumerable() {
+			keys = cx.appendKey(keys, key)
+		}
+	}
+	return keys
 }

@@ -1277,7 +1277,6 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"engine.Module.evaluationList":                               "bounded by module graph size",
 	"engine.ExecutionContext.asyncModuleExecutionFulfilled":      "sorts async parent module list",
 	"engine.ExecutionContext.dynamicImportAttributes":            "sorts import attributes list",
-	"engine.ExecutionContext.namespaceOwnKeys":                   "clones module namespace export keys",
 	"engine.ExecutionContext.setArrayLength":                     "sorts sparse array keys during length truncation",
 	"engine.ExecutionContext.sortIndexKeys":                      "sorts object index keys",
 	"engine.ExecutionContext.regExpLiteralFor":                   "bounded to short literal cache",
@@ -2421,7 +2420,6 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"engine.ExecutionContext.newModuleNamespace":     "validated module export name UTF-8",
 	"engine.ExecutionContext.newTail":                "canonical WTF-8 string builder contents",
 	"engine.ExecutionContext.padShort":               "single surrogate from wtf8.AppendRune",
-	"engine.ExecutionContext.propertyKeyList":        "ASCII int64 index digits",
 	"engine.FunctionSourceText":                      "ASCII prefix stripped from canonical WTF-8 function name",
 	"engine.agent.KeyString":                         "ASCII uint32 index digits",
 

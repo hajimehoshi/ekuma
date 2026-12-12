@@ -4,8 +4,6 @@
 package engine
 
 import (
-	"strconv"
-
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -470,9 +468,9 @@ func (cx *ExecutionContext) proxyOwnKeys(o *storage.Object) []storage.PropKey {
 	for _, k := range cx.OwnKeys(target) {
 		p.Step(cx)
 		if d, ok := cx.GetOwnProperty(target, k); ok && !d.Configurable() {
-			nonconfigurable = append(nonconfigurable, k)
+			nonconfigurable = cx.appendKey(nonconfigurable, k)
 		} else {
-			configurable = append(configurable, k)
+			configurable = cx.appendKey(configurable, k)
 		}
 	}
 	if extensible && len(nonconfigurable) == 0 {
@@ -507,18 +505,18 @@ func (cx *ExecutionContext) propertyKeyList(v storage.Value) []storage.PropKey {
 		cx.ThrowTypeError("CreateListFromArrayLike called on non-object")
 	}
 	n := cx.LengthOfArrayLike(v.RawObject())
+	if n > storage.MaxValueSliceLen() {
+		cx.ThrowRangeError("invalid array length")
+	}
 	keys := make([]storage.PropKey, 0, InitialArrayLikeCap(n))
 	for i := range n {
 		cx.PollStep()
 		k := storage.IndexKey(uint32(i))
-		if i > storage.MaxArrayIndex {
-			k = cx.KeyOfString(wtf8.String(strconv.FormatInt(i, 10)))
-		}
 		e := cx.getProp(v.RawObject(), k, v)
 		if !e.IsString() && !e.IsSymbol() {
 			cx.ThrowTypeError(cx.DisplayString(e) + " is not a valid property name")
 		}
-		keys = append(keys, cx.ToPropertyKey(e))
+		keys = cx.appendKey(keys, cx.ToPropertyKey(e))
 	}
 	return keys
 }

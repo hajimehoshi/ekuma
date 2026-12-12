@@ -163,7 +163,6 @@ func reflectIsExtensible(cx *engine.ExecutionContext, this storage.Value, args [
 func reflectOwnKeys(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	requireReflectTarget(cx, arg(args, 0), "ownKeys")
 	o := args[0].Object()
-	cx.CheckIndexedKeyCount(o)
 	return keyArray(cx, cx.OwnKeys(o))
 }
 

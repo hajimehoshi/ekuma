@@ -5,6 +5,7 @@ package storage
 
 import (
 	"math"
+	"math/bits"
 
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -227,6 +228,11 @@ func (r *RealmPart) FlushPendingGlobals() {
 		}
 		r.MaterializePendingGlobalSlot(uint8(id), r.Intern(spec.name))
 	}
+}
+
+// CanonicalGlobalKeyCount returns the number of still-present canonical built-in globals.
+func (r *RealmPart) CanonicalGlobalKeyCount() int {
+	return bits.OnesCount64(r.canonicalGlobals[0]) + bits.OnesCount64(r.canonicalGlobals[1])
 }
 
 // AppendCanonicalGlobalKeys appends the interned keys of all still-present canonical built-in

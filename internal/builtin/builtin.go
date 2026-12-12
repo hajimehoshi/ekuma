@@ -359,7 +359,6 @@ func enumerableOwn(cx *engine.ExecutionContext, o *storage.Object, entries bool)
 	if out, ok := cx.Quiet().PlainEnumerableOwn(o, entries); ok {
 		return out
 	}
-	cx.CheckIndexedKeyCount(o)
 	ks := cx.OwnKeys(o)
 	out := make([]storage.Value, 0, min(int64(len(ks)), storage.MaxValueSliceLen()))
 	var pacer engine.Pacer
@@ -400,16 +399,21 @@ func objectDefineProperties(cx *engine.ExecutionContext, o *storage.Object, prop
 		d storage.PropDesc
 	}
 	ks := cx.OwnKeys(src)
-	list := make([]entry, 0, len(ks))
+	limit := listLimit[entry]()
+	list := make([]entry, 0, engine.InitialArrayLikeCap(min(int64(len(ks)), limit)))
 	for _, k := range ks {
 		cx.PollStep()
 		d, ok := cx.GetOwnProperty(src, k)
 		if !ok || !d.Enumerable() {
 			continue
 		}
+		desc := cx.ToPropertyDescriptor(cx.Get(src, k))
+		if len(list) == cap(list) {
+			list = engine.GrowList(cx, list, limit)
+		}
 		list = append(list, entry{
 			k: k,
-			d: cx.ToPropertyDescriptor(cx.Get(src, k)),
+			d: desc,
 		})
 	}
 	for _, e := range list {
@@ -728,7 +732,6 @@ func objectGetOwnPropertyDescriptors(cx *engine.ExecutionContext, this storage.V
 
 func objectGetOwnPropertyNames(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	o := cx.ToObject(arg(args, 0))
-	cx.CheckIndexedKeyCount(o)
 	ks := cx.OwnKeys(o)
 	out := make([]storage.Value, 0, min(int64(len(ks)), storage.MaxValueSliceLen()))
 	var pacer engine.Pacer
@@ -755,7 +758,6 @@ func objectGetOwnPropertySymbols(cx *engine.ExecutionContext, this storage.Value
 
 func objectKeys(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	o := cx.ToObject(arg(args, 0))
-	cx.CheckIndexedKeyCount(o)
 	return keyArray(cx, cx.EnumerableOwnKeys(o, nil))
 }
 

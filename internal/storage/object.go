@@ -619,7 +619,7 @@ func (o *Object) IsPlainForInTarget() bool {
 	if ValidateExec && !o.HasProperties() {
 		panic("storage: IsPlainForInTarget on non-object")
 	}
-	return o.flags&(ObjExotic|ObjSparse) == 0 && o.pinned&PinnedGlobalSlots == 0 && o.class != ClassString && !o.HasHole()
+	return o.flags&(ObjExotic|ObjSparse) == 0 && o.pinned&PinnedGlobalSlots == 0 && o.class != ClassString && o.class != ClassTypedArray && !o.HasHole()
 }
 
 // ProxyState returns the internal state of a Proxy object, or (nil, false) for other classes.
