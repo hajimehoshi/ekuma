@@ -171,7 +171,7 @@ func (m *mailbox) close() {
 	m.closed = true
 	m.notified = nil
 	m.count.Store(0)
-	m.wake.Store(nil)
+	m.poke()
 }
 
 // abort marks w as discarded and removes it from the mailbox if it was already posted.
@@ -472,6 +472,7 @@ func (ag *agent) waitForJobs() bool {
 	var wake <-chan struct{}
 	var minWait time.Duration
 	for {
+		ag.ResumeInterruption()
 		if ag.Interrupted() {
 			ag.Poll()
 		}
@@ -506,6 +507,7 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 	deadline, ok := ag.asyncWaiters.earliestDeadline()
 	if ok {
 		d := deadline.Sub(ag.Now())
+		ag.ResumeInterruption()
 		if ag.PendingInterruptCause() != nil {
 			return false, false
 		}
@@ -523,6 +525,7 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 	case <-timerCh:
 		// The timer measures real time, which the clock may run behind.
 		now := ag.Now()
+		ag.ResumeInterruption()
 		if ag.PendingInterruptCause() != nil {
 			return false, false
 		}

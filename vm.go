@@ -726,6 +726,7 @@ func (vm *VM) SetClock(now func() time.Time) {
 	vm.e.SetClock(func() time.Time {
 		ctx := vm.ctx
 		t := now()
+		vm.e.ResumeInterruption()
 		if vm.e.Running() && ctx != nil {
 			vm.interruptIfDone(ctx)
 		}
@@ -741,6 +742,7 @@ type vmRandomSource struct {
 func (s vmRandomSource) Uint64() uint64 {
 	ctx := s.vm.ctx
 	v := s.src.Uint64()
+	s.vm.e.ResumeInterruption()
 	if s.vm.e.Running() && ctx != nil {
 		s.vm.interruptIfDone(ctx)
 	}

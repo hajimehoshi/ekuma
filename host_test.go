@@ -1651,3 +1651,40 @@ func TestAtomicsWaitCancelForwardsNotification(t *testing.T) {
 		cancel2()
 	}
 }
+
+func TestRecoveredSourceFailureStopsScript(t *testing.T) {
+	for _, expr := range []string{"Date.now()", "Math.random()"} {
+		t.Run(expr, func(t *testing.T) {
+			var vm ekuma.VM
+			buf := make([]byte, 1)
+			if err := vm.Global().Set(t.Context(), "buf", vm.NewArrayBuffer(buf)); err != nil {
+				t.Fatal(err)
+			}
+			child, cancel := context.WithCancel(t.Context())
+			cancel()
+			if expr == "Date.now()" {
+				boom := vm.FuncOf("boom", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					panic("boom")
+				})
+				vm.SetClock(func() time.Time {
+					recoverHostPanic(func() { boom.Invoke(t.Context()) })
+					return time.Time{}
+				})
+			} else {
+				vm.SetRandomSource(funcRandSource(func() uint64 {
+					recoverHostPanic(func() { vm.Global().Get(child, "x") })
+					return 1
+				}))
+			}
+			src := "const bytes = new Uint8Array(buf); " + expr + "; bytes[0] = 1"
+			if expr == "Date.now()" {
+				checkUnusable(t, func() { runScript(t.Context(), &vm, "clock", src) })
+			} else if _, err := runScript(t.Context(), &vm, "random", src); !errors.Is(err, context.Canceled) {
+				t.Errorf("random interruption = %v, want context.Canceled", err)
+			}
+			if buf[0] != 0 {
+				t.Error("script wrote to host memory after a recovered failure")
+			}
+		})
+	}
+}
