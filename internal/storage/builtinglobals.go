@@ -145,7 +145,7 @@ func (r *RealmPart) PendingBuiltinGlobal(key *Object) (BuiltinGlobalSpec, uint8,
 	if key == nil || key.kind != KindString {
 		return BuiltinGlobalSpec{}, 0, false
 	}
-	return r.pendingBuiltinGlobalName(key.Text())
+	return r.pendingBuiltinGlobalName(key.Str())
 }
 
 func (r *RealmPart) pendingBuiltinGlobalName(name wtf8.String) (BuiltinGlobalSpec, uint8, bool) {

@@ -29,7 +29,7 @@ func (ag *agent) KeyString(k storage.PropKey) wtf8.String {
 	if k.Key().Kind() == storage.KindSymbol {
 		return "Symbol(" + k.Key().Text() + ")"
 	}
-	return k.Key().Text()
+	return k.Key().Str()
 }
 
 // ToPropertyKey implements ToPropertyKey.

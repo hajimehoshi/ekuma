@@ -1149,7 +1149,7 @@ func IsObjectPrototypeKey(key *Object) bool {
 	if key == nil || key.kind != KindString {
 		return false
 	}
-	switch key.Text() {
+	switch key.Str() {
 	case "constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable",
 		"toString", "toLocaleString", "valueOf", "__proto__",
 		"__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__":

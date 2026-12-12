@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 func TestQueryOfMissingKeyNotInterned(t *testing.T) {
@@ -151,5 +152,71 @@ func BenchmarkHasOwnPropertyPlainShortMiss(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		_, _ = cx.HasOwnPropertyPlain(plainObj, miss)
+	}
+}
+
+func TestReversedQuery(t *testing.T) {
+	const typedArray = `const view = new Uint8Array();
+		Object.setPrototypeOf(view, new Proxy({}, {has: () => true, get: () => 42}));`
+	for _, tc := range []struct {
+		key   string
+		setup string
+		test  string
+	}{
+		{
+			key:  "hasOwnProperty",
+			test: `typeof ({}[key]) === "function"`,
+		},
+		{
+			key:  "SharedArrayBuffer",
+			test: `Object.hasOwn(globalThis,key) && typeof globalThis[key] === "function"`,
+		},
+		{
+			key:   "5432109876.1-",
+			setup: typedArray,
+			test:  `key in view && view[key] === 42`,
+		},
+		{
+			key:   "-1.6789012345",
+			setup: typedArray,
+			test:  `!Reflect.has(view,key) && view[key] === undefined`,
+		},
+		{
+			key:  "missing文字列のとても長いプロパティ名",
+			test: `(() => { try { null[key]; } catch(e) { return e.message.includes(key); } })()`,
+		},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			cx := newTestContext(t)
+			fn, err := runScript(cx, "query", `(key => {`+tc.setup+`return `+tc.test+`; })`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := cx.NewString(wtf8.FromValidUTF8(tc.key[4:]))
+			for i := 3; i >= 0; i-- {
+				key = cx.Prepend(key, storage.Character(tc.key[i]))
+			}
+			if !key.RawObject().IsReversed() {
+				t.Fatal("expected a reversed builder")
+			}
+			got, err := cx.HostCall(fn, storage.Undefined, []storage.Value{key})
+			if err != nil || !storage.ToBoolean(got) {
+				t.Errorf("query: got %v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestMissingQueryKeyText(t *testing.T) {
+	cx := newTestContext(t)
+	key := cx.NewString("ntProperty")
+	for _, c := range []byte("esba") {
+		key = cx.Prepend(key, storage.Character(c))
+	}
+	if !key.RawObject().IsReversed() {
+		t.Fatal("expected reversed key")
+	}
+	if got := storage.MissingQueryKey(key.RawObject()).Key().Text(); got != "absentProperty" {
+		t.Errorf("missing key text = %q", got)
 	}
 }

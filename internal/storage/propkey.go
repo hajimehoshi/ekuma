@@ -105,6 +105,8 @@ func NamedQueryKey(key *Object) QueryKey {
 
 // MissingQueryKey returns the query key for key, which is a string that is not interned.
 func MissingQueryKey(key *Object) QueryKey {
+	// Missing keys can be used as names by lookups that read Text directly.
+	key.Str()
 	return QueryKey{key: key, idx: MissingKey}
 }
 
@@ -163,11 +165,8 @@ func (sp *Space) QueryStringKey(o *Object) QueryKey {
 		o.SetExtState(k)
 		return QueryKey{key: k}
 	}
-	// Not interning o keeps a read of a missing key from adding to the interned strings.
-	return QueryKey{
-		key: o,
-		idx: MissingKey,
-	}
+	// Str above has already normalized the key for readers of Text.
+	return QueryKey{key: o, idx: MissingKey}
 }
 
 // isEnumerableString reports whether key is a string and flags make the property enumerable.
@@ -194,7 +193,7 @@ func IsCanonicalNumericString(key *Object) bool {
 	if key.kind != KindString {
 		return false
 	}
-	s := key.Text()
+	s := key.Str()
 	if len(s) == 0 {
 		return false
 	}
