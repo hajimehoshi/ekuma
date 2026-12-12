@@ -604,11 +604,13 @@ func (p *parser) init(src string, opts *Options, module bool) {
 }
 
 func writeStringPolled(b *strings.Builder, s string, poll func()) {
-	for i := 0; i < len(s); i += pollBytes {
+	for i := 0; i < len(s); {
 		if poll != nil {
 			poll()
 		}
-		b.WriteString(s[i:min(i+pollBytes, len(s))])
+		end := i + min(pollBytes, len(s)-i)
+		b.WriteString(s[i:end])
+		i = end
 	}
 }
 
@@ -623,7 +625,7 @@ func validateWTF8(src string, poll func()) int {
 		if i > 0 {
 			poll()
 		}
-		end := min(i+pollBytes, len(src))
+		end := i + min(pollBytes, len(src)-i)
 		if end < len(src) {
 			for k := 0; k < 3 && end > i && !utf8.RuneStart(src[end]); k++ {
 				end--
@@ -643,11 +645,11 @@ func validateWTF8(src string, poll func()) int {
 // invalidWTF8 returns the offset of the first byte of src that is not part of a code point
 // in canonical WTF-8, or -1 if there is none.
 func invalidWTF8(src string, poll func()) int {
-	nextPoll := pollBytes
+	var lastPoll int
 	for pos := 0; pos < len(src); {
-		if poll != nil && pos >= nextPoll {
+		if poll != nil && pos-lastPoll >= pollBytes {
 			poll()
-			nextPoll = pos + pollBytes
+			lastPoll = pos
 		}
 		c := src[pos]
 		if c < utf8.RuneSelf {
@@ -656,7 +658,7 @@ func invalidWTF8(src string, poll func()) int {
 		}
 		if c == 0xed && pos+2 < len(src) && src[pos+1] >= 0xa0 && src[pos+1] <= 0xbf && src[pos+2]&0xc0 == 0x80 {
 			// A surrogate pair is a single four-byte sequence, never two surrogates.
-			if src[pos+1] <= 0xaf && pos+4 < len(src) && src[pos+3] == 0xed && src[pos+4] >= 0xb0 && src[pos+4] <= 0xbf {
+			if src[pos+1] <= 0xaf && len(src)-pos > 4 && src[pos+3] == 0xed && src[pos+4] >= 0xb0 && src[pos+4] <= 0xbf {
 				return pos + 3
 			}
 			pos += 3

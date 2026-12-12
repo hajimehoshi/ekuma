@@ -5,6 +5,7 @@
 package srcpos
 
 import (
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -39,8 +40,15 @@ const codePointBlock = 256
 // pollBytes is the number of source bytes scanned between two calls of a poll function.
 const pollBytes = 1 << 16
 
-// NewTable returns a Table for the text src.
+// NewTable returns a Table for the prefix of src that fits in int32 byte offsets.
 func NewTable(src wtf8.String) *Table {
+	if len(src) > math.MaxInt32 {
+		end := math.MaxInt32
+		for end > 0 && !utf8.RuneStart(src[end]) {
+			end--
+		}
+		src = src[:end]
+	}
 	return &Table{
 		src: src,
 	}
@@ -137,11 +145,11 @@ func PositionPoll(src wtf8.String, offset int, poll func()) (line, column int) {
 	offset = min(max(offset, 0), len(src))
 	line = 1
 	lineStart := 0
-	nextPoll := pollBytes
+	var lastPoll int
 	for i := 0; i < offset; i++ {
-		if poll != nil && i >= nextPoll {
+		if poll != nil && i-lastPoll >= pollBytes {
 			poll()
-			nextPoll = i + pollBytes
+			lastPoll = i
 		}
 		switch c := src[i]; {
 		case c == '\n':
@@ -156,7 +164,7 @@ func PositionPoll(src wtf8.String, offset int, poll func()) (line, column int) {
 			}
 			line++
 			lineStart = i + 1
-		case c == 0xe2 && i+2 < len(src) && src[i+1] == 0x80 && (src[i+2] == 0xa8 || src[i+2] == 0xa9):
+		case c == 0xe2 && len(src)-i > 2 && src[i+1] == 0x80 && (src[i+2] == 0xa8 || src[i+2] == 0xa9):
 			if i+2 >= offset {
 				break
 			}
@@ -177,7 +185,7 @@ func countCodePointsPoll(s wtf8.String, poll func()) int {
 		if i > 0 {
 			poll()
 		}
-		end := min(i+pollBytes, len(s))
+		end := i + min(pollBytes, len(s)-i)
 		if end < len(s) {
 			for k := 0; k < 3 && end > i && !utf8.RuneStart(s[end]); k++ {
 				end--
@@ -190,13 +198,15 @@ func countCodePointsPoll(s wtf8.String, poll func()) int {
 }
 
 func isASCII(src wtf8.String, poll func()) bool {
-	for i := 0; i < len(src); i += pollBytes {
+	for i := 0; i < len(src); {
 		if poll != nil && i > 0 {
 			poll()
 		}
-		if !wtf8.IsASCII(src[i:min(i+pollBytes, len(src))]) {
+		end := i + min(pollBytes, len(src)-i)
+		if !wtf8.IsASCII(src[i:end]) {
 			return false
 		}
+		i = end
 	}
 	return true
 }
@@ -206,11 +216,11 @@ func utf16Len(s wtf8.String, poll func()) int {
 		return wtf8.Len(s)
 	}
 	var n int
-	nextPoll := pollBytes
+	var lastPoll int
 	for i := 0; i < len(s); {
-		if i >= nextPoll {
+		if i-lastPoll >= pollBytes {
 			poll()
-			nextPoll = i + pollBytes
+			lastPoll = i
 		}
 		if s[i] < 0x80 {
 			n++
@@ -229,13 +239,15 @@ func utf16Len(s wtf8.String, poll func()) int {
 }
 
 func hasByte(s wtf8.String, b byte, poll func()) bool {
-	for i := 0; i < len(s); i += pollBytes {
+	for i := 0; i < len(s); {
 		if poll != nil && i > 0 {
 			poll()
 		}
-		if strings.IndexByte(string(s[i:min(i+pollBytes, len(s))]), b) >= 0 {
+		end := i + min(pollBytes, len(s)-i)
+		if strings.IndexByte(string(s[i:end]), b) >= 0 {
 			return true
 		}
+		i = end
 	}
 	return false
 }
@@ -246,11 +258,12 @@ func lineStarts(src wtf8.String, ascii bool, poll func()) []int32 {
 	if !hasByte(src, '\r', poll) && (ascii || !hasLineSeparator(src, poll)) {
 		// Every line ends with LF.
 		starts := []int32{0}
-		for base := 0; base < len(src); base += pollBytes {
+		for base := 0; base < len(src); {
 			if poll != nil && base > 0 {
 				poll()
 			}
-			chunk := src[base:min(base+pollBytes, len(src))]
+			end := base + min(pollBytes, len(src)-base)
+			chunk := src[base:end]
 			for i := 0; ; {
 				j := strings.IndexByte(string(chunk[i:]), '\n')
 				if j < 0 {
@@ -259,15 +272,16 @@ func lineStarts(src wtf8.String, ascii bool, poll func()) []int32 {
 				i += j + 1
 				starts = append(starts, int32(base+i))
 			}
+			base = end
 		}
 		return starts
 	}
 	starts := []int32{0}
-	nextPoll := pollBytes
+	var lastPoll int
 	for i := 0; i < len(src); i++ {
-		if poll != nil && i >= nextPoll {
+		if poll != nil && i-lastPoll >= pollBytes {
 			poll()
-			nextPoll = i + pollBytes
+			lastPoll = i
 		}
 		switch c := src[i]; {
 		case c == '\n':
@@ -277,7 +291,7 @@ func lineStarts(src wtf8.String, ascii bool, poll func()) []int32 {
 				i++
 			}
 			starts = append(starts, int32(i+1))
-		case c == 0xe2 && i+2 < len(src) && src[i+1] == 0x80 && (src[i+2] == 0xa8 || src[i+2] == 0xa9):
+		case c == 0xe2 && len(src)-i > 2 && src[i+1] == 0x80 && (src[i+2] == 0xa8 || src[i+2] == 0xa9):
 			i += 2
 			starts = append(starts, int32(i+1))
 		}
@@ -288,14 +302,14 @@ func lineStarts(src wtf8.String, ascii bool, poll func()) []int32 {
 // hasLineSeparator reports whether s contains U+2028 or U+2029.
 func hasLineSeparator(s wtf8.String, poll func()) bool {
 	var scanned int
-	nextPoll := pollBytes
+	var lastPoll int
 	for {
-		if poll != nil && scanned >= nextPoll {
+		if poll != nil && scanned-lastPoll >= pollBytes {
 			poll()
-			nextPoll = scanned + pollBytes
+			lastPoll = scanned
 		}
 		i := strings.IndexByte(string(s), 0xe2)
-		if i < 0 || i+2 >= len(s) {
+		if i < 0 || len(s)-i <= 2 {
 			return false
 		}
 		if s[i+1] == 0x80 && (s[i+2] == 0xa8 || s[i+2] == 0xa9) {
