@@ -12,7 +12,7 @@ var iSO8601PatternsBlocks string
 
 // ISO8601Patterns maps locales to the date, time and interval patterns of the ISO 8601 calendar.
 var ISO8601Patterns = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "afakarasastazbebgbnbrbrxbscacebchrcopcscvcydadedoidsbeleneoesetfaff-Adlmfifilfofrfygagdhahehihi-" +
 			"Latnhrhsbiaidieigisitjvkabkk-Arabkmknkokkok-Latnksks-Devakxvlijlldmaimimkmlmnimrmsnenlnoocomorpc" +
 			"mpsptqurmrorusascscnsd-Devashnsiskslsmnsosusvswsw-KEsyrtatetgthtitkttukundurviwoxhyoyueyue-Hansz" +
@@ -28,7 +28,7 @@ var ISO8601Patterns = Map{
 			289,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1eAf\x1f{1} 'at' {0}\x1eAl\x1f{1} 'at' {0}\x1eAm\x1f{1}, {0}\x1eAs\x1f{1}, {0}\x1eCf\x1f{1} {0}\x1eCl\x1f{1} {0}\x1eCm\x1f{1} {0}\x1eCs\x1f{1}" +
 			" {0}\x1eFf\x1fy MMMM d, EEEE\x1eFl\x1fy MMMM d\x1eFm\x1fy MMM d\x1eFs\x1fy-MM-dd\x1eI\x1f{0}\u2009–\u2009{1}\x1eIBh/B\x1fh B\u2009–\u2009h B" +
 			"\x1eIBh/h\x1fh–h B\x1eIBhm/B\x1fh:mm B\u2009–\u2009h:mm B\x1eIBhm/h\x1fh:mm–h:mm B\x1eIBhm/m\x1fh:mm–h:mm B\x1eIGy/G\x1fG y\u2009" +

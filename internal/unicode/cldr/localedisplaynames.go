@@ -12,7 +12,7 @@ var localeDisplayNamesBlocks string
 
 // LocaleDisplayNames maps locales to the display names of languages, scripts, variants and calendars, the short names of regions, and the patterns of locale names, as records in the form of [Field]. "l", "s" and "v" followed by a code are the names of a language, a script or a variant, "c" followed by a Unicode calendar type the name of a calendar, and "r" followed by a region code the short name of a region. A language or script name may be followed by "|s" for its short form. "p" is the pattern of a locale name and "q" the pattern of the separator of its qualifiers. A record that a locale shares with its parent is left out.
 var LocaleDisplayNames = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "adyafagqakamarar-EGar-LYar-SAasasaastazaz-Cyrlbabal-Latnbasbebembezbgbgcbhoblobmbnbn-INbobrbrxbs" +
 			"bs-Cyrlbuacaccpcecebcggchrckbcopcscswcvcydadavdede-ATde-CHdjedoidsbduadyodzebueeelel-polytonenen" +
 			"-001en-AUen-CAen-GBeoeses-419es-ARes-BOes-CLes-COes-CRes-DOes-ECes-GTes-HNes-MXes-NIes-PAes-PEes" +
@@ -49,7 +49,7 @@ var LocaleDisplayNames = Map{
 			1055, 1062, 1072, 1074,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1ecbuddhist\x1fBuddhist Calendar\x1ecchinese\x1fChinese Calendar\x1eccoptic\x1fCoptic Calendar\x1ecdangi\x1fDangi Cale" +
 			"ndar\x1ecethioaa\x1fEthiopic Amete Alem Calendar\x1ecethiopic\x1fEthiopic Calendar\x1ecgregory\x1fGregorian Calend" +
 			"ar\x1echebrew\x1fHebrew Calendar\x1ecindian\x1fIndian National Calendar\x1ecislamic\x1fHijri Calendar\x1ecislamic-civ" +

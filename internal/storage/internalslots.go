@@ -43,7 +43,7 @@ func IteratorState(v Value) any {
 
 // ThisNumberValue implements ThisNumberValue. It reports false when the specification throws.
 func ThisNumberValue(v Value) (float64, bool) {
-	if v.o == NumberObject {
+	if v.o == numberObject {
 		return v.n, true
 	}
 	if v.IsObject() && v.o.class == ClassNumber {
@@ -55,7 +55,7 @@ func ThisNumberValue(v Value) (float64, bool) {
 // ThisBooleanValue implements ThisBooleanValue. It reports false when the specification throws.
 func ThisBooleanValue(v Value) (bool, bool) {
 	if v.IsBool() {
-		return v.o == TrueObject, true
+		return v.o == trueObject, true
 	}
 	if v.IsObject() && v.o.class == ClassBoolean {
 		return v.o.ExtState().(bool), true

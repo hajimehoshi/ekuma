@@ -42,13 +42,13 @@ func (x Int128) Sub(y Int128) Int128 {
 	}
 }
 
-// Neg returns -x.
-func (x Int128) Neg() Int128 {
+// neg returns -x.
+func (x Int128) neg() Int128 {
 	return Int128{}.Sub(x)
 }
 
-// Sign returns -1, 0 or 1 by the sign of x.
-func (x Int128) Sign() int {
+// sign returns -1, 0 or 1 by the sign of x.
+func (x Int128) sign() int {
 	switch {
 	case x.hi < 0:
 		return -1
@@ -78,11 +78,11 @@ func (x Int128) Cmp(y Int128) int {
 	return 0
 }
 
-// Abs returns |x|.
+// abs returns |x|.
 // For -2^127, it returns x because 2^127 is outside the Int128 range.
-func (x Int128) Abs() Int128 {
+func (x Int128) abs() Int128 {
 	if x.hi < 0 {
-		return x.Neg()
+		return x.neg()
 	}
 	return x
 }
@@ -93,10 +93,10 @@ func (x Int128) Int64() (int64, bool) {
 	return v, x.hi == v>>63
 }
 
-// MulInt64 returns x × m. The product must fit in 128 bits.
-func (x Int128) MulInt64(m int64) Int128 {
+// mulInt64 returns x × m. The product must fit in 128 bits.
+func (x Int128) mulInt64(m int64) Int128 {
 	neg := (x.hi < 0) != (m < 0)
-	ax := x.Abs()
+	ax := x.abs()
 	am := uint64(m)
 	if m < 0 {
 		am = uint64(-m)
@@ -108,21 +108,21 @@ func (x Int128) MulInt64(m int64) Int128 {
 		lo: lo,
 	}
 	if neg {
-		return r.Neg()
+		return r.neg()
 	}
 	return r
 }
 
 // Mul64 returns a × b.
 func Mul64(a, b int64) Int128 {
-	return I128(a).MulInt64(b)
+	return I128(a).mulInt64(b)
 }
 
 // QuoRemInt64 returns the quotient and remainder of x / d truncated towards zero.
 // d must be nonzero and the quotient must fit in an Int128.
 func (x Int128) QuoRemInt64(d int64) (Int128, int64) {
 	neg := x.hi < 0
-	ax := x.Abs()
+	ax := x.abs()
 	ad := uint64(d)
 	if d < 0 {
 		ad = uint64(-d)
@@ -136,7 +136,7 @@ func (x Int128) QuoRemInt64(d int64) (Int128, int64) {
 	}
 	rem := int64(r)
 	if neg != (d < 0) {
-		q = q.Neg()
+		q = q.neg()
 	}
 	if neg {
 		rem = -rem
@@ -155,9 +155,9 @@ func (x Int128) FloorDivInt64(d int64) (Int128, int64) {
 	return q, r
 }
 
-// QuoRem returns the quotient and remainder of x / d truncated towards zero.
+// quoRem returns the quotient and remainder of x / d truncated towards zero.
 // d must be nonzero and the quotient must fit in an Int128.
-func (x Int128) QuoRem(d Int128) (Int128, Int128) {
+func (x Int128) quoRem(d Int128) (Int128, Int128) {
 	if dd, ok := d.Int64(); ok && dd != -1<<63 {
 		q, r := x.QuoRemInt64(dd)
 		return q, I128(r)
@@ -170,9 +170,9 @@ func (x Int128) QuoRem(d Int128) (Int128, Int128) {
 
 // Big returns x as a big.Int.
 func (x Int128) Big() *big.Int {
-	b := new(big.Int).SetUint64(uint64(x.Abs().hi))
+	b := new(big.Int).SetUint64(uint64(x.abs().hi))
 	b.Lsh(b, 64)
-	b.Or(b, new(big.Int).SetUint64(x.Abs().lo))
+	b.Or(b, new(big.Int).SetUint64(x.abs().lo))
 	if x.hi < 0 {
 		b.Neg(b)
 	}
@@ -198,7 +198,7 @@ func Int128FromBig(b *big.Int) (Int128, bool) {
 		lo: lo,
 	}
 	if b.Sign() < 0 {
-		x = x.Neg()
+		x = x.neg()
 	}
 	return x, true
 }
@@ -220,8 +220,8 @@ func (x Int128) Float64() float64 {
 	return f
 }
 
-// DivToFloat64 returns the Number nearest to the exact quotient x / d. d must not be 0.
-func DivToFloat64(x, d Int128) float64 {
+// divToFloat64 returns the Number nearest to the exact quotient x / d. d must not be 0.
+func divToFloat64(x, d Int128) float64 {
 	if xi, ok := x.Int64(); ok && xi > -1<<53 && xi < 1<<53 {
 		if di, ok := d.Int64(); ok && di > -1<<53 && di < 1<<53 {
 			return float64(xi)/float64(di) + 0

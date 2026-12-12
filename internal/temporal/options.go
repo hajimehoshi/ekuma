@@ -73,9 +73,9 @@ type Disambiguation int
 
 const (
 	DisambiguationCompatible Disambiguation = iota
-	DisambiguationEarlier
-	DisambiguationLater
-	DisambiguationReject
+	disambiguationEarlier
+	disambiguationLater
+	disambiguationReject
 )
 
 // OffsetOption is the value of the offset option of ZonedDateTime.
@@ -83,16 +83,16 @@ type OffsetOption int
 
 const (
 	OffsetPrefer OffsetOption = iota
-	OffsetUse
-	OffsetIgnore
+	offsetUse
+	offsetIgnore
 	OffsetReject
 )
 
-// OffsetBehaviour says how a UTC offset given with a date-time is used.
-type OffsetBehaviour int
+// offsetBehaviour says how a UTC offset given with a date-time is used.
+type offsetBehaviour int
 
 const (
-	OffsetBehaviourOption OffsetBehaviour = iota
+	OffsetBehaviourOption offsetBehaviour = iota
 	OffsetBehaviourExact
 	OffsetBehaviourWall
 )
@@ -102,9 +102,9 @@ type ShowCalendar int
 
 const (
 	ShowCalendarAuto ShowCalendar = iota
-	ShowCalendarAlways
-	ShowCalendarNever
-	ShowCalendarCritical
+	showCalendarAlways
+	showCalendarNever
+	showCalendarCritical
 )
 
 // ShowTimeZone is the value of the timeZoneName option.
@@ -112,23 +112,23 @@ type ShowTimeZone int
 
 const (
 	ShowTimeZoneAuto ShowTimeZone = iota
-	ShowTimeZoneNever
-	ShowTimeZoneCritical
+	showTimeZoneNever
+	showTimeZoneCritical
 )
 
 // RoundingMode is a rounding mode.
 type RoundingMode int
 
 const (
-	RoundCeil RoundingMode = iota
-	RoundFloor
-	RoundExpand
+	roundCeil RoundingMode = iota
+	roundFloor
+	roundExpand
 	RoundTrunc
-	RoundHalfCeil
-	RoundHalfFloor
+	roundHalfCeil
+	roundHalfFloor
 	RoundHalfExpand
-	RoundHalfTrunc
-	RoundHalfEven
+	roundHalfTrunc
+	roundHalfEven
 )
 
 // RoundingModeNames are the option values of the rounding modes, by mode.
@@ -137,14 +137,14 @@ var RoundingModeNames = []string{"ceil", "floor", "expand", "trunc", "halfCeil",
 // Negate implements NegateRoundingMode.
 func (m RoundingMode) Negate() RoundingMode {
 	switch m {
-	case RoundCeil:
-		return RoundFloor
-	case RoundFloor:
-		return RoundCeil
-	case RoundHalfCeil:
-		return RoundHalfFloor
-	case RoundHalfFloor:
-		return RoundHalfCeil
+	case roundCeil:
+		return roundFloor
+	case roundFloor:
+		return roundCeil
+	case roundHalfCeil:
+		return roundHalfFloor
+	case roundHalfFloor:
+		return roundHalfCeil
 	}
 	return m
 }
@@ -163,33 +163,33 @@ const (
 // unsigned implements GetUnsignedRoundingMode.
 func (m RoundingMode) unsigned(negative bool) unsignedRoundingMode {
 	switch m {
-	case RoundCeil:
+	case roundCeil:
 		if negative {
 			return unsignedZero
 		}
 		return unsignedInfinity
-	case RoundFloor:
+	case roundFloor:
 		if negative {
 			return unsignedInfinity
 		}
 		return unsignedZero
-	case RoundExpand:
+	case roundExpand:
 		return unsignedInfinity
 	case RoundTrunc:
 		return unsignedZero
-	case RoundHalfCeil:
+	case roundHalfCeil:
 		if negative {
 			return unsignedHalfZero
 		}
 		return unsignedHalfInfinity
-	case RoundHalfFloor:
+	case roundHalfFloor:
 		if negative {
 			return unsignedHalfInfinity
 		}
 		return unsignedHalfZero
 	case RoundHalfExpand:
 		return unsignedHalfInfinity
-	case RoundHalfTrunc:
+	case roundHalfTrunc:
 		return unsignedHalfZero
 	}
 	return unsignedHalfEven
@@ -292,21 +292,21 @@ func (u Unit) IsTimeUnit() bool {
 	return u >= UnitHour && u <= UnitNanosecond
 }
 
-// Nanoseconds returns the length of the time unit or day u in nanoseconds.
-func (u Unit) Nanoseconds() int64 {
+// nanoseconds returns the length of the time unit or day u in nanoseconds.
+func (u Unit) nanoseconds() int64 {
 	switch u {
 	case UnitDay:
 		return NsPerDay
 	case UnitHour:
-		return NsPerHour
+		return nsPerHour
 	case UnitMinute:
-		return NsPerMinute
+		return nsPerMinute
 	case UnitSecond:
 		return NsPerSecond
 	case UnitMillisecond:
 		return NsPerMillisecond
 	case UnitMicrosecond:
-		return NsPerMicrosecond
+		return nsPerMicrosecond
 	}
 	return 1
 }
@@ -346,50 +346,50 @@ func ValidateTemporalRoundingIncrement(increment, dividend int64, inclusive bool
 }
 
 // Precision is the precision of fractional seconds: a number of digits, or PrecisionAuto or
-// PrecisionMinute.
+// precisionMinute.
 type Precision int
 
 const (
 	PrecisionAuto   Precision = -1
-	PrecisionMinute Precision = -2
+	precisionMinute Precision = -2
 )
 
-// SecondsStringPrecision is a record that ToSecondsStringPrecisionRecord returns.
-type SecondsStringPrecision struct {
+// secondsStringPrecision is a record that ToSecondsStringPrecisionRecord returns.
+type secondsStringPrecision struct {
 	Precision Precision
 	Unit      Unit
 	Increment int64
 }
 
 // ToSecondsStringPrecisionRecord implements ToSecondsStringPrecisionRecord.
-func ToSecondsStringPrecisionRecord(smallestUnit Unit, digits Precision) SecondsStringPrecision {
+func ToSecondsStringPrecisionRecord(smallestUnit Unit, digits Precision) secondsStringPrecision {
 	switch smallestUnit {
 	case UnitMinute:
-		return SecondsStringPrecision{
-			Precision: PrecisionMinute,
+		return secondsStringPrecision{
+			Precision: precisionMinute,
 			Unit:      UnitMinute,
 			Increment: 1,
 		}
 	case UnitSecond:
-		return SecondsStringPrecision{
+		return secondsStringPrecision{
 			Precision: 0,
 			Unit:      UnitSecond,
 			Increment: 1,
 		}
 	case UnitMillisecond:
-		return SecondsStringPrecision{
+		return secondsStringPrecision{
 			Precision: 3,
 			Unit:      UnitMillisecond,
 			Increment: 1,
 		}
 	case UnitMicrosecond:
-		return SecondsStringPrecision{
+		return secondsStringPrecision{
 			Precision: 6,
 			Unit:      UnitMicrosecond,
 			Increment: 1,
 		}
 	case UnitNanosecond:
-		return SecondsStringPrecision{
+		return secondsStringPrecision{
 			Precision: 9,
 			Unit:      UnitNanosecond,
 			Increment: 1,
@@ -397,31 +397,31 @@ func ToSecondsStringPrecisionRecord(smallestUnit Unit, digits Precision) Seconds
 	}
 	switch {
 	case digits == PrecisionAuto:
-		return SecondsStringPrecision{
+		return secondsStringPrecision{
 			Precision: PrecisionAuto,
 			Unit:      UnitNanosecond,
 			Increment: 1,
 		}
 	case digits == 0:
-		return SecondsStringPrecision{
+		return secondsStringPrecision{
 			Precision: 0,
 			Unit:      UnitSecond,
 			Increment: 1,
 		}
 	case digits <= 3:
-		return SecondsStringPrecision{
+		return secondsStringPrecision{
 			Precision: digits,
 			Unit:      UnitMillisecond,
 			Increment: pow10(3 - int(digits)),
 		}
 	case digits <= 6:
-		return SecondsStringPrecision{
+		return secondsStringPrecision{
 			Precision: digits,
 			Unit:      UnitMicrosecond,
 			Increment: pow10(6 - int(digits)),
 		}
 	}
-	return SecondsStringPrecision{
+	return secondsStringPrecision{
 		Precision: digits,
 		Unit:      UnitNanosecond,
 		Increment: pow10(9 - int(digits)),

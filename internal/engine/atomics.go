@@ -488,7 +488,7 @@ func (ag *agent) waitForJobs() bool {
 		if ag.Interrupted() {
 			ag.Poll()
 		}
-		if !ag.jobs.isEmpty() || ag.FinalizationPending() || !ag.mailbox.isEmpty() {
+		if !ag.jobs.isEmpty() || ag.finalizationPending() || !ag.mailbox.isEmpty() {
 			return true
 		}
 		if ag.asyncWaiters.isEmpty() {
@@ -526,7 +526,7 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 		if d <= 0 {
 			return true, false
 		}
-		if !ag.jobs.isEmpty() || ag.FinalizationPending() || !ag.mailbox.isEmpty() {
+		if !ag.jobs.isEmpty() || ag.finalizationPending() || !ag.mailbox.isEmpty() {
 			return false, false
 		}
 		t := time.NewTimer(max(d, minWait))

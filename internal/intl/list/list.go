@@ -14,8 +14,8 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// Part is a part of a formatted list.
-type Part struct {
+// part is a part of a formatted list.
+type part struct {
 	// Type is "element" or "literal".
 	Type  string
 	Value wtf8.String
@@ -81,14 +81,14 @@ func initialPartsCap(n int) int {
 }
 
 // FormatPolled implements CreatePartsFromList, calling poll periodically over long lists.
-func (f *Formatter) FormatPolled(list []wtf8.String, poll func()) []Part {
+func (f *Formatter) FormatPolled(list []wtf8.String, poll func()) []part {
 	parts, _ := f.FormatLimited(list, math.MaxInt, poll)
 	return parts
 }
 
 // FormatLimited is [Formatter.FormatPolled] bounded to at most maxParts parts.
 // It reports false when maxParts is exceeded.
-func (f *Formatter) FormatLimited(list []wtf8.String, maxParts int, poll func()) ([]Part, bool) {
+func (f *Formatter) FormatLimited(list []wtf8.String, maxParts int, poll func()) ([]part, bool) {
 	if maxParts < 0 {
 		return nil, false
 	}
@@ -100,19 +100,19 @@ func (f *Formatter) FormatLimited(list []wtf8.String, maxParts int, poll func())
 	}
 	switch len(list) {
 	case 1:
-		return []Part{{Type: "element", Value: list[0]}}, true
+		return []part{{Type: "element", Value: list[0]}}, true
 	case 2:
 		p, sp := f.contextualSplit(f.pair, f.pairSplit, list[1])
-		var parts []Part
+		var parts []part
 		if sp.ok {
-			parts = make([]Part, 0, 5)
+			parts = make([]part, 0, 5)
 			parts = appendLiteral(parts, sp.pre)
-			parts = append(parts, Part{Type: "element", Value: list[0]})
+			parts = append(parts, part{Type: "element", Value: list[0]})
 			parts = appendLiteral(parts, sp.mid)
-			parts = append(parts, Part{Type: "element", Value: list[1]})
+			parts = append(parts, part{Type: "element", Value: list[1]})
 			parts = appendLiteral(parts, sp.post)
 		} else {
-			parts = deconstruct(p, []Part{{Type: "element", Value: list[0]}}, []Part{{Type: "element", Value: list[1]}})
+			parts = deconstruct(p, []part{{Type: "element", Value: list[0]}}, []part{{Type: "element", Value: list[1]}})
 		}
 		if len(parts) > maxParts {
 			return nil, false
@@ -130,7 +130,7 @@ func (f *Formatter) FormatLimited(list []wtf8.String, maxParts int, poll func())
 		return nil, false
 	}
 	capHint := min(initialPartsCap(len(list)), maxParts)
-	parts := make([]Part, 0, capHint)
+	parts := make([]part, 0, capHint)
 	last := len(list) - 1
 	for i := range last {
 		if poll != nil && i > 0 && i&(listPollInterval-1) == 0 {
@@ -146,13 +146,13 @@ func (f *Formatter) FormatLimited(list []wtf8.String, maxParts int, poll func())
 			sp = endSp
 		}
 		parts = appendLiteral(parts, sp.pre)
-		parts = append(parts, Part{Type: "element", Value: list[i]})
+		parts = append(parts, part{Type: "element", Value: list[i]})
 		parts = appendLiteral(parts, sp.mid)
 		if len(parts) > maxParts {
 			return nil, false
 		}
 	}
-	parts = append(parts, Part{Type: "element", Value: list[last]})
+	parts = append(parts, part{Type: "element", Value: list[last]})
 	parts = appendLiteral(parts, endSp.post)
 	if len(parts) > maxParts {
 		return nil, false
@@ -241,19 +241,19 @@ func parseNestedPattern(p string) nestedPat {
 	return np
 }
 
-func appendNestedPieces(out []Part, pieces []nestedPiece, elem wtf8.String) []Part {
+func appendNestedPieces(out []part, pieces []nestedPiece, elem wtf8.String) []part {
 	for _, pc := range pieces {
 		if pc.elem {
-			out = append(out, Part{Type: "element", Value: elem})
+			out = append(out, part{Type: "element", Value: elem})
 		} else {
-			out = append(out, Part{Type: "literal", Value: wtf8.String(pc.lit)})
+			out = append(out, part{Type: "literal", Value: wtf8.String(pc.lit)})
 		}
 	}
 	return out
 }
 
 // formatNested is Format for arbitrary patterns, using endPat for the final pair.
-func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int, poll func()) ([]Part, bool) {
+func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int, poll func()) ([]part, bool) {
 	if maxParts < 0 {
 		return nil, false
 	}
@@ -270,7 +270,7 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int
 			}
 			return endPat
 		}
-		parts := []Part{{Type: "element", Value: list[len(list)-1]}}
+		parts := []part{{Type: "element", Value: list[len(list)-1]}}
 		if len(parts) > maxParts {
 			return nil, false
 		}
@@ -278,7 +278,7 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int
 			if poll != nil && i&(listPollInterval-1) == 0 {
 				poll()
 			}
-			parts = deconstruct(pattern(i), []Part{{Type: "element", Value: list[i]}}, parts)
+			parts = deconstruct(pattern(i), []part{{Type: "element", Value: list[i]}}, parts)
 			if len(parts) > maxParts {
 				return nil, false
 			}
@@ -296,7 +296,7 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int
 		return endNP
 	}
 	capHint := min(initialPartsCap(len(list)), maxParts)
-	parts := make([]Part, 0, capHint)
+	parts := make([]part, 0, capHint)
 	depth := last
 	for i := range last {
 		if poll != nil && i > 0 && i&(listPollInterval-1) == 0 {
@@ -313,7 +313,7 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int
 		}
 	}
 	if depth == last {
-		parts = append(parts, Part{Type: "element", Value: list[last]})
+		parts = append(parts, part{Type: "element", Value: list[last]})
 		if len(parts) > maxParts {
 			return nil, false
 		}
@@ -345,11 +345,11 @@ func makeSplitPattern(p string) splitPat {
 }
 
 // appendLiteral appends a literal part of s to parts unless s is empty.
-func appendLiteral(parts []Part, s string) []Part {
+func appendLiteral(parts []part, s string) []part {
 	if s == "" {
 		return parts
 	}
-	return append(parts, Part{Type: "literal", Value: wtf8.String(s)})
+	return append(parts, part{Type: "literal", Value: wtf8.String(s)})
 }
 
 // contextualSplit returns the pattern p and its pre-split form sp, changed for next, the element
@@ -421,16 +421,16 @@ func changesToU(s wtf8.String) bool {
 }
 
 // deconstruct implements DeconstructPattern for a pattern with the placeables {0} and {1}.
-func deconstruct(p string, first, second []Part) []Part {
-	var out []Part
+func deconstruct(p string, first, second []part) []part {
+	var out []part
 	for p != "" {
 		i, which := nextPlaceable(p)
 		if i < 0 {
-			out = append(out, Part{Type: "literal", Value: wtf8.String(p)})
+			out = append(out, part{Type: "literal", Value: wtf8.String(p)})
 			break
 		}
 		if i > 0 {
-			out = append(out, Part{Type: "literal", Value: wtf8.String(p[:i])})
+			out = append(out, part{Type: "literal", Value: wtf8.String(p[:i])})
 		}
 		if which == '0' {
 			out = append(out, first...)

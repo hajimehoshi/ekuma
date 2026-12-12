@@ -7,11 +7,11 @@ import (
 	"strings"
 )
 
-// RoundingType is the [[RoundingType]] of an Intl.NumberFormat or Intl.PluralRules.
-type RoundingType int
+// roundingType is the [[roundingType]] of an Intl.NumberFormat or Intl.PluralRules.
+type roundingType int
 
 const (
-	FractionDigits RoundingType = iota
+	FractionDigits roundingType = iota
 	SignificantDigits
 	MorePrecision
 	LessPrecision
@@ -25,7 +25,7 @@ type Digits struct {
 	MaximumFractionDigits    int
 	MinimumSignificantDigits int
 	MaximumSignificantDigits int
-	RoundingType             RoundingType
+	RoundingType             roundingType
 	RoundingIncrement        int
 	// RoundingMode is the identifier of a rounding mode, such as "halfExpand".
 	RoundingMode string

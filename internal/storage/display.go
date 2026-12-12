@@ -24,7 +24,7 @@ func DisplayString(v Value) string {
 	if o == nil {
 		return "undefined"
 	}
-	if o == NumberObject {
+	if o == numberObject {
 		return string(numconv.NumberToString(v.n))
 	}
 	switch o.kind {

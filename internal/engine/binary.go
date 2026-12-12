@@ -34,25 +34,9 @@ func (cx *ExecutionContext) SetJSONParserState(state any) {
 	cx.agent.jsonParser = state
 }
 
-// ReserveBuiltinGlobal reserves the position of a global property belonging to family.
-func (cx *ExecutionContext) ReserveBuiltinGlobal(name wtf8.String, family storage.BuiltinFamily) {
-	cx.ReserveGlobal(cx.Intern(name), family)
-}
-
 // FillBuiltinGlobal installs a built-in global value if the reserved property is still pending.
 func (cx *ExecutionContext) FillBuiltinGlobal(name wtf8.String, v storage.Value) {
 	cx.FillPendingGlobal(cx.Intern(name), v)
-}
-
-// SetBinaryInitializer registers the initializer for the binary built-ins of cx.
-// The initializer must run without calling guest or host code.
-func (cx *ExecutionContext) SetBinaryInitializer(init func(*ExecutionContext)) {
-	cx.realm.initBinaryBuiltins = init
-}
-
-// ReserveBinaryGlobal reserves the position of a binary constructor on the global object.
-func (cx *ExecutionContext) ReserveBinaryGlobal(name wtf8.String) {
-	cx.ReserveGlobal(cx.Intern(name), storage.FamilyBinary)
 }
 
 // FillBinaryGlobal installs a binary constructor if the reserved property is still pending.
@@ -308,33 +292,33 @@ func (cx *ExecutionContext) typedArrayDefine(o *storage.Object, i uint32, d stor
 	}
 	if storage.TypedArrayImmutable(o) {
 		// ValidateAndApplyPropertyDescriptor against a non-configurable, non-writable element.
-		if d.HasTrue(storage.HasConfigurable, storage.FlagConfigurable) {
+		if d.Configurable() {
 			return false
 		}
-		if d.HasFalse(storage.HasEnumerable, storage.FlagEnumerable) {
+		if d.HasEnumerable() && !d.Enumerable() {
 			return false
 		}
 		if d.IsAccessor() {
 			return false
 		}
-		if d.HasTrue(storage.HasWritable, storage.FlagWritable) {
+		if d.Writable() {
 			return false
 		}
-		return !d.HasField(storage.HasValue) || storage.SameValue(d.Value(), cx.typedArrayGet(o, i))
+		return !d.HasValue() || storage.SameValue(d.Value(), cx.typedArrayGet(o, i))
 	}
-	if d.HasFalse(storage.HasConfigurable, storage.FlagConfigurable) {
+	if d.HasConfigurable() && !d.Configurable() {
 		return false
 	}
-	if d.HasFalse(storage.HasEnumerable, storage.FlagEnumerable) {
+	if d.HasEnumerable() && !d.Enumerable() {
 		return false
 	}
 	if d.IsAccessor() {
 		return false
 	}
-	if d.HasFalse(storage.HasWritable, storage.FlagWritable) {
+	if d.HasWritable() && !d.Writable() {
 		return false
 	}
-	if d.HasField(storage.HasValue) {
+	if d.HasValue() {
 		cx.typedArraySetElement(o.ExtState().(*storage.TypedArray), i, d.Value())
 	}
 	return true

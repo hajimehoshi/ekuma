@@ -102,7 +102,7 @@ type parser struct {
 	poller Poller
 	steps  int
 
-	err *Error
+	err *syntaxError
 }
 
 // namedRef is a backreference by name. node is nil when the parser only validates.
@@ -114,7 +114,7 @@ type namedRef struct {
 type syntaxPanic struct{}
 
 func (p *parser) fail(msg string) {
-	p.err = &Error{msg: msg}
+	p.err = &syntaxError{msg: msg}
 	panic(syntaxPanic{})
 }
 

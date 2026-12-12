@@ -10,9 +10,9 @@ import _ "embed"
 //go:embed ethiopicdata.deflate
 var ethiopicDataBlocks string
 
-// EthiopicData maps locales to the names and patterns of the ethiopic calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [Absent].
+// EthiopicData maps locales to the names and patterns of the ethiopic calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [absent].
 var EthiopicData = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "adyafagqakamarasasaastazbasbebembezbgbgcbhoblobmbnbobrbrxbsbs-Cyrlcaccpcebcggchrckbcscvcydadavde" +
 			"djedoidsbduadyoebueeelenen-001en-AEen-AUen-CAen-DKen-FIen-HKen-IDeoeses-419es-ARes-PAeteuewofaff" +
 			"ff-Adlmfifilfofrfr-CAfr-CHfurfygagaagdglgswguguzhahehihrhsbhuhyiaidigisitjajmcjvkakabkamkbdkdeke" +
@@ -39,7 +39,7 @@ var EthiopicData = Map{
 			628, 630, 632, 635, 638, 640, 642, 645, 648, 656, 658, 668, 678, 685, 687,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1eSGyMMMMEddd\x1f\x00\x1eSGyMMMMddd\x1f\x00\x1eSMMMMEddd\x1f\x00\x1eSyMMMEddd\x1f\x00\x1eSyMMMMEd\x1f\x00\x1eSyMMMMEddd\x1f\x00\x1eSyMMMMd\x1f\x00\x1eSyMMMMddd\x1f" +
 			"\x00\x1eSyMMMddd\x1f\x00\x1eSyy\x1f\x00\x1eSyyMMM\x1f\x00\x1eSyyMMMd\x1f\x00\x1eEa0\x1fAA\x1eEa1\x1fAM\x1eEn0\x1fAA\x1eEn1\x1fAM\x1eEr0\x1fAA\x1eEr1\x1fAM\x1eMfa1\x1fMeskerem\x1eMf" +
 			"a10\x1fSene\x1eMfa11\x1fHamle\x1eMfa12\x1fNehasse\x1eMfa13\x1fPagumen\x1eMfa2\x1fTekemt\x1eMfa3\x1fHedar\x1eMfa4\x1fTahsas\x1eMfa5\x1fTer\x1eMfa" +

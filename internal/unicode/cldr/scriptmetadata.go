@@ -7,7 +7,7 @@ package cldr
 
 // ScriptDirections maps scripts to their directions, "ltr" or "rtl", when they are known.
 var ScriptDirections = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "AdlmAghbAhomArabArmiArmnAvstBaliBamuBassBatkBengBerfBhksBopoBrahBugiBuhdCakmCansCariChamCherChrs" +
 			"CoptCpmnCprtCyrlDevaDiakDogrDsrtDuplEgypElbaElymEthiGaraGeorGlagGongGonmGothGranGrekGujrGukhGuru" +
 			"HanbHangHaniHanoHansHantHatrHebrHiraHluwHmngHmnpHungItalJamoJavaJpanJurcKaliKanaKawiKharKhmrKhoj" +
@@ -31,7 +31,7 @@ var ScriptDirections = Map{
 			708, 712, 716, 720,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "rtlltrltrrtlrtlltrrtlltrltrltrltrltrltrltrltrltrltrltrltrltrltrltrltrrtlltrltrrtlltrltrltrltrltr" +
 			"ltrltrltrrtlltrrtlltrltrltrltrltrltrltrltrltrltrltrltrltrltrltrltrrtlrtlltrltrltrltrrtlltrltrltr" +
 			"ltrltrltrltrltrrtlltrltrltrltrltrltrltrltrltrltrltrltrltrltrltrltrrtlltrltrrtlrtlltrltrrtlrtlrtl" +

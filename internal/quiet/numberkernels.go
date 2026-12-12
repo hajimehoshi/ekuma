@@ -31,7 +31,7 @@ func NumberToStringKernel1(q Context, this, arg storage.Value) (storage.Value, b
 	if radix == 10 {
 		return q.NumberToString(this.Number()), true
 	}
-	return q.NewString(numconv.NumberToRadixString(this.Number(), int(radix))), true
+	return q.newString(numconv.NumberToRadixString(this.Number(), int(radix))), true
 }
 
 func NumberToFixedKernel0(q Context, this storage.Value) (storage.Value, bool) {
@@ -65,7 +65,7 @@ func numberToFixed(q Context, n float64, digits int) storage.Value {
 		return q.NumberToString(n)
 	}
 	var buf [numconv.NumberFormatBufSize]byte
-	return q.NewASCIIStringBytes(numconv.AppendFixed(buf[:0], n, digits))
+	return q.newASCIIStringBytes(numconv.AppendFixed(buf[:0], n, digits))
 }
 
 func NumberToPrecisionKernel1(q Context, this, arg storage.Value) (storage.Value, bool) {
@@ -81,7 +81,7 @@ func NumberToPrecisionKernel1(q Context, this, arg storage.Value) (storage.Value
 	}
 	if p := arg.Number(); 1 <= p && p < 101 {
 		var buf [numconv.NumberFormatBufSize]byte
-		return q.NewASCIIStringBytes(numconv.AppendPrecision(buf[:0], n, int(p))), true
+		return q.newASCIIStringBytes(numconv.AppendPrecision(buf[:0], n, int(p))), true
 	}
 	return storage.Value{}, false
 }
@@ -95,7 +95,7 @@ func NumberToExponentialKernel0(q Context, this storage.Value) (storage.Value, b
 		return q.NumberToString(n), true
 	}
 	var buf [numconv.NumberFormatBufSize]byte
-	return q.NewASCIIStringBytes(numconv.AppendExponentialAuto(buf[:0], n)), true
+	return q.newASCIIStringBytes(numconv.AppendExponentialAuto(buf[:0], n)), true
 }
 
 func NumberToExponentialKernel1(q Context, this, arg storage.Value) (storage.Value, bool) {
@@ -114,5 +114,5 @@ func NumberToExponentialKernel1(q Context, this, arg storage.Value) (storage.Val
 		return storage.Value{}, false
 	}
 	var buf [numconv.NumberFormatBufSize]byte
-	return q.NewASCIIStringBytes(numconv.AppendExponential(buf[:0], n, int(digits))), true
+	return q.newASCIIStringBytes(numconv.AppendExponential(buf[:0], n, int(digits))), true
 }

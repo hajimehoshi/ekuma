@@ -1026,16 +1026,16 @@ func (t *Table) Keys(poll func()) []storage.Value {
 	return keys
 }
 
-// Clone returns a new table with the same entries. poll is as for [Table.CopyFrom].
+// Clone returns a new table with the same entries. poll is as for [Table.copyFrom].
 func (t *Table) Clone(poll func()) *Table {
 	c := &Table{}
-	c.CopyFrom(t, poll)
+	c.copyFrom(t, poll)
 	return c
 }
 
-// CopyFrom copies the entries of src into the empty table t in order.
+// copyFrom copies the entries of src into the empty table t in order.
 // If poll panics, t is unchanged.
-func (t *Table) CopyFrom(src *Table, poll func()) {
+func (t *Table) copyFrom(src *Table, poll func()) {
 	var dst Table
 	dst.copyLive(src, src.live, nil, poll)
 	// An empty table can still have deleted entries and cursors positioned after them.
@@ -1118,11 +1118,6 @@ func (t *Table) Start() Cursor {
 	}
 	t.gen.observed = true
 	return Cursor{gen: t.gen}
-}
-
-// HasPendingGenerations reports whether c is behind the table's current generation.
-func (t *Table) HasPendingGenerations(c *Cursor) bool {
-	return c.gen != t.gen
 }
 
 // NextDirect returns the next entry at c in O(1) when c is at the current generation and the table

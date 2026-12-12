@@ -28,28 +28,28 @@ type NativeFunc func(cx *ExecutionContext, this storage.Value, args []storage.Va
 type nativeFast struct {
 	// step or framedStep is set for the next method of a built-in iterator. It is what the
 	// function does without creating the iterator result. step records the frame of the function
-	// where it has to, or declines, returning [IteratorStepDeclined] without doing anything. The
+	// where it has to, or declines, returning [iteratorStepDeclined] without doing anything. The
 	// caller of framedStep records it.
-	step       IteratorStepFunc
-	framedStep IteratorStepFunc
+	step       iteratorStepFunc
+	framedStep iteratorStepFunc
 
 	// pairStep is set for the next method of a built-in iterator that can yield pairs. It is
 	// what the function does without creating the iterator result or the pair.
-	pairStep IteratorPairStepFunc
+	pairStep iteratorPairStepFunc
 
 	// arrayIndex is the indexed element read of the original array iterator next method.
 	arrayIndex func(cx *ExecutionContext, o *storage.Object, i uint32) storage.Value
 
 	// number1 and number2 compute the function for exactly one or two arguments that are
 	// numbers.
-	number1 NumberKernel1
-	number2 NumberKernel2
+	number1 numberKernel1
+	number2 numberKernel2
 
 	// method0, method1 and method2 compute the function for its this value and exactly no, one
 	// or two arguments, unless they decline.
-	method0 MethodKernel0
-	method1 MethodKernel1
-	method2 MethodKernel2
+	method0 methodKernel0
+	method1 methodKernel1
+	method2 methodKernel2
 
 	// contract holds for all of the forms, and for what the interpreter computes for the
 	// extremum of the function.
@@ -77,7 +77,7 @@ func (cx *ExecutionContext) hasIteratorFast(f *storage.Function) bool {
 }
 
 // iteratorPairStepOf returns the pair step of the next method f of a built-in iterator in realm r, or nil.
-func iteratorPairStepOf(f *storage.Function, r *storage.RealmPart) IteratorPairStepFunc {
+func iteratorPairStepOf(f *storage.Function, r *storage.RealmPart) iteratorPairStepFunc {
 	info := f.Info()
 	if info == nil || !info.Native().HasFast() || info.Realm() != r {
 		return nil
@@ -432,7 +432,7 @@ func NewExecutionContext(hostDefined any) (*ExecutionContext, *Host) {
 		thrown: storage.Undefined,
 	}
 	host.SetHostDefined(hostDefined)
-	host.SetMaxBigIntResultBits(MaxBigIntBits)
+	host.SetMaxBigIntResultBits(maxBigIntBits)
 	r := host.newRealm()
 	cx := &r.context
 	cx.activate()

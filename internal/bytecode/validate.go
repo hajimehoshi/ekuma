@@ -10,41 +10,41 @@ import (
 	"slices"
 )
 
-// The errors that [Func.Validate] reports in a [ValidationError].
+// The errors that [Func.Validate] reports in a [validationError].
 var (
-	// ErrOpcode is an opcode that is unknown or invalid for the function.
-	ErrOpcode = errors.New("bytecode: invalid opcode")
+	// errOpcode is an opcode that is unknown or invalid for the function.
+	errOpcode = errors.New("bytecode: invalid opcode")
 
-	// ErrRegister is a register outside the registers of the function.
-	ErrRegister = errors.New("bytecode: register out of range")
+	// errRegister is a register outside the registers of the function.
+	errRegister = errors.New("bytecode: register out of range")
 
-	// ErrIndex is an index outside the elements of the function that it indexes.
-	ErrIndex = errors.New("bytecode: index out of range")
+	// errIndex is an index outside the elements of the function that it indexes.
+	errIndex = errors.New("bytecode: index out of range")
 
-	// ErrValue is an operand with a value that its kind does not allow.
-	ErrValue = errors.New("bytecode: invalid operand")
+	// errValue is an operand with a value that its kind does not allow.
+	errValue = errors.New("bytecode: invalid operand")
 
-	// ErrTarget is a jump target outside the code or at an [OpExtra].
-	ErrTarget = errors.New("bytecode: invalid jump target")
+	// errTarget is a jump target outside the code or at an [OpExtra].
+	errTarget = errors.New("bytecode: invalid jump target")
 
-	// ErrExtra is an [OpExtra] that no instruction takes, or an instruction without its OpExtra.
-	ErrExtra = errors.New("bytecode: misplaced OpExtra")
+	// errExtra is an [OpExtra] that no instruction takes, or an instruction without its OpExtra.
+	errExtra = errors.New("bytecode: misplaced OpExtra")
 
-	// ErrSequence is an instruction without the instruction that has to follow it.
-	ErrSequence = errors.New("bytecode: invalid instruction sequence")
+	// errSequence is an instruction without the instruction that has to follow it.
+	errSequence = errors.New("bytecode: invalid instruction sequence")
 
-	// ErrSite is a site or a global cache that two instructions share.
-	ErrSite = errors.New("bytecode: shared site")
+	// errSite is a site or a global cache that two instructions share.
+	errSite = errors.New("bytecode: shared site")
 
-	// ErrHandler is an element of [Func.Handlers] outside the code or out of order.
-	ErrHandler = errors.New("bytecode: invalid handler")
+	// errHandler is an element of [Func.Handlers] outside the code or out of order.
+	errHandler = errors.New("bytecode: invalid handler")
 
-	// ErrPosition is an element of [Func.Positions] outside the code or out of order.
-	ErrPosition = errors.New("bytecode: invalid position")
+	// errPosition is an element of [Func.Positions] outside the code or out of order.
+	errPosition = errors.New("bytecode: invalid position")
 )
 
-// ValidationError is an error that [Func.Validate] reports.
-type ValidationError struct {
+// validationError is an error that [Func.Validate] reports.
+type validationError struct {
 	// Func is the function with the error, which is the validated one or one nested in it.
 	Func *Func
 
@@ -54,13 +54,13 @@ type ValidationError struct {
 	// Op is the opcode at PC, when PC is not -1.
 	Op Opcode
 
-	// Err is one of the errors that Validate reports, such as [ErrRegister].
+	// Err is one of the errors that Validate reports, such as [errRegister].
 	Err error
 
 	detail string
 }
 
-func (e *ValidationError) Error() string {
+func (e *validationError) Error() string {
 	name := e.Func.Name
 	if name == "" {
 		name = "<anonymous>"
@@ -72,14 +72,14 @@ func (e *ValidationError) Error() string {
 	return fmt.Sprintf("%v: %s: %s", e.Err, where, e.detail)
 }
 
-func (e *ValidationError) Unwrap() error {
+func (e *validationError) Unwrap() error {
 	return e.Err
 }
 
 // Validate checks that f and the functions nested in it are well formed: their code uses its
 // operands as [Opcode.Operands] describes them and meets the other requirements of its opcodes
 // and flags, and their other fields, such as [Func.Handlers], are consistent. It returns nil or
-// a [*ValidationError].
+// a [*validationError].
 func (f *Func) Validate() error {
 	return validate(f, nil)
 }
@@ -121,16 +121,16 @@ func validateFunc(f, parent *Func) error {
 	for pc := 0; pc < len(f.Code); pc++ {
 		op := f.Code[pc].Op
 		if int(op) >= len(opcodes) || opcodes[op].name == "" {
-			return v.errorf(pc, ErrOpcode, "opcode %d", op)
+			return v.errorf(pc, errOpcode, "opcode %d", op)
 		}
 		if op == OpExtra {
-			return v.errorf(pc, ErrExtra, "no instruction takes it")
+			return v.errorf(pc, errExtra, "no instruction takes it")
 		}
 		if !opcodes[op].operands.Extra {
 			continue
 		}
 		if pc+1 >= len(f.Code) || f.Code[pc+1].Op != OpExtra {
-			return v.errorf(pc, ErrExtra, "the instruction is not followed by its OpExtra")
+			return v.errorf(pc, errExtra, "the instruction is not followed by its OpExtra")
 		}
 		pc++
 		v.extra[pc] = true
@@ -150,7 +150,7 @@ func validateFunc(f, parent *Func) error {
 }
 
 func (v *validator) errorf(pc int, err error, format string, args ...any) error {
-	e := &ValidationError{
+	e := &validationError{
 		Func:   v.f,
 		PC:     pc,
 		Err:    err,
@@ -166,16 +166,16 @@ func (v *validator) errorf(pc int, err error, format string, args ...any) error 
 func (v *validator) funcFields(parent *Func) error {
 	f := v.f
 	if f.NumParams < 0 || f.NumParams > f.NumRegs {
-		return v.errorf(-1, ErrRegister, "%d parameters with %d registers", f.NumParams, f.NumRegs)
+		return v.errorf(-1, errRegister, "%d parameters with %d registers", f.NumParams, f.NumRegs)
 	}
 	if f.NumClear < 0 || f.NumClear > f.NumRegs {
-		return v.errorf(-1, ErrRegister, "%d registers to clear with %d registers", f.NumClear, f.NumRegs)
+		return v.errorf(-1, errRegister, "%d registers to clear with %d registers", f.NumClear, f.NumRegs)
 	}
 	if f.NumCaches < 0 || f.NumCaches > len(f.Keys) {
-		return v.errorf(-1, ErrIndex, "%d inline caches with %d keys", f.NumCaches, len(f.Keys))
+		return v.errorf(-1, errIndex, "%d inline caches with %d keys", f.NumCaches, len(f.Keys))
 	}
 	if f.NumGlobalCaches < 0 {
-		return v.errorf(-1, ErrIndex, "negative global cache count %d", f.NumGlobalCaches)
+		return v.errorf(-1, errIndex, "negative global cache count %d", f.NumGlobalCaches)
 	}
 	if parent == nil {
 		return nil
@@ -183,11 +183,11 @@ func (v *validator) funcFields(parent *Func) error {
 	for i, u := range f.Upvals {
 		switch {
 		case u.Local && (u.Index < 0 || int(u.Index) >= parent.NumRegs):
-			return v.errorf(-1, ErrRegister, "upvalue %d is register %d of a function with %d registers", i, u.Index, parent.NumRegs)
+			return v.errorf(-1, errRegister, "upvalue %d is register %d of a function with %d registers", i, u.Index, parent.NumRegs)
 		case !u.Local && (u.Index < 0 || int(u.Index) >= len(parent.Upvals)):
-			return v.errorf(-1, ErrIndex, "upvalue %d is upvalue %d of a function with %d upvalues", i, u.Index, len(parent.Upvals))
+			return v.errorf(-1, errIndex, "upvalue %d is upvalue %d of a function with %d upvalues", i, u.Index, len(parent.Upvals))
 		case u.ByValue && !u.Local:
-			return v.errorf(-1, ErrValue, "upvalue %d is by value but not local", i)
+			return v.errorf(-1, errValue, "upvalue %d is by value but not local", i)
 		}
 	}
 	return nil
@@ -211,7 +211,7 @@ func operand(in, x Instr, field Field) int32 {
 }
 
 // kind returns the kind of the operand field in ops.
-func (ops *Operands) kind(field Field) OperandKind {
+func (ops *operands) kind(field Field) OperandKind {
 	switch field {
 	case FieldA:
 		return ops.A
@@ -237,23 +237,23 @@ var fieldNames = [...]string{
 // instr validates the instruction in at pc.
 func (v *validator) instr(pc int, in Instr) error {
 	if in.FuseNext && (pc+1 >= len(v.f.Code) || !fusionPair(in, v.f.Code[pc+1], pc)) {
-		return v.errorf(pc, ErrSequence, "invalid instruction for fusion")
+		return v.errorf(pc, errSequence, "invalid instruction for fusion")
 	}
 	if in.FuseCompound && (pc+2 >= len(v.f.Code) || !fusionTriple(v.f.Code[pc:pc+3])) {
-		return v.errorf(pc, ErrSequence, "invalid instruction for compound fusion")
+		return v.errorf(pc, errSequence, "invalid instruction for compound fusion")
 	}
 	ops := &opcodes[in.Op].operands
 	var x Instr
 	if ops.Extra {
 		x = v.f.Code[pc+1]
 		if x.FuseNext || x.FuseCompound {
-			return v.errorf(pc, ErrSequence, "extra word has a fusion hint")
+			return v.errorf(pc, errSequence, "extra word has a fusion hint")
 		}
 		if x.Flags != 0 {
-			return v.errorf(pc, ErrValue, "extra word has flags %#x, not 0", uint8(x.Flags))
+			return v.errorf(pc, errValue, "extra word has flags %#x, not 0", uint8(x.Flags))
 		}
 		if x.C != 0 {
-			return v.errorf(pc, ErrValue, "x.c is %d, not 0", x.C)
+			return v.errorf(pc, errValue, "x.c is %d, not 0", x.C)
 		}
 	}
 	for field := FieldA; field <= FieldXB; field++ {
@@ -283,35 +283,35 @@ func (v *validator) operand(pc int, k OperandKind, field Field, val int32) error
 	name := fieldNames[field]
 	inRange := func(n int, what string) error {
 		if val < 0 || int(val) >= n {
-			return v.errorf(pc, ErrIndex, "%s is %d with %d %s", name, val, n, what)
+			return v.errorf(pc, errIndex, "%s is %d with %d %s", name, val, n, what)
 		}
 		return nil
 	}
 	inEnum := func(max int32) error {
 		if val < 0 || val > max {
-			return v.errorf(pc, ErrValue, "%s is %d, not from 0 to %d", name, val, max)
+			return v.errorf(pc, errValue, "%s is %d, not from 0 to %d", name, val, max)
 		}
 		return nil
 	}
 	switch k {
-	case OperandUnused:
+	case operandUnused:
 		if val != 0 {
-			return v.errorf(pc, ErrValue, "%s is unused but %d", name, val)
+			return v.errorf(pc, errValue, "%s is unused but %d", name, val)
 		}
-	case OperandReg:
+	case operandReg:
 		if val < 0 || int(val) >= f.NumRegs {
-			return v.errorf(pc, ErrRegister, "%s is %d with %d registers", name, val, f.NumRegs)
+			return v.errorf(pc, errRegister, "%s is %d with %d registers", name, val, f.NumRegs)
 		}
-	case OperandOptReg:
+	case operandOptReg:
 		if val < -1 || int(val) >= f.NumRegs {
-			return v.errorf(pc, ErrRegister, "%s is %d with %d registers", name, val, f.NumRegs)
+			return v.errorf(pc, errRegister, "%s is %d with %d registers", name, val, f.NumRegs)
 		}
-	case OperandConst:
+	case operandConst:
 		return inRange(len(f.Consts), "constants")
-	case OperandConstRun:
+	case operandConstRun:
 		n := f.Code[pc].C
 		if val < 0 || n < 0 || int64(val)+int64(n) > int64(len(f.Consts)) {
-			return v.errorf(pc, ErrIndex, "%s is %d, the start of a run of %d with %d constants", name, val, n, len(f.Consts))
+			return v.errorf(pc, errIndex, "%s is %d, the start of a run of %d with %d constants", name, val, n, len(f.Consts))
 		}
 	case OperandKey:
 		return inRange(len(f.Keys), "keys")
@@ -323,10 +323,10 @@ func (v *validator) operand(pc int, k OperandKind, field Field, val int32) error
 			v.siteUsers = map[int32]int{}
 		}
 		if other, ok := v.siteUsers[val]; ok {
-			return v.errorf(pc, ErrSite, "%s is the site %d of the instruction at %d too", name, val, other)
+			return v.errorf(pc, errSite, "%s is the site %d of the instruction at %d too", name, val, other)
 		}
 		v.siteUsers[val] = pc
-	case OperandGlobalCache:
+	case operandGlobalCache:
 		if err := inRange(f.NumGlobalCaches, "global caches"); err != nil {
 			return err
 		}
@@ -334,53 +334,53 @@ func (v *validator) operand(pc int, k OperandKind, field Field, val int32) error
 			v.globalCacheUsers = map[int32]int{}
 		}
 		if other, ok := v.globalCacheUsers[val]; ok {
-			return v.errorf(pc, ErrSite, "%s is the global cache %d of the instruction at %d too", name, val, other)
+			return v.errorf(pc, errSite, "%s is the global cache %d of the instruction at %d too", name, val, other)
 		}
 		v.globalCacheUsers[val] = pc
 	case OperandTarget:
 		if val < 0 || int(val) >= len(f.Code) {
-			return v.errorf(pc, ErrTarget, "%s is %d with %d instructions", name, val, len(f.Code))
+			return v.errorf(pc, errTarget, "%s is %d with %d instructions", name, val, len(f.Code))
 		}
 		if v.extra[val] {
-			return v.errorf(pc, ErrTarget, "%s is %d, an OpExtra", name, val)
+			return v.errorf(pc, errTarget, "%s is %d, an OpExtra", name, val)
 		}
-	case OperandInt:
+	case operandInt:
 	case OperandCount:
 		if val < 0 {
-			return v.errorf(pc, ErrValue, "%s is the count %d", name, val)
+			return v.errorf(pc, errValue, "%s is the count %d", name, val)
 		}
-	case OperandFlag:
+	case operandFlag:
 		return inEnum(1)
-	case OperandUpval:
+	case operandUpval:
 		return inRange(len(f.Upvals), "upvalues")
-	case OperandProto:
+	case operandProto:
 		return inRange(len(f.Protos), "prototypes")
-	case OperandRegExp:
+	case operandRegExp:
 		return inRange(len(f.RegExps), "regular expressions")
-	case OperandTemplate:
+	case operandTemplate:
 		return inRange(len(f.Templates), "templates")
-	case OperandObjectLit:
+	case operandObjectLit:
 		return inRange(len(f.ObjectLits), "object literals")
-	case OperandEvalScope:
+	case operandEvalScope:
 		return inRange(len(f.EvalScopes), "eval scopes")
-	case OperandThrow:
+	case operandThrow:
 		return inEnum(ThrowReferenceError)
-	case OperandDecl:
+	case operandDecl:
 		return inEnum(DeclFunction)
-	case OperandIter:
+	case operandIter:
 		return inEnum(IterSyncNext)
-	case OperandElem:
+	case operandElem:
 		base := val &^ (ElemStatic | ElemValue)
 		if val < 0 || base > ElemStaticBlock || val&ElemValue != 0 && base != ElemField {
-			return v.errorf(pc, ErrValue, "%s is the Elem kind %d", name, val)
+			return v.errorf(pc, errValue, "%s is the Elem kind %d", name, val)
 		}
-	case OperandDispose:
+	case operandDispose:
 		return inEnum(DisposeAsync)
-	case OperandNamePrefix:
+	case operandNamePrefix:
 		return inEnum(NamePrefixSet)
-	case OperandPrim:
+	case operandPrim:
 		return inEnum(PrimTrue)
-	case OperandGlobalVar:
+	case operandGlobalVar:
 		return inEnum(GlobalVarFunc | GlobalVarDeletable)
 	default:
 		panic("bytecode: unknown OperandKind")
@@ -389,9 +389,9 @@ func (v *validator) operand(pc int, k OperandKind, field Field, val int32) error
 }
 
 // regs validates the run of registers r of the instruction in at pc, followed by x.
-func (v *validator) regs(pc int, in, x Instr, ops *Operands, r Regs) error {
+func (v *validator) regs(pc int, in, x Instr, ops *operands, r Regs) error {
 	start := operand(in, x, r.At)
-	if start == -1 && ops.kind(r.At) == OperandOptReg {
+	if start == -1 && ops.kind(r.At) == operandOptReg {
 		return nil
 	}
 	first := int64(start) + int64(r.Offset)
@@ -403,7 +403,7 @@ func (v *validator) regs(pc int, in, x Instr, ops *Operands, r Regs) error {
 		n += int64(ops.count(in, x))
 	}
 	if n < 0 || first < 0 || first+n > int64(v.f.NumRegs) {
-		return v.errorf(pc, ErrRegister, "%d registers from %d with %d registers", n, first, v.f.NumRegs)
+		return v.errorf(pc, errRegister, "%d registers from %d with %d registers", n, first, v.f.NumRegs)
 	}
 	return nil
 }
@@ -412,98 +412,98 @@ func (v *validator) regs(pc int, in, x Instr, ops *Operands, r Regs) error {
 func (v *validator) special(pc int, in Instr) error {
 	const knownFlags = FlagAccumulate | FlagDiscard | FlagUnrollIncGetIndex
 	if in.Flags&^knownFlags != 0 {
-		return v.errorf(pc, ErrValue, "unknown instruction flags %#x", uint8(in.Flags&^knownFlags))
+		return v.errorf(pc, errValue, "unknown instruction flags %#x", uint8(in.Flags&^knownFlags))
 	}
 	code := v.f.Code
 	if in.Accumulate() && !canAccumulate(in) {
-		return v.errorf(pc, ErrValue, "accumulation requires an OpAdd with a == b")
+		return v.errorf(pc, errValue, "accumulation requires an OpAdd with a == b")
 	}
 	if in.Discard() && !canDiscard(code, pc) {
-		return v.errorf(pc, ErrValue, "invalid discard flag on %s", in.Op)
+		return v.errorf(pc, errValue, "invalid discard flag on %s", in.Op)
 	}
 	if in.Flags&FlagUnrollIncGetIndex != 0 && (!in.FuseCompound || pc+8 >= len(code) || !canUnrollIncGetIndex(code[pc:pc+9])) {
-		return v.errorf(pc, ErrSequence, "unroll requires three non-aliasing OpIncGetIndex triples on the same array")
+		return v.errorf(pc, errSequence, "unroll requires three non-aliasing OpIncGetIndex triples on the same array")
 	}
 	switch in.Op {
 	case OpNewObjectLit:
 		n := code[pc+1].A
 		if n < 1 || n > 4 {
-			return v.errorf(pc, ErrValue, "object literal has %d properties, not from 1 to 4", n)
+			return v.errorf(pc, errValue, "object literal has %d properties, not from 1 to 4", n)
 		}
 		keys := v.f.ObjectLits[in.B]
 		if len(keys) != int(n) {
-			return v.errorf(pc, ErrValue, "object literal has %d keys, count is %d", len(keys), n)
+			return v.errorf(pc, errValue, "object literal has %d keys, count is %d", len(keys), n)
 		}
 		for i, k := range keys {
 			if k < 0 || int(k) >= len(v.f.Keys) {
-				return v.errorf(pc, ErrIndex, "object literal key %d is %d with %d keys", i, k, len(v.f.Keys))
+				return v.errorf(pc, errIndex, "object literal key %d is %d with %d keys", i, k, len(v.f.Keys))
 			}
 			for j := range i {
 				if keys[j] == k {
-					return v.errorf(pc, ErrValue, "object literal has duplicate key %d", k)
+					return v.errorf(pc, errValue, "object literal has duplicate key %d", k)
 				}
 			}
 		}
 	case OpGetArgsIndex, OpGetArgsIndexInt:
 		if v.f.IsGenerator || v.f.IsAsync {
-			return v.errorf(pc, ErrOpcode, "indexed arguments read requires a stack frame with the surplus arguments")
+			return v.errorf(pc, errOpcode, "indexed arguments read requires a stack frame with the surplus arguments")
 		}
 	case OpGetPropChain:
 		// The instruction may run the next one.
 		if pc+1 >= len(code) || code[pc+1].Op != OpGetProp && code[pc+1].Op != OpGetPropChain || code[pc+1].B != in.A {
-			return v.errorf(pc, ErrSequence, "not followed by an OpGetProp of a")
+			return v.errorf(pc, errSequence, "not followed by an OpGetProp of a")
 		}
 	case OpIncGetIndex, OpPostIncGetIndex:
 		// The instruction may run the next one with the value that it writes to a as the key.
 		if pc+1 >= len(code) || code[pc+1].Op != OpGetIndex || code[pc+1].C != in.A {
-			return v.errorf(pc, ErrSequence, "not followed by an OpGetIndex with the key a")
+			return v.errorf(pc, errSequence, "not followed by an OpGetIndex with the key a")
 		}
 		if in.Op == OpPostIncGetIndex && in.A == in.B {
-			return v.errorf(pc, ErrSequence, "a postfix increment whose key is the variable")
+			return v.errorf(pc, errSequence, "a postfix increment whose key is the variable")
 		}
 	case OpMulAdd:
 		if pc+1 >= len(code) || code[pc+1].Op != OpAdd || (code[pc+1].B == in.A) == (code[pc+1].C == in.A) {
-			return v.errorf(pc, ErrSequence, "not followed by an OpAdd with exactly one operand a")
+			return v.errorf(pc, errSequence, "not followed by an OpAdd with exactly one operand a")
 		}
 	case OpMulSub:
 		if pc+1 >= len(code) || code[pc+1].Op != OpSub || code[pc+1].C != in.A || code[pc+1].B == in.A {
-			return v.errorf(pc, ErrSequence, "not followed by an OpSub with right operand a")
+			return v.errorf(pc, errSequence, "not followed by an OpSub with right operand a")
 		}
 	case OpGetPropAdd:
 		if pc+2 >= len(code) {
-			return v.errorf(pc, ErrSequence, "not followed by OpAdd and OpSetProp")
+			return v.errorf(pc, errSequence, "not followed by OpAdd and OpSetProp")
 		}
 		second, third := code[pc+1], code[pc+2]
 		if !isCompoundAddStep(in, second) ||
 			MayWriteRange(code, pc, pc+2, int(in.B)) ||
 			(third.Op != OpSetProp && third.Op != OpSetPropStrict) || third.A != in.B || third.C != second.A {
-			return v.errorf(pc, ErrSequence, "not followed by an OpAdd and OpSetProp on b")
+			return v.errorf(pc, errSequence, "not followed by an OpAdd and OpSetProp on b")
 		}
 	case OpCopyPropToGlobal:
 		if int(in.C) < pc+3 {
-			return v.errorf(pc, ErrSequence, "missing global property assignment")
+			return v.errorf(pc, errSequence, "missing global property assignment")
 		}
 		get, set := code[pc+1], code[in.C-1]
 		if in.A == in.B || get.Op != OpGetProp || get.A != in.A+1 || get.B != in.B ||
 			(set.Op != OpSetGlobal && set.Op != OpSetGlobalStrict) || set.A != get.A {
-			return v.errorf(pc, ErrSequence, "fallback must read the source property and store it to the global")
+			return v.errorf(pc, errSequence, "fallback must read the source property and store it to the global")
 		}
 	case OpIterRest:
 		if in.A == in.B || in.A == in.B+1 {
-			return v.errorf(pc, ErrValue, "the rest array overlaps the iterator")
+			return v.errorf(pc, errValue, "the rest array overlaps the iterator")
 		}
 	case OpIterNextPair:
 		if pc+2 >= len(code) || code[pc+2].Op != OpIterNext || code[pc+2].B != in.B {
-			return v.errorf(pc, ErrSequence, "not followed by an OpIterNext of b")
+			return v.errorf(pc, errSequence, "not followed by an OpIterNext of b")
 		}
 	case OpRegExpArg:
 		// The RegExp object is the this value or the first argument of the call.
 		if in.A != in.C+1 && in.A != in.C+2 {
-			return v.errorf(pc, ErrValue, "a is %d for the call of %d", in.A, in.C)
+			return v.errorf(pc, errValue, "a is %d for the call of %d", in.A, in.C)
 		}
 	case OpToString, OpToAddString:
 		if in.C < 0 || in.C > in.A {
-			return v.errorf(pc, ErrRegister, "c is %d with a = %d", in.C, in.A)
+			return v.errorf(pc, errRegister, "c is %d with a = %d", in.C, in.A)
 		}
 	}
 	return nil
@@ -519,13 +519,13 @@ func (v *validator) handlers() error {
 	for i, h := range f.Handlers {
 		switch {
 		case !v.boundary(h.Start) || !v.boundary(h.End) || h.Start > h.End:
-			return v.errorf(-1, ErrHandler, "handler %d covers %d to %d of %d instructions", i, h.Start, h.End, len(f.Code))
+			return v.errorf(-1, errHandler, "handler %d covers %d to %d of %d instructions", i, h.Start, h.End, len(f.Code))
 		case !v.boundary(h.Target) || int(h.Target) == len(f.Code):
-			return v.errorf(-1, ErrHandler, "handler %d jumps to %d", i, h.Target)
+			return v.errorf(-1, errHandler, "handler %d jumps to %d", i, h.Target)
 		case h.Reg < 0 || int(h.Reg) >= f.NumRegs:
-			return v.errorf(-1, ErrRegister, "handler %d receives the exception in register %d with %d registers", i, h.Reg, f.NumRegs)
+			return v.errorf(-1, errRegister, "handler %d receives the exception in register %d with %d registers", i, h.Reg, f.NumRegs)
 		case h.Scopes < 0:
-			return v.errorf(-1, ErrHandler, "handler %d keeps %d scopes", i, h.Scopes)
+			return v.errorf(-1, errHandler, "handler %d keeps %d scopes", i, h.Scopes)
 		}
 	}
 	n := len(f.Handlers)
@@ -564,7 +564,7 @@ func (v *validator) handlers() error {
 			a, b = b, a
 		}
 		ga, hb := f.Handlers[a], f.Handlers[b]
-		return v.errorf(-1, ErrHandler, "handler %d covers %d to %d, which overlaps handler %d from %d to %d without being in it", a, ga.Start, ga.End, b, hb.Start, hb.End)
+		return v.errorf(-1, errHandler, "handler %d covers %d to %d, which overlaps handler %d from %d to %d without being in it", a, ga.Start, ga.End, b, hb.Start, hb.End)
 	}
 	var stackBuf [16]stackEntry
 	var stack []stackEntry
@@ -623,16 +623,16 @@ func (v *validator) handlers() error {
 func (v *validator) positions() error {
 	f := v.f
 	if len(f.Positions) > 0 && f.Lines == nil {
-		return v.errorf(-1, ErrPosition, "%d positions without lines", len(f.Positions))
+		return v.errorf(-1, errPosition, "%d positions without lines", len(f.Positions))
 	}
 	for i, p := range f.Positions {
 		switch {
 		case !v.boundary(p.PC) || int(p.PC) == len(f.Code):
-			return v.errorf(-1, ErrPosition, "position %d is at %d of %d instructions", i, p.PC, len(f.Code))
+			return v.errorf(-1, errPosition, "position %d is at %d of %d instructions", i, p.PC, len(f.Code))
 		case i > 0 && p.PC <= f.Positions[i-1].PC:
-			return v.errorf(-1, ErrPosition, "position %d is at %d, after position %d at %d", i, p.PC, i-1, f.Positions[i-1].PC)
+			return v.errorf(-1, errPosition, "position %d is at %d, after position %d at %d", i, p.PC, i-1, f.Positions[i-1].PC)
 		case p.Offset < 0:
-			return v.errorf(-1, ErrPosition, "position %d has the offset %d", i, p.Offset)
+			return v.errorf(-1, errPosition, "position %d has the offset %d", i, p.Offset)
 		}
 	}
 	return nil

@@ -10,11 +10,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
-// ConcatASCIIStrings is [storage.RealmPart.ConcatASCIIStrings].
-func (q Context) ConcatASCIIStrings(first storage.Value, rest []storage.Value, length int) (storage.Value, bool) {
-	return q.Realm.ConcatASCIIStrings(first, rest, length)
-}
-
 func StringConstructorKernel(q Context, this, x storage.Value) (storage.Value, bool) {
 	if x.IsString() {
 		return x, true
@@ -29,7 +24,7 @@ func StringFromCharCodeKernel(q Context, this, x storage.Value) (storage.Value, 
 	if !x.IsNumber() {
 		return storage.Undefined, false
 	}
-	return q.UnitString(uint16(numconv.ToUint32(x.Number()))), true
+	return q.unitString(uint16(numconv.ToUint32(x.Number()))), true
 }
 
 func StringCharAtKernel(q Context, this, x storage.Value) (storage.Value, bool) {
@@ -100,9 +95,9 @@ func CodeUnitAt(s storage.Value, i float64) storage.Value {
 // string when s has none there.
 func UnitStringAt(q Context, s storage.Value, i float64) storage.Value {
 	if i < 0 || i >= float64(s.StringLength()) {
-		return q.NewString("")
+		return q.newString("")
 	}
-	return q.UnitString(s.UnitAt(int(i)))
+	return q.unitString(s.UnitAt(int(i)))
 }
 
 // SliceString returns the result of String.prototype.slice for the string s and the converted
@@ -111,9 +106,9 @@ func SliceString(q Context, s storage.Value, start, end float64) storage.Value {
 	n := s.StringLength()
 	from, to := numconv.RelativeIndex(start, n), numconv.RelativeIndex(end, n)
 	if from >= to {
-		return q.NewString("")
+		return q.newString("")
 	}
-	return q.Substring(s, from, to)
+	return q.substring(s, from, to)
 }
 
 // SubstringOf returns the result of String.prototype.substring for the string s and the converted
@@ -124,5 +119,5 @@ func SubstringOf(q Context, s storage.Value, start, end float64) storage.Value {
 	if from > to {
 		from, to = to, from
 	}
-	return q.Substring(s, from, to)
+	return q.substring(s, from, to)
 }

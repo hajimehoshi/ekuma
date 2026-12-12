@@ -29,7 +29,7 @@ func WeakPrimStorage(t *WeakTable) (weak.Pointer[int], weak.Pointer[weakPrimEntr
 // NewTestArrayRealm returns a RealmPart initialized for array and short-string tests.
 func NewTestArrayRealm() *RealmPart {
 	r := newTestArrayRealm()
-	r.InitShortStrings()
+	r.initShortStrings()
 	return r
 }
 
@@ -50,7 +50,7 @@ func SharesStringBacking(parent, child Value) bool {
 
 // MarkReversedShared marks the first n bytes of b as shared.
 func MarkReversedShared(b *ReversedBuilder, n int) {
-	b.sb.MarkShared(n)
+	b.sb.markShared(n)
 }
 
 // HasOwnedText reports whether v carries the owned-text mark.
@@ -61,3 +61,91 @@ func HasOwnedText(v Value) bool {
 func FormatStack(name, msg wtf8.String, limit int, poll func()) wtf8.String {
 	return formatStack(name, msg, nil, limit, poll)
 }
+
+var (
+	NewArray          = newArray
+	NewFunctionObject = newFunctionObject
+)
+
+func (b *StringBuf) WriteByte(c byte) error {
+	return b.writeByte(c)
+}
+
+func (b *ReversedBuilder) Len() int { return b.sb.Len() }
+
+func (b *StringBuf) MarkShared(n int) {
+	b.markShared(n)
+}
+
+func (e *CacheEntry) SetSetter(s *Shape, setter *Object, epoch uint32) {
+	e.setSetter(s, setter, epoch)
+}
+
+func (e *CacheEntry) SetAdd(old, next *Shape, epoch uint32) {
+	e.setAdd(old, next, epoch)
+}
+
+func (e *CacheEntry) SetInstanceShape(proto *Object, next *Shape) {
+	e.setInstanceShape(proto, next)
+}
+
+func (e *CacheEntry) SetOwn(s *Shape, slot int32) {
+	e.setOwn(s, slot)
+}
+
+func (e *CacheEntry) SetInheritedOwn(s *Shape, slot int32, epoch uint32) {
+	e.setInheritedOwn(s, slot, epoch)
+}
+
+func (e *CacheEntry) SetOwnGetter(s *Shape, slot int32) {
+	e.setOwnGetter(s, slot)
+}
+
+func (e *CacheEntry) SetProto(s *Shape, ref *Value, epoch uint32) {
+	e.setProto(s, ref, epoch)
+}
+
+func (e *CacheEntry) SetGetter(s *Shape, getter *Object, epoch uint32) {
+	e.setGetter(s, getter, epoch)
+}
+
+func (o *PropertyObject) Init() *Object {
+	return o.init()
+}
+
+func (s *Shape) Without(key *Object) *Shape {
+	return s.without(key)
+}
+
+func (sp *Space) NewShape(proto *Object, r *RealmPart, family shapeFamily) *Shape {
+	return sp.newShape(proto, r, family)
+}
+
+func (r *RealmPart) NewOwnedASCIIString(s wtf8.String) Value {
+	return r.newOwnedASCIIString(s)
+}
+
+func (o *Object) InitSlots(storage []Value) {
+	o.initSlots(storage)
+}
+
+func (o *Object) AppendSlot(v Value) {
+	o.appendSlot(v)
+}
+
+func (o *Object) InitElems(storage []Value) {
+	o.initElems(storage)
+}
+
+func (o *Object) ReserveElems(n int) {
+	o.reserveElems(n)
+}
+
+const (
+	KindFunction        = kindFunction
+	KindHTMLDDA         = kindHTMLDDA
+	KindNumber          = kindNumber
+	PinnedElems         = pinnedElems
+	PinnedSlots         = pinnedSlots
+	PrimitiveStringRoot = primitiveStringRoot
+)

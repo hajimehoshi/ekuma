@@ -6,7 +6,7 @@
 package cldr
 
 // AvailableLocales are the locales that have data, including the locales whose data is the data of their parents.
-var AvailableLocales = Strings{
+var AvailableLocales = stringTable{
 	data: "adyady-JOady-RUady-TRafaf-NAaf-ZAagqagq-CMakak-GHamam-ETarar-001ar-AEar-BHar-DJar-DZar-EGar-EHar" +
 		"-ERar-ILar-IQar-JOar-KMar-KWar-LBar-LYar-MAar-MRar-OMar-PSar-QAar-SAar-SDar-SOar-SSar-SYar-TDar-" +
 		"TNar-YEasas-INasaasa-TZastast-ESazaz-Cyrlaz-Cyrl-AZaz-Latnaz-Latn-AZbaba-RUbal-Latnbal-Latn-PKba" +

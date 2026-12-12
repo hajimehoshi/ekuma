@@ -250,7 +250,7 @@ type formatted struct {
 func (f *Formatter) signOf(x Decimal) signType {
 	negNonZero := x.neg && !x.nan && (x.inf || x.digits != "")
 	posNonZero := !x.neg && !x.nan && (x.inf || x.digits != "")
-	negZero := x.neg && x.IsZero()
+	negZero := x.neg && x.isZero()
 	switch f.o.SignDisplay {
 	case "never":
 		return signNone
@@ -282,13 +282,13 @@ func (f *Formatter) signOf(x Decimal) signType {
 // computeExponent implements ComputeExponent for the finite x. It also returns the magnitude
 // of the compact pattern, or -1.
 func (f *Formatter) computeExponent(x Decimal, poll func()) (int, int) {
-	if f.o.Notation == "standard" || x.IsZero() {
+	if f.o.Notation == "standard" || x.isZero() {
 		return 0, -1
 	}
 	mag := x.magnitude()
 	exp, pmag := f.exponentForMagnitude(mag)
 	_, r := f.o.Digits.FormatToStringPolled(x.scale(-exp), poll)
-	if r.IsZero() {
+	if r.isZero() {
 		return exp, pmag
 	}
 	if r.magnitude() == mag-exp {
@@ -353,7 +353,7 @@ func (f *Formatter) format(x Decimal, approximately, joined bool, maxBytes, maxP
 		r.compactString = digits
 		r.pluralString = digits
 		if f.o.Notation == "compact" {
-			if !rounded.IsZero() {
+			if !rounded.isZero() {
 				r.pluralExponent = exp
 			}
 			r.compactMag = pmag
@@ -363,7 +363,7 @@ func (f *Formatter) format(x Decimal, approximately, joined bool, maxBytes, maxP
 		}
 		if f.o.Notation == "scientific" || f.o.Notation == "engineering" {
 			r.exponent = f.exponentParts(exp)
-			if f.hasOuter() && !rounded.IsZero() {
+			if f.hasOuter() && !rounded.isZero() {
 				// The plural form is that of the number that the notation stands for.
 				r.pluralString = shiftPointForPlural(digits, exp)
 			}
@@ -1005,14 +1005,14 @@ func (f *Formatter) FormatWithOptions(o *Options, x Decimal, poll func()) []Part
 	return nf.Format(x, poll)
 }
 
-// FormatToString implements FormatNumeric: it returns the string of the parts of
+// formatToString implements FormatNumeric: it returns the string of the parts of
 // [Formatter.Format]. poll is as for [Formatter.Format].
-func (f *Formatter) FormatToString(x Decimal, poll func()) string {
+func (f *Formatter) formatToString(x Decimal, poll func()) string {
 	s, _ := f.FormatToStringLimited(x, math.MaxInt, poll)
 	return s
 }
 
-// FormatToStringLimited is [Formatter.FormatToString] bounded to at most maxBytes bytes.
+// FormatToStringLimited is [Formatter.formatToString] bounded to at most maxBytes bytes.
 // It reports false when the formatted string would exceed maxBytes.
 func (f *Formatter) FormatToStringLimited(x Decimal, maxBytes int, poll func()) (string, bool) {
 	if maxBytes <= 0 {
@@ -1025,9 +1025,9 @@ func (f *Formatter) FormatToStringLimited(x Decimal, maxBytes int, poll func()) 
 	return stringLimited(f.parts(r, poll), maxBytes, poll)
 }
 
-// StringPolled returns the concatenation of the values of parts, calling poll periodically over
+// stringPolled returns the concatenation of the values of parts, calling poll periodically over
 // long part slices.
-func StringPolled(parts []Part, poll func()) string {
+func stringPolled(parts []Part, poll func()) string {
 	s, _ := stringLimited(parts, math.MaxInt, poll)
 	return s
 }

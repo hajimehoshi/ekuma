@@ -39,8 +39,8 @@ func (n Native) HasFast() bool {
 	return uint(n.fastIndex) != 0
 }
 
-// NativeInfo is the description of a native function.
-type NativeInfo struct {
+// nativeInfo is the description of a native function.
+type nativeInfo struct {
 	native Native
 
 	// name and length are the initial values of the properties name and length.
@@ -63,15 +63,35 @@ type NativeInfo struct {
 	realm *RealmPart
 }
 
-func (i *NativeInfo) Native() Native          { return i.native }
-func (i *NativeInfo) SetNative(n Native)      { i.native = n }
-func (i *NativeInfo) Extremum() Extremum      { return i.extremum }
-func (i *NativeInfo) SetExtremum(e Extremum)  { i.extremum = e }
-func (i *NativeInfo) SetFrameless()           { i.frameless = true }
-func (i *NativeInfo) Prototype() Intrinsic    { return i.prototype }
-func (i *NativeInfo) HasFixedPrototype() bool { return i.fixedPrototype }
-func (i *NativeInfo) Realm() *RealmPart       { return i.realm }
-func (i *NativeInfo) SetFixedPrototype(id Intrinsic) {
+func (i *nativeInfo) Native() Native          { return i.native }
+func (i *nativeInfo) Extremum() Extremum      { return i.extremum }
+func (i *nativeInfo) Prototype() Intrinsic    { return i.prototype }
+func (i *nativeInfo) HasFixedPrototype() bool { return i.fixedPrototype }
+func (i *nativeInfo) Realm() *RealmPart       { return i.realm }
+
+// SetProxyNative registers the native function for callable proxies.
+func SetProxyNative(n Native) {
+	proxyInfo.native = n
+}
+
+// SetNative changes the implementation of a non-proxy native function.
+func (f *Function) SetNative(n Native) {
+	f.changeableInfo().native = n
+}
+
+// SetExtremum marks f as Math.min or Math.max.
+func (f *Function) SetExtremum(e Extremum) {
+	f.changeableInfo().extremum = e
+}
+
+// SetFrameless marks f as a native function that omits its call frame.
+func (f *Function) SetFrameless() {
+	f.changeableInfo().frameless = true
+}
+
+// SetFixedPrototype identifies the immutable prototype property of f.
+func (f *Function) SetFixedPrototype(id Intrinsic) {
+	i := f.changeableInfo()
 	i.prototype = id
 	i.fixedPrototype = true
 }
@@ -80,13 +100,13 @@ func (i *NativeInfo) SetFixedPrototype(id Intrinsic) {
 type nativeObject struct {
 	PropertyObject
 	state Function
-	info  NativeInfo
+	info  nativeInfo
 }
 
 // NewNativeWithState returns a native function of r with the given internal state.
 func (r *RealmPart) NewNativeWithState(name wtf8.String, length int, f Native, state any) *Object {
 	n := &nativeObject{
-		info: NativeInfo{
+		info: nativeInfo{
 			native: f,
 			name:   name,
 			length: int32(length),
@@ -94,21 +114,21 @@ func (r *RealmPart) NewNativeWithState(name wtf8.String, length int, f Native, s
 		},
 	}
 	n.state.info = &n.info
-	return n.InitFunction(r.shapes.function, &n.state, state)
+	return n.initFunction(r.shapes.function, &n.state, state)
 }
 
-// NewNativeFunctionWithShape returns a native function object of r with shape s.
-func (r *RealmPart) NewNativeFunctionWithShape(s *Shape, f Native) *Object {
-	return NewFunctionObject(s, &Function{
-		info: &NativeInfo{
+// newNativeFunctionWithShape returns a native function object of r with shape s.
+func (r *RealmPart) newNativeFunctionWithShape(s *Shape, f Native) *Object {
+	return newFunctionObject(s, &Function{
+		info: &nativeInfo{
 			native: f,
 			realm:  r,
 		},
 	})
 }
 
-// ProxyInfo describes every callable proxy. It must not be modified.
-var ProxyInfo NativeInfo
+// proxyInfo describes every callable proxy.
+var proxyInfo nativeInfo
 
 // Extremum identifies Math.min or Math.max for agent.SetExtremum.
 type Extremum uint8

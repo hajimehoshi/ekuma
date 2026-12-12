@@ -247,11 +247,11 @@ func (w *writer) poll() {
 
 const quoteChunk = storage.PollChunk / 8
 
-// appendQuote is [AppendQuote] to the output.
+// appendQuote is [appendQuote] to the output.
 func (w *writer) appendQuote(s wtf8.String) {
 	// Even a sixfold expansion and slice growth fit in the remaining space.
 	if len(s) <= quoteChunk && cap(w.buf) < storage.MaxStringLength/2 && w.limit == storage.MaxStringLength {
-		w.buf = AppendQuote(w.buf, s)
+		w.buf = appendQuote(w.buf, s)
 		w.pollOutput()
 		return
 	}
@@ -631,7 +631,7 @@ func (w *writer) appendPrimitives(o *storage.Object, n int64) int64 {
 				}
 				buf = buf[:start]
 			case size <= quoteChunk:
-				buf = AppendQuote(buf, e.String())
+				buf = appendQuote(buf, e.String())
 				if len(buf)-w.lastPoll >= storage.PollChunk {
 					w.cx.Poll()
 					w.lastPoll = len(buf)

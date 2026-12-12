@@ -35,8 +35,8 @@ var Engines = []string{
 	"v8go-jit",
 }
 
-// A V8Benchmark is a benchmark of the V8 benchmark suite.
-type V8Benchmark struct {
+// A v8Benchmark is a benchmark of the V8 benchmark suite.
+type v8Benchmark struct {
 	// Name is the name of the benchmark.
 	Name string
 
@@ -46,7 +46,7 @@ type V8Benchmark struct {
 
 // V8Benchmarks lists the benchmarks of the V8 benchmark suite in the order that its runner runs
 // them.
-var V8Benchmarks = []V8Benchmark{
+var V8Benchmarks = []v8Benchmark{
 	{
 		Name: "Richards",
 		File: "richards.js",

@@ -97,9 +97,9 @@ func Lookup(id string) *Calendar {
 	return nil
 }
 
-// Canonicalize returns the canonical identifier of the calendar identifier id, which is in
+// canonicalize returns the canonical identifier of the calendar identifier id, which is in
 // lower case, and whether there is such a calendar.
-func Canonicalize(id string) (string, bool) {
+func canonicalize(id string) (string, bool) {
 	if a, ok := aliases[id]; ok {
 		return a, true
 	}
@@ -114,8 +114,8 @@ func (c *Calendar) ID() string {
 	return c.id
 }
 
-// Date is a date of a calendar.
-type Date struct {
+// date is a date of a calendar.
+type date struct {
 	// Era is the era, or "" for a calendar without eras.
 	Era     string
 	EraYear int
@@ -125,7 +125,7 @@ type Date struct {
 
 	// Month is the ordinal month, starting at 1.
 	Month     int
-	MonthCode MonthCode
+	MonthCode monthCode
 	Day       int
 
 	DayOfYear    int
@@ -135,15 +135,15 @@ type Date struct {
 	InLeapYear   bool
 }
 
-// MonthCode is a month code: the number of the month in a common year, or of the month that
+// monthCode is a month code: the number of the month in a common year, or of the month that
 // a leap month follows.
-type MonthCode struct {
+type monthCode struct {
 	Number int
 	Leap   bool
 }
 
 // String returns the month code as Temporal writes it, such as "M05L".
-func (m MonthCode) String() string {
+func (m monthCode) String() string {
 	s := "M"
 	if m.Number < 10 {
 		s += "0"
@@ -169,7 +169,7 @@ var japaneseEras = []struct {
 }
 
 // Date returns the date of c on day d, counted from 1970-01-01.
-func (c *Calendar) Date(d int64) Date {
+func (c *Calendar) Date(d int64) date {
 	if ea, ok := c.sys.(eastAsian); ok {
 		return c.eastAsianDate(ea, d)
 	}
@@ -186,7 +186,7 @@ func (c *Calendar) Date(d int64) Date {
 		start = n
 	}
 	days := int(c.sys.newYear(y+1) - ny)
-	r := Date{
+	r := date{
 		Year:         y,
 		Month:        m,
 		Day:          int(d-start) + 1,
@@ -210,7 +210,7 @@ func (c *Calendar) Date(d int64) Date {
 }
 
 // eastAsianDate is Date specialized for eastAsian calendars, fetching eastAsianYear once per year.
-func (c *Calendar) eastAsianDate(ea eastAsian, d int64) Date {
+func (c *Calendar) eastAsianDate(ea eastAsian, d int64) date {
 	iy, _, _ := isoDate(d)
 	y := int(iy)
 	ey := ea.year(y)
@@ -235,7 +235,7 @@ func (c *Calendar) eastAsianDate(ea eastAsian, d int64) Date {
 		start = n
 	}
 	days := int(nyNext - ny)
-	r := Date{
+	r := date{
 		Year:         y,
 		Month:        m,
 		Day:          int(d-start) + 1,
@@ -281,9 +281,9 @@ func (c *Calendar) era(y int, d int64) (string, int) {
 	return "", 0
 }
 
-// EpochDays returns the day of year y, month m and day day of c, counted from 1970-01-01. The
+// epochDays returns the day of year y, month m and day day of c, counted from 1970-01-01. The
 // month and the day must exist in that year.
-func (c *Calendar) EpochDays(y, m, day int) int64 {
+func (c *Calendar) epochDays(y, m, day int) int64 {
 	if ea, ok := c.sys.(eastAsian); ok {
 		ey := ea.year(y)
 		d := ey.newYear(y)
@@ -299,27 +299,27 @@ func (c *Calendar) EpochDays(y, m, day int) int64 {
 	return d + int64(day-1)
 }
 
-// MonthsInYear returns the number of months of year y.
-func (c *Calendar) MonthsInYear(y int) int {
+// monthsInYear returns the number of months of year y.
+func (c *Calendar) monthsInYear(y int) int {
 	return c.sys.monthsInYear(y)
 }
 
-// DaysInMonth returns the number of days of month m of year y.
-func (c *Calendar) DaysInMonth(y, m int) int {
+// daysInMonth returns the number of days of month m of year y.
+func (c *Calendar) daysInMonth(y, m int) int {
 	return c.sys.daysInMonth(y, m)
 }
 
-// MonthCodeOf returns the month code of month m of year y.
-func (c *Calendar) MonthCodeOf(y, m int) MonthCode {
+// monthCodeOf returns the month code of month m of year y.
+func (c *Calendar) monthCodeOf(y, m int) monthCode {
 	n, leap := c.sys.monthCode(y, m)
-	return MonthCode{
+	return monthCode{
 		Number: n,
 		Leap:   leap,
 	}
 }
 
-// IsValidMonthCode implements IsValidMonthCodeForCalendar.
-func (c *Calendar) IsValidMonthCode(mc MonthCode) bool {
+// isValidMonthCode implements IsValidMonthCodeForCalendar.
+func (c *Calendar) isValidMonthCode(mc monthCode) bool {
 	switch {
 	case !mc.Leap && mc.Number >= 1 && mc.Number <= 12:
 		return true
@@ -331,32 +331,32 @@ func (c *Calendar) IsValidMonthCode(mc MonthCode) bool {
 	return false
 }
 
-// Ordinal returns the ordinal month of the month code mc in year y, and whether year y has
+// ordinal returns the ordinal month of the month code mc in year y, and whether year y has
 // that month. mc must be valid for c.
-func (c *Calendar) Ordinal(y int, mc MonthCode) (int, bool) {
+func (c *Calendar) ordinal(y int, mc monthCode) (int, bool) {
 	return c.sys.ordinal(y, mc.Number, mc.Leap)
 }
 
-// ConstrainMonthCode returns the common month that stands in for the leap month mc in a year
+// constrainMonthCode returns the common month that stands in for the leap month mc in a year
 // without it, as ConstrainMonthCode does with constrain.
-func (c *Calendar) ConstrainMonthCode(mc MonthCode) MonthCode {
+func (c *Calendar) constrainMonthCode(mc monthCode) monthCode {
 	if c.shift == skipForward {
-		return MonthCode{
+		return monthCode{
 			Number: mc.Number + 1,
 		}
 	}
-	return MonthCode{
+	return monthCode{
 		Number: mc.Number,
 	}
 }
 
-// HasEras reports whether c has eras, as CalendarSupportsEra does.
-func (c *Calendar) HasEras() bool {
+// hasEras reports whether c has eras, as CalendarSupportsEra does.
+func (c *Calendar) hasEras() bool {
 	return c.eras != noEras
 }
 
-// HasMidYearEras implements CalendarHasMidYearEras.
-func (c *Calendar) HasMidYearEras() bool {
+// hasMidYearEras implements CalendarHasMidYearEras.
+func (c *Calendar) hasMidYearEras() bool {
 	return c.eras == japanese
 }
 
@@ -366,10 +366,10 @@ var eraAliases = map[string]string{
 	"bc": "bce",
 }
 
-// YearOfEra returns the arithmetic year of the year eraYear of era, which may be an alias,
+// yearOfEra returns the arithmetic year of the year eraYear of era, which may be an alias,
 // and whether c has the era, as CanonicalizeEraInCalendar and
 // CalendarDateArithmeticYearForEraYear do.
-func (c *Calendar) YearOfEra(era string, eraYear int) (int, bool) {
+func (c *Calendar) yearOfEra(era string, eraYear int) (int, bool) {
 	if c.eras == twoEras || c.eras == japanese {
 		if a, ok := eraAliases[era]; ok && c.names[0] == "ce" {
 			era = a
@@ -395,7 +395,7 @@ func (c *Calendar) YearOfEra(era string, eraYear int) (int, bool) {
 
 // maxDaysInMonth returns the largest number of days of the month with the month code mc in any
 // year.
-func (c *Calendar) maxDaysInMonth(mc MonthCode) int {
+func (c *Calendar) maxDaysInMonth(mc monthCode) int {
 	if c.eastAsian {
 		return 30
 	}

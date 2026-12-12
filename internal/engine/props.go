@@ -34,11 +34,11 @@ func (ag *agent) KeyString(k storage.PropKey) wtf8.String {
 
 // ToPropertyKey implements ToPropertyKey.
 func (cx *ExecutionContext) ToPropertyKey(v storage.Value) storage.PropKey {
-	if v.IsShortString() && v.RawObject().Flags()&storage.ObjInterned == 0 {
+	if v.IsShortString() && !v.RawObject().IsInterned() {
 		return cx.KeyOfString(v.ShortText())
 	}
 	o := v.RawObject()
-	if o == storage.NumberObject {
+	if v.IsNumber() {
 		if i, ok := storage.NumberIndex(v.Number()); ok {
 			return storage.IndexKey(i)
 		}
@@ -68,7 +68,7 @@ func (cx *ExecutionContext) ToPropertyKey(v storage.Value) storage.PropKey {
 // key is made.
 func (cx *ExecutionContext) QueryKey(v storage.Value) storage.QueryKey {
 	if o := v.RawObject(); o != nil && o.Kind() == storage.KindString {
-		if v.IsShortString() && o.Flags()&storage.ObjInterned == 0 {
+		if v.IsShortString() && !o.IsInterned() {
 			return cx.ShortQueryKey(v)
 		}
 		return cx.QueryStringKey(o)
@@ -96,7 +96,7 @@ func (cx *ExecutionContext) queryMissing(o *storage.Object, k storage.QueryKey) 
 func (cx *ExecutionContext) QueryOwnProperty(o *storage.Object, k storage.QueryKey) bool {
 	if k.Missing() {
 		if !o.DelegatesPropertyAccess() {
-			if o.Pinned()&storage.PinnedGlobalSlots != 0 {
+			if o.HasGlobalSlots() {
 				if r := o.CreationRealm(); r != nil && o == r.Global() {
 					_, _, ok := r.PendingBuiltinGlobal(k.Key())
 					return ok
@@ -108,7 +108,7 @@ func (cx *ExecutionContext) QueryOwnProperty(o *storage.Object, k storage.QueryK
 		if _, ok := o.Shape().Lookup(k.Key()); ok {
 			return true
 		}
-		if o.Pinned()&storage.PinnedGlobalSlots != 0 {
+		if o.HasGlobalSlots() {
 			if r := o.CreationRealm(); r != nil && o == r.Global() {
 				_, _, ok := r.PendingBuiltinGlobal(k.Key())
 				return ok
@@ -195,7 +195,7 @@ func (ag *agent) InitLazyObject(o *storage.Object) {
 // It throws a TypeError for undefined and null.
 func (cx *ExecutionContext) protoStart(v storage.Value, key storage.PropKey) *storage.Object {
 	o := v.RawObject()
-	if o == storage.NumberObject {
+	if v.IsNumber() {
 		return cx.Intrinsic(storage.IntrinsicNumberPrototype)
 	}
 	if o == nil {
@@ -220,7 +220,7 @@ func (cx *ExecutionContext) protoStart(v storage.Value, key storage.PropKey) *st
 		if uint(key.Idx()) >= uint(v.StringLength()) {
 			return cx.Intrinsic(storage.IntrinsicStringPrototype)
 		}
-		if v.IsShortString() && o.Flags()&storage.ObjInterned == 0 {
+		if v.IsShortString() && !o.IsInterned() {
 			o = v.MaterializeString()
 		}
 	}
@@ -281,7 +281,7 @@ func (cx *ExecutionContext) getNamed(v storage.Value, key *storage.Object, c *st
 	case storage.LookupSlot:
 		pending := r.Holder().IsPendingGlobalSlot(r.Prop())
 		val, getter, displaced := cx.readNamedSlot(start, r.Holder(), r.Prop(), c)
-		if displaced && start == v.RawObject() && start.Kind() == storage.KindObject && start.Class() == storage.ClassObject && start.Flags()&storage.ObjExotic == 0 &&
+		if displaced && start == v.RawObject() && start.Kind() == storage.KindObject && start.Class() == storage.ClassObject && !start.IsExotic() &&
 			s == start.Shape() && s.Space() == cx.space && epoch == cx.ProtoEpoch() && !pending {
 			c.RememberRead(cx.space, start, r.Holder(), r.Prop())
 		}
@@ -456,12 +456,6 @@ type ownPropertyAttrs struct {
 	setter       *storage.Object
 }
 
-func (a ownPropertyAttrs) IsAccessor() bool        { return a.accessor }
-func (a ownPropertyAttrs) Writable() bool          { return a.writable }
-func (a ownPropertyAttrs) Enumerable() bool        { return a.enumerable }
-func (a ownPropertyAttrs) Configurable() bool      { return a.configurable }
-func (a ownPropertyAttrs) Setter() *storage.Object { return a.setter }
-
 // getOwnPropertyAttrs returns the attributes of o's own property k without resolving a pending
 // global value.
 func (cx *ExecutionContext) getOwnPropertyAttrs(o *storage.Object, k storage.PropKey) (ownPropertyAttrs, bool) {
@@ -490,10 +484,10 @@ func (cx *ExecutionContext) getOwnPropertyUnresolved(o *storage.Object, k storag
 
 // getOwnProperty can leave a global value pending for operations that use only its attributes.
 func (cx *ExecutionContext) getOwnProperty(o *storage.Object, k storage.PropKey, resolvePending bool) (storage.PropDesc, bool) {
-	if validateExec && k.Key() != nil && k.Key().Kind() == storage.KindString && k.Key().Flags()&storage.ObjInterned == 0 {
+	if validateExec && k.Key() != nil && k.Key().Kind() == storage.KindString && !k.Key().IsInterned() {
 		panic("engine: property key that is not interned")
 	}
-	if o.Flags()&storage.ObjExotic != 0 {
+	if o.IsExotic() {
 		switch o.Class() {
 		case storage.ClassProxy:
 			return cx.proxyGetOwnProperty(o, k)
@@ -551,7 +545,7 @@ func (cx *ExecutionContext) getOwnProperty(o *storage.Object, k storage.PropKey,
 	}
 	p, ok := o.Shape().Lookup(name)
 	if !ok {
-		if o.Pinned()&storage.PinnedGlobalSlots != 0 {
+		if o.HasGlobalSlots() {
 			if r := o.CreationRealm(); r != nil && o == r.Global() {
 				if spec, id, pending := r.PendingBuiltinGlobal(name); pending {
 					if !resolvePending {
@@ -587,7 +581,7 @@ func (cx *ExecutionContext) HasOwnProperty(o *storage.Object, k storage.PropKey)
 		if _, ok := o.Shape().Lookup(k.Key()); ok {
 			return true
 		}
-		if o.Pinned()&storage.PinnedGlobalSlots != 0 {
+		if o.HasGlobalSlots() {
 			if r := o.CreationRealm(); r != nil && o == r.Global() {
 				_, _, ok := r.PendingBuiltinGlobal(k.Key())
 				return ok
@@ -603,7 +597,7 @@ func (cx *ExecutionContext) HasOwnProperty(o *storage.Object, k storage.PropKey)
 func (cx *ExecutionContext) HasProperty(o *storage.Object, k storage.PropKey) bool {
 	for i, h := int64(0), o; h != nil; i, h = i+1, h.Shape().Proto() {
 		cx.PollAt(i)
-		if h.Flags()&storage.ObjExotic != 0 {
+		if h.IsExotic() {
 			switch h.Class() {
 			case storage.ClassProxy:
 				return cx.proxyHas(h, k)
@@ -644,7 +638,7 @@ func (cx *ExecutionContext) getProp(o *storage.Object, k storage.PropKey, receiv
 				}
 				return v
 			}
-			if h.Pinned()&storage.PinnedGlobalSlots == 0 {
+			if !h.HasGlobalSlots() {
 				continue
 			}
 		}
@@ -725,7 +719,7 @@ func (cx *ExecutionContext) setArrayLength(o *storage.Object, n uint32) bool {
 // that only removes elements: the length is writable and every index property is an element. It
 // reports whether it set the length.
 func (cx *ExecutionContext) truncateArray(o *storage.Object, n uint32) bool {
-	if o.Flags()&(storage.ObjFrozenLength|storage.ObjSparse) != 0 {
+	if o.IsFrozenLength() || o.IsSparse() {
 		return false
 	}
 	cx.TruncateElements(o, n)
@@ -792,7 +786,7 @@ func (cx *ExecutionContext) setNamed(v storage.Value, key *storage.Object, val s
 			return nil, true
 		}
 	}
-	if !v.IsObject() || o.Flags()&storage.ObjNotExtensible != 0 {
+	if !v.IsObject() || !o.IsExtensible() {
 		return nil, false
 	}
 	old := o.Shape()
@@ -905,14 +899,14 @@ func (cx *ExecutionContext) setProp(o *storage.Object, k storage.PropKey, val st
 			break
 		}
 	}
-	if found && d.IsAccessor() {
-		if d.Setter() == nil {
+	if found && d.accessor {
+		if d.setter == nil {
 			return false
 		}
-		cx.Call(d.Setter(), receiver, val)
+		cx.Call(d.setter, receiver, val)
 		return true
 	}
-	if found && !d.Writable() {
+	if found && !d.writable {
 		return false
 	}
 	if !receiver.IsObject() {
@@ -924,7 +918,7 @@ func (cx *ExecutionContext) setProp(o *storage.Object, k storage.PropKey, val st
 		r = o
 	}
 	if existing, ok := cx.getOwnPropertyAttrs(r, k); ok {
-		if existing.IsAccessor() || !existing.Writable() {
+		if existing.accessor || !existing.writable {
 			return false
 		}
 		return cx.defineOwnProperty(r, k, storage.ValueDesc(val))
@@ -967,13 +961,13 @@ func (cx *ExecutionContext) defineOwnProperty(o *storage.Object, k storage.PropK
 	}
 	cur, exists := cx.getOwnPropertyUnresolved(o, k)
 	if !exists {
-		if o.Flags()&storage.ObjNotExtensible != 0 {
+		if !o.IsExtensible() {
 			return false
 		}
 		if o.Kind() == storage.KindArray && k.Key() == nil && k.Idx() >= o.Length() && o.IsFrozenLength() {
 			return false
 		}
-		if o.Flags()&storage.ObjExotic != 0 {
+		if o.IsExotic() {
 			// The initial properties of a function or lazy prototype precede every property that is defined later.
 			cx.resolve(o)
 		}
@@ -996,7 +990,7 @@ func (cx *ExecutionContext) defineOwnProperty(o *storage.Object, k storage.PropK
 
 	// ValidateAndApplyPropertyDescriptor for an existing property.
 	if !cur.Configurable() {
-		if !cur.Writable() && d.HasField(storage.HasValue) && cur.Value().IsPendingGlobal() {
+		if !cur.Writable() && d.HasValue() && cur.Value().IsPendingGlobal() {
 			cur, _ = cx.GetOwnProperty(o, k)
 		}
 		if !storage.NonConfigurableCompatible(&cur, &d) {
@@ -1024,20 +1018,20 @@ func (cx *ExecutionContext) defineOwnProperty(o *storage.Object, k storage.PropK
 // defineArrayLength implements ArraySetLength.
 func (cx *ExecutionContext) defineArrayLength(o *storage.Object, d storage.PropDesc) bool {
 	n := o.Length()
-	if d.HasField(storage.HasValue) {
+	if d.HasValue() {
 		n = cx.toArrayLength(d.Value())
 	}
 	if d.IsAccessor() {
 		return false
 	}
-	if d.HasTrue(storage.HasConfigurable, storage.FlagConfigurable) {
+	if d.Configurable() {
 		return false
 	}
-	if d.HasTrue(storage.HasEnumerable, storage.FlagEnumerable) {
+	if d.Enumerable() {
 		return false
 	}
 	frozen := o.IsFrozenLength()
-	if frozen && d.HasTrue(storage.HasWritable, storage.FlagWritable) {
+	if frozen && d.Writable() {
 		return false
 	}
 	ok := true
@@ -1047,7 +1041,7 @@ func (cx *ExecutionContext) defineArrayLength(o *storage.Object, d storage.PropD
 		}
 		ok = cx.setArrayLength(o, n)
 	}
-	if d.HasFalse(storage.HasWritable, storage.FlagWritable) {
+	if d.HasWritable() && !d.Writable() {
 		cx.checkElemsBoxable(o)
 		o.FreezeLength()
 	}
@@ -1056,7 +1050,7 @@ func (cx *ExecutionContext) defineArrayLength(o *storage.Object, d storage.PropD
 
 // DeleteProp implements [[Delete]]. It reports false when the property is not configurable.
 func (cx *ExecutionContext) DeleteProp(o *storage.Object, k storage.PropKey) bool {
-	if o.Flags()&storage.ObjExotic != 0 {
+	if o.IsExotic() {
 		switch o.Class() {
 		case storage.ClassProxy:
 			return cx.proxyDelete(o, k)
@@ -1105,7 +1099,7 @@ func (cx *ExecutionContext) DeleteProp(o *storage.Object, k storage.PropKey) boo
 	}
 	p, ok := o.Shape().Lookup(k.Key())
 	if !ok {
-		if o.Pinned()&storage.PinnedGlobalSlots != 0 {
+		if o.HasGlobalSlots() {
 			if r := o.CreationRealm(); r != nil && o == r.Global() {
 				if spec, id, pending := r.PendingBuiltinGlobal(k.Key()); pending {
 					if spec.Flags&storage.FlagConfigurable == 0 {
@@ -1121,7 +1115,7 @@ func (cx *ExecutionContext) DeleteProp(o *storage.Object, k storage.PropKey) boo
 	if !cx.deleteOwnSlot(o, k.Key(), p) {
 		return false
 	}
-	if o.Pinned()&storage.PinnedGlobalSlots != 0 {
+	if o.HasGlobalSlots() {
 		if r := o.CreationRealm(); r != nil && o == r.Global() {
 			r.ClearCanonicalGlobal(k.Key())
 		}
@@ -1146,7 +1140,7 @@ func (cx *ExecutionContext) OwnKeys(o *storage.Object) []storage.PropKey {
 	if o.Class() == storage.ClassModuleNamespace {
 		return cx.namespaceOwnKeys(o)
 	}
-	if o.Flags()&storage.ObjExotic != 0 {
+	if o.IsExotic() {
 		cx.resolve(o)
 	}
 	var indices int
@@ -1161,7 +1155,7 @@ func (cx *ExecutionContext) OwnKeys(o *storage.Object) []storage.PropKey {
 	if o.Kind() == storage.KindArray {
 		extra++
 	}
-	if o.Pinned()&storage.PinnedGlobalSlots != 0 {
+	if o.HasGlobalSlots() {
 		if r := o.CreationRealm(); r != nil && o == r.Global() && r.HasCanonicalGlobals() {
 			globalRealm = r
 			extra += r.CanonicalGlobalKeyCount()
@@ -1268,7 +1262,7 @@ func (cx *ExecutionContext) IsExtensible(o *storage.Object) bool {
 	if o.Class() == storage.ClassProxy {
 		return cx.proxyIsExtensible(o)
 	}
-	return o.Flags()&storage.ObjNotExtensible == 0
+	return o.IsExtensible()
 }
 
 // PreventExtensions implements [[PreventExtensions]].
@@ -1279,11 +1273,11 @@ func (cx *ExecutionContext) PreventExtensions(o *storage.Object) bool {
 	if o.Class() == storage.ClassTypedArray && !o.ExtState().(*storage.TypedArray).IsTypedArrayFixedLength() {
 		return false
 	}
-	if o.Flags()&storage.ObjNotExtensible == 0 {
-		if o.Flags()&storage.ObjExotic != 0 {
+	if o.IsExtensible() {
+		if o.IsExotic() {
 			cx.resolve(o)
 		}
-		if o.Pinned()&storage.PinnedGlobalSlots != 0 {
+		if o.HasGlobalSlots() {
 			if r := o.CreationRealm(); r != nil && o == r.Global() {
 				r.FlushPendingGlobals()
 			}
@@ -1302,7 +1296,7 @@ func (cx *ExecutionContext) SetPrototypeOf(o *storage.Object, proto *storage.Obj
 	if o.Shape().Proto() == proto {
 		return true
 	}
-	if o.Flags()&storage.ObjNotExtensible != 0 || o.Shape().Proto() == nil && o == o.Shape().Realm().Intrinsic(storage.IntrinsicObjectPrototype) {
+	if !o.IsExtensible() || o.Shape().Proto() == nil && o == o.Shape().Realm().Intrinsic(storage.IntrinsicObjectPrototype) {
 		return false
 	}
 	for i, p := int64(0), proto; p != nil; i, p = i+1, p.Shape().Proto() {
@@ -1335,7 +1329,7 @@ func (cx *ExecutionContext) CreateDataPropertyOrThrow(o *storage.Object, k stora
 func (cx *ExecutionContext) CreateDataProperty(o *storage.Object, k storage.PropKey, val storage.Value) bool {
 	// An array whose index properties are all in its elements has none at the index just
 	// past them.
-	if k.Key() == nil && o.Kind() == storage.KindArray && int64(k.Idx()) == int64(o.ElemCount()) && o.Flags()&(storage.ObjSparse|storage.ObjExotic) == 0 {
+	if k.Key() == nil && o.Kind() == storage.KindArray && int64(k.Idx()) == int64(o.ElemCount()) && !o.IsSparse() && !o.IsExotic() {
 		// A built-in that creates an array keeps its elements dense.
 		if o.ElemsOverflow(int64(k.Idx())+1, val.IsNumber()) {
 			cx.ThrowRangeError("invalid array length")
@@ -1378,7 +1372,7 @@ func (cx *ExecutionContext) reserveOwnKeys(keys []storage.PropKey, o *storage.Ob
 	limit := storage.MaxValueSliceLen()
 	base := int64(len(keys)) + extra
 	n := base + int64(o.ElemCount())
-	if base > limit || n > limit && o.Pinned()&storage.PackedMask != 0 {
+	if base > limit || n > limit && o.HasPackedElements() {
 		cx.ThrowRangeError("invalid array length")
 	}
 	room := min(n+int64(o.Shape().Count()), limit)
@@ -1434,7 +1428,7 @@ func (cx *ExecutionContext) appendElemKeys(keys []storage.PropKey, o *storage.Ob
 // EnumerableOwnKeys implements EnumerableOwnProperties with the kind key.
 // It appends the keys to keys and returns the extended slice.
 func (cx *ExecutionContext) EnumerableOwnKeys(o *storage.Object, keys []storage.PropKey) []storage.PropKey {
-	if o.Flags()&storage.ObjExotic != 0 {
+	if o.IsExotic() {
 		cx.resolve(o)
 	}
 	if cx.Interrupted() {
@@ -1457,7 +1451,7 @@ func (cx *ExecutionContext) EnumerableOwnKeys(o *storage.Object, keys []storage.
 			if k.IsSymbol() {
 				continue
 			}
-			if d, ok := cx.getOwnPropertyAttrs(o, k); ok && d.Enumerable() {
+			if d, ok := cx.getOwnPropertyAttrs(o, k); ok && d.enumerable {
 				keys = cx.appendKey(keys, k)
 			}
 		}
@@ -1477,7 +1471,7 @@ func (cx *ExecutionContext) EnumerableOwnKeys(o *storage.Object, keys []storage.
 			continue
 		}
 		key := storage.NamedKey(k)
-		if d, ok := cx.getOwnPropertyAttrs(o, key); ok && d.Enumerable() {
+		if d, ok := cx.getOwnPropertyAttrs(o, key); ok && d.enumerable {
 			keys = cx.appendKey(keys, key)
 		}
 	}

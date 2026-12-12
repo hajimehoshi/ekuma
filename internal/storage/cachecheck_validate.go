@@ -62,7 +62,6 @@ func (p Peeked) Kind() peekKind  { return p.kind }
 func (p Peeked) Holder() *Object { return p.holder }
 func (p Peeked) Prop() Prop      { return p.prop }
 func (p Peeked) Length() float64 { return p.length }
-func (p Peeked) Why() string     { return p.why }
 
 // IsAddedDataShape reports whether next is the shared shape that adds the data property key to s.
 func (s *Shape) IsAddedDataShape(key *Object, next *Shape) bool {
@@ -110,7 +109,7 @@ func (r *RealmPart) Peek(v Value, key *Object) Peeked {
 			kind: PeekOpaque,
 			why:  "a value without properties",
 		}
-	case v.o == NumberObject:
+	case v.o == numberObject:
 		start = r.Intrinsic(IntrinsicNumberPrototype)
 	case v.IsString():
 		if key == r.Key(KeyLength) {
@@ -179,7 +178,7 @@ func (sp *Space) PeekOwn(h, key *Object) (p Peeked, why string) {
 	}
 	q, ok := h.shape.Lookup(key)
 	if !ok {
-		if h.pinned&PinnedGlobalSlots != 0 && h == h.shape.realm.global {
+		if h.pinned&pinnedGlobalSlots != 0 && h == h.shape.realm.global {
 			if _, _, pending := h.shape.realm.PendingBuiltinGlobal(key); pending {
 				return Peeked{}, "an unmaterialized built-in global"
 			}

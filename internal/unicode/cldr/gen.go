@@ -190,7 +190,7 @@ func newFile(name, source string) *file {
 	return f
 }
 
-// strings writes the sorted list ss as the Strings variable name.
+// strings writes the sorted list ss as the stringTable variable name.
 func (f *file) strings(doc, name string, ss []string) {
 	ss = slices.Clone(ss)
 	slices.Sort(ss)
@@ -218,7 +218,7 @@ func stringsLiteral(ss []string) string {
 		ends = append(ends, strconv.Itoa(data.Len()))
 	}
 	var b strings.Builder
-	b.WriteString("Strings{\n\t\tdata: ")
+	b.WriteString("stringTable{\n\t\tdata: ")
 	// Split the data into lines so that the source stays readable.
 	d := data.String()
 	if d == "" {
@@ -229,7 +229,7 @@ func stringsLiteral(ss []string) string {
 		for n < len(d) && !isBoundary(d, n) {
 			n++
 		}
-		if b.Len() > len("Strings{\n\t\tdata: ") {
+		if b.Len() > len("stringTable{\n\t\tdata: ") {
 			b.WriteString(" +\n\t\t\t")
 		}
 		b.WriteString(strconv.Quote(d[:n]))
@@ -1079,7 +1079,7 @@ func main() {
 			return append(slices.Collect(maps.Keys(resolved["generic"][l])), slices.Collect(maps.Keys(resolved["gregorian"][l]))...)
 		}
 		f = newFile(c.file, "cldr-json "+jsonVersion+" (cldr-cal-"+c.pkg+"-full)")
-		f.records("maps locales to the names and patterns of the "+c.calendar+" calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [Absent].", c.name, tree.diffRecords(data, fallback, keys))
+		f.records("maps locales to the names and patterns of the "+c.calendar+" calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [absent].", c.name, tree.diffRecords(data, fallback, keys))
 		f.write()
 	}
 
@@ -1601,7 +1601,7 @@ func (t *localeTree) records(data map[string]map[string]string) map[string]strin
 // diffRecords returns the records of the resolved data by locale for a lookup that walks a
 // locale and its ancestors in the records and then falls back to fallback, the resolved data of
 // the locale in the tables after these. keys returns the keys of that fallback data. A field
-// that data does not have but the fallback has gets the value [Absent].
+// that data does not have but the fallback has gets the value [absent].
 func (t *localeTree) diffRecords(data map[string]map[string]string, fallback func(l, k string) (string, bool), keys func(l string) []string) map[string]string {
 	depth := func(l string) int {
 		n := 0
@@ -1667,7 +1667,7 @@ func (t *localeTree) diffRecords(data map[string]map[string]string, fallback fun
 	return out
 }
 
-// absent is the value of a field that a calendar does not have, as cldr.Absent.
+// absent is the value of a field that a calendar does not have, as cldr.absent.
 const absent = "\x00"
 
 // numberSymbols maps the names of number symbols in CLDR to the keys of the records of

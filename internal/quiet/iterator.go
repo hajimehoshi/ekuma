@@ -31,27 +31,27 @@ const (
 	PairYielded
 )
 
-type StringIterator struct {
+type stringIterator struct {
 	str wtf8.String
 	pos int
 }
 
 // NewStringIterator returns a string iterator over s.
-func NewStringIterator(s wtf8.String) *StringIterator {
-	return &StringIterator{
+func NewStringIterator(s wtf8.String) *stringIterator {
+	return &stringIterator{
 		str: s,
 	}
 }
 
-func (it *StringIterator) Str() wtf8.String { return it.str }
+func (it *stringIterator) Str() wtf8.String { return it.str }
 
 // Release clears the string reference once the iterator is exhausted.
-func (it *StringIterator) Release() {
+func (it *stringIterator) Release() {
 	it.str = ""
 	it.pos = 0
 }
 
-func StringIteratorStep(q Context, _ *storage.Object, it *StringIterator) (storage.Value, bool) {
+func StringIteratorStep(q Context, _ *storage.Object, it *stringIterator) (storage.Value, bool) {
 	if it.pos >= len(it.str) {
 		it.Release()
 		return storage.Undefined, false
@@ -62,5 +62,5 @@ func StringIteratorStep(q Context, _ *storage.Object, it *StringIterator) (stora
 	if it.pos >= len(it.str) {
 		it.Release()
 	}
-	return q.NewString(s), true
+	return q.newString(s), true
 }

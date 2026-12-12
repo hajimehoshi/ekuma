@@ -7,7 +7,7 @@ package cldr
 
 // PluralRules maps languages to their cardinal plural rules. A value is the categories other than "other" with their conditions, as "category:condition", separated by ";".
 var PluralRules = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "afakamanararsasasaastazbalbebembezbgbhoblobmbnbobrbrxbscacecebcggchrckbcscswcvcydadedoidsbdvdzee" +
 			"eleneoeseteufafffifilfofrfurfygagdglgswguguwgvhahawhehihnjhrhsbhuhyiaidieigiiioisitiujajbojgojmc" +
 			"jvjwkakabkajkcgkdekeakkkkjklkmknkokokkok-Latnksksbkshkukwkylaglblglijlktlldlnloltlvmasmgmgomkmlm" +
@@ -32,7 +32,7 @@ var PluralRules = Map{
 			538,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "one:n = 1one:n = 0..1one:i = 0 or n = 1one:n = 1zero:n = 0;one:n = 1;two:n = 2;few:n % 100 = 3.." +
 			"10;many:n % 100 = 11..99zero:n = 0;one:n = 1;two:n = 2;few:n % 100 = 3..10;many:n % 100 = 11..99" +
 			"one:i = 0 or n = 1one:n = 1one:i = 1 and v = 0one:n = 1one:n = 1one:n % 10 = 1 and n % 100 != 11" +

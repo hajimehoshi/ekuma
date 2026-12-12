@@ -198,10 +198,10 @@ func (d *disassembler) operands(pc int) {
 		}
 		k := ops.kind(field)
 		v := operand(in, x, field)
-		if k == OperandUnused && v == 0 {
+		if k == operandUnused && v == 0 {
 			continue
 		}
-		if field == FieldC && ops.B == OperandConstRun {
+		if field == FieldC && ops.B == operandConstRun {
 			// The run of b shows its length.
 			continue
 		}
@@ -221,23 +221,23 @@ func (d *disassembler) operands(pc int) {
 func (d *disassembler) operand(k OperandKind, v int32, in Instr) {
 	f := d.f
 	switch k {
-	case OperandUnused:
+	case operandUnused:
 		d.bad(v)
-	case OperandReg:
+	case operandReg:
 		d.reg(v)
-	case OperandOptReg:
+	case operandOptReg:
 		if v == -1 {
 			d.b = append(d.b, '-')
 			return
 		}
 		d.reg(v)
-	case OperandConst:
+	case operandConst:
 		if !inRange(v, len(f.Consts)) {
 			d.bad(v)
 			return
 		}
 		d.constant(f.Consts[v], v)
-	case OperandConstRun:
+	case operandConstRun:
 		if v < 0 || in.C < 0 || int64(v)+int64(in.C) > int64(len(f.Consts)) {
 			d.bad(v)
 			return
@@ -268,7 +268,7 @@ func (d *disassembler) operand(k OperandKind, v int32, in Instr) {
 		if !inRange(v, len(f.Code)) {
 			d.b = append(d.b, '?')
 		}
-	case OperandInt:
+	case operandInt:
 		d.b = strconv.AppendInt(d.b, int64(v), 10)
 	case OperandCount:
 		if v < 0 {
@@ -276,7 +276,7 @@ func (d *disassembler) operand(k OperandKind, v int32, in Instr) {
 			return
 		}
 		d.b = strconv.AppendInt(d.b, int64(v), 10)
-	case OperandFlag:
+	case operandFlag:
 		switch v {
 		case 0:
 			d.b = append(d.b, "false"...)
@@ -285,12 +285,12 @@ func (d *disassembler) operand(k OperandKind, v int32, in Instr) {
 		default:
 			d.bad(v)
 		}
-	case OperandUpval:
+	case operandUpval:
 		d.b = fmt.Appendf(d.b, "u%d", v)
 		if !inRange(v, len(f.Upvals)) {
 			d.b = append(d.b, '?')
 		}
-	case OperandProto:
+	case operandProto:
 		if !inRange(v, len(f.Protos)) {
 			d.bad(v)
 			return
@@ -302,7 +302,7 @@ func (d *disassembler) operand(k OperandKind, v int32, in Instr) {
 			d.b = append(d.b, ' ')
 			d.b = append(d.b, name...)
 		}
-	case OperandRegExp:
+	case operandRegExp:
 		if !inRange(v, len(f.RegExps)) {
 			d.bad(v)
 			return
@@ -312,7 +312,7 @@ func (d *disassembler) operand(k OperandKind, v int32, in Instr) {
 		d.b = appendEscaped(d.b, r.Pattern, false)
 		d.b = append(d.b, '/')
 		d.b = append(d.b, r.Flags...)
-	case OperandTemplate:
+	case operandTemplate:
 		if !inRange(v, len(f.Templates)) {
 			d.bad(v)
 			return
@@ -325,7 +325,7 @@ func (d *disassembler) operand(k OperandKind, v int32, in Instr) {
 			d.b = appendEscaped(d.b, s, false)
 		}
 		d.b = append(d.b, '`')
-	case OperandObjectLit:
+	case operandObjectLit:
 		if !inRange(v, len(f.ObjectLits)) {
 			d.bad(v)
 			return
@@ -342,23 +342,23 @@ func (d *disassembler) operand(k OperandKind, v int32, in Instr) {
 			d.b = appendQuoted(d.b, f.Keys[k])
 		}
 		d.b = append(d.b, '}')
-	case OperandEvalScope:
+	case operandEvalScope:
 		d.b = fmt.Appendf(d.b, "evalscope %d", v)
 		if !inRange(v, len(f.EvalScopes)) {
 			d.b = append(d.b, '?')
 		}
-	case OperandGlobalCache:
+	case operandGlobalCache:
 		d.b = fmt.Appendf(d.b, "globalcache %d", v)
 		if !inRange(v, f.NumGlobalCaches) {
 			d.b = append(d.b, '?')
 		}
-	case OperandThrow:
+	case operandThrow:
 		d.enum(throwNames[:], v)
-	case OperandDecl:
+	case operandDecl:
 		d.enum(declNames[:], v)
-	case OperandIter:
+	case operandIter:
 		d.enum(iterNames[:], v)
-	case OperandElem:
+	case operandElem:
 		base := v &^ (ElemStatic | ElemValue)
 		if !inRange(base, len(elemNames)) || v&ElemValue != 0 && base != ElemField {
 			d.bad(v)
@@ -371,13 +371,13 @@ func (d *disassembler) operand(k OperandKind, v int32, in Instr) {
 		if v&ElemValue != 0 {
 			d.b = append(d.b, "|ElemValue"...)
 		}
-	case OperandDispose:
+	case operandDispose:
 		d.enum(disposeNames[:], v)
-	case OperandNamePrefix:
+	case operandNamePrefix:
 		d.enum(namePrefixNames[:], v)
-	case OperandPrim:
+	case operandPrim:
 		d.enum(primNames[:], v)
-	case OperandGlobalVar:
+	case operandGlobalVar:
 		switch v {
 		case 0:
 			d.b = append(d.b, '0')

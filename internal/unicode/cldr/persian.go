@@ -10,9 +10,9 @@ import _ "embed"
 //go:embed persiandata.deflate
 var persianDataBlocks string
 
-// PersianData maps locales to the names and patterns of the persian calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [Absent].
+// PersianData maps locales to the names and patterns of the persian calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [absent].
 var PersianData = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "adyafagqakamarasasaastazbasbebembezbgbgcbhoblobmbnbobrbrxbsbs-Cyrlcaccpcebcggchrckbckb-IRcscvcyd" +
 			"adavdedjedoidsbduadyoebueeelenen-001en-AEen-AUen-CAen-DKen-FIen-HKen-IDeoeses-419es-ARes-PAeteue" +
 			"wofafa-AFffff-Adlmfifilfofrfr-CAfr-CHfurfygagaagdglgswguguzhahehihrhsbhuhyiaidigisitjajmcjvkakab" +
@@ -40,7 +40,7 @@ var PersianData = Map{
 			698,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1eSGyMMMMEddd\x1f\x00\x1eSGyMMMMddd\x1f\x00\x1eSMMMMEddd\x1f\x00\x1eSyMMMEddd\x1f\x00\x1eSyMMMMEd\x1f\x00\x1eSyMMMMEddd\x1f\x00\x1eSyMMMMd\x1f\x00\x1eSyMMMMddd\x1f" +
 			"\x00\x1eSyMMMddd\x1f\x00\x1eSyy\x1f\x00\x1eSyyMMM\x1f\x00\x1eSyyMMMd\x1f\x00\x1eEa0\x1fAP\x1eEa1\x1f\x00\x1eEn0\x1fAP\x1eEn1\x1f\x00\x1eEr0\x1fAP\x1eEr1\x1f\x00\x1eMfa1\x1fFarvardin\x1eMfa1" +
 			"0\x1fDey\x1eMfa11\x1fBahman\x1eMfa12\x1fEsfand\x1eMfa2\x1fOrdibehesht\x1eMfa3\x1fKhordad\x1eMfa4\x1fTir\x1eMfa5\x1fMordad\x1eMfa6\x1fShahriva" +

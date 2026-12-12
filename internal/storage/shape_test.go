@@ -261,7 +261,8 @@ func TestExtendTailASCIIClearsOwnedMark(t *testing.T) {
 	sb := new(storage.StringBuf)
 	sb.Grow(2048)
 	sb.WriteString(strings.Repeat("a", 2048))
-	tail := r.NewTailString(wtf8.String(sb.String()), storage.ObjASCIIKnown|storage.ObjASCII|storage.ObjExclusive, sb)
+	tail := r.NewTailString(sb, true)
+	tail.RawObject().MarkExclusive()
 	if !storage.HasOwnedText(tail) {
 		t.Fatal("initial 2048-byte tail should carry owned-text mark")
 	}

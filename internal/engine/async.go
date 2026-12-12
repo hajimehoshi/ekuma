@@ -517,7 +517,7 @@ func (cx *ExecutionContext) Completion(f func()) (storage.Value, bool) {
 // AsyncIteratorClose implements AsyncIteratorClose for a built-in async function: it closes
 // the iterator it for the completion with the value v, which is a throw completion when
 // thrown is set, and calls k with the resulting completion, now or in a later job.
-func (cx *ExecutionContext) AsyncIteratorClose(it storage.Value, v storage.Value, thrown bool, k AwaitHandler) {
+func (cx *ExecutionContext) AsyncIteratorClose(it storage.Value, v storage.Value, thrown bool, k awaitHandler) {
 	fail := func(e storage.Value) {
 		if thrown {
 			k(cx, v, true)

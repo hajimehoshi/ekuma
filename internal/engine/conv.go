@@ -14,17 +14,17 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// Hint is the preferred type of ToPrimitive.
-type Hint uint8
+// hint is the preferred type of ToPrimitive.
+type hint uint8
 
 const (
-	HintDefault Hint = iota
+	HintDefault hint = iota
 	HintNumber
 	HintString
 )
 
 // ToPrimitive implements ToPrimitive.
-func (cx *ExecutionContext) ToPrimitive(v storage.Value, h Hint) storage.Value {
+func (cx *ExecutionContext) ToPrimitive(v storage.Value, h hint) storage.Value {
 	if !v.IsObject() {
 		return v
 	}
@@ -46,7 +46,7 @@ func (cx *ExecutionContext) ToPrimitive(v storage.Value, h Hint) storage.Value {
 }
 
 // OrdinaryToPrimitive implements OrdinaryToPrimitive. h is [HintString] or [HintNumber].
-func (cx *ExecutionContext) OrdinaryToPrimitive(o *storage.Object, h Hint) storage.Value {
+func (cx *ExecutionContext) OrdinaryToPrimitive(o *storage.Object, h hint) storage.Value {
 	first, second := cx.Key(storage.KeyValueOf), cx.Key(storage.KeyToString)
 	if h == HintString {
 		first, second = second, first
@@ -81,7 +81,7 @@ func (cx *ExecutionContext) ToNumber(v storage.Value) float64 {
 	if o == nil {
 		return math.NaN()
 	}
-	if o == storage.NumberObject {
+	if v.IsNumber() {
 		return v.Number()
 	}
 	switch o.Kind() {
@@ -148,7 +148,7 @@ func (cx *ExecutionContext) ToString(v storage.Value) wtf8.String {
 	if o == nil {
 		return "undefined"
 	}
-	if o == storage.NumberObject {
+	if v.IsNumber() {
 		return numconv.NumberToString(v.Number())
 	}
 	switch o.Kind() {
@@ -195,7 +195,7 @@ func (cx *ExecutionContext) ToObject(v storage.Value) *storage.Object {
 	if o == nil {
 		cx.ThrowTypeError("cannot convert undefined or null to object")
 	}
-	if o == storage.NumberObject {
+	if v.IsNumber() {
 		return storage.NewObjectWithState(cx.ShapeFor(cx.Intrinsic(storage.IntrinsicNumberPrototype)), storage.ClassNumber, v.Number())
 	}
 	switch o.Kind() {
@@ -229,7 +229,7 @@ func (cx *ExecutionContext) RequireObjectCoercible(v storage.Value, what string)
 }
 
 func (cx *ExecutionContext) bigIntParseLimit() int {
-	return int(min(MaxBigIntBits, cx.MaxBigIntResultBits()))
+	return int(min(maxBigIntBits, cx.MaxBigIntResultBits()))
 }
 
 // ToBigInt implements ToBigInt. The result is a BigInt.

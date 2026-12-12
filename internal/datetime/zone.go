@@ -66,8 +66,8 @@ func UTC(t float64, tz TimeZone) float64 {
 	}
 	// Every offset is less than a day, so the offsets that apply to the instants that t can be
 	// are the ones before and after a transition near t. At most one transition is assumed there.
-	before, _ := tz.Offset(t - MsPerDay)
-	after, _ := tz.Offset(t + MsPerDay)
+	before, _ := tz.Offset(t - msPerDay)
+	after, _ := tz.Offset(t + msPerDay)
 	if before == after {
 		return t - before
 	}

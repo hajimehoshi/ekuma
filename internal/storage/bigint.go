@@ -13,7 +13,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 )
 
-// bigIntObject is the allocation behind every KindBigInt object except BigInt64Object.
+// bigIntObject is the allocation behind every KindBigInt object except bigInt64Object.
 type bigIntObject struct {
 	plainObject
 	integer big.Int
@@ -27,7 +27,7 @@ const (
 func (o *bigIntObject) init(words []big.Word, negative bool) Value {
 	o.kind = KindBigInt
 	setBigIntWords(&o.integer, words, negative)
-	return Value{o: o.plainObject.Init()}
+	return Value{o: o.plainObject.init()}
 }
 
 func setBigIntWords(i *big.Int, words []big.Word, negative bool) {
@@ -38,7 +38,7 @@ func setBigIntWords(i *big.Int, words []big.Word, negative bool) {
 }
 
 func (o *Object) heapBigInt() *big.Int {
-	if o == nil || o.kind != KindBigInt || o == BigInt64Object {
+	if o == nil || o.kind != KindBigInt || o == bigInt64Object {
 		panic("storage: expected a heap BigInt")
 	}
 	return &(*bigIntObject)(unsafe.Pointer(o)).integer
@@ -143,7 +143,7 @@ func (v Value) AccumulateBigInt(words []big.Word, negative bool) Value {
 	if result, ok := bigIntFromWords64(words, negative); ok {
 		return result
 	}
-	if v.o.flags&ObjExclusive != 0 {
+	if v.o.flags&objExclusive != 0 {
 		i := v.o.heapBigInt()
 		// Exclusive BigInts retain the capacity of their own backing array across updates.
 		if room := i.Bits(); cap(room) >= len(words) {
@@ -155,7 +155,7 @@ func (v Value) AccumulateBigInt(words []big.Word, negative bool) Value {
 	}
 	o, magnitude := newBigIntObject(len(words))
 	copy(magnitude, words)
-	o.flags = ObjExclusive
+	o.flags = objExclusive
 	return o.init(magnitude, negative)
 }
 

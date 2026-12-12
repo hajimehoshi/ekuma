@@ -10,9 +10,9 @@ import _ "embed"
 //go:embed chinesedata.deflate
 var chineseDataBlocks string
 
-// ChineseData maps locales to the names and patterns of the chinese calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [Absent].
+// ChineseData maps locales to the names and patterns of the chinese calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [absent].
 var ChineseData = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "adyafagqakamarasasaastazaz-Cyrlbabasbebembezbgbgcbhoblobmbnbobrbrxbsbs-Cyrlcaccpcebcggchrckbcscv" +
 			"cydadavdedjedoidsbduadyodzebueeelenen-001en-AEen-AUen-BEen-BWen-BZen-CAen-CHen-DKen-FIen-GBen-HK" +
 			"en-IDen-IEen-ILen-INen-JPen-MTen-NZen-SGen-ZAen-ZWeoeses-419es-ARes-COeteuewofaffff-Adlmfifilfof" +
@@ -44,7 +44,7 @@ var ChineseData = Map{
 			826, 834, 837, 839, 849, 859, 869, 876, 886, 888,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1eFf\x1fEEEE, MMMM d, r(U)\x1eFl\x1fMMMM d, r(U)\x1eFm\x1fMMM d, r\x1eFs\x1fM/d/r\x1eIy/y\x1fU\u2009–\u2009U\x1eIyM/M\x1fM/y\u2009–\u2009M" +
 			"/y\x1eIyM/y\x1fM/y\u2009–\u2009M/y\x1eIyMEd/M\x1fE, M/d/y\u2009–\u2009E, M/d/y\x1eIyMEd/d\x1fE, M/d/y\u2009–\u2009E, M/d/y\x1eIyM" +
 			"Ed/y\x1fE, M/d/y\u2009–\u2009E, M/d/y\x1eIyMMM/M\x1fMMM\u2009–\u2009MMM U\x1eIyMMM/y\x1fMMM U\u2009–\u2009MMM U\x1eIyMMMEd/M\x1fE" +

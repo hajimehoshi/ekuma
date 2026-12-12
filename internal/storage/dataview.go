@@ -6,7 +6,7 @@ package storage
 // NewDataViewObject returns a DataView with the prototype proto on the buffer object buffer
 // from byteOffset on. byteLength is -1 for a view whose length tracks the length of the buffer.
 func (r *RealmPart) NewDataViewObject(proto *Object, buffer *Object, byteOffset, byteLength int) *Object {
-	return NewObjectWithState(r.ShapeFor(proto), ClassDataView, &DataView{
+	return NewObjectWithState(r.ShapeFor(proto), classDataView, &DataView{
 		buffer:   buffer,
 		data:     buffer.ExtState().(*ArrayBuffer),
 		offset:   byteOffset,
@@ -26,7 +26,7 @@ type DataView struct {
 
 // DataViewData returns the state of the DataView v, or nil when v is not a DataView.
 func DataViewData(v Value) *DataView {
-	if v.IsObject() && v.o.class == ClassDataView {
+	if v.IsObject() && v.o.class == classDataView {
 		return v.o.ExtState().(*DataView)
 	}
 	return nil

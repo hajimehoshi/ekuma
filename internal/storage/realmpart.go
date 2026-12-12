@@ -77,36 +77,34 @@ func (r *RealmPart) Owner() any                                  { return r.owne
 func (r *RealmPart) SetOwner(owner any)                          { r.owner = owner }
 func (r *RealmPart) AllIntrinsics() []*Object                    { return r.intrinsics[:] }
 
-func (r *RealmPart) ObjectShape() *Shape               { return r.shapes.object }
-func (r *RealmPart) ArrayShape() *Shape                { return r.shapes.array }
-func (r *RealmPart) FunctionShape() *Shape             { return r.shapes.function }
-func (r *RealmPart) MaterializedFunctionShape() *Shape { return r.shapes.materializedFunction }
-func (r *RealmPart) StringShape() *Shape               { return r.shapes.str }
-func (r *RealmPart) ProxyShape() *Shape                { return r.shapes.proxy }
+func (r *RealmPart) ObjectShape() *Shape   { return r.shapes.object }
+func (r *RealmPart) ArrayShape() *Shape    { return r.shapes.array }
+func (r *RealmPart) FunctionShape() *Shape { return r.shapes.function }
+func (r *RealmPart) ProxyShape() *Shape    { return r.shapes.proxy }
 func (r *RealmPart) NullProtoShape(f shapeFamily) *Shape {
 	return r.shapes.nullProto[f]
 }
 
 // InitCorePrototypes creates the core prototypes and initial shapes of r.
 func (r *RealmPart) InitCorePrototypes(functionProtoNative Native) {
-	r.shapes.nullProto[OrdinaryRoot] = r.NewShape(nil, r, OrdinaryRoot)
+	r.shapes.nullProto[OrdinaryRoot] = r.newShape(nil, r, OrdinaryRoot)
 	r.shapes.proxy = r.RootShape(nil, r, DelegatedRoot)
 	objectProto := NewObject(r.shapes.nullProto[OrdinaryRoot])
 	r.intrinsics[IntrinsicObjectPrototype] = objectProto
 	r.shapes.object = r.ShapeFor(objectProto)
-	functionProto := r.NewNativeFunctionWithShape(r.FunctionShapeFor(objectProto), functionProtoNative)
+	functionProto := r.newNativeFunctionWithShape(r.FunctionShapeFor(objectProto), functionProtoNative)
 	r.intrinsics[IntrinsicFunctionPrototype] = functionProto
 	r.shapes.function = r.FunctionShapeFor(functionProto)
 	r.shapes.materializedFunction = r.ShapeFor(functionProto)
-	arrayProto := NewArray(r.RootShape(objectProto, r, ArrayRoot), nil)
+	arrayProto := newArray(r.RootShape(objectProto, r, ArrayRoot), nil)
 	r.intrinsics[IntrinsicArrayPrototype] = arrayProto
 	r.shapes.array = r.RootShape(arrayProto, r, ArrayRoot)
 	stringProto := NewObjectWithState(r.ShapeFor(objectProto), ClassString, EmptyString().RawObject())
 	r.intrinsics[IntrinsicStringPrototype] = stringProto
 	// A primitive string has its own length even when an ordinary object with the same
 	// prototype inherits its length.
-	r.shapes.str = r.RootShape(stringProto, r, PrimitiveStringRoot)
-	r.InitShortStrings()
+	r.shapes.str = r.RootShape(stringProto, r, primitiveStringRoot)
+	r.initShortStrings()
 }
 
 func (o *Object) CreationRealm() *RealmPart {

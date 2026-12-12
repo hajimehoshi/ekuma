@@ -7,7 +7,7 @@ package cldr
 
 // NumberingSystemDigits maps the numbering systems that have digits to their digits from zero to nine.
 var NumberingSystemDigits = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "adlmahomarabarabextbalibengbhksbrahcakmchamdevadiakfullwidegaragonggonmgujrgukhguruhanidechmnghm" +
 			"npjavakalikawikhmrkndakrailanalanathamlaoolatnlepclimbmathboldmathdblmathmonomathsanbmathsansmly" +
 			"mmodimongmroomteimymrmymrepkamymrpaomymrshanmymrtlngnagmnewankooolckonaooryaosmaoutlinedrohgsaur" +
@@ -20,7 +20,7 @@ var NumberingSystemDigits = Map{
 			315, 319, 323, 327, 334, 338, 342, 346, 350, 354, 358, 362, 366, 370,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "𞥐𞥑𞥒𞥓𞥔𞥕𞥖𞥗𞥘𞥙𑜰𑜱𑜲𑜳𑜴𑜵𑜶𑜷𑜸𑜹٠١٢٣٤٥٦٧" +
 			"٨٩۰۱۲۳۴۵۶۷۸۹᭐᭑᭒᭓᭔᭕᭖᭗᭘᭙০১২৩৪৫৬৭৮৯𑱐𑱑𑱒" +
 			"𑱓𑱔𑱕𑱖𑱗𑱘𑱙𑁦𑁧𑁨𑁩𑁪𑁫𑁬𑁭𑁮𑁯𑄶𑄷𑄸𑄹𑄺𑄻𑄼" +
@@ -61,7 +61,7 @@ var NumberingSystemDigits = Map{
 
 // DefaultNumberingSystems maps available locales to their default numbering systems, which are "latn" for the locales that it does not have.
 var DefaultNumberingSystems = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "ar-BHar-DJar-EGar-ERar-ILar-IQar-JOar-KMar-KWar-LBar-MRar-OMar-PSar-QAar-SAar-SDar-SOar-SSar-SYa" +
 			"r-TDar-YEasas-INbgcbgc-INbhobho-INbnbn-BDccpccp-BDccp-INckbckb-IQckb-IRdzdz-BTfafa-AFfa-IRff-Adl" +
 			"mff-Adlm-BFff-Adlm-CMff-Adlm-GHff-Adlm-GMff-Adlm-GNff-Adlm-GWff-Adlm-LRff-Adlm-MRff-Adlm-NEff-Ad" +
@@ -77,7 +77,7 @@ var DefaultNumberingSystems = Map{
 			453, 458, 461, 469, 480, 482, 489, 499, 504, 511, 521,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "arabarabarabarabarabarabarabarabarabarabarabarabarabarabarabarabarabarabarabarabarabbengbengdeva" +
 			"devadevadevabengbengcakmcakmcakmarabarabarabtibttibtarabextarabextarabextadlmadlmadlmadlmadlmadl" +
 			"madlmadlmadlmadlmadlmadlmadlmarabextarabextarabextarabextarabextarabextbengbengbengdevadevamymrm" +

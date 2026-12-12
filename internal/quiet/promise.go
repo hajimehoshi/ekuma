@@ -20,5 +20,5 @@ func (q Context) PromiseThen(v storage.Value) (storage.Value, bool) {
 	if !v.IsObject() {
 		return storage.Undefined, true
 	}
-	return q.GetVWithoutCall(v, q.Realm.Key(storage.KeyThen))
+	return q.GetVWithoutCall(v, q.realm.Key(storage.KeyThen))
 }

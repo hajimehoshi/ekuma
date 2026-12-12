@@ -12,7 +12,7 @@ var listPatternsBlocks string
 
 // ListPatterns maps locales to their list patterns, as records in the form of [Field]. A key is a type ("c", "d" or "u" for conjunction, disjunction or unit), a width ("l", "s" or "n" for long, short or narrow), and the pattern ("s", "m", "e" or "2" for start, middle, end or a list of two). A record that a locale shares with its parent is left out.
 var ListPatterns = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "afakamarasastazbabebgblobnbrbrxbsbs-Cyrlcaccpcebchrcscswcvcydadedoidsbdzeeelenen-001en-CAeoeses-" +
 			"DOes-PYes-USeteufaff-Adlmfifilfofrfurfygagaagdglgswguhahehihi-Latnhrhsbhuhyiaidieigiiisitjajgojv" +
 			"kakeakekkgpkkkk-Arabkmknkokokkok-Latnksks-Devakshkukxvkxv-Devakxv-Oryakxv-Telukylblldloltlvmaimi" +
@@ -32,7 +32,7 @@ var ListPatterns = Map{
 			427, 430, 432, 434, 437, 440, 448, 450, 457, 467, 469,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1ecl2\x1f{0} and {1}\x1ecle\x1f{0}, and {1}\x1ecs2\x1f{0} & {1}\x1ecse\x1f{0}, & {1}\x1eun2\x1f{0} {1}\x1eune\x1f{0} {1}\x1eunm\x1f{0} {" +
 			"1}\x1euns\x1f{0} {1}\x1ecl2\x1f{0}, {1}\x1ecle\x1f{0}, {1}\x1eclm\x1f{0}, {1}\x1ecls\x1f{0}, {1}\x1ecn2\x1f{0}, {1}\x1ecne\x1f{0}, {1}\x1ecnm" +
 			"\x1f{0}, {1}\x1ecns\x1f{0}, {1}\x1ecs2\x1f{0}, {1}\x1ecse\x1f{0}, {1}\x1ecsm\x1f{0}, {1}\x1ecss\x1f{0}, {1}\x1edl2\x1f{0} or {1}\x1edle\x1f{0" +

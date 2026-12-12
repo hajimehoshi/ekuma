@@ -12,7 +12,7 @@ var dateFieldNamesBlocks string
 
 // DateFieldNames maps locales to the display names of date fields, as records in the form of [Field] keyed by the names of the fields in CLDR, such as "era" and "dayperiod", followed by "-short" or "-narrow" for the short and narrow names. A record that a locale shares with its parent is left out.
 var DateFieldNames = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "adyafagqakamarasasaastazbabal-Latnbasbebembezbgblobmbnbobrbrxbsbs-Cyrlcaccpcecebcggchrckbcopcscs" +
 			"wcvcydadavdede-CHdjedoidsbduadyodzebueeelenen-001en-CAen-SGeoeses-419es-ARes-BOes-CLes-COes-CRes" +
 			"-DOes-ECes-GTes-MXes-PYes-SVes-USeteuewofaffff-Adlmfifilfofrfr-CAfr-HTfurfygagdglgswguguzhahehih" +
@@ -43,7 +43,7 @@ var DateFieldNames = Map{
 			850, 852,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1eday\x1fday\x1eday-narrow\x1fday\x1eday-short\x1fday\x1edayOfYear\x1fday of year\x1edayOfYear-narrow\x1fday of yr.\x1edayOfYea" +
 			"r-short\x1fday of yr.\x1edayperiod\x1fAM/PM\x1edayperiod-narrow\x1fAM/PM\x1edayperiod-short\x1fAM/PM\x1eera\x1fera\x1eera-narr" +
 			"ow\x1fera\x1eera-short\x1fera\x1ehour\x1fhour\x1ehour-narrow\x1fhr\x1ehour-short\x1fhr.\x1eminute\x1fminute\x1eminute-narrow\x1fmin\x1emin" +

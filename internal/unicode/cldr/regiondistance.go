@@ -12,7 +12,7 @@ import (
 func RelatedLanguages(desired string) iter.Seq2[string, int] {
 	return func(yield func(string, int) bool) {
 		record, _ := languageMatches.Lookup(desired)
-		for language, value := range Fields(record) {
+		for language, value := range fields(record) {
 			distance, _ := strconv.Atoi(value)
 			if !yield(language, distance) {
 				return
@@ -33,7 +33,7 @@ func ScriptDistance(language, desired, supported string) int {
 }
 
 type regionSet struct {
-	regions Strings
+	regions stringTable
 	exclude bool
 }
 

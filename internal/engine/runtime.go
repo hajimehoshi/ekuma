@@ -212,7 +212,7 @@ func (cx *ExecutionContext) setGlobal(key *storage.Object, val storage.Value, c 
 func (cx *ExecutionContext) putGlobal(key *storage.Object, val storage.Value, c *storage.GlobalCache, strict bool) {
 	// The resolution does not fill c, which holds the slot only for the store.
 	if cx.resolveGlobal(key, nil).IsNull() {
-		cx.setScoped(storage.NullObject, key, val, strict)
+		cx.setScoped(storage.Null.RawObject(), key, val, strict)
 		return
 	}
 	cx.setGlobal(key, val, c, strict)
@@ -236,7 +236,7 @@ func (cx *ExecutionContext) checkGlobalDecl(key *storage.Object, what int) {
 			cx.ThrowSyntaxError("identifier '" + wtf8.DisplayUTF8(key.RawString()) + "' has already been declared")
 		}
 		// A lexical declaration may not hide a global property that cannot be reconfigured.
-		if d, ok := cx.getOwnPropertyAttrs(r.Global(), storage.NamedKey(key)); ok && !d.Configurable() {
+		if d, ok := cx.getOwnPropertyAttrs(r.Global(), storage.NamedKey(key)); ok && !d.configurable {
 			cx.ThrowSyntaxError("identifier '" + wtf8.DisplayUTF8(key.RawString()) + "' has already been declared")
 		}
 	case bytecode.DeclFunction:
@@ -249,8 +249,8 @@ func (cx *ExecutionContext) checkGlobalDecl(key *storage.Object, what int) {
 			if !cx.IsExtensible(r.Global()) {
 				cx.ThrowTypeError("cannot declare global function '" + wtf8.DisplayUTF8(key.RawString()) + "'")
 			}
-		case d.Configurable():
-		case d.IsAccessor() || !d.Writable() || !d.Enumerable():
+		case d.configurable:
+		case d.accessor || !d.writable || !d.enumerable:
 			cx.ThrowTypeError("cannot declare global function '" + wtf8.DisplayUTF8(key.RawString()) + "'")
 		}
 	}
@@ -272,7 +272,7 @@ func (cx *ExecutionContext) declareGlobalVar(key *storage.Object, flags int, fn 
 		}
 		return
 	}
-	if !ok || d.Configurable() {
+	if !ok || d.configurable {
 		cx.DefinePropertyOrThrow(g, k, storage.DataDesc(fn, attrs))
 		return
 	}
@@ -315,14 +315,14 @@ func (cx *ExecutionContext) initGlobalLex(key *storage.Object, val storage.Value
 
 // getValue returns v[k], or the getter to call.
 func (cx *ExecutionContext) getValue(v, k storage.Value) (storage.Value, *storage.Object) {
-	if ko := k.RawObject(); ko == storage.NumberObject {
+	if k.IsNumber() {
 		if i, ok := storage.NumberIndex(k.Number()); ok {
 			if o := v.RawObject(); o != nil && o.Class() == storage.ClassTypedArray {
 				return cx.typedArrayGet(o, i), nil
 			}
 			return cx.getIndex(v, i)
 		}
-	} else if ko != nil && ko.Kind() == storage.KindString {
+	} else if k.IsString() {
 		// An element in elems is an own data property, whatever object v is.
 		if i, ok := k.KnownArrayIndex(); ok {
 			if o := v.RawObject(); o != nil {
@@ -359,7 +359,7 @@ func (cx *ExecutionContext) setValue(v, k, val storage.Value, strict bool) *stor
 // storeValue stores v[k] = val. The first two results are those of setNamed, and the last is k
 // converted to a property key when the store fails.
 func (cx *ExecutionContext) storeValue(v, k, val storage.Value) (*storage.Object, bool, storage.PropKey) {
-	if ko := k.RawObject(); ko == storage.NumberObject {
+	if k.IsNumber() {
 		if i, ok := storage.NumberIndex(k.Number()); ok {
 			if o := v.RawObject(); o != nil && o.Class() == storage.ClassTypedArray {
 				return nil, cx.typedArraySet(o, i, val), storage.IndexKey(i)
@@ -367,7 +367,7 @@ func (cx *ExecutionContext) storeValue(v, k, val storage.Value) (*storage.Object
 			setter, ok := cx.setIndex(v, i, val)
 			return setter, ok, storage.IndexKey(i)
 		}
-	} else if ko != nil && ko.Kind() == storage.KindString {
+	} else if k.IsString() {
 		// An element in elems is a writable own data property, whatever object v is.
 		if i, ok := k.KnownArrayIndex(); ok {
 			if o := v.RawObject(); o != nil && o.HasProperties() && o.HasElementAt(i) {
@@ -737,7 +737,7 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y storage.Value) storag
 			break
 		}
 		// The result of a base other than 0, 1 and -1 has more bits than the exponent.
-		if !b.IsInt64() || b.Int64() >= MaxBigIntBits {
+		if !b.IsInt64() || b.Int64() >= maxBigIntBits {
 			cx.ThrowRangeError("maximum BigInt size exceeded")
 		}
 		n := b.Int64()
@@ -1046,7 +1046,7 @@ func (cx *ExecutionContext) copyDataProperties(dst *storage.Object, src storage.
 		skip = append(skip, cx.ToPropertyKey(e))
 	}
 	ks := cx.OwnKeys(from)
-	if dst.Flags()&storage.ObjExotic == 0 {
+	if !dst.IsExotic() {
 		// The keys of the elements come first, and the other keys usually get slots.
 		elems := 0
 		for elems < len(ks) && ks[elems].IsIndex() {
@@ -1417,27 +1417,27 @@ func (cx *ExecutionContext) NewNativeWithState(name wtf8.String, length int, f s
 	return cx.realmPart.NewNativeWithState(name, length, f, state)
 }
 
-// ShortcutFrame states how a shortcut accounts for the frame that calls of its function show.
-type ShortcutFrame uint8
+// shortcutFrame states how a shortcut accounts for the frame that calls of its function show.
+type shortcutFrame uint8
 
 const (
-	// FrameUndeclared is not a valid statement.
-	FrameUndeclared ShortcutFrame = iota
+	// frameUndeclared is not a valid statement.
+	frameUndeclared shortcutFrame = iota
 
 	// FrameUnobservable says that nothing that the shortcut does can observe the frame: it
 	// neither throws nor runs JavaScript or host code, and declines where the function may.
 	FrameUnobservable
 
-	// FrameRecorded says that the selected method records its frame around what can observe it.
-	FrameRecorded
+	// frameRecorded says that the selected method records its frame around what can observe it.
+	frameRecorded
 )
 
-// ShortcutPace states how a shortcut accounts for the interruptions that its function takes.
-type ShortcutPace uint8
+// shortcutPace states how a shortcut accounts for the interruptions that its function takes.
+type shortcutPace uint8
 
 const (
-	// PaceUndeclared is not a valid statement.
-	PaceUndeclared ShortcutPace = iota
+	// paceUndeclared is not a valid statement.
+	paceUndeclared shortcutPace = iota
 
 	// PaceShort says that the function takes no interruption where the shortcut does not
 	// decline: it does a bounded number of operations on its operands.
@@ -1451,19 +1451,19 @@ const (
 // ShortcutContract states what the forms of a native function that its callers use instead of
 // calling it preserve of the call. The function shows a frame.
 type ShortcutContract struct {
-	Frame ShortcutFrame
-	Pace  ShortcutPace
+	Frame shortcutFrame
+	Pace  shortcutPace
 }
 
-// NumberKernel1 and NumberKernel2 compute a function of one or two numbers. They neither throw
+// numberKernel1 and numberKernel2 compute a function of one or two numbers. They neither throw
 // nor run code.
 type (
-	NumberKernel1 func(x float64) float64
-	NumberKernel2 func(x, y float64) float64
+	numberKernel1 func(x float64) float64
+	numberKernel2 func(x, y float64) float64
 )
 
 const (
-	ExtremumNone storage.Extremum = iota
+	extremumNone storage.Extremum = iota
 	ExtremumMin
 	ExtremumMax
 )
@@ -1471,22 +1471,22 @@ const (
 // SetExtremum says that the native function f is Math.min or Math.max, as e names. The contract of
 // its number kernels holds for what the interpreter computes.
 func (ag *agent) SetExtremum(f *storage.Object, e storage.Extremum) {
-	f.Fn().ChangeableInfo().SetExtremum(e)
+	f.Fn().SetExtremum(e)
 }
 
 // SetFrameless makes calls of the native function f show no frame: stack traces leave them out,
 // and the caller of a function that f calls is the one that called f.
 func (ag *agent) SetFrameless(f *storage.Object) {
-	f.Fn().ChangeableInfo().SetFrameless()
+	f.Fn().SetFrameless()
 }
 
-// MethodKernel0, MethodKernel1 and MethodKernel2 compute a function for its this value and no,
+// methodKernel0, methodKernel1 and methodKernel2 compute a function for its this value and no,
 // one or two arguments. They neither throw nor run code, and report false when the function has
 // to be called instead.
 type (
-	MethodKernel0 func(q quiet.Context, this storage.Value) (storage.Value, bool)
-	MethodKernel1 func(q quiet.Context, this, x storage.Value) (storage.Value, bool)
-	MethodKernel2 func(q quiet.Context, this, x, y storage.Value) (storage.Value, bool)
+	methodKernel0 func(q quiet.Context, this storage.Value) (storage.Value, bool)
+	methodKernel1 func(q quiet.Context, this, x storage.Value) (storage.Value, bool)
+	methodKernel2 func(q quiet.Context, this, x, y storage.Value) (storage.Value, bool)
 )
 
 // NewNativeConstructor returns a function object of the native function f that can be called with new.
@@ -1502,7 +1502,7 @@ func (cx *ExecutionContext) NewNativeConstructor(name wtf8.String, length int, f
 // then holds for good.
 func (cx *ExecutionContext) DefineConstructorPrototype(c *storage.Object, id storage.Intrinsic) {
 	cx.Define(c, cx.Key(storage.KeyPrototype), storage.RawObjectValue(cx.Intrinsic(id)), 0)
-	c.Fn().ChangeableInfo().SetFixedPrototype(id)
+	c.Fn().SetFixedPrototype(id)
 }
 
 // GetNewTarget implements GetNewTarget for the running native function: it returns the
@@ -1577,7 +1577,7 @@ func (cx *ExecutionContext) getScoped(o *storage.Object, key *storage.Object, st
 // setScoped writes to a dynamic scope or performs PutValue on an unresolvable reference.
 func (cx *ExecutionContext) setScoped(o *storage.Object, key *storage.Object, val storage.Value, strict bool) {
 	k := storage.NamedKey(key)
-	if o == storage.NullObject {
+	if o == storage.Null.RawObject() {
 		if strict {
 			cx.ThrowReferenceError(wtf8.DisplayUTF8(key.RawString()) + " is not defined")
 		}

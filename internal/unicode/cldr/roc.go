@@ -10,9 +10,9 @@ import _ "embed"
 //go:embed rocdata.deflate
 var rOCDataBlocks string
 
-// ROCData maps locales to the names and patterns of the roc calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [Absent].
+// ROCData maps locales to the names and patterns of the roc calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [absent].
 var ROCData = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "adyafagqakamarar-DZar-IQar-JOar-LBar-MAar-MRar-PSar-SYar-TNasasaastazaz-Cyrlbabal-Latnbasbebembe" +
 			"zbgbgcbhoblobmbnbn-INbobrbrxbsbs-Cyrlbuacaccpcecebcggchrckbcopcscswcvcydadavdede-ATde-ITdjedoids" +
 			"bduadyodzebueeelel-polytonenen-001en-AEen-AUen-CAen-DKen-FIen-HKen-IDeoeses-419es-ARes-CLes-COes" +
@@ -47,7 +47,7 @@ var ROCData = Map{
 			976, 981, 984, 987, 995, 997, 1000, 1002, 1012, 1022, 1032, 1039, 1049, 1051,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1eEa0\x1fB.R.O.C.\x1eEa1\x1fMinguo\x1eEn0\x1fB.R.O.C.\x1eEn1\x1fMinguo\x1eEr0\x1fB.R.O.C.\x1eEr1\x1fMinguo\x1eMfa1\x1fJan\x1eMfa10\x1fOct\x1eMfa1" +
 			"1\x1fNov\x1eMfa12\x1fDec\x1eMfa2\x1fFeb\x1eMfa3\x1fMar\x1eMfa4\x1fApr\x1eMfa5\x1fMay\x1eMfa6\x1fJun\x1eMfa7\x1fJul\x1eMfa8\x1fAug\x1eMfa9\x1fSep\x1eMfn1\x1fJ\x1eM" +
 			"fn10\x1fO\x1eMfn11\x1fN\x1eMfn12\x1fD\x1eMfn2\x1fF\x1eMfn3\x1fM\x1eMfn4\x1fA\x1eMfn5\x1fM\x1eMfn6\x1fJ\x1eMfn7\x1fJ\x1eMfn8\x1fA\x1eMfn9\x1fS\x1eMfw1\x1fJanuary\x1eMfw1" +

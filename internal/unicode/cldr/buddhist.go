@@ -10,9 +10,9 @@ import _ "embed"
 //go:embed buddhistdata.deflate
 var buddhistDataBlocks string
 
-// BuddhistData maps locales to the names and patterns of the buddhist calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [Absent].
+// BuddhistData maps locales to the names and patterns of the buddhist calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [absent].
 var BuddhistData = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "adyafagqakamarar-DZar-IQar-JOar-LBar-MAar-MRar-PSar-SYar-TNasasaastazaz-Cyrlbabal-Latnbasbebembe" +
 			"zbgbgcbhoblobmbnbn-INbobrbrxbsbs-Cyrlbuacaccpcecebcggchrckbcopcscswcvcydadavdede-ATde-ITdjedoids" +
 			"bduadyodzebueeelel-polytonenen-001en-AEen-AUen-CAen-DKen-FIen-HKen-IDeoeses-419es-ARes-CLes-COes" +
@@ -47,7 +47,7 @@ var BuddhistData = Map{
 			979, 981, 986, 989, 992, 1000, 1002, 1005, 1007, 1017, 1027, 1037, 1044, 1054, 1056,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1eMfa1\x1fJan\x1eMfa10\x1fOct\x1eMfa11\x1fNov\x1eMfa12\x1fDec\x1eMfa2\x1fFeb\x1eMfa3\x1fMar\x1eMfa4\x1fApr\x1eMfa5\x1fMay\x1eMfa6\x1fJun\x1eMfa7\x1fJul\x1eMf" +
 			"a8\x1fAug\x1eMfa9\x1fSep\x1eMfn1\x1fJ\x1eMfn10\x1fO\x1eMfn11\x1fN\x1eMfn12\x1fD\x1eMfn2\x1fF\x1eMfn3\x1fM\x1eMfn4\x1fA\x1eMfn5\x1fM\x1eMfn6\x1fJ\x1eMfn7\x1fJ\x1eMfn8\x1fA\x1e" +
 			"Mfn9\x1fS\x1eMfw1\x1fJanuary\x1eMfw10\x1fOctober\x1eMfw11\x1fNovember\x1eMfw12\x1fDecember\x1eMfw2\x1fFebruary\x1eMfw3\x1fMarch\x1eMfw4\x1fAp" +

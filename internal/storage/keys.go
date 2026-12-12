@@ -20,9 +20,9 @@ const (
 	KeyToString
 	KeyValueOf
 	KeyToJSON
-	KeyCall
+	keyCall
 	KeyApply
-	KeyBind
+	keyBind
 	KeyGet
 	KeySet
 	KeyValue
@@ -35,16 +35,16 @@ const (
 	KeyThrow
 	KeyThen
 	KeyCallee
-	KeyCaller
-	KeyArguments
+	keyCaller
+	keyArguments
 	KeyIndex
-	KeyInput
+	keyInput
 	KeyGroups
 	KeyLastIndex
 	KeyRaw
 	KeySource
 	KeyFlags
-	KeyDefault
+	keyDefault
 	KeyGetPrototypeOf
 	KeySetPrototypeOf
 	KeyIsExtensible
@@ -73,7 +73,7 @@ const (
 	KeyUnicodeSets
 	KeySticky
 	KeyExec
-	CommonKeyCount
+	commonKeyCount
 )
 
 // WellKnownSymbol identifies a well-known symbol.
@@ -96,12 +96,12 @@ const (
 	SymbolDispose
 	SymbolAsyncDispose
 	SymbolMetadata
-	WellKnownSymbolCount
+	wellKnownSymbolCount
 )
 
 // keys are the symbol property keys that the engine itself uses.
 type keys struct {
-	wellKnown [WellKnownSymbolCount]*Object
+	wellKnown [wellKnownSymbolCount]*Object
 }
 
 // Key returns the string property key k.

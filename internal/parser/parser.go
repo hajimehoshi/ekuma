@@ -51,7 +51,7 @@ const pollBytes = 1 << 16
 type FunctionKind uint8
 
 const (
-	NormalFunction FunctionKind = iota
+	normalFunction FunctionKind = iota
 	GeneratorFunction
 	AsyncFunction
 	AsyncGeneratorFunction
@@ -86,12 +86,12 @@ func ParseModule(src wtf8.String, opts Options) (*ast.Program, error) {
 	return parseProgram(src, &opts, true)
 }
 
-// IsPropertyName reports whether src is an exact, trivia-free PropertyName[~Yield, ~Await].
-func IsPropertyName(src wtf8.String) bool {
+// isPropertyNameWithoutPoll reports whether src is an exact, trivia-free PropertyName[~Yield, ~Await].
+func isPropertyNameWithoutPoll(src wtf8.String) bool {
 	return isPropertyName(src, &Options{})
 }
 
-// IsPropertyNamePoll is [IsPropertyName] with periodic cancellation checks via poll.
+// IsPropertyNamePoll is [isPropertyNameWithoutPoll] with periodic cancellation checks via poll.
 func IsPropertyNamePoll(src wtf8.String, poll func()) bool {
 	return isPropertyName(src, &Options{
 		Poll: poll,

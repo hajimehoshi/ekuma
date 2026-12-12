@@ -34,8 +34,8 @@ type scriptOrModule struct {
 	loaded map[string]*Module
 }
 
-// ImportAttribute is an ImportAttribute Record.
-type ImportAttribute struct {
+// importAttribute is an importAttribute Record.
+type importAttribute struct {
 	Key   wtf8.String
 	Value wtf8.String
 }
@@ -43,7 +43,7 @@ type ImportAttribute struct {
 // ModuleRequest is a ModuleRequest Record. [ModuleRequest.Attributes] are sorted by key.
 type ModuleRequest struct {
 	Specifier  wtf8.String
-	Attributes []ImportAttribute
+	Attributes []importAttribute
 }
 
 // requestKey returns the key of r in [[LoadedModules]]: requests are equal when their keys are.
@@ -62,7 +62,7 @@ func requestKey(r ModuleRequest) string {
 	return b.String()
 }
 
-// HostLoadImportedModuleFunc implements HostLoadImportedModule synchronously: it returns the
+// hostLoadImportedModuleFunc implements HostLoadImportedModule synchronously: it returns the
 // module that the request req of the referrer resolves to. cx is the executing context.
 // referrerContext is the context of the importing script, module, or realm. referrer is the
 // importing module, or nil for a script or realm. file is the name of the script or module,
@@ -71,27 +71,27 @@ func requestKey(r ModuleRequest) string {
 //
 // The error is an [*storage.Error] for a thrown value, a [*SyntaxError], or any other error, which is
 // thrown as an Error with its message.
-type HostLoadImportedModuleFunc func(cx *ExecutionContext, referrer *Module, file string, referrerContext *ExecutionContext, req ModuleRequest) (*Module, error)
+type hostLoadImportedModuleFunc func(cx *ExecutionContext, referrer *Module, file string, referrerContext *ExecutionContext, req ModuleRequest) (*Module, error)
 
-// HostGetImportMetaPropertiesFunc implements HostGetImportMetaProperties: it returns the
+// hostGetImportMetaPropertiesFunc implements HostGetImportMetaProperties: it returns the
 // properties of the object import.meta of the module m, which is created then.
-type HostGetImportMetaPropertiesFunc func(cx *ExecutionContext, m *Module) (keys []storage.PropKey, values []storage.Value)
+type hostGetImportMetaPropertiesFunc func(cx *ExecutionContext, m *Module) (keys []storage.PropKey, values []storage.Value)
 
 // moduleHost holds the host functions of the agent for modules.
 type moduleHost struct {
-	load HostLoadImportedModuleFunc
-	meta HostGetImportMetaPropertiesFunc
+	load hostLoadImportedModuleFunc
+	meta hostGetImportMetaPropertiesFunc
 }
 
 // SetHostLoadImportedModule sets the implementation of HostLoadImportedModule. Without one,
 // every import fails with a TypeError.
-func (ag *agent) SetHostLoadImportedModule(f HostLoadImportedModuleFunc) {
+func (ag *agent) SetHostLoadImportedModule(f hostLoadImportedModuleFunc) {
 	ag.modules.load = f
 }
 
 // SetHostGetImportMetaProperties sets the implementation of HostGetImportMetaProperties.
 // Without one, import.meta has no properties.
-func (ag *agent) SetHostGetImportMetaProperties(f HostGetImportMetaPropertiesFunc) {
+func (ag *agent) SetHostGetImportMetaProperties(f hostGetImportMetaPropertiesFunc) {
 	ag.modules.meta = f
 }
 
@@ -457,7 +457,7 @@ func (cx *ExecutionContext) loadImportedModule(ref *scriptOrModule, req ModuleRe
 }
 
 // allImportAttributesSupported implements AllImportAttributesSupported.
-func allImportAttributesSupported(attrs []ImportAttribute) bool {
+func allImportAttributesSupported(attrs []importAttribute) bool {
 	for _, a := range attrs {
 		if a.Key != "type" {
 			return false
@@ -472,7 +472,7 @@ func moduleRequest(r bytecode.ModuleRequest) ModuleRequest {
 		Specifier: r.Specifier,
 	}
 	for _, a := range r.Attributes {
-		req.Attributes = append(req.Attributes, ImportAttribute(a))
+		req.Attributes = append(req.Attributes, importAttribute(a))
 	}
 	return req
 }
@@ -1376,7 +1376,7 @@ func (cx *ExecutionContext) importCall(specifier, options storage.Value, phase b
 }
 
 // dynamicImportAttributes reads and validates the attributes of an import() call.
-func (cx *ExecutionContext) dynamicImportAttributes(o *storage.Object) []ImportAttribute {
+func (cx *ExecutionContext) dynamicImportAttributes(o *storage.Object) []importAttribute {
 	type entry struct {
 		key   wtf8.String
 		value storage.Value
@@ -1397,13 +1397,13 @@ func (cx *ExecutionContext) dynamicImportAttributes(o *storage.Object) []ImportA
 		})
 	}
 	// All attribute getters run before their values are checked.
-	var attrs []ImportAttribute
+	var attrs []importAttribute
 	for i, e := range entries {
 		cx.pollAt(i)
 		if !e.value.IsString() {
 			cx.ThrowTypeError("the value of the import attribute '" + wtf8.DisplayUTF8(e.key) + "' must be a string")
 		}
-		attrs = append(attrs, ImportAttribute{
+		attrs = append(attrs, importAttribute{
 			Key:   e.key,
 			Value: e.value.String(),
 		})
@@ -1411,7 +1411,7 @@ func (cx *ExecutionContext) dynamicImportAttributes(o *storage.Object) []ImportA
 	if !allImportAttributesSupported(attrs) {
 		cx.ThrowTypeError("unsupported import attribute")
 	}
-	slices.SortFunc(attrs, func(a, b ImportAttribute) int {
+	slices.SortFunc(attrs, func(a, b importAttribute) int {
 		return wtf8.Compare(a.Key, b.Key)
 	})
 	return attrs

@@ -11,7 +11,7 @@ func NewObjectWithState(s *Shape, c class, state any) *Object {
 		class: c,
 		shape: s,
 		ext:   state,
-	}).Init()
+	}).init()
 }
 
 // initWithClass makes o, whose internal state and flags must be zero, an object with the shape s
@@ -20,7 +20,7 @@ func (o *PropertyObject) initWithClass(s *Shape, c class) *Object {
 	o.kind = KindObject
 	o.class = c
 	o.shape = s
-	return o.Init()
+	return o.init()
 }
 
 // InitWithState makes o, which must be zero, what [NewObjectWithState] returns.
@@ -29,7 +29,7 @@ func (o *PropertyObject) InitWithState(s *Shape, c class, state any) *Object {
 	o.class = c
 	o.shape = s
 	o.ext = state
-	return o.Init()
+	return o.init()
 }
 
 // NewExoticObject is [NewObjectWithState] for an object whose named properties cannot be found by
@@ -38,15 +38,15 @@ func NewExoticObject(s *Shape, c class, state any) *Object {
 	return (&PropertyObject{
 		kind:  KindObject,
 		class: c,
-		flags: ObjExotic,
+		flags: objExotic,
 		shape: s,
 		ext:   state,
-	}).Init()
+	}).init()
 }
 
-// InitExotic makes o, which must be zero, what [NewExoticObject] returns.
-func (o *PropertyObject) InitExotic(s *Shape, c class, state any) *Object {
-	o.flags = ObjExotic
+// initExotic makes o, which must be zero, what [NewExoticObject] returns.
+func (o *PropertyObject) initExotic(s *Shape, c class, state any) *Object {
+	o.flags = objExotic
 	return o.InitWithState(s, c, state)
 }
 
@@ -55,18 +55,18 @@ func NewNamespaceObject(s *Shape, state any) *Object {
 	return (&PropertyObject{
 		kind:  KindObject,
 		class: ClassModuleNamespace,
-		flags: ObjExotic | ObjNotExtensible,
+		flags: objExotic | objNotExtensible,
 		shape: s,
 		ext:   state,
-	}).Init()
+	}).init()
 }
 
 // NewGlobalObject returns a new object for global bindings with the shape s and room for n
 // properties. The inline caches of global variables point into its slots.
 func NewGlobalObject(s *Shape, n int) *Object {
 	o := NewObject(s)
-	o.InitSlots(make([]Value, 0, n))
-	o.pinned = PinnedGlobalSlots
+	o.initSlots(make([]Value, 0, n))
+	o.pinned = pinnedGlobalSlots
 	o.MakePrivate()
 	return o
 }
@@ -87,7 +87,7 @@ func (r *RealmPart) CreateIterResultObject(v Value, done bool) Value {
 	}
 	result := &iterResult{
 		kind:       KindObject,
-		pinned:     PinnedSlots,
+		pinned:     pinnedSlots,
 		shape:      s,
 		objectTail: &zeroTail,
 		props:      [2]Value{v, Bool(done)},
@@ -130,7 +130,7 @@ func (r *RealmPart) NewArgumentsObject(args, extra []Value) *Object {
 	a.elems = elems
 	a.storage = [3]Value{Number(float64(argc)), {o: r.Intrinsic(IntrinsicArrayPrototypeValues)}}
 	a.initInlineSlots(&a.storage[0], 2, 3)
-	a.pinned = PinnedSlots | PinnedElems
+	a.pinned = pinnedSlots | pinnedElems
 	return o
 }
 

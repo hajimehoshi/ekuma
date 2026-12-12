@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
-// Package temporal implements the abstract operations of the Temporal built-in objects:
+// Package temporal implements The abstract operations of the Temporal built-in objects:
 // the ISO 8601 calendar, epoch nanoseconds, durations and their rounding, time zones, and
 // the RFC 9557 string format.
 package temporal
@@ -12,12 +12,12 @@ import (
 
 // Nanoseconds in the time units.
 const (
-	NsPerMicrosecond = 1_000
+	nsPerMicrosecond = 1_000
 	NsPerMillisecond = 1_000_000
 	NsPerSecond      = 1_000_000_000
-	NsPerMinute      = 60 * NsPerSecond
-	NsPerHour        = 60 * NsPerMinute
-	NsPerDay         = 24 * NsPerHour
+	nsPerMinute      = 60 * NsPerSecond
+	nsPerHour        = 60 * nsPerMinute
+	NsPerDay         = 24 * nsPerHour
 )
 
 // maxEpochDays is the number of days from the epoch to the limits of instants.
@@ -26,7 +26,7 @@ const maxEpochDays = 100_000_000
 var (
 	// nsMaxInstant and nsMinInstant are the limits of epoch nanoseconds.
 	nsMaxInstant = Mul64(maxEpochDays, NsPerDay)
-	nsMinInstant = nsMaxInstant.Neg()
+	nsMinInstant = nsMaxInstant.neg()
 
 	// The limits of the epoch nanoseconds of ISO date-times, one day less a nanosecond beyond
 	// the limits of instants.
@@ -78,24 +78,24 @@ func floorMod(a, b int64) int64 {
 	return m
 }
 
-// IsLeapYear reports whether year is a leap year in the ISO 8601 calendar.
-func IsLeapYear(year int) bool {
+// isLeapYear reports whether year is a leap year in the ISO 8601 calendar.
+func isLeapYear(year int) bool {
 	return year%4 == 0 && (year%100 != 0 || year%400 == 0)
 }
 
-// DaysInYear returns the number of days in year.
-func DaysInYear(year int) int {
-	if IsLeapYear(year) {
+// daysInYear returns the number of days in year.
+func daysInYear(year int) int {
+	if isLeapYear(year) {
 		return 366
 	}
 	return 365
 }
 
-// ISODaysInMonth implements ISODaysInMonth.
-func ISODaysInMonth(year, month int) int {
+// isoDaysInMonth implements ISODaysInMonth.
+func isoDaysInMonth(year, month int) int {
 	switch month {
 	case 2:
-		if IsLeapYear(year) {
+		if isLeapYear(year) {
 			return 29
 		}
 		return 28
@@ -105,9 +105,9 @@ func ISODaysInMonth(year, month int) int {
 	return 31
 }
 
-// IsValidISODate implements IsValidISODate.
-func IsValidISODate(year, month, day int) bool {
-	return month >= 1 && month <= 12 && day >= 1 && day <= ISODaysInMonth(year, month)
+// isValidISODate implements IsValidISODate.
+func isValidISODate(year, month, day int) bool {
+	return month >= 1 && month <= 12 && day >= 1 && day <= isoDaysInMonth(year, month)
 }
 
 // IsValidTime implements IsValidTime.
@@ -120,16 +120,16 @@ func IsValidTime(t Time) bool {
 		t.Nanosecond >= 0 && t.Nanosecond <= 999
 }
 
-// BalanceISOYearMonth implements BalanceISOYearMonth.
-func BalanceISOYearMonth(year, month int64) (int64, int) {
+// balanceISOYearMonth implements BalanceISOYearMonth.
+func balanceISOYearMonth(year, month int64) (int64, int) {
 	m := month - 1
 	return year + floorDiv(m, 12), int(floorMod(m, 12)) + 1
 }
 
-// ISODateToEpochDays implements ISODateToEpochDays for a month in any range and a day of
+// isoDateToEpochDays implements ISODateToEpochDays for a month in any range and a day of
 // any value.
-func ISODateToEpochDays(year, month, day int64) int64 {
-	y, m := BalanceISOYearMonth(year, month)
+func isoDateToEpochDays(year, month, day int64) int64 {
+	y, m := balanceISOYearMonth(year, month)
 	// Days from 0000-03-01, with years starting in March so that the leap day is last.
 	if m <= 2 {
 		y--
@@ -168,7 +168,7 @@ func EpochDaysToISODate(days int64) ISODate {
 
 // EpochDays returns the number of days from the epoch to d.
 func (d ISODate) EpochDays() int64 {
-	return ISODateToEpochDays(int64(d.Year), int64(d.Month), int64(d.Day))
+	return isoDateToEpochDays(int64(d.Year), int64(d.Month), int64(d.Day))
 }
 
 // AddDaysToISODate implements AddDaysToISODate.
@@ -189,7 +189,7 @@ func CompareISODate(a, b ISODate) int {
 
 // CompareTimeRecord implements CompareTimeRecord.
 func CompareTimeRecord(a, b Time) int {
-	return sign64(a.NanosecondOfDay() - b.NanosecondOfDay())
+	return sign64(a.nanosecondOfDay() - b.nanosecondOfDay())
 }
 
 // CompareISODateTime implements CompareISODateTime.
@@ -220,37 +220,37 @@ func sign64(x int64) int {
 	return 0
 }
 
-// NanosecondOfDay returns the nanoseconds from midnight to t.
-func (t Time) NanosecondOfDay() int64 {
-	return int64(t.Hour)*NsPerHour + int64(t.Minute)*NsPerMinute + int64(t.Second)*NsPerSecond +
-		int64(t.Millisecond)*NsPerMillisecond + int64(t.Microsecond)*NsPerMicrosecond + int64(t.Nanosecond)
+// nanosecondOfDay returns the nanoseconds from midnight to t.
+func (t Time) nanosecondOfDay() int64 {
+	return int64(t.Hour)*nsPerHour + int64(t.Minute)*nsPerMinute + int64(t.Second)*NsPerSecond +
+		int64(t.Millisecond)*NsPerMillisecond + int64(t.Microsecond)*nsPerMicrosecond + int64(t.Nanosecond)
 }
 
-// SubSecondNanoseconds returns the nanoseconds of t past its second.
-func (t Time) SubSecondNanoseconds() int {
-	return t.Millisecond*NsPerMillisecond + t.Microsecond*NsPerMicrosecond + t.Nanosecond
+// subSecondNanoseconds returns the nanoseconds of t past its second.
+func (t Time) subSecondNanoseconds() int {
+	return t.Millisecond*NsPerMillisecond + t.Microsecond*nsPerMicrosecond + t.Nanosecond
 }
 
 // timeFromNanosecondOfDay returns the time ns nanoseconds after midnight, 0 ≤ ns < NsPerDay.
 func timeFromNanosecondOfDay(ns int64) Time {
 	return Time{
-		Hour:        int(ns / NsPerHour),
-		Minute:      int(ns / NsPerMinute % 60),
+		Hour:        int(ns / nsPerHour),
+		Minute:      int(ns / nsPerMinute % 60),
 		Second:      int(ns / NsPerSecond % 60),
 		Millisecond: int(ns / NsPerMillisecond % 1000),
-		Microsecond: int(ns / NsPerMicrosecond % 1000),
+		Microsecond: int(ns / nsPerMicrosecond % 1000),
 		Nanosecond:  int(ns % 1000),
 	}
 }
 
-// BalanceTime implements BalanceTime. It returns the time and the number of days beyond it.
+// balanceTime implements BalanceTime. It returns the time and the number of days beyond it.
 // The total of the components in nanoseconds must fit in an Int128.
-func BalanceTime(hour, minute, second, millisecond, microsecond, nanosecond int64) (Time, int64) {
-	total := Mul64(hour, NsPerHour).
-		Add(Mul64(minute, NsPerMinute)).
+func balanceTime(hour, minute, second, millisecond, microsecond, nanosecond int64) (Time, int64) {
+	total := Mul64(hour, nsPerHour).
+		Add(Mul64(minute, nsPerMinute)).
 		Add(Mul64(second, NsPerSecond)).
 		Add(Mul64(millisecond, NsPerMillisecond)).
-		Add(Mul64(microsecond, NsPerMicrosecond)).
+		Add(Mul64(microsecond, nsPerMicrosecond)).
 		Add(I128(nanosecond))
 	return balanceTimeNs(total)
 }
@@ -265,15 +265,15 @@ func balanceTimeNs(ns Int128) (Time, int64) {
 
 // BalanceISODateTime implements BalanceISODateTime.
 func BalanceISODateTime(d ISODate, hour, minute, second, millisecond, microsecond, nanosecond int64) ISODateTime {
-	t, days := BalanceTime(hour, minute, second, millisecond, microsecond, nanosecond)
+	t, days := balanceTime(hour, minute, second, millisecond, microsecond, nanosecond)
 	return ISODateTime{
 		Date: AddDaysToISODate(d, days),
 		Time: t,
 	}
 }
 
-// RegulateISODate implements RegulateISODate. year, month and day are mathematical values.
-func RegulateISODate(year, month, day float64, overflow Overflow) (ISODate, error) {
+// regulateISODate implements RegulateISODate. year, month and day are mathematical values.
+func regulateISODate(year, month, day float64, overflow Overflow) (ISODate, error) {
 	if overflow == OverflowConstrain {
 		month = max(1, min(12, month))
 	} else if month < 1 || month > 12 {
@@ -282,7 +282,7 @@ func RegulateISODate(year, month, day float64, overflow Overflow) (ISODate, erro
 	// Years far beyond the limits are rejected later anyway, so they are clamped to keep the
 	// arithmetic in range.
 	y := int(max(-1e9, min(1e9, year)))
-	dim := float64(ISODaysInMonth(y, int(month)))
+	dim := float64(isoDaysInMonth(y, int(month)))
 	if month == 2 {
 		// The year may be beyond the range of int, but whether it is a leap year is exact.
 		dim = 28
@@ -345,7 +345,7 @@ func CreateISODateRecord(year, month, day float64) (ISODate, error) {
 		Month: int(month),
 		Day:   int(day),
 	}
-	if !IsValidISODate(d.Year, d.Month, d.Day) {
+	if !isValidISODate(d.Year, d.Month, d.Day) {
 		return ISODate{}, rangeErrorf("date is out of range")
 	}
 	return d, nil
@@ -353,11 +353,11 @@ func CreateISODateRecord(year, month, day float64) (ISODate, error) {
 
 // UTCEpochNanoseconds implements GetUTCEpochNanoseconds.
 func (dt ISODateTime) UTCEpochNanoseconds() Int128 {
-	return Mul64(dt.Date.EpochDays(), NsPerDay).Add(I128(dt.Time.NanosecondOfDay()))
+	return Mul64(dt.Date.EpochDays(), NsPerDay).Add(I128(dt.Time.nanosecondOfDay()))
 }
 
-// ISODateTimeFromEpochNanoseconds implements GetISOPartsFromEpoch.
-func ISODateTimeFromEpochNanoseconds(ns Int128) ISODateTime {
+// isoDateTimeFromEpochNanoseconds implements GetISOPartsFromEpoch.
+func isoDateTimeFromEpochNanoseconds(ns Int128) ISODateTime {
 	days, rem := ns.FloorDivInt64(NsPerDay)
 	d, _ := days.Int64()
 	return ISODateTime{
@@ -415,14 +415,14 @@ func (d ISODate) DayOfWeek() int {
 	return int(floorMod(d.EpochDays()+3, 7)) + 1
 }
 
-// DayOfYear returns the ordinal day of d in its year.
-func (d ISODate) DayOfYear() int {
-	return int(d.EpochDays()-ISODateToEpochDays(int64(d.Year), 1, 1)) + 1
+// dayOfYear returns the ordinal day of d in its year.
+func (d ISODate) dayOfYear() int {
+	return int(d.EpochDays()-isoDateToEpochDays(int64(d.Year), 1, 1)) + 1
 }
 
 // WeekOfYear returns the ISO 8601 week number of d and the year that the week belongs to.
 func (d ISODate) WeekOfYear() (week, year int) {
-	week = (d.DayOfYear() - d.DayOfWeek() + 10) / 7
+	week = (d.dayOfYear() - d.DayOfWeek() + 10) / 7
 	year = d.Year
 	if week < 1 {
 		year--
@@ -441,7 +441,7 @@ func weeksInYear(year int) int {
 		Month: 1,
 		Day:   1,
 	}.DayOfWeek()
-	if jan1 == 4 || (jan1 == 3 && IsLeapYear(year)) {
+	if jan1 == 4 || (jan1 == 3 && isLeapYear(year)) {
 		return 53
 	}
 	return 52

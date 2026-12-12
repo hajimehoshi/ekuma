@@ -7,7 +7,7 @@ package cldr
 
 // OrdinalRules maps languages to their ordinal plural rules. A value is the categories other than "other" with their conditions, as "category:condition", separated by ";".
 var OrdinalRules = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "afamanarasastazbalbebgblobnbscacecscvcydadedsbeleneseteufafifilfrfygagdglgswguhehihrhsbhuhyiaidi" +
 			"eisitjakakkkmknkokokkok-Latnkwkylijlldloltlvmkmlmnmomrmsmynbnenlnoorpaplprgpsptroruscscnsdshsisk" +
 			"slsqsrsvswtatetgthtktltpitrukunduruzvecviyuezhzu",
@@ -21,7 +21,7 @@ var OrdinalRules = Map{
 			212, 214, 217, 219, 221, 224, 226, 228, 231, 233, 236, 238, 240,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "few:i % 100 = 2..19one:n = 1,5,7,8,9,10;two:n = 2,3;few:n = 4;many:n = 6one:i % 10 = 1,2,5,7,8 o" +
 			"r i % 100 = 20,50,70,80;few:i % 10 = 3,4 or i % 1000 = 100,200,300,400,500,600,700,800,900;many:" +
 			"i = 0 or i % 10 = 6 or i % 100 = 40,60,90one:n = 1few:n % 10 = 2,3 and n % 100 != 12,13one:i % 1" +

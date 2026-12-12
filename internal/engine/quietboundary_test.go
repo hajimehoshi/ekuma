@@ -23,7 +23,7 @@ func TestQuietContextBoundary(t *testing.T) {
 	// rely on many of them not to run code: they tell that arrays and reads are plain, or read, store
 	// or take values in one step.
 	quietReceivers := []*types.Named{prog.typ(t, "quietJobs"), prog.typ(t, "realmPart"), prog.typ(t, "Object"), prog.typ(t, "Value")}
-	pairStepFunc := prog.typ(t, "IteratorPairStepFunc")
+	pairStepFunc := prog.typ(t, "iteratorPairStepFunc")
 
 	// A quiet operation must preserve observable property lookups. Calling code and
 	// looking past an exotic object through its stored properties both break that contract.

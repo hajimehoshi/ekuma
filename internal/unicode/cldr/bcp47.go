@@ -7,7 +7,7 @@ package cldr
 
 // KeywordAliases maps a key and an alias of one of its values, joined by "-", to the value.
 var KeywordAliases = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "ca-ethiopic-amete-alemca-islamiccd0-namekb-yeskc-yeskh-yeskk-yeskn-yesks-primaryks-tertiarym0-be" +
 			"ta-metsehafm0-ies-jesm0-namesm0-tekie-alibekitms-imperialtz-aqamstz-auknstz-caffstz-camtrtz-canp" +
 			"gtz-capnttz-cathutz-cayzftz-cettz-cnckgtz-cnhrbtz-cnkhgtz-cubatz-eettz-egypttz-eiretz-esttz-fact" +
@@ -21,7 +21,7 @@ var KeywordAliases = Map{
 			421, 432, 438, 444, 450, 459, 467, 475, 481, 489, 500, 506, 513,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "ethioaaislamic-civilcharnametruetruetruetruetruelevel1level3betametsiesjesprprnametekiealiuksyst" +
 			"emaqmcmauhbacawnpcatorcatorcaiqlcatorcaedmbebrucnshacnshacnurccuhavgrathegcaiiedubpaptyunkgazast" +
 			"rpgmthkhkgushnlisreyirthrjeruslmjmkinjptyolytipbebrumnulnusphxmxtijusdenplwawptliscnshatwtpekrse" +

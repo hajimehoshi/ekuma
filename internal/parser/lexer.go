@@ -78,11 +78,6 @@ func isIDPartRune(r rune) bool {
 	return isIDStartRune(r) || unicode.In(r, unicode.Mn, unicode.Mc, unicode.Nd, unicode.Pc, unicode.Other_ID_Continue)
 }
 
-// IsIdentifierName reports whether s is an IdentifierName without escapes.
-func IsIdentifierName(s string) bool {
-	return isIdentifierName(s, nil)
-}
-
 func isIdentifierName(s string, opts *Options) bool {
 	if s == "" {
 		return false

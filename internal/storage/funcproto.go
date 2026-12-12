@@ -8,11 +8,11 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-type LeafKind uint8
+type leafKind uint8
 
 const (
-	LeafNone LeafKind = iota
-	LeafReturnConst
+	LeafNone leafKind = iota
+	leafReturnConst
 	LeafReturnParam
 	LeafStepUpval
 	LeafBinaryNum
@@ -28,18 +28,18 @@ const (
 	LeafThisPropSetConst
 )
 
-type CtorFieldKind uint8
+type ctorFieldKind uint8
 
 const (
-	CtorFieldParam CtorFieldKind = iota
-	CtorFieldConst
-	CtorFieldParamOrDefault
-	CtorFieldParamOrFalsyDefault
+	ctorFieldParam ctorFieldKind = iota
+	ctorFieldConst
+	ctorFieldParamOrDefault
+	ctorFieldParamOrFalsyDefault
 )
 
-type CtorField struct {
+type ctorField struct {
 	key   *Object
-	kind  CtorFieldKind
+	kind  ctorFieldKind
 	param int32
 	val   Value
 }
@@ -50,23 +50,23 @@ const (
 	simpleCtorFalsyDefaultParams
 )
 
-// SimpleCtor describes a plain constructor that only assigns parameters or constants to own
+// simpleCtor describes a plain constructor that only assigns parameters or constants to own
 // properties of this and then returns this or nothing. The field initializers of a class
 // constructor are not part of what it describes.
-type SimpleCtor struct {
-	fields      []CtorField
+type simpleCtor struct {
+	fields      []ctorField
 	fastKind    uint8
 	cachedRoot  *Shape
 	cachedOut   *Shape
 	cachedEpoch uint32
 }
 
-func (sc *SimpleCtor) CachedRoot() *Shape  { return sc.cachedRoot }
-func (sc *SimpleCtor) CachedOut() *Shape   { return sc.cachedOut }
-func (sc *SimpleCtor) CachedEpoch() uint32 { return sc.cachedEpoch }
+func (sc *simpleCtor) CachedRoot() *Shape  { return sc.cachedRoot }
+func (sc *simpleCtor) CachedOut() *Shape   { return sc.cachedOut }
+func (sc *simpleCtor) CachedEpoch() uint32 { return sc.cachedEpoch }
 
-func newSimpleCtor(fields []CtorField) *SimpleCtor {
-	sc := &SimpleCtor{fields: fields}
+func newSimpleCtor(fields []ctorField) *simpleCtor {
+	sc := &simpleCtor{fields: fields}
 	if len(fields) >= 1 && len(fields) <= 4 {
 		allDirect, allFalsy := true, true
 		for i, f := range fields {
@@ -74,10 +74,10 @@ func newSimpleCtor(fields []CtorField) *SimpleCtor {
 				allDirect, allFalsy = false, false
 				break
 			}
-			if f.kind != CtorFieldParam {
+			if f.kind != ctorFieldParam {
 				allDirect = false
 			}
-			if f.kind != CtorFieldParamOrFalsyDefault {
+			if f.kind != ctorFieldParamOrFalsyDefault {
 				allFalsy = false
 			}
 		}
@@ -91,22 +91,22 @@ func newSimpleCtor(fields []CtorField) *SimpleCtor {
 	return sc
 }
 
-// SimpleNewWrapper describes a function whose body is `return new GlobalCtor(arg0, ...)`.
-type SimpleNewWrapper struct {
+// simpleNewWrapper describes a function whose body is `return new GlobalCtor(arg0, ...)`.
+type simpleNewWrapper struct {
 	global         *GlobalCache
 	site           *PropCache
 	params         []int32
 	identityParams bool
 }
 
-func (w *SimpleNewWrapper) Global() *GlobalCache { return w.global }
-func (w *SimpleNewWrapper) Site() *PropCache     { return w.site }
-func (w *SimpleNewWrapper) Params() []int32      { return w.params }
-func (w *SimpleNewWrapper) IdentityParams() bool { return w.identityParams }
+func (w *simpleNewWrapper) Global() *GlobalCache { return w.global }
+func (w *simpleNewWrapper) Site() *PropCache     { return w.site }
+func (w *simpleNewWrapper) Params() []int32      { return w.params }
+func (w *simpleNewWrapper) IdentityParams() bool { return w.identityParams }
 
-// ForwardCtorEntry caches one resolved forwarding target and optional SimpleCtor final shape
+// forwardCtorEntry caches one resolved forwarding target and optional simpleCtor final shape
 // keyed by the instance root shape.
-type ForwardCtorEntry struct {
+type forwardCtorEntry struct {
 	root   *Shape
 	final  *Shape
 	target *Object
@@ -114,14 +114,14 @@ type ForwardCtorEntry struct {
 	epoch  uint32
 }
 
-// ForwardCtor describes a constructor whose body is `this.<methodKey>.apply(this, arguments)`
+// forwardCtor describes a constructor whose body is `this.<methodKey>.apply(this, arguments)`
 // followed by returning `this` (or `undefined`).
-type ForwardCtor struct {
+type forwardCtor struct {
 	methodKey  *Object
 	applyKey   *Object
 	applyRef   *Value
 	applyEpoch uint32
-	entries    [8]ForwardCtorEntry
+	entries    [8]forwardCtorEntry
 	entryCount int
 	nextSlot   int
 }
@@ -201,15 +201,15 @@ type FuncProto struct {
 	returnedProperty *PropCache
 
 	// simpleCtor is non-nil when the function is a simple field-initializing constructor.
-	simpleCtor *SimpleCtor
+	simpleCtor *simpleCtor
 
 	// forwardCtor is non-nil when the function forwards construction to this.<method>.apply(this, arguments).
-	forwardCtor *ForwardCtor
+	forwardCtor *forwardCtor
 
 	// simpleNewWrapper is non-nil when the function returns `new GlobalCtor(arg0, ...)`.
-	simpleNewWrapper *SimpleNewWrapper
+	simpleNewWrapper *simpleNewWrapper
 
-	leafKind    LeafKind
+	leafKind    leafKind
 	leafOp      bytecode.Opcode
 	leafIndex   int32
 	leafIndex2  int32
@@ -298,7 +298,6 @@ func (p *FuncProto) Protos() []*FuncProto                { return p.protos }
 func (p *FuncProto) Templates() []TemplateSite           { return p.templates }
 func (p *FuncProto) RegExps() []RegExpSite               { return p.regExps }
 func (p *FuncProto) ObjectLitShapes() []*Shape           { return p.objectLitShapes }
-func (p *FuncProto) Ncopied() int                        { return p.ncopied }
 func (p *FuncProto) Length() int                         { return p.length }
 func (p *FuncProto) Nparams() int                        { return p.nparams }
 func (p *FuncProto) Nclear() int                         { return p.nclear }
@@ -308,9 +307,6 @@ func (p *FuncProto) ClearFrom() int                      { return p.clearFrom }
 func (p *FuncProto) Strict() bool                        { return p.strict }
 func (p *FuncProto) IsGenerator() bool                   { return p.isGenerator }
 func (p *FuncProto) IsAsync() bool                       { return p.isAsync }
-func (p *FuncProto) IsConstructor() bool                 { return p.isConstructor }
-func (p *FuncProto) IsClassConstructor() bool            { return p.isClassConstructor }
-func (p *FuncProto) IsDerived() bool                     { return p.isDerived }
 func (p *FuncProto) NeedsExtra() bool                    { return p.needsExtra }
 func (p *FuncProto) LegacyCallerArguments() bool         { return p.legacyCallerArguments }
 func (p *FuncProto) Script() any                         { return p.script }
@@ -323,10 +319,10 @@ func (p *FuncProto) InlineFrames() bool                  { return p.inlineFrames
 func (p *FuncProto) InlineNew() bool                     { return p.inlineNew }
 func (p *FuncProto) PlainReturn() bool                   { return p.plainReturn }
 func (p *FuncProto) ReturnedProperty() *PropCache        { return p.returnedProperty }
-func (p *FuncProto) SimpleCtor() *SimpleCtor             { return p.simpleCtor }
-func (p *FuncProto) ForwardCtor() *ForwardCtor           { return p.forwardCtor }
-func (p *FuncProto) SimpleNewWrapper() *SimpleNewWrapper { return p.simpleNewWrapper }
-func (p *FuncProto) LeafKind() LeafKind                  { return p.leafKind }
+func (p *FuncProto) SimpleCtor() *simpleCtor             { return p.simpleCtor }
+func (p *FuncProto) ForwardCtor() *forwardCtor           { return p.forwardCtor }
+func (p *FuncProto) SimpleNewWrapper() *simpleNewWrapper { return p.simpleNewWrapper }
+func (p *FuncProto) LeafKind() leafKind                  { return p.leafKind }
 func (p *FuncProto) LeafOp() bytecode.Opcode             { return p.leafOp }
 func (p *FuncProto) LeafIndex() int32                    { return p.leafIndex }
 func (p *FuncProto) LeafIndex2() int32                   { return p.leafIndex2 }
@@ -428,17 +424,17 @@ func (p *FuncProto) loadConstValue(in bytecode.Instr) (Value, bool) {
 	return Undefined, false
 }
 
-func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
+func (p *FuncProto) detectSimpleCtor() *simpleCtor {
 	code := p.code
 	thisReg := p.thisReg
 	// The shortcut takes the arguments from the call, which loading this would change.
 	if int(thisReg) < p.nparams {
 		return nil
 	}
-	var fields []CtorField
-	var defaultKind [MaxInlineObjectValues]CtorFieldKind
+	var fields []ctorField
+	var defaultKind [MaxInlineObjectValues]ctorFieldKind
 	var paramDefaults [MaxInlineObjectValues]Value
-	addField := func(key *Object, cf CtorField) bool {
+	addField := func(key *Object, cf ctorField) bool {
 		if _, isIdx := key.ArrayIndex(); isIdx {
 			return false
 		}
@@ -481,7 +477,7 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 			if !ok {
 				return nil
 			}
-			defaultKind[in.B] = CtorFieldParamOrDefault
+			defaultKind[in.B] = ctorFieldParamOrDefault
 			paramDefaults[in.B] = val
 			pc += 2
 		case bytecode.OpJumpIf:
@@ -497,7 +493,7 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 			if !ok {
 				return nil
 			}
-			defaultKind[in.B] = CtorFieldParamOrFalsyDefault
+			defaultKind[in.B] = ctorFieldParamOrFalsyDefault
 			paramDefaults[in.B] = val
 			pc += 2
 		case bytecode.OpMove:
@@ -527,9 +523,9 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 				return nil
 			}
 			key := p.keys[set.B]
-			if !addField(key, CtorField{
+			if !addField(key, ctorField{
 				key:   key,
-				kind:  CtorFieldParamOrFalsyDefault,
+				kind:  ctorFieldParamOrFalsyDefault,
 				param: param,
 				val:   val,
 			}) {
@@ -568,9 +564,9 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 				return nil
 			}
 			key := p.keys[set.B]
-			if !addField(key, CtorField{
+			if !addField(key, ctorField{
 				key:   key,
-				kind:  CtorFieldParamOrFalsyDefault,
+				kind:  ctorFieldParamOrFalsyDefault,
 				param: param,
 				val:   val,
 			}) {
@@ -582,9 +578,9 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 				return nil
 			}
 			key := p.keys[in.B]
-			cf := CtorField{
+			cf := ctorField{
 				key:   key,
-				kind:  CtorFieldParam,
+				kind:  ctorFieldParam,
 				param: in.C,
 			}
 			if int(in.C) < len(defaultKind) && defaultKind[in.C] != 0 {
@@ -605,9 +601,9 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 			}
 			key := p.keys[set.B]
 			val, _ := p.loadConstValue(in)
-			if !addField(key, CtorField{
+			if !addField(key, ctorField{
 				key:  key,
-				kind: CtorFieldConst,
+				kind: ctorFieldConst,
 				val:  val,
 			}) {
 				return nil
@@ -620,7 +616,7 @@ func (p *FuncProto) detectSimpleCtor() *SimpleCtor {
 	return nil
 }
 
-func (p *FuncProto) detectForwardCtor() *ForwardCtor {
+func (p *FuncProto) detectForwardCtor() *forwardCtor {
 	code := p.code
 	if len(code) != 6 {
 		return nil
@@ -652,7 +648,7 @@ func (p *FuncProto) detectForwardCtor() *ForwardCtor {
 	if ret.Op != bytecode.OpReturnUndef && (ret.Op != bytecode.OpReturn || ret.A != thisReg || ap.A == thisReg) {
 		return nil
 	}
-	return &ForwardCtor{
+	return &forwardCtor{
 		methodKey: p.keys[get.C],
 		applyKey:  p.keys[gm.C],
 	}
@@ -775,7 +771,7 @@ func (p *FuncProto) prepareLeaf() {
 	first := p.code[0]
 	switch first.Op {
 	case bytecode.OpReturnUndef:
-		p.leafKind = LeafReturnConst
+		p.leafKind = leafReturnConst
 		return
 	case bytecode.OpReturn:
 		if uint(first.A) < uint(p.nparams) {
@@ -844,10 +840,10 @@ func (p *FuncProto) prepareLeaf() {
 	default:
 		return
 	}
-	p.leafKind, p.leafValue = LeafReturnConst, v
+	p.leafKind, p.leafValue = leafReturnConst, v
 }
 
-func (p *FuncProto) detectSimpleNewWrapper() *SimpleNewWrapper {
+func (p *FuncProto) detectSimpleNewWrapper() *simpleNewWrapper {
 	if len(p.code) < 4 {
 		return nil
 	}
@@ -886,7 +882,7 @@ func (p *FuncProto) detectSimpleNewWrapper() *SimpleNewWrapper {
 	if extra.Op != bytecode.OpExtra || ret.Op != bytecode.OpReturn || ret.A != opNew.A {
 		return nil
 	}
-	return &SimpleNewWrapper{
+	return &simpleNewWrapper{
 		global:         &p.globals[g.C],
 		site:           &p.caches[extra.A],
 		params:         params,

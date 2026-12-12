@@ -12,14 +12,14 @@ import (
 
 // IsStrictlyEqual implements IsStrictlyEqual.
 func IsStrictlyEqual(a, b Value) bool {
-	if a.o == NumberObject || b.o == NumberObject {
+	if a.o == numberObject || b.o == numberObject {
 		return a.o == b.o && a.n == b.n
 	}
 	if a.IsShortString() || b.IsShortString() {
 		return a.IsString() && b.IsString() && len(a.o.RawString()) == len(b.o.RawString()) && math.Float64bits(a.n) == math.Float64bits(b.n)
 	}
 	if a.o == b.o {
-		return a.o != BigInt64Object || math.Float64bits(a.n) == math.Float64bits(b.n)
+		return a.o != bigInt64Object || math.Float64bits(a.n) == math.Float64bits(b.n)
 	}
 	if a.o == nil || b.o == nil || a.o.kind != b.o.kind {
 		return false
@@ -29,14 +29,14 @@ func IsStrictlyEqual(a, b Value) bool {
 		return sameStrings(a.o, b.o)
 	case KindBigInt:
 		// A BigInt that fits in an int64 never equals one that does not.
-		return a.o != BigInt64Object && b.o != BigInt64Object && a.o.heapBigInt().Cmp(b.o.heapBigInt()) == 0
+		return a.o != bigInt64Object && b.o != bigInt64Object && a.o.heapBigInt().Cmp(b.o.heapBigInt()) == 0
 	}
 	return false
 }
 
 // SameValueZero implements SameValueZero.
 func SameValueZero(a, b Value) bool {
-	if a.o == NumberObject && b.o == NumberObject {
+	if a.o == numberObject && b.o == numberObject {
 		return a.n == b.n || (a.n != a.n && b.n != b.n)
 	}
 	return IsStrictlyEqual(a, b)
@@ -44,7 +44,7 @@ func SameValueZero(a, b Value) bool {
 
 // SameValue implements SameValue.
 func SameValue(a, b Value) bool {
-	if a.o == NumberObject && b.o == NumberObject {
+	if a.o == numberObject && b.o == numberObject {
 		if a.n != a.n {
 			return b.n != b.n
 		}

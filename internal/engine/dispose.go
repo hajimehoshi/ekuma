@@ -174,12 +174,12 @@ func (dc *DisposeCapability) endDispose() (storage.Value, bool) {
 // DisposeResources implements DisposeResources for a built-in function, for the completion v,
 // which is a throw completion when thrown is set. k receives the resulting completion, now or,
 // when a disposal awaits, in a later job.
-func (cx *ExecutionContext) DisposeResources(dc *DisposeCapability, v storage.Value, thrown bool, k AwaitHandler) {
+func (cx *ExecutionContext) DisposeResources(dc *DisposeCapability, v storage.Value, thrown bool, k awaitHandler) {
 	dc.beginDispose(v, thrown)
 	cx.continueDispose(dc, k)
 }
 
-func (cx *ExecutionContext) continueDispose(dc *DisposeCapability, k AwaitHandler) {
+func (cx *ExecutionContext) continueDispose(dc *DisposeCapability, k awaitHandler) {
 	for {
 		cx.PollStep()
 		v, await := cx.disposeStep(dc)

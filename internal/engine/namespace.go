@@ -151,19 +151,19 @@ func (cx *ExecutionContext) namespaceDefineOwnProperty(o *storage.Object, k stor
 	if !ok {
 		return false
 	}
-	if d.HasTrue(storage.HasConfigurable, storage.FlagConfigurable) {
+	if d.Configurable() {
 		return false
 	}
-	if d.HasFalse(storage.HasEnumerable, storage.FlagEnumerable) {
+	if d.HasEnumerable() && !d.Enumerable() {
 		return false
 	}
 	if d.IsAccessor() {
 		return false
 	}
-	if d.HasFalse(storage.HasWritable, storage.FlagWritable) {
+	if d.HasWritable() && !d.Writable() {
 		return false
 	}
-	if d.HasField(storage.HasValue) {
+	if d.HasValue() {
 		return storage.SameValue(d.Value(), cur.Value())
 	}
 	return true

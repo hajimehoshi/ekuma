@@ -39,11 +39,6 @@ func (ag *agent) SetClock(now func() time.Time) {
 	ag.SetHasHostClock(now != nil)
 }
 
-// HasCustomClock reports whether reading the clock calls a host function.
-func (ag *agent) HasCustomClock() bool {
-	return ag.HasHostClock()
-}
-
 // Now returns the current time of the clock, clamped to the range of time values. It
 // implements HostSystemUTCEpochNanoseconds.
 func (ag *agent) Now() time.Time {

@@ -49,11 +49,9 @@ func NewSyntheticNode[M comparable](module M, exportNames []string) Node[M] {
 	}
 }
 
-func (n *Node[M]) Module() M                      { return n.module }
-func (n *Node[M]) Code() *bytecode.Module         { return n.code }
-func (n *Node[M]) SyntheticExportNames() []string { return n.syntheticExportNames }
-func (n *Node[M]) Requested() []*Node[M]          { return n.requested }
-func (n *Node[M]) AppendRequested(dep *Node[M])   { n.requested = append(n.requested, dep) }
+func (n *Node[M]) Module() M              { return n.module }
+func (n *Node[M]) Code() *bytecode.Module { return n.code }
+func (n *Node[M]) Requested() []*Node[M]  { return n.requested }
 
 // isSourceText reports whether n is the node of a source text module.
 func (n *Node[M]) isSourceText() bool {
@@ -104,12 +102,12 @@ func (n *Node[M]) ownExport(name string) (local, indirect int) {
 	}
 }
 
-// ResolutionKind is the kind of a [Resolution].
-type ResolutionKind uint8
+// resolutionKind is the kind of a [Resolution].
+type resolutionKind uint8
 
 const (
-	// Null says that the name resolves to no binding, or only circularly.
-	Null ResolutionKind = iota
+	// nullResolution says that the name resolves to no binding, or only circularly.
+	nullResolution resolutionKind = iota
 
 	// Ambiguous says that star exports resolve the name to different bindings.
 	Ambiguous
@@ -132,7 +130,7 @@ const (
 
 // Resolution is the result of ResolveExport. Module and Binding are set when Kind is [Found].
 type Resolution[M comparable] struct {
-	Kind   ResolutionKind
+	Kind   resolutionKind
 	Module M
 
 	// Binding is the index into [bytecode.Module.Bindings] or [Node.SyntheticExportNames], or
@@ -242,7 +240,7 @@ func (n *Node[M]) ResolveExport(name string) Resolution[M] {
 				continue
 			}
 			if ret.Kind == Found {
-				if fr.found.Kind == Null {
+				if fr.found.Kind == nullResolution {
 					fr.found = ret
 				} else if ret.Module != fr.found.Module || ret.Binding != fr.found.Binding {
 					ret = Resolution[M]{Kind: Ambiguous}
@@ -449,7 +447,7 @@ func (n *Node[M]) starTable(step func()) map[string]Resolution[M] {
 // setStarEntry sets the resolution r of name in the table t, creating t when it is nil, and
 // returns t. A null resolution removes name.
 func setStarEntry[M comparable](t map[string]Resolution[M], name string, r Resolution[M]) map[string]Resolution[M] {
-	if r.Kind == Null {
+	if r.Kind == nullResolution {
 		delete(t, name)
 		return t
 	}

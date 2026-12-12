@@ -10,9 +10,9 @@ import _ "embed"
 //go:embed islamicdata.deflate
 var islamicDataBlocks string
 
-// IslamicData maps locales to the names and patterns of the islamic calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [Absent].
+// IslamicData maps locales to the names and patterns of the islamic calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [absent].
 var IslamicData = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "adyafagqakamarasasaastazbabal-Latnbasbebembezbgbgcbhoblobmbnbobrbrxbsbs-Cyrlcaccpcebcggchrckbcop" +
 			"cscvcydadavdedjedoidsbduadyoebueeelenen-001en-AEen-AUen-BEen-BWen-BZen-CAen-CHen-DKen-FIen-HKen-" +
 			"IDen-IEen-INen-JPen-MTen-NZen-PKen-SEen-SGen-ZAen-ZWeoeses-419es-ARes-PAeteuewofaffff-Adlmfifilf" +
@@ -42,7 +42,7 @@ var IslamicData = Map{
 			760, 770, 780, 790, 797, 799,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1eEn0\x1fAnno Hegirae\x1eEn1\x1fBefore Hijrah\x1eSGyMMMEddd\x1fG y MMM ddd, E\x1eSGyMMMMEddd\x1f\x00\x1eSGyMMMMddd\x1f\x00\x1eSGyMMMd" +
 			"dd\x1fG y MMM ddd\x1eSMMMEddd\x1fMMM ddd, E\x1eSMMMMEddd\x1f\x00\x1eSyMMMEddd\x1f\x00\x1eSyMMMMEd\x1f\x00\x1eSyMMMMEddd\x1f\x00\x1eSyMMMMd\x1f\x00\x1eSyM" +
 			"MMMddd\x1f\x00\x1eSyMMMddd\x1f\x00\x1eSyy\x1f\x00\x1eSyyMMM\x1f\x00\x1eSyyMMMd\x1f\x00\x1eSyyyyMMMEddd\x1fG y MMM ddd, E\x1eEa0\x1fAH\x1eEa1\x1fBH\x1eEn0\x1fAH\x1eEn" +

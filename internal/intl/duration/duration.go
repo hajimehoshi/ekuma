@@ -86,8 +86,8 @@ type Options struct {
 	DigitalFormat
 }
 
-// Part is a part of a formatted duration.
-type Part struct {
+// part is a part of a formatted duration.
+type part struct {
 	Type  string
 	Value string
 	// Unit is the singular unit of a part of a number, or empty.
@@ -220,10 +220,10 @@ func (o *Options) setFractionDigits(no *number.Options) {
 }
 
 // withUnit returns the parts of the number with the singular unit.
-func withUnit(parts []number.Part, unit string) []Part {
-	out := make([]Part, len(parts))
+func withUnit(parts []number.Part, unit string) []part {
+	out := make([]part, len(parts))
 	for i, p := range parts {
-		out[i] = Part{
+		out[i] = part{
 			Type:  p.Type,
 			Value: p.Value,
 			Unit:  unit,
@@ -239,7 +239,7 @@ func singular(i int) string {
 
 // formatNumeric implements FormatNumericHours, FormatNumericMinutes and FormatNumericSeconds
 // for the unit i. separator is the separator before the number, or empty.
-func (f *Formatter) formatNumeric(i int, x number.Decimal, separator string, signDisplayed bool) []Part {
+func (f *Formatter) formatNumeric(i int, x number.Decimal, separator string, signDisplayed bool) []part {
 	no := f.o.numberOptions()
 	if f.o.Units[i].Style == "2-digit" {
 		no.MinimumIntegerDigits = 2
@@ -257,15 +257,15 @@ func (f *Formatter) formatNumeric(i int, x number.Decimal, separator string, sig
 	if separator != "" {
 		extra = 1
 	}
-	out := make([]Part, 0, extra+len(numParts))
+	out := make([]part, 0, extra+len(numParts))
 	if separator != "" {
-		out = append(out, Part{
+		out = append(out, part{
 			Type:  "literal",
 			Value: separator,
 		})
 	}
 	for _, p := range numParts {
-		out = append(out, Part{
+		out = append(out, part{
 			Type:  p.Type,
 			Value: p.Value,
 			Unit:  unit,
@@ -278,9 +278,9 @@ func (f *Formatter) formatNumeric(i int, x number.Decimal, separator string, sig
 var negativeZero = number.FromFloat(math.Copysign(0, -1))
 
 // formatNumericUnits implements FormatNumericUnits.
-func (f *Formatter) formatNumericUnits(d *Duration, first int, signDisplayed bool) []Part {
+func (f *Formatter) formatNumericUnits(d *Duration, first int, signDisplayed bool) []part {
 	o := &f.o
-	var out []Part
+	var out []part
 	hours, minutes := d[Hours], d[Minutes]
 	var secondsNonZero bool
 	var secondsDec number.Decimal
@@ -336,14 +336,9 @@ func (f *Formatter) formatNumericUnits(d *Duration, first int, signDisplayed boo
 }
 
 // Format implements PartitionDurationFormatPattern.
-func (o *Options) Format(d *Duration) []Part {
-	return NewFormatter(*o).Format(d)
-}
-
-// Format implements PartitionDurationFormatPattern.
-func (f *Formatter) Format(d *Duration) []Part {
+func (f *Formatter) Format(d *Duration) []part {
 	o := &f.o
-	var result [][]Part
+	var result [][]part
 	signDisplayed := true
 	for i := range len(Units) {
 		uo := o.Units[i]
@@ -426,7 +421,7 @@ func (f *Formatter) Format(d *Duration) []Part {
 }
 
 // listParts implements ListFormatParts.
-func (f *Formatter) listParts(partitioned [][]Part) []Part {
+func (f *Formatter) listParts(partitioned [][]part) []part {
 	switch len(partitioned) {
 	case 0:
 		return nil
@@ -441,7 +436,7 @@ func (f *Formatter) listParts(partitioned [][]Part) []Part {
 		}
 		strs[i] = wtf8.String(b.String())
 	}
-	var out []Part
+	var out []part
 	j := 0
 	for _, lp := range f.listFmt.FormatPolled(strs, nil) {
 		if lp.Type == "element" {
@@ -449,7 +444,7 @@ func (f *Formatter) listParts(partitioned [][]Part) []Part {
 			j++
 			continue
 		}
-		out = append(out, Part{
+		out = append(out, part{
 			Type:  "literal",
 			Value: string(lp.Value),
 		})

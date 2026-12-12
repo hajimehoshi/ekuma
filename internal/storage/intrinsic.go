@@ -84,12 +84,12 @@ const (
 	IntrinsicErrorPrototype
 	IntrinsicTypeErrorPrototype
 	IntrinsicRangeErrorPrototype
-	IntrinsicReferenceErrorPrototype
-	IntrinsicSyntaxErrorPrototype
-	IntrinsicEvalErrorPrototype
-	IntrinsicURIErrorPrototype
-	IntrinsicAggregateErrorPrototype
-	IntrinsicSuppressedErrorPrototype
+	intrinsicReferenceErrorPrototype
+	intrinsicSyntaxErrorPrototype
+	intrinsicEvalErrorPrototype
+	intrinsicURIErrorPrototype
+	intrinsicAggregateErrorPrototype
+	intrinsicSuppressedErrorPrototype
 
 	IntrinsicThrowTypeError
 
@@ -108,30 +108,30 @@ const (
 	// The typed array constructors are in the order of [element.Type].
 	IntrinsicInt8Array
 	IntrinsicUint8Array
-	IntrinsicUint8ClampedArray
-	IntrinsicInt16Array
-	IntrinsicUint16Array
-	IntrinsicInt32Array
-	IntrinsicUint32Array
-	IntrinsicFloat16Array
-	IntrinsicFloat32Array
-	IntrinsicFloat64Array
-	IntrinsicBigInt64Array
-	IntrinsicBigUint64Array
+	intrinsicUint8ClampedArray
+	intrinsicInt16Array
+	intrinsicUint16Array
+	intrinsicInt32Array
+	intrinsicUint32Array
+	intrinsicFloat16Array
+	intrinsicFloat32Array
+	intrinsicFloat64Array
+	intrinsicBigInt64Array
+	intrinsicBigUint64Array
 
 	// The prototypes of the typed array constructors are in the order of [element.Type].
 	IntrinsicInt8ArrayPrototype
 	IntrinsicUint8ArrayPrototype
-	IntrinsicUint8ClampedArrayPrototype
-	IntrinsicInt16ArrayPrototype
-	IntrinsicUint16ArrayPrototype
-	IntrinsicInt32ArrayPrototype
-	IntrinsicUint32ArrayPrototype
-	IntrinsicFloat16ArrayPrototype
-	IntrinsicFloat32ArrayPrototype
-	IntrinsicFloat64ArrayPrototype
-	IntrinsicBigInt64ArrayPrototype
-	IntrinsicBigUint64ArrayPrototype
+	intrinsicUint8ClampedArrayPrototype
+	intrinsicInt16ArrayPrototype
+	intrinsicUint16ArrayPrototype
+	intrinsicInt32ArrayPrototype
+	intrinsicUint32ArrayPrototype
+	intrinsicFloat16ArrayPrototype
+	intrinsicFloat32ArrayPrototype
+	intrinsicFloat64ArrayPrototype
+	intrinsicBigInt64ArrayPrototype
+	intrinsicBigUint64ArrayPrototype
 
 	// The initial values of these functions are what the engine treats specially.
 	IntrinsicFunctionPrototypeCall
@@ -215,9 +215,9 @@ const (
 	FamilyCount
 )
 
-// IsBinary reports whether i belongs to the binary built-in family.
-func (i Intrinsic) IsBinary() bool {
-	return IntrinsicArrayBuffer <= i && i <= IntrinsicBigUint64ArrayPrototype
+// isBinary reports whether i belongs to the binary built-in family.
+func (i Intrinsic) isBinary() bool {
+	return IntrinsicArrayBuffer <= i && i <= intrinsicBigUint64ArrayPrototype
 }
 
 // Family returns the built-in family that initializes intrinsic i, or FamilyNone.
@@ -230,7 +230,7 @@ func (i Intrinsic) Family() BuiltinFamily {
 		return FamilyFunction
 	case i == IntrinsicThrowTypeError:
 		return FamilyThrowTypeError
-	case IntrinsicErrorPrototype <= i && i <= IntrinsicSuppressedErrorPrototype:
+	case IntrinsicErrorPrototype <= i && i <= intrinsicSuppressedErrorPrototype:
 		return FamilyError
 	case i == IntrinsicArray || i == IntrinsicArrayPrototypeValues || i == IntrinsicArrayPrototypePush ||
 		i == IntrinsicArrayPrototypePop || i == IntrinsicArraySpeciesGetter || i == IntrinsicArrayPrototypeToString:
@@ -287,7 +287,7 @@ func (i Intrinsic) Family() BuiltinFamily {
 		return FamilyAsync
 	case i == IntrinsicDisposableStackPrototype || i == IntrinsicAsyncDisposableStackPrototype:
 		return FamilyDisposableStacks
-	case i.IsBinary():
+	case i.isBinary():
 		return FamilyBinary
 	case i == IntrinsicParseFloat || i == IntrinsicParseInt:
 		return FamilyParseFunctions

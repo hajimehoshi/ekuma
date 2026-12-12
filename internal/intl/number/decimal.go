@@ -31,15 +31,15 @@ type Decimal struct {
 	exp int
 }
 
-// NaN returns not-a-number.
-func NaN() Decimal {
+// nan returns not-a-number.
+func nan() Decimal {
 	return Decimal{
 		nan: true,
 	}
 }
 
-// Inf returns positive infinity, or negative infinity when neg is true.
-func Inf(neg bool) Decimal {
+// inf returns positive infinity, or negative infinity when neg is true.
+func inf(neg bool) Decimal {
 	return Decimal{
 		inf: true,
 		neg: neg,
@@ -56,14 +56,9 @@ func (d Decimal) IsInf() bool {
 	return d.inf
 }
 
-// IsZero reports whether d is zero or negative zero.
-func (d Decimal) IsZero() bool {
+// isZero reports whether d is zero or negative zero.
+func (d Decimal) isZero() bool {
 	return !d.nan && !d.inf && d.digits == ""
-}
-
-// Neg reports whether d is negative, negative zero or negative infinity.
-func (d Decimal) Neg() bool {
-	return d.neg
 }
 
 // newDecimal returns the value of the digits s, which may have leading and trailing zeros,
@@ -91,9 +86,9 @@ func newDecimalPolled(neg bool, s string, exp int, poll func()) Decimal {
 func FromFloat(f float64) Decimal {
 	switch {
 	case math.IsNaN(f):
-		return NaN()
+		return nan()
 	case math.IsInf(f, 0):
-		return Inf(f < 0)
+		return inf(f < 0)
 	case f == 0:
 		return Decimal{
 			neg: math.Signbit(f),
@@ -202,17 +197,17 @@ func Parse(s string, poll func()) Decimal {
 		}
 		if radix != 0 {
 			if skipRadixDigits(t, 2, radix, poll) != len(t) {
-				return NaN()
+				return nan()
 			}
 			// A value of more bits than this is beyond the largest finite Number.
 			const maxBits = 1100
 			digits := trimLeftZeros(t[2:], poll)
 			if (len(digits)-1)*bits.Len(uint(radix-1)) > maxBits {
-				return Inf(false)
+				return inf(false)
 			}
 			i, ok := new(big.Int).SetString("0"+digits, radix)
 			if !ok {
-				return NaN()
+				return nan()
 			}
 			return roundedToNumber(FromIntegerPolled(i.String(), poll), s, poll)
 		}
@@ -227,11 +222,11 @@ func Parse(s string, poll func()) Decimal {
 		u = u[1:]
 	}
 	if u == "Infinity" {
-		return Inf(neg)
+		return inf(neg)
 	}
 	d, ok := parseDecimal(u, poll)
 	if !ok {
-		return NaN()
+		return nan()
 	}
 	d.neg = neg
 	return roundedToNumber(d, s, poll)
@@ -260,12 +255,12 @@ func parseExponent(s string, neg bool, poll func()) int64 {
 }
 
 // decimalFromAdjusted returns the Decimal for non-empty normalized digits with exponent
-// exp+adj, returning Inf or zero when the magnitude is outside the range of finite Numbers.
+// exp+adj, returning inf or zero when the magnitude is outside the range of finite Numbers.
 func decimalFromAdjusted(digits string, exp, adj int64) Decimal {
 	finalExp := exp + adj
 	mag := int64(len(digits)-1) + finalExp
 	if mag > 400 {
-		return Inf(false)
+		return inf(false)
 	}
 	if mag < -400 {
 		return Decimal{}
@@ -327,7 +322,7 @@ func parseDecimal(s string, poll func()) (Decimal, bool) {
 	// Check the magnitude before concatenating w and f so out-of-range inputs avoid allocating.
 	mag := int64(len(w)-1) + exp
 	if mag > 400 {
-		return Inf(false), true
+		return inf(false), true
 	}
 	if mag < -400 {
 		return Decimal{}, true
@@ -344,7 +339,7 @@ func roundedToNumber(d Decimal, s string, poll func()) Decimal {
 	// The magnitude decides the cases far from the range of Numbers without parsing s.
 	switch mag := d.magnitude(); {
 	case mag > 400:
-		return Inf(d.neg)
+		return inf(d.neg)
 	case mag < -400:
 		return Decimal{
 			neg: d.neg,
@@ -353,7 +348,7 @@ func roundedToNumber(d Decimal, s string, poll func()) Decimal {
 	f := numconv.StringToNumber(wtf8.String(s), poll)
 	switch {
 	case math.IsInf(f, 0):
-		return Inf(d.neg)
+		return inf(d.neg)
 	case f == 0:
 		return Decimal{
 			neg: d.neg,

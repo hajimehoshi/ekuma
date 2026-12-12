@@ -198,8 +198,8 @@ func (h *Host) LeavePoll() {
 	h.pollDepth--
 }
 
-// CanPoll reports whether interruption polling is active for cx.
-func (cx *ExecutionContext) CanPoll() bool {
+// canPoll reports whether interruption polling is active for cx.
+func (cx *ExecutionContext) canPoll() bool {
 	return cx.pollDepth > 0
 }
 

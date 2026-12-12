@@ -33,21 +33,21 @@ const (
 // flagLetters lists the flag letters in the order of the bits of [Flags].
 const flagLetters = "dgimsuvy"
 
-// ErrSyntax is the error that every syntax error of a pattern or of flags matches with [errors.Is].
-var ErrSyntax = errors.New("regexp: syntax error")
+// errSyntax is the error that every syntax error of a pattern or of flags matches with [errors.Is].
+var errSyntax = errors.New("regexp: syntax error")
 
-// Error is a syntax error in a pattern or in flags.
-type Error struct {
+// syntaxError is a syntax error in a pattern or in flags.
+type syntaxError struct {
 	msg string
 }
 
-func (e *Error) Error() string {
+func (e *syntaxError) Error() string {
 	return "invalid regular expression: " + e.msg
 }
 
-// Is reports whether target is [ErrSyntax].
-func (e *Error) Is(target error) bool {
-	return target == ErrSyntax
+// Is reports whether target is [errSyntax].
+func (e *syntaxError) Is(target error) bool {
+	return target == errSyntax
 }
 
 // ParseFlags parses the flags of a regular expression literal or of the RegExp constructor.
@@ -56,12 +56,12 @@ func ParseFlags(s wtf8.String) (Flags, error) {
 	for i := 0; i < len(s); i++ {
 		j := strings.IndexByte(flagLetters, s[i])
 		if j < 0 || f&(1<<j) != 0 {
-			return 0, &Error{msg: "invalid flags '" + wtf8.DisplayUTF8(s) + "'"}
+			return 0, &syntaxError{msg: "invalid flags '" + wtf8.DisplayUTF8(s) + "'"}
 		}
 		f |= 1 << j
 	}
 	if f&FlagUnicode != 0 && f&FlagUnicodeSets != 0 {
-		return 0, &Error{msg: "invalid flags '" + wtf8.DisplayUTF8(s) + "'"}
+		return 0, &syntaxError{msg: "invalid flags '" + wtf8.DisplayUTF8(s) + "'"}
 	}
 	return f, nil
 }

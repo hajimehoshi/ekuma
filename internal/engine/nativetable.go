@@ -86,14 +86,14 @@ func nativeFastOf(n storage.Native) *nativeFast {
 type Kernels struct {
 	// Number1 and Number2 stand for the calls with exactly one and two arguments that are numbers.
 	// They must return what the function returns for those arguments.
-	Number1 NumberKernel1
-	Number2 NumberKernel2
+	Number1 numberKernel1
+	Number2 numberKernel2
 
 	// Method0, Method1 and Method2 are tried for the calls with exactly no, one and two arguments.
 	// When they report true, the result must be what the function returns for the call.
-	Method0 MethodKernel0
-	Method1 MethodKernel1
-	Method2 MethodKernel2
+	Method0 methodKernel0
+	Method1 methodKernel1
+	Method2 methodKernel2
 
 	// Contract is the contract of the kernels.
 	Contract ShortcutContract
@@ -113,8 +113,8 @@ func RegisterNativeWithKernels(f NativeFunc, k Kernels) storage.Native {
 
 // RegisterIteratorNext registers the next method of built-in iterators with state T, which returns
 // the iterator result for what step returns. It must be called only in the initialization of a package.
-func RegisterIteratorNext[T ReleasableIteratorState](yieldRealm IteratorYieldRealm, receiverError string, step func(*ExecutionContext, storage.Value, T) (storage.Value, bool)) storage.Native {
-	framedStep := func(cx *ExecutionContext, this storage.Value) (storage.Value, IteratorStepStatus) {
+func RegisterIteratorNext[T releasableIteratorState](yieldRealm iteratorYieldRealm, receiverError string, step func(*ExecutionContext, storage.Value, T) (storage.Value, bool)) storage.Native {
+	framedStep := func(cx *ExecutionContext, this storage.Value) (storage.Value, iteratorStepStatus) {
 		state, ok := storage.IteratorState(this).(T)
 		if !ok {
 			cx.ThrowTypeError(receiverError)
@@ -122,13 +122,13 @@ func RegisterIteratorNext[T ReleasableIteratorState](yieldRealm IteratorYieldRea
 		v, ok := step(cx, this, state)
 		if !ok {
 			state.Release()
-			return storage.Undefined, IteratorStepDone
+			return storage.Undefined, iteratorStepDone
 		}
-		return v, IteratorStepYielded
+		return v, iteratorStepYielded
 	}
 	code := func(cx *ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		v, st := framedStep(cx, this)
-		if st != IteratorStepYielded {
+		if st != iteratorStepYielded {
 			return cx.CreateIterResultObject(storage.Undefined, true)
 		}
 		return newIteratorResult(cx, yieldRealm, this, v)
@@ -136,7 +136,7 @@ func RegisterIteratorNext[T ReleasableIteratorState](yieldRealm IteratorYieldRea
 	return registerNative(code, &nativeFast{
 		framedStep: framedStep,
 		contract: ShortcutContract{
-			Frame: FrameRecorded,
+			Frame: frameRecorded,
 			Pace:  PacePolled,
 		},
 	})
@@ -146,7 +146,7 @@ func RegisterIteratorNext[T ReleasableIteratorState](yieldRealm IteratorYieldRea
 // For a compatible receiver, step must neither throw nor run JavaScript. pairStep is the pair step
 // of the method, for which the same contract holds, or nil. RegisterPlainIteratorNext must be
 // called only in the initialization of a package.
-func RegisterPlainIteratorNext[T ReleasableIteratorState](yieldRealm IteratorYieldRealm, receiverError string, step func(quiet.Context, *storage.Object, T) (storage.Value, bool), pairStep IteratorPairStepFunc) storage.Native {
+func RegisterPlainIteratorNext[T releasableIteratorState](yieldRealm iteratorYieldRealm, receiverError string, step func(quiet.Context, *storage.Object, T) (storage.Value, bool), pairStep iteratorPairStepFunc) storage.Native {
 	code := func(cx *ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		state, ok := storage.IteratorState(this).(T)
 		if !ok {
@@ -159,7 +159,7 @@ func RegisterPlainIteratorNext[T ReleasableIteratorState](yieldRealm IteratorYie
 		}
 		return newIteratorResult(cx, yieldRealm, this, v)
 	}
-	var wrappedPairStep IteratorPairStepFunc
+	var wrappedPairStep iteratorPairStepFunc
 	if pairStep != nil {
 		wrappedPairStep = func(raw any) (storage.Value, storage.Value, quiet.PairStep) {
 			a, b, st := pairStep(raw)
@@ -172,17 +172,17 @@ func RegisterPlainIteratorNext[T ReleasableIteratorState](yieldRealm IteratorYie
 		}
 	}
 	return registerNative(code, &nativeFast{
-		step: func(cx *ExecutionContext, this storage.Value) (storage.Value, IteratorStepStatus) {
+		step: func(cx *ExecutionContext, this storage.Value) (storage.Value, iteratorStepStatus) {
 			if state, ok := storage.IteratorState(this).(T); ok {
 				v, ok := step(cx.Quiet(), this.RawObject(), state)
 				if !ok {
 					state.Release()
-					return storage.Undefined, IteratorStepDone
+					return storage.Undefined, iteratorStepDone
 				}
-				return v, IteratorStepYielded
+				return v, iteratorStepYielded
 			}
 			// The receiver error belongs to the native next call.
-			return storage.Undefined, IteratorStepDeclined
+			return storage.Undefined, iteratorStepDeclined
 		},
 		pairStep: wrappedPairStep,
 		contract: ShortcutContract{
@@ -193,7 +193,7 @@ func RegisterPlainIteratorNext[T ReleasableIteratorState](yieldRealm IteratorYie
 }
 
 // newIteratorResult returns the result of the next method of the built-in iterator this that yields v.
-func newIteratorResult(cx *ExecutionContext, yieldRealm IteratorYieldRealm, this, v storage.Value) storage.Value {
+func newIteratorResult(cx *ExecutionContext, yieldRealm iteratorYieldRealm, this, v storage.Value) storage.Value {
 	if yieldRealm == IteratorClosureRealm {
 		return CreationContext(this.RawObject()).CreateIterResultObject(v, false)
 	}

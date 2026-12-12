@@ -16,7 +16,7 @@ import (
 
 // ConcatCount counts the concatenations in a row that made a string, each count up to
 // [BufferAfter]: in its low bits those whose left operand was the result of the one before, from
-// [PrependShift] on those whose right operand was, and above those the two-sided steps
+// [prependShift] on those whose right operand was, and above those the two-sided steps
 // ([ConcatCount.Both]).
 type ConcatCount uint8
 
@@ -32,25 +32,28 @@ const (
 	// MaxStackConcatBytes bounds scratch space for multi-part concatenation.
 	MaxStackConcatBytes = 64
 
-	PrependShift = 2
+	prependShift = 2
 	bothShift    = 4
 )
+
+// Each count must fit in its part of ConcatCount.
+const _ uint = 1<<prependShift - 1 - uint(BufferAfter)
 
 // Appends returns the number of concatenations in a row each onto the result of the one before
 // as its left operand.
 func (c ConcatCount) Appends() ConcatCount {
-	return c & (1<<PrependShift - 1)
+	return c & (1<<prependShift - 1)
 }
 
 // Prepends returns the number of concatenations in a row each onto the result of the one before
 // as its right operand.
 func (c ConcatCount) Prepends() ConcatCount {
-	return (c >> PrependShift) & (1<<PrependShift - 1)
+	return (c >> prependShift) & (1<<prependShift - 1)
 }
 
 // Both returns the number of two-sided concatenation steps in a row.
 func (c ConcatCount) Both() ConcatCount {
-	return (c >> bothShift) & (1<<PrependShift - 1)
+	return (c >> bothShift) & (1<<prependShift - 1)
 }
 
 // StringBuf is a byte buffer shared by a chain of concatenated strings; bytes below sharedLen are immutable.
@@ -59,9 +62,9 @@ type StringBuf struct {
 	sharedLen int
 }
 
-// MarkShared records that the first n bytes of b are referenced by a shared string and must not be
+// markShared records that the first n bytes of b are referenced by a shared string and must not be
 // overwritten in place.
-func (b *StringBuf) MarkShared(n int) {
+func (b *StringBuf) markShared(n int) {
 	if n > b.sharedLen {
 		b.sharedLen = n
 	}
@@ -129,7 +132,7 @@ func (b *StringBuf) Write(p []byte) {
 	b.buf = append(b.buf, p...)
 }
 
-func (b *StringBuf) WriteByte(c byte) error {
+func (b *StringBuf) writeByte(c byte) error {
 	if cap(b.buf) == len(b.buf) && cap(b.buf) < maxDoubleCap {
 		b.growDouble(1)
 	}
@@ -146,16 +149,13 @@ type ReversedBuilder struct {
 	sb StringBuf
 }
 
-func (b *ReversedBuilder) Len() int               { return b.sb.Len() }
-func (b *ReversedBuilder) Room() int              { return b.sb.Room() }
-func (b *ReversedBuilder) Extend(n int) []byte    { return b.sb.Extend(n) }
 func (b *ReversedBuilder) Grow(n int)             { b.sb.Grow(n) }
 func (b *ReversedBuilder) WriteString(s string)   { b.sb.WriteString(s) }
 func (b *ReversedBuilder) Write(p []byte)         { b.sb.Write(p) }
-func (b *ReversedBuilder) WriteByte(c byte) error { return b.sb.WriteByte(c) }
+func (b *ReversedBuilder) WriteByte(c byte) error { return b.sb.writeByte(c) }
 func (b *ReversedBuilder) String() string         { return b.sb.String() }
 func (b *ReversedBuilder) WriteReversed(s wtf8.String) {
-	WriteReversed(&b.sb, s)
+	writeReversed(&b.sb, s)
 }
 
 // CanRewriteHead reports whether the last n reversed bytes of b (the logical head) are not
@@ -185,7 +185,7 @@ func (b *ReversedBuilder) WriteJoinedPair(y wtf8.String, reversed bool) {
 	if reversed {
 		b.sb.WriteString(string(y[3:]))
 	} else {
-		WriteReversed(&b.sb, y[:len(y)-3])
+		writeReversed(&b.sb, y[:len(y)-3])
 	}
 }
 
@@ -205,13 +205,13 @@ func NextCount(ca, cb ConcatCount) ConcatCount {
 	if ca.Both() > 0 || cb.Both() > 0 || ca.Prepends() > ca.Appends() || cb.Appends() > cb.Prepends() {
 		both = min(both+1, BufferAfter)
 	}
-	return min(ca.Appends()+1, BufferAfter) | min(cb.Prepends()+1, BufferAfter)<<PrependShift | both<<bothShift
+	return min(ca.Appends()+1, BufferAfter) | min(cb.Prepends()+1, BufferAfter)<<prependShift | both<<bothShift
 }
 
 // NextWrapCount returns the [ConcatCount] of a three-part wrap (pre + mid + suf).
 func NextWrapCount(ca, cm, cb ConcatCount) ConcatCount {
 	both := min(max(ca.Both(), cm.Both(), cb.Both())+1, BufferAfter)
-	return min(ca.Appends()+1, BufferAfter) | min(cb.Prepends()+1, BufferAfter)<<PrependShift | both<<bothShift
+	return min(ca.Appends()+1, BufferAfter) | min(cb.Prepends()+1, BufferAfter)<<prependShift | both<<bothShift
 }
 
 // TailBuilder returns the builder whose tail the string o is, or nil.
@@ -219,7 +219,7 @@ func TailBuilder(o *Object) *StringBuf {
 	if ValidateExec && o.kind != KindString {
 		panic("storage: TailBuilder on non-string")
 	}
-	if p := o.stringBuilder(); p != nil && o.flags&ObjReversed == 0 {
+	if p := o.stringBuilder(); p != nil && o.flags&objReversed == 0 {
 		if sb := (*StringBuf)(p); len(sb.buf) == len(o.RawString()) {
 			return sb
 		}
@@ -232,7 +232,7 @@ func HeadBuilder(o *Object) *ReversedBuilder {
 	if ValidateExec && o.kind != KindString {
 		panic("storage: HeadBuilder on non-string")
 	}
-	if p := o.stringBuilder(); p != nil && o.flags&ObjReversed != 0 {
+	if p := o.stringBuilder(); p != nil && o.flags&objReversed != 0 {
 		if rb := (*ReversedBuilder)(p); len(rb.sb.buf) == len(o.RawString()) {
 			return rb
 		}
@@ -245,29 +245,29 @@ func (o *Object) MarkExclusive() {
 	if ValidateExec && (o.kind != KindString && o.kind != KindBigInt || o.isShortPlaceholder()) {
 		panic("storage: MarkExclusive on non-string/BigInt or short-string placeholder")
 	}
-	o.flags |= ObjExclusive
+	o.flags |= objExclusive
 }
 
-// Share clears [ObjExclusive] of o, which must be a string or BigInt.
+// Share clears [objExclusive] of o, which must be a string or BigInt.
 func (o *Object) Share() {
 	if ValidateExec && (o.kind != KindString && o.kind != KindBigInt || o.isShortPlaceholder()) {
 		panic("storage: Share on non-string/BigInt or short-string placeholder")
 	}
-	o.flags &^= ObjExclusive
+	o.flags &^= objExclusive
 }
 
 // Seal makes an exclusive string or BigInt safe to share.
 func (v Value) Seal() {
-	if o := v.o; o != nil && (o.kind == KindString || o.kind == KindBigInt) && o.flags&ObjExclusive != 0 {
+	if o := v.o; o != nil && (o.kind == KindString || o.kind == KindBigInt) && o.flags&objExclusive != 0 {
 		o.Share()
 	}
 }
 
-// ExtendExclusive makes the string o, which is marked [ObjExclusive] and was the tail of sb, hold
+// ExtendExclusive makes the string o, which is marked [objExclusive] and was the tail of sb, hold
 // the contents of sb after strings were appended to them. ascii reports whether the appended
 // strings are ASCII.
 func (o *Object) ExtendExclusive(sb *StringBuf, ascii bool) {
-	if ValidateExec && (o.flags&(ObjExclusive|ObjInterned|ObjReversed|ObjASCIIKnown) != ObjExclusive|ObjASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(sb)) {
+	if ValidateExec && (o.flags&(objExclusive|objInterned|objReversed|objASCIIKnown) != objExclusive|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(sb)) {
 		panic("storage: ExtendExclusive of a string that is not an exclusive tail")
 	}
 	if sb.Room() >= minDetachParentBytes {
@@ -278,14 +278,14 @@ func (o *Object) ExtendExclusive(sb *StringBuf, ascii bool) {
 
 // ExtendExclusiveJoined updates the exclusive tail o after a surrogate pair was joined in place in sb.
 func (o *Object) ExtendExclusiveJoined(sb *StringBuf, oldLen int, appended wtf8.String) {
-	if ValidateExec && (o.flags&(ObjExclusive|ObjInterned|ObjReversed|ObjASCIIKnown) != ObjExclusive|ObjASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(sb)) {
+	if ValidateExec && (o.flags&(objExclusive|objInterned|objReversed|objASCIIKnown) != objExclusive|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(sb)) {
 		panic("storage: ExtendExclusiveJoined of a string that is not an exclusive tail")
 	}
 	if sb.Room() >= minDetachParentBytes {
 		o.flags &^= objOwnedText
 	}
-	o.SetRawString(wtf8.String(sb.String()))
-	o.flags &^= ObjASCII
+	o.setRawString(wtf8.String(sb.String()))
+	o.flags &^= objASCII
 	if m := o.meta(); m != nil {
 		if m.length != 0 {
 			m.length += int32(wtf8.Len(appended))
@@ -298,7 +298,7 @@ func (o *Object) ExtendExclusiveJoined(sb *StringBuf, oldLen int, appended wtf8.
 
 // ExtendHeadExclusive updates the exclusive string o to the current contents of rb.
 func (o *Object) ExtendHeadExclusive(rb *ReversedBuilder, ascii bool) {
-	if ValidateExec && (o.flags&(ObjExclusive|ObjInterned|ObjReversed|ObjASCIIKnown) != ObjExclusive|ObjReversed|ObjASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(rb)) {
+	if ValidateExec && (o.flags&(objExclusive|objInterned|objReversed|objASCIIKnown) != objExclusive|objReversed|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(rb)) {
 		panic("storage: ExtendHeadExclusive of a string that is not an exclusive head")
 	}
 	if rb.sb.Room() >= minDetachParentBytes {
@@ -309,14 +309,14 @@ func (o *Object) ExtendHeadExclusive(rb *ReversedBuilder, ascii bool) {
 
 // ExtendHeadExclusiveJoined updates the exclusive reversed head o after a surrogate pair was joined in place in rb.
 func (o *Object) ExtendHeadExclusiveJoined(rb *ReversedBuilder, prependedUnits int) {
-	if ValidateExec && (o.flags&(ObjExclusive|ObjInterned|ObjReversed|ObjASCIIKnown) != ObjExclusive|ObjReversed|ObjASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(rb)) {
+	if ValidateExec && (o.flags&(objExclusive|objInterned|objReversed|objASCIIKnown) != objExclusive|objReversed|objASCIIKnown || o.length != 0 || o.stringBuilder() != unsafe.Pointer(rb)) {
 		panic("storage: ExtendHeadExclusiveJoined of a string that is not an exclusive head")
 	}
 	if rb.sb.Room() >= minDetachParentBytes {
 		o.flags &^= objOwnedText
 	}
-	o.SetRawString(wtf8.String(rb.sb.String()))
-	o.flags &^= ObjASCII
+	o.setRawString(wtf8.String(rb.sb.String()))
+	o.flags &^= objASCII
 	if m := o.meta(); m != nil && m.length != 0 {
 		m.length += int32(prependedUnits)
 	}
@@ -324,10 +324,10 @@ func (o *Object) ExtendHeadExclusiveJoined(rb *ReversedBuilder, prependedUnits i
 
 func (o *Object) extendExclusive(s wtf8.String, ascii bool) {
 	n := len(o.RawString())
-	o.SetRawString(s)
-	if o.flags&ObjASCII != 0 {
+	o.setRawString(s)
+	if o.flags&objASCII != 0 {
 		if !ascii {
-			o.flags &^= ObjASCII
+			o.flags &^= objASCII
 		}
 		return
 	}
@@ -345,9 +345,9 @@ func (o *Object) Unreverse() {
 	}
 	var sb StringBuf
 	sb.Grow(len(o.RawString()))
-	WriteReversed(&sb, o.RawString())
-	o.SetRawString(wtf8.String(sb.String()))
-	o.flags &^= ObjReversed
+	writeReversed(&sb, o.RawString())
+	o.setRawString(wtf8.String(sb.String()))
+	o.flags &^= objReversed
 	o.ClearBuilder()
 }
 
@@ -357,7 +357,7 @@ func sameStrings(a, b *Object) bool {
 	if len(a.RawString()) != len(b.RawString()) {
 		return false
 	}
-	if a.flags&b.flags&ObjReversed != 0 {
+	if a.flags&b.flags&objReversed != 0 {
 		return a.RawString() == b.RawString()
 	}
 	return a.String() == b.String()
@@ -381,8 +381,8 @@ func JoinsPair(x wtf8.String, xr bool, y wtf8.String, yr bool) bool {
 	return wtf8.JoinsPair(wtf8.String(end[:]), wtf8.String(start[:]))
 }
 
-// WriteReversed appends the bytes of s to sb in reverse order.
-func WriteReversed(sb *StringBuf, s wtf8.String) {
+// writeReversed appends the bytes of s to sb in reverse order.
+func writeReversed(sb *StringBuf, s wtf8.String) {
 	var buf [256]byte
 	for len(s) > 0 {
 		n := min(len(s), len(buf))
@@ -428,13 +428,13 @@ func (r *RealmPart) ConcatASCIIStrings(first Value, rest []Value, length int) (V
 }
 
 func flatASCIIString(v Value) bool {
-	if !v.IsString() || v.o.flags&ObjReversed != 0 {
+	if !v.IsString() || v.o.flags&objReversed != 0 {
 		return false
 	}
 	if v.StringByteLength() <= shortstrings.MaxBytes {
 		return shortstrings.IsASCII(math.Float64bits(v.n))
 	}
-	return v.o.flags&(ObjASCIIKnown|ObjASCII) == ObjASCIIKnown|ObjASCII
+	return v.o.flags&(objASCIIKnown|objASCII) == objASCIIKnown|objASCII
 }
 
 func writeFlatString(w *joinWriter, v Value) {
@@ -484,8 +484,19 @@ func (r *RealmPart) newConcatenatedString(s wtf8.String, count ConcatCount, owne
 	}
 }
 
-// NewTailString returns the string s with flags as the tail of sb.
-func (r *RealmPart) NewTailString(s wtf8.String, flags uint8, sb *StringBuf) Value {
+func asciiFlags(ascii bool) uint8 {
+	if ascii {
+		return objASCIIKnown | objASCII
+	}
+	return objASCIIKnown
+}
+
+// NewTailString returns the contents of sb as its current tail.
+func (r *RealmPart) NewTailString(sb *StringBuf, ascii bool) Value {
+	return r.newTailString(wtf8.String(sb.String()), asciiFlags(ascii), sb)
+}
+
+func (r *RealmPart) newTailString(s wtf8.String, flags uint8, sb *StringBuf) Value {
 	if sb.Room() < minDetachParentBytes {
 		flags |= objOwnedText
 	}
@@ -502,10 +513,10 @@ func (r *RealmPart) NewTailString(s wtf8.String, flags uint8, sb *StringBuf) Val
 }
 
 // ExtendTailASCII appends the unreversed ASCII string b to the ASCII builder tail a and returns
-// the result: a itself when b is empty or when exclusive is set and a is marked [ObjExclusive],
+// the result: a itself when b is empty or when exclusive is set and a is marked [objExclusive],
 // and a new tail otherwise. It reports false when it cannot append that way.
 func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, bool) {
-	if a.flags&(ObjASCIIKnown|ObjASCII|ObjReversed) != ObjASCIIKnown|ObjASCII {
+	if a.flags&(objASCIIKnown|objASCII|objReversed) != objASCIIKnown|objASCII {
 		return Value{}, false
 	}
 	sb := TailBuilder(a)
@@ -513,7 +524,7 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 		return Value{}, false
 	}
 	bo := b.o
-	if bo == nil || bo.kind != KindString || bo.flags&ObjReversed != 0 {
+	if bo == nil || bo.kind != KindString || bo.flags&objReversed != 0 {
 		return Value{}, false
 	}
 	bLen := len(bo.RawString())
@@ -530,7 +541,7 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 		if data >= 0x80 {
 			return Value{}, false
 		}
-		sb.WriteByte(byte(data))
+		sb.writeByte(byte(data))
 	case bLen <= shortstrings.MaxBytes:
 		data := math.Float64bits(b.n)
 		if !shortstrings.IsASCII(data) {
@@ -545,27 +556,27 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 			sb.Write(bytes[:bLen])
 		}
 	default:
-		if bo.flags&(ObjASCIIKnown|ObjASCII) != ObjASCIIKnown|ObjASCII {
+		if bo.flags&(objASCIIKnown|objASCII) != objASCIIKnown|objASCII {
 			return Value{}, false
 		}
 		sb.WriteString(string(bo.RawString()))
 	}
-	if exclusive && a.flags&ObjExclusive != 0 {
+	if exclusive && a.flags&objExclusive != 0 {
 		if sb.Room() >= minDetachParentBytes {
 			a.flags &^= objOwnedText
 		}
-		a.SetRawString(wtf8.String(sb.String()))
+		a.setRawString(wtf8.String(sb.String()))
 		return Value{o: a}, true
 	}
 	a.ClearBuilder()
-	sb.MarkShared(old)
-	return r.NewTailString(wtf8.String(sb.String()), ObjASCIIKnown|ObjASCII, sb), true
+	sb.markShared(old)
+	return r.NewTailString(sb, true), true
 }
 
 // ConcatASCIIStringsFromArray joins first and the elements of the plain dense array arr when all
 // parts are unreversed ASCII strings, and reports whether it did.
 func (r *RealmPart) ConcatASCIIStringsFromArray(first Value, arr *Object) (Value, bool) {
-	if arr.kind != KindArray || arr.flags&(ObjSparse|ObjExotic) != 0 || arr.isPacked() || int64(arr.length) != int64(len(arr.elems)) {
+	if arr.kind != KindArray || arr.flags&(objSparse|objExotic) != 0 || arr.isPacked() || int64(arr.length) != int64(len(arr.elems)) {
 		return Value{}, false
 	}
 	return r.concatASCIIParts(first, true, arr.elems)
@@ -576,7 +587,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	written := 0
 	appendPart := func(v Value) (int, bool) {
 		o := v.o
-		if o == nil || o.kind != KindString || o.flags&ObjReversed != 0 {
+		if o == nil || o.kind != KindString || o.flags&objReversed != 0 {
 			return -1, false
 		}
 		m := len(o.RawString())
@@ -602,7 +613,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 			written += m
 			return m, true
 		}
-		if o.flags&(ObjASCIIKnown|ObjASCII) != ObjASCIIKnown|ObjASCII {
+		if o.flags&(objASCIIKnown|objASCII) != objASCIIKnown|objASCII {
 			return -1, false
 		}
 		if written+m > len(buf) {
@@ -677,17 +688,20 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	return r.newLongASCIIString(wtf8.String(unsafe.String(&out[0], len(out)))), true
 }
 
-// NewBufferedString returns a string with its builder, a *StringBuf or, for a string
-// marked ObjReversed, a *ReversedBuilder.
-func (r *RealmPart) NewBufferedString(s wtf8.String, flags uint8, builder any) Value {
-	return r.newBufferedString(s, flags, builder, nil)
+// NewHeadString returns the contents of rb as its current head.
+func (r *RealmPart) NewHeadString(rb *ReversedBuilder, ascii bool) Value {
+	return r.newBufferedString(wtf8.String(rb.String()), asciiFlags(ascii)|objReversed, rb, nil)
 }
 
-// ExtendTailString returns a tail string backed by sb that replaces prev, carrying over prev's
-// cached UTF-16 length and cursor when s is not ASCII.
-func (r *RealmPart) ExtendTailString(prev *Object, s wtf8.String, flags uint8, sb *StringBuf) Value {
-	sb.MarkShared(len(prev.RawString()))
-	if flags&ObjASCII == 0 {
+// ExtendTailString replaces prev as the tail of sb. ascii describes the appended text.
+func (r *RealmPart) ExtendTailString(prev *Object, sb *StringBuf, ascii bool) Value {
+	prev.ClearBuilder()
+	return r.extendTailString(prev, wtf8.String(sb.String()), asciiFlags(ascii && prev.IsASCII()), sb)
+}
+
+func (r *RealmPart) extendTailString(prev *Object, s wtf8.String, flags uint8, sb *StringBuf) Value {
+	sb.markShared(len(prev.RawString()))
+	if flags&objASCII == 0 {
 		if m := prev.meta(); m != nil {
 			meta := objectMeta{
 				cursor: m.cursor,
@@ -698,14 +712,18 @@ func (r *RealmPart) ExtendTailString(prev *Object, s wtf8.String, flags uint8, s
 			return r.newBufferedString(s, flags, sb, &meta)
 		}
 	}
-	return r.NewTailString(s, flags, sb)
+	return r.newTailString(s, flags, sb)
 }
 
-// ExtendHeadString returns a reversed head string backed by rb that replaces prev, carrying over
-// prev's cached UTF-16 length when s is not ASCII.
-func (r *RealmPart) ExtendHeadString(prev *Object, s wtf8.String, flags uint8, rb *ReversedBuilder) Value {
-	rb.sb.MarkShared(len(prev.RawString()))
-	if flags&ObjASCII == 0 {
+// ExtendHeadString replaces prev as the head of rb. ascii describes the prepended text.
+func (r *RealmPart) ExtendHeadString(prev *Object, rb *ReversedBuilder, ascii bool) Value {
+	prev.ClearBuilder()
+	return r.extendHeadString(prev, wtf8.String(rb.String()), asciiFlags(ascii && prev.IsASCII())|objReversed, rb)
+}
+
+func (r *RealmPart) extendHeadString(prev *Object, s wtf8.String, flags uint8, rb *ReversedBuilder) Value {
+	rb.sb.markShared(len(prev.RawString()))
+	if flags&objASCII == 0 {
 		if m := prev.meta(); m != nil && m.length != 0 {
 			meta := objectMeta{
 				length: m.length + int32(wtf8.Len(s[len(prev.RawString()):])),
@@ -725,8 +743,8 @@ func (r *RealmPart) newBufferedString(s wtf8.String, flags uint8, builder any, m
 		b = unsafe.Pointer(x)
 	}
 	if ValidateExec {
-		if _, ok := builder.(*ReversedBuilder); ok != (flags&ObjReversed != 0) {
-			panic("storage: NewBufferedString with a builder of the other direction")
+		if _, ok := builder.(*ReversedBuilder); ok != (flags&objReversed != 0) {
+			panic("storage: newBufferedString with a builder of the other direction")
 		}
 	}
 	if meta == nil {
@@ -756,36 +774,36 @@ func (r *RealmPart) newBufferedString(s wtf8.String, flags uint8, builder any, m
 		meta: *meta,
 	}
 	p.object.tail.ext = &p.meta
-	return Value{o: p.object.Init()}
+	return Value{o: p.object.init()}
 }
 
-// DequeBuf is a double-ended byte buffer shared by a chain of two-sided concatenated strings.
-type DequeBuf struct {
+// dequeBuf is a double-ended byte buffer shared by a chain of two-sided concatenated strings.
+type dequeBuf struct {
 	buf   []byte
 	start int
 	end   int
 }
 
 // NewDequeBuf returns a double-ended buffer sized for initialLen bytes centered with slack.
-func NewDequeBuf(initialLen int) *DequeBuf {
+func NewDequeBuf(initialLen int) *dequeBuf {
 	slack := max(initialLen/4, 64)
 	c := min(max(64, initialLen+slack), MaxStringLength)
 	start := (c - initialLen) / 2
-	return &DequeBuf{
+	return &dequeBuf{
 		buf:   make([]byte, c),
 		start: start,
 		end:   start,
 	}
 }
 
-func (d *DequeBuf) String() wtf8.String {
+func (d *dequeBuf) stringValue() wtf8.String {
 	if d.end == d.start {
 		return ""
 	}
 	return wtf8.String(unsafe.String(&d.buf[d.start], d.end-d.start))
 }
 
-func (d *DequeBuf) grow(pre, suf int) {
+func (d *dequeBuf) grow(pre, suf int) {
 	live := d.end - d.start
 	total := pre + live + suf
 	newCap := max(len(d.buf)+len(d.buf)/2, total+total/2, 64)
@@ -800,7 +818,7 @@ func (d *DequeBuf) grow(pre, suf int) {
 	d.end = d.start + live
 }
 
-func (d *DequeBuf) Prepend(s wtf8.String) {
+func (d *dequeBuf) Prepend(s wtf8.String) {
 	if len(s) == 0 {
 		return
 	}
@@ -811,7 +829,7 @@ func (d *DequeBuf) Prepend(s wtf8.String) {
 	copy(d.buf[d.start:], s)
 }
 
-func (d *DequeBuf) Append(s wtf8.String) {
+func (d *dequeBuf) Append(s wtf8.String) {
 	if len(s) == 0 {
 		return
 	}
@@ -822,7 +840,7 @@ func (d *DequeBuf) Append(s wtf8.String) {
 	d.end += len(s)
 }
 
-func (d *DequeBuf) Wrap(pre, suf wtf8.String) {
+func (d *dequeBuf) Wrap(pre, suf wtf8.String) {
 	if len(pre) > d.start || d.end+len(suf) > len(d.buf) {
 		d.grow(len(pre), len(suf))
 	}
@@ -837,11 +855,11 @@ func (d *DequeBuf) Wrap(pre, suf wtf8.String) {
 }
 
 // DequeBuilder returns the double-ended builder whose current contents are the string o, or nil.
-func DequeBuilder(o *Object) *DequeBuf {
+func DequeBuilder(o *Object) *dequeBuf {
 	if o.ext == nil {
 		return nil
 	}
-	d, ok := o.ExtState().(*DequeBuf)
+	d, ok := o.ExtState().(*dequeBuf)
 	if !ok || d == nil || d.end-d.start != len(o.RawString()) {
 		return nil
 	}
@@ -849,10 +867,10 @@ func DequeBuilder(o *Object) *DequeBuf {
 }
 
 // NewDequeString returns a string backed by d.
-func (r *RealmPart) NewDequeString(d *DequeBuf, ascii bool) Value {
-	flags := uint8(ObjASCIIKnown)
+func (r *RealmPart) NewDequeString(d *dequeBuf, ascii bool) Value {
+	flags := uint8(objASCIIKnown)
 	if ascii {
-		flags |= ObjASCII
+		flags |= objASCII
 	}
 	if cap(d.buf) < minDetachParentBytes {
 		flags |= objOwnedText
@@ -861,8 +879,8 @@ func (r *RealmPart) NewDequeString(d *DequeBuf, ascii bool) Value {
 		kind:  KindString,
 		flags: flags,
 		shape: r.shapes.str,
-		text:  d.String(),
+		text:  d.stringValue(),
 	}
 	p.tail.ext = d
-	return Value{o: p.Init()}
+	return Value{o: p.init()}
 }

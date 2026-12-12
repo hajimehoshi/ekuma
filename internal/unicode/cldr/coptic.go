@@ -10,9 +10,9 @@ import _ "embed"
 //go:embed copticdata.deflate
 var copticDataBlocks string
 
-// CopticData maps locales to the names and patterns of the coptic calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [Absent].
+// CopticData maps locales to the names and patterns of the coptic calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [absent].
 var CopticData = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "adyafagqakamarasasaastazbasbebembezbgbgcbhoblobmbnbobrbrxbsbs-Cyrlcaccpcebcggchrckbcopcscvcydada" +
 			"vdedjedoidsbduadyoebueeelenen-001en-AEen-AUen-CAen-DKen-FIen-HKen-IDeoeses-419es-ARes-PAeteuewof" +
 			"affff-Adlmfifilfofrfr-CAfr-CHfurfygagaagdglgswguguzhahehihrhsbhuhyiaidigisitjajmcjvkakabkamkbdkd" +
@@ -39,7 +39,7 @@ var CopticData = Map{
 			628, 631, 633, 635, 638, 641, 643, 645, 648, 651, 659, 661, 671, 681, 688, 690,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1eEn1\x1fAnno Martyrum\x1eSGyMMMMEddd\x1f\x00\x1eSGyMMMMddd\x1f\x00\x1eSMMMMEddd\x1f\x00\x1eSyMMMEddd\x1f\x00\x1eSyMMMMEd\x1f\x00\x1eSyMMMMEddd\x1f\x00\x1eSy" +
 			"MMMMd\x1f\x00\x1eSyMMMMddd\x1f\x00\x1eSyMMMddd\x1f\x00\x1eSyy\x1f\x00\x1eSyyMMM\x1f\x00\x1eSyyMMMd\x1f\x00\x1eEa0\x1f\x00\x1eEa1\x1fAM\x1eEn0\x1f\x00\x1eEn1\x1fAM\x1eEr0\x1f\x00\x1eEr1\x1fAM\x1eM" +
 			"fa1\x1fTout\x1eMfa10\x1fPaona\x1eMfa11\x1fEpep\x1eMfa12\x1fMesra\x1eMfa13\x1fNasie\x1eMfa2\x1fBaba\x1eMfa3\x1fHator\x1eMfa4\x1fKiahk\x1eMfa5\x1fTob" +

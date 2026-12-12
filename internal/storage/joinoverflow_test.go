@@ -35,7 +35,7 @@ func TestJoinWouldOverflowFromLowSurrogate(t *testing.T) {
 
 		var rb storage.ReversedBuilder
 		rb.WriteReversed(content)
-		rev := r.NewBufferedString(wtf8.String(rb.String()), storage.ObjReversed, &rb)
+		rev := r.NewHeadString(&rb, false)
 		arr := r.NewArray([]storage.Value{rev})
 
 		// A leading low surrogate can merge with a preceding high surrogate, saving 2 bytes.

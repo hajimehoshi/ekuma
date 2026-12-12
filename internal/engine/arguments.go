@@ -81,8 +81,8 @@ func (cx *ExecutionContext) defineMappedArgument(o *storage.Object, i uint32, u 
 		panic("engine: mapped argument missing from shape")
 	}
 	o.StoreMapped(p, u.Get())
-	readOnly := d.HasFalse(storage.HasWritable, storage.FlagWritable)
-	if d.IsData() && !d.HasField(storage.HasValue) && readOnly {
+	readOnly := d.HasWritable() && !d.Writable()
+	if d.IsData() && !d.HasValue() && readOnly {
 		d.SetValue(u.Get())
 	}
 	m.params[i] = nil
@@ -94,7 +94,7 @@ func (cx *ExecutionContext) defineMappedArgument(o *storage.Object, i uint32, u 
 	if d.IsAccessor() {
 		return true
 	}
-	if d.HasField(storage.HasValue) {
+	if d.HasValue() {
 		u.Set(d.Value())
 	}
 	if !readOnly {

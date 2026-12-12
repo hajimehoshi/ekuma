@@ -7,7 +7,7 @@ package cldr
 
 // LikelySubtags maps a language tag to its likely subtags.
 var LikelySubtags = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "aaaaaaabaacaadaaeaafaagaahaaiaakaalaanaaoaapaaqaasaataauaawaaxaazababaabbabcabdabeabfabgabhabiab" +
 			"jablabmabnaboabpabqabq-Latnabq-TRabrabsabtabuabvabwabxabyabzacaacbacdaceacfachaciackaclacmacnacp" +
 			"acqacracsactacuacvacwacxacyaczadaadbaddadeadfadgadhadiadjadladnadoadqadradtaduadwadxadyadzaeaeaa" +
@@ -775,7 +775,7 @@ var LikelySubtags = Map{
 			26055, 26058, 26061, 26064, 26067, 26070, 26073, 26076, 26079, 26082, 26085, 26088,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "aa-Latn-ETaaa-Latn-NGaab-Latn-NGaac-Latn-PGaad-Latn-PGaae-Latn-ITaaf-Mlym-INaag-Latn-PGaah-Latn-" +
 			"PGaai-Latn-PGaak-Latn-PGaal-Latn-CMaan-Latn-BRaao-Arab-DZaap-Latn-BRaaq-Latn-USaas-Latn-TZaat-Gr" +
 			"ek-GRaau-Latn-PGaaw-Latn-PGaax-Latn-IDaaz-Latn-IDab-Cyrl-GEaba-Latn-CIabb-Latn-CMabc-Latn-PHabd-" +

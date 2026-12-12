@@ -7,7 +7,7 @@ package cldr
 
 // DayPeriodRules maps languages to the rules of their day periods, separated by ";": "name hour" for a period at an hour, and "name from before" for a period of hours.
 var DayPeriodRules = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "afamarazbgblobnbscaccpchrcscydadeeeeleneses-COeteufafifilfrglgswguhehihi-Latnhrhuhyidisitjakakgp" +
 			"kkkmknkokokkok-Latnkylijloltlvmkmlmnmrmsmynbnenlnnnopaplptroruscnsiskslsqsrsvswtatethtrukunduruz" +
 			"viyrlyuezhzu",
@@ -20,7 +20,7 @@ var DayPeriodRules = Map{
 			185, 188, 190, 192, 194, 197, 200, 202, 204,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "afternoon1 12 18;evening1 18 24;midnight 0;morning1 5 12;night1 0 5afternoon1 12 18;evening1 18 " +
 			"24;midnight 0;morning1 6 12;night1 0 6;noon 12afternoon1 12 13;afternoon2 13 18;evening1 18 24;m" +
 			"orning1 3 6;morning2 6 12;night1 0 1;night2 1 3afternoon1 12 17;evening1 17 19;midnight 0;mornin" +

@@ -20,7 +20,7 @@ func SetDateTimeZoneNameHook(present bool) {
 
 func DateNowKernel(q Context, this storage.Value) (storage.Value, bool) {
 	// A host clock can reenter JavaScript and observe the native call frame.
-	ms, ok := q.SystemUTCEpochMilliseconds()
+	ms, ok := q.systemUTCEpochMilliseconds()
 	return storage.Number(ms), ok
 }
 
@@ -28,7 +28,7 @@ func DateParseKernel(q Context, this, text storage.Value) (storage.Value, bool) 
 	if !text.IsString() || text.StringByteLength() > 256 {
 		return storage.Undefined, false
 	}
-	tz, ok := q.DefaultTimeZone()
+	tz, ok := q.defaultTimeZone()
 	if !ok {
 		s := text.String()
 		// A parenthesized suffix can require the host's time zone name.
@@ -50,7 +50,7 @@ func DateToISOStringKernel(q Context, this storage.Value) (storage.Value, bool) 
 		return storage.Undefined, false
 	}
 	var buf [32]byte
-	return q.NewASCIIStringBytes(datetime.AppendISOString(buf[:0], t)), true
+	return q.newASCIIStringBytes(datetime.AppendISOString(buf[:0], t)), true
 }
 
 func DateToUTCStringKernel(q Context, this storage.Value) (storage.Value, bool) {
@@ -59,10 +59,10 @@ func DateToUTCStringKernel(q Context, this storage.Value) (storage.Value, bool) 
 		return storage.Undefined, false
 	}
 	if math.IsNaN(t) {
-		return q.NewString("Invalid Date"), true
+		return q.newString("Invalid Date"), true
 	}
 	var buf [40]byte
-	return q.NewASCIIStringBytes(datetime.AppendUTCString(buf[:0], t)), true
+	return q.newASCIIStringBytes(datetime.AppendUTCString(buf[:0], t)), true
 }
 
 func DateToStringKernel(q Context, this storage.Value) (storage.Value, bool) {
@@ -71,9 +71,9 @@ func DateToStringKernel(q Context, this storage.Value) (storage.Value, bool) {
 		return storage.Undefined, false
 	}
 	if math.IsNaN(t) {
-		return q.NewString("Invalid Date"), true
+		return q.newString("Invalid Date"), true
 	}
-	tz, ok := q.DefaultTimeZone()
+	tz, ok := q.defaultTimeZone()
 	if !ok || hasDateTimeZoneNameHook {
 		return storage.Undefined, false
 	}
@@ -81,7 +81,7 @@ func DateToStringKernel(q Context, this storage.Value) (storage.Value, bool) {
 	var buf [64]byte
 	b := datetime.AppendString(buf[:0], t, offset, name)
 	if wtf8.IsASCII(wtf8.String(b)) {
-		return q.NewASCIIStringBytes(b), true
+		return q.newASCIIStringBytes(b), true
 	}
-	return q.NewString(wtf8.FromValidUTF8(string(b))), true
+	return q.newString(wtf8.FromValidUTF8(string(b))), true
 }

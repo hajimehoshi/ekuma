@@ -7,7 +7,7 @@ package cldr
 
 // FirstDays maps regions to the first days of their weeks.
 var FirstDays = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "001ADAEAFAGAIALAMANARASATAUAXAZBABDBEBGBHBMBNBRBSBTBWBYBZCACHCLCMCNCOCRCYCZDEDJDKDMDODZECEEEGESE" +
 			"TFIFJFOFRGBGEGFGPGRGTGUHKHNHRHUIDIEILINIQIRISITJMJOJPKEKGKHKRKWKZLALBLILKLTLULVLYMCMDMEMHMKMMMNM" +
 			"OMQMTMVMXMYMZNINLNONPNZOMPAPEPHPKPLPRPTPYQARERORSRUSASDSESGSISKSMSVSYTHTJTMTRTTTWUAUMUSUYUZVAVEV" +
@@ -25,7 +25,7 @@ var FirstDays = Map{
 			291, 293, 295, 297, 299, 301,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "monmonmonsatsunmonmonmonmonmonsunmonmonmonmonmonsunmonmonsatmonmonsunsunsunsunmonsunsunmonmonmon" +
 			"monsunmonmonmonmonsatmonsunsunsatmonmonsatmonsunmonmonmonmonmonmonmonmonmonsunsunsunsunmonmonsun" +
 			"monsunsunsatsatsunmonsunsatsunsunmonsunsunsatmonsunmonmonmonmonmonmonsatmonmonmonsunmonsunmonsun" +
@@ -48,7 +48,7 @@ var FirstDays = Map{
 
 // MinDays maps regions to the minimum number of days in the first week of the year.
 var MinDays = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "001ADANATAXBEBGCHCZDEDKEEESFIFJFOFRGBGFGGGIGPGRGUHUIEIMISITJELILTLUMCMQNLNOPLPTRERUSESJSKSMUMUSV" +
 			"AVI",
 		ends: []uint32{
@@ -58,7 +58,7 @@ var MinDays = Map{
 			99,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "1444444444444444444444414444444444444444444441141",
 		ends: []uint32{
 			1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
@@ -71,14 +71,14 @@ var MinDays = Map{
 
 // WeekendStarts maps regions to the first days of their weekends.
 var WeekendStarts = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "001AFBHDZEGILINIQIRJOKWLYOMQASASDSYUGYE",
 		ends: []uint32{
 			3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31, 33,
 			35, 37, 39,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "satthufrifrifrifrisunfrifrifrifrifrifrifrifrifrifrisunfri",
 		ends: []uint32{
 			3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45, 48,
@@ -89,14 +89,14 @@ var WeekendStarts = Map{
 
 // WeekendEnds maps regions to the last days of their weekends.
 var WeekendEnds = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "001AFBHDZEGILIQIRJOKWLYOMQASASDSYYE",
 		ends: []uint32{
 			3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31, 33,
 			35,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "sunfrisatsatsatsatsatfrisatsatsatsatsatsatsatsatsat",
 		ends: []uint32{
 			3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45, 48,

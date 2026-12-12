@@ -22,8 +22,8 @@ var directRegionReads = map[string]string{
 	"intl/locale.replaceCompoundAlias":      "matches language-region compound alias",
 	"intl/locale.replaceAliases":            "looks up territory aliases on region subtag",
 	"intl/locale.replacementRegion":         "selects likely region replacement for territory alias",
-	"intl/locale.RegionOfSubdivision":       "returns canonicalized region from subdivision subtag",
-	"intl/locale.Tag.RegionPreference":      "implements RegionPreference",
+	"intl/locale.regionOfSubdivision":       "returns canonicalized region from subdivision subtag",
+	"intl/locale.Tag.regionPreference":      "implements RegionPreference",
 	"intl/locale.TimeZonesOf":               "ECMA-402 TimeZonesOfLocale checks explicit region subtag",
 	"intl/locale.AddLikelySubtags":          "expands likely subtags",
 	"intl/locale.lookupLikelySubtags":       "fills missing region subtag from likely subtags",
@@ -43,7 +43,7 @@ var directRegionReads = map[string]string{
 // TestIntlBoundary enforces structural invariants across internal/intl/* and
 // internal/builtin/intl:
 //   - locale.Parse / localetag.Parse results never discard their boolean ok value.
-//   - cldr.Absent is never referenced outside internal/unicode/cldr (use three-state Field / RecordFields).
+//   - cldr.absent is never referenced outside internal/unicode/cldr (use three-state Field / RecordFields).
 //   - No raw "-u-" tag string surgery or ad-hoc "Zzzz"/"ZZ" placeholder checks in Intl packages.
 //   - LDML date-pattern quote scanning/escaping is confined to internal/intl/date/pattern.go.
 //   - Direct LanguageID.Region reads are explicitly audited so regional preferences go through EffectiveRegion.
@@ -72,7 +72,7 @@ func TestIntlBoundary(t *testing.T) {
 				}
 			}
 		case modulePath + "/internal/unicode/cldr":
-			cldrAbsent = p.pkg.Scope().Lookup("Absent")
+			cldrAbsent = p.pkg.Scope().Lookup("absent")
 		}
 	}
 	if localeParse == nil || localetagParse == nil || cldrAbsent == nil || regionField == nil {
@@ -119,7 +119,7 @@ func TestIntlBoundary(t *testing.T) {
 						}
 					case *ast.Ident:
 						if !isCLDR && used(p.info.Uses[node]) == cldrAbsent {
-							t.Errorf("%v: %s references cldr.Absent directly; use cldr.Field / cldr.RecordFields", p.fset.Position(node.Pos()), owner)
+							t.Errorf("%v: %s references cldr.absent directly; use cldr.Field / cldr.RecordFields", p.fset.Position(node.Pos()), owner)
 						}
 					case *ast.SelectorExpr:
 						if isIntl && p.info.Uses[node.Sel] == regionField {

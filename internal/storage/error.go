@@ -29,7 +29,7 @@ func (sp *Space) ErrorOf(v Value) *Error {
 	if v.IsObject() {
 		if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyStack)); ok && s.IsString() {
 			msg = wtf8.ToValidUTF8Poll(s.String(), nil)
-		} else if s, ok := ErrorStack(v); ok {
+		} else if s, ok := errorStack(v); ok {
 			msg = wtf8.ToValidUTF8Poll(s, nil)
 		} else if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyMessage)); ok && s.IsString() {
 			msg = wtf8.ToValidUTF8Poll(s.String(), nil)
@@ -70,9 +70,7 @@ func NewErrorData(name, msg wtf8.String) *ErrorData {
 	}
 }
 
-func (d *ErrorData) SetName(name wtf8.String)   { d.name = name }
 func (d *ErrorData) SetGoErr(err error)         { d.goErr = err }
-func (d *ErrorData) Calls() []StackCall         { return d.calls }
 func (d *ErrorData) SetCalls(calls []StackCall) { d.calls = calls }
 
 // IsError reports whether v is an object with an [[ErrorData]] internal slot.
@@ -80,9 +78,9 @@ func IsError(v Value) bool {
 	return v.IsObject() && v.o.class == ClassError
 }
 
-// ErrorStack returns the stack trace that agent.RecordStack recorded for the error object v.
+// errorStack returns the stack trace that agent.RecordStack recorded for the error object v.
 // It reports false when v has no [[ErrorData]] internal slot or no recorded stack trace.
-func ErrorStack(v Value) (wtf8.String, bool) {
+func errorStack(v Value) (wtf8.String, bool) {
 	if !IsError(v) {
 		return "", false
 	}

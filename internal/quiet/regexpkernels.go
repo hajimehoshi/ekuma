@@ -39,7 +39,7 @@ func RegExpExecKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 		}
 		from = int(index)
 	}
-	text := q.Realm.CachedStr(s)
+	text := q.realm.CachedStr(s)
 	if literal, matched, ok := r.RegExpLiteral(); ok && len(literal) <= maxRegExpKernelBytes {
 		start, end := findLiteral(text, literal, s.IsASCII(), from, flags)
 		if start < 0 {
@@ -51,15 +51,15 @@ func RegExpExecKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 		if stateful {
 			q.SetRegExpLastIndex(r, storage.Number(float64(end)))
 		}
-		q.RecordRegExpMatch2(r, s, start, end)
-		if q.Discard {
+		q.recordRegExpMatch2(r, s, start, end)
+		if q.discard {
 			return storage.Undefined, true
 		}
-		return storage.ObjectValue(q.Realm.NewLiteralMatchResult(matched, storage.Number(float64(start)), s)), true
+		return storage.ObjectValue(q.realm.NewLiteralMatchResult(matched, storage.Number(float64(start)), s)), true
 	}
-	m := q.Realm.RegExpMatcher()
+	m := q.realm.RegExpMatcher()
 	m.SetASCII(text, s.IsASCII())
-	caps := re.Match(m, text, from, q.Realm)
+	caps := re.Match(m, text, from, q.realm)
 	if caps == nil {
 		if stateful {
 			q.SetRegExpLastIndex(r, storage.Number(0))
@@ -71,18 +71,18 @@ func RegExpExecKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 	}
 	n := re.GroupCount()
 	if n == 0 {
-		q.RecordRegExpMatch2(r, s, caps[0], caps[1])
-		if q.Discard {
+		q.recordRegExpMatch2(r, s, caps[0], caps[1])
+		if q.discard {
 			return storage.Undefined, true
 		}
-		return storage.ObjectValue(q.Realm.NewLiteralMatchResult(q.LastMatchCapture(s, caps, 0), storage.Number(float64(caps[0])), s)), true
+		return storage.ObjectValue(q.realm.NewLiteralMatchResult(q.LastMatchCapture(s, caps, 0), storage.Number(float64(caps[0])), s)), true
 	}
 	q.RecordRegExpMatch(r, s, caps)
-	if q.Discard {
+	if q.discard {
 		return storage.Undefined, true
 	}
 	index := storage.Number(float64(caps[0]))
-	a, elems := q.Realm.NewMatchResultStorage(n+1, index, s)
+	a, elems := q.realm.NewMatchResultStorage(n+1, index, s)
 	for i := 0; i <= n; i++ {
 		elems[i] = q.LastMatchCapture(s, caps, i)
 	}
@@ -113,7 +113,7 @@ func RegExpTestKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 		}
 		from = int(index)
 	}
-	text := q.Realm.CachedStr(s)
+	text := q.realm.CachedStr(s)
 	if literal, _, ok := r.RegExpLiteral(); ok && len(literal) <= maxRegExpKernelBytes {
 		start, end := findLiteral(text, literal, s.IsASCII(), from, flags)
 		if start < 0 {
@@ -125,12 +125,12 @@ func RegExpTestKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 		if stateful {
 			q.SetRegExpLastIndex(r, storage.Number(float64(end)))
 		}
-		q.RecordRegExpMatch2(r, s, start, end)
+		q.recordRegExpMatch2(r, s, start, end)
 		return storage.True, true
 	}
-	m := q.Realm.RegExpMatcher()
+	m := q.realm.RegExpMatcher()
 	m.SetASCII(text, s.IsASCII())
-	caps := re.Match(m, text, from, q.Realm)
+	caps := re.Match(m, text, from, q.realm)
 	if caps == nil {
 		if stateful {
 			q.SetRegExpLastIndex(r, storage.Number(0))
@@ -195,24 +195,24 @@ func StringReplaceKernel(q Context, this, pattern, replacement storage.Value) (s
 		this.StringByteLength() > maxRegExpKernelBytes || replacement.StringByteLength() > maxRegExpKernelBytes {
 		return storage.Undefined, false
 	}
-	rep := q.Realm.CachedStr(replacement)
+	rep := q.realm.CachedStr(replacement)
 	hasDollar := strings.IndexByte(string(rep), '$') >= 0
 	ascii := this.IsASCII() && replacement.IsASCII()
 	if hasDollar && !ascii {
 		return storage.Undefined, false
 	}
-	text := q.Realm.CachedStr(this)
+	text := q.realm.CachedStr(this)
 	// Follow ECMA-262 #3009: primitive patterns do not consult @@replace, so String.prototype
 	// and Object.prototype do not need to be checked here.
 	if pattern.IsString() {
 		if pattern.StringByteLength() > maxRegExpKernelBytes || !isWellFormedBounded(pattern) || !ascii && !wellFormedReplace(this, replacement) {
 			return storage.Undefined, false
 		}
-		literal := q.Realm.CachedStr(pattern)
+		literal := q.realm.CachedStr(pattern)
 		if !hasDollar && !shortReplacement(len(text), len(literal), len(rep), 1) {
 			return storage.Undefined, false
 		}
-		if q.Discard && !hasDollar {
+		if q.discard && !hasDollar {
 			return storage.Undefined, true
 		}
 		start := strings.Index(string(text), string(literal))
@@ -302,13 +302,13 @@ func shortReplacement(subject, match, replacement, maxMatches int) bool {
 
 func replacedString(q Context, b []byte, ascii bool) storage.Value {
 	if ascii {
-		return q.NewASCIIStringBytes(b)
+		return q.newASCIIStringBytes(b)
 	}
-	return q.NewStringBytes(b)
+	return q.newStringBytes(b)
 }
 
 func replacedBuilder(q Context, b *strings.Builder, ascii bool) storage.Value {
-	return q.NewStringBuilder(b, ascii)
+	return q.newStringBuilder(b, ascii)
 }
 
 func replaceOnce(q Context, text wtf8.String, start, end int, rep wtf8.String, ascii bool) storage.Value {
@@ -345,7 +345,7 @@ func recordLiteralMatch(q Context, r *storage.Object, s storage.Value, text wtf8
 		start = wtf8.Len(text[:byteStart])
 		end = start + wtf8.Len(text[byteStart:byteEnd])
 	}
-	q.RecordRegExpMatch2(r, s, start, end)
+	q.recordRegExpMatch2(r, s, start, end)
 }
 
 func replaceLiteralRegExp(q Context, r *storage.Object, s storage.Value, text, literal, rep wtf8.String, ascii, global, sticky bool) storage.Value {
@@ -359,12 +359,12 @@ func replaceLiteralRegExp(q Context, r *storage.Object, s storage.Value, text, l
 	firstStart, firstEnd := gap, gap+len(literal)
 	if !global {
 		recordLiteralMatch(q, r, s, text, firstStart, firstEnd)
-		if q.Discard {
+		if q.discard {
 			return storage.Undefined
 		}
 		return replaceOnce(q, text, firstStart, firstEnd, rep, ascii)
 	}
-	if q.Discard {
+	if q.discard {
 		lastStart, next := firstStart, firstEnd
 		for {
 			gap = literalByteIndex(text[next:], literal, sticky)
@@ -407,7 +407,7 @@ func replaceLiteralRegExp(q Context, r *storage.Object, s storage.Value, text, l
 
 func recordRegExpMatch(q Context, r *storage.Object, s storage.Value, groupCount int, caps []int, start, end int) {
 	if groupCount == 0 {
-		q.RecordRegExpMatch2(r, s, start, end)
+		q.recordRegExpMatch2(r, s, start, end)
 		return
 	}
 	q.RecordRegExpMatch(r, s, caps)
@@ -417,9 +417,9 @@ func replaceRegExp(q Context, r *storage.Object, re *regexp.Regexp, s storage.Va
 	if global {
 		q.SetRegExpLastIndex(r, storage.Number(0))
 	}
-	m := q.Realm.RegExpMatcher()
+	m := q.realm.RegExpMatcher()
 	m.SetASCII(text, true)
-	caps := re.Match(m, text, 0, q.Realm)
+	caps := re.Match(m, text, 0, q.realm)
 	if caps == nil {
 		return s
 	}
@@ -427,7 +427,7 @@ func replaceRegExp(q Context, r *storage.Object, re *regexp.Regexp, s storage.Va
 	groupCount := re.GroupCount()
 	if !global {
 		recordRegExpMatch(q, r, s, groupCount, caps, firstStart, firstEnd)
-		if q.Discard {
+		if q.discard {
 			return storage.Undefined
 		}
 		return replaceOnce(q, text, firstStart, firstEnd, rep, true)
@@ -439,9 +439,9 @@ func replaceRegExp(q Context, r *storage.Object, re *regexp.Regexp, s storage.Va
 		pos++
 	}
 	q.SetRegExpLastIndex(r, storage.Number(float64(pos)))
-	if q.Discard {
+	if q.discard {
 		for pos <= len(text) {
-			caps = re.Match(m, text, pos, q.Realm)
+			caps = re.Match(m, text, pos, q.realm)
 			if caps == nil {
 				break
 			}
@@ -456,7 +456,7 @@ func replaceRegExp(q Context, r *storage.Object, re *regexp.Regexp, s storage.Va
 		return storage.Undefined
 	}
 	if pos <= len(text) {
-		caps = re.Match(m, text, pos, q.Realm)
+		caps = re.Match(m, text, pos, q.realm)
 	} else {
 		caps = nil
 	}
@@ -482,7 +482,7 @@ func replaceRegExp(q Context, r *storage.Object, re *regexp.Regexp, s storage.Va
 		if pos > len(text) {
 			break
 		}
-		caps = re.Match(m, text, pos, q.Realm)
+		caps = re.Match(m, text, pos, q.realm)
 		if caps == nil {
 			break
 		}
@@ -650,7 +650,7 @@ func substLenASCII(text wtf8.String, start, end int, caps []int, groupCount int,
 }
 
 func replaceOnceSubst(q Context, text wtf8.String, start, end int, caps []int, groupCount int, rep wtf8.String) (storage.Value, bool) {
-	if q.Discard {
+	if q.discard {
 		remain := maxRegExpKernelBytes - start - (len(text) - end)
 		if remain < 0 {
 			return storage.Undefined, false
@@ -684,10 +684,10 @@ func replaceLiteralRegExpSubst(q Context, r *storage.Object, s storage.Value, te
 		if !ok {
 			return storage.Undefined, false
 		}
-		q.RecordRegExpMatch2(r, s, firstStart, firstEnd)
+		q.recordRegExpMatch2(r, s, firstStart, firstEnd)
 		return v, true
 	}
-	if q.Discard {
+	if q.discard {
 		remain := maxRegExpKernelBytes - firstStart
 		if remain < 0 {
 			return storage.Undefined, false
@@ -718,7 +718,7 @@ func replaceLiteralRegExpSubst(q Context, r *storage.Object, s storage.Value, te
 			return storage.Undefined, false
 		}
 		q.SetRegExpLastIndex(r, storage.Number(0))
-		q.RecordRegExpMatch2(r, s, lastStart, next)
+		q.recordRegExpMatch2(r, s, lastStart, next)
 		return storage.Undefined, true
 	}
 	var b strings.Builder
@@ -745,7 +745,7 @@ func replaceLiteralRegExpSubst(q Context, r *storage.Object, s storage.Value, te
 		return storage.Undefined, false
 	}
 	q.SetRegExpLastIndex(r, storage.Number(0))
-	q.RecordRegExpMatch2(r, s, lastStart, next)
+	q.recordRegExpMatch2(r, s, lastStart, next)
 	return replacedBuilder(q, &b, true), true
 }
 
@@ -753,9 +753,9 @@ func replaceRegExpSubst(q Context, r *storage.Object, re *regexp.Regexp, s stora
 	if global {
 		q.SetRegExpLastIndex(r, storage.Number(0))
 	}
-	m := q.Realm.RegExpMatcher()
+	m := q.realm.RegExpMatcher()
 	m.SetASCII(text, true)
-	caps := re.Match(m, text, 0, q.Realm)
+	caps := re.Match(m, text, 0, q.realm)
 	if caps == nil {
 		return s, true
 	}
@@ -769,7 +769,7 @@ func replaceRegExpSubst(q Context, r *storage.Object, re *regexp.Regexp, s stora
 		recordRegExpMatch(q, r, s, groupCount, caps, firstStart, firstEnd)
 		return v, true
 	}
-	if q.Discard {
+	if q.discard {
 		remain := maxRegExpKernelBytes - firstStart
 		if remain < 0 {
 			return storage.Undefined, false
@@ -790,7 +790,7 @@ func replaceRegExpSubst(q Context, r *storage.Object, re *regexp.Regexp, s stora
 			if pos > len(text) {
 				break
 			}
-			caps = re.Match(m, text, pos, q.Realm)
+			caps = re.Match(m, text, pos, q.realm)
 			if caps == nil {
 				break
 			}
@@ -828,7 +828,7 @@ func replaceRegExpSubst(q Context, r *storage.Object, re *regexp.Regexp, s stora
 		if pos > len(text) {
 			break
 		}
-		caps = re.Match(m, text, pos, q.Realm)
+		caps = re.Match(m, text, pos, q.realm)
 		if caps == nil {
 			break
 		}
@@ -886,7 +886,7 @@ func Capture(q Context, s storage.Value, caps []int, i int) storage.Value {
 	if a == 0 && b == s.StringLength() {
 		return s
 	}
-	return q.Substring(s, a, b)
+	return q.substring(s, a, b)
 }
 
 // StringSplitKernel is the 1-argument fast path for String.prototype.split with an unmodified RegExp.
@@ -925,22 +925,22 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 		return storage.Undefined, false
 	}
 	q.SetRegExpLastIndex(r, storage.Number(0))
-	text := q.Realm.CachedStr(this)
+	text := q.realm.CachedStr(this)
 	ascii := this.IsASCII()
 	unicodeMatching := flags&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
-	m := q.Realm.RegExpMatcher()
+	m := q.realm.RegExpMatcher()
 	m.SetASCII(text, ascii)
 	groupCount := re.GroupCount()
 	var out []storage.Value
 	matched := false
 	for pos := 0; pos <= size; {
-		caps := re.Match(m, text, pos, q.Realm)
+		caps := re.Match(m, text, pos, q.realm)
 		if caps == nil {
 			break
 		}
 		matched = true
 		recordRegExpMatch(q, r, this, groupCount, caps, caps[0], caps[1])
-		if !q.Discard {
+		if !q.discard {
 			out = append(out, q.LastMatchCapture(this, caps, 0))
 		}
 		pos = caps[1]
@@ -950,13 +950,13 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 		q.SetRegExpLastIndex(r, storage.Number(float64(pos)))
 	}
 	q.SetRegExpLastIndex(r, storage.Number(0))
-	if q.Discard {
+	if q.discard {
 		return storage.Undefined, true
 	}
 	if !matched {
 		return storage.Null, true
 	}
-	return storage.ObjectValue(q.NewArray(out)), true
+	return storage.ObjectValue(q.newArray(out)), true
 }
 
 // SplitUnmodified returns the array of at most lim strings that splitting s by the matches of re
@@ -968,23 +968,23 @@ func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage
 	size := s.StringLength()
 	if size == 0 {
 		// The splitter is sticky and its lastIndex is 0, so it can only match at 0.
-		if caps := qx.FindRegExp(re, s, 0); caps != nil {
+		if caps := qx.findRegExp(re, s, 0); caps != nil {
 			qx.UpdateLegacyRegExpStaticProperties(s, caps)
-			if qx.Discard {
+			if qx.discard {
 				return storage.Undefined, true
 			}
-			return storage.ObjectValue(qx.NewArray(nil)), true
+			return storage.ObjectValue(qx.newArray(nil)), true
 		}
-		if qx.Discard {
+		if qx.discard {
 			return storage.Undefined, true
 		}
-		return storage.ObjectValue(qx.NewArray([]storage.Value{s})), true
+		return storage.ObjectValue(qx.newArray([]storage.Value{s})), true
 	}
-	if qx.Discard {
+	if qx.discard {
 		var count uint32
 		p, q := 0, 0
 		for q < size {
-			caps := qx.FindRegExpBeforeEnd(re, s, q)
+			caps := qx.findRegExpBeforeEnd(re, s, q)
 			if caps == nil || caps[0] >= size {
 				break
 			}
@@ -1013,7 +1013,7 @@ func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage
 	var out []storage.Value
 	p, q := 0, 0
 	for q < size {
-		caps := qx.FindRegExpBeforeEnd(re, s, q)
+		caps := qx.findRegExpBeforeEnd(re, s, q)
 		if caps == nil || caps[0] >= size {
 			break
 		}
@@ -1025,11 +1025,11 @@ func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage
 			continue
 		}
 		var ok bool
-		if out, ok = storage.AppendValue(out, qx.Substring(s, p, q)); !ok {
+		if out, ok = storage.AppendValue(out, qx.substring(s, p, q)); !ok {
 			return storage.Undefined, false
 		}
 		if uint32(len(out)) == lim {
-			return storage.ObjectValue(qx.NewArray(out)), true
+			return storage.ObjectValue(qx.newArray(out)), true
 		}
 		p = end
 		for i := 1; i < len(caps)/2; i++ {
@@ -1037,14 +1037,14 @@ func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage
 				return storage.Undefined, false
 			}
 			if uint32(len(out)) == lim {
-				return storage.ObjectValue(qx.NewArray(out)), true
+				return storage.ObjectValue(qx.newArray(out)), true
 			}
 		}
 		q = p
 	}
 	var ok bool
-	if out, ok = storage.AppendValue(out, qx.Substring(s, p, size)); !ok {
+	if out, ok = storage.AppendValue(out, qx.substring(s, p, size)); !ok {
 		return storage.Undefined, false
 	}
-	return storage.ObjectValue(qx.NewArray(out)), true
+	return storage.ObjectValue(qx.newArray(out)), true
 }

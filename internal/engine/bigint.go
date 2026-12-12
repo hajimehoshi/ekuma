@@ -17,8 +17,8 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// MaxBigIntBits is the largest number of bits of the magnitude of a BigInt.
-const MaxBigIntBits = numconv.MaxBigIntBits
+// maxBigIntBits is the largest number of bits of the magnitude of a BigInt.
+const maxBigIntBits = numconv.MaxBigIntBits
 
 // CheckBigIntBits throws a RangeError when a BigInt result of n bits exceeds the limit.
 func (cx *ExecutionContext) CheckBigIntBits(n int64) {
@@ -60,10 +60,10 @@ func (cx *ExecutionContext) NewBigIntUint64(u uint64) storage.Value {
 	return storage.NewBigInt(new(big.Int).SetUint64(u))
 }
 
-// HostBigIntValue copies x into a BigInt value, panicking when its magnitude exceeds MaxBigIntBits.
+// HostBigIntValue copies x into a BigInt value, panicking when its magnitude exceeds maxBigIntBits.
 func HostBigIntValue(x *big.Int) storage.Value {
-	if x.BitLen() > MaxBigIntBits {
-		panic(fmt.Sprintf("ekuma: ValueOf: BigInt of %d bits, more than %d", x.BitLen(), MaxBigIntBits))
+	if x.BitLen() > maxBigIntBits {
+		panic(fmt.Sprintf("ekuma: ValueOf: BigInt of %d bits, more than %d", x.BitLen(), maxBigIntBits))
 	}
 	if x.IsInt64() {
 		return storage.BigIntFromInt64(x.Int64())
@@ -72,7 +72,7 @@ func HostBigIntValue(x *big.Int) storage.Value {
 }
 
 // HostBigInt copies x into a BigInt value. When throwOnOverflow is true, a value exceeding
-// MaxBigIntResultBits throws a RangeError. Otherwise, a value exceeding MaxBigIntBits panics.
+// MaxBigIntResultBits throws a RangeError. Otherwise, a value exceeding maxBigIntBits panics.
 func (cx *ExecutionContext) HostBigInt(x *big.Int, throwOnOverflow bool) storage.Value {
 	if !throwOnOverflow {
 		return HostBigIntValue(x)

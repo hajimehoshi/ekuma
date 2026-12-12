@@ -7,7 +7,7 @@ package cldr
 
 // ParentLocales maps locales to their parents where the parent is not the truncated locale.
 var ParentLocales = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "az-Arabaz-Cyrlbal-Latnblt-Latnbm-Nkoobs-Cyrlbyn-Latncu-Glagdje-Arabdyo-Araben-150en-AGen-AIen-AT" +
 			"en-AUen-BBen-BEen-BMen-BSen-BWen-BZen-CCen-CHen-CKen-CMen-CXen-CYen-CZen-DEen-DGen-DKen-DMen-Dsr" +
 			"ten-EEen-ERen-ESen-FIen-FJen-FKen-FMen-FRen-GBen-GDen-GEen-GGen-GHen-GIen-GMen-GSen-GYen-HKen-HU" +
@@ -36,7 +36,7 @@ var ParentLocales = Map{
 			1067, 1074, 1081, 1089, 1096, 1106,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "undundundundundundundundundunden-001en-001en-001en-150en-001en-001en-150en-001en-001en-001en-001" +
 			"en-001en-150en-001en-001en-001en-001en-150en-150en-001en-150en-001unden-150en-001en-150en-150en-" +
 			"001en-001en-001en-150en-001en-001en-150en-001en-001en-001en-001en-001en-001en-001en-150en-001en-" +
@@ -68,13 +68,13 @@ var ParentLocales = Map{
 
 // CollationParentLocales maps locales to their parents for collation, where the parent differs from that of ParentLocales.
 var CollationParentLocales = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "yueyue-CNyue-Hansyue-Hans-CNyue-Hant",
 		ends: []uint32{
 			3, 9, 17, 28, 36,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "zh-Hantzh-Hanszh-Hanszh-Hanszh-Hant",
 		ends: []uint32{
 			7, 14, 21, 28, 35,

@@ -26,16 +26,16 @@ type stringTable struct {
 type sharedStringTable struct {
 	empty   Value
 	ascii   [128]Value
-	common  [CommonKeyCount]*Object
-	typeofs [TypeofCount]Value
+	common  [commonKeyCount]*Object
+	typeofs [typeofCount]Value
 }
 
 // sharedStringObjects are the objects of the strings of a sharedStringTable.
 type sharedStringObjects struct {
 	empty  textObject
 	ascii  [128]textObject
-	common [CommonKeyCount]textObject
-	typeof [TypeofCount]textObject
+	common [commonKeyCount]textObject
+	typeof [typeofCount]textObject
 }
 
 // sharedStringShape is the shape of the strings of sharedStrings. It belongs to no agent and no
@@ -45,8 +45,8 @@ var sharedStringShape = newSharedStringShape()
 
 func newSharedStringShape() *Shape {
 	s := &Shape{
-		family:    PrimitiveStringRoot,
-		small:     []ShapeEntry{},
+		family:    primitiveStringRoot,
+		small:     []shapeEntry{},
 		plainData: true,
 	}
 	s.root = s
@@ -63,7 +63,7 @@ func newSharedStringTable() sharedStringTable {
 	newString := func(o *textObject, s wtf8.String) *Object {
 		*o = textObject{
 			kind:       KindString,
-			flags:      ObjInterned | ObjASCIIKnown | ObjASCII,
+			flags:      objInterned | objASCIIKnown | objASCII,
 			shape:      sharedStringShape,
 			text:       s,
 			objectTail: &zeroTail,
@@ -104,7 +104,7 @@ func (r *RealmPart) LocalString(v Value) Value {
 	}
 	return ObjectValue(newText(&textObject{
 		kind:       KindString,
-		flags:      ObjASCIIKnown | ObjASCII,
+		flags:      objASCIIKnown | objASCII,
 		shape:      r.shapes.str,
 		text:       v.o.RawString(),
 		objectTail: &zeroTail,
@@ -121,18 +121,18 @@ const asciiChars wtf8.String = "" +
 	"\x60\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a\x6b\x6c\x6d\x6e\x6f" +
 	"\x70\x71\x72\x73\x74\x75\x76\x77\x78\x79\x7a\x7b\x7c\x7d\x7e\x7f"
 
-var commonKeyNames = [CommonKeyCount]wtf8.String{
+var commonKeyNames = [commonKeyCount]wtf8.String{
 	KeyLength: "length", KeyPrototype: "prototype", KeyConstructor: "constructor", KeyName: "name",
 	KeyMessage: "message", KeyStack: "stack", KeyCause: "cause", KeyErrors: "errors",
 	KeyError: "error", KeySuppressed: "suppressed",
 	KeyToString: "toString", KeyValueOf: "valueOf", KeyToJSON: "toJSON",
-	KeyCall: "call", KeyApply: "apply", KeyBind: "bind",
+	keyCall: "call", KeyApply: "apply", keyBind: "bind",
 	KeyGet: "get", KeySet: "set", KeyValue: "value", KeyWritable: "writable",
 	KeyEnumerable: "enumerable", KeyConfigurable: "configurable",
 	KeyNext: "next", KeyDone: "done", KeyReturn: "return", KeyThrow: "throw", KeyThen: "then",
-	KeyCallee: "callee", KeyCaller: "caller", KeyArguments: "arguments",
-	KeyIndex: "index", KeyInput: "input", KeyGroups: "groups", KeyLastIndex: "lastIndex",
-	KeyRaw: "raw", KeySource: "source", KeyFlags: "flags", KeyDefault: "default",
+	KeyCallee: "callee", keyCaller: "caller", keyArguments: "arguments",
+	KeyIndex: "index", keyInput: "input", KeyGroups: "groups", KeyLastIndex: "lastIndex",
+	KeyRaw: "raw", KeySource: "source", KeyFlags: "flags", keyDefault: "default",
 	KeyGetPrototypeOf: "getPrototypeOf", KeySetPrototypeOf: "setPrototypeOf",
 	KeyIsExtensible: "isExtensible", KeyPreventExtensions: "preventExtensions",
 	KeyGetOwnPropertyDescriptor: "getOwnPropertyDescriptor", KeyDefineProperty: "defineProperty",
@@ -146,18 +146,18 @@ var commonKeyNames = [CommonKeyCount]wtf8.String{
 	KeyExec: "exec",
 }
 
-var typeofNames = [TypeofCount]wtf8.String{
-	TypeofUndefined: "undefined",
-	TypeofNumber:    "number",
-	TypeofBoolean:   "boolean",
-	TypeofString:    "string",
-	TypeofSymbol:    "symbol",
-	TypeofBigInt:    "bigint",
-	TypeofFunction:  "function",
-	TypeofObject:    "object",
+var typeofNames = [typeofCount]wtf8.String{
+	typeofUndefined: "undefined",
+	typeofNumber:    "number",
+	typeofBoolean:   "boolean",
+	typeofString:    "string",
+	typeofSymbol:    "symbol",
+	typeofBigInt:    "bigint",
+	typeofFunction:  "function",
+	typeofObject:    "object",
 }
 
-var wellKnownSymbolNames = [WellKnownSymbolCount]wtf8.String{
+var wellKnownSymbolNames = [wellKnownSymbolCount]wtf8.String{
 	SymbolIterator: "Symbol.iterator", SymbolAsyncIterator: "Symbol.asyncIterator",
 	SymbolHasInstance: "Symbol.hasInstance", SymbolToPrimitive: "Symbol.toPrimitive",
 	SymbolToStringTag: "Symbol.toStringTag", SymbolSpecies: "Symbol.species",
@@ -179,7 +179,7 @@ type fixedStringRef struct {
 }
 
 var fixedStringMap = func() map[wtf8.String]fixedStringRef {
-	m := make(map[wtf8.String]fixedStringRef, int(CommonKeyCount)+int(TypeofCount))
+	m := make(map[wtf8.String]fixedStringRef, int(commonKeyCount)+int(typeofCount))
 	for i, name := range commonKeyNames {
 		m[name] = fixedStringRef{kind: fixedCommonKey, idx: uint8(i)}
 	}
@@ -196,7 +196,7 @@ var fixedStringMap = func() map[wtf8.String]fixedStringRef {
 func (sp *Space) InitWellKnownSymbols() {
 	// A well-known symbol can be a weak collection key, which writes to it, so each agent has
 	// its own.
-	wellKnown := new([WellKnownSymbolCount]textTailObject)
+	wellKnown := new([wellKnownSymbolCount]textTailObject)
 	symShape := sp.symbolShape
 	for i, name := range wellKnownSymbolNames {
 		t := &wellKnown[i]
@@ -206,17 +206,17 @@ func (sp *Space) InitWellKnownSymbols() {
 			text:  name,
 			tail:  objectTail{ext: true},
 		}
-		sp.keys.wellKnown[i] = t.Init()
+		sp.keys.wellKnown[i] = t.init()
 	}
 }
 
-// StartKeeping starts keeping newly interned strings alive with the agent, which EndKeeping ends.
-func (t *stringTable) StartKeeping() {
+// startKeeping starts keeping newly interned strings alive with the agent, which endKeeping ends.
+func (t *stringTable) startKeeping() {
 	t.keepNew = true
 }
 
-// EndKeeping ends what StartKeeping started. The strings interned in between stay alive.
-func (t *stringTable) EndKeeping() {
+// endKeeping ends what startKeeping started. The strings interned in between stay alive.
+func (t *stringTable) endKeeping() {
 	t.keepNew = false
 }
 
@@ -238,7 +238,7 @@ func (t *stringTable) lookup(s wtf8.String) *Object {
 // add creates the property key of the string s, which must not be interned, with the shape
 // stringShape.
 func (t *stringTable) add(s wtf8.String, stringShape *Shape) *Object {
-	flags := ObjInterned
+	flags := objInterned
 	if len(s) > shortstrings.MaxBytes {
 		s = wtf8.Clone(s)
 		if len(s) < minDetachParentBytes {

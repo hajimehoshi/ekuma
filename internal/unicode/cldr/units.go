@@ -12,7 +12,7 @@ var unitDataBlocks string
 
 // UnitData maps locales to the patterns of the units of ECMA-402 and of numeric durations, as records in the form of [Field]. A record that a locale shares with its parent is left out.
 var UnitData = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "afakamarar-SAasastazbabal-Latnbebe-taraskbgblobnbrbrxbsbs-Cyrlcaccpcecebchrcopcscvcydadede-CHdsb" +
 			"dzeeelenen-001en-AUen-BSen-BZen-CAen-INen-KYen-PWeoeses-419es-ARes-CLes-COes-DOes-GTes-MXes-PRes" +
 			"-PYes-USeteufaff-Adlmfifilfofrfr-CAfr-HTfurfygagdglgswguhahawhehihi-Latnhrhsbhuhyiaidigisitjajgo" +
@@ -36,7 +36,7 @@ var UnitData = Map{
 			603, 613, 620, 630, 632,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1el/\x1f{0} per {1}\x1elacre.o\x1f{0} acre\x1elacre.x\x1f{0} acres\x1elbit.o\x1f{0} bit\x1elbit.x\x1f{0} bits\x1elbyte.o\x1f{0} by" +
 			"te\x1elbyte.x\x1f{0} bytes\x1elcelsius.o\x1f{0} degree Celsius\x1elcelsius.x\x1f{0} degrees Celsius\x1elcentimeter.o\x1f" +
 			"{0} centimeter\x1elcentimeter.p\x1f{0} per centimeter\x1elcentimeter.x\x1f{0} centimeters\x1elday.o\x1f{0} day\x1elda" +

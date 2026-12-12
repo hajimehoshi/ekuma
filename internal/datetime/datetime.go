@@ -3,7 +3,7 @@
 
 // Package datetime implements the date and time operations of ECMAScript.
 // Time values count milliseconds since 1970-01-01T00:00:00Z.
-// Day numbers count calendar days from the same epoch, starting at zero.
+// day numbers count calendar days from the same epoch, starting at zero.
 package datetime
 
 import (
@@ -16,8 +16,8 @@ const (
 	msPerMinute = 60 * msPerSecond
 	msPerHour   = 60 * msPerMinute
 
-	// MsPerDay is the number of milliseconds in a day.
-	MsPerDay = 24 * msPerHour
+	// msPerDay is the number of milliseconds in a day.
+	msPerDay = 24 * msPerHour
 
 	// maxTime is the largest absolute value of a time value.
 	maxTime = 8.64e15
@@ -42,14 +42,14 @@ func modulo(x, y float64) float64 {
 	return r + 0 // Turn -0 into +0.
 }
 
-// Day returns the day number containing the time value t, with 1970-01-01 as day zero.
-func Day(t float64) float64 {
-	return math.Floor(t / MsPerDay)
+// dayNumber returns the day number containing the time value t, with 1970-01-01 as day zero.
+func dayNumber(t float64) float64 {
+	return math.Floor(t / msPerDay)
 }
 
-// TimeWithinDay returns the milliseconds since midnight for the time value t.
-func TimeWithinDay(t float64) float64 {
-	return modulo(t, MsPerDay)
+// timeWithinDay returns the milliseconds since midnight for the time value t.
+func timeWithinDay(t float64) float64 {
+	return modulo(t, msPerDay)
 }
 
 // clockFields returns the time of day for a finite time value.
@@ -62,15 +62,15 @@ func clockFields(t float64) (hour, minute, second int, millisecond float64) {
 }
 
 func millisecondsSinceMidnight(t int64) int64 {
-	ms := t % MsPerDay
+	ms := t % msPerDay
 	if ms < 0 {
-		ms += MsPerDay
+		ms += msPerDay
 	}
 	return ms
 }
 
-// DaysInYear returns the number of days (365 or 366) in the Gregorian calendar year y.
-func DaysInYear(y float64) float64 {
+// daysInYear returns the number of days (365 or 366) in the Gregorian calendar year y.
+func daysInYear(y float64) float64 {
 	if -maxExactInt <= y && y <= maxExactInt && y == math.Trunc(y) {
 		year := int64(y)
 		if year%4 == 0 && (year%100 != 0 || year%400 == 0) {
@@ -84,31 +84,26 @@ func DaysInYear(y float64) float64 {
 	return 365
 }
 
-// DayFromYear returns the day number of January 1 of year y.
-func DayFromYear(y float64) float64 {
+// dayFromYear returns the day number of January 1 of year y.
+func dayFromYear(y float64) float64 {
 	return 365*(y-1970) + math.Floor((y-1969)/4) - math.Floor((y-1901)/100) + math.Floor((y-1601)/400)
 }
 
-// TimeFromYear returns the time value at midnight on January 1 of year y.
-func TimeFromYear(y float64) float64 {
-	return MsPerDay * DayFromYear(y)
+// timeFromYear returns the time value at midnight on January 1 of year y.
+func timeFromYear(y float64) float64 {
+	return msPerDay * dayFromYear(y)
 }
 
 // YearFromTime returns the calendar year containing the finite time value t.
 func YearFromTime(t float64) float64 {
-	y := math.Floor(t/(MsPerDay*365.2425)) + 1970
-	for TimeFromYear(y) > t {
+	y := math.Floor(t/(msPerDay*365.2425)) + 1970
+	for timeFromYear(y) > t {
 		y--
 	}
-	for TimeFromYear(y+1) <= t {
+	for timeFromYear(y+1) <= t {
 		y++
 	}
 	return y
-}
-
-// InLeapYear reports whether the finite time value t falls in a leap year.
-func InLeapYear(t float64) bool {
-	return DaysInYear(YearFromTime(t)) == 366
 }
 
 // cumulativeDays is the number of days before each month in a year that is not a leap year.
@@ -123,16 +118,11 @@ func daysBeforeMonth(m int, leap bool) float64 {
 	return d
 }
 
-// DayWithinYear returns the zero-based day of the year for the finite time value t.
-func DayWithinYear(t float64) float64 {
-	return Day(t) - DayFromYear(YearFromTime(t))
-}
-
 // monthFromTime returns the year, month (0 to 11), day within the year, and leap status of t.
 func monthFromTime(t float64) (year float64, month int, day float64, leap bool) {
 	year = YearFromTime(t)
-	day = Day(t) - DayFromYear(year)
-	leap = DaysInYear(year) == 366
+	day = dayNumber(t) - dayFromYear(year)
+	leap = daysInYear(year) == 366
 	for month < 11 && day >= daysBeforeMonth(month+1, leap) {
 		month++
 	}
@@ -160,7 +150,7 @@ func DateFromTime(t float64) float64 {
 
 // WeekDay returns the weekday of the time value t, from 0 (Sunday) to 6 (Saturday).
 func WeekDay(t float64) float64 {
-	d := Day(t) + 4
+	d := dayNumber(t) + 4
 	if -maxExactInt <= d && d <= maxExactInt {
 		w := int64(d) % 7
 		if w < 0 {
@@ -246,7 +236,7 @@ func MakeDay(year, month, date float64) float64 {
 	if math.Abs(ym) > maxYear {
 		return math.NaN()
 	}
-	day := DayFromYear(ym) + daysBeforeMonth(mn, DaysInYear(ym) == 366)
+	day := dayFromYear(ym) + daysBeforeMonth(mn, daysInYear(ym) == 366)
 	return day + dt - 1
 }
 
@@ -286,7 +276,7 @@ func MakeDate(day, time float64) float64 {
 	if !isFinite(day) || !isFinite(time) {
 		return math.NaN()
 	}
-	tv := float64(day*MsPerDay) + time
+	tv := float64(day*msPerDay) + time
 	if !isFinite(tv) {
 		return math.NaN()
 	}

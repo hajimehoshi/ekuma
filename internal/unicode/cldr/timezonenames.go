@@ -12,7 +12,7 @@ var timeZoneNamesBlocks string
 
 // TimeZoneNames maps locales to the names of time zones and their formats, as records in the form of [Field]. "h" is the hour format, "g" the GMT format, "r", "r+" and "r-" the generic, daylight and standard region formats, and "f" the fallback format. "z<zone>|<name>" is a name of a zone and "m<metazone>|<name>" a name of a metazone, where <name> is "e" for the exemplar city, or "l" or "s" for long or short followed by "g", "s" or "d" for generic, standard or daylight. A record that a locale shares with its parent is left out.
 var TimeZoneNames = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "adyafakamarasastazbabal-Latnbebgbgcbhoblobnbobrbrxbsbs-Cyrlbuacaccpcecebchrckbcopcscswcvcydadede" +
 			"-CHdoidsbdzeeelenen-001en-150en-AEen-AUen-BWen-CAen-CMen-ERen-GBen-GHen-GMen-GUen-GYen-HKen-IDen" +
 			"-IEen-INen-JPen-KEen-LRen-LSen-MGen-MHen-MOen-MPen-MUen-MWen-MYen-NAen-NGen-NZen-RWen-SDen-SGen-" +
@@ -46,7 +46,7 @@ var TimeZoneNames = Map{
 			1019, 1021,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1emAcre|ld\x1fAcre Summer Time\x1emAcre|lg\x1fAcre Time\x1emAcre|ls\x1fAcre Standard Time\x1emAfghanistan|ls\x1fAfghan" +
 			"istan Time\x1emAfrica_Central|ls\x1fCentral Africa Time\x1emAfrica_Eastern|ls\x1fEast Africa Time\x1emAfrica_So" +
 			"uthern|ls\x1fSouth Africa Standard Time\x1emAfrica_Western|ls\x1fWest Africa Time\x1emAlaska|ld\x1fAlaska Dayli" +

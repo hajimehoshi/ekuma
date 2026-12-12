@@ -37,11 +37,11 @@ func NewProxyObject(s *Shape, state *ProxyState, fn *Function) *Object {
 	return (&PropertyObject{
 		kind:  KindObject,
 		class: ClassProxy,
-		flags: ObjExotic,
+		flags: objExotic,
 		shape: s,
 		fn:    fn,
 		ext:   state,
-	}).Init()
+	}).init()
 }
 
 func (s *ProxyState) IsGlobal() bool {

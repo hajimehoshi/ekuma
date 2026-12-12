@@ -54,6 +54,7 @@ var fastPathCalls = map[string]bool{
 	"uint16":                 true,
 	"uint32":                 true,
 	"uint64":                 true,
+	"storage.SamePayload":    true,
 	"storage.Number":         true,
 	"storage.Bool":           true,
 	"storage.RawObjectValue": true,
@@ -88,11 +89,22 @@ var fastPathCalls = map[string]bool{
 
 // fastPathMethods are the methods that the fast paths may call on a value of any name.
 var fastPathMethods = map[string]bool{
-	"Entry":        true,
-	"IsNullish":    true,
-	"FirstCleared": true,
-	"IsHTMLDDA":    true,
-	"top":          true,
+	"Entry":                      true,
+	"IsInterned":                 true,
+	"IsKnownASCII":               true,
+	"IsReversed":                 true,
+	"IsExclusiveASCII":           true,
+	"IsKnownForwardASCII":        true,
+	"IsProto":                    true,
+	"IsSparse":                   true,
+	"AllowsDirectElementChanges": true,
+	"HasWritableNums":            true,
+	"IsExclusive":                true,
+	"Overflow":                   true,
+	"IsNullish":                  true,
+	"FirstCleared":               true,
+	"IsHTMLDDA":                  true,
+	"top":                        true,
 
 	// Value accessors and updaters.
 	"Number":            true,
@@ -107,7 +119,6 @@ var fastPathMethods = map[string]bool{
 	"ShortStringBits":   true,
 	"PackedShortString": true,
 	"RawObject":         true,
-	"RawBits":           true,
 
 	// FuncProto accessors.
 	"Consts":           true,
@@ -142,7 +153,7 @@ var fastPathMethods = map[string]bool{
 	// Inline cache accessors.
 	"First":  true,
 	"Second": true,
-	"Poly":   true,
+
 	"Holder": true,
 	"Epoch":  true,
 	"Next":   true,
@@ -159,13 +170,13 @@ var fastPathMethods = map[string]bool{
 	"ArrayIterFastNoReturn": true,
 
 	// The property storage of an object.
-	"Kind":   true,
-	"Class":  true,
-	"Pinned": true,
-	"Fn":     true,
-	"Ext":    true,
+	"Kind":  true,
+	"Class": true,
 
-	// Function, NativeInfo, and Upvalue accessors.
+	"Fn":  true,
+	"Ext": true,
+
+	// Function, nativeInfo, and Upvalue accessors.
 	"Code":     true,
 	"Upvals":   true,
 	"Info":     true,
@@ -177,17 +188,17 @@ var fastPathMethods = map[string]bool{
 	"Index":    true,
 
 	// TypedArray and ArrayBuffer accessors.
-	"IsLengthTracking":   true,
-	"ByteOffset":         true,
-	"FixedLength":        true,
-	"ElementType":        true,
-	"ArrayBuffer":        true,
-	"Bytes":              true,
-	"IsNumberStore":      true,
-	"Size":               true,
-	"Shape":              true,
-	"Proto":              true,
-	"Flags":              true,
+	"IsLengthTracking": true,
+	"ByteOffset":       true,
+	"FixedLength":      true,
+	"ElementType":      true,
+	"ArrayBuffer":      true,
+	"Bytes":            true,
+	"IsNumberStore":    true,
+	"Size":             true,
+	"Shape":            true,
+	"Proto":            true,
+
 	"Length":             true,
 	"HasProperties":      true,
 	"IsPlainFieldTarget": true,

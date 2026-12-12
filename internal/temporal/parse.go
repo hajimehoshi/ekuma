@@ -9,11 +9,11 @@ import (
 	"strings"
 )
 
-// Goal is a goal symbol of the grammar of ISO 8601 / RFC 9557 strings.
-type Goal int
+// goal is a goal symbol of the grammar of ISO 8601 / RFC 9557 strings.
+type goal int
 
 const (
-	GoalZonedDateTime Goal = iota // TemporalDateTimeString[+Zoned]
+	GoalZonedDateTime goal = iota // TemporalDateTimeString[+Zoned]
 	GoalDateTime                  // TemporalDateTimeString[~Zoned]
 	GoalInstant                   // TemporalInstantString
 	GoalTime                      // TemporalTimeString
@@ -23,10 +23,10 @@ const (
 
 // AnyGoal lists all the goals but the duration, in the order that the specification tries
 // them when it parses time zones and calendars.
-var AnyGoal = []Goal{GoalZonedDateTime, GoalDateTime, GoalInstant, GoalTime, GoalMonthDay, GoalYearMonth}
+var AnyGoal = []goal{GoalZonedDateTime, GoalDateTime, GoalInstant, GoalTime, GoalMonthDay, GoalYearMonth}
 
-// ParseResult is an ISO Date-Time Parse Record.
-type ParseResult struct {
+// parseResult is an ISO Date-Time Parse Record.
+type parseResult struct {
 	// Year is the year, unless YearAbsent is true.
 	Year       int
 	YearAbsent bool
@@ -205,7 +205,7 @@ func (p *scanner) date() (y, m, d int, ok bool) {
 		p.i = save
 		return 0, 0, 0, false
 	}
-	if !isValidMonthDay(m, d) || (m == 2 && d == 29 && !IsLeapYear(y)) {
+	if !isValidMonthDay(m, d) || (m == 2 && d == 29 && !isLeapYear(y)) {
 		p.i = save
 		return 0, 0, 0, false
 	}
@@ -330,7 +330,7 @@ func (p *scanner) utcOffset(subMinute bool) (string, bool) {
 }
 
 // dateTimeUTCOffset reads DateTimeUTCOffset[Z] into r.
-func (p *scanner) dateTimeUTCOffset(z bool, r *ParseResult) bool {
+func (p *scanner) dateTimeUTCOffset(z bool, r *parseResult) bool {
 	if z && (p.accept('Z') || p.accept('z')) {
 		r.Z = true
 		return true
@@ -381,7 +381,7 @@ func (p *scanner) timeZoneIdentifier() bool {
 
 // annotations reads TimeZoneAnnotation (when allowed) and Annotations into r. It reports an
 // error for a critical unknown annotation or for an invalid calendar annotation.
-func (p *scanner) annotations(r *ParseResult, timeZone bool) (bool, error) {
+func (p *scanner) annotations(r *parseResult, timeZone bool) (bool, error) {
 	if timeZone && p.peek() == '[' && !p.annotationHasKey() {
 		save := p.i
 		p.i++
@@ -470,12 +470,12 @@ func (p *scanner) annotationHasKey() bool {
 
 // parseAnnotatedDateTime reads AnnotatedDateTime[Zoned, TimeRequired], or TemporalInstantString
 // when instant is true. poll is as for [ParseISODateTime].
-func parseAnnotatedDateTime(s string, zoned, timeRequired, instant bool, poll func()) (ParseResult, bool, error) {
+func parseAnnotatedDateTime(s string, zoned, timeRequired, instant bool, poll func()) (parseResult, bool, error) {
 	p := scanner{
 		s:    s,
 		poll: poll,
 	}
-	var r ParseResult
+	var r parseResult
 	y, m, d, ok := p.date()
 	if !ok {
 		return r, false, nil
@@ -507,12 +507,12 @@ func parseAnnotatedDateTime(s string, zoned, timeRequired, instant bool, poll fu
 }
 
 // parseAnnotatedTime reads AnnotatedTime. poll is as for [ParseISODateTime].
-func parseAnnotatedTime(s string, poll func()) (ParseResult, bool, error) {
+func parseAnnotatedTime(s string, poll func()) (parseResult, bool, error) {
 	p := scanner{
 		s:    s,
 		poll: poll,
 	}
-	var r ParseResult
+	var r parseResult
 	designator := p.accept('T') || p.accept('t')
 	t, ok := p.timeSpec()
 	if !ok {
@@ -594,7 +594,7 @@ func (p *scanner) yearMonthSpec() (int, int, bool) {
 
 // parseGoal parses s as goal. It reports false when s is not of the goal. poll is as for
 // [ParseISODateTime].
-func parseGoal(s string, goal Goal, poll func()) (ParseResult, bool, error) {
+func parseGoal(s string, goal goal, poll func()) (parseResult, bool, error) {
 	switch goal {
 	case GoalZonedDateTime:
 		return parseAnnotatedDateTime(s, true, false, false, poll)
@@ -613,7 +613,7 @@ func parseGoal(s string, goal Goal, poll func()) (ParseResult, bool, error) {
 			poll: poll,
 		}
 		if md, ok := p.monthDaySpec(); ok {
-			var r ParseResult
+			var r parseResult
 			ok, err := p.annotations(&r, true)
 			if err != nil {
 				return r, true, err
@@ -635,7 +635,7 @@ func parseGoal(s string, goal Goal, poll func()) (ParseResult, bool, error) {
 			poll: poll,
 		}
 		if y, m, ok := p.yearMonthSpec(); ok {
-			var r ParseResult
+			var r parseResult
 			ok, err := p.annotations(&r, true)
 			if err != nil {
 				return r, true, err
@@ -651,22 +651,22 @@ func parseGoal(s string, goal Goal, poll func()) (ParseResult, bool, error) {
 		}
 		return parseAnnotatedDateTime(s, false, false, false, poll)
 	}
-	return ParseResult{}, false, nil
+	return parseResult{}, false, nil
 }
 
 // ParseISODateTime implements ParseISODateTime. poll, which may be nil, is called now and then
 // over a long s and may stop the parsing by panicking.
-func ParseISODateTime(s string, poll func(), goals ...Goal) (ParseResult, error) {
+func ParseISODateTime(s string, poll func(), goals ...goal) (parseResult, error) {
 	for _, g := range goals {
 		r, ok, err := parseGoal(s, g, poll)
 		if err != nil {
-			return ParseResult{}, err
+			return parseResult{}, err
 		}
 		if ok {
 			return r, nil
 		}
 	}
-	return ParseResult{}, rangeErrorf("invalid ISO 8601 string: %s", s)
+	return parseResult{}, rangeErrorf("invalid ISO 8601 string: %s", s)
 }
 
 // ParseTimeZoneIdentifier implements ParseTimeZoneIdentifier. poll is as for
@@ -677,7 +677,7 @@ func ParseTimeZoneIdentifier(s string, poll func()) (name string, offsetMinutes 
 	}
 	if off, ok := p.utcOffset(false); ok && p.eof() {
 		ns, _ := ParseDateTimeUTCOffset(off)
-		return "", int(ns / NsPerMinute), true, nil
+		return "", int(ns / nsPerMinute), true, nil
 	}
 	p = scanner{
 		s:    s,
@@ -875,10 +875,10 @@ func ParseTemporalDurationString(s string, poll func()) (Duration, error) {
 	if !any || !p.eof() {
 		return fail()
 	}
-	d.Minutes += float64(excessNs / NsPerMinute)
+	d.Minutes += float64(excessNs / nsPerMinute)
 	d.Seconds += float64(excessNs / NsPerSecond % 60)
 	d.Milliseconds = float64(excessNs / NsPerMillisecond % 1000)
-	d.Microseconds = float64(excessNs / NsPerMicrosecond % 1000)
+	d.Microseconds = float64(excessNs / nsPerMicrosecond % 1000)
 	d.Nanoseconds = float64(excessNs % 1000)
 	if negative {
 		d = d.Negated()

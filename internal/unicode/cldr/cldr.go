@@ -6,7 +6,7 @@
 // Package cldr holds the data of the Unicode Common Locale Data Repository that Intl uses,
 // generated from a CLDR release.
 //
-// Each table is a [Map] or [Strings] named after the CLDR data it comes from. Locale
+// Each table is a [Map] or [stringTable] named after the CLDR data it comes from. Locale
 // identifiers in the tables are BCP 47 language tags with "und" for the root locale.
 //
 // The tables are under the Unicode License v3 in internal/unicode/LICENSE.
@@ -24,8 +24,8 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
-// Strings is a sorted list of strings.
-type Strings struct {
+// stringTable is a sorted list of strings.
+type stringTable struct {
 	data string
 	// ends holds the end offset in data of each string; a string starts where the previous
 	// one ends.
@@ -33,12 +33,12 @@ type Strings struct {
 }
 
 // Len returns the number of strings in s.
-func (s Strings) Len() int {
+func (s stringTable) Len() int {
 	return len(s.ends)
 }
 
 // At returns the string i of s.
-func (s Strings) At(i int) string {
+func (s stringTable) At(i int) string {
 	var start uint32
 	if i > 0 {
 		start = s.ends[i-1]
@@ -46,8 +46,8 @@ func (s Strings) At(i int) string {
 	return s.data[start:s.ends[i]]
 }
 
-// Index returns the index of x in s, or -1 when s does not contain x.
-func (s Strings) Index(x string) int {
+// index returns the index of x in s, or -1 when s does not contain x.
+func (s stringTable) index(x string) int {
 	lo, hi := 0, len(s.ends)
 	for lo < hi {
 		m := int(uint(lo+hi) >> 1)
@@ -64,21 +64,21 @@ func (s Strings) Index(x string) int {
 }
 
 // Contains reports whether s contains x.
-func (s Strings) Contains(x string) bool {
-	return s.Index(x) >= 0
+func (s stringTable) Contains(x string) bool {
+	return s.index(x) >= 0
 }
 
 // Map maps the sorted strings of keys to the strings of values with the same index.
 type Map struct {
-	keys Strings
+	keys stringTable
 	// values holds the values of m, except those that blocks holds, which are empty here.
-	values Strings
+	values stringTable
 	blocks *blocks
 }
 
 // Lookup returns the value of the key k, and reports whether m has the key.
 func (m Map) Lookup(k string) (string, bool) {
-	i := m.keys.Index(k)
+	i := m.keys.index(k)
 	if i < 0 {
 		return "", false
 	}
@@ -177,9 +177,9 @@ func (b *blocks) inflate(j int, dict string) (string, error) {
 	return out.String(), nil
 }
 
-// Absent is the value of a field of a calendar table that the calendar does not have, although
+// absent is the value of a field of a calendar table that the calendar does not have, although
 // the tables that it falls back to have one.
-const Absent = "\x00"
+const absent = "\x00"
 
 // FieldStatus reports the result of looking up a field in a CLDR record.
 type FieldStatus uint8
@@ -187,14 +187,14 @@ type FieldStatus uint8
 const (
 	// FieldMissing means the record does not contain the key; callers should continue inheritance.
 	FieldMissing FieldStatus = iota
-	// FieldBlocked means the record explicitly blocks inheritance of the key (encoded as [Absent]).
+	// FieldBlocked means the record explicitly blocks inheritance of the key (encoded as [absent]).
 	FieldBlocked
 	// FieldPresent means the record contains a concrete value for the key.
 	FieldPresent
 )
 
-// FieldValue is a field entry yielded by [RecordFields].
-type FieldValue struct {
+// fieldValue is a field entry yielded by [RecordFields].
+type fieldValue struct {
 	Value   string
 	Blocked bool
 }
@@ -209,23 +209,23 @@ func Field(record, key string) (string, FieldStatus) {
 	if k := strings.IndexByte(v, '\x1e'); k >= 0 {
 		v = v[:k]
 	}
-	if v == Absent {
+	if v == absent {
 		return "", FieldBlocked
 	}
 	return v, FieldPresent
 }
 
 // RecordFields returns the keys and structured values of the fields of record, separating
-// blocked ([Absent]) fields from present values.
-func RecordFields(record string) iter.Seq2[string, FieldValue] {
-	return func(yield func(string, FieldValue) bool) {
+// blocked ([absent]) fields from present values.
+func RecordFields(record string) iter.Seq2[string, fieldValue] {
+	return func(yield func(string, fieldValue) bool) {
 		for f := range strings.SplitSeq(record, "\x1e") {
 			k, v, ok := strings.Cut(f, "\x1f")
 			if !ok {
 				continue
 			}
-			var fv FieldValue
-			if v == Absent {
+			var fv fieldValue
+			if v == absent {
 				fv.Blocked = true
 			} else {
 				fv.Value = v
@@ -237,9 +237,9 @@ func RecordFields(record string) iter.Seq2[string, FieldValue] {
 	}
 }
 
-// Fields returns the keys and values of the fields of record, which is in the form of
+// fields returns the keys and values of the fields of record, which is in the form of
 // [Field].
-func Fields(record string) iter.Seq2[string, string] {
+func fields(record string) iter.Seq2[string, string] {
 	return func(yield func(string, string) bool) {
 		for f := range strings.SplitSeq(record, "\x1e") {
 			k, v, ok := strings.Cut(f, "\x1f")

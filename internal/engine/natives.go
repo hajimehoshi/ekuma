@@ -42,7 +42,7 @@ func init() {
 	nativeAsyncFromSyncIteratorNext = RegisterNative(asyncFromSyncIteratorNext)
 	nativeAsyncFromSyncIteratorReturn = RegisterNative(asyncFromSyncIteratorReturn)
 	nativeAsyncFromSyncIteratorThrow = RegisterNative(asyncFromSyncIteratorThrow)
-	storage.ProxyInfo.SetNative(RegisterNative(proxyFunction))
+	storage.SetProxyNative(RegisterNative(proxyFunction))
 }
 
 // functionPrototype is the code of %Function.prototype%.

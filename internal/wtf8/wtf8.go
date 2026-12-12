@@ -29,8 +29,8 @@ const (
 	surrogateMax     = 0xDFFF
 	supplementaryMin = 0x10000
 
-	// ReplacementChar stands in for a lone surrogate in well-formed text.
-	ReplacementChar = 0xFFFD
+	// replacementChar stands in for a lone surrogate in well-formed text.
+	replacementChar = 0xFFFD
 )
 
 // IsCanonical reports whether s is canonical WTF-8: valid UTF-8 for scalar values,
@@ -691,11 +691,6 @@ func (b *Buffer) Len() int {
 	return len(b.buf)
 }
 
-// Cap returns the capacity of the buffer's underlying byte slice.
-func (b *Buffer) Cap() int {
-	return cap(b.buf)
-}
-
 // Reset empties the buffer.
 func (b *Buffer) Reset() {
 	b.buf = b.buf[:0]
@@ -777,8 +772,8 @@ func (b *Buffer) WriteStringBytes(s []byte) {
 	b.buf = append(b.buf, s...)
 }
 
-// WriteRepeated appends the JavaScript string s count times.
-func (b *Buffer) WriteRepeated(s String, count int) {
+// writeRepeated appends the JavaScript string s count times.
+func (b *Buffer) writeRepeated(s String, count int) {
 	if count <= 0 {
 		return
 	}
@@ -852,9 +847,9 @@ func (b *LimitedBuffer) Grow(n int) {
 	}
 }
 
-// TryWriteRune appends the code point r to b when the resulting WTF-8 byte length does not
+// tryWriteRune appends the code point r to b when the resulting WTF-8 byte length does not
 // exceed b.Limit.
-func (b *LimitedBuffer) TryWriteRune(r rune) bool {
+func (b *LimitedBuffer) tryWriteRune(r rune) bool {
 	add := runeLen(r)
 	if IsLowSurrogate(r) && endsWithHigh(b.buf) {
 		add = 1
@@ -952,8 +947,8 @@ type Builder struct {
 	hasHigh bool
 }
 
-// Grow reserves room for n more bytes.
-func (b *Builder) Grow(n int) {
+// grow reserves room for n more bytes.
+func (b *Builder) grow(n int) {
 	b.sb.Grow(n)
 }
 
@@ -965,11 +960,6 @@ func (b *Builder) Len() int {
 	return b.sb.Len()
 }
 
-// Cap returns the capacity of the builder's underlying byte slice.
-func (b *Builder) Cap() int {
-	return b.sb.Cap()
-}
-
 func (b *Builder) flushHigh() {
 	if b.hasHigh {
 		var buf [utf8.UTFMax]byte
@@ -978,8 +968,8 @@ func (b *Builder) flushHigh() {
 	}
 }
 
-// WriteRune appends the code point r, which may be a surrogate.
-func (b *Builder) WriteRune(r rune) {
+// writeRune appends the code point r, which may be a surrogate.
+func (b *Builder) writeRune(r rune) {
 	if b.hasHigh && IsLowSurrogate(r) {
 		b.hasHigh = false
 		b.sb.WriteRune(combine(b.high, r))
@@ -1065,7 +1055,7 @@ func (b *LimitedBuilder) Grow(n int) {
 		n = room
 	}
 	if n > 0 {
-		b.Builder.Grow(n)
+		b.Builder.grow(n)
 	}
 }
 
@@ -1085,9 +1075,9 @@ func (b *LimitedBuilder) TryWriteString(s String) bool {
 	return true
 }
 
-// TryWriteRune appends the code point r to b when the resulting WTF-8 byte length does not
+// tryWriteRune appends the code point r to b when the resulting WTF-8 byte length does not
 // exceed b.Limit.
-func (b *LimitedBuilder) TryWriteRune(r rune) bool {
+func (b *LimitedBuilder) tryWriteRune(r rune) bool {
 	add := runeLen(r)
 	if b.hasHigh && IsLowSurrogate(r) {
 		add = 1
@@ -1095,7 +1085,7 @@ func (b *LimitedBuilder) TryWriteRune(r rune) bool {
 	if add > b.Limit-b.Len() {
 		return false
 	}
-	b.WriteRune(r)
+	b.writeRune(r)
 	return true
 }
 

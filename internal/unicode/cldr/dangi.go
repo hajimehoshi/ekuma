@@ -10,15 +10,15 @@ import _ "embed"
 //go:embed dangidata.deflate
 var dangiDataBlocks string
 
-// DangiData maps locales to the names and patterns of the dangi calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [Absent].
+// DangiData maps locales to the names and patterns of the dangi calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [absent].
 var DangiData = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "brbscscven-CHeuff-Adlmkonlsothviyueyue-Hanszh-Hantzh-Hant-HK",
 		ends: []uint32{
 			2, 4, 6, 8, 13, 15, 22, 24, 26, 28, 30, 32, 35, 43, 50, 60,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "",
 		ends: []uint32{
 			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

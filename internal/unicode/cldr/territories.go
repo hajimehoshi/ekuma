@@ -12,7 +12,7 @@ var territoryNamesBlocks string
 
 // TerritoryNames maps locales to the names of regions, as records in the form of [Field] keyed by region codes. A record that a locale shares with its parent is left out.
 var TerritoryNames = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "adyafagqakamarar-LYar-SAasasaastazaz-Cyrlbabal-Latnbasbebembezbgbgcbhoblobmbnbn-INbobo-INbrbrxbs" +
 			"bs-Cyrlbuacaccpcecebcggchrckbcopcscswcvcydadavdede-ATde-CHdjedoidsbduadyodzebueeelel-polytonenen" +
 			"-001en-AUen-CAen-INeoeses-419es-ARes-BOes-CLes-COes-CRes-DOes-ECes-GTes-HNes-MXes-NIes-PAes-PEes" +
@@ -49,7 +49,7 @@ var TerritoryNames = Map{
 			1059, 1069, 1071,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1e001\x1fworld\x1e002\x1fAfrica\x1e003\x1fNorth America\x1e005\x1fSouth America\x1e009\x1fOceania\x1e011\x1fWestern Africa\x1e013\x1fCen" +
 			"tral America\x1e014\x1fEastern Africa\x1e015\x1fNorthern Africa\x1e017\x1fMiddle Africa\x1e018\x1fSouthern Africa\x1e019\x1fAm" +
 			"ericas\x1e021\x1fNorthern America\x1e029\x1fCaribbean\x1e030\x1fEastern Asia\x1e034\x1fSouthern Asia\x1e035\x1fSoutheast Asia\x1e" +

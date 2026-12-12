@@ -223,7 +223,7 @@ func copyWithin(b *ArrayBuffer, dstOffset, srcOffset, n int) {
 // NewSharedArrayBufferObject returns a SharedArrayBuffer with the prototype proto over the data
 // block blk, which may come from another agent.
 func (r *RealmPart) NewSharedArrayBufferObject(proto *Object, blk *SharedDataBlock) *Object {
-	return NewObjectWithState(r.ShapeFor(proto), ClassArrayBuffer, &ArrayBuffer{
+	return NewObjectWithState(r.ShapeFor(proto), classArrayBuffer, &ArrayBuffer{
 		block:      blk,
 		max:        blk.max,
 		state:      bufferShared,
@@ -241,7 +241,7 @@ func (r *RealmPart) NewArrayBufferFromBytes(proto *Object, b []byte, maxByteLeng
 			max:  maxByteLength,
 		},
 	}
-	return w.InitWithState(r.ShapeFor(proto), ClassArrayBuffer, &w.state)
+	return w.InitWithState(r.ShapeFor(proto), classArrayBuffer, &w.state)
 }
 
 // arrayBufferObject is an ArrayBuffer object together with its state, so that creating one is
@@ -254,7 +254,7 @@ type arrayBufferObject struct {
 // ArrayBufferData returns the [[ArrayBufferData]] of v, or nil when v is neither an ArrayBuffer
 // nor a SharedArrayBuffer object.
 func ArrayBufferData(v Value) *ArrayBuffer {
-	if v.IsObject() && v.o.class == ClassArrayBuffer {
+	if v.IsObject() && v.o.class == classArrayBuffer {
 		return v.o.ExtState().(*ArrayBuffer)
 	}
 	return nil

@@ -36,8 +36,8 @@ func (b *Builder) materialize() {
 	b.text.WriteStringBytes(data[:b.n])
 }
 
-// WriteString appends s.
-func (b *Builder) WriteString(s wtf8.String) {
+// writeString appends s.
+func (b *Builder) writeString(s wtf8.String) {
 	if b.long {
 		b.text.WriteString(s)
 		return
@@ -61,7 +61,7 @@ func (b *Builder) WriteRune(r rune) {
 		return
 	}
 	var buf [utf8.UTFMax]byte
-	b.WriteString(wtf8.String(wtf8.AppendRune(buf[:0], r)))
+	b.writeString(wtf8.String(wtf8.AppendRune(buf[:0], r)))
 }
 
 // WriteUnit appends the UTF-16 code unit u.

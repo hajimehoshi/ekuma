@@ -7,7 +7,7 @@ package cldr
 
 // PluralRanges maps languages to the plural categories of ranges, as "start end result", separated by ";".
 var PluralRanges = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "afakamanarasazbebgbnbscacscydadeeleneseteufafifilfrgaglgswguhehihrhuhyiaidioisitjakakkkmknkokyli" +
 			"jloltlvmkmlmnmrmsmynbnenlnoorpapcmplpsptroruscscnsdsiskslsqsrsvswtatetgthtktrugukuruzviyuezhzu",
 		ends: []uint32{
@@ -19,7 +19,7 @@ var PluralRanges = Map{
 			167, 169, 171, 173, 175, 177, 179, 181, 183, 186, 188, 190,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "one other other;other one other;other other otherone one other;one other other;other one one;oth" +
 			"er other otherone one one;one other other;other other otherone other other;other one other;other" +
 			" other otherfew few few;few many many;few other other;many few few;many many many;many other oth" +

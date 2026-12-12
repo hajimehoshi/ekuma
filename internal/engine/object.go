@@ -59,7 +59,7 @@ func (cx *ExecutionContext) newIndexString(i uint32) storage.Value {
 
 // stringKey returns the property key for the string o.
 func (cx *ExecutionContext) stringKey(o *storage.Object) *storage.Object {
-	if o.Flags()&storage.ObjInterned != 0 {
+	if o.IsInterned() {
 		return o
 	}
 	if k, ok := o.CachedKey(); ok {

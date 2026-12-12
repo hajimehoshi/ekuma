@@ -7,7 +7,7 @@ package cldr
 
 // LanguageAliases maps language aliases, which may include other subtags, to their replacements.
 var LanguageAliases = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "aa-saahoaamaarabkadpafragpaisajpajtajuakaalbalsamharaarbargarmart-lojbanasdasmaueavaaveaymayrayx" +
 			"azeazjbakbambaqbazbccbclbelbenbgmbhbhkbicbihbisbjdbjqbkbblgbodbosbrebtbbulburbxkbxrcatccqcel-gau" +
 			"lishceschachechichuchvcjrckacldclscmkcmncnrcorcoscoycqucrecwdcymczedafdandapdekdeudgodhddikdiqdi" +
@@ -62,7 +62,7 @@ var LanguageAliases = Map{
 			1784, 1787, 1790, 1793, 1796, 1799,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "ssyaasaaabdzafapfamiapcaebjrbaksqsqamararanhyjbosnzasktzavaeayaynunazazbabmeunvobalbikbebnbcgbho" +
 			"fblbirbhobidrlbzcebkibabobsbrbebbgmyluybuacarkixtgcschcezhcucvmomcmrsyrsaxchzhsr-MEkwcopijquhcrc" +
 			"rcycsdnjdanjzsqmdedoimwrdinzzadifdvdzeaqdmnkzkfa-AFuthdwunldbtdzetelamqmanen-GB-oxendicteneoiket" +
@@ -116,13 +116,13 @@ var LanguageAliases = Map{
 
 // ScriptAliases maps script aliases to their replacements.
 var ScriptAliases = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "Qaai",
 		ends: []uint32{
 			4,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "Zinh",
 		ends: []uint32{
 			4,
@@ -132,7 +132,7 @@ var ScriptAliases = Map{
 
 // TerritoryAliases maps region aliases to their replacements, separated by spaces.
 var TerritoryAliases = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "004008010012016020024028031032036040044048050051052056060062064068070072074076084086090092096100" +
 			"104108112116120124132136140144148152156158162166170172174175178180184188191192196200203204208212" +
 			"214218222226230231232233234238239242246248249250254258260262266268270275276278280288292296300304" +
@@ -196,7 +196,7 @@ var TerritoryAliases = Map{
 			1851, 1854, 1857, 1860, 1863, 1865, 1868, 1871, 1873, 1876, 1879, 1882, 1885, 1887, 1890, 1893,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "AFALAQDZASADAOAGAZARAUATBSBHBDAMBBBEBM034 143BTBOBABWBVBRBZIOSBVGBNBGMMBIBYKHCMCACVKYCFLKTDCLCNT" +
 			"WCXCCCORU AM AZ BY GE KG KZ MD TJ TM UA UZKMYTCGCDCKCRHRCUCYCZ SKCZBJDKDMDOECSVGQETETEREEFOFKGSF" +
 			"JFIAXFRFRGFPFTFDJGAGEGMPSDEDEDEGHGIKIGRGLGDGPGUGTGNGYHTHMVAHNHKHUISINIDIRIQIEILITCIJMJPKZJOKEKPK" +
@@ -260,13 +260,13 @@ var TerritoryAliases = Map{
 
 // VariantAliases maps variant aliases to their replacements.
 var VariantAliases = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "heplocpolytoni",
 		ends: []uint32{
 			6, 14,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "alalc97polyton",
 		ends: []uint32{
 			7, 14,
@@ -276,7 +276,7 @@ var VariantAliases = Map{
 
 // SubdivisionAliases maps subdivision aliases to their replacements, separated by spaces.
 var SubdivisionAliases = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "cn11cn12cn13cn14cn15cn21cn22cn23cn31cn32cn33cn34cn35cn36cn37cn41cn42cn43cn44cn45cn46cn50cn51cn52" +
 			"cn53cn54cn61cn62cn63cn64cn65cn71cn91cn92cz10acz10bcz10ccz10dcz10ecz10fcz611cz612cz613cz614cz615c" +
 			"z621cz622cz623cz624cz626cz627czjcczjmczkaczkrczliczmoczolczpaczplczprczstczusczvyczzlfi01frafrbf" +
@@ -297,7 +297,7 @@ var SubdivisionAliases = Map{
 			581, 585, 589,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "cnbjcntjcnhecnsxcnmncnlncnjlcnhlcnshcnjscnzjcnahcnfjcnjxcnsdcnhacnhbcnhncngdcngxcnhicncqcnsccngz" +
 			"cnyncnxzcnsncngscnqhcnnxcnxjTWHKMOcz110cz111cz112cz113cz114cz115cz663cz632cz633cz634cz635cz641cz" +
 			"642cz643cz644cz646cz647cz31cz64cz41cz52cz51cz80cz71cz53cz32cz10cz20cz42cz63cz72AXfrgesfrnaqBLfra" +

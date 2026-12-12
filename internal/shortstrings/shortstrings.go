@@ -368,14 +368,14 @@ func Repeat(data uint64, n, count int) (uint64, int, bool) {
 
 var shortPow10 = [8]float64{1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7}
 
-// Pow10 returns 10**k for 0 <= k <= 7.
-func Pow10(k int) float64 {
+// pow10 returns 10**k for 0 <= k <= 7.
+func pow10(k int) float64 {
 	return shortPow10[k&7]
 }
 
-// DecimalDigits validates that the n packed bytes in data are all ASCII decimal digits
+// decimalDigits validates that the n packed bytes in data are all ASCII decimal digits
 // and returns them right-aligned at the top of the word with '0' subtracted.
-func DecimalDigits(data uint64, n int) (uint64, bool) {
+func decimalDigits(data uint64, n int) (uint64, bool) {
 	if n <= 0 || n > MaxBytes {
 		return 0, false
 	}
@@ -388,16 +388,16 @@ func DecimalDigits(data uint64, n int) (uint64, bool) {
 	return v, true
 }
 
-// FoldDecimal folds 8 decimal digit bytes (0..9, most significant in byte 0) into a uint32.
-func FoldDecimal(v uint64) uint32 {
+// foldDecimal folds 8 decimal digit bytes (0..9, most significant in byte 0) into a uint32.
+func foldDecimal(v uint64) uint32 {
 	v = (v*10 + (v >> 8)) & 0x00FF00FF00FF00FF
 	v = (v*100 + (v >> 16)) & 0x0000FFFF0000FFFF
 	return uint32(v)*10000 + uint32(v>>32)
 }
 
-// StripDot removes the first '.' byte from the n-byte packed string data, returning the
+// stripDot removes the first '.' byte from the n-byte packed string data, returning the
 // remaining packed bytes, their length, and the number of fractional digits after the dot.
-func StripDot(data uint64, n int) (digits uint64, dn, frac int) {
+func stripDot(data uint64, n int) (digits uint64, dn, frac int) {
 	x := data ^ 0x2e2e2e2e2e2e2e2e
 	dots := (x - 0x0101010101010101) &^ x & 0x8080808080808080
 	if dots == 0 {
@@ -413,15 +413,15 @@ func StripDot(data uint64, n int) (digits uint64, dn, frac int) {
 // ParseDecimal parses a nonempty sequence of ASCII decimal digits, or returns false.
 // n is the packed string's byte length.
 func ParseDecimal(data uint64, n int) (uint32, bool) {
-	v, ok := DecimalDigits(data, n)
+	v, ok := decimalDigits(data, n)
 	if !ok {
 		return 0, false
 	}
-	return FoldDecimal(v), true
+	return foldDecimal(v), true
 }
 
-// ParseSignedDecimal parses an optional leading '-' followed by ASCII decimal digits.
-func ParseSignedDecimal(data uint64, n int) (int32, bool) {
+// parseSignedDecimal parses an optional leading '-' followed by ASCII decimal digits.
+func parseSignedDecimal(data uint64, n int) (int32, bool) {
 	if n <= 0 || n > MaxBytes {
 		return 0, false
 	}
@@ -441,19 +441,19 @@ func ParseSignedDecimal(data uint64, n int) (int32, bool) {
 	return int32(u), true
 }
 
-// ParseUnsignedFloat parses a packed unsigned decimal literal with an optional '.'.
-func ParseUnsignedFloat(data uint64, n int) (float64, bool) {
+// parseUnsignedFloat parses a packed unsigned decimal literal with an optional '.'.
+func parseUnsignedFloat(data uint64, n int) (float64, bool) {
 	if n <= 0 || n > MaxBytes {
 		return 0, false
 	}
-	digits, dn, frac := StripDot(data, n)
-	v, ok := DecimalDigits(digits, dn)
+	digits, dn, frac := stripDot(data, n)
+	v, ok := decimalDigits(digits, dn)
 	if !ok {
 		return 0, false
 	}
-	f := float64(FoldDecimal(v))
+	f := float64(foldDecimal(v))
 	if frac != 0 {
-		f /= Pow10(frac)
+		f /= pow10(frac)
 	}
 	return f, true
 }
@@ -474,7 +474,7 @@ func ParseShortFloat(data uint64, n int) (float64, bool) {
 		data >>= 8
 		n--
 	}
-	f, ok := ParseUnsignedFloat(data, n)
+	f, ok := parseUnsignedFloat(data, n)
 	if !ok {
 		return 0, false
 	}

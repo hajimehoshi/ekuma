@@ -94,8 +94,6 @@ func (sp *Space) ProtoEpoch() uint32             { return sp.protoEpoch }
 func (sp *Space) ProtoElemsDirty() bool          { return sp.protoElemsDirty }
 func (sp *Space) IndexStrings() []Value          { return sp.indexStrings }
 func (sp *Space) SetIndexStrings(s []Value)      { sp.indexStrings = s }
-func (sp *Space) SymbolShape() *Shape            { return sp.symbolShape }
-func (sp *Space) SetSymbolShape(s *Shape)        { sp.symbolShape = s }
 func (sp *Space) MaxBigIntResultBits() int64     { return sp.maxBigIntResultBits }
 func (sp *Space) SetMaxBigIntResultBits(n int64) { sp.maxBigIntResultBits = n }
 func (sp *Space) HasHostClock() bool             { return sp.hasHostClock }
@@ -115,8 +113,8 @@ func (sp *Space) HostDefined() any {
 	return sp.hostDefinedValue
 }
 
-// HostDefined returns the host-defined value of the agent that owns o, or nil for shared values.
-func (o *Object) HostDefined() any {
+// hostDefined returns the host-defined value of the agent that owns o, or nil for shared values.
+func (o *Object) hostDefined() any {
 	if o.shape == nil || o.shape.space == nil {
 		return nil
 	}
@@ -128,27 +126,27 @@ func (v Value) HostDefined() any {
 	if v.o == nil {
 		return nil
 	}
-	return v.o.HostDefined()
+	return v.o.hostDefined()
 }
 
-// Owns reports whether o belongs to the agent of sp or is shared by all agents.
-func (sp *Space) Owns(o *Object) bool {
+// owns reports whether o belongs to the agent of sp or is shared by all agents.
+func (sp *Space) owns(o *Object) bool {
 	return o.shape == nil || o.shape.space == sp || o.shape.space == nil
 }
 
 // OwnsValue reports whether v belongs to the agent of sp or is shared by all agents.
 func (sp *Space) OwnsValue(v Value) bool {
-	return v.o == nil || sp.Owns(v.o)
+	return v.o == nil || sp.owns(v.o)
 }
 
 // InitMissHolder creates the object that missHolder describes, with the shape s.
 func (sp *Space) InitMissHolder(s *Shape) {
 	w := &tailObjectWith[[1]Value]{}
-	o := w.Init()
+	o := w.init()
 	o.kind = KindObject
 	o.shape = s
-	o.pinned = PinnedSlots
-	o.InitSlots(w.storage[:])
+	o.pinned = pinnedSlots
+	o.initSlots(w.storage[:])
 	sp.missHolder = o
 }
 

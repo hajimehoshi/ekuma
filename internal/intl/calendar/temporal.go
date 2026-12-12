@@ -15,7 +15,7 @@ var Temporal temporal.Calendars = temporalCalendars{}
 type temporalCalendars struct{}
 
 func (temporalCalendars) Canonicalize(id string) (string, bool) {
-	return Canonicalize(id)
+	return canonicalize(id)
 }
 
 func (temporalCalendars) Lookup(id string) temporal.Calendar {
@@ -61,9 +61,9 @@ func yearInRange(y float64) bool {
 	return y >= -maxYear && y <= maxYear
 }
 
-func parseMonthCode(s string) MonthCode {
+func parseMonthCode(s string) monthCode {
 	n, leap, _ := temporal.ParseMonthCode(s)
-	return MonthCode{
+	return monthCode{
 		Number: n,
 		Leap:   leap,
 	}
@@ -89,11 +89,11 @@ func (t temporalCalendar) ISOToDate(d temporal.ISODate) temporal.CalendarDate {
 }
 
 func (t temporalCalendar) HasEras() bool {
-	return t.c.HasEras()
+	return t.c.hasEras()
 }
 
 func (t temporalCalendar) HasMidYearEras() bool {
-	return t.c.HasMidYearEras()
+	return t.c.hasMidYearEras()
 }
 
 // ResolveFields implements NonISOResolveFields.
@@ -102,11 +102,11 @@ func (t temporalCalendar) ResolveFields(f *temporal.CalendarFields, typ temporal
 	needsYear := typ == temporal.FieldsDate || typ == temporal.FieldsYearMonth || !f.HasMonthCode || f.HasMonth
 	needsDay := typ == temporal.FieldsDate || typ == temporal.FieldsMonthDay
 	if needsYear && !f.HasYear {
-		if !c.HasEras() || !f.HasEra || !f.HasEraYear {
+		if !c.hasEras() || !f.HasEra || !f.HasEraYear {
 			return typeError("year or era and eraYear are required")
 		}
 	}
-	if c.HasEras() && f.HasEra != f.HasEraYear {
+	if c.hasEras() && f.HasEra != f.HasEraYear {
 		return typeError("era and eraYear must be given together")
 	}
 	if needsDay && !f.HasDay {
@@ -115,11 +115,11 @@ func (t temporalCalendar) ResolveFields(f *temporal.CalendarFields, typ temporal
 	if !f.HasMonth && !f.HasMonthCode {
 		return typeError("month or monthCode is required")
 	}
-	if c.HasEras() && f.HasEraYear {
+	if c.hasEras() && f.HasEraYear {
 		if !yearInRange(f.EraYear) {
 			return errOutOfRange
 		}
-		y, ok := c.YearOfEra(f.Era, int(f.EraYear))
+		y, ok := c.yearOfEra(f.Era, int(f.EraYear))
 		if !ok {
 			return rangeError("unknown era " + f.Era)
 		}
@@ -131,7 +131,7 @@ func (t temporalCalendar) ResolveFields(f *temporal.CalendarFields, typ temporal
 	f.HasEra, f.HasEraYear = false, false
 	if f.HasMonthCode {
 		mc := parseMonthCode(f.MonthCode)
-		if !c.IsValidMonthCode(mc) {
+		if !c.isValidMonthCode(mc) {
 			return rangeError("month code " + f.MonthCode + " is not in the calendar " + c.id)
 		}
 		if f.HasYear {
@@ -141,9 +141,9 @@ func (t temporalCalendar) ResolveFields(f *temporal.CalendarFields, typ temporal
 			y := int(f.Year)
 			// A leap month code that the year lacks is compared as constrained. The fields keep
 			// it, so that overflow reject still refuses it.
-			m, ok := c.Ordinal(y, mc)
+			m, ok := c.ordinal(y, mc)
 			if !ok {
-				m, _ = c.Ordinal(y, c.ConstrainMonthCode(mc))
+				m, _ = c.ordinal(y, c.constrainMonthCode(mc))
 			}
 			if f.HasMonth && f.Month != float64(m) {
 				return rangeError("month and monthCode differ")
@@ -155,14 +155,14 @@ func (t temporalCalendar) ResolveFields(f *temporal.CalendarFields, typ temporal
 }
 
 // constrainMonthCode implements ConstrainMonthCode and returns the ordinal month.
-func (t temporalCalendar) constrainMonthCode(y int, mc MonthCode, overflow temporal.Overflow) (int, error) {
-	if m, ok := t.c.Ordinal(y, mc); ok {
+func (t temporalCalendar) constrainMonthCode(y int, mc monthCode, overflow temporal.Overflow) (int, error) {
+	if m, ok := t.c.ordinal(y, mc); ok {
 		return m, nil
 	}
 	if overflow == temporal.OverflowReject {
 		return 0, rangeError("the year has no month " + mc.String())
 	}
-	m, _ := t.c.Ordinal(y, t.c.ConstrainMonthCode(mc))
+	m, _ := t.c.ordinal(y, t.c.constrainMonthCode(mc))
 	return m, nil
 }
 
@@ -186,7 +186,7 @@ func (t temporalCalendar) DateToISO(f *temporal.CalendarFields, overflow tempora
 			return temporal.ISODate{}, err
 		}
 	}
-	months := c.MonthsInYear(y)
+	months := c.monthsInYear(y)
 	m := months
 	if f.Month > float64(months) {
 		if overflow == temporal.OverflowReject {
@@ -195,7 +195,7 @@ func (t temporalCalendar) DateToISO(f *temporal.CalendarFields, overflow tempora
 	} else {
 		m = int(f.Month)
 	}
-	days := c.DaysInMonth(y, m)
+	days := c.daysInMonth(y, m)
 	d := days
 	if f.Day > float64(days) {
 		if overflow == temporal.OverflowReject {
@@ -204,7 +204,7 @@ func (t temporalCalendar) DateToISO(f *temporal.CalendarFields, overflow tempora
 	} else {
 		d = int(f.Day)
 	}
-	return toISODate(c.EpochDays(y, m, d))
+	return toISODate(c.epochDays(y, m, d))
 }
 
 // eastAsianReferenceYears are the ISO reference years of the month codes of the Chinese and
@@ -228,7 +228,7 @@ var eastAsianReferenceYears = [13][2][2]int{
 
 // eastAsianReferenceYear returns the ISO reference year of a month day of the Chinese or the
 // Korean calendar, or 0 if it is not known to occur.
-func (c *Calendar) eastAsianReferenceYear(mc MonthCode, day int) int {
+func (c *Calendar) eastAsianReferenceYear(mc monthCode, day int) int {
 	i := 0
 	if mc.Leap {
 		i = 1
@@ -251,7 +251,7 @@ func (c *Calendar) eastAsianReferenceYear(mc MonthCode, day int) int {
 
 // latestInISOYear returns the latest day in ISO year iy with the month code mc and day, and
 // whether there is one.
-func (c *Calendar) latestInISOYear(iy int64, mc MonthCode, day int) (int64, bool) {
+func (c *Calendar) latestInISOYear(iy int64, mc monthCode, day int) (int64, bool) {
 	end := isoEpochDays(iy+1, 1, 1)
 	for y := c.sys.yearOf(end - 1); ; y-- {
 		if c.sys.newYear(y+1) <= isoEpochDays(iy, 1, 1) {
@@ -261,7 +261,7 @@ func (c *Calendar) latestInISOYear(iy int64, mc MonthCode, day int) (int64, bool
 		if !ok || day > c.sys.daysInMonth(y, m) {
 			continue
 		}
-		d := c.EpochDays(y, m, day)
+		d := c.epochDays(y, m, day)
 		if d >= isoEpochDays(iy, 1, 1) && d < end {
 			return d, true
 		}
@@ -270,14 +270,14 @@ func (c *Calendar) latestInISOYear(iy int64, mc MonthCode, day int) (int64, bool
 
 // referenceDay returns the reference date of a month day: the latest from 1900 to 1972, or
 // else the earliest from 1973 to 2035.
-func (c *Calendar) referenceDay(mc MonthCode, day int) (int64, bool) {
+func (c *Calendar) referenceDay(mc monthCode, day int) (int64, bool) {
 	lo, hi := isoEpochDays(1900, 1, 1), isoEpochDays(1973, 1, 1)
 	for y := c.sys.yearOf(hi - 1); c.sys.newYear(y+1) > lo; y-- {
 		m, ok := c.sys.ordinal(y, mc.Number, mc.Leap)
 		if !ok || day > c.sys.daysInMonth(y, m) {
 			continue
 		}
-		if d := c.EpochDays(y, m, day); d >= lo && d < hi {
+		if d := c.epochDays(y, m, day); d >= lo && d < hi {
 			return d, true
 		}
 	}
@@ -287,7 +287,7 @@ func (c *Calendar) referenceDay(mc MonthCode, day int) (int64, bool) {
 		if !ok || day > c.sys.daysInMonth(y, m) {
 			continue
 		}
-		if d := c.EpochDays(y, m, day); d >= hi && d < end {
+		if d := c.epochDays(y, m, day); d >= hi && d < end {
 			return d, true
 		}
 	}
@@ -297,7 +297,7 @@ func (c *Calendar) referenceDay(mc MonthCode, day int) (int64, bool) {
 // MonthDayToISOReferenceDate implements NonISOMonthDayToISOReferenceDate.
 func (t temporalCalendar) MonthDayToISOReferenceDate(f *temporal.CalendarFields, overflow temporal.Overflow) (temporal.ISODate, error) {
 	c := t.c
-	var mc MonthCode
+	var mc monthCode
 	var days int
 	if f.HasYear {
 		if !yearInRange(f.Year) {
@@ -308,7 +308,7 @@ func (t temporalCalendar) MonthDayToISOReferenceDate(f *temporal.CalendarFields,
 		if c.sys.newYear(y+1) <= minEpochDays || c.sys.newYear(y) > maxEpochDays {
 			return temporal.ISODate{}, errOutOfRange
 		}
-		months := c.MonthsInYear(y)
+		months := c.monthsInYear(y)
 		m := months
 		if f.Month > float64(months) {
 			if overflow == temporal.OverflowReject {
@@ -322,11 +322,11 @@ func (t temporalCalendar) MonthDayToISOReferenceDate(f *temporal.CalendarFields,
 			if err != nil {
 				return temporal.ISODate{}, err
 			}
-			mc = c.MonthCodeOf(y, om)
+			mc = c.monthCodeOf(y, om)
 		} else {
-			mc = c.MonthCodeOf(y, m)
+			mc = c.monthCodeOf(y, m)
 		}
-		days = c.DaysInMonth(y, m)
+		days = c.daysInMonth(y, m)
 	} else {
 		mc = parseMonthCode(f.MonthCode)
 		days = c.maxDaysInMonth(mc)
@@ -411,7 +411,7 @@ func (t temporalCalendar) DateAdd(d temporal.ISODate, dd temporal.DateDuration, 
 		return temporal.ISODate{}, errOutOfRange
 	}
 	day := parts.Day
-	if days := c.DaysInMonth(y, m); day > days {
+	if days := c.daysInMonth(y, m); day > days {
 		if overflow == temporal.OverflowReject {
 			return temporal.ISODate{}, rangeError("day is out of range")
 		}
@@ -425,12 +425,12 @@ func (t temporalCalendar) DateAdd(d temporal.ISODate, dd temporal.DateDuration, 
 	if extra < -maxDayDelta || extra > maxDayDelta {
 		return temporal.ISODate{}, errOutOfRange
 	}
-	return toISODate(c.EpochDays(y, m, day) + extra)
+	return toISODate(c.epochDays(y, m, day) + extra)
 }
 
 // compareSurpasses implements CompareSurpasses. It compares the month code mc when byCode is
 // true, and the ordinal month otherwise.
-func compareSurpasses(sign int, year int, mc MonthCode, month int, byCode bool, day int, target Date) bool {
+func compareSurpasses(sign int, year int, mc monthCode, month int, byCode bool, day int, target date) bool {
 	switch {
 	case year != target.Year:
 		return sign*(year-target.Year) > 0
@@ -449,7 +449,7 @@ func compareSurpasses(sign int, year int, mc MonthCode, month int, byCode bool, 
 }
 
 // surpasses implements NonISODateSurpasses without weeks and days.
-func (t temporalCalendar) surpasses(sign int, parts, target Date, years, months int64) bool {
+func (t temporalCalendar) surpasses(sign int, parts, target date, years, months int64) bool {
 	c := t.c
 	y0 := parts.Year + int(years)
 	if compareSurpasses(sign, y0, parts.MonthCode, 0, true, parts.Day, target) {
@@ -460,7 +460,7 @@ func (t temporalCalendar) surpasses(sign int, parts, target Date, years, months 
 	if !ok {
 		return true
 	}
-	return compareSurpasses(sign, y, MonthCode{}, m, false, parts.Day, target)
+	return compareSurpasses(sign, y, monthCode{}, m, false, parts.Day, target)
 }
 
 // DateUntil implements NonISODateUntil.
@@ -501,8 +501,8 @@ func (t temporalCalendar) DateUntil(one, two temporal.ISODate, largestUnit tempo
 	y0 := parts.Year + int(years)
 	m0, _ := t.constrainMonthCode(y0, parts.MonthCode, temporal.OverflowConstrain)
 	y, m, _ := c.balanceMonths(y0, int64(m0)+months)
-	day := min(parts.Day, c.DaysInMonth(y, m))
-	days := d2 - c.EpochDays(y, m, day)
+	day := min(parts.Day, c.daysInMonth(y, m))
+	days := d2 - c.epochDays(y, m, day)
 	var weeks int64
 	if largestUnit == temporal.UnitWeek {
 		weeks = days / 7

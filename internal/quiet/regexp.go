@@ -13,46 +13,46 @@ import (
 // is sticky. It returns the code unit indices of the captures, or nil when there is no match. They
 // are valid until the next match.
 func (q Context) MatchRegExp(re *regexp.Regexp, s storage.Value, start int) []int {
-	m := q.Realm.RegExpMatcher()
+	m := q.realm.RegExpMatcher()
 	str := s.String()
 	ascii := s.IsASCII()
 	m.SetASCII(str, ascii)
 	if !ascii && start > 0 && !s.IsShortString() {
 		m.SetPosition(str, s.RawObject().Seek(start))
 	}
-	return re.Match(m, str, start, q.Realm)
+	return re.Match(m, str, start, q.realm)
 }
 
-// FindRegExp is like [Context.MatchRegExp], but it finds the first match at start or after it
+// findRegExp is like [Context.MatchRegExp], but it finds the first match at start or after it
 // even when re is sticky.
-func (q Context) FindRegExp(re *regexp.Regexp, s storage.Value, start int) []int {
-	m := q.Realm.RegExpMatcher()
+func (q Context) findRegExp(re *regexp.Regexp, s storage.Value, start int) []int {
+	m := q.realm.RegExpMatcher()
 	str := s.String()
 	ascii := s.IsASCII()
 	m.SetASCII(str, ascii)
 	if !ascii && start > 0 && !s.IsShortString() {
 		m.SetPosition(str, s.RawObject().Seek(start))
 	}
-	return re.Find(m, str, start, q.Realm)
+	return re.Find(m, str, start, q.realm)
 }
 
-// FindRegExpBeforeEnd is like [Context.FindRegExp], but when s is non-empty it only attempts
+// findRegExpBeforeEnd is like [Context.findRegExp], but when s is non-empty it only attempts
 // matches starting strictly before the end of s.
-func (q Context) FindRegExpBeforeEnd(re *regexp.Regexp, s storage.Value, start int) []int {
-	m := q.Realm.RegExpMatcher()
+func (q Context) findRegExpBeforeEnd(re *regexp.Regexp, s storage.Value, start int) []int {
+	m := q.realm.RegExpMatcher()
 	str := s.String()
 	ascii := s.IsASCII()
 	m.SetASCII(str, ascii)
 	if !ascii && start > 0 && !s.IsShortString() {
 		m.SetPosition(str, s.RawObject().Seek(start))
 	}
-	return re.FindBeforeEnd(m, str, start, q.Realm)
+	return re.FindBeforeEnd(m, str, start, q.realm)
 }
 
-// RegExpMatchSpan returns the positions in the subject of the capture i of the last match, which
+// regExpMatchSpan returns the positions in the subject of the capture i of the last match, which
 // must have succeeded.
-func (q Context) RegExpMatchSpan(i int) (start, end wtf8.Pos) {
-	return q.Realm.RegExpMatcher().Span(i)
+func (q Context) regExpMatchSpan(i int) (start, end wtf8.Pos) {
+	return q.realm.RegExpMatcher().Span(i)
 }
 
 // LastMatchCapture returns capture i of the match the realm matcher still holds, or undefined.
@@ -64,9 +64,9 @@ func (q Context) LastMatchCapture(s storage.Value, caps []int, i int) storage.Va
 		return Capture(q, s, caps, i)
 	}
 	text := s.RawObject().String()
-	start, end := q.RegExpMatchSpan(i)
+	start, end := q.regExpMatchSpan(i)
 	if storage.ValidateExec {
-		if !q.Realm.RegExpMatcher().HasLastSubject(text) {
+		if !q.realm.RegExpMatcher().HasLastSubject(text) {
 			panic("quiet: LastMatchCapture subject does not match matcher's last match")
 		}
 		if start.Unit != caps[2*i] || end.Unit != caps[2*i+1] {
@@ -76,7 +76,7 @@ func (q Context) LastMatchCapture(s storage.Value, caps []int, i int) storage.Va
 	if start.Byte == 0 && !start.Low && end.Byte == len(text) && !end.Low {
 		return s
 	}
-	return q.SliceString(s, wtf8.Slice(text, start, end))
+	return q.sliceString(s, wtf8.Slice(text, start, end))
 }
 
 // RecordRegExpMatch updates the legacy static properties of %RegExp% after a match of the RegExp
@@ -84,46 +84,46 @@ func (q Context) LastMatchCapture(s storage.Value, caps []int, i int) storage.Va
 // the current realm.
 func (q Context) RecordRegExpMatch(r *storage.Object, s storage.Value, caps []int) {
 	st, ok := r.RegExpState()
-	if !ok || st.Realm() != q.Realm {
+	if !ok || st.Realm() != q.realm {
 		return
 	}
 	if st.Legacy() {
 		q.UpdateLegacyRegExpStaticProperties(s, caps)
 		return
 	}
-	q.Realm.InvalidateLegacyRegExpStaticProperties()
+	q.realm.InvalidateLegacyRegExpStaticProperties()
 }
 
-// RecordRegExpMatch2 is like [Context.RecordRegExpMatch] for a match without capturing groups
+// recordRegExpMatch2 is like [Context.RecordRegExpMatch] for a match without capturing groups
 // whose span is from start to end.
-func (q Context) RecordRegExpMatch2(r *storage.Object, s storage.Value, start, end int) {
+func (q Context) recordRegExpMatch2(r *storage.Object, s storage.Value, start, end int) {
 	st, ok := r.RegExpState()
-	if !ok || st.Realm() != q.Realm {
+	if !ok || st.Realm() != q.realm {
 		return
 	}
 	if st.Legacy() {
-		q.Realm.UpdateLegacyRegExpStaticProperties2(s, start, end)
+		q.realm.UpdateLegacyRegExpStaticProperties2(s, start, end)
 		return
 	}
-	q.Realm.InvalidateLegacyRegExpStaticProperties()
+	q.realm.InvalidateLegacyRegExpStaticProperties()
 }
 
 // UpdateLegacyRegExpStaticProperties implements UpdateLegacyRegExpStaticProperties for %RegExp%
 // after a match against s with the capture indices caps.
 func (q Context) UpdateLegacyRegExpStaticProperties(s storage.Value, caps []int) {
-	q.Realm.UpdateLegacyRegExpStaticProperties(s, caps)
+	q.realm.UpdateLegacyRegExpStaticProperties(s, caps)
 }
 
 // RegExpLastIndex returns the value of the own lastIndex property of o, or false when o may not
 // have it as a writable data property where ExecutionContext.RegExpAlloc puts it.
 func (q Context) RegExpLastIndex(o *storage.Object) (storage.Value, bool) {
-	return q.Realm.RegExpLastIndex(o)
+	return q.realm.RegExpLastIndex(o)
 }
 
 // SetRegExpLastIndex sets the own lastIndex property of o to v and reports true, or reports
 // false when o may not have it as a writable data property where ExecutionContext.RegExpAlloc puts it.
 func (q Context) SetRegExpLastIndex(o *storage.Object, v storage.Value) bool {
-	return q.Realm.SetRegExpLastIndex(o, v)
+	return q.realm.SetRegExpLastIndex(o, v)
 }
 
 // UnmodifiedRegExpMatcher returns the compiled pattern of o when o is an initialized RegExp object
@@ -132,5 +132,5 @@ func (q Context) SetRegExpLastIndex(o *storage.Object, v storage.Value) bool {
 // otherwise. When it is not nil, those properties are the only ones that reading the recorded keys
 // from o finds, and lastIndex is an ordinary data property.
 func (q Context) UnmodifiedRegExpMatcher(o *storage.Object) *regexp.Regexp {
-	return q.Realm.UnmodifiedRegExpMatcher(o)
+	return q.realm.UnmodifiedRegExpMatcher(o)
 }

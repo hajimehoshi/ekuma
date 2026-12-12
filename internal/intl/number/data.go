@@ -125,7 +125,7 @@ func (c compact) pattern(mag int, category string) (string, bool) {
 func (c compact) exactPattern(mag int, rounded Decimal) (string, bool) {
 	var count string
 	switch {
-	case rounded.IsZero():
+	case rounded.isZero():
 		count = "0"
 	case rounded.digits == "1" && rounded.exp == 0:
 		count = "1"
@@ -245,14 +245,14 @@ type PluralIdentity struct {
 	exp      int
 }
 
-// FormatWithIdentity formats the finite decimal x, returning the decimal string for plural
+// formatWithIdentity formats the finite decimal x, returning the decimal string for plural
 // rule selection, the compact exponent (0 for other notations), and an uncapped identity for
 // equality comparison in ResolvePluralRange.
-func (pf *PluralFormatter) FormatWithIdentity(x Decimal) (string, int, PluralIdentity) {
+func (pf *PluralFormatter) formatWithIdentity(x Decimal) (string, int, PluralIdentity) {
 	return pf.FormatWithIdentityPolled(x, nil)
 }
 
-// FormatWithIdentityPolled is [PluralFormatter.FormatWithIdentity] with periodic cancellation
+// FormatWithIdentityPolled is [PluralFormatter.formatWithIdentity] with periodic cancellation
 // checks via poll.
 func (pf *PluralFormatter) FormatWithIdentityPolled(x Decimal, poll func()) (string, int, PluralIdentity) {
 	if pf.o.Notation == "" || pf.o.Notation == "standard" {
@@ -265,7 +265,7 @@ func (pf *PluralFormatter) FormatWithIdentityPolled(x Decimal, poll func()) (str
 	}
 	exp, _ := f.computeExponent(x, poll)
 	s, rounded := pf.o.Digits.FormatToStringPolled(x.scale(-exp), poll)
-	if rounded.IsZero() {
+	if rounded.isZero() {
 		return s, 0, PluralIdentity{mantissa: s}
 	}
 	id := PluralIdentity{
@@ -281,10 +281,10 @@ func (pf *PluralFormatter) FormatWithIdentityPolled(x Decimal, poll func()) (str
 	return s, 0, id
 }
 
-// Format formats the finite decimal x, returning the decimal string for plural rule selection
+// format formats the finite decimal x, returning the decimal string for plural rule selection
 // and the compact exponent (0 for other notations).
-func (pf *PluralFormatter) Format(x Decimal) (string, int) {
-	s, exp, _ := pf.FormatWithIdentity(x)
+func (pf *PluralFormatter) format(x Decimal) (string, int) {
+	s, exp, _ := pf.formatWithIdentity(x)
 	return s, exp
 }
 
@@ -292,18 +292,7 @@ func (pf *PluralFormatter) Format(x Decimal) (string, int) {
 // decimal string for plural rule selection and the compact exponent (0 for other notations).
 func FormatForPlural(dataLocale locale.CLDR, notation string, compactLong bool, digits Digits, x Decimal) (string, int) {
 	pf := NewPluralFormatter(dataLocale, notation, compactLong, digits)
-	return pf.Format(x)
-}
-
-// CompactExponent returns the exponent of compact decimal notation for the absolute value
-// of the finite x, in the CLDR locale l with its default numbering system. long selects
-// the long form.
-func CompactExponent(l locale.CLDR, long bool, x Decimal) int {
-	if x.IsZero() {
-		return 0
-	}
-	e, _ := defaultCompactFor(l, long).exponentForMagnitude(x.magnitude())
-	return e
+	return pf.format(x)
 }
 
 // compactOf returns the compact patterns of the kind "s", "l" or "c" for the numbering

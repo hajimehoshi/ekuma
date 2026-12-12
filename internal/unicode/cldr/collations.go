@@ -7,13 +7,13 @@ package cldr
 
 // Collations maps locales to the collation types other than "standard" and "search" that they define, sorted and separated by spaces.
 var Collations = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "arbndede-ATesfijaknkolnsisvundvizh",
 		ends: []uint32{
 			2, 4, 6, 11, 13, 15, 17, 19, 21, 23, 25, 27, 30, 32, 34,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "compattradeor phonebkphonebktradtradunihantradsearchjl unihanphoneticdicttrademoji eortradpinyin" +
 			" stroke unihan zhuyin",
 		ends: []uint32{

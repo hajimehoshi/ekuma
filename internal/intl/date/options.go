@@ -377,11 +377,6 @@ func (g *generator) timeStylePattern(style, hc string) pattern {
 	}), hc)
 }
 
-// Pattern returns the pattern of f.
-func (f *Format) Pattern() string {
-	return f.items.String()
-}
-
 // Components returns the components of f.
 func (f *Format) Components() Components {
 	var c Components

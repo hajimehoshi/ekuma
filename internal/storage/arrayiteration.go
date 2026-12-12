@@ -110,7 +110,7 @@ func (sp *Space) NoArrayIteratorReturn(proto *Object) bool {
 	for i, p := int64(0), proto; p != nil; i, p = i+1, p.shape.proto {
 		sp.PollAtIndex(i)
 		sp.markPrototype(p)
-		if _, ok := p.getOwn(key); ok || p.flags&ObjExotic != 0 && !p.IsLazyPrototype() {
+		if _, ok := p.getOwn(key); ok || p.flags&objExotic != 0 && !p.IsLazyPrototype() {
 			return false
 		}
 	}

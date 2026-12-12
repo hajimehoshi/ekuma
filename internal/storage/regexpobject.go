@@ -12,12 +12,12 @@ import (
 // NewRegExpObject returns a new RegExp object with the shape s, whose only property is lastIndex,
 // and the internal state state.
 func NewRegExpObject(s *Shape, state *RegExpState) *Object {
-	o, slots := NewTailObjectWithStorage(1)
+	o, slots := newTailObjectWithStorage(1)
 	o.kind = KindObject
 	o.class = ClassRegExp
 	o.shape = s
 	slots[0] = Number(0)
-	o.InitSlots(slots)
+	o.initSlots(slots)
 	o.ext = state
 	return o
 }
@@ -56,12 +56,12 @@ func (r *RealmPart) SetRegExpLastIndex(o *Object, v Value) bool {
 	if !r.hasRegExpShape(o) {
 		return false
 	}
-	if v.o == NumberObject {
+	if v.o == numberObject {
 		SetNumber(o.slotAt(0), v.n)
 	} else {
 		*o.slotAt(0) = v
 	}
-	r.TouchProto(o)
+	r.touchProto(o)
 	return true
 }
 
@@ -224,7 +224,7 @@ type matchResultShapes struct {
 func (r *RealmPart) matchResultShapesFor(array *Shape) *matchResultShapes {
 	m := &r.matchResultShapes
 	if m.array != array {
-		plain := array.With(r.Key(KeyIndex), FlagsData).With(r.Key(KeyInput), FlagsData).With(r.Key(KeyGroups), FlagsData)
+		plain := array.With(r.Key(KeyIndex), FlagsData).With(r.Key(keyInput), FlagsData).With(r.Key(KeyGroups), FlagsData)
 		*m = matchResultShapes{
 			array:       array,
 			plain:       plain,
@@ -236,14 +236,14 @@ func (r *RealmPart) matchResultShapesFor(array *Shape) *matchResultShapes {
 
 // NewLiteralMatchResult creates a match array for a result with no captures or indices.
 func (r *RealmPart) NewLiteralMatchResult(matched, index, input Value) *Object {
-	a, values := NewTailObjectWithStorage(4)
+	a, values := newTailObjectWithStorage(4)
 	a.kind = KindArray
 	a.class = ClassArray
 	a.shape = r.matchResultShapesFor(r.shapes.array).plain
 	a.length = 1
 	values[0], values[1], values[2] = matched, index, input
-	a.InitElems(values[:1:1])
-	a.InitSlots(values[1:4:4])
+	a.initElems(values[:1:1])
+	a.initSlots(values[1:4:4])
 	return a
 }
 
@@ -253,26 +253,26 @@ func (r *RealmPart) NewLiteralMatchResult(matched, index, input Value) *Object {
 // releases the element backing array.
 func (r *RealmPart) NewMatchResultStorage(elemCount int, index, input Value) (*Object, []Value) {
 	if elemCount+3 <= MaxInlineObjectValues {
-		a, values := NewTailObjectWithStorage(elemCount + 3)
+		a, values := newTailObjectWithStorage(elemCount + 3)
 		a.kind = KindArray
 		a.class = ClassArray
 		a.shape = r.matchResultShapesFor(r.shapes.array).plain
 		a.length = uint32(elemCount)
 		values[elemCount], values[elemCount+1], values[elemCount+2] = index, input, Undefined
-		a.InitElems(values[:elemCount:elemCount])
-		a.InitSlots(values[elemCount : elemCount+3 : elemCount+3])
+		a.initElems(values[:elemCount:elemCount])
+		a.initSlots(values[elemCount : elemCount+3 : elemCount+3])
 		return a, values[:elemCount]
 	}
-	a, slots := NewTailObjectWithStorage(3)
-	a.pinned = PinnedSlots
+	a, slots := newTailObjectWithStorage(3)
+	a.pinned = pinnedSlots
 	elems := make([]Value, elemCount)
 	a.kind = KindArray
 	a.class = ClassArray
 	a.shape = r.matchResultShapesFor(r.shapes.array).plain
 	a.length = uint32(elemCount)
 	slots[0], slots[1], slots[2] = index, input, Undefined
-	a.InitElems(elems)
-	a.InitSlots(slots)
+	a.initElems(elems)
+	a.initSlots(slots)
 	return a, elems
 }
 

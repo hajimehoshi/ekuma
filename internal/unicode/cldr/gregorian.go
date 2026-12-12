@@ -12,7 +12,7 @@ var gregorianDataBlocks string
 
 // GregorianData maps locales to the names and patterns of the gregorian calendar, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A record that a locale shares with its parent is left out.
 var GregorianData = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "adyady-TRafaf-NAagqakamarar-DZar-ILar-IQar-JOar-KMar-LBar-LYar-MAar-MRar-PSar-SAar-SYar-TNasasaa" +
 			"stazaz-Cyrlbabal-Latnbasbebembezbgbgcbhoblobmbnbn-INbobo-INbrbrxbsbs-Cyrlbuacaccpcecebcggchrckbc" +
 			"kb-IRcopcscswcvcydadavdede-ATde-CHde-ITde-LIdjedoidsbduadyodzebueeee-TGelel-polytonenen-001en-15" +
@@ -64,7 +64,7 @@ var GregorianData = Map{
 			1785,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1eAf\x1f{1} 'at' {0}\x1eAl\x1f{1} 'at' {0}\x1eAm\x1f{1}, {0}\x1eAs\x1f{1}, {0}\x1eCf\x1f{1}, {0}\x1eCl\x1f{1}, {0}\x1eCm\x1f{1}, {0}\x1eCs\x1f" +
 			"{1}, {0}\x1eDfsfri\x1fFr\x1eDfsmon\x1fMo\x1eDfssat\x1fSa\x1eDfssun\x1fSu\x1eDfsthu\x1fTh\x1eDfstue\x1fTu\x1eDfswed\x1fWe\x1eDfwfri\x1fFriday\x1eDfw" +
 			"mon\x1fMonday\x1eDfwsat\x1fSaturday\x1eDfwsun\x1fSunday\x1eDfwthu\x1fThursday\x1eDfwtue\x1fTuesday\x1eDfwwed\x1fWednesday\x1eDssfri\x1f" +

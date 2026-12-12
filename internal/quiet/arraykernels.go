@@ -9,7 +9,7 @@ import (
 )
 
 func ArrayIsArrayKernel(q Context, this, v storage.Value) (storage.Value, bool) {
-	is, ok := q.IsArrayPlain(v)
+	is, ok := q.isArrayPlain(v)
 	return storage.Bool(is), ok
 }
 
@@ -50,17 +50,17 @@ func ArrayAtKernel(q Context, this, index storage.Value) (storage.Value, bool) {
 }
 
 func ArrayIndexOfKernel(q Context, this, target storage.Value) (storage.Value, bool) {
-	found, ok := q.SearchArray(this, target, false)
+	found, ok := q.searchArray(this, target, false)
 	return storage.Number(float64(found)), ok
 }
 
 func ArrayLastIndexOfKernel(q Context, this, target storage.Value) (storage.Value, bool) {
-	found, ok := q.SearchArrayBackward(this, target)
+	found, ok := q.searchArrayBackward(this, target)
 	return storage.Number(float64(found)), ok
 }
 
 func ArrayIncludesKernel(q Context, this, target storage.Value) (storage.Value, bool) {
-	found, ok := q.SearchArray(this, target, true)
+	found, ok := q.searchArray(this, target, true)
 	return storage.Bool(found >= 0), ok
 }
 

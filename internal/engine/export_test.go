@@ -403,7 +403,7 @@ func Shortcuts(t *testing.T, cx *ExecutionContext, holders []*storage.Object, ob
 	})
 	var shortcuts []*Shortcut
 	for _, o := range objects {
-		if o.Fn() == nil || o.Fn().Info() == nil || nativeFastOf(o.Fn().Info().Native()) == nil && o.Fn().Info().Extremum() == ExtremumNone {
+		if o.Fn() == nil || o.Fn().Info() == nil || nativeFastOf(o.Fn().Info().Native()) == nil && o.Fn().Info().Extremum() == extremumNone {
 			continue
 		}
 		s := &Shortcut{
@@ -447,7 +447,7 @@ func (s *Shortcut) wrap(t *testing.T, observe func(s *Shortcut, form, event stri
 	ObserveNative(s.Func, func() {
 		observe(s, "native", "start")
 	})
-	if fn.Info().Extremum() != ExtremumNone {
+	if fn.Info().Extremum() != extremumNone {
 		s.Forms = append(s.Forms, "extremum")
 	}
 	fast := nativeFastOf(fn.Info().Native())
@@ -471,14 +471,14 @@ func (s *Shortcut) wrap(t *testing.T, observe func(s *Shortcut, form, event stri
 		s.Forms = append(s.Forms, form)
 		switch form {
 		case "step":
-			wrapped.step = func(cx *ExecutionContext, this storage.Value) (storage.Value, IteratorStepStatus) {
+			wrapped.step = func(cx *ExecutionContext, this storage.Value) (storage.Value, iteratorStepStatus) {
 				observe(s, form, "start")
 				v, st := fast.step(cx, this)
-				ended(form, st != IteratorStepDeclined)
+				ended(form, st != iteratorStepDeclined)
 				return v, st
 			}
 		case "framedStep":
-			wrapped.framedStep = func(cx *ExecutionContext, this storage.Value) (storage.Value, IteratorStepStatus) {
+			wrapped.framedStep = func(cx *ExecutionContext, this storage.Value) (storage.Value, iteratorStepStatus) {
 				observe(s, form, "start")
 				v, st := fast.framedStep(cx, this)
 				ended(form, true)
@@ -535,8 +535,7 @@ func (s *Shortcut) wrap(t *testing.T, observe func(s *Shortcut, form, event stri
 			t.Fatalf("%s has a form %s that the test does not know", s.Name, form)
 		}
 	}
-	info := fn.ChangeableInfo()
-	info.SetNative(storage.NewNative(info.Native().Index(), addNativeFast(&wrapped)))
+	fn.SetNative(storage.NewNative(fn.Info().Native().Index(), addNativeFast(&wrapped)))
 }
 
 // observers maps the functions of [ObserveNative] to functions that observe the calls of the code
@@ -554,7 +553,8 @@ func observer(f *storage.Object) NativeFunc {
 
 // ObserveNative makes the native function f call observe whenever it starts.
 func ObserveNative(f storage.Value, observe func()) {
-	info := f.RawObject().Fn().ChangeableInfo()
+	fn := f.RawObject().Fn()
+	info := fn.Info()
 	code := nativeCodeOf(info.Native())
 	if info.Native().Index() == nativeObserved.Index() {
 		code = observer(f.RawObject())
@@ -563,7 +563,7 @@ func ObserveNative(f storage.Value, observe func()) {
 		observe()
 		return code(cx, this, args)
 	}))
-	info.SetNative(storage.NewNative(nativeObserved.Index(), info.Native().FastIndex()))
+	fn.SetNative(storage.NewNative(nativeObserved.Index(), info.Native().FastIndex()))
 }
 
 // NewGoConstructor returns a function with the code f that can be called with new.
@@ -636,3 +636,29 @@ func RegExpCacheLen(cx *ExecutionContext) int {
 func PrivateOrderCap(v storage.Value) int {
 	return v.RawObject().Shape().OrderCap()
 }
+
+// SetBinaryInitializer registers the initializer for the binary built-ins of cx.
+// The initializer must run without calling guest or host code.
+func (cx *ExecutionContext) SetBinaryInitializer(init func(*ExecutionContext)) {
+	cx.realm.initBinaryBuiltins = init
+}
+
+// ReserveBinaryGlobal reserves the position of a binary constructor on the global object.
+func (cx *ExecutionContext) ReserveBinaryGlobal(name wtf8.String) {
+	cx.ReserveGlobal(cx.Intern(name), storage.FamilyBinary)
+}
+
+func (cx *ExecutionContext) Prepend(a, b storage.Value) storage.Value {
+	return cx.prependString(a, b)
+}
+
+// NewPlainObject returns a new empty object.
+func (cx *ExecutionContext) NewPlainObject() storage.Value {
+	return storage.RawObjectValue(cx.NewOrdinaryObject())
+}
+
+const (
+	FrameRecorded   = frameRecorded
+	FrameUndeclared = frameUndeclared
+	PaceUndeclared  = paceUndeclared
+)

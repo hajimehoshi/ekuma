@@ -99,7 +99,7 @@ func TestConcatShortSuffixLengthLimit(t *testing.T) {
 	for n := storage.MaxStringLength - 4; sb.Len() < n; {
 		sb.WriteString(chunk[:min(len(chunk), n-sb.Len())])
 	}
-	tail := cx.NewBufferedString(wtf8.String(sb.String()), storage.ObjASCIIKnown|storage.ObjASCII, sb)
+	tail := cx.NewTailString(sb, true)
 	appendTo := cx.NewFunction("appendTo", func(cx *engine.ExecutionContext, _ storage.Value, args []storage.Value) storage.Value {
 		tail = cx.Concat(tail, args[0])
 		return storage.Undefined
@@ -289,17 +289,17 @@ func TestConcatJoiningPrependPromotesToHead(t *testing.T) {
 		acc = cx.Concat(nonJoin, acc)
 		want = wtf8.Concat(nonJoin.String(), want)
 	}
-	if storage.HeadBuilder(acc.RawObject()) == nil || acc.RawObject().Flags()&storage.ObjReversed == 0 {
+	if storage.HeadBuilder(acc.RawObject()) == nil || !acc.RawObject().IsReversed() {
 		t.Fatalf("prepends did not promote to a reversed head")
 	}
 	piece := cx.NewString("\xed\xb0\x80x\xed\xa0\x80") // "\udc00x\ud800"
 	prev := acc
 	next := cx.Concat(piece, prev)
 	want = wtf8.Concat(piece.String(), want)
-	if prev.RawObject().Flags()&storage.ObjReversed == 0 {
+	if !prev.RawObject().IsReversed() {
 		t.Errorf("joining prepend unreversed the right operand")
 	}
-	if storage.HeadBuilder(next.RawObject()) == nil || next.RawObject().Flags()&storage.ObjReversed == 0 {
+	if storage.HeadBuilder(next.RawObject()) == nil || !next.RawObject().IsReversed() {
 		t.Errorf("joining prepend did not return a reversed head")
 	}
 	if got := next.String(); got != want {
@@ -308,7 +308,7 @@ func TestConcatJoiningPrependPromotesToHead(t *testing.T) {
 }
 
 // TestConcatStringsReversedSurrogatePair checks that ConcatStrings detects surrogate-pair joins
-// across ObjReversed operands and computes the merged byte length accurately.
+// across reversed operands and computes the merged byte length accurately.
 func TestConcatStringsReversedSurrogatePair(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 
@@ -320,8 +320,8 @@ func TestConcatStringsReversedSurrogatePair(t *testing.T) {
 	for range 40 {
 		revHigh = cx.Concat(cx.NewString("aaaa"), revHigh)
 	}
-	if revHigh.RawObject().Flags()&storage.ObjReversed == 0 {
-		t.Fatalf("revHigh is not ObjReversed")
+	if !revHigh.RawObject().IsReversed() {
+		t.Fatalf("revHigh is not reversed")
 	}
 
 	// Build a reversed head starting with a lone low surrogate.
@@ -330,8 +330,8 @@ func TestConcatStringsReversedSurrogatePair(t *testing.T) {
 		revLow = cx.Concat(cx.NewString("aaaa"), revLow)
 	}
 	revLow = cx.Concat(cx.NewString(lo), revLow)
-	if revLow.RawObject().Flags()&storage.ObjReversed == 0 {
-		t.Fatalf("revLow is not ObjReversed")
+	if !revLow.RawObject().IsReversed() {
+		t.Fatalf("revLow is not reversed")
 	}
 
 	got1 := cx.ConcatStrings([]storage.Value{revHigh, cx.NewString(""), cx.NewString(lo)})

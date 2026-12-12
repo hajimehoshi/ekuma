@@ -47,7 +47,7 @@ func (r *RealmPart) NewTypedArrayObject(proto *Object, t element.Type, buffer *O
 			numberStore: !t.IsBigInt() && !data.immutable && data.block == nil,
 		},
 	}
-	return w.InitExotic(r.RootShape(proto, r, TypedArrayRoot), ClassTypedArray, &w.state)
+	return w.initExotic(r.RootShape(proto, r, typedArrayRoot), ClassTypedArray, &w.state)
 }
 
 // typedArrayObject is a typed array object together with its state, so that creating one is

@@ -162,11 +162,6 @@ func (cx *ExecutionContext) NewHTMLDDA(f NativeFunc) storage.Value {
 	return storage.RawObjectValue(o)
 }
 
-// NewPlainObject returns a new empty object.
-func (cx *ExecutionContext) NewPlainObject() storage.Value {
-	return storage.RawObjectValue(cx.NewOrdinaryObject())
-}
-
 // NewArrayOf returns a new array with the given elements, which it keeps.
 func (cx *ExecutionContext) NewArrayOf(elems []storage.Value) storage.Value {
 	return storage.RawObjectValue(cx.NewArray(elems))

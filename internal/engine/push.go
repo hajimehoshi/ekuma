@@ -50,7 +50,7 @@ func ArrayPushKernel(q quiet.Context, this, v storage.Value) (storage.Value, boo
 }
 
 func pushElement(q quiet.Context, o *storage.Object, v storage.Value) (uint32, bool) {
-	unpacks := !v.IsNumber() && o.Pinned()&storage.PackedMask != 0
+	unpacks := !v.IsNumber() && o.HasPackedElements()
 	n, ok := q.AppendElement(o, v)
 	if !ok {
 		return n, false
@@ -92,12 +92,12 @@ func pushSample(n uint32, room int) bool {
 
 // observePush is [agent.observePush].
 func observePush(q quiet.Context, o *storage.Object) {
-	executionContextOf(q.Realm).observePush(o)
+	executionContextOf(q.Realm()).observePush(o)
 }
 
 // observeUnpack is [agent.observeUnpack].
 func observeUnpack(q quiet.Context) {
-	executionContextOf(q.Realm).observeUnpack()
+	executionContextOf(q.Realm()).observeUnpack()
 }
 
 // observeUnpack records that a push in the calling frame's closure boxed the numbers an array

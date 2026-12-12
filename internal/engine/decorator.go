@@ -169,18 +169,18 @@ func (cx *ExecutionContext) makeAutoAccessor(k storage.Value) (backing, getter, 
 // autoAccessorGetter is the code of the getters of auto-accessors. Their state is the backing
 // private name, a *storage.Object.
 func autoAccessorGetter(cx *ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return cx.PrivateGet(this, cx.ActiveNativeState().(*storage.Object))
+	return cx.privateGet(this, cx.ActiveNativeState().(*storage.Object))
 }
 
 // autoAccessorSetter is the code of the setters of auto-accessors. Their state is the backing
 // private name, a *storage.Object.
 func autoAccessorSetter(cx *ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	cx.PrivateSet(this, cx.ActiveNativeState().(*storage.Object), argAt(args, 0))
+	cx.privateSet(this, cx.ActiveNativeState().(*storage.Object), argAt(args, 0))
 	return storage.Undefined
 }
 
-// PrivateGet implements PrivateGet.
-func (cx *ExecutionContext) PrivateGet(o storage.Value, name *storage.Object) storage.Value {
+// privateGet implements PrivateGet.
+func (cx *ExecutionContext) privateGet(o storage.Value, name *storage.Object) storage.Value {
 	v, getter := cx.getPrivate(o, name)
 	if getter != nil {
 		return cx.Call(getter, o)
@@ -188,8 +188,8 @@ func (cx *ExecutionContext) PrivateGet(o storage.Value, name *storage.Object) st
 	return v
 }
 
-// PrivateSet implements PrivateSet.
-func (cx *ExecutionContext) PrivateSet(o storage.Value, name *storage.Object, v storage.Value) {
+// privateSet implements PrivateSet.
+func (cx *ExecutionContext) privateSet(o storage.Value, name *storage.Object, v storage.Value) {
 	if setter := cx.setPrivate(o, name, v); setter != nil {
 		cx.Call(setter, o, v)
 	}
@@ -581,7 +581,7 @@ func decoratorAccessGetter(cx *ExecutionContext, this storage.Value, args []stor
 	o := argAt(args, 0)
 	cx.checkDecoratorAccessObject(o)
 	if a.private() {
-		return cx.PrivateGet(o, a.name.RawObject())
+		return cx.privateGet(o, a.name.RawObject())
 	}
 	return cx.Get(o.RawObject(), cx.ToPropertyKey(a.name))
 }
@@ -593,7 +593,7 @@ func decoratorAccessSetter(cx *ExecutionContext, this storage.Value, args []stor
 	o := argAt(args, 0)
 	cx.checkDecoratorAccessObject(o)
 	if a.private() {
-		cx.PrivateSet(o, a.name.RawObject(), argAt(args, 1))
+		cx.privateSet(o, a.name.RawObject(), argAt(args, 1))
 	} else {
 		cx.Set(o.RawObject(), cx.ToPropertyKey(a.name), argAt(args, 1))
 	}

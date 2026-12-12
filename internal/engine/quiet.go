@@ -9,17 +9,12 @@ import (
 
 // Quiet returns the quiet context of the realm of cx.
 func (cx *ExecutionContext) Quiet() quiet.Context {
-	return quiet.Context{
-		Realm: cx.realmPart,
-	}
+	return quiet.ContextOf(cx.realmPart)
 }
 
-// QuietDiscard returns the quiet context of the realm of cx with the given Discard flag.
-func (cx *ExecutionContext) QuietDiscard(discard bool) quiet.Context {
-	return quiet.Context{
-		Realm:   cx.realmPart,
-		Discard: discard,
-	}
+// quietDiscard returns the quiet context of the realm of cx with the given discard flag.
+func (cx *ExecutionContext) quietDiscard(discard bool) quiet.Context {
+	return quiet.ContextOfDiscard(cx.realmPart, discard)
 }
 
 // quietJobs provides the promise operations that run no script or host code. Their context stays

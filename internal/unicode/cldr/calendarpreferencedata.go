@@ -7,7 +7,7 @@ package cldr
 
 // CalendarPreferences maps regions to their calendars, most preferred first and separated by spaces.
 var CalendarPreferences = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "001AEAFALAZBDBHCNCXDJDZEGEHERETHKIDILINIQIRJOJPKMKRKWLBLYMAMOMRMVMYNEOMPKPSQASASDSGSYTDTHTJTMTNT" +
 			"RTWUZXKYE",
 		ends: []uint32{
@@ -17,7 +17,7 @@ var CalendarPreferences = Map{
 			99, 101, 103, 105,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "gregorygregory islamic-umalqura islamic islamic-civil islamic-tblapersian gregory islamic islami" +
 			"c-civil islamic-tblagregory islamic-civil islamic-tblagregory islamic-civil islamic-tblagregory " +
 			"islamic islamic-civil islamic-tblagregory islamic-umalqura islamic islamic-civil islamic-tblagre" +

@@ -33,12 +33,12 @@ func NextPC(code []Instr, pc int) int {
 }
 
 // CanContinueAt reports whether the instruction at pc of code, which must be valid, can continue
-// at to by itself, without throwing. The skips of [FlowNext] count as continuing with the next
+// at to by itself, without throwing. The skips of [flowNext] count as continuing with the next
 // instruction.
 func CanContinueAt(code []Instr, pc, to int) bool {
 	in, x, ops := instrAt(code, pc)
 	switch opcodes[in.Op].flow {
-	case FlowNext:
+	case flowNext:
 		if to == NextPC(code, pc) {
 			return true
 		}
@@ -57,22 +57,22 @@ func CanContinueAt(code []Instr, pc, to int) bool {
 }
 
 // MayRead reports whether the instruction at pc of code, which must be valid, may read the
-// register r as [Operands.Reads] describes.
+// register r as [operands.Reads] describes.
 func MayRead(code []Instr, pc, r int) bool {
 	in, x, ops := instrAt(code, pc)
 	return ops.covers(in, x, ops.Reads, r)
 }
 
 // MayWrite reports whether the instruction at pc of code, which must be valid, may write the
-// register r as [Operands.Writes] describes.
+// register r as [operands.Writes] describes.
 func MayWrite(code []Instr, pc, r int) bool {
 	in, x, ops := instrAt(code, pc)
 	return ops.covers(in, x, ops.Writes, r)
 }
 
-// MayReadRange reports whether any instruction in code[from:to] may read register r.
+// mayReadRange reports whether any instruction in code[from:to] may read register r.
 // The instructions in code[from:to] must be valid.
-func MayReadRange(code []Instr, from, to, r int) bool {
+func mayReadRange(code []Instr, from, to, r int) bool {
 	for pc := from; pc < to; pc = NextPC(code, pc) {
 		if MayRead(code, pc, r) {
 			return true
@@ -94,7 +94,7 @@ func MayWriteRange(code []Instr, from, to, r int) bool {
 
 // covers reports whether one of the runs of registers rs of the instruction in, followed by x,
 // holds the register r.
-func (ops *Operands) covers(in, x Instr, rs []Regs, r int) bool {
+func (ops *operands) covers(in, x Instr, rs []Regs, r int) bool {
 	for _, w := range rs {
 		start := operand(in, x, w.At)
 		if start < 0 {
@@ -120,7 +120,7 @@ func (ops *Operands) covers(in, x Instr, rs []Regs, r int) bool {
 
 // instrAt returns the instruction at pc of code, its OpExtra if it takes one, and the
 // description of its operands.
-func instrAt(code []Instr, pc int) (in, x Instr, ops *Operands) {
+func instrAt(code []Instr, pc int) (in, x Instr, ops *operands) {
 	in = code[pc]
 	ops = &opcodes[in.Op].operands
 	if ops.Extra {
@@ -131,7 +131,7 @@ func instrAt(code []Instr, pc int) (in, x Instr, ops *Operands) {
 
 // count returns the count operand of the instruction in, followed by x when it takes an OpExtra,
 // or 0 when it has none.
-func (ops *Operands) count(in, x Instr) int {
+func (ops *operands) count(in, x Instr) int {
 	for field := FieldA; field <= FieldXB; field++ {
 		if ops.kind(field) == OperandCount {
 			return int(operand(in, x, field))
@@ -288,7 +288,7 @@ func fusionTriple(seq []Instr) bool {
 			third.Op == OpAdd && (third.B == second.A) != (third.C == second.A)
 	case OpPostInc:
 		return first.A != first.B &&
-			second.Op == OpBitAndK && !MayWriteRange(seq, 1, 2, int(first.A)) && !MayReadRange(seq, 1, 2, int(first.A)) &&
+			second.Op == OpBitAndK && !MayWriteRange(seq, 1, 2, int(first.A)) && !mayReadRange(seq, 1, 2, int(first.A)) &&
 			(third.Op == OpSetIndex || third.Op == OpSetIndexStrict) &&
 			third.B == first.A && third.C == second.A &&
 			third.A != first.A && third.A != second.A
@@ -423,7 +423,7 @@ func TrimClear(f *Func, clearFrom int, poll func()) int {
 			}
 			in, x, ops := instrAt(code, pc)
 			var out uint64
-			if flow := opcodes[in.Op].flow; flow == FlowNext || flow == FlowNextOrSkip {
+			if flow := opcodes[in.Op].flow; flow == flowNext || flow == FlowNextOrSkip {
 				if next := NextPC(code, pc); next < len(code) {
 					out |= live[next]
 					if flow == FlowNextOrSkip {
@@ -468,7 +468,7 @@ func clearedDef(in Instr, limit int) uint64 {
 	return 0
 }
 
-func (ops *Operands) readMask(in, x Instr, limit int) uint64 {
+func (ops *operands) readMask(in, x Instr, limit int) uint64 {
 	var mask uint64
 	for _, r := range ops.Reads {
 		start := operand(in, x, r.At)

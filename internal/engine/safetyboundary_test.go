@@ -201,7 +201,7 @@ var nilPollAllowlist = map[string]string{
 	"wtf8.DisplayUTF8":                                 "bounded to maxDisplayBytes (1 KiB)",
 	"bytecode.disassembler.position":                   "debug bytecode disassembler",
 	"storage.Space.ErrorOf":                            "context-free public Go API (ScriptError.Error)",
-	"storage.ErrorStack":                               "context-free public Go API (ScriptError.Error)",
+	"storage.errorStack":                               "context-free public Go API (ScriptError.Error)",
 	"storage.displayBigInt":                            "bounded to maxDisplayBigIntBits",
 	"storage.IsCanonicalNumericString":                 "bounded numeric property key string",
 	"quiet.isWellFormedBounded":                        "bounded to maxRegExpKernelBytes (64 KiB)",
@@ -219,9 +219,9 @@ var nilPollAllowlist = map[string]string{
 	"intl/locale.likelyIndex.matchLanguage":            "bounded CLDR available locale prefix",
 	"intl/locale.fromHost":                             "bounded host environment locale name",
 	"intl/locale.parent":                               "bounded CLDR locale identifier",
-	"intl/locale.RegionOfSubdivision":                  "bounded subdivision identifier",
+	"intl/locale.regionOfSubdivision":                  "bounded subdivision identifier",
 	"intl/number.newDecimal":                           "bounded float decimal value",
-	"intl/number.PluralFormatter.FormatWithIdentity":   "bounded plural number format",
+	"intl/number.PluralFormatter.formatWithIdentity":   "bounded plural number format",
 	"intl/number.Formatter.exponentParts":              "bounded int exponent string",
 	"intl/date.NewFormatter":                           "bounded resolved CLDR locale tag",
 	"intl/date.Formatter.signedNum":                    "bounded formatted date/time numeric field",
@@ -317,7 +317,7 @@ var floatToInt64Allowlist = map[string]string{
 	"quiet.ArrayAtKernel":                                 "clamped to [0, len)",
 	"datetime.modulo":                                     "bounded by maxExactInt",
 	"datetime.clockFields":                                "bounded by maxExactInt",
-	"datetime.DaysInYear":                                 "bounded by maxExactInt",
+	"datetime.daysInYear":                                 "bounded by maxExactInt",
 	"datetime.WeekDay":                                    "bounded by maxExactInt",
 	"datetime.yearMonth":                                  "bounded by 1<<62",
 	"datetime.HourFromTime":                               "bounded by maxTime",
@@ -394,9 +394,7 @@ func TestFloatToInt64Conversions(t *testing.T) {
 	}
 }
 
-// pinnedGlobalSlotsUsers lists the engine functions that inspect storage.PinnedGlobalSlots
-// directly to resolve pending built-in globals. Fast-path guards outside storage should use
-// storage.Object predicates (HasSpecialNamedProperties, IsPlainFieldTarget, etc.) instead.
+// pinnedGlobalSlotsUsers lists the functions that handle pending built-in globals.
 var pinnedGlobalSlotsUsers = map[string]string{
 	"engine.ExecutionContext.QueryOwnProperty":  "resolves pending built-in globals",
 	"engine.ExecutionContext.getOwnProperty":    "resolves pending built-in globals",
@@ -407,21 +405,10 @@ var pinnedGlobalSlotsUsers = map[string]string{
 	"engine.ExecutionContext.PreventExtensions": "accounts for pending built-in globals",
 }
 
-// TestObjectExoticGuardBoundary checks that direct checks of storage.PinnedGlobalSlots outside
-// internal/storage are restricted to the pending-global resolution hooks in props.go, so new
-// fast paths use unified Object predicates instead of hand-rolling flag checks.
+// TestObjectExoticGuardBoundary restricts HasGlobalSlots to pending-global resolution.
 func TestObjectExoticGuardBoundary(t *testing.T) {
 	prog := checkProgram(t, "../../...")
-	var pinnedConst types.Object
-	for _, p := range prog.engine {
-		if p.path == storagePath {
-			pinnedConst = p.pkg.Scope().Lookup("PinnedGlobalSlots")
-			break
-		}
-	}
-	if pinnedConst == nil {
-		t.Fatal("PinnedGlobalSlots not found")
-	}
+	globalSlots := prog.function(t, "Object.HasGlobalSlots")
 	usedAllow := map[string]bool{}
 	for _, p := range prog.pkgs {
 		if !strings.HasPrefix(p.path, modulePath) || p.path == storagePath {
@@ -436,13 +423,13 @@ func TestObjectExoticGuardBoundary(t *testing.T) {
 				owner := shortOwner(&p, fn)
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
 					id, ok := n.(*ast.Ident)
-					if !ok || used(p.info.Uses[id]) != pinnedConst {
+					if !ok || !slices.Contains(globalSlots, used(p.info.Uses[id])) {
 						return true
 					}
 					if pinnedGlobalSlotsUsers[owner] != "" {
 						usedAllow[owner] = true
 					} else {
-						t.Errorf("%v: %s checks PinnedGlobalSlots directly; use a storage.Object predicate", p.fset.Position(id.Pos()), owner)
+						t.Errorf("%v: %s inspects global slots outside pending-global resolution", p.fset.Position(id.Pos()), owner)
 					}
 					return true
 				})
@@ -776,7 +763,7 @@ var narrowingIntAllowlist = map[string]string{
 	"numconv.schubfach":        "IEEE 754 float64 exponent bits (<= 2047)",
 
 	// internal/bytecode
-	"bytecode.Operands.readMask": "register index bounded by bytecode register count (<= 65535)",
+	"bytecode.operands.readMask": "register index bounded by bytecode register count (<= 65535)",
 
 	// internal/regexp
 	"regexp.parser.decimal": "clamped to math.MaxInt32 before converting to int",
@@ -858,11 +845,11 @@ var narrowingIntAllowlist = map[string]string{
 	"engine.compareBigFloat":                       "IEEE 754 float64 exponent bits (<= 2047)",
 
 	// internal/temporal
-	"temporal.BalanceISOYearMonth":            "bounded Temporal ISO month/year range",
+	"temporal.balanceISOYearMonth":            "bounded Temporal ISO month/year range",
 	"temporal.CalendarDateUntil":              "bounded Temporal ISO year/month/day range",
 	"temporal.EpochDaysToISODate":             "bounded Temporal epoch days (<= +-1e8)",
 	"temporal.ISODate.DayOfWeek":              "modulo 7 result in [1, 7]",
-	"temporal.ISODate.DayOfYear":              "day of year in [1, 366]",
+	"temporal.ISODate.dayOfYear":              "day of year in [1, 366]",
 	"temporal.ParseTimeZoneIdentifier":        "bounded UTC offset minutes/seconds",
 	"temporal.appendDateTimeUTCOffsetRounded": "bounded UTC offset hours/minutes/seconds",
 	"temporal.appendFractionalSeconds":        "sub-second digits (< 1e9)",
@@ -1330,7 +1317,7 @@ var boundedBulkStdlibAllowlist = map[string]string{
 
 	// internal/temporal
 	"temporal.Int128.mul":                     "128-bit fixed-width integer arithmetic",
-	"temporal.Int128.QuoRem":                  "128-bit fixed-width integer arithmetic",
+	"temporal.Int128.quoRem":                  "128-bit fixed-width integer arithmetic",
 	"temporal.Int128.Big":                     "128-bit fixed-width integer arithmetic",
 	"temporal.Int128FromBig":                  "128-bit fixed-width integer arithmetic",
 	"temporal.TimeZone.namedEpochNanoseconds": "bounded to <= 2 IANA transition candidates",
@@ -1383,13 +1370,13 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"intl/locale.sortKeywordsPolled":                "sorts bounded chunk (<= sortChunk) inside polled merge sort",
 	"intl/locale.sortPolled":                        "sorts bounded chunk (<= sortChunk) inside polled merge sort",
 	"intl/locale.localeFromConfig":                  "trims host config locale string",
-	"intl/locale.RegionOfSubdivision":               "uppercases 2-3 char subdivision prefix",
+	"intl/locale.regionOfSubdivision":               "uppercases 2-3 char subdivision prefix",
 	"intl/locale.collationsOf":                      "sorts small CLDR collation list (<= 16 items)",
 	"intl/locale.CalendarsOf":                       "slices.Contains over small CLDR calendar preference list",
 	"intl/locale.Collations":                        "clones small CLDR collation list",
 	"intl/locale.WeekInfoOf":                        "sorts <= 7 weekday entries",
 	"intl/locale.TimeZones":                         "clones fixed IANA time zone list",
-	"intl/locale.Matcher.bestAvailableLocalePolled": "truncates tag to maxAvailableLen before scanning",
+	"intl/locale.matcher.bestAvailableLocalePolled": "truncates tag to maxAvailableLen before scanning",
 	"intl/locale.fromHost":                          "operates on bounded host locale env var",
 	"intl/locale.CanonicalizeUValue":                "operates on bounded U-extension option value",
 	"intl/locale.ResolveLocalePolled":               "slices.Contains over small supported extension values",
@@ -2375,12 +2362,12 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"regexp.compiler.literalRun":        "surrogate-pair-merged literal run via wtf8.AppendRune",
 
 	// internal/storage
-	"storage.DequeBuf.String":                        "canonical WTF-8 deque buffer contents",
+	"storage.dequeBuf.stringValue":                   "canonical WTF-8 deque buffer contents",
 	"storage.JoinsPair":                              "3-byte boundary probes for surrogate pair check",
 	"storage.Object.ExtendExclusive":                 "canonical WTF-8 exclusive string builder contents",
 	"storage.Object.ExtendExclusiveJoined":           "canonical WTF-8 exclusive string builder contents",
-	"storage.Object.ExtendHeadExclusive":             "reversed builder bytes stored under ObjReversed",
-	"storage.Object.ExtendHeadExclusiveJoined":       "reversed builder bytes stored under ObjReversed",
+	"storage.Object.ExtendHeadExclusive":             "reversed builder bytes stored under objReversed",
+	"storage.Object.ExtendHeadExclusiveJoined":       "reversed builder bytes stored under objReversed",
 	"storage.Object.Unreverse":                       "unreversed canonical WTF-8 bytes",
 	"storage.Object.setBufText":                      "canonical WTF-8 backing buffer",
 	"storage.RealmPart.ExtendTailASCII":              "ASCII string builder contents",
@@ -2410,13 +2397,13 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"engine.ExecutionContext.concat":                 "canonical WTF-8 short concat buffer",
 	"engine.ExecutionContext.concatASCIIBytesString": "canonical WTF-8 short concat buffer",
 	"engine.ExecutionContext.concatStringASCIIBytes": "canonical WTF-8 short concat buffer",
-	"engine.ExecutionContext.extendHead":             "reversed builder bytes stored under ObjReversed",
-	"engine.ExecutionContext.extendTail":             "canonical WTF-8 string builder contents",
+	"storage.RealmPart.ExtendHeadString":             "reversed builder bytes stored under objReversed",
+	"storage.RealmPart.ExtendTailString":             "canonical WTF-8 string builder contents",
 	"engine.ExecutionContext.memoizedConcat":         "canonical WTF-8 memoized concat buffer",
-	"engine.ExecutionContext.newHead":                "reversed builder bytes stored under ObjReversed",
+	"storage.RealmPart.NewHeadString":                "reversed builder bytes stored under objReversed",
 	"engine.ExecutionContext.newIndexString":         "ASCII uint32 index digits",
 	"engine.ExecutionContext.newModuleNamespace":     "validated module export name UTF-8",
-	"engine.ExecutionContext.newTail":                "canonical WTF-8 string builder contents",
+	"storage.RealmPart.NewTailString":                "canonical WTF-8 string builder contents",
 	"engine.ExecutionContext.padShort":               "single surrogate from wtf8.AppendRune",
 	"engine.FunctionSourceText":                      "ASCII prefix stripped from canonical WTF-8 function name",
 	"engine.agent.KeyString":                         "ASCII uint32 index digits",
@@ -2639,8 +2626,8 @@ func TestLimitedFormattersAndNormalizers(t *testing.T) {
 		lookupFunc("internal/wtf8", "MapWellFormedPoll"):                       "wtf8.MapWellFormedPoll",
 		lookupMethod("internal/intl/number", "Formatter", "Format"):            "(*number.Formatter).Format",
 		lookupMethod("internal/intl/number", "Formatter", "FormatWithOptions"): "(*number.Formatter).FormatWithOptions",
-		lookupMethod("internal/intl/number", "Formatter", "FormatToString"):    "(*number.Formatter).FormatToString",
-		lookupMethod("internal/intl/number", "Formatter", "FormatRange"):       "(*number.Formatter).FormatRange",
+		lookupMethod("internal/intl/number", "Formatter", "formatToString"):    "(*number.Formatter).formatToString",
+		lookupMethod("internal/intl/number", "Formatter", "formatRange"):       "(*number.Formatter).formatRange",
 		lookupMethod("internal/intl/list", "Formatter", "FormatPolled"):        "(*list.Formatter).FormatPolled",
 	}
 
@@ -2711,7 +2698,7 @@ func TestLimitedFormattersAndNormalizers(t *testing.T) {
 }
 
 // ownedStringAllowlist lists non-test functions that intentionally call
-// RealmPart.NewOwnedString or RealmPart.NewOwnedASCIIString directly on an exact-sized
+// RealmPart.NewOwnedString or RealmPart.newOwnedASCIIString directly on an exact-sized
 // backing allocation.
 var ownedStringAllowlist = map[string]string{
 	"storage.RealmPart.NewBufferString":     "wtf8.Buffer.String allocates an exact-sized copy",
@@ -2791,10 +2778,10 @@ func builderStringCallKind(p *checkedPackage, expr ast.Expr, wtf8StringObj types
 }
 
 // TestOwnedStringBoundary enforces two invariants across all non-test packages:
-// 1. Direct calls to RealmPart.NewOwnedString and RealmPart.NewOwnedASCIIString are confined
+// 1. Direct calls to RealmPart.NewOwnedString and RealmPart.newOwnedASCIIString are confined
 // to ownedStringAllowlist.
 // 2. Builder .String() results are never passed directly (or via a local variable) to
-// NewString / NewASCIIString / NewOwnedString / NewOwnedASCIIString; callers must use
+// NewString / NewASCIIString / NewOwnedString / newOwnedASCIIString; callers must use
 // NewBuilderString, NewStringBuilder, NewASCIIBuilderString, or NewConcatenatedBuilderString.
 func TestOwnedStringBoundary(t *testing.T) {
 	prog := checkProgram(t, "../../...")
@@ -2834,16 +2821,15 @@ func TestOwnedStringBoundary(t *testing.T) {
 
 	ownedTargets := map[types.Object]string{
 		lookupMethod("internal/storage", "RealmPart", "NewOwnedString", true):      "RealmPart.NewOwnedString",
-		lookupMethod("internal/storage", "RealmPart", "NewOwnedASCIIString", true): "RealmPart.NewOwnedASCIIString",
+		lookupMethod("internal/storage", "RealmPart", "newOwnedASCIIString", true): "RealmPart.newOwnedASCIIString",
 	}
 
 	newStringTargets := map[types.Object]string{
 		lookupMethod("internal/storage", "RealmPart", "NewString", true):           "RealmPart.NewString",
 		lookupMethod("internal/storage", "RealmPart", "NewASCIIString", true):      "RealmPart.NewASCIIString",
 		lookupMethod("internal/storage", "RealmPart", "NewOwnedString", true):      "RealmPart.NewOwnedString",
-		lookupMethod("internal/storage", "RealmPart", "NewOwnedASCIIString", true): "RealmPart.NewOwnedASCIIString",
-		lookupMethod("internal/quiet", "Context", "NewString", false):              "quiet.Context.NewString",
-		lookupMethod("internal/quiet", "Context", "NewASCIIString", false):         "quiet.Context.NewASCIIString",
+		lookupMethod("internal/storage", "RealmPart", "newOwnedASCIIString", true): "RealmPart.newOwnedASCIIString",
+		lookupMethod("internal/quiet", "Context", "newString", false):              "quiet.Context.newString",
 	}
 
 	usedOwned := map[string]bool{}
@@ -3343,7 +3329,7 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 }
 
 // TestCompleteCacheMutations checks that individual fields of storage.CacheEntry and
-// storage.GlobalCache are never mutated piecemeal outside CacheEntry.SetInstanceShape
+// storage.GlobalCache are never mutated piecemeal outside CacheEntry.setInstanceShape
 // (which only updates holder and next on CacheOwn) and FuncProto.CorruptCaches, and that
 // every *CacheEntry / *GlobalCache dereference write assigns a complete composite literal.
 func TestCompleteCacheMutations(t *testing.T) {
@@ -3390,7 +3376,7 @@ func TestCompleteCacheMutations(t *testing.T) {
 									continue
 								}
 								switch owner {
-								case "storage.CacheEntry.SetInstanceShape":
+								case "storage.CacheEntry.setInstanceShape":
 									if what == "CacheEntry.holder" || what == "CacheEntry.next" {
 										usedAllow[owner] = true
 										continue
@@ -3422,7 +3408,7 @@ func TestCompleteCacheMutations(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"storage.CacheEntry.SetInstanceShape", "storage.FuncProto.CorruptCaches"} {
+	for _, name := range []string{"storage.CacheEntry.setInstanceShape", "storage.FuncProto.CorruptCaches"} {
 		if !usedAllow[name] {
 			t.Errorf("%s needs no cache-mutation allowlist entry", name)
 		}
@@ -3492,8 +3478,8 @@ func TestBytecodeInstrRewriteBoundary(t *testing.T) {
 
 // TestObjectFlagShapeBoundary checks that mutations to storage.Object's flags and pinned
 // fields stay confined to an explicit allowlist of internal/storage constructors and
-// transition helpers, with tight per-flag allowlists for ObjIsProto, ObjNotExtensible,
-// and PinnedGlobalSlots.
+// transition helpers, with tight per-flag allowlists for objIsProto, objNotExtensible,
+// and pinnedGlobalSlots.
 func TestObjectFlagShapeBoundary(t *testing.T) {
 	prog := checkProgram(t, "../../...")
 	flagsField := prog.field(t, "Object", "flags")
@@ -3517,20 +3503,20 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 		return obj
 	}
 	capabilityConsts := map[types.Object]string{
-		lookupConst("ObjIsProto"):        "ObjIsProto",
-		lookupConst("ObjNotExtensible"):  "ObjNotExtensible",
-		lookupConst("PinnedGlobalSlots"): "PinnedGlobalSlots",
+		lookupConst("objIsProto"):        "objIsProto",
+		lookupConst("objNotExtensible"):  "objNotExtensible",
+		lookupConst("pinnedGlobalSlots"): "pinnedGlobalSlots",
 	}
 	capabilityAllow := map[string]map[string]bool{
-		"ObjIsProto": {
+		"objIsProto": {
 			"storage.Space.markPrototype": true,
 		},
-		"ObjNotExtensible": {
+		"objNotExtensible": {
 			"storage.Object.MakeNonExtensible":   true,
 			"storage.Object.SealOrFreezePlain":   true,
 			"storage.RealmPart.NewTemplateArray": true,
 		},
-		"PinnedGlobalSlots": {
+		"pinnedGlobalSlots": {
 			"storage.NewGlobalObject": true,
 		},
 	}
@@ -3540,9 +3526,9 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 		"storage.NewGlobalObject":                           true,
 		"storage.NewInstance":                               true,
 		"storage.NewObjectLit":                              true,
-		"storage.NewObjectWithStorage":                      true,
+		"storage.newObjectWithStorage":                      true,
 		"storage.NewSimpleInstance":                         true,
-		"storage.NewTailObjectWithStorage":                  true,
+		"storage.newTailObjectWithStorage":                  true,
 		"storage.Object.ExtendExclusive":                    true,
 		"storage.Object.ExtendExclusiveJoined":              true,
 		"storage.Object.ExtendHeadExclusive":                true,
@@ -3569,9 +3555,9 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 		"storage.Object.setSharedNums":                      true,
 		"storage.Object.widenIntsToNums":                    true,
 		"storage.Poller.reallocElems":                       true,
-		"storage.PropertyObject.InitExotic":                 true,
-		"storage.PropertyObject.InitFunction":               true,
-		"storage.PropertyObject.InitMaterializedFunction":   true,
+		"storage.PropertyObject.initExotic":                 true,
+		"storage.PropertyObject.initFunction":               true,
+		"storage.PropertyObject.initMaterializedFunction":   true,
 		"storage.RealmPart.AddIndex":                        true,
 		"storage.RealmPart.AddMappedElement":                true,
 		"storage.RealmPart.CloneOrdinaryObject":             true,
@@ -3583,7 +3569,7 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 		"storage.RealmPart.NewMatchResultStorage":           true,
 		"storage.RealmPart.NewObjectFromPropertiesUnpolled": true,
 		"storage.RealmPart.NewOrdinaryObjectWithTailRoom":   true,
-		"storage.RealmPart.NewOwnedASCIIString":             true,
+		"storage.RealmPart.newOwnedASCIIString":             true,
 		"storage.RealmPart.NewOwnedString":                  true,
 		"storage.RealmPart.NewStringBuilder":                true,
 		"storage.RealmPart.NewTemplateArray":                true,

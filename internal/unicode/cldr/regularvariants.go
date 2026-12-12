@@ -6,7 +6,7 @@
 package cldr
 
 // RegularVariants are the variant subtags with regular status in CLDR.
-var RegularVariants = Strings{
+var RegularVariants = stringTable{
 	data: "1606nict1694acad19011959acad19941996abl1943akhmimicakuapemalalc97alukuanpezoao1990aranesarkaikaa" +
 		"santeauvernbaku1926balankabarlabasicengbauddhabciavbcizblbiscayanbiskeblaslbohairicbohoricboontb" +
 		"ornholmcisaupcolb1945cornucreissdajnkoekavskemodengfasciafayyumicfodomfonipafonkirshfonnapafonup" +

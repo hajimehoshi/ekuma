@@ -83,17 +83,17 @@ func BestAvailableLocalePolled(s string, poll func()) (string, bool) {
 	return allLocales.bestAvailableLocalePolled(s, poll)
 }
 
-// Matcher selects from an ordered set of available locales. Its zero value uses all available locales.
-type Matcher struct {
+// matcher selects from an ordered set of available locales. Its zero value uses all available locales.
+type matcher struct {
 	available map[string]bool
 	likely    likelyIndex
 }
 
-var allLocales Matcher
+var allLocales matcher
 
 // NewMatcher returns a matcher for an ordered subset of the available canonical locale identifiers.
-func NewMatcher(supported []string) Matcher {
-	m := Matcher{
+func NewMatcher(supported []string) matcher {
+	m := matcher{
 		available: make(map[string]bool, len(supported)),
 		likely:    likelyIndex{},
 	}
@@ -104,7 +104,7 @@ func NewMatcher(supported []string) Matcher {
 	return m
 }
 
-func (m Matcher) contains(s string) bool {
+func (m matcher) contains(s string) bool {
 	if m.available != nil {
 		return m.available[s]
 	}
@@ -113,7 +113,7 @@ func (m Matcher) contains(s string) bool {
 
 const localePollInterval = 1 << 10
 
-func (m Matcher) bestAvailableLocalePolled(s string, poll func()) (string, bool) {
+func (m matcher) bestAvailableLocalePolled(s string, poll func()) (string, bool) {
 	var steps int
 	for {
 		if poll != nil {
@@ -333,7 +333,7 @@ func (index likelyIndex) matchLanguage(want LanguageID, explicit subtagMask, lan
 }
 
 // matchingLocale returns the closest available locale and its distance, or an empty name if none matches.
-func (m Matcher) matchingLocale(t Tag, bestFit bool, poll func()) (string, int) {
+func (m matcher) matchingLocale(t Tag, bestFit bool, poll func()) (string, int) {
 	name := t.BaseNamePolled(poll)
 	prefix, _ := m.bestAvailableLocalePolled(name, poll)
 	if !bestFit || prefix == name {
@@ -394,7 +394,7 @@ var requestDemotion = cldr.RegionDistance("en", "Latn", "US", "GB")
 
 // MatchPolled returns the selected locale and corresponding canonical request, calling poll
 // periodically over long lists or tags.
-func (m Matcher) MatchPolled(requested []string, defaultLocale string, bestFit bool, poll func()) (string, Tag) {
+func (m matcher) MatchPolled(requested []string, defaultLocale string, bestFit bool, poll func()) (string, Tag) {
 	var best string
 	var request Tag
 	remainingDistance := cldr.DefaultScriptDistance

@@ -240,7 +240,7 @@ func TestPrependElementsPacked(t *testing.T) {
 		run := []Value{Number(1), Number(2), Number(3)}
 		a1 := r.NewArrayOfConstants(run)
 		a2 := r.NewArrayOfConstants(run)
-		if a1.pinned&SharedElems == 0 || !a1.isPackedNums() {
+		if a1.pinned&sharedElems == 0 || !a1.isPackedNums() {
 			t.Fatalf("expected shared PackedNums, pinned=%v", a1.pinned)
 		}
 		n, ok := r.PrependElements(a1, []Value{Number(0)})

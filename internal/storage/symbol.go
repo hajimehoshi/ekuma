@@ -11,7 +11,7 @@ import (
 func (sp *Space) InitSymbolShape() {
 	sp.symbolShape = &Shape{
 		space: sp,
-		small: []ShapeEntry{},
+		small: []shapeEntry{},
 	}
 }
 
@@ -23,7 +23,7 @@ func (sp *Space) NewSymbol(desc wtf8.String, hasDesc bool) *Object {
 			shape: sp.symbolShape,
 			text:  desc,
 			tail:  objectTail{ext: true},
-		}).Init()
+		}).init()
 	}
 	return newText(&textObject{
 		kind:       KindSymbol,

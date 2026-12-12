@@ -7,7 +7,7 @@ package cldr
 
 // PreferredHours maps regions, or languages and regions, to their preferred hour symbols in date patterns ("h", "H", "K" or "k").
 var PreferredHours = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "001419ACADAEAFAGAIALAMAOARASATAUAWAXAZBABBBDBEBFBGBHBIBJBLBMBNBOBQBRBSBTBWBYBZCACCCDCFCGCHCICKCL" +
 			"CMCNCOCPCRCUCVCWCXCYCZDEDGDJDKDMDODZEAECEEEGEHERESETFIFJFKFMFOFRGAGBGDGEGFGGGHGIGLGMGNGPGQGRGSGT" +
 			"GUGWGYHKHNHRHTHUICIDIEILIMINIOIQIRISITJEJMJOJPKEKGKHKIKMKNKPKRKWKYKZLALBLCLILKLRLSLTLULVLYMAMCMD" +
@@ -36,7 +36,7 @@ var PreferredHours = Map{
 			610, 615, 620, 625, 630,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "HhHHhHhHhHHHhHhHHHHhhHHHhHHHhhhHHhhHHHhHHHHHHHHHHhHhhHHHhHHHhHhhhHhHhhhHhHhHhHHHHhHHHhHHhHHHhHhh" +
 			"HhhhHHHHHHHHhHhHHHHhhHHHhhHhhhhhHHhhHHhhHHHhHHHHHHhHHHHhhHhHHHHhhhHhHHHHhHHHHHhhhhHhhhHHHhhHhHhH" +
 			"HHHHhhHhHhHHHHhHHhHhHhHhhHhhHHHHHHhhHhhHHHhhHHHhhhhHhHhHhHHHHHhHhhHhHHHHHhhHHhHhhhhhH",
@@ -65,7 +65,7 @@ var PreferredHours = Map{
 
 // AllowedHours maps regions, or languages and regions, to the hour symbols that their date patterns may use, most preferred first and separated by spaces. A symbol may be followed by "b" or "B" for the day period that goes with it.
 var AllowedHours = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "001419ACADAEAFAGAIALAMAOARASATAUAWAXAZBABBBDBEBFBGBHBIBJBLBMBNBOBQBRBSBTBWBYBZCACCCDCFCGCHCICKCL" +
 			"CMCNCOCPCRCUCVCWCXCYCZDEDGDJDKDMDODZEAECEEEGEHERESETFIFJFKFMFOFRGAGBGDGEGFGGGHGIGLGMGNGPGQGRGSGT" +
 			"GUGWGYHKHNHRHTHUICIDIEILIMINIOIQIRISITJEJMJOJPKEKGKHKIKMKNKPKRKWKYKZLALBLCLILKLRLSLTLULVLYMAMCMD" +
@@ -94,7 +94,7 @@ var AllowedHours = Map{
 			610, 615, 620, 625, 630,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "H hh H hB hbH h hb hBH hBh hB hb HH hb hB hh hb H hBH h hb hBh H hBH hBH hBH h hB hbh HH hBh hb " +
 			"H hBH hBHH hB hH hB hh hb H hBh hB HH hBH hBH hB hh hB hb HH hH hBH hBh hb H hBhb hB h Hh H hB h" +
 			"bHH hBh hb H hBh HH h hb hBH hH h hb hBh hb H hBH h hb hBhB HH h hBH hBH hB hH hBH h hb hBH h hB" +

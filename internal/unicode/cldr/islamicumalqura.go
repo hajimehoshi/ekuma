@@ -10,13 +10,13 @@ import _ "embed"
 //go:embed islamicumalquradata.deflate
 var islamicUmalquraDataBlocks string
 
-// IslamicUmalquraData maps locales to the names and patterns of the islamic-umalqura calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [Absent].
+// IslamicUmalquraData maps locales to the names and patterns of the islamic-umalqura calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [absent].
 var IslamicUmalquraData = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "",
 		ends: []uint32{},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "",
 		ends: []uint32{},
 	},

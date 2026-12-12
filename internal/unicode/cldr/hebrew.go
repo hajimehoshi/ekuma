@@ -10,9 +10,9 @@ import _ "embed"
 //go:embed hebrewdata.deflate
 var hebrewDataBlocks string
 
-// HebrewData maps locales to the names and patterns of the hebrew calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [Absent].
+// HebrewData maps locales to the names and patterns of the hebrew calendar that differ from the tables it falls back to, as records in the form of [Field] with the keys that calendarFields in gen.go describes. A field that the calendar does not have has the value [absent].
 var HebrewData = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "adyafagqakamarasasaastazbasbebembezbgbgcbhoblobmbnbobrbrxbsbs-Cyrlcaccpcebcggchrckbcscvcydadavde" +
 			"djedoidsbduadyoebueeelenen-001en-AEen-CAen-DKen-FIen-HKen-IDen-INen-JPeoeses-419es-ARes-PAeteuew" +
 			"ofaffff-Adlmfifilfofrfr-CAfr-CHfurfygagaagdglgswguguzhahehihrhsbhuhyiaidigisitjajmcjvkakabkamkbd" +
@@ -40,7 +40,7 @@ var HebrewData = Map{
 			700, 702,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1eFf\x1fEEEE, d MMMM y\x1eFl\x1fd MMMM y\x1eFm\x1fd MMM y\x1eFs\x1fd MMM y\x1eIM/M\x1fMMM\u2009–\u2009MMM\x1eIMEd/M\x1fE, d MMM\u2009–\u2009" +
 			"E, d MMM\x1eIMEd/d\x1fE, d MMM\u2009–\u2009E, d MMM\x1eIMMMEd/M\x1fE, d MMM\u2009–\u2009E, d MMM\x1eIMMMEd/d\x1fE, d MMM\u2009" +
 			"–\u2009E, d MMM\x1eIMMMd/M\x1fd MMM\u2009–\u2009d MMM\x1eIMMMd/d\x1fd\u2009–\u2009d MMM\x1eIMd/M\x1fd MMM\u2009–\u2009d MMM\x1eIMd" +

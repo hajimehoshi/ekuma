@@ -82,7 +82,7 @@ func MapWellFormedLimitedPoll(s String, limit int, f func(s string, remaining in
 			poll()
 		}
 		r, size := DecodeRune(s)
-		if !b.TryWriteRune(r) {
+		if !b.tryWriteRune(r) {
 			return "", false
 		}
 		s = s[size:]

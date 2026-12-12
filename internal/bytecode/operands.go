@@ -11,21 +11,21 @@ import (
 type OperandKind uint8
 
 const (
-	// OperandUnused is an operand that the instruction does not use, which is 0.
-	OperandUnused OperandKind = iota
+	// operandUnused is an operand that the instruction does not use, which is 0.
+	operandUnused OperandKind = iota
 
-	// OperandReg is a register.
-	OperandReg
+	// operandReg is a register.
+	operandReg
 
-	// OperandOptReg is a register, or -1 for none.
-	OperandOptReg
+	// operandOptReg is a register, or -1 for none.
+	operandOptReg
 
-	// OperandConst is an index into [Func.Consts].
-	OperandConst
+	// operandConst is an index into [Func.Consts].
+	operandConst
 
-	// OperandConstRun is an index into [Func.Consts] at which a run of constants starts. It is
-	// the operand b of an instruction whose operand c, an [OperandInt], is the length of the run.
-	OperandConstRun
+	// operandConstRun is an index into [Func.Consts] at which a run of constants starts. It is
+	// the operand b of an instruction whose operand c, an [operandInt], is the length of the run.
+	operandConstRun
 
 	// OperandKey is an index into [Func.Keys].
 	OperandKey
@@ -36,60 +36,60 @@ const (
 	// OperandTarget is the index of the instruction that a jump goes to.
 	OperandTarget
 
-	// OperandInt is an integer.
-	OperandInt
+	// operandInt is an integer.
+	operandInt
 
 	// OperandCount is the number of registers that it adds to a [Regs] with Counted set.
 	OperandCount
 
-	// OperandFlag is 0 or 1.
-	OperandFlag
+	// operandFlag is 0 or 1.
+	operandFlag
 
-	// OperandUpval is an index into the upvalues of the running function.
-	OperandUpval
+	// operandUpval is an index into the upvalues of the running function.
+	operandUpval
 
-	// OperandProto is an index into [Func.Protos].
-	OperandProto
+	// operandProto is an index into [Func.Protos].
+	operandProto
 
-	// OperandRegExp is an index into [Func.RegExps].
-	OperandRegExp
+	// operandRegExp is an index into [Func.RegExps].
+	operandRegExp
 
-	// OperandTemplate is an index into [Func.Templates].
-	OperandTemplate
+	// operandTemplate is an index into [Func.Templates].
+	operandTemplate
 
-	// OperandObjectLit is an index into [Func.ObjectLits].
-	OperandObjectLit
+	// operandObjectLit is an index into [Func.ObjectLits].
+	operandObjectLit
 
-	// OperandEvalScope is an index into [Func.EvalScopes].
-	OperandEvalScope
+	// operandEvalScope is an index into [Func.EvalScopes].
+	operandEvalScope
 
-	// OperandThrow is one of the Throw kinds, such as [ThrowTypeError].
-	OperandThrow
+	// operandThrow is one of the Throw kinds, such as [ThrowTypeError].
+	operandThrow
 
-	// OperandDecl is one of the Decl kinds, such as [DeclVar].
-	OperandDecl
+	// operandDecl is one of the Decl kinds, such as [DeclVar].
+	operandDecl
 
-	// OperandIter is one of the Iter kinds, such as [IterSync].
-	OperandIter
+	// operandIter is one of the Iter kinds, such as [IterSync].
+	operandIter
 
-	// OperandElem is an Elem kind, such as [ElemField], combined as [ElemStatic] and [ElemValue] allow.
-	OperandElem
+	// operandElem is an Elem kind, such as [ElemField], combined as [ElemStatic] and [ElemValue] allow.
+	operandElem
 
-	// OperandDispose is one of the Dispose hints, such as [DisposeSync].
-	OperandDispose
+	// operandDispose is one of the Dispose hints, such as [DisposeSync].
+	operandDispose
 
-	// OperandNamePrefix is one of the NamePrefix kinds, such as [NamePrefixNone].
-	OperandNamePrefix
+	// operandNamePrefix is one of the NamePrefix kinds, such as [NamePrefixNone].
+	operandNamePrefix
 
-	// OperandPrim is one of the Prim values, such as [PrimUndefined].
-	OperandPrim
+	// operandPrim is one of the Prim values, such as [PrimUndefined].
+	operandPrim
 
-	// OperandGlobalVar is a set of GlobalVar flags, such as [GlobalVarFunc].
-	OperandGlobalVar
+	// operandGlobalVar is a set of GlobalVar flags, such as [GlobalVarFunc].
+	operandGlobalVar
 
-	// OperandGlobalCache is the index of an inline cache of a global variable, below
+	// operandGlobalCache is the index of an inline cache of a global variable, below
 	// [Func.NumGlobalCaches].
-	OperandGlobalCache
+	operandGlobalCache
 )
 
 // Field names an operand: a, b or c of an instruction, or x.a or x.b of the [OpExtra] after it.
@@ -118,8 +118,8 @@ type Regs struct {
 // RegsToEnd as [Regs.Len] makes the run go on through the last register of the function.
 const RegsToEnd = -1
 
-// Operands describes the operands of an opcode and the registers that its instructions use.
-type Operands struct {
+// operands describes the operands of an opcode and the registers that its instructions use.
+type operands struct {
 	// A, B and C are what the operands a, b and c hold.
 	A, B, C OperandKind
 
@@ -138,7 +138,7 @@ type Operands struct {
 }
 
 // Operands returns the description of the operands of op, which must be an opcode.
-func (op Opcode) Operands() Operands {
+func (op Opcode) Operands() operands {
 	return opcodes[op].operands
 }
 
@@ -148,15 +148,15 @@ func (op Opcode) Operands() Operands {
 type Flow uint8
 
 const (
-	// FlowNext continues with the next instruction. As a fusion or a fast path, it may also do
+	// flowNext continues with the next instruction. As a fusion or a fast path, it may also do
 	// the work of one or more of the instructions that follow and continue after them.
-	FlowNext Flow = iota + 1
+	flowNext Flow = iota + 1
 
 	// FlowEnd never continues with the next instruction, as a jump, a return or a throw.
 	FlowEnd
 
 	// FlowNextOrSkip continues with the next instruction, or does the work of the next
-	// instruction itself and continues with the one after it. Unlike the skips of [FlowNext],
+	// instruction itself and continues with the one after it. Unlike the skips of [flowNext],
 	// this skip is one that the flow passes model, and only the opcodes whose skip they model
 	// have this flow.
 	FlowNextOrSkip
@@ -221,201 +221,201 @@ var (
 
 // The operands of the families of opcodes.
 var (
-	loadOperands = Operands{
-		A:      OperandReg,
+	loadOperands = operands{
+		A:      operandReg,
 		Writes: regA,
 	}
-	unaryOperands = Operands{
-		A:      OperandReg,
-		B:      OperandReg,
+	unaryOperands = operands{
+		A:      operandReg,
+		B:      operandReg,
 		Reads:  regB,
 		Writes: regA,
 	}
-	binaryOperands = Operands{
-		A:      OperandReg,
-		B:      OperandReg,
-		C:      OperandReg,
+	binaryOperands = operands{
+		A:      operandReg,
+		B:      operandReg,
+		C:      operandReg,
 		Reads:  regBC,
 		Writes: regA,
 	}
-	binaryKOperands = Operands{
-		A:      OperandReg,
-		B:      OperandReg,
-		C:      OperandConst,
+	binaryKOperands = operands{
+		A:      operandReg,
+		B:      operandReg,
+		C:      operandConst,
 		Reads:  regB,
 		Writes: regA,
 	}
-	binaryIntOperands = Operands{
-		A:      OperandReg,
-		B:      OperandReg,
-		C:      OperandInt,
+	binaryIntOperands = operands{
+		A:      operandReg,
+		B:      operandReg,
+		C:      operandInt,
 		Reads:  regB,
 		Writes: regA,
 	}
-	getGlobalOperands = Operands{
-		A:      OperandReg,
+	getGlobalOperands = operands{
+		A:      operandReg,
 		B:      OperandKey,
-		C:      OperandGlobalCache,
+		C:      operandGlobalCache,
 		Writes: regA,
 	}
-	setGlobalOperands = Operands{
-		A:     OperandReg,
+	setGlobalOperands = operands{
+		A:     operandReg,
 		B:     OperandKey,
-		C:     OperandGlobalCache,
+		C:     operandGlobalCache,
 		Reads: regA,
 	}
-	getPropOperands = Operands{
-		A:      OperandReg,
-		B:      OperandReg,
+	getPropOperands = operands{
+		A:      operandReg,
+		B:      operandReg,
 		C:      OperandSite,
 		Reads:  regB,
 		Writes: regA,
 	}
-	setPropOperands = Operands{
-		A:     OperandReg,
+	setPropOperands = operands{
+		A:     operandReg,
 		B:     OperandSite,
-		C:     OperandReg,
+		C:     operandReg,
 		Reads: regAC,
 	}
-	storeOperands = Operands{
-		A:     OperandReg,
-		B:     OperandReg,
-		C:     OperandReg,
+	storeOperands = operands{
+		A:     operandReg,
+		B:     operandReg,
+		C:     operandReg,
 		Reads: regABC,
 	}
-	storeIntOperands = Operands{
-		A:     OperandReg,
-		B:     OperandInt,
-		C:     OperandReg,
+	storeIntOperands = operands{
+		A:     operandReg,
+		B:     operandInt,
+		C:     operandReg,
 		Reads: regAC,
 	}
-	superStoreOperands = Operands{
-		A:     OperandReg,
-		B:     OperandReg,
-		C:     OperandReg,
+	superStoreOperands = operands{
+		A:     operandReg,
+		B:     operandReg,
+		C:     operandReg,
 		Extra: true,
-		XA:    OperandReg,
+		XA:    operandReg,
 		Reads: superStoreReads,
 	}
-	accessorOperands = Operands{
-		A:     OperandReg,
-		B:     OperandReg,
-		C:     OperandReg,
+	accessorOperands = operands{
+		A:     operandReg,
+		B:     operandReg,
+		C:     operandReg,
 		Extra: true,
-		XA:    OperandFlag,
-		XB:    OperandFlag,
+		XA:    operandFlag,
+		XB:    operandFlag,
 		Reads: regABC,
 	}
-	jumpIfOperands = Operands{
+	jumpIfOperands = operands{
 		A:     OperandTarget,
-		B:     OperandReg,
+		B:     operandReg,
 		Reads: regB,
 	}
-	jumpNullishOperands = Operands{
+	jumpNullishOperands = operands{
 		A:     OperandTarget,
-		B:     OperandReg,
-		C:     OperandFlag,
+		B:     operandReg,
+		C:     operandFlag,
 		Reads: regB,
 	}
-	jumpCmpOperands = Operands{
+	jumpCmpOperands = operands{
 		A:     OperandTarget,
-		B:     OperandReg,
-		C:     OperandReg,
+		B:     operandReg,
+		C:     operandReg,
 		Reads: regBC,
 	}
-	jumpCmpKOperands = Operands{
+	jumpCmpKOperands = operands{
 		A:     OperandTarget,
-		B:     OperandReg,
-		C:     OperandConst,
+		B:     operandReg,
+		C:     operandConst,
 		Reads: regB,
 	}
-	jumpCmpPOperands = Operands{
+	jumpCmpPOperands = operands{
 		A:     OperandTarget,
-		B:     OperandReg,
-		C:     OperandPrim,
+		B:     operandReg,
+		C:     operandPrim,
 		Reads: regB,
 	}
 	// valueOrJumpOperands is for the instructions that produce a value or jump.
-	valueOrJumpOperands = Operands{
-		A:      OperandReg,
-		B:      OperandReg,
+	valueOrJumpOperands = operands{
+		A:      operandReg,
+		B:      operandReg,
 		C:      OperandTarget,
 		Reads:  regB,
 		Writes: regA,
 	}
-	callOperands = Operands{
-		A:      OperandReg,
-		B:      OperandReg,
+	callOperands = operands{
+		A:      operandReg,
+		B:      operandReg,
 		C:      OperandCount,
 		Reads:  callReads,
 		Writes: callWrites,
 	}
-	callUndefOperands = Operands{
-		A:      OperandReg,
-		B:      OperandReg,
+	callUndefOperands = operands{
+		A:      operandReg,
+		B:      operandReg,
 		C:      OperandCount,
 		Reads:  callUndefReads,
 		Writes: callUndefWrites,
 	}
-	applyFwdOperands = Operands{
-		A:      OperandReg,
-		B:      OperandReg,
-		C:      OperandReg,
+	applyFwdOperands = operands{
+		A:      operandReg,
+		B:      operandReg,
+		C:      operandReg,
 		Extra:  true,
-		XA:     OperandReg,
+		XA:     operandReg,
 		Reads:  applyFwdReads,
 		Writes: applyFwdWrites,
 	}
-	callFwdOperands = Operands{
-		A:      OperandReg,
-		B:      OperandReg,
-		C:      OperandReg,
+	callFwdOperands = operands{
+		A:      operandReg,
+		B:      operandReg,
+		C:      operandReg,
 		Reads:  fwdReads,
 		Writes: regAC,
 	}
-	callSpreadOperands = Operands{
-		A:      OperandReg,
-		B:      OperandReg,
+	callSpreadOperands = operands{
+		A:      operandReg,
+		B:      operandReg,
 		Reads:  spreadReads,
 		Writes: regA,
 	}
-	callEvalOperands = Operands{
-		A:      OperandReg,
-		B:      OperandReg,
+	callEvalOperands = operands{
+		A:      operandReg,
+		B:      operandReg,
 		C:      OperandCount,
 		Extra:  true,
-		XA:     OperandEvalScope,
+		XA:     operandEvalScope,
 		Reads:  callReads,
 		Writes: callWrites,
 	}
-	callEvalSpreadOperands = Operands{
-		A:      OperandReg,
-		B:      OperandReg,
+	callEvalSpreadOperands = operands{
+		A:      operandReg,
+		B:      operandReg,
 		Extra:  true,
-		XA:     OperandEvalScope,
+		XA:     operandEvalScope,
 		Reads:  spreadReads,
 		Writes: regA,
 	}
-	getScopedOperands = Operands{
-		A:      OperandReg,
-		B:      OperandReg,
+	getScopedOperands = operands{
+		A:      operandReg,
+		B:      operandReg,
 		C:      OperandKey,
 		Reads:  regB,
 		Writes: regA,
 	}
-	setScopedOperands = Operands{
-		A:     OperandReg,
-		B:     OperandReg,
+	setScopedOperands = operands{
+		A:     operandReg,
+		B:     operandReg,
 		C:     OperandKey,
 		Reads: regAB,
 	}
-	useOperands = Operands{
-		A:     OperandReg,
+	useOperands = operands{
+		A:     operandReg,
 		Reads: regA,
 	}
-	usePairOperands = Operands{
-		A:     OperandReg,
-		B:     OperandReg,
+	usePairOperands = operands{
+		A:     operandReg,
+		B:     operandReg,
 		Reads: regAB,
 	}
 )
@@ -423,84 +423,84 @@ var (
 // opcodes holds the name, the operands and the flow of every opcode.
 var opcodes = [...]struct {
 	name     string
-	operands Operands
+	operands operands
 	flow     Flow
 }{
 	OpLoadK: {
 		name: "OpLoadK",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandConst,
+		operands: operands{
+			A:      operandReg,
+			B:      operandConst,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpLoadInt: {
 		name: "OpLoadInt",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandInt,
+		operands: operands{
+			A:      operandReg,
+			B:      operandInt,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpLoadUndef: {
 		name:     "OpLoadUndef",
 		operands: loadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoadNull: {
 		name:     "OpLoadNull",
 		operands: loadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoadTrue: {
 		name:     "OpLoadTrue",
 		operands: loadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoadFalse: {
 		name:     "OpLoadFalse",
 		operands: loadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoadTDZ: {
 		name:     "OpLoadTDZ",
 		operands: loadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpMove: {
 		name:     "OpMove",
 		operands: unaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 
 	OpCheckTDZ: {
 		name: "OpCheckTDZ",
-		operands: Operands{
-			A:     OperandReg,
+		operands: operands{
+			A:     operandReg,
 			B:     OperandKey,
 			Reads: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpRequireCoercible: {
 		name:     "OpRequireCoercible",
 		operands: useOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpThrowConstAssign: {
 		name: "OpThrowConstAssign",
-		operands: Operands{
+		operands: operands{
 			A: OperandKey,
 		},
 		flow: FlowEnd,
 	},
 	OpThrowError: {
 		name: "OpThrowError",
-		operands: Operands{
-			A: OperandThrow,
-			B: OperandConst,
+		operands: operands{
+			A: operandThrow,
+			B: operandConst,
 		},
 		flow: FlowEnd,
 	},
@@ -508,262 +508,262 @@ var opcodes = [...]struct {
 	OpGetGlobal: {
 		name:     "OpGetGlobal",
 		operands: getGlobalOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpGetGlobalStrict: {
 		name:     "OpGetGlobalStrict",
 		operands: getGlobalOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpGetGlobalOrUndef: {
 		name:     "OpGetGlobalOrUndef",
 		operands: getGlobalOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpGetGlobalOrUndefStrict: {
 		name:     "OpGetGlobalOrUndefStrict",
 		operands: getGlobalOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSetGlobal: {
 		name:     "OpSetGlobal",
 		operands: setGlobalOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSetGlobalStrict: {
 		name:     "OpSetGlobalStrict",
 		operands: setGlobalOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpPutGlobal: {
 		name:     "OpPutGlobal",
 		operands: setGlobalOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpPutGlobalStrict: {
 		name:     "OpPutGlobalStrict",
 		operands: setGlobalOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpCopyPropToGlobal: {
 		name: "OpCopyPropToGlobal",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
 			C:      OperandTarget,
 			Reads:  regB,
 			Writes: regPairA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpResolveGlobal: {
 		name:     "OpResolveGlobal",
 		operands: getGlobalOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDeleteName: {
 		name: "OpDeleteName",
-		operands: Operands{
-			A:      OperandReg,
+		operands: operands{
+			A:      operandReg,
 			B:      OperandKey,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpDeclareGlobalVar: {
 		name: "OpDeclareGlobalVar",
-		operands: Operands{
+		operands: operands{
 			A:     OperandKey,
-			B:     OperandGlobalVar,
-			C:     OperandOptReg,
+			B:     operandGlobalVar,
+			C:     operandOptReg,
 			Reads: regC,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpDeclareGlobalLex: {
 		name: "OpDeclareGlobalLex",
-		operands: Operands{
+		operands: operands{
 			A: OperandKey,
-			B: OperandFlag,
+			B: operandFlag,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpInitGlobalLex: {
 		name: "OpInitGlobalLex",
-		operands: Operands{
-			A:     OperandReg,
+		operands: operands{
+			A:     operandReg,
 			B:     OperandKey,
 			Reads: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpCheckGlobalDecl: {
 		name: "OpCheckGlobalDecl",
-		operands: Operands{
+		operands: operands{
 			A: OperandKey,
-			B: OperandDecl,
+			B: operandDecl,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpDeclareAnnexB: {
 		name: "OpDeclareAnnexB",
-		operands: Operands{
-			A:      OperandReg,
+		operands: operands{
+			A:      operandReg,
 			B:      OperandKey,
-			C:      OperandGlobalVar,
+			C:      operandGlobalVar,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 
 	OpGetUpval: {
 		name: "OpGetUpval",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandUpval,
+		operands: operands{
+			A:      operandReg,
+			B:      operandUpval,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpGetUpvalChecked: {
 		name: "OpGetUpvalChecked",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandUpval,
+		operands: operands{
+			A:      operandReg,
+			B:      operandUpval,
 			C:      OperandKey,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpSetUpval: {
 		name: "OpSetUpval",
-		operands: Operands{
-			A:     OperandReg,
-			B:     OperandUpval,
+		operands: operands{
+			A:     operandReg,
+			B:     operandUpval,
 			Reads: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpIncUpval: {
 		name: "OpIncUpval",
-		operands: Operands{
-			A: OperandUpval,
+		operands: operands{
+			A: operandUpval,
 			B: OperandKey,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpDecUpval: {
 		name: "OpDecUpval",
-		operands: Operands{
-			A: OperandUpval,
+		operands: operands{
+			A: operandUpval,
 			B: OperandKey,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpCloseUpvals: {
 		name: "OpCloseUpvals",
-		operands: Operands{
-			A:     OperandReg,
+		operands: operands{
+			A:     operandReg,
 			Reads: []Regs{{At: FieldA, Len: RegsToEnd}},
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpClosure: {
 		name: "OpClosure",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandProto,
+		operands: operands{
+			A:      operandReg,
+			B:      operandProto,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 
 	OpLoadThis: {
 		name:     "OpLoadThis",
 		operands: loadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoadThisSloppy: {
 		name:     "OpLoadThisSloppy",
 		operands: loadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoadCallee: {
 		name:     "OpLoadCallee",
 		operands: loadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoadNewTarget: {
 		name:     "OpLoadNewTarget",
 		operands: loadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoadHome: {
 		name:     "OpLoadHome",
 		operands: loadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpArguments: {
 		name: "OpArguments",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandFlag,
+		operands: operands{
+			A:      operandReg,
+			B:      operandFlag,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpRestArgs: {
 		name: "OpRestArgs",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandInt,
+		operands: operands{
+			A:      operandReg,
+			B:      operandInt,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpGetArgsLength: {
 		name: "OpGetArgsLength",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
 			C:      OperandSite,
 			Reads:  regB,
 			Writes: regAB,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpGetArgsIndex: {
 		name: "OpGetArgsIndex",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
-			C:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandReg,
 			Reads:  regBC,
 			Writes: regAB,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpGetArgsIndexInt: {
 		name: "OpGetArgsIndexInt",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
-			C:      OperandInt,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandInt,
 			Reads:  regB,
 			Writes: regAB,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 
 	OpGetProp: {
 		name:     "OpGetProp",
 		operands: getPropOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpGetPropAdd: {
 		name:     "OpGetPropAdd",
 		operands: getPropOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpGetPropChain: {
 		name:     "OpGetPropChain",
@@ -772,333 +772,333 @@ var opcodes = [...]struct {
 	},
 	OpGetMethod: {
 		name: "OpGetMethod",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
 			C:      OperandSite,
 			Reads:  regB,
 			Writes: regPairA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpGetLength: {
 		name:     "OpGetLength",
 		operands: getPropOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpGetIndex: {
 		name:     "OpGetIndex",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpGetIndexInt: {
 		name: "OpGetIndexInt",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
-			C:      OperandInt,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandInt,
 			Reads:  regB,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpSetProp: {
 		name:     "OpSetProp",
 		operands: setPropOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSetPropStrict: {
 		name:     "OpSetPropStrict",
 		operands: setPropOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSetIndex: {
 		name:     "OpSetIndex",
 		operands: storeOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSetIndexStrict: {
 		name:     "OpSetIndexStrict",
 		operands: storeOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSetIndexInt: {
 		name:     "OpSetIndexInt",
 		operands: storeIntOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSetIndexIntStrict: {
 		name:     "OpSetIndexIntStrict",
 		operands: storeIntOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDeleteProp: {
 		name:     "OpDeleteProp",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDeletePropStrict: {
 		name:     "OpDeletePropStrict",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpIn: {
 		name:     "OpIn",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpInstanceof: {
 		name: "OpInstanceof",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
-			C:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandReg,
 			Extra:  true,
 			XA:     OperandSite,
 			Reads:  regBC,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpToPropertyKey: {
 		name: "OpToPropertyKey",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
-			C:      OperandOptReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandOptReg,
 			Reads:  regBC,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 
 	OpSuperBase: {
 		name:     "OpSuperBase",
 		operands: unaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpGetSuper: {
 		name: "OpGetSuper",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
-			C:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandReg,
 			Extra:  true,
-			XA:     OperandReg,
-			XB:     OperandFlag,
+			XA:     operandReg,
+			XB:     operandFlag,
 			Reads:  []Regs{{At: FieldB, Len: 1}, {At: FieldC, Len: 1}, {At: FieldXA, Len: 1}},
 			Writes: regAC,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpSetSuper: {
 		name:     "OpSetSuper",
 		operands: superStoreOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSetSuperStrict: {
 		name:     "OpSetSuperStrict",
 		operands: superStoreOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 
 	OpHasPrivate: {
 		name:     "OpHasPrivate",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpGetPrivate: {
 		name:     "OpGetPrivate",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSetPrivate: {
 		name:     "OpSetPrivate",
 		operands: storeOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 
 	OpAdd: {
 		name:     "OpAdd",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSub: {
 		name:     "OpSub",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpMul: {
 		name:     "OpMul",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpMulAdd: {
 		name:     "OpMulAdd",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpMulSub: {
 		name:     "OpMulSub",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDiv: {
 		name:     "OpDiv",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpMod: {
 		name:     "OpMod",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpExp: {
 		name:     "OpExp",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpBitOr: {
 		name:     "OpBitOr",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpBitAnd: {
 		name:     "OpBitAnd",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpBitXor: {
 		name:     "OpBitXor",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpShl: {
 		name:     "OpShl",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpShr: {
 		name:     "OpShr",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpUShr: {
 		name:     "OpUShr",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 
 	OpAddK: {
 		name:     "OpAddK",
 		operands: binaryKOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSubK: {
 		name:     "OpSubK",
 		operands: binaryKOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpMulK: {
 		name:     "OpMulK",
 		operands: binaryKOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDivK: {
 		name:     "OpDivK",
 		operands: binaryKOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpModK: {
 		name:     "OpModK",
 		operands: binaryKOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpBitOrK: {
 		name:     "OpBitOrK",
 		operands: binaryIntOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpBitAndK: {
 		name:     "OpBitAndK",
 		operands: binaryIntOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpShlK: {
 		name:     "OpShlK",
 		operands: binaryIntOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpShrK: {
 		name:     "OpShrK",
 		operands: binaryIntOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpUShrK: {
 		name:     "OpUShrK",
 		operands: binaryIntOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 
 	OpNeg: {
 		name:     "OpNeg",
 		operands: unaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpPlus: {
 		name:     "OpPlus",
 		operands: unaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpNot: {
 		name:     "OpNot",
 		operands: unaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpBitNot: {
 		name:     "OpBitNot",
 		operands: unaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpTypeof: {
 		name:     "OpTypeof",
 		operands: unaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpInc: {
 		name:     "OpInc",
 		operands: unaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDec: {
 		name:     "OpDec",
 		operands: unaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpToNumeric: {
 		name:     "OpToNumeric",
 		operands: unaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpPostInc: {
 		name: "OpPostInc",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
 			Reads:  regB,
 			Writes: regAB,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpPostDec: {
 		name: "OpPostDec",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
 			Reads:  regB,
 			Writes: regAB,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpIncGetIndex: {
 		name:     "OpIncGetIndex",
@@ -1107,9 +1107,9 @@ var opcodes = [...]struct {
 	},
 	OpPostIncGetIndex: {
 		name: "OpPostIncGetIndex",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
 			Reads:  regB,
 			Writes: regAB,
 		},
@@ -1117,145 +1117,145 @@ var opcodes = [...]struct {
 	},
 	OpToString: {
 		name: "OpToString",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
-			C:      OperandInt,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandInt,
 			Reads:  regB,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpToAddString: {
 		name: "OpToAddString",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
-			C:      OperandInt,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandInt,
 			Reads:  regB,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpConcat: {
 		name: "OpConcat",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
 			C:      OperandCount,
 			Reads:  []Regs{{At: FieldB, Counted: true}},
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpCheckConcat: {
 		name: "OpCheckConcat",
-		operands: Operands{
-			B:     OperandReg,
+		operands: operands{
+			B:     operandReg,
 			C:     OperandCount,
 			Reads: []Regs{{At: FieldB, Counted: true}},
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpAppend: {
 		name: "OpAppend",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
 			Reads:  regAB,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpSeal: {
 		name: "OpSeal",
-		operands: Operands{
-			A:     OperandReg,
+		operands: operands{
+			A:     operandReg,
 			Reads: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpAppendK: {
 		name: "OpAppendK",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandConst,
+		operands: operands{
+			A:      operandReg,
+			B:      operandConst,
 			Reads:  regA,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpPrepend: {
 		name: "OpPrepend",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
 			Reads:  regAB,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpPrependK: {
 		name: "OpPrependK",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandConst,
-			C:      OperandFlag,
+		operands: operands{
+			A:      operandReg,
+			B:      operandConst,
+			C:      operandFlag,
 			Reads:  regA,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpConcatK: {
 		name:     "OpConcatK",
 		operands: binaryKOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 
 	OpLt: {
 		name:     "OpLt",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLe: {
 		name:     "OpLe",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpGt: {
 		name:     "OpGt",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpGe: {
 		name:     "OpGe",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpEq: {
 		name:     "OpEq",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpNe: {
 		name:     "OpNe",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpStrictEq: {
 		name:     "OpStrictEq",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpStrictNe: {
 		name:     "OpStrictNe",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 
 	OpJump: {
 		name: "OpJump",
-		operands: Operands{
+		operands: operands{
 			A: OperandTarget,
 		},
 		flow: FlowEnd,
@@ -1263,311 +1263,311 @@ var opcodes = [...]struct {
 	OpJumpIf: {
 		name:     "OpJumpIf",
 		operands: jumpIfOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpIfNot: {
 		name:     "OpJumpIfNot",
 		operands: jumpIfOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpIfNullish: {
 		name:     "OpJumpIfNullish",
 		operands: jumpNullishOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpIfNotNullish: {
 		name:     "OpJumpIfNotNullish",
 		operands: jumpNullishOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpIfUndef: {
 		name:     "OpJumpIfUndef",
 		operands: jumpIfOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpIfNotUndef: {
 		name:     "OpJumpIfNotUndef",
 		operands: jumpIfOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpIfInt: {
 		name: "OpJumpIfInt",
-		operands: Operands{
+		operands: operands{
 			A:     OperandTarget,
-			B:     OperandReg,
-			C:     OperandInt,
+			B:     operandReg,
+			C:     operandInt,
 			Reads: regB,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 
 	OpJumpNotLt: {
 		name:     "OpJumpNotLt",
 		operands: jumpCmpOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpNotLe: {
 		name:     "OpJumpNotLe",
 		operands: jumpCmpOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpNotGt: {
 		name:     "OpJumpNotGt",
 		operands: jumpCmpOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpNotGe: {
 		name:     "OpJumpNotGe",
 		operands: jumpCmpOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpNotEq: {
 		name:     "OpJumpNotEq",
 		operands: jumpCmpOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpNotNe: {
 		name:     "OpJumpNotNe",
 		operands: jumpCmpOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpNotSEq: {
 		name:     "OpJumpNotSEq",
 		operands: jumpCmpOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpNotSNe: {
 		name:     "OpJumpNotSNe",
 		operands: jumpCmpOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpNotLtK: {
 		name:     "OpJumpNotLtK",
 		operands: jumpCmpKOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpNotLeK: {
 		name:     "OpJumpNotLeK",
 		operands: jumpCmpKOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpNotGtK: {
 		name:     "OpJumpNotGtK",
 		operands: jumpCmpKOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpNotGeK: {
 		name:     "OpJumpNotGeK",
 		operands: jumpCmpKOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpNotSEqK: {
 		name:     "OpJumpNotSEqK",
 		operands: jumpCmpKOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpNotSNeK: {
 		name:     "OpJumpNotSNeK",
 		operands: jumpCmpKOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpNotSEqP: {
 		name:     "OpJumpNotSEqP",
 		operands: jumpCmpPOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpJumpNotSNeP: {
 		name:     "OpJumpNotSNeP",
 		operands: jumpCmpPOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 
 	OpLoopIf: {
 		name:     "OpLoopIf",
 		operands: jumpIfOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoopLt: {
 		name:     "OpLoopLt",
 		operands: jumpCmpOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoopLe: {
 		name:     "OpLoopLe",
 		operands: jumpCmpOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoopGt: {
 		name:     "OpLoopGt",
 		operands: jumpCmpOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoopGe: {
 		name:     "OpLoopGe",
 		operands: jumpCmpOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoopLtK: {
 		name:     "OpLoopLtK",
 		operands: jumpCmpKOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoopLeK: {
 		name:     "OpLoopLeK",
 		operands: jumpCmpKOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoopGtK: {
 		name:     "OpLoopGtK",
 		operands: jumpCmpKOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoopGeK: {
 		name:     "OpLoopGeK",
 		operands: jumpCmpKOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoopSEqP: {
 		name:     "OpLoopSEqP",
 		operands: jumpCmpPOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoopSNeP: {
 		name:     "OpLoopSNeP",
 		operands: jumpCmpPOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoopNullish: {
 		name:     "OpLoopNullish",
 		operands: jumpNullishOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpLoopNotNullish: {
 		name:     "OpLoopNotNullish",
 		operands: jumpNullishOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 
 	OpCall: {
 		name:     "OpCall",
 		operands: callOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpCallUndef: {
 		name:     "OpCallUndef",
 		operands: callUndefOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpCallCall: {
 		name:     "OpCallCall",
 		operands: callOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpApplyFwd: {
 		name:     "OpApplyFwd",
 		operands: applyFwdOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpCallFwd: {
 		name:     "OpCallFwd",
 		operands: callFwdOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpCallSpread: {
 		name:     "OpCallSpread",
 		operands: callSpreadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpCallEval: {
 		name:     "OpCallEval",
 		operands: callEvalOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpCallEvalSpread: {
 		name:     "OpCallEvalSpread",
 		operands: callEvalSpreadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSpreadArgs: {
 		name:     "OpSpreadArgs",
 		operands: unaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 
 	OpTailCall: {
 		name:     "OpTailCall",
 		operands: callOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpTailCallUndef: {
 		name:     "OpTailCallUndef",
 		operands: callUndefOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpTailCallSpread: {
 		name:     "OpTailCallSpread",
 		operands: callSpreadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpTailCallEval: {
 		name:     "OpTailCallEval",
 		operands: callEvalOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpTailCallEvalSpread: {
 		name:     "OpTailCallEvalSpread",
 		operands: callEvalSpreadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpTailApplyFwd: {
 		name:     "OpTailApplyFwd",
 		operands: applyFwdOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpTailCallFwd: {
 		name:     "OpTailCallFwd",
 		operands: callFwdOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 
 	OpNew: {
 		name: "OpNew",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
 			C:      OperandCount,
 			Extra:  true,
 			XA:     OperandSite,
 			Reads:  callUndefReads,
 			Writes: callWrites,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpNewSpread: {
 		name:     "OpNewSpread",
 		operands: callSpreadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSuperCall: {
 		name:     "OpSuperCall",
 		operands: callOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSuperSpread: {
 		name: "OpSuperSpread",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
-			C:      OperandFlag,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandFlag,
 			Reads:  spreadReads,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpCheckThisUninit: {
 		name:     "OpCheckThisUninit",
 		operands: useOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 
 	OpReturn: {
@@ -1591,9 +1591,9 @@ var opcodes = [...]struct {
 	},
 	OpRethrow: {
 		name: "OpRethrow",
-		operands: Operands{
-			A:     OperandReg,
-			B:     OperandOptReg,
+		operands: operands{
+			A:     operandReg,
+			B:     operandOptReg,
 			Reads: regAB,
 		},
 		flow: FlowEnd,
@@ -1601,523 +1601,523 @@ var opcodes = [...]struct {
 
 	OpInitialYield: {
 		name: "OpInitialYield",
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpYield: {
 		name: "OpYield",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
-			C:      OperandFlag,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandFlag,
 			Reads:  regB,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpAwait: {
 		name:     "OpAwait",
 		operands: unaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpYieldDelegateResult: {
 		name:     "OpYieldDelegateResult",
 		operands: valueOrJumpOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpGenResumeMode: {
 		name:     "OpGenResumeMode",
 		operands: loadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 
 	OpGenFinally: {
 		name: "OpGenFinally",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandInt,
+		operands: operands{
+			A:      operandReg,
+			B:      operandInt,
 			Reads:  []Regs{{At: FieldA, Offset: 1, Len: 1}},
 			Writes: regPairA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 
 	OpNewObject: {
 		name: "OpNewObject",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandFlag,
-			C:      OperandInt,
+		operands: operands{
+			A:      operandReg,
+			B:      operandFlag,
+			C:      operandInt,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpNewObjectLit: {
 		name: "OpNewObjectLit",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandObjectLit,
-			C:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandObjectLit,
+			C:      operandReg,
 			XA:     OperandCount,
 			Extra:  true,
 			Reads:  []Regs{{At: FieldC, Counted: true}},
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpNewArray: {
 		name: "OpNewArray",
-		operands: Operands{
-			A:      OperandReg,
-			C:      OperandInt,
+		operands: operands{
+			A:      operandReg,
+			C:      operandInt,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpNewArrayK: {
 		name: "OpNewArrayK",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandConstRun,
-			C:      OperandInt,
+		operands: operands{
+			A:      operandReg,
+			B:      operandConstRun,
+			C:      operandInt,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpArrayPush: {
 		name:     "OpArrayPush",
 		operands: usePairOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpArrayHole: {
 		name:     "OpArrayHole",
 		operands: useOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpArraySpread: {
 		name: "OpArraySpread",
-		operands: Operands{
-			A:     OperandReg,
-			B:     OperandReg,
-			C:     OperandFlag,
+		operands: operands{
+			A:     operandReg,
+			B:     operandReg,
+			C:     operandFlag,
 			Reads: regAB,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpCopyProps: {
 		name:     "OpCopyProps",
 		operands: usePairOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpCopyPropsExcept: {
 		name: "OpCopyPropsExcept",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
-			C:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandReg,
 			Extra:  true,
 			XA:     OperandCount,
 			Reads:  []Regs{{At: FieldB, Len: 1}, {At: FieldC, Counted: true}},
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpSetProto: {
 		name:     "OpSetProto",
 		operands: usePairOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpTemplate: {
 		name: "OpTemplate",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandTemplate,
+		operands: operands{
+			A:      operandReg,
+			B:      operandTemplate,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpRegExp: {
 		name: "OpRegExp",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandRegExp,
+		operands: operands{
+			A:      operandReg,
+			B:      operandRegExp,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpRegExpArg: {
 		name: "OpRegExpArg",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandRegExp,
-			C:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandRegExp,
+			C:      operandReg,
 			Reads:  regAC,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpRegExpMethod: {
 		name: "OpRegExpMethod",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandRegExp,
+		operands: operands{
+			A:      operandReg,
+			B:      operandRegExp,
 			C:      OperandSite,
 			Writes: regPairA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 
 	OpDefineField: {
 		name:     "OpDefineField",
 		operands: storeOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDefineFieldK: {
 		name:     "OpDefineFieldK",
 		operands: setPropOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDefineMethod: {
 		name:     "OpDefineMethod",
 		operands: storeOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDefineAccessor: {
 		name:     "OpDefineAccessor",
 		operands: accessorOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSetFuncName: {
 		name: "OpSetFuncName",
-		operands: Operands{
-			A:     OperandReg,
-			B:     OperandReg,
-			C:     OperandNamePrefix,
+		operands: operands{
+			A:     operandReg,
+			B:     operandReg,
+			C:     operandNamePrefix,
 			Reads: regAB,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpSetHome: {
 		name:     "OpSetHome",
 		operands: usePairOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpClass: {
 		name: "OpClass",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
-			C:      OperandOptReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandOptReg,
 			Reads:  regBC,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpPrivateName: {
 		name: "OpPrivateName",
-		operands: Operands{
-			A:      OperandReg,
+		operands: operands{
+			A:      operandReg,
 			B:      OperandKey,
-			C:      OperandFlag,
+			C:      operandFlag,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpInitFields: {
 		name:     "OpInitFields",
 		operands: usePairOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpAddField: {
 		name: "OpAddField",
-		operands: Operands{
-			A:     OperandReg,
-			B:     OperandReg,
-			C:     OperandReg,
+		operands: operands{
+			A:     operandReg,
+			B:     operandReg,
+			C:     operandReg,
 			Extra: true,
-			XA:    OperandElem,
+			XA:    operandElem,
 			Reads: regABC,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpAutoAccessor: {
 		name: "OpAutoAccessor",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
 			Reads:  regB,
 			Writes: []Regs{{At: FieldA, Len: 3}},
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 
 	OpDecorateBegin: {
 		name:     "OpDecorateBegin",
 		operands: unaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDecorateAdd: {
 		name:     "OpDecorateAdd",
 		operands: storeOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDecorateClass: {
 		name:     "OpDecorateClass",
 		operands: useOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDecorateElement: {
 		name: "OpDecorateElement",
-		operands: Operands{
-			A:     OperandReg,
-			B:     OperandOptReg,
-			C:     OperandOptReg,
+		operands: operands{
+			A:     operandReg,
+			B:     operandOptReg,
+			C:     operandOptReg,
 			Extra: true,
-			XA:    OperandElem,
+			XA:    operandElem,
 			Reads: regABC,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpDecorateApply: {
 		name:     "OpDecorateApply",
 		operands: binaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDecorateFinish: {
 		name:     "OpDecorateFinish",
 		operands: usePairOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 
 	OpForIn: {
 		name:     "OpForIn",
 		operands: unaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpForInNext: {
 		name:     "OpForInNext",
 		operands: valueOrJumpOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpGetIterator: {
 		name: "OpGetIterator",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
-			C:      OperandIter,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandIter,
 			Reads:  regB,
 			Writes: regPairA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpIterNext: {
 		name: "OpIterNext",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
 			C:      OperandTarget,
 			Reads:  []Regs{{At: FieldB, Len: 2}},
 			Writes: []Regs{{At: FieldA, Len: 1}, {At: FieldB, Len: 2}},
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpIterElision: {
 		name: "OpIterElision",
-		operands: Operands{
-			A:      OperandReg,
+		operands: operands{
+			A:      operandReg,
 			Reads:  regPairA,
 			Writes: regPairA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpIterRest: {
 		name: "OpIterRest",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
 			Reads:  []Regs{{At: FieldB, Len: 2}},
 			Writes: []Regs{{At: FieldA, Len: 1}, {At: FieldB, Len: 2}},
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpIterNextPair: {
 		name: "OpIterNextPair",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
 			C:      OperandTarget,
 			Extra:  true,
-			XA:     OperandReg,
+			XA:     operandReg,
 			Reads:  []Regs{{At: FieldB, Len: 2}},
 			Writes: []Regs{{At: FieldA, Len: 1}, {At: FieldB, Len: 2}, {At: FieldXA, Len: 1}},
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpIterClose: {
 		name: "OpIterClose",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandOptReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandOptReg,
 			Reads:  []Regs{{At: FieldA, Len: 2}, {At: FieldB, Len: 1}},
 			Writes: regPairA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpIterCall: {
 		name: "OpIterCall",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
 			C:      OperandKey,
 			Reads:  regAB,
 			Writes: regPairA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpIterReturn: {
 		name: "OpIterReturn",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
 			Reads:  regB,
 			Writes: []Regs{{At: FieldA, Len: 2}, {At: FieldB, Len: 1}},
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpIterCheckResult: {
 		name:     "OpIterCheckResult",
 		operands: useOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpIterResultValue: {
 		name:     "OpIterResultValue",
 		operands: valueOrJumpOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 
 	OpUsing: {
 		name: "OpUsing",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
-			C:      OperandDispose,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandDispose,
 			Reads:  regAB,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpDisposeBegin: {
 		name:     "OpDisposeBegin",
 		operands: storeOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDisposeStep: {
 		name:     "OpDisposeStep",
 		operands: valueOrJumpOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDisposeError: {
 		name:     "OpDisposeError",
 		operands: usePairOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDisposeEnd: {
 		name: "OpDisposeEnd",
-		operands: Operands{
-			A:      OperandReg,
+		operands: operands{
+			A:      operandReg,
 			Reads:  regA,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 
 	OpWith: {
 		name:     "OpWith",
 		operands: useOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpPopScope: {
 		name: "OpPopScope",
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpResolveName: {
 		name: "OpResolveName",
-		operands: Operands{
-			A:      OperandReg,
+		operands: operands{
+			A:      operandReg,
 			B:      OperandKey,
-			C:      OperandInt,
+			C:      operandInt,
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpGetScoped: {
 		name:     "OpGetScoped",
 		operands: getScopedOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpGetScopedStrict: {
 		name:     "OpGetScopedStrict",
 		operands: getScopedOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSetScoped: {
 		name:     "OpSetScoped",
 		operands: setScopedOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpSetScopedStrict: {
 		name:     "OpSetScopedStrict",
 		operands: setScopedOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDeleteScoped: {
 		name:     "OpDeleteScoped",
 		operands: getScopedOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpCaptureScopes: {
 		name:     "OpCaptureScopes",
 		operands: useOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpEvalScope: {
 		name: "OpEvalScope",
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpScopeThis: {
 		name:     "OpScopeThis",
 		operands: unaryOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 	OpDeclareEvalVar: {
 		name: "OpDeclareEvalVar",
-		operands: Operands{
+		operands: operands{
 			A:     OperandKey,
-			B:     OperandInt,
-			C:     OperandOptReg,
+			B:     operandInt,
+			C:     operandOptReg,
 			Reads: regC,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 
 	OpImport: {
 		name: "OpImport",
-		operands: Operands{
-			A:      OperandReg,
-			B:      OperandReg,
-			C:      OperandReg,
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandReg,
 			Reads:  []Regs{{At: FieldB, Len: 1}, {At: FieldC, Len: 2}},
 			Writes: regA,
 		},
-		flow: FlowNext,
+		flow: flowNext,
 	},
 	OpImportMeta: {
 		name:     "OpImportMeta",
 		operands: loadOperands,
-		flow:     FlowNext,
+		flow:     flowNext,
 	},
 
 	OpExtra: {
 		name: "OpExtra",
-		flow: FlowNext,
+		flow: flowNext,
 	},
 }

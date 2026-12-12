@@ -771,12 +771,12 @@ type ModuleName struct {
 	IsString bool
 }
 
-// ImportKind is the kind of an import specifier.
-type ImportKind uint8
+// importKind is the kind of an import specifier.
+type importKind uint8
 
 const (
 	// ImportNamed is a named import such as {a as b}.
-	ImportNamed ImportKind = iota
+	ImportNamed importKind = iota
 	// ImportDefault is a default import.
 	ImportDefault
 	// ImportNamespace is a namespace import such as * as ns.
@@ -789,7 +789,7 @@ const (
 // meaningful for [ImportNamed].
 type ImportSpecifier struct {
 	Span
-	Kind     ImportKind
+	Kind     importKind
 	Imported ModuleName
 	Local    *Identifier
 }

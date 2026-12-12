@@ -8,8 +8,8 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
-// MapIterator is the state of a Map Iterator object.
-type MapIterator struct {
+// mapIterator is the state of a Map Iterator object.
+type mapIterator struct {
 	// table is nil once the iterator is done.
 	table  *collection.Table
 	cursor collection.Cursor
@@ -17,8 +17,8 @@ type MapIterator struct {
 }
 
 // NewMapIterator returns a map iterator over table.
-func NewMapIterator(table *collection.Table, kind IterationKind) *MapIterator {
-	return &MapIterator{
+func NewMapIterator(table *collection.Table, kind IterationKind) *mapIterator {
+	return &mapIterator{
 		table:  table,
 		cursor: table.Start(),
 		kind:   kind,
@@ -26,13 +26,13 @@ func NewMapIterator(table *collection.Table, kind IterationKind) *MapIterator {
 }
 
 // Release clears the table and cursor references once the iterator is exhausted.
-func (it *MapIterator) Release() {
+func (it *mapIterator) Release() {
 	it.table = nil
 	it.cursor = collection.Cursor{}
 }
 
-// SetIterator is the state of a Set Iterator object.
-type SetIterator struct {
+// setIterator is the state of a Set Iterator object.
+type setIterator struct {
 	// table is nil once the iterator is done.
 	table  *collection.Table
 	cursor collection.Cursor
@@ -40,8 +40,8 @@ type SetIterator struct {
 }
 
 // NewSetIterator returns a set iterator over table.
-func NewSetIterator(table *collection.Table, kind IterationKind) *SetIterator {
-	return &SetIterator{
+func NewSetIterator(table *collection.Table, kind IterationKind) *setIterator {
+	return &setIterator{
 		table:  table,
 		cursor: table.Start(),
 		kind:   kind,
@@ -49,7 +49,7 @@ func NewSetIterator(table *collection.Table, kind IterationKind) *SetIterator {
 }
 
 // Release clears the table and cursor references once the iterator is exhausted.
-func (it *SetIterator) Release() {
+func (it *setIterator) Release() {
 	it.table = nil
 	it.cursor = collection.Cursor{}
 }
@@ -80,31 +80,31 @@ func SetData(this storage.Value) *collection.Table {
 
 // NewMapObject returns a Map object with the prototype proto whose [[MapData]] is data.
 func (q Context) NewMapObject(proto *storage.Object, data *collection.Table) *storage.Object {
-	return storage.NewObjectWithState(q.Realm.ShapeFor(proto), storage.ClassMap, data)
+	return storage.NewObjectWithState(q.realm.ShapeFor(proto), storage.ClassMap, data)
 }
 
 // NewSetObject returns a Set object with the prototype proto whose [[SetData]] is data.
 func (q Context) NewSetObject(proto *storage.Object, data *collection.Table) *storage.Object {
-	return storage.NewObjectWithState(q.Realm.ShapeFor(proto), storage.ClassSet, data)
+	return storage.NewObjectWithState(q.realm.ShapeFor(proto), storage.ClassSet, data)
 }
 
 // iterationUnobservable reports whether iterating the Map or Set o calls the method iter as its
 // @@iterator, which proto holds, and the method next, which iterProto holds.
 func iterationUnobservable(q Context, o, proto, iter, iterProto, next *storage.Object) bool {
-	return q.InheritsMethod(o, proto, q.WellKnownSymbol(storage.SymbolIterator), iter) && q.HasOwnMethod(iterProto, q.Key(storage.KeyNext), next)
+	return q.inheritsMethod(o, proto, q.wellKnownSymbol(storage.SymbolIterator), iter) && q.hasOwnMethod(iterProto, q.key(storage.KeyNext), next)
 }
 
 // NewMapCopy returns the Map that the constructor makes with proto from iterable when that calls
 // the original methods of a Map only. It reports false otherwise.
 func NewMapCopy(q Context, proto *storage.Object, iterable storage.Value) (*storage.Object, bool) {
 	src := MapData(iterable)
-	if src == nil || proto != q.Intrinsic(storage.IntrinsicMapPrototype) {
+	if src == nil || proto != q.intrinsic(storage.IntrinsicMapPrototype) {
 		return nil, false
 	}
-	if !q.HasOwnMethod(proto, q.Key(storage.KeySet), q.Intrinsic(storage.IntrinsicMapPrototypeSet)) {
+	if !q.hasOwnMethod(proto, q.key(storage.KeySet), q.intrinsic(storage.IntrinsicMapPrototypeSet)) {
 		return nil, false
 	}
-	if !iterationUnobservable(q, iterable.Object(), proto, q.Intrinsic(storage.IntrinsicMapPrototypeEntries), q.Intrinsic(storage.IntrinsicMapIteratorPrototype), q.Intrinsic(storage.IntrinsicMapIteratorPrototypeNext)) {
+	if !iterationUnobservable(q, iterable.Object(), proto, q.intrinsic(storage.IntrinsicMapPrototypeEntries), q.intrinsic(storage.IntrinsicMapIteratorPrototype), q.intrinsic(storage.IntrinsicMapIteratorPrototypeNext)) {
 		return nil, false
 	}
 	return q.NewMapObject(proto, src.Clone(q.Poll)), true
@@ -114,13 +114,13 @@ func NewMapCopy(q Context, proto *storage.Object, iterable storage.Value) (*stor
 // the original methods of a Set only. It reports false otherwise.
 func NewSetCopy(q Context, proto *storage.Object, iterable storage.Value) (*storage.Object, bool) {
 	src := SetData(iterable)
-	if src == nil || proto != q.Intrinsic(storage.IntrinsicSetPrototype) {
+	if src == nil || proto != q.intrinsic(storage.IntrinsicSetPrototype) {
 		return nil, false
 	}
-	if !q.HasOwnMethod(proto, q.Key(storage.KeyAdd), q.Intrinsic(storage.IntrinsicSetPrototypeAdd)) {
+	if !q.hasOwnMethod(proto, q.key(storage.KeyAdd), q.intrinsic(storage.IntrinsicSetPrototypeAdd)) {
 		return nil, false
 	}
-	if !iterationUnobservable(q, iterable.Object(), proto, q.Intrinsic(storage.IntrinsicSetPrototypeValues), q.Intrinsic(storage.IntrinsicSetIteratorPrototype), q.Intrinsic(storage.IntrinsicSetIteratorPrototypeNext)) {
+	if !iterationUnobservable(q, iterable.Object(), proto, q.intrinsic(storage.IntrinsicSetPrototypeValues), q.intrinsic(storage.IntrinsicSetIteratorPrototype), q.intrinsic(storage.IntrinsicSetIteratorPrototypeNext)) {
 		return nil, false
 	}
 	return q.NewSetObject(proto, src.Clone(q.Poll)), true
@@ -162,7 +162,7 @@ func MapSizeKernel(q Context, this storage.Value) (storage.Value, bool) {
 	return storage.Undefined, false
 }
 
-func MapIteratorStep(q Context, iterator *storage.Object, it *MapIterator) (storage.Value, bool) {
+func MapIteratorStep(q Context, iterator *storage.Object, it *mapIterator) (storage.Value, bool) {
 	if it.table == nil {
 		return storage.Undefined, false
 	}
@@ -177,12 +177,12 @@ func MapIteratorStep(q Context, iterator *storage.Object, it *MapIterator) (stor
 	case IterateValues:
 		return v, true
 	}
-	return storage.ObjectValue(CreationContext(iterator).NewArrayPair(k, v)), true
+	return storage.ObjectValue(creationContext(iterator).newArrayPair(k, v)), true
 }
 
 // MapIteratorPairStep is the pair step of the next method of Map Iterator objects.
 func MapIteratorPairStep(state any) (storage.Value, storage.Value, PairStep) {
-	it, _ := state.(*MapIterator)
+	it, _ := state.(*mapIterator)
 	if it == nil || it.kind != IterateEntries {
 		return storage.Undefined, storage.Undefined, PairDeclined
 	}
@@ -229,7 +229,7 @@ func SetSizeKernel(q Context, this storage.Value) (storage.Value, bool) {
 	return storage.Undefined, false
 }
 
-func SetIteratorStep(q Context, iterator *storage.Object, it *SetIterator) (storage.Value, bool) {
+func SetIteratorStep(q Context, iterator *storage.Object, it *setIterator) (storage.Value, bool) {
 	if it.table == nil {
 		return storage.Undefined, false
 	}
@@ -239,14 +239,14 @@ func SetIteratorStep(q Context, iterator *storage.Object, it *SetIterator) (stor
 		return storage.Undefined, false
 	}
 	if it.kind == IterateEntries {
-		return storage.ObjectValue(CreationContext(iterator).NewArrayPair(k, k)), true
+		return storage.ObjectValue(creationContext(iterator).newArrayPair(k, k)), true
 	}
 	return k, true
 }
 
 // SetIteratorPairStep is the pair step of the next method of Set Iterator objects.
 func SetIteratorPairStep(state any) (storage.Value, storage.Value, PairStep) {
-	it, _ := state.(*SetIterator)
+	it, _ := state.(*setIterator)
 	if it == nil || it.kind != IterateEntries {
 		return storage.Undefined, storage.Undefined, PairDeclined
 	}
@@ -288,7 +288,7 @@ func WeakSetData(this storage.Value) *storage.WeakTable {
 
 func WeakMapDeleteKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 	if t := WeakMapData(this); t != nil {
-		return storage.Bool(q.Realm.CanBeHeldWeakly(k) && t.Delete(k)), true
+		return storage.Bool(q.realm.CanBeHeldWeakly(k) && t.Delete(k)), true
 	}
 	return storage.Undefined, false
 }
@@ -298,7 +298,7 @@ func WeakMapGetKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 	if t == nil {
 		return storage.Undefined, false
 	}
-	if !q.Realm.CanBeHeldWeakly(k) {
+	if !q.realm.CanBeHeldWeakly(k) {
 		return storage.Undefined, true
 	}
 	v, _ := t.Get(k)
@@ -307,13 +307,13 @@ func WeakMapGetKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 
 func WeakMapHasKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 	if t := WeakMapData(this); t != nil {
-		return storage.Bool(q.Realm.CanBeHeldWeakly(k) && t.Has(k)), true
+		return storage.Bool(q.realm.CanBeHeldWeakly(k) && t.Has(k)), true
 	}
 	return storage.Undefined, false
 }
 
 func WeakMapSetKernel(q Context, this, k, v storage.Value) (storage.Value, bool) {
-	if t := WeakMapData(this); t != nil && q.Realm.CanBeHeldWeakly(k) {
+	if t := WeakMapData(this); t != nil && q.realm.CanBeHeldWeakly(k) {
 		t.Set(k, v)
 		return this, true
 	}
@@ -321,7 +321,7 @@ func WeakMapSetKernel(q Context, this, k, v storage.Value) (storage.Value, bool)
 }
 
 func WeakSetAddKernel(q Context, this, k storage.Value) (storage.Value, bool) {
-	if t := WeakSetData(this); t != nil && q.Realm.CanBeHeldWeakly(k) {
+	if t := WeakSetData(this); t != nil && q.realm.CanBeHeldWeakly(k) {
 		t.Set(k, storage.True)
 		return this, true
 	}
@@ -330,14 +330,14 @@ func WeakSetAddKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 
 func WeakSetDeleteKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 	if t := WeakSetData(this); t != nil {
-		return storage.Bool(q.Realm.CanBeHeldWeakly(k) && t.Delete(k)), true
+		return storage.Bool(q.realm.CanBeHeldWeakly(k) && t.Delete(k)), true
 	}
 	return storage.Undefined, false
 }
 
 func WeakSetHasKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 	if t := WeakSetData(this); t != nil {
-		return storage.Bool(q.Realm.CanBeHeldWeakly(k) && t.Has(k)), true
+		return storage.Bool(q.realm.CanBeHeldWeakly(k) && t.Has(k)), true
 	}
 	return storage.Undefined, false
 }

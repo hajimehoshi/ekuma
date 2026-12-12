@@ -27,7 +27,7 @@ type reviver struct {
 
 // Revive implements the steps of JSON.parse that call the function fn on the value v and
 // its parts. v and rec are the results of ParseValueWithRecord on srcVal.
-func Revive(cx *engine.ExecutionContext, srcVal, v storage.Value, rec *Record, fn *storage.Object) storage.Value {
+func Revive(cx *engine.ExecutionContext, srcVal, v storage.Value, rec *record, fn *storage.Object) storage.Value {
 	root := cx.NewOrdinaryObject()
 	k := storage.NamedKey(cx.Intern(""))
 	cx.CreateDataPropertyOrThrow(root, k, v)
@@ -41,7 +41,7 @@ func Revive(cx *engine.ExecutionContext, srcVal, v storage.Value, rec *Record, f
 }
 
 // internalize implements InternalizeJSONProperty.
-func (r *reviver) internalize(holder *storage.Object, name storage.PropKey, rec *Record, depth int) storage.Value {
+func (r *reviver) internalize(holder *storage.Object, name storage.PropKey, rec *record, depth int) storage.Value {
 	cx := r.cx
 	cx.PollStep()
 	if depth > maxDepth {
@@ -58,7 +58,7 @@ func (r *reviver) internalize(holder *storage.Object, name storage.PropKey, rec 
 	}
 	if val.IsObject() {
 		o := val.Object()
-		update := func(k storage.PropKey, sub *Record) {
+		update := func(k storage.PropKey, sub *record) {
 			v := r.internalize(o, k, sub, depth+1)
 			if v.IsUndefined() {
 				cx.DeleteProp(o, k)
@@ -69,7 +69,7 @@ func (r *reviver) internalize(holder *storage.Object, name storage.PropKey, rec 
 		if cx.IsArray(val) {
 			n := cx.LengthOfArrayLike(o)
 			for i := range n {
-				var sub *Record
+				var sub *record
 				if rec != nil {
 					sub = rec.element(i)
 				}
@@ -77,7 +77,7 @@ func (r *reviver) internalize(holder *storage.Object, name storage.PropKey, rec 
 			}
 		} else {
 			for _, k := range cx.EnumerableOwnKeys(o, nil) {
-				var sub *Record
+				var sub *record
 				if rec != nil {
 					sub = rec.entry(k)
 				}

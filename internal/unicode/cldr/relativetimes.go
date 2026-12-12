@@ -12,7 +12,7 @@ var relativeTimeDataBlocks string
 
 // RelativeTimeData maps locales to the patterns of relative times, as records in the form of [Field]. A key is a unit ("second", "minute", "hour", "day", "week", "month", "quarter" or "year"), a width ("l", "s" or "n" for long, short or narrow), "|", and either an offset such as "-1" for the name of a relative time, or "f" or "p" for the future or the past followed by a plural category. A record that a locale shares with its parent is left out.
 var RelativeTimeData = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "afagqakamarar-AEasasaastazbabal-Latnbasbebe-taraskbembezbgbgcblobmbnbobrbrxbsbs-Cyrlbuacaccpcece" +
 			"bcggchrckbcopcscswcvcydadavdedjedoidsbduadyodzebueeelenen-001en-AUen-CAen-SGeoeses-419es-ARes-MX" +
 			"es-PYes-SVes-USeteuewofaffff-Adlmfifilfofrfr-CAfurfygagdglgswguguzhahehihi-Latnhrhsbhuhyiaidieig" +
@@ -43,7 +43,7 @@ var RelativeTimeData = Map{
 			845,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1edayl|fo\x1fin {0} day\x1edayl|fx\x1fin {0} days\x1edayl|po\x1f{0} day ago\x1edayl|px\x1f{0} days ago\x1edayn|fo\x1fin {0}d" +
 			"\x1edayn|fx\x1fin {0}d\x1edayn|po\x1f{0}d ago\x1edayn|px\x1f{0}d ago\x1edays|fo\x1fin {0} day\x1edays|fx\x1fin {0} days\x1edays|p" +
 			"o\x1f{0} day ago\x1edays|px\x1f{0} days ago\x1ehourl|fo\x1fin {0} hour\x1ehourl|fx\x1fin {0} hours\x1ehourl|po\x1f{0} hour " +

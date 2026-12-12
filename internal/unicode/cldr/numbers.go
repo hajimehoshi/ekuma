@@ -12,7 +12,7 @@ var numberDataBlocks string
 
 // NumberData maps locales to their number symbols and patterns, as records in the form of [Field]. A record that a locale shares with its parent is left out.
 var NumberData = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "adyafagqakamarar-DZar-LBar-LYar-MAar-MRar-SAar-SOar-TNasasaastazaz-Cyrlbabal-Latnbasbebembezbgbg" +
 			"cbhoblobmbnbn-INbobrbrxbsbs-Cyrlbuacaccpcecebcggchrckbcopcscvcydadavdede-ATde-CHde-LIdjedoidsbdu" +
 			"adyodzebueeelenen-150en-ATen-AUen-BEen-CHen-CZen-DEen-DKen-EEen-ESen-FIen-FRen-GBen-GEen-HUen-ID" +
@@ -51,7 +51,7 @@ var NumberData = Map{
 			1115, 1121, 1124, 1132, 1135, 1137, 1147, 1157, 1167, 1174, 1184, 1186,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1elatn.A\x1f¤#,##0.00;(¤#,##0.00)\x1elatn.C\x1f¤#,##0.00\x1elatn.Uo\x1f{0} {1}\x1elatn.c10.o\x1f¤00B\x1elatn.c10.x\x1f¤" +
 			"00B\x1elatn.c11.o\x1f¤000B\x1elatn.c11.x\x1f¤000B\x1elatn.c12.o\x1f¤0T\x1elatn.c12.x\x1f¤0T\x1elatn.c13.o\x1f¤00T\x1elatn.c1" +
 			"3.x\x1f¤00T\x1elatn.c14.o\x1f¤000T\x1elatn.c14.x\x1f¤000T\x1elatn.c3.o\x1f¤0K\x1elatn.c3.x\x1f¤0K\x1elatn.c4.o\x1f¤00K\x1elatn" +

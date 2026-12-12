@@ -11,12 +11,12 @@ import (
 
 // Fields of a property descriptor that are present.
 const (
-	HasValue uint8 = 1 << iota
-	HasWritable
-	HasGet
-	HasSet
-	HasEnumerable
-	HasConfigurable
+	hasValue uint8 = 1 << iota
+	hasWritable
+	hasGet
+	hasSet
+	hasEnumerable
+	hasConfigurable
 )
 
 // PropDesc is a property descriptor.
@@ -63,34 +63,34 @@ func (d *PropDesc) Configurable() bool {
 // SetValue sets the [[Value]] field of d to v.
 func (d *PropDesc) SetValue(v Value) {
 	d.value = v
-	d.has |= HasValue
+	d.has |= hasValue
 }
 
 // SetGetter sets the [[Get]] field of d to f, where nil stands for undefined.
 func (d *PropDesc) SetGetter(f *Object) {
 	d.getter = f
-	d.has |= HasGet
+	d.has |= hasGet
 }
 
 // SetSetter sets the [[Set]] field of d to f, where nil stands for undefined.
 func (d *PropDesc) SetSetter(f *Object) {
 	d.setter = f
-	d.has |= HasSet
+	d.has |= hasSet
 }
 
 // SetWritable sets the [[Writable]] field of d to b.
 func (d *PropDesc) SetWritable(b bool) {
-	d.setFlag(HasWritable, FlagWritable, b)
+	d.setFlag(hasWritable, FlagWritable, b)
 }
 
 // SetEnumerable sets the [[Enumerable]] field of d to b.
 func (d *PropDesc) SetEnumerable(b bool) {
-	d.setFlag(HasEnumerable, FlagEnumerable, b)
+	d.setFlag(hasEnumerable, FlagEnumerable, b)
 }
 
 // SetConfigurable sets the [[Configurable]] field of d to b.
 func (d *PropDesc) SetConfigurable(b bool) {
-	d.setFlag(HasConfigurable, FlagConfigurable, b)
+	d.setFlag(hasConfigurable, FlagConfigurable, b)
 }
 
 // setFlag makes the field has of d present with the attribute flag set to b.
@@ -105,19 +105,19 @@ func (d *PropDesc) setFlag(has, flag uint8, b bool) {
 
 // IsAccessor implements IsAccessorDescriptor.
 func (d *PropDesc) IsAccessor() bool {
-	return d.has&(HasGet|HasSet) != 0
+	return d.has&(hasGet|hasSet) != 0
 }
 
 // IsData implements IsDataDescriptor.
 func (d *PropDesc) IsData() bool {
-	return d.has&(HasValue|HasWritable) != 0
+	return d.has&(hasValue|hasWritable) != 0
 }
 
 func DataDesc(v Value, flags uint8) PropDesc {
 	return PropDesc{
 		value: v,
 		flags: flags,
-		has:   HasValue | HasWritable | HasEnumerable | HasConfigurable,
+		has:   hasValue | hasWritable | hasEnumerable | hasConfigurable,
 	}
 }
 
@@ -125,7 +125,7 @@ func DataDesc(v Value, flags uint8) PropDesc {
 func ValueDesc(v Value) PropDesc {
 	return PropDesc{
 		value: v,
-		has:   HasValue,
+		has:   hasValue,
 	}
 }
 
@@ -136,23 +136,38 @@ func AccessorDesc(a *accessorPair, flags uint8) PropDesc {
 		getter: a.getter,
 		setter: a.setter,
 		flags:  flags,
-		has:    HasGet | HasSet | HasEnumerable | HasConfigurable,
+		has:    hasGet | hasSet | hasEnumerable | hasConfigurable,
 	}
 }
 
-// HasField reports whether the field has of d is present.
-func (d *PropDesc) HasField(has uint8) bool {
-	return d.has&has != 0
+// HasValue reports whether the [[Value]] field is present.
+func (d *PropDesc) HasValue() bool {
+	return d.has&hasValue != 0
 }
 
-// HasTrue reports whether the field has of d, for the attribute flag, is present and true.
-func (d *PropDesc) HasTrue(has, flag uint8) bool {
-	return d.has&has != 0 && d.flags&flag != 0
+// HasWritable reports whether the [[Writable]] field is present.
+func (d *PropDesc) HasWritable() bool {
+	return d.has&hasWritable != 0
 }
 
-// HasFalse reports whether the field has of d, for the attribute flag, is present and false.
-func (d *PropDesc) HasFalse(has, flag uint8) bool {
-	return d.has&has != 0 && d.flags&flag == 0
+// HasGet reports whether the [[Get]] field is present.
+func (d *PropDesc) HasGet() bool {
+	return d.has&hasGet != 0
+}
+
+// HasSet reports whether the [[Set]] field is present.
+func (d *PropDesc) HasSet() bool {
+	return d.has&hasSet != 0
+}
+
+// HasEnumerable reports whether the [[Enumerable]] field is present.
+func (d *PropDesc) HasEnumerable() bool {
+	return d.has&hasEnumerable != 0
+}
+
+// HasConfigurable reports whether the [[Configurable]] field is present.
+func (d *PropDesc) HasConfigurable() bool {
+	return d.has&hasConfigurable != 0
 }
 
 // FieldCount returns the number of fields of d that are present.
@@ -164,7 +179,7 @@ func (d *PropDesc) FieldCount() int {
 // accessor descriptor, defines.
 func (d *PropDesc) NewData() (Value, uint8) {
 	val := d.value
-	if d.has&HasValue == 0 {
+	if d.has&hasValue == 0 {
 		val = Undefined
 	}
 	return val, d.flags & d.attrMask()
@@ -178,14 +193,14 @@ func (d *PropDesc) NewAccessorProperty() (Value, uint8) {
 
 // KeepsData reports whether d redefines the existing data property described by cur as a data property.
 func (d *PropDesc) KeepsData(cur *PropDesc) bool {
-	return d.has&(HasGet|HasSet) == 0 && cur.flags&FlagAccessor == 0
+	return d.has&(hasGet|hasSet) == 0 && cur.flags&FlagAccessor == 0
 }
 
 // RedefinedData returns the value and the attributes that the existing data property described by
 // cur has once d, for which KeepsData holds, redefined it.
 func (d *PropDesc) RedefinedData(cur *PropDesc) (Value, uint8) {
 	val := cur.value
-	if d.has&HasValue != 0 {
+	if d.has&hasValue != 0 {
 		val = d.value
 	}
 	m := d.attrMask()
@@ -203,10 +218,10 @@ func (d *PropDesc) RedefinedProperty(cur *PropDesc) (Value, uint8) {
 		if cur.flags&FlagAccessor == 0 {
 			g, s = nil, nil
 		}
-		if d.has&HasGet != 0 {
+		if d.has&hasGet != 0 {
 			g = d.getter
 		}
-		if d.has&HasSet != 0 {
+		if d.has&hasSet != 0 {
 			s = d.setter
 		}
 		return NewAccessor(g, s), flags&^FlagWritable | FlagAccessor
@@ -215,7 +230,7 @@ func (d *PropDesc) RedefinedProperty(cur *PropDesc) (Value, uint8) {
 	}
 	// A data property takes the place of an accessor property.
 	val := Undefined
-	if d.has&HasValue != 0 {
+	if d.has&hasValue != 0 {
 		val = d.value
 	}
 	return val, cur.flags&^(FlagAccessor|FlagWritable|m) | d.flags&m
@@ -224,13 +239,13 @@ func (d *PropDesc) RedefinedProperty(cur *PropDesc) (Value, uint8) {
 // attrMask returns the attribute bits that d specifies.
 func (d *PropDesc) attrMask() uint8 {
 	var m uint8
-	if d.has&HasEnumerable != 0 {
+	if d.has&hasEnumerable != 0 {
 		m |= FlagEnumerable
 	}
-	if d.has&HasConfigurable != 0 {
+	if d.has&hasConfigurable != 0 {
 		m |= FlagConfigurable
 	}
-	if d.has&HasWritable != 0 {
+	if d.has&hasWritable != 0 {
 		m |= FlagWritable
 	}
 	return m
@@ -248,10 +263,10 @@ func IsCompatiblePropertyDescriptor(extensible bool, d, cur *PropDesc, hasCur bo
 // NonConfigurableCompatible reports whether ValidateAndApplyPropertyDescriptor accepts d for the
 // existing property described by cur, which is not configurable.
 func NonConfigurableCompatible(cur, d *PropDesc) bool {
-	if d.has&HasConfigurable != 0 && d.flags&FlagConfigurable != 0 {
+	if d.has&hasConfigurable != 0 && d.flags&FlagConfigurable != 0 {
 		return false
 	}
-	if d.has&HasEnumerable != 0 && (d.flags^cur.flags)&FlagEnumerable != 0 {
+	if d.has&hasEnumerable != 0 && (d.flags^cur.flags)&FlagEnumerable != 0 {
 		return false
 	}
 	curAccessor := cur.flags&FlagAccessor != 0
@@ -259,17 +274,17 @@ func NonConfigurableCompatible(cur, d *PropDesc) bool {
 		return false
 	}
 	if curAccessor {
-		if d.has&HasGet != 0 && d.getter != cur.getter {
+		if d.has&hasGet != 0 && d.getter != cur.getter {
 			return false
 		}
-		if d.has&HasSet != 0 && d.setter != cur.setter {
+		if d.has&hasSet != 0 && d.setter != cur.setter {
 			return false
 		}
 	} else if cur.flags&FlagWritable == 0 {
-		if d.has&HasWritable != 0 && d.flags&FlagWritable != 0 {
+		if d.has&hasWritable != 0 && d.flags&FlagWritable != 0 {
 			return false
 		}
-		if d.has&HasValue != 0 && !SameValue(d.value, cur.value) {
+		if d.has&hasValue != 0 && !SameValue(d.value, cur.value) {
 			return false
 		}
 	}
@@ -280,24 +295,24 @@ func NonConfigurableCompatible(cur, d *PropDesc) bool {
 // [FlagAccessor], as the descriptors of existing properties are.
 func (d *PropDesc) Complete() {
 	if d.IsAccessor() {
-		d.has |= HasGet | HasSet
+		d.has |= hasGet | hasSet
 		d.flags = d.flags&^FlagWritable | FlagAccessor
 	} else {
-		if d.has&HasValue == 0 {
+		if d.has&hasValue == 0 {
 			d.value = Undefined
 		}
-		if d.has&HasWritable == 0 {
+		if d.has&hasWritable == 0 {
 			d.flags &^= FlagWritable
 		}
-		d.has |= HasValue | HasWritable
+		d.has |= hasValue | hasWritable
 	}
-	if d.has&HasEnumerable == 0 {
+	if d.has&hasEnumerable == 0 {
 		d.flags &^= FlagEnumerable
 	}
-	if d.has&HasConfigurable == 0 {
+	if d.has&hasConfigurable == 0 {
 		d.flags &^= FlagConfigurable
 	}
-	d.has |= HasEnumerable | HasConfigurable
+	d.has |= hasEnumerable | hasConfigurable
 }
 
 // NewAccessor returns the content of the slot of an accessor property with the given getter
@@ -310,7 +325,7 @@ func NewAccessor(getter, setter *Object) Value {
 				getter: getter,
 				setter: setter,
 			},
-		}).Init(),
+		}).init(),
 	}
 }
 
@@ -339,7 +354,7 @@ func NewDeferredNativeAccessor(name wtf8.String, getter, setter Native, state an
 			kind:  KindAccessor,
 			class: classDeferredAccessor,
 			ext:   a,
-		}).Init(),
+		}).init(),
 	}
 }
 

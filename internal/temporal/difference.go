@@ -5,12 +5,12 @@ package temporal
 
 // AddTime implements AddTime. It returns the time and the number of days beyond it.
 func AddTime(t Time, d Int128) (Time, int64) {
-	return balanceTimeNs(I128(t.NanosecondOfDay()).Add(d))
+	return balanceTimeNs(I128(t.nanosecondOfDay()).Add(d))
 }
 
 // DifferenceTime implements DifferenceTime.
 func DifferenceTime(t1, t2 Time) Int128 {
-	return I128(t2.NanosecondOfDay() - t1.NanosecondOfDay())
+	return I128(t2.nanosecondOfDay() - t1.nanosecondOfDay())
 }
 
 // RoundTime implements RoundTime. It returns the time and the number of days beyond it.
@@ -18,36 +18,36 @@ func RoundTime(t Time, increment int64, unit Unit, mode RoundingMode) (Time, int
 	var quantity int64
 	switch unit {
 	case UnitDay, UnitHour:
-		quantity = t.NanosecondOfDay()
+		quantity = t.nanosecondOfDay()
 	case UnitMinute:
-		quantity = t.NanosecondOfDay() - int64(t.Hour)*NsPerHour
+		quantity = t.nanosecondOfDay() - int64(t.Hour)*nsPerHour
 	case UnitSecond:
-		quantity = int64(t.Second)*NsPerSecond + int64(t.SubSecondNanoseconds())
+		quantity = int64(t.Second)*NsPerSecond + int64(t.subSecondNanoseconds())
 	case UnitMillisecond:
-		quantity = int64(t.SubSecondNanoseconds())
+		quantity = int64(t.subSecondNanoseconds())
 	case UnitMicrosecond:
-		quantity = int64(t.Microsecond)*NsPerMicrosecond + int64(t.Nanosecond)
+		quantity = int64(t.Microsecond)*nsPerMicrosecond + int64(t.Nanosecond)
 	case UnitNanosecond:
 		quantity = int64(t.Nanosecond)
 	}
-	nsPerUnit := unit.Nanoseconds()
-	result := RoundNumberToIncrement(quantity, nsPerUnit*increment, mode) / nsPerUnit
+	nsPerUnit := unit.nanoseconds()
+	result := roundNumberToIncrement(quantity, nsPerUnit*increment, mode) / nsPerUnit
 	h, m, s, ms, us := int64(t.Hour), int64(t.Minute), int64(t.Second), int64(t.Millisecond), int64(t.Microsecond)
 	switch unit {
 	case UnitDay:
 		return Time{}, result
 	case UnitHour:
-		return BalanceTime(result, 0, 0, 0, 0, 0)
+		return balanceTime(result, 0, 0, 0, 0, 0)
 	case UnitMinute:
-		return BalanceTime(h, result, 0, 0, 0, 0)
+		return balanceTime(h, result, 0, 0, 0, 0)
 	case UnitSecond:
-		return BalanceTime(h, m, result, 0, 0, 0)
+		return balanceTime(h, m, result, 0, 0, 0)
 	case UnitMillisecond:
-		return BalanceTime(h, m, s, result, 0, 0)
+		return balanceTime(h, m, s, result, 0, 0)
 	case UnitMicrosecond:
-		return BalanceTime(h, m, s, ms, result, 0)
+		return balanceTime(h, m, s, ms, result, 0)
 	}
-	return BalanceTime(h, m, s, ms, us, result)
+	return balanceTime(h, m, s, ms, us, result)
 }
 
 // RoundISODateTime implements RoundISODateTime.
@@ -61,7 +61,7 @@ func RoundISODateTime(dt ISODateTime, increment int64, unit Unit, mode RoundingM
 
 // RoundTemporalInstant implements RoundTemporalInstant.
 func RoundTemporalInstant(ns Int128, increment int64, unit Unit, mode RoundingMode) Int128 {
-	return RoundNumberToIncrementAsIfPositive(ns, unit.Nanoseconds()*increment, mode)
+	return roundNumberToIncrementAsIfPositive(ns, unit.nanoseconds()*increment, mode)
 }
 
 // AddInstant implements AddInstant.
@@ -75,7 +75,7 @@ func AddInstant(ns Int128, d Int128) (Int128, error) {
 
 // AddZonedDateTime implements AddZonedDateTime.
 func AddZonedDateTime(ns Int128, tz TimeZone, cal string, d InternalDuration, overflow Overflow) (Int128, error) {
-	if DateDurationSign(d.Date) == 0 {
+	if dateDurationSign(d.Date) == 0 {
 		return AddInstant(ns, d.Time)
 	}
 	dt := tz.ISODateTimeFor(ns)
@@ -93,10 +93,10 @@ func AddZonedDateTime(ns Int128, tz TimeZone, cal string, d InternalDuration, ov
 	return AddInstant(intermediate, d.Time)
 }
 
-// DifferenceISODateTime implements DifferenceISODateTime.
-func DifferenceISODateTime(dt1, dt2 ISODateTime, cal string, largestUnit Unit) (InternalDuration, error) {
+// differenceISODateTime implements DifferenceISODateTime.
+func differenceISODateTime(dt1, dt2 ISODateTime, cal string, largestUnit Unit) (InternalDuration, error) {
 	t := DifferenceTime(dt1.Time, dt2.Time)
-	timeSign := t.Sign()
+	timeSign := t.sign()
 	dateSign := CompareISODate(dt1.Date, dt2.Date)
 	adjusted := dt2.Date
 	if timeSign == dateSign {
@@ -115,14 +115,14 @@ func DifferenceISODateTime(dt1, dt2 ISODateTime, cal string, largestUnit Unit) (
 	return CombineDateAndTimeDuration(dd, t), nil
 }
 
-// DifferenceZonedDateTime implements DifferenceZonedDateTime.
-func DifferenceZonedDateTime(ns1, ns2 Int128, tz TimeZone, cal string, largestUnit Unit) (InternalDuration, error) {
+// differenceZonedDateTime implements DifferenceZonedDateTime.
+func differenceZonedDateTime(ns1, ns2 Int128, tz TimeZone, cal string, largestUnit Unit) (InternalDuration, error) {
 	diff := ns2.Sub(ns1)
 	if diff.IsZero() {
 		return InternalDuration{}, nil
 	}
 	sign := -1
-	if diff.Sign() < 0 {
+	if diff.sign() < 0 {
 		sign = 1
 	}
 	start := tz.ISODateTimeFor(ns1)
@@ -136,7 +136,7 @@ func DifferenceZonedDateTime(ns1, ns2 Int128, tz TimeZone, cal string, largestUn
 	}
 	correction := 0
 	t := DifferenceTime(start.Time, end.Time)
-	if t.Sign() == sign {
+	if t.sign() == sign {
 		correction++
 	}
 	var intermediate ISODateTime
@@ -151,7 +151,7 @@ func DifferenceZonedDateTime(ns1, ns2 Int128, tz TimeZone, cal string, largestUn
 			return InternalDuration{}, err
 		}
 		t = ns2.Sub(ins)
-		if t.Sign() != sign {
+		if t.sign() != sign {
 			found = true
 			break
 		}
@@ -187,7 +187,7 @@ func computeNudgeWindow(sign int, d InternalDuration, originEpochNs Int128, dt I
 	var err error
 	switch unit {
 	case UnitYear:
-		years := RoundNumberToIncrement(d.Date.Years, increment, RoundTrunc)
+		years := roundNumberToIncrement(d.Date.Years, increment, RoundTrunc)
 		w.r1 = years
 		if additionalShift {
 			w.r1 = years + increment*s
@@ -200,7 +200,7 @@ func computeNudgeWindow(sign int, d InternalDuration, originEpochNs Int128, dt I
 			Years: w.r2,
 		}
 	case UnitMonth:
-		months := RoundNumberToIncrement(d.Date.Months, increment, RoundTrunc)
+		months := roundNumberToIncrement(d.Date.Months, increment, RoundTrunc)
 		w.r1 = months
 		if additionalShift {
 			w.r1 = months + increment*s
@@ -223,7 +223,7 @@ func computeNudgeWindow(sign int, d InternalDuration, originEpochNs Int128, dt I
 		}
 		weeksEnd := AddDaysToISODate(weeksStart, d.Date.Days)
 		until := CalendarDateUntil(cal, weeksStart, weeksEnd, UnitWeek)
-		weeks := RoundNumberToIncrement(d.Date.Weeks+until.Weeks, increment, RoundTrunc)
+		weeks := roundNumberToIncrement(d.Date.Weeks+until.Weeks, increment, RoundTrunc)
 		w.r1 = weeks
 		if additionalShift {
 			w.r1 = weeks + increment*s
@@ -236,7 +236,7 @@ func computeNudgeWindow(sign int, d InternalDuration, originEpochNs Int128, dt I
 			return w, err
 		}
 	case UnitDay:
-		days := RoundNumberToIncrement(d.Date.Days, increment, RoundTrunc)
+		days := roundNumberToIncrement(d.Date.Days, increment, RoundTrunc)
 		w.r1 = days
 		if additionalShift {
 			w.r1 = days + increment*s
@@ -249,7 +249,7 @@ func computeNudgeWindow(sign int, d InternalDuration, originEpochNs Int128, dt I
 			return w, err
 		}
 	}
-	if DateDurationSign(w.startDuration) == 0 {
+	if dateDurationSign(w.startDuration) == 0 {
 		w.startEpochNs = originEpochNs
 	} else {
 		start, err := CalendarDateAdd(cal, dt.Date, w.startDuration, OverflowConstrain)
@@ -318,7 +318,7 @@ func nudgeToCalendarUnit(sign int, d InternalDuration, originEpochNs, destEpochN
 		if denominator.IsZero() {
 			return nudgeResult{}, 0, rangeErrorf("the calendar unit has no length")
 		}
-		cmp := numerator.Add(numerator).Abs().Cmp(denominator.Abs())
+		cmp := numerator.Add(numerator).abs().Cmp(denominator.abs())
 		even := (ar1/increment)%2 == 0
 		switch {
 		case numerator.Cmp(denominator) == 0:
@@ -329,8 +329,8 @@ func nudgeToCalendarUnit(sign int, d InternalDuration, originEpochNs, destEpochN
 			rounded = ar1
 		}
 		if increment == 1 {
-			fake := denominator.MulInt64(w.r1).Add(numerator.MulInt64(int64(sign)))
-			total = DivToFloat64(fake, denominator)
+			fake := denominator.mulInt64(w.r1).Add(numerator.mulInt64(int64(sign)))
+			total = divToFloat64(fake, denominator)
 		}
 	}
 	didExpand = didExpand || rounded == ar2
@@ -393,16 +393,16 @@ func nudgeToZonedTime(sign int, d InternalDuration, dt ISODateTime, cal string, 
 		}
 		daySpan = endNs.Sub(startNs)
 	}
-	if daySpan.Sign() != sign {
+	if daySpan.sign() != sign {
 		return nudgeResult{}, rangeErrorf("the time zone has inconsistent offsets")
 	}
-	unitIncrement := Mul64(unit.Nanoseconds(), increment)
+	unitIncrement := Mul64(unit.nanoseconds(), increment)
 	rounded := RoundInt128ToIncrement(d.Time, unitIncrement, mode)
 	if err := checkTimeDuration(rounded); err != nil {
 		return nudgeResult{}, err
 	}
 	beyond := rounded.Sub(daySpan)
-	didRoundBeyondDay := beyond.Sign() != -sign
+	didRoundBeyondDay := beyond.sign() != -sign
 	var dayDelta int64
 	var nudged Int128
 	if didRoundBeyondDay {
@@ -432,7 +432,7 @@ func nudgeToDayOrTime(d InternalDuration, destEpochNs Int128, largestUnit Unit, 
 	if err != nil {
 		return nudgeResult{}, err
 	}
-	rounded := RoundInt128ToIncrement(t, Mul64(increment, smallestUnit.Nanoseconds()), mode)
+	rounded := RoundInt128ToIncrement(t, Mul64(increment, smallestUnit.nanoseconds()), mode)
 	if err := checkTimeDuration(rounded); err != nil {
 		return nudgeResult{}, err
 	}
@@ -442,7 +442,7 @@ func nudgeToDayOrTime(d InternalDuration, destEpochNs Int128, largestUnit Unit, 
 	// Per ECMA-262 NudgeToDayOrTime steps 8-9, dayDeltaSign == TimeDurationSign(t) is
 	// true when both are 0 (t == 0). V8 and temporal-polyfill deviate from the spec text
 	// here to avoid bubbling at ISO date boundaries, whereas Ekuma follows the specification.
-	didExpandDays := roundedWholeDays.Sub(wholeDays).Sign() == t.Sign()
+	didExpandDays := roundedWholeDays.Sub(wholeDays).sign() == t.sign()
 	nudged := destEpochNs.Add(diff)
 	var days int64
 	remainder := rounded
@@ -515,7 +515,7 @@ func bubbleRelativeDuration(sign int, d InternalDuration, nudgedEpochNs Int128, 
 func RoundRelativeDuration(d InternalDuration, originEpochNs, destEpochNs Int128, dt ISODateTime, cal string, tz *TimeZone, largestUnit Unit, increment int64, smallestUnit Unit, mode RoundingMode) (InternalDuration, error) {
 	irregular := smallestUnit.IsCalendarUnit() || (tz != nil && smallestUnit == UnitDay)
 	sign := 1
-	if InternalDurationSign(d) < 0 {
+	if internalDurationSign(d) < 0 {
 		sign = -1
 	}
 	var r nudgeResult
@@ -538,11 +538,11 @@ func RoundRelativeDuration(d InternalDuration, originEpochNs, destEpochNs Int128
 	return d, nil
 }
 
-// TotalRelativeDuration implements TotalRelativeDuration.
-func TotalRelativeDuration(d InternalDuration, originEpochNs, destEpochNs Int128, dt ISODateTime, cal string, tz *TimeZone, unit Unit) (float64, error) {
+// totalRelativeDuration implements TotalRelativeDuration.
+func totalRelativeDuration(d InternalDuration, originEpochNs, destEpochNs Int128, dt ISODateTime, cal string, tz *TimeZone, unit Unit) (float64, error) {
 	if unit.IsCalendarUnit() || (tz != nil && unit == UnitDay) {
 		sign := 1
-		if InternalDurationSign(d) < 0 {
+		if internalDurationSign(d) < 0 {
 			sign = -1
 		}
 		_, total, err := nudgeToCalendarUnit(sign, d, originEpochNs, destEpochNs, dt, cal, tz, 1, unit, RoundTrunc)
@@ -563,7 +563,7 @@ func DifferencePlainDateTimeWithRounding(dt1, dt2 ISODateTime, cal string, large
 	if !ISODateTimeWithinLimits(dt1) || !ISODateTimeWithinLimits(dt2) {
 		return InternalDuration{}, rangeErrorf("date-time is out of range")
 	}
-	d, err := DifferenceISODateTime(dt1, dt2, cal, largestUnit)
+	d, err := differenceISODateTime(dt1, dt2, cal, largestUnit)
 	if err != nil {
 		return InternalDuration{}, err
 	}
@@ -581,14 +581,14 @@ func DifferencePlainDateTimeWithTotal(dt1, dt2 ISODateTime, cal string, unit Uni
 	if !ISODateTimeWithinLimits(dt1) || !ISODateTimeWithinLimits(dt2) {
 		return 0, rangeErrorf("date-time is out of range")
 	}
-	d, err := DifferenceISODateTime(dt1, dt2, cal, unit)
+	d, err := differenceISODateTime(dt1, dt2, cal, unit)
 	if err != nil {
 		return 0, err
 	}
 	if unit == UnitNanosecond {
 		return d.Time.Float64(), nil
 	}
-	return TotalRelativeDuration(d, dt1.UTCEpochNanoseconds(), dt2.UTCEpochNanoseconds(), dt1, cal, nil, unit)
+	return totalRelativeDuration(d, dt1.UTCEpochNanoseconds(), dt2.UTCEpochNanoseconds(), dt1, cal, nil, unit)
 }
 
 // DifferenceEpochNanoseconds implements DifferenceInstant.
@@ -605,7 +605,7 @@ func DifferenceZonedDateTimeWithRounding(ns1, ns2 Int128, tz TimeZone, cal strin
 	if largestUnit.IsTimeUnit() {
 		return DifferenceEpochNanoseconds(ns1, ns2, increment, smallestUnit, mode)
 	}
-	d, err := DifferenceZonedDateTime(ns1, ns2, tz, cal, largestUnit)
+	d, err := differenceZonedDateTime(ns1, ns2, tz, cal, largestUnit)
 	if err != nil {
 		return InternalDuration{}, err
 	}
@@ -621,25 +621,25 @@ func DifferenceZonedDateTimeWithTotal(ns1, ns2 Int128, tz TimeZone, cal string, 
 	if unit.IsTimeUnit() {
 		return TotalTimeDuration(ns2.Sub(ns1), unit), nil
 	}
-	d, err := DifferenceZonedDateTime(ns1, ns2, tz, cal, unit)
+	d, err := differenceZonedDateTime(ns1, ns2, tz, cal, unit)
 	if err != nil {
 		return 0, err
 	}
 	dt := tz.ISODateTimeFor(ns1)
-	return TotalRelativeDuration(d, ns1, ns2, dt, cal, &tz, unit)
+	return totalRelativeDuration(d, ns1, ns2, dt, cal, &tz, unit)
 }
 
-// MatchBehaviour is how InterpretISODateTimeOffset matches an offset.
-type MatchBehaviour int
+// matchBehaviour is how InterpretISODateTimeOffset matches an offset.
+type matchBehaviour int
 
 const (
-	MatchExactly MatchBehaviour = iota
+	MatchExactly matchBehaviour = iota
 	MatchMinutes
 )
 
 // InterpretISODateTimeOffset implements InterpretISODateTimeOffset. A startOfDay time is the
 // start-of-day of the specification.
-func InterpretISODateTimeOffset(d ISODate, t Time, startOfDay bool, behaviour OffsetBehaviour, offsetNs int64, tz TimeZone, disambiguation Disambiguation, option OffsetOption, match MatchBehaviour) (Int128, error) {
+func InterpretISODateTimeOffset(d ISODate, t Time, startOfDay bool, behaviour offsetBehaviour, offsetNs int64, tz TimeZone, disambiguation Disambiguation, option OffsetOption, match matchBehaviour) (Int128, error) {
 	if startOfDay {
 		return tz.StartOfDay(d)
 	}
@@ -647,10 +647,10 @@ func InterpretISODateTimeOffset(d ISODate, t Time, startOfDay bool, behaviour Of
 		Date: d,
 		Time: t,
 	}
-	if behaviour == OffsetBehaviourWall || behaviour == OffsetBehaviourOption && option == OffsetIgnore {
+	if behaviour == OffsetBehaviourWall || behaviour == OffsetBehaviourOption && option == offsetIgnore {
 		return tz.EpochNanosecondsFor(dt, disambiguation)
 	}
-	if behaviour == OffsetBehaviourExact || behaviour == OffsetBehaviourOption && option == OffsetUse {
+	if behaviour == OffsetBehaviourExact || behaviour == OffsetBehaviourOption && option == offsetUse {
 		balanced := BalanceISODateTime(d, int64(t.Hour), int64(t.Minute), int64(t.Second), int64(t.Millisecond), int64(t.Microsecond), int64(t.Nanosecond)-offsetNs)
 		if err := CheckISODaysRange(balanced.Date); err != nil {
 			return Int128{}, err
@@ -665,7 +665,7 @@ func InterpretISODateTimeOffset(d ISODate, t Time, startOfDay bool, behaviour Of
 		return Int128{}, err
 	}
 	utc := dt.UTCEpochNanoseconds()
-	possible, err := tz.PossibleEpochNanoseconds(dt)
+	possible, err := tz.possibleEpochNanoseconds(dt)
 	if err != nil {
 		return Int128{}, err
 	}
@@ -674,14 +674,14 @@ func InterpretISODateTimeOffset(d ISODate, t Time, startOfDay bool, behaviour Of
 		if off == offsetNs {
 			return cand, nil
 		}
-		if match == MatchMinutes && RoundNumberToIncrement(off, NsPerMinute, RoundHalfExpand) == offsetNs {
+		if match == MatchMinutes && roundNumberToIncrement(off, nsPerMinute, RoundHalfExpand) == offsetNs {
 			return cand, nil
 		}
 	}
 	if option == OffsetReject {
 		return Int128{}, rangeErrorf("the offset %s is not valid for the time zone %s", FormatUTCOffsetNanoseconds(offsetNs), tz.ID())
 	}
-	return tz.DisambiguatePossibleEpochNanoseconds(possible, dt, disambiguation)
+	return tz.disambiguatePossibleEpochNanoseconds(possible, dt, disambiguation)
 }
 
 // DateDurationDays implements DateDurationDays.
@@ -690,7 +690,7 @@ func DateDurationDays(dd DateDuration, relativeTo ISODate, cal string) (int64, e
 	if err != nil {
 		return 0, err
 	}
-	if DateDurationSign(ymw) == 0 {
+	if dateDurationSign(ymw) == 0 {
 		return dd.Days, nil
 	}
 	later, err := CalendarDateAdd(cal, relativeTo, ymw, OverflowConstrain)

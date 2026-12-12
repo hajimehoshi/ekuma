@@ -313,7 +313,7 @@ func (cx *ExecutionContext) proxyGetOwnProperty(o *storage.Object, k storage.Pro
 		if !targetHas || targetDesc.Configurable() {
 			cx.throwTrapError(name, "trap reported non-configurability for property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' which is either non-existent or configurable in the proxy target")
 		}
-		if d.HasFalse(storage.HasWritable, storage.FlagWritable) && targetDesc.Writable() {
+		if d.HasWritable() && !d.Writable() && targetDesc.Writable() {
 			cx.throwTrapError(name, "trap reported non-configurable and non-writable for property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' which is non-configurable, writable in the proxy target")
 		}
 	}
@@ -334,7 +334,7 @@ func (cx *ExecutionContext) proxyDefineOwnProperty(o *storage.Object, k storage.
 	}
 	targetDesc, targetHas := cx.GetOwnProperty(target, k)
 	extensible := cx.IsExtensible(target)
-	settingConfigFalse := d.HasFalse(storage.HasConfigurable, storage.FlagConfigurable)
+	settingConfigFalse := d.HasConfigurable() && !d.Configurable()
 	if !targetHas {
 		if !extensible {
 			cx.throwTrapError(name, "trap returned truish for adding property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' to the non-extensible proxy target")
@@ -350,7 +350,7 @@ func (cx *ExecutionContext) proxyDefineOwnProperty(o *storage.Object, k storage.
 	if settingConfigFalse && targetDesc.Configurable() {
 		cx.throwTrapError(name, "trap returned truish for defining non-configurable property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' which is configurable in the proxy target")
 	}
-	if !targetDesc.IsAccessor() && !targetDesc.Configurable() && targetDesc.Writable() && d.HasFalse(storage.HasWritable, storage.FlagWritable) {
+	if !targetDesc.IsAccessor() && !targetDesc.Configurable() && targetDesc.Writable() && d.HasWritable() && !d.Writable() {
 		cx.throwTrapError(name, "trap returned truish for defining non-configurable property '"+wtf8.DisplayUTF8(cx.KeyString(k))+"' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object")
 	}
 	return true
@@ -619,22 +619,22 @@ func (cx *ExecutionContext) FromPropertyDescriptor(d storage.PropDesc) storage.V
 		}
 		return storage.RawObjectValue(f)
 	}
-	if d.HasField(storage.HasValue) {
+	if d.HasValue() {
 		cx.Add(o, cx.Key(storage.KeyValue), d.Value(), storage.FlagsData)
 	}
-	if d.HasField(storage.HasWritable) {
+	if d.HasWritable() {
 		cx.Add(o, cx.Key(storage.KeyWritable), storage.Bool(d.Writable()), storage.FlagsData)
 	}
-	if d.HasField(storage.HasGet) {
+	if d.HasGet() {
 		cx.Add(o, cx.Key(storage.KeyGet), fn(d.Getter()), storage.FlagsData)
 	}
-	if d.HasField(storage.HasSet) {
+	if d.HasSet() {
 		cx.Add(o, cx.Key(storage.KeySet), fn(d.Setter()), storage.FlagsData)
 	}
-	if d.HasField(storage.HasEnumerable) {
+	if d.HasEnumerable() {
 		cx.Add(o, cx.Key(storage.KeyEnumerable), storage.Bool(d.Enumerable()), storage.FlagsData)
 	}
-	if d.HasField(storage.HasConfigurable) {
+	if d.HasConfigurable() {
 		cx.Add(o, cx.Key(storage.KeyConfigurable), storage.Bool(d.Configurable()), storage.FlagsData)
 	}
 	return storage.RawObjectValue(o)

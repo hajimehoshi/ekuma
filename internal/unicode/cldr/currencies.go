@@ -12,7 +12,7 @@ var currencyDataBlocks string
 
 // CurrencyData maps locales to the names and symbols of currencies and their own patterns and separators, as records in the form of [Field]. A record that a locale shares with its parent is left out.
 var CurrencyData = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "afaf-NAagqakamarar-AEar-DJar-ERar-KMar-LBar-SOar-SSasasaastazaz-Cyrlbabal-Latnbasbebembezbgblobm" +
 			"bnbn-INbobo-INbrbrxbsbs-Cyrlcaca-FRccpcecebcggchrckbcopcscswcvcydadavdede-CHde-LIde-LUdjedoidsbd" +
 			"yodzebueeelel-polytonenen-001en-150en-AGen-AIen-ATen-AUen-BBen-BIen-BMen-BSen-BWen-BZen-CAen-CCe" +
@@ -65,7 +65,7 @@ var CurrencyData = Map{
 			1807, 1813, 1819, 1822, 1830, 1833, 1835, 1845, 1855, 1865, 1875, 1882, 1892, 1902, 1904,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1eADPd\x1fAndorran Peseta\x1eADPo\x1fAndorran peseta\x1eADPx\x1fAndorran pesetas\x1eAEDd\x1fUnited Arab Emirates Dirha" +
 			"m\x1eAEDo\x1fUAE dirham\x1eAEDs\x1fAED\x1eAEDx\x1fUAE dirhams\x1eAFAd\x1fAfghan Afghani (1927–2002)\x1eAFAo\x1fAfghan afghan" +
 			"i (1927–2002)\x1eAFAx\x1fAfghan afghanis (1927–2002)\x1eAFNd\x1fAfghan Afghani\x1eAFNo\x1fAfghan Afghani\x1eAFNs\x1f" +

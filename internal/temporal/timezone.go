@@ -54,7 +54,7 @@ func (z TimeZone) hasTransitions() bool {
 // interval from -1439 to 1439.
 func OffsetTimeZone(offsetMinutes int) TimeZone {
 	return TimeZone{
-		id:            FormatOffsetTimeZoneIdentifier(offsetMinutes, false),
+		id:            formatOffsetTimeZoneIdentifier(offsetMinutes, false),
 		offsetMinutes: offsetMinutes,
 		isOffset:      true,
 	}
@@ -161,7 +161,7 @@ func (z TimeZone) IsDST(sec int64) bool {
 // OffsetNanosecondsFor implements GetOffsetNanosecondsFor.
 func (z TimeZone) OffsetNanosecondsFor(epochNs Int128) int64 {
 	if z.isOffset {
-		return int64(z.offsetMinutes) * NsPerMinute
+		return int64(z.offsetMinutes) * nsPerMinute
 	}
 	if z.zone == nil {
 		return 0
@@ -173,11 +173,11 @@ func (z TimeZone) OffsetNanosecondsFor(epochNs Int128) int64 {
 
 // ISODateTimeFor implements GetISODateTimeFor.
 func (z TimeZone) ISODateTimeFor(epochNs Int128) ISODateTime {
-	return ISODateTimeFromEpochNanoseconds(epochNs.Add(I128(z.OffsetNanosecondsFor(epochNs))))
+	return isoDateTimeFromEpochNanoseconds(epochNs.Add(I128(z.OffsetNanosecondsFor(epochNs))))
 }
 
-// PossibleEpochNanoseconds implements GetPossibleEpochNanoseconds.
-func (z TimeZone) PossibleEpochNanoseconds(dt ISODateTime) ([]Int128, error) {
+// possibleEpochNanoseconds implements GetPossibleEpochNanoseconds.
+func (z TimeZone) possibleEpochNanoseconds(dt ISODateTime) ([]Int128, error) {
 	var result []Int128
 	if !z.hasTransitions() {
 		balanced := BalanceISODateTime(dt.Date, int64(dt.Time.Hour), int64(dt.Time.Minute)-int64(z.offsetMinutes), int64(dt.Time.Second),
@@ -229,29 +229,29 @@ func (z TimeZone) namedEpochNanoseconds(dt ISODateTime) []Int128 {
 
 // EpochNanosecondsFor implements GetEpochNanosecondsFor.
 func (z TimeZone) EpochNanosecondsFor(dt ISODateTime, d Disambiguation) (Int128, error) {
-	possible, err := z.PossibleEpochNanoseconds(dt)
+	possible, err := z.possibleEpochNanoseconds(dt)
 	if err != nil {
 		return Int128{}, err
 	}
-	return z.DisambiguatePossibleEpochNanoseconds(possible, dt, d)
+	return z.disambiguatePossibleEpochNanoseconds(possible, dt, d)
 }
 
-// DisambiguatePossibleEpochNanoseconds implements DisambiguatePossibleEpochNanoseconds.
-func (z TimeZone) DisambiguatePossibleEpochNanoseconds(possible []Int128, dt ISODateTime, d Disambiguation) (Int128, error) {
+// disambiguatePossibleEpochNanoseconds implements DisambiguatePossibleEpochNanoseconds.
+func (z TimeZone) disambiguatePossibleEpochNanoseconds(possible []Int128, dt ISODateTime, d Disambiguation) (Int128, error) {
 	n := len(possible)
 	if n == 1 {
 		return possible[0], nil
 	}
 	if n != 0 {
 		switch d {
-		case DisambiguationEarlier, DisambiguationCompatible:
+		case disambiguationEarlier, DisambiguationCompatible:
 			return possible[0], nil
-		case DisambiguationLater:
+		case disambiguationLater:
 			return possible[n-1], nil
 		}
 		return Int128{}, rangeErrorf("the local time is ambiguous")
 	}
-	if d == DisambiguationReject {
+	if d == disambiguationReject {
 		return Int128{}, rangeErrorf("the local time does not exist")
 	}
 	utc := dt.UTCEpochNanoseconds()
@@ -261,23 +261,23 @@ func (z TimeZone) DisambiguatePossibleEpochNanoseconds(possible []Int128, dt ISO
 		return Int128{}, rangeErrorf("date-time is out of range")
 	}
 	delta := z.OffsetNanosecondsFor(after) - z.OffsetNanosecondsFor(before)
-	if d == DisambiguationEarlier {
+	if d == disambiguationEarlier {
 		delta = -delta
 	}
-	t, days := BalanceTime(int64(dt.Time.Hour), int64(dt.Time.Minute), int64(dt.Time.Second),
+	t, days := balanceTime(int64(dt.Time.Hour), int64(dt.Time.Minute), int64(dt.Time.Second),
 		int64(dt.Time.Millisecond), int64(dt.Time.Microsecond), int64(dt.Time.Nanosecond)+delta)
 	shifted := ISODateTime{
 		Date: AddDaysToISODate(dt.Date, days),
 		Time: t,
 	}
-	possible, err := z.PossibleEpochNanoseconds(shifted)
+	possible, err := z.possibleEpochNanoseconds(shifted)
 	if err != nil {
 		return Int128{}, err
 	}
 	if len(possible) == 0 {
 		return Int128{}, rangeErrorf("the local time does not exist")
 	}
-	if d == DisambiguationEarlier {
+	if d == disambiguationEarlier {
 		return possible[0], nil
 	}
 	return possible[len(possible)-1], nil
@@ -288,7 +288,7 @@ func (z TimeZone) StartOfDay(d ISODate) (Int128, error) {
 	dt := ISODateTime{
 		Date: d,
 	}
-	possible, err := z.PossibleEpochNanoseconds(dt)
+	possible, err := z.possibleEpochNanoseconds(dt)
 	if err != nil {
 		return Int128{}, err
 	}

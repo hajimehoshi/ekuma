@@ -16,9 +16,9 @@ type Function struct {
 	upvals []*Upvalue
 
 	// info describes a native function. It is nil for any other function.
-	info *NativeInfo
+	info *nativeInfo
 
-	bound *BoundFunc
+	bound *boundFunc
 
 	// home is the object that super property accesses in a method start from.
 	home *Object
@@ -49,8 +49,8 @@ type Function struct {
 
 func (f *Function) Code() *FuncProto         { return f.code }
 func (f *Function) Upvals() []*Upvalue       { return f.upvals }
-func (f *Function) Info() *NativeInfo        { return f.info }
-func (f *Function) Bound() *BoundFunc        { return f.bound }
+func (f *Function) Info() *nativeInfo        { return f.info }
+func (f *Function) Bound() *boundFunc        { return f.bound }
 func (f *Function) Home() *Object            { return f.home }
 func (f *Function) HasFields() bool          { return f.fields != nil }
 func (f *Function) IsMaterialized() bool     { return f.materialized }
@@ -83,16 +83,16 @@ func (f *Function) AddField(e ClassElement) {
 // NewProxyFunction returns the function state of a callable proxy.
 func NewProxyFunction(constructor bool) *Function {
 	return &Function{
-		info:         &ProxyInfo,
+		info:         &proxyInfo,
 		materialized: true,
 		constructor:  constructor,
 	}
 }
 
-// ChangeableInfo returns the description of the native function f, which must not be a proxy, for
+// changeableInfo returns the description of the native function f, which must not be a proxy, for
 // changing it.
-func (f *Function) ChangeableInfo() *NativeInfo {
-	if f.info == &ProxyInfo {
+func (f *Function) changeableInfo() *nativeInfo {
+	if f.info == &proxyInfo {
 		panic("storage: change of the description of a proxy")
 	}
 	return f.info
@@ -119,15 +119,15 @@ func (f *Function) CapturedScopes() []*Object {
 	return *f.scopes
 }
 
-type BoundFunc struct {
+type boundFunc struct {
 	target *Object
 	this   Value
 	args   []Value
 }
 
-func (b *BoundFunc) Target() *Object { return b.target }
-func (b *BoundFunc) This() Value     { return b.this }
-func (b *BoundFunc) Args() []Value   { return b.args }
+func (b *boundFunc) Target() *Object { return b.target }
+func (b *boundFunc) This() Value     { return b.this }
+func (b *boundFunc) Args() []Value   { return b.args }
 
 // Upvalue is a variable of an enclosing function. p points to the variable: into the registers
 // of that function while it is running, and to val afterwards.

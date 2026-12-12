@@ -290,15 +290,15 @@ type weakPrimEntry struct {
 }
 
 var weakPrimObjects = [...]*Object{
-	KindNumber: NumberObject,
-	KindNull:   NullObject,
-	KindFalse:  FalseObject,
-	KindTrue:   TrueObject,
-	KindBigInt: BigInt64Object,
+	kindNumber: numberObject,
+	KindNull:   nullObject,
+	KindFalse:  falseObject,
+	KindTrue:   trueObject,
+	KindBigInt: bigInt64Object,
 }
 
 func isWeakPrimitive(v Value) bool {
-	return v.o == nil || v.o.kind <= KindTrue || v.o == BigInt64Object
+	return v.o == nil || v.o.kind <= KindTrue || v.o == bigInt64Object
 }
 
 var weakKeyID atomic.Uint64

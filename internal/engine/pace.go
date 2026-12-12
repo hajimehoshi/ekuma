@@ -67,7 +67,7 @@ func GrowList[S any](cx *ExecutionContext, list []S, limit int64) []S {
 // KnownASCII reports whether the string value v is already known to be pure ASCII without
 // scanning its bytes.
 func KnownASCII(v storage.Value) bool {
-	if v.RawObject().Flags()&(storage.ObjASCIIKnown|storage.ObjASCII) == storage.ObjASCIIKnown|storage.ObjASCII {
+	if v.RawObject().IsKnownASCII() {
 		return true
 	}
 	return v.IsShortString() && v.IsASCII()

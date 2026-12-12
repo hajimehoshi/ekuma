@@ -9,8 +9,8 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
 
-// Patterns holds the patterns of a unit in a width for a locale.
-type Patterns struct {
+// patterns holds the patterns of a unit in a width for a locale.
+type patterns struct {
 	locale locale.CLDR
 	// prefix is the prefix of the keys of the patterns in the records.
 	prefix string
@@ -18,8 +18,8 @@ type Patterns struct {
 
 // PatternsOf returns the patterns of the CLDR locale l for the singular unit and the
 // style ("long", "short" or "narrow").
-func PatternsOf(l locale.CLDR, unit, style string) Patterns {
-	return Patterns{
+func PatternsOf(l locale.CLDR, unit, style string) patterns {
+	return patterns{
 		locale: l,
 		prefix: unit + style[:1] + "|",
 	}
@@ -27,7 +27,7 @@ func PatternsOf(l locale.CLDR, unit, style string) Patterns {
 
 // Named returns the name of the relative time at offset, such as "-1" for "yesterday" with
 // the unit day, and reports whether there is one.
-func (p Patterns) Named(offset string) (string, bool) {
+func (p patterns) Named(offset string) (string, bool) {
 	return locale.LookupField(cldr.RelativeTimeData, p.locale, p.prefix+offset)
 }
 
@@ -43,7 +43,7 @@ var pluralLetters = map[string]string{
 
 // Pattern returns the pattern with the placeholder {0} for the future, or the past when past
 // is true, and the plural category, falling back to that of "other".
-func (p Patterns) Pattern(past bool, category string) string {
+func (p patterns) Pattern(past bool, category string) string {
 	tense := "f"
 	if past {
 		tense = "p"

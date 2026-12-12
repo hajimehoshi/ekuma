@@ -16,17 +16,17 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// IsSpace reports whether c is JSON whitespace.
-func IsSpace(c byte) bool {
+// isSpace reports whether c is JSON whitespace.
+func isSpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
-// SkipSpace returns the index of the first byte at or after i that is not whitespace.
-// poll is as for [ScanNumber].
-func SkipSpace(s wtf8.String, i int, poll func()) int {
+// skipSpace returns the index of the first byte at or after i that is not whitespace.
+// poll is as for [scanNumber].
+func skipSpace(s wtf8.String, i int, poll func()) int {
 	for {
 		end := min(len(s), i+scanStep)
-		for i < end && IsSpace(s[i]) {
+		for i < end && isSpace(s[i]) {
 			i++
 		}
 		if i < end || i == len(s) {
@@ -38,8 +38,8 @@ func SkipSpace(s wtf8.String, i int, poll func()) int {
 	}
 }
 
-// ScanLiteral scans the literal word, such as true, at i.
-func ScanLiteral(s wtf8.String, i int, word wtf8.String) (int, bool) {
+// scanLiteral scans the literal word, such as true, at i.
+func scanLiteral(s wtf8.String, i int, word wtf8.String) (int, bool) {
 	if strings.HasPrefix(string(s[i:]), string(word)) {
 		return i + len(word), true
 	}
@@ -53,9 +53,9 @@ func isDigit(c byte) bool {
 	return c >= '0' && c <= '9'
 }
 
-// ScanNumber scans a number at i and returns its value. poll, which may be nil, is called now and
+// scanNumber scans a number at i and returns its value. poll, which may be nil, is called now and
 // then while a long number is scanned, and may stop the scan by panicking.
-func ScanNumber(s wtf8.String, i int, poll func()) (float64, int, bool) {
+func scanNumber(s wtf8.String, i int, poll func()) (float64, int, bool) {
 	start := i
 	neg := false
 	if i < len(s) && s[i] == '-' {
@@ -166,11 +166,11 @@ func skipDigits(s wtf8.String, i int, poll func()) int {
 	}
 }
 
-// ScanString scans a string whose opening quote is at i and returns its contents.
+// scanString scans a string whose opening quote is at i and returns its contents.
 // The contents of a string without escapes are a substring of s, and sliced is true.
-// Otherwise they are built in b, which [ScanString] resets first, and sliced is false.
-// poll is as for [ScanNumber].
-func ScanString(s wtf8.String, i int, b *wtf8.Buffer, poll func()) (wtf8.String, int, bool, bool) {
+// Otherwise they are built in b, which [scanString] resets first, and sliced is false.
+// poll is as for [scanNumber].
+func scanString(s wtf8.String, i int, b *wtf8.Buffer, poll func()) (wtf8.String, int, bool, bool) {
 	start := i + 1
 	i = start
 	for i < len(s) {
@@ -297,17 +297,17 @@ func skipString(s wtf8.String, i int, poll func()) (int, bool) {
 	return i, false
 }
 
-// Valid reports whether s is a JSON text. When it is not, it also returns the index at which
+// valid reports whether s is a JSON text. When it is not, it also returns the index at which
 // the grammar fails. poll, which may be nil, is called now and then during a long scan and may
 // stop it by panicking.
-func Valid(s wtf8.String, poll func()) (int, bool) {
+func valid(s wtf8.String, poll func()) (int, bool) {
 	// closers holds the closing bracket of every array and object that is open.
 	var closers []byte
 	i := 0
 	ticks := 0
 	for {
 		// A value starts here.
-		i = SkipSpace(s, i, poll)
+		i = skipSpace(s, i, poll)
 		if i >= len(s) {
 			return i, false
 		}
@@ -318,7 +318,7 @@ func Valid(s wtf8.String, poll func()) (int, bool) {
 		ok := true
 		switch s[i] {
 		case '[':
-			i = SkipSpace(s, i+1, poll)
+			i = skipSpace(s, i+1, poll)
 			if i < len(s) && s[i] == ']' {
 				i++
 				break
@@ -326,7 +326,7 @@ func Valid(s wtf8.String, poll func()) (int, bool) {
 			closers = append(closers, ']')
 			continue
 		case '{':
-			i = SkipSpace(s, i+1, poll)
+			i = skipSpace(s, i+1, poll)
 			if i < len(s) && s[i] == '}' {
 				i++
 				break
@@ -339,11 +339,11 @@ func Valid(s wtf8.String, poll func()) (int, bool) {
 		case '"':
 			i, ok = skipString(s, i, poll)
 		case 't':
-			i, ok = ScanLiteral(s, i, "true")
+			i, ok = scanLiteral(s, i, "true")
 		case 'f':
-			i, ok = ScanLiteral(s, i, "false")
+			i, ok = scanLiteral(s, i, "false")
 		case 'n':
-			i, ok = ScanLiteral(s, i, "null")
+			i, ok = scanLiteral(s, i, "null")
 		default:
 			i, ok = skipNumber(s, i, poll)
 		}
@@ -353,7 +353,7 @@ func Valid(s wtf8.String, poll func()) (int, bool) {
 
 		// A value is complete. Close the arrays and objects that it completes.
 		for {
-			i = SkipSpace(s, i, poll)
+			i = skipSpace(s, i, poll)
 			if len(closers) == 0 {
 				return i, i == len(s)
 			}
@@ -368,7 +368,7 @@ func Valid(s wtf8.String, poll func()) (int, bool) {
 			if c == ',' {
 				i++
 				if closers[len(closers)-1] == '}' {
-					if i, ok = validKey(s, SkipSpace(s, i, poll), poll); !ok {
+					if i, ok = validKey(s, skipSpace(s, i, poll), poll); !ok {
 						return i, false
 					}
 				}
@@ -392,7 +392,7 @@ func validKey(s wtf8.String, i int, poll func()) (int, bool) {
 	if !ok {
 		return i, false
 	}
-	i = SkipSpace(s, i, poll)
+	i = skipSpace(s, i, poll)
 	if i >= len(s) || s[i] != ':' {
 		return i, false
 	}
@@ -401,7 +401,7 @@ func validKey(s wtf8.String, i int, poll func()) (int, bool) {
 
 const hexDigits = "0123456789abcdef"
 
-// plain says which bytes [AppendQuote] copies as they are.
+// plain says which bytes [appendQuote] copies as they are.
 // 0xED is excluded because it may start a lone surrogate.
 var plain = func() (t [256]bool) {
 	for c := 0x20; c < 0x100; c++ {
@@ -410,8 +410,8 @@ var plain = func() (t [256]bool) {
 	return t
 }()
 
-// AppendQuote implements QuoteJSONString for the string s and appends the result to dst.
-func AppendQuote(dst []byte, s wtf8.String) []byte {
+// appendQuote implements QuoteJSONString for the string s and appends the result to dst.
+func appendQuote(dst []byte, s wtf8.String) []byte {
 	dst = append(dst, '"')
 	dst = appendEscaped(dst, s)
 	return append(dst, '"')

@@ -10,8 +10,8 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// BuiltinGlobalSpec describes a standard global property installed lazily on a realm's global object.
-type BuiltinGlobalSpec struct {
+// builtinGlobalSpec describes a standard global property installed lazily on a realm's global object.
+type builtinGlobalSpec struct {
 	name   wtf8.String
 	Flags  uint8
 	Family BuiltinFamily
@@ -27,7 +27,7 @@ const (
 
 // builtinGlobalSpecs lists all standard global properties in canonical creation order.
 // Intl is last so it can be enabled conditionally when package intl is imported.
-var builtinGlobalSpecs = [...]BuiltinGlobalSpec{
+var builtinGlobalSpecs = [...]builtinGlobalSpec{
 	builtinGlobalThis:      {name: "globalThis", Flags: FlagsHidden},
 	builtinGlobalUndefined: {name: "undefined", Flags: 0},
 	builtinGlobalNaN:       {name: "NaN", Flags: 0},
@@ -130,8 +130,8 @@ func (r *RealmPart) EnableLazyGlobals(includeIntl bool) {
 	r.canonicalGlobals = mask
 }
 
-// HasPendingGlobals reports whether r has any unmaterialized built-in global properties.
-func (r *RealmPart) HasPendingGlobals() bool {
+// hasPendingGlobals reports whether r has any unmaterialized built-in global properties.
+func (r *RealmPart) hasPendingGlobals() bool {
 	return r.pendingGlobals[0]|r.pendingGlobals[1] != 0
 }
 
@@ -141,20 +141,20 @@ func (r *RealmPart) HasCanonicalGlobals() bool {
 }
 
 // PendingBuiltinGlobal reports whether key names an unmaterialized built-in global of r.
-func (r *RealmPart) PendingBuiltinGlobal(key *Object) (BuiltinGlobalSpec, uint8, bool) {
+func (r *RealmPart) PendingBuiltinGlobal(key *Object) (builtinGlobalSpec, uint8, bool) {
 	if key == nil || key.kind != KindString {
-		return BuiltinGlobalSpec{}, 0, false
+		return builtinGlobalSpec{}, 0, false
 	}
 	return r.pendingBuiltinGlobalName(key.String())
 }
 
-func (r *RealmPart) pendingBuiltinGlobalName(name wtf8.String) (BuiltinGlobalSpec, uint8, bool) {
+func (r *RealmPart) pendingBuiltinGlobalName(name wtf8.String) (builtinGlobalSpec, uint8, bool) {
 	if r.pendingGlobals[0]|r.pendingGlobals[1] == 0 {
-		return BuiltinGlobalSpec{}, 0, false
+		return builtinGlobalSpec{}, 0, false
 	}
 	id, ok := builtinGlobalByName[name]
 	if !ok || r.pendingGlobals[id>>6]&(1<<(id&63)) == 0 {
-		return BuiltinGlobalSpec{}, 0, false
+		return builtinGlobalSpec{}, 0, false
 	}
 	return builtinGlobalSpecs[id], id, true
 }
@@ -191,7 +191,7 @@ func (r *RealmPart) ClearCanonicalGlobal(key *Object) {
 }
 
 // BuiltinGlobalInitialValue returns the initial slot value for built-in global id:
-// the concrete value for globalThis/undefined/NaN/Infinity, or a PendingGlobal marker otherwise.
+// the concrete value for globalThis/undefined/NaN/Infinity, or a pendingGlobal marker otherwise.
 func (r *RealmPart) BuiltinGlobalInitialValue(id uint8) Value {
 	switch id {
 	case builtinGlobalThis:
@@ -203,7 +203,7 @@ func (r *RealmPart) BuiltinGlobalInitialValue(id uint8) Value {
 	case builtinGlobalInfinity:
 		return Number(math.Inf(1))
 	default:
-		return PendingGlobal(builtinGlobalSpecs[id].Family)
+		return pendingGlobal(builtinGlobalSpecs[id].Family)
 	}
 }
 
@@ -219,7 +219,7 @@ func (r *RealmPart) MaterializePendingGlobalSlot(id uint8, key *Object) (Prop, V
 
 // FlushPendingGlobals adds slots for all remaining unmaterialized built-in globals on r.global.
 func (r *RealmPart) FlushPendingGlobals() {
-	if !r.HasPendingGlobals() {
+	if !r.hasPendingGlobals() {
 		return
 	}
 	for id, spec := range builtinGlobalSpecs {

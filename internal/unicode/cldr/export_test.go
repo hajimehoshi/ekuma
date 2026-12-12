@@ -6,11 +6,11 @@ package cldr
 // BrokenMap returns a map with a truncated compressed block.
 func BrokenMap() Map {
 	return Map{
-		keys: Strings{
+		keys: stringTable{
 			data: "key",
 			ends: []uint32{3},
 		},
-		values: Strings{
+		values: stringTable{
 			ends: []uint32{0},
 		},
 		blocks: &blocks{
@@ -21,3 +21,7 @@ func BrokenMap() Map {
 		},
 	}
 }
+
+const Absent = absent
+
+type FieldValue = fieldValue

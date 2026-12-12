@@ -103,14 +103,14 @@ func CalendarISOToDate(cal string, d ISODate) CalendarDate {
 		MonthCode:    CreateMonthCode(d.Month, false),
 		Day:          d.Day,
 		DayOfWeek:    d.DayOfWeek(),
-		DayOfYear:    d.DayOfYear(),
+		DayOfYear:    d.dayOfYear(),
 		WeekOfYear:   w,
 		YearOfWeek:   wy,
 		DaysInWeek:   7,
-		DaysInMonth:  ISODaysInMonth(d.Year, d.Month),
-		DaysInYear:   DaysInYear(d.Year),
+		DaysInMonth:  isoDaysInMonth(d.Year, d.Month),
+		DaysInYear:   daysInYear(d.Year),
 		MonthsInYear: 12,
-		InLeapYear:   IsLeapYear(d.Year),
+		InLeapYear:   isLeapYear(d.Year),
 	}
 }
 
@@ -233,7 +233,7 @@ func CalendarMergeFields(cal string, fields, additional CalendarFields) Calendar
 	return m
 }
 
-// ParseMonthCode implements the validation of ParseMonthCode on a string. It returns the
+// ParseMonthCode implements The validation of ParseMonthCode on a string. It returns the
 // month number and whether the month is a leap month.
 func ParseMonthCode(s string) (int, bool, error) {
 	if len(s) < 3 || len(s) > 4 || s[0] != 'M' || !isDigit(s[1]) || !isDigit(s[2]) {
@@ -260,8 +260,8 @@ func CreateMonthCode(n int, leap bool) string {
 	return string(b)
 }
 
-// CalendarResolveFields implements CalendarResolveFields.
-func CalendarResolveFields(cal string, f *CalendarFields, t FieldsType) error {
+// calendarResolveFields implements CalendarResolveFields.
+func calendarResolveFields(cal string, f *CalendarFields, t FieldsType) error {
 	if c := nonISO(cal); c != nil {
 		return c.ResolveFields(f, t)
 	}
@@ -291,20 +291,20 @@ func CalendarResolveFields(cal string, f *CalendarFields, t FieldsType) error {
 	return nil
 }
 
-// CalendarDateToISO implements CalendarDateToISO.
-func CalendarDateToISO(cal string, f *CalendarFields, overflow Overflow) (ISODate, error) {
+// calendarDateToISO implements CalendarDateToISO.
+func calendarDateToISO(cal string, f *CalendarFields, overflow Overflow) (ISODate, error) {
 	if c := nonISO(cal); c != nil {
 		return c.DateToISO(f, overflow)
 	}
-	return RegulateISODate(f.Year, f.Month, f.Day, overflow)
+	return regulateISODate(f.Year, f.Month, f.Day, overflow)
 }
 
 // CalendarDateFromFields implements CalendarDateFromFields.
 func CalendarDateFromFields(cal string, f CalendarFields, overflow Overflow) (ISODate, error) {
-	if err := CalendarResolveFields(cal, &f, FieldsDate); err != nil {
+	if err := calendarResolveFields(cal, &f, FieldsDate); err != nil {
 		return ISODate{}, err
 	}
-	d, err := CalendarDateToISO(cal, &f, overflow)
+	d, err := calendarDateToISO(cal, &f, overflow)
 	if err != nil {
 		return ISODate{}, err
 	}
@@ -317,10 +317,10 @@ func CalendarDateFromFields(cal string, f CalendarFields, overflow Overflow) (IS
 // CalendarYearMonthFromFields implements CalendarYearMonthFromFields.
 func CalendarYearMonthFromFields(cal string, f CalendarFields, overflow Overflow) (ISODate, error) {
 	f.Day, f.HasDay = 1, true
-	if err := CalendarResolveFields(cal, &f, FieldsYearMonth); err != nil {
+	if err := calendarResolveFields(cal, &f, FieldsYearMonth); err != nil {
 		return ISODate{}, err
 	}
-	d, err := CalendarDateToISO(cal, &f, overflow)
+	d, err := calendarDateToISO(cal, &f, overflow)
 	if err != nil {
 		return ISODate{}, err
 	}
@@ -332,7 +332,7 @@ func CalendarYearMonthFromFields(cal string, f CalendarFields, overflow Overflow
 
 // CalendarMonthDayFromFields implements CalendarMonthDayFromFields.
 func CalendarMonthDayFromFields(cal string, f CalendarFields, overflow Overflow) (ISODate, error) {
-	if err := CalendarResolveFields(cal, &f, FieldsMonthDay); err != nil {
+	if err := calendarResolveFields(cal, &f, FieldsMonthDay); err != nil {
 		return ISODate{}, err
 	}
 	if c := nonISO(cal); c != nil {
@@ -342,7 +342,7 @@ func CalendarMonthDayFromFields(cal string, f CalendarFields, overflow Overflow)
 	if f.HasYear {
 		year = f.Year
 	}
-	d, err := RegulateISODate(year, f.Month, f.Day, overflow)
+	d, err := regulateISODate(year, f.Month, f.Day, overflow)
 	if err != nil {
 		return ISODate{}, err
 	}
@@ -362,11 +362,11 @@ func CalendarDateAdd(cal string, d ISODate, dd DateDuration, overflow Overflow) 
 		}
 		return r, nil
 	}
-	y, m := BalanceISOYearMonth(int64(d.Year)+dd.Years, int64(d.Month)+dd.Months)
+	y, m := balanceISOYearMonth(int64(d.Year)+dd.Years, int64(d.Month)+dd.Months)
 	if y < -1e6 || y > 1e6 {
 		return ISODate{}, rangeErrorf("date is out of range")
 	}
-	intermediate, err := RegulateISODate(float64(y), float64(m), float64(d.Day), overflow)
+	intermediate, err := regulateISODate(float64(y), float64(m), float64(d.Day), overflow)
 	if err != nil {
 		return ISODate{}, err
 	}
@@ -390,7 +390,7 @@ func isoDateSurpasses(sign int, base ISODate, years, months int64, target ISODat
 	if months == 0 {
 		return false
 	}
-	y, m := BalanceISOYearMonth(y0, int64(base.Month)+months)
+	y, m := balanceISOYearMonth(y0, int64(base.Month)+months)
 	return compareSurpasses(sign, y, int64(m), int64(base.Day), target)
 }
 
@@ -436,11 +436,11 @@ func CalendarDateUntil(cal string, one, two ISODate, largestUnit Unit) DateDurat
 			years = 0
 		}
 	}
-	y, m := BalanceISOYearMonth(int64(one.Year)+years, int64(one.Month)+months)
+	y, m := balanceISOYearMonth(int64(one.Year)+years, int64(one.Month)+months)
 	constrained := ISODate{
 		Year:  int(y),
 		Month: m,
-		Day:   min(one.Day, ISODaysInMonth(int(y), m)),
+		Day:   min(one.Day, isoDaysInMonth(int(y), m)),
 	}
 	days := two.EpochDays() - constrained.EpochDays()
 	var weeks int64

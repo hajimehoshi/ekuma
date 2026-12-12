@@ -34,14 +34,14 @@ func (*utcOnlyZone) Offset(float64) (float64, string) {
 	return 0, ""
 }
 
-// Poller checks whether a long parse should stop.
-type Poller interface {
+// poller checks whether a long parse should stop.
+type poller interface {
 	Poll()
 }
 
 // ParsePolled is like [Parse] and checks poll, if non-nil, while parsing a long string.
 // tz must be non-nil.
-func ParsePolled(s string, tz TimeZone, poll Poller) float64 {
+func ParsePolled(s string, tz TimeZone, poll poller) float64 {
 	if tz == nil {
 		panic("datetime: ParsePolled requires a non-nil TimeZone")
 	}
@@ -99,7 +99,7 @@ type scanner struct {
 	pos int
 
 	// poll, which may be nil, is called every pollSteps steps.
-	poll  Poller
+	poll  poller
 	steps int
 }
 
@@ -209,7 +209,7 @@ func (sc *scanner) fraction() (float64, bool) {
 
 // daysInMonth returns the number of days in the month m (1 to 12) of the year y.
 func daysInMonth(y, m float64) float64 {
-	if m == 2 && DaysInYear(y) == 366 {
+	if m == 2 && daysInYear(y) == 366 {
 		return 29
 	}
 	return cumulativeDays[int(m)] - cumulativeDays[int(m)-1]
@@ -224,7 +224,7 @@ func (f *fields) validTime() bool {
 }
 
 // parseDateTime parses ISO and space-separated date-time strings.
-func parseDateTime(s string, tz TimeZone, poll Poller) (float64, bool) {
+func parseDateTime(s string, tz TimeZone, poll poller) (float64, bool) {
 	sc := scanner{
 		s:    s,
 		poll: poll,
@@ -336,7 +336,7 @@ func parseDateTime(s string, tz TimeZone, poll Poller) (float64, bool) {
 }
 
 // parseFormatted parses the formats of String and UTCString.
-func parseFormatted(s string, tz TimeZone, poll Poller) (float64, bool) {
+func parseFormatted(s string, tz TimeZone, poll poller) (float64, bool) {
 	if len(s) < 29 {
 		return 0, false
 	}
@@ -583,7 +583,7 @@ func (sc *scanner) legacyTime(f *fields) bool {
 }
 
 // parseLegacy parses the formats of [String] and [UTCString] and some common legacy formats.
-func parseLegacy(s string, tz TimeZone, poll Poller) float64 {
+func parseLegacy(s string, tz TimeZone, poll poller) float64 {
 	nan := math.NaN()
 	sc := scanner{
 		s:    s,

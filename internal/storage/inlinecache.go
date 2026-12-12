@@ -5,7 +5,7 @@ package storage
 
 // Kinds of inline cache entries.
 const (
-	CacheNone uint8 = iota
+	cacheNone uint8 = iota
 
 	// CacheOwn: the property is in slot of the receiver.
 	CacheOwn
@@ -49,8 +49,8 @@ func (e *CacheEntry) Epoch() uint32   { return e.epoch }
 func (e *CacheEntry) Next() *Shape    { return e.next }
 func (e *CacheEntry) Ref() *Value     { return e.ref }
 
-// SetOwn records an own property at slot for shape s.
-func (e *CacheEntry) SetOwn(s *Shape, slot int32) {
+// setOwn records an own property at slot for shape s.
+func (e *CacheEntry) setOwn(s *Shape, slot int32) {
 	*e = CacheEntry{
 		shape: s,
 		kind:  CacheOwn,
@@ -58,9 +58,9 @@ func (e *CacheEntry) SetOwn(s *Shape, slot int32) {
 	}
 }
 
-// SetInheritedOwn records an own property at slot for shape s that also depends on
+// setInheritedOwn records an own property at slot for shape s that also depends on
 // prototype-chain invariants at epoch.
-func (e *CacheEntry) SetInheritedOwn(s *Shape, slot int32, epoch uint32) {
+func (e *CacheEntry) setInheritedOwn(s *Shape, slot int32, epoch uint32) {
 	*e = CacheEntry{
 		shape: s,
 		kind:  CacheOwn,
@@ -72,8 +72,8 @@ func (e *CacheEntry) SetInheritedOwn(s *Shape, slot int32, epoch uint32) {
 	}
 }
 
-// SetOwnGetter records an own accessor property at slot for shape s.
-func (e *CacheEntry) SetOwnGetter(s *Shape, slot int32) {
+// setOwnGetter records an own accessor property at slot for shape s.
+func (e *CacheEntry) setOwnGetter(s *Shape, slot int32) {
 	*e = CacheEntry{
 		shape: s,
 		kind:  CacheOwnGetter,
@@ -81,8 +81,8 @@ func (e *CacheEntry) SetOwnGetter(s *Shape, slot int32) {
 	}
 }
 
-// SetProto records an inherited data slot or cached miss ref for shape s at epoch.
-func (e *CacheEntry) SetProto(s *Shape, ref *Value, epoch uint32) {
+// setProto records an inherited data slot or cached miss ref for shape s at epoch.
+func (e *CacheEntry) setProto(s *Shape, ref *Value, epoch uint32) {
 	*e = CacheEntry{
 		shape: s,
 		kind:  CacheProto,
@@ -94,8 +94,8 @@ func (e *CacheEntry) SetProto(s *Shape, ref *Value, epoch uint32) {
 	}
 }
 
-// SetGetter records an inherited getter for shape s at epoch.
-func (e *CacheEntry) SetGetter(s *Shape, getter *Object, epoch uint32) {
+// setGetter records an inherited getter for shape s at epoch.
+func (e *CacheEntry) setGetter(s *Shape, getter *Object, epoch uint32) {
 	*e = CacheEntry{
 		shape:  s,
 		kind:   CacheGetter,
@@ -107,8 +107,8 @@ func (e *CacheEntry) SetGetter(s *Shape, getter *Object, epoch uint32) {
 	}
 }
 
-// SetSetter records an inherited setter for shape s at epoch.
-func (e *CacheEntry) SetSetter(s *Shape, setter *Object, epoch uint32) {
+// setSetter records an inherited setter for shape s at epoch.
+func (e *CacheEntry) setSetter(s *Shape, setter *Object, epoch uint32) {
 	*e = CacheEntry{
 		shape:  s,
 		kind:   CacheSetter,
@@ -120,8 +120,8 @@ func (e *CacheEntry) SetSetter(s *Shape, setter *Object, epoch uint32) {
 	}
 }
 
-// SetAdd records a property addition from shape old to shape next at epoch.
-func (e *CacheEntry) SetAdd(old, next *Shape, epoch uint32) {
+// setAdd records a property addition from shape old to shape next at epoch.
+func (e *CacheEntry) setAdd(old, next *Shape, epoch uint32) {
 	*e = CacheEntry{
 		shape: old,
 		kind:  CacheAdd,
@@ -130,8 +130,8 @@ func (e *CacheEntry) SetAdd(old, next *Shape, epoch uint32) {
 	}
 }
 
-// SetInstanceShape records the prototype and initial instance shape on an own-prototype cache entry.
-func (e *CacheEntry) SetInstanceShape(proto *Object, next *Shape) {
+// setInstanceShape records the prototype and initial instance shape on an own-prototype cache entry.
+func (e *CacheEntry) setInstanceShape(proto *Object, next *Shape) {
 	if ValidateExec && e.kind != CacheOwn {
 		panic("storage: SetInstanceShape on non-CacheOwn entry")
 	}
@@ -158,34 +158,25 @@ func (c *PropCache) Epoch() uint32   { return c.first.epoch }
 func (c *PropCache) Next() *Shape    { return c.first.next }
 func (c *PropCache) Ref() *Value     { return c.first.ref }
 
-func (c *PropCache) SetOwn(s *Shape, slot int32) { c.first.SetOwn(s, slot) }
-func (c *PropCache) SetInheritedOwn(s *Shape, slot int32, epoch uint32) {
-	c.first.SetInheritedOwn(s, slot, epoch)
+func (c *PropCache) SetOwn(s *Shape, slot int32) { c.first.setOwn(s, slot) }
+func (c *PropCache) setInheritedOwn(s *Shape, slot int32, epoch uint32) {
+	c.first.setInheritedOwn(s, slot, epoch)
 }
-func (c *PropCache) SetOwnGetter(s *Shape, slot int32) { c.first.SetOwnGetter(s, slot) }
-func (c *PropCache) SetProto(s *Shape, ref *Value, epoch uint32) {
-	c.first.SetProto(s, ref, epoch)
+func (c *PropCache) setOwnGetter(s *Shape, slot int32) { c.first.setOwnGetter(s, slot) }
+func (c *PropCache) setProto(s *Shape, ref *Value, epoch uint32) {
+	c.first.setProto(s, ref, epoch)
 }
-func (c *PropCache) SetGetter(s *Shape, getter *Object, epoch uint32) {
-	c.first.SetGetter(s, getter, epoch)
+func (c *PropCache) setGetter(s *Shape, getter *Object, epoch uint32) {
+	c.first.setGetter(s, getter, epoch)
 }
 func (c *PropCache) SetSetter(s *Shape, setter *Object, epoch uint32) {
-	c.first.SetSetter(s, setter, epoch)
+	c.first.setSetter(s, setter, epoch)
 }
-func (c *PropCache) SetAdd(old, next *Shape, epoch uint32) { c.first.SetAdd(old, next, epoch) }
+func (c *PropCache) SetAdd(old, next *Shape, epoch uint32) { c.first.setAdd(old, next, epoch) }
 func (c *PropCache) SetInstanceShape(proto *Object, next *Shape) {
-	c.first.SetInstanceShape(proto, next)
+	c.first.setInstanceShape(proto, next)
 }
-func (c *PropCache) OwnValue(o *Object) Value { return c.first.OwnValue(o) }
 func (c *PropCache) AddTo(o *Object, v Value) { c.first.AddTo(o, v) }
-
-// Poly returns the 4-slot polymorphic cache entries of c, or nil when none exist.
-func (c *PropCache) Poly() *[4]CacheEntry {
-	if c.reads == nil {
-		return nil
-	}
-	return c.reads.poly
-}
 
 // Entry returns the inline entry for s, or nil on a miss.
 func (c *PropCache) Entry(s *Shape) *CacheEntry {
@@ -200,28 +191,35 @@ func (c *PropCache) Entry(s *Shape) *CacheEntry {
 
 // EntryPoly returns the inline or polymorphic entry for s, or nil on a miss.
 func (c *PropCache) EntryPoly(s *Shape) *CacheEntry {
-	if c.first.shape == s {
-		return &c.first
+	if e := c.Entry(s); e != nil {
+		return e
 	}
-	if c.second.shape == s {
-		return &c.second
-	}
-	if r := c.reads; r != nil && r.poly != nil {
-		p := r.poly
-		if p[0].shape == s {
-			return &p[0]
-		}
-		if p[1].shape == s {
-			return &p[1]
-		}
-		if p[2].shape == s {
-			return &p[2]
-		}
-		if p[3].shape == s {
-			return &p[3]
-		}
+	if p := c.Overflow(); p != nil {
+		return p.Entry(s)
 	}
 	return nil
+}
+
+// Overflow returns the additional cache entries, or nil if there are none.
+func (c *PropCache) Overflow() *cacheOverflow {
+	if c.reads != nil {
+		return c.reads.poly
+	}
+	return nil
+}
+
+type cacheOverflow struct {
+	entries [4]CacheEntry
+}
+
+// Entry returns the cached entry for s, or nil on a miss.
+func (p *cacheOverflow) Entry(s *Shape) (match *CacheEntry) {
+	for i := range p.entries {
+		if p.entries[i].shape == s {
+			return &p.entries[i]
+		}
+	}
+	return
 }
 
 // LookupRead returns the remembered holder and property for o in sp, if any.
@@ -232,7 +230,7 @@ func (c *PropCache) LookupRead(sp *Space, o *Object) (holder *Object, prop Prop,
 	if r == nil || r.space != sp || r.epoch != sp.protoEpoch {
 		return nil, Prop{}, false, false, false
 	}
-	if o == nil || o.kind != KindObject || o.class != ClassObject || o.flags&ObjExotic != 0 || o.shape.space != sp {
+	if o == nil || o.kind != KindObject || o.class != ClassObject || o.flags&objExotic != 0 || o.shape.space != sp {
 		return nil, Prop{}, false, false, false
 	}
 	id := o.shape.readID
@@ -256,7 +254,7 @@ func (c *PropCache) LookupRead(sp *Space, o *Object) (holder *Object, prop Prop,
 // shapes does not keep shapes, their prototypes or their property values alive; poly holds up
 // to four strong CacheEntry records for the fast path.
 type namedReads struct {
-	poly   *[4]CacheEntry
+	poly   *cacheOverflow
 	space  *Space
 	shapes map[uint32]namedRead
 	epoch  uint32
@@ -312,21 +310,21 @@ func (c *PropCache) Keep(shape *Shape) bool {
 		}
 		p := r.poly
 		if p == nil {
-			p = new([4]CacheEntry)
+			p = new(cacheOverflow)
 			r.poly = p
 		}
 		// Keep poly deduplicated and shift displaced entry to front.
-		idx := 3
-		for j := range 4 {
-			if p[j].shape == shape || p[j].shape == previous {
+		idx := len(p.entries) - 1
+		for j := range p.entries {
+			if p.entries[j].shape == shape || p.entries[j].shape == previous {
 				idx = j
 				break
 			}
 		}
 		for j := idx; j > 0; j-- {
-			p[j] = p[j-1]
+			p.entries[j] = p.entries[j-1]
 		}
-		p[0] = c.second
+		p.entries[0] = c.second
 	}
 	c.second = c.first
 	return previous != nil && previous != shape && previous != c.first.shape
@@ -377,7 +375,7 @@ func (e *CacheEntry) OwnValue(o *Object) Value {
 // RememberAbsent records that a receiver with the shape s has no property of the name.
 func (c *PropCache) RememberAbsent(sp *Space, s *Shape) {
 	c.Keep(s)
-	c.first.SetProto(s, sp.missHolder.slotAt(0), sp.protoEpoch)
+	c.first.setProto(s, sp.missHolder.slotAt(0), sp.protoEpoch)
 }
 
 // Remember records that a binding of the realm with the global object global is p of holder,
@@ -395,7 +393,7 @@ func (c *GlobalCache) Remember(global, holder *Object, p Prop) {
 func (e *CacheEntry) AddTo(o *Object, v Value) {
 	o.ensureArraySlotMeta()
 	o.shape = e.next
-	o.AppendSlot(v)
+	o.appendSlot(v)
 }
 
 // CorruptCaches modifies the inline caches of p so that validation checks fail.

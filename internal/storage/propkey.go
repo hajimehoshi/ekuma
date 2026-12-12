@@ -93,16 +93,6 @@ type QueryKey struct {
 // MissingKey is the idx of a query key whose key has the contents of no property key.
 const MissingKey = 1
 
-// IndexQueryKey returns the query key for the array index i.
-func IndexQueryKey(i uint32) QueryKey {
-	return QueryKey{idx: i}
-}
-
-// NamedQueryKey returns the query key for key, which is an interned string or a symbol.
-func NamedQueryKey(key *Object) QueryKey {
-	return QueryKey{key: key}
-}
-
 // MissingQueryKey returns the query key for key, which is a string that is not interned.
 func MissingQueryKey(key *Object) QueryKey {
 	// Missing keys can be used as names by lookups that read RawString directly.
@@ -155,7 +145,7 @@ func (sp *Space) QueryStringKey(o *Object) QueryKey {
 			return QueryKey{idx: i}
 		}
 	}
-	if o.flags&ObjInterned != 0 {
+	if o.flags&objInterned != 0 {
 		return QueryKey{key: o}
 	}
 	if k, ok := o.CachedKey(); ok {

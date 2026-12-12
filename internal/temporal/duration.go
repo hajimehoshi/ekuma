@@ -65,7 +65,7 @@ var secondsPerUnit = [10]float64{0, 0, 0, 86400, 3600, 60, 1, 1e-3, 1e-6, 1e-9}
 
 // nsPerField are the lengths of the days and time units of the fields of a duration, in
 // nanoseconds.
-var nsPerField = [10]int64{0, 0, 0, NsPerDay, NsPerHour, NsPerMinute, NsPerSecond, NsPerMillisecond, NsPerMicrosecond, 1}
+var nsPerField = [10]int64{0, 0, 0, NsPerDay, nsPerHour, nsPerMinute, NsPerSecond, NsPerMillisecond, nsPerMicrosecond, 1}
 
 // int128FromFloat returns the integral Number f, |f| < 2¹²⁶, as an Int128.
 func int128FromFloat(f float64) Int128 {
@@ -76,7 +76,7 @@ func int128FromFloat(f float64) Int128 {
 	mant := int64(math.Ldexp(frac, 53))
 	x := I128(mant).lsh(uint(exp - 53))
 	if f < 0 {
-		return x.Neg()
+		return x.neg()
 	}
 	return x
 }
@@ -126,7 +126,7 @@ func IsValidDuration(d *Duration) bool {
 			return false
 		}
 	}
-	return timeNanoseconds(f).Abs().Cmp(maxTimeDuration) <= 0
+	return timeNanoseconds(f).abs().Cmp(maxTimeDuration) <= 0
 }
 
 // timeNanoseconds returns the days and time fields of f in nanoseconds. Each field must be
@@ -139,7 +139,7 @@ func timeNanoseconds(f [10]float64) Int128 {
 		}
 		// A field below 2⁵⁴ seconds that is not a safe integer is a number of milliseconds or
 		// smaller units, whose nanoseconds still fit in an Int128.
-		total = total.Add(int128FromFloat(f[i]).MulInt64(nsPerField[i]))
+		total = total.Add(int128FromFloat(f[i]).mulInt64(nsPerField[i]))
 	}
 	return total
 }
@@ -157,8 +157,8 @@ func DurationSign(d *Duration) int {
 	return 0
 }
 
-// DateDurationSign implements DateDurationSign.
-func DateDurationSign(d DateDuration) int {
+// dateDurationSign implements DateDurationSign.
+func dateDurationSign(d DateDuration) int {
 	for _, v := range [4]int64{d.Years, d.Months, d.Weeks, d.Days} {
 		if v < 0 {
 			return -1
@@ -170,12 +170,12 @@ func DateDurationSign(d DateDuration) int {
 	return 0
 }
 
-// InternalDurationSign implements InternalDurationSign.
-func InternalDurationSign(d InternalDuration) int {
-	if s := DateDurationSign(d.Date); s != 0 {
+// internalDurationSign implements InternalDurationSign.
+func internalDurationSign(d InternalDuration) int {
+	if s := dateDurationSign(d.Date); s != 0 {
 		return s
 	}
-	return d.Time.Sign()
+	return d.Time.sign()
 }
 
 // DefaultTemporalLargestUnit implements DefaultTemporalLargestUnit.
@@ -188,9 +188,9 @@ func DefaultTemporalLargestUnit(d *Duration) Unit {
 	return UnitNanosecond
 }
 
-// TimeDurationFromComponents implements TimeDurationFromComponents for the fields of a valid
+// timeDurationFromComponents implements TimeDurationFromComponents for the fields of a valid
 // duration.
-func TimeDurationFromComponents(hours, minutes, seconds, milliseconds, microseconds, nanoseconds float64) Int128 {
+func timeDurationFromComponents(hours, minutes, seconds, milliseconds, microseconds, nanoseconds float64) Int128 {
 	return timeNanoseconds([10]float64{
 		4: hours,
 		5: minutes,
@@ -203,7 +203,7 @@ func TimeDurationFromComponents(hours, minutes, seconds, milliseconds, microseco
 
 // checkTimeDuration returns a RangeError when the time duration d is beyond its limits.
 func checkTimeDuration(d Int128) error {
-	if d.Abs().Cmp(maxTimeDuration) > 0 {
+	if d.abs().Cmp(maxTimeDuration) > 0 {
 		return rangeErrorf("time duration is out of range")
 	}
 	return nil
@@ -236,14 +236,14 @@ func ToInternalDurationRecord(d *Duration) InternalDuration {
 			Weeks:  int64(d.Weeks),
 			Days:   int64(d.Days),
 		},
-		Time: TimeDurationFromComponents(d.Hours, d.Minutes, d.Seconds, d.Milliseconds, d.Microseconds, d.Nanoseconds),
+		Time: timeDurationFromComponents(d.Hours, d.Minutes, d.Seconds, d.Milliseconds, d.Microseconds, d.Nanoseconds),
 	}
 }
 
 // ToInternalDurationRecordWith24HourDays implements ToInternalDurationRecordWith24HourDays for
 // a valid duration.
 func ToInternalDurationRecordWith24HourDays(d *Duration) InternalDuration {
-	t := TimeDurationFromComponents(d.Hours, d.Minutes, d.Seconds, d.Milliseconds, d.Microseconds, d.Nanoseconds)
+	t := timeDurationFromComponents(d.Hours, d.Minutes, d.Seconds, d.Milliseconds, d.Microseconds, d.Nanoseconds)
 	// A valid duration's days and time fields total less than 2⁵³ seconds.
 	t = t.Add(Mul64(int64(d.Days), NsPerDay))
 	return InternalDuration{
@@ -261,11 +261,11 @@ func ToDateDurationRecordWithoutTime(d *Duration) (DateDuration, error) {
 	id := ToInternalDurationRecordWith24HourDays(d)
 	days, _ := id.Time.QuoRemInt64(NsPerDay)
 	dd, _ := days.Int64()
-	return CreateDateDurationRecord(id.Date.Years, id.Date.Months, id.Date.Weeks, dd)
+	return createDateDurationRecord(id.Date.Years, id.Date.Months, id.Date.Weeks, dd)
 }
 
-// CreateDateDurationRecord implements CreateDateDurationRecord.
-func CreateDateDurationRecord(years, months, weeks, days int64) (DateDuration, error) {
+// createDateDurationRecord implements CreateDateDurationRecord.
+func createDateDurationRecord(years, months, weeks, days int64) (DateDuration, error) {
 	d := Duration{
 		Years:  float64(years),
 		Months: float64(months),
@@ -292,7 +292,7 @@ func AdjustDateDurationRecord(d DateDuration, days, weeks, months int64) (DateDu
 	if months == keep {
 		months = d.Months
 	}
-	return CreateDateDurationRecord(d.Years, months, weeks, days)
+	return createDateDurationRecord(d.Years, months, weeks, days)
 }
 
 // keep is the argument of AdjustDateDurationRecord that keeps a field.
@@ -308,8 +308,8 @@ func CombineDateAndTimeDuration(d DateDuration, t Int128) InternalDuration {
 
 // TemporalDurationFromInternal implements TemporalDurationFromInternal.
 func TemporalDurationFromInternal(id InternalDuration, largestUnit Unit) (Duration, error) {
-	s := id.Time.Sign()
-	abs := id.Time.Abs()
+	s := id.Time.sign()
+	abs := id.Time.abs()
 	secsI, nsRem := abs.QuoRemInt64(NsPerSecond)
 	// secs < 2⁵³ for a time duration within its limits.
 	secs, _ := secsI.Int64()
@@ -333,12 +333,12 @@ func TemporalDurationFromInternal(id InternalDuration, largestUnit Unit) (Durati
 		}
 		fms, fus, fns = float64(ms), float64(us), float64(ns)
 	case UnitMillisecond:
-		fms = I128(secs).MulInt64(1000).Add(I128(ns / NsPerMillisecond)).Float64()
+		fms = I128(secs).mulInt64(1000).Add(I128(ns / NsPerMillisecond)).Float64()
 		fus = float64(ns / 1000 % 1000)
 		fns = float64(ns % 1000)
 		secs = 0
 	case UnitMicrosecond:
-		fus = I128(secs).MulInt64(1_000_000).Add(I128(ns / 1000)).Float64()
+		fus = I128(secs).mulInt64(1_000_000).Add(I128(ns / 1000)).Float64()
 		fns = float64(ns % 1000)
 		secs = 0
 	case UnitNanosecond:
@@ -385,7 +385,7 @@ func (d *Duration) Negated() Duration {
 
 // RoundTimeDuration implements RoundTimeDuration.
 func RoundTimeDuration(d Int128, increment int64, unit Unit, mode RoundingMode) (Int128, error) {
-	r := RoundInt128ToIncrement(d, Mul64(increment, unit.Nanoseconds()), mode)
+	r := RoundInt128ToIncrement(d, Mul64(increment, unit.nanoseconds()), mode)
 	if err := checkTimeDuration(r); err != nil {
 		return Int128{}, err
 	}
@@ -394,20 +394,20 @@ func RoundTimeDuration(d Int128, increment int64, unit Unit, mode RoundingMode) 
 
 // TotalTimeDuration implements TotalTimeDuration.
 func TotalTimeDuration(d Int128, unit Unit) float64 {
-	return DivToFloat64(d, I128(unit.Nanoseconds()))
+	return divToFloat64(d, I128(unit.nanoseconds()))
 }
 
 // RoundInt128ToIncrement implements RoundNumberToIncrement for integers in an Int128.
 // The increment must be positive and the result must fit in an Int128.
 func RoundInt128ToIncrement(x, increment Int128, mode RoundingMode) Int128 {
-	q, r := x.QuoRem(increment)
+	q, r := x.quoRem(increment)
 	if r.IsZero() {
 		return x
 	}
-	negative := x.Sign() < 0
-	r1 := q.Abs()
+	negative := x.sign() < 0
+	r1 := q.abs()
 	r2 := r1.Add(I128(1))
-	remainder := r.Abs()
+	remainder := r.abs()
 	cmp := remainder.Cmp(increment.Sub(remainder))
 	even := r1.lo&1 == 0
 	rounded := r1
@@ -415,7 +415,7 @@ func RoundInt128ToIncrement(x, increment Int128, mode RoundingMode) Int128 {
 		rounded = r2
 	}
 	if negative {
-		rounded = rounded.Neg()
+		rounded = rounded.neg()
 	}
 	return rounded.mul(increment)
 }
@@ -423,14 +423,14 @@ func RoundInt128ToIncrement(x, increment Int128, mode RoundingMode) Int128 {
 // mul returns x × y for a product that fits in an Int128.
 func (x Int128) mul(y Int128) Int128 {
 	if v, ok := y.Int64(); ok {
-		return x.MulInt64(v)
+		return x.mulInt64(v)
 	}
 	r, _ := Int128FromBig(x.Big().Mul(x.Big(), y.Big()))
 	return r
 }
 
-// RoundNumberToIncrement implements RoundNumberToIncrement for integers.
-func RoundNumberToIncrement(x, increment int64, mode RoundingMode) int64 {
+// roundNumberToIncrement implements RoundNumberToIncrement for integers.
+func roundNumberToIncrement(x, increment int64, mode RoundingMode) int64 {
 	q, r := x/increment, x%increment
 	if r == 0 {
 		return x
@@ -455,8 +455,8 @@ func RoundNumberToIncrement(x, increment int64, mode RoundingMode) int64 {
 	return rounded * increment
 }
 
-// RoundNumberToIncrementAsIfPositive implements RoundNumberToIncrementAsIfPositive.
-func RoundNumberToIncrementAsIfPositive(x Int128, increment int64, mode RoundingMode) Int128 {
+// roundNumberToIncrementAsIfPositive implements RoundNumberToIncrementAsIfPositive.
+func roundNumberToIncrementAsIfPositive(x Int128, increment int64, mode RoundingMode) Int128 {
 	q, r := x.FloorDivInt64(increment)
 	if r == 0 {
 		return x
@@ -466,5 +466,5 @@ func RoundNumberToIncrementAsIfPositive(x Int128, increment int64, mode Rounding
 	if mode.unsigned(false).apply(cmp, even) {
 		q = q.Add(I128(1))
 	}
-	return q.MulInt64(increment)
+	return q.mulInt64(increment)
 }

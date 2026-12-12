@@ -15,13 +15,13 @@ import (
 func RawJSON(cx *engine.ExecutionContext, text storage.Value) storage.Value {
 	s := cx.ToStringValue(text)
 	str := s.String()
-	if str == "" || IsSpace(str[0]) || IsSpace(str[len(str)-1]) {
+	if str == "" || isSpace(str[0]) || isSpace(str[len(str)-1]) {
 		cx.ThrowSyntaxError("JSON.rawJSON: the text must not be empty or start or end with whitespace")
 	}
 	if str[0] == '{' || str[0] == '[' {
 		cx.ThrowSyntaxError("JSON.rawJSON: the text must be a primitive value")
 	}
-	if pos, ok := Valid(str, cx.Poll); !ok {
+	if pos, ok := valid(str, cx.Poll); !ok {
 		cx.ThrowSyntaxError("JSON.rawJSON: unexpected character in JSON at position " + strconv.Itoa(wtf8.Len(str[:pos])))
 	}
 	// The object is frozen: its only property is read-only and it accepts no others.

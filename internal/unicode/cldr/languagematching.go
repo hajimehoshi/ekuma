@@ -7,7 +7,7 @@ package cldr
 
 // languageMatches maps languages to records of related languages and their distances in ascending distance order.
 var languageMatches = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "aaaaeaaoaatababhabvachacmacqacwacxacyadfaebaecafafbaiiakalnamapcapdarqarsaryarzauzavlayayhaylayn" +
 			"aypazazbbalbbzbebembhbhrbjnbjqbmmbnbobrbsbtjbvebvubzccacdocebchrcjyckbcnpcocoacpxcrscscspcyczhcz" +
 			"odadtydupeeenbeoeueyoffmfofubfuefuffuhfuifuqfuvfygagaagangaxgdgkpglgngnwgswguguigunhahaehakhawhj" +
@@ -40,7 +40,7 @@ var languageMatches = Map{
 			818, 820, 823, 825, 828, 831, 833,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "\x1essy\x1f4\x1esq\x1f10\x1ear\x1f10\x1esq\x1f10\x1eru\x1f30\x1ear\x1f10\x1ear\x1f10\x1een\x1f30\x1ear\x1f10\x1ear\x1f10\x1ear\x1f10\x1ear\x1f10\x1ear\x1f10\x1ear\x1f10\x1ear\x1f10\x1ear\x1f10" +
 			"\x1een\x1f20\x1ear\x1f10\x1esyr\x1f10\x1een\x1f30\x1esq\x1f10\x1een\x1f30\x1ear\x1f10\x1ear\x1f10\x1ear\x1f10\x1ear\x1f10\x1ear\x1f10\x1ear\x1f10\x1ear\x1f10\x1ear\x1f10\x1ees\x1f20\x1ear\x1f1" +
 			"0\x1ear\x1f10\x1ear\x1f10\x1ear\x1f10\x1eru\x1f30\x1eaz\x1f10\x1eur\x1f20\x1ear\x1f10\x1eru\x1f20\x1een\x1f30\x1ehi\x1f30\x1emg\x1f10\x1ems\x1f10\x1emg\x1f10\x1emg\x1f10\x1een\x1f30\x1ezh\x1f2" +
@@ -88,7 +88,7 @@ var languageMatches = Map{
 }
 
 // ParadigmLocales are the representative locales for language matching.
-var ParadigmLocales = Strings{
+var ParadigmLocales = stringTable{
 	data: "enen-GBeses-419pt-BRpt-PT",
 	ends: []uint32{
 		2, 7, 9, 15, 20, 25,
@@ -131,7 +131,7 @@ var anyRegion = regionSet{
 }
 
 var inAmericas = regionSet{
-	regions: Strings{
+	regions: stringTable{
 		data: "003005013019021029419AGAIARAWBBBLBMBOBQBRBSBVBZCACLCOCRCUCWDMDOECFKGDGFGLGPGSGTGYHNHTJMKNKYLCMFM" +
 			"QMSMXNIPAPEPMPRPYSRSVSXTCTTUSUYVCVEVGVI",
 		ends: []uint32{
@@ -144,7 +144,7 @@ var inAmericas = regionSet{
 }
 
 var outsideAmericas = regionSet{
-	regions: Strings{
+	regions: stringTable{
 		data: "001003005013019021029419AGAIARAWBBBLBMBOBQBRBSBVBZCACLCOCRCUCWDMDOECFKGDGFGLGPGSGTGYHNHTJMKNKYLC" +
 			"MFMQMSMXNIPAPEPMPRPYSRSVSXTCTTUNUSUYVCVEVGVI",
 		ends: []uint32{
@@ -159,7 +159,7 @@ var outsideAmericas = regionSet{
 }
 
 var inCnsar = regionSet{
-	regions: Strings{
+	regions: stringTable{
 		data: "HKMO",
 		ends: []uint32{
 			2, 4,
@@ -168,7 +168,7 @@ var inCnsar = regionSet{
 }
 
 var outsideCnsar = regionSet{
-	regions: Strings{
+	regions: stringTable{
 		data: "001030142HKMO",
 		ends: []uint32{
 			3, 6, 9, 11, 13,
@@ -178,7 +178,7 @@ var outsideCnsar = regionSet{
 }
 
 var inEnUS = regionSet{
-	regions: Strings{
+	regions: stringTable{
 		data: "ASCAGUMHMPPHPRUMUSVI",
 		ends: []uint32{
 			2, 4, 6, 8, 10, 12, 14, 16, 18, 20,
@@ -187,7 +187,7 @@ var inEnUS = regionSet{
 }
 
 var outsideEnUS = regionSet{
-	regions: Strings{
+	regions: stringTable{
 		data: "001003009019021029035057061142419ASCAGUMHMPPHPRUMUNUSVI",
 		ends: []uint32{
 			3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 35, 37, 39, 41, 43,
@@ -198,7 +198,7 @@ var outsideEnUS = regionSet{
 }
 
 var inMaghreb = regionSet{
-	regions: Strings{
+	regions: stringTable{
 		data: "DZEHLYMAMRTN",
 		ends: []uint32{
 			2, 4, 6, 8, 10, 12,
@@ -207,7 +207,7 @@ var inMaghreb = regionSet{
 }
 
 var outsideMaghreb = regionSet{
-	regions: Strings{
+	regions: stringTable{
 		data: "001002011015202DZEHLYMAMRTNUN",
 		ends: []uint32{
 			3, 6, 9, 12, 15, 17, 19, 21, 23, 25, 27, 29,
@@ -217,7 +217,7 @@ var outsideMaghreb = regionSet{
 }
 
 var regionGB = regionSet{
-	regions: Strings{
+	regions: stringTable{
 		data: "GB",
 		ends: []uint32{
 			2,

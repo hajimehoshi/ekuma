@@ -42,7 +42,7 @@ func (it *ArrayIterator) Result(q Context, key, value storage.Value) storage.Val
 	case IterateValues:
 		return value
 	default:
-		return storage.RawObjectValue(q.NewArrayPair(key, value))
+		return storage.RawObjectValue(q.newArrayPair(key, value))
 	}
 }
 
@@ -52,7 +52,7 @@ func (it *ArrayIterator) StepPlain(q Context) (key, value storage.Value, st Pair
 	if it == nil {
 		return storage.Undefined, storage.Undefined, PairDeclined
 	}
-	r := q.Realm
+	r := q.realm
 	o := it.object
 	if o == nil {
 		return storage.Undefined, storage.Undefined, PairDone
@@ -119,11 +119,11 @@ func (it *ArrayIterator) stepShared(q Context, t *storage.TypedArray) (key, valu
 	if !ok {
 		return storage.Undefined, storage.Undefined, PairDeclined
 	}
-	value, ok = q.Realm.ElementFromBits(t.ElementType(), x)
+	value, ok = q.realm.ElementFromBits(t.ElementType(), x)
 	if !ok {
 		return storage.Undefined, storage.Undefined, PairDeclined
 	}
 	it.nextIndex = i + 1
-	q.Realm.PollAtIndex(i)
+	q.realm.PollAtIndex(i)
 	return storage.Number(float64(i)), value, PairYielded
 }

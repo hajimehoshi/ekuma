@@ -7,7 +7,7 @@ package cldr
 
 // MetaZoneUsages maps zone identifiers to semicolon-separated "metazone from to" records, optionally followed within each record by the standard and daylight UTC offsets in seconds. The bounds are Unix times in seconds, or empty for an unbounded use.
 var MetaZoneUsages = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "Africa/AbidjanAfrica/AccraAfrica/Addis_AbabaAfrica/AlgiersAfrica/AsmeraAfrica/BamakoAfrica/Bangu" +
 			"iAfrica/BanjulAfrica/BissauAfrica/BlantyreAfrica/BrazzavilleAfrica/BujumburaAfrica/CairoAfrica/C" +
 			"asablancaAfrica/CeutaAfrica/ConakryAfrica/DakarAfrica/Dar_es_SalaamAfrica/DjiboutiAfrica/DoualaA" +
@@ -105,7 +105,7 @@ var MetaZoneUsages = Map{
 			6389, 6401, 6415,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "GMT  GMT  Africa_Eastern  Europe_Western  246236400;Europe_Central 246236400 309740400;Europe_We" +
 			"stern 309740400 357523200;Europe_Central 357523200 Africa_Eastern  GMT  Africa_Western  GMT  GMT" +
 			" 157770000 Africa_Central  Africa_Western  Africa_Central  Europe_Eastern  Europe_Western  44824" +
@@ -279,7 +279,7 @@ var MetaZoneUsages = Map{
 
 // MetaZoneGoldenZones maps a metazone and a region, joined by "/", to the CLDR identifier of the zone that stands for the metazone in the region. The region "001" is for the rest of the world.
 var MetaZoneGoldenZones = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "Acre/001Afghanistan/001Africa_Central/001Africa_Central/BIAfrica_Central/BWAfrica_Central/CDAfri" +
 			"ca_Central/MWAfrica_Central/RWAfrica_Central/ZMAfrica_Central/ZWAfrica_Eastern/001Africa_Eastern" +
 			"/DJAfrica_Eastern/ERAfrica_Eastern/ETAfrica_Eastern/KMAfrica_Eastern/MGAfrica_Eastern/SOAfrica_E" +
@@ -342,7 +342,7 @@ var MetaZoneGoldenZones = Map{
 			3808, 3819, 3832, 3847, 3860, 3870, 3878, 3888, 3899, 3916, 3925,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "America/Rio_BrancoAsia/KabulAfrica/MaputoAfrica/BujumburaAfrica/GaboroneAfrica/LubumbashiAfrica/" +
 			"BlantyreAfrica/KigaliAfrica/LusakaAfrica/HarareAfrica/NairobiAfrica/DjiboutiAfrica/AsmeraAfrica/" +
 			"Addis_AbabaIndian/ComoroIndian/AntananarivoAfrica/MogadishuAfrica/Dar_es_SalaamAfrica/KampalaInd" +
@@ -412,13 +412,13 @@ var MetaZoneGoldenZones = Map{
 
 // PrimaryZones maps regions to the CLDR identifiers of their primary zones, for the regions that have several zones but one that is used most.
 var PrimaryZones = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "CLCNDEECESMHMYNZPTUAUZ",
 		ends: []uint32{
 			2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "America/SantiagoAsia/ShanghaiEurope/BerlinAmerica/GuayaquilEurope/MadridPacific/MajuroAsia/Kuala" +
 			"_LumpurPacific/AucklandEurope/LisbonEurope/KievAsia/Tashkent",
 		ends: []uint32{
@@ -429,7 +429,7 @@ var PrimaryZones = Map{
 
 // ZoneAliases maps the identifiers of zones to their CLDR identifiers, for the identifiers that are not CLDR identifiers.
 var ZoneAliases = Map{
-	keys: Strings{
+	keys: stringTable{
 		data: "Africa/AsmaraAfrica/TimbuktuAmerica/Argentina/Buenos_AiresAmerica/Argentina/CatamarcaAmerica/Arg" +
 			"entina/ComodRivadaviaAmerica/Argentina/CordobaAmerica/Argentina/JujuyAmerica/Argentina/MendozaAm" +
 			"erica/AtikokanAmerica/AtkaAmerica/EnsenadaAmerica/Fort_WayneAmerica/Indiana/IndianapolisAmerica/" +
@@ -463,7 +463,7 @@ var ZoneAliases = Map{
 			1827, 1830, 1839, 1843, 1846, 1850,
 		},
 	},
-	values: Strings{
+	values: stringTable{
 		data: "Africa/AsmeraAfrica/BamakoAmerica/Buenos_AiresAmerica/CatamarcaAmerica/CatamarcaAmerica/CordobaA" +
 			"merica/JujuyAmerica/MendozaAmerica/Coral_HarbourAmerica/AdakAmerica/TijuanaAmerica/IndianapolisA" +
 			"merica/IndianapolisAmerica/LouisvilleAmerica/Indiana/KnoxAmerica/TorontoAmerica/TorontoAmerica/G" +

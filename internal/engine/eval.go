@@ -93,7 +93,7 @@ func (c *sizedCache[K, V]) add(k K, v V, size, maxEntries, maxBytes int) {
 }
 
 type funcKey struct {
-	kind   FunctionKind
+	kind   functionKind
 	params wtf8.String
 	body   wtf8.String
 	script *scriptOrModule
@@ -345,11 +345,11 @@ func (cx *ExecutionContext) declareEvalVar(cl *storage.Object, key *storage.Obje
 	}
 }
 
-// FunctionKind is the kind of function that CreateDynamicFunction creates.
-type FunctionKind uint8
+// functionKind is the kind of function that CreateDynamicFunction creates.
+type functionKind uint8
 
 const (
-	NormalFunction FunctionKind = iota
+	NormalFunction functionKind = iota
 	GeneratorFunction
 	AsyncFunction
 	AsyncGeneratorFunction
@@ -357,7 +357,7 @@ const (
 
 // CreateDynamicFunction implements CreateDynamicFunction for the running native constructor.
 // The last of args is the body.
-func (cx *ExecutionContext) CreateDynamicFunction(kind FunctionKind, args []storage.Value) storage.Value {
+func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []storage.Value) storage.Value {
 	newTarget := cx.GetNewTarget()
 	if newTarget == nil {
 		newTarget = cx.activeNative()

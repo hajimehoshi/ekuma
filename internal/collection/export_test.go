@@ -199,3 +199,7 @@ func (t *Table) checkIndex() error {
 func SlotCount(n int) int {
 	return slotCount(n)
 }
+
+func (t *Table) CopyFrom(src *Table, poll func()) {
+	t.copyFrom(src, poll)
+}

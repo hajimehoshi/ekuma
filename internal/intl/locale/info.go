@@ -46,9 +46,9 @@ func isSubdivisionSuffix(s string) bool {
 	return true
 }
 
-// RegionOfSubdivision returns the canonical region of the Unicode subdivision value v of the
+// regionOfSubdivision returns the canonical region of the Unicode subdivision value v of the
 // keyword "rg" or "sd", and reports whether v is a valid unicode_subdivision_id.
-func RegionOfSubdivision(v string) (string, bool) {
+func regionOfSubdivision(v string) (string, bool) {
 	var reg, suffix string
 	switch {
 	case len(v) >= 3 && len(v) <= 6 && localetag.IsRegionSubtag(v[:2]):
@@ -64,12 +64,12 @@ func RegionOfSubdivision(v string) (string, bool) {
 	return canonicalizeLanguageID(LanguageID{Language: "und", Region: reg}, nil).Region, true
 }
 
-// RegionPreference implements RegionPreference of ECMA-402 for t, which is in canonical form. It
+// regionPreference implements RegionPreference of ECMA-402 for t, which is in canonical form. It
 // returns the region of t and the region that its keyword "rg" overrides it with, which is empty
 // when t has none.
-func (t Tag) RegionPreference() (region, override string) {
+func (t Tag) regionPreference() (region, override string) {
 	if v, ok := t.Keyword("rg"); ok {
-		if r, ok := RegionOfSubdivision(v); ok {
+		if r, ok := regionOfSubdivision(v); ok {
 			override = r
 		}
 	}
@@ -77,7 +77,7 @@ func (t Tag) RegionPreference() (region, override string) {
 		return t.Region, override
 	}
 	if v, ok := t.Keyword("sd"); ok {
-		if r, ok := RegionOfSubdivision(v); ok {
+		if r, ok := regionOfSubdivision(v); ok {
 			return r, override
 		}
 	}
@@ -88,9 +88,9 @@ func (t Tag) RegionPreference() (region, override string) {
 }
 
 // EffectiveRegion returns the region whose regional preferences apply to t, which is in
-// canonical form: the region override of [Tag.RegionPreference] if any, or else the region.
+// canonical form: the region override of [Tag.regionPreference] if any, or else the region.
 func (t Tag) EffectiveRegion() string {
-	region, override := t.RegionPreference()
+	region, override := t.regionPreference()
 	if override != "" {
 		return override
 	}
@@ -142,7 +142,7 @@ func CalendarsOf(t Tag) []string {
 	if v, ok := t.Keyword("ca"); ok {
 		return []string{v}
 	}
-	region, override := t.RegionPreference()
+	region, override := t.regionPreference()
 	var cals []string
 	for c := range strings.FieldsSeq(regionData(cldr.CalendarPreferences, region, override)) {
 		c = preferredCalendar(c)
@@ -246,7 +246,7 @@ func HourCyclesOf(t Tag) []string {
 	if v, ok := t.Keyword("hc"); ok {
 		return []string{v}
 	}
-	region, override := t.RegionPreference()
+	region, override := t.regionPreference()
 	var h string
 	var ok bool
 	if override != "" {
@@ -331,25 +331,25 @@ func TextDirectionOf(t Tag) string {
 // weekdays are the identifiers of the days of the week from Monday.
 var weekdays = []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 
-// Weekday returns the number of the day of the week with the identifier s, from 1 for Monday
+// weekday returns the number of the day of the week with the identifier s, from 1 for Monday
 // to 7 for Sunday, or 0 when s is not one.
-func Weekday(s string) int {
+func weekday(s string) int {
 	return slices.Index(weekdays, s) + 1
 }
 
 func firstDayOfWeek(t Tag, region, override string) int {
 	if v, ok := t.Keyword("fw"); ok {
-		if d := Weekday(v); d > 0 {
+		if d := weekday(v); d > 0 {
 			return d
 		}
 	}
-	return Weekday(regionData(cldr.FirstDays, region, override))
+	return weekday(regionData(cldr.FirstDays, region, override))
 }
 
 // WeekRules returns the first weekday (1 for Monday) and the minimum number of days
 // in the first week of the year.
 func WeekRules(t Tag) (firstDay, minDays int) {
-	region, override := t.RegionPreference()
+	region, override := t.regionPreference()
 	days := regionData(cldr.MinDays, region, override)
 	return firstDayOfWeek(t, region, override), int(days[0] - '0')
 }
@@ -358,10 +358,10 @@ func WeekRules(t Tag) (firstDay, minDays int) {
 // returns the first day of the week and the days of the weekend, sorted, numbered from 1 for
 // Monday to 7 for Sunday.
 func WeekInfoOf(t Tag) (firstDay int, weekend []int) {
-	region, override := t.RegionPreference()
+	region, override := t.regionPreference()
 	firstDay = firstDayOfWeek(t, region, override)
-	start := Weekday(regionData(cldr.WeekendStarts, region, override))
-	end := Weekday(regionData(cldr.WeekendEnds, region, override))
+	start := weekday(regionData(cldr.WeekendStarts, region, override))
+	end := weekday(regionData(cldr.WeekendEnds, region, override))
 	for d := start; ; d = d%7 + 1 {
 		weekend = append(weekend, d)
 		if d == end || len(weekend) == 7 {

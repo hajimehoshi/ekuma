@@ -117,7 +117,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				continue
 			}
 		cachedRead:
-			if o == storage.NumberObject {
+			if v.IsNumber() {
 				o = cx.realm.Intrinsic(storage.IntrinsicNumberPrototype)
 			}
 			e := fp.Caches()[i.C].EntryPoly(o.Shape())
@@ -285,8 +285,8 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				curFr.pc = pc
 				if i.C != 0 {
 					regs[i.A] = cx.Concat(y, x)
-				} else if x.RawObject().Flags()&storage.ObjExclusive == 0 || !cx.prependInPlace(x, y) {
-					regs[i.A] = cx.Prepend(x, y)
+				} else if !x.RawObject().IsExclusive() || !cx.prependInPlace(x, y) {
+					regs[i.A] = cx.prependString(x, y)
 				}
 				continue
 			}
@@ -708,7 +708,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			regs[i.A] = result
 		case bytecode.OpDeleteProp, bytecode.OpDeletePropStrict:
 			ov := regs[i.B]
-			if !ov.IsObject() || ov.RawObject().Flags()&storage.ObjExotic != 0 {
+			if !ov.IsObject() || ov.RawObject().IsExotic() {
 				goto retry
 			}
 			o := ov.RawObject()
@@ -723,7 +723,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				}
 				goto retry
 			}
-			if !k.IsUndefined() && k.RawObject().Kind() == storage.KindString && k.RawObject().Flags()&storage.ObjInterned != 0 {
+			if !k.IsUndefined() && k.RawObject().Kind() == storage.KindString && k.RawObject().IsInterned() {
 				if _, isIdx := k.RawObject().ArrayIndex(); !isIdx {
 					if deleted, handled := ag.DeletePlainNamed(o, k.RawObject()); handled {
 						if !deleted && i.Op == bytecode.OpDeletePropStrict {
@@ -965,7 +965,7 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 		}
 		return storage.Value{}, false, false
 	}
-	if info.Realm() != cx.realmPart || info.Extremum() != ExtremumNone ||
+	if info.Realm() != cx.realmPart || info.Extremum() != extremumNone ||
 		f == cx.realm.Intrinsic(storage.IntrinsicArrayPrototypePush) || f == cx.realm.Intrinsic(storage.IntrinsicArrayPrototypePop) {
 		return storage.Value{}, false, false
 	}
@@ -978,7 +978,7 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 	switch argc {
 	case 0:
 		if k.method0 != nil {
-			result, ok = k.method0(cx.QuietDiscard(discard), this)
+			result, ok = k.method0(cx.quietDiscard(discard), this)
 			return result, ok, !ok
 		}
 	case 1:
@@ -987,7 +987,7 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 			return storage.Number(k.number1(x.Number())), true, false
 		}
 		if k.method1 != nil {
-			result, ok = k.method1(cx.QuietDiscard(discard), this, x)
+			result, ok = k.method1(cx.quietDiscard(discard), this, x)
 			return result, ok, !ok
 		}
 	case 2:
@@ -996,7 +996,7 @@ func (cx *ExecutionContext) quietCall(f *storage.Object, this storage.Value, arg
 			return storage.Number(k.number2(x.Number(), y.Number())), true, false
 		}
 		if k.method2 != nil {
-			result, ok = k.method2(cx.QuietDiscard(discard), this, x, y)
+			result, ok = k.method2(cx.quietDiscard(discard), this, x, y)
 			return result, ok, !ok
 		}
 	}

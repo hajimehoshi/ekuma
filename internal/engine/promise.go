@@ -7,18 +7,18 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
-// PromiseState is a value of [[PromiseState]].
-type PromiseState uint8
+// promiseState is a value of [[promiseState]].
+type promiseState uint8
 
 const (
-	PromisePending PromiseState = iota
+	promisePending promiseState = iota
 	PromiseFulfilled
 	PromiseRejected
 )
 
 // promiseData holds the internal slots of a Promise object.
 type promiseData struct {
-	state     PromiseState
+	state     promiseState
 	isHandled bool
 
 	// result is the [[PromiseResult]].
@@ -74,13 +74,13 @@ type reactionAction struct {
 	capability *PromiseCapability
 	gen        *generator
 	module     *Module
-	native     AwaitHandler
+	native     awaitHandler
 	iterator   *storage.Object
 }
 
-// AwaitHandler continues a built-in async function after an Await: v is the value of
+// awaitHandler continues a built-in async function after an Await: v is the value of
 // the awaited promise, or its rejection reason when rejected is set.
-type AwaitHandler func(cx *ExecutionContext, v storage.Value, rejected bool)
+type awaitHandler func(cx *ExecutionContext, v storage.Value, rejected bool)
 
 // PromiseCapability is a PromiseCapability Record.
 type PromiseCapability struct {
@@ -136,8 +136,8 @@ func IsPromise(v storage.Value) bool {
 	return v.IsObject() && v.RawObject().Class() == storage.ClassPromise
 }
 
-// PromiseStateOf returns the [[PromiseState]] and the [[PromiseResult]] of the promise p.
-func PromiseStateOf(p storage.Value) (PromiseState, storage.Value) {
+// PromiseStateOf returns the [[promiseState]] and the [[PromiseResult]] of the promise p.
+func PromiseStateOf(p storage.Value) (promiseState, storage.Value) {
 	d := promiseOf(p.RawObject())
 	return d.state, d.result
 }
@@ -480,7 +480,7 @@ func (cx *ExecutionContext) PerformPromiseThen(p storage.Value, onFulfilled, onR
 func (cx *ExecutionContext) addReaction(p *storage.Object, r *pendingReaction) {
 	d := promiseOf(p)
 	switch d.state {
-	case PromisePending:
+	case promisePending:
 		d.reactions = append(d.reactions, *r)
 	case PromiseFulfilled:
 		cx.enqueueReactionJob(r, d.result, false)
@@ -493,7 +493,7 @@ func (cx *ExecutionContext) addReaction(p *storage.Object, r *pendingReaction) {
 	d.isHandled = true
 }
 
-func (cx *ExecutionContext) addNativeReaction(p *storage.Object, handler AwaitHandler) {
+func (cx *ExecutionContext) addNativeReaction(p *storage.Object, handler awaitHandler) {
 	cx.addReaction(p, &pendingReaction{
 		action: reactionAction{
 			kind:   reactionNative,
@@ -544,7 +544,7 @@ func (cx *ExecutionContext) PromiseResolve(c *storage.Object, x storage.Value) s
 // Await implements Await for a built-in async function: k continues the function in
 // a later job with the value that v settles to. An exception that PromiseResolve throws
 // propagates, and k is not called then.
-func (cx *ExecutionContext) Await(v storage.Value, k AwaitHandler) {
+func (cx *ExecutionContext) Await(v storage.Value, k awaitHandler) {
 	cx.awaitValue(v, reactionAction{
 		kind:   reactionNative,
 		native: k,
@@ -657,14 +657,14 @@ func (ag *agent) hostPromiseRejectionTracker(p *storage.Object, handle bool) {
 	ag.rejections.remove(p)
 }
 
-// UnhandledRejectionFunc is the type of the function that is told about a promise that was
+// unhandledRejectionFunc is the type of the function that is told about a promise that was
 // rejected with reason and has no handler.
-type UnhandledRejectionFunc func(cx *ExecutionContext, promise, reason storage.Value)
+type unhandledRejectionFunc func(cx *ExecutionContext, promise, reason storage.Value)
 
 // SetHostUnhandledRejection sets f as the function that is told about the unhandled
 // rejections, in the order of rejection, after the jobs ran. f may call into ag. Without
 // one, the unhandled rejections are discarded.
-func (ag *agent) SetHostUnhandledRejection(f UnhandledRejectionFunc) {
+func (ag *agent) SetHostUnhandledRejection(f unhandledRejectionFunc) {
 	ag.rejections.setNotify(f)
 }
 
@@ -702,13 +702,13 @@ type rejectionTracker struct {
 	index map[*storage.Object]int
 
 	// notify is the function that is told about the unhandled rejections, or nil.
-	notify UnhandledRejectionFunc
+	notify unhandledRejectionFunc
 
 	// deferred keeps pending rejections across job checkpoints.
 	deferred bool
 }
 
-func (t *rejectionTracker) setNotify(f UnhandledRejectionFunc) {
+func (t *rejectionTracker) setNotify(f unhandledRejectionFunc) {
 	t.notify = f
 }
 
