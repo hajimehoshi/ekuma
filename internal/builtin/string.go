@@ -689,7 +689,7 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 			var pacer engine.Pacer
 			for i := 0; i < len(v); {
 				pacer.Step(cx)
-				end := min(i+mapChunk, len(v))
+				end := wtf8.ChunkEnd(v, i+min(mapChunk, len(v)-i))
 				j := strings.IndexByte(string(v[i:end]), '"')
 				if j < 0 {
 					if !b.TryWriteString(v[i:end]) {

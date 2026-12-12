@@ -4017,6 +4017,22 @@ func TestInvokeWithThis(t *testing.T) {
 	}
 }
 
+func TestStringHTMLChunkBoundary(t *testing.T) {
+	var vm ekuma.VM
+	if _, err := runScript(t.Context(), &vm, "html", `
+		for (const [ch, size] of [["é", 2], ["あ", 3], ["😀", 4], ["\uD800", 3]]) {
+			for (let i = 65536 - size + 1; i < 65536; i++) {
+				const value = "a".repeat(i) + ch;
+				if ("x".link(value + '"') !== '<a href="' + value + '&quot;">x</a>') {
+					throw new Error("incorrect attribute at " + i);
+				}
+			}
+		}
+	`); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestURIChunkBoundarySurrogates(t *testing.T) {
 	ctx := t.Context()
 	var vm ekuma.VM
