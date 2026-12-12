@@ -261,25 +261,22 @@ func (z TimeZone) disambiguatePossibleEpochNanoseconds(possible []Int128, dt ISO
 	if d == disambiguationReject {
 		return Int128{}, rangeErrorf("the local time does not exist")
 	}
-	_, delta, ok := z.gapTransition(dt)
-	if !ok {
-		return Int128{}, rangeErrorf("the local time does not exist")
-	}
-	if d == disambiguationEarlier {
-		delta = -delta
-	}
-	t, days := balanceTime(int64(dt.Time.Hour), int64(dt.Time.Minute), int64(dt.Time.Second),
-		int64(dt.Time.Millisecond), int64(dt.Time.Microsecond), int64(dt.Time.Nanosecond)+delta)
-	shifted := ISODateTime{
-		Date: AddDaysToISODate(dt.Date, days),
-		Time: t,
-	}
-	possible, err := z.possibleEpochNanoseconds(shifted)
-	if err != nil {
-		return Int128{}, err
-	}
-	if len(possible) == 0 {
-		return Int128{}, rangeErrorf("the local time does not exist")
+	// Shifting by one gap can land in another. Each shift moves the
+	// local time past the current gap in the requested direction.
+	for len(possible) == 0 {
+		_, delta, ok := z.gapTransition(dt)
+		if !ok {
+			return Int128{}, rangeErrorf("the local time does not exist")
+		}
+		if d == disambiguationEarlier {
+			delta = -delta
+		}
+		dt = isoDateTimeFromEpochNanoseconds(dt.UTCEpochNanoseconds().Add(I128(delta)))
+		var err error
+		possible, err = z.possibleEpochNanoseconds(dt)
+		if err != nil {
+			return Int128{}, err
+		}
 	}
 	if d == disambiguationEarlier {
 		return possible[0], nil

@@ -1301,6 +1301,30 @@ func TestNearbyTimeZoneTransitions(t *testing.T) {
 	}
 }
 
+func TestChainedTimeZoneGaps(t *testing.T) {
+	var vm ekuma.VM
+	vm.SetTimeZone(offsetLocation(t, []int64{3600, 4500}, 0, 3600, 7200))
+	vm.SetClock(func() time.Time { return time.Unix(0, 0) })
+	got := run(t, &vm, `
+		const z = Temporal.Now.zonedDateTimeISO();
+		[1, 2].flatMap(hour => {
+			const fields = {hour, minute: 30, nanosecond: 123};
+			return ["earlier", "later", "compatible", "reject"].map(disambiguation => {
+				try {
+					return z.with(fields, {disambiguation}).epochNanoseconds;
+				} catch (e) {
+					if (e instanceof RangeError) return "range";
+					throw e;
+				}
+			});
+		}).join()
+	`)
+	const gap = "1800000000123,5400000000123,5400000000123,range"
+	if want := gap + "," + gap; got != want {
+		t.Errorf("epoch nanoseconds = %s, want %s", got, want)
+	}
+}
+
 func TestSkippedMidnightAfterTransition(t *testing.T) {
 	const hour = 3600
 	var vm ekuma.VM
