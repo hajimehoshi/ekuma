@@ -1382,7 +1382,7 @@ func (cx *ExecutionContext) importCall(specifier, options storage.Value, phase b
 		cx.RejectCapability(c, e)
 		return storage.RawObjectValue(c.promise)
 	}
-	cx.continueDynamicImport(c, m, phase)
+	cx.continueDynamicImport(c, m, phase, false)
 	return storage.RawObjectValue(c.promise)
 }
 
@@ -1429,7 +1429,7 @@ func (cx *ExecutionContext) dynamicImportAttributes(o *storage.Object) []importA
 }
 
 // continueDynamicImport implements ContinueDynamicImport for a module of the phase that loaded.
-func (cx *ExecutionContext) continueDynamicImport(c *PromiseCapability, m *Module, phase bytecode.Phase) {
+func (cx *ExecutionContext) continueDynamicImport(c *PromiseCapability, m *Module, phase bytecode.Phase, forShadowRealm bool) {
 	if phase == bytecode.PhaseSource {
 		if v, ok := cx.getModuleSource(m); ok {
 			cx.ResolveCapability(c, v)
@@ -1472,6 +1472,11 @@ func (cx *ExecutionContext) continueDynamicImport(c *PromiseCapability, m *Modul
 				return
 			}
 			ns := cx.moduleNamespace(m)
+			if forShadowRealm {
+				// ExportGetter must receive the namespace even when it exports a callable then.
+				cx.fulfillPromise(c.promise, storage.RawObjectValue(ns))
+				return
+			}
 			if phase == bytecode.PhaseDefer {
 				ns = cx.deferredModuleNamespace(m)
 			}

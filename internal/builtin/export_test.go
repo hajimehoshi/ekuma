@@ -50,3 +50,11 @@ func RegExpStringIteratorRefs(v storage.Value) (r, s *storage.Object, ok bool) {
 	}
 	return st.r, so, true
 }
+
+func ShadowRealmExportGetter(cx *engine.ExecutionContext, target engine.RealmRef, name storage.Value) storage.Value {
+	st := &shadowRealmImport{
+		target:     target,
+		exportName: name,
+	}
+	return storage.ObjectValue(cx.NewNativeWithState("", 1, nativeShadowRealmExportGetter, st))
+}

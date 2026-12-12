@@ -392,6 +392,45 @@ func TestShadowRealmImportValue(t *testing.T) {
 	}
 }
 
+func TestShadowRealmImportThenableNamespace(t *testing.T) {
+	var vm ekuma.VM
+	vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+		src := `
+			export const x = 42;
+			export function then(resolve) { resolve(null); }
+		`
+		if req.Specifier == "getter" {
+			src = `
+				export const x = 7;
+				export function then(resolve) {
+					resolve({ get x() { throw globalThis; } });
+				}
+			`
+		}
+		return req.Realm.ParseModule(ctx, req.Specifier, src)
+	})
+	p, err := runScript(t.Context(), &vm, "main", `
+		const r = new ShadowRealm();
+		Promise.all([
+			r.importValue("primitive", "x"),
+			r.importValue("getter", "x"),
+			r.importValue("primitive", "then").then(f => {
+				let result;
+				f(v => { result = v; });
+				return f instanceof Function && f.name === "then" && result === null;
+			}),
+			r.importValue("primitive", "missing").catch(e => e instanceof TypeError),
+			import("primitive").then(v => v === null)
+		]).then(values => values.join());
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, result := p.PromiseState(); state != ekuma.PromiseFulfilled || result.String() != "42,7,true,true,true" {
+		t.Errorf("imports = %v, %v, want fulfilled with 42,7,true,true,true", state, result)
+	}
+}
+
 func TestModuleLoaderJobBoundary(t *testing.T) {
 	loaderErr := errors.New("loader failed")
 	var vm ekuma.VM

@@ -88,7 +88,7 @@ func (r RealmRef) ImportInRealm(specifier wtf8.String) *storage.Object {
 			cx.RejectCapability(c, e)
 			return
 		}
-		cx.continueDynamicImport(c, m, bytecode.PhaseEvaluation)
+		cx.continueDynamicImport(c, m, bytecode.PhaseEvaluation, true)
 	})
 	return p
 }
