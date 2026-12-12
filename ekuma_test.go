@@ -2907,6 +2907,44 @@ func TestHostGoexit(t *testing.T) {
 	checkUnusable(t, func() { vm.Global() })
 }
 
+func TestSubstitutionSuffix(t *testing.T) {
+	var vm ekuma.VM
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	v, err := runScript(ctx, &vm, "suffix", `
+		const match = "a".repeat(1 << 20);
+		const suffixes = "$'".repeat(1 << 16);
+		(match + "!").replace(match, suffixes).length;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := v.Int(), 1<<16+1; got != want {
+		t.Errorf("length = %d, want %d", got, want)
+	}
+}
+
+func TestCancelNamedSubstitution(t *testing.T) {
+	var vm ekuma.VM
+	// Each missing name costs less than a poll interval and produces no output.
+	// The scans and lookups must accumulate across matches.
+	f, err := runScript(t.Context(), &vm, "named", `
+		const template = "$<" + "x".repeat(16384) + ">";
+		const text = "a".repeat(256);
+		() => /(?<group>a)/g[Symbol.replace](text, template);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Scanning alone accounts for 64 polls. Hashing the names doubles the work.
+	ekuma.MeasureVMPoll(&vm, 96, func() {
+		_, err = f.Invoke(t.Context())
+	})
+	if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+		t.Errorf("replace error = %v, want interruption", err)
+	}
+}
+
 // TestCancelRegExp checks that a match that backtracks for too long can be stopped.
 func TestCancelRegExp(t *testing.T) {
 	for _, tc := range []struct {
@@ -2940,6 +2978,10 @@ func TestCancelRegExp(t *testing.T) {
 		{
 			name: "subst-template",
 			src:  `RegExp.prototype[Symbol.replace].call({ flags: "", exec: () => ({ 0: "a", index: 0, length: 1 }) }, "a", "$1".repeat(1 << 23))`,
+		},
+		{
+			name: "named-subst",
+			src:  `"a".repeat(32768).replace(/(?<group>a)/g, "$<" + "x".repeat(1 << 20) + ">")`,
 		},
 		{
 			name: "quiet-subst",

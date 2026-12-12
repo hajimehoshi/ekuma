@@ -876,6 +876,11 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 		setLastIndex(cx, rx, 0)
 	}
 	length := s.StringLength()
+	subst := substitution{
+		str:      s,
+		length:   length,
+		template: template,
+	}
 	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 	// next is the index after the last replaced match, or -1 once the result is too long.
 	next := 0
@@ -912,7 +917,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 							}
 						}
 					} else {
-						next = substituteMatch(cx, &b, re, s, caps, template, next)
+						next = subst.substituteMatch(cx, &b, re, caps, next)
 					}
 				}
 			} else {
@@ -992,29 +997,33 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			if !named.IsUndefined() {
 				named = storage.ObjectValue(cx.ToObject(named))
 			}
+			end := position + matchedUnits
+			subCaptures := substCaptures{
+				vals: captures,
+			}
 			if next < 0 {
 				if !named.IsUndefined() && hasDollar {
 					rb := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
-					writeSubstitution(cx, &rb, matched, s, position, substCaptures{vals: captures}, named, template)
+					subst.write(cx, &rb, matched, position, end, subCaptures, named)
 				}
 				continue
 			}
 			if position < next {
 				// The replacement is unused, but computing it can run JavaScript.
 				rb := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
-				writeSubstitution(cx, &rb, matched, s, position, substCaptures{vals: captures}, named, template)
+				subst.write(cx, &rb, matched, position, end, subCaptures, named)
 				continue
 			}
 			if !named.IsUndefined() && hasDollar {
 				rb := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
-				writeSubstitution(cx, &rb, matched, s, position, substCaptures{vals: captures}, named, template)
+				subst.write(cx, &rb, matched, position, end, subCaptures, named)
 				writeLimited(cx, &b, s.Substring(next, position))
 				writeLimited(cx, &b, rb.String())
 			} else {
 				writeLimited(cx, &b, s.Substring(next, position))
-				writeSubstitution(cx, &b, matched, s, position, substCaptures{vals: captures}, named, template)
+				subst.write(cx, &b, matched, position, end, subCaptures, named)
 			}
-			next = position + matchedUnits
+			next = end
 			continue
 		}
 		extra := 3
@@ -1076,6 +1085,11 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 		setLastIndex(cx, rx, 0)
 	}
 	length := s.StringLength()
+	subst := substitution{
+		str:      s,
+		length:   length,
+		template: template,
+	}
 	hasDollar := strings.Contains(string(template), "$")
 	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 	// next is the index after the last replaced match, or -1 once the result is too long.
@@ -1104,7 +1118,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 					}
 				}
 			} else {
-				next = substituteMatch(cx, &b, re, s, caps, template, next)
+				next = subst.substituteMatch(cx, &b, re, caps, next)
 				if next < 0 {
 					b = wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 				}
@@ -1137,7 +1151,8 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 // substituteMatch writes to b the part of s from next up to a match of re with the capture
 // indices caps, followed by its replacement by template (which contains '$'). It returns the
 // index after the match, or -1 when b would get longer than MaxStringLength.
-func substituteMatch(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, re *regexp.Regexp, s storage.Value, caps []int, template wtf8.String, next int) int {
+func (sub *substitution) substituteMatch(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, re *regexp.Regexp, caps []int, next int) int {
+	s := sub.str
 	position := caps[0]
 	if position < next {
 		return next
@@ -1146,7 +1161,12 @@ func substituteMatch(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, re *re
 		return -1
 	}
 	matched := s.Substring(caps[0], caps[1])
-	if !tryWriteSubstitution(cx, b, matched, s, position, substCaptures{str: s, caps: caps, re: re}, storage.Undefined, template) {
+	captures := substCaptures{
+		str:  s,
+		caps: caps,
+		re:   re,
+	}
+	if !sub.tryWrite(cx, b, matched, position, caps[1], captures, storage.Undefined) {
 		return -1
 	}
 	return caps[1]
@@ -1304,27 +1324,35 @@ func writeLimited(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, s wtf8.St
 	}
 }
 
-// writeSubstitution implements GetSubstitution, writing the result to b. It throws a RangeError
-// when b would get longer than MaxStringLength.
-func writeSubstitution(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, matched wtf8.String, str storage.Value, position int, captures substCaptures, named storage.Value, template wtf8.String) {
-	if !tryWriteSubstitution(cx, b, matched, str, position, captures, named, template) {
+// A substitution shares the template and polling budget across all matches of a replacement.
+type substitution struct {
+	str      storage.Value
+	length   int
+	template wtf8.String
+	pacer    engine.Pacer
+}
+
+// write implements GetSubstitution for a match at the UTF-16 offsets [start, end).
+func (sub *substitution) write(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, matched wtf8.String, start, end int, captures substCaptures, named storage.Value) {
+	if !sub.tryWrite(cx, b, matched, start, end, captures, named) {
 		cx.ThrowRangeError("invalid string length")
 	}
 }
 
-// tryWriteSubstitution is writeSubstitution, but reports false instead of throwing when b would
-// get longer than MaxStringLength.
-func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, matched wtf8.String, str storage.Value, position int, captures substCaptures, named storage.Value, template wtf8.String) bool {
-	length := str.StringLength()
+// tryWrite reports false when the substitution would make b longer than MaxStringLength.
+func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, matched wtf8.String, start, end int, captures substCaptures, named storage.Value) bool {
+	str, template := sub.str, sub.template
+	length := sub.length
 	ncaps := captures.count()
-	var pacer engine.Pacer
+	pacer := &sub.pacer
 	noGT := false
 	for i := 0; i < len(template); {
 		pacer.Step(cx)
 		c := template[i]
 		if c != '$' || i+1 >= len(template) {
-			j := strings.IndexByte(string(template[i+1:]), '$')
+			j := wtf8.IndexBytePoll(template[i+1:], '$', cx.Poll)
 			if j < 0 {
+				pacer.Steps(cx, len(template)-i)
 				if !b.TryWriteString(template[i:]) {
 					return false
 				}
@@ -1350,13 +1378,13 @@ func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, m
 			}
 			i += 2
 		case next == '`':
-			if !b.TryWriteString(str.Substring(0, position)) {
+			if !b.TryWriteString(str.Substring(0, start)) {
 				return false
 			}
 			i += 2
 		case next == '\'':
-			if tail := position + wtf8.Len(matched); tail < length {
-				if !b.TryWriteString(str.Substring(tail, length)) {
+			if end < length {
+				if !b.TryWriteString(str.Substring(end, length)) {
 					return false
 				}
 			}
@@ -1394,8 +1422,14 @@ func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, m
 				i += 2
 				continue
 			}
-			gt := strings.IndexByte(string(template[i:]), '>')
+			var gt int
+			if len(template)-i <= storage.PollInterval {
+				gt = strings.IndexByte(string(template[i:]), '>')
+			} else {
+				gt = wtf8.IndexBytePoll(template[i:], '>', cx.Poll)
+			}
 			if gt < 0 {
+				pacer.Steps(cx, len(template)-i)
 				noGT = true
 				if !b.TryWriteString("$<") {
 					return false
@@ -1404,8 +1438,10 @@ func tryWriteSubstitution(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, m
 				continue
 			}
 			name := template[i+2 : i+gt]
+			// Both finding the delimiter and looking up the group read the name.
+			pacer.Steps(cx, gt+1+len(name))
 			if hasDirectNamed {
-				if c, ok := captures.getNamed(cx, &pacer, name); ok {
+				if c, ok := captures.getNamed(cx, pacer, name); ok {
 					if !b.TryWriteString(c) {
 						return false
 					}

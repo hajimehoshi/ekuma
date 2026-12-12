@@ -1277,7 +1277,7 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"builtin.regExpReplace":         "scans short RegExp flags string (<= 8 chars)",
 	"builtin.replaceUnmodified":     "scans short RegExp flags string (<= 8 chars)",
 	"builtin.regExpSplit":           "scans short RegExp flags string (<= 8 chars)",
-	"builtin.tryWriteSubstitution":  "chunked by pollChunk inside polled substitution loop",
+	"builtin.substitution.tryWrite": "direct delimiter scan bounded by PollInterval",
 	"builtin.prepareRegExpEscape":   "Grow capped to mapChunk (64 KiB)",
 	"builtin.padASCIIString":        "checked against MaxStringLength with polled copy",
 	"builtin.stringHTMLNative":      "chunked by mapChunk (64 KiB)",

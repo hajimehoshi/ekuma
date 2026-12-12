@@ -906,7 +906,6 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		n := s.StringLength()
 		searchLen := search.StringLength()
 		advance := max(1, searchLen)
-		var pacer engine.Pacer
 		if !functional {
 			pos := s.UnitIndexOf(search, 0, cx.Poll)
 			if pos < 0 {
@@ -930,14 +929,19 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			} else if len(repStr) <= search.StringByteLength() {
 				b.Grow(s.StringByteLength())
 			}
+			subst := substitution{
+				str:      s,
+				length:   n,
+				template: repStr,
+			}
 			end := 0
 			for {
-				pacer.Steps(cx, pos+advance-end)
+				subst.pacer.Steps(cx, pos+advance-end)
 				writeLimited(cx, &b, s.Substring(end, pos))
 				if !hasDollar {
 					writeLimited(cx, &b, repStr)
 				} else {
-					writeSubstitution(cx, &b, search.String(), s, pos, substCaptures{}, storage.Undefined, repStr)
+					subst.write(cx, &b, search.String(), pos, pos+searchLen, substCaptures{}, storage.Undefined)
 				}
 				end = pos + searchLen
 				from := pos + advance
@@ -954,6 +958,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			}
 			return cx.NewBuilderString(&b.Builder)
 		}
+		var pacer engine.Pacer
 		var firstPosition [1]int
 		var positions []int
 		if !all {
