@@ -38,6 +38,15 @@ const blockSize = 1 << blockShift
 // minSlots is the smallest number of slots of an indexed table.
 const minSlots = 32
 
+// At most 2^25 eight-byte slots keep the index within 256 MiB even on 32-bit systems and Wasm.
+// The limit is a multiple of blockSize so rounding up to whole blocks cannot exceed it.
+const maxEntries = 1 << 24
+
+// MaxEntries returns the maximum number of live entries in a Map or Set.
+func MaxEntries() int {
+	return int(min(int64(maxEntries), storage.MaxValueSliceLen()))
+}
+
 const (
 	slotEmpty   int32 = 0
 	slotDeleted int32 = -1
@@ -175,17 +184,22 @@ func (t *Table) capacity() int {
 	return len(t.blocks) << blockShift
 }
 
-// grow adds room for at least one more entry.
-func (t *Table) grow() {
+func (t *Table) nextCapacity() int {
 	if t.blocks == nil && len(t.small) < blockSize {
-		next := 2 * len(t.small)
-		if next == 0 {
-			next = 4
-		}
-		t.resizeSmall(min(next, blockSize))
+		return min(max(4, 2*len(t.small)), blockSize)
+	}
+	return t.capacity() + blockSize
+}
+
+func (t *Table) grow(next int) {
+	if next <= blockSize {
+		t.resizeSmall(next)
 		return
 	}
-	t.toBlocks()
+	if t.blocks == nil {
+		t.blocks = append(t.blocks, (*[blockSize]entry)(t.small))
+		t.small = nil
+	}
 	t.blocks = append(t.blocks, new([blockSize]entry))
 }
 
@@ -196,35 +210,32 @@ func (t *Table) resizeSmall(n int) {
 	t.small = small
 }
 
-// toBlocks moves the entries into blocks unless they are in blocks already.
-func (t *Table) toBlocks() {
-	if t.blocks != nil {
-		return
-	}
-	var b *[blockSize]entry
-	if len(t.small) == blockSize {
-		b = (*[blockSize]entry)(t.small)
-	} else {
-		b = new([blockSize]entry)
-		copy(b[:], t.small[:t.n])
-	}
-	t.blocks = append(t.blocks, b)
-	t.small = nil
-}
-
-// setStorage gives an empty table storage with room for n entries.
-func (t *Table) setStorage(n int) {
-	t.small, t.blocks = nil, nil
+// resizeStorage replaces the entry storage without changing the entries. Only the
+// blocks themselves can be shared with the old table until a rebuild succeeds.
+func (t *Table) resizeStorage(n int, poll func()) {
 	if n <= blockSize {
-		if n > 0 {
-			t.small = make([]entry, n)
+		if t.blocks != nil {
+			t.small = t.blocks[0][:]
+			t.blocks = nil
 		}
+		t.resizeSmall(n)
 		return
 	}
-	t.blocks = make([]*[blockSize]entry, (n+blockSize-1)>>blockShift)
-	for i := range t.blocks {
-		t.blocks[i] = new([blockSize]entry)
+	blocks := make([]*[blockSize]entry, (n+blockSize-1)>>blockShift)
+	first := copy(blocks, t.blocks)
+	if t.small != nil {
+		blocks[0] = new([blockSize]entry)
+		copy(blocks[0][:], t.small)
+		first = 1
 	}
+	const blocksPerPoll = storage.PollInterval / blockSize
+	for i := first; i < len(blocks); i++ {
+		if poll != nil && i%blocksPerPoll == blocksPerPoll-1 {
+			poll()
+		}
+		blocks[i] = new([blockSize]entry)
+	}
+	t.small, t.blocks = nil, blocks
 }
 
 // generation is a period of the life of a table between two compactions.
@@ -569,23 +580,28 @@ func (t *Table) scan(k storage.Value) int {
 	return -1
 }
 
-// slotCount returns the number of slots for storage with room for n entries.
+// slotCount returns the number of slots for n entries, or zero for an invalid capacity.
 func slotCount(n int) int {
-	c := minSlots
-	for c < 2*n {
-		c *= 2
+	if n < 0 || n > maxEntries {
+		return 0
 	}
-	return c
+	if n <= minSlots/2 {
+		return minSlots
+	}
+	return 2 << bits.Len(uint(n-1))
 }
 
 // reindex locates every live entry again, with as many slots as the storage of the entries calls
 // for.
-func (t *Table) reindex() {
+func (t *Table) reindex(poll func()) {
 	clear(t.strs)
 	clear(t.objs)
 	t.slots = emptySlots(t.slots, slotCount(t.capacity()))
 	mask := uint32(len(t.slots) - 1)
 	for i := range t.n {
+		if poll != nil && i%storage.PollInterval == storage.PollInterval-1 {
+			poll()
+		}
 		e := t.at(i)
 		switch {
 		case e.deleted():
@@ -608,24 +624,28 @@ func (t *Table) reindex() {
 
 // growSlots moves the slots of the live entries into as many slots as the storage of the entries
 // calls for.
-func (t *Table) growSlots() {
+func (t *Table) growSlots(capacity int, poll func()) {
 	old := t.slots
-	want := slotCount(t.capacity())
+	want := slotCount(capacity)
 	if len(old) > 0 && len(old) <= 256 && want < 4*len(old) {
 		want = 4 * len(old)
 	}
-	t.slots = emptySlots(nil, want)
-	mask := uint32(len(t.slots) - 1)
-	for _, sl := range old {
+	slots := make([]slot, want)
+	mask := uint32(len(slots) - 1)
+	for i, sl := range old {
+		if poll != nil && i%storage.PollInterval == storage.PollInterval-1 {
+			poll()
+		}
 		if sl.index <= 0 || t.at(int(sl.index-1)).deleted() {
 			continue
 		}
 		s := sl.hash & mask
-		for t.slots[s].index != 0 {
+		for slots[s].index != 0 {
 			s = (s + 1) & mask
 		}
-		t.slots[s] = sl
+		slots[s] = sl
 	}
+	t.slots = slots
 }
 
 // emptySlots returns n empty slots, in the storage of slots when it is large enough and not
@@ -654,56 +674,56 @@ func (t *Table) Has(k storage.Value) bool {
 }
 
 // Set sets the value of the entry with the key k, appending a new entry when there is none.
-// A key -0 is stored as +0.
-func (t *Table) Set(k, v storage.Value) {
+// A key -0 is stored as +0. It returns false if the table would exceed [MaxEntries].
+func (t *Table) Set(k, v storage.Value, poll func()) bool {
 	if !t.indexed || !hashed(k) {
 		if i := t.find(k); i >= 0 {
 			t.at(i).value = v
-			return
+			return true
 		}
-		t.Append(k, v)
-		return
+		return t.Append(k, v, poll)
 	}
 	h, i, s := t.locate(k)
 	if i >= 0 {
 		t.at(i).value = v
-		return
+		return true
 	}
-	t.appendHashed(k, v, h, s)
+	return t.appendHashed(k, v, h, s, poll)
 }
 
 // Add appends an entry whose key and value are k when the table has no entry with the key k.
-// A key -0 is stored as +0.
-func (t *Table) Add(k storage.Value) {
+// A key -0 is stored as +0. It returns false if the table would exceed [MaxEntries].
+func (t *Table) Add(k storage.Value, poll func()) bool {
 	if k.IsNumber() && k.Number() == 0 {
 		k = storage.Number(0)
 	}
 	if !t.indexed || !hashed(k) {
 		if t.find(k) >= 0 {
-			return
+			return true
 		}
-		t.Append(k, k)
-		return
+		return t.Append(k, k, poll)
 	}
 	h, i, s := t.locate(k)
 	if i >= 0 {
-		return
+		return true
 	}
-	t.appendHashed(k, k, h, s)
+	return t.appendHashed(k, k, h, s, poll)
 }
 
 // Append appends an entry with the key k, which the table must not have yet.
-// A key -0 is stored as +0.
-func (t *Table) Append(k, v storage.Value) {
+// A key -0 is stored as +0. It returns false if the table would exceed [MaxEntries].
+func (t *Table) Append(k, v storage.Value, poll func()) bool {
 	if t.indexed && hashed(k) {
 		h, _, s := t.locate(k)
-		t.appendHashed(k, v, h, s)
-		return
+		return t.appendHashed(k, v, h, s, poll)
 	}
 	if k.IsNumber() {
 		k = storage.Number(math.Float64frombits(numberKey(k.Number())))
 	}
-	t.makeRoom()
+	if t.live >= MaxEntries() {
+		return false
+	}
+	t.makeRoom(poll)
 	*t.at(t.n) = entry{
 		key:   k,
 		value: v,
@@ -714,18 +734,22 @@ func (t *Table) Append(k, v storage.Value) {
 	case t.indexed:
 		t.mapIndex(k, t.n-1)
 	case t.live > smallSize:
-		t.reindex()
+		t.reindex(poll)
 	}
+	return true
 }
 
 // appendHashed appends an entry with the key k of the hash h, which the table must not have
 // yet and whose probe ended at the slot s.
-func (t *Table) appendHashed(k, v storage.Value, h, s uint32) {
+func (t *Table) appendHashed(k, v storage.Value, h, s uint32, poll func()) bool {
 	if k.IsNumber() {
 		// probeNumber compares the stored bits.
 		k = storage.Number(math.Float64frombits(numberKey(k.Number())))
 	}
-	if t.n == t.capacity() && t.makeRoom() {
+	if t.live >= MaxEntries() {
+		return false
+	}
+	if t.n == t.capacity() && t.makeRoom(poll) {
 		_, _, s = t.locate(k)
 	}
 	*t.at(t.n) = entry{
@@ -738,42 +762,49 @@ func (t *Table) appendHashed(k, v storage.Value, h, s uint32) {
 	}
 	t.n++
 	t.live++
-}
-
-// makeRoom makes room for one more entry, and reports whether the slots were rebuilt.
-func (t *Table) makeRoom() bool {
-	if t.n < t.capacity() {
-		return false
-	}
-	if dead := t.n - t.live; dead >= minDeleted && dead >= t.live {
-		// The storage of the deleted entries makes the room.
-		t.compact()
-		return t.indexed
-	}
-	t.grow()
-	if !t.indexed || slotCount(t.capacity()) <= len(t.slots) {
-		return false
-	}
-	t.growSlots()
 	return true
 }
 
+// makeRoom makes room for one more entry, and reports whether the slots were rebuilt.
+func (t *Table) makeRoom(poll func()) bool {
+	if t.n < t.capacity() {
+		return false
+	}
+	if dead := t.n - t.live; t.n >= MaxEntries() || dead >= minDeleted && dead >= t.live {
+		// The storage of the deleted entries makes the room.
+		t.compact(poll)
+		return t.indexed
+	}
+	// Grow the index before adding storage so an interruption leaves both unchanged.
+	next := t.nextCapacity()
+	rebuilt := t.indexed && next > len(t.slots)/2
+	if rebuilt {
+		t.growSlots(next, poll)
+	}
+	t.grow(next)
+	return rebuilt
+}
+
 // Delete deletes the entry with the key k and reports whether there was one.
-func (t *Table) Delete(k storage.Value) bool {
+func (t *Table) Delete(k storage.Value, poll func()) bool {
+	// Check for a pending interruption before committing a deletion that may compact the table.
+	if t.n >= storage.PollInterval && poll != nil {
+		poll()
+	}
 	if t.indexed && hashed(k) {
 		_, i, s := t.locate(k)
 		if i < 0 {
 			return false
 		}
 		t.deleteSlot(s)
-		t.deleteAt(i)
+		t.deleteAt(i, poll)
 		return true
 	}
 	i := t.find(k)
 	if i < 0 {
 		return false
 	}
-	t.deleteAt(i)
+	t.deleteAt(i, poll)
 	return true
 }
 
@@ -790,7 +821,7 @@ func (t *Table) deleteSlot(s uint32) {
 }
 
 // deleteAt deletes the live entry at the index i.
-func (t *Table) deleteAt(i int) {
+func (t *Table) deleteAt(i int, poll func()) {
 	e := t.at(i)
 	if t.indexed && !hashed(e.key) {
 		t.mapUnindex(e.key)
@@ -809,7 +840,7 @@ func (t *Table) deleteAt(i int) {
 	// Iterations skip the deleted entries before head at once, so a table whose deleted entries
 	// are mostly before head is compacted only to give up storage.
 	if dead := t.n - t.live; dead >= minDeleted && dead >= t.live && ((dead-t.head > 0 && dead-t.head >= t.live) || t.oversized()) {
-		t.compact()
+		t.compact(poll)
 	}
 }
 
@@ -820,12 +851,26 @@ func (t *Table) oversized() bool {
 }
 
 // compact removes the deleted entries.
-func (t *Table) compact() {
+func (t *Table) compact(poll func()) {
 	var removed []int32
 	if t.gen != nil && t.live > 0 {
 		removed = make([]int32, 0, t.n-t.live)
 	}
-	n := 0
+	// A long compaction can be interrupted. Keep the current entries and cursor
+	// generation intact until their replacements are ready.
+	if t.n >= storage.PollInterval {
+		room := t.capacity()
+		if t.oversized() {
+			room = max(2*t.live, 1)
+		}
+		var dst Table
+		removed = dst.copyLive(t, room, removed, poll)
+		dst.gen, dst.prevGen = t.gen, t.prevGen
+		*t = dst
+		t.finishCompaction(removed)
+		return
+	}
+	var n int
 	for i := range t.n {
 		e := t.at(i)
 		if e.deleted() {
@@ -847,21 +892,23 @@ func (t *Table) compact() {
 	// The maps keep their room until they are rebuilt.
 	shrink := t.oversized()
 	if shrink {
-		t.shrink()
+		t.shrink(poll)
 	}
-	if t.gen != nil {
-		if n == 0 {
-			t.advanceGenerationCleared()
-		} else {
-			t.advanceGenerationCompacted(removed, n)
-		}
-	}
+	t.finishCompaction(removed)
 	if t.indexed {
 		if shrink {
 			t.strs = withRoom(t.strs, len(t.strs))
 			t.objs = withRoom(t.objs, len(t.objs))
 		}
-		t.reindex()
+		t.reindex(poll)
+	}
+}
+
+func (t *Table) finishCompaction(removed []int32) {
+	if t.live == 0 {
+		t.advanceGenerationCleared()
+	} else {
+		t.advanceGenerationCompacted(removed, t.live)
 	}
 }
 
@@ -927,13 +974,9 @@ func (t *Table) advanceGenerationCleared() {
 }
 
 // shrink moves the entries to storage with room for twice as many.
-func (t *Table) shrink() {
+func (t *Table) shrink(poll func()) {
 	if want := 2 * t.n; want <= blockSize {
-		small, blocks := t.small, t.blocks
-		t.setStorage(want)
-		for i := range t.n {
-			t.small[i] = *entryAt(small, blocks, i)
-		}
+		t.resizeStorage(want, poll)
 		return
 	}
 	t.trimBlocks(2 * t.n)
@@ -990,81 +1033,74 @@ func (t *Table) Clone(poll func()) *Table {
 	return c
 }
 
-// CopyFrom makes t, which must be empty, hold the entries of src in their order. poll, which may
-// be nil, is called now and then over many entries and may stop the copy by panicking, which
-// leaves t unusable.
+// CopyFrom copies the entries of src into the empty table t in order.
+// If poll panics, t is unchanged.
 func (t *Table) CopyFrom(src *Table, poll func()) {
+	var dst Table
+	dst.copyLive(src, src.live, nil, poll)
 	// An empty table can still have deleted entries and cursors positioned after them.
-	if t.n != 0 || t.indexed {
+	if t.n != 0 {
 		t.Clear()
 	}
-	t.setStorage(src.live)
+	dst.gen, dst.prevGen = t.gen, t.prevGen
+	*t = dst
+}
+
+func (t *Table) copyLive(src *Table, room int, removed []int32, poll func()) []int32 {
+	t.resizeStorage(room, poll)
 	for i := range src.n {
-		if poll != nil && i&(storage.PollInterval-1) == storage.PollInterval-1 {
+		if poll != nil && i%storage.PollInterval == storage.PollInterval-1 {
 			poll()
 		}
 		if e := src.at(i); !e.deleted() {
 			*t.at(t.n) = *e
 			t.n++
+		} else if removed != nil {
+			removed = append(removed, int32(i))
 		}
 	}
 	t.live = t.n
-	if t.live > smallSize {
-		// The maps of src hold the keys of its live entries only.
+	if src.indexed {
 		t.strs = withRoom(src.strs, len(src.strs))
 		t.objs = withRoom(src.objs, len(src.objs))
-		t.reindex()
+		t.reindex(poll)
 	}
+	return removed
 }
 
-// Reserve makes room for n entries in all, for keys of the kinds of the present keys in the
-// same proportions.
-func (t *Table) Reserve(n int) {
+// Reserve makes room for n entries in all, returning false if n exceeds [MaxEntries].
+func (t *Table) Reserve(n int, poll func()) bool {
+	if n < 0 || n > MaxEntries() {
+		return false
+	}
 	if n <= t.capacity() {
-		return
+		return true
 	}
-	if t.blocks == nil && n <= blockSize {
-		t.resizeSmall(n)
-	} else {
-		t.toBlocks()
-		for t.capacity() < n {
-			t.blocks = append(t.blocks, new([blockSize]entry))
-		}
-	}
-	if t.live > 0 && t.indexed {
-		share := func(kind int) int {
-			return int(int64(n) * int64(kind) / int64(t.live))
-		}
-		t.strs = withRoom(t.strs, share(len(t.strs)))
-		t.objs = withRoom(t.objs, share(len(t.objs)))
-	}
-	if t.indexed || t.blocks != nil {
-		t.reindex()
-	}
+	t.resize(n, poll)
+	return true
 }
 
 // Trim gives up the room for entries that is mostly unused.
-func (t *Table) Trim() {
-	if t.capacity() < 2*t.n+minDeleted {
-		return
+func (t *Table) Trim(poll func()) {
+	if t.capacity() >= 2*t.n+minDeleted {
+		t.resize(t.n, poll)
 	}
-	switch {
-	case t.blocks == nil:
-		t.resizeSmall(t.n)
-	case t.n <= blockSize:
-		blocks := t.blocks
-		t.setStorage(t.n)
-		for i := range t.n {
-			t.small[i] = blocks[0][i]
+}
+
+// resize publishes new storage and its index together so a poll can interrupt either step.
+func (t *Table) resize(n int, poll func()) {
+	next := *t
+	next.resizeStorage(n, poll)
+	if t.indexed || next.blocks != nil {
+		share := func(kind int) int {
+			return int(int64(n) * int64(kind) / int64(max(t.live, 1)))
 		}
-	default:
-		t.trimBlocks(t.n)
+		next.strs = withRoom(t.strs, share(len(t.strs)))
+		next.objs = withRoom(t.objs, share(len(t.objs)))
+		next.slots = nil
+		next.reindex(poll)
 	}
-	if t.indexed {
-		t.strs = withRoom(t.strs, len(t.strs))
-		t.objs = withRoom(t.objs, len(t.objs))
-		t.reindex()
-	}
+	*t = next
 }
 
 // withRoom returns a new empty map with room for n keys when m has keys, and nil otherwise.

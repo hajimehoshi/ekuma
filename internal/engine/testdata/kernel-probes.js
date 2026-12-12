@@ -231,8 +231,9 @@ var largeOperands = {
   "absent string": () => "b",
   "zero": () => 0,
   "RegExp": () => /(a+)+$/,
-  "Map": () => new Map(range(1.5e5).map(i => [i, i])),
-  "Set": () => new Set(range(1.5e5)),
+  // The next distinct key grows the index.
+  "Map": () => new Map(range(1 << 17).map(i => [i, i])),
+  "Set": () => new Set(range(1 << 17)),
   "absent long string": () => "a".repeat(40) + "b",
   "low surrogate": () => "\udf06",
   "1e9": () => 1e9,

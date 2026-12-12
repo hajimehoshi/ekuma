@@ -275,9 +275,9 @@ func (r *modelRun) set(s *subject, kind, id int) {
 	v := float64(r.value)
 	// Append is for the keys that a table does not have.
 	if !present && r.value%3 != 0 {
-		s.table.Append(k, storage.Number(v))
+		s.table.Append(k, storage.Number(v), nil)
 	} else {
-		s.table.Set(k, storage.Number(v))
+		s.table.Set(k, storage.Number(v), nil)
 	}
 	s.model.set(ident, v)
 	// A probe without an empty slot would not end.
@@ -295,7 +295,7 @@ func (r *modelRun) delete(s *subject, kind, id int) {
 		id:   id,
 	}
 	k := r.keys.newKey(kind, id)
-	if got, want := s.table.Delete(k), s.model.delete(ident); got != want {
+	if got, want := s.table.Delete(k, nil), s.model.delete(ident); got != want {
 		r.errorf("Delete(%s) = %t, want %t", ident, got, want)
 	}
 }
@@ -453,10 +453,10 @@ func (r *modelRun) step() {
 		}
 	case 19:
 		what = "reserve"
-		s.table.Reserve(min(arg*(1+op>>5&1*4), r.maxKeys))
+		s.table.Reserve(min(arg*(1+op>>5&1*4), r.maxKeys), nil)
 	case 20:
 		what = "trim"
-		s.table.Trim()
+		s.table.Trim(nil)
 	case 21:
 		what = "clear"
 		if arg < 64 {

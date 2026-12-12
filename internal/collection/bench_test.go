@@ -37,7 +37,7 @@ func BenchmarkTableSet(b *testing.B) {
 				for b.Loop() {
 					var tab collection.Table
 					for _, key := range keys {
-						tab.Set(key, storage.Undefined)
+						tab.Set(key, storage.Undefined, nil)
 					}
 				}
 			})
@@ -66,10 +66,10 @@ func BenchmarkTableAdd(b *testing.B) {
 				for b.Loop() {
 					var tab collection.Table
 					for _, key := range keys {
-						tab.Add(key)
+						tab.Add(key, nil)
 					}
 					for _, key := range keys {
-						tab.Add(key)
+						tab.Add(key, nil)
 					}
 				}
 			})

@@ -52,25 +52,21 @@ func addEntriesFromIterable(cx *engine.ExecutionContext, target *storage.Object,
 	})
 }
 
-// reserveProbe is the number of elements of an array after which a collection made from the
-// array makes room for up to maxReserve of them, if they all had different keys.
+// reserveProbe is the number of distinct initial keys that justify reserving more space.
 const reserveProbe = 16
 
-// maxReserve is the number of elements of an array after which a collection made from the array
-// makes room for all of them, if they all had different keys and the array has at least twice as
-// many.
+// An array's iterator may stop early or yield repeated keys, regardless of its length.
 const maxReserve = 1 << 16
 
-// reserveAfter makes room in t for the entries of an array of n elements after the first i
-// elements were added, when those had different keys.
-func reserveAfter(t *collection.Table, i, n int) {
-	switch {
-	case i == reserveProbe && t.Size() == reserveProbe && n >= 2*reserveProbe:
-		// The keys of the rest may repeat, so a long array gets room for only part of it first.
-		t.Reserve(min(n, maxReserve))
-	case i == maxReserve && t.Size() == maxReserve && n >= 2*maxReserve:
-		// Rebuilding the index for all of them pays off only for a much longer array.
-		t.Reserve(n)
+func reserveAfter(cx *engine.ExecutionContext, t *collection.Table, i, n int) {
+	if i == reserveProbe && t.Size() == reserveProbe && n >= 2*reserveProbe {
+		checkCollectionSize(cx, t.Reserve(min(n, maxReserve, collection.MaxEntries()), cx.Poll))
+	}
+}
+
+func checkCollectionSize(cx *engine.ExecutionContext, ok bool) {
+	if !ok {
+		cx.ThrowRangeError("too many entries in Map or Set")
 	}
 }
 
@@ -125,7 +121,7 @@ var (
 	nativeMapClear       = engine.RegisterNative(mapClear)
 	nativeMapDelete      = engine.RegisterNativeWithKernels(mapDelete, engine.Kernels{
 		Method1:  quiet.MapDeleteKernel,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeMapGet = engine.RegisterNativeWithKernels(mapGet, engine.Kernels{
 		Method1:  quiet.MapGetKernel,
@@ -137,7 +133,7 @@ var (
 	})
 	nativeMapSet = engine.RegisterNativeWithKernels(mapSet, engine.Kernels{
 		Method2:  quiet.MapSetKernel,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeMapGetOrInsert         = engine.RegisterNative(mapGetOrInsert)
 	nativeMapGetOrInsertComputed = engine.RegisterNative(mapGetOrInsertComputed)
@@ -207,14 +203,14 @@ func mapConstructor(cx *engine.ExecutionContext, this storage.Value, args []stor
 		n := storage.ElementCount(iterable)
 		var i int
 		fast = func(k, v storage.Value) {
-			t.Set(k, v)
+			checkCollectionSize(cx, t.Set(k, v, cx.Poll))
 			i++
-			reserveAfter(t, i, n)
+			reserveAfter(cx, t, i, n)
 		}
 	}
 	addEntriesFromIterable(cx, m, iterable, adder, fast)
 	if fast != nil {
-		t.Trim()
+		t.Trim(cx.Poll)
 	}
 	return storage.ObjectValue(m)
 }
@@ -225,7 +221,7 @@ func mapGroupBy(cx *engine.ExecutionContext, this storage.Value, args []storage.
 		g, ok := t.Get(k)
 		if !ok {
 			g = storage.ObjectValue(cx.NewEmptyArrayWithRoom(storage.MinElems))
-			t.Append(k, g)
+			checkCollectionSize(cx, t.Append(k, g, cx.Poll))
 		}
 		appendToGroup(cx, g.Object(), v)
 	})
@@ -238,7 +234,7 @@ func mapClear(cx *engine.ExecutionContext, this storage.Value, args []storage.Va
 }
 
 func mapDelete(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(thisMap(cx, this, "delete").Delete(arg(args, 0)))
+	return storage.Bool(thisMap(cx, this, "delete").Delete(arg(args, 0), cx.Poll))
 }
 
 func mapGet(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -251,7 +247,7 @@ func mapHas(cx *engine.ExecutionContext, this storage.Value, args []storage.Valu
 }
 
 func mapSet(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	thisMap(cx, this, "set").Set(arg(args, 0), arg(args, 1))
+	checkCollectionSize(cx, thisMap(cx, this, "set").Set(arg(args, 0), arg(args, 1), cx.Poll))
 	return this
 }
 
@@ -261,7 +257,7 @@ func mapGetOrInsert(cx *engine.ExecutionContext, this storage.Value, args []stor
 	if old, ok := t.Get(k); ok {
 		return old
 	}
-	t.Append(k, v)
+	checkCollectionSize(cx, t.Append(k, v, cx.Poll))
 	return v
 }
 
@@ -278,7 +274,7 @@ func mapGetOrInsertComputed(cx *engine.ExecutionContext, this storage.Value, arg
 		return old
 	}
 	v := cx.Call(cb.Object(), storage.Undefined, k)
-	t.Set(k, v)
+	checkCollectionSize(cx, t.Set(k, v, cx.Poll))
 	return v
 }
 
@@ -404,12 +400,12 @@ var (
 	nativeSetConstructor = engine.RegisterNative(setConstructor)
 	nativeSetAdd         = engine.RegisterNativeWithKernels(setAdd, engine.Kernels{
 		Method1:  quiet.SetAddKernel,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeSetClear  = engine.RegisterNative(setClear)
 	nativeSetDelete = engine.RegisterNativeWithKernels(setDelete, engine.Kernels{
 		Method1:  quiet.SetDeleteKernel,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeSetHas = engine.RegisterNativeWithKernels(setHas, engine.Kernels{
 		Method1:  quiet.SetHasKernel,
@@ -491,12 +487,12 @@ func setConstructor(cx *engine.ExecutionContext, this storage.Value, args []stor
 		n := storage.ElementCount(iterable)
 		var i int
 		cx.Iterate(iterable, func(e storage.Value) bool {
-			t.Add(e)
+			checkCollectionSize(cx, t.Add(e, cx.Poll))
 			i++
-			reserveAfter(t, i, n)
+			reserveAfter(cx, t, i, n)
 			return true
 		})
-		t.Trim()
+		t.Trim(cx.Poll)
 		return storage.ObjectValue(s)
 	}
 	cx.Iterate(iterable, func(e storage.Value) bool {
@@ -507,7 +503,7 @@ func setConstructor(cx *engine.ExecutionContext, this storage.Value, args []stor
 }
 
 func setAdd(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	thisSet(cx, this, "add").Add(arg(args, 0))
+	checkCollectionSize(cx, thisSet(cx, this, "add").Add(arg(args, 0), cx.Poll))
 	return this
 }
 
@@ -517,7 +513,7 @@ func setClear(cx *engine.ExecutionContext, this storage.Value, args []storage.Va
 }
 
 func setDelete(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(thisSet(cx, this, "delete").Delete(arg(args, 0)))
+	return storage.Bool(thisSet(cx, this, "delete").Delete(arg(args, 0), cx.Poll))
 }
 
 func setHas(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -553,7 +549,7 @@ func setUnion(cx *engine.ExecutionContext, this storage.Value, args []storage.Va
 	it, next := r.keysIterator(cx)
 	result := t.Clone(cx.Poll)
 	cx.IterateRecord(it, next, func(e storage.Value) bool {
-		result.Add(e)
+		checkCollectionSize(cx, result.Add(e, cx.Poll))
 		return true
 	})
 	return newSet(cx, result)
@@ -571,13 +567,13 @@ func setIntersection(cx *engine.ExecutionContext, this storage.Value, args []sto
 				break
 			}
 			if r.otherHas(cx, e) {
-				result.Add(e)
+				checkCollectionSize(cx, result.Add(e, cx.Poll))
 			}
 		}
 	} else {
 		r.eachKey(cx, func(e storage.Value) bool {
 			if t.Has(e) {
-				result.Add(e)
+				checkCollectionSize(cx, result.Add(e, cx.Poll))
 			}
 			return true
 		})
@@ -595,13 +591,13 @@ func setDifference(cx *engine.ExecutionContext, this storage.Value, args []stora
 		result = &collection.Table{}
 		for _, e := range keys {
 			if !r.otherHas(cx, e) {
-				result.Append(e, e)
+				checkCollectionSize(cx, result.Append(e, e, cx.Poll))
 			}
 		}
 	} else {
 		result = t.Clone(cx.Poll)
 		r.eachKey(cx, func(e storage.Value) bool {
-			result.Delete(e)
+			result.Delete(e, cx.Poll)
 			return true
 		})
 	}
@@ -615,9 +611,9 @@ func setSymmetricDifference(cx *engine.ExecutionContext, this storage.Value, arg
 	result := t.Clone(cx.Poll)
 	cx.IterateRecord(it, next, func(e storage.Value) bool {
 		if t.Has(e) {
-			result.Delete(e)
+			result.Delete(e, cx.Poll)
 		} else {
-			result.Add(e)
+			checkCollectionSize(cx, result.Add(e, cx.Poll))
 		}
 		return true
 	})

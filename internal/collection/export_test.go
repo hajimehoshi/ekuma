@@ -194,3 +194,8 @@ func (t *Table) checkIndex() error {
 	}
 	return nil
 }
+
+// SlotCount returns the number of slots for n entries.
+func SlotCount(n int) int {
+	return slotCount(n)
+}

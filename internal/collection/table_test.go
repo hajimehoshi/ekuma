@@ -39,7 +39,7 @@ func seq(from, to int) []float64 {
 func TestCursorAcrossCompaction(t *testing.T) {
 	var tab collection.Table
 	for i := range 100 {
-		tab.Set(storage.Number(float64(i)), storage.Undefined)
+		tab.Set(storage.Number(float64(i)), storage.Undefined, nil)
 	}
 	c := tab.Start()
 	if got := rest(&tab, &c); len(got) != 100 {
@@ -52,9 +52,9 @@ func TestCursorAcrossCompaction(t *testing.T) {
 	// Deleting most entries compacts the table several times, and a deleted key that is
 	// added again moves to the end.
 	for i := range 80 {
-		tab.Delete(storage.Number(float64(i)))
+		tab.Delete(storage.Number(float64(i)), nil)
 	}
-	tab.Set(storage.Number(5), storage.Undefined)
+	tab.Set(storage.Number(5), storage.Undefined, nil)
 	want := append(seq(80, 100), 5)
 	if got := rest(&tab, &c); !slices.Equal(got, want) {
 		t.Errorf("after compaction: got %v, want %v", got, want)
@@ -66,8 +66,8 @@ func TestCursorAcrossCompaction(t *testing.T) {
 	c = tab.Start()
 	tab.NextPolled(&c, nil)
 	tab.Clear()
-	tab.Set(storage.Number(1), storage.Undefined)
-	tab.Set(storage.Number(2), storage.Undefined)
+	tab.Set(storage.Number(1), storage.Undefined, nil)
+	tab.Set(storage.Number(2), storage.Undefined, nil)
 	if got, want := rest(&tab, &c), []float64{1, 2}; !slices.Equal(got, want) {
 		t.Errorf("after Clear: got %v, want %v", got, want)
 	}
@@ -79,13 +79,13 @@ func TestSameValueZero(t *testing.T) {
 	for _, filler := range []int{0, 20} {
 		var tab collection.Table
 		for i := range filler {
-			tab.Set(storage.Number(float64(1000+i)), storage.Undefined)
+			tab.Set(storage.Number(float64(1000+i)), storage.Undefined, nil)
 		}
-		tab.Set(storage.Number(math.Copysign(0, -1)), storage.Number(1))
-		tab.Set(storage.Number(math.NaN()), storage.Number(2))
-		tab.Set(cx.NewString("key"), storage.Number(3))
+		tab.Set(storage.Number(math.Copysign(0, -1)), storage.Number(1), nil)
+		tab.Set(storage.Number(math.NaN()), storage.Number(2), nil)
+		tab.Set(cx.NewString("key"), storage.Number(3), nil)
 		o := storage.ObjectValue(cx.NewObject(nil))
-		tab.Set(o, storage.Number(4))
+		tab.Set(o, storage.Number(4), nil)
 
 		for _, tc := range []struct {
 			key  storage.Value
@@ -132,8 +132,8 @@ func TestSameValueZero(t *testing.T) {
 			}
 		}
 		// The trailing NUL changes the length but leaves the packed bits alone.
-		tab.Set(cx.NewString("key\x00"), storage.Number(5))
-		if !tab.Delete(storage.ObjectValue(cx.Intern("key"))) {
+		tab.Set(cx.NewString("key\x00"), storage.Number(5), nil)
+		if !tab.Delete(storage.ObjectValue(cx.Intern("key")), nil) {
 			t.Errorf("filler %d: Delete(key) returned false", filler)
 		}
 		if v, ok := tab.Get(cx.NewString("key\x00")); !ok || v.Number() != 5 {
@@ -151,16 +151,16 @@ func TestSameValueZeroBigInts(t *testing.T) {
 	for _, filler := range []int{0, 20} {
 		var tab collection.Table
 		for i := range filler {
-			tab.Set(storage.Number(float64(1000+i)), storage.Undefined)
+			tab.Set(storage.Number(float64(1000+i)), storage.Undefined, nil)
 		}
 		// The bits of -1n are those of a NaN, and the bits of the smallest int64 are those of -0.
-		tab.Set(storage.BigIntFromInt64(-1), storage.Number(1))
-		tab.Set(storage.BigIntFromInt64(math.MinInt64), storage.Number(2))
-		tab.Set(big64(), storage.Number(3))
-		tab.Set(storage.NewBigInt(new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 64))), storage.Number(4))
+		tab.Set(storage.BigIntFromInt64(-1), storage.Number(1), nil)
+		tab.Set(storage.BigIntFromInt64(math.MinInt64), storage.Number(2), nil)
+		tab.Set(big64(), storage.Number(3), nil)
+		tab.Set(storage.NewBigInt(new(big.Int).Neg(new(big.Int).Lsh(big.NewInt(1), 64))), storage.Number(4), nil)
 		// A key of many bits is stored and found quickly.
 		huge := new(big.Int).Lsh(big.NewInt(3), 1<<26)
-		tab.Set(storage.NewBigInt(huge), storage.Number(5))
+		tab.Set(storage.NewBigInt(huge), storage.Number(5), nil)
 
 		for _, tc := range []struct {
 			key  storage.Value
@@ -226,15 +226,15 @@ func TestFindAfterDeletes(t *testing.T) {
 	}
 	var tab collection.Table
 	for i := range 300 {
-		tab.Set(key(i), storage.Number(float64(i)))
+		tab.Set(key(i), storage.Number(float64(i)), nil)
 	}
 	// Too few deletions to compact the table.
 	for i := 0; i < 300; i += 5 {
-		tab.Delete(key(i))
+		tab.Delete(key(i), nil)
 	}
 	check("after deletes", &tab, 300)
 	for i := 300; i < 1000; i++ {
-		tab.Set(key(i), storage.Number(float64(i)))
+		tab.Set(key(i), storage.Number(float64(i)), nil)
 	}
 	check("after growth", &tab, 1000)
 	check("clone", tab.Clone(nil), 1000)
@@ -248,10 +248,10 @@ func TestGrowthByUnhashedKeys(t *testing.T) {
 	var numbers int
 	for i := range 1000 {
 		if tab.Size() == collection.EntryStorage(&tab) {
-			tab.Set(cx.NewString(wtf8.String("a key longer than sixteen bytes "+strconv.Itoa(i))), storage.Undefined)
+			tab.Set(cx.NewString(wtf8.String("a key longer than sixteen bytes "+strconv.Itoa(i))), storage.Undefined, nil)
 			continue
 		}
-		tab.Set(storage.Number(float64(numbers)), storage.Undefined)
+		tab.Set(storage.Number(float64(numbers)), storage.Undefined, nil)
 		numbers++
 	}
 	for i := range numbers + 1 {
@@ -265,10 +265,10 @@ func TestGrowthByUnhashedKeys(t *testing.T) {
 func TestStorageShrinks(t *testing.T) {
 	var tab collection.Table
 	for i := range 10000 {
-		tab.Append(storage.Number(float64(i)), storage.Undefined)
+		tab.Append(storage.Number(float64(i)), storage.Undefined, nil)
 	}
 	for i := range 9990 {
-		tab.Delete(storage.Number(float64(i)))
+		tab.Delete(storage.Number(float64(i)), nil)
 	}
 	if got := collection.EntryStorage(&tab); got > 100 {
 		t.Errorf("got storage for %d entries, want at most 100", got)
@@ -283,9 +283,9 @@ func TestStorageShrinks(t *testing.T) {
 // them.
 func TestReserveBeforeEntries(t *testing.T) {
 	var tab collection.Table
-	tab.Reserve(1000)
+	tab.Reserve(1000, nil)
 	for i := range 10 {
-		tab.Set(storage.Number(float64(i)), storage.Undefined)
+		tab.Set(storage.Number(float64(i)), storage.Undefined, nil)
 	}
 	for i := range 11 {
 		if got, want := tab.Has(storage.Number(float64(i))), i < 10; got != want {
@@ -299,7 +299,7 @@ func TestCopyFromPolls(t *testing.T) {
 	var src collection.Table
 	n := 2 * storage.PollInterval
 	for i := range n {
-		src.Append(storage.Number(float64(i)), storage.Undefined)
+		src.Append(storage.Number(float64(i)), storage.Undefined, nil)
 	}
 	var polls int
 	var dst collection.Table
@@ -319,11 +319,11 @@ func TestCopyFromPolls(t *testing.T) {
 
 func TestCopyFromAfterDeletingAllEntries(t *testing.T) {
 	var src, dst collection.Table
-	src.Set(storage.Number(1), storage.Number(42))
-	dst.Set(storage.Number(2), storage.Undefined)
+	src.Set(storage.Number(1), storage.Number(42), nil)
+	dst.Set(storage.Number(2), storage.Undefined, nil)
 	cursor := dst.Start()
 	dst.NextPolled(&cursor, nil)
-	dst.Delete(storage.Number(2))
+	dst.Delete(storage.Number(2), nil)
 	dst.CopyFrom(&src, nil)
 	key, value, ok := dst.NextPolled(&cursor, nil)
 	if !ok || key.Number() != 1 || value.Number() != 42 {
@@ -334,14 +334,14 @@ func TestCopyFromAfterDeletingAllEntries(t *testing.T) {
 func TestReserveAfterDeletingAllEntries(t *testing.T) {
 	var tab collection.Table
 	for i := range 8 {
-		tab.Set(storage.Number(float64(i)), storage.Undefined)
+		tab.Set(storage.Number(float64(i)), storage.Undefined, nil)
 	}
 	for i := range 8 {
-		tab.Delete(storage.Number(float64(i)))
+		tab.Delete(storage.Number(float64(i)), nil)
 	}
-	tab.Reserve(64)
+	tab.Reserve(64, nil)
 	for i := range 64 {
-		tab.Set(storage.Number(float64(i)), storage.Undefined)
+		tab.Set(storage.Number(float64(i)), storage.Undefined, nil)
 	}
 	if got := tab.Size(); got != 64 {
 		t.Errorf("size = %d, want 64", got)
@@ -361,26 +361,26 @@ func TestShrinkGivesUpBlockPointers(t *testing.T) {
 		{
 			name: "trim",
 			fill: func(tab *collection.Table) {
-				tab.Reserve(peak)
+				tab.Reserve(peak, nil)
 			},
 			shrink: func(tab *collection.Table) {
 				for i := range left {
-					tab.Set(storage.Number(float64(i)), storage.Undefined)
+					tab.Set(storage.Number(float64(i)), storage.Undefined, nil)
 				}
-				tab.Trim()
+				tab.Trim(nil)
 			},
 		},
 		{
 			name: "compact",
 			fill: func(tab *collection.Table) {
 				for i := range peak {
-					tab.Set(storage.Number(float64(i)), storage.Undefined)
+					tab.Set(storage.Number(float64(i)), storage.Undefined, nil)
 				}
 			},
 			shrink: func(tab *collection.Table) {
 				// Deleting most entries compacts the table.
 				for i := range peak - left {
-					tab.Delete(storage.Number(float64(i)))
+					tab.Delete(storage.Number(float64(i)), nil)
 				}
 			},
 		},
@@ -408,9 +408,9 @@ func TestQueue(t *testing.T) {
 	var tab collection.Table
 	var most int
 	for i := range 100 * live {
-		tab.Set(storage.Number(float64(i)), storage.Undefined)
+		tab.Set(storage.Number(float64(i)), storage.Undefined, nil)
 		if i >= live {
-			tab.Delete(storage.Number(float64(i - live)))
+			tab.Delete(storage.Number(float64(i-live)), nil)
 		}
 		most = max(most, collection.EntryStorage(&tab))
 	}
@@ -435,10 +435,10 @@ func TestDeletedUndefinedKey(t *testing.T) {
 	for _, filler := range []int{0, 20} {
 		var tab collection.Table
 		for i := range filler {
-			tab.Set(storage.Number(float64(i)), storage.Undefined)
+			tab.Set(storage.Number(float64(i)), storage.Undefined, nil)
 		}
-		tab.Set(storage.Undefined, storage.Undefined)
-		if !tab.Delete(storage.Undefined) {
+		tab.Set(storage.Undefined, storage.Undefined, nil)
+		if !tab.Delete(storage.Undefined, nil) {
 			t.Fatalf("filler %d: deleting undefined failed", filler)
 		}
 		if tab.Has(storage.Undefined) {
@@ -448,7 +448,7 @@ func TestDeletedUndefinedKey(t *testing.T) {
 		if clone.Has(storage.Undefined) {
 			t.Errorf("filler %d: clone contains deleted undefined key", filler)
 		}
-		tab.Set(storage.Undefined, storage.Undefined)
+		tab.Set(storage.Undefined, storage.Undefined, nil)
 		if v, ok := tab.Get(storage.Undefined); !ok || !v.IsUndefined() {
 			t.Errorf("filler %d: reinserted undefined key is missing or has the wrong value", filler)
 		}
@@ -468,21 +468,21 @@ func TestDeletedUndefinedKey(t *testing.T) {
 func TestCursorAfterFrontDeletes(t *testing.T) {
 	var tab collection.Table
 	for i := range 20 {
-		tab.Set(storage.Number(float64(i)), storage.Undefined)
+		tab.Set(storage.Number(float64(i)), storage.Undefined, nil)
 	}
 	c := tab.Start()
 	tab.NextPolled(&c, nil)
 	tab.NextPolled(&c, nil)
 	// Too few deletions to compact the table: the deleted entries stay in place.
 	for _, k := range []float64{0, 1, 2, 3, 4, 7, 5, 6} {
-		tab.Delete(storage.Number(k))
+		tab.Delete(storage.Number(k), nil)
 	}
 	if got, want := rest(&tab, &c), seq(8, 20); !slices.Equal(got, want) {
 		t.Errorf("after deleting the first entries: got %v, want %v", got, want)
 	}
 	tab.Clear()
-	tab.Set(storage.Number(1), storage.Undefined)
-	tab.Set(storage.Number(2), storage.Undefined)
+	tab.Set(storage.Number(1), storage.Undefined, nil)
+	tab.Set(storage.Number(2), storage.Undefined, nil)
 	c = tab.Start()
 	if got, want := rest(&tab, &c), []float64{1, 2}; !slices.Equal(got, want) {
 		t.Errorf("after Clear: got %v, want %v", got, want)
@@ -517,7 +517,7 @@ func TestTableAddAndKeys(t *testing.T) {
 		inputs = append(inputs, storage.Number(float64(i+10)))
 	}
 	for _, k := range inputs {
-		tab.Add(k)
+		tab.Add(k, nil)
 	}
 	if err := collection.CheckInvariants(&tab); err != nil {
 		t.Fatalf("CheckInvariants after Add: %v", err)
@@ -527,9 +527,9 @@ func TestTableAddAndKeys(t *testing.T) {
 	}
 
 	// Delete leading and middle keys and verify Keys preserves insertion order of live entries.
-	tab.Delete(storage.Number(0))
-	tab.Delete(longStr)
-	tab.Delete(storage.Number(15))
+	tab.Delete(storage.Number(0), nil)
+	tab.Delete(longStr, nil)
+	tab.Delete(storage.Number(15), nil)
 	if err := collection.CheckInvariants(&tab); err != nil {
 		t.Fatalf("CheckInvariants after Delete: %v", err)
 	}
@@ -551,7 +551,7 @@ func TestTableAddAndKeys(t *testing.T) {
 	// Keys polls periodically on large tables.
 	var bigTab collection.Table
 	for i := range storage.PollInterval + 10 {
-		bigTab.Add(storage.Number(float64(i)))
+		bigTab.Add(storage.Number(float64(i)), nil)
 	}
 	polls := 0
 	bigKeys := bigTab.Keys(func() { polls++ })
@@ -568,9 +568,9 @@ func TestAddNegativeZero(t *testing.T) {
 	for _, filler := range []int{0, 20} {
 		var tab collection.Table
 		for i := range filler {
-			tab.Add(storage.Number(float64(i + 1)))
+			tab.Add(storage.Number(float64(i+1)), nil)
 		}
-		tab.Add(negZero)
+		tab.Add(negZero, nil)
 		v, ok := tab.Get(storage.Number(0))
 		if !ok {
 			t.Fatalf("filler %d: Get(0) not found", filler)
@@ -609,13 +609,13 @@ func TestGenerationChainBounded(t *testing.T) {
 		c := tab.Start()
 		k := storage.Number(1)
 		for range 100_000 {
-			tab.Add(k)
+			tab.Add(k, nil)
 			tab.Clear()
 		}
 		if got := collection.GenerationChainLength(&c); got > 2 {
 			t.Errorf("GenerationChainLength = %d, want <= 2", got)
 		}
-		tab.Add(storage.Number(42))
+		tab.Add(storage.Number(42), nil)
 		got, _, ok := tab.NextPolled(&c, nil)
 		if !ok || got.Number() != 42 {
 			t.Errorf("Next = (%v, %t), want (42, true)", got, ok)
@@ -630,13 +630,13 @@ func TestGenerationChainBounded(t *testing.T) {
 		c := tab.Start()
 		k := storage.Number(1)
 		for range 100_000 {
-			tab.Add(k)
-			tab.Delete(k)
+			tab.Add(k, nil)
+			tab.Delete(k, nil)
 		}
 		if got := collection.GenerationChainLength(&c); got > 2 {
 			t.Errorf("GenerationChainLength = %d, want <= 2", got)
 		}
-		tab.Add(storage.Number(99))
+		tab.Add(storage.Number(99), nil)
 		got, _, ok := tab.NextPolled(&c, nil)
 		if !ok || got.Number() != 99 {
 			t.Errorf("Next = (%v, %t), want (99, true)", got, ok)
@@ -648,22 +648,22 @@ func TestGenerationChainBounded(t *testing.T) {
 
 	t.Run("interleaved cursors across clears and deletions", func(t *testing.T) {
 		var tab collection.Table
-		tab.Add(storage.Number(1))
-		tab.Add(storage.Number(2))
+		tab.Add(storage.Number(1), nil)
+		tab.Add(storage.Number(2), nil)
 		c1 := tab.Start()
 		if k, _, ok := tab.NextPolled(&c1, nil); !ok || k.Number() != 1 {
 			t.Fatalf("c1 step 1 = (%v, %t), want (1, true)", k, ok)
 		}
 		tab.Clear()
-		tab.Add(storage.Number(10))
-		tab.Add(storage.Number(20))
+		tab.Add(storage.Number(10), nil)
+		tab.Add(storage.Number(20), nil)
 		c2 := tab.Start()
 		if k, _, ok := tab.NextPolled(&c2, nil); !ok || k.Number() != 10 {
 			t.Fatalf("c2 step 1 = (%v, %t), want (10, true)", k, ok)
 		}
 		tab.Clear()
-		tab.Add(storage.Number(100))
-		tab.Add(storage.Number(200))
+		tab.Add(storage.Number(100), nil)
+		tab.Add(storage.Number(200), nil)
 
 		for name, c := range map[string]*collection.Cursor{"c1": &c1, "c2": &c2} {
 			var got []float64
@@ -683,16 +683,16 @@ func TestGenerationChainBounded(t *testing.T) {
 	t.Run("NextPolled stops on long generation chain", func(t *testing.T) {
 		var tab collection.Table
 		// Keep one live entry and observe each generation so compactions cannot coalesce.
-		tab.Add(storage.Number(0))
+		tab.Add(storage.Number(0), nil)
 		c := tab.Start()
 		const rounds = storage.PollInterval + 100
 		for range rounds {
 			_ = tab.Start()
 			for i := 1; i <= 8; i++ {
-				tab.Add(storage.Number(float64(i)))
+				tab.Add(storage.Number(float64(i)), nil)
 			}
 			for i := 1; i <= 8; i++ {
-				tab.Delete(storage.Number(float64(i)))
+				tab.Delete(storage.Number(float64(i)), nil)
 			}
 		}
 		type stop struct{}
@@ -712,14 +712,14 @@ func TestGenerationChainBounded(t *testing.T) {
 
 	t.Run("Coalesces unobserved compactions with live entry", func(t *testing.T) {
 		var tab collection.Table
-		tab.Add(storage.Number(0))
+		tab.Add(storage.Number(0), nil)
 		c := tab.Start()
 		for range 100000 {
 			for i := 1; i <= 8; i++ {
-				tab.Add(storage.Number(float64(i)))
+				tab.Add(storage.Number(float64(i)), nil)
 			}
 			for i := 1; i <= 8; i++ {
-				tab.Delete(storage.Number(float64(i)))
+				tab.Delete(storage.Number(float64(i)), nil)
 			}
 		}
 		if got := collection.GenerationChainLength(&c); got > 2 {
@@ -737,7 +737,7 @@ func TestGenerationChainBounded(t *testing.T) {
 	t.Run("Coalesces unobserved compactions removing surviving entries", func(t *testing.T) {
 		var tab collection.Table
 		for i := range 20 {
-			tab.Add(storage.Number(float64(i)))
+			tab.Add(storage.Number(float64(i)), nil)
 		}
 		c := tab.Start()
 		// Advance past 0, 1, 2 (cursor now sits at index 3, key 3).
@@ -754,16 +754,16 @@ func TestGenerationChainBounded(t *testing.T) {
 			{3, 11},
 		} {
 			for _, k := range del {
-				tab.Delete(storage.Number(float64(k)))
+				tab.Delete(storage.Number(float64(k)), nil)
 			}
 			for i := 100; i < 110; i++ {
-				tab.Add(storage.Number(float64(i)))
+				tab.Add(storage.Number(float64(i)), nil)
 			}
 			for i := 100; i < 110; i++ {
-				tab.Delete(storage.Number(float64(i)))
+				tab.Delete(storage.Number(float64(i)), nil)
 			}
 		}
-		tab.Add(storage.Number(200))
+		tab.Add(storage.Number(200), nil)
 		if got := collection.GenerationChainLength(&c); got > 2 {
 			t.Errorf("GenerationChainLength = %d, want <= 2", got)
 		}
@@ -810,10 +810,10 @@ func TestBigIntKeysHashAndAllocs(t *testing.T) {
 	var tab collection.Table
 	// Populate enough filler entries to force indexed open-addressing mode.
 	for i := range 20 {
-		tab.Set(storage.Number(float64(i)), storage.Number(float64(i)))
+		tab.Set(storage.Number(float64(i)), storage.Number(float64(i)), nil)
 	}
 	for i, n := range nums {
-		tab.Set(storage.NewBigInt(new(big.Int).Set(n)), storage.Number(float64(100+i)))
+		tab.Set(storage.NewBigInt(new(big.Int).Set(n)), storage.Number(float64(100+i)), nil)
 	}
 
 	// Look up each key with a freshly allocated *big.Int to verify hash and equality consistency.
@@ -845,10 +845,68 @@ func TestBigIntKeysHashAndAllocs(t *testing.T) {
 	}
 
 	// Delete and re-check absence.
-	if !tab.Delete(probeHuge) {
+	if !tab.Delete(probeHuge, nil) {
 		t.Error("Delete(probeHuge) = false, want true")
 	}
 	if tab.Has(probeHuge) {
 		t.Error("Has(probeHuge) after Delete = true, want false")
+	}
+}
+
+func TestSlotCount(t *testing.T) {
+	limit := collection.MaxEntries()
+	if got := collection.SlotCount(limit); got != 2*limit || got > 1<<26 {
+		t.Errorf("slot count at limit = %d, want %d and at most 2^26", got, 2*limit)
+	}
+	if got := collection.SlotCount(limit/2 + 1); got != 2*limit {
+		t.Errorf("rounded slot count = %d, want %d", got, 2*limit)
+	}
+	for _, n := range []int{limit + 1, 1<<29 + 1, 1 << 30, math.MaxInt} {
+		if got := collection.SlotCount(n); got != 0 {
+			t.Errorf("SlotCount(%d) = %d, want 0", n, got)
+		}
+	}
+}
+
+func TestReserveLimit(t *testing.T) {
+	var tab collection.Table
+	tab.Add(storage.True, nil)
+	if tab.Reserve(collection.MaxEntries()+1, nil) {
+		t.Error("accepted an oversized reservation")
+	}
+	if !tab.Has(storage.True) || tab.Size() != 1 {
+		t.Error("failed reservation changed the table")
+	}
+}
+
+func TestInterruptedRebuild(t *testing.T) {
+	const n = storage.PollInterval
+	var tab collection.Table
+	for i := range n {
+		tab.Add(storage.Number(float64(i)), nil)
+	}
+	cursor := tab.Start()
+	interrupt := func(run func(func())) {
+		t.Helper()
+		stop := new(int)
+		defer func() {
+			if r := recover(); r != stop {
+				t.Fatalf("got %v, want poll interruption", r)
+			}
+			if err := collection.CheckInvariants(&tab); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		run(func() { panic(stop) })
+	}
+	interrupt(func(poll func()) { tab.Reserve(n+1, poll) })
+	interrupt(func(poll func()) { tab.Add(storage.Number(n), poll) })
+	for i := range n / 2 {
+		tab.Delete(storage.Number(float64(i)), nil)
+	}
+	interrupt(func(poll func()) { tab.Add(storage.Number(n), poll) })
+	tab.Add(storage.Number(n), nil)
+	if k, _, ok := tab.NextPolled(&cursor, nil); !ok || k.Number() != n/2 {
+		t.Errorf("first surviving key = %v, %t, want %d, true", k, ok, n/2)
 	}
 }

@@ -4793,3 +4793,66 @@ func TestCooperativeCancellationGaps(t *testing.T) {
 		}
 	})
 }
+
+func TestCollectionLimit(t *testing.T) {
+	prev := ekuma.SetMaxValueSliceLenForTest(8)
+	defer ekuma.SetMaxValueSliceLenForTest(prev)
+	var vm ekuma.VM
+	if _, err := runScript(t.Context(), &vm, "collection limit", `
+		const m = new Map(), s = new Set();
+		for (let i = 0; i < 8; i++) {
+			m.set(i, i);
+			s.add(i);
+		}
+		function overflow(fn) {
+			try { fn(); } catch (e) {
+				if (e instanceof RangeError) return;
+				throw e;
+			}
+			throw new Error("expected RangeError");
+		}
+		overflow(() => m.set(8, 8));
+		overflow(() => s.add({}));
+		m.set(0, 42);
+		s.add(0);
+		if (m.size !== 8 || m.has(8) || m.get(0) !== 42 || s.size !== 8)
+			throw new Error("failed insertion changed a full collection");
+		m.delete(1);
+		m.set(8, 8);
+		if (!m.has(8)) throw new Error("could not reuse deleted entry");
+	`); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestCollectionIteratorReservation(t *testing.T) {
+	for _, name := range []string{"Map", "Set"} {
+		t.Run(name, func(t *testing.T) {
+			var vm ekuma.VM
+			if _, err := runScript(t.Context(), &vm, "array", `
+				const a = new Array(131072).fill(1);
+				a[Symbol.iterator] = function*() {
+					for (let i = 0; i < 65536; i++) yield `+name+` === Map ? [i, i] : i;
+				};
+			`); err != nil {
+				t.Fatal(err)
+			}
+			prev := ekuma.SetMaxValueSliceLenForTest(65536)
+			defer ekuma.SetMaxValueSliceLenForTest(prev)
+			src := "if (new " + name + "(a).size !== 65536) throw new Error('wrong size')"
+			if _, err := runScript(t.Context(), &vm, "early stop", src); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Millisecond)
+			defer cancel()
+			start := time.Now()
+			_, err := runScript(ctx, &vm, "cancel", "for (;;) { "+src+" }")
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("got %v, want deadline exceeded", err)
+			}
+			if elapsed := time.Since(start); elapsed > time.Second {
+				t.Errorf("cancellation took %v", elapsed)
+			}
+		})
+	}
+}

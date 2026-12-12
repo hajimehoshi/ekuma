@@ -829,7 +829,8 @@ var narrowingIntAllowlist = map[string]string{
 	"storage.weakPrims.probe":                   "masked by uint32(len(slots)-1) where len(slots) is an int",
 
 	// internal/collection
-	"collection.Table.Reserve": "proportional share n * kind / live where kind <= live and n is an int",
+	"collection.MaxEntries":   "bounded by the fixed table capacity of 1 << 24",
+	"collection.Table.resize": "proportional share n * kind / live where kind <= live and n is an int",
 
 	// internal/quiet
 	"quiet.AdvanceStringIndex":       "checked i < int64(s.StringLength()) (<= MaxStringLength)",

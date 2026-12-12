@@ -128,7 +128,7 @@ func NewSetCopy(q Context, proto *storage.Object, iterable storage.Value) (*stor
 
 func MapDeleteKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 	if t := MapData(this); t != nil {
-		return storage.Bool(t.Delete(k)), true
+		return storage.Bool(t.Delete(k, q.Poll)), true
 	}
 	return storage.Undefined, false
 }
@@ -149,8 +149,7 @@ func MapHasKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 }
 
 func MapSetKernel(q Context, this, k, v storage.Value) (storage.Value, bool) {
-	if t := MapData(this); t != nil {
-		t.Set(k, v)
+	if t := MapData(this); t != nil && t.Set(k, v, q.Poll) {
 		return this, true
 	}
 	return storage.Undefined, false
@@ -203,16 +202,15 @@ func MapIteratorPairStep(state any) (storage.Value, storage.Value, PairStep) {
 
 func SetAddKernel(q Context, this, v storage.Value) (storage.Value, bool) {
 	t := SetData(this)
-	if t == nil {
+	if t == nil || !t.Add(v, q.Poll) {
 		return storage.Undefined, false
 	}
-	t.Add(v)
 	return this, true
 }
 
 func SetDeleteKernel(q Context, this, v storage.Value) (storage.Value, bool) {
 	if t := SetData(this); t != nil {
-		return storage.Bool(t.Delete(v)), true
+		return storage.Bool(t.Delete(v, q.Poll)), true
 	}
 	return storage.Undefined, false
 }
