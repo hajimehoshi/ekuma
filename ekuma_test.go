@@ -1921,6 +1921,7 @@ func TestCanceledValuePrecedence(t *testing.T) {
 func TestDirectValueOperandPrecedence(t *testing.T) {
 	var vm, other ekuma.VM
 	obj, foreign := vm.Global(), other.Global()
+	_, resolver := vm.NewPromise()
 	sym, err := runScript(t.Context(), &vm, "symbol", "Symbol()")
 	if err != nil {
 		t.Fatal(err)
@@ -1934,6 +1935,8 @@ func TestDirectValueOperandPrecedence(t *testing.T) {
 		"Set":            func() { obj.Set(ctx, "x", foreign) },
 		"Call":           func() { obj.Call(ctx, "f", foreign) },
 		"Invoke":         func() { obj.Invoke(ctx, foreign) },
+		"Resolve":        func() { resolver.Resolve(ctx, foreign) },
+		"Reject":         func() { resolver.Reject(ctx, foreign) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, _ := recoverHostPanic(call).(string)
@@ -1951,6 +1954,9 @@ func TestDirectValueOperandPrecedence(t *testing.T) {
 	checkUnusable(t, func() { ekuma.Undefined.DeleteWithValueKey(ctx, foreign) })
 	checkUnusable(t, func() { ekuma.Undefined.CallWithValueKey(ctx, foreign) })
 	checkUnusable(t, func() { obj.InvokeWithThis(ctx, foreign) })
+	checkUnusable(t, func() { resolver.Resolve(ctx, foreign) })
+	checkUnusable(t, func() { resolver.Reject(ctx, foreign) })
+	vm.Global()
 }
 
 func TestCanceledBeforeStart(t *testing.T) {
