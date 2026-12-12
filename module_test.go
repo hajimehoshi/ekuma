@@ -3141,6 +3141,12 @@ func TestReentrantImporterWaitsForDependency(t *testing.T) {
 			source:     `import "tla"; import "callback"; import defer * as ns from "d"; export const x = 42`,
 		},
 		{
+			name:       "deferred path through unentered child",
+			callback:   "reenter()",
+			dependency: "a",
+			source:     `import "tla"; import "callback"; import "sub"; export const x = 42`,
+		},
+		{
 			name:       "later dependency of cycle",
 			callback:   `import {x} from "a"; export {x}; reenter()`,
 			dependency: "callback",
@@ -3171,6 +3177,7 @@ func TestReentrantImporterWaitsForDependency(t *testing.T) {
 			var vm ekuma.VM
 			l := newMemoryModules(&vm, map[string]string{
 				"a":        tc.source,
+				"sub":      `import defer * as ns from "d"`,
 				"d":        `import "b"`,
 				"a2":       `import {x} from "a"; export {x}`,
 				"tla":      "await 0",
@@ -3238,12 +3245,22 @@ func TestReentrantCycleSynchronousThrow(t *testing.T) {
 }
 
 func TestReentrantThrowAcrossDeferredImport(t *testing.T) {
+	t.Run("direct", func(t *testing.T) {
+		testReentrantThrowAcrossDeferredImport(t, `import "c"; import defer * as ns from "d"`)
+	})
+	t.Run("unentered child", func(t *testing.T) {
+		testReentrantThrowAcrossDeferredImport(t, `import "c"; import "sub"`)
+	})
+}
+
+func testReentrantThrowAcrossDeferredImport(t *testing.T, source string) {
 	var vm ekuma.VM
 	l := newMemoryModules(&vm, map[string]string{
-		"a": `import "c"; import defer * as ns from "d"`,
-		"c": `reenter()`,
-		"d": `import "b"`,
-		"b": `import "a"; throw "b_boom"`,
+		"a":   source,
+		"sub": `import defer * as ns from "d"`,
+		"c":   `reenter()`,
+		"d":   `import "b"`,
+		"b":   `import "a"; throw "b_boom"`,
 	})
 	var during ekuma.Value
 	l.installReentry(t, vm.InitialRealm(), "b", &during)
