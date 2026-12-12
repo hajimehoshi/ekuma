@@ -3243,3 +3243,42 @@ func TestReentrantCycleRootError(t *testing.T) {
 		}
 	}
 }
+
+func TestReentrantCyclePromiseRealm(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	r := vm.NewRealm()
+	l := newMemoryModules(&vm, map[string]string{
+		"main": `import "c1"`,
+		"c1":   `reenter()`,
+	})
+	var err error
+	l.modules["a"], err = r.ParseModule(ctx, "a", `import "c2"; import "b"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.modules["c2"], err = r.ParseModule(ctx, "c2", `reenter()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.modules["b"], err = vm.NewRealm().ParseModule(ctx, "b", `import "a"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a, b ekuma.Value
+	l.installReentry(t, vm.InitialRealm(), "a", &a)
+	l.installReentry(t, r, "b", &b)
+	if state, reason := l.evaluate(t, "main").PromiseState(); state != ekuma.PromiseFulfilled {
+		t.Fatalf("main = %v, %v, want fulfilled", state, reason)
+	}
+	ctor, err := r.Global().Get(ctx, "Promise")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.Equal(b) {
+		t.Error("a and b returned different cycle promises")
+	}
+	if ok, err := a.InstanceOf(ctx, ctor); err != nil || !ok {
+		t.Errorf("cycle promise instanceof a's Promise = %v, %v, want true, nil", ok, err)
+	}
+}

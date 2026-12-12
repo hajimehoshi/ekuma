@@ -744,7 +744,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 		m = m.cycleRoot
 	}
 	if m.topLevelCapability != nil || m.status == moduleEvaluating {
-		return cx.moduleEvaluationPromise(m)
+		return m.evaluationPromise()
 	}
 	var stack []*Module
 	outermost := cx.moduleEvaluations.dfsIndex == 0
@@ -768,7 +768,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 	if m.cycleRoot != nil {
 		owner = m.cycleRoot
 	}
-	promise := cx.moduleEvaluationPromise(owner)
+	promise := owner.evaluationPromise()
 	if !ok {
 		for _, s := range stack {
 			s.status = moduleEvaluated
@@ -793,9 +793,9 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 	return promise
 }
 
-func (cx *ExecutionContext) moduleEvaluationPromise(m *Module) storage.Value {
+func (m *Module) evaluationPromise() storage.Value {
 	if m.topLevelCapability == nil {
-		m.topLevelCapability = cx.newIntrinsicCapability()
+		m.topLevelCapability = m.ref.realm.context.newIntrinsicCapability()
 	}
 	return storage.RawObjectValue(m.topLevelCapability.promise)
 }
