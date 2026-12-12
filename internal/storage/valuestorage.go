@@ -394,11 +394,10 @@ func (o *Object) ints() *[]int32 {
 	return (*[]int32)(unsafe.Pointer(&o.elems))
 }
 
-// checkedArrayLength reports whether base+add is a valid dense array length (<= MaxArrayIndex+1
-// and representable in int), returning the resulting uint32 length.
+// checkedArrayLength reports whether base+add is a valid dense array length and returns that length.
 func checkedArrayLength(base int64, add int) (uint32, bool) {
 	total := base + int64(add)
-	if total < 0 || total > MaxArrayIndex+1 || int64(int(total)) != total {
+	if total < 0 || total > int64(denseSliceLimit()) {
 		return 0, false
 	}
 	return uint32(total), true
@@ -441,7 +440,7 @@ func (o *Object) widenIntsToNums() {
 		panic("storage: widenIntsToNums on non-PackedInts array")
 	}
 	ints := *o.ints()
-	nums := make([]float64, len(ints), max(cap(ints), len(ints)))
+	nums := make([]float64, len(ints), min(cap(ints), denseSliceLimit()))
 	for i, v := range ints {
 		nums[i] = float64(v)
 	}
@@ -505,21 +504,19 @@ func appendValuesPolled(p *Poller, dst, src []Value) []Value {
 	return dst
 }
 
-// elemsFit reports whether the elements of o can number n without boxed storage for more values
-// than MaxValueSliceLen allows, when the values that o gains are all numbers if numeric is true.
+// elemsFit reports whether the current representation can hold n elements after the operation.
 func (o *Object) elemsFit(n int64, numeric bool) bool {
-	return n <= maxDenseValueSliceLen || numeric && o.isPacked()
+	return n <= maxDenseValueSliceLen || numeric && o.isPacked() && n <= int64(denseSliceLimit())
 }
 
-// ElemsOverflow reports whether giving the elements of o n elements in all needs boxed storage for
-// more values than [MaxValueSliceLen] allows, when the values that o gains are all numbers if
-// numeric is true.
+// ElemsOverflow reports whether n elements would exceed the storage limit.
+// If numeric is true, all new elements must be numbers.
 func (o *Object) ElemsOverflow(n int64, numeric bool) bool {
 	return !o.elemsFit(n, numeric)
 }
 
 // ElemOverflows reports whether storing v as the element i of o, as an own property with the
-// attributes flags, needs boxed storage for more values than [MaxValueSliceLen] allows.
+// attributes flags, would exceed the storage limit.
 func (o *Object) ElemOverflows(i uint32, v Value, flags uint8) bool {
 	// Boxed elements past the limit become sparse.
 	return o.isPacked() && o.packedElemOverflows(i, v, flags)
@@ -528,7 +525,7 @@ func (o *Object) ElemOverflows(i uint32, v Value, flags uint8) bool {
 func (o *Object) packedElemOverflows(i uint32, v Value, flags uint8) bool {
 	n := int64(len(o.elems))
 	if flags == FlagsData && v.o == NumberObject && int64(i) <= n {
-		return false
+		return int64(i) >= int64(denseSliceLimit())
 	}
 	if int64(i) == n {
 		n++
@@ -566,6 +563,9 @@ func (o *Object) moveElems(n int) {
 func (o *Object) AppendElem(v Value) bool {
 	if o.isPacked() {
 		if v.o == NumberObject {
+			if len(o.elems) >= denseSliceLimit() {
+				return false
+			}
 			o.touchProtoElems()
 			o.appendNum(v.n)
 			return true
@@ -631,7 +631,7 @@ func (o *Object) appendNum(v float64) {
 	if o.pinned&SharedElems != 0 {
 		old := *o.nums()
 		n := len(old)
-		grown := make([]float64, n+1, max(2*n, 2*packElemsThreshold))
+		grown := make([]float64, n+1, min(denseSliceLimit(), max(2*n, 2*packElemsThreshold)))
 		copy(grown, old)
 		grown[n] = v
 		*(*[]float64)(unsafe.Pointer(&o.ownTail().elems)) = grown
@@ -777,7 +777,7 @@ func appendIntsToNumsPolled(p *Poller, dst []float64, src []int32) []float64 {
 			p.Poll()
 		}
 		room := cap(dst)
-		grown := make([]float64, newLen, max(newLen, min(2*room, MaxPresizedElems), room+room/4))
+		grown := make([]float64, newLen, packedCapacity(room, newLen))
 		CopyPolled(p, grown, dst)
 		dst = grown
 	} else {
@@ -800,7 +800,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 				n, newLen := len(ints), len(ints)+len(vals)
 				if newLen > cap(ints) {
 					room := cap(ints)
-					grown := make([]int32, newLen, max(newLen, min(2*room, MaxPresizedElems), room+room/4))
+					grown := make([]int32, newLen, packedCapacity(room, newLen))
 					CopyPolled(p, grown, ints)
 					ints = grown
 				}
@@ -816,7 +816,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 		if o.pinned&SharedElems != 0 {
 			old := *o.nums()
 			n, newLen := len(old), len(old)+len(vals)
-			grown := make([]float64, newLen, max(newLen, 2*n, 2*packElemsThreshold))
+			grown := make([]float64, newLen, min(denseSliceLimit(), max(newLen, 2*n, 2*packElemsThreshold)))
 			CopyPolled(p, grown, old)
 			writeNums(p, grown[n:], vals)
 			o.setSharedNums(grown)
@@ -827,7 +827,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 		n, newLen := len(nums), len(nums)+len(vals)
 		if newLen > cap(nums) {
 			room := cap(nums)
-			grown := make([]float64, newLen, max(newLen, min(2*room, MaxPresizedElems), room+room/4))
+			grown := make([]float64, newLen, packedCapacity(room, newLen))
 			CopyPolled(p, grown, nums)
 			nums = grown
 		}
@@ -944,7 +944,7 @@ func (p *Poller) reallocElems(o *Object) {
 		ip := o.ints()
 		old := *ip
 		n := len(old)
-		ints := make([]int32, n, max(2*n, MinElems))
+		ints := make([]int32, n, min(denseSliceLimit(), max(2*n, MinElems)))
 		CopyPolled(p, ints, old)
 		*ip = ints
 		o.clearShiftedElems()
@@ -953,7 +953,7 @@ func (p *Poller) reallocElems(o *Object) {
 	if o.isPackedNums() {
 		old := *o.nums()
 		n := len(old)
-		nums := make([]float64, n, max(2*n, MinElems))
+		nums := make([]float64, n, min(denseSliceLimit(), max(2*n, MinElems)))
 		CopyPolled(p, nums, old)
 		*(*[]float64)(unsafe.Pointer(&o.ownTail().elems)) = nums
 		o.pinned &^= SharedElems
@@ -967,6 +967,7 @@ func (p *Poller) reallocElems(o *Object) {
 
 // MoveElemsTo moves the elements of o to new storage with room for room elements in all.
 func (o *Object) MoveElemsTo(room int) {
+	room = min(room, denseSliceLimit())
 	if o.isPackedInts() {
 		ip := o.ints()
 		old := *ip
@@ -1002,6 +1003,7 @@ func (o *Object) MoveElemsTo(room int) {
 
 // PackElemsTo is MoveElemsTo that also stores numeric elements of an array unboxed.
 func (o *Object) PackElemsTo(room int) {
+	room = min(room, denseSliceLimit())
 	// Numeric elements would pack when they outgrow boxed storage of packElemsThreshold
 	// elements, which the room prevents.
 	if o.isPacked() || room <= packElemsThreshold || !o.packElemsTo(room) {

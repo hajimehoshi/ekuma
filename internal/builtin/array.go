@@ -1433,7 +1433,11 @@ func arrayFill(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	if e := arg(args, 2); !e.IsUndefined() {
 		end = relIndex(cx.ToIntegerOrInfinity(e), n)
 	}
-	if cx.Quiet().FillElements(o, n, start, end, arg(args, 0)) {
+	filled, overflow := cx.Quiet().FillElements(o, n, start, end, arg(args, 0))
+	if overflow {
+		cx.ThrowRangeError("invalid array length")
+	}
+	if filled {
 		return storage.ObjectValue(o)
 	}
 	for i := start; i < end; i++ {
@@ -1941,6 +1945,9 @@ func sortValues(cx *engine.ExecutionContext, vals []storage.Value, cmp storage.V
 				mergeSortLong(cx, vals, storage.Value.StringByteLength, compareStringValues)
 			}
 			return
+		}
+		if int64(len(vals)) > listLimit[keyedValue]() {
+			cx.ThrowRangeError("invalid array length")
 		}
 		keyed := make([]keyedValue, len(vals))
 		for i := 0; i < len(vals); i += storage.PollInterval {

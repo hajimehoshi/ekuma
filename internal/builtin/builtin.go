@@ -6,6 +6,7 @@ package builtin
 
 import (
 	"math"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
@@ -378,6 +379,18 @@ func enumerableOwn(cx *engine.ExecutionContext, o *storage.Object, entries bool)
 		out = cx.AppendListValue(out, v)
 	}
 	return out
+}
+
+// listLimit bounds lists whose entries can be larger than a Value.
+func listLimit[T any]() int64 {
+	limit := storage.MaxValueSliceLen()
+	if storage.SmallAddressSpace {
+		var item T
+		// Round up to an eight-byte boundary even on targets with four-byte alignment.
+		size := (int64(unsafe.Sizeof(item)) + 7) &^ 7
+		limit = min(limit, math.MaxInt32/size)
+	}
+	return limit
 }
 
 func objectDefineProperties(cx *engine.ExecutionContext, o *storage.Object, props storage.Value) {

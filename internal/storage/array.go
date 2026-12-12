@@ -6,6 +6,7 @@ package storage
 import (
 	"encoding/binary"
 	"math"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -115,14 +116,14 @@ type ArrayBuilder struct {
 
 // growPackedCap returns the capacity for newly promoted packed numeric storage of n elements.
 func growPackedCap(n int) int {
-	return max(n+1, min(2*n, MaxPresizedElems), n+n/4)
+	return packedCapacity(n, n+1)
 }
 
 // NewArrayBuilder returns a builder of an array with room for n elements.
 func (r *RealmPart) NewArrayBuilder(n int) ArrayBuilder {
 	b := ArrayBuilder{
 		realm: r,
-		room:  n,
+		room:  min(n, denseSliceLimit()),
 	}
 	// The elements of a long array of numbers end up packed, so they are collected unboxed.
 	if n >= packedIntThreshold {
@@ -131,7 +132,19 @@ func (r *RealmPart) NewArrayBuilder(n int) ArrayBuilder {
 	return b
 }
 
-var maxDenseValueSliceLen = MaxDenseValueSliceLen
+// SmallAddressSpace reports whether allocations must fit in a 32-bit address space.
+const SmallAddressSpace = strconv.IntSize == 32 || runtime.GOARCH == "wasm"
+
+// Use the same physical limit for both packed formats so any int32 array can
+// widen to float64. Allow room for two float64 buffers during growth.
+func denseSliceLimit() int {
+	if SmallAddressSpace {
+		return math.MaxInt32 / 16
+	}
+	return min(math.MaxInt, MaxArrayIndex+1)
+}
+
+var maxDenseValueSliceLen = int64(denseSliceLimit())
 
 // MaxValueSliceLen returns the active maximum length for dense []Value slices.
 func MaxValueSliceLen() int64 {
@@ -183,8 +196,7 @@ func appendValueSlow(s []Value, v Value) ([]Value, bool) {
 	return grown, true
 }
 
-// Append adds v after the elements of b. It reports false when growing boxed storage would exceed
-// MaxValueSliceLen.
+// Append adds v after the elements of b. It reports false if the elements would exceed the storage limit.
 func (b *ArrayBuilder) Append(v Value) bool {
 	// vals has room only while it holds the elements.
 	if vals := b.vals; len(vals) < cap(vals) {
@@ -219,6 +231,9 @@ func (b *ArrayBuilder) append(v Value) bool {
 //
 //go:noinline
 func (b *ArrayBuilder) appendSlow(v Value) bool {
+	if max(len(b.ints), len(b.nums), len(b.vals)) >= denseSliceLimit() {
+		return false
+	}
 	p := &b.realm.Poller
 	if b.kind == itemsInts {
 		if v.o == NumberObject {
@@ -236,7 +251,7 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 				b.ints = append(b.ints, iv)
 				return true
 			}
-			nums := make([]float64, len(b.ints), max(cap(b.ints), b.room))
+			nums := make([]float64, len(b.ints), b.growCap(cap(b.ints), len(b.ints)+1))
 			widenIntsPolled(p, nums, b.ints)
 			b.nums = append(nums, v.n)
 			b.ints = nil
@@ -357,7 +372,11 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 }
 
 func (b *ArrayBuilder) growCap(curCap, need int) int {
-	return max(need, b.room, min(2*curCap, MaxPresizedElems), curCap+curCap/4)
+	return max(b.room, packedCapacity(curCap, need))
+}
+
+func packedCapacity(room, need int) int {
+	return min(denseSliceLimit(), max(need, min(2*room, MaxPresizedElems), room+room/4))
 }
 
 func (b *ArrayBuilder) growValueCap(curCap, need int, limit int64) int {
@@ -378,6 +397,9 @@ func (b *ArrayBuilder) growValueCap(curCap, need int, limit int64) int {
 // property at every index below its length. It reports false and leaves b unchanged otherwise.
 func (b *ArrayBuilder) AppendElementsOf(src *Object) bool {
 	if src == nil || !src.elemsComplete() {
+		return false
+	}
+	if src.ElemCount() > denseSliceLimit()-max(len(b.ints), len(b.nums), len(b.vals)) {
 		return false
 	}
 	p := &b.realm.Poller
@@ -1511,23 +1533,23 @@ func (o *Object) removeFirstElement(resize bool) (Value, bool) {
 }
 
 // FillElements is quiet.Context.FillElements.
-func (r *RealmPart) FillElements(o *Object, n, start, end int64, v Value) bool {
+func (r *RealmPart) FillElements(o *Object, n, start, end int64, v Value) (filled, overflow bool) {
 	if !o.elemsChangeable() || int64(o.length) != n {
-		return false
+		return false, false
 	}
 	// Storing past the stored elements must not skip an index.
 	if start < 0 || start > int64(o.ElemCount()) || end > n || !o.HolesAreAbsent() {
-		return false
+		return false, false
 	}
 	if start >= end {
-		return true
+		return true, false
 	}
-	if int64(int(end)) != end {
-		return false
+	if end > int64(denseSliceLimit()) {
+		return false, true
 	}
 	s, e := int(start), int(end)
 	if !o.elemsFit(int64(max(e, o.ElemCount())), v.o == NumberObject) {
-		return false
+		return false, false
 	}
 	if e > o.ElemCount() {
 		o.touchProtoElems()
@@ -1536,26 +1558,26 @@ func (r *RealmPart) FillElements(o *Object, n, start, end int64, v Value) bool {
 	if v.o != NumberObject {
 		o.ownElems()
 		r.fillBoxed(o, s, e, v)
-		return true
+		return true, false
 	}
 	switch {
 	case o.isPackedInts():
 		if iv, ok := isInt32Val(v.n); ok {
 			fillPacked(p, o.ints(), s, e, iv)
-			return true
+			return true, false
 		}
 		o.widenIntsToNums()
 	case o.isPackedNums():
 		o.ownNums()
 	case r.fillPacking(o, s, e, v.n):
-		return true
+		return true, false
 	default:
 		o.ownElems()
 		r.fillBoxed(o, s, e, v)
-		return true
+		return true, false
 	}
 	fillPacked(p, o.nums(), s, e, v.n)
-	return true
+	return true, false
 }
 
 // fillPacking packs the elements of the boxed array o, as FillElements is about to store the number
@@ -1598,7 +1620,7 @@ func filledRoom(room, next, end int) int {
 		return end
 	}
 	// Grow in steps so that an interruption can stop the fill of a long array.
-	return min(end, max(next, 2*room))
+	return max(next, room+min(room, end-room))
 }
 
 // fillPacked stores v at the indices from start up to end of the packed elements *s, extending *s
@@ -2344,7 +2366,7 @@ func (r *RealmPart) CopyElementsSpliced(o *Object, n, start, skip int64, items [
 		return nil, false
 	}
 	newLen := n - skip + int64(len(items))
-	if newLen < 0 || newLen > MaxArrayIndex+1 || int64(int(newLen)) != newLen {
+	if newLen < 0 || newLen > int64(denseSliceLimit()) {
 		return nil, false
 	}
 	if newLen == 0 {
@@ -2507,7 +2529,7 @@ func (r *RealmPart) spliceInts(o *Object, start, del int, items []Value) {
 		if ElemsStorageOversized(newLen, room) {
 			room = max(2*newLen, MinElems)
 		}
-		grown := make([]int32, newLen, max(newLen, room))
+		grown := make([]int32, newLen, min(denseSliceLimit(), max(newLen, room)))
 		CopyPolled(&r.Poller, grown[:start], ints[:start])
 		CopyPolled(&r.Poller, grown[newEnd:], tail)
 		writeInts(&r.Poller, grown[start:newEnd], items)
@@ -2543,7 +2565,7 @@ func (r *RealmPart) spliceNums(o *Object, start, del int, items []Value) {
 		if ElemsStorageOversized(newLen, room) {
 			room = max(2*newLen, MinElems)
 		}
-		grown := make([]float64, newLen, max(newLen, room))
+		grown := make([]float64, newLen, min(denseSliceLimit(), max(newLen, room)))
 		CopyPolled(&r.Poller, grown[:start], nums[:start])
 		CopyPolled(&r.Poller, grown[newEnd:], tail)
 		writeNums(&r.Poller, grown[start:newEnd], items)

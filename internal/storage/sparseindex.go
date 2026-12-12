@@ -4,10 +4,8 @@
 package storage
 
 import (
-	"math"
 	"math/bits"
 	"slices"
-	"strconv"
 )
 
 // sparseIndexCache holds the array indices that the keys of one shape contain.
@@ -136,9 +134,6 @@ const sparsifyFactor = 16
 // (such as a[--n] = x) promotes a sparse single-element array into dense elems.
 const denseArrayIndices = 1024
 
-// MaxDenseValueSliceLen is the maximum length of a dense []Value slice on the target platform.
-const MaxDenseValueSliceLen int64 = (1-strconv.IntSize/64)*(math.MaxInt32/16) + (strconv.IntSize/64)*(MaxArrayIndex+1)
-
 // growElems reports whether storing the index i should extend elems.
 func growElems(elems []Value, i uint32) bool {
 	if int64(i) >= maxDenseValueSliceLen {
@@ -208,6 +203,9 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 		var extra int
 		if flags == FlagsData && uint(i) == uint(len(o.elems)) {
 			if val.o == NumberObject {
+				if len(o.elems) >= denseSliceLimit() {
+					return false
+				}
 				o.appendNum(val.n)
 				if o.kind == KindArray {
 					o.length = max(o.length, i+1)

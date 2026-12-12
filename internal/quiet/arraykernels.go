@@ -120,7 +120,7 @@ func ArrayFillKernel1(q Context, this, v storage.Value) (storage.Value, bool) {
 		return storage.Undefined, false
 	}
 	n := int64(o.Length())
-	if !q.FillElements(o, n, 0, n, v) {
+	if ok, _ := q.FillElements(o, n, 0, n, v); !ok {
 		return storage.Undefined, false
 	}
 	return this, true
@@ -139,7 +139,7 @@ func ArrayFillKernel2(q Context, this, v, start storage.Value) (storage.Value, b
 		}
 		s = numconv.ClampRelativeIndex(numconv.ToIntegerOrInfinity(start.Number()), n)
 	}
-	if !q.FillElements(o, n, s, n, v) {
+	if ok, _ := q.FillElements(o, n, s, n, v); !ok {
 		return storage.Undefined, false
 	}
 	return this, true

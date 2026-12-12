@@ -174,7 +174,7 @@ func appendPolled[T any](p *Poller, dst, src []T) []T {
 	p.Poll()
 	n := len(dst)
 	if cap(dst)-n < len(src) {
-		grown := make([]T, n, max(n+len(src), cap(dst)+cap(dst)/4))
+		grown := make([]T, n, min(denseSliceLimit(), max(n+len(src), cap(dst)+cap(dst)/4)))
 		CopyPolled(p, grown, dst)
 		dst = grown
 	}

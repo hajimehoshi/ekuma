@@ -4460,6 +4460,26 @@ func TestDensifyInterrupt(t *testing.T) {
 	})
 }
 
+func TestPackedArrayLimits(t *testing.T) {
+	if !storage.SmallAddressSpace {
+		t.Skip("requires a 32-bit address space")
+	}
+	var vm ekuma.VM
+	if _, err := runScript(t.Context(), &vm, "packed-fill", `
+		const a = Array(256).fill(1);
+		a.length = 1 << 28;
+		try {
+			a.fill(0.5);
+			throw new Error("expected RangeError");
+		} catch (e) {
+			if (!(e instanceof RangeError)) throw e;
+		}
+		if (a[0] !== 1 || 256 in a) throw new Error("partial fill");
+	`); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestMaxValueSliceLenGuards(t *testing.T) {
 	ctx := t.Context()
 

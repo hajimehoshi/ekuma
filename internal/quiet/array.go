@@ -102,8 +102,9 @@ func (q Context) ShiftSparseElements(o *storage.Object) (storage.Value, bool) {
 }
 
 // FillElements stores v as the elements of the array o from start up to end, as
-// Array.prototype.fill does when the length of o is n. It reports false when it did nothing.
-func (q Context) FillElements(o *storage.Object, n, start, end int64, v storage.Value) bool {
+// Array.prototype.fill does when the length of o is n. It reports whether it filled the range
+// and whether the range exceeds the dense storage limit.
+func (q Context) FillElements(o *storage.Object, n, start, end int64, v storage.Value) (filled, overflow bool) {
 	return q.Realm.FillElements(o, n, start, end, v)
 }
 
