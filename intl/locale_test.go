@@ -206,8 +206,8 @@ func TestPluralRulesSelectRangeLargeExponent(t *testing.T) {
 		}
 		cases.join("|")
 	`)
-	wantFr := "other|other|other|many|many|other|many|many|other|other|other|other|many|many|other|many|one|one"
-	wantEs := "other|other|other|many|many|other|many|many|other|other|other|other|many|many|other|many|one|other"
+	wantFr := "many|many|many|many|many|many|many|many|other|other|many|many|many|many|many|many|one|one"
+	wantEs := "many|many|many|many|many|many|many|many|other|other|many|many|many|many|many|many|one|other"
 	if want := wantFr + "|" + wantEs; got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
@@ -229,8 +229,8 @@ func TestPluralRulesSelectRangeLargeExponent(t *testing.T) {
 		src  string
 		want string
 	}{
-		{name: "scientific", src: `{ let r; for (let i = 0; i < 500; i++) r = __sciFR.selectRange(1e300, 1e301); r }`, want: "other"},
-		{name: "engineering", src: `{ let r; for (let i = 0; i < 500; i++) r = __engFR.selectRange(1e300, 1e303); r }`, want: "other"},
+		{name: "scientific", src: `{ let r; for (let i = 0; i < 500; i++) r = __sciFR.selectRange(1e300, 1e301); r }`, want: "many"},
+		{name: "engineering", src: `{ let r; for (let i = 0; i < 500; i++) r = __engFR.selectRange(1e300, 1e303); r }`, want: "many"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			script, err := r.ParseScript(t.Context(), tc.name+".js", tc.src)

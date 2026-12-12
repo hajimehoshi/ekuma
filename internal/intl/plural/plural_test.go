@@ -124,7 +124,7 @@ func TestSelectRange(t *testing.T) {
 			locale: "en",
 			start:  "few",
 			end:    "many",
-			want:   "other",
+			want:   "many",
 		},
 	} {
 		if got := plural.SelectRange(tc.locale, tc.start, tc.end); got != tc.want {

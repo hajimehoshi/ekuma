@@ -156,5 +156,9 @@ func pluralRulesSelectRange(cx *engine.ExecutionContext, this storage.Value, arg
 	if xid == yid && !x.IsInf() && !y.IsInf() {
 		return cx.NewString(wtf8.String(xc))
 	}
+	// CLDR range overrides apply only to cardinal rules.
+	if pr.ordinal {
+		return cx.NewString(wtf8.String(yc))
+	}
 	return cx.NewString(wtf8.String(plural.SelectRange(pr.dataLocale, xc, yc)))
 }

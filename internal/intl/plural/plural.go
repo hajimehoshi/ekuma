@@ -369,19 +369,14 @@ func rangeTable(l locale.CLDR) *[6][6]string {
 	return tbl
 }
 
-// SelectRange returns the plural category of a range from a number of the category start
-// to one of the category end in the CLDR locale l.
+// SelectRange returns the cardinal category of a range with categories start and end in l.
 func SelectRange(l locale.CLDR, start, end string) string {
-	tbl := rangeTable(l)
-	if tbl == nil {
-		return "other"
-	}
 	ai, bi := categoryIndex(start), categoryIndex(end)
 	if ai < 0 || bi < 0 {
 		return "other"
 	}
-	if v := tbl[ai][bi]; v != "" {
-		return v
+	if tbl := rangeTable(l); tbl != nil && tbl[ai][bi] != "" {
+		return tbl[ai][bi]
 	}
-	return "other"
+	return end
 }
