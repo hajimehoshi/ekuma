@@ -198,11 +198,15 @@ func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module,
 
 // NewSyntheticModule returns a module of r with the given exports, including a default
 // export if exports contains "default". The bindings are fixed at construction.
-// It panics if an export name is invalid UTF-8 or an exported value belongs to another VM.
+// It panics if an export name is invalid UTF-8 or exceeds the maximum string length,
+// or if an exported value belongs to another VM.
 func (r *Realm) NewSyntheticModule(name string, exports map[string]Value) *Module {
 	cx := r.context()
 	bindings := make([]engine.SyntheticExport, 0, len(exports))
 	for exportName, value := range exports {
+		if len(exportName) > storage.MaxStringLength {
+			panic("ekuma: NewSyntheticModule: export name too long")
+		}
 		if !utf8.ValidString(exportName) {
 			panic("ekuma: NewSyntheticModule: invalid UTF-8 export name")
 		}

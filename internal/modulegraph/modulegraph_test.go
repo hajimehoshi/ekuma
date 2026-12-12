@@ -129,7 +129,7 @@ func TestExportsOfManyNames(t *testing.T) {
 			}
 
 			got := map[string]string{}
-			for _, e := range g["root"].Exports() {
+			for _, e := range g["root"].Exports(func() {}) {
 				got[e.Name] = fmt.Sprintf("%s.%d", e.Resolution.Module, e.Resolution.Binding)
 			}
 			if !maps.Equal(got, want) {
@@ -149,7 +149,7 @@ func BenchmarkExportsNoStarExports(b *testing.B) {
 	root := g["m"]
 	b.ReportAllocs()
 	for b.Loop() {
-		if got := root.Exports(); len(got) != len(names) {
+		if got := root.Exports(func() {}); len(got) != len(names) {
 			b.Fatalf("len(Exports) = %d, want %d", len(got), len(names))
 		}
 	}

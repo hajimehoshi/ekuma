@@ -75,13 +75,7 @@ type HostLoadImportedModuleFunc func(cx *ExecutionContext, referrer *Module, fil
 
 // HostGetImportMetaPropertiesFunc implements HostGetImportMetaProperties: it returns the
 // properties of the object import.meta of the module m, which is created then.
-type HostGetImportMetaPropertiesFunc func(cx *ExecutionContext, m *Module) []ImportMetaProperty
-
-// ImportMetaProperty is a property that HostGetImportMetaProperties gives import.meta.
-type ImportMetaProperty struct {
-	Key   storage.PropKey
-	Value storage.Value
-}
+type HostGetImportMetaPropertiesFunc func(cx *ExecutionContext, m *Module) (keys []storage.PropKey, values []storage.Value)
 
 // moduleHost holds the host functions of the agent for modules.
 type moduleHost struct {
@@ -1450,11 +1444,11 @@ func (cx *ExecutionContext) importMeta() storage.Value {
 		// Reentrant reads during the host callback see the same object.
 		m.meta = cx.NewObject(nil)
 		if f := cx.modules.meta; f != nil {
-			props := f(cx, m)
+			keys, values := f(cx, m)
 			cx.ResumeInterruption()
-			for i, p := range props {
+			for i, key := range keys {
 				cx.PollAt(int64(i))
-				cx.CreateDataProperty(m.meta, p.Key, p.Value)
+				cx.CreateDataProperty(m.meta, key, values[i])
 			}
 		}
 	}

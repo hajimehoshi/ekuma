@@ -137,7 +137,7 @@ func diagnosticFunctionName(fn *storage.Function) wtf8.String {
 
 // NewFunction returns a function implemented by f. name is UTF-8.
 func (cx *ExecutionContext) NewFunction(name string, f NativeFunc) storage.Value {
-	return storage.RawObjectValue(cx.newGoFunction(wtf8.FromValidUTF8(name), f))
+	return storage.RawObjectValue(cx.newGoFunction(HostStringText(name), f))
 }
 
 // newGoFunction returns a function with the code f, which need not be registered.

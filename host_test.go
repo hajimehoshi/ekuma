@@ -1749,3 +1749,93 @@ func TestWaitAsyncNotificationOnClockCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestHostNameLengthLimit(t *testing.T) {
+	if testing.Short() || raceEnabled || runtime.GOARCH == "wasm" {
+		t.Skip("allocates a string beyond the maximum length")
+	}
+	name := strings.Repeat("x", ekuma.MaxStringLength+1)
+	var vm ekuma.VM
+	if recoverHostPanic(func() {
+		vm.FuncOf(name, func(context.Context, ekuma.Value, []ekuma.Value) (any, error) { return nil, nil })
+	}) == nil {
+		t.Error("FuncOf accepted an oversized name")
+	}
+	if recoverHostPanic(func() {
+		vm.NewSyntheticModule("m", map[string]ekuma.Value{name: ekuma.Null})
+	}) == nil {
+		t.Error("NewSyntheticModule accepted an oversized export")
+	}
+	vm.SetImportMeta(func(context.Context, *ekuma.Module) map[string]any {
+		return map[string]any{name: nil}
+	})
+	m, err := vm.ParseModule(t.Context(), "meta", "import.meta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recoverHostPanic(func() { m.Evaluate(t.Context()) }) == nil {
+		t.Error("import.meta accepted an oversized key")
+	}
+}
+
+func TestImportMetaElementLimit(t *testing.T) {
+	if testing.Short() || raceEnabled || runtime.GOARCH == "wasm" {
+		t.Skip("allocates a slice near the element limit")
+	}
+	var vm ekuma.VM
+	vm.SetImportMeta(func(context.Context, *ekuma.Module) map[string]any {
+		// The slice fits on its own, but the map and its entries also count.
+		return map[string]any{"a": 1, "b": make([]any, (1<<24)-1)}
+	})
+	m, err := vm.ParseModule(t.Context(), "meta", "import.meta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recoverHostPanic(func() { m.Evaluate(t.Context()) }) == nil {
+		t.Error("import.meta exceeded the total element limit")
+	}
+}
+
+func TestHostPropertyPolling(t *testing.T) {
+	const n = 1 << 16
+	t.Run("ImportMetaSort", func(t *testing.T) {
+		var vm ekuma.VM
+		props := make(map[string]any, n)
+		for i := range n {
+			// Sorting must be interruptible before converting any property.
+			props[strconv.Itoa(i)] = struct{}{}
+		}
+		vm.SetImportMeta(func(context.Context, *ekuma.Module) map[string]any { return props })
+		m, err := vm.ParseModule(t.Context(), "meta", "import.meta")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Link(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		ekuma.MeasureVMPoll(&vm, 2, func() {
+			_, err = m.Evaluate(t.Context())
+		})
+		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("Evaluate = %v, want interruption during key sorting", err)
+		}
+	})
+	t.Run("Namespace", func(t *testing.T) {
+		var vm ekuma.VM
+		exports := make(map[string]ekuma.Value, n)
+		for i := range n {
+			exports[strconv.Itoa(i)] = ekuma.Null
+		}
+		m := vm.NewSyntheticModule("exports", exports)
+		if err := m.Link(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		ekuma.MeasureVMPoll(&vm, 3, func() {
+			_, err = m.Namespace(t.Context())
+		})
+		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("Namespace = %v, want interruption while building the namespace", err)
+		}
+	})
+}

@@ -1219,10 +1219,9 @@ func TestBigIntConstructorBoundary(t *testing.T) {
 // or capped chunks.
 var boundedBulkStdlibAllowlist = map[string]string{
 	// ekuma
-	"ekuma.VM.SetImportMeta":          "host callback metadata keys",
 	"ekuma.Realm.NewSyntheticModule":  "host-supplied synthetic module export names",
 	"ekuma.VM.objectOfUnpolled":       "sorts Go map keys bounded by maxValueElements",
-	"ekuma.VM.objectOfPolled":         "sorts Go map keys bounded by maxValueElements",
+	"ekuma.VM.mapProperties":          "sorts Go map keys bounded by maxValueElements",
 	"ekuma.VM.enterContainerUnpolled": "bounded by maxValueDepth container nesting stack",
 	"ekuma.VM.enterContainer":         "bounded by maxValueDepth container nesting stack",
 

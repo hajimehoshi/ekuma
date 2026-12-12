@@ -46,9 +46,14 @@ func (cx *ExecutionContext) deferredModuleNamespace(m *Module) *storage.Object {
 
 // newModuleNamespace collects the exports for the requested phase and implements ModuleNamespaceCreate.
 func (cx *ExecutionContext) newModuleNamespace(m *Module, deferred bool) *storage.Object {
-	exports := m.node.Exports()
+	var pacer Pacer
+	step := func() {
+		pacer.Step(cx)
+	}
+	exports := m.node.Exports(step)
 	if deferred {
 		exports = slices.DeleteFunc(exports, func(e modulegraph.Export[*Module]) bool {
+			step()
 			return e.Name == "then"
 		})
 	}
@@ -60,6 +65,7 @@ func (cx *ExecutionContext) newModuleNamespace(m *Module, deferred bool) *storag
 		deferred: deferred,
 	}
 	for i, e := range exports {
+		step()
 		k := cx.ToPropertyKey(storage.ObjectValue(cx.Intern(wtf8.String(e.Name))))
 		ns.keys[i] = k
 		ns.targets[i] = e.Resolution

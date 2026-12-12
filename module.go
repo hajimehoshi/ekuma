@@ -6,7 +6,6 @@ package ekuma
 import (
 	"context"
 	"errors"
-	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -163,27 +162,14 @@ func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]an
 		vm.e.SetHostGetImportMetaProperties(nil)
 		return
 	}
-	vm.e.SetHostGetImportMetaProperties(func(cx *engine.ExecutionContext, m *engine.Module) []engine.ImportMetaProperty {
+	vm.e.SetHostGetImportMetaProperties(func(cx *engine.ExecutionContext, m *engine.Module) ([]storage.PropKey, []storage.Value) {
 		pm := m.HostDefined().(*Module)
 		ctx := vm.ctx
 		props := f(ctx, pm)
 		cx.ResumeInterruption()
 		vm.interruptIfDone(ctx)
-		keys := make([]string, 0, len(props))
-		for k := range props {
-			cx.PollAt(int64(len(keys)))
-			keys = append(keys, k)
-		}
-		slices.Sort(keys)
-		list := make([]engine.ImportMetaProperty, 0, len(keys))
-		for i, k := range keys {
-			cx.PollAt(int64(i))
-			list = append(list, engine.ImportMetaProperty{
-				Key:   cx.ToPropertyKey(cx.StringFromGo(k)),
-				Value: vm.valueOf(pm.realm.cx, props[k]),
-			})
-		}
-		return list
+		var state valueOfState
+		return vm.mapProperties(pm.realm.cx, props, false, &state)
 	})
 }
 

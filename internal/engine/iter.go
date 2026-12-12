@@ -898,16 +898,17 @@ func (cx *ExecutionContext) templateObject(t *storage.TemplateSite) *storage.Obj
 // HostStringValue returns the Go string s, which is taken to be UTF-8, as a value.
 // It panics when the encoded string exceeds [storage.MaxStringLength] bytes.
 func (cx *ExecutionContext) HostStringValue(s string) storage.Value {
-	return cx.NewString(hostWTF8Panic(s))
+	return cx.NewString(HostStringText(s))
 }
 
 // HostPropKeyValue returns the property key for the Go string s, which is taken to be UTF-8.
 // It panics when the encoded string exceeds [storage.MaxStringLength] bytes.
 func (cx *ExecutionContext) HostPropKeyValue(s string) storage.PropKey {
-	return cx.KeyOfString(hostWTF8Panic(s))
+	return cx.KeyOfString(HostStringText(s))
 }
 
-func hostWTF8Panic(s string) wtf8.String {
+// HostStringText converts UTF-8 to WTF-8 and panics if the maximum string length is exceeded.
+func HostStringText(s string) wtf8.String {
 	if len(s) > storage.MaxStringLength {
 		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(s), storage.MaxStringLength))
 	}

@@ -20,7 +20,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
 	"github.com/hajimehoshi/ekuma/internal/storage"
-	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
@@ -153,7 +152,8 @@ func (vm *VM) initIfNeeded() {
 // or a string exceeding the maximum string length.
 // It panics for a string, symbol, object or function of another VM,
 // including values nested in arrays and maps, for a map or slice that contains itself,
-// and for containers nested beyond the nesting depth limit.
+// for containers nested beyond the nesting depth limit, or for more than 2^24
+// containers and elements in total, counting each map entry as one element.
 //
 // The objects that ValueOf creates belong to the initial realm.
 func (vm *VM) ValueOf(x any) Value {
@@ -422,45 +422,50 @@ func (vm *VM) objectOfPolled(cx *engine.ExecutionContext, x any, throwRangeError
 		}
 		return cx.NewArrayOf(elems)
 	case map[string]any:
-		state.step(cx, 1, throwRangeError)
-		if int64(len(x)) > maxValueElements-state.steps {
-			if throwRangeError {
-				cx.ThrowRangeError("maximum value size exceeded")
-			}
-			panic("ekuma: ValueOf: maximum value size exceeded")
-		}
-		if len(x) > 0 {
-			defer vm.leaveContainer(vm.enterContainer(cx, containerID{
-				mapPtr: reflect.ValueOf(x).Pointer(),
-			}, throwRangeError))
-		}
-		keys := make([]string, 0, len(x))
-		var idx int64
-		for k := range x {
-			cx.PollAt(idx)
-			idx++
-			keys = append(keys, k)
-		}
-		if len(keys) >= storage.PollInterval {
-			var cmpCount int64
-			slices.SortFunc(keys, func(a, b string) int {
-				cx.PollAt(cmpCount)
-				cmpCount++
-				return cmp.Compare(a, b)
-			})
-		} else {
-			slices.Sort(keys)
-		}
-		propKeys := make([]storage.PropKey, len(keys))
-		propVals := make([]storage.Value, len(keys))
-		for i, k := range keys {
-			state.step(cx, 1, throwRangeError)
-			propKeys[i] = cx.HostPropKey(k, throwRangeError)
-			propVals[i] = vm.valueOfPolledRec(cx, x[k], throwRangeError, state)
-		}
+		propKeys, propVals := vm.mapProperties(cx, x, throwRangeError, state)
 		return storage.ObjectValue(cx.NewObjectFromProperties(propKeys, propVals))
 	}
 	panic("not reached")
+}
+
+func (vm *VM) mapProperties(cx *engine.ExecutionContext, x map[string]any, throwRangeError bool, state *valueOfState) ([]storage.PropKey, []storage.Value) {
+	state.step(cx, 1, throwRangeError)
+	if int64(len(x)) > maxValueElements-state.steps {
+		if throwRangeError {
+			cx.ThrowRangeError("maximum value size exceeded")
+		}
+		panic("ekuma: ValueOf: maximum value size exceeded")
+	}
+	if len(x) > 0 {
+		defer vm.leaveContainer(vm.enterContainer(cx, containerID{
+			mapPtr: reflect.ValueOf(x).Pointer(),
+		}, throwRangeError))
+	}
+	keys := make([]string, 0, len(x))
+	var idx int64
+	for k := range x {
+		cx.PollAt(idx)
+		idx++
+		keys = append(keys, k)
+	}
+	if len(keys) >= storage.PollInterval {
+		var cmpCount int64
+		slices.SortFunc(keys, func(a, b string) int {
+			cx.PollAt(cmpCount)
+			cmpCount++
+			return cmp.Compare(a, b)
+		})
+	} else {
+		slices.Sort(keys)
+	}
+	propKeys := make([]storage.PropKey, len(keys))
+	propVals := make([]storage.Value, len(keys))
+	for i, k := range keys {
+		state.step(cx, 1, throwRangeError)
+		propKeys[i] = cx.HostPropKey(k, throwRangeError)
+		propVals[i] = vm.valueOfPolledRec(cx, x[k], throwRangeError, state)
+	}
+	return propKeys, propVals
 }
 
 // enterContainer adds id to vm.valuePath and returns its index there. It panics when id is
@@ -492,8 +497,8 @@ func (vm *VM) leaveContainer(i int) {
 //
 // args is valid only until the function returns. The result is converted with [Realm.ValueOf]
 // of the realm of the function, except that a *big.Int in the result of more than 2^30 bits,
-// a string exceeding the maximum string length, or containers nested beyond the nesting depth
-// limit throw a RangeError.
+// a string exceeding the maximum string length, nesting beyond the depth limit, or more
+// than 2^24 containers and elements in total throw a RangeError.
 //
 // A non-nil error is thrown as a JavaScript exception: a [*ScriptError] throws its value,
 // and any other error throws a new Error object made from the error, with its message.
@@ -501,7 +506,8 @@ func (vm *VM) leaveContainer(i int) {
 type Func func(ctx context.Context, this Value, args []Value) (any, error)
 
 // FuncOf returns a JavaScript function of the initial realm that calls f. name is the name
-// of the function, which stack traces show. FuncOf panics when f is nil.
+// of the function, which stack traces show. FuncOf panics when f is nil or name exceeds
+// the maximum string length.
 func (vm *VM) FuncOf(name string, f Func) Value {
 	vm.initIfNeeded()
 	return vm.initialRealm.FuncOf(name, f)
@@ -512,7 +518,7 @@ func funcOf(cx *engine.ExecutionContext, name string, f Func) storage.Value {
 	if f == nil {
 		panic("ekuma: FuncOf: nil Func")
 	}
-	return storage.ObjectValue(cx.NewNativeWithState(wtf8.FromValidUTF8(name), 0, nativeHostFunction, f))
+	return storage.ObjectValue(cx.NewNativeWithState(engine.HostStringText(name), 0, nativeHostFunction, f))
 }
 
 // nativeHostFunction leads to the code that makes its function objects.
