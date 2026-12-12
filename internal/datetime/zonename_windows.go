@@ -5,21 +5,13 @@ package datetime
 
 import (
 	"slices"
-	"sync"
 	"syscall"
 )
 
 //go:generate go run genwindowszone.go
 
-func init() {
-	// The time package reads the time zone of Windows once, so time.Local keeps it while a
-	// program runs. The identifier is read once to match it.
-	windowsZoneName = sync.OnceValue(registryZoneName)
-}
-
-// registryZoneName returns the IANA time zone identifier of the time zone that the registry of
-// Windows names, or an empty string when it is not known.
-func registryZoneName() string {
+// systemZoneName returns the IANA identifier of the Windows time zone, or an empty string.
+func systemZoneName() string {
 	path, err := syscall.UTF16PtrFromString(`SYSTEM\CurrentControlSet\Control\TimeZoneInformation`)
 	if err != nil {
 		return ""

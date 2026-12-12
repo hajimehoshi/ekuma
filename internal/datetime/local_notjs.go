@@ -6,13 +6,27 @@
 package datetime
 
 import (
+	"sync/atomic"
 	"time"
 )
 
+type localZoneEntry struct {
+	loc  *time.Location
+	zone TimeZone
+}
+
+var cachedLocalZone atomic.Pointer[localZoneEntry]
+
 // Local returns the time zone of [time.Local].
 func Local() TimeZone {
-	// The time package loads the local time zone from the time zone database.
-	return locationZone{
-		loc: time.Local,
+	loc := time.Local
+	if e := cachedLocalZone.Load(); e != nil && e.loc == loc {
+		return e.zone
 	}
+	z := LocationZone(loc)
+	cachedLocalZone.Store(&localZoneEntry{
+		loc:  loc,
+		zone: z,
+	})
+	return z
 }

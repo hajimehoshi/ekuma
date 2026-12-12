@@ -697,22 +697,15 @@ func (vm *VM) SetLocale(locale string) error {
 // SetTimeZone sets loc as the local time zone for Date, the system time zone for Temporal,
 // and the default time zone for new Intl.DateTimeFormat instances.
 // A nil loc restores the local time zone of the host.
-// Date uses loc's rules when loc is [time.Local] or the platform does not recognize its
-// name. Otherwise Date uses the platform's rules for that name.
-// Temporal and Intl resolve the zone by identifier even for [time.Local]. If loc has no
-// usable identifier, they use its current UTC offset in whole minutes when that offset is
-// within ±23:59, and UTC otherwise.
+// A location with an IANA identifier supplies its own rules for all three APIs.
+// Explicit time zone lookups in JavaScript use the platform's rules.
+// For other locations, Date truncates offsets to whole minutes. Temporal and Intl use
+// the current offset in whole minutes within ±23:59, and UTC otherwise.
 func (vm *VM) SetTimeZone(loc *time.Location) {
 	vm.initIfNeeded()
 	if loc == nil {
 		vm.e.SetDefaultTimeZone(nil)
 		return
-	}
-	if loc != time.Local {
-		if _, _, z, ok := datetime.LoadZone(loc.String()); ok {
-			vm.e.SetDefaultTimeZone(z)
-			return
-		}
 	}
 	vm.e.SetDefaultTimeZone(datetime.LocationZone(loc))
 }

@@ -34,8 +34,7 @@ func LocationZone(loc *time.Location) TimeZone {
 	}
 	// A zone without an identifier of the IANA time zone database stands for the offset time
 	// zone of SystemTimeZoneIdentifier, whose offsets are whole minutes.
-	_, _, _, ok := LoadZone(ZoneName(z))
-	z.wholeMinutes = !ok
+	z.wholeMinutes = primaryZoneID(ZoneName(z)) == ""
 	return z
 }
 

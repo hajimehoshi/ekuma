@@ -363,8 +363,12 @@ func (z *zoneFormatter) specific(tz temporal.TimeZone, t int64, long bool) strin
 // DateTimeZoneName returns a localized name for tz at Unix millisecond t with the given
 // UTC offset in milliseconds, or empty if unavailable.
 func DateTimeZoneName(l locale.CLDR, tz datetime.TimeZone, t, offset int64) string {
-	z, ok := temporal.SystemTimeZone(tz)
-	if !ok || z.IsOffset() {
+	primary, _, ok := datetime.ZoneOf(tz)
+	if !ok || primary == "" {
+		return ""
+	}
+	z, ok := temporal.GetAvailableNamedTimeZone(primary)
+	if !ok {
 		return ""
 	}
 	// An application-supplied location can share a zone's name but use different rules.

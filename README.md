@@ -237,8 +237,9 @@ no unexpected failures. See the [ICU coverage inventory](internal/icutest/upstre
 
 ### Notes on behavior
 
-- `Date` truncates UTC offsets to whole minutes only for a `time.Location` given to
-  `VM.SetTimeZone` without an IANA time zone identifier, which it treats as an offset time zone.
+- `Date`, `Temporal`, and `Intl.DateTimeFormat` use the rules of `time.Local` or the location
+  passed to `VM.SetTimeZone` when it has an IANA identifier. Otherwise, `Date` truncates offsets
+  to whole minutes and `Temporal` and `Intl` use the current offset as the default time zone.
 - Ekuma's generated Unicode tables follow the Go release in `go.mod` (Unicode 17.0.0 for
   Go 1.27). The parser uses the build toolchain's Unicode tables for JavaScript identifiers
   and may reject letters added in later Unicode versions.

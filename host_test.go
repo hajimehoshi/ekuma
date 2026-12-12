@@ -165,18 +165,73 @@ func TestDateTimeZoneAfterClockRead(t *testing.T) {
 	}
 }
 
-// TestTimeZoneName checks that Date, Temporal and Intl agree on a location whose name is a
-// known time zone identifier with other rules.
 func TestTimeZoneName(t *testing.T) {
 	if _, err := time.LoadLocation("Europe/Berlin"); err != nil {
 		t.Skipf("no time zone database: %v", err)
 	}
 	var vm ekuma.VM
-	const instant = `var ms = Date.UTC(2026, 6, 1), id = Temporal.Now.timeZoneId();
-		[id, new Date(ms).getTimezoneOffset(), Temporal.Instant.fromEpochMilliseconds(ms).toZonedDateTimeISO(id).offset,
-			new Intl.DateTimeFormat("en", { timeZoneName: "longOffset" }).formatToParts(ms).find(p => p.type === "timeZoneName").value].join()`
-	vm.SetTimeZone(time.FixedZone("Europe/Berlin", 3600))
-	if got, want := run(t, &vm, instant), "Europe/Berlin,-120,+02:00,GMT+02:00"; got != want {
+	vm.SetTimeZone(time.FixedZone("Europe/Berlin", 3*3600))
+	vm.SetClock(func() time.Time {
+		return time.Unix(0, 0)
+	})
+	got := run(t, &vm, `
+		const date = new Date(0);
+		const options = {timeStyle: "short"};
+		const fmt = new Intl.DateTimeFormat("en-GB", options);
+		const id = Temporal.Now.timeZoneId();
+		[id, date.getTimezoneOffset(), Temporal.Now.zonedDateTimeISO().offset,
+			fmt.resolvedOptions().timeZone, fmt.format(date), date.toLocaleTimeString("en-GB"),
+			new Intl.DateTimeFormat("en-GB", {...options, timeZone: id}).format(date),
+			Temporal.ZonedDateTime.from("1970-01-01T00:00Z[Europe/Berlin]").offset].join()
+	`)
+	if want := "Europe/Berlin,-180,+03:00,Europe/Berlin,03:00,03:00:00,01:00,+01:00"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestLocalTimeZoneRules(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("the JavaScript host supplies the local time zone")
+	}
+	original := time.Local
+	t.Cleanup(func() { time.Local = original })
+	var vm ekuma.VM
+	vm.SetClock(func() time.Time {
+		return time.Unix(0, 0)
+	})
+	time.Local = time.FixedZone("Asia/Tokyo", 9*3600)
+	run(t, &vm, `new Date(0).toLocaleTimeString("en-GB")`)
+
+	// The replacement has the same identifier and its own transition data.
+	time.Local = namedDaylightSavingZone(t, "Asia/Tokyo", zoneType{
+		offset: 90,
+		abbr:   "STD",
+	}, zoneType{
+		offset: 3690,
+		abbr:   "DST",
+	}, 3600, 7200)
+	got := run(t, &vm, `
+		const now = Temporal.Now.zonedDateTimeISO();
+		[new Date(0).getTimezoneOffset(), new Date(0).toLocaleTimeString("en-GB"),
+			new Intl.DateTimeFormat().resolvedOptions().timeZone, now.timeZoneId, now.offset,
+			now.getTimeZoneTransition("next")?.epochMilliseconds].join()
+	`)
+	if want := "-1.5,00:01:30,Asia/Tokyo,Asia/Tokyo,+00:01:30,3600000"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestLocalTimeZoneWithoutIdentifier(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("the JavaScript host supplies the local time zone")
+	}
+	original := time.Local
+	t.Cleanup(func() { time.Local = original })
+	time.Local = time.FixedZone("Office", 90)
+	var vm ekuma.VM
+	got := run(t, &vm, `[new Date(0).getTimezoneOffset(), Temporal.Now.timeZoneId(),
+		new Date(0).toLocaleTimeString("en-GB")].join()`)
+	if want := "-1,+00:01,00:01:00"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

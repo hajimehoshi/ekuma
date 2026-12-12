@@ -25,7 +25,7 @@ type TimeZone struct {
 
 	isOffset bool
 
-	// zone has the rules of a named time zone other than UTC.
+	// zone has the rules of a named time zone.
 	zone datetime.Zone
 }
 
@@ -64,35 +64,29 @@ func OffsetTimeZone(offsetMinutes int) TimeZone {
 // SystemTimeZoneIdentifier. It reports false for a zone without a usable identifier, whose time
 // zone [SystemOffsetTimeZone] gives.
 func SystemTimeZone(tz datetime.TimeZone) (TimeZone, bool) {
-	id := datetime.ZoneName(tz)
-	if id == "" {
-		return TimeZone{}, false
-	}
-	if strings.EqualFold(id, "UTC") || strings.EqualFold(id, "Etc/UTC") || strings.EqualFold(id, "Etc/GMT") || strings.EqualFold(id, "GMT") {
-		return UTC, true
-	}
-	name, offset, isOffset, err := ParseTimeZoneIdentifier(id, nil)
-	if err != nil {
-		return TimeZone{}, false
-	}
-	if isOffset {
-		return OffsetTimeZone(offset), true
-	}
-	// Use the platform's rules for the host zone's identifier.
-	z, ok := GetAvailableNamedTimeZone(name)
-	if !ok {
-		return TimeZone{}, false
-	}
-	if z.primary == "" || strings.EqualFold(z.primary, "UTC") {
-		return UTC, true
-	}
-	if z.id != z.primary {
-		if p, ok := GetAvailableNamedTimeZone(z.primary); ok {
-			return p, true
+	primary, z, ok := datetime.ZoneOf(tz)
+	if !ok || primary == "" {
+		id := datetime.ZoneName(tz)
+		if strings.HasPrefix(id, "+") || strings.HasPrefix(id, "-") {
+			if _, offset, isOffset, err := ParseTimeZoneIdentifier(id, nil); err == nil && isOffset {
+				return OffsetTimeZone(offset), true
+			}
 		}
-		z.id = z.primary
+		return TimeZone{}, false
 	}
-	return z, true
+	if primary == "UTC" && z.OffsetSeconds(0) == 0 {
+		// A custom location named UTC can still have offset transitions.
+		_, before := z.Transition(0, false)
+		_, after := z.Transition(-1, true)
+		if !before && !after {
+			return UTC, true
+		}
+	}
+	return TimeZone{
+		id:      primary,
+		primary: primary,
+		zone:    z,
+	}, true
 }
 
 // SystemOffsetTimeZone returns the time zone of the host tz that has no usable identifier: the

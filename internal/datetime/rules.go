@@ -108,21 +108,27 @@ type loadedZone struct {
 // cache is bounded by the size of the time zone database.
 var loadedZones sync.Map
 
-// zoneIDByLowerCase maps lower-case IANA zone and link names (plus any platform-listed extras)
-// to their database spelling. Keeping the allowlist check here ensures GOOS=js and non-JS
-// builds enforce the same canonical zone filter before consulting platform rules.
-var zoneIDByLowerCase = sync.OnceValue(func() map[string]string {
-	ids := map[string]string{}
-	for _, e := range zoneTab {
-		ids[strings.ToLower(e.zone)] = e.zone
-	}
-	for link, target := range zoneLinks {
-		ids[strings.ToLower(link)] = link
-		ids[strings.ToLower(target)] = target
-	}
-	addPlatformZoneIDs(ids)
-	return ids
-})
+var (
+	zoneIDsOnce       sync.Once
+	zoneIDByLowerCase map[string]string
+)
+
+// zoneIDs maps lower-case IANA zone and link names to their database spelling.
+func zoneIDs() map[string]string {
+	zoneIDsOnce.Do(func() {
+		ids := map[string]string{}
+		for _, e := range zoneTab {
+			ids[strings.ToLower(e.zone)] = e.zone
+		}
+		for link, target := range zoneLinks {
+			ids[strings.ToLower(link)] = link
+			ids[strings.ToLower(target)] = target
+		}
+		addPlatformZoneIDs(ids)
+		zoneIDByLowerCase = ids
+	})
+	return zoneIDByLowerCase
+}
 
 // LoadZone returns the time zone that the IANA time zone identifier name stands for, matched
 // without regard to ASCII case, together with the identifier in the case of the time zone
@@ -137,7 +143,7 @@ func LoadZone(name string) (id, primary string, z Zone, ok bool) {
 		l := v.(loadedZone)
 		return l.id, l.primary, l.zone, l.ok
 	}
-	canonicalID, ok := zoneIDByLowerCase()[key]
+	canonicalID, ok := zoneIDs()[key]
 	if !ok {
 		return "", "", nil, false
 	}
@@ -197,13 +203,26 @@ func ZoneName(tz TimeZone) string {
 	return platformZoneName(tz)
 }
 
-// ZoneOf returns the rules of tz, with its identifier when known.
-func ZoneOf(tz TimeZone) (id string, z Zone, ok bool) {
-	id = ZoneName(tz)
-	if z, ok = tz.(Zone); !ok {
-		_, _, z, ok = LoadZone(id)
+// primaryZoneID returns the primary identifier of name independently of platform rule data.
+func primaryZoneID(name string) string {
+	if !isZoneName(name) {
+		return ""
 	}
-	return id, z, ok
+	id := zoneIDs()[strings.ToLower(name)]
+	if target, ok := zoneLinks[id]; ok {
+		id = target
+	}
+	return primaryOfUTC(id)
+}
+
+// ZoneOf returns the rules of tz, with its primary identifier when known.
+func ZoneOf(tz TimeZone) (primary string, z Zone, ok bool) {
+	name := ZoneName(tz)
+	if z, ok := tz.(Zone); ok {
+		return primaryZoneID(name), z, true
+	}
+	_, primary, z, ok = LoadZone(name)
+	return primary, z, ok
 }
 
 // primaryOfUTC returns the primary identifier for the identifiers that ECMA-262 treats as UTC.

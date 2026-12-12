@@ -772,7 +772,7 @@ func dateToLocaleStringNative(name string, cacheSlot int, required, defaults str
 		if options.IsUndefined() && (locales.IsUndefined() || locales.IsString()) {
 			defLoc := defaultLocale(cx)
 			tzGen := cx.DefaultTimeZoneGen()
-			tzName := datetime.ZoneName(cx.DefaultTimeZone())
+			tz := cx.DefaultTimeZone()
 			hasLoc := locales.IsString()
 			var loc wtf8.String
 			if hasLoc {
@@ -780,17 +780,17 @@ func dateToLocaleStringNative(name string, cacheSlot int, required, defaults str
 			}
 			cache := getRealmLocaleCache(cx)
 			e := &cache.date[cacheSlot]
-			if e.dtf != nil && e.defaultLocale == defLoc && e.tzGen == tzGen && e.tzName == tzName && e.hasLocale == hasLoc && e.locale == loc {
+			if e.dtf != nil && e.defaultLocale == defLoc && e.tzGen == tzGen && e.tz == tz && e.hasLocale == hasLoc && e.locale == loc {
 				return e.dtf.formatDateTime(cx, formattable{
 					t: t,
 				})
 			}
 			dtf := createDateTimeFormat(cx, locales, options, required, defaults, nil)
-			if len(loc) <= maxCachedLocaleLen && tzName != "" && canCacheSystemTimeZone(cx) {
+			if len(loc) <= maxCachedLocaleLen && canCacheSystemTimeZone(cx) {
 				*e = dateLocaleCacheEntry{
 					defaultLocale: defLoc,
 					tzGen:         tzGen,
-					tzName:        tzName,
+					tz:            tz,
 					hasLocale:     hasLoc,
 					locale:        cloneCacheLocale(loc),
 					dtf:           dtf,

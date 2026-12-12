@@ -7,6 +7,7 @@ package intl
 import (
 	"slices"
 
+	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
@@ -270,7 +271,7 @@ type numberLocaleCacheEntry struct {
 type dateLocaleCacheEntry struct {
 	defaultLocale string
 	tzGen         uint64
-	tzName        string
+	tz            datetime.TimeZone
 	hasLocale     bool
 	locale        wtf8.String
 	dtf           *dateTimeFormatData
