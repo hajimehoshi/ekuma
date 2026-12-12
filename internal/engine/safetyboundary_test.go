@@ -2988,15 +2988,14 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 		return fn.Origin()
 	}
 
+	// ResumeInterruption propagates an already raised signal without observing pending requests.
 	forbiddenNames := []string{
 		"Poller.Poll",
 		"Poller.PollAtIndex",
 		"Poller.Raise",
-		"Poller.ResumeInterruption",
 		"agent.Poll",
 		"agent.PollAt",
 		"agent.PollStep",
-		"agent.ResumeInterruption",
 		"Pacer.Step",
 		"Pacer.Steps",
 		"agent.Throw",

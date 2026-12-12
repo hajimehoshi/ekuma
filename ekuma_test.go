@@ -2379,6 +2379,21 @@ func TestCancelNestedContextUnobserved(t *testing.T) {
 	}
 }
 
+func checkRecoveredStop(t *testing.T, vm *ekuma.VM, realm *ekuma.Realm, obj ekuma.Value, signal any) {
+	t.Helper()
+	check := func(name string, f func()) {
+		t.Helper()
+		if got := recoverHostPanic(f); got != signal {
+			t.Errorf("%s panicked with %v, want the recovered signal %v", name, got, signal)
+		}
+	}
+	check("ValueOf", func() { vm.ValueOf(1) })
+	check("NewRealm", func() { vm.NewRealm() })
+	check("SetLocale", func() { vm.SetLocale("ja") })
+	check("Realm.NewArrayBuffer", func() { realm.NewArrayBuffer(nil) })
+	check("Invoke", func() { obj.Invoke(t.Context()) })
+}
+
 // TestCancelNestedRecovered checks that a Func that recovers the interruption of a nested call
 // does not stop it, whether the outer or the inner context stopped the call.
 func TestCancelNestedRecovered(t *testing.T) {
@@ -2412,6 +2427,7 @@ func TestCancelNestedRecovered(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var vm ekuma.VM
+			realm, obj := vm.InitialRealm(), vm.Global()
 			var recovered, ranAgain bool
 			loop, err := runScript(t.Context(), &vm, "loop", `() => { for (;;) {} }`)
 			if err != nil {
@@ -2425,6 +2441,7 @@ func TestCancelNestedRecovered(t *testing.T) {
 				defer func() {
 					if r := recover(); r != nil {
 						recovered = true
+						checkRecoveredStop(t, &vm, realm, obj, r)
 						// A recovered interruption stops the later calls too.
 						func() {
 							defer func() { _ = recover() }()
@@ -2801,11 +2818,14 @@ func TestInternalErrorRecoveredByHost(t *testing.T) {
 	var vm ekuma.VM
 	cause := errors.New("broken data")
 	fail := ekuma.InternalFailureFunc(&vm, cause)
+	realm, obj := vm.InitialRealm(), vm.Global()
 	var secondUnwound, afterSecond bool
 	if err := vm.Global().Set(t.Context(), "host", vm.FuncOf("host", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
 		recovered := recoverHostPanic(func() { _, _ = fail.Invoke(ctx) })
 		if recovered == nil {
 			t.Error("inner call did not unwind")
+		} else {
+			checkRecoveredStop(t, &vm, realm, obj, recovered)
 		}
 		secondUnwound = recoverHostPanic(func() {
 			_, _ = vm.Global().Get(ctx, "jobRan")

@@ -254,13 +254,6 @@ func (ag *agent) RecoverInterrupt(r any) error {
 	panic(r)
 }
 
-// CheckUsable panics if the host can no longer use the agent.
-func (ag *agent) CheckUsable() {
-	if ag.unusable {
-		panic("ekuma: VM is unusable")
-	}
-}
-
 // Discard permanently stops the agent and unregisters its asynchronous waiters.
 func (ag *agent) Discard() {
 	ag.discardStack()

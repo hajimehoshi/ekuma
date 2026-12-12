@@ -122,13 +122,15 @@ func (ag *agent) ClearInterrupt() {
 }
 
 // ResumeInterruption panics again with an interruption or internal failure that a host callback
-// recovered before it reached the outermost call from Go.
+// recovered before it reached the outermost call from Go. It also panics if the agent was discarded.
 func (ag *agent) ResumeInterruption() {
 	ag.Poller.ResumeInterruption()
 	if ag.failure != nil {
 		panic(ag.failure)
 	}
-	ag.CheckUsable()
+	if ag.unusable {
+		panic("ekuma: VM is unusable")
+	}
 }
 
 // Poll stops the script when an interruption was requested. A loop calls it only between

@@ -251,7 +251,7 @@ func (v Value) HostData() any {
 func (v Value) owner() *VM {
 	vm, _ := v.value.HostDefined().(*VM)
 	if vm != nil {
-		vm.e.CheckUsable()
+		vm.e.ResumeInterruption()
 	}
 	return vm
 }

@@ -123,7 +123,7 @@ func (vm *VM) initIfNeeded() {
 		vm.initialRealm = vm.realmOf(cx)
 		return
 	}
-	vm.e.CheckUsable()
+	vm.e.ResumeInterruption()
 	if vm.e.HostDefined() != any(vm) {
 		panic("ekuma: VM used through a copy")
 	}
