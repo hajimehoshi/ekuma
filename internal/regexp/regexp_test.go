@@ -896,7 +896,7 @@ func TestIndexFoldASCIIFallback(t *testing.T) {
 			want:    []int{200, 401},
 		},
 		{
-			name:    "nontrivial_kmp_border",
+			name:    "periodic_overlap",
 			pattern: wtf8.String(strings.Repeat("abac", 20) + "d"),
 			input:   wtf8.String(strings.Repeat("ABAC", 19) + "ab" + strings.Repeat("AbAc", 20) + "D"),
 			want:    []int{78, 159},
@@ -1382,5 +1382,20 @@ func TestStarMaxInt32Limit(t *testing.T) {
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("/%s/ on %q: got %v, want %v", tc.pattern, tc.input, got, tc.want)
 		}
+	}
+}
+
+func TestFoldedLiteralRuns(t *testing.T) {
+	const n = 1 << 16
+	// A supplementary character crosses the parser page boundary in non-Unicode mode.
+	prefix := strings.Repeat("a", n-1)
+	re := mustCompile(t, wtf8.String("(?<="+prefix+"😀)bC"), "i")
+	var m regexp.Matcher
+	if got := re.Match(&m, wtf8.String(prefix+"😀Bc"), 0, nil); !slices.Equal(got, []int{n + 1, n + 3}) {
+		t.Errorf("lookbehind: %v", got)
+	}
+	re = mustCompile(t, "^(?:ks)+$", "iu")
+	if got := re.Match(&m, "KſKS", 0, nil); !slices.Equal(got, []int{0, 4}) {
+		t.Errorf("Unicode fold: %v", got)
 	}
 }

@@ -343,6 +343,9 @@ func indexFoldASCII(s, lower wtf8.String, key int, poller Poller) int {
 	if n > len(s) {
 		return -1
 	}
+	if n > maxSearchLiteral {
+		return twoWayIndexFoldASCII(s, lower, poller)
+	}
 	c := lower[key]
 	isLetter := c >= 'a' && c <= 'z'
 	steps := 0
@@ -378,9 +381,9 @@ func indexFoldASCII(s, lower wtf8.String, key int, poller Poller) int {
 			return start
 		}
 		// Each failed candidate counts as a comparison of all of lower, and once those exceed a
-		// linear budget, case-folding KMP takes over.
+		// linear budget, two-way search takes over.
 		if fails++; fails > 16 && fails > 16+4*(start/n) {
-			if k := kmpIndexFoldASCII(s[start+1:], lower, poller); k >= 0 {
+			if k := twoWayIndexFoldASCII(s[start+1:], lower, poller); k >= 0 {
 				return start + 1 + k
 			}
 			return -1
@@ -390,51 +393,14 @@ func indexFoldASCII(s, lower wtf8.String, key int, poller Poller) int {
 	return -1
 }
 
-// kmpIndexFoldASCII returns the index of the first ASCII case-insensitive match of lower in s by
-// the Knuth-Morris-Pratt algorithm, or -1. lower must contain only ASCII bytes with all letters
-// lowercased.
-func kmpIndexFoldASCII(s, lower wtf8.String, poller Poller) int {
-	n := len(lower)
-	if n == 0 {
-		return 0
-	}
-	if n > len(s) {
-		return -1
-	}
-	// border[j] is the length of the longest proper border of the first j+1 bytes of lower.
-	border := make([]int32, n)
-	for j, k := 1, 0; j < n; j++ {
-		if j&(scanChunk-1) == 0 && poller != nil {
-			poller.Poll()
-		}
-		c := lower[j]
-		for k > 0 && lower[k] != c {
-			k = int(border[k-1])
-		}
-		if lower[k] == c {
-			k++
-		}
-		border[j] = int32(k)
-	}
-	for i, k := 0, 0; i < len(s); i++ {
-		if i > 0 && i&(scanChunk-1) == 0 && poller != nil {
-			poller.Poll()
-		}
-		c := s[i]
+func twoWayIndexFoldASCII(s, lower wtf8.String, poller Poller) int {
+	return xstrings.TwoWayIndex(len(s), len(lower), s, lower, func(s *wtf8.String, i int) uint16 {
+		c := (*s)[i]
 		if c >= 'A' && c <= 'Z' {
 			c += 32
 		}
-		for k > 0 && lower[k] != c {
-			k = int(border[k-1])
-		}
-		if lower[k] == c {
-			k++
-		}
-		if k == n {
-			return i - n + 1
-		}
-	}
-	return -1
+		return uint16(c)
+	}, pollFunc(poller))
 }
 
 // skipLong is skip for the first characters of prog in a long rest of the subject.
@@ -979,6 +945,13 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			}
 			pos = p
 			pc++
+		case iFoldRun:
+			end, ok := m.foldRun(prog.runs[in.n], pos, in.back, prog.unicode)
+			if !ok {
+				goto fail
+			}
+			pos = end
+			pc++
 		case iStr:
 			lit := prog.strs[in.n]
 			if !strings.HasPrefix(string(s[pos:]), string(lit)) {
@@ -1293,6 +1266,13 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				}
 				pos++
 			}
+			pc++
+		case iFoldRun:
+			end, ok := m.foldRun(prog.runs[in.n], pos, in.back, prog.unicode)
+			if !ok {
+				goto fail
+			}
+			pos = end
 			pc++
 		case iStr:
 			lit := prog.strs[in.n]
@@ -1813,6 +1793,30 @@ func (m *Matcher) starCounted(in *inst, pc, pos int, uni bool) (int, bool) {
 	}
 	if maxCount != minCount && pos > minPos {
 		m.push(frame{kind: fStar, pc: int32(pc), pos: pos, n: minPos})
+	}
+	return pos, true
+}
+
+func (m *Matcher) foldRun(run []rune, pos int, back, uni bool) (int, bool) {
+	canon := canonUCS2
+	if uni {
+		canon = canonUnicode
+	}
+	for i := range run {
+		if m.steps--; m.steps <= 0 {
+			m.poll()
+		}
+		var r, want rune
+		if back {
+			want = run[len(run)-1-i]
+			r, pos = m.prev(pos, uni)
+		} else {
+			want = run[i]
+			r, pos = m.next(pos, uni)
+		}
+		if pos < 0 || r != want && canon(r) != canon(want) {
+			return 0, false
+		}
 	}
 	return pos, true
 }

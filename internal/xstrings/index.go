@@ -42,7 +42,7 @@ func Index(s, sub wtf8.String, poll func()) int {
 	}
 
 	// Candidates come from the first byte, as in strings.Index. Each failed candidate counts as
-	// a comparison of all of sub, and once those exceed a linear budget, KMP takes over.
+	// a comparison of all of sub, and once those exceed a linear budget, the two-way search takes over.
 	c0, c1 := sub[0], sub[1]
 	t := len(s) - n + 1
 	pollFails := max(1, searchChunk/n)
@@ -64,7 +64,7 @@ func Index(s, sub wtf8.String, poll func()) int {
 			poll()
 		}
 		if fails > 16+4*(i/n) && i < t {
-			if j := kmpIndex(s[i:], sub, false, poll); j >= 0 {
+			if j := twoWayIndex(s[i:], sub, false, poll); j >= 0 {
 				return i + j
 			}
 			return -1
@@ -119,7 +119,7 @@ func LastIndex(s, sub wtf8.String, poll func()) int {
 		}
 		if fails > 16+4*((len(s)-end)/n) && end >= n {
 			// The instance at r from the end covers the bytes from end-r-n to end-r.
-			if r := kmpIndex(s[:end], sub, true, poll); r >= 0 {
+			if r := twoWayIndex(s[:end], sub, true, poll); r >= 0 {
 				return end - r - n
 			}
 			return -1
@@ -163,40 +163,97 @@ func at(s wtf8.String, i int, rev bool) byte {
 	return s[i]
 }
 
-// kmpIndex returns the index of the first instance of sub in s by the Knuth-Morris-Pratt
-// algorithm, or -1. With rev, both s and sub are read from their ends, and the index is the
-// number of bytes after the instance. poll is as for [Index].
-func kmpIndex(s, sub wtf8.String, rev bool, poll func()) int {
-	n := len(sub)
-	// border[j] is the length of the longest proper border of the first j+1 bytes of sub.
-	border := make([]int32, n)
-	for j, k := 1, 0; j < n; j++ {
-		if j%searchChunk == 0 && poll != nil {
-			poll()
-		}
-		c := at(sub, j, rev)
-		for k > 0 && at(sub, k, rev) != c {
-			k = int(border[k-1])
-		}
-		if at(sub, k, rev) == c {
-			k++
-		}
-		border[j] = int32(k)
+func twoWayIndex(s, sub wtf8.String, rev bool, poll func()) int {
+	return TwoWayIndex(len(s), len(sub), s, sub, func(s *wtf8.String, i int) uint16 {
+		return uint16(at(*s, i, rev))
+	}, poll)
+}
+
+// TwoWayIndex finds the first occurrence of pattern in text in linear time
+// with constant extra space. Read may keep a cursor in each copy of its input.
+func TwoWayIndex[T any](n, m int, text, pattern T, read func(*T, int) uint16, poll func()) int {
+	if m > n {
+		return -1
 	}
-	for i, k := 0, 0; i < len(s); i++ {
-		if i%searchChunk == 0 && i > 0 && poll != nil {
+	if m == 0 {
+		return 0
+	}
+	var steps int
+	step := func() {
+		steps++
+		if steps&0xffff == 0 && poll != nil {
 			poll()
 		}
-		c := at(s, i, rev)
-		for k > 0 && at(sub, k, rev) != c {
-			k = int(border[k-1])
+	}
+	// The later of the maximal suffixes under opposite orders gives a
+	// critical factorization. Use independent cursors for the two suffixes.
+	other := pattern
+	maxSuffix := func(reverse bool) (int, int) {
+		left, right, offset, period := 0, 1, 0, 1
+		for right+offset < m {
+			step()
+			a, b := read(&pattern, left+offset), read(&other, right+offset)
+			switch {
+			case a == b:
+				offset++
+				if offset == period {
+					right += period
+					offset = 0
+				}
+			case (a < b) == reverse:
+				right += offset + 1
+				offset = 0
+				period = right - left
+			default:
+				left = right
+				right++
+				offset, period = 0, 1
+			}
 		}
-		if at(sub, k, rev) == c {
-			k++
+		return left, period
+	}
+	cut, period := maxSuffix(false)
+	if c, p := maxSuffix(true); c > cut {
+		cut, period = c, p
+	}
+	// For a periodic pattern, remember the overlap after shifting a full
+	// period. Otherwise a mismatch on the left permits a larger shift.
+	overlap := m - period
+	for i := range cut {
+		step()
+		if read(&pattern, i) != read(&other, i+period) {
+			period = max(cut, m-cut) + 1
+			overlap = 0
+			break
 		}
-		if k == n {
-			return i - n + 1
+	}
+	for start, known := 0, 0; start <= n-m; {
+		i := max(cut, known)
+		for i < m {
+			step()
+			if read(&pattern, i) != read(&text, start+i) {
+				break
+			}
+			i++
 		}
+		if i < m {
+			start += i - cut + 1
+			known = 0
+			continue
+		}
+		i = cut
+		for i > known {
+			step()
+			if read(&pattern, i-1) != read(&text, start+i-1) {
+				break
+			}
+			i--
+		}
+		if i <= known {
+			return start
+		}
+		start += period
+		known = overlap
 	}
 	return -1
 }

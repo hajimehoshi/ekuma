@@ -189,7 +189,7 @@ func TestSearchPollsForLongPattern(t *testing.T) {
 	if got := text.UnitIndexOf(sub, 0, func() { polls++ }); got != -1 {
 		t.Errorf("UnitIndexOf = %d, want -1", got)
 	}
-	// Both the conversion of the pattern and its border table take polls.
+	// Counting the code units must poll even when the pattern cannot fit.
 	if want := 2 * parts; polls < want {
 		t.Errorf("got %d polls, want at least %d", polls, want)
 	}

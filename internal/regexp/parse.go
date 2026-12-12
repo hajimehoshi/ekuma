@@ -74,9 +74,11 @@ type pathStep struct {
 }
 
 type parser struct {
-	src   []rune
-	pos   int
-	flags Flags
+	ascii  wtf8.String
+	pages  [][]rune
+	length int
+	pos    int
+	flags  Flags
 
 	unicode     bool // u or v: the pattern is a sequence of code points
 	unicodeSets bool // v
@@ -142,22 +144,54 @@ func (p *parser) init(source wtf8.String, flags Flags) {
 	p.flags = flags
 	p.unicode = flags&(FlagUnicode|FlagUnicodeSets) != 0
 	p.unicodeSets = flags&FlagUnicodeSets != 0
-	// A WTF-8 string has at least as many bytes as code units.
-	p.src = make([]rune, 0, len(source))
+	p.readSource(source)
+	count, hasNames := p.prescan()
+	p.groupCount = count
+	p.named = p.unicode || hasNames
+}
+
+// ASCII source can be indexed directly. Other patterns use fixed-size pages
+// so decoding and allocation advance together even for a large pattern.
+const sourcePage = 1 << 16
+
+func (p *parser) readSource(source wtf8.String) {
+	for i := 0; ; i += sourcePage {
+		if i >= len(source) {
+			p.ascii, p.length = source, len(source)
+			return
+		}
+		if !wtf8.IsASCII(source[i:min(i+sourcePage, len(source))]) {
+			break
+		}
+		p.step(min(sourcePage, len(source)-i))
+	}
+	add := func(r rune) {
+		if p.length%sourcePage == 0 {
+			p.pages = append(p.pages, make([]rune, 0, min(sourcePage, len(source)-p.length)))
+		}
+		last := len(p.pages) - 1
+		p.pages[last] = append(p.pages[last], r)
+		p.length++
+	}
 	for i := 0; i < len(source); {
 		p.step(1)
 		r, size := wtf8.DecodeRune(source[i:])
 		i += size
 		if !p.unicode && r >= 0x10000 {
 			r -= 0x10000
-			p.src = append(p.src, 0xD800+r>>10, 0xDC00+r&0x3FF)
+			add(0xD800 + r>>10)
+			add(0xDC00 + r&0x3FF)
 			continue
 		}
-		p.src = append(p.src, r)
+		add(r)
 	}
-	count, hasNames := p.prescan()
-	p.groupCount = count
-	p.named = p.unicode || hasNames
+}
+
+func (p *parser) at(i int) rune {
+	if p.ascii != "" {
+		return rune(p.ascii[i])
+	}
+	return p.pages[i/sourcePage][i%sourcePage]
 }
 
 // prescan counts the capturing groups and reports whether there is a group name.
@@ -165,9 +199,9 @@ func (p *parser) prescan() (int, bool) {
 	n := 0
 	named := false
 	depth := 0
-	for i := 0; i < len(p.src); i++ {
+	for i := 0; i < p.length; i++ {
 		p.step(1)
-		switch p.src[i] {
+		switch p.at(i) {
 		case '\\':
 			i++
 		case '[':
@@ -182,8 +216,8 @@ func (p *parser) prescan() (int, bool) {
 			if depth > 0 {
 				continue
 			}
-			if i+1 < len(p.src) && p.src[i+1] == '?' {
-				if i+2 < len(p.src) && p.src[i+2] == '<' && i+3 < len(p.src) && p.src[i+3] != '=' && p.src[i+3] != '!' {
+			if i+1 < p.length && p.at(i+1) == '?' {
+				if i+2 < p.length && p.at(i+2) == '<' && i+3 < p.length && p.at(i+3) != '=' && p.at(i+3) != '!' {
 					n++
 					named = true
 				}
@@ -207,19 +241,19 @@ func (p *parser) step(n int) {
 }
 
 func (p *parser) eof() bool {
-	return p.pos >= len(p.src)
+	return p.pos >= p.length
 }
 
 func (p *parser) peek() rune {
-	if p.pos < len(p.src) {
-		return p.src[p.pos]
+	if p.pos < p.length {
+		return p.at(p.pos)
 	}
 	return -1
 }
 
 func (p *parser) peekAt(i int) rune {
-	if p.pos+i < len(p.src) {
-		return p.src[p.pos+i]
+	if p.pos+i < p.length {
+		return p.at(p.pos + i)
 	}
 	return -1
 }
@@ -404,11 +438,14 @@ func (p *parser) parseAlternative() *node {
 		}
 		// Characters one after another make one literal.
 		if n := len(terms); n > 0 && term.op == opChar {
-			if last := terms[n-1]; (last.op == opChar || last.op == opLit) && last.flags == term.flags {
+			if last := terms[n-1]; (last.op == opChar || last.op == opLit) && last.flags == term.flags && len(last.set) < sourcePage {
 				if last.op == opChar {
 					last.op = opLit
 					last.set = charSet{last.r, term.r}
 				} else {
+					if len(last.set) == 4096 && p.length-p.pos >= sourcePage {
+						last.set = slices.Grow(last.set, sourcePage-len(last.set))
+					}
 					last.set = append(last.set, term.r)
 				}
 				p.spare = term
@@ -456,7 +493,7 @@ func (p *parser) parseTerm() *node {
 				return nil
 			}
 			n := p.newNode(opWordB)
-			n.neg = p.src[p.pos-1] == 'B'
+			n.neg = p.at(p.pos-1) == 'B'
 			return n
 		}
 		atom = p.parseAtomEscape()
@@ -528,7 +565,7 @@ func (p *parser) charNode(c rune) *node {
 // braceQuantifier parses {n}, {n,} or {n,m} at i and returns the bounds and the position after it.
 // ordered reports whether the upper bound, if any, is at least the lower bound before clamping.
 func (p *parser) braceQuantifier(i int) (lo, hi, end int, ordered, ok bool) {
-	if i >= len(p.src) || p.src[i] != '{' {
+	if i >= p.length || p.at(i) != '{' {
 		return 0, 0, 0, false, false
 	}
 	i++
@@ -537,19 +574,19 @@ func (p *parser) braceQuantifier(i int) (lo, hi, end int, ordered, ok bool) {
 	if !ok {
 		return 0, 0, 0, false, false
 	}
-	loDigits := p.src[loStart:i]
+	loEnd := i
 	hi = lo
 	ordered = true
-	if i < len(p.src) && p.src[i] == ',' {
+	if i < p.length && p.at(i) == ',' {
 		i++
 		hi = unbounded
-		if i < len(p.src) && p.src[i] >= '0' && p.src[i] <= '9' {
+		if i < p.length && p.at(i) >= '0' && p.at(i) <= '9' {
 			hiStart := i
 			hi, i, _ = p.decimal(i)
-			ordered = compareDigits(p.src[hiStart:i], loDigits) >= 0
+			ordered = p.compareDigits(hiStart, i, loStart, loEnd) >= 0
 		}
 	}
-	if i >= len(p.src) || p.src[i] != '}' {
+	if i >= p.length || p.at(i) != '}' {
 		return 0, 0, 0, false, false
 	}
 	return lo, hi, i + 1, ordered, true
@@ -557,27 +594,36 @@ func (p *parser) braceQuantifier(i int) (lo, hi, end int, ordered, ok bool) {
 
 // compareDigits compares the numbers that the decimal digits a and b denote, and returns -1, 0
 // or +1.
-func compareDigits(a, b []rune) int {
-	trim := func(d []rune) []rune {
-		for len(d) > 1 && d[0] == '0' {
-			d = d[1:]
+func (p *parser) compareDigits(a, endA, b, endB int) int {
+	for a < endA && p.at(a) == '0' {
+		p.step(1)
+		a++
+	}
+	for b < endB && p.at(b) == '0' {
+		p.step(1)
+		b++
+	}
+	if n := cmp.Compare(endA-a, endB-b); n != 0 {
+		return n
+	}
+	for a < endA {
+		p.step(1)
+		if n := cmp.Compare(p.at(a), p.at(b)); n != 0 {
+			return n
 		}
-		return d
+		a++
+		b++
 	}
-	a, b = trim(a), trim(b)
-	if len(a) != len(b) {
-		return cmp.Compare(len(a), len(b))
-	}
-	return slices.Compare(a, b)
+	return 0
 }
 
 // decimal parses decimal digits at i, clamping the value to countLimit.
 func (p *parser) decimal(i int) (int, int, bool) {
 	start := i
 	v := 0
-	for i < len(p.src) && p.src[i] >= '0' && p.src[i] <= '9' {
+	for i < p.length && p.at(i) >= '0' && p.at(i) <= '9' {
 		p.step(1)
-		v = int(min(int64(v)*10+int64(p.src[i]-'0'), countLimit))
+		v = int(min(int64(v)*10+int64(p.at(i)-'0'), countLimit))
 		i++
 	}
 	return v, i, i > start
@@ -1088,7 +1134,15 @@ func (p *parser) propertyExpression() (string, string) {
 			p.step(1)
 			p.pos++
 		}
-		return string(p.src[start:p.pos])
+		if p.ascii != "" {
+			return string(p.ascii[start:p.pos])
+		}
+		var word []byte
+		for i := start; i < p.pos; i++ {
+			p.step(1)
+			word = append(word, byte(p.at(i)))
+		}
+		return string(word)
 	}
 	name := word()
 	value := ""

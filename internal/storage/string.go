@@ -84,6 +84,8 @@ func (o *Object) StringLength() int {
 	if o.IsASCII() {
 		return len(o.Text())
 	}
+	// Len counts lead and continuation bytes independently of their order.
+	// Reading the length must leave a reversed builder available for prepends.
 	if !o.cachesUTF16() {
 		return wtf8.Len(o.Text())
 	}
@@ -314,7 +316,7 @@ func (o *Object) UnitIndexOf(sub wtf8.String, from int, poll func()) int {
 		return from + i
 	}
 	if mayMatchInsidePair(sub) {
-		return o.findUnits(sub, from, false, poll)
+		return o.findUnits(sub, searchLength(sub, poll), from, false, poll)
 	}
 	p := o.seek(from)
 	if p.Low {
@@ -335,7 +337,7 @@ func (o *Object) UnitLastIndexOf(sub wtf8.String, from int, poll func()) int {
 		panic("storage: UnitLastIndexOf on non-string or short-string placeholder")
 	}
 	n := o.StringLength()
-	subLen := wtf8.Len(sub)
+	subLen := searchLength(sub, poll)
 	from = min(from, n-subLen)
 	if from < 0 {
 		return -1
@@ -344,7 +346,7 @@ func (o *Object) UnitLastIndexOf(sub wtf8.String, from int, poll func()) int {
 		return from
 	}
 	if !o.IsASCII() && mayMatchInsidePair(sub) {
-		return o.findUnits(sub, from, true, poll)
+		return o.findUnits(sub, subLen, from, true, poll)
 	}
 	s := o.Str()
 	if o.IsASCII() {
@@ -371,74 +373,62 @@ func mayMatchInsidePair(sub wtf8.String) bool {
 	return wtf8.IsLowSurrogate(first) || wtf8.IsHighSurrogate(last)
 }
 
-// findUnitsPollSteps is the number of code units or bytes that findUnits reads between two calls
-// of its poll function.
-const findUnitsPollSteps = 1 << 16
+func searchLength(s wtf8.String, poll func()) int {
+	var n int
+	for poll != nil && len(s) > PollInterval/2 {
+		end := wtf8.ChunkEnd(s, PollInterval/2)
+		n += wtf8.Len(s[:end])
+		s = s[end:]
+		poll()
+	}
+	return n + wtf8.Len(s)
+}
 
-// findUnits returns the start of the match of sub nearest to from in the given direction, or -1,
-// comparing code units by the Knuth-Morris-Pratt algorithm.
-func (o *Object) findUnits(sub wtf8.String, from int, backward bool, poll func()) int {
-	var units []uint16
-	rest := sub
-	for len(rest) > findUnitsPollSteps {
-		n := wtf8.ChunkEnd(rest, findUnitsPollSteps)
-		units = wtf8.AppendUTF16(units, rest[:n])
-		rest = rest[n:]
-		if poll != nil {
-			poll()
-		}
+// findUnits searches in UTF-16 units when a match can split a surrogate pair.
+func (o *Object) findUnits(sub wtf8.String, m, from int, backward bool, poll func()) int {
+	type cursor struct {
+		s    wtf8.String
+		pos  wtf8.Pos
+		base int
 	}
-	units = wtf8.AppendUTF16(units, rest)
-	m := len(units)
-	if backward {
-		for i, j := 0, m-1; i < j; i, j = i+1, j-1 {
-			if i > 0 && i%findUnitsPollSteps == 0 && poll != nil {
-				poll()
-			}
-			units[i], units[j] = units[j], units[i]
-		}
-	}
-	// border[j] is the length of the longest proper border of units[:j+1].
-	border := make([]int32, m)
-	for j, k := 1, 0; j < m; j++ {
-		if j%findUnitsPollSteps == 0 && poll != nil {
-			poll()
-		}
-		for k > 0 && units[k] != units[j] {
-			k = int(border[k-1])
-		}
-		if units[k] == units[j] {
-			k++
-		}
-		border[j] = int32(k)
-	}
-	s := o.Str()
 	n := o.StringLength()
-	// i runs over the code units of o from from, or backwards from the last unit of a match
-	// that starts at from.
-	i, step := from, 1
-	if backward {
-		i, step = min(from+m, n)-1, -1
+	if m > n-from {
+		return -1
 	}
-	p := o.seek(i)
-	for k, steps := 0, 0; i >= 0 && i < n; i += step {
-		if steps++; steps%findUnitsPollSteps == 0 && poll != nil {
+	text := cursor{
+		s:    o.Str(),
+		base: from,
+	}
+	pattern := cursor{
+		s: sub,
+	}
+	length := n - from
+	if backward {
+		length = from + m
+		text.base = length - 1
+		pattern.base = m - 1
+	}
+	index := xstrings.TwoWayIndex(length, m, text, pattern, func(c *cursor, i int) uint16 {
+		if backward {
+			i = -i
+		}
+		target := c.base + i
+		for poll != nil && target-c.pos.Unit > PollInterval {
+			c.pos = wtf8.Seek(c.s, c.pos, c.pos.Unit+PollInterval)
 			poll()
 		}
-		p = wtf8.Seek(s, p, i)
-		c := wtf8.At(s, p)
-		for k > 0 && units[k] != c {
-			k = int(border[k-1])
+		for poll != nil && c.pos.Unit-target > PollInterval {
+			c.pos = wtf8.Seek(c.s, c.pos, c.pos.Unit-PollInterval)
+			poll()
 		}
-		if units[k] == c {
-			k++
-		}
-		if k == m {
-			if backward {
-				return i
-			}
-			return i - m + 1
-		}
+		c.pos = wtf8.Seek(c.s, c.pos, target)
+		return wtf8.At(c.s, c.pos)
+	}, poll)
+	if index < 0 {
+		return -1
 	}
-	return -1
+	if backward {
+		return from - index
+	}
+	return from + index
 }

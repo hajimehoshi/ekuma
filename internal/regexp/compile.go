@@ -17,6 +17,7 @@ const (
 	iChar             // the character n
 	iSet              // a character of the class cls
 	iStr              // the WTF-8 bytes strs[n] (forward only)
+	iFoldRun          // the characters runs[n] with case folding
 	iJmp              // goto x
 	iSplit            // try x, then y
 	iSave             // caps[n] = pos
@@ -98,6 +99,7 @@ func (c *class) has(r rune) bool {
 type program struct {
 	insts   []inst
 	strs    []wtf8.String
+	runs    [][]rune
 	refs    [][]int
 	nregs   int
 	ncaps   int
@@ -119,8 +121,8 @@ type program struct {
 	// prefix, when not empty, is a literal that every match starts with.
 	prefix wtf8.String
 
-	// foldPrefix, when not empty, is a lowercase ASCII literal that every match in an ASCII
-	// subject starts with under ignoreCase (ASCII letters match both cases, other bytes literally).
+	// foldPrefix is an ASCII prefix for case-insensitive search on ASCII subjects.
+	// Prefixes up to maxSearchLiteral are lowercase. Longer ones alias the pattern.
 	foldPrefix    wtf8.String
 	foldPrefixKey int
 	foldWhole     bool
@@ -155,7 +157,7 @@ type compiler struct {
 	widths map[*node][2]int
 }
 
-func compile(t *tree, flags Flags, poller Poller) *program {
+func compile(t *tree, pattern wtf8.String, flags Flags, poller Poller) *program {
 	c := &compiler{
 		prog: &program{
 			ncaps:   2 * (t.groupCount + 1),
@@ -168,8 +170,28 @@ func compile(t *tree, flags Flags, poller Poller) *program {
 	c.node(t.root, false)
 	c.emit(inst{op: iSave, n: 1})
 	c.emit(inst{op: iMatch})
+	// A long plain ASCII pattern can use its source as the entire search
+	// key without copying it into the bounded prefix buffers.
+	if len(pattern) > maxSearchLiteral && c.plainASCII(pattern) {
+		if flags&FlagIgnoreCase != 0 {
+			c.prog.foldPrefix, c.prog.foldWhole = pattern, true
+		} else {
+			c.prog.prefix, c.prog.whole = pattern, true
+		}
+		return c.prog
+	}
 	c.analyze(t.root)
 	return c.prog
+}
+
+func (c *compiler) plainASCII(s wtf8.String) bool {
+	for i := range len(s) {
+		c.step(1)
+		if s[i] >= 0x80 || isSyntaxChar(rune(s[i])) {
+			return false
+		}
+	}
+	return true
 }
 
 // step counts n steps of the compiler, and calls the poller every pollSteps steps.
@@ -240,6 +262,16 @@ func (c *compiler) node(n *node, back bool) {
 	case opChar:
 		c.emit(c.charInst(n, n.r, back))
 	case opLit:
+		if n.flags&FlagIgnoreCase != 0 {
+			idx := len(c.prog.runs)
+			c.prog.runs = append(c.prog.runs, n.set)
+			c.emit(inst{
+				op:   iFoldRun,
+				n:    int32(idx),
+				back: back,
+			})
+			return
+		}
 		if back {
 			for _, r := range slices.Backward(n.set) {
 				c.step(1)
@@ -316,7 +348,7 @@ func (c *compiler) seq(subs []*node) {
 	var run []rune
 	for _, n := range subs {
 		rs, ok := chars(n)
-		if !ok {
+		if !ok || n.op == opLit && n.flags&FlagIgnoreCase != 0 {
 			c.literalRun(run)
 			run = run[:0]
 			c.node(n, false)
@@ -324,6 +356,10 @@ func (c *compiler) seq(subs []*node) {
 		}
 		for _, r := range rs {
 			c.step(1)
+			if len(run) == sourcePage {
+				c.literalRun(run)
+				run = run[:0]
+			}
 			if c.literal(n.flags, r) {
 				run = append(run, r)
 				continue
@@ -635,6 +671,10 @@ func (c *compiler) analyze(root *node) {
 	}
 }
 
+// Prefix and required-literal searches are optional filters. Bound their
+// scratch space independently of the size of the expression.
+const maxSearchLiteral = 1 << 20
+
 // analyzeFoldPrefix extracts a leading ASCII case-insensitive literal for ASCII subjects when
 // ignoreCase prevented exact literal prefix extraction.
 func (c *compiler) analyzeFoldPrefix(root *node) {
@@ -651,7 +691,7 @@ func (c *compiler) analyzeFoldPrefix(root *node) {
 		ignoreCase := n.flags&FlagIgnoreCase != 0
 		for _, r := range rs {
 			c.step(1)
-			if r >= 0x80 {
+			if r >= 0x80 || len(b) >= maxSearchLiteral {
 				allConsumed = false
 				goto done
 			}
@@ -738,7 +778,7 @@ func (c *compiler) analyzeNeed(root *node) {
 		for _, r := range rs {
 			c.step(1)
 			// A lone surrogate cannot be found as bytes, since it can be half of a pair.
-			if !c.literal(n.flags, r) || r >= 0xD800 && r <= 0xDFFF {
+			if len(b) >= maxSearchLiteral || !c.literal(n.flags, r) || r >= 0xD800 && r <= 0xDFFF {
 				end()
 			} else {
 				if len(b) == 0 {

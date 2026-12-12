@@ -26,6 +26,7 @@ var callableExceptions = map[string]string{
 	"(storage.Value).shortStringIndex.poll":     "called during the call",
 	"(*storage.Object).UnitIndexOf.poll":        "called during the call",
 	"(*storage.Object).UnitLastIndexOf.poll":    "called during the call",
+	"storage.searchLength.poll":                 "the search passes its synchronous interruption check",
 	"(*storage.Object).findUnits.poll":          "called during the call",
 }
 
