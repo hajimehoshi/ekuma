@@ -83,6 +83,19 @@ func (r *RealmPart) NewString(s wtf8.String) Value {
 	}
 }
 
+// CopyString returns v as a string of r without retaining its source realm.
+func (r *RealmPart) CopyString(v Value) Value {
+	if v.o.IsSharedString() {
+		return v
+	}
+	s := v.Str()
+	// Inline text shares an allocation with the source realm's string object.
+	if len(s) > shortstrings.MaxBytes && len(s) <= maxDetachBytes {
+		s = wtf8.Clone(s)
+	}
+	return r.NewString(s)
+}
+
 // NewOwnedString returns the string s as a value whose backing text is owned at its own length.
 func (r *RealmPart) NewOwnedString(s wtf8.String) Value {
 	v := r.NewString(s)

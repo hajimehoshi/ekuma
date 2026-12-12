@@ -95,6 +95,7 @@ PropDesc.Writable
 PropKey.IsSymbol
 RealmPart.ArrayCreate
 RealmPart.CodePointsToString
+RealmPart.CopyString
 RealmPart.CreateIterResultObject
 RealmPart.Define
 RealmPart.DefineAccessor

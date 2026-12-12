@@ -2477,3 +2477,51 @@ func TestShadowRealmBoundaryErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestShadowRealmStringLifetime(t *testing.T) {
+	var vm ekuma.VM
+	// Intern literals and initialize lazy built-ins in the caller first. The agent
+	// can retain interned names independently of the returned substring.
+	run(t, &vm, `"marker"; "abcdefghijklmnop".slice(1); Promise.resolve()`)
+	var shadow weak.Pointer[ekuma.Realm]
+	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+		shadow = weak.Make(req.Realm)
+		return req.Realm.ParseModule(t.Context(), req.Specifier, "")
+	})
+	v, err := runScript(t.Context(), &vm, "strings", `new ShadowRealm().evaluate('import("marker"); "abcdefghijklmnop".slice(1)')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shadow == (weak.Pointer[ekuma.Realm]{}) || v.String() != "bcdefghijklmnop" {
+		t.Fatal("the shadow realm did not load the marker and return a substring")
+	}
+	for range 5 {
+		runtime.GC()
+	}
+	if shadow.Value() != nil {
+		t.Error("retaining the substring kept the shadow realm alive")
+	}
+	runtime.KeepAlive(v)
+}
+
+func TestShadowRealmStringOwnership(t *testing.T) {
+	var vm ekuma.VM
+	values, err := runScript(t.Context(), &vm, "strings", `(() => {
+		const r = new ShadowRealm();
+		return [r.evaluate('"ab"'),
+			r.evaluate('() => "abcdefghijklmnop".slice(1)')(),
+			r.evaluate('(function wrappedName(){})').name];
+	})()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"ab", "bcdefghijklmnop", "wrappedName"} {
+		v, err := values.Index(t.Context(), i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.String() != want || ekuma.ObjectCreationRealm(v) != vm.InitialRealm() {
+			t.Errorf("string %d = %q, want %q in the caller realm", i, v.String(), want)
+		}
+	}
+}
