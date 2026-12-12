@@ -54,8 +54,9 @@ type waiterData struct {
 	// done is closed when a synchronous wait is notified.
 	done chan struct{}
 
-	// block is the data block whose waiter lists the waiter is added to.
-	block *storage.SharedDataBlock
+	// block and byteIndex identify the list even after the waiter has been notified.
+	block     *storage.SharedDataBlock
+	byteIndex int
 
 	// deadline is [[TimeoutTime]] of a waiter with a finite timeout.
 	deadline time.Time
@@ -164,18 +165,20 @@ func (m *mailbox) add(w *waiter) bool {
 	return true
 }
 
-// close discards notifications, including posts still in flight from other agents.
-func (m *mailbox) close() {
+// close stops new posts and returns notifications still awaiting delivery.
+func (m *mailbox) close() []*waiter {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.closed = true
+	ws := m.notified
 	m.notified = nil
 	m.count.Store(0)
 	m.poke()
+	return ws
 }
 
-// abort marks w as discarded and removes it from the mailbox if it was already posted.
-func (m *mailbox) abort(w *waiter) {
+// abort refuses future posts of w and reports whether it removed a queued notification.
+func (m *mailbox) abort(w *waiter) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	w.Data.aborted = true
@@ -185,9 +188,10 @@ func (m *mailbox) abort(w *waiter) {
 			m.notified[len(m.notified)-1] = nil
 			m.notified = m.notified[:len(m.notified)-1]
 			m.count.Store(int32(len(m.notified)))
-			return
+			return true
 		}
 	}
+	return false
 }
 
 // take removes and returns the notified waiters.
@@ -226,6 +230,7 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 		Data: waiterData{
 			agent:      cx.agent,
 			block:      blk,
+			byteIndex:  byteIndex,
 			timedIndex: -1,
 		},
 	}
@@ -259,17 +264,19 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 		func() {
 			var ok bool
 			defer func() {
-				if !ok {
-					if async {
-						cx.asyncWaiters.remove(w)
+				if ok {
+					return
+				}
+				if async {
+					// Reentrant notification or discard may already have taken w.
+					if !cx.asyncWaiters.has(w) {
+						return
 					}
-					if !w.Data.aborted && !unlist(w) {
-						if async {
-							cx.mailbox.abort(w)
-						}
-						// Forward the notification to whichever waiter is currently first on byteIndex.
-						cx.forwardNotification(blk, byteIndex)
-					}
+					cx.asyncWaiters.remove(w)
+				}
+				// A post still in flight forwards its own notification if abort wins.
+				if !unlist(w) && (!async || cx.mailbox.abort(w)) {
+					forwardNotification(w)
 				}
 			}()
 			now = cx.Now()
@@ -278,7 +285,7 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 		deadline = now.Add(waitDuration)
 	}
 	if !async {
-		return cx.suspend(w, byteIndex, deadline, waitDuration, hasDeadline), false
+		return cx.suspend(w, deadline, waitDuration, hasDeadline), false
 	}
 	// A re-entrant Atomics.notify inside cx.Now may have already resolved and removed w.
 	if hasDeadline && cx.asyncWaiters.has(w) {
@@ -339,12 +346,12 @@ const minClockPoll = time.Millisecond
 
 // suspend implements SuspendThisAgent for the synchronous waiter w, which is in its list,
 // and returns the result of the wait.
-func (cx *ExecutionContext) suspend(w *waiter, byteIndex int, deadline time.Time, waitDuration time.Duration, hasDeadline bool) storage.Value {
+func (cx *ExecutionContext) suspend(w *waiter, deadline time.Time, waitDuration time.Duration, hasDeadline bool) storage.Value {
 	var consumed bool
 	// An interruption or panic leaves the list, forwarding any notification that already popped w.
 	defer func() {
 		if !consumed && !unlist(w) {
-			cx.forwardNotification(w.Data.block, byteIndex)
+			forwardNotification(w)
 		}
 	}()
 	var timer *time.Timer
@@ -397,33 +404,38 @@ func (cx *ExecutionContext) NotifyWaiters(b *storage.ArrayBuffer, byteIndex int,
 			close(w.Data.done)
 		case w.Data.agent == cx.agent:
 			cx.resolveWaiter(w, "ok")
-		default:
-			w.Data.agent.post(w)
+		case !w.Data.agent.post(w):
+			forwardNotification(w)
 		}
 	}
 	return len(ws)
 }
 
-// forwardNotification delivers a single notification to the next waiter on byteIndex of blk.
-func (cx *ExecutionContext) forwardNotification(blk *storage.SharedDataBlock, byteIndex int) {
-	ws := removeWaiters(blk, byteIndex, 1)
-	if len(ws) == 0 {
-		return
+// forwardNotification passes an unconsumed notification to the next live waiter.
+func forwardNotification(w *waiter) {
+	for {
+		ws := removeWaiters(w.Data.block, w.Data.byteIndex, 1)
+		if len(ws) == 0 {
+			return
+		}
+		w = ws[0]
+		if w.Data.done != nil {
+			close(w.Data.done)
+			return
+		}
+		if w.Data.agent.post(w) {
+			return
+		}
 	}
-	w := ws[0]
-	if w.Data.done != nil {
-		close(w.Data.done)
-		return
-	}
-	w.Data.agent.post(w)
 }
 
-// post hands the waiter w of ag, which another agent notified, to ag. It may be called from any
-// goroutine.
-func (ag *agent) post(w *waiter) {
-	if ag.mailbox.add(w) {
-		ag.mailbox.poke()
+// post reports whether ag accepted the notification of w. It may run on any goroutine.
+func (ag *agent) post(w *waiter) bool {
+	if !ag.mailbox.add(w) {
+		return false
 	}
+	ag.mailbox.poke()
+	return true
 }
 
 // resolveWaiter implements EnqueueResolveInAgentJob for the asynchronous waiter w of ag, which is

@@ -1704,3 +1704,48 @@ func TestAwaitJobsAfterRecoveredInterruption(t *testing.T) {
 		t.Errorf("Invoke = %v, want context.Canceled", err)
 	}
 }
+
+func TestWaitAsyncNotificationOnClockCancellation(t *testing.T) {
+	for _, local := range []bool{true, false} {
+		t.Run(fmt.Sprintf("local=%t", local), func(t *testing.T) {
+			var waiting, live, notifier ekuma.VM
+			sab, err := runScript(t.Context(), &waiting, "setup", `const sab = new SharedArrayBuffer(8); const ia = new Int32Array(sab); sab`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, vm := range []*ekuma.VM{&live, &notifier} {
+				if err := vm.Global().Set(t.Context(), "sab", sab.SharedDataBlock()); err != nil {
+					t.Fatal(err)
+				}
+				run(t, vm, `const ia = new Int32Array(sab)`)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			waiting.SetClock(func() time.Time {
+				source := &waiting
+				if !local {
+					// Forwarding first reaches another waiter of the departing VM.
+					run(t, &waiting, `Atomics.waitAsync(ia, 1, 0)`)
+					source = &notifier
+				}
+				run(t, &live, `var result = "pending"; Atomics.waitAsync(ia, 1, 0).value.then(v => result = v)`)
+				if got := run(t, source, `Atomics.notify(ia, 1, 1)`); got != "1" {
+					t.Errorf("notify = %s, want 1", got)
+				}
+				cancel()
+				return time.Time{}
+			})
+			if _, err := runScript(ctx, &waiting, "wait", `Atomics.waitAsync(ia, 1, 0, 100)`); !errors.Is(err, context.Canceled) {
+				t.Errorf("wait = %v, want context.Canceled", err)
+			}
+			run(t, &live, "0")
+			want := "ok"
+			if local {
+				want = "pending"
+			}
+			if got := run(t, &live, "result"); got != want {
+				t.Errorf("live waiter = %s, want %s", got, want)
+			}
+		})
+	}
+}

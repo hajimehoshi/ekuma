@@ -268,13 +268,12 @@ func (ag *agent) Discard() {
 		return
 	}
 	ag.unusable = true
-	ag.mailbox.close()
+	notified := ag.mailbox.close()
 	for w := range ag.asyncWaiters.all {
-		if unlist(w) && ag.Running() {
-			// A clock callback may still be unwinding from Wait. Its cleanup
-			// must not forward a notification this waiter never consumed.
-			ag.mailbox.abort(w)
-		}
+		unlist(w)
+	}
+	for _, w := range notified {
+		forwardNotification(w)
 	}
 	ag.asyncWaiters = asyncWaiters{}
 	ag.jobs = jobQueue{}
