@@ -78,7 +78,7 @@ Object.RemoveFirstElement
 Object.RemoveLastElement
 Object.SetElement
 Object.SetHostData
-Object.Str
+Object.String
 PropDesc.Configurable
 PropDesc.Enumerable
 PropDesc.Getter
@@ -178,7 +178,7 @@ Value.IsUndefined
 Value.Number
 Value.Object
 Value.PackedShortString
-Value.Str
+Value.String
 Value.StringByteLength
 Value.StringLength
 Value.Substring
