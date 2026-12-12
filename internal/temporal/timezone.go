@@ -65,10 +65,17 @@ func OffsetTimeZone(offsetMinutes int) TimeZone {
 // zone [SystemOffsetTimeZone] gives.
 func SystemTimeZone(tz datetime.TimeZone) (TimeZone, bool) {
 	primary, z, ok := datetime.ZoneOf(tz)
-	if !ok || primary == "" {
+	if ok && primary == "" {
+		// A custom location's name need not describe its offset or transitions.
+		return TimeZone{}, false
+	}
+	if !ok {
 		id := datetime.ZoneName(tz)
 		if strings.HasPrefix(id, "+") || strings.HasPrefix(id, "-") {
 			if _, offset, isOffset, err := ParseTimeZoneIdentifier(id, nil); err == nil && isOffset {
+				if offset == 0 {
+					return UTC, true
+				}
 				return OffsetTimeZone(offset), true
 			}
 		}

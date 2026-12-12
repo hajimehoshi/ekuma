@@ -141,10 +141,13 @@ func TestTimeZoneOffsetBounds(t *testing.T) {
 			check(t, loc, wantDate, wantID)
 		})
 	}
+	check(t, time.FixedZone("+02:00", -5*3600-30), "63000000,300,GMT-0500", "-05:00")
+	check(t, time.FixedZone("-00:00", 0), "45000000,0,GMT+0000", "UTC")
 	checkOffset(86399, "-41340000,-1439,GMT+2359 (CUSTOM)", "+23:59")
 	checkOffset(-86399, "131340000,1439,GMT-2359 (CUSTOM)", "-23:59")
 
 	const utc = "45000000,0,GMT+0000 (UTC)"
+	check(t, time.FixedZone("+02:00", 86400), utc, "UTC")
 	for _, off := range []int32{86400, -86400, 90000, -90000} {
 		checkOffset(off, utc, "UTC")
 	}
@@ -393,7 +396,7 @@ func TestClockNil(t *testing.T) {
 // offset time zone of its offset at the time of the clock.
 func TestClockSystemTimeZone(t *testing.T) {
 	var vm ekuma.VM
-	vm.SetTimeZone(namedDaylightSavingZone(t, "", zoneType{offset: 1 * 3600, abbr: "CET"}, zoneType{offset: 2 * 3600, abbr: "CEST"},
+	vm.SetTimeZone(namedDaylightSavingZone(t, "-03:00", zoneType{offset: 1 * 3600, abbr: "CET"}, zoneType{offset: 2 * 3600, abbr: "CEST"},
 		1616893200, // 2021-03-28T01:00:00Z
 		1635642000, // 2021-10-31T01:00:00Z
 	))
@@ -403,17 +406,22 @@ func TestClockSystemTimeZone(t *testing.T) {
 	}{
 		{
 			now:  time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC),
-			want: "+01:00",
+			want: "-60,+01:00,+01:00,1:00:00 AM",
 		},
 		{
 			now:  time.Date(2021, 7, 1, 0, 0, 0, 0, time.UTC),
-			want: "+02:00",
+			want: "-120,+02:00,+02:00,2:00:00 AM",
 		},
 	} {
 		vm.SetClock(func() time.Time {
 			return tc.now
 		})
-		if got := run(t, &vm, `Temporal.Now.timeZoneId()`); got != tc.want {
+		got := run(t, &vm, `
+			[new Date().getTimezoneOffset(), Temporal.Now.timeZoneId(),
+				new Intl.DateTimeFormat("en").resolvedOptions().timeZone,
+				new Date(0).toLocaleTimeString("en-US")].join()
+		`)
+		if got != tc.want {
 			t.Errorf("%v: got %q, want %q", tc.now, got, tc.want)
 		}
 	}
