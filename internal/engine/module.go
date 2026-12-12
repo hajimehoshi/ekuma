@@ -738,7 +738,9 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 			m = m.cycleRoot
 		}
 	} else if m.status == moduleEvaluating {
-		m = activeCycleRoot(m)
+		// Keep the root whose promise escapes even if a throw prevents the SCC pop.
+		m.cycleRoot = activeCycleRoot(m)
+		m = m.cycleRoot
 	}
 	if m.topLevelCapability != nil {
 		return storage.RawObjectValue(m.topLevelCapability.promise)

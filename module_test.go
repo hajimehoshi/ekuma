@@ -2928,3 +2928,43 @@ func TestCrossRealmAsyncModuleDetachedDepRealm(t *testing.T) {
 		t.Errorf("rImp.globalThis.result = %v, want 42", res)
 	}
 }
+
+func TestReentrantCycleSynchronousThrow(t *testing.T) {
+	var vm ekuma.VM
+	l := newMemoryModules(&vm, map[string]string{
+		"a": `import "b"`,
+		"b": `import "a"; reenter(); throw 42`,
+	})
+	var reports []ekuma.Value
+	vm.SetUnhandledRejection(func(_ context.Context, p, _ ekuma.Value) {
+		reports = append(reports, p)
+	})
+	var during ekuma.Value
+	if err := vm.Global().Set(t.Context(), "reenter", vm.FuncOf("reenter", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+		var err error
+		during, err = l.modules["b"].Evaluate(ctx)
+		return nil, err
+	})); err != nil {
+		t.Fatal(err)
+	}
+	a, err := l.load(t.Context(), ekuma.ModuleRequest{
+		Specifier: "a",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := a.Evaluate(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := l.modules["b"].Evaluate(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !during.Equal(p) || !after.Equal(p) {
+		t.Error("the failed cycle returned different evaluation promises")
+	}
+	if len(reports) != 1 || !reports[0].Equal(p) {
+		t.Errorf("reported %v, want only the cycle promise", reports)
+	}
+}
