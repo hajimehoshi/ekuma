@@ -176,9 +176,7 @@ func TestPromiseResolverInterrupt(t *testing.T) {
 		if err := res.Resolve(ctx, thenable); !errors.Is(err, errStop) {
 			t.Errorf("Resolve: got %v, want %v", err, errStop)
 		}
-		if err := res.Resolve(t.Context(), 1); err != nil {
-			t.Errorf("later Resolve: %v", err)
-		}
+		checkUnusable(t, func() { res.Resolve(t.Context(), 1) })
 		if st, _ := p.PromiseState(); st != ekuma.PromisePending {
 			t.Errorf("got %v, want pending", st)
 		}
@@ -193,10 +191,6 @@ func TestPromiseResolverInterrupt(t *testing.T) {
 		if st, v := p.PromiseState(); st != ekuma.PromiseFulfilled || v.Int() != 1 {
 			t.Errorf("got %v %v, want fulfilled 1", st, v)
 		}
-		// The interruption discards the pending reaction job.
-		if got := run(t, vm, `ran`); got != "false" {
-			t.Errorf("ran: got %s, want false", got)
-		}
 	})
 
 	t.Run("done before the call", func(t *testing.T) {
@@ -209,12 +203,7 @@ func TestPromiseResolverInterrupt(t *testing.T) {
 		if st, _ := p.PromiseState(); st != ekuma.PromisePending {
 			t.Errorf("got %v, want pending", st)
 		}
-		if err := res.Resolve(t.Context(), 2); err != nil {
-			t.Errorf("later Resolve: %v", err)
-		}
-		if st, v := p.PromiseState(); st != ekuma.PromiseFulfilled || v.Int() != 2 {
-			t.Errorf("after the later call: got %v %v, want fulfilled 2", st, v)
-		}
+		checkUnusable(t, func() { res.Resolve(t.Context(), 2) })
 	})
 }
 
@@ -351,39 +340,13 @@ func TestUnhandledRejectionChangesByReports(t *testing.T) {
 	}
 }
 
-// TestUnhandledRejectionInterrupted checks that an interruption discards the pending rejections,
-// and keeps the callback and the deferral of the reports.
-func TestUnhandledRejectionInterrupted(t *testing.T) {
+func TestUnhandledRejectionDeferral(t *testing.T) {
 	var vm ekuma.VM
 	var got []string
 	vm.SetUnhandledRejection(func(_ context.Context, promise, reason ekuma.Value) {
 		got = append(got, reason.String())
 	})
-	interrupt := func() {
-		t.Helper()
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		stop := vm.FuncOf("stop", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
-			cancel()
-			return nil, nil
-		})
-		if err := vm.Global().Set(t.Context(), "stop", stop); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := runScript(ctx, &vm, "test", `Promise.reject("discarded"); stop(); for (;;) {}`); !errors.Is(err, context.Canceled) {
-			t.Fatalf("got %v, want %v", err, context.Canceled)
-		}
-	}
-
-	interrupt()
-	run(t, &vm, `Promise.reject("a")`)
-	if want := []string{"a"}; !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
-	}
-
-	got = nil
 	ekuma.DeferUnhandledRejections(&vm)
-	interrupt()
 	run(t, &vm, `Promise.reject("b"); Promise.reject("c")`)
 	if got != nil {
 		t.Errorf("while deferred: got %q, want none", got)

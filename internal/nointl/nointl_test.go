@@ -179,72 +179,36 @@ func TestCrossRealmJoinCycleWithoutIntl(t *testing.T) {
 	if got := v.String(); got != "ok" {
 		t.Fatalf("got %q, want ok", got)
 	}
+}
 
-	// Interruption during a cross-realm cyclic join unwinds active guards.
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	if err := vm.Global().Set(t.Context(), "cancelNow", vm.FuncOf("cancelNow", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
-		cancel()
-		return nil, nil
-	})); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runScript(&vm, `
-		var interruptMode = true;
-		var arr = [null, {
-			toString() {
-				if (interruptMode) {
-					cancelNow();
-					for (;;) {}
-				}
-				return "after";
-			},
-			toLocaleString() {
-				if (interruptMode) {
-					cancelNow();
-					for (;;) {}
-				}
-				return "after-locale";
-			},
-		}];
-		arr[0] = arr;
-		Object.setPrototypeOf(arr, r2.Array.prototype);
-	`); err != nil {
-		t.Fatal(err)
-	}
-	s, err := vm.ParseScript(t.Context(), "interrupt-join.js", `r1.Array.prototype.join.call(arr)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Evaluate(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("interrupted join: got %v, want context.Canceled", err)
-	}
-
-	ctx2, cancel2 := context.WithCancel(t.Context())
-	defer cancel2()
-	if err := vm.Global().Set(t.Context(), "cancelNow", vm.FuncOf("cancelNow", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
-		cancel2()
-		return nil, nil
-	})); err != nil {
-		t.Fatal(err)
-	}
-	s2, err := vm.ParseScript(t.Context(), "interrupt-locale.js", `r1.Array.prototype.toLocaleString.call(arr)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s2.Evaluate(ctx2); !errors.Is(err, context.Canceled) {
-		t.Fatalf("interrupted toLocaleString: got %v, want context.Canceled", err)
-	}
-
-	v, err = runScript(&vm, `
-		interruptMode = false;
-		r1.Array.prototype.join.call(arr) + "|" + r1.Array.prototype.toLocaleString.call(arr);
-	`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := v.String(), ",after|,after-locale"; got != want {
-		t.Errorf("after interruption: got %q, want %q", got, want)
+func TestCrossRealmJoinInterruptWithoutIntl(t *testing.T) {
+	for _, method := range []string{"join", "toLocaleString"} {
+		t.Run(method, func(t *testing.T) {
+			var vm ekuma.VM
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			other := vm.NewRealm()
+			if err := vm.Global().Set(t.Context(), "other", other.Global()); err != nil {
+				t.Fatal(err)
+			}
+			if err := vm.Global().Set(t.Context(), "cancelNow", ekuma.Func(func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				cancel()
+				return nil, nil
+			})); err != nil {
+				t.Fatal(err)
+			}
+			s, err := vm.ParseScript(ctx, "interrupt-join.js", `
+				const arr = [null, {toString: cancelNow, toLocaleString: cancelNow}];
+				arr[0] = arr;
+				other.Array.prototype.`+method+`.call(arr);
+			`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Evaluate(ctx); !errors.Is(err, context.Canceled) {
+				t.Errorf("Evaluate: got %v, want context.Canceled", err)
+			}
+		})
 	}
 }
 

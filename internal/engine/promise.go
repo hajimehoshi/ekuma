@@ -129,10 +129,6 @@ type job struct {
 	// callback is the selected reaction handler, the then method, or the callback of
 	// [ExecutionContext.QueueMicrotask].
 	callback *storage.Object
-
-	// waiter is set on a jobResolve whose waiter should be re-queued into the mailbox if
-	// dropJobs discards the job before it runs.
-	waiter *waiter
 }
 
 // IsPromise implements IsPromise.
@@ -946,9 +942,6 @@ func (j *job) run(cx *ExecutionContext) {
 		return
 	}
 	r := &j.reaction
-	if r.gen != nil {
-		defer r.gen.abortOnPanic()
-	}
 	switch r.kind {
 	case reactionAwait:
 		mode := ResumeNext
@@ -1038,7 +1031,7 @@ func (cx *ExecutionContext) promiseResolveThenableJob(p *storage.Object, thenabl
 // FinalizationRegistry objects. It does nothing unless it is called by the outermost call
 // into the engine, as jobs only run when no other JavaScript is running.
 func (cx *ExecutionContext) runJobs() {
-	if cx.entered != 1 || cx.awaiting || cx.abortCause != nil {
+	if cx.entered != 1 || cx.awaiting {
 		return
 	}
 	for {
@@ -1054,9 +1047,6 @@ func (cx *ExecutionContext) runJobs() {
 					j.env.enter(j.run)
 				} else {
 					j.env.runIfAttached(j.run)
-				}
-				if cx.abortCause != nil {
-					return
 				}
 				cx.ClearKeptObjects()
 				cx.clearStale()
@@ -1077,15 +1067,9 @@ func (cx *ExecutionContext) runJobs() {
 		// The reports can queue jobs and reject promises.
 		if cx.notifyRejectedPromises() {
 			cx.jobsRan = true
-			if cx.abortCause != nil {
-				return
-			}
 			cx.ClearKeptObjects()
 			cx.clearStale()
 			continue
-		}
-		if cx.abortCause != nil {
-			break
 		}
 		cx.ClearKeptObjects()
 		cx.clearStale()
@@ -1124,75 +1108,6 @@ func (cx *ExecutionContext) notifyRejectedPromises() bool {
 		if cx.Interrupted() {
 			cx.Poll()
 		}
-		if cx.abortCause != nil {
-			break
-		}
 	}
 	return len(promises) != 0
-}
-
-func abortReactionAction(cx *ExecutionContext, r *reactionAction, cause error) {
-	switch {
-	case r.gen != nil:
-		g := r.gen
-		mod := g.module
-		g.abort()
-		if mod != nil {
-			cx.rejectModuleEvaluations([]*Module{mod}, cause)
-		}
-	case r.kind == reactionModule && r.module != nil:
-		cx.rejectModuleEvaluations([]*Module{r.module}, cause)
-	}
-}
-
-func abortPromiseReactions(fallback *ExecutionContext, p *storage.Object, cause error) {
-	if p == nil {
-		return
-	}
-	d := promiseOf(p)
-	if len(d.reactions) == 0 {
-		return
-	}
-	reactions := d.reactions
-	d.reactions = nil
-	for i := range reactions {
-		r := &reactions[i]
-		rcx := r.env.context
-		if rcx == nil {
-			rcx = CreationContext(p)
-		}
-		if rcx == nil {
-			rcx = fallback
-		}
-		abortReactionAction(rcx, &r.action, cause)
-	}
-}
-
-// dropJobs discards pending jobs and unhandled rejection reports, aborting generators and
-// rejecting async module evaluations whose resumption jobs are discarded, and aborting the
-// reactions of the promise of a discarded thenable or resolve job. A resolve job of an
-// Atomics.waitAsync waiter is kept by returning its waiter to the mailbox.
-func (ag *agent) dropJobs(cause error) {
-	var waiters []*waiter
-	for !ag.jobs.isEmpty() {
-		jobs := ag.jobs.jobs[ag.jobs.head:]
-		ag.jobs = jobQueue{}
-		for i := range jobs {
-			j := &jobs[i]
-			switch j.kind {
-			case jobReaction:
-				abortReactionAction(j.env.context, &j.reaction, cause)
-			case jobThenable:
-				abortPromiseReactions(j.env.context, j.promise, cause)
-			case jobResolve:
-				if j.waiter != nil {
-					waiters = append(waiters, j.waiter)
-					continue
-				}
-				abortPromiseReactions(j.env.context, j.promise, cause)
-			}
-		}
-	}
-	ag.mailbox.prepend(waiters)
-	ag.rejections.reset()
 }

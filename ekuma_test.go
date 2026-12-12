@@ -1836,9 +1836,7 @@ func TestGetCancellation(t *testing.T) {
 				if _, err := obj.Get(ctx, "result"); !errors.Is(err, cause) {
 					t.Errorf("Get(result): got %v, want %v", err, cause)
 				}
-				if got, err := obj.Get(t.Context(), "stable"); err != nil || !got.Equal(vm.ValueOf(42)) {
-					t.Errorf("Get(stable) after cancellation: got %v, %v, want 42, nil", got, err)
-				}
+				checkUnusable(t, func() { obj.Get(t.Context(), "stable") })
 			})
 		})
 	}
@@ -1868,13 +1866,7 @@ func TestThrowingCallJobInterruption(t *testing.T) {
 	if _, err := v.Invoke(ctx); !errors.Is(err, context.Canceled) {
 		t.Errorf("Invoke: got %v, want context.Canceled", err)
 	}
-	v, err = runScript(t.Context(), &vm, "after", `ran`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v.Truthy() {
-		t.Error("interrupted jobs were not discarded")
-	}
+	checkUnusable(t, func() { v.Invoke(t.Context()) })
 }
 
 // TestJobOrder checks when the jobs run relative to the script and to calls from Go.
@@ -1907,6 +1899,60 @@ func TestJobOrder(t *testing.T) {
 	}
 }
 
+func TestCanceledValuePrecedence(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var vm, other ekuma.VM
+	obj := vm.Global()
+	var unsupported *ekuma.ValueError
+	if _, err := ekuma.Undefined.Get(ctx, "x"); !errors.As(err, &unsupported) {
+		t.Errorf("Undefined.Get: got %v, want ValueError", err)
+	}
+	if _, err := obj.Invoke(ctx); !errors.As(err, &unsupported) {
+		t.Errorf("Invoke: got %v, want ValueError", err)
+	}
+	key := other.ValueOf("key")
+	if got := recoverHostPanic(func() { obj.GetWithValueKey(ctx, key) }); got == nil {
+		t.Error("foreign key did not panic")
+	}
+	vm.Global()
+}
+
+func TestCanceledBeforeStart(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, name := range []string{"Evaluate", "Get", "Invoke", "Module.Evaluate"} {
+		t.Run(name, func(t *testing.T) {
+			var vm ekuma.VM
+			var err error
+			switch name {
+			case "Evaluate":
+				var s *ekuma.Script
+				s, err = vm.ParseScript(t.Context(), "test", "1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = s.Evaluate(ctx)
+			case "Get":
+				_, err = vm.Global().Get(ctx, "x")
+			case "Invoke":
+				f := vm.FuncOf("f", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					t.Error("canceled call ran")
+					return nil, nil
+				})
+				_, err = f.Invoke(ctx)
+			case "Module.Evaluate":
+				m := vm.NewSyntheticModule("test", nil)
+				_, err = m.Evaluate(ctx)
+			}
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("got %v, want context.Canceled", err)
+			}
+			checkUnusable(t, func() { vm.Global() })
+		})
+	}
+}
+
 func TestCancel(t *testing.T) {
 	var vm ekuma.VM
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
@@ -1914,27 +1960,7 @@ func TestCancel(t *testing.T) {
 	if _, err := runScript(ctx, &vm, "loop", `for (;;) {}`); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("got %v, want context.DeadlineExceeded", err)
 	}
-	// A cancellation does not affect later calls.
-	v, err := runScript(t.Context(), &vm, "after", `var n = 0; for (var i = 0; i < 1000; i++) n += i; n`)
-	if err != nil {
-		t.Fatalf("runScript: %v", err)
-	}
-	if n := v.Int(); n != 499500 {
-		t.Errorf("got %v, want 499500", n)
-	}
-	// A context that is already done runs nothing.
-	done, cancelDone := context.WithCancel(t.Context())
-	cancelDone()
-	if _, err := runScript(done, &vm, "never", `globalThis.ran = true`); !errors.Is(err, context.Canceled) {
-		t.Errorf("got %v, want context.Canceled", err)
-	}
-	ran, err := vm.Global().Get(t.Context(), "ran")
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	if !ran.IsUndefined() {
-		t.Errorf("a script ran under a context that was already done")
-	}
+	checkUnusable(t, func() { vm.Global() })
 }
 
 // TestCancelBeforeCalls checks that no call starts after a host callback cancels the evaluation,
@@ -1967,7 +1993,7 @@ func TestCancelBeforeCalls(t *testing.T) {
 		},
 		{
 			name: "callback of a built-in",
-			src:  `[1, 2].forEach(function (x) { if (x === 1) step(); else ran = true; });`,
+			src:  `[1, 2].forEach(function (x) { if (x === 1) step(); else ran[0] = 1; });`,
 		},
 		{
 			name: "host function called back by a built-in",
@@ -1992,21 +2018,21 @@ func TestCancelBeforeCalls(t *testing.T) {
 				}
 				// The fast paths take calls of functions that have run, when the VM has room for
 				// more frames.
-				src := `var ran = false; function f() { ran = true; }
+				var ran [1]byte
+				if err := vm.Global().Set(t.Context(), "result", vm.NewArrayBuffer(ran[:])); err != nil {
+					t.Fatal(err)
+				}
+				src := `const ran = new Uint8Array(result); function f() { ran[0] = 1; }
 					(function nest(n) { if (n > 0) nest(n - 1); else f(); })(8);
-					ran = false;` + tc.src
+					ran[0] = 0;` + tc.src
 				if _, err := runScript(ctx, &vm, "cancel", src); !errors.Is(err, context.Canceled) {
 					t.Errorf("got %v, want context.Canceled", err)
 				}
+				if ran[0] != 0 {
+					t.Error("a function ran after cancellation")
+				}
 				if steps != 1 {
 					t.Errorf("got %d calls of step, want 1", steps)
-				}
-				ran, err := vm.Global().Get(t.Context(), "ran")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if ran.Bool() {
-					t.Errorf("a function ran after the cancellation")
 				}
 			})
 		})
@@ -2069,13 +2095,7 @@ func TestCancelNested(t *testing.T) {
 	if returned {
 		t.Errorf("the Func continued after the interruption")
 	}
-	if v, err := global.Get(t.Context(), "caught"); err != nil || v.Truthy() {
-		t.Errorf("caught = %v, %v: the script caught the interruption", v, err)
-	}
-	// The VM stays usable.
-	if v, err := runScript(t.Context(), &vm, "after", `1 + 1`); err != nil || v.Int() != 2 {
-		t.Errorf("after the interruption: %v, %v, want 2", v, err)
-	}
+	checkUnusable(t, func() { global.Get(t.Context(), "caught") })
 }
 
 func checkArgumentStorage(t *testing.T, vm *ekuma.VM, wantArgs, wantCallArgs int) {
@@ -2106,13 +2126,11 @@ func TestArgumentStorageInterrupted(t *testing.T) {
 	if err := vm.Global().Set(t.Context(), "outer", outer); err != nil {
 		t.Fatal(err)
 	}
-	for range 3 {
-		_, _ = runScript(t.Context(), &vm, "outer", `outer({})`)
-		if returned {
-			t.Error("host callback returned after interruption")
-		}
-		checkArgumentStorage(t, &vm, 0, 0)
+	_, _ = runScript(t.Context(), &vm, "outer", `outer({})`)
+	if returned {
+		t.Error("host callback returned after interruption")
 	}
+	checkArgumentStorage(t, &vm, 0, 0)
 }
 
 func TestArgumentStorageConversionPanicReentrant(t *testing.T) {
@@ -2152,37 +2170,29 @@ func TestArgumentStorageConversionPanicReentrant(t *testing.T) {
 }
 
 func TestCanceledGeneratorRequests(t *testing.T) {
-	var vm ekuma.VM
-	ctx, cancel := context.WithCancelCause(t.Context())
-	cause := errors.New("stop generator")
-	cancel(cause)
-	if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
-		return args[0].Invoke(ctx)
-	})); err != nil {
-		t.Fatal(err)
-	}
-	obj, err := runScript(t.Context(), &vm, "setup", `
+	for _, name := range []string{"sync", "async"} {
+		var vm ekuma.VM
+		ctx, cancel := context.WithCancelCause(t.Context())
+		cause := errors.New("stop generator")
+		cancel(cause)
+		if err := vm.Global().Set(t.Context(), "stop", vm.FuncOf("stop", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+			return args[0].Invoke(ctx)
+		})); err != nil {
+			t.Fatal(err)
+		}
+		obj, err := runScript(t.Context(), &vm, "setup", `
 		var g = (function* () { stop(() => {}); })();
 		var ag = (async function* () {})();
 		({
 			get sync() { return g.next(); },
 			get async() { return ag.return({ get then() { stop(() => {}); } }); }
 		})`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"sync", "async"} {
+		if err != nil {
+			t.Fatal(err)
+		}
 		if _, err := obj.Get(t.Context(), name); err != cause {
 			t.Errorf("Get(%q) returned %T %v, want the cancellation cause", name, err, err)
 		}
-	}
-	done, err := runScript(t.Context(), &vm, "sync", "g.next().done")
-	if err != nil || !done.Truthy() {
-		t.Errorf("g.next().done = %v, %v, want true", done, err)
-	}
-	run(t, &vm, "var done; ag.next().then(r => done = r.done)")
-	if got := run(t, &vm, "done"); got != "true" {
-		t.Errorf("next async generator request: done = %s, want true", got)
 	}
 }
 
@@ -2210,9 +2220,7 @@ func TestCancelNestedContext(t *testing.T) {
 			if returned {
 				t.Error("the Func continued after the interruption")
 			}
-			if v, err := runScript(t.Context(), &vm, "after", `caught ? 0 : 1 + 1`); err != nil || v.Int() != 2 {
-				t.Errorf("after the interruption: %v, %v, want 2", v, err)
-			}
+			checkUnusable(t, func() { vm.Global() })
 		})
 	}
 }
@@ -2249,16 +2257,7 @@ func TestCancelNestedDoneContext(t *testing.T) {
 		if returned {
 			t.Error("the Func continued after the interruption")
 		}
-		if v, err := runScript(t.Context(), &vm, "after", `caught ? 0 : 1 + 1`); err != nil || v.Int() != 2 {
-			t.Errorf("after the interruption: %v, %v, want 2", v, err)
-		}
-		// The outermost call returns the cause without running.
-		if _, err := runScript(ctx, &vm, "outermost", `caught = true`); !errors.Is(err, cause) {
-			t.Errorf("outermost call: got %v, want %v", err, cause)
-		}
-		if v, err := runScript(t.Context(), &vm, "after", `caught ? 0 : 1 + 1`); err != nil || v.Int() != 2 {
-			t.Errorf("after the outermost call: %v, %v, want 2", v, err)
-		}
+		checkUnusable(t, func() { vm.Global() })
 	}
 }
 
@@ -2294,10 +2293,7 @@ func TestCancelNestedUnobserved(t *testing.T) {
 	if _, err := runScript(ctx, &vm, "nested", `h(); for (;;) { tick(); }`); !errors.Is(err, context.Canceled) {
 		t.Errorf("got %v, want context.Canceled", err)
 	}
-	// The cancellation does not affect later calls.
-	if v, err := runScript(t.Context(), &vm, "after", `for (var i = 0; i < 1000; i++) {} 1 + 1`); err != nil || v.Int() != 2 {
-		t.Errorf("after the cancellation: %v, %v, want 2", v, err)
-	}
+	checkUnusable(t, func() { vm.Global() })
 }
 
 // TestCancelNestedContextUnobserved checks that the context of a nested call that returned
@@ -2414,9 +2410,7 @@ func TestCancelNestedRecovered(t *testing.T) {
 			if ranAgain {
 				t.Error("a call after the recovered interruption ran")
 			}
-			if v, err := runScript(t.Context(), &vm, "after", `caught || after ? 0 : 1 + 1`); err != nil || v.Int() != 2 {
-				t.Errorf("after the interruption: %v, %v, want 2", v, err)
-			}
+			checkUnusable(t, func() { vm.Global() })
 		})
 	}
 }
@@ -2446,9 +2440,6 @@ func TestCancelFillGeneric(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("got %v, want context.Canceled", err)
 	}
-	if v, err := vm.Global().Get(t.Context(), "after"); err != nil || v.Truthy() {
-		t.Errorf("after = %v, %v: the script continued after fill", v, err)
-	}
 }
 
 // TestCancelSetMethod checks that a Set method that looks the elements up in the table of its Set
@@ -2475,9 +2466,6 @@ func TestCancelSetMethod(t *testing.T) {
 		after = true;`)
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("got %v, want context.Canceled", err)
-	}
-	if v, err := vm.Global().Get(t.Context(), "after"); err != nil || v.Truthy() {
-		t.Errorf("after = %v, %v: the script continued after isSubsetOf", v, err)
 	}
 }
 
@@ -2574,9 +2562,6 @@ func TestCancelSearches(t *testing.T) {
 			}
 			if !errors.Is(err, context.Canceled) {
 				t.Errorf("got %v, want context.Canceled", err)
-			}
-			if v, err := vm.Global().Get(t.Context(), "after"); err != nil || v.Truthy() {
-				t.Errorf("after = %v, %v: the script continued after the search", v, err)
 			}
 		})
 	}
@@ -2714,9 +2699,6 @@ func TestCancelScans(t *testing.T) {
 				if !errors.Is(err, context.Canceled) {
 					t.Errorf("got %v, want context.Canceled", err)
 				}
-				if v, err := vm.Global().Get(t.Context(), "after"); err != nil || v.Truthy() {
-					t.Errorf("after = %v, %v: the script continued after the scan", v, err)
-				}
 			})
 		})
 	}
@@ -2728,13 +2710,21 @@ func TestInternalError(t *testing.T) {
 	if err := vm.Global().Set(t.Context(), "fail", ekuma.InternalFailureFunc(&vm, cause)); err != nil {
 		t.Fatal(err)
 	}
+	var ran [1]byte
+	if err := vm.Global().Set(t.Context(), "result", vm.NewArrayBuffer(ran[:])); err != nil {
+		t.Fatal(err)
+	}
 	_, err := runScript(t.Context(), &vm, "failure", `
-  var caught = false, finalized = false, jobRan = false;
-  function* work() { try { fail(); } catch (e) { caught = true; } finally { finalized = true; } }
-  var iterator = work();
-  Promise.resolve().then(() => { jobRan = true; });
-  iterator.next();
- `)
+		const ran = new Uint8Array(result);
+		function* work() {
+			try { fail(); } catch (e) { ran[0] = 1; } finally { ran[0] = 2; }
+		}
+		Promise.resolve().then(() => { ran[0] = 3; });
+		work().next();
+	`)
+	if ran[0] != 0 {
+		t.Errorf("JavaScript ran after internal failure, marker = %d", ran[0])
+	}
 	var internal *ekuma.InternalError
 	if !errors.As(err, &internal) || !errors.Is(err, cause) {
 		t.Errorf("Evaluate: %T %v, want InternalError wrapping cause", err, err)
@@ -2742,13 +2732,7 @@ func TestInternalError(t *testing.T) {
 	if _, ok := errors.AsType[*ekuma.ScriptError](err); ok {
 		t.Errorf("internal failure became a ScriptError: %v", err)
 	}
-	v, err := runScript(t.Context(), &vm, "after", `!caught && !finalized && !jobRan && iterator.next().done`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !v.Bool() {
-		t.Error("abandoned execution resumed")
-	}
+	checkUnusable(t, func() { vm.Global() })
 }
 
 func TestInternalErrorReentrant(t *testing.T) {
@@ -2802,86 +2786,7 @@ func TestInternalErrorRecoveredByHost(t *testing.T) {
 	if !secondUnwound || afterSecond {
 		t.Errorf("reentrant call after recovered internal failure: unwound=%t afterSecond=%t, want true false", secondUnwound, afterSecond)
 	}
-	v, err := runScript(t.Context(), &vm, "after", `!jobRan && !afterHost`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !v.Bool() {
-		t.Error("code or jobs ran after a recovered internal failure")
-	}
-}
-
-func TestCancelDropJobsAbortsAsyncGenerator(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		setup   string
-		trigger string
-	}{
-		{
-			name: "Executing",
-			setup: `
-				var resolveAwaited;
-				var p = new Promise(r => { resolveAwaited = r; });
-				async function* gen() { await p; yield 1; }
-				var g = gen();
-				g.next();
-			`,
-			trigger: `resolveAwaited(42); for (;;) {}`,
-		},
-		{
-			name: "DrainingQueue",
-			setup: `
-				var resolveAwaited;
-				var p = new Promise(r => { resolveAwaited = r; });
-				async function* gen() { yield 1; }
-				var g = gen();
-				g.return(p);
-			`,
-			trigger: `resolveAwaited(42); for (;;) {}`,
-		},
-		{
-			name: "ExecutingThenable",
-			setup: `
-				async function* gen() { await { then(r) { r(42); } }; yield 1; }
-				var g = gen();
-			`,
-			trigger: `g.next(); for (;;) {}`,
-		},
-		{
-			name: "DrainingQueueThenable",
-			setup: `
-				async function* gen() { yield 1; }
-				var g = gen();
-			`,
-			trigger: `g.return({ then(r) { r(42); } }); for (;;) {}`,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			var vm ekuma.VM
-			if _, err := runScript(ctx, &vm, "setup", tc.setup); err != nil {
-				t.Fatal(err)
-			}
-			cancelCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
-			defer cancel()
-			if _, err := runScript(cancelCtx, &vm, "settle-and-loop", tc.trigger); !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("loop: got %v, want context.DeadlineExceeded", err)
-			}
-			if _, err := runScript(ctx, &vm, "after", `
-				var result;
-				g.next().then(r => { result = r; });
-			`); err != nil {
-				t.Fatal(err)
-			}
-			doneVal, err := runScript(ctx, &vm, "check", `result && result.done === true && result.value === undefined`)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !doneVal.Bool() {
-				t.Error("async generator wedged after its resumption job was dropped")
-			}
-		})
-	}
+	checkUnusable(t, func() { vm.Global() })
 }
 
 func TestInternalErrorJob(t *testing.T) {
@@ -2896,67 +2801,10 @@ func TestInternalErrorJob(t *testing.T) {
 	}
 }
 
-// TestGoPanic checks that a Go panic that passes through the VM leaves it as usable as
-// an interruption does.
-func TestGoPanic(t *testing.T) {
-	var vm, foreignVM ekuma.VM
-	foreign := foreignVM.Global()
-	global := vm.Global()
-	// Returning another VM's object raises an ownership panic.
-	if err := global.Set(t.Context(), "bad", vm.FuncOf("bad", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
-		return foreign, nil
-	})); err != nil {
-		t.Fatalf("Set: %v", err)
-	}
-	panics := func(f func()) (panicked bool) {
-		defer func() {
-			if recover() != nil {
-				panicked = true
-			}
-		}()
-		f()
-		return false
-	}
-	// state is the recursion depth that is left and the stack trace of a new script.
-	state := func() string {
-		t.Helper()
-		v, err := runScript(t.Context(), &vm, "state", `
-			function d(n) { try { return d(n + 1); } catch (e) { return n; } }
-			d(0) + "\n" + new Error().stack`)
-		if err != nil {
-			t.Fatalf("runScript: %v", err)
-		}
-		return v.String()
-	}
-	want := state()
-
-	for range 3 {
-		if !panics(func() {
-			_, _ = runScript(t.Context(), &vm, "panic", `function f(n) { return n ? f(n - 1) : bad(); } f(100)`)
-		}) {
-			t.Fatal("the script did not panic")
-		}
-	}
-	if got := state(); got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
-
-	// The panic ends the module evaluation in progress.
-	m, err := vm.ParseModule(t.Context(), "panic", `bad();`)
-	if err != nil {
-		t.Fatalf("ParseModule: %v", err)
-	}
-	if !panics(func() {
-		_, _ = m.Evaluate(t.Context())
-	}) {
-		t.Fatal("the module did not panic")
-	}
-	p, err := m.Evaluate(t.Context())
-	if err != nil {
-		t.Fatalf("Evaluate: %v", err)
-	}
-	if st, _ := p.PromiseState(); st != ekuma.PromiseRejected {
-		t.Errorf("got %v, want rejected", st)
+func checkUnusable(t *testing.T, f func()) {
+	t.Helper()
+	if got := recoverHostPanic(f); got != "ekuma: VM is unusable" {
+		t.Errorf("panic = %v, want ekuma: VM is unusable", got)
 	}
 }
 
@@ -2966,189 +2814,86 @@ func recoverHostPanic(f func()) (value any) {
 	return nil
 }
 
-// TestHostPanicReentrantRecovery checks that a host can recover and continue its caller.
 func TestHostPanicReentrantRecovery(t *testing.T) {
 	var vm ekuma.VM
 	marker := new(int)
-	if err := vm.Global().Set(t.Context(), "bad", vm.FuncOf("bad", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+	inner := vm.FuncOf("inner", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
 		panic(marker)
-	})); err != nil {
-		t.Fatal(err)
-	}
-	inner, err := vm.ParseScript(t.Context(), "inner", `
-		function abandoned() {
-			let x = 42; saved = () => x;
-			try { bad(); } catch (_) { caught = true; } finally { finalized = true; }
-		}
-		Promise.resolve().then(() => jobs++);
-		abandoned();`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := vm.Global().Set(t.Context(), "recoverInner", vm.FuncOf("recoverInner", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
-		// Repeated failures exhaust the call limit if abandoned frames remain.
-		for range 400 {
-			if got := recoverHostPanic(func() { _, _ = inner.Evaluate(t.Context()) }); got != marker {
-				t.Errorf("panic = %v, want original marker", got)
-			}
-		}
-		return 7, nil
-	})); err != nil {
-		t.Fatal(err)
-	}
-	if got := run(t, &vm, `
-		var saved, caught = false, finalized = false, jobs = 0;
-		function outer() { let x = 10; return recoverInner() + x; }
-		[outer(), saved(), caught, finalized].join()`); got != "17,42,false,false" {
-		t.Errorf("result = %s", got)
-	}
-	if got := run(t, &vm, `jobs`); got != "0" {
-		t.Errorf("abandoned jobs ran: %s", got)
-	}
-}
-
-// TestHostPanicGenerators checks that aborted activations close without running finally.
-func TestHostPanicGenerators(t *testing.T) {
-	var vm ekuma.VM
-	marker := new(int)
-	if err := vm.Global().Set(t.Context(), "bad", vm.FuncOf("bad", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
-		panic(marker)
-	})); err != nil {
-		t.Fatal(err)
-	}
-	run(t, &vm, `
-		var saved, finalized = false;
-		var g = (function* () {
-			let x = 42; saved = () => x;
-			try { bad(); } finally { finalized = true; }
-		})();
-		var ag = (async function* () { bad(); })();`)
-	for _, src := range []string{`g.next()`, `ag.next()`} {
-		if got := recoverHostPanic(func() { _, _ = runScript(t.Context(), &vm, "generator", src) }); got != marker {
+	})
+	outer := vm.FuncOf("outer", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+		if got := recoverHostPanic(func() { inner.Invoke(ctx) }); got != marker {
 			t.Errorf("panic = %v, want original marker", got)
 		}
-	}
-	if got := run(t, &vm, `[g.next().done, saved(), finalized].join()`); got != "true,42,false" {
-		t.Errorf("generator after abort = %s", got)
-	}
-	run(t, &vm, `var done; ag.next().then(r => done = r.done);`)
-	if got := run(t, &vm, `done`); got != "true" {
-		t.Errorf("async generator after abort = %s", got)
-	}
+		checkUnusable(t, func() { vm.ValueOf(1) })
+		return nil, nil
+	})
+	checkUnusable(t, func() { outer.Invoke(t.Context()) })
 }
 
-// TestHostPanicJobRecovery checks that recovered panics stop the current job drain.
-func TestHostPanicJobRecovery(t *testing.T) {
-	for _, reports := range []bool{false, true} {
-		t.Run(fmt.Sprintf("reports=%t", reports), func(t *testing.T) {
-			var vm ekuma.VM
-			marker := new(int)
-			if err := vm.Global().Set(t.Context(), "bad", vm.FuncOf("bad", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
-				panic(marker)
-			})); err != nil {
-				t.Fatal(err)
-			}
-			inner, err := vm.ParseScript(t.Context(), "inner", `bad()`)
-			if err != nil {
-				t.Fatal(err)
-			}
-			recoverInner := func() {
-				if got := recoverHostPanic(func() { _, _ = inner.Evaluate(t.Context()) }); got != marker {
-					t.Errorf("panic = %v, want original marker", got)
-				}
-			}
-			if reports {
-				var notified int
-				vm.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) {
-					notified++
-					recoverInner()
-				})
-				run(t, &vm, `Promise.reject(1); Promise.reject(2);`)
-				if notified != 1 {
-					t.Errorf("reports = %d, want 1", notified)
-				}
-			} else {
-				if err := vm.Global().Set(t.Context(), "recoverInner", vm.FuncOf("recoverInner", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
-					recoverInner()
-					return nil, nil
-				})); err != nil {
-					t.Fatal(err)
-				}
-				run(t, &vm, `var jobs = 0; Promise.resolve().then(recoverInner); Promise.resolve().then(() => jobs++);`)
-				if got := run(t, &vm, `jobs`); got != "0" {
-					t.Errorf("abandoned jobs ran: %s", got)
-				}
-			}
-		})
-	}
-}
-
-// TestHostPanicAsyncGeneratorStep checks aborts after the interpreter frame is gone.
-func TestHostPanicAsyncGeneratorStep(t *testing.T) {
-	for _, src := range []string{
-		`var g = (async function* () {})(); g.return({get then() { bad(); }});`,
-		`var g = (async function* () { await 0; })();
-		 Object.defineProperty(Object.prototype, "then", { configurable: true, get() {
-			 delete Object.prototype.then; bad();
-		 }}); g.next();`,
-	} {
-		t.Run(src, func(t *testing.T) {
-			var vm ekuma.VM
-			marker := new(int)
-			if err := vm.Global().Set(t.Context(), "bad", vm.FuncOf("bad", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
-				panic(marker)
-			})); err != nil {
-				t.Fatal(err)
-			}
-			if got := recoverHostPanic(func() { _, _ = runScript(t.Context(), &vm, "step", src) }); got != marker {
-				t.Errorf("panic = %v, want original marker", got)
-				return
-			}
-			run(t, &vm, `var done; g.next().then(r => done = r.done);`)
-			if got := run(t, &vm, `done`); got != "true" {
-				t.Errorf("async generator after abort = %s", got)
-			}
-		})
-	}
+func TestHostGoexit(t *testing.T) {
+	var vm ekuma.VM
+	f := vm.FuncOf("exit", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		runtime.Goexit()
+		return nil, nil
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.Invoke(t.Context())
+		t.Error("Invoke returned after Goexit")
+	}()
+	<-done
+	checkUnusable(t, func() { vm.Global() })
 }
 
 // TestCancelRegExp checks that a match that backtracks for too long can be stopped.
 func TestCancelRegExp(t *testing.T) {
-	var vm ekuma.VM
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := runScript(ctx, &vm, "backtrack", `/^(a+)+$/.test("a".repeat(40) + "b")`); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("got %v, want context.DeadlineExceeded", err)
-	}
-	// Each match of a global replace is cheap, but there are many of them.
-	ctx, cancel = context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := runScript(ctx, &vm, "global", `"x".repeat(1 << 26).replace(/x/g, "y")`); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("global replace: got %v, want context.DeadlineExceeded", err)
-	}
-	ctx, cancel = context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := runScript(ctx, &vm, "escape", `RegExp.escape(",".repeat(1 << 26))`); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("escape: got %v, want context.DeadlineExceeded", err)
-	}
-	// Character class /v set operations, empty disjunctions, GetSubstitution, and quiet replace kernel.
 	for _, tc := range []struct {
 		name string
 		src  string
 	}{
-		{"v-set-union", `new RegExp("[" + "\\p{RGI_Emoji}".repeat(15000) + "]", "v")`},
-		{"v-set-sub", `new RegExp("[\\p{RGI_Emoji}" + "--\\q{x}".repeat(10000) + "]", "v")`},
-		{"empty-disj", `new RegExp("|".repeat(1 << 23))`},
-		{"subst-template", `RegExp.prototype[Symbol.replace].call({ flags: "", exec: () => ({ 0: "a", index: 0, length: 1 }) }, "a", "$1".repeat(1 << 23))`},
-		{"quiet-subst", `"a".repeat(16384).replace(/()a/g, "$1".repeat(8192))`},
+		{
+			name: "backtrack",
+			src:  `/^(a+)+$/.test("a".repeat(40) + "b")`,
+		},
+		{
+			name: "global",
+			src:  `"x".repeat(1 << 26).replace(/x/g, "y")`,
+		},
+		{
+			name: "escape",
+			src:  `RegExp.escape(",".repeat(1 << 26))`,
+		},
+		{
+			name: "v-set-union",
+			src:  `new RegExp("[" + "\\p{RGI_Emoji}".repeat(15000) + "]", "v")`,
+		},
+		{
+			name: "v-set-sub",
+			src:  `new RegExp("[\\p{RGI_Emoji}" + "--\\q{x}".repeat(10000) + "]", "v")`,
+		},
+		{
+			name: "empty-disj",
+			src:  `new RegExp("|".repeat(1 << 23))`,
+		},
+		{
+			name: "subst-template",
+			src:  `RegExp.prototype[Symbol.replace].call({ flags: "", exec: () => ({ 0: "a", index: 0, length: 1 }) }, "a", "$1".repeat(1 << 23))`,
+		},
+		{
+			name: "quiet-subst",
+			src:  `"a".repeat(16384).replace(/()a/g, "$1".repeat(8192))`,
+		},
 	} {
-		ctx, cancel = context.WithTimeout(t.Context(), 30*time.Millisecond)
+		var vm ekuma.VM
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
 		_, err := runScript(ctx, &vm, tc.name, tc.src)
 		cancel()
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("%s: got %v, want context.DeadlineExceeded", tc.name, err)
 		}
 	}
+	var vm ekuma.VM
 	// Empty-match huge-min repeat and "$<" template without '>' must complete quickly.
 	v, err := runScript(t.Context(), &vm, "fast-cases", `
 		const r1 = /(?:){2147483647}/.exec("");
@@ -3173,12 +2918,12 @@ func TestCancelRegExp(t *testing.T) {
 
 // TestCancelArrayIteration checks that iterating or filling a long array can be stopped.
 func TestCancelArrayIteration(t *testing.T) {
-	var vm ekuma.VM
 	for _, src := range []string{
 		`new Set(new Array(2 ** 32 - 1)).size`,
 		`new Uint8Array(new Array(2 ** 32 - 1)).length`,
 		`new Array(2 ** 32 - 1).fill(0).length`,
 	} {
+		var vm ekuma.VM
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 		_, err := runScript(ctx, &vm, "iterate", src)
 		cancel()
@@ -3199,13 +2944,7 @@ func TestCancelJSON(t *testing.T) {
 	if _, err := runScript(ctx, &vm, "parse", `JSON.parse(text)`); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("got %v, want context.DeadlineExceeded", err)
 	}
-	v, err := runScript(t.Context(), &vm, "after", `JSON.stringify(JSON.parse('{"a":[1]}'))`)
-	if err != nil {
-		t.Fatalf("runScript: %v", err)
-	}
-	if got, want := v.String(), `{"a":[1]}`; got != want {
-		t.Errorf("got %q, want %q", got, want)
-	}
+	checkUnusable(t, func() { vm.Global() })
 }
 
 // TestCancelBuiltins checks that a long call of a built-in function that runs no script code
@@ -3292,14 +3031,9 @@ func testCancelBulkCopy(t *testing.T) {
 		if _, err := runScript(ctx, &vm, "concat", src); !errors.Is(err, context.Canceled) {
 			t.Errorf("got %v, want context.Canceled", err)
 		}
-		if v, err := vm.Global().Get(t.Context(), "result"); err != nil || !v.IsUndefined() {
-			t.Errorf("result = %v, %v, want undefined after interruption", v, err)
-		}
 	})
 }
 
-// TestCancelJobs checks that a context stops a script whose jobs never run out, and that
-// the jobs that were pending then are dropped without affecting later calls.
 func TestCancelJobs(t *testing.T) {
 	// The scripts cancel the context once their jobs are running.
 	tests := []struct {
@@ -3329,16 +3063,7 @@ func TestCancelJobs(t *testing.T) {
 			if _, err := runScript(ctx, &vm, "endless", tt.src); !errors.Is(err, context.Canceled) {
 				t.Errorf("got %v, want context.Canceled", err)
 			}
-			if _, err := runScript(t.Context(), &vm, "after", `var before = count; var r = 0; Promise.resolve(5).then(v => { r = v; });`); err != nil {
-				t.Fatalf("runScript: %v", err)
-			}
-			v, err := runScript(t.Context(), &vm, "check", `[count >= 10, count === before, r].join()`)
-			if err != nil {
-				t.Fatalf("runScript: %v", err)
-			}
-			if got, want := v.String(), "true,true,5"; got != want {
-				t.Errorf("got %q, want %q", got, want)
-			}
+			checkUnusable(t, func() { vm.Global() })
 		})
 	}
 }
@@ -3431,19 +3156,11 @@ func TestRepeatedCopyInterrupt(t *testing.T) {
 				t.Errorf("got %v, want %v", err, cause)
 			}
 			withdraw()
-			done, err := vm.Global().Get(t.Context(), "done")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if done.Bool() {
-				t.Error("the operation was not interrupted")
-			}
+			checkUnusable(t, func() { vm.Global() })
 		})
 	}
 }
 
-// TestFillInterrupt checks that an interrupted fill leaves each element of the array either as it was
-// or with the new value.
 func TestFillInterrupt(t *testing.T) {
 	var vm ekuma.VM
 	cause := errors.New("interrupted")
@@ -3459,26 +3176,11 @@ func TestFillInterrupt(t *testing.T) {
 		t.Errorf("got %v, want %v", err, cause)
 	}
 	withdraw()
-	v, err := runScript(t.Context(), &vm, "check", `var others = 0;
-		for (var i = 0; i < a.length; i++) {
-			if (!(i in a) || a[i] !== 1 && a[i] !== "x") others++;
-		}
-		others`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := v.Float(); got != 0 {
-		t.Errorf("%v elements are neither the old value nor the new one", got)
-	}
+	checkUnusable(t, func() { vm.Global() })
 }
 
 // TestBigIntInterrupt checks that a context stops long operations on huge BigInts promptly.
 func TestBigIntInterrupt(t *testing.T) {
-	var vm ekuma.VM
-	// Powers of three have dense bits, which math/big takes long to multiply and divide.
-	if _, err := runScript(t.Context(), &vm, "prefix", `var y = 3n ** 16000000n, x = y * y, z = (x << 25400000n) + y;`); err != nil {
-		t.Fatal(err)
-	}
 	// Each of these takes seconds in one step of math/big. On js, wasm runs the steps between two
 	// polls several times slower, and a browser shares the CPU.
 	limit := 500 * time.Millisecond
@@ -3493,6 +3195,11 @@ func TestBigIntInterrupt(t *testing.T) {
 		// The parser converts the decimal digits to binary.
 		`eval("1" + "0".repeat(2 ** 23) + "n")`,
 	} {
+		var vm ekuma.VM
+		// Powers of three have dense bits, which math/big takes long to multiply and divide.
+		if _, err := runScript(t.Context(), &vm, "prefix", `var y = 3n ** 16000000n, x = y * y, z = (x << 25400000n) + y;`); err != nil {
+			t.Fatal(err)
+		}
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 		start := time.Now()
 		_, err := runScript(ctx, &vm, src, src)
@@ -3958,8 +3665,6 @@ func TestValueOfCycles(t *testing.T) {
 	}
 }
 
-// TestRealmRestored checks that the realm of a VM is current again after a function of another
-// realm throws or is interrupted.
 func TestRealmRestored(t *testing.T) {
 	var vm ekuma.VM
 	if err := vm.Global().Set(t.Context(), "other", vm.NewRealm().Global()); err != nil {
@@ -3989,7 +3694,7 @@ func TestRealmRestored(t *testing.T) {
 	if _, err := runScript(ctx, &vm, "loop", `loops()`); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("got %v, want context.DeadlineExceeded", err)
 	}
-	check("an interruption")
+	checkUnusable(t, func() { vm.Global() })
 }
 
 var inlineStringSink storage.Value
@@ -4132,7 +3837,6 @@ func TestBigIntPowerOfMoreThan2To25Bits(t *testing.T) {
 }
 
 func TestCancelTailCallApply(t *testing.T) {
-	var vm ekuma.VM
 	for _, tc := range []struct {
 		name string
 		src  string
@@ -4162,6 +3866,7 @@ func TestCancelTailCallApply(t *testing.T) {
 			`,
 		},
 	} {
+		var vm ekuma.VM
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
 		_, err := runScript(ctx, &vm, tc.name, tc.src)
 		cancel()
@@ -4459,11 +4164,7 @@ func TestValueOfInCanceledCallback(t *testing.T) {
 				if converted.Type() != tc.wantType {
 					t.Errorf("converted.Type() = %v, want %v", converted.Type(), tc.wantType)
 				}
-				if v, err := vm.Global().Get(t.Context(), "after"); err != nil {
-					t.Fatal(err)
-				} else if !v.IsUndefined() {
-					t.Errorf("globalThis.after = %v, want undefined", v)
-				}
+				checkUnusable(t, func() { vm.Global() })
 			})
 		})
 	}
@@ -4683,7 +4384,7 @@ func TestIntlPluralRulesIMVAndPoll(t *testing.T) {
 	})
 }
 
-func TestDensifyInterruptAtomic(t *testing.T) {
+func TestDensifyInterrupt(t *testing.T) {
 	ctx := t.Context()
 
 	t.Run("prototype", func(t *testing.T) {
@@ -4721,35 +4422,6 @@ func TestDensifyInterruptAtomic(t *testing.T) {
 		if !errors.Is(runErr, ekuma.ErrPollBudgetExceeded) {
 			t.Fatalf("interrupted densify err = %v, want ErrPollBudgetExceeded", runErr)
 		}
-
-		// Verify proto and warmed CacheProto readers are intact and synchronized.
-		if _, err := runScript(ctx, &vm, "verify-after-interrupt", `
-			const desc = Object.getOwnPropertyDescriptor(proto, "locked");
-			if (!desc || desc.value !== 42 || desc.configurable !== false || desc.writable !== false) {
-				throw new Error("locked property corrupted after interrupt");
-			}
-			if (proto[0] !== 7) {
-				throw new Error("proto[0] = " + proto[0]);
-			}
-			if (readHot(child) !== 123 || readLocked(child) !== 42) {
-				throw new Error("CacheProto desynchronized after interrupt");
-			}
-			proto.hot = 999;
-			if (readHot(child) !== 999) {
-				throw new Error("CacheProto stale after mutation: " + readHot(child));
-			}
-			// Trigger and complete densify without interruption and re-verify.
-			proto[1] = 8;
-			if (proto[0] !== 7 || proto[1] !== 8 || proto.locked !== 42 || readHot(child) !== 999 || readLocked(child) !== 42) {
-				throw new Error("state corrupted after completed densify");
-			}
-			proto.hot = 777;
-			if (readHot(child) !== 777) {
-				throw new Error("CacheProto stale after densify: " + readHot(child));
-			}
-		`); err != nil {
-			t.Errorf("verification failed: %v", err)
-		}
 	})
 
 	t.Run("globalThis", func(t *testing.T) {
@@ -4784,30 +4456,6 @@ func TestDensifyInterruptAtomic(t *testing.T) {
 		})
 		if !errors.Is(runErr, ekuma.ErrPollBudgetExceeded) {
 			t.Fatalf("interrupted densify err = %v, want ErrPollBudgetExceeded", runErr)
-		}
-
-		if _, err := runScript(ctx, &vm, "verify-after-interrupt", `
-			const desc = Object.getOwnPropertyDescriptor(globalThis, "lockedGlobal");
-			if (!desc || desc.value !== 42 || desc.configurable !== false || desc.writable !== false) {
-				throw new Error("lockedGlobal corrupted after interrupt");
-			}
-			if (globalThis[0] !== 7) {
-				throw new Error("globalThis[0] = " + globalThis[0]);
-			}
-			writeGlobal(999);
-			if (globalThis.hotGlobal !== 999 || readGlobal() !== 999) {
-				throw new Error("GlobalCache desynchronized after interrupt");
-			}
-			globalThis[1] = 8;
-			if (globalThis[0] !== 7 || globalThis[1] !== 8 || globalThis.lockedGlobal !== 42 || readGlobal() !== 999) {
-				throw new Error("globalThis corrupted after completed densify");
-			}
-			writeGlobal(777);
-			if (globalThis.hotGlobal !== 777 || readGlobal() !== 777) {
-				throw new Error("GlobalCache desynchronized after densify");
-			}
-		`); err != nil {
-			t.Errorf("verification failed: %v", err)
 		}
 	})
 }

@@ -505,14 +505,17 @@ func TestAtomicsWaitInterrupted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var vm ekuma.VM
 		vm.SetCanBlock(true)
-		run(t, &vm, `globalThis.ta = new Int32Array(new SharedArrayBuffer(4));`)
+		sab, err := runScript(t.Context(), &vm, "setup", `var ta = new Int32Array(new SharedArrayBuffer(4)); ta.buffer`)
+		if err != nil {
+			t.Fatal(err)
+		}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		if _, err := runScript(ctx, &vm, "wait", `Atomics.wait(ta, 0, 0)`); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("runScript: got %v, want %v", err, context.DeadlineExceeded)
 		}
 		// The interrupted wait left its waiter list.
-		if got, want := run(t, &vm, `Atomics.notify(ta, 0)`), "0"; got != want {
+		if got, want := runIn(t, sab, `String(Atomics.notify(new Int32Array(sab), 0))`), "0"; got != want {
 			t.Errorf("Atomics.notify: got %s, want %s", got, want)
 		}
 	})
@@ -605,6 +608,7 @@ func TestAwaitJobsCanceled(t *testing.T) {
 		if _, err := vm.AwaitJobs(ctx); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("AwaitJobs: got %v, want %v", err, context.DeadlineExceeded)
 		}
+		checkUnusable(t, func() { vm.Global() })
 	})
 }
 
@@ -637,6 +641,23 @@ func (s *cancelRandSource) Uint64() uint64 {
 		s.cancel = nil
 	}
 	return 0
+}
+
+func TestAwaitJobsCanceledInJob(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var vm ekuma.VM
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		vm.SetRandomSource(&cancelRandSource{
+			cancel: cancel,
+		})
+		run(t, &vm, `Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1)
+			.value.then(() => Math.random());`)
+		if ran, err := vm.AwaitJobs(ctx); !ran || !errors.Is(err, context.Canceled) {
+			t.Errorf("AwaitJobs = %t, %v, want true, context.Canceled", ran, err)
+		}
+		checkUnusable(t, func() { vm.AwaitJobs(t.Context()) })
+	})
 }
 
 func TestAwaitJobsCancellationAfterLastJob(t *testing.T) {
@@ -672,6 +693,7 @@ func TestAwaitJobsWhileRunning(t *testing.T) {
 	if !errors.Is(awaitErr, ekuma.ErrRunning) {
 		t.Errorf("AwaitJobs: got %v, want %v", awaitErr, ekuma.ErrRunning)
 	}
+	vm.Global()
 }
 
 func TestAwaitJobsCanceledBeforeFirstJob(t *testing.T) {
@@ -702,13 +724,7 @@ func TestAwaitJobsCanceledBeforeFirstJob(t *testing.T) {
 		if ran || !errors.Is(err, cause) {
 			t.Errorf("AwaitJobs = %t, %v, want false, %v", ran, err, cause)
 		}
-		v, err := vm.Global().Get(t.Context(), "ran")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !v.IsUndefined() {
-			t.Errorf("globalThis.ran = %v, want undefined", v)
-		}
+		checkUnusable(t, func() { vm.Global() })
 	})
 }
 
@@ -875,105 +891,35 @@ registry.register({}, "cleaned");`)
 	}
 }
 
-func TestCancelKeepsMailboxNotification(t *testing.T) {
-	skipAgents(t)
+func TestUnusableVMReleasesAsyncWaiters(t *testing.T) {
+	var stopped, live ekuma.VM
 	ctx := t.Context()
-	var vm ekuma.VM
-	sab, err := runScript(ctx, &vm, "wait", `
-		var settled = false;
-		const sab = new SharedArrayBuffer(4);
-		Atomics.waitAsync(new Int32Array(sab), 0, 0).value.then(() => { settled = true; });
-		sab
+	sab, err := runScript(ctx, &stopped, "wait", `
+		const ia = new Int32Array(new SharedArrayBuffer(4));
+		Atomics.waitAsync(ia, 0, 0);
+		ia.buffer
 	`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cause := errors.New("stop")
-	fail := ekuma.InternalFailureFunc(&vm, cause)
-	if err := vm.Global().Set(ctx, "notifyAndFail", vm.FuncOf("notifyAndFail", func(callCtx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
-		if n := runIn(t, sab, `String(Atomics.notify(new Int32Array(sab), 0, 1))`); n != "1" {
-			t.Errorf("notify = %s, want 1", n)
-		}
-		return fail.Invoke(callCtx)
-	})); err != nil {
+	if err := live.Global().Set(ctx, "sab", sab.SharedDataBlock()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runScript(ctx, &vm, "fail", `notifyAndFail()`); !errors.Is(err, cause) {
-		t.Fatalf("got %v, want %v", err, cause)
-	}
-	ok, err := vm.AwaitJobs(ctx)
-	if err != nil || !ok {
-		t.Errorf("AwaitJobs after drop = %t, %v, want true, nil", ok, err)
-	}
-	settled, err := vm.Global().Get(ctx, "settled")
+	p, err := runScript(ctx, &live, "wait", `const ia = new Int32Array(sab); Atomics.waitAsync(ia, 0, 0).value`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !settled.Bool() {
-		t.Error("cross-agent notification was lost on job drop")
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := stopped.AwaitJobs(canceled); !errors.Is(err, context.Canceled) {
+		t.Errorf("AwaitJobs: got %v, want context.Canceled", err)
 	}
-}
-
-func TestCancelInResolveWindowKeepsWaiter(t *testing.T) {
-	skipAgents(t)
-	for _, mode := range []string{"notified", "timed-out"} {
-		t.Run(mode, func(t *testing.T) {
-			ctx := t.Context()
-			var a, b ekuma.VM
-			sab, err := runScript(ctx, &a, "setup", `
-				const sab = new SharedArrayBuffer(16);
-				const ia = new Int32Array(sab);
-				var st = { w1: "pending", w2: "pending" };
-				Atomics.waitAsync(ia, 0, 0).value.then(v => { st.w1 = v; });
-				Atomics.waitAsync(ia, 1, 0, 5).value.then(v => { st.w2 = v; });
-				sab
-			`)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := b.Global().Set(ctx, "sab", sab.SharedDataBlock()); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := runScript(ctx, &b, "notify", `Atomics.notify(new Int32Array(sab), 0)`); err != nil {
-				t.Fatal(err)
-			}
-			time.Sleep(10 * time.Millisecond)
-
-			cause := errors.New("window-cancel")
-			cancelCtx, cancel := context.WithCancelCause(ctx)
-			defer cancel(nil)
-			var calls int
-			a.SetClock(func() time.Time {
-				calls++
-				if calls == 1 {
-					cancel(cause)
-					time.Sleep(2 * time.Millisecond)
-				}
-				return time.Now()
-			})
-			src := "1"
-			if mode == "timed-out" {
-				src = "Promise.resolve().then(() => 0); 1"
-			}
-			_, _ = runScript(cancelCtx, &a, "window", src)
-			a.SetClock(nil)
-
-			ok, err := a.AwaitJobs(ctx)
-			if err != nil {
-				t.Fatalf("AwaitJobs: %v", err)
-			}
-			if !ok {
-				t.Errorf("AwaitJobs = false, want true")
-			}
-			got, err := runScript(ctx, &a, "check", `st.w1 + "," + st.w2`)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got.String() != "ok,timed-out" {
-				t.Errorf("st = %q, want %q", got.String(), "ok,timed-out")
-			}
-		})
+	checkUnusable(t, func() { stopped.AwaitJobs(ctx) })
+	run(t, &live, `Atomics.notify(ia, 0, 1)`)
+	if state, result := p.PromiseState(); state != ekuma.PromiseFulfilled || result.String() != "ok" {
+		t.Errorf("live waiter = %v, %v, want fulfilled, ok", state, result)
 	}
+	runtime.KeepAlive(&stopped)
 }
 
 func TestWaitAsyncNotifyDuringMicrotasks(t *testing.T) {
@@ -1066,33 +1012,9 @@ func TestWaitAsyncClockPanic(t *testing.T) {
 	if !panicked {
 		t.Fatal("waitAsync with panicking clock did not panic")
 	}
-	a.SetClock(nil)
-
-	waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	ok, err := a.AwaitJobs(waitCtx)
-	cancel()
-	if ok || err != nil {
-		t.Errorf("first AwaitJobs = (%v, %v), want (false, nil)", ok, err)
-	}
-
-	if _, err := runScript(ctx, &a, "wait-real", `Atomics.waitAsync(ia, 0, 0).value.then(v => res.push("real " + v))`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runScript(ctx, &b, "notify", `Atomics.notify(new Int32Array(sab), 0, 1)`); err != nil {
-		t.Fatal(err)
-	}
-	waitCtx, cancel = context.WithTimeout(ctx, 100*time.Millisecond)
-	ok, err = a.AwaitJobs(waitCtx)
-	cancel()
-	if !ok || err != nil {
-		t.Errorf("second AwaitJobs = (%v, %v), want (true, nil)", ok, err)
-	}
-	got, err := runScript(ctx, &a, "check", `JSON.stringify(res)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.String() != `["real ok"]` {
-		t.Errorf("res = %s, want %s", got.String(), `["real ok"]`)
+	checkUnusable(t, func() { a.SetClock(nil) })
+	if got := run(t, &b, `Atomics.notify(new Int32Array(sab), 0)`); got != "0" {
+		t.Errorf("remaining waiters = %s, want 0", got)
 	}
 }
 
@@ -1188,151 +1110,6 @@ func TestWaitAsyncNotifyBeforeTimeoutOrder(t *testing.T) {
 	if got.String() != "job,w1:ok,w2:timed-out" {
 		t.Errorf("order = %q, want %q", got.String(), "job,w1:ok,w2:timed-out")
 	}
-}
-
-func TestCancelDropsWaitAsyncReactions(t *testing.T) {
-	t.Run("SameAgentAsyncGeneratorAndModule", func(t *testing.T) {
-		ctx := t.Context()
-		var vm ekuma.VM
-		if _, err := runScript(ctx, &vm, "setup", `
-			const sab = new SharedArrayBuffer(4);
-			const ta = new Int32Array(sab);
-			globalThis.ta = ta;
-			async function* gen() {
-				await Atomics.waitAsync(ta, 0, 0).value;
-				yield 1;
-			}
-			var g = gen();
-			var first;
-			g.next().then(r => { first = r; });
-		`); err != nil {
-			t.Fatal(err)
-		}
-		m, err := vm.ParseModule(ctx, "m", `
-			globalThis.modResult = await Atomics.waitAsync(ta, 0, 0).value;
-		`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := m.Link(ctx); err != nil {
-			t.Fatal(err)
-		}
-		evaluation, err := m.Evaluate(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cancelCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
-		defer cancel()
-		if _, err := runScript(cancelCtx, &vm, "notify-and-loop", `Atomics.notify(ta, 0, 2); for (;;) {}`); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("loop: got %v, want context.DeadlineExceeded", err)
-		}
-		if state, _ := evaluation.PromiseState(); state != ekuma.PromisePending {
-			t.Errorf("module state after cancel = %v, want pending", state)
-		}
-		ok, err := vm.AwaitJobs(ctx)
-		if err != nil || !ok {
-			t.Errorf("AwaitJobs after drop = %t, %v, want true, nil", ok, err)
-		}
-		if state, _ := evaluation.PromiseState(); state != ekuma.PromiseFulfilled {
-			t.Errorf("module state after AwaitJobs = %v, want fulfilled", state)
-		}
-		modResult, err := vm.Global().Get(ctx, "modResult")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got, want := modResult.String(), "ok"; got != want {
-			t.Errorf("modResult = %q, want %q", got, want)
-		}
-		if _, err := runScript(ctx, &vm, "after", `
-			var result;
-			g.next().then(r => { result = r; });
-		`); err != nil {
-			t.Fatal(err)
-		}
-		doneVal, err := runScript(ctx, &vm, "check", `first && first.done === false && first.value === 1 && result && result.done === true && result.value === undefined`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !doneVal.Bool() {
-			t.Error("async generator did not resume and finish after same-agent waitAsync notification")
-		}
-	})
-
-	t.Run("CrossAgentAsyncGeneratorAndModule", func(t *testing.T) {
-		skipAgents(t)
-		ctx := t.Context()
-		var vm ekuma.VM
-		sab, err := runScript(ctx, &vm, "setup", `
-			const sab = new SharedArrayBuffer(4);
-			const ta = new Int32Array(sab);
-			globalThis.ta = ta;
-			async function* gen() {
-				await Atomics.waitAsync(ta, 0, 0).value;
-				yield 1;
-			}
-			var g = gen();
-			g.next();
-			sab
-		`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		m, err := vm.ParseModule(ctx, "m", `
-			await Atomics.waitAsync(ta, 0, 0).value;
-			globalThis.modRan = true;
-		`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := m.Link(ctx); err != nil {
-			t.Fatal(err)
-		}
-		evaluation, err := m.Evaluate(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		cause := errors.New("stop")
-		fail := ekuma.InternalFailureFunc(&vm, cause)
-		if err := vm.Global().Set(ctx, "notifyAndFail", vm.FuncOf("notifyAndFail", func(callCtx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
-			if n := runIn(t, sab, `String(Atomics.notify(new Int32Array(sab), 0, 2))`); n != "2" {
-				t.Errorf("notify = %s, want 2", n)
-			}
-			return fail.Invoke(callCtx)
-		})); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := runScript(ctx, &vm, "fail", `notifyAndFail()`); !errors.Is(err, cause) {
-			t.Fatalf("got %v, want %v", err, cause)
-		}
-		ok, err := vm.AwaitJobs(ctx)
-		if err != nil || !ok {
-			t.Errorf("AwaitJobs after drop = %t, %v, want true, nil", ok, err)
-		}
-		if state, _ := evaluation.PromiseState(); state != ekuma.PromiseFulfilled {
-			t.Errorf("module state = %v, want fulfilled", state)
-		}
-		modRan, err := vm.Global().Get(ctx, "modRan")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !modRan.Bool() {
-			t.Error("module body did not resume after cross-agent waitAsync notification")
-		}
-		if _, err := runScript(ctx, &vm, "after", `
-			var result;
-			g.next().then(r => { result = r; });
-		`); err != nil {
-			t.Fatal(err)
-		}
-		doneVal, err := runScript(ctx, &vm, "check", `result && result.done === true && result.value === undefined`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !doneVal.Bool() {
-			t.Error("async generator did not finish after cross-agent waitAsync notification")
-		}
-	})
 }
 
 func TestSharedArrayBufferGrownByAnotherVM(t *testing.T) {
@@ -1581,8 +1358,8 @@ func TestTemporalTimeZone(t *testing.T) {
 	}
 }
 
-// TestShadowRealmCancel checks that an interruption in a ShadowRealm is not caught as an
-// error, and leaves the realm of the script current.
+// TestShadowRealmCancel checks that an interruption in a ShadowRealm bypasses
+// JavaScript exception handlers and makes the VM unusable.
 func TestShadowRealmCancel(t *testing.T) {
 	tests := []struct {
 		name string
@@ -1600,8 +1377,6 @@ func TestShadowRealmCancel(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var vm ekuma.VM
-			// The deadline may pass before the loop starts on a slow machine, so the variables
-			// are declared without it.
 			if _, err := runScript(t.Context(), &vm, "setup", `var caught = false; var r = new ShadowRealm();`); err != nil {
 				t.Fatal(err)
 			}
@@ -1611,13 +1386,7 @@ func TestShadowRealmCancel(t *testing.T) {
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Errorf("got %v, want context.DeadlineExceeded", err)
 			}
-			v, err := runScript(t.Context(), &vm, "after", `typeof caught + " " + caught`)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got, want := v.String(), "boolean false"; got != want {
-				t.Errorf("got %q, want %q", got, want)
-			}
+			checkUnusable(t, func() { vm.Global() })
 		})
 	}
 }
@@ -1874,22 +1643,25 @@ func TestBindScriptRealm(t *testing.T) {
 // parseCase is a parser of scripts or modules. parse parses src with ctx, for the realm r of vm
 // when the parser is not one for no particular VM.
 type parseCase struct {
-	name  string
-	parse func(ctx context.Context, vm *ekuma.VM, r *ekuma.Realm, src string) error
+	unbound bool
+	name    string
+	parse   func(ctx context.Context, vm *ekuma.VM, r *ekuma.Realm, src string) error
 }
 
 // parseCases are the parsers of scripts and modules, except for the methods of [ekuma.VM], which
 // are those of the initial realm.
 var parseCases = []parseCase{
 	{
-		name: "ParseUnboundScript",
+		unbound: true,
+		name:    "ParseUnboundScript",
 		parse: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, src string) error {
 			_, err := ekuma.ParseUnboundScript(ctx, "test.js", src)
 			return err
 		},
 	},
 	{
-		name: "ParseUnboundModule",
+		unbound: true,
+		name:    "ParseUnboundModule",
 		parse: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, src string) error {
 			_, err := ekuma.ParseUnboundModule(ctx, "test.mjs", src)
 			return err
@@ -1941,15 +1713,25 @@ func TestParseContextDoneBeforeStart(t *testing.T) {
 			if err := tc.parse(ctx, &vm, vm.NewRealm(), "("); !errors.Is(err, cause) {
 				t.Errorf("got %v, want %v", err, cause)
 			}
+			if tc.unbound {
+				vm.Global()
+			} else {
+				checkUnusable(t, func() { vm.Global() })
+			}
 		})
 	}
 
 	t.Run("Realm.ParseScript skips invalid UTF-8 scan", func(t *testing.T) {
-		var vm ekuma.VM
-		r := vm.NewRealm()
+		var realms [6]*ekuma.Realm
+		for i := range realms {
+			realms[i] = new(ekuma.VM).InitialRealm()
+		}
+		var index int
 		invalidSrc := strings.Repeat("\xff", 1<<20)
 		var allocs float64
 		allocs = testing.AllocsPerRun(5, func() {
+			r := realms[index]
+			index++
 			if _, err := r.ParseScript(ctx, "invalid.js", invalidSrc); !errors.Is(err, cause) {
 				t.Errorf("got %v, want %v", err, cause)
 			}
@@ -1961,7 +1743,7 @@ func TestParseContextDoneBeforeStart(t *testing.T) {
 }
 
 // TestParseContextDoneDuringParse checks that a context that becomes done while a long source is
-// parsed stops the parse with its cause, and that the VM runs scripts afterwards.
+// parsed stops the parse with its cause.
 func TestParseContextDoneDuringParse(t *testing.T) {
 	sources := []struct {
 		name string
@@ -1987,8 +1769,10 @@ func TestParseContextDoneDuringParse(t *testing.T) {
 				if err := tc.parse(ctx, &vm, r, s.src); !errors.Is(err, cause) {
 					t.Errorf("got %v, want %v", err, cause)
 				}
-				if got := run(t, &vm, `1 + 2`); got != "3" {
-					t.Errorf("after the parse: got %s, want 3", got)
+				if tc.unbound {
+					vm.Global()
+				} else {
+					checkUnusable(t, func() { vm.Global() })
 				}
 			})
 		}
@@ -1999,6 +1783,36 @@ func TestParseContextDoneDuringParse(t *testing.T) {
 // that led to the Func, is done, the parse stops that call, and neither the Func nor JavaScript
 // continues.
 func TestParseContextDoneInFunc(t *testing.T) {
+	t.Run("outer call canceled during UTF-8 scan", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var vm ekuma.VM
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			src := "//" + strings.Repeat("界", 1<<17)
+			var polls int
+			parse := vm.FuncOf("parse", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				restore := ekuma.SetParsePollHook(func() {
+					polls++
+					if polls == 1 {
+						cancel()
+						// Let the outer call's interruption reach the VM before the next chunk.
+						synctest.Wait()
+					}
+				})
+				defer restore()
+				_, err := vm.ParseScript(t.Context(), "inner.js", src)
+				return nil, err
+			})
+			if _, err := parse.Invoke(ctx); !errors.Is(err, context.Canceled) {
+				t.Errorf("Invoke: got %v, want context.Canceled", err)
+			}
+			if polls != 1 {
+				t.Errorf("parse polls = %d, want 1", polls)
+			}
+			checkUnusable(t, func() { vm.Global() })
+		})
+	})
+
 	for _, tc := range []struct {
 		name string
 		// outer returns the context of the script that calls the Func, t.Context() when nil.
@@ -2058,9 +1872,7 @@ func TestParseContextDoneInFunc(t *testing.T) {
 			if continued {
 				t.Error("the Func continued after the parse")
 			}
-			if got := run(t, &vm, `globalThis.after`); got != "undefined" {
-				t.Errorf("after: got %s, want undefined", got)
-			}
+			checkUnusable(t, func() { vm.Global() })
 		})
 	}
 }
@@ -2220,14 +2032,7 @@ func TestWaitClockPanicAfterNotify(t *testing.T) {
 				t.Fatal("expected clock panic to propagate out of Eval")
 			}
 
-			a.SetClock(nil)
-			aHasJobs, err := a.AwaitJobs(ctx)
-			if err != nil {
-				t.Errorf("a.AwaitJobs: %v", err)
-			}
-			if aHasJobs {
-				t.Error("a.AwaitJobs = true after panicking wait, want false")
-			}
+			checkUnusable(t, func() { a.AwaitJobs(ctx) })
 
 			cCtx, cancel := context.WithTimeout(ctx, time.Second)
 			defer cancel()
@@ -2300,7 +2105,7 @@ func TestWaitClockPanicSecondRead(t *testing.T) {
 		t.Fatal("expected clock panic to propagate out of Eval")
 	}
 
-	a.SetClock(nil)
+	checkUnusable(t, func() { a.SetClock(nil) })
 	cCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	cHasJobs, err := c.AwaitJobs(cCtx)
@@ -2380,10 +2185,7 @@ func TestWaitClockPanicNoNotify(t *testing.T) {
 				t.Fatal("expected clock panic to propagate out of Eval")
 			}
 
-			a.SetClock(nil)
-			cCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
-			_, _ = c.AwaitJobs(cCtx)
-			cancel()
+			checkUnusable(t, func() { a.SetClock(nil) })
 			if got := run(t, &c, "JSON.stringify(res)"); got != `[]` {
 				t.Errorf("c res = %s, want []", got)
 			}
@@ -2391,6 +2193,14 @@ func TestWaitClockPanicNoNotify(t *testing.T) {
 				t.Errorf("b trailing notify: %v", err)
 			} else if got.Float() != 1 {
 				t.Errorf("remaining waiters = %v, want 1", got.Float())
+			}
+			waitCtx, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			if _, err := c.AwaitJobs(waitCtx); err != nil {
+				t.Fatal(err)
+			}
+			if got := run(t, &c, "JSON.stringify(res)"); got != `["c ok"]` {
+				t.Errorf("c res = %s, want a notification", got)
 			}
 		})
 	}
@@ -2467,19 +2277,7 @@ func TestWaitClockPanicSameAgentForward(t *testing.T) {
 				t.Fatal("expected clock panic to propagate out of Eval")
 			}
 
-			a.SetClock(nil)
-			aCtx, cancel := context.WithTimeout(ctx, time.Second)
-			defer cancel()
-			aHasJobs, err := a.AwaitJobs(aCtx)
-			if err != nil {
-				t.Fatalf("a.AwaitJobs: %v", err)
-			}
-			if !aHasJobs {
-				t.Error("a.AwaitJobs = false, want true")
-			}
-			if got := run(t, &a, "JSON.stringify(res)"); got != `["a2 ok"]` {
-				t.Errorf("a res = %s, want %s", got, `["a2 ok"]`)
-			}
+			checkUnusable(t, func() { a.AwaitJobs(ctx) })
 			if got, err := runScript(ctx, &b, "notify-left", "Atomics.notify(ia, 0)"); err != nil {
 				t.Errorf("b trailing notify: %v", err)
 			} else if got.Float() != 0 {
@@ -2555,19 +2353,16 @@ func TestBindScriptInCanceledCallback(t *testing.T) {
 	}
 	binders := []struct {
 		name string
-		want string
 		bind func(vm *ekuma.VM, r *ekuma.Realm) *ekuma.Script
 	}{
 		{
 			name: "VM",
-			want: "vm",
 			bind: func(vm *ekuma.VM, _ *ekuma.Realm) *ekuma.Script {
 				return vm.BindScript(u)
 			},
 		},
 		{
 			name: "Realm",
-			want: "realm",
 			bind: func(_ *ekuma.VM, r *ekuma.Realm) *ekuma.Script {
 				return r.BindScript(u)
 			},
@@ -2578,13 +2373,6 @@ func TestBindScriptInCanceledCallback(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var vm ekuma.VM
 				r := vm.NewRealm()
-				if err := vm.Global().Set(t.Context(), "tag", "vm"); err != nil {
-					t.Fatal(err)
-				}
-				if err := r.Global().Set(t.Context(), "tag", "realm"); err != nil {
-					t.Fatal(err)
-				}
-
 				cause := errors.New("canceled in Func")
 				ctx, cancel := context.WithCancelCause(t.Context())
 				defer cancel(nil)
@@ -2623,18 +2411,7 @@ func TestBindScriptInCanceledCallback(t *testing.T) {
 				if bound == nil {
 					t.Fatal("BindScript returned nil")
 				}
-				if v, err := vm.Global().Get(t.Context(), "after"); err != nil {
-					t.Fatal(err)
-				} else if !v.IsUndefined() {
-					t.Errorf("globalThis.after = %v, want undefined", v)
-				}
-				v, err := bound.Evaluate(t.Context())
-				if err != nil {
-					t.Fatalf("bound.Evaluate: %v", err)
-				}
-				if got := v.String(); got != b.want {
-					t.Errorf("bound.Evaluate = %q, want %q", got, b.want)
-				}
+				checkUnusable(t, func() { bound.Evaluate(t.Context()) })
 			})
 		})
 
@@ -2642,13 +2419,6 @@ func TestBindScriptInCanceledCallback(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var vm ekuma.VM
 				r := vm.NewRealm()
-				if err := vm.Global().Set(t.Context(), "tag", "vm"); err != nil {
-					t.Fatal(err)
-				}
-				if err := r.Global().Set(t.Context(), "tag", "realm"); err != nil {
-					t.Fatal(err)
-				}
-
 				cause := errors.New("canceled in SetModuleLoader")
 				ctx, cancel := context.WithCancelCause(t.Context())
 				defer cancel(nil)
@@ -2684,13 +2454,7 @@ func TestBindScriptInCanceledCallback(t *testing.T) {
 				if bound == nil {
 					t.Fatal("BindScript returned nil")
 				}
-				v, err := bound.Evaluate(t.Context())
-				if err != nil {
-					t.Fatalf("bound.Evaluate: %v", err)
-				}
-				if got := v.String(); got != b.want {
-					t.Errorf("bound.Evaluate = %q, want %q", got, b.want)
-				}
+				checkUnusable(t, func() { bound.Evaluate(t.Context()) })
 			})
 		})
 	}

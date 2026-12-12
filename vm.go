@@ -21,10 +21,13 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/localetag"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
+	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
 // VM is a JavaScript virtual machine with the standard built-in objects.
 // The zero value is ready to use. A VM must not be copied after first use.
+// Discard the VM after a context stops a call, an [*InternalError], or a host
+// callback that panics or calls [runtime.Goexit]. Further calls panic.
 // A VM and its values and realms must not be used from more than one goroutine at a time.
 type VM struct {
 	e *engine.Host
@@ -95,21 +98,23 @@ func (r *interruptRequests) release(e *engine.Host, req *interruptRequest) {
 		return
 	}
 	r.pending = slices.Delete(r.pending, i, i+1)
+	if i != 0 {
+		return
+	}
 	if len(r.pending) == 0 {
-		// The request may not have been observed: it must not stop a later call.
 		e.ClearInterrupt()
 		return
 	}
-	// The engine is asked again, as the withdrawn request may be the one that it has.
-	e.Interrupt(r.pending[0].cause)
+	// An inner call can finish before observing its request. Keep the enclosing
+	// call's cancellation armed in that case.
+	e.ReplaceInterrupt(r.pending[0].cause)
 }
 
 func (vm *VM) hostContext() *engine.ExecutionContext {
 	return vm.e.ActiveContext()
 }
 
-// initIfNeeded creates the engine of vm on first use, and panics when vm is a copy of a [VM] in
-// use.
+// initIfNeeded initializes vm or checks that it can still be used.
 func (vm *VM) initIfNeeded() {
 	if vm.e == nil {
 		cx, host := engine.NewExecutionContext(vm)
@@ -119,6 +124,7 @@ func (vm *VM) initIfNeeded() {
 		vm.initialRealm = vm.realmOf(cx)
 		return
 	}
+	vm.e.CheckUsable()
 	if vm.e.HostDefined() != any(vm) {
 		panic("ekuma: VM used through a copy")
 	}
@@ -567,14 +573,9 @@ func (vm *VM) withArgs(args []any, f func(args []storage.Value) (storage.Value, 
 // run calls f, which executes JavaScript, and stops it when ctx is done. The result and a thrown
 // value of f are converted in cx.
 func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (storage.Value, error)) (res Value, err error) {
-	if err := ctx.Err(); err != nil {
-		cause := context.Cause(ctx)
-		if vm.e.Running() {
-			// Inside running JavaScript, the call stops everything, as when ctx becomes done
-			// during the call.
-			vm.interrupt(cause)
-		}
-		return Undefined, cause
+	vm.resume()
+	if ctx.Err() != nil {
+		return Undefined, vm.cancel(context.Cause(ctx))
 	}
 	vm.e.EnterPoll()
 	prevCtx := vm.ctx
@@ -593,12 +594,37 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 			vm.interrupts.release(vm.e, &req)
 		}
 		if r := recover(); r != nil {
-			res, err = Undefined, publicErrorIn(cx, vm.e.RecoverInterrupt(r))
+			res, err = Undefined, vm.operationError(cx, vm.e.RecoverInterrupt(r))
 		}
 	}()
 	var v storage.Value
 	v, err = f()
-	return fromEngineIn(cx, v), publicErrorIn(cx, err)
+	return fromEngineIn(cx, v), vm.operationError(cx, err)
+}
+
+// resume propagates a stop across a reentrant call, before argument conversion or parsing.
+func (vm *VM) resume() {
+	if vm.e.Running() {
+		vm.e.ResumeInterruption()
+		vm.interruptIfDone(vm.ctx)
+	}
+}
+
+// cancel stops the enclosing call, or ends the lifetime of an idle VM.
+func (vm *VM) cancel(cause error) error {
+	if vm.e.Running() {
+		vm.interrupt(cause)
+	}
+	vm.e.Discard()
+	return cause
+}
+
+func (vm *VM) operationError(cx *engine.ExecutionContext, err error) error {
+	switch err.(type) {
+	case *engine.InterruptedError, *xerrors.InternalError:
+		vm.e.Discard()
+	}
+	return publicErrorIn(cx, err)
 }
 
 // interrupt requests an interruption with cause and stops the running JavaScript. The
@@ -627,7 +653,7 @@ var ErrRunning = errors.New("ekuma: AwaitJobs called while JavaScript runs")
 // notified or time out if necessary. It reports true if jobs were run, or
 // false without blocking if there are no pending jobs or asynchronous waiters.
 // It returns [ErrRunning] if the VM is running JavaScript, or the cause of ctx
-// if ctx is already done or interrupts the wait or job execution.
+// if ctx is already done or stops the wait or a job. A stop makes the VM unusable.
 func (vm *VM) AwaitJobs(ctx context.Context) (bool, error) {
 	vm.initIfNeeded()
 	if vm.e.Running() {
@@ -641,9 +667,9 @@ func (vm *VM) AwaitJobs(ctx context.Context) (bool, error) {
 			if !waited {
 				return storage.Undefined, err
 			}
-			ran, aborted, err := cx.RunJobs()
+			ran, err := cx.RunJobs()
 			anyRan = anyRan || ran
-			if ran || aborted || err != nil {
+			if ran || err != nil {
 				return storage.Undefined, err
 			}
 		}

@@ -26,12 +26,10 @@ type UnboundScript struct {
 
 // ParseUnboundScript parses src as the source text of a script, as [Realm.ParseScript] does,
 // but for no particular VM. The error is a [*SyntaxError] when src is not a valid script.
-// If ctx is already done, ParseUnboundScript returns the cause of ctx without parsing. When ctx
-// becomes done during the parse, the parse stops, and the error is the cause of ctx.
+// If ctx stops parsing, the error is the cause of ctx.
 func ParseUnboundScript(ctx context.Context, name, src string) (*UnboundScript, error) {
-	s, err := pollContext(ctx, func(poll func()) (*engine.UnboundScript, error) {
-		s, err := engine.ParseUnboundScript(name, src, poll)
-		return s, publicError(err)
+	s, err := pollContext(ctx, nil, func(poll func()) (*engine.UnboundScript, error) {
+		return engine.ParseUnboundScript(name, src, poll)
 	})
 	if err != nil {
 		return nil, err
@@ -56,15 +54,8 @@ func (vm *VM) BindScript(u *UnboundScript) *Script {
 // Evaluate evaluates s and returns its completion value. A script may be evaluated more than
 // once, but evaluating it again throws a JavaScript SyntaxError when s declares a top-level
 // let, const or class.
-//
-// Pending promise jobs run before the outermost Go call that executes JavaScript returns.
-// An Evaluate call made from a host callback can return with jobs still pending.
-// An interruption discards pending jobs.
-//
-// The error is a [*ScriptError] when the script throws. If ctx is already done, Evaluate returns
-// the cause of ctx without running the script. When ctx becomes done during the evaluation, the
-// script stops at its next loop iteration or call, and the error is the cause of ctx.
-// Internal operation failures return an [*InternalError].
+// The error is a [*ScriptError] when the script throws.
+// If ctx stops evaluation or its jobs, the VM becomes unusable.
 func (s *Script) Evaluate(ctx context.Context) (Value, error) {
 	v, _, err := s.evaluate(ctx)
 	return v, err

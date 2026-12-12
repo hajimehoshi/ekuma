@@ -14,7 +14,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/waiterlist"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
-	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
 // This file holds the Atomics operations on shared data blocks and the waiters of Atomics.wait
@@ -32,8 +31,7 @@ import (
 // waiter leaves its list without being notified.
 //
 // A waiter of Atomics.waitAsync that another agent notifies is posted to the mailbox of its agent,
-// which resolves its promise on its own goroutine when it runs the jobs. A waiter whose resolve
-// job was discarded on interruption is also returned to the mailbox. [agent.AwaitJobs] returns
+// which resolves its promise on its own goroutine when it runs the jobs. [agent.AwaitJobs] returns
 // when the mailbox is not empty.
 //
 // The agent has no timers. A timeout job runs when the jobs run after its time: after each job
@@ -61,10 +59,6 @@ type waiterData struct {
 
 	// deadline is [[TimeoutTime]] of a waiter with a finite timeout.
 	deadline time.Time
-
-	// timedOut records that the waiter expired rather than being notified, so a discarded
-	// resolve job re-queued into the mailbox settles with "timed-out".
-	timedOut bool
 
 	// aborted is set under the agent's mailbox mutex if a panicking wait discards the waiter
 	// before registering it, so a concurrent post ignores it.
@@ -112,11 +106,11 @@ func (h *waiterHeap) Pop() any {
 	return w
 }
 
-// mailbox holds Atomics.waitAsync waiters waiting for their resolve jobs to be queued: waiters
-// notified by other agents and waiters whose resolve jobs were preserved across an interruption.
+// mailbox holds asynchronous waiters notified by other agents.
 // Its methods may be called from any goroutine.
 type mailbox struct {
-	mu sync.Mutex
+	mu     sync.Mutex
+	closed bool
 
 	// notified are the queued waiters of Atomics.waitAsync, oldest first. It is guarded by mu.
 	notified []*waiter
@@ -162,7 +156,7 @@ func (m *mailbox) poke() {
 func (m *mailbox) add(w *waiter) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if w.Data.aborted {
+	if m.closed || w.Data.aborted {
 		return false
 	}
 	m.notified = append(m.notified, w)
@@ -170,23 +164,14 @@ func (m *mailbox) add(w *waiter) bool {
 	return true
 }
 
-func (m *mailbox) prepend(ws []*waiter) {
-	if len(ws) == 0 {
-		return
-	}
+// close discards notifications, including posts still in flight from other agents.
+func (m *mailbox) close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	kept := make([]*waiter, 0, len(ws)+len(m.notified))
-	for _, w := range ws {
-		if !w.Data.aborted {
-			kept = append(kept, w)
-		}
-	}
-	if len(kept) == 0 {
-		return
-	}
-	m.notified = append(kept, m.notified...)
-	m.count.Store(int32(len(m.notified)))
+	m.closed = true
+	m.notified = nil
+	m.count.Store(0)
+	m.wake.Store(nil)
 }
 
 // abort marks w as discarded and removes it from the mailbox if it was already posted.
@@ -278,7 +263,7 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 					if async {
 						cx.asyncWaiters.remove(w)
 					}
-					if !unlist(w) {
+					if !w.Data.aborted && !unlist(w) {
 						if async {
 							cx.mailbox.abort(w)
 						}
@@ -430,8 +415,6 @@ func (cx *ExecutionContext) forwardNotification(blk *storage.SharedDataBlock, by
 		close(w.Data.done)
 		return
 	}
-	// Post even same-agent waiters to the mailbox: forwarding runs during a panic unwind whose
-	// outer enterBoundary will run dropJobs, so a queued resolve job would be discarded.
 	w.Data.agent.post(w)
 }
 
@@ -444,11 +427,9 @@ func (ag *agent) post(w *waiter) {
 }
 
 // resolveWaiter implements EnqueueResolveInAgentJob for the asynchronous waiter w of ag, which is
-// no longer in its list. dropJobs re-queues w into the mailbox if an interruption discards the
-// resolve job before it runs.
+// no longer in its list.
 func (ag *agent) resolveWaiter(w *waiter, result wtf8.String) {
 	ag.asyncWaiters.remove(w)
-	w.Data.timedOut = result == "timed-out"
 	// Settling a waiter is an agent task. Its promise reactions use their own
 	// realms' microtask queues.
 	ag.jobs.enqueue(job{
@@ -458,87 +439,47 @@ func (ag *agent) resolveWaiter(w *waiter, result wtf8.String) {
 		env: jobEnvelope{
 			context: w.Data.promiseContext,
 		},
-		waiter: w,
 	})
 }
 
-// receiveNotifications queues the resolve jobs of the waiters that other agents notified
-// (or whose resolve jobs were preserved across an interruption), and reports whether there were any.
+// receiveNotifications queues resolve jobs and reports whether any were queued.
 func (ag *agent) receiveNotifications() bool {
 	if ag.mailbox.isEmpty() {
 		return false
 	}
 	for _, w := range ag.mailbox.take() {
-		result := wtf8.String("ok")
-		if w.Data.timedOut {
-			result = "timed-out"
-		}
-		ag.resolveWaiter(w, result)
+		ag.resolveWaiter(w, "ok")
 	}
 	return true
 }
 
-// AwaitJobs waits for pending jobs, a waiter notification or a timeout. It returns
-// false if there are no jobs or waiters, or an InterruptedError if interrupted.
+// AwaitJobs waits for work and returns false if there are no jobs or waiters.
 func (ag *agent) AwaitJobs() (waited bool, err error) {
 	ag.awaiting = true
+	var completed bool
 	defer func() {
 		ag.awaiting = false
-		if r := recover(); r != nil {
-			switch sig := r.(type) {
-			case *storage.InterruptSignal:
-				ag.ClearRaised()
-				cause, _ := abortCauseForPanic(sig)
-				ag.dropJobs(cause)
-				waited = false
-				err = &InterruptedError{
-					Cause: sig.Cause,
-				}
-			case *xerrors.InternalError:
-				ag.abortCause = nil
-				ag.ClearRaised()
-				ag.dropJobs(sig)
-				waited = false
-				err = sig
-			default:
-				ag.abortCause = nil
-				ag.ClearRaised()
-				ag.dropJobs(&PanicError{
-					Value: r,
-				})
-				panic(r)
-			}
-			return
-		}
-		ag.ClearRaised()
-		if ag.abortCause != nil {
-			cause := ag.abortCause
-			ag.abortCause = nil
-			waited = false
-			if internal, ok := cause.(*xerrors.InternalError); ok {
-				err = internal
-			}
-			ag.dropJobs(cause)
+		if !completed {
+			err = ag.endFailure(recover())
 		}
 	}()
+	waited = ag.waitForJobs()
+	completed = true
+	return waited, nil
+}
+
+func (ag *agent) waitForJobs() bool {
 	var wake <-chan struct{}
 	var minWait time.Duration
 	for {
-		if cause := ag.PendingInterruptCause(); cause != nil {
-			err := &InterruptedError{
-				Cause: *cause,
-			}
-			ag.dropJobs(err)
-			return false, err
-		}
-		if ag.abortCause != nil {
-			return false, nil
+		if ag.Interrupted() {
+			ag.Poll()
 		}
 		if !ag.jobs.isEmpty() || ag.FinalizationPending() || !ag.mailbox.isEmpty() {
-			return true, nil
+			return true
 		}
 		if ag.asyncWaiters.isEmpty() {
-			return false, nil
+			return false
 		}
 		if wake == nil {
 			// Ensure the wakeup channel exists before re-checking interrupt/mailbox state.
@@ -547,7 +488,7 @@ func (ag *agent) AwaitJobs() (waited bool, err error) {
 		}
 		expired, lagged := ag.awaitWake(wake, minWait)
 		if expired {
-			return true, nil
+			return true
 		}
 		if lagged {
 			minWait = minClockPoll
@@ -565,7 +506,7 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 	deadline, ok := ag.asyncWaiters.earliestDeadline()
 	if ok {
 		d := deadline.Sub(ag.Now())
-		if ag.abortCause != nil || ag.PendingInterruptCause() != nil {
+		if ag.PendingInterruptCause() != nil {
 			return false, false
 		}
 		if d <= 0 {
@@ -582,7 +523,7 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 	case <-timerCh:
 		// The timer measures real time, which the clock may run behind.
 		now := ag.Now()
-		if ag.abortCause != nil || ag.PendingInterruptCause() != nil {
+		if ag.PendingInterruptCause() != nil {
 			return false, false
 		}
 		if !deadline.After(now) {
@@ -599,17 +540,14 @@ func (ag *agent) Running() bool {
 	return ag.entered > 0 || ag.awaiting
 }
 
-// RunJobs runs the pending jobs, as the end of an outermost call into cx does, and reports
-// whether any job ran and whether execution aborted. It must not be called while
-// [agent.Running] reports true.
-func (cx *ExecutionContext) RunJobs() (ran, aborted bool, err error) {
+// RunJobs drains pending jobs and reports whether any ran. The agent must be idle.
+func (cx *ExecutionContext) RunJobs() (ran bool, err error) {
 	cx.jobsRan = false
-	cx.jobsAborted = false
 	// enter drains the pending jobs after this empty callback returns.
 	_, err = cx.enter(func() storage.Value {
 		return storage.Undefined
 	})
-	return cx.jobsRan, cx.jobsAborted, err
+	return cx.jobsRan, err
 }
 
 // expireWaiters runs the timeout jobs of the waiters whose deadline has passed, and reports
@@ -619,9 +557,6 @@ func (cx *ExecutionContext) expireWaiters() bool {
 		return false
 	}
 	now := cx.Now()
-	if cx.abortCause != nil {
-		return false
-	}
 	var expired bool
 	for {
 		w, ok := cx.asyncWaiters.popExpired(now)

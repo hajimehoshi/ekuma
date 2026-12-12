@@ -59,12 +59,6 @@ func (a *asyncState) dequeue() asyncGeneratorRequest {
 	return r
 }
 
-func (a *asyncState) reset() {
-	a.queue = nil
-	a.head = 0
-	a.draining = false
-}
-
 // asyncFunction is the asyncState of every async function, which only marks it as one.
 var asyncFunction = &asyncState{}
 
@@ -108,18 +102,8 @@ func asyncGeneratorStateOf(g *generator) asyncGeneratorState {
 
 // callAsync calls the async function f, which is not an async generator, from Go.
 func (cx *ExecutionContext) callAsync(f *storage.Object, this storage.Value, args []storage.Value) storage.Value {
-	return cx.callAsyncFor(f, this, args, nil)
-}
-
-// callAsyncFor calls the async function f, which is not an async generator, from Go.
-// When m is non-nil, the activation runs m's top-level body.
-func (cx *ExecutionContext) callAsyncFor(f *storage.Object, this storage.Value, args []storage.Value, m *Module) storage.Value {
 	g := newGenerator(f, this, args)
 	g.async = asyncFunction
-	g.module = m
-	if m != nil {
-		m.asyncGen = g
-	}
 	body := g.bodyContext()
 	var promise *storage.Object
 	body.Run(func() {
@@ -146,28 +130,12 @@ func (g *generator) resumeAfterAwait(caller *ExecutionContext, mode ResumeMode, 
 	g.resumeAsync(caller, mode, v)
 }
 
-func (g *generator) abortAsyncOnPanic(body *ExecutionContext) {
-	if r := recover(); r != nil {
-		if r != any(errThrow) {
-			mod := g.module
-			g.abort()
-			if mod != nil {
-				if cause, ok := abortCauseForPanic(r); ok {
-					body.rejectModuleEvaluations([]*Module{mod}, cause)
-				}
-			}
-		}
-		panic(r)
-	}
-}
-
 // resumeAsyncFunction runs the async function g, whose context is body, from its suspension until
 // it awaits or completes, and settles its promise when it completes.
 func (g *generator) resumeAsyncFunction(body *ExecutionContext, mode ResumeMode, v storage.Value) {
 	if g.state == genCompleted {
 		return
 	}
-	defer g.abortAsyncOnPanic(body)
 	promise := g.object
 	f, fp, this := g.f, g.fp, g.this
 	for {
@@ -338,7 +306,6 @@ func (cx *ExecutionContext) ResumeAsyncGenerator(gen storage.Value, mode ResumeM
 		cx.RejectCapability(c, cx.NewError(ErrorKindType, "method called on an object that is not an async generator"))
 		return c.Promise()
 	}
-	defer g.abortOnPanic()
 	a := g.async
 	state := asyncGeneratorStateOf(g)
 	if mode != ResumeNext && state == asyncGenSuspendedStart {

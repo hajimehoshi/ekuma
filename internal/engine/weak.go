@@ -265,9 +265,6 @@ func (cx *ExecutionContext) runFinalizationCleanups() bool {
 		}
 		ran = true
 		cx.ResumeInterruption()
-		if cx.abortCause != nil {
-			return ran
-		}
 		cx.ClearKeptObjects()
 		cx.clearStale()
 	}

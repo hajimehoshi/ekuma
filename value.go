@@ -63,6 +63,9 @@ func (t Type) String() string {
 // its realms. Passing them into another VM panics, including through
 // host callback results and exceptions. Other primitives may pass between VMs.
 // To share SharedArrayBuffer memory, pass its [SharedDataBlock] to [VM.ValueOf].
+//
+// When the VM becomes unusable, methods that take a context panic.
+// Other methods remain available.
 type Value struct {
 	value storage.Value
 }
@@ -246,8 +249,9 @@ func (v Value) HostData() any {
 
 // vm returns the [VM] that the object, function or string v belongs to.
 func (v Value) vm(method string) (*VM, error) {
-	if !v.value.IsSymbol() {
-		if host, ok := v.value.HostDefined().(*VM); ok {
+	if host, ok := v.value.HostDefined().(*VM); ok {
+		host.e.CheckUsable()
+		if !v.value.IsSymbol() {
 			return host, nil
 		}
 	}
@@ -391,9 +395,7 @@ func (v Value) SetIndex(ctx context.Context, i int, x any) error {
 // [VM.ValueOf].
 // The errors are those of [Value.Get], and a [*ScriptError] when the method throws. When the
 // property is missing or its value is not a function, the error is a [*ScriptError] holding a
-// TypeError. If ctx is already done, Call returns the cause of ctx without looking up the method
-// or converting the arguments. When ctx becomes done during the call, the call stops at its next
-// loop iteration or call, and the error is the cause of ctx.
+// TypeError.
 func (v Value) Call(ctx context.Context, name string, args ...any) (Value, error) {
 	vm, err := v.vm("Value.Call")
 	if err != nil {
@@ -424,9 +426,7 @@ func (v Value) CallWithValueKey(ctx context.Context, key Value, args ...any) (Va
 
 // Invoke calls the function v with undefined as this. The arguments are converted with
 // [VM.ValueOf]. The error is a [*ValueError] when v is not a function, and a [*ScriptError] when it
-// throws. If ctx is already done, the error is the cause of ctx, and the arguments are not
-// converted. When ctx becomes done during the call, the call stops at its next loop iteration or
-// call, and the error is the cause of ctx.
+// throws.
 func (v Value) Invoke(ctx context.Context, args ...any) (Value, error) {
 	return v.invoke(ctx, "Value.Invoke", false, Undefined, args)
 }
@@ -444,15 +444,15 @@ func (v Value) New(ctx context.Context, args ...any) (Value, error) {
 }
 
 func (v Value) invoke(ctx context.Context, method string, construct bool, this Value, args []any) (Value, error) {
+	vm, err := v.vm(method)
+	if err != nil {
+		return Undefined, err
+	}
 	if v.Type() != TypeFunction {
 		return Undefined, &ValueError{
 			Method: method,
 			Type:   v.Type(),
 		}
-	}
-	vm, err := v.vm(method)
-	if err != nil {
-		return Undefined, err
 	}
 	t := vm.acceptValue(this)
 	cx := vm.hostContext()
@@ -471,6 +471,9 @@ func (v Value) invoke(ctx context.Context, method string, construct bool, this V
 // The errors are those of [Value.Get], for t. It panics if v
 // belongs to a different VM from t.
 func (v Value) InstanceOf(ctx context.Context, t Value) (bool, error) {
+	if owner, ok := v.value.HostDefined().(*VM); ok {
+		owner.e.CheckUsable()
+	}
 	vm, err := t.vm("Value.InstanceOf")
 	if err != nil {
 		return false, err

@@ -3,55 +3,29 @@
 
 // Package ekuma is a JavaScript engine written in pure Go.
 //
-// The API follows [syscall/js] where possible. The differences come from JavaScript
-// running inside the process: there can be several VMs, an exception is returned as an error
-// and not thrown as a panic, and the methods that parse source text, execute JavaScript or run
-// pending jobs, including property and module operations, take a [context.Context] for
-// cancellation.
+// The API follows [syscall/js] where possible. JavaScript exceptions return to Go
+// as [*ScriptError]. Operations that parse source, execute JavaScript or run pending
+// jobs take a [context.Context].
 //
-// A context stops everything that runs under it: when a [Func] reads a property or calls
-// a function, that is stopped by the context of the call that led to the [Func]. When
-// a [Func] makes a call with another context and that context stops the call, everything
-// stops: the outermost Go call that executes JavaScript returns the cause of that context,
-// and the [Func] does not continue. A [Func] that recovers the stop runs no more JavaScript,
-// and the stop continues when it returns. A context that becomes done after its call returns
-// has no effect.
+// A [VM] becomes permanently unusable if a context stops an operation, an internal
+// operation fails, or a host callback panics or calls [runtime.Goexit]. Further calls
+// on the VM, its realms, scripts, modules and promise resolvers panic with
+// "ekuma: VM is unusable", as do methods on its values that take a context.
+// [Module.Name], context-free [Value] methods, [CopyBytesToGo], [CopyBytesToJS]
+// and error inspection remain available.
 //
-// Host callbacks ([Func], [VM.SetUnhandledRejection], [VM.SetModuleLoader], and
-// [VM.SetImportMeta]) receive the [context.Context] of the innermost active Go call into
-// the VM. Callbacks invoked while draining pending jobs or reporting unhandled rejections
-// receive the context of the outermost call draining those jobs, rather than the context
-// of the earlier call that queued them; use [VM.WithContinuationData] to carry host state
-// captured at registration time across asynchronous continuations.
+// A context can stop a call before it starts or while it runs, including calls
+// that host callbacks make with other contexts. A stop unwinds nested calls.
+// The outermost Go call returns [context.Cause] for the context that stopped
+// execution, or an [*InternalError] for an internal failure. A host panic
+// propagates unchanged. Recovering it cannot resume JavaScript.
 //
-// Internal operation failures return an [*InternalError] from the outermost Go call
-// executing JavaScript. They stop execution without running JavaScript catch or finally
-// blocks, discard pending jobs, and reject module evaluations whose execution they unwind or
-// whose resumption is among the discarded jobs. Side effects remain, and promises for abandoned
-// async work may remain pending.
-//
-// Pending promise jobs run before the outermost Go call that takes a [context.Context] returns,
-// including property operations, module operations and calls that throw. Parsing JavaScript
-// source text with [ParseUnboundScript], [ParseUnboundModule], [Realm.ParseScript],
-// [Realm.ParseModule], [VM.ParseScript] or [VM.ParseModule] runs no JavaScript and no pending
-// jobs, while [Realm.ParseJSONModule] and [VM.ParseJSONModule] run pending jobs. Calls reentered
-// from host callbacks leave jobs to the outermost call. An interruption discards pending jobs.
-// It closes the generators and rejects the module evaluations whose execution it unwinds or
-// whose resumption is among the discarded jobs, including the job that calls the then method of
-// an awaited thenable whose constructor is not Promise. A module suspended at a top-level await
-// on a promise that is still pending otherwise remains pending and resumes if that promise
-// settles later; promises for abandoned async work may remain pending.
-// [VM.AwaitJobs] waits for asynchronous notifications and runs their jobs.
-//
-// A panic in a [Func], or in another host function called by JavaScript, passes
-// through Go calls unchanged after restoring the VM's execution state. Host callbacks
-// may recover panics from reentrant calls. At the outermost boundary, pending jobs and
-// unhandled rejection reports are discarded. Module evaluations whose execution a panic
-// unwinds, or whose resumption is among the discarded jobs, are rejected before returning to
-// the host.
-// Aborted generators are closed without running JavaScript catch or finally blocks.
-// Side effects remain, and promises for abandoned async work may remain pending.
-// Host callbacks must not call [runtime.Goexit], which leaves the VM unusable.
+// Host callbacks that take a context receive that of the innermost active call.
+// Pending jobs run before the outermost call returns, even if JavaScript throws.
+// Jobs and unhandled rejection reports use the context of the call that runs them.
+// Use [VM.WithContinuationData] to carry host state across asynchronous calls.
+// Parsing scripts and source text modules runs no jobs. Parsing JSON modules
+// runs jobs. [VM.AwaitJobs] waits for asynchronous notifications and runs their jobs.
 //
 // The ekumavalidate build tag enables internal checks on the bytecode the compiler emits
 // and on its execution by the VM.
@@ -120,23 +94,6 @@ func (e *InternalError) Unwrap() error {
 	return e.Err
 }
 
-// PanicError is the cause of a module evaluation that a Go panic rejected: one that the panic
-// unwound, or one whose resumption was among the pending jobs that it discarded.
-type PanicError struct {
-	// Value is the recovered panic value.
-	Value any
-}
-
-func (e *PanicError) Error() string {
-	return "ekuma: panic"
-}
-
-// Unwrap returns e.Value if it implements error, or nil otherwise.
-func (e *PanicError) Unwrap() error {
-	err, _ := e.Value.(error)
-	return err
-}
-
 // ScriptError is a JavaScript exception: one that reached Go, or one for a [Func] to throw.
 type ScriptError struct {
 	// Value is the thrown value.
@@ -160,13 +117,7 @@ func (e *ScriptError) Unwrap() error {
 	return publicInternalError(storage.GoError(e.Value.value))
 }
 
-// publicError converts an error of the engine to the error types of this package.
-func publicError(err error) error {
-	return publicErrorIn(nil, err)
-}
-
-// publicErrorIn is like publicError, but the value of a [*ScriptError] is converted as
-// fromEngineIn(cx, ...) converts it, unless cx is nil.
+// publicErrorIn converts engine errors and localizes thrown strings to cx when supplied.
 func publicErrorIn(cx *engine.ExecutionContext, err error) error {
 	if err == nil {
 		return nil
@@ -198,11 +149,6 @@ func publicInternalError(err error) error {
 			Err: e,
 		}
 	}
-	if e, ok := err.(*engine.PanicError); ok {
-		return &PanicError{
-			Value: e.Value,
-		}
-	}
 	return err
 }
 
@@ -212,12 +158,17 @@ var parsePollHook func()
 // contextDone is what the poll function of [pollContext] panics with.
 type contextDone struct{}
 
-// pollContext returns the result of f, which runs no JavaScript, and passes f a poll function
-// that stops f when ctx is done. The error is the cause of ctx when ctx is done before f
-// starts or when the poll function stops f.
-func pollContext[T any](ctx context.Context, f func(poll func()) (T, error)) (result T, err error) {
+// pollContext parses source text for vm, or for no VM if vm is nil.
+func pollContext[T any](ctx context.Context, vm *VM, f func(poll func()) (T, error)) (result T, err error) {
+	if vm != nil {
+		vm.resume()
+	}
 	if ctx.Err() != nil {
-		return result, context.Cause(ctx)
+		err = context.Cause(ctx)
+		if vm != nil {
+			err = vm.cancel(err)
+		}
+		return result, err
 	}
 	done := ctx.Done()
 	defer func() {
@@ -225,13 +176,20 @@ func pollContext[T any](ctx context.Context, f func(poll func()) (T, error)) (re
 		if r == nil {
 			return
 		}
-		if _, ok := r.(contextDone); !ok {
+		var zero T
+		if _, ok := r.(contextDone); ok {
+			result, err = zero, context.Cause(ctx)
+			if vm != nil {
+				err = vm.cancel(err)
+			}
+			return
+		}
+		if vm == nil {
 			panic(r)
 		}
-		var zero T
-		result, err = zero, context.Cause(ctx)
+		result, err = zero, vm.operationError(nil, vm.e.RecoverInterrupt(r))
 	}()
-	return f(func() {
+	result, err = f(func() {
 		if parsePollHook != nil {
 			parsePollHook()
 		}
@@ -245,19 +203,10 @@ func pollContext[T any](ctx context.Context, f func(poll func()) (T, error)) (re
 		default:
 		}
 	})
-}
-
-// parseIn returns the result of f, which parses source text in vm, as [pollContext] does. As in
-// [VM.run], a done ctx that stops f inside running JavaScript stops everything.
-func parseIn[T any](ctx context.Context, vm *VM, f func(poll func()) (T, error)) (T, error) {
-	result, err := pollContext(ctx, func(poll func()) (T, error) {
-		result, err := f(poll)
-		return result, publicError(err)
-	})
-	if err != nil && vm.e.Running() && ctx.Err() != nil {
-		vm.interrupt(context.Cause(ctx))
+	if vm == nil {
+		return result, publicErrorIn(nil, err)
 	}
-	return result, err
+	return result, vm.operationError(nil, err)
 }
 
 // thrownValue returns the JavaScript value that the error of a [Func] throws.

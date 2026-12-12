@@ -140,7 +140,7 @@ func TestFrameRegisterBoundary(t *testing.T) {
 			objs: []types.Object{prog.field(t, "agent", "stack")},
 			owners: []string{
 				"agent.frameRegs", "agent.placeCallArgs", "agent.placeSpreadArgs", "agent.extraArgs", "agent.reload", "agent.findUpval",
-				"NewExecutionContext", "agent.ensureStack", "agent.growStack", "agent.releaseStack", "agent.clearStale", "agent.pushFrame", "agent.exec", "agent.execFast",
+				"NewExecutionContext", "agent.ensureStack", "agent.growStack", "agent.releaseStack", "agent.discardStack", "agent.clearStale", "agent.pushFrame", "agent.exec", "agent.execFast",
 				"ExecutionContext.callOnStack", "ExecutionContext.CallWithArray", "ExecutionContext.callSlow", "ExecutionContext.callBound",
 				"ExecutionContext.replaceFrame", "ExecutionContext.unbind", "ExecutionContext.tailArrayLike",
 				"agent.checkStep", "agent.moveStack", "agent.stackUsed", "agent.abandonStack", "agent.holdArgs", "agent.checkIdleStack",

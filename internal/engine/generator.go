@@ -71,27 +71,6 @@ type generator struct {
 
 	// async is the state of an async function or async generator.
 	async *asyncState
-
-	// module is the async module whose body this activation runs, or nil.
-	module *Module
-}
-
-// abortOnPanic closes an activation abandoned by an interruption, internal failure or host panic.
-func (g *generator) abortOnPanic() {
-	if r := recover(); r != nil {
-		if r != any(errThrow) {
-			g.abort()
-		}
-		panic(r)
-	}
-}
-
-// abort closes an abandoned activation without running JavaScript.
-func (g *generator) abort() {
-	g.complete()
-	if g.async != nil && g.async != asyncFunction {
-		g.async.reset()
-	}
 }
 
 // complete releases the activation and returns its pending return value.

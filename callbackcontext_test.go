@@ -245,7 +245,7 @@ func TestCallbackContextPropagation(t *testing.T) {
 }
 
 // TestCallbackContextNestedAndRestore checks that nested reentrant calls propagate the
-// innermost context and restore the outer context on normal return, exception, and panic.
+// innermost context and restore the outer context on normal return and JavaScript exceptions.
 func TestCallbackContextNestedAndRestore(t *testing.T) {
 	var vm ekuma.VM
 	var rejectionTag string
@@ -261,27 +261,9 @@ func TestCallbackContextNestedAndRestore(t *testing.T) {
 		innerCtx := withTag(ctx, innerTag)
 		return args[1].Invoke(innerCtx)
 	})
-	withRecover := vm.FuncOf("withRecover", func(ctx context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
-		innerCtx := withTag(ctx, args[0].String())
-		var pan any
-		func() {
-			defer func() { pan = recover() }()
-			_, _ = args[1].Invoke(innerCtx)
-		}()
-		if pan == nil {
-			t.Error("expected inner panic")
-		}
-		return tagOf(ctx), nil
-	})
-	boom := vm.FuncOf("boom", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
-		panic("boom:" + tagOf(ctx))
-	})
-
 	for name, fn := range map[string]ekuma.Value{
-		"tag":         tag,
-		"withInner":   withInner,
-		"withRecover": withRecover,
-		"boom":        boom,
+		"tag":       tag,
+		"withInner": withInner,
 	} {
 		if err := vm.Global().Set(t.Context(), name, fn); err != nil {
 			t.Fatal(err)
@@ -319,18 +301,6 @@ func TestCallbackContextNestedAndRestore(t *testing.T) {
 		}
 		if rejectionTag != "outer" {
 			t.Errorf("rejectionTag = %q, want %q", rejectionTag, "outer")
-		}
-	})
-
-	t.Run("recovered inner panic restores outer context", func(t *testing.T) {
-		v, err := runScript(withTag(t.Context(), "outer"), &vm, "panic", `
-			[withRecover("inner-panic", () => boom()), tag()].join(",")
-		`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got, want := v.String(), "outer,outer"; got != want {
-			t.Errorf("got %q, want %q", got, want)
 		}
 	})
 }
@@ -509,10 +479,7 @@ func TestCallbackContextCancellation(t *testing.T) {
 			if !strings.Contains(diag, "Error: boom") {
 				t.Errorf("ScriptError.Error() = %q, want Error: boom", diag)
 			}
-			// VM remains usable with a fresh context.
-			if got := run(t, &vm, `1 + 1`); got != "2" {
-				t.Errorf("VM after interruption = %q, want 2", got)
-			}
+			checkUnusable(t, func() { vm.Global() })
 		})
 	})
 
@@ -626,14 +593,10 @@ func TestCallbackContextCancellation(t *testing.T) {
 			ctx, cancel := context.WithCancelCause(t.Context())
 			defer cancel(nil)
 
-			var calls int
 			vm.SetImportMeta(func(cbCtx context.Context, m *ekuma.Module) map[string]any {
-				calls++
-				if calls == 1 {
-					cancel(cause)
-					synctest.Wait()
-					_, _ = vm.Global().Get(cbCtx, "Object")
-				}
+				cancel(cause)
+				synctest.Wait()
+				_, _ = vm.Global().Get(cbCtx, "Object")
 				return map[string]any{"url": m.Name()}
 			})
 
@@ -651,17 +614,7 @@ func TestCallbackContextCancellation(t *testing.T) {
 			if _, err := ns.Call(ctx, "getMeta"); !errors.Is(err, cause) {
 				t.Errorf("Call(getMeta) err = %v, want %v", err, cause)
 			}
-			// Retrying with a live context initializes import.meta cleanly.
-			v, err := ns.Call(t.Context(), "getMeta")
-			if err != nil {
-				t.Fatalf("retry Call(getMeta): %v", err)
-			}
-			if got, want := v.String(), "meta.js"; got != want {
-				t.Errorf("import.meta.url = %q, want %q", got, want)
-			}
-			if calls != 2 {
-				t.Errorf("SetImportMeta calls = %d, want 2", calls)
-			}
+			checkUnusable(t, func() { ns.Call(t.Context(), "getMeta") })
 		})
 	})
 
@@ -685,9 +638,7 @@ func TestCallbackContextCancellation(t *testing.T) {
 			if err := m.LoadRequestedModules(ctx); !errors.Is(err, cause) {
 				t.Errorf("LoadRequestedModules err = %v, want %v", err, cause)
 			}
-			if got := run(t, &vm, `1 + 2`); got != "3" {
-				t.Errorf("VM after loader interruption = %q, want 3", got)
-			}
+			checkUnusable(t, func() { vm.Global() })
 		})
 	})
 }
@@ -777,9 +728,7 @@ func TestCallbackContextDoneOnReturn(t *testing.T) {
 			if !v.IsUndefined() {
 				t.Errorf("Evaluate value = %v, want undefined", v)
 			}
-			if got, want := run(t, &vm, `[returned, caught, finalized].join()`), "false,false,false"; got != want {
-				t.Errorf("returned, caught, finalized = %s, want %s", got, want)
-			}
+			checkUnusable(t, func() { vm.Global() })
 		})
 	}
 
@@ -817,9 +766,7 @@ import("dep.js").catch(() => { caught = true; });`)
 		if err != cause {
 			t.Errorf("Evaluate err = %v, want %v", err, cause)
 		}
-		if got := run(t, &vm, `caught`); got != "false" {
-			t.Errorf("caught = %s, want false", got)
-		}
+		checkUnusable(t, func() { vm.Global() })
 	})
 
 	t.Run("SetImportMeta", func(t *testing.T) {
@@ -828,14 +775,9 @@ import("dep.js").catch(() => { caught = true; });`)
 		ctx, cancel := newLateContext(t.Context())
 		defer cancel(nil)
 
-		var calls int
-		vm.SetImportMeta(func(_ context.Context, m *ekuma.Module) map[string]any {
-			calls++
-			if calls == 1 {
-				cancel(cause)
-				return map[string]any{"partial": true}
-			}
-			return map[string]any{"url": m.Name()}
+		vm.SetImportMeta(func(context.Context, *ekuma.Module) map[string]any {
+			cancel(cause)
+			return map[string]any{"partial": true}
 		})
 		m, err := vm.ParseModule(t.Context(), "meta.js", `export function meta() { return import.meta; }`)
 		if err != nil {
@@ -851,29 +793,7 @@ import("dep.js").catch(() => { caught = true; });`)
 		if _, err := ns.Call(ctx, "meta"); err != cause {
 			t.Errorf("Call(meta) err = %v, want %v", err, cause)
 		}
-
-		// With a live context, import.meta is initialized again.
-		meta, err := ns.Call(t.Context(), "meta")
-		if err != nil {
-			t.Fatalf("retry Call(meta): %v", err)
-		}
-		if calls != 2 {
-			t.Errorf("SetImportMeta calls = %d, want 2", calls)
-		}
-		url, err := meta.Get(t.Context(), "url")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got, want := url.String(), "meta.js"; got != want {
-			t.Errorf("import.meta.url = %q, want %q", got, want)
-		}
-		partial, err := meta.Get(t.Context(), "partial")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !partial.IsUndefined() {
-			t.Errorf("import.meta.partial = %v, want undefined", partial)
-		}
+		checkUnusable(t, func() { vm.Global() })
 	})
 
 	t.Run("SetUnhandledRejection single rejection", func(t *testing.T) {
@@ -979,20 +899,12 @@ func TestCallbackRecoveredChildInterruption(t *testing.T) {
 		childCtx, childCancel := context.WithCancelCause(t.Context())
 		childCancel(childCause)
 
-		var calls int
-		vm.SetImportMeta(func(_ context.Context, m *ekuma.Module) map[string]any {
-			calls++
-			if calls == 1 {
-				func() {
-					defer func() { _ = recover() }()
-					_, _ = vm.Global().Get(childCtx, "Object")
-				}()
-				return map[string]any{
-					"bad":     struct{}{},
-					"foreign": foreignVal,
-				}
+		vm.SetImportMeta(func(context.Context, *ekuma.Module) map[string]any {
+			recoverHostPanic(func() { vm.Global().Get(childCtx, "Object") })
+			return map[string]any{
+				"bad":     struct{}{},
+				"foreign": foreignVal,
 			}
-			return map[string]any{"url": m.Name()}
 		})
 
 		m, err := vm.ParseModule(t.Context(), "meta.js", `export function getMeta() { return import.meta.url; }`)
@@ -1009,21 +921,11 @@ func TestCallbackRecoveredChildInterruption(t *testing.T) {
 		if _, err := ns.Call(t.Context(), "getMeta"); !errors.Is(err, childCause) {
 			t.Errorf("Call(getMeta) err = %v, want %v", err, childCause)
 		}
-		// Subsequent access retries cleanly without half-initialized state.
-		v, err := ns.Call(t.Context(), "getMeta")
-		if err != nil {
-			t.Fatalf("retry Call(getMeta): %v", err)
-		}
-		if got, want := v.String(), "meta.js"; got != want {
-			t.Errorf("import.meta.url = %q, want %q", got, want)
-		}
-		if calls != 2 {
-			t.Errorf("SetImportMeta calls = %d, want 2", calls)
-		}
+		checkUnusable(t, func() { vm.Global() })
 	})
 }
 
-func TestConvertInterruptRecovery(t *testing.T) {
+func TestConvertInterrupt(t *testing.T) {
 	const count = 110_000
 	bigSlice := make([]any, count)
 	for i := range bigSlice {
@@ -1048,99 +950,45 @@ func TestConvertInterruptRecovery(t *testing.T) {
 		},
 	}
 
-	var vm ekuma.VM
-	eval := func(ctx context.Context, src string) (ekuma.Value, error) {
-		s, err := vm.ParseScript(ctx, "test.js", src)
-		if err != nil {
-			return ekuma.Undefined, err
-		}
-		return s.Evaluate(ctx)
-	}
-	obj, err := eval(context.Background(), `({ fn(x) { return x; } })`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fn, err := eval(context.Background(), `(function(x) { this.x = x; return x; })`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := vm.ValueOf("prop")
-
-	ops := []struct {
-		name string
-		run  func(ctx context.Context, v any) error
-	}{
-		{
-			name: "Set",
-			run: func(ctx context.Context, v any) error {
-				return obj.Set(ctx, "prop", v)
-			},
-		},
-		{
-			name: "SetWithValueKey",
-			run: func(ctx context.Context, v any) error {
-				return obj.SetWithValueKey(ctx, key, v)
-			},
-		},
-		{
-			name: "SetIndex",
-			run: func(ctx context.Context, v any) error {
-				return obj.SetIndex(ctx, 0, v)
-			},
-		},
-		{
-			name: "Call",
-			run: func(ctx context.Context, v any) error {
-				_, err := obj.Call(ctx, "fn", v)
-				return err
-			},
-		},
-		{
-			name: "Invoke",
-			run: func(ctx context.Context, v any) error {
-				_, err := fn.Invoke(ctx, v)
-				return err
-			},
-		},
-		{
-			name: "New",
-			run: func(ctx context.Context, v any) error {
-				_, err := fn.New(ctx, v)
-				return err
-			},
-		},
-		{
-			name: "PromiseResolver.Resolve",
-			run: func(ctx context.Context, v any) error {
-				_, res := vm.NewPromise()
-				return res.Resolve(ctx, v)
-			},
-		},
-		{
-			name: "PromiseResolver.Reject",
-			run: func(ctx context.Context, v any) error {
-				_, res := vm.NewPromise()
-				return res.Reject(ctx, v)
-			},
-		},
-	}
-
 	for _, payload := range payloads {
-		for _, op := range ops {
-			t.Run(op.name+"/"+payload.name, func(t *testing.T) {
+		for _, op := range []string{"Set", "SetWithValueKey", "SetIndex", "Call", "Invoke", "New", "Resolve", "Reject"} {
+			t.Run(op+"/"+payload.name, func(t *testing.T) {
+				var vm ekuma.VM
+				obj, err := runScript(t.Context(), &vm, "obj", `({ fn(x) { return x; } })`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				fn, err := runScript(t.Context(), &vm, "fn", `(function(x) { this.x = x; return x; })`)
+				if err != nil {
+					t.Fatal(err)
+				}
 				cause := errors.New("canceled during conversion")
 				ekuma.InterruptVM(&vm, cause)
-				err := op.run(context.Background(), payload.val)
+				ctx := t.Context()
+				switch op {
+				case "Set":
+					err = obj.Set(ctx, "prop", payload.val)
+				case "SetWithValueKey":
+					err = obj.SetWithValueKey(ctx, vm.ValueOf("prop"), payload.val)
+				case "SetIndex":
+					err = obj.SetIndex(ctx, 0, payload.val)
+				case "Call":
+					_, err = obj.Call(ctx, "fn", payload.val)
+				case "Invoke":
+					_, err = fn.Invoke(ctx, payload.val)
+				case "New":
+					_, err = fn.New(ctx, payload.val)
+				case "Resolve":
+					_, res := vm.NewPromise()
+					err = res.Resolve(ctx, payload.val)
+				case "Reject":
+					_, res := vm.NewPromise()
+					err = res.Reject(ctx, payload.val)
+				}
 				if !errors.Is(err, cause) {
-					t.Errorf("%s(%s) err = %v, want %v", op.name, payload.name, err, cause)
+					t.Errorf("%s(%s) err = %v, want %v", op, payload.name, err, cause)
 				}
-				v, err := eval(context.Background(), "1 + 2")
-				if err != nil {
-					t.Fatalf("subsequent Run failed: %v", err)
-				}
-				if got := v.Int(); got != 3 {
-					t.Errorf("subsequent Run = %d, want 3", got)
-				}
+				checkUnusable(t, func() { vm.Global() })
 			})
 		}
 	}

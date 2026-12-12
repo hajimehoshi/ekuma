@@ -20,6 +20,9 @@ import (
 // [Module.Namespace] performs the first two steps. These methods may be called in any order;
 // completed steps are not repeated. A call from inside the module loader that
 // has to load a module that is still being loaded returns a [*ScriptError] holding a TypeError.
+//
+// If a context stops a module operation, the VM becomes unusable.
+// Only [Module.Name] remains available on the module.
 type Module struct {
 	vm    *VM
 	realm *Realm
@@ -36,13 +39,11 @@ type UnboundModule struct {
 
 // ParseUnboundModule parses src as the source text of a module for no particular VM.
 // name identifies the bound module as in [Realm.ParseModule].
-// The error is a [*SyntaxError] when src is not a valid module. If ctx is already done,
-// ParseUnboundModule returns the cause of ctx without parsing. When ctx becomes done during the
-// parse, the parse stops, and the error is the cause of ctx.
+// The error is a [*SyntaxError] when src is not a valid module.
+// If ctx stops parsing, the error is the cause of ctx.
 func ParseUnboundModule(ctx context.Context, name, src string) (*UnboundModule, error) {
-	m, err := pollContext(ctx, func(poll func()) (*engine.UnboundModule, error) {
-		m, err := engine.ParseUnboundModule(name, src, poll)
-		return m, publicError(err)
+	m, err := pollContext(ctx, nil, func(poll func()) (*engine.UnboundModule, error) {
+		return engine.ParseUnboundModule(name, src, poll)
 	})
 	if err != nil {
 		return nil, err
@@ -154,10 +155,8 @@ func (vm *VM) engineError(err error) error {
 // that can fail belongs in the module loader, which can fail the import, or in a function property
 // that throws.
 //
-// A reentrant access during f sees the same object, which receives the properties after f
-// returns; properties that cannot be defined (for instance, because reentrant code froze the
-// object or defined a non-configurable property with the same key) are skipped. If f panics,
-// the next access retries initialization on that object.
+// Reentrant access during f sees the same object. It receives the properties
+// after f returns, skipping any that cannot be defined.
 func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]any) {
 	vm.initIfNeeded()
 	if f == nil {
@@ -228,11 +227,6 @@ func (m *Module) Name() string {
 // is needed only to load before linking. A failed import returns a [*ScriptError] holding
 // the value thrown as described by [VM.SetModuleLoader]. When the loader returns an ordinary
 // Go error, [errors.Is] matches that error through the returned [*ScriptError].
-//
-// Pending promise jobs run before the outermost Go call returns, unless it is called from a
-// host callback. If ctx is already done or interrupts the operation or its jobs, the error is
-// the cause of ctx, and pending jobs are discarded. Internal operation failures return an
-// [*InternalError].
 func (m *Module) LoadRequestedModules(ctx context.Context) error {
 	m.vm.initIfNeeded()
 	_, err := m.vm.run(ctx, m.realm.cx, func() (storage.Value, error) {
@@ -245,12 +239,7 @@ func (m *Module) LoadRequestedModules(ctx context.Context) error {
 // It calls [Module.LoadRequestedModules] first. [Module.Evaluate] and [Module.Namespace] call
 // it, so calling it is needed only to link before evaluating. The error is the error of
 // [Module.LoadRequestedModules], or a [*ScriptError] holding a JavaScript SyntaxError for an import
-// that does not resolve. Link may be retried after a failure.
-//
-// Pending promise jobs run before the outermost Go call returns, unless it is called from a
-// host callback. If ctx is already done or interrupts the operation or its jobs, the error is
-// the cause of ctx, and pending jobs are discarded. Internal operation failures return an
-// [*InternalError].
+// that does not resolve. Link may be retried after a JavaScript exception.
 func (m *Module) Link(ctx context.Context) error {
 	m.vm.initIfNeeded()
 	_, err := m.vm.run(ctx, m.realm.cx, func() (storage.Value, error) {
@@ -263,21 +252,7 @@ func (m *Module) Link(ctx context.Context) error {
 // It calls [Module.Link] first. An exception thrown by a module rejects the promise.
 // Evaluating a source text module again returns the same promise. A synthetic or JSON
 // module returns a new fulfilled promise each time.
-//
-// Pending promise jobs run before the outermost Go call that executes JavaScript returns.
-// An Evaluate call made from a host callback can return with jobs still pending.
-// An interruption discards pending jobs.
-//
-// The error is the error of [Module.Link]. If ctx is already done, Evaluate returns the cause of
-// ctx without linking or evaluating m. When ctx becomes done during the evaluation, the
-// evaluation stops at its next loop iteration or call, and the error is the cause of ctx.
-// A call that a context, internal failure, or Go panic stops rejects, with an Error, the
-// promises of the module evaluations that it unwinds and of those whose resumption is among
-// the pending jobs that it discards: [ScriptError.Unwrap] of a [*ScriptError] holding such a
-// reason returns the cause of ctx, an [*InternalError], or a [*PanicError].
-// Any other evaluation suspended at a top-level await on a promise that is still pending is left
-// pending, as the package documentation describes.
-// Internal operation failures return an [*InternalError].
+// The error is the error of [Module.Link].
 func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 	vm := m.vm
 	vm.initIfNeeded()
@@ -289,11 +264,6 @@ func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 // Namespace returns the module namespace object of m. It calls [Module.Link] first, and the
 // error is the error of [Module.Link]. Before m is evaluated, reading an export that is not
 // initialized yet throws a ReferenceError.
-//
-// Pending promise jobs run before the outermost Go call returns, unless it is called from a
-// host callback. If ctx is already done or interrupts the operation or its jobs, the error is
-// the cause of ctx, and pending jobs are discarded. Internal operation failures return an
-// [*InternalError].
 func (m *Module) Namespace(ctx context.Context) (Value, error) {
 	m.vm.initIfNeeded()
 	return m.vm.run(ctx, m.realm.cx, func() (storage.Value, error) {

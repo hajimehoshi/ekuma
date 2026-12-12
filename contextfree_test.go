@@ -293,3 +293,75 @@ func TestContextFreeAPIsNoPollUnderPendingInterrupt(t *testing.T) {
 		t.Errorf("map conversion semantics check = %q, want ok", got)
 	}
 }
+
+func TestUnusableVMInspection(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+	r := vm.NewRealm()
+	s, err := r.ParseScript(ctx, "s", "42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := r.NewSyntheticModule("m", nil)
+	p, res := r.NewPromise()
+	obj := r.Global()
+	str := vm.ValueOf("abc")
+	n := vm.ValueOf(42)
+	b := vm.ValueOf(true)
+	bigint := vm.ValueOf(big.NewInt(123))
+	sab, err := runScript(ctx, &vm, "sab", "new SharedArrayBuffer(4)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bytes, err := runScript(ctx, &vm, "bytes", "new Uint8Array(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("host failure")
+	f := vm.FuncOf("fail", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		return nil, cause
+	})
+	_, err = f.Invoke(ctx)
+	ex, ok := errors.AsType[*ekuma.ScriptError](err)
+	if !ok {
+		t.Fatalf("Invoke: got %v, want ScriptError", err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := s.Evaluate(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Evaluate: got %v, want context.Canceled", err)
+	}
+
+	checkUnusable(t, func() { vm.NewRealm() })
+	checkUnusable(t, func() { r.NewArrayBuffer(nil) })
+	checkUnusable(t, func() { r.BindModule(nil) })
+	checkUnusable(t, func() { r.NewDefaultExportSyntheticModule("m", obj) })
+	checkUnusable(t, func() { s.Evaluate(ctx) })
+	checkUnusable(t, func() { m.Link(ctx) })
+	checkUnusable(t, func() { res.Reject(ctx, nil) })
+	checkUnusable(t, func() { obj.Invoke(canceled) })
+	checkUnusable(t, func() { obj.InstanceOf(ctx, ekuma.Undefined) })
+	checkUnusable(t, func() { str.Get(ctx, "length") })
+
+	if m.Name() != "m" || obj.Type() != ekuma.TypeObject || !obj.Equal(obj) || !obj.Truthy() || obj.IsUndefined() || obj.IsNull() {
+		t.Error("module or object inspection failed")
+	}
+	if str.String() != "abc" || n.IsNaN() || n.Int() != 42 || n.Float() != 42 || !b.Bool() || bigint.BigInt().Int64() != 123 {
+		t.Error("primitive inspection failed")
+	}
+	obj.SetHostData(42)
+	if obj.HostData() != 42 || sab.SharedDataBlock() == nil {
+		t.Error("host data or shared block unavailable")
+	}
+	if state, _ := p.PromiseState(); !p.IsPromise() || state != ekuma.PromisePending {
+		t.Errorf("promise state = %v, want pending", state)
+	}
+	var dst [1]byte
+	if ekuma.CopyBytesToJS(bytes, []byte{7}) != 1 || ekuma.CopyBytesToGo(dst[:], bytes) != 1 || dst[0] != 7 {
+		t.Error("byte copy failed")
+	}
+	_ = ex.Error()
+	if !errors.Is(ex.Unwrap(), cause) {
+		t.Errorf("script error lost its cause: %v", ex)
+	}
+}

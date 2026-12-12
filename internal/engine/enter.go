@@ -94,9 +94,6 @@ func (e jobEnvelope) runIfAttached(f func(cx *ExecutionContext)) bool {
 //
 // An interruption or internal failure ends the outermost such call. When a host callback
 // enters the engine again, the signal passes through that inner call and the Go code.
-//
-// A Go panic restores each boundary it escapes. The outermost boundary discards pending
-// jobs, including after a recovered inner panic.
 func (cx *ExecutionContext) enter(f func() storage.Value) (result storage.Value, err error) {
 	if previous := cx.activate(); previous != cx {
 		defer previous.activate()
@@ -145,72 +142,21 @@ func (cx *ExecutionContext) runningPoll() func() {
 
 // enterBoundary implements [ExecutionContext.enter].
 func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storage.Value, err error) {
-	frames, natives, sp, depth := len(cx.frames), len(cx.natives), cx.sp, cx.depth
-	callerRealm := cx.callerRealm
-	thrown, site := cx.thrown, cx.thrownAt
-	hostContext := cx.hostContext
 	outermost := cx.entered == 0
 	cx.entered++
+	var completed bool
 	defer func() {
 		cx.entered--
-		if outermost {
-			defer func() {
-				if !cx.awaiting {
-					cx.ClearRaised()
-					if cx.abortCause != nil {
-						cause := cx.abortCause
-						cx.abortCause = nil
-						cx.jobsAborted = true
-						if internal, ok := cause.(*xerrors.InternalError); ok {
-							result, err = storage.Undefined, internal
-						}
-						cx.dropJobs(cause)
-					}
-				}
-				cx.ClearKeptObjects()
-				cx.ReleaseTransCache()
-				cx.clearStale()
-				cx.releaseStack()
-			}()
-		}
-		if r := recover(); r != nil {
-			sig, interrupted := r.(*storage.InterruptSignal)
-			internal, failed := r.(*xerrors.InternalError)
-			cx.hostContext = hostContext
-			// Only activations belonging to this boundary have lost their Go callers.
+		if !completed {
 			cx.activate()
-			for i := frames; i < len(cx.frames); i++ {
-				if g := cx.frames[i].gen; g != nil {
-					g.abort()
-				}
-			}
-			cx.unwindTo(frames)
-			cx.truncateNatives(natives)
-			cx.sp, cx.depth = sp, depth
-			cx.callerRealm = callerRealm
-			cx.thrown, cx.thrownAt = thrown, site
-			if interrupted {
-				if !outermost || cx.awaiting {
-					panic(r)
-				}
-				result, err = storage.Undefined, &InterruptedError{
-					Cause: sig.Cause,
-				}
-			} else if failed {
-				cx.abortCause = internal
-				if !outermost || cx.awaiting {
-					panic(r)
-				}
-				return
-			} else {
-				cx.abortCause = &PanicError{
-					Value: r,
-				}
-				panic(r)
-			}
-			cause, _ := abortCauseForPanic(sig)
-			cx.ClearRaised()
-			cx.dropJobs(cause)
+			result, err = storage.Undefined, cx.endFailure(recover())
+			return
+		}
+		if outermost {
+			cx.ClearKeptObjects()
+			cx.ReleaseTransCache()
+			cx.clearStale()
+			cx.releaseStack()
 		}
 	}()
 	// A host callback that recovered an interruption runs no more JavaScript.
@@ -236,9 +182,10 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 			panic(errThrow)
 		}
 	}) {
-		return storage.Undefined, cx.takeException()
+		result, err = storage.Undefined, cx.takeException()
 	}
-	return result, nil
+	completed = true
+	return result, err
 }
 
 // EnterPoll marks a host-side context-aware call that recovers interruption signals.
@@ -256,17 +203,83 @@ func (cx *ExecutionContext) CanPoll() bool {
 	return cx.pollDepth > 0
 }
 
-// RecoverInterrupt converts a recovered interruption panic outside [ExecutionContext.enter] into
-// an [*InterruptedError] when no engine entry is active, clearing the raised state. Any other
-// panic, or an interruption while an engine entry is active, is re-panicked.
-func (h *Host) RecoverInterrupt(r any) error {
-	if sig, ok := r.(*storage.InterruptSignal); ok && !h.Running() {
-		h.ClearRaised()
-		return &InterruptedError{
-			Cause: sig.Cause,
+// endFailure propagates nested failures and releases the abandoned interpreter stack
+// once the last call has unwound. A nil r here means runtime.Goexit.
+func (ag *agent) endFailure(r any) error {
+	switch r.(type) {
+	case *storage.InterruptSignal, *xerrors.InternalError:
+		ag.discardStack()
+		return ag.RecoverInterrupt(r)
+	default:
+		ag.Discard()
+		if r != nil {
+			panic(r)
 		}
+		return nil
+	}
+}
+
+// During a nested failure, the enclosing defers still refer to the stack.
+func (ag *agent) discardStack() {
+	if ag.Running() {
+		return
+	}
+	ag.closeUpvals(0)
+	ag.openUpvals = nil
+	ag.stack, ag.frames, ag.natives = nil, nil, nil
+	ag.sp, ag.stackHigh, ag.framesHigh, ag.depth = 0, 0, 0, 0
+	ag.callerRealm = nil
+	ag.thrown = storage.Undefined
+	ag.ClearKeptObjects()
+	ag.ReleaseTransCache()
+}
+
+// RecoverInterrupt returns the failure of an outermost call and propagates other panics.
+func (ag *agent) RecoverInterrupt(r any) error {
+	switch v := r.(type) {
+	case *storage.InterruptSignal:
+		if !ag.Running() {
+			ag.ClearRaised()
+			return &InterruptedError{
+				Cause: v.Cause,
+			}
+		}
+	case *xerrors.InternalError:
+		if !ag.Running() {
+			ag.failure = nil
+			return v
+		}
+		ag.failure = v
 	}
 	panic(r)
+}
+
+// CheckUsable panics if the host can no longer use the agent.
+func (ag *agent) CheckUsable() {
+	if ag.unusable {
+		panic("ekuma: VM is unusable")
+	}
+}
+
+// Discard permanently stops the agent and unregisters its asynchronous waiters.
+func (ag *agent) Discard() {
+	ag.discardStack()
+	if ag.unusable {
+		return
+	}
+	ag.unusable = true
+	ag.mailbox.close()
+	for w := range ag.asyncWaiters.all {
+		if unlist(w) && ag.Running() {
+			// A clock callback may still be unwinding from Wait. Its cleanup
+			// must not forward a notification this waiter never consumed.
+			ag.mailbox.abort(w)
+		}
+	}
+	ag.asyncWaiters = asyncWaiters{}
+	ag.jobs = jobQueue{}
+	ag.rejections = rejectionTracker{}
+	ag.finalization = nil
 }
 
 func (cx *ExecutionContext) reportUncaughtException(thrown storage.Value, site throwSite) {

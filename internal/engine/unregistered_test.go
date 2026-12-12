@@ -111,7 +111,7 @@ func (r *probeRealm) run(t *testing.T, probe, site, operand string) string {
 	t.Helper()
 	clear(r.starts)
 	r.eval(t, "shortcutProbe("+strconv.Quote(probe)+", "+strconv.Quote(site)+", "+strconv.Quote(operand)+")")
-	if _, _, err := r.cx.RunJobs(); err != nil {
+	if _, err := r.cx.RunJobs(); err != nil {
 		t.Fatal(err)
 	}
 	result := r.evalString(t, "settled()")

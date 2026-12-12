@@ -62,8 +62,17 @@ type Script struct {
 // then during a long parse, and may stop it by panicking. While JavaScript is running, an
 // interruption also stops the parse.
 func (cx *ExecutionContext) ParseScript(file string, src wtf8.String, poll func()) (*Script, error) {
+	return cx.parseScript(file, src, cx.parsePoll(poll))
+}
+
+// ParseUTF8Script is like [ExecutionContext.ParseScript] for UTF-8 source text.
+func (cx *ExecutionContext) ParseUTF8Script(file, src string, poll func()) (*Script, error) {
 	p := cx.parsePoll(poll)
-	bc, err := compileScriptCode(file, src, p)
+	return cx.parseScript(file, wtf8.FromValidUTF8Poll(src, p), p)
+}
+
+func (cx *ExecutionContext) parseScript(file string, src wtf8.String, poll func()) (*Script, error) {
+	bc, err := compileScriptCode(file, src, poll)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +80,7 @@ func (cx *ExecutionContext) ParseScript(file string, src wtf8.String, poll func(
 		code: cx.link(bc, &scriptOrModule{
 			file:  bc.File,
 			realm: cx.realm,
-		}, p),
+		}, poll),
 	}, nil
 }
 

@@ -152,9 +152,6 @@ type Module struct {
 	// loading reports whether a walk of loadModuleGraph has visited m and not finished.
 	loading bool
 
-	// metaStarted is true during import.meta initialization and after it succeeds.
-	metaStarted bool
-
 	// evalError is the [[EvaluationError]] when hasError is set.
 	evalError storage.Value
 	hasError  bool
@@ -179,8 +176,8 @@ type Module struct {
 	asyncParents      []*Module
 	pendingAsyncDeps  int
 
-	// asyncGen is the active body activation of an async module while its evaluation is in progress.
-	asyncGen *generator
+	// asyncExecuting holds until the promise of the top-level body settles.
+	asyncExecuting bool
 
 	// evalEnv is the job envelope captured when evaluation begins.
 	evalEnv jobEnvelope
@@ -758,12 +755,6 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 		for _, s := range stack {
 			s.evalStack = nil
 		}
-		if r := recover(); r != nil {
-			if cause, ok := abortCauseForPanic(r); ok {
-				cx.rejectModuleEvaluations(stack, cause)
-			}
-			panic(r)
-		}
 	}()
 	if e, ok := cx.innerModuleEvaluation(m, &stack); !ok {
 		for _, s := range stack {
@@ -1137,7 +1128,8 @@ func (cx *ExecutionContext) executeAsyncModule(m *Module) {
 		cx.Poll()
 	}
 	mcx := &m.ref.realm.context
-	p := mcx.callAsyncFor(m.fn, storage.Undefined, nil, m)
+	m.asyncExecuting = true
+	p := mcx.callAsync(m.fn, storage.Undefined, nil)
 	mcx.addReaction(p.RawObject(), &pendingReaction{
 		action: reactionAction{
 			kind:   reactionModule,
@@ -1152,7 +1144,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	if m.status == moduleEvaluated {
 		return
 	}
-	m.asyncGen = nil
+	m.asyncExecuting = false
 	m.asyncOrder = asyncOrderDone
 	m.status = moduleEvaluated
 	m.evalEnv = jobEnvelope{}
@@ -1188,20 +1180,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	slices.SortFunc(execList, func(a, b *Module) int {
 		return a.asyncOrder - b.asyncOrder
 	})
-	var i int
-	defer func() {
-		if i >= len(execList) {
-			return
-		}
-		if r := recover(); r != nil {
-			if cause, ok := abortCauseForPanic(r); ok {
-				cx.rejectModuleEvaluations(execList[i:], cause)
-			}
-			panic(r)
-		}
-	}()
-	for ; i < len(execList); i++ {
-		p := execList[i]
+	for _, p := range execList {
 		switch {
 		case p.status == moduleEvaluated:
 			// An error of an earlier module in the list rejected it.
@@ -1234,10 +1213,6 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 
 // asyncModuleExecutionRejected implements AsyncModuleExecutionRejected.
 func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Value) {
-	cx.rejectAsyncModule(m, e, false)
-}
-
-func (cx *ExecutionContext) rejectAsyncModule(m *Module, e storage.Value, abort bool) {
 	type frame struct {
 		m *Module
 		i int
@@ -1247,10 +1222,7 @@ func (cx *ExecutionContext) rejectAsyncModule(m *Module, e storage.Value, abort 
 		if m.status == moduleEvaluated {
 			return false
 		}
-		if abort && m.asyncGen != nil {
-			m.asyncGen.abort()
-		}
-		m.asyncGen = nil
+		m.asyncExecuting = false
 		m.evalError = e
 		m.hasError = true
 		m.status = moduleEvaluated
@@ -1274,35 +1246,13 @@ func (cx *ExecutionContext) rejectAsyncModule(m *Module, e storage.Value, abort 
 			members := top.m.cycleMembers
 			top.m.cycleMembers = nil
 			for _, member := range members {
-				if abort || member.asyncGen == nil {
+				if !member.asyncExecuting {
 					reject(member)
 				}
 			}
 			continue
 		}
 		frames = frames[:len(frames)-1]
-	}
-}
-
-// rejectModuleEvaluations rejects each unfinished module in modules with an Error that
-// [storage.GoError] maps to cause, closing any suspended async module activation first.
-func (cx *ExecutionContext) rejectModuleEvaluations(modules []*Module, cause error) {
-	var e storage.Value
-	var hasError bool
-	for _, m := range modules {
-		if m.status == moduleEvaluated {
-			continue
-		}
-		if !hasError {
-			// The message is fixed, so that scripts do not see the text of cause.
-			msg := "ekuma: interrupted"
-			if _, ok := cause.(*PanicError); ok {
-				msg = "ekuma: panic"
-			}
-			e = cx.newGoError(msg, cause)
-			hasError = true
-		}
-		cx.rejectAsyncModule(m, e, true)
 	}
 }
 
@@ -1466,21 +1416,16 @@ func (cx *ExecutionContext) evaluateAll(modules []*Module) storage.Value {
 // importMeta returns the object import.meta of the running module.
 func (cx *ExecutionContext) importMeta() storage.Value {
 	m := scriptOrModuleOf(cx.frames[len(cx.frames)-1].fp).module
-	if !m.metaStarted {
-		if m.meta == nil {
-			m.meta = cx.NewObject(nil)
-		}
-		m.metaStarted = true
+	if m.meta == nil {
+		// Reentrant reads during the host callback see the same object.
+		m.meta = cx.NewObject(nil)
 		if f := cx.modules.meta; f != nil {
-			var initialized bool
-			defer func() { m.metaStarted = initialized }()
 			props := f(cx, m)
 			cx.ResumeInterruption()
 			for i, p := range props {
 				cx.PollAt(int64(i))
 				cx.CreateDataProperty(m.meta, p.Key, p.Value)
 			}
-			initialized = true
 		}
 	}
 	return storage.RawObjectValue(m.meta)

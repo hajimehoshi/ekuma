@@ -29,15 +29,7 @@ func (vm *VM) NewPromise() (Value, *PromiseResolver) {
 // a promise of another realm. A thenable is adopted, and reading its then property can run
 // JavaScript. The pending jobs run before Resolve returns, unless it is called from a host
 // callback.
-//
-// If ctx is already done, Resolve does not attempt to settle the promise. If ctx stops
-// JavaScript at a loop iteration or call, pending jobs are discarded. An interruption
-// after resolution begins can leave the promise pending even though later calls to the
-// resolver have no effect.
-//
-// If ctx stops an outermost call to Resolve, Resolve returns the cause of ctx. If ctx
-// stops a call from a host callback, the interruption unwinds the callback and the
-// outermost call reports the cause. Internal operation failures return an [*InternalError].
+// If ctx stops resolution or its jobs, the VM becomes unusable.
 func (r *PromiseResolver) Resolve(ctx context.Context, v any) error {
 	return r.settle(ctx, v, false)
 }

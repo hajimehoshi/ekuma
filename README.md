@@ -120,8 +120,10 @@ UTF-16 semantics and allowing well-formed strings to cross the Go boundary witho
 The API follows [`syscall/js`](https://pkg.go.dev/syscall/js) for working with values and
 functions. JavaScript exceptions return to Go as errors. Parsing, script evaluation, function
 calls, property operations, and module operations that can run jobs take a `context.Context` for
-cancellation. The [package documentation](https://pkg.go.dev/github.com/hajimehoshi/ekuma)
-describes cancellation, host panics, and pending jobs.
+cancellation. If a context stops a call, an internal operation fails with `*ekuma.InternalError`,
+or a host callback panics or calls `runtime.Goexit`, discard the VM. Further calls on it panic.
+The [package documentation](https://pkg.go.dev/github.com/hajimehoshi/ekuma) describes which
+values and errors you can still inspect.
 
 ### Scripts
 

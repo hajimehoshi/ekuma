@@ -171,8 +171,6 @@ run("A", () => p.then(`+handler+`));`)
 	return resolve
 }
 
-// TestContinuationDataJobPanic checks that a job whose host function panics leaves the
-// continuation data of the call that ran the job.
 func TestContinuationDataJobPanic(t *testing.T) {
 	var vm ekuma.VM
 	marker := new(int)
@@ -188,14 +186,10 @@ func TestContinuationDataJobPanic(t *testing.T) {
 		}); got != marker {
 			t.Errorf("recovered %v, want the panic of bad", got)
 		}
-		if got, want := vm.ContinuationData(), "B"; got != want {
-			t.Errorf("ContinuationData: got %v, want %v", got, want)
-		}
+		checkUnusable(t, func() { vm.ContinuationData() })
 	})
 }
 
-// TestContinuationDataJobCanceled checks that a job stopped by a context leaves the
-// continuation data of the call that ran the job.
 func TestContinuationDataJobCanceled(t *testing.T) {
 	var vm ekuma.VM
 	resolve := pendingReaction(t, &vm, `() => { for (;;) {} }`)
@@ -205,9 +199,7 @@ func TestContinuationDataJobCanceled(t *testing.T) {
 		if _, err := resolve.Invoke(ctx); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("Invoke: got %v, want context.DeadlineExceeded", err)
 		}
-		if got, want := vm.ContinuationData(), "B"; got != want {
-			t.Errorf("ContinuationData: got %v, want %v", got, want)
-		}
+		checkUnusable(t, func() { vm.ContinuationData() })
 	})
 }
 

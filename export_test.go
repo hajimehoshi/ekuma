@@ -297,11 +297,6 @@ func InternalFailureFunc(vm *VM, cause error) Value {
 	}))
 }
 
-// HasPendingFinalization reports whether vm has a queued FinalizationRegistry cleanup.
-func HasPendingFinalization(vm *VM) bool {
-	return vm.e != nil && vm.e.FinalizationPending()
-}
-
 // InterruptVM arms a pending engine interruption with cause on vm.
 func InterruptVM(vm *VM, cause error) {
 	vm.initIfNeeded()
@@ -332,6 +327,13 @@ func MeasureVMPoll(vm *VM, limit uint64, fn func()) (pollCount, maxAllocGap uint
 	return
 }
 
+// SetParsePollHook installs a hook for each parse poll and returns a function that restores it.
+func SetParsePollHook(hook func()) func() {
+	prev := parsePollHook
+	parsePollHook = hook
+	return func() { parsePollHook = prev }
+}
+
 // MeasureParsePoll runs fn while recording parse/compile pollContext polls and maximum between-poll
 // allocation gap. If limit > 0, ctx is cancelled with ErrPollBudgetExceeded on the limit-th poll.
 func MeasureParsePoll(limit uint64, fn func(ctx context.Context)) (pollCount, maxAllocGap uint64) {
@@ -339,15 +341,14 @@ func MeasureParsePoll(limit uint64, fn func(ctx context.Context)) (pollCount, ma
 	defer cancel(nil)
 	var p storage.Poller
 	p.StartPollWatchdog(limit)
-	prev := parsePollHook
-	parsePollHook = func() {
+	restore := SetParsePollHook(func() {
 		p.Poll()
 		if limit > 0 && p.Interrupted() {
 			cancel(ErrPollBudgetExceeded)
 		}
-	}
+	})
 	defer func() {
-		parsePollHook = prev
+		restore()
 		pollCount, maxAllocGap = p.StopPollWatchdog()
 	}()
 	fn(ctx)

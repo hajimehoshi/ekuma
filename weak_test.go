@@ -5,7 +5,6 @@ package ekuma_test
 
 import (
 	"context"
-	"errors"
 	"runtime"
 	"strconv"
 	"testing"
@@ -765,47 +764,6 @@ func TestFinalizationRegistryMicrotasksAndThrow(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	})
-}
-
-func TestCancelKeepsPendingFinalization(t *testing.T) {
-	ctx := t.Context()
-	var vm ekuma.VM
-	cause := errors.New("stop")
-	if err := vm.Global().Set(ctx, "fail", ekuma.InternalFailureFunc(&vm, cause)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runScript(ctx, &vm, "setup", `
-		var called = 0, token = {};
-		var reg = new FinalizationRegistry(() => { called++; });
-		reg.register({}, 1, token);
-	`); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for !ekuma.HasPendingFinalization(&vm) {
-		runtime.GC()
-		if time.Now().After(deadline) {
-			t.Fatal("finalization cleanup did not become pending")
-		}
-		time.Sleep(time.Millisecond)
-	}
-
-	if _, err := runScript(ctx, &vm, "fail", `fail()`); !errors.Is(err, cause) {
-		t.Fatalf("got %v, want %v", err, cause)
-	}
-	if !ekuma.HasPendingFinalization(&vm) {
-		t.Error("pending finalization was lost on job drop")
-	}
-	if ok, err := vm.AwaitJobs(ctx); err != nil || !ok {
-		t.Errorf("AwaitJobs after drop = %t, %v, want true, nil", ok, err)
-	}
-	v, err := runScript(ctx, &vm, "check", `called === 1 && !reg.unregister(token)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !v.Bool() {
-		t.Error("pending finalization callback did not run after job drop")
-	}
 }
 
 // TestShortCircuitedDecoratorDropsReceiver tests that a decorator that an optional chain

@@ -86,7 +86,6 @@ func TestHostContextBoundary(t *testing.T) {
 		"agent.SetContinuationData",
 		"jobEnvelope.enter",
 		"ExecutionContext.enter",
-		"ExecutionContext.enterBoundary",
 		"Script.CallScript",
 	}
 	setContOwners := []string{

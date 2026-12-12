@@ -101,52 +101,18 @@ func (e *InterruptedError) Unwrap() error {
 	return e.Cause
 }
 
-// PanicError is the cause of a module evaluation that a Go panic rejected: one that the panic
-// unwound, or one whose resumption was among the pending jobs that it discarded.
-type PanicError struct {
-	// Value is the value of the panic.
-	Value any
-}
-
-func (e *PanicError) Error() string {
-	return "ekuma: panic"
-}
-
-func (e *PanicError) Unwrap() error {
-	err, _ := e.Value.(error)
-	return err
-}
-
-func abortCauseForPanic(value any) (error, bool) {
-	switch v := value.(type) {
-	case *throwSignal:
-		return nil, false
-	case *storage.InterruptSignal:
-		if v.Cause != nil {
-			return v.Cause, true
-		}
-		return &InterruptedError{}, true
-	case *xerrors.InternalError:
-		return v, true
-	default:
-		return &PanicError{
-			Value: value,
-		}, true
-	}
-}
-
-// Interrupt stops execution with an [InterruptedError] carrying cause at the next loop, call,
-// return from a long function, or entry to a catch or finally handler. It may be called from any
-// goroutine and remains pending until observed or cleared. Module evaluations whose execution is
-// unwound, or whose resumption is among the pending jobs that the interruption discards (including
-// the job that calls the then method of an awaited thenable whose constructor is not Promise), are
-// rejected with an Error whose message is "ekuma: interrupted" and whose [storage.GoError] is
-// cause, or an [InterruptedError] when cause is nil. A module suspended at a top-level await on a
-// promise that is still pending otherwise remains pending and resumes if that promise settles later.
+// Interrupt requests an interruption at the next poll. It may be called from any goroutine.
 func (ag *agent) Interrupt(cause error) {
 	ag.SetInterruptCause(&cause)
 	ag.SetInterrupted(true)
 	ag.mailbox.poke()
+}
+
+// ReplaceInterrupt replaces the pending request if it has not yet been observed.
+func (ag *agent) ReplaceInterrupt(cause error) {
+	if ag.PendingInterruptCause() != nil {
+		ag.Interrupt(cause)
+	}
 }
 
 // ClearInterrupt withdraws a request of [agent.Interrupt] that no script has observed.
@@ -159,9 +125,10 @@ func (ag *agent) ClearInterrupt() {
 // recovered before it reached the outermost call from Go.
 func (ag *agent) ResumeInterruption() {
 	ag.Poller.ResumeInterruption()
-	if internal, ok := ag.abortCause.(*xerrors.InternalError); ok {
-		panic(internal)
+	if ag.failure != nil {
+		panic(ag.failure)
 	}
+	ag.CheckUsable()
 }
 
 // Poll stops the script when an interruption was requested. A loop calls it only between
@@ -325,8 +292,9 @@ type agent struct {
 	// pollDepth is the number of active host-side context-aware calls that recover interruptions.
 	pollDepth int
 
-	// abortCause defers job abandonment until the outermost call ends.
-	abortCause error
+	// failure keeps an internal failure unwinding even if a host callback recovers it.
+	failure  *xerrors.InternalError
+	unusable bool
 
 	thrown   storage.Value
 	thrownAt throwSite
@@ -346,15 +314,12 @@ type agent struct {
 	// asyncWaiters are the waiters of Atomics.waitAsync.
 	asyncWaiters asyncWaiters
 
-	// mailbox holds waiters notified by other agents or preserved across an interruption.
+	// mailbox holds waiters notified by other agents.
 	mailbox mailbox
 
 	// jobsRan reports whether the most recent runJobs call ran any job, notification,
 	// waiter expiration, rejection report, or finalization cleanup.
 	jobsRan bool
-
-	// jobsAborted reports whether the most recent outermost call aborted and dropped jobs.
-	jobsAborted bool
 
 	// awaiting reports whether AwaitJobs is active.
 	awaiting bool
