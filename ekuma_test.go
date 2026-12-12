@@ -4033,6 +4033,24 @@ func TestStringHTMLChunkBoundary(t *testing.T) {
 	}
 }
 
+func TestRegExpSourceChunkBoundary(t *testing.T) {
+	var vm ekuma.VM
+	if _, err := runScript(t.Context(), &vm, "regexp", `
+		for (const ch of ["\u2028", "\u2029"]) {
+			for (const i of [65534, 65535]) {
+				const prefix = "a".repeat(i);
+				const re = new RegExp(prefix + ch);
+				const want = prefix + "\\u" + ch.charCodeAt(0).toString(16);
+				if (re.source !== want || (0, eval)(re.toString()).source !== want) {
+					throw new Error("incorrect source at " + i);
+				}
+			}
+		}
+	`); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestURIChunkBoundarySurrogates(t *testing.T) {
 	ctx := t.Context()
 	var vm ekuma.VM

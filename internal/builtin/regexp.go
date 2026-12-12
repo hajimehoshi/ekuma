@@ -296,15 +296,16 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Stri
 		return "(?:)"
 	}
 	var needsEscape bool
-	for i := 0; i < len(src); i += mapChunk {
+	for i := 0; i < len(src); {
 		if i > 0 {
 			cx.Poll()
 		}
-		end := min(i+mapChunk, len(src))
+		end := wtf8.ChunkEnd(src, i+min(mapChunk, len(src)-i))
 		if strings.ContainsAny(string(src[i:end]), "/\n\r\u2028\u2029") {
 			needsEscape = true
 			break
 		}
+		i = end
 	}
 	if !needsEscape {
 		return src
