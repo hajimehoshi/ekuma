@@ -2921,7 +2921,8 @@ func TestCancelArrayIteration(t *testing.T) {
 	for _, src := range []string{
 		`new Set(new Array(2 ** 32 - 1)).size`,
 		`new Uint8Array(new Array(2 ** 32 - 1)).length`,
-		`new Array(2 ** 32 - 1).fill(0).length`,
+		// Keep the fill within the dense array limit on 32-bit platforms and Wasm.
+		`new Array(1 << 26).fill(0).length`,
 	} {
 		var vm ekuma.VM
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
