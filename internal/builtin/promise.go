@@ -69,9 +69,9 @@ func newPromiseElements() promiseElements {
 	}
 }
 
-func (e *promiseElements) reserve() int {
+func (e *promiseElements) reserve(cx *engine.ExecutionContext) int {
 	index := len(e.values)
-	e.values = append(e.values, storage.Undefined)
+	e.values = cx.AppendListValue(e.values, storage.Undefined)
 	e.remaining++
 	return index
 }
@@ -297,7 +297,7 @@ func performPromiseAllKeyed(cx *engine.ExecutionContext, settled bool, promises 
 			continue
 		}
 		v := cx.Get(promises, k)
-		i := e.reserve()
+		i := e.reserve(cx)
 		e.keys = append(e.keys, k)
 		next := cx.CallValue(resolve, c, v)
 		el := &keyedPromiseElement{
@@ -426,7 +426,7 @@ func promiseAll(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	e := newPromiseElements()
 	return promiseCombinator(cx, this, arg(args, 0), func(pc *engine.PromiseCapability, next storage.Value) {
 		el := &promiseElement{
-			index:      e.reserve(),
+			index:      e.reserve(cx),
 			elements:   &e,
 			capability: pc,
 		}
@@ -448,7 +448,7 @@ func promiseAllSettled(cx *engine.ExecutionContext, this storage.Value, args []s
 	e := newPromiseElements()
 	return promiseCombinator(cx, this, arg(args, 0), func(pc *engine.PromiseCapability, next storage.Value) {
 		el := &promiseElement{
-			index:      e.reserve(),
+			index:      e.reserve(cx),
 			elements:   &e,
 			capability: pc,
 		}
@@ -476,7 +476,7 @@ func promiseAny(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	e := newPromiseElements()
 	return promiseCombinator(cx, this, arg(args, 0), func(pc *engine.PromiseCapability, next storage.Value) {
 		el := &promiseElement{
-			index:      e.reserve(),
+			index:      e.reserve(cx),
 			elements:   &e,
 			capability: pc,
 		}

@@ -998,7 +998,7 @@ func (cx *ExecutionContext) IteratorToList(v storage.Value, method *storage.Obje
 		// The length of a sparse array says nothing about the memory it holds.
 		vals := make([]storage.Value, 0, min(int64(v.RawObject().ElemCount()), storage.MaxValueSliceLen()))
 		cx.iteratePlainArray(v.RawObject(), func(e storage.Value) bool {
-			vals = cx.appendListValue(vals, e)
+			vals = cx.AppendListValue(vals, e)
 			return true
 		})
 		return vals
@@ -1009,15 +1009,15 @@ func (cx *ExecutionContext) IteratorToList(v storage.Value, method *storage.Obje
 	}
 	var vals []storage.Value
 	cx.IterateRecord(it, cx.GetV(it, cx.Key(storage.KeyNext)), func(e storage.Value) bool {
-		vals = cx.appendListValue(vals, e)
+		vals = cx.AppendListValue(vals, e)
 		return true
 	})
 	return vals
 }
 
-// appendListValue appends v to the list vals, throwing a RangeError when the list would be longer
+// AppendListValue appends v to the list vals, throwing a RangeError when the list would be longer
 // than [storage.MaxValueSliceLen].
-func (cx *ExecutionContext) appendListValue(vals []storage.Value, v storage.Value) []storage.Value {
+func (cx *ExecutionContext) AppendListValue(vals []storage.Value, v storage.Value) []storage.Value {
 	vals, ok := storage.AppendValue(vals, v)
 	if !ok {
 		cx.ThrowRangeError("invalid array length")

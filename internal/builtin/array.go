@@ -5,7 +5,6 @@ package builtin
 
 import (
 	"math"
-	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
@@ -1591,7 +1590,7 @@ func newArrayOfLength(cx *engine.ExecutionContext, n int64) []storage.Value {
 		cx.ThrowRangeError("invalid array length")
 	}
 	// The length is not trusted to allocate: the values are read one by one, which may throw.
-	return make([]storage.Value, 0, engine.InitialArrayLikeCap(n))
+	return make([]storage.Value, 0, engine.InitialArrayLikeCap(min(n, storage.MaxValueSliceLen())))
 }
 
 var (
@@ -1742,27 +1741,23 @@ func arrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []stora
 		cx.PutValueScratch(elems)
 	}
 	vals := newArrayOfLength(cx, n)
-	var undefs int64
 	for i := range n {
-		v := getAt(cx, o, i)
-		if v.IsUndefined() {
-			undefs++
-			continue
-		}
-		var ok bool
-		vals, ok = storage.AppendValue(vals, v)
-		if !ok {
-			cx.ThrowRangeError("invalid array length")
+		if v := getAt(cx, o, i); !v.IsUndefined() {
+			vals = cx.AppendListValue(vals, v)
 		}
 	}
 	sortValues(cx, vals, cmp)
-	if int64(len(vals))+undefs > storage.MaxValueSliceLen() {
+	if n > storage.MaxValueSliceLen() {
 		cx.ThrowRangeError("invalid array length")
 	}
-	vals = slices.Grow(vals, int(undefs))
-	start := len(vals)
-	vals = vals[:start+int(undefs)]
-	clear(vals[start:])
+	// The remaining entries are undefined.
+	if int64(cap(vals)) < n {
+		grown := make([]storage.Value, n)
+		engine.CopyPolled(cx, grown, vals)
+		vals = grown
+	} else {
+		vals = vals[:n]
+	}
 	return cx.NewArrayOf(vals)
 }
 

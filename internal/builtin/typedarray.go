@@ -1167,7 +1167,7 @@ func typedArrayFilter(cx *engine.ExecutionContext, this storage.Value, args []st
 	for i := range n {
 		v := getAt(cx, o, int64(i))
 		if storage.ToBoolean(cx.Call(f, thisArg, v, storage.Number(float64(i)), storage.ObjectValue(o))) {
-			kept = append(kept, v)
+			kept = cx.AppendListValue(kept, v)
 		}
 	}
 	a, at := typedArraySpeciesCreate(cx, o, t, []storage.Value{storage.Number(float64(len(kept)))}, true)

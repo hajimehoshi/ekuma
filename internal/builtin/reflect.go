@@ -162,14 +162,9 @@ func reflectIsExtensible(cx *engine.ExecutionContext, this storage.Value, args [
 
 func reflectOwnKeys(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	requireReflectTarget(cx, arg(args, 0), "ownKeys")
-	keys := cx.OwnKeys(args[0].Object())
-	out := make([]storage.Value, len(keys))
-	var pacer engine.Pacer
-	for i, k := range keys {
-		pacer.Step(cx)
-		out[i] = cx.KeyValue(k)
-	}
-	return storage.ObjectValue(cx.NewArray(out))
+	o := args[0].Object()
+	cx.CheckIndexedKeyCount(o)
+	return keyArray(cx, cx.OwnKeys(o))
 }
 
 func reflectPreventExtensions(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

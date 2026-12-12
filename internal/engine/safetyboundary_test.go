@@ -915,7 +915,6 @@ var narrowingIntAllowlist = map[string]string{
 	"builtin.arrayBufferResize":     "checked n <= int64(b.MaxByteLength()) (<= MaxBufferLength)",
 	"builtin.sharedArrayBufferGrow": "checked n <= int64(b.MaxByteLength()) (<= MaxBufferLength)",
 	"builtin.validateAtomicAccess":  "checked 0 <= i < int64(n) (typed array length <= MaxBufferLength)",
-	"builtin.arrayToSorted":         "checked len(vals)+undefs <= maxDenseValueSliceLen (<= math.MaxInt)",
 	"builtin.truncateBigIntBits":    "checked width <= MaxBigIntBits via CheckBigIntBits",
 	"builtin.dataViewConstructor":   "checked offset and viewLength against int64(b.ByteLength()) (<= MaxBufferLength)",
 	"builtin.builtinExecRaw":        "checked 0 <= lastIndex <= int64(s.StringLength()) (<= MaxStringLength)",
@@ -1288,7 +1287,6 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"engine.ExecutionContext.growNatives":                        "grows native call frame slice capped to maxNatives",
 
 	// internal/builtin
-	"builtin.arrayToSorted":         "grows sorted values slice by polled undefs count within maxDenseValueSliceLen",
 	"builtin.stringOption":          "slices.Contains over small fixed option list",
 	"builtin.getMatchFlags":         "scans short RegExp flags string (<= 8 chars)",
 	"builtin.requireGlobalRegExp":   "scans short RegExp flags string (<= 8 chars)",

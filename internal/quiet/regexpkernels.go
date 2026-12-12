@@ -919,11 +919,15 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 	if flags&regexp.FlagGlobal == 0 {
 		return RegExpExecKernel(q, pat, this)
 	}
+	// An empty pattern can match at every position, including the end.
+	size := this.StringLength()
+	if int64(size) >= storage.MaxValueSliceLen() {
+		return storage.Undefined, false
+	}
 	q.SetRegExpLastIndex(r, storage.Number(0))
 	text := q.Realm.CachedStr(this)
 	ascii := this.IsASCII()
 	unicodeMatching := flags&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
-	size := this.StringLength()
 	m := q.Realm.RegExpMatcher()
 	m.SetASCII(text, ascii)
 	groupCount := re.GroupCount()

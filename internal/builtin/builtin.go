@@ -358,8 +358,9 @@ func enumerableOwn(cx *engine.ExecutionContext, o *storage.Object, entries bool)
 	if out, ok := cx.Quiet().PlainEnumerableOwn(o, entries); ok {
 		return out
 	}
+	cx.CheckIndexedKeyCount(o)
 	ks := cx.OwnKeys(o)
-	out := make([]storage.Value, 0, len(ks))
+	out := make([]storage.Value, 0, min(int64(len(ks)), storage.MaxValueSliceLen()))
 	var pacer engine.Pacer
 	for _, k := range ks {
 		pacer.Step(cx)
@@ -374,7 +375,7 @@ func enumerableOwn(cx *engine.ExecutionContext, o *storage.Object, entries bool)
 		if entries {
 			v = storage.ObjectValue(cx.NewArrayPair(cx.KeyValue(k), v))
 		}
-		out = append(out, v)
+		out = cx.AppendListValue(out, v)
 	}
 	return out
 }
@@ -713,13 +714,15 @@ func objectGetOwnPropertyDescriptors(cx *engine.ExecutionContext, this storage.V
 }
 
 func objectGetOwnPropertyNames(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	ks := cx.OwnKeys(cx.ToObject(arg(args, 0)))
-	out := make([]storage.Value, 0, len(ks))
+	o := cx.ToObject(arg(args, 0))
+	cx.CheckIndexedKeyCount(o)
+	ks := cx.OwnKeys(o)
+	out := make([]storage.Value, 0, min(int64(len(ks)), storage.MaxValueSliceLen()))
 	var pacer engine.Pacer
 	for _, k := range ks {
 		pacer.Step(cx)
 		if !k.IsSymbol() {
-			out = append(out, cx.KeyValue(k))
+			out = cx.AppendListValue(out, cx.KeyValue(k))
 		}
 	}
 	return storage.ObjectValue(cx.NewArray(out))
@@ -731,14 +734,22 @@ func objectGetOwnPropertySymbols(cx *engine.ExecutionContext, this storage.Value
 	for _, k := range cx.OwnKeys(cx.ToObject(arg(args, 0))) {
 		pacer.Step(cx)
 		if k.IsSymbol() {
-			out = append(out, cx.KeyValue(k))
+			out = cx.AppendListValue(out, cx.KeyValue(k))
 		}
 	}
 	return storage.ObjectValue(cx.NewArray(out))
 }
 
 func objectKeys(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	ks := cx.EnumerableOwnKeys(cx.ToObject(arg(args, 0)), nil)
+	o := cx.ToObject(arg(args, 0))
+	cx.CheckIndexedKeyCount(o)
+	return keyArray(cx, cx.EnumerableOwnKeys(o, nil))
+}
+
+func keyArray(cx *engine.ExecutionContext, ks []storage.PropKey) storage.Value {
+	if int64(len(ks)) > storage.MaxValueSliceLen() {
+		cx.ThrowRangeError("invalid array length")
+	}
 	out := make([]storage.Value, len(ks))
 	var pacer engine.Pacer
 	for i, k := range ks {
@@ -1083,7 +1094,7 @@ func errorConstructorNative(kind engine.ErrorKind) engine.NativeFunc {
 		if kind == engine.ErrorKindAggregate {
 			var errs []storage.Value
 			cx.Iterate(arg(args, 0), func(v storage.Value) bool {
-				errs = append(errs, v)
+				errs = cx.AppendListValue(errs, v)
 				return true
 			})
 			cx.Define(e, cx.Key(storage.KeyErrors), storage.ObjectValue(cx.NewArray(errs)), storage.FlagsHidden)

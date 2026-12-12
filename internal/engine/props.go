@@ -1361,6 +1361,25 @@ func (cx *ExecutionContext) DefineOwnProperty(o *storage.Object, k storage.PropK
 	return cx.defineOwnProperty(o, k, d)
 }
 
+// CheckIndexedKeyCount throws if the enumerable indices alone would overflow a value list.
+func (cx *ExecutionContext) CheckIndexedKeyCount(o *storage.Object) {
+	// Avoid building the key list when the indices are known to be present.
+	var n int
+	switch o.Class() {
+	case storage.ClassTypedArray:
+		n = storage.TypedArrayLength(o)
+	case storage.ClassString:
+		n = o.ExtState().(*storage.Object).StringLength()
+	default:
+		if o.Pinned()&storage.PackedMask != 0 {
+			n = o.ElemCount()
+		}
+	}
+	if int64(n) > storage.MaxValueSliceLen() {
+		cx.ThrowRangeError("invalid array length")
+	}
+}
+
 // appendIndexKeys appends the keys of the indices from 0 up to n to keys, checking for an
 // interruption while it appends many.
 func (cx *ExecutionContext) appendIndexKeys(keys []storage.PropKey, n int) []storage.PropKey {

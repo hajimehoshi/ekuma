@@ -671,7 +671,7 @@ func matchUnmodified(cx *engine.ExecutionContext, rx *storage.Object, re *regexp
 			break
 		}
 		cx.Quiet().RecordRegExpMatch(rx, s, caps)
-		out = append(out, quiet.Capture(cx.Quiet(), s, caps, 0))
+		out = cx.AppendListValue(out, quiet.Capture(cx.Quiet(), s, caps, 0))
 		pos = caps[1]
 		if caps[0] == pos {
 			pos = int(quiet.AdvanceStringIndex(s, int64(pos), fullUnicode))
@@ -704,7 +704,7 @@ func regExpMatch(cx *engine.ExecutionContext, this storage.Value, args []storage
 		} else {
 			break
 		}
-		out = append(out, matchStr)
+		out = cx.AppendListValue(out, matchStr)
 		if matchStr.Str() == "" {
 			i := getLastIndex(cx, rx)
 			setLastIndex(cx, rx, quiet.AdvanceStringIndex(s, i, fullUnicode))
@@ -971,13 +971,13 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			p := cx.ToIntegerOrInfinity(cx.Get(res, storage.NamedKey(cx.Key(storage.KeyIndex))))
 			position = int(math.Max(math.Min(p, float64(length)), 0))
 			// The length is not trusted to allocate: the values are read one by one, which may throw.
-			captures = make([]storage.Value, 0, engine.InitialArrayLikeCap(n))
+			captures = make([]storage.Value, 0, engine.InitialArrayLikeCap(min(n, storage.MaxValueSliceLen())))
 			for i := range n {
 				c := getAt(cx, res, i+1)
 				if !c.IsUndefined() {
 					c = cx.ToStringValue(c)
 				}
-				captures = append(captures, c)
+				captures = cx.AppendListValue(captures, c)
 			}
 			named = cx.Get(res, storage.NamedKey(cx.Key(storage.KeyGroups)))
 		}

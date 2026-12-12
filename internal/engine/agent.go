@@ -422,6 +422,9 @@ const (
 // TakeValueScratch returns a zero-length slice with capacity at least minCap. Callers must
 // return it with [ExecutionContext.PutValueScratch] and must not use it afterwards.
 func (cx *ExecutionContext) TakeValueScratch(minCap int) []storage.Value {
+	if int64(minCap) > storage.MaxValueSliceLen() {
+		cx.ThrowRangeError("invalid array length")
+	}
 	if n := len(cx.valueScratch); n > 0 {
 		buf := cx.valueScratch[n-1]
 		cx.valueScratch[n-1] = nil

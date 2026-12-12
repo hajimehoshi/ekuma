@@ -496,6 +496,17 @@ func initIteratorZip(cx *engine.ExecutionContext, ctor *storage.Object) {
 	method(cx, ctor, "zipKeyed", 1, nativeIteratorZipKeyed)
 }
 
+// appendZipIterator closes the new iterator on overflow. The caller closes the earlier ones.
+func appendZipIterator(cx *engine.ExecutionContext, open, next []storage.Value, v storage.Value) ([]storage.Value, []storage.Value) {
+	it, method := cx.GetIteratorFlattenable(v, false)
+	open, ok := storage.AppendValue(open, it)
+	if !ok {
+		closeAndThrowRangeError(cx, it, "invalid array length")
+	}
+	// next has at most as many entries as open.
+	return open, cx.AppendListValue(next, method)
+}
+
 func iteratorZip(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	iterables := arg(args, 0)
 	mode, pad := zipOptions(cx, iterables, arg(args, 1))
@@ -511,12 +522,9 @@ func iteratorZip(cx *engine.ExecutionContext, this storage.Value, args []storage
 		if !ok {
 			break
 		}
-		var r iterRecord
 		cx.IfAbruptCloseIterators(open, func() {
-			r.it, r.next = cx.GetIteratorFlattenable(v, false)
+			open, next = appendZipIterator(cx, open, next, v)
 		})
-		open = append(open, r.it)
-		next = append(next, r.next)
 	}
 	open[0] = storage.Undefined
 	h := newZipHelper(open[1:], next, mode)
@@ -553,8 +561,6 @@ func iteratorZipKeyed(cx *engine.ExecutionContext, this storage.Value, args []st
 	var keys []storage.PropKey
 	for _, key := range cx.OwnKeys(o) {
 		cx.PollStep()
-		var r iterRecord
-		var add bool
 		cx.IfAbruptCloseIterators(open, func() {
 			d, ok := cx.GetOwnProperty(o, key)
 			if !ok || !d.Enumerable() {
@@ -564,14 +570,9 @@ func iteratorZipKeyed(cx *engine.ExecutionContext, this storage.Value, args []st
 			if v.IsUndefined() {
 				return
 			}
-			r.it, r.next = cx.GetIteratorFlattenable(v, false)
-			add = true
-		})
-		if add {
+			open, next = appendZipIterator(cx, open, next, v)
 			keys = append(keys, key)
-			open = append(open, r.it)
-			next = append(next, r.next)
-		}
+		})
 	}
 	h := newZipHelper(open, next, mode)
 	h.keys = keys

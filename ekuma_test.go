@@ -4931,6 +4931,19 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 				if (packed[i] !== i) throw new Error("packed element changed at " + i);
 			}
 
+			const bytes = new Uint8Array(150);
+			for (const source of [packed, bytes]) {
+				for (const fn of [Object.keys, Object.values, Object.entries,
+						Object.getOwnPropertyNames, Reflect.ownKeys]) {
+					assertRangeError(fn.name, () => fn(source));
+				}
+				if (Object.getOwnPropertySymbols(source).length) throw new Error("unexpected symbols");
+			}
+			assertRangeError("sort", () => bytes.sort((a, b) => a - b));
+			assertRangeError("toSorted", () => bytes.toSorted((a, b) => a - b));
+			assertRangeError("filter", () => bytes.filter(() => true));
+			if (bytes.filter((_, i) => i < 140).length !== 140) throw new Error("filtered length");
+
 			packed.length = 152;
 			const copy = packed.slice();
 			if (copy.length !== 152 || copy[149] !== 149 || 150 in copy || 151 in copy) {
@@ -4942,6 +4955,98 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 			assertRangeError("map after hole", () => packed.map(x => x + 0.5));
 		`); err != nil {
 			t.Errorf("packed transition test failed: %v", err)
+		}
+	})
+
+	t.Run("toSorted", func(t *testing.T) {
+		prev := ekuma.SetMaxValueSliceLenForTest(1025)
+		defer ekuma.SetMaxValueSliceLenForTest(prev)
+
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "toSorted", assertRangeError+`
+			// A sparse source forces the generic path past its initial capacity.
+			const source = {0: 2, 1: 1, length: 1025};
+			const sorted = Array.prototype.toSorted.call(source);
+			if (sorted.length !== 1025 || sorted[0] !== 1 || sorted[1] !== 2 ||
+					!(1024 in sorted) || sorted[1024] !== undefined) {
+				throw new Error("toSorted lost trailing undefined");
+			}
+			source.length++;
+			assertRangeError("toSorted", () => Array.prototype.toSorted.call(source));
+		`); err != nil {
+			t.Errorf("toSorted failed: %v", err)
+		}
+	})
+
+	t.Run("collectors", func(t *testing.T) {
+		prev := ekuma.SetMaxValueSliceLenForTest(5)
+		defer ekuma.SetMaxValueSliceLenForTest(prev)
+
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "collectors", assertRangeError+`
+			const obj = {a: 1, b: 2, c: 3, d: 4, e: 5, f: 6};
+			assertRangeError("plain values", () => Object.values(obj));
+			assertRangeError("plain keys", () => Object.keys(obj));
+			delete obj.f;
+			if (Object.values(obj).length !== 5) throw new Error("lost enumerable values");
+			for (let i = 0; i < 6; i++) obj[Symbol()] = i;
+			assertRangeError("symbols", () => Object.getOwnPropertySymbols(obj));
+			if (Object.getOwnPropertyNames(obj).length !== 5) throw new Error("symbol filtering");
+			assertRangeError("ownKeys", () => Reflect.ownKeys(obj));
+			assertRangeError("match", () => "a".repeat(6).match(/a/g));
+			assertRangeError("generic match", () => /a/g[Symbol.match]("aaaaaa"));
+
+			const re = /a/;
+			re.exec = () => ({0: "a", length: 7});
+			assertRangeError("replace captures", () => "a".replace(re, "b"));
+
+			let closed = 0;
+			function* inputs() {
+				try {
+					for (let i = 0; i < 7; i++) yield i;
+				} finally {
+					closed++;
+				}
+			}
+			assertRangeError("AggregateError", () => new AggregateError(inputs()));
+			if (closed !== 1) throw new Error("AggregateError did not close input");
+
+			let rejected = 0;
+			for (const name of ["all", "allSettled", "any", "allKeyed", "allSettledKeyed"]) {
+				Promise[name](name.endsWith("Keyed") ? obj : inputs()).catch(e => {
+					if (e instanceof RangeError) rejected++;
+				});
+			}
+			if (closed !== 4) throw new Error("promise combinators did not close inputs");
+
+			let opened = 0, returned = 0;
+			const item = {
+				[Symbol.iterator]() {
+					opened++;
+					return {next() {}, return() { returned++; return {}; }};
+				}
+			};
+			function* rows() {
+				try {
+					for (let i = 0; i < 7; i++) yield item;
+				} finally {
+					closed++;
+				}
+			}
+			assertRangeError("zip", () => Iterator.zip(rows()));
+			if (closed !== 5 || returned !== opened) throw new Error("zip left iterators open");
+			assertRangeError("zipKeyed", () => Iterator.zipKeyed({
+				a: item, b: item, c: item, d: item, e: item, f: item
+			}));
+			if (returned !== opened) throw new Error("zipKeyed left iterators open");
+		`); err != nil {
+			t.Errorf("collector script failed: %v", err)
+			return
+		}
+		if _, err := runScript(ctx, &vm, "rejections", `
+			if (rejected !== 5) throw new Error("expected 5 RangeError rejections, got " + rejected);
+		`); err != nil {
+			t.Errorf("promise rejection check failed: %v", err)
 		}
 	})
 }
