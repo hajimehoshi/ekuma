@@ -805,3 +805,16 @@ func TestDateTimeFormatNumberingSystemFractionalSeconds(t *testing.T) {
 		}
 	}
 }
+
+func TestLocaleTimeZones(t *testing.T) {
+	var vm ekuma.VM
+	got := evalLocale(t, vm.InitialRealm(), `
+		const supported = new Set(Intl.supportedValuesOf("timeZone"));
+		["CL", "MX", "UA", "US", "ZZ"].flatMap(region =>
+			new Intl.Locale("en-" + region).getTimeZones().filter(z => !supported.has(z))
+		).join()
+	`)
+	if got != "" {
+		t.Errorf("getTimeZones returned unsupported zones %s", got)
+	}
+}

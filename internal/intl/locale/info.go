@@ -312,7 +312,11 @@ func TimeZonesOf(t Tag) ([]string, bool) {
 	if t.Region == "" {
 		return nil, false
 	}
-	return datetime.ZonesOfCountry(t.Region), true
+	zones := datetime.ZonesOfCountry(t.Region)
+	return slices.DeleteFunc(zones, func(id string) bool {
+		_, primary, _, ok := datetime.LoadZone(id)
+		return !ok || primary != id
+	}), true
 }
 
 // TextDirectionOf implements TextDirectionOfLocale of ECMA-402 for t, which is in canonical
