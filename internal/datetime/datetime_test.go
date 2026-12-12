@@ -256,3 +256,26 @@ func TestUTCWithUnknownOffset(t *testing.T) {
 		}
 	}
 }
+
+type countingTimeZone struct {
+	calls int
+}
+
+func (z *countingTimeZone) Offset(t float64) (float64, string) {
+	z.calls++
+	if t < 1234000 {
+		return 0, ""
+	}
+	return 3600000, ""
+}
+
+func TestUTCWithoutZoneRulesGap(t *testing.T) {
+	var z countingTimeZone
+	const local = 1234500
+	if got := datetime.UTC(local, &z); got != local {
+		t.Errorf("UTC of skipped time = %v, want %v", got, local)
+	}
+	if z.calls > 100 {
+		t.Errorf("UTC made %d offset calls, want at most 100", z.calls)
+	}
+}

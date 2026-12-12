@@ -111,15 +111,11 @@ func UTC(t float64, tz TimeZone) float64 {
 	fallback := t
 	var foundGap bool
 	for {
-		// Without transition data a period can be as short as one second.
-		end := start + 1
-		if z != nil {
-			tr, ok := z.Transition(start, true)
-			if !ok || tr > limit {
-				end = limit + 1
-			} else {
-				end = tr
-			}
+		end := limit + 1
+		if z == nil {
+			end = nextOffsetChange(tz, start, limit, off)
+		} else if tr, ok := z.Transition(start, true); ok && tr <= limit {
+			end = tr
 		}
 		boundary := float64(end) * msPerSecond
 		u := t - off
@@ -136,4 +132,32 @@ func UTC(t float64, tz TimeZone) float64 {
 		}
 		start, off = end, after
 	}
+}
+
+// Without zone rules, sample the two-day window at hourly intervals.
+// Two changes between consecutive samples can cancel each other out.
+func nextOffsetChange(tz TimeZone, start, limit int64, off float64) int64 {
+	for start < limit {
+		end := min(start+3600, limit)
+		after, _ := tz.Offset(float64(end) * msPerSecond)
+		if after != off && isFinite(after) {
+			return offsetChange(tz, start, end, off)
+		}
+		start = end
+	}
+	return limit + 1
+}
+
+// offsetChange narrows a pair of seconds with different offsets to
+// consecutive seconds on opposite sides of a transition.
+func offsetChange(tz TimeZone, lo, hi int64, off float64) int64 {
+	for hi-lo > 1 {
+		mid := lo + (hi-lo)/2
+		if v, _ := tz.Offset(float64(mid) * msPerSecond); v == off {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return hi
 }
