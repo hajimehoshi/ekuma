@@ -572,6 +572,24 @@ func TestPollASCIIBacktrackAccounting(t *testing.T) {
 	}
 }
 
+func TestPollASCIIFoldRun(t *testing.T) {
+	// Each attempt fails at the last letter of the folded literal, before
+	// a single run can exhaust the polling budget.
+	const length = 4096
+	re := mustCompile(t, wtf8.String("^(?:"+strings.Repeat("a", length)+"z|b[cC]z)"), "i")
+	input := wtf8.String(strings.Repeat("A", length+1))
+	var m regexp.Matcher
+	var p tickPoller
+	for range 64 {
+		if got := re.Match(&m, input, 0, &p); got != nil {
+			t.Errorf("Match = %v, want nil", got)
+		}
+	}
+	if p.n < 16 {
+		t.Errorf("got %d polls for 64 folded runs of 4096 characters, want at least 16", p.n)
+	}
+}
+
 // TestPollStarLongAccounting checks that starLong does not double-subtract already-polled steps
 // or leave the step budget negative for subsequent instructions and matches.
 func TestPollStarLongAccounting(t *testing.T) {

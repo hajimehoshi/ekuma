@@ -1268,7 +1268,9 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			}
 			pc++
 		case iFoldRun:
+			m.steps = steps
 			end, ok := m.foldRun(prog.runs[in.n], pos, in.back, prog.unicode)
+			steps = m.steps
 			if !ok {
 				goto fail
 			}
