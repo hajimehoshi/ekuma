@@ -3219,3 +3219,27 @@ func TestReentrantThrowAcrossDeferredImport(t *testing.T) {
 		t.Error("b returned a different promise after evaluation")
 	}
 }
+
+func TestReentrantCycleRootError(t *testing.T) {
+	var vm ekuma.VM
+	l := newMemoryModules(&vm, map[string]string{
+		"a":        `import "c"; import "c2"; import "b"`,
+		"c":        `reenter()`,
+		"c2":       `throw "c2_boom"`,
+		"b":        `import "a"; throw "b_boom"`,
+		"eager":    `import "b"`,
+		"deferred": `import defer * as ns from "d"`,
+		"d":        `import "b"; await 0`,
+	})
+	var during ekuma.Value
+	l.installReentry(t, vm.InitialRealm(), "b", &during)
+	for _, name := range []string{"a", "b", "eager", "deferred"} {
+		p := l.evaluate(t, name)
+		if state, reason := p.PromiseState(); state != ekuma.PromiseRejected || !reason.Equal(vm.ValueOf("c2_boom")) {
+			t.Errorf("%s = %v, %v, want rejection with c2_boom", name, state, reason)
+		}
+		if name == "a" && !during.Equal(p) {
+			t.Error("the reentrant evaluation did not return the cycle promise")
+		}
+	}
+}

@@ -939,6 +939,9 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		}
 		switch m.status {
 		case moduleEvaluatingAsync, moduleEvaluated:
+			if m.cycleRoot != nil && m.cycleRoot.hasError {
+				return m.cycleRoot.evalError, false, false
+			}
 			if m.hasError {
 				return m.evalError, false, false
 			}
