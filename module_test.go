@@ -57,11 +57,11 @@ func (l *memoryModules) load(ctx context.Context, req ekuma.ModuleRequest) (*eku
 	return m, nil
 }
 
-// run runs the module name and returns the value of the global variable result
-// after the evaluation completed.
-func (l *memoryModules) run(t *testing.T, name string) ekuma.Value {
+func (l *memoryModules) evaluate(t *testing.T, name string) ekuma.Value {
 	t.Helper()
-	m, err := l.load(t.Context(), ekuma.ModuleRequest{Specifier: name})
+	m, err := l.load(t.Context(), ekuma.ModuleRequest{
+		Specifier: name,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +69,14 @@ func (l *memoryModules) run(t *testing.T, name string) ekuma.Value {
 	if err != nil {
 		t.Fatalf("Evaluate: %v", err)
 	}
+	return p
+}
+
+// run runs the module name and returns the value of the global variable result
+// after the evaluation completed.
+func (l *memoryModules) run(t *testing.T, name string) ekuma.Value {
+	t.Helper()
+	p := l.evaluate(t, name)
 	if st, r := p.PromiseState(); st != ekuma.PromiseFulfilled {
 		t.Fatalf("the evaluation is %v: %v", st, r)
 	}
@@ -3056,6 +3064,23 @@ func TestReentrantModuleCycleAcrossStacks(t *testing.T) {
 	}
 }
 
+func (l *memoryModules) installReentry(t *testing.T, r *ekuma.Realm, name string, promise *ekuma.Value) {
+	t.Helper()
+	m, err := l.load(t.Context(), ekuma.ModuleRequest{
+		Specifier: name,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Global().Set(t.Context(), "reenter", r.FuncOf("reenter", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+		var err error
+		*promise, err = m.Evaluate(ctx)
+		return nil, err
+	})); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReentrantImporterWaitsForDependency(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -3069,6 +3094,12 @@ func TestReentrantImporterWaitsForDependency(t *testing.T) {
 			callback:   "reenter()",
 			dependency: "a",
 			source:     `import "tla"; import "callback"; export const x = 42`,
+		},
+		{
+			name:       "deferred path to importer",
+			callback:   "reenter()",
+			dependency: "a",
+			source:     `import "tla"; import "callback"; import defer * as ns from "d"; export const x = 42`,
 		},
 		{
 			name:       "later dependency of cycle",
@@ -3101,35 +3132,16 @@ func TestReentrantImporterWaitsForDependency(t *testing.T) {
 			var vm ekuma.VM
 			l := newMemoryModules(&vm, map[string]string{
 				"a":        tc.source,
+				"d":        `import "b"`,
 				"a2":       `import {x} from "a"; export {x}`,
 				"tla":      "await 0",
 				"callback": tc.callback,
 				"b":        fmt.Sprintf(`import {x} from %q; globalThis.result = x`, tc.dependency),
 			})
-			b, err := l.load(t.Context(), ekuma.ModuleRequest{
-				Specifier: "b",
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
 			var inner ekuma.Value
-			if err := vm.Global().Set(t.Context(), "reenter", vm.FuncOf("reenter", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
-				var err error
-				inner, err = b.Evaluate(ctx)
-				return nil, err
-			})); err != nil {
-				t.Fatal(err)
-			}
+			l.installReentry(t, vm.InitialRealm(), "b", &inner)
 			if tc.throws {
-				a, err := l.load(t.Context(), ekuma.ModuleRequest{
-					Specifier: "a",
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := a.Evaluate(t.Context()); err != nil {
-					t.Fatal(err)
-				}
+				l.evaluate(t, "a")
 				if st, reason := inner.PromiseState(); st != ekuma.PromiseRejected || !reason.Equal(vm.ValueOf(17)) {
 					t.Errorf("importer = %v, %v, want rejection with 17", st, reason)
 				}
@@ -3139,6 +3151,28 @@ func TestReentrantImporterWaitsForDependency(t *testing.T) {
 				t.Errorf("importer result = %v, want 42", got)
 			}
 		})
+	}
+}
+
+func TestReentrantImporterThroughPendingDeferredImport(t *testing.T) {
+	var vm ekuma.VM
+	// pending has left the evaluation stack before a starts. Its deferred
+	// import must not gain a dependency on b when c evaluates b.
+	l := newMemoryModules(&vm, map[string]string{
+		"main":    `import "pending"; import "a"`,
+		"pending": `import defer * as ns from "d"; await 0`,
+		"a":       `import "pending"; import "c"; export const x = 42`,
+		"c":       `reenter()`,
+		"d":       `import "b"`,
+		"b":       `import {x} from "a"; globalThis.result = x`,
+	})
+	var inner ekuma.Value
+	l.installReentry(t, vm.InitialRealm(), "b", &inner)
+	if got := l.run(t, "main"); !got.Equal(vm.ValueOf(42)) {
+		t.Errorf("importer result = %v, want 42", got)
+	}
+	if state, reason := inner.PromiseState(); state != ekuma.PromiseFulfilled {
+		t.Errorf("b = %v, %v, want fulfilled", state, reason)
 	}
 }
 
@@ -3153,31 +3187,35 @@ func TestReentrantCycleSynchronousThrow(t *testing.T) {
 		reports = append(reports, p)
 	})
 	var during ekuma.Value
-	if err := vm.Global().Set(t.Context(), "reenter", vm.FuncOf("reenter", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
-		var err error
-		during, err = l.modules["b"].Evaluate(ctx)
-		return nil, err
-	})); err != nil {
-		t.Fatal(err)
-	}
-	a, err := l.load(t.Context(), ekuma.ModuleRequest{
-		Specifier: "a",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := a.Evaluate(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	after, err := l.modules["b"].Evaluate(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	l.installReentry(t, vm.InitialRealm(), "b", &during)
+	p := l.evaluate(t, "a")
+	after := l.evaluate(t, "b")
 	if !during.Equal(p) || !after.Equal(p) {
 		t.Error("the failed cycle returned different evaluation promises")
 	}
 	if len(reports) != 1 || !reports[0].Equal(p) {
 		t.Errorf("reported %v, want only the cycle promise", reports)
+	}
+}
+
+func TestReentrantThrowAcrossDeferredImport(t *testing.T) {
+	var vm ekuma.VM
+	l := newMemoryModules(&vm, map[string]string{
+		"a": `import "c"; import defer * as ns from "d"`,
+		"c": `reenter()`,
+		"d": `import "b"`,
+		"b": `import "a"; throw "b_boom"`,
+	})
+	var during ekuma.Value
+	l.installReentry(t, vm.InitialRealm(), "b", &during)
+	if state, reason := l.evaluate(t, "a").PromiseState(); state != ekuma.PromiseFulfilled {
+		t.Errorf("a = %v, %v, want fulfilled", state, reason)
+	}
+	after := l.evaluate(t, "b")
+	if state, reason := after.PromiseState(); state != ekuma.PromiseRejected || !reason.Equal(vm.ValueOf("b_boom")) {
+		t.Errorf("b = %v, %v, want rejection with b_boom", state, reason)
+	}
+	if !after.Equal(during) {
+		t.Error("b returned a different promise after evaluation")
 	}
 }

@@ -160,6 +160,10 @@ type Module struct {
 	// evalStack points to the active innerModuleEvaluation stack while status == moduleEvaluating.
 	evalStack *[]*Module
 
+	// evalList fixes the dependencies at entry. Reentry can change which modules
+	// a deferred import would collect.
+	evalList []*Module
+
 	// cycleMembers holds non-root asynchronous members of this cycle root's SCC.
 	cycleMembers []*Module
 
@@ -754,6 +758,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 		}
 		for _, s := range stack {
 			s.evalStack = nil
+			s.evalList = nil
 		}
 	}()
 	e, ok := cx.innerModuleEvaluation(m, &stack)
@@ -771,6 +776,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 			s.hasError = true
 			s.evalEnv = jobEnvelope{}
 			s.evalStack = nil
+			s.evalList = nil
 			if s != m {
 				cx.rejectTopLevelCapabilities(s, e)
 			}
@@ -806,8 +812,12 @@ func activeCycleRoot(m, importer *Module) (*Module, *Module) {
 	for len(work) > 0 {
 		s := work[len(work)-1]
 		work = work[:len(work)-1]
-		for _, d := range s.evaluationList() {
-			if !d.isCyclic() || d.status == moduleEvaluated {
+		list := s.evalList
+		if s.status == moduleLinked {
+			list = s.evaluationList()
+		}
+		for _, d := range list {
+			if !d.isCyclic() || d.status == moduleEvaluatingAsync || d.status == moduleEvaluated {
 				continue
 			}
 			if _, seen := parents[d]; !seen {
@@ -917,10 +927,7 @@ func (m *Module) waitForModule(dep *Module) {
 func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module) (storage.Value, bool) {
 	type frame struct {
 		m *Module
-
-		// list is the evaluationList of m, and i the index of the next module of it.
-		list []*Module
-		i    int
+		i int // index of the next dependency in m.evalList
 	}
 	var frames []frame
 	// enter starts the evaluation of the module m. It returns m's [[EvaluationError]] and false
@@ -947,9 +954,9 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		m.evalEnv = cx.contextJobEnvelope(&m.ref.realm.context)
 		m.evalStack = stack
 		*stack = append(*stack, m)
+		m.evalList = m.evaluationList()
 		frames = append(frames, frame{
-			m:    m,
-			list: m.evaluationList(),
+			m: m,
 		})
 		return storage.Undefined, true, true
 	}
@@ -990,8 +997,8 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 	for len(frames) > 0 {
 		top := &frames[len(frames)-1]
 		m := top.m
-		if top.i < len(top.list) {
-			dep := top.list[top.i]
+		if top.i < len(m.evalList) {
+			dep := m.evalList[top.i]
 			top.i++
 			e, ok, pushed := enter(dep)
 			if !ok {
@@ -1023,6 +1030,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 				s := (*stack)[len(*stack)-1]
 				*stack = (*stack)[:len(*stack)-1]
 				s.evalStack = nil
+				s.evalList = nil
 				s.cycleRoot = m
 				if s.asyncOrder == asyncOrderUnset && len(s.asyncParents) > 0 {
 					// A synchronous root can have importers on a reentrant stack.
