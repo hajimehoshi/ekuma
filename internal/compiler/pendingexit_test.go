@@ -17,7 +17,7 @@ import (
 func TestPendingExitDeduplication(t *testing.T) {
 	depth := 200
 	exits := 500
-	if runtime.GOOS == "js" {
+	if runtime.GOARCH == "wasm" {
 		depth = 50
 		exits = 200
 	}
@@ -87,7 +87,7 @@ func TestPendingExitDeduplication(t *testing.T) {
 
 func TestPendingExitCancellation(t *testing.T) {
 	depth := 200
-	if runtime.GOOS == "js" {
+	if runtime.GOARCH == "wasm" {
 		depth = 50
 	}
 
@@ -163,7 +163,7 @@ func TestPendingExitCancellation(t *testing.T) {
 					panic(aborted{})
 				})
 			}()
-			if runtime.GOOS != "js" {
+			if runtime.GOARCH != "wasm" {
 				if polls == 0 || !didAbort {
 					t.Errorf("polls = %d, didAbort = %v, want poll-triggered abort", polls, didAbort)
 				}

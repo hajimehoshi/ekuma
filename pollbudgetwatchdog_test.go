@@ -27,13 +27,12 @@ func TestPollBudgetWatchdog(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("ParseAndCompile", func(t *testing.T) {
-		// On js/wasm, the parser caps nesting depth (400) and expression chain length (3000)
-		// to fit the browser's smaller native stack, so split the chains across statements
-		// to stay within those limits while still exercising parser and compiler polling.
 		deepClobberSrc := "let x = 1; function g() { return 1; } " + strings.Repeat("x - (", 400) + "g()" + strings.Repeat(" + 1", 20000) + strings.Repeat(")", 400) + ";"
 		binaryChainSrc := "let a = 1" + strings.Repeat(" + 1", 30000) + ";"
 		logicalChainSrc := "let o = {a:1}; let v = o" + strings.Repeat(" && o.a", 25000) + ";"
-		if runtime.GOOS == "js" {
+		if runtime.GOARCH == "wasm" {
+			// Split chains across statements to stay within the wasm parser's depth and
+			// chain length limits while still exercising parser and compiler polling.
 			clobberStmt := strings.Repeat("x - (", 200) + "g()" + strings.Repeat(" + 1", 2000) + strings.Repeat(")", 200) + ";"
 			deepClobberSrc = "let x = 1; function g() { return 1; } " + strings.Repeat(clobberStmt, 10)
 			binaryChainSrc = "let a = 1; " + strings.Repeat("a = 1"+strings.Repeat(" + 1", 2000)+";", 15)

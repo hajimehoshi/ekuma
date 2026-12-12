@@ -456,7 +456,7 @@ func TestRegExpStringIteratorReleasesInputAndMatcher(t *testing.T) {
 }
 
 func TestRegExpReplaceGetSubstitutionBeforeOverflow(t *testing.T) {
-	if testing.Short() || runtime.GOOS == "js" {
+	if testing.Short() || runtime.GOARCH == "wasm" {
 		t.Skip("allocates strings near MaxStringLength/2")
 	}
 	t.Cleanup(runtime.GC)
@@ -512,7 +512,7 @@ func TestRegExpReplaceGetSubstitutionBeforeOverflow(t *testing.T) {
 }
 
 func TestRegExpReplaceCustomMatchAfterFastPathOverflow(t *testing.T) {
-	if testing.Short() || runtime.GOOS == "js" {
+	if testing.Short() || runtime.GOARCH == "wasm" {
 		t.Skip("allocates strings near MaxStringLength/2")
 	}
 	t.Cleanup(runtime.GC)
@@ -564,7 +564,7 @@ func TestRegExpReplaceCustomMatchAfterFastPathOverflow(t *testing.T) {
 }
 
 func TestRegExpSplitFlagsLengthOverflow(t *testing.T) {
-	if testing.Short() || runtime.GOOS == "js" {
+	if testing.Short() || runtime.GOARCH == "wasm" {
 		t.Skip("allocates a string of length MaxStringLength")
 	}
 	t.Cleanup(runtime.GC)

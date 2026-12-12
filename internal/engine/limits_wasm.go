@@ -4,11 +4,11 @@
 package engine
 
 // maxDepth is the number of nested interpreter loops at which a RangeError is thrown.
-// It is lower than elsewhere, as the stack of WebAssembly in browsers is smaller.
+// The host WebAssembly call stack limits recursion.
 const maxDepth = 300
 
 // maxNatives is the number of nested calls of native functions at which a RangeError is thrown.
-// It is lower than elsewhere, as the stack of WebAssembly in browsers is smaller.
+// The host WebAssembly call stack limits recursion.
 const maxNatives = 1000
 
 // MaxBufferLength is the largest length of an ArrayBuffer in bytes.

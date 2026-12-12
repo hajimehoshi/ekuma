@@ -4,7 +4,7 @@
 package parser
 
 // maxDepth is the limit of the nesting depth of the syntax.
-// It is lower than elsewhere, as the stack of WebAssembly in browsers is smaller.
+// The host WebAssembly call stack limits recursion.
 const maxDepth = 400
 
 // maxLinks is the limit of the total length of the chains being parsed, such as a+b+c.

@@ -762,7 +762,7 @@ func TestChainWalkPolling(t *testing.T) {
 
 // narrowingIntAllowlist lists non-test functions across runtime packages whose explicit
 // int(int64|uint64|uint32) or uint(int64|uint64) conversions have been verified against explicit
-// bounds that fit within 32-bit int/uint on GOARCH=386 and GOOS=js GOARCH=wasm.
+// bounds that fit within 32 bits on GOARCH=386 and GOARCH=wasm.
 var narrowingIntAllowlist = map[string]string{
 	// internal/xmath
 	"xmath.logDD": "IEEE 754 float64 exponent bits (<= 2047)",

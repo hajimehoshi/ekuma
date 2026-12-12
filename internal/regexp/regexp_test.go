@@ -854,7 +854,7 @@ func TestResultsNonASCIIOrderAndPoll(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 	// Many nested captures on a long non-ASCII subject must run in linear scan time.
-	// The depth stays within the nesting limit on GOOS=js.
+	// The depth stays within the nesting limit on GOARCH=wasm.
 	const depth = 300
 	nested := mustCompile(t, wtf8.String(strings.Repeat("(", depth)+".+"+strings.Repeat(")", depth)), "")
 	subj := wtf8.String("α" + strings.Repeat("a", 50000))
@@ -1030,7 +1030,7 @@ func TestMatchOutOfRangeStart(t *testing.T) {
 func TestNestedQuantifiersWidthMemoizedAndPolled(t *testing.T) {
 	// Deeply nested quantifiers wrapping a wide alternation must compile in linear time
 	// without quadratic re-traversal of width(n).
-	// The depth stays within the nesting limit on GOOS=js.
+	// The depth stays within the nesting limit on GOARCH=wasm.
 	const depth = 300
 	var b strings.Builder
 	for range depth {

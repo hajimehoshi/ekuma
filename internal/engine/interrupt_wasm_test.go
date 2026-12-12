@@ -13,8 +13,8 @@ import (
 )
 
 // TestInterruptBuiltinFromGoroutine checks that a call of a built-in function that checks for an
-// interruption only a few times lets another goroutine interrupt it, as js/wasm runs that
-// goroutine only when the running one yields.
+// interruption only a few times lets another goroutine interrupt it, as goroutines on wasm
+// rely on cooperative scheduling.
 func TestInterruptBuiltinFromGoroutine(t *testing.T) {
 	cx := newTestContext(t)
 	// Object.values checks for an interruption every PollInterval properties.

@@ -147,7 +147,7 @@ func TestStringPadAndCaseShortStrings(t *testing.T) {
 }
 
 func TestReplaceSurrogateMergeAtMaxStringLength(t *testing.T) {
-	if runtime.GOOS == "js" {
+	if runtime.GOARCH == "wasm" {
 		t.Skip("strings at MaxStringLength take too much wasm memory")
 	}
 	t.Cleanup(runtime.GC)
@@ -220,7 +220,7 @@ func TestReplaceSurrogateMergeAtMaxStringLength(t *testing.T) {
 }
 
 func TestStringConcatObjectOverflowNoBufferDoubling(t *testing.T) {
-	if runtime.GOOS == "js" {
+	if runtime.GOARCH == "wasm" {
 		t.Skip("strings at MaxStringLength take too much wasm memory")
 	}
 	t.Cleanup(runtime.GC)
@@ -636,7 +636,7 @@ func BenchmarkStringPadAndCase(b *testing.B) {
 }
 
 func TestReplaceAllEmptySurrogateMergePrecheck(t *testing.T) {
-	if testing.Short() || runtime.GOOS == "js" {
+	if testing.Short() || runtime.GOARCH == "wasm" {
 		t.Skip("allocates strings near MaxStringLength")
 	}
 	t.Cleanup(runtime.GC)
@@ -665,7 +665,7 @@ func TestReplaceAllEmptySurrogateMergePrecheck(t *testing.T) {
 }
 
 func TestStringReplaceAllFunctionalOrderBeforeOverflow(t *testing.T) {
-	if testing.Short() || runtime.GOOS == "js" {
+	if testing.Short() || runtime.GOARCH == "wasm" {
 		t.Skip("allocates strings near MaxStringLength/2")
 	}
 	t.Cleanup(runtime.GC)

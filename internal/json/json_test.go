@@ -727,7 +727,7 @@ func TestStringifyObjectValueBeforeKey(t *testing.T) {
 	})
 
 	t.Run("oversized_key_omitted_or_value_throws_first", func(t *testing.T) {
-		if testing.Short() || runtime.GOOS == "js" {
+		if testing.Short() || runtime.GOARCH == "wasm" {
 			t.Skip("allocates a large key near MaxStringLength/6")
 		}
 		t.Cleanup(runtime.GC)

@@ -16,7 +16,7 @@ import (
 func TestClobberAnalysisNestedChain(t *testing.T) {
 	depth := 2900
 	links := 128000
-	if runtime.GOOS == "js" {
+	if runtime.GOARCH == "wasm" {
 		depth = 200
 		links = 2000
 	}
@@ -44,14 +44,14 @@ func TestClobberAnalysisNestedChain(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if polls == 0 && runtime.GOOS != "js" {
+	if polls == 0 && runtime.GOARCH != "wasm" {
 		t.Error("expected poll callback to be invoked during compilation")
 	}
 }
 
 func TestLeftSkewedChainsConstantRegs(t *testing.T) {
 	links := 130000
-	if runtime.GOOS == "js" {
+	if runtime.GOARCH == "wasm" {
 		links = 2500
 	}
 
@@ -180,7 +180,7 @@ func TestLeftSkewedChainsConstantRegs(t *testing.T) {
 func TestWalkBinaryLogicalChainsPoll(t *testing.T) {
 	chains := 1
 	links := 32768
-	if runtime.GOOS == "js" {
+	if runtime.GOARCH == "wasm" {
 		chains = 16
 		links = 2048
 	}

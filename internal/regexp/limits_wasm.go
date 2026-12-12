@@ -4,5 +4,5 @@
 package regexp
 
 // maxDepth is the limit of the nesting depth of a pattern.
-// It is lower than elsewhere, as the stack of WebAssembly in browsers is smaller.
+// The host WebAssembly call stack limits recursion.
 const maxDepth = 400

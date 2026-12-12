@@ -86,7 +86,7 @@ func TestConcatShortSuffix(t *testing.T) {
 // TestConcatShortSuffixLengthLimit tests that appending a short string to a tail fails at the
 // string length limit.
 func TestConcatShortSuffixLengthLimit(t *testing.T) {
-	if runtime.GOOS == "js" {
+	if runtime.GOARCH == "wasm" {
 		// The memory of wasm never shrinks, so the tests that follow would lose it.
 		t.Skip("a tail at the string length limit takes 1 GiB")
 	}
@@ -121,7 +121,7 @@ func TestConcatShortSuffixLengthLimit(t *testing.T) {
 // RangeError on intermediate string-length overflow before evaluating or coercing later operands,
 // including across >64 operands.
 func TestConcatChainOverflowEvalOrder(t *testing.T) {
-	if runtime.GOOS == "js" {
+	if runtime.GOARCH == "wasm" {
 		// The memory of wasm never shrinks, so the tests that follow would lose it.
 		t.Skip("strings near MaxStringLength take too much wasm memory")
 	}

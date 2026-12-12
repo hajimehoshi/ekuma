@@ -3181,10 +3181,10 @@ func TestFillInterrupt(t *testing.T) {
 
 // TestBigIntInterrupt checks that a context stops long operations on huge BigInts promptly.
 func TestBigIntInterrupt(t *testing.T) {
-	// Each of these takes seconds in one step of math/big. On js, wasm runs the steps between two
-	// polls several times slower, and a browser shares the CPU.
+	// Each of these takes seconds in one step of math/big. On wasm, the steps between
+	// polls take several times longer.
 	limit := 500 * time.Millisecond
-	if runtime.GOOS == "js" {
+	if runtime.GOARCH == "wasm" {
 		limit = 5 * time.Second
 	}
 	for _, src := range []string{

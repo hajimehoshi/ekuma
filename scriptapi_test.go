@@ -390,9 +390,9 @@ func TestAtomicsWaitAsyncTimeoutsAmongWaiters(t *testing.T) {
 }
 
 // linearTimeDeadline returns a deadline that linear handling meets by far and quadratic handling
-// misses. It is looser on js, where wasm in a browser runs slower and shares the CPU.
+// misses. It allows more time on wasm, where execution is slower.
 func linearTimeDeadline() time.Duration {
-	if runtime.GOOS == "js" {
+	if runtime.GOARCH == "wasm" {
 		return 30 * time.Second
 	}
 	return 5 * time.Second
@@ -401,7 +401,7 @@ func linearTimeDeadline() time.Duration {
 // skipAgents skips a test that runs agents on several goroutines, which a single thread cannot.
 func skipAgents(t *testing.T) {
 	t.Helper()
-	if runtime.GOOS == "js" {
+	if runtime.GOARCH == "wasm" {
 		t.Skip("agents need threads")
 	}
 }

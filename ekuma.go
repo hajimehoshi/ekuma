@@ -193,7 +193,7 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poll func()) (T, err
 		if parsePollHook != nil {
 			parsePollHook()
 		}
-		if runtime.GOOS == "js" {
+		if runtime.GOARCH == "wasm" {
 			// The goroutine that makes ctx done runs only when this one yields.
 			runtime.Gosched()
 		}
