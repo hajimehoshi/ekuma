@@ -4586,6 +4586,20 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 		}
 	})
 
+	t.Run("json", func(t *testing.T) {
+		prev := ekuma.SetMaxValueSliceLenForTest(5)
+		defer ekuma.SetMaxValueSliceLenForTest(prev)
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "limits", assertRangeError+`
+			const revive = (k,v) => v;
+			if (JSON.parse("[1,2,3,4,5]",revive).length !== 5) throw new Error("at limit");
+			assertRangeError("array", () => JSON.parse("[1,2,3,4,5,6]"));
+			assertRangeError("object", () => JSON.parse('{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6}',revive));
+		`); err != nil {
+			t.Error(err)
+		}
+	})
+
 	t.Run("array_elements", func(t *testing.T) {
 		prev := ekuma.SetMaxValueSliceLenForTest(5)
 		defer ekuma.SetMaxValueSliceLenForTest(prev)
@@ -4926,5 +4940,22 @@ func TestCollectionIteratorReservation(t *testing.T) {
 				t.Errorf("cancellation took %v", elapsed)
 			}
 		})
+	}
+}
+
+func TestJSONReviverDepth(t *testing.T) {
+	var vm ekuma.VM
+	_, err := runScript(t.Context(), &vm, "reviver", `
+		const deep = "[".repeat(10001);
+		// The depth check should precede scanning the missing value.
+		try {
+			JSON.parse(deep, (k,v) => v);
+			throw new Error("reviver depth was not checked");
+		} catch(e) { if (!(e instanceof RangeError)) throw e; }
+		const a = JSON.parse(deep + "0" + "]".repeat(deep.length));
+		if (!Array.isArray(a)) throw new Error("iterative parse failed");
+	`)
+	if err != nil {
+		t.Error(err)
 	}
 }

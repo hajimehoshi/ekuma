@@ -195,12 +195,26 @@ func (p *Parser) parseKey() {
 		p.fail()
 	}
 	key, _ := p.parseString()
-	p.keys = append(p.keys, p.cx.KeyOfString(key))
+	p.keys = appendMember(p.cx, p.keys, p.cx.KeyOfString(key))
 	p.skipSpace()
 	if p.pos >= len(p.src) || p.src[p.pos] != ':' {
 		p.fail()
 	}
 	p.pos++
+}
+
+// appendMember bounds both live members and scratch capacity, including after a limit change.
+func appendMember[T any](cx *engine.ExecutionContext, s []T, v T) []T {
+	limit := storage.MaxValueSliceLen()
+	if int64(len(s)) >= limit {
+		cx.ThrowRangeError("invalid array length")
+	}
+	if len(s) == cap(s) && int64(cap(s))*2+8 > limit {
+		grown := make([]T, len(s), limit)
+		copy(grown, s)
+		s = grown
+	}
+	return append(s, v)
 }
 
 func (p *Parser) parseText(withRecords bool) (storage.Value, *Record) {
@@ -231,6 +245,9 @@ func (p *Parser) parseText(withRecords bool) (storage.Value, *Record) {
 					rec = &Record{value: v}
 				}
 				break
+			}
+			if withRecords && len(p.frames) >= maxDepth {
+				cx.ThrowRangeError("maximum call stack size exceeded")
 			}
 			p.frames = append(p.frames, frame{
 				array:   array,
@@ -286,13 +303,13 @@ func (p *Parser) parseText(withRecords bool) (storage.Value, *Record) {
 				}
 				return v, rec
 			}
-			p.vals = append(p.vals, v)
+			p.vals = appendMember(cx, p.vals, v)
 			p.ticks++
 			if p.ticks&0x3ff == 0 {
 				cx.Poll()
 			}
 			if withRecords {
-				p.recs = append(p.recs, rec)
+				p.recs = appendMember(cx, p.recs, rec)
 				rec = nil
 			}
 			p.skipSpace()
@@ -333,11 +350,13 @@ func (p *Parser) close(f *frame, withRecords bool) (storage.Value, *Record) {
 	var rec *Record
 	if withRecords {
 		rec = &Record{value: v}
-		recs := append([]*Record(nil), p.recs[f.base:]...)
+		recs := make([]*Record, len(vals))
+		copy(recs, p.recs[f.base:])
 		if f.array {
 			rec.elems = recs
 		} else {
-			rec.keys = append([]storage.PropKey(nil), p.keys[f.keyBase:]...)
+			rec.keys = make([]storage.PropKey, len(vals))
+			copy(rec.keys, p.keys[f.keyBase:])
 			rec.entries = recs
 		}
 		clear(p.recs[f.base:])
