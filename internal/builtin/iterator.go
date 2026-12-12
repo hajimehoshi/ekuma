@@ -1047,7 +1047,7 @@ func iteratorToArray(cx *engine.ExecutionContext, this storage.Value, args []sto
 		}
 		if a == nil && count <= storage.MaxArrayIndex {
 			if !b.Append(v) {
-				cx.ThrowRangeError("invalid array length")
+				closeAndThrowRangeError(cx, r.it, "invalid array length")
 			}
 		} else {
 			if a == nil {

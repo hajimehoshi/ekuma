@@ -4585,7 +4585,13 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 			if (!closedWindows) throw new Error("windows did not close iterator on RangeError");
 
 			// ArrayBuilder paths: Iterator.prototype.toArray, Array.from, Array.prototype.flat.
-			assertRangeError("toArray", () => ["a", "b", "c", "d", "e", "f"].values().toArray());
+			let closed = false;
+			function* boxed() {
+				try { for (let i = 0; i < 6; i++) yield "x"; }
+				finally { closed = true; }
+			}
+			assertRangeError("toArray", () => boxed().toArray());
+			if (!closed) throw new Error("toArray did not close boxed iterator");
 			assertRangeError("array-from-iter", () => Array.from(["a", "b", "c", "d", "e", "f"].values()));
 			assertRangeError("array-from-like", () => Array.from({ length: 20 }));
 			assertRangeError("array-flat", () => [["a", "b", "c"], ["d", "e", "f"]].flat());
@@ -4639,11 +4645,15 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 
 		var vm ekuma.VM
 		if _, err := runScript(ctx, &vm, "packed-transition", assertRangeError+`
+			let closed = false;
 			function* intsThenString() {
-				for (let i = 0; i < 150; i++) yield i;
-				yield "boom";
+				try {
+					for (let i = 0; i < 150; i++) yield i;
+					yield "boom";
+				} finally { closed = true; }
 			}
 			assertRangeError("boxed transition", () => intsThenString().toArray());
+			if (!closed) throw new Error("toArray did not close packed iterator");
 
 			const packed = [];
 			for (let i = 0; i < 150; i++) packed.push(i);
