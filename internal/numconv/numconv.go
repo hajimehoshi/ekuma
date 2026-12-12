@@ -6,6 +6,7 @@
 package numconv
 
 import (
+	"cmp"
 	"errors"
 	"math"
 	"math/big"
@@ -747,16 +748,12 @@ func ParseSmallBigInt(str wtf8.String) (int64, bool) {
 	return int64(u), true
 }
 
-// StringToBigInt implements StringToBigInt. It returns [ErrNotBigInt] when str is not a BigInt
-// literal, and -1 or 1, the sign of the value, with [ErrBigIntTooLarge] when the value has more
-// than maxBits bits. poll, which may be nil, is called between the steps of a long conversion
-// and may stop it by panicking.
-func StringToBigInt(str wtf8.String, maxBits int, poll func()) (*big.Int, error) {
+func bigIntDigits(str wtf8.String, poll func()) (digits string, radix int, neg bool) {
 	s := string(trimWhiteSpace(str, true, true, poll))
 	if s == "" {
-		return new(big.Int), nil
+		return "0", 10, false
 	}
-	radix := 10
+	radix = 10
 	if len(s) > 2 && s[0] == '0' {
 		switch s[1] {
 		case 'x', 'X':
@@ -770,17 +767,62 @@ func StringToBigInt(str wtf8.String, maxBits int, poll func()) (*big.Int, error)
 			s = s[2:]
 		}
 	}
-	var neg bool
+
 	if radix == 10 && (s[0] == '+' || s[0] == '-') {
 		neg = s[0] == '-'
 		s = s[1:]
 	}
 	if s == "" {
-		return nil, ErrNotBigInt
+		return "", 10, false
 	}
 	s = s[skipZeros(s, 0, poll):]
 	if s == "" {
-		return new(big.Int), nil
+		return "0", 10, false
+	}
+	return s, radix, neg
+}
+
+// CompareBigIntString compares x with the integer denoted by str and reports whether str is valid.
+func CompareBigIntString(x *big.Int, str wtf8.String, maxBits int, poll func()) (int, bool) {
+	y, err := StringToBigInt(str, maxBits, poll)
+	if err == nil {
+		return x.Cmp(y), true
+	}
+	if errors.Is(err, ErrNotBigInt) {
+		return 0, false
+	}
+	if x.BitLen() <= maxBits || x.Sign() != y.Sign() {
+		return -y.Sign(), true
+	}
+	// A literal or a value created before lowering the limit can itself be too
+	// large. Compare its digits without constructing another oversized integer.
+	s, radix, _ := bigIntDigits(str, poll)
+	d := FormatBigInt(x, radix, poll)
+	if x.Sign() < 0 {
+		d = d[1:]
+	}
+	if len(d) != len(s) {
+		return x.Sign() * cmp.Compare(len(d), len(s)), true
+	}
+	for i := range len(d) {
+		if i&0xffff == 0 && poll != nil {
+			poll()
+		}
+		if c := cmp.Compare(DigitValue(d[i]), DigitValue(s[i])); c != 0 {
+			return x.Sign() * c, true
+		}
+	}
+	return 0, true
+}
+
+// StringToBigInt implements StringToBigInt. It returns [ErrNotBigInt] when str is not a BigInt
+// literal, and -1 or 1, the sign of the value, with [ErrBigIntTooLarge] when the value has more
+// than maxBits bits. poll, which may be nil, is called between the steps of a long conversion
+// and may stop it by panicking.
+func StringToBigInt(str wtf8.String, maxBits int, poll func()) (*big.Int, error) {
+	s, radix, neg := bigIntDigits(str, poll)
+	if s == "" {
+		return nil, ErrNotBigInt
 	}
 	// A value of n digits has more than (n-1) log2(radix) bits.
 	if float64(len(s)-1)*math.Log2(float64(radix)) > float64(maxBits) {

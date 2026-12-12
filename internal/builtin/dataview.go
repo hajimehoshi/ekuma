@@ -33,7 +33,7 @@ func loadViewElement(cx *engine.ExecutionContext, d *storage.DataView, typ eleme
 	// A throw releases the lock of the buffer.
 	b, inBounds := d.Lock()
 	defer d.Unlock()
-	return storage.GetValueFromBuffer(viewElementBytes(cx, b, inBounds, typ, i, what), typ, le)
+	return cx.ElementValue(typ, element.LoadEndian(viewElementBytes(cx, b, inBounds, typ, i, what), typ, le))
 }
 
 func storeViewElement(cx *engine.ExecutionContext, d *storage.DataView, typ element.Type, i int64, v storage.Value, le bool, what string) {

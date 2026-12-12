@@ -394,7 +394,7 @@ func (cx *ExecutionContext) getIndex(v storage.Value, i uint32) (storage.Value, 
 	start := v.RawObject()
 	if v.IsObject() {
 		if start.Class() == storage.ClassTypedArray {
-			return storage.TypedArrayGet(start, i), nil
+			return cx.typedArrayGet(start, i), nil
 		}
 	} else if v.IsString() {
 		if uint(i) < uint(v.StringLength()) {
@@ -417,7 +417,7 @@ func (cx *ExecutionContext) getIndex(v storage.Value, i uint32) (storage.Value, 
 		}
 		if h.Class() == storage.ClassTypedArray {
 			// An integer-indexed object answers for every index and never defers to its prototype.
-			return storage.TypedArrayGet(h, i), nil
+			return cx.typedArrayGet(h, i), nil
 		}
 		if h.Class() == storage.ClassString {
 			s := h.ExtState().(*storage.Object)
@@ -516,7 +516,7 @@ func (cx *ExecutionContext) getOwnProperty(o *storage.Object, k storage.PropKey,
 		}
 		switch o.Class() {
 		case storage.ClassTypedArray:
-			if v := storage.TypedArrayGet(o, k.Idx()); !v.IsUndefined() {
+			if v := cx.typedArrayGet(o, k.Idx()); !v.IsUndefined() {
 				return storage.DataDesc(v, storage.TypedArrayFlags(o)), true
 			}
 			return storage.PropDesc{}, false
@@ -658,7 +658,7 @@ func (cx *ExecutionContext) getProp(o *storage.Object, k storage.PropKey, receiv
 			if k.Key() != nil {
 				return storage.Undefined
 			}
-			return storage.TypedArrayGet(h, k.Idx())
+			return cx.typedArrayGet(h, k.Idx())
 		}
 		d, ok := cx.GetOwnProperty(h, k)
 		if !ok {

@@ -66,7 +66,10 @@ func (it *ArrayIterator) StepPlain(q Context) (key, value storage.Value, st Pair
 		t, _ := o.TypedArrayState()
 		if it.kind != IterateKeys && i <= storage.MaxArrayIndex {
 			if b, ok := t.ElementBytes(uint32(i)); ok {
-				value = storage.ElementFromBytes(t.ElementType(), b)
+				value, ok = r.ElementFromBytes(t.ElementType(), b)
+				if !ok {
+					return storage.Undefined, storage.Undefined, PairDeclined
+				}
 				it.nextIndex = i + 1
 				r.PollAtIndex(i)
 				return storage.Number(float64(i)), value, PairYielded
@@ -116,7 +119,11 @@ func (it *ArrayIterator) stepShared(q Context, t *storage.TypedArray) (key, valu
 	if !ok {
 		return storage.Undefined, storage.Undefined, PairDeclined
 	}
+	value, ok = q.Realm.ElementFromBits(t.ElementType(), x)
+	if !ok {
+		return storage.Undefined, storage.Undefined, PairDeclined
+	}
 	it.nextIndex = i + 1
 	q.Realm.PollAtIndex(i)
-	return storage.Number(float64(i)), storage.ElementFromBits(t.ElementType(), x), PairYielded
+	return storage.Number(float64(i)), value, PairYielded
 }

@@ -839,6 +839,7 @@ var narrowingIntAllowlist = map[string]string{
 	"quiet.StringMatchKernel":        "AdvanceStringIndex bounded by s.StringLength() (<= MaxStringLength + 1)",
 
 	// internal/engine
+	"engine.ExecutionContext.bigIntParseLimit":     "clamped to MaxBigIntBits (1 << 30)",
 	"engine.ExecutionContext.NewArrayBufferObject": "checked against MaxBufferLength (<= math.MaxInt32)",
 	"engine.ExecutionContext.TransferArrayBuffer":  "checked against MaxBufferLength (<= math.MaxInt32)",
 	"engine.ExecutionContext.arith":                "Lsh checked against MaxBigIntBits (<= math.MaxInt32); Rsh checked <= 1<<30",
@@ -1107,7 +1108,6 @@ var bigIntConstructorUsers = map[string]string{
 	"engine.ExecutionContext.makeBigIntInto":  "calls CheckBigIntBits before NewBigIntFromWords or AccumulateBigInt",
 	"engine.ExecutionContext.addSubBigInts":   "calls CheckBigIntBits before NewBigInt",
 	"engine.ExecutionContext.mulBigInts":      "returns 0n or calls CheckBigIntBits before NewBigInt",
-	"engine.ExecutionContext.ToBigInt":        "returns 0n/1n for booleans or StringToBigInt bounded by MaxBigIntBits",
 	"engine.ExecutionContext.addValues":       "guarded by MaxBigIntResultBits >= storage.MaxBigInt64Bits",
 	"engine.ExecutionContext.arith":           "fast path guarded by MaxBigIntResultBits >= storage.MaxBigInt64Bits; slow path checks CheckBigIntBits (div/mod do not grow magnitude)",
 	"engine.ExecutionContext.negate":          "negation preserves magnitude bit length",

@@ -10,10 +10,8 @@ DisposableStackState
 Element
 ElementBits
 ElementCount
-ElementFromBits
 RealmPart.ErrorStack
 False
-GetValueFromBuffer
 GoError
 Hole
 IndexKey

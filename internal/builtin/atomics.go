@@ -155,7 +155,7 @@ func atomicsReadModifyWriteNative(name string, op storage.AtomicOp) engine.Nativ
 		typ := t.ElementType()
 		v := toAtomicValue(cx, typ, arg(args, 2))
 		revalidateAtomicAccess(cx, t, i)
-		return storage.ElementFromBits(typ, t.AtomicReadModifyWrite(i, op, storage.ElementBits(typ, v), 0))
+		return cx.ElementValue(typ, t.AtomicReadModifyWrite(i, op, storage.ElementBits(typ, v), 0))
 	}
 }
 
@@ -167,7 +167,7 @@ func atomicsCompareExchange(cx *engine.ExecutionContext, this storage.Value, arg
 	replacement := toAtomicValue(cx, typ, arg(args, 3))
 	revalidateAtomicAccess(cx, t, i)
 	old := t.AtomicReadModifyWrite(i, storage.AtomicCompareExchange, storage.ElementBits(typ, expected), storage.ElementBits(typ, replacement))
-	return storage.ElementFromBits(typ, old)
+	return cx.ElementValue(typ, old)
 }
 
 func atomicsIsLockFree(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -182,7 +182,7 @@ func atomicsLoad(cx *engine.ExecutionContext, this storage.Value, args []storage
 	t, n := validateIntegerTypedArray(cx, arg(args, 0), false, false, "load")
 	i := validateAtomicAccess(cx, n, arg(args, 1))
 	revalidateAtomicAccess(cx, t, i)
-	return storage.ElementFromBits(t.ElementType(), t.AtomicLoad(i))
+	return cx.ElementValue(t.ElementType(), t.AtomicLoad(i))
 }
 
 func atomicsStore(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

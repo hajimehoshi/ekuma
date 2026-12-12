@@ -228,6 +228,10 @@ func (cx *ExecutionContext) RequireObjectCoercible(v storage.Value, what string)
 	}
 }
 
+func (cx *ExecutionContext) bigIntParseLimit() int {
+	return int(min(MaxBigIntBits, cx.MaxBigIntResultBits()))
+}
+
 // ToBigInt implements ToBigInt. The result is a BigInt.
 func (cx *ExecutionContext) ToBigInt(v storage.Value) storage.Value {
 	p := cx.ToPrimitive(v, HintNumber)
@@ -243,22 +247,22 @@ func (cx *ExecutionContext) ToBigInt(v storage.Value) storage.Value {
 	case storage.KindNull:
 		cx.ThrowTypeError("cannot convert null to a BigInt")
 	case storage.KindFalse:
-		return storage.BigIntFromInt64(0)
+		return cx.NewBigIntInt64(0)
 	case storage.KindTrue:
-		return storage.BigIntFromInt64(1)
+		return cx.NewBigIntInt64(1)
 	case storage.KindString:
 		s := p.Str()
 		if n, ok := numconv.ParseSmallBigInt(s); ok {
-			return storage.BigIntFromInt64(n)
+			return cx.NewBigIntInt64(n)
 		}
-		i, err := numconv.StringToBigInt(s, MaxBigIntBits, cx.Poll)
+		i, err := numconv.StringToBigInt(s, cx.bigIntParseLimit(), cx.Poll)
 		switch {
 		case errors.Is(err, numconv.ErrNotBigInt):
 			cx.ThrowSyntaxError("cannot convert " + cx.DisplayString(p) + " to a BigInt")
 		case errors.Is(err, numconv.ErrBigIntTooLarge):
 			cx.ThrowRangeError("maximum BigInt size exceeded")
 		}
-		return storage.NewBigInt(i)
+		return cx.NewBigInt(i)
 	case storage.KindSymbol:
 		cx.ThrowTypeError("cannot convert a Symbol value to a BigInt")
 	}
@@ -322,52 +326,24 @@ func (cx *ExecutionContext) compareBigIntMixed(a, b storage.Value) storage.CmpRe
 	} else if y, ok := b.BigInt64(); ok && a.IsNumber() {
 		return storage.CompareInt64Number(y, a.Number()).Reverse()
 	}
-	// toBig converts v to a BigInt or a number. huge is the sign of a string whose value is
-	// beyond the size of BigInts, or 0.
-	toBig := func(v storage.Value) (i *big.Int, f float64, huge int, ok bool) {
-		if v.IsNumber() {
-			return nil, v.Number(), 0, true
-		}
-		if v.IsUndefined() {
-			return nil, 0, 0, false
-		}
-		switch v.RawObject().Kind() {
-		case storage.KindBigInt:
-			return v.BigInt(), 0, 0, true
-		case storage.KindString:
-			i, err := numconv.StringToBigInt(v.Str(), MaxBigIntBits, cx.Poll)
-			switch {
-			case errors.Is(err, numconv.ErrNotBigInt):
-				return nil, 0, 0, false
-			case errors.Is(err, numconv.ErrBigIntTooLarge):
-				return nil, 0, i.Sign(), true
-			}
-			return i, 0, 0, true
-		}
-		return nil, 0, 0, false
+	if !a.IsBigInt() {
+		return cx.compareBigIntLeft(b.BigInt(), a).Reverse()
 	}
-	x, xf, xHuge, ok := toBig(a)
-	if !ok {
-		return storage.CmpUndefined
-	}
-	y, yf, yHuge, ok := toBig(b)
-	if !ok {
-		return storage.CmpUndefined
-	}
-	// The other operand of a string is a BigInt, which is smaller in magnitude.
+	return cx.compareBigIntLeft(a.BigInt(), b)
+}
+
+func (cx *ExecutionContext) compareBigIntLeft(x *big.Int, b storage.Value) storage.CmpResult {
 	switch {
-	case xHuge != 0:
-		return storage.CmpResult(xHuge + 1)
-	case yHuge != 0:
-		return storage.CmpResult(-yHuge + 1)
-	}
-	switch {
-	case x != nil && y != nil:
-		return storage.CmpResult(x.Cmp(y) + 1)
-	case x != nil:
-		return compareBigFloat(x, yf)
-	case y != nil:
-		return compareBigFloat(y, xf).Reverse()
+	case b.IsBigInt():
+		return storage.CmpResult(x.Cmp(b.BigInt()) + 1)
+	case b.IsNumber():
+		return compareBigFloat(x, b.Number())
+	case b.IsString():
+		limit := cx.bigIntParseLimit()
+		cmp, ok := numconv.CompareBigIntString(x, b.Str(), limit, cx.Poll)
+		if ok {
+			return storage.CmpResult(cmp + 1)
+		}
 	}
 	return storage.CmpUndefined
 }

@@ -318,7 +318,7 @@ func (cx *ExecutionContext) getValue(v, k storage.Value) (storage.Value, *storag
 	if ko := k.RawObject(); ko == storage.NumberObject {
 		if i, ok := storage.NumberIndex(k.Number()); ok {
 			if o := v.RawObject(); o != nil && o.Class() == storage.ClassTypedArray {
-				return storage.TypedArrayGet(o, i), nil
+				return cx.typedArrayGet(o, i), nil
 			}
 			return cx.getIndex(v, i)
 		}

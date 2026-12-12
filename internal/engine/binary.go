@@ -234,6 +234,22 @@ func (cx *ExecutionContext) ToElementValue(t element.Type, v storage.Value) stor
 	return storage.Number(cx.ToNumber(v))
 }
 
+// ElementValue decodes a buffer element, throwing on BigInt overflow.
+func (cx *ExecutionContext) ElementValue(t element.Type, x uint64) storage.Value {
+	return cx.checkElement(cx.ElementFromBits(t, x))
+}
+
+func (cx *ExecutionContext) typedArrayGet(o *storage.Object, i uint32) storage.Value {
+	return cx.checkElement(storage.TypedArrayGet(o, i))
+}
+
+func (cx *ExecutionContext) checkElement(v storage.Value, ok bool) storage.Value {
+	if !ok {
+		cx.ThrowRangeError("maximum BigInt size exceeded")
+	}
+	return v
+}
+
 // typedArraySet implements [[Set]] of the typed array o for an array index and the receiver o.
 // It reports false when the buffer is immutable.
 func (cx *ExecutionContext) typedArraySet(o *storage.Object, i uint32, val storage.Value) bool {
@@ -304,7 +320,7 @@ func (cx *ExecutionContext) typedArrayDefine(o *storage.Object, i uint32, d stor
 		if d.HasTrue(storage.HasWritable, storage.FlagWritable) {
 			return false
 		}
-		return !d.HasField(storage.HasValue) || storage.SameValue(d.Value(), storage.TypedArrayGet(o, i))
+		return !d.HasField(storage.HasValue) || storage.SameValue(d.Value(), cx.typedArrayGet(o, i))
 	}
 	if d.HasFalse(storage.HasConfigurable, storage.FlagConfigurable) {
 		return false

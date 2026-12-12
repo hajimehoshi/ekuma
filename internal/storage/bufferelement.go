@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"math"
 	"math/big"
+	"math/bits"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
@@ -27,23 +28,24 @@ func ElementBits(t element.Type, v Value) uint64 {
 	return element.EncodeNumber(t, v.n)
 }
 
-// ElementFromBits returns the value that the encoding x of an element of the type t stands for.
-func ElementFromBits(t element.Type, x uint64) Value {
-	switch t {
-	case element.BigInt64:
-		return BigIntFromInt64(int64(x))
-	case element.BigUint64:
-		if x <= math.MaxInt64 {
-			return BigIntFromInt64(int64(x))
-		}
-		return NewBigInt(new(big.Int).SetUint64(x))
+// ElementFromBits decodes x and reports whether the result fits the BigInt limit.
+func (sp *Space) ElementFromBits(t element.Type, x uint64) (Value, bool) {
+	if !t.IsBigInt() {
+		return Number(element.DecodeNumber(t, x)), true
 	}
-	return Number(element.DecodeNumber(t, x))
-}
-
-// GetValueFromBuffer implements GetValueFromBuffer for the bytes b, which hold at least one element of the type t.
-func GetValueFromBuffer(b []byte, t element.Type, littleEndian bool) Value {
-	return ElementFromBits(t, element.LoadEndian(b, t, littleEndian))
+	if sp.MaxBigIntResultBits() < MaxBigInt64Bits {
+		mag := x
+		if t == element.BigInt64 && int64(x) < 0 {
+			mag = -x
+		}
+		if int64(bits.Len64(mag)) > sp.MaxBigIntResultBits() {
+			return Undefined, false
+		}
+	}
+	if t == element.BigInt64 || x <= math.MaxInt64 {
+		return BigIntFromInt64(int64(x)), true
+	}
+	return NewBigInt(new(big.Int).SetUint64(x)), true
 }
 
 // SetValueInBuffer implements SetValueInBuffer for the bytes b, which hold at least one element of the type t.
@@ -52,27 +54,27 @@ func SetValueInBuffer(b []byte, t element.Type, v Value, littleEndian bool) {
 	element.StoreEndian(b, t, ElementBits(t, v), littleEndian)
 }
 
-// ElementFromBytes returns the element of the type t at the start of b.
-func ElementFromBytes(t element.Type, b []byte) Value {
+// ElementFromBytes decodes the first element of b and reports whether it fits the BigInt limit.
+func (sp *Space) ElementFromBytes(t element.Type, b []byte) (Value, bool) {
 	switch t {
 	case element.Int8:
-		return Number(float64(int8(b[0])))
+		return Number(float64(int8(b[0]))), true
 	case element.Uint8, element.Uint8Clamped:
-		return Number(float64(b[0]))
+		return Number(float64(b[0])), true
 	case element.Int16:
-		return Number(float64(int16(binary.LittleEndian.Uint16(b))))
+		return Number(float64(int16(binary.LittleEndian.Uint16(b)))), true
 	case element.Uint16:
-		return Number(float64(binary.LittleEndian.Uint16(b)))
+		return Number(float64(binary.LittleEndian.Uint16(b))), true
 	case element.Int32:
-		return Number(float64(int32(binary.LittleEndian.Uint32(b))))
+		return Number(float64(int32(binary.LittleEndian.Uint32(b)))), true
 	case element.Uint32:
-		return Number(float64(binary.LittleEndian.Uint32(b)))
+		return Number(float64(binary.LittleEndian.Uint32(b))), true
 	case element.Float16:
-		return Number(numconv.Float16FromBits(binary.LittleEndian.Uint16(b)))
+		return Number(numconv.Float16FromBits(binary.LittleEndian.Uint16(b))), true
 	case element.Float32:
-		return Number(float64(math.Float32frombits(binary.LittleEndian.Uint32(b))))
+		return Number(float64(math.Float32frombits(binary.LittleEndian.Uint32(b)))), true
 	case element.Float64:
-		return Number(math.Float64frombits(binary.LittleEndian.Uint64(b)))
+		return Number(math.Float64frombits(binary.LittleEndian.Uint64(b))), true
 	}
-	return ElementFromBits(t, binary.LittleEndian.Uint64(b))
+	return sp.ElementFromBits(t, binary.LittleEndian.Uint64(b))
 }

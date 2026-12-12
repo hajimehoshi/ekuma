@@ -524,3 +524,41 @@ func BenchmarkCompareBigFloat(b *testing.B) {
 		})
 	}
 }
+
+func TestBigIntConversionAndBufferLimits(t *testing.T) {
+	cx := newTestContext(t)
+	if _, err := runScript(cx, "init", `
+		const a = new BigInt64Array([-256n, -255n]);
+		const u = new BigUint64Array(new SharedArrayBuffer(8));
+		u[0] = 0xffffffffffffffffn;
+		function range(f) {
+			try { f(); } catch(e) { return e instanceof RangeError; }
+			return false;
+		}
+	`); err != nil {
+		t.Fatal(err)
+	}
+	cx.SetMaxBigIntResultBits(8)
+	for _, expr := range []string{
+		`range(() => BigInt("256"))`,
+		`range(() => BigInt("0x10000000000000000"))`,
+		`BigInt("-255") === a[1]`,
+		`255n < "999999999999999999999" && "-256" < -255n`,
+		`!(255n < "999999999999999999x")`,
+		`0xABCn == "0x0abc" && "-999" < -900n && 900n > "899"`,
+		`range(() => a[0])`,
+		`range(() => a.values().next())`,
+		`range(() => new DataView(a.buffer).getBigInt64(0,true))`,
+		`range(() => u[0])`,
+		`range(() => Atomics.load(u,0))`,
+		`range(() => Atomics.exchange(u,0,1n)) && u[0] === 1n`,
+	} {
+		if v, err := runScript(cx, "limit", expr); err != nil || !storage.ToBoolean(v) {
+			t.Errorf("%s: got %v, %v", expr, v, err)
+		}
+	}
+	cx.SetMaxBigIntResultBits(0)
+	if v, err := runScript(cx, "zero", `range(() => BigInt(true)) && BigInt(false) === 0n`); err != nil || !storage.ToBoolean(v) {
+		t.Errorf("zero-bit boolean conversion: %v, %v", v, err)
+	}
+}

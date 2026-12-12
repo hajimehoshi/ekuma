@@ -202,22 +202,22 @@ func (t *TypedArray) ElementBytes(i uint32) ([]byte, bool) {
 	return data[p : p+size], true
 }
 
-// TypedArrayGet implements TypedArrayGetElement. It returns undefined when i is not a valid integer index.
-func TypedArrayGet(o *Object, i uint32) Value {
+// TypedArrayGet implements TypedArrayGetElement. It reports false on BigInt overflow.
+func TypedArrayGet(o *Object, i uint32) (Value, bool) {
 	t := o.ExtState().(*TypedArray)
 	if data := t.data.data; !t.tracking && uint(i) < uint(t.fixedLength) {
 		switch t.elemType {
 		case element.Int32:
 			if p := t.offset + int(i)*4; t.offset+t.fixedLength*4 <= len(data) {
-				return Number(float64(int32(binary.LittleEndian.Uint32(data[p:]))))
+				return Number(float64(int32(binary.LittleEndian.Uint32(data[p:])))), true
 			}
 		case element.Float64:
 			if p := t.offset + int(i)*8; t.offset+t.fixedLength*8 <= len(data) {
-				return Number(math.Float64frombits(binary.LittleEndian.Uint64(data[p:])))
+				return Number(math.Float64frombits(binary.LittleEndian.Uint64(data[p:]))), true
 			}
 		case element.Uint8, element.Uint8Clamped:
 			if p := t.offset + int(i); t.offset+t.fixedLength <= len(data) {
-				return Number(float64(data[p]))
+				return Number(float64(data[p])), true
 			}
 		}
 	}
@@ -225,22 +225,22 @@ func TypedArrayGet(o *Object, i uint32) Value {
 	if !ok {
 		return typedArrayGetSlow(o, i)
 	}
-	return ElementFromBytes(t.elemType, b)
+	return o.shape.realm.ElementFromBytes(t.elemType, b)
 }
 
 // typedArrayGetSlow implements TypedArrayGetElement for the typed array o when the bytes of the
 // element i are not in the data of its buffer: when the buffer is shared or i is not a valid
 // integer index.
-func typedArrayGetSlow(o *Object, i uint32) Value {
+func typedArrayGetSlow(o *Object, i uint32) (Value, bool) {
 	t := o.ExtState().(*TypedArray)
 	if t.data.block == nil || uint64(i) > math.MaxInt {
-		return Undefined
+		return Undefined, true
 	}
 	x, ok := t.LoadElement(int(i))
 	if !ok {
-		return Undefined
+		return Undefined, true
 	}
-	return ElementFromBits(t.elemType, x)
+	return o.shape.realm.ElementFromBits(t.elemType, x)
 }
 
 // TypedArrayImmutable reports whether the buffer of the typed array o is immutable.
@@ -317,7 +317,7 @@ func (r *RealmPart) CopyTypedArrayTo(dst []Value, t *TypedArray) {
 			}
 		default:
 			for i := k; i < end; i++ {
-				dst[i] = ElementFromBytes(t.elemType, b[i*size:])
+				dst[i], _ = r.ElementFromBytes(t.elemType, b[i*size:])
 			}
 		}
 	}
