@@ -234,7 +234,7 @@ func (t *transitionTable) put(s *Shape) {
 			flags: only.flags,
 		}, only, transitionsMinSweep, true, nil)
 	}
-	if len(s.key.Text()) > 1024 && len(t.rest.entries) > 0 && currentGCEpoch() != t.rest.epoch {
+	if len(s.key.RawString()) > 1024 && len(t.rest.entries) > 0 && currentGCEpoch() != t.rest.epoch {
 		t.rest.sweep(nil)
 	}
 	t.rest.put(ShapeKey{

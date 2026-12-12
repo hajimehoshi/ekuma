@@ -935,7 +935,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				if o.Kind() == storage.KindString {
 					// The packed payload of a short string can establish ASCII without consulting
 					// the sentinel's flags, which do not describe any particular string.
-					length := len(o.Text())
+					length := len(o.RawString())
 					if o.Flags()&(storage.ObjASCIIKnown|storage.ObjASCII) == storage.ObjASCIIKnown|storage.ObjASCII ||
 						length <= shortstrings.MaxBytes && shortstrings.IsASCII(regs[b].ShortStringBits()) {
 						if validateExec {
@@ -1128,11 +1128,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				// A unit of a string known to be ASCII, as in asciiUnitAt. An index in its range is an
 				// own property that nothing shadows.
 				if o.Kind() == storage.KindString && o.Flags()&(storage.ObjASCIIKnown|storage.ObjASCII) == storage.ObjASCIIKnown|storage.ObjASCII {
-					if uint(j) < uint(len(o.Text())) {
+					if uint(j) < uint(len(o.RawString())) {
 						if o.Flags()&storage.ObjReversed != 0 {
-							j = len(o.Text()) - 1 - j
+							j = len(o.RawString()) - 1 - j
 						}
-						regs[a] = storage.Character(o.Text()[j])
+						regs[a] = storage.Character(o.RawString()[j])
 						continue
 					}
 				}
@@ -1330,11 +1330,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 				}
 				// The same as OpGetIndex for a string.
-				if o.Kind() == storage.KindString && o.Flags()&(storage.ObjASCIIKnown|storage.ObjASCII) == storage.ObjASCIIKnown|storage.ObjASCII && uint(j) < uint(len(o.Text())) {
+				if o.Kind() == storage.KindString && o.Flags()&(storage.ObjASCIIKnown|storage.ObjASCII) == storage.ObjASCIIKnown|storage.ObjASCII && uint(j) < uint(len(o.RawString())) {
 					if o.Flags()&storage.ObjReversed != 0 {
-						j = len(o.Text()) - 1 - j
+						j = len(o.RawString()) - 1 - j
 					}
-					regs[a] = storage.Character(o.Text()[j])
+					regs[a] = storage.Character(o.RawString()[j])
 					continue
 				}
 			}
@@ -1581,7 +1581,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				break
 			}
 			if ao.Flags()&(storage.ObjExclusive|storage.ObjASCIIKnown|storage.ObjASCII) == storage.ObjExclusive|storage.ObjASCIIKnown|storage.ObjASCII {
-				n := len(bo.Text())
+				n := len(bo.RawString())
 				if n == 0 {
 					continue
 				}
@@ -1595,7 +1595,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 					}
 					if sb != nil {
 						old := sb.Len()
-						if old == len(ao.Text()) && old+n <= sb.Room() && old+n <= storage.MaxStringLength {
+						if old == len(ao.RawString()) && old+n <= sb.Room() && old+n <= storage.MaxStringLength {
 							if n <= shortstrings.MaxBytes {
 								if data := y.ShortStringBits(); shortstrings.IsASCII(data) {
 									if isPrepend {
@@ -1624,7 +1624,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 									continue
 								}
 							} else if bo.Flags()&(storage.ObjASCIIKnown|storage.ObjASCII|storage.ObjReversed) == storage.ObjASCIIKnown|storage.ObjASCII && n <= 16 {
-								ys := bo.Text()
+								ys := bo.RawString()
 								p := sb.Extend(old + n)[old : old+n]
 								if isPrepend {
 									for k := range p {
@@ -1643,11 +1643,11 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 				}
 				break
 			}
-			xLen := len(ao.Text())
+			xLen := len(ao.RawString())
 			if xLen > shortstrings.MaxBytes {
 				break
 			}
-			yLen := len(bo.Text())
+			yLen := len(bo.RawString())
 			length := xLen + yLen
 			if length > shortstrings.MaxBytes {
 				break
@@ -4344,11 +4344,11 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 		case bytecode.OpThrowConstAssign:
 			ag.frames[len(ag.frames)-1].pc = pc
-			ag.active.ThrowTypeError("assignment to constant variable '" + wtf8.DisplayUTF8(fp.Keys()[i.A].Text()) + "'")
+			ag.active.ThrowTypeError("assignment to constant variable '" + wtf8.DisplayUTF8(fp.Keys()[i.A].RawString()) + "'")
 		case bytecode.OpThrowError:
 			ag.frames[len(ag.frames)-1].pc = pc
 			// Error text is an interned constant.
-			ag.active.throwError(thrownErrorKinds[i.A], wtf8.DisplayUTF8(fp.Consts()[i.B].RawObject().Text()))
+			ag.active.throwError(thrownErrorKinds[i.A], wtf8.DisplayUTF8(fp.Consts()[i.B].RawObject().RawString()))
 
 		case bytecode.OpGetGlobal, bytecode.OpGetGlobalStrict, bytecode.OpGetGlobalOrUndef, bytecode.OpGetGlobalOrUndefStrict:
 			goto readProperty
@@ -6023,7 +6023,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs = ag.reload(regs, ag.frameBase(), fp)
 			regs[i.A] = storage.RawObjectValue(proto)
 		case bytecode.OpPrivateName:
-			name := storage.NewPrivateName(fp.Keys()[i.B].Text())
+			name := storage.NewPrivateName(fp.Keys()[i.B].RawString())
 			if i.C != 0 {
 				name.FreezeLength()
 			}

@@ -193,7 +193,7 @@ func TestTypedArrayPackedAndFromOptimizations(t *testing.T) {
 
 		"ok";
 	`)
-	if !v.IsString() || v.Str() != "ok" {
+	if !v.IsString() || v.String() != "ok" {
 		t.Errorf("got %v, want ok", v)
 	}
 }

@@ -180,10 +180,10 @@ func TestSliceStringOwnedBacking(t *testing.T) {
 	r := storage.NewTestArrayRealm()
 	// Non-ASCII strings distinguish detaching (wtf8.Clone + textObject = 2 allocs) from sharing (1 alloc).
 	large := r.NewOwnedString(wtf8.String(strings.Repeat("é", 4096))) // 8192 bytes (>= minDetachParentBytes)
-	midFromLarge := r.SliceString(large, large.Str()[:2000])
+	midFromLarge := r.SliceString(large, large.String()[:2000])
 	midUnmarked := r.NewString(wtf8.String(strings.Repeat("é", 1000)))   // 2000 bytes, unknown backing
 	midOwned := r.NewOwnedString(wtf8.String(strings.Repeat("é", 1000))) // 2000 bytes, owned backing
-	midOwnedSlice := r.SliceString(midOwned, midOwned.Str()[:1000])      // 1000 bytes, inherits owned backing
+	midOwnedSlice := r.SliceString(midOwned, midOwned.String()[:1000])   // 1000 bytes, inherits owned backing
 
 	if allocs := testing.AllocsPerRun(100, func() {
 		sliceValSink = r.Substring(midOwned, 0, 50) // 100 bytes, shared from owned parent
@@ -206,51 +206,51 @@ func TestSliceStringOwnedBacking(t *testing.T) {
 		t.Errorf("Substring(sliced-from-large 2000B, 100B) allocs = %v, want 2", allocs)
 	}
 	if allocs := testing.AllocsPerRun(100, func() {
-		sliceValSink = r.SliceString(midOwned, midOwned.Str()[:100])
+		sliceValSink = r.SliceString(midOwned, midOwned.String()[:100])
 	}); allocs != 1 {
 		t.Errorf("SliceString(owned 2000B, 100B) allocs = %v, want 1", allocs)
 	}
 	if allocs := testing.AllocsPerRun(100, func() {
-		sliceValSink = r.SliceString(midUnmarked, midUnmarked.Str()[:100])
+		sliceValSink = r.SliceString(midUnmarked, midUnmarked.String()[:100])
 	}); allocs != 2 {
 		t.Errorf("SliceString(unmarked 2000B, 100B) allocs = %v, want 2", allocs)
 	}
 	if allocs := testing.AllocsPerRun(100, func() {
-		sliceValSink = r.SliceString(midFromLarge, midFromLarge.Str()[:100])
+		sliceValSink = r.SliceString(midFromLarge, midFromLarge.String()[:100])
 	}); allocs != 2 {
 		t.Errorf("SliceString(sliced-from-large 2000B, 100B) allocs = %v, want 2", allocs)
 	}
 
 	// ASCII branch: verify content and backing sharing deterministically.
 	largeASCII := r.NewOwnedASCIIString(wtf8.String(strings.Repeat("a", 8192)))
-	midASCIIFromLarge := r.SliceString(largeASCII, largeASCII.Str()[:2000])
+	midASCIIFromLarge := r.SliceString(largeASCII, largeASCII.String()[:2000])
 	midASCIIUnmarked := r.NewASCIIString(wtf8.String(strings.Repeat("a", 2000)))
 	midASCIIOwned := r.NewOwnedASCIIString(wtf8.String(strings.Repeat("a", 2000)))
 	midInterned := storage.ObjectValue(r.Intern(wtf8.String(strings.Repeat("b", 2000))))
 	largeInterned := storage.ObjectValue(r.Intern(wtf8.String(strings.Repeat("c", 8192))))
 
-	if got := r.SliceString(midASCIIOwned, midASCIIOwned.Str()[:100]); !storage.SharesStringBacking(midASCIIOwned, got) {
+	if got := r.SliceString(midASCIIOwned, midASCIIOwned.String()[:100]); !storage.SharesStringBacking(midASCIIOwned, got) {
 		t.Error("ASCII SliceString(owned 2000B, 100B) did not share backing")
 	}
 	if got := r.Substring(midASCIIOwned, 0, 100); !storage.SharesStringBacking(midASCIIOwned, got) {
 		t.Error("ASCII Substring(owned 2000B, 100B) did not share backing")
 	}
-	if got := r.SliceString(midInterned, midInterned.Str()[:100]); !storage.SharesStringBacking(midInterned, got) {
+	if got := r.SliceString(midInterned, midInterned.String()[:100]); !storage.SharesStringBacking(midInterned, got) {
 		t.Error("ASCII SliceString(interned 2000B, 100B) did not share backing")
 	}
-	if got := r.SliceString(largeInterned, largeInterned.Str()[:100]); storage.SharesStringBacking(largeInterned, got) {
+	if got := r.SliceString(largeInterned, largeInterned.String()[:100]); storage.SharesStringBacking(largeInterned, got) {
 		t.Error("ASCII SliceString(interned 8192B, 100B) unexpectedly shared backing")
 	}
-	if got := r.SliceString(midASCIIUnmarked, midASCIIUnmarked.Str()[:100]); storage.SharesStringBacking(midASCIIUnmarked, got) {
+	if got := r.SliceString(midASCIIUnmarked, midASCIIUnmarked.String()[:100]); storage.SharesStringBacking(midASCIIUnmarked, got) {
 		t.Error("ASCII SliceString(unmarked 2000B, 100B) unexpectedly shared backing")
 	}
-	if got := r.SliceString(midASCIIFromLarge, midASCIIFromLarge.Str()[:100]); got.Str() != wtf8.String(strings.Repeat("a", 100)) {
-		t.Errorf("ASCII SliceString content mismatch: len = %d", len(got.Str()))
+	if got := r.SliceString(midASCIIFromLarge, midASCIIFromLarge.String()[:100]); got.String() != wtf8.String(strings.Repeat("a", 100)) {
+		t.Errorf("ASCII SliceString content mismatch: len = %d", len(got.String()))
 	} else if storage.SharesStringBacking(largeASCII, got) {
 		t.Error("ASCII SliceString(sliced-from-large 2000B, 100B) unexpectedly shared backing")
 	}
-	if got := r.Substring(midASCIIFromLarge, 0, 100); got.Str() != wtf8.String(strings.Repeat("a", 100)) {
-		t.Errorf("ASCII Substring content mismatch: len = %d", len(got.Str()))
+	if got := r.Substring(midASCIIFromLarge, 0, 100); got.String() != wtf8.String(strings.Repeat("a", 100)) {
+		t.Errorf("ASCII Substring content mismatch: len = %d", len(got.String()))
 	} else if storage.SharesStringBacking(largeASCII, got) {
 		t.Error("ASCII Substring(sliced-from-large 2000B, 100B) unexpectedly shared backing")
 	}
@@ -273,7 +273,7 @@ func TestExtendTailASCIIClearsOwnedMark(t *testing.T) {
 	if storage.HasOwnedText(ext) {
 		t.Error("ExtendTailASCII did not clear owned-text mark after room reached 4096")
 	}
-	if sub := r.SliceString(ext, ext.Str()[10:160]); storage.SharesStringBacking(ext, sub) {
+	if sub := r.SliceString(ext, ext.String()[10:160]); storage.SharesStringBacking(ext, sub) {
 		t.Error("short slice of 4096-cap tail unexpectedly shared backing")
 	}
 }

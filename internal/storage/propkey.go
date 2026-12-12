@@ -105,8 +105,8 @@ func NamedQueryKey(key *Object) QueryKey {
 
 // MissingQueryKey returns the query key for key, which is a string that is not interned.
 func MissingQueryKey(key *Object) QueryKey {
-	// Missing keys can be used as names by lookups that read Text directly.
-	key.Str()
+	// Missing keys can be used as names by lookups that read RawString directly.
+	key.String()
 	return QueryKey{key: key, idx: MissingKey}
 }
 
@@ -125,7 +125,7 @@ type shortText struct {
 // ShortQueryKey returns the query key for the short string v, which is not interned.
 func (sp *Space) ShortQueryKey(v Value) QueryKey {
 	data := shortstrings.Bytes(math.Float64bits(v.n))
-	n := len(v.o.Text())
+	n := len(v.o.RawString())
 	// s does not escape through StringIndex or lookupInterned.
 	s := wtf8.String(unsafe.String(&data[0], n))
 	if i, ok := StringIndex(s); ok {
@@ -149,7 +149,7 @@ func (sp *Space) ShortQueryKey(v Value) QueryKey {
 
 // QueryStringKey returns the query key for the string o.
 func (sp *Space) QueryStringKey(o *Object) QueryKey {
-	c := o.Str()
+	c := o.String()
 	if len(c) > 0 && c[0] >= '0' && c[0] <= '9' {
 		if i, ok := o.ArrayIndex(); ok {
 			return QueryKey{idx: i}
@@ -165,7 +165,7 @@ func (sp *Space) QueryStringKey(o *Object) QueryKey {
 		o.SetExtState(k)
 		return QueryKey{key: k}
 	}
-	// Str above has already normalized the key for readers of Text.
+	// String above has already normalized the key for readers of RawString.
 	return QueryKey{key: o, idx: MissingKey}
 }
 
@@ -193,7 +193,7 @@ func IsCanonicalNumericString(key *Object) bool {
 	if key.kind != KindString {
 		return false
 	}
-	s := key.Str()
+	s := key.String()
 	if len(s) == 0 {
 		return false
 	}

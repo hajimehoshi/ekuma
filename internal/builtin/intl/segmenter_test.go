@@ -45,7 +45,7 @@ func TestNewSegmentsDataInterrupt(t *testing.T) {
 			sd := &segmenterData{locale: "en", granularity: "word"}
 			fn := cx.NewFunction("seg", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
 				cx.Interrupt(cause)
-				_ = newSegmentsData(cx, sd, str, str.Str())
+				_ = newSegmentsData(cx, sd, str, str.String())
 				return storage.Undefined
 			})
 			_, err := cx.HostCall(fn, storage.Undefined, nil)
@@ -75,7 +75,7 @@ func TestSegmentsDataASCIIFastPath(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			str := cx.NewString(tc.text)
-			d := newSegmentsData(cx, sd, str, str.Str())
+			d := newSegmentsData(cx, sd, str, str.String())
 			if got := d.units == nil; got != tc.wantASCII {
 				t.Errorf("units == nil: got %v, want %v", got, tc.wantASCII)
 			}
@@ -115,7 +115,7 @@ func TestSegmentsDataLargeLazyWindow(t *testing.T) {
 			unit := "Hello 😀 world!\n"
 			text := wtf8.String(strings.Repeat(unit, 10000))
 			str := cx.NewString(text)
-			d := newSegmentsData(cx, sd, str, str.Str())
+			d := newSegmentsData(cx, sd, str, str.String())
 			if !d.large {
 				t.Fatalf("expected large=true for len=%d", len(text))
 			}

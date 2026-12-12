@@ -302,7 +302,7 @@ func (st *localeCompareState) defaultCollator(cx *engine.ExecutionContext) *coll
 
 // stringLocaleCollator returns the collator for a string locale argument and undefined options.
 func (st *localeCompareState) stringLocaleCollator(cx *engine.ExecutionContext, locales storage.Value) *collatorData {
-	loc := locales.Str()
+	loc := locales.String()
 	defLoc := defaultLocale(cx)
 	if st.lastCollator != nil && st.lastDefaultLocale == defLoc && st.lastLocale == loc {
 		return st.lastCollator
@@ -393,7 +393,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 			hasLoc := locArg.IsString()
 			var loc wtf8.String
 			if hasLoc {
-				loc = locArg.Str()
+				loc = locArg.String()
 			}
 			defLoc := defaultLocale(cx)
 			if st.valid && st.defaultLocale == defLoc && st.hasLocale == hasLoc && st.locale == loc {
@@ -435,7 +435,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 			}
 			return cx.Call(baseCaseMethod(cx), value)
 		}
-		s := value.Str()
+		s := value.String()
 		// Apply the language-specific rules before the default case mapping.
 		switch {
 		case lang == "el" && upper:

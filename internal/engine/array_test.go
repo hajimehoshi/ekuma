@@ -505,7 +505,7 @@ func TestArraySliceAndSpliceStorage(t *testing.T) {
 		var msgs []string
 		for i := uint32(0); i < checks.Length(); i++ {
 			el, _ := checks.ElementAt(i)
-			msgs = append(msgs, string(el.Str()))
+			msgs = append(msgs, string(el.String()))
 		}
 		t.Fatalf("slice/splice checks failed: %v", msgs)
 	}
@@ -641,7 +641,7 @@ func TestArraySplicePackedIntsTransitions(t *testing.T) {
 		var msgs []string
 		for i := uint32(0); i < checks.Length(); i++ {
 			el, _ := checks.ElementAt(i)
-			msgs = append(msgs, string(el.Str()))
+			msgs = append(msgs, string(el.String()))
 		}
 		t.Fatalf("splice transition checks failed: %v", msgs)
 	}
@@ -927,8 +927,8 @@ func TestAppendNumericValuesPreservesPackedInts(t *testing.T) {
 	if unpacked.Raw().IsPacked() {
 		t.Error("unpacked: expected boxed storage after appending string")
 	}
-	if got, ok := unpacked.ElementAt(201); !ok || got.Str() != "x" {
-		t.Errorf("unpacked[201] = (%q, %t), want (\"x\", true)", got.Str(), ok)
+	if got, ok := unpacked.ElementAt(201); !ok || got.String() != "x" {
+		t.Errorf("unpacked[201] = (%q, %t), want (\"x\", true)", got.String(), ok)
 	}
 }
 
@@ -994,8 +994,8 @@ func TestIterNextPairPackedNumericArrays(t *testing.T) {
 	if get("out3a").Number() != 7 || get("out3b").Number() != 8 {
 		t.Errorf("literal pair destructuring = (%v, %v), want (7, 8)", get("out3a").Number(), get("out3b").Number())
 	}
-	if get("out4a").Str() != "k" || get("out4b").Str() != "v" {
-		t.Errorf("boxed pair destructuring = (%q, %q), want (k, v)", get("out4a").Str(), get("out4b").Str())
+	if get("out4a").String() != "k" || get("out4b").String() != "v" {
+		t.Errorf("boxed pair destructuring = (%q, %q), want (k, v)", get("out4a").String(), get("out4b").String())
 	}
 	if get("out5a").Number() != 99 || !storage.ToBoolean(get("out5bUndef")) {
 		t.Errorf("short pair destructuring = (%v, undef=%v), want (99, true)", get("out5a").Number(), storage.ToBoolean(get("out5bUndef")))
@@ -1072,7 +1072,7 @@ func TestArrayLiteralPastMaxLength(t *testing.T) {
 		}
 	}
 	const want = "4294967295 4294967295:1,4294967296:2,4294967297:3,4294967298:a,4294967299:b"
-	if got := string(cx.Call(check.Object(), storage.Undefined, a).Str()); got != want {
+	if got := string(cx.Call(check.Object(), storage.Undefined, a).String()); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 

@@ -132,7 +132,7 @@ func TestUint8ArrayBase64Options(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "undefHits=0|emptyHits=6|to=alphabet,omitPadding|from=alphabet,lastChunkHandling|set=alphabet,lastChunkHandling"
-	if got := string(v.Str()); got != want {
+	if got := string(v.String()); got != want {
 		t.Errorf("base64 options:\ngot  %q\nwant %q", got, want)
 	}
 }

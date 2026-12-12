@@ -51,7 +51,7 @@ func shadowRealmEvaluate(cx *engine.ExecutionContext, this storage.Value, args [
 	if !src.IsString() {
 		cx.ThrowTypeError("ShadowRealm.prototype.evaluate requires a string")
 	}
-	return performShadowRealmEval(cx, src.Str(), r)
+	return performShadowRealmEval(cx, src.String(), r)
 }
 
 func shadowRealmImportValueMethod(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -109,7 +109,7 @@ func shadowRealmExportGetter(cx *engine.ExecutionContext, this storage.Value, ar
 	exports := arg(args, 0).Object()
 	k := cx.ToPropertyKey(st.exportName)
 	if !cx.HasOwnProperty(exports, k) {
-		cx.ThrowTypeError("the module '" + wtf8.DisplayUTF8(st.specifier) + "' has no export named '" + wtf8.DisplayUTF8(st.exportName.Str()) + "'")
+		cx.ThrowTypeError("the module '" + wtf8.DisplayUTF8(st.specifier) + "' has no export named '" + wtf8.DisplayUTF8(st.exportName.String()) + "'")
 	}
 	return getWrappedValue(cx, cx.RealmRef(), st.target, cx.Get(exports, k))
 }

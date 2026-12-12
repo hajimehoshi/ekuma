@@ -1110,7 +1110,7 @@ func ElementCount(v Value) int {
 // with one more element per code unit of v need boxed storage for more values than
 // [MaxValueSliceLen] allows.
 func (r *RealmPart) AppendStringElements(o *Object, v Value) bool {
-	text := v.Str()
+	text := v.String()
 	if len(text) == 0 {
 		return true
 	}
@@ -1747,7 +1747,7 @@ func (r *RealmPart) SearchElements(o *Object, i, end int64, target Value, sameVa
 		return r.searchNums(*o.nums(), i, end, target, sameValueZero)
 	}
 	// Only strings and BigInts can take long to compare.
-	if t := target.o; t != nil && (t.kind == KindString && len(t.Text()) > maxQuickCompare || t.kind == KindBigInt) {
+	if t := target.o; t != nil && (t.kind == KindString && len(t.RawString()) > maxQuickCompare || t.kind == KindBigInt) {
 		return r.searchElementsSlow(o, i, end, target)
 	}
 	eq := IsStrictlyEqual
@@ -1924,7 +1924,7 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 			return Value{}, FastDeclined
 		}
 		// The bits of a short string tell whether it is ASCII.
-		m := len(e.o.Text())
+		m := len(e.o.RawString())
 		short = short || m <= shortstrings.MaxBytes
 		if m <= shortstrings.MaxBytes {
 			if !shortstrings.IsASCII(math.Float64bits(e.n)) {
@@ -1949,7 +1949,7 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 		if i > 0 {
 			b.WriteString(string(sep))
 		}
-		b.WriteString(string(e.o.Str()))
+		b.WriteString(string(e.o.String()))
 		if i&(PollInterval-1) == PollInterval-1 {
 			r.Poll()
 		}
@@ -1970,7 +1970,7 @@ func minJoinedBytes(s wtf8.String) int {
 // minJoinedStringBytes returns a lower bound on the WTF-8 bytes added when appending the string
 // value v to a non-empty prefix, accounting for a possible surrogate pair merge at the start of v.
 func minJoinedStringBytes(v Value) int {
-	text := v.o.Text()
+	text := v.o.RawString()
 	m := len(text)
 	if m < 3 {
 		return m
@@ -2181,13 +2181,13 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 				w.sb.WriteString(string(sep))
 			}
 		}
-		if m := len(e.o.Text()); m <= shortstrings.MaxBytes {
+		if m := len(e.o.RawString()); m <= shortstrings.MaxBytes {
 			w.writePacked(math.Float64bits(e.n), m)
 		} else {
 			if w.k > 0 {
 				w.flush()
 			}
-			w.sb.WriteString(string(e.o.Str()))
+			w.sb.WriteString(string(e.o.String()))
 		}
 		if i&(PollInterval-1) == PollInterval-1 {
 			r.Poll()

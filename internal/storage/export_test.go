@@ -38,8 +38,8 @@ func SharesStringBacking(parent, child Value) bool {
 	if parent.IsShortString() || child.IsShortString() {
 		return false
 	}
-	p := parent.Str()
-	c := child.Str()
+	p := parent.String()
+	c := child.String()
 	if len(p) == 0 || len(c) == 0 {
 		return false
 	}

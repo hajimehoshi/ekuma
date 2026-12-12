@@ -24,7 +24,7 @@ func evalRangeError(t *testing.T, cx *engine.ExecutionContext, src string) {
 	if err != nil {
 		t.Fatalf("ScriptEvaluation(%s): %v", src, err)
 	}
-	if !v.IsString() || v.Str() != "ok" {
+	if !v.IsString() || v.String() != "ok" {
 		t.Errorf("%s got %s, want RangeError", src, storage.DisplayString(v))
 	}
 }

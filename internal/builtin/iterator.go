@@ -468,10 +468,10 @@ func zipOptions(cx *engine.ExecutionContext, iterables, opts storage.Value) (zip
 	mode := zipShortest
 	switch m := cx.GetV(opts, cx.Key(storage.KeyMode)); {
 	case m.IsUndefined():
-	case m.IsString() && m.Str() == "shortest":
-	case m.IsString() && m.Str() == "longest":
+	case m.IsString() && m.String() == "shortest":
+	case m.IsString() && m.String() == "longest":
 		mode = zipLongest
-	case m.IsString() && m.Str() == "strict":
+	case m.IsString() && m.String() == "strict":
 		mode = zipStrict
 	default:
 		cx.ThrowTypeError("the mode must be \"shortest\", \"longest\" or \"strict\"")
@@ -948,8 +948,8 @@ func iteratorWindows(cx *engine.ExecutionContext, this storage.Value, args []sto
 	allowPartial := false
 	switch u := arg(args, 1); {
 	case u.IsUndefined():
-	case u.IsString() && u.Str() == "only-full":
-	case u.IsString() && u.Str() == "allow-partial":
+	case u.IsString() && u.String() == "only-full":
+	case u.IsString() && u.String() == "allow-partial":
 		allowPartial = true
 	default:
 		closeAndThrowTypeError(cx, it, "undersized must be \"only-full\" or \"allow-partial\"")

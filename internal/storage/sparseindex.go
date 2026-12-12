@@ -35,7 +35,7 @@ func (c *sparseIndexCache) list(o *Object) []uint32 {
 			if k.kind != KindString {
 				continue
 			}
-			if i, ok := StringIndex(k.Text()); ok {
+			if i, ok := StringIndex(k.RawString()); ok {
 				if p, found := slices.BinarySearch(idxs, i); !found {
 					idxs = slices.Insert(idxs, p, i)
 				}
@@ -51,7 +51,7 @@ func (c *sparseIndexCache) list(o *Object) []uint32 {
 		if k.kind != KindString {
 			continue
 		}
-		if i, ok := StringIndex(k.Text()); ok {
+		if i, ok := StringIndex(k.RawString()); ok {
 			idxs = append(idxs, i)
 		}
 	}
@@ -68,7 +68,7 @@ func (c *sparseIndexCache) remove(old, s *Shape, key *Object) {
 		return
 	}
 	if key.kind == KindString {
-		if i, ok := StringIndex(key.Text()); ok {
+		if i, ok := StringIndex(key.RawString()); ok {
 			if p, found := slices.BinarySearch(c.indices, i); found {
 				c.indices = slices.Delete(c.indices, p, p+1)
 			}
@@ -336,7 +336,7 @@ func promoteReverseFill(o *Object, i uint32, val Value) bool {
 	if s.private || s.count != 1 || s.parent == nil || s.parent.count != 0 || s.key.kind != KindString {
 		return false
 	}
-	prev, ok := StringIndex(s.key.Text())
+	prev, ok := StringIndex(s.key.RawString())
 	if !ok || prev != i+1 {
 		return false
 	}
@@ -379,7 +379,7 @@ func (r *RealmPart) ShiftSparseElements(o *Object) (Value, bool) {
 		if k.kind != KindString {
 			return Undefined, false
 		}
-		if _, ok := StringIndex(k.Text()); !ok {
+		if _, ok := StringIndex(k.RawString()); !ok {
 			return Undefined, false
 		}
 		if old.table[k].flags != FlagsData {
@@ -395,7 +395,7 @@ func (r *RealmPart) ShiftSparseElements(o *Object) (Value, bool) {
 		if k == nil {
 			continue
 		}
-		idx, _ := StringIndex(k.Text())
+		idx, _ := StringIndex(k.RawString())
 		if idx == 0 {
 			first = *o.slotAt(slot)
 			s.order[slot] = nil
@@ -456,7 +456,7 @@ func (r *RealmPart) densify(o *Object) {
 		if k.kind != KindString {
 			continue
 		}
-		i, ok := StringIndex(k.Text())
+		i, ok := StringIndex(k.RawString())
 		if !ok {
 			continue
 		}
@@ -509,7 +509,7 @@ func (r *RealmPart) densify(o *Object) {
 		r.PollAtIndex(int64(j))
 		p, _ := s.Lookup(k)
 		if k.kind == KindString {
-			if i, ok := StringIndex(k.Text()); ok {
+			if i, ok := StringIndex(k.RawString()); ok {
 				newElems[i] = oldSlots[p.slot]
 				continue
 			}

@@ -77,7 +77,7 @@ func (cx *ExecutionContext) memoizedConcat(buf *[storage.MaxStackConcatBytes]byt
 	// A run of the same concatenation, such as one that each leaf of a tree repeats, finds its
 	// result here. A string from the memo keeps the concatenation count it was made with.
 	for _, s := range &m.recent {
-		if s != nil && string(s.Text()) == string(k) {
+		if s != nil && string(s.RawString()) == string(k) {
 			m.gate.hits++
 			return storage.RawObjectValue(s)
 		}

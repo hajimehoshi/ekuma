@@ -37,7 +37,7 @@ func readV8GCOptions(cx *engine.ExecutionContext, options storage.Value) {
 	typ := cx.GetV(options, cx.Intern("type"))
 	cx.GetV(options, cx.Intern("execution"))
 	cx.GetV(options, cx.Intern("flavor"))
-	if typ.IsString() && typ.Str() == "major-snapshot" {
+	if typ.IsString() && typ.String() == "major-snapshot" {
 		cx.GetV(options, cx.Intern("filename"))
 	}
 }

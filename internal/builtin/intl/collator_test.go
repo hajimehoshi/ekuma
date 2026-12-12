@@ -63,7 +63,7 @@ func TestLocaleVariantsLongSubtagRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScriptEvaluation: %v", err)
 	}
-	if got, want := v.Str(), wtf8.String("12345678"); got != want {
+	if got, want := v.String(), wtf8.String("12345678"); got != want {
 		t.Errorf("variants = %q, want %q", got, want)
 	}
 }

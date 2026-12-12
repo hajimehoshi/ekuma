@@ -30,13 +30,13 @@ func DateParseKernel(q Context, this, text storage.Value) (storage.Value, bool) 
 	}
 	tz, ok := q.DefaultTimeZone()
 	if !ok {
-		t, parsed := datetime.ParseUTCOnly(string(text.Str()))
+		t, parsed := datetime.ParseUTCOnly(string(text.String()))
 		if !parsed {
 			return storage.Undefined, false
 		}
 		return storage.Number(t), true
 	}
-	return storage.Number(datetime.Parse(string(text.Str()), tz)), true
+	return storage.Number(datetime.Parse(string(text.String()), tz)), true
 }
 
 func DateToISOStringKernel(q Context, this storage.Value) (storage.Value, bool) {

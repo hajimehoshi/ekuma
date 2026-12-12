@@ -93,7 +93,7 @@ func TestTemporalPrepareCalendarFieldsOrder(t *testing.T) {
 		"calendar,day,era,eraYear,hour,microsecond,millisecond,minute,month,monthCode,nanosecond,second,year|" +
 		"calendar,day,hour,microsecond,millisecond,minute,month,monthCode,nanosecond,offset,second,timeZone,year|" +
 		"calendar,day,era,eraYear,hour,microsecond,millisecond,minute,month,monthCode,nanosecond,offset,second,timeZone,year"
-	if got := string(v.Str()); got != want {
+	if got := string(v.String()); got != want {
 		t.Errorf("field order:\ngot  %q\nwant %q", got, want)
 	}
 }
@@ -200,7 +200,7 @@ func TestTemporalEpochNanosecondsBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(v.Str()); got != "ok" {
+	if got := string(v.String()); got != "ok" {
 		t.Fatalf("got %q, want ok", got)
 	}
 }

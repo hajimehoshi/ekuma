@@ -95,7 +95,7 @@ func TestParserScratchCleared(t *testing.T) {
 	}
 	assertParserClean(t, &p)
 	reviver := cx.NewFunction("reviver", func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		if len(args) >= 2 && args[0].IsString() && args[0].Str() == "e" {
+		if len(args) >= 2 && args[0].IsString() && args[0].String() == "e" {
 			return storage.Undefined
 		}
 		return args[1]
@@ -193,7 +193,7 @@ func TestStringifierScratchCleared(t *testing.T) {
 	cx.Define(mixed, cx.Intern("vis1"), storage.Number(3), storage.FlagsData)
 	cx.Define(mixed, cx.Intern("hidden2"), storage.Number(4), 0)
 	cx.Define(mixed, cx.Intern("vis2"), storage.Number(5), storage.FlagsData)
-	gotMixed := s.Stringify(cx, storage.ObjectValue(mixed), storage.Undefined, storage.Undefined).Str()
+	gotMixed := s.Stringify(cx, storage.ObjectValue(mixed), storage.Undefined, storage.Undefined).String()
 	if gotMixed != `{"vis1":3,"vis2":5}` {
 		t.Fatalf("mixed stringify = %q, want %q", gotMixed, `{"vis1":3,"vis2":5}`)
 	}
@@ -325,7 +325,7 @@ func TestStringifierScratchCleared(t *testing.T) {
 	assertStringifierClean(t, &s)
 
 	// Tiny stringify after retained capacity keeps capacity and leaves it zeroed.
-	got := s.Stringify(cx, storage.Number(1), storage.Undefined, storage.Undefined).Str()
+	got := s.Stringify(cx, storage.Number(1), storage.Undefined, storage.Undefined).String()
 	if got != "1" {
 		t.Fatalf("tiny stringify = %q, want %q", got, "1")
 	}

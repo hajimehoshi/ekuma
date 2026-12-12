@@ -220,7 +220,7 @@ func TailBuilder(o *Object) *StringBuf {
 		panic("storage: TailBuilder on non-string")
 	}
 	if p := o.stringBuilder(); p != nil && o.flags&ObjReversed == 0 {
-		if sb := (*StringBuf)(p); len(sb.buf) == len(o.Text()) {
+		if sb := (*StringBuf)(p); len(sb.buf) == len(o.RawString()) {
 			return sb
 		}
 	}
@@ -233,7 +233,7 @@ func HeadBuilder(o *Object) *ReversedBuilder {
 		panic("storage: HeadBuilder on non-string")
 	}
 	if p := o.stringBuilder(); p != nil && o.flags&ObjReversed != 0 {
-		if rb := (*ReversedBuilder)(p); len(rb.sb.buf) == len(o.Text()) {
+		if rb := (*ReversedBuilder)(p); len(rb.sb.buf) == len(o.RawString()) {
 			return rb
 		}
 	}
@@ -284,7 +284,7 @@ func (o *Object) ExtendExclusiveJoined(sb *StringBuf, oldLen int, appended wtf8.
 	if sb.Room() >= minDetachParentBytes {
 		o.flags &^= objOwnedText
 	}
-	o.SetText(wtf8.String(sb.String()))
+	o.SetRawString(wtf8.String(sb.String()))
 	o.flags &^= ObjASCII
 	if m := o.meta(); m != nil {
 		if m.length != 0 {
@@ -315,7 +315,7 @@ func (o *Object) ExtendHeadExclusiveJoined(rb *ReversedBuilder, prependedUnits i
 	if rb.sb.Room() >= minDetachParentBytes {
 		o.flags &^= objOwnedText
 	}
-	o.SetText(wtf8.String(rb.sb.String()))
+	o.SetRawString(wtf8.String(rb.sb.String()))
 	o.flags &^= ObjASCII
 	if m := o.meta(); m != nil && m.length != 0 {
 		m.length += int32(prependedUnits)
@@ -323,8 +323,8 @@ func (o *Object) ExtendHeadExclusiveJoined(rb *ReversedBuilder, prependedUnits i
 }
 
 func (o *Object) extendExclusive(s wtf8.String, ascii bool) {
-	n := len(o.Text())
-	o.SetText(s)
+	n := len(o.RawString())
+	o.SetRawString(s)
 	if o.flags&ObjASCII != 0 {
 		if !ascii {
 			o.flags &^= ObjASCII
@@ -344,9 +344,9 @@ func (o *Object) Unreverse() {
 		panic("storage: Unreverse on non-string or short-string placeholder")
 	}
 	var sb StringBuf
-	sb.Grow(len(o.Text()))
-	WriteReversed(&sb, o.Text())
-	o.SetText(wtf8.String(sb.String()))
+	sb.Grow(len(o.RawString()))
+	WriteReversed(&sb, o.RawString())
+	o.SetRawString(wtf8.String(sb.String()))
 	o.flags &^= ObjReversed
 	o.ClearBuilder()
 }
@@ -354,13 +354,13 @@ func (o *Object) Unreverse() {
 // sameStrings reports whether the strings a and b have the same contents.
 func sameStrings(a, b *Object) bool {
 	// A reversed string has as many bytes as its contents.
-	if len(a.Text()) != len(b.Text()) {
+	if len(a.RawString()) != len(b.RawString()) {
 		return false
 	}
 	if a.flags&b.flags&ObjReversed != 0 {
-		return a.Text() == b.Text()
+		return a.RawString() == b.RawString()
 	}
-	return a.Str() == b.Str()
+	return a.String() == b.String()
 }
 
 // JoinsPair reports whether the contents of two strings form a surrogate pair where they meet,
@@ -438,7 +438,7 @@ func flatASCIIString(v Value) bool {
 }
 
 func writeFlatString(w *joinWriter, v Value) {
-	text := v.o.Text()
+	text := v.o.RawString()
 	if len(text) <= shortstrings.MaxBytes {
 		w.writePacked(math.Float64bits(v.n), len(text))
 		return
@@ -516,7 +516,7 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 	if bo == nil || bo.kind != KindString || bo.flags&ObjReversed != 0 {
 		return Value{}, false
 	}
-	bLen := len(bo.Text())
+	bLen := len(bo.RawString())
 	if bLen == 0 {
 		return Value{o: a}, true
 	}
@@ -548,13 +548,13 @@ func (r *RealmPart) ExtendTailASCII(a *Object, b Value, exclusive bool) (Value, 
 		if bo.flags&(ObjASCIIKnown|ObjASCII) != ObjASCIIKnown|ObjASCII {
 			return Value{}, false
 		}
-		sb.WriteString(string(bo.Text()))
+		sb.WriteString(string(bo.RawString()))
 	}
 	if exclusive && a.flags&ObjExclusive != 0 {
 		if sb.Room() >= minDetachParentBytes {
 			a.flags &^= objOwnedText
 		}
-		a.SetText(wtf8.String(sb.String()))
+		a.SetRawString(wtf8.String(sb.String()))
 		return Value{o: a}, true
 	}
 	a.ClearBuilder()
@@ -579,7 +579,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 		if o == nil || o.kind != KindString || o.flags&ObjReversed != 0 {
 			return -1, false
 		}
-		m := len(o.Text())
+		m := len(o.RawString())
 		if m == 0 {
 			return 0, true
 		}
@@ -608,7 +608,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 		if written+m > len(buf) {
 			return m, false
 		}
-		copy(buf[written:], o.Text())
+		copy(buf[written:], o.RawString())
 		written += m
 		return m, true
 	}
@@ -643,7 +643,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	total := int64(written)
 	startIdx := overflowIdx
 	if overflowIdx == -2 {
-		total += int64(len(first.o.Text()))
+		total += int64(len(first.o.RawString()))
 		startIdx = 0
 	}
 	for i, e := range elems[startIdx:] {
@@ -651,7 +651,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 		if !flatASCIIString(e) {
 			return Value{}, false
 		}
-		total += int64(len(e.o.Text()))
+		total += int64(len(e.o.RawString()))
 		if total > MaxStringLength {
 			return Value{}, false
 		}
@@ -659,11 +659,11 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	out := make([]byte, total)
 	pos := copy(out, buf[:written])
 	if overflowIdx == -2 {
-		pos += copy(out[pos:], first.o.Text())
+		pos += copy(out[pos:], first.o.RawString())
 	}
 	for i, e := range elems[startIdx:] {
 		r.PollAtIndex(int64(i))
-		m := len(e.o.Text())
+		m := len(e.o.RawString())
 		if m == 0 {
 			continue
 		}
@@ -671,7 +671,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 			b := shortstrings.Bytes(math.Float64bits(e.n))
 			pos += copy(out[pos:], b[:m])
 		} else {
-			pos += copy(out[pos:], e.o.Text())
+			pos += copy(out[pos:], e.o.RawString())
 		}
 	}
 	return r.newLongASCIIString(wtf8.String(unsafe.String(&out[0], len(out)))), true
@@ -686,14 +686,14 @@ func (r *RealmPart) NewBufferedString(s wtf8.String, flags uint8, builder any) V
 // ExtendTailString returns a tail string backed by sb that replaces prev, carrying over prev's
 // cached UTF-16 length and cursor when s is not ASCII.
 func (r *RealmPart) ExtendTailString(prev *Object, s wtf8.String, flags uint8, sb *StringBuf) Value {
-	sb.MarkShared(len(prev.Text()))
+	sb.MarkShared(len(prev.RawString()))
 	if flags&ObjASCII == 0 {
 		if m := prev.meta(); m != nil {
 			meta := objectMeta{
 				cursor: m.cursor,
 			}
 			if m.length != 0 {
-				meta.length = m.length + int32(wtf8.Len(s[len(prev.Text()):]))
+				meta.length = m.length + int32(wtf8.Len(s[len(prev.RawString()):]))
 			}
 			return r.newBufferedString(s, flags, sb, &meta)
 		}
@@ -704,11 +704,11 @@ func (r *RealmPart) ExtendTailString(prev *Object, s wtf8.String, flags uint8, s
 // ExtendHeadString returns a reversed head string backed by rb that replaces prev, carrying over
 // prev's cached UTF-16 length when s is not ASCII.
 func (r *RealmPart) ExtendHeadString(prev *Object, s wtf8.String, flags uint8, rb *ReversedBuilder) Value {
-	rb.sb.MarkShared(len(prev.Text()))
+	rb.sb.MarkShared(len(prev.RawString()))
 	if flags&ObjASCII == 0 {
 		if m := prev.meta(); m != nil && m.length != 0 {
 			meta := objectMeta{
-				length: m.length + int32(wtf8.Len(s[len(prev.Text()):])),
+				length: m.length + int32(wtf8.Len(s[len(prev.RawString()):])),
 			}
 			return r.newBufferedString(s, flags, rb, &meta)
 		}
@@ -842,7 +842,7 @@ func DequeBuilder(o *Object) *DequeBuf {
 		return nil
 	}
 	d, ok := o.ExtState().(*DequeBuf)
-	if !ok || d == nil || d.end-d.start != len(o.Text()) {
+	if !ok || d == nil || d.end-d.start != len(o.RawString()) {
 		return nil
 	}
 	return d

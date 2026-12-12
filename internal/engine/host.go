@@ -179,7 +179,7 @@ func (cx *ExecutionContext) NewArrayOfUnpolled(elems []storage.Value) storage.Va
 
 // GoString returns the content of the string v as UTF-8, with lone surrogates replaced by U+FFFD.
 func GoString(v storage.Value) string {
-	return wtf8.ToValidUTF8Poll(v.Str(), nil)
+	return wtf8.ToValidUTF8Poll(v.String(), nil)
 }
 
 // HostGet returns v[key].

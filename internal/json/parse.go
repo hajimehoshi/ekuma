@@ -99,7 +99,7 @@ func (p *Parser) Parse(cx *engine.ExecutionContext, src wtf8.String) storage.Val
 
 // ParseValue parses the JSON string value src into a value of cx.
 func (p *Parser) ParseValue(cx *engine.ExecutionContext, src storage.Value) storage.Value {
-	v, _ := p.parse(cx, src.Str(), src, false)
+	v, _ := p.parse(cx, src.String(), src, false)
 	return v
 }
 
@@ -110,7 +110,7 @@ func (p *Parser) ParseWithRecord(cx *engine.ExecutionContext, src wtf8.String) (
 
 // ParseValueWithRecord is like [Parser.ParseValue], and also returns the parse record of the value.
 func (p *Parser) ParseValueWithRecord(cx *engine.ExecutionContext, src storage.Value) (storage.Value, *Record) {
-	return p.parse(cx, src.Str(), src, true)
+	return p.parse(cx, src.String(), src, true)
 }
 
 func (p *Parser) parse(cx *engine.ExecutionContext, src wtf8.String, srcVal storage.Value, withRecords bool) (storage.Value, *Record) {

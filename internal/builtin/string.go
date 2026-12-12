@@ -465,7 +465,7 @@ func stringRepeat(cx *engine.ExecutionContext, this storage.Value, args []storag
 	if repeated, ok := cx.RepeatShort(s, int(n)); ok {
 		return repeated
 	}
-	text := s.Str()
+	text := s.String()
 	if wtf8.JoinsPair(text, text) {
 		b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
 		if !b.TryWriteRepeated(text, int(n), cx.Poll) {
@@ -519,7 +519,7 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		if s.IsASCII() && fill.IsASCII() {
 			return padASCIIString(cx, s, fill, int(target), int(need), atStart)
 		}
-		text := fill.Str()
+		text := fill.String()
 		fl := int64(fill.StringLength())
 		reps := need / fl
 		if int64(int(reps)) != reps {
@@ -555,7 +555,7 @@ func copyASCIIString(dst []byte, s storage.Value) int {
 		b := shortstrings.Bytes(data)
 		return copy(dst, b[:n])
 	}
-	return copy(dst, s.Str())
+	return copy(dst, s.String())
 }
 
 func fillASCIIBytes(dst []byte, fill storage.Value) {
@@ -579,7 +579,7 @@ func writeRepeatedASCII(b *strings.Builder, fill storage.Value, need int, poll f
 	}
 	fl := fill.StringByteLength()
 	if fl >= chunkSize {
-		text := fill.Str()
+		text := fill.String()
 		written := 0
 		for written < need {
 			if written > 0 && written%pollChunk < fl {
@@ -628,7 +628,7 @@ func padASCIIString(cx *engine.ExecutionContext, s, fill storage.Value, target, 
 			b.Write(buf[:n])
 			return
 		}
-		b.WriteString(string(v.Str()))
+		b.WriteString(string(v.String()))
 	}
 	if !atStart {
 		writeASCII(s)
@@ -727,7 +727,7 @@ func stringLocaleCompare(cx *engine.ExecutionContext, this storage.Value, args [
 		// An ASCII string is in every normalization form.
 		return storage.Number(float64(storage.CompareStrings(s, that)))
 	}
-	return storage.Number(float64(wtf8.Compare(mapLimited(cx, s.Str(), normalizations[unorm.NFC]), mapLimited(cx, that.Str(), normalizations[unorm.NFC]))))
+	return storage.Number(float64(wtf8.Compare(mapLimited(cx, s.String(), normalizations[unorm.NFC]), mapLimited(cx, that.String(), normalizations[unorm.NFC]))))
 }
 
 func stringNormalize(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -749,7 +749,7 @@ func stringNormalize(cx *engine.ExecutionContext, this storage.Value, args []sto
 	if s.IsASCII() {
 		return s
 	}
-	str := s.Str()
+	str := s.String()
 	if wtf8.IsWellFormedPoll(str, cx.Poll) && unorm.QuickCheck(form, string(str), cx.Poll) {
 		return s
 	}
@@ -812,7 +812,7 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 	}
 	var pacer engine.Pacer
 	if cx.IsWellFormed(sep) && cx.IsWellFormed(s) {
-		sStr, sepStr := s.Str(), sep.Str()
+		sStr, sepStr := s.String(), sep.String()
 		sepBytes := len(sepStr)
 		initCap := min(int64(limit), 16, storage.MaxValueSliceLen())
 		out := make([]storage.Value, 0, int(initCap))
@@ -886,7 +886,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			// Where it runs no JavaScript and cannot throw but for a too long result, the original
 			// @@replace is done without a native frame.
 			if this.IsString() && rep.IsString() {
-				if v, ok := replaceUnmodified(cx, pat.Object(), this, rep.Str()); ok {
+				if v, ok := replaceUnmodified(cx, pat.Object(), this, rep.String()); ok {
 					return v
 				}
 			}
@@ -937,7 +937,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 				if !hasDollar {
 					writeLimited(cx, &b, repStr)
 				} else {
-					writeSubstitution(cx, &b, search.Str(), s, pos, substCaptures{}, storage.Undefined, repStr)
+					writeSubstitution(cx, &b, search.String(), s, pos, substCaptures{}, storage.Undefined, repStr)
 				}
 				end = pos + searchLen
 				from := pos + advance
@@ -1039,7 +1039,7 @@ func stringMatchNative(name string, key storage.WellKnownSymbol) engine.NativeFu
 
 func stringIteratorMethod(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	s := thisStringValue(cx, this, "[Symbol.iterator]")
-	return storage.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(storage.IntrinsicStringIteratorPrototype), quiet.NewStringIterator(s.Str())))
+	return storage.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(storage.IntrinsicStringIteratorPrototype), quiet.NewStringIterator(s.String())))
 }
 
 const (
@@ -1080,7 +1080,7 @@ func appendStringPart(cx *engine.ExecutionContext, parts []storage.Value, length
 	}
 	if len(parts) > 0 && n >= 3 && !s.IsASCII() {
 		prev := parts[len(parts)-1]
-		if prev.StringByteLength() >= 3 && !prev.IsASCII() && wtf8.JoinsPair(prev.Str(), s.Str()) {
+		if prev.StringByteLength() >= 3 && !prev.IsASCII() && wtf8.JoinsPair(prev.String(), s.String()) {
 			length -= 2
 		}
 	}
@@ -1213,7 +1213,7 @@ func mapASCIICaseBytes(dst []byte, src string, toUpper bool) {
 }
 
 func mapASCIICase(cx *engine.ExecutionContext, s storage.Value, toUpper bool) storage.Value {
-	str := string(s.Str())
+	str := string(s.String())
 	first := firstASCIICaseChange(cx, str, toUpper)
 	if first < 0 {
 		return s
@@ -1262,7 +1262,7 @@ func stringCaseNative(name string, toUpper bool, m stringMapping) engine.NativeF
 		if s.IsASCII() {
 			return mapASCIICase(cx, s, toUpper)
 		}
-		return cx.NewString(mapLimited(cx, s.Str(), m))
+		return cx.NewString(mapLimited(cx, s.String(), m))
 	}
 }
 

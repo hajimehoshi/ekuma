@@ -155,7 +155,7 @@ func comparedBytes(v Value) int {
 	switch v.o.kind {
 	case KindString:
 		// Only strings of the same length are compared.
-		return len(v.o.Text())
+		return len(v.o.RawString())
 	case KindBigInt:
 		if v.o != BigInt64Object {
 			return v.o.heapBigInt().BitLen() / 8

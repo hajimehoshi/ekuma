@@ -296,7 +296,7 @@ func TestStringifySurrogateJoinIndent(t *testing.T) {
 		wtf8Of(0xDC00, 'x', 0xD800),
 	} {
 		var s json.Stringifier
-		got := s.Stringify(cx, nested, storage.Undefined, cx.NewString(gap)).Str()
+		got := s.Stringify(cx, nested, storage.Undefined, cx.NewString(gap)).String()
 		var want wtf8.Buffer
 		indent := func(n int) {
 			want.WriteByte('\n')
@@ -353,7 +353,7 @@ func TestStringifyArray(t *testing.T) {
 			storage.ObjectValue(cx.NewSymbol("sym", true)),
 		}
 		arr := storage.ObjectValue(cx.NewArray(elems))
-		got := s.Stringify(cx, arr, storage.Undefined, storage.Undefined).Str()
+		got := s.Stringify(cx, arr, storage.Undefined, storage.Undefined).String()
 		want := `[0,0,42,-123.5,null,null,null,"","short","a\"b\\c\n\t","a longer string without escapes","longer\u0000\u001f\b\f\r\"\\escape","` + wtf8Of(0xD83D, 0xDE00) + `\ud800",true,false,null,null,null]`
 		if got != want {
 			t.Errorf("got  %s\nwant %s", got, want)
@@ -383,7 +383,7 @@ func TestStringifyArray(t *testing.T) {
 			wantInts.WriteByte(byte('0' + v%10))
 		}
 		wantInts.WriteByte(']')
-		gotInts := s.Stringify(cx, storage.ObjectValue(cx.NewArray(intElems)), storage.Undefined, storage.Undefined).Str()
+		gotInts := s.Stringify(cx, storage.ObjectValue(cx.NewArray(intElems)), storage.Undefined, storage.Undefined).String()
 		if gotInts != wtf8.String(wantInts.String()) {
 			t.Errorf("packed ints:\ngot  %s\nwant %s", gotInts, wantInts.String())
 		}
@@ -396,7 +396,7 @@ func TestStringifyArray(t *testing.T) {
 		floatElems[1] = storage.Number(math.NaN())
 		floatElems[2] = storage.Number(math.Inf(1))
 		floatElems[3] = storage.Number(math.Inf(-1))
-		gotFloats := s.Stringify(cx, storage.ObjectValue(cx.NewArray(floatElems)), storage.Undefined, storage.Undefined).Str()
+		gotFloats := s.Stringify(cx, storage.ObjectValue(cx.NewArray(floatElems)), storage.Undefined, storage.Undefined).String()
 		if !strings.HasPrefix(string(gotFloats), "[0,null,null,null,4.5,5.5,") {
 			t.Errorf("packed floats: unexpected prefix: %s", gotFloats)
 		}
@@ -410,7 +410,7 @@ func TestStringifyArray(t *testing.T) {
 			o := cx.NewOrdinaryObject()
 			cx.Set(o, storage.NamedKey(cx.Intern("toJSON")), cx.NewFunction("toJSON", func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 				if len(args) > 0 && args[0].IsString() {
-					keys = append(keys, args[0].Str())
+					keys = append(keys, args[0].String())
 				}
 				return ret
 			}))
@@ -434,7 +434,7 @@ func TestStringifyArray(t *testing.T) {
 			fn,
 			json.RawJSON(cx, cx.NewString("99")),
 		}))
-		got := s.Stringify(cx, arr, storage.Undefined, storage.Undefined).Str()
+		got := s.Stringify(cx, arr, storage.Undefined, storage.Undefined).String()
 		want := wtf8.String(`[1,"ok",null,7,true,null,99]`)
 		if got != want {
 			t.Errorf("got %s, want %s", got, want)
@@ -476,7 +476,7 @@ func TestStringifyArray(t *testing.T) {
 		cx.SetIntrinsic(storage.IntrinsicBigIntPrototype, bigProto)
 		cx.Set(bigProto, storage.NamedKey(cx.Intern("toJSON")), cx.NewFunction("toJSON", func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 			if len(args) > 0 && args[0].IsString() {
-				keys = append(keys, args[0].Str())
+				keys = append(keys, args[0].String())
 			}
 			return cx.ToStringValue(this)
 		}))
@@ -485,7 +485,7 @@ func TestStringifyArray(t *testing.T) {
 			cx.NewBigIntInt64(42),
 			cx.NewBigInt(largeBig),
 		}))
-		got := s.Stringify(cx, arr, storage.Undefined, storage.Undefined).Str()
+		got := s.Stringify(cx, arr, storage.Undefined, storage.Undefined).String()
 		want := wtf8.String(`[1,"42","123456789012345678901234567890"]`)
 		if got != want {
 			t.Errorf("BigInt with toJSON: got %s, want %s", got, want)
@@ -502,7 +502,7 @@ func TestStringifyArray(t *testing.T) {
 		cx.Set(arr, storage.NamedKey(cx.Intern("length")), storage.Number(4))
 		cx.CreateDataPropertyOrThrow(arr, storage.IndexKey(0), storage.Number(10))
 		cx.CreateDataPropertyOrThrow(arr, storage.IndexKey(3), cx.NewString("end"))
-		got := s.Stringify(cx, storage.ObjectValue(arr), storage.Undefined, storage.Undefined).Str()
+		got := s.Stringify(cx, storage.ObjectValue(arr), storage.Undefined, storage.Undefined).String()
 		if want := wtf8.String(`[10,null,null,"end"]`); got != want {
 			t.Errorf("sparse: got %s, want %s", got, want)
 		}
@@ -510,7 +510,7 @@ func TestStringifyArray(t *testing.T) {
 		// Inherited index property should be read for holes.
 		arrProto := cx.Intrinsic(storage.IntrinsicArrayPrototype)
 		cx.CreateDataPropertyOrThrow(arrProto, storage.IndexKey(1), cx.NewString("proto"))
-		got = s.Stringify(cx, storage.ObjectValue(arr), storage.Undefined, storage.Undefined).Str()
+		got = s.Stringify(cx, storage.ObjectValue(arr), storage.Undefined, storage.Undefined).String()
 		if want := wtf8.String(`[10,"proto",null,"end"]`); got != want {
 			t.Errorf("sparse with proto: got %s, want %s", got, want)
 		}
@@ -530,7 +530,7 @@ func TestStringifyArray(t *testing.T) {
 		// Replacer function must run for dense primitive elements too.
 		var seen []wtf8.String
 		replacer := cx.NewFunction("replacer", func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-			k := args[0].Str()
+			k := args[0].String()
 			v := args[1]
 			if k != "" {
 				seen = append(seen, k)
@@ -543,7 +543,7 @@ func TestStringifyArray(t *testing.T) {
 			}
 			return v
 		})
-		got := s.Stringify(cx, arr, replacer, storage.Undefined).Str()
+		got := s.Stringify(cx, arr, replacer, storage.Undefined).String()
 		if want := wtf8.String(`[10,"two",null,null,null]`); got != want {
 			t.Errorf("replacer: got %s, want %s", got, want)
 		}
@@ -553,7 +553,7 @@ func TestStringifyArray(t *testing.T) {
 
 		// Replacer array does not filter array elements.
 		propList := storage.ObjectValue(cx.NewArray([]storage.Value{cx.NewString("0")}))
-		got = s.Stringify(cx, arr, propList, storage.Number(2)).Str()
+		got = s.Stringify(cx, arr, propList, storage.Number(2)).String()
 		want := wtf8.String("[\n  1,\n  \"two\",\n  true,\n  null,\n  null\n]")
 		if got != want {
 			t.Errorf("replacer array + indent:\ngot  %q\nwant %q", got, want)
@@ -683,21 +683,21 @@ func TestParseValueStringBacking(t *testing.T) {
 	// Small owned source: unescaped string shares backing.
 	smallOwned := cx.NewOwnedString(wtf8.String(`"` + strings.Repeat("a", 100) + `"`))
 	gotSmall := p.ParseValue(cx, smallOwned)
-	if !sharesBacking(smallOwned.Str(), gotSmall.Str()) {
+	if !sharesBacking(smallOwned.String(), gotSmall.String()) {
 		t.Error("ParseValue on small owned source did not share backing for unescaped string")
 	}
 
 	// Large source: unescaped 100-byte string detaches so it does not pin the source.
 	large := cx.NewOwnedString(wtf8.String(`"` + strings.Repeat("a", 100) + `"` + strings.Repeat(" ", 5000)))
 	gotLarge := p.ParseValue(cx, large)
-	if sharesBacking(large.Str(), gotLarge.Str()) {
+	if sharesBacking(large.String(), gotLarge.String()) {
 		t.Error("ParseValue on large source unexpectedly shared backing for 100-byte string")
 	}
 
 	// Escaped string from small owned source: freshly built, does not share source backing.
 	escapedSrc := cx.NewOwnedString(wtf8.String(`"\u00e9` + strings.Repeat("x", 100) + `"`))
 	gotEscaped := p.ParseValue(cx, escapedSrc)
-	if sharesBacking(escapedSrc.Str(), gotEscaped.Str()) {
+	if sharesBacking(escapedSrc.String(), gotEscaped.String()) {
 		t.Error("ParseValue on escaped string unexpectedly shared source backing")
 	}
 	if got, want := gotEscaped.StringLength(), 101; got != want {
@@ -721,8 +721,8 @@ func TestStringifyObjectValueBeforeKey(t *testing.T) {
 
 		got := s.Stringify(cx, storage.ObjectValue(o), storage.Undefined, cx.NewString("  "))
 		want := "{\n  \"a\": 1,\n  \"" + longKey + "\": {\n    \"x\": \"" + longVal + "\"\n  },\n  \"b\": true\n}"
-		if string(got.Str()) != want {
-			t.Errorf("Stringify = %q, want %q", got.Str(), want)
+		if string(got.String()) != want {
+			t.Errorf("Stringify = %q, want %q", got.String(), want)
 		}
 	})
 
@@ -762,8 +762,8 @@ func TestStringifyObjectValueBeforeKey(t *testing.T) {
 			o := cx.NewOrdinaryObject()
 			cx.Define(o, key, tc.val, storage.FlagsData)
 			got := s.Stringify(cx, storage.ObjectValue(o), storage.Undefined, storage.Undefined)
-			if string(got.Str()) != "{}" {
-				t.Errorf("%s: got %q, want \"{}\"", tc.name, got.Str())
+			if string(got.String()) != "{}" {
+				t.Errorf("%s: got %q, want \"{}\"", tc.name, got.String())
 			}
 		}
 
@@ -792,7 +792,7 @@ func TestStringifyObjectValueBeforeKey(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ScriptEvaluation: %v", err)
 			}
-			return string(v.Str())
+			return string(v.String())
 		}
 
 		// BigInt value must throw TypeError before key quoting throws RangeError.
@@ -868,8 +868,8 @@ func TestStringifyRotateTailLarge(t *testing.T) {
 			o := cx.NewOrdinaryObject()
 			cx.Define(o, cx.Intern(wtf8.FromValidUTF8(tc.key)), tc.val, storage.FlagsData)
 			got := s.Stringify(cx, storage.ObjectValue(o), storage.Undefined, storage.Undefined)
-			if string(got.Str()) != tc.want {
-				t.Errorf("len(got) = %d, len(want) = %d", len(got.Str()), len(tc.want))
+			if string(got.String()) != tc.want {
+				t.Errorf("len(got) = %d, len(want) = %d", len(got.String()), len(tc.want))
 			}
 		})
 	}
@@ -883,8 +883,8 @@ func TestStringifyIndentLimit(t *testing.T) {
 	gap := wtf8.String(strings.Repeat("\uFFFF", 10))
 	space := cx.NewString(gap)
 	var s json.Stringifier
-	want := s.Stringify(cx, v, storage.Undefined, space).Str()
-	if got := json.StringifyLimit(cx, v, space, len(want)).Str(); got != want {
+	want := s.Stringify(cx, v, storage.Undefined, space).String()
+	if got := json.StringifyLimit(cx, v, space, len(want)).String(); got != want {
 		t.Errorf("at limit: got %q, want %q", got, want)
 	}
 	// The inner array's closing indentation starts after its only value.

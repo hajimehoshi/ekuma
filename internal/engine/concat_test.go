@@ -42,7 +42,7 @@ func TestConcatShortSuffix(t *testing.T) {
 			t.Errorf("allocations per append: got %v, want <= 1", n)
 		}
 		want += wtf8.String(strings.Repeat("abcdefgh", 11))
-		if got := tail.Str(); got != want {
+		if got := tail.String(); got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
 		if got := tail.StringLength(); got != len(want) {
@@ -59,7 +59,7 @@ func TestConcatShortSuffix(t *testing.T) {
 		tail = cx.Concat(tail, cx.NewString("\xed\xa0\xbd"))
 		tail = cx.Concat(tail, cx.NewString("\xed\xb8\x80"))
 		want += "\U0001f600"
-		if got := tail.Str(); got != want {
+		if got := tail.String(); got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
 		if got, want := tail.StringLength(), len(want)-4+2; got != want {
@@ -74,8 +74,8 @@ func TestConcatShortSuffix(t *testing.T) {
 		if n := testing.AllocsPerRun(10, func() { got = cx.Concat(tail, empty) }); n != 0 {
 			t.Errorf("allocations per append: got %v, want 0", n)
 		}
-		if got.Str() != want {
-			t.Errorf("got %q, want %q", got.Str(), want)
+		if got.String() != want {
+			t.Errorf("got %q, want %q", got.String(), want)
 		}
 		if storage.TailBuilder(tail.RawObject()) == nil {
 			t.Error("the string is no longer the tail of the builder")
@@ -246,7 +246,7 @@ func TestConcatChainOverflowEvalOrder(t *testing.T) {
 			if err != nil {
 				t.Fatalf("runScript: %v", err)
 			}
-			got := string(v.Str())
+			got := string(v.String())
 			if got != "RangeError|0" {
 				t.Errorf("got %q, want %q", got, "RangeError|0")
 			}
@@ -271,7 +271,7 @@ func TestCopyStringKeepsPrependChain(t *testing.T) {
 	if storage.HeadBuilder(next.RawObject()) != head {
 		t.Error("the next prepend did not reuse the builder")
 	}
-	if got, want := string(next.Str()), strings.Repeat("bound ", 11)+"fn"; got != want {
+	if got, want := string(next.String()), strings.Repeat("bound ", 11)+"fn"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
@@ -287,7 +287,7 @@ func TestConcatJoiningPrependPromotesToHead(t *testing.T) {
 	var want wtf8.String
 	for range 40 {
 		acc = cx.Concat(nonJoin, acc)
-		want = wtf8.Concat(nonJoin.Str(), want)
+		want = wtf8.Concat(nonJoin.String(), want)
 	}
 	if storage.HeadBuilder(acc.RawObject()) == nil || acc.RawObject().Flags()&storage.ObjReversed == 0 {
 		t.Fatalf("prepends did not promote to a reversed head")
@@ -295,14 +295,14 @@ func TestConcatJoiningPrependPromotesToHead(t *testing.T) {
 	piece := cx.NewString("\xed\xb0\x80x\xed\xa0\x80") // "\udc00x\ud800"
 	prev := acc
 	next := cx.Concat(piece, prev)
-	want = wtf8.Concat(piece.Str(), want)
+	want = wtf8.Concat(piece.String(), want)
 	if prev.RawObject().Flags()&storage.ObjReversed == 0 {
 		t.Errorf("joining prepend unreversed the right operand")
 	}
 	if storage.HeadBuilder(next.RawObject()) == nil || next.RawObject().Flags()&storage.ObjReversed == 0 {
 		t.Errorf("joining prepend did not return a reversed head")
 	}
-	if got := next.Str(); got != want {
+	if got := next.String(); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

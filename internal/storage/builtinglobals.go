@@ -145,7 +145,7 @@ func (r *RealmPart) PendingBuiltinGlobal(key *Object) (BuiltinGlobalSpec, uint8,
 	if key == nil || key.kind != KindString {
 		return BuiltinGlobalSpec{}, 0, false
 	}
-	return r.pendingBuiltinGlobalName(key.Str())
+	return r.pendingBuiltinGlobalName(key.String())
 }
 
 func (r *RealmPart) pendingBuiltinGlobalName(name wtf8.String) (BuiltinGlobalSpec, uint8, bool) {
@@ -164,7 +164,7 @@ func (r *RealmPart) IsCanonicalBuiltinGlobal(key *Object) bool {
 	if r.canonicalGlobals[0]|r.canonicalGlobals[1] == 0 || key == nil || key.kind != KindString {
 		return false
 	}
-	id, ok := builtinGlobalByName[key.Text()]
+	id, ok := builtinGlobalByName[key.RawString()]
 	return ok && r.canonicalGlobals[id>>6]&(1<<(id&63)) != 0
 }
 
@@ -185,7 +185,7 @@ func (r *RealmPart) ClearCanonicalGlobal(key *Object) {
 	if r.canonicalGlobals[0]|r.canonicalGlobals[1] == 0 || key == nil || key.kind != KindString {
 		return
 	}
-	if id, ok := builtinGlobalByName[key.Text()]; ok {
+	if id, ok := builtinGlobalByName[key.RawString()]; ok {
 		r.canonicalGlobals[id>>6] &^= 1 << (id & 63)
 	}
 }

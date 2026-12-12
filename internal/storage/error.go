@@ -28,11 +28,11 @@ func (sp *Space) ErrorOf(v Value) *Error {
 	var msg string
 	if v.IsObject() {
 		if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyStack)); ok && s.IsString() {
-			msg = wtf8.ToValidUTF8Poll(s.Str(), nil)
+			msg = wtf8.ToValidUTF8Poll(s.String(), nil)
 		} else if s, ok := ErrorStack(v); ok {
 			msg = wtf8.ToValidUTF8Poll(s, nil)
 		} else if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyMessage)); ok && s.IsString() {
-			msg = wtf8.ToValidUTF8Poll(s.Str(), nil)
+			msg = wtf8.ToValidUTF8Poll(s.String(), nil)
 		} else {
 			msg = "uncaught exception"
 		}

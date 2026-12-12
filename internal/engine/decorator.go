@@ -158,7 +158,7 @@ func (cx *ExecutionContext) makeAutoAccessor(k storage.Value) (backing, getter, 
 	}
 	storageName := name
 	if k.RawObject().Class() == storage.ClassPrivateName {
-		storageName = k.RawObject().Text()
+		storageName = k.RawObject().RawString()
 	}
 	backing = storage.NewPrivateName(storageName + " accessor storage")
 	getter = cx.NewNativeWithState("get "+name, 0, nativeAutoAccessorGetter, backing)
@@ -399,7 +399,7 @@ func (cx *ExecutionContext) decoratorResultFunction(o storage.Value, key *storag
 		return v.RawObject()
 	}
 	if !v.IsUndefined() {
-		cx.ThrowTypeError("the " + wtf8.DisplayUTF8(key.Text()) + " property that an accessor decorator returned must be a function or undefined")
+		cx.ThrowTypeError("the " + wtf8.DisplayUTF8(key.RawString()) + " property that an accessor decorator returned must be a function or undefined")
 	}
 	return nil
 }
@@ -497,7 +497,7 @@ func (cx *ExecutionContext) createDecoratorContextObject(kind int, name storage.
 	if !isClass {
 		private := !name.IsUndefined() && name.RawObject().Class() == storage.ClassPrivateName
 		if private {
-			def("name", cx.NewString("#"+name.RawObject().Text()))
+			def("name", cx.NewString("#"+name.RawObject().RawString()))
 		} else {
 			def("name", name)
 		}

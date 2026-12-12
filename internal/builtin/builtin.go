@@ -274,7 +274,7 @@ func objectPrototypeToString(cx *engine.ExecutionContext, v storage.Value) stora
 		// @@toStringTag runs.
 		if t, ok := cx.Quiet().GetVWithoutCall(v, cx.WellKnownSymbol(storage.SymbolToStringTag)); ok {
 			if t.IsString() {
-				return cx.ObjectTagString(t.Str())
+				return cx.ObjectTagString(t.String())
 			}
 			return cx.ObjectTagString(primitiveTag(v))
 		}
@@ -300,7 +300,7 @@ func primitiveTag(v storage.Value) wtf8.String {
 func objectToString(cx *engine.ExecutionContext, o *storage.Object) storage.Value {
 	tag := cx.BuiltinTag(o)
 	if t := cx.GetV(storage.ObjectValue(o), cx.WellKnownSymbol(storage.SymbolToStringTag)); t.IsString() {
-		tag = t.Str()
+		tag = t.String()
 	}
 	return cx.ObjectTagString(tag)
 }

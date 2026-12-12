@@ -153,7 +153,7 @@ func TestArrayJoinSymbolBeforeSeparatorOverflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScriptEvaluation: %v", err)
 	}
-	if got, want := string(v.Str()), "TypeError"; got != want {
+	if got, want := string(v.String()), "TypeError"; got != want {
 		t.Errorf("error name = %q, want %q", got, want)
 	}
 }

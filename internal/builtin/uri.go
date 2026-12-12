@@ -58,7 +58,7 @@ func initURIFunctions(cx *engine.ExecutionContext) {
 
 func globalDecodeURI(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	s := cx.ToStringValue(arg(args, 0))
-	if decoded, changed := uriDecode(cx, s.Str(), uriReserved+"#"); changed {
+	if decoded, changed := uriDecode(cx, s.String(), uriReserved+"#"); changed {
 		return decoded
 	}
 	return s
@@ -66,7 +66,7 @@ func globalDecodeURI(cx *engine.ExecutionContext, this storage.Value, args []sto
 
 func globalDecodeURIComponent(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	s := cx.ToStringValue(arg(args, 0))
-	if decoded, changed := uriDecode(cx, s.Str(), ""); changed {
+	if decoded, changed := uriDecode(cx, s.String(), ""); changed {
 		return decoded
 	}
 	return s
@@ -74,7 +74,7 @@ func globalDecodeURIComponent(cx *engine.ExecutionContext, this storage.Value, a
 
 func globalEncodeURI(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	s := cx.ToStringValue(arg(args, 0))
-	if encoded, changed := uriEncode(cx, s.Str(), &uriEncodeSet); changed {
+	if encoded, changed := uriEncode(cx, s.String(), &uriEncodeSet); changed {
 		return encoded
 	}
 	return s
@@ -82,7 +82,7 @@ func globalEncodeURI(cx *engine.ExecutionContext, this storage.Value, args []sto
 
 func globalEncodeURIComponent(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	s := cx.ToStringValue(arg(args, 0))
-	if encoded, changed := uriEncode(cx, s.Str(), &uriComponentSet); changed {
+	if encoded, changed := uriEncode(cx, s.String(), &uriComponentSet); changed {
 		return encoded
 	}
 	return s
@@ -94,7 +94,7 @@ func globalEscape(cx *engine.ExecutionContext, this storage.Value, args []storag
 
 func globalUnescape(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	s := cx.ToStringValue(arg(args, 0))
-	if unescaped, changed := unescape(cx, s.Str()); changed {
+	if unescaped, changed := unescape(cx, s.String()); changed {
 		return unescaped
 	}
 	return s

@@ -284,7 +284,7 @@ func isWellFormedBounded(s storage.Value) bool {
 	if s.StringByteLength() > maxRegExpKernelBytes {
 		return false
 	}
-	return wtf8.IsWellFormedPoll(s.RawObject().Str(), nil)
+	return wtf8.IsWellFormedPoll(s.RawObject().String(), nil)
 }
 
 // wellFormedReplace reports whether s and its replacement text are well formed and within

@@ -28,7 +28,7 @@ func getMatchFlags(cx *engine.ExecutionContext, r *storage.Object) (global, full
 		f := m.Flags()
 		return f&regexp.FlagGlobal != 0, f&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
 	}
-	flags := string(getFlags(cx, r).Str())
+	flags := string(getFlags(cx, r).String())
 	return strings.Contains(flags, "g"), strings.ContainsAny(flags, "uv")
 }
 
@@ -709,7 +709,7 @@ func regExpMatch(cx *engine.ExecutionContext, this storage.Value, args []storage
 			break
 		}
 		out = cx.AppendListValue(out, matchStr)
-		if matchStr.Str() == "" {
+		if matchStr.String() == "" {
 			i := getLastIndex(cx, rx)
 			setLastIndex(cx, rx, quiet.AdvanceStringIndex(s, i, fullUnicode))
 		}
@@ -762,7 +762,7 @@ func regExpMatchAll(cx *engine.ExecutionContext, this storage.Value, args []stor
 	}
 	lastIndex := getLastIndex(cx, r)
 	setLastIndex(cx, matcher, lastIndex)
-	fl := flags.Str()
+	fl := flags.String()
 	return storage.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(storage.IntrinsicRegExpStringIteratorPrototype), &regexpStringIterator{
 		r:           matcher,
 		s:           s,
@@ -829,7 +829,7 @@ func regExpEscapeMethod(cx *engine.ExecutionContext, this storage.Value, args []
 			}
 		}
 	}
-	if escaped, changed := regExpEscape(cx, v.Str()); changed {
+	if escaped, changed := regExpEscape(cx, v.String()); changed {
 		return cx.NewString(escaped)
 	}
 	return v
@@ -898,7 +898,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			re := rx.RegExpMatcher()
 			if !functional && len(results) == 0 {
 				if b.Len() == 0 {
-					b.Grow(len(s.Str()))
+					b.Grow(len(s.String()))
 				}
 				// When the result gets too long, the remaining matches are found before the
 				// error is thrown, as they can be observed.
@@ -973,7 +973,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			res := r.res
 			n := max(cx.LengthOfArrayLike(res)-1, 0)
 			matchedVal = cx.ToStringValue(cx.Get(res, storage.IndexKey(0)))
-			matched = matchedVal.Str()
+			matched = matchedVal.String()
 			matchedUnits = matchedVal.StringLength()
 			p := cx.ToIntegerOrInfinity(cx.Get(res, storage.NamedKey(cx.Key(storage.KeyIndex))))
 			position = int(math.Max(math.Min(p, float64(length)), 0))
@@ -1087,7 +1087,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 			break
 		}
 		if !found {
-			b.Grow(len(s.Str()))
+			b.Grow(len(s.String()))
 			found = true
 		}
 		cx.Quiet().RecordRegExpMatch(rx, s, caps)
@@ -1164,7 +1164,7 @@ func regExpSplit(cx *engine.ExecutionContext, rx *storage.Object, s storage.Valu
 		unicodeMatching = patternMatcher.Flags()&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
 	} else {
 		c = speciesConstructor(cx, rx, cx.Intrinsic(storage.IntrinsicRegExp))
-		flags := getFlags(cx, rx).Str()
+		flags := getFlags(cx, rx).String()
 		unicodeMatching = strings.ContainsAny(string(flags), "uv")
 		newFlags := flags
 		if !strings.Contains(string(flags), "y") {
@@ -1271,7 +1271,7 @@ func (c *substCaptures) get(i int) (wtf8.String, bool) {
 		if v.IsUndefined() {
 			return "", false
 		}
-		return v.Str(), true
+		return v.String(), true
 	}
 	a, b := c.caps[2*i], c.caps[2*i+1]
 	if a < 0 {

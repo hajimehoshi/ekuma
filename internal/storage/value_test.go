@@ -116,8 +116,8 @@ func TestValueObjectAndSymbol(t *testing.T) {
 		}
 	}
 
-	if got := shortStr.MaterializeString().Str(); got != "abc" {
-		t.Errorf("shortStr.MaterializeString().Str() = %q, want %q", got, "abc")
+	if got := shortStr.MaterializeString().String(); got != "abc" {
+		t.Errorf("shortStr.MaterializeString().String() = %q, want %q", got, "abc")
 	}
 	if got := longStr.MaterializeString(); got != longStr.RawObject() {
 		t.Errorf("longStr.MaterializeString() = %p, want %p", got, longStr.RawObject())

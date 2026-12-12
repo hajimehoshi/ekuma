@@ -176,7 +176,7 @@ func (cx *ExecutionContext) directEval(x storage.Value, site int) storage.Value 
 		return x
 	}
 	fr := &cx.frames[len(cx.frames)-1]
-	p := cx.evalCode(fr.fp, site, x.Str())
+	p := cx.evalCode(fr.fp, site, x.String())
 	if es := &fr.fp.EvalScopes[site]; es.LazyArguments {
 		cx.createLazyArguments(fr, es, p)
 	}
@@ -201,7 +201,7 @@ func (cx *ExecutionContext) PerformEval(x storage.Value) storage.Value {
 	if !x.IsString() {
 		return x
 	}
-	return cx.Call(cx.newScriptFunction(cx.evalCode(nil, 0, x.Str())), storage.RawObjectValue(cx.realm.GlobalThis()))
+	return cx.Call(cx.newScriptFunction(cx.evalCode(nil, 0, x.String())), storage.RawObjectValue(cx.realm.GlobalThis()))
 }
 
 // createLazyArguments creates the arguments object of the frame fr, whose direct eval at the

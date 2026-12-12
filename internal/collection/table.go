@@ -311,7 +311,7 @@ func (t *Table) find(k storage.Value) int {
 	var i int32
 	var ok bool
 	if k.IsString() {
-		i, ok = t.strs[k.Str()]
+		i, ok = t.strs[k.String()]
 	} else {
 		i, ok = t.objs[objKey(k)]
 	}
@@ -355,7 +355,7 @@ func (t *Table) mapIndex(k storage.Value, i int) {
 		if t.strs == nil {
 			t.strs = map[wtf8.String]int32{}
 		}
-		t.strs[k.Str()] = int32(i)
+		t.strs[k.String()] = int32(i)
 		return
 	}
 	if t.objs == nil {
@@ -367,7 +367,7 @@ func (t *Table) mapIndex(k storage.Value, i int) {
 // mapUnindex forgets the location of the key k, which the slots do not locate.
 func (t *Table) mapUnindex(k storage.Value) {
 	if k.IsString() {
-		delete(t.strs, k.Str())
+		delete(t.strs, k.String())
 		return
 	}
 	delete(t.objs, objKey(k))

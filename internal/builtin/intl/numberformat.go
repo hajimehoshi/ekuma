@@ -558,7 +558,7 @@ func formatToLocaleString(cx *engine.ExecutionContext, args []storage.Value, x n
 		hasLoc := locales.IsString()
 		var loc wtf8.String
 		if hasLoc {
-			loc = locales.Str()
+			loc = locales.String()
 		}
 		cache := getRealmLocaleCache(cx)
 		e := &cache.num

@@ -293,7 +293,7 @@ func (w *writer) appendString(value storage.Value) {
 	if value.StringByteLength() <= shortstrings.MaxBytes {
 		s = wtf8.String(value.AppendStringBytes(buf[:0]))
 	} else {
-		s = value.Str()
+		s = value.String()
 	}
 	w.appendQuote(s)
 }
@@ -631,7 +631,7 @@ func (w *writer) appendPrimitives(o *storage.Object, n int64) int64 {
 				}
 				buf = buf[:start]
 			case size <= quoteChunk:
-				buf = AppendQuote(buf, e.Str())
+				buf = AppendQuote(buf, e.String())
 				if len(buf)-w.lastPoll >= storage.PollChunk {
 					w.cx.Poll()
 					w.lastPoll = len(buf)

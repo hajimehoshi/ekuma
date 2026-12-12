@@ -1349,7 +1349,7 @@ func (cx *ExecutionContext) dynamicImportAttributes(o *storage.Object) []ImportA
 		}
 		attrs = append(attrs, ImportAttribute{
 			Key:   e.key,
-			Value: e.value.Str(),
+			Value: e.value.String(),
 		})
 	}
 	if !allImportAttributesSupported(attrs) {

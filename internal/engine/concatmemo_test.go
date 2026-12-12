@@ -28,7 +28,7 @@ func TestConcatMemo(t *testing.T) {
 	if n := testing.AllocsPerRun(10, concatParts); n != 0 {
 		t.Errorf("a concatenation of parts with the same contents: %v allocations, want 0", n)
 	}
-	if got, want := cx.ConcatStrings(parts).Str(), wtf8.String("String for key 0.123456789"); got != want {
+	if got, want := cx.ConcatStrings(parts).String(), wtf8.String("String for key 0.123456789"); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 

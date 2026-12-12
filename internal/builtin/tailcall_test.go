@@ -47,7 +47,7 @@ func TestTailArrayLikeNoLargeAllocation(t *testing.T) {
 	`)
 	runtime.ReadMemStats(&after)
 
-	if got := v.Str(); got != "boom|boom" {
+	if got := v.String(); got != "boom|boom" {
 		t.Fatalf("got %q, want %q", got, "boom|boom")
 	}
 	if delta := after.TotalAlloc - before.TotalAlloc; delta > 16<<20 {
@@ -275,8 +275,8 @@ func TestTailCallFrameLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get stack: %v", err)
 	}
-	if strings.Contains(string(stackVal.Str()), "topTailNative") {
-		t.Errorf("topTailNative(err).stack contains topTailNative:\n%s", stackVal.Str())
+	if strings.Contains(string(stackVal.String()), "topTailNative") {
+		t.Errorf("topTailNative(err).stack contains topTailNative:\n%s", stackVal.String())
 	}
 	if _, err := cx.HostCall(fnVal, storage.Undefined, []storage.Value{cx.StringFromGo("throw")}); err == nil {
 		t.Errorf("topTailNative(throw) did not return an error")

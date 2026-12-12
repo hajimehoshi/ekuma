@@ -23,7 +23,7 @@ func TestReplacedBuilderSlackCloning(t *testing.T) {
 		bufPtr := unsafe.StringData(b.String())
 
 		v := quiet.ReplacedBuilder(q, &b, true)
-		got := string(v.Str())
+		got := string(v.String())
 		if got != "0123456789" {
 			t.Errorf("got %q, want %q", got, "0123456789")
 		}
@@ -40,7 +40,7 @@ func TestReplacedBuilderSlackCloning(t *testing.T) {
 		bufPtr := unsafe.StringData(b.String())
 
 		v := quiet.ReplacedBuilder(q, &b, true)
-		got := string(v.Str())
+		got := string(v.String())
 		if got != want {
 			t.Errorf("got len=%d, want len=%d", len(got), len(want))
 		}
@@ -49,7 +49,7 @@ func TestReplacedBuilderSlackCloning(t *testing.T) {
 		}
 		// Slicing the detached 100-byte result shares the 100-byte cloned buffer, not bufPtr.
 		sub := r.Substring(v, 10, 80)
-		subStr := string(sub.Str())
+		subStr := string(sub.String())
 		if unsafe.Pointer(unsafe.StringData(subStr)) == unsafe.Add(unsafe.Pointer(bufPtr), 10) {
 			t.Error("slice of shrunk <4 KiB result retained original builder buffer")
 		}
@@ -63,7 +63,7 @@ func TestReplacedBuilderSlackCloning(t *testing.T) {
 		bufPtr := unsafe.StringData(b.String())
 
 		v := quiet.ReplacedBuilder(q, &b, true)
-		got := string(v.Str())
+		got := string(v.String())
 		if got != want {
 			t.Errorf("got len=%d, want len=%d", len(got), len(want))
 		}

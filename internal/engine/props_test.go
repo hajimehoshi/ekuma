@@ -254,8 +254,8 @@ func TestReadNamedSlotDoesNotDisplaceCacheOnUncachedPaths(t *testing.T) {
 func TestStringIteratorClearsStringOnExhaustion(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	it := quiet.NewStringIterator("a")
-	if v, ok := quiet.StringIteratorStep(cx.Quiet(), nil, it); !ok || v.Str() != "a" {
-		t.Fatalf("first step = (%q, %v), want (\"a\", true)", v.Str(), ok)
+	if v, ok := quiet.StringIteratorStep(cx.Quiet(), nil, it); !ok || v.String() != "a" {
+		t.Fatalf("first step = (%q, %v), want (\"a\", true)", v.String(), ok)
 	}
 	if it.Str() != "" {
 		t.Errorf("exhausted StringIterator retained Str = %q", it.Str())
@@ -324,7 +324,7 @@ func TestSealOrFreezePrivateShapeInvalidatesReadIC(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScriptEvaluation: %v", err)
 	}
-	if got, want := string(v.Str()), "42,42,99,99,7,7"; got != want {
+	if got, want := string(v.String()), "42,42,99,99,7,7"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

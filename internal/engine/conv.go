@@ -90,12 +90,12 @@ func (cx *ExecutionContext) ToNumber(v storage.Value) float64 {
 	case storage.KindTrue:
 		return 1
 	case storage.KindString:
-		if n := len(o.Text()); n > 0 && n <= shortstrings.MaxBytes {
+		if n := len(o.RawString()); n > 0 && n <= shortstrings.MaxBytes {
 			if f, ok := shortstrings.ParseShortFloat(v.ShortStringBits(), n); ok {
 				return f
 			}
 		}
-		return numconv.StringToNumber(v.Str(), cx.Poll)
+		return numconv.StringToNumber(v.String(), cx.Poll)
 	case storage.KindSymbol:
 		cx.ThrowTypeError("cannot convert a Symbol value to a number")
 	case storage.KindBigInt:
@@ -153,7 +153,7 @@ func (cx *ExecutionContext) ToString(v storage.Value) wtf8.String {
 	}
 	switch o.Kind() {
 	case storage.KindString:
-		return v.Str()
+		return v.String()
 	case storage.KindNull:
 		return "null"
 	case storage.KindFalse:
@@ -251,7 +251,7 @@ func (cx *ExecutionContext) ToBigInt(v storage.Value) storage.Value {
 	case storage.KindTrue:
 		return cx.NewBigIntInt64(1)
 	case storage.KindString:
-		s := p.Str()
+		s := p.String()
 		if n, ok := numconv.ParseSmallBigInt(s); ok {
 			return cx.NewBigIntInt64(n)
 		}
@@ -340,7 +340,7 @@ func (cx *ExecutionContext) compareBigIntLeft(x *big.Int, b storage.Value) stora
 		return compareBigFloat(x, b.Number())
 	case b.IsString():
 		limit := cx.bigIntParseLimit()
-		cmp, ok := numconv.CompareBigIntString(x, b.Str(), limit, cx.Poll)
+		cmp, ok := numconv.CompareBigIntString(x, b.String(), limit, cx.Poll)
 		if ok {
 			return storage.CmpResult(cmp + 1)
 		}
@@ -443,16 +443,16 @@ func (cx *ExecutionContext) addValues(a, b storage.Value) storage.Value {
 	}
 	if as || bs {
 		// The sum of a number and the empty string, in either order, is the string of the number.
-		// Text() of every kind of string has the byte length of its contents.
+		// RawString() of every kind of string has the byte length of its contents.
 		if as && b.IsNumber() {
-			if len(a.RawObject().Text()) == 0 {
+			if len(a.RawObject().RawString()) == 0 {
 				return cx.toStringValue(b)
 			}
 			var buf [32]byte
 			return cx.concatStringASCIIBytes(a, numconv.AppendNumber(buf[:0], b.Number()))
 		}
 		if bs && a.IsNumber() {
-			if len(b.RawObject().Text()) == 0 {
+			if len(b.RawObject().RawString()) == 0 {
 				return cx.toStringValue(a)
 			}
 			var buf [32]byte

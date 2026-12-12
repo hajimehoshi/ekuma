@@ -320,7 +320,7 @@ func (c *sparseIndexCache) checkSparseIndices(s *Shape) {
 	var want []uint32
 	for _, k := range s.Keys() {
 		if k.kind == KindString {
-			if i, ok := StringIndex(k.Text()); ok {
+			if i, ok := StringIndex(k.RawString()); ok {
 				want = append(want, i)
 			}
 		}

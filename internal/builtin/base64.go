@@ -254,7 +254,7 @@ func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, valu
 // stringUTF16LenPolled returns the UTF-16 code unit length of sVal, polling cx periodically for
 // long strings whose ASCII status is not yet cached.
 func stringUTF16LenPolled(cx *engine.ExecutionContext, sVal storage.Value) int {
-	s := sVal.Str()
+	s := sVal.String()
 	if len(s) <= decodeRun {
 		return sVal.StringLength()
 	}
@@ -282,7 +282,7 @@ func fromHex(cx *engine.ExecutionContext, sVal storage.Value, maxLength int) dec
 		r.err = "the hex string has an odd length"
 		return r
 	}
-	s := sVal.Str()
+	s := sVal.String()
 	// A character that is not ASCII starts within the first len(s)/2 pairs of bytes, and none
 	// of its bytes is a digit.
 	r.bytes = make([]byte, 0, min(maxLength, len(s)/2, maxInitialDecodeCap))
@@ -329,7 +329,7 @@ func stringOption(cx *engine.ExecutionContext, opts *storage.Object, name string
 		return choices[0]
 	}
 	if v.IsString() {
-		s := v.Str()
+		s := v.String()
 		if slices.Contains(choices, s) {
 			return s
 		}
@@ -372,7 +372,7 @@ func encodedStringValueArg(cx *engine.ExecutionContext, args []storage.Value) st
 }
 
 func encodedStringArg(cx *engine.ExecutionContext, args []storage.Value) wtf8.String {
-	return encodedStringValueArg(cx, args).Str()
+	return encodedStringValueArg(cx, args).String()
 }
 
 func base64DecodeOptions(cx *engine.ExecutionContext, options storage.Value) (bool, wtf8.String) {

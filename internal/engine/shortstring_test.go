@@ -216,8 +216,8 @@ func TestStringValueBoundaries(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := v.Str(); got != tc.want {
-				t.Errorf("Str() = %q, want %q", got, tc.want)
+			if got := v.String(); got != tc.want {
+				t.Errorf("String() = %q, want %q", got, tc.want)
 			}
 			if !storage.IsStrictlyEqual(v, cx.NewString(tc.want)) {
 				t.Error("value differs from NewString")
@@ -357,8 +357,8 @@ func TestShortStringProtoStart(t *testing.T) {
 	if got := cx.GetV(v, cx.Key(storage.KeyLength)); got.Number() != 5 {
 		t.Errorf("GetV(length) = %v, want 5", got)
 	}
-	if got := cx.Index(v, 1); got.Str() != "e" {
-		t.Errorf("Index(1) = %q, want \"e\"", got.Str())
+	if got := cx.Index(v, 1); got.String() != "e" {
+		t.Errorf("Index(1) = %q, want \"e\"", got.String())
 	}
 	if got := cx.Index(v, 10); got.Number() != 99 {
 		t.Errorf("Index(10) = %v, want 99", got)

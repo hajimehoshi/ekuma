@@ -435,7 +435,7 @@ func holderName(cx *ExecutionContext, o *storage.Object) string {
 		}
 	}
 	if v, ok := storage.DiagnosticDataProperty(o, cx.WellKnownSymbol(storage.SymbolToStringTag)); ok && v.IsString() {
-		return string(v.Str()) + "."
+		return string(v.String()) + "."
 	}
 	return ""
 }

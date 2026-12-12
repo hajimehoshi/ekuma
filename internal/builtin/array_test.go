@@ -206,8 +206,8 @@ func TestArrayIterationRepresentations(t *testing.T) {
 
 		"ok";
 	`)
-	if got.Str() != "ok" {
-		t.Fatalf("got %q, want ok", got.Str())
+	if got.String() != "ok" {
+		t.Fatalf("got %q, want ok", got.String())
 	}
 }
 

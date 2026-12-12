@@ -51,7 +51,7 @@ func snapshotError(cx *engine.ExecutionContext, v storage.Value) string {
 		// Walk prototype chain without invoking JS getters.
 		for cur := o; cur != nil; cur = cx.ProtoOf(cur) {
 			if d, ok := cx.GetOwnProperty(cur, nameKey); ok && !d.IsAccessor() && d.Value().IsString() {
-				return string(d.Value().Str())
+				return string(d.Value().String())
 			}
 		}
 		return "Object"
@@ -83,7 +83,7 @@ func snapshotValue(cx *engine.ExecutionContext, v storage.Value, seen map[*stora
 		}
 		return strconv.FormatFloat(n, 'g', -1, 64)
 	case v.IsString():
-		return strconv.Quote(string(v.Str()))
+		return strconv.Quote(string(v.String()))
 	case v.IsBigInt():
 		return v.BigInt().String() + "n"
 	case v.IsSymbol():

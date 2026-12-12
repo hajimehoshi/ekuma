@@ -99,14 +99,14 @@ func (r *RealmPart) LocalString(v Value) Value {
 		return v
 	}
 	// The empty string and the strings of one character are never short strings of a realm.
-	if s := v.o.Text(); len(s) > 1 && len(s) <= shortstrings.MaxBytes {
+	if s := v.o.RawString(); len(s) > 1 && len(s) <= shortstrings.MaxBytes {
 		return r.ShortString(s)
 	}
 	return ObjectValue(newText(&textObject{
 		kind:       KindString,
 		flags:      ObjASCIIKnown | ObjASCII,
 		shape:      r.shapes.str,
-		text:       v.o.Text(),
+		text:       v.o.RawString(),
 		objectTail: &zeroTail,
 	}))
 }

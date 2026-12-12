@@ -271,7 +271,7 @@ func TestKernels(t *testing.T) {
 func TestDateNameHookPreservesNativeFrame(t *testing.T) {
 	var hook storage.Value
 	builtin.SetDateTimeZoneName(func(cx *engine.ExecutionContext, _ datetime.TimeZone, _, _ int64) string {
-		return string(cx.Call(hook.Object(), storage.Undefined).Str())
+		return string(cx.Call(hook.Object(), storage.Undefined).String())
 	})
 	t.Cleanup(func() {
 		builtin.SetDateTimeZoneName(nil)
@@ -289,7 +289,7 @@ func TestDateNameHookPreservesNativeFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(v.Str()); !strings.HasSuffix(got, " (native caller)") {
+	if got := string(v.String()); !strings.HasSuffix(got, " (native caller)") {
 		t.Errorf("toString returned %q, want a name from a hook called in the native frame", got)
 	}
 }

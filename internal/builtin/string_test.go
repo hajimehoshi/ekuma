@@ -70,7 +70,7 @@ func TestAppendStringPartSurrogateBoundary(t *testing.T) {
 		const r = String.raw({ raw: ["\uD800", "\uDE00"] }, "");
 		(c === "\u{10200}") + "," + (r === "\u{10200}") + "," + c.isWellFormed() + "," + r.isWellFormed();
 	`)
-	if got, want := string(res.Str()), "true,true,true,true"; got != want {
+	if got, want := string(res.String()), "true,true,true,true"; got != want {
 		t.Errorf("concat/raw surrogate merge = %q, want %q", got, want)
 	}
 }
@@ -86,7 +86,7 @@ func TestStringHTMLEscaping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := v.Str(), wtf8.String(`<a name="a&quot;b&quot;c">hi</a>`); got != want {
+	if got, want := v.String(), wtf8.String(`<a name="a&quot;b&quot;c">hi</a>`); got != want {
 		t.Errorf("anchor = %q, want %q", got, want)
 	}
 }
@@ -113,7 +113,7 @@ func TestApplyUntrustedLengthThrowsWithoutLargeAllocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := v.Str(); got != "boom" {
+	if got := v.String(); got != "boom" {
 		t.Errorf("caught = %q, want \"boom\"", got)
 	}
 }
@@ -141,7 +141,7 @@ func TestStringPadAndCaseShortStrings(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "0000000000000042|0101010101010142|0120120120120142|4201201201201201|éééééééééééééé42|É|é|SS"
-	if got := string(v.Str()); got != want {
+	if got := string(v.String()); got != want {
 		t.Errorf("pad/case:\ngot  %q\nwant %q", got, want)
 	}
 }
@@ -564,8 +564,8 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 				parent = cx.Get(arr, storage.IndexKey(0))
 				child = cx.Get(arr, storage.IndexKey(1))
 			})
-			if got := sharesBacking(parent.Str(), child.Str()); got != tt.wantShare {
-				t.Errorf("sharesBacking = %v, want %v (parent len=%d, child len=%d)", got, tt.wantShare, len(parent.Str()), len(child.Str()))
+			if got := sharesBacking(parent.String(), child.String()); got != tt.wantShare {
+				t.Errorf("sharesBacking = %v, want %v (parent len=%d, child len=%d)", got, tt.wantShare, len(parent.String()), len(child.String()))
 			}
 		})
 	}
@@ -691,7 +691,7 @@ func TestStringReplaceAllFunctionalOrderBeforeOverflow(t *testing.T) {
 		}
 		calls + ":" + errName;
 	`)
-	if got, want := string(res.Str()), "2:TypeError"; got != want {
+	if got, want := string(res.String()), "2:TypeError"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

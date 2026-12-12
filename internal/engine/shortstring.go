@@ -17,14 +17,14 @@ func (cx *ExecutionContext) IsWellFormed(s storage.Value) bool {
 	if s.IsShortString() {
 		return shortstrings.IsWellFormed(s.ShortStringBits())
 	}
-	return wtf8.IsWellFormedPoll(s.RawObject().Str(), cx.Poll)
+	return wtf8.IsWellFormedPoll(s.RawObject().String(), cx.Poll)
 }
 
 func (cx *ExecutionContext) ToWellFormed(s storage.Value) storage.Value {
 	if s.IsShortString() {
-		return cx.toWellFormedShort(s, s.ShortStringBits(), len(s.RawObject().Text()))
+		return cx.toWellFormedShort(s, s.ShortStringBits(), len(s.RawObject().RawString()))
 	}
-	text := s.RawObject().Str()
+	text := s.RawObject().String()
 	repaired := wtf8.String(wtf8.ToValidUTF8Poll(text, cx.Poll))
 	if repaired == text {
 		return s
@@ -43,7 +43,7 @@ func (cx *ExecutionContext) toWellFormedShort(s storage.Value, data uint64, n in
 // MapASCII converts s to uppercase if upper is true, or lowercase otherwise.
 // s must be a string; false means it is non-ASCII or too long to pack.
 func (cx *ExecutionContext) MapASCII(s storage.Value, upper bool) (mapped storage.Value, ok bool) {
-	if len(s.RawObject().Text()) > shortstrings.MaxBytes {
+	if len(s.RawObject().RawString()) > shortstrings.MaxBytes {
 		return
 	}
 	mapped, ok = cx.mapASCII(s, upper)
@@ -55,7 +55,7 @@ func (cx *ExecutionContext) mapASCII(s storage.Value, upper bool) (storage.Value
 	if !shortstrings.IsASCII(data) {
 		return storage.Value{}, false
 	}
-	n := len(s.RawObject().Text())
+	n := len(s.RawObject().RawString())
 	var mapped uint64
 	if upper {
 		mapped = shortstrings.ToUpperASCII(data)
@@ -76,7 +76,7 @@ func (cx *ExecutionContext) TrimString(s storage.Value, start, end bool) storage
 	if s.IsShortString() {
 		return cx.trimShortString(s, start, end)
 	}
-	text := s.RawObject().Str()
+	text := s.RawObject().String()
 	trimmed := xstrings.TrimWhiteSpacePoll(text, start, end, cx.Poll)
 	if len(trimmed) == len(text) {
 		return s
@@ -86,7 +86,7 @@ func (cx *ExecutionContext) TrimString(s storage.Value, start, end bool) storage
 
 func (cx *ExecutionContext) trimShortString(s storage.Value, start, end bool) storage.Value {
 	data := s.ShortStringBits()
-	n := len(s.RawObject().Text())
+	n := len(s.RawObject().RawString())
 	var trimmed uint64
 	var trimmedN int
 	if shortstrings.IsASCII(data) {
@@ -115,7 +115,7 @@ func (cx *ExecutionContext) trimShortString(s storage.Value, start, end bool) st
 // RepeatShort returns count copies of s and reports whether the result fits a packed string.
 // s must be a string, and count must be nonnegative.
 func (cx *ExecutionContext) RepeatShort(s storage.Value, count int) (repeated storage.Value, ok bool) {
-	if len(s.RawObject().Text()) > shortstrings.MaxBytes && count != 0 {
+	if len(s.RawObject().RawString()) > shortstrings.MaxBytes && count != 0 {
 		return
 	}
 	repeated, ok = cx.repeatShort(s, count)
@@ -165,7 +165,7 @@ func (cx *ExecutionContext) padShort(s, fill storage.Value, need int, atStart bo
 	var fillLen int
 	if fillN > shortstrings.MaxBytes {
 		// Only the required prefix contributes to the result.
-		text := fill.RawObject().Str()
+		text := fill.RawObject().String()
 		end := wtf8.Seek(text, wtf8.Pos{}, need)
 		fillN = end.Byte
 		if end.Low {

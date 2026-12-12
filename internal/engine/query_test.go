@@ -126,7 +126,7 @@ func TestShortQueryKeyAndHasOwnPropertyPlainAllocs(t *testing.T) {
 	// ShortQueryKey miss allocates only a single combined shortText object (no duplicate ShortText).
 	if allocs := testing.AllocsPerRun(100, func() {
 		k := cx.ShortQueryKey(miss)
-		if !k.Missing() || k.Key().Str() != "z9x8q7" {
+		if !k.Missing() || k.Key().String() != "z9x8q7" {
 			t.Fatalf("ShortQueryKey(miss) = %+v", k)
 		}
 	}); allocs > 1 {
@@ -216,7 +216,7 @@ func TestMissingQueryKeyText(t *testing.T) {
 	if !key.RawObject().IsReversed() {
 		t.Fatal("expected reversed key")
 	}
-	if got := storage.MissingQueryKey(key.RawObject()).Key().Text(); got != "absentProperty" {
+	if got := storage.MissingQueryKey(key.RawObject()).Key().RawString(); got != "absentProperty" {
 		t.Errorf("missing key text = %q", got)
 	}
 }

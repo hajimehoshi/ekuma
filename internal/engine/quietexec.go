@@ -15,12 +15,12 @@ import (
 )
 
 func stringToNumberFast(v storage.Value, poll func()) float64 {
-	if n := len(v.RawObject().Text()); n > 0 && n <= shortstrings.MaxBytes {
+	if n := len(v.RawObject().RawString()); n > 0 && n <= shortstrings.MaxBytes {
 		if f, ok := shortstrings.ParseShortFloat(v.ShortStringBits(), n); ok {
 			return f
 		}
 	}
-	return numconv.StringToNumber(v.Str(), poll)
+	return numconv.StringToNumber(v.String(), poll)
 }
 
 // execQuiet continues an eligible frame after a non-reentering operation succeeds.
@@ -181,7 +181,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				} else if k.IsString() {
 					if idx, ok := k.KnownArrayIndex(); ok {
 						j = int64(idx)
-					} else if n := len(k.RawObject().Text()); n > 0 && n <= shortstrings.MaxBytes {
+					} else if n := len(k.RawObject().RawString()); n > 0 && n <= shortstrings.MaxBytes {
 						data := k.ShortStringBits()
 						if n != 1 && byte(data) == '0' {
 							goto retry
@@ -497,7 +497,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				goto retry
 			}
 			if x.IsString() {
-				if n := len(x.RawObject().Text()); n > 0 && n <= shortstrings.MaxBytes {
+				if n := len(x.RawObject().RawString()); n > 0 && n <= shortstrings.MaxBytes {
 					if u, ok := shortstrings.ParseDecimal(x.ShortStringBits(), n); ok {
 						storage.SetNumber(&regs[i.A], float64(int32(u)|i.C))
 						continue
@@ -747,7 +747,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 		case bytecode.OpCheckConcat:
 			var n int
 			for _, p := range regs[i.B : i.B+i.C] {
-				n += len(p.RawObject().Text())
+				n += len(p.RawObject().RawString())
 				if n > storage.MaxStringLength {
 					goto retry
 				}

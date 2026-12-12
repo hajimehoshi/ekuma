@@ -65,7 +65,7 @@ func (cx *ExecutionContext) stringKey(o *storage.Object) *storage.Object {
 	if k, ok := o.CachedKey(); ok {
 		return k
 	}
-	k := cx.Intern(o.Str())
+	k := cx.Intern(o.String())
 	o.SetExtState(k)
 	return k
 }

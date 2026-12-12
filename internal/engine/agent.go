@@ -614,7 +614,7 @@ const maxStackFrames = 16
 func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, frames, natives int) *storage.ErrorData {
 	name := wtf8.String("Error")
 	if v, ok := storage.DiagnosticDataProperty(e, ag.Key(storage.KeyName)); ok && v.IsString() {
-		name = v.Str()
+		name = v.String()
 	}
 	d := storage.NewErrorData(name, msg)
 	var calls []storage.StackCall
@@ -683,18 +683,18 @@ func (ag *agent) typeName(v storage.Value) wtf8.String {
 	}
 	o := v.RawObject()
 	if v.IsCallable() {
-		if n, ok := storage.DiagnosticDataProperty(o, ag.Key(storage.KeyName)); ok && n.IsString() && n.Str() != "" {
-			return n.Str()
+		if n, ok := storage.DiagnosticDataProperty(o, ag.Key(storage.KeyName)); ok && n.IsString() && n.String() != "" {
+			return n.String()
 		}
 		return "Function"
 	}
 	if c, ok := storage.DiagnosticDataProperty(o, ag.Key(storage.KeyConstructor)); ok && c.IsCallable() {
-		if n, ok := storage.DiagnosticDataProperty(c.RawObject(), ag.Key(storage.KeyName)); ok && n.IsString() && n.Str() != "" && n.Str() != "Object" {
-			return n.Str()
+		if n, ok := storage.DiagnosticDataProperty(c.RawObject(), ag.Key(storage.KeyName)); ok && n.IsString() && n.String() != "" && n.String() != "Object" {
+			return n.String()
 		}
 	}
-	if t, ok := storage.DiagnosticDataProperty(o, ag.WellKnownSymbol(storage.SymbolToStringTag)); ok && t.IsString() && t.Str() != "" {
-		return t.Str()
+	if t, ok := storage.DiagnosticDataProperty(o, ag.WellKnownSymbol(storage.SymbolToStringTag)); ok && t.IsString() && t.String() != "" {
+		return t.String()
 	}
 	return "Object"
 }

@@ -93,7 +93,7 @@ func canonicalizeLocaleList(cx *engine.ExecutionContext, locales storage.Value) 
 		return []string{l.String()}
 	}
 	if locales.IsString() {
-		tag := wtf8.ToValidUTF8Poll(locales.Str(), cx.Poll)
+		tag := wtf8.ToValidUTF8Poll(locales.String(), cx.Poll)
 		c, ok := locale.Canonicalize(tag, cx.Poll)
 		if !ok {
 			cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(cx.NewString(wtf8.String(tag))))

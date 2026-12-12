@@ -385,7 +385,7 @@ func TestJoinPackedNumbers(t *testing.T) {
 		if !v.IsASCII() {
 			t.Fatal("joined packedInts string missing ASCII flag")
 		}
-		if got := string(v.Str()); got[:15] != "-5,-4,-3,-2,-1," {
+		if got := string(v.String()); got[:15] != "-5,-4,-3,-2,-1," {
 			t.Fatalf("unexpected prefix: %q", got[:15])
 		}
 	})
@@ -393,8 +393,8 @@ func TestJoinPackedNumbers(t *testing.T) {
 	t.Run("packedNums_special_values", func(t *testing.T) {
 		a := r.newPackedNumArray([]float64{math.Copysign(0, -1), 1.5, math.NaN(), math.Inf(1), math.Inf(-1)})
 		v, res := r.JoinStrings(a, 5, "|")
-		if res != FastOK || string(v.Str()) != "0|1.5|NaN|Infinity|-Infinity" {
-			t.Fatalf("got %q res=%v", v.Str(), res)
+		if res != FastOK || string(v.String()) != "0|1.5|NaN|Infinity|-Infinity" {
+			t.Fatalf("got %q res=%v", v.String(), res)
 		}
 		if !v.IsASCII() {
 			t.Fatal("joined packedNums string missing ASCII flag")
@@ -404,8 +404,8 @@ func TestJoinPackedNumbers(t *testing.T) {
 	t.Run("empty_packed", func(t *testing.T) {
 		a := r.newPackedIntArray(nil)
 		v, res := r.JoinStrings(a, 0, ",")
-		if res != FastOK || string(v.Str()) != "" {
-			t.Fatalf("got %q res=%v", v.Str(), res)
+		if res != FastOK || string(v.String()) != "" {
+			t.Fatalf("got %q res=%v", v.String(), res)
 		}
 	})
 

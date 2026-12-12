@@ -194,7 +194,7 @@ func TestOversizedBuilderDetachment(t *testing.T) {
 		bufPtr := unsafe.StringData(b.String())
 
 		v := r.NewASCIIBuilderString(&b)
-		got := string(v.Str())
+		got := string(v.String())
 		if got != want {
 			t.Errorf("got len=%d, want len=%d", len(got), len(want))
 		}
@@ -211,7 +211,7 @@ func TestOversizedBuilderDetachment(t *testing.T) {
 		bufPtr := unsafe.StringData(b.String())
 
 		v := r.NewConcatenatedBuilderString(&b, 1)
-		got := string(v.Str())
+		got := string(v.String())
 		if got != want {
 			t.Errorf("got len=%d, want len=%d", len(got), len(want))
 		}

@@ -16,7 +16,7 @@ func IsStrictlyEqual(a, b Value) bool {
 		return a.o == b.o && a.n == b.n
 	}
 	if a.IsShortString() || b.IsShortString() {
-		return a.IsString() && b.IsString() && len(a.o.Text()) == len(b.o.Text()) && math.Float64bits(a.n) == math.Float64bits(b.n)
+		return a.IsString() && b.IsString() && len(a.o.RawString()) == len(b.o.RawString()) && math.Float64bits(a.n) == math.Float64bits(b.n)
 	}
 	if a.o == b.o {
 		return a.o != BigInt64Object || math.Float64bits(a.n) == math.Float64bits(b.n)
@@ -120,5 +120,5 @@ func CompareStrings(a, b Value) int {
 	if aN <= shortstrings.MaxBytes && bN <= shortstrings.MaxBytes {
 		return shortstrings.Compare(math.Float64bits(a.n), aN, math.Float64bits(b.n), bN)
 	}
-	return wtf8.Compare(a.Str(), b.Str())
+	return wtf8.Compare(a.String(), b.String())
 }

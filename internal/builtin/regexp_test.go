@@ -89,11 +89,11 @@ func TestRegExpEscape(t *testing.T) {
 	t.Run("Exhaustive0x0000To0x00FF", func(t *testing.T) {
 		for cp := rune(0); cp <= 0x00FF; cp++ {
 			single := wtf8.String(string(cp))
-			if got, want := callEscape(single).Str(), referenceRegExpEscape(single); got != want {
+			if got, want := callEscape(single).String(), referenceRegExpEscape(single); got != want {
 				t.Errorf("RegExp.escape(U+%04X) = %q, want %q", cp, got, want)
 			}
 			prefixed := wtf8.String("_" + string(cp))
-			if got, want := callEscape(prefixed).Str(), referenceRegExpEscape(prefixed); got != want {
+			if got, want := callEscape(prefixed).String(), referenceRegExpEscape(prefixed); got != want {
 				t.Errorf("RegExp.escape(\"_\" + U+%04X) = %q, want %q", cp, got, want)
 			}
 		}
@@ -189,11 +189,11 @@ func TestRegExpEscape(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := callEscape(tc.in)
-			if got.Str() != tc.want {
-				t.Errorf("RegExp.escape(%q) = %q, want %q", tc.in, got.Str(), tc.want)
+			if got.String() != tc.want {
+				t.Errorf("RegExp.escape(%q) = %q, want %q", tc.in, got.String(), tc.want)
 			}
-			if ref := referenceRegExpEscape(tc.in); got.Str() != ref {
-				t.Errorf("RegExp.escape(%q) = %q, reference = %q", tc.in, got.Str(), ref)
+			if ref := referenceRegExpEscape(tc.in); got.String() != ref {
+				t.Errorf("RegExp.escape(%q) = %q, reference = %q", tc.in, got.String(), ref)
 			}
 		})
 	}
@@ -506,7 +506,7 @@ func TestRegExpReplaceGetSubstitutionBeforeOverflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScriptEvaluation: %v", err)
 	}
-	if got, want := string(v.Str()), "TypeError"; got != want {
+	if got, want := string(v.String()), "TypeError"; got != want {
 		t.Errorf("error name = %q, want %q", got, want)
 	}
 }
@@ -558,7 +558,7 @@ func TestRegExpReplaceCustomMatchAfterFastPathOverflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScriptEvaluation: %v", err)
 	}
-	if got, want := string(v.Str()), "TypeError"; got != want {
+	if got, want := string(v.String()), "TypeError"; got != want {
 		t.Errorf("error name = %q, want %q", got, want)
 	}
 }
@@ -593,7 +593,7 @@ func TestRegExpSplitFlagsLengthOverflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScriptEvaluation: %v", err)
 	}
-	if got, want := string(v.Str()), "RangeError"; got != want {
+	if got, want := string(v.String()), "RangeError"; got != want {
 		t.Errorf("error name = %q, want %q", got, want)
 	}
 }

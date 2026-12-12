@@ -119,7 +119,7 @@ func ObjectCreationRealm(v Value) *Realm {
 
 // ParseScriptValue parses the JavaScript string src as a script of r.
 func ParseScriptValue(ctx context.Context, r *Realm, name string, src Value) (*Script, error) {
-	return r.parseScript(ctx, name, src.value.Str())
+	return r.parseScript(ctx, name, src.value.String())
 }
 
 // ParseConservativeScript is [Realm.ParseScript] without the compiler's assignment shortcuts.

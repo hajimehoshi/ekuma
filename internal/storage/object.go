@@ -39,10 +39,9 @@ const (
 	ObjExotic
 )
 
-// ObjReversed marks a string whose Text holds its contents with the bytes in reverse order.
-// Its bit is that of ObjFrozenLength, which only arrays and private names use. The byte length,
-// the ASCII-ness and the UTF-16 length of Text are those of the contents, so only a read of the
-// contents themselves needs [Object.Str].
+// ObjReversed marks a string whose [Object.RawString] returns its bytes in reverse order.
+// Reversal preserves byte length, UTF-16 length and ASCII status.
+// Use [Object.String] to read the contents in order.
 const ObjReversed = ObjFrozenLength
 
 // ObjExclusive marks a string or BigInt owned by a variable's register and eligible for
@@ -176,16 +175,16 @@ type Object struct {
 
 	// slots points to the values of the named properties in the order of the shape. Primitive
 	// values have none: a string or a symbol is a [textObject] whose text begins at this offset.
-	// See [Object.Text].
+	// See [Object.RawString].
 	slots *Value
 }
 
-// Text returns the content of a string or the description of a symbol. A string marked
-// ObjReversed holds its bytes in reverse order. Packed-string sentinels use zero bytes to carry
-// only the byte length. o must be a string or a symbol.
-func (o *Object) Text() wtf8.String {
+// RawString returns the stored bytes of a string or the description of a symbol.
+// The bytes are reversed when [ObjReversed] is set. For packed short string
+// placeholders, only the byte length is meaningful.
+func (o *Object) RawString() wtf8.String {
 	if ValidateExec && o.kind != KindString && o.kind != KindSymbol {
-		panic("storage: Text on non-string/symbol object")
+		panic("storage: RawString on non-string/symbol object")
 	}
 	return (*textObject)(unsafe.Pointer(o)).text
 }
@@ -195,10 +194,10 @@ func (o *Object) isShortPlaceholder() bool {
 	return o.kind == KindString && o.flags&objShortPlaceholder != 0
 }
 
-// SetText makes s the text of the string or the symbol o.
-func (o *Object) SetText(s wtf8.String) {
+// SetRawString sets the stored bytes of a string or the description of a symbol.
+func (o *Object) SetRawString(s wtf8.String) {
 	if ValidateExec && (o.kind != KindString && o.kind != KindSymbol || o.isShortPlaceholder()) {
-		panic("storage: SetText on non-string/symbol or short-string placeholder")
+		panic("storage: SetRawString on non-string/symbol or short-string placeholder")
 	}
 	(*textObject)(unsafe.Pointer(o)).text = s
 }
@@ -1149,7 +1148,7 @@ func IsObjectPrototypeKey(key *Object) bool {
 	if key == nil || key.kind != KindString {
 		return false
 	}
-	switch key.Str() {
+	switch key.String() {
 	case "constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable",
 		"toString", "toLocaleString", "valueOf", "__proto__",
 		"__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__":

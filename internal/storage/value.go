@@ -127,7 +127,7 @@ func ObjectValue(o *Object) Value {
 		o: o,
 	}
 	if v.IsShortString() {
-		v.n = math.Float64frombits(shortstrings.Pack(o.Str()))
+		v.n = math.Float64frombits(shortstrings.Pack(o.String()))
 	}
 	return v
 }
@@ -271,7 +271,7 @@ func ToBoolean(v Value) bool {
 	case KindNull, KindFalse, KindHTMLDDA:
 		return false
 	case KindString:
-		return len(o.Text()) != 0
+		return len(o.RawString()) != 0
 	case KindBigInt:
 		// Zero fits in an int64.
 		return o != BigInt64Object || math.Float64bits(v.n) != 0

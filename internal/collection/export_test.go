@@ -160,7 +160,7 @@ func (t *Table) checkIndex() error {
 			var ok bool
 			if e.key.IsString() {
 				strs++
-				at, ok = t.strs[e.key.Str()]
+				at, ok = t.strs[e.key.String()]
 			} else {
 				objs++
 				at, ok = t.objs[objKey(e.key)]

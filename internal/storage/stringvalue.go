@@ -16,7 +16,7 @@ import (
 )
 
 func (v Value) IsShortString() bool {
-	return v.IsString() && len(v.o.Text()) <= shortstrings.MaxBytes
+	return v.IsString() && len(v.o.RawString()) <= shortstrings.MaxBytes
 }
 
 // ShortStringBits returns the packed bytes of v. v must be a short string.
@@ -31,7 +31,7 @@ func (v Value) ShortStringBits() uint64 {
 // The first byte occupies the low bits.
 func (v Value) PackedShortString() (uint64, int, bool) {
 	if v.IsString() {
-		if n := len(v.o.Text()); n <= shortstrings.MaxBytes {
+		if n := len(v.o.RawString()); n <= shortstrings.MaxBytes {
 			return math.Float64bits(v.n), n, true
 		}
 	}
@@ -90,7 +90,7 @@ func (r *RealmPart) CopyString(v Value) Value {
 		return v
 	}
 	if v.IsShortString() {
-		return r.NewString(v.Str())
+		return r.NewString(v.String())
 	}
 
 	// Only the newest string can extend a builder. Move it to the copy so
@@ -99,18 +99,18 @@ func (r *RealmPart) CopyString(v Value) Value {
 	flags := o.flags & (ObjASCIIKnown | ObjASCII | ObjReversed)
 	if rb := HeadBuilder(o); rb != nil {
 		o.ClearBuilder()
-		return r.ExtendHeadString(o, o.Text(), flags, rb)
+		return r.ExtendHeadString(o, o.RawString(), flags, rb)
 	}
 	if sb := TailBuilder(o); sb != nil {
 		o.ClearBuilder()
-		return r.ExtendTailString(o, o.Text(), flags, sb)
+		return r.ExtendTailString(o, o.RawString(), flags, sb)
 	}
 	if d := DequeBuilder(o); d != nil {
 		o.SetExtState(nil)
 		return r.NewDequeString(d, o.IsASCII())
 	}
 
-	s := v.Str()
+	s := v.String()
 	// Inline text shares an allocation with the source realm's string object.
 	if len(s) <= maxDetachBytes {
 		return r.NewConcatenatedString(wtf8.Clone(s), o.ExtConcatCount())
@@ -471,7 +471,7 @@ func (r *RealmPart) NumberToString(n float64) Value {
 }
 
 func (v Value) ShortText() wtf8.String {
-	return shortstrings.String(math.Float64bits(v.n), len(v.o.Text()))
+	return shortstrings.String(math.Float64bits(v.n), len(v.o.RawString()))
 }
 
 const shortStrCacheSize = 2048
@@ -485,16 +485,16 @@ type shortStrCacheEntry struct {
 // CachedStr returns the content of the string v.
 func (r *RealmPart) CachedStr(v Value) wtf8.String {
 	if v.o.flags&ObjInterned != 0 {
-		return v.o.Text()
+		return v.o.RawString()
 	}
 	if !v.IsShortString() {
-		return v.o.Str()
+		return v.o.String()
 	}
 	return r.cachedShortStr(v)
 }
 
 func (r *RealmPart) cachedShortStr(v Value) wtf8.String {
-	n := len(v.o.Text())
+	n := len(v.o.RawString())
 	data := math.Float64bits(v.n)
 	if n <= 1 && data < 128 {
 		return shortstrings.String(data, n)
@@ -516,11 +516,11 @@ func (r *RealmPart) cachedShortStr(v Value) wtf8.String {
 	return s
 }
 
-// Str returns the content of the string value.
-func (v Value) Str() wtf8.String {
+// String returns the content of the string value.
+func (v Value) String() wtf8.String {
 	// Keep the cached-text path small enough to inline.
 	if v.o.flags&ObjInterned != 0 {
-		return v.o.Text()
+		return v.o.RawString()
 	}
 	return v.stringSlow()
 }
@@ -529,7 +529,7 @@ func (v Value) stringSlow() wtf8.String {
 	if v.IsShortString() {
 		return v.ShortText()
 	}
-	return v.o.Str()
+	return v.o.String()
 }
 
 // RawString returns the WTF-8 bytes of the string v, in reverse order when [ObjReversed] is set.
@@ -538,13 +538,13 @@ func (v Value) RawString() wtf8.String {
 	if v.IsShortString() && v.o.flags&ObjInterned == 0 {
 		return v.ShortText()
 	}
-	return v.o.Text()
+	return v.o.RawString()
 }
 
 // StringLength returns the number of UTF-16 code units in the string value.
 func (v Value) StringLength() int {
 	if v.o.flags&(ObjASCIIKnown|ObjASCII) == ObjASCIIKnown|ObjASCII {
-		return len(v.o.Text())
+		return len(v.o.RawString())
 	}
 	return v.stringLengthSlow()
 }
@@ -555,7 +555,7 @@ func (v Value) stringLengthSlow() int {
 		if v.o.flags&(ObjInterned|ObjASCIIKnown) == ObjInterned {
 			v.o.classifyASCII()
 		}
-		return shortstrings.Len(math.Float64bits(v.n), len(v.o.Text()))
+		return shortstrings.Len(math.Float64bits(v.n), len(v.o.RawString()))
 	}
 	return v.o.StringLength()
 }
@@ -578,19 +578,19 @@ func (v Value) MaterializeString() *Object {
 func (v Value) WriteStringTo(b *wtf8.Buffer) {
 	if v.IsShortString() {
 		data := shortstrings.Bytes(math.Float64bits(v.n))
-		b.WriteStringBytes(data[:len(v.o.Text())])
+		b.WriteStringBytes(data[:len(v.o.RawString())])
 		return
 	}
-	b.WriteString(v.o.Str())
+	b.WriteString(v.o.String())
 }
 
 // TryWriteStringTo appends the string value to b when it fits within b.Limit.
 func (v Value) TryWriteStringTo(b *wtf8.LimitedBuffer) bool {
 	if v.IsShortString() {
 		data := shortstrings.Bytes(math.Float64bits(v.n))
-		return b.TryWriteStringBytes(data[:len(v.o.Text())])
+		return b.TryWriteStringBytes(data[:len(v.o.RawString())])
 	}
-	return b.TryWriteString(v.o.Str())
+	return b.TryWriteString(v.o.String())
 }
 
 // UnitAt returns the code unit at i in the string value. i must be in range.
@@ -612,7 +612,7 @@ func (v Value) CodePointAt(i int) rune {
 // Substring returns the string's code units from start up to end, which must be in range and in order.
 func (v Value) Substring(start, end int) wtf8.String {
 	if v.o.flags&(ObjASCIIKnown|ObjASCII|ObjReversed) == ObjASCIIKnown|ObjASCII {
-		return v.o.Text()[start:end]
+		return v.o.RawString()[start:end]
 	}
 	return v.substringSlow(start, end)
 }
@@ -631,20 +631,20 @@ func (v Value) SubstringEquals(start, end int, other Value) bool {
 	if !v.IsShortString() {
 		part := v.o.Substring(start, end)
 		if other.IsShortString() {
-			return len(part) == len(other.o.Text()) && shortstrings.Pack(part) == math.Float64bits(other.n)
+			return len(part) == len(other.o.RawString()) && shortstrings.Pack(part) == math.Float64bits(other.n)
 		}
-		return part == other.o.Str()
+		return part == other.o.String()
 	}
 	data, n := shortstrings.Slice(math.Float64bits(v.n), start, end)
 	if other.IsShortString() {
-		return n == len(other.o.Text()) && data == math.Float64bits(other.n)
+		return n == len(other.o.RawString()) && data == math.Float64bits(other.n)
 	}
 	return false
 }
 
 func (v Value) WriteShortString(b *strings.Builder) {
 	data := shortstrings.Bytes(math.Float64bits(v.n))
-	b.Write(data[:len(v.o.Text())])
+	b.Write(data[:len(v.o.RawString())])
 }
 
 const (
@@ -731,7 +731,7 @@ func (r *RealmPart) SliceString(parent Value, piece wtf8.String) Value {
 	if len(piece) <= shortstrings.MaxBytes {
 		return r.NewString(piece)
 	}
-	shareBacking := parent.IsString() && !parent.IsShortString() && parent.o.flags&objOwnedText != 0 && len(parent.o.Text()) < minDetachParentBytes
+	shareBacking := parent.IsString() && !parent.IsShortString() && parent.o.flags&objOwnedText != 0 && len(parent.o.RawString()) < minDetachParentBytes
 	if parent.IsString() && !parent.IsShortString() && parent.o.IsASCII() {
 		if ValidateExec && !wtf8.IsASCII(piece) {
 			panic("storage: SliceString non-ASCII piece from ASCII parent")
@@ -758,7 +758,7 @@ func (r *RealmPart) SliceString(parent Value, piece wtf8.String) Value {
 // Substring returns the code units of s from start up to end, which must be in range and in order.
 func (r *RealmPart) Substring(s Value, start, end int) Value {
 	if !s.IsShortString() {
-		shareBacking := s.o.flags&objOwnedText != 0 && len(s.o.Text()) < minDetachParentBytes
+		shareBacking := s.o.flags&objOwnedText != 0 && len(s.o.RawString()) < minDetachParentBytes
 		sub := s.o.Substring(start, end)
 		if s.o.IsASCII() {
 			return r.substringASCII(sub, shareBacking)
@@ -802,15 +802,15 @@ func (v Value) KnownArrayIndex() (uint32, bool) {
 
 // StringByteLength returns the byte length of the string's canonical WTF-8 encoding.
 func (v Value) StringByteLength() int {
-	return len(v.o.Text())
+	return len(v.o.RawString())
 }
 
 // UnitIndexOf returns the first UTF-16 index of sub at or after from, or -1.
 // Both values must be strings, and from must be nonnegative. poll, which may be nil, is called
 // now and then during a long search.
 func (v Value) UnitIndexOf(sub Value, from int, poll func()) int {
-	if len(v.o.Text()) > shortstrings.MaxBytes && (len(sub.o.Text()) > shortstrings.MaxBytes || sub.o.flags&ObjInterned != 0) {
-		return v.o.UnitIndexOf(sub.o.Str(), from, poll)
+	if len(v.o.RawString()) > shortstrings.MaxBytes && (len(sub.o.RawString()) > shortstrings.MaxBytes || sub.o.flags&ObjInterned != 0) {
+		return v.o.UnitIndexOf(sub.o.String(), from, poll)
 	}
 	return v.shortStringIndex(sub, from, false, poll)
 }
@@ -818,8 +818,8 @@ func (v Value) UnitIndexOf(sub Value, from int, poll func()) int {
 // UnitLastIndexOf returns the last UTF-16 index of sub at or before from, or -1.
 // Both values must be strings, and from must be nonnegative. poll is as for [Value.UnitIndexOf].
 func (v Value) UnitLastIndexOf(sub Value, from int, poll func()) int {
-	if len(v.o.Text()) > shortstrings.MaxBytes && (len(sub.o.Text()) > shortstrings.MaxBytes || sub.o.flags&ObjInterned != 0) {
-		return v.o.UnitLastIndexOf(sub.o.Str(), from, poll)
+	if len(v.o.RawString()) > shortstrings.MaxBytes && (len(sub.o.RawString()) > shortstrings.MaxBytes || sub.o.flags&ObjInterned != 0) {
+		return v.o.UnitLastIndexOf(sub.o.String(), from, poll)
 	}
 	return v.shortStringIndex(sub, from, true, poll)
 }
@@ -856,7 +856,7 @@ func (s Value) IsASCII() bool {
 func (s Value) isASCIISlow() bool {
 	// The bits of a short string tell whether it is ASCII. An interned one has an object of its
 	// own instead of a length sentinel, so its flags can cache the answer.
-	if len(s.o.Text()) <= shortstrings.MaxBytes && s.o.flags&ObjInterned == 0 {
+	if len(s.o.RawString()) <= shortstrings.MaxBytes && s.o.flags&ObjInterned == 0 {
 		return shortstrings.IsASCII(math.Float64bits(s.n))
 	}
 	return s.o.IsASCII()
@@ -866,9 +866,9 @@ func (s Value) isASCIISlow() bool {
 func (v Value) AppendStringBytes(dst []byte) []byte {
 	if v.IsShortString() {
 		data := shortstrings.Bytes(math.Float64bits(v.n))
-		return append(dst, data[:len(v.o.Text())]...)
+		return append(dst, data[:len(v.o.RawString())]...)
 	}
-	return append(dst, v.o.Str()...)
+	return append(dst, v.o.String()...)
 }
 
 // IsASCII reports whether s, which is the [Value.RawString] of v when v is a string, consists of

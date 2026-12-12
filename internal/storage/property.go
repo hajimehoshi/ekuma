@@ -814,7 +814,7 @@ func (r *RealmPart) HasOwnPropertyPlain(o *Object, k Value) (has, ok bool) {
 	case k.IsString():
 		if k.IsShortString() && k.o.flags&ObjInterned == 0 {
 			data := shortstrings.Bytes(math.Float64bits(k.n))
-			n := len(k.o.Text())
+			n := len(k.o.RawString())
 			// s does not escape through StringIndex, lookupInterned, or pendingBuiltinGlobalName.
 			s := wtf8.String(unsafe.String(&data[0], n))
 			if i, ok := StringIndex(s); ok {

@@ -60,13 +60,13 @@ func (sp *Space) RegisteredSymbol(key wtf8.String) *Object {
 // KeyForSymbol implements KeyForSymbol: it returns the key of the symbol sym in the
 // GlobalSymbolRegistry List, and reports whether sym is in it.
 func (sp *Space) KeyForSymbol(sym *Object) (wtf8.String, bool) {
-	if r, ok := sp.symbolRegistry[sym.Text()]; !ok || r != sym {
+	if r, ok := sp.symbolRegistry[sym.RawString()]; !ok || r != sym {
 		return "", false
 	}
-	return sym.Text(), true
+	return sym.RawString(), true
 }
 
 // SymbolDescription returns the description of the symbol sym and whether it has one.
 func SymbolDescription(sym *Object) (wtf8.String, bool) {
-	return sym.Text(), sym.ExtState() != nil
+	return sym.RawString(), sym.ExtState() != nil
 }

@@ -14,7 +14,7 @@ import (
 // are valid until the next match.
 func (q Context) MatchRegExp(re *regexp.Regexp, s storage.Value, start int) []int {
 	m := q.Realm.RegExpMatcher()
-	str := s.Str()
+	str := s.String()
 	ascii := s.IsASCII()
 	m.SetASCII(str, ascii)
 	if !ascii && start > 0 && !s.IsShortString() {
@@ -27,7 +27,7 @@ func (q Context) MatchRegExp(re *regexp.Regexp, s storage.Value, start int) []in
 // even when re is sticky.
 func (q Context) FindRegExp(re *regexp.Regexp, s storage.Value, start int) []int {
 	m := q.Realm.RegExpMatcher()
-	str := s.Str()
+	str := s.String()
 	ascii := s.IsASCII()
 	m.SetASCII(str, ascii)
 	if !ascii && start > 0 && !s.IsShortString() {
@@ -40,7 +40,7 @@ func (q Context) FindRegExp(re *regexp.Regexp, s storage.Value, start int) []int
 // matches starting strictly before the end of s.
 func (q Context) FindRegExpBeforeEnd(re *regexp.Regexp, s storage.Value, start int) []int {
 	m := q.Realm.RegExpMatcher()
-	str := s.Str()
+	str := s.String()
 	ascii := s.IsASCII()
 	m.SetASCII(str, ascii)
 	if !ascii && start > 0 && !s.IsShortString() {
@@ -63,7 +63,7 @@ func (q Context) LastMatchCapture(s storage.Value, caps []int, i int) storage.Va
 	if s.IsASCII() || s.IsShortString() {
 		return Capture(q, s, caps, i)
 	}
-	text := s.RawObject().Str()
+	text := s.RawObject().String()
 	start, end := q.RegExpMatchSpan(i)
 	if storage.ValidateExec {
 		if !q.Realm.RegExpMatcher().HasLastSubject(text) {

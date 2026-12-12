@@ -219,7 +219,7 @@ func dateConstructor(cx *engine.ExecutionContext, this storage.Value, args []sto
 		}
 		v := cx.ToPrimitive(args[0], engine.HintDefault)
 		if v.IsString() {
-			tv = datetime.ParsePolled(string(v.Str()), cx.DefaultTimeZone(), cx)
+			tv = datetime.ParsePolled(string(v.String()), cx.DefaultTimeZone(), cx)
 		} else {
 			tv = datetime.TimeClip(cx.ToNumber(v))
 		}
@@ -451,7 +451,7 @@ func dateToPrimitive(cx *engine.ExecutionContext, this storage.Value, args []sto
 	o := thisObject(cx, this, "Date.prototype[Symbol.toPrimitive]")
 	h := arg(args, 0)
 	if h.IsString() {
-		switch h.Str() {
+		switch h.String() {
 		case "string", "default":
 			return cx.OrdinaryToPrimitive(o, engine.HintString)
 		case "number":

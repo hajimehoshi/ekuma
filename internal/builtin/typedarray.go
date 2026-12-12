@@ -1249,7 +1249,7 @@ func typedArrayJoin(cx *engine.ExecutionContext, this storage.Value, args []stor
 	sepASCII := true
 	if s := arg(args, 0); !s.IsUndefined() {
 		sv := cx.ToStringValue(s)
-		sep = sv.Str()
+		sep = sv.String()
 		sepASCII = sv.IsASCII()
 	}
 	if n == 0 {

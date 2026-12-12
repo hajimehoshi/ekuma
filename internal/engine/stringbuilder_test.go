@@ -34,7 +34,7 @@ func TestStringFromCodeUnits(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := cx.StringFromCodeUnits(tc.units).Str(); got != tc.want {
+			if got := cx.StringFromCodeUnits(tc.units).String(); got != tc.want {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 		})
@@ -44,7 +44,7 @@ func TestStringFromCodeUnits(t *testing.T) {
 func TestCodePointsToStringJoinsSurrogates(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	points := []rune{'a', 'b', 'c', 'd', 'e', 'f', 'g', 0xd83d, 0xde00}
-	if got, want := cx.CodePointsToString(points).Str(), wtf8.String("abcdefg😀"); got != want {
+	if got, want := cx.CodePointsToString(points).String(), wtf8.String("abcdefg😀"); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

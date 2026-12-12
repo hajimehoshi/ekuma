@@ -74,7 +74,7 @@ func checkCollectionSize(cx *engine.ExecutionContext, ok bool) {
 func adderOf(cx *engine.ExecutionContext, o *storage.Object, name *storage.Object) *storage.Object {
 	adder := cx.Get(o, storage.NamedKey(name))
 	if !adder.IsCallable() {
-		cx.ThrowTypeError("the " + wtf8.DisplayUTF8(name.Str()) + " method of the new collection is not a function")
+		cx.ThrowTypeError("the " + wtf8.DisplayUTF8(name.String()) + " method of the new collection is not a function")
 	}
 	return adder.Object()
 }

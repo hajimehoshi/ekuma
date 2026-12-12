@@ -137,7 +137,7 @@ func (r *RealmPart) RecordRegExpOriginals(protoKeys, ctorKeys []*Object) {
 		for _, k := range keys {
 			p, ok := holder.shape.Lookup(k)
 			if !ok || p.slot < 0 {
-				panic("storage: RecordRegExpOriginals: missing property " + k.Text())
+				panic("storage: RecordRegExpOriginals: missing property " + k.RawString())
 			}
 			v := *holder.slotAt(int(p.slot))
 			var val *Object
@@ -147,7 +147,7 @@ func (r *RealmPart) RecordRegExpOriginals(protoKeys, ctorKeys []*Object) {
 				val = v.o
 			}
 			if val == nil {
-				panic("storage: RecordRegExpOriginals: property " + k.Text() + " holds no object")
+				panic("storage: RecordRegExpOriginals: property " + k.RawString() + " holds no object")
 			}
 			o.props = append(o.props, originalProp{
 				holder: holder,

@@ -63,7 +63,7 @@ type segmentsData struct {
 	// units are the code unit indices of the runes, with the length of the string last.
 	// Nil for pure-ASCII strings, where rune index, code unit index, and byte offset are equal.
 	units []int32
-	// bytes are the WTF-8 byte offsets of the runes in str, with len(str.Str()) last.
+	// bytes are the WTF-8 byte offsets of the runes in str, with len(str.String()) last.
 	// Nil for pure-ASCII strings.
 	bytes []int32
 	// bounds are computed on first use.
@@ -161,7 +161,7 @@ func (d *segmentsData) ensureCheckpoints(cx *engine.ExecutionContext) {
 	if d.ascii || d.totalUnits >= 0 {
 		return
 	}
-	s := d.str.Str()
+	s := d.str.String()
 	// Check ASCII in polled chunks first; pure ASCII needs no checkpoint table.
 	allASCII := true
 	for base := 0; base < len(s); base += storage.PollInterval {
@@ -217,7 +217,7 @@ func (d *segmentsData) unitToByte(cx *engine.ExecutionContext, n int) int {
 	if !found {
 		bi--
 	}
-	s := d.str.Str()
+	s := d.str.String()
 	off := int(d.blockBytes[bi])
 	u := int(d.blockUnits[bi])
 	for off < len(s) {
@@ -247,7 +247,7 @@ func (d *segmentsData) byteToUnit(cx *engine.ExecutionContext, byteOff int) int 
 	if !found {
 		bi--
 	}
-	s := d.str.Str()
+	s := d.str.String()
 	off := int(d.blockBytes[bi])
 	u := int(d.blockUnits[bi])
 	for off < byteOff {
@@ -286,7 +286,7 @@ func asciiRunesPolled(cx *engine.ExecutionContext, s wtf8.String) []rune {
 }
 
 func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endByte int) segmentWindow {
-	s := d.str.Str()[startByte:endByte]
+	s := d.str.String()[startByte:endByte]
 	startUnit := d.byteToUnit(cx, startByte)
 	if d.ascii {
 		runes := asciiRunesPolled(cx, s)
@@ -329,7 +329,7 @@ func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endBy
 }
 
 func (d *segmentsData) findSafeWindowEnd(cx *engine.ExecutionContext, fromByte, minEndByte int) int {
-	s := d.str.Str()
+	s := d.str.String()
 	if fromByte >= len(s) {
 		return len(s)
 	}
@@ -353,7 +353,7 @@ func (d *segmentsData) findSafeWindowStart(cx *engine.ExecutionContext, byteOff 
 	if byteOff <= 0 {
 		return 0
 	}
-	s := d.str.Str()
+	s := d.str.String()
 	kind := d.segmenter.kind()
 	next, _ := wtf8.DecodeRune(s[byteOff:])
 	pos := byteOff
@@ -375,10 +375,10 @@ func (d *segmentsData) segmentDataFromWindow(cx *engine.ExecutionContext, w *seg
 	var seg wtf8.String
 	var index float64
 	if w.ascii {
-		seg = d.str.Str()[w.startByte+int(start) : w.startByte+int(end)]
+		seg = d.str.String()[w.startByte+int(start) : w.startByte+int(end)]
 		index = float64(w.startUnit + int(start))
 	} else {
-		seg = d.str.Str()[w.startByte+int(w.bytes[start]) : w.startByte+int(w.bytes[end])]
+		seg = d.str.String()[w.startByte+int(w.bytes[start]) : w.startByte+int(w.bytes[end])]
 		index = float64(w.startUnit + int(w.units[start]))
 	}
 	keys := [4]storage.PropKey{
@@ -421,7 +421,7 @@ func (d *segmentsData) boundaries(cx *engine.ExecutionContext) []segment.Boundar
 	if d.bounds == nil {
 		runes := d.runes
 		if d.units == nil {
-			s := d.str.Str()
+			s := d.str.String()
 			if len(s) == 0 {
 				return nil
 			}
@@ -469,10 +469,10 @@ func (d *segmentsData) segmentData(cx *engine.ExecutionContext, k int) storage.V
 	var seg wtf8.String
 	var index float64
 	if d.units == nil {
-		seg = d.str.Str()[start:end]
+		seg = d.str.String()[start:end]
 		index = float64(start)
 	} else {
-		seg = d.str.Str()[d.bytes[start]:d.bytes[end]]
+		seg = d.str.String()[d.bytes[start]:d.bytes[end]]
 		index = float64(d.units[start])
 	}
 	keys := [4]storage.PropKey{
@@ -575,7 +575,7 @@ func segmenterSegment(cx *engine.ExecutionContext, this storage.Value, args []st
 	sd, _ := storage.IntlData(this).(*segmenterData)
 	requireSegmenter(cx, sd, "segment")
 	str := cx.ToStringValue(arg(args, 0))
-	return storage.ObjectValue(cx.NewIntlObject(cx.Intrinsic(storage.IntrinsicIntlSegmentsPrototype), newSegmentsData(cx, sd, str, str.Str())))
+	return storage.ObjectValue(cx.NewIntlObject(cx.Intrinsic(storage.IntrinsicIntlSegmentsPrototype), newSegmentsData(cx, sd, str, str.String())))
 }
 
 func segmentsContaining(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

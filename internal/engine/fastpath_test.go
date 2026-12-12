@@ -223,7 +223,7 @@ var fastPathMethods = map[string]bool{
 	"ExtendInts":   true,
 
 	// The text of a string, in the words of its slots.
-	"Text":       true,
+	"RawString":  true,
 	"TailBuf":    true,
 	"HeadBuf":    true,
 	"SetBufText": true,
