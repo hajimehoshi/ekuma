@@ -1232,6 +1232,11 @@ func namedDaylightSavingZone(t *testing.T, name string, std, dst zoneType, start
 // the period before the first transition. All times and offsets are in seconds.
 func offsetLocation(t *testing.T, transitions []int64, offsets ...int32) *time.Location {
 	t.Helper()
+	return locationWithFooter(t, "", transitions, offsets...)
+}
+
+func locationWithFooter(t *testing.T, footer string, transitions []int64, offsets ...int32) *time.Location {
+	t.Helper()
 	be := binary.BigEndian
 	var b []byte
 	// TZif v2 has a legacy block followed by one with 64-bit transition times.
@@ -1253,6 +1258,7 @@ func offsetLocation(t *testing.T, transitions []int64, offsets ...int32) *time.L
 		}
 		b = append(b, "LMT\x00"...)
 	}
+	b = append(b, "\n"+footer+"\n"...)
 	loc, err := time.LoadLocationFromTZData("Europe/Berlin", b)
 	if err != nil {
 		t.Fatal(err)
@@ -1322,6 +1328,41 @@ func TestChainedTimeZoneGaps(t *testing.T) {
 	const gap = "1800000000123,5400000000123,5400000000123,range"
 	if want := gap + "," + gap; got != want {
 		t.Errorf("epoch nanoseconds = %s, want %s", got, want)
+	}
+}
+
+func TestFooterTimeZoneTransitions(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		footer     string
+		transition time.Time
+	}{
+		{
+			name:       "year boundary",
+			footer:     "<+05>-5<+06>,J1/2,J200/2",
+			transition: time.Date(2041, 1, 1, 0, 0, 0, 0, time.UTC),
+		},
+		{
+			name:       "before epoch",
+			footer:     "STD0DST,J2/2,J200/2",
+			transition: time.Date(1969, 1, 3, 2, 0, 0, 0, time.UTC),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			vm.SetTimeZone(locationWithFooter(t, tc.footer, nil, 0))
+			vm.SetClock(func() time.Time { return tc.transition })
+			got := run(t, &vm, `
+				const z = Temporal.Now.zonedDateTimeISO();
+				const next = z.subtract({hours: 1}).getTimeZoneTransition("next");
+				const prev = z.add({hours: 22, seconds: 1}).getTimeZoneTransition("previous");
+				[next.epochMilliseconds - Date.now(), prev.epochMilliseconds - Date.now(),
+					z.offsetNanoseconds !== z.subtract({seconds: 1}).offsetNanoseconds].join()
+			`)
+			if got != "0,0,true" {
+				t.Errorf("next, previous and offset change = %s, want 0,0,true", got)
+			}
+		})
 	}
 }
 

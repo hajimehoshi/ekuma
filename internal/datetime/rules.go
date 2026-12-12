@@ -51,49 +51,79 @@ func (z locationZone) Transition(sec int64, next bool) (int64, bool) {
 		if sec >= maxSeconds {
 			return 0, false
 		}
-		t := max(-maxSeconds, sec)
-		off := z.OffsetSeconds(t)
-		for range maxTransitionSteps {
-			_, end := time.Unix(t, 0).In(z.loc).ZoneBounds()
-			if end.IsZero() {
-				return 0, false
-			}
-			if end.Unix() <= t {
-				// After the last recurring transition of a leap year, ZoneBounds
-				// can give December 31 00:00 UTC as the year end. The next year's
-				// rules start on January 1.
-				end = end.Add(24 * time.Hour)
-			}
-			t = end.Unix()
-			if t > maxSeconds {
-				return 0, false
-			}
-			if z.OffsetSeconds(t) != off {
-				return t, true
-			}
+		sec = max(-maxSeconds, sec)
+	} else {
+		if sec <= -maxSeconds {
+			return 0, false
 		}
-		return 0, false
+		sec = min(maxSeconds, sec-1)
 	}
-	if sec <= -maxSeconds {
-		return 0, false
-	}
-	t := min(maxSeconds, sec-1)
-	off := z.OffsetSeconds(t)
+	off := z.OffsetSeconds(sec)
 	for range maxTransitionSteps {
-		start, _ := time.Unix(t, 0).In(z.loc).ZoneBounds()
-		if start.IsZero() {
+		probe, ok := z.transitionProbe(sec, next, off)
+		if !ok {
 			return 0, false
 		}
-		s := start.Unix()
-		if s < -maxSeconds {
-			return 0, false
+		other := z.OffsetSeconds(probe)
+		if other == off {
+			sec = probe
+			continue
 		}
-		if z.OffsetSeconds(s-1) != off {
-			return s, true
+		// A POSIX rule can place a bound outside the year in which
+		// the offset takes effect. Verify the reported boundary first.
+		if next {
+			if z.OffsetSeconds(probe-1) == off {
+				return probe, true
+			}
+			return offsetChange(z, sec, probe, float64(off)*msPerSecond), true
 		}
-		t = s - 1
+		if z.OffsetSeconds(probe+1) == off {
+			return probe + 1, true
+		}
+		return offsetChange(z, probe, sec, float64(other)*msPerSecond), true
 	}
 	return 0, false
+}
+
+// transitionProbe returns a second beyond the current zone period.
+// Before 1970 Go can evaluate a POSIX rule a day ahead at UTC midnight,
+// then revert one second later. Probe that midnight on the way to a bound.
+func (z locationZone) transitionProbe(sec int64, next bool, off int) (int64, bool) {
+	start, end := time.Unix(sec, 0).In(z.loc).ZoneBounds()
+	if next {
+		if end.IsZero() {
+			return 0, false
+		}
+		s := end.Unix()
+		if s <= sec {
+			// ZoneBounds can end a leap year at December 31 00:00 UTC.
+			s += 86400
+		}
+		if sec < 0 {
+			if sec%86400 == 0 {
+				return sec + 1, true
+			}
+			midnight := (min(s, 0)/86400 - 1) * 86400
+			if midnight > sec && z.OffsetSeconds(midnight) != off {
+				return midnight, true
+			}
+		}
+		return s, s > sec && s <= maxSeconds
+	}
+	if start.IsZero() {
+		return 0, false
+	}
+	s := start.Unix()
+	if sec < 0 {
+		if sec%86400 == 0 {
+			return sec - 1, true
+		}
+		midnight := (sec/86400 - 1) * 86400
+		if midnight >= s && z.OffsetSeconds(midnight) != off {
+			return midnight, true
+		}
+	}
+	return s - 1, s <= sec && s > -maxSeconds
 }
 
 // loadedZone is a time zone that [LoadZone] found, or not.
