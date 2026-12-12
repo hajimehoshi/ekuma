@@ -2727,6 +2727,37 @@ func TestBindModuleInCanceledCallback(t *testing.T) {
 func TestModuleEvaluateReentrantCycle(t *testing.T) {
 	ctx := t.Context()
 
+	t.Run("SeparateStacks", func(t *testing.T) {
+		var vm ekuma.VM
+		l := newMemoryModules(&vm, map[string]string{
+			"./a.js": `import "./b.js";`,
+			"./b.js": `import "./a.js"; evaluateD();`,
+			"./c.js": `import "./b.js";`,
+			"./d.js": `import "./c.js"; throw 42;`,
+			"./e.js": `import "./c.js";`,
+		})
+		d, err := l.load(ctx, ekuma.ModuleRequest{
+			Specifier: "./d.js",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var inner ekuma.Value
+		if err := vm.Global().Set(ctx, "evaluateD", vm.FuncOf("evaluateD", func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
+			var err error
+			inner, err = d.Evaluate(ctx)
+			return nil, err
+		})); err != nil {
+			t.Fatal(err)
+		}
+		l.run(t, "./a.js")
+		if state, reason := inner.PromiseState(); state != ekuma.PromiseRejected || !reason.Equal(vm.ValueOf(42)) {
+			t.Errorf("d evaluation = %v, %v, want rejection with 42", state, reason)
+		}
+		l.run(t, "./c.js")
+		l.run(t, "./e.js")
+	})
+
 	t.Run("SyncCyclePromiseIdentity", func(t *testing.T) {
 		var vm ekuma.VM
 		var a, b *ekuma.Module

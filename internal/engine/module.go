@@ -901,7 +901,10 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			return storage.Undefined, true
 		}
 		if dep.status == moduleEvaluating {
-			m.dfsAncestorIndex = min(m.dfsAncestorIndex, dep.dfsAncestorIndex)
+			// Each reentrant evaluation numbers its own stack from zero.
+			if dep.evalStack == stack {
+				m.dfsAncestorIndex = min(m.dfsAncestorIndex, dep.dfsAncestorIndex)
+			}
 		} else {
 			dep = dep.cycleRoot
 			if dep.hasError {
