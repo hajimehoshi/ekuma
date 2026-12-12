@@ -71,7 +71,7 @@ func performShadowRealmEval(cx *engine.ExecutionContext, src wtf8.String, target
 	if !ok {
 		cx.ThrowTypeError("the evaluation in the ShadowRealm threw")
 	}
-	return getWrappedValue(cx.RealmRef(), target, v)
+	return getWrappedValue(cx, cx.RealmRef(), target, v)
 }
 
 var (
@@ -111,7 +111,7 @@ func shadowRealmExportGetter(cx *engine.ExecutionContext, this storage.Value, ar
 	if !cx.HasOwnProperty(exports, k) {
 		cx.ThrowTypeError("the module '" + wtf8.DisplayUTF8(st.specifier) + "' has no export named '" + wtf8.DisplayUTF8(st.exportName.Str()) + "'")
 	}
-	return getWrappedValue(cx.RealmRef(), st.target, cx.Get(exports, k))
+	return getWrappedValue(cx, cx.RealmRef(), st.target, cx.Get(exports, k))
 }
 
 // shadowRealmImportRejected is the code of the functions that throw for a failed import. Their
@@ -124,16 +124,20 @@ func shadowRealmImportRejected(cx *engine.ExecutionContext, this storage.Value, 
 
 // getWrappedValue implements GetWrappedValue creating any wrapped function in dst while
 // inspecting a callable value v in its source realm src.
-func getWrappedValue(dst, src engine.RealmRef, v storage.Value) storage.Value {
+func getWrappedValue(cx *engine.ExecutionContext, dst, src engine.RealmRef, v storage.Value) storage.Value {
 	if !v.IsObject() {
 		return v
 	}
 	if !v.IsCallable() {
-		dst.Enter(func(cx *engine.ExecutionContext) {
-			cx.ThrowTypeError("only primitives and callable objects can cross the boundary of a ShadowRealm")
-		})
+		cx.ThrowTypeError("only primitives and callable objects can cross the boundary of a ShadowRealm")
 	}
-	return storage.ObjectValue(wrappedFunctionCreate(dst, src, v.Object()))
+	var f *storage.Object
+	if _, ok := cx.Completion(func() {
+		f = wrappedFunctionCreate(dst, src, v.Object())
+	}); !ok {
+		cx.ThrowTypeError("cannot wrap the function for the ShadowRealm")
+	}
+	return storage.ObjectValue(f)
 }
 
 // nativeWrappedFunction leads to the code that makes its function objects.
@@ -146,24 +150,21 @@ func init() {
 // wrappedFunctionCreate implements WrappedFunctionCreate creating the wrapped function in dst
 // while reading length and name from target in src.
 func wrappedFunctionCreate(dst, src engine.RealmRef, target *storage.Object) *storage.Object {
+	var length float64
+	var name storage.Value
+	src.Enter(func(scx *engine.ExecutionContext) {
+		if scx.HasOwnProperty(target, storage.NamedKey(scx.Key(storage.KeyLength))) {
+			if l := scx.GetV(storage.ObjectValue(target), scx.Key(storage.KeyLength)); l.IsNumber() {
+				length = math.Max(0, numconv.ToIntegerOrInfinity(l.Number()))
+			}
+		}
+		name = scx.GetV(storage.ObjectValue(target), scx.Key(storage.KeyName))
+	})
 	var f *storage.Object
 	dst.Enter(func(dcx *engine.ExecutionContext) {
 		f = dcx.NewNativeWithState("", 0, nativeWrappedFunction, target)
-		var length float64
-		name := dcx.NewString("")
-		if _, ok := dcx.Completion(func() {
-			src.Enter(func(scx *engine.ExecutionContext) {
-				if scx.HasOwnProperty(target, storage.NamedKey(scx.Key(storage.KeyLength))) {
-					if l := scx.GetV(storage.ObjectValue(target), scx.Key(storage.KeyLength)); l.IsNumber() {
-						length = math.Max(0, numconv.ToIntegerOrInfinity(l.Number()))
-					}
-				}
-				if n := scx.GetV(storage.ObjectValue(target), scx.Key(storage.KeyName)); n.IsString() {
-					name = n
-				}
-			})
-		}); !ok {
-			dcx.ThrowTypeError("cannot wrap the function for the ShadowRealm")
+		if !name.IsString() {
+			name = dcx.NewString("")
 		}
 		dcx.Define(f, dcx.Key(storage.KeyLength), storage.Number(length), storage.FlagConfigurable)
 		dcx.Define(f, dcx.Key(storage.KeyName), name, storage.FlagConfigurable)
@@ -171,32 +172,23 @@ func wrappedFunctionCreate(dst, src engine.RealmRef, target *storage.Object) *st
 	return f
 }
 
-// wrappedFunction is the code of the wrapped functions. Their state is the target, an
-// *storage.Object.
+// wrappedFunction implements OrdinaryWrappedFunctionCall.
 func wrappedFunction(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	target := cx.ActiveNativeState().(*storage.Object)
-	var result storage.Value
-	if _, ok := cx.Completion(func() {
-		result = ordinaryWrappedFunctionCall(cx, target, this, args)
-	}); !ok {
-		cx.ThrowTypeError("the wrapped function threw")
-	}
-	return result
-}
-
-// ordinaryWrappedFunctionCall implements OrdinaryWrappedFunctionCall for the wrapped function
-// of target, whose caller realm is cx.
-func ordinaryWrappedFunctionCall(cx *engine.ExecutionContext, target *storage.Object, this storage.Value, args []storage.Value) storage.Value {
 	caller := cx.RealmRef()
 	targetRealm := cx.FunctionRealm(target)
 	wrappedArgs := make([]storage.Value, len(args))
 	for i, a := range args {
-		wrappedArgs[i] = getWrappedValue(targetRealm, caller, a)
+		wrappedArgs[i] = getWrappedValue(cx, targetRealm, caller, a)
 	}
-	wrappedThis := getWrappedValue(targetRealm, caller, this)
+	wrappedThis := getWrappedValue(cx, targetRealm, caller, this)
 	var result storage.Value
-	targetRealm.Enter(func(tcx *engine.ExecutionContext) {
-		result = tcx.Call(target, wrappedThis, wrappedArgs...)
-	})
-	return getWrappedValue(caller, targetRealm, result)
+	if _, ok := cx.Completion(func() {
+		targetRealm.Enter(func(tcx *engine.ExecutionContext) {
+			result = tcx.Call(target, wrappedThis, wrappedArgs...)
+		})
+	}); !ok {
+		cx.ThrowTypeError("the wrapped function threw")
+	}
+	return getWrappedValue(cx, caller, targetRealm, result)
 }

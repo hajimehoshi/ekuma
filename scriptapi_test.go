@@ -2459,3 +2459,21 @@ func TestBindScriptInCanceledCallback(t *testing.T) {
 		})
 	}
 }
+
+func TestShadowRealmBoundaryErrors(t *testing.T) {
+	var vm ekuma.VM
+	run(t, &vm, `const shadow = new ShadowRealm(), f = shadow.evaluate("x => ({})")`)
+	const boundary = "only primitives and callable objects can cross the boundary of a ShadowRealm"
+	for expr, want := range map[string]string{
+		"f({})":      boundary,
+		"f.call({})": boundary,
+		"f()":        boundary,
+		`f(Object.defineProperty(() => {}, "name", {get() {throw 1}}))`: "cannot wrap the function for the ShadowRealm",
+		`shadow.evaluate("() => {throw 1}")()`:                          "the wrapped function threw",
+	} {
+		got := run(t, &vm, `try { `+expr+`; "returned" } catch (e) { e instanceof TypeError && e.message }`)
+		if got != want {
+			t.Errorf("%s = %q, want caller TypeError %q", expr, got, want)
+		}
+	}
+}
