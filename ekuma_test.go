@@ -4964,3 +4964,14 @@ func TestJSONReviverDepth(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestStackMessageSurrogates(t *testing.T) {
+	var vm ekuma.VM
+	v, err := runScript(t.Context(), &vm, "stack", `new Error("\uD800").stack.charCodeAt(7)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Int() != 0xd800 {
+		t.Errorf("stack message starts with %x, want d800", v.Int())
+	}
+}

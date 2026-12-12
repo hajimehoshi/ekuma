@@ -283,7 +283,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		runJS(t, "unescape", "unescape(S_PERCENT).length", 10, tightMaxGap, false)
 		runJS(t, "JSON_stringify", "JSON.stringify(S_ASCII).length", 2, defaultMaxGap, false)
 		runJS(t, "JSON_parse", "JSON.parse('\"' + S_ASCII + '\"').length", 10, defaultMaxGap, false)
-		runJS(t, "new_Error_surrogate", "new Error(S_SURROGATE).message.length", 10, defaultMaxGap, false)
+		runJS(t, "Error_stack_surrogate", "new Error(S_SURROGATE).stack.length", 10, defaultMaxGap, false)
 		runJS(t, "RegExp_folded", `new RegExp(S_ASCII, "i").test(S_ASCII_UPPER)`, 10, defaultMaxGap, false)
 		runJS(t, "index_long_needle", `S_ASCII.indexOf(S_ASCII.slice(32) + "b")`, 10, defaultMaxGap, false)
 		runJS(t, "index_surrogate", `S_SURROGATE.indexOf(S_SURROGATE.slice(1))`, 10, defaultMaxGap, false)

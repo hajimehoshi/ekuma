@@ -559,7 +559,7 @@ func (cx *ExecutionContext) newError(kind ErrorKind, msg string) *storage.Object
 	}
 	w := storage.Clip(wtf8.FromValidUTF8Poll(clipped, poll), storage.MaxStringLength, "")
 	cx.Define(e, cx.Key(storage.KeyMessage), cx.NewString(w), storage.FlagsHidden)
-	e.SetExtState(cx.newErrorData(e, clipped, len(cx.frames), len(cx.natives)))
+	e.SetExtState(cx.newErrorData(e, w, len(cx.frames), len(cx.natives)))
 	return e
 }
 
@@ -587,11 +587,11 @@ func (cx *ExecutionContext) ThrowSyntaxError(msg string) {
 	cx.throwError(ErrorKindSyntax, msg)
 }
 
-// RecordStack records the stack trace of the new error object e, whose message is msg in UTF-8,
+// RecordStack records the stack trace of the new error object e, whose message is msg in WTF-8,
 // as what [storage.ErrorStack] returns. The running native function constructs e for newTarget:
 // the trace leaves out that function, and the frames up to the call of newTarget when newTarget
 // is running.
-func (ag *agent) RecordStack(e *storage.Object, msg string, newTarget *storage.Object) {
+func (ag *agent) RecordStack(e *storage.Object, msg wtf8.String, newTarget *storage.Object) {
 	frames, natives := len(ag.frames), max(len(ag.natives)-1, 0)
 	for i := frames - 1; i >= 0; i-- {
 		if ag.frames[i].cl == newTarget {
@@ -611,7 +611,7 @@ const maxStackFrames = 16
 // newErrorData returns the error data of the new error e, whose stack trace shows the first
 // frames frames and the first natives calls of native functions. The names that the trace
 // shows are read now, and the trace is formatted when it is first read.
-func (ag *agent) newErrorData(e *storage.Object, msg string, frames, natives int) *storage.ErrorData {
+func (ag *agent) newErrorData(e *storage.Object, msg wtf8.String, frames, natives int) *storage.ErrorData {
 	name := wtf8.String("Error")
 	if v, ok := storage.DiagnosticDataProperty(e, ag.Key(storage.KeyName)); ok && v.IsString() {
 		name = v.Str()

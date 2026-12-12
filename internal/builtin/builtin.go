@@ -1118,7 +1118,7 @@ func errorConstructorNative(kind engine.ErrorKind) engine.NativeFunc {
 			cx.Define(e, cx.Key(storage.KeyError), arg(args, 0), storage.FlagsHidden)
 			cx.Define(e, cx.Key(storage.KeySuppressed), arg(args, 1), storage.FlagsHidden)
 		}
-		cx.RecordStack(e, wtf8.ToValidUTF8Poll(msg, cx.Poll), nt)
+		cx.RecordStack(e, msg, nt)
 		return storage.ObjectValue(e)
 	}
 }

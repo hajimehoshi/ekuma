@@ -201,7 +201,7 @@ var nilPollAllowlist = map[string]string{
 	"wtf8.DisplayUTF8":                                 "bounded to maxDisplayBytes (1 KiB)",
 	"bytecode.disassembler.position":                   "debug bytecode disassembler",
 	"storage.Space.ErrorOf":                            "context-free public Go API (ScriptError.Error)",
-	"storage.StackCall.writeUnpolled":                  "context-free public Go API (ScriptError.Error)",
+	"storage.ErrorStack":                               "context-free public Go API (ScriptError.Error)",
 	"storage.displayBigInt":                            "bounded to maxDisplayBigIntBits",
 	"storage.IsCanonicalNumericString":                 "bounded numeric property key string",
 	"quiet.isWellFormedBounded":                        "bounded to maxRegExpKernelBytes (64 KiB)",
@@ -1236,8 +1236,7 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"storage.NewBigInt":                              "clones shrunk BigInt words bounded by MaxBigIntBits",
 	"storage.RealmPart.ConcatASCIIStrings":           "exact checked output length for ASCII string concat",
 	"storage.displayBigInt":                          "Rsh/Text bounded to 64 leading bits for display",
-	"storage.formatStack":                            "Grow bounded by call stack frame count",
-	"storage.formatStackUnpolled":                    "Grow bounded by call stack frame count",
+	"storage.formatStack":                            "exact sum of clipped fields bounded by MaxStringLength",
 	"storage.Object.TakeDataProperties":              "clones object property slot slice",
 	"storage.RealmPart.CloneOrdinaryObject":          "clones ordinary object property slot slice",
 	"storage.Shape.Keys":                             "clones shape key slice",
@@ -2397,7 +2396,6 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"storage.Space.ShortQueryKey":                    "packed canonical WTF-8 short string bytes",
 	"storage.Value.shortStringIndex":                 "packed canonical WTF-8 short string bytes",
 	"storage.formatStack":                            "canonical WTF-8 stack frames separated by ASCII",
-	"storage.formatStackUnpolled":                    "canonical WTF-8 stack frames separated by ASCII",
 
 	// internal/quiet
 	"quiet.DateToStringKernel": "ASCII check on date formatting buffer",

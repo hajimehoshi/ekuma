@@ -6,6 +6,8 @@ package storage
 import (
 	"unsafe"
 	"weak"
+
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 const (
@@ -54,4 +56,8 @@ func MarkReversedShared(b *ReversedBuilder, n int) {
 // HasOwnedText reports whether v carries the owned-text mark.
 func HasOwnedText(v Value) bool {
 	return v.IsString() && !v.IsShortString() && v.o.flags&objOwnedText != 0
+}
+
+func FormatStack(name, msg wtf8.String, limit int, poll func()) wtf8.String {
+	return formatStack(name, msg, nil, limit, poll)
 }
