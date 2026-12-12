@@ -715,8 +715,8 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			k := regs[i.C]
 			if k.IsNumber() {
 				if idx := uint32(k.Number()); float64(idx) == k.Number() && idx <= storage.MaxArrayIndex && o.IsPlainIndexedDeleteTarget() {
-					if o.HasElementAt(idx) {
-						cx.DeleteElement(o, idx)
+					if o.HasElementAt(idx) && !cx.DeleteElement(o, idx) {
+						goto retry
 					}
 					regs[i.A] = storage.True
 					continue

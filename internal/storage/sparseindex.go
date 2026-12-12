@@ -148,11 +148,12 @@ func growElems(elems []Value, i uint32) bool {
 	return int64(i) < int64(cap(elems)) || int64(i) <= n+n/2+16
 }
 
-// DeleteElement deletes the dense element at index i of o, which must exist. It moves the
-// remaining elements of o to sparse storage when o.elems has become mostly holes, which it
-// checks only if o.elems has at least minSparsifyElems slots and i is a multiple of a power of
-// two between a sixteenth and an eighth of their number.
-func (r *RealmPart) DeleteElement(o *Object, i uint32) {
+// DeleteElement deletes the dense element at index i of o, which must exist.
+// It returns false without changing o if boxing would exceed [MaxValueSliceLen].
+func (r *RealmPart) DeleteElement(o *Object, i uint32) bool {
+	if !o.elemsFit(int64(len(o.elems)), false) {
+		return false
+	}
 	o.StoreElement(i, Hole)
 	n := len(o.elems)
 	if n >= minSparsifyElems {
@@ -161,6 +162,7 @@ func (r *RealmPart) DeleteElement(o *Object, i uint32) {
 			r.sparsifyElems(o)
 		}
 	}
+	return true
 }
 
 // sparsifyElems moves the non-hole elements of o.elems into o's shape and releases o.elems when

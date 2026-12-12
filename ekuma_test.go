@@ -4815,27 +4815,24 @@ func TestDensifyInterruptAtomic(t *testing.T) {
 func TestMaxValueSliceLenGuards(t *testing.T) {
 	ctx := t.Context()
 
+	const assertRangeError = `
+		function assertRangeError(label, fn) {
+			try {
+				fn();
+			} catch (e) {
+				if (e instanceof RangeError) return;
+				throw new Error(label + ": got " + e + ", want RangeError");
+			}
+			throw new Error(label + ": expected RangeError");
+		}
+	`
+
 	t.Run("split_and_iterator_and_builder", func(t *testing.T) {
 		prev := ekuma.SetMaxValueSliceLenForTest(5)
 		defer ekuma.SetMaxValueSliceLenForTest(prev)
 
 		var vm ekuma.VM
-		if _, err := runScript(ctx, &vm, "guards", `
-			function assertRangeError(label, fn) {
-				let threw = false;
-				try {
-					fn();
-				} catch (e) {
-					if (!(e instanceof RangeError)) {
-						throw new Error(label + ": got " + e + ", want RangeError");
-					}
-					threw = true;
-				}
-				if (!threw) {
-					throw new Error(label + ": expected RangeError");
-				}
-			}
-
+		if _, err := runScript(ctx, &vm, "guards", assertRangeError+`
 			// String.prototype.split: empty separator, ASCII separator, lone-surrogate separator, RegExp separator.
 			if ("abcde".split("").length !== 5) throw new Error("exact limit empty split failed");
 			assertRangeError("split-empty", () => "abcdef".split(""));
@@ -4891,22 +4888,7 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 		defer ekuma.SetMaxValueSliceLenForTest(prev)
 
 		var vm ekuma.VM
-		if _, err := runScript(ctx, &vm, "array-elements", `
-			function assertRangeError(label, fn) {
-				let threw = false;
-				try {
-					fn();
-				} catch (e) {
-					if (!(e instanceof RangeError)) {
-						throw new Error(label + ": got " + e + ", want RangeError");
-					}
-					threw = true;
-				}
-				if (!threw) {
-					throw new Error(label + ": expected RangeError");
-				}
-			}
-
+		if _, err := runScript(ctx, &vm, "array-elements", assertRangeError+`
 			assertRangeError("spread-string", () => [..."abcdef"]);
 			assertRangeError("rest-string", () => { const [...r] = "abcdef"; });
 			assertRangeError("spread-arrays", () => [...["a", "b", "c"], ...["d", "e", "f"]]);
@@ -4926,44 +4908,38 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 		defer ekuma.SetMaxValueSliceLenForTest(prev)
 
 		var vm ekuma.VM
-		if _, err := runScript(ctx, &vm, "packed-transition", `
+		if _, err := runScript(ctx, &vm, "packed-transition", assertRangeError+`
 			function* intsThenString() {
 				for (let i = 0; i < 150; i++) yield i;
 				yield "boom";
 			}
-			let threw = false;
-			try {
-				intsThenString().toArray();
-			} catch (e) {
-				if (!(e instanceof RangeError)) {
-					throw new Error("got " + e + ", want RangeError");
-				}
-				threw = true;
-			}
-			if (!threw) throw new Error("expected RangeError on PackedInts -> boxed transition");
+			assertRangeError("boxed transition", () => intsThenString().toArray());
 
-			// Numbers keep an array packed past the limit; anything else would box its elements.
 			const packed = [];
 			for (let i = 0; i < 150; i++) packed.push(i);
 			if ([...packed, 150].length !== 151) throw new Error("spreading numbers failed");
-			for (const [label, fn] of [
-				["push", () => packed.push("x")],
-				["spread", () => [...packed, "x"]],
-			]) {
-				threw = false;
-				try {
-					fn();
-				} catch (e) {
-					if (!(e instanceof RangeError)) {
-						throw new Error(label + ": got " + e + ", want RangeError");
-					}
-					threw = true;
-				}
-				if (!threw) throw new Error(label + ": expected RangeError");
+			assertRangeError("push", () => packed.push("x"));
+			assertRangeError("spread", () => [...packed, "x"]);
+			assertRangeError("delete first", () => delete packed[0]);
+			assertRangeError("delete last", () => delete packed[packed.length - 1]);
+			assertRangeError("delete in loop", () => {
+				"use strict";
+				for (let i = 1000; i >= 0; i--) delete packed[i * 150];
+			});
+			if (packed.length !== 150) throw new Error("packed length changed");
+			for (let i = 0; i < packed.length; i++) {
+				if (packed[i] !== i) throw new Error("packed element changed at " + i);
 			}
-			if (packed.length !== 150 || Object.keys(packed).length !== 150 || packed[149] !== 149) {
-				throw new Error("push changed the packed array");
+
+			packed.length = 152;
+			const copy = packed.slice();
+			if (copy.length !== 152 || copy[149] !== 149 || 150 in copy || 151 in copy) {
+				throw new Error("slice lost trailing holes");
 			}
+			// Supply a tail without boxing the source.
+			Array.prototype[151] = 1;
+			assertRangeError("slice after hole", () => packed.slice());
+			assertRangeError("map after hole", () => packed.map(x => x + 0.5));
 		`); err != nil {
 			t.Errorf("packed transition test failed: %v", err)
 		}

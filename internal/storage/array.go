@@ -715,7 +715,7 @@ func (b *ArrayBuilder) Array(n uint32) *Object {
 	switch b.kind {
 	case itemsInts:
 		ints := b.ints
-		if len(ints) <= packElemsThreshold {
+		if len(ints) <= packElemsThreshold && int64(len(ints)) <= maxDenseValueSliceLen {
 			if len(ints) <= MaxInlineObjectValues && uint32(len(ints)) == n {
 				a := r.NewArrayWithRoom(len(ints), 0)
 				boxInts(p, a.elems, ints)
@@ -733,7 +733,7 @@ func (b *ArrayBuilder) Array(n uint32) *Object {
 		return a
 	case itemsNums:
 		nums := b.nums
-		if len(nums) <= packElemsThreshold {
+		if len(nums) <= packElemsThreshold && int64(len(nums)) <= maxDenseValueSliceLen {
 			if len(nums) <= MaxInlineObjectValues && uint32(len(nums)) == n {
 				a := r.NewArrayWithRoom(len(nums), 0)
 				boxNums(p, a.elems, nums)
@@ -776,14 +776,22 @@ func (b *ArrayBuilder) ArrayWithRoom(n uint32) *Object {
 	vals := b.vals
 	switch b.kind {
 	case itemsInts:
-		vals = make([]Value, len(b.ints), keptRoom(len(b.ints), max(cap(b.ints), b.room)))
+		if int64(len(b.ints)) > maxDenseValueSliceLen {
+			return b.Array(n)
+		}
+		room := keptRoom(len(b.ints), max(cap(b.ints), b.room))
+		vals = make([]Value, len(b.ints), valueRoom(len(b.ints), room))
 		boxInts(p, vals, b.ints)
 	case itemsNums:
-		vals = make([]Value, len(b.nums), keptRoom(len(b.nums), max(cap(b.nums), b.room)))
+		if int64(len(b.nums)) > maxDenseValueSliceLen {
+			return b.Array(n)
+		}
+		room := keptRoom(len(b.nums), max(cap(b.nums), b.room))
+		vals = make([]Value, len(b.nums), valueRoom(len(b.nums), room))
 		boxNums(p, vals, b.nums)
 	default:
 		if cap(vals) == 0 {
-			vals = make([]Value, 0, keptRoom(0, b.room))
+			vals = make([]Value, 0, valueRoom(0, keptRoom(0, b.room)))
 		}
 	}
 	return b.realm.NewArrayOfLength(vals, n)

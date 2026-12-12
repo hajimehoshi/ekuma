@@ -1074,7 +1074,9 @@ func (cx *ExecutionContext) DeleteProp(o *storage.Object, k storage.PropKey) boo
 	}
 	if k.Key() == nil {
 		if o.HasElementAt(k.Idx()) {
-			cx.DeleteElement(o, k.Idx())
+			if !cx.DeleteElement(o, k.Idx()) {
+				cx.ThrowRangeError("invalid array length")
+			}
 			return true
 		}
 		switch o.Class() {
