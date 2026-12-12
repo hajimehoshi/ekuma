@@ -255,6 +255,27 @@ func TestConcatChainOverflowEvalOrder(t *testing.T) {
 	}
 }
 
+func TestCopyStringKeepsPrependChain(t *testing.T) {
+	src, _ := engine.NewExecutionContext(nil)
+	dst, _ := engine.NewExecutionContext(nil)
+	name := src.NewString("fn")
+	for range 10 {
+		name = dst.CopyString(src.Concat(src.NewString("bound "), name))
+		src, dst = dst, src
+	}
+	head := storage.HeadBuilder(name.RawObject())
+	if head == nil {
+		t.Fatal("repeated cross-realm prepends did not build a reversed string")
+	}
+	next := dst.CopyString(src.Concat(src.NewString("bound "), name))
+	if storage.HeadBuilder(next.RawObject()) != head {
+		t.Error("the next prepend did not reuse the builder")
+	}
+	if got, want := string(next.Str()), strings.Repeat("bound ", 11)+"fn"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 // TestConcatJoiningPrependPromotesToHead checks that a non-exclusive joining prepend onto a
 // reversed head builds a new reversed head without unreversing the right operand.
 func TestConcatJoiningPrependPromotesToHead(t *testing.T) {

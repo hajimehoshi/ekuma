@@ -85,15 +85,37 @@ func (r *RealmPart) NewString(s wtf8.String) Value {
 
 // CopyString returns v as a string of r without retaining its source realm.
 func (r *RealmPart) CopyString(v Value) Value {
-	if v.o.IsSharedString() {
+	o := v.o
+	if o.IsSharedString() {
 		return v
 	}
+	if v.IsShortString() {
+		return r.NewString(v.Str())
+	}
+
+	// Only the newest string can extend a builder. Move it to the copy so
+	// concatenations across realms can keep growing the same byte buffer.
+	v.Seal()
+	flags := o.flags & (ObjASCIIKnown | ObjASCII | ObjReversed)
+	if rb := HeadBuilder(o); rb != nil {
+		o.ClearBuilder()
+		return r.ExtendHeadString(o, o.Text(), flags, rb)
+	}
+	if sb := TailBuilder(o); sb != nil {
+		o.ClearBuilder()
+		return r.ExtendTailString(o, o.Text(), flags, sb)
+	}
+	if d := DequeBuilder(o); d != nil {
+		o.SetExtState(nil)
+		return r.NewDequeString(d, o.IsASCII())
+	}
+
 	s := v.Str()
 	// Inline text shares an allocation with the source realm's string object.
-	if len(s) > shortstrings.MaxBytes && len(s) <= maxDetachBytes {
-		s = wtf8.Clone(s)
+	if len(s) <= maxDetachBytes {
+		return r.NewConcatenatedString(wtf8.Clone(s), o.ExtConcatCount())
 	}
-	return r.NewString(s)
+	return r.newConcatenatedString(s, o.ExtConcatCount(), false)
 }
 
 // NewOwnedString returns the string s as a value whose backing text is owned at its own length.
