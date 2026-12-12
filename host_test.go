@@ -165,6 +165,35 @@ func TestDateTimeZoneAfterClockRead(t *testing.T) {
 	}
 }
 
+func TestNamedTimeZoneOffsetBounds(t *testing.T) {
+	check := func(t *testing.T, loc *time.Location, wantID string) {
+		t.Helper()
+		var vm ekuma.VM
+		vm.SetClock(func() time.Time { return time.Unix(3600, 0) })
+		vm.SetTimeZone(loc)
+		got := run(t, &vm, `
+			const z = Temporal.Now.zonedDateTimeISO();
+			[new Date().getTimezoneOffset(), new Date(1970, 0, 1, 1).getTime(),
+				z.timeZoneId, z.offset, new Intl.DateTimeFormat("en-GB", {timeStyle: "short"}).format()].join()
+		`)
+		if want := "0,3600000," + wantID + ",+00:00,01:00"; got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+	offsets := []int64{86370, -86370, 86400, -90000}
+	if strconv.IntSize == 64 {
+		offsets = append(offsets, -(1 << 54))
+	}
+	for _, off := range offsets {
+		t.Run(strconv.FormatInt(off, 10), func(t *testing.T) {
+			check(t, time.FixedZone("Europe/Berlin", int(off)), "UTC")
+		})
+	}
+	t.Run("transition", func(t *testing.T) {
+		check(t, offsetLocation(t, []int64{1800}, -75, 86400), "Europe/Berlin")
+	})
+}
+
 func TestTimeZoneName(t *testing.T) {
 	if _, err := time.LoadLocation("Europe/Berlin"); err != nil {
 		t.Skipf("no time zone database: %v", err)

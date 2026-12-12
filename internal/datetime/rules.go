@@ -37,7 +37,7 @@ const maxTransitionSteps = 1000
 
 func (z locationZone) OffsetSeconds(sec int64) int {
 	sec = max(-maxSeconds, min(maxSeconds, sec))
-	_, off := time.Unix(sec, 0).In(z.loc).Zone()
+	_, off := z.zoneAt(sec)
 	return off
 }
 

@@ -705,6 +705,8 @@ func (vm *VM) SetLocale(locale string) error {
 // and the default time zone for new Intl.DateTimeFormat instances.
 // A nil loc restores the local time zone of the host.
 // A location with an IANA identifier supplies its own rules for all three APIs.
+// An offset in such a location that rounds to 24 hours or more in magnitude
+// is treated as zero. A fixed location with such an offset is treated as UTC.
 // Explicit time zone lookups in JavaScript use the platform's rules.
 // For other locations, Date truncates offsets to whole minutes. Temporal and Intl use
 // the current offset in whole minutes within ±23:59, and UTC otherwise.
