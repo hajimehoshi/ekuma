@@ -3036,6 +3036,30 @@ func TestReentrantModuleCycleAcrossStacks(t *testing.T) {
 			want: "cb2b1a",
 		},
 		{
+			name: "intermediate importer of a joined member",
+			sources: map[string]string{
+				"a":   `import "mid"; trace += "a"`,
+				"mid": `import "c"; import {x} from "b2"; if (x !== 42) throw x; trace += "mid"`,
+				"c":   `globalThis.trace = "c"; evaluate("b1")`,
+				"b1":  `import "b2"; await 0; export const x = 42; trace += "b1"`,
+				"b2":  `import "a"; import {x} from "b1"; export {x}; trace += "b2"`,
+			},
+			want: "cb2b1mida",
+		},
+		{
+			name: "joined member rejects before intermediate importers run",
+			sources: map[string]string{
+				"a":    `import "mid"; trace += "a"`,
+				"mid":  `import "leaf"; trace += "mid"`,
+				"leaf": `import "c"; import "b2"; trace += "leaf"`,
+				"c":    `globalThis.trace = "c"; evaluate("b1")`,
+				"b1":   `import "b2"; await 0; throw 17`,
+				"b2":   `import "a"; import "b1"; trace += "b2"`,
+			},
+			want:   "cb2",
+			reject: true,
+		},
+		{
 			name: "inner dependency rejects",
 			sources: map[string]string{
 				"a":   `import "c"; import "b"; trace += "a"`,

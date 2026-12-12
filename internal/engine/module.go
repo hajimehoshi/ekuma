@@ -104,6 +104,9 @@ type moduleEvaluations struct {
 	// each module during reentry, even after it has left the stack.
 	nestedRoots map[*Module]int
 
+	// joinedAsync maps members of a joined component to its async entry.
+	joinedAsync map[*Module]*Module
+
 	// asyncOrder is the last [[AsyncEvaluationOrder]] that was given out.
 	asyncOrder int
 }
@@ -760,6 +763,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 		if outermost {
 			cx.moduleEvaluations.dfsIndex = 0
 			cx.moduleEvaluations.nestedRoots = nil
+			cx.moduleEvaluations.joinedAsync = nil
 		}
 		for _, s := range stack {
 			s.evalStack = nil
@@ -858,7 +862,7 @@ func (e *moduleEvaluations) activeCycleRoot(m, importer *Module) (*Module, *Modu
 
 // joinActiveCycle moves a completed component of a reentrant evaluation
 // next to its outer root, below any unrelated frames still running there.
-func (m *Module) joinActiveCycle(root *Module) {
+func (e *moduleEvaluations) joinActiveCycle(m, root *Module) {
 	stack := m.evalStack
 	start := slices.Index(*stack, m)
 	members := (*stack)[start:]
@@ -866,12 +870,15 @@ func (m *Module) joinActiveCycle(root *Module) {
 	outer := root.evalStack
 	at := slices.Index(*outer, root) + 1
 	*outer = slices.Insert(*outer, at, members...)
-	// The outer traversal may enter through a synchronous member whose
-	// back edge to m preceded the assignment of m's async order.
-	if m.asyncOrder > 0 {
-		root.waitForModule(m)
+	if m.asyncOrder > 0 && e.joinedAsync == nil {
+		e.joinedAsync = make(map[*Module]*Module)
 	}
 	for _, s := range members {
+		// A back edge to m can precede the assignment of its async order.
+		// Every subsequent importer enters the component through m.
+		if m.asyncOrder > 0 {
+			e.joinedAsync[s] = m
+		}
 		s.evalStack = outer
 		s.dfsAncestorIndex = root.dfsIndex
 		s.cycleRoot = root
@@ -922,19 +929,31 @@ func (cx *ExecutionContext) rejectTopLevelCapabilities(m *Module, e storage.Valu
 	}
 }
 
-func (m *Module) waitForModule(dep *Module) {
-	m.pendingAsyncDeps++
-	dep.asyncParents = append(dep.asyncParents, m)
+type moduleEvaluationFrame struct {
+	m         *Module
+	i         int // index of the next dependency in m.evalList
+	asyncDeps map[*Module]bool
+}
+
+func (f *moduleEvaluationFrame) waitForModule(dep *Module) {
+	// Distinct imports can resolve to the same cycle root or joined component.
+	if len(f.m.evalList) > 1 {
+		if f.asyncDeps[dep] {
+			return
+		}
+		if f.asyncDeps == nil {
+			f.asyncDeps = make(map[*Module]bool)
+		}
+		f.asyncDeps[dep] = true
+	}
+	f.m.pendingAsyncDeps++
+	dep.asyncParents = append(dep.asyncParents, f.m)
 }
 
 // innerModuleEvaluation implements InnerModuleEvaluation for the module root.
 // ok is false when the evaluation throws, and the result is the exception then.
 func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module) (storage.Value, bool) {
-	type frame struct {
-		m *Module
-		i int // index of the next dependency in m.evalList
-	}
-	var frames []frame
+	var frames []moduleEvaluationFrame
 	// enter starts the evaluation of the module m. It returns m's [[EvaluationError]] and false
 	// when m was evaluated with an error, and reports in its last result whether it pushed a
 	// frame for m.
@@ -969,16 +988,17 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		m.evalStack = stack
 		*stack = append(*stack, m)
 		m.evalList = m.evaluationList(cx.moduleEvaluations.nestedRoots, root.dfsIndex)
-		frames = append(frames, frame{
+		frames = append(frames, moduleEvaluationFrame{
 			m: m,
 		})
 		return storage.Undefined, true, true
 	}
-	// after continues the module m after the evaluation of its requested module dep.
-	after := func(m, dep *Module) (storage.Value, bool) {
+	// after continues the importer after the evaluation of its requested module dep.
+	after := func(f *moduleEvaluationFrame, dep *Module) (storage.Value, bool) {
 		if !dep.isCyclic() {
 			return storage.Undefined, true
 		}
+		m := f.m
 		if dep.status == moduleEvaluating {
 			if dep.evalStack == stack {
 				m.dfsAncestorIndex = min(m.dfsAncestorIndex, dep.dfsAncestorIndex)
@@ -986,13 +1006,16 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 				root, localRoot := cx.moduleEvaluations.activeCycleRoot(dep, m)
 				if localRoot == nil {
 					// The outer cycle may still discover an async dependency.
-					m.waitForModule(root)
+					f.waitForModule(root)
 					return storage.Undefined, true
 				}
 				// Keep the local members together until the first one returns.
 				m.dfsAncestorIndex = min(m.dfsAncestorIndex, localRoot.dfsIndex)
 				m.cycleRoot = root
 				localRoot.cycleRoot = root
+			}
+			if joined := cx.moduleEvaluations.joinedAsync[dep]; joined != nil {
+				dep = joined
 			}
 		} else {
 			dep = dep.cycleRoot
@@ -1001,7 +1024,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			}
 		}
 		if dep.asyncOrder > 0 {
-			m.waitForModule(dep)
+			f.waitForModule(dep)
 		}
 		return storage.Undefined, true
 	}
@@ -1021,7 +1044,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			if pushed {
 				continue
 			}
-			if e, ok := after(m, dep); !ok {
+			if e, ok := after(top, dep); !ok {
 				return e, false
 			}
 			continue
@@ -1038,7 +1061,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			return e, false
 		}
 		if m.dfsAncestorIndex == m.dfsIndex && m.cycleRoot != nil && m.cycleRoot.evalStack != stack {
-			m.joinActiveCycle(m.cycleRoot)
+			cx.moduleEvaluations.joinActiveCycle(m, m.cycleRoot)
 		} else if m.dfsAncestorIndex == m.dfsIndex {
 			for {
 				s := (*stack)[len(*stack)-1]
@@ -1069,7 +1092,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			}
 		}
 		if n := len(frames); n > 0 {
-			if e, ok := after(frames[n-1].m, m); !ok {
+			if e, ok := after(&frames[n-1], m); !ok {
 				return e, false
 			}
 		}
