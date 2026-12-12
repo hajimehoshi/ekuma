@@ -119,7 +119,11 @@ func isPropertyNameSlow(src wtf8.String, opts *Options) (ok bool) {
 		}
 	}()
 	var p parser
-	p.init(string(src), opts, false)
+	// Module syntax excludes HTML comments and implies strict mode.
+	// PropertyName[~Yield, ~Await] does not admit an await expression.
+	p.init(string(src), opts, true)
+	p.f.await = false
+	p.propertyNameOnly = true
 	defer p.release()
 	p.scan()
 	if p.t.start != 0 {
@@ -331,11 +335,12 @@ func (p *parser) consumeString() string {
 }
 
 type parser struct {
-	src    string
-	pos    int
-	t      token
-	module bool
-	opts   Options
+	src              string
+	pos              int
+	t                token
+	module           bool
+	propertyNameOnly bool
+	opts             Options
 
 	// offset is added to error offsets. src is then a part of fullSrc.
 	offset  int

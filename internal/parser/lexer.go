@@ -308,12 +308,18 @@ skip:
 				break skip
 			}
 		case '<':
+			if p.propertyNameOnly && strings.HasPrefix(src[pos:], "<!--") {
+				p.fail(pos, "HTML comment in property name")
+			}
 			if p.module || !strings.HasPrefix(src[pos:], "<!--") {
 				break skip
 			}
 			pos = p.skipLine(pos + 4)
 			lastPoll = pos
 		case '-':
+			if p.propertyNameOnly && nl && strings.HasPrefix(src[pos:], "-->") {
+				p.fail(pos, "HTML comment in property name")
+			}
 			if p.module || !nl || !strings.HasPrefix(src[pos:], "-->") {
 				break skip
 			}

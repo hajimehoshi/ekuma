@@ -3912,6 +3912,14 @@ func TestFuncOfToString(t *testing.T) {
 		{" 0", fallback},
 		{"0 ", fallback},
 		{"[1] // ]", fallback},
+		{
+			name: "[010]",
+			want: fallback,
+		},
+		{
+			name: "get [delete x]",
+			want: fallback,
+		},
 	} {
 		fn := vm.FuncOf(tc.name, noop)
 		got, err := fn.Call(ctx, "toString")
