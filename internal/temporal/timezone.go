@@ -254,13 +254,10 @@ func (z TimeZone) disambiguatePossibleEpochNanoseconds(possible []Int128, dt ISO
 	if d == disambiguationReject {
 		return Int128{}, rangeErrorf("the local time does not exist")
 	}
-	utc := dt.UTCEpochNanoseconds()
-	before := utc.Sub(I128(NsPerDay))
-	after := utc.Add(I128(NsPerDay))
-	if !IsValidEpochNanoseconds(before) || !IsValidEpochNanoseconds(after) {
-		return Int128{}, rangeErrorf("date-time is out of range")
+	_, delta, ok := z.gapTransition(dt)
+	if !ok {
+		return Int128{}, rangeErrorf("the local time does not exist")
 	}
-	delta := z.OffsetNanosecondsFor(after) - z.OffsetNanosecondsFor(before)
 	if d == disambiguationEarlier {
 		delta = -delta
 	}
@@ -295,15 +292,35 @@ func (z TimeZone) StartOfDay(d ISODate) (Int128, error) {
 	if len(possible) > 0 {
 		return possible[0], nil
 	}
-	before := dt.UTCEpochNanoseconds().Sub(I128(NsPerDay))
-	if !IsValidEpochNanoseconds(before) {
-		return Int128{}, rangeErrorf("date-time is out of range")
-	}
-	t, ok := z.Transition(before, true)
+	t, _, ok := z.gapTransition(dt)
 	if !ok {
 		return Int128{}, rangeErrorf("the start of the day does not exist")
 	}
+	if !IsValidEpochNanoseconds(t) {
+		return Int128{}, rangeErrorf("date-time is out of range")
+	}
 	return t, nil
+}
+
+// gapTransition returns the instant and size in nanoseconds of the gap containing dt.
+func (z TimeZone) gapTransition(dt ISODateTime) (Int128, int64, bool) {
+	// Transitions and offsets are whole seconds, so the fractional part of dt
+	// cannot affect membership in the half-open interval of skipped times.
+	sec, _ := dt.UTCEpochNanoseconds().FloorDivInt64(NsPerSecond)
+	s, _ := sec.Int64()
+	from := s - 86400
+	before := z.zone.OffsetSeconds(from)
+	for {
+		tr, ok := z.zone.Transition(from, true)
+		if !ok || tr > s+86400 {
+			return Int128{}, 0, false
+		}
+		after := z.zone.OffsetSeconds(tr)
+		if tr+int64(before) <= s && s < tr+int64(after) {
+			return Mul64(tr, NsPerSecond), int64(after-before) * NsPerSecond, true
+		}
+		from, before = tr, after
+	}
 }
 
 // Transition implements GetNamedTimeZoneNextTransition when next is true and

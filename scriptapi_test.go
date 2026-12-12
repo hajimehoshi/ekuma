@@ -1228,6 +1228,142 @@ func namedDaylightSavingZone(t *testing.T, name string, std, dst zoneType, start
 	return loc
 }
 
+// offsetLocation builds a named TZif zone with one offset per period, including
+// the period before the first transition. All times and offsets are in seconds.
+func offsetLocation(t *testing.T, transitions []int64, offsets ...int32) *time.Location {
+	t.Helper()
+	be := binary.BigEndian
+	var b []byte
+	// TZif v2 has a legacy block followed by one with 64-bit transition times.
+	for _, n := range []int{0, len(transitions)} {
+		b = append(b, "TZif2"...)
+		b = append(b, make([]byte, 15+3*4)...)
+		b = be.AppendUint32(b, uint32(n))
+		b = be.AppendUint32(b, uint32(n+1))
+		b = be.AppendUint32(b, 4)
+		for _, sec := range transitions[:n] {
+			b = be.AppendUint64(b, uint64(sec))
+		}
+		for i := range n {
+			b = append(b, byte(i+1))
+		}
+		for _, off := range offsets[:n+1] {
+			b = be.AppendUint32(b, uint32(off))
+			b = append(b, 0, 0)
+		}
+		b = append(b, "LMT\x00"...)
+	}
+	loc, err := time.LoadLocationFromTZData("Europe/Berlin", b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return loc
+}
+
+func TestNearbyTimeZoneTransitions(t *testing.T) {
+	const hour = 3600
+	for _, tc := range []struct {
+		name    string
+		last    int32
+		gapHour int
+		want    string
+	}{
+		{
+			name:    "canceling",
+			last:    hour,
+			gapHour: 2,
+			want:    "0.5,1.5,1.5,1.5,6,12.5",
+		},
+		{
+			name:    "cumulative",
+			last:    3 * hour,
+			gapHour: 15,
+			want:    "12.5,13.5,13.5,13.5,6,12.5",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			vm.SetTimeZone(offsetLocation(t, []int64{hour, 13 * hour}, hour, 2*hour, tc.last))
+			vm.SetClock(func() time.Time { return time.Unix(6*hour, 0) })
+			// 08:00 uses the middle offset. 14:30 repeats when the second change goes back.
+			got := run(t, &vm, `
+				const z = Temporal.Now.zonedDateTimeISO();
+				const hour = `+strconv.Itoa(tc.gapHour)+`;
+				const gap = ["earlier", "later", "compatible"].map(disambiguation =>
+					z.with({hour, minute: 30}, {disambiguation}).epochMilliseconds);
+				[...gap, new Date(1970, 0, 1, hour, 30), new Date(1970, 0, 1, 8),
+					new Date(1970, 0, 1, 14, 30)].map(t => t / 3600000).join()
+			`)
+			if got != tc.want {
+				t.Errorf("UTC hours = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSkippedMidnightAfterTransition(t *testing.T) {
+	const hour = 3600
+	var vm ekuma.VM
+	// The second transition skips midnight on January 2, fourteen hours after the first.
+	vm.SetTimeZone(offsetLocation(t, []int64{15 * hour, 29 * hour}, -4*hour, -5*hour, -4*hour))
+	vm.SetClock(func() time.Time { return time.Unix(36*hour, 0) })
+	got := run(t, &vm, `
+		const z = Temporal.Now.zonedDateTimeISO();
+		[z.startOfDay().epochMilliseconds / 3600000, z.hoursInDay].join()
+	`)
+	if got != "29,23" {
+		t.Errorf("start hour and hours in day = %s, want 29,23", got)
+	}
+}
+
+func TestTimeZoneGapAtEpochLimits(t *testing.T) {
+	const limit = 8640000000000
+	for _, tc := range []struct {
+		name       string
+		transition int64
+		before     int32
+	}{
+		{
+			name:       "minimum",
+			transition: -limit + 3600,
+			before:     -3600,
+		},
+		{
+			name:       "maximum",
+			transition: limit - 3600,
+			before:     3600,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			vm.SetTimeZone(offsetLocation(t, []int64{tc.transition}, tc.before, tc.before+3600))
+			vm.SetClock(func() time.Time { return time.Unix(tc.transition, 0) })
+			got := run(t, &vm, `
+				const z = Temporal.Now.zonedDateTimeISO();
+				const gap = z.with({hour: 0, minute: 30});
+				[z.startOfDay().epochMilliseconds - Date.now(), gap.epochMilliseconds - Date.now()].join()
+			`)
+			if got != "0,1800000" {
+				t.Errorf("milliseconds from transition = %s, want 0,1800000", got)
+			}
+		})
+	}
+}
+
+func TestSkippedMidnightBeforeEpochLimit(t *testing.T) {
+	const minSec = -8640000000000
+	var vm ekuma.VM
+	vm.SetTimeZone(offsetLocation(t, []int64{minSec - 3600}, 3600, 7200))
+	vm.SetClock(func() time.Time { return time.Unix(minSec, 0) })
+	got := run(t, &vm, `
+		const z = Temporal.Now.zonedDateTimeISO();
+		try { z.startOfDay(); } catch (e) { e instanceof RangeError; }
+	`)
+	if got != "true" {
+		t.Errorf("startOfDay at an out-of-range transition: got %s, want a RangeError", got)
+	}
+}
+
 // TestDateOffsetTransitions checks local times at the transitions of time zones:
 // a skipped local time takes the offset before the transition, a repeated one is the
 // earlier instant, and the offset stays defined at the limits of the time values.

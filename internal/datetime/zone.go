@@ -6,6 +6,8 @@ package datetime
 import (
 	"math"
 	"time"
+
+	"github.com/hajimehoshi/ekuma/internal/numconv"
 )
 
 // TimeZone is the time zone of local time.
@@ -64,22 +66,47 @@ func UTC(t float64, tz TimeZone) float64 {
 	if !isFinite(t) {
 		return math.NaN()
 	}
-	// Every offset is less than a day, so the offsets that apply to the instants that t can be
-	// are the ones before and after a transition near t. At most one transition is assumed there.
-	before, _ := tz.Offset(t - msPerDay)
-	after, _ := tz.Offset(t + msPerDay)
-	if before == after {
-		return t - before
+	if math.Abs(t) > maxTime+msPerDay {
+		off, _ := tz.Offset(t)
+		return t - off
 	}
-	u := math.NaN()
-	for _, off := range [2]float64{before, after} {
-		if o, _ := tz.Offset(t - off); o == off && (math.IsNaN(u) || t-off < u) {
-			u = t - off
+	z, ok := tz.(Zone)
+	if !ok {
+		_, z, _ = ZoneOf(tz)
+	}
+	// Visit the periods in UTC order so the first match wins even when
+	// the offsets at both ends of the search window are equal.
+	s, _ := numconv.ExactInt64(math.Floor(t / msPerSecond))
+	start, limit := s-86400, s+86400
+	off, _ := tz.Offset(float64(start) * msPerSecond)
+	gap := math.NaN()
+	for {
+		// Without transition data a period can be as short as one second.
+		end := start + 1
+		if z != nil {
+			tr, ok := z.Transition(start, true)
+			if !ok || tr > limit {
+				end = limit + 1
+			} else {
+				end = tr
+			}
 		}
+		boundary := float64(end) * msPerSecond
+		u := t - off
+		if float64(start)*msPerSecond <= u && u < boundary {
+			return u
+		}
+		if end > limit {
+			// An unnamed fixed location can have an offset beyond a day.
+			if start == s-86400 {
+				return u
+			}
+			return gap
+		}
+		after, _ := tz.Offset(boundary)
+		if boundary+off <= t && t < boundary+after && math.IsNaN(gap) {
+			gap = u
+		}
+		start, off = end, after
 	}
-	if math.IsNaN(u) {
-		// t is in a gap.
-		return t - before
-	}
-	return u
 }

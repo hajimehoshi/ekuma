@@ -226,3 +226,19 @@ func TestCountryOfZone(t *testing.T) {
 		}
 	}
 }
+
+type shortOffsetPeriod struct{}
+
+func (shortOffsetPeriod) Offset(t float64) (float64, string) {
+	if t >= 3600000 && t < 3601000 {
+		return 7200000, ""
+	}
+	return 3600000, ""
+}
+
+func TestUTCWithoutZoneRules(t *testing.T) {
+	// The first occurrence of 03:00:00.500 is in a one-second period.
+	if got, want := datetime.UTC(10800500, shortOffsetPeriod{}), 3600500.0; got != want {
+		t.Errorf("UTC of repeated time = %v, want %v", got, want)
+	}
+}
