@@ -16,8 +16,10 @@ import (
 
 // writer is the state of one call of Stringify.
 type writer struct {
-	cx  *engine.ExecutionContext
-	buf []byte
+	cx       *engine.ExecutionContext
+	buf      []byte
+	limit    int
+	lastPoll int
 
 	keyToJSON     storage.PropKey
 	keyRawJSON    storage.PropKey
@@ -34,8 +36,7 @@ type writer struct {
 	// gapJoins says whether two copies of gap next to each other form a surrogate pair.
 	gapJoins bool
 
-	// indent caches '\n' followed by indentDepth copies of gap (joined via wtf8.Buffer when
-	// gapJoins is true) so newline can append without per-newline allocations.
+	// indent caches a newline followed by indentDepth copies of gap.
 	indent      []byte
 	indentDepth int
 
@@ -84,14 +85,19 @@ type Stringifier struct {
 
 // Stringify implements JSON.stringify.
 func (s *Stringifier) Stringify(cx *engine.ExecutionContext, value, replacer, space storage.Value) storage.Value {
+	return s.stringify(cx, value, replacer, space, storage.MaxStringLength)
+}
+
+func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, space storage.Value, limit int) storage.Value {
 	w := &writer{
+		limit:     limit,
 		cx:        cx,
 		keyToJSON: storage.NamedKey(cx.Key(storage.KeyToJSON)),
 	}
 	// A call from a toJSON method or a replacer during another call uses storage of its own.
 	if !s.busy {
 		s.busy = true
-		w.buf = s.out[:0]
+		w.buf = s.out[:0:min(limit, cap(s.out))]
 		w.stack = s.stack[:0]
 		w.stackSet = s.stackSet
 		w.keys = s.keys[:0]
@@ -193,46 +199,88 @@ func (s *Stringifier) Stringify(cx *engine.ExecutionContext, value, replacer, sp
 	if !w.serialize(holder, emptyKey, value) {
 		return storage.Undefined
 	}
-	w.checkLength()
+	if len(w.buf) >= storage.PollChunk {
+		cx.Poll()
+	}
 	return cx.NewStringBytes(w.buf)
 }
 
-func (w *writer) checkLength() {
-	if len(w.buf) > storage.MaxStringLength {
-		w.cx.ThrowRangeError("invalid string length")
+// Buffer capacity never exceeds the limit, so only growth needs a length check.
+func (w *writer) reserve(n int) {
+	if n > cap(w.buf)-len(w.buf) {
+		w.grow(n)
 	}
 }
 
-// quoteChunk is the number of bytes of a string that appendQuote escapes between two checks for
-// an interruption.
-const quoteChunk = 1 << 20
+func (w *writer) grow(n int) {
+	if n > w.limit-len(w.buf) {
+		w.cx.ThrowRangeError("invalid string length")
+	}
+	size := min(w.limit, max(len(w.buf)+n, cap(w.buf)+cap(w.buf)/2+64))
+	dst := make([]byte, len(w.buf), size)
+	for i := 0; i < len(w.buf); i += storage.PollChunk {
+		if i > 0 {
+			w.cx.Poll()
+		}
+		copy(dst[i:], w.buf[i:min(len(w.buf), i+storage.PollChunk)])
+	}
+	w.buf = dst
+}
+
+func (w *writer) token(s string) {
+	if len(s) > cap(w.buf)-len(w.buf) {
+		w.grow(len(s))
+	}
+	w.buf = append(w.buf, s...)
+}
+
+func (w *writer) pollOutput() {
+	if len(w.buf)-w.lastPoll >= storage.PollChunk {
+		w.poll()
+	}
+}
+
+func (w *writer) poll() {
+	w.cx.Poll()
+	w.lastPoll = len(w.buf)
+}
+
+const quoteChunk = storage.PollChunk / 8
 
 // appendQuote is [AppendQuote] to the output.
 func (w *writer) appendQuote(s wtf8.String) {
-	if len(s) <= quoteChunk {
-		if len(w.buf)+len(s)+2 > storage.MaxStringLength {
-			w.cx.ThrowRangeError("invalid string length")
-		}
+	// Even a sixfold expansion and slice growth fit in the remaining space.
+	if len(s) <= quoteChunk && cap(w.buf) < storage.MaxStringLength/2 && w.limit == storage.MaxStringLength {
 		w.buf = AppendQuote(w.buf, s)
-		w.checkLength()
+		w.pollOutput()
 		return
 	}
-	w.buf = append(w.buf, '"')
+	w.token("\"")
+	var scratch []byte
 	for len(s) > 0 {
 		n := wtf8.ChunkEnd(s, quoteChunk)
-		w.buf = appendEscaped(w.buf, s[:n])
+		if n*6 <= cap(w.buf)-len(w.buf) {
+			w.buf = appendEscaped(w.buf, s[:n])
+		} else {
+			scratch = appendEscaped(scratch[:0], s[:n])
+			w.reserve(len(scratch))
+			w.buf = append(w.buf, scratch...)
+		}
 		s = s[n:]
-		w.cx.Poll()
-		w.checkLength()
+		w.pollOutput()
 	}
-	w.buf = append(w.buf, '"')
-	w.checkLength()
+	w.token("\"")
 }
 
 // appendNumber appends the JSON text of a number to w.buf.
 func (w *writer) appendNumber(n float64) {
 	if n-n != 0 { // NaN or ±Inf
-		w.buf = append(w.buf, "null"...)
+		w.token("null")
+		return
+	}
+	if cap(w.buf)-len(w.buf) < 32 && (cap(w.buf) >= storage.MaxStringLength/2 || w.limit != storage.MaxStringLength) {
+		var buf [32]byte
+		w.token(string(numconv.AppendNumber(buf[:0], n)))
 		return
 	}
 	w.buf = numconv.AppendNumber(w.buf, n)
@@ -272,10 +320,14 @@ func (w *writer) serialize(holder *storage.Object, key storage.PropKey, value st
 				w.hasKeyRawJSON = true
 			}
 			raw := cx.ToString(cx.Get(o, w.keyRawJSON))
-			if len(w.buf)+len(raw) > storage.MaxStringLength {
-				cx.ThrowRangeError("invalid string length")
+			w.reserve(len(raw))
+			for len(raw) > storage.PollChunk {
+				w.buf = append(w.buf, raw[:storage.PollChunk]...)
+				raw = raw[storage.PollChunk:]
+				w.pollOutput()
 			}
 			w.buf = append(w.buf, raw...)
+			w.pollOutput()
 			return true
 		case isClass(storage.ThisNumberValue(value)):
 			value = storage.Number(cx.ToNumber(value))
@@ -290,12 +342,12 @@ func (w *writer) serialize(holder *storage.Object, key storage.PropKey, value st
 	}
 	switch {
 	case value.IsNull():
-		w.buf = append(w.buf, "null"...)
+		w.token("null")
 	case value.IsBool():
 		if storage.ToBoolean(value) {
-			w.buf = append(w.buf, "true"...)
+			w.token("true")
 		} else {
-			w.buf = append(w.buf, "false"...)
+			w.token("false")
 		}
 	case value.IsString():
 		w.appendString(value)
@@ -354,7 +406,6 @@ func (w *writer) enter(o *storage.Object) {
 		}
 		w.useStackSet = true
 	}
-	w.checkLength()
 }
 
 // leave pops the top object from the stack of objects being serialized.
@@ -369,44 +420,30 @@ func (w *writer) leave() {
 
 // newline starts a new line indented for the nesting depth n, when there is a gap.
 func (w *writer) newline(n int) {
-	if !w.gapJoins {
-		need := 1 + n*len(w.gap)
-		if len(w.indent) == 0 {
-			w.indent = append(w.indent, '\n')
-		}
-		for len(w.indent) < need {
+	need := 1 + n*len(w.gap)
+	if w.gapJoins && n > 1 {
+		need -= 2 * (n - 1)
+	}
+	w.reserve(need)
+	if len(w.indent) == 0 {
+		w.indent = append(w.indent, '\n')
+	}
+	for w.indentDepth < n {
+		if w.gapJoins && w.indentDepth > 0 {
+			w.indent = wtf8.AppendJoinedPair(w.indent, w.gap)
+		} else {
 			w.indent = append(w.indent, w.gap...)
 		}
+		w.indentDepth++
+	}
+	if w.gapJoins && n > 0 && n < w.indentDepth {
+		// The cached high surrogate at this depth joined the next copy's low surrogate.
+		w.buf = append(w.buf, w.indent[:need-3]...)
+		w.buf = append(w.buf, w.gap[len(w.gap)-3:]...)
+	} else {
 		w.buf = append(w.buf, w.indent[:need]...)
-		return
 	}
-	if n == 0 {
-		w.buf = append(w.buf, '\n')
-		return
-	}
-	if n > w.indentDepth {
-		var b wtf8.Buffer
-		if w.indentDepth == 0 {
-			b.WriteByte('\n')
-		} else {
-			b.WriteStringBytes(w.indent)
-		}
-		for range n - w.indentDepth {
-			b.WriteString(w.gap)
-		}
-		w.indent = append(w.indent[:0], b.String()...)
-		w.indentDepth = n
-	}
-	if n == w.indentDepth {
-		w.buf = append(w.buf, w.indent...)
-		return
-	}
-	// Each copy of w.gap begins with a 3-byte low surrogate and ends with a 3-byte high
-	// surrogate; adjacent copies merge those 6 bytes into a 4-byte supplementary rune, so
-	// depth n shares the prefix up to the trailing 3-byte high surrogate.
-	prefixLen := 1 + len(w.gap) - 3 + (n-1)*(len(w.gap)-2)
-	w.buf = append(w.buf, w.indent[:prefixLen]...)
-	w.buf = append(w.buf, w.gap[len(w.gap)-3:]...)
+	w.pollOutput()
 }
 
 // serializeObject implements SerializeJSONObject. o is on the stack.
@@ -422,13 +459,10 @@ func (w *writer) serializeObject(o *storage.Object) {
 		w.keysDirty = false
 	}
 	end := len(w.keys)
-	w.buf = append(w.buf, '{')
+	w.token("{")
 	empty := true
 	for i := base; i < end; i++ {
 		cx.PollStep()
-		if j := i - base; j > 0 && j&0x3ff == 0 {
-			w.checkLength()
-		}
 		k := w.keys[i]
 		v := cx.GetVCached(storage.ObjectValue(o), k, cacheAt(&w.getCaches, i))
 		if w.replacer == nil && !v.IsObject() && !v.IsBigInt() {
@@ -438,12 +472,12 @@ func (w *writer) serializeObject(o *storage.Object) {
 			w.appendObjectKey(k, depth, empty)
 			switch {
 			case v.IsNull():
-				w.buf = append(w.buf, "null"...)
+				w.token("null")
 			case v.IsBool():
 				if storage.ToBoolean(v) {
-					w.buf = append(w.buf, "true"...)
+					w.token("true")
 				} else {
-					w.buf = append(w.buf, "false"...)
+					w.token("false")
 				}
 			case v.IsString():
 				w.appendString(v)
@@ -459,7 +493,6 @@ func (w *writer) serializeObject(o *storage.Object) {
 		}
 		valEnd := len(w.buf)
 		w.appendObjectKey(k, depth, empty)
-		w.checkLength()
 		w.rotateTail(mark, valEnd)
 		empty = false
 	}
@@ -468,21 +501,21 @@ func (w *writer) serializeObject(o *storage.Object) {
 	if !empty && w.gap != "" {
 		w.newline(depth - 1)
 	}
-	w.buf = append(w.buf, '}')
+	w.token("}")
 }
 
 // appendObjectKey appends the separator, indentation, quoted key, and colon for an object member.
 func (w *writer) appendObjectKey(k storage.PropKey, depth int, first bool) {
 	if !first {
-		w.buf = append(w.buf, ',')
+		w.token(",")
 	}
 	if w.gap != "" {
 		w.newline(depth)
 	}
 	w.appendQuote(w.cx.KeyString(k))
-	w.buf = append(w.buf, ':')
+	w.token(":")
 	if w.gap != "" {
-		w.buf = append(w.buf, ' ')
+		w.token(" ")
 	}
 }
 
@@ -554,30 +587,100 @@ func (w *writer) reverseBytes(b []byte) {
 	}
 }
 
+// appendPrimitives writes the dense prefix that needs no property lookup or
+// JavaScript call. A large output continues through the bounded writer.
+func (w *writer) appendPrimitives(o *storage.Object, n int64) int64 {
+	buf := w.buf
+	var i int64
+	for ; i < n && cap(buf) < storage.MaxStringLength/2; i++ {
+		e, ok := storage.Element(o, i)
+		if !ok || e.IsObject() || e.IsBigInt() {
+			break
+		}
+		if i > 0 {
+			buf = append(buf, ',')
+			if i&0x3ff == 0 {
+				w.cx.Poll()
+			}
+		}
+		switch {
+		case e.IsNumber():
+			v := e.Number()
+			if v-v != 0 {
+				buf = append(buf, "null"...)
+			} else {
+				buf = numconv.AppendNumber(buf, v)
+			}
+		case e.IsString():
+			switch size := e.StringByteLength(); {
+			case size <= shortstrings.MaxBytes:
+				// Packed strings can be copied directly when all bytes are plain.
+				start := len(buf)
+				buf = append(buf, '"')
+				buf = e.AppendStringBytes(buf)
+				plainText := true
+				for _, c := range buf[start+1:] {
+					if !plain[c] {
+						plainText = false
+						break
+					}
+				}
+				if plainText {
+					buf = append(buf, '"')
+					continue
+				}
+				buf = buf[:start]
+			case size <= quoteChunk:
+				buf = AppendQuote(buf, e.Str())
+				if len(buf)-w.lastPoll >= storage.PollChunk {
+					w.cx.Poll()
+					w.lastPoll = len(buf)
+				}
+				continue
+			}
+			w.buf = buf
+			w.appendString(e)
+			buf = w.buf
+		case e.IsBool():
+			if storage.ToBoolean(e) {
+				buf = append(buf, "true"...)
+			} else {
+				buf = append(buf, "false"...)
+			}
+		default:
+			buf = append(buf, "null"...)
+		}
+	}
+	w.buf = buf
+	return i
+}
+
 // serializeArray implements SerializeJSONArray. o is on the stack.
 func (w *writer) serializeArray(o *storage.Object) {
 	cx := w.cx
 	depth := len(w.stack)
 	n := cx.LengthOfArrayLike(o)
-	w.buf = append(w.buf, '[')
-	if w.replacer == nil && w.gap == "" {
+	w.token("[")
+	var start int64
+	// Allow 32 bytes per number including its comma and room for slice growth.
+	if w.replacer == nil && w.gap == "" && w.limit == storage.MaxStringLength &&
+		cap(w.buf) < storage.MaxStringLength/2 && n < storage.MaxStringLength/128 {
 		switch buf, res := cx.Quiet().AppendPackedJSONNumbers(w.buf, o, n); res {
 		case quiet.FastOverflow:
 			w.buf = buf
 			cx.ThrowRangeError("invalid string length")
 		case quiet.FastOK:
 			w.buf = buf
-			w.buf = append(w.buf, ']')
-			w.checkLength()
+			w.token("]")
 			return
 		}
+		start = w.appendPrimitives(o, n)
 	}
-	for i := range n {
+	for i := start; i < n; i++ {
 		if i > 0 {
-			w.buf = append(w.buf, ',')
+			w.token(",")
 			if i&0x3ff == 0 {
 				cx.Poll()
-				w.checkLength()
 			}
 		}
 		if w.gap != "" {
@@ -596,18 +699,18 @@ func (w *writer) serializeArray(o *storage.Object) {
 					continue
 				case e.IsBool():
 					if storage.ToBoolean(e) {
-						w.buf = append(w.buf, "true"...)
+						w.token("true")
 					} else {
-						w.buf = append(w.buf, "false"...)
+						w.token("false")
 					}
 					continue
 				case !e.IsObject() && !e.IsBigInt():
-					w.buf = append(w.buf, "null"...)
+					w.token("null")
 					continue
 				}
 			}
 			if !w.serialize(o, indexKey(cx, i), e) {
-				w.buf = append(w.buf, "null"...)
+				w.token("null")
 			}
 			continue
 		}
@@ -615,11 +718,11 @@ func (w *writer) serializeArray(o *storage.Object) {
 		k := indexKey(cx, i)
 		v := cx.Get(o, k)
 		if !w.serialize(o, k, v) {
-			w.buf = append(w.buf, "null"...)
+			w.token("null")
 		}
 	}
 	if n > 0 && w.gap != "" {
 		w.newline(depth - 1)
 	}
-	w.buf = append(w.buf, ']')
+	w.token("]")
 }

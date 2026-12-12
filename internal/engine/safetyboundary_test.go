@@ -459,10 +459,9 @@ func TestObjectExoticGuardBoundary(t *testing.T) {
 // rawWTF8BuilderAllowlist lists non-test functions and struct fields in internal/builtin/...
 // and internal/json that intentionally instantiate a raw wtf8.Buffer or wtf8.Builder.
 var rawWTF8BuilderAllowlist = map[string]string{
-	"builtin.uriDecode":   "shrinking URI decoder bounded by input length (<= MaxStringLength)",
-	"builtin.unescape":    "shrinking unescape decoder bounded by input length (<= MaxStringLength)",
-	"json.Parser.buf":     "reusable JSON string buffer bounded by input length and released via Buffer.Release",
-	"json.writer.newline": "bounded indentation cache for nesting depth and <= 10-unit gap",
+	"builtin.uriDecode": "shrinking URI decoder bounded by input length (<= MaxStringLength)",
+	"builtin.unescape":  "shrinking unescape decoder bounded by input length (<= MaxStringLength)",
+	"json.Parser.buf":   "reusable JSON string buffer bounded by input length and released via Buffer.Release",
 }
 
 func rawWTF8BuilderType(t types.Type, rawBuf, rawBld types.Object) (string, bool) {
@@ -1329,7 +1328,7 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"builtin/intl.createNumberFormat":     "currency code validated to 3 ASCII letters; small option list",
 
 	// internal/json
-	"json.Stringifier.Stringify": "strings.Repeat bounded to maxGap (10 spaces)",
+	"json.Stringifier.stringify": "strings.Repeat bounded to maxGap (10 spaces)",
 
 	// internal/temporal
 	"temporal.Int128.mul":                     "128-bit fixed-width integer arithmetic",
@@ -2424,7 +2423,7 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"engine.agent.KeyString":                         "ASCII uint32 index digits",
 
 	// internal/json
-	"json.Stringifier.Stringify": "ASCII space repetition",
+	"json.Stringifier.stringify": "ASCII space repetition",
 	"json.writer.appendString":   "canonical WTF-8 bytes from Value.AppendStringBytes",
 
 	// internal/temporal

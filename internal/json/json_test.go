@@ -874,3 +874,27 @@ func TestStringifyRotateTailLarge(t *testing.T) {
 		})
 	}
 }
+
+func TestStringifyIndentLimit(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	var p json.Parser
+	v := p.Parse(cx, `[{"a":[0]}]`)
+	gap := wtf8.String(strings.Repeat("\uFFFF", 10))
+	space := cx.NewString(gap)
+	var s json.Stringifier
+	want := s.Stringify(cx, v, storage.Undefined, space).Str()
+	if got := json.StringifyLimit(cx, v, space, len(want)).Str(); got != want {
+		t.Errorf("at limit: got %q, want %q", got, want)
+	}
+	// The inner array's closing indentation starts after its only value.
+	for _, limit := range []int{len(gap), strings.Index(string(want), "0") + 1 + len(gap)} {
+		fn := cx.NewFunction("stringify", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+			return json.StringifyLimit(cx, v, space, limit)
+		})
+		_, err := cx.HostCall(fn, storage.Undefined, nil)
+		if e, ok := errors.AsType[*storage.Error](err); !ok || !e.Value.IsObject() || e.Value.Object().Shape().Proto() != cx.Intrinsic(storage.IntrinsicRangeErrorPrototype) {
+			t.Errorf("limit %d: got %v, want RangeError", limit, err)
+		}
+	}
+}

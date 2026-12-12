@@ -284,6 +284,11 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		runJS(t, "JSON_stringify", "JSON.stringify(S_ASCII).length", 2, defaultMaxGap, false)
 		runJS(t, "JSON_parse", "JSON.parse('\"' + S_ASCII + '\"').length", 10, defaultMaxGap, false)
 		runJS(t, "new_Error_surrogate", "new Error(S_SURROGATE).message.length", 10, defaultMaxGap, false)
+		runJS(t, "JSON_indent", `(() => {
+			let v = [0];
+			for (let i = 0; i < 440; i++) v = [v];
+			return JSON.stringify(v, null, "\uFFFF".repeat(10)).length;
+		})()`, 5, defaultMaxGap, false)
 	})
 
 	t.Run("ArraysTypedArraysBigInts", func(t *testing.T) {
