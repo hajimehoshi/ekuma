@@ -43,7 +43,7 @@ func LocationZone(loc *time.Location) TimeZone {
 	// A fixed location with an unusable offset also needs a valid identifier
 	// for its serialized zoned date-times.
 	t := time.Unix(0, 0).In(loc)
-	if _, off := t.Zone(); !validNamedOffset(off) {
+	if _, off := t.Zone(); !validOffset(off) {
 		if start, end := t.ZoneBounds(); start.IsZero() && end.IsZero() {
 			z.loc = time.UTC
 		}
@@ -51,15 +51,18 @@ func LocationZone(loc *time.Location) TimeZone {
 	return z
 }
 
-// A named offset must remain below 24 hours after rounding to the nearest minute.
-func validNamedOffset(sec int) bool {
+// An offset must remain below 24 hours after rounding to the nearest minute.
+func validOffset(sec int) bool {
 	const limit = 24*60*60 - 30
 	return -limit < sec && sec < limit
 }
 
 func (z locationZone) zoneAt(sec int64) (string, int) {
 	name, off := time.Unix(sec, 0).In(z.loc).Zone()
-	if !z.wholeMinutes && !validNamedOffset(off) {
+	if z.wholeMinutes {
+		off = off / 60 * 60
+	}
+	if !validOffset(off) {
 		return "UTC", 0
 	}
 	return name, off
@@ -69,9 +72,6 @@ func (z locationZone) Offset(t float64) (float64, string) {
 	sec := math.Floor(t / msPerSecond)
 	sec = math.Max(-maxSeconds, math.Min(maxSeconds, sec))
 	name, off := z.zoneAt(int64(sec))
-	if z.wholeMinutes {
-		off = off / 60 * 60
-	}
 	return float64(off) * msPerSecond, name
 }
 
@@ -93,6 +93,9 @@ func UTC(t float64, tz TimeZone) float64 {
 	}
 	if math.Abs(t) > maxTime+msPerDay {
 		off, _ := tz.Offset(t)
+		if !isFinite(off) {
+			return t
+		}
 		return t - off
 	}
 	z, ok := tz.(Zone)
@@ -104,7 +107,9 @@ func UTC(t float64, tz TimeZone) float64 {
 	s, _ := numconv.ExactInt64(math.Floor(t / msPerSecond))
 	start, limit := s-86400, s+86400
 	off, _ := tz.Offset(float64(start) * msPerSecond)
-	gap := math.NaN()
+	// Use UTC if a custom TimeZone supplies no match or gap in the window.
+	fallback := t
+	var foundGap bool
 	for {
 		// Without transition data a period can be as short as one second.
 		end := start + 1
@@ -122,15 +127,12 @@ func UTC(t float64, tz TimeZone) float64 {
 			return u
 		}
 		if end > limit {
-			// An unnamed fixed location can have an offset beyond a day.
-			if start == s-86400 {
-				return u
-			}
-			return gap
+			return fallback
 		}
 		after, _ := tz.Offset(boundary)
-		if boundary+off <= t && t < boundary+after && math.IsNaN(gap) {
-			gap = u
+		if !foundGap && boundary+off <= t && t < boundary+after {
+			fallback = u
+			foundGap = true
 		}
 		start, off = end, after
 	}

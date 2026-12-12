@@ -102,34 +102,58 @@ func TestTimeZone(t *testing.T) {
 	}
 }
 
-func TestTimeZoneTemporalOffsetBounds(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		offset int
-		wantID string
-	}{
-		{name: "+24h", offset: 24 * 3600, wantID: "UTC"},
-		{name: "+25h", offset: 25 * 3600, wantID: "UTC"},
-		{name: "-24h", offset: -24 * 3600, wantID: "UTC"},
-		{name: "-25h", offset: -25 * 3600, wantID: "UTC"},
-		{name: "+30s", offset: 30, wantID: "UTC"},
-		{name: "-30s", offset: -30, wantID: "UTC"},
-		{name: "+23h59m", offset: 23*3600 + 59*60, wantID: "+23:59"},
-		{name: "-23h59m", offset: -(23*3600 + 59*60), wantID: "-23:59"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var vm ekuma.VM
-			vm.SetTimeZone(time.FixedZone("CUSTOM", tc.offset))
-			if got := run(t, &vm, `Temporal.Now.timeZoneId()`); got != tc.wantID {
-				t.Errorf("Temporal.Now.timeZoneId() = %q, want %q", got, tc.wantID)
+func TestTimeZoneOffsetBounds(t *testing.T) {
+	check := func(t *testing.T, loc *time.Location, wantDate, wantID string) {
+		t.Helper()
+		var vm ekuma.VM
+		vm.SetClock(func() time.Time { return time.Unix(45000, 0) })
+		vm.SetTimeZone(loc)
+		got := run(t, &vm, `
+			const d = new Date(1970, 0, 1, 12, 30);
+			[d.getTime(), d.getTimezoneOffset(), d.toString().slice(25)].join()
+		`)
+		if got != wantDate {
+			t.Errorf("%s: got %q, want %q", loc, got, wantDate)
+		}
+		for _, src := range []string{
+			`Temporal.Now.timeZoneId()`,
+			`Temporal.ZonedDateTime.from(Temporal.Now.zonedDateTimeISO().toString()).timeZoneId`,
+			`new Intl.DateTimeFormat("en").resolvedOptions().timeZone`,
+			`new Intl.DateTimeFormat("en", {timeZone: Temporal.Now.timeZoneId()}).resolvedOptions().timeZone`,
+		} {
+			if got := run(t, &vm, src); got != wantID {
+				t.Errorf("%s: %s = %q, want %q", loc, src, got, wantID)
 			}
-			if got := run(t, &vm, `Temporal.ZonedDateTime.from(Temporal.Now.zonedDateTimeISO().toString()).timeZoneId`); got != tc.wantID {
-				t.Errorf("round-tripped zonedDateTimeISO().timeZoneId = %q, want %q", got, tc.wantID)
-			}
-			if got := run(t, &vm, `new Intl.DateTimeFormat("en", { timeZone: Temporal.Now.timeZoneId() }).resolvedOptions().timeZone`); got != tc.wantID {
-				t.Errorf("Intl.DateTimeFormat resolvedOptions().timeZone = %q, want %q", got, tc.wantID)
-			}
+		}
+	}
+
+	checkOffset := func(offset int32, wantDate, wantID string) {
+		t.Run(strconv.Itoa(int(offset)), func(t *testing.T) {
+			check(t, time.FixedZone("CUSTOM", int(offset)), wantDate, wantID)
+			// Both transitions fall inside the search window for 12:30 local time.
+			loc := namedDaylightSavingZone(t, "CustomZone", zoneType{
+				offset: offset,
+				abbr:   "CUSTOM",
+			}, zoneType{
+				offset: offset + 3600,
+				abbr:   "DST",
+			}, 0, 3600)
+			check(t, loc, wantDate, wantID)
 		})
+	}
+	checkOffset(86399, "-41340000,-1439,GMT+2359 (CUSTOM)", "+23:59")
+	checkOffset(-86399, "131340000,1439,GMT-2359 (CUSTOM)", "-23:59")
+
+	const utc = "45000000,0,GMT+0000 (UTC)"
+	for _, off := range []int32{86400, -86400, 90000, -90000} {
+		checkOffset(off, utc, "UTC")
+	}
+	if strconv.IntSize == 64 {
+		off := int64(-(1 << 54))
+		check(t, time.FixedZone("CUSTOM", int(off)), utc, "UTC")
+	}
+	for _, off := range []int{30, -30} {
+		check(t, time.FixedZone("CUSTOM", off), "45000000,0,GMT+0000 (CUSTOM)", "UTC")
 	}
 }
 

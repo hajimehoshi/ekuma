@@ -708,8 +708,9 @@ func (vm *VM) SetLocale(locale string) error {
 // An offset in such a location that rounds to 24 hours or more in magnitude
 // is treated as zero. A fixed location with such an offset is treated as UTC.
 // Explicit time zone lookups in JavaScript use the platform's rules.
-// For other locations, Date truncates offsets to whole minutes. Temporal and Intl use
-// the current offset in whole minutes within ±23:59, and UTC otherwise.
+// For other locations, all three APIs truncate offsets to whole minutes and use UTC
+// for offsets outside ±23:59. Date uses the offset at the given instant, while Temporal
+// and Intl use the current offset.
 func (vm *VM) SetTimeZone(loc *time.Location) {
 	vm.initIfNeeded()
 	if loc == nil {

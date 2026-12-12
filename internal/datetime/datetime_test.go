@@ -242,3 +242,17 @@ func TestUTCWithoutZoneRules(t *testing.T) {
 		t.Errorf("UTC of repeated time = %v, want %v", got, want)
 	}
 }
+
+type unknownOffset struct{}
+
+func (unknownOffset) Offset(float64) (float64, string) {
+	return math.NaN(), ""
+}
+
+func TestUTCWithUnknownOffset(t *testing.T) {
+	for _, local := range []float64{45000000, 1e16} {
+		if got := datetime.UTC(local, unknownOffset{}); got != local {
+			t.Errorf("UTC(%v) = %v, want %v", local, got, local)
+		}
+	}
+}
