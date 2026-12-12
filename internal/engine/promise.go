@@ -562,12 +562,8 @@ func (g *generator) tryAwait(v storage.Value, kind reactionKind) bool {
 	if cx.quietJobs().tryAwait(v, action) {
 		return true
 	}
-	if kind != reactionAwait {
-		return cx.protect(func() {
-			cx.awaitValue(v, action)
-		})
-	}
-	// The code that the read runs sees the function at its await.
+	// A property read sees the suspended function, including when a return
+	// request resumes an async generator at yield.
 	var ok bool
 	g.underFrame(func() {
 		ok = cx.protect(func() {

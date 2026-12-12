@@ -357,6 +357,50 @@ func TestModuleReferrer(t *testing.T) {
 	}
 }
 
+func TestAsyncGeneratorReturnReferrer(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		start string
+	}{
+		{
+			name:  "queued",
+			start: "it.next()",
+		},
+		{
+			name:  "suspended yield",
+			start: "await it.next()",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			// The bound constructor captures the active module when PromiseResolve reads then.
+			l := newMemoryModules(&vm, map[string]string{
+				"generator": `export async function* gen() { yield 0 }`,
+				"caller": `import {gen} from "generator";
+					const it = gen();
+					` + tc.start + `;
+					await it.return(Object.defineProperty({}, "then", {
+						get: Function.bind(null, "resolve", 'resolve(import("probe"))')
+					}))`,
+				"probe": "",
+			})
+			var referrer string
+			vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+				if req.Specifier == "probe" {
+					referrer = req.ReferrerName
+				}
+				return l.load(ctx, req)
+			})
+			if state, reason := l.evaluate(t, "caller").PromiseState(); state != ekuma.PromiseFulfilled {
+				t.Errorf("caller = %v, %v, want fulfilled", state, reason)
+			}
+			if referrer != "generator" {
+				t.Errorf("import referrer = %q, want generator", referrer)
+			}
+		})
+	}
+}
+
 // TestShadowRealmImportValue checks that each ShadowRealm loads a module for itself, once,
 // in its own realm.
 func TestShadowRealmImportValue(t *testing.T) {
