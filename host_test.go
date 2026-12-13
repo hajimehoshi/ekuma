@@ -2073,3 +2073,174 @@ func TestHostPropertyPolling(t *testing.T) {
 		}
 	})
 }
+
+type fixedRandSource struct {
+	onUint64 func()
+}
+
+func (s *fixedRandSource) Uint64() uint64 {
+	if s.onUint64 != nil {
+		s.onUint64()
+	}
+	return 1
+}
+
+func TestFunctionCallerAcrossHostReentrancy(t *testing.T) {
+	setupProbe := func(t *testing.T, vm *ekuma.VM) ekuma.Value {
+		t.Helper()
+		probe, err := runScript(t.Context(), vm, "probe.js", `
+			globalThis.leaked = "unset";
+			function probe() {
+				globalThis.leaked = probe.caller;
+			}
+			probe;
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return probe
+	}
+
+	checkLeakedNull := func(t *testing.T, vm *ekuma.VM) {
+		t.Helper()
+		leaked, err := vm.Global().Get(t.Context(), "leaked")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !leaked.IsNull() {
+			t.Errorf("probe.caller = %v (%s), want null", leaked, leaked.Type())
+		}
+	}
+
+	t.Run("ShadowRealmSetModuleLoader", func(t *testing.T) {
+		var vm ekuma.VM
+		probe := setupProbe(t, &vm)
+		var loaderCalled bool
+		vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			loaderCalled = true
+			if _, err := probe.Invoke(ctx); err != nil {
+				return nil, err
+			}
+			return nil, errors.New("not found")
+		})
+
+		_, err := runScript(t.Context(), &vm, "shadow.js", `
+			const sr = new ShadowRealm();
+			sr.evaluate('(function secret() { import("trigger").catch(() => {}); })()');
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !loaderCalled {
+			t.Fatal("SetModuleLoader was not called")
+		}
+		checkLeakedNull(t, &vm)
+	})
+
+	t.Run("SetImportMeta", func(t *testing.T) {
+		var vm ekuma.VM
+		probe := setupProbe(t, &vm)
+		var metaCalled bool
+		vm.SetImportMeta(func(ctx context.Context, _ *ekuma.Module) map[string]any {
+			metaCalled = true
+			if _, err := probe.Invoke(ctx); err != nil {
+				t.Errorf("probe.Invoke: %v", err)
+			}
+			return map[string]any{"url": "test:meta"}
+		})
+		m, err := vm.ParseModule(t.Context(), "meta.mjs", `
+			function f() { return import.meta.url; }
+			export const url = f();
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Evaluate(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if !metaCalled {
+			t.Fatal("SetImportMeta was not called")
+		}
+		checkLeakedNull(t, &vm)
+	})
+
+	t.Run("SetClock", func(t *testing.T) {
+		var vm ekuma.VM
+		probe := setupProbe(t, &vm)
+		var clockCalled bool
+		vm.SetClock(func() time.Time {
+			if !clockCalled {
+				clockCalled = true
+				if _, err := probe.Invoke(t.Context()); err != nil {
+					t.Errorf("probe.Invoke: %v", err)
+				}
+			}
+			return time.Unix(1000, 0)
+		})
+		if _, err := runScript(t.Context(), &vm, "clock.js", `(function caller() { return Date.now(); })()`); err != nil {
+			t.Fatal(err)
+		}
+		if !clockCalled {
+			t.Fatal("SetClock was not called")
+		}
+		checkLeakedNull(t, &vm)
+	})
+
+	t.Run("SetRandomSource", func(t *testing.T) {
+		var vm ekuma.VM
+		probe := setupProbe(t, &vm)
+		var randCalled bool
+		vm.SetRandomSource(&fixedRandSource{
+			onUint64: func() {
+				if !randCalled {
+					randCalled = true
+					if _, err := probe.Invoke(t.Context()); err != nil {
+						t.Errorf("probe.Invoke: %v", err)
+					}
+				}
+			},
+		})
+		if _, err := runScript(t.Context(), &vm, "rand.js", `(function caller() { return Math.random(); })()`); err != nil {
+			t.Fatal(err)
+		}
+		if !randCalled {
+			t.Fatal("SetRandomSource was not called")
+		}
+		checkLeakedNull(t, &vm)
+	})
+
+	t.Run("FuncOfAndSameEntryEval", func(t *testing.T) {
+		var vm ekuma.VM
+		probe := setupProbe(t, &vm)
+		sameEntry, err := runScript(t.Context(), &vm, "same.js", `
+			function inner() { return inner.caller; }
+			function wrapper() { return eval("inner()") === wrapper; }
+			wrapper;
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sameEntryOK bool
+		hostFn := vm.FuncOf("hostFn", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			if _, err := probe.Invoke(ctx); err != nil {
+				return nil, err
+			}
+			v, err := sameEntry.Invoke(ctx)
+			if err != nil {
+				return nil, err
+			}
+			sameEntryOK = v.Bool()
+			return nil, nil
+		})
+		if err := vm.Global().Set(t.Context(), "hostFn", hostFn); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runScript(t.Context(), &vm, "call.js", `(function outer() { hostFn(); })()`); err != nil {
+			t.Fatal(err)
+		}
+		checkLeakedNull(t, &vm)
+		if !sameEntryOK {
+			t.Error("eval inside same host entry did not preserve caller")
+		}
+	})
+}

@@ -321,6 +321,9 @@ type agent struct {
 
 	jobs jobQueue
 
+	// entryFrames records len(frames) at each nested enterBoundary call.
+	entryFrames []int
+
 	// rejections are the unhandled rejections, for HostPromiseRejectionTracker.
 	rejections rejectionTracker
 

@@ -79,6 +79,12 @@ func (ag *agent) callerOf(i int) storage.Value {
 			return storage.Null
 		}
 	}
+	// A reentrant host entry starts a new call boundary with no ECMAScript caller.
+	for k := len(ag.entryFrames) - 1; k >= 0 && ag.entryFrames[k] > j; k-- {
+		if ag.entryFrames[k] <= i {
+			return storage.Null
+		}
+	}
 	fp := ag.frames[j].fp
 	if fp.IsScript || fp.Strict() || fp.IsGenerator() || fp.IsAsync() {
 		return storage.Null

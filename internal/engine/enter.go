@@ -145,9 +145,15 @@ func (cx *ExecutionContext) runningPoll() poll.Poller {
 func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storage.Value, err error) {
 	outermost := cx.entered == 0
 	cx.entered++
+	if !outermost {
+		cx.entryFrames = append(cx.entryFrames, len(cx.frames))
+	}
 	var completed bool
 	defer func() {
 		cx.entered--
+		if !outermost {
+			cx.entryFrames = cx.entryFrames[:len(cx.entryFrames)-1]
+		}
 		if !completed {
 			cx.activate()
 			result, err = storage.Undefined, cx.endFailure(recover())
@@ -233,7 +239,7 @@ func (ag *agent) discardStack() {
 	}
 	ag.closeUpvals(0)
 	ag.openUpvals = nil
-	ag.stack, ag.frames, ag.natives = nil, nil, nil
+	ag.stack, ag.frames, ag.natives, ag.entryFrames = nil, nil, nil, nil
 	ag.sp, ag.stackHigh, ag.framesHigh, ag.depth = 0, 0, 0, 0
 	ag.callerRealm = nil
 	ag.thrown = storage.Undefined
