@@ -508,6 +508,12 @@ func TestEntryMatrixDirectForeignOperand(t *testing.T) {
 				_, _ = foreign.InstanceOf(ctx, f.ctor)
 			},
 		},
+		{
+			name: "Value.InstanceOf/rhs",
+			call: func(ctx context.Context, f *entryMatrixFixture, foreign ekuma.Value) {
+				_, _ = f.obj.InstanceOf(ctx, foreign)
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -522,6 +528,7 @@ func TestEntryMatrixDirectForeignOperand(t *testing.T) {
 			p := recoverHostPanic(func() { tc.call(canceled, f, foreign) })
 			assertForeignPanic(t, p)
 			assertVMUsable(t, f.vm)
+			assertVMUsable(t, &other)
 		})
 
 		t.Run("IdleUnusableForeign/"+tc.name, func(t *testing.T) {
@@ -551,8 +558,59 @@ func TestEntryMatrixDirectForeignOperand(t *testing.T) {
 			}
 			checkUnusable(t, func() { _, _ = runScript(t.Context(), f.vm, "call.js", `outer() + 1`) })
 			checkUnusable(t, func() { f.vm.Global() })
+			assertVMUsable(t, &other)
+		})
+
+		t.Run("RunningUnusableForeignPoisonsVM/"+tc.name, func(t *testing.T) {
+			f := newEntryMatrixFixture(t)
+			var other ekuma.VM
+			foreign := other.Global()
+			poisonVM(t, &other)
+
+			outer := f.vm.FuncOf("outer", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				checkUnusable(t, func() { tc.call(ctx, f, foreign) })
+				return 42, nil
+			})
+			if err := f.vm.Global().Set(t.Context(), "outer", outer); err != nil {
+				t.Fatalf("Set outer: %v", err)
+			}
+			checkUnusable(t, func() { _, _ = runScript(t.Context(), f.vm, "call.js", `outer() + 1`) })
+			checkUnusable(t, func() { f.vm.Global() })
 		})
 	}
+
+	t.Run("RunningOperandPassedToIdleHealthyOtherVM", func(t *testing.T) {
+		f := newEntryMatrixFixture(t)
+		var other ekuma.VM
+
+		outer := f.vm.FuncOf("outer", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			p := recoverHostPanic(func() { other.ValueOf(f.obj) })
+			assertForeignPanic(t, p)
+			return 42, nil
+		})
+		if err := f.vm.Global().Set(t.Context(), "outer", outer); err != nil {
+			t.Fatalf("Set outer: %v", err)
+		}
+		checkUnusable(t, func() { _, _ = runScript(t.Context(), f.vm, "call.js", `outer() + 1`) })
+		checkUnusable(t, func() { f.vm.Global() })
+		assertVMUsable(t, &other)
+	})
+
+	t.Run("RunningOperandPassedToIdleUnusableOtherVM", func(t *testing.T) {
+		f := newEntryMatrixFixture(t)
+		var other ekuma.VM
+		poisonVM(t, &other)
+
+		outer := f.vm.FuncOf("outer", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			checkUnusable(t, func() { other.ValueOf(f.obj) })
+			return 42, nil
+		})
+		if err := f.vm.Global().Set(t.Context(), "outer", outer); err != nil {
+			t.Fatalf("Set outer: %v", err)
+		}
+		checkUnusable(t, func() { _, _ = runScript(t.Context(), f.vm, "call.js", `outer() + 1`) })
+		checkUnusable(t, func() { f.vm.Global() })
+	})
 }
 
 func TestEntryMatrixNestedForeignOperand(t *testing.T) {

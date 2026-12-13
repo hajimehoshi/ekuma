@@ -123,6 +123,11 @@ func (ag *agent) ClearInterrupt() {
 	ag.SetInterruptCause(nil)
 }
 
+// Unusable reports whether the agent cannot run JavaScript.
+func (ag *agent) Unusable() bool {
+	return ag.Poller.HasRaised() || ag.failure != nil || ag.unusable
+}
+
 // ResumeInterruption panics again with an interruption or internal failure that a host callback
 // recovered before it reached the outermost call from Go. It also panics if the agent was discarded.
 func (ag *agent) ResumeInterruption() {

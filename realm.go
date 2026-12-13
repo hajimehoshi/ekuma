@@ -73,6 +73,11 @@ func (r *Realm) Global() Value {
 
 // ValueOf is like [VM.ValueOf], but the objects that it creates belong to r.
 func (r *Realm) ValueOf(x any) Value {
+	if r.vm.e != nil && r.vm.e.Unusable() {
+		if v, ok := x.(Value); ok {
+			r.vm.poisonRunningForeign(v)
+		}
+	}
 	cx := r.context()
 	return fromEngineIn(cx, r.vm.valueOfUnpolled(cx, x))
 }

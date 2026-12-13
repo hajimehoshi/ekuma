@@ -158,6 +158,11 @@ func (vm *VM) initIfNeeded() {
 //
 // The objects that ValueOf creates belong to the initial realm.
 func (vm *VM) ValueOf(x any) Value {
+	if vm.e != nil && vm.e.Unusable() {
+		if v, ok := x.(Value); ok {
+			vm.poisonRunningForeign(v)
+		}
+	}
 	vm.initIfNeeded()
 	return fromEngineIn(vm.initialRealm.cx, vm.valueOfUnpolled(vm.initialRealm.cx, x))
 }
@@ -401,6 +406,11 @@ func (vm *VM) valueOfPolledRec(cx *engine.ExecutionContext, x any, throwRangeErr
 // enterSync checks receiver VM lifetime and validates direct Value operands in deterministic order
 // without polling.
 func (vm *VM) enterSync(vals ...Value) {
+	if vm.e != nil && vm.e.Unusable() {
+		for _, v := range vals {
+			vm.poisonRunningForeign(v)
+		}
+	}
 	vm.initIfNeeded()
 	vm.acceptValues(vals...)
 }
@@ -408,14 +418,32 @@ func (vm *VM) enterSync(vals ...Value) {
 // enterRun checks receiver VM lifetime, validates direct Value operands, and runs f inside
 // an interrupt-protected execution boundary.
 func (vm *VM) enterRun(ctx context.Context, cx *engine.ExecutionContext, operand Value, args []any, f func() (storage.Value, error)) (Value, error) {
+	if vm.e != nil && vm.e.Unusable() {
+		vm.poisonRunningForeignOperands(operand, args...)
+	}
 	vm.initIfNeeded()
 	vm.acceptDirectOperands(operand, args...)
 	return vm.run(ctx, cx, f)
 }
 
-// checkValueOwner checks the lifetime of v's owning VM, poisoning vm if vm is running
+func (vm *VM) poisonRunningForeign(v Value) {
+	if owner, _ := v.value.HostDefined().(*VM); owner != nil && owner != vm && owner.e.Running() {
+		owner.e.Discard()
+	}
+}
+
+func (vm *VM) poisonRunningForeignOperands(operand Value, args ...any) {
+	vm.poisonRunningForeign(operand)
+	for _, arg := range args {
+		if a, ok := arg.(Value); ok {
+			vm.poisonRunningForeign(a)
+		}
+	}
+}
+
+// checkValueOwnerLifetime checks the lifetime of v's owning VM, poisoning vm if vm is running
 // and v belongs to another VM.
-func (vm *VM) checkValueOwner(v Value) *VM {
+func (vm *VM) checkValueOwnerLifetime(v Value) {
 	owner, _ := v.value.HostDefined().(*VM)
 	if owner != nil {
 		if owner != vm && vm.e.Running() {
@@ -423,16 +451,34 @@ func (vm *VM) checkValueOwner(v Value) *VM {
 		}
 		owner.e.ResumeInterruption()
 	}
+}
+
+// checkValueOwner checks the lifetime of v's owning VM, poisoning any running VM involved
+// when v belongs to another VM.
+func (vm *VM) checkValueOwner(v Value) *VM {
+	owner, _ := v.value.HostDefined().(*VM)
+	if owner != nil {
+		if owner != vm && vm.e.Running() {
+			vm.e.Discard()
+		}
+		owner.e.ResumeInterruption()
+		if owner != vm && owner.e.Running() {
+			owner.e.Discard()
+		}
+	}
 	return owner
 }
 
 // acceptValues validates direct Value operands in deterministic two-pass order.
 func (vm *VM) acceptValues(vals ...Value) {
 	for _, v := range vals {
-		vm.checkValueOwner(v)
+		vm.checkValueOwnerLifetime(v)
 	}
 	for _, v := range vals {
 		if owner, _ := v.value.HostDefined().(*VM); owner != nil && owner != vm {
+			if owner.e.Running() {
+				owner.e.Discard()
+			}
 			panic("ekuma: value belongs to another VM: " + v.String())
 		}
 	}
@@ -441,18 +487,24 @@ func (vm *VM) acceptValues(vals ...Value) {
 // acceptDirectOperands validates operand and any direct Value elements of args in deterministic
 // two-pass order.
 func (vm *VM) acceptDirectOperands(operand Value, args ...any) {
-	vm.checkValueOwner(operand)
+	vm.checkValueOwnerLifetime(operand)
 	for _, arg := range args {
 		if a, ok := arg.(Value); ok {
-			vm.checkValueOwner(a)
+			vm.checkValueOwnerLifetime(a)
 		}
 	}
 	if owner, _ := operand.value.HostDefined().(*VM); owner != nil && owner != vm {
+		if owner.e.Running() {
+			owner.e.Discard()
+		}
 		panic("ekuma: value belongs to another VM: " + operand.String())
 	}
 	for _, arg := range args {
 		if a, ok := arg.(Value); ok {
 			if owner, _ := a.value.HostDefined().(*VM); owner != nil && owner != vm {
+				if owner.e.Running() {
+					owner.e.Discard()
+				}
 				panic("ekuma: value belongs to another VM: " + a.String())
 			}
 		}

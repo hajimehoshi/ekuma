@@ -3977,14 +3977,16 @@ func isLoopPollingTargetPkg(path string) bool {
 // a cancellation poller directly.
 var unpolledLoopAllowlist = map[string]string{
 	// ekuma
-	"ekuma.Realm.NewSyntheticModule": "context-free public Go API for host module setup",
-	"ekuma.Value.enter":              "pre-execution host Go API receiver and operand validation before vm.run",
-	"ekuma.VM.objectOfUnpolled":      "context-free public Go API (VM.ValueOf) bounded by maxValueElements",
-	"ekuma.VM.hasSliceCycle":         "iterates vm.valuePath bounded by container nesting depth limit",
-	"ekuma.VM.acceptValues":          "pre-execution host Go API argument validation outside vm.run",
-	"ekuma.VM.acceptDirectOperands":  "pre-execution host Go API argument validation outside vm.run",
-	"ekuma.VM.dropArgs":              "guarded by len(dropped) <= 4",
-	"ekuma.VM.AwaitJobs":             "event wait loop delegating interruption checks to vm.e.AwaitJobs and cx.RunJobs",
+	"ekuma.Realm.NewSyntheticModule":        "context-free public Go API for host module setup",
+	"ekuma.Value.enter":                     "pre-execution host Go API receiver and operand validation before vm.run",
+	"ekuma.VM.objectOfUnpolled":             "context-free public Go API (VM.ValueOf) bounded by maxValueElements",
+	"ekuma.VM.hasSliceCycle":                "iterates vm.valuePath bounded by container nesting depth limit",
+	"ekuma.VM.enterSync":                    "pre-execution host Go API argument validation outside vm.run",
+	"ekuma.VM.poisonRunningForeignOperands": "pre-execution host Go API argument validation outside vm.run",
+	"ekuma.VM.acceptValues":                 "pre-execution host Go API argument validation outside vm.run",
+	"ekuma.VM.acceptDirectOperands":         "pre-execution host Go API argument validation outside vm.run",
+	"ekuma.VM.dropArgs":                     "guarded by len(dropped) <= 4",
+	"ekuma.VM.AwaitJobs":                    "event wait loop delegating interruption checks to vm.e.AwaitJobs and cx.RunJobs",
 
 	// internal/srcpos
 	"srcpos.NewTable":   "backs up over at most 3 UTF-8/WTF-8 continuation bytes",

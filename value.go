@@ -265,7 +265,7 @@ const (
 // enter checks receiver VM lifetime, direct Value operands, and receiver type before context cancellation.
 // Conversion of Go containers belongs to the interruptible operation.
 func (v Value) enter(method string, kind valueReceiverKind, operand Value, args ...any) (*VM, error) {
-	host := v.owner()
+	host, _ := v.value.HostDefined().(*VM)
 	if host == nil {
 		operand.owner()
 		for _, arg := range args {
@@ -277,6 +277,10 @@ func (v Value) enter(method string, kind valueReceiverKind, operand Value, args 
 			Method: method,
 			Type:   v.Type(),
 		}
+	}
+	if host.e.Unusable() {
+		host.poisonRunningForeignOperands(operand, args...)
+		host.e.ResumeInterruption()
 	}
 	host.acceptDirectOperands(operand, args...)
 	if v.value.IsSymbol() || (kind == valueReceiverFunction && v.Type() != TypeFunction) {

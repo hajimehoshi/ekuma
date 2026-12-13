@@ -39,6 +39,7 @@ func (p *Poller) SetInterrupted(v bool)          { p.interruptFlag.Store(v) }
 func (p *Poller) PendingInterruptCause() *error  { return p.interruptCause.Load() }
 func (p *Poller) SetInterruptCause(cause *error) { p.interruptCause.Store(cause) }
 func (p *Poller) ClearRaised()                   { p.raised = nil }
+func (p *Poller) HasRaised() bool                { return p.raised != nil }
 
 // OwnsInterrupt reports whether sig is the pending interruption raised by p.
 func (p *Poller) OwnsInterrupt(sig *InterruptSignal) bool {
