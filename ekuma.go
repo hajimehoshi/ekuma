@@ -52,6 +52,9 @@ type ValueError struct {
 }
 
 func (e *ValueError) Error() string {
+	if e == nil {
+		return "<nil>"
+	}
 	return "ekuma: call of " + e.Method + " on " + e.Type.String()
 }
 
@@ -86,11 +89,17 @@ type InternalError struct {
 }
 
 func (e *InternalError) Error() string {
+	if e == nil || e.Err == nil {
+		return "<nil>"
+	}
 	return e.Err.Error()
 }
 
 // Unwrap returns the underlying failure.
 func (e *InternalError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
 	return e.Err
 }
 

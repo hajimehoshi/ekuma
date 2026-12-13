@@ -1189,6 +1189,179 @@ func TestTypedNilError(t *testing.T) {
 			t.Fatalf("got %T (%v), want *ekuma.ScriptError", err, err)
 		}
 	})
+
+	t.Run("ValueErrorAndInternalError", func(t *testing.T) {
+		var nilVE *ekuma.ValueError
+		var nilIE *ekuma.InternalError
+		emptyIE := &ekuma.InternalError{}
+		if got := nilVE.Error(); got == "" {
+			t.Error("(*ValueError)(nil).Error() is empty")
+		}
+		if got := nilIE.Error(); got == "" {
+			t.Error("(*InternalError)(nil).Error() is empty")
+		}
+		if got := nilIE.Unwrap(); got != nil {
+			t.Errorf("(*InternalError)(nil).Unwrap() = %v, want nil", got)
+		}
+		if got := emptyIE.Error(); got == "" {
+			t.Error("(&InternalError{}).Error() is empty")
+		}
+		if got := emptyIE.Unwrap(); got != nil {
+			t.Errorf("(&InternalError{}).Unwrap() = %v, want nil", got)
+		}
+
+		cases := []struct {
+			name string
+			err  error
+		}{
+			{
+				name: "nil ValueError",
+				err:  nilVE,
+			},
+			{
+				name: "nil InternalError",
+				err:  nilIE,
+			},
+			{
+				name: "empty InternalError",
+				err:  emptyIE,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var vm ekuma.VM
+				if err := vm.Global().Set(ctx, "fail", vm.FuncOf("fail", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					return nil, tc.err
+				})); err != nil {
+					t.Fatal(err)
+				}
+				_, err := runScript(ctx, &vm, "typednil.js", "fail()")
+				var se *ekuma.ScriptError
+				if !errors.As(err, &se) {
+					t.Fatalf("Func: got %T (%v), want *ekuma.ScriptError", err, err)
+				}
+				errorCtor, err := vm.Global().Get(ctx, "Error")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if ok, err := se.Value.InstanceOf(ctx, errorCtor); err != nil || !ok {
+					t.Errorf("se.Value instanceof Error = %v, %v, want true, nil", ok, err)
+				}
+
+				vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+					return nil, tc.err
+				})
+				m, err := vm.ParseModule(ctx, "a", "import 'b';")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := m.LoadRequestedModules(ctx); !errors.As(err, &se) {
+					t.Errorf("Loader: got %T (%v), want *ekuma.ScriptError", err, err)
+				}
+			})
+		}
+	})
+}
+
+func TestValueOfSubSliceCycles(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("AcyclicSiblingSubSlices", func(t *testing.T) {
+		var vm ekuma.VM
+		a := make([]any, 2)
+		a[0] = a[1:2]
+		a[1] = 42
+		v := vm.ValueOf(a)
+		if err := vm.Global().Set(ctx, "a", v); err != nil {
+			t.Fatal(err)
+		}
+		if got := run(t, &vm, `JSON.stringify(a)`); got != `[[42],42]` {
+			t.Errorf("ValueOf sibling sub-slice = %s, want [[42],42]", got)
+		}
+		if err := vm.Global().Set(ctx, "getA", vm.FuncOf("getA", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			return a, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if got := run(t, &vm, `JSON.stringify(getA())`); got != `[[42],42]` {
+			t.Errorf("Func return sibling sub-slice = %s, want [[42],42]", got)
+		}
+	})
+
+	depth := 3000
+	if runtime.GOARCH == "wasm" {
+		depth = 400
+	}
+	makeDeepChain := func() []any {
+		s := make([]any, depth+1)
+		for i := range depth - 1 {
+			s[i] = s[i+1:]
+		}
+		s[depth-1] = s
+		return s
+	}
+	makePrefixCycle := func() []any {
+		s := make([]any, 2)
+		s[0] = s[:1]
+		return s
+	}
+	makeSuffixCycle := func() []any {
+		s := make([]any, 4)
+		s[0] = s[1:]
+		s[1] = s
+		return s
+	}
+	makeMapSubSliceCycle := func() []any {
+		m := map[string]any{}
+		s := []any{m, 1}
+		m["s"] = s[:1]
+		return s
+	}
+
+	for _, tc := range []struct {
+		name  string
+		build func() []any
+	}{
+		{
+			name:  "prefix sub-slice",
+			build: makePrefixCycle,
+		},
+		{
+			name:  "suffix sub-slice",
+			build: makeSuffixCycle,
+		},
+		{
+			name:  "deep chain at maxValueDepth",
+			build: makeDeepChain,
+		},
+		{
+			name:  "map and sub-slice",
+			build: makeMapSubSliceCycle,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			p := recoverHostPanic(func() { vm.ValueOf(tc.build()) })
+			if s, ok := p.(string); !ok || !strings.Contains(s, "cyclic") {
+				t.Errorf("ValueOf panic = %v, want cyclic value panic", p)
+			}
+
+			var vm2 ekuma.VM
+			if err := vm2.Global().Set(ctx, "ret", vm2.FuncOf("ret", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return tc.build(), nil
+			})); err != nil {
+				t.Fatal(err)
+			}
+			// Must panic (not throw a catchable JS RangeError) and poison the VM.
+			p2 := recoverHostPanic(func() {
+				_, _ = runScript(ctx, &vm2, "cycle.js", `try { ret(); } catch (e) { e.name; }`)
+			})
+			if s, ok := p2.(string); !ok || !strings.Contains(s, "cyclic") {
+				t.Errorf("Func return panic = %v, want cyclic value panic", p2)
+			}
+			checkUnusable(t, func() { vm2.Global() })
+		})
+	}
 }
 
 func TestValueOfDepthLimit(t *testing.T) {

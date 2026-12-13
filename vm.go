@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/datetime"
@@ -48,11 +49,10 @@ type VM struct {
 	valuePath []containerID
 }
 
-// containerID identifies a map by its pointer, or a slice by its first element and length.
+// containerID identifies a map by its pointer, or a slice by the element slot currently being converted.
 type containerID struct {
 	mapPtr uintptr
-	elem0  *any
-	len    int
+	elem   *any
 }
 
 // interruptRequest is the request of a call to stop, which the context of the call makes when
@@ -269,16 +269,19 @@ func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64)
 		if int64(len(x)) > maxValueElements-*steps {
 			panic("ekuma: ValueOf: maximum value size exceeded")
 		}
-		if len(x) > 0 {
-			defer vm.leaveContainer(vm.enterContainerUnpolled(containerID{
-				elem0: &x[0],
-				len:   len(x),
-			}))
+		if len(x) == 0 {
+			return cx.NewArrayOfUnpolled(nil)
 		}
+		if vm.hasSliceCycle(x) {
+			panic("ekuma: ValueOf: cyclic value")
+		}
+		pathIdx := vm.enterContainerUnpolled(containerID{})
+		defer vm.leaveContainer(pathIdx)
 		elems := make([]storage.Value, len(x))
-		for i, e := range x {
+		for i := range x {
 			stepValueOfUnpolled(steps, 1)
-			elems[i] = vm.valueOfUnpolledRec(cx, e, steps)
+			vm.valuePath[pathIdx].elem = &x[i]
+			elems[i] = vm.valueOfUnpolledRec(cx, x[i], steps)
 		}
 		return cx.NewArrayOfUnpolled(elems)
 	case map[string]any:
@@ -308,10 +311,26 @@ func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64)
 	panic("not reached")
 }
 
+// hasSliceCycle reports whether any active ancestor slice element slot on vm.valuePath
+// lies within x's element address range.
+func (vm *VM) hasSliceCycle(x []any) bool {
+	start := uintptr(unsafe.Pointer(&x[0]))
+	end := start + uintptr(len(x))*unsafe.Sizeof(x[0])
+	for _, c := range vm.valuePath {
+		if c.elem != nil {
+			p := uintptr(unsafe.Pointer(c.elem))
+			if p >= start && p < end {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // enterContainerUnpolled adds id to vm.valuePath and returns its index there. It panics when id is
 // already on the path or when the nesting depth limit is exceeded.
 func (vm *VM) enterContainerUnpolled(id containerID) int {
-	if slices.Contains(vm.valuePath, id) {
+	if id.mapPtr != 0 && slices.Contains(vm.valuePath, id) {
 		panic("ekuma: ValueOf: cyclic value")
 	}
 	if len(vm.valuePath) >= maxValueDepth {
@@ -418,16 +437,19 @@ func (vm *VM) objectOfPolled(cx *engine.ExecutionContext, x any, throwRangeError
 			}
 			panic("ekuma: ValueOf: maximum value size exceeded")
 		}
-		if len(x) > 0 {
-			defer vm.leaveContainer(vm.enterContainer(cx, containerID{
-				elem0: &x[0],
-				len:   len(x),
-			}, throwRangeError))
+		if len(x) == 0 {
+			return cx.NewArrayOf(nil)
 		}
+		if vm.hasSliceCycle(x) {
+			panic("ekuma: ValueOf: cyclic value")
+		}
+		pathIdx := vm.enterContainer(cx, containerID{}, throwRangeError)
+		defer vm.leaveContainer(pathIdx)
 		elems := make([]storage.Value, len(x))
-		for i, e := range x {
+		for i := range x {
 			state.step(cx, 1, throwRangeError)
-			elems[i] = vm.valueOfPolledRec(cx, e, throwRangeError, state)
+			vm.valuePath[pathIdx].elem = &x[i]
+			elems[i] = vm.valueOfPolledRec(cx, x[i], throwRangeError, state)
 		}
 		return cx.NewArrayOf(elems)
 	case map[string]any:
@@ -480,7 +502,7 @@ func (vm *VM) mapProperties(cx *engine.ExecutionContext, x map[string]any, throw
 // enterContainer adds id to vm.valuePath and returns its index there. It panics when id is
 // already on the path, and panics or throws a RangeError when the nesting depth limit is exceeded.
 func (vm *VM) enterContainer(cx *engine.ExecutionContext, id containerID, throwRangeError bool) int {
-	if slices.Contains(vm.valuePath, id) {
+	if id.mapPtr != 0 && slices.Contains(vm.valuePath, id) {
 		panic("ekuma: ValueOf: cyclic value")
 	}
 	if len(vm.valuePath) >= maxValueDepth {

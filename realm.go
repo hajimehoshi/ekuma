@@ -5,6 +5,7 @@ package ekuma
 
 import (
 	"context"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
@@ -202,18 +203,25 @@ func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module,
 // or if an exported value belongs to another VM.
 func (r *Realm) NewSyntheticModule(name string, exports map[string]Value) *Module {
 	cx := r.context()
-	bindings := make([]engine.SyntheticExport, 0, len(exports))
-	for exportName, value := range exports {
+	names := make([]string, 0, len(exports))
+	for exportName := range exports {
+		names = append(names, exportName)
+	}
+	slices.Sort(names)
+	bindings := make([]engine.SyntheticExport, len(names))
+	for i, exportName := range names {
+		bindings[i] = engine.SyntheticExport{
+			Name:  exportName,
+			Value: r.vm.acceptValue(exports[exportName]),
+		}
+	}
+	for _, exportName := range names {
 		if len(exportName) > storage.MaxStringLength {
 			panic("ekuma: NewSyntheticModule: export name too long")
 		}
 		if !utf8.ValidString(exportName) {
 			panic("ekuma: NewSyntheticModule: invalid UTF-8 export name")
 		}
-		bindings = append(bindings, engine.SyntheticExport{
-			Name:  exportName,
-			Value: r.vm.acceptValue(value),
-		})
 	}
 	m := r.newModule(name)
 	m.m = cx.CreateSyntheticModule(bindings, m)

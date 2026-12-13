@@ -215,3 +215,36 @@ func TestForeignPanicPoisonsVM(t *testing.T) {
 		checkUnusable(t, func() { vm.Global() })
 	})
 }
+
+func TestNewSyntheticModuleCheckPrecedence(t *testing.T) {
+	var vm, unusable, usable ekuma.VM
+	bufUnusable := unusable.NewArrayBuffer(nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := unusable.AwaitJobs(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	bufUsable := usable.NewArrayBuffer(nil)
+
+	// Repeat to verify map iteration order never affects which panic fires first.
+	for range 20 {
+		checkUnusable(t, func() {
+			vm.NewSyntheticModule("m", map[string]ekuma.Value{
+				"\xff": vm.ValueOf(1),
+				"a":    vm.ValueOf(2),
+				"z":    bufUnusable,
+			})
+		})
+		p := recoverHostPanic(func() {
+			vm.NewSyntheticModule("m", map[string]ekuma.Value{
+				"\xff": vm.ValueOf(1),
+				"a":    vm.ValueOf(2),
+				"z":    bufUsable,
+			})
+		})
+		s, ok := p.(string)
+		if !ok || !strings.Contains(s, "another VM") {
+			t.Fatalf("NewSyntheticModule panic = %v, want foreign VM panic before UTF-8 validation", p)
+		}
+	}
+}
