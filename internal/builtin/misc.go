@@ -422,7 +422,7 @@ func initMathProperties(cx *engine.ExecutionContext, m *storage.Object) {
 
 var (
 	nativeMathAbs      = registerMathUnary(math.Abs)
-	nativeMathAcos     = registerMathUnary(math.Acos)
+	nativeMathAcos     = registerMathUnary(acos)
 	nativeMathAcosh    = registerMathUnary(math.Acosh)
 	nativeMathAsin     = registerMathUnary(math.Asin)
 	nativeMathAsinh    = registerMathUnary(math.Asinh)
@@ -437,7 +437,7 @@ var (
 	nativeMathFloor    = registerMathUnary(math.Floor)
 	nativeMathFround   = registerMathUnary(mathFroundKernel)
 	nativeMathF16round = registerMathUnary(numconv.RoundFloat16)
-	nativeMathLog      = registerMathUnary(math.Log)
+	nativeMathLog      = registerMathUnary(log)
 	nativeMathLog1p    = registerMathUnary(math.Log1p)
 	nativeMathLog10    = registerMathUnary(log10)
 	nativeMathLog2     = registerMathUnary(log2)
@@ -759,8 +759,30 @@ func atan2(y, x float64) float64 {
 	return r
 }
 
+func acos(x float64) float64 {
+	// The half-angle identity avoids cancellation near 1.
+	switch {
+	case x > 0.5:
+		return 2 * math.Asin(math.Sqrt((1-x)/2))
+	case x < -0.5:
+		return math.Pi - 2*math.Asin(math.Sqrt((1+x)/2))
+	}
+	return math.Acos(x)
+}
+
+func log(x float64) float64 {
+	// Normalize subnormals before calling math.Log (golang/go#56600).
+	if x > 0 && x < 0x1p-1022 {
+		return math.Log(x*0x1p54) - 54*math.Ln2
+	}
+	return math.Log(x)
+}
+
 // log10 returns the decimal logarithm of x, exactly n for the normal double nearest to 10**n.
 func log10(x float64) float64 {
+	if x > 0 && x < 0x1p-1022 {
+		return math.Log10(x*0x1p54) - 54*math.Log10(2)
+	}
 	r := math.Log10(x)
 	// A subnormal nearest to 10**n is too far from it for n to be its logarithm.
 	if n := math.Round(r); n != r && n >= -307 && math.Abs(r-n) < 1e-12 && x == numconv.Pow10(int(n)) {
