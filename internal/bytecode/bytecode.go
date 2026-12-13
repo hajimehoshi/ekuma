@@ -421,7 +421,8 @@ const (
 
 // The kinds of top-level declaration that [OpCheckGlobalDecl] checks.
 const (
-	DeclVar = iota
+	DeclVarName = iota // check a var or function name against global lexical declarations
+	DeclVar
 	DeclLexical
 	DeclFunction
 )

@@ -1897,6 +1897,42 @@ func (f *fn) declareAnnexBGlobal(name string, flags int32) {
 	f.annexBRegs[name] = r
 }
 
+// declaredFunctions returns the last function for each name in initialization order.
+func declaredFunctions(decls []ast.Decl) (map[string]*ast.Function, []string) {
+	funcs := map[string]*ast.Function{}
+	var order []string
+	for _, d := range slices.Backward(decls) {
+		if d.Kind == ast.DeclFunction && funcs[d.Name] == nil {
+			funcs[d.Name] = d.Func
+			order = append(order, d.Name)
+		}
+	}
+	slices.Reverse(order)
+	return funcs, order
+}
+
+// checkGlobalVars checks the var-scoped names of a script or sloppy global eval
+// and returns the names that exclude Annex B hoisting.
+func (f *fn) checkGlobalVars(decls []ast.Decl, funcs map[string]*ast.Function, funcOrder []string) map[string]bool {
+	// Lexical conflicts take precedence over all global property checks.
+	names := map[string]bool{}
+	for _, d := range decls {
+		if (d.Kind == ast.DeclVar || d.Kind == ast.DeclFunction) && !names[d.Name] {
+			names[d.Name] = true
+			f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(d.Name)), bytecode.DeclVarName, 0)
+		}
+	}
+	for _, name := range slices.Backward(funcOrder) {
+		f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(name)), bytecode.DeclFunction, 0)
+	}
+	for _, d := range decls {
+		if d.Kind == ast.DeclVar && funcs[d.Name] == nil {
+			f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(d.Name)), bytecode.DeclVar, 0)
+		}
+	}
+	return names
+}
+
 func (c *compiler) compileScript() *bytecode.Func {
 	prog := c.prog
 	f := c.newFn(nil, nil, "")
@@ -1913,35 +1949,14 @@ func (c *compiler) compileScript() *bytecode.Func {
 	f.emit(bytecode.OpLoadUndef, f.completion, 0, 0)
 
 	// GlobalDeclarationInstantiation: check everything before declaring anything.
-	funcs := map[string]*ast.Function{}
-	var funcOrder []string
 	for _, d := range prog.Scope.Decls {
 		switch d.Kind {
 		case ast.DeclLet, ast.DeclConst, ast.DeclClass:
 			f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(d.Name)), bytecode.DeclLexical, 0)
 		}
 	}
-	for _, d := range slices.Backward(prog.Scope.Decls) {
-		if d.Kind == ast.DeclFunction {
-			if _, ok := funcs[d.Name]; !ok {
-				funcOrder = append(funcOrder, d.Name)
-				funcs[d.Name] = d.Func
-			}
-		}
-	}
-	for _, name := range funcOrder {
-		f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(name)), bytecode.DeclFunction, 0)
-	}
-	slices.Reverse(funcOrder)
-	vars := map[string]bool{}
-	for _, d := range prog.Scope.Decls {
-		if d.Kind == ast.DeclVar {
-			vars[d.Name] = true
-			if _, ok := funcs[d.Name]; !ok {
-				f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(d.Name)), bytecode.DeclVar, 0)
-			}
-		}
-	}
+	funcs, funcOrder := declaredFunctions(prog.Scope.Decls)
+	varNames := f.checkGlobalVars(prog.Scope.Decls, funcs, funcOrder)
 	for _, d := range prog.Scope.Decls {
 		switch d.Kind {
 		case ast.DeclLet, ast.DeclClass:
@@ -1964,7 +1979,7 @@ func (c *compiler) compileScript() *bytecode.Func {
 		}
 	}
 	for _, d := range prog.Scope.Decls {
-		if d.Kind == ast.DeclAnnexBVar && funcs[d.Name] == nil && !vars[d.Name] {
+		if d.Kind == ast.DeclAnnexBVar && !varNames[d.Name] {
 			f.declareAnnexBGlobal(d.Name, 0)
 		}
 	}

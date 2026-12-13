@@ -454,6 +454,7 @@ var (
 		ThrowReferenceError: "ThrowReferenceError",
 	}
 	declNames = [...]string{
+		DeclVarName:  "DeclVarName",
 		DeclVar:      "DeclVar",
 		DeclLexical:  "DeclLexical",
 		DeclFunction: "DeclFunction",

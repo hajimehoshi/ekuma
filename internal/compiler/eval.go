@@ -374,8 +374,6 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 	// whose variables are registers. The variables of other eval code live in the variable
 	// environment of the call site.
 	strict := prog.Strict
-	funcs := map[string]*ast.Function{}
-	var funcOrder []string
 	var varNames []string
 	var varSet map[string]bool
 	var lexicals []*binding
@@ -420,14 +418,7 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 			lexicals = append(lexicals, lb)
 		}
 	}
-	for _, d := range slices.Backward(prog.Scope.Decls) {
-		if d.Kind == ast.DeclFunction {
-			if _, ok := funcs[d.Name]; !ok {
-				funcOrder = append(funcOrder, d.Name)
-				funcs[d.Name] = d.Func
-			}
-		}
-	}
+	funcs, funcOrder := declaredFunctions(prog.Scope.Decls)
 	if !strict {
 		for _, d := range prog.Scope.Decls {
 			if d.Kind != ast.DeclVar && d.Kind != ast.DeclFunction {
@@ -441,7 +432,6 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 
 	switch {
 	case strict:
-		slices.Reverse(funcOrder)
 		for _, name := range funcOrder {
 			f.declare(name, bindVar)
 		}
@@ -458,15 +448,7 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 		}
 	case es.VarDepth == 0:
 		f.f.NumClear = int(f.top)
-		for _, name := range funcOrder {
-			f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(name)), bytecode.DeclFunction, 0)
-		}
-		slices.Reverse(funcOrder)
-		for _, name := range varNames {
-			if funcs[name] == nil && !annexBOnly[name] {
-				f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(name)), bytecode.DeclVar, 0)
-			}
-		}
+		f.checkGlobalVars(prog.Scope.Decls, funcs, funcOrder)
 		for _, lb := range lexicals {
 			f.emit(bytecode.OpLoadTDZ, lb.reg, 0, 0)
 		}
@@ -487,7 +469,6 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 			}
 		}
 	default:
-		slices.Reverse(funcOrder)
 		f.f.NumClear = int(f.top)
 		for _, lb := range lexicals {
 			f.emit(bytecode.OpLoadTDZ, lb.reg, 0, 0)

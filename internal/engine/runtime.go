@@ -222,27 +222,21 @@ func (cx *ExecutionContext) putGlobal(key *storage.Object, val storage.Value, c 
 // with an existing declaration. what is a bytecode Decl kind.
 func (cx *ExecutionContext) checkGlobalDecl(key *storage.Object, what int) {
 	r := cx.realm
-	_, lex := r.GlobalLex().Shape().Lookup(key)
 	switch what {
-	case bytecode.DeclVar:
-		if lex {
+	case bytecode.DeclVarName, bytecode.DeclLexical:
+		if _, lex := r.GlobalLex().Shape().Lookup(key); lex {
 			cx.ThrowSyntaxError("identifier '" + wtf8.DisplayUTF8(key.RawString()) + "' has already been declared")
 		}
+		if what == bytecode.DeclLexical {
+			if d, ok := cx.getOwnPropertyAttrs(r.Global(), storage.NamedKey(key)); ok && !d.configurable {
+				cx.ThrowSyntaxError("identifier '" + wtf8.DisplayUTF8(key.RawString()) + "' has already been declared")
+			}
+		}
+	case bytecode.DeclVar:
 		if !cx.HasOwnProperty(r.Global(), storage.NamedKey(key)) && !cx.IsExtensible(r.Global()) {
 			cx.ThrowTypeError("cannot declare global variable '" + wtf8.DisplayUTF8(key.RawString()) + "'")
 		}
-	case bytecode.DeclLexical:
-		if lex {
-			cx.ThrowSyntaxError("identifier '" + wtf8.DisplayUTF8(key.RawString()) + "' has already been declared")
-		}
-		// A lexical declaration may not hide a global property that cannot be reconfigured.
-		if d, ok := cx.getOwnPropertyAttrs(r.Global(), storage.NamedKey(key)); ok && !d.configurable {
-			cx.ThrowSyntaxError("identifier '" + wtf8.DisplayUTF8(key.RawString()) + "' has already been declared")
-		}
 	case bytecode.DeclFunction:
-		if lex {
-			cx.ThrowSyntaxError("identifier '" + wtf8.DisplayUTF8(key.RawString()) + "' has already been declared")
-		}
 		d, ok := cx.getOwnPropertyAttrs(r.Global(), storage.NamedKey(key))
 		switch {
 		case !ok:

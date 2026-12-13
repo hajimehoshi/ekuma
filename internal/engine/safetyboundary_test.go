@@ -2317,6 +2317,7 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"compiler.fn.assignmentScope":       "validated JS identifier UTF-8",
 	"compiler.fn.callReference":         "validated JS identifier UTF-8",
 	"compiler.fn.callSingle":            "validated JS identifier UTF-8",
+	"compiler.fn.checkGlobalVars":       "validated JS identifier UTF-8",
 	"compiler.fn.checkTDZ":              "validated JS identifier UTF-8",
 	"compiler.fn.class":                 "validated JS identifier / private name UTF-8",
 	"compiler.fn.declareAnnexBGlobal":   "validated JS identifier UTF-8",
