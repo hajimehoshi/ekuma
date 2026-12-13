@@ -180,7 +180,7 @@ func TestStringsOfAnotherRealmAllocateNothing(t *testing.T) {
 	}
 	ctx := t.Context()
 	var vm ekuma.VM
-	// The initial realm interns the strings first, so that they have the shape of that realm.
+	// Intern the strings in the initial realm before using them in another realm.
 	if _, err := runScript(ctx, &vm, "intern", `["lengths", "a longer string"]`); err != nil {
 		t.Fatal(err)
 	}
@@ -2679,30 +2679,66 @@ func TestShadowRealmBoundaryErrors(t *testing.T) {
 	}
 }
 
-func TestShadowRealmStringLifetime(t *testing.T) {
-	var vm ekuma.VM
-	// Intern literals and initialize lazy built-ins in the caller first. The agent
-	// can retain interned names independently of the returned substring.
-	run(t, &vm, `"marker"; "abcdefghijklmnop".slice(1); Promise.resolve()`)
-	var shadow weak.Pointer[ekuma.Realm]
-	vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
-		shadow = weak.Make(req.Realm)
-		return req.Realm.ParseModule(t.Context(), req.Specifier, "")
-	})
-	v, err := runScript(t.Context(), &vm, "strings", `new ShadowRealm().evaluate('import("marker"); "abcdefghijklmnop".slice(1)')`)
-	if err != nil {
-		t.Fatal(err)
+func TestShadowRealmPrimitiveLifetime(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		expr string
+	}{
+		{
+			name: "substring",
+			expr: `"abcdefghijklmnop".slice(1)`,
+		},
+		{
+			name: "key",
+			expr: `Object.keys({日本語名: 1})[0]`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			var shadow weak.Pointer[ekuma.Realm]
+			vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+				shadow = weak.Make(req.Realm)
+				return req.Realm.ParseModule(ctx, req.Specifier, "")
+			})
+			src := "new ShadowRealm().evaluate('import(\"marker\"); " + tc.expr + "')"
+			v, err := runScript(t.Context(), &vm, "shadow", src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if shadow == (weak.Pointer[ekuma.Realm]{}) {
+				t.Fatal("marker was not imported")
+			}
+			switch tc.name {
+			case "substring":
+				if v.String() != "bcdefghijklmnop" {
+					t.Errorf("substring = %q", v)
+				}
+			case "key":
+				// Reuse the key first interned in the shadow realm as a literal.
+				v, err = runScript(t.Context(), &vm, "key", `"日本語名"`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if ekuma.ObjectCreationRealm(v) != vm.InitialRealm() {
+					t.Error("reused string belongs to the wrong realm")
+				}
+				n, err := v.Get(t.Context(), "length")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n.Float() != 4 {
+					t.Errorf("length = %v, want 4", n)
+				}
+			}
+			for range 5 {
+				runtime.GC()
+			}
+			if shadow.Value() != nil {
+				t.Error("retaining the primitive kept the shadow realm alive")
+			}
+			runtime.KeepAlive(v)
+		})
 	}
-	if shadow == (weak.Pointer[ekuma.Realm]{}) || v.String() != "bcdefghijklmnop" {
-		t.Fatal("the shadow realm did not load the marker and return a substring")
-	}
-	for range 5 {
-		runtime.GC()
-	}
-	if shadow.Value() != nil {
-		t.Error("retaining the substring kept the shadow realm alive")
-	}
-	runtime.KeepAlive(v)
 }
 
 func TestShadowRealmStringOwnership(t *testing.T) {

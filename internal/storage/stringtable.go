@@ -10,6 +10,8 @@ import (
 
 // stringTable holds the dynamically interned strings of an agent.
 type stringTable struct {
+	shape *Shape
+
 	// interned maps a string to its property key.
 	interned sweptTable[wtf8.String, Object]
 
@@ -41,10 +43,11 @@ type sharedStringObjects struct {
 // sharedStringShape is the shape of the strings of sharedStrings. It belongs to no agent and no
 // realm: the lookup of a property of such a string continues at the String.prototype of the realm
 // that looks it up.
-var sharedStringShape = newSharedStringShape()
+var sharedStringShape = newSharedStringShape(nil)
 
-func newSharedStringShape() *Shape {
+func newSharedStringShape(sp *Space) *Shape {
 	s := &Shape{
+		space:     sp,
 		family:    primitiveStringRoot,
 		small:     []shapeEntry{},
 		plainData: true,
@@ -87,13 +90,12 @@ func newSharedStringTable() sharedStringTable {
 	return t
 }
 
-// IsSharedString reports whether o is a string shared by all agents, which belongs to no realm.
+// IsSharedString reports whether o is a string shared across realms.
 func (o *Object) IsSharedString() bool {
-	return o.shape == sharedStringShape
+	return o.kind == KindString && o.IsInterned()
 }
 
-// LocalString returns v, or a copy that belongs to the realm r when v is a string shared by all
-// agents.
+// LocalString returns v with shared strings localized to r.
 func (r *RealmPart) LocalString(v Value) Value {
 	if v.o == nil || !v.o.IsSharedString() {
 		return v
@@ -104,7 +106,7 @@ func (r *RealmPart) LocalString(v Value) Value {
 	}
 	return ObjectValue(newText(&textObject{
 		kind:       KindString,
-		flags:      objASCIIKnown | objASCII,
+		flags:      v.o.flags & (objASCIIKnown | objASCII | objOwnedText),
 		shape:      r.shapes.str,
 		text:       v.o.RawString(),
 		objectTail: &zeroTail,
@@ -235,9 +237,8 @@ func (t *stringTable) lookup(s wtf8.String) *Object {
 	return t.interned.get(s)
 }
 
-// add creates the property key of the string s, which must not be interned, with the shape
-// stringShape.
-func (t *stringTable) add(s wtf8.String, stringShape *Shape) *Object {
+// add creates the property key of the string s, which must not be interned.
+func (t *stringTable) add(s wtf8.String) *Object {
 	s = wtf8.Clone(s)
 	flags := objInterned
 	if len(s) < minDetachParentBytes {
@@ -246,7 +247,7 @@ func (t *stringTable) add(s wtf8.String, stringShape *Shape) *Object {
 	o := newText(&textObject{
 		kind:       KindString,
 		flags:      flags,
-		shape:      stringShape,
+		shape:      t.shape,
 		text:       s,
 		objectTail: &zeroTail,
 	})
@@ -297,7 +298,7 @@ func (r *RealmPart) Intern(s wtf8.String) *Object {
 	if o := r.lookupInterned(s); o != nil {
 		return o
 	}
-	return r.strings.add(s, r.shapes.str)
+	return r.strings.add(s)
 }
 
 // isKept reports whether the interned string o is kept alive with its agent.

@@ -62,7 +62,7 @@ func (r *RealmPart) IndexName(i uint32) *Object {
 	if o := r.strings.lookup(s); o != nil {
 		return o
 	}
-	return r.strings.add(s, r.shapes.str)
+	return r.strings.add(s)
 }
 
 // IndexKey returns the interned key for the index i, or nil when the key is not interned,

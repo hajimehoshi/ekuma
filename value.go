@@ -80,8 +80,7 @@ func fromEngine(v storage.Value) Value {
 	}
 }
 
-// fromEngineIn converts a value of the engine to a [Value]. A string that all VMs share becomes a
-// copy that belongs to the realm of cx.
+// fromEngineIn converts a value of the engine to a [Value]. Shared strings belong to the realm of cx.
 func fromEngineIn(cx *engine.ExecutionContext, v storage.Value) Value {
 	return fromEngine(cx.LocalString(v))
 }

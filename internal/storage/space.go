@@ -89,6 +89,15 @@ type Space struct {
 	hostDefinedValue any
 }
 
+// InitPrimitiveShapes initializes the agent's realm-independent string and symbol shapes.
+func (sp *Space) InitPrimitiveShapes() {
+	sp.strings.shape = newSharedStringShape(sp)
+	sp.symbolShape = &Shape{
+		space: sp,
+		small: []shapeEntry{},
+	}
+}
+
 func (sp *Space) MissHolder() *Object            { return sp.missHolder }
 func (sp *Space) ProtoEpoch() uint32             { return sp.protoEpoch }
 func (sp *Space) ProtoElemsDirty() bool          { return sp.protoElemsDirty }
