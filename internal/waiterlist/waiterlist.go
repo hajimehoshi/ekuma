@@ -5,6 +5,7 @@
 package waiterlist
 
 import (
+	"maps"
 	"weak"
 )
 
@@ -26,10 +27,22 @@ type Waiter[T any] struct {
 type Lists[T any] struct {
 	// lists holds only the lists in which waiters are listed, collected ones included.
 	lists map[int]*list[T]
+
+	// peak is the largest len(lists) since the map was allocated or compacted.
+	peak int
+
+	// addsSinceSweep is the number of Add calls since the last full Sweep.
+	addsSinceSweep int
+
+	// lastSweptTotal is the number of live waiters remaining after the last full Sweep.
+	lastSweptTotal int
 }
 
 // Add adds w, which must not be in any list, at the end of the list of index.
 func (s *Lists[T]) Add(index int, w *Waiter[T]) {
+	if s.addsSinceSweep >= 2*max(s.lastSweptTotal, minFullSweep) {
+		s.Sweep()
+	}
 	if s.lists == nil {
 		s.lists = map[int]*list[T]{}
 	}
@@ -37,6 +50,9 @@ func (s *Lists[T]) Add(index int, w *Waiter[T]) {
 	if l == nil {
 		l = &list[T]{}
 		s.lists[index] = l
+		if len(s.lists) > s.peak {
+			s.peak = len(s.lists)
+		}
 	}
 	if len(l.entries) >= 2*max(l.swept, minSweep) {
 		l.sweep()
@@ -46,6 +62,7 @@ func (s *Lists[T]) Add(index int, w *Waiter[T]) {
 	w.pos = l.base + len(l.entries)
 	l.entries = append(l.entries, weak.Make(w))
 	l.listed++
+	s.addsSinceSweep++
 }
 
 // Remove removes w, which must not be in the lists of another Lists, from its list and reports
@@ -58,6 +75,7 @@ func (s *Lists[T]) Remove(w *Waiter[T]) bool {
 	l.remove(w)
 	if l.listed == 0 {
 		delete(s.lists, w.index)
+		s.compact()
 	}
 	return true
 }
@@ -93,12 +111,56 @@ func (s *Lists[T]) removeFirst(index int, count float64) []*Waiter[T] {
 	l.base += n
 	if l.listed == 0 {
 		delete(s.lists, index)
+		s.compact()
 	}
 	return ws
 }
 
-// minSweep is half the smallest length of a waiter list at which adding to it sweeps it.
-const minSweep = 16
+// Len returns the number of indices currently holding waiter lists.
+func (s *Lists[T]) Len() int {
+	return len(s.lists)
+}
+
+// Sweep removes collected waiters from all lists and reclaims empty lists.
+func (s *Lists[T]) Sweep() {
+	total := 0
+	for index, l := range s.lists {
+		l.sweep()
+		if l.listed == 0 {
+			delete(s.lists, index)
+		} else {
+			total += l.listed
+		}
+	}
+	s.lastSweptTotal = total
+	s.addsSinceSweep = 0
+	s.compact()
+}
+
+func (s *Lists[T]) compact() {
+	if len(s.lists) == 0 {
+		s.lists = nil
+		s.peak = 0
+		return
+	}
+	if s.peak >= minCompactPeak && len(s.lists)*4 <= s.peak {
+		compacted := make(map[int]*list[T], len(s.lists))
+		maps.Copy(compacted, s.lists)
+		s.lists = compacted
+		s.peak = len(s.lists)
+	}
+}
+
+const (
+	// minSweep is half the smallest length of a waiter list at which adding to it sweeps it.
+	minSweep = 16
+
+	// minFullSweep is half the smallest number of additions at which Add triggers a full Sweep.
+	minFullSweep = 32
+
+	// minCompactPeak is the smallest peak map length at which compact reallocates a sparse map.
+	minCompactPeak = 64
+)
 
 // list is a waiter list, in the order in which the waiters were added. A removed or
 // collected waiter leaves an empty entry until a sweep, which runs when the list has doubled
@@ -138,7 +200,13 @@ func (l *list[T]) sweep() {
 		l.entries[n] = e
 		n++
 	}
-	clear(l.entries[n:])
-	l.entries = l.entries[:n]
+	if cap(l.entries) >= minCompactPeak && n*4 <= cap(l.entries) {
+		compacted := make([]weak.Pointer[Waiter[T]], n)
+		copy(compacted, l.entries[:n])
+		l.entries = compacted
+	} else {
+		clear(l.entries[n:])
+		l.entries = l.entries[:n]
+	}
 	l.swept = n
 }

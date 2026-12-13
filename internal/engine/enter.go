@@ -289,6 +289,7 @@ func (ag *agent) Discard() {
 		forwardNotification(nil, w)
 		w = next
 	}
+	ag.asyncWaiters.clearCleanup()
 	ag.asyncWaiters = asyncWaiters{}
 	ag.jobs = jobQueue{}
 	ag.rejections = rejectionTracker{}

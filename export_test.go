@@ -101,6 +101,17 @@ func TakeUnhandledRejection(vm *VM) error {
 	}
 }
 
+// SharedDataBlockWaiterListLen returns the number of byte indices currently holding
+// waiter lists on b.
+func SharedDataBlockWaiterListLen(b *SharedDataBlock) int {
+	b.b.Lock()
+	defer b.b.Unlock()
+	if l, ok := b.b.WaiterLists().(interface{ Len() int }); ok {
+		return l.Len()
+	}
+	return 0
+}
+
 // IsEnteredRealm reports whether r is the VM's entered realm.
 // Promise jobs record an entered realm only in VMs with multiple realms or global proxies.
 func IsEnteredRealm(r *Realm) bool {

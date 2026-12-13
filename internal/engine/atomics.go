@@ -6,9 +6,11 @@ package engine
 import (
 	"container/heap"
 	"math"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -732,6 +734,34 @@ func (cx *ExecutionContext) expireWaiters() {
 	}
 }
 
+// asyncWaiterToken is a uniquely owned, non-tiny heap allocation used as the
+// runtime.AddCleanup target for an agent's pending asynchronous waiters.
+type asyncWaiterToken struct {
+	_ [2]uint64
+}
+
+// asyncWaiterBlocks tracks the shared data blocks on which an agent has pending
+// asynchronous waiters, using weak pointers so unreachable blocks can still be collected.
+type asyncWaiterBlocks struct {
+	blocks map[weak.Pointer[storage.SharedDataBlock]]int
+}
+
+func sweepAgentBlocks(state *asyncWaiterBlocks) {
+	for wp := range state.blocks {
+		if blk := wp.Value(); blk != nil {
+			state.sweepBlock(blk)
+		}
+	}
+}
+
+func (s *asyncWaiterBlocks) sweepBlock(blk *storage.SharedDataBlock) {
+	blk.Lock()
+	defer blk.Unlock()
+	if lists := waiterListsOf(blk); lists != nil {
+		lists.Sweep()
+	}
+}
+
 // asyncWaiters holds the waiters of Atomics.waitAsync of an agent until the job that resolves
 // their promise is queued.
 // The waiter lists of the data blocks refer to them weakly, so that an agent that is dropped while
@@ -747,6 +777,12 @@ type asyncWaiters struct {
 	// resolves its promise is queued, which waits for the mailbox when another agent notified the
 	// waiter first.
 	all map[*waiter]struct{}
+
+	// cleanupToken, cleanup, and blocks register a single GC cleanup for the agent while it
+	// has pending asynchronous waiters so dead entries are swept from live shared data blocks.
+	cleanupToken *asyncWaiterToken
+	cleanup      runtime.Cleanup
+	blocks       *asyncWaiterBlocks
 }
 
 func (s *asyncWaiters) isEmpty() bool {
@@ -768,6 +804,14 @@ func (s *asyncWaiters) add(w *waiter) {
 		s.all = map[*waiter]struct{}{}
 	}
 	s.all[w] = struct{}{}
+	if s.blocks == nil {
+		s.blocks = &asyncWaiterBlocks{
+			blocks: map[weak.Pointer[storage.SharedDataBlock]]int{},
+		}
+		s.cleanupToken = &asyncWaiterToken{}
+		s.cleanup = runtime.AddCleanup(s.cleanupToken, sweepAgentBlocks, s.blocks)
+	}
+	s.blocks.blocks[weak.Make(w.Data.block)]++
 }
 
 // setDeadline gives the added waiter w, which has no deadline, the given deadline.
@@ -780,10 +824,33 @@ func (s *asyncWaiters) setDeadline(w *waiter, deadline time.Time) {
 
 // remove removes w and its deadline, if it has one.
 func (s *asyncWaiters) remove(w *waiter) {
-	delete(s.all, w)
+	if _, ok := s.all[w]; ok {
+		delete(s.all, w)
+		if s.blocks != nil {
+			wp := weak.Make(w.Data.block)
+			if n := s.blocks.blocks[wp] - 1; n > 0 {
+				s.blocks.blocks[wp] = n
+			} else {
+				delete(s.blocks.blocks, wp)
+			}
+			if len(s.all) == 0 {
+				s.clearCleanup()
+			}
+		}
+	}
 	if w.Data.timedIndex >= 0 {
 		heap.Remove(&s.timed, w.Data.timedIndex)
 	}
+}
+
+func (s *asyncWaiters) clearCleanup() {
+	if s.blocks == nil {
+		return
+	}
+	s.cleanup.Stop()
+	s.cleanup = runtime.Cleanup{}
+	s.cleanupToken = nil
+	s.blocks = nil
 }
 
 // earliestDeadline returns the earliest deadline, or reports false when there is none.

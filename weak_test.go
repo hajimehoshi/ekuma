@@ -5,6 +5,7 @@ package ekuma_test
 
 import (
 	"context"
+	"fmt"
 	"runtime"
 	"strconv"
 	"testing"
@@ -856,4 +857,48 @@ func TestAwaitJobsWakesOnFinalizationRegistry(t *testing.T) {
 	if !cleaned.Bool() {
 		t.Error("FinalizationRegistry cleanup did not run")
 	}
+}
+
+func TestSharedDataBlockWaiterListReclaimedOnVMGC(t *testing.T) {
+	ctx := t.Context()
+
+	var owner ekuma.VM
+	const numIndices = 10000
+	sabVal, err := runScript(ctx, &owner, "sab.js", fmt.Sprintf(`new SharedArrayBuffer(%d)`, numIndices*4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blk := sabVal.SharedDataBlock()
+
+	// Spawn short-lived VMs that register Atomics.waitAsync across many distinct byte offsets
+	// and become unreachable without Atomics.notify, timeout, or Discard.
+	const rounds = 4
+	for range rounds {
+		func() {
+			var vm ekuma.VM
+			if err := vm.Global().Set(ctx, "sab", blk); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "wait.js", fmt.Sprintf(`
+				const view = new Int32Array(sab);
+				for (let i = 0; i < %d; i++) {
+					Atomics.waitAsync(view, i, 0);
+				}
+			`, numIndices)); err != nil {
+				t.Fatal(err)
+			}
+		}()
+	}
+
+	// Without any further Atomics calls on blk, GC of the dropped VMs must trigger the
+	// per-agent cleanup and reclaim all waiter list entries on blk.
+	deadline := time.Now().Add(10 * time.Second)
+	for ekuma.SharedDataBlockWaiterListLen(blk) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("waiter lists not reclaimed after VM GC: len = %d, want 0", ekuma.SharedDataBlockWaiterListLen(blk))
+		}
+		runtime.GC()
+		time.Sleep(time.Millisecond)
+	}
+	runtime.KeepAlive(owner)
 }

@@ -80,3 +80,101 @@ func TestCollectedWaiters(t *testing.T) {
 		})
 	}
 }
+
+func waitForCollected(t *testing.T, dropped []weak.Pointer[waiterlist.Waiter[int]]) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for slices.ContainsFunc(dropped, func(w weak.Pointer[waiterlist.Waiter[int]]) bool {
+		return w.Value() != nil
+	}) {
+		if time.Now().After(deadline) {
+			t.Fatal("the dropped waiters were not collected")
+		}
+		runtime.GC()
+	}
+}
+
+func TestSweepReclaimsUntouchedIndicesAndCompactsMap(t *testing.T) {
+	var lists waiterlist.Lists[int]
+	var dropped []weak.Pointer[waiterlist.Waiter[int]]
+
+	const n = 128
+	for i := range n {
+		w := &waiterlist.Waiter[int]{
+			Data: i,
+		}
+		lists.Add(i*4, w)
+		dropped = append(dropped, weak.Make(w))
+	}
+	if got := lists.Len(); got != n {
+		t.Errorf("Len before GC = %d, want %d", got, n)
+	}
+
+	waitForCollected(t, dropped)
+
+	// Sweep reclaims all untouched indices and resets the empty map to nil.
+	lists.Sweep()
+	if got := lists.Len(); got != 0 {
+		t.Errorf("Len after Sweep = %d, want 0", got)
+	}
+	if lists.HasMap() {
+		t.Error("HasMap after Sweep = true, want false")
+	}
+	if got := lists.Peak(); got != 0 {
+		t.Errorf("Peak after Sweep = %d, want 0", got)
+	}
+
+	// Sparse survival compacts the map and reduces Peak.
+	var kept []*waiterlist.Waiter[int]
+	dropped = dropped[:0]
+	for i := range n {
+		w := &waiterlist.Waiter[int]{
+			Data: i,
+		}
+		lists.Add(i*4, w)
+		if i < 4 {
+			kept = append(kept, w)
+		} else {
+			dropped = append(dropped, weak.Make(w))
+		}
+	}
+	waitForCollected(t, dropped)
+	lists.Sweep()
+	if got := lists.Len(); got != len(kept) {
+		t.Errorf("Len after sparse Sweep = %d, want %d", got, len(kept))
+	}
+	if got := lists.Peak(); got != len(kept) {
+		t.Errorf("Peak after sparse Sweep = %d, want %d", got, len(kept))
+	}
+	runtime.KeepAlive(kept)
+}
+
+func TestAddAmortizedSweepReclaimsUntouchedIndices(t *testing.T) {
+	var lists waiterlist.Lists[int]
+	var dropped []weak.Pointer[waiterlist.Waiter[int]]
+
+	const batch = 64
+	for i := range batch {
+		w := &waiterlist.Waiter[int]{
+			Data: i,
+		}
+		lists.Add(i*4, w)
+		dropped = append(dropped, weak.Make(w))
+	}
+	waitForCollected(t, dropped)
+
+	// Adding one waiter after batch additions triggers the amortized full sweep.
+	survivor := &waiterlist.Waiter[int]{
+		Data: 999,
+	}
+	lists.Add(10000, survivor)
+	if got := lists.Len(); got != 1 {
+		t.Errorf("Len after amortized sweep = %d, want 1", got)
+	}
+	if !lists.Remove(survivor) {
+		t.Error("Remove(survivor) = false, want true")
+	}
+	if lists.HasMap() {
+		t.Error("HasMap after removing last waiter = true, want false")
+	}
+}
