@@ -1003,3 +1003,92 @@ func TestParseDeepNestingWithoutReviver(t *testing.T) {
 		})
 	}
 }
+
+func TestParseReviverDuplicateKeys(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	const dupCount = 100001
+	var b strings.Builder
+	b.Grow(dupCount*6 + 16)
+	b.WriteByte('{')
+	for i := 1; i <= dupCount; i++ {
+		if i > 1 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`"a":`)
+		b.WriteString(strconv.Itoa(i))
+	}
+	b.WriteByte('}')
+	srcVal := cx.NewString(wtf8.String(b.String()))
+
+	var (
+		p            json.Parser
+		keysLen      int
+		entriesLen   int
+		indexLen     int
+		gotVal       float64
+		gotSource    wtf8.String
+		reviverCalls int
+	)
+	reviver := cx.NewFunction("reviver", func(cx *engine.ExecutionContext, _ storage.Value, args []storage.Value) storage.Value {
+		if len(args) >= 3 && args[0].String() == "a" {
+			reviverCalls++
+			gotVal = args[1].Number()
+			srcProp := cx.Get(args[2].Object(), cx.KeyOfString("source"))
+			if srcProp.IsString() {
+				gotSource = srcProp.String()
+			}
+		}
+		return args[1]
+	})
+	fn := cx.NewFunction("run", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+		v, rec := p.ParseValueWithRecord(cx, srcVal)
+		keysLen, entriesLen, indexLen = rec.ObjectRecordStats()
+		return json.Revive(cx, srcVal, v, rec, reviver.Object())
+	})
+	if _, err := cx.HostCall(fn, storage.Undefined, nil); err != nil {
+		t.Fatalf("HostCall: %v", err)
+	}
+	if keysLen != 0 || entriesLen != 0 || indexLen != 1 {
+		t.Errorf("ObjectRecordStats = (keys=%d, entries=%d, index=%d), want (0, 0, 1)", keysLen, entriesLen, indexLen)
+	}
+	if reviverCalls != 1 {
+		t.Errorf("reviver calls for 'a' = %d, want 1", reviverCalls)
+	}
+	if gotVal != float64(dupCount) {
+		t.Errorf("reviver value for 'a' = %v, want %d", gotVal, dupCount)
+	}
+	if wantSource := wtf8.String(strconv.Itoa(dupCount)); gotSource != wantSource {
+		t.Errorf("reviver context.source for 'a' = %q, want %q", gotSource, wantSource)
+	}
+}
+
+func TestParseReviverInterrupt(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	const count = 20000
+	var b strings.Builder
+	b.WriteByte('{')
+	for i := range count {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`"a":1`)
+	}
+	b.WriteByte('}')
+	srcVal := cx.NewString(wtf8.String(b.String()))
+
+	cause := errors.New("json-parse-reviver-stop")
+	cx.Interrupt(cause)
+	var p json.Parser
+	fn := cx.NewFunction("parse", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+		v, _ := p.ParseValueWithRecord(cx, srcVal)
+		return v
+	})
+	_, err := cx.HostCall(fn, storage.Undefined, nil)
+	if !errors.Is(err, cause) {
+		t.Errorf("ParseValueWithRecord error = %v, want %v", err, cause)
+	}
+}

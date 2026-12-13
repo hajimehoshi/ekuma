@@ -25,13 +25,12 @@ type record struct {
 	// elems are the records of the elements of an array.
 	elems []*record
 
-	// keys and entries are the records of the properties of an object, by key.
-	// A repeated key has the record of its last occurrence.
+	// keys and entries are the deduplicated records of the properties of a small object.
 	keys    []storage.PropKey
 	entries []*record
 
-	// index maps a key to its position in keys, for an object with many keys.
-	index map[storage.PropKey]int
+	// index maps each unique key to its last record for objects with many member tokens.
+	index map[storage.PropKey]*record
 }
 
 // element returns the record of the element i of an array, or nil when there is none.
@@ -44,19 +43,10 @@ func (r *record) element(i int64) *record {
 
 // entry returns the record of the property k of an object, or nil when there is none.
 func (r *record) entry(k storage.PropKey) *record {
-	if len(r.keys) > 16 {
-		if r.index == nil {
-			r.index = make(map[storage.PropKey]int, len(r.keys))
-			for i, k := range r.keys {
-				r.index[k] = i
-			}
-		}
-		if i, ok := r.index[k]; ok {
-			return r.entries[i]
-		}
-		return nil
+	if r.index != nil {
+		return r.index[k]
 	}
-	for i, v := range slices.Backward(r.keys) {
+	for i, v := range r.keys {
 		if v == k {
 			return r.entries[i]
 		}
@@ -345,16 +335,36 @@ func (p *Parser) close(f *frame, withRecords bool) (storage.Value, *record) {
 	var rec *record
 	if withRecords {
 		rec = &record{value: v}
-		recs := make([]*record, len(vals))
-		copy(recs, p.recs[f.base:])
+		rawRecs := p.recs[f.base:]
 		if f.array {
+			recs := make([]*record, len(vals))
+			engine.Copy(cx, recs, rawRecs)
 			rec.elems = recs
 		} else {
-			rec.keys = make([]storage.PropKey, len(vals))
-			copy(rec.keys, p.keys[f.keyBase:])
-			rec.entries = recs
+			keys := p.keys[f.keyBase:]
+			if len(keys) > 16 {
+				index := make(map[storage.PropKey]*record)
+				for i, k := range keys {
+					cx.PollAt(int64(i))
+					index[k] = rawRecs[i]
+				}
+				rec.index = index
+			} else {
+				ukeys := make([]storage.PropKey, 0, len(keys))
+				uentries := make([]*record, 0, len(keys))
+				for i, k := range keys {
+					if pos := slices.Index(ukeys, k); pos >= 0 {
+						uentries[pos] = rawRecs[i]
+					} else {
+						ukeys = append(ukeys, k)
+						uentries = append(uentries, rawRecs[i])
+					}
+				}
+				rec.keys = ukeys
+				rec.entries = uentries
+			}
 		}
-		clear(p.recs[f.base:])
+		clear(rawRecs)
 		p.recs = p.recs[:f.base]
 	}
 	clear(vals)

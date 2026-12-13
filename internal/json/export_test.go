@@ -31,3 +31,8 @@ func (s *Stringifier) ScratchCaps() (keysCap, getCachesCap int) {
 func (p *Parser) ParseWithRecord(cx *engine.ExecutionContext, src wtf8.String) (storage.Value, *record) {
 	return p.parse(cx, src, storage.Value{}, true)
 }
+
+// ObjectRecordStats returns the key slice length, entry slice length, and index map length of r.
+func (r *record) ObjectRecordStats() (keysLen, entriesLen, indexLen int) {
+	return len(r.keys), len(r.entries), len(r.index)
+}
