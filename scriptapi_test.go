@@ -773,6 +773,48 @@ func TestAwaitJobsReentrantInSetClock(t *testing.T) {
 	})
 }
 
+func TestAwaitJobsReentrantShorterWaiterInSetClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var vm ekuma.VM
+		vm.SetClock(time.Now)
+		run(t, &vm, `
+			const sab = new SharedArrayBuffer(8);
+			globalThis.ia = new Int32Array(sab);
+			Atomics.waitAsync(ia, 0, 0, 3600000);
+		`)
+
+		var registered bool
+		vm.SetClock(func() time.Time {
+			if !registered {
+				registered = true
+				run(t, &vm, `
+					Atomics.waitAsync(ia, 1, 0, 5).value.then(v => {
+						globalThis.shortResult = v;
+					});
+				`)
+			}
+			return time.Now()
+		})
+
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		ran, err := vm.AwaitJobs(ctx)
+		if !ran || err != nil {
+			t.Fatalf("AwaitJobs = %t, %v, want true, nil", ran, err)
+		}
+		if !registered {
+			t.Fatal("SetClock was not called")
+		}
+		got, err := vm.Global().Get(t.Context(), "shortResult")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != "timed-out" {
+			t.Errorf("globalThis.shortResult = %q, want %q", got.String(), "timed-out")
+		}
+	})
+}
+
 func TestAwaitJobsChildContextCancelInSetClock(t *testing.T) {
 	t.Run("AlreadyCanceled", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {

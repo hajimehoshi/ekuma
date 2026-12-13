@@ -521,22 +521,27 @@ func (ag *agent) waitForJobs() bool {
 // reached the deadline.
 func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired, lagged bool) {
 	var timerCh <-chan time.Time
-	deadline, ok := ag.asyncWaiters.earliestDeadline()
-	if ok {
-		d := deadline.Sub(ag.Now())
+	if _, ok := ag.asyncWaiters.earliestDeadline(); ok {
+		now := ag.Now()
 		ag.ResumeInterruption()
 		if ag.PendingInterruptCause() != nil {
 			return false, false
 		}
-		if d <= 0 {
-			return true, false
-		}
 		if !ag.jobs.isEmpty() || ag.finalizationPending() || !ag.mailbox.isEmpty() {
 			return false, false
 		}
-		t := time.NewTimer(max(d, minWait))
-		defer t.Stop()
-		timerCh = t.C
+		deadline, ok := ag.asyncWaiters.earliestDeadline()
+		if ok {
+			d := deadline.Sub(now)
+			if d <= 0 {
+				return true, false
+			}
+			t := time.NewTimer(max(d, minWait))
+			defer t.Stop()
+			timerCh = t.C
+		} else if ag.asyncWaiters.isEmpty() {
+			return false, false
+		}
 	}
 	select {
 	case <-timerCh:
@@ -544,6 +549,13 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 		now := ag.Now()
 		ag.ResumeInterruption()
 		if ag.PendingInterruptCause() != nil {
+			return false, false
+		}
+		if !ag.jobs.isEmpty() || ag.finalizationPending() || !ag.mailbox.isEmpty() {
+			return false, false
+		}
+		deadline, ok := ag.asyncWaiters.earliestDeadline()
+		if !ok {
 			return false, false
 		}
 		if !deadline.After(now) {
