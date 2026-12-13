@@ -5,6 +5,7 @@ package quiet
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
@@ -92,7 +93,7 @@ func ArraySliceKernel2(q Context, this, start, end storage.Value) (storage.Value
 		}
 		j = numconv.ClampRelativeIndex(numconv.ToIntegerOrInfinity(end.Number()), n)
 	}
-	if j-i > storage.PollInterval {
+	if j-i > poll.Interval {
 		return storage.Undefined, false
 	}
 	a, ok := q.CopyElementRange(o, i, j)

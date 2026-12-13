@@ -8,6 +8,7 @@ import (
 	"slices"
 	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 )
 
@@ -142,11 +143,11 @@ func (s *Shape) OrderCap() int        { return cap(s.order) }
 // AppendEnumerableKeys appends the enumerable string keys of s to keys in property order.
 func (s *Shape) AppendEnumerableKeys(keys []PropKey) []PropKey {
 	if s.private {
-		for i := 0; i < len(s.order); i += PollInterval {
+		for i := 0; i < len(s.order); i += poll.Interval {
 			if i > 0 {
 				s.space.Poll()
 			}
-			keys = appendEnumerableNames(keys, s, s.order[i:min(i+PollInterval, len(s.order))])
+			keys = appendEnumerableNames(keys, s, s.order[i:min(i+poll.Interval, len(s.order))])
 		}
 		return keys
 	}
@@ -361,7 +362,7 @@ func (s *Shape) HasEnumerableString() bool {
 			if isEnumerableString(k, p.flags) {
 				return true
 			}
-			if n++; n%PollInterval == 0 {
+			if n++; n%poll.Interval == 0 {
 				s.space.Poll()
 			}
 		}
@@ -738,7 +739,7 @@ func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
 
 // SealOrFreezePlain seals or freezes o in one pass and reports whether it did. It does nothing
 // unless o is an ordinary object that has no elements and no sparse storage, is not a global
-// object, and has at most [PollInterval] properties.
+// object, and has at most [poll.Interval] properties.
 func (o *Object) SealOrFreezePlain(frozen bool) bool {
 	if o.kind == kindFunction && o.class == ClassFunction && o.flags&objExotic != 0 && o.fn != nil && o.fn.code == nil && !o.IsLazyPrototype() {
 		o.shape.realm.Materialize(o)
@@ -750,7 +751,7 @@ func (o *Object) SealOrFreezePlain(frozen bool) bool {
 		return false
 	}
 	s := o.shape
-	if s.count > PollInterval {
+	if s.count > poll.Interval {
 		return false
 	}
 	o.flags |= objNotExtensible

@@ -3,7 +3,11 @@
 
 package storage
 
-import "sync/atomic"
+import (
+	"sync/atomic"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
+)
 
 // ArrayBuffer is the data block of an ArrayBuffer or SharedArrayBuffer object.
 type ArrayBuffer struct {
@@ -185,7 +189,7 @@ func (p *Poller) CopyBufferBytes(dst *ArrayBuffer, dstOffset int, src *ArrayBuff
 		// exactly when the destination starts inside the source range.
 		target := &dst.data[dstOffset]
 		for i := 1; i < n; i++ {
-			if i%PollInterval == 0 {
+			if i%poll.Interval == 0 {
 				p.Poll()
 			}
 			if &src.data[srcOffset+i] == target {

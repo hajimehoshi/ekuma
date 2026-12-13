@@ -6,6 +6,8 @@ package storage
 import (
 	"runtime/metrics"
 	"sync/atomic"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // InterruptSignal is what an interruption unwinds Go frames with. No JavaScript code can catch it.
@@ -129,10 +131,6 @@ func (p *Poller) ResumeInterruption() {
 	}
 }
 
-// PollInterval is the number of steps of a loop that runs no JavaScript, such as reading,
-// comparing or storing an element, between two checks for an interruption.
-const PollInterval = 1 << 16
-
 // PollChunk is the number of elements that a bulk copy moves between two checks for an
 // interruption.
 const PollChunk = 1 << 20
@@ -142,11 +140,11 @@ const PollChunk = 1 << 20
 const compareBudget = 1 << 22
 
 // maxQuickCompare is the largest number of bytes whose comparison counts as one step.
-const maxQuickCompare = compareBudget / PollInterval
+const maxQuickCompare = compareBudget / poll.Interval
 
 // PollAtIndex is agent.PollAt with [Poller.Poll].
 func (p *Poller) PollAtIndex(i int64) {
-	if i&(PollInterval-1) == PollInterval-1 {
+	if i&(poll.Interval-1) == poll.Interval-1 {
 		p.Poll()
 	}
 }
@@ -204,7 +202,7 @@ func Copy[T any](p *Poller, dst, src []T) int {
 // copyWithinPolled copies count elements within s from from to to, handling overlap and
 // checking for an interruption while it copies many elements.
 func copyWithinPolled[T any](p *Poller, s []T, to, from, count int) {
-	if count >= PollInterval {
+	if count >= poll.Interval {
 		p.Poll()
 	}
 	if count <= PollChunk {

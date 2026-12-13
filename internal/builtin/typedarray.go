@@ -15,6 +15,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -69,15 +70,15 @@ func storeAt(cx *engine.ExecutionContext, o *storage.Object, t *storage.TypedArr
 // each under its own lock, and check for an interruption between runs; the others hold one lock.
 
 // lockedRuns calls f with the bytes of the elements of t, while t is locked, and with the bounds
-// i and j of each run of at most [storage.PollInterval] indices from start up to end, the last
+// i and j of each run of at most [poll.Interval] indices from start up to end, the last
 // run first when backward is set. It checks for an interruption between runs, and stops when f
 // reports false.
 func lockedRuns(cx *engine.ExecutionContext, t *storage.TypedArray, start, end int, backward bool, f func(b []byte, i, j int) bool) {
-	for k := start; k < end; k += storage.PollInterval {
+	for k := start; k < end; k += poll.Interval {
 		if k > start {
 			cx.Poll()
 		}
-		i, j := k, min(k+storage.PollInterval, end)
+		i, j := k, min(k+poll.Interval, end)
 		if backward {
 			i, j = start+end-j, start+end-k
 		}
@@ -337,7 +338,7 @@ func storeElements[E any](cx *engine.ExecutionContext, t *storage.TypedArray, va
 func fillRange(cx *engine.ExecutionContext, t *storage.TypedArray, start, end int, x uint64) {
 	typ := t.ElementType()
 	size := typ.Size()
-	if end-start <= storage.PollInterval {
+	if end-start <= poll.Interval {
 		lockedRun(t, start, end, func(b []byte, i, j int) bool {
 			fillElements(b[i*size:min(j*size, len(b))], typ, x)
 			return true
@@ -345,7 +346,7 @@ func fillRange(cx *engine.ExecutionContext, t *storage.TypedArray, start, end in
 		return
 	}
 	// Every run is a copy of one pattern.
-	pattern := make([]byte, storage.PollInterval*size)
+	pattern := make([]byte, poll.Interval*size)
 	fillElements(pattern, typ, x)
 	lockedRuns(cx, t, start, end, false, func(b []byte, i, j int) bool {
 		copy(b[i*size:min(j*size, len(b))], pattern)
@@ -375,11 +376,11 @@ func searchRange(cx *engine.ExecutionContext, t *storage.TypedArray, x storage.V
 // copyBytesForward copies n bytes from srcBuf at srcOff to dstBuf at dstOff one at a time from
 // the first on. dstBuf and srcBuf either share a data block or are both non-shared.
 func copyBytesForward(cx *engine.ExecutionContext, dstBuf *storage.ArrayBuffer, dstOff int, srcBuf *storage.ArrayBuffer, srcOff, n int) {
-	for i := 0; i < n; i += storage.PollInterval {
+	for i := 0; i < n; i += poll.Interval {
 		if i > 0 {
 			cx.Poll()
 		}
-		copyBytesForwardRun(dstBuf, dstOff+i, srcBuf, srcOff+i, min(storage.PollInterval, n-i))
+		copyBytesForwardRun(dstBuf, dstOff+i, srcBuf, srcOff+i, min(poll.Interval, n-i))
 	}
 }
 
@@ -412,7 +413,7 @@ func storeNumbers(cx *engine.ExecutionContext, t *storage.TypedArray, offset int
 func storeNumberValues(cx *engine.ExecutionContext, t *storage.TypedArray, vals []storage.Value) int {
 	var i int
 	for {
-		end := min(i+storage.PollInterval, len(vals))
+		end := min(i+poll.Interval, len(vals))
 		stored := storeNumberRange(t, vals, i, end)
 		if stored < end || end == len(vals) {
 			return stored
@@ -1297,7 +1298,7 @@ func typedArrayJoin(cx *engine.ExecutionContext, this storage.Value, args []stor
 	lastPollBytes := 0
 	for i := range n {
 		cx.PollAt(int64(i))
-		if b.Len()-lastPollBytes >= storage.PollInterval {
+		if b.Len()-lastPollBytes >= poll.Interval {
 			cx.Poll()
 			lastPollBytes = b.Len()
 		}
@@ -1368,7 +1369,7 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, li
 	}
 	est := min(sepTotal+min(live, storage.MaxStringLength/perElem)*perElem, storage.MaxStringLength)
 	var sb strings.Builder
-	sb.Grow(min(est, storage.PollInterval))
+	sb.Grow(min(est, poll.Interval))
 	var numBuf [16]byte
 	appendNum := func(k int, num []byte) {
 		if k > 0 {
@@ -1794,7 +1795,7 @@ func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, a
 	lastPollBytes := 0
 	for i := range n {
 		cx.PollStep()
-		if b.Len()-lastPollBytes >= storage.PollInterval {
+		if b.Len()-lastPollBytes >= poll.Interval {
 			cx.Poll()
 			lastPollBytes = b.Len()
 		}

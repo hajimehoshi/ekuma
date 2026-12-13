@@ -7,6 +7,8 @@ import (
 	"math"
 	"slices"
 	"unsafe"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // Packed numeric elements share the slice header of [objectTail.elems].
@@ -709,7 +711,7 @@ func allNumeric(p *Poller, vals []Value) bool {
 		if v.o != numberObject {
 			return false
 		}
-		if i%PollInterval == PollInterval-1 {
+		if i%poll.Interval == poll.Interval-1 {
 			p.Poll()
 		}
 	}
@@ -735,7 +737,7 @@ func classifyItems(p *Poller, vals []Value) itemsStorage {
 				kind = itemsNums
 			}
 		}
-		if i%PollInterval == PollInterval-1 {
+		if i%poll.Interval == poll.Interval-1 {
 			p.Poll()
 		}
 	}
@@ -744,7 +746,7 @@ func classifyItems(p *Poller, vals []Value) itemsStorage {
 
 func writeNums(p *Poller, dst []float64, vals []Value) {
 	for i, v := range vals {
-		if i > 0 && i%PollInterval == 0 {
+		if i > 0 && i%poll.Interval == 0 {
 			p.Poll()
 		}
 		dst[i] = v.n
@@ -753,7 +755,7 @@ func writeNums(p *Poller, dst []float64, vals []Value) {
 
 func writeInts(p *Poller, dst []int32, vals []Value) {
 	for i, v := range vals {
-		if i > 0 && i%PollInterval == 0 {
+		if i > 0 && i%poll.Interval == 0 {
 			p.Poll()
 		}
 		dst[i] = int32(v.n)
@@ -762,7 +764,7 @@ func writeInts(p *Poller, dst []int32, vals []Value) {
 
 func widenIntsPolled(p *Poller, dst []float64, src []int32) {
 	for i, v := range src {
-		if i > 0 && i&(PollInterval-1) == 0 {
+		if i > 0 && i&(poll.Interval-1) == 0 {
 			p.Poll()
 		}
 		dst[i] = float64(v)
@@ -901,7 +903,7 @@ func (o *Object) unpackNums(extra int) {
 
 func boxNums(p *Poller, dst []Value, nums []float64) {
 	for i, n := range nums {
-		if i > 0 && i%PollInterval == 0 {
+		if i > 0 && i%poll.Interval == 0 {
 			p.Poll()
 		}
 		dst[i] = Number(n)
@@ -910,7 +912,7 @@ func boxNums(p *Poller, dst []Value, nums []float64) {
 
 func boxInts(p *Poller, dst []Value, ints []int32) {
 	for i, n := range ints {
-		if i > 0 && i%PollInterval == 0 {
+		if i > 0 && i%poll.Interval == 0 {
 			p.Poll()
 		}
 		dst[i] = Number(float64(n))

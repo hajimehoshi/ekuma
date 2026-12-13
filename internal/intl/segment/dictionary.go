@@ -76,21 +76,21 @@ const (
 
 // appendDictionaryBreaks adds the boundaries strictly inside each dictionary
 // run of a single rule-based word.
-func appendDictionaryBreaks(out []Boundary, rs []rune, ps []propertyIndex, start, end int, p *poll.Pacer) []Boundary {
+func appendDictionaryBreaks(poller poll.Poller, out []Boundary, rs []rune, ps []propertyIndex, start, end int, p *poll.Pacer) []Boundary {
 	for i := start; i < end; {
-		p.Step(1)
+		p.Steps(poller, pollWeight)
 		script := scriptOf(ps[i])
 		j := i + 1
 		for j < end && scriptOf(ps[j]) == script {
-			p.Step(1)
+			p.Steps(poller, pollWeight)
 			j++
 		}
 		if j-i > 1 {
 			switch script {
 			case cjScript:
-				out = appendCJBreaks(out, rs[i:j], i, p)
+				out = appendCJBreaks(poller, out, rs[i:j], i, p)
 			case thaiScript, khmerScript, burmeseScript:
-				out = appendSoutheastAsianBreaks(out, rs[i:j], ps[i:j], i, script, p)
+				out = appendSoutheastAsianBreaks(poller, out, rs[i:j], ps[i:j], i, script, p)
 			}
 		}
 		i = j

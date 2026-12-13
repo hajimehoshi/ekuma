@@ -239,6 +239,7 @@ var nilPollAllowlist = map[string]string{
 	"intl/duration.Formatter.listParts":                "bounded duration fields (<= 10 units)",
 	"builtin/intl.sortCollationTypes":                  "bounded resolved CLDR available locale",
 	"builtin/intl.calendarsOf":                         "bounded resolved CLDR available locale",
+	"intl/collate.rootShiftedQuaternaries":             "used only by ICU conformance harness",
 	"icutest.identicalOrder":                           "ICU conformance test harness",
 	"icutest.runOrderedCollation":                      "ICU conformance test harness",
 	"icutest.localeCollationSettings":                  "ICU conformance test harness",
@@ -614,7 +615,7 @@ func TestLimitedWTF8Builders(t *testing.T) {
 var unpolledChainWalkAllowlist = map[string]string{
 	"engine.diagnosticFunctionName":              "bounded to limit = 1000 bytes of prefix",
 	"engine.defaultHasInstanceCall.enterThrough": "replays already-polled bound targets and is bounded by maxNatives",
-	"engine.agent.execFast":                      "bytecode fast path yields to exec on backedge interrupts and bounds inline OpInstanceof walk to PollInterval",
+	"engine.agent.execFast":                      "bytecode fast path yields to exec on backedge interrupts and bounds inline OpInstanceof walk to poll.Interval",
 	"storage.DiagnosticDataProperty":             "diagnostic lookup cannot panic with InterruptSignal; bounded to maxDiagnosticProtoDepth",
 }
 
@@ -644,13 +645,14 @@ func TestChainWalkPolling(t *testing.T) {
 		"agent.PollAt",
 		"agent.PollStep",
 		"Poller.PollAtIndex",
-		"Pacer.Step",
-		"Pacer.Steps",
 		"ExecutionContext.proxyEnter",
 	} {
 		for _, obj := range prog.function(t, name) {
 			pollFuncs[used(obj)] = true
 		}
+	}
+	for _, fn := range pollPacerMethods(t, prog) {
+		pollFuncs[used(fn)] = true
 	}
 
 	usedAllow := map[string]bool{}
@@ -804,14 +806,14 @@ var narrowingIntAllowlist = map[string]string{
 	"storage.RealmPart.CopyElementsSpliced":     "newLen bounded by denseSliceLimit and start+skip <= n == len(elems)",
 	"storage.RealmPart.CopyElementsWithin":      "checked to, from, count against int64(o.ElemCount()) (an int)",
 	"storage.RealmPart.FillElements":            "start bounded by o.ElemCount() and end by denseSliceLimit",
-	"storage.RealmPart.JoinStrings":             "checked est against MaxStringLength and PollInterval",
+	"storage.RealmPart.JoinStrings":             "checked est against MaxStringLength and poll.Interval",
 	"storage.RealmPart.JoinWouldOverflowFrom":   "checked start against int64(len(elems)) (an int)",
 	"storage.RealmPart.NewArrayCopyOfLength":    "called only with n <= MaxInlineObjectValues (16)",
 	"storage.RealmPart.SetSparseIndex":          "growElems guards int64(i) < maxDenseElems (<= math.MaxInt32/16 on 32-bit)",
 	"storage.RealmPart.SpliceElements":          "checked int64(int(n)) == n and start+del <= length == o.ElemCount()",
 	"storage.RealmPart.appendPackedJSONNumbers": "est capped to min(est, 65536) and maxLen (<= MaxStringLength)",
 	"storage.RealmPart.densify":                 "checked end <= maxDenseElems and count <= len(keys) (an int)",
-	"storage.RealmPart.joinPackedNumbers":       "checked est against MaxStringLength and PollInterval",
+	"storage.RealmPart.joinPackedNumbers":       "checked est against MaxStringLength and poll.Interval",
 	"storage.RealmPart.joinShort":               "bounded to short joined strings (<= 256 bytes)",
 	"storage.TypedArray.ElementBytes":           "guarded by uint(i) < uint(n) where n is an int <= MaxBufferLength",
 	"storage.TypedArray.Length":                 "byte length bounded by MaxBufferLength (<= math.MaxInt32)",
@@ -904,7 +906,7 @@ var narrowingIntAllowlist = map[string]string{
 	"builtin.arrayFilter":           "clamped to min(l.n, int64(storage.ElementCount(...))), an int",
 	"builtin.arraySort":             "clamped to min(n, int64(storage.ElementCount(...))), an int",
 	"builtin.writeSeparators":       "checked count <= int64(b.Limit) (<= MaxStringLength)",
-	"builtin.flattenIntoArray":      "clamped to [1, storage.PollInterval]",
+	"builtin.flattenIntoArray":      "clamped to [1, poll.Interval]",
 	"builtin.newFlatCollector":      "clamped to max(min(l, int64(storage.ElementCount(...)), maxArrayFromPresize), 8), an int",
 	"builtin.arrayBufferResize":     "checked n <= int64(b.MaxByteLength()) (<= MaxBufferLength)",
 	"builtin.sharedArrayBufferGrow": "checked n <= int64(b.MaxByteLength()) (<= MaxBufferLength)",
@@ -1221,9 +1223,9 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"ekuma.VM.enterContainer":         "bounded by maxValueDepth container nesting stack",
 
 	// internal/storage
-	"storage.ComparisonBudget.SameValueZero":         "compares at most PollInterval bytes per call to slices.Equal",
-	"storage.RealmPart.JoinStrings":                  "Grow capped to PollInterval (64 KiB)",
-	"storage.RealmPart.joinPackedNumbers":            "Grow capped to PollInterval (64 KiB)",
+	"storage.ComparisonBudget.SameValueZero":         "compares at most poll.Interval bytes per call to slices.Equal",
+	"storage.RealmPart.JoinStrings":                  "Grow capped to poll.Interval (64 KiB)",
+	"storage.RealmPart.joinPackedNumbers":            "Grow capped to poll.Interval (64 KiB)",
 	"storage.RealmPart.joinShort":                    "bounded to short joined strings (<= 256 bytes)",
 	"storage.RealmPart.NewStringBuilder":             "shrink-clones oversized strings.Builder output bounded by MaxStringLength",
 	"storage.RealmPart.NewConcatenatedBuilderString": "shrink-clones oversized strings.Builder output bounded by MaxStringLength",
@@ -1234,7 +1236,7 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"storage.Object.TakeDataProperties":              "clones object property slot slice",
 	"storage.RealmPart.CloneOrdinaryObject":          "clones ordinary object property slot slice",
 	"storage.Space.BuiltinHolders":                   "clones fixed built-in holder table",
-	"storage.SortUint32":                             "sorts <= PollInterval uint32 elements; larger slices use polled radix sort",
+	"storage.SortUint32":                             "sorts <= poll.Interval uint32 elements; larger slices use polled radix sort",
 	"storage.Object.copySharedElems":                 "clones shared dense array elements on COW",
 	"storage.Object.copySharedNums":                  "clones shared dense numeric elements on COW",
 	"storage.RealmPart.appendPackedJSONNumbers":      "Grow capped to 65536 and maxLen before polled formatting loop",
@@ -1282,7 +1284,7 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"builtin.regExpMatchAll":        "scans short RegExp flags string (<= 8 chars)",
 	"builtin.regExpSplit":           "scans short RegExp flags string (<= 8 chars)",
 	"builtin.prepareRegExpEscape":   "Grow capped to mapChunk (64 KiB)",
-	"builtin.padASCIIString":        "Grow capped to PollInterval before polled writes",
+	"builtin.padASCIIString":        "Grow capped to poll.Interval before polled writes",
 	"builtin.stringHTMLNative":      "chunked by mapChunk (64 KiB)",
 	"builtin.mapASCIICase":          "Grow capped to mapChunk (64 KiB)",
 	"builtin.mapInChunksLimited":    "Grow capped to mapChunk (64 KiB)",
@@ -1291,7 +1293,7 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"builtin.getDifferenceSettings": "slices.Contains over fixed Temporal unit list",
 	"builtin.sortFirst":             "sorts bounded run (<= sortRunLength) inside polled merge sort",
 	"builtin.searchBits":            "chunked by PollChunk in typed array search",
-	"builtin.joinIntTypedArray":     "Grow capped to PollInterval (64 KiB)",
+	"builtin.joinIntTypedArray":     "Grow capped to poll.Interval (64 KiB)",
 	"builtin.encodeInChunks":        "Grow bounded by checkStringLength(cx, size) and polled before Grow and every 64 KiB chunk",
 	"builtin.uriEncode":             "Grow capped to uriRun (64 KiB)",
 	"builtin.uriDecodeRun":          "chunked to uriRun (64 KiB) by uriDecode",
@@ -1576,13 +1578,14 @@ func TestRecursiveFunctionPolling(t *testing.T) {
 		"agent.PollAt",
 		"agent.PollStep",
 		"Poller.PollAtIndex",
-		"Pacer.Step",
-		"Pacer.Steps",
 		"ExecutionContext.proxyEnter",
 	} {
 		for _, obj := range prog.function(t, name) {
 			pollFuncs[used(obj)] = true
 		}
+	}
+	for _, fn := range pollPacerMethods(t, prog) {
+		pollFuncs[used(fn)] = true
 	}
 	// Also recognize interface poll.Poller.Poll calls as polling.
 	for _, p := range prog.pkgs {
@@ -3031,8 +3034,6 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 		"agent.Poll",
 		"agent.PollAt",
 		"agent.PollStep",
-		"Pacer.Step",
-		"Pacer.Steps",
 		"agent.Throw",
 		"ExecutionContext.runFrame",
 		"ExecutionContext.callNative",
@@ -3714,4 +3715,33 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 			}
 		}
 	}
+}
+
+func pollPacerMethods(t *testing.T, prog *program) []*types.Func {
+	t.Helper()
+	for _, p := range prog.pkgs {
+		if p.path != modulePath+"/internal/poll" {
+			continue
+		}
+		tn, ok := p.pkg.Scope().Lookup("Pacer").(*types.TypeName)
+		if !ok {
+			t.Fatal("poll.Pacer not found")
+		}
+		named, ok := tn.Type().(*types.Named)
+		if !ok {
+			t.Fatal("poll.Pacer is not a named type")
+		}
+		var methods []*types.Func
+		for m := range named.Methods() {
+			if m.Name() == "Step" || m.Name() == "Steps" {
+				methods = append(methods, m)
+			}
+		}
+		if len(methods) != 2 {
+			t.Fatalf("expected 2 poll.Pacer methods (Step, Steps), found %d", len(methods))
+		}
+		return methods
+	}
+	t.Fatal("internal/poll package not found")
+	return nil
 }

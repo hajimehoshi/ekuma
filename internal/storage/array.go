@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -54,7 +55,7 @@ func (r *RealmPart) newPackedFromValues(elems []Value) *Object {
 	if len(elems) >= packedIntThreshold {
 		ints := make([]int32, len(elems))
 		for i, v := range elems {
-			if i > 0 && i&(PollInterval-1) == 0 {
+			if i > 0 && i&(poll.Interval-1) == 0 {
 				p.Poll()
 			}
 			iv, ok := isInt32Val(v.n)
@@ -1596,7 +1597,7 @@ func (r *RealmPart) fillPacking(o *Object, start, end int, x float64) bool {
 	// The new storage replaces elems only when it has every element of elems, so that an
 	// interruption leaves the elements of o as they were or as the fill makes them.
 	n := len(elems)
-	room := filledRoom(0, max(n, min(start+PollInterval, end)), end)
+	room := filledRoom(0, max(n, min(start+poll.Interval, end)), end)
 	if iv, ok := isInt32Val(x); ok && kind == itemsInts && end >= packedIntThreshold {
 		ints := make([]int32, n, room)
 		writeInts(p, ints, elems[:start])
@@ -1625,13 +1626,13 @@ func filledRoom(room, next, end int) int {
 
 // fillPacked stores v at the indices from start up to end of the packed elements *s, extending *s
 // when end is beyond its length. start must not be beyond the length of *s. It checks for an
-// interruption between runs of PollInterval stores, when *s covers the indices stored so far.
+// interruption between runs of poll.Interval stores, when *s covers the indices stored so far.
 func fillPacked[T int32 | float64](p *Poller, s *[]T, start, end int, v T) {
 	for i := start; i < end; {
 		if i > start {
 			p.Poll()
 		}
-		next := min(i+PollInterval, end)
+		next := min(i+poll.Interval, end)
 		elems := *s
 		if next > len(elems) {
 			if next > cap(elems) {
@@ -1656,7 +1657,7 @@ func (r *RealmPart) fillBoxed(o *Object, start, end int, v Value) {
 		if i > start {
 			r.Poll()
 		}
-		next := min(i+PollInterval, end)
+		next := min(i+poll.Interval, end)
 		elems := o.elems
 		if next > len(elems) {
 			if next > cap(elems) {
@@ -1682,7 +1683,7 @@ func hasHolePolled(p *Poller, s []Value) bool {
 		if base > 0 {
 			p.Poll()
 		}
-		limit := base + min(len(s)-base, PollInterval)
+		limit := base + min(len(s)-base, poll.Interval)
 		if containsHole(s[base:limit]) {
 			return true
 		}
@@ -1706,7 +1707,7 @@ func (r *RealmPart) CopyElementsWithin(o *Object, n, to, from, count int64) bool
 	if o.isPackedInts() {
 		if t != f {
 			copyWithinPolled(&r.Poller, *o.ints(), t, f, c)
-		} else if c >= PollInterval {
+		} else if c >= poll.Interval {
 			r.Poll()
 		}
 		return true
@@ -1715,7 +1716,7 @@ func (r *RealmPart) CopyElementsWithin(o *Object, n, to, from, count int64) bool
 		if t != f {
 			o.ownNums()
 			copyWithinPolled(&r.Poller, *o.nums(), t, f, c)
-		} else if c >= PollInterval {
+		} else if c >= poll.Interval {
 			r.Poll()
 		}
 		return true
@@ -1732,7 +1733,7 @@ func (r *RealmPart) CopyElementsWithin(o *Object, n, to, from, count int64) bool
 	if t != f {
 		o.ownElems()
 		copyWithinPolled(&r.Poller, o.elems, t, f, c)
-	} else if c >= PollInterval {
+	} else if c >= poll.Interval {
 		r.Poll()
 	}
 	return true
@@ -1755,11 +1756,11 @@ func (r *RealmPart) SearchElements(o *Object, i, end int64, target Value, sameVa
 		eq = SameValueZero
 	}
 	elems := o.elems
-	// The runs between two checks for an interruption end at multiples of PollInterval, so that
+	// The runs between two checks for an interruption end at multiples of poll.Interval, so that
 	// the checks keep their pace when the callers resume a search after a hole.
 	if end < i {
 		for i > end && i < int64(len(elems)) {
-			stop := max(end, (i&^(PollInterval-1))-1)
+			stop := max(end, (i&^(poll.Interval-1))-1)
 			for ; i > stop; i-- {
 				e := elems[i]
 				if e.IsHole() {
@@ -1769,14 +1770,14 @@ func (r *RealmPart) SearchElements(o *Object, i, end int64, target Value, sameVa
 					return i, i
 				}
 			}
-			if i > end && i&(PollInterval-1) == PollInterval-1 {
+			if i > end && i&(poll.Interval-1) == poll.Interval-1 {
 				r.Poll()
 			}
 		}
 		return -1, i
 	}
 	for i < end && i < int64(len(elems)) {
-		stop := min(end, int64(len(elems)), (i|(PollInterval-1))+1)
+		stop := min(end, int64(len(elems)), (i|(poll.Interval-1))+1)
 		for ; i < stop; i++ {
 			e := elems[i]
 			if e.IsHole() {
@@ -1786,7 +1787,7 @@ func (r *RealmPart) SearchElements(o *Object, i, end int64, target Value, sameVa
 				return i, i
 			}
 		}
-		if i < end && i&(PollInterval-1) == 0 {
+		if i < end && i&(poll.Interval-1) == 0 {
 			r.Poll()
 		}
 	}
@@ -1817,7 +1818,7 @@ func (r *RealmPart) searchNums(nums []float64, i, end int64, target Value, sameV
 		if n == target.n || isNaN && math.IsNaN(n) {
 			return i, i
 		}
-		if (i+step)&(PollInterval-1) == 0 {
+		if (i+step)&(poll.Interval-1) == 0 {
 			r.Poll()
 		}
 	}
@@ -1869,7 +1870,7 @@ func (r *RealmPart) searchInts(ints []int32, i, end int64, target Value) (int64,
 		if ints[i] == iv {
 			return i, i
 		}
-		if (i+step)&(PollInterval-1) == 0 {
+		if (i+step)&(poll.Interval-1) == 0 {
 			r.Poll()
 		}
 	}
@@ -1906,7 +1907,7 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 	if o.isPacked() {
 		return r.joinPackedNumbers(o, sep)
 	}
-	if sep == "" && length <= PollInterval {
+	if sep == "" && length <= poll.Interval {
 		if v, ok := r.concatASCIIParts(Value{}, false, o.elems); ok {
 			return v, FastOK
 		}
@@ -1936,7 +1937,7 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 		if n += int64(m); n > MaxStringLength {
 			return Value{}, FastOverflow
 		}
-		if i&(PollInterval-1) == PollInterval-1 {
+		if i&(poll.Interval-1) == poll.Interval-1 {
 			r.Poll()
 		}
 	}
@@ -1944,13 +1945,13 @@ func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value
 		return r.joinShort(elems, sep, n), FastOK
 	}
 	var b strings.Builder
-	b.Grow(int(min(n, PollInterval)))
+	b.Grow(int(min(n, poll.Interval)))
 	for i, e := range elems {
 		if i > 0 {
 			b.WriteString(string(sep))
 		}
 		b.WriteString(string(e.o.String()))
-		if i&(PollInterval-1) == PollInterval-1 {
+		if i&(poll.Interval-1) == poll.Interval-1 {
 			r.Poll()
 		}
 	}
@@ -2039,7 +2040,7 @@ func (r *RealmPart) joinWouldOverflowFrom(o *Object, start int, n int64, sep wtf
 		if n > MaxStringLength {
 			return true
 		}
-		if i&(PollInterval-1) == PollInterval-1 {
+		if i&(poll.Interval-1) == poll.Interval-1 {
 			r.Poll()
 		}
 	}
@@ -2060,7 +2061,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 	}
 	var b strings.Builder
 	est := int64(n)*4 + sepBytes
-	b.Grow(int(min(est, PollInterval)))
+	b.Grow(int(min(est, poll.Interval)))
 	var buf [32]byte
 	if o.isPackedInts() {
 		ints := *o.ints()
@@ -2076,7 +2077,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 				return Value{}, FastOverflow
 			}
 			b.Write(s)
-			if i&(PollInterval-1) == PollInterval-1 {
+			if i&(poll.Interval-1) == poll.Interval-1 {
 				r.Poll()
 			}
 		}
@@ -2095,7 +2096,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 			return Value{}, FastOverflow
 		}
 		b.Write(s)
-		if i&(PollInterval-1) == PollInterval-1 {
+		if i&(poll.Interval-1) == poll.Interval-1 {
 			r.Poll()
 		}
 	}
@@ -2135,7 +2136,7 @@ func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxL
 			if len(dst) > maxLen {
 				return dst, FastOverflow
 			}
-			if i&(PollInterval-1) == PollInterval-1 {
+			if i&(poll.Interval-1) == poll.Interval-1 {
 				r.Poll()
 			}
 		}
@@ -2154,7 +2155,7 @@ func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxL
 		if len(dst) > maxLen {
 			return dst, FastOverflow
 		}
-		if i&(PollInterval-1) == PollInterval-1 {
+		if i&(poll.Interval-1) == poll.Interval-1 {
 			r.Poll()
 		}
 	}
@@ -2189,7 +2190,7 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 			}
 			w.sb.WriteString(string(e.o.String()))
 		}
-		if i&(PollInterval-1) == PollInterval-1 {
+		if i&(poll.Interval-1) == poll.Interval-1 {
 			r.Poll()
 		}
 	}
@@ -2348,11 +2349,11 @@ func (r *RealmPart) CopyElementsReversed(o *Object) (*Object, bool) {
 func reversedPolled[T int32 | float64](p *Poller, s []T) []T {
 	n := len(s)
 	dst := make([]T, n)
-	for base := 0; base < n; base += PollInterval {
+	for base := 0; base < n; base += poll.Interval {
 		if base > 0 {
 			p.Poll()
 		}
-		run := dst[base:min(base+PollInterval, n)]
+		run := dst[base:min(base+poll.Interval, n)]
 		for i := range run {
 			run[i] = s[n-1-base-i]
 		}
@@ -2411,7 +2412,7 @@ func (r *RealmPart) CopyElementsSpliced(o *Object, n, start, skip int64, items [
 	if kind == itemsBoxed {
 		return nil, false
 	}
-	if n >= PollInterval || newLen >= PollInterval {
+	if n >= poll.Interval || newLen >= poll.Interval {
 		p.Poll()
 	}
 	s, rest := int(start), int(start+skip)
@@ -2521,7 +2522,7 @@ func (r *RealmPart) spliceInts(o *Object, start, del int, items []Value) {
 	tail := ints[end:]
 	newLen := newEnd + len(tail)
 	// Stage long edits in separate storage so a poll cannot interrupt an in-place move.
-	if newLen > cap(ints) || (end != newEnd && len(tail) > PollChunk) || len(items) > PollInterval {
+	if newLen > cap(ints) || (end != newEnd && len(tail) > PollChunk) || len(items) > poll.Interval {
 		room := cap(ints)
 		if newLen > room {
 			room += room / 4
@@ -2557,7 +2558,7 @@ func (r *RealmPart) spliceNums(o *Object, start, del int, items []Value) {
 	tail := nums[end:]
 	newLen := newEnd + len(tail)
 	// Stage long edits in separate storage so a poll cannot interrupt an in-place move.
-	if newLen > cap(nums) || (end != newEnd && len(tail) > PollChunk) || len(items) > PollInterval {
+	if newLen > cap(nums) || (end != newEnd && len(tail) > PollChunk) || len(items) > poll.Interval {
 		room := cap(nums)
 		if newLen > room {
 			room += room / 4
@@ -2866,7 +2867,7 @@ func (r *RealmPart) SkipHoles(o *Object, i, end int64) int64 {
 	}
 	elems := o.elems
 	j, n := end, min(end, int64(len(elems)))
-	if stop := i + PollInterval; n > stop {
+	if stop := i + poll.Interval; n > stop {
 		// The caller continues from there.
 		j, n = stop, stop
 	}
@@ -2913,7 +2914,7 @@ func (r *RealmPart) SkipHolesBackward(o *Object, i, end int64) int64 {
 	}
 	elems := o.elems
 	k := min(i, int64(len(elems))-1)
-	j := max(end, k-PollInterval, -1)
+	j := max(end, k-poll.Interval, -1)
 	for ; k > j; k-- {
 		if !elems[k].IsHole() {
 			return k
@@ -3002,7 +3003,7 @@ func (o *Object) HasElement() bool {
 		if !e.IsHole() {
 			return true
 		}
-		if i%PollInterval == PollInterval-1 {
+		if i%poll.Interval == poll.Interval-1 {
 			o.shape.space.Poll()
 		}
 	}
@@ -3185,7 +3186,7 @@ func (r *RealmPart) NewArraySlice(o *Object, from uint32) (*Object, bool) {
 			boxInts(&r.Poller, a.elems, suffix)
 			return a, true
 		}
-		if len(suffix) >= PollInterval {
+		if len(suffix) >= poll.Interval {
 			r.Poll()
 		}
 		return r.newPackedIntArray(appendPolled(&r.Poller, nil, suffix)), true
@@ -3201,7 +3202,7 @@ func (r *RealmPart) NewArraySlice(o *Object, from uint32) (*Object, bool) {
 			boxNums(&r.Poller, a.elems, suffix)
 			return a, true
 		}
-		if len(suffix) >= PollInterval {
+		if len(suffix) >= poll.Interval {
 			r.Poll()
 		}
 		return r.newPackedNumArray(appendPolled(&r.Poller, nil, suffix)), true
@@ -3214,7 +3215,7 @@ func (r *RealmPart) NewArraySlice(o *Object, from uint32) (*Object, bool) {
 		if base > 0 {
 			r.Poll()
 		}
-		limit := base + min(len(suffix)-base, PollInterval)
+		limit := base + min(len(suffix)-base, poll.Interval)
 		if containsHole(suffix[base:limit]) {
 			return nil, false
 		}

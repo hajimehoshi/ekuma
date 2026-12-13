@@ -229,7 +229,7 @@ func stringFromCharCode(cx *engine.ExecutionContext, this storage.Value, args []
 	var asciiBuf [256]byte
 	ascii := asciiBuf[:0]
 	if len(args) > len(asciiBuf) {
-		ascii = make([]byte, 0, min(len(args), storage.PollInterval))
+		ascii = make([]byte, 0, min(len(args), poll.Interval))
 	}
 	for i, a := range args {
 		cx.PollAt(int64(i))
@@ -248,7 +248,7 @@ func stringFromCharCode(cx *engine.ExecutionContext, this storage.Value, args []
 			var ubuf [charactersOnStack]uint16
 			units := ubuf[:0]
 			if len(args) > len(ubuf) {
-				units = make([]uint16, 0, min(len(args), storage.PollInterval))
+				units = make([]uint16, 0, min(len(args), poll.Interval))
 			}
 			for j := range i {
 				cx.PollAt(int64(j))
@@ -272,7 +272,7 @@ func stringFromCodePoint(cx *engine.ExecutionContext, this storage.Value, args [
 	var buf [charactersOnStack]rune
 	points := buf[:0]
 	if len(args) > len(buf) {
-		points = make([]rune, 0, min(len(args), storage.PollInterval))
+		points = make([]rune, 0, min(len(args), poll.Interval))
 	}
 	for i, a := range args {
 		cx.PollAt(int64(i))
@@ -533,7 +533,7 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		}
 		b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 		if est := int64(s.StringByteLength()) + reps*int64(len(text)) + int64(len(remSub)); est <= storage.MaxStringLength {
-			b.Grow(min(int(est), storage.PollInterval))
+			b.Grow(min(int(est), poll.Interval))
 		}
 		if !atStart && !b.TryWriteRepeated(cx, s.String(), 1) {
 			cx.ThrowRangeError("invalid string length")
@@ -570,9 +570,9 @@ func fillASCIIBytes(dst []byte, fill storage.Value) {
 }
 
 func writeStringChunks(poller poll.Poller, b *strings.Builder, text string) {
-	for len(text) > storage.PollInterval {
-		b.WriteString(text[:storage.PollInterval])
-		text = text[storage.PollInterval:]
+	for len(text) > poll.Interval {
+		b.WriteString(text[:poll.Interval])
+		text = text[poll.Interval:]
 		poller.Poll()
 	}
 	b.WriteString(text)
@@ -631,7 +631,7 @@ func padASCIIString(cx *engine.ExecutionContext, s, fill storage.Value, target, 
 		return cx.NewASCIIStringBytes(buf[:target])
 	}
 	var b strings.Builder
-	b.Grow(min(target, storage.PollInterval))
+	b.Grow(min(target, poll.Interval))
 	writeASCII := func(v storage.Value) {
 		if data, n, ok := v.PackedShortString(); ok {
 			buf := shortstrings.Bytes(data)
@@ -696,7 +696,7 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 		if attr != "" {
 			v := cx.ToString(arg(args, 0))
 			b.WriteString(" " + attr + "=\"")
-			var pacer engine.Pacer
+			var pacer poll.Pacer
 			for i := 0; i < len(v); {
 				pacer.Step(cx)
 				end := wtf8.ChunkEnd(v, i+min(mapChunk, len(v)-i))
@@ -735,7 +735,7 @@ func stringLocaleCompare(cx *engine.ExecutionContext, this storage.Value, args [
 	that := cx.ToStringValue(arg(args, 0))
 	if s.IsASCII() && that.IsASCII() {
 		// An ASCII string is in every normalization form.
-		if min(s.StringByteLength(), that.StringByteLength()) <= storage.PollInterval {
+		if min(s.StringByteLength(), that.StringByteLength()) <= poll.Interval {
 			return storage.Number(float64(storage.CompareStrings(s, that)))
 		}
 		return storage.Number(float64(wtf8.Compare(cx, s.String(), that.String())))
@@ -785,7 +785,7 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 	}
 	// Follow ECMA-262 #3009: only Objects consult @@split, not non-nullish primitives.
 	if sepArg.IsObject() {
-		if this.IsString() && limArg.IsUndefined() && this.StringByteLength() <= storage.PollInterval {
+		if this.IsString() && limArg.IsUndefined() && this.StringByteLength() <= poll.Interval {
 			if re := cx.Quiet().UnmodifiedRegExpMatcher(sepArg.Object()); re != nil {
 				if v, ok := quiet.SplitUnmodified(cx.Quiet(), sepArg.Object(), re, this, math.MaxUint32, re.Flags()&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0); ok {
 					return v
@@ -814,7 +814,7 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 			cx.ThrowRangeError("invalid array length")
 		}
 		n := int(n64)
-		out := make([]storage.Value, 0, min(n, storage.PollInterval))
+		out := make([]storage.Value, 0, min(n, poll.Interval))
 		for len(out) < n {
 			i := len(out)
 			if i > 0 {
@@ -823,12 +823,12 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 			if i == cap(out) {
 				out = engine.GrowList(cx, out, int64(n))
 			}
-			out = out[:min(cap(out), i+storage.PollInterval)]
+			out = out[:min(cap(out), i+poll.Interval)]
 			unitStrings(cx, out[i:], s, i)
 		}
 		return storage.ObjectValue(cx.NewArray(out))
 	}
-	var pacer engine.Pacer
+	var pacer poll.Pacer
 	if cx.IsWellFormed(sep) && cx.IsWellFormed(s) {
 		sStr, sepStr := s.String(), sep.String()
 		sepBytes := len(sepStr)
@@ -943,9 +943,9 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			}
 			b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 			if !all {
-				b.Grow(min(storage.PollInterval, replacementCapacity(s.StringByteLength(), search.StringByteLength(), len(repStr), 1)))
+				b.Grow(min(poll.Interval, replacementCapacity(s.StringByteLength(), search.StringByteLength(), len(repStr), 1)))
 			} else if len(repStr) <= search.StringByteLength() {
-				b.Grow(min(storage.PollInterval, s.StringByteLength()))
+				b.Grow(min(poll.Interval, s.StringByteLength()))
 			}
 			subst := substitution{
 				str:      s,
@@ -976,7 +976,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			}
 			return cx.NewBuilderString(&b.Builder)
 		}
-		var pacer engine.Pacer
+		var pacer poll.Pacer
 		// Both strings are immutable. Calling the replacer cannot change the remaining matches.
 		pos := s.UnitIndexOf(cx, search, 0)
 		if pos < 0 {
@@ -1030,7 +1030,7 @@ func stringMatchNative(name string, key storage.WellKnownSymbol) engine.NativeFu
 			if name == "matchAll" {
 				requireGlobalRegExp(cx, pat.Object(), "matchAll")
 			}
-			if name == "match" && this.IsString() && this.StringByteLength() <= storage.PollInterval {
+			if name == "match" && this.IsString() && this.StringByteLength() <= poll.Interval {
 				if re := cx.Quiet().UnmodifiedRegExpMatcher(pat.Object()); re != nil {
 					if v, ok := matchUnmodified(cx, pat.Object(), re, this); ok {
 						return v
@@ -1422,7 +1422,7 @@ func repeatString(cx *engine.ExecutionContext, s wtf8.String, count int) wtf8.St
 			src = b.String()
 		}
 		offset := b.Len() % len(s)
-		n := min(len(src)-offset, total-b.Len(), b.Cap()-b.Len(), storage.PollInterval)
+		n := min(len(src)-offset, total-b.Len(), b.Cap()-b.Len(), poll.Interval)
 		b.WriteString(src[offset : offset+n])
 	}
 	return wtf8.String(b.String())

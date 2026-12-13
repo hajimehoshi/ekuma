@@ -7,13 +7,14 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-const maxRegExpKernelBytes = storage.PollInterval
+const maxRegExpKernelBytes = poll.Interval
 
 func RegExpExecKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 	if !this.IsObject() || !s.IsString() || s.StringByteLength() > maxRegExpKernelBytes {

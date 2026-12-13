@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -22,17 +23,17 @@ func TestNewSegmentsDataInterrupt(t *testing.T) {
 	}{
 		{
 			name:  "known ASCII",
-			text:  wtf8.String(strings.Repeat("a", 4*storage.PollInterval)),
+			text:  wtf8.String(strings.Repeat("a", 4*poll.Interval)),
 			known: true,
 		},
 		{
 			name:  "unknown ASCII",
-			text:  wtf8.String(strings.Repeat("a", 4*storage.PollInterval)),
+			text:  wtf8.String(strings.Repeat("a", 4*poll.Interval)),
 			known: false,
 		},
 		{
 			name:  "non-ASCII",
-			text:  wtf8.String(strings.Repeat("あ", 2*storage.PollInterval)),
+			text:  wtf8.String(strings.Repeat("あ", 2*poll.Interval)),
 			known: false,
 		},
 	} {
@@ -69,8 +70,8 @@ func TestSegmentsDataASCIIFastPath(t *testing.T) {
 		{"empty", "", true, 0},
 		{"short ASCII", "hi there", true, 8},
 		{"medium ASCII", "The quick brown fox jumps over the lazy dog.", true, 44},
-		{"long ASCII", wtf8.String(strings.Repeat("ab ", storage.PollInterval)), true, 3 * storage.PollInterval},
-		{"long ASCII prefix then non-ASCII", wtf8.String(strings.Repeat("a", storage.PollInterval+10) + "😀"), false, storage.PollInterval + 12},
+		{"long ASCII", wtf8.String(strings.Repeat("ab ", poll.Interval)), true, 3 * poll.Interval},
+		{"long ASCII prefix then non-ASCII", wtf8.String(strings.Repeat("a", poll.Interval+10) + "😀"), false, poll.Interval + 12},
 		{"non-ASCII", "hello 世界!", false, 9},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

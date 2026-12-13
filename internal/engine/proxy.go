@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -454,7 +455,7 @@ func (cx *ExecutionContext) proxyOwnKeys(o *storage.Object) []storage.PropKey {
 	}
 	const name = "ownKeys"
 	keys := cx.propertyKeyList(cx.callTrap(trap, handler, storage.RawObjectValue(target)))
-	var p Pacer
+	var p poll.Pacer
 	unchecked := make(map[storage.PropKey]struct{}, len(keys))
 	for _, k := range keys {
 		p.Step(cx)

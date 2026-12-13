@@ -10,8 +10,8 @@ import (
 
 // normalizeCJ maps normalized rune indices back to the start of each source
 // normalization segment. A nil map denotes the identity.
-func normalizeCJ(rs []rune, p *poll.Pacer) ([]rune, []int32) {
-	if unorm.QuickCheck(p.Poller(), unorm.NFKC, string(rs)) {
+func normalizeCJ(poller poll.Poller, rs []rune, p *poll.Pacer) ([]rune, []int32) {
+	if unorm.QuickCheck(poller, unorm.NFKC, string(rs)) {
 		return rs, nil
 	}
 	var normalized []rune
@@ -19,11 +19,11 @@ func normalizeCJ(rs []rune, p *poll.Pacer) ([]rune, []int32) {
 	for i := 0; i < len(rs); {
 		j := i + 1
 		for j < len(rs) && !unorm.BoundaryBefore(unorm.NFKC, rs[j]) {
-			p.Step(1)
+			p.Steps(poller, pollWeight)
 			j++
 		}
-		for _, r := range unorm.String(p.Poller(), unorm.NFKC, string(rs[i:j])) {
-			p.Step(1)
+		for _, r := range unorm.String(poller, unorm.NFKC, string(rs[i:j])) {
+			p.Steps(poller, pollWeight)
 			normalized = append(normalized, r)
 			source = append(source, int32(i))
 		}
@@ -36,8 +36,8 @@ func isKatakana(r rune) bool {
 	return 0x30a1 <= r && r <= 0x30fe && r != 0x30fb || 0xff66 <= r && r <= 0xff9f
 }
 
-func appendCJBreaks(out []Boundary, input []rune, start int, p *poll.Pacer) []Boundary {
-	rs, source := normalizeCJ(input, p)
+func appendCJBreaks(poller poll.Poller, out []Boundary, input []rune, start int, p *poll.Pacer) []Boundary {
+	rs, source := normalizeCJ(poller, input, p)
 	trie := cjTrie()
 	// At each end position keep the lowest-cost path and the length of its
 	// last word. Dictionary matches and Katakana runs span at most 20 runes.
@@ -45,7 +45,7 @@ func appendCJBreaks(out []Boundary, input []rune, start int, p *poll.Pacer) []Bo
 	var costs [maxWord + 1]int64
 	lengths := make([]byte, len(rs)+1)
 	for i, r := range rs {
-		p.Step(1)
+		p.Steps(poller, pollWeight)
 		add := func(length, cost int) {
 			end := i + length
 			total := costs[i%len(costs)] + int64(cost)
@@ -87,7 +87,7 @@ func appendCJBreaks(out []Boundary, input []rune, start int, p *poll.Pacer) []Bo
 
 	base := len(out)
 	for end := len(rs); end > 0; {
-		p.Step(1)
+		p.Steps(poller, pollWeight)
 		end -= int(lengths[end])
 		pos := int32(end)
 		if source != nil {
@@ -99,7 +99,7 @@ func appendCJBreaks(out []Boundary, input []rune, start int, p *poll.Pacer) []Bo
 		}
 	}
 	for i, j := base, len(out)-1; i < j; i, j = i+1, j-1 {
-		p.Step(1)
+		p.Steps(poller, pollWeight)
 		out[i], out[j] = out[j], out[i]
 	}
 	return out

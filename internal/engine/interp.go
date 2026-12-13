@@ -13,6 +13,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
@@ -2920,7 +2921,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 						r, known := false, true
 						if o := regs[i.B]; o.IsObject() {
 							for steps, h := 0, o.RawObject(); ; steps++ {
-								if steps >= storage.PollInterval {
+								if steps >= poll.Interval {
 									known = false
 									break
 								}
@@ -3149,7 +3150,7 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 													if int(c.LeafIndex()) < argc {
 														if o := regs[first+int(c.LeafIndex())]; o.IsObject() {
 															for steps, h := 0, o.RawObject(); ; steps++ {
-																if steps >= storage.PollInterval {
+																if steps >= poll.Interval {
 																	known = false
 																	break
 																}
@@ -6842,7 +6843,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 	for f != nil && f.Fn() != nil {
 		if steps&15 == 15 {
 			cx.PollStep()
-			if steps&(storage.PollInterval-1) == storage.PollInterval-1 {
+			if steps&(poll.Interval-1) == poll.Interval-1 {
 				cx.Poll()
 			}
 		}
@@ -6868,7 +6869,7 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 				}
 				if steps&15 == 15 {
 					cx.PollStep()
-					if steps&(storage.PollInterval-1) == storage.PollInterval-1 {
+					if steps&(poll.Interval-1) == poll.Interval-1 {
 						cx.Poll()
 					}
 				}

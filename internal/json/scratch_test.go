@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -336,7 +337,7 @@ func TestStringifierScratchCleared(t *testing.T) {
 
 	// Interrupt during private-shape EnumerableOwnKeys and oversized release (> maxRetainedScratch).
 	priv := cx.NewOrdinaryObject()
-	for i := range storage.PollInterval + 32 {
+	for i := range poll.Interval + 32 {
 		cx.Define(priv, cx.Intern(wtf8.String(fmt.Sprintf("p%d", i))), storage.Number(float64(i)), storage.FlagsData)
 	}
 	// Delete a property to force a private shape.

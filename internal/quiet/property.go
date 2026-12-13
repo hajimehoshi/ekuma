@@ -76,7 +76,7 @@ func (q Context) PlainEnumerableOwn(o *storage.Object, entries bool) ([]storage.
 
 // SealOrFreezePlain seals or freezes o in one pass and reports whether it did. It does nothing
 // unless o is an ordinary object that has no elements and no sparse storage, is not a global
-// object, and has at most [storage.PollInterval] properties.
+// object, and has at most [poll.Interval] properties.
 func (q Context) SealOrFreezePlain(o *storage.Object, frozen bool) bool {
 	return o.SealOrFreezePlain(frozen)
 }

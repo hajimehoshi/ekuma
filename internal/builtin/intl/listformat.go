@@ -7,6 +7,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/list"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -135,17 +136,17 @@ func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []st
 		previous = v
 	}
 	b := wtf8.LimitedBuilder{Limit: maxStringLength}
-	b.Grow(min(n, storage.PollInterval))
+	b.Grow(min(n, poll.Interval))
 	var sincePoll int
 	for i, p := range parts {
 		cx.PollAt(int64(i))
 		v := p.Value
 		for len(v) > 0 {
-			if sincePoll >= storage.PollInterval {
+			if sincePoll >= poll.Interval {
 				cx.Poll()
 				sincePoll = 0
 			}
-			end := min(len(v), storage.PollInterval)
+			end := min(len(v), poll.Interval)
 			if end < len(v) {
 				// Keep multi-byte WTF-8 sequences intact across chunk boundaries.
 				for end > 0 && v[end]&0xC0 == 0x80 {

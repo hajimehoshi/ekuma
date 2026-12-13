@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -272,7 +273,7 @@ func joinElements(cx *engine.ExecutionContext, o *storage.Object, n int64, sep w
 		if i > 0 {
 			cx.Poll()
 		}
-		i, checkOverflowAt = joinRun(cx, &b, &counter, o, i, min(n, i+storage.PollInterval), n, sep, method, checkOverflowAt, overflow)
+		i, checkOverflowAt = joinRun(cx, &b, &counter, o, i, min(n, i+poll.Interval), n, sep, method, checkOverflowAt, overflow)
 	}
 	if overflow {
 		cx.ThrowRangeError("invalid string length")
@@ -287,7 +288,7 @@ func joinElements(cx *engine.ExecutionContext, o *storage.Object, n int64, sep w
 func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, counter *joinLenCounter, o *storage.Object, i, end, n int64, sep wtf8.String, method *storage.Object, checkOverflowAt int, overflow bool) (int64, int) {
 	lastPollBytes := b.Len()
 	for ; i < end; i++ {
-		if b.Len()-lastPollBytes >= storage.PollInterval {
+		if b.Len()-lastPollBytes >= poll.Interval {
 			cx.Poll()
 			lastPollBytes = b.Len()
 		}
@@ -427,7 +428,7 @@ func flattenIntoArray(cx *engine.ExecutionContext, c *flatCollector, src *storag
 		l:     l,
 		depth: depth,
 	})
-	var pacer engine.Pacer
+	var pacer poll.Pacer
 	for len(stack) > 0 {
 		pacer.Step(cx)
 		cx.PollStep()
@@ -446,7 +447,7 @@ func flattenIntoArray(cx *engine.ExecutionContext, c *flatCollector, src *storag
 			t.i = i + 1
 		} else {
 			if next := cx.Quiet().SkipHoles(t.src, i, t.l); next > i {
-				pacer.Steps(cx, int(min(next-i, storage.PollInterval)))
+				pacer.Steps(cx, int(min(next-i, poll.Interval)))
 				i = next
 			}
 			if i >= t.l {
@@ -1482,7 +1483,7 @@ func arraySort(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	var undefs int64
 	if elems, ok := cx.Quiet().CopyElementList(vals, o); ok && int64(len(elems)) == n {
 		vals = elems
-		if len(vals) >= storage.PollInterval {
+		if len(vals) >= poll.Interval {
 			cx.Poll()
 		}
 		w := 0
@@ -1694,7 +1695,7 @@ func arrayToReversed(cx *engine.ExecutionContext, this storage.Value, args []sto
 		return storage.ObjectValue(a)
 	}
 	if vals, ok := o.ElementList(); ok {
-		if len(vals) >= storage.PollInterval {
+		if len(vals) >= poll.Interval {
 			cx.Poll()
 		}
 		for i, j := 0, len(vals)-1; i < j; i, j = i+1, j-1 {
@@ -1737,7 +1738,7 @@ func arrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []stora
 		if got, ok := cx.Quiet().CopyElementList(elems, o); ok && int64(len(got)) == n {
 			elems = got
 			defer func() { cx.PutValueScratch(elems) }()
-			if len(elems) >= storage.PollInterval {
+			if len(elems) >= poll.Interval {
 				cx.Poll()
 			}
 			w := 0
@@ -1805,7 +1806,7 @@ func arrayToSpliced(cx *engine.ExecutionContext, this storage.Value, args []stor
 		return storage.ObjectValue(a)
 	}
 	if elems, ok := o.ElementList(); ok && int64(len(elems)) == n {
-		if len(elems) >= storage.PollInterval || newLen >= storage.PollInterval {
+		if len(elems) >= poll.Interval || newLen >= poll.Interval {
 			cx.Poll()
 		}
 		if newLen <= int64(cap(elems)) && newLen*4 >= int64(cap(elems)) {
@@ -1879,7 +1880,7 @@ func arrayWith(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 		return storage.ObjectValue(a)
 	}
 	if vals, ok := o.ElementList(); ok && int64(len(vals)) == n {
-		if len(vals) >= storage.PollInterval {
+		if len(vals) >= poll.Interval {
 			cx.Poll()
 		}
 		vals[int(idx)] = arg(args, 1)
@@ -1935,7 +1936,7 @@ func sortValues(cx *engine.ExecutionContext, vals []storage.Value, cmp storage.V
 			cx.PollAt(int64(i))
 			if v.IsObject() || v.IsSymbol() {
 				// Object conversion can run code and symbol conversion throws.
-				var pacer engine.Pacer
+				var pacer poll.Pacer
 				mergeSortPolled(cx, vals, func(a, b storage.Value) int {
 					x, y := cx.ToString(a), cx.ToString(b)
 					pacer.Steps(cx, min(len(x), len(y)))
@@ -1960,11 +1961,11 @@ func sortValues(cx *engine.ExecutionContext, vals []storage.Value, cmp storage.V
 			cx.ThrowRangeError("invalid array length")
 		}
 		keyed := make([]keyedValue, len(vals))
-		for i := 0; i < len(vals); i += storage.PollInterval {
+		for i := 0; i < len(vals); i += poll.Interval {
 			if i > 0 {
 				cx.Poll()
 			}
-			lengths |= keyValues(cx, keyed[i:], vals[i:min(i+storage.PollInterval, len(vals))])
+			lengths |= keyValues(cx, keyed[i:], vals[i:min(i+poll.Interval, len(vals))])
 		}
 		poll := cx
 		compareKeyed := func(a, b keyedValue) int {
@@ -2012,7 +2013,7 @@ const longSortKey = 1 << 8
 // mergeSortLong is mergeSortPolled for elements with long keys, whose lengths in bytes length
 // returns.
 func mergeSortLong[E any](cx *engine.ExecutionContext, s []E, length func(e E) int, compare func(a, b E) int) {
-	var pacer engine.Pacer
+	var pacer poll.Pacer
 	mergeSortPolled(cx, s, func(a, b E) int {
 		pacer.Steps(cx, min(length(a), length(b)))
 		return compare(a, b)
@@ -2156,7 +2157,7 @@ func sortPolled[E any](cx *engine.ExecutionContext, s []E, run int, sortRun func
 func mergeRuns[E any](cx *engine.ExecutionContext, dst, a, b []E, compare func(a, b E) int) {
 	for len(a) > 0 && len(b) > 0 {
 		var k int
-		k, a, b = mergeSome(dst, a, b, storage.PollInterval, compare)
+		k, a, b = mergeSome(dst, a, b, poll.Interval, compare)
 		dst = dst[k:]
 		cx.Poll()
 	}

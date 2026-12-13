@@ -80,13 +80,13 @@ func (o *Object) CacheASCII(poller poll.Poller) {
 		return
 	}
 	s := o.RawString()
-	for poller != nil && len(s) > PollInterval {
-		if !wtf8.IsASCII(s[:PollInterval]) {
+	for poller != nil && len(s) > poll.Interval {
+		if !wtf8.IsASCII(s[:poll.Interval]) {
 			o.flags |= objASCIIKnown
 			return
 		}
 		poller.Poll()
-		s = s[PollInterval:]
+		s = s[poll.Interval:]
 	}
 	o.flags |= objASCIIKnown
 	if wtf8.IsASCII(s) {
@@ -223,13 +223,13 @@ const (
 // unit shifted left by one, with the low bit set when the code unit is the low surrogate of
 // the four-byte sequence at that byte.
 func checkpointsOf(s wtf8.String, p *Poller) []uint32 {
-	cs := make([]uint32, 0, min(PollInterval, len(s)/(3*checkpointInterval)+1))
-	nextPoll := PollInterval
+	cs := make([]uint32, 0, min(poll.Interval, len(s)/(3*checkpointInterval)+1))
+	nextPoll := poll.Interval
 	var unit int
 	for i := 0; i < len(s); {
 		if i >= nextPoll {
 			p.Poll()
-			nextPoll = i + PollInterval
+			nextPoll = i + poll.Interval
 		}
 		if unit%checkpointInterval == 0 {
 			cs = append(cs, uint32(i)<<1)
@@ -398,8 +398,8 @@ func mayMatchInsidePair(sub wtf8.String) bool {
 
 func searchLength(poller poll.Poller, s wtf8.String) int {
 	var n int
-	for poller != nil && len(s) > PollInterval/2 {
-		end := wtf8.ChunkEnd(s, PollInterval/2)
+	for poller != nil && len(s) > poll.Interval/2 {
+		end := wtf8.ChunkEnd(s, poll.Interval/2)
 		n += wtf8.Len(poller, s[:end])
 		s = s[end:]
 		poller.Poll()
@@ -436,12 +436,12 @@ func (o *Object) findUnits(poller poll.Poller, sub wtf8.String, m, from int, bac
 			i = -i
 		}
 		target := c.base + i
-		for poller != nil && target-c.pos.Unit > PollInterval {
-			c.pos = wtf8.Seek(c.s, c.pos, c.pos.Unit+PollInterval)
+		for poller != nil && target-c.pos.Unit > poll.Interval {
+			c.pos = wtf8.Seek(c.s, c.pos, c.pos.Unit+poll.Interval)
 			poller.Poll()
 		}
-		for poller != nil && c.pos.Unit-target > PollInterval {
-			c.pos = wtf8.Seek(c.s, c.pos, c.pos.Unit-PollInterval)
+		for poller != nil && c.pos.Unit-target > poll.Interval {
+			c.pos = wtf8.Seek(c.s, c.pos, c.pos.Unit-poll.Interval)
 			poller.Poll()
 		}
 		c.pos = wtf8.Seek(c.s, c.pos, target)

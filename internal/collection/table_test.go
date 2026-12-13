@@ -298,7 +298,7 @@ func TestReserveBeforeEntries(t *testing.T) {
 // TestCopyFromPolls tests that copying many entries polls and copies every entry.
 func TestCopyFromPolls(t *testing.T) {
 	var src collection.Table
-	n := 2 * storage.PollInterval
+	n := 2 * poll.Interval
 	for i := range n {
 		src.Append(nil, storage.Number(float64(i)), storage.Undefined)
 	}
@@ -551,13 +551,13 @@ func TestTableAddAndKeys(t *testing.T) {
 
 	// Keys polls periodically on large tables.
 	var bigTab collection.Table
-	for i := range storage.PollInterval + 10 {
+	for i := range poll.Interval + 10 {
 		bigTab.Add(nil, storage.Number(float64(i)))
 	}
 	polls := 0
 	bigKeys := bigTab.Keys(poll.Func(func() { polls++ }))
-	if len(bigKeys) != storage.PollInterval+10 {
-		t.Fatalf("len(bigKeys) = %d, want %d", len(bigKeys), storage.PollInterval+10)
+	if len(bigKeys) != poll.Interval+10 {
+		t.Fatalf("len(bigKeys) = %d, want %d", len(bigKeys), poll.Interval+10)
 	}
 	if polls == 0 {
 		t.Error("Keys did not call poll on large table")
@@ -686,7 +686,7 @@ func TestGenerationChainBounded(t *testing.T) {
 		// Keep one live entry and observe each generation so compactions cannot coalesce.
 		tab.Add(nil, storage.Number(0))
 		c := tab.Start()
-		const rounds = storage.PollInterval + 100
+		const rounds = poll.Interval + 100
 		for range rounds {
 			_ = tab.Start()
 			for i := 1; i <= 8; i++ {
@@ -881,7 +881,7 @@ func TestReserveLimit(t *testing.T) {
 }
 
 func TestInterruptedRebuild(t *testing.T) {
-	const n = storage.PollInterval
+	const n = poll.Interval
 	var tab collection.Table
 	for i := range n {
 		tab.Add(nil, storage.Number(float64(i)))

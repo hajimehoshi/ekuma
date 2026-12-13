@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
-	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // TestInterruptBuiltinFromGoroutine checks that a call of a built-in function that checks for an
@@ -17,8 +17,8 @@ import (
 // rely on cooperative scheduling.
 func TestInterruptBuiltinFromGoroutine(t *testing.T) {
 	cx := newTestContext(t)
-	// Object.values checks for an interruption every PollInterval properties.
-	n := strconv.Itoa(4 * storage.PollInterval)
+	// Object.values checks for an interruption every poll.Interval properties.
+	n := strconv.Itoa(4 * poll.Interval)
 	if _, err := runScript(cx, "setup", `var o = {}; for (let i = 0; i < `+n+`; i++) o["k" + i] = i;`); err != nil {
 		t.Fatalf("runScript: %v", err)
 	}

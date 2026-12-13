@@ -10,6 +10,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/segment"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -91,15 +92,15 @@ func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str storage
 	var nonASCIIStart int
 	if engine.KnownASCII(str) {
 		ascii = true
-	} else if len(s) <= storage.PollInterval {
+	} else if len(s) <= poll.Interval {
 		ascii = str.IsASCII()
 	} else {
 		ascii = true
-		for base := 0; base < len(s); base += storage.PollInterval {
+		for base := 0; base < len(s); base += poll.Interval {
 			if base > 0 {
 				cx.Poll()
 			}
-			end := min(base+storage.PollInterval, len(s))
+			end := min(base+poll.Interval, len(s))
 			if !wtf8.IsASCII(s[base:end]) {
 				ascii = false
 				nonASCIIStart = base
@@ -118,11 +119,11 @@ func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str storage
 	}
 	// Every code point starts with a byte that is not a continuation byte.
 	n := nonASCIIStart
-	for base := nonASCIIStart; base < len(s); base += storage.PollInterval {
+	for base := nonASCIIStart; base < len(s); base += poll.Interval {
 		if base > nonASCIIStart {
 			cx.Poll()
 		}
-		end := min(base+storage.PollInterval, len(s))
+		end := min(base+poll.Interval, len(s))
 		for i := base; i < end; i++ {
 			if s[i]&0xC0 != 0x80 {
 				n++
@@ -137,7 +138,7 @@ func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str storage
 		bytes:     make([]int32, 0, n+1),
 	}
 	var u, off int32
-	var p engine.Pacer
+	var p poll.Pacer
 	for len(s) > 0 {
 		p.Step(cx)
 		r, size := wtf8.DecodeRune(s)
@@ -164,11 +165,11 @@ func (d *segmentsData) ensureCheckpoints(cx *engine.ExecutionContext) {
 	s := d.str.String()
 	// Check ASCII in polled chunks first; pure ASCII needs no checkpoint table.
 	allASCII := true
-	for base := 0; base < len(s); base += storage.PollInterval {
+	for base := 0; base < len(s); base += poll.Interval {
 		if base > 0 {
 			cx.Poll()
 		}
-		end := min(base+storage.PollInterval, len(s))
+		end := min(base+poll.Interval, len(s))
 		if !wtf8.IsASCII(s[base:end]) {
 			allASCII = false
 			break
@@ -184,7 +185,7 @@ func (d *segmentsData) ensureCheckpoints(cx *engine.ExecutionContext) {
 	d.blockUnits = make([]int32, 0, estBlocks)
 	var off, u int32
 	nextBlock := int32(0)
-	var p engine.Pacer
+	var p poll.Pacer
 	for int(off) < len(s) {
 		p.Step(cx)
 		if off >= nextBlock {
@@ -266,7 +267,7 @@ func asciiRunesPolled(cx *engine.ExecutionContext, s wtf8.String) []rune {
 	const smallWindow = 1 << 17
 	if len(s) <= smallWindow {
 		runes := make([]rune, len(s))
-		var p engine.Pacer
+		var p poll.Pacer
 		for i := range len(s) {
 			p.Step(cx)
 			runes[i] = rune(s[i])
@@ -302,7 +303,7 @@ func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endBy
 	var bytes []int32
 	var units []int32
 	var off, u int32
-	var p engine.Pacer
+	var p poll.Pacer
 	for int(off) < len(s) {
 		p.Step(cx)
 		r, size := wtf8.DecodeRune(s[off:])
@@ -336,7 +337,7 @@ func (d *segmentsData) findSafeWindowEnd(cx *engine.ExecutionContext, fromByte, 
 	kind := d.segmenter.kind()
 	prev, size := wtf8.DecodeRune(s[fromByte:])
 	pos := fromByte + size
-	var p engine.Pacer
+	var p poll.Pacer
 	for pos < len(s) {
 		p.Step(cx)
 		next, nsize := wtf8.DecodeRune(s[pos:])
@@ -357,7 +358,7 @@ func (d *segmentsData) findSafeWindowStart(cx *engine.ExecutionContext, byteOff 
 	kind := d.segmenter.kind()
 	next, _ := wtf8.DecodeRune(s[byteOff:])
 	pos := byteOff
-	var p engine.Pacer
+	var p poll.Pacer
 	for pos > 0 {
 		p.Step(cx)
 		prev, psize := wtf8.DecodeLastRune(s[:pos])

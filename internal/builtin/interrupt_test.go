@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -29,7 +30,7 @@ func TestTypedArrayStoreAtInterrupt(t *testing.T) {
 
 	// Interrupt on the final element yielded by the iterable so iteration completes and only the
 	// storeAt loop runs while interrupted.
-	n := 2 * storage.PollInterval
+	n := 2 * poll.Interval
 	src := fmt.Sprintf(`
 		const n = %d;
 		const iter = {
@@ -72,7 +73,7 @@ func TestObjectGroupByInterrupt(t *testing.T) {
 
 	// Interrupt on the final callback invocation so groupBy finishes and only the result-object
 	// property definition loop runs while interrupted.
-	n := 2 * storage.PollInterval
+	n := 2 * poll.Interval
 	src := fmt.Sprintf(`
 		const n = %d;
 		const arr = new Array(n);
@@ -131,7 +132,7 @@ func TestObjectGroupByCap(t *testing.T) {
 }
 
 func TestStringAndJoinInterrupt(t *testing.T) {
-	n := 2 * storage.PollInterval
+	n := 2 * poll.Interval
 	cases := []struct {
 		name string
 		src  string

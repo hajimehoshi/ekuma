@@ -54,7 +54,7 @@ const (
 )
 
 // Only medium strings use the Go map. Hashing a longer key needs interruption checks.
-const mapKeyBytes = storage.PollInterval / 16
+const mapKeyBytes = poll.Interval / 16
 
 // shortKeyBytes is the largest string key hashed inline.
 const shortKeyBytes = 16
@@ -236,7 +236,7 @@ func (t *Table) resizeStorage(poller poll.Poller, n int) {
 		copy(blocks[0][:], t.small)
 		first = 1
 	}
-	const blocksPerPoll = storage.PollInterval / blockSize
+	const blocksPerPoll = poll.Interval / blockSize
 	for i := first; i < len(blocks); i++ {
 		if poller != nil && i%blocksPerPoll == blocksPerPoll-1 {
 			poller.Poll()
@@ -291,7 +291,7 @@ func hashBigInt(poller poll.Poller, x *big.Int) uint32 {
 	h.SetSeed(seed)
 	h.WriteByte(byte(x.Sign() + 1))
 	var buf [8]byte
-	const words = storage.PollInterval / (bits.UintSize / 8)
+	const words = poll.Interval / (bits.UintSize / 8)
 	for i, w := range x.Bits() {
 		if i > 0 && i%words == 0 && poller != nil {
 			poller.Poll()
@@ -438,9 +438,9 @@ func hashKey(poller poll.Poller, k storage.Value) uint32 {
 			var h maphash.Hash
 			h.SetSeed(seed)
 			s := k.String()
-			for len(s) > storage.PollInterval {
-				h.WriteString(string(s[:storage.PollInterval]))
-				s = s[storage.PollInterval:]
+			for len(s) > poll.Interval {
+				h.WriteString(string(s[:poll.Interval]))
+				s = s[poll.Interval:]
 				if poller != nil {
 					poller.Poll()
 				}
@@ -645,7 +645,7 @@ func (t *Table) reindex(poller poll.Poller) {
 	t.slots = emptySlots(t.slots, slotCount(t.capacity()))
 	mask := uint32(len(t.slots) - 1)
 	for i := range t.n {
-		if poller != nil && i%storage.PollInterval == storage.PollInterval-1 {
+		if poller != nil && i%poll.Interval == poll.Interval-1 {
 			poller.Poll()
 		}
 		e := t.at(i)
@@ -681,7 +681,7 @@ func (t *Table) growSlots(poller poll.Poller, capacity int) {
 	slots := make([]slot, want)
 	mask := uint32(len(slots) - 1)
 	for i, sl := range old {
-		if poller != nil && i%storage.PollInterval == storage.PollInterval-1 {
+		if poller != nil && i%poll.Interval == poll.Interval-1 {
 			poller.Poll()
 		}
 		if sl.index <= 0 || t.at(int(sl.index-1)).deleted() {
@@ -846,7 +846,7 @@ func (t *Table) makeRoom(poller poll.Poller) bool {
 // Delete deletes the entry with the key k and reports whether there was one.
 func (t *Table) Delete(poller poll.Poller, k storage.Value) bool {
 	// Check for a pending interruption before committing a deletion that may compact the table.
-	if t.n >= storage.PollInterval && poller != nil {
+	if t.n >= poll.Interval && poller != nil {
 		poller.Poll()
 	}
 	if t.indexed && hashed(k) {
@@ -916,7 +916,7 @@ func (t *Table) compact(poller poll.Poller) {
 	}
 	// A long compaction can be interrupted. Keep the current entries and cursor
 	// generation intact until their replacements are ready.
-	if t.n >= storage.PollInterval || t.longKeys {
+	if t.n >= poll.Interval || t.longKeys {
 		room := t.capacity()
 		if t.oversized() {
 			room = max(2*t.live, 1)
@@ -1075,7 +1075,7 @@ func (t *Table) Keys(poller poll.Poller) []storage.Value {
 	}
 	keys := make([]storage.Value, 0, t.live)
 	for i := t.head; i < t.n; i++ {
-		if poller != nil && i&(storage.PollInterval-1) == storage.PollInterval-1 {
+		if poller != nil && i&(poll.Interval-1) == poll.Interval-1 {
 			poller.Poll()
 		}
 		if e := t.at(i); !e.deleted() {
@@ -1108,7 +1108,7 @@ func (t *Table) copyFrom(poller poll.Poller, src *Table) {
 func (t *Table) copyLive(poller poll.Poller, src *Table, room int, removed []int32) []int32 {
 	t.resizeStorage(poller, room)
 	for i := range src.n {
-		if poller != nil && i%storage.PollInterval == storage.PollInterval-1 {
+		if poller != nil && i%poll.Interval == poll.Interval-1 {
 			poller.Poll()
 		}
 		if e := src.at(i); !e.deleted() {
@@ -1215,7 +1215,7 @@ func (t *Table) nextAfterDeletion(poller poll.Poller, c *Cursor) (key, value sto
 	for c.gen.next != nil {
 		if poller != nil {
 			steps++
-			if steps&(storage.PollInterval-1) == 0 {
+			if steps&(poll.Interval-1) == 0 {
 				poller.Poll()
 			}
 		}
@@ -1235,7 +1235,7 @@ func (t *Table) nextAfterDeletion(poller poll.Poller, c *Cursor) (key, value sto
 	for c.pos < t.n {
 		if poller != nil {
 			steps++
-			if steps&(storage.PollInterval-1) == 0 {
+			if steps&(poll.Interval-1) == 0 {
 				poller.Poll()
 			}
 		}

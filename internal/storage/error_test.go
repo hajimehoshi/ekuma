@@ -13,7 +13,7 @@ import (
 )
 
 func TestStackClipping(t *testing.T) {
-	part := wtf8.String(strings.Repeat("a", 2*storage.PollInterval))
+	part := wtf8.String(strings.Repeat("a", 2*poll.Interval))
 	var polls int
 	got := storage.FormatStack(poll.Func(func() { polls++ }), part, part+"文字", 2*len(part)+4)
 	if got != part+": "+part {

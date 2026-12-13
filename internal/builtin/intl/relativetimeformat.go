@@ -12,6 +12,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
 	"github.com/hajimehoshi/ekuma/internal/intl/reltime"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -186,7 +187,7 @@ func unitPartsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ, v
 		storage.NamedKey(cx.Intern("unit")),
 	}
 	vals := make([]storage.Value, n)
-	var p engine.Pacer
+	var p poll.Pacer
 	for i := range n {
 		p.Step(cx)
 		typ, value, unit := part(i)

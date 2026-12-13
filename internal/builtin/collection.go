@@ -6,6 +6,7 @@ package builtin
 import (
 	"github.com/hajimehoshi/ekuma/internal/collection"
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -325,7 +326,7 @@ type setRecord struct {
 
 	// pace counts the lookups in table, which run no JavaScript, between checks for an
 	// interruption.
-	pace engine.Pacer
+	pace poll.Pacer
 }
 
 // getSetRecord implements GetSetRecord.

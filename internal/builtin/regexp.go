@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -315,7 +316,7 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Stri
 	}
 	var b strings.Builder
 	b.Grow(min(len(src), mapChunk))
-	var pacer engine.Pacer
+	var pacer poll.Pacer
 	inClass := false
 	for i := 0; i < len(src); i++ {
 		pacer.Step(cx)
@@ -877,11 +878,11 @@ func (b *matchBatch) appendMatch(cx *engine.ExecutionContext, m match, caps []in
 		// Account for reserved space even when a custom exec changes the pattern.
 		const maxMatches = 1024
 		words := 4 + int64(len(caps))
-		room := min(maxMatches, 2*int64(len(b.matches)), max(1, storage.PollInterval/words), b.remaining/words)
+		room := min(maxMatches, 2*int64(len(b.matches)), max(1, poll.Interval/words), b.remaining/words)
 		if room <= 0 {
 			cx.ThrowRangeError("too many replacement matches")
 		}
-		if room == maxMatches || room*words >= storage.PollInterval/2 {
+		if room == maxMatches || room*words >= poll.Interval/2 {
 			cx.Poll()
 		}
 		b.next = &matchBatch{
@@ -895,10 +896,10 @@ func (b *matchBatch) appendMatch(cx *engine.ExecutionContext, m match, caps []in
 	b.used += len(caps)
 	m.capsEnd = b.used
 	dst := b.caps[m.capsStart:m.capsEnd]
-	for len(caps) > storage.PollInterval {
-		copy(dst, caps[:storage.PollInterval])
-		dst = dst[storage.PollInterval:]
-		caps = caps[storage.PollInterval:]
+	for len(caps) > poll.Interval {
+		copy(dst, caps[:poll.Interval])
+		dst = dst[poll.Interval:]
+		caps = caps[poll.Interval:]
 		cx.Poll()
 	}
 	copy(dst, caps)
@@ -957,7 +958,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			re := rx.RegExpMatcher()
 			if !functional && tail.n == 0 {
 				if b.Len() == 0 {
-					b.Grow(min(s.StringByteLength(), storage.PollInterval))
+					b.Grow(min(s.StringByteLength(), poll.Interval))
 				}
 				// When the result gets too long, the remaining matches are found before the
 				// error is thrown, as they can be observed.
@@ -1161,7 +1162,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 			break
 		}
 		if !found {
-			b.Grow(min(s.StringByteLength(), storage.PollInterval))
+			b.Grow(min(s.StringByteLength(), poll.Interval))
 			found = true
 		}
 		cx.Quiet().RecordRegExpMatch(rx, s, caps)
@@ -1366,7 +1367,7 @@ func (c *substCaptures) hasNamed() bool {
 }
 
 // getNamed returns the participating capture with the given name directly from re, str, and caps.
-func (c *substCaptures) getNamed(cx *engine.ExecutionContext, pacer *engine.Pacer, name wtf8.String) (wtf8.String, bool) {
+func (c *substCaptures) getNamed(cx *engine.ExecutionContext, pacer *poll.Pacer, name wtf8.String) (wtf8.String, bool) {
 	for _, i := range c.re.GroupIndices(name) {
 		pacer.Step(cx)
 		if a := c.caps[2*i]; a >= 0 {
@@ -1389,7 +1390,7 @@ type substitution struct {
 	str      storage.Value
 	length   int
 	template wtf8.String
-	pacer    engine.Pacer
+	pacer    poll.Pacer
 }
 
 // write implements GetSubstitution for a match at the UTF-16 offsets [start, end).
@@ -1483,7 +1484,7 @@ func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBu
 				continue
 			}
 			var gt int
-			if len(template)-i <= storage.PollInterval {
+			if len(template)-i <= poll.Interval {
 				gt = wtf8.IndexByte(cx, template[i:], '>')
 			} else {
 				gt = wtf8.IndexByte(cx, template[i:], '>')

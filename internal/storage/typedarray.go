@@ -9,6 +9,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // TypedArray is the state of a typed array object.
@@ -281,11 +282,11 @@ func (r *RealmPart) CopyTypedArrayTo(dst []Value, t *TypedArray) {
 	defer t.Unlock()
 	size := t.elemType.Size()
 	n := min(len(dst), len(b)/size)
-	for k := 0; k < n; k += PollInterval {
+	for k := 0; k < n; k += poll.Interval {
 		if k > 0 {
 			r.Poll()
 		}
-		end := min(k+PollInterval, n)
+		end := min(k+poll.Interval, n)
 		switch t.elemType {
 		case element.Uint8, element.Uint8Clamped:
 			for i := k; i < end; i++ {
@@ -321,11 +322,11 @@ func (r *RealmPart) CopyTypedArrayTo(dst []Value, t *TypedArray) {
 			}
 		}
 	}
-	for k := n; k < len(dst); k += PollInterval {
+	for k := n; k < len(dst); k += poll.Interval {
 		if k > n {
 			r.Poll()
 		}
-		end := min(k+PollInterval, len(dst))
+		end := min(k+poll.Interval, len(dst))
 		for i := k; i < end; i++ {
 			dst[i] = Undefined
 		}
@@ -340,11 +341,11 @@ func (r *RealmPart) StoreTypedArrayNumbers(t *TypedArray, offset int, src *Objec
 		return 0
 	}
 	var stored int
-	for k := 0; k < n; k += PollInterval {
+	for k := 0; k < n; k += poll.Interval {
 		if k > 0 {
 			r.Poll()
 		}
-		end := min(k+PollInterval, n)
+		end := min(k+poll.Interval, n)
 		wrote, more := storeTypedArrayNumberRun(t, offset, src, k, end)
 		stored += wrote
 		if !more {

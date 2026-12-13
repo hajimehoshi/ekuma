@@ -135,7 +135,7 @@ func (ag *agent) ResumeInterruption() {
 }
 
 // Poll stops the script when an interruption was requested. A loop calls it only between
-// runs of many steps, such as [storage.PollInterval] steps.
+// runs of many steps, such as [poll.Interval] steps.
 func (ag *agent) Poll() {
 	ag.RecordPollIfTracking()
 	ag.PollYield()

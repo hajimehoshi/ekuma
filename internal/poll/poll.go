@@ -21,39 +21,35 @@ func (f Func) Poll() {
 	}
 }
 
-// Pacer calls a [Poller] every interval steps.
-// A zero Pacer is a no-op.
+// Interval is the number of steps between two polls of a [Pacer].
+const Interval = 1 << 16
+
+// Pacer counts steps of a loop and polls every [Interval] steps.
+// The zero value is ready to use.
 type Pacer struct {
-	poller   Poller
-	interval int
-	steps    int
+	steps int
 }
 
-// NewPacer returns a [Pacer] that calls poller every interval steps.
-// If poller is nil, the returned Pacer is a no-op.
-func NewPacer(poller Poller, interval int) Pacer {
-	if poller != nil && interval <= 0 {
-		panic("poll: NewPacer requires a positive interval")
-	}
-	return Pacer{
-		poller:   poller,
-		interval: interval,
-	}
-}
-
-// Poller returns the underlying [Poller], or nil for a zero [Pacer].
-func (p *Pacer) Poller() Poller {
-	return p.poller
-}
-
-// Step advances p by n steps and polls when the interval is reached.
-func (p *Pacer) Step(n int) {
-	if p.poller == nil {
-		return
-	}
-	p.steps += n
-	if p.steps >= p.interval {
+// Step counts one step and polls poller when a check is due.
+// A nil poller is ignored.
+func (p *Pacer) Step(poller Poller) {
+	p.steps++
+	if p.steps >= Interval {
 		p.steps = 0
-		p.poller.Poll()
+		if poller != nil {
+			poller.Poll()
+		}
+	}
+}
+
+// Steps counts n steps and polls poller when a check is due.
+// A nil poller is ignored.
+func (p *Pacer) Steps(poller Poller, n int) {
+	p.steps += n
+	if p.steps >= Interval {
+		p.steps = 0
+		if poller != nil {
+			poller.Poll()
+		}
 	}
 }

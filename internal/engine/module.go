@@ -486,7 +486,7 @@ func moduleRequest(r bytecode.ModuleRequest) ModuleRequest {
 }
 
 // modulePollStep advances a Pacer so module-graph loops call Poll every 1024 steps.
-const modulePollStep = storage.PollInterval / 1024
+const modulePollStep = poll.Interval / 1024
 
 // loadModuleGraph implements LoadRequestedModules and InnerModuleLoading for a host whose
 // loading completes synchronously. ok is false when loading fails, and the result is the
@@ -523,7 +523,7 @@ func (cx *ExecutionContext) loadModuleGraph(root *Module) (storage.Value, bool) 
 	if !visit(root) {
 		return cx.loadingError(root.ref.realm, root), false
 	}
-	var pacer Pacer
+	var pacer poll.Pacer
 	for len(stack) > 0 {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
@@ -601,7 +601,7 @@ func (cx *ExecutionContext) linkModule(root *Module) (storage.Value, bool) {
 		frames = append(frames, frame{m: m})
 	}
 	enter(root)
-	var pacer Pacer
+	var pacer poll.Pacer
 	for len(frames) > 0 {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
@@ -657,7 +657,7 @@ func (cx *ExecutionContext) linkModule(root *Module) (storage.Value, bool) {
 func (m *Module) initializeEnvironment() (storage.Value, bool) {
 	cx := &m.ref.realm.context
 	code := m.node.Code()
-	var pacer Pacer
+	var pacer poll.Pacer
 	for _, e := range code.IndirectExports {
 		cx.PollStep()
 		pacer.Step(cx)
@@ -802,7 +802,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 	}
 	promise := owner.evaluationPromise()
 	if !ok {
-		var pacer Pacer
+		var pacer poll.Pacer
 		for _, s := range stack {
 			cx.PollStep()
 			pacer.Steps(cx, modulePollStep)
@@ -853,7 +853,7 @@ func (e *moduleEvaluations) activeCycleRoot(cx *ExecutionContext, m, importer *M
 		rootIndex: rootIndex,
 		entries:   map[*Module][]*Module{},
 	}
-	var pacer Pacer
+	var pacer poll.Pacer
 	for len(work) > 0 {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
@@ -1080,7 +1080,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 	if e, ok, _ := enter(root); !ok {
 		return e, false
 	}
-	var pacer Pacer
+	var pacer poll.Pacer
 	for len(frames) > 0 {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
@@ -1181,7 +1181,7 @@ func (m *Module) evaluationList(cx *ExecutionContext, nestedRoots map[*Module]in
 			list = append(list, dep)
 		}
 	}
-	var pacer Pacer
+	var pacer poll.Pacer
 	for i, r := range m.node.Code().Requests {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
@@ -1264,7 +1264,7 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedRoots m
 			f.res = append(f.res, dep)
 		}
 	}
-	var pacer Pacer
+	var pacer poll.Pacer
 	mergeRes := func(dst *frame, src []*Module) {
 		if len(src) == 0 {
 			return
@@ -1346,7 +1346,7 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedRoots m
 func (m *Module) readyForSyncExecution(cx *ExecutionContext) bool {
 	seen := map[*Module]bool{}
 	work := []*modulegraph.Node[*Module]{&m.node}
-	var pacer Pacer
+	var pacer poll.Pacer
 	for len(work) > 0 {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
@@ -1418,7 +1418,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	var execList []*Module
 	inList := map[*Module]bool{}
 	work := []*Module{m}
-	var pacer Pacer
+	var pacer poll.Pacer
 	for len(work) > 0 {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
@@ -1508,7 +1508,7 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Va
 		frames = append(frames, frame{m: m})
 	}
 	reject(m)
-	var pacer Pacer
+	var pacer poll.Pacer
 	for len(frames) > 0 {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)

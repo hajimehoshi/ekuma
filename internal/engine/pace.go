@@ -4,37 +4,14 @@
 package engine
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
-// Pacer counts the steps of a loop that runs no JavaScript and checks for an interruption
-// every [storage.PollInterval] steps. The zero value is ready to use.
-type Pacer struct {
-	steps int
-}
-
-// Step counts one step, and calls [agent.Poll] when a check is due.
-func (p *Pacer) Step(cx *ExecutionContext) {
-	p.steps++
-	if p.steps >= storage.PollInterval {
-		p.steps = 0
-		cx.Poll()
-	}
-}
-
-// Steps counts n steps, and calls [agent.Poll] when a check is due.
-func (p *Pacer) Steps(cx *ExecutionContext, n int) {
-	p.steps += n
-	if p.steps >= storage.PollInterval {
-		p.steps = 0
-		cx.Poll()
-	}
-}
-
-// PollAt calls [agent.Poll] when i ends a run of [storage.PollInterval] indices, so that a loop over
+// PollAt calls [agent.Poll] when i ends a run of [poll.Interval] indices, so that a loop over
 // consecutive indices checks for an interruption regularly.
 func (ag *agent) PollAt(i int64) {
-	if i&(storage.PollInterval-1) == storage.PollInterval-1 {
+	if i&(poll.Interval-1) == poll.Interval-1 {
 		ag.Poll()
 	}
 }

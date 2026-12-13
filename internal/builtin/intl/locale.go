@@ -136,7 +136,7 @@ func parseVariants(cx *engine.ExecutionContext, s string) ([]string, bool) {
 	var seen map[string]struct{}
 	var count int
 	for start := 0; ; {
-		if count++; count&(storage.PollInterval-1) == 0 {
+		if count++; count&(poll.Interval-1) == 0 {
 			cx.Poll()
 		}
 		end := start

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -479,7 +480,7 @@ func TestJoinPackedNumbers(t *testing.T) {
 		cause := errors.New("cancelled")
 		r2.Poller.SetInterruptCause(&cause)
 		r2.Poller.SetInterrupted(true)
-		a := r2.newPackedIntArray(make([]int32, 2*PollInterval))
+		a := r2.newPackedIntArray(make([]int32, 2*poll.Interval))
 		defer func() {
 			rec := recover()
 			sig, ok := rec.(*InterruptSignal)
@@ -487,14 +488,14 @@ func TestJoinPackedNumbers(t *testing.T) {
 				t.Fatalf("recover = %#v, want InterruptSignal(%v)", rec, cause)
 			}
 		}()
-		_, _ = r2.JoinStrings(a, int64(2*PollInterval), ",")
+		_, _ = r2.JoinStrings(a, int64(2*poll.Interval), ",")
 		t.Fatal("JoinStrings did not poll for interruption")
 	})
 }
 
 func TestAppendElementsOfInterruptedLeavesNoSpareValues(t *testing.T) {
-	ints := make([]int32, 2*PollInterval)
-	nums := make([]float64, 2*PollInterval)
+	ints := make([]int32, 2*poll.Interval)
+	nums := make([]float64, 2*poll.Interval)
 	for i := range ints {
 		ints[i] = 1
 		nums[i] = 1.5

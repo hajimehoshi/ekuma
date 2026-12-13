@@ -13,6 +13,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -515,7 +516,7 @@ func encodeInChunks(cx *engine.ExecutionContext, b []byte, enc *base64.Encoding)
 		}
 		return cx.NewASCIIStringBytes(buf[:size])
 	}
-	if size > storage.PollInterval {
+	if size > poll.Interval {
 		cx.Poll()
 	}
 	var sb strings.Builder

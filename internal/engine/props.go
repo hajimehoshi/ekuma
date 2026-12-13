@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -696,7 +697,7 @@ func (cx *ExecutionContext) setArrayLength(o *storage.Object, n uint32) bool {
 			}
 		}
 		storage.SortUint32(&cx.Poller, idxs)
-		var p Pacer
+		var p poll.Pacer
 		for _, idx := range slices.Backward(idxs) {
 			p.Step(cx)
 			k := cx.IndexKey(idx)
@@ -1217,10 +1218,10 @@ func (cx *ExecutionContext) OwnKeys(o *storage.Object) []storage.PropKey {
 	return keys
 }
 
-// pollAt checks for an interruption at every PollInterval-th step i of a loop, other than the
+// pollAt checks for an interruption at every poll.Interval-th step i of a loop, other than the
 // first.
 func (cx *ExecutionContext) pollAt(i int) {
-	if i > 0 && i%storage.PollInterval == 0 {
+	if i > 0 && i%poll.Interval == 0 {
 		cx.Poll()
 	}
 }
@@ -1228,7 +1229,7 @@ func (cx *ExecutionContext) pollAt(i int) {
 // sortIndexKeys sorts the index keys keys in ascending order, checking for an interruption while
 // it sorts many.
 func (cx *ExecutionContext) sortIndexKeys(keys []storage.PropKey) {
-	if len(keys) <= storage.PollInterval {
+	if len(keys) <= poll.Interval {
 		slices.SortFunc(keys, func(a, b storage.PropKey) int {
 			return cmp.Compare(a.Idx(), b.Idx())
 		})
@@ -1395,11 +1396,11 @@ func (cx *ExecutionContext) appendKey(keys []storage.PropKey, k storage.PropKey)
 // appendIndexKeys appends the keys of the indices from 0 up to n to keys, checking for an
 // interruption while it appends many.
 func (cx *ExecutionContext) appendIndexKeys(keys []storage.PropKey, n int) []storage.PropKey {
-	for i := 0; i < n; i += storage.PollInterval {
+	for i := 0; i < n; i += poll.Interval {
 		if i > 0 {
 			cx.Poll()
 		}
-		keys = storage.AppendIndexRun(keys, i, min(i+storage.PollInterval, n))
+		keys = storage.AppendIndexRun(keys, i, min(i+poll.Interval, n))
 	}
 	return keys
 }
@@ -1417,11 +1418,11 @@ func (cx *ExecutionContext) appendElemKeys(keys []storage.PropKey, o *storage.Ob
 		}
 		return keys
 	}
-	for i := 0; i < o.ElemCount(); i += storage.PollInterval {
+	for i := 0; i < o.ElemCount(); i += poll.Interval {
 		if i > 0 {
 			cx.Poll()
 		}
-		keys = storage.AppendElemRun(keys, o, i, min(i+storage.PollInterval, o.ElemCount()))
+		keys = storage.AppendElemRun(keys, o, i, min(i+poll.Interval, o.ElemCount()))
 	}
 	return keys
 }

@@ -55,9 +55,9 @@ func (b *ComparisonBudget) Charge(poller poll.Poller, n int) {
 	if n <= maxQuickCompare || poller == nil {
 		return
 	}
-	b.bytes += min(n, PollInterval)
-	if b.bytes >= PollInterval {
-		b.bytes -= PollInterval
+	b.bytes += min(n, poll.Interval)
+	if b.bytes >= poll.Interval {
+		b.bytes -= poll.Interval
 		poller.Poll()
 	}
 }
@@ -76,12 +76,12 @@ func (b *ComparisonBudget) SameValueZero(poller poll.Poller, a, other Value) boo
 			return false
 		}
 		x, y := a.String(), other.String()
-		for len(x) > PollInterval {
+		for len(x) > poll.Interval {
 			poller.Poll()
-			if x[:PollInterval] != y[:PollInterval] {
+			if x[:poll.Interval] != y[:poll.Interval] {
 				return false
 			}
-			x, y = x[PollInterval:], y[PollInterval:]
+			x, y = x[poll.Interval:], y[poll.Interval:]
 		}
 		b.Charge(poller, len(x))
 		return x == y
@@ -94,7 +94,7 @@ func (b *ComparisonBudget) SameValueZero(poller poll.Poller, a, other Value) boo
 		return false
 	}
 	xs, ys := x.Bits(), y.Bits()
-	const words = PollInterval / (bits.UintSize / 8)
+	const words = poll.Interval / (bits.UintSize / 8)
 	for len(xs) > words {
 		poller.Poll()
 		if !slices.Equal(xs[:words], ys[:words]) {

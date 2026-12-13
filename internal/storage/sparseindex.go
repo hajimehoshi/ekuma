@@ -6,6 +6,8 @@ package storage
 import (
 	"math/bits"
 	"slices"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // sparseIndexCache holds the array indices that the keys of one shape contain.
@@ -65,7 +67,7 @@ func (c *sparseIndexCache) list(o *Object) []uint32 {
 
 // SortUint32 sorts s in ascending order, checking p for interruptions on large slices.
 func SortUint32(p *Poller, s []uint32) {
-	if len(s) <= PollInterval {
+	if len(s) <= poll.Interval {
 		slices.Sort(s)
 		return
 	}
@@ -515,7 +517,7 @@ func (r *RealmPart) densify(o *Object) {
 		return
 	}
 
-	if end-int64(len(o.elems)) >= PollInterval {
+	if end-int64(len(o.elems)) >= poll.Interval {
 		r.Poll()
 	}
 	var newElems []Value

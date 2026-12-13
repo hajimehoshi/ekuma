@@ -11,6 +11,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -1048,7 +1049,7 @@ func (cx *ExecutionContext) copyDataProperties(dst *storage.Object, src storage.
 		}
 		dst.ReserveSlots(len(ks) - elems)
 	}
-	var pacer Pacer
+	var pacer poll.Pacer
 keys:
 	for _, k := range ks {
 		pacer.Steps(cx, 1+len(skip))

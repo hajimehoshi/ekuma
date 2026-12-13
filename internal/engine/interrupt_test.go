@@ -208,7 +208,7 @@ func TestSearchPollsForLongPattern(t *testing.T) {
 	// The text is too short for reading it to poll.
 	text := cx.NewString("é" + wtf8.String(strings.Repeat("x", 100)))
 	// The pattern starts with a lone low surrogate.
-	sub := cx.NewString(wtf8.String("\xed\xb0\x80" + strings.Repeat("x", parts*storage.PollInterval)))
+	sub := cx.NewString(wtf8.String("\xed\xb0\x80" + strings.Repeat("x", parts*poll.Interval)))
 	var polls int
 	if got := text.UnitIndexOf(poll.Func(func() { polls++ }), sub, 0); got != -1 {
 		t.Errorf("UnitIndexOf = %d, want -1", got)
@@ -320,7 +320,7 @@ func TestFunctionRealmPollsOnDeepProxyChain(t *testing.T) {
 			}).Object()
 			cur := base
 			cx.Run(func() {
-				for range 2 * storage.PollInterval {
+				for range 2 * poll.Interval {
 					cur = tc.wrap(cx, cur)
 				}
 			})
@@ -384,7 +384,7 @@ func TestIsArrayPollsOnDeepProxyChain(t *testing.T) {
 	cx.Run(func() {
 		cur = cx.NewArray(nil)
 		handler := storage.ObjectValue(cx.NewOrdinaryObject())
-		for range 2 * storage.PollInterval {
+		for range 2 * poll.Interval {
 			cur = cx.ProxyCreate(storage.ObjectValue(cur), handler)
 		}
 	})
@@ -421,7 +421,7 @@ func TestPrototypeChainWalksPoll(t *testing.T) {
 	var missingKey *storage.Object
 	cx.Run(func() {
 		cur := cx.NewInstance(nil)
-		for range 2 * storage.PollInterval {
+		for range 2 * poll.Interval {
 			cur = cx.NewInstance(cur)
 		}
 		leaf = cur

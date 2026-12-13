@@ -622,7 +622,7 @@ func (v Value) SubstringEquals(start, end int, other Value) bool {
 	if !v.IsShortString() {
 		// Cutting through a surrogate pair can require materializing the substring.
 		// Bound each piece before slicing, including the partial pairs at its ends.
-		const units = PollInterval / 3
+		const units = poll.Interval / 3
 		if end-start > units {
 			if other.StringLength() != end-start {
 				return false

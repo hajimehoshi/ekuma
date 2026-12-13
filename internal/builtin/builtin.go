@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -313,7 +314,7 @@ func setIntegrity(cx *engine.ExecutionContext, o *storage.Object, frozen bool) {
 	if !cx.PreventExtensions(o) {
 		cx.ThrowTypeError("cannot prevent extensions")
 	}
-	var pacer engine.Pacer
+	var pacer poll.Pacer
 	for _, k := range cx.OwnKeys(o) {
 		pacer.Step(cx)
 		var d storage.PropDesc
@@ -336,7 +337,7 @@ func testIntegrity(cx *engine.ExecutionContext, o *storage.Object, frozen bool) 
 	if cx.IsExtensible(o) {
 		return false
 	}
-	var pacer engine.Pacer
+	var pacer poll.Pacer
 	for _, k := range cx.OwnKeys(o) {
 		pacer.Step(cx)
 		d, ok := cx.GetOwnProperty(o, k)
@@ -361,7 +362,7 @@ func enumerableOwn(cx *engine.ExecutionContext, o *storage.Object, entries bool)
 	}
 	ks := cx.OwnKeys(o)
 	out := make([]storage.Value, 0, min(int64(len(ks)), storage.MaxValueSliceLen()))
-	var pacer engine.Pacer
+	var pacer poll.Pacer
 	for _, k := range ks {
 		pacer.Step(cx)
 		if k.IsSymbol() {
@@ -720,7 +721,7 @@ func objectGetOwnPropertyDescriptor(cx *engine.ExecutionContext, this storage.Va
 func objectGetOwnPropertyDescriptors(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	o := cx.ToObject(arg(args, 0))
 	out := cx.NewOrdinaryObject()
-	var pacer engine.Pacer
+	var pacer poll.Pacer
 	for _, k := range cx.OwnKeys(o) {
 		pacer.Step(cx)
 		if d, ok := cx.GetOwnProperty(o, k); ok {
@@ -734,7 +735,7 @@ func objectGetOwnPropertyNames(cx *engine.ExecutionContext, this storage.Value, 
 	o := cx.ToObject(arg(args, 0))
 	ks := cx.OwnKeys(o)
 	out := make([]storage.Value, 0, min(int64(len(ks)), storage.MaxValueSliceLen()))
-	var pacer engine.Pacer
+	var pacer poll.Pacer
 	for _, k := range ks {
 		pacer.Step(cx)
 		if !k.IsSymbol() {
@@ -746,7 +747,7 @@ func objectGetOwnPropertyNames(cx *engine.ExecutionContext, this storage.Value, 
 
 func objectGetOwnPropertySymbols(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	var out []storage.Value
-	var pacer engine.Pacer
+	var pacer poll.Pacer
 	for _, k := range cx.OwnKeys(cx.ToObject(arg(args, 0))) {
 		pacer.Step(cx)
 		if k.IsSymbol() {
@@ -766,7 +767,7 @@ func keyArray(cx *engine.ExecutionContext, ks []storage.PropKey) storage.Value {
 		cx.ThrowRangeError("invalid array length")
 	}
 	out := make([]storage.Value, len(ks))
-	var pacer engine.Pacer
+	var pacer poll.Pacer
 	for i, k := range ks {
 		pacer.Step(cx)
 		out[i] = cx.KeyValue(k)

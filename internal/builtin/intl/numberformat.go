@@ -13,6 +13,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -380,7 +381,7 @@ func partsArray[S ~string](cx *engine.ExecutionContext, n int, part func(i int) 
 		storage.NamedKey(cx.Intern("source")),
 	}
 	vals := make([]storage.Value, n)
-	var p engine.Pacer
+	var p poll.Pacer
 	for i := range n {
 		p.Step(cx)
 		typ, value, source := part(i)

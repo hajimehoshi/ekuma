@@ -724,7 +724,7 @@ func joinLocaleStrings(cx *engine.ExecutionContext, o *storage.Object, n int64, 
 		if i > 0 {
 			cx.Poll()
 		}
-		i = joinLocaleRun(cx, &b, &length, o, i, min(n, i+storage.PollInterval), n, method, locales, options, overflow)
+		i = joinLocaleRun(cx, &b, &length, o, i, min(n, i+poll.Interval), n, method, locales, options, overflow)
 	}
 	if overflow {
 		cx.ThrowRangeError("invalid string length")
@@ -738,7 +738,7 @@ func joinLocaleStrings(cx *engine.ExecutionContext, o *storage.Object, n int64, 
 func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, length *int64, o *storage.Object, i, end, n int64, method *storage.Object, locales, options storage.Value, overflow bool) int64 {
 	lastPollBytes := b.Len()
 	for ; i < end; i++ {
-		if b.Len()-lastPollBytes >= storage.PollInterval {
+		if b.Len()-lastPollBytes >= poll.Interval {
 			cx.Poll()
 			lastPollBytes = b.Len()
 		}

@@ -20,6 +20,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
@@ -491,7 +492,7 @@ func (vm *VM) mapProperties(cx *engine.ExecutionContext, x map[string]any, throw
 		idx++
 		keys = append(keys, k)
 	}
-	if len(keys) >= storage.PollInterval {
+	if len(keys) >= poll.Interval {
 		var cmpCount int64
 		slices.SortFunc(keys, func(a, b string) int {
 			cx.PollAt(cmpCount)

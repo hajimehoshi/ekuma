@@ -189,9 +189,9 @@ func formatStack(poller poll.Poller, name, msg wtf8.String, calls []StackCall, l
 	var out strings.Builder
 	out.Grow(size)
 	for _, part := range b.parts {
-		for poller != nil && len(part) > PollInterval {
-			out.WriteString(part[:PollInterval])
-			part = part[PollInterval:]
+		for poller != nil && len(part) > poll.Interval {
+			out.WriteString(part[:poll.Interval])
+			part = part[poll.Interval:]
 			poller.Poll()
 		}
 		out.WriteString(part)

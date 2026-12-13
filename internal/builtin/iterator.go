@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -795,7 +796,7 @@ type chunksHelper struct {
 
 func copyValuesPolled(cx *engine.ExecutionContext, dst, src []storage.Value) {
 	n := min(len(dst), len(src))
-	if n >= storage.PollInterval {
+	if n >= poll.Interval {
 		cx.Poll()
 	}
 	for i := 0; i < n; i += storage.PollChunk {
@@ -1107,7 +1108,7 @@ func iteratorIncludes(cx *engine.ExecutionContext, this storage.Value, args []st
 	r := getIteratorDirect(cx, it)
 	skipped := 0.0
 	var budget storage.ComparisonBudget
-	var pace engine.Pacer
+	var pace poll.Pacer
 	found := false
 	for {
 		v, ok := cx.IteratorStepValue(r.it, r.next)
@@ -1142,7 +1143,7 @@ func iteratorJoin(cx *engine.ExecutionContext, this storage.Value, args []storag
 	lastPollBytes := 0
 	for {
 		cx.PollStep()
-		if sb.Len()-lastPollBytes >= storage.PollInterval {
+		if sb.Len()-lastPollBytes >= poll.Interval {
 			cx.Poll()
 			lastPollBytes = sb.Len()
 		}

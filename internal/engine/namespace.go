@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/modulegraph"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -47,7 +48,7 @@ func (m *Module) getDeferredNamespace() *storage.Object {
 // newNamespace collects the exports for the requested phase and implements ModuleNamespaceCreate.
 func (m *Module) newNamespace(deferred bool) *storage.Object {
 	cx := &m.ref.realm.context
-	var pacer Pacer
+	var pacer poll.Pacer
 	exports := m.node.Exports(cx)
 	if deferred {
 		exports = slices.DeleteFunc(exports, func(e modulegraph.Export[*Module]) bool {
