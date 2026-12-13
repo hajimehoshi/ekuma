@@ -288,12 +288,22 @@ func (s *Shape) Lookup(key *Object) (Prop, bool) {
 func (s *Shape) Keys() []*Object {
 	if s.private {
 		if len(s.order) != int(s.count) {
-			return slices.DeleteFunc(slices.Clone(s.order), func(k *Object) bool {
-				return k == nil
-			})
+			keys := make([]*Object, 0, s.count)
+			for i, k := range s.order {
+				s.space.PollAtIndex(int64(i))
+				if k != nil {
+					keys = append(keys, k)
+				}
+			}
+			return keys
 		}
 		return s.order
 	}
+	return s.sharedKeys()
+}
+
+// sharedKeys returns the property keys of a shared shape in insertion order.
+func (s *Shape) sharedKeys() []*Object {
 	keys := make([]*Object, s.count)
 	t := s
 	for ; t.parent != nil; t = t.parent {
@@ -312,8 +322,9 @@ func (s *Shape) Keys() []*Object {
 // StringKeys returns the property keys of s that are strings, in insertion order.
 func (s *Shape) StringKeys() []PropKey {
 	if s.private {
-		keys := make([]PropKey, 0, len(s.order))
-		for _, k := range s.order {
+		keys := make([]PropKey, 0, s.count)
+		for i, k := range s.order {
+			s.space.PollAtIndex(int64(i))
 			if k != nil && k.kind == KindString {
 				keys = append(keys, NamedKey(k))
 			}
@@ -661,6 +672,9 @@ func (s *Shape) privateCopy() *Shape {
 }
 
 func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
+	if ValidateExec && s.private {
+		panic("storage: privateCopyBuilt on private shape")
+	}
 	hint := int(s.count)
 	if !exact {
 		hint += 8
@@ -673,19 +687,6 @@ func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
 		count:   s.count,
 		table:   make(map[*Object]Prop, hint),
 		private: true,
-	}
-	if s.private {
-		t.order = slices.Clone(s.order)
-		for k, p := range s.table {
-			if seal && k.class != ClassPrivateName {
-				p.flags &^= FlagConfigurable
-				if freeze && p.flags&FlagAccessor == 0 {
-					p.flags &^= FlagWritable
-				}
-			}
-			t.table[k] = p
-		}
-		return t
 	}
 	if s.count == 0 {
 		return t
@@ -940,6 +941,32 @@ func (o *Object) compact() {
 	slots := o.slotsSlice()
 	n := 0
 	for i, k := range s.order {
+		s.space.PollAtIndex(int64(i))
+		if k == nil {
+			continue
+		}
+		p := s.table[k]
+		p.slot = int32(n)
+		s.table[k] = p
+		s.order[n] = k
+		slots[n] = slots[i]
+		n++
+	}
+	clearPolled(&s.space.Poller, s.order[n:])
+	s.order = s.order[:n]
+	o.truncateSlots(n)
+}
+
+// compactUnpolled removes the deleted slots of a built-in object's private shape without polling.
+func (o *Object) compactUnpolled() {
+	s := o.shape
+	if !s.private || len(s.order) == int(s.count) {
+		return
+	}
+	o.ensureArraySlotMeta()
+	slots := o.slotsSlice()
+	n := 0
+	for i, k := range s.order {
 		if k == nil {
 			continue
 		}
@@ -969,18 +996,23 @@ func (o *Object) shrinkPrivate() {
 		s.order = nil
 	} else {
 		order := make([]*Object, len(s.order))
-		copy(order, s.order)
+		Copy(&s.space.Poller, order, s.order)
 		s.order = order
 	}
 	table := make(map[*Object]Prop, len(s.table))
-	maps.Copy(table, s.table)
+	var n int64
+	for k, p := range s.table {
+		s.space.PollAtIndex(n)
+		n++
+		table[k] = p
+	}
 	s.table = table
 	if slots := o.slotsSlice(); cap(slots) >= minPrivateShrinkCap && len(slots) <= cap(slots)/4 {
 		if len(slots) == 0 {
 			o.setSlots(nil)
 		} else {
 			next := make([]Value, len(slots))
-			copy(next, slots)
+			Copy(&s.space.Poller, next, slots)
 			o.setSlots(next)
 		}
 	}
@@ -990,7 +1022,7 @@ func (o *Object) shrinkPrivate() {
 func (sp *Space) rebuildShape(o *Object, proto *Object, family shapeFamily) {
 	old := o.shape
 	if old.private {
-		s := old.privateCopy()
+		s := old.handOver()
 		s.proto = proto
 		s.family = family
 		if proto != nil {
@@ -1000,7 +1032,7 @@ func (sp *Space) rebuildShape(o *Object, proto *Object, family shapeFamily) {
 		return
 	}
 	s := sp.RootShape(proto, old.realm, family)
-	for _, k := range old.Keys() {
+	for _, k := range old.sharedKeys() {
 		p, _ := old.Lookup(k)
 		s = s.With(k, p.flags)
 	}
@@ -1052,7 +1084,7 @@ func (o *Object) shareShape() {
 	if !s.private || o.flags&objNotExtensible != 0 {
 		return
 	}
-	o.compact()
+	o.compactUnpolled()
 	s = o.shape
 	// The keys of a private shape are in the order of their slots.
 	s.private = false

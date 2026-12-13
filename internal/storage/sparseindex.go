@@ -47,19 +47,49 @@ func (c *sparseIndexCache) list(o *Object) []uint32 {
 		return idxs
 	}
 	idxs := c.indices[:0]
-	for _, k := range s.Keys() {
+	for i, k := range s.Keys() {
+		s.space.PollAtIndex(int64(i))
 		if k.kind != KindString {
 			continue
 		}
-		if i, ok := StringIndex(k.RawString()); ok {
-			idxs = append(idxs, i)
+		if idx, ok := StringIndex(k.RawString()); ok {
+			idxs = append(idxs, idx)
 		}
 	}
-	slices.Sort(idxs)
+	SortUint32(&s.space.Poller, idxs)
 	c.shape = s
 	c.count = s.count
 	c.indices = idxs
 	return idxs
+}
+
+// SortUint32 sorts s in ascending order, checking p for interruptions on large slices.
+func SortUint32(p *Poller, s []uint32) {
+	if len(s) <= PollInterval {
+		slices.Sort(s)
+		return
+	}
+	src, dst := s, make([]uint32, len(s))
+	count := make([]int, 1<<16)
+	for shift := 0; shift < 32; shift += 16 {
+		clear(count)
+		for i, v := range src {
+			p.PollAtIndex(int64(i))
+			count[(v>>shift)&0xFFFF]++
+		}
+		sum := 0
+		for d, c := range count {
+			count[d] = sum
+			sum += c
+		}
+		for i, v := range src {
+			p.PollAtIndex(int64(i))
+			b := (v >> shift) & 0xFFFF
+			dst[count[b]] = v
+			count[b]++
+		}
+		src, dst = dst, src
+	}
 }
 
 // remove updates the cache for the deletion of key from the shape old, which made the shape s.
@@ -392,6 +422,7 @@ func (r *RealmPart) ShiftSparseElements(o *Object) (Value, bool) {
 	clear(s.table)
 	first := Undefined
 	for slot, k := range s.order {
+		r.PollAtIndex(int64(slot))
 		if k == nil {
 			continue
 		}
@@ -412,6 +443,7 @@ func (r *RealmPart) ShiftSparseElements(o *Object) (Value, bool) {
 	}
 	n := len(s.order)
 	for n > 0 && s.order[n-1] == nil {
+		r.PollAtIndex(int64(len(s.order) - n))
 		n--
 	}
 	s.order = s.order[:n]

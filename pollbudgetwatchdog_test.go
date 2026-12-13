@@ -511,3 +511,78 @@ func TestBufferCopyPolls(t *testing.T) {
 		})
 	}
 }
+
+func TestPrivateShapeAndSparseArrayPolling(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("ForInLargePrivateShapePolls", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			const obj = {};
+			for (let i = 0; i < 70000; i++) {
+				obj["k" + i] = i;
+			}
+			globalThis.obj = obj;
+		`); err != nil {
+			t.Fatal(err)
+		}
+		script, err := vm.ParseScript(ctx, "forin.js", `for (let k in obj) { break; }`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ekuma.MeasureVMPoll(&vm, 1, func() {
+			_, err = script.Evaluate(ctx)
+		})
+		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("for-in error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
+		}
+		checkUnusable(t, func() {
+			_, _ = runScript(ctx, &vm, "after.js", "1")
+		})
+	})
+
+	t.Run("SetPrototypeOfPrivateShapeHandOver", func(t *testing.T) {
+		var vm ekuma.VM
+		v, err := runScript(ctx, &vm, "setproto.js", `
+			const obj = {};
+			for (let i = 0; i < 2000; i++) {
+				obj["p" + i] = i;
+			}
+			const proto = { inherited: 42 };
+			Object.setPrototypeOf(obj, proto);
+			obj.p0 + ":" + obj.p1999 + ":" + obj.inherited;
+		`)
+		if err != nil {
+			t.Fatalf("setPrototypeOf script: %v", err)
+		}
+		if got := v.String(); got != "0:1999:42" {
+			t.Errorf("got %q, want %q", got, "0:1999:42")
+		}
+	})
+
+	t.Run("SparseArrayLengthZeroPolls", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			const arr = [];
+			for (let i = 0; i < 70000; i++) {
+				arr[1000000 + i] = i;
+			}
+			globalThis.arr = arr;
+		`); err != nil {
+			t.Fatal(err)
+		}
+		script, err := vm.ParseScript(ctx, "truncate.js", `arr.length = 0;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ekuma.MeasureVMPoll(&vm, 1, func() {
+			_, err = script.Evaluate(ctx)
+		})
+		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("arr.length = 0 error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
+		}
+		checkUnusable(t, func() {
+			_, _ = runScript(ctx, &vm, "after.js", "1")
+		})
+	})
+}

@@ -686,15 +686,16 @@ func (cx *ExecutionContext) setArrayLength(o *storage.Object, n uint32) bool {
 	if o.IsSparse() {
 		// Delete the stored index properties from the end, stopping at one that is not configurable.
 		var idxs []uint32
-		for _, k := range o.Shape().Keys() {
+		for i, k := range o.Shape().Keys() {
+			cx.PollAt(int64(i))
 			if k.Kind() != storage.KindString {
 				continue
 			}
-			if i, isIdx := storage.StringIndex(k.RawString()); isIdx && i >= n {
-				idxs = append(idxs, i)
+			if idx, isIdx := storage.StringIndex(k.RawString()); isIdx && idx >= n {
+				idxs = append(idxs, idx)
 			}
 		}
-		slices.Sort(idxs)
+		storage.SortUint32(&cx.Poller, idxs)
 		var p Pacer
 		for _, idx := range slices.Backward(idxs) {
 			p.Step(cx)
