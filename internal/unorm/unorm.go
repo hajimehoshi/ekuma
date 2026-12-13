@@ -171,9 +171,13 @@ func normalizeRunsLimited(form Form, s string, maxBytes int, poll func()) (strin
 	var minFinalBytes int64
 	var nonStarters int
 	composes := form == NFC || form == NFKC
+	const maxDecompLen = 18
 	for _, r := range s {
 		if n++; poll != nil && n%pollRunes == 0 {
 			poll()
+		}
+		if cap(chars)-len(chars) < maxDecompLen {
+			chars = growNormChars(chars, len(chars)+maxDecompLen, poll)
 		}
 		prevLen := len(chars)
 		chars = appendDecomposed(chars, r, form)
@@ -199,20 +203,44 @@ func normalizeRunsLimited(form Form, s string, maxBytes int, poll func()) (strin
 	if composes {
 		chars = composeCanonically(chars, poll)
 	}
-	var b strings.Builder
-	b.Grow(min(len(s), maxBytes, chunk))
+	var totalBytes int
 	for k, c := range chars {
 		if poll != nil && k%pollRunes == 0 {
 			poll()
 		}
-		r := c.r()
-		if utf8.RuneLen(r) > maxBytes-b.Len() {
+		rl := utf8.RuneLen(c.r())
+		if rl > maxBytes-totalBytes {
 			return "", false
 		}
-		b.WriteRune(r)
+		totalBytes += rl
+	}
+	var b strings.Builder
+	b.Grow(totalBytes)
+	for k, c := range chars {
+		if poll != nil && k%pollRunes == 0 {
+			poll()
+		}
+		b.WriteRune(c.r())
 	}
 	return b.String(), true
 }
+
+func growNormChars(chars []normChar, need int, poll func()) []normChar {
+	newCap := max(cap(chars)+cap(chars)/2, need, chunk)
+	grown := make([]normChar, len(chars), newCap)
+	for i := 0; i < len(chars); i += pollRunes {
+		if poll != nil && i > 0 {
+			poll()
+		}
+		end := min(i+pollRunes, len(chars))
+		copy(grown[i:end], chars[i:end])
+	}
+	return grown
+}
+
+// orderSortBlock is the maximum scratch size, in normChar elements, used for counting sort in
+// orderCanonically. Longer runs are sorted block by block and merged in place.
+const orderSortBlock = 4096
 
 // orderCanonically sorts each run of non-starters of chars stably by combining class.
 func orderCanonically(chars []normChar, poll func()) {
@@ -246,28 +274,201 @@ func orderCanonically(chars []normChar, poll func()) {
 			})
 			continue
 		}
-		// A counting sort keeps a long run linear.
-		var counts [256]int
-		for k, c := range run {
-			if poll != nil && k%pollRunes == 0 {
+		if isCanonicallyOrdered(run, poll) {
+			continue
+		}
+		block := min(len(run), orderSortBlock)
+		scratch = slices.Grow(scratch[:0], block)[:block]
+		for off := 0; off < len(run); off += block {
+			if poll != nil && off > 0 {
 				poll()
 			}
-			counts[c.ccc()]++
+			end := min(off+block, len(run))
+			countingSortBlock(run[off:end], scratch[:end-off])
 		}
-		pos := 0
-		for k, n := range counts {
-			counts[k] = pos
-			pos += n
-		}
-		scratch = slices.Grow(scratch[:0], len(run))[:len(run)]
-		for k, c := range run {
-			if poll != nil && k%pollRunes == 0 {
-				poll()
+		for width := block; width < len(run); width *= 2 {
+			for a := 0; a+width < len(run); a += 2 * width {
+				if poll != nil {
+					poll()
+				}
+				m := a + width
+				b := min(a+2*width, len(run))
+				symMergePolled(run, a, m, b, poll)
 			}
-			scratch[counts[c.ccc()]] = c
-			counts[c.ccc()]++
 		}
-		copy(run, scratch)
+	}
+}
+
+func isCanonicallyOrdered(run []normChar, poll func()) bool {
+	var prev uint8
+	for k, c := range run {
+		if poll != nil && k%pollRunes == 0 {
+			poll()
+		}
+		ccc := c.ccc()
+		if ccc < prev {
+			return false
+		}
+		prev = ccc
+	}
+	return true
+}
+
+func countingSortBlock(run, scratch []normChar) {
+	var counts [256]int
+	for _, c := range run {
+		counts[c.ccc()]++
+	}
+	pos := 0
+	for k, n := range counts {
+		counts[k] = pos
+		pos += n
+	}
+	for _, c := range run {
+		scratch[counts[c.ccc()]] = c
+		counts[c.ccc()]++
+	}
+	copy(run, scratch)
+}
+
+func reversePolled(s []normChar, poll func()) {
+	for i, j := 0, len(s)-1; i < j; i, j = i+1, j-1 {
+		if poll != nil && i%pollRunes == 0 {
+			poll()
+		}
+		s[i], s[j] = s[j], s[i]
+	}
+}
+
+func rotatePolled(data []normChar, a, m, b int, poll func()) {
+	reversePolled(data[a:m], poll)
+	reversePolled(data[m:b], poll)
+	reversePolled(data[a:b], poll)
+}
+
+// symMergePolled merges the two sorted slices data[a:m] and data[m:b] stably in place.
+func symMergePolled(data []normChar, a, m, b int, poll func()) {
+	type mergeTask struct {
+		a, m, b int
+	}
+	// Each split halves the span, so 64 entries cover slices up to 2^64 elements.
+	var stack [64]mergeTask
+	sp := 0
+	for {
+		if m-a == 0 || b-m == 0 || data[m-1].ccc() <= data[m].ccc() {
+			if sp == 0 {
+				return
+			}
+			sp--
+			a, m, b = stack[sp].a, stack[sp].m, stack[sp].b
+			continue
+		}
+		if m-a == 1 {
+			i := m
+			j := b
+			for i < j {
+				h := int(uint(i+j) >> 1)
+				if data[h].ccc() < data[a].ccc() {
+					i = h + 1
+				} else {
+					j = h
+				}
+			}
+			x := data[a]
+			for k := a; k < i-1; k += pollRunes {
+				if poll != nil && k > a {
+					poll()
+				}
+				end := min(k+pollRunes, i-1)
+				copy(data[k:end], data[k+1:end+1])
+			}
+			data[i-1] = x
+			if sp == 0 {
+				return
+			}
+			sp--
+			a, m, b = stack[sp].a, stack[sp].m, stack[sp].b
+			continue
+		}
+		if b-m == 1 {
+			i := a
+			j := m
+			for i < j {
+				h := int(uint(i+j) >> 1)
+				if data[m].ccc() < data[h].ccc() {
+					j = h
+				} else {
+					i = h + 1
+				}
+			}
+			x := data[m]
+			for end := m; end > i; end -= pollRunes {
+				if poll != nil && end < m {
+					poll()
+				}
+				start := max(end-pollRunes, i)
+				copy(data[start+1:end+1], data[start:end])
+			}
+			data[i] = x
+			if sp == 0 {
+				return
+			}
+			sp--
+			a, m, b = stack[sp].a, stack[sp].m, stack[sp].b
+			continue
+		}
+
+		mid := int(uint(a+b) >> 1)
+		n := mid + m
+		var start, r int
+		if m > mid {
+			start = n - b
+			r = mid
+		} else {
+			start = a
+			r = m
+		}
+		p := n - 1
+		for start < r {
+			c := int(uint(start+r) >> 1)
+			if data[p-c].ccc() >= data[c].ccc() {
+				start = c + 1
+			} else {
+				r = c
+			}
+		}
+		end := n - start
+		if start < m && m < end {
+			rotatePolled(data, start, m, end, poll)
+		}
+		left := a < start && start < mid
+		right := mid < end && end < b
+		if left && right {
+			// Push the larger half first so the smaller half is processed next, bounding stack depth to log2(n).
+			if mid-a >= b-mid {
+				stack[sp] = mergeTask{a: a, m: start, b: mid}
+				sp++
+				a, m = mid, end
+			} else {
+				stack[sp] = mergeTask{a: mid, m: end, b: b}
+				sp++
+				m, b = start, mid
+			}
+			continue
+		}
+		if left {
+			m, b = start, mid
+			continue
+		}
+		if right {
+			a, m = mid, end
+			continue
+		}
+		if sp == 0 {
+			return
+		}
+		sp--
+		a, m, b = stack[sp].a, stack[sp].m, stack[sp].b
 	}
 }
 

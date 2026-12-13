@@ -179,6 +179,44 @@ func TestStringLimitedStrictBounds(t *testing.T) {
 	}
 }
 
+func TestCombiningMarkRunOrderingAndPoll(t *testing.T) {
+	// Combine marks with different CCCs (U+0316 CCC=220 vs U+0301/U+0302/U+0300 CCC=230) across a
+	// run longer than orderSortBlock (4096) to verify canonical ordering, stability within equal
+	// CCCs, and polling.
+	const reps = 2000
+	input := "a" + strings.Repeat("\u0301\u0316\u0302\u0300", reps)
+	want := "a" + strings.Repeat("\u0316", reps) + strings.Repeat("\u0301\u0302\u0300", reps)
+
+	var polls int
+	got, ok := unorm.StringLimited(unorm.NFD, input, len(want), func() { polls++ })
+	if !ok {
+		t.Fatalf("StringLimited(NFD) returned ok=false")
+	}
+	if got != want {
+		t.Errorf("StringLimited(NFD) output mismatch (got len %d, want len %d)", len(got), len(want))
+	}
+	if polls == 0 {
+		t.Errorf("StringLimited(NFD) polls = 0, want > 0")
+	}
+
+	// Verify cancellation interrupts a long combining-mark run promptly.
+	const stopSentinel = "unorm-cancel"
+	var count int
+	var recovered any
+	func() {
+		defer func() { recovered = recover() }()
+		_, _ = unorm.StringLimited(unorm.NFD, input, len(want), func() {
+			count++
+			if count >= 2 {
+				panic(stopSentinel)
+			}
+		})
+	}()
+	if recovered != stopSentinel {
+		t.Errorf("cancellation recover = %v, want %v", recovered, stopSentinel)
+	}
+}
+
 func BenchmarkStringExpanding(b *testing.B) {
 	// 100,000 copies of "é" (200,000 UTF-8 bytes) expands to 300,000 bytes in NFD across ~4 chunks.
 	s := strings.Repeat("é", 100_000)
