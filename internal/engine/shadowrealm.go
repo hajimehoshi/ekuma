@@ -11,7 +11,7 @@ import (
 
 // CreateShadowRealm creates a new realm initialized by install and returns a [RealmRef] for it.
 func (cx *ExecutionContext) CreateShadowRealm(install func(*ExecutionContext)) RealmRef {
-	return cx.CreateRealm(install).RealmRef()
+	return cx.createRealm(true, install).RealmRef()
 }
 
 // NewShadowRealmObject returns a ShadowRealm object with the prototype proto whose

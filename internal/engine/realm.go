@@ -63,6 +63,9 @@ type realm struct {
 	// referrer is the referrer of the code of the realm that has no ScriptOrModule.
 	referrer *scriptOrModule
 
+	// isShadow reports whether the realm was created as a ShadowRealm.
+	isShadow bool
+
 	// hostDefined is the [[HostDefined]] field of the realm.
 	hostDefined any
 
@@ -111,8 +114,13 @@ func (cx *ExecutionContext) initRealmGlobals() {
 
 // CreateRealm returns the context of a new realm after calling install with that context active.
 func (ag *agent) CreateRealm(install func(*ExecutionContext)) *ExecutionContext {
+	return ag.createRealm(false, install)
+}
+
+func (ag *agent) createRealm(isShadow bool, install func(*ExecutionContext)) *ExecutionContext {
 	ag.trackJobRealms = true
 	r := ag.newRealm()
+	r.isShadow = isShadow
 	cx := &r.context
 	cx.Run(func() {
 		cx.initRealmPrototypes()

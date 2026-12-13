@@ -4117,6 +4117,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"engine.agent.exec":                                          "bytecode dispatch loop polling on backedges and calls; inner loops copy frame args or unwind <= maxFrames",
 	"engine.ExecutionContext.iterate":                            "calls cx.iteratorStep on every iteration which polls when interrupted",
 	"engine.ExecutionContext.innermostCall":                      "scans frames bounded by maxFrames",
+	"engine.ExecutionContext.activeScriptOrModule":               "scans frames bounded by maxFrames",
 	"engine.agent.callerOf":                                      "scans frames, natives, and entryFrames bounded by maxFrames and maxNatives",
 	"engine.requestKey":                                          "only called after allImportAttributesSupported rejects non-type keys (<= 1 unique attribute)",
 	"engine.allImportAttributesSupported":                        "returns false on the first key != \"type\" (<= 2 iterations for unique keys)",

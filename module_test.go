@@ -3726,3 +3726,290 @@ func TestImportDeferLinearScalingAndCancellation(t *testing.T) {
 		})
 	})
 }
+
+func TestGetActiveScriptOrModule(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("DynamicFunctionAndIndirectEvalFromModule", func(t *testing.T) {
+		var vm ekuma.VM
+		var mainMod *ekuma.Module
+		type loadRecord struct {
+			referrer     *ekuma.Module
+			referrerName string
+			realm        *ekuma.Realm
+			specifier    string
+		}
+		var loads []loadRecord
+		vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			loads = append(loads, loadRecord{
+				referrer:     req.Referrer,
+				referrerName: req.ReferrerName,
+				realm:        req.Realm,
+				specifier:    req.Specifier,
+			})
+			switch req.Specifier {
+			case "./dep.mjs":
+				return req.Realm.ParseModule(ctx, "./dep.mjs", `export const val = 42;`)
+			case "./eval-dep.mjs":
+				return req.Realm.ParseModule(ctx, "./eval-dep.mjs", `export const val = 99;`)
+			default:
+				return nil, fmt.Errorf("unexpected specifier %q", req.Specifier)
+			}
+		})
+
+		var err error
+		mainMod, err = vm.ParseModule(ctx, "main.mjs", `
+			// Created in a Promise reaction job when the call stack is empty, so [[ScriptOrModule]] is null.
+			const dynImport = await Promise.resolve('return import("./dep.mjs")').then(Function);
+			const indirectEval = await Promise.resolve('return (0, eval)(\'import("./eval-dep.mjs")\')').then(Function);
+
+			const ns1 = await dynImport();
+			const ns2 = await dynImport();
+			const ns3 = await indirectEval();
+			globalThis.result = ns1.val + ":" + (ns1 === ns2) + ":" + ns3.val;
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := mainMod.Evaluate(ctx)
+		if err != nil {
+			t.Fatalf("Evaluate: %v", err)
+		}
+		if st, r := p.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Fatalf("Evaluate promise = %v, %v", st, r)
+		}
+		got, err := vm.Global().Get(ctx, "result")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != "42:true:99" {
+			t.Errorf("result = %q, want %q", got.String(), "42:true:99")
+		}
+		// ./dep.mjs must be loaded only once (hitting main.mjs's [[LoadedModules]] cache).
+		if len(loads) != 2 {
+			t.Fatalf("loads = %d, want 2 (%+v)", len(loads), loads)
+		}
+		for i, rec := range loads {
+			if rec.referrer != mainMod || rec.referrerName != "main.mjs" || rec.realm != vm.InitialRealm() {
+				t.Errorf("load[%d] = %+v, want referrer=main.mjs in initial realm", i, rec)
+			}
+		}
+	})
+
+	t.Run("UnnamedScript", func(t *testing.T) {
+		var vm ekuma.VM
+		loadCount := 0
+		vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			loadCount++
+			if req.Referrer != nil || req.ReferrerName != "" {
+				t.Errorf("unexpected referrer: %v %q", req.Referrer, req.ReferrerName)
+			}
+			return req.Realm.ParseModule(ctx, "./dep.mjs", fmt.Sprintf(`export const n = %d;`, loadCount))
+		})
+
+		// First unnamed script: null-ScriptOrModule dynamic Function must resolve against
+		// this script's distinct Script Record (not the realm referrer), sharing its [[LoadedModules]].
+		s1, err := vm.ParseScript(ctx, "", `
+			(async () => {
+				const dyn = await Promise.resolve('return import("./dep.mjs")').then(Function);
+				const a = await import("./dep.mjs");
+				const b = await dyn();
+				globalThis.r1 = a.n + ":" + (a === b);
+			})();
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s1.Evaluate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		r1, err := vm.Global().Get(ctx, "r1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r1.String() != "1:true" {
+			t.Errorf("r1 = %q, want %q", r1.String(), "1:true")
+		}
+		if loadCount != 1 {
+			t.Errorf("loadCount after first unnamed script = %d, want 1", loadCount)
+		}
+
+		// A second unnamed script has its own distinct Script Record and [[LoadedModules]].
+		s2, err := vm.ParseScript(ctx, "", `
+			(async () => {
+				const c = await import("./dep.mjs");
+				globalThis.r2 = String(c.n);
+			})();
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s2.Evaluate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		r2, err := vm.Global().Get(ctx, "r2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r2.String() != "2" {
+			t.Errorf("r2 = %q, want %q", r2.String(), "2")
+		}
+		if loadCount != 2 {
+			t.Errorf("loadCount after second unnamed script = %d, want 2", loadCount)
+		}
+	})
+
+	t.Run("CrossOrdinaryRealm", func(t *testing.T) {
+		var vm ekuma.VM
+		r2 := vm.NewRealm()
+		var mainMod *ekuma.Module
+		var gotReferrer *ekuma.Module
+		var gotReferrerName string
+		var gotRealm *ekuma.Realm
+		vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			gotReferrer = req.Referrer
+			gotReferrerName = req.ReferrerName
+			gotRealm = req.Realm
+			return req.Realm.ParseModule(ctx, "./dep.mjs", `export const ok = true;`)
+		})
+
+		// Create a dynamic Function with [[ScriptOrModule]] = null in ordinary realm r2.
+		setupScript, err := r2.ParseScript(ctx, "setup.js", `Promise.resolve('return import("./dep.mjs")').then(Function)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pVal, err := setupScript.Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, otherFn := pVal.PromiseState()
+		if st != ekuma.PromiseFulfilled {
+			t.Fatalf("r2 setup promise = %v, %v", st, otherFn)
+		}
+		if err := vm.Global().Set(ctx, "otherRealmFn", otherFn); err != nil {
+			t.Fatal(err)
+		}
+
+		mainMod, err = vm.ParseModule(ctx, "main.mjs", `
+			const ns = await otherRealmFn();
+			globalThis.ok = ns.ok;
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := mainMod.Evaluate(ctx)
+		if err != nil {
+			t.Fatalf("Evaluate: %v", err)
+		}
+		if st, r := p.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Fatalf("Evaluate promise = %v, %v", st, r)
+		}
+		if gotReferrer != mainMod || gotReferrerName != "main.mjs" || gotRealm != vm.InitialRealm() {
+			t.Errorf("loader got referrer=%v name=%q realm==initial:%t, want main.mjs in initial realm",
+				gotReferrer, gotReferrerName, gotRealm == vm.InitialRealm())
+		}
+	})
+
+	t.Run("ShadowRealmIsolation", func(t *testing.T) {
+		var vm ekuma.VM
+		type loadRecord struct {
+			referrer     *ekuma.Module
+			referrerName string
+			isInitial    bool
+			specifier    string
+		}
+		var loads []loadRecord
+		var srInnerMod *ekuma.Module
+		vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			loads = append(loads, loadRecord{
+				referrer:     req.Referrer,
+				referrerName: req.ReferrerName,
+				isInitial:    req.Realm == vm.InitialRealm(),
+				specifier:    req.Specifier,
+			})
+			switch req.Specifier {
+			case "./sr-eval-dep.mjs":
+				return req.Realm.ParseModule(ctx, "./sr-eval-dep.mjs", `export const fromShadow = (globalThis.outerMarker === undefined);`)
+			case "./sr-mod.mjs":
+				m, err := req.Realm.ParseModule(ctx, "./sr-mod.mjs", `
+					export function runInner(cb) {
+						Promise.resolve('return import("./sr-inner-dep.mjs")').then(Function).then(async dyn => {
+							const a = await dyn();
+							const b = await dyn();
+							cb(a.v + ":" + (a === b));
+						});
+					}
+					export function callOuter(wrappedOuter) {
+						const r = wrappedOuter();
+						return r;
+					}
+				`)
+				srInnerMod = m
+				return m, err
+			case "./sr-inner-dep.mjs":
+				return req.Realm.ParseModule(ctx, "./sr-inner-dep.mjs", `export const v = 7;`)
+			case "./outer-dep.mjs":
+				return req.Realm.ParseModule(ctx, "./outer-dep.mjs", `export const v = 13;`)
+			default:
+				return nil, fmt.Errorf("unexpected specifier %q", req.Specifier)
+			}
+		})
+
+		mainMod, err := vm.ParseModule(ctx, "main.mjs", `
+			globalThis.outerMarker = true;
+			const sr = new ShadowRealm();
+
+			// 1. import() inside ShadowRealm.prototype.evaluate must NOT inherit main.mjs.
+			const runEval = sr.evaluate('cb => { import("./sr-eval-dep.mjs").then(m => cb(m.fromShadow)); }');
+			const r1 = await new Promise(resolve => runEval(resolve));
+
+			// 2. Null-ScriptOrModule Function inside a ShadowRealm module still resolves
+			// against that ShadowRealm module and hits its [[LoadedModules]] cache.
+			const runInner = await sr.importValue("./sr-mod.mjs", "runInner");
+			const r2 = await new Promise(resolve => runInner(resolve));
+
+			// 3. Outer null-ScriptOrModule Function called from inside a ShadowRealm module
+			// via a wrapped function must NOT inherit the ShadowRealm module as referrer.
+			const outerNullFn = (await Promise.resolve('return () => { import("./outer-dep.mjs"); return "called"; }').then(Function))();
+			const callOuter = await sr.importValue("./sr-mod.mjs", "callOuter");
+			const r3 = callOuter(outerNullFn);
+
+			globalThis.result = r1 + "|" + r2 + "|" + r3;
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := mainMod.Evaluate(ctx)
+		if err != nil {
+			t.Fatalf("Evaluate: %v", err)
+		}
+		if st, r := p.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Fatalf("Evaluate promise = %v, %v", st, r)
+		}
+		got, err := vm.Global().Get(ctx, "result")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != "true|7:true|called" {
+			t.Errorf("result = %q, want %q", got.String(), "true|7:true|called")
+		}
+
+		// Verify loader calls:
+		// 0: ./sr-eval-dep.mjs -> nil referrer, shadow realm (not initial)
+		// 1: ./sr-mod.mjs -> nil referrer, shadow realm
+		// 2: ./sr-inner-dep.mjs -> srInnerMod referrer ("./sr-mod.mjs"), shadow realm, loaded once
+		// 3: ./outer-dep.mjs -> nil referrer (did not leak srInnerMod), initial realm
+		if len(loads) != 4 {
+			t.Fatalf("loads = %d, want 4 (%+v)", len(loads), loads)
+		}
+		if loads[0].specifier != "./sr-eval-dep.mjs" || loads[0].referrer != nil || loads[0].referrerName != "" || loads[0].isInitial {
+			t.Errorf("loads[0] = %+v, want ./sr-eval-dep.mjs with nil referrer in shadow realm", loads[0])
+		}
+		if loads[2].specifier != "./sr-inner-dep.mjs" || loads[2].referrer != srInnerMod || loads[2].referrerName != "./sr-mod.mjs" || loads[2].isInitial {
+			t.Errorf("loads[2] = %+v, want ./sr-inner-dep.mjs with referrer ./sr-mod.mjs in shadow realm", loads[2])
+		}
+		if loads[3].specifier != "./outer-dep.mjs" || loads[3].referrer != nil || loads[3].referrerName != "" || !loads[3].isInitial {
+			t.Errorf("loads[3] = %+v, want ./outer-dep.mjs with nil referrer in initial realm", loads[3])
+		}
+	})
+}
