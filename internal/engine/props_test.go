@@ -328,3 +328,53 @@ func TestSealOrFreezePrivateShapeInvalidatesReadIC(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestForInLazyPrototypeMutation(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		reparent bool
+		want     string
+	}{
+		{
+			name:     "DetachToNil",
+			reparent: false,
+			want:     "own",
+		},
+		{
+			name:     "ReparentToOther",
+			reparent: true,
+			want:     "own,fromP3",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			var p1, p3 *storage.Object
+			if tc.reparent {
+				p3 = cx.NewObject(nil)
+				cx.Define(p3, cx.Intern("fromP3"), storage.Number(3), storage.FlagsData)
+			}
+			p2 := cx.NewLazyObject(nil, func(cx *engine.ExecutionContext, o *storage.Object) {
+				cx.SetPrototypeOf(p1, p3)
+				cx.Define(o, cx.Intern("fromP2"), storage.Number(2), storage.FlagsData)
+			})
+			p1 = cx.NewObject(p2)
+			obj := cx.NewObject(p1)
+			cx.Define(obj, cx.Intern("own"), storage.Number(1), storage.FlagsData)
+			cx.Define(cx.GlobalObject().Object(), cx.Intern("obj"), storage.ObjectValue(obj), storage.FlagsData)
+
+			v, err := runScript(cx, "forin", `
+				const keys = [];
+				for (const k in obj) {
+					keys.push(k);
+				}
+				keys.join(",");
+			`)
+			if err != nil {
+				t.Fatalf("runScript: %v", err)
+			}
+			if got := string(v.String()); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

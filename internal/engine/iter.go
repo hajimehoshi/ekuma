@@ -797,14 +797,29 @@ func (cx *ExecutionContext) forInNext(o *storage.Object) (storage.Value, bool) {
 // forInNextObject moves the for-in iterator it from the object whose keys it visited to the
 // prototype of that object.
 func (cx *ExecutionContext) forInNextObject(it *forIn) {
-	proto := cx.ProtoOf(it.obj)
-	if it.ahead == nil || it.ahead == it.obj {
-		if it.ahead = cx.forInAhead(proto); it.ahead == nil {
-			it.obj = nil
-			return
+	var proto *storage.Object
+	recompute := it.ahead == nil || it.ahead == it.obj
+	for {
+		proto = cx.ProtoOf(it.obj)
+		if !recompute {
+			cx.PollStep()
+			break
 		}
-	} else {
+		epoch := cx.ProtoEpoch()
+		it.ahead = cx.forInAhead(proto)
+		if cx.ProtoEpoch() == epoch {
+			if it.ahead == nil {
+				it.obj = nil
+				return
+			}
+			break
+		}
 		cx.PollStep()
+	}
+	if proto == nil {
+		it.obj = nil
+		it.ahead = nil
+		return
 	}
 	if it.visited == nil {
 		cx.forInVisitReceiver(it)
