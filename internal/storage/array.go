@@ -993,20 +993,20 @@ func (o *Object) ElemsResizable() bool {
 
 // ElementsPlain reports whether o is an array with an own data property at every index below its length.
 func (o *Object) ElementsPlain() bool {
-	return o != nil && o.elemsComplete() && (o.isPacked() || !containsHole(o.elems))
+	return o != nil && o.elemsComplete() && !o.hasHole()
 }
 
 // isDense reports whether o is an array whose elements are all present in elems
 // and that accepts changes to its elements and its length.
 func (o *Object) isDense() bool {
-	return o.ElemsResizable() && (o.isPacked() || !containsHole(o.elems))
+	return o.ElemsResizable() && !o.hasHole()
 }
 
 // elemsMovable reports whether moving the elements of the array o by index, holes included,
 // does what moving them one by one with HasProperty, Set and DeletePropertyOrThrow does, and
 // whether o accepts changes to its elements and its length.
 func (o *Object) elemsMovable() bool {
-	return o.ElemsResizable() && (o.isPacked() || o.InheritsNoIndex() || !containsHole(o.elems))
+	return o.ElemsResizable() && (o.isPacked() || o.InheritsNoIndex() || !o.hasHole())
 }
 
 // containsHole reports whether elems has a hole.
@@ -1171,7 +1171,7 @@ func (r *RealmPart) CopyElementList(dst []Value, o *Object) ([]Value, bool) {
 		boxNums(&r.Poller, dst, nums[:n])
 		return dst, true
 	}
-	if containsHole(o.elems) {
+	if hasHolePolled(&r.Poller, o.elems) {
 		return nil, false
 	}
 	return appendPolled(&r.Poller, dst[:0], o.elems), true
@@ -1186,10 +1186,14 @@ func (o *Object) ElementList() ([]Value, bool) {
 	if o.isPacked() {
 		return o.shape.space.CopyDenseElements(o)
 	}
-	if containsHole(o.elems) {
+	if int64(len(o.elems)) > maxDenseValueSliceLen {
 		return nil, false
 	}
-	return append([]Value(nil), o.elems...), true
+	p := &o.shape.space.Poller
+	if hasHolePolled(p, o.elems) {
+		return nil, false
+	}
+	return appendPolled(p, nil, o.elems), true
 }
 
 type arrayCtorCache struct {
@@ -1511,7 +1515,7 @@ func (o *Object) removeFirstElement(resize bool) (Value, bool) {
 		if r := o.shape.realm; r == nil || !r.NewElementsPlain(o) {
 			return Value{}, false
 		}
-	} else if !o.HolesAreAbsent() && containsHole(o.elems) {
+	} else if !o.HolesAreAbsent() && o.hasHole() {
 		// A hole after the first element moves with the elements when no prototype can have
 		// an element.
 		return Value{}, false
@@ -1679,6 +1683,9 @@ func (r *RealmPart) fillBoxed(o *Object, start, end int, v Value) {
 }
 
 func hasHolePolled(p *Poller, s []Value) bool {
+	if len(s) <= poll.Interval {
+		return containsHole(s)
+	}
 	for base := 0; base < len(s); {
 		if base > 0 {
 			p.Poll()
@@ -3012,7 +3019,13 @@ func (o *Object) HasElement() bool {
 
 // hasHole reports whether one of the elements of o is a hole.
 func (o *Object) hasHole() bool {
-	return !o.isPacked() && containsHole(o.elems)
+	if o.isPacked() {
+		return false
+	}
+	if len(o.elems) <= poll.Interval {
+		return containsHole(o.elems)
+	}
+	return hasHolePolled(&o.shape.space.Poller, o.elems)
 }
 
 // PushElement appends v to the elements of the array o, whose length must be the number of its
@@ -3050,7 +3063,7 @@ func (p *Poller) CopyDenseElements(o *Object) ([]Value, bool) {
 		}
 		return nil, false
 	}
-	if n := o.length; uint64(n) <= uint64(len(o.elems)) && !containsHole(o.elems[:n]) {
+	if n := o.length; uint64(n) <= uint64(len(o.elems)) && !hasHolePolled(p, o.elems[:n]) {
 		return appendPolled(p, nil, o.elems[:n]), true
 	}
 	return nil, false

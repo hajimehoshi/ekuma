@@ -415,7 +415,7 @@ func (dst *Object) TakeDataProperties(from *Object) bool {
 		dst.fillSlots(fromSlots)
 		return true
 	}
-	if containsHole(from.elems) {
+	if hasHolePolled(&s.space.Poller, from.elems) {
 		return false
 	}
 	// The keys of the elements come first, in index order, so the elements of dst are those of

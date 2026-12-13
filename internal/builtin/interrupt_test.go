@@ -195,6 +195,38 @@ func TestStringAndJoinInterrupt(t *testing.T) {
 			`, n),
 		},
 		{
+			name: "Array.prototype.toSpliced boxed",
+			src: fmt.Sprintf(`
+				const arr = new Array(%d).fill(null);
+				const idx = { valueOf() { stop(); return 0; } };
+				arr.toSpliced(idx, 1, null);
+			`, n),
+		},
+		{
+			name: "Array.prototype.toReversed boxed",
+			src: fmt.Sprintf(`
+				const arr = new Array(%d).fill(null);
+				stop();
+				arr.toReversed();
+			`, n),
+		},
+		{
+			name: "Array.prototype.with boxed",
+			src: fmt.Sprintf(`
+				const arr = new Array(%d).fill(null);
+				const idx = { valueOf() { stop(); return 0; } };
+				arr.with(idx, null);
+			`, n),
+		},
+		{
+			name: "Object.assign boxed",
+			src: fmt.Sprintf(`
+				const arr = new Array(%d).fill(null);
+				const trigger = { get a() { stop(); return 1; } };
+				Object.assign({}, trigger, arr);
+			`, n),
+		},
+		{
 			name: "BigInt long whitespace",
 			src: fmt.Sprintf(`
 				const spaces = " ".repeat(%d);

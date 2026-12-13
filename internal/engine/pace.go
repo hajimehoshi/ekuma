@@ -30,6 +30,47 @@ func Copy[T any](cx *ExecutionContext, dst, src []T) int {
 	return storage.Copy(&cx.Poller, dst, src)
 }
 
+// CopyWithin copies count elements within s from from to to, handling overlap and
+// checking for an interruption while it copies many elements.
+func CopyWithin[T any](cx *ExecutionContext, s []T, to, from, count int64) {
+	if count >= poll.Interval {
+		cx.Poll()
+	}
+	if count <= storage.PollChunk {
+		copy(s[to:to+count], s[from:from+count])
+		return
+	}
+	if from < to && to < from+count {
+		for rem := count; rem > 0; {
+			if rem < count {
+				cx.Poll()
+			}
+			chunk := min(rem, int64(storage.PollChunk))
+			off := rem - chunk
+			copy(s[to+off:to+rem], s[from+off:from+rem])
+			rem = off
+		}
+		return
+	}
+	for off := int64(0); off < count; off += storage.PollChunk {
+		if off > 0 {
+			cx.Poll()
+		}
+		end := min(off+storage.PollChunk, count)
+		copy(s[to+off:to+end], s[from+off:from+end])
+	}
+}
+
+// Clear is clear, checking for an interruption while it clears many elements.
+func Clear[T any](cx *ExecutionContext, s []T) {
+	for i := 0; i < len(s); i += storage.PollChunk {
+		if i > 0 {
+			cx.Poll()
+		}
+		clear(s[i:min(i+storage.PollChunk, len(s))])
+	}
+}
+
 // GrowList gives a full list room for another item or throws if it has reached limit.
 func GrowList[S any](cx *ExecutionContext, list []S, limit int64) []S {
 	n := int64(len(list))
