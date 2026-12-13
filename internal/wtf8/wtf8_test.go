@@ -861,7 +861,7 @@ func TestBuilderOwnString(t *testing.T) {
 		}
 	})
 
-	t.Run("TrailingHighSurrogateDetaches", func(t *testing.T) {
+	t.Run("TrailingHighSurrogateRetainsBuffer", func(t *testing.T) {
 		var b wtf8.Builder
 		b.Grow(4096)
 		b.WriteString(wtf8.String(strings.Repeat("a", 2000)))
@@ -873,11 +873,11 @@ func TestBuilderOwnString(t *testing.T) {
 		if s1 != want {
 			t.Errorf("got len=%d, want len=%d", len(s1), len(want))
 		}
-		if c1 != len(want) {
-			t.Errorf("cap = %d, want %d", c1, len(want))
+		if c1 != b.Cap() || c1 < 4096 {
+			t.Errorf("cap = %d, want b.Cap() = %d (>= 4096)", c1, b.Cap())
 		}
-		if unsafe.StringData(string(s1)) == unsafe.StringData(string(s2)) {
-			t.Error("trailing-high OwnString retained builder buffer")
+		if unsafe.StringData(string(s1)) != unsafe.StringData(string(s2)) {
+			t.Error("trailing-high OwnString unexpectedly detached from builder buffer")
 		}
 	})
 

@@ -67,10 +67,10 @@ func MapWellFormedLimitedPoll(s String, limit int, f func(s string, remaining in
 	if limit < 3 {
 		return "", false
 	}
-	b := LimitedBuffer{Limit: limit}
+	b := LimitedBuilder{Limit: limit}
 	if i > 0 {
 		out, ok := f(string(s[:i]), limit-b.Len())
-		if !ok || !b.TryWriteString(String(out)) {
+		if !ok || !b.TryWriteStringPoll(String(out), poll) {
 			return "", false
 		}
 	}
@@ -96,13 +96,14 @@ func MapWellFormedLimitedPoll(s String, limit int, f func(s string, remaining in
 				return "", false
 			}
 			out, ok := f(string(s[:i]), rem)
-			if !ok || !b.TryWriteString(String(out)) {
+			if !ok || !b.TryWriteStringPoll(String(out), poll) {
 				return "", false
 			}
 		}
 		s = s[i:]
 	}
-	return b.String(), true
+	res, _ := b.OwnString()
+	return res, true
 }
 
 // loneSurrogateIndex returns the offset of the first lone surrogate in s, or len(s).

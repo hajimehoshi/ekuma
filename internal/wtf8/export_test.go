@@ -28,7 +28,3 @@ func (b *Builder) Grow(n int) {
 func (b *Builder) Cap() int {
 	return b.sb.Cap()
 }
-
-func (b *Builder) WriteRune(r rune) {
-	b.writeRune(r)
-}

@@ -995,6 +995,22 @@ func (b *Builder) flushHigh() {
 	}
 }
 
+// WriteByte appends the ASCII byte c.
+func (b *Builder) WriteByte(c byte) error {
+	b.flushHigh()
+	return b.sb.WriteByte(c)
+}
+
+// WriteRune appends the code point r, which may be a surrogate.
+func (b *Builder) WriteRune(r rune) {
+	b.writeRune(r)
+}
+
+// WriteUnit appends the UTF-16 code unit u, combining a high surrogate followed by a low one.
+func (b *Builder) WriteUnit(u uint16) {
+	b.writeRune(rune(u))
+}
+
 // writeRune appends the code point r, which may be a surrogate.
 func (b *Builder) writeRune(r rune) {
 	if b.hasHigh && IsLowSurrogate(r) {
@@ -1044,10 +1060,7 @@ const maxBuilderSlack = 64
 // OwnString returns the built string and the capacity in bytes of its backing allocation.
 func (b *Builder) OwnString() (String, int) {
 	if b.hasHigh {
-		var buf [utf8.UTFMax]byte
-		res := String(b.sb.String() + string(AppendRune(buf[:0], b.high)))
-		checkCanonical(res)
-		return res, len(res)
+		b.flushHigh()
 	}
 	s := b.sb.String()
 	if b.sb.Cap() > maxBuilderSlack && len(s) <= b.sb.Cap()/4 {
@@ -1060,10 +1073,17 @@ func (b *Builder) OwnString() (String, int) {
 	return res, b.sb.Cap()
 }
 
-// String returns the built string.
+// String returns the built string without modifying b.
 func (b *Builder) String() String {
-	s, _ := b.OwnString()
-	return s
+	if b.hasHigh {
+		var buf [utf8.UTFMax]byte
+		res := String(b.sb.String() + string(AppendRune(buf[:0], b.high)))
+		checkCanonical(res)
+		return res
+	}
+	res := String(b.sb.String())
+	checkCanonical(res)
+	return res
 }
 
 // LimitedBuilder wraps [Builder] with a hard WTF-8 byte limit so callers cannot allocate past
@@ -1104,9 +1124,106 @@ func (b *LimitedBuilder) TryWriteStringPoll(s String, poll func()) bool {
 		end := ChunkEnd(s, pollChunk)
 		b.WriteString(s[:end])
 		s = s[end:]
-		poll()
+		if poll != nil {
+			poll()
+		}
 	}
 	b.WriteString(s)
+	return true
+}
+
+// TryWriteStringBytes appends the WTF-8 bytes p to b when the resulting WTF-8 byte length
+// does not exceed b.Limit.
+func (b *LimitedBuilder) TryWriteStringBytes(p []byte) bool {
+	if len(p) == 0 {
+		return true
+	}
+	add := len(p)
+	if b.hasHigh && len(p) >= 3 && p[0] == 0xED && p[1] >= 0xB0 && p[1] <= 0xBF {
+		add -= 2
+	}
+	if add > b.Limit-b.Len() {
+		return false
+	}
+	if b.hasHigh {
+		if len(p) >= 3 && p[0] == 0xED && p[1] >= 0xB0 && p[1] <= 0xBF {
+			lo := decodeSurrogate(p[1], p[2])
+			b.hasHigh = false
+			b.sb.WriteRune(combine(b.high, lo))
+			p = p[3:]
+		} else {
+			b.flushHigh()
+		}
+	}
+	if len(p) >= 3 && p[len(p)-3] == 0xED && p[len(p)-2] >= 0xA0 && p[len(p)-2] <= 0xAF {
+		n := len(p)
+		b.sb.Write(p[:n-3])
+		b.high = decodeSurrogate(p[n-2], p[n-1])
+		b.hasHigh = true
+		return true
+	}
+	b.sb.Write(p)
+	return true
+}
+
+// TryWriteRepeated appends count copies of s to b when the resulting WTF-8 byte length does
+// not exceed b.Limit, calling poll periodically on large repetitions when poll is non-nil.
+func (b *LimitedBuilder) TryWriteRepeated(s String, count int, poll func()) bool {
+	if count <= 0 || len(s) == 0 {
+		return true
+	}
+	first := int64(len(s))
+	if b.hasHigh && startsWithLow(s) {
+		first -= 2
+	}
+	step := int64(len(s))
+	joins := JoinsPair(s, s)
+	if joins {
+		step -= 2
+	}
+	room := int64(b.Limit - b.Len())
+	if first > room || (count > 1 && int64(count-1) > (room-first)/step) {
+		return false
+	}
+	if joins || len(s) > pollChunk {
+		var written int
+		for range count {
+			for rest := s; len(rest) > 0; {
+				if written >= pollChunk && poll != nil {
+					poll()
+					written = 0
+				}
+				end := ChunkEnd(rest, pollChunk)
+				b.WriteString(rest[:end])
+				written += end
+				rest = rest[end:]
+			}
+		}
+		return true
+	}
+	b.WriteString(s)
+	rem := count - 1
+	if rem == 0 {
+		return true
+	}
+	copiesPerChunk := min(rem, max(1, pollChunk/len(s)))
+	chunk := s
+	if copiesPerChunk > 1 {
+		chunk = String(strings.Repeat(string(s), copiesPerChunk))
+	}
+	for rem >= copiesPerChunk {
+		if poll != nil {
+			poll()
+		}
+		b.WriteString(chunk)
+		rem -= copiesPerChunk
+	}
+	if rem > 0 {
+		if poll != nil {
+			poll()
+		}
+		b.WriteString(chunk[:rem*len(s)])
+	}
 	return true
 }
 
