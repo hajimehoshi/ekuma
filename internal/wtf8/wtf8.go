@@ -269,6 +269,18 @@ func AppendRune(b []byte, r rune) []byte {
 	return utf8.AppendRune(b, r)
 }
 
+// LenPoll returns the UTF-16 length of s, checking for interruption during long scans.
+func LenPoll(s String, poll func()) int {
+	var n int
+	// Len counts leading and continuation bytes independently, even across a cut.
+	for len(s) > pollChunk && poll != nil {
+		n += Len(s[:pollChunk])
+		s = s[pollChunk:]
+		poll()
+	}
+	return n + Len(s)
+}
+
 // Len returns the length of s in UTF-16 code units.
 func Len(s String) int {
 	// Every byte except a continuation byte starts a code point,
@@ -486,6 +498,15 @@ func Concat(a, b String) String {
 	res := String(buf)
 	checkCanonical(res)
 	return res
+}
+
+// ComparePoll orders a and b by UTF-16 code units, checking for interruption along a long common prefix.
+func ComparePoll(a, b String, poll func()) int {
+	for min(len(a), len(b)) > pollChunk && poll != nil && a[:pollChunk] == b[:pollChunk] {
+		a, b = a[pollChunk:], b[pollChunk:]
+		poll()
+	}
+	return Compare(a, b)
 }
 
 // Compare compares a and b by their UTF-16 code units and returns -1, 0 or 1.

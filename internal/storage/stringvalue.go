@@ -553,7 +553,7 @@ func (v Value) stringLengthSlow() int {
 	if v.IsShortString() {
 		// Interned objects own the text used by this cache.
 		if v.o.flags&(objInterned|objASCIIKnown) == objInterned {
-			v.o.classifyASCII()
+			v.o.CacheASCII(v.o.shape.space.Poll)
 		}
 		return shortstrings.Len(math.Float64bits(v.n), len(v.o.RawString()))
 	}
@@ -619,6 +619,25 @@ func (v Value) substringSlow(start, end int) wtf8.String {
 // Both values must be strings, and the UTF-16 indices must be in range and in order.
 func (v Value) SubstringEquals(start, end int, other Value) bool {
 	if !v.IsShortString() {
+		// Cutting through a surrogate pair can require materializing the substring.
+		// Bound each piece before slicing, including the partial pairs at its ends.
+		const units = PollInterval / 3
+		if end-start > units {
+			if other.StringLength() != end-start {
+				return false
+			}
+			for i := 0; i < end-start; {
+				next := min(i+units, end-start)
+				if v.Substring(start+i, start+next) != other.Substring(i, next) {
+					return false
+				}
+				i = next
+				if i < end-start {
+					v.o.shape.space.Poll()
+				}
+			}
+			return true
+		}
 		part := v.o.substring(start, end)
 		if other.IsShortString() {
 			return len(part) == len(other.o.RawString()) && shortstrings.Pack(part) == math.Float64bits(other.n)

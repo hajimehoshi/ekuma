@@ -53,7 +53,7 @@ func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, c
 			consts[i] = storage.Number(c.Num)
 		case bytecode.ConstString:
 			o := cx.Intern(c.Str)
-			o.IsASCII()
+			o.CacheASCII(poll)
 			consts[i] = storage.ObjectValue(o)
 		case bytecode.ConstBigInt:
 			consts[i] = storage.NewBigInt(c.BigInt())

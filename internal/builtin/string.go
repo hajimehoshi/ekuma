@@ -76,12 +76,12 @@ var (
 	// conversions run no code.
 	nativeStringCharAt = engine.RegisterNativeWithKernels(stringCharAt, engine.Kernels{
 		Method1:  quiet.StringCharAtKernel,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeStringAt         = engine.RegisterNative(stringAt)
 	nativeStringCharCodeAt = engine.RegisterNativeWithKernels(stringCharCodeAt, engine.Kernels{
 		Method1:  quiet.StringCharCodeAtKernel,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeStringCodePointAt = engine.RegisterNative(stringCodePointAt)
 	nativeStringIndexOf     = engine.RegisterNativeWithKernels(stringIndexOf, engine.Kernels{
@@ -98,12 +98,12 @@ var (
 	nativeStringSlice      = engine.RegisterNativeWithKernels(stringSlice, engine.Kernels{
 		Method1:  quiet.StringSliceKernel1,
 		Method2:  quiet.StringSliceKernel2,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeStringSubstring = engine.RegisterNativeWithKernels(stringSubstring, engine.Kernels{
 		Method1:  quiet.StringSubstringKernel1,
 		Method2:  quiet.StringSubstringKernel2,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeStringSubstr        = engine.RegisterNative(stringSubstr)
 	nativeStringConcat        = engine.RegisterNative(stringConcat)
@@ -725,9 +725,12 @@ func stringLocaleCompare(cx *engine.ExecutionContext, this storage.Value, args [
 	that := cx.ToStringValue(arg(args, 0))
 	if s.IsASCII() && that.IsASCII() {
 		// An ASCII string is in every normalization form.
-		return storage.Number(float64(storage.CompareStrings(s, that)))
+		if min(s.StringByteLength(), that.StringByteLength()) <= storage.PollInterval {
+			return storage.Number(float64(storage.CompareStrings(s, that)))
+		}
+		return storage.Number(float64(wtf8.ComparePoll(s.String(), that.String(), cx.Poll)))
 	}
-	return storage.Number(float64(wtf8.Compare(mapLimited(cx, s.String(), normalizations[unorm.NFC]), mapLimited(cx, that.String(), normalizations[unorm.NFC]))))
+	return storage.Number(float64(wtf8.ComparePoll(mapLimited(cx, s.String(), normalizations[unorm.NFC]), mapLimited(cx, that.String(), normalizations[unorm.NFC]), cx.Poll)))
 }
 
 func stringNormalize(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

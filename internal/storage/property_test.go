@@ -12,6 +12,7 @@ import (
 
 func newTestRealmPart() *RealmPart {
 	sp := &Space{}
+	sp.InitPrimitiveShapes()
 	r := &RealmPart{Space: sp}
 	r.shapes.object = sp.NewShape(nil, r, OrdinaryRoot)
 	r.shapes.str = sp.NewShape(nil, r, PrimitiveStringRoot)

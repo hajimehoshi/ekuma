@@ -252,6 +252,22 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		})
 	}
 
+	t.Run("LongScans", func(t *testing.T) {
+		evalSetup("scans.js", `
+			const suffix = S_ASCII.slice(1);
+			S_ASCII.length + suffix.length;
+			const unicode = "😀".repeat(1 << 19);
+			const malformed = '"' + "é".repeat(1 << 19) + '"!';
+		`)
+		runJS(t, "length", "unicode.length", 20, tightMaxGap, false)
+		runJS(t, "checkpoints", "unicode.charCodeAt(500001)", 20, tightMaxGap, false)
+		runJS(t, "prefix", "S_ASCII.startsWith(suffix)", 40, tightMaxGap, false)
+		runJS(t, "suffix", "S_ASCII.endsWith(suffix)", 40, tightMaxGap, false)
+		// Both scanning the token and locating the error traverse the 1 MiB prefix.
+		runJS(t, "json_position", "JSON.parse(malformed)", 30, tightMaxGap, true)
+		runJS(t, "raw_position", "JSON.rawJSON(malformed)", 30, tightMaxGap, true)
+	})
+
 	t.Run("Strings", func(t *testing.T) {
 		runJS(t, "isWellFormed_hangul", "S_HANGUL.isWellFormed()", 10, tightMaxGap, false)
 		runJS(t, "toWellFormed_surrogate", "S_SURROGATE.toWellFormed().length", 10, defaultMaxGap, false)

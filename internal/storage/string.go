@@ -62,21 +62,33 @@ func (o *Object) IsASCII() bool {
 		panic("storage: IsASCII on non-string or short-string placeholder")
 	}
 	if o.flags&objASCIIKnown == 0 {
-		o.classifyASCII()
+		o.CacheASCII(o.shape.space.Poll)
 	}
 	return o.flags&objASCII != 0
 }
 
-// classifyASCII records in the flags of the string o whether it is ASCII.
+// CacheASCII records whether o is ASCII, calling poll during long scans when it is non-nil.
 // It stays out of line so that IsASCII can be inlined.
 //
 //go:noinline
-func (o *Object) classifyASCII() {
+func (o *Object) CacheASCII(poll func()) {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
-		panic("storage: classifyASCII on non-string or short-string placeholder")
+		panic("storage: CacheASCII on non-string or short-string placeholder")
+	}
+	if o.flags&objASCIIKnown != 0 {
+		return
+	}
+	s := o.RawString()
+	for poll != nil && len(s) > PollInterval {
+		if !wtf8.IsASCII(s[:PollInterval]) {
+			o.flags |= objASCIIKnown
+			return
+		}
+		poll()
+		s = s[PollInterval:]
 	}
 	o.flags |= objASCIIKnown
-	if wtf8.IsASCII(o.RawString()) {
+	if wtf8.IsASCII(s) {
 		o.flags |= objASCII
 	}
 }
@@ -97,7 +109,7 @@ func (o *Object) StringLength() int {
 	m := o.ensureMeta()
 	// A string that is not ASCII is never empty, so 0 means that the length is not known yet.
 	if m.length == 0 {
-		m.length = int32(wtf8.Len(o.RawString()))
+		m.length = int32(wtf8.LenPoll(o.RawString(), o.shape.space.Poll))
 	}
 	return int(m.length)
 }
@@ -178,7 +190,7 @@ func (o *Object) seek(i int) wtf8.Pos {
 	from := m.cursor.pos()
 	if d := i - from.Unit; (d > checkpointInterval || d < -checkpointInterval) && i >= checkpointInterval {
 		if m.checkpoints == nil && len(s) >= minCheckpointedLength {
-			cs := checkpointsOf(s)
+			cs := checkpointsOf(s, &o.shape.space.Poller)
 			m.checkpoints = &cs
 		}
 		if m.checkpoints != nil {
@@ -209,10 +221,15 @@ const (
 // indices are multiples of checkpointInterval, in order. A position is the byte of the code
 // unit shifted left by one, with the low bit set when the code unit is the low surrogate of
 // the four-byte sequence at that byte.
-func checkpointsOf(s wtf8.String) []uint32 {
-	cs := make([]uint32, 0, len(s)/(3*checkpointInterval)+1)
+func checkpointsOf(s wtf8.String, p *Poller) []uint32 {
+	cs := make([]uint32, 0, min(PollInterval, len(s)/(3*checkpointInterval)+1))
+	nextPoll := PollInterval
 	var unit int
 	for i := 0; i < len(s); {
+		if i >= nextPoll {
+			p.Poll()
+			nextPoll = i + PollInterval
+		}
 		if unit%checkpointInterval == 0 {
 			cs = append(cs, uint32(i)<<1)
 		}
@@ -332,7 +349,7 @@ func (o *Object) unitIndexOf(sub wtf8.String, from int, poll func()) int {
 	if i < 0 {
 		return -1
 	}
-	return p.Unit + wtf8.Len(s[p.Byte:p.Byte+i])
+	return p.Unit + wtf8.LenPoll(s[p.Byte:p.Byte+i], poll)
 }
 
 // unitLastIndexOf returns the index in code units of the last occurrence of sub in the string o
@@ -368,7 +385,7 @@ func (o *Object) unitLastIndexOf(sub wtf8.String, from int, poll func()) int {
 	if end.Low {
 		unit--
 	}
-	return unit - wtf8.Len(s[i:end.Byte])
+	return unit - wtf8.LenPoll(s[i:end.Byte], poll)
 }
 
 func mayMatchInsidePair(sub wtf8.String) bool {

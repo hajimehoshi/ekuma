@@ -176,6 +176,29 @@ func TestLongDerivedConstructorDepth(t *testing.T) {
 	}
 }
 
+func TestLocaleComparePollsWithoutIntl(t *testing.T) {
+	cx := newTestContext(t)
+	if _, err := runScript(cx, "setup", `
+		if (typeof Intl !== "undefined") throw new Error("expected default locale comparison");
+		const a = "a".repeat(1 << 20), b = a + "b";
+		a.length + b.length;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	cx.StartPollWatchdog(0)
+	v, err := runScript(cx, "compare", `a.localeCompare(b)`)
+	polls, _ := cx.StopPollWatchdog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.IsNumber() || v.Number() >= 0 {
+		t.Error("expected a to sort before b")
+	}
+	if polls < 10 {
+		t.Errorf("polls = %d, want >= 10", polls)
+	}
+}
+
 // TestSearchPollsForLongPattern checks that preparing the search for a long pattern that could
 // match inside a surrogate pair polls.
 func TestSearchPollsForLongPattern(t *testing.T) {

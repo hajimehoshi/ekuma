@@ -150,10 +150,10 @@ func releaseScratch[S ~[]E, E any](s S) S {
 
 func (p *Parser) fail() {
 	cx := p.cx
-	pos := wtf8.Len(p.src[:p.pos])
 	if p.pos >= len(p.src) {
 		cx.ThrowSyntaxError("unexpected end of JSON input")
 	}
+	pos := wtf8.LenPoll(p.src[:p.pos], cx.Poll)
 	c := p.src[p.pos]
 	if c >= 0x20 && c < 0x7f {
 		cx.ThrowSyntaxError("unexpected character '" + string(rune(c)) + "' in JSON at position " + strconv.Itoa(pos))
