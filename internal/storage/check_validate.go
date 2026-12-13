@@ -48,3 +48,52 @@ func (r *RealmPart) checkArrayProtoPlain() {
 		panic("storage: the prototypes of plain arrays are not plain")
 	}
 }
+
+// CheckArrayInvariants panics if o violates internal array storage invariants.
+func (o *Object) CheckArrayInvariants() {
+	if o == nil || o.kind != KindArray {
+		return
+	}
+	if o.pinned&packedMask == packedMask {
+		panic("storage: array has both packedInts and packedNums set")
+	}
+	if int64(o.ElemCount()) > int64(o.length) {
+		panic("storage: array ElemCount exceeds length")
+	}
+	if o.isPackedInts() {
+		if o.pinned&sharedElems != 0 {
+			panic("storage: packedInts array has sharedElems set")
+		}
+	} else if !o.isPacked() {
+		full := o.elems[:cap(o.elems)]
+		for i := len(o.elems); i < len(full); i++ {
+			// Numbers and holes point to static singletons that keep nothing alive; any other
+			// non-nil pointer in spare capacity [len:cap] retains a dead heap object.
+			if full[i].o != nil && full[i].o != numberObject && !full[i].IsHole() {
+				panic("storage: boxed array has uncleared object pointer in spare capacity [len:cap]")
+			}
+		}
+		if o.pinned&sharedElems != 0 {
+			for _, v := range o.elems {
+				if v.IsHole() {
+					panic("storage: sharedElems array contains a hole")
+				}
+			}
+		}
+	}
+	for _, k := range o.shape.Keys() {
+		if k.kind != KindString {
+			continue
+		}
+		if idx, ok := k.ArrayIndex(); ok {
+			if o.flags&objSparse == 0 {
+				panic("storage: array has index property in shape without objSparse flag")
+			}
+			if uint64(idx) < uint64(o.ElemCount()) {
+				if o.isPacked() || !o.elems[idx].IsHole() {
+					panic("storage: array index property exists in both dense elements and shape")
+				}
+			}
+		}
+	}
+}
