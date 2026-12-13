@@ -6,6 +6,7 @@ package engine_test
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/engine"
@@ -54,4 +55,91 @@ func TestNotifyDuringDiscard(t *testing.T) {
 	if ran, err := live.RunJobs(); !ran || err != nil {
 		t.Errorf("live waiter: RunJobs = %v, %v, want true, nil", ran, err)
 	}
+}
+
+func TestAsyncWaitersShrinkAfterBurst(t *testing.T) {
+	const burst = 300
+
+	t.Run("AllNotified", func(t *testing.T) {
+		cx := newTestContext(t)
+		notifier := newTestContext(t)
+		block := storage.NewSharedDataBlock(4, -1)
+		b := cx.NewSharedArrayBufferObject(nil, block)
+		ta := cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1).ExtState().(*storage.TypedArray)
+		nb := notifier.NewSharedArrayBufferObject(nil, block).ExtState().(*storage.ArrayBuffer)
+
+		for range burst {
+			if _, ok := cx.Wait(ta, 0, 0, 10_000, true); !ok {
+				t.Fatal("waitAsync did not register a waiter")
+			}
+		}
+		if got := notifier.NotifyWaiters(nb, 0, math.Inf(1)); got != burst {
+			t.Errorf("NotifyWaiters = %d, want %d", got, burst)
+		}
+		if _, err := cx.RunJobs(); err != nil {
+			t.Fatal(err)
+		}
+
+		allLen, allPeak, timedLen, timedCap, hasAllMap := engine.AsyncWaitersStats(cx)
+		if allLen != 0 || allPeak != 0 || hasAllMap {
+			t.Errorf("after draining all: allLen=%d allPeak=%d hasAllMap=%v, want 0, 0, false", allLen, allPeak, hasAllMap)
+		}
+		if timedLen != 0 || timedCap != 0 {
+			t.Errorf("after draining all: timedLen=%d timedCap=%d, want 0, 0", timedLen, timedCap)
+		}
+	})
+
+	t.Run("OneLongLivedRemains", func(t *testing.T) {
+		now := time.Unix(1_000_000, 0)
+		cx := newTestContext(t)
+		cx.SetClock(func() time.Time { return now })
+		notifier := newTestContext(t)
+		block := storage.NewSharedDataBlock(4, -1)
+		b := cx.NewSharedArrayBufferObject(nil, block)
+		ta := cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1).ExtState().(*storage.TypedArray)
+		nb := notifier.NewSharedArrayBufferObject(nil, block).ExtState().(*storage.ArrayBuffer)
+
+		// One long-timeout waiter plus a burst of short-timeout waiters.
+		if _, ok := cx.Wait(ta, 0, 0, 60_000, true); !ok {
+			t.Fatal("long waitAsync did not register a waiter")
+		}
+		for range burst {
+			if _, ok := cx.Wait(ta, 0, 0, 10, true); !ok {
+				t.Fatal("short waitAsync did not register a waiter")
+			}
+		}
+
+		// Expire all short-timeout waiters while the long-lived waiter remains.
+		now = now.Add(time.Second)
+		if _, err := cx.RunJobs(); err != nil {
+			t.Fatal(err)
+		}
+
+		allLen, allPeak, timedLen, timedCap, hasAllMap := engine.AsyncWaitersStats(cx)
+		if allLen != 1 || !hasAllMap {
+			t.Errorf("with one survivor: allLen=%d hasAllMap=%v, want 1, true", allLen, hasAllMap)
+		}
+		if allPeak >= 64 {
+			t.Errorf("with one survivor: allPeak=%d, want < 64", allPeak)
+		}
+		if timedLen != 1 {
+			t.Errorf("with one survivor: timedLen=%d, want 1", timedLen)
+		}
+		if timedCap >= 64 {
+			t.Errorf("with one survivor: timedCap=%d, want < 64", timedCap)
+		}
+
+		// Notify the last waiter and verify full release.
+		if got := notifier.NotifyWaiters(nb, 0, 1); got != 1 {
+			t.Errorf("NotifyWaiters(last) = %d, want 1", got)
+		}
+		if _, err := cx.RunJobs(); err != nil {
+			t.Fatal(err)
+		}
+		allLen, allPeak, timedLen, timedCap, hasAllMap = engine.AsyncWaitersStats(cx)
+		if allLen != 0 || allPeak != 0 || hasAllMap || timedLen != 0 || timedCap != 0 {
+			t.Errorf("after final notify: allLen=%d allPeak=%d hasAllMap=%v timedLen=%d timedCap=%d, want all zero/false",
+				allLen, allPeak, hasAllMap, timedLen, timedCap)
+		}
+	})
 }

@@ -60,7 +60,11 @@ func (s *Lists[T]) Add(index int, w *Waiter[T]) {
 	w.index = index
 	w.listed = true
 	w.pos = l.base + len(l.entries)
+	oldCap := cap(l.entries)
 	l.entries = append(l.entries, weak.Make(w))
+	if cap(l.entries) != oldCap {
+		l.head = 0
+	}
 	l.listed++
 	s.addsSinceSweep++
 }
@@ -73,10 +77,7 @@ func (s *Lists[T]) Remove(w *Waiter[T]) bool {
 	}
 	l := s.lists[w.index]
 	l.remove(w)
-	if l.listed == 0 {
-		delete(s.lists, w.index)
-		s.compact()
-	}
+	s.compactList(w.index, l)
 	return true
 }
 
@@ -109,11 +110,24 @@ func (s *Lists[T]) removeFirst(index int, count float64) []*Waiter[T] {
 	clear(l.entries[:n])
 	l.entries = l.entries[n:]
 	l.base += n
+	l.head += n
+	s.compactList(index, l)
+	return ws
+}
+
+func (s *Lists[T]) compactList(index int, l *list[T]) {
 	if l.listed == 0 {
 		delete(s.lists, index)
 		s.compact()
+		return
 	}
-	return ws
+	if backingCap := l.head + cap(l.entries); backingCap >= minCompactPeak && l.listed*4 < backingCap {
+		l.sweep()
+		if l.listed == 0 {
+			delete(s.lists, index)
+			s.compact()
+		}
+	}
 }
 
 // Len returns the number of indices currently holding waiter lists.
@@ -170,6 +184,9 @@ type list[T any] struct {
 	entries []weak.Pointer[Waiter[T]]
 	base    int
 
+	// head is the number of elements sliced off the front of the current backing array.
+	head int
+
 	// listed is the number of the waiters in entries that are listed, collected ones included.
 	listed int
 
@@ -200,10 +217,11 @@ func (l *list[T]) sweep() {
 		l.entries[n] = e
 		n++
 	}
-	if cap(l.entries) >= minCompactPeak && n*4 <= cap(l.entries) {
+	if backingCap := l.head + cap(l.entries); backingCap >= minCompactPeak && n*4 <= backingCap {
 		compacted := make([]weak.Pointer[Waiter[T]], n)
 		copy(compacted, l.entries[:n])
 		l.entries = compacted
+		l.head = 0
 	} else {
 		clear(l.entries[n:])
 		l.entries = l.entries[:n]

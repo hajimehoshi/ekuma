@@ -5,6 +5,7 @@ package engine
 
 import (
 	"container/heap"
+	"maps"
 	"math"
 	"runtime"
 	"sync"
@@ -322,7 +323,7 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 					if !cx.asyncWaiters.has(w) {
 						return
 					}
-					cx.asyncWaiters.remove(w)
+					cx.asyncWaiters.remove(cx, w)
 				}
 				// A post still in flight forwards its own notification if abort wins.
 				if !unlist(w) && (!async || cx.mailbox.abort(w)) {
@@ -523,7 +524,6 @@ func (ag *agent) post(w *waiter) bool {
 // resolveWaiter implements EnqueueResolveInAgentJob for the asynchronous waiter w of ag, which is
 // no longer in its list.
 func (ag *agent) resolveWaiter(w *waiter, result wtf8.String) {
-	ag.asyncWaiters.remove(w)
 	// Settling a waiter is an agent task. Its promise reactions use their own
 	// realms' microtask queues.
 	ag.jobs.enqueue(job{
@@ -534,6 +534,7 @@ func (ag *agent) resolveWaiter(w *waiter, result wtf8.String) {
 			context: w.Data.promiseContext,
 		},
 	})
+	ag.asyncWaiters.remove(ag, w)
 }
 
 // receiveNotifications queues resolve jobs for waiters posted to the mailbox.
@@ -722,7 +723,7 @@ func (cx *ExecutionContext) expireWaiters() {
 		}
 		for {
 			pacer.Step(cx)
-			w, ok := cx.asyncWaiters.popExpired(now)
+			w, ok := cx.asyncWaiters.popExpired(cx, now)
 			if !ok {
 				return
 			}
@@ -762,6 +763,14 @@ func (s *asyncWaiterBlocks) sweepBlock(blk *storage.SharedDataBlock) {
 	}
 }
 
+const (
+	// minShrinkWaitersPeak is the smallest peak map size at which asyncWaiters reallocates s.all.
+	minShrinkWaitersPeak = 64
+
+	// minShrinkTimedCap is the smallest slice capacity at which asyncWaiters shrinks s.timed.
+	minShrinkTimedCap = 64
+)
+
 // asyncWaiters holds the waiters of Atomics.waitAsync of an agent until the job that resolves
 // their promise is queued.
 // The waiter lists of the data blocks refer to them weakly, so that an agent that is dropped while
@@ -777,6 +786,9 @@ type asyncWaiters struct {
 	// resolves its promise is queued, which waits for the mailbox when another agent notified the
 	// waiter first.
 	all map[*waiter]struct{}
+
+	// allPeak is the largest len(all) since the map was allocated or shrunk.
+	allPeak int
 
 	// cleanupToken, cleanup, and blocks register a single GC cleanup for the agent while it
 	// has pending asynchronous waiters so dead entries are swept from live shared data blocks.
@@ -804,6 +816,9 @@ func (s *asyncWaiters) add(w *waiter) {
 		s.all = map[*waiter]struct{}{}
 	}
 	s.all[w] = struct{}{}
+	if len(s.all) > s.allPeak {
+		s.allPeak = len(s.all)
+	}
 	if s.blocks == nil {
 		s.blocks = &asyncWaiterBlocks{
 			blocks: map[weak.Pointer[storage.SharedDataBlock]]int{},
@@ -823,7 +838,7 @@ func (s *asyncWaiters) setDeadline(w *waiter, deadline time.Time) {
 }
 
 // remove removes w and its deadline, if it has one.
-func (s *asyncWaiters) remove(w *waiter) {
+func (s *asyncWaiters) remove(poller poll.Poller, w *waiter) {
 	if _, ok := s.all[w]; ok {
 		delete(s.all, w)
 		if s.blocks != nil {
@@ -837,9 +852,39 @@ func (s *asyncWaiters) remove(w *waiter) {
 				s.clearCleanup()
 			}
 		}
+		s.shrinkAll()
 	}
 	if w.Data.timedIndex >= 0 {
 		heap.Remove(&s.timed, w.Data.timedIndex)
+		s.shrinkTimed(poller)
+	}
+}
+
+func (s *asyncWaiters) shrinkAll() {
+	n := len(s.all)
+	if n == 0 {
+		s.all = nil
+		s.allPeak = 0
+		return
+	}
+	if s.allPeak >= minShrinkWaitersPeak && n*4 <= s.allPeak {
+		shrunk := make(map[*waiter]struct{}, n)
+		maps.Copy(shrunk, s.all)
+		s.all = shrunk
+		s.allPeak = n
+	}
+}
+
+func (s *asyncWaiters) shrinkTimed(poller poll.Poller) {
+	n := len(s.timed)
+	if n == 0 {
+		s.timed = nil
+		return
+	}
+	if cap(s.timed) >= minShrinkTimedCap && n*4 <= cap(s.timed) {
+		shrunk := make(waiterHeap, n)
+		poll.Copy(poller, shrunk, s.timed)
+		s.timed = shrunk
 	}
 }
 
@@ -863,9 +908,11 @@ func (s *asyncWaiters) earliestDeadline() (time.Time, bool) {
 
 // popExpired returns the waiter with the earliest deadline, if that is not after now. It removes
 // the deadline but not the waiter.
-func (s *asyncWaiters) popExpired(now time.Time) (*waiter, bool) {
+func (s *asyncWaiters) popExpired(poller poll.Poller, now time.Time) (*waiter, bool) {
 	if len(s.timed) == 0 || s.timed[0].Data.deadline.After(now) {
 		return nil, false
 	}
-	return heap.Pop(&s.timed).(*waiter), true
+	w := heap.Pop(&s.timed).(*waiter)
+	s.shrinkTimed(poller)
+	return w, true
 }

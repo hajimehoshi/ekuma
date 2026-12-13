@@ -12,3 +12,12 @@ func (s *Lists[T]) HasMap() bool {
 func (s *Lists[T]) Peak() int {
 	return s.peak
 }
+
+// ListBackingCap returns the total backing capacity pinned by the list at index, or 0 if absent.
+func (s *Lists[T]) ListBackingCap(index int) int {
+	l := s.lists[index]
+	if l == nil {
+		return 0
+	}
+	return l.head + cap(l.entries)
+}

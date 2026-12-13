@@ -763,3 +763,8 @@ func IsModuleEvaluated(m *Module) bool {
 func ModuleCycleRoot(m *Module) *Module {
 	return m.cycleRoot()
 }
+
+// AsyncWaitersStats returns internal sizing metrics of cx's asyncWaiters.
+func AsyncWaitersStats(cx *ExecutionContext) (allLen, allPeak, timedLen, timedCap int, hasAllMap bool) {
+	return len(cx.asyncWaiters.all), cx.asyncWaiters.allPeak, len(cx.asyncWaiters.timed), cap(cx.asyncWaiters.timed), cx.asyncWaiters.all != nil
+}

@@ -178,3 +178,58 @@ func TestAddAmortizedSweepReclaimsUntouchedIndices(t *testing.T) {
 		t.Error("HasMap after removing last waiter = true, want false")
 	}
 }
+
+func TestSingleIndexPartialDrainCompacts(t *testing.T) {
+	const n = 256
+
+	t.Run("Remove", func(t *testing.T) {
+		var lists waiterlist.Lists[int]
+		waiters := make([]*waiterlist.Waiter[int], n)
+		for i := range n {
+			waiters[i] = &waiterlist.Waiter[int]{
+				Data: i,
+			}
+			lists.Add(0, waiters[i])
+		}
+		for i := range n - 1 {
+			if !lists.Remove(waiters[i]) {
+				t.Fatalf("Remove(%d) = false, want true", i)
+			}
+		}
+		if got := lists.ListBackingCap(0); got >= 64 {
+			t.Errorf("ListBackingCap after Remove drain = %d, want < 64", got)
+		}
+		rem := lists.RemoveFirst(0, math.Inf(1))
+		if len(rem) != 1 || rem[0] != waiters[n-1] {
+			t.Errorf("remaining waiter = %v, want [%v]", rem, waiters[n-1])
+		}
+		if lists.HasMap() {
+			t.Error("HasMap after draining last waiter = true, want false")
+		}
+	})
+
+	t.Run("RemoveFirst", func(t *testing.T) {
+		var lists waiterlist.Lists[int]
+		waiters := make([]*waiterlist.Waiter[int], n)
+		for i := range n {
+			waiters[i] = &waiterlist.Waiter[int]{
+				Data: i,
+			}
+			lists.Add(0, waiters[i])
+		}
+		got := lists.RemoveFirst(0, n-1)
+		if len(got) != n-1 {
+			t.Errorf("RemoveFirst count = %d, want %d", len(got), n-1)
+		}
+		if gotCap := lists.ListBackingCap(0); gotCap >= 64 {
+			t.Errorf("ListBackingCap after RemoveFirst partial drain = %d, want < 64", gotCap)
+		}
+		rem := lists.RemoveFirst(0, math.Inf(1))
+		if len(rem) != 1 || rem[0] != waiters[n-1] {
+			t.Errorf("remaining waiter = %v, want [%v]", rem, waiters[n-1])
+		}
+		if lists.HasMap() {
+			t.Error("HasMap after draining last waiter = true, want false")
+		}
+	})
+}
