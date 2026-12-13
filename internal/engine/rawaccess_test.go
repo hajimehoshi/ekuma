@@ -121,50 +121,52 @@ var unguardedUses = map[string]map[string]int{
 // unguardedUses are those listed there. It does not see a function value made from an operation
 // in storage.
 func TestUnguardedOperations(t *testing.T) {
-	prog := checkProgram(t, "../../...")
-	inStorage := func(_ *types.Info, file *ast.File) map[*ast.Ident]bool {
-		ids := map[*ast.Ident]bool{}
-		if file.Name.Name != "storage" {
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		inStorage := func(_ *types.Info, file *ast.File) map[*ast.Ident]bool {
+			ids := map[*ast.Ident]bool{}
+			if file.Name.Name != "storage" {
+				return ids
+			}
+			ast.Inspect(file, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok {
+					ids[id] = true
+				}
+				return true
+			})
 			return ids
 		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok {
-				ids[id] = true
-			}
-			return true
-		})
-		return ids
-	}
-	for _, name := range slices.Sorted(maps.Keys(unguardedUses)) {
-		prog.checkUseCounts(t, "use of "+name, prog.function(t, name), useCounts{
-			"": unguardedUses[name],
-		}, inStorage)
-	}
+		for _, name := range slices.Sorted(maps.Keys(unguardedUses)) {
+			prog.checkUseCounts(t, "use of "+name, prog.function(t, name), useCounts{
+				"": unguardedUses[name],
+			}, inStorage)
+		}
+	})
 }
 
 // TestRawAccess tests that only the interpreter uses storage.Raw, apart from the files that check the
 // others in the ekumavalidate build, and how often it stores through it.
 func TestRawAccess(t *testing.T) {
-	prog := checkProgram(t, "../../...")
-	prog.checkUses(t, useRule{
-		what:         "raw access to an object",
-		objs:         prog.function(t, "Object.Raw"),
-		owners:       []string{"agent.exec", "agent.execFast"},
-		skipValidate: true,
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		prog.checkUses(t, useRule{
+			what:         "raw access to an object",
+			objs:         prog.function(t, "Object.Raw"),
+			owners:       []string{"agent.exec", "agent.execFast"},
+			skipValidate: true,
+		})
+		methods := map[string]bool{}
+		for m := range prog.typ(t, "Raw").Methods() {
+			methods[m.Name()] = true
+		}
+		for name, owners := range rawStoreCalls {
+			want := useCounts{"fast or slow interpreter": owners}
+			prog.checkUseCounts(t, "call of Raw."+name, prog.function(t, "Raw."+name), want, nil)
+			delete(methods, name)
+		}
+		for _, name := range rawLoadMethods {
+			delete(methods, name)
+		}
+		for _, name := range slices.Sorted(maps.Keys(methods)) {
+			t.Errorf("Raw.%s is in neither list", name)
+		}
 	})
-	methods := map[string]bool{}
-	for m := range prog.typ(t, "Raw").Methods() {
-		methods[m.Name()] = true
-	}
-	for name, owners := range rawStoreCalls {
-		want := useCounts{"fast or slow interpreter": owners}
-		prog.checkUseCounts(t, "call of Raw."+name, prog.function(t, "Raw."+name), want, nil)
-		delete(methods, name)
-	}
-	for _, name := range rawLoadMethods {
-		delete(methods, name)
-	}
-	for _, name := range slices.Sorted(maps.Keys(methods)) {
-		t.Errorf("Raw.%s is in neither list", name)
-	}
 }

@@ -105,14 +105,15 @@ var protoQueries = useCounts{
 // files, the files of the ekumavalidate build that check the others, and files that the build
 // constraints of the running test exclude.
 func TestPrototypeWalks(t *testing.T) {
-	prog := checkProgram(t, "../../...")
-	proto := prog.field(t, "shape", "proto")
-	protoObjs := append([]types.Object{proto}, prog.function(t, "Shape.Proto")...)
-	prog.checkUseCounts(t, "read of a prototype", protoObjs, protoReads, func(info *types.Info, file *ast.File) map[*ast.Ident]bool {
-		return storesAndCopies(info, file, proto)
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		proto := prog.field(t, "shape", "proto")
+		protoObjs := append([]types.Object{proto}, prog.function(t, "Shape.Proto")...)
+		prog.checkUseCounts(t, "read of a prototype", protoObjs, protoReads, func(info *types.Info, file *ast.File) map[*ast.Ident]bool {
+			return storesAndCopies(info, file, proto)
+		})
+		queries := append(prog.function(t, "ExecutionContext.ProtoOf"), prog.function(t, "ExecutionContext.proxyGetPrototypeOf")...)
+		prog.checkUseCounts(t, "query of a prototype", queries, protoQueries, nil)
 	})
-	queries := append(prog.function(t, "ExecutionContext.ProtoOf"), prog.function(t, "ExecutionContext.proxyGetPrototypeOf")...)
-	prog.checkUseCounts(t, "query of a prototype", queries, protoQueries, nil)
 }
 
 // storesAndCopies returns the uses of field in file that store to it, or that are the value

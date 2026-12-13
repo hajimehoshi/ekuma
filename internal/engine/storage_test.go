@@ -127,145 +127,146 @@ var bufferExceptions = map[string]storageException{
 // (agent.clearStale clears those), composite literals of new objects, local copies of a slice,
 // and stores of single values.
 func TestValueStorageOwnership(t *testing.T) {
-	prog := checkProgram(t, "../../...")
-	object := map[types.Object]bool{
-		prog.field(t, "Object", "slots"):     true,
-		prog.field(t, "objectTail", "elems"): true,
-	}
-	// Assigning one of these replaces slots or elems at once.
-	whole := []*types.Named{
-		prog.typ(t, "objectTail"),
-		prog.typ(t, "propertyObject"),
-		prog.typ(t, "plainObject"),
-		prog.typ(t, "Object"),
-	}
-	properties := prog.field(t, "Object", "objectTail")
-	buffers := map[types.Object]bool{
-		prog.field(t, "agent", "natives"):             true,
-		prog.field(t, "agent", "openUpvals"):          true,
-		prog.field(t, "generator", "openUpvals"):      true,
-		prog.field(t, "generator", "scopes"):          true,
-		prog.field(t, "frame", "scopes"):              true,
-		prog.field(t, "asyncState", "queue"):          true,
-		prog.field(t, "DisposeCapability", "stack"):   true,
-		prog.field(t, "rejectionTracker", "promises"): true,
-		prog.field(t, "jobQueue", "jobs"):             true,
-	}
-	for _, exceptions := range []map[string]storageException{objectStorageExceptions, bufferExceptions} {
-		for name := range exceptions {
-			prog.checkUnique(t, name)
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		object := map[types.Object]bool{
+			prog.field(t, "Object", "slots"):     true,
+			prog.field(t, "objectTail", "elems"): true,
 		}
-	}
-
-	// base returns the expression that e is a slice of.
-	base := func(e ast.Expr) ast.Expr {
-		for {
-			s, ok := ast.Unparen(e).(*ast.SliceExpr)
-			if !ok {
-				return e
-			}
-			e = s.X
+		// Assigning one of these replaces slots or elems at once.
+		whole := []*types.Named{
+			prog.typ(t, "objectTail"),
+			prog.typ(t, "propertyObject"),
+			prog.typ(t, "plainObject"),
+			prog.typ(t, "Object"),
 		}
-	}
-	// isWhole reports whether typ is one of whole, and not a pointer to it.
-	isWhole := func(typ types.Type) bool {
-		_, ok := types.Unalias(typ).(*types.Named)
-		return ok && slices.ContainsFunc(whole, func(w *types.Named) bool {
-			return isType(typ, w)
-		})
-	}
-
-	objectCounts, bufferCounts := map[string]int{}, map[string]int{}
-	for _, p := range prog.pkgs {
-		fieldOf := func(e ast.Expr) types.Object {
-			if sel, ok := ast.Unparen(e).(*ast.SelectorExpr); ok {
-				return used(p.info.Uses[sel.Sel])
-			}
-			return nil
+		properties := prog.field(t, "Object", "objectTail")
+		buffers := map[types.Object]bool{
+			prog.field(t, "agent", "natives"):             true,
+			prog.field(t, "agent", "openUpvals"):          true,
+			prog.field(t, "generator", "openUpvals"):      true,
+			prog.field(t, "generator", "scopes"):          true,
+			prog.field(t, "frame", "scopes"):              true,
+			prog.field(t, "asyncState", "queue"):          true,
+			prog.field(t, "DisposeCapability", "stack"):   true,
+			prog.field(t, "rejectionTracker", "promises"): true,
+			prog.field(t, "jobQueue", "jobs"):             true,
 		}
-		isAppend := func(call *ast.CallExpr) bool {
-			id, ok := ast.Unparen(call.Fun).(*ast.Ident)
-			if !ok {
-				return false
+		for _, exceptions := range []map[string]storageException{objectStorageExceptions, bufferExceptions} {
+			for name := range exceptions {
+				prog.checkUnique(t, name)
 			}
-			b, ok := p.info.Uses[id].(*types.Builtin)
-			return ok && b.Name() == "append"
 		}
 
-		for _, file := range p.files {
-			if p.path == storagePath && filepath.Base(p.fset.Position(file.Pos()).Filename) == "valuestorage.go" {
-				continue
-			}
-			for _, decl := range file.Decls {
-				report := func(pos token.Pos, exceptions map[string]storageException, counts map[string]int, msg string) {
-					owner := prog.owner(&p, decl, slices.Collect(maps.Keys(exceptions)))
-					counts[owner]++
-					if counts[owner] > exceptions[owner].count {
-						t.Errorf("%v: %s in %s", p.fset.Position(pos), msg, owner)
-					}
+		// base returns the expression that e is a slice of.
+		base := func(e ast.Expr) ast.Expr {
+			for {
+				s, ok := ast.Unparen(e).(*ast.SliceExpr)
+				if !ok {
+					return e
 				}
-				// assigned holds the appends whose result an assignment reported already stores.
-				assigned := map[ast.Expr]bool{}
-				ast.Inspect(decl, func(n ast.Node) bool {
-					switch n := n.(type) {
-					case *ast.AssignStmt:
-						if n.Tok == token.DEFINE {
-							return true
-						}
-						for i, l := range n.Lhs {
-							f := fieldOf(l)
-							star, _ := ast.Unparen(l).(*ast.StarExpr)
-							switch {
-							case object[f], f != nil && f == properties, star != nil && isWhole(p.info.TypeOf(star)):
-								report(l.Pos(), objectStorageExceptions, objectCounts, "assignment of object storage")
-								if len(n.Lhs) == len(n.Rhs) {
-									assigned[ast.Unparen(n.Rhs[i])] = true
-								}
-							case buffers[f] && len(n.Lhs) == len(n.Rhs):
-								if _, ok := ast.Unparen(n.Rhs[i]).(*ast.SliceExpr); ok {
-									report(l.Pos(), bufferExceptions, bufferCounts, "reslice of a buffer")
-								}
-							}
-						}
-					case *ast.RangeStmt:
-						for _, e := range []ast.Expr{n.Key, n.Value} {
-							if e != nil && object[fieldOf(e)] {
-								report(e.Pos(), objectStorageExceptions, objectCounts, "assignment of object storage")
-							}
-						}
-					case *ast.UnaryExpr:
-						if n.Op == token.AND && object[fieldOf(n.X)] {
-							report(n.Pos(), objectStorageExceptions, objectCounts, "pointer to object storage")
-						}
-					case *ast.CallExpr:
-						if isAppend(n) && !assigned[n] && object[fieldOf(base(n.Args[0]))] {
-							report(n.Pos(), objectStorageExceptions, objectCounts, "append to object storage")
+				e = s.X
+			}
+		}
+		// isWhole reports whether typ is one of whole, and not a pointer to it.
+		isWhole := func(typ types.Type) bool {
+			_, ok := types.Unalias(typ).(*types.Named)
+			return ok && slices.ContainsFunc(whole, func(w *types.Named) bool {
+				return isType(typ, w)
+			})
+		}
+
+		objectCounts, bufferCounts := map[string]int{}, map[string]int{}
+		for _, p := range prog.pkgs {
+			fieldOf := func(e ast.Expr) types.Object {
+				if sel, ok := ast.Unparen(e).(*ast.SelectorExpr); ok {
+					return used(p.info.Uses[sel.Sel])
+				}
+				return nil
+			}
+			isAppend := func(call *ast.CallExpr) bool {
+				id, ok := ast.Unparen(call.Fun).(*ast.Ident)
+				if !ok {
+					return false
+				}
+				b, ok := p.info.Uses[id].(*types.Builtin)
+				return ok && b.Name() == "append"
+			}
+
+			for _, file := range p.files {
+				if p.path == storagePath && filepath.Base(p.fset.Position(file.Pos()).Filename) == "valuestorage.go" {
+					continue
+				}
+				for _, decl := range file.Decls {
+					report := func(pos token.Pos, exceptions map[string]storageException, counts map[string]int, msg string) {
+						owner := prog.owner(&p, decl, slices.Collect(maps.Keys(exceptions)))
+						counts[owner]++
+						if counts[owner] > exceptions[owner].count {
+							t.Errorf("%v: %s in %s", p.fset.Position(pos), msg, owner)
 						}
 					}
-					return true
-				})
+					// assigned holds the appends whose result an assignment reported already stores.
+					assigned := map[ast.Expr]bool{}
+					ast.Inspect(decl, func(n ast.Node) bool {
+						switch n := n.(type) {
+						case *ast.AssignStmt:
+							if n.Tok == token.DEFINE {
+								return true
+							}
+							for i, l := range n.Lhs {
+								f := fieldOf(l)
+								star, _ := ast.Unparen(l).(*ast.StarExpr)
+								switch {
+								case object[f], f != nil && f == properties, star != nil && isWhole(p.info.TypeOf(star)):
+									report(l.Pos(), objectStorageExceptions, objectCounts, "assignment of object storage")
+									if len(n.Lhs) == len(n.Rhs) {
+										assigned[ast.Unparen(n.Rhs[i])] = true
+									}
+								case buffers[f] && len(n.Lhs) == len(n.Rhs):
+									if _, ok := ast.Unparen(n.Rhs[i]).(*ast.SliceExpr); ok {
+										report(l.Pos(), bufferExceptions, bufferCounts, "reslice of a buffer")
+									}
+								}
+							}
+						case *ast.RangeStmt:
+							for _, e := range []ast.Expr{n.Key, n.Value} {
+								if e != nil && object[fieldOf(e)] {
+									report(e.Pos(), objectStorageExceptions, objectCounts, "assignment of object storage")
+								}
+							}
+						case *ast.UnaryExpr:
+							if n.Op == token.AND && object[fieldOf(n.X)] {
+								report(n.Pos(), objectStorageExceptions, objectCounts, "pointer to object storage")
+							}
+						case *ast.CallExpr:
+							if isAppend(n) && !assigned[n] && object[fieldOf(base(n.Args[0]))] {
+								report(n.Pos(), objectStorageExceptions, objectCounts, "append to object storage")
+							}
+						}
+						return true
+					})
+				}
 			}
 		}
-	}
-	for _, tc := range []struct {
-		exceptions map[string]storageException
-		counts     map[string]int
-	}{
-		{
-			exceptions: objectStorageExceptions,
-			counts:     objectCounts,
-		},
-		{
-			exceptions: bufferExceptions,
-			counts:     bufferCounts,
-		},
-	} {
-		for name, e := range tc.exceptions {
-			if got := tc.counts[name]; got < e.count {
-				t.Errorf("%s: got %d places, want %d (%s)", name, got, e.count, e.reason)
+		for _, tc := range []struct {
+			exceptions map[string]storageException
+			counts     map[string]int
+		}{
+			{
+				exceptions: objectStorageExceptions,
+				counts:     objectCounts,
+			},
+			{
+				exceptions: bufferExceptions,
+				counts:     bufferCounts,
+			},
+		} {
+			for name, e := range tc.exceptions {
+				if got := tc.counts[name]; got < e.count {
+					t.Errorf("%s: got %d places, want %d (%s)", name, got, e.count, e.reason)
+				}
 			}
 		}
-	}
+	})
 }
 
 // sharedTailExceptions are the functions that store the function state or the internal state of
@@ -286,75 +287,76 @@ var sharedTailExceptions = map[string]storageException{
 // objects that need neither: through Object.ownTail, through the tail of an allocation that has one
 // of its own, or in sharedTailExceptions. The assignments of elems are in TestValueStorageOwnership.
 func TestSharedTailWrites(t *testing.T) {
-	prog := checkProgram(t, "../../...")
-	tail := prog.field(t, "Object", "objectTail")
-	watched := map[types.Object]bool{
-		prog.field(t, "objectTail", "fn"):  true,
-		prog.field(t, "objectTail", "ext"): true,
-	}
-	for name := range sharedTailExceptions {
-		prog.checkUnique(t, name)
-	}
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		tail := prog.field(t, "Object", "objectTail")
+		watched := map[types.Object]bool{
+			prog.field(t, "objectTail", "fn"):  true,
+			prog.field(t, "objectTail", "ext"): true,
+		}
+		for name := range sharedTailExceptions {
+			prog.checkUnique(t, name)
+		}
 
-	counts := map[string]int{}
-	for _, p := range prog.pkgs {
-		// throughTail reports whether e is a watched field reached through the tail pointer.
-		throughTail := func(e ast.Expr) bool {
-			sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
-			if !ok || !watched[used(p.info.Uses[sel.Sel])] {
-				return false
-			}
-			typ := p.info.TypeOf(sel.X)
-			_, index, _ := types.LookupFieldOrMethod(typ, true, p.info.Uses[sel.Sel].Pkg(), sel.Sel.Name)
-			for _, i := range index[:max(len(index)-1, 0)] {
-				if ptr, ok := typ.Underlying().(*types.Pointer); ok {
-					typ = ptr.Elem()
-				}
-				st, ok := typ.Underlying().(*types.Struct)
-				if !ok {
+		counts := map[string]int{}
+		for _, p := range prog.pkgs {
+			// throughTail reports whether e is a watched field reached through the tail pointer.
+			throughTail := func(e ast.Expr) bool {
+				sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
+				if !ok || !watched[used(p.info.Uses[sel.Sel])] {
 					return false
 				}
-				f := st.Field(i)
-				if f.Origin() == tail {
-					return true
-				}
-				typ = f.Type()
-			}
-			return false
-		}
-		for _, file := range p.files {
-			for _, decl := range file.Decls {
-				report := func(pos token.Pos, msg string) {
-					owner := prog.owner(&p, decl, slices.Collect(maps.Keys(sharedTailExceptions)))
-					counts[owner]++
-					if counts[owner] > sharedTailExceptions[owner].count {
-						t.Errorf("%v: %s in %s", p.fset.Position(pos), msg, owner)
+				typ := p.info.TypeOf(sel.X)
+				_, index, _ := types.LookupFieldOrMethod(typ, true, p.info.Uses[sel.Sel].Pkg(), sel.Sel.Name)
+				for _, i := range index[:max(len(index)-1, 0)] {
+					if ptr, ok := typ.Underlying().(*types.Pointer); ok {
+						typ = ptr.Elem()
 					}
+					st, ok := typ.Underlying().(*types.Struct)
+					if !ok {
+						return false
+					}
+					f := st.Field(i)
+					if f.Origin() == tail {
+						return true
+					}
+					typ = f.Type()
 				}
-				ast.Inspect(decl, func(n ast.Node) bool {
-					switch n := n.(type) {
-					case *ast.AssignStmt:
-						if n.Tok == token.DEFINE {
-							return true
+				return false
+			}
+			for _, file := range p.files {
+				for _, decl := range file.Decls {
+					report := func(pos token.Pos, msg string) {
+						owner := prog.owner(&p, decl, slices.Collect(maps.Keys(sharedTailExceptions)))
+						counts[owner]++
+						if counts[owner] > sharedTailExceptions[owner].count {
+							t.Errorf("%v: %s in %s", p.fset.Position(pos), msg, owner)
 						}
-						for _, l := range n.Lhs {
-							if throughTail(l) {
-								report(l.Pos(), "store through a tail pointer")
+					}
+					ast.Inspect(decl, func(n ast.Node) bool {
+						switch n := n.(type) {
+						case *ast.AssignStmt:
+							if n.Tok == token.DEFINE {
+								return true
+							}
+							for _, l := range n.Lhs {
+								if throughTail(l) {
+									report(l.Pos(), "store through a tail pointer")
+								}
+							}
+						case *ast.UnaryExpr:
+							if n.Op == token.AND && throughTail(n.X) {
+								report(n.Pos(), "pointer through a tail pointer")
 							}
 						}
-					case *ast.UnaryExpr:
-						if n.Op == token.AND && throughTail(n.X) {
-							report(n.Pos(), "pointer through a tail pointer")
-						}
-					}
-					return true
-				})
+						return true
+					})
+				}
 			}
 		}
-	}
-	for name, e := range sharedTailExceptions {
-		if got := counts[name]; got < e.count {
-			t.Errorf("%s: got %d places, want %d (%s)", name, got, e.count, e.reason)
+		for name, e := range sharedTailExceptions {
+			if got := counts[name]; got < e.count {
+				t.Errorf("%s: got %d places, want %d (%s)", name, got, e.count, e.reason)
+			}
 		}
-	}
+	})
 }

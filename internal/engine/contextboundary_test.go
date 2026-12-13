@@ -13,163 +13,165 @@ import (
 )
 
 func TestExecutionContextBoundary(t *testing.T) {
-	prog := checkProgram(t, "../../...")
-	executionContext := prog.typ(t, "ExecutionContext")
-	host, realm, agent := prog.typ(t, "Host"), prog.typ(t, "realm"), prog.typ(t, "agent")
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		executionContext := prog.typ(t, "ExecutionContext")
+		host, realm, agent := prog.typ(t, "Host"), prog.typ(t, "realm"), prog.typ(t, "agent")
 
-	// Only dispatch, restoration and the host entry point may observe the active binding. The
-	// interpreter loop also reads it where the active context is that of the running frame.
-	for _, typ := range prog.forms(executionContext) {
-		if method, _, _ := types.LookupFieldOrMethod(types.NewPointer(typ), true, typ.Obj().Pkg(), "ActiveContext"); method != nil {
-			t.Error("ExecutionContext exposes the active context to built-ins")
-		}
-	}
-	prog.checkUses(t,
-		useRule{
-			what: "active context access",
-			objs: []types.Object{prog.field(t, "agent", "active")},
-			owners: []string{
-				"ExecutionContext.activate", "Host.ActiveContext", "ExecutionContext.runFrame", "ExecutionContext.protect",
-				"agent.exec", "agent.execFast", "agent.checkActive", "agent.install",
-			},
-		},
-		useRule{
-			what: "context activation",
-			objs: prog.function(t, "ExecutionContext.activate"),
-			owners: []string{
-				"NewExecutionContext", "ExecutionContext.Run", "ExecutionContext.enter", "jobEnvelope.enter",
-				"ExecutionContext.enterBoundary", "ExecutionContext.runFrame", "ExecutionContext.callNative",
-				"ExecutionContext.protect", "ExecutionContext.tailArrayLike",
-			},
-		},
-		useRule{
-			what:   "context installation",
-			objs:   prog.function(t, "agent.install"),
-			owners: []string{"agent.exec"},
-		},
-		useRule{
-			what: "owner of a realm part",
-			objs: slices.Concat(
-				[]types.Object{prog.field(t, "realmPart", "owner")},
-				prog.function(t, "RealmPart.Owner"),
-				prog.function(t, "RealmPart.SetOwner"),
-			),
-			owners: []string{"agent.newRealm", "executionContextOf", "agent.exec"},
-		},
-		useRule{
-			what: "waiter lists of a shared data block",
-			objs: slices.Concat(
-				[]types.Object{prog.field(t, "SharedDataBlock", "waiterLists")},
-				prog.function(t, "SharedDataBlock.WaiterLists"),
-				prog.function(t, "SharedDataBlock.SetWaiterLists"),
-			),
-			owners: []string{"waiterListsOf", "compareAndAdd"},
-		},
-		useRule{
-			what: "ScriptOrModule of linked code",
-			objs: slices.Concat(
-				[]types.Object{prog.field(t, "funcProto", "script")},
-				prog.function(t, "FuncProto.Script"),
-				prog.function(t, "FuncProto.SetScript"),
-			),
-			owners: []string{"ExecutionContext.linkFunc", "scriptOrModuleOf"},
-		},
-	)
-
-	checkRealmOwners(t, prog)
-	checkActiveReads(t, prog)
-
-	// Built-ins must switch realms through RealmRef.Enter rather than calling Run or
-	// CreateRealm on a raw ExecutionContext.
-	runMethod := prog.function(t, "ExecutionContext.Run")
-	createRealm := prog.function(t, "agent.CreateRealm")
-	for _, p := range prog.pkgs {
-		if path := strings.TrimPrefix(p.path, modulePath+"/internal/"); path != "json" && path != "builtin" && !strings.HasPrefix(path, "builtin/") {
-			continue
-		}
-		info := &p.info
-		for id, obj := range info.Uses {
-			obj = used(obj)
-			if slices.Contains(runMethod, obj) {
-				t.Errorf("%v: built-in calls ExecutionContext.Run directly; use RealmRef.Enter", p.fset.Position(id.Pos()))
-			}
-			if slices.Contains(createRealm, obj) {
-				t.Errorf("%v: built-in calls CreateRealm directly; use CreateShadowRealm", p.fset.Position(id.Pos()))
+		// Only dispatch, restoration and the host entry point may observe the active binding. The
+		// interpreter loop also reads it where the active context is that of the running frame.
+		for _, typ := range prog.forms(executionContext) {
+			if method, _, _ := types.LookupFieldOrMethod(types.NewPointer(typ), true, typ.Obj().Pkg(), "ActiveContext"); method != nil {
+				t.Error("ExecutionContext exposes the active context to built-ins")
 			}
 		}
-		for _, file := range p.files {
-			ast.Inspect(file, func(n ast.Node) bool {
-				f, ok := n.(*ast.FuncLit)
-				if !ok || len(f.Type.Params.List) == 0 || !isType(info.TypeOf(f.Type.Params.List[0].Type), executionContext) {
-					return true
+		prog.checkUses(t,
+			useRule{
+				what: "active context access",
+				objs: []types.Object{prog.field(t, "agent", "active")},
+				owners: []string{
+					"ExecutionContext.activate", "Host.ActiveContext", "ExecutionContext.runFrame", "ExecutionContext.protect",
+					"agent.exec", "agent.execFast", "agent.checkActive", "agent.install",
+				},
+			},
+			useRule{
+				what: "context activation",
+				objs: prog.function(t, "ExecutionContext.activate"),
+				owners: []string{
+					"NewExecutionContext", "ExecutionContext.Run", "ExecutionContext.enter", "jobEnvelope.enter",
+					"ExecutionContext.enterBoundary", "ExecutionContext.runFrame", "ExecutionContext.callNative",
+					"ExecutionContext.protect", "ExecutionContext.tailArrayLike",
+				},
+			},
+			useRule{
+				what:   "context installation",
+				objs:   prog.function(t, "agent.install"),
+				owners: []string{"agent.exec"},
+			},
+			useRule{
+				what: "owner of a realm part",
+				objs: slices.Concat(
+					[]types.Object{prog.field(t, "realmPart", "owner")},
+					prog.function(t, "RealmPart.Owner"),
+					prog.function(t, "RealmPart.SetOwner"),
+				),
+				owners: []string{"agent.newRealm", "executionContextOf", "agent.exec"},
+			},
+			useRule{
+				what: "waiter lists of a shared data block",
+				objs: slices.Concat(
+					[]types.Object{prog.field(t, "SharedDataBlock", "waiterLists")},
+					prog.function(t, "SharedDataBlock.WaiterLists"),
+					prog.function(t, "SharedDataBlock.SetWaiterLists"),
+				),
+				owners: []string{"waiterListsOf", "compareAndAdd"},
+			},
+			useRule{
+				what: "ScriptOrModule of linked code",
+				objs: slices.Concat(
+					[]types.Object{prog.field(t, "funcProto", "script")},
+					prog.function(t, "FuncProto.Script"),
+					prog.function(t, "FuncProto.SetScript"),
+				),
+				owners: []string{"ExecutionContext.linkFunc", "scriptOrModuleOf"},
+			},
+		)
+
+		checkRealmOwners(t, prog)
+		checkActiveReads(t, prog)
+
+		// Built-ins must switch realms through RealmRef.Enter rather than calling Run or
+		// CreateRealm on a raw ExecutionContext.
+		runMethod := prog.function(t, "ExecutionContext.Run")
+		createRealm := prog.function(t, "agent.CreateRealm")
+		for _, p := range prog.pkgs {
+			if path := strings.TrimPrefix(p.path, modulePath+"/internal/"); path != "json" && path != "builtin" && !strings.HasPrefix(path, "builtin/") {
+				continue
+			}
+			info := &p.info
+			for id, obj := range info.Uses {
+				obj = used(obj)
+				if slices.Contains(runMethod, obj) {
+					t.Errorf("%v: built-in calls ExecutionContext.Run directly; use RealmRef.Enter", p.fset.Position(id.Pos()))
 				}
-				ast.Inspect(f.Body, func(n ast.Node) bool {
-					id, ok := n.(*ast.Ident)
-					if ok {
-						if v, ok := info.Uses[id].(*types.Var); ok && !v.IsField() && v.Pos() < f.Pos() && isType(v.Type(), executionContext) {
-							t.Errorf("%v: callback captures the outer execution context %s", p.fset.Position(id.Pos()), id.Name)
-						}
+				if slices.Contains(createRealm, obj) {
+					t.Errorf("%v: built-in calls CreateRealm directly; use CreateShadowRealm", p.fset.Position(id.Pos()))
+				}
+			}
+			for _, file := range p.files {
+				ast.Inspect(file, func(n ast.Node) bool {
+					f, ok := n.(*ast.FuncLit)
+					if !ok || len(f.Type.Params.List) == 0 || !isType(info.TypeOf(f.Type.Params.List[0].Type), executionContext) {
+						return true
 					}
+					ast.Inspect(f.Body, func(n ast.Node) bool {
+						id, ok := n.(*ast.Ident)
+						if ok {
+							if v, ok := info.Uses[id].(*types.Var); ok && !v.IsField() && v.Pos() < f.Pos() && isType(v.Type(), executionContext) {
+								t.Errorf("%v: callback captures the outer execution context %s", p.fset.Position(id.Pos()), id.Name)
+							}
+						}
+						return true
+					})
 					return true
 				})
-				return true
-			})
+			}
+			// Check inferred expressions too, including handles obtained from a factory.
+			for expr, tv := range info.Types {
+				if isType(tv.Type, host) {
+					t.Errorf("%v: built-in uses the engine host handle", p.fset.Position(expr.Pos()))
+				}
+				if isType(tv.Type, realm) {
+					t.Errorf("%v: built-in uses the raw engine realm", p.fset.Position(expr.Pos()))
+				}
+				if isType(tv.Type, agent) {
+					t.Errorf("%v: built-in uses the raw engine agent", p.fset.Position(expr.Pos()))
+				}
+			}
 		}
-		// Check inferred expressions too, including handles obtained from a factory.
-		for expr, tv := range info.Types {
-			if isType(tv.Type, host) {
-				t.Errorf("%v: built-in uses the engine host handle", p.fset.Position(expr.Pos()))
-			}
-			if isType(tv.Type, realm) {
-				t.Errorf("%v: built-in uses the raw engine realm", p.fset.Position(expr.Pos()))
-			}
-			if isType(tv.Type, agent) {
-				t.Errorf("%v: built-in uses the raw engine agent", p.fset.Position(expr.Pos()))
-			}
-		}
-	}
+	})
 }
 
 // TestFrameRegisterBoundary confines raw register storage to frame operations,
 // interpreter fast paths, call setup and the independent runtime checks.
 func TestFrameRegisterBoundary(t *testing.T) {
-	prog := checkProgram(t, "../../...")
-	prog.checkUses(t,
-		useRule{
-			what: "direct stack access",
-			objs: []types.Object{prog.field(t, "agent", "stack")},
-			owners: []string{
-				"agent.frameRegs", "agent.placeCallArgs", "agent.placeSpreadArgs", "agent.extraArgs", "agent.reload", "agent.findUpval",
-				"NewExecutionContext", "agent.ensureStack", "agent.growStack", "agent.releaseStack", "agent.discardStack", "agent.clearStale", "agent.pushFrame", "agent.exec", "agent.execFast",
-				"ExecutionContext.callOnStack", "ExecutionContext.CallWithArray", "ExecutionContext.callSlow", "ExecutionContext.callBound",
-				"ExecutionContext.replaceFrame", "ExecutionContext.unbind", "ExecutionContext.tailArrayLike",
-				"agent.checkStep", "agent.moveStack", "agent.stackUsed", "agent.abandonStack", "agent.holdArgs", "agent.checkIdleStack",
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		prog.checkUses(t,
+			useRule{
+				what: "direct stack access",
+				objs: []types.Object{prog.field(t, "agent", "stack")},
+				owners: []string{
+					"agent.frameRegs", "agent.placeCallArgs", "agent.placeSpreadArgs", "agent.extraArgs", "agent.reload", "agent.findUpval",
+					"NewExecutionContext", "agent.ensureStack", "agent.growStack", "agent.releaseStack", "agent.discardStack", "agent.clearStale", "agent.pushFrame", "agent.exec", "agent.execFast",
+					"ExecutionContext.callOnStack", "ExecutionContext.CallWithArray", "ExecutionContext.callSlow", "ExecutionContext.callBound",
+					"ExecutionContext.replaceFrame", "ExecutionContext.unbind", "ExecutionContext.tailArrayLike",
+					"agent.checkStep", "agent.moveStack", "agent.stackUsed", "agent.abandonStack", "agent.holdArgs", "agent.checkIdleStack",
+				},
 			},
-		},
-		useRule{
-			what: "direct regs access",
-			objs: []types.Object{prog.field(t, "generator", "regs")},
-			owners: []string{
-				"frame.registers", "agent.placeCallArgs", "agent.exec", "agent.execFast", "agent.checkStep",
-				"newGenerator", "generator.findUpval", "generator.resume",
+			useRule{
+				what: "direct regs access",
+				objs: []types.Object{prog.field(t, "generator", "regs")},
+				owners: []string{
+					"frame.registers", "agent.placeCallArgs", "agent.exec", "agent.execFast", "agent.checkStep",
+					"newGenerator", "generator.findUpval", "generator.resume",
+				},
 			},
-		},
-		useRule{
-			what:   "direct registers access",
-			objs:   prog.function(t, "frame.registers"),
-			owners: []string{"agent.frameRegs", "agent.exec"},
-		},
-		useRule{
-			what:   "direct findUpval access",
-			objs:   prog.function(t, "agent.findUpval"),
-			owners: []string{"agent.captureRegister"},
-		},
-		useRule{
-			what:   "direct findUpval access",
-			objs:   prog.function(t, "generator.findUpval"),
-			owners: []string{"agent.captureRegister"},
-		},
-	)
+			useRule{
+				what:   "direct registers access",
+				objs:   prog.function(t, "frame.registers"),
+				owners: []string{"agent.frameRegs", "agent.exec"},
+			},
+			useRule{
+				what:   "direct findUpval access",
+				objs:   prog.function(t, "agent.findUpval"),
+				owners: []string{"agent.captureRegister"},
+			},
+			useRule{
+				what:   "direct findUpval access",
+				objs:   prog.function(t, "generator.findUpval"),
+				owners: []string{"agent.captureRegister"},
+			},
+		)
+	})
 }
 
 // executionContextUses are the functions that call executionContextOf to run code in the realm

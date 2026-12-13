@@ -5,7 +5,9 @@ package engine_test
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/importer"
 	"go/parser"
@@ -16,8 +18,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"unicode"
 	"unicode/utf8"
@@ -62,11 +66,100 @@ func (p *checkedPackage) isValidationFile(file *ast.File) bool {
 // program is the packages that a test inspects. A declaration is the same types.Object in all of
 // them.
 type program struct {
-	pkgs []checkedPackage
+	goos   string
+	goarch string
+	pkgs   []checkedPackage
 	// engine holds the engine packages in the order of enginePackages.
 	engine []checkedPackage
 	// funcs holds the functions of the engine packages by their folded names.
 	funcs map[string][]*engineFunc
+}
+
+func (prog *program) target() string {
+	return prog.goos + "/" + prog.goarch
+}
+
+type buildTarget struct {
+	goos   string
+	goarch string
+}
+
+func (bt buildTarget) String() string {
+	return bt.goos + "/" + bt.goarch
+}
+
+var representativeTargets = []buildTarget{
+	{
+		goos:   "darwin",
+		goarch: "arm64",
+	},
+	{
+		goos:   "linux",
+		goarch: "amd64",
+	},
+	{
+		goos:   "linux",
+		goarch: "386",
+	},
+	{
+		goos:   "windows",
+		goarch: "amd64",
+	},
+	{
+		goos:   "windows",
+		goarch: "386",
+	},
+	{
+		goos:   "wasip1",
+		goarch: "wasm",
+	},
+	{
+		goos:   "js",
+		goarch: "wasm",
+	},
+}
+
+func activeTarget() buildTarget {
+	return buildTarget{
+		goos:   cmp.Or(os.Getenv("GOOS"), runtime.GOOS),
+		goarch: cmp.Or(os.Getenv("GOARCH"), runtime.GOARCH),
+	}
+}
+
+func targetEnv(bt buildTarget) []string {
+	env := append(os.Environ(), "GOOS="+bt.goos, "GOARCH="+bt.goarch)
+	if bt.goos != runtime.GOOS || bt.goarch != runtime.GOARCH {
+		env = append(env, "CGO_ENABLED=0")
+	}
+	return env
+}
+
+type programCacheKey struct {
+	goos     string
+	goarch   string
+	patterns string
+}
+
+type programCacheEntry struct {
+	once sync.Once
+	prog *program
+	err  error
+}
+
+var (
+	programCacheMu sync.Mutex
+	programCache   = map[programCacheKey]*programCacheEntry{}
+)
+
+func getProgramCacheEntry(key programCacheKey) *programCacheEntry {
+	programCacheMu.Lock()
+	defer programCacheMu.Unlock()
+	entry := programCache[key]
+	if entry == nil {
+		entry = &programCacheEntry{}
+		programCache[key] = entry
+	}
+	return entry
 }
 
 // sourceImporter imports the packages checked from source, and the others from export data.
@@ -82,22 +175,22 @@ func (i *sourceImporter) Import(path string) (*types.Package, error) {
 	return i.exports.Import(path)
 }
 
-// checkProgram type-checks the packages that patterns match, which must include the engine, with
-// the build constraints of the running test.
-func checkProgram(t *testing.T, patterns ...string) *program {
-	t.Helper()
-	goTool, err := exec.LookPath("go")
-	if err != nil {
-		t.Skip("Go toolchain unavailable")
-	}
+func loadProgram(goTool string, bt buildTarget, patterns []string) (*program, error) {
 	// Use the same build constraints and export data as the packages under test.
 	args := []string{"list", "-deps", "-export", "-json=Dir,ImportPath,GoFiles,Export,DepOnly,Deps"}
 	if engine.ValidateExec {
 		args = append(args, "-tags=ekumavalidate")
 	}
-	out, err := exec.Command(goTool, append(args, patterns...)...).Output()
+	cmd := exec.Command(goTool, append(args, patterns...)...)
+	cmd.Env = targetEnv(bt)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatal(err)
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return nil, fmt.Errorf("go list (%s): %w: %s", bt, err, msg)
+		}
+		return nil, fmt.Errorf("go list (%s): %w", bt, err)
 	}
 	type sourcePackage struct {
 		Dir, ImportPath, Export string
@@ -115,12 +208,15 @@ func checkProgram(t *testing.T, patterns ...string) *program {
 	config := types.Config{
 		Importer: imp,
 	}
-	var prog program
+	prog := program{
+		goos:   bt.goos,
+		goarch: bt.goarch,
+	}
 	dec := json.NewDecoder(bytes.NewReader(out))
 	for dec.More() {
 		var sp sourcePackage
 		if err := dec.Decode(&sp); err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
 		exports[sp.ImportPath] = sp.Export
 		// The export data of a package would bring its own copy of a checked package.
@@ -141,14 +237,14 @@ func checkProgram(t *testing.T, patterns ...string) *program {
 		for _, name := range sp.GoFiles {
 			file, err := parser.ParseFile(fset, filepath.Join(sp.Dir, name), nil, parser.SkipObjectResolution)
 			if err != nil {
-				t.Fatal(err)
+				return nil, err
 			}
 			p.files = append(p.files, file)
 		}
 		// The list has dependencies first.
 		p.pkg, err = config.Check(p.path, fset, p.files, &p.info)
 		if err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
 		imp.checked[p.path] = p.pkg
 		if !sp.DepOnly {
@@ -160,12 +256,62 @@ func checkProgram(t *testing.T, patterns ...string) *program {
 			return p.path == path
 		})
 		if i < 0 {
-			t.Fatalf("no package %s", path)
+			return nil, fmt.Errorf("no package %s", path)
 		}
 		prog.engine = append(prog.engine, prog.pkgs[i])
 	}
 	prog.indexFuncs()
-	return &prog
+	return &prog, nil
+}
+
+// checkProgramForTarget type-checks the packages that patterns match for bt, using the package-level cache.
+func checkProgramForTarget(t *testing.T, bt buildTarget, patterns ...string) *program {
+	t.Helper()
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("Go toolchain unavailable")
+	}
+	key := programCacheKey{
+		goos:     bt.goos,
+		goarch:   bt.goarch,
+		patterns: strings.Join(patterns, "\x00"),
+	}
+	entry := getProgramCacheEntry(key)
+	entry.once.Do(func() {
+		entry.prog, entry.err = loadProgram(goTool, bt, patterns)
+	})
+	if entry.err != nil {
+		t.Fatal(entry.err)
+	}
+	return entry.prog
+}
+
+// checkPrograms runs fn on the type-checked packages matching patterns for the active target, and
+// when not in short mode, across all representative OS and architecture targets.
+func checkPrograms(t *testing.T, patterns []string, fn func(t *testing.T, prog *program)) {
+	t.Helper()
+	active := activeTarget()
+	if testing.Short() {
+		fn(t, checkProgramForTarget(t, active, patterns...))
+		return
+	}
+	targets := []buildTarget{active}
+	for _, bt := range representativeTargets {
+		if bt != active {
+			targets = append(targets, bt)
+		}
+	}
+	for _, bt := range targets {
+		t.Run(bt.String(), func(t *testing.T) {
+			fn(t, checkProgramForTarget(t, bt, patterns...))
+		})
+	}
+}
+
+// checkAllPrograms runs fn across all repository packages for the active and representative targets.
+func checkAllPrograms(t *testing.T, fn func(t *testing.T, prog *program)) {
+	t.Helper()
+	checkPrograms(t, []string{"../../..."}, fn)
 }
 
 // fold returns a name with a lower-case first letter. The rules do not tell names that differ only

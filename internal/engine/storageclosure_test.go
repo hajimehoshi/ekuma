@@ -46,83 +46,84 @@ var callableExceptions = map[string]string{
 // The test does not see the values of interfaces without methods, for whose assertions there is
 // TestQuietSignatures, nor what the types of the standard library hold.
 func TestQuietCallables(t *testing.T) {
-	prog := checkProgram(t, "../../...")
-	found := map[string]bool{}
-	seen := map[string]bool{}
-	var visit func(typ types.Type, path string, pos token.Position)
-	report := func(path, what string, pos token.Position) {
-		path = strings.ReplaceAll(path, modulePath+"/internal/", "")
-		if callableExceptions[path] == "" {
-			t.Errorf("%v: %s can hold %s", pos, path, what)
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		found := map[string]bool{}
+		seen := map[string]bool{}
+		var visit func(typ types.Type, path string, pos token.Position)
+		report := func(path, what string, pos token.Position) {
+			path = strings.ReplaceAll(path, modulePath+"/internal/", "")
+			if callableExceptions[path] == "" {
+				t.Errorf("%v: %s can hold %s", pos, path, what)
+			}
+			found[path] = true
 		}
-		found[path] = true
-	}
-	visit = func(typ types.Type, path string, pos token.Position) {
-		switch typ := types.Unalias(typ).(type) {
-		case *types.Named:
-			for arg := range typ.TypeArgs().Types() {
-				visit(arg, path, pos)
-			}
-			obj := typ.Obj()
-			if _, ok := typ.Underlying().(*types.Interface); ok {
-				visit(typ.Underlying(), path, pos)
-				return
-			}
-			if obj.Pkg() == nil || !strings.HasPrefix(obj.Pkg().Path(), modulePath) || seen[typ.String()] {
-				return
-			}
-			seen[typ.String()] = true
-			visit(typ.Underlying(), obj.Pkg().Path()+"."+obj.Name(), prog.pkgs[0].fset.Position(obj.Pos()))
-		case *types.Pointer:
-			visit(typ.Elem(), path, pos)
-		case *types.Slice:
-			visit(typ.Elem(), path, pos)
-		case *types.Array:
-			visit(typ.Elem(), path, pos)
-		case *types.Chan:
-			visit(typ.Elem(), path, pos)
-		case *types.Map:
-			visit(typ.Key(), path, pos)
-			visit(typ.Elem(), path, pos)
-		case *types.Struct:
-			for f := range typ.Fields() {
-				if f.Name() != "_" {
-					visit(f.Type(), path+"."+f.Name(), pos)
+		visit = func(typ types.Type, path string, pos token.Position) {
+			switch typ := types.Unalias(typ).(type) {
+			case *types.Named:
+				for arg := range typ.TypeArgs().Types() {
+					visit(arg, path, pos)
 				}
-			}
-		case *types.Signature:
-			report(path, "a function", pos)
-		case *types.Interface:
-			if typ.NumMethods() > 0 {
-				report(path, "a value with methods", pos)
-			}
-		}
-	}
-	for _, p := range prog.engine {
-		if p.path == enginePath {
-			continue
-		}
-		for id, obj := range p.info.Defs {
-			pos := p.fset.Position(id.Pos())
-			switch obj := obj.(type) {
-			case *types.TypeName:
-				if !obj.IsAlias() {
-					visit(obj.Type(), p.path+"."+obj.Name(), pos)
+				obj := typ.Obj()
+				if _, ok := typ.Underlying().(*types.Interface); ok {
+					visit(typ.Underlying(), path, pos)
+					return
 				}
-			case *types.Var:
-				if obj.Parent() == p.pkg.Scope() {
-					visit(obj.Type(), p.path+"."+obj.Name(), pos)
+				if obj.Pkg() == nil || !strings.HasPrefix(obj.Pkg().Path(), modulePath) || seen[typ.String()] {
+					return
 				}
-			case *types.Func:
-				for v := range obj.Signature().Params().Variables() {
-					visit(v.Type(), obj.FullName()+"."+v.Name(), pos)
+				seen[typ.String()] = true
+				visit(typ.Underlying(), obj.Pkg().Path()+"."+obj.Name(), prog.pkgs[0].fset.Position(obj.Pos()))
+			case *types.Pointer:
+				visit(typ.Elem(), path, pos)
+			case *types.Slice:
+				visit(typ.Elem(), path, pos)
+			case *types.Array:
+				visit(typ.Elem(), path, pos)
+			case *types.Chan:
+				visit(typ.Elem(), path, pos)
+			case *types.Map:
+				visit(typ.Key(), path, pos)
+				visit(typ.Elem(), path, pos)
+			case *types.Struct:
+				for f := range typ.Fields() {
+					if f.Name() != "_" {
+						visit(f.Type(), path+"."+f.Name(), pos)
+					}
+				}
+			case *types.Signature:
+				report(path, "a function", pos)
+			case *types.Interface:
+				if typ.NumMethods() > 0 {
+					report(path, "a value with methods", pos)
 				}
 			}
 		}
-	}
-	for path := range callableExceptions {
-		if !found[path] {
-			t.Errorf("%s needs no exception", path)
+		for _, p := range prog.engine {
+			if p.path == enginePath {
+				continue
+			}
+			for id, obj := range p.info.Defs {
+				pos := p.fset.Position(id.Pos())
+				switch obj := obj.(type) {
+				case *types.TypeName:
+					if !obj.IsAlias() {
+						visit(obj.Type(), p.path+"."+obj.Name(), pos)
+					}
+				case *types.Var:
+					if obj.Parent() == p.pkg.Scope() {
+						visit(obj.Type(), p.path+"."+obj.Name(), pos)
+					}
+				case *types.Func:
+					for v := range obj.Signature().Params().Variables() {
+						visit(v.Type(), obj.FullName()+"."+v.Name(), pos)
+					}
+				}
+			}
 		}
-	}
+		for path := range callableExceptions {
+			if !found[path] {
+				t.Errorf("%s needs no exception", path)
+			}
+		}
+	})
 }

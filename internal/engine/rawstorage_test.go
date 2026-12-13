@@ -130,34 +130,35 @@ const (
 // Moving a file in storageFiles or renaming something that the lists name fails the test until the
 // lists follow. Exporting a declaration or moving it to another of enginePackages does not.
 func TestRawStorage(t *testing.T) {
-	prog := checkProgram(t, "../../...")
-	s := newRawStorage(t, prog)
-	got := s.collect(t)
-	want := s.readList(t)
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		s := newRawStorage(t, prog)
+		got := s.collect(t)
+		want := s.readList(t)
 
-	for _, obj := range slices.SortedFunc(maps.Keys(got), func(a, b types.Object) int {
-		p, q := got[a].pos, got[b].pos
-		return cmp.Or(cmp.Compare(p.Filename, q.Filename), cmp.Compare(p.Offset, q.Offset))
-	}) {
-		g, w := got[obj], want[obj]
-		if w != nil && w.free {
-			continue
+		for _, obj := range slices.SortedFunc(maps.Keys(got), func(a, b types.Object) int {
+			p, q := got[a].pos, got[b].pos
+			return cmp.Or(cmp.Compare(p.Filename, q.Filename), cmp.Compare(p.Offset, q.Offset))
+		}) {
+			g, w := got[obj], want[obj]
+			if w != nil && w.free {
+				continue
+			}
+			line := g.name + " " + s.format(g.counts)
+			switch section := s.section(g.counts); {
+			case w == nil:
+				t.Errorf("%v: uses raw storage and is not in the list, where its line would be in %s:\n%s", g.pos, section, line)
+			case !maps.Equal(g.counts, w.counts):
+				t.Errorf("%v: uses raw storage differently:\n got %s\nwant %s %s", g.pos, line, w.name, s.format(w.counts))
+			case section != w.section:
+				t.Errorf("%v: got %s in %s, want %s", g.pos, g.name, w.section, section)
+			}
 		}
-		line := g.name + " " + s.format(g.counts)
-		switch section := s.section(g.counts); {
-		case w == nil:
-			t.Errorf("%v: uses raw storage and is not in the list, where its line would be in %s:\n%s", g.pos, section, line)
-		case !maps.Equal(g.counts, w.counts):
-			t.Errorf("%v: uses raw storage differently:\n got %s\nwant %s %s", g.pos, line, w.name, s.format(w.counts))
-		case section != w.section:
-			t.Errorf("%v: got %s in %s, want %s", g.pos, g.name, w.section, section)
+		for obj, w := range want {
+			if got[obj] == nil {
+				t.Errorf("%s no longer uses raw storage: remove it from %s", w.name, rawUsers)
+			}
 		}
-	}
-	for obj, w := range want {
-		if got[obj] == nil {
-			t.Errorf("%s no longer uses raw storage: remove it from %s", w.name, rawUsers)
-		}
-	}
+	})
 }
 
 // rawStorage is the raw storage of a program.
