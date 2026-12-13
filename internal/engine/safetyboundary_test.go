@@ -1996,44 +1996,44 @@ var verifiedBoundedRecursion = map[string]string{
 	"compiler.fn.yieldDelegate":         "bounded by parser maxDepth",
 
 	// internal/engine
-	"engine.ExecutionContext.ToNumber":                    "recurses at most once after ToPrimitive returns a primitive (depth <= 2)",
-	"engine.ExecutionContext.ToStringValue":               "recurses at most once after ToPrimitive returns a primitive (depth <= 2)",
-	"engine.ExecutionContext.toStringValue":               "recurses at most once after ToPrimitive returns a primitive (depth <= 2)",
-	"engine.ExecutionContext.defineMappedArgument":        "recurses at most once after updating mapped argument (depth <= 2)",
-	"engine.ExecutionContext.defineOwnProperty":           "recurses at most once via defineMappedArgument (depth <= 2)",
-	"engine.ExecutionContext.concat":                      "recurses at most once via concatReversed (depth <= 2)",
-	"engine.ExecutionContext.concatReversed":              "recurses at most once via concat (depth <= 2)",
-	"engine.ExecutionContext.ConcatStrings":               "recurses at most once via concatReversedStrings (depth <= 2)",
-	"engine.ExecutionContext.concatReversedStrings":       "recurses at most once via ConcatStrings (depth <= 2)",
-	"engine.ExecutionContext.linkFunc":                    "bounded by compiled function nesting depth (<= parser maxDepth)",
-	"engine.ExecutionContext.OrdinaryHasInstance":         "delegates at most once to instanceOf before iterative bound unroll or pushNative (depth <= 2)",
-	"engine.ExecutionContext.instanceOf":                  "delegates to iterative defaultHasInstanceCall.run or guarded Call (depth <= 2)",
-	"engine.defaultHasInstanceCall.run":                   "unrolls bound chains iteratively and calls enterThrough (pushNative) before recursing",
-	"engine.ExecutionContext.getIterator":                 "recurses at most once from async=true to async=false (depth <= 2)",
-	"engine.ExecutionContext.getGlobal":                   "recurses at most once after materializing a pending built-in global (depth <= 2)",
-	"engine.ExecutionContext.GetMethod":                   "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
-	"engine.ExecutionContext.GetOwnProperty":              "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
-	"engine.ExecutionContext.GetV":                        "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
-	"engine.ExecutionContext.OrdinaryToPrimitive":         "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
-	"engine.ExecutionContext.ResolveCapability":           "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
-	"engine.ExecutionContext.ToPrimitive":                 "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
-	"engine.ExecutionContext.ToPropertyKey":               "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
-	"engine.ExecutionContext.ToString":                    "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
-	"engine.Module.getDeferredNamespace":                  "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
-	"engine.ExecutionContext.evaluateModule":              "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
-	"engine.ExecutionContext.evaluateModuleSync":          "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
-	"engine.ExecutionContext.getNamed":                    "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
-	"engine.ExecutionContext.getOwnProperty":              "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
-	"engine.ExecutionContext.getProp":                     "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
-	"engine.ExecutionContext.innerModuleEvaluation":       "iterative DFS using explicit frame stack; resolves top-level capabilities with Undefined",
-	"engine.Module.getNamespace":                          "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
-	"engine.ExecutionContext.namespaceExports":            "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
-	"engine.ExecutionContext.namespaceGet":                "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
-	"engine.ExecutionContext.namespaceGetOwnProperty":     "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
-	"engine.ExecutionContext.namespaceHas":                "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
-	"engine.Module.newNamespace":                          "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
-	"engine.ExecutionContext.resolvePromise":              "false-positive static cycle through ResolveCapability(Undefined); only reads .then on objects",
-	"engine.ExecutionContext.resolveTopLevelCapabilities": "resolves top-level capability with Undefined (never reads .then)",
+	"engine.ExecutionContext.ToNumber":                "recurses at most once after ToPrimitive returns a primitive (depth <= 2)",
+	"engine.ExecutionContext.ToStringValue":           "recurses at most once after ToPrimitive returns a primitive (depth <= 2)",
+	"engine.ExecutionContext.toStringValue":           "recurses at most once after ToPrimitive returns a primitive (depth <= 2)",
+	"engine.ExecutionContext.defineMappedArgument":    "recurses at most once after updating mapped argument (depth <= 2)",
+	"engine.ExecutionContext.defineOwnProperty":       "recurses at most once via defineMappedArgument (depth <= 2)",
+	"engine.ExecutionContext.concat":                  "recurses at most once via concatReversed (depth <= 2)",
+	"engine.ExecutionContext.concatReversed":          "recurses at most once via concat (depth <= 2)",
+	"engine.ExecutionContext.ConcatStrings":           "recurses at most once via concatReversedStrings (depth <= 2)",
+	"engine.ExecutionContext.concatReversedStrings":   "recurses at most once via ConcatStrings (depth <= 2)",
+	"engine.ExecutionContext.linkFunc":                "bounded by compiled function nesting depth (<= parser maxDepth)",
+	"engine.ExecutionContext.OrdinaryHasInstance":     "delegates at most once to instanceOf before iterative bound unroll or pushNative (depth <= 2)",
+	"engine.ExecutionContext.instanceOf":              "delegates to iterative defaultHasInstanceCall.run or guarded Call (depth <= 2)",
+	"engine.defaultHasInstanceCall.run":               "unrolls bound chains iteratively and calls enterThrough (pushNative) before recursing",
+	"engine.ExecutionContext.getIterator":             "recurses at most once from async=true to async=false (depth <= 2)",
+	"engine.ExecutionContext.getGlobal":               "recurses at most once after materializing a pending built-in global (depth <= 2)",
+	"engine.ExecutionContext.GetMethod":               "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.GetOwnProperty":          "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.GetV":                    "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.OrdinaryToPrimitive":     "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.ResolveCapability":       "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.ToPrimitive":             "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.ToPropertyKey":           "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.ToString":                "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.Module.getDeferredNamespace":              "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.evaluateModule":          "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.evaluateModuleSync":      "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.getNamed":                "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.getOwnProperty":          "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.getProp":                 "false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter",
+	"engine.ExecutionContext.innerModuleEvaluation":   "iterative DFS using explicit frame stack; resolves top-level capabilities with Undefined",
+	"engine.Module.getNamespace":                      "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.namespaceExports":        "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.namespaceGet":            "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.namespaceGetOwnProperty": "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.namespaceHas":            "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.Module.newNamespace":                      "false-positive static cycle through ResolveCapability(Undefined); innerModuleEvaluation is iterative",
+	"engine.ExecutionContext.resolvePromise":          "false-positive static cycle through ResolveCapability(Undefined); only reads .then on objects",
+	"engine.moduleSCC.resolve":                        "resolves top-level capability with Undefined (never reads .then)",
 
 	"engine.ExecutionContext.asyncModuleExecutionFulfilled": "iterative ancestor traversal resolves capabilities with Undefined and calls module bodies through guarded Call",
 
@@ -5488,5 +5488,205 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 		if !usedBulk[name] {
 			t.Errorf("%s needs no bulkBuiltinAllowlist entry", name)
 		}
+	}
+}
+
+// TestModuleRealmOwnershipBoundary checks that long-lived cached objects and capabilities on
+// Module and moduleSCC (namespace, deferredNamespace, meta, topLevelCapability, extraCapabilities)
+// are only written by their owning helpers and are always constructed in the owning module's own
+// realm (ref.realm.context), never an arbitrary caller ExecutionContext.
+func TestModuleRealmOwnershipBoundary(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+	executionContext := prog.typ(t, "ExecutionContext")
+	realmContextField := prog.field(t, "realm", "context")
+	refRealmField := prog.field(t, "scriptOrModule", "realm")
+	moduleRefField := prog.field(t, "Module", "ref")
+
+	type fieldRule struct {
+		field  *types.Var
+		what   string
+		owners []string
+	}
+	rules := []fieldRule{
+		{
+			field:  prog.field(t, "Module", "namespace"),
+			what:   "Module.namespace",
+			owners: []string{"engine.Module.getNamespace"},
+		},
+		{
+			field:  prog.field(t, "Module", "deferredNamespace"),
+			what:   "Module.deferredNamespace",
+			owners: []string{"engine.Module.getDeferredNamespace"},
+		},
+		{
+			field:  prog.field(t, "Module", "meta"),
+			what:   "Module.meta",
+			owners: []string{"engine.ExecutionContext.importMeta"},
+		},
+		{
+			field:  prog.field(t, "moduleSCC", "topLevelCapability"),
+			what:   "moduleSCC.topLevelCapability",
+			owners: []string{"engine.moduleSCC.promise", "engine.moduleSCC.mergeInto"},
+		},
+		{
+			field:  prog.field(t, "moduleSCC", "extraCapabilities"),
+			what:   "moduleSCC.extraCapabilities",
+			owners: []string{"engine.moduleSCC.mergeInto", "engine.moduleSCC.resolve", "engine.moduleSCC.reject"},
+		},
+	}
+
+	// isModuleRealmContext reports whether expr directly selects <mod>.ref.realm.context
+	// (or &<mod>.ref.realm.context).
+	isModuleRealmContext := func(p *checkedPackage, expr ast.Expr) bool {
+		expr = ast.Unparen(expr)
+		if u, ok := expr.(*ast.UnaryExpr); ok && u.Op == token.AND {
+			expr = ast.Unparen(u.X)
+		}
+		selCtx, ok := expr.(*ast.SelectorExpr)
+		if !ok || p.info.Uses[selCtx.Sel] != realmContextField {
+			return false
+		}
+		selRealm, ok := ast.Unparen(selCtx.X).(*ast.SelectorExpr)
+		if !ok || p.info.Uses[selRealm.Sel] != refRealmField {
+			return false
+		}
+		selRef, ok := ast.Unparen(selRealm.X).(*ast.SelectorExpr)
+		if !ok || p.info.Uses[selRef.Sel] != moduleRefField {
+			return false
+		}
+		return true
+	}
+
+	// Helpers that construct cached namespaces and capabilities must take no *ExecutionContext
+	// parameter so they cannot accidentally allocate in a caller's realm.
+	contextFreeConstructors := map[string]bool{
+		"engine.Module.getNamespace":         false,
+		"engine.Module.getDeferredNamespace": false,
+		"engine.Module.newNamespace":         false,
+		"engine.moduleSCC.promise":           false,
+	}
+	mustReferenceRealmContext := map[string]bool{
+		"engine.Module.newNamespace": false,
+		"engine.moduleSCC.promise":   false,
+	}
+
+	used := make([]map[string]bool, len(rules))
+	for i := range rules {
+		used[i] = map[string]bool{}
+	}
+	var metaAssignChecked bool
+
+	for _, p := range prog.pkgs {
+		if !p.isEngine() {
+			continue
+		}
+		for _, file := range p.files {
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				owner := shortOwner(&p, fn)
+				if _, tracked := contextFreeConstructors[owner]; tracked {
+					contextFreeConstructors[owner] = true
+					fObj, _ := p.info.Defs[fn.Name].(*types.Func)
+					if fObj != nil {
+						sig := fObj.Signature()
+						if r := sig.Recv(); r != nil && isType(r.Type(), executionContext) {
+							t.Errorf("%v: %s must not take an ExecutionContext receiver", p.fset.Position(fn.Pos()), owner)
+						}
+						for v := range sig.Params().Variables() {
+							if isType(v.Type(), executionContext) {
+								t.Errorf("%v: %s must not take an ExecutionContext parameter %s", p.fset.Position(fn.Pos()), owner, v.Name())
+							}
+						}
+					}
+				}
+
+				// Track local variables initialized directly from <mod>.ref.realm.context.
+				realmCtxVars := map[types.Object]bool{}
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					switch n := n.(type) {
+					case *ast.SelectorExpr:
+						if _, tracked := mustReferenceRealmContext[owner]; tracked && isModuleRealmContext(&p, n) {
+							mustReferenceRealmContext[owner] = true
+						}
+					case *ast.AssignStmt:
+						if n.Tok == token.DEFINE && len(n.Lhs) == len(n.Rhs) {
+							for i, lhs := range n.Lhs {
+								if id, ok := ast.Unparen(lhs).(*ast.Ident); ok && isModuleRealmContext(&p, n.Rhs[i]) {
+									if def := p.info.Defs[id]; def != nil {
+										realmCtxVars[def] = true
+									}
+								}
+							}
+						}
+						for i, lhs := range n.Lhs {
+							sel, ok := ast.Unparen(lhs).(*ast.SelectorExpr)
+							if !ok {
+								continue
+							}
+							fieldObj := p.info.Uses[sel.Sel]
+							for ri, r := range rules {
+								if fieldObj != r.field {
+									continue
+								}
+								if slices.Contains(r.owners, owner) {
+									used[ri][owner] = true
+								} else {
+									t.Errorf("%v: %s writes %s directly (must use module realm owner)", p.fset.Position(sel.Pos()), owner, r.what)
+								}
+								// For Module.meta, verify the RHS constructs the object via the module's own realm context.
+								if r.what == "Module.meta" && i < len(n.Rhs) {
+									metaAssignChecked = true
+									call, ok := ast.Unparen(n.Rhs[i]).(*ast.CallExpr)
+									if !ok {
+										t.Errorf("%v: %s assigns Module.meta from non-call expression", p.fset.Position(n.Rhs[i].Pos()), owner)
+										continue
+									}
+									callSel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+									if !ok {
+										t.Errorf("%v: %s assigns Module.meta from non-method call", p.fset.Position(call.Pos()), owner)
+										continue
+									}
+									recv := ast.Unparen(callSel.X)
+									recvOK := isModuleRealmContext(&p, recv)
+									if !recvOK {
+										if id, ok := recv.(*ast.Ident); ok {
+											recvOK = realmCtxVars[p.info.Uses[id]]
+										}
+									}
+									if !recvOK {
+										t.Errorf("%v: %s must construct Module.meta using m.ref.realm.context, not caller context", p.fset.Position(call.Pos()), owner)
+									}
+								}
+							}
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+
+	for ri, r := range rules {
+		for _, owner := range r.owners {
+			if !used[ri][owner] {
+				t.Errorf("%s needs no %s write allowlist entry", owner, r.what)
+			}
+		}
+	}
+	for name, seen := range contextFreeConstructors {
+		if !seen {
+			t.Errorf("expected context-free constructor %s was not found", name)
+		}
+	}
+	for name, seen := range mustReferenceRealmContext {
+		if !seen {
+			t.Errorf("expected %s to reference module ref.realm.context", name)
+		}
+	}
+	if !metaAssignChecked {
+		t.Error("expected Module.meta assignment was not found")
 	}
 }

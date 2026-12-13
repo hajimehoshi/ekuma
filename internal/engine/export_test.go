@@ -705,3 +705,61 @@ func PushPopFinalizationDeadBurst(cx *ExecutionContext, n int) {
 		}
 	}
 }
+
+// PromisePending re-exports promisePending for external engine tests.
+const PromisePending = promisePending
+
+// SetModuleLoaderForTest installs a synchronous module loader on cx's agent.
+func SetModuleLoaderForTest(cx *ExecutionContext, f func(cx *ExecutionContext, referrer *Module, file string, referrerContext *ExecutionContext, req ModuleRequest) (*Module, error)) {
+	cx.SetHostLoadImportedModule(f)
+}
+
+// CheckModuleEvaluatedInvariants checks internal post-evaluation invariants on m.
+// It returns a non-empty diagnostic message if any invariant is violated.
+func CheckModuleEvaluatedInvariants(m *Module) string {
+	if m.status == moduleEvaluating {
+		return "module remained in moduleEvaluating status"
+	}
+	if m.status == moduleEvaluatingAsync {
+		return "module remained in moduleEvaluatingAsync status after jobs drained"
+	}
+	if m.status == moduleEvaluated {
+		if m.evalStack != nil {
+			return "evaluated module has non-nil evalStack"
+		}
+		if m.evalList != nil {
+			return "evaluated module has non-nil evalList"
+		}
+		if m.evalEnv != (jobEnvelope{}) {
+			return "evaluated module has non-zero evalEnv"
+		}
+	}
+	if m.scc != nil {
+		c := m.scc.find()
+		if c.root == nil {
+			return "moduleSCC has nil root"
+		}
+		if c.root.status == moduleEvaluated {
+			if len(c.extraCapabilities) != 0 {
+				return "evaluated moduleSCC still has un-drained extraCapabilities"
+			}
+			if c.topLevelCapability != nil {
+				state, _ := PromiseStateOf(storage.RawObjectValue(c.topLevelCapability.promise))
+				if state == PromisePending {
+					return "evaluated moduleSCC has pending topLevelCapability"
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// IsModuleEvaluated reports whether m has reached moduleEvaluated status.
+func IsModuleEvaluated(m *Module) bool {
+	return m.status == moduleEvaluated
+}
+
+// ModuleCycleRoot returns the canonical SCC root of m, or nil if m has no SCC.
+func ModuleCycleRoot(m *Module) *Module {
+	return m.cycleRoot()
+}

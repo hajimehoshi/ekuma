@@ -59,6 +59,48 @@ func TestModuleNamespaceRealm(t *testing.T) {
 	}
 }
 
+func TestModuleEvaluationAndMetaRealm(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+	m, err := vm.ParseModule(ctx, "dep", `
+		void import.meta;
+		await Promise.resolve();
+		export const v = 42;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+		return m, nil
+	})
+	importer := func() weak.Pointer[ekuma.Realm] {
+		r := vm.NewRealm()
+		p, err := runScriptInRealm(ctx, r, "imp", `
+			const sr = new ShadowRealm();
+			Promise.all([import("dep"), import.defer("dep"), sr.importValue("dep", "v")]);
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := vm.AwaitJobs(ctx); err != nil {
+			t.Fatal(err)
+		}
+		state, res := p.PromiseState()
+		if state != ekuma.PromiseFulfilled {
+			t.Fatalf("imports did not fulfill: %v, %v", state, res)
+		}
+		return weak.Make(r)
+	}()
+	for range 3 {
+		runtime.GC()
+	}
+	if importer.Value() != nil {
+		t.Error("module evaluation capabilities or metadata retained the importing realm")
+	}
+	runtime.KeepAlive(m)
+	runtime.KeepAlive(&vm)
+}
+
 func TestShortIdentifierSourceLifetime(t *testing.T) {
 	var vm ekuma.VM
 	source := func() weak.Pointer[byte] {

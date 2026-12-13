@@ -168,7 +168,7 @@ type Module struct {
 
 	dfsIndex         int
 	dfsAncestorIndex int
-	cycleRoot        *Module
+	scc              *moduleSCC
 
 	// evalStack points to the active innerModuleEvaluation stack while status == moduleEvaluating.
 	evalStack *[]*Module
@@ -180,12 +180,8 @@ type Module struct {
 	// asyncOrder is the [[AsyncEvaluationOrder]]: asyncOrderUnset, asyncOrderDone or a positive order.
 	asyncOrder int
 
-	topLevelCapability *PromiseCapability
-	// extraCapabilities holds additional top-level capabilities merged into this cycle root
-	// from cycle members evaluated re-entrantly before the full cycle was discovered.
-	extraCapabilities []*PromiseCapability
-	asyncParents      []*Module
-	pendingAsyncDeps  int
+	asyncParents     []*Module
+	pendingAsyncDeps int
 
 	// evalEnv is the job envelope captured when evaluation begins.
 	evalEnv jobEnvelope
@@ -760,6 +756,170 @@ func (cx *ExecutionContext) newClosure(p *storage.FuncProto, upvals []*storage.U
 	return storage.NewModuleClosure(s, p, fnUpvals)
 }
 
+// moduleSCC holds the shared evaluation settlement state of a strongly connected component
+// (cycle) of cyclic modules. Reentrant evaluations that discover a larger cycle merge components
+// via union-find with path compression so every member resolves to the same canonical component.
+type moduleSCC struct {
+	parent *moduleSCC
+
+	// root is the canonical cycle root module of this component.
+	root *Module
+
+	// evalError is the shared [[EvaluationError]] of the component when hasError is set.
+	// Per-module TLA error checks (proposal-defer-import-eval PR #97) still inspect Module.hasError.
+	evalError storage.Value
+	hasError  bool
+
+	// topLevelCapability is the primary [[TopLevelCapability]] of the component, created in
+	// root's realm. extraCapabilities holds capabilities adopted from components merged into
+	// this one during reentrant evaluation.
+	topLevelCapability *PromiseCapability
+	extraCapabilities  []*PromiseCapability
+}
+
+// find returns the canonical representative of c with path compression.
+func (c *moduleSCC) find() *moduleSCC {
+	if c == nil || c.parent == nil {
+		return c
+	}
+	var pacer poll.Pacer
+	poller := &c.root.ref.realm.context
+	root := c
+	for root.parent != nil {
+		pacer.Steps(poller, modulePollStep)
+		root = root.parent
+	}
+	for cur := c; cur != root; {
+		pacer.Steps(poller, modulePollStep)
+		next := cur.parent
+		cur.parent = root
+		cur = next
+	}
+	return root
+}
+
+// isEvaluated reports whether the component's canonical root has finished evaluating.
+func (c *moduleSCC) isEvaluated() bool {
+	c = c.find()
+	return c != nil && c.root.status == moduleEvaluated
+}
+
+// promise returns the component's top-level evaluation promise, creating the capability in the
+// canonical root module's own realm if needed.
+func (c *moduleSCC) promise() storage.Value {
+	c = c.find()
+	if c.topLevelCapability == nil {
+		c.topLevelCapability = c.root.ref.realm.context.newIntrinsicCapability()
+	}
+	return storage.RawObjectValue(c.topLevelCapability.promise)
+}
+
+// mergeInto merges c into target atomically, transferring c's capabilities and error state onto
+// target and redirecting c's parent to target.
+func (c *moduleSCC) mergeInto(target *moduleSCC) {
+	c = c.find()
+	target = target.find()
+	if c == nil || target == nil || c == target {
+		return
+	}
+	if c.topLevelCapability != nil {
+		if target.topLevelCapability == nil {
+			target.topLevelCapability = c.topLevelCapability
+		} else if c.topLevelCapability != target.topLevelCapability {
+			target.extraCapabilities = append(target.extraCapabilities, c.topLevelCapability)
+		}
+		c.topLevelCapability = nil
+	}
+	if len(c.extraCapabilities) > 0 {
+		target.extraCapabilities = append(target.extraCapabilities, c.extraCapabilities...)
+		c.extraCapabilities = nil
+	}
+	if c.hasError && !target.hasError {
+		target.evalError = c.evalError
+		target.hasError = true
+	}
+	c.parent = target
+}
+
+func (c *moduleSCC) setError(e storage.Value) {
+	c = c.find()
+	if c == nil || c.hasError {
+		return
+	}
+	c.evalError = e
+	c.hasError = true
+}
+
+func (c *moduleSCC) resolve(cx *ExecutionContext) {
+	c = c.find()
+	if c == nil {
+		return
+	}
+	if cap := c.topLevelCapability; cap != nil {
+		cx.contextOf(cap.resolvingRealm()).ResolveCapability(cap, storage.Undefined)
+	}
+	if len(c.extraCapabilities) > 0 {
+		extras := c.extraCapabilities
+		c.extraCapabilities = nil
+		for i, cap := range extras {
+			cx.PollAt(int64(i))
+			cx.contextOf(cap.resolvingRealm()).ResolveCapability(cap, storage.Undefined)
+		}
+	}
+}
+
+func (c *moduleSCC) reject(cx *ExecutionContext, e storage.Value) {
+	c = c.find()
+	if c == nil {
+		return
+	}
+	if cap := c.topLevelCapability; cap != nil {
+		cx.contextOf(cap.resolvingRealm()).RejectCapability(cap, e)
+	}
+	if len(c.extraCapabilities) > 0 {
+		extras := c.extraCapabilities
+		c.extraCapabilities = nil
+		for i, cap := range extras {
+			cx.PollAt(int64(i))
+			cx.contextOf(cap.resolvingRealm()).RejectCapability(cap, e)
+		}
+	}
+}
+
+// ensureSCC returns m's canonical moduleSCC, creating a singleton component rooted at m if none
+// exists yet.
+func (m *Module) ensureSCC() *moduleSCC {
+	if m.scc == nil {
+		m.scc = &moduleSCC{
+			root:      m,
+			evalError: m.evalError,
+			hasError:  m.hasError,
+		}
+		return m.scc
+	}
+	c := m.scc.find()
+	m.scc = c
+	return c
+}
+
+// cycleRoot returns the canonical root module of m's SCC, or nil if m has no SCC yet.
+func (m *Module) cycleRoot() *Module {
+	if c := m.scc.find(); c != nil {
+		m.scc = c
+		return c.root
+	}
+	return nil
+}
+
+// attachSCC joins m (and any existing component m belonged to) into target.
+func (m *Module) attachSCC(target *moduleSCC) {
+	target = target.find()
+	if m.scc != nil {
+		m.scc.mergeInto(target)
+	}
+	m.scc = target
+}
+
 // evaluateModule implements Evaluate: it returns the promise of the evaluation of m.
 func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 	if !m.isCyclic() {
@@ -768,15 +928,17 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 		return storage.RawObjectValue(c.promise)
 	}
 	if m.status == moduleEvaluatingAsync || m.status == moduleEvaluated {
-		if m.cycleRoot != nil {
-			m = m.cycleRoot
+		if root := m.cycleRoot(); root != nil {
+			m = root
 		}
 	} else if m.status == moduleEvaluating {
 		// Keep the root whose promise escapes even if a throw prevents the SCC pop.
-		m.cycleRoot, _ = cx.moduleEvaluations.activeCycleRoot(cx, m, nil)
-		m = m.cycleRoot
+		root, _ := cx.moduleEvaluations.activeCycleRoot(cx, m, nil)
+		target := root.ensureSCC()
+		m.attachSCC(target)
+		m = root
 	}
-	if m.topLevelCapability != nil || m.status == moduleEvaluating {
+	if c := m.scc.find(); (c != nil && c.topLevelCapability != nil) || m.status == moduleEvaluating {
 		return m.evaluationPromise()
 	}
 	var stack []*Module
@@ -800,11 +962,9 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 	e, ok := cx.innerModuleEvaluation(m, &stack)
 	// A reentrant entry can turn out to belong to an enclosing evaluation.
 	// Wait until its owner is known before creating a nested promise.
-	owner := m
-	if m.cycleRoot != nil {
-		owner = m.cycleRoot
-	}
-	promise := owner.evaluationPromise()
+	ownerSCC := m.ensureSCC()
+	owner := ownerSCC.root
+	promise := ownerSCC.promise()
 	if !ok {
 		var pacer poll.Pacer
 		for _, s := range stack {
@@ -816,11 +976,15 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 			s.evalEnv = jobEnvelope{}
 			s.evalStack = nil
 			s.evalList = nil
-			if s != m {
-				cx.rejectTopLevelCapabilities(s, e)
+			if sc := s.scc.find(); sc != nil && sc != ownerSCC {
+				sc.setError(e)
+				sc.reject(cx, e)
 			}
 		}
-		cx.rejectTopLevelCapabilities(m, e)
+		if owner == m || owner.status != moduleEvaluating {
+			ownerSCC.setError(e)
+			ownerSCC.reject(cx, e)
+		}
 		for _, s := range stack {
 			cx.PollStep()
 			pacer.Steps(cx, modulePollStep)
@@ -831,16 +995,13 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 			}
 		}
 	} else if owner == m && m.asyncOrder <= 0 {
-		cx.resolveTopLevelCapabilities(m)
+		ownerSCC.resolve(cx)
 	}
 	return promise
 }
 
 func (m *Module) evaluationPromise() storage.Value {
-	if m.topLevelCapability == nil {
-		m.topLevelCapability = m.ref.realm.context.newIntrinsicCapability()
-	}
-	return storage.RawObjectValue(m.topLevelCapability.promise)
+	return m.ensureSCC().promise()
 }
 
 // activeCycleRoot finds the earliest active member of m's component, including
@@ -919,6 +1080,7 @@ func (e *moduleEvaluations) joinActiveCycle(cx *ExecutionContext, m, root *Modul
 	if m.asyncOrder > 0 && e.joinedAsync == nil {
 		e.joinedAsync = make(map[*Module]*Module)
 	}
+	target := root.ensureSCC()
 	var pacer poll.Pacer
 	for _, s := range members {
 		pacer.Steps(cx, modulePollStep)
@@ -929,53 +1091,7 @@ func (e *moduleEvaluations) joinActiveCycle(cx *ExecutionContext, m, root *Modul
 		}
 		s.evalStack = outer
 		s.dfsAncestorIndex = root.dfsIndex
-		s.cycleRoot = root
-		root.adoptTopLevelCapabilities(s)
-	}
-}
-
-// adoptTopLevelCapabilities moves any top-level capabilities from s onto the cycle root m
-// so they settle synchronously with m.
-func (m *Module) adoptTopLevelCapabilities(s *Module) {
-	if s.topLevelCapability != nil {
-		if m.topLevelCapability == nil {
-			m.topLevelCapability = s.topLevelCapability
-		} else if s.topLevelCapability != m.topLevelCapability {
-			m.extraCapabilities = append(m.extraCapabilities, s.topLevelCapability)
-		}
-		s.topLevelCapability = nil
-	}
-	if len(s.extraCapabilities) > 0 {
-		m.extraCapabilities = append(m.extraCapabilities, s.extraCapabilities...)
-		s.extraCapabilities = nil
-	}
-}
-
-func (cx *ExecutionContext) resolveTopLevelCapabilities(m *Module) {
-	if c := m.topLevelCapability; c != nil {
-		cx.contextOf(c.resolvingRealm()).ResolveCapability(c, storage.Undefined)
-	}
-	if len(m.extraCapabilities) > 0 {
-		extras := m.extraCapabilities
-		m.extraCapabilities = nil
-		for i, c := range extras {
-			cx.PollAt(int64(i))
-			cx.contextOf(c.resolvingRealm()).ResolveCapability(c, storage.Undefined)
-		}
-	}
-}
-
-func (cx *ExecutionContext) rejectTopLevelCapabilities(m *Module, e storage.Value) {
-	if c := m.topLevelCapability; c != nil {
-		cx.contextOf(c.resolvingRealm()).RejectCapability(c, e)
-	}
-	if len(m.extraCapabilities) > 0 {
-		extras := m.extraCapabilities
-		m.extraCapabilities = nil
-		for i, c := range extras {
-			cx.PollAt(int64(i))
-			cx.contextOf(c.resolvingRealm()).RejectCapability(c, e)
-		}
+		s.attachSCC(target)
 	}
 }
 
@@ -1014,8 +1130,10 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		switch m.status {
 		case moduleEvaluatingAsync, moduleEvaluated:
 			// A synchronous reentrant evaluation shares the outer cycle's error.
-			if m.asyncOrder == asyncOrderUnset && m.cycleRoot != nil && m.cycleRoot.hasError {
-				return m.cycleRoot.evalError, false, false
+			if m.asyncOrder == asyncOrderUnset {
+				if c := m.scc.find(); c != nil && c.hasError {
+					return c.evalError, false, false
+				}
 			}
 			if m.hasError {
 				return m.evalError, false, false
@@ -1068,15 +1186,20 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 				}
 				// Keep the local members together until the first one returns.
 				m.dfsAncestorIndex = min(m.dfsAncestorIndex, localRoot.dfsIndex)
-				m.cycleRoot = root
-				localRoot.cycleRoot = root
+				target := root.ensureSCC()
+				m.attachSCC(target)
+				localRoot.attachSCC(target)
 			}
 			if joined := cx.moduleEvaluations.joinedAsync[dep]; joined != nil {
 				dep = joined
 			}
 		} else {
-			dep = dep.cycleRoot
-			if dep.hasError {
+			if c := dep.scc.find(); c != nil {
+				if c.hasError {
+					return c.evalError, false
+				}
+				dep = c.root
+			} else if dep.hasError {
 				return dep.evalError, false
 			}
 		}
@@ -1122,33 +1245,34 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		}); !ok {
 			return e, false
 		}
-		if m.dfsAncestorIndex == m.dfsIndex && m.cycleRoot != nil && m.cycleRoot.evalStack != stack {
-			cx.moduleEvaluations.joinActiveCycle(cx, m, m.cycleRoot)
-		} else if m.dfsAncestorIndex == m.dfsIndex {
-			for {
-				cx.PollStep()
-				pacer.Steps(cx, modulePollStep)
-				s := (*stack)[len(*stack)-1]
-				*stack = (*stack)[:len(*stack)-1]
-				s.evalStack = nil
-				s.evalList = nil
-				s.cycleRoot = m
-				if s.asyncOrder == asyncOrderUnset && len(s.asyncParents) > 0 {
-					// A synchronous root can have importers on a reentrant stack.
-					cx.asyncModuleExecutionFulfilled(s)
-				} else if s.asyncOrder == asyncOrderUnset {
-					s.status = moduleEvaluated
-					s.evalEnv = jobEnvelope{}
-				} else {
-					s.status = moduleEvaluatingAsync
-				}
-				if s != m {
-					m.adoptTopLevelCapabilities(s)
-				} else if m.asyncOrder == asyncOrderUnset && m != root {
-					cx.resolveTopLevelCapabilities(m)
-				}
-				if s == m {
-					break
+		if m.dfsAncestorIndex == m.dfsIndex {
+			if outerRoot := m.cycleRoot(); outerRoot != nil && outerRoot.evalStack != stack {
+				cx.moduleEvaluations.joinActiveCycle(cx, m, outerRoot)
+			} else {
+				target := m.ensureSCC()
+				for {
+					cx.PollStep()
+					pacer.Steps(cx, modulePollStep)
+					s := (*stack)[len(*stack)-1]
+					*stack = (*stack)[:len(*stack)-1]
+					s.evalStack = nil
+					s.evalList = nil
+					s.attachSCC(target)
+					if s.asyncOrder == asyncOrderUnset && len(s.asyncParents) > 0 {
+						// A synchronous root can have importers on a reentrant stack.
+						cx.asyncModuleExecutionFulfilled(s)
+					} else if s.asyncOrder == asyncOrderUnset {
+						s.status = moduleEvaluated
+						s.evalEnv = jobEnvelope{}
+					} else {
+						s.status = moduleEvaluatingAsync
+					}
+					if s == m {
+						if m.asyncOrder == asyncOrderUnset && m != root {
+							target.resolve(cx)
+						}
+						break
+					}
 				}
 			}
 		}
@@ -1211,8 +1335,8 @@ func (m *Module) evaluationList(cx *ExecutionContext, nestedRoots map[*Module]in
 
 // isSCCEvaluated implements IsModuleSCCEvaluated.
 func (m *Module) isSCCEvaluated() bool {
-	if m.cycleRoot != nil {
-		return m.cycleRoot.status == moduleEvaluated
+	if c := m.scc.find(); c != nil {
+		return c.isEvaluated()
 	}
 	return m.status == moduleEvaluated
 }
@@ -1224,6 +1348,8 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedRoots m
 		return nil
 	}
 	if m.isSCCEvaluated() {
+		// Per proposal-defer-import-eval PR #97, check the module's own [[HasTLA]] and
+		// [[EvaluationError]] rather than the SCC's shared error.
 		if m.node.Code().HasTLA && m.hasError {
 			return []*Module{m}
 		}
@@ -1420,77 +1546,91 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	m.asyncOrder = asyncOrderDone
 	m.status = moduleEvaluated
 	m.evalEnv = jobEnvelope{}
-	cx.resolveTopLevelCapabilities(m)
+	if c := m.scc.find(); c != nil && c.root == m {
+		c.resolve(cx)
+	}
 
-	// GatherAvailableAncestors.
-	var execList []*Module
-	inList := map[*Module]bool{}
-	work := []*Module{m}
+	// GatherAvailableAncestors, looping if a synchronous ancestor's execution
+	// reentrantly adds new asyncParents while its body runs.
+	wakeRoots := []*Module{m}
 	var pacer poll.Pacer
-	for len(work) > 0 {
+	for len(wakeRoots) > 0 {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
-		mod := work[len(work)-1]
-		work = work[:len(work)-1]
-		for _, p := range mod.asyncParents {
+		var execList []*Module
+		inList := map[*Module]bool{}
+		work := wakeRoots
+		wakeRoots = nil
+		for len(work) > 0 {
 			cx.PollStep()
 			pacer.Steps(cx, modulePollStep)
-			root := p.cycleRoot
-			if root == nil {
-				// The evaluation that p was part of ended abruptly before p's cycle was complete.
-				root = p
-			}
-			if inList[p] || root.hasError || p.hasError {
-				continue
-			}
-			// A reentrant importer can receive its order before its dependency.
-			// Keep the execution list in dependency order, including transitive parents.
-			if p.asyncOrder < mod.asyncOrder {
-				p.asyncOrder = cx.moduleEvaluations.nextAsyncOrder()
-			}
-			p.pendingAsyncDeps--
-			if p.pendingAsyncDeps == 0 {
-				execList = append(execList, p)
-				inList[p] = true
-				if !p.node.Code().HasTLA {
-					work = append(work, p)
+			mod := work[len(work)-1]
+			work = work[:len(work)-1]
+			for _, p := range mod.asyncParents {
+				cx.PollStep()
+				pacer.Steps(cx, modulePollStep)
+				if inList[p] || p.hasError {
+					continue
+				}
+				if c := p.scc.find(); c != nil && c.hasError {
+					continue
+				}
+				// A reentrant importer can receive its order before its dependency.
+				// Keep the execution list in dependency order, including transitive parents.
+				if p.asyncOrder < mod.asyncOrder {
+					p.asyncOrder = cx.moduleEvaluations.nextAsyncOrder()
+				}
+				p.pendingAsyncDeps--
+				if p.pendingAsyncDeps == 0 {
+					execList = append(execList, p)
+					inList[p] = true
+					if !p.node.Code().HasTLA {
+						work = append(work, p)
+					}
 				}
 			}
 		}
-	}
-	slices.SortFunc(execList, func(a, b *Module) int {
-		cx.PollStep()
-		pacer.Steps(cx, modulePollStep)
-		return a.asyncOrder - b.asyncOrder
-	})
-	for _, p := range execList {
-		cx.PollStep()
-		pacer.Steps(cx, modulePollStep)
-		switch {
-		case p.status == moduleEvaluated:
-			// An error of an earlier module in the list rejected it.
-		case p.node.Code().HasTLA:
-			env := p.evalEnv
-			env.enter(func(pcx *ExecutionContext) {
-				pcx.executeAsyncModule(p)
-			})
-		default:
-			var e storage.Value
-			var ok bool
-			env := p.evalEnv
-			env.enter(func(pcx *ExecutionContext) {
-				e, ok = pcx.Completion(func() {
-					pcx.Call(p.fn, storage.Undefined)
+		slices.SortFunc(execList, func(a, b *Module) int {
+			cx.PollStep()
+			pacer.Steps(cx, modulePollStep)
+			return a.asyncOrder - b.asyncOrder
+		})
+		for _, p := range execList {
+			cx.PollStep()
+			pacer.Steps(cx, modulePollStep)
+			switch {
+			case p.status == moduleEvaluated:
+				// An error of an earlier module in the list rejected it.
+			case p.node.Code().HasTLA:
+				env := p.evalEnv
+				env.enter(func(pcx *ExecutionContext) {
+					pcx.executeAsyncModule(p)
 				})
-			})
-			if !ok {
-				cx.asyncModuleExecutionRejected(p, e)
-				continue
+			default:
+				origParents := len(p.asyncParents)
+				var e storage.Value
+				var ok bool
+				env := p.evalEnv
+				env.enter(func(pcx *ExecutionContext) {
+					e, ok = pcx.Completion(func() {
+						pcx.Call(p.fn, storage.Undefined)
+					})
+				})
+				if !ok {
+					cx.asyncModuleExecutionRejected(p, e)
+					continue
+				}
+				p.asyncOrder = asyncOrderDone
+				p.status = moduleEvaluated
+				p.evalEnv = jobEnvelope{}
+				if c := p.scc.find(); c != nil && c.root == p {
+					c.resolve(cx)
+				}
+				if len(p.asyncParents) > origParents {
+					p.asyncParents = p.asyncParents[origParents:]
+					wakeRoots = append(wakeRoots, p)
+				}
 			}
-			p.asyncOrder = asyncOrderDone
-			p.status = moduleEvaluated
-			p.evalEnv = jobEnvelope{}
-			cx.resolveTopLevelCapabilities(p)
 		}
 	}
 }
@@ -1512,7 +1652,10 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Va
 		m.asyncOrder = asyncOrderDone
 		m.evalEnv = jobEnvelope{}
 		// The promise of a module is rejected before those of the modules that wait for it.
-		cx.rejectTopLevelCapabilities(m, e)
+		if c := m.scc.find(); c != nil && c.root == m {
+			c.setError(e)
+			c.reject(cx, e)
+		}
 		frames = append(frames, frame{m: m})
 	}
 	reject(m)
@@ -1710,13 +1853,14 @@ func (cx *ExecutionContext) importMeta() storage.Value {
 	m := scriptOrModuleOf(cx.frames[len(cx.frames)-1].fp).module
 	if m.meta == nil {
 		// Reentrant reads during the host callback see the same object.
-		m.meta = cx.NewObject(nil)
+		mcx := &m.ref.realm.context
+		m.meta = mcx.NewObject(nil)
 		if f := cx.modules.meta; f != nil {
 			keys, values := f(cx, m)
 			cx.ResumeInterruption()
 			for i, key := range keys {
 				cx.PollAt(int64(i))
-				cx.CreateDataProperty(m.meta, key, values[i])
+				mcx.CreateDataProperty(m.meta, key, values[i])
 			}
 		}
 	}
