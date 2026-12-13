@@ -830,6 +830,10 @@ func (t *rejectionTracker) endDeferral() *storage.Object {
 	return p
 }
 
+func (t *rejectionTracker) hasReportable() bool {
+	return t.live > 0 && !t.deferred && t.notify != nil
+}
+
 // takeForReport removes and returns the promises to report, in the order of rejection. There is
 // none while the reports are deferred. Without a function to tell, the promises are discarded.
 func (t *rejectionTracker) takeForReport() []*storage.Object {

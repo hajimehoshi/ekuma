@@ -485,6 +485,16 @@ func (ag *agent) AwaitJobs() (waited bool, err error) {
 	return waited, nil
 }
 
+func (ag *agent) hasPendingWork() bool {
+	if !ag.jobs.isEmpty() || ag.rejections.hasReportable() || ag.finalizationPending() || !ag.mailbox.isEmpty() {
+		return true
+	}
+	if ag.rejections.live > 0 && !ag.rejections.deferred {
+		ag.rejections.reset()
+	}
+	return false
+}
+
 func (ag *agent) waitForJobs() bool {
 	var wake <-chan struct{}
 	var minWait time.Duration
@@ -493,7 +503,7 @@ func (ag *agent) waitForJobs() bool {
 		if ag.Interrupted() {
 			ag.Poll()
 		}
-		if !ag.jobs.isEmpty() || ag.finalizationPending() || !ag.mailbox.isEmpty() {
+		if ag.hasPendingWork() {
 			return true
 		}
 		if ag.asyncWaiters.isEmpty() {
@@ -527,7 +537,7 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 		if ag.PendingInterruptCause() != nil {
 			return false, false
 		}
-		if !ag.jobs.isEmpty() || ag.finalizationPending() || !ag.mailbox.isEmpty() {
+		if ag.hasPendingWork() {
 			return false, false
 		}
 		deadline, ok := ag.asyncWaiters.earliestDeadline()
@@ -551,7 +561,7 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 		if ag.PendingInterruptCause() != nil {
 			return false, false
 		}
-		if !ag.jobs.isEmpty() || ag.finalizationPending() || !ag.mailbox.isEmpty() {
+		if ag.hasPendingWork() {
 			return false, false
 		}
 		deadline, ok := ag.asyncWaiters.earliestDeadline()

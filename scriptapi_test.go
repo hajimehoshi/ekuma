@@ -902,6 +902,78 @@ func TestAwaitJobsChildContextCancelInSetClock(t *testing.T) {
 	})
 }
 
+func TestAwaitJobsUnhandledRejectionInSetClock(t *testing.T) {
+	t.Run("ReportedImmediately", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var vm ekuma.VM
+			base := time.Unix(1000, 0)
+			vm.SetClock(func() time.Time { return base })
+			run(t, &vm, `Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3600000);`)
+
+			var reasons []string
+			vm.SetUnhandledRejection(func(_ context.Context, _ ekuma.Value, reason ekuma.Value) {
+				reasons = append(reasons, reason.String())
+			})
+
+			var rejected bool
+			vm.SetClock(func() time.Time {
+				if !rejected {
+					rejected = true
+					run(t, &vm, `Promise.reject("err");`)
+				}
+				return base
+			})
+
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			ran, err := vm.AwaitJobs(ctx)
+			if !ran || err != nil {
+				t.Errorf("AwaitJobs = %t, %v, want true, nil", ran, err)
+			}
+			if !rejected {
+				t.Fatal("SetClock was not called")
+			}
+			if len(reasons) != 1 || reasons[0] != "err" {
+				t.Errorf("unhandled rejections = %v, want [err]", reasons)
+			}
+		})
+	})
+
+	t.Run("NoLeakWithoutHandler", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var vm ekuma.VM
+			vm.SetClock(time.Now)
+			run(t, &vm, `Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);`)
+
+			var clockCalls int
+			vm.SetClock(func() time.Time {
+				clockCalls++
+				run(t, &vm, `Promise.reject("stale");`)
+				return time.Now()
+			})
+
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			ran, err := vm.AwaitJobs(ctx)
+			if !ran || err != nil {
+				t.Errorf("AwaitJobs = %t, %v, want true, nil", ran, err)
+			}
+			if clockCalls == 0 {
+				t.Fatal("SetClock was not called")
+			}
+
+			var leaked []string
+			vm.SetUnhandledRejection(func(_ context.Context, _ ekuma.Value, reason ekuma.Value) {
+				leaked = append(leaked, reason.String())
+			})
+			run(t, &vm, `1`)
+			if len(leaked) != 0 {
+				t.Errorf("leaked unhandled rejections = %v, want none", leaked)
+			}
+		})
+	})
+}
+
 func TestAwaitJobsRunsFinalization(t *testing.T) {
 	var vm ekuma.VM
 	run(t, &vm, `
