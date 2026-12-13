@@ -4,6 +4,9 @@
 package engine
 
 import (
+	"math"
+	"unsafe"
+
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
@@ -39,13 +42,31 @@ func NewDisposeCapability() *DisposeCapability {
 	return &DisposeCapability{}
 }
 
+func disposableResourceLimit() int64 {
+	limit := storage.MaxValueSliceLen()
+	if storage.SmallAddressSpace {
+		// Round up to an eight-byte boundary even on targets with four-byte alignment.
+		size := (int64(unsafe.Sizeof(disposableResource{})) + 7) &^ 7
+		limit = min(limit, math.MaxInt32/size)
+	}
+	return limit
+}
+
+func (cx *ExecutionContext) pushDisposableResource(dc *DisposeCapability, r disposableResource) {
+	limit := disposableResourceLimit()
+	if len(dc.stack) == cap(dc.stack) || int64(len(dc.stack)) >= limit {
+		dc.stack = GrowList(cx, dc.stack, limit)
+	}
+	dc.stack = append(dc.stack, r)
+}
+
 // AddDisposableResource implements AddDisposableResource. A nil method is not present.
 func (cx *ExecutionContext) AddDisposableResource(dc *DisposeCapability, v storage.Value, hint DisposeHint, method *storage.Object) {
 	if method != nil {
 		if !(storage.RawObjectValue(method)).IsCallable() {
 			cx.ThrowTypeError(cx.DisplayString(storage.RawObjectValue(method)) + " is not a function")
 		}
-		dc.stack = append(dc.stack, disposableResource{
+		cx.pushDisposableResource(dc, disposableResource{
 			value:  storage.Undefined,
 			hint:   hint,
 			method: method,
@@ -56,7 +77,7 @@ func (cx *ExecutionContext) AddDisposableResource(dc *DisposeCapability, v stora
 		if hint == SyncDispose {
 			return
 		}
-		dc.stack = append(dc.stack, disposableResource{
+		cx.pushDisposableResource(dc, disposableResource{
 			value: storage.Undefined,
 			hint:  hint,
 		})
@@ -69,7 +90,7 @@ func (cx *ExecutionContext) AddDisposableResource(dc *DisposeCapability, v stora
 	if method == nil {
 		cx.ThrowTypeError(cx.DisplayString(v) + " is not disposable")
 	}
-	dc.stack = append(dc.stack, disposableResource{
+	cx.pushDisposableResource(dc, disposableResource{
 		value:  v,
 		hint:   hint,
 		method: method,
@@ -119,6 +140,7 @@ func (dc *DisposeCapability) beginDispose(v storage.Value, thrown bool) {
 // to await and true, or false when every resource is disposed.
 func (cx *ExecutionContext) disposeStep(dc *DisposeCapability) (storage.Value, bool) {
 	for len(dc.stack) > 0 {
+		cx.PollStep()
 		r := dc.stack[len(dc.stack)-1]
 		if r.hint == SyncDispose && dc.needsAwait && !dc.hasAwaited {
 			dc.needsAwait = false

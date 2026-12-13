@@ -194,6 +194,18 @@ func TestStringAndJoinInterrupt(t *testing.T) {
 				arr.toSpliced(idx, 0, 2);
 			`, n),
 		},
+		{
+			name: "AsyncDisposableStack.prototype.disposeAsync",
+			src: fmt.Sprintf(`
+				const stack = new AsyncDisposableStack();
+				for (let i = 0; i < %d; i++) stack.use(null);
+				stack.defer(() => {
+					stop();
+					throw new Error("boom");
+				});
+				stack.disposeAsync();
+			`, n),
+		},
 	}
 
 	for _, tc := range cases {
@@ -217,5 +229,35 @@ func TestStringAndJoinInterrupt(t *testing.T) {
 				t.Errorf("%s error = %v, want %v", tc.name, err, cause)
 			}
 		})
+	}
+}
+
+func TestDisposableStackCap(t *testing.T) {
+	prev := storage.SetMaxValueSliceLen(64)
+	defer storage.SetMaxValueSliceLen(prev)
+
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	script, err := cx.ParseScript(nil, "disposablestack_cap.js", `
+		const stack = new AsyncDisposableStack();
+		let threw = false;
+		try {
+			for (let i = 0; i < 200; i++) {
+				stack.use(null);
+			}
+		} catch (e) {
+			threw = e instanceof RangeError;
+		}
+		threw;
+	`)
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	v, _, err := script.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	if !v.IsBool() || !storage.ToBoolean(v) {
+		t.Errorf("AsyncDisposableStack.use past cap: got %v, want RangeError", v)
 	}
 }
