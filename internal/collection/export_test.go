@@ -177,7 +177,7 @@ func (t *Table) checkIndex() error {
 		if s < 0 {
 			return fmt.Errorf("no slot locates the entry %d", i)
 		}
-		h := hashKey(e.key)
+		h := hashKey(e.key, nil)
 		if t.slots[s].hash != h {
 			return fmt.Errorf("the slot of the entry %d has the hash %#x, want %#x", i, t.slots[s].hash, h)
 		}

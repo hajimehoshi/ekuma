@@ -109,12 +109,12 @@ func TestSameValueZero(t *testing.T) {
 				want: 4,
 			},
 		} {
-			v, ok := tab.Get(tc.key)
+			v, ok := tab.Get(tc.key, nil)
 			if !ok || v.Number() != tc.want {
 				t.Errorf("filler %d: Get(%s) = %v, %t; want %v", filler, cx.DisplayString(tc.key), cx.DisplayString(v), ok, tc.want)
 			}
 		}
-		if tab.Has(storage.ObjectValue(cx.NewObject(nil))) {
+		if tab.Has(storage.ObjectValue(cx.NewObject(nil)), nil) {
 			t.Errorf("filler %d: another object is found", filler)
 		}
 		c := tab.Start()
@@ -136,7 +136,7 @@ func TestSameValueZero(t *testing.T) {
 		if !tab.Delete(storage.ObjectValue(cx.Intern("key")), nil) {
 			t.Errorf("filler %d: Delete(key) returned false", filler)
 		}
-		if v, ok := tab.Get(cx.NewString("key\x00")); !ok || v.Number() != 5 {
+		if v, ok := tab.Get(cx.NewString("key\x00"), nil); !ok || v.Number() != 5 {
 			t.Errorf("filler %d: Get(key with trailing NUL) after Delete = %v, %t; want 5, true", filler, v.Number(), ok)
 		}
 	}
@@ -188,12 +188,12 @@ func TestSameValueZeroBigInts(t *testing.T) {
 				want: 5,
 			},
 		} {
-			v, ok := tab.Get(tc.key)
+			v, ok := tab.Get(tc.key, nil)
 			if !ok || v.Number() != tc.want {
 				t.Errorf("filler %d: Get of %d bits = %v, %t; want %v", filler, tc.key.BigInt().BitLen(), cx.DisplayString(v), ok, tc.want)
 			}
 		}
-		if tab.Has(storage.BigIntFromInt64(0)) {
+		if tab.Has(storage.BigIntFromInt64(0), nil) {
 			t.Errorf("filler %d: 0n is found", filler)
 		}
 	}
@@ -219,7 +219,7 @@ func TestFindAfterDeletes(t *testing.T) {
 	check := func(name string, tab *collection.Table, n int) {
 		for i := range n {
 			deleted := i < 300 && i%5 == 0
-			if v, ok := tab.Get(key(i)); ok == deleted || ok && v.Number() != float64(i) {
+			if v, ok := tab.Get(key(i), nil); ok == deleted || ok && v.Number() != float64(i) {
 				t.Errorf("%s: Get(%d) = %s, %t", name, i, cx.DisplayString(v), ok)
 			}
 		}
@@ -255,7 +255,7 @@ func TestGrowthByUnhashedKeys(t *testing.T) {
 		numbers++
 	}
 	for i := range numbers + 1 {
-		if got, want := tab.Has(storage.Number(float64(i))), i < numbers; got != want {
+		if got, want := tab.Has(storage.Number(float64(i)), nil), i < numbers; got != want {
 			t.Errorf("Has(%d) = %t, want %t", i, got, want)
 		}
 	}
@@ -274,7 +274,7 @@ func TestStorageShrinks(t *testing.T) {
 		t.Errorf("got storage for %d entries, want at most 100", got)
 	}
 	// The entries left are still found.
-	if !tab.Has(storage.Number(9995)) {
+	if !tab.Has(storage.Number(9995), nil) {
 		t.Errorf("Has(9995) = false, want true")
 	}
 }
@@ -288,7 +288,7 @@ func TestReserveBeforeEntries(t *testing.T) {
 		tab.Set(storage.Number(float64(i)), storage.Undefined, nil)
 	}
 	for i := range 11 {
-		if got, want := tab.Has(storage.Number(float64(i))), i < 10; got != want {
+		if got, want := tab.Has(storage.Number(float64(i)), nil), i < 10; got != want {
 			t.Errorf("Has(%d) = %t, want %t", i, got, want)
 		}
 	}
@@ -312,7 +312,7 @@ func TestCopyFromPolls(t *testing.T) {
 	if got := dst.Size(); got != n {
 		t.Errorf("Size: got %d, want %d", got, n)
 	}
-	if !dst.Has(storage.Number(float64(n - 1))) {
+	if !dst.Has(storage.Number(float64(n-1)), nil) {
 		t.Errorf("Has(%d) = false, want true", n-1)
 	}
 }
@@ -422,7 +422,7 @@ func TestQueue(t *testing.T) {
 	}
 	var missing int
 	for i := 99 * live; i < 100*live; i++ {
-		if !tab.Has(storage.Number(float64(i))) {
+		if !tab.Has(storage.Number(float64(i)), nil) {
 			missing++
 		}
 	}
@@ -441,15 +441,15 @@ func TestDeletedUndefinedKey(t *testing.T) {
 		if !tab.Delete(storage.Undefined, nil) {
 			t.Fatalf("filler %d: deleting undefined failed", filler)
 		}
-		if tab.Has(storage.Undefined) {
+		if tab.Has(storage.Undefined, nil) {
 			t.Errorf("filler %d: deleted undefined key is still present", filler)
 		}
 		clone := tab.Clone(nil)
-		if clone.Has(storage.Undefined) {
+		if clone.Has(storage.Undefined, nil) {
 			t.Errorf("filler %d: clone contains deleted undefined key", filler)
 		}
 		tab.Set(storage.Undefined, storage.Undefined, nil)
-		if v, ok := tab.Get(storage.Undefined); !ok || !v.IsUndefined() {
+		if v, ok := tab.Get(storage.Undefined, nil); !ok || !v.IsUndefined() {
 			t.Errorf("filler %d: reinserted undefined key is missing or has the wrong value", filler)
 		}
 		c := tab.Start()
@@ -571,7 +571,7 @@ func TestAddNegativeZero(t *testing.T) {
 			tab.Add(storage.Number(float64(i+1)), nil)
 		}
 		tab.Add(negZero, nil)
-		v, ok := tab.Get(storage.Number(0))
+		v, ok := tab.Get(storage.Number(0), nil)
 		if !ok {
 			t.Fatalf("filler %d: Get(0) not found", filler)
 		}
@@ -819,24 +819,24 @@ func TestBigIntKeysHashAndAllocs(t *testing.T) {
 	// Look up each key with a freshly allocated *big.Int to verify hash and equality consistency.
 	for i, n := range nums {
 		probe := storage.NewBigInt(new(big.Int).Set(n))
-		got, ok := tab.Get(probe)
+		got, ok := tab.Get(probe, nil)
 		if !ok || got.Number() != float64(100+i) {
 			t.Errorf("Get(%s) = (%v, %t), want (%d, true)", n.String(), got, ok, 100+i)
 		}
-		if !tab.Has(probe) {
+		if !tab.Has(probe, nil) {
 			t.Errorf("Has(%s) = false, want true", n.String())
 		}
 	}
 
 	// Distinct signs must not collide to the same entry.
-	if got, ok := tab.Get(storage.NewBigInt(new(big.Int).Neg(hugePos))); ok {
+	if got, ok := tab.Get(storage.NewBigInt(new(big.Int).Neg(hugePos)), nil); ok {
 		t.Errorf("Get(-hugePos) = (%v, true), want absent", got)
 	}
 
 	// Verify multi-word BigInt lookup allocates zero bytes on the heap.
 	probeHuge := storage.NewBigInt(new(big.Int).Set(hugePos))
 	allocs := testing.AllocsPerRun(100, func() {
-		if _, ok := tab.Get(probeHuge); !ok {
+		if _, ok := tab.Get(probeHuge, nil); !ok {
 			t.Fatal("probeHuge not found")
 		}
 	})
@@ -848,7 +848,7 @@ func TestBigIntKeysHashAndAllocs(t *testing.T) {
 	if !tab.Delete(probeHuge, nil) {
 		t.Error("Delete(probeHuge) = false, want true")
 	}
-	if tab.Has(probeHuge) {
+	if tab.Has(probeHuge, nil) {
 		t.Error("Has(probeHuge) after Delete = true, want false")
 	}
 }
@@ -874,7 +874,7 @@ func TestReserveLimit(t *testing.T) {
 	if tab.Reserve(collection.MaxEntries()+1, nil) {
 		t.Error("accepted an oversized reservation")
 	}
-	if !tab.Has(storage.True) || tab.Size() != 1 {
+	if !tab.Has(storage.True, nil) || tab.Size() != 1 {
 		t.Error("failed reservation changed the table")
 	}
 }

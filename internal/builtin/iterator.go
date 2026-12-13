@@ -1106,17 +1106,20 @@ func iteratorIncludes(cx *engine.ExecutionContext, this storage.Value, args []st
 	}
 	r := getIteratorDirect(cx, it)
 	skipped := 0.0
+	var budget storage.ComparisonBudget
+	var pace engine.Pacer
 	found := false
 	for {
 		v, ok := cx.IteratorStepValue(r.it, r.next)
 		if !ok {
 			return storage.False
 		}
+		pace.Step(cx)
 		if skipped < toSkip {
 			skipped++
 			continue
 		}
-		if storage.SameValueZero(v, target) {
+		if budget.SameValueZero(v, target, cx.Poll) {
 			found = true
 			break
 		}

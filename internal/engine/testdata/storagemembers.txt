@@ -4,6 +4,8 @@ AppendValue
 ArrayBufferData
 Bool
 CompareStrings
+ComparisonBudget.Charge
+ComparisonBudget.SameValueZero
 CopyBufferBytes
 DataViewData
 DisposableStackState

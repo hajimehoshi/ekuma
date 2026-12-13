@@ -360,7 +360,7 @@ func (r *modelRun) check(s *subject) {
 			continue
 		}
 		k := r.keys.newKey(e.key.kind, e.key.id)
-		if v, ok := s.table.Get(k); !ok || v.Number() != e.value {
+		if v, ok := s.table.Get(k, nil); !ok || v.Number() != e.value {
 			r.errorf("Get(%s) = %v, %t; want %v", e.key, v.Number(), ok, e.value)
 			return
 		}
@@ -392,7 +392,7 @@ func (r *modelRun) step() {
 		}
 		k := r.keys.newKey(ident.kind, ident.id)
 		_, want := s.model.indexOfKey[ident]
-		if got := s.table.Has(k); got != want {
+		if got := s.table.Has(k, nil); got != want {
 			r.errorf("Has(%s) = %t, want %t", ident, got, want)
 		}
 	case 3, 4:

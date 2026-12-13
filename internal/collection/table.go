@@ -52,7 +52,10 @@ const (
 	slotDeleted int32 = -1
 )
 
-// shortKeyBytes is the length in bytes up to which the slots locate a string key.
+// Only medium strings use the Go map. Hashing a longer key needs interruption checks.
+const mapKeyBytes = storage.PollInterval / 16
+
+// shortKeyBytes is the largest string key hashed inline.
 const shortKeyBytes = 16
 
 // canonicalNaN is the key of every NaN.
@@ -87,13 +90,17 @@ type Table struct {
 	// indexed table keeps its entries in blocks.
 	indexed bool
 
-	// slots is an open-addressing table of the entries whose keys are numbers, strings of at
-	// most shortKeyBytes bytes or BigInts, probed linearly from the hash of a key. Its length
+	// A rebuild that can poll while hashing must publish its new index atomically.
+	longKeys bool
+	budget   storage.ComparisonBudget
+
+	// slots is an open-addressing table of the entries whose keys are numbers, short or long
+	// strings or BigInts, probed linearly from the hash of a key. Its length
 	// is a power of two of at least twice the capacity of the storage of the entries. Live
 	// entries store index+1; 0 is empty and -1 is deleted.
 	slots []slot
 
-	// strs maps the longer strings to the indices of their entries by their contents, and objs
+	// strs maps medium strings to the indices of their entries by their contents, and objs
 	// every other key by identity.
 	strs map[wtf8.String]int32
 	objs map[*storage.Object]int32
@@ -278,12 +285,16 @@ func numberKey(n float64) uint64 {
 }
 
 // hashBigInt returns the hash of x from its sign and canonical magnitude words without allocating.
-func hashBigInt(x *big.Int) uint32 {
+func hashBigInt(x *big.Int, poll func()) uint32 {
 	var h maphash.Hash
 	h.SetSeed(seed)
 	h.WriteByte(byte(x.Sign() + 1))
 	var buf [8]byte
-	for _, w := range x.Bits() {
+	const words = storage.PollInterval / (bits.UintSize / 8)
+	for i, w := range x.Bits() {
+		if i > 0 && i%words == 0 && poll != nil {
+			poll()
+		}
 		binary.LittleEndian.PutUint64(buf[:], uint64(w))
 		h.Write(buf[:])
 	}
@@ -296,21 +307,22 @@ func (t *Table) Size() int {
 }
 
 // find returns the index of the live entry with the key k, or -1.
-func (t *Table) find(k storage.Value) int {
+func (t *Table) find(k storage.Value, poll func()) int {
 	switch {
 	case !t.indexed:
-		return t.scan(k)
+		return t.scan(k, poll)
 	case k.IsNumber():
 		n := numberKey(k.Number())
 		i, _ := t.probeNumber(n, hashNumber(n))
 		return i
 	case hashed(k):
-		_, i, _ := t.locate(k)
+		_, i, _ := t.locate(k, poll)
 		return i
 	}
 	var i int32
 	var ok bool
 	if k.IsString() {
+		t.budget.Charge(k.StringByteLength(), poll)
 		i, ok = t.strs[k.String()]
 	} else {
 		i, ok = t.objs[objKey(k)]
@@ -322,7 +334,7 @@ func (t *Table) find(k storage.Value) int {
 }
 
 // locate returns the hash of the key k, which the slots locate, and what a probe for k returns.
-func (t *Table) locate(k storage.Value) (h uint32, i int, s uint32) {
+func (t *Table) locate(k storage.Value, poll func()) (h uint32, i int, s uint32) {
 	if k.IsNumber() {
 		n := numberKey(k.Number())
 		h = hashNumber(n)
@@ -339,14 +351,32 @@ func (t *Table) locate(k storage.Value) (h uint32, i int, s uint32) {
 		i, s = t.probeBigInt64(x, h)
 		return h, i, s
 	}
-	h = hashKey(k)
-	i, s = t.probe(k, h)
+	if !k.IsString() || k.StringByteLength() > shortKeyBytes {
+		t.chargeKey(k, poll)
+	}
+	h = hashKey(k, poll)
+	i, s = t.probe(k, h, poll)
 	return h, i, s
+}
+
+func (t *Table) chargeKey(k storage.Value, poll func()) {
+	var n int
+	if k.IsString() {
+		n = k.StringByteLength()
+	} else if k.IsBigInt() {
+		if _, ok := k.BigInt64(); !ok {
+			n = k.BigInt().BitLen() / 8
+		}
+	}
+	if n > 64 {
+		t.longKeys = true
+		t.budget.Charge(n, poll)
+	}
 }
 
 // hashed reports whether the slots, rather than strs or objs, locate the key k.
 func hashed(k storage.Value) bool {
-	return k.IsNumber() || k.IsBigInt() || k.IsString() && k.StringByteLength() <= shortKeyBytes
+	return k.IsNumber() || k.IsBigInt() || k.IsString() && (k.StringByteLength() <= shortKeyBytes || k.StringByteLength() > mapKeyBytes)
 }
 
 // mapIndex records that the key k, which the slots do not locate, is at the index i.
@@ -394,7 +424,7 @@ func hashBigInt64(n int64) uint32 {
 
 // hashKey returns the hash of the key k, which the slots locate. Keys that are the same for
 // SameValueZero have the same hash.
-func hashKey(k storage.Value) uint32 {
+func hashKey(k storage.Value, poll func()) uint32 {
 	switch {
 	case k.IsNumber():
 		return hashNumber(numberKey(k.Number()))
@@ -403,6 +433,20 @@ func hashKey(k storage.Value) uint32 {
 			return hashShortString(data, n)
 		}
 		n := k.StringByteLength()
+		if n > mapKeyBytes {
+			var h maphash.Hash
+			h.SetSeed(seed)
+			s := k.String()
+			for len(s) > storage.PollInterval {
+				h.WriteString(string(s[:storage.PollInterval]))
+				s = s[storage.PollInterval:]
+				if poll != nil {
+					poll()
+				}
+			}
+			h.WriteString(string(s))
+			return uint32(h.Sum64())
+		}
 		// The bytes after the string stay zero, and the length tells the strings apart that
 		// differ only in trailing zero bytes.
 		var buf [shortKeyBytes]byte
@@ -413,7 +457,7 @@ func hashKey(k storage.Value) uint32 {
 		if n, ok := k.BigInt64(); ok {
 			return hashBigInt64(n)
 		}
-		return hashBigInt(k.BigInt())
+		return hashBigInt(k.BigInt(), poll)
 	}
 }
 
@@ -515,7 +559,7 @@ func (t *Table) probeBigInt64(x int64, h uint32) (int, uint32) {
 }
 
 // probe is probeNumber for the other strings and BigInts that the slots locate.
-func (t *Table) probe(k storage.Value, h uint32) (int, uint32) {
+func (t *Table) probe(k storage.Value, h uint32, poll func()) (int, uint32) {
 	slots, small, blocks := t.slots, t.small, t.blocks
 	mask := uint32(len(slots) - 1)
 	var firstTomb uint32
@@ -539,14 +583,21 @@ func (t *Table) probe(k storage.Value, h uint32) (int, uint32) {
 			continue
 		}
 		idx := int(sl.index - 1)
-		if storage.IsStrictlyEqual(entryAt(small, blocks, idx).key, k) {
+		key := entryAt(small, blocks, idx).key
+		if k.IsString() && k.StringByteLength() <= shortKeyBytes {
+			if storage.IsStrictlyEqual(key, k) {
+				return idx, s
+			}
+			continue
+		}
+		if t.budget.SameValueZero(key, k, poll) {
 			return idx, s
 		}
 	}
 }
 
 // scan is find for a table that is not indexed.
-func (t *Table) scan(k storage.Value) int {
+func (t *Table) scan(k storage.Value, poll func()) int {
 	entries := t.small[:t.n]
 	switch {
 	case k.IsNumber():
@@ -557,15 +608,9 @@ func (t *Table) scan(k storage.Value) int {
 				return i
 			}
 		}
-	case k.IsString():
+	case k.IsString(), k.IsBigInt():
 		for i := range entries {
-			if e := &entries[i]; storage.IsStrictlyEqual(e.key, k) {
-				return i
-			}
-		}
-	case k.IsBigInt():
-		for i := range entries {
-			if e := &entries[i]; e.key.IsBigInt() && storage.SameValueZero(e.key, k) {
+			if t.budget.SameValueZero(entries[i].key, k, poll) {
 				return i
 			}
 		}
@@ -603,10 +648,12 @@ func (t *Table) reindex(poll func()) {
 			poll()
 		}
 		e := t.at(i)
-		switch {
-		case e.deleted():
-		case hashed(e.key):
-			h := hashKey(e.key)
+		if e.deleted() {
+			continue
+		}
+		t.chargeKey(e.key, poll)
+		if hashed(e.key) {
+			h := hashKey(e.key, poll)
 			s := h & mask
 			for t.slots[s].index != 0 {
 				s = (s + 1) & mask
@@ -615,7 +662,7 @@ func (t *Table) reindex(poll func()) {
 				hash:  h,
 				index: int32(i + 1),
 			}
-		default:
+		} else {
 			t.mapIndex(e.key, i)
 		}
 	}
@@ -660,8 +707,8 @@ func emptySlots(slots []slot, n int) []slot {
 }
 
 // Get returns the value of the entry with the key k.
-func (t *Table) Get(k storage.Value) (storage.Value, bool) {
-	i := t.find(k)
+func (t *Table) Get(k storage.Value, poll func()) (storage.Value, bool) {
+	i := t.find(k, poll)
 	if i < 0 {
 		return storage.Undefined, false
 	}
@@ -669,21 +716,21 @@ func (t *Table) Get(k storage.Value) (storage.Value, bool) {
 }
 
 // Has reports whether the table has an entry with the key k.
-func (t *Table) Has(k storage.Value) bool {
-	return t.find(k) >= 0
+func (t *Table) Has(k storage.Value, poll func()) bool {
+	return t.find(k, poll) >= 0
 }
 
 // Set sets the value of the entry with the key k, appending a new entry when there is none.
 // A key -0 is stored as +0. It returns false if the table would exceed [MaxEntries].
 func (t *Table) Set(k, v storage.Value, poll func()) bool {
 	if !t.indexed || !hashed(k) {
-		if i := t.find(k); i >= 0 {
+		if i := t.find(k, poll); i >= 0 {
 			t.at(i).value = v
 			return true
 		}
 		return t.Append(k, v, poll)
 	}
-	h, i, s := t.locate(k)
+	h, i, s := t.locate(k, poll)
 	if i >= 0 {
 		t.at(i).value = v
 		return true
@@ -698,12 +745,12 @@ func (t *Table) Add(k storage.Value, poll func()) bool {
 		k = storage.Number(0)
 	}
 	if !t.indexed || !hashed(k) {
-		if t.find(k) >= 0 {
+		if t.find(k, poll) >= 0 {
 			return true
 		}
 		return t.Append(k, k, poll)
 	}
-	h, i, s := t.locate(k)
+	h, i, s := t.locate(k, poll)
 	if i >= 0 {
 		return true
 	}
@@ -714,7 +761,7 @@ func (t *Table) Add(k storage.Value, poll func()) bool {
 // A key -0 is stored as +0. It returns false if the table would exceed [MaxEntries].
 func (t *Table) Append(k, v storage.Value, poll func()) bool {
 	if t.indexed && hashed(k) {
-		h, _, s := t.locate(k)
+		h, _, s := t.locate(k, poll)
 		return t.appendHashed(k, v, h, s, poll)
 	}
 	if k.IsNumber() {
@@ -724,17 +771,27 @@ func (t *Table) Append(k, v storage.Value, poll func()) bool {
 		return false
 	}
 	t.makeRoom(poll)
+	if !t.indexed && t.live == smallSize {
+		// Hashing one of the original keys can be interrupted.
+		next := *t
+		next.reindex(poll)
+		*t = next
+		if hashed(k) {
+			h, _, s := t.locate(k, poll)
+			return t.appendHashed(k, v, h, s, poll)
+		}
+	}
+	if t.indexed {
+		t.chargeKey(k, poll)
+	}
 	*t.at(t.n) = entry{
 		key:   k,
 		value: v,
 	}
 	t.n++
 	t.live++
-	switch {
-	case t.indexed:
+	if t.indexed {
 		t.mapIndex(k, t.n-1)
-	case t.live > smallSize:
-		t.reindex(poll)
 	}
 	return true
 }
@@ -750,7 +807,7 @@ func (t *Table) appendHashed(k, v storage.Value, h, s uint32, poll func()) bool 
 		return false
 	}
 	if t.n == t.capacity() && t.makeRoom(poll) {
-		_, _, s = t.locate(k)
+		_, _, s = t.locate(k, poll)
 	}
 	*t.at(t.n) = entry{
 		key:   k,
@@ -792,7 +849,7 @@ func (t *Table) Delete(k storage.Value, poll func()) bool {
 		poll()
 	}
 	if t.indexed && hashed(k) {
-		_, i, s := t.locate(k)
+		_, i, s := t.locate(k, poll)
 		if i < 0 {
 			return false
 		}
@@ -800,7 +857,7 @@ func (t *Table) Delete(k storage.Value, poll func()) bool {
 		t.deleteAt(i, poll)
 		return true
 	}
-	i := t.find(k)
+	i := t.find(k, poll)
 	if i < 0 {
 		return false
 	}
@@ -858,7 +915,7 @@ func (t *Table) compact(poll func()) {
 	}
 	// A long compaction can be interrupted. Keep the current entries and cursor
 	// generation intact until their replacements are ready.
-	if t.n >= storage.PollInterval {
+	if t.n >= storage.PollInterval || t.longKeys {
 		room := t.capacity()
 		if t.oversized() {
 			room = max(2*t.live, 1)
@@ -1002,6 +1059,7 @@ func (t *Table) Clear() {
 	t.live = 0
 	t.head = 0
 	t.indexed = false
+	t.longKeys = false
 	t.slots, t.strs, t.objs = nil, nil, nil
 	if !wasEmpty {
 		t.advanceGenerationCleared()

@@ -1213,6 +1213,7 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"ekuma.VM.enterContainer":         "bounded by maxValueDepth container nesting stack",
 
 	// internal/storage
+	"storage.ComparisonBudget.SameValueZero":         "compares at most PollInterval bytes per call to slices.Equal",
 	"storage.RealmPart.JoinStrings":                  "Grow capped to PollInterval (64 KiB)",
 	"storage.RealmPart.joinPackedNumbers":            "Grow capped to PollInterval (64 KiB)",
 	"storage.RealmPart.joinShort":                    "bounded to short joined strings (<= 256 bytes)",

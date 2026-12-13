@@ -5,6 +5,8 @@ package storage
 
 import (
 	"math"
+	"math/bits"
+	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -40,6 +42,67 @@ func SameValueZero(a, b Value) bool {
 		return a.n == b.n || (a.n != a.n && b.n != b.n)
 	}
 	return IsStrictlyEqual(a, b)
+}
+
+// ComparisonBudget paces comparisons and hashing of variable-sized keys.
+type ComparisonBudget struct {
+	bytes int
+}
+
+// Charge counts up to one interval of work on a key.
+func (b *ComparisonBudget) Charge(n int, poll func()) {
+	if n <= maxQuickCompare || poll == nil {
+		return
+	}
+	b.bytes += min(n, PollInterval)
+	if b.bytes >= PollInterval {
+		b.bytes -= PollInterval
+		poll()
+	}
+}
+
+// SameValueZero compares two values, checking for interruption during long comparisons.
+func (b *ComparisonBudget) SameValueZero(a, other Value, poll func()) bool {
+	if a.o == other.o || a.o == nil || other.o == nil || a.o.kind != other.o.kind {
+		return SameValueZero(a, other)
+	}
+	n := comparedBytes(a)
+	if n <= maxQuickCompare || poll == nil {
+		return SameValueZero(a, other)
+	}
+	if a.IsString() {
+		if n != other.StringByteLength() {
+			return false
+		}
+		x, y := a.String(), other.String()
+		for len(x) > PollInterval {
+			poll()
+			if x[:PollInterval] != y[:PollInterval] {
+				return false
+			}
+			x, y = x[PollInterval:], y[PollInterval:]
+		}
+		b.Charge(len(x), poll)
+		return x == y
+	}
+	if other.o == bigInt64Object {
+		return false
+	}
+	x, y := a.o.heapBigInt(), other.o.heapBigInt()
+	if x.Sign() != y.Sign() || x.BitLen() != y.BitLen() {
+		return false
+	}
+	xs, ys := x.Bits(), y.Bits()
+	const words = PollInterval / (bits.UintSize / 8)
+	for len(xs) > words {
+		poll()
+		if !slices.Equal(xs[:words], ys[:words]) {
+			return false
+		}
+		xs, ys = xs[words:], ys[words:]
+	}
+	b.Charge(len(xs)*(bits.UintSize/8), poll)
+	return slices.Equal(xs, ys)
 }
 
 // SameValue implements SameValue.

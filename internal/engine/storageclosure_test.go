@@ -32,6 +32,9 @@ var callableExceptions = map[string]string{
 	"(*storage.StackCall).write.poll":           "formatStack passes its interruption check",
 	"storage.writeLocation.poll":                "StackCall.write passes its interruption check",
 	"(*storage.Object).findUnits.poll":          "called during the call",
+
+	"(*storage.ComparisonBudget).Charge.poll":        "the collection passes its synchronous interruption check",
+	"(*storage.ComparisonBudget).SameValueZero.poll": "the collection or iterator passes its synchronous interruption check",
 }
 
 // TestQuietCallables tests that the fields, the variables and the parameters of the storage and

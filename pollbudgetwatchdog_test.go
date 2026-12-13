@@ -276,6 +276,27 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		runJS(t, "raw_position", "JSON.rawJSON(malformed)", 30, tightMaxGap, true)
 	})
 
+	t.Run("KeyComparisons", func(t *testing.T) {
+		evalSetup("keys.js", `
+			const prefix = "x".repeat(1 << 20);
+			const aKey = prefix + "a", bKey = prefix + "b";
+			const words = Array(8).fill(aKey);
+			const block = prefix.slice(0, 4096);
+			const medium = Array(256).fill(block + "a");
+			const near = block + "b";
+			const high = 1n << 2097152n;
+			const middle = Array.from({length: 8}, (_, i) => high + (BigInt(i + 1) << 1024n));
+			const keys = new Set(middle), other = new Set(middle.map(k => k + (1n << 512n)));
+			const mapping = new Map(middle.map(k => [k, 1]));
+			mapping.set(aKey, 2);
+		`)
+		runJS(t, "map_key", "mapping.has(bKey)", 12, tightMaxGap, false)
+		runJS(t, "map_bigint", "mapping.get(middle[4]+0n)", 3, tightMaxGap, false)
+		runJS(t, "set_middle_words", "keys.isDisjointFrom(other)", 24, tightMaxGap, false)
+		runJS(t, "accumulated_bytes", "medium.values().includes(near)", 12, tightMaxGap, false)
+		runJS(t, "iterator", "words.values().includes(bKey)", 96, tightMaxGap, false)
+	})
+
 	t.Run("Strings", func(t *testing.T) {
 		runJS(t, "isWellFormed_hangul", "S_HANGUL.isWellFormed()", 10, tightMaxGap, false)
 		runJS(t, "toWellFormed_surrogate", "S_SURROGATE.toWellFormed().length", 10, defaultMaxGap, false)

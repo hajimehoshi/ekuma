@@ -135,7 +135,7 @@ func MapDeleteKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 
 func MapGetKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 	if t := MapData(this); t != nil {
-		v, _ := t.Get(k)
+		v, _ := t.Get(k, q.Poll)
 		return v, true
 	}
 	return storage.Undefined, false
@@ -143,7 +143,7 @@ func MapGetKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 
 func MapHasKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 	if t := MapData(this); t != nil {
-		return storage.Bool(t.Has(k)), true
+		return storage.Bool(t.Has(k, q.Poll)), true
 	}
 	return storage.Undefined, false
 }
@@ -217,7 +217,7 @@ func SetDeleteKernel(q Context, this, v storage.Value) (storage.Value, bool) {
 
 func SetHasKernel(q Context, this, v storage.Value) (storage.Value, bool) {
 	if t := SetData(this); t != nil {
-		return storage.Bool(t.Has(v)), true
+		return storage.Bool(t.Has(v, q.Poll)), true
 	}
 	return storage.Undefined, false
 }
