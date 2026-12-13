@@ -43,6 +43,7 @@ ToBoolean
 True
 TypedArrayData
 Undefined
+ArrayBuffer.BackingCap
 ArrayBuffer.ByteLength
 ArrayBuffer.Bytes
 ArrayBuffer.Detach
@@ -117,6 +118,7 @@ RealmPart.NewDataViewObject
 RealmPart.NewEmptyArrayWithRoom
 RealmPart.NewHostArrayBufferObject
 RealmPart.NewImmutableArrayBufferFromBytes
+RealmPart.NewImmutableArrayBufferSlice
 RealmPart.NewLiteralMatchResult
 RealmPart.NewObject
 RealmPart.NewObjectFromProperties

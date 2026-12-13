@@ -20,6 +20,10 @@ type ArrayBuffer struct {
 	// max is [[ArrayBufferMaxByteLength]], or -1 for a buffer whose length is fixed.
 	max int
 
+	// backingCap is the capacity of the underlying Go backing array of data, or 0 when detached
+	// or shared.
+	backingCap int
+
 	// state is bufferDetached or bufferShared for a buffer whose bytes are not in data,
 	// so that one check sends both to the slow paths.
 	state bufferState
@@ -56,6 +60,12 @@ const (
 // of a shared buffer are reached with [ArrayBuffer.Lock].
 func (b *ArrayBuffer) Bytes() []byte {
 	return b.data
+}
+
+// BackingCap returns the capacity of the underlying backing array of b, or 0 when b is
+// detached or shared.
+func (b *ArrayBuffer) BackingCap() int {
+	return b.backingCap
 }
 
 // Lock returns the contents of b. For a shared b, it also keeps the other agents from accessing
@@ -139,6 +149,7 @@ func (b *ArrayBuffer) SharedDataBlock() *SharedDataBlock {
 // [ArrayBuffer.MaxByteLength]. New bytes are zero.
 func (b *ArrayBuffer) Resize(n int) {
 	b.data = resizeBytes(b.data, n, b.max)
+	b.backingCap = cap(b.data)
 }
 
 // Grow implements the growing of the growable SharedArrayBuffer b to n bytes, which must not exceed
@@ -274,8 +285,9 @@ func (r *RealmPart) NewSharedArrayBufferObject(proto *Object, blk *SharedDataBlo
 func (r *RealmPart) NewArrayBufferFromBytes(proto *Object, b []byte, maxByteLength int) *Object {
 	w := &arrayBufferObject{
 		state: ArrayBuffer{
-			data: b,
-			max:  maxByteLength,
+			data:       b,
+			max:        maxByteLength,
+			backingCap: cap(b),
 		},
 	}
 	return w.InitWithState(r.ShapeFor(proto), classArrayBuffer, &w.state)
@@ -305,6 +317,15 @@ func (r *RealmPart) NewImmutableArrayBufferFromBytes(proto *Object, b []byte) *O
 	return o
 }
 
+// NewImmutableArrayBufferSlice returns an immutable ArrayBuffer with the prototype proto
+// sharing src's bytes in [first:final] and preserving src's backing capacity. src must be
+// immutable and [first:final] must be within src.Bytes().
+func (r *RealmPart) NewImmutableArrayBufferSlice(proto *Object, src *ArrayBuffer, first, final int) *Object {
+	o := r.NewImmutableArrayBufferFromBytes(proto, src.data[first:final:final])
+	o.ExtState().(*ArrayBuffer).backingCap = src.backingCap
+	return o
+}
+
 // NewHostArrayBufferObject returns an ArrayBuffer of fixed length with the prototype proto whose
 // data block is b, which it keeps. Its [[ArrayBufferDetachKey]] is set, so that only the host
 // detaches it. len(b) must not exceed the largest length of a buffer.
@@ -319,6 +340,7 @@ func (r *RealmPart) NewHostArrayBufferObject(proto *Object, b []byte) *Object {
 // afterwards. b must be neither shared nor immutable. Detaching a detached b does nothing.
 func (b *ArrayBuffer) Detach() {
 	b.data = nil
+	b.backingCap = 0
 	b.state = bufferDetached
 	b.slowLength = detachedLength
 }

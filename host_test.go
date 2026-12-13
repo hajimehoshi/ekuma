@@ -2305,53 +2305,131 @@ func TestTypedArrayLengthConcurrentGrow(t *testing.T) {
 }
 
 func TestArrayBufferSliceToImmutableReclaimsParent(t *testing.T) {
+	waitCollected := func(t *testing.T, collected <-chan struct{}, desc string) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			select {
+			case <-collected:
+				return
+			default:
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: parent immutable ArrayBuffer backing slice was not collected", desc)
+			}
+			runtime.GC()
+			time.Sleep(time.Millisecond)
+		}
+	}
+
 	var vm ekuma.VM
-	collected := make(chan struct{})
-	func() {
-		parent, err := runScript(t.Context(), &vm, "parent.js", `(() => {
+	for _, tc := range []struct {
+		name     string
+		sliceJS  string
+		wantText string
+	}{
+		{
+			name: "DirectSmallSlice",
+			sliceJS: `
+				globalThis.small = parent.sliceToImmutable(100, 116);
+				delete globalThis.parent;
+			`,
+			wantText: "true,16,42,99",
+		},
+		{
+			name: "ChainedPrefixHalving",
+			sliceJS: `{
+				let b = parent;
+				delete globalThis.parent;
+				while (b.byteLength > 16) {
+					b = b.sliceToImmutable(0, b.byteLength >> 1);
+				}
+				globalThis.small = b;
+			}`,
+			wantText: "true,16,11,22",
+		},
+		{
+			name: "ChainedSuffixHalving",
+			sliceJS: `{
+				let b = parent;
+				delete globalThis.parent;
+				while (b.byteLength > 16) {
+					b = b.sliceToImmutable(b.byteLength >> 1);
+				}
+				globalThis.small = b;
+			}`,
+			wantText: "true,16,33,44",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			collected := make(chan struct{})
+			func() {
+				parent, err := runScript(t.Context(), &vm, "parent.js", `(() => {
+					const n = 2 * 1024 * 1024;
+					const b = new ArrayBuffer(n);
+					const u = new Uint8Array(b);
+					u[0] = 11;
+					u[15] = 22;
+					u[100] = 42;
+					u[115] = 99;
+					u[n - 16] = 33;
+					u[n - 1] = 44;
+					return b.transferToImmutable();
+				})()`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				runtime.AddCleanup(&ekuma.ArrayBufferBytes(parent)[0], func(ch chan struct{}) {
+					close(ch)
+				}, collected)
+				if err := vm.Global().Set(t.Context(), "parent", parent); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runScript(t.Context(), &vm, "slice.js", tc.sliceJS); err != nil {
+					t.Fatal(err)
+				}
+			}()
+			waitCollected(t, collected, tc.name)
+			if got := run(t, &vm, `(() => {
+				const u = new Uint8Array(small);
+				return [small.immutable, small.byteLength, u[0], u[15]].join(",");
+			})()`); got != tc.wantText {
+				t.Errorf("%s: small slice = %q, want %q", tc.name, got, tc.wantText)
+			}
+		})
+	}
+
+	// Verify a large chained slice (2 MiB -> 1.5 MiB -> 1.1 MiB) still shares the backing buffer.
+	t.Run("LargeChainedSliceSharesBacking", func(t *testing.T) {
+		parent, err := runScript(t.Context(), &vm, "large-parent.js", `(() => {
 			const b = new ArrayBuffer(2 * 1024 * 1024);
-			const u = new Uint8Array(b);
-			u[100] = 42;
-			u[115] = 99;
+			new Uint8Array(b)[65536] = 88;
 			return b.transferToImmutable();
 		})()`)
 		if err != nil {
 			t.Fatal(err)
 		}
-		runtime.AddCleanup(&ekuma.ArrayBufferBytes(parent)[0], func(ch chan struct{}) {
-			close(ch)
-		}, collected)
-		if err := vm.Global().Set(t.Context(), "parent", parent); err != nil {
+		if err := vm.Global().Set(t.Context(), "largeParent", parent); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := runScript(t.Context(), &vm, "slice.js", `
-			globalThis.small = parent.sliceToImmutable(100, 116);
-			delete globalThis.parent;
-		`); err != nil {
+		sub, err := runScript(t.Context(), &vm, "large-chain.js", `(() => {
+			const mid = largeParent.sliceToImmutable(0, 1572864);
+			const out = mid.sliceToImmutable(65536, 65536 + 1153434);
+			delete globalThis.largeParent;
+			return out;
+		})()`)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}()
-
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		select {
-		case <-collected:
-			goto done
-		default:
+		parentBytes := ekuma.ArrayBufferBytes(parent)
+		subBytes := ekuma.ArrayBufferBytes(sub)
+		if len(subBytes) != 1153434 || subBytes[0] != 88 {
+			t.Errorf("sub slice len=%d first=%d, want 1153434, 88", len(subBytes), subBytes[0])
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("parent immutable ArrayBuffer backing slice was not collected")
+		if &subBytes[0] != &parentBytes[65536] {
+			t.Error("large chained slice copied instead of sharing parent backing buffer")
 		}
-		runtime.GC()
-		time.Sleep(time.Millisecond)
-	}
-done:
-	if got, want := run(t, &vm, `
-		const u = new Uint8Array(small);
-		[small.immutable, small.byteLength, u[0], u[15]].join(",");
-	`), "true,16,42,99"; got != want {
-		t.Errorf("small slice = %q, want %q", got, want)
-	}
+	})
 
 	// Verify small immutable buffers, large slices, detached, and resizable shrinking edge cases.
 	if got, want := run(t, &vm, `

@@ -196,19 +196,20 @@ func arrayBufferSliceToImmutable(cx *engine.ExecutionContext, this storage.Value
 	if b.ByteLength() < final {
 		cx.ThrowRangeError("the ArrayBuffer is too short for the slice")
 	}
-	var data []byte
-	if newLen > 0 {
-		buf := b.Bytes()
-		if b.IsImmutable() && (cap(buf) <= 64 || newLen >= cap(buf)/2) {
+	proto := cx.Intrinsic(storage.IntrinsicArrayBufferPrototype)
+	if newLen == 0 {
+		return storage.ObjectValue(cx.NewImmutableArrayBufferFromBytes(proto, nil))
+	}
+	if b.IsImmutable() {
+		if backingCap := b.BackingCap(); backingCap <= 64 || newLen >= backingCap/2 {
 			// The bytes of an immutable buffer never change, so they can be shared
-			// when the slice retains at least half of the backing capacity or the backing
-			// buffer is small.
-			data = buf[first:final:final]
-		} else {
-			data = cloneElementBytes(cx, buf[first:final])
+			// when the slice retains at least half of the underlying backing capacity
+			// or the backing buffer is small.
+			return storage.ObjectValue(cx.NewImmutableArrayBufferSlice(proto, b, first, final))
 		}
 	}
-	return storage.ObjectValue(cx.NewImmutableArrayBufferFromBytes(cx.Intrinsic(storage.IntrinsicArrayBufferPrototype), data))
+	data := cloneElementBytes(cx, b.Bytes()[first:final])
+	return storage.ObjectValue(cx.NewImmutableArrayBufferFromBytes(proto, data))
 }
 
 func arrayBufferResize(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
