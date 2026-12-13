@@ -993,3 +993,209 @@ func TestConvertInterrupt(t *testing.T) {
 		}
 	}
 }
+
+func TestOuterContextCancelAcrossReentrantDistinctContext(t *testing.T) {
+	t.Run("StandardCancelNoLoops", func(t *testing.T) {
+		var vm ekuma.VM
+		outerCause := errors.New("outer context canceled")
+		outerCtx, outerCancel := context.WithCancelCause(t.Context())
+		defer outerCancel(nil)
+
+		var innerAfterCancel, outerAfterCancel bool
+		cancelOuter := vm.FuncOf("cancelOuter", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			outerCancel(outerCause)
+			return "ok", nil
+		})
+		markInner := vm.FuncOf("markInner", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			innerAfterCancel = true
+			return nil, nil
+		})
+		markOuter := vm.FuncOf("markOuter", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			outerAfterCancel = true
+			return nil, nil
+		})
+		if err := vm.Global().Set(t.Context(), "cancelOuter", cancelOuter); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(t.Context(), "markInner", markInner); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(t.Context(), "markOuter", markOuter); err != nil {
+			t.Fatal(err)
+		}
+		innerFn, err := runScript(t.Context(), &vm, "inner.js", `(function() { cancelOuter(); markInner(); return 1; })`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		enter := vm.FuncOf("enter", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			return innerFn.Invoke(context.Background())
+		})
+		if err := vm.Global().Set(t.Context(), "enter", enter); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = runScript(outerCtx, &vm, "outer.js", `enter(); markOuter(); 42`)
+		if !errors.Is(err, outerCause) {
+			t.Errorf("Evaluate err = %v, want %v", err, outerCause)
+		}
+		if innerAfterCancel {
+			t.Error("inner JS continued after outer context canceled")
+		}
+		if outerAfterCancel {
+			t.Error("outer JS continued after outer context canceled")
+		}
+		checkUnusable(t, func() { vm.Global() })
+	})
+
+	t.Run("SequentialReentrantAfterOuterCancel", func(t *testing.T) {
+		var vm ekuma.VM
+		outerCause := errors.New("outer canceled before second reentrant call")
+		outerCtx, outerCancel := context.WithCancelCause(t.Context())
+		defer outerCancel(nil)
+
+		var secondRan bool
+		markSecond := vm.FuncOf("markSecond", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			secondRan = true
+			return nil, nil
+		})
+		if err := vm.Global().Set(t.Context(), "markSecond", markSecond); err != nil {
+			t.Fatal(err)
+		}
+		secondScript, err := vm.ParseScript(t.Context(), "second.js", `markSecond(); 1`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		host := vm.FuncOf("host", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			outerCancel(outerCause)
+			_, err := secondScript.Evaluate(context.Background())
+			return nil, err
+		})
+		if err := vm.Global().Set(t.Context(), "host", host); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = runScript(outerCtx, &vm, "outer.js", `host(); 42`)
+		if !errors.Is(err, outerCause) {
+			t.Errorf("Evaluate err = %v, want %v", err, outerCause)
+		}
+		if secondRan {
+			t.Error("second reentrant script ran after outer context canceled")
+		}
+		checkUnusable(t, func() { vm.Global() })
+	})
+
+	t.Run("LateContextDuringReentrantRun", func(t *testing.T) {
+		var vm ekuma.VM
+		outerCause := errors.New("late outer context canceled")
+		outerCtx, outerCancel := newLateContext(t.Context())
+		defer outerCancel(nil)
+
+		var innerContinued bool
+		cancelOuter := vm.FuncOf("cancelOuter", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			outerCancel(outerCause)
+			return nil, nil
+		})
+		markInner := vm.FuncOf("markInner", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			innerContinued = true
+			return nil, nil
+		})
+		if err := vm.Global().Set(t.Context(), "cancelOuter", cancelOuter); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(t.Context(), "markInner", markInner); err != nil {
+			t.Fatal(err)
+		}
+		innerScript, err := vm.ParseScript(t.Context(), "inner.js", `cancelOuter(); markInner(); 1`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		host := vm.FuncOf("host", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			return innerScript.Evaluate(context.Background())
+		})
+		if err := vm.Global().Set(t.Context(), "host", host); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = runScript(outerCtx, &vm, "outer.js", `host(); 42`)
+		if !errors.Is(err, outerCause) {
+			t.Errorf("Evaluate err = %v, want %v", err, outerCause)
+		}
+		if innerContinued {
+			t.Error("inner JS continued after late outer context canceled")
+		}
+		checkUnusable(t, func() { vm.Global() })
+	})
+
+	t.Run("LateContextDuringReentrantParse", func(t *testing.T) {
+		largeSrc := "var x = 0;\n" + strings.Repeat("x += 1;\n", 10000)
+		for _, kind := range []string{"ParseScript", "ParseModule"} {
+			t.Run(kind, func(t *testing.T) {
+				var vm ekuma.VM
+				outerCause := errors.New("late outer context canceled during " + kind)
+				outerCtx, outerCancel := newLateContext(t.Context())
+				defer outerCancel(nil)
+
+				var polls int
+				restore := ekuma.SetParsePollHook(func() {
+					polls++
+					if polls == 1 {
+						outerCancel(outerCause)
+					}
+				})
+				defer restore()
+
+				host := vm.FuncOf("host", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					if kind == "ParseScript" {
+						_, err := vm.ParseScript(context.Background(), "big.js", largeSrc)
+						return nil, err
+					}
+					_, err := vm.ParseModule(context.Background(), "big.mjs", largeSrc)
+					return nil, err
+				})
+				if err := vm.Global().Set(t.Context(), "host", host); err != nil {
+					t.Fatal(err)
+				}
+
+				_, err := runScript(outerCtx, &vm, "outer.js", `host(); 42`)
+				if !errors.Is(err, outerCause) {
+					t.Errorf("Evaluate err = %v, want %v", err, outerCause)
+				}
+				if polls == 0 {
+					t.Error("parse poll hook was never invoked")
+				}
+				checkUnusable(t, func() { vm.Global() })
+			})
+		}
+	})
+
+	t.Run("ValueErrorPrecedenceAndUnboundParse", func(t *testing.T) {
+		var vm ekuma.VM
+		outerCause := errors.New("outer canceled")
+		outerCtx, outerCancel := newLateContext(t.Context())
+		defer outerCancel(nil)
+
+		var gotValueErr error
+		host := vm.FuncOf("host", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			outerCancel(outerCause)
+			_, gotValueErr = ekuma.Undefined.Get(context.Background(), "x")
+			return nil, nil
+		})
+		if err := vm.Global().Set(t.Context(), "host", host); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err := runScript(outerCtx, &vm, "outer.js", `host()`)
+		if !errors.Is(err, outerCause) {
+			t.Errorf("Evaluate err = %v, want %v", err, outerCause)
+		}
+		if _, ok := errors.AsType[*ekuma.ValueError](gotValueErr); !ok {
+			t.Errorf("Undefined.Get err = %v, want *ekuma.ValueError", gotValueErr)
+		}
+		if _, err := ekuma.ParseUnboundScript(t.Context(), "u.js", "1 + 2"); err != nil {
+			t.Errorf("ParseUnboundScript err = %v, want nil", err)
+		}
+		if _, err := ekuma.ParseUnboundModule(t.Context(), "u.mjs", "export const x = 1;"); err != nil {
+			t.Errorf("ParseUnboundModule err = %v, want nil", err)
+		}
+	})
+}

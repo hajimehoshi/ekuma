@@ -113,10 +113,9 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 		for _, a := range req.Attributes {
 			r.Attributes[wtf8.ToValidUTF8(cx, a.Key)] = wtf8.ToValidUTF8(cx, a.Value)
 		}
-		ctx := vm.ctx
+		ctx := vm.currentCtx()
 		m, err := f(ctx, r)
-		cx.ResumeInterruption()
-		vm.interruptIfDone(ctx)
+		vm.checkInterrupt()
 		if err != nil {
 			return nil, vm.engineError(err)
 		}
@@ -166,10 +165,9 @@ func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]an
 	}
 	vm.e.SetHostGetImportMetaProperties(func(cx *engine.ExecutionContext, m *engine.Module) ([]storage.PropKey, []storage.Value) {
 		pm := m.HostDefined().(*Module)
-		ctx := vm.ctx
+		ctx := vm.currentCtx()
 		props := f(ctx, pm)
-		cx.ResumeInterruption()
-		vm.interruptIfDone(ctx)
+		vm.checkInterrupt()
 		var state valueOfState
 		return vm.mapProperties(pm.realm.cx, props, false, &state)
 	})

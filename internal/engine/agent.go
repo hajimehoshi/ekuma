@@ -134,6 +134,16 @@ func (ag *agent) ResumeInterruption() {
 	}
 }
 
+// CheckInterruption panics with any unwinding interruption, internal failure, or pending
+// interruption request, without recording a poll.
+func (ag *agent) CheckInterruption() {
+	ag.ResumeInterruption()
+	if ag.Interrupted() {
+		ag.SetInterrupted(false)
+		ag.Raise()
+	}
+}
+
 // Poll stops the script when an interruption was requested. A loop calls it only between
 // runs of many steps, such as [poll.Interval] steps.
 func (ag *agent) Poll() {

@@ -43,8 +43,8 @@ type VM struct {
 
 	interrupts *interruptRequests
 
-	// ctx is the context of the innermost active call into run.
-	ctx context.Context
+	// ctxs holds the active contexts of running calls, from outermost to innermost.
+	ctxs []context.Context
 
 	// valuePath holds the maps and slices that ValueOf is converting, from the outermost one.
 	valuePath []containerID
@@ -583,10 +583,9 @@ func hostFunction(cx *engine.ExecutionContext, this storage.Value, args []storag
 			vm.args = append(vm.args, fromEngineIn(cx, a))
 		}
 	}
-	ctx := vm.ctx
+	ctx := vm.currentCtx()
 	res, err := f(ctx, fromEngineIn(cx, this), vm.args[n:len(vm.args):len(vm.args)])
-	cx.ResumeInterruption()
-	vm.interruptIfDone(ctx)
+	vm.checkInterrupt()
 	if err != nil {
 		cx.Throw(vm.thrownValue(cx, err))
 	}
@@ -628,8 +627,7 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 		return Undefined, vm.cancel(context.Cause(ctx))
 	}
 	vm.e.EnterPoll()
-	prevCtx := vm.ctx
-	vm.ctx = ctx
+	vm.ctxs = append(vm.ctxs, ctx)
 	var stop func() bool
 	var req interruptRequest
 	if ctx.Done() != nil {
@@ -637,26 +635,40 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func() (st
 			vm.interrupts.request(vm.e, &req, context.Cause(ctx))
 		})
 	}
+	var finished bool
 	defer func() {
 		vm.e.LeavePoll()
-		vm.ctx = prevCtx
+		n := len(vm.ctxs) - 1
+		vm.ctxs[n] = nil
+		vm.ctxs = vm.ctxs[:n]
 		if stop != nil && !stop() {
 			vm.interrupts.release(vm.e, &req)
 		}
 		if r := recover(); r != nil {
 			res, err = Undefined, vm.operationError(cx, vm.e.RecoverInterrupt(r))
+			return
+		}
+		if finished && vm.e.Running() {
+			vm.checkInterrupt()
 		}
 	}()
 	var v storage.Value
 	v, err = f()
+	finished = true
 	return fromEngineIn(cx, v), vm.operationError(cx, err)
+}
+
+func (vm *VM) currentCtx() context.Context {
+	if len(vm.ctxs) == 0 {
+		return nil
+	}
+	return vm.ctxs[len(vm.ctxs)-1]
 }
 
 // resume propagates a stop across a reentrant call, before argument conversion or parsing.
 func (vm *VM) resume() {
 	if vm.e.Running() {
-		vm.e.ResumeInterruption()
-		vm.interruptIfDone(vm.ctx)
+		vm.checkInterrupt()
 	}
 }
 
@@ -686,13 +698,16 @@ func (vm *VM) interrupt(cause error) {
 	vm.e.Poll()
 }
 
-// interruptIfDone stops the running JavaScript when ctx, the context of a host callback that
-// has returned, is done.
-func (vm *VM) interruptIfDone(ctx context.Context) {
-	// The interruption that ctx requests once it is done can still be on its way, and the
+// checkInterrupt stops execution if an interruption is unwinding or any active context is done.
+func (vm *VM) checkInterrupt() {
+	vm.e.ResumeInterruption()
+	// The interruption that a context requests once it is done can still be on its way, and the
 	// JavaScript that follows may not poll before the call ends.
-	if ctx.Err() != nil {
-		vm.interrupt(context.Cause(ctx))
+	for _, c := range vm.ctxs {
+		if c.Err() != nil {
+			vm.e.CheckInterruption()
+			vm.interrupt(context.Cause(c))
+		}
 	}
 }
 
@@ -778,11 +793,11 @@ func (vm *VM) SetClock(now func() time.Time) {
 		return
 	}
 	vm.e.SetClock(func() time.Time {
-		ctx := vm.ctx
 		t := now()
-		vm.e.ResumeInterruption()
-		if vm.e.Running() && ctx != nil {
-			vm.interruptIfDone(ctx)
+		if vm.e.Running() {
+			vm.checkInterrupt()
+		} else {
+			vm.e.ResumeInterruption()
 		}
 		return t
 	})
@@ -794,11 +809,11 @@ type vmRandomSource struct {
 }
 
 func (s vmRandomSource) Uint64() uint64 {
-	ctx := s.vm.ctx
 	v := s.src.Uint64()
-	s.vm.e.ResumeInterruption()
-	if s.vm.e.Running() && ctx != nil {
-		s.vm.interruptIfDone(ctx)
+	if s.vm.e.Running() {
+		s.vm.checkInterrupt()
+	} else {
+		s.vm.e.ResumeInterruption()
 	}
 	return v
 }
@@ -847,10 +862,9 @@ func (vm *VM) SetUnhandledRejection(f func(ctx context.Context, promise, reason 
 	}
 	vm.e.SetHostUnhandledRejection(func(cx *engine.ExecutionContext, promise, reason storage.Value) {
 		// The reason is converted in the realm of the promise, as [Value.PromiseState] converts it.
-		ctx := vm.ctx
+		ctx := vm.currentCtx()
 		f(ctx, fromEngine(promise), fromEngineIn(engine.CreationContext(promise.Object()), reason))
-		cx.ResumeInterruption()
-		vm.interruptIfDone(ctx)
+		vm.checkInterrupt()
 	})
 }
 

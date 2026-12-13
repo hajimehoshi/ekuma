@@ -180,6 +180,18 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 		}
 		return result, err
 	}
+	var finished bool
+	if vm != nil {
+		vm.ctxs = append(vm.ctxs, ctx)
+		defer func() {
+			n := len(vm.ctxs) - 1
+			vm.ctxs[n] = nil
+			vm.ctxs = vm.ctxs[:n]
+			if finished && vm.e.Running() {
+				vm.checkInterrupt()
+			}
+		}()
+	}
 	done := ctx.Done()
 	defer func() {
 		r := recover()
@@ -207,12 +219,17 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 			// The goroutine that makes ctx done runs only when this one yields.
 			runtime.Gosched()
 		}
+		if vm != nil {
+			vm.checkInterrupt()
+			return
+		}
 		select {
 		case <-done:
 			panic(contextDone{})
 		default:
 		}
 	}))
+	finished = true
 	if vm == nil {
 		return result, publicErrorIn(nil, err)
 	}
