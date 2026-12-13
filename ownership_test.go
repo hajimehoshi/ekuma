@@ -95,7 +95,7 @@ func TestForeignUnusableOperands(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkUnusable(t, func() { m.LoadRequestedModules(t.Context()) })
-	vm.Global()
+	checkUnusable(t, func() { vm.Global() })
 }
 
 func TestForeignInterruption(t *testing.T) {
@@ -115,5 +115,103 @@ func TestForeignInterruption(t *testing.T) {
 	if _, err := fn.Invoke(t.Context()); !errors.Is(err, context.Canceled) {
 		t.Errorf("Invoke: got %v, want context.Canceled", err)
 	}
-	vm.Global()
+	checkUnusable(t, func() { vm.Global() })
+}
+
+func TestNestedForeignPanicPropagation(t *testing.T) {
+	t.Run("ForeignInterrupt", func(t *testing.T) {
+		var vm, other ekuma.VM
+		r := other.InitialRealm()
+		obj := r.Global()
+		inner := vm.FuncOf("inner", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			return []any{obj}, nil
+		})
+		outer := vm.FuncOf("outer", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			// Nested vm.run frame: inner unwinds while vm is still running.
+			return inner.Invoke(ctx)
+		})
+		fn := other.FuncOf("interrupt", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			signal := recoverHostPanic(func() { ekuma.InterruptNow(r, context.Canceled) })
+			var gotErr error
+			gotPanic := recoverHostPanic(func() {
+				_, gotErr = outer.Invoke(ctx)
+			})
+			if gotPanic != signal {
+				t.Errorf("nested foreign panic = %v (err=%v), want %v", gotPanic, gotErr, signal)
+			}
+			return nil, nil
+		})
+		if _, err := fn.Invoke(t.Context()); !errors.Is(err, context.Canceled) {
+			t.Errorf("Invoke: got %v, want context.Canceled", err)
+		}
+		checkUnusable(t, func() { vm.Global() })
+	})
+
+	t.Run("ForeignInternalError", func(t *testing.T) {
+		var vm, other ekuma.VM
+		sentinel := errors.New("boom")
+		fail := ekuma.InternalFailureFunc(&other, sentinel)
+		obj := other.Global()
+		inner := vm.FuncOf("inner", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			return []any{obj}, nil
+		})
+		outer := vm.FuncOf("outer", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			return inner.Invoke(ctx)
+		})
+		trigger := other.FuncOf("trigger", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			signal := recoverHostPanic(func() { fail.Invoke(ctx) })
+			var gotErr error
+			gotPanic := recoverHostPanic(func() {
+				_, gotErr = outer.Invoke(ctx)
+			})
+			if gotPanic != signal {
+				t.Errorf("nested foreign internal error panic = %v (err=%v), want %v", gotPanic, gotErr, signal)
+			}
+			return nil, nil
+		})
+		var ie *ekuma.InternalError
+		if _, err := trigger.Invoke(t.Context()); !errors.As(err, &ie) || !errors.Is(err, sentinel) {
+			t.Errorf("Invoke: got %T (%v), want *ekuma.InternalError wrapping sentinel", err, err)
+		}
+		checkUnusable(t, func() { vm.Global() })
+	})
+}
+
+func TestForeignPanicPoisonsVM(t *testing.T) {
+	t.Run("RecoveredInOuterCallbackCannotResumeJS", func(t *testing.T) {
+		var vm, other ekuma.VM
+		foreign := other.Global()
+		inner := vm.FuncOf("inner", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			return foreign, nil
+		})
+		outer := vm.FuncOf("outer", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			// Recover the foreign panic from the nested Invoke and try to return normally to JS.
+			p := recoverHostPanic(func() { inner.Invoke(ctx) })
+			if p == nil {
+				t.Error("inner.Invoke did not panic on foreign value")
+			}
+			return 42, nil
+		})
+		if err := vm.Global().Set(t.Context(), "outer", outer); err != nil {
+			t.Fatal(err)
+		}
+		checkUnusable(t, func() { runScript(t.Context(), &vm, "resume.js", `outer() + 1`) })
+		checkUnusable(t, func() { vm.Global() })
+	})
+
+	t.Run("ImportMetaForeignPanicPoisonsVM", func(t *testing.T) {
+		var vm, other ekuma.VM
+		foreign := other.Global()
+		vm.SetImportMeta(func(context.Context, *ekuma.Module) map[string]any {
+			return map[string]any{"x": foreign}
+		})
+		m, err := vm.ParseModule(t.Context(), "meta", `export const v = import.meta.x`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := recoverHostPanic(func() { m.Evaluate(t.Context()) }); p == nil {
+			t.Fatal("Evaluate did not panic on foreign import.meta property")
+		}
+		checkUnusable(t, func() { vm.Global() })
+	})
 }

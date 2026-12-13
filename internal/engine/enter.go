@@ -223,7 +223,7 @@ func PropagateForeignPanic() {
 func (ag *agent) endFailure(r any) error {
 	switch r.(type) {
 	case foreignPanic:
-		ag.discardStack()
+		ag.Discard()
 		panic(r)
 	case *storage.InterruptSignal, *xerrors.InternalError:
 		ag.discardStack()
@@ -256,7 +256,9 @@ func (ag *agent) discardStack() {
 func (ag *agent) RecoverInterrupt(r any) error {
 	switch v := r.(type) {
 	case foreignPanic:
-		panic(v.value)
+		if !ag.Running() {
+			panic(v.value)
+		}
 	case *storage.InterruptSignal:
 		if !ag.Running() {
 			ag.ClearRaised()
