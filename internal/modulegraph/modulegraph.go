@@ -59,18 +59,21 @@ func (n *Node[M]) isSourceText() bool {
 	return n.code != nil
 }
 
+// pollInterval is the number of graph traversal steps between cancellation polls.
+const pollInterval = 1 << 10
+
 // minExportIndex is the number of exports from which ownExport looks them up in a map.
 const minExportIndex = 16
 
 // hasOwnExport reports whether the source text module of n has a local or indirect export name.
-func (n *Node[M]) hasOwnExport(name string) bool {
-	local, indirect := n.ownExport(name)
+func (n *Node[M]) hasOwnExport(pacer *poll.Pacer, name string) bool {
+	local, indirect := n.ownExport(pacer, name)
 	return local >= 0 || indirect >= 0
 }
 
 // ownExport returns the index of the local export name of n in n.code.LocalExports and -1, or
 // -1 and the index of the indirect export name in n.code.IndirectExports, or -1 and -1.
-func (n *Node[M]) ownExport(name string) (local, indirect int) {
+func (n *Node[M]) ownExport(pacer *poll.Pacer, name string) (local, indirect int) {
 	code := n.code
 	if len(code.LocalExports)+len(code.IndirectExports) < minExportIndex {
 		if i := slices.IndexFunc(code.LocalExports, func(e bytecode.LocalExport) bool {
@@ -86,9 +89,11 @@ func (n *Node[M]) ownExport(name string) (local, indirect int) {
 		n.exportIndex = make(map[string]int, len(code.LocalExports)+len(code.IndirectExports))
 		// An export name is unique in a module.
 		for i, e := range code.LocalExports {
+			pacer.Step(1)
 			n.exportIndex[e.Name] = i
 		}
 		for i, e := range code.IndirectExports {
+			pacer.Step(1)
 			n.exportIndex[e.Name] = -1 - i
 		}
 	}
@@ -140,7 +145,12 @@ type Resolution[M comparable] struct {
 }
 
 // ResolveExport implements ResolveExport for the export name of the module of n.
-func (n *Node[M]) ResolveExport(name string) Resolution[M] {
+func (n *Node[M]) ResolveExport(poller poll.Poller, name string) Resolution[M] {
+	pacer := poll.NewPacer(poller, pollInterval)
+	return n.resolveExport(&pacer, name)
+}
+
+func (n *Node[M]) resolveExport(pacer *poll.Pacer, name string) Resolution[M] {
 	type pair struct {
 		node *Node[M]
 		name string
@@ -164,6 +174,7 @@ func (n *Node[M]) ResolveExport(name string) Resolution[M] {
 	// ret is the result of the frame that returned last.
 	var ret Resolution[M]
 	for len(frames) > 0 {
+		pacer.Step(1)
 		fr := &frames[len(frames)-1]
 		node := fr.node
 		if fr.star < 0 {
@@ -190,7 +201,7 @@ func (n *Node[M]) ResolveExport(name string) Resolution[M] {
 				continue
 			}
 			resolveSet[p] = true
-			local, indirect := node.ownExport(fr.name)
+			local, indirect := node.ownExport(pacer, fr.name)
 			if local >= 0 {
 				ret = Resolution[M]{
 					Kind:    Found,
@@ -266,7 +277,7 @@ func (n *Node[M]) ResolveExport(name string) Resolution[M] {
 }
 
 // exportedNames implements GetExportedNames for the module of n.
-func (n *Node[M]) exportedNames(step func()) []string {
+func (n *Node[M]) exportedNames(pacer *poll.Pacer) []string {
 	if !n.isSourceText() {
 		return n.syntheticExportNames
 	}
@@ -274,7 +285,7 @@ func (n *Node[M]) exportedNames(step func()) []string {
 	seen := map[string]bool{}
 	var names []string
 	add := func(name string, root bool) {
-		step()
+		pacer.Step(1)
 		if (root || name != "default") && !seen[name] {
 			seen[name] = true
 			names = append(names, name)
@@ -282,7 +293,7 @@ func (n *Node[M]) exportedNames(step func()) []string {
 	}
 	stack := []*Node[M]{n}
 	for len(stack) > 0 {
-		step()
+		pacer.Step(1)
 		node := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if visited[node] {
@@ -303,7 +314,7 @@ func (n *Node[M]) exportedNames(step func()) []string {
 			add(e.Name, root)
 		}
 		for _, r := range slices.Backward(node.code.StarExports) {
-			step()
+			pacer.Step(1)
 			stack = append(stack, node.requested[r])
 		}
 	}
@@ -317,22 +328,23 @@ type Export[M comparable] struct {
 }
 
 // Exports returns the exported names of the module of n that resolve to a binding, sorted in code
-// unit order. It calls step as it traverses the graph and sorts the names.
-func (n *Node[M]) Exports(step func()) []Export[M] {
+// unit order.
+func (n *Node[M]) Exports(poller poll.Poller) []Export[M] {
+	pacer := poll.NewPacer(poller, pollInterval)
 	var exports []Export[M]
-	names := n.exportedNames(step)
+	names := n.exportedNames(&pacer)
 	var star map[string]Resolution[M]
 	if len(names) >= minStarTable && n.isSourceText() && len(n.code.StarExports) > 0 {
-		star = n.starTable(step)
+		star = n.starTable(&pacer)
 	}
 	for _, name := range names {
-		step()
+		pacer.Step(1)
 		var r Resolution[M]
-		if star != nil && !n.hasOwnExport(name) {
+		if star != nil && !n.hasOwnExport(&pacer, name) {
 			// The default export is never provided by a star export, so name is not "default".
 			r = star[name]
 		} else {
-			r = n.ResolveExport(name)
+			r = n.resolveExport(&pacer, name)
 		}
 		if r.Kind == Found {
 			exports = append(exports, Export[M]{
@@ -342,8 +354,8 @@ func (n *Node[M]) Exports(step func()) []Export[M] {
 		}
 	}
 	slices.SortFunc(exports, func(a, b Export[M]) int {
-		step()
-		return wtf8.Compare(poll.Func(step), wtf8.String(a.Name), wtf8.String(b.Name))
+		pacer.Step(1)
+		return wtf8.Compare(pacer.Poller(), wtf8.String(a.Name), wtf8.String(b.Name))
 	})
 	return exports
 }
@@ -355,7 +367,7 @@ const minStarTable = 32
 // starTable returns what ResolveExport gives for each name that the star exports of the module
 // of n provide: the names that it lacks resolve to null. It returns nil when the modules that
 // star exports reach from n form a cycle, which the table cannot represent.
-func (n *Node[M]) starTable(step func()) map[string]Resolution[M] {
+func (n *Node[M]) starTable(pacer *poll.Pacer) map[string]Resolution[M] {
 	// parents counts the star exports of the reached modules that refer to each module, and post
 	// lists the reached modules after the modules that their star exports refer to.
 	parents := map[*Node[M]]int{}
@@ -371,7 +383,7 @@ func (n *Node[M]) starTable(step func()) map[string]Resolution[M] {
 	}
 	frames := []frame{{node: n}}
 	for len(frames) > 0 {
-		step()
+		pacer.Step(1)
 		fr := &frames[len(frames)-1]
 		node := fr.node
 		if !node.isSourceText() || fr.i == len(node.code.StarExports) {
@@ -396,12 +408,12 @@ func (n *Node[M]) starTable(step func()) map[string]Resolution[M] {
 	// need, the resolutions of the names that it provides to them.
 	provided := map[*Node[M]]map[string]Resolution[M]{}
 	for _, node := range post {
-		step()
+		pacer.Step(1)
 		var t map[string]Resolution[M]
 		if node.isSourceText() {
 			for _, r := range node.code.StarExports {
-				step()
-				t = mergeStarTable(t, provided, parents, node.requested[r], step)
+				pacer.Step(1)
+				t = mergeStarTable(t, provided, parents, node.requested[r], pacer)
 			}
 		}
 		if node == n {
@@ -409,7 +421,7 @@ func (n *Node[M]) starTable(step func()) map[string]Resolution[M] {
 		}
 		if !node.isSourceText() {
 			for binding, name := range node.syntheticExportNames {
-				step()
+				pacer.Step(1)
 				if name != "default" {
 					t = setStarEntry(t, name, Resolution[M]{
 						Kind:    Found,
@@ -425,7 +437,7 @@ func (n *Node[M]) starTable(step func()) map[string]Resolution[M] {
 		}
 		// The own exports of node hide those of its star exports.
 		for _, e := range node.code.LocalExports {
-			step()
+			pacer.Step(1)
 			if e.Name != "default" {
 				t = setStarEntry(t, e.Name, Resolution[M]{
 					Kind:    Found,
@@ -435,9 +447,9 @@ func (n *Node[M]) starTable(step func()) map[string]Resolution[M] {
 			}
 		}
 		for _, e := range node.code.IndirectExports {
-			step()
+			pacer.Step(1)
 			if e.Name != "default" {
-				t = setStarEntry(t, e.Name, node.ResolveExport(e.Name))
+				t = setStarEntry(t, e.Name, node.resolveExport(pacer, e.Name))
 			}
 		}
 		provided[node] = t
@@ -462,7 +474,7 @@ func setStarEntry[M comparable](t map[string]Resolution[M], name string, r Resol
 // mergeStarTable merges the table that dep provides into t by the rules of the star exports of
 // ResolveExport, and returns the merged table. The table of dep is taken over by the last module
 // that needs it.
-func mergeStarTable[M comparable](t map[string]Resolution[M], provided map[*Node[M]]map[string]Resolution[M], parents map[*Node[M]]int, dep *Node[M], step func()) map[string]Resolution[M] {
+func mergeStarTable[M comparable](t map[string]Resolution[M], provided map[*Node[M]]map[string]Resolution[M], parents map[*Node[M]]int, dep *Node[M], pacer *poll.Pacer) map[string]Resolution[M] {
 	d := provided[dep]
 	parents[dep]--
 	last := parents[dep] == 0
@@ -473,7 +485,7 @@ func mergeStarTable[M comparable](t map[string]Resolution[M], provided map[*Node
 		return d
 	}
 	for name, r := range d {
-		step()
+		pacer.Step(1)
 		cur, ok := t[name]
 		switch {
 		case !ok:

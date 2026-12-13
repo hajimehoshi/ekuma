@@ -3489,3 +3489,240 @@ func TestDynamicImportDeferTLAAndNamespaceLimit(t *testing.T) {
 		}
 	})
 }
+
+func TestModuleExportStarCancellation(t *testing.T) {
+	ctx := t.Context()
+
+	buildChain := func(t *testing.T, vm *ekuma.VM, depth int, cyclic bool, importNamed bool) *ekuma.Module {
+		t.Helper()
+		sources := make(map[string]string, depth+1)
+		var leaf strings.Builder
+		for i := range 40 {
+			fmt.Fprintf(&leaf, "export const e%d = %d;\n", i, i)
+		}
+		if cyclic {
+			leaf.WriteString(`export * from "m0";` + "\n")
+		}
+		sources[fmt.Sprintf("m%d", depth)] = leaf.String()
+		for i := range depth {
+			var b strings.Builder
+			fmt.Fprintf(&b, "export * from \"m%d\";\n", i+1)
+			if i == 0 && importNamed {
+				b.WriteString("import { e0 } from \"m1\";\nexport const top = e0;\n")
+			}
+			sources[fmt.Sprintf("m%d", i)] = b.String()
+		}
+		l := newMemoryModules(vm, sources)
+		root, err := l.load(ctx, ekuma.ModuleRequest{
+			Specifier: "m0",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+
+	t.Run("NamespaceCyclicAndAcyclic", func(t *testing.T) {
+		for _, cyclic := range []bool{false, true} {
+			t.Run(fmt.Sprintf("cyclic=%t", cyclic), func(t *testing.T) {
+				var vm ekuma.VM
+				root := buildChain(t, &vm, 1200, cyclic, false)
+				if err := root.Link(ctx); err != nil {
+					t.Fatalf("Link: %v", err)
+				}
+				var err error
+				ekuma.MeasureVMPoll(&vm, 1, func() {
+					_, err = root.Namespace(ctx)
+				})
+				if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+					t.Errorf("Namespace error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
+				}
+				checkUnusable(t, func() {
+					_, _ = runScript(ctx, &vm, "after.js", "1")
+				})
+			})
+		}
+	})
+
+	t.Run("LinkDeepExportStar", func(t *testing.T) {
+		var vm ekuma.VM
+		root := buildChain(t, &vm, 1200, false, true)
+		if err := root.LoadRequestedModules(ctx); err != nil {
+			t.Fatalf("LoadRequestedModules: %v", err)
+		}
+		var err error
+		ekuma.MeasureVMPoll(&vm, 1, func() {
+			err = root.Link(ctx)
+		})
+		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("Link error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
+		}
+		checkUnusable(t, func() {
+			_, _ = runScript(ctx, &vm, "after.js", "1")
+		})
+	})
+
+	t.Run("LoadRequestedModulesMidGraphCancel", func(t *testing.T) {
+		var vm ekuma.VM
+		const depth = 200
+		sources := make(map[string]string, depth+1)
+		for i := range depth {
+			sources[fmt.Sprintf("m%d", i)] = fmt.Sprintf("import \"m%d\";", i+1)
+		}
+		sources[fmt.Sprintf("m%d", depth)] = "export const x = 1;"
+		modules := make(map[string]*ekuma.Module, depth+1)
+		for name, src := range sources {
+			m, err := vm.ParseModule(ctx, name, src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			modules[name] = m
+		}
+		loadCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		calls := 0
+		vm.SetModuleLoader(func(_ context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			calls++
+			if calls == 50 {
+				cancel()
+			}
+			return modules[req.Specifier], nil
+		})
+		err := modules["m0"].LoadRequestedModules(loadCtx)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("LoadRequestedModules error = %v, want %v", err, context.Canceled)
+		}
+		if calls >= depth {
+			t.Errorf("loader called %d times, want early stop before %d", calls, depth)
+		}
+		checkUnusable(t, func() {
+			_, _ = runScript(ctx, &vm, "after.js", "1")
+		})
+	})
+}
+
+func TestImportDeferLinearScalingAndCancellation(t *testing.T) {
+	ctx := t.Context()
+
+	buildDeferChain := func(t *testing.T, vm *ekuma.VM, n int, tailTLA bool) *ekuma.Module {
+		t.Helper()
+		sources := make(map[string]string, n)
+		for i := range n - 1 {
+			sources[fmt.Sprintf("m%d", i)] = fmt.Sprintf(
+				"import defer * as d from \"m%d\";\nimport \"m%d\";\nexport const v = %d;\n",
+				i+1, i+1, i,
+			)
+		}
+		if tailTLA {
+			sources[fmt.Sprintf("m%d", n-1)] = "await Promise.resolve();\nexport const v = 999;\n"
+		} else {
+			sources[fmt.Sprintf("m%d", n-1)] = "export const v = 999;\n"
+		}
+		l := newMemoryModules(vm, sources)
+		root, err := l.load(ctx, ekuma.ModuleRequest{
+			Specifier: "m0",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+
+	t.Run("LinearChainEvaluation", func(t *testing.T) {
+		for _, tailTLA := range []bool{false, true} {
+			t.Run(fmt.Sprintf("tailTLA=%t", tailTLA), func(t *testing.T) {
+				var vm ekuma.VM
+				root := buildDeferChain(t, &vm, 2500, tailTLA)
+				p, err := root.Evaluate(ctx)
+				if err != nil {
+					t.Fatalf("Evaluate: %v", err)
+				}
+				if st, r := p.PromiseState(); st != ekuma.PromiseFulfilled {
+					t.Fatalf("Evaluate promise = %v, %v, want fulfilled", st, r)
+				}
+			})
+		}
+	})
+
+	t.Run("CycleBelowDeferPreservesActiveCycleOrder", func(t *testing.T) {
+		var vm ekuma.VM
+		l := newMemoryModules(&vm, map[string]string{
+			"main": `
+				import defer * as d1 from "m1";
+				import "m1";
+				globalThis.result = globalThis.order.join(",");
+			`,
+			"m1": `
+				import defer * as d2 from "m2";
+				import "m2";
+				globalThis.order.push("m1");
+			`,
+			"m2": `
+				import "m1";
+				import "tla";
+				globalThis.order.push("m2");
+			`,
+			"tla": `
+				globalThis.order = ["tla-start"];
+				await Promise.resolve();
+				globalThis.order.push("tla-end");
+			`,
+		})
+		if got := l.run(t, "main").String(); got != "tla-start,tla-end,m2,m1" {
+			t.Errorf("order = %q, want %q", got, "tla-start,tla-end,m2,m1")
+		}
+	})
+
+	t.Run("EvaluateCancellation", func(t *testing.T) {
+		var vm ekuma.VM
+		root := buildDeferChain(t, &vm, 2500, false)
+		if err := root.Link(ctx); err != nil {
+			t.Fatalf("Link: %v", err)
+		}
+		var err error
+		ekuma.MeasureVMPoll(&vm, 1, func() {
+			_, err = root.Evaluate(ctx)
+		})
+		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("Evaluate error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
+		}
+		checkUnusable(t, func() {
+			_, _ = runScript(ctx, &vm, "after.js", "1")
+		})
+	})
+
+	t.Run("ReadyForSyncExecutionCancellation", func(t *testing.T) {
+		var vm ekuma.VM
+		const n = 2500
+		sources := make(map[string]string, n+1)
+		sources["entry"] = "import defer * as ns from \"m0\";\nglobalThis.ns = ns;\n"
+		for i := range n - 1 {
+			sources[fmt.Sprintf("m%d", i)] = fmt.Sprintf("import \"m%d\";\nexport const v = %d;\n", i+1, i)
+		}
+		sources[fmt.Sprintf("m%d", n-1)] = "export const v = 1;\n"
+		l := newMemoryModules(&vm, sources)
+		entry, err := l.load(ctx, ekuma.ModuleRequest{
+			Specifier: "entry",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Evaluate(ctx); err != nil {
+			t.Fatalf("entry Evaluate: %v", err)
+		}
+		trigger, err := vm.ParseScript(ctx, "trigger.js", "globalThis.ns.v;")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Trigger cancellation mid-traversal inside readyForSyncExecution / evaluateModuleSync.
+		ekuma.MeasureVMPoll(&vm, 1, func() {
+			_, err = trigger.Evaluate(ctx)
+		})
+		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("deferred namespace access error = %v, want %v", err, ekuma.ErrPollBudgetExceeded)
+		}
+		checkUnusable(t, func() {
+			_, _ = runScript(ctx, &vm, "after.js", "1")
+		})
+	})
+}

@@ -48,13 +48,10 @@ func (m *Module) getDeferredNamespace() *storage.Object {
 func (m *Module) newNamespace(deferred bool) *storage.Object {
 	cx := &m.ref.realm.context
 	var pacer Pacer
-	step := func() {
-		pacer.Step(cx)
-	}
-	exports := m.node.Exports(step)
+	exports := m.node.Exports(cx)
 	if deferred {
 		exports = slices.DeleteFunc(exports, func(e modulegraph.Export[*Module]) bool {
-			step()
+			pacer.Step(cx)
 			return e.Name == "then"
 		})
 	}
@@ -69,7 +66,7 @@ func (m *Module) newNamespace(deferred bool) *storage.Object {
 		deferred: deferred,
 	}
 	for i, e := range exports {
-		step()
+		pacer.Step(cx)
 		k := cx.ToPropertyKey(storage.ObjectValue(cx.Intern(wtf8.String(e.Name))))
 		ns.keys[i] = k
 		ns.targets[i] = e.Resolution

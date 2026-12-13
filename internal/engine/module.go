@@ -90,6 +90,13 @@ func (ag *agent) SetHostGetImportMetaProperties(f hostGetImportMetaPropertiesFun
 	ag.modules.meta = f
 }
 
+// asyncDepsCache memoizes asyncTransitiveDependencies results for acyclic linked
+// non-TLA modules during a downward evaluation walk.
+type asyncDepsCache struct {
+	rootIndex int
+	entries   map[*Module][]*Module
+}
+
 // moduleEvaluations tracks the evaluation order of the modules of an agent.
 type moduleEvaluations struct {
 	// Nested evaluations share the discovery order until the outermost one returns.
@@ -101,6 +108,10 @@ type moduleEvaluations struct {
 
 	// joinedAsync maps members of a joined component to its async entry.
 	joinedAsync map[*Module]*Module
+
+	// asyncDeps caches acyclic asyncTransitiveDependencies results during a downward
+	// evaluation walk and is cleared before any module executes or finishes.
+	asyncDeps *asyncDepsCache
 
 	// asyncOrder is the last [[AsyncEvaluationOrder]] that was given out.
 	asyncOrder int
@@ -474,6 +485,9 @@ func moduleRequest(r bytecode.ModuleRequest) ModuleRequest {
 	}
 }
 
+// modulePollStep advances a Pacer so module-graph loops call Poll every 1024 steps.
+const modulePollStep = storage.PollInterval / 1024
+
 // loadModuleGraph implements LoadRequestedModules and InnerModuleLoading for a host whose
 // loading completes synchronously. ok is false when loading fails, and the result is the
 // error that rejects the promise of LoadRequestedModules then.
@@ -509,7 +523,10 @@ func (cx *ExecutionContext) loadModuleGraph(root *Module) (storage.Value, bool) 
 	if !visit(root) {
 		return cx.loadingError(root.ref.realm, root), false
 	}
+	var pacer Pacer
 	for len(stack) > 0 {
+		cx.PollStep()
+		pacer.Steps(cx, modulePollStep)
 		top := &stack[len(stack)-1]
 		if top.i == len(top.m.node.Code().Requests) {
 			stack = stack[:len(stack)-1]
@@ -534,6 +551,8 @@ func (cx *ExecutionContext) loadModuleGraph(root *Module) (storage.Value, bool) 
 		}
 	}
 	for _, m := range order {
+		cx.PollStep()
+		pacer.Steps(cx, modulePollStep)
 		if m.status == moduleNew {
 			m.status = moduleUnlinked
 		}
@@ -582,7 +601,10 @@ func (cx *ExecutionContext) linkModule(root *Module) (storage.Value, bool) {
 		frames = append(frames, frame{m: m})
 	}
 	enter(root)
+	var pacer Pacer
 	for len(frames) > 0 {
+		cx.PollStep()
+		pacer.Steps(cx, modulePollStep)
 		top := &frames[len(frames)-1]
 		m := top.m
 		if top.i < len(m.node.Requested()) {
@@ -610,6 +632,8 @@ func (cx *ExecutionContext) linkModule(root *Module) (storage.Value, bool) {
 		}
 		if m.dfsAncestorIndex == m.dfsIndex {
 			for {
+				cx.PollStep()
+				pacer.Steps(cx, modulePollStep)
 				s := stack[len(stack)-1]
 				stack = stack[:len(stack)-1]
 				s.status = moduleLinked
@@ -633,13 +657,18 @@ func (cx *ExecutionContext) linkModule(root *Module) (storage.Value, bool) {
 func (m *Module) initializeEnvironment() (storage.Value, bool) {
 	cx := &m.ref.realm.context
 	code := m.node.Code()
+	var pacer Pacer
 	for _, e := range code.IndirectExports {
-		if r := m.node.ResolveExport(e.Name); r.Kind != modulegraph.Found {
+		cx.PollStep()
+		pacer.Step(cx)
+		if r := m.node.ResolveExport(cx, e.Name); r.Kind != modulegraph.Found {
 			return cx.resolutionError(m, e.Name, r), false
 		}
 	}
 	// The bindings of the module itself are those that importers already refer to.
 	for i, b := range code.Bindings {
+		cx.PollStep()
+		pacer.Step(cx)
 		switch b.Kind {
 		case bytecode.ModuleVar:
 			m.env[i].Set(storage.Undefined)
@@ -648,7 +677,9 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 		}
 	}
 	for _, ie := range code.Imports {
-		r := m.node.Requested()[ie.Request].ResolveExport(ie.ImportName)
+		cx.PollStep()
+		pacer.Step(cx)
+		r := m.node.Requested()[ie.Request].ResolveExport(cx, ie.ImportName)
 		if r.Kind != modulegraph.Found {
 			return cx.resolutionError(m, ie.ImportName, r), false
 		}
@@ -668,6 +699,8 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 		}
 	}
 	for i, b := range code.Bindings {
+		cx.PollStep()
+		pacer.Step(cx)
 		switch b.Kind {
 		case bytecode.ModuleNamespace:
 			m.env[i] = newCell(storage.RawObjectValue(m.node.Requested()[b.Request].Module().getNamespace()))
@@ -685,10 +718,13 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 
 	upvals := make([]*storage.Upvalue, len(m.body.Upvals))
 	for j, d := range m.body.Upvals {
+		cx.PollAt(int64(j))
 		upvals[j] = m.env[d.Index]
 	}
 	m.fn = storage.NewScriptFunction(cx.realm.FunctionShape(), m.body, upvals, nil)
 	for _, f := range code.Funcs {
+		cx.PollStep()
+		pacer.Step(cx)
 		m.env[f.Binding].Set(storage.RawObjectValue(cx.newClosure(m.body.Protos()[f.Proto], upvals)))
 	}
 	return storage.Undefined, true
@@ -733,7 +769,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 		}
 	} else if m.status == moduleEvaluating {
 		// Keep the root whose promise escapes even if a throw prevents the SCC pop.
-		m.cycleRoot, _ = cx.moduleEvaluations.activeCycleRoot(m, nil)
+		m.cycleRoot, _ = cx.moduleEvaluations.activeCycleRoot(cx, m, nil)
 		m = m.cycleRoot
 	}
 	if m.topLevelCapability != nil || m.status == moduleEvaluating {
@@ -750,6 +786,7 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 			cx.moduleEvaluations.dfsIndex = 0
 			cx.moduleEvaluations.nestedRoots = nil
 			cx.moduleEvaluations.joinedAsync = nil
+			cx.moduleEvaluations.asyncDeps = nil
 		}
 		for _, s := range stack {
 			s.evalStack = nil
@@ -765,7 +802,10 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 	}
 	promise := owner.evaluationPromise()
 	if !ok {
+		var pacer Pacer
 		for _, s := range stack {
+			cx.PollStep()
+			pacer.Steps(cx, modulePollStep)
 			s.status = moduleEvaluated
 			s.evalError = e
 			s.hasError = true
@@ -778,7 +818,11 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 		}
 		cx.rejectTopLevelCapabilities(m, e)
 		for _, s := range stack {
+			cx.PollStep()
+			pacer.Steps(cx, modulePollStep)
 			for _, parent := range s.asyncParents {
+				cx.PollStep()
+				pacer.Steps(cx, modulePollStep)
 				cx.asyncModuleExecutionRejected(parent, e)
 			}
 		}
@@ -798,20 +842,30 @@ func (m *Module) evaluationPromise() storage.Value {
 // activeCycleRoot finds the earliest active member of m's component, including
 // requests not yet visited. The second result is the first member on the
 // importer's stack, or nil if the importer is outside the component.
-func (e *moduleEvaluations) activeCycleRoot(m, importer *Module) (*Module, *Module) {
+func (e *moduleEvaluations) activeCycleRoot(cx *ExecutionContext, m, importer *Module) (*Module, *Module) {
 	// A host callback can start another evaluation without an import edge.
 	// Follow the requests from m, then trace the reverse edges to find
 	// which of the reachable modules also have a path back to m.
 	parents := map[*Module][]*Module{m: nil}
 	work := []*Module{m}
+	rootIndex := (*m.evalStack)[0].dfsIndex
+	cache := &asyncDepsCache{
+		rootIndex: rootIndex,
+		entries:   map[*Module][]*Module{},
+	}
+	var pacer Pacer
 	for len(work) > 0 {
+		cx.PollStep()
+		pacer.Steps(cx, modulePollStep)
 		s := work[len(work)-1]
 		work = work[:len(work)-1]
 		list := s.evalList
 		if s.status == moduleLinked {
-			list = s.evaluationList(e.nestedRoots, (*m.evalStack)[0].dfsIndex)
+			list = s.evaluationList(cx, e.nestedRoots, rootIndex, cache)
 		}
 		for _, d := range list {
+			cx.PollStep()
+			pacer.Steps(cx, modulePollStep)
 			if !d.isCyclic() || d.status == moduleEvaluatingAsync || d.status == moduleEvaluated {
 				continue
 			}
@@ -828,6 +882,8 @@ func (e *moduleEvaluations) activeCycleRoot(m, importer *Module) (*Module, *Modu
 	var localRoot *Module
 	work = append(work, m)
 	for len(work) > 0 {
+		cx.PollStep()
+		pacer.Steps(cx, modulePollStep)
 		s := work[len(work)-1]
 		work = work[:len(work)-1]
 		if s.status == moduleEvaluating {
@@ -974,7 +1030,13 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		m.evalEnv = cx.contextJobEnvelope(&m.ref.realm.context)
 		m.evalStack = stack
 		*stack = append(*stack, m)
-		m.evalList = m.evaluationList(cx.moduleEvaluations.nestedRoots, root.dfsIndex)
+		if cx.moduleEvaluations.asyncDeps == nil || cx.moduleEvaluations.asyncDeps.rootIndex != root.dfsIndex {
+			cx.moduleEvaluations.asyncDeps = &asyncDepsCache{
+				rootIndex: root.dfsIndex,
+				entries:   map[*Module][]*Module{},
+			}
+		}
+		m.evalList = m.evaluationList(cx, cx.moduleEvaluations.nestedRoots, root.dfsIndex, cx.moduleEvaluations.asyncDeps)
 		frames = append(frames, moduleEvaluationFrame{
 			m: m,
 		})
@@ -990,7 +1052,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			if dep.evalStack == stack {
 				m.dfsAncestorIndex = min(m.dfsAncestorIndex, dep.dfsAncestorIndex)
 			} else {
-				root, localRoot := cx.moduleEvaluations.activeCycleRoot(dep, m)
+				root, localRoot := cx.moduleEvaluations.activeCycleRoot(cx, dep, m)
 				if localRoot == nil {
 					// The outer cycle may still discover an async dependency.
 					f.waitForModule(root)
@@ -1018,7 +1080,10 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 	if e, ok, _ := enter(root); !ok {
 		return e, false
 	}
+	var pacer Pacer
 	for len(frames) > 0 {
+		cx.PollStep()
+		pacer.Steps(cx, modulePollStep)
 		top := &frames[len(frames)-1]
 		m := top.m
 		if top.i < len(m.evalList) {
@@ -1037,6 +1102,8 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			continue
 		}
 		frames = frames[:len(frames)-1]
+		// Clear the memoized async-dependency cache before any module executes or changes status.
+		cx.moduleEvaluations.asyncDeps = nil
 		if m.pendingAsyncDeps > 0 || m.node.Code().HasTLA {
 			m.asyncOrder = cx.moduleEvaluations.nextAsyncOrder()
 			if m.pendingAsyncDeps == 0 {
@@ -1051,6 +1118,8 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			cx.moduleEvaluations.joinActiveCycle(m, m.cycleRoot)
 		} else if m.dfsAncestorIndex == m.dfsIndex {
 			for {
+				cx.PollStep()
+				pacer.Steps(cx, modulePollStep)
 				s := (*stack)[len(*stack)-1]
 				*stack = (*stack)[:len(*stack)-1]
 				s.evalStack = nil
@@ -1090,7 +1159,7 @@ const minListedSet = 16
 // evaluationList returns the modules that the evaluation of m evaluates first: those that it
 // requests, except that a source-phase import contributes none and a deferred import
 // contributes only the asynchronous transitive dependencies of the deferred module.
-func (m *Module) evaluationList(nestedRoots map[*Module]int, rootIndex int) []*Module {
+func (m *Module) evaluationList(cx *ExecutionContext, nestedRoots map[*Module]int, rootIndex int, cache *asyncDepsCache) []*Module {
 	var list []*Module
 	// listed holds the modules of list once it is long.
 	var listed map[*Module]bool
@@ -1112,11 +1181,16 @@ func (m *Module) evaluationList(nestedRoots map[*Module]int, rootIndex int) []*M
 			list = append(list, dep)
 		}
 	}
+	var pacer Pacer
 	for i, r := range m.node.Code().Requests {
+		cx.PollStep()
+		pacer.Steps(cx, modulePollStep)
 		dep := m.node.Requested()[i].Module()
 		switch r.Phase {
 		case bytecode.PhaseDefer:
-			for _, d := range dep.asyncTransitiveDependencies(nestedRoots, rootIndex) {
+			for _, d := range dep.asyncTransitiveDependencies(cx, nestedRoots, rootIndex, cache) {
+				cx.PollStep()
+				pacer.Steps(cx, modulePollStep)
 				add(d)
 			}
 		case bytecode.PhaseSource:
@@ -1137,62 +1211,145 @@ func (m *Module) isSCCEvaluated() bool {
 
 // asyncTransitiveDependencies implements GatherAsynchronousTransitiveDependencies as amended by
 // https://github.com/tc39/proposal-defer-import-eval/pull/97.
-func (m *Module) asyncTransitiveDependencies(nestedRoots map[*Module]int, rootIndex int) []*Module {
-	type frame struct {
-		m *Module
-		i int
+func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedRoots map[*Module]int, rootIndex int, cache *asyncDepsCache) []*Module {
+	if !m.isCyclic() {
+		return nil
 	}
-	seen := map[*Module]bool{}
-	var result []*Module
-	var frames []frame
-	visit := func(m *Module) {
-		if seen[m] {
-			return
+	if m.isSCCEvaluated() {
+		if m.node.Code().HasTLA && m.hasError {
+			return []*Module{m}
 		}
-		seen[m] = true
-		if !m.isCyclic() {
-			return
+		return nil
+	}
+	// A nested traversal may itself be waiting for this traversal. Follow
+	// its synchronous modules as linked so reentry cannot create a new
+	// eager edge back to the importer. Still collect any transitive TLA.
+	if m.node.Code().HasTLA || (m.status != moduleLinked && nestedRoots[m] <= rootIndex) {
+		return []*Module{m}
+	}
+	if cache != nil && cache.rootIndex == rootIndex {
+		if cached, ok := cache.entries[m]; ok {
+			return cached
 		}
-		if m.isSCCEvaluated() {
-			if m.node.Code().HasTLA && m.hasError {
-				result = append(result, m)
+	} else {
+		cache = nil
+	}
+
+	const (
+		stateVisiting uint8 = 1
+		stateDone     uint8 = 2
+	)
+	type frame struct {
+		m            *Module
+		i            int
+		reachesCycle bool
+		res          []*Module
+		resSet       map[*Module]bool
+	}
+	appendUnique := func(f *frame, dep *Module) {
+		if f.resSet == nil && len(f.res) < minListedSet {
+			if !slices.Contains(f.res, dep) {
+				f.res = append(f.res, dep)
 			}
 			return
 		}
-		// A nested traversal may itself be waiting for this traversal. Follow
-		// its synchronous modules as linked so reentry cannot create a new
-		// eager edge back to the importer. Still collect any transitive TLA.
-		active := m.status != moduleLinked && nestedRoots[m] <= rootIndex
-		if m.node.Code().HasTLA || active {
-			// seen keeps m from being added twice.
-			result = append(result, m)
+		if f.resSet == nil {
+			f.resSet = make(map[*Module]bool, 2*len(f.res))
+			for _, d := range f.res {
+				f.resSet[d] = true
+			}
+		}
+		if !f.resSet[dep] {
+			f.resSet[dep] = true
+			f.res = append(f.res, dep)
+		}
+	}
+	var pacer Pacer
+	mergeRes := func(dst *frame, src []*Module) {
+		if len(src) == 0 {
 			return
 		}
-		frames = append(frames, frame{m: m})
+		if len(dst.res) == 0 {
+			// Cap to len so any later append copies instead of mutating a cached slice.
+			dst.res = src[:len(src):len(src)]
+			return
+		}
+		for _, d := range src {
+			cx.PollStep()
+			pacer.Steps(cx, modulePollStep)
+			appendUnique(dst, d)
+		}
 	}
-	visit(m)
+
+	state := map[*Module]uint8{m: stateVisiting}
+	frames := []frame{{m: m}}
 	for len(frames) > 0 {
+		cx.PollStep()
+		pacer.Steps(cx, modulePollStep)
 		top := &frames[len(frames)-1]
-		if top.i == len(top.m.node.Requested()) {
-			frames = frames[:len(frames)-1]
+		if top.i < len(top.m.node.Requested()) {
+			i := top.i
+			top.i++
+			if top.m.node.Code().Requests[i].Phase == bytecode.PhaseSource {
+				continue
+			}
+			dep := top.m.node.Requested()[i].Module()
+			if !dep.isCyclic() {
+				continue
+			}
+			if dep.isSCCEvaluated() {
+				if dep.node.Code().HasTLA && dep.hasError {
+					appendUnique(top, dep)
+				}
+				continue
+			}
+			if dep.node.Code().HasTLA || (dep.status != moduleLinked && nestedRoots[dep] <= rootIndex) {
+				appendUnique(top, dep)
+				continue
+			}
+			if cache != nil {
+				if cached, ok := cache.entries[dep]; ok {
+					mergeRes(top, cached)
+					continue
+				}
+			}
+			if st := state[dep]; st != 0 {
+				// dep is either on the current stack (a cycle) or already finished with
+				// reachesCycle set (not in cache). Either way, top reaches a cycle.
+				top.reachesCycle = true
+				continue
+			}
+			state[dep] = stateVisiting
+			frames = append(frames, frame{m: dep})
 			continue
 		}
-		i := top.i
-		top.i++
-		if top.m.node.Code().Requests[i].Phase == bytecode.PhaseSource {
-			continue
+		finished := *top
+		frames = frames[:len(frames)-1]
+		state[finished.m] = stateDone
+		if !finished.reachesCycle && cache != nil {
+			cache.entries[finished.m] = finished.res
 		}
-		visit(top.m.node.Requested()[i].Module())
+		if len(frames) == 0 {
+			return finished.res
+		}
+		parent := &frames[len(frames)-1]
+		if finished.reachesCycle {
+			parent.reachesCycle = true
+		}
+		mergeRes(parent, finished.res)
 	}
-	return result
+	return nil
 }
 
 // readyForSyncExecution implements ReadyForSyncExecution as amended by
 // https://github.com/tc39/proposal-defer-import-eval/pull/97.
-func (m *Module) readyForSyncExecution() bool {
+func (m *Module) readyForSyncExecution(cx *ExecutionContext) bool {
 	seen := map[*Module]bool{}
 	work := []*modulegraph.Node[*Module]{&m.node}
+	var pacer Pacer
 	for len(work) > 0 {
+		cx.PollStep()
+		pacer.Steps(cx, modulePollStep)
 		mod := work[len(work)-1].Module()
 		work = work[:len(work)-1]
 		if seen[mod] || !mod.isCyclic() {
@@ -1206,6 +1363,8 @@ func (m *Module) readyForSyncExecution() bool {
 			return false
 		}
 		for i, dep := range mod.node.Requested() {
+			cx.PollStep()
+			pacer.Steps(cx, modulePollStep)
 			if mod.node.Code().Requests[i].Phase != bytecode.PhaseSource {
 				work = append(work, dep)
 			}
@@ -1216,7 +1375,7 @@ func (m *Module) readyForSyncExecution() bool {
 
 // evaluateModuleSync implements EvaluateModuleSync.
 func (cx *ExecutionContext) evaluateModuleSync(m *Module) {
-	if m.isCyclic() && !m.isSCCEvaluated() && !m.readyForSyncExecution() {
+	if m.isCyclic() && !m.isSCCEvaluated() && !m.readyForSyncExecution(cx) {
 		cx.ThrowTypeError("the deferred module cannot be evaluated synchronously")
 	}
 	p := cx.evaluateModule(m).RawObject()
@@ -1259,10 +1418,15 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	var execList []*Module
 	inList := map[*Module]bool{}
 	work := []*Module{m}
+	var pacer Pacer
 	for len(work) > 0 {
+		cx.PollStep()
+		pacer.Steps(cx, modulePollStep)
 		mod := work[len(work)-1]
 		work = work[:len(work)-1]
 		for _, p := range mod.asyncParents {
+			cx.PollStep()
+			pacer.Steps(cx, modulePollStep)
 			root := p.cycleRoot
 			if root == nil {
 				// The evaluation that p was part of ended abruptly before p's cycle was complete.
@@ -1287,9 +1451,13 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 		}
 	}
 	slices.SortFunc(execList, func(a, b *Module) int {
+		cx.PollStep()
+		pacer.Steps(cx, modulePollStep)
 		return a.asyncOrder - b.asyncOrder
 	})
 	for _, p := range execList {
+		cx.PollStep()
+		pacer.Steps(cx, modulePollStep)
 		switch {
 		case p.status == moduleEvaluated:
 			// An error of an earlier module in the list rejected it.
@@ -1340,7 +1508,10 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Va
 		frames = append(frames, frame{m: m})
 	}
 	reject(m)
+	var pacer Pacer
 	for len(frames) > 0 {
+		cx.PollStep()
+		pacer.Steps(cx, modulePollStep)
 		top := &frames[len(frames)-1]
 		if top.i < len(top.m.asyncParents) {
 			p := top.m.asyncParents[top.i]
@@ -1455,7 +1626,7 @@ func (cx *ExecutionContext) continueDynamicImport(c *PromiseCapability, m *Modul
 		}
 		var p storage.Value
 		if phase == bytecode.PhaseDefer {
-			deps := m.asyncTransitiveDependencies(nil, 0)
+			deps := m.asyncTransitiveDependencies(cx, nil, 0, nil)
 			if len(deps) == 0 {
 				var ns *storage.Object
 				if !cx.protect(func() {

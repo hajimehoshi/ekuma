@@ -1267,6 +1267,7 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"engine.joinGuard.enter":                                     "bounded by call stack recursion depth",
 	"engine.ExecutionContext.CreateSyntheticModule":              "sorts host-supplied export names",
 	"engine.Module.evaluationList":                               "bounded by module graph size",
+	"engine.Module.asyncTransitiveDependencies":                  "slices.Contains bounded to minListedSet (16)",
 	"engine.ExecutionContext.asyncModuleExecutionFulfilled":      "sorts async parent module list",
 	"engine.ExecutionContext.dynamicImportAttributes":            "sorts import attributes list",
 	"engine.ExecutionContext.setArrayLength":                     "sorts sparse array keys during length truncation",
@@ -1409,6 +1410,9 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"intl/plural.trimLeftZeros":  "chunked by pollChunk (64 KiB)",
 	"intl/plural.trimRightZeros": "chunked by pollChunk (64 KiB)",
 
+	// internal/modulegraph
+	"modulegraph.Node.Exports": "sorts exports with polled comparator",
+
 	// internal/intl/segment
 	"intl/segment.Boundaries": "clones small stack buffer (len < 32)",
 }
@@ -1422,7 +1426,7 @@ func isBulkStdlibTargetPkg(path string) bool {
 		return false
 	}
 	switch rel {
-	case "engine", "quiet", "storage", "collection", "builtin", "builtin/intl", "json", "temporal", "intl":
+	case "engine", "quiet", "storage", "collection", "builtin", "builtin/intl", "json", "temporal", "intl", "modulegraph":
 		return true
 	}
 	return strings.HasPrefix(rel, "intl/")
