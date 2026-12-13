@@ -94,3 +94,35 @@ func TestThrowingSupportedValuesOf(t *testing.T) {
 	intl.Set("supportedValuesOf", js.Global().Get("JSON").Get("parse"))
 	datetime.AddPlatformZoneIDs(make(map[string]string))
 }
+
+func TestUTCJSZoneUsesHostOffsetNotTZData(t *testing.T) {
+	tz := datetime.NewJSZone("America/New_York")
+	if primary, z, ok := datetime.ZoneOf(tz); !ok || primary != "America/New_York" || z == nil {
+		t.Fatalf("ZoneOf(jsZone) = (%q, %v, %v), want (America/New_York, non-nil, true)", primary, z, ok)
+	}
+
+	// Override Date.prototype.getTimezoneOffset so the JS host has a DST transition on
+	// 2025-06-15T07:00:00Z (-5h -> -4h), where Go's embedded time/tzdata has no transition.
+	transitionMs := float64(time.Date(2025, 6, 15, 7, 0, 0, 0, time.UTC).UnixMilli())
+	proto := js.Global().Get("Date").Get("prototype")
+	original := proto.Get("getTimezoneOffset")
+	t.Cleanup(func() { proto.Set("getTimezoneOffset", original) })
+	fn := js.FuncOf(func(this js.Value, args []js.Value) any {
+		if this.Call("getTime").Float() < transitionMs {
+			return 300.0 // UTC-5
+		}
+		return 240.0 // UTC-4
+	})
+	t.Cleanup(fn.Release)
+	proto.Set("getTimezoneOffset", fn)
+
+	// Wall-clock 2025-06-15T03:30:00 local occurs at 2025-06-15T07:30:00Z under the host's -4h offset.
+	local := float64(time.Date(2025, 6, 15, 3, 30, 0, 0, time.UTC).UnixMilli())
+	wantUTC := float64(time.Date(2025, 6, 15, 7, 30, 0, 0, time.UTC).UnixMilli())
+	if got := datetime.UTC(local, tz); got != wantUTC {
+		t.Errorf("UTC(local, jsZone) = %.0f, want %.0f", got, wantUTC)
+	}
+	if roundTrip := datetime.LocalTime(datetime.UTC(local, tz), tz); roundTrip != local {
+		t.Errorf("LocalTime(UTC(local, jsZone), jsZone) = %.0f, want %.0f", roundTrip, local)
+	}
+}

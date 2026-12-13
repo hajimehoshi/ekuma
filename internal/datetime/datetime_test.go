@@ -279,3 +279,33 @@ func TestUTCWithoutZoneRulesGap(t *testing.T) {
 		t.Errorf("UTC made %d offset calls, want at most 100", z.calls)
 	}
 }
+
+type customDSTZone struct {
+	transitionMs float64
+	beforeOffMs  float64
+	afterOffMs   float64
+}
+
+func (z customDSTZone) Offset(t float64) (float64, string) {
+	if t < z.transitionMs {
+		return z.beforeOffMs, ""
+	}
+	return z.afterOffMs, ""
+}
+
+func TestUTCCustomTimeZoneRoundTrip(t *testing.T) {
+	// Transition at 2025-06-15T07:00:00Z from -5h to -4h (not an IANA transition).
+	tz := customDSTZone{
+		transitionMs: float64(time.Date(2025, 6, 15, 7, 0, 0, 0, time.UTC).UnixMilli()),
+		beforeOffMs:  -5 * 3600 * 1000,
+		afterOffMs:   -4 * 3600 * 1000,
+	}
+	local := float64(time.Date(2025, 6, 15, 3, 30, 0, 0, time.UTC).UnixMilli())
+	wantUTC := float64(time.Date(2025, 6, 15, 7, 30, 0, 0, time.UTC).UnixMilli())
+	if got := datetime.UTC(local, tz); got != wantUTC {
+		t.Errorf("UTC(local, customDSTZone) = %.0f, want %.0f", got, wantUTC)
+	}
+	if roundTrip := datetime.LocalTime(datetime.UTC(local, tz), tz); roundTrip != local {
+		t.Errorf("LocalTime(UTC(local, customDSTZone), customDSTZone) = %.0f, want %.0f", roundTrip, local)
+	}
+}

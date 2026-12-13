@@ -102,10 +102,9 @@ func UTC(t float64, tz TimeZone) float64 {
 		}
 		return t - off
 	}
-	z, ok := tz.(Zone)
-	if !ok {
-		_, z, _ = ZoneOf(tz)
-	}
+	// Only use Zone.Transition when tz itself implements Zone, so transitions come
+	// from the same rule source as tz.Offset.
+	z, _ := tz.(Zone)
 	// Visit the periods in UTC order so the first match wins even when
 	// the offsets at both ends of the search window are equal.
 	s, _ := numconv.ExactInt64(math.Floor(t / msPerSecond))
