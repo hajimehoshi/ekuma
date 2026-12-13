@@ -1670,11 +1670,11 @@ func arrayCopyWithin(cx *engine.ExecutionContext, this storage.Value, args []sto
 
 func arrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	o := cx.ToObject(this)
+	n := cx.LengthOfArrayLike(o)
 	if !cx.EnterLocaleJoin(o) {
 		return cx.NewString("")
 	}
 	defer cx.LeaveLocaleJoin()
-	n := cx.LengthOfArrayLike(o)
 	return joinElements(cx, o, n, ",", cx.Key(storage.KeyToLocaleString))
 }
 

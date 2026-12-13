@@ -48,6 +48,32 @@ func TestToLocaleStringWithoutIntl(t *testing.T) {
 	}
 }
 
+func TestArrayLocaleReentrantLength(t *testing.T) {
+	var vm ekuma.VM
+	got, err := runScript(&vm, `
+		let nested;
+		let entered = false;
+		const obj = {
+			0: "value",
+			get length() {
+				if (!entered) {
+					entered = true;
+					nested = Array.prototype.toLocaleString.call(this);
+				}
+				return 1;
+			}
+		};
+		Array.prototype.toLocaleString.call(obj);
+		nested;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != "value" {
+		t.Errorf("nested result = %v, want value", got)
+	}
+}
+
 func TestArrayToLocaleStringCallsJoinWithoutIntl(t *testing.T) {
 	var vm ekuma.VM
 	v, err := runScript(&vm, `
