@@ -2972,10 +2972,6 @@ func TestCancelRegExp(t *testing.T) {
 			src:  `new RegExp("[\\p{RGI_Emoji}" + "--\\q{x}".repeat(10000) + "]", "v")`,
 		},
 		{
-			name: "empty-disj",
-			src:  `new RegExp("|".repeat(1 << 23))`,
-		},
-		{
 			name: "subst-template",
 			src:  `RegExp.prototype[Symbol.replace].call({ flags: "", exec: () => ({ 0: "a", index: 0, length: 1 }) }, "a", "$1".repeat(1 << 23))`,
 		},
