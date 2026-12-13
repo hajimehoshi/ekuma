@@ -17,4 +17,4 @@ var r = log.join() + " " + C.has(p);
 log = [];
 var q = new Proxy(Object.preventExtensions({}), trap("y"));
 try { new C(q); } catch (e) { r += " " + e.name; }
-assert.sameValue(String(r + " " + log.join() + " " + C.has(q)), "x,f,x,x true TypeError y false");
+assert.sameValue(String(r + " " + log.join() + " " + C.has(q)), "x,x,f,x,x true TypeError y false");

@@ -437,7 +437,6 @@ func (cx *ExecutionContext) applyDecoratorsToClassDefinition(st *classDecoration
 // static private methods and accessors, the initializers of the static methods, the static
 // elements, and the initializers of the class.
 func (cx *ExecutionContext) finishClass(st *classDecoration, f storage.Value) {
-	checked := false
 	for i, e := range st.elements {
 		cx.PollAt(int64(i))
 		if !e.static {
@@ -446,10 +445,6 @@ func (cx *ExecutionContext) finishClass(st *classDecoration, f storage.Value) {
 		for j, c := range e.appendElements(nil) {
 			cx.PollAt(int64(j))
 			if c.Kind != bytecode.ElemField {
-				if !checked {
-					cx.ensureCanAddPrivate(f, c.Key.RawObject())
-					checked = true
-				}
 				cx.defineClassElement(f, &c)
 			}
 		}

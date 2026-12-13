@@ -638,6 +638,13 @@ func (cx *ExecutionContext) definePrivate(v storage.Value, name *storage.Object,
 	if _, ok := o.Shape().Lookup(name); ok {
 		cx.ThrowTypeError("cannot initialize #" + wtf8.DisplayUTF8(name.RawString()) + " twice on the same object")
 	}
+	if !cx.IsExtensible(o) {
+		cx.ThrowTypeError("cannot define private member #" + wtf8.DisplayUTF8(name.RawString()) + " on an object that is not extensible")
+	}
+	// Re-check after IsExtensible, which may run a proxy trap that adds the same private element.
+	if _, ok := o.Shape().Lookup(name); ok {
+		cx.ThrowTypeError("cannot initialize #" + wtf8.DisplayUTF8(name.RawString()) + " twice on the same object")
+	}
 	flags := storage.FlagWritable
 	switch {
 	case !val.IsUndefined() && val.RawObject().Kind() == storage.KindAccessor:
@@ -647,14 +654,6 @@ func (cx *ExecutionContext) definePrivate(v storage.Value, name *storage.Object,
 		flags = 0
 	}
 	cx.Add(o, name, val, flags)
-}
-
-// ensureCanAddPrivate throws a TypeError if the private element name cannot be added to v
-// because v is not extensible.
-func (cx *ExecutionContext) ensureCanAddPrivate(v storage.Value, name *storage.Object) {
-	if v.IsObject() && !cx.IsExtensible(cx.privateStorage(v.RawObject())) {
-		cx.ThrowTypeError("cannot define private member #" + wtf8.DisplayUTF8(name.RawString()) + " on an object that is not extensible")
-	}
 }
 
 // arith implements the binary arithmetic operators other than + for operands that are not both numbers.
@@ -848,14 +847,9 @@ func (cx *ExecutionContext) addClassElement(ctor *storage.Object, key storage.Va
 func (cx *ExecutionContext) initFields(ctor *storage.Object, this storage.Value) {
 	fields := ctor.Fn().Fields()
 	// Private methods and accessors exist before any field initializer runs.
-	checked := false
 	for i := range fields {
 		cx.PollAt(int64(i))
 		if e := &fields[i]; e.Kind != bytecode.ElemField && e.Kind != elemInitializer {
-			if !checked {
-				cx.ensureCanAddPrivate(this, e.Key.RawObject())
-				checked = true
-			}
 			cx.defineClassElement(this, e)
 		}
 	}
@@ -884,7 +878,6 @@ func (cx *ExecutionContext) defineClassElement(this storage.Value, e *storage.Cl
 			}
 		}
 		if private {
-			cx.ensureCanAddPrivate(this, e.Key.RawObject())
 			cx.definePrivate(this, e.Key.RawObject(), v)
 		} else {
 			cx.definePublicField(this.RawObject(), e.Key, v, &e.Cache)
