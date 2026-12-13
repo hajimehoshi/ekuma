@@ -281,11 +281,10 @@ func (ag *agent) Discard() {
 		return
 	}
 	ag.unusable = true
-	notified := ag.mailbox.close()
 	for w := range ag.asyncWaiters.all {
 		unlist(w)
 	}
-	for _, w := range notified {
+	for _, w := range ag.mailbox.close() {
 		forwardNotification(w)
 	}
 	ag.asyncWaiters = asyncWaiters{}

@@ -662,3 +662,9 @@ const (
 	FrameUndeclared = frameUndeclared
 	PaceUndeclared  = paceUndeclared
 )
+
+// BeginNotify removes waiters and returns the delivery step of NotifyWaiters.
+func BeginNotify(cx *ExecutionContext, b *storage.ArrayBuffer, count float64) func() int {
+	ws := removeWaiters(b.SharedDataBlock(), 0, count)
+	return func() int { return cx.notifyWaiters(ws) }
+}

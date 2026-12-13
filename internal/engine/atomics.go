@@ -397,7 +397,11 @@ func (cx *ExecutionContext) suspend(w *waiter, deadline time.Time, waitDuration 
 // shared buffer b, which may belong to any agent: it notifies the first count waiters, and returns
 // how many it notified. count must not be negative and may be +Inf.
 func (cx *ExecutionContext) NotifyWaiters(b *storage.ArrayBuffer, byteIndex int, count float64) int {
-	ws := removeWaiters(b.SharedDataBlock(), byteIndex, count)
+	return cx.notifyWaiters(removeWaiters(b.SharedDataBlock(), byteIndex, count))
+}
+
+func (cx *ExecutionContext) notifyWaiters(ws []*waiter) int {
+	delivered := len(ws)
 	for _, w := range ws {
 		switch {
 		case w.Data.done != nil:
@@ -405,26 +409,28 @@ func (cx *ExecutionContext) NotifyWaiters(b *storage.ArrayBuffer, byteIndex int,
 		case w.Data.agent == cx.agent:
 			cx.resolveWaiter(w, "ok")
 		case !w.Data.agent.post(w):
-			forwardNotification(w)
+			if !forwardNotification(w) {
+				delivered--
+			}
 		}
 	}
-	return len(ws)
+	return delivered
 }
 
-// forwardNotification passes an unconsumed notification to the next live waiter.
-func forwardNotification(w *waiter) {
+// forwardNotification reports whether another waiter accepted the notification.
+func forwardNotification(w *waiter) bool {
 	for {
 		ws := removeWaiters(w.Data.block, w.Data.byteIndex, 1)
 		if len(ws) == 0 {
-			return
+			return false
 		}
 		w = ws[0]
 		if w.Data.done != nil {
 			close(w.Data.done)
-			return
+			return true
 		}
 		if w.Data.agent.post(w) {
-			return
+			return true
 		}
 	}
 }
