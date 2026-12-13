@@ -4411,3 +4411,154 @@ func TestImportDeferActiveSyncAncestor(t *testing.T) {
 		}
 	})
 }
+
+func TestGetActiveScriptOrModuleHostAndShadowRealmBoundaries(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("HostReentrancyBoundary", func(t *testing.T) {
+		var vm ekuma.VM
+		r2 := vm.NewRealm()
+
+		type loadRecord struct {
+			referrer     *ekuma.Module
+			referrerName string
+			realm        *ekuma.Realm
+			specifier    string
+		}
+		var loads []loadRecord
+		vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			loads = append(loads, loadRecord{
+				referrer:     req.Referrer,
+				referrerName: req.ReferrerName,
+				realm:        req.Realm,
+				specifier:    req.Specifier,
+			})
+			if req.Realm == r2 {
+				return req.Realm.ParseModule(ctx, "./dep.mjs", `export const origin = "r2";`)
+			}
+			return req.Realm.ParseModule(ctx, "./dep.mjs", `export const origin = "r1";`)
+		})
+
+		var r2Promise ekuma.Value
+		host := vm.FuncOf("host", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			v, err := r2.Global().Call(ctx, "eval", `import("./dep.mjs")`)
+			if err != nil {
+				return nil, err
+			}
+			r2Promise = v
+			return nil, nil
+		})
+		if err := vm.Global().Set(ctx, "host", host); err != nil {
+			t.Fatal(err)
+		}
+
+		callerMod, err := vm.ParseModule(ctx, "caller.mjs", `
+			const r1Dep = await import("./dep.mjs");
+			host();
+			globalThis.r1Origin = r1Dep.origin;
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := callerMod.Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st, r := p.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Fatalf("caller.mjs promise = %v (%v), want fulfilled", st, r)
+		}
+		st, r2NS := r2Promise.PromiseState()
+		if st != ekuma.PromiseFulfilled {
+			t.Fatalf("r2 import promise = %v (%v), want fulfilled", st, r2NS)
+		}
+		r2Origin, err := r2NS.Get(ctx, "origin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r2Origin.String() != "r2" {
+			t.Errorf("r2 origin = %q, want %q", r2Origin.String(), "r2")
+		}
+		if len(loads) != 2 {
+			t.Fatalf("loads = %d, want 2 (%+v)", len(loads), loads)
+		}
+		if loads[1].realm != r2 || loads[1].referrer != nil || loads[1].referrerName != "" {
+			t.Errorf("second load = %+v, want realm=r2, referrer=nil, referrerName=\"\"", loads[1])
+		}
+	})
+
+	t.Run("ShadowRealmNativeAndBoundBoundary", func(t *testing.T) {
+		var vm ekuma.VM
+		type loadRecord struct {
+			referrer     *ekuma.Module
+			referrerName string
+			isInitial    bool
+			specifier    string
+		}
+		var loads []loadRecord
+		vm.SetModuleLoader(func(ctx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+			loads = append(loads, loadRecord{
+				referrer:     req.Referrer,
+				referrerName: req.ReferrerName,
+				isInitial:    req.Realm == vm.InitialRealm(),
+				specifier:    req.Specifier,
+			})
+			switch req.Specifier {
+			case "./x.mjs":
+				return req.Realm.ParseModule(ctx, "./x.mjs", `export const v = 1;`)
+			case "./sr-mod.mjs":
+				return req.Realm.ParseModule(ctx, "./sr-mod.mjs", `
+					export function trigger(wrappedEval) {
+						const r = wrappedEval();
+						return r;
+					}
+				`)
+			case "./from-sr-eval.mjs":
+				return req.Realm.ParseModule(ctx, "./from-sr-eval.mjs", `export const v = 2;`)
+			default:
+				return nil, fmt.Errorf("unexpected specifier %q", req.Specifier)
+			}
+		})
+
+		outerMod, err := vm.ParseModule(ctx, "outer.mjs", `
+			const sr = new ShadowRealm();
+			const srCall = sr.evaluate("Function.prototype.call.bind(Function.prototype.call)");
+			srCall(eval, undefined, 'void import("./x.mjs")');
+
+			const trigger = await sr.importValue("./sr-mod.mjs", "trigger");
+			const boundSrEval = ShadowRealm.prototype.evaluate.bind(
+				sr,
+				'import("./from-sr-eval.mjs").then(() => 123); undefined;'
+			);
+			trigger(boundSrEval);
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := outerMod.Evaluate(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st, r := p.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Fatalf("outer.mjs promise = %v (%v), want fulfilled", st, r)
+		}
+
+		var sawX, sawFromSrEval bool
+		for _, rec := range loads {
+			switch rec.specifier {
+			case "./x.mjs":
+				sawX = true
+				if !rec.isInitial || rec.referrer != nil || rec.referrerName != "" {
+					t.Errorf("./x.mjs load = %+v, want initial realm with null referrer", rec)
+				}
+			case "./from-sr-eval.mjs":
+				sawFromSrEval = true
+				if rec.isInitial || rec.referrer != nil || rec.referrerName != "" {
+					t.Errorf("./from-sr-eval.mjs load = %+v, want shadow realm with null referrer", rec)
+				}
+			}
+		}
+		if !sawX || !sawFromSrEval {
+			t.Errorf("missing expected loads: sawX=%t sawFromSrEval=%t (loads=%+v)", sawX, sawFromSrEval, loads)
+		}
+	})
+}

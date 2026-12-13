@@ -147,12 +147,14 @@ func (cx *ExecutionContext) enterBoundary(f func() storage.Value) (result storag
 	cx.entered++
 	if !outermost {
 		cx.entryFrames = append(cx.entryFrames, len(cx.frames))
+		cx.entryNatives = append(cx.entryNatives, len(cx.natives))
 	}
 	var completed bool
 	defer func() {
 		cx.entered--
 		if !outermost {
 			cx.entryFrames = cx.entryFrames[:len(cx.entryFrames)-1]
+			cx.entryNatives = cx.entryNatives[:len(cx.entryNatives)-1]
 		}
 		if !completed {
 			cx.activate()
@@ -239,7 +241,7 @@ func (ag *agent) discardStack() {
 	}
 	ag.closeUpvals(0)
 	ag.openUpvals = nil
-	ag.stack, ag.frames, ag.natives, ag.entryFrames = nil, nil, nil, nil
+	ag.stack, ag.frames, ag.natives, ag.entryFrames, ag.entryNatives = nil, nil, nil, nil, nil
 	ag.sp, ag.stackHigh, ag.framesHigh, ag.depth = 0, 0, 0, 0
 	ag.callerRealm = nil
 	ag.thrown = storage.Undefined

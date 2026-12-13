@@ -421,8 +421,29 @@ func (cx *ExecutionContext) ParseJSONModule(src string, hostDefined any) (*Modul
 
 // activeScriptOrModule implements GetActiveScriptOrModule, with the realm standing for null.
 func (cx *ExecutionContext) activeScriptOrModule() *scriptOrModule {
-	for _, fr := range slices.Backward(cx.frames) {
-		fp := fr.fp
+	minFrame, minNative := 0, 0
+	if n := len(cx.entryFrames); n > 0 {
+		minFrame = cx.entryFrames[n-1]
+		minNative = cx.entryNatives[n-1]
+	}
+	j := len(cx.natives) - 1
+	for i := len(cx.frames); i >= minFrame; i-- {
+		for ; j >= minNative && cx.natives[j].frames >= i; j-- {
+			if fn := cx.natives[j].f.Fn(); fn != nil {
+				if info := fn.Info(); info != nil {
+					if r := info.Realm(); r != nil {
+						nr := cx.contextOf(r).realm
+						if nr != cx.realm && (cx.realm.isShadow || nr.isShadow) {
+							return cx.realm.referrer
+						}
+					}
+				}
+			}
+		}
+		if i == minFrame {
+			break
+		}
+		fp := cx.frames[i-1].fp
 		frRealm := cx.contextOf(fp.Realm()).realm
 		if frRealm != cx.realm && (cx.realm.isShadow || frRealm.isShadow) {
 			return cx.realm.referrer
