@@ -2383,3 +2383,81 @@ done:
 		t.Errorf("sliceToImmutable edge cases = %q, want %q", got, want)
 	}
 }
+
+func TestVMArgsIdleCapacityReclaimed(t *testing.T) {
+	var vm ekuma.VM
+	hostFn := vm.FuncOf("hostFn", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+		return len(args), nil
+	})
+	if err := vm.Global().Set(t.Context(), "hostFn", hostFn); err != nil {
+		t.Fatal(err)
+	}
+
+	// Normal small-arity call retains vm.args capacity for reuse.
+	if got, want := run(t, &vm, `hostFn(1, 2, 3, 4)`), "4"; got != want {
+		t.Errorf("small hostFn = %q, want %q", got, want)
+	}
+	smallCap := ekuma.ArgsCap(&vm)
+	if smallCap < 4 || smallCap > 1024 {
+		t.Errorf("ArgsCap after small call = %d, want in [4, 1024]", smallCap)
+	}
+
+	// Large-arity call drops oversized vm.args capacity upon returning to top level.
+	if got, want := run(t, &vm, `hostFn(...new Array(2048).fill(1))`), "2048"; got != want {
+		t.Errorf("large hostFn = %q, want %q", got, want)
+	}
+	if got := ekuma.ArgsCap(&vm); got != 0 {
+		t.Errorf("ArgsCap after large call = %d, want 0", got)
+	}
+
+	// Subsequent small-arity call retains capacity again.
+	if got, want := run(t, &vm, `hostFn(1, 2)`), "2"; got != want {
+		t.Errorf("post-large small hostFn = %q, want %q", got, want)
+	}
+	if got := ekuma.ArgsCap(&vm); got < 2 || got > 1024 {
+		t.Errorf("ArgsCap after subsequent small call = %d, want in [2, 1024]", got)
+	}
+
+	// Same check for VM.callArgs via Value.Invoke.
+	jsFn, err := runScript(t.Context(), &vm, "fn.js", `(function() { return arguments.length; })`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := jsFn.Invoke(t.Context(), 1, 2, 3, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := v.Int(); got != 4 {
+		t.Errorf("small Invoke = %v, want 4", got)
+	}
+	smallCallCap := ekuma.CallArgsCap(&vm)
+	if smallCallCap < 4 || smallCallCap > 1024 {
+		t.Errorf("CallArgsCap after small Invoke = %d, want in [4, 1024]", smallCallCap)
+	}
+
+	largeArgs := make([]any, 2048)
+	for i := range largeArgs {
+		largeArgs[i] = i
+	}
+	v, err = jsFn.Invoke(t.Context(), largeArgs...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := v.Int(); got != 2048 {
+		t.Errorf("large Invoke = %v, want 2048", got)
+	}
+	if got := ekuma.CallArgsCap(&vm); got != 0 {
+		t.Errorf("CallArgsCap after large Invoke = %d, want 0", got)
+	}
+
+	v, err = jsFn.Invoke(t.Context(), 1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := v.Int(); got != 2 {
+		t.Errorf("post-large small Invoke = %v, want 2", got)
+	}
+	if got := ekuma.CallArgsCap(&vm); got < 2 || got > 1024 {
+		t.Errorf("CallArgsCap after subsequent small Invoke = %d, want in [2, 1024]", got)
+	}
+}

@@ -643,8 +643,15 @@ func hostFunction(cx *engine.ExecutionContext, this storage.Value, args []storag
 	return vm.valueOfPolled(cx, res, true)
 }
 
+// maxIdleArgs is the maximum capacity retained by VM.args and VM.callArgs when idle at top level.
+const maxIdleArgs = 1024
+
 // dropArgs removes the arguments from the index n on.
 func (vm *VM) dropArgs(n int) {
+	if n == 0 && cap(vm.args) > maxIdleArgs {
+		vm.args = nil
+		return
+	}
 	dropped := vm.args[n:]
 	vm.args = vm.args[:n]
 	if len(dropped) > 4 {
@@ -661,6 +668,10 @@ func (vm *VM) dropArgs(n int) {
 func (vm *VM) withArgs(args []any, f func(args []storage.Value) (storage.Value, error)) (storage.Value, error) {
 	n := len(vm.callArgs)
 	defer func() {
+		if n == 0 && cap(vm.callArgs) > maxIdleArgs {
+			vm.callArgs = nil
+			return
+		}
 		clear(vm.callArgs[n:])
 		vm.callArgs = vm.callArgs[:n]
 	}()

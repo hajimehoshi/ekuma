@@ -372,6 +372,16 @@ func SetMaxValueSliceLenForTest(n int64) int64 {
 	return storage.SetMaxValueSliceLen(n)
 }
 
+// ArgsCap returns the capacity of vm.args.
+func ArgsCap(vm *VM) int {
+	return cap(vm.args)
+}
+
+// CallArgsCap returns the capacity of vm.callArgs.
+func CallArgsCap(vm *VM) int {
+	return cap(vm.callArgs)
+}
+
 // ArrayBufferBytes returns the backing byte slice of the ArrayBuffer v.
 func ArrayBufferBytes(v Value) []byte {
 	return storage.ArrayBufferData(v.value).Bytes()
