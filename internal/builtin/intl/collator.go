@@ -717,7 +717,7 @@ func joinLocaleStrings(cx *engine.ExecutionContext, o *storage.Object, n int64, 
 	locales, options := arg(args, 0), arg(args, 1)
 	method := cx.Key(storage.KeyToLocaleString)
 	overflow := n-1 > int64(storage.MaxStringLength)
-	b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
+	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 	var length int64
 	for i := int64(0); i < n; {
 		if i > 0 {
@@ -728,21 +728,26 @@ func joinLocaleStrings(cx *engine.ExecutionContext, o *storage.Object, n int64, 
 	if overflow {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return cx.NewBufferString(&b.Buffer)
+	return cx.NewBuilderString(&b.Builder)
 }
 
 // joinLocaleRun writes the locale strings of elements of o from i up to end, or further when
 // holes follow, to b, and returns the index after the last one it wrote. When overflow is true,
 // lengths are counted in length without writing to b, throwing RangeError when length exceeds MaxStringLength.
-func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, length *int64, o *storage.Object, i, end, n int64, method *storage.Object, locales, options storage.Value, overflow bool) int64 {
+func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, length *int64, o *storage.Object, i, end, n int64, method *storage.Object, locales, options storage.Value, overflow bool) int64 {
+	lastPollBytes := b.Len()
 	for ; i < end; i++ {
+		if b.Len()-lastPollBytes >= storage.PollInterval {
+			cx.Poll()
+			lastPollBytes = b.Len()
+		}
 		if i > 0 {
 			if overflow {
 				if *length >= int64(storage.MaxStringLength) {
 					cx.ThrowRangeError("invalid string length")
 				}
 				*length++
-			} else if !b.TryWriteString(",") {
+			} else if !b.TryWriteStringPoll(",", cx.Poll) {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
@@ -780,7 +785,7 @@ func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, length *i
 					cx.ThrowRangeError("invalid string length")
 				}
 				*length += int64(len(s))
-			} else if !b.TryWriteString(s) {
+			} else if !b.TryWriteStringPoll(s, cx.Poll) {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}

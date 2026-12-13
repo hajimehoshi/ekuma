@@ -112,7 +112,6 @@ RealmPart.NewArray
 RealmPart.NewArrayCopy
 RealmPart.NewArrayPair
 RealmPart.NewArrayWithRoom
-RealmPart.NewBufferString
 RealmPart.NewBuilderString
 RealmPart.NewDataViewObject
 RealmPart.NewEmptyArrayWithRoom

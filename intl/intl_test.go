@@ -818,3 +818,50 @@ func TestLocaleTimeZones(t *testing.T) {
 		t.Errorf("getTimeZones returned unsupported zones %s", got)
 	}
 }
+
+func TestArrayToLocaleStringCancel(t *testing.T) {
+	var vm ekuma.VM
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var calls int
+	cancelFn := vm.FuncOf("cancelNow", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		cancel()
+		return nil, nil
+	})
+	countFn := vm.FuncOf("recordCall", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		calls++
+		return nil, nil
+	})
+	if err := vm.Global().Set(ctx, "cancelNow", cancelFn); err != nil {
+		t.Fatal(err)
+	}
+	if err := vm.Global().Set(ctx, "recordCall", countFn); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := vm.ParseScript(ctx, "cancel.js", `
+		const big = "a".repeat(1 << 20);
+		let n = 0;
+		const elem = {
+			toLocaleString() {
+				recordCall();
+				if (++n === 2) {
+					cancelNow();
+				}
+				return big;
+			}
+		};
+		new Array(128).fill(elem).toLocaleString();
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Evaluate(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Evaluate error = %v, want context.Canceled", err)
+	}
+	if calls > 3 {
+		t.Errorf("toLocaleString called %d times after cancellation, want <= 3", calls)
+	}
+}
