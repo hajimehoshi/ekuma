@@ -29,6 +29,25 @@ func evalRangeError(t *testing.T, cx *engine.ExecutionContext, src string) {
 	}
 }
 
+func TestBigIntLocaleShortOutput(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	defer intl.SetMaxStringLengthForTest(8)()
+	script, err := cx.ParseScript("bigint.js", `
+		const x = 10n ** 40000n;
+		const options = {notation: "scientific"};
+		const nf = new Intl.NumberFormat("en", options);
+		nf.format(x) === "1E40000" && x.toLocaleString("en", options) === "1E40000";
+	`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := script.ScriptEvaluation()
+	if err != nil || !storage.ToBoolean(got) {
+		t.Errorf("short scientific output = %v, %v, want true, nil", got, err)
+	}
+}
+
 func TestMaxStringLengthEnforcement(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)

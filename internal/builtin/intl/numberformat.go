@@ -6,11 +6,13 @@ package intl
 import (
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
+	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -304,12 +306,20 @@ func createNumberFormat(cx *engine.ExecutionContext, locales, opts storage.Value
 	return nf
 }
 
+func bigIntDecimal(cx *engine.ExecutionContext, x storage.Value) number.Decimal {
+	if i, ok := x.BigInt64(); ok {
+		return number.FromIntegerPolled(strconv.FormatInt(i, 10), cx.Poll)
+	}
+	// Only the formatted output is subject to the JavaScript string length limit.
+	return number.FromIntegerPolled(string(numconv.FormatBigInt(x.BigInt(), 10, cx.Poll)), cx.Poll)
+}
+
 // toIntlMathematicalValue implements ToIntlMathematicalValue.
 func toIntlMathematicalValue(cx *engine.ExecutionContext, v storage.Value) number.Decimal {
 	p := cx.ToPrimitive(v, engine.HintNumber)
 	switch {
 	case p.IsBigInt():
-		return number.FromIntegerPolled(string(cx.BigIntToString(p, 10)), cx.Poll)
+		return bigIntDecimal(cx, p)
 	case p.IsString():
 		return number.Parse(wtf8.ToValidUTF8Poll(cx.ToString(p), cx.Poll), cx.Poll)
 	}
@@ -550,7 +560,7 @@ func formatNumberString(cx *engine.ExecutionContext, nf *numberFormatData, x num
 	return formattedString(cx, s)
 }
 
-func formatToLocaleString(cx *engine.ExecutionContext, args []storage.Value, x number.Decimal) storage.Value {
+func localeNumberFormat(cx *engine.ExecutionContext, args []storage.Value) *numberFormatData {
 	locales := arg(args, 0)
 	options := arg(args, 1)
 	if options.IsUndefined() && (locales.IsUndefined() || locales.IsString()) {
@@ -563,7 +573,7 @@ func formatToLocaleString(cx *engine.ExecutionContext, args []storage.Value, x n
 		cache := getRealmLocaleCache(cx)
 		e := &cache.num
 		if e.nf != nil && e.defaultLocale == defLoc && e.hasLocale == hasLoc && e.locale == loc {
-			return formatNumberString(cx, e.nf, x)
+			return e.nf
 		}
 		nf := createNumberFormat(cx, locales, options)
 		if len(loc) <= maxCachedLocaleLen {
@@ -574,10 +584,9 @@ func formatToLocaleString(cx *engine.ExecutionContext, args []storage.Value, x n
 				nf:            nf,
 			}
 		}
-		return formatNumberString(cx, nf, x)
+		return nf
 	}
-	nf := createNumberFormat(cx, locales, options)
-	return formatNumberString(cx, nf, x)
+	return createNumberFormat(cx, locales, options)
 }
 
 var (
@@ -596,7 +605,7 @@ func numberToLocaleString(cx *engine.ExecutionContext, this storage.Value, args 
 	if !ok {
 		cx.ThrowTypeError("Number.prototype.toLocaleString requires that 'this' be a Number")
 	}
-	return formatToLocaleString(cx, args, number.FromFloat(x))
+	return formatNumberString(cx, localeNumberFormat(cx, args), number.FromFloat(x))
 }
 
 func bigIntToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -604,5 +613,6 @@ func bigIntToLocaleString(cx *engine.ExecutionContext, this storage.Value, args 
 	if !ok {
 		cx.ThrowTypeError("BigInt.prototype.toLocaleString requires that 'this' be a BigInt")
 	}
-	return formatToLocaleString(cx, args, number.FromIntegerPolled(string(cx.BigIntToString(x, 10)), cx.Poll))
+	nf := localeNumberFormat(cx, args)
+	return formatNumberString(cx, nf, bigIntDecimal(cx, x))
 }

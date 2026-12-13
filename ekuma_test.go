@@ -4464,6 +4464,55 @@ func TestDefineFieldKFastPathBoundaries(t *testing.T) {
 	}
 }
 
+func TestBigIntLocaleValidationOrder(t *testing.T) {
+	var vm ekuma.VM
+	if _, err := runScript(t.Context(), &vm, "setup", `const big = 1n << 4000000n;`); err != nil {
+		t.Fatal(err)
+	}
+	script, err := vm.ParseScript(t.Context(), "locale", `
+		let caught;
+		try { big.toLocaleString("en", {get style() { throw 42; }}); }
+		catch (e) { caught = e; }
+		caught;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Decimal conversion would interrupt the VM before the getter runs.
+	var got ekuma.Value
+	ekuma.MeasureVMPoll(&vm, 100, func() {
+		got, err = script.Evaluate(t.Context())
+	})
+	if err != nil || !got.Equal(vm.ValueOf(42)) {
+		t.Errorf("getter result = %v, %v, want 42, nil", got, err)
+	}
+}
+
+func TestBigIntLocaleBeyondStringLimit(t *testing.T) {
+	if strconv.IntSize != 32 {
+		t.Skip("all supported BigInts fit in decimal strings on 64-bit platforms")
+	}
+	var vm ekuma.VM
+	// On 32-bit platforms 2**446000000 has more than 2**27 decimal digits.
+	if _, err := runScript(t.Context(), &vm, "setup", `
+		const big = 1n << 446000000n;
+		const format = new Intl.NumberFormat("en", {notation: "scientific"}).format;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	script, err := vm.ParseScript(t.Context(), "format", "format(big)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stop while building the first powers of ten, before the large divisions.
+	ekuma.MeasureVMPoll(&vm, 8, func() {
+		_, err = script.Evaluate(t.Context())
+	})
+	if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+		t.Errorf("format(big) = %v, want interruption during conversion", err)
+	}
+}
+
 func TestIntlPluralRulesIMVAndPoll(t *testing.T) {
 	ctx := t.Context()
 
