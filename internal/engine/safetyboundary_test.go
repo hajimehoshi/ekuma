@@ -446,9 +446,7 @@ func TestObjectExoticGuardBoundary(t *testing.T) {
 // rawWTF8BuilderAllowlist lists non-test functions and struct fields in internal/builtin/...
 // and internal/json that intentionally instantiate a raw wtf8.Buffer or wtf8.Builder.
 var rawWTF8BuilderAllowlist = map[string]string{
-	"builtin.uriDecode": "shrinking URI decoder bounded by input length (<= MaxStringLength)",
-	"builtin.unescape":  "shrinking unescape decoder bounded by input length (<= MaxStringLength)",
-	"json.Parser.buf":   "reusable JSON string buffer bounded by input length and released via Buffer.Release",
+	"json.Parser.buf": "reusable JSON string buffer bounded by input length and released via Buffer.Release",
 }
 
 func rawWTF8BuilderType(t types.Type, rawBuf, rawBld types.Object) (string, bool) {
@@ -1286,6 +1284,7 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"builtin.sortFirst":             "sorts bounded run (<= sortRunLength) inside polled merge sort",
 	"builtin.searchBits":            "chunked by PollChunk in typed array search",
 	"builtin.joinIntTypedArray":     "Grow capped to PollInterval (64 KiB)",
+	"builtin.encodeInChunks":        "Grow bounded by checkStringLength(cx, size) and polled before Grow and every 64 KiB chunk",
 	"builtin.uriEncode":             "Grow capped to uriRun (64 KiB)",
 	"builtin.uriDecodeRun":          "chunked to uriRun (64 KiB) by uriDecode",
 	"builtin.escape":                "Grow capped to escapeRun (64 KiB)",

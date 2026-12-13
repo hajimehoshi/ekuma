@@ -467,11 +467,11 @@ func stringRepeat(cx *engine.ExecutionContext, this storage.Value, args []storag
 	}
 	text := s.String()
 	if wtf8.JoinsPair(text, text) {
-		b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
+		b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 		if !b.TryWriteRepeated(text, int(n), cx.Poll) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		return cx.NewBufferString(&b.Buffer)
+		return cx.NewBuilderString(&b.Builder)
 	}
 	if int64(int(n))*int64(byteLength) > storage.MaxStringLength {
 		cx.ThrowRangeError("invalid string length")
@@ -530,7 +530,7 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		if rem != 0 {
 			remSub = fill.Substring(0, rem)
 		}
-		b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
+		b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 		if est := int64(s.StringByteLength()) + reps*int64(len(text)) + int64(len(remSub)); est <= storage.MaxStringLength {
 			b.Grow(min(int(est), storage.PollInterval))
 		}
@@ -546,7 +546,7 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		if atStart && !b.TryWriteRepeated(s.String(), 1, cx.Poll) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		return cx.NewBufferString(&b.Buffer)
+		return cx.NewBuilderString(&b.Builder)
 	}
 }
 
@@ -690,7 +690,7 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		// CreateHTML.
 		s := thisStringValue(cx, this, name)
-		b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
+		b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 		b.WriteString("<" + tag)
 		if attr != "" {
 			v := cx.ToString(arg(args, 0))
@@ -722,10 +722,10 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 		if b.Len()+1+s.StringByteLength()+2+len(tag)+1 > storage.MaxStringLength {
 			cx.ThrowRangeError("invalid string length")
 		}
-		if !b.TryWriteString(">") || !s.TryWriteStringTo(&b) || !b.TryWriteString("</"+tag+">") {
+		if !b.TryWriteString(">") || !tryWriteString(cx, &b, s) || !b.TryWriteString("</"+tag+">") {
 			cx.ThrowRangeError("invalid string length")
 		}
-		return cx.NewBufferString(&b.Buffer)
+		return cx.NewBuilderString(&b.Builder)
 	}
 }
 
@@ -1103,14 +1103,6 @@ func appendStringPart(cx *engine.ExecutionContext, parts []storage.Value, length
 		parts = append(parts[:0], cx.ConcatStrings(parts))
 	}
 	return append(parts, s), length
-}
-
-// writeStringLimited writes ToString(v) to b, and throws a RangeError when b would get longer than
-// MaxStringLength. A string v that would make b too long is not written.
-func writeStringLimited(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, v storage.Value) {
-	if !tryWriteString(cx, b, v) {
-		cx.ThrowRangeError("invalid string length")
-	}
 }
 
 // unitStrings sets the elements of out to the strings of the code units of s from the index start

@@ -195,18 +195,18 @@ func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet str
 	if wtf8.IndexBytePoll(s, '%', cx.Poll) < 0 {
 		return storage.Undefined, false
 	}
-	var b wtf8.Buffer
+	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 	b.Grow(min(len(s), uriRun))
 	for i := 0; i < len(s); {
-		i = uriDecodeRun(cx, &b, s, i, i+uriRun, preserveEscapeSet)
+		i = uriDecodeRun(cx, &b.Builder, s, i, i+uriRun, preserveEscapeSet)
 		cx.Poll()
 	}
-	return cx.NewBufferString(&b), true
+	return cx.NewBuilderString(&b.Builder), true
 }
 
 // uriDecodeRun writes s to b from the index i on as uriDecode decodes it, up to about the index
 // stop, and returns the index after the part it decoded.
-func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.Buffer, s wtf8.String, i, stop int, preserveEscapeSet string) int {
+func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.Builder, s wtf8.String, i, stop int, preserveEscapeSet string) int {
 	var octets [utf8.UTFMax]byte
 	limit := wtf8.ChunkEnd(s, stop)
 	for i < limit {
@@ -308,18 +308,18 @@ func unescape(cx *engine.ExecutionContext, s wtf8.String) (storage.Value, bool) 
 	if wtf8.IndexBytePoll(s, '%', cx.Poll) < 0 {
 		return storage.Undefined, false
 	}
-	var b wtf8.Buffer
+	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 	b.Grow(min(len(s), uriRun))
 	for i := 0; i < len(s); {
-		i = unescapeRun(&b, s, i, i+uriRun)
+		i = unescapeRun(&b.Builder, s, i, i+uriRun)
 		cx.Poll()
 	}
-	return cx.NewBufferString(&b), true
+	return cx.NewBuilderString(&b.Builder), true
 }
 
 // unescapeRun writes s to b from the index i on as unescape converts it, up to about the index
 // stop, and returns the index after the part it converted.
-func unescapeRun(b *wtf8.Buffer, s wtf8.String, i, stop int) int {
+func unescapeRun(b *wtf8.Builder, s wtf8.String, i, stop int) int {
 	limit := wtf8.ChunkEnd(s, stop)
 	for i < limit {
 		j := strings.IndexByte(string(s[i:limit]), '%')

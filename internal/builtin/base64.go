@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/engine"
@@ -514,24 +515,37 @@ func encodeInChunks(cx *engine.ExecutionContext, b []byte, enc *base64.Encoding)
 		}
 		return cx.NewASCIIStringBytes(buf[:size])
 	}
-	out := make([]byte, 0, min(size, 2*encodeChunk))
+	if size > storage.PollInterval {
+		cx.Poll()
+	}
+	var sb strings.Builder
+	sb.Grow(size)
+	const outChunk = 64 << 10
+	tmp := make([]byte, min(size, outChunk))
 	if enc != nil {
 		// Every chunk but the last is a whole number of 3-byte groups, which encode without
 		// padding.
-		const n = encodeChunk / 3 * 3
+		const n = (outChunk / 4) * 3
 		for len(b) > n {
-			out = enc.AppendEncode(out, b[:n])
+			enc.Encode(tmp[:n/3*4], b[:n])
+			sb.Write(tmp[:n/3*4])
 			b = b[n:]
 			cx.Poll()
 		}
-		out = enc.AppendEncode(out, b)
+		k := enc.EncodedLen(len(b))
+		enc.Encode(tmp[:k], b)
+		sb.Write(tmp[:k])
 	} else {
-		for len(b) > encodeChunk {
-			out = hex.AppendEncode(out, b[:encodeChunk])
-			b = b[encodeChunk:]
+		const n = outChunk / 2
+		for len(b) > n {
+			hex.Encode(tmp[:2*n], b[:n])
+			sb.Write(tmp[:2*n])
+			b = b[n:]
 			cx.Poll()
 		}
-		out = hex.AppendEncode(out, b)
+		k := hex.EncodedLen(len(b))
+		hex.Encode(tmp[:k], b)
+		sb.Write(tmp[:k])
 	}
-	return cx.NewASCIIStringBytes(out)
+	return cx.NewASCIIBuilderString(&sb)
 }

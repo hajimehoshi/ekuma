@@ -9,6 +9,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
+	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -184,15 +185,19 @@ func joinArray(cx *engine.ExecutionContext, o *storage.Object, n int64, sep wtf8
 }
 
 // tryWriteString writes ToString(v) to b, reporting false if it would exceed b.Limit.
-func tryWriteString(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, v storage.Value) bool {
+func tryWriteString(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, v storage.Value) bool {
 	if v.IsString() {
-		return v.TryWriteStringTo(b)
+		if data, n, ok := v.PackedShortString(); ok {
+			buf := shortstrings.Bytes(data)
+			return b.TryWriteStringBytes(buf[:n])
+		}
+		return b.TryWriteStringPoll(v.String(), cx.Poll)
 	}
 	if v.IsNumber() {
 		var buf [32]byte
 		return b.TryWriteStringBytes(numconv.AppendNumber(buf[:0], v.Number()))
 	}
-	return b.TryWriteString(cx.ToString(v))
+	return b.TryWriteStringPoll(cx.ToString(v), cx.Poll)
 }
 
 // joinSeparatorsOverflow reports whether the n-1 separators of a join alone exceed
@@ -257,7 +262,7 @@ func (c *joinLenCounter) addRepeated(s wtf8.String, count int64) bool {
 // or ToString(Invoke(e, method)) when method is not nil.
 func joinElements(cx *engine.ExecutionContext, o *storage.Object, n int64, sep wtf8.String, method *storage.Object) storage.Value {
 	overflow := joinSeparatorsOverflow(n, sep)
-	b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
+	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 	var counter joinLenCounter
 	checkOverflowAt := math.MaxInt
 	if method == nil && !overflow {
@@ -272,21 +277,26 @@ func joinElements(cx *engine.ExecutionContext, o *storage.Object, n int64, sep w
 	if overflow {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return cx.NewBufferString(&b.Buffer)
+	return cx.NewBuilderString(&b.Builder)
 }
 
 // joinRun writes the elements of o from i up to end, or further when holes follow, to b as
 // joinElements joins the first n elements, and returns the index after the last one it wrote
 // along with the updated overflow-check threshold. When overflow is true, elements are read and
 // counted in counter without writing to b, throwing RangeError when the length exceeds MaxStringLength.
-func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, counter *joinLenCounter, o *storage.Object, i, end, n int64, sep wtf8.String, method *storage.Object, checkOverflowAt int, overflow bool) (int64, int) {
+func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, counter *joinLenCounter, o *storage.Object, i, end, n int64, sep wtf8.String, method *storage.Object, checkOverflowAt int, overflow bool) (int64, int) {
+	lastPollBytes := b.Len()
 	for ; i < end; i++ {
+		if b.Len()-lastPollBytes >= storage.PollInterval {
+			cx.Poll()
+			lastPollBytes = b.Len()
+		}
 		if i > 0 {
 			if overflow {
 				if !counter.addString(sep) {
 					cx.ThrowRangeError("invalid string length")
 				}
-			} else if !b.TryWriteString(sep) {
+			} else if !b.TryWriteStringPoll(sep, cx.Poll) {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
@@ -315,7 +325,7 @@ func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, counter *joinLe
 				if !counter.addString(s) {
 					cx.ThrowRangeError("invalid string length")
 				}
-			} else if !b.TryWriteString(s) {
+			} else if !b.TryWriteStringPoll(s, cx.Poll) {
 				cx.ThrowRangeError("invalid string length")
 			}
 		case overflow:
@@ -339,7 +349,7 @@ func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, counter *joinLe
 
 // writeSeparators writes sep count times to b, and throws a RangeError instead when b would get
 // longer than MaxStringLength.
-func writeSeparators(cx *engine.ExecutionContext, b *wtf8.LimitedBuffer, sep wtf8.String, count int64) {
+func writeSeparators(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, sep wtf8.String, count int64) {
 	if count <= 0 || len(sep) == 0 {
 		return
 	}
@@ -1810,9 +1820,9 @@ func arrayToSpliced(cx *engine.ExecutionContext, this storage.Value, args []stor
 			cx.ThrowRangeError("invalid array length")
 		}
 		vals := make([]storage.Value, newLen)
-		copy(vals, elems[:start])
-		copy(vals[start:], items)
-		copy(vals[start+int64(len(items)):], elems[start+skip:])
+		engine.CopyPolled(cx, vals, elems[:start])
+		engine.CopyPolled(cx, vals[start:], items)
+		engine.CopyPolled(cx, vals[start+int64(len(items)):], elems[start+skip:])
 		return cx.NewArrayOf(vals)
 	}
 	if newLen <= storage.MaxInlineObjectValues {
@@ -2151,8 +2161,8 @@ func mergeRuns[E any](cx *engine.ExecutionContext, dst, a, b []E, compare func(a
 		dst = dst[k:]
 		cx.Poll()
 	}
-	k := copy(dst, a)
-	copy(dst[k:], b)
+	k := engine.CopyPolled(cx, dst, a)
+	engine.CopyPolled(cx, dst[k:], b)
 }
 
 // mergeSome merges up to max elements of the sorted a and b into dst as mergeRuns does, and

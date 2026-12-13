@@ -1293,10 +1293,16 @@ func typedArrayJoin(cx *engine.ExecutionContext, this storage.Value, args []stor
 			return joinIntTypedArray(cx, t, n, live, string(sep))
 		}
 	}
-	b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
+	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+	lastPollBytes := 0
 	for i := range n {
+		cx.PollAt(int64(i))
+		if b.Len()-lastPollBytes >= storage.PollInterval {
+			cx.Poll()
+			lastPollBytes = b.Len()
+		}
 		if i > 0 {
-			if !b.TryWriteString(sep) {
+			if !b.TryWriteStringPoll(sep, cx.Poll) {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
@@ -1306,7 +1312,7 @@ func typedArrayJoin(cx *engine.ExecutionContext, this storage.Value, args []stor
 			}
 		}
 	}
-	return cx.NewBufferString(&b.Buffer)
+	return cx.NewBuilderString(&b.Builder)
 }
 
 // typedArrayJoinOverflows reports whether joining a typed array of length n with live non-undefined
@@ -1783,9 +1789,15 @@ func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, a
 	}
 	defer cx.LeaveLocaleJoin()
 	overflow := n-1 > storage.MaxStringLength
-	b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
+	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 	var length int64
+	lastPollBytes := 0
 	for i := range n {
+		cx.PollStep()
+		if b.Len()-lastPollBytes >= storage.PollInterval {
+			cx.Poll()
+			lastPollBytes = b.Len()
+		}
 		if i > 0 {
 			if overflow {
 				if length >= int64(storage.MaxStringLength) {
@@ -1803,7 +1815,7 @@ func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, a
 					cx.ThrowRangeError("invalid string length")
 				}
 				length += int64(len(s))
-			} else if !b.TryWriteString(s) {
+			} else if !b.TryWriteStringPoll(s, cx.Poll) {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
@@ -1811,7 +1823,7 @@ func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, a
 	if overflow {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return cx.NewBufferString(&b.Buffer)
+	return cx.NewBuilderString(&b.Builder)
 }
 
 func typedArrayToReversed(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

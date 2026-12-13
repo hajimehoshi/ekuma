@@ -91,3 +91,130 @@ func TestObjectGroupByInterrupt(t *testing.T) {
 		t.Errorf("Object.groupBy error = %v, want %v", err, cause)
 	}
 }
+
+func TestObjectGroupByCap(t *testing.T) {
+	prev := storage.SetMaxValueSliceLen(64)
+	defer storage.SetMaxValueSliceLen(prev)
+
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	script, err := cx.ParseScript("groupby_cap.js", `
+		const iter = {
+			[Symbol.iterator]() {
+				let i = 0;
+				return {
+					next() {
+						if (i >= 200) return { done: true, value: undefined };
+						return { done: false, value: i++ };
+					}
+				};
+			}
+		};
+		let threw = false;
+		try {
+			Object.groupBy(iter, (v) => "k" + v);
+		} catch (e) {
+			threw = e instanceof RangeError;
+		}
+		threw;
+	`, nil)
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	v, _, err := script.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	if !v.IsBool() || !storage.ToBoolean(v) {
+		t.Errorf("Object.groupBy past cap: got %v, want RangeError", v)
+	}
+}
+
+func TestStringAndJoinInterrupt(t *testing.T) {
+	n := 2 * storage.PollInterval
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "String.prototype.anchor",
+			src: fmt.Sprintf(`
+				const s = "a".repeat(%d);
+				const arg = { toString() { stop(); return "x"; } };
+				s.anchor(arg);
+			`, n),
+		},
+		{
+			name: "Array.prototype.join",
+			src: fmt.Sprintf(`
+				const big = "a".repeat(%d);
+				const arr = [{ toString() { stop(); return big; } }, big];
+				arr.join(",");
+			`, n),
+		},
+		{
+			name: "TypedArray.prototype.join",
+			src: fmt.Sprintf(`
+				const ta = new Float64Array(%d);
+				const sep = { toString() { stop(); return ","; } };
+				ta.join(sep);
+			`, n),
+		},
+		{
+			name: "Iterator.prototype.join",
+			src: fmt.Sprintf(`
+				const big = "a".repeat(%d);
+				const it = Iterator.from([big, big]);
+				const sep = { toString() { stop(); return ","; } };
+				it.join(sep);
+			`, n),
+		},
+		{
+			name: "Uint8Array.prototype.toBase64",
+			src: fmt.Sprintf(`
+				const u8 = new Uint8Array(%d);
+				stop();
+				u8.toBase64();
+			`, n),
+		},
+		{
+			name: "Uint8Array.prototype.toHex",
+			src: fmt.Sprintf(`
+				const u8 = new Uint8Array(%d);
+				stop();
+				u8.toHex();
+			`, n),
+		},
+		{
+			name: "Array.prototype.toSpliced",
+			src: fmt.Sprintf(`
+				const arr = new Array(%d).fill(1);
+				const idx = { valueOf() { stop(); return 0; } };
+				arr.toSpliced(idx, 0, 2);
+			`, n),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cx, _ := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			cause := errors.New("stop-" + tc.name)
+			stop := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+				cx.Interrupt(cause)
+				return storage.Undefined
+			})
+			if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
+				t.Fatal(err)
+			}
+			script, err := cx.ParseScript("interrupt.js", wtf8.String(tc.src), nil)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			_, _, err = script.ScriptEvaluation()
+			if !errors.Is(err, cause) {
+				t.Errorf("%s error = %v, want %v", tc.name, err, cause)
+			}
+		})
+	}
+}

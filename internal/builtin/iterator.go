@@ -1137,12 +1137,18 @@ func iteratorJoin(cx *engine.ExecutionContext, this storage.Value, args []storag
 		})
 	}
 	r := getIteratorDirect(cx, it)
-	sb := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
+	sb := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 	first := true
+	lastPollBytes := 0
 	for {
+		cx.PollStep()
+		if sb.Len()-lastPollBytes >= storage.PollInterval {
+			cx.Poll()
+			lastPollBytes = sb.Len()
+		}
 		v, ok := cx.IteratorStepValue(r.it, r.next)
 		if !ok {
-			return cx.NewBufferString(&sb.Buffer)
+			return cx.NewBuilderString(&sb.Builder)
 		}
 		// The value is converted before the result grows, so the string length limit throws only
 		// after the steps of the specification for the value.
@@ -1152,7 +1158,7 @@ func iteratorJoin(cx *engine.ExecutionContext, this storage.Value, args []storag
 				s = cx.ToString(v)
 			})
 		}
-		if (!first && !sb.TryWriteString(sep)) || !sb.TryWriteString(s) {
+		if (!first && !sb.TryWriteStringPoll(sep, cx.Poll)) || !sb.TryWriteStringPoll(s, cx.Poll) {
 			closeAndThrowRangeError(cx, it, "invalid string length")
 		}
 		first = false
