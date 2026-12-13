@@ -260,10 +260,11 @@ func (cx *ExecutionContext) getNamed(v storage.Value, key *storage.Object, c *st
 			e = c.Second()
 		}
 		if e.Shape() == start.Shape() && e.Kind() == storage.CacheGetter && e.Epoch() == cx.ProtoEpoch() && e.Holder() == cx.realmPart.Intrinsic(storage.IntrinsicTypedArrayPrototypeLengthGetter) {
+			n := float64(storage.TypedArrayLength(start))
 			if validateExec {
-				cx.checkTypedArrayLengthHit(nil, 0, v, float64(storage.TypedArrayLength(start)))
+				cx.checkTypedArrayLengthHit(nil, 0, v, n)
 			}
-			return storage.Number(float64(storage.TypedArrayLength(start))), nil
+			return storage.Number(n), nil
 		}
 	}
 	s, epoch := start.Shape(), cx.ProtoEpoch()

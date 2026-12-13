@@ -2244,3 +2244,62 @@ func TestFunctionCallerAcrossHostReentrancy(t *testing.T) {
 		}
 	})
 }
+
+func TestTypedArrayLengthConcurrentGrow(t *testing.T) {
+	const maxElems = 4096
+
+	var growerVM, readerVM ekuma.VM
+	sabVal, err := runScript(t.Context(), &growerVM, "sab.js", fmt.Sprintf(`
+		globalThis.sab = new SharedArrayBuffer(4, { maxByteLength: %d });
+		sab;
+	`, maxElems*4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := readerVM.Global().Set(t.Context(), "sab", sabVal.SharedDataBlock()); err != nil {
+		t.Fatal(err)
+	}
+	// Warm up the inline cache for TypedArray.prototype.length on the length-tracking view.
+	if _, err := runScript(t.Context(), &readerVM, "setup.js", `
+		globalThis.ta = new Int32Array(sab);
+		globalThis.readLen = function(a) { return a.length; };
+		for (let i = 0; i < 64; i++) {
+			readLen(ta);
+		}
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	growErr := make(chan error, 1)
+	go func() {
+		_, err := runScript(t.Context(), &growerVM, "grow.js", fmt.Sprintf(`
+			for (let n = 2; n <= %d; n++) {
+				sab.grow(n * 4);
+			}
+		`, maxElems))
+		growErr <- err
+	}()
+
+	res, err := runScript(t.Context(), &readerVM, "read.js", fmt.Sprintf(`
+		let prev = readLen(ta);
+		let ok = prev >= 1;
+		while (prev < %d) {
+			const cur = readLen(ta);
+			if (cur < prev) {
+				ok = false;
+				break;
+			}
+			prev = cur;
+		}
+		ok && prev === %d;
+	`, maxElems, maxElems))
+	if err != nil {
+		t.Fatalf("reader failed: %v", err)
+	}
+	if err := <-growErr; err != nil {
+		t.Fatalf("grower failed: %v", err)
+	}
+	if !res.Bool() {
+		t.Error("length observations were not monotonically non-decreasing up to maxElems")
+	}
+}

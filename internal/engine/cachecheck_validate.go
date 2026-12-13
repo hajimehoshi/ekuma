@@ -99,7 +99,15 @@ func (cx *ExecutionContext) checkLengthHit(fp *storage.FuncProto, pc int, v stor
 func (cx *ExecutionContext) checkTypedArrayLengthHit(fp *storage.FuncProto, pc int, v storage.Value, n float64) {
 	getter := cx.Intrinsic(storage.IntrinsicTypedArrayPrototypeLengthGetter)
 	cx.checkGetterHit(fp, pc, v, cx.Key(storage.KeyLength), getter)
-	if want := float64(storage.TypedArrayLength(v.RawObject())); n != want {
+	want := float64(storage.TypedArrayLength(v.RawObject()))
+	t := v.RawObject().ExtState().(*storage.TypedArray)
+	if t.IsLengthTracking() && t.ArrayBuffer().IsShared() && t.ArrayBuffer().IsResizable() {
+		if !(0 <= n && n <= want) {
+			panic(cx.cacheFailure(fp, pc, "the typed array length cache", nil, fmt.Sprint(n), fmt.Sprint(want)))
+		}
+		return
+	}
+	if n != want {
 		panic(cx.cacheFailure(fp, pc, "the typed array length cache", nil, fmt.Sprint(n), fmt.Sprint(want)))
 	}
 }
@@ -167,7 +175,7 @@ func (cx *ExecutionContext) checkSetterHit(fp *storage.FuncProto, pc int, v stor
 // checkGlobalExists checks that the global variable key exists, as c says.
 func (cx *ExecutionContext) checkGlobalExists(fp *storage.FuncProto, pc int, key *storage.Object, c *storage.GlobalCache) {
 	if p := cx.peekGlobal(key); c.Holder() != cx.realm.Global() || p.Kind() != peekData && p.Kind() != peekAccessor {
-		panic(cx.cacheFailure(fp, pc, "the cache of existing globals", key, fmt.Sprintf("a binding of the global object %p", c.Holder), p.String()))
+		panic(cx.cacheFailure(fp, pc, "the cache of existing globals", key, fmt.Sprintf("a binding of the global object %p", c.Holder()), p.String()))
 	}
 }
 
@@ -176,7 +184,7 @@ func (cx *ExecutionContext) checkGlobalExists(fp *storage.FuncProto, pc int, key
 func (cx *ExecutionContext) checkGlobalHit(fp *storage.FuncProto, pc int, key *storage.Object, c *storage.GlobalCache, write bool) {
 	p := cx.peekGlobal(key)
 	if c.Holder() != cx.realm.Global() || p.Kind() != peekData || p.Slot() != c.Ref() || c.Ref().RawObject() == tdzObject || c.Ref().IsPendingGlobal() || write && p.Prop().Flags()&storage.FlagWritable == 0 {
-		panic(cx.cacheFailure(fp, pc, "the global cache", key, fmt.Sprintf("the initialized binding at %p of the global object %p", c.Ref, c.Holder), p.String()))
+		panic(cx.cacheFailure(fp, pc, "the global cache", key, fmt.Sprintf("the initialized binding at %p of the global object %p", c.Ref(), c.Holder()), p.String()))
 	}
 }
 
