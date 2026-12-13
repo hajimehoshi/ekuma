@@ -33,8 +33,8 @@ func systemZoneName() string {
 		return ""
 	}
 	var units [256]uint16
-	count := min(int(n/2), len(units))
-	for i := range min(int(n/2), len(units)) {
+	count := min(n/2, uint32(len(units)))
+	for i := range count {
 		units[i] = uint16(buf[2*i]) | uint16(buf[2*i+1])<<8
 	}
 	zone, _ := ianaZoneOfWindows(syscall.UTF16ToString(units[:count]))
