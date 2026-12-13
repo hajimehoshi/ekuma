@@ -585,7 +585,8 @@ func (q quietJobs) tryAwait(v storage.Value, action reactionAction) bool {
 		if ctor.Holder() == nil {
 			return false
 		}
-		if ctor.Value().RawObject() == cx.realmPart.Intrinsic(storage.IntrinsicPromise) {
+		promiseCtor := cx.realmPart.Intrinsic(storage.IntrinsicPromise)
+		if promiseCtor != nil && ctor.Value().RawObject() == promiseCtor {
 			cx.addReaction(v.RawObject(), &r)
 			return true
 		}
@@ -595,7 +596,12 @@ func (q quietJobs) tryAwait(v storage.Value, action reactionAction) bool {
 		return false
 	}
 	if then.IsCallable() {
-		p := cx.NewPromiseObject(cx.realmPart.Intrinsic(storage.IntrinsicPromisePrototype))
+		proto := cx.realmPart.Intrinsic(storage.IntrinsicPromisePrototype)
+		if proto == nil {
+			// awaitValue can initialize the Promise family.
+			return false
+		}
+		p := cx.NewPromiseObject(proto)
 		cx.enqueueThenableJob(p, v, then)
 		cx.addReaction(p, &r)
 	} else {
