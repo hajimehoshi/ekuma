@@ -730,6 +730,7 @@ func (cx *ExecutionContext) expireWaiters() {
 		epoch := cx.clockEpoch.Load()
 		now := cx.Now()
 		if cx.clockEpoch.Load() != epoch {
+			pacer.Step(cx)
 			if cx.Interrupted() {
 				cx.Poll()
 			}
