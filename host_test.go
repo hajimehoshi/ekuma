@@ -2303,3 +2303,83 @@ func TestTypedArrayLengthConcurrentGrow(t *testing.T) {
 		t.Error("length observations were not monotonically non-decreasing up to maxElems")
 	}
 }
+
+func TestArrayBufferSliceToImmutableReclaimsParent(t *testing.T) {
+	var vm ekuma.VM
+	collected := make(chan struct{})
+	func() {
+		parent, err := runScript(t.Context(), &vm, "parent.js", `(() => {
+			const b = new ArrayBuffer(2 * 1024 * 1024);
+			const u = new Uint8Array(b);
+			u[100] = 42;
+			u[115] = 99;
+			return b.transferToImmutable();
+		})()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runtime.AddCleanup(&ekuma.ArrayBufferBytes(parent)[0], func(ch chan struct{}) {
+			close(ch)
+		}, collected)
+		if err := vm.Global().Set(t.Context(), "parent", parent); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runScript(t.Context(), &vm, "slice.js", `
+			globalThis.small = parent.sliceToImmutable(100, 116);
+			delete globalThis.parent;
+		`); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		select {
+		case <-collected:
+			goto done
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("parent immutable ArrayBuffer backing slice was not collected")
+		}
+		runtime.GC()
+		time.Sleep(time.Millisecond)
+	}
+done:
+	if got, want := run(t, &vm, `
+		const u = new Uint8Array(small);
+		[small.immutable, small.byteLength, u[0], u[15]].join(",");
+	`), "true,16,42,99"; got != want {
+		t.Errorf("small slice = %q, want %q", got, want)
+	}
+
+	// Verify small immutable buffers, large slices, detached, and resizable shrinking edge cases.
+	if got, want := run(t, &vm, `
+		const tiny = new Uint8Array([1, 2, 3, 4]).buffer.transferToImmutable().sliceToImmutable(1, 3);
+		const big = new ArrayBuffer(1024);
+		new Uint8Array(big)[600] = 77;
+		const bigSlice = big.transferToImmutable().sliceToImmutable(0, 700);
+		let detachedErr = "";
+		try {
+			const d = new ArrayBuffer(8);
+			d.transfer();
+			d.sliceToImmutable(0, 4);
+		} catch (e) {
+			detachedErr = e.name;
+		}
+		let shrunkErr = "";
+		try {
+			const r = new ArrayBuffer(16, { maxByteLength: 32 });
+			r.sliceToImmutable(0, { valueOf() { r.resize(4); return 12; } });
+		} catch (e) {
+			shrunkErr = e.name;
+		}
+		[
+			tiny.immutable, new Uint8Array(tiny).join("-"),
+			bigSlice.immutable, bigSlice.byteLength, new Uint8Array(bigSlice)[600],
+			detachedErr, shrunkErr,
+		].join(",");
+	`), "true,2-3,true,700,77,TypeError,RangeError"; got != want {
+		t.Errorf("sliceToImmutable edge cases = %q, want %q", got, want)
+	}
+}

@@ -371,3 +371,8 @@ func MeasureParsePoll(limit uint64, fn func(ctx context.Context)) (pollCount, ma
 func SetMaxValueSliceLenForTest(n int64) int64 {
 	return storage.SetMaxValueSliceLen(n)
 }
+
+// ArrayBufferBytes returns the backing byte slice of the ArrayBuffer v.
+func ArrayBufferBytes(v Value) []byte {
+	return storage.ArrayBufferData(v.value).Bytes()
+}

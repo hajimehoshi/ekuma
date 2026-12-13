@@ -198,11 +198,14 @@ func arrayBufferSliceToImmutable(cx *engine.ExecutionContext, this storage.Value
 	}
 	var data []byte
 	if newLen > 0 {
-		if b.IsImmutable() {
-			// The bytes of an immutable buffer never change, so they can be shared.
-			data = b.Bytes()[first:final:final]
+		buf := b.Bytes()
+		if b.IsImmutable() && (cap(buf) <= 64 || newLen >= cap(buf)/2) {
+			// The bytes of an immutable buffer never change, so they can be shared
+			// when the slice retains at least half of the backing capacity or the backing
+			// buffer is small.
+			data = buf[first:final:final]
 		} else {
-			data = cloneElementBytes(cx, b.Bytes()[first:final])
+			data = cloneElementBytes(cx, buf[first:final])
 		}
 	}
 	return storage.ObjectValue(cx.NewImmutableArrayBufferFromBytes(cx.Intrinsic(storage.IntrinsicArrayBufferPrototype), data))
