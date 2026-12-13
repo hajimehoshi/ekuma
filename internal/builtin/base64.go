@@ -514,7 +514,7 @@ func encodeInChunks(cx *engine.ExecutionContext, b []byte, enc *base64.Encoding)
 		}
 		return cx.NewASCIIStringBytes(buf[:size])
 	}
-	out := make([]byte, 0, size)
+	out := make([]byte, 0, min(size, 2*encodeChunk))
 	if enc != nil {
 		// Every chunk but the last is a whole number of 3-byte groups, which encode without
 		// padding.

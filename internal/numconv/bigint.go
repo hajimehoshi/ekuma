@@ -172,7 +172,7 @@ func FormatBigInt(x *big.Int, radix int, poll func()) wtf8.String {
 	if x.Sign() < 0 {
 		size++
 	}
-	sb.Grow(size)
+	sb.Grow(min(size, formatLeafBits))
 	if x.Sign() < 0 {
 		sb.WriteByte('-')
 	}
@@ -180,6 +180,9 @@ func FormatBigInt(x *big.Int, radix int, poll func()) wtf8.String {
 	// division by it is a leaf.
 	digits := formatLeafBits / bits.Len(uint(radix-1))
 	var pows, recips []*big.Int
+	if poll != nil {
+		poll()
+	}
 	formatBigDigits(&sb, new(big.Int).Abs(x), radix, digits, 0, &pows, &recips, poll)
 	return wtf8.String(sb.String())
 }
@@ -195,7 +198,7 @@ func formatPow2Digits(x *big.Int, radix int, poll func()) wtf8.String {
 	if x.Sign() < 0 {
 		size++
 	}
-	sb.Grow(size)
+	sb.Grow(min(size, formatLeafBits))
 	if x.Sign() < 0 {
 		sb.WriteByte('-')
 	}

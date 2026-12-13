@@ -419,6 +419,35 @@ func TestFirstPollBudget(t *testing.T) {
 		code  string
 	}{
 		{
+			setup: `const text = "x".repeat(1 << 20); text.length`,
+			code:  `text.split("")`,
+		},
+		{
+			setup: `const big = 1n << 16777216n`,
+			code:  `big.toString(2)`,
+		},
+		{
+			setup: `const data = new Uint8Array(8 << 20)`,
+			code:  `data.toHex()`,
+		},
+		{
+			setup: `const data = new Uint8Array(8 << 20)`,
+			code:  `data.toBase64()`,
+		},
+		{
+			code: `"x".padStart(16 << 20)`,
+		},
+		{
+			code: `"x".padEnd(8 << 20, "é")`,
+		},
+		{
+			code: `"x".repeat(16 << 20)`,
+		},
+		{
+			setup: `const composed = "é".repeat(4 << 20)`,
+			code:  `composed.normalize("NFD")`,
+		},
+		{
 			setup: `const text = "x".repeat(1 << 18), groups = new RegExp("()".repeat(400), "g"); text.length`,
 			code:  `text.replace(groups, () => "")`,
 		},

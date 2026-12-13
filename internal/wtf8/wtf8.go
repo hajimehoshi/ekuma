@@ -928,13 +928,19 @@ func (b *LimitedBuffer) TryWriteRepeated(s String, count int, poll func()) bool 
 	if first > room || (count > 1 && int64(count-1) > (room-first)/step) {
 		return false
 	}
-	const pollChunk = 1 << 16
-	if joins {
-		for i := range count {
-			if poll != nil && i > 0 && i&4095 == 0 {
-				poll()
+	if joins || len(s) > pollChunk {
+		var written int
+		for range count {
+			for rest := s; len(rest) > 0; {
+				if written >= pollChunk && poll != nil {
+					poll()
+					written = 0
+				}
+				end := ChunkEnd(rest, pollChunk)
+				b.WriteString(rest[:end])
+				written += end
+				rest = rest[end:]
 			}
-			b.WriteString(s)
 		}
 		return true
 	}
@@ -943,7 +949,7 @@ func (b *LimitedBuffer) TryWriteRepeated(s String, count int, poll func()) bool 
 	if n == 0 {
 		return true
 	}
-	b.Grow(n)
+	b.Grow(min(n, pollChunk))
 	start := len(b.buf)
 	b.buf = append(b.buf, s...)
 	maxChunk := max((pollChunk/len(s))*len(s), len(s))

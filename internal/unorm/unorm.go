@@ -48,7 +48,7 @@ func StringLimited(form Form, s string, maxBytes int, poll func()) (string, bool
 			return normalizePartLimited(form, s, maxBytes, poll)
 		}
 		if b.Cap() == 0 {
-			b.Grow(min(len(s), maxBytes))
+			b.Grow(min(len(s), maxBytes, chunk))
 		}
 		rem := maxBytes - b.Len()
 		if rem <= 0 {
@@ -200,7 +200,7 @@ func normalizeRunsLimited(form Form, s string, maxBytes int, poll func()) (strin
 		chars = composeCanonically(chars, poll)
 	}
 	var b strings.Builder
-	b.Grow(min(len(s), maxBytes))
+	b.Grow(min(len(s), maxBytes, chunk))
 	for k, c := range chars {
 		if poll != nil && k%pollRunes == 0 {
 			poll()

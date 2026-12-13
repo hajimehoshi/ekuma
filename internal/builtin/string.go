@@ -532,18 +532,18 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		}
 		b := wtf8.LimitedBuffer{Limit: storage.MaxStringLength}
 		if est := int64(s.StringByteLength()) + reps*int64(len(text)) + int64(len(remSub)); est <= storage.MaxStringLength {
-			b.Grow(int(est))
+			b.Grow(min(int(est), storage.PollInterval))
 		}
-		if !atStart && !s.TryWriteStringTo(&b) {
+		if !atStart && !b.TryWriteRepeated(s.String(), 1, cx.Poll) {
 			cx.ThrowRangeError("invalid string length")
 		}
 		if !b.TryWriteRepeated(text, int(reps), cx.Poll) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		if rem != 0 && !b.TryWriteString(remSub) {
+		if rem != 0 && !b.TryWriteRepeated(remSub, 1, cx.Poll) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		if atStart && !s.TryWriteStringTo(&b) {
+		if atStart && !b.TryWriteRepeated(s.String(), 1, cx.Poll) {
 			cx.ThrowRangeError("invalid string length")
 		}
 		return cx.NewBufferString(&b.Buffer)
@@ -568,6 +568,15 @@ func fillASCIIBytes(dst []byte, fill storage.Value) {
 	}
 }
 
+func writeStringChunks(b *strings.Builder, text wtf8.String, poll func()) {
+	for len(text) > storage.PollInterval {
+		b.WriteString(string(text[:storage.PollInterval]))
+		text = text[storage.PollInterval:]
+		poll()
+	}
+	b.WriteString(string(text))
+}
+
 func writeRepeatedASCII(b *strings.Builder, fill storage.Value, need int, poll func()) {
 	const chunkSize = 4096
 	const pollChunk = 1 << 16
@@ -586,7 +595,7 @@ func writeRepeatedASCII(b *strings.Builder, fill storage.Value, need int, poll f
 				poll()
 			}
 			take := min(fl, need-written)
-			b.WriteString(string(text[:take]))
+			writeStringChunks(b, text[:take], poll)
 			written += take
 		}
 		return
@@ -621,14 +630,14 @@ func padASCIIString(cx *engine.ExecutionContext, s, fill storage.Value, target, 
 		return cx.NewASCIIStringBytes(buf[:target])
 	}
 	var b strings.Builder
-	b.Grow(target)
+	b.Grow(min(target, storage.PollInterval))
 	writeASCII := func(v storage.Value) {
 		if data, n, ok := v.PackedShortString(); ok {
 			buf := shortstrings.Bytes(data)
 			b.Write(buf[:n])
 			return
 		}
-		b.WriteString(string(v.String()))
+		writeStringChunks(&b, v.String(), cx.Poll)
 	}
 	if !atStart {
 		writeASCII(s)
@@ -804,12 +813,17 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 			cx.ThrowRangeError("invalid array length")
 		}
 		n := int(n64)
-		out := make([]storage.Value, n)
-		for i := 0; i < n; i += storage.PollInterval {
+		out := make([]storage.Value, 0, min(n, storage.PollInterval))
+		for len(out) < n {
+			i := len(out)
 			if i > 0 {
 				cx.Poll()
 			}
-			unitStrings(cx, out[i:min(i+storage.PollInterval, n)], s, i)
+			if i == cap(out) {
+				out = engine.GrowList(cx, out, int64(n))
+			}
+			out = out[:min(cap(out), i+storage.PollInterval)]
+			unitStrings(cx, out[i:], s, i)
 		}
 		return storage.ObjectValue(cx.NewArray(out))
 	}
@@ -1394,10 +1408,17 @@ func repeatString(cx *engine.ExecutionContext, s wtf8.String, count int) wtf8.St
 		return wtf8.String(strings.Repeat(string(s), count))
 	}
 	var b strings.Builder
-	b.Grow(total)
-	b.WriteString(string(s))
-	// The copies written so far are copied in steps of whole copies.
-	step := max(len(s), repeatChunk/len(s)*len(s))
+	b.Grow(repeatChunk)
+	writeStringChunks(&b, s, cx.Poll)
+	// Copy a whole number of repetitions per step, or stream a long source directly.
+	if len(s) > repeatChunk {
+		for i := 1; i < count; i++ {
+			cx.Poll()
+			writeStringChunks(&b, s, cx.Poll)
+		}
+		return wtf8.String(b.String())
+	}
+	step := repeatChunk / len(s) * len(s)
 	for b.Len() < total {
 		cx.Poll()
 		b.WriteString(b.String()[:min(b.Len(), total-b.Len(), step)])
