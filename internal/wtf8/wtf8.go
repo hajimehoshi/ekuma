@@ -1082,6 +1082,29 @@ func (b *LimitedBuilder) Grow(n int) {
 
 // TryWriteString appends s to b when the resulting WTF-8 byte length does not exceed b.Limit.
 func (b *LimitedBuilder) TryWriteString(s String) bool {
+	if !b.fitsString(s) {
+		return false
+	}
+	b.WriteString(s)
+	return true
+}
+
+// TryWriteStringPoll is TryWriteString with interruption checks during large writes.
+func (b *LimitedBuilder) TryWriteStringPoll(s String, poll func()) bool {
+	if !b.fitsString(s) {
+		return false
+	}
+	for len(s) > pollChunk {
+		end := ChunkEnd(s, pollChunk)
+		b.WriteString(s[:end])
+		s = s[end:]
+		poll()
+	}
+	b.WriteString(s)
+	return true
+}
+
+func (b *LimitedBuilder) fitsString(s String) bool {
 	if s == "" {
 		return true
 	}
@@ -1089,11 +1112,7 @@ func (b *LimitedBuilder) TryWriteString(s String) bool {
 	if b.hasHigh && startsWithLow(s) {
 		add -= 2
 	}
-	if add > b.Limit-b.Len() {
-		return false
-	}
-	b.WriteString(s)
-	return true
+	return add <= b.Limit-b.Len()
 }
 
 // tryWriteRune appends the code point r to b when the resulting WTF-8 byte length does not

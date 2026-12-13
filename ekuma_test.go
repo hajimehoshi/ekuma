@@ -4641,6 +4641,26 @@ func TestMaxValueSliceLenGuards(t *testing.T) {
 		}
 	`
 
+	t.Run("pending_replacements", func(t *testing.T) {
+		var vm ekuma.VM
+		prev := ekuma.SetMaxValueSliceLenForTest(64)
+		defer ekuma.SetMaxValueSliceLenForTest(prev)
+		if _, err := runScript(ctx, &vm, "pending", assertRangeError+`
+			let calls = 0;
+			function replace() { calls++; return ""; }
+			assertRangeError("captures", () => "abcdef".replace(/()()()()/g, replace));
+			const custom = /a/g;
+			let left = 17;
+			custom.exec = () => left-- ? {0: "a", length: 1, index: 0} : null;
+			assertRangeError("custom matches", () => "a".replace(custom, replace));
+			if (calls) throw new Error("premature replacement");
+			const s = "a".repeat(128);
+			if (s.replaceAll("", replace) !== s || calls !== 129) throw new Error("streamed positions");
+		`); err != nil {
+			t.Error(err)
+		}
+	})
+
 	t.Run("split_and_iterator_and_builder", func(t *testing.T) {
 		prev := ekuma.SetMaxValueSliceLenForTest(5)
 		defer ekuma.SetMaxValueSliceLenForTest(prev)

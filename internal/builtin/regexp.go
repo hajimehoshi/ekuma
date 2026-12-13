@@ -860,6 +860,53 @@ type match struct {
 	capsStart, capsEnd int
 }
 
+// matchBatch keeps pending matches in order without moving previously collected captures.
+type matchBatch struct {
+	matches []match
+	caps    []int
+	n       int
+	used    int
+	next    *matchBatch
+	// remaining counts the words available for subsequent batches.
+	remaining int64
+}
+
+// appendMatch returns the batch holding the new match.
+func (b *matchBatch) appendMatch(cx *engine.ExecutionContext, m match, caps []int) *matchBatch {
+	if b.n == len(b.matches) || len(caps) > len(b.caps)-b.used {
+		// Account for reserved space even when a custom exec changes the pattern.
+		const maxMatches = 1024
+		words := 4 + int64(len(caps))
+		room := min(maxMatches, 2*int64(len(b.matches)), max(1, storage.PollInterval/words), b.remaining/words)
+		if room <= 0 {
+			cx.ThrowRangeError("too many replacement matches")
+		}
+		if room == maxMatches || room*words >= storage.PollInterval/2 {
+			cx.Poll()
+		}
+		b.next = &matchBatch{
+			matches:   make([]match, room),
+			caps:      make([]int, room*int64(len(caps))),
+			remaining: b.remaining - room*words,
+		}
+		b = b.next
+	}
+	m.capsStart = b.used
+	b.used += len(caps)
+	m.capsEnd = b.used
+	dst := b.caps[m.capsStart:m.capsEnd]
+	for len(caps) > storage.PollInterval {
+		copy(dst, caps[:storage.PollInterval])
+		dst = dst[storage.PollInterval:]
+		caps = caps[storage.PollInterval:]
+		cx.Poll()
+	}
+	copy(dst, caps)
+	b.matches[b.n] = m
+	b.n++
+	return b
+}
+
 func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Value, replaceValue storage.Value) storage.Value {
 	functional := replaceValue.IsCallable()
 	var template wtf8.String
@@ -869,7 +916,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 		if v, ok := replaceUnmodified(cx, rx, s, template); ok {
 			return v
 		}
-		hasDollar = strings.Contains(string(template), "$")
+		hasDollar = wtf8.IndexBytePoll(template, '$', cx.Poll) >= 0
 	}
 	global, fullUnicode := getMatchFlags(cx, rx)
 	if global {
@@ -885,12 +932,19 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 	// next is the index after the last replaced match, or -1 once the result is too long.
 	next := 0
 	found := false
-	// results holds the matches whose replacements are computed after the last match.
+	// Pending matches stay in batches until the final exec.
 	// A match of the original exec with a string template is replaced as soon as it is
 	// found, as long as no match is pending, since GetSubstitution then runs no JavaScript.
 	var resultsArr [4]match
 	var capsArr [16]int
-	results, capsBuf := resultsArr[:0], capsArr[:0]
+	// Each match takes four words in addition to its capture indices.
+	// Bound the batch storage to 256 MiB even on targets with eight-byte words.
+	first := matchBatch{
+		matches:   resultsArr[:],
+		caps:      capsArr[:],
+		remaining: min(storage.MaxValueSliceLen(), 1<<25) - 4*int64(len(resultsArr)) - int64(len(capsArr)),
+	}
+	tail := &first
 	for {
 		caps, res := execMatch(cx, rx, s)
 		if caps == nil && res == nil {
@@ -901,16 +955,16 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 		if caps != nil {
 			empty = caps[0] == caps[1]
 			re := rx.RegExpMatcher()
-			if !functional && len(results) == 0 {
+			if !functional && tail.n == 0 {
 				if b.Len() == 0 {
-					b.Grow(len(s.String()))
+					b.Grow(min(s.StringByteLength(), storage.PollInterval))
 				}
 				// When the result gets too long, the remaining matches are found before the
 				// error is thrown, as they can be observed.
 				if next >= 0 {
 					if !hasDollar {
 						if caps[0] >= next {
-							if !b.TryWriteString(s.Substring(next, caps[0])) || !b.TryWriteString(template) {
+							if !b.TryWriteStringPoll(s.Substring(next, caps[0]), cx.Poll) || !b.TryWriteStringPoll(template, cx.Poll) {
 								next = -1
 							} else {
 								next = caps[1]
@@ -921,16 +975,14 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 					}
 				}
 			} else {
-				start := len(capsBuf)
-				capsBuf = append(capsBuf, caps...)
-				results = append(results, match{
-					matcher:   re,
-					capsStart: start,
-					capsEnd:   len(capsBuf),
-				})
+				tail = tail.appendMatch(cx, match{
+					matcher: re,
+				}, caps)
 			}
 		} else {
-			results = append(results, match{res: res})
+			tail = tail.appendMatch(cx, match{
+				res: res,
+			}, nil)
 			if global {
 				empty = cx.ToString(cx.Get(res, storage.IndexKey(0))) == ""
 			}
@@ -946,7 +998,15 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 	if !found {
 		return s
 	}
-	for _, r := range results {
+	for batch, i := &first, 0; batch != nil; {
+		if i == batch.n {
+			batch = batch.next
+			i = 0
+			continue
+		}
+		r := batch.matches[i]
+		i++
+		caps := batch.caps[r.capsStart:r.capsEnd]
 		var matched wtf8.String
 		var matchedVal storage.Value
 		var matchedUnits int
@@ -954,7 +1014,6 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 		var captures []storage.Value
 		var named storage.Value
 		if re := r.matcher; re != nil {
-			caps := capsBuf[r.capsStart:r.capsEnd]
 			position = caps[0]
 			matchedUnits = caps[1] - caps[0]
 			if functional {
@@ -968,10 +1027,11 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			}
 			captures = make([]storage.Value, n)
 			for i := range captures {
+				cx.PollAt(int64(i))
 				captures[i] = quiet.Capture(cx.Quiet(), s, caps, i+1)
 			}
 			named = storage.Undefined
-			if len(re.Names()) > 0 && (functional || strings.Contains(string(template), "$<")) {
+			if len(re.Names()) > 0 && (functional || xstrings.Index(template, "$<", cx.Poll) >= 0) {
 				named = groupsObject(cx, re, func(i int) storage.Value { return captures[i-1] })
 			}
 		} else {
@@ -1090,7 +1150,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 		length:   length,
 		template: template,
 	}
-	hasDollar := strings.Contains(string(template), "$")
+	hasDollar := wtf8.IndexBytePoll(template, '$', cx.Poll) >= 0
 	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 	// next is the index after the last replaced match, or -1 once the result is too long.
 	next := 0
@@ -1101,7 +1161,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 			break
 		}
 		if !found {
-			b.Grow(len(s.String()))
+			b.Grow(min(s.StringByteLength(), storage.PollInterval))
 			found = true
 		}
 		cx.Quiet().RecordRegExpMatch(rx, s, caps)
@@ -1110,7 +1170,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 		if next >= 0 {
 			if !hasDollar {
 				if caps[0] >= next {
-					if !b.TryWriteString(s.Substring(next, caps[0])) || !b.TryWriteString(template) {
+					if !b.TryWriteStringPoll(s.Substring(next, caps[0]), cx.Poll) || !b.TryWriteStringPoll(template, cx.Poll) {
 						next = -1
 						b = wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 					} else {
@@ -1157,7 +1217,7 @@ func (sub *substitution) substituteMatch(cx *engine.ExecutionContext, b *wtf8.Li
 	if position < next {
 		return next
 	}
-	if !b.TryWriteString(s.Substring(next, position)) {
+	if !b.TryWriteStringPoll(s.Substring(next, position), cx.Poll) {
 		return -1
 	}
 	matched := s.Substring(caps[0], caps[1])
@@ -1319,7 +1379,7 @@ func (c *substCaptures) getNamed(cx *engine.ExecutionContext, pacer *engine.Pace
 // writeLimited writes s to b, and throws a RangeError instead when b would get longer than
 // MaxStringLength.
 func writeLimited(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, s wtf8.String) {
-	if !b.TryWriteString(s) {
+	if !b.TryWriteStringPoll(s, cx.Poll) {
 		cx.ThrowRangeError("invalid string length")
 	}
 }
@@ -1353,14 +1413,14 @@ func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBu
 			j := wtf8.IndexBytePoll(template[i+1:], '$', cx.Poll)
 			if j < 0 {
 				pacer.Steps(cx, len(template)-i)
-				if !b.TryWriteString(template[i:]) {
+				if !b.TryWriteStringPoll(template[i:], cx.Poll) {
 					return false
 				}
 				break
 			}
 			chunk := template[i : i+1+j]
 			pacer.Steps(cx, len(chunk))
-			if !b.TryWriteString(chunk) {
+			if !b.TryWriteStringPoll(chunk, cx.Poll) {
 				return false
 			}
 			i += 1 + j
@@ -1373,18 +1433,18 @@ func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBu
 			}
 			i += 2
 		case next == '&':
-			if !b.TryWriteString(matched) {
+			if !b.TryWriteStringPoll(matched, cx.Poll) {
 				return false
 			}
 			i += 2
 		case next == '`':
-			if !b.TryWriteString(str.Substring(0, start)) {
+			if !b.TryWriteStringPoll(str.Substring(0, start), cx.Poll) {
 				return false
 			}
 			i += 2
 		case next == '\'':
 			if end < length {
-				if !b.TryWriteString(str.Substring(end, length)) {
+				if !b.TryWriteStringPoll(str.Substring(end, length), cx.Poll) {
 					return false
 				}
 			}
@@ -1403,12 +1463,12 @@ func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBu
 			ref := template[i : i+1+digits]
 			if index >= 1 && index <= ncaps {
 				if c, ok := captures.get(index); ok {
-					if !b.TryWriteString(c) {
+					if !b.TryWriteStringPoll(c, cx.Poll) {
 						return false
 					}
 				}
 			} else {
-				if !b.TryWriteString(ref) {
+				if !b.TryWriteStringPoll(ref, cx.Poll) {
 					return false
 				}
 			}
@@ -1424,7 +1484,7 @@ func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBu
 			}
 			var gt int
 			if len(template)-i <= storage.PollInterval {
-				gt = strings.IndexByte(string(template[i:]), '>')
+				gt = wtf8.IndexBytePoll(template[i:], '>', cx.Poll)
 			} else {
 				gt = wtf8.IndexBytePoll(template[i:], '>', cx.Poll)
 			}
@@ -1442,14 +1502,14 @@ func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBu
 			pacer.Steps(cx, gt+1+len(name))
 			if hasDirectNamed {
 				if c, ok := captures.getNamed(cx, pacer, name); ok {
-					if !b.TryWriteString(c) {
+					if !b.TryWriteStringPoll(c, cx.Poll) {
 						return false
 					}
 				}
 			} else {
 				v := cx.Get(named.Object(), cx.ToPropertyKey(cx.NewString(name)))
 				if !v.IsUndefined() {
-					if !b.TryWriteString(cx.ToString(v)) {
+					if !b.TryWriteStringPoll(cx.ToString(v), cx.Poll) {
 						return false
 					}
 				}

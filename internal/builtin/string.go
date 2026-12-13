@@ -904,7 +904,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		var hasDollar bool
 		if !functional {
 			repStr = cx.ToString(rep)
-			hasDollar = strings.Contains(string(repStr), "$")
+			hasDollar = wtf8.IndexBytePoll(repStr, '$', cx.Poll) >= 0
 		}
 		n := s.StringLength()
 		searchLen := search.StringLength()
@@ -928,9 +928,9 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			}
 			b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 			if !all {
-				b.Grow(replacementCapacity(s.StringByteLength(), search.StringByteLength(), len(repStr), 1))
+				b.Grow(min(storage.PollInterval, replacementCapacity(s.StringByteLength(), search.StringByteLength(), len(repStr), 1)))
 			} else if len(repStr) <= search.StringByteLength() {
-				b.Grow(s.StringByteLength())
+				b.Grow(min(storage.PollInterval, s.StringByteLength()))
 			}
 			subst := substitution{
 				str:      s,
@@ -962,33 +962,24 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			return cx.NewBuilderString(&b.Builder)
 		}
 		var pacer engine.Pacer
-		var firstPosition [1]int
-		var positions []int
-		if !all {
-			positions = firstPosition[:0]
+		// Both strings are immutable. Calling the replacer cannot change the remaining matches.
+		pos := s.UnitIndexOf(search, 0, cx.Poll)
+		if pos < 0 {
+			return s
 		}
-		from := 0
-		for pos := s.UnitIndexOf(search, 0, cx.Poll); pos >= 0; {
-			// The search read what precedes the match.
-			pacer.Steps(cx, pos+advance-from)
-			from = pos + advance
-			positions = append(positions, pos)
+		b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
+		var end int
+		for pos >= 0 {
+			pacer.Steps(cx, pos+advance-end)
+			replacement := cx.ToString(cx.Call(rep.Object(), storage.Undefined, search, storage.Number(float64(pos)), s))
+			writeLimited(cx, &b, s.Substring(end, pos))
+			writeLimited(cx, &b, replacement)
+			end = pos + searchLen
+			from := pos + advance
 			if !all || from > n {
 				break
 			}
 			pos = s.UnitIndexOf(search, from, cx.Poll)
-		}
-		if len(positions) == 0 {
-			return s
-		}
-		b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
-		end := 0
-		for _, p := range positions {
-			pacer.Step(cx)
-			replacement := cx.ToString(cx.Call(rep.Object(), storage.Undefined, search, storage.Number(float64(p)), s))
-			writeLimited(cx, &b, s.Substring(end, p))
-			writeLimited(cx, &b, replacement)
-			end = p + searchLen
 		}
 		if end < n {
 			writeLimited(cx, &b, s.Substring(end, n))

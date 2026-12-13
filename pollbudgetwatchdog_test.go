@@ -258,11 +258,19 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			S_ASCII.length + suffix.length;
 			const unicode = "😀".repeat(1 << 19);
 			const malformed = '"' + "é".repeat(1 << 19) + '"!';
+			const captures = new RegExp("()".repeat(400), "g");
+			const input = "x".repeat(4096);
+			input.length;
 		`)
 		runJS(t, "length", "unicode.length", 20, tightMaxGap, false)
 		runJS(t, "checkpoints", "unicode.charCodeAt(500001)", 20, tightMaxGap, false)
 		runJS(t, "prefix", "S_ASCII.startsWith(suffix)", 40, tightMaxGap, false)
 		runJS(t, "suffix", "S_ASCII.endsWith(suffix)", 40, tightMaxGap, false)
+		runJS(t, "replace_tail", "S_ASCII.replace('a','b')", 40, defaultMaxGap, false)
+		runJS(t, "regexp_tail", "S_ASCII.replace(/a/,'b')", 40, defaultMaxGap, false)
+		// The first callback sees all pending captures and stops the replacement.
+		runJS(t, "pending_captures", `input.replace(captures, () => { throw 1; })`, 20, tightMaxGap, true)
+		runJS(t, "regexp_template", "'x'.replace(/x/, S_ASCII)", 40, defaultMaxGap, false)
 		// Both scanning the token and locating the error traverse the 1 MiB prefix.
 		runJS(t, "json_position", "JSON.parse(malformed)", 30, tightMaxGap, true)
 		runJS(t, "raw_position", "JSON.rawJSON(malformed)", 30, tightMaxGap, true)
@@ -381,4 +389,39 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		runJS(t, "Temporal_Duration_from_surrogate", "Temporal.Duration.from(S_SURROGATE)", 10, defaultMaxGap, true)
 		runJS(t, "Temporal_Instant_from_surrogate", "Temporal.Instant.from(S_SURROGATE)", 10, defaultMaxGap, true)
 	})
+}
+
+func TestFirstPollBudget(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		setup string
+		code  string
+	}{
+		{
+			setup: `const text = "x".repeat(1 << 18), groups = new RegExp("()".repeat(400), "g"); text.length`,
+			code:  `text.replace(groups, () => "")`,
+		},
+		{
+			setup: `const text = "x".repeat(1 << 20); text.length`,
+			code:  `text.replaceAll("", () => "")`,
+		},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "setup", tc.setup); err != nil {
+				t.Fatal(err)
+			}
+			script, err := vm.ParseScript(ctx, "budget", tc.code)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, gap := ekuma.MeasureVMPoll(&vm, 1, func() { _, err = script.Evaluate(ctx) })
+			if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("error = %v, want poll budget exceeded", err)
+			}
+			if gap > 4<<20 {
+				t.Errorf("allocated %d bytes before first poll, want <= 4 MiB", gap)
+			}
+		})
+	}
 }
