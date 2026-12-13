@@ -100,18 +100,19 @@ func SystemTimeZone(tz datetime.TimeZone) (TimeZone, bool) {
 // offset time zone of its offset at now, the current time value, or UTC if the offset is zero
 // or out of the range of an offset time zone.
 func SystemOffsetTimeZone(tz datetime.TimeZone, now float64) TimeZone {
-	var off int
+	var m datetime.MinuteOffset
+	var valid bool
 	if _, z, ok := datetime.ZoneOf(tz); ok {
-		off = z.OffsetSeconds(int64(math.Floor(now / 1000)))
+		m = z.OffsetSeconds(int64(math.Floor(now / 1000))).TruncateToMinutes()
+		valid = true
 	} else {
 		o, _ := tz.Offset(now)
-		off = int(o / 1000)
+		m, valid = datetime.MinuteOffsetFromMilliseconds(o)
 	}
-	mins := off / 60
-	if mins == 0 || mins <= -1440 || mins >= 1440 {
+	if !valid || m == 0 {
 		return UTC
 	}
-	return OffsetTimeZone(mins)
+	return OffsetTimeZone(m.Minutes())
 }
 
 // TimeZoneFromIdentifier returns the time zone of a parsed named or offset identifier.
@@ -212,7 +213,7 @@ func (z TimeZone) namedEpochNanoseconds(dt ISODateTime) []Int128 {
 	// Every offset is less than a day, so the offsets that can apply are the ones within a day
 	// of the local time read as UTC.
 	from, to := s-86400, s+86400
-	offsets := []int{z.zone.OffsetSeconds(from)}
+	offsets := []datetime.ExactOffsetSec{z.zone.OffsetSeconds(from)}
 	for t := from; ; {
 		next, ok := z.zone.Transition(t, true)
 		if !ok || next > to {

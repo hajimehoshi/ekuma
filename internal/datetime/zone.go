@@ -43,7 +43,7 @@ func LocationZone(loc *time.Location) TimeZone {
 	// A fixed location with an unusable offset also needs a valid identifier
 	// for its serialized zoned date-times.
 	t := time.Unix(0, 0).In(loc)
-	if _, off := t.Zone(); !validOffset(off) {
+	if _, off := t.Zone(); !isValidExactOffset(off) {
 		if start, end := t.ZoneBounds(); start.IsZero() && end.IsZero() {
 			z.loc = time.UTC
 		}
@@ -51,28 +51,32 @@ func LocationZone(loc *time.Location) TimeZone {
 	return z
 }
 
-// An offset must remain below 24 hours after rounding to the nearest minute.
-func validOffset(sec int) bool {
-	const limit = 24*60*60 - 30
-	return -limit < sec && sec < limit
+func isValidExactOffset(sec int) bool {
+	_, ok := NewExactOffsetSec(sec)
+	return ok
 }
 
-func (z locationZone) zoneAt(sec int64) (string, int) {
+func (z locationZone) zoneAt(sec int64) (string, ExactOffsetSec) {
 	name, off := time.Unix(sec, 0).In(z.loc).Zone()
 	if z.wholeMinutes {
-		off = off / 60 * 60
+		m, ok := MinuteOffsetFromSeconds(off)
+		if !ok {
+			return "UTC", 0
+		}
+		return name, m.ExactOffsetSec()
 	}
-	if !validOffset(off) {
+	exact, ok := NewExactOffsetSec(off)
+	if !ok {
 		return "UTC", 0
 	}
-	return name, off
+	return name, exact
 }
 
 func (z locationZone) Offset(t float64) (float64, string) {
 	sec := math.Floor(t / msPerSecond)
 	sec = math.Max(-maxSeconds, math.Min(maxSeconds, sec))
 	name, off := z.zoneAt(int64(sec))
-	return float64(off) * msPerSecond, name
+	return off.Milliseconds(), name
 }
 
 // LocalTime implements LocalTime with tz as the system time zone.

@@ -45,7 +45,7 @@ type dateTimeFormatData struct {
 }
 
 // DateTimeZoneName returns the localized name for Date strings, or empty if unavailable.
-func DateTimeZoneName(cx *engine.ExecutionContext, tz datetime.TimeZone, t, offset int64) string {
+func DateTimeZoneName(cx *engine.ExecutionContext, tz datetime.TimeZone, t int64, offset datetime.MinuteOffset) string {
 	return date.DateTimeZoneName(locale.DataLocale(defaultLocale(cx)), tz, t, offset)
 }
 

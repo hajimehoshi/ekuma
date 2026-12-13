@@ -361,8 +361,8 @@ func (z *zoneFormatter) specific(tz temporal.TimeZone, t int64, long bool) strin
 }
 
 // DateTimeZoneName returns a localized name for tz at Unix millisecond t with the given
-// UTC offset in milliseconds, or empty if unavailable.
-func DateTimeZoneName(l locale.CLDR, tz datetime.TimeZone, t, offset int64) string {
+// truncated UTC offset, or empty if unavailable.
+func DateTimeZoneName(l locale.CLDR, tz datetime.TimeZone, t int64, offset datetime.MinuteOffset) string {
 	primary, _, ok := datetime.ZoneOf(tz)
 	if !ok || primary == "" {
 		return ""
@@ -373,7 +373,7 @@ func DateTimeZoneName(l locale.CLDR, tz datetime.TimeZone, t, offset int64) stri
 	}
 	// An application-supplied location can share a zone's name but use different rules.
 	// Date truncates historical offsets to whole minutes.
-	if offsetAt(z, t)/60000 != offset/60000 {
+	if zOff, ok := datetime.MinuteOffsetFromMillisecondsInt64(offsetAt(z, t)); !ok || zOff != offset {
 		return ""
 	}
 	id := cldrZoneID(z.ID())

@@ -270,7 +270,7 @@ func TestKernels(t *testing.T) {
 
 func TestDateNameHookPreservesNativeFrame(t *testing.T) {
 	var hook storage.Value
-	builtin.SetDateTimeZoneName(func(cx *engine.ExecutionContext, _ datetime.TimeZone, _, _ int64) string {
+	builtin.SetDateTimeZoneName(func(cx *engine.ExecutionContext, _ datetime.TimeZone, _ int64, _ datetime.MinuteOffset) string {
 		return string(cx.Call(hook.Object(), storage.Undefined).String())
 	})
 	t.Cleanup(func() {

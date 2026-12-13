@@ -4,7 +4,6 @@
 package datetime
 
 import (
-	"math"
 	"strconv"
 	"strings"
 )
@@ -91,22 +90,8 @@ func appendTime(b []byte, tv float64) []byte {
 }
 
 // appendTimeZone implements TimeZoneString.
-func appendTimeZone(b []byte, off float64, name string) []byte {
-	offsetMinutes := math.Trunc(off / msPerMinute)
-	if offsetMinutes >= 0 {
-		b = append(b, '+')
-	} else {
-		b = append(b, '-')
-		offsetMinutes = -offsetMinutes
-	}
-	if offsetMinutes < 100*60 {
-		m := int(offsetMinutes)
-		b = append2(b, m/60)
-		b = append2(b, m%60)
-	} else {
-		b = pad(b, math.Floor(offsetMinutes/60), 2)
-		b = append2(b, int(modulo(offsetMinutes, 60)))
-	}
+func appendTimeZone(b []byte, off MinuteOffset, name string) []byte {
+	b = off.AppendGMT(b)
 	// Go reports a numeric offset such as "+0530" as the name of a zone without an abbreviation.
 	if name == "" || name[0] == '+' || name[0] == '-' {
 		return b
@@ -128,7 +113,8 @@ func AppendString(b []byte, tv, offset float64, name string) []byte {
 	b = appendDate(b, t)
 	b = append(b, ' ')
 	b = appendTime(b, t)
-	return appendTimeZone(b, offset, name)
+	tzOff, _ := MinuteOffsetFromMilliseconds(offset)
+	return appendTimeZone(b, tzOff, name)
 }
 
 // DateString returns the result of Date.prototype.toDateString for the time value tv, which must be finite.
@@ -141,7 +127,8 @@ func DateString(tv float64, tz TimeZone) string {
 func TimeString(tv, offset float64, name string) string {
 	var buf [64]byte
 	b := appendTime(buf[:0], tv+offset)
-	return string(appendTimeZone(b, offset, name))
+	tzOff, _ := MinuteOffsetFromMilliseconds(offset)
+	return string(appendTimeZone(b, tzOff, name))
 }
 
 // UTCString returns the result of Date.prototype.toUTCString for the time value tv, which must be finite.

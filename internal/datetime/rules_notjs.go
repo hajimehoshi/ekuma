@@ -6,6 +6,8 @@
 package datetime
 
 import (
+	"archive/zip"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -48,16 +50,15 @@ func findZone(id string) loadedZone {
 
 // findZoneInSources looks up the rules for name in zoneinfo directories and Go's time sources.
 func findZoneInSources(name string) (Zone, bool) {
-	if dir := os.Getenv("ZONEINFO"); runtime.GOOS != "windows" && dir != "" {
-		if z, ok := findZoneInDir(dir, name); ok {
+	if dir := os.Getenv("ZONEINFO"); dir != "" {
+		if z, ok := findZoneInZip(dir, name); ok {
 			return z, true
 		}
-	}
-	// LoadLocation gives a ZONEINFO zip precedence over the system directories.
-	if loc, err := time.LoadLocation(name); err == nil {
-		return locationZone{
-			loc: loc,
-		}, true
+		if runtime.GOOS != "windows" {
+			if z, ok := findZoneInDir(dir, name); ok {
+				return z, true
+			}
+		}
 	}
 	if runtime.GOOS != "windows" {
 		for _, dir := range zoneDirs {
@@ -66,11 +67,49 @@ func findZoneInSources(name string) (Zone, bool) {
 			}
 		}
 	}
+	if loc, err := time.LoadLocation(name); err == nil {
+		return locationZone{
+			loc: loc,
+		}, true
+	}
+	return nil, false
+}
+
+// findZoneInZip loads rules for name from a zoneinfo zip archive at zipPath.
+func findZoneInZip(zipPath, name string) (Zone, bool) {
+	r, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return nil, false
+	}
+	defer r.Close()
+	for _, f := range r.File {
+		if f.Name == name {
+			rc, err := f.Open()
+			if err != nil {
+				return nil, false
+			}
+			defer rc.Close()
+			data, err := io.ReadAll(rc)
+			if err != nil {
+				return nil, false
+			}
+			z, err := parseTZif(name, data)
+			if err != nil {
+				return nil, false
+			}
+			return z, true
+		}
+	}
 	return nil, false
 }
 
 // findZoneInDir loads rules from dir, matching path components without regard to ASCII case.
 func findZoneInDir(dir, name string) (Zone, bool) {
+	if data, err := os.ReadFile(filepath.Join(dir, name)); err == nil {
+		if z, err := parseTZif(name, data); err == nil {
+			return z, true
+		}
+	}
 	path := dir
 	for elem := range strings.SplitSeq(name, "/") {
 		entries, err := os.ReadDir(path)
@@ -96,13 +135,11 @@ func findZoneInDir(dir, name string) (Zone, bool) {
 	if err != nil {
 		return nil, false
 	}
-	loc, err := time.LoadLocationFromTZData(name, data)
+	z, err := parseTZif(name, data)
 	if err != nil {
 		return nil, false
 	}
-	return locationZone{
-		loc: loc,
-	}, true
+	return z, true
 }
 
 var (

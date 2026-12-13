@@ -20,7 +20,7 @@ type Zone interface {
 	TimeZone
 
 	// OffsetSeconds returns the offset from UTC in seconds at the Unix time sec.
-	OffsetSeconds(sec int64) int
+	OffsetSeconds(sec int64) ExactOffsetSec
 
 	// IsDST reports whether the zone observes daylight saving time at Unix time sec.
 	IsDST(sec int64) bool
@@ -35,7 +35,7 @@ type Zone interface {
 // Periods whose offset does not change only change the abbreviation, and zones have few.
 const maxTransitionSteps = 1000
 
-func (z locationZone) OffsetSeconds(sec int64) int {
+func (z locationZone) OffsetSeconds(sec int64) ExactOffsetSec {
 	sec = max(-maxSeconds, min(maxSeconds, sec))
 	_, off := z.zoneAt(sec)
 	return off
@@ -75,12 +75,12 @@ func (z locationZone) Transition(sec int64, next bool) (int64, bool) {
 			if z.OffsetSeconds(probe-1) == off {
 				return probe, true
 			}
-			return offsetChange(z, sec, probe, float64(off)*msPerSecond), true
+			return offsetChange(z, sec, probe, off.Milliseconds()), true
 		}
 		if z.OffsetSeconds(probe+1) == off {
 			return probe + 1, true
 		}
-		return offsetChange(z, probe, sec, float64(other)*msPerSecond), true
+		return offsetChange(z, probe, sec, other.Milliseconds()), true
 	}
 	return 0, false
 }
@@ -90,7 +90,7 @@ func (z locationZone) Transition(sec int64, next bool) (int64, bool) {
 // instant and, before 1970, can evaluate it a day ahead at UTC midnight before
 // reverting one second later. Clamp POSIX bounds to UTC year boundaries and
 // probe that midnight on the way to a bound.
-func (z locationZone) transitionProbe(sec int64, next bool, off int) (int64, bool) {
+func (z locationZone) transitionProbe(sec int64, next bool, off ExactOffsetSec) (int64, bool) {
 	// A POSIX TZ rule with DST always produces bounds within ~395 days of sec.
 	// Skipping the year-boundary clamp for longer periods avoids walking year
 	// by year across multi-year fixed historical periods.
@@ -136,6 +136,22 @@ func (z locationZone) transitionProbe(sec int64, next bool, off int) (int64, boo
 		curYear := time.Date(t.UTC().Year(), time.January, 1, 0, 0, 0, 0, time.UTC).Unix()
 		if s < curYear {
 			s = curYear
+		}
+		// Go's ZoneBounds in a POSIX extend period can report a start earlier than the
+		// last explicit TZif transition in the same year. Advance past any shorter
+		// explicit periods that end at or before sec so s is the true period start.
+		if _, sEnd := time.Unix(s, 0).In(z.loc).ZoneBounds(); !sEnd.IsZero() && sEnd.Unix() <= sec {
+			cur := sEnd.Unix()
+			for range maxTransitionSteps {
+				_, cEnd := time.Unix(cur, 0).In(z.loc).ZoneBounds()
+				if cEnd.IsZero() || cEnd.Unix() > sec || cEnd.Unix() <= cur {
+					break
+				}
+				cur = cEnd.Unix()
+			}
+			if cur <= sec {
+				s = cur
+			}
 		}
 	}
 	if sec < 0 {
@@ -246,13 +262,16 @@ const (
 
 // ZoneName returns the identifier of tz, or an empty string if it is unknown.
 func ZoneName(tz TimeZone) string {
-	if tz, ok := tz.(locationZone); ok {
+	switch tz := tz.(type) {
+	case locationZone:
 		name := tz.loc.String()
 		// Only the host's placeholder and zoneinfo paths need platform resolution.
 		if tz.loc == time.Local && (name == "Local" || filepath.IsAbs(name)) {
 			return localZoneName()
 		}
 		return name
+	case *tzifZone:
+		return tz.name
 	}
 	return platformZoneName(tz)
 }

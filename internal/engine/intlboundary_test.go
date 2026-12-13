@@ -156,3 +156,99 @@ func TestIntlBoundary(t *testing.T) {
 		}
 	}
 }
+
+// TestOffsetBoundary enforces that UTC offset truncation to whole minutes goes through
+// the canonical datetime.ExactOffsetSec and datetime.MinuteOffset constructors in
+// internal/datetime/offset.go rather than ad-hoc division/multiplication arithmetic.
+func TestOffsetBoundary(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+
+	isMinuteDivisor := func(e ast.Expr) bool {
+		switch x := ast.Unparen(e).(type) {
+		case *ast.BasicLit:
+			return x.Kind == token.INT && (x.Value == "60" || x.Value == "60000")
+		case *ast.Ident:
+			return x.Name == "msPerMinute"
+		}
+		return false
+	}
+
+	var mathTrunc types.Object
+	for _, p := range prog.pkgs {
+		for _, imp := range p.pkg.Imports() {
+			if imp.Path() == "math" {
+				if obj := imp.Scope().Lookup("Trunc"); obj != nil {
+					mathTrunc = obj
+				}
+			}
+		}
+	}
+
+	for _, p := range prog.pkgs {
+		switch p.path {
+		case modulePath + "/internal/datetime",
+			modulePath + "/internal/temporal",
+			modulePath + "/internal/intl/date",
+			modulePath + "/internal/builtin",
+			modulePath + "/internal/builtin/intl",
+			modulePath + "/internal/quiet":
+		default:
+			continue
+		}
+
+		for _, file := range p.files {
+			base := filepath.Base(p.fset.File(file.Pos()).Name())
+			if p.path == modulePath+"/internal/datetime" && base == "offset.go" {
+				continue
+			}
+			isZoneFile := (p.path == modulePath+"/internal/intl/date" && base == "zone.go") ||
+				(p.path == modulePath+"/internal/temporal" && base == "timezone.go")
+
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				owner := shortOwner(&p, fn)
+				var stack []ast.Node
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					if n == nil {
+						stack = stack[:len(stack)-1]
+						return false
+					}
+					var parent ast.Node
+					if len(stack) > 0 {
+						parent = stack[len(stack)-1]
+					}
+					stack = append(stack, n)
+
+					switch node := n.(type) {
+					case *ast.BinaryExpr:
+						if node.Op == token.MUL && isMinuteDivisor(node.Y) {
+							if div, ok := ast.Unparen(node.X).(*ast.BinaryExpr); ok && div.Op == token.QUO && isMinuteDivisor(div.Y) {
+								t.Errorf("%v: %s uses ad-hoc /60*60 offset truncation; use datetime.MinuteOffset constructors",
+									p.fset.Position(node.Pos()), owner)
+							}
+						}
+						if isZoneFile && node.Op == token.QUO && isMinuteDivisor(node.Y) {
+							if mod, ok := parent.(*ast.BinaryExpr); !ok || mod.Op != token.REM {
+								t.Errorf("%v: %s divides offset by minute unit directly; use datetime.MinuteOffset constructors",
+									p.fset.Position(node.Pos()), owner)
+							}
+						}
+					case *ast.CallExpr:
+						if mathTrunc != nil && len(node.Args) == 1 {
+							if sel, ok := ast.Unparen(node.Fun).(*ast.SelectorExpr); ok && p.info.Uses[sel.Sel] == mathTrunc {
+								if div, ok := ast.Unparen(node.Args[0]).(*ast.BinaryExpr); ok && div.Op == token.QUO && isMinuteDivisor(div.Y) {
+									t.Errorf("%v: %s truncates offset with math.Trunc; use datetime.MinuteOffsetFromMilliseconds",
+										p.fset.Position(node.Pos()), owner)
+								}
+							}
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+}
