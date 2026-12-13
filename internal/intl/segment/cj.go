@@ -4,13 +4,14 @@
 package segment
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 )
 
 // normalizeCJ maps normalized rune indices back to the start of each source
 // normalization segment. A nil map denotes the identity.
-func normalizeCJ(rs []rune, p *dictionaryPoller) ([]rune, []int32) {
-	if unorm.QuickCheck(p.poll, unorm.NFKC, string(rs)) {
+func normalizeCJ(rs []rune, p *poll.Pacer) ([]rune, []int32) {
+	if unorm.QuickCheck(p.Poller(), unorm.NFKC, string(rs)) {
 		return rs, nil
 	}
 	var normalized []rune
@@ -18,11 +19,11 @@ func normalizeCJ(rs []rune, p *dictionaryPoller) ([]rune, []int32) {
 	for i := 0; i < len(rs); {
 		j := i + 1
 		for j < len(rs) && !unorm.BoundaryBefore(unorm.NFKC, rs[j]) {
-			p.step()
+			p.Step(1)
 			j++
 		}
-		for _, r := range unorm.String(p.poll, unorm.NFKC, string(rs[i:j])) {
-			p.step()
+		for _, r := range unorm.String(p.Poller(), unorm.NFKC, string(rs[i:j])) {
+			p.Step(1)
 			normalized = append(normalized, r)
 			source = append(source, int32(i))
 		}
@@ -35,7 +36,7 @@ func isKatakana(r rune) bool {
 	return 0x30a1 <= r && r <= 0x30fe && r != 0x30fb || 0xff66 <= r && r <= 0xff9f
 }
 
-func appendCJBreaks(out []Boundary, input []rune, start int, p *dictionaryPoller) []Boundary {
+func appendCJBreaks(out []Boundary, input []rune, start int, p *poll.Pacer) []Boundary {
 	rs, source := normalizeCJ(input, p)
 	trie := cjTrie()
 	// At each end position keep the lowest-cost path and the length of its
@@ -44,7 +45,7 @@ func appendCJBreaks(out []Boundary, input []rune, start int, p *dictionaryPoller
 	var costs [maxWord + 1]int64
 	lengths := make([]byte, len(rs)+1)
 	for i, r := range rs {
-		p.step()
+		p.Step(1)
 		add := func(length, cost int) {
 			end := i + length
 			total := costs[i%len(costs)] + int64(cost)
@@ -86,7 +87,7 @@ func appendCJBreaks(out []Boundary, input []rune, start int, p *dictionaryPoller
 
 	base := len(out)
 	for end := len(rs); end > 0; {
-		p.step()
+		p.Step(1)
 		end -= int(lengths[end])
 		pos := int32(end)
 		if source != nil {
@@ -98,7 +99,7 @@ func appendCJBreaks(out []Boundary, input []rune, start int, p *dictionaryPoller
 		}
 	}
 	for i, j := base, len(out)-1; i < j; i, j = i+1, j-1 {
-		p.step()
+		p.Step(1)
 		out[i], out[j] = out[j], out[i]
 	}
 	return out

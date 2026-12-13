@@ -105,22 +105,6 @@ func isAlphanum(s string) bool {
 // pollStep is the number of subtags or items processed between poll calls.
 const pollStep = 1 << 14
 
-type pacer struct {
-	poll  poll.Poller
-	steps int
-}
-
-func (p *pacer) step(n int) {
-	if p.poll == nil {
-		return
-	}
-	p.steps += n
-	if p.steps >= pollStep {
-		p.steps = 0
-		p.poll.Poll()
-	}
-}
-
 // lower returns s in ASCII lower case.
 func lower(s string) string {
 	for i := range len(s) {
@@ -132,7 +116,7 @@ func lower(s string) string {
 }
 
 // lowerPolled returns s in ASCII lower case, polling p periodically for long strings.
-func lowerPolled(s string, p *pacer) string {
+func lowerPolled(s string, p *poll.Pacer) string {
 	firstUpper := -1
 	for i := 0; i < len(s); {
 		end := min(i+pollStep, len(s))
@@ -145,13 +129,13 @@ func lowerPolled(s string, p *pacer) string {
 		if firstUpper >= 0 {
 			break
 		}
-		p.step(end - i)
+		p.Step(end - i)
 		i = end
 	}
 	if firstUpper < 0 {
 		return s
 	}
-	if len(s) <= pollStep || p.poll == nil {
+	if len(s) <= pollStep || p.Poller() == nil {
 		buf := make([]byte, len(s))
 		copy(buf[:firstUpper], s[:firstUpper])
 		for j := firstUpper; j < len(s); j++ {
@@ -168,7 +152,7 @@ func lowerPolled(s string, p *pacer) string {
 	for i := 0; i < firstUpper; i += pollStep {
 		end := min(i+pollStep, firstUpper)
 		b.WriteString(s[i:end])
-		p.step(end - i)
+		p.Step(end - i)
 	}
 	var tmp [4096]byte
 	for i := firstUpper; i < len(s); {
@@ -185,7 +169,7 @@ func lowerPolled(s string, p *pacer) string {
 			b.Write(tmp[:n])
 			pos += n
 		}
-		p.step(end - i)
+		p.Step(end - i)
 		i = end
 	}
 	return b.String()
@@ -217,9 +201,9 @@ func IsType(poller poll.Poller, s string) bool {
 	if s == "" {
 		return false
 	}
-	p := pacer{poll: poller}
+	p := poll.NewPacer(poller, pollStep)
 	for start := 0; ; {
-		p.step(1)
+		p.Step(1)
 		end := start
 		for end < len(s) && s[end] != '-' && end-start <= 8 {
 			end++
@@ -255,13 +239,13 @@ type subtagScanner struct {
 	curEnd   int
 	done     bool
 	bad      bool
-	p        pacer
+	p        poll.Pacer
 }
 
 func newSubtagScanner(poller poll.Poller, s string) subtagScanner {
 	sc := subtagScanner{
 		s: s,
-		p: pacer{poll: poller},
+		p: poll.NewPacer(poller, pollStep),
 	}
 	sc.advance()
 	return sc
@@ -273,7 +257,7 @@ func (sc *subtagScanner) advance() {
 		sc.cur = ""
 		return
 	}
-	sc.p.step(1)
+	sc.p.Step(1)
 	start := sc.pos
 	i := start
 	hasUpper := false
@@ -482,7 +466,7 @@ func Parse(poller poll.Poller, s string) (Tag, bool) {
 // String returns id as a language tag, calling poll periodically for long variant lists.
 func (id LanguageID) String(poller poll.Poller) string {
 	var b strings.Builder
-	p := pacer{poll: poller}
+	p := poll.NewPacer(poller, pollStep)
 	id.write(&b, &p)
 	return b.String()
 }
@@ -501,7 +485,7 @@ func (id LanguageID) stringLen() int {
 	return n
 }
 
-func (id LanguageID) write(b *strings.Builder, p *pacer) {
+func (id LanguageID) write(b *strings.Builder, p *poll.Pacer) {
 	b.WriteString(id.Language)
 	if id.Script != "" {
 		b.WriteByte('-')
@@ -513,7 +497,7 @@ func (id LanguageID) write(b *strings.Builder, p *pacer) {
 	}
 	for _, v := range id.Variants {
 		if p != nil {
-			p.step(1)
+			p.Step(1)
 		}
 		b.WriteByte('-')
 		b.WriteString(v)
@@ -556,7 +540,7 @@ func (t Tag) StringLen() int {
 // String returns t as a language tag, with the extensions in alphabetical order of their
 // singletons, calling poll periodically for large tags.
 func (t Tag) String(poller poll.Poller) string {
-	p := pacer{poll: poller}
+	p := poll.NewPacer(poller, pollStep)
 	var b strings.Builder
 	b.Grow(min(t.StringLen(), 1<<16))
 	t.LanguageID.write(&b, &p)
@@ -569,7 +553,7 @@ func (t Tag) String(poller poll.Poller) string {
 	}
 	slices.Sort(exts)
 	for _, e := range exts {
-		p.step(1)
+		p.Step(1)
 		b.WriteByte('-')
 		b.WriteString(e)
 	}
@@ -581,16 +565,16 @@ func (t Tag) String(poller poll.Poller) string {
 }
 
 // unicode returns the Unicode locale extension of t with its singleton.
-func (t Tag) unicode(p *pacer) string {
+func (t Tag) unicode(p *poll.Pacer) string {
 	var b strings.Builder
 	b.WriteByte('u')
 	for _, a := range t.Attributes {
-		p.step(1)
+		p.Step(1)
 		b.WriteByte('-')
 		b.WriteString(a)
 	}
 	for _, k := range t.Keywords {
-		p.step(1)
+		p.Step(1)
 		b.WriteByte('-')
 		b.WriteString(k.Key)
 		if k.Value != "" {
@@ -602,7 +586,7 @@ func (t Tag) unicode(p *pacer) string {
 }
 
 // transformed returns the transformed extension of t with its singleton.
-func (t Tag) transformed(p *pacer) string {
+func (t Tag) transformed(p *poll.Pacer) string {
 	var b strings.Builder
 	b.WriteByte('t')
 	if t.TLang.Language != "" {
@@ -612,7 +596,7 @@ func (t Tag) transformed(p *pacer) string {
 		b.WriteString(lowerPolled(tb.String(), p))
 	}
 	for _, k := range t.TFields {
-		p.step(1)
+		p.Step(1)
 		b.WriteByte('-')
 		b.WriteString(k.Key)
 		b.WriteByte('-')

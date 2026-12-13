@@ -3,8 +3,6 @@
 
 package segment
 
-import "github.com/hajimehoshi/ekuma/internal/poll"
-
 import (
 	"compress/flate"
 	"encoding/binary"
@@ -13,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/wordbreak"
 )
 
@@ -75,27 +74,15 @@ const (
 	burmeseScript
 )
 
-type dictionaryPoller struct {
-	poll  poll.Poller
-	steps int
-}
-
-func (p *dictionaryPoller) step() {
-	p.steps++
-	if p.steps%pollSteps == 0 && p.poll != nil {
-		p.poll.Poll()
-	}
-}
-
 // appendDictionaryBreaks adds the boundaries strictly inside each dictionary
 // run of a single rule-based word.
-func appendDictionaryBreaks(out []Boundary, rs []rune, ps []propertyIndex, start, end int, p *dictionaryPoller) []Boundary {
+func appendDictionaryBreaks(out []Boundary, rs []rune, ps []propertyIndex, start, end int, p *poll.Pacer) []Boundary {
 	for i := start; i < end; {
-		p.step()
+		p.Step(1)
 		script := scriptOf(ps[i])
 		j := i + 1
 		for j < end && scriptOf(ps[j]) == script {
-			p.step()
+			p.Step(1)
 			j++
 		}
 		if j-i > 1 {

@@ -3,7 +3,11 @@
 
 package segment
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
+)
 
 // candidates returns matching word lengths in ascending order and the number
 // of runes examined before the trie stopped matching.
@@ -68,7 +72,7 @@ func canResumeWord(script wordScript, prev, next rune) bool {
 	}
 }
 
-func appendSoutheastAsianBreaks(out []Boundary, rs []rune, ps []propertyIndex, start int, script wordScript, p *dictionaryPoller) []Boundary {
+func appendSoutheastAsianBreaks(out []Boundary, rs []rune, ps []propertyIndex, start int, script wordScript, p *poll.Pacer) []Boundary {
 	if len(rs) < 4 || script == thaiScript && len(rs) == 4 {
 		return out
 	}
@@ -83,7 +87,7 @@ func appendSoutheastAsianBreaks(out []Boundary, rs []rune, ps []propertyIndex, s
 	}
 	var scratch [20]int
 	for i := 0; i < len(rs); {
-		p.step()
+		p.Step(1)
 		n := t.chooseWord(rs[i:])
 		end := i + n
 		// A short word may absorb an unknown suffix. Resume where the script
@@ -93,7 +97,7 @@ func appendSoutheastAsianBreaks(out []Boundary, rs []rune, ps []propertyIndex, s
 			if len(next) == 0 && (n == 0 || prefix < 3) {
 				end++
 				for end < len(rs) {
-					p.step()
+					p.Step(1)
 					if canResumeWord(script, rs[end-1], rs[end]) {
 						if next, _ := t.candidates(rs[end:], scratch[:0]); len(next) > 0 {
 							break
@@ -104,7 +108,7 @@ func appendSoutheastAsianBreaks(out []Boundary, rs []rune, ps []propertyIndex, s
 			}
 		}
 		for end < len(rs) && dictionaryMark(ps[end]) {
-			p.step()
+			p.Step(1)
 			end++
 		}
 		if script == thaiScript && end < len(rs) && (rs[end] == 'ฯ' || rs[end] == 'ๆ') {

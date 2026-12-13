@@ -242,9 +242,7 @@ func appendBoundaries(poller poll.Poller, bs []Boundary, g Granularity, rs []run
 	case Sentence:
 		ss.advance(ps, 0)
 	}
-	dp := dictionaryPoller{
-		poll: poller,
-	}
+	dp := poll.NewPacer(poller, pollSteps)
 	bs = append(bs, 0)
 	for i := 1; i < len(rs); i++ {
 		if poller != nil && i%pollSteps == 0 {
@@ -276,14 +274,14 @@ func appendBoundaries(poller poll.Poller, bs []Boundary, g Granularity, rs []run
 	return append(bs, boundaryAt(len(rs)))
 }
 
-func appendWordBoundaries(bs []Boundary, rs []rune, ps []propertyIndex, end int, dictionary bool, dp *dictionaryPoller) []Boundary {
+func appendWordBoundaries(bs []Boundary, rs []rune, ps []propertyIndex, end int, dictionary bool, dp *poll.Pacer) []Boundary {
 	first := len(bs)
 	start := int(bs[first-1].Index())
 	if dictionary {
 		bs = appendDictionaryBreaks(bs, rs, ps, start, end, dp)
 	}
 	b := boundaryAt(end)
-	if wordBase(ps[end-1]) || contextualWordStatus(dp.poll, ps[start:end]) {
+	if wordBase(ps[end-1]) || contextualWordStatus(dp.Poller(), ps[start:end]) {
 		b |= wordLikeFlag
 		// Dictionary subdivisions inherit the status at the rule-based boundary.
 		for i := first; i < len(bs); i++ {
@@ -402,7 +400,7 @@ func (s *wordState) advance(p propertyIndex) {
 }
 
 // wordBreak reports whether there is a boundary before ps[i]. s summarizes ps[:i].
-func wordBreak(ps []propertyIndex, i int, s *wordState, dp *dictionaryPoller) bool {
+func wordBreak(ps []propertyIndex, i int, s *wordState, dp *poll.Pacer) bool {
 	a, b := wordOf(ps[i-1]), wordOf(ps[i])
 	switch {
 	case a == wCR && b == wLF:
@@ -422,14 +420,14 @@ func wordBreak(ps []propertyIndex, i int, s *wordState, dp *dictionaryPoller) bo
 	// skipped from a bounded number of positions, as b is not ignorable.
 	prev := func(j int) int {
 		for j >= 0 && wordIgnorable(wordOf(ps[j])) {
-			dp.step()
+			dp.Step(1)
 			j--
 		}
 		return j
 	}
 	next := func(j int) int {
 		for j < len(ps) && wordIgnorable(wordOf(ps[j])) {
-			dp.step()
+			dp.Step(1)
 			j++
 		}
 		return j
@@ -524,13 +522,13 @@ func (s *sentenceState) advance(ps []propertyIndex, i int) {
 
 // lowerAfter returns the index of the first code point at i or later that is OLetter, Upper,
 // Lower, ParaSep or SATerm, or len(ps).
-func (s *sentenceState) lowerAfter(ps []propertyIndex, i int, dp *dictionaryPoller) int {
+func (s *sentenceState) lowerAfter(ps []propertyIndex, i int, dp *poll.Pacer) int {
 	if s.lowerFrom >= 0 && s.lowerFrom <= i && i <= s.lowerAt {
 		return s.lowerAt
 	}
 	k := i
 	for k < len(ps) {
-		dp.step()
+		dp.Step(1)
 		c := sentenceOf(ps[k])
 		if c == sOLetter || c == sUpper || c == sLower || isParaSep(c) || isSATerm(c) {
 			break
@@ -542,7 +540,7 @@ func (s *sentenceState) lowerAfter(ps []propertyIndex, i int, dp *dictionaryPoll
 }
 
 // sentenceBreak reports whether there is a boundary before ps[i]. s summarizes ps[:i].
-func sentenceBreak(ps []propertyIndex, i int, s *sentenceState, dp *dictionaryPoller) bool {
+func sentenceBreak(ps []propertyIndex, i int, s *sentenceState, dp *poll.Pacer) bool {
 	a, b := sentenceOf(ps[i-1]), sentenceOf(ps[i])
 	switch {
 	case a == sCR && b == sLF:
@@ -556,7 +554,7 @@ func sentenceBreak(ps []propertyIndex, i int, s *sentenceState, dp *dictionaryPo
 	// skipped from a bounded number of positions, as b is not ignorable.
 	prev := func(j int) int {
 		for j >= 0 && sentenceIgnorable(sentenceOf(ps[j])) {
-			dp.step()
+			dp.Step(1)
 			j--
 		}
 		return j

@@ -478,9 +478,7 @@ func (c *Collator) Compare(poller poll.Poller, a, b wtf8.String) int {
 	if a == b {
 		return 0
 	}
-	p := &pacer{
-		poll: poller,
-	}
+	p := poll.NewPacer(poller, pollSteps)
 	// When secondary weights are not backwards and no tailoring contractions, numeric runs, or
 	// shifted variable states can span across ASCII characters, an identical ASCII prefix produces
 	// identical weights and can be skipped. Keeping the last matching byte preserves context for a
@@ -490,7 +488,7 @@ func (c *Collator) Compare(poller poll.Poller, a, b wtf8.String) int {
 		i := 0
 		for i < n && a[i] == b[i] && a[i] < utf8.RuneSelf {
 			i++
-			p.step(1)
+			p.Step(1)
 		}
 		if i > 1 {
 			skip := i - 1
@@ -510,53 +508,36 @@ func (c *Collator) Compare(poller poll.Poller, a, b wtf8.String) int {
 			buffers.Put(bb)
 		}
 	}()
-	ca := c.appendCEs(ba, a, p)
-	cb := c.appendCEs(bb, b, p)
-	return c.compareCEs(ca, cb, p)
+	ca := c.appendCEs(ba, a, &p)
+	cb := c.appendCEs(bb, b, &p)
+	return c.compareCEs(ca, cb, &p)
 }
 
 // pollSteps is the number of steps, such as converting a code point or comparing a weight, between
 // two calls of the poll function of a comparison.
 const pollSteps = 1 << 14
 
-// pacer calls the poll function of a comparison every pollSteps steps.
-type pacer struct {
-	poll  poll.Poller
-	steps int
-}
-
-// step counts n steps.
-func (p *pacer) step(n int) {
-	p.steps += n
-	if p.steps >= pollSteps {
-		p.steps = 0
-		if p.poll != nil {
-			p.poll.Poll()
-		}
-	}
-}
-
 // appendCEs returns the CEs of s with the settings of c applied.
-func (c *Collator) appendCEs(buf *buffer, s wtf8.String, p *pacer) []ce {
-	if wtf8.IsWellFormed(p.poll, s) {
+func (c *Collator) appendCEs(buf *buffer, s wtf8.String, p *poll.Pacer) []ce {
+	if wtf8.IsWellFormed(p.Poller(), s) {
 		appendNFD(buf, string(s), p)
 	} else {
 		// A lone surrogate is a starter without a decomposition, so the runs between lone
 		// surrogates normalize independently.
-		s = wtf8.MapWellFormed(p.poll, s, func(poller poll.Poller, s string) string {
+		s = wtf8.MapWellFormed(p.Poller(), s, func(poller poll.Poller, s string) string {
 			return unorm.String(poller, unorm.NFD, s)
 		})
 		for len(s) > 0 {
 			r, n := wtf8.DecodeRune(s)
 			s = s[n:]
-			p.step(1)
+			p.Step(1)
 			buf.runes = append(buf.runes, r)
 		}
 	}
 	ces := c.generate(buf, p)
 	if c.t != nil && len(c.t.reorder) > 0 {
 		for i, e := range ces {
-			p.step(1)
+			p.Step(1)
 			if e.primary() != 0 && !e.continuation() {
 				ces[i] = c.t.reorderCE(e)
 			}
@@ -567,11 +548,11 @@ func (c *Collator) appendCEs(buf *buffer, s wtf8.String, p *pacer) []ce {
 }
 
 // appendNFD appends the code points of the NFD of s to buf.runes.
-func appendNFD(buf *buffer, s string, p *pacer) {
+func appendNFD(buf *buffer, s string, p *poll.Pacer) {
 	ascii := true
 	for i := 0; i < len(s); i++ {
 		if i&(pollSteps-1) == 0 && i > 0 {
-			p.step(pollSteps)
+			p.Step(pollSteps)
 		}
 		if s[i] >= utf8.RuneSelf {
 			ascii = false
@@ -580,12 +561,12 @@ func appendNFD(buf *buffer, s string, p *pacer) {
 	}
 	const maxGrow = 1 << 16
 	if !ascii {
-		s = unorm.String(p.poll, unorm.NFD, s)
+		s = unorm.String(p.Poller(), unorm.NFD, s)
 	} else {
 		buf.runes = slices.Grow(buf.runes, min(len(s), maxGrow))
 	}
 	for _, r := range s {
-		p.step(1)
+		p.Step(1)
 		buf.runes = append(buf.runes, r)
 	}
 }
@@ -606,14 +587,14 @@ func (t *tailoring) reorderCE(e ce) ce {
 
 // generate appends the CEs of the NFD code points buf.runes to buf.ces, applying shifted variable
 // weighting when enabled, before script reordering.
-func (c *Collator) generate(buf *buffer, p *pacer) []ce {
+func (c *Collator) generate(buf *buffer, p *poll.Pacer) []ce {
 	const maxGrow = 1 << 16
 	rs := buf.runes
 	ces := slices.Grow(buf.ces, min(len(rs), maxGrow))
 	t := c.t
 	afterVariable := false
 	for i := 0; i < len(rs); {
-		p.step(1)
+		p.Step(1)
 		start := len(ces)
 		r := rs[i]
 		if c.numeric {
@@ -701,7 +682,7 @@ func CompareRootShiftedQuaternary(a, b wtf8.String) int {
 func rootShiftedQuaternaries(s wtf8.String) []uint32 {
 	var root Collator
 	var buf buffer
-	var p pacer
+	var p poll.Pacer
 	var weights []uint32
 	var afterVariable bool
 	for _, e := range root.appendCEs(&buf, s, &p) {
@@ -720,12 +701,12 @@ func rootShiftedQuaternaries(s wtf8.String) []uint32 {
 }
 
 // appendNumericSegment appends one numeric segment and returns the number of runes consumed.
-func appendNumericSegment(ces []ce, rs []rune, p *pacer) ([]ce, int) {
+func appendNumericSegment(ces []ce, rs []rune, p *poll.Pacer) ([]ce, int) {
 	// ICU skips leading zeros before each segment of up to 254 digits.
 	var digits [254]byte
 	var n, length int
 	for n < len(rs) && length < len(digits) {
-		p.step(1)
+		p.Step(1)
 		d, ok := digitValue(rs[n])
 		if !ok {
 			break
@@ -775,7 +756,7 @@ type candidates interface {
 // discontiguous as UTS #10 does. It returns the candidate identifier (or -1 for the starter
 // alone), the number of code points from rs[i] that the match consumes, and rs with the code
 // points of a discontiguous match removed in place.
-func matchContraction[C candidates](cs C, rs []rune, i int, matchedBuf *[]rune, p *pacer) (int, int, []rune) {
+func matchContraction[C candidates](cs C, rs []rune, i int, matchedBuf *[]rune, p *poll.Pacer) (int, int, []rune) {
 	best, bestLen, maxLen := cs.longestPrefix(rs[i+1:])
 	if bestLen >= maxLen {
 		return best, 1 + bestLen, rs
@@ -789,7 +770,7 @@ func matchContraction[C candidates](cs C, rs []rune, i int, matchedBuf *[]rune, 
 	var skippedMax uint8
 	skipped := false
 	for j < len(rs) {
-		p.step(1)
+		p.Step(1)
 		cc := unorm.CombiningClass(rs[j])
 		if cc == 0 {
 			break
@@ -801,7 +782,7 @@ func matchContraction[C candidates](cs C, rs []rune, i int, matchedBuf *[]rune, 
 				if skipped {
 					rs = slices.Delete(rs, j, j+1)
 					if rem := len(rs) - j; rem > 0 {
-						p.step(rem)
+						p.Step(rem)
 					}
 				} else {
 					bestLen++
@@ -879,7 +860,7 @@ func (r rootCandidates) find(want []rune) int {
 }
 
 // matchRootContraction matches a root contraction of the value v at rs[i].
-func matchRootContraction(v uint32, rs []rune, i int, matchedBuf *[]rune, p *pacer) (uint32, int, []rune) {
+func matchRootContraction(v uint32, rs []rune, i int, matchedBuf *[]rune, p *poll.Pacer) (uint32, int, []rune) {
 	off := collation.RootContractions + int(v>>2)*4
 	def := u32(off)
 	cands := rootCandidates{
@@ -920,7 +901,7 @@ func (c complexCandidates) find(want []rune) int {
 
 // matchComplex matches the tailored strings es at rs[i]. Prefixed strings come first, the
 // one with the longest prefix (and then the longest rest) winning.
-func matchComplex(es *complexEntries, rs []rune, i int, matchedBuf *[]rune, p *pacer) ([]ce, int, []rune) {
+func matchComplex(es *complexEntries, rs []rune, i int, matchedBuf *[]rune, p *poll.Pacer) ([]ce, int, []rune) {
 	bestPrefix := -1
 	bestRest := -1
 	var best *complexEntry
@@ -950,7 +931,7 @@ func matchComplex(es *complexEntries, rs []rune, i int, matchedBuf *[]rune, p *p
 }
 
 // compareCEs compares the CEs of two strings level by level.
-func (c *Collator) compareCEs(a, b []ce, p *pacer) int {
+func (c *Collator) compareCEs(a, b []ce, p *poll.Pacer) int {
 	if r := compareLevel(a, b, func(e ce) uint32 { return e.primary() }, p); r != 0 {
 		return r
 	}
@@ -1001,12 +982,12 @@ func (c *Collator) compareCEs(a, b []ce, p *pacer) int {
 	return 0
 }
 
-func compareBackwardsSecondary(a, b []ce, p *pacer) int {
+func compareBackwardsSecondary(a, b []ce, p *poll.Pacer) int {
 	// The primary level has already matched the U+FFFE separators. Compare
 	// segments in forward order and the weights within each segment backwards.
 	segment := func(ces []ce) ([]ce, []ce) {
 		for i, e := range ces {
-			p.step(1)
+			p.Step(1)
 			if e.primary() == mergeSeparatorPrimary {
 				return ces[:i], ces[i+1:]
 			}
@@ -1015,7 +996,7 @@ func compareBackwardsSecondary(a, b []ce, p *pacer) int {
 	}
 	lastWeight := func(ces []ce) (uint32, []ce) {
 		for i, e := range slices.Backward(ces) {
-			p.step(1)
+			p.Step(1)
 			if weight := e.secondary(); weight != 0 {
 				return weight, ces[:i]
 			}
@@ -1039,23 +1020,23 @@ func compareBackwardsSecondary(a, b []ce, p *pacer) int {
 }
 
 // compareLevel compares the non-zero weights that key returns.
-func compareLevel(a, b []ce, key func(ce) uint32, p *pacer) int {
+func compareLevel(a, b []ce, key func(ce) uint32, p *poll.Pacer) int {
 	i, j := 0, 0
 	for {
-		p.step(1)
+		p.Step(1)
 		var wa, wb uint32
 		for i < len(a) {
 			if wa = key(a[i]); wa != 0 {
 				break
 			}
-			p.step(1)
+			p.Step(1)
 			i++
 		}
 		for j < len(b) {
 			if wb = key(b[j]); wb != 0 {
 				break
 			}
-			p.step(1)
+			p.Step(1)
 			j++
 		}
 		if i >= len(a) || j >= len(b) {
