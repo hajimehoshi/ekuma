@@ -669,6 +669,13 @@ func BeginNotify(cx *ExecutionContext, b *storage.ArrayBuffer, count float64) fu
 	return func() int { return cx.notifyWaiters(ws) }
 }
 
+// WaitForSyncSuspend waits until cx has entered suspend on a synchronous wait.
+func WaitForSyncSuspend(cx *ExecutionContext) {
+	for cx.mailbox.wake.Load() == nil {
+		runtime.Gosched()
+	}
+}
+
 // RunFinalizationCleanups runs pending finalization cleanups and dead-token removals on cx.
 func RunFinalizationCleanups(cx *ExecutionContext) bool {
 	return cx.runFinalizationCleanups()

@@ -476,6 +476,19 @@ func (cx *ExecutionContext) NotifyWaiters(b *storage.ArrayBuffer, byteIndex int,
 
 func (cx *ExecutionContext) notifyWaiters(ws []*waiter) int {
 	delivered := len(ws)
+	var next int
+	// An interruption or panic must still deliver or forward every already-popped waiter.
+	defer func() {
+		for _, rem := range ws[next:] {
+			switch {
+			case rem.Data.done != nil:
+				close(rem.Data.done)
+			case rem.Data.agent != cx.agent && rem.Data.agent.post(rem):
+			default:
+				forwardNotification(nil, rem)
+			}
+		}
+	}()
 	for i, w := range ws {
 		cx.PollAt(int64(i))
 		switch {
@@ -488,6 +501,7 @@ func (cx *ExecutionContext) notifyWaiters(ws []*waiter) int {
 				delivered--
 			}
 		}
+		next = i + 1
 	}
 	return delivered
 }

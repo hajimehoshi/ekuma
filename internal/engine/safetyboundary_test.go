@@ -217,6 +217,7 @@ var nilPollAllowlist = map[string]string{
 	"engine.ExecutionContext.trimShortString":          "bounded to shortstrings.MaxBytes (8 bytes)",
 	"engine.ExecutionContext.Wait":                     "defer cleanup forwarding waiter notification during unwind",
 	"engine.ExecutionContext.suspend":                  "defer cleanup forwarding waiter notification during unwind",
+	"engine.ExecutionContext.notifyWaiters":            "defer cleanup forwarding already-popped waiter notifications during unwind",
 	"engine.agent.Discard":                             "host-side agent teardown with no execution context",
 	"temporal.SystemTimeZone":                          "bounded host time zone identifier",
 	"temporal.CanonicalizeCalendar":                    "bounded to maxCalendarIDLen (32 bytes)",
