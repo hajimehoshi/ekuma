@@ -1199,3 +1199,50 @@ func TestOuterContextCancelAcrossReentrantDistinctContext(t *testing.T) {
 		}
 	})
 }
+
+func TestLegacyCallerArgumentsHostBoundary(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	host := vm.FuncOf("host", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+		return vm.Global().Call(ctx, "probe")
+	})
+	if err := vm.Global().Set(ctx, "host", host); err != nil {
+		t.Fatal(err)
+	}
+
+	v, err := runScript(ctx, &vm, "legacy-boundary.js", `
+		var results = {};
+		function inner(x) {
+			results.innerCallerIsProbe = (inner.caller === probe);
+			results.innerArg0 = inner.arguments[0];
+		}
+		function probe() {
+			results.outerCaller = outer.caller;
+			results.outerArgs = outer.arguments;
+			results.probeCaller = probe.caller;
+			inner("INNER");
+			return "ok";
+		}
+		function outer(secret) {
+			return host();
+		}
+		function grandOuter() {
+			return outer("SECRET");
+		}
+		grandOuter();
+		[
+			results.outerCaller === null,
+			results.outerArgs === null,
+			results.probeCaller === null,
+			results.innerCallerIsProbe === true,
+			results.innerArg0 === "INNER",
+		].join(",");
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := v.String(), "true,true,true,true,true"; got != want {
+		t.Errorf("results = %q, want %q", got, want)
+	}
+}

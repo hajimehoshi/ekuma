@@ -37,9 +37,16 @@ func (cx *ExecutionContext) innermostCall(f storage.Value) int {
 	if o == nil || o.Fn() == nil || o.Fn().Code() == nil || !o.Fn().Code().LegacyCallerArguments() {
 		cx.ThrowTypeError("'caller' and 'arguments' are only available on non-strict functions")
 	}
+	minFrame := 0
+	if n := len(cx.entryFrames); n > 0 {
+		minFrame = cx.entryFrames[n-1]
+	}
 	i := len(cx.frames) - 1
-	for i >= 0 && cx.frames[i].cl != o {
+	for i >= minFrame && cx.frames[i].cl != o {
 		i--
+	}
+	if i < minFrame {
+		return -1
 	}
 	return i
 }
