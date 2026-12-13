@@ -2692,6 +2692,14 @@ func TestShadowRealmPrimitiveLifetime(t *testing.T) {
 			name: "key",
 			expr: `Object.keys({日本語名: 1})[0]`,
 		},
+		{
+			name: "symbol",
+			expr: `Symbol("abcdefghijklmnop".slice(1))`,
+		},
+		{
+			name: "registry",
+			expr: `Symbol.for("abcdefghijklmnop".slice(1))`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var vm ekuma.VM

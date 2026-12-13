@@ -9,6 +9,7 @@ import (
 
 // NewSymbol returns a new symbol. desc is its description when hasDesc is set.
 func (sp *Space) NewSymbol(desc wtf8.String, hasDesc bool) *Object {
+	desc = wtf8.Clone(desc)
 	if hasDesc {
 		return (&textTailObject{
 			kind:  KindSymbol,
@@ -45,7 +46,7 @@ func (sp *Space) RegisteredSymbol(key wtf8.String) *Object {
 		sp.symbolRegistry = map[wtf8.String]*Object{}
 	}
 	s := sp.NewSymbol(key, true)
-	sp.symbolRegistry[key] = s
+	sp.symbolRegistry[s.RawString()] = s
 	return s
 }
 
