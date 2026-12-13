@@ -160,7 +160,7 @@ func (cx *ExecutionContext) makeAutoAccessor(k storage.Value) (backing, getter, 
 	if k.RawObject().Class() == storage.ClassPrivateName {
 		storageName = k.RawObject().RawString()
 	}
-	backing = storage.NewPrivateName(storageName + " accessor storage")
+	backing = storage.NewPrivateName(storage.Clip(storageName, 1024, "") + " accessor storage")
 	getter = cx.NewNativeWithState("get "+name, 0, nativeAutoAccessorGetter, backing)
 	setter = cx.NewNativeWithState("set "+name, 1, nativeAutoAccessorSetter, backing)
 	return backing, getter, setter
@@ -507,7 +507,11 @@ func (cx *ExecutionContext) createDecoratorContextObject(kind int, name storage.
 	if !isClass {
 		private := !name.IsUndefined() && name.RawObject().Class() == storage.ClassPrivateName
 		if private {
-			def("name", cx.NewString("#"+name.RawObject().RawString()))
+			raw := name.RawObject().RawString()
+			if len(raw)+1 > storage.MaxStringLength {
+				cx.ThrowRangeError("invalid string length")
+			}
+			def("name", cx.NewString("#"+raw))
 		} else {
 			def("name", name)
 		}

@@ -980,7 +980,11 @@ func (cx *ExecutionContext) funcNameOfKey(k storage.Value) wtf8.String {
 	switch {
 	case k.IsSymbol():
 		if k.RawObject().Class() == storage.ClassPrivateName {
-			return "#" + k.RawObject().RawString()
+			raw := k.RawObject().RawString()
+			if len(raw)+1 > storage.MaxStringLength {
+				cx.ThrowRangeError("invalid string length")
+			}
+			return "#" + raw
 		}
 		if k.RawObject().ExtState() != nil {
 			if len(k.RawObject().RawString())+2 > storage.MaxStringLength {
