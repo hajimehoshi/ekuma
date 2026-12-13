@@ -47,13 +47,9 @@ func (r *RealmPart) KeyOfString(s wtf8.String) PropKey {
 	if i, ok := StringIndex(s); ok {
 		return PropKey{idx: i}
 	}
-	if o := r.lookupInterned(s); o != nil {
-		return PropKey{key: o}
+	return PropKey{
+		key: r.Intern(s),
 	}
-	if len(s) <= shortstrings.MaxBytes {
-		s = wtf8.Clone(s)
-	}
-	return PropKey{key: r.strings.add(s, r.shapes.str)}
 }
 
 // IndexName returns the key under which the array index i is stored in a shape.
@@ -65,9 +61,6 @@ func (r *RealmPart) IndexName(i uint32) *Object {
 	s := wtf8.String(strconv.AppendUint(buf[:0], uint64(i), 10))
 	if o := r.strings.lookup(s); o != nil {
 		return o
-	}
-	if len(s) <= shortstrings.MaxBytes {
-		s = wtf8.Clone(s)
 	}
 	return r.strings.add(s, r.shapes.str)
 }
