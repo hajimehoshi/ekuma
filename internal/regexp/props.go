@@ -144,9 +144,11 @@ type stringPropKey struct {
 // stringPropData holds the precomputed characters and sorted multi-rune strings of a string
 // property, optionally closed under Unicode case folding.
 type stringPropData struct {
-	set    charSet
-	strs   map[string][]rune
-	sorted [][]rune
+	set        charSet
+	strs       map[string][]rune
+	sorted     [][]rune
+	totalRunes int
+	hasEmpty   bool
 }
 
 var (
@@ -291,10 +293,17 @@ func lookupStringPropertyData(name string, folded bool) (*stringPropData, bool) 
 		v.set = foldClosure(v.set, true)
 	}
 	var sorted [][]rune
+	var totalRunes int
+	var hasEmpty bool
 	if len(v.strs) > 0 {
 		sorted = make([][]rune, 0, len(v.strs))
 		for _, s := range v.strs {
 			sorted = append(sorted, s)
+			if len(s) == 0 {
+				hasEmpty = true
+			} else {
+				totalRunes += len(s)
+			}
 		}
 		slices.SortStableFunc(sorted, func(a, b []rune) int {
 			if len(a) != len(b) {
@@ -304,9 +313,11 @@ func lookupStringPropertyData(name string, folded bool) (*stringPropData, bool) 
 		})
 	}
 	data := &stringPropData{
-		set:    v.set,
-		strs:   v.strs,
-		sorted: sorted,
+		set:        v.set,
+		strs:       v.strs,
+		sorted:     sorted,
+		totalRunes: totalRunes,
+		hasEmpty:   hasEmpty,
 	}
 	stringPropDataCache[key] = data
 	return data, true

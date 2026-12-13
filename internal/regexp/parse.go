@@ -96,6 +96,8 @@ type parser struct {
 	namedRefs   []namedRef
 	depth       int
 	nodes       int
+	insts       int
+	behind      bool
 
 	// spare is a node of a character that a literal took over, for the next character.
 	spare *node
@@ -286,6 +288,7 @@ func (p *parser) parsePattern() (t *tree, err error) {
 			t, err = nil, p.err
 		}
 	}()
+	p.charge(0, 3)
 	root := p.parseDisjunction()
 	if !p.eof() {
 		if p.peek() == ')' {
@@ -388,11 +391,15 @@ func comparePaths(a, b groupPath) int {
 	})
 }
 
-func (p *parser) newNode(op nodeOp) *node {
-	if p.nodes >= maxNodes {
+func (p *parser) charge(nodes, insts int) {
+	if nodes > maxNodes-p.nodes || insts > maxInsts-p.insts {
 		p.fail("regular expression is too large")
 	}
-	p.nodes++
+	p.nodes += nodes
+	p.insts += insts
+}
+
+func (p *parser) newNode(op nodeOp) *node {
 	return &node{op: op, flags: p.flags}
 }
 
@@ -425,6 +432,11 @@ func (p *parser) parseDisjunction() *node {
 		if p.peek() != '|' {
 			break
 		}
+		if i == 0 {
+			p.charge(1, 2)
+		} else {
+			p.charge(0, 2)
+		}
 		p.pos++
 	}
 	p.path = p.path[:len(p.path)-1]
@@ -441,29 +453,55 @@ func (p *parser) parseDisjunction() *node {
 
 func (p *parser) parseAlternative() *node {
 	var terms []*node
+	var termCount int
+	var litLen int
 	for !p.eof() && p.peek() != '|' && p.peek() != ')' {
 		p.step(1)
-		term := p.parseTerm()
-		if p.validateOnly {
-			continue
-		}
-		// Characters one after another make one literal.
-		if n := len(terms); n > 0 && term.op == opChar {
-			if last := terms[n-1]; (last.op == opChar || last.op == opLit) && last.flags == term.flags && len(last.set) < sourcePage {
-				if last.op == opChar {
-					last.op = opLit
-					last.set = charSet{last.r, term.r}
-				} else {
-					if len(last.set) == 4096 && p.length-p.pos >= sourcePage {
-						last.set = slices.Grow(last.set, sourcePage-len(last.set))
+		term, ch, isChar := p.parseTerm()
+		if isChar {
+			if litLen > 0 && litLen < sourcePage {
+				if !p.fold() {
+					if p.behind {
+						p.charge(0, 1)
+					} else if ch >= 0xD800 && ch <= 0xDFFF {
+						p.charge(0, 2)
 					}
-					last.set = append(last.set, term.r)
 				}
-				p.spare = term
+				litLen++
+				if !p.validateOnly {
+					last := terms[len(terms)-1]
+					if last.op == opChar {
+						last.op = opLit
+						last.set = charSet{last.r, term.r}
+					} else {
+						if len(last.set) == 4096 && p.length-p.pos >= sourcePage {
+							last.set = slices.Grow(last.set, sourcePage-len(last.set))
+						}
+						last.set = append(last.set, term.r)
+					}
+					p.spare = term
+				}
 				continue
 			}
+			insts := 1
+			if !p.behind && !p.fold() && ch >= 0xD800 && ch <= 0xDFFF {
+				insts = 2
+			}
+			p.charge(1, insts)
+			litLen = 1
+		} else {
+			litLen = 0
 		}
-		terms = append(terms, term)
+		termCount++
+		if termCount == 2 {
+			p.charge(1, 0)
+		}
+		if !p.validateOnly {
+			terms = append(terms, term)
+		}
+	}
+	if termCount == 0 {
+		p.charge(1, 0)
 	}
 	if p.validateOnly {
 		return nil
@@ -479,39 +517,45 @@ func (p *parser) parseAlternative() *node {
 	return n
 }
 
-func (p *parser) parseTerm() *node {
+func (p *parser) parseTerm() (*node, rune, bool) {
 	c := p.peek()
 	var atom *node
+	var ch rune
+	var isChar bool
 	quantifiable := true
 	groups := p.nextGroup
 	switch c {
 	case '^':
 		p.pos++
+		p.charge(1, 1)
 		if p.validateOnly {
-			return nil
+			return nil, 0, false
 		}
-		return p.newNode(opLineStart)
+		return p.newNode(opLineStart), 0, false
 	case '$':
 		p.pos++
+		p.charge(1, 1)
 		if p.validateOnly {
-			return nil
+			return nil, 0, false
 		}
-		return p.newNode(opLineEnd)
+		return p.newNode(opLineEnd), 0, false
 	case '\\':
 		if p.peekAt(1) == 'b' || p.peekAt(1) == 'B' {
 			p.pos += 2
+			p.charge(1, 1)
 			if p.validateOnly {
-				return nil
+				return nil, 0, false
 			}
 			n := p.newNode(opWordB)
 			n.neg = p.at(p.pos-1) == 'B'
-			return n
+			return n, 0, false
 		}
-		atom = p.parseAtomEscape()
+		atom, ch, isChar = p.parseAtomEscape()
 	case '(':
 		atom, quantifiable = p.parseGroup()
 	case '.':
 		p.pos++
+		p.charge(1, 1)
 		atom = p.dotNode()
 	case '[':
 		atom = p.parseClass()
@@ -525,18 +569,18 @@ func (p *parser) parseTerm() *node {
 			p.fail("nothing to repeat")
 		}
 		p.pos++
-		atom = p.charNode(c)
+		atom, ch, isChar = p.charNode(c), c, true
 	case '}', ']':
 		if p.unicode {
 			p.fail("lone quantifier brackets")
 		}
 		p.pos++
-		atom = p.charNode(c)
+		atom, ch, isChar = p.charNode(c), c, true
 	default:
 		p.pos++
-		atom = p.charNode(c)
+		atom, ch, isChar = p.charNode(c), c, true
 	}
-	return p.parseQuantifier(atom, quantifiable, groups)
+	return p.parseQuantifier(atom, ch, isChar, quantifiable, groups)
 }
 
 func (p *parser) top() rune {
@@ -642,7 +686,7 @@ func (p *parser) decimal(i int) (int, int, bool) {
 
 // parseQuantifier parses the quantifier of atom, if any. groups is the number of the capturing
 // groups before atom.
-func (p *parser) parseQuantifier(atom *node, quantifiable bool, groups int) *node {
+func (p *parser) parseQuantifier(atom *node, ch rune, isChar, quantifiable bool, groups int) (*node, rune, bool) {
 	lo, hi := 0, 0
 	switch p.peek() {
 	case '*':
@@ -660,7 +704,7 @@ func (p *parser) parseQuantifier(atom *node, quantifiable bool, groups int) *nod
 			if p.unicode {
 				p.fail("incomplete quantifier")
 			}
-			return atom
+			return atom, ch, isChar
 		}
 		if !ordered {
 			p.fail("numbers out of order in {} quantifier")
@@ -668,7 +712,7 @@ func (p *parser) parseQuantifier(atom *node, quantifiable bool, groups int) *nod
 		lo, hi = l, h
 		p.pos = end
 	default:
-		return atom
+		return atom, ch, isChar
 	}
 	if !quantifiable {
 		p.fail("nothing to repeat")
@@ -678,8 +722,12 @@ func (p *parser) parseQuantifier(atom *node, quantifiable bool, groups int) *nod
 		p.pos++
 		greedy = false
 	}
+	if isChar {
+		p.charge(1, 1)
+	}
+	p.charge(1, 4)
 	if p.validateOnly {
-		return nil
+		return nil, 0, false
 	}
 	n := p.newNode(opRepeat)
 	n.min, n.max = lo, hi
@@ -689,7 +737,7 @@ func (p *parser) parseQuantifier(atom *node, quantifiable bool, groups int) *nod
 	if p.nextGroup > groups {
 		n.cap, n.capEnd = groups+1, p.nextGroup+1
 	}
-	return n
+	return n, 0, false
 }
 
 func (p *parser) parseGroup() (*node, bool) {
@@ -710,7 +758,10 @@ func (p *parser) parseGroup() (*node, bool) {
 		return p.groupNode(sub), true
 	case '=', '!':
 		p.pos++
+		savedBehind := p.behind
+		p.behind = false
 		sub := p.parseDisjunction()
+		p.behind = savedBehind
 		p.expect(')')
 		// Annex B allows quantifying a lookahead without the u and v flags.
 		return p.lookNode(sub, c == '!', false), !p.unicode
@@ -718,7 +769,10 @@ func (p *parser) parseGroup() (*node, bool) {
 		if p.peekAt(1) == '=' || p.peekAt(1) == '!' {
 			neg := p.peekAt(1) == '!'
 			p.pos += 2
+			savedBehind := p.behind
+			p.behind = true
 			sub := p.parseDisjunction()
+			p.behind = savedBehind
 			p.expect(')')
 			return p.lookNode(sub, neg, true), false
 		}
@@ -738,6 +792,7 @@ func (p *parser) parseGroup() (*node, bool) {
 // captureNode returns the node of the capturing group idx over sub, or nil when the parser only
 // validates.
 func (p *parser) captureNode(idx int, name wtf8.String, sub *node) *node {
+	p.charge(1, 2)
 	if p.validateOnly {
 		return nil
 	}
@@ -751,6 +806,7 @@ func (p *parser) captureNode(idx int, name wtf8.String, sub *node) *node {
 // groupNode returns the node of a non-capturing group over sub, or nil when the parser only
 // validates.
 func (p *parser) groupNode(sub *node) *node {
+	p.charge(1, 0)
 	if p.validateOnly {
 		return nil
 	}
@@ -761,6 +817,7 @@ func (p *parser) groupNode(sub *node) *node {
 
 // lookNode returns the node of a lookaround over sub, or nil when the parser only validates.
 func (p *parser) lookNode(sub *node, neg, behind bool) *node {
+	p.charge(1, 2)
 	if p.validateOnly {
 		return nil
 	}
@@ -1000,7 +1057,7 @@ func (p *parser) legacyOctal() rune {
 }
 
 // parseAtomEscape parses an escape outside a class, at the backslash.
-func (p *parser) parseAtomEscape() *node {
+func (p *parser) parseAtomEscape() (*node, rune, bool) {
 	p.pos++ // backslash
 	if p.eof() {
 		p.fail("\\ at end of pattern")
@@ -1012,12 +1069,13 @@ func (p *parser) parseAtomEscape() *node {
 		v, end, _ := p.decimal(p.pos)
 		if v <= p.groupCount {
 			p.pos = end
+			p.charge(1, 1)
 			if p.validateOnly {
-				return nil
+				return nil, 0, false
 			}
 			n := p.newNode(opBackref)
 			n.refs = []int{v}
-			return n
+			return n, 0, false
 		}
 		if p.unicode {
 			p.fail("invalid escape")
@@ -1025,9 +1083,10 @@ func (p *parser) parseAtomEscape() *node {
 		p.pos = start
 		if c >= '8' {
 			p.pos++
-			return p.charNode(c)
+			return p.charNode(c), c, true
 		}
-		return p.charNode(p.legacyOctal())
+		r := p.legacyOctal()
+		return p.charNode(r), r, true
 	case c == 'k' && p.named:
 		p.pos++
 		if p.peek() != '<' {
@@ -1035,6 +1094,7 @@ func (p *parser) parseAtomEscape() *node {
 		}
 		p.pos++
 		name := p.parseGroupName()
+		p.charge(1, 1)
 		var n *node
 		if !p.validateOnly {
 			n = p.newNode(opBackref)
@@ -1044,40 +1104,43 @@ func (p *parser) parseAtomEscape() *node {
 			name: name,
 			node: n,
 		})
-		return n
+		return n, 0, false
 	}
-	if set, folded, ok := p.classEscape(); ok {
+	if set, folded, ok := p.classEscape(!p.validateOnly); ok {
+		p.charge(1, 1)
 		if p.validateOnly {
-			return nil
+			return nil, 0, false
 		}
 		n := p.newNode(opClass)
 		n.set = set
 		if !folded && p.flags&FlagIgnoreCase != 0 {
 			n.set = foldClosure(n.set, p.unicode)
 		}
-		return n
+		return n, 0, false
 	}
 	if p.unicodeSets && c == 'p' {
 		// A property of strings.
 		if data, ok := p.stringPropertyData(); ok {
+			p.chargeStringPropData(data)
 			if p.validateOnly {
-				return nil
+				return nil, 0, false
 			}
-			return p.stringsNodeSorted(data.sorted, data.set)
+			return p.stringsNodeSorted(data.sorted, data.set), 0, false
 		}
 	}
 	if c == 'c' && !p.unicode && !isASCIILetter(p.peekAt(1)) {
 		// Annex B: the backslash is a literal character, and so is the c after it.
-		return p.charNode('\\')
+		return p.charNode('\\'), '\\', true
 	}
-	return p.charNode(p.characterEscape(false))
+	r := p.characterEscape(false)
+	return p.charNode(r), r, true
 }
 
 // classEscape parses \d \D \s \S \w \W \p{...} \P{...} after the backslash.
 // It consumes nothing and reports ok=false for any other escape and for a property of strings.
 // folded reports whether set is already closed under case equivalence for the current flags.
-// The set is nil when the parser only validates.
-func (p *parser) classEscape() (set charSet, folded, ok bool) {
+// The set is nil when needSet is false.
+func (p *parser) classEscape(needSet bool) (set charSet, folded, ok bool) {
 	c := p.peek()
 	var s charSet
 	switch c {
@@ -1105,7 +1168,7 @@ func (p *parser) classEscape() (set charSet, folded, ok bool) {
 			}
 			p.fail("invalid property name")
 		}
-		if p.validateOnly {
+		if !needSet {
 			return nil, false, true
 		}
 		if c == 'P' {
@@ -1121,7 +1184,7 @@ func (p *parser) classEscape() (set charSet, folded, ok bool) {
 		return nil, false, false
 	}
 	p.pos++
-	if p.validateOnly {
+	if !needSet {
 		return nil, false, true
 	}
 	if (c == 'w' || c == 'W') && p.unicode && p.flags&FlagIgnoreCase != 0 {
@@ -1172,16 +1235,12 @@ func (p *parser) propertyExpression() (string, string) {
 }
 
 // stringPropertyData parses \p{...} for a property of strings, returning its precomputed data.
-// It consumes nothing and reports ok=false for other properties. The result is nil when the parser
-// only validates.
+// It consumes nothing and reports ok=false for other properties.
 func (p *parser) stringPropertyData() (*stringPropData, bool) {
 	save := p.pos
 	p.pos++
 	name, value := p.propertyExpression()
 	if value == "" && isStringProperty(name) {
-		if p.validateOnly {
-			return nil, true
-		}
 		return lookupStringPropertyData(name, p.fold())
 	}
 	p.pos = save
@@ -1280,12 +1339,18 @@ func (p *parser) parseClass() *node {
 		if neg && v.mayContainStrings {
 			p.fail("negated character class may contain strings")
 		}
-		if p.validateOnly {
-			return nil
-		}
 		if neg {
+			p.charge(1, 1)
+			if p.validateOnly {
+				return nil
+			}
 			v.set = v.set.complement(maxRune)
 			v.strs = nil
+			return p.classNode(v.set.normalizePoll(p.poll))
+		}
+		p.chargeClassValue(v)
+		if p.validateOnly {
+			return nil
 		}
 		return p.classValueNode(v)
 	}
@@ -1339,6 +1404,7 @@ func (p *parser) parseClass() *node {
 			compactAt = max(charSetCompactThreshold, len(set)*2)
 		}
 	}
+	p.charge(1, 1)
 	if p.validateOnly {
 		return nil
 	}
@@ -1422,7 +1488,7 @@ func (p *parser) classAtom() classAtomValue {
 	case e == 'B' && p.unicode:
 		p.fail("invalid class escape")
 	}
-	if s, folded, ok := p.classEscape(); ok {
+	if s, folded, ok := p.classEscape(!p.validateOnly); ok {
 		return classAtomValue{
 			isClass: true,
 			folded:  folded,
@@ -1433,7 +1499,6 @@ func (p *parser) classAtom() classAtomValue {
 }
 
 // classValue is the value of a class with the v flag: characters and strings of other lengths.
-// The set and the strings are nil when the parser only validates.
 type classValue struct {
 	set               charSet
 	strs              map[string][]rune
@@ -1501,10 +1566,8 @@ func (p *parser) parseClassSetExpression() classValue {
 	}
 	// The union accumulates into its own copy of the first operand, which may be shared.
 	acc := first
-	if !p.validateOnly {
-		acc.set = slices.Clone(acc.set)
-		acc.strs = maps.Clone(acc.strs)
-	}
+	acc.set = slices.Clone(acc.set)
+	acc.strs = maps.Clone(acc.strs)
 	compactAt := max(charSetCompactThreshold, len(acc.set)*2)
 	for p.peek() != ']' {
 		p.step(1)
@@ -1516,17 +1579,15 @@ func (p *parser) parseClassSetExpression() classValue {
 		}
 		b, _ := p.classSetOperandOrRange()
 		acc.mayContainStrings = acc.mayContainStrings || b.mayContainStrings
-		if !p.validateOnly {
-			p.step(len(b.set) + 1)
-			acc.set = append(acc.set, b.set...)
-			if len(acc.set) >= compactAt {
-				acc.set = acc.set.normalizePoll(p.poll)
-				compactAt = max(charSetCompactThreshold, len(acc.set)*2)
-			}
-			for _, s := range b.strs {
-				p.step(1)
-				acc.addString(s)
-			}
+		p.step(len(b.set) + 1)
+		acc.set = append(acc.set, b.set...)
+		if len(acc.set) >= compactAt {
+			acc.set = acc.set.normalizePoll(p.poll)
+			compactAt = max(charSetCompactThreshold, len(acc.set)*2)
+		}
+		for _, s := range b.strs {
+			p.step(1)
+			acc.addString(s)
 		}
 	}
 	p.pos++
@@ -1546,9 +1607,6 @@ func (p *parser) intersectValues(a, b classValue) classValue {
 	out := classValue{
 		mayContainStrings: a.mayContainStrings && b.mayContainStrings,
 	}
-	if p.validateOnly {
-		return out
-	}
 	p.step(len(a.set) + len(b.set) + 1)
 	out.set = a.set.normalize().intersect(b.set.normalize())
 	for k, s := range a.strs {
@@ -1563,9 +1621,6 @@ func (p *parser) intersectValues(a, b classValue) classValue {
 func (p *parser) subtractValues(a, b classValue) classValue {
 	out := classValue{
 		mayContainStrings: a.mayContainStrings,
-	}
-	if p.validateOnly {
-		return out
 	}
 	p.step(len(a.set) + len(b.set) + 1)
 	out.set = a.set.normalize().subtract(b.set.normalize())
@@ -1606,15 +1661,12 @@ func (p *parser) classSetOperandOrRange() (classValue, bool) {
 
 // rangeValue returns the value of the characters from lo to hi.
 func (p *parser) rangeValue(lo, hi rune) classValue {
-	if p.validateOnly {
-		return classValue{}
-	}
 	return p.foldValue(classValue{set: charSet{lo, hi}})
 }
 
 // foldValue closes v over case equivalence when the i flag applies.
 func (p *parser) foldValue(v classValue) classValue {
-	if !p.fold() || p.validateOnly {
+	if !p.fold() {
 		return v
 	}
 	p.step(len(v.set) + 1)
@@ -1652,9 +1704,6 @@ func (p *parser) classSetOperand() classValue {
 			if v.mayContainStrings {
 				p.fail("negated character class may contain strings")
 			}
-			if p.validateOnly {
-				return classValue{}
-			}
 			return classValue{set: v.set.normalize().complement(maxRune)}
 		}
 		return v
@@ -1667,9 +1716,6 @@ func (p *parser) classSetOperand() classValue {
 		p.pos++
 		if p.peek() == 'p' {
 			if data, ok := p.stringPropertyData(); ok {
-				if p.validateOnly {
-					return classValue{mayContainStrings: true}
-				}
 				return classValue{
 					set:               data.set,
 					strs:              data.strs,
@@ -1677,8 +1723,8 @@ func (p *parser) classSetOperand() classValue {
 				}
 			}
 		}
-		if s, folded, ok := p.classEscape(); ok {
-			if !folded && p.fold() && !p.validateOnly {
+		if s, folded, ok := p.classEscape(true); ok {
+			if !folded && p.fold() {
 				p.step(len(s) + 1)
 				s = foldClosure(s, true)
 			}
@@ -1700,10 +1746,7 @@ func (p *parser) classStringDisjunction() classValue {
 	}
 	p.pos++
 	var v classValue
-	// cur is the current string, which stays nil when the parser only validates, and n is its
-	// length.
 	var cur []rune
-	var n int
 	for {
 		p.step(1)
 		if p.eof() {
@@ -1712,35 +1755,29 @@ func (p *parser) classStringDisjunction() classValue {
 		switch p.peek() {
 		case '}':
 			p.pos++
-			p.addClassString(&v, cur, n)
+			p.addClassString(&v, cur)
 			v.set = v.set.normalize()
 			return v
 		case '|':
 			p.pos++
-			p.addClassString(&v, cur, n)
-			cur, n = nil, 0
+			p.addClassString(&v, cur)
+			cur = nil
 			continue
 		}
 		c, ok := p.tryClassSetCharacter()
 		if !ok {
 			p.fail("invalid character in class string disjunction")
 		}
-		if !p.validateOnly {
-			cur = append(cur, c)
-		}
-		n++
+		cur = append(cur, c)
 	}
 }
 
-// addClassString adds the string s of length n of a class string disjunction to v.
-// s is nil when the parser only validates.
-func (p *parser) addClassString(v *classValue, s []rune, n int) {
-	if n != 1 {
+// addClassString adds the string s of a class string disjunction to v.
+func (p *parser) addClassString(v *classValue, s []rune) {
+	if len(s) != 1 {
 		v.mayContainStrings = true
 	}
-	if !p.validateOnly {
-		v.addString(s)
-	}
+	v.addString(s)
 }
 
 func isClassSetSyntaxChar(c rune) bool {
@@ -1799,6 +1836,91 @@ func (p *parser) tryClassSetCharacter() (rune, bool) {
 	}
 	p.pos++
 	return c, true
+}
+
+// litInsts returns an upper bound on the instructions emitted for a multi-rune literal s.
+func (p *parser) litInsts(s []rune) int {
+	if p.fold() {
+		return 1
+	}
+	if p.behind {
+		return len(s)
+	}
+	chunks := (len(s)-1)/sourcePage + 1
+	surrogates := 0
+	for _, r := range s {
+		if r >= 0xD800 && r <= 0xDFFF {
+			surrogates++
+		}
+	}
+	return chunks + 2*surrogates
+}
+
+// chargeStringPropData charges the AST nodes and instructions for a property of strings.
+func (p *parser) chargeStringPropData(data *stringPropData) {
+	if len(data.sorted) == 0 {
+		p.charge(1, 1)
+		return
+	}
+	subs := len(data.sorted)
+	nodes := 2 + len(data.sorted)
+	nonEmpty := len(data.sorted)
+	if data.hasEmpty {
+		nonEmpty--
+	}
+	insts := nonEmpty
+	if p.behind && !p.fold() {
+		insts = data.totalRunes
+	}
+	if len(data.set) > 0 {
+		subs++
+		nodes++
+		insts++
+	}
+	if subs > 1 {
+		insts += 2 * (subs - 1)
+	}
+	p.charge(nodes, insts)
+}
+
+// chargeClassValue charges the AST nodes and instructions for a v-flag class value.
+func (p *parser) chargeClassValue(v classValue) {
+	if len(v.strs) == 0 {
+		p.charge(1, 1)
+		return
+	}
+	subs := 0
+	nodes := 2 // opGroup + opAlt
+	insts := 0
+	hasEmpty := false
+	for _, s := range v.strs {
+		p.step(1)
+		switch len(s) {
+		case 0:
+			hasEmpty = true
+		case 1:
+			subs++
+			nodes++
+			insts++
+		default:
+			subs++
+			nodes++
+			insts += p.litInsts(s)
+		}
+	}
+	if len(v.set) > 0 {
+		subs++
+		nodes++
+		insts++
+	}
+	if hasEmpty {
+		subs++
+		nodes++
+	}
+	if subs > 1 {
+		insts += 2 * (subs - 1)
+	}
+	p.charge(nodes, insts)
 }
 
 // classValueNode returns the node that matches a class with the v flag.

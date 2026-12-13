@@ -5169,3 +5169,27 @@ func TestStackMessageSurrogates(t *testing.T) {
 		t.Errorf("stack message starts with %x, want d800", v.Int())
 	}
 }
+
+func TestRegExpLiteralOversizedEarlyError(t *testing.T) {
+	src := "if (false) /" + strings.Repeat(`\p{RGI_Emoji}`, 200) + "/v;"
+	var vm ekuma.VM
+	ctx := t.Context()
+
+	if _, err := vm.ParseScript(ctx, "oversized.js", src); err == nil {
+		t.Error("ParseScript accepted oversized RegExp literal, want *ekuma.SyntaxError")
+	} else if _, ok := errors.AsType[*ekuma.SyntaxError](err); !ok {
+		t.Errorf("ParseScript error = %T (%v), want *ekuma.SyntaxError", err, err)
+	}
+
+	if _, err := vm.ParseModule(ctx, "oversized.mjs", src); err == nil {
+		t.Error("ParseModule accepted oversized RegExp literal, want *ekuma.SyntaxError")
+	} else if _, ok := errors.AsType[*ekuma.SyntaxError](err); !ok {
+		t.Errorf("ParseModule error = %T (%v), want *ekuma.SyntaxError", err, err)
+	}
+
+	if _, err := ekuma.ParseUnboundScript(ctx, "oversized-unbound.js", src); err == nil {
+		t.Error("ParseUnboundScript accepted oversized RegExp literal, want *ekuma.SyntaxError")
+	} else if _, ok := errors.AsType[*ekuma.SyntaxError](err); !ok {
+		t.Errorf("ParseUnboundScript error = %T (%v), want *ekuma.SyntaxError", err, err)
+	}
+}

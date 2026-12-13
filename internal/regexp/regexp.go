@@ -120,11 +120,7 @@ func Compile(pattern wtf8.String, flags Flags, poller Poller) (*Regexp, error) {
 		namedGroups:       tree.namedGroups,
 		hasDuplicateNames: tree.hasDuplicateNames,
 	}
-	prog, err := compile(tree, pattern, flags, poller)
-	if err != nil {
-		return nil, err
-	}
-	re.prog = prog
+	re.prog = compile(tree, pattern, flags, poller)
 	return re, nil
 }
 

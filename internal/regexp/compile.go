@@ -155,13 +155,6 @@ type compiler struct {
 
 	// widths memoizes width results for compound AST nodes.
 	widths map[*node][2]int
-
-	err *syntaxError
-}
-
-func (c *compiler) fail(msg string) {
-	c.err = &syntaxError{msg: msg}
-	panic(syntaxPanic{})
 }
 
 func (c *compiler) poll() {
@@ -170,7 +163,7 @@ func (c *compiler) poll() {
 	}
 }
 
-func compile(t *tree, pattern wtf8.String, flags Flags, poller Poller) (prog *program, err error) {
+func compile(t *tree, pattern wtf8.String, flags Flags, poller Poller) *program {
 	c := &compiler{
 		prog: &program{
 			ncaps:   2 * (t.groupCount + 1),
@@ -179,14 +172,6 @@ func compile(t *tree, pattern wtf8.String, flags Flags, poller Poller) (prog *pr
 		unicode: flags&(FlagUnicode|FlagUnicodeSets) != 0,
 		poller:  poller,
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			if _, ok := r.(syntaxPanic); !ok {
-				panic(r)
-			}
-			prog, err = nil, c.err
-		}
-	}()
 	c.emit(inst{op: iSave, n: 0})
 	c.node(t.root, false)
 	c.emit(inst{op: iSave, n: 1})
@@ -199,10 +184,10 @@ func compile(t *tree, pattern wtf8.String, flags Flags, poller Poller) (prog *pr
 		} else {
 			c.prog.prefix, c.prog.whole = pattern, true
 		}
-		return c.prog, nil
+		return c.prog
 	}
 	c.analyze(t.root)
-	return c.prog, nil
+	return c.prog
 }
 
 func (c *compiler) plainASCII(s wtf8.String) bool {
@@ -227,9 +212,6 @@ func (c *compiler) step(n int) {
 }
 
 func (c *compiler) emit(i inst) int {
-	if len(c.prog.insts) >= maxInsts {
-		c.fail("regular expression is too large")
-	}
 	c.prog.insts = append(c.prog.insts, i)
 	return len(c.prog.insts) - 1
 }

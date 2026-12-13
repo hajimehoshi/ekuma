@@ -237,18 +237,29 @@ func TestSyntaxErrors(t *testing.T) {
 // TestManyDuplicateNames checks patterns with many groups of one name.
 func TestManyDuplicateNames(t *testing.T) {
 	var b strings.Builder
-	for i := range 1 << 18 {
+	for i := range 1 << 16 {
 		if i > 0 {
 			b.WriteByte('|')
 		}
 		fmt.Fprintf(&b, "(?<g>a%d)", i)
 	}
 	alts := wtf8.String(b.String())
-	if err := regexp.Validate(alts, "", nil); err != nil {
-		t.Errorf("groups in different alternatives: got %v, want nil", err)
+	vErr := regexp.Validate(alts, "", nil)
+	_, cErr := regexp.Compile(alts, 0, nil)
+	if vErr != nil {
+		t.Errorf("Validate(groups in different alternatives): got %v, want nil", vErr)
 	}
-	if err := regexp.Validate("(?:"+alts+")(?<g>b)", "", nil); !errors.Is(err, regexp.ErrSyntax) {
-		t.Errorf("a group after the alternatives: got %v, want a syntax error", err)
+	if !sameError(vErr, cErr) {
+		t.Errorf("groups in different alternatives: Validate=%v, Compile=%v", vErr, cErr)
+	}
+	dup := "(?:" + alts + ")(?<g>b)"
+	vErr = regexp.Validate(dup, "", nil)
+	_, cErr = regexp.Compile(dup, 0, nil)
+	if !errors.Is(vErr, regexp.ErrSyntax) {
+		t.Errorf("Validate(group after alternatives): got %v, want a syntax error", vErr)
+	}
+	if !sameError(vErr, cErr) {
+		t.Errorf("group after alternatives: Validate=%v, Compile=%v", vErr, cErr)
 	}
 }
 
@@ -1425,10 +1436,88 @@ func TestUnicodeSetsStringPropertyLimit(t *testing.T) {
 	if got := re.Match(&m, "a\U0001F469\u200D\U0001F4BBb", 0, nil); !slices.Equal(got, []int{1, 6}) {
 		t.Errorf("Match(RGI_Emoji) = %v, want [1 6]", got)
 	}
-	// Repeating \p{RGI_Emoji} past the node/instruction limit fails cleanly with a syntax error.
+	// Repeating \p{RGI_Emoji} past the node/instruction limit fails cleanly with a syntax error
+	// in both Validate and Compile.
 	pat := wtf8.String(strings.Repeat(`\p{RGI_Emoji}`, 200))
-	if _, err := regexp.Compile(pat, regexp.FlagUnicodeSets, nil); !errors.Is(err, regexp.ErrSyntax) {
-		t.Errorf("Compile(repeated RGI_Emoji) error = %v, want ErrSyntax", err)
+	vErr := regexp.Validate(pat, "v", nil)
+	_, cErr := regexp.Compile(pat, regexp.FlagUnicodeSets, nil)
+	if !errors.Is(cErr, regexp.ErrSyntax) {
+		t.Errorf("Compile(repeated RGI_Emoji) error = %v, want ErrSyntax", cErr)
+	}
+	if !sameError(vErr, cErr) {
+		t.Errorf("repeated RGI_Emoji parity: Validate=%v, Compile=%v", vErr, cErr)
+	}
+}
+
+func TestValidateCompileSizeParity(t *testing.T) {
+	tests := []struct {
+		name    string
+		pattern wtf8.String
+		flags   wtf8.String
+		wantErr bool
+	}{
+		{
+			name:    "repeated RGI_Emoji",
+			pattern: wtf8.String(strings.Repeat(`\p{RGI_Emoji}`, 200)),
+			flags:   "v",
+			wantErr: true,
+		},
+		{
+			name:    "repeated RGI_Emoji in lookbehind",
+			pattern: wtf8.String(`(?<=` + strings.Repeat(`\p{RGI_Emoji}`, 80) + `)`),
+			flags:   "v",
+			wantErr: true,
+		},
+		{
+			name:    "repeated class string union",
+			pattern: wtf8.String(strings.Repeat(`[\p{RGI_Emoji}\q{ab}]`, 200)),
+			flags:   "v",
+			wantErr: true,
+		},
+		{
+			name:    "repeated class string subtraction empties strings",
+			pattern: wtf8.String(strings.Repeat(`[\p{RGI_Emoji}--\p{RGI_Emoji}]`, 200)),
+			flags:   "v",
+			wantErr: false,
+		},
+		{
+			name:    "oversized alternation",
+			pattern: wtf8.String(strings.Repeat("a|", 200000) + "a"),
+			flags:   "",
+			wantErr: true,
+		},
+		{
+			name:    "oversized quantifiers",
+			pattern: wtf8.String(strings.Repeat("a*", 150000)),
+			flags:   "",
+			wantErr: true,
+		},
+		{
+			name:    "oversized lookbehind literal",
+			pattern: wtf8.String("(?<=" + strings.Repeat("a", 600000) + ")"),
+			flags:   "",
+			wantErr: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := regexp.ParseFlags(tc.flags)
+			if err != nil {
+				t.Fatalf("ParseFlags(%q): %v", tc.flags, err)
+			}
+			vErr := regexp.Validate(tc.pattern, tc.flags, nil)
+			_, cErr := regexp.Compile(tc.pattern, f, nil)
+			if tc.wantErr {
+				if !errors.Is(cErr, regexp.ErrSyntax) {
+					t.Errorf("Compile error = %v, want ErrSyntax", cErr)
+				}
+			} else if cErr != nil {
+				t.Errorf("Compile error = %v, want nil", cErr)
+			}
+			if !sameError(vErr, cErr) {
+				t.Errorf("parity mismatch: Validate=%v, Compile=%v", vErr, cErr)
+			}
+		})
 	}
 }
 
