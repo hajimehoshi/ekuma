@@ -14,6 +14,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/srcpos"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -401,7 +402,7 @@ type compiler struct {
 
 	// poll, when not nil, is called every pollNodes nodes, and may stop the compilation by
 	// panicking. nodes counts the nodes toward the next call.
-	poll  func()
+	poll  poll.Poller
 	nodes int
 }
 
@@ -415,7 +416,7 @@ func (c *compiler) step() {
 	if c.nodes >= pollNodes {
 		c.nodes = 0
 		if c.poll != nil {
-			c.poll()
+			c.poll.Poll()
 		}
 	}
 }
@@ -644,30 +645,30 @@ func releasePlainBuf[T any](bufs *[][]T, work []T) []T {
 
 // CompileScript compiles the script prog. file names the source in stack traces. poll, when not
 // nil, is called now and then during a long compilation, and may stop it by panicking.
-func CompileScript(prog *ast.Program, file string, poll func()) (*bytecode.Func, error) {
-	return newCompiler(prog, file).compile(nil, poll)
+func CompileScript(poller poll.Poller, prog *ast.Program, file string) (*bytecode.Func, error) {
+	return newCompiler(prog, file).compile(poller, nil)
 }
 
 // CompileConservativeScript compiles a script with assignment shortcuts disabled, for tests that compare
 // the result with that of [CompileScript].
-func CompileConservativeScript(prog *ast.Program, file string, poll func()) (*bytecode.Func, error) {
+func CompileConservativeScript(poller poll.Poller, prog *ast.Program, file string) (*bytecode.Func, error) {
 	c := newCompiler(prog, file)
 	c.conservativeAssignments = true
-	return c.compile(nil, poll)
+	return c.compile(poller, nil)
 }
 
 // CompileFunction compiles the program prog from parser.ParseFunction. The returned script
 // evaluates to the function, which runs in the global scope and does not see its own name.
 // poll, when not nil, is called now and then during a long compilation, and may stop it by
 // panicking.
-func CompileFunction(prog *ast.Program, file string, poll func()) (*bytecode.Func, error) {
-	return newCompiler(prog, file).compile(prog.Body[0].(*ast.ExprStmt).Expr.(*ast.Function), poll)
+func CompileFunction(poller poll.Poller, prog *ast.Program, file string) (*bytecode.Func, error) {
+	return newCompiler(prog, file).compile(poller, prog.Body[0].(*ast.ExprStmt).Expr.(*ast.Function))
 }
 
-func (c *compiler) compile(dynamic *ast.Function, poll func()) (f *bytecode.Func, err error) {
+func (c *compiler) compile(poller poll.Poller, dynamic *ast.Function) (f *bytecode.Func, err error) {
 	defer c.release()
 	c.dynamic = dynamic
-	c.poll = poll
+	c.poll = poller
 	defer func() {
 		if r := recover(); r != nil {
 			e, ok := r.(*Error)
@@ -718,7 +719,7 @@ func (c *compiler) release() {
 
 // fail aborts the compilation with an error at the node n.
 func (c *compiler) fail(n ast.Node, format string, args ...any) {
-	line, col := c.lines.PositionPoll(n.Start(), c.poll)
+	line, col := c.lines.Position(c.poll, n.Start())
 	panic(&Error{
 		Offset:  int(n.Start()),
 		Line:    line,

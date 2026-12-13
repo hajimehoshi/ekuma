@@ -295,7 +295,7 @@ func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endBy
 			endByte:   endByte,
 			startUnit: startUnit,
 			ascii:     true,
-			bounds:    segment.Boundaries(d.segmenter.kind(), runes, d.segmenter.locale, cx.Poll),
+			bounds:    segment.Boundaries(cx, d.segmenter.kind(), runes, d.segmenter.locale),
 		}
 	}
 	var runes []rune
@@ -324,7 +324,7 @@ func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endBy
 		startUnit: startUnit,
 		bytes:     bytes,
 		units:     units,
-		bounds:    segment.Boundaries(d.segmenter.kind(), runes, d.segmenter.locale, cx.Poll),
+		bounds:    segment.Boundaries(cx, d.segmenter.kind(), runes, d.segmenter.locale),
 	}
 }
 
@@ -427,7 +427,7 @@ func (d *segmentsData) boundaries(cx *engine.ExecutionContext) []segment.Boundar
 			}
 			runes = asciiRunesPolled(cx, s)
 		}
-		d.bounds = segment.Boundaries(d.segmenter.kind(), runes, d.segmenter.locale, cx.Poll)
+		d.bounds = segment.Boundaries(cx, d.segmenter.kind(), runes, d.segmenter.locale)
 		d.runes = nil
 	}
 	return d.bounds
@@ -511,7 +511,7 @@ func newSegmenter(cx *engine.ExecutionContext, this storage.Value, args []storag
 	// GetOptionsObject.
 	options := getOptionsObject(cx, arg(args, 1), "Intl.Segmenter")
 	bestFit := localeMatcher(cx, options)
-	res := locale.ResolveLocalePolled(requested, defaultLocale(cx), bestFit, nil, cx.Poll)
+	res := locale.ResolveLocale(cx, requested, defaultLocale(cx), bestFit, nil)
 	sd := &segmenterData{
 		locale:      res.Locale,
 		granularity: getStringOption(cx, options, "granularity", "grapheme", "grapheme", "word", "sentence"),

@@ -10,7 +10,7 @@ import (
 // normalizeCJ maps normalized rune indices back to the start of each source
 // normalization segment. A nil map denotes the identity.
 func normalizeCJ(rs []rune, p *dictionaryPoller) ([]rune, []int32) {
-	if unorm.QuickCheck(unorm.NFKC, string(rs), p.poll) {
+	if unorm.QuickCheck(p.poll, unorm.NFKC, string(rs)) {
 		return rs, nil
 	}
 	var normalized []rune
@@ -21,7 +21,7 @@ func normalizeCJ(rs []rune, p *dictionaryPoller) ([]rune, []int32) {
 			p.step()
 			j++
 		}
-		for _, r := range unorm.String(unorm.NFKC, string(rs[i:j]), p.poll) {
+		for _, r := range unorm.String(p.poll, unorm.NFKC, string(rs[i:j])) {
 			p.step()
 			normalized = append(normalized, r)
 			source = append(source, int32(i))

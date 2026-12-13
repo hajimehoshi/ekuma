@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/collate"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -75,7 +76,7 @@ func runOrderedCollation(t *testing.T, path string, shifted bool, failures map[i
 	results := newCollationResults(t, path, failures)
 	settings := fmt.Sprintf("root strength=identical shifted=%t normalization=on caseFirst=off caseLevel=off maxVariable=punct", shifted)
 	compare := func(a, b wtf8.String, identical int) int {
-		if order := root.ComparePolled(a, b, nil); order != 0 {
+		if order := root.Compare(nil, a, b); order != 0 {
 			return order
 		}
 		if shifted {
@@ -118,11 +119,11 @@ func runOrderedCollation(t *testing.T, path string, shifted bool, failures map[i
 
 // The identical level orders NFD code points with the merge separator below U+0000.
 func identicalOrder(a, b wtf8.String) int {
-	nfd := func(s string) string {
-		return unorm.String(unorm.NFD, s, nil)
+	nfd := func(p poll.Poller, s string) string {
+		return unorm.String(p, unorm.NFD, s)
 	}
-	a = wtf8.MapWellFormedPoll(a, nfd, nil)
-	b = wtf8.MapWellFormedPoll(b, nfd, nil)
+	a = wtf8.MapWellFormed(nil, a, nfd)
+	b = wtf8.MapWellFormed(nil, b, nfd)
 	for a != "" && b != "" {
 		x, nx := wtf8.DecodeRune(a)
 		y, ny := wtf8.DecodeRune(b)

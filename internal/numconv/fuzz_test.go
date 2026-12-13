@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -112,10 +113,10 @@ func FuzzStringToNumberDecimal(f *testing.F) {
 			p := new(big.Int).Exp(big.NewInt(10), scale, nil)
 			want = nearest(new(big.Rat).SetInt(p.Mul(p, mantissa)), neg)
 		}
-		if got := numconv.StringToNumber(wtf8.String(s), nil); !same(got, want) {
+		if got := numconv.StringToNumber(nil, wtf8.String(s)); !same(got, want) {
 			t.Errorf("StringToNumber(%q) = %v, want %v", clip(s), got, want)
 		}
-		if got := numconv.ParseFloat(wtf8.String(" "+s+".5e+"), nil); !same(got, want) {
+		if got := numconv.ParseFloat(nil, wtf8.String(" "+s+".5e+")); !same(got, want) {
 			t.Errorf("ParseFloat(%q) = %v, want %v", clip(s), got, want)
 		}
 	})
@@ -149,22 +150,22 @@ func FuzzRadixDigits(f *testing.F) {
 		}
 		x, _ := new(big.Int).SetString(s, radix)
 
-		got, ok := numconv.ParseBigInt(s, radix, nil)
+		got, ok := numconv.ParseBigInt(nil, s, radix)
 		if !ok || got.Cmp(x) != 0 {
 			t.Errorf("ParseBigInt(%q, %d) = %v, %t", clip(s), radix, got, ok)
 		}
 		for _, v := range []*big.Int{x, new(big.Int).Neg(x)} {
-			poll := func() {}
-			if got := string(numconv.FormatBigInt(v, radix, poll)); got != v.Text(radix) {
+			p := poll.Func(func() {})
+			if got := string(numconv.FormatBigInt(p, v, radix)); got != v.Text(radix) {
 				t.Errorf("FormatBigInt(%q, %d) = %q", clip(v.Text(radix)), radix, clip(got))
 			}
 		}
 
 		want := nearest(new(big.Rat).SetInt(x), false)
-		if f, ok := numconv.ParseRadixDigits(s, radix, nil); !ok || !same(f, want) {
+		if f, ok := numconv.ParseRadixDigits(nil, s, radix); !ok || !same(f, want) {
 			t.Errorf("ParseRadixDigits(%q, %d) = %v, %t; want %v", clip(s), radix, f, ok, want)
 		}
-		if f := numconv.ParseInt(wtf8.String("-"+s), radix, nil); !same(f, -want) {
+		if f := numconv.ParseInt(nil, wtf8.String("-"+s), radix); !same(f, -want) {
 			t.Errorf("ParseInt(%q, %d) = %v, want %v", clip("-"+s), radix, f, -want)
 		}
 
@@ -178,7 +179,7 @@ func FuzzRadixDigits(f *testing.F) {
 			return
 		}
 		const maxBits = 1 << 10
-		b, err := numconv.StringToBigInt(wtf8.String(prefix+s), maxBits, nil)
+		b, err := numconv.StringToBigInt(nil, wtf8.String(prefix+s), maxBits)
 		switch {
 		case x.BitLen() > maxBits:
 			if !errors.Is(err, numconv.ErrBigIntTooLarge) {
@@ -402,15 +403,15 @@ func FuzzBigIntArithmetic(f *testing.F) {
 		if config&2 != 0 {
 			y.Neg(y)
 		}
-		poll := func() {}
-		if got, want := numconv.MulBigInt(x, y, poll), new(big.Int).Mul(x, y); got.Cmp(want) != 0 {
+		p := poll.Func(func() {})
+		if got, want := numconv.MulBigInt(p, x, y), new(big.Int).Mul(x, y); got.Cmp(want) != 0 {
 			t.Errorf("MulBigInt(%#x, %#x) = %#x, want %#x", x, y, got, want)
 		}
 		if y.Sign() == 0 {
 			return
 		}
 		q, r := new(big.Int).QuoRem(x, y, new(big.Int))
-		if gq, gr := numconv.QuoRemBigInt(x, y, poll); gq.Cmp(q) != 0 || gr.Cmp(r) != 0 {
+		if gq, gr := numconv.QuoRemBigInt(p, x, y); gq.Cmp(q) != 0 || gr.Cmp(r) != 0 {
 			t.Errorf("QuoRemBigInt(%#x, %#x) = %#x, %#x; want %#x, %#x", x, y, gq, gr, q, r)
 		}
 	})

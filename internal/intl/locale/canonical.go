@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/localetag"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
 
@@ -20,7 +21,7 @@ const maxAliasSteps = 16
 // parseReplacement parses the replacement of an alias rule, ignoring a private use part.
 func parseReplacement(s string) LanguageID {
 	s, _, _ = strings.Cut(s, "-x-")
-	t, ok := ParsePolled(s, nil)
+	t, ok := Parse(nil, s)
 	if !ok {
 		return LanguageID{}
 	}
@@ -29,7 +30,7 @@ func parseReplacement(s string) LanguageID {
 
 // applyAlias replaces the fields of id that the alias rule with the type rule matches by the
 // fields of repl. The other fields of repl fill the fields of id that are empty.
-func applyAlias(id *LanguageID, rule, repl LanguageID, poll func()) {
+func applyAlias(poller poll.Poller, id *LanguageID, rule, repl LanguageID) {
 	if rule.Language != "und" || id.Language == "und" {
 		id.Language = repl.Language
 	}
@@ -47,7 +48,7 @@ func applyAlias(id *LanguageID, rule, repl LanguageID, poll func()) {
 			vs = append(vs, v)
 		}
 	}
-	sortPolled(vs, poll)
+	sortPolled(poller, vs)
 	id.Variants = vs
 }
 
@@ -67,31 +68,31 @@ var aliasSubtags = sync.OnceValue(func() map[string]struct{} {
 })
 
 // replaceLanguageAlias applies the rule for key to id and reports whether it exists.
-func replaceLanguageAlias(id *LanguageID, key string, poll func()) bool {
+func replaceLanguageAlias(poller poll.Poller, id *LanguageID, key string) bool {
 	r, ok := cldr.LanguageAliases.Lookup(key)
 	if !ok {
 		return false
 	}
-	applyAlias(id, parseReplacement(key), parseReplacement(r), poll)
+	applyAlias(poller, id, parseReplacement(key), parseReplacement(r))
 	return true
 }
 
 // replaceCompoundAlias applies the first matching compound language alias in CLDR 49.
-func replaceCompoundAlias(id *LanguageID, poll func()) bool {
+func replaceCompoundAlias(poller poll.Poller, id *LanguageID) bool {
 	// Each compound rule has two subtags. UTS 35 gives a language and region
 	// precedence over a language and variant, then a pair of variants.
 	// An "und" in a rule matches any language and does not count as a subtag.
-	if id.Region != "" && replaceLanguageAlias(id, id.Language+"-"+id.Region, poll) {
+	if id.Region != "" && replaceLanguageAlias(poller, id, id.Language+"-"+id.Region) {
 		return true
 	}
 	aliased := aliasSubtags()
 	var variants []string
 	for i, v := range id.Variants {
-		if poll != nil && i&(sortChunk-1) == sortChunk-1 {
-			poll()
+		if poller != nil && i&(sortChunk-1) == sortChunk-1 {
+			poller.Poll()
 		}
 		if _, ok := aliased[v]; ok {
-			if id.Language != "und" && replaceLanguageAlias(id, id.Language+"-"+v, poll) {
+			if id.Language != "und" && replaceLanguageAlias(poller, id, id.Language+"-"+v) {
 				return true
 			}
 			variants = append(variants, v)
@@ -99,10 +100,10 @@ func replaceCompoundAlias(id *LanguageID, poll func()) bool {
 	}
 	for i, v := range variants {
 		for j, w := range variants[i+1:] {
-			if poll != nil && j&(sortChunk-1) == sortChunk-1 {
-				poll()
+			if poller != nil && j&(sortChunk-1) == sortChunk-1 {
+				poller.Poll()
 			}
-			if replaceLanguageAlias(id, "und-"+v+"-"+w, poll) {
+			if replaceLanguageAlias(poller, id, "und-"+v+"-"+w) {
 				return true
 			}
 		}
@@ -111,9 +112,9 @@ func replaceCompoundAlias(id *LanguageID, poll func()) bool {
 }
 
 // replaceAliases replaces the aliases in id as the canonicalization of UTS 35 does.
-func replaceAliases(id *LanguageID, poll func()) {
+func replaceAliases(poller poll.Poller, id *LanguageID) {
 	for range maxAliasSteps {
-		if replaceCompoundAlias(id, poll) || replaceLanguageAlias(id, id.Language, poll) {
+		if replaceCompoundAlias(poller, id) || replaceLanguageAlias(poller, id, id.Language) {
 			continue
 		}
 		if id.Script != "" {
@@ -130,10 +131,10 @@ func replaceAliases(id *LanguageID, poll func()) {
 		}
 		changed := false
 		for i, v := range id.Variants {
-			if poll != nil && i&(sortChunk-1) == sortChunk-1 {
-				poll()
+			if poller != nil && i&(sortChunk-1) == sortChunk-1 {
+				poller.Poll()
 			}
-			if replaceLanguageAlias(id, "und-"+v, poll) {
+			if replaceLanguageAlias(poller, id, "und-"+v) {
 				changed = true
 				break
 			}
@@ -142,7 +143,7 @@ func replaceAliases(id *LanguageID, poll func()) {
 				if !slices.Contains(vs, r) {
 					vs = append(vs, r)
 				}
-				sortPolled(vs, poll)
+				sortPolled(poller, vs)
 				id.Variants = vs
 				changed = true
 				break
@@ -170,10 +171,10 @@ func replacementRegion(id LanguageID, regions []string) string {
 }
 
 // canonicalizeLanguageID returns id in canonical form, with sorted variants and the aliases replaced.
-func canonicalizeLanguageID(id LanguageID, poll func()) LanguageID {
-	id.Variants = cloneStringsPolled(id.Variants, poll)
-	sortPolled(id.Variants, poll)
-	replaceAliases(&id, poll)
+func canonicalizeLanguageID(poller poll.Poller, id LanguageID) LanguageID {
+	id.Variants = cloneStringsPolled(poller, id.Variants)
+	sortPolled(poller, id.Variants)
+	replaceAliases(poller, &id)
 	return id
 }
 
@@ -194,20 +195,20 @@ func canonicalValue(key, v string) string {
 	return v
 }
 
-// CanonicalizePolled returns t in the canonical form of ECMA-402's CanonicalizeUnicodeLocaleId,
+// Canonicalize returns t in the canonical form of ECMA-402's CanonicalizeUnicodeLocaleId,
 // calling poll periodically for a tag of many subtags.
-func (t Tag) CanonicalizePolled(poll func()) Tag {
-	t.LanguageID = canonicalizeLanguageID(t.LanguageID, poll)
+func (t Tag) Canonicalize(poller poll.Poller) Tag {
+	t.LanguageID = canonicalizeLanguageID(poller, t.LanguageID)
 
-	attrs := cloneStringsPolled(t.Attributes, poll)
-	sortPolled(attrs, poll)
-	t.Attributes = compactPolled(attrs, poll)
+	attrs := cloneStringsPolled(poller, t.Attributes)
+	sortPolled(poller, attrs)
+	t.Attributes = compactPolled(poller, attrs)
 	var kws []Keyword
 	var keys []string
 	var seen map[string]struct{}
 	for i, k := range t.Keywords {
-		if poll != nil && i&(sortChunk-1) == sortChunk-1 {
-			poll()
+		if poller != nil && i&(sortChunk-1) == sortChunk-1 {
+			poller.Poll()
 		}
 		if localetag.HasDuplicate(&seen, keys, k.Key) {
 			continue
@@ -219,17 +220,17 @@ func (t Tag) CanonicalizePolled(poll func()) Tag {
 		}
 		kws = append(kws, k)
 	}
-	sortKeywordsPolled(kws, poll)
+	sortKeywordsPolled(poller, kws)
 	t.Keywords = kws
 
 	if t.TLang.Language != "" {
-		t.TLang = canonicalizeLanguageID(t.TLang, poll)
+		t.TLang = canonicalizeLanguageID(poller, t.TLang)
 	}
 	var tfs []Keyword
 	keys, seen = keys[:0], nil
 	for i, k := range t.TFields {
-		if poll != nil && i&(sortChunk-1) == sortChunk-1 {
-			poll()
+		if poller != nil && i&(sortChunk-1) == sortChunk-1 {
+			poller.Poll()
 		}
 		if localetag.HasDuplicate(&seen, keys, k.Key) {
 			continue
@@ -238,34 +239,34 @@ func (t Tag) CanonicalizePolled(poll func()) Tag {
 		k.Value = canonicalValue(k.Key, k.Value)
 		tfs = append(tfs, k)
 	}
-	sortKeywordsPolled(tfs, poll)
+	sortKeywordsPolled(poller, tfs)
 	t.TFields = tfs
 
 	t.Others = slices.Clone(t.Others)
-	sortPolled(t.Others, poll)
+	sortPolled(poller, t.Others)
 	return t
 }
 
 // Canonicalize returns the canonical form of the language tag s, and reports whether s is a
 // structurally valid language tag. poll, which may be nil, is called now and then for a tag
 // of many subtags, and may stop the canonicalization by panicking.
-func Canonicalize(s string, poll func()) (string, bool) {
-	t, ok := ParsePolled(s, poll)
+func Canonicalize(poller poll.Poller, s string) (string, bool) {
+	t, ok := Parse(poller, s)
 	if !ok {
 		return "", false
 	}
-	return t.CanonicalizePolled(poll).StringPolled(poll), true
+	return t.Canonicalize(poller).String(poller), true
 }
 
 // cloneStringsPolled copies s while polling periodically on long slices.
-func cloneStringsPolled(s []string, poll func()) []string {
+func cloneStringsPolled(poller poll.Poller, s []string) []string {
 	if len(s) == 0 {
 		return nil
 	}
 	out := make([]string, len(s))
 	for i := 0; i < len(s); i += sortChunk {
-		if poll != nil && i > 0 {
-			poll()
+		if poller != nil && i > 0 {
+			poller.Poll()
 		}
 		end := min(i+sortChunk, len(s))
 		copy(out[i:end], s[i:end])
@@ -274,14 +275,14 @@ func cloneStringsPolled(s []string, poll func()) []string {
 }
 
 // compactPolled is slices.Compact with periodic polling for long slices.
-func compactPolled(s []string, poll func()) []string {
-	if poll == nil || len(s) <= sortChunk {
+func compactPolled(poller poll.Poller, s []string) []string {
+	if poller == nil || len(s) <= sortChunk {
 		return slices.Compact(s)
 	}
 	k := 1
 	for i := 1; i < len(s); i++ {
 		if i&(sortChunk-1) == sortChunk-1 {
-			poll()
+			poller.Poll()
 		}
 		if s[i] != s[i-1] {
 			s[k] = s[i]
@@ -293,14 +294,14 @@ func compactPolled(s []string, poll func()) []string {
 }
 
 // sortKeywordsPolled sorts s by Key, calling poll periodically for long slices.
-func sortKeywordsPolled(s []Keyword, poll func()) {
+func sortKeywordsPolled(poller poll.Poller, s []Keyword) {
 	cmpKey := func(a, b Keyword) int { return cmp.Compare(a.Key, b.Key) }
-	if poll == nil || len(s) <= sortChunk {
+	if poller == nil || len(s) <= sortChunk {
 		slices.SortFunc(s, cmpKey)
 		return
 	}
 	for i := 0; i < len(s); i += sortChunk {
-		poll()
+		poller.Poll()
 		slices.SortFunc(s[i:min(i+sortChunk, len(s))], cmpKey)
 	}
 	src, dst := s, make([]Keyword, len(s))
@@ -312,7 +313,7 @@ func sortKeywordsPolled(s []Keyword, poll func()) {
 			for k := lo; k < hi; k++ {
 				if steps++; steps == sortChunk {
 					steps = 0
-					poll()
+					poller.Poll()
 				}
 				if j >= hi || i < mid && src[i].Key <= src[j].Key {
 					dst[k] = src[i]
@@ -333,13 +334,13 @@ func sortKeywordsPolled(s []Keyword, poll func()) {
 const sortChunk = 1 << 14
 
 // sortPolled sorts s, calling poll, which may be nil, now and then for a long s.
-func sortPolled(s []string, poll func()) {
-	if poll == nil || len(s) <= sortChunk {
+func sortPolled(poller poll.Poller, s []string) {
+	if poller == nil || len(s) <= sortChunk {
 		slices.Sort(s)
 		return
 	}
 	for i := 0; i < len(s); i += sortChunk {
-		poll()
+		poller.Poll()
 		slices.Sort(s[i:min(i+sortChunk, len(s))])
 	}
 	// The sorted runs of width w are merged in pairs from src into dst.
@@ -352,7 +353,7 @@ func sortPolled(s []string, poll func()) {
 			for k := lo; k < hi; k++ {
 				if steps++; steps == sortChunk {
 					steps = 0
-					poll()
+					poller.Poll()
 				}
 				if j >= hi || i < mid && src[i] <= src[j] {
 					dst[k] = src[i]

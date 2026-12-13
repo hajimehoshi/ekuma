@@ -122,7 +122,7 @@ func TestSegmentsDataLargeLazyWindow(t *testing.T) {
 			if d.runes != nil || d.units != nil || d.bytes != nil || d.bounds != nil {
 				t.Error("expected no eager rune/index/boundary materialization for large string")
 			}
-			wantUnits := 10000 * wtf8.Len(wtf8.String(unit))
+			wantUnits := 10000 * wtf8.Len(nil, wtf8.String(unit))
 			if got := d.length(cx); got != wantUnits {
 				t.Errorf("length = %d, want %d", got, wantUnits)
 			}

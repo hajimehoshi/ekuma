@@ -288,7 +288,7 @@ func (o *Object) ExtendExclusiveJoined(sb *StringBuf, oldLen int, appended wtf8.
 	o.flags &^= objASCII
 	if m := o.meta(); m != nil {
 		if m.length != 0 {
-			m.length += int32(wtf8.Len(appended))
+			m.length += int32(wtf8.Len(o.shape.space, appended))
 		}
 		if int(m.cursor.byte) >= oldLen-3 {
 			m.cursor = stringPos{}
@@ -334,7 +334,7 @@ func (o *Object) extendExclusive(s wtf8.String, ascii bool) {
 	// Growth changes the length. A tail's UTF-16 positions stay valid, and a
 	// reversed head caches only the length.
 	if m := o.meta(); m != nil && m.length != 0 {
-		m.length += int32(wtf8.Len(s[n:]))
+		m.length += int32(wtf8.Len(o.shape.space, s[n:]))
 	}
 }
 
@@ -707,7 +707,7 @@ func (r *RealmPart) extendTailString(prev *Object, s wtf8.String, flags uint8, s
 				cursor: m.cursor,
 			}
 			if m.length != 0 {
-				meta.length = m.length + int32(wtf8.Len(s[len(prev.RawString()):]))
+				meta.length = m.length + int32(wtf8.Len(prev.shape.space, s[len(prev.RawString()):]))
 			}
 			return r.newBufferedString(s, flags, sb, &meta)
 		}
@@ -726,7 +726,7 @@ func (r *RealmPart) extendHeadString(prev *Object, s wtf8.String, flags uint8, r
 	if flags&objASCII == 0 {
 		if m := prev.meta(); m != nil && m.length != 0 {
 			meta := objectMeta{
-				length: m.length + int32(wtf8.Len(s[len(prev.RawString()):])),
+				length: m.length + int32(wtf8.Len(prev.shape.space, s[len(prev.RawString()):])),
 			}
 			return r.newBufferedString(s, flags, rb, &meta)
 		}

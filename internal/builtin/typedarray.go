@@ -99,7 +99,7 @@ func cloneElementBytes(cx *engine.ExecutionContext, src []byte) []byte {
 		cx.Poll()
 	}
 	dst := make([]byte, len(src))
-	engine.CopyPolled(cx, dst, src)
+	engine.Copy(cx, dst, src)
 	return dst
 }
 
@@ -140,7 +140,7 @@ func writeElements(cx *engine.ExecutionContext, t *storage.TypedArray, offset in
 	b := t.Lock()
 	defer t.Unlock()
 	if o := offset * t.ElementType().Size(); o < len(b) {
-		engine.CopyPolled(cx, b[o:], src)
+		engine.Copy(cx, b[o:], src)
 	}
 }
 
@@ -1302,7 +1302,7 @@ func typedArrayJoin(cx *engine.ExecutionContext, this storage.Value, args []stor
 			lastPollBytes = b.Len()
 		}
 		if i > 0 {
-			if !b.TryWriteStringPoll(sep, cx.Poll) {
+			if !b.TryWriteString(cx, sep) {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
@@ -1804,7 +1804,7 @@ func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, a
 					cx.ThrowRangeError("invalid string length")
 				}
 				length++
-			} else if !b.TryWriteString(",") {
+			} else if !b.TryWriteString(cx, ",") {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
@@ -1815,7 +1815,7 @@ func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, a
 					cx.ThrowRangeError("invalid string length")
 				}
 				length += int64(len(s))
-			} else if !b.TryWriteStringPoll(s, cx.Poll) {
+			} else if !b.TryWriteString(cx, s) {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}

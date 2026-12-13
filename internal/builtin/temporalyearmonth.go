@@ -55,7 +55,7 @@ func toTemporalYearMonth(cx *engine.ExecutionContext, item, options storage.Valu
 		return makePlainYearMonthSlots(cx, d, cal)
 	}
 	str := requireString(cx, item, "year-month")
-	p := must(temporal.ParseISODateTime(str, cx.Poll, temporal.GoalYearMonth))
+	p := must(temporal.ParseISODateTime(cx, str, temporal.GoalYearMonth))
 	cal := canonicalizeParsedCalendar(cx, p.Calendar)
 	getOverflowOption(cx, getOptionsObject(cx, options))
 	d := makePlainYearMonthSlots(cx, temporal.ISODate{Year: p.Year, Month: p.Month, Day: p.Day}, cal).date
@@ -79,7 +79,7 @@ func toTemporalMonthDay(cx *engine.ExecutionContext, item, options storage.Value
 		return makePlainMonthDaySlots(cx, d, cal)
 	}
 	str := requireString(cx, item, "month-day")
-	p := must(temporal.ParseISODateTime(str, cx.Poll, temporal.GoalMonthDay))
+	p := must(temporal.ParseISODateTime(cx, str, temporal.GoalMonthDay))
 	cal := canonicalizeParsedCalendar(cx, p.Calendar)
 	getOverflowOption(cx, getOptionsObject(cx, options))
 	if cal == temporal.ISO8601 {

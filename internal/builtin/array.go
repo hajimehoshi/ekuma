@@ -191,13 +191,13 @@ func tryWriteString(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, v stora
 			buf := shortstrings.Bytes(data)
 			return b.TryWriteStringBytes(buf[:n])
 		}
-		return b.TryWriteStringPoll(v.String(), cx.Poll)
+		return b.TryWriteString(cx, v.String())
 	}
 	if v.IsNumber() {
 		var buf [32]byte
 		return b.TryWriteStringBytes(numconv.AppendNumber(buf[:0], v.Number()))
 	}
-	return b.TryWriteStringPoll(cx.ToString(v), cx.Poll)
+	return b.TryWriteString(cx, cx.ToString(v))
 }
 
 // joinSeparatorsOverflow reports whether the n-1 separators of a join alone exceed
@@ -296,7 +296,7 @@ func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, counter *joinL
 				if !counter.addString(sep) {
 					cx.ThrowRangeError("invalid string length")
 				}
-			} else if !b.TryWriteStringPoll(sep, cx.Poll) {
+			} else if !b.TryWriteString(cx, sep) {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
@@ -325,7 +325,7 @@ func joinRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, counter *joinL
 				if !counter.addString(s) {
 					cx.ThrowRangeError("invalid string length")
 				}
-			} else if !b.TryWriteStringPoll(s, cx.Poll) {
+			} else if !b.TryWriteString(cx, s) {
 				cx.ThrowRangeError("invalid string length")
 			}
 		case overflow:
@@ -353,7 +353,7 @@ func writeSeparators(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, sep wt
 	if count <= 0 || len(sep) == 0 {
 		return
 	}
-	if count > int64(b.Limit) || !b.TryWriteRepeated(sep, int(count), cx.Poll) {
+	if count > int64(b.Limit) || !b.TryWriteRepeated(cx, sep, int(count)) {
 		cx.ThrowRangeError("invalid string length")
 	}
 }
@@ -1767,7 +1767,7 @@ func arrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []stora
 	// The remaining entries are undefined.
 	if int64(cap(vals)) < n {
 		grown := make([]storage.Value, n)
-		engine.CopyPolled(cx, grown, vals)
+		engine.Copy(cx, grown, vals)
 		vals = grown
 	} else {
 		vals = vals[:n]
@@ -1820,9 +1820,9 @@ func arrayToSpliced(cx *engine.ExecutionContext, this storage.Value, args []stor
 			cx.ThrowRangeError("invalid array length")
 		}
 		vals := make([]storage.Value, newLen)
-		engine.CopyPolled(cx, vals, elems[:start])
-		engine.CopyPolled(cx, vals[start:], items)
-		engine.CopyPolled(cx, vals[start+int64(len(items)):], elems[start+skip:])
+		engine.Copy(cx, vals, elems[:start])
+		engine.Copy(cx, vals[start:], items)
+		engine.Copy(cx, vals[start+int64(len(items)):], elems[start+skip:])
 		return cx.NewArrayOf(vals)
 	}
 	if newLen <= storage.MaxInlineObjectValues {
@@ -1939,7 +1939,7 @@ func sortValues(cx *engine.ExecutionContext, vals []storage.Value, cmp storage.V
 				mergeSortPolled(cx, vals, func(a, b storage.Value) int {
 					x, y := cx.ToString(a), cx.ToString(b)
 					pacer.Steps(cx, min(len(x), len(y)))
-					return wtf8.Compare(x, y)
+					return wtf8.Compare(cx, x, y)
 				})
 				return
 			}
@@ -1966,10 +1966,14 @@ func sortValues(cx *engine.ExecutionContext, vals []storage.Value, cmp storage.V
 			}
 			lengths |= keyValues(cx, keyed[i:], vals[i:min(i+storage.PollInterval, len(vals))])
 		}
+		poll := cx
+		compareKeyed := func(a, b keyedValue) int {
+			return wtf8.Compare(poll, a.key, b.key)
+		}
 		if lengths < longSortKey {
-			mergeSortPolled(cx, keyed, compareKeyedValues)
+			mergeSortPolled(cx, keyed, compareKeyed)
 		} else {
-			mergeSortLong(cx, keyed, keyedValue.keyLength, compareKeyedValues)
+			mergeSortLong(cx, keyed, keyedValue.keyLength, compareKeyed)
 		}
 		for i := range vals {
 			cx.PollAt(int64(i))
@@ -2097,11 +2101,6 @@ func (v keyedValue) keyLength() int {
 	return len(v.key)
 }
 
-// compareKeyedValues compares the keys of a and b by their code units.
-func compareKeyedValues(a, b keyedValue) int {
-	return wtf8.Compare(a.key, b.key)
-}
-
 // keyValues sets the elements of keyed to vals with their strings, and returns the bitwise OR of
 // the lengths of the strings in bytes.
 func keyValues(cx *engine.ExecutionContext, keyed []keyedValue, vals []storage.Value) int {
@@ -2148,7 +2147,7 @@ func sortPolled[E any](cx *engine.ExecutionContext, s []E, run int, sortRun func
 		inBuf = !inBuf
 	}
 	if inBuf {
-		engine.CopyPolled(cx, s, src)
+		engine.Copy(cx, s, src)
 	}
 }
 
@@ -2161,8 +2160,8 @@ func mergeRuns[E any](cx *engine.ExecutionContext, dst, a, b []E, compare func(a
 		dst = dst[k:]
 		cx.Poll()
 	}
-	k := engine.CopyPolled(cx, dst, a)
-	engine.CopyPolled(cx, dst[k:], b)
+	k := engine.Copy(cx, dst, a)
+	engine.Copy(cx, dst[k:], b)
 }
 
 // mergeSome merges up to max elements of the sorted a and b into dst as mergeRuns does, and

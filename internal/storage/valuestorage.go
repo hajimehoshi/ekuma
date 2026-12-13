@@ -496,11 +496,11 @@ func appendValuesPolled(p *Poller, dst, src []Value) []Value {
 	p.Poll()
 	if cap(dst)-n < len(src) {
 		grown := make([]Value, n, valueRoom(n+len(src), cap(dst)+cap(dst)/4))
-		CopyPolled(p, grown, dst)
+		Copy(p, grown, dst)
 		dst = grown
 	}
 	dst = dst[:n+len(src)]
-	CopyPolled(p, dst[n:], src)
+	Copy(p, dst[n:], src)
 	return dst
 }
 
@@ -778,7 +778,7 @@ func appendIntsToNumsPolled(p *Poller, dst []float64, src []int32) []float64 {
 		}
 		room := cap(dst)
 		grown := make([]float64, newLen, packedCapacity(room, newLen))
-		CopyPolled(p, grown, dst)
+		Copy(p, grown, dst)
 		dst = grown
 	} else {
 		dst = dst[:newLen]
@@ -801,7 +801,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 				if newLen > cap(ints) {
 					room := cap(ints)
 					grown := make([]int32, newLen, packedCapacity(room, newLen))
-					CopyPolled(p, grown, ints)
+					Copy(p, grown, ints)
 					ints = grown
 				}
 				ints = ints[:newLen]
@@ -817,7 +817,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 			old := *o.nums()
 			n, newLen := len(old), len(old)+len(vals)
 			grown := make([]float64, newLen, min(denseSliceLimit(), max(newLen, 2*n, 2*packElemsThreshold)))
-			CopyPolled(p, grown, old)
+			Copy(p, grown, old)
 			writeNums(p, grown[n:], vals)
 			o.setSharedNums(grown)
 			return true
@@ -828,7 +828,7 @@ func (o *Object) appendNumericValues(p *Poller, vals []Value) bool {
 		if newLen > cap(nums) {
 			room := cap(nums)
 			grown := make([]float64, newLen, packedCapacity(room, newLen))
-			CopyPolled(p, grown, nums)
+			Copy(p, grown, nums)
 			nums = grown
 		}
 		nums = nums[:newLen]
@@ -945,7 +945,7 @@ func (p *Poller) reallocElems(o *Object) {
 		old := *ip
 		n := len(old)
 		ints := make([]int32, n, min(denseSliceLimit(), max(2*n, MinElems)))
-		CopyPolled(p, ints, old)
+		Copy(p, ints, old)
 		*ip = ints
 		o.clearShiftedElems()
 		return
@@ -954,14 +954,14 @@ func (p *Poller) reallocElems(o *Object) {
 		old := *o.nums()
 		n := len(old)
 		nums := make([]float64, n, min(denseSliceLimit(), max(2*n, MinElems)))
-		CopyPolled(p, nums, old)
+		Copy(p, nums, old)
 		*(*[]float64)(unsafe.Pointer(&o.ownTail().elems)) = nums
 		o.pinned &^= sharedElems
 		o.clearShiftedElems()
 		return
 	}
 	elems := make([]Value, len(o.elems), valueRoom(len(o.elems), max(2*len(o.elems), MinElems)))
-	CopyPolled(p, elems, o.elems)
+	Copy(p, elems, o.elems)
 	o.replaceElems(elems)
 }
 

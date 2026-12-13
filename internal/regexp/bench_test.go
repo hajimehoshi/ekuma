@@ -31,7 +31,7 @@ func BenchmarkMatch(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		re, err := regexp.Compile(c.pattern, f, nil)
+		re, err := regexp.Compile(nil, c.pattern, f)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -41,7 +41,7 @@ func BenchmarkMatch(b *testing.B) {
 			for b.Loop() {
 				// Find every match, as a global replace does.
 				for start := 0; start <= len(c.input); {
-					caps := re.Match(&m, c.input, start, nil)
+					caps := re.Match(nil, &m, c.input, start)
 					if caps == nil {
 						break
 					}
@@ -57,14 +57,14 @@ func BenchmarkMatch(b *testing.B) {
 func BenchmarkIndexFoldASCIIAdversarial(b *testing.B) {
 	pattern := wtf8.String(strings.Repeat("q", 50000) + "a")
 	input := wtf8.String(strings.Repeat("q", 100000))
-	re, err := regexp.Compile(pattern, regexp.FlagIgnoreCase, nil)
+	re, err := regexp.Compile(nil, pattern, regexp.FlagIgnoreCase)
 	if err != nil {
 		b.Fatal(err)
 	}
 	var m regexp.Matcher
 	b.ReportAllocs()
 	for b.Loop() {
-		if caps := re.Match(&m, input, 0, nil); caps != nil {
+		if caps := re.Match(nil, &m, input, 0); caps != nil {
 			b.Fatalf("unexpected match: %v", caps)
 		}
 	}
@@ -74,7 +74,7 @@ func BenchmarkIndexFoldASCIIAdversarial(b *testing.B) {
 func BenchmarkCompileRGI_Emoji(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := regexp.Compile(`\p{RGI_Emoji}`, regexp.FlagUnicodeSets, nil); err != nil {
+		if _, err := regexp.Compile(nil, `\p{RGI_Emoji}`, regexp.FlagUnicodeSets); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -136,11 +136,11 @@ func TestSkipLongAndNoASCIIStart(t *testing.T) {
 	var m regexp.Matcher
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			re, err := regexp.Compile(tc.pattern, tc.flags, nil)
+			re, err := regexp.Compile(nil, tc.pattern, tc.flags)
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := re.Match(&m, tc.input, 0, nil)
+			got := re.Match(nil, &m, tc.input, 0)
 			if len(got) != len(tc.want) {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
@@ -163,7 +163,7 @@ func BenchmarkSkipLongASCII(b *testing.B) {
 		{"2byte", `[xy]\d`},
 		{"noASCII", `[\u0100-\uFFFF]\d`},
 	} {
-		re, err := regexp.Compile(tc.pattern, 0, nil)
+		re, err := regexp.Compile(nil, tc.pattern, 0)
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -171,7 +171,7 @@ func BenchmarkSkipLongASCII(b *testing.B) {
 			var m regexp.Matcher
 			b.ReportAllocs()
 			for b.Loop() {
-				if caps := re.Match(&m, input, 0, nil); caps != nil {
+				if caps := re.Match(nil, &m, input, 0); caps != nil {
 					b.Fatalf("unexpected match: %v", caps)
 				}
 			}
@@ -184,7 +184,7 @@ func BenchmarkCompileUnicodePropertyClass(b *testing.B) {
 		b.Run(string(pat), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := regexp.Compile(pat, regexp.FlagUnicode, nil); err != nil {
+				if _, err := regexp.Compile(nil, pat, regexp.FlagUnicode); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -205,7 +205,7 @@ func BenchmarkCompileComplementedCaseFold(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := regexp.Compile(tc.pattern, tc.flags, nil); err != nil {
+				if _, err := regexp.Compile(nil, tc.pattern, tc.flags); err != nil {
 					b.Fatal(err)
 				}
 			}

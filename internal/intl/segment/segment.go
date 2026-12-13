@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // Granularity is the kind of segments.
@@ -179,7 +181,7 @@ func SafeBreak(g Granularity, prev, next rune) bool {
 // Boundaries returns the segment boundaries for locale from 0 to len(rs),
 // which must be less than 2^31. An empty locale uses the default rules. An empty
 // input has no boundaries. A non-nil poll may interrupt the operation by panicking.
-func Boundaries(g Granularity, rs []rune, locale string, poll func()) []Boundary {
+func Boundaries(poller poll.Poller, g Granularity, rs []rune, locale string) []Boundary {
 	if len(rs) == 0 {
 		return nil
 	}
@@ -187,22 +189,22 @@ func Boundaries(g Granularity, rs []rune, locale string, poll func()) []Boundary
 	// Collect those on the stack and allocate the result at its final size.
 	var small [32]Boundary
 	if len(rs) < len(small) {
-		return slices.Clone(appendBoundaries(small[:0], g, rs, locale, poll))
+		return slices.Clone(appendBoundaries(poller, small[:0], g, rs, locale))
 	}
-	return appendBoundaries(nil, g, rs, locale, poll)
+	return appendBoundaries(poller, nil, g, rs, locale)
 }
 
-func appendBoundaries(bs []Boundary, g Granularity, rs []rune, locale string, poll func()) []Boundary {
+func appendBoundaries(poller poll.Poller, bs []Boundary, g Granularity, rs []rune, locale string) []Boundary {
 	language, _, _ := strings.Cut(locale, "-")
 	greekSentence := g == Sentence && language == "el"
 	var dictionaryWords bool
 	const smallProps = 1 << 17
 	var ps []propertyIndex
-	if len(rs) <= smallProps || poll == nil {
+	if len(rs) <= smallProps || poller == nil {
 		ps = make([]propertyIndex, len(rs))
 		for i, r := range rs {
-			if poll != nil && i%pollSteps == pollSteps-1 {
-				poll()
+			if poller != nil && i%pollSteps == pollSteps-1 {
+				poller.Poll()
 			}
 			p := props(r)
 			if g == Word && scriptOf(p) != otherScript {
@@ -217,7 +219,7 @@ func appendBoundaries(bs []Boundary, g Granularity, rs []rune, locale string, po
 		ps = make([]propertyIndex, 0, smallProps)
 		for i, r := range rs {
 			if i%pollSteps == 0 {
-				poll()
+				poller.Poll()
 			}
 			p := props(r)
 			if g == Word && scriptOf(p) != otherScript {
@@ -241,12 +243,12 @@ func appendBoundaries(bs []Boundary, g Granularity, rs []rune, locale string, po
 		ss.advance(ps, 0)
 	}
 	dp := dictionaryPoller{
-		poll: poll,
+		poll: poller,
 	}
 	bs = append(bs, 0)
 	for i := 1; i < len(rs); i++ {
-		if poll != nil && i%pollSteps == 0 {
-			poll()
+		if poller != nil && i%pollSteps == 0 {
+			poller.Poll()
 		}
 		var brk bool
 		switch g {
@@ -281,7 +283,7 @@ func appendWordBoundaries(bs []Boundary, rs []rune, ps []propertyIndex, end int,
 		bs = appendDictionaryBreaks(bs, rs, ps, start, end, dp)
 	}
 	b := boundaryAt(end)
-	if wordBase(ps[end-1]) || contextualWordStatus(ps[start:end], dp.poll) {
+	if wordBase(ps[end-1]) || contextualWordStatus(dp.poll, ps[start:end]) {
 		b |= wordLikeFlag
 		// Dictionary subdivisions inherit the status at the rule-based boundary.
 		for i := first; i < len(bs); i++ {
@@ -596,7 +598,7 @@ func sentenceBreak(ps []propertyIndex, i int, s *sentenceState, dp *dictionaryPo
 }
 
 // contextualWordStatus reports word status when the final character has none of its own.
-func contextualWordStatus(ps []propertyIndex, poll func()) bool {
+func contextualWordStatus(poller poll.Poller, ps []propertyIndex) bool {
 	n := len(ps)
 	last := ps[n-1]
 	// ICU assigns word status to a boundary immediately after two kana or Han characters.
@@ -610,8 +612,8 @@ func contextualWordStatus(ps []propertyIndex, poll func()) bool {
 		return n > 1
 	case wExtend, wFormat, wZWJ:
 		for i := n - 2; i >= 0; i-- {
-			if poll != nil && (n-i)%pollSteps == 0 {
-				poll()
+			if poller != nil && (n-i)%pollSteps == 0 {
+				poller.Poll()
 			}
 			if wordBase(ps[i]) {
 				return true

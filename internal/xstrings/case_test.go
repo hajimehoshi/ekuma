@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
 
@@ -29,7 +30,7 @@ func TestToLowerCasePollsFinalSigmaContext(t *testing.T) {
 	} {
 		polls := 0
 		// Only the sigma is mapped, so the polls come from reading its context.
-		got := xstrings.ToLowerCase(tc.s, 1, 3, func() { polls++ })
+		got := xstrings.ToLowerCase(poll.Func(func() { polls++ }), tc.s, 1, 3)
 		if got != tc.want {
 			t.Errorf("ToLowerCase(%q...) = %q, want %q", tc.s[:3], got, tc.want)
 		}

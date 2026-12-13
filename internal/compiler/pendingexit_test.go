@@ -11,6 +11,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/compiler"
 	"github.com/hajimehoshi/ekuma/internal/parser"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -158,10 +159,10 @@ func TestPendingExitCancellation(t *testing.T) {
 						panic(r)
 					}
 				}()
-				_, err = compiler.CompileScript(prog, "cancel.js", func() {
+				_, err = compiler.CompileScript(poll.Func(func() {
 					polls++
 					panic(aborted{})
-				})
+				}), prog, "cancel.js")
 			}()
 			if runtime.GOARCH != "wasm" {
 				if polls == 0 || !didAbort {

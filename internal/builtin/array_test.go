@@ -14,7 +14,7 @@ import (
 
 func evalBuiltinScript(t *testing.T, cx *engine.ExecutionContext, name, src string) storage.Value {
 	t.Helper()
-	s, err := cx.ParseScript(name, wtf8.String(src), nil)
+	s, err := cx.ParseScript(nil, name, wtf8.String(src))
 	if err != nil {
 		t.Fatalf("ParseScript(%s): %v", name, err)
 	}
@@ -804,14 +804,14 @@ func BenchmarkArrayBuilderPromotion(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
-			setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup), nil)
+			setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(tc.setup))
 			if err != nil {
 				b.Fatal(err)
 			}
 			if _, _, err := setup.ScriptEvaluation(); err != nil {
 				b.Fatal(err)
 			}
-			s, err := cx.ParseScript("bench.js", wtf8.String(tc.src), nil)
+			s, err := cx.ParseScript(nil, "bench.js", wtf8.String(tc.src))
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -874,7 +874,7 @@ func BenchmarkArrayAndObjectOptimizations(b *testing.B) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
 			if tc.setup != "" {
-				setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup), nil)
+				setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(tc.setup))
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -882,7 +882,7 @@ func BenchmarkArrayAndObjectOptimizations(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
-			s, err := cx.ParseScript("bench.js", wtf8.String(tc.src), nil)
+			s, err := cx.ParseScript(nil, "bench.js", wtf8.String(tc.src))
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -1235,14 +1235,14 @@ func BenchmarkArrayFlatAndFlatMap(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
-			setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup), nil)
+			setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(tc.setup))
 			if err != nil {
 				b.Fatal(err)
 			}
 			if _, _, err := setup.ScriptEvaluation(); err != nil {
 				b.Fatal(err)
 			}
-			s, err := cx.ParseScript("bench.js", wtf8.String(tc.src), nil)
+			s, err := cx.ParseScript(nil, "bench.js", wtf8.String(tc.src))
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -1571,14 +1571,14 @@ func BenchmarkArrayStorageOptimizations(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
-			setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup), nil)
+			setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(tc.setup))
 			if err != nil {
 				b.Fatal(err)
 			}
 			if _, _, err := setup.ScriptEvaluation(); err != nil {
 				b.Fatal(err)
 			}
-			s, err := cx.ParseScript("bench.js", wtf8.String(tc.src), nil)
+			s, err := cx.ParseScript(nil, "bench.js", wtf8.String(tc.src))
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -1959,14 +1959,14 @@ func BenchmarkArrayBuiltinOptimizations(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
-			setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup), nil)
+			setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(tc.setup))
 			if err != nil {
 				b.Fatal(err)
 			}
 			if _, _, err := setup.ScriptEvaluation(); err != nil {
 				b.Fatal(err)
 			}
-			s, err := cx.ParseScript("bench.js", wtf8.String(tc.src), nil)
+			s, err := cx.ParseScript(nil, "bench.js", wtf8.String(tc.src))
 			if err != nil {
 				b.Fatal(err)
 			}

@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
@@ -185,15 +186,15 @@ func (r *FinalizationRegistry) Register(target, held, token storage.Value) {
 // token must be a value for which CanBeHeldWeakly holds. poll, which may be nil, is called now
 // and then over many cells and may stop the removal by panicking, leaving the cells that were
 // not removed yet.
-func (r *FinalizationRegistry) Unregister(token storage.Value, poll func()) bool {
+func (r *FinalizationRegistry) Unregister(poller poll.Poller, token storage.Value) bool {
 	w := weak.Make(token.RawObject())
 	ids, ok := r.tokens[w]
 	if !ok {
 		return false
 	}
 	for i, id := range slices.Backward(ids) {
-		if poll != nil && i%(1<<12) == 0 {
-			poll()
+		if poller != nil && i%(1<<12) == 0 {
+			poller.Poll()
 		}
 		r.cleanups.m[id].Stop()
 		delete(r.cleanups.m, id)

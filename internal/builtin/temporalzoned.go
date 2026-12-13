@@ -58,7 +58,7 @@ func toTemporalZonedDateTime(cx *engine.ExecutionContext, item, options storage.
 		date, t = dt.Date, dt.Time
 	} else {
 		str := requireString(cx, item, "zoned date-time")
-		p := must(temporal.ParseISODateTime(str, cx.Poll, temporal.GoalZonedDateTime))
+		p := must(temporal.ParseISODateTime(cx, str, temporal.GoalZonedDateTime))
 		tz = toTimeZone(cx, cx.NewString(wtf8.String(p.TimeZoneAnnotation)))
 		offset, hasOffset = p.Offset, p.Offset != ""
 		z = p.Z
@@ -288,7 +288,7 @@ func zonedDateTimeConstructor(cx *engine.ExecutionContext, this storage.Value, a
 	nt := newTarget(cx, "Temporal.ZonedDateTime")
 	epochNs := bigIntToEpochNs(cx, arg(args, 0))
 	id := requireString(cx, arg(args, 1), "time zone")
-	name, off, isOff, err := temporal.ParseTimeZoneIdentifier(id, cx.Poll)
+	name, off, isOff, err := temporal.ParseTimeZoneIdentifier(cx, id)
 	check(err)
 	tz := must(temporal.TimeZoneFromIdentifier(name, off, isOff))
 	cal := temporal.ISO8601

@@ -38,6 +38,7 @@ import (
 	"strconv"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
@@ -168,7 +169,7 @@ var parsePollHook func()
 type contextDone struct{}
 
 // pollContext parses source text for vm, or for no VM if vm is nil.
-func pollContext[T any](ctx context.Context, vm *VM, f func(poll func()) (T, error)) (result T, err error) {
+func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) (T, error)) (result T, err error) {
 	if vm != nil {
 		vm.resume()
 	}
@@ -198,7 +199,7 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poll func()) (T, err
 		}
 		result, err = zero, vm.operationError(nil, vm.e.RecoverInterrupt(r))
 	}()
-	result, err = f(func() {
+	result, err = f(poll.Func(func() {
 		if parsePollHook != nil {
 			parsePollHook()
 		}
@@ -211,7 +212,7 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poll func()) (T, err
 			panic(contextDone{})
 		default:
 		}
-	})
+	}))
 	if vm == nil {
 		return result, publicErrorIn(nil, err)
 	}

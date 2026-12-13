@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
 
@@ -132,13 +133,13 @@ type operands struct {
 
 const pollStep = 1 << 16
 
-func indexDot(s string, poll func()) int {
-	if poll == nil || len(s) <= pollStep {
+func indexDot(poller poll.Poller, s string) int {
+	if poller == nil || len(s) <= pollStep {
 		return strings.IndexByte(s, '.')
 	}
 	for i := 0; i < len(s); i += pollStep {
 		if i > 0 {
-			poll()
+			poller.Poll()
 		}
 		end := min(i+pollStep, len(s))
 		if k := strings.IndexByte(s[i:end], '.'); k >= 0 {
@@ -148,8 +149,8 @@ func indexDot(s string, poll func()) int {
 	return -1
 }
 
-func trimLeftZeros(s string, poll func()) string {
-	if poll == nil || len(s) <= pollStep {
+func trimLeftZeros(poller poll.Poller, s string) string {
+	if poller == nil || len(s) <= pollStep {
 		return strings.TrimLeft(s, "0")
 	}
 	i := 0
@@ -161,12 +162,12 @@ func trimLeftZeros(s string, poll func()) string {
 		if i < end || i == len(s) {
 			return s[i:]
 		}
-		poll()
+		poller.Poll()
 	}
 }
 
-func trimRightZeros(s string, poll func()) string {
-	if poll == nil || len(s) <= pollStep {
+func trimRightZeros(poller poll.Poller, s string) string {
+	if poller == nil || len(s) <= pollStep {
 		return strings.TrimRight(s, "0")
 	}
 	i := len(s)
@@ -178,18 +179,18 @@ func trimRightZeros(s string, poll func()) string {
 		if i > start || i == 0 {
 			return s[:i]
 		}
-		poll()
+		poller.Poll()
 	}
 }
 
-func newOperands(s string, e int, poll func()) operands {
+func newOperands(poller poll.Poller, s string, e int) operands {
 	var i, f string
-	if dot := indexDot(s, poll); dot >= 0 {
+	if dot := indexDot(poller, s); dot >= 0 {
 		i, f = s[:dot], s[dot+1:]
 	} else {
 		i = s
 	}
-	i = trimLeftZeros(i, poll)
+	i = trimLeftZeros(poller, i)
 	if i == "" {
 		i = "0"
 	}
@@ -202,28 +203,28 @@ func newOperands(s string, e int, poll func()) operands {
 
 // value returns the value of the operand op as decimal digits, and reports whether the value
 // has a fraction that is not zero.
-func (o operands) value(op byte, poll func()) (string, bool) {
+func (o operands) value(poller poll.Poller, op byte) (string, bool) {
 	switch op {
 	case 'n':
-		return o.i, trimLeftZeros(o.f, poll) != ""
+		return o.i, trimLeftZeros(poller, o.f) != ""
 	case 'i':
 		return o.i, false
 	case 'v':
 		return strconv.Itoa(len(o.f)), false
 	case 'w':
-		return strconv.Itoa(len(trimRightZeros(o.f, poll))), false
+		return strconv.Itoa(len(trimRightZeros(poller, o.f))), false
 	case 'f':
 		return o.f, false
 	case 't':
-		return trimRightZeros(o.f, poll), false
+		return trimRightZeros(poller, o.f), false
 	case 'c', 'e':
 		return strconv.Itoa(o.e), false
 	}
 	return "0", false
 }
 
-func (r relation) matches(o operands, poll func()) bool {
-	digits, frac := o.value(r.operand, poll)
+func (r relation) matches(poller poll.Poller, o operands) bool {
+	digits, frac := o.value(poller, r.operand)
 	var v int64
 	huge := false
 	if r.mod > 0 {
@@ -247,13 +248,13 @@ func (r relation) matches(o operands, poll func()) bool {
 			}
 		}
 		for i := range len(d) {
-			if poll != nil && i&(pollStep-1) == pollStep-1 {
-				poll()
+			if poller != nil && i&(pollStep-1) == pollStep-1 {
+				poller.Poll()
 			}
 			v = (v*10 + int64(d[i]-'0')) % r.mod
 		}
 	} else {
-		digits = trimLeftZeros(digits, poll)
+		digits = trimLeftZeros(poller, digits)
 		if len(digits) > 18 {
 			huge = true
 		} else {
@@ -272,11 +273,11 @@ func (r relation) matches(o operands, poll func()) bool {
 	return in != r.negate
 }
 
-func (c orCondition) matches(o operands, poll func()) bool {
+func (c orCondition) matches(poller poll.Poller, o operands) bool {
 	for _, and := range c {
 		ok := true
 		for _, r := range and {
-			if !r.matches(o, poll) {
+			if !r.matches(poller, o) {
 				ok = false
 				break
 			}
@@ -288,12 +289,12 @@ func (c orCondition) matches(o operands, poll func()) bool {
 	return false
 }
 
-// SelectPolled returns the plural category of the number s in the CLDR locale l, calling poll
+// Select returns the plural category of the number s in the CLDR locale l, calling poll
 // periodically for long inputs.
-func SelectPolled(l locale.CLDR, ordinal bool, s string, e int, poll func()) string {
-	o := newOperands(s, e, poll)
+func Select(poller poll.Poller, l locale.CLDR, ordinal bool, s string, e int) string {
+	o := newOperands(poller, s, e)
 	for _, r := range rules(l, ordinal) {
-		if r.cond.matches(o, poll) {
+		if r.cond.matches(poller, o) {
 			return r.category
 		}
 	}

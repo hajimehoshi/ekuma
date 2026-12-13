@@ -105,7 +105,7 @@ func TestFormatNestedEquivalence(t *testing.T) {
 				middleSplit: makeSplitPattern(tc.middle),
 				endSplit:    makeSplitPattern(tc.end),
 			}
-			got := f.FormatPolled(in, nil)
+			got := f.Format(nil, in)
 			want := refNested(f, in)
 			if !slices.Equal(got, want) {
 				t.Errorf("got  %v\nwant %v", got, want)
@@ -161,7 +161,7 @@ func TestLiteralBracePatterns(t *testing.T) {
 					pair:      tc.pattern,
 					pairSplit: makeSplitPattern(tc.pattern),
 				}
-				got := f.FormatPolled([]wtf8.String{"a", "b"}, nil)
+				got := f.Format(nil, []wtf8.String{"a", "b"})
 				if !slices.Equal(got, tc.want) {
 					t.Errorf("Format(%q) = %v, want %v", tc.pattern, got, tc.want)
 				}
@@ -225,7 +225,7 @@ func TestLiteralBracePatterns(t *testing.T) {
 					middleSplit: makeSplitPattern(tc.middle),
 					endSplit:    makeSplitPattern(tc.end),
 				}
-				got := f.FormatPolled(tc.in, nil)
+				got := f.Format(nil, tc.in)
 				if !slices.Equal(got, tc.want) {
 					t.Errorf("Format(%q) =\n got  %v\n want %v", tc.in, got, tc.want)
 				}
@@ -262,15 +262,15 @@ func TestFormatNestedLimitedStrictBounds(t *testing.T) {
 			endSplit:    makeSplitPattern(tc.end),
 		}
 		for _, maxParts := range []int{-1, 0} {
-			if parts, ok := f.FormatLimited(in, maxParts, nil); ok || parts != nil {
+			if parts, ok := f.FormatLimited(nil, in, maxParts); ok || parts != nil {
 				t.Errorf("%s: FormatLimited(maxParts=%d) = (%d parts, %v), want (nil, false)", tc.name, maxParts, len(parts), ok)
 			}
 		}
-		want := f.FormatPolled(in, nil)
-		if parts, ok := f.FormatLimited(in, len(want), nil); !ok || !slices.Equal(parts, want) {
+		want := f.Format(nil, in)
+		if parts, ok := f.FormatLimited(nil, in, len(want)); !ok || !slices.Equal(parts, want) {
 			t.Errorf("%s: FormatLimited(exact=%d) = (%d parts, %v), want (%d, true)", tc.name, len(want), len(parts), ok, len(want))
 		}
-		if parts, ok := f.FormatLimited(in, len(want)-1, nil); ok || parts != nil {
+		if parts, ok := f.FormatLimited(nil, in, len(want)-1); ok || parts != nil {
 			t.Errorf("%s: FormatLimited(len-1=%d) = (%d parts, %v), want (nil, false)", tc.name, len(want)-1, len(parts), ok)
 		}
 	}

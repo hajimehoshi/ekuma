@@ -190,7 +190,7 @@ func IsCanonicalNumericString(key *Object) bool {
 	if len(s) > maxNumberStringLen {
 		return false
 	}
-	return numconv.NumberToString(numconv.StringToNumber(s, nil)) == s
+	return numconv.NumberToString(numconv.StringToNumber(nil, s)) == s
 }
 
 // AppendIndexRun appends the keys of the indices from i up to j to keys.

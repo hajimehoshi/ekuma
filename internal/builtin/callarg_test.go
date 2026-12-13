@@ -15,7 +15,7 @@ import (
 
 func evalTestScript(t *testing.T, cx *engine.ExecutionContext, name, src string) storage.Value {
 	t.Helper()
-	s, err := cx.ParseScript(name, wtf8.String(src), nil)
+	s, err := cx.ParseScript(nil, name, wtf8.String(src))
 	if err != nil {
 		t.Fatalf("ParseScript(%s): %v", name, err)
 	}

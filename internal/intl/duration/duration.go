@@ -186,7 +186,7 @@ func (o *Options) nextUnitFractional(unit int) bool {
 // decimal returns the exact decimal value of r, which has a denominator that divides 10^9.
 func decimal(r *big.Rat) number.Decimal {
 	s := strings.TrimRight(r.FloatString(9), "0")
-	return number.Parse(strings.TrimSuffix(s, "."), nil)
+	return number.Parse(nil, strings.TrimSuffix(s, "."))
 }
 
 // numberOptions returns the options of a NumberFormat with the default options of the
@@ -251,7 +251,7 @@ func (f *Formatter) formatNumeric(i int, x number.Decimal, separator string, sig
 	if i == Seconds {
 		f.o.setFractionDigits(&no)
 	}
-	numParts := f.baseNum.FormatWithOptions(&no, x, nil)
+	numParts := f.baseNum.FormatWithOptions(nil, &no, x)
 	unit := singular(i)
 	extra := 0
 	if separator != "" {
@@ -372,7 +372,7 @@ func (f *Formatter) Format(d *Duration) []part {
 			no.Style = "unit"
 			no.Unit = singular(i)
 			no.UnitDisplay = uo.Style
-			result = append(result, withUnit(f.baseNum.FormatWithOptions(&no, x, nil), singular(i)))
+			result = append(result, withUnit(f.baseNum.FormatWithOptions(nil, &no, x), singular(i)))
 			continue
 		}
 		no := o.numberOptions()
@@ -413,7 +413,7 @@ func (f *Formatter) Format(d *Duration) []part {
 			no.Style = "unit"
 			no.Unit = singular(i)
 			no.UnitDisplay = uo.Style
-			result = append(result, withUnit(f.baseNum.FormatWithOptions(&no, x, nil), singular(i)))
+			result = append(result, withUnit(f.baseNum.FormatWithOptions(nil, &no, x), singular(i)))
 		}
 		break
 	}
@@ -438,7 +438,7 @@ func (f *Formatter) listParts(partitioned [][]part) []part {
 	}
 	var out []part
 	j := 0
-	for _, lp := range f.listFmt.FormatPolled(strs, nil) {
+	for _, lp := range f.listFmt.Format(nil, strs) {
 		if lp.Type == "element" {
 			out = append(out, partitioned[j]...)
 			j++

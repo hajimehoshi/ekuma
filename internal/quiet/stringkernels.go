@@ -45,14 +45,14 @@ func StringIndexOfKernel(q Context, this, sub storage.Value) (storage.Value, boo
 	if !this.IsString() || !sub.IsString() {
 		return storage.Undefined, false
 	}
-	return storage.Number(float64(this.UnitIndexOf(sub, 0, q.Poll))), true
+	return storage.Number(float64(this.UnitIndexOf(q.realm, sub, 0))), true
 }
 
 func StringIncludesKernel(q Context, this, sub storage.Value) (storage.Value, bool) {
 	if !this.IsString() || !sub.IsString() {
 		return storage.Undefined, false
 	}
-	return storage.Bool(this.UnitIndexOf(sub, 0, q.Poll) >= 0), true
+	return storage.Bool(this.UnitIndexOf(q.realm, sub, 0) >= 0), true
 }
 
 func StringSliceKernel1(q Context, this, start storage.Value) (storage.Value, bool) {

@@ -142,7 +142,7 @@ func runLazyPropertyOperation(t *testing.T, script string, lazy bool) string {
 
 func TestGlobalReadThroughLazyPrototype(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
-	declare, err := cx.ParseScript("declare", "let fromLazy = 2;", nil)
+	declare, err := cx.ParseScript(nil, "declare", "let fromLazy = 2;")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestObjectTagStringDoesNotCacheLongTags(t *testing.T) {
 
 func TestSealOrFreezePrivateShapeInvalidatesReadIC(t *testing.T) {
 	cx := newTestContext(t)
-	script, err := cx.ParseScript("seal_ic.js", wtf8.String(`
+	script, err := cx.ParseScript(nil, "seal_ic.js", wtf8.String(`
 		function read(o) { return o.x; }
 		// Make read(o) megamorphic so shapes are recorded in namedReads.
 		for (let i = 0; i < 16; i++) {
@@ -316,7 +316,7 @@ func TestSealOrFreezePrivateShapeInvalidatesReadIC(t *testing.T) {
 		const r6 = read(child);
 
 		[r1, r2, r3, r4, r5, r6].join(",");
-	`), nil)
+	`))
 	if err != nil {
 		t.Fatal(err)
 	}

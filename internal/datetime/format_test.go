@@ -84,7 +84,7 @@ func TestFormatCalendar(t *testing.T) {
 		},
 	} {
 		t.Run(tc.iso, func(t *testing.T) {
-			tv := datetime.Parse(tc.iso, zone)
+			tv := datetime.Parse(nil, tc.iso, zone)
 			if got := datetime.ISOString(tv); got != tc.iso {
 				t.Errorf("ISOString: got %q, want %q", got, tc.iso)
 			}

@@ -11,6 +11,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 func TestParse(t *testing.T) {
@@ -86,7 +87,7 @@ func TestParse(t *testing.T) {
 			want: "NaN",
 		},
 	} {
-		d := number.Parse(tc.in, nil)
+		d := number.Parse(nil, tc.in)
 		var got string
 		switch {
 		case d.IsNaN():
@@ -187,7 +188,7 @@ func TestParseLargeExponentArithmetic(t *testing.T) {
 			want:   "Infinity",
 		},
 	} {
-		exp := number.ParseExponent(tc.expStr, tc.expNeg, nil)
+		exp := number.ParseExponent(nil, tc.expStr, tc.expNeg)
 		d := number.DecimalFromAdjusted(tc.digits, exp, tc.adj)
 		var got string
 		switch {
@@ -241,7 +242,7 @@ func TestParsePoll(t *testing.T) {
 		},
 	} {
 		polls := 0
-		got := number.Parse(tc.in, func() { polls++ }).String()
+		got := number.Parse(poll.Func(func() { polls++ }), tc.in).String()
 		if got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
@@ -254,7 +255,7 @@ func TestParsePoll(t *testing.T) {
 					t.Errorf("%s: parse did not stop on poll panic", tc.name)
 				}
 			}()
-			number.Parse(tc.in, func() { panic(stop{}) })
+			number.Parse(poll.Func(func() { panic(stop{}) }), tc.in)
 		}()
 	}
 }
@@ -331,7 +332,7 @@ func TestFormatToString(t *testing.T) {
 			want: "1.01",
 		},
 	} {
-		got, _ := tc.digits.FormatToStringPolled(number.Parse(tc.in, nil), nil)
+		got, _ := tc.digits.FormatToString(nil, number.Parse(nil, tc.in))
 		if got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
@@ -534,11 +535,11 @@ func TestFormat(t *testing.T) {
 		},
 	} {
 		f := number.NewFormatter(&tc.o)
-		x := number.Parse(tc.in, nil)
-		if got := f.FormatToString(x, nil); got != tc.want {
+		x := number.Parse(nil, tc.in)
+		if got := f.FormatToString(nil, x); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
-		if got := number.StringPolled(f.Format(x, nil), nil); got != tc.want {
+		if got := number.String(nil, f.Format(nil, x)); got != tc.want {
 			t.Errorf("%s: the parts make %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -575,7 +576,7 @@ func TestCompactPatternSelection(t *testing.T) {
 			want: "1,1 millier",
 		},
 	} {
-		if got := f.FormatToString(number.Parse(tc.in, nil), nil); got != tc.want {
+		if got := f.FormatToString(nil, number.Parse(nil, tc.in)); got != tc.want {
 			t.Errorf("formatting %s: got %q, want %q", tc.in, got, tc.want)
 		}
 	}
@@ -584,7 +585,7 @@ func TestCompactPatternSelection(t *testing.T) {
 // TestFormatPoll checks that the poll function can stop the formatting of a long number.
 func TestFormatPoll(t *testing.T) {
 	type stop struct{}
-	x := number.FromIntegerPolled(strings.Repeat("9", 1<<20), nil)
+	x := number.FromInteger(nil, strings.Repeat("9", 1<<20))
 	cases := []struct {
 		name string
 		opts number.Options
@@ -680,9 +681,9 @@ func TestFormatPoll(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := number.NewFormatter(&tc.opts)
-			for _, format := range []func(func()){
-				func(poll func()) { f.Format(x, poll) },
-				func(poll func()) { f.FormatToString(x, poll) },
+			for _, format := range []func(poll.Poller){
+				func(p poll.Poller) { f.Format(p, x) },
+				func(p poll.Poller) { f.FormatToString(p, x) },
 			} {
 				func() {
 					defer func() {
@@ -690,12 +691,12 @@ func TestFormatPoll(t *testing.T) {
 							t.Errorf("the formatting did not stop")
 						}
 					}()
-					format(func() { panic(stop{}) })
+					format(poll.Func(func() { panic(stop{}) }))
 				}()
 			}
 		})
 	}
-	t.Run("FromIntegerPolled", func(t *testing.T) {
+	t.Run("FromInteger", func(t *testing.T) {
 		raw := "1" + strings.Repeat("0", 1<<18)
 		var stopped bool
 		func() {
@@ -704,10 +705,10 @@ func TestFormatPoll(t *testing.T) {
 					stopped = true
 				}
 			}()
-			number.FromIntegerPolled(raw, func() { panic(stop{}) })
+			number.FromInteger(poll.Func(func() { panic(stop{}) }), raw)
 		}()
 		if !stopped {
-			t.Errorf("FromIntegerPolled did not stop")
+			t.Errorf("FromInteger did not stop")
 		}
 	})
 }
@@ -720,7 +721,7 @@ func TestScientificEngineeringShiftPointGuard(t *testing.T) {
 		RoundingIncrement:     1,
 		RoundingMode:          "halfExpand",
 	}
-	big := number.FromIntegerPolled("1"+strings.Repeat("0", 50000), nil)
+	big := number.FromInteger(nil, "1"+strings.Repeat("0", 50000))
 	for _, tc := range []struct {
 		name string
 		opts number.Options
@@ -754,30 +755,30 @@ func TestScientificEngineeringShiftPointGuard(t *testing.T) {
 		{
 			name: "unit scientific singular",
 			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "unit", Unit: "meter", UnitDisplay: "long", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
-			x:    number.FromIntegerPolled("1", nil),
+			x:    number.FromInteger(nil, "1"),
 			want: "1E0 meter",
 		},
 		{
 			name: "unit scientific plural",
 			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "unit", Unit: "meter", UnitDisplay: "long", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
-			x:    number.FromIntegerPolled("1000", nil),
+			x:    number.FromInteger(nil, "1000"),
 			want: "1E3 meters",
 		},
 		{
 			name: "currency name scientific singular",
 			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "currency", Currency: "USD", CurrencyDisplay: "name", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
-			x:    number.FromIntegerPolled("1", nil),
+			x:    number.FromInteger(nil, "1"),
 			want: "1E0 US dollar",
 		},
 		{
 			name: "currency name scientific plural",
 			opts: number.Options{Locale: "en", NumberingSystem: "latn", Style: "currency", Currency: "USD", CurrencyDisplay: "name", Notation: "scientific", UseGrouping: "auto", SignDisplay: "auto", Digits: digits},
-			x:    number.FromIntegerPolled("1000", nil),
+			x:    number.FromInteger(nil, "1000"),
 			want: "1E3 US dollars",
 		},
 	} {
 		f := number.NewFormatter(&tc.opts)
-		if got := f.FormatToString(tc.x, nil); got != tc.want {
+		if got := f.FormatToString(nil, tc.x); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -785,7 +786,7 @@ func TestScientificEngineeringShiftPointGuard(t *testing.T) {
 
 func TestFormatLargeExponentPluralAllocations(t *testing.T) {
 	const exp = 100000
-	big := number.FromIntegerPolled("1"+strings.Repeat("0", exp), nil)
+	big := number.FromInteger(nil, "1"+strings.Repeat("0", exp))
 	digits := number.Digits{
 		MinimumIntegerDigits:  1,
 		MaximumFractionDigits: 3,
@@ -821,14 +822,14 @@ func TestFormatLargeExponentPluralAllocations(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := number.NewFormatter(&tc.opts)
-			if got := f.FormatToString(big, nil); got != tc.want {
+			if got := f.FormatToString(nil, big); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 			const runs = 100
 			var before, after runtime.MemStats
 			runtime.ReadMemStats(&before)
 			for range runs {
-				if got := f.FormatToString(big, nil); got != tc.want {
+				if got := f.FormatToString(nil, big); got != tc.want {
 					t.Fatalf("got %q, want %q", got, tc.want)
 				}
 			}
@@ -847,11 +848,11 @@ func TestFormatLargeExponentPluralAllocations(t *testing.T) {
 			if len(s) > 30 {
 				t.Fatalf("plural string len = %d, want <= 30", len(s))
 			}
-			if got := plural.SelectPolled("fr", false, s, e, nil); got != "many" {
-				t.Errorf("plural.SelectPolled(fr, %q, %d, nil) = %q, want %q", s, e, got, "many")
+			if got := plural.Select(nil, "fr", false, s, e); got != "many" {
+				t.Errorf("plural.Select(fr, %q, %d, nil) = %q, want %q", s, e, got, "many")
 			}
-			if got := plural.SelectPolled("en", false, s, e, nil); got != "other" {
-				t.Errorf("plural.SelectPolled(en, %q, %d, nil) = %q, want %q", s, e, got, "other")
+			if got := plural.Select(nil, "en", false, s, e); got != "other" {
+				t.Errorf("plural.Select(en, %q, %d, nil) = %q, want %q", s, e, got, "other")
 			}
 			const runs = 100
 			var before, after runtime.MemStats
@@ -865,11 +866,11 @@ func TestFormatLargeExponentPluralAllocations(t *testing.T) {
 				t.Errorf("allocated %d bytes/op, want <= 4096", bytesPerOp)
 			}
 
-			bigPlus3 := number.FromIntegerPolled("1"+strings.Repeat("0", exp+3), nil)
-			bigNeg := number.FromIntegerPolled("-1"+strings.Repeat("0", exp), nil)
-			s1, e1, id1 := pf.FormatWithIdentity(big)
-			s2, e2, id2 := pf.FormatWithIdentity(bigPlus3)
-			_, _, idNeg := pf.FormatWithIdentity(bigNeg)
+			bigPlus3 := number.FromInteger(nil, "1"+strings.Repeat("0", exp+3))
+			bigNeg := number.FromInteger(nil, "-1"+strings.Repeat("0", exp))
+			s1, e1, id1 := pf.FormatWithIdentity(nil, big)
+			s2, e2, id2 := pf.FormatWithIdentity(nil, bigPlus3)
+			_, _, idNeg := pf.FormatWithIdentity(nil, bigNeg)
 			if s1 != s || e1 != e {
 				t.Errorf("FormatWithIdentity(big) = (%q, %d), want (%q, %d)", s1, e1, s, e)
 			}
@@ -928,26 +929,26 @@ func TestPluralFormatterZeroRounded(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.notation+"/minF0", func(t *testing.T) {
 			pf := number.NewPluralFormatter("ru", tc.notation, false, digitsInt)
-			s0, e0, id0 := pf.FormatWithIdentity(number.Parse("0", nil))
+			s0, e0, id0 := pf.FormatWithIdentity(nil, number.Parse(nil, "0"))
 			if s0 != "0" || e0 != 0 {
 				t.Fatalf("FormatWithIdentity(0) = (%q, %d), want (%q, 0)", s0, e0, "0")
 			}
 			for _, in := range tc.inputs {
-				s, e, id := pf.FormatWithIdentity(number.Parse(in, nil))
+				s, e, id := pf.FormatWithIdentity(nil, number.Parse(nil, in))
 				if s != "0" || e != 0 {
 					t.Errorf("FormatWithIdentity(%s) = (%q, %d), want (%q, 0)", in, s, e, "0")
 				}
 				if id != id0 {
 					t.Errorf("FormatWithIdentity(%s) identity != identity(0)", in)
 				}
-				if got := plural.SelectPolled("ru", false, s, e, nil); got != "many" {
-					t.Errorf("plural.SelectPolled(ru, %q, %d, nil) for %s = %q, want %q", s, e, in, got, "many")
+				if got := plural.Select(nil, "ru", false, s, e); got != "many" {
+					t.Errorf("plural.Select(ru, %q, %d, nil) for %s = %q, want %q", s, e, in, got, "many")
 				}
 			}
 			if tc.hugeExp > 0 {
 				// Huge exponent that rounds to zero stays O(1) and matches zero identity.
-				big := number.FromIntegerPolled("1"+strings.Repeat("0", tc.hugeExp), nil)
-				sb, eb, idb := pf.FormatWithIdentity(big)
+				big := number.FromInteger(nil, "1"+strings.Repeat("0", tc.hugeExp))
+				sb, eb, idb := pf.FormatWithIdentity(nil, big)
 				if sb != "0" || eb != 0 || idb != id0 {
 					t.Errorf("FormatWithIdentity(1e%d) = (%q, %d, equal=%v), want (%q, 0, true)", tc.hugeExp, sb, eb, idb == id0, "0")
 				}
@@ -956,20 +957,20 @@ func TestPluralFormatterZeroRounded(t *testing.T) {
 
 		t.Run(tc.notation+"/minF2", func(t *testing.T) {
 			pf := number.NewPluralFormatter("ru", tc.notation, false, digitsFrac)
-			s0, e0, id0 := pf.FormatWithIdentity(number.Parse("0", nil))
+			s0, e0, id0 := pf.FormatWithIdentity(nil, number.Parse(nil, "0"))
 			if s0 != "0.00" || e0 != 0 {
 				t.Fatalf("FormatWithIdentity(0) = (%q, %d), want (%q, 0)", s0, e0, "0.00")
 			}
 			for _, in := range tc.inputs {
-				s, e, id := pf.FormatWithIdentity(number.Parse(in, nil))
+				s, e, id := pf.FormatWithIdentity(nil, number.Parse(nil, in))
 				if s != "0.00" || e != 0 {
 					t.Errorf("FormatWithIdentity(%s) = (%q, %d), want (%q, 0)", in, s, e, "0.00")
 				}
 				if id != id0 {
 					t.Errorf("FormatWithIdentity(%s) identity != identity(0)", in)
 				}
-				if got := plural.SelectPolled("ru", false, s, e, nil); got != "other" {
-					t.Errorf("plural.SelectPolled(ru, %q, %d, nil) for %s = %q, want %q", s, e, in, got, "other")
+				if got := plural.Select(nil, "ru", false, s, e); got != "other" {
+					t.Errorf("plural.Select(ru, %q, %d, nil) for %s = %q, want %q", s, e, in, got, "other")
 				}
 			}
 		})
@@ -987,8 +988,8 @@ func TestPluralFormatterZeroRounded(t *testing.T) {
 		SignDisplay:     "auto",
 		Digits:          digitsInt,
 	})
-	zeroUnit := f.FormatToString(number.Parse("0", nil), nil)
-	negExpUnit := f.FormatToString(number.Parse("0.1", nil), nil)
+	zeroUnit := f.FormatToString(nil, number.Parse(nil, "0"))
+	negExpUnit := f.FormatToString(nil, number.Parse(nil, "0.1"))
 	// Both select the "many" unit form ("метров"), differing only in the exponent part.
 	if !strings.HasSuffix(zeroUnit, "метров") {
 		t.Fatalf("FormatToString(0) = %q, want suffix %q", zeroUnit, "метров")
@@ -1054,12 +1055,12 @@ func TestComputeExponentNegativeDirectionalRounding(t *testing.T) {
 			SignDisplay:     "auto",
 			Digits:          digits,
 		})
-		x := number.Parse(tc.in, nil)
-		if got := f.FormatToString(x, nil); got != tc.wantFormat {
+		x := number.Parse(nil, tc.in)
+		if got := f.FormatToString(nil, x); got != tc.wantFormat {
 			t.Errorf("Formatter(%s, %s).FormatToString(%s) = %q, want %q", tc.notation, tc.mode, tc.in, got, tc.wantFormat)
 		}
 		pf := number.NewPluralFormatter("en", tc.notation, false, digits)
-		gotS, gotExp, _ := pf.FormatWithIdentity(x)
+		gotS, gotExp, _ := pf.FormatWithIdentity(nil, x)
 		if gotS != tc.wantPlural || gotExp != tc.wantExp {
 			t.Errorf("PluralFormatter(%s, %s).FormatWithIdentity(%s) = (%q, %d), want (%q, %d)", tc.notation, tc.mode, tc.in, gotS, gotExp, tc.wantPlural, tc.wantExp)
 		}
@@ -1067,7 +1068,7 @@ func TestComputeExponentNegativeDirectionalRounding(t *testing.T) {
 }
 
 func BenchmarkFormatScientificLargeExponent(b *testing.B) {
-	x := number.FromIntegerPolled("1"+strings.Repeat("0", 50000), nil)
+	x := number.FromInteger(nil, "1"+strings.Repeat("0", 50000))
 	for _, tc := range []struct {
 		name            string
 		style           string
@@ -1094,7 +1095,7 @@ func BenchmarkFormatScientificLargeExponent(b *testing.B) {
 			})
 			b.ReportAllocs()
 			for b.Loop() {
-				_ = f.FormatToString(x, nil)
+				_ = f.FormatToString(nil, x)
 			}
 		})
 	}
@@ -1108,7 +1109,7 @@ func BenchmarkFormatForPluralCompact(b *testing.B) {
 		RoundingIncrement:     1,
 		RoundingMode:          "halfExpand",
 	}
-	x := number.Parse("1234567", nil)
+	x := number.Parse(nil, "1234567")
 	b.Run("FormatForPlural", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
@@ -1147,7 +1148,7 @@ func BenchmarkNumberFormatHotPaths(b *testing.B) {
 		x := number.FromFloat(1234.56)
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = f.FormatToString(x, nil)
+			_ = f.FormatToString(nil, x)
 		}
 	})
 	b.Run("NegativeDecimal", func(b *testing.B) {
@@ -1163,7 +1164,7 @@ func BenchmarkNumberFormatHotPaths(b *testing.B) {
 		x := number.FromFloat(-1234.56)
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = f.FormatToString(x, nil)
+			_ = f.FormatToString(nil, x)
 		}
 	})
 	b.Run("CompactShort", func(b *testing.B) {
@@ -1180,7 +1181,7 @@ func BenchmarkNumberFormatHotPaths(b *testing.B) {
 		x := number.FromFloat(1234567)
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = f.FormatToString(x, nil)
+			_ = f.FormatToString(nil, x)
 		}
 	})
 }
@@ -1208,7 +1209,7 @@ func TestCompactAutoGroupingUsesMin2(t *testing.T) {
 		SignDisplay:     "auto",
 		Digits:          digits,
 	})
-	if got, want := fAuto.FormatToString(number.FromFloat(-9007199254740991), nil), "-9007TB"; got != want {
+	if got, want := fAuto.FormatToString(nil, number.FromFloat(-9007199254740991)), "-9007TB"; got != want {
 		t.Errorf("compact useGrouping=auto: got %q, want %q", got, want)
 	}
 	fAlways := number.NewFormatter(&number.Options{
@@ -1223,7 +1224,7 @@ func TestCompactAutoGroupingUsesMin2(t *testing.T) {
 		SignDisplay:     "auto",
 		Digits:          digits,
 	})
-	if got, want := fAlways.FormatToString(number.FromFloat(-9007199254740991), nil), "-9,007TB"; got != want {
+	if got, want := fAlways.FormatToString(nil, number.FromFloat(-9007199254740991)), "-9,007TB"; got != want {
 		t.Errorf("compact useGrouping=always: got %q, want %q", got, want)
 	}
 }
@@ -1249,7 +1250,7 @@ func TestUnitPartsTrimBidiControlsToLiteral(t *testing.T) {
 			SignDisplay:     "exceptZero",
 			Digits:          digits,
 		})
-		parts := f.Format(number.FromFloat(0.004), nil)
+		parts := f.Format(nil, number.FromFloat(0.004))
 		last := parts[len(parts)-1]
 		prev := parts[len(parts)-2]
 		if prev.Type != "literal" || prev.Value != "\u200e " || last.Type != "unit" || last.Value != "km/h" {
@@ -1268,7 +1269,7 @@ func TestUnitPartsTrimBidiControlsToLiteral(t *testing.T) {
 			SignDisplay:     "always",
 			Digits:          digits,
 		})
-		parts := f.Format(number.FromFloat(-0.001), nil)
+		parts := f.Format(nil, number.FromFloat(-0.001))
 		if parts[0].Type != "unit" || parts[0].Value != "B" || parts[1].Type != "literal" || parts[1].Value != "\u200f\u200e" {
 			t.Errorf("got leading parts %+v, %+v; want unit %q + literal %q", parts[0], parts[1], "B", "\u200f\u200e")
 		}
@@ -1287,7 +1288,7 @@ func TestUnitPartsTrimBidiControlsToLiteral(t *testing.T) {
 			SignDisplay:     "never",
 			Digits:          digits,
 		})
-		parts := f.Format(number.FromFloat(-1234.5), nil)
+		parts := f.Format(nil, number.FromFloat(-1234.5))
 		last := parts[len(parts)-1]
 		prev := parts[len(parts)-2]
 		if prev.Type != "currency" || prev.Value != "د.ك." || last.Type != "literal" || last.Value != "\u200f" {
@@ -1351,7 +1352,7 @@ func TestFormatRangeCompactCollapse(t *testing.T) {
 				SignDisplay:     "auto",
 				Digits:          digits,
 			})
-			parts := f.FormatRange(number.Parse(tc.x, nil), number.Parse(tc.y, nil), nil)
+			parts := f.FormatRange(nil, number.Parse(nil, tc.x), number.Parse(nil, tc.y))
 			var b strings.Builder
 			for _, p := range parts {
 				b.WriteString(p.Value)
@@ -1378,29 +1379,29 @@ func TestFormatLimitedStrictBounds(t *testing.T) {
 		RoundingIncrement:     1,
 		RoundingMode:          "halfExpand",
 	})
-	huge := number.FromIntegerPolled("1"+strings.Repeat("0", 50000), nil)
-	huge2 := number.FromIntegerPolled("2"+strings.Repeat("0", 50000), nil)
+	huge := number.FromInteger(nil, "1"+strings.Repeat("0", 50000))
+	huge2 := number.FromInteger(nil, "2"+strings.Repeat("0", 50000))
 
 	for _, limit := range []int{-1, 0} {
 		var polls int
-		poll := func() { polls++ }
+		p := poll.Func(func() { polls++ })
 
-		if ps, ok := f.FormatLimited(huge, limit, 10, poll); ok || ps != nil {
+		if ps, ok := f.FormatLimited(p, huge, limit, 10); ok || ps != nil {
 			t.Errorf("FormatLimited(huge, maxBytes=%d, 10) = (%d parts, %v), want (nil, false)", limit, len(ps), ok)
 		}
-		if ps, ok := f.FormatLimited(huge, 10, limit, poll); ok || ps != nil {
+		if ps, ok := f.FormatLimited(p, huge, 10, limit); ok || ps != nil {
 			t.Errorf("FormatLimited(huge, 10, maxParts=%d) = (%d parts, %v), want (nil, false)", limit, len(ps), ok)
 		}
-		if s, ok := f.FormatToStringLimited(huge, limit, poll); ok || s != "" {
+		if s, ok := f.FormatToStringLimited(p, huge, limit); ok || s != "" {
 			t.Errorf("FormatToStringLimited(huge, maxBytes=%d) = (%d bytes, %v), want (\"\", false)", limit, len(s), ok)
 		}
-		if ps, ok := f.FormatRangeLimited(huge, huge2, limit, 10, poll); ok || ps != nil {
+		if ps, ok := f.FormatRangeLimited(p, huge, huge2, limit, 10); ok || ps != nil {
 			t.Errorf("FormatRangeLimited(huge, huge2, maxBytes=%d, 10) = (%d parts, %v), want (nil, false)", limit, len(ps), ok)
 		}
-		if ps, ok := f.FormatRangeLimited(huge, huge2, 10, limit, poll); ok || ps != nil {
+		if ps, ok := f.FormatRangeLimited(p, huge, huge2, 10, limit); ok || ps != nil {
 			t.Errorf("FormatRangeLimited(huge, huge2, 10, maxParts=%d) = (%d parts, %v), want (nil, false)", limit, len(ps), ok)
 		}
-		if s, ok := f.FormatRangeToStringLimited(huge, huge2, limit, poll); ok || s != "" {
+		if s, ok := f.FormatRangeToStringLimited(p, huge, huge2, limit); ok || s != "" {
 			t.Errorf("FormatRangeToStringLimited(huge, huge2, maxBytes=%d) = (%d bytes, %v), want (\"\", false)", limit, len(s), ok)
 		}
 		if polls != 0 {
@@ -1411,13 +1412,13 @@ func TestFormatLimitedStrictBounds(t *testing.T) {
 	// Unbounded convenience wrappers continue to succeed via math.MaxInt.
 	x := number.FromFloat(1234.5)
 	y := number.FromFloat(6789.5)
-	if got := number.StringPolled(f.Format(x, nil), nil); got != "1,234.5" {
-		t.Errorf("StringPolled(Format(1234.5)) = %q, want %q", got, "1,234.5")
+	if got := number.String(nil, f.Format(nil, x)); got != "1,234.5" {
+		t.Errorf("String(Format(1234.5)) = %q, want %q", got, "1,234.5")
 	}
-	if got := f.FormatToString(x, nil); got != "1,234.5" {
+	if got := f.FormatToString(nil, x); got != "1,234.5" {
 		t.Errorf("FormatToString(1234.5) = %q, want %q", got, "1,234.5")
 	}
-	if got := f.FormatRange(x, y, nil); len(got) == 0 {
+	if got := f.FormatRange(nil, x, y); len(got) == 0 {
 		t.Errorf("FormatRange(1234.5, 6789.5) returned empty parts")
 	}
 }

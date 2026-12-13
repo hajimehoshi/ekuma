@@ -17,7 +17,7 @@ import (
 func TestUint8ArrayBase64Options(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	s, err := cx.ParseScript("base64_options.js", wtf8.String(`
+	s, err := cx.ParseScript(nil, "base64_options.js", wtf8.String(`
 		const results = [];
 
 		// Default / undefined / {} results match.
@@ -123,7 +123,7 @@ func TestUint8ArrayBase64Options(t *testing.T) {
 		}
 
 		results.join("|");
-	`), nil)
+	`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestUint8ArrayBase64Options(t *testing.T) {
 func TestUint8ArrayBase64HexRoundTrip(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	s, err := cx.ParseScript("base64_hex_roundtrip.js", wtf8.String(`
+	s, err := cx.ParseScript(nil, "base64_hex_roundtrip.js", wtf8.String(`
 		// Empty inputs produce non-detached zero-length ArrayBuffers.
 		for (const u of [Uint8Array.fromBase64(""), Uint8Array.fromHex("")]) {
 			if (u.length !== 0 || u.buffer.byteLength !== 0 || u.buffer.detached) {
@@ -194,7 +194,7 @@ func TestUint8ArrayBase64HexRoundTrip(t *testing.T) {
 			}
 		}
 		true;
-	`), nil)
+	`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,19 +262,19 @@ func BenchmarkUint8ArrayBase64(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
-			setup, err := cx.ParseScript("setup.js", wtf8.String(`
+			setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(`
 				var u8 = new Uint8Array([72, 101, 108, 108, 111, 44, 32, 87, 111, 114, 108, 100, 33, 0, 1, 2]);
 				var encoded = u8.toBase64();
 				var dst = new Uint8Array(u8.length);
 				var emptyOpts = {};
-			`), nil)
+			`))
 			if err != nil {
 				b.Fatal(err)
 			}
 			if _, _, err := setup.ScriptEvaluation(); err != nil {
 				b.Fatal(err)
 			}
-			fnScript, err := cx.ParseScript("bench.js", wtf8.String(`(function() { return `+tc.src+`; })`), nil)
+			fnScript, err := cx.ParseScript(nil, "bench.js", wtf8.String(`(function() { return `+tc.src+`; })`))
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -308,17 +308,17 @@ func BenchmarkUint8ArrayHex(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
-			setup, err := cx.ParseScript("setup.js", wtf8.String(`
+			setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(`
 				var u8 = new Uint8Array([72, 101, 108, 108, 111, 44, 32, 87, 111, 114, 108, 100, 33, 0, 1, 2]);
 				var encoded = u8.toHex();
-			`), nil)
+			`))
 			if err != nil {
 				b.Fatal(err)
 			}
 			if _, _, err := setup.ScriptEvaluation(); err != nil {
 				b.Fatal(err)
 			}
-			fnScript, err := cx.ParseScript("bench.js", wtf8.String(`(function() { return `+tc.src+`; })`), nil)
+			fnScript, err := cx.ParseScript(nil, "bench.js", wtf8.String(`(function() { return `+tc.src+`; })`))
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -361,7 +361,7 @@ func TestBase64HexInterrupt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
-			s, err := cx.ParseScript("test.js", wtf8.String(tc.src), nil)
+			s, err := cx.ParseScript(nil, "test.js", wtf8.String(tc.src))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/srcpos"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -59,10 +60,10 @@ func TestPosition(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			lines := srcpos.NewTable(tc.src)
 			for _, p := range tc.positions {
-				if line, column := srcpos.PositionPoll(tc.src, int(p.offset), nil); line != p.line || column != p.column {
+				if line, column := srcpos.Position(nil, tc.src, int(p.offset)); line != p.line || column != p.column {
 					t.Errorf("Position(%d): got %d:%d, want %d:%d", p.offset, line, column, p.line, p.column)
 				}
-				if line, column := lines.PositionPoll(p.offset, nil); line != p.line || column != p.column {
+				if line, column := lines.Position(nil, p.offset); line != p.line || column != p.column {
 					t.Errorf("Table.Position(%d): got %d:%d, want %d:%d", p.offset, line, column, p.line, p.column)
 				}
 			}
@@ -95,8 +96,8 @@ func TestTable(t *testing.T) {
 
 			lines := srcpos.NewTable(tc.src)
 			for _, o := range offsets {
-				wantLine, wantColumn := srcpos.PositionPoll(tc.src, o, nil)
-				if line, column := lines.PositionPoll(int32(o), nil); line != wantLine || column != wantColumn {
+				wantLine, wantColumn := srcpos.Position(nil, tc.src, o)
+				if line, column := lines.Position(nil, int32(o)); line != wantLine || column != wantColumn {
 					t.Errorf("Table.Position(%d): got %d:%d, want %d:%d", o, line, column, wantLine, wantColumn)
 				}
 			}
@@ -141,7 +142,7 @@ func TestSourceLineASCIIAndSeparators(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			tbl := srcpos.NewTable(tc.src)
-			text, line, col := tbl.SourceLinePoll(tc.offset, nil)
+			text, line, col := tbl.SourceLine(nil, tc.offset)
 			if text != tc.wantText || line != tc.wantLine || col != tc.wantCol {
 				t.Errorf("SourceLine(%d): got (%q, %d, %d), want (%q, %d, %d)", tc.offset, text, line, col, tc.wantText, tc.wantLine, tc.wantCol)
 			}
@@ -160,17 +161,17 @@ func TestTablePollInterruptAndRetry(t *testing.T) {
 				stopped = true
 			}
 		}()
-		tbl.PositionPoll(int32(len(src)-1), func() { panic(stop{}) })
+		tbl.Position(poll.Func(func() { panic(stop{}) }), int32(len(src)-1))
 	}()
 	if !stopped {
 		t.Fatalf("PositionPoll did not invoke poll on long source")
 	}
 	// A subsequent unpolled call must still succeed after the interrupted initialization.
-	line, col := tbl.PositionPoll(int32(len(src)-1), nil)
+	line, col := tbl.Position(nil, int32(len(src)-1))
 	if line != 2 || col != 40000 {
 		t.Errorf("Position after interrupted init: got (%d, %d), want (2, 40000)", line, col)
 	}
-	text, sline, scol := tbl.SourceLinePoll(int32(len(src)-1), nil)
+	text, sline, scol := tbl.SourceLine(nil, int32(len(src)-1))
 	if len(text) != 40000 || sline != 2 || scol != 40000 {
 		t.Errorf("SourceLine after interrupted init: got (len=%d, %d, %d), want (len=40000, 2, 40000)", len(text), sline, scol)
 	}
@@ -193,10 +194,10 @@ func TestPositionPoll(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var polls int
-			line, col := srcpos.PositionPoll(tc.src, len(tc.src)-1, func() {
+			line, col := srcpos.Position(poll.Func(func() {
 				polls++
-			})
-			wantLine, wantCol := srcpos.PositionPoll(tc.src, len(tc.src)-1, nil)
+			}), tc.src, len(tc.src)-1)
+			wantLine, wantCol := srcpos.Position(nil, tc.src, len(tc.src)-1)
 			if line != wantLine || col != wantCol {
 				t.Errorf("PositionPoll = (%d, %d), want (%d, %d)", line, col, wantLine, wantCol)
 			}
@@ -211,9 +212,9 @@ func TestPositionPoll(t *testing.T) {
 						stopped = true
 					}
 				}()
-				_, _ = srcpos.PositionPoll(tc.src, len(tc.src)-1, func() {
+				_, _ = srcpos.Position(poll.Func(func() {
 					panic(stop{})
-				})
+				}), tc.src, len(tc.src)-1)
 			}()
 			if !stopped {
 				t.Errorf("PositionPoll did not propagate poll panic")
@@ -229,6 +230,6 @@ func BenchmarkTableLocateASCII(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		t := srcpos.NewTable(src)
-		_, _ = t.PositionPoll(mid, nil)
+		_, _ = t.Position(nil, mid)
 	}
 }

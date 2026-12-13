@@ -95,7 +95,7 @@ func (cx *ExecutionContext) compileRegExp(r bytecode.RegExp) *regexp.Regexp {
 	if err != nil {
 		cx.ThrowSyntaxError(err.Error())
 	}
-	re, err := regexp.Compile(r.Pattern, flags, cx)
+	re, err := regexp.Compile(cx, r.Pattern, flags)
 	if err != nil {
 		cx.ThrowSyntaxError(err.Error())
 	}

@@ -107,7 +107,7 @@ func NewMapCopy(q Context, proto *storage.Object, iterable storage.Value) (*stor
 	if !iterationUnobservable(q, iterable.Object(), proto, q.intrinsic(storage.IntrinsicMapPrototypeEntries), q.intrinsic(storage.IntrinsicMapIteratorPrototype), q.intrinsic(storage.IntrinsicMapIteratorPrototypeNext)) {
 		return nil, false
 	}
-	return q.NewMapObject(proto, src.Clone(q.Poll)), true
+	return q.NewMapObject(proto, src.Clone(q.realm)), true
 }
 
 // NewSetCopy returns the Set that the constructor makes with proto from iterable when that calls
@@ -123,19 +123,19 @@ func NewSetCopy(q Context, proto *storage.Object, iterable storage.Value) (*stor
 	if !iterationUnobservable(q, iterable.Object(), proto, q.intrinsic(storage.IntrinsicSetPrototypeValues), q.intrinsic(storage.IntrinsicSetIteratorPrototype), q.intrinsic(storage.IntrinsicSetIteratorPrototypeNext)) {
 		return nil, false
 	}
-	return q.NewSetObject(proto, src.Clone(q.Poll)), true
+	return q.NewSetObject(proto, src.Clone(q.realm)), true
 }
 
 func MapDeleteKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 	if t := MapData(this); t != nil {
-		return storage.Bool(t.Delete(k, q.Poll)), true
+		return storage.Bool(t.Delete(q.realm, k)), true
 	}
 	return storage.Undefined, false
 }
 
 func MapGetKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 	if t := MapData(this); t != nil {
-		v, _ := t.Get(k, q.Poll)
+		v, _ := t.Get(q.realm, k)
 		return v, true
 	}
 	return storage.Undefined, false
@@ -143,13 +143,13 @@ func MapGetKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 
 func MapHasKernel(q Context, this, k storage.Value) (storage.Value, bool) {
 	if t := MapData(this); t != nil {
-		return storage.Bool(t.Has(k, q.Poll)), true
+		return storage.Bool(t.Has(q.realm, k)), true
 	}
 	return storage.Undefined, false
 }
 
 func MapSetKernel(q Context, this, k, v storage.Value) (storage.Value, bool) {
-	if t := MapData(this); t != nil && t.Set(k, v, q.Poll) {
+	if t := MapData(this); t != nil && t.Set(q.realm, k, v) {
 		return this, true
 	}
 	return storage.Undefined, false
@@ -166,7 +166,7 @@ func MapIteratorStep(q Context, iterator *storage.Object, it *mapIterator) (stor
 	if it.table == nil {
 		return storage.Undefined, false
 	}
-	k, v, ok := it.table.NextPolled(&it.cursor, q.Poll)
+	k, v, ok := it.table.Next(q.realm, &it.cursor)
 	if !ok {
 		it.Release()
 		return storage.Undefined, false
@@ -202,7 +202,7 @@ func MapIteratorPairStep(state any) (storage.Value, storage.Value, PairStep) {
 
 func SetAddKernel(q Context, this, v storage.Value) (storage.Value, bool) {
 	t := SetData(this)
-	if t == nil || !t.Add(v, q.Poll) {
+	if t == nil || !t.Add(q.realm, v) {
 		return storage.Undefined, false
 	}
 	return this, true
@@ -210,14 +210,14 @@ func SetAddKernel(q Context, this, v storage.Value) (storage.Value, bool) {
 
 func SetDeleteKernel(q Context, this, v storage.Value) (storage.Value, bool) {
 	if t := SetData(this); t != nil {
-		return storage.Bool(t.Delete(v, q.Poll)), true
+		return storage.Bool(t.Delete(q.realm, v)), true
 	}
 	return storage.Undefined, false
 }
 
 func SetHasKernel(q Context, this, v storage.Value) (storage.Value, bool) {
 	if t := SetData(this); t != nil {
-		return storage.Bool(t.Has(v, q.Poll)), true
+		return storage.Bool(t.Has(q.realm, v)), true
 	}
 	return storage.Undefined, false
 }
@@ -233,7 +233,7 @@ func SetIteratorStep(q Context, iterator *storage.Object, it *setIterator) (stor
 	if it.table == nil {
 		return storage.Undefined, false
 	}
-	k, _, ok := it.table.NextPolled(&it.cursor, q.Poll)
+	k, _, ok := it.table.Next(q.realm, &it.cursor)
 	if !ok {
 		it.Release()
 		return storage.Undefined, false

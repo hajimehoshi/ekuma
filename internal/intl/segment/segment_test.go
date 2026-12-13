@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/segment"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 func TestBoundaries(t *testing.T) {
@@ -70,7 +71,7 @@ func TestBoundaries(t *testing.T) {
 	} {
 		rs := []rune(tc.in)
 		var got []string
-		bs := segment.Boundaries(tc.g, rs, "", nil)
+		bs := segment.Boundaries(nil, tc.g, rs, "")
 		for i := 1; i < len(bs); i++ {
 			got = append(got, string(rs[bs[i-1].Index():bs[i].Index()]))
 		}
@@ -128,7 +129,7 @@ func TestIsWordLike(t *testing.T) {
 			want: false,
 		},
 	} {
-		bs := segment.Boundaries(segment.Word, []rune(tc.in), "", nil)
+		bs := segment.Boundaries(nil, segment.Word, []rune(tc.in), "")
 		if len(bs) != 2 {
 			t.Errorf("got %d segments for %q, want 1", len(bs)-1, tc.in)
 			continue
@@ -178,7 +179,7 @@ func TestBoundariesLongRuns(t *testing.T) {
 			want: []int32{0, 2*n + 3},
 		},
 	} {
-		if got := segment.Boundaries(tc.g, tc.in, "", nil); !slices.EqualFunc(got, tc.want, func(b segment.Boundary, i int32) bool {
+		if got := segment.Boundaries(nil, tc.g, tc.in, ""); !slices.EqualFunc(got, tc.want, func(b segment.Boundary, i int32) bool {
 			return b.Index() == i
 		}) {
 			t.Errorf("%s: got %d boundaries, want %d", tc.name, len(got), len(tc.want))
@@ -196,7 +197,7 @@ func TestBoundariesPoll(t *testing.T) {
 				t.Errorf("Boundaries did not stop")
 			}
 		}()
-		segment.Boundaries(g, []rune(input), "", func() { panic(stop{}) })
+		segment.Boundaries(poll.Func(func() { panic(stop{}) }), g, []rune(input), "")
 	}
 	t.Run("sentence", func(t *testing.T) {
 		check(t, segment.Sentence, strings.Repeat(" ", 1<<20))
@@ -218,9 +219,9 @@ func TestBoundariesPoll(t *testing.T) {
 		check(t, segment.Word, s)
 		rs := []rune(s)
 		var polls int
-		bs := segment.Boundaries(segment.Word, rs, "en", func() {
+		bs := segment.Boundaries(poll.Func(func() {
 			polls++
-		})
+		}), segment.Word, rs, "en")
 		if len(bs) != 2 || bs[0].Index() != 0 || bs[1].Index() != int32(len(rs)) {
 			t.Errorf("Boundaries(large single word) = %v, want [0 %d]", bs, len(rs))
 		}

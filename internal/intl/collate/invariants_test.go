@@ -111,7 +111,7 @@ func TestCollateStrictWeakOrderInvariants(t *testing.T) {
 		for _, os := range optionSets {
 			c := collate.New(loc, "sort", os.opts)
 			checkStrictWeakOrder(t, string(loc)+"/"+os.name, items, func(a, b wtf8.String) int {
-				return c.ComparePolled(a, b, nil)
+				return c.Compare(nil, a, b)
 			})
 		}
 	}

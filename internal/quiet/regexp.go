@@ -20,7 +20,7 @@ func (q Context) MatchRegExp(re *regexp.Regexp, s storage.Value, start int) []in
 	if !ascii && start > 0 && !s.IsShortString() {
 		m.SetPosition(str, s.RawObject().Seek(start))
 	}
-	return re.Match(m, str, start, q.realm)
+	return re.Match(q.realm, m, str, start)
 }
 
 // findRegExp is like [Context.MatchRegExp], but it finds the first match at start or after it
@@ -33,7 +33,7 @@ func (q Context) findRegExp(re *regexp.Regexp, s storage.Value, start int) []int
 	if !ascii && start > 0 && !s.IsShortString() {
 		m.SetPosition(str, s.RawObject().Seek(start))
 	}
-	return re.Find(m, str, start, q.realm)
+	return re.Find(q.realm, m, str, start)
 }
 
 // findRegExpBeforeEnd is like [Context.findRegExp], but when s is non-empty it only attempts
@@ -46,7 +46,7 @@ func (q Context) findRegExpBeforeEnd(re *regexp.Regexp, s storage.Value, start i
 	if !ascii && start > 0 && !s.IsShortString() {
 		m.SetPosition(str, s.RawObject().Seek(start))
 	}
-	return re.FindBeforeEnd(m, str, start, q.realm)
+	return re.FindBeforeEnd(q.realm, m, str, start)
 }
 
 // regExpMatchSpan returns the positions in the subject of the capture i of the last match, which

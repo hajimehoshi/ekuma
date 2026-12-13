@@ -6,20 +6,15 @@ package datetime
 import (
 	"math"
 	"strings"
-)
 
-// Parse returns the time value that the string s represents, or NaN. It accepts the
-// date time string format of ECMAScript, the formats of [String] and [UTCString], and some
-// common legacy formats. A time without an offset is local to tz, which must be non-nil.
-func Parse(s string, tz TimeZone) float64 {
-	return ParsePolled(s, tz, nil)
-}
+	"github.com/hajimehoshi/ekuma/internal/poll"
+)
 
 // ParseUTCOnly parses s without a local time zone. It reports false when s has no offset;
 // otherwise it returns the parsed time value (or NaN when invalid).
-func ParseUTCOnly(s string) (float64, bool) {
+func ParseUTCOnly(p poll.Poller, s string) (float64, bool) {
 	var u utcOnlyZone
-	t := ParsePolled(s, &u, nil)
+	t := Parse(p, s, &u)
 	if u.needed {
 		return math.NaN(), false
 	}
@@ -34,26 +29,23 @@ func (*utcOnlyZone) Offset(float64) (float64, string) {
 	return 0, ""
 }
 
-// poller checks whether a long parse should stop.
-type poller interface {
-	Poll()
-}
+type poller = poll.Poller
 
-// ParsePolled is like [Parse] and checks poll, if non-nil, while parsing a long string.
-// tz must be non-nil.
-func ParsePolled(s string, tz TimeZone, poll poller) float64 {
+// Parse returns the time value that the string s represents, or NaN, checking p
+// (if non-nil) while parsing a long string. tz must be non-nil.
+func Parse(p poll.Poller, s string, tz TimeZone) float64 {
 	if tz == nil {
-		panic("datetime: ParsePolled requires a non-nil TimeZone")
+		panic("datetime: Parse requires a non-nil TimeZone")
 	}
-	if f, ok := parseDateTime(s, tz, poll); ok {
+	if f, ok := parseDateTime(p, s, tz); ok {
 		return f
 	}
 	if len(s) >= 29 && (s[3] == ' ' || s[3] == ',') {
-		if f, ok := parseFormatted(s, tz, poll); ok {
+		if f, ok := parseFormatted(p, s, tz); ok {
 			return f
 		}
 	}
-	return parseLegacy(s, tz, poll)
+	return parseLegacy(p, s, tz)
 }
 
 // fields are the components of a parsed date. month is from 1 to 12.
@@ -251,7 +243,7 @@ func (sc *scanner) utcOffset(relaxed bool) (float64, bool) {
 }
 
 // parseDateTime parses ISO and space-separated date-time strings.
-func parseDateTime(s string, tz TimeZone, poll poller) (float64, bool) {
+func parseDateTime(poll poller, s string, tz TimeZone) (float64, bool) {
 	sc := scanner{
 		s:    s,
 		poll: poll,
@@ -349,7 +341,7 @@ func parseDateTime(s string, tz TimeZone, poll poller) (float64, bool) {
 }
 
 // parseFormatted parses the formats of String and UTCString.
-func parseFormatted(s string, tz TimeZone, poll poller) (float64, bool) {
+func parseFormatted(poll poller, s string, tz TimeZone) (float64, bool) {
 	if len(s) < 29 {
 		return 0, false
 	}
@@ -596,7 +588,7 @@ func (sc *scanner) legacyTime(f *fields) bool {
 }
 
 // parseLegacy parses the formats of [String] and [UTCString] and some common legacy formats.
-func parseLegacy(s string, tz TimeZone, poll poller) float64 {
+func parseLegacy(poll poller, s string, tz TimeZone) float64 {
 	nan := math.NaN()
 	sc := scanner{
 		s:    s,

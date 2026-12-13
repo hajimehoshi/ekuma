@@ -35,14 +35,14 @@ func BenchmarkTemporalPrepareCalendarFields(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
-			setup, err := cx.ParseScript("setup.js", wtf8.String(`var zdt = Temporal.ZonedDateTime.from("2025-06-15T10:30:00Z[UTC]");`), nil)
+			setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(`var zdt = Temporal.ZonedDateTime.from("2025-06-15T10:30:00Z[UTC]");`))
 			if err != nil {
 				b.Fatal(err)
 			}
 			if _, _, err := setup.ScriptEvaluation(); err != nil {
 				b.Fatal(err)
 			}
-			fnScript, err := cx.ParseScript("bench.js", wtf8.String(`(function() { return `+tc.src+`; })`), nil)
+			fnScript, err := cx.ParseScript(nil, "bench.js", wtf8.String(`(function() { return `+tc.src+`; })`))
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -63,7 +63,7 @@ func TestTemporalPrepareCalendarFieldsOrder(t *testing.T) {
 	temporal.SetCalendars(calendar.Temporal)
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	s, err := cx.ParseScript("order.js", wtf8.String(`
+	s, err := cx.ParseScript(nil, "order.js", wtf8.String(`
 		function recordOrder(cal, fn) {
 			const seen = [];
 			const bag = new Proxy({year: 2025, month: 6, day: 15, hour: 10, minute: 30, timeZone: "UTC", calendar: cal}, {
@@ -81,7 +81,7 @@ func TestTemporalPrepareCalendarFieldsOrder(t *testing.T) {
 			recordOrder("iso8601", b => Temporal.ZonedDateTime.from(b)),
 			recordOrder("gregory", b => Temporal.ZonedDateTime.from(b)),
 		].join("|");
-	`), nil)
+	`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func BenchmarkTemporalAllocOptimizations(b *testing.B) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
 			if tc.setup != "" {
-				setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup), nil)
+				setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(tc.setup))
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -137,7 +137,7 @@ func BenchmarkTemporalAllocOptimizations(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
-			fnScript, err := cx.ParseScript("bench.js", wtf8.String(`(function() { return `+tc.src+`; })`), nil)
+			fnScript, err := cx.ParseScript(nil, "bench.js", wtf8.String(`(function() { return `+tc.src+`; })`))
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -157,7 +157,7 @@ func BenchmarkTemporalAllocOptimizations(b *testing.B) {
 func TestTemporalEpochNanosecondsBoundaries(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	s, err := cx.ParseScript("epoch_ns.js", wtf8.String(`
+	s, err := cx.ParseScript(nil, "epoch_ns.js", wtf8.String(`
 		const cases = [
 			0n,
 			1n,
@@ -192,7 +192,7 @@ func TestTemporalEpochNanosecondsBoundaries(t *testing.T) {
 			}
 		}
 		"ok";
-	`), nil)
+	`))
 	if err != nil {
 		t.Fatal(err)
 	}

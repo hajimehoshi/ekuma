@@ -6,6 +6,7 @@ package storage
 import (
 	"strconv"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
@@ -62,7 +63,7 @@ func (o *Object) IsASCII() bool {
 		panic("storage: IsASCII on non-string or short-string placeholder")
 	}
 	if o.flags&objASCIIKnown == 0 {
-		o.CacheASCII(o.shape.space.Poll)
+		o.CacheASCII(o.shape.space)
 	}
 	return o.flags&objASCII != 0
 }
@@ -71,7 +72,7 @@ func (o *Object) IsASCII() bool {
 // It stays out of line so that IsASCII can be inlined.
 //
 //go:noinline
-func (o *Object) CacheASCII(poll func()) {
+func (o *Object) CacheASCII(poller poll.Poller) {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: CacheASCII on non-string or short-string placeholder")
 	}
@@ -79,12 +80,12 @@ func (o *Object) CacheASCII(poll func()) {
 		return
 	}
 	s := o.RawString()
-	for poll != nil && len(s) > PollInterval {
+	for poller != nil && len(s) > PollInterval {
 		if !wtf8.IsASCII(s[:PollInterval]) {
 			o.flags |= objASCIIKnown
 			return
 		}
-		poll()
+		poller.Poll()
 		s = s[PollInterval:]
 	}
 	o.flags |= objASCIIKnown
@@ -104,12 +105,12 @@ func (o *Object) StringLength() int {
 	// Len counts lead and continuation bytes independently of their order.
 	// Reading the length must leave a reversed builder available for prepends.
 	if !o.cachesUTF16() {
-		return wtf8.Len(o.RawString())
+		return wtf8.Len(o.shape.space, o.RawString())
 	}
 	m := o.ensureMeta()
 	// A string that is not ASCII is never empty, so 0 means that the length is not known yet.
 	if m.length == 0 {
-		m.length = int32(wtf8.LenPoll(o.RawString(), o.shape.space.Poll))
+		m.length = int32(wtf8.Len(o.shape.space, o.RawString()))
 	}
 	return int(m.length)
 }
@@ -318,7 +319,7 @@ func (o *Object) substring(start, end int) wtf8.String {
 
 // unitIndexOf returns the index in code units of the first occurrence of sub in the string o
 // at or after from, or -1. poll, which may be nil, is called now and then during a long search.
-func (o *Object) unitIndexOf(sub wtf8.String, from int, poll func()) int {
+func (o *Object) unitIndexOf(poller poll.Poller, sub wtf8.String, from int) int {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: UnitIndexOf on non-string or short-string placeholder")
 	}
@@ -331,35 +332,35 @@ func (o *Object) unitIndexOf(sub wtf8.String, from int, poll func()) int {
 		return from
 	}
 	if o.IsASCII() {
-		i := xstrings.Index(s[from:], sub, poll)
+		i := xstrings.Index(poller, s[from:], sub)
 		if i < 0 {
 			return -1
 		}
 		return from + i
 	}
 	if mayMatchInsidePair(sub) {
-		return o.findUnits(sub, searchLength(sub, poll), from, false, poll)
+		return o.findUnits(poller, sub, searchLength(poller, sub), from, false)
 	}
 	p := o.seek(from)
 	if p.Low {
 		// This pattern can only start at a code point boundary.
 		p = wtf8.Seek(s, p, from+1)
 	}
-	i := xstrings.Index(s[p.Byte:], sub, poll)
+	i := xstrings.Index(poller, s[p.Byte:], sub)
 	if i < 0 {
 		return -1
 	}
-	return p.Unit + wtf8.LenPoll(s[p.Byte:p.Byte+i], poll)
+	return p.Unit + wtf8.Len(poller, s[p.Byte:p.Byte+i])
 }
 
 // unitLastIndexOf returns the index in code units of the last occurrence of sub in the string o
 // that starts at or before from, or -1. poll is as for [Object.unitIndexOf].
-func (o *Object) unitLastIndexOf(sub wtf8.String, from int, poll func()) int {
+func (o *Object) unitLastIndexOf(poller poll.Poller, sub wtf8.String, from int) int {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: UnitLastIndexOf on non-string or short-string placeholder")
 	}
 	n := o.StringLength()
-	subLen := searchLength(sub, poll)
+	subLen := searchLength(poller, sub)
 	from = min(from, n-subLen)
 	if from < 0 {
 		return -1
@@ -368,14 +369,14 @@ func (o *Object) unitLastIndexOf(sub wtf8.String, from int, poll func()) int {
 		return from
 	}
 	if !o.IsASCII() && mayMatchInsidePair(sub) {
-		return o.findUnits(sub, subLen, from, true, poll)
+		return o.findUnits(poller, sub, subLen, from, true)
 	}
 	s := o.String()
 	if o.IsASCII() {
-		return xstrings.LastIndex(s[:from+subLen], sub, poll)
+		return xstrings.LastIndex(poller, s[:from+subLen], sub)
 	}
 	end := o.seek(from + subLen)
-	i := xstrings.LastIndex(s[:end.Byte], sub, poll)
+	i := xstrings.LastIndex(poller, s[:end.Byte], sub)
 	if i < 0 {
 		return -1
 	}
@@ -385,7 +386,7 @@ func (o *Object) unitLastIndexOf(sub wtf8.String, from int, poll func()) int {
 	if end.Low {
 		unit--
 	}
-	return unit - wtf8.LenPoll(s[i:end.Byte], poll)
+	return unit - wtf8.Len(poller, s[i:end.Byte])
 }
 
 func mayMatchInsidePair(sub wtf8.String) bool {
@@ -395,19 +396,19 @@ func mayMatchInsidePair(sub wtf8.String) bool {
 	return wtf8.IsLowSurrogate(first) || wtf8.IsHighSurrogate(last)
 }
 
-func searchLength(s wtf8.String, poll func()) int {
+func searchLength(poller poll.Poller, s wtf8.String) int {
 	var n int
-	for poll != nil && len(s) > PollInterval/2 {
+	for poller != nil && len(s) > PollInterval/2 {
 		end := wtf8.ChunkEnd(s, PollInterval/2)
-		n += wtf8.Len(s[:end])
+		n += wtf8.Len(poller, s[:end])
 		s = s[end:]
-		poll()
+		poller.Poll()
 	}
-	return n + wtf8.Len(s)
+	return n + wtf8.Len(poller, s)
 }
 
 // findUnits searches in UTF-16 units when a match can split a surrogate pair.
-func (o *Object) findUnits(sub wtf8.String, m, from int, backward bool, poll func()) int {
+func (o *Object) findUnits(poller poll.Poller, sub wtf8.String, m, from int, backward bool) int {
 	type cursor struct {
 		s    wtf8.String
 		pos  wtf8.Pos
@@ -430,22 +431,22 @@ func (o *Object) findUnits(sub wtf8.String, m, from int, backward bool, poll fun
 		text.base = length - 1
 		pattern.base = m - 1
 	}
-	index := xstrings.TwoWayIndex(length, m, text, pattern, func(c *cursor, i int) uint16 {
+	index := xstrings.TwoWayIndex(poller, length, m, text, pattern, func(c *cursor, i int) uint16 {
 		if backward {
 			i = -i
 		}
 		target := c.base + i
-		for poll != nil && target-c.pos.Unit > PollInterval {
+		for poller != nil && target-c.pos.Unit > PollInterval {
 			c.pos = wtf8.Seek(c.s, c.pos, c.pos.Unit+PollInterval)
-			poll()
+			poller.Poll()
 		}
-		for poll != nil && c.pos.Unit-target > PollInterval {
+		for poller != nil && c.pos.Unit-target > PollInterval {
 			c.pos = wtf8.Seek(c.s, c.pos, c.pos.Unit-PollInterval)
-			poll()
+			poller.Poll()
 		}
 		c.pos = wtf8.Seek(c.s, c.pos, target)
 		return wtf8.At(c.s, c.pos)
-	}, poll)
+	})
 	if index < 0 {
 		return -1
 	}

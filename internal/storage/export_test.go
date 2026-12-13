@@ -7,6 +7,7 @@ import (
 	"unsafe"
 	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -58,8 +59,8 @@ func HasOwnedText(v Value) bool {
 	return v.IsString() && !v.IsShortString() && v.o.flags&objOwnedText != 0
 }
 
-func FormatStack(name, msg wtf8.String, limit int, poll func()) wtf8.String {
-	return formatStack(name, msg, nil, limit, poll)
+func FormatStack(poller poll.Poller, name, msg wtf8.String, limit int) wtf8.String {
+	return formatStack(poller, name, msg, nil, limit)
 }
 
 var (

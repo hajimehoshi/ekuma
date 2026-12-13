@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
@@ -47,7 +48,7 @@ func (d *greekDiacritics) add(r rune, form greekMarkForm) bool {
 	return true
 }
 
-func (d greekDiacritics) writeUpper(b *strings.Builder, upper rune, keepAccent bool, poll func()) {
+func (d greekDiacritics) writeUpper(poller poll.Poller, b *strings.Builder, upper rune, keepAccent bool) {
 	if keepAccent && d.accent == precomposedMark {
 		upper = 'Ή'
 	}
@@ -70,7 +71,7 @@ func (d greekDiacritics) writeUpper(b *strings.Builder, upper rune, keepAccent b
 	}
 	for n := d.iotaSubscripts; n > 0; n-- {
 		if n%pollRunes == 0 {
-			poll()
+			poller.Poll()
 		}
 		b.WriteRune('Ι')
 	}
@@ -87,13 +88,13 @@ func isGreekCaseLetter(r rune) bool {
 // greekUpper applies Greek tailoring before default uppercasing, enforcing [storage.MaxStringLength]
 // with base bytes already produced for preceding runs.
 func greekUpper(cx *engine.ExecutionContext, s string, base int) string {
-	poll := cx.Poll
+	poller := cx
 	var b strings.Builder
 	var previousAccent greekMarkForm
 	var copied int
 	for i, n := 0, 0; i < len(s); n++ {
 		if n%pollRunes == 0 {
-			poll()
+			poller.Poll()
 			checkStringLength(cx, base+b.Len())
 		}
 		r, size := utf8.DecodeRuneInString(s[i:])
@@ -103,7 +104,7 @@ func greekUpper(cx *engine.ExecutionContext, s string, base int) string {
 			continue
 		}
 		var marks greekDiacritics
-		d := unorm.String(unorm.NFD, s[i:i+size], poll)
+		d := unorm.String(poller, unorm.NFD, s[i:i+size])
 		r, baseSize := utf8.DecodeRuneInString(d)
 		for _, mark := range d[baseSize:] {
 			marks.add(mark, precomposedMark)
@@ -115,7 +116,7 @@ func greekUpper(cx *engine.ExecutionContext, s string, base int) string {
 			}
 			end += utf8.RuneLen(mark)
 			if n++; n%pollRunes == 0 {
-				poll()
+				poller.Poll()
 			}
 		}
 
@@ -131,9 +132,9 @@ func greekUpper(cx *engine.ExecutionContext, s string, base int) string {
 		}
 		// The disjunctive ή ("or") keeps its accent when it stands alone.
 		keepAccent := upper == 'Η' && marks.accent != noMark && marks.iotaSubscripts == 0 &&
-			!xstrings.EndsWithCasedLetter(s[:i], poll) && !xstrings.StartsWithCasedLetter(s[end:], poll)
+			!xstrings.EndsWithCasedLetter(poller, s[:i]) && !xstrings.StartsWithCasedLetter(poller, s[end:])
 		b.WriteString(s[copied:i])
-		marks.writeUpper(&b, upper, keepAccent, poll)
+		marks.writeUpper(poller, &b, upper, keepAccent)
 		copied = end
 		i = end
 	}

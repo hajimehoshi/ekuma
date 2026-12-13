@@ -7,6 +7,8 @@ import (
 	"math"
 	"math/big"
 	"math/bits"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // MaxBigIntBits is the largest number of bits of the magnitude of a BigInt.
@@ -15,8 +17,8 @@ const MaxBigIntBits = 1 << 30
 // BigIntDigitsTooLarge reports whether the integer of the valid digits s in the radix, which is
 // from 2 to 36, has more than MaxBigIntBits bits. poll, which may be nil, is called between the
 // steps of a long check and may stop it by panicking.
-func BigIntDigitsTooLarge(s string, radix int, poll func()) bool {
-	s = s[skipZeros(s, 0, poll):]
+func BigIntDigitsTooLarge(poller poll.Poller, s string, radix int) bool {
+	s = s[skipZeros(poller, s, 0):]
 	if s == "" {
 		return false
 	}
@@ -33,7 +35,7 @@ func BigIntDigitsTooLarge(s string, radix int, poll func()) bool {
 	case float64(len(s))*l < MaxBigIntBits-1:
 		return false
 	}
-	i, _ := ParseBigInt(s, radix, poll)
+	i, _ := ParseBigInt(poller, s, radix)
 	return i.BitLen() > MaxBigIntBits
 }
 
@@ -56,11 +58,11 @@ var arithLeafWords = (1 << 20) / bits.UintSize
 
 // MulBigInt returns x × y. poll, which may be nil, is called between the steps of a long
 // multiplication and may stop it by panicking.
-func MulBigInt(x, y *big.Int, poll func()) *big.Int {
+func MulBigInt(poller poll.Poller, x, y *big.Int) *big.Int {
 	if len(x.Bits()) <= arithLeafWords && len(y.Bits()) <= arithLeafWords {
 		return new(big.Int).Mul(x, y)
 	}
-	z := mulAbs(absOf(x), absOf(y), poll)
+	z := mulAbs(poller, absOf(x), absOf(y))
 	if x.Sign()*y.Sign() < 0 {
 		z.Neg(z)
 	}
@@ -70,11 +72,11 @@ func MulBigInt(x, y *big.Int, poll func()) *big.Int {
 // QuoRemBigInt returns the quotient truncated toward zero and the remainder of x / y as
 // [big.Int.QuoRem] does, for y that is not zero. poll, which may be nil, is called between
 // the steps of a long division and may stop it by panicking.
-func QuoRemBigInt(x, y *big.Int, poll func()) (*big.Int, *big.Int) {
+func QuoRemBigInt(poller poll.Poller, x, y *big.Int) (*big.Int, *big.Int) {
 	if len(x.Bits()) <= 2*arithLeafWords {
 		return new(big.Int).QuoRem(x, y, new(big.Int))
 	}
-	q, r := quoRemAbs(absOf(x), absOf(y), nil, poll)
+	q, r := quoRemAbs(poller, absOf(x), absOf(y), nil)
 	if x.Sign()*y.Sign() < 0 {
 		q.Neg(q)
 	}
@@ -115,7 +117,7 @@ func PowBitLen(a *big.Int, n int64) int64 {
 
 // ExpBigInt sets r, which is not a, to a to the power of the non-negative n. poll, which may be
 // nil, is called between the steps of a long exponentiation and may stop it by panicking.
-func ExpBigInt(r, a *big.Int, n int64, poll func()) {
+func ExpBigInt(poller poll.Poller, r, a *big.Int, n int64) {
 	if k := a.TrailingZeroBits(); a.BitLen() == int(k)+1 {
 		// A power of two is a shift.
 		r.Lsh(big.NewInt(1), k*uint(n))
@@ -126,12 +128,12 @@ func ExpBigInt(r, a *big.Int, n int64, poll func()) {
 	}
 	r.SetInt64(1)
 	for i := bits.Len64(uint64(n)) - 1; i >= 0; i-- {
-		if poll != nil {
-			poll()
+		if poller != nil {
+			poller.Poll()
 		}
-		r.Set(MulBigInt(r, r, poll))
+		r.Set(MulBigInt(poller, r, r))
 		if n>>i&1 != 0 {
-			r.Set(MulBigInt(r, a, poll))
+			r.Set(MulBigInt(poller, r, a))
 		}
 	}
 }
@@ -156,7 +158,7 @@ func highWords(x *big.Int, n int) *big.Int {
 
 // mulAbs returns x × y for the non-negative x and y. The steps of math/big that it takes
 // multiply integers of at most arithLeafWords words.
-func mulAbs(x, y *big.Int, poll func()) *big.Int {
+func mulAbs(poller poll.Poller, x, y *big.Int) *big.Int {
 	nx, ny := len(x.Bits()), len(y.Bits())
 	if nx < ny {
 		x, y, nx, ny = y, x, ny, nx
@@ -167,23 +169,23 @@ func mulAbs(x, y *big.Int, poll func()) *big.Int {
 	if nx <= arithLeafWords {
 		return new(big.Int).Mul(x, y)
 	}
-	if poll != nil {
-		poll()
+	if poller != nil {
+		poller.Poll()
 	}
 	k := nx / 2
 	x0, x1 := lowWords(x, k), highWords(x, k)
 	shift := uint(k * bits.UintSize)
 	if ny <= k {
 		// x1 y 2^shift + x0 y.
-		z := mulAbs(x1, y, poll)
+		z := mulAbs(poller, x1, y)
 		z.Lsh(z, shift)
-		return z.Add(z, mulAbs(x0, y, poll))
+		return z.Add(z, mulAbs(poller, x0, y))
 	}
 	// Karatsuba: z2 2^(2 shift) + (z1 - z2 - z0) 2^shift + z0.
 	y0, y1 := lowWords(y, k), highWords(y, k)
-	z0 := mulAbs(x0, y0, poll)
-	z2 := mulAbs(x1, y1, poll)
-	z1 := mulAbs(new(big.Int).Add(x0, x1), new(big.Int).Add(y0, y1), poll)
+	z0 := mulAbs(poller, x0, y0)
+	z2 := mulAbs(poller, x1, y1)
+	z1 := mulAbs(poller, new(big.Int).Add(x0, x1), new(big.Int).Add(y0, y1))
 	z1.Sub(z1, z0)
 	z1.Sub(z1, z2)
 	z2.Lsh(z2, 2*shift)
@@ -200,10 +202,10 @@ func pow2(n uint) *big.Int {
 }
 
 // reciprocal returns ⌊2^(2m) / y⌋ for the positive y of m bits.
-func reciprocal(y *big.Int, poll func()) *big.Int {
+func reciprocal(poller poll.Poller, y *big.Int) *big.Int {
 	m := y.BitLen()
-	r := approxReciprocal(y, poll)
-	t := new(big.Int).Sub(pow2(2*uint(m)), mulAbs(y, r, poll))
+	r := approxReciprocal(poller, y)
+	t := new(big.Int).Sub(pow2(2*uint(m)), mulAbs(poller, y, r))
 	for t.Sign() < 0 {
 		r.Sub(r, bigOne)
 		t.Add(t, y)
@@ -216,24 +218,24 @@ func reciprocal(y *big.Int, poll func()) *big.Int {
 }
 
 // approxReciprocal returns ⌊2^(2m) / y⌋ give or take a few units for the positive y of m bits.
-func approxReciprocal(y *big.Int, poll func()) *big.Int {
+func approxReciprocal(poller poll.Poller, y *big.Int) *big.Int {
 	m := y.BitLen()
 	if len(y.Bits()) <= arithLeafWords {
 		return new(big.Int).Quo(pow2(2*uint(m)), y)
 	}
-	if poll != nil {
-		poll()
+	if poller != nil {
+		poller.Poll()
 	}
 	// The reciprocal of the top h bits of y approximates that of y to about h bits, which a
 	// step of Newton's method, r + r (2^(2m) - y r) / 2^(2m), about doubles. The error
 	// 2^(2m) - y r is below 2^(2m-h+3) in magnitude, so the low bits of r and of the error
 	// change the step by less than a unit.
 	h := m/2 + 1
-	r := approxReciprocal(new(big.Int).Rsh(y, uint(m-h)), poll)
+	r := approxReciprocal(poller, new(big.Int).Rsh(y, uint(m-h)))
 	r.Lsh(r, uint(m-h))
-	e := new(big.Int).Sub(pow2(2*uint(m)), mulAbs(y, r, poll))
+	e := new(big.Int).Sub(pow2(2*uint(m)), mulAbs(poller, y, r))
 	sr, se := uint(h-4), uint(m-3)
-	d := MulBigInt(new(big.Int).Rsh(r, sr), e.Rsh(e, se), poll)
+	d := MulBigInt(poller, new(big.Int).Rsh(r, sr), e.Rsh(e, se))
 	return r.Add(r, d.Rsh(d, 2*uint(m)-sr-se))
 }
 
@@ -241,7 +243,7 @@ func approxReciprocal(y *big.Int, poll func()) *big.Int {
 // positive y. recip is reciprocal(y), or nil for quoRemAbs to compute it when it needs it. It
 // divides in the base 2^c by digits of c bits, so that a step of math/big
 // divides an integer of about twice the size of y, or at most twice arithLeafWords words.
-func quoRemAbs(x, y, recip *big.Int, poll func()) (*big.Int, *big.Int) {
+func quoRemAbs(poller poll.Poller, x, y, recip *big.Int) (*big.Int, *big.Int) {
 	if x.CmpAbs(y) < 0 {
 		return new(big.Int), new(big.Int).Set(x)
 	}
@@ -251,15 +253,15 @@ func quoRemAbs(x, y, recip *big.Int, poll func()) (*big.Int, *big.Int) {
 	if len(y.Bits()) <= arithLeafWords {
 		recip = nil
 	} else if recip == nil {
-		recip = reciprocal(y, poll)
+		recip = reciprocal(poller, y)
 	}
 	xw := x.Bits()
 	qw := make([]big.Word, len(xw))
 	r := new(big.Int)
 	c := uint(nw * bits.UintSize)
 	for hi := len(xw); hi > 0; {
-		if poll != nil {
-			poll()
+		if poller != nil {
+			poller.Poll()
 		}
 		lo := max(hi-nw, 0)
 		if hi-lo < nw {
@@ -273,7 +275,7 @@ func quoRemAbs(x, y, recip *big.Int, poll func()) (*big.Int, *big.Int) {
 		if recip == nil {
 			q, r = new(big.Int).QuoRem(r, y, new(big.Int))
 		} else {
-			q, r = quoRemRecip(r, y, recip, m, poll)
+			q, r = quoRemRecip(poller, r, y, recip, m)
 		}
 		copy(qw[lo:hi], q.Bits())
 		hi = lo
@@ -283,11 +285,11 @@ func quoRemAbs(x, y, recip *big.Int, poll func()) (*big.Int, *big.Int) {
 
 // quoRemRecip returns the quotient and the remainder of n / y for the non-negative n below
 // 2^(2m), where m is the number of bits of y and recip is ⌊2^(2m) / y⌋.
-func quoRemRecip(n, y, recip *big.Int, m int, poll func()) (*big.Int, *big.Int) {
+func quoRemRecip(poller poll.Poller, n, y, recip *big.Int, m int) (*big.Int, *big.Int) {
 	// The low m-1 bits of n change the estimate by less than a unit.
-	q := mulAbs(new(big.Int).Rsh(n, uint(m-1)), recip, poll)
+	q := mulAbs(poller, new(big.Int).Rsh(n, uint(m-1)), recip)
 	q.Rsh(q, uint(m+1))
-	r := new(big.Int).Sub(n, mulAbs(q, y, poll))
+	r := new(big.Int).Sub(n, mulAbs(poller, q, y))
 	for r.Sign() < 0 {
 		q.Sub(q, bigOne)
 		r.Add(r, y)

@@ -83,7 +83,7 @@ func FuzzNumberWithPrecision(f *testing.F) {
 			t.Helper()
 			var got string
 			cx.Run(func() {
-				m := cx.Get(proto, cx.KeyOfString(wtf8.FromValidUTF8(method)))
+				m := cx.Get(proto, cx.KeyOfString(wtf8.FromValidUTF8(nil, method)))
 				got = string(cx.Call(m.Object(), storage.Number(n), storage.Number(float64(arg))).String())
 			})
 			if got != want {

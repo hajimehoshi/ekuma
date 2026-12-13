@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/intl/collate"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -123,7 +124,7 @@ func TestSort(t *testing.T) {
 		c := collate.New(tc.locale, tc.typ, tc.opts)
 		got := strings.Fields(tc.in)
 		slices.SortStableFunc(got, func(a, b string) int {
-			return c.ComparePolled(wtf8.String(a), wtf8.String(b), nil)
+			return c.Compare(nil, wtf8.String(a), wtf8.String(b))
 		})
 		if s := strings.Join(got, " "); s != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, s, tc.want)
@@ -206,7 +207,7 @@ func TestCompare(t *testing.T) {
 		},
 	} {
 		c := collate.New("und", "standard", tc.opts)
-		if got := c.ComparePolled(tc.a, tc.b, nil); got != tc.want {
+		if got := c.Compare(nil, tc.a, tc.b); got != tc.want {
 			t.Errorf("%s: Compare(%q, %q): got %d, want %d", tc.name, tc.a, tc.b, got, tc.want)
 		}
 	}
@@ -218,7 +219,7 @@ func TestNumericSegmentLeadingZeros(t *testing.T) {
 		Numeric:  true,
 	})
 	segment := wtf8.String(strings.Repeat("9", 254))
-	if got := c.ComparePolled("0"+segment+"001", segment+"1", nil); got != 0 {
+	if got := c.Compare(nil, "0"+segment+"001", segment+"1"); got != 0 {
 		t.Errorf("leading zeros in successive numeric segments: got %d, want 0", got)
 	}
 }
@@ -241,7 +242,7 @@ func TestBackwardSecondary(t *testing.T) {
 		c := collate.New(tc.locale, "standard", collate.Options{
 			Strength: 3,
 		})
-		if got := c.ComparePolled("coté", "côte", nil); got != tc.want {
+		if got := c.Compare(nil, "coté", "côte"); got != tc.want {
 			t.Errorf("%s: got %d, want %d", tc.locale, got, tc.want)
 		}
 	}
@@ -279,17 +280,17 @@ func TestDiscontiguousContractions(t *testing.T) {
 		Strength: 3,
 	})
 	// U+0438 + U+0306 is a root contraction; U+0323 (ccc=220) does not block U+0306 (ccc=230).
-	if got := c.ComparePolled("и\u0323\u0306", "й\u0323", nil); got != 0 {
+	if got := c.Compare(nil, "и\u0323\u0306", "й\u0323"); got != 0 {
 		t.Errorf("discontiguous root contraction: got %d, want 0", got)
 	}
 	// U+0300 (ccc=230) blocks U+0306 (ccc=230) from contracting with U+0438.
-	if got := c.ComparePolled("и\u0300\u0306", "й\u0300", nil); got == 0 {
+	if got := c.Compare(nil, "и\u0300\u0306", "й\u0300"); got == 0 {
 		t.Errorf("blocked combining mark unexpectedly contracted")
 	}
 	// Repeated discontiguous contractions in a longer string must not corrupt subsequent runes.
 	a := wtf8.String(strings.Repeat("и\u0323\u0306", 20) + "a")
 	b := wtf8.String(strings.Repeat("й\u0323", 20) + "b")
-	if got := c.ComparePolled(a, b, nil); got != -1 {
+	if got := c.Compare(nil, a, b); got != -1 {
 		t.Errorf("repeated discontiguous contractions: got %d, want -1", got)
 	}
 }
@@ -329,7 +330,7 @@ func TestCommonPrefixCompare(t *testing.T) {
 			want: 0,
 		},
 	} {
-		if got := c.ComparePolled(wtf8.String(tc.a), wtf8.String(tc.b), nil); got != tc.want {
+		if got := c.Compare(nil, wtf8.String(tc.a), wtf8.String(tc.b)); got != tc.want {
 			t.Errorf("%s: got %d, want %d", tc.name, got, tc.want)
 		}
 	}
@@ -348,7 +349,7 @@ func BenchmarkCompare(b *testing.B) {
 			for b.Loop() {
 				s := slices.Clone(words)
 				slices.SortFunc(s, func(a, b wtf8.String) int {
-					return c.ComparePolled(a, b, nil)
+					return c.Compare(nil, a, b)
 				})
 			}
 		})
@@ -366,7 +367,7 @@ func BenchmarkCompareContractions(b *testing.B) {
 		y := wtf8.String(strings.Repeat("и\u0306", 64) + "b")
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = c.ComparePolled(x, y, nil)
+			_ = c.Compare(nil, x, y)
 		}
 	})
 	b.Run("RootDiscontiguous", func(b *testing.B) {
@@ -374,7 +375,7 @@ func BenchmarkCompareContractions(b *testing.B) {
 		y := wtf8.String(strings.Repeat("и\u0323\u0306", 64) + "b")
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = c.ComparePolled(x, y, nil)
+			_ = c.Compare(nil, x, y)
 		}
 	})
 }
@@ -384,12 +385,12 @@ func TestTailoringCaseLevelRespectsStrength(t *testing.T) {
 	// ignore case differences.
 	for _, strength := range []int{1, 2} {
 		c := collate.New("cu", "standard", collate.Options{Strength: strength})
-		if got := c.ComparePolled("a", "A", nil); got != 0 {
+		if got := c.Compare(nil, "a", "A"); got != 0 {
 			t.Errorf("cu/standard strength %d: Compare(\"a\", \"A\") = %d, want 0", strength, got)
 		}
 	}
 	c := collate.New("cu", "standard", collate.Options{Strength: 3})
-	if got := c.ComparePolled("a", "A", nil); got == 0 {
+	if got := c.Compare(nil, "a", "A"); got == 0 {
 		t.Errorf("cu/standard strength 3: Compare(\"a\", \"A\") = 0, want nonzero")
 	}
 }
@@ -400,7 +401,7 @@ func TestDiscontiguousContractionPoll(t *testing.T) {
 	})
 	// U+0F71 (ccc=129) + U+0F72 (ccc=130) is a root contraction (same as U+0F73 in NFD).
 	// A second U+0F71 (ccc=129) does not block U+0F72 (ccc=130 > 129).
-	if got := c.ComparePolled("\u0F71\u0F71\u0F72", "\u0F73\u0F71", nil); got != 0 {
+	if got := c.Compare(nil, "\u0F71\u0F71\u0F72", "\u0F73\u0F71"); got != 0 {
 		t.Errorf("discontiguous Tibetan contraction: got %d, want 0", got)
 	}
 
@@ -431,15 +432,15 @@ func TestDiscontiguousContractionPoll(t *testing.T) {
 						panic(r)
 					}
 				}()
-				c.ComparePolled(tc.a, "a", func() {
+				c.Compare(poll.Func(func() {
 					polls++
 					if polls >= 50 {
 						panic(stopSignal{})
 					}
-				})
+				}), tc.a, "a")
 			}()
 			if !stopped {
-				t.Errorf("%s: ComparePolled did not stop on poll (polls=%d)", tc.name, polls)
+				t.Errorf("%s: Compare did not stop on poll (polls=%d)", tc.name, polls)
 			}
 		})
 	}
@@ -455,11 +456,11 @@ func TestCompareZeroWeightAndLargePoll(t *testing.T) {
 	b := wtf8.String(spaces + "b")
 
 	var polls int
-	if got := c.ComparePolled(a, b, func() { polls++ }); got >= 0 {
-		t.Errorf("ComparePolled(spaces+a, spaces+b) = %d, want < 0", got)
+	if got := c.Compare(poll.Func(func() { polls++ }), a, b); got >= 0 {
+		t.Errorf("Compare(spaces+a, spaces+b) = %d, want < 0", got)
 	}
 	if polls == 0 {
-		t.Errorf("ComparePolled(spaces+a, spaces+b) did not poll")
+		t.Errorf("Compare(spaces+a, spaces+b) did not poll")
 	}
 
 	// Verify zero-weight skipping in compareLevel polls when comparing two strings with
@@ -476,11 +477,11 @@ func TestCompareZeroWeightAndLargePoll(t *testing.T) {
 				panic(r)
 			}
 		}()
-		c.ComparePolled(wtf8.String("a"+spaces), wtf8.String("b"+spaces), func() {
+		c.Compare(poll.Func(func() {
 			panic(stopSignal{})
-		})
+		}), wtf8.String("a"+spaces), wtf8.String("b"+spaces))
 	}()
 	if !stopped {
-		t.Errorf("ComparePolled on large strings did not stop on poll")
+		t.Errorf("Compare on large strings did not stop on poll")
 	}
 }

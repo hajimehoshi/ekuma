@@ -95,7 +95,7 @@ func (cx *ExecutionContext) ToNumber(v storage.Value) float64 {
 				return f
 			}
 		}
-		return numconv.StringToNumber(v.String(), cx.Poll)
+		return numconv.StringToNumber(cx, v.String())
 	case storage.KindSymbol:
 		cx.ThrowTypeError("cannot convert a Symbol value to a number")
 	case storage.KindBigInt:
@@ -255,7 +255,7 @@ func (cx *ExecutionContext) ToBigInt(v storage.Value) storage.Value {
 		if n, ok := numconv.ParseSmallBigInt(s); ok {
 			return cx.NewBigIntInt64(n)
 		}
-		i, err := numconv.StringToBigInt(s, cx.bigIntParseLimit(), cx.Poll)
+		i, err := numconv.StringToBigInt(cx, s, cx.bigIntParseLimit())
 		switch {
 		case errors.Is(err, numconv.ErrNotBigInt):
 			cx.ThrowSyntaxError("cannot convert " + cx.DisplayString(p) + " to a BigInt")
@@ -340,7 +340,7 @@ func (cx *ExecutionContext) compareBigIntLeft(x *big.Int, b storage.Value) stora
 		return compareBigFloat(x, b.Number())
 	case b.IsString():
 		limit := cx.bigIntParseLimit()
-		cmp, ok := numconv.CompareBigIntString(x, b.String(), limit, cx.Poll)
+		cmp, ok := numconv.CompareBigIntString(cx, x, b.String(), limit)
 		if ok {
 			return storage.CmpResult(cmp + 1)
 		}

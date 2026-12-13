@@ -3,14 +3,12 @@
 
 package number
 
+import "github.com/hajimehoshi/ekuma/internal/poll"
+
 var (
 	ParseExponent       = parseExponent
 	DecimalFromAdjusted = decimalFromAdjusted
 )
-
-func (pf *PluralFormatter) FormatWithIdentity(x Decimal) (string, int, PluralIdentity) {
-	return pf.formatWithIdentity(x)
-}
 
 func (pf *PluralFormatter) Format(x Decimal) (string, int) {
 	return pf.format(x)
@@ -21,12 +19,12 @@ func (d Decimal) Neg() bool {
 	return d.neg
 }
 
-func (f *Formatter) FormatToString(x Decimal, poll func()) string {
-	return f.formatToString(x, poll)
+func (f *Formatter) FormatToString(poller poll.Poller, x Decimal) string {
+	return f.formatToString(poller, x)
 }
 
-func (f *Formatter) FormatRange(x, y Decimal, poll func()) []rangePart {
-	return f.formatRange(x, y, poll)
+func (f *Formatter) FormatRange(poller poll.Poller, x, y Decimal) []rangePart {
+	return f.formatRange(poller, x, y)
 }
 
-var StringPolled = stringPolled
+var String = stringPolled

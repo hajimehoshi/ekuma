@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -80,15 +81,15 @@ func initialPartsCap(n int) int {
 	return 2*n - 1
 }
 
-// FormatPolled implements CreatePartsFromList, calling poll periodically over long lists.
-func (f *Formatter) FormatPolled(list []wtf8.String, poll func()) []part {
-	parts, _ := f.FormatLimited(list, math.MaxInt, poll)
+// Format implements CreatePartsFromList, calling poll periodically over long lists.
+func (f *Formatter) Format(poller poll.Poller, list []wtf8.String) []part {
+	parts, _ := f.FormatLimited(poller, list, math.MaxInt)
 	return parts
 }
 
-// FormatLimited is [Formatter.FormatPolled] bounded to at most maxParts parts.
+// FormatLimited is [Formatter.Format] bounded to at most maxParts parts.
 // It reports false when maxParts is exceeded.
-func (f *Formatter) FormatLimited(list []wtf8.String, maxParts int, poll func()) ([]part, bool) {
+func (f *Formatter) FormatLimited(poller poll.Poller, list []wtf8.String, maxParts int) ([]part, bool) {
 	if maxParts < 0 {
 		return nil, false
 	}
@@ -124,7 +125,7 @@ func (f *Formatter) FormatLimited(list []wtf8.String, maxParts int, poll func())
 	// every pattern, the parts are written from the front, and the ends of the patterns after
 	// the last element.
 	if !f.startSplit.ok || !f.middleSplit.ok || !endSp.ok {
-		return f.formatNested(list, endPat, maxParts, poll)
+		return f.formatNested(poller, list, endPat, maxParts)
 	}
 	if len(list) > maxParts {
 		return nil, false
@@ -133,8 +134,8 @@ func (f *Formatter) FormatLimited(list []wtf8.String, maxParts int, poll func())
 	parts := make([]part, 0, capHint)
 	last := len(list) - 1
 	for i := range last {
-		if poll != nil && i > 0 && i&(listPollInterval-1) == 0 {
-			poll()
+		if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
+			poller.Poll()
 		}
 		var sp splitPat
 		switch {
@@ -159,8 +160,8 @@ func (f *Formatter) FormatLimited(list []wtf8.String, maxParts int, poll func())
 	}
 	if f.middleSplit.post != "" {
 		for i := range len(list) - 3 {
-			if poll != nil && i > 0 && i&(listPollInterval-1) == 0 {
-				poll()
+			if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
+				poller.Poll()
 			}
 			parts = appendLiteral(parts, f.middleSplit.post)
 			if len(parts) > maxParts {
@@ -253,7 +254,7 @@ func appendNestedPieces(out []part, pieces []nestedPiece, elem wtf8.String) []pa
 }
 
 // formatNested is Format for arbitrary patterns, using endPat for the final pair.
-func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int, poll func()) ([]part, bool) {
+func (f *Formatter) formatNested(poller poll.Poller, list []wtf8.String, endPat string, maxParts int) ([]part, bool) {
 	if maxParts < 0 {
 		return nil, false
 	}
@@ -275,8 +276,8 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int
 			return nil, false
 		}
 		for i := len(list) - 2; i >= 0; i-- {
-			if poll != nil && i&(listPollInterval-1) == 0 {
-				poll()
+			if poller != nil && i&(listPollInterval-1) == 0 {
+				poller.Poll()
 			}
 			parts = deconstruct(pattern(i), []part{{Type: "element", Value: list[i]}}, parts)
 			if len(parts) > maxParts {
@@ -299,8 +300,8 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int
 	parts := make([]part, 0, capHint)
 	depth := last
 	for i := range last {
-		if poll != nil && i > 0 && i&(listPollInterval-1) == 0 {
-			poll()
+		if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
+			poller.Poll()
 		}
 		np := patAt(i)
 		parts = appendNestedPieces(parts, np.before, list[i])
@@ -319,8 +320,8 @@ func (f *Formatter) formatNested(list []wtf8.String, endPat string, maxParts int
 		}
 	}
 	for i := depth - 1; i >= 0; i-- {
-		if poll != nil && i&(listPollInterval-1) == 0 {
-			poll()
+		if poller != nil && i&(listPollInterval-1) == 0 {
+			poller.Poll()
 		}
 		parts = appendNestedPieces(parts, patAt(i).after, list[i])
 		if len(parts) > maxParts {

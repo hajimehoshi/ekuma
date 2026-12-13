@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 )
 
@@ -37,7 +38,7 @@ func TestStringInSteps(t *testing.T) {
 			want: "e\u0301가fid\u0323\u0307",
 		},
 	} {
-		if got := unorm.String(tc.form, s, nil); got != strings.Repeat(tc.want, count) {
+		if got := unorm.String(nil, tc.form, s); got != strings.Repeat(tc.want, count) {
 			t.Errorf("form %v: incorrect normalization across chunks", tc.form)
 		}
 	}
@@ -61,7 +62,7 @@ func TestStringLongRun(t *testing.T) {
 		},
 	} {
 		var polls int
-		got := unorm.String(tc.form, s+"b", func() { polls++ })
+		got := unorm.String(poll.Func(func() { polls++ }), tc.form, s+"b")
 		if got != tc.want+"b" {
 			t.Errorf("form %v: got %d bytes, want %d", tc.form, len(got), len(tc.want)+1)
 		}
@@ -76,7 +77,7 @@ func TestCombiningMarkAtChunkBoundary(t *testing.T) {
 	// below moves across the chunk boundary and composes with the A.
 	const end = "A\u0315\u1acf"
 	prefix := strings.Repeat("x", (1<<16)-len(end))
-	got := unorm.String(unorm.NFC, prefix+end+"\u0323", nil)
+	got := unorm.String(nil, unorm.NFC, prefix+end+"\u0323")
 	if want := prefix + "Ạ\u1acf\u0315"; got != want {
 		t.Errorf("normalized suffix = %+q, want %+q", strings.TrimPrefix(got, prefix), strings.TrimPrefix(want, prefix))
 	}
@@ -99,10 +100,10 @@ func TestStringExpandingMultiChunk(t *testing.T) {
 	const count = 100_000
 	s := strings.Repeat("é", count)
 	want := strings.Repeat("e\u0301", count)
-	if got := unorm.String(unorm.NFD, s, nil); got != want {
+	if got := unorm.String(nil, unorm.NFD, s); got != want {
 		t.Errorf("NFD expanding multi-chunk mismatch: got %d bytes, want %d", len(got), len(want))
 	}
-	if got := unorm.String(unorm.NFKD, s, nil); got != want {
+	if got := unorm.String(nil, unorm.NFKD, s); got != want {
 		t.Errorf("NFKD expanding multi-chunk mismatch: got %d bytes, want %d", len(got), len(want))
 	}
 }
@@ -112,7 +113,7 @@ func TestOrderCanonicallyPollsWithoutBoundary(t *testing.T) {
 	// must still poll across the starters and short combining runs.
 	s := strings.Repeat("\u1161\u0301\u0323", 1<<14)
 	var polls int
-	got := unorm.String(unorm.NFC, s, func() { polls++ })
+	got := unorm.String(poll.Func(func() { polls++ }), unorm.NFC, s)
 	want := strings.Repeat("\u1161\u0323\u0301", 1<<14)
 	if got != want {
 		t.Fatalf("normalized string mismatch: got %d bytes, want %d", len(got), len(want))
@@ -129,7 +130,7 @@ func TestStringLimitedExactBudgetBeforeSuffix(t *testing.T) {
 	prefix := strings.Repeat("a", (1<<16)-1)
 	suffix := "b" + strings.Repeat("\u0344", 1<<17)
 	var polls int
-	if _, ok := unorm.StringLimited(unorm.NFD, prefix+suffix, len(prefix), func() { polls++ }); ok {
+	if _, ok := unorm.StringLimited(poll.Func(func() { polls++ }), unorm.NFD, prefix+suffix, len(prefix)); ok {
 		t.Errorf("StringLimited succeeded when suffix exceeded maxBytes")
 	}
 	if polls > 4 {
@@ -137,7 +138,7 @@ func TestStringLimitedExactBudgetBeforeSuffix(t *testing.T) {
 	}
 
 	// Exact maxBytes with no remaining suffix must still succeed.
-	got, ok := unorm.StringLimited(unorm.NFD, prefix+"b", len(prefix)+1, nil)
+	got, ok := unorm.StringLimited(nil, unorm.NFD, prefix+"b", len(prefix)+1)
 	if !ok {
 		t.Errorf("StringLimited failed at exact maxBytes")
 	}
@@ -150,11 +151,11 @@ func TestStringLimitedStrictBounds(t *testing.T) {
 	large := strings.Repeat("é", 1<<17)
 
 	// Negative maxBytes must fail immediately even for empty input.
-	if got, ok := unorm.StringLimited(unorm.NFC, "", -1, nil); ok || got != "" {
+	if got, ok := unorm.StringLimited(nil, unorm.NFC, "", -1); ok || got != "" {
 		t.Errorf("StringLimited(NFC, \"\", -1) = (%q, %v), want (\"\", false)", got, ok)
 	}
 	var polls int
-	if got, ok := unorm.StringLimited(unorm.NFD, large, -1, func() { polls++ }); ok || got != "" {
+	if got, ok := unorm.StringLimited(poll.Func(func() { polls++ }), unorm.NFD, large, -1); ok || got != "" {
 		t.Errorf("StringLimited(NFD, large, -1) = (%d bytes, %v), want (0, false)", len(got), ok)
 	}
 	if polls != 0 {
@@ -162,11 +163,11 @@ func TestStringLimitedStrictBounds(t *testing.T) {
 	}
 
 	// Zero maxBytes accepts only the empty string and rejects non-empty inputs in O(1).
-	if got, ok := unorm.StringLimited(unorm.NFC, "", 0, nil); !ok || got != "" {
+	if got, ok := unorm.StringLimited(nil, unorm.NFC, "", 0); !ok || got != "" {
 		t.Errorf("StringLimited(NFC, \"\", 0) = (%q, %v), want (\"\", true)", got, ok)
 	}
 	polls = 0
-	if got, ok := unorm.StringLimited(unorm.NFD, large, 0, func() { polls++ }); ok || got != "" {
+	if got, ok := unorm.StringLimited(poll.Func(func() { polls++ }), unorm.NFD, large, 0); ok || got != "" {
 		t.Errorf("StringLimited(NFD, large, 0) = (%d bytes, %v), want (0, false)", len(got), ok)
 	}
 	if polls != 0 {
@@ -174,7 +175,7 @@ func TestStringLimitedStrictBounds(t *testing.T) {
 	}
 
 	// math.MaxInt behaves as effectively unbounded without signed-int overflow.
-	if got, ok := unorm.StringLimited(unorm.NFD, "é", math.MaxInt, nil); !ok || got != "e\u0301" {
+	if got, ok := unorm.StringLimited(nil, unorm.NFD, "é", math.MaxInt); !ok || got != "e\u0301" {
 		t.Errorf("StringLimited(NFD, \"é\", math.MaxInt) = (%q, %v), want (%q, true)", got, ok, "e\u0301")
 	}
 }
@@ -188,7 +189,7 @@ func TestCombiningMarkRunOrderingAndPoll(t *testing.T) {
 	want := "a" + strings.Repeat("\u0316", reps) + strings.Repeat("\u0301\u0302\u0300", reps)
 
 	var polls int
-	got, ok := unorm.StringLimited(unorm.NFD, input, len(want), func() { polls++ })
+	got, ok := unorm.StringLimited(poll.Func(func() { polls++ }), unorm.NFD, input, len(want))
 	if !ok {
 		t.Fatalf("StringLimited(NFD) returned ok=false")
 	}
@@ -205,12 +206,12 @@ func TestCombiningMarkRunOrderingAndPoll(t *testing.T) {
 	var recovered any
 	func() {
 		defer func() { recovered = recover() }()
-		_, _ = unorm.StringLimited(unorm.NFD, input, len(want), func() {
+		_, _ = unorm.StringLimited(poll.Func(func() {
 			count++
 			if count >= 2 {
 				panic(stopSentinel)
 			}
-		})
+		}), unorm.NFD, input, len(want))
 	}()
 	if recovered != stopSentinel {
 		t.Errorf("cancellation recover = %v, want %v", recovered, stopSentinel)
@@ -222,6 +223,6 @@ func BenchmarkStringExpanding(b *testing.B) {
 	s := strings.Repeat("é", 100_000)
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = unorm.String(unorm.NFD, s, nil)
+		_ = unorm.String(nil, unorm.NFD, s)
 	}
 }

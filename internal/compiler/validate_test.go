@@ -53,14 +53,14 @@ func testFlags(src string) map[string]bool {
 // compileSource compiles the test text at path in every mode that its flags ask for, and returns
 // the compiled code of each mode that compiles. A source that does not compile is a negative test.
 func compileSource(path, text string) []*bytecode.Func {
-	src := wtf8.FromValidUTF8(text)
+	src := wtf8.FromValidUTF8(nil, text)
 	flags := testFlags(text)
 	if flags["module"] {
 		prog, err := parser.ParseModule(src, parser.Options{})
 		if err != nil {
 			return nil
 		}
-		f, _, err := compiler.CompileModule(prog, path, nil)
+		f, _, err := compiler.CompileModule(nil, prog, path)
 		if err != nil {
 			return nil
 		}
@@ -79,7 +79,7 @@ func compileSource(path, text string) []*bytecode.Func {
 		if err != nil {
 			continue
 		}
-		f, err := compiler.CompileScript(prog, path, nil)
+		f, err := compiler.CompileScript(nil, prog, path)
 		if err != nil {
 			continue
 		}

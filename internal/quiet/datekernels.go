@@ -35,13 +35,13 @@ func DateParseKernel(q Context, this, text storage.Value) (storage.Value, bool) 
 		if len(s) > 0 && s[len(s)-1] == ')' {
 			return storage.Undefined, false
 		}
-		t, parsed := datetime.ParseUTCOnly(string(s))
+		t, parsed := datetime.ParseUTCOnly(q.realm, string(s))
 		if !parsed {
 			return storage.Undefined, false
 		}
 		return storage.Number(t), true
 	}
-	return storage.Number(datetime.Parse(string(text.String()), tz)), true
+	return storage.Number(datetime.Parse(q.realm, string(text.String()), tz)), true
 }
 
 func DateToISOStringKernel(q Context, this storage.Value) (storage.Value, bool) {
@@ -83,5 +83,5 @@ func DateToStringKernel(q Context, this storage.Value) (storage.Value, bool) {
 	if wtf8.IsASCII(wtf8.String(b)) {
 		return q.newASCIIStringBytes(b), true
 	}
-	return q.newString(wtf8.FromValidUTF8(string(b))), true
+	return q.newString(wtf8.FromValidUTF8(q.realm, string(b))), true
 }

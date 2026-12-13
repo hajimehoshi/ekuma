@@ -128,11 +128,11 @@ func ParseConservativeScript(ctx context.Context, r *Realm, name, src string) (*
 	if _, err := r.ParseScript(ctx, name, src); err != nil {
 		return nil, err
 	}
-	prog, err := parser.ParseScript(wtf8.FromValidUTF8(src), parser.Options{})
+	prog, err := parser.ParseScript(wtf8.FromValidUTF8(nil, src), parser.Options{})
 	if err != nil {
 		return nil, err
 	}
-	code, err := compiler.CompileConservativeScript(prog, name, nil)
+	code, err := compiler.CompileConservativeScript(nil, prog, name)
 	if err != nil {
 		return nil, err
 	}

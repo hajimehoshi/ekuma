@@ -10,6 +10,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -24,7 +25,7 @@ type localeData struct {
 
 func newLocaleData(cx *engine.ExecutionContext, t locale.Tag) *localeData {
 	checkStringLength(cx, t.StringLen())
-	str := t.StringPolled(cx.Poll)
+	str := t.String(cx)
 	return &localeData{
 		tag: t,
 		str: str,
@@ -190,14 +191,14 @@ func newLocale(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 	if l, ok := storage.IntlData(tagV).(*localeData); ok {
 		tag = l.String()
 	} else {
-		tag = wtf8.ToValidUTF8Poll(cx.ToString(tagV), cx.Poll)
+		tag = wtf8.ToValidUTF8(cx, cx.ToString(tagV))
 	}
 	options := optionsObject(cx, arg(args, 1))
-	t, ok := locale.ParsePolled(tag, cx.Poll)
+	t, ok := locale.Parse(cx, tag)
 	if !ok {
 		cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(cx.NewString(wtf8.String(tag))))
 	}
-	t = t.CanonicalizePolled(cx.Poll)
+	t = t.Canonicalize(cx)
 
 	// UpdateLanguageId.
 	t.Language = subtagOption(cx, options, "language", localetag.IsLanguageSubtag, t.Language)
@@ -228,7 +229,7 @@ func newLocale(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 			s = conv(s)
 		}
 		l, ok := asciiLower(cx, s)
-		if !ok || !localetag.IsTypePolled(l, cx.Poll) {
+		if !ok || !localetag.IsType(cx, l) {
 			cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
 		}
 		kws = append(kws, locale.Keyword{
@@ -273,7 +274,7 @@ func newLocale(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 			}
 		}
 	}
-	return storage.ObjectValue(cx.NewIntlObject(proto, newLocaleData(cx, t.CanonicalizePolled(cx.Poll))))
+	return storage.ObjectValue(cx.NewIntlObject(proto, newLocaleData(cx, t.Canonicalize(cx))))
 }
 
 // localeFromTag returns a new Intl.Locale for t.
@@ -347,7 +348,7 @@ func localeToString(cx *engine.ExecutionContext, this storage.Value, args []stor
 }
 
 func localeBaseName(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return newString(cx, thisLocale(cx, this, "baseName").tag.BaseNamePolled(cx.Poll))
+	return newString(cx, thisLocale(cx, this, "baseName").tag.BaseName(cx))
 }
 
 var (
@@ -407,9 +408,9 @@ func localeVariants(cx *engine.ExecutionContext, this storage.Value, args []stor
 
 var (
 	nativeLocaleGetCalendars        = engine.RegisterNative(localeListNative("getCalendars", locale.CalendarsOf))
-	nativeLocaleGetCollations       = engine.RegisterNative(localeListPolledNative("getCollations", locale.CollationsOfPolled))
+	nativeLocaleGetCollations       = engine.RegisterNative(localeListPolledNative("getCollations", locale.CollationsOf))
 	nativeLocaleGetHourCycles       = engine.RegisterNative(localeListNative("getHourCycles", locale.HourCyclesOf))
-	nativeLocaleGetNumberingSystems = engine.RegisterNative(localeListPolledNative("getNumberingSystems", locale.NumberingSystemsOfPolled))
+	nativeLocaleGetNumberingSystems = engine.RegisterNative(localeListPolledNative("getNumberingSystems", locale.NumberingSystemsOf))
 )
 
 // localeListNative returns the method name of Intl.Locale.prototype, which returns the array of the
@@ -423,9 +424,9 @@ func localeListNative(name string, f func(locale.Tag) []string) engine.NativeFun
 }
 
 //go:noinline
-func localeListPolledNative(name string, f func(locale.Tag, func()) []string) engine.NativeFunc {
+func localeListPolledNative(name string, f func(poll.Poller, locale.Tag) []string) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		return stringArray(cx, f(thisLocale(cx, this, name).tag, cx.Poll))
+		return stringArray(cx, f(cx, thisLocale(cx, this, name).tag))
 	}
 }
 

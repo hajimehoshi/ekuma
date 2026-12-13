@@ -219,7 +219,7 @@ func dateConstructor(cx *engine.ExecutionContext, this storage.Value, args []sto
 		}
 		v := cx.ToPrimitive(args[0], engine.HintDefault)
 		if v.IsString() {
-			tv = datetime.ParsePolled(string(v.String()), cx.DefaultTimeZone(), cx)
+			tv = datetime.Parse(cx, string(v.String()), cx.DefaultTimeZone())
 		} else {
 			tv = datetime.TimeClip(cx.ToNumber(v))
 		}
@@ -239,7 +239,7 @@ func dateNow(cx *engine.ExecutionContext, this storage.Value, args []storage.Val
 }
 
 func dateParse(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Number(datetime.ParsePolled(string(cx.ToString(arg(args, 0))), cx.DefaultTimeZone(), cx))
+	return storage.Number(datetime.Parse(cx, string(cx.ToString(arg(args, 0))), cx.DefaultTimeZone()))
 }
 
 func dateUTC(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

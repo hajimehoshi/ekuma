@@ -163,7 +163,7 @@ func (c *compiler) poll() {
 	}
 }
 
-func compile(t *tree, pattern wtf8.String, flags Flags, poller Poller) *program {
+func compile(poller Poller, t *tree, pattern wtf8.String, flags Flags) *program {
 	c := &compiler{
 		prog: &program{
 			ncaps:   2 * (t.groupCount + 1),

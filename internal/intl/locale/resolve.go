@@ -6,6 +6,8 @@ package locale
 import (
 	"slices"
 	"strings"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // ExtensionKey is a relevant extension key of a service constructor for ResolveLocale.
@@ -38,10 +40,10 @@ func CanonicalizeUValue(key, value string) string {
 	return canonicalValue(key, strings.ToLower(value))
 }
 
-// ResolveLocalePolled resolves the requested canonical tags and extension keys using best fit or
+// ResolveLocale resolves the requested canonical tags and extension keys using best fit or
 // lookup, calling poll periodically over long lists or tags.
-func ResolveLocalePolled(requested []string, defaultLocale string, bestFit bool, keys []ExtensionKey, poll func()) Resolution {
-	found, request := allLocales.MatchPolled(requested, defaultLocale, bestFit, poll)
+func ResolveLocale(poller poll.Poller, requested []string, defaultLocale string, bestFit bool, keys []ExtensionKey) Resolution {
+	found, request := allLocales.Match(poller, requested, defaultLocale, bestFit)
 	r := Resolution{
 		DataLocale: DataLocale(found),
 	}
@@ -84,10 +86,10 @@ func ResolveLocalePolled(requested []string, defaultLocale string, bestFit bool,
 		r.Values = append(r.Values, value)
 	}
 	if len(supported) > 0 {
-		if t, ok := ParsePolled(found, poll); ok {
+		if t, ok := Parse(poller, found); ok {
 			t.HasUnicode = true
 			t.Keywords = supported
-			found = t.CanonicalizePolled(poll).StringPolled(poll)
+			found = t.Canonicalize(poller).String(poller)
 		}
 	}
 	r.Locale = found

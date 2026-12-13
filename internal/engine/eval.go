@@ -258,7 +258,7 @@ func (cx *ExecutionContext) evalCode(fp *storage.FuncProto, site int, src wtf8.S
 		k.src = src
 	}
 	bc := cx.compileEval(fp, site, src)
-	p := cx.link(bc, script, cx.Poll)
+	p := cx.link(cx, bc, script)
 	// Every evaluation of a tagged template in new eval code has template objects of its own.
 	if cacheable && !hasTemplates(bc) {
 		cx.realm.evals.add(k, p)
@@ -279,7 +279,7 @@ func (cx *ExecutionContext) compileEval(fp *storage.FuncProto, site int, src wtf
 		AllowSuperProperty: es.SuperProperty,
 		AllowSuperCall:     es.SuperCall,
 		InClassFieldInit:   es.InFieldInit,
-		Poll:               cx.Poll,
+		Poll:               cx,
 	}
 	for _, v := range es.Vars {
 		if name, ok := strings.CutPrefix(v.Name, "#"); ok {
@@ -290,7 +290,7 @@ func (cx *ExecutionContext) compileEval(fp *storage.FuncProto, site int, src wtf
 	if err != nil {
 		cx.throwCompileError("<eval>", err)
 	}
-	bc, err := compiler.CompileEval(prog, "<eval>", es, cx.Poll)
+	bc, err := compiler.CompileEval(cx, prog, "<eval>", es)
 	if err != nil {
 		cx.throwCompileError("<eval>", err)
 	}

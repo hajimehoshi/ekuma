@@ -14,6 +14,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/parser"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/srcpos"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -2670,17 +2671,17 @@ func TestPosition(t *testing.T) {
 		t.Errorf("Text: got %q, want %q", got, want)
 	}
 	lines := srcpos.NewTable(prog.Source)
-	if line, col := lines.PositionPoll(s.Start(), nil); line != 2 || col != 5 {
+	if line, col := lines.Position(nil, s.Start()); line != 2 || col != 5 {
 		t.Errorf("Position of b: got %d:%d, want 2:5", line, col)
 	}
-	if line, col := lines.PositionPoll(prog.Body[3].Start(), nil); line != 3 || col != 3 {
+	if line, col := lines.Position(nil, prog.Body[3].Start()); line != 3 || col != 3 {
 		t.Errorf("Position of c: got %d:%d, want 3:3", line, col)
 	}
 
 	// A lone surrogate, in WTF-8, is one code point, also on a line longer than the blocks
 	// that the code points are counted in.
 	prog = mustParse(t, wtf8.String("a;\n'\xed\xa0\x80"+strings.Repeat("x", 300)+"'; d"), script)
-	if line, col := srcpos.NewTable(prog.Source).PositionPoll(prog.Body[2].Start(), nil); line != 2 || col != 306 {
+	if line, col := srcpos.NewTable(prog.Source).Position(nil, prog.Body[2].Start()); line != 2 || col != 306 {
 		t.Errorf("Position of d: got %d:%d, want 2:306", line, col)
 	}
 }
@@ -2978,7 +2979,7 @@ func TestIsPropertyName(t *testing.T) {
 		{` \u0061`, false},
 		{`\u0061 `, false},
 	} {
-		if got := parser.IsPropertyName(tc.src); got != tc.want {
+		if got := parser.IsPropertyName(nil, tc.src); got != tc.want {
 			t.Errorf("IsPropertyName(%q) = %v, want %v", tc.src, got, tc.want)
 		}
 	}
@@ -3002,7 +3003,7 @@ func TestVarAndHoistScopeSemantics(t *testing.T) {
 		{src: "try {} catch ({e}) { { var e; } }", valid: false},
 		{src: "try {} catch (e) { { var x; } let x; }", valid: false},
 	} {
-		_, err := parser.ParseScript(wtf8.FromValidUTF8(tc.src), parser.Options{})
+		_, err := parser.ParseScript(wtf8.FromValidUTF8(nil, tc.src), parser.Options{})
 		if (err == nil) != tc.valid {
 			t.Errorf("ParseScript(%q): err = %v, want valid=%v", tc.src, err, tc.valid)
 		}
@@ -3023,7 +3024,7 @@ func TestVarAndHoistScopeSemantics(t *testing.T) {
 	}
 	b.WriteByte(';')
 	b.WriteString(strings.Repeat("}", depth))
-	if _, err := parser.ParseScript(wtf8.FromValidUTF8(b.String()), parser.Options{}); err != nil {
+	if _, err := parser.ParseScript(wtf8.FromValidUTF8(nil, b.String()), parser.Options{}); err != nil {
 		t.Fatalf("ParseScript(deep vars): %v", err)
 	}
 
@@ -3035,7 +3036,7 @@ func TestVarAndHoistScopeSemantics(t *testing.T) {
 		b.WriteString("(){}}")
 	}
 	b.WriteString(strings.Repeat("}", depth))
-	if _, err := parser.ParseScript(wtf8.FromValidUTF8(b.String()), parser.Options{}); err != nil {
+	if _, err := parser.ParseScript(wtf8.FromValidUTF8(nil, b.String()), parser.Options{}); err != nil {
 		t.Fatalf("ParseScript(deep hoist): %v", err)
 	}
 }
@@ -3052,7 +3053,7 @@ func TestParseManyImportAttributes(t *testing.T) {
 		b.WriteString(":'v'")
 	}
 	b.WriteByte('}')
-	if _, err := parser.ParseModule(wtf8.FromValidUTF8(b.String()), parser.Options{}); err != nil {
+	if _, err := parser.ParseModule(wtf8.FromValidUTF8(nil, b.String()), parser.Options{}); err != nil {
 		t.Fatalf("ParseModule(50000 unique attrs): %v", err)
 	}
 
@@ -3068,7 +3069,7 @@ func TestParseManyImportAttributes(t *testing.T) {
 		b.WriteString(":'v'")
 	}
 	b.WriteString(",k0:'v'}")
-	if _, err := parser.ParseModule(wtf8.FromValidUTF8(b.String()), parser.Options{}); err == nil {
+	if _, err := parser.ParseModule(wtf8.FromValidUTF8(nil, b.String()), parser.Options{}); err == nil {
 		t.Errorf("ParseModule(duplicate attr past threshold): got nil error, want syntax error")
 	}
 }
@@ -3089,12 +3090,12 @@ func TestParseVarUnderDeepBlocksWithLexical(t *testing.T) {
 	b.WriteByte(';')
 	b.WriteString(strings.Repeat("}", depth))
 	b.WriteByte('}')
-	if _, err := parser.ParseScript(wtf8.FromValidUTF8(b.String()), parser.Options{}); err != nil {
+	if _, err := parser.ParseScript(wtf8.FromValidUTF8(nil, b.String()), parser.Options{}); err != nil {
 		t.Fatalf("ParseScript(non-conflicting vars): %v", err)
 	}
 
 	conflict := "{let z;" + strings.Repeat("{", depth) + "var z;" + strings.Repeat("}", depth) + "}"
-	if _, err := parser.ParseScript(wtf8.FromValidUTF8(conflict), parser.Options{}); err == nil {
+	if _, err := parser.ParseScript(wtf8.FromValidUTF8(nil, conflict), parser.Options{}); err == nil {
 		t.Errorf("ParseScript(conflicting var under deep blocks): got nil error, want syntax error")
 	}
 }
@@ -3153,9 +3154,9 @@ func TestParsePollLargeTokensAndErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var polls int
 			if _, err := parser.ParseScript(tc.src, parser.Options{
-				Poll: func() {
+				Poll: poll.Func(func() {
 					polls++
-				},
+				}),
 			}); err != nil {
 				t.Fatalf("ParseScript: %v", err)
 			}
@@ -3169,9 +3170,9 @@ func TestParsePollLargeTokensAndErrors(t *testing.T) {
 		body := wtf8.String("return `" + strings.Repeat("\r\n", big/2) + "`;")
 		var polls int
 		if _, err := parser.ParseFunction("", body, parser.NormalFunction, parser.Options{
-			Poll: func() {
+			Poll: poll.Func(func() {
 				polls++
-			},
+			}),
 		}); err != nil {
 			t.Fatalf("ParseFunction: %v", err)
 		}
@@ -3190,9 +3191,9 @@ func TestParsePollLargeTokensAndErrors(t *testing.T) {
 				}
 			}()
 			_, _ = parser.ParseScript(wtf8.String("function("), parser.Options{
-				Poll: func() {
+				Poll: poll.Func(func() {
 					panic(stop{})
-				},
+				}),
 			})
 		}()
 		if !stopped {

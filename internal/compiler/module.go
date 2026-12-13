@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -18,10 +19,10 @@ const defaultBinding = "*default*"
 // stack traces. The returned function is the code of the module, and the returned Module
 // describes its imports, exports and top-level bindings. poll, when not nil, is called now and
 // then during a long compilation, and may stop it by panicking.
-func CompileModule(prog *ast.Program, file string, poll func()) (f *bytecode.Func, m *bytecode.Module, err error) {
+func CompileModule(poller poll.Poller, prog *ast.Program, file string) (f *bytecode.Func, m *bytecode.Module, err error) {
 	c := newCompiler(prog, file)
 	defer c.release()
-	c.poll = poll
+	c.poll = poller
 	defer func() {
 		if r := recover(); r != nil {
 			e, ok := r.(*Error)
@@ -44,7 +45,7 @@ type moduleRequests struct {
 }
 
 // add returns the index of the request of the source s with the attributes attrs in the phase.
-func (r *moduleRequests) add(s *ast.StringLit, attrs []ast.ImportAttribute, phase ast.ImportPhase) int32 {
+func (r *moduleRequests) add(poller poll.Poller, s *ast.StringLit, attrs []ast.ImportAttribute, phase ast.ImportPhase) int32 {
 	req := bytecode.ModuleRequest{
 		Specifier: s.Value,
 		Phase:     bytecode.Phase(phase),
@@ -56,7 +57,7 @@ func (r *moduleRequests) add(s *ast.StringLit, attrs []ast.ImportAttribute, phas
 		})
 	}
 	slices.SortFunc(req.Attributes, func(a, b bytecode.ImportAttribute) int {
-		return wtf8.Compare(a.Key, b.Key)
+		return wtf8.Compare(poller, a.Key, b.Key)
 	})
 	indices := r.bySpecifier[req.Specifier]
 	for _, i := range indices {
@@ -154,7 +155,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 	for _, s := range prog.Body {
 		switch s := s.(type) {
 		case *ast.ImportDecl:
-			r := reqs.add(s.Source, s.Attributes, s.Phase)
+			r := reqs.add(c.poll, s.Source, s.Attributes, s.Phase)
 			for _, sp := range s.Specifiers {
 				b, _ := env.lookupLocal(sp.Local.Name)
 				switch sp.Kind {
@@ -191,7 +192,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 				}
 			}
 		case *ast.ExportAllDecl:
-			r := reqs.add(s.Source, s.Attributes, ast.PhaseEvaluation)
+			r := reqs.add(c.poll, s.Source, s.Attributes, ast.PhaseEvaluation)
 			if s.Exported == nil {
 				m.StarExports = append(m.StarExports, r)
 				break
@@ -211,7 +212,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 					})
 				}
 			case s.Source != nil:
-				r := reqs.add(s.Source, s.Attributes, ast.PhaseEvaluation)
+				r := reqs.add(c.poll, s.Source, s.Attributes, ast.PhaseEvaluation)
 				for _, sp := range s.Specifiers {
 					m.IndirectExports = append(m.IndirectExports, bytecode.IndirectExport{
 						Name:       sp.Exported.Name,

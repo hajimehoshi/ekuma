@@ -14,6 +14,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
 
@@ -281,13 +282,13 @@ func (f *Formatter) signOf(x Decimal) signType {
 
 // computeExponent implements ComputeExponent for the finite x. It also returns the magnitude
 // of the compact pattern, or -1.
-func (f *Formatter) computeExponent(x Decimal, poll func()) (int, int) {
+func (f *Formatter) computeExponent(poller poll.Poller, x Decimal) (int, int) {
 	if f.o.Notation == "standard" || x.isZero() {
 		return 0, -1
 	}
 	mag := x.magnitude()
 	exp, pmag := f.exponentForMagnitude(mag)
-	_, r := f.o.Digits.FormatToStringPolled(x.scale(-exp), poll)
+	_, r := f.o.Digits.FormatToString(poller, x.scale(-exp))
 	if r.isZero() {
 		return exp, pmag
 	}
@@ -318,7 +319,7 @@ func (f *Formatter) exponentForMagnitude(mag int) (int, int) {
 // the integer digits and their group separators one part, for a formatted string. maxBytes and
 // maxParts bound the formatted output. poll, which may be nil, is called now and then during a
 // long number.
-func (f *Formatter) format(x Decimal, approximately, joined bool, maxBytes, maxParts int, poll func()) *formatted {
+func (f *Formatter) format(poller poll.Poller, x Decimal, approximately, joined bool, maxBytes, maxParts int) *formatted {
 	r := &formatted{
 		compactMag: -1,
 		compactExp: -1,
@@ -348,8 +349,8 @@ func (f *Formatter) format(x Decimal, approximately, joined bool, maxBytes, maxP
 		if f.o.Style == "percent" {
 			x = x.scale(2)
 		}
-		exp, pmag := f.computeExponent(x, poll)
-		digits, rounded = f.o.Digits.FormatToStringPolled(x.scale(-exp), poll)
+		exp, pmag := f.computeExponent(poller, x)
+		digits, rounded = f.o.Digits.FormatToString(poller, x.scale(-exp))
 		r.compactString = digits
 		r.pluralString = digits
 		if f.o.Notation == "compact" {
@@ -375,24 +376,24 @@ func (f *Formatter) format(x Decimal, approximately, joined bool, maxBytes, maxP
 		var ok bool
 		compactPattern, ok = f.compact.exactPattern(r.compactMag, rounded)
 		if !ok {
-			compactPattern, _ = f.compact.pattern(r.compactMag, f.pluralOf(r.compactString, 0, poll))
+			compactPattern, _ = f.compact.pattern(r.compactMag, f.pluralOf(poller, r.compactString, 0))
 		}
 	}
 	if hasNumber := f.setMiddle(r, approximately, compactPattern); hasNumber && digits != "" {
 		var ok bool
-		r.number, ok = f.digitParts(digits, joined, maxBytes, maxParts, poll)
+		r.number, ok = f.digitParts(poller, digits, joined, maxBytes, maxParts)
 		if !ok {
 			r.tooLarge = true
 			return r
 		}
 	}
-	f.setOuter(r, "", poll)
+	f.setOuter(poller, r, "")
 	return r
 }
 
 // pluralOf returns the plural category of the formatted number s with the compact exponent
 // e. An empty s, as for not-a-number and infinity, is of the category "other".
-func (f *Formatter) pluralOf(s string, e int, poll func()) string {
+func (f *Formatter) pluralOf(poller poll.Poller, s string, e int) string {
 	if s == "" {
 		return "other"
 	}
@@ -400,7 +401,7 @@ func (f *Formatter) pluralOf(s string, e int, poll func()) string {
 		// The operands are those of the number that the compact notation stands for.
 		s = shiftPointForPlural(s, e)
 	}
-	return plural.SelectPolled(f.pluralLocale, false, s, e, poll)
+	return plural.Select(poller, f.pluralLocale, false, s, e)
 }
 
 // pluralShiftZeros caps trailing zeros appended when shifting a decimal string for CLDR plural
@@ -578,12 +579,12 @@ func (f *Formatter) hasOuter() bool {
 
 // setOuter sets the unit or the currency name around the number of r. A non-empty category
 // overrides the plural category.
-func (f *Formatter) setOuter(r *formatted, category string, poll func()) {
+func (f *Formatter) setOuter(poller poll.Poller, r *formatted, category string) {
 	if !f.hasOuter() {
 		return
 	}
 	if category == "" {
-		category = f.pluralOf(r.pluralString, r.pluralExponent, poll)
+		category = f.pluralOf(poller, r.pluralString, r.pluralExponent)
 	}
 	r.hasOuter = true
 	if f.o.Style == "unit" {
@@ -693,17 +694,17 @@ func DigitsOf(nu string) []string {
 	return digits
 }
 
-// TransliteratePolled replaces the ASCII digits of s with digits from [DigitsOf], calling poll
+// Transliterate replaces the ASCII digits of s with digits from [DigitsOf], calling poll
 // periodically for long strings.
-func TransliteratePolled(digits []string, s string, poll func()) string {
+func Transliterate(poller poll.Poller, digits []string, s string) string {
 	if digits == nil {
 		return s
 	}
 	var b strings.Builder
 	b.Grow(min(len(s)*len(digits[0]), scanStep))
 	for i := range len(s) {
-		if poll != nil && i&(scanStep-1) == scanStep-1 {
-			poll()
+		if poller != nil && i&(scanStep-1) == scanStep-1 {
+			poller.Poll()
 		}
 		if c := s[i]; '0' <= c && c <= '9' {
 			b.WriteString(digits[c-'0'])
@@ -735,7 +736,7 @@ const pollGroups = 1 << 14
 // digitParts returns the parts of the formatted string s of ASCII digits and a full stop. joined
 // makes the integer digits and their group separators one part. maxBytes and maxParts bound the
 // output size and part count. poll, which may be nil, is called now and then during a long number.
-func (f *Formatter) digitParts(s string, joined bool, maxBytes, maxParts int, poll func()) ([]Part, bool) {
+func (f *Formatter) digitParts(poller poll.Poller, s string, joined bool, maxBytes, maxParts int) ([]Part, bool) {
 	intDigits, frac, hasFrac := strings.Cut(s, ".")
 	var parts []Part
 	p := f.standard
@@ -772,8 +773,8 @@ func (f *Formatter) digitParts(s string, joined bool, maxBytes, maxParts int, po
 			pos := 0
 			size := first
 			for g := range numGroups {
-				if poll != nil && g&(pollGroups-1) == pollGroups-1 {
-					poll()
+				if poller != nil && g&(pollGroups-1) == pollGroups-1 {
+					poller.Poll()
 				}
 				if g == numGroups-1 {
 					size = p.primary
@@ -806,15 +807,15 @@ func (f *Formatter) digitParts(s string, joined bool, maxBytes, maxParts int, po
 			pos := 0
 			size := first
 			for g := range numGroups {
-				if poll != nil && g&(pollGroups-1) == pollGroups-1 {
-					poll()
+				if poller != nil && g&(pollGroups-1) == pollGroups-1 {
+					poller.Poll()
 				}
 				if g == numGroups-1 {
 					size = p.primary
 				}
 				parts = append(parts, Part{
 					Type:  "integer",
-					Value: TransliteratePolled(f.digits, intDigits[pos:pos+size], poll),
+					Value: Transliterate(poller, f.digits, intDigits[pos:pos+size]),
 				})
 				pos += size
 				if g < numGroups-1 {
@@ -831,12 +832,12 @@ func (f *Formatter) digitParts(s string, joined bool, maxBytes, maxParts int, po
 		if totalIntBytes+fracBytes > int64(maxBytes) {
 			return nil, false
 		}
-		if poll != nil && n >= scanStep {
-			poll()
+		if poller != nil && n >= scanStep {
+			poller.Poll()
 		}
 		parts = append(parts, Part{
 			Type:  "integer",
-			Value: TransliteratePolled(f.digits, intDigits, poll),
+			Value: Transliterate(poller, f.digits, intDigits),
 		})
 	}
 	if hasFrac {
@@ -845,7 +846,7 @@ func (f *Formatter) digitParts(s string, joined bool, maxBytes, maxParts int, po
 			Value: f.decimal,
 		}, Part{
 			Type:  "fraction",
-			Value: TransliteratePolled(f.digits, frac, poll),
+			Value: Transliterate(poller, f.digits, frac),
 		})
 	}
 	return parts, true
@@ -863,7 +864,7 @@ func (f *Formatter) exponentParts(e int) []Part {
 	}
 	return append(parts, Part{
 		Type:  "exponentInteger",
-		Value: TransliteratePolled(f.digits, strconv.Itoa(e), nil),
+		Value: Transliterate(nil, f.digits, strconv.Itoa(e)),
 	})
 }
 
@@ -912,23 +913,23 @@ func isSymbolOrSeparator(r rune) bool {
 }
 
 // parts returns all the parts of r.
-func (f *Formatter) parts(r *formatted, poll func()) []Part {
+func (f *Formatter) parts(poller poll.Poller, r *formatted) []Part {
 	if r.omitsNumber {
 		// The unit word expresses the magnitude and takes any sign on the number.
-		return mergeLiterals(f.wrapMiddle(r.middlePrefix, r.outerPrefix, r.middleSuffix), poll)
+		return mergeLiterals(poller, f.wrapMiddle(r.middlePrefix, r.outerPrefix, r.middleSuffix))
 	}
 	body := append(r.number[:len(r.number):len(r.number)], r.exponent...)
 	body = f.wrapMiddle(r.middlePrefix, body, r.middleSuffix)
 	out := append(r.outerPrefix[:len(r.outerPrefix):len(r.outerPrefix)], body...)
-	return mergeLiterals(append(out, r.outerSuffix...), poll)
+	return mergeLiterals(poller, append(out, r.outerSuffix...))
 }
 
 // mergeLiterals merges adjacent literal parts.
-func mergeLiterals(parts []Part, poll func()) []Part {
+func mergeLiterals(poller poll.Poller, parts []Part) []Part {
 	var out []Part
 	for i, p := range parts {
-		if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
-			poll()
+		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
+			poller.Poll()
 		}
 		if p.Value == "" {
 			continue
@@ -944,29 +945,29 @@ func mergeLiterals(parts []Part, poll func()) []Part {
 
 // Format implements PartitionNumberPattern. poll, which may be nil, is called now and then
 // during a long number, and may stop the formatting by panicking.
-func (f *Formatter) Format(x Decimal, poll func()) []Part {
-	parts, _ := f.FormatLimited(x, math.MaxInt, math.MaxInt, poll)
+func (f *Formatter) Format(poller poll.Poller, x Decimal) []Part {
+	parts, _ := f.FormatLimited(poller, x, math.MaxInt, math.MaxInt)
 	return parts
 }
 
 // FormatLimited is [Formatter.Format] bounded to at most maxBytes total bytes and maxParts parts.
 // It reports false when either bound is exceeded.
-func (f *Formatter) FormatLimited(x Decimal, maxBytes, maxParts int, poll func()) ([]Part, bool) {
+func (f *Formatter) FormatLimited(poller poll.Poller, x Decimal, maxBytes, maxParts int) ([]Part, bool) {
 	if maxBytes <= 0 || maxParts <= 0 {
 		return nil, false
 	}
-	r := f.format(x, false, false, maxBytes, maxParts, poll)
+	r := f.format(poller, x, false, false, maxBytes, maxParts)
 	if r.tooLarge {
 		return nil, false
 	}
-	ps := f.parts(r, poll)
+	ps := f.parts(poller, r)
 	if len(ps) > maxParts {
 		return nil, false
 	}
 	var total int64
 	for i, p := range ps {
-		if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
-			poll()
+		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
+			poller.Poll()
 		}
 		total += int64(len(p.Value))
 		if total > int64(maxBytes) {
@@ -979,12 +980,12 @@ func (f *Formatter) FormatLimited(x Decimal, maxBytes, maxParts int, poll func()
 // FormatWithOptions formats x with options o while reusing f's resolved locale data,
 // symbols, digits, and standard decimal pattern when o shares f's Locale and
 // NumberingSystem with standard notation and "decimal" or "unit" style.
-func (f *Formatter) FormatWithOptions(o *Options, x Decimal, poll func()) []Part {
+func (f *Formatter) FormatWithOptions(poller poll.Poller, o *Options, x Decimal) []Part {
 	if o.Locale != f.o.Locale || o.NumberingSystem != f.o.NumberingSystem ||
 		o.Notation != "standard" || f.o.Notation != "standard" ||
 		(o.Style != "decimal" && o.Style != "unit") ||
 		(f.o.Style != "decimal" && f.o.Style != "unit") {
-		return NewFormatter(o).Format(x, poll)
+		return NewFormatter(o).Format(poller, x)
 	}
 	nf := *f
 	nf.o = o
@@ -1002,44 +1003,44 @@ func (f *Formatter) FormatWithOptions(o *Options, x Decimal, poll func()) []Part
 			nf.minGrouping = max(2, f.d.minimumGroupingDigits())
 		}
 	}
-	return nf.Format(x, poll)
+	return nf.Format(poller, x)
 }
 
 // formatToString implements FormatNumeric: it returns the string of the parts of
 // [Formatter.Format]. poll is as for [Formatter.Format].
-func (f *Formatter) formatToString(x Decimal, poll func()) string {
-	s, _ := f.FormatToStringLimited(x, math.MaxInt, poll)
+func (f *Formatter) formatToString(poller poll.Poller, x Decimal) string {
+	s, _ := f.FormatToStringLimited(poller, x, math.MaxInt)
 	return s
 }
 
 // FormatToStringLimited is [Formatter.formatToString] bounded to at most maxBytes bytes.
 // It reports false when the formatted string would exceed maxBytes.
-func (f *Formatter) FormatToStringLimited(x Decimal, maxBytes int, poll func()) (string, bool) {
+func (f *Formatter) FormatToStringLimited(poller poll.Poller, x Decimal, maxBytes int) (string, bool) {
 	if maxBytes <= 0 {
 		return "", false
 	}
-	r := f.format(x, false, true, maxBytes, math.MaxInt, poll)
+	r := f.format(poller, x, false, true, maxBytes, math.MaxInt)
 	if r.tooLarge {
 		return "", false
 	}
-	return stringLimited(f.parts(r, poll), maxBytes, poll)
+	return stringLimited(poller, f.parts(poller, r), maxBytes)
 }
 
 // stringPolled returns the concatenation of the values of parts, calling poll periodically over
 // long part slices.
-func stringPolled(parts []Part, poll func()) string {
-	s, _ := stringLimited(parts, math.MaxInt, poll)
+func stringPolled(poller poll.Poller, parts []Part) string {
+	s, _ := stringLimited(poller, parts, math.MaxInt)
 	return s
 }
 
-func stringLimited(parts []Part, maxBytes int, poll func()) (string, bool) {
+func stringLimited(poller poll.Poller, parts []Part, maxBytes int) (string, bool) {
 	if maxBytes < 0 {
 		return "", false
 	}
 	var b strings.Builder
 	for i, p := range parts {
-		if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
-			poll()
+		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
+			poller.Poll()
 		}
 		if len(p.Value) > maxBytes-b.Len() {
 			return "", false

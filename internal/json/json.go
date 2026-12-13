@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -23,7 +24,7 @@ func isSpace(c byte) bool {
 
 // skipSpace returns the index of the first byte at or after i that is not whitespace.
 // poll is as for [scanNumber].
-func skipSpace(s wtf8.String, i int, poll func()) int {
+func skipSpace(poller poll.Poller, s wtf8.String, i int) int {
 	for {
 		end := min(len(s), i+scanStep)
 		for i < end && isSpace(s[i]) {
@@ -32,8 +33,8 @@ func skipSpace(s wtf8.String, i int, poll func()) int {
 		if i < end || i == len(s) {
 			return i
 		}
-		if poll != nil {
-			poll()
+		if poller != nil {
+			poller.Poll()
 		}
 	}
 }
@@ -55,7 +56,7 @@ func isDigit(c byte) bool {
 
 // scanNumber scans a number at i and returns its value. poll, which may be nil, is called now and
 // then while a long number is scanned, and may stop the scan by panicking.
-func scanNumber(s wtf8.String, i int, poll func()) (float64, int, bool) {
+func scanNumber(poller poll.Poller, s wtf8.String, i int) (float64, int, bool) {
 	start := i
 	neg := false
 	if i < len(s) && s[i] == '-' {
@@ -77,7 +78,7 @@ func scanNumber(s wtf8.String, i int, poll func()) (float64, int, bool) {
 			digits++
 		}
 		if i < len(s) && isDigit(s[i]) {
-			end := skipDigits(s, i, poll)
+			end := skipDigits(poller, s, i)
 			digits += end - i
 			i = end
 		}
@@ -88,7 +89,7 @@ func scanNumber(s wtf8.String, i int, poll func()) (float64, int, bool) {
 		if i >= len(s) || !isDigit(s[i]) {
 			return 0, i, false
 		}
-		i = skipDigits(s, i, poll)
+		i = skipDigits(poller, s, i)
 		exact = false
 	}
 	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
@@ -99,11 +100,11 @@ func scanNumber(s wtf8.String, i int, poll func()) (float64, int, bool) {
 		if i >= len(s) || !isDigit(s[i]) {
 			return 0, i, false
 		}
-		i = skipDigits(s, i, poll)
+		i = skipDigits(poller, s, i)
 		exact = false
 	}
 	if !exact {
-		return numconv.ParseValidatedDecimal(string(s[start:i]), poll), i, true
+		return numconv.ParseValidatedDecimal(poller, string(s[start:i])), i, true
 	}
 	f := float64(n)
 	if neg {
@@ -113,7 +114,7 @@ func scanNumber(s wtf8.String, i int, poll func()) (float64, int, bool) {
 }
 
 // skipNumber scans a number at i without computing its value.
-func skipNumber(s wtf8.String, i int, poll func()) (int, bool) {
+func skipNumber(poller poll.Poller, s wtf8.String, i int) (int, bool) {
 	if i < len(s) && s[i] == '-' {
 		i++
 	}
@@ -123,14 +124,14 @@ func skipNumber(s wtf8.String, i int, poll func()) (int, bool) {
 	if s[i] == '0' {
 		i++
 	} else {
-		i = skipDigits(s, i+1, poll)
+		i = skipDigits(poller, s, i+1)
 	}
 	if i < len(s) && s[i] == '.' {
 		i++
 		if i >= len(s) || !isDigit(s[i]) {
 			return i, false
 		}
-		i = skipDigits(s, i+1, poll)
+		i = skipDigits(poller, s, i+1)
 	}
 	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
 		i++
@@ -140,7 +141,7 @@ func skipNumber(s wtf8.String, i int, poll func()) (int, bool) {
 		if i >= len(s) || !isDigit(s[i]) {
 			return i, false
 		}
-		i = skipDigits(s, i+1, poll)
+		i = skipDigits(poller, s, i+1)
 	}
 	return i, true
 }
@@ -151,7 +152,7 @@ const scanStep = 1 << 16
 
 // skipDigits returns the end of the run of digits in s from i, calling poll between the steps of
 // a long run.
-func skipDigits(s wtf8.String, i int, poll func()) int {
+func skipDigits(poller poll.Poller, s wtf8.String, i int) int {
 	for {
 		end := min(len(s), i+scanStep)
 		for i < end && isDigit(s[i]) {
@@ -160,8 +161,8 @@ func skipDigits(s wtf8.String, i int, poll func()) int {
 		if i < end || i == len(s) {
 			return i
 		}
-		if poll != nil {
-			poll()
+		if poller != nil {
+			poller.Poll()
 		}
 	}
 }
@@ -170,7 +171,7 @@ func skipDigits(s wtf8.String, i int, poll func()) int {
 // The contents of a string without escapes are a substring of s, and sliced is true.
 // Otherwise they are built in b, which [scanString] resets first, and sliced is false.
 // poll is as for [scanNumber].
-func scanString(s wtf8.String, i int, b *wtf8.Buffer, poll func()) (wtf8.String, int, bool, bool) {
+func scanString(poller poll.Poller, s wtf8.String, i int, b *wtf8.Buffer) (wtf8.String, int, bool, bool) {
 	start := i + 1
 	i = start
 	for i < len(s) {
@@ -185,8 +186,8 @@ func scanString(s wtf8.String, i int, b *wtf8.Buffer, poll func()) (wtf8.String,
 			}
 			i++
 		}
-		if i < len(s) && poll != nil {
-			poll()
+		if i < len(s) && poller != nil {
+			poller.Poll()
 		}
 	}
 
@@ -200,8 +201,8 @@ escaped:
 		for i < len(s) && s[i] != '"' && s[i] != '\\' && s[i] >= 0x20 {
 			i++
 			if i >= nextPoll {
-				if poll != nil {
-					poll()
+				if poller != nil {
+					poller.Poll()
 				}
 				nextPoll = i + scanStep
 			}
@@ -250,8 +251,8 @@ escaped:
 		}
 		i++
 		if i >= nextPoll {
-			if poll != nil {
-				poll()
+			if poller != nil {
+				poller.Poll()
 			}
 			nextPoll = i + scanStep
 		}
@@ -259,7 +260,7 @@ escaped:
 }
 
 // skipString scans a string whose opening quote is at i without building its contents.
-func skipString(s wtf8.String, i int, poll func()) (int, bool) {
+func skipString(poller poll.Poller, s wtf8.String, i int) (int, bool) {
 	i++
 	nextPoll := i + scanStep
 	for i < len(s) {
@@ -288,8 +289,8 @@ func skipString(s wtf8.String, i int, poll func()) (int, bool) {
 		}
 		i++
 		if i >= nextPoll {
-			if poll != nil {
-				poll()
+			if poller != nil {
+				poller.Poll()
 			}
 			nextPoll = i + scanStep
 		}
@@ -300,25 +301,25 @@ func skipString(s wtf8.String, i int, poll func()) (int, bool) {
 // valid reports whether s is a JSON text. When it is not, it also returns the index at which
 // the grammar fails. poll, which may be nil, is called now and then during a long scan and may
 // stop it by panicking.
-func valid(s wtf8.String, poll func()) (int, bool) {
+func valid(poller poll.Poller, s wtf8.String) (int, bool) {
 	// closers holds the closing bracket of every array and object that is open.
 	var closers []byte
 	i := 0
 	ticks := 0
 	for {
 		// A value starts here.
-		i = skipSpace(s, i, poll)
+		i = skipSpace(poller, s, i)
 		if i >= len(s) {
 			return i, false
 		}
 		ticks++
-		if poll != nil && ticks&0x3ff == 0 {
-			poll()
+		if poller != nil && ticks&0x3ff == 0 {
+			poller.Poll()
 		}
 		ok := true
 		switch s[i] {
 		case '[':
-			i = skipSpace(s, i+1, poll)
+			i = skipSpace(poller, s, i+1)
 			if i < len(s) && s[i] == ']' {
 				i++
 				break
@@ -326,18 +327,18 @@ func valid(s wtf8.String, poll func()) (int, bool) {
 			closers = append(closers, ']')
 			continue
 		case '{':
-			i = skipSpace(s, i+1, poll)
+			i = skipSpace(poller, s, i+1)
 			if i < len(s) && s[i] == '}' {
 				i++
 				break
 			}
 			closers = append(closers, '}')
-			if i, ok = validKey(s, i, poll); !ok {
+			if i, ok = validKey(poller, s, i); !ok {
 				return i, false
 			}
 			continue
 		case '"':
-			i, ok = skipString(s, i, poll)
+			i, ok = skipString(poller, s, i)
 		case 't':
 			i, ok = scanLiteral(s, i, "true")
 		case 'f':
@@ -345,7 +346,7 @@ func valid(s wtf8.String, poll func()) (int, bool) {
 		case 'n':
 			i, ok = scanLiteral(s, i, "null")
 		default:
-			i, ok = skipNumber(s, i, poll)
+			i, ok = skipNumber(poller, s, i)
 		}
 		if !ok {
 			return i, false
@@ -353,7 +354,7 @@ func valid(s wtf8.String, poll func()) (int, bool) {
 
 		// A value is complete. Close the arrays and objects that it completes.
 		for {
-			i = skipSpace(s, i, poll)
+			i = skipSpace(poller, s, i)
 			if len(closers) == 0 {
 				return i, i == len(s)
 			}
@@ -361,14 +362,14 @@ func valid(s wtf8.String, poll func()) (int, bool) {
 				return i, false
 			}
 			ticks++
-			if poll != nil && ticks&0x3ff == 0 {
-				poll()
+			if poller != nil && ticks&0x3ff == 0 {
+				poller.Poll()
 			}
 			c := s[i]
 			if c == ',' {
 				i++
 				if closers[len(closers)-1] == '}' {
-					if i, ok = validKey(s, skipSpace(s, i, poll), poll); !ok {
+					if i, ok = validKey(poller, s, skipSpace(poller, s, i)); !ok {
 						return i, false
 					}
 				}
@@ -384,15 +385,15 @@ func valid(s wtf8.String, poll func()) (int, bool) {
 }
 
 // validKey scans the key of an object member at i and the colon after it.
-func validKey(s wtf8.String, i int, poll func()) (int, bool) {
+func validKey(poller poll.Poller, s wtf8.String, i int) (int, bool) {
 	if i >= len(s) || s[i] != '"' {
 		return i, false
 	}
-	i, ok := skipString(s, i, poll)
+	i, ok := skipString(poller, s, i)
 	if !ok {
 		return i, false
 	}
-	i = skipSpace(s, i, poll)
+	i = skipSpace(poller, s, i)
 	if i >= len(s) || s[i] != ':' {
 		return i, false
 	}

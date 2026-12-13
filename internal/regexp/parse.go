@@ -123,7 +123,7 @@ func (p *parser) fail(msg string) {
 
 // parse parses the pattern source with the flags. poller, which may be nil,
 // is called now and then during a long pattern.
-func parse(source wtf8.String, flags Flags, poller Poller) (*tree, error) {
+func parse(poller Poller, source wtf8.String, flags Flags) (*tree, error) {
 	p := parser{
 		poller: poller,
 	}
@@ -133,7 +133,7 @@ func parse(source wtf8.String, flags Flags, poller Poller) (*tree, error) {
 
 // validate reports the error that parse reports for the pattern source with the flags, if any.
 // poller, which may be nil, is called now and then during a long pattern.
-func validate(source wtf8.String, flags Flags, poller Poller) error {
+func validate(poller Poller, source wtf8.String, flags Flags) error {
 	p := parser{
 		validateOnly: true,
 		poller:       poller,

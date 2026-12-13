@@ -1119,7 +1119,7 @@ func iteratorIncludes(cx *engine.ExecutionContext, this storage.Value, args []st
 			skipped++
 			continue
 		}
-		if budget.SameValueZero(v, target, cx.Poll) {
+		if budget.SameValueZero(cx, v, target) {
 			found = true
 			break
 		}
@@ -1158,7 +1158,7 @@ func iteratorJoin(cx *engine.ExecutionContext, this storage.Value, args []storag
 				s = cx.ToString(v)
 			})
 		}
-		if (!first && !sb.TryWriteStringPoll(sep, cx.Poll)) || !sb.TryWriteStringPoll(s, cx.Poll) {
+		if (!first && !sb.TryWriteString(cx, sep)) || !sb.TryWriteString(cx, s) {
 			closeAndThrowRangeError(cx, it, "invalid string length")
 		}
 		first = false

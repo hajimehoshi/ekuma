@@ -17,7 +17,7 @@ func (cx *ExecutionContext) IsWellFormed(s storage.Value) bool {
 	if s.IsShortString() {
 		return shortstrings.IsWellFormed(s.ShortStringBits())
 	}
-	return wtf8.IsWellFormedPoll(s.RawObject().String(), cx.Poll)
+	return wtf8.IsWellFormed(cx, s.RawObject().String())
 }
 
 func (cx *ExecutionContext) ToWellFormed(s storage.Value) storage.Value {
@@ -25,7 +25,7 @@ func (cx *ExecutionContext) ToWellFormed(s storage.Value) storage.Value {
 		return cx.toWellFormedShort(s, s.ShortStringBits(), len(s.RawObject().RawString()))
 	}
 	text := s.RawObject().String()
-	repaired := wtf8.String(wtf8.ToValidUTF8Poll(text, cx.Poll))
+	repaired := wtf8.String(wtf8.ToValidUTF8(cx, text))
 	if repaired == text {
 		return s
 	}
@@ -77,7 +77,7 @@ func (cx *ExecutionContext) TrimString(s storage.Value, start, end bool) storage
 		return cx.trimShortString(s, start, end)
 	}
 	text := s.RawObject().String()
-	trimmed := xstrings.TrimWhiteSpacePoll(text, start, end, cx.Poll)
+	trimmed := xstrings.TrimWhiteSpace(cx, text, start, end)
 	if len(trimmed) == len(text) {
 		return s
 	}
@@ -93,7 +93,7 @@ func (cx *ExecutionContext) trimShortString(s storage.Value, start, end bool) st
 		trimmed, trimmedN = shortstrings.TrimASCII(data, n, start, end)
 	} else {
 		text := shortstrings.String(data, n)
-		part := xstrings.TrimWhiteSpacePoll(text, start, end, nil)
+		part := xstrings.TrimWhiteSpace(nil, text, start, end)
 		trimmedN = len(part)
 		if trimmedN == n {
 			return s

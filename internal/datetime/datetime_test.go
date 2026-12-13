@@ -198,7 +198,7 @@ func TestParseLegacy(t *testing.T) {
 		},
 	}
 	for _, tc := range tests {
-		got := datetime.Parse(tc.in, loc)
+		got := datetime.Parse(nil, tc.in, loc)
 		if got != tc.want && !(math.IsNaN(got) && math.IsNaN(tc.want)) {
 			t.Errorf("Parse(%q): got %v, want %v", tc.in, got, tc.want)
 		}

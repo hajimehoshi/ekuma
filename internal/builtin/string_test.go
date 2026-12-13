@@ -11,6 +11,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -78,7 +79,7 @@ func TestAppendStringPartSurrogateBoundary(t *testing.T) {
 func TestStringHTMLEscaping(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	s, err := cx.ParseScript("html.js", wtf8.String(`"hi".anchor('a"b"c')`), nil)
+	s, err := cx.ParseScript(nil, "html.js", wtf8.String(`"hi".anchor('a"b"c')`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +95,7 @@ func TestStringHTMLEscaping(t *testing.T) {
 func TestApplyUntrustedLengthThrowsWithoutLargeAllocation(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	s, err := cx.ParseScript("apply.js", wtf8.String(`
+	s, err := cx.ParseScript(nil, "apply.js", wtf8.String(`
 		let caught;
 		try {
 			(function() {}).apply(null, {
@@ -105,7 +106,7 @@ func TestApplyUntrustedLengthThrowsWithoutLargeAllocation(t *testing.T) {
 			caught = e;
 		}
 		caught;
-	`), nil)
+	`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +122,7 @@ func TestApplyUntrustedLengthThrowsWithoutLargeAllocation(t *testing.T) {
 func TestStringPadAndCaseShortStrings(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	s, err := cx.ParseScript("pad_case.js", wtf8.String(`
+	s, err := cx.ParseScript(nil, "pad_case.js", wtf8.String(`
 		[
 			"42".padStart(16, "0"),
 			"42".padStart(16, "01"),
@@ -132,7 +133,7 @@ func TestStringPadAndCaseShortStrings(t *testing.T) {
 			"É".toLowerCase(),
 			"ß".toUpperCase(),
 		].join("|");
-	`), nil)
+	`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +175,7 @@ func TestReplaceSurrogateMergeAtMaxStringLength(t *testing.T) {
 		cx.Run(func() {
 			cx.Set(cx.Global(), cx.KeyOfString("s"), cx.NewString(makeInput()))
 		})
-		script, err := cx.ParseScript("replace.js", wtf8.String(expr), nil)
+		script, err := cx.ParseScript(nil, "replace.js", wtf8.String(expr))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -242,7 +243,7 @@ func TestStringConcatObjectOverflowNoBufferDoubling(t *testing.T) {
 	})
 
 	for _, receiver := range []string{`"0123456789abcdef"`, `"a"`} {
-		script, err := cx.ParseScript("concat.js", wtf8.String(`
+		script, err := cx.ParseScript(nil, "concat.js", wtf8.String(`
 			(() => {
 				try {
 					`+receiver+`.concat({ toString() { return maxStr; } });
@@ -251,7 +252,7 @@ func TestStringConcatObjectOverflowNoBufferDoubling(t *testing.T) {
 				}
 				return false;
 			})();
-		`), nil)
+		`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -560,7 +561,7 @@ func TestStringProducerOwnedBacking(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			src := `(() => { const s = ` + tt.expr + `; return [s, s.slice(10, 160)]; })()`
-			script, err := cx.ParseScript(tt.name+".js", wtf8.String(src), nil)
+			script, err := cx.ParseScript(nil, tt.name+".js", wtf8.String(src))
 			if err != nil {
 				t.Fatalf("ParseScript: %v", err)
 			}
@@ -620,7 +621,7 @@ func BenchmarkStringPadAndCase(b *testing.B) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
 			if tc.setup != "" {
-				setup, err := cx.ParseScript("setup.js", wtf8.String(tc.setup), nil)
+				setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(tc.setup))
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -628,7 +629,7 @@ func BenchmarkStringPadAndCase(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
-			fnScript, err := cx.ParseScript("bench.js", wtf8.String(`(function() { return `+tc.src+`; })`), nil)
+			fnScript, err := cx.ParseScript(nil, "bench.js", wtf8.String(`(function() { return `+tc.src+`; })`))
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -661,7 +662,7 @@ func TestReplaceAllEmptySurrogateMergePrecheck(t *testing.T) {
 		cx.Set(cx.Global(), cx.KeyOfString("s"), cx.NewString(wtf8.String(strings.Repeat(hi, n))))
 		cx.Set(cx.Global(), cx.KeyOfString("rep"), cx.NewString(wtf8.String(lo)))
 	})
-	script, err := cx.ParseScript("replaceall_surrogate.js", wtf8.String(`s.replaceAll("", rep)`), nil)
+	script, err := cx.ParseScript(nil, "replaceall_surrogate.js", wtf8.String(`s.replaceAll("", rep)`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -715,12 +716,12 @@ func TestMapInChunksLimitedExactBudgetBeforeSuffix(t *testing.T) {
 	prefix := strings.Repeat("a", (1<<16)-1)
 	suffix := "b" + strings.Repeat("\u0344", 1<<17)
 	var calls int
-	_, ok := builtin.MapInChunksLimitedForTest(cx, prefix+suffix, len(prefix), func(s string, start, end, rem int, poll func()) (string, bool) {
+	_, ok := builtin.MapInChunksLimitedForTest(cx, prefix+suffix, len(prefix), func(poller poll.Poller, s string, start, end, rem int) (string, bool) {
 		calls++
 		if rem <= 0 {
 			t.Errorf("fLimited invoked with rem = %d", rem)
 		}
-		return unorm.StringLimited(unorm.NFD, s[start:end], rem, poll)
+		return unorm.StringLimited(poller, unorm.NFD, s[start:end], rem)
 	})
 	if ok {
 		t.Errorf("mapInChunksLimited succeeded past exact limit")
@@ -732,11 +733,11 @@ func TestMapInChunksLimitedExactBudgetBeforeSuffix(t *testing.T) {
 	// Exact limit with no remaining suffix (including when the last chunk reaches len(s) inside
 	// the loop) must still succeed.
 	exact := strings.Repeat("a", (1<<16)+100)
-	got, ok := builtin.MapInChunksLimitedForTest(cx, exact, len(exact), func(s string, start, end, rem int, poll func()) (string, bool) {
+	got, ok := builtin.MapInChunksLimitedForTest(cx, exact, len(exact), func(poller poll.Poller, s string, start, end, rem int) (string, bool) {
 		if rem <= 0 {
 			t.Errorf("fLimited invoked with rem = %d", rem)
 		}
-		return unorm.StringLimited(unorm.NFD, s[start:end], rem, poll)
+		return unorm.StringLimited(poller, unorm.NFD, s[start:end], rem)
 	})
 	if !ok {
 		t.Errorf("mapInChunksLimited failed at exact limit")

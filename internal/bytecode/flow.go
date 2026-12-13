@@ -6,6 +6,8 @@ package bytecode
 import (
 	"math/bits"
 	"slices"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // IsTailCall reports whether an instruction of op can replace the running frame with the frame
@@ -318,7 +320,7 @@ func fusionTriple(seq []Instr) bool {
 // functions whose NumClear exceeds 64, and functions that use eval or with or that materialize
 // the arguments object.
 // poll, when not nil, is called periodically during long runs.
-func TrimClear(f *Func, clearFrom int, poll func()) int {
+func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 	nclear := f.NumClear
 	code := f.Code
 	if clearFrom >= nclear || nclear > 64 || f.IsGenerator || f.IsAsync || len(code) == 0 {
@@ -334,8 +336,8 @@ func TrimClear(f *Func, clearFrom int, poll func()) int {
 	}
 	pcs := make([]int, 0, len(code))
 	for pc := 0; pc < len(code); pc = NextPC(code, pc) {
-		if poll != nil && len(pcs)&1023 == 1023 {
-			poll()
+		if poller != nil && len(pcs)&1023 == 1023 {
+			poller.Poll()
 		}
 		switch code[pc].Op {
 		case OpEvalScope, OpWith, OpArguments, OpCallEval, OpCallEvalSpread,
@@ -365,8 +367,8 @@ func TrimClear(f *Func, clearFrom int, poll func()) int {
 		leaveNext = make([]int32, len(f.Handlers))
 		hMask = make([]uint64, len(f.Handlers))
 		for i, h := range f.Handlers {
-			if poll != nil && i&1023 == 1023 {
-				poll()
+			if poller != nil && i&1023 == 1023 {
+				poller.Poll()
 			}
 			start := max(int(h.Start), 0)
 			end := min(int(h.End), len(code))
@@ -390,10 +392,10 @@ func TrimClear(f *Func, clearFrom int, poll func()) int {
 		var bitCount [64]int32
 		evPC := len(code) - 1
 		for _, pc := range slices.Backward(pcs) {
-			if poll != nil {
+			if poller != nil {
 				steps++
 				if steps&1023 == 0 {
-					poll()
+					poller.Poll()
 				}
 			}
 			if hasHandlers {

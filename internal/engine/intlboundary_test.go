@@ -59,9 +59,9 @@ func TestIntlBoundary(t *testing.T) {
 	for _, p := range prog.pkgs {
 		switch p.path {
 		case modulePath + "/internal/intl/locale":
-			localeParse = p.pkg.Scope().Lookup("ParsePolled")
+			localeParse = p.pkg.Scope().Lookup("Parse")
 		case modulePath + "/internal/localetag":
-			localetagParse = p.pkg.Scope().Lookup("ParsePolled")
+			localetagParse = p.pkg.Scope().Lookup("Parse")
 			if tn, ok := p.pkg.Scope().Lookup("LanguageID").(*types.TypeName); ok {
 				if st, ok := tn.Type().Underlying().(*types.Struct); ok {
 					for f := range st.Fields() {

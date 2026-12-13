@@ -6,6 +6,7 @@ package engine
 import (
 	"crypto/subtle"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
@@ -116,26 +117,26 @@ func (cx *ExecutionContext) enter(f func() storage.Value) (result storage.Value,
 	return result, err
 }
 
-// parsePoll returns the poll function of a parse, which calls poll. While JavaScript is running,
-// the function also stops the parse at an interruption.
-func (cx *ExecutionContext) parsePoll(poll func()) func() {
+// parsePoll returns the poller of a parse, which calls poller. While JavaScript is running,
+// it also stops the parse at an interruption.
+func (cx *ExecutionContext) parsePoll(poller poll.Poller) poll.Poller {
 	if !cx.Running() {
 		// An interruption ends a call from Go, and there is none outside running JavaScript.
-		return poll
+		return poller
 	}
-	if poll == nil {
-		return cx.Poll
+	if poller == nil {
+		return cx
 	}
-	return func() {
+	return poll.Func(func() {
 		cx.Poll()
-		poll()
-	}
+		poller.Poll()
+	})
 }
 
-// runningPoll returns cx.Poll while JavaScript is running, or nil otherwise.
-func (cx *ExecutionContext) runningPoll() func() {
+// runningPoll returns cx while JavaScript is running, or nil otherwise.
+func (cx *ExecutionContext) runningPoll() poll.Poller {
 	if cx.Running() {
-		return cx.Poll
+		return cx
 	}
 	return nil
 }
@@ -298,7 +299,7 @@ func (ag *agent) Discard() {
 func (cx *ExecutionContext) reportUncaughtException(thrown storage.Value, site throwSite) {
 	if cx.realm.exceptionReporter != nil {
 		cx.protect(func() {
-			cx.realm.exceptionReporter(thrown, site.location(cx.Poll))
+			cx.realm.exceptionReporter(thrown, site.location(cx))
 		})
 		cx.thrown = storage.Undefined
 	}

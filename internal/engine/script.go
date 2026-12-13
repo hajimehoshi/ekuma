@@ -10,6 +10,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/compiler"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/parser"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -61,36 +62,36 @@ type Script struct {
 // messages. The error is a [*SyntaxError] when src is not a valid script. poll is called now and
 // then during a long parse, and may stop it by panicking. While JavaScript is running, an
 // interruption also stops the parse.
-func (cx *ExecutionContext) ParseScript(file string, src wtf8.String, poll func()) (*Script, error) {
-	return cx.parseScript(file, src, cx.parsePoll(poll))
+func (cx *ExecutionContext) ParseScript(poller poll.Poller, file string, src wtf8.String) (*Script, error) {
+	return cx.parseScript(cx.parsePoll(poller), file, src)
 }
 
 // ParseUTF8Script is like [ExecutionContext.ParseScript] for UTF-8 source text.
-func (cx *ExecutionContext) ParseUTF8Script(file, src string, poll func()) (*Script, error) {
-	p := cx.parsePoll(poll)
-	return cx.parseScript(file, wtf8.FromValidUTF8Poll(src, p), p)
+func (cx *ExecutionContext) ParseUTF8Script(poller poll.Poller, file, src string) (*Script, error) {
+	p := cx.parsePoll(poller)
+	return cx.parseScript(p, file, wtf8.FromValidUTF8(p, src))
 }
 
-func (cx *ExecutionContext) parseScript(file string, src wtf8.String, poll func()) (*Script, error) {
-	bc, err := compileScriptCode(file, src, poll)
+func (cx *ExecutionContext) parseScript(poller poll.Poller, file string, src wtf8.String) (*Script, error) {
+	bc, err := compileScriptCode(poller, file, src)
 	if err != nil {
 		return nil, err
 	}
 	return &Script{
-		code: cx.link(bc, &scriptOrModule{
+		code: cx.link(poller, bc, &scriptOrModule{
 			file:  bc.File,
 			realm: cx.realm,
-		}, poll),
+		}),
 	}, nil
 }
 
 // NewScript binds a compiled script to the current realm and takes ownership of its bytecode.
 func (cx *ExecutionContext) NewScript(code *bytecode.Func) *Script {
 	return &Script{
-		code: cx.link(code, &scriptOrModule{
+		code: cx.link(cx.runningPoll(), code, &scriptOrModule{
 			file:  code.File,
 			realm: cx.realm,
-		}, cx.runningPoll()),
+		}),
 	}
 }
 
@@ -119,14 +120,14 @@ func (s *Script) CallScript() storage.Value {
 // compileScriptCode parses and compiles the script src. The error is a [*SyntaxError] when src is
 // not a valid script. poll, when not nil, is called now and then during a long parse or
 // compilation, and may stop it by panicking.
-func compileScriptCode(file string, src wtf8.String, poll func()) (*bytecode.Func, error) {
+func compileScriptCode(poller poll.Poller, file string, src wtf8.String) (*bytecode.Func, error) {
 	prog, err := parser.ParseScript(src, parser.Options{
-		Poll: poll,
+		Poll: poller,
 	})
 	if err != nil {
 		return nil, toSyntaxError(file, err)
 	}
-	bc, err := compiler.CompileScript(prog, file, poll)
+	bc, err := compiler.CompileScript(poller, prog, file)
 	if err != nil {
 		return nil, toSyntaxError(file, err)
 	}
@@ -143,8 +144,8 @@ type UnboundScript struct {
 // ParseUnboundScript parses src as the source text of a script for no particular agent. file names
 // the script in error messages. The error is a [*SyntaxError] when src is not a valid script.
 // poll, when not nil, is called now and then during a long parse, and may stop it by panicking.
-func ParseUnboundScript(file, src string, poll func()) (*UnboundScript, error) {
-	bc, err := compileScriptCode(file, wtf8.FromValidUTF8Poll(src, poll), poll)
+func ParseUnboundScript(poller poll.Poller, file, src string) (*UnboundScript, error) {
+	bc, err := compileScriptCode(poller, file, wtf8.FromValidUTF8(poller, src))
 	if err != nil {
 		return nil, err
 	}
@@ -169,17 +170,17 @@ func (cx *ExecutionContext) BindScript(u *UnboundScript) *Script {
 // to it.
 func (cx *ExecutionContext) compileFunction(file string, params, body wtf8.String, kind parser.FunctionKind) (*storage.FuncProto, error) {
 	prog, err := parser.ParseFunction(params, body, kind, parser.Options{
-		Poll: cx.Poll,
+		Poll: cx,
 	})
 	if err != nil {
 		return nil, toSyntaxError(file, err)
 	}
-	bc, err := compiler.CompileFunction(prog, file, cx.Poll)
+	bc, err := compiler.CompileFunction(cx, prog, file)
 	if err != nil {
 		return nil, toSyntaxError(file, err)
 	}
 	// The function has the active ScriptOrModule of its creation.
-	return cx.link(bc, cx.activeScriptOrModule(), cx.Poll), nil
+	return cx.link(cx, bc, cx.activeScriptOrModule()), nil
 }
 
 // toSyntaxError converts an error of the parser or the compiler for the source file to a

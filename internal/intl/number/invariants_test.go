@@ -32,12 +32,12 @@ func poisonDecimals() []poisonDecimal {
 	}
 	out := make([]poisonDecimal, 0, len(raws)+2)
 	for _, s := range raws {
-		out = append(out, poisonDecimal{name: s, val: number.Parse(s, nil)})
+		out = append(out, poisonDecimal{name: s, val: number.Parse(nil, s)})
 	}
 	hugeInt := "1" + strings.Repeat("0", 500)
 	out = append(out,
-		poisonDecimal{name: "10^500", val: number.FromIntegerPolled(hugeInt, nil)},
-		poisonDecimal{name: "-10^500", val: number.FromIntegerPolled("-"+hugeInt, nil)},
+		poisonDecimal{name: "10^500", val: number.FromInteger(nil, hugeInt)},
+		poisonDecimal{name: "-10^500", val: number.FromInteger(nil, "-"+hugeInt)},
 	)
 	return out
 }
@@ -82,11 +82,11 @@ func TestNumberFormatPartsAndPluralInvariants(t *testing.T) {
 				fm := number.NewFormatter(opts)
 				for _, in := range inputs {
 					x := in.val
-					parts := fm.Format(x, nil)
+					parts := fm.Format(nil, x)
 					if len(parts) == 0 {
 						t.Fatalf("%s/%s/%s (%s): empty parts", l, style, notation, in.name)
 					}
-					if got, want := fm.FormatToString(x, nil), number.StringPolled(parts, nil); got != want {
+					if got, want := fm.FormatToString(nil, x), number.String(nil, parts); got != want {
 						t.Errorf("%s/%s/%s (%s): FormatToString=%q != join(Format)=%q", l, style, notation, in.name, got, want)
 					}
 					// Bidi controls must be emitted as literal parts, never inside percentSign.
@@ -101,8 +101,8 @@ func TestNumberFormatPartsAndPluralInvariants(t *testing.T) {
 					}
 				}
 				// Range invariants on finite pairs.
-				x, y := number.Parse("1", nil), number.Parse("1500", nil)
-				rparts := fm.FormatRange(x, y, nil)
+				x, y := number.Parse(nil, "1"), number.Parse(nil, "1500")
+				rparts := fm.FormatRange(nil, x, y)
 				if len(rparts) == 0 {
 					t.Errorf("%s/%s/%s: empty FormatRange", l, style, notation)
 				}
@@ -180,8 +180,8 @@ func TestFormatWithOptionsEquivalence(t *testing.T) {
 			o := &cases[i]
 			fresh := number.NewFormatter(o)
 			for _, in := range inputs {
-				got := base.FormatWithOptions(o, in.val, nil)
-				want := fresh.Format(in.val, nil)
+				got := base.FormatWithOptions(nil, o, in.val)
+				want := fresh.Format(nil, in.val)
 				if !slices.Equal(got, want) {
 					t.Errorf("base=%s target=%s/%s/%s/%s (%s): FormatWithOptions=%+v != NewFormatter.Format=%+v",
 						loc, o.Locale, o.NumberingSystem, o.Style, o.Notation, in.name, got, want)
@@ -277,11 +277,11 @@ func TestPluralFormatterMatchesFormatForPlural(t *testing.T) {
 
 func TestHugeExponentBoundedFormatting(t *testing.T) {
 	hugeValues := []poisonDecimal{
-		{name: "1e308", val: number.Parse("1e308", nil)},
-		{name: "-1e308", val: number.Parse("-1e308", nil)},
-		{name: "1e100000", val: number.Parse("1e100000", nil)},
-		{name: "-1e100000", val: number.Parse("-1e100000", nil)},
-		{name: "10^500", val: number.FromIntegerPolled("1"+strings.Repeat("0", 500), nil)},
+		{name: "1e308", val: number.Parse(nil, "1e308")},
+		{name: "-1e308", val: number.Parse(nil, "-1e308")},
+		{name: "1e100000", val: number.Parse(nil, "1e100000")},
+		{name: "-1e100000", val: number.Parse(nil, "-1e100000")},
+		{name: "10^500", val: number.FromInteger(nil, "1"+strings.Repeat("0", 500))},
 	}
 	locales := []locale.CLDR{"en-US", "fr-FR", "ar-EG", "pl-PL", "ru-RU", "sl-SI"}
 	notations := []string{"scientific", "engineering"}
@@ -320,11 +320,11 @@ func TestHugeExponentBoundedFormatting(t *testing.T) {
 				}
 				fm := number.NewFormatter(opts)
 				for _, hv := range hugeValues {
-					parts := fm.Format(hv.val, nil)
+					parts := fm.Format(nil, hv.val)
 					if len(parts) == 0 {
 						t.Fatalf("%s/%s/%s (%s): empty parts", loc, style, notation, hv.name)
 					}
-					out := number.StringPolled(parts, nil)
+					out := number.String(nil, parts)
 					if len(out) > 512 {
 						t.Errorf("%s/%s/%s (%s): output unexpectedly large (%d bytes)", loc, style, notation, hv.name, len(out))
 					}
@@ -332,8 +332,8 @@ func TestHugeExponentBoundedFormatting(t *testing.T) {
 					if s == "" || len(s) > 64 {
 						t.Errorf("%s/%s PluralFormatter(%s): unexpected formatted string %q (exp %d)", loc, notation, hv.name, s, e)
 					}
-					if cat := plural.SelectPolled(loc, false, s, e, nil); cat == "" {
-						t.Errorf("%s/%s plural.SelectPolled(%q, %d, nil): empty category", loc, notation, s, e)
+					if cat := plural.Select(nil, loc, false, s, e); cat == "" {
+						t.Errorf("%s/%s plural.Select(%q, %d, nil): empty category", loc, notation, s, e)
 					}
 				}
 			}
@@ -360,9 +360,9 @@ func TestHugeExponentBoundedFormatting(t *testing.T) {
 	}
 	fm := number.NewFormatter(opts)
 	pf := number.NewPluralFormatter("fr-FR", "scientific", false, digits)
-	huge := number.Parse("1e100000", nil)
+	huge := number.Parse(nil, "1e100000")
 	if allocs := testing.AllocsPerRun(5, func() {
-		_ = fm.Format(huge, nil)
+		_ = fm.Format(nil, huge)
 	}); allocs > 500 {
 		t.Errorf("Formatter.Format(1e100000) allocated %.0f times, want <= 500", allocs)
 	}
@@ -397,7 +397,7 @@ func TestNumberFormatForPluralMatchesNotationScaling(t *testing.T) {
 		{"en", "engineering", false, "1000", "other"},
 		{"en", "standard", false, "1", "one"},
 	} {
-		s, e := number.FormatForPlural(tc.locale, tc.notation, tc.compactLong, digits, number.Parse(tc.in, nil))
+		s, e := number.FormatForPlural(tc.locale, tc.notation, tc.compactLong, digits, number.Parse(nil, tc.in))
 		if s == "" {
 			t.Errorf("%+v: empty formatted string", tc)
 			continue
@@ -407,7 +407,7 @@ func TestNumberFormatForPluralMatchesNotationScaling(t *testing.T) {
 				t.Errorf("%+v: unexpected rune %q in FormatForPlural string %q", tc, r, s)
 			}
 		}
-		if got := plural.SelectPolled(tc.locale, false, s, e, nil); got != tc.wantCat {
+		if got := plural.Select(nil, tc.locale, false, s, e); got != tc.wantCat {
 			t.Errorf("%+v: FormatForPlural=(%q, %d) -> plural %q, want %q", tc, s, e, got, tc.wantCat)
 		}
 	}
@@ -429,7 +429,7 @@ func FuzzNumberFormat(f *testing.F) {
 		if len(raw) > 64 {
 			return
 		}
-		x := number.Parse(raw, nil)
+		x := number.Parse(nil, raw)
 		opts := &number.Options{
 			Locale:                locales[int(locIdx)%len(locales)],
 			NumberingSystem:       "latn",
@@ -451,13 +451,13 @@ func FuzzNumberFormat(f *testing.F) {
 			RoundingMode:          "halfExpand",
 		}
 		fm := number.NewFormatter(opts)
-		parts := fm.Format(x, nil)
-		joined := number.StringPolled(parts, nil)
-		if got := fm.FormatToString(x, nil); got != joined {
+		parts := fm.Format(nil, x)
+		joined := number.String(nil, parts)
+		if got := fm.FormatToString(nil, x); got != joined {
 			t.Fatalf("FormatToString(%q) = %q != join(Format) = %q", raw, got, joined)
 		}
 		if !x.IsNaN() {
-			rparts := fm.FormatRange(x, x, nil)
+			rparts := fm.FormatRange(nil, x, x)
 			var b strings.Builder
 			for _, p := range rparts {
 				b.WriteString(p.Value)

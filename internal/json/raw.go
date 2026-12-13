@@ -21,8 +21,8 @@ func RawJSON(cx *engine.ExecutionContext, text storage.Value) storage.Value {
 	if str[0] == '{' || str[0] == '[' {
 		cx.ThrowSyntaxError("JSON.rawJSON: the text must be a primitive value")
 	}
-	if pos, ok := valid(str, cx.Poll); !ok {
-		cx.ThrowSyntaxError("JSON.rawJSON: unexpected character in JSON at position " + strconv.Itoa(wtf8.LenPoll(str[:pos], cx.Poll)))
+	if pos, ok := valid(cx, str); !ok {
+		cx.ThrowSyntaxError("JSON.rawJSON: unexpected character in JSON at position " + strconv.Itoa(wtf8.Len(cx, str[:pos])))
 	}
 	// The object is frozen: its only property is read-only and it accepts no others.
 	o := cx.NewRawJSONObject()

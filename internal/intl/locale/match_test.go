@@ -83,7 +83,7 @@ func TestCollationParent(t *testing.T) {
 
 func TestBestFitVariantPrefix(t *testing.T) {
 	m := locale.NewMatcher([]string{"en", "be-tarask"})
-	got, _ := m.MatchPolled([]string{"be-tarask-unifon"}, "en", true, nil)
+	got, _ := m.Match(nil, []string{"be-tarask-unifon"}, "en", true)
 	if got != "be-tarask" {
 		t.Errorf("matched %q, want be-tarask", got)
 	}
@@ -91,7 +91,7 @@ func TestBestFitVariantPrefix(t *testing.T) {
 
 func TestBestFitImplicitSubtags(t *testing.T) {
 	m := locale.NewMatcher([]string{"zh-Hans", "zh-CN"})
-	got, _ := m.MatchPolled([]string{"zh"}, "en", true, nil)
+	got, _ := m.Match(nil, []string{"zh"}, "en", true)
 	if got != "zh-CN" {
 		t.Errorf("matched %q, want zh-CN", got)
 	}
@@ -99,7 +99,7 @@ func TestBestFitImplicitSubtags(t *testing.T) {
 
 func TestBestFitRegionAmongRelatedLanguages(t *testing.T) {
 	m := locale.NewMatcher([]string{"no", "nb-SJ"})
-	got, _ := m.MatchPolled([]string{"da-SJ"}, "en", true, nil)
+	got, _ := m.Match(nil, []string{"da-SJ"}, "en", true)
 	if got != "nb-SJ" {
 		t.Errorf("matched %q, want nb-SJ", got)
 	}
@@ -132,7 +132,7 @@ func TestBestFitLookupFallback(t *testing.T) {
 		},
 	} {
 		m := locale.NewMatcher(tc.available)
-		got, _ := m.MatchPolled(tc.requested, "en", true, nil)
+		got, _ := m.Match(nil, tc.requested, "en", true)
 		if got != tc.want {
 			t.Errorf("%s: matched %q, want %q", tc.name, got, tc.want)
 		}

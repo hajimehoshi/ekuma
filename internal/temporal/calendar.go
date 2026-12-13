@@ -51,7 +51,7 @@ func CanonicalizeCalendar(id string) (string, error) {
 	if len(id) > maxCalendarIDLen {
 		return "", rangeErrorf("unknown calendar %s", wtf8.DisplayUTF8(wtf8.String(id)))
 	}
-	l := wtf8.ToLowerASCIIPoll(id, nil)
+	l := wtf8.ToLowerASCII(nil, id)
 	if l == ISO8601 {
 		return ISO8601, nil
 	}

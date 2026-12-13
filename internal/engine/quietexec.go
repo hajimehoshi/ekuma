@@ -10,17 +10,18 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
-func stringToNumberFast(v storage.Value, poll func()) float64 {
+func stringToNumberFast(poller poll.Poller, v storage.Value) float64 {
 	if n := len(v.RawObject().RawString()); n > 0 && n <= shortstrings.MaxBytes {
 		if f, ok := shortstrings.ParseShortFloat(v.ShortStringBits(), n); ok {
 			return f
 		}
 	}
-	return numconv.StringToNumber(v.String(), poll)
+	return numconv.StringToNumber(poller, v.String())
 }
 
 // execQuiet continues an eligible frame after a non-reentering operation succeeds.
@@ -398,13 +399,13 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 							y = v.Number()
 						} else if v.IsString() {
 							curFr.pc = pc
-							y = stringToNumberFast(v, cx.Poll)
+							y = stringToNumberFast(cx, v)
 						} else {
 							goto retry
 						}
 					}
 					curFr.pc = pc
-					storage.SetNumber(&regs[i.A], stringToNumberFast(x, cx.Poll)-y)
+					storage.SetNumber(&regs[i.A], stringToNumberFast(cx, x)-y)
 					continue
 				}
 				goto retry
@@ -418,7 +419,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				if !v.IsNumber() {
 					if i.Op == bytecode.OpSub && v.IsString() {
 						curFr.pc = pc
-						storage.SetNumber(&regs[i.A], x.Number()-stringToNumberFast(v, cx.Poll))
+						storage.SetNumber(&regs[i.A], x.Number()-stringToNumberFast(cx, v))
 						continue
 					}
 					goto retry
@@ -478,7 +479,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 			}
 			if x.IsString() {
 				curFr.pc = pc
-				storage.SetNumber(&regs[i.A], stringToNumberFast(x, cx.Poll))
+				storage.SetNumber(&regs[i.A], stringToNumberFast(cx, x))
 				continue
 			}
 			goto retry
@@ -504,7 +505,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					}
 				}
 				curFr.pc = pc
-				a := numconv.ToInt32(stringToNumberFast(x, cx.Poll))
+				a := numconv.ToInt32(stringToNumberFast(cx, x))
 				storage.SetNumber(&regs[i.A], float64(a|i.C))
 				continue
 			}
@@ -532,12 +533,12 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 						b = numconv.ToInt32(v.Number())
 					} else if v.IsString() {
 						curFr.pc = pc
-						b = numconv.ToInt32(stringToNumberFast(v, cx.Poll))
+						b = numconv.ToInt32(stringToNumberFast(cx, v))
 					} else {
 						goto retry
 					}
 					curFr.pc = pc
-					a := numconv.ToInt32(stringToNumberFast(x, cx.Poll))
+					a := numconv.ToInt32(stringToNumberFast(cx, x))
 					storage.SetNumber(&regs[i.A], float64(a|b))
 					continue
 				}
@@ -556,7 +557,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				if !v.IsNumber() {
 					if i.Op == bytecode.OpBitOr && v.IsString() {
 						curFr.pc = pc
-						b := numconv.ToInt32(stringToNumberFast(v, cx.Poll))
+						b := numconv.ToInt32(stringToNumberFast(cx, v))
 						storage.SetNumber(&regs[i.A], float64(int32(ai)|b))
 						continue
 					}

@@ -318,5 +318,5 @@ func finalizationRegistryUnregister(cx *engine.ExecutionContext, this storage.Va
 	r := thisFinalizationRegistry(cx, this, "unregister")
 	token := arg(args, 0)
 	requireHoldable(cx, token, "as unregister token")
-	return storage.Bool(r.Unregister(token, cx.Poll))
+	return storage.Bool(r.Unregister(cx, token))
 }

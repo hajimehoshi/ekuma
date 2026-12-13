@@ -28,7 +28,7 @@ func FunctionSourceText(cx *ExecutionContext, f *storage.Object) wtf8.String {
 	} else if rest, ok := strings.CutPrefix(n, "set "); ok {
 		n = rest
 	}
-	if !parser.IsPropertyNamePoll(wtf8.String(n), cx.Poll) {
+	if !parser.IsPropertyName(cx, wtf8.String(n)) {
 		name = ""
 	}
 	return "function " + name + "() { [native code] }"
@@ -174,7 +174,7 @@ func (cx *ExecutionContext) NewArrayOfUnpolled(elems []storage.Value) storage.Va
 
 // GoString returns the content of the string v as UTF-8, with lone surrogates replaced by U+FFFD.
 func GoString(v storage.Value) string {
-	return wtf8.ToValidUTF8Poll(v.String(), nil)
+	return wtf8.ToValidUTF8(nil, v.String())
 }
 
 // HostGet returns v[key].

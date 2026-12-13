@@ -108,10 +108,10 @@ func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value 
 	}
 	past := math.Signbit(value)
 	x := number.FromFloat(math.Abs(value))
-	s, _ := rtf.pluralDigits.FormatToStringPolled(x, cx.Poll)
-	category := plural.SelectPolled(rtf.dataLocale, false, s, 0, cx.Poll)
+	s, _ := rtf.pluralDigits.FormatToString(cx, x)
+	category := plural.Select(cx, rtf.dataLocale, false, s, 0)
 	pattern := patterns.Pattern(past, category)
-	formatted := rtf.nf.Format(x, cx.Poll)
+	formatted := rtf.nf.Format(cx, x)
 	var out []relativeTimePart
 	for pattern != "" {
 		before, after, ok := strings.Cut(pattern, "{0}")
@@ -133,7 +133,7 @@ func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value 
 // formatToParts, converting them first.
 func (rtf *relativeTimeFormatData) partitionArgs(cx *engine.ExecutionContext, args []storage.Value) []relativeTimePart {
 	value := cx.ToNumber(arg(args, 0))
-	unit := wtf8.ToValidUTF8Poll(cx.ToString(arg(args, 1)), cx.Poll)
+	unit := wtf8.ToValidUTF8(cx, cx.ToString(arg(args, 1)))
 	return rtf.partition(cx, value, unit)
 }
 

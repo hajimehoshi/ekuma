@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // chunk is the number of bytes of a string that String normalizes in one step when the string
@@ -21,14 +23,14 @@ const pollRunes = 1 << 14
 
 // String returns the well-formed string s in the normalization form. poll, which may be nil, is
 // called now and then over a long s and may stop the normalization by panicking.
-func String(form Form, s string, poll func()) string {
-	out, _ := StringLimited(form, s, math.MaxInt, poll)
+func String(poller poll.Poller, form Form, s string) string {
+	out, _ := StringLimited(poller, form, s, math.MaxInt)
 	return out
 }
 
 // StringLimited returns the well-formed string s in the normalization form, or false when the
 // result would exceed maxBytes bytes.
-func StringLimited(form Form, s string, maxBytes int, poll func()) (string, bool) {
+func StringLimited(poller poll.Poller, form Form, s string, maxBytes int) (string, bool) {
 	if maxBytes < 0 {
 		return "", false
 	}
@@ -42,10 +44,10 @@ func StringLimited(form Form, s string, maxBytes int, poll func()) (string, bool
 	for {
 		n := len(s)
 		if n > chunk {
-			n = cut(form, s, poll)
+			n = cut(poller, form, s)
 		}
 		if n == len(s) && b.Cap() == 0 {
-			return normalizePartLimited(form, s, maxBytes, poll)
+			return normalizePartLimited(poller, form, s, maxBytes)
 		}
 		if b.Cap() == 0 {
 			b.Grow(min(len(s), maxBytes, chunk))
@@ -54,7 +56,7 @@ func StringLimited(form Form, s string, maxBytes int, poll func()) (string, bool
 		if rem <= 0 {
 			return "", false
 		}
-		part, ok := normalizePartLimited(form, s[:n], rem, poll)
+		part, ok := normalizePartLimited(poller, form, s[:n], rem)
 		if !ok {
 			return "", false
 		}
@@ -69,8 +71,8 @@ func StringLimited(form Form, s string, maxBytes int, poll func()) (string, bool
 		if b.Len() >= maxBytes {
 			return "", false
 		}
-		if poll != nil {
-			poll()
+		if poller != nil {
+			poller.Poll()
 		}
 	}
 }
@@ -78,13 +80,13 @@ func StringLimited(form Form, s string, maxBytes int, poll func()) (string, bool
 // cut returns the offset of a boundary of the normalization form in s, which is longer than
 // chunk, other than its start: the last one in the boundaryWindow bytes before chunk, or else
 // the first one from chunk on, or len(s) when there is none.
-func cut(form Form, s string, poll func()) int {
+func cut(poller poll.Poller, form Form, s string) int {
 	if i := LastBoundary(form, s[:chunk]); i > 0 {
 		return i
 	}
 	for i := chunk; i < len(s); i++ {
-		if poll != nil && i%chunk == 0 {
-			poll()
+		if poller != nil && i%chunk == 0 {
+			poller.Poll()
 		}
 		if utf8.RuneStart(s[i]) {
 			r, _ := utf8.DecodeRuneInString(s[i:])
@@ -98,7 +100,7 @@ func cut(form Form, s string, poll func()) int {
 
 // normalizePartLimited returns the well-formed string s, which begins and ends at boundaries,
 // in the normalization form, or false when the result would exceed maxBytes bytes.
-func normalizePartLimited(form Form, s string, maxBytes int, poll func()) (string, bool) {
+func normalizePartLimited(poller poll.Poller, form Form, s string, maxBytes int) (string, bool) {
 	if maxBytes < 0 {
 		return "", false
 	}
@@ -108,22 +110,22 @@ func normalizePartLimited(form Form, s string, maxBytes int, poll func()) (strin
 	if maxBytes == 0 {
 		return "", false
 	}
-	if QuickCheck(form, s, poll) {
+	if QuickCheck(poller, form, s) {
 		if len(s) > maxBytes {
 			return "", false
 		}
 		return s, true
 	}
-	return normalizeRunsLimited(form, s, maxBytes, poll)
+	return normalizeRunsLimited(poller, form, s, maxBytes)
 }
 
 // QuickCheck reports whether the Unicode quick check confirms that s is in form.
-func QuickCheck(form Form, s string, poll func()) bool {
+func QuickCheck(poller poll.Poller, form Form, s string) bool {
 	var last uint8
 	var n int
 	for _, r := range s {
-		if n++; poll != nil && n%pollRunes == 0 {
-			poll()
+		if n++; poller != nil && n%pollRunes == 0 {
+			poller.Poll()
 		}
 		p := lookup(r)
 		ccc := uint8(p)
@@ -155,7 +157,7 @@ func (c normChar) ccc() uint8 {
 
 // normalizeRunsLimited returns the well-formed string s in the normalization form by the algorithm
 // of UAX #15, or false when the result would exceed maxBytes bytes.
-func normalizeRunsLimited(form Form, s string, maxBytes int, poll func()) (string, bool) {
+func normalizeRunsLimited(poller poll.Poller, form Form, s string, maxBytes int) (string, bool) {
 	if maxBytes < 0 {
 		return "", false
 	}
@@ -173,11 +175,11 @@ func normalizeRunsLimited(form Form, s string, maxBytes int, poll func()) (strin
 	composes := form == NFC || form == NFKC
 	const maxDecompLen = 18
 	for _, r := range s {
-		if n++; poll != nil && n%pollRunes == 0 {
-			poll()
+		if n++; poller != nil && n%pollRunes == 0 {
+			poller.Poll()
 		}
 		if cap(chars)-len(chars) < maxDecompLen {
-			chars = growNormChars(chars, len(chars)+maxDecompLen, poll)
+			chars = growNormChars(poller, chars, len(chars)+maxDecompLen)
 		}
 		prevLen := len(chars)
 		chars = appendDecomposed(chars, r, form)
@@ -199,14 +201,14 @@ func normalizeRunsLimited(form Form, s string, maxBytes int, poll func()) (strin
 			return "", false
 		}
 	}
-	orderCanonically(chars, poll)
+	orderCanonically(poller, chars)
 	if composes {
-		chars = composeCanonically(chars, poll)
+		chars = composeCanonically(poller, chars)
 	}
 	var totalBytes int
 	for k, c := range chars {
-		if poll != nil && k%pollRunes == 0 {
-			poll()
+		if poller != nil && k%pollRunes == 0 {
+			poller.Poll()
 		}
 		rl := utf8.RuneLen(c.r())
 		if rl > maxBytes-totalBytes {
@@ -217,20 +219,20 @@ func normalizeRunsLimited(form Form, s string, maxBytes int, poll func()) (strin
 	var b strings.Builder
 	b.Grow(totalBytes)
 	for k, c := range chars {
-		if poll != nil && k%pollRunes == 0 {
-			poll()
+		if poller != nil && k%pollRunes == 0 {
+			poller.Poll()
 		}
 		b.WriteRune(c.r())
 	}
 	return b.String(), true
 }
 
-func growNormChars(chars []normChar, need int, poll func()) []normChar {
+func growNormChars(poller poll.Poller, chars []normChar, need int) []normChar {
 	newCap := max(cap(chars)+cap(chars)/2, need, chunk)
 	grown := make([]normChar, len(chars), newCap)
 	for i := 0; i < len(chars); i += pollRunes {
-		if poll != nil && i > 0 {
-			poll()
+		if poller != nil && i > 0 {
+			poller.Poll()
 		}
 		end := min(i+pollRunes, len(chars))
 		copy(grown[i:end], chars[i:end])
@@ -243,12 +245,12 @@ func growNormChars(chars []normChar, need int, poll func()) []normChar {
 const orderSortBlock = 4096
 
 // orderCanonically sorts each run of non-starters of chars stably by combining class.
-func orderCanonically(chars []normChar, poll func()) {
+func orderCanonically(poller poll.Poller, chars []normChar) {
 	var scratch []normChar
 	nextPoll := pollRunes
 	for i := 0; i < len(chars); {
-		if poll != nil && i >= nextPoll {
-			poll()
+		if poller != nil && i >= nextPoll {
+			poller.Poll()
 			nextPoll = i + pollRunes
 		}
 		if chars[i].ccc() == 0 {
@@ -257,8 +259,8 @@ func orderCanonically(chars []normChar, poll func()) {
 		}
 		j := i
 		for j < len(chars) && chars[j].ccc() != 0 {
-			if poll != nil && j >= nextPoll {
-				poll()
+			if poller != nil && j >= nextPoll {
+				poller.Poll()
 				nextPoll = j + pollRunes
 			}
 			j++
@@ -274,36 +276,36 @@ func orderCanonically(chars []normChar, poll func()) {
 			})
 			continue
 		}
-		if isCanonicallyOrdered(run, poll) {
+		if isCanonicallyOrdered(poller, run) {
 			continue
 		}
 		block := min(len(run), orderSortBlock)
 		scratch = slices.Grow(scratch[:0], block)[:block]
 		for off := 0; off < len(run); off += block {
-			if poll != nil && off > 0 {
-				poll()
+			if poller != nil && off > 0 {
+				poller.Poll()
 			}
 			end := min(off+block, len(run))
 			countingSortBlock(run[off:end], scratch[:end-off])
 		}
 		for width := block; width < len(run); width *= 2 {
 			for a := 0; a+width < len(run); a += 2 * width {
-				if poll != nil {
-					poll()
+				if poller != nil {
+					poller.Poll()
 				}
 				m := a + width
 				b := min(a+2*width, len(run))
-				symMergePolled(run, a, m, b, poll)
+				symMergePolled(poller, run, a, m, b)
 			}
 		}
 	}
 }
 
-func isCanonicallyOrdered(run []normChar, poll func()) bool {
+func isCanonicallyOrdered(poller poll.Poller, run []normChar) bool {
 	var prev uint8
 	for k, c := range run {
-		if poll != nil && k%pollRunes == 0 {
-			poll()
+		if poller != nil && k%pollRunes == 0 {
+			poller.Poll()
 		}
 		ccc := c.ccc()
 		if ccc < prev {
@@ -331,23 +333,23 @@ func countingSortBlock(run, scratch []normChar) {
 	copy(run, scratch)
 }
 
-func reversePolled(s []normChar, poll func()) {
+func reversePolled(poller poll.Poller, s []normChar) {
 	for i, j := 0, len(s)-1; i < j; i, j = i+1, j-1 {
-		if poll != nil && i%pollRunes == 0 {
-			poll()
+		if poller != nil && i%pollRunes == 0 {
+			poller.Poll()
 		}
 		s[i], s[j] = s[j], s[i]
 	}
 }
 
-func rotatePolled(data []normChar, a, m, b int, poll func()) {
-	reversePolled(data[a:m], poll)
-	reversePolled(data[m:b], poll)
-	reversePolled(data[a:b], poll)
+func rotatePolled(poller poll.Poller, data []normChar, a, m, b int) {
+	reversePolled(poller, data[a:m])
+	reversePolled(poller, data[m:b])
+	reversePolled(poller, data[a:b])
 }
 
 // symMergePolled merges the two sorted slices data[a:m] and data[m:b] stably in place.
-func symMergePolled(data []normChar, a, m, b int, poll func()) {
+func symMergePolled(poller poll.Poller, data []normChar, a, m, b int) {
 	type mergeTask struct {
 		a, m, b int
 	}
@@ -376,8 +378,8 @@ func symMergePolled(data []normChar, a, m, b int, poll func()) {
 			}
 			x := data[a]
 			for k := a; k < i-1; k += pollRunes {
-				if poll != nil && k > a {
-					poll()
+				if poller != nil && k > a {
+					poller.Poll()
 				}
 				end := min(k+pollRunes, i-1)
 				copy(data[k:end], data[k+1:end+1])
@@ -403,8 +405,8 @@ func symMergePolled(data []normChar, a, m, b int, poll func()) {
 			}
 			x := data[m]
 			for end := m; end > i; end -= pollRunes {
-				if poll != nil && end < m {
-					poll()
+				if poller != nil && end < m {
+					poller.Poll()
 				}
 				start := max(end-pollRunes, i)
 				copy(data[start+1:end+1], data[start:end])
@@ -439,7 +441,7 @@ func symMergePolled(data []normChar, a, m, b int, poll func()) {
 		}
 		end := n - start
 		if start < m && m < end {
-			rotatePolled(data, start, m, end, poll)
+			rotatePolled(poller, data, start, m, end)
 		}
 		left := a < start && start < mid
 		right := mid < end && end < b
@@ -474,7 +476,7 @@ func symMergePolled(data []normChar, a, m, b int, poll func()) {
 
 // composeCanonically applies the canonical composition algorithm of UAX #15 to the
 // canonically ordered decomposed characters chars, in place.
-func composeCanonically(chars []normChar, poll func()) []normChar {
+func composeCanonically(poller poll.Poller, chars []normChar) []normChar {
 	if len(chars) == 0 {
 		return chars
 	}
@@ -486,8 +488,8 @@ func composeCanonically(chars []normChar, poll func()) []normChar {
 	}
 	n := 1
 	for k, c := range chars[1:] {
-		if poll != nil && k%pollRunes == 0 {
-			poll()
+		if poller != nil && k%pollRunes == 0 {
+			poller.Poll()
 		}
 		if lastCCC == 0 || lastCCC < int(c.ccc()) {
 			if r, ok := primaryComposite(chars[starter].r(), c.r()); ok {

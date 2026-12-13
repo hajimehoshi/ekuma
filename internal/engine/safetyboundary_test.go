@@ -205,7 +205,9 @@ var nilPollAllowlist = map[string]string{
 	"storage.displayBigInt":                            "bounded to maxDisplayBigIntBits",
 	"storage.IsCanonicalNumericString":                 "bounded numeric property key string",
 	"quiet.isWellFormedBounded":                        "bounded to maxRegExpKernelBytes (64 KiB)",
+	"quiet.findLiteral":                                "bounded to maxRegExpKernelBytes (64 KiB)",
 	"engine.GoString":                                  "context-free public Go API (Value.String)",
+	"engine.HostStringText":                            "context-free public Go API (NewFunction, ValueOf)",
 	"engine.ExecutionContext.linkShared":               "context-free public Go API (BindScript) must run to completion without throwing InterruptSignal outside enter",
 	"engine.ExecutionContext.BindModule":               "context-free public Go API (BindModule) must run to completion without throwing InterruptSignal outside enter",
 	"engine.ExecutionContext.trimShortString":          "bounded to shortstrings.MaxBytes (8 bytes)",
@@ -246,9 +248,10 @@ var nilPollAllowlist = map[string]string{
 	"icutest.runLocaleMatcher":                         "ICU conformance test harness",
 	"icutest.matcherGroup.inputs":                      "ICU conformance test harness",
 	"icutest.matcherLocaleList":                        "ICU conformance test harness",
+	"jstest.repeatable":                                "JavaScript conformance test harness",
 }
 
-// TestNoNilPoll checks that non-test code does not pass literal nil to a poll func()
+// TestNoNilPoll checks that non-test code does not pass literal nil to a poll.Poller
 // parameter unless explicitly allowlisted, preventing uninterruptible loops on large inputs.
 func TestNoNilPoll(t *testing.T) {
 	for name, reason := range nilPollAllowlist {
@@ -258,6 +261,16 @@ func TestNoNilPoll(t *testing.T) {
 		}
 	}
 	prog := checkProgram(t, "../../...")
+	var pollerObj types.Object
+	for _, p := range prog.pkgs {
+		if p.path == modulePath+"/internal/poll" {
+			pollerObj = p.pkg.Scope().Lookup("Poller")
+			break
+		}
+	}
+	if pollerObj == nil {
+		t.Fatal("poll.Poller not found")
+	}
 	usedAllow := map[string]bool{}
 	for _, p := range prog.pkgs {
 		if !strings.HasPrefix(p.path, modulePath) {
@@ -281,18 +294,15 @@ func TestNoNilPoll(t *testing.T) {
 					}
 					for i := range min(sig.Params().Len(), len(call.Args)) {
 						param := sig.Params().At(i)
-						if param.Name() != "poll" {
-							continue
-						}
-						psig, ok := param.Type().Underlying().(*types.Signature)
-						if !ok || psig.Params().Len() != 0 || psig.Results().Len() != 0 {
+						named, ok := types.Unalias(param.Type()).(*types.Named)
+						if !ok || named.Obj() != pollerObj {
 							continue
 						}
 						if p.info.Types[call.Args[i]].IsNil() {
 							if nilPollAllowlist[owner] != "" {
 								usedAllow[owner] = true
 							} else {
-								t.Errorf("%v: %s passes nil to poll parameter", p.fset.Position(call.Args[i].Pos()), owner)
+								t.Errorf("%v: %s passes nil to poll.Poller parameter", p.fset.Position(call.Args[i].Pos()), owner)
 							}
 						}
 					}
@@ -1359,7 +1369,7 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"intl/locale.replaceAliases":                    "operates on CLDR alias replacement (bounded)",
 	"intl/locale.replacementRegion":                 "slices.Contains over small CLDR region list",
 	"intl/locale.canonicalValue":                    "lowercases 2-3 char CLDR subdivision region",
-	"intl/locale.Tag.CanonicalizePolled":            "clones Others (<= 33 singletons)",
+	"intl/locale.Tag.Canonicalize":                  "clones Others (<= 33 singletons)",
 	"intl/locale.sortKeywordsPolled":                "sorts bounded chunk (<= sortChunk) inside polled merge sort",
 	"intl/locale.sortPolled":                        "sorts bounded chunk (<= sortChunk) inside polled merge sort",
 	"intl/locale.localeFromConfig":                  "trims host config locale string",
@@ -1372,7 +1382,7 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"intl/locale.matcher.bestAvailableLocalePolled": "truncates tag to maxAvailableLen before scanning",
 	"intl/locale.fromHost":                          "operates on bounded host locale env var",
 	"intl/locale.CanonicalizeUValue":                "operates on bounded U-extension option value",
-	"intl/locale.ResolveLocalePolled":               "slices.Contains over small supported extension values",
+	"intl/locale.ResolveLocale":                     "slices.Contains over small supported extension values",
 
 	// internal/intl/number
 	"intl/number.compact.exponentForMagnitude": "counts zeros in short CLDR compact pattern",
@@ -1384,13 +1394,13 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"intl/number.toRawFixed":                   "bounded by MaximumFractionDigits (<= 100)",
 	"intl/number.shiftPointForPlural":          "bounded by compact exponent shift (<= 15)",
 	"intl/number.Formatter.unitPattern":        "trims short CLDR unit pattern",
-	"intl/number.TransliteratePolled":          "Grow capped to scanStep (64 KiB)",
+	"intl/number.Transliterate":                "Grow capped to scanStep (64 KiB)",
 	"intl/number.Formatter.digitParts":         "Grow capped to scanStep (64 KiB)",
 	"intl/number.parsePattern":                 "scans short CLDR number pattern",
 	"intl/number.parseAffix":                   "scans short CLDR number affix",
 	"intl/number.codePoints":                   "counts runes in short CLDR affix parts",
 	"intl/number.Formatter.formatRangeParts":   "checks short CLDR range pattern",
-	"intl/number.Digits.FormatToStringPolled":  "pads bounded fraction digits (<= 100)",
+	"intl/number.Digits.FormatToString":        "pads bounded fraction digits (<= 100)",
 
 	// internal/intl/plural
 	"intl/plural.parseCondition": "parses fixed CLDR plural rule",
@@ -1571,6 +1581,21 @@ func TestRecursiveFunctionPolling(t *testing.T) {
 	} {
 		for _, obj := range prog.function(t, name) {
 			pollFuncs[used(obj)] = true
+		}
+	}
+	// Also recognize interface poll.Poller.Poll calls as polling.
+	for _, p := range prog.pkgs {
+		if p.path == modulePath+"/internal/poll" {
+			if tn, ok := p.pkg.Scope().Lookup("Poller").(*types.TypeName); ok {
+				if iface, ok := tn.Type().Underlying().(*types.Interface); ok {
+					for m := range iface.Methods() {
+						if m.Name() == "Poll" {
+							pollFuncs[used(m)] = true
+						}
+					}
+				}
+			}
+			break
 		}
 	}
 	// Also recognize parser/compiler/intl step/poll helpers.
@@ -2288,7 +2313,7 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"shortstrings.String":            "packed canonical WTF-8 short string bytes",
 
 	// internal/srcpos
-	"srcpos.Table.SourceLinePoll": "line trimmed of line terminators from canonical WTF-8 source",
+	"srcpos.Table.SourceLine": "line trimmed of line terminators from canonical WTF-8 source",
 
 	// internal/bytecode
 	"bytecode.BigIntConst": "validated ASCII BigInt decimal bytes",
@@ -2387,7 +2412,7 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"engine.ExecutionContext.ConcatStrings":          "canonical WTF-8 short concat buffer",
 	"engine.ExecutionContext.CreateDynamicFunction":  "canonical WTF-8 parameter strings joined by ASCII comma",
 	"engine.ExecutionContext.RegExpFlagsString":      "ASCII regexp flags string",
-	"engine.ExecutionContext.ToWellFormed":           "valid UTF-8 from wtf8.ToValidUTF8Poll",
+	"engine.ExecutionContext.ToWellFormed":           "valid UTF-8 from wtf8.ToValidUTF8",
 	"engine.ExecutionContext.concat":                 "canonical WTF-8 short concat buffer",
 	"engine.ExecutionContext.concatASCIIBytesString": "canonical WTF-8 short concat buffer",
 	"engine.ExecutionContext.concatStringASCIIBytes": "canonical WTF-8 short concat buffer",
@@ -2458,12 +2483,12 @@ var wtf8StringConversionAllowlist = map[string]string{
 
 	// internal/builtin/intl
 	"builtin/intl.InitStringLocale":                   "ASCII built-in method names",
-	"builtin/intl.canonicalizeLocaleList":             "valid UTF-8 from wtf8.ToValidUTF8Poll",
+	"builtin/intl.canonicalizeLocaleList":             "valid UTF-8 from wtf8.ToValidUTF8",
 	"builtin/intl.collatorResolvedOptions":            "ASCII option names and valid UTF-8 resolved values",
 	"builtin/intl.createDateTimeFormat":               "valid UTF-8 from getOption (ToValidUTF8Poll)",
 	"builtin/intl.createNumberFormat":                 "valid UTF-8 from getOption/ToValidUTF8Poll",
 	"builtin/intl.dateTimeFormatData.resolvedOptions": "ASCII option names and valid UTF-8 resolved values",
-	"builtin/intl.displayNamesData.of":                "valid UTF-8 from wtf8.ToValidUTF8Poll",
+	"builtin/intl.displayNamesData.of":                "valid UTF-8 from wtf8.ToValidUTF8",
 	"builtin/intl.durationFormatFormat":               "valid UTF-8 CLDR formatted duration",
 	"builtin/intl.durationToLocaleString":             "valid UTF-8 CLDR formatted duration",
 	"builtin/intl.formattedString":                    "valid UTF-8 CLDR formatted number",
@@ -2479,7 +2504,7 @@ var wtf8StringConversionAllowlist = map[string]string{
 	"builtin/intl.pluralRulesResolvedOptions":         "ASCII option names and valid UTF-8 resolved values",
 	"builtin/intl.pluralRulesSelect":                  "ASCII CLDR plural category",
 	"builtin/intl.pluralRulesSelectRange":             "ASCII CLDR plural category",
-	"builtin/intl.relativeTimeFormatData.partition":   "valid UTF-8 from wtf8.ToValidUTF8Poll",
+	"builtin/intl.relativeTimeFormatData.partition":   "valid UTF-8 from wtf8.ToValidUTF8",
 	"builtin/intl.resolvedOptions":                    "ASCII option names and valid UTF-8 resolved values",
 	"builtin/intl.segmenterResolvedOptions":           "valid UTF-8 resolved locale and ASCII granularity",
 	"builtin/intl.subtagOption":                       "valid UTF-8 from getOption (ToValidUTF8Poll)",
@@ -2527,7 +2552,7 @@ func TestWTF8StringConversions(t *testing.T) {
 			if wtf8StringConversionAllowlist[owner] != "" {
 				usedAllow[owner] = true
 			} else {
-				t.Errorf("%v: %s converts %s directly to wtf8.String; use wtf8.FromValidUTF8Poll/Buffer/Builder or audit and allowlist",
+				t.Errorf("%v: %s converts %s directly to wtf8.String; use wtf8.FromValidUTF8/Buffer/Builder or audit and allowlist",
 					p.fset.Position(call.Pos()), owner, p.info.TypeOf(arg))
 			}
 			return true
@@ -2617,12 +2642,12 @@ func TestLimitedFormattersAndNormalizers(t *testing.T) {
 
 	unboundedTargets := map[types.Object]string{
 		lookupFunc("internal/unorm", "String"):                                 "unorm.String",
-		lookupFunc("internal/wtf8", "MapWellFormedPoll"):                       "wtf8.MapWellFormedPoll",
+		lookupFunc("internal/wtf8", "MapWellFormed"):                           "wtf8.MapWellFormed",
 		lookupMethod("internal/intl/number", "Formatter", "Format"):            "(*number.Formatter).Format",
 		lookupMethod("internal/intl/number", "Formatter", "FormatWithOptions"): "(*number.Formatter).FormatWithOptions",
 		lookupMethod("internal/intl/number", "Formatter", "formatToString"):    "(*number.Formatter).formatToString",
 		lookupMethod("internal/intl/number", "Formatter", "formatRange"):       "(*number.Formatter).formatRange",
-		lookupMethod("internal/intl/list", "Formatter", "FormatPolled"):        "(*list.Formatter).FormatPolled",
+		lookupMethod("internal/intl/list", "Formatter", "Format"):              "(*list.Formatter).Format",
 	}
 
 	usedAllow := map[string]bool{}
@@ -2982,6 +3007,21 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 		return fn.Origin()
 	}
 
+	var pollerIfaceObj types.Object
+	var pollerPollMethod *types.Func
+	if pp := pkgByPath[modulePath+"/internal/poll"]; pp != nil {
+		if tn, ok := pp.pkg.Scope().Lookup("Poller").(*types.TypeName); ok {
+			pollerIfaceObj = tn
+			if iface, ok := tn.Type().Underlying().(*types.Interface); ok {
+				for m := range iface.Methods() {
+					if m.Name() == "Poll" {
+						pollerPollMethod = m.Origin()
+					}
+				}
+			}
+		}
+	}
+
 	// ResumeInterruption propagates an already raised signal without observing pending requests.
 	forbiddenNames := []string{
 		"Poller.Poll",
@@ -3221,15 +3261,37 @@ func TestContextFreeAPINoPoll(t *testing.T) {
 									}
 								}
 							}
+							// Passing a concrete non-nil value to a poll.Poller parameter can invoke its Poll method.
+							if pollerIfaceObj != nil && !p.info.Types[n.Fun].IsType() {
+								if sig, ok := p.info.TypeOf(n.Fun).Underlying().(*types.Signature); ok {
+									for idx := range min(sig.Params().Len(), len(n.Args)) {
+										named, ok := types.Unalias(sig.Params().At(idx).Type()).(*types.Named)
+										if !ok || named.Obj() != pollerIfaceObj {
+											continue
+										}
+										argTV := p.info.Types[n.Args[idx]]
+										if argTV.IsNil() || argTV.Type == nil {
+											continue
+										}
+										if obj, _, _ := types.LookupFieldOrMethod(argTV.Type, true, p.pkg, "Poll"); obj != nil {
+											if fn, ok := used(obj).(*types.Func); ok && fn != pollerPollMethod {
+												addEdge(nd, fn)
+											}
+										}
+									}
+								}
+							}
 						case *ast.Ident:
 							if target, ok := used(p.info.Uses[n]).(*types.Func); ok {
 								if nodes[target] != nil || forbidden[target] != "" {
 									addEdge(nd, target)
 								}
-								if recv := target.Signature().Recv(); recv != nil {
-									if _, isIface := recv.Type().Underlying().(*types.Interface); isIface {
-										for _, impl := range ifaceImpls(target) {
-											addEdge(nd, impl)
+								if target != pollerPollMethod {
+									if recv := target.Signature().Recv(); recv != nil {
+										if _, isIface := recv.Type().Underlying().(*types.Interface); isIface {
+											for _, impl := range ifaceImpls(target) {
+												addEdge(nd, impl)
+											}
 										}
 									}
 								}

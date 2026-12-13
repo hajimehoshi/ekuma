@@ -16,7 +16,7 @@ import (
 
 func evalRangeError(t *testing.T, cx *engine.ExecutionContext, src string) {
 	t.Helper()
-	script, err := cx.ParseScript("test.js", wtf8.String("(() => { try { "+src+"; return 'no error'; } catch (e) { return e instanceof RangeError ? 'ok' : String(e); } })()"), nil)
+	script, err := cx.ParseScript(nil, "test.js", wtf8.String("(() => { try { "+src+"; return 'no error'; } catch (e) { return e instanceof RangeError ? 'ok' : String(e); } })()"))
 	if err != nil {
 		t.Fatalf("ParseScript(%s): %v", src, err)
 	}
@@ -33,12 +33,12 @@ func TestBigIntLocaleShortOutput(t *testing.T) {
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
 	defer intl.SetMaxStringLengthForTest(8)()
-	script, err := cx.ParseScript("bigint.js", `
+	script, err := cx.ParseScript(nil, "bigint.js", `
 		const x = 10n ** 40000n;
 		const options = {notation: "scientific"};
 		const nf = new Intl.NumberFormat("en", options);
 		nf.format(x) === "1E40000" && x.toLocaleString("en", options) === "1E40000";
-	`, nil)
+	`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestListFormatElementLimit(t *testing.T) {
 			const closed2 = closed;
 			return (err1 instanceof RangeError) && closed1 && (err2 instanceof TypeError) && closed2;
 		})()`
-		script, err := cx.ParseScript("listlimit.js", wtf8.String(src), nil)
+		script, err := cx.ParseScript(nil, "listlimit.js", wtf8.String(src))
 		if err != nil {
 			t.Fatalf("ParseScript: %v", err)
 		}
@@ -182,7 +182,7 @@ func TestListFormatElementLimit(t *testing.T) {
 			const out = lf.format([big + "\uD800", "\uDC00" + big]);
 			return out === big + "\uD800\uDC00" + big;
 		})()`
-		script, err := cx.ParseScript("listchunk.js", wtf8.String(src), nil)
+		script, err := cx.ParseScript(nil, "listchunk.js", wtf8.String(src))
 		if err != nil {
 			t.Fatalf("ParseScript: %v", err)
 		}

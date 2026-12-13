@@ -4,7 +4,10 @@
 // Package locale resolves Unicode BCP 47 locale identifiers against CLDR data.
 package locale
 
-import "github.com/hajimehoshi/ekuma/internal/localetag"
+import (
+	"github.com/hajimehoshi/ekuma/internal/localetag"
+	"github.com/hajimehoshi/ekuma/internal/poll"
+)
 
 // LanguageID is a Unicode language identifier.
 type LanguageID = localetag.LanguageID
@@ -15,15 +18,15 @@ type Keyword = localetag.Keyword
 // Tag is a Unicode BCP 47 locale identifier.
 type Tag localetag.Tag
 
-// ParsePolled parses a Unicode BCP 47 locale identifier, calling poll periodically for long inputs.
-func ParsePolled(s string, poll func()) (Tag, bool) {
-	t, ok := localetag.ParsePolled(s, poll)
+// Parse parses a Unicode BCP 47 locale identifier, calling poll periodically for long inputs.
+func Parse(poller poll.Poller, s string) (Tag, bool) {
+	t, ok := localetag.Parse(poller, s)
 	return Tag(t), ok
 }
 
-// StringPolled returns t as a language tag, calling poll periodically for large tags.
-func (t Tag) StringPolled(poll func()) string {
-	return localetag.Tag(t).StringPolled(poll)
+// String returns t as a language tag, calling poll periodically for large tags.
+func (t Tag) String(poller poll.Poller) string {
+	return localetag.Tag(t).String(poller)
 }
 
 // StringLen returns the byte length of t.String() without allocating.
@@ -51,8 +54,8 @@ func (t Tag) WithoutKeyword(key string) Tag {
 	return Tag(localetag.Tag(t).WithoutKeyword(key))
 }
 
-// BaseNamePolled returns t without its extensions or private use part, calling poll periodically
+// BaseName returns t without its extensions or private use part, calling poll periodically
 // for long variant lists.
-func (t Tag) BaseNamePolled(poll func()) string {
-	return localetag.Tag(t).BaseNamePolled(poll)
+func (t Tag) BaseName(poller poll.Poller) string {
+	return localetag.Tag(t).BaseName(poller)
 }

@@ -7,6 +7,8 @@ package localetag
 import (
 	"slices"
 	"strings"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // LanguageID is a unicode_language_id in canonical case: the language in lower case, the
@@ -104,7 +106,7 @@ func isAlphanum(s string) bool {
 const pollStep = 1 << 14
 
 type pacer struct {
-	poll  func()
+	poll  poll.Poller
 	steps int
 }
 
@@ -115,7 +117,7 @@ func (p *pacer) step(n int) {
 	p.steps += n
 	if p.steps >= pollStep {
 		p.steps = 0
-		p.poll()
+		p.poll.Poll()
 	}
 }
 
@@ -209,13 +211,13 @@ func IsVariantSubtag(s string) bool {
 	return len(s) >= 5 && len(s) <= 8 && isAlphanum(s) || len(s) == 4 && isDigit(s[:1]) && isAlphanum(s)
 }
 
-// IsTypePolled reports whether s, in lower case, matches the type production of a Unicode locale
+// IsType reports whether s, in lower case, matches the type production of a Unicode locale
 // identifier, calling poll periodically for long inputs.
-func IsTypePolled(s string, poll func()) bool {
+func IsType(poller poll.Poller, s string) bool {
 	if s == "" {
 		return false
 	}
-	p := pacer{poll: poll}
+	p := pacer{poll: poller}
 	for start := 0; ; {
 		p.step(1)
 		end := start
@@ -256,10 +258,10 @@ type subtagScanner struct {
 	p        pacer
 }
 
-func newSubtagScanner(s string, poll func()) subtagScanner {
+func newSubtagScanner(poller poll.Poller, s string) subtagScanner {
 	sc := subtagScanner{
 		s: s,
-		p: pacer{poll: poll},
+		p: pacer{poll: poller},
 	}
 	sc.advance()
 	return sc
@@ -348,10 +350,10 @@ func parseLanguageID(sc *subtagScanner) (LanguageID, bool) {
 // Parse parses s as a structurally valid language tag in the sense of ECMA-402: a Unicode
 // BCP 47 locale identifier without duplicate variants or singletons. It keeps the order of
 // the subtags.
-// ParsePolled parses a Unicode BCP 47 locale identifier, calling poll periodically for long inputs.
-func ParsePolled(s string, poll func()) (Tag, bool) {
+// Parse parses a Unicode BCP 47 locale identifier, calling poll periodically for long inputs.
+func Parse(poller poll.Poller, s string) (Tag, bool) {
 	var t Tag
-	sc := newSubtagScanner(s, poll)
+	sc := newSubtagScanner(poller, s)
 	if sc.bad || sc.done {
 		return t, false
 	}
@@ -477,10 +479,10 @@ func ParsePolled(s string, poll func()) (Tag, bool) {
 	return t, true
 }
 
-// StringPolled returns id as a language tag, calling poll periodically for long variant lists.
-func (id LanguageID) StringPolled(poll func()) string {
+// String returns id as a language tag, calling poll periodically for long variant lists.
+func (id LanguageID) String(poller poll.Poller) string {
 	var b strings.Builder
-	p := pacer{poll: poll}
+	p := pacer{poll: poller}
 	id.write(&b, &p)
 	return b.String()
 }
@@ -551,10 +553,10 @@ func (t Tag) StringLen() int {
 	return n
 }
 
-// StringPolled returns t as a language tag, with the extensions in alphabetical order of their
+// String returns t as a language tag, with the extensions in alphabetical order of their
 // singletons, calling poll periodically for large tags.
-func (t Tag) StringPolled(poll func()) string {
-	p := pacer{poll: poll}
+func (t Tag) String(poller poll.Poller) string {
+	p := pacer{poll: poller}
 	var b strings.Builder
 	b.Grow(min(t.StringLen(), 1<<16))
 	t.LanguageID.write(&b, &p)
@@ -701,10 +703,10 @@ func (t Tag) WithoutKeyword(key string) Tag {
 	return t
 }
 
-// BaseNamePolled returns the unicode_language_id of t as a language tag, calling poll periodically
+// BaseName returns the unicode_language_id of t as a language tag, calling poll periodically
 // for long variant lists.
-func (t Tag) BaseNamePolled(poll func()) string {
-	return t.LanguageID.StringPolled(poll)
+func (t Tag) BaseName(poller poll.Poller) string {
+	return t.LanguageID.String(poller)
 }
 
 // HasDuplicate reports whether v is in list, for the calls that check the strings of one list

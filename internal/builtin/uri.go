@@ -192,7 +192,7 @@ func hexDigit(c byte) (byte, bool) {
 
 // uriDecode implements Decode. Escapes of the ASCII characters in preserveEscapeSet are kept.
 func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet string) (storage.Value, bool) {
-	if wtf8.IndexBytePoll(s, '%', cx.Poll) < 0 {
+	if wtf8.IndexByte(cx, s, '%') < 0 {
 		return storage.Undefined, false
 	}
 	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
@@ -305,7 +305,7 @@ func escapeUnits(b *strings.Builder, us []uint16) {
 
 // unescape implements the Annex B function unescape.
 func unescape(cx *engine.ExecutionContext, s wtf8.String) (storage.Value, bool) {
-	if wtf8.IndexBytePoll(s, '%', cx.Poll) < 0 {
+	if wtf8.IndexByte(cx, s, '%') < 0 {
 		return storage.Undefined, false
 	}
 	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}

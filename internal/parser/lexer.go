@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -82,14 +83,14 @@ func isIdentifierName(s string, opts *Options) bool {
 	if s == "" {
 		return false
 	}
-	var poll func()
+	var poller poll.Poller
 	if opts != nil {
-		poll = opts.Poll
+		poller = opts.Poll
 	}
 	var lastPoll int
 	for i, r := range s {
-		if poll != nil && i-lastPoll >= pollBytes {
-			poll()
+		if poller != nil && i-lastPoll >= pollBytes {
+			poller.Poll()
 			lastPoll = i
 		}
 		if i == 0 && !isIDStartRune(r) || i > 0 && !isIDPartRune(r) {
@@ -145,7 +146,7 @@ func (p *parser) next() {
 	if p.tokens >= pollTokens {
 		p.tokens = 0
 		if p.opts.Poll != nil {
-			p.opts.Poll()
+			p.opts.Poll.Poll()
 		}
 	}
 	p.scan()
@@ -795,7 +796,7 @@ func (p *parser) scanNumber(start int) {
 				pos++
 			}
 			if octal {
-				t.num, _ = numconv.ParseRadixDigits(src[start:pos], 8, p.opts.Poll)
+				t.num, _ = numconv.ParseRadixDigits(p.opts.Poll, src[start:pos], 8)
 				p.finishNumber(pos)
 				return
 			}
@@ -814,7 +815,7 @@ func (p *parser) scanNumber(start int) {
 		if sep {
 			digits = p.stripUnderscores(digits)
 		}
-		if numconv.BigIntDigitsTooLarge(digits, 10, p.opts.Poll) {
+		if numconv.BigIntDigitsTooLarge(p.opts.Poll, digits, 10) {
 			p.fail(start, "maximum BigInt size exceeded")
 		}
 		t.str = digits
@@ -853,7 +854,7 @@ func (p *parser) scanNumber(start int) {
 		if sep {
 			text = p.stripUnderscores(text)
 		}
-		t.num = numconv.ParseDecimal(text, p.opts.Poll)
+		t.num = numconv.ParseDecimal(p.opts.Poll, text)
 	}
 	p.finishNumber(pos)
 }
@@ -895,7 +896,7 @@ func (p *parser) scanRadix(start int, base int) {
 		digits = p.stripUnderscores(digits)
 	}
 	if pos < len(src) && src[pos] == 'n' {
-		if numconv.BigIntDigitsTooLarge(digits, base, p.opts.Poll) {
+		if numconv.BigIntDigitsTooLarge(p.opts.Poll, digits, base) {
 			p.fail(start, "maximum BigInt size exceeded")
 		}
 		t.kind = tBigInt
@@ -918,7 +919,7 @@ func (p *parser) scanRadix(start int, base int) {
 		}
 		t.num = float64(v)
 	} else {
-		t.num, _ = numconv.ParseRadixDigits(digits, base, p.opts.Poll)
+		t.num, _ = numconv.ParseRadixDigits(p.opts.Poll, digits, base)
 	}
 	p.finishNumber(pos)
 }

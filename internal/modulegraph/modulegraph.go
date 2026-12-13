@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -342,7 +343,7 @@ func (n *Node[M]) Exports(step func()) []Export[M] {
 	}
 	slices.SortFunc(exports, func(a, b Export[M]) int {
 		step()
-		return wtf8.Compare(wtf8.String(a.Name), wtf8.String(b.Name))
+		return wtf8.Compare(poll.Func(step), wtf8.String(a.Name), wtf8.String(b.Name))
 	})
 	return exports
 }

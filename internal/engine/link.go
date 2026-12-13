@@ -5,6 +5,7 @@ package engine
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
@@ -16,29 +17,29 @@ func scriptOrModuleOf(p *storage.FuncProto) *scriptOrModule {
 // link converts the compiled function f and the functions nested in it to their runtime form.
 // script is their [[ScriptOrModule]]. The constants, keys, and object literals of f are no longer
 // available afterwards. poll, when not nil, is called periodically during long links.
-func (cx *ExecutionContext) link(f *bytecode.Func, script *scriptOrModule, poll func()) *storage.FuncProto {
-	return cx.linkFunc(f, script, true, poll)
+func (cx *ExecutionContext) link(poller poll.Poller, f *bytecode.Func, script *scriptOrModule) *storage.FuncProto {
+	return cx.linkFunc(poller, f, script, true)
 }
 
 // linkShared is like [ExecutionContext.link], but leaves f unchanged, so that any number of agents can link f,
 // also at the same time.
 func (cx *ExecutionContext) linkShared(f *bytecode.Func, script *scriptOrModule) *storage.FuncProto {
-	return cx.linkFunc(f, script, false, nil)
+	return cx.linkFunc(nil, f, script, false)
 }
 
 // linkFunc implements [ExecutionContext.link] and [ExecutionContext.linkShared]. consume says
 // whether the constants, keys, and object literals of f are dropped.
-func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, consume bool, poll func()) *storage.FuncProto {
-	if poll != nil {
-		poll()
+func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, script *scriptOrModule, consume bool) *storage.FuncProto {
+	if poller != nil {
+		poller.Poll()
 	}
 	p := storage.NewFuncProto(f, cx.realmPart)
 	p.SetScript(script)
-	p.SetNclear(bytecode.TrimClear(f, p.ClearFrom(), poll))
+	p.SetNclear(bytecode.TrimClear(poller, f, p.ClearFrom()))
 	consts := p.Consts()
 	for i, c := range f.Consts {
-		if poll != nil && i&1023 == 1023 {
-			poll()
+		if poller != nil && i&1023 == 1023 {
+			poller.Poll()
 		}
 		switch c.Kind {
 		case bytecode.ConstUndefined:
@@ -53,7 +54,7 @@ func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, c
 			consts[i] = storage.Number(c.Num)
 		case bytecode.ConstString:
 			o := cx.Intern(c.Str)
-			o.CacheASCII(poll)
+			o.CacheASCII(poller)
 			consts[i] = storage.ObjectValue(o)
 		case bytecode.ConstBigInt:
 			consts[i] = storage.NewBigInt(c.BigInt())
@@ -61,14 +62,14 @@ func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, c
 	}
 	keys := p.Keys()
 	for i, k := range f.Keys {
-		if poll != nil && i&1023 == 1023 {
-			poll()
+		if poller != nil && i&1023 == 1023 {
+			poller.Poll()
 		}
 		keys[i] = cx.Intern(k)
 	}
 	protos := p.Protos()
 	for i, q := range f.Protos {
-		protos[i] = cx.linkFunc(q, script, consume, poll)
+		protos[i] = cx.linkFunc(poller, q, script, consume)
 	}
 	regExps := p.RegExps()
 	for i, r := range f.RegExps {
@@ -76,8 +77,8 @@ func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, c
 	}
 	templates := p.Templates()
 	for i, t := range f.Templates {
-		if poll != nil && i&1023 == 1023 {
-			poll()
+		if poller != nil && i&1023 == 1023 {
+			poller.Poll()
 		}
 		cooked := make([]storage.Value, len(t.Cooked))
 		raw := make([]storage.Value, len(t.Raw))
@@ -94,8 +95,8 @@ func (cx *ExecutionContext) linkFunc(f *bytecode.Func, script *scriptOrModule, c
 	if len(f.ObjectLits) > 0 {
 		shapes := p.ObjectLitShapes()
 		for i, litKeys := range f.ObjectLits {
-			if poll != nil && i&1023 == 1023 {
-				poll()
+			if poller != nil && i&1023 == 1023 {
+				poller.Poll()
 			}
 			s := cx.realmPart.ObjectShape()
 			for _, k := range litKeys {

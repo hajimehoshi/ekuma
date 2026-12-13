@@ -81,7 +81,7 @@ func (r *RealmPart) NewArrayOfLength(elems []Value, n uint32) *Object {
 	}
 	if keptRoom(len(elems), cap(elems)) < cap(elems) {
 		fitted := make([]Value, len(elems))
-		CopyPolled(&r.Poller, fitted, elems)
+		Copy(&r.Poller, fitted, elems)
 		elems = fitted
 	}
 	a := newArray(r.shapes.array, elems)
@@ -364,7 +364,7 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 			p.Poll()
 		}
 		grown := make([]Value, n, b.growValueCap(cap(b.vals), n+1, limit))
-		CopyPolled(p, grown, b.vals)
+		Copy(p, grown, b.vals)
 		b.vals = grown
 	}
 	b.vals = append(b.vals, v)
@@ -438,12 +438,12 @@ func (b *ArrayBuilder) appendInts(src []int32) bool {
 				p.Poll()
 			}
 			grown := make([]int32, newLen, b.growCap(cap(b.ints), newLen))
-			CopyPolled(p, grown, b.ints)
+			Copy(p, grown, b.ints)
 			b.ints = grown
 		} else {
 			b.ints = b.ints[:newLen]
 		}
-		CopyPolled(p, b.ints[n:], src)
+		Copy(p, b.ints[n:], src)
 		return true
 	case itemsNums:
 		if cap(b.nums) == 0 {
@@ -463,7 +463,7 @@ func (b *ArrayBuilder) appendInts(src []int32) bool {
 			if total >= packedIntThreshold {
 				ints := make([]int32, total, b.growCap(cap(b.vals), total))
 				writeInts(p, ints, b.vals)
-				CopyPolled(p, ints[len(b.vals):], src)
+				Copy(p, ints[len(b.vals):], src)
 				b.ints = ints
 				b.vals = nil
 				b.kind = itemsInts
@@ -498,7 +498,7 @@ func (b *ArrayBuilder) appendInts(src []int32) bool {
 			p.Poll()
 		}
 		grown := make([]Value, newLen, b.growValueCap(cap(b.vals), newLen, limit))
-		CopyPolled(p, grown, b.vals)
+		Copy(p, grown, b.vals)
 		b.vals = grown
 	} else {
 		b.vals = b.vals[:newLen]
@@ -515,7 +515,7 @@ func (b *ArrayBuilder) appendNums(src []float64) bool {
 		newLen := n + len(src)
 		nums := make([]float64, newLen, b.growCap(cap(b.ints), newLen))
 		widenIntsPolled(p, nums, b.ints)
-		CopyPolled(p, nums[n:], src)
+		Copy(p, nums[n:], src)
 		b.nums = nums
 		b.ints = nil
 		b.kind = itemsNums
@@ -532,12 +532,12 @@ func (b *ArrayBuilder) appendNums(src []float64) bool {
 				p.Poll()
 			}
 			grown := make([]float64, newLen, b.growCap(cap(b.nums), newLen))
-			CopyPolled(p, grown, b.nums)
+			Copy(p, grown, b.nums)
 			b.nums = grown
 		} else {
 			b.nums = b.nums[:newLen]
 		}
-		CopyPolled(p, b.nums[n:], src)
+		Copy(p, b.nums[n:], src)
 		return true
 	}
 	if !b.noPromote && len(b.vals)+len(src) > packElemsThreshold {
@@ -545,7 +545,7 @@ func (b *ArrayBuilder) appendNums(src []float64) bool {
 			total := len(b.vals) + len(src)
 			nums := make([]float64, total, b.growCap(cap(b.vals), total))
 			writeNums(p, nums, b.vals)
-			CopyPolled(p, nums[len(b.vals):], src)
+			Copy(p, nums[len(b.vals):], src)
 			b.nums = nums
 			b.vals = nil
 			b.kind = itemsNums
@@ -567,7 +567,7 @@ func (b *ArrayBuilder) appendNums(src []float64) bool {
 			p.Poll()
 		}
 		grown := make([]Value, newLen, b.growValueCap(cap(b.vals), newLen, limit))
-		CopyPolled(p, grown, b.vals)
+		Copy(p, grown, b.vals)
 		b.vals = grown
 	} else {
 		b.vals = b.vals[:newLen]
@@ -589,7 +589,7 @@ func (b *ArrayBuilder) appendValues(src []Value) bool {
 					p.Poll()
 				}
 				grown := make([]int32, newLen, b.growCap(cap(b.ints), newLen))
-				CopyPolled(p, grown, b.ints)
+				Copy(p, grown, b.ints)
 				b.ints = grown
 			} else {
 				b.ints = b.ints[:newLen]
@@ -610,7 +610,7 @@ func (b *ArrayBuilder) appendValues(src []Value) bool {
 			}
 			vals := make([]Value, newLen, b.growValueCap(cap(b.ints), newLen, limit))
 			boxInts(p, vals, b.ints)
-			CopyPolled(p, vals[n:], src)
+			Copy(p, vals[n:], src)
 			b.vals = vals
 			b.ints = nil
 			b.kind = itemsBoxed
@@ -628,7 +628,7 @@ func (b *ArrayBuilder) appendValues(src []Value) bool {
 						p.Poll()
 					}
 					grown := make([]float64, newLen, b.growCap(cap(b.nums), newLen))
-					CopyPolled(p, grown, b.nums)
+					Copy(p, grown, b.nums)
 					b.nums = grown
 				} else {
 					b.nums = b.nums[:newLen]
@@ -642,7 +642,7 @@ func (b *ArrayBuilder) appendValues(src []Value) bool {
 						p.Poll()
 					}
 					grown := make([]float64, newLen, b.growCap(cap(b.nums), newLen))
-					CopyPolled(p, grown, b.nums)
+					Copy(p, grown, b.nums)
 					b.nums = grown
 				} else {
 					b.nums = b.nums[:newLen]
@@ -656,7 +656,7 @@ func (b *ArrayBuilder) appendValues(src []Value) bool {
 					p.Poll()
 				}
 				grown := make([]float64, newLen, b.growCap(cap(b.nums), newLen))
-				CopyPolled(p, grown, b.nums)
+				Copy(p, grown, b.nums)
 				b.nums = grown
 			} else {
 				b.nums = b.nums[:newLen]
@@ -670,7 +670,7 @@ func (b *ArrayBuilder) appendValues(src []Value) bool {
 		}
 		vals := make([]Value, newLen, b.growValueCap(cap(b.nums), newLen, limit))
 		boxNums(p, vals, b.nums)
-		CopyPolled(p, vals[n:], src)
+		Copy(p, vals[n:], src)
 		b.vals = vals
 		b.nums = nil
 		b.kind = itemsBoxed
@@ -720,12 +720,12 @@ func (b *ArrayBuilder) appendValues(src []Value) bool {
 			p.Poll()
 		}
 		grown := make([]Value, newLen, b.growValueCap(cap(b.vals), newLen, limit))
-		CopyPolled(p, grown, b.vals)
+		Copy(p, grown, b.vals)
 		b.vals = grown
 	} else {
 		b.vals = b.vals[:newLen]
 	}
-	CopyPolled(p, b.vals[n:], src)
+	Copy(p, b.vals[n:], src)
 	return true
 }
 
@@ -783,7 +783,7 @@ func (b *ArrayBuilder) Array(n uint32) *Object {
 		vals := b.vals
 		if keptRoom(len(vals), cap(vals)) < cap(vals) {
 			fitted := make([]Value, len(vals))
-			CopyPolled(p, fitted, vals)
+			Copy(p, fitted, vals)
 			vals = fitted
 		}
 		return newArray(r.shapes.array, vals)
@@ -1091,7 +1091,7 @@ func (r *RealmPart) SetDenseElements(o *Object, vals []Value, undefs int64) bool
 		return false
 	}
 	o.ownElems()
-	CopyPolled(p, o.elems, vals)
+	Copy(p, o.elems, vals)
 	clear(o.elems[len(vals):])
 	return true
 }
@@ -1636,7 +1636,7 @@ func fillPacked[T int32 | float64](p *Poller, s *[]T, start, end int, v T) {
 		if next > len(elems) {
 			if next > cap(elems) {
 				grown := make([]T, len(elems), filledRoom(cap(elems), next, end))
-				CopyPolled(p, grown, elems)
+				Copy(p, grown, elems)
 				elems = grown
 			}
 			elems = elems[:next]
@@ -1661,7 +1661,7 @@ func (r *RealmPart) fillBoxed(o *Object, start, end int, v Value) {
 		if next > len(elems) {
 			if next > cap(elems) {
 				grown := make([]Value, len(elems), filledRoom(cap(elems), next, end))
-				CopyPolled(&r.Poller, grown, elems)
+				Copy(&r.Poller, grown, elems)
 				o.setElems(grown)
 				o.leaveElems(elems)
 				elems = grown
@@ -2419,9 +2419,9 @@ func (r *RealmPart) CopyElementsSpliced(o *Object, n, start, skip int64, items [
 		src := *o.ints()
 		if kind == itemsInts {
 			ints := make([]int32, newLen)
-			CopyPolled(p, ints, src[:s])
+			Copy(p, ints, src[:s])
 			writeInts(p, ints[s:], items)
-			CopyPolled(p, ints[s+len(items):], src[rest:])
+			Copy(p, ints[s+len(items):], src[rest:])
 			return r.newPackedIntArray(ints), true
 		}
 		nums := make([]float64, newLen)
@@ -2432,9 +2432,9 @@ func (r *RealmPart) CopyElementsSpliced(o *Object, n, start, skip int64, items [
 	}
 	src := *o.nums()
 	nums := make([]float64, newLen)
-	CopyPolled(p, nums, src[:s])
+	Copy(p, nums, src[:s])
 	writeNums(p, nums[s:], items)
-	CopyPolled(p, nums[s+len(items):], src[rest:])
+	Copy(p, nums[s+len(items):], src[rest:])
 	return r.newPackedNumArray(nums), true
 }
 
@@ -2530,8 +2530,8 @@ func (r *RealmPart) spliceInts(o *Object, start, del int, items []Value) {
 			room = max(2*newLen, MinElems)
 		}
 		grown := make([]int32, newLen, min(denseSliceLimit(), max(newLen, room)))
-		CopyPolled(&r.Poller, grown[:start], ints[:start])
-		CopyPolled(&r.Poller, grown[newEnd:], tail)
+		Copy(&r.Poller, grown[:start], ints[:start])
+		Copy(&r.Poller, grown[newEnd:], tail)
 		writeInts(&r.Poller, grown[start:newEnd], items)
 		ints = grown
 		o.clearShiftedElems()
@@ -2566,8 +2566,8 @@ func (r *RealmPart) spliceNums(o *Object, start, del int, items []Value) {
 			room = max(2*newLen, MinElems)
 		}
 		grown := make([]float64, newLen, min(denseSliceLimit(), max(newLen, room)))
-		CopyPolled(&r.Poller, grown[:start], nums[:start])
-		CopyPolled(&r.Poller, grown[newEnd:], tail)
+		Copy(&r.Poller, grown[:start], nums[:start])
+		Copy(&r.Poller, grown[newEnd:], tail)
 		writeNums(&r.Poller, grown[start:newEnd], items)
 		nums = grown
 		o.clearShiftedElems()
@@ -2668,7 +2668,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 				if int(total) >= packedIntThreshold {
 					packed := make([]int32, int(total))
 					writeInts(&r.Poller, packed, elems)
-					CopyPolled(&r.Poller, packed[len(elems):], ints)
+					Copy(&r.Poller, packed[len(elems):], ints)
 					dst.packInts(packed)
 					dst.length = total
 					return true
@@ -2698,7 +2698,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 		if reallocated {
 			room := valueRoom(int(total), max(cap(old)+cap(old)/4, MinElems))
 			elems = make([]Value, int(total), room)
-			CopyPolled(&r.Poller, elems, old)
+			Copy(&r.Poller, elems, old)
 			boxInts(&r.Poller, elems[oldLen:], ints)
 		} else {
 			elems = old[:int(total)]
@@ -2746,7 +2746,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 			if allNumeric(&r.Poller, elems) {
 				packed := newPackedNums(int(total))
 				writeNums(&r.Poller, packed, elems)
-				CopyPolled(&r.Poller, packed[len(elems):], nums)
+				Copy(&r.Poller, packed[len(elems):], nums)
 				dst.packNums(packed)
 				dst.length = total
 				return true
@@ -2762,7 +2762,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 		if reallocated {
 			room := valueRoom(int(total), max(cap(old)+cap(old)/4, MinElems))
 			elems = make([]Value, int(total), room)
-			CopyPolled(&r.Poller, elems, old)
+			Copy(&r.Poller, elems, old)
 			boxNums(&r.Poller, elems[oldLen:], nums)
 		} else {
 			elems = old[:int(total)]
@@ -3062,7 +3062,7 @@ func (p *Poller) CopyElementsTo(dst []Value, o *Object) {
 	} else if o.isPackedNums() {
 		boxNums(p, dst, *o.nums())
 	} else {
-		CopyPolled(p, dst, o.elems)
+		Copy(p, dst, o.elems)
 	}
 }
 

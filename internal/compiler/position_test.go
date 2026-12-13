@@ -84,7 +84,7 @@ func TestPosition(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f, err := compiler.CompileScript(prog, "test.js", nil)
+			f, err := compiler.CompileScript(nil, prog, "test.js")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -114,7 +114,7 @@ func TestPosition(t *testing.T) {
 			if pc < 0 {
 				t.Fatalf("no instruction with opcode %d", tc.op)
 			}
-			if line, column := fn.PositionPoll(pc, nil); line != tc.line || column != tc.column {
+			if line, column := fn.Position(nil, pc); line != tc.line || column != tc.column {
 				t.Errorf("Position: got %d:%d, want %d:%d", line, column, tc.line, tc.column)
 			}
 		})
@@ -133,7 +133,7 @@ func TestClassInstanceFieldsReuseRegisters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f, err := compiler.CompileScript(prog, "class.js", nil)
+		f, err := compiler.CompileScript(nil, prog, "class.js")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -159,7 +159,7 @@ func TestErrorColumn(t *testing.T) {
 			{Name: "x", BlocksVar: true},
 		},
 	}
-	_, err = compiler.CompileEval(prog, "<eval>", scope, nil)
+	_, err = compiler.CompileEval(nil, prog, "<eval>", scope)
 	ce, ok := errors.AsType[*compiler.Error](err)
 	if !ok {
 		t.Fatalf("got %v, want *compiler.Error", err)

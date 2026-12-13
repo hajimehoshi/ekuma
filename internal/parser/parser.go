@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/srcpos"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -38,7 +39,7 @@ type Options struct {
 
 	// Poll, when not nil, is called now and then during a long parse, and may stop it by
 	// panicking.
-	Poll func()
+	Poll poll.Poller
 }
 
 // pollTokens is the number of tokens between two calls of [Options.Poll].
@@ -86,15 +87,11 @@ func ParseModule(src wtf8.String, opts Options) (*ast.Program, error) {
 	return parseProgram(src, &opts, true)
 }
 
-// isPropertyNameWithoutPoll reports whether src is an exact, trivia-free PropertyName[~Yield, ~Await].
-func isPropertyNameWithoutPoll(src wtf8.String) bool {
-	return isPropertyName(src, &Options{})
-}
-
-// IsPropertyNamePoll is [isPropertyNameWithoutPoll] with periodic cancellation checks via poll.
-func IsPropertyNamePoll(src wtf8.String, poll func()) bool {
+// IsPropertyName reports whether src is an exact, trivia-free PropertyName[~Yield, ~Await],
+// calling poll periodically for cancellation checks.
+func IsPropertyName(poller poll.Poller, src wtf8.String) bool {
 	return isPropertyName(src, &Options{
-		Poll: poll,
+		Poll: poller,
 	})
 }
 
@@ -171,7 +168,7 @@ func ParseFunction(params, body wtf8.String, kind FunctionKind, opts Options) (*
 	fixedLen := len(prefix) + len(mid) + len(suffix)
 	if len(params) > maxSrcLen-fixedLen || len(body) > maxSrcLen-fixedLen-len(params) {
 		if opts.Poll != nil {
-			opts.Poll()
+			opts.Poll.Poll()
 		}
 		return nil, &Error{
 			Offset:  0,
@@ -189,9 +186,9 @@ func ParseFunction(params, body wtf8.String, kind FunctionKind, opts Options) (*
 		var b strings.Builder
 		b.Grow(pollBytes)
 		b.WriteString(prefix)
-		writeStringPolled(&b, string(params), opts.Poll)
+		writeStringPolled(opts.Poll, &b, string(params))
 		b.WriteString(mid)
-		writeStringPolled(&b, string(body), opts.Poll)
+		writeStringPolled(opts.Poll, &b, string(body))
 		b.WriteString(suffix)
 		src = wtf8.String(b.String())
 	}
@@ -433,7 +430,7 @@ type exportLocal struct {
 
 func (p *parser) poll() {
 	if p.opts.Poll != nil {
-		p.opts.Poll()
+		p.opts.Poll.Poll()
 	}
 }
 
@@ -444,7 +441,7 @@ func (p *parser) fail(pos int, msg string) {
 		src = p.fullSrc
 	}
 	pos += p.offset
-	line, col := srcpos.PositionPoll(src, pos, p.opts.Poll)
+	line, col := srcpos.Position(p.opts.Poll, src, pos)
 	panic(&abort{
 		err: &Error{
 			Offset:  pos,
@@ -550,7 +547,7 @@ func (p *parser) step() {
 	p.tokens++
 	if p.tokens >= pollTokens {
 		p.tokens = 0
-		p.opts.Poll()
+		p.opts.Poll.Poll()
 	}
 }
 
@@ -592,7 +589,7 @@ func (p *parser) init(src string, opts *Options, module bool) {
 	if len(src) > math.MaxInt32-1 {
 		p.fail(0, "source text is too large")
 	}
-	if pos := validateWTF8(src, opts.Poll); pos >= 0 {
+	if pos := validateWTF8(opts.Poll, src); pos >= 0 {
 		p.fail(pos, "source text is not valid WTF-8")
 	}
 	p.f = fnState{
@@ -608,10 +605,10 @@ func (p *parser) init(src string, opts *Options, module bool) {
 	p.takeScratch(getScratch())
 }
 
-func writeStringPolled(b *strings.Builder, s string, poll func()) {
+func writeStringPolled(poller poll.Poller, b *strings.Builder, s string) {
 	for i := 0; i < len(s); {
-		if poll != nil {
-			poll()
+		if poller != nil {
+			poller.Poll()
 		}
 		end := i + min(pollBytes, len(s)-i)
 		b.WriteString(s[i:end])
@@ -619,16 +616,16 @@ func writeStringPolled(b *strings.Builder, s string, poll func()) {
 	}
 }
 
-func validateWTF8(src string, poll func()) int {
-	if poll == nil || len(src) <= pollBytes {
+func validateWTF8(poller poll.Poller, src string) int {
+	if poller == nil || len(src) <= pollBytes {
 		if utf8.ValidString(src) {
 			return -1
 		}
-		return invalidWTF8(src, poll)
+		return invalidWTF8(poller, src)
 	}
 	for i := 0; i < len(src); {
 		if i > 0 {
-			poll()
+			poller.Poll()
 		}
 		end := i + min(pollBytes, len(src)-i)
 		if end < len(src) {
@@ -637,7 +634,7 @@ func validateWTF8(src string, poll func()) int {
 			}
 		}
 		if !utf8.ValidString(src[i:end]) {
-			if pos := invalidWTF8(src[i:], poll); pos >= 0 {
+			if pos := invalidWTF8(poller, src[i:]); pos >= 0 {
 				return i + pos
 			}
 			return -1
@@ -649,11 +646,11 @@ func validateWTF8(src string, poll func()) int {
 
 // invalidWTF8 returns the offset of the first byte of src that is not part of a code point
 // in canonical WTF-8, or -1 if there is none.
-func invalidWTF8(src string, poll func()) int {
+func invalidWTF8(poller poll.Poller, src string) int {
 	var lastPoll int
 	for pos := 0; pos < len(src); {
-		if poll != nil && pos-lastPoll >= pollBytes {
-			poll()
+		if poller != nil && pos-lastPoll >= pollBytes {
+			poller.Poll()
 			lastPoll = pos
 		}
 		c := src[pos]

@@ -7,6 +7,7 @@ import (
 	"context"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
@@ -28,8 +29,8 @@ type UnboundScript struct {
 // but for no particular VM. The error is a [*SyntaxError] when src is not a valid script.
 // If ctx stops parsing, the error is the cause of ctx.
 func ParseUnboundScript(ctx context.Context, name, src string) (*UnboundScript, error) {
-	s, err := pollContext(ctx, nil, func(poll func()) (*engine.UnboundScript, error) {
-		return engine.ParseUnboundScript(name, src, poll)
+	s, err := pollContext(ctx, nil, func(poller poll.Poller) (*engine.UnboundScript, error) {
+		return engine.ParseUnboundScript(poller, name, src)
 	})
 	if err != nil {
 		return nil, err

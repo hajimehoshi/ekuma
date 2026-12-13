@@ -41,7 +41,7 @@ func newListFormat(cx *engine.ExecutionContext, this storage.Value, args []stora
 	requested := canonicalizeLocaleList(cx, arg(args, 0))
 	options := getOptionsObject(cx, arg(args, 1), "Intl.ListFormat")
 	bestFit := localeMatcher(cx, options)
-	res := locale.ResolveLocalePolled(requested, defaultLocale(cx), bestFit, nil, cx.Poll)
+	res := locale.ResolveLocale(cx, requested, defaultLocale(cx), bestFit, nil)
 	lf := &listFormatData{
 		locale: res.Locale,
 		typ:    getStringOption(cx, options, "type", "conjunction", "conjunction", "disjunction", "unit"),
@@ -114,7 +114,7 @@ func initListFormat(cx *engine.ExecutionContext, ns *storage.Object) {
 
 func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	lf := thisListFormat(cx, this, "format")
-	parts, ok := lf.f.FormatLimited(stringListFromIterable(cx, arg(args, 0)), maxListFormatParts, cx.Poll)
+	parts, ok := lf.f.FormatLimited(cx, stringListFromIterable(cx, arg(args, 0)), maxListFormatParts)
 	if !ok {
 		cx.ThrowRangeError("too many list elements")
 	}
@@ -152,7 +152,7 @@ func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []st
 					end--
 				}
 			}
-			if !b.TryWriteString(v[:end]) {
+			if !b.TryWriteString(cx, v[:end]) {
 				cx.ThrowRangeError("invalid string length")
 			}
 			sincePoll += end
@@ -164,7 +164,7 @@ func listFormatFormat(cx *engine.ExecutionContext, this storage.Value, args []st
 
 func listFormatFormatToParts(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	lf := thisListFormat(cx, this, "formatToParts")
-	parts, ok := lf.f.FormatLimited(stringListFromIterable(cx, arg(args, 0)), maxListFormatParts, cx.Poll)
+	parts, ok := lf.f.FormatLimited(cx, stringListFromIterable(cx, arg(args, 0)), maxListFormatParts)
 	if !ok {
 		cx.ThrowRangeError("too many list elements")
 	}

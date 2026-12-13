@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -110,8 +111,8 @@ func (r *Realm) NewPromise() (Value, *PromiseResolver) {
 // If ctx stops parsing or binding, the VM becomes unusable.
 func (r *Realm) ParseScript(ctx context.Context, name, src string) (*Script, error) {
 	cx := r.context()
-	es, err := pollContext(ctx, r.vm, func(poll func()) (*engine.Script, error) {
-		return cx.ParseUTF8Script(name, src, poll)
+	es, err := pollContext(ctx, r.vm, func(poller poll.Poller) (*engine.Script, error) {
+		return cx.ParseUTF8Script(poller, name, src)
 	})
 	if err != nil {
 		return nil, err
@@ -125,8 +126,8 @@ func (r *Realm) ParseScript(ctx context.Context, name, src string) (*Script, err
 
 func (r *Realm) parseScript(ctx context.Context, name string, src wtf8.String) (*Script, error) {
 	cx := r.context()
-	es, err := pollContext(ctx, r.vm, func(poll func()) (*engine.Script, error) {
-		return cx.ParseScript(name, src, poll)
+	es, err := pollContext(ctx, r.vm, func(poller poll.Poller) (*engine.Script, error) {
+		return cx.ParseScript(poller, name, src)
 	})
 	if err != nil {
 		return nil, err
@@ -158,8 +159,8 @@ func (r *Realm) BindScript(u *UnboundScript) *Script {
 func (r *Realm) ParseModule(ctx context.Context, name, src string) (*Module, error) {
 	cx := r.context()
 	m := r.newModule(name)
-	em, err := pollContext(ctx, r.vm, func(poll func()) (*engine.Module, error) {
-		return cx.ParseModule(name, src, m, poll)
+	em, err := pollContext(ctx, r.vm, func(poller poll.Poller) (*engine.Module, error) {
+		return cx.ParseModule(poller, name, src, m)
 	})
 	if err != nil {
 		return nil, err

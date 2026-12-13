@@ -145,7 +145,7 @@ func TestArrayJoinSymbolBeforeSeparatorOverflow(t *testing.T) {
 		}
 		errName;
 	`, storage.MaxStringLength/(1<<20)+3)
-	s, err := cx.ParseScript("join_order.js", wtf8.String(src), nil)
+	s, err := cx.ParseScript(nil, "join_order.js", wtf8.String(src))
 	if err != nil {
 		t.Fatal(err)
 	}

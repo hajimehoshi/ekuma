@@ -17,7 +17,7 @@ func TestThisPropertyRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := compiler.CompileScript(prog, "test.js", nil)
+	s, err := compiler.CompileScript(nil, prog, "test.js")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/compiler"
 	"github.com/hajimehoshi/ekuma/internal/parser"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -39,9 +40,9 @@ func TestClobberAnalysisNestedChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	var polls int
-	if _, err := compiler.CompileScript(prog, "nested.js", func() {
+	if _, err := compiler.CompileScript(poll.Func(func() {
 		polls++
-	}); err != nil {
+	}), prog, "nested.js"); err != nil {
 		t.Fatal(err)
 	}
 	if polls == 0 && runtime.GOARCH != "wasm" {
@@ -226,12 +227,12 @@ func TestWalkBinaryLogicalChainsPoll(t *testing.T) {
 						panic(r)
 					}
 				}()
-				_, _ = compiler.CompileScript(prog, "chain.js", func() {
+				_, _ = compiler.CompileScript(poll.Func(func() {
 					polls++
 					if polls >= 2 {
 						panic(cancelSentinel{})
 					}
-				})
+				}), prog, "chain.js")
 			}()
 			if !cancelled {
 				t.Errorf("compilation of %d %d-link %s chain(s) did not cancel via poll (polls=%d)", chains, links, tc.name, polls)

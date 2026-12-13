@@ -916,7 +916,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 		if v, ok := replaceUnmodified(cx, rx, s, template); ok {
 			return v
 		}
-		hasDollar = wtf8.IndexBytePoll(template, '$', cx.Poll) >= 0
+		hasDollar = wtf8.IndexByte(cx, template, '$') >= 0
 	}
 	global, fullUnicode := getMatchFlags(cx, rx)
 	if global {
@@ -964,7 +964,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 				if next >= 0 {
 					if !hasDollar {
 						if caps[0] >= next {
-							if !b.TryWriteStringPoll(s.Substring(next, caps[0]), cx.Poll) || !b.TryWriteStringPoll(template, cx.Poll) {
+							if !b.TryWriteString(cx, s.Substring(next, caps[0])) || !b.TryWriteString(cx, template) {
 								next = -1
 							} else {
 								next = caps[1]
@@ -1031,7 +1031,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 				captures[i] = quiet.Capture(cx.Quiet(), s, caps, i+1)
 			}
 			named = storage.Undefined
-			if len(re.Names()) > 0 && (functional || xstrings.Index(template, "$<", cx.Poll) >= 0) {
+			if len(re.Names()) > 0 && (functional || xstrings.Index(cx, template, "$<") >= 0) {
 				named = groupsObject(cx, re, func(i int) storage.Value { return captures[i-1] })
 			}
 		} else {
@@ -1150,7 +1150,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 		length:   length,
 		template: template,
 	}
-	hasDollar := wtf8.IndexBytePoll(template, '$', cx.Poll) >= 0
+	hasDollar := wtf8.IndexByte(cx, template, '$') >= 0
 	b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 	// next is the index after the last replaced match, or -1 once the result is too long.
 	next := 0
@@ -1170,7 +1170,7 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 		if next >= 0 {
 			if !hasDollar {
 				if caps[0] >= next {
-					if !b.TryWriteStringPoll(s.Substring(next, caps[0]), cx.Poll) || !b.TryWriteStringPoll(template, cx.Poll) {
+					if !b.TryWriteString(cx, s.Substring(next, caps[0])) || !b.TryWriteString(cx, template) {
 						next = -1
 						b = wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
 					} else {
@@ -1217,7 +1217,7 @@ func (sub *substitution) substituteMatch(cx *engine.ExecutionContext, b *wtf8.Li
 	if position < next {
 		return next
 	}
-	if !b.TryWriteStringPoll(s.Substring(next, position), cx.Poll) {
+	if !b.TryWriteString(cx, s.Substring(next, position)) {
 		return -1
 	}
 	matched := s.Substring(caps[0], caps[1])
@@ -1379,7 +1379,7 @@ func (c *substCaptures) getNamed(cx *engine.ExecutionContext, pacer *engine.Pace
 // writeLimited writes s to b, and throws a RangeError instead when b would get longer than
 // MaxStringLength.
 func writeLimited(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, s wtf8.String) {
-	if !b.TryWriteStringPoll(s, cx.Poll) {
+	if !b.TryWriteString(cx, s) {
 		cx.ThrowRangeError("invalid string length")
 	}
 }
@@ -1410,17 +1410,17 @@ func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBu
 		pacer.Step(cx)
 		c := template[i]
 		if c != '$' || i+1 >= len(template) {
-			j := wtf8.IndexBytePoll(template[i+1:], '$', cx.Poll)
+			j := wtf8.IndexByte(cx, template[i+1:], '$')
 			if j < 0 {
 				pacer.Steps(cx, len(template)-i)
-				if !b.TryWriteStringPoll(template[i:], cx.Poll) {
+				if !b.TryWriteString(cx, template[i:]) {
 					return false
 				}
 				break
 			}
 			chunk := template[i : i+1+j]
 			pacer.Steps(cx, len(chunk))
-			if !b.TryWriteStringPoll(chunk, cx.Poll) {
+			if !b.TryWriteString(cx, chunk) {
 				return false
 			}
 			i += 1 + j
@@ -1428,23 +1428,23 @@ func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBu
 		}
 		switch next := template[i+1]; {
 		case next == '$':
-			if !b.TryWriteString("$") {
+			if !b.TryWriteString(cx, "$") {
 				return false
 			}
 			i += 2
 		case next == '&':
-			if !b.TryWriteStringPoll(matched, cx.Poll) {
+			if !b.TryWriteString(cx, matched) {
 				return false
 			}
 			i += 2
 		case next == '`':
-			if !b.TryWriteStringPoll(str.Substring(0, start), cx.Poll) {
+			if !b.TryWriteString(cx, str.Substring(0, start)) {
 				return false
 			}
 			i += 2
 		case next == '\'':
 			if end < length {
-				if !b.TryWriteStringPoll(str.Substring(end, length), cx.Poll) {
+				if !b.TryWriteString(cx, str.Substring(end, length)) {
 					return false
 				}
 			}
@@ -1463,12 +1463,12 @@ func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBu
 			ref := template[i : i+1+digits]
 			if index >= 1 && index <= ncaps {
 				if c, ok := captures.get(index); ok {
-					if !b.TryWriteStringPoll(c, cx.Poll) {
+					if !b.TryWriteString(cx, c) {
 						return false
 					}
 				}
 			} else {
-				if !b.TryWriteStringPoll(ref, cx.Poll) {
+				if !b.TryWriteString(cx, ref) {
 					return false
 				}
 			}
@@ -1476,7 +1476,7 @@ func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBu
 		case next == '<':
 			hasDirectNamed := captures.hasNamed()
 			if (!hasDirectNamed && named.IsUndefined()) || noGT {
-				if !b.TryWriteString("$<") {
+				if !b.TryWriteString(cx, "$<") {
 					return false
 				}
 				i += 2
@@ -1484,14 +1484,14 @@ func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBu
 			}
 			var gt int
 			if len(template)-i <= storage.PollInterval {
-				gt = wtf8.IndexBytePoll(template[i:], '>', cx.Poll)
+				gt = wtf8.IndexByte(cx, template[i:], '>')
 			} else {
-				gt = wtf8.IndexBytePoll(template[i:], '>', cx.Poll)
+				gt = wtf8.IndexByte(cx, template[i:], '>')
 			}
 			if gt < 0 {
 				pacer.Steps(cx, len(template)-i)
 				noGT = true
-				if !b.TryWriteString("$<") {
+				if !b.TryWriteString(cx, "$<") {
 					return false
 				}
 				i += 2
@@ -1502,21 +1502,21 @@ func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBu
 			pacer.Steps(cx, gt+1+len(name))
 			if hasDirectNamed {
 				if c, ok := captures.getNamed(cx, pacer, name); ok {
-					if !b.TryWriteStringPoll(c, cx.Poll) {
+					if !b.TryWriteString(cx, c) {
 						return false
 					}
 				}
 			} else {
 				v := cx.Get(named.Object(), cx.ToPropertyKey(cx.NewString(name)))
 				if !v.IsUndefined() {
-					if !b.TryWriteStringPoll(cx.ToString(v), cx.Poll) {
+					if !b.TryWriteString(cx, cx.ToString(v)) {
 						return false
 					}
 				}
 			}
 			i += gt + 1
 		default:
-			if !b.TryWriteString("$") {
+			if !b.TryWriteString(cx, "$") {
 				return false
 			}
 			i++

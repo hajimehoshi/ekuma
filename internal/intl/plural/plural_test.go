@@ -87,7 +87,7 @@ func TestSelect(t *testing.T) {
 			want:   "one",
 		},
 	} {
-		if got := plural.SelectPolled(tc.locale, tc.ordinal, tc.s, tc.e, nil); got != tc.want {
+		if got := plural.Select(nil, tc.locale, tc.ordinal, tc.s, tc.e); got != tc.want {
 			t.Errorf("Select(%q, %t, %q, %d): got %q, want %q", tc.locale, tc.ordinal, tc.s, tc.e, got, tc.want)
 		}
 	}

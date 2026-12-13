@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/collation"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -471,14 +472,14 @@ var buffers = sync.Pool{
 // maxPooledBufferCap is the largest slice capacity retained in the collate buffer pool.
 const maxPooledBufferCap = 4096
 
-// ComparePolled returns -1, 0 or 1 as a sorts before, the same as, or after b, calling poll
+// Compare returns -1, 0 or 1 as a sorts before, the same as, or after b, calling poll
 // periodically during a long comparison. A lone surrogate sorts as an unassigned code point.
-func (c *Collator) ComparePolled(a, b wtf8.String, poll func()) int {
+func (c *Collator) Compare(poller poll.Poller, a, b wtf8.String) int {
 	if a == b {
 		return 0
 	}
 	p := &pacer{
-		poll: poll,
+		poll: poller,
 	}
 	// When secondary weights are not backwards and no tailoring contractions, numeric runs, or
 	// shifted variable states can span across ASCII characters, an identical ASCII prefix produces
@@ -520,7 +521,7 @@ const pollSteps = 1 << 14
 
 // pacer calls the poll function of a comparison every pollSteps steps.
 type pacer struct {
-	poll  func()
+	poll  poll.Poller
 	steps int
 }
 
@@ -530,21 +531,21 @@ func (p *pacer) step(n int) {
 	if p.steps >= pollSteps {
 		p.steps = 0
 		if p.poll != nil {
-			p.poll()
+			p.poll.Poll()
 		}
 	}
 }
 
 // appendCEs returns the CEs of s with the settings of c applied.
 func (c *Collator) appendCEs(buf *buffer, s wtf8.String, p *pacer) []ce {
-	if wtf8.IsWellFormedPoll(s, p.poll) {
+	if wtf8.IsWellFormed(p.poll, s) {
 		appendNFD(buf, string(s), p)
 	} else {
 		// A lone surrogate is a starter without a decomposition, so the runs between lone
 		// surrogates normalize independently.
-		s = wtf8.MapWellFormedPoll(s, func(s string) string {
-			return unorm.String(unorm.NFD, s, p.poll)
-		}, p.poll)
+		s = wtf8.MapWellFormed(p.poll, s, func(poller poll.Poller, s string) string {
+			return unorm.String(poller, unorm.NFD, s)
+		})
 		for len(s) > 0 {
 			r, n := wtf8.DecodeRune(s)
 			s = s[n:]
@@ -579,7 +580,7 @@ func appendNFD(buf *buffer, s string, p *pacer) {
 	}
 	const maxGrow = 1 << 16
 	if !ascii {
-		s = unorm.String(unorm.NFD, s, p.poll)
+		s = unorm.String(p.poll, unorm.NFD, s)
 	} else {
 		buf.runes = slices.Grow(buf.runes, min(len(s), maxGrow))
 	}

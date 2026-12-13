@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
@@ -35,10 +36,10 @@ func TestIndex(t *testing.T) {
 		if sub == "" {
 			continue
 		}
-		if got, want := xstrings.Index(wtf8.String(s), wtf8.String(sub), nil), strings.Index(s, sub); got != want {
+		if got, want := xstrings.Index(nil, wtf8.String(s), wtf8.String(sub)), strings.Index(s, sub); got != want {
 			t.Errorf("Index(%q, %q) = %d, want %d", s, sub, got, want)
 		}
-		if got, want := xstrings.LastIndex(wtf8.String(s), wtf8.String(sub), nil), strings.LastIndex(s, sub); got != want {
+		if got, want := xstrings.LastIndex(nil, wtf8.String(s), wtf8.String(sub)), strings.LastIndex(s, sub); got != want {
 			t.Errorf("LastIndex(%q, %q) = %d, want %d", s, sub, got, want)
 		}
 	}
@@ -58,11 +59,11 @@ func TestIndexCollisions(t *testing.T) {
 	sub := strings.Repeat("b", 1<<16-128) + thueMorse.String()
 	s := strings.Repeat("b", 1<<23)
 	polls := 0
-	poll := func() { polls++ }
-	if got := xstrings.Index(wtf8.String(s), wtf8.String(sub), poll); got != -1 {
+	p := poll.Func(func() { polls++ })
+	if got := xstrings.Index(p, wtf8.String(s), wtf8.String(sub)); got != -1 {
 		t.Errorf("Index = %d, want -1", got)
 	}
-	if got := xstrings.LastIndex(wtf8.String(s), wtf8.String(sub), poll); got != -1 {
+	if got := xstrings.LastIndex(p, wtf8.String(s), wtf8.String(sub)); got != -1 {
 		t.Errorf("LastIndex = %d, want -1", got)
 	}
 	if polls == 0 {
@@ -74,9 +75,9 @@ func TestIndexPolls(t *testing.T) {
 	s := strings.Repeat("é", 1<<22)
 	for _, sub := range []string{"éz", "z" + strings.Repeat("é", 40)} {
 		polls := 0
-		poll := func() { polls++ }
-		xstrings.Index(wtf8.String(s), wtf8.String(sub), poll)
-		xstrings.LastIndex(wtf8.String(s), wtf8.String(sub), poll)
+		p := poll.Func(func() { polls++ })
+		xstrings.Index(p, wtf8.String(s), wtf8.String(sub))
+		xstrings.LastIndex(p, wtf8.String(s), wtf8.String(sub))
 		if polls == 0 {
 			t.Errorf("no polls while searching for %q", sub[:min(len(sub), 8)])
 		}

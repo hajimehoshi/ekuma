@@ -6,6 +6,7 @@ package xstrings
 import (
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -20,7 +21,7 @@ const searchChunk = 1 << 20
 // Index returns the index of the first instance of sub in s, or -1, in time linear in the lengths
 // of s and sub. poll, which may be nil, is called now and then during a long search, and may stop
 // the search by panicking.
-func Index(s, sub wtf8.String, poll func()) int {
+func Index(poller poll.Poller, s, sub wtf8.String) int {
 	n := len(sub)
 	if n > len(s) {
 		return -1
@@ -28,8 +29,8 @@ func Index(s, sub wtf8.String, poll func()) int {
 	if n <= shortSub {
 		// The matches that start in a chunk end before the chunk's end plus n-1.
 		for i := 0; ; i += searchChunk {
-			if i > 0 && poll != nil {
-				poll()
+			if i > 0 && poller != nil {
+				poller.Poll()
 			}
 			end := min(len(s), i+searchChunk+n-1)
 			if j := strings.Index(string(s[i:end]), string(sub)); j >= 0 {
@@ -49,7 +50,7 @@ func Index(s, sub wtf8.String, poll func()) int {
 	fails := 0
 	for i := 0; i < t; {
 		if s[i] != c0 {
-			o := indexByte(s[i+1:t], c0, poll)
+			o := indexByte(poller, s[i+1:t], c0)
 			if o < 0 {
 				return -1
 			}
@@ -60,11 +61,11 @@ func Index(s, sub wtf8.String, poll func()) int {
 		}
 		i++
 		fails++
-		if fails%pollFails == 0 && poll != nil {
-			poll()
+		if fails%pollFails == 0 && poller != nil {
+			poller.Poll()
 		}
 		if fails > 16+4*(i/n) && i < t {
-			if j := twoWayIndex(s[i:], sub, false, poll); j >= 0 {
+			if j := twoWayIndex(poller, s[i:], sub, false); j >= 0 {
 				return i + j
 			}
 			return -1
@@ -75,7 +76,7 @@ func Index(s, sub wtf8.String, poll func()) int {
 
 // LastIndex returns the index of the last instance of sub in s, or -1, in time linear in the
 // lengths of s and sub. poll is as for [Index].
-func LastIndex(s, sub wtf8.String, poll func()) int {
+func LastIndex(poller poll.Poller, s, sub wtf8.String) int {
 	n := len(sub)
 	if n > len(s) {
 		return -1
@@ -83,8 +84,8 @@ func LastIndex(s, sub wtf8.String, poll func()) int {
 	if n <= shortSub {
 		// The matches that end in a chunk start after the chunk's start minus n.
 		for end := len(s); ; end -= searchChunk {
-			if end < len(s) && poll != nil {
-				poll()
+			if end < len(s) && poller != nil {
+				poller.Poll()
 			}
 			start := max(0, end-searchChunk-n+1)
 			if j := strings.LastIndex(string(s[start:end]), string(sub)); j >= 0 {
@@ -103,7 +104,7 @@ func LastIndex(s, sub wtf8.String, poll func()) int {
 	// end is the end of the candidate.
 	for end := len(s); end >= n; {
 		if s[end-1] != cl {
-			o := lastIndexByte(s[n-1:end-1], cl, poll)
+			o := lastIndexByte(poller, s[n-1:end-1], cl)
 			if o < 0 {
 				return -1
 			}
@@ -114,12 +115,12 @@ func LastIndex(s, sub wtf8.String, poll func()) int {
 		}
 		end--
 		fails++
-		if fails%pollFails == 0 && poll != nil {
-			poll()
+		if fails%pollFails == 0 && poller != nil {
+			poller.Poll()
 		}
 		if fails > 16+4*((len(s)-end)/n) && end >= n {
 			// The instance at r from the end covers the bytes from end-r-n to end-r.
-			if r := twoWayIndex(s[:end], sub, true, poll); r >= 0 {
+			if r := twoWayIndex(poller, s[:end], sub, true); r >= 0 {
 				return end - r - n
 			}
 			return -1
@@ -129,10 +130,10 @@ func LastIndex(s, sub wtf8.String, poll func()) int {
 }
 
 // indexByte is strings.IndexByte, calling poll between the chunks of a long s.
-func indexByte(s wtf8.String, c byte, poll func()) int {
+func indexByte(poller poll.Poller, s wtf8.String, c byte) int {
 	for i := 0; i < len(s); i += searchChunk {
-		if i > 0 && poll != nil {
-			poll()
+		if i > 0 && poller != nil {
+			poller.Poll()
 		}
 		if j := strings.IndexByte(string(s[i:min(len(s), i+searchChunk)]), c); j >= 0 {
 			return i + j
@@ -142,10 +143,10 @@ func indexByte(s wtf8.String, c byte, poll func()) int {
 }
 
 // lastIndexByte is strings.LastIndexByte, calling poll between the chunks of a long s.
-func lastIndexByte(s wtf8.String, c byte, poll func()) int {
+func lastIndexByte(poller poll.Poller, s wtf8.String, c byte) int {
 	for end := len(s); end > 0; end -= searchChunk {
-		if end < len(s) && poll != nil {
-			poll()
+		if end < len(s) && poller != nil {
+			poller.Poll()
 		}
 		start := max(0, end-searchChunk)
 		if j := strings.LastIndexByte(string(s[start:end]), c); j >= 0 {
@@ -163,15 +164,15 @@ func at(s wtf8.String, i int, rev bool) byte {
 	return s[i]
 }
 
-func twoWayIndex(s, sub wtf8.String, rev bool, poll func()) int {
-	return TwoWayIndex(len(s), len(sub), s, sub, func(s *wtf8.String, i int) uint16 {
+func twoWayIndex(poller poll.Poller, s, sub wtf8.String, rev bool) int {
+	return TwoWayIndex(poller, len(s), len(sub), s, sub, func(s *wtf8.String, i int) uint16 {
 		return uint16(at(*s, i, rev))
-	}, poll)
+	})
 }
 
 // TwoWayIndex finds the first occurrence of pattern in text in linear time
 // with constant extra space. Read may keep a cursor in each copy of its input.
-func TwoWayIndex[T any](n, m int, text, pattern T, read func(*T, int) uint16, poll func()) int {
+func TwoWayIndex[T any](poller poll.Poller, n, m int, text, pattern T, read func(*T, int) uint16) int {
 	if m > n {
 		return -1
 	}
@@ -181,8 +182,8 @@ func TwoWayIndex[T any](n, m int, text, pattern T, read func(*T, int) uint16, po
 	var steps int
 	step := func() {
 		steps++
-		if steps&0xffff == 0 && poll != nil {
-			poll()
+		if steps&0xffff == 0 && poller != nil {
+			poller.Poll()
 		}
 	}
 	// The later of the maximal suffixes under opposite orders gives a

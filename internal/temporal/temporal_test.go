@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/temporal"
 )
 
@@ -436,47 +437,47 @@ func TestParsePolled(t *testing.T) {
 	long := strings.Repeat("a", 1<<20)
 	for _, tc := range []struct {
 		name  string
-		parse func(poll func()) error
+		parse func(p poll.Poller) error
 	}{
 		{
 			name: "annotation value",
-			parse: func(poll func()) error {
-				_, err := temporal.ParseISODateTime("2020-01-01[u-ca="+long+"]", poll, temporal.GoalDateTime)
+			parse: func(p poll.Poller) error {
+				_, err := temporal.ParseISODateTime(p, "2020-01-01[u-ca="+long+"]", temporal.GoalDateTime)
 				return err
 			},
 		},
 		{
 			name: "annotation key",
-			parse: func(poll func()) error {
-				_, err := temporal.ParseISODateTime("2020-01-01["+long+"=b]", poll, temporal.GoalDateTime)
+			parse: func(p poll.Poller) error {
+				_, err := temporal.ParseISODateTime(p, "2020-01-01["+long+"=b]", temporal.GoalDateTime)
 				return err
 			},
 		},
 		{
 			name: "annotations",
-			parse: func(poll func()) error {
-				_, err := temporal.ParseISODateTime("2020-01-01"+strings.Repeat("[a=b]", 1<<18), poll, temporal.GoalDateTime)
+			parse: func(p poll.Poller) error {
+				_, err := temporal.ParseISODateTime(p, "2020-01-01"+strings.Repeat("[a=b]", 1<<18), temporal.GoalDateTime)
 				return err
 			},
 		},
 		{
 			name: "time zone annotation",
-			parse: func(poll func()) error {
-				_, err := temporal.ParseISODateTime("2020-01-01T00:00["+long+"]", poll, temporal.GoalZonedDateTime)
+			parse: func(p poll.Poller) error {
+				_, err := temporal.ParseISODateTime(p, "2020-01-01T00:00["+long+"]", temporal.GoalZonedDateTime)
 				return err
 			},
 		},
 		{
 			name: "time zone identifier",
-			parse: func(poll func()) error {
-				_, _, _, err := temporal.ParseTimeZoneIdentifier(long, poll)
+			parse: func(p poll.Poller) error {
+				_, _, _, err := temporal.ParseTimeZoneIdentifier(p, long)
 				return err
 			},
 		},
 		{
 			name: "duration",
-			parse: func(poll func()) error {
-				d, err := temporal.ParseTemporalDurationString("P"+strings.Repeat("1", 1<<20)+"D", poll)
+			parse: func(p poll.Poller) error {
+				d, err := temporal.ParseTemporalDurationString(p, "P"+strings.Repeat("1", 1<<20)+"D")
 				if err == nil && !math.IsInf(d.Days, 1) {
 					t.Errorf("duration: got %v days, want +Inf", d.Days)
 				}
@@ -485,14 +486,14 @@ func TestParsePolled(t *testing.T) {
 		},
 		{
 			name: "annotation value check",
-			parse: func(poll func()) error {
-				temporal.IsAnnotationValue(long, poll)
+			parse: func(p poll.Poller) error {
+				temporal.IsAnnotationValue(p, long)
 				return nil
 			},
 		},
 	} {
 		var polls int
-		if err := tc.parse(func() { polls++ }); err != nil {
+		if err := tc.parse(poll.Func(func() { polls++ })); err != nil {
 			t.Errorf("%s: %v", tc.name, err)
 		}
 		if polls < 8 {
@@ -550,7 +551,7 @@ func BenchmarkParseDateTimeUTCOffset(b *testing.B) {
 func BenchmarkParseISODateTimeFraction(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := temporal.ParseISODateTime("2025-06-15T10:30:45.123456789+09:30", nil, temporal.GoalDateTime); err != nil {
+		if _, err := temporal.ParseISODateTime(nil, "2025-06-15T10:30:45.123456789+09:30", temporal.GoalDateTime); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -653,7 +654,7 @@ func TestSystemOffsetTimeZone(t *testing.T) {
 			if got.ID() != tc.wantID {
 				t.Errorf("SystemOffsetTimeZone(offset=%d).ID() = %q, want %q", tc.offset, got.ID(), tc.wantID)
 			}
-			if _, _, _, err := temporal.ParseTimeZoneIdentifier(got.ID(), nil); err != nil {
+			if _, _, _, err := temporal.ParseTimeZoneIdentifier(nil, got.ID()); err != nil {
 				t.Errorf("ParseTimeZoneIdentifier(%q) failed: %v", got.ID(), err)
 			}
 		})
@@ -721,7 +722,7 @@ func TestSystemTimeZoneNormalizesLinks(t *testing.T) {
 func TestParseTimeZoneIdentifierPollsSingleCharComponents(t *testing.T) {
 	in := strings.Repeat("a/", 1<<16) + "a"
 	var polls int
-	if _, _, _, err := temporal.ParseTimeZoneIdentifier(in, func() { polls++ }); err != nil {
+	if _, _, _, err := temporal.ParseTimeZoneIdentifier(poll.Func(func() { polls++ }), in); err != nil {
 		t.Fatalf("ParseTimeZoneIdentifier: %v", err)
 	}
 	if polls == 0 {
@@ -736,9 +737,9 @@ func TestParseTimeZoneIdentifierPollsSingleCharComponents(t *testing.T) {
 				stopped = true
 			}
 		}()
-		_, _, _, _ = temporal.ParseTimeZoneIdentifier(in, func() {
+		_, _, _, _ = temporal.ParseTimeZoneIdentifier(poll.Func(func() {
 			panic(stop{})
-		})
+		}), in)
 	}()
 	if !stopped {
 		t.Error("ParseTimeZoneIdentifier did not stop on poll")

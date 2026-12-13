@@ -22,13 +22,13 @@ func runAssignment(file, src string, conservative bool) (string, error) {
 	builtin.Install(cx)
 	compile := func(file string, source wtf8.String) (*engine.Script, error) {
 		if !conservative {
-			return cx.ParseScript(file, source, nil)
+			return cx.ParseScript(nil, file, source)
 		}
 		p, err := parser.ParseScript(source, parser.Options{})
 		if err != nil {
 			return nil, err
 		}
-		code, err := compiler.CompileConservativeScript(p, file, nil)
+		code, err := compiler.CompileConservativeScript(nil, p, file)
 		if err != nil {
 			return nil, err
 		}
@@ -69,7 +69,7 @@ func runAssignment(file, src string, conservative bool) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		s, err := cx.ParseScript(file, wtf8.FromValidUTF8(string(b)), nil)
+		s, err := cx.ParseScript(nil, file, wtf8.FromValidUTF8(nil, string(b)))
 		if err != nil {
 			return "", err
 		}
@@ -77,7 +77,7 @@ func runAssignment(file, src string, conservative bool) (string, error) {
 			return "", err
 		}
 	}
-	s, err := compile(file, wtf8.FromValidUTF8(src))
+	s, err := compile(file, wtf8.FromValidUTF8(nil, src))
 	if err != nil {
 		return "", err
 	}

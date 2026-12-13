@@ -1185,12 +1185,12 @@ func initParseFunctions(cx *engine.ExecutionContext) {
 }
 
 func globalParseFloat(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Number(numconv.ParseFloat(cx.ToString(arg(args, 0)), cx.Poll))
+	return storage.Number(numconv.ParseFloat(cx, cx.ToString(arg(args, 0))))
 }
 
 func globalParseInt(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	s := cx.ToString(arg(args, 0))
-	return storage.Number(numconv.ParseInt(s, int(cx.ToInt32(arg(args, 1))), cx.Poll))
+	return storage.Number(numconv.ParseInt(cx, s, int(cx.ToInt32(arg(args, 1)))))
 }
 
 var (

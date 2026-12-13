@@ -47,7 +47,7 @@ func TestTypedArrayStoreAtInterrupt(t *testing.T) {
 		};
 		new BigInt64Array(iter);
 	`, n)
-	script, err := cx.ParseScript("storeat_interrupt.js", wtf8.String(src), nil)
+	script, err := cx.ParseScript(nil, "storeat_interrupt.js", wtf8.String(src))
 	if err != nil {
 		t.Fatalf("ParseScript: %v", err)
 	}
@@ -82,7 +82,7 @@ func TestObjectGroupByInterrupt(t *testing.T) {
 			return "k" + i;
 		});
 	`, n)
-	script, err := cx.ParseScript("groupby_interrupt.js", wtf8.String(src), nil)
+	script, err := cx.ParseScript(nil, "groupby_interrupt.js", wtf8.String(src))
 	if err != nil {
 		t.Fatalf("ParseScript: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestObjectGroupByCap(t *testing.T) {
 
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	script, err := cx.ParseScript("groupby_cap.js", `
+	script, err := cx.ParseScript(nil, "groupby_cap.js", `
 		const iter = {
 			[Symbol.iterator]() {
 				let i = 0;
@@ -117,7 +117,7 @@ func TestObjectGroupByCap(t *testing.T) {
 			threw = e instanceof RangeError;
 		}
 		threw;
-	`, nil)
+	`)
 	if err != nil {
 		t.Fatalf("ParseScript: %v", err)
 	}
@@ -207,7 +207,7 @@ func TestStringAndJoinInterrupt(t *testing.T) {
 			if err := cx.HostSet(cx.GlobalObject(), cx.StringFromGo("stop"), stop); err != nil {
 				t.Fatal(err)
 			}
-			script, err := cx.ParseScript("interrupt.js", wtf8.String(tc.src), nil)
+			script, err := cx.ParseScript(nil, "interrupt.js", wtf8.String(tc.src))
 			if err != nil {
 				t.Fatalf("ParseScript: %v", err)
 			}

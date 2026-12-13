@@ -13,6 +13,8 @@ import (
 	"math/bits"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // String is a JavaScript string in canonical WTF-8, of which valid UTF-8 is a subset.
@@ -162,12 +164,12 @@ func IsASCII(s String) bool {
 	return true
 }
 
-// IndexBytePoll returns the index of the first instance of c in s, or -1,
+// IndexByte returns the index of the first instance of c in s, or -1,
 // calling poll periodically over long strings.
-func IndexBytePoll[S ~string](s S, c byte, poll func()) int {
+func IndexByte[S ~string](poller poll.Poller, s S, c byte) int {
 	for i := 0; i < len(s); i += pollChunk {
-		if poll != nil && i > 0 {
-			poll()
+		if poller != nil && i > 0 {
+			poller.Poll()
 		}
 		end := min(i+pollChunk, len(s))
 		if j := strings.IndexByte(string(s[i:end]), c); j >= 0 {
@@ -177,14 +179,14 @@ func IndexBytePoll[S ~string](s S, c byte, poll func()) int {
 	return -1
 }
 
-// ToLowerASCIIPoll lowercases the ASCII letters of s, preserving all other bytes,
+// ToLowerASCII lowercases the ASCII letters of s, preserving all other bytes,
 // and calls poll periodically over long strings.
-func ToLowerASCIIPoll[S ~string](s S, poll func()) S {
+func ToLowerASCII[S ~string](poller poll.Poller, s S) S {
 	var b strings.Builder
 	var start int
 	for i := range len(s) {
-		if poll != nil && i > 0 && i&(pollChunk-1) == 0 {
-			poll()
+		if poller != nil && i > 0 && i&(pollChunk-1) == 0 {
+			poller.Poll()
 		}
 		c := s[i]
 		if c < 'A' || c > 'Z' {
@@ -269,20 +271,20 @@ func AppendRune(b []byte, r rune) []byte {
 	return utf8.AppendRune(b, r)
 }
 
-// LenPoll returns the UTF-16 length of s, checking for interruption during long scans.
-func LenPoll(s String, poll func()) int {
+// Len returns the length of s in UTF-16 code units, checking for interruption during long scans.
+func Len(poller poll.Poller, s String) int {
 	var n int
-	// Len counts leading and continuation bytes independently, even across a cut.
-	for len(s) > pollChunk && poll != nil {
-		n += Len(s[:pollChunk])
+	// lenChunk counts leading and continuation bytes independently, even across a cut.
+	for len(s) > pollChunk && poller != nil {
+		n += lenChunk(s[:pollChunk])
 		s = s[pollChunk:]
-		poll()
+		poller.Poll()
 	}
-	return n + Len(s)
+	return n + lenChunk(s)
 }
 
-// Len returns the length of s in UTF-16 code units.
-func Len(s String) int {
+// lenChunk returns the length of s in UTF-16 code units.
+func lenChunk(s String) int {
 	// Every byte except a continuation byte starts a code point,
 	// and a four-byte sequence is two code units.
 	n := len(s)
@@ -500,17 +502,18 @@ func Concat(a, b String) String {
 	return res
 }
 
-// ComparePoll orders a and b by UTF-16 code units, checking for interruption along a long common prefix.
-func ComparePoll(a, b String, poll func()) int {
-	for min(len(a), len(b)) > pollChunk && poll != nil && a[:pollChunk] == b[:pollChunk] {
+// Compare compares a and b by their UTF-16 code units and returns -1, 0 or 1,
+// checking for interruption along a long common prefix.
+func Compare(poller poll.Poller, a, b String) int {
+	for min(len(a), len(b)) > pollChunk && poller != nil && a[:pollChunk] == b[:pollChunk] {
 		a, b = a[pollChunk:], b[pollChunk:]
-		poll()
+		poller.Poll()
 	}
-	return Compare(a, b)
+	return compare(a, b)
 }
 
-// Compare compares a and b by their UTF-16 code units and returns -1, 0 or 1.
-func Compare(a, b String) int {
+// compare compares a and b by their UTF-16 code units and returns -1, 0 or 1.
+func compare(a, b String) int {
 	n := min(len(a), len(b))
 	// Skip the common prefix chunk by chunk first.
 	const chunk = 32
@@ -565,9 +568,9 @@ func compareUnits(a, b String) int {
 	return 0
 }
 
-// IsWellFormedPoll reports whether s contains no lone surrogate, calling poll periodically over long strings.
-func IsWellFormedPoll(s String, poll func()) bool {
-	return loneSurrogateIndex(s, poll) == len(s)
+// IsWellFormed reports whether s contains no lone surrogate, calling poll periodically over long strings.
+func IsWellFormed(poller poll.Poller, s String) bool {
+	return loneSurrogateIndex(poller, s) == len(s)
 }
 
 const maxDisplayBytes = 1 << 10
@@ -581,12 +584,12 @@ func DisplayUTF8(s String) string {
 		}
 		s = s[:i] + "..."
 	}
-	return ToValidUTF8Poll(s, nil)
+	return ToValidUTF8(nil, s)
 }
 
-// ToValidUTF8Poll returns s with every lone surrogate replaced by U+FFFD, calling poll periodically over long strings.
-func ToValidUTF8Poll(s String, poll func()) string {
-	i := loneSurrogateIndex(s, poll)
+// ToValidUTF8 returns s with every lone surrogate replaced by U+FFFD, calling poll periodically over long strings.
+func ToValidUTF8(poller poll.Poller, s String) string {
+	i := loneSurrogateIndex(poller, s)
 	if i == len(s) {
 		return string(s)
 	}
@@ -601,10 +604,10 @@ func ToValidUTF8Poll(s String, poll func()) string {
 			break
 		}
 		replaced++
-		if poll != nil && replaced&(pollHits-1) == 0 {
-			poll()
+		if poller != nil && replaced&(pollHits-1) == 0 {
+			poller.Poll()
 		}
-		i = loneSurrogateIndex(s, poll)
+		i = loneSurrogateIndex(poller, s)
 		if i == len(s) {
 			sb.WriteString(string(s))
 			break
@@ -613,8 +616,8 @@ func ToValidUTF8Poll(s String, poll func()) string {
 	return sb.String()
 }
 
-// FromValidUTF8 returns s as a JavaScript string. Invalid UTF-8 is replaced by U+FFFD.
-func FromValidUTF8(s string) String {
+// fromValidUTF8 returns s as a JavaScript string. Invalid UTF-8 is replaced by U+FFFD.
+func fromValidUTF8(s string) String {
 	if IsASCII(String(s)) || utf8.ValidString(s) {
 		return String(s)
 	}
@@ -623,15 +626,16 @@ func FromValidUTF8(s string) String {
 
 const pollChunkSize = 64 * 1024
 
-// FromValidUTF8Poll is like [FromValidUTF8], but calls poll periodically on large inputs.
-func FromValidUTF8Poll(s string, poll func()) String {
-	if poll == nil || len(s) <= pollChunkSize {
-		return FromValidUTF8(s)
+// FromValidUTF8 returns s as a JavaScript string, replacing invalid UTF-8 with U+FFFD
+// and calling poll periodically on large inputs.
+func FromValidUTF8(poller poll.Poller, s string) String {
+	if poller == nil || len(s) <= pollChunkSize {
+		return fromValidUTF8(s)
 	}
 	i := 0
 	for i < len(s) {
 		if i > 0 {
-			poll()
+			poller.Poll()
 		}
 		end := min(i+pollChunkSize, len(s))
 		if end < len(s) {
@@ -657,7 +661,7 @@ func FromValidUTF8Poll(s string, poll func()) String {
 	invalid := false
 	for i < len(s) {
 		if i >= nextPoll {
-			poll()
+			poller.Poll()
 			nextPoll = i + pollChunkSize
 		}
 		start := i
@@ -911,7 +915,7 @@ func (b *LimitedBuffer) TryWriteStringBytes(p []byte) bool {
 
 // TryWriteRepeated appends count copies of s to b when the resulting WTF-8 byte length does
 // not exceed b.Limit, calling poll periodically on large repetitions when poll is non-nil.
-func (b *LimitedBuffer) TryWriteRepeated(s String, count int, poll func()) bool {
+func (b *LimitedBuffer) TryWriteRepeated(poller poll.Poller, s String, count int) bool {
 	if count <= 0 || len(s) == 0 {
 		return true
 	}
@@ -932,8 +936,8 @@ func (b *LimitedBuffer) TryWriteRepeated(s String, count int, poll func()) bool 
 		var written int
 		for range count {
 			for rest := s; len(rest) > 0; {
-				if written >= pollChunk && poll != nil {
-					poll()
+				if written >= pollChunk && poller != nil {
+					poller.Poll()
 					written = 0
 				}
 				end := ChunkEnd(rest, pollChunk)
@@ -954,8 +958,8 @@ func (b *LimitedBuffer) TryWriteRepeated(s String, count int, poll func()) bool 
 	b.buf = append(b.buf, s...)
 	maxChunk := max((pollChunk/len(s))*len(s), len(s))
 	for w := len(s); w < n; w = len(b.buf) - start {
-		if poll != nil && w >= pollChunk {
-			poll()
+		if poller != nil && w >= pollChunk {
+			poller.Poll()
 		}
 		b.buf = append(b.buf, b.buf[start:start+min(w, n-w, maxChunk)]...)
 	}
@@ -1106,17 +1110,9 @@ func (b *LimitedBuilder) Grow(n int) {
 	}
 }
 
-// TryWriteString appends s to b when the resulting WTF-8 byte length does not exceed b.Limit.
-func (b *LimitedBuilder) TryWriteString(s String) bool {
-	if !b.fitsString(s) {
-		return false
-	}
-	b.WriteString(s)
-	return true
-}
-
-// TryWriteStringPoll is TryWriteString with interruption checks during large writes.
-func (b *LimitedBuilder) TryWriteStringPoll(s String, poll func()) bool {
+// TryWriteString appends s to b when the resulting WTF-8 byte length does not exceed b.Limit,
+// calling poll periodically during large writes.
+func (b *LimitedBuilder) TryWriteString(poller poll.Poller, s String) bool {
 	if !b.fitsString(s) {
 		return false
 	}
@@ -1124,8 +1120,8 @@ func (b *LimitedBuilder) TryWriteStringPoll(s String, poll func()) bool {
 		end := ChunkEnd(s, pollChunk)
 		b.WriteString(s[:end])
 		s = s[end:]
-		if poll != nil {
-			poll()
+		if poller != nil {
+			poller.Poll()
 		}
 	}
 	b.WriteString(s)
@@ -1168,7 +1164,7 @@ func (b *LimitedBuilder) TryWriteStringBytes(p []byte) bool {
 
 // TryWriteRepeated appends count copies of s to b when the resulting WTF-8 byte length does
 // not exceed b.Limit, calling poll periodically on large repetitions when poll is non-nil.
-func (b *LimitedBuilder) TryWriteRepeated(s String, count int, poll func()) bool {
+func (b *LimitedBuilder) TryWriteRepeated(poller poll.Poller, s String, count int) bool {
 	if count <= 0 || len(s) == 0 {
 		return true
 	}
@@ -1189,8 +1185,8 @@ func (b *LimitedBuilder) TryWriteRepeated(s String, count int, poll func()) bool
 		var written int
 		for range count {
 			for rest := s; len(rest) > 0; {
-				if written >= pollChunk && poll != nil {
-					poll()
+				if written >= pollChunk && poller != nil {
+					poller.Poll()
 					written = 0
 				}
 				end := ChunkEnd(rest, pollChunk)
@@ -1212,15 +1208,15 @@ func (b *LimitedBuilder) TryWriteRepeated(s String, count int, poll func()) bool
 		chunk = String(strings.Repeat(string(s), copiesPerChunk))
 	}
 	for rem >= copiesPerChunk {
-		if poll != nil {
-			poll()
+		if poller != nil {
+			poller.Poll()
 		}
 		b.WriteString(chunk)
 		rem -= copiesPerChunk
 	}
 	if rem > 0 {
-		if poll != nil {
-			poll()
+		if poller != nil {
+			poller.Poll()
 		}
 		b.WriteString(chunk[:rem*len(s)])
 	}

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -80,7 +81,7 @@ func TestStringToNumber(t *testing.T) {
 		{in: "0x20000000000001", want: 9007199254740992},
 	}
 	for _, tt := range tests {
-		got := numconv.StringToNumber(wtf8.String(tt.in), nil)
+		got := numconv.StringToNumber(nil, wtf8.String(tt.in))
 		if got != tt.want && !(got != got && tt.want != tt.want) {
 			t.Errorf("StringToNumber(%q) = %v, want %v", tt.in, got, tt.want)
 		}
@@ -143,7 +144,7 @@ func TestParseInt(t *testing.T) {
 		{in: "12", radix: 2, want: 1},
 	}
 	for _, tt := range tests {
-		if got := numconv.ParseInt(wtf8.String(tt.in), tt.radix, nil); got != tt.want {
+		if got := numconv.ParseInt(nil, wtf8.String(tt.in), tt.radix); got != tt.want {
 			t.Errorf("ParseInt(%q, %d) = %v, want %v", tt.in, tt.radix, got, tt.want)
 		}
 	}
@@ -164,14 +165,14 @@ func TestBigIntConversions(t *testing.T) {
 			// Runs of zeros fall on the boundaries of the steps.
 			s := sb.String()[:(n+1)/2] + strings.Repeat("0", n/2)
 			want, _ := new(big.Int).SetString(s, radix)
-			got, ok := numconv.ParseBigInt(s, radix, nil)
+			got, ok := numconv.ParseBigInt(nil, s, radix)
 			if !ok || got.Cmp(want) != 0 {
 				t.Errorf("ParseBigInt of %d symbols in radix %d: got %v, %t", n, radix, got, ok)
 				continue
 			}
 			x := new(big.Int).Neg(want)
 			x.Add(x, big.NewInt(1))
-			if got, want := numconv.FormatBigInt(x, radix, nil), wtf8.String(x.Text(radix)); got != want {
+			if got, want := numconv.FormatBigInt(nil, x, radix), wtf8.String(x.Text(radix)); got != want {
 				t.Errorf("FormatBigInt of %d symbols in radix %d differs from Text", n, radix)
 			}
 		}
@@ -183,7 +184,7 @@ func TestParseBigIntPoll(t *testing.T) {
 	for _, radix := range []int{2, 8, 16} {
 		var polls int
 		s := strings.Repeat("1", 1<<20)
-		if _, ok := numconv.ParseBigInt(s, radix, func() { polls++ }); !ok {
+		if _, ok := numconv.ParseBigInt(poll.Func(func() { polls++ }), s, radix); !ok {
 			t.Errorf("ParseBigInt in radix %d: not an integer", radix)
 		}
 		if polls < 16 {
@@ -195,7 +196,7 @@ func TestParseBigIntPoll(t *testing.T) {
 func TestFormatBigIntPowerOfTwoPoll(t *testing.T) {
 	var polled bool
 	x := new(big.Int).Lsh(big.NewInt(-3), 100000)
-	got := numconv.FormatBigInt(x, 8, func() { polled = true })
+	got := numconv.FormatBigInt(poll.Func(func() { polled = true }), x, 8)
 	if string(got) != x.Text(8) || !polled {
 		t.Errorf("large octal BigInt: correct digits %t, polled %t", string(got) == x.Text(8), polled)
 	}
@@ -227,13 +228,13 @@ func TestBigIntArithmetic(t *testing.T) {
 	}
 	for range 20000 {
 		x, y := random(), random()
-		if got, want := numconv.MulBigInt(x, y, nil), new(big.Int).Mul(x, y); got.Cmp(want) != 0 {
+		if got, want := numconv.MulBigInt(nil, x, y), new(big.Int).Mul(x, y); got.Cmp(want) != 0 {
 			t.Errorf("MulBigInt(%v, %v): got %v, want %v", x, y, got, want)
 		}
 		if y.Sign() == 0 {
 			continue
 		}
-		q, rem := numconv.QuoRemBigInt(x, y, nil)
+		q, rem := numconv.QuoRemBigInt(nil, x, y)
 		wq, wr := new(big.Int).QuoRem(x, y, new(big.Int))
 		if q.Cmp(wq) != 0 || rem.Cmp(wr) != 0 {
 			t.Errorf("QuoRemBigInt(%v, %v): got %v, %v, want %v, %v", x, y, q, rem, wq, wr)
@@ -246,11 +247,11 @@ func TestBigIntArithmetic(t *testing.T) {
 			x.Lsh(x, 64)
 			x.Or(x, new(big.Int).SetUint64(r.Uint64()))
 		}
-		s := numconv.FormatBigInt(x, 10, nil)
+		s := numconv.FormatBigInt(nil, x, 10)
 		if s != wtf8.String(x.Text(10)) {
 			t.Errorf("FormatBigInt of %d bits differs from Text", n)
 		}
-		if y, ok := numconv.ParseBigInt(string(s), 10, nil); !ok || y.Cmp(x) != 0 {
+		if y, ok := numconv.ParseBigInt(nil, string(s), 10); !ok || y.Cmp(x) != 0 {
 			t.Errorf("ParseBigInt of %d bits: got %t, want the integer", n, ok)
 		}
 	}
@@ -261,7 +262,7 @@ func TestExpBigInt(t *testing.T) {
 		for _, n := range []int64{0, 1000, 1001} {
 			var polls int
 			var got big.Int
-			numconv.ExpBigInt(&got, big.NewInt(a), n, func() { polls++ })
+			numconv.ExpBigInt(poll.Func(func() { polls++ }), &got, big.NewInt(a), n)
 			if want := new(big.Int).Exp(big.NewInt(a), big.NewInt(n), nil); got.Cmp(want) != 0 {
 				t.Errorf("ExpBigInt(%d, %d) = %v, want %v", a, n, &got, want)
 			}
@@ -292,7 +293,7 @@ func TestStringToBigIntLimit(t *testing.T) {
 			want: numconv.ErrNotBigInt,
 		},
 	} {
-		if _, err := numconv.StringToBigInt(wtf8.String(tc.in), 8, nil); !errors.Is(err, tc.want) {
+		if _, err := numconv.StringToBigInt(nil, wtf8.String(tc.in), 8); !errors.Is(err, tc.want) {
 			t.Errorf("StringToBigInt(%q, 8): got %v, want %v", tc.in, err, tc.want)
 		}
 	}
@@ -301,7 +302,7 @@ func TestStringToBigIntLimit(t *testing.T) {
 func TestStringToBigIntWhitespacePoll(t *testing.T) {
 	var polled bool
 	s := wtf8.String(strings.Repeat("　", 1<<15))
-	got, err := numconv.StringToBigInt(s, 8, func() { polled = true })
+	got, err := numconv.StringToBigInt(poll.Func(func() { polled = true }), s, 8)
 	if err != nil || got.Sign() != 0 || !polled {
 		t.Errorf("StringToBigInt of whitespace = %v, %v, polled %t", got, err, polled)
 	}
@@ -310,7 +311,7 @@ func TestStringToBigIntWhitespacePoll(t *testing.T) {
 func TestBigIntDigitsTooLargeLeadingZerosPoll(t *testing.T) {
 	var polled bool
 	s := strings.Repeat("0", 1<<17) + "1"
-	if numconv.BigIntDigitsTooLarge(s, 16, func() { polled = true }) || !polled {
+	if numconv.BigIntDigitsTooLarge(poll.Func(func() { polled = true }), s, 16) || !polled {
 		t.Error("small hexadecimal BigInt with leading zeros should pass the size check and poll")
 	}
 }
@@ -331,7 +332,7 @@ func TestBigIntDigitsTooLarge(t *testing.T) {
 			want:   true,
 		},
 	} {
-		if got := numconv.BigIntDigitsTooLarge(tc.digits, 16, nil); got != tc.want {
+		if got := numconv.BigIntDigitsTooLarge(nil, tc.digits, 16); got != tc.want {
 			t.Errorf("BigIntDigitsTooLarge of %d digits: got %t, want %t", len(tc.digits), got, tc.want)
 		}
 	}
@@ -367,7 +368,7 @@ func TestStringToNumberLong(t *testing.T) {
 		if strings.HasPrefix(s, "-") {
 			want = math.Copysign(want, -1)
 		}
-		if got := numconv.StringToNumber(wtf8.String(s), nil); got != want || math.Signbit(got) != math.Signbit(want) {
+		if got := numconv.StringToNumber(nil, wtf8.String(s)); got != want || math.Signbit(got) != math.Signbit(want) {
 			t.Errorf("StringToNumber(%.24q...) = %v, want %v", s, got, want)
 		}
 	}
@@ -375,16 +376,16 @@ func TestStringToNumberLong(t *testing.T) {
 
 func TestStringToNumberLongExponent(t *testing.T) {
 	exponent := strings.Repeat("0", 780) + "4294967296"
-	if got := numconv.StringToNumber(wtf8.String("1e"+exponent), nil); got != math.Inf(1) {
+	if got := numconv.StringToNumber(nil, wtf8.String("1e"+exponent)); got != math.Inf(1) {
 		t.Errorf("positive exponent: got %v, want +Inf", got)
 	}
-	if got := numconv.StringToNumber(wtf8.String("1e-"+exponent), nil); got != 0 || math.Signbit(got) {
+	if got := numconv.StringToNumber(nil, wtf8.String("1e-"+exponent)); got != 0 || math.Signbit(got) {
 		t.Errorf("negative exponent: got %v, want +0", got)
 	}
 
 	// The exponent cancels the leading zeros, leaving the halfway integer 2^53+1.
 	s := "0." + strings.Repeat("0", 4000) + "9007199254740993e4016"
-	if got := numconv.StringToNumber(wtf8.String(s), nil); got != 1<<53 {
+	if got := numconv.StringToNumber(nil, wtf8.String(s)); got != 1<<53 {
 		t.Errorf("halfway integer: got %v, want %v", got, float64(1<<53))
 	}
 }
@@ -412,7 +413,7 @@ func TestStringToNumberManyDigits(t *testing.T) {
 		}
 		want, _ := new(big.Rat).SetString(digits)
 		w, _ := want.Float64()
-		if got := numconv.StringToNumber(wtf8.String(digits), nil); got != w {
+		if got := numconv.StringToNumber(nil, wtf8.String(digits)); got != w {
 			t.Errorf("StringToNumber(%.40q...) = %v, want %v", digits, got, w)
 		}
 	}
@@ -422,47 +423,47 @@ func TestStringToNumberPolls(t *testing.T) {
 	long := wtf8.String(strings.Repeat("1", 1<<20))
 	for _, tc := range []struct {
 		name string
-		conv func(poll func()) float64
+		conv func(p poll.Poller) float64
 	}{
 		{
 			name: "digits",
-			conv: func(poll func()) float64 { return numconv.StringToNumber(long, poll) },
+			conv: func(p poll.Poller) float64 { return numconv.StringToNumber(p, long) },
 		},
 		{
 			name: "leading white space",
-			conv: func(poll func()) float64 {
-				return numconv.StringToNumber(wtf8.String(strings.Repeat(" ", 1<<20)+"1"), poll)
+			conv: func(p poll.Poller) float64 {
+				return numconv.StringToNumber(p, wtf8.String(strings.Repeat(" ", 1<<20)+"1"))
 			},
 		},
 		{
 			name: "trailing white space",
-			conv: func(poll func()) float64 {
-				return numconv.StringToNumber(wtf8.String("1"+strings.Repeat("　", 1<<18)), poll)
+			conv: func(p poll.Poller) float64 {
+				return numconv.StringToNumber(p, wtf8.String("1"+strings.Repeat("　", 1<<18)))
 			},
 		},
 		{
 			name: "leading zeros",
-			conv: func(poll func()) float64 {
-				return numconv.StringToNumber(wtf8.String(strings.Repeat("0", 1<<20)+"1"), poll)
+			conv: func(p poll.Poller) float64 {
+				return numconv.StringToNumber(p, wtf8.String(strings.Repeat("0", 1<<20)+"1"))
 			},
 		},
 		{
 			name: "hexadecimal",
-			conv: func(poll func()) float64 {
-				return numconv.StringToNumber(wtf8.String("0x"+strings.Repeat("0", 1<<20)+"1"), poll)
+			conv: func(p poll.Poller) float64 {
+				return numconv.StringToNumber(p, wtf8.String("0x"+strings.Repeat("0", 1<<20)+"1"))
 			},
 		},
 		{
 			name: "parseFloat",
-			conv: func(poll func()) float64 { return numconv.ParseFloat(long+"x", poll) },
+			conv: func(p poll.Poller) float64 { return numconv.ParseFloat(p, long+"x") },
 		},
 		{
 			name: "parseInt",
-			conv: func(poll func()) float64 { return numconv.ParseInt(long+"x", 10, poll) },
+			conv: func(p poll.Poller) float64 { return numconv.ParseInt(p, long+"x", 10) },
 		},
 	} {
 		polls := 0
-		got := tc.conv(func() { polls++ })
+		got := tc.conv(poll.Func(func() { polls++ }))
 		if got != got || got == 0 {
 			t.Errorf("%s: got %v", tc.name, got)
 		}
@@ -482,7 +483,7 @@ func TestStringToNumberClingerExact(t *testing.T) {
 		"0000000000000000000000000000001", "1.7976931348623157e+308",
 	}
 	for _, s := range cases {
-		got := numconv.StringToNumber(wtf8.String(s), nil)
+		got := numconv.StringToNumber(nil, wtf8.String(s))
 		want, _ := strconv.ParseFloat(s, 64)
 		if math.Float64bits(got) != math.Float64bits(want) {
 			t.Errorf("StringToNumber(%q) = %v (%#x), want %v (%#x)", s, got, math.Float64bits(got), want, math.Float64bits(want))
@@ -517,7 +518,7 @@ func TestStringToNumberClingerExact(t *testing.T) {
 			sb.WriteString(strconv.Itoa(exp))
 		}
 		s := sb.String()
-		got := numconv.StringToNumber(wtf8.String(s), nil)
+		got := numconv.StringToNumber(nil, wtf8.String(s))
 		want, err := strconv.ParseFloat(s, 64)
 		if err != nil && !errors.Is(err, strconv.ErrRange) {
 			continue
@@ -713,20 +714,20 @@ func TestPowBitLenSaturation(t *testing.T) {
 func TestMulBigIntZeroAndFormatBigInt(t *testing.T) {
 	huge := new(big.Int).Lsh(big.NewInt(1), 1<<21)
 	zero := new(big.Int)
-	if z := numconv.MulBigInt(huge, zero, nil); z.Sign() != 0 {
+	if z := numconv.MulBigInt(nil, huge, zero); z.Sign() != 0 {
 		t.Errorf("MulBigInt(huge, 0) = sign %d, want 0", z.Sign())
 	}
-	if z := numconv.MulBigInt(zero, huge, nil); z.Sign() != 0 {
+	if z := numconv.MulBigInt(nil, zero, huge); z.Sign() != 0 {
 		t.Errorf("MulBigInt(0, huge) = sign %d, want 0", z.Sign())
 	}
 	x := new(big.Int).Lsh(big.NewInt(1), 40000)
 	x.Sub(x, big.NewInt(1))
 	for _, radix := range []int{3, 10, 36} {
-		if got, want := string(numconv.FormatBigInt(x, radix, nil)), x.Text(radix); got != want {
+		if got, want := string(numconv.FormatBigInt(nil, x, radix)), x.Text(radix); got != want {
 			t.Errorf("FormatBigInt(radix=%d): len %d != %d", radix, len(got), len(want))
 		}
 		neg := new(big.Int).Neg(x)
-		if got, want := string(numconv.FormatBigInt(neg, radix, nil)), neg.Text(radix); got != want {
+		if got, want := string(numconv.FormatBigInt(nil, neg, radix)), neg.Text(radix); got != want {
 			t.Errorf("FormatBigInt(-x, radix=%d): len %d != %d", radix, len(got), len(want))
 		}
 	}
@@ -737,7 +738,7 @@ func BenchmarkMulBigIntByZero(b *testing.B) {
 	zero := new(big.Int)
 	b.ReportAllocs()
 	for b.Loop() {
-		if z := numconv.MulBigInt(huge, zero, nil); z.Sign() != 0 {
+		if z := numconv.MulBigInt(nil, huge, zero); z.Sign() != 0 {
 			b.Fatal("expected zero")
 		}
 	}
@@ -748,7 +749,7 @@ func BenchmarkFormatBigIntDecimal(b *testing.B) {
 	x.Sub(x, big.NewInt(1))
 	b.ReportAllocs()
 	for b.Loop() {
-		if s := numconv.FormatBigInt(x, 10, nil); len(s) == 0 {
+		if s := numconv.FormatBigInt(nil, x, 10); len(s) == 0 {
 			b.Fatal("empty")
 		}
 	}

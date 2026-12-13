@@ -153,7 +153,7 @@ func (p *Parser) fail() {
 	if p.pos >= len(p.src) {
 		cx.ThrowSyntaxError("unexpected end of JSON input")
 	}
-	pos := wtf8.LenPoll(p.src[:p.pos], cx.Poll)
+	pos := wtf8.Len(cx, p.src[:p.pos])
 	c := p.src[p.pos]
 	if c >= 0x20 && c < 0x7f {
 		cx.ThrowSyntaxError("unexpected character '" + string(rune(c)) + "' in JSON at position " + strconv.Itoa(pos))
@@ -162,13 +162,13 @@ func (p *Parser) fail() {
 }
 
 func (p *Parser) skipSpace() {
-	p.pos = skipSpace(p.src, p.pos, p.cx.Poll)
+	p.pos = skipSpace(p.cx, p.src, p.pos)
 }
 
 // parseString parses a string, whose opening quote is at the current position, and returns its
 // contents and whether they are a sub-slice of the source text.
 func (p *Parser) parseString() (wtf8.String, bool) {
-	str, end, sliced, ok := scanString(p.src, p.pos, &p.buf, p.cx.Poll)
+	str, end, sliced, ok := scanString(p.cx, p.src, p.pos, &p.buf)
 	p.pos = end
 	if !ok {
 		p.fail()
@@ -206,7 +206,7 @@ func appendMember[T any](cx *engine.ExecutionContext, s []T, v T) []T {
 	}
 	if len(s) == cap(s) && int64(cap(s))*2+8 > limit {
 		grown := make([]T, len(s), limit)
-		engine.CopyPolled(cx, grown, s)
+		engine.Copy(cx, grown, s)
 		s = grown
 	}
 	return append(s, v)
@@ -275,7 +275,7 @@ func (p *Parser) parseText(withRecords bool) (storage.Value, *record) {
 			p.literal("null")
 			v = storage.Null
 		default:
-			n, end, ok := scanNumber(src, p.pos, cx.Poll)
+			n, end, ok := scanNumber(cx, src, p.pos)
 			p.pos = end
 			if !ok {
 				p.fail()

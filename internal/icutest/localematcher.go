@@ -78,11 +78,11 @@ func runLocaleMatcher(t *testing.T, path string, failures map[int]string) {
 			f.excluded[reason]++
 			return
 		}
-		expected, ok := locale.Canonicalize(want, nil)
+		expected, ok := locale.Canonicalize(nil, want)
 		if !ok {
 			t.Fatalf("%s:%d: invalid expected locale %q", path, line, want)
 		}
-		got, _ := locale.NewMatcher(supported).MatchPolled(requested, def, true, nil)
+		got, _ := locale.NewMatcher(supported).Match(nil, requested, def, true)
 		settings := fmt.Sprintf("group=%q supported=[%s] requested=[%s] default=%s favor=%s threshold=%s ICU match=%s",
 			group.name, group.supported, strings.TrimSpace(request), def, cmp.Or(group.favor, "normal"), cmp.Or(group.threshold, "implicit"), want)
 		f.checkValue(line, op, got, expected, settings)
@@ -104,7 +104,7 @@ func (g matcherGroup) inputs(request string) (supported, requested []string, def
 		return nil, nil, "", "unsupported candidate set"
 	}
 	if g.defaultLocale != "" {
-		def, ok = locale.Canonicalize(g.defaultLocale, nil)
+		def, ok = locale.Canonicalize(nil, g.defaultLocale)
 		if !ok || !locale.IsAvailable(def) {
 			return nil, nil, "", "unavailable default"
 		}
@@ -123,7 +123,7 @@ func matcherLocaleList(list string, availableOnly bool) ([]string, bool) {
 		return tags, true
 	}
 	for item := range strings.SplitSeq(list, ",") {
-		tag, ok := locale.Canonicalize(strings.TrimSpace(item), nil)
+		tag, ok := locale.Canonicalize(nil, strings.TrimSpace(item))
 		if !ok || availableOnly && !locale.IsAvailable(tag) {
 			return nil, false
 		}

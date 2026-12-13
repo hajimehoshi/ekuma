@@ -175,17 +175,17 @@ func appendPolled[T any](p *Poller, dst, src []T) []T {
 	n := len(dst)
 	if cap(dst)-n < len(src) {
 		grown := make([]T, n, min(denseSliceLimit(), max(n+len(src), cap(dst)+cap(dst)/4)))
-		CopyPolled(p, grown, dst)
+		Copy(p, grown, dst)
 		dst = grown
 	}
 	dst = dst[:n+len(src)]
-	CopyPolled(p, dst[n:], src)
+	Copy(p, dst[n:], src)
 	return dst
 }
 
-// CopyPolled is copy for slices that do not overlap, checking for an interruption while it
+// Copy is copy for slices that do not overlap, checking for an interruption while it
 // copies many elements.
-func CopyPolled[T any](p *Poller, dst, src []T) int {
+func Copy[T any](p *Poller, dst, src []T) int {
 	n := min(len(dst), len(src))
 	for len(src) > PollChunk && len(dst) > PollChunk {
 		copy(dst, src[:PollChunk])

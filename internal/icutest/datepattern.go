@@ -386,7 +386,7 @@ func patternFraction(n int) string {
 }
 
 func (s *datePatternSuite) checkDefaultHourPattern(line int, loc string, opts map[string]any, skeleton, pattern string) {
-	tag, ok := locale.ParsePolled(loc, nil)
+	tag, ok := locale.Parse(nil, loc)
 	if !ok {
 		s.t.Fatalf("%s:%d: invalid fixture locale %q", s.path, line, loc)
 	}
@@ -401,7 +401,7 @@ func (s *datePatternSuite) checkDefaultHourPattern(line int, loc string, opts ma
 			Value: cycle,
 		})
 	}
-	patternLocale := tag.CanonicalizePolled(nil).StringPolled(nil)
+	patternLocale := tag.Canonicalize(nil).String(nil)
 	s.executed++
 	got := date.PatternForSkeleton(patternLocale, opts["calendar"].(string), skeleton, false)
 	if got != pattern {

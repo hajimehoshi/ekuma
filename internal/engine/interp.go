@@ -4774,11 +4774,11 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				ag.frames[len(ag.frames)-1].pc = pc
 				a := x.Number()
 				if !x.IsNumber() {
-					a = stringToNumberFast(x, ag.active.Poll)
+					a = stringToNumberFast(ag.active, x)
 				}
 				b := y.Number()
 				if !y.IsNumber() {
-					b = stringToNumberFast(y, ag.active.Poll)
+					b = stringToNumberFast(ag.active, y)
 				}
 				storage.SetNumber(&regs[i.A], a-b)
 				if !fp.HeapRegs() {
@@ -4809,11 +4809,11 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				ag.frames[len(ag.frames)-1].pc = pc
 				a := x.Number()
 				if !x.IsNumber() {
-					a = stringToNumberFast(x, ag.active.Poll)
+					a = stringToNumberFast(ag.active, x)
 				}
 				b := y.Number()
 				if !y.IsNumber() {
-					b = stringToNumberFast(y, ag.active.Poll)
+					b = stringToNumberFast(ag.active, y)
 				}
 				storage.SetNumber(&regs[i.A], float64(numconv.ToInt32(a)|numconv.ToInt32(b)))
 				if !fp.HeapRegs() {
@@ -4864,7 +4864,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpSubK:
 			if x := regs[i.B]; x.IsString() {
 				ag.frames[len(ag.frames)-1].pc = pc
-				storage.SetNumber(&regs[i.A], stringToNumberFast(x, ag.active.Poll)-fp.Consts()[i.C].Number())
+				storage.SetNumber(&regs[i.A], stringToNumberFast(ag.active, x)-fp.Consts()[i.C].Number())
 				if !fp.HeapRegs() {
 					pc = ag.execQuiet(ag.active, fp, pc, regs)
 				}
@@ -4874,7 +4874,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 		case bytecode.OpBitOrK:
 			if x := regs[i.B]; x.IsString() {
 				ag.frames[len(ag.frames)-1].pc = pc
-				a := stringToNumberFast(x, ag.active.Poll)
+				a := stringToNumberFast(ag.active, x)
 				storage.SetNumber(&regs[i.A], float64(numconv.ToInt32(a)|i.C))
 				if !fp.HeapRegs() {
 					pc = ag.execQuiet(ag.active, fp, pc, regs)
@@ -4907,7 +4907,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 			if x.IsString() {
 				ag.frames[len(ag.frames)-1].pc = pc
-				storage.SetNumber(&regs[i.A], stringToNumberFast(x, ag.active.Poll))
+				storage.SetNumber(&regs[i.A], stringToNumberFast(ag.active, x))
 				if !fp.HeapRegs() {
 					pc = ag.execQuiet(ag.active, fp, pc, regs)
 				}

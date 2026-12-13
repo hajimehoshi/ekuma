@@ -61,7 +61,7 @@ func displayBigInt(v Value) string {
 	x := v.BigInt()
 	n := x.BitLen()
 	if n <= maxDisplayBigIntBits {
-		return string(numconv.FormatBigInt(x, 10, nil))
+		return string(numconv.FormatBigInt(nil, x, 10))
 	}
 	// The shift is a multiple of 4, so the digits are those of x.
 	lead := new(big.Int).Rsh(new(big.Int).Abs(x), uint(n-64)&^3)

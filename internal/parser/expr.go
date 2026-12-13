@@ -1124,12 +1124,8 @@ func (p *parser) parsePrimary() ast.Expr {
 		return p.parseTemplate(false)
 	case tDiv, tDivAssign:
 		p.rescanRegExp()
-		var poller regexp.Poller
-		if p.opts.Poll != nil {
-			poller = pollFunc(p.opts.Poll)
-		}
 		pattern, flags := wtf8.String(p.t.str), wtf8.String(p.t.raw)
-		if err := regexp.Validate(pattern, flags, poller); err != nil {
+		if err := regexp.Validate(p.opts.Poll, pattern, flags); err != nil {
 			p.fail(int(start), err.Error())
 		}
 		lit := &ast.RegExpLit{
@@ -1503,16 +1499,9 @@ func (p *parser) parseProperty(prop *ast.Property, cover, patErr *int32, hasProt
 
 // bigIntLit returns the literal of the current token, a BigInt.
 func (p *parser) bigIntLit() *ast.BigIntLit {
-	v, _ := numconv.ParseBigInt(p.t.str, int(p.t.radix), p.opts.Poll)
+	v, _ := numconv.ParseBigInt(p.opts.Poll, p.t.str, int(p.t.radix))
 	return &ast.BigIntLit{
 		Span:  span(p.t.start, p.t.end),
 		Value: v,
 	}
-}
-
-// pollFunc is a [regexp.Poller] that calls the function.
-type pollFunc func()
-
-func (f pollFunc) Poll() {
-	f()
 }

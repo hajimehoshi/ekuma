@@ -47,10 +47,10 @@ func (ag *agent) PollStep() {
 	}
 }
 
-// CopyPolled is copy for slices that do not overlap, checking for an interruption while it
+// Copy is copy for slices that do not overlap, checking for an interruption while it
 // copies many elements.
-func CopyPolled[T any](cx *ExecutionContext, dst, src []T) int {
-	return storage.CopyPolled(&cx.Poller, dst, src)
+func Copy[T any](cx *ExecutionContext, dst, src []T) int {
+	return storage.Copy(&cx.Poller, dst, src)
 }
 
 // GrowList gives a full list room for another item or throws if it has reached limit.
@@ -60,7 +60,7 @@ func GrowList[S any](cx *ExecutionContext, list []S, limit int64) []S {
 		cx.ThrowRangeError("invalid array length")
 	}
 	grown := make([]S, len(list), min(limit, max(8, n+n/2)))
-	CopyPolled(cx, grown, list)
+	Copy(cx, grown, list)
 	return grown
 }
 

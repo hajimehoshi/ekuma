@@ -181,7 +181,7 @@ func (cx *ExecutionContext) namespaceOwnKeys(o *storage.Object) []storage.PropKe
 		cx.ThrowRangeError("invalid array length")
 	}
 	keys := make([]storage.PropKey, len(exports), n)
-	CopyPolled(cx, keys, exports)
+	Copy(cx, keys, exports)
 	for _, k := range o.Shape().Keys() {
 		keys = append(keys, storage.NamedKey(k))
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // TestCanonicalizeManySubtags checks a tag with many attributes and keywords, which the poll
@@ -35,7 +36,7 @@ func TestCanonicalizeManySubtags(t *testing.T) {
 		fmt.Fprintf(&want, "-k%c-abc", c)
 	}
 	polls := 0
-	if got, ok := locale.Canonicalize(tag, func() { polls++ }); !ok || got != want.String() {
+	if got, ok := locale.Canonicalize(poll.Func(func() { polls++ }), tag); !ok || got != want.String() {
 		t.Errorf("Canonicalize: got %.40q..., %t", got, ok)
 	}
 	if polls == 0 {
@@ -48,7 +49,7 @@ func TestCanonicalizeManySubtags(t *testing.T) {
 			t.Error("Canonicalize did not stop")
 		}
 	}()
-	locale.Canonicalize(tag, func() { panic(stop{}) })
+	locale.Canonicalize(poll.Func(func() { panic(stop{}) }), tag)
 }
 
 func TestCanonicalizePollCoverage(t *testing.T) {
@@ -96,7 +97,7 @@ func TestCanonicalizePollCoverage(t *testing.T) {
 						panic(r)
 					}
 				}()
-				locale.Canonicalize(tc.tag, func() { panic(stop{}) })
+				locale.Canonicalize(poll.Func(func() { panic(stop{}) }), tc.tag)
 			}()
 			if !stopped {
 				t.Errorf("Canonicalize(%s) did not stop on poll", tc.name)

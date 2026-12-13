@@ -24,7 +24,7 @@ func TestPlainKeysSeparateFromCaches(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fn, err := compiler.CompileScript(prog, "plain.js", nil)
+		fn, err := compiler.CompileScript(nil, prog, "plain.js")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,7 +50,7 @@ func TestPlainKeysSeparateFromCaches(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		script, err := compiler.CompileScript(prog, "mixed.js", nil)
+		script, err := compiler.CompileScript(nil, prog, "mixed.js")
 		if err != nil {
 			t.Fatal(err)
 		}

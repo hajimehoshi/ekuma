@@ -8,6 +8,7 @@ import (
 	"math/bits"
 	"slices"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -50,24 +51,24 @@ type ComparisonBudget struct {
 }
 
 // Charge counts up to one interval of work on a key.
-func (b *ComparisonBudget) Charge(n int, poll func()) {
-	if n <= maxQuickCompare || poll == nil {
+func (b *ComparisonBudget) Charge(poller poll.Poller, n int) {
+	if n <= maxQuickCompare || poller == nil {
 		return
 	}
 	b.bytes += min(n, PollInterval)
 	if b.bytes >= PollInterval {
 		b.bytes -= PollInterval
-		poll()
+		poller.Poll()
 	}
 }
 
 // SameValueZero compares two values, checking for interruption during long comparisons.
-func (b *ComparisonBudget) SameValueZero(a, other Value, poll func()) bool {
+func (b *ComparisonBudget) SameValueZero(poller poll.Poller, a, other Value) bool {
 	if a.o == other.o || a.o == nil || other.o == nil || a.o.kind != other.o.kind {
 		return SameValueZero(a, other)
 	}
 	n := comparedBytes(a)
-	if n <= maxQuickCompare || poll == nil {
+	if n <= maxQuickCompare || poller == nil {
 		return SameValueZero(a, other)
 	}
 	if a.IsString() {
@@ -76,13 +77,13 @@ func (b *ComparisonBudget) SameValueZero(a, other Value, poll func()) bool {
 		}
 		x, y := a.String(), other.String()
 		for len(x) > PollInterval {
-			poll()
+			poller.Poll()
 			if x[:PollInterval] != y[:PollInterval] {
 				return false
 			}
 			x, y = x[PollInterval:], y[PollInterval:]
 		}
-		b.Charge(len(x), poll)
+		b.Charge(poller, len(x))
 		return x == y
 	}
 	if other.o == bigInt64Object {
@@ -95,13 +96,13 @@ func (b *ComparisonBudget) SameValueZero(a, other Value, poll func()) bool {
 	xs, ys := x.Bits(), y.Bits()
 	const words = PollInterval / (bits.UintSize / 8)
 	for len(xs) > words {
-		poll()
+		poller.Poll()
 		if !slices.Equal(xs[:words], ys[:words]) {
 			return false
 		}
 		xs, ys = xs[words:], ys[words:]
 	}
-	b.Charge(len(xs)*(bits.UintSize/8), poll)
+	b.Charge(poller, len(xs)*(bits.UintSize/8))
 	return slices.Equal(xs, ys)
 }
 
@@ -183,5 +184,11 @@ func CompareStrings(a, b Value) int {
 	if aN <= shortstrings.MaxBytes && bN <= shortstrings.MaxBytes {
 		return shortstrings.Compare(math.Float64bits(a.n), aN, math.Float64bits(b.n), bN)
 	}
-	return wtf8.Compare(a.String(), b.String())
+	var poller poll.Poller
+	if !a.IsShortString() {
+		poller = a.o.shape.space
+	} else {
+		poller = b.o.shape.space
+	}
+	return wtf8.Compare(poller, a.String(), b.String())
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -107,8 +108,8 @@ const pollSteps = 1 << 16
 
 // Compile parses a pattern with flags and compiles it. poller, which may be nil, is called now
 // and then during a long pattern; it may stop the compilation by panicking.
-func Compile(pattern wtf8.String, flags Flags, poller Poller) (*Regexp, error) {
-	tree, err := parse(pattern, flags, poller)
+func Compile(poller Poller, pattern wtf8.String, flags Flags) (*Regexp, error) {
+	tree, err := parse(poller, pattern, flags)
 	if err != nil {
 		return nil, err
 	}
@@ -120,19 +121,19 @@ func Compile(pattern wtf8.String, flags Flags, poller Poller) (*Regexp, error) {
 		namedGroups:       tree.namedGroups,
 		hasDuplicateNames: tree.hasDuplicateNames,
 	}
-	re.prog = compile(tree, pattern, flags, poller)
+	re.prog = compile(poller, tree, pattern, flags)
 	return re, nil
 }
 
 // Validate reports the syntax error of pattern with the flags in flags, if any. poller, which
 // may be nil, is called now and then during a long pattern; it may stop the validation by
 // panicking.
-func Validate(pattern, flags wtf8.String, poller Poller) error {
+func Validate(poller Poller, pattern, flags wtf8.String) error {
 	f, err := ParseFlags(flags)
 	if err != nil {
 		return err
 	}
-	return validate(pattern, f, poller)
+	return validate(poller, pattern, f)
 }
 
 // Flags returns the flags that re was compiled with.
@@ -179,6 +180,4 @@ func (re *Regexp) GroupIndices(name wtf8.String) []int {
 
 // Poller is what a long match, compilation or validation calls now and then, so that it can
 // be stopped. [Poller.Poll] stops it by panicking.
-type Poller interface {
-	Poll()
-}
+type Poller = poll.Poller

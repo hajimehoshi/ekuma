@@ -7,6 +7,7 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
@@ -16,15 +17,15 @@ import (
 const scanStep = 1 << 16
 
 // callPoll calls poll unless it is nil.
-func callPoll(poll func()) {
-	if poll != nil {
-		poll()
+func callPoll(poller poll.Poller) {
+	if poller != nil {
+		poller.Poll()
 	}
 }
 
 // skipRadixDigits returns the end of the run of digits of the radix in s from i, calling poll
 // between the steps of a long run.
-func skipRadixDigits(s string, i, radix int, poll func()) int {
+func skipRadixDigits(poller poll.Poller, s string, i, radix int) int {
 	for {
 		end := min(len(s), i+scanStep)
 		for i < end && DigitValue(s[i]) < radix {
@@ -33,13 +34,13 @@ func skipRadixDigits(s string, i, radix int, poll func()) int {
 		if i < end || i == len(s) {
 			return i
 		}
-		callPoll(poll)
+		callPoll(poller)
 	}
 }
 
 // skipZeros returns the end of the run of zeros in s from i, calling poll between the steps of a
 // long run.
-func skipZeros(s string, i int, poll func()) int {
+func skipZeros(poller poll.Poller, s string, i int) int {
 	for {
 		end := min(len(s), i+scanStep)
 		for i < end && s[i] == '0' {
@@ -48,13 +49,13 @@ func skipZeros(s string, i int, poll func()) int {
 		if i < end || i == len(s) {
 			return i
 		}
-		callPoll(poll)
+		callPoll(poller)
 	}
 }
 
-// trimWhiteSpace is [xstrings.TrimWhiteSpacePoll], calling poll over long runs of white space.
-func trimWhiteSpace(s wtf8.String, start, end bool, poll func()) wtf8.String {
-	return xstrings.TrimWhiteSpacePoll(s, start, end, poll)
+// trimWhiteSpace is [xstrings.TrimWhiteSpace], calling poll over long runs of white space.
+func trimWhiteSpace(poller poll.Poller, s wtf8.String, start, end bool) wtf8.String {
+	return xstrings.TrimWhiteSpace(poller, s, start, end)
 }
 
 // maxDecimalDigits is the number of significant digits that ParseDecimal keeps. Together with a
@@ -65,7 +66,7 @@ const maxDecimalDigits = 780
 
 // ParseDecimal returns the value of s, a StrDecimalLiteral other than Infinity, rounded to the
 // nearest number. poll is as for [StringToNumber].
-func ParseDecimal(s string, poll func()) float64 {
+func ParseDecimal(poller poll.Poller, s string) float64 {
 	if len(s) <= maxDecimalDigits {
 		// ParseFloat rounds correctly and returns an infinity when the value is out of range.
 		f, _ := strconv.ParseFloat(s, 64)
@@ -90,7 +91,7 @@ func ParseDecimal(s string, poll func()) float64 {
 	// digits reads the run of digits from j and returns its end.
 	digits := func(j int) int {
 		if first < 0 {
-			z := skipZeros(s, j, poll)
+			z := skipZeros(poller, s, j)
 			count += z - j
 			j = z
 			if j < len(s) && s[j] >= '1' && s[j] <= '9' {
@@ -103,8 +104,8 @@ func ParseDecimal(s string, poll func()) float64 {
 			j++
 		}
 		count += j - start
-		end := skipRadixDigits(s, j, 10, poll)
-		if !sticky && skipZeros(s, j, poll) < end {
+		end := skipRadixDigits(poller, s, j, 10)
+		if !sticky && skipZeros(poller, s, j) < end {
 			sticky = true
 		}
 		count += end - j
@@ -133,7 +134,7 @@ func ParseDecimal(s string, poll func()) float64 {
 			neg = s[i] == '-'
 			i++
 		}
-		i = skipZeros(s, i, poll)
+		i = skipZeros(poller, s, i)
 		// The mantissa can offset at most count decimal places. Beyond that,
 		// 324 more places guarantee infinity or zero even if more digits follow.
 		limit := int64(count) + 324

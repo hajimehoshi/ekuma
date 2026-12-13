@@ -20,11 +20,11 @@ func TestShadowRealmExportGetterTDZ(t *testing.T) {
 	if err := inner.HostSet(inner.GlobalObject(), inner.NewString("getter"), getter); err != nil {
 		t.Fatal(err)
 	}
-	m, err := inner.ParseModule("self", `
+	m, err := inner.ParseModule(nil, "self", `
 		import * as ns from "self";
 		await Promise.resolve(ns).then(getter);
 		export let x;
-	`, nil, nil)
+	`, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

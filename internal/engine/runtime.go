@@ -716,12 +716,12 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y storage.Value) storag
 		if b.Sign() == 0 {
 			cx.ThrowRangeError("division by zero")
 		}
-		r, _ = numconv.QuoRemBigInt(a, b, cx.Poll)
+		r, _ = numconv.QuoRemBigInt(cx, a, b)
 	case bytecode.OpMod:
 		if b.Sign() == 0 {
 			cx.ThrowRangeError("division by zero")
 		}
-		_, r = numconv.QuoRemBigInt(a, b, cx.Poll)
+		_, r = numconv.QuoRemBigInt(cx, a, b)
 	case bytecode.OpExp:
 		if b.Sign() < 0 {
 			cx.ThrowRangeError("exponent must be non-negative")
@@ -738,7 +738,7 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y storage.Value) storag
 		size := numconv.PowBitLen(a, n)
 		cx.CheckBigIntBits(size)
 		if size > bigExpStepBits {
-			numconv.ExpBigInt(r, a, n, cx.Poll)
+			numconv.ExpBigInt(cx, r, a, n)
 		} else {
 			r.Exp(a, b, nil)
 		}

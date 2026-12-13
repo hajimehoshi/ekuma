@@ -265,7 +265,7 @@ func (t *test262Test) runModes(h *harness, timeout time.Duration) suiteResult {
 // repeatable returns the script src in a form that can be evaluated repeatedly. A block takes a
 // script with lexical declarations, which a realm accepts only once. The block moves no line.
 func repeatable(src string) string {
-	prog, err := parser.ParseScript(wtf8.FromValidUTF8(src), parser.Options{})
+	prog, err := parser.ParseScript(wtf8.FromValidUTF8(nil, src), parser.Options{})
 	if err != nil {
 		return src
 	}

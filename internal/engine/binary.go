@@ -211,7 +211,7 @@ func (cx *ExecutionContext) TransferArrayBuffer(o *storage.Object, proto *storag
 			cx.Poll()
 		}
 		data = make([]byte, n)
-		CopyPolled(cx, data, buf)
+		Copy(cx, data, buf)
 	}
 	b.Detach()
 	r := cx.NewArrayBufferFromBytes(proto, data, int(maxByteLength))

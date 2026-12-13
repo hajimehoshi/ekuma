@@ -11,6 +11,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
@@ -347,7 +348,7 @@ func stringIndexOf(cx *engine.ExecutionContext, this storage.Value, args []stora
 	s := thisStringValue(cx, this, "indexOf")
 	sub := cx.ToStringValue(arg(args, 0))
 	from := numconv.RelativeIndex(math.Max(cx.ToIntegerOrInfinity(arg(args, 1)), 0), s.StringLength())
-	return storage.Number(float64(s.UnitIndexOf(sub, from, cx.Poll)))
+	return storage.Number(float64(s.UnitIndexOf(cx, sub, from)))
 }
 
 func stringLastIndexOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -358,7 +359,7 @@ func stringLastIndexOf(cx *engine.ExecutionContext, this storage.Value, args []s
 	if p := cx.ToNumber(arg(args, 1)); p == p {
 		from = numconv.RelativeIndex(math.Max(numconv.ToIntegerOrInfinity(p), 0), n)
 	}
-	return storage.Number(float64(s.UnitLastIndexOf(sub, from, cx.Poll)))
+	return storage.Number(float64(s.UnitLastIndexOf(cx, sub, from)))
 }
 
 func stringIncludes(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -366,7 +367,7 @@ func stringIncludes(cx *engine.ExecutionContext, this storage.Value, args []stor
 	rejectRegExp(cx, arg(args, 0), "includes")
 	sub := cx.ToStringValue(arg(args, 0))
 	from := numconv.RelativeIndex(math.Max(cx.ToIntegerOrInfinity(arg(args, 1)), 0), s.StringLength())
-	return storage.Bool(s.UnitIndexOf(sub, from, cx.Poll) >= 0)
+	return storage.Bool(s.UnitIndexOf(cx, sub, from) >= 0)
 }
 
 func stringStartsWith(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -468,7 +469,7 @@ func stringRepeat(cx *engine.ExecutionContext, this storage.Value, args []storag
 	text := s.String()
 	if wtf8.JoinsPair(text, text) {
 		b := wtf8.LimitedBuilder{Limit: storage.MaxStringLength}
-		if !b.TryWriteRepeated(text, int(n), cx.Poll) {
+		if !b.TryWriteRepeated(cx, text, int(n)) {
 			cx.ThrowRangeError("invalid string length")
 		}
 		return cx.NewBuilderString(&b.Builder)
@@ -534,16 +535,16 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		if est := int64(s.StringByteLength()) + reps*int64(len(text)) + int64(len(remSub)); est <= storage.MaxStringLength {
 			b.Grow(min(int(est), storage.PollInterval))
 		}
-		if !atStart && !b.TryWriteRepeated(s.String(), 1, cx.Poll) {
+		if !atStart && !b.TryWriteRepeated(cx, s.String(), 1) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		if !b.TryWriteRepeated(text, int(reps), cx.Poll) {
+		if !b.TryWriteRepeated(cx, text, int(reps)) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		if rem != 0 && !b.TryWriteRepeated(remSub, 1, cx.Poll) {
+		if rem != 0 && !b.TryWriteRepeated(cx, remSub, 1) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		if atStart && !b.TryWriteRepeated(s.String(), 1, cx.Poll) {
+		if atStart && !b.TryWriteRepeated(cx, s.String(), 1) {
 			cx.ThrowRangeError("invalid string length")
 		}
 		return cx.NewBuilderString(&b.Builder)
@@ -568,16 +569,16 @@ func fillASCIIBytes(dst []byte, fill storage.Value) {
 	}
 }
 
-func writeStringChunks(b *strings.Builder, text string, poll func()) {
+func writeStringChunks(poller poll.Poller, b *strings.Builder, text string) {
 	for len(text) > storage.PollInterval {
 		b.WriteString(text[:storage.PollInterval])
 		text = text[storage.PollInterval:]
-		poll()
+		poller.Poll()
 	}
 	b.WriteString(text)
 }
 
-func writeRepeatedASCII(b *strings.Builder, fill storage.Value, need int, poll func()) {
+func writeRepeatedASCII(poller poll.Poller, b *strings.Builder, fill storage.Value, need int) {
 	const chunkSize = 4096
 	const pollChunk = 1 << 16
 	if need <= chunkSize {
@@ -592,10 +593,10 @@ func writeRepeatedASCII(b *strings.Builder, fill storage.Value, need int, poll f
 		written := 0
 		for written < need {
 			if written > 0 && written%pollChunk < fl {
-				poll()
+				poller.Poll()
 			}
 			take := min(fl, need-written)
-			writeStringChunks(b, string(text[:take]), poll)
+			writeStringChunks(poller, b, string(text[:take]))
 			written += take
 		}
 		return
@@ -607,7 +608,7 @@ func writeRepeatedASCII(b *strings.Builder, fill storage.Value, need int, poll f
 	written := 0
 	for written+unit <= need {
 		if written > 0 && written&(pollChunk-1) < unit {
-			poll()
+			poller.Poll()
 		}
 		b.Write(chunk[:unit])
 		written += unit
@@ -637,12 +638,12 @@ func padASCIIString(cx *engine.ExecutionContext, s, fill storage.Value, target, 
 			b.Write(buf[:n])
 			return
 		}
-		writeStringChunks(&b, string(v.String()), cx.Poll)
+		writeStringChunks(cx, &b, string(v.String()))
 	}
 	if !atStart {
 		writeASCII(s)
 	}
-	writeRepeatedASCII(&b, fill, need, cx.Poll)
+	writeRepeatedASCII(cx, &b, fill, need)
 	if atStart {
 		writeASCII(s)
 	}
@@ -701,7 +702,7 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 				end := wtf8.ChunkEnd(v, i+min(mapChunk, len(v)-i))
 				j := strings.IndexByte(string(v[i:end]), '"')
 				if j < 0 {
-					if !b.TryWriteString(v[i:end]) {
+					if !b.TryWriteString(cx, v[i:end]) {
 						cx.ThrowRangeError("invalid string length")
 					}
 					i = end
@@ -710,19 +711,19 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 					}
 					continue
 				}
-				if !b.TryWriteString(v[i:i+j]) || !b.TryWriteString("&quot;") {
+				if !b.TryWriteString(cx, v[i:i+j]) || !b.TryWriteString(cx, "&quot;") {
 					cx.ThrowRangeError("invalid string length")
 				}
 				i += j + 1
 			}
-			if !b.TryWriteString("\"") {
+			if !b.TryWriteString(cx, "\"") {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
 		if b.Len()+1+s.StringByteLength()+2+len(tag)+1 > storage.MaxStringLength {
 			cx.ThrowRangeError("invalid string length")
 		}
-		if !b.TryWriteString(">") || !tryWriteString(cx, &b, s) || !b.TryWriteString("</"+tag+">") {
+		if !b.TryWriteString(cx, ">") || !tryWriteString(cx, &b, s) || !b.TryWriteString(cx, "</"+tag+">") {
 			cx.ThrowRangeError("invalid string length")
 		}
 		return cx.NewBuilderString(&b.Builder)
@@ -737,9 +738,9 @@ func stringLocaleCompare(cx *engine.ExecutionContext, this storage.Value, args [
 		if min(s.StringByteLength(), that.StringByteLength()) <= storage.PollInterval {
 			return storage.Number(float64(storage.CompareStrings(s, that)))
 		}
-		return storage.Number(float64(wtf8.ComparePoll(s.String(), that.String(), cx.Poll)))
+		return storage.Number(float64(wtf8.Compare(cx, s.String(), that.String())))
 	}
-	return storage.Number(float64(wtf8.ComparePoll(mapLimited(cx, s.String(), normalizations[unorm.NFC]), mapLimited(cx, that.String(), normalizations[unorm.NFC]), cx.Poll)))
+	return storage.Number(float64(wtf8.Compare(cx, mapLimited(cx, s.String(), normalizations[unorm.NFC]), mapLimited(cx, that.String(), normalizations[unorm.NFC]))))
 }
 
 func stringNormalize(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -762,7 +763,7 @@ func stringNormalize(cx *engine.ExecutionContext, this storage.Value, args []sto
 		return s
 	}
 	str := s.String()
-	if wtf8.IsWellFormedPoll(str, cx.Poll) && unorm.QuickCheck(form, string(str), cx.Poll) {
+	if wtf8.IsWellFormed(cx, str) && unorm.QuickCheck(cx, form, string(str)) {
 		return s
 	}
 	return cx.NewString(mapLimited(cx, str, normalizations[form]))
@@ -835,7 +836,7 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 		out := make([]storage.Value, 0, int(initCap))
 		var start int
 		for uint32(len(out)) < limit {
-			idx := xstrings.Index(sStr[start:], sepStr, cx.Poll)
+			idx := xstrings.Index(cx, sStr[start:], sepStr)
 			if idx < 0 {
 				var ok bool
 				if out, ok = storage.AppendValue(out, cx.SliceString(s, sStr[start:])); !ok {
@@ -856,7 +857,7 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 	sepLen := sep.StringLength()
 	var start int
 	for uint32(len(out)) < limit {
-		pos := s.UnitIndexOf(sep, start, cx.Poll)
+		pos := s.UnitIndexOf(cx, sep, start)
 		if pos < 0 {
 			var ok bool
 			if out, ok = storage.AppendValue(out, cx.Substring(s, start, s.StringLength())); !ok {
@@ -918,13 +919,13 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		var hasDollar bool
 		if !functional {
 			repStr = cx.ToString(rep)
-			hasDollar = wtf8.IndexBytePoll(repStr, '$', cx.Poll) >= 0
+			hasDollar = wtf8.IndexByte(cx, repStr, '$') >= 0
 		}
 		n := s.StringLength()
 		searchLen := search.StringLength()
 		advance := max(1, searchLen)
 		if !functional {
-			pos := s.UnitIndexOf(search, 0, cx.Poll)
+			pos := s.UnitIndexOf(cx, search, 0)
 			if pos < 0 {
 				return s
 			}
@@ -965,7 +966,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 				if !all || from > n {
 					break
 				}
-				pos = s.UnitIndexOf(search, from, cx.Poll)
+				pos = s.UnitIndexOf(cx, search, from)
 				if pos < 0 {
 					break
 				}
@@ -977,7 +978,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		}
 		var pacer engine.Pacer
 		// Both strings are immutable. Calling the replacer cannot change the remaining matches.
-		pos := s.UnitIndexOf(search, 0, cx.Poll)
+		pos := s.UnitIndexOf(cx, search, 0)
 		if pos < 0 {
 			return s
 		}
@@ -993,7 +994,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			if !all || from > n {
 				break
 			}
-			pos = s.UnitIndexOf(search, from, cx.Poll)
+			pos = s.UnitIndexOf(cx, search, from)
 		}
 		if end < n {
 			writeLimited(cx, &b, s.Substring(end, n))
@@ -1117,10 +1118,10 @@ func unitStrings(cx *engine.ExecutionContext, out []storage.Value, s storage.Val
 type stringMapping struct {
 	// f maps s[start:end], which begins and ends at boundaries, in the context of the rest of s.
 	// poll is called now and then while f maps a long part.
-	f func(s string, start, end int, poll func()) string
+	f func(poller poll.Poller, s string, start, end int) string
 
 	// fLimited is like f, bounded to at most limit output bytes.
-	fLimited func(s string, start, end, limit int, poll func()) (string, bool)
+	fLimited func(poller poll.Poller, s string, start, end, limit int) (string, bool)
 
 	// boundary returns the offset of the last boundary in s other than its start, or a number
 	// below 1 when there is none. The parts of a string between boundaries map independently.
@@ -1129,8 +1130,8 @@ type stringMapping struct {
 
 // upperMapping is the uppercase mapping without a language, which maps each character on its own.
 var upperMapping = stringMapping{
-	f: func(s string, start, end int, poll func()) string {
-		return xstrings.ToUpperCase(s[start:end], poll)
+	f: func(poller poll.Poller, s string, start, end int) string {
+		return xstrings.ToUpperCase(poller, s[start:end])
 	},
 	boundary: runeBoundary,
 }
@@ -1282,8 +1283,8 @@ var normalizations = [...]stringMapping{
 // normalization returns the mapping to the normalization form.
 func normalization(form unorm.Form) stringMapping {
 	return stringMapping{
-		fLimited: func(s string, start, end, limit int, poll func()) (string, bool) {
-			return unorm.StringLimited(form, s[start:end], limit, poll)
+		fLimited: func(poller poll.Poller, s string, start, end, limit int) (string, bool) {
+			return unorm.StringLimited(poller, form, s[start:end], limit)
 		},
 		boundary: lastBoundary(form),
 	}
@@ -1315,9 +1316,9 @@ const mapChunk = 1 << 16
 func mapInChunksLimited(cx *engine.ExecutionContext, s string, limit int, m stringMapping) (string, bool) {
 	apply := func(start, end, rem int) (string, bool) {
 		if m.fLimited != nil {
-			return m.fLimited(s, start, end, rem, cx.Poll)
+			return m.fLimited(cx, s, start, end, rem)
 		}
-		out := m.f(s, start, end, cx.Poll)
+		out := m.f(cx, s, start, end)
 		if len(out) > rem {
 			return "", false
 		}
@@ -1379,9 +1380,9 @@ func nextBoundary(s string, boundary func(s string) int) int {
 // mapLimited is mapWellFormed, throwing a RangeError instead when the result would be longer than
 // MaxStringLength.
 func mapLimited(cx *engine.ExecutionContext, s wtf8.String, m stringMapping) wtf8.String {
-	mapped, ok := wtf8.MapWellFormedLimitedPoll(s, storage.MaxStringLength, func(part string, remaining int) (string, bool) {
+	mapped, ok := wtf8.MapWellFormedLimited(cx, s, storage.MaxStringLength, func(_ poll.Poller, part string, remaining int) (string, bool) {
 		return mapInChunksLimited(cx, part, remaining, m)
-	}, cx.Poll)
+	})
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
@@ -1410,7 +1411,7 @@ func repeatString(cx *engine.ExecutionContext, s wtf8.String, count int) wtf8.St
 			prefix := b.String()
 			b.Reset()
 			b.Grow(min(2*len(prefix), total))
-			writeStringChunks(&b, prefix, cx.Poll)
+			writeStringChunks(cx, &b, prefix)
 			cx.Poll()
 		}
 

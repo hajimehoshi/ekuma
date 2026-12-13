@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -18,10 +19,10 @@ import (
 // function reaches the variables of the call site as its upvalues and returns the completion
 // value of the code. poll, when not nil, is called now and then during a long compilation, and
 // may stop it by panicking.
-func CompileEval(prog *ast.Program, file string, scope *bytecode.EvalScope, poll func()) (f *bytecode.Func, err error) {
+func CompileEval(poller poll.Poller, prog *ast.Program, file string, scope *bytecode.EvalScope) (f *bytecode.Func, err error) {
 	c := newCompiler(prog, file)
 	defer c.release()
-	c.poll = poll
+	c.poll = poller
 	defer func() {
 		if r := recover(); r != nil {
 			e, ok := r.(*Error)

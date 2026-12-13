@@ -12,6 +12,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -36,7 +37,7 @@ func TestRoundTrip(t *testing.T) {
 		if got := wtf8.AppendUTF16(nil, s); !slices.Equal(got, u) {
 			t.Errorf("AppendUTF16(FromUTF16(%x)) = %x", u, got)
 		}
-		if got, want := wtf8.Len(s), len(u); got != want {
+		if got, want := wtf8.Len(nil, s), len(u); got != want {
 			t.Errorf("Len(FromUTF16(%x)) = %d, want %d", u, got, want)
 		}
 	}
@@ -54,7 +55,7 @@ func TestWordScans(t *testing.T) {
 			units = append(units, u...)
 			units = append(units, u...)
 			s := wtf8.FromUTF16(units)
-			if got, want := wtf8.Len(s), len(units); got != want {
+			if got, want := wtf8.Len(nil, s), len(units); got != want {
 				t.Errorf("Len(FromUTF16(%x)) = %d, want %d", units, got, want)
 			}
 			// Decode makes one rune of each pair and of each lone surrogate.
@@ -72,7 +73,7 @@ func TestWordScans(t *testing.T) {
 func TestToLowerASCII(t *testing.T) {
 	const s = "ÉA\xed\xa0\x80Z\xff"
 	const want = "Éa\xed\xa0\x80z\xff"
-	if got := wtf8.ToLowerASCIIPoll(s, nil); got != want {
+	if got := wtf8.ToLowerASCII(nil, s); got != want {
 		t.Errorf("ToLowerASCII(%q) = %q, want %q", s, got, want)
 	}
 }
@@ -173,7 +174,7 @@ func TestCompare(t *testing.T) {
 		for _, a := range samples {
 			for _, b := range samples {
 				a, b := slices.Concat(prefix, a), slices.Concat(prefix, b)
-				got := wtf8.Compare(wtf8.FromUTF16(a), wtf8.FromUTF16(b))
+				got := wtf8.Compare(nil, wtf8.FromUTF16(a), wtf8.FromUTF16(b))
 				want := slices.CompareFunc(a, b, cmp.Compare[uint16])
 				if got != want {
 					t.Errorf("Compare(%x, %x) = %d, want %d", a, b, got, want)
@@ -185,7 +186,7 @@ func TestCompare(t *testing.T) {
 
 func TestToValidUTF8(t *testing.T) {
 	// The last two lone surrogates are in a row, and each becomes a U+FFFD of its own.
-	got := wtf8.ToValidUTF8Poll(wtf8.FromUTF16([]uint16{'a', 0xD83D, 'b', 0xD83D, 0xDE00, 0xDE00, 0xD83D}), nil)
+	got := wtf8.ToValidUTF8(nil, wtf8.FromUTF16([]uint16{'a', 0xD83D, 'b', 0xD83D, 0xDE00, 0xDE00, 0xD83D}))
 	want := "a�b\U0001F600��"
 	if got != want {
 		t.Errorf("ToValidUTF8 = %q, want %q", got, want)
@@ -241,13 +242,13 @@ func TestLimitedBuffer(t *testing.T) {
 	if !b.TryWriteString("ab") {
 		t.Fatal("TryWriteString failed within limit")
 	}
-	if b.TryWriteRepeated("😀", 3, nil) {
+	if b.TryWriteRepeated(nil, "😀", 3) {
 		t.Fatal("TryWriteRepeated succeeded past byte limit")
 	}
 	if got := b.String(); got != "ab" {
 		t.Errorf("buffer modified on rejected write: %q", got)
 	}
-	if !b.TryWriteRepeated("😀", 2, nil) {
+	if !b.TryWriteRepeated(nil, "😀", 2) {
 		t.Fatal("TryWriteRepeated failed at exact byte limit")
 	}
 	if got := b.String(); got != "ab😀😀" {
@@ -312,19 +313,19 @@ func TestLimitedBuffer(t *testing.T) {
 func TestLimitedBuilder(t *testing.T) {
 	b := wtf8.LimitedBuilder{Limit: 10}
 	b.Grow(1 << 20) // Must clamp to Limit - Len() without huge allocation.
-	if !b.TryWriteString("ab") {
+	if !b.TryWriteString(nil, "ab") {
 		t.Fatal("TryWriteString failed within limit")
 	}
-	if b.TryWriteString("😀😀😀") {
+	if b.TryWriteString(nil, "😀😀😀") {
 		t.Fatal("TryWriteString succeeded past byte limit")
 	}
 	if got := b.String(); got != "ab" {
 		t.Errorf("builder modified on rejected write: %q", got)
 	}
-	if !b.TryWriteString("😀😀") {
+	if !b.TryWriteString(nil, "😀😀") {
 		t.Fatal("TryWriteString failed at exact byte limit")
 	}
-	if b.TryWriteString("x") {
+	if b.TryWriteString(nil, "x") {
 		t.Fatal("TryWriteString succeeded past exact limit")
 	}
 	if got := b.String(); got != "ab😀😀" {
@@ -333,13 +334,13 @@ func TestLimitedBuilder(t *testing.T) {
 
 	// Surrogate pair merge across TryWriteString boundary (3+3 -> 4 bytes).
 	b2 := wtf8.LimitedBuilder{Limit: 4}
-	if !b2.TryWriteString("\xed\xa0\xbd") {
+	if !b2.TryWriteString(nil, "\xed\xa0\xbd") {
 		t.Fatal("writing high surrogate failed")
 	}
-	if b2.TryWriteString("ab") {
+	if b2.TryWriteString(nil, "ab") {
 		t.Fatal("writing 2 ASCII bytes past limit succeeded")
 	}
-	if !b2.TryWriteString("\xed\xb8\x80") {
+	if !b2.TryWriteString(nil, "\xed\xb8\x80") {
 		t.Fatal("writing joining low surrogate failed at exact limit")
 	}
 	if got := b2.String(); got != "😀" {
@@ -348,13 +349,13 @@ func TestLimitedBuilder(t *testing.T) {
 
 	// Surrogate pair merge with trailing bytes after the low surrogate.
 	b3 := wtf8.LimitedBuilder{Limit: 6}
-	if !b3.TryWriteString("a\xed\xa0\xbd") {
+	if !b3.TryWriteString(nil, "a\xed\xa0\xbd") {
 		t.Fatal("writing prefix + high surrogate failed")
 	}
-	if b3.TryWriteString("\xed\xb8\x80xy") {
+	if b3.TryWriteString(nil, "\xed\xb8\x80xy") {
 		t.Fatal("writing low surrogate + 2 bytes past limit succeeded")
 	}
-	if !b3.TryWriteString("\xed\xb8\x80x") {
+	if !b3.TryWriteString(nil, "\xed\xb8\x80x") {
 		t.Fatal("writing low surrogate + 1 byte failed at exact limit")
 	}
 	if got := b3.String(); got != "a😀x" {
@@ -394,7 +395,7 @@ func TestToValidUTF8Runs(t *testing.T) {
 		{lo + hi, "\uFFFD\uFFFD"},
 	}
 	for _, tc := range cases {
-		if got := wtf8.ToValidUTF8Poll(tc.in, nil); got != tc.want {
+		if got := wtf8.ToValidUTF8(nil, tc.in); got != tc.want {
 			t.Errorf("ToValidUTF8(%x) = %q, want %q", string(tc.in), got, tc.want)
 		}
 	}
@@ -405,10 +406,10 @@ func TestMapWellFormedSkipsEmptyRuns(t *testing.T) {
 	lo := wtf8.String("\xed\xb0\x80")
 	in := lo + hi + "abc" + hi + hi + "def" + lo
 	var seen []string
-	got := wtf8.MapWellFormedPoll(in, func(s string) string {
+	got := wtf8.MapWellFormed(nil, in, func(_ poll.Poller, s string) string {
 		seen = append(seen, s)
 		return strings.ToUpper(s)
-	}, nil)
+	})
 	want := lo + hi + "ABC" + hi + hi + "DEF" + lo
 	if got != want {
 		t.Errorf("MapWellFormed = %x, want %x", string(got), string(want))
@@ -422,7 +423,7 @@ func BenchmarkToValidUTF8(b *testing.B) {
 	s := wtf8.String(strings.Repeat("hello world ", 1000) + "\xed\xa0\x80" + strings.Repeat("tail ", 100))
 	b.ReportAllocs()
 	for b.Loop() {
-		if got := wtf8.ToValidUTF8Poll(s, nil); len(got) != len(s) {
+		if got := wtf8.ToValidUTF8(nil, s); len(got) != len(s) {
 			b.Fatalf("len = %d, want %d", len(got), len(s))
 		}
 	}
@@ -447,8 +448,8 @@ func TestFromValidUTF8Poll(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var polls int
-			got := wtf8.FromValidUTF8Poll(tc.in, func() { polls++ })
-			want := wtf8.FromValidUTF8(tc.in)
+			got := wtf8.FromValidUTF8(poll.Func(func() { polls++ }), tc.in)
+			want := wtf8.FromValidUTF8(nil, tc.in)
 			if got != want {
 				t.Errorf("FromValidUTF8Poll mismatch (len got=%d want=%d)", len(got), len(want))
 			}
@@ -480,12 +481,12 @@ func TestFromValidUTF8Poll(t *testing.T) {
 							panic(r)
 						}
 					}()
-					_ = wtf8.FromValidUTF8Poll(tc.in, func() {
+					_ = wtf8.FromValidUTF8(poll.Func(func() {
 						polls++
 						if polls == 2 {
 							panic(stop{})
 						}
-					})
+					}), tc.in)
 				}()
 				if !stopped {
 					t.Errorf("FromValidUTF8Poll did not stop on poll panic (polls=%d)", polls)
@@ -518,9 +519,9 @@ func TestLimitedBufferTryWriteRepeated(t *testing.T) {
 				}
 				var polls int
 				b := wtf8.LimitedBuffer{Limit: count*len(fill) + 16}
-				ok := b.TryWriteRepeated(fill, count, func() {
+				ok := b.TryWriteRepeated(poll.Func(func() {
 					polls++
-				})
+				}), fill, count)
 				if !ok {
 					t.Errorf("TryWriteRepeated(len=%d, count=%d) returned false", len(fill), count)
 					continue
@@ -756,15 +757,15 @@ func TestMapWellFormedLimitedZeroRemaining(t *testing.T) {
 	// without calling f with remaining == 0.
 	s := wtf8.String("aaa\xed\xa0\x80" + strings.Repeat("\u0344", 1<<14))
 	var calls int
-	_, ok := wtf8.MapWellFormedLimitedPoll(s, 6, func(part string, remaining int) (string, bool) {
+	_, ok := wtf8.MapWellFormedLimited(nil, s, 6, func(_ poll.Poller, part string, remaining int) (string, bool) {
 		calls++
 		if remaining <= 0 {
 			t.Errorf("callback invoked with remaining = %d", remaining)
 		}
 		return part, true
-	}, nil)
+	})
 	if ok {
-		t.Errorf("MapWellFormedLimitedPoll succeeded past exact limit")
+		t.Errorf("MapWellFormedLimited succeeded past exact limit")
 	}
 	if calls != 1 {
 		t.Errorf("callback called %d times, want 1", calls)
@@ -773,7 +774,7 @@ func TestMapWellFormedLimitedZeroRemaining(t *testing.T) {
 
 func TestMapWellFormedLimitedStrictBounds(t *testing.T) {
 	hi := wtf8.String("\xed\xa0\x80")
-	identity := func(part string, remaining int) (string, bool) {
+	identity := func(_ poll.Poller, part string, remaining int) (string, bool) {
 		if len(part) > remaining {
 			return "", false
 		}
@@ -783,42 +784,42 @@ func TestMapWellFormedLimitedStrictBounds(t *testing.T) {
 	// Negative limit rejects empty, well-formed, and lone-surrogate inputs without calling f.
 	for _, in := range []wtf8.String{"", "abc", hi, "a" + hi} {
 		var calls int
-		got, ok := wtf8.MapWellFormedLimitedPoll(in, -1, func(part string, remaining int) (string, bool) {
+		got, ok := wtf8.MapWellFormedLimited(nil, in, -1, func(_ poll.Poller, part string, remaining int) (string, bool) {
 			calls++
 			return part, true
-		}, nil)
+		})
 		if ok || got != "" {
-			t.Errorf("MapWellFormedLimitedPoll(%q, -1) = (%q, %v), want (\"\", false)", in, got, ok)
+			t.Errorf("MapWellFormedLimited(%q, -1) = (%q, %v), want (\"\", false)", in, got, ok)
 		}
 		if calls != 0 {
-			t.Errorf("MapWellFormedLimitedPoll(%q, -1) called f %d times, want 0", in, calls)
+			t.Errorf("MapWellFormedLimited(%q, -1) called f %d times, want 0", in, calls)
 		}
 	}
 
 	// Zero limit accepts empty input and well-formed input mapped to empty, and rejects non-empty outputs and lone surrogates.
-	if got, ok := wtf8.MapWellFormedLimitedPoll("", 0, identity, nil); !ok || got != "" {
-		t.Errorf("MapWellFormedLimitedPoll(\"\", 0) = (%q, %v), want (\"\", true)", got, ok)
+	if got, ok := wtf8.MapWellFormedLimited(nil, "", 0, identity); !ok || got != "" {
+		t.Errorf("MapWellFormedLimited(\"\", 0) = (%q, %v), want (\"\", true)", got, ok)
 	}
-	if got, ok := wtf8.MapWellFormedLimitedPoll("abc", 0, func(string, int) (string, bool) { return "", true }, nil); !ok || got != "" {
-		t.Errorf("MapWellFormedLimitedPoll(\"abc\", 0, drop) = (%q, %v), want (\"\", true)", got, ok)
+	if got, ok := wtf8.MapWellFormedLimited(nil, "abc", 0, func(poll.Poller, string, int) (string, bool) { return "", true }); !ok || got != "" {
+		t.Errorf("MapWellFormedLimited(\"abc\", 0, drop) = (%q, %v), want (\"\", true)", got, ok)
 	}
-	if got, ok := wtf8.MapWellFormedLimitedPoll("abc", 0, func(part string, _ int) (string, bool) { return part, true }, nil); ok || got != "" {
-		t.Errorf("MapWellFormedLimitedPoll(\"abc\", 0, copy) = (%q, %v), want (\"\", false)", got, ok)
+	if got, ok := wtf8.MapWellFormedLimited(nil, "abc", 0, func(_ poll.Poller, part string, _ int) (string, bool) { return part, true }); ok || got != "" {
+		t.Errorf("MapWellFormedLimited(\"abc\", 0, copy) = (%q, %v), want (\"\", false)", got, ok)
 	}
 	var calls int
-	if got, ok := wtf8.MapWellFormedLimitedPoll("a"+hi, 2, func(part string, remaining int) (string, bool) {
+	if got, ok := wtf8.MapWellFormedLimited(nil, "a"+hi, 2, func(_ poll.Poller, part string, remaining int) (string, bool) {
 		calls++
 		return part, true
-	}, nil); ok || got != "" {
-		t.Errorf("MapWellFormedLimitedPoll(a+hi, 2) = (%q, %v), want (\"\", false)", got, ok)
+	}); ok || got != "" {
+		t.Errorf("MapWellFormedLimited(a+hi, 2) = (%q, %v), want (\"\", false)", got, ok)
 	}
 	if calls != 0 {
-		t.Errorf("MapWellFormedLimitedPoll(a+hi, 2) called f %d times, want 0", calls)
+		t.Errorf("MapWellFormedLimited(a+hi, 2) called f %d times, want 0", calls)
 	}
 
 	// math.MaxInt succeeds without signed-int overflow.
-	if got, ok := wtf8.MapWellFormedLimitedPoll("a"+hi+"b", math.MaxInt, identity, nil); !ok || got != "a"+hi+"b" {
-		t.Errorf("MapWellFormedLimitedPoll(a+hi+b, math.MaxInt) = (%q, %v), want (%q, true)", got, ok, "a"+hi+"b")
+	if got, ok := wtf8.MapWellFormedLimited(nil, "a"+hi+"b", math.MaxInt, identity); !ok || got != "a"+hi+"b" {
+		t.Errorf("MapWellFormedLimited(a+hi+b, math.MaxInt) = (%q, %v), want (%q, true)", got, ok, "a"+hi+"b")
 	}
 }
 

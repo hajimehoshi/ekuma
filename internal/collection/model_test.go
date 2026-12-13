@@ -90,11 +90,11 @@ func (s *keySource) newKey(kind, id int) storage.Value {
 		}
 		if alt && len(str) > 1 {
 			return s.cx.ConcatStrings([]storage.Value{
-				s.cx.NewString(wtf8.FromValidUTF8(str[:1])),
-				s.cx.NewString(wtf8.FromValidUTF8(str[1:])),
+				s.cx.NewString(wtf8.FromValidUTF8(nil, str[:1])),
+				s.cx.NewString(wtf8.FromValidUTF8(nil, str[1:])),
 			})
 		}
-		return s.cx.NewString(wtf8.FromValidUTF8(str))
+		return s.cx.NewString(wtf8.FromValidUTF8(nil, str))
 	case 4:
 		return storage.BigIntFromInt64(math.MinInt64 + int64(id))
 	case 5:
@@ -275,9 +275,9 @@ func (r *modelRun) set(s *subject, kind, id int) {
 	v := float64(r.value)
 	// Append is for the keys that a table does not have.
 	if !present && r.value%3 != 0 {
-		s.table.Append(k, storage.Number(v), nil)
+		s.table.Append(nil, k, storage.Number(v))
 	} else {
-		s.table.Set(k, storage.Number(v), nil)
+		s.table.Set(nil, k, storage.Number(v))
 	}
 	s.model.set(ident, v)
 	// A probe without an empty slot would not end.
@@ -295,7 +295,7 @@ func (r *modelRun) delete(s *subject, kind, id int) {
 		id:   id,
 	}
 	k := r.keys.newKey(kind, id)
-	if got, want := s.table.Delete(k, nil), s.model.delete(ident); got != want {
+	if got, want := s.table.Delete(nil, k), s.model.delete(ident); got != want {
 		r.errorf("Delete(%s) = %t, want %t", ident, got, want)
 	}
 }
@@ -316,7 +316,7 @@ func (r *modelRun) advance(s *subject, c *modelCursor, what string) {
 		return
 	}
 	c.pos = s.model.skip(c.pos)
-	k, v, ok := s.table.NextPolled(&c.cursor, nil)
+	k, v, ok := s.table.Next(nil, &c.cursor)
 	if c.pos == len(s.model.list) {
 		if ok {
 			r.errorf("%s: an entry with the value %v after the last one", what, v.Number())
@@ -360,7 +360,7 @@ func (r *modelRun) check(s *subject) {
 			continue
 		}
 		k := r.keys.newKey(e.key.kind, e.key.id)
-		if v, ok := s.table.Get(k, nil); !ok || v.Number() != e.value {
+		if v, ok := s.table.Get(nil, k); !ok || v.Number() != e.value {
 			r.errorf("Get(%s) = %v, %t; want %v", e.key, v.Number(), ok, e.value)
 			return
 		}
@@ -392,7 +392,7 @@ func (r *modelRun) step() {
 		}
 		k := r.keys.newKey(ident.kind, ident.id)
 		_, want := s.model.indexOfKey[ident]
-		if got := s.table.Has(k, nil); got != want {
+		if got := s.table.Has(nil, k); got != want {
 			r.errorf("Has(%s) = %t, want %t", ident, got, want)
 		}
 	case 3, 4:
@@ -453,7 +453,7 @@ func (r *modelRun) step() {
 		}
 	case 19:
 		what = "reserve"
-		s.table.Reserve(min(arg*(1+op>>5&1*4), r.maxKeys), nil)
+		s.table.Reserve(nil, min(arg*(1+op>>5&1*4), r.maxKeys))
 	case 20:
 		what = "trim"
 		s.table.Trim(nil)
@@ -473,7 +473,7 @@ func (r *modelRun) step() {
 		if r.failed || len(dst.model.list)+len(s.model.indexOfKey) > maxModelSteps {
 			break
 		}
-		dst.table.CopyFrom(s.table, nil)
+		dst.table.CopyFrom(nil, s.table)
 		dst.model.copyFrom(&s.model)
 		r.check(dst)
 	case 24:

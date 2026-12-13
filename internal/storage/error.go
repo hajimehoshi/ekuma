@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -28,11 +29,11 @@ func (sp *Space) ErrorOf(v Value) *Error {
 	var msg string
 	if v.IsObject() {
 		if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyStack)); ok && s.IsString() {
-			msg = wtf8.ToValidUTF8Poll(s.String(), nil)
+			msg = wtf8.ToValidUTF8(nil, s.String())
 		} else if s, ok := errorStack(v); ok {
-			msg = wtf8.ToValidUTF8Poll(s, nil)
+			msg = wtf8.ToValidUTF8(nil, s)
 		} else if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyMessage)); ok && s.IsString() {
-			msg = wtf8.ToValidUTF8Poll(s.String(), nil)
+			msg = wtf8.ToValidUTF8(nil, s.String())
 		} else {
 			msg = "uncaught exception"
 		}
@@ -89,7 +90,7 @@ func errorStack(v Value) (wtf8.String, bool) {
 		return "", false
 	}
 	if d.pending {
-		d.stack = formatStack(d.name, d.msg, d.calls, MaxStringLength, nil)
+		d.stack = formatStack(nil, d.name, d.msg, d.calls, MaxStringLength)
 		d.pending = false
 		d.name, d.msg, d.calls = "", "", nil
 	}
@@ -107,7 +108,7 @@ func (r *RealmPart) ErrorStack(v Value) (wtf8.String, bool) {
 		return "", false
 	}
 	if d.pending {
-		d.stack = formatStack(d.name, d.msg, d.calls, MaxStringLength, r.Poll)
+		d.stack = formatStack(r, d.name, d.msg, d.calls, MaxStringLength)
 		d.pending = false
 		d.name, d.msg, d.calls = "", "", nil
 	}
@@ -164,7 +165,7 @@ func (b *stackText) add(s string) {
 	b.parts = append(b.parts, s)
 }
 
-func formatStack(name, msg wtf8.String, calls []StackCall, limit int, poll func()) wtf8.String {
+func formatStack(poller poll.Poller, name, msg wtf8.String, calls []StackCall, limit int) wtf8.String {
 	var parts [16]string
 	b := stackText{
 		parts:     parts[:0],
@@ -179,7 +180,7 @@ func formatStack(name, msg wtf8.String, calls []StackCall, limit int, poll func(
 		if b.remaining == 0 {
 			break
 		}
-		calls[i].write(&b, poll)
+		calls[i].write(poller, &b)
 	}
 	var size int
 	for _, part := range b.parts {
@@ -188,10 +189,10 @@ func formatStack(name, msg wtf8.String, calls []StackCall, limit int, poll func(
 	var out strings.Builder
 	out.Grow(size)
 	for _, part := range b.parts {
-		for poll != nil && len(part) > PollInterval {
+		for poller != nil && len(part) > PollInterval {
 			out.WriteString(part[:PollInterval])
 			part = part[PollInterval:]
-			poll()
+			poller.Poll()
 		}
 		out.WriteString(part)
 	}
@@ -227,10 +228,10 @@ func (c *StackCall) writeHeader(b *stackText) (more, parens bool) {
 }
 
 // writeLocation finishes writing a stack frame line using the computed source position.
-func writeLocation(b *stackText, file string, line, column int, parens bool, poll func()) {
+func writeLocation(poller poll.Poller, b *stackText, file string, line, column int, parens bool) {
 	if file != "" {
 		prefix := Clip(file, b.remaining, "")
-		b.add(string(wtf8.FromValidUTF8Poll(prefix, poll)))
+		b.add(string(wtf8.FromValidUTF8(poller, prefix)))
 		if len(prefix) < len(file) {
 			b.remaining = 0
 			return
@@ -249,15 +250,15 @@ func writeLocation(b *stackText, file string, line, column int, parens bool, pol
 	}
 }
 
-func (c *StackCall) write(b *stackText, poll func()) {
+func (c *StackCall) write(poller poll.Poller, b *stackText) {
 	more, parens := c.writeHeader(b)
 	if !more || b.remaining == 0 {
 		return
 	}
 	if fp := c.Fp; fp != nil && fp.File != "" {
-		line, column := fp.PositionPoll(max(c.Pc-1, 0), poll)
-		writeLocation(b, fp.File, line, column, parens, poll)
+		line, column := fp.Position(poller, max(c.Pc-1, 0))
+		writeLocation(poller, b, fp.File, line, column, parens)
 		return
 	}
-	writeLocation(b, "", 0, 0, parens, poll)
+	writeLocation(poller, b, "", 0, 0, parens)
 }

@@ -6,6 +6,7 @@ package collection
 import (
 	"fmt"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
@@ -177,7 +178,7 @@ func (t *Table) checkIndex() error {
 		if s < 0 {
 			return fmt.Errorf("no slot locates the entry %d", i)
 		}
-		h := hashKey(e.key, nil)
+		h := hashKey(nil, e.key)
 		if t.slots[s].hash != h {
 			return fmt.Errorf("the slot of the entry %d has the hash %#x, want %#x", i, t.slots[s].hash, h)
 		}
@@ -200,6 +201,6 @@ func SlotCount(n int) int {
 	return slotCount(n)
 }
 
-func (t *Table) CopyFrom(src *Table, poll func()) {
-	t.copyFrom(src, poll)
+func (t *Table) CopyFrom(poller poll.Poller, src *Table) {
+	t.copyFrom(poller, src)
 }

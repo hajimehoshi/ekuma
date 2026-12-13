@@ -60,7 +60,7 @@ const maxReserve = 1 << 16
 
 func reserveAfter(cx *engine.ExecutionContext, t *collection.Table, i, n int) {
 	if i == reserveProbe && t.Size() == reserveProbe && n >= 2*reserveProbe {
-		checkCollectionSize(cx, t.Reserve(min(n, maxReserve, collection.MaxEntries()), cx.Poll))
+		checkCollectionSize(cx, t.Reserve(cx, min(n, maxReserve, collection.MaxEntries())))
 	}
 }
 
@@ -203,14 +203,14 @@ func mapConstructor(cx *engine.ExecutionContext, this storage.Value, args []stor
 		n := storage.ElementCount(iterable)
 		var i int
 		fast = func(k, v storage.Value) {
-			checkCollectionSize(cx, t.Set(k, v, cx.Poll))
+			checkCollectionSize(cx, t.Set(cx, k, v))
 			i++
 			reserveAfter(cx, t, i, n)
 		}
 	}
 	addEntriesFromIterable(cx, m, iterable, adder, fast)
 	if fast != nil {
-		t.Trim(cx.Poll)
+		t.Trim(cx)
 	}
 	return storage.ObjectValue(m)
 }
@@ -218,10 +218,10 @@ func mapConstructor(cx *engine.ExecutionContext, this storage.Value, args []stor
 func mapGroupBy(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	t := &collection.Table{}
 	groupBy(cx, arg(args, 0), arg(args, 1), func(k, v storage.Value) {
-		g, ok := t.Get(k, cx.Poll)
+		g, ok := t.Get(cx, k)
 		if !ok {
 			g = storage.ObjectValue(cx.NewEmptyArrayWithRoom(storage.MinElems))
-			checkCollectionSize(cx, t.Append(k, g, cx.Poll))
+			checkCollectionSize(cx, t.Append(cx, k, g))
 		}
 		appendToGroup(cx, g.Object(), v)
 	})
@@ -234,30 +234,30 @@ func mapClear(cx *engine.ExecutionContext, this storage.Value, args []storage.Va
 }
 
 func mapDelete(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(thisMap(cx, this, "delete").Delete(arg(args, 0), cx.Poll))
+	return storage.Bool(thisMap(cx, this, "delete").Delete(cx, arg(args, 0)))
 }
 
 func mapGet(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	v, _ := thisMap(cx, this, "get").Get(arg(args, 0), cx.Poll)
+	v, _ := thisMap(cx, this, "get").Get(cx, arg(args, 0))
 	return v
 }
 
 func mapHas(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(thisMap(cx, this, "has").Has(arg(args, 0), cx.Poll))
+	return storage.Bool(thisMap(cx, this, "has").Has(cx, arg(args, 0)))
 }
 
 func mapSet(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	checkCollectionSize(cx, thisMap(cx, this, "set").Set(arg(args, 0), arg(args, 1), cx.Poll))
+	checkCollectionSize(cx, thisMap(cx, this, "set").Set(cx, arg(args, 0), arg(args, 1)))
 	return this
 }
 
 func mapGetOrInsert(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	t := thisMap(cx, this, "getOrInsert")
 	k, v := arg(args, 0), arg(args, 1)
-	if old, ok := t.Get(k, cx.Poll); ok {
+	if old, ok := t.Get(cx, k); ok {
 		return old
 	}
-	checkCollectionSize(cx, t.Append(k, v, cx.Poll))
+	checkCollectionSize(cx, t.Append(cx, k, v))
 	return v
 }
 
@@ -270,11 +270,11 @@ func mapGetOrInsertComputed(cx *engine.ExecutionContext, this storage.Value, arg
 	if k.IsNumber() && k.Number() == 0 {
 		k = storage.Number(0)
 	}
-	if old, ok := t.Get(k, cx.Poll); ok {
+	if old, ok := t.Get(cx, k); ok {
 		return old
 	}
 	v := cx.Call(cb.Object(), storage.Undefined, k)
-	checkCollectionSize(cx, t.Set(k, v, cx.Poll))
+	checkCollectionSize(cx, t.Set(cx, k, v))
 	return v
 }
 
@@ -289,7 +289,7 @@ func mapForEach(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	argv := []storage.Value{storage.Undefined, storage.Undefined, this}
 	c := t.Start()
 	for {
-		k, v, ok := t.NextPolled(&c, cx.Poll)
+		k, v, ok := t.Next(cx, &c)
 		if !ok {
 			return storage.Undefined
 		}
@@ -366,7 +366,7 @@ func getSetRecord(cx *engine.ExecutionContext, v storage.Value) setRecord {
 func (r *setRecord) otherHas(cx *engine.ExecutionContext, e storage.Value) bool {
 	if r.table != nil {
 		r.pace.Step(cx)
-		return r.table.Has(e, cx.Poll)
+		return r.table.Has(cx, e)
 	}
 	return storage.ToBoolean(cx.Call(r.has, storage.ObjectValue(r.obj), e))
 }
@@ -487,12 +487,12 @@ func setConstructor(cx *engine.ExecutionContext, this storage.Value, args []stor
 		n := storage.ElementCount(iterable)
 		var i int
 		cx.Iterate(iterable, func(e storage.Value) bool {
-			checkCollectionSize(cx, t.Add(e, cx.Poll))
+			checkCollectionSize(cx, t.Add(cx, e))
 			i++
 			reserveAfter(cx, t, i, n)
 			return true
 		})
-		t.Trim(cx.Poll)
+		t.Trim(cx)
 		return storage.ObjectValue(s)
 	}
 	cx.Iterate(iterable, func(e storage.Value) bool {
@@ -503,7 +503,7 @@ func setConstructor(cx *engine.ExecutionContext, this storage.Value, args []stor
 }
 
 func setAdd(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	checkCollectionSize(cx, thisSet(cx, this, "add").Add(arg(args, 0), cx.Poll))
+	checkCollectionSize(cx, thisSet(cx, this, "add").Add(cx, arg(args, 0)))
 	return this
 }
 
@@ -513,11 +513,11 @@ func setClear(cx *engine.ExecutionContext, this storage.Value, args []storage.Va
 }
 
 func setDelete(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(thisSet(cx, this, "delete").Delete(arg(args, 0), cx.Poll))
+	return storage.Bool(thisSet(cx, this, "delete").Delete(cx, arg(args, 0)))
 }
 
 func setHas(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	return storage.Bool(thisSet(cx, this, "has").Has(arg(args, 0), cx.Poll))
+	return storage.Bool(thisSet(cx, this, "has").Has(cx, arg(args, 0)))
 }
 
 func setForEach(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -530,7 +530,7 @@ func setForEach(cx *engine.ExecutionContext, this storage.Value, args []storage.
 	argv := []storage.Value{storage.Undefined, storage.Undefined, this}
 	c := t.Start()
 	for {
-		k, _, ok := t.NextPolled(&c, cx.Poll)
+		k, _, ok := t.Next(cx, &c)
 		if !ok {
 			return storage.Undefined
 		}
@@ -547,9 +547,9 @@ func setUnion(cx *engine.ExecutionContext, this storage.Value, args []storage.Va
 	t := thisSet(cx, this, "union")
 	r := getSetRecord(cx, arg(args, 0))
 	it, next := r.keysIterator(cx)
-	result := t.Clone(cx.Poll)
+	result := t.Clone(cx)
 	cx.IterateRecord(it, next, func(e storage.Value) bool {
-		checkCollectionSize(cx, result.Add(e, cx.Poll))
+		checkCollectionSize(cx, result.Add(cx, e))
 		return true
 	})
 	return newSet(cx, result)
@@ -562,18 +562,18 @@ func setIntersection(cx *engine.ExecutionContext, this storage.Value, args []sto
 	if float64(t.Size()) <= r.size {
 		c := t.Start()
 		for {
-			e, _, ok := t.NextPolled(&c, cx.Poll)
+			e, _, ok := t.Next(cx, &c)
 			if !ok {
 				break
 			}
 			if r.otherHas(cx, e) {
-				checkCollectionSize(cx, result.Add(e, cx.Poll))
+				checkCollectionSize(cx, result.Add(cx, e))
 			}
 		}
 	} else {
 		r.eachKey(cx, func(e storage.Value) bool {
-			if t.Has(e, cx.Poll) {
-				checkCollectionSize(cx, result.Add(e, cx.Poll))
+			if t.Has(cx, e) {
+				checkCollectionSize(cx, result.Add(cx, e))
 			}
 			return true
 		})
@@ -587,17 +587,17 @@ func setDifference(cx *engine.ExecutionContext, this storage.Value, args []stora
 	var result *collection.Table
 	if float64(t.Size()) <= r.size {
 		// Snapshot keys before otherHas can mutate t, and build result directly.
-		keys := t.Keys(cx.Poll)
+		keys := t.Keys(cx)
 		result = &collection.Table{}
 		for _, e := range keys {
 			if !r.otherHas(cx, e) {
-				checkCollectionSize(cx, result.Append(e, e, cx.Poll))
+				checkCollectionSize(cx, result.Append(cx, e, e))
 			}
 		}
 	} else {
-		result = t.Clone(cx.Poll)
+		result = t.Clone(cx)
 		r.eachKey(cx, func(e storage.Value) bool {
-			result.Delete(e, cx.Poll)
+			result.Delete(cx, e)
 			return true
 		})
 	}
@@ -608,12 +608,12 @@ func setSymmetricDifference(cx *engine.ExecutionContext, this storage.Value, arg
 	t := thisSet(cx, this, "symmetricDifference")
 	r := getSetRecord(cx, arg(args, 0))
 	it, next := r.keysIterator(cx)
-	result := t.Clone(cx.Poll)
+	result := t.Clone(cx)
 	cx.IterateRecord(it, next, func(e storage.Value) bool {
-		if t.Has(e, cx.Poll) {
-			result.Delete(e, cx.Poll)
+		if t.Has(cx, e) {
+			result.Delete(cx, e)
 		} else {
-			checkCollectionSize(cx, result.Add(e, cx.Poll))
+			checkCollectionSize(cx, result.Add(cx, e))
 		}
 		return true
 	})
@@ -628,7 +628,7 @@ func setIsSubsetOf(cx *engine.ExecutionContext, this storage.Value, args []stora
 	}
 	c := t.Start()
 	for {
-		e, _, ok := t.NextPolled(&c, cx.Poll)
+		e, _, ok := t.Next(cx, &c)
 		if !ok {
 			return storage.True
 		}
@@ -646,7 +646,7 @@ func setIsSupersetOf(cx *engine.ExecutionContext, this storage.Value, args []sto
 	}
 	result := true
 	r.eachKey(cx, func(e storage.Value) bool {
-		result = t.Has(e, cx.Poll)
+		result = t.Has(cx, e)
 		return result
 	})
 	return storage.Bool(result)
@@ -658,7 +658,7 @@ func setIsDisjointFrom(cx *engine.ExecutionContext, this storage.Value, args []s
 	if float64(t.Size()) <= r.size {
 		c := t.Start()
 		for {
-			e, _, ok := t.NextPolled(&c, cx.Poll)
+			e, _, ok := t.Next(cx, &c)
 			if !ok {
 				return storage.True
 			}
@@ -669,7 +669,7 @@ func setIsDisjointFrom(cx *engine.ExecutionContext, this storage.Value, args []s
 	}
 	result := true
 	r.eachKey(cx, func(e storage.Value) bool {
-		result = !t.Has(e, cx.Poll)
+		result = !t.Has(cx, e)
 		return result
 	})
 	return storage.Bool(result)

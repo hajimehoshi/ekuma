@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // rangePart is a part of a formatted range of numbers.
@@ -20,11 +21,11 @@ type rangePart struct {
 	Source string
 }
 
-func withSource(parts []Part, source string, poll func()) []rangePart {
+func withSource(poller poll.Poller, parts []Part, source string) []rangePart {
 	out := make([]rangePart, 0, len(parts))
 	for i, p := range parts {
-		if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
-			poll()
+		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
+			poller.Poll()
 		}
 		out = append(out, rangePart{
 			Type:   p.Type,
@@ -48,35 +49,35 @@ func codePoints(parts ...[]Part) int {
 // formatRange implements PartitionNumberRangePattern for x and y, which are not
 // not-a-number. poll, which may be nil, is called now and then during a long number, and may
 // stop the formatting by panicking.
-func (f *Formatter) formatRange(x, y Decimal, poll func()) []rangePart {
-	parts, _ := f.FormatRangeLimited(x, y, math.MaxInt, math.MaxInt, poll)
+func (f *Formatter) formatRange(poller poll.Poller, x, y Decimal) []rangePart {
+	parts, _ := f.FormatRangeLimited(poller, x, y, math.MaxInt, math.MaxInt)
 	return parts
 }
 
 // FormatRangeLimited is [Formatter.formatRange] bounded to at most maxBytes bytes and maxParts
 // parts. It reports false when either bound is exceeded.
-func (f *Formatter) FormatRangeLimited(x, y Decimal, maxBytes, maxParts int, poll func()) ([]rangePart, bool) {
+func (f *Formatter) FormatRangeLimited(poller poll.Poller, x, y Decimal, maxBytes, maxParts int) ([]rangePart, bool) {
 	if maxBytes <= 0 || maxParts <= 0 {
 		return nil, false
 	}
-	return f.formatRangeParts(x, y, false, maxBytes, maxParts, poll)
+	return f.formatRangeParts(poller, x, y, false, maxBytes, maxParts)
 }
 
 // FormatRangeToStringLimited formats a range as a string bounded to at most maxBytes bytes,
 // joining integer digit groups into single parts so range formatting does not materialize
 // per-group part slices.
-func (f *Formatter) FormatRangeToStringLimited(x, y Decimal, maxBytes int, poll func()) (string, bool) {
+func (f *Formatter) FormatRangeToStringLimited(poller poll.Poller, x, y Decimal, maxBytes int) (string, bool) {
 	if maxBytes <= 0 {
 		return "", false
 	}
-	parts, ok := f.formatRangeParts(x, y, true, maxBytes, math.MaxInt, poll)
+	parts, ok := f.formatRangeParts(poller, x, y, true, maxBytes, math.MaxInt)
 	if !ok {
 		return "", false
 	}
 	var b strings.Builder
 	for i, p := range parts {
-		if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
-			poll()
+		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
+			poller.Poll()
 		}
 		if len(p.Value) > maxBytes-b.Len() {
 			return "", false
@@ -86,28 +87,28 @@ func (f *Formatter) FormatRangeToStringLimited(x, y Decimal, maxBytes int, poll 
 	return b.String(), true
 }
 
-func (f *Formatter) formatRangeParts(x, y Decimal, joined bool, maxBytes, maxParts int, poll func()) ([]rangePart, bool) {
+func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bool, maxBytes, maxParts int) ([]rangePart, bool) {
 	if maxBytes <= 0 || maxParts <= 0 {
 		return nil, false
 	}
-	xf := f.format(x, false, joined, maxBytes, maxParts, poll)
+	xf := f.format(poller, x, false, joined, maxBytes, maxParts)
 	if xf.tooLarge {
 		return nil, false
 	}
-	yf := f.format(y, false, joined, maxBytes, maxParts, poll)
+	yf := f.format(poller, y, false, joined, maxBytes, maxParts)
 	if yf.tooLarge {
 		return nil, false
 	}
-	if stringPolled(f.parts(xf, poll), poll) == stringPolled(f.parts(yf, poll), poll) {
-		af := f.format(x, true, joined, maxBytes, maxParts, poll)
+	if stringPolled(poller, f.parts(poller, xf)) == stringPolled(poller, f.parts(poller, yf)) {
+		af := f.format(poller, x, true, joined, maxBytes, maxParts)
 		if af.tooLarge {
 			return nil, false
 		}
-		out := withSource(f.parts(af, poll), "shared", poll)
+		out := withSource(poller, f.parts(poller, af), "shared")
 		if len(out) > maxParts {
 			return nil, false
 		}
-		if !rangeBytesWithin(out, maxBytes, poll) {
+		if !rangeBytesWithin(poller, out, maxBytes) {
 			return nil, false
 		}
 		return out, true
@@ -117,10 +118,10 @@ func (f *Formatter) formatRangeParts(x, y Decimal, joined bool, maxBytes, maxPar
 	collapseOuter := true
 	// A compact literal that supplies the entire number belongs to its endpoint.
 	collapseMiddle := len(xf.number) > 0 && len(yf.number) > 0 && xf.middleKey == yf.middleKey &&
-		stringPolled(xf.middlePrefix, poll)+stringPolled(xf.middleSuffix, poll) != "" &&
+		stringPolled(poller, xf.middlePrefix)+stringPolled(poller, xf.middleSuffix) != "" &&
 		codePoints(xf.middlePrefix, xf.middleSuffix) > 1 &&
-		stringPolled(xf.middlePrefix, poll) == stringPolled(yf.middlePrefix, poll) &&
-		stringPolled(xf.middleSuffix, poll) == stringPolled(yf.middleSuffix, poll)
+		stringPolled(poller, xf.middlePrefix) == stringPolled(poller, yf.middlePrefix) &&
+		stringPolled(poller, xf.middleSuffix) == stringPolled(poller, yf.middleSuffix)
 
 	rangePattern := f.d.number("R")
 	if !strings.Contains(rangePattern, "{0}") {
@@ -163,11 +164,11 @@ func (f *Formatter) formatRangeParts(x, y Decimal, joined bool, maxBytes, maxPar
 	}
 	if collapseOuter && xf.hasOuter {
 		o := &formatted{}
-		c := plural.SelectRange(f.pluralLocale, f.pluralOf(xf.pluralString, xf.pluralExponent, poll), f.pluralOf(yf.pluralString, yf.pluralExponent, poll))
-		f.setOuter(o, c, poll)
+		c := plural.SelectRange(f.pluralLocale, f.pluralOf(poller, xf.pluralString, xf.pluralExponent), f.pluralOf(poller, yf.pluralString, yf.pluralExponent))
+		f.setOuter(poller, o, c)
 		if o.omitsNumber {
 			// A shared unit pattern needs a placeholder for the two endpoints.
-			f.setOuter(o, "other", poll)
+			f.setOuter(poller, o, "other")
 		}
 		prefix = append(o.outerPrefix[:len(o.outerPrefix):len(o.outerPrefix)], prefix...)
 		suffix = append(suffix, o.outerSuffix...)
@@ -178,30 +179,30 @@ func (f *Formatter) formatRangeParts(x, y Decimal, joined bool, maxBytes, maxPar
 	}
 
 	var out []rangePart
-	out = append(out, withSource(prefix, "shared", poll)...)
-	out = append(out, withSource(start, "startRange", poll)...)
+	out = append(out, withSource(poller, prefix, "shared")...)
+	out = append(out, withSource(poller, start, "startRange")...)
 	out = append(out, rangePart{
 		Type:   "literal",
 		Value:  sep,
 		Source: "shared",
 	})
-	out = append(out, withSource(end, "endRange", poll)...)
-	out = append(out, withSource(suffix, "shared", poll)...)
-	out = mergeRangeLiterals(out, poll)
-	if !rangeBytesWithin(out, maxBytes, poll) {
+	out = append(out, withSource(poller, end, "endRange")...)
+	out = append(out, withSource(poller, suffix, "shared")...)
+	out = mergeRangeLiterals(poller, out)
+	if !rangeBytesWithin(poller, out, maxBytes) {
 		return nil, false
 	}
 	return out, true
 }
 
-func rangeBytesWithin(parts []rangePart, maxBytes int, poll func()) bool {
+func rangeBytesWithin(poller poll.Poller, parts []rangePart, maxBytes int) bool {
 	if maxBytes < 0 {
 		return false
 	}
 	var total int64
 	for i, p := range parts {
-		if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
-			poll()
+		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
+			poller.Poll()
 		}
 		total += int64(len(p.Value))
 		if total > int64(maxBytes) {
@@ -212,11 +213,11 @@ func rangeBytesWithin(parts []rangePart, maxBytes int, poll func()) bool {
 }
 
 // mergeRangeLiterals merges adjacent literal parts of the same source.
-func mergeRangeLiterals(parts []rangePart, poll func()) []rangePart {
+func mergeRangeLiterals(poller poll.Poller, parts []rangePart) []rangePart {
 	var out []rangePart
 	for i, p := range parts {
-		if poll != nil && i > 0 && i&(pollGroups-1) == 0 {
-			poll()
+		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
+			poller.Poll()
 		}
 		if p.Value == "" {
 			continue

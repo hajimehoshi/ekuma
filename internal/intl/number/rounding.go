@@ -5,6 +5,8 @@ package number
 
 import (
 	"strings"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // roundingType is the [[roundingType]] of an Intl.NumberFormat or Intl.PluralRules.
@@ -33,21 +35,21 @@ type Digits struct {
 	StripIfInteger bool
 }
 
-// FormatToStringPolled implements FormatNumericToString for the finite x, calling poll
+// FormatToString implements FormatNumericToString for the finite x, calling poll
 // periodically for large numbers.
-func (d *Digits) FormatToStringPolled(x Decimal, poll func()) (string, Decimal) {
+func (d *Digits) FormatToString(poller poll.Poller, x Decimal) (string, Decimal) {
 	neg := x.neg
 	x = x.abs()
 	m := unsignedRoundingModeOf(d.RoundingMode, neg)
 	var result rawResult
 	switch d.RoundingType {
 	case SignificantDigits:
-		result = toRawPrecision(x, d.MinimumSignificantDigits, d.MaximumSignificantDigits, m, poll)
+		result = toRawPrecision(poller, x, d.MinimumSignificantDigits, d.MaximumSignificantDigits, m)
 	case FractionDigits:
-		result = toRawFixed(x, d.MinimumFractionDigits, d.MaximumFractionDigits, d.RoundingIncrement, m, poll)
+		result = toRawFixed(poller, x, d.MinimumFractionDigits, d.MaximumFractionDigits, d.RoundingIncrement, m)
 	default:
-		sr := toRawPrecision(x, d.MinimumSignificantDigits, d.MaximumSignificantDigits, m, poll)
-		fr := toRawFixed(x, d.MinimumFractionDigits, d.MaximumFractionDigits, d.RoundingIncrement, m, poll)
+		sr := toRawPrecision(poller, x, d.MinimumSignificantDigits, d.MaximumSignificantDigits, m)
+		fr := toRawFixed(poller, x, d.MinimumFractionDigits, d.MaximumFractionDigits, d.RoundingIncrement, m)
 		fixedIsMorePrecise := fr.roundingMagnitude < sr.roundingMagnitude
 		switch {
 		case d.RoundingType == MorePrecision && fixedIsMorePrecise:

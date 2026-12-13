@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/localetag"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 func TestWithoutKeyword(t *testing.T) {
@@ -84,14 +85,14 @@ func TestWithoutKeyword(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			orig, ok := localetag.ParsePolled(tc.in, nil)
+			orig, ok := localetag.Parse(nil, tc.in)
 			if !ok {
 				t.Fatalf("Parse(%q) failed", tc.in)
 			}
 			origKeywords := slices.Clone(orig.Keywords)
 			got := orig.WithoutKeyword(tc.remove)
-			if got.StringPolled(nil) != tc.want {
-				t.Errorf("WithoutKeyword(%q) = %q, want %q", tc.remove, got.StringPolled(nil), tc.want)
+			if got.String(nil) != tc.want {
+				t.Errorf("WithoutKeyword(%q) = %q, want %q", tc.remove, got.String(nil), tc.want)
 			}
 			if got.HasUnicode != tc.wantHasUni {
 				t.Errorf("WithoutKeyword(%q).HasUnicode = %t, want %t", tc.remove, got.HasUnicode, tc.wantHasUni)
@@ -104,7 +105,7 @@ func TestWithoutKeyword(t *testing.T) {
 }
 
 func BenchmarkTagWithoutKeyword(b *testing.B) {
-	tag, ok := localetag.ParsePolled("en-US-u-ca-gregory-co-phonebk-fw-mon-hc-h23-kf-upper-nu-latn", nil)
+	tag, ok := localetag.Parse(nil, "en-US-u-ca-gregory-co-phonebk-fw-mon-hc-h23-kf-upper-nu-latn")
 	if !ok {
 		b.Fatal("Parse failed")
 	}
@@ -129,13 +130,13 @@ func BenchmarkTagWithoutKeyword(b *testing.B) {
 func TestParsePrivateUseNoSplitAllocs(t *testing.T) {
 	tag := "en-x" + strings.Repeat("-a", 1000)
 	allocs := testing.AllocsPerRun(10, func() {
-		got, ok := localetag.ParsePolled(tag, nil)
+		got, ok := localetag.Parse(nil, tag)
 		if !ok || got.PrivateUse != tag[3:] {
-			t.Fatalf("ParsePolled failed: ok=%t", ok)
+			t.Fatalf("Parse failed: ok=%t", ok)
 		}
 	})
 	if allocs > 1 {
-		t.Errorf("ParsePolled(private-use) allocs = %.1f, want <= 1", allocs)
+		t.Errorf("Parse(private-use) allocs = %.1f, want <= 1", allocs)
 	}
 }
 
@@ -149,37 +150,37 @@ func TestIsTypePolled(t *testing.T) {
 				stopped = true
 			}
 		}()
-		localetag.IsTypePolled(in, func() { panic(stop{}) })
+		localetag.IsType(poll.Func(func() { panic(stop{}) }), in)
 	}()
 	if !stopped {
-		t.Error("IsTypePolled did not stop on poll")
+		t.Error("IsType did not stop on poll")
 	}
 
-	if !localetag.IsTypePolled("abcdefgh", nil) {
-		t.Error("IsTypePolled rejected valid 8-char subtag")
+	if !localetag.IsType(nil, "abcdefgh") {
+		t.Error("IsType rejected valid 8-char subtag")
 	}
-	if localetag.IsTypePolled("abcdefghi", nil) {
-		t.Error("IsTypePolled accepted 9-char subtag")
+	if localetag.IsType(nil, "abcdefghi") {
+		t.Error("IsType accepted 9-char subtag")
 	}
-	if localetag.IsTypePolled(strings.Repeat("a", 1<<20), nil) {
-		t.Error("IsTypePolled accepted oversized non-hyphenated subtag")
+	if localetag.IsType(nil, strings.Repeat("a", 1<<20)) {
+		t.Error("IsType accepted oversized non-hyphenated subtag")
 	}
 }
 
 func TestParsePolledLargeUppercase(t *testing.T) {
 	in := "en-x-A" + strings.Repeat("-a", 40_000)
 	var polls int
-	tag, ok := localetag.ParsePolled(in, func() {
+	tag, ok := localetag.Parse(poll.Func(func() {
 		polls++
-	})
+	}), in)
 	if !ok {
-		t.Fatalf("ParsePolled failed")
+		t.Fatalf("Parse failed")
 	}
 	if !strings.HasPrefix(tag.PrivateUse, "x-a-") {
 		t.Errorf("PrivateUse prefix = %q, want x-a-...", tag.PrivateUse[:min(10, len(tag.PrivateUse))])
 	}
 	if polls < 4 {
-		t.Errorf("ParsePolled polled %d times, want >= 4", polls)
+		t.Errorf("Parse polled %d times, want >= 4", polls)
 	}
 
 	type stop struct{}
@@ -190,11 +191,11 @@ func TestParsePolledLargeUppercase(t *testing.T) {
 				stopped = true
 			}
 		}()
-		_, _ = localetag.ParsePolled(in, func() {
+		_, _ = localetag.Parse(poll.Func(func() {
 			panic(stop{})
-		})
+		}), in)
 	}()
 	if !stopped {
-		t.Error("ParsePolled did not stop on poll")
+		t.Error("Parse did not stop on poll")
 	}
 }

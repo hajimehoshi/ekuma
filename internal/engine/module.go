@@ -13,6 +13,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/compiler"
 	"github.com/hajimehoshi/ekuma/internal/modulegraph"
 	"github.com/hajimehoshi/ekuma/internal/parser"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -212,19 +213,19 @@ type UnboundModule struct {
 // messages and stack traces, and hostDefined is the [[HostDefined]]. The error is a [*SyntaxError]
 // when src is not a valid module. poll is called now and then during a long parse, and may stop
 // it by panicking. While JavaScript is running, an interruption also stops the parse.
-func (cx *ExecutionContext) ParseModule(file, src string, hostDefined any, poll func()) (*Module, error) {
-	p := cx.parsePoll(poll)
-	u, err := compileModuleCode(file, src, p)
+func (cx *ExecutionContext) ParseModule(poller poll.Poller, file, src string, hostDefined any) (*Module, error) {
+	p := cx.parsePoll(poller)
+	u, err := compileModuleCode(p, file, src)
 	if err != nil {
 		return nil, err
 	}
-	return cx.newSourceTextModule(u, hostDefined, true, p), nil
+	return cx.newSourceTextModule(p, u, hostDefined, true), nil
 }
 
 // ParseUnboundModule parses src as a source text module for no particular agent. poll, when not
 // nil, is called now and then during a long parse, and may stop it by panicking.
-func ParseUnboundModule(file, src string, poll func()) (*UnboundModule, error) {
-	u, err := compileModuleCode(file, src, poll)
+func ParseUnboundModule(poller poll.Poller, file, src string) (*UnboundModule, error) {
+	u, err := compileModuleCode(poller, file, src)
 	if err != nil {
 		return nil, err
 	}
@@ -233,20 +234,20 @@ func ParseUnboundModule(file, src string, poll func()) (*UnboundModule, error) {
 
 // BindModule creates a fresh module record of u in the current realm.
 func (cx *ExecutionContext) BindModule(u *UnboundModule, hostDefined any) *Module {
-	return cx.newSourceTextModule(*u, hostDefined, false, nil)
+	return cx.newSourceTextModule(nil, *u, hostDefined, false)
 }
 
 // compileModuleCode parses and compiles the module src. The error is a [*SyntaxError] when src
 // is not a valid module. poll, when not nil, is called now and then during a long parse or
 // compilation, and may stop it by panicking.
-func compileModuleCode(file, src string, poll func()) (UnboundModule, error) {
-	prog, err := parser.ParseModule(wtf8.FromValidUTF8Poll(src, poll), parser.Options{
-		Poll: poll,
+func compileModuleCode(poller poll.Poller, file, src string) (UnboundModule, error) {
+	prog, err := parser.ParseModule(wtf8.FromValidUTF8(poller, src), parser.Options{
+		Poll: poller,
 	})
 	if err != nil {
 		return UnboundModule{}, toSyntaxError(file, err)
 	}
-	bc, code, err := compiler.CompileModule(prog, file, poll)
+	bc, code, err := compiler.CompileModule(poller, prog, file)
 	if err != nil {
 		return UnboundModule{}, toSyntaxError(file, err)
 	}
@@ -256,7 +257,7 @@ func compileModuleCode(file, src string, poll func()) (UnboundModule, error) {
 	}, nil
 }
 
-func (cx *ExecutionContext) newSourceTextModule(u UnboundModule, hostDefined any, consume bool, poll func()) *Module {
+func (cx *ExecutionContext) newSourceTextModule(poller poll.Poller, u UnboundModule, hostDefined any, consume bool) *Module {
 	m := &Module{
 		hostDefined: hostDefined,
 		env:         make([]*storage.Upvalue, len(u.code.Bindings)),
@@ -267,7 +268,7 @@ func (cx *ExecutionContext) newSourceTextModule(u UnboundModule, hostDefined any
 		module: m,
 		realm:  cx.realm,
 	}
-	m.body = cx.linkFunc(u.body, &m.ref, consume, poll)
+	m.body = cx.linkFunc(poller, u.body, &m.ref, consume)
 	for i := range m.env {
 		m.env[i] = newCell(tdz)
 	}
@@ -401,7 +402,7 @@ func (cx *ExecutionContext) ParseJSONModule(src string, hostDefined any) (*Modul
 			cx.ThrowRangeError("invalid string length")
 		}
 		if cx.realm.parseJSON != nil {
-			w := wtf8.FromValidUTF8Poll(src, cx.Poll)
+			w := wtf8.FromValidUTF8(cx, src)
 			if len(w) > storage.MaxStringLength {
 				cx.ThrowRangeError("invalid string length")
 			}
@@ -1436,7 +1437,7 @@ func (cx *ExecutionContext) dynamicImportAttributes(o *storage.Object) []importA
 		cx.ThrowTypeError("unsupported import attribute")
 	}
 	slices.SortFunc(attrs, func(a, b importAttribute) int {
-		return wtf8.Compare(a.Key, b.Key)
+		return wtf8.Compare(cx, a.Key, b.Key)
 	})
 	return attrs
 }

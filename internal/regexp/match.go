@@ -102,27 +102,27 @@ func (m *Matcher) SetPosition(s wtf8.String, p wtf8.Pos) {
 // It returns the start and end code unit indices of the whole match and of each capturing
 // group, -1 for the groups that did not participate, or nil when there is no match.
 // The result is valid until the next use of m. poller may be nil.
-func (re *Regexp) Match(m *Matcher, s wtf8.String, start int, poller Poller) []int {
-	return re.match(m, s, start, len(s), re.flags&FlagSticky != 0, poller)
+func (re *Regexp) Match(poller Poller, m *Matcher, s wtf8.String, start int) []int {
+	return re.match(poller, m, s, start, len(s), re.flags&FlagSticky != 0)
 }
 
 // Find is like [Regexp.Match], but it finds the first match at start or after it even when re is
 // sticky.
-func (re *Regexp) Find(m *Matcher, s wtf8.String, start int, poller Poller) []int {
-	return re.match(m, s, start, len(s), false, poller)
+func (re *Regexp) Find(poller Poller, m *Matcher, s wtf8.String, start int) []int {
+	return re.match(poller, m, s, start, len(s), false)
 }
 
 // FindBeforeEnd is like [Regexp.Find], but when s is non-empty it only attempts matches starting
 // strictly before the end of s.
-func (re *Regexp) FindBeforeEnd(m *Matcher, s wtf8.String, start int, poller Poller) []int {
+func (re *Regexp) FindBeforeEnd(poller Poller, m *Matcher, s wtf8.String, start int) []int {
 	maxStart := len(s)
 	if maxStart > 0 {
 		maxStart--
 	}
-	return re.match(m, s, start, maxStart, false, poller)
+	return re.match(poller, m, s, start, maxStart, false)
 }
 
-func (re *Regexp) match(m *Matcher, s wtf8.String, start, maxStart int, sticky bool, poller Poller) []int {
+func (re *Regexp) match(poller Poller, m *Matcher, s wtf8.String, start, maxStart int, sticky bool) []int {
 	prog := re.prog
 	m.s = s
 	if s != m.asciiS || len(s) == 0 {
@@ -173,7 +173,7 @@ func (re *Regexp) match(m *Matcher, s wtf8.String, start, maxStart int, sticky b
 			if from > len(s) {
 				return nil
 			}
-			i := index(s[from:], prog.need, prog.needKey, m.poller)
+			i := index(m.poller, s[from:], prog.need, prog.needKey)
 			if i < 0 {
 				return nil
 			}
@@ -246,7 +246,7 @@ func (re *Regexp) match(m *Matcher, s wtf8.String, start, maxStart int, sticky b
 func (m *Matcher) skip(prog *program, pos int) int {
 	s := m.s
 	if m.ascii && prog.foldPrefix != "" {
-		i := indexFoldASCII(s[pos:], prog.foldPrefix, prog.foldPrefixKey, m.poller)
+		i := indexFoldASCII(m.poller, s[pos:], prog.foldPrefix, prog.foldPrefixKey)
 		if i < 0 {
 			return -1
 		}
@@ -254,7 +254,7 @@ func (m *Matcher) skip(prog *program, pos int) int {
 		return pos + i
 	}
 	if prog.prefix != "" {
-		i := index(s[pos:], prog.prefix, prog.prefixKey, m.poller)
+		i := index(m.poller, s[pos:], prog.prefix, prog.prefixKey)
 		if i < 0 {
 			return -1
 		}
@@ -338,13 +338,13 @@ func equalFoldASCII(s, lower wtf8.String) bool {
 	return true
 }
 
-func indexFoldASCII(s, lower wtf8.String, key int, poller Poller) int {
+func indexFoldASCII(poller Poller, s, lower wtf8.String, key int) int {
 	n := len(lower)
 	if n > len(s) {
 		return -1
 	}
 	if n > maxSearchLiteral {
-		return twoWayIndexFoldASCII(s, lower, poller)
+		return twoWayIndexFoldASCII(poller, s, lower)
 	}
 	c := lower[key]
 	isLetter := c >= 'a' && c <= 'z'
@@ -383,7 +383,7 @@ func indexFoldASCII(s, lower wtf8.String, key int, poller Poller) int {
 		// Each failed candidate counts as a comparison of all of lower, and once those exceed a
 		// linear budget, two-way search takes over.
 		if fails++; fails > 16 && fails > 16+4*(start/n) {
-			if k := twoWayIndexFoldASCII(s[start+1:], lower, poller); k >= 0 {
+			if k := twoWayIndexFoldASCII(poller, s[start+1:], lower); k >= 0 {
 				return start + 1 + k
 			}
 			return -1
@@ -393,14 +393,14 @@ func indexFoldASCII(s, lower wtf8.String, key int, poller Poller) int {
 	return -1
 }
 
-func twoWayIndexFoldASCII(s, lower wtf8.String, poller Poller) int {
-	return xstrings.TwoWayIndex(len(s), len(lower), s, lower, func(s *wtf8.String, i int) uint16 {
+func twoWayIndexFoldASCII(poller Poller, s, lower wtf8.String) int {
+	return xstrings.TwoWayIndex(poller, len(s), len(lower), s, lower, func(s *wtf8.String, i int) uint16 {
 		c := (*s)[i]
 		if c >= 'A' && c <= 'Z' {
 			c += 32
 		}
 		return uint16(c)
-	}, pollFunc(poller))
+	})
 }
 
 // skipLong is skip for the first characters of prog in a long rest of the subject.
@@ -452,13 +452,13 @@ func (m *Matcher) skipLong(prog *program, pos int) int {
 // index returns the index of the first lit in s, or -1, in time linear in the lengths of s and lit.
 // key is the offset in lit of the byte that the search looks for first. poll is as for
 // [xstrings.Index].
-func index(s, lit wtf8.String, key int, poller Poller) int {
+func index(poller Poller, s, lit wtf8.String, key int) int {
 	n := len(lit)
 	if key == 0 && len(s) <= scanChunk {
 		return strings.Index(string(s), string(lit))
 	}
 	if key == 0 || len(s) > scanChunk {
-		return xstrings.Index(s, lit, pollFunc(poller))
+		return xstrings.Index(poller, s, lit)
 	}
 	if n > len(s) {
 		return -1
@@ -481,7 +481,7 @@ func index(s, lit wtf8.String, key int, poller Poller) int {
 		// Each failed candidate counts as a comparison of all of lit, and once those exceed a
 		// linear budget, xstrings.Index takes over.
 		if fails++; fails > 16+4*(start/n) {
-			if k := xstrings.Index(s[start+1:], lit, pollFunc(poller)); k >= 0 {
+			if k := xstrings.Index(poller, s[start+1:], lit); k >= 0 {
 				return start + 1 + k
 			}
 			return -1
@@ -866,14 +866,6 @@ func (m *Matcher) setReg(i, v int) {
 	}
 	m.stack = append(m.stack, frame{kind: fReg, n: i, pos: m.regs[i]})
 	m.regs[i] = v
-}
-
-// pollFunc returns poller.Poll, or nil when poller is nil.
-func pollFunc(poller Poller) func() {
-	if poller == nil {
-		return nil
-	}
-	return poller.Poll
 }
 
 func (m *Matcher) poll() {

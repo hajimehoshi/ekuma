@@ -78,7 +78,7 @@ func toTemporalDate(cx *engine.ExecutionContext, item, options storage.Value) pl
 		return makePlainDateSlots(cx, d, cal)
 	}
 	str := requireString(cx, item, "date")
-	p := must(temporal.ParseISODateTime(str, cx.Poll, temporal.GoalDateTime))
+	p := must(temporal.ParseISODateTime(cx, str, temporal.GoalDateTime))
 	cal := canonicalizeParsedCalendar(cx, p.Calendar)
 	getOverflowOption(cx, getOptionsObject(cx, options))
 	return makePlainDateSlots(cx, temporal.ISODate{Year: p.Year, Month: p.Month, Day: p.Day}, cal)
@@ -107,7 +107,7 @@ func toTemporalDateTime(cx *engine.ExecutionContext, item, options storage.Value
 		return makePlainDateTimeSlots(cx, dt, cal)
 	}
 	str := requireString(cx, item, "date-time")
-	p := must(temporal.ParseISODateTime(str, cx.Poll, temporal.GoalDateTime))
+	p := must(temporal.ParseISODateTime(cx, str, temporal.GoalDateTime))
 	cal := canonicalizeParsedCalendar(cx, p.Calendar)
 	getOverflowOption(cx, getOptionsObject(cx, options))
 	return makePlainDateTimeSlots(cx, temporal.ISODateTime{
@@ -137,7 +137,7 @@ func toTemporalTime(cx *engine.ExecutionContext, item, options storage.Value) te
 		return must(temporal.RegulateTime(v[0], v[1], v[2], v[3], v[4], v[5], overflow))
 	}
 	str := requireString(cx, item, "time")
-	p := must(temporal.ParseISODateTime(str, cx.Poll, temporal.GoalTime))
+	p := must(temporal.ParseISODateTime(cx, str, temporal.GoalTime))
 	getOverflowOption(cx, getOptionsObject(cx, options))
 	return p.Time
 }

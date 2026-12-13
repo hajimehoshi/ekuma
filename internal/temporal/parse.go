@@ -7,6 +7,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // goal is a goal symbol of the grammar of ISO 8601 / RFC 9557 strings.
@@ -55,7 +57,7 @@ type scanner struct {
 	i int
 
 	// poll, which may be nil, is called every pollSteps steps.
-	poll  func()
+	poll  poll.Poller
 	steps int
 }
 
@@ -65,7 +67,7 @@ func (p *scanner) step() {
 	if p.steps == pollSteps {
 		p.steps = 0
 		if p.poll != nil {
-			p.poll()
+			p.poll.Poll()
 		}
 	}
 }
@@ -470,10 +472,10 @@ func (p *scanner) annotationHasKey() bool {
 
 // parseAnnotatedDateTime reads AnnotatedDateTime[Zoned, TimeRequired], or TemporalInstantString
 // when instant is true. poll is as for [ParseISODateTime].
-func parseAnnotatedDateTime(s string, zoned, timeRequired, instant bool, poll func()) (parseResult, bool, error) {
+func parseAnnotatedDateTime(poller poll.Poller, s string, zoned, timeRequired, instant bool) (parseResult, bool, error) {
 	p := scanner{
 		s:    s,
-		poll: poll,
+		poll: poller,
 	}
 	var r parseResult
 	y, m, d, ok := p.date()
@@ -507,10 +509,10 @@ func parseAnnotatedDateTime(s string, zoned, timeRequired, instant bool, poll fu
 }
 
 // parseAnnotatedTime reads AnnotatedTime. poll is as for [ParseISODateTime].
-func parseAnnotatedTime(s string, poll func()) (parseResult, bool, error) {
+func parseAnnotatedTime(poller poll.Poller, s string) (parseResult, bool, error) {
 	p := scanner{
 		s:    s,
-		poll: poll,
+		poll: poller,
 	}
 	var r parseResult
 	designator := p.accept('T') || p.accept('t')
@@ -594,23 +596,23 @@ func (p *scanner) yearMonthSpec() (int, int, bool) {
 
 // parseGoal parses s as goal. It reports false when s is not of the goal. poll is as for
 // [ParseISODateTime].
-func parseGoal(s string, goal goal, poll func()) (parseResult, bool, error) {
+func parseGoal(poller poll.Poller, s string, goal goal) (parseResult, bool, error) {
 	switch goal {
 	case GoalZonedDateTime:
-		return parseAnnotatedDateTime(s, true, false, false, poll)
+		return parseAnnotatedDateTime(poller, s, true, false, false)
 	case GoalDateTime:
-		return parseAnnotatedDateTime(s, false, false, false, poll)
+		return parseAnnotatedDateTime(poller, s, false, false, false)
 	case GoalInstant:
-		return parseAnnotatedDateTime(s, false, false, true, poll)
+		return parseAnnotatedDateTime(poller, s, false, false, true)
 	case GoalTime:
-		if r, ok, err := parseAnnotatedTime(s, poll); ok || err != nil {
+		if r, ok, err := parseAnnotatedTime(poller, s); ok || err != nil {
 			return r, ok, err
 		}
-		return parseAnnotatedDateTime(s, false, true, false, poll)
+		return parseAnnotatedDateTime(poller, s, false, true, false)
 	case GoalMonthDay:
 		p := scanner{
 			s:    s,
-			poll: poll,
+			poll: poller,
 		}
 		if md, ok := p.monthDaySpec(); ok {
 			var r parseResult
@@ -628,11 +630,11 @@ func parseGoal(s string, goal goal, poll func()) (parseResult, bool, error) {
 				return r, true, nil
 			}
 		}
-		return parseAnnotatedDateTime(s, false, false, false, poll)
+		return parseAnnotatedDateTime(poller, s, false, false, false)
 	case GoalYearMonth:
 		p := scanner{
 			s:    s,
-			poll: poll,
+			poll: poller,
 		}
 		if y, m, ok := p.yearMonthSpec(); ok {
 			var r parseResult
@@ -649,16 +651,16 @@ func parseGoal(s string, goal goal, poll func()) (parseResult, bool, error) {
 				return r, true, nil
 			}
 		}
-		return parseAnnotatedDateTime(s, false, false, false, poll)
+		return parseAnnotatedDateTime(poller, s, false, false, false)
 	}
 	return parseResult{}, false, nil
 }
 
 // ParseISODateTime implements ParseISODateTime. poll, which may be nil, is called now and then
 // over a long s and may stop the parsing by panicking.
-func ParseISODateTime(s string, poll func(), goals ...goal) (parseResult, error) {
+func ParseISODateTime(poller poll.Poller, s string, goals ...goal) (parseResult, error) {
 	for _, g := range goals {
-		r, ok, err := parseGoal(s, g, poll)
+		r, ok, err := parseGoal(poller, s, g)
 		if err != nil {
 			return parseResult{}, err
 		}
@@ -671,7 +673,7 @@ func ParseISODateTime(s string, poll func(), goals ...goal) (parseResult, error)
 
 // ParseTimeZoneIdentifier implements ParseTimeZoneIdentifier. poll is as for
 // [ParseISODateTime].
-func ParseTimeZoneIdentifier(s string, poll func()) (name string, offsetMinutes int, isOffset bool, err error) {
+func ParseTimeZoneIdentifier(poller poll.Poller, s string) (name string, offsetMinutes int, isOffset bool, err error) {
 	p := scanner{
 		s: s,
 	}
@@ -681,7 +683,7 @@ func ParseTimeZoneIdentifier(s string, poll func()) (name string, offsetMinutes 
 	}
 	p = scanner{
 		s:    s,
-		poll: poll,
+		poll: poller,
 	}
 	if p.tzIANAName() && p.eof() {
 		return s, 0, false, nil
@@ -691,21 +693,21 @@ func ParseTimeZoneIdentifier(s string, poll func()) (name string, offsetMinutes 
 
 // ParseTemporalTimeZoneString implements ParseTemporalTimeZoneString. poll is as for
 // [ParseISODateTime].
-func ParseTemporalTimeZoneString(s string, poll func()) (name string, offsetMinutes int, isOffset bool, err error) {
-	if name, off, isOff, err := ParseTimeZoneIdentifier(s, poll); err == nil {
+func ParseTemporalTimeZoneString(poller poll.Poller, s string) (name string, offsetMinutes int, isOffset bool, err error) {
+	if name, off, isOff, err := ParseTimeZoneIdentifier(poller, s); err == nil {
 		return name, off, isOff, nil
 	}
-	r, err := ParseISODateTime(s, poll, AnyGoal...)
+	r, err := ParseISODateTime(poller, s, AnyGoal...)
 	if err != nil {
 		return "", 0, false, err
 	}
 	switch {
 	case r.TimeZoneAnnotation != "":
-		return ParseTimeZoneIdentifier(r.TimeZoneAnnotation, poll)
+		return ParseTimeZoneIdentifier(poller, r.TimeZoneAnnotation)
 	case r.Z:
 		return "UTC", 0, false, nil
 	case r.Offset != "":
-		return ParseTimeZoneIdentifier(r.Offset, poll)
+		return ParseTimeZoneIdentifier(poller, r.Offset)
 	}
 	return "", 0, false, rangeErrorf("no time zone in %s", s)
 }
@@ -733,9 +735,9 @@ func IsOffsetWithoutSubMinutes(s string) bool {
 }
 
 // IsAnnotationValue reports whether s is an AnnotationValue. poll is as for [ParseISODateTime].
-func IsAnnotationValue(s string, poll func()) bool {
+func IsAnnotationValue(poller poll.Poller, s string) bool {
 	p := scanner{
-		poll: poll,
+		poll: poller,
 	}
 	for part := range strings.SplitSeq(s, "-") {
 		if part == "" {
@@ -754,11 +756,11 @@ func IsAnnotationValue(s string, poll func()) bool {
 // ParseTemporalDurationString implements ParseTemporalDurationString, without the creation of
 // the Temporal.Duration. The fields still have to be validated with IsValidDuration. poll is as
 // for [ParseISODateTime].
-func ParseTemporalDurationString(s string, poll func()) (Duration, error) {
+func ParseTemporalDurationString(poller poll.Poller, s string) (Duration, error) {
 	var d Duration
 	p := scanner{
 		s:    s,
-		poll: poll,
+		poll: poller,
 	}
 	negative := false
 	if p.accept('-') {

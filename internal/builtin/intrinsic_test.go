@@ -39,7 +39,7 @@ func TestLazyIntrinsicsInitialize(t *testing.T) {
 	if apply == nil {
 		t.Fatal("cx.Intrinsic(IntrinsicReflectApply) = nil on cold realm")
 	}
-	s, err := cx.ParseScript("reflect.js", wtf8.String(`Reflect.apply`), nil)
+	s, err := cx.ParseScript(nil, "reflect.js", wtf8.String(`Reflect.apply`))
 	if err != nil {
 		t.Fatal(err)
 	}

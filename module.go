@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -41,8 +42,8 @@ type UnboundModule struct {
 // The error is a [*SyntaxError] when src is not a valid module.
 // If ctx stops parsing, the error is the cause of ctx.
 func ParseUnboundModule(ctx context.Context, name, src string) (*UnboundModule, error) {
-	m, err := pollContext(ctx, nil, func(poll func()) (*engine.UnboundModule, error) {
-		return engine.ParseUnboundModule(name, src, poll)
+	m, err := pollContext(ctx, nil, func(poller poll.Poller) (*engine.UnboundModule, error) {
+		return engine.ParseUnboundModule(poller, name, src)
 	})
 	if err != nil {
 		return nil, err
@@ -103,14 +104,14 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 		r := ModuleRequest{
 			Realm:        vm.realmOf(referrerContext),
 			ReferrerName: file,
-			Specifier:    wtf8.ToValidUTF8Poll(req.Specifier, cx.Poll),
+			Specifier:    wtf8.ToValidUTF8(cx, req.Specifier),
 			Attributes:   map[string]string{},
 		}
 		if referrer != nil {
 			r.Referrer = referrer.HostDefined().(*Module)
 		}
 		for _, a := range req.Attributes {
-			r.Attributes[wtf8.ToValidUTF8Poll(a.Key, cx.Poll)] = wtf8.ToValidUTF8Poll(a.Value, cx.Poll)
+			r.Attributes[wtf8.ToValidUTF8(cx, a.Key)] = wtf8.ToValidUTF8(cx, a.Value)
 		}
 		ctx := vm.ctx
 		m, err := f(ctx, r)

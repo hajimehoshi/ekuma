@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 func TestMayWrite(t *testing.T) {
@@ -158,7 +159,7 @@ func TestTrimClear(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 2},
 			},
 		}
-		if got := bytecode.TrimClear(f, 1, nil); got != 1 {
+		if got := bytecode.TrimClear(nil, f, 1); got != 1 {
 			t.Fatalf("TrimClear = %d, want 1", got)
 		}
 	})
@@ -173,7 +174,7 @@ func TestTrimClear(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 1},
 			},
 		}
-		if got := bytecode.TrimClear(f, 1, nil); got != 3 {
+		if got := bytecode.TrimClear(nil, f, 1); got != 3 {
 			t.Fatalf("TrimClear = %d, want 3", got)
 		}
 	})
@@ -189,7 +190,7 @@ func TestTrimClear(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 2},
 			},
 		}
-		if got := bytecode.TrimClear(f, 1, nil); got != 3 {
+		if got := bytecode.TrimClear(nil, f, 1); got != 3 {
 			t.Errorf("TrimClear = %d, want 3", got)
 		}
 	})
@@ -205,7 +206,7 @@ func TestTrimClear(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 2},
 			},
 		}
-		if got := bytecode.TrimClear(f, 1, nil); got != 1 {
+		if got := bytecode.TrimClear(nil, f, 1); got != 1 {
 			t.Errorf("TrimClear = %d, want 1", got)
 		}
 	})
@@ -220,7 +221,7 @@ func TestTrimClear(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 2},
 			},
 		}
-		if got := bytecode.TrimClear(f, 1, nil); got != 2 {
+		if got := bytecode.TrimClear(nil, f, 1); got != 2 {
 			t.Errorf("TrimClear = %d, want 2", got)
 		}
 	})
@@ -238,7 +239,7 @@ func TestTrimClear(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 1},
 			},
 		}
-		if got := bytecode.TrimClear(f, 1, nil); got != 2 {
+		if got := bytecode.TrimClear(nil, f, 1); got != 2 {
 			t.Fatalf("TrimClear = %d, want 2", got)
 		}
 	})
@@ -257,7 +258,7 @@ func TestTrimClear(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 1},
 			},
 		}
-		if got := bytecode.TrimClear(f, 1, nil); got != 2 {
+		if got := bytecode.TrimClear(nil, f, 1); got != 2 {
 			t.Fatalf("TrimClear = %d, want 2", got)
 		}
 	})
@@ -273,7 +274,7 @@ func TestTrimClear(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 1},
 			},
 		}
-		if got := bytecode.TrimClear(f, 1, nil); got != 2 {
+		if got := bytecode.TrimClear(nil, f, 1); got != 2 {
 			t.Fatalf("TrimClear = %d, want 2", got)
 		}
 	})
@@ -299,7 +300,7 @@ func TestTrimClear(t *testing.T) {
 				{Op: bytecode.OpReturn, A: 1},
 			},
 		}
-		if got := bytecode.TrimClear(f, 1, nil); got != 2 {
+		if got := bytecode.TrimClear(nil, f, 1); got != 2 {
 			t.Errorf("TrimClear = %d, want 2", got)
 		}
 	})
@@ -331,10 +332,10 @@ func TestTrimClear(t *testing.T) {
 					panic(r)
 				}
 			}()
-			bytecode.TrimClear(f, 1, func() {
+			bytecode.TrimClear(poll.Func(func() {
 				polls++
 				panic(stop{})
-			})
+			}), f, 1)
 		}()
 		if !stopped || polls == 0 {
 			t.Errorf("stopped=%v polls=%d, want stopped=true and polls>0", stopped, polls)
@@ -414,7 +415,7 @@ func TestFlowRegisterRangeOverflow(t *testing.T) {
 		NumRegs:   6,
 		Code:      code,
 	}
-	if got := bytecode.TrimClear(f, 1, nil); got < 5 {
+	if got := bytecode.TrimClear(nil, f, 1); got < 5 {
 		t.Errorf("TrimClear = %d, want >= 5", got)
 	}
 }

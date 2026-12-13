@@ -199,7 +199,7 @@ func requireString(cx *engine.ExecutionContext, v storage.Value, what string) st
 	if !v.IsString() {
 		cx.ThrowTypeError(what + " must be a string, not " + cx.DisplayString(v))
 	}
-	return wtf8.ToValidUTF8Poll(cx.ToString(v), cx.Poll)
+	return wtf8.ToValidUTF8(cx, cx.ToString(v))
 }
 
 // toIntegerWithTruncation implements ToIntegerWithTruncation.
@@ -458,7 +458,7 @@ func toTimeZone(cx *engine.ExecutionContext, v storage.Value) temporal.TimeZone 
 	if str == "UTC" {
 		return temporal.UTC
 	}
-	name, off, isOff, err := temporal.ParseTemporalTimeZoneString(str, cx.Poll)
+	name, off, isOff, err := temporal.ParseTemporalTimeZoneString(cx, str)
 	check(err)
 	return must(temporal.TimeZoneFromIdentifier(name, off, isOff))
 }
@@ -491,13 +491,13 @@ func toCalendar(cx *engine.ExecutionContext, v storage.Value) string {
 
 // parseCalendarString implements ParseTemporalCalendarString.
 func parseCalendarString(cx *engine.ExecutionContext, s string) string {
-	if r, err := temporal.ParseISODateTime(s, cx.Poll, temporal.AnyGoal...); err == nil {
+	if r, err := temporal.ParseISODateTime(cx, s, temporal.AnyGoal...); err == nil {
 		if r.Calendar == "" {
 			return temporal.ISO8601
 		}
 		return r.Calendar
 	}
-	if !temporal.IsAnnotationValue(s, cx.Poll) {
+	if !temporal.IsAnnotationValue(cx, s) {
 		cx.ThrowRangeError("invalid calendar: " + cx.DisplayString(cx.NewString(wtf8.String(s))))
 	}
 	return s
@@ -589,7 +589,7 @@ func prepareCalendarFields(cx *engine.ExecutionContext, cal string, bag *storage
 		any = true
 		switch name {
 		case "era":
-			f.Era, f.HasEra = wtf8.ToValidUTF8Poll(cx.ToString(v), cx.Poll), true
+			f.Era, f.HasEra = wtf8.ToValidUTF8(cx, cx.ToString(v)), true
 		case "eraYear":
 			f.EraYear, f.HasEraYear = toIntegerWithTruncation(cx, v, name), true
 		case "year":
@@ -603,7 +603,7 @@ func prepareCalendarFields(cx *engine.ExecutionContext, cal string, bag *storage
 			if !p.IsString() {
 				cx.ThrowTypeError("monthCode must be a string")
 			}
-			s := wtf8.ToValidUTF8Poll(cx.ToString(p), cx.Poll)
+			s := wtf8.ToValidUTF8(cx, cx.ToString(p))
 			n, leap := must2(temporal.ParseMonthCode(s))
 			f.MonthCode, f.HasMonthCode = temporal.CreateMonthCode(n, leap), true
 		case "hour":
@@ -623,7 +623,7 @@ func prepareCalendarFields(cx *engine.ExecutionContext, cal string, bag *storage
 			if !p.IsString() {
 				cx.ThrowTypeError("offset must be a string")
 			}
-			s := wtf8.ToValidUTF8Poll(cx.ToString(p), cx.Poll)
+			s := wtf8.ToValidUTF8(cx, cx.ToString(p))
 			must(temporal.ParseDateTimeUTCOffset(s))
 			f.Offset, f.HasOffset = s, true
 		case "timeZone":

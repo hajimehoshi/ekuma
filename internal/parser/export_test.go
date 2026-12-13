@@ -70,5 +70,3 @@ func zero[T comparable](list []T) bool {
 }
 
 const NormalFunction = normalFunction
-
-var IsPropertyName = isPropertyNameWithoutPoll

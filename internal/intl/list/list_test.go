@@ -30,7 +30,7 @@ func TestListFormatElementPreservation(t *testing.T) {
 			for _, style := range styles {
 				fm := list.NewFormatter(l, typ, style)
 				for _, in := range inputs {
-					parts := fm.FormatPolled(in, nil)
+					parts := fm.Format(nil, in)
 					var elems []wtf8.String
 					for _, p := range parts {
 						if p.Type != "element" && p.Type != "literal" {
@@ -52,7 +52,7 @@ func TestListFormatElementPreservation(t *testing.T) {
 func TestListFormatHebrewLoneSurrogate(t *testing.T) {
 	fm := list.NewFormatter("he", "conjunction", "long")
 	loneHigh := wtf8.FromUTF16([]uint16{0xD800})
-	parts := fm.FormatPolled([]wtf8.String{"א", loneHigh}, nil)
+	parts := fm.Format(nil, []wtf8.String{"א", loneHigh})
 	want := []list.Part{
 		{Type: "element", Value: "א"},
 		{Type: "literal", Value: " ו-"},
@@ -67,10 +67,10 @@ func TestFormatLimited(t *testing.T) {
 	fm := list.NewFormatter("en-US", "conjunction", "long")
 	in := []wtf8.String{"a", "b", "c", "d"}
 	// "a, b, c, and d" produces 7 parts.
-	if parts, ok := fm.FormatLimited(in, 7, nil); !ok || len(parts) != 7 {
+	if parts, ok := fm.FormatLimited(nil, in, 7); !ok || len(parts) != 7 {
 		t.Errorf("FormatLimited(maxParts=7) = (%d parts, %v), want (7, true)", len(parts), ok)
 	}
-	if parts, ok := fm.FormatLimited(in, 6, nil); ok || parts != nil {
+	if parts, ok := fm.FormatLimited(nil, in, 6); ok || parts != nil {
 		t.Errorf("FormatLimited(maxParts=6) = (%d parts, %v), want (nil, false)", len(parts), ok)
 	}
 
@@ -81,13 +81,13 @@ func TestFormatLimited(t *testing.T) {
 		{"a", "b"},
 		{"a", "b", "c", "d"},
 	} {
-		if parts, ok := fm.FormatLimited(listIn, -1, nil); ok || parts != nil {
+		if parts, ok := fm.FormatLimited(nil, listIn, -1); ok || parts != nil {
 			t.Errorf("FormatLimited(len=%d, maxParts=-1) = (%d parts, %v), want (nil, false)", len(listIn), len(parts), ok)
 		}
 	}
 
 	// Zero maxParts accepts only an empty list and rejects non-empty lists in O(1).
-	if parts, ok := fm.FormatLimited(nil, 0, nil); !ok || len(parts) != 0 {
+	if parts, ok := fm.FormatLimited(nil, nil, 0); !ok || len(parts) != 0 {
 		t.Errorf("FormatLimited(empty, maxParts=0) = (%d parts, %v), want (0, true)", len(parts), ok)
 	}
 	for _, listIn := range [][]wtf8.String{
@@ -95,7 +95,7 @@ func TestFormatLimited(t *testing.T) {
 		{"a", "b"},
 		{"a", "b", "c", "d"},
 	} {
-		if parts, ok := fm.FormatLimited(listIn, 0, nil); ok || parts != nil {
+		if parts, ok := fm.FormatLimited(nil, listIn, 0); ok || parts != nil {
 			t.Errorf("FormatLimited(len=%d, maxParts=0) = (%d parts, %v), want (nil, false)", len(listIn), len(parts), ok)
 		}
 	}
@@ -107,7 +107,7 @@ func BenchmarkListFormat(b *testing.B) {
 		in := []wtf8.String{"apples", "bananas", "cherries", "dates", "elderberries"}
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = fm.FormatPolled(in, nil)
+			_ = fm.Format(nil, in)
 		}
 	})
 	b.Run("SpanishLongElement", func(b *testing.B) {
@@ -116,7 +116,7 @@ func BenchmarkListFormat(b *testing.B) {
 		in := []wtf8.String{"uno", "dos", longItem}
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = fm.FormatPolled(in, nil)
+			_ = fm.Format(nil, in)
 		}
 	})
 	b.Run("LargeList", func(b *testing.B) {
@@ -127,7 +127,7 @@ func BenchmarkListFormat(b *testing.B) {
 		}
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = fm.FormatPolled(in, nil)
+			_ = fm.Format(nil, in)
 		}
 	})
 }

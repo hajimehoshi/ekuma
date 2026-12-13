@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // pollRunes is the number of characters that a case mapping reads between two calls of its poll
@@ -38,18 +40,18 @@ func (ranges caseTable) lookup(r rune) *caseRange {
 }
 
 // ToUpperCase returns the full default uppercase mapping of a valid UTF-8 string.
-func ToUpperCase(s string, poll func()) string {
-	return mapCase(s, 0, len(s), true, poll)
+func ToUpperCase(poller poll.Poller, s string) string {
+	return mapCase(poller, s, 0, len(s), true)
 }
 
 // ToLowerCase maps s[start:end] to full default lowercase in the context of s.
 // s must be valid UTF-8 and both offsets must be rune boundaries.
 // A non-nil poll may interrupt a long mapping.
-func ToLowerCase(s string, start, end int, poll func()) string {
-	return mapCase(s, start, end, false, poll)
+func ToLowerCase(poller poll.Poller, s string, start, end int) string {
+	return mapCase(poller, s, start, end, false)
 }
 
-func mapCase(s string, start, end int, upper bool, poll func()) string {
+func mapCase(poller poll.Poller, s string, start, end int, upper bool) string {
 	ranges := lowerCaseRanges
 	if upper {
 		ranges = upperCaseRanges
@@ -58,8 +60,8 @@ func mapCase(s string, start, end int, upper bool, poll func()) string {
 	copied := start
 	var n int
 	for k, r := range s[start:end] {
-		if n++; poll != nil && n%pollRunes == 0 {
-			poll()
+		if n++; poller != nil && n%pollRunes == 0 {
+			poller.Poll()
 		}
 		if r < utf8.RuneSelf {
 			var mapped byte
@@ -95,7 +97,7 @@ func mapCase(s string, start, end int, upper bool, poll func()) string {
 		}
 		b.WriteString(s[copied:i])
 		switch {
-		case !upper && r == 'Σ' && isFinalSigma(s, i, poll):
+		case !upper && r == 'Σ' && isFinalSigma(poller, s, i):
 			b.WriteRune('ς')
 		case m.expansion != "":
 			b.WriteString(m.expansion)
@@ -113,19 +115,19 @@ func mapCase(s string, start, end int, upper bool, poll func()) string {
 
 // isFinalSigma reports whether the character at byte offset i of s satisfies the Final_Sigma
 // casing context. poll is as for [ToLowerCase].
-func isFinalSigma(s string, i int, poll func()) bool {
+func isFinalSigma(poller poll.Poller, s string, i int) bool {
 	_, size := utf8.DecodeRuneInString(s[i:])
-	return EndsWithCasedLetter(s[:i], poll) && !StartsWithCasedLetter(s[i+size:], poll)
+	return EndsWithCasedLetter(poller, s[:i]) && !StartsWithCasedLetter(poller, s[i+size:])
 }
 
 // EndsWithCasedLetter reports whether s ends in a cased letter after ignoring trailing
 // case-ignorable characters. poll is as for [ToLowerCase].
-func EndsWithCasedLetter(s string, poll func()) bool {
+func EndsWithCasedLetter(poller poll.Poller, s string) bool {
 	// A character that is both cased and case-ignorable counts as case-ignorable.
 	var n int
 	for len(s) > 0 {
-		if n++; n%pollRunes == 0 && poll != nil {
-			poll()
+		if n++; n%pollRunes == 0 && poller != nil {
+			poller.Poll()
 		}
 		r, size := utf8.DecodeLastRuneInString(s)
 		s = s[:len(s)-size]
@@ -139,11 +141,11 @@ func EndsWithCasedLetter(s string, poll func()) bool {
 
 // StartsWithCasedLetter reports whether s starts with a cased letter after ignoring leading
 // case-ignorable characters. poll is as for [ToLowerCase].
-func StartsWithCasedLetter(s string, poll func()) bool {
+func StartsWithCasedLetter(poller poll.Poller, s string) bool {
 	var n int
 	for _, r := range s {
-		if n++; n%pollRunes == 0 && poll != nil {
-			poll()
+		if n++; n%pollRunes == 0 && poller != nil {
+			poller.Poll()
 		}
 		if inCaseProperty(r, caseIgnorableBounds) {
 			continue

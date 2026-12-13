@@ -59,7 +59,7 @@ func RegExpExecKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 	}
 	m := q.realm.RegExpMatcher()
 	m.SetASCII(text, s.IsASCII())
-	caps := re.Match(m, text, from, q.realm)
+	caps := re.Match(q.realm, m, text, from)
 	if caps == nil {
 		if stateful {
 			q.SetRegExpLastIndex(r, storage.Number(0))
@@ -130,7 +130,7 @@ func RegExpTestKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 	}
 	m := q.realm.RegExpMatcher()
 	m.SetASCII(text, s.IsASCII())
-	caps := re.Match(m, text, from, q.realm)
+	caps := re.Match(q.realm, m, text, from)
 	if caps == nil {
 		if stateful {
 			q.SetRegExpLastIndex(r, storage.Number(0))
@@ -176,8 +176,8 @@ func findLiteral(s, literal wtf8.String, ascii bool, from int, flags regexp.Flag
 		start := from + gap
 		return start, start + len(literal)
 	}
-	start := from + wtf8.Len(s[byteOffset:byteOffset+gap])
-	return start, start + wtf8.Len(literal)
+	start := from + wtf8.Len(nil, s[byteOffset:byteOffset+gap])
+	return start, start + wtf8.Len(nil, literal)
 }
 
 func literalByteIndex(s, literal wtf8.String, sticky bool) int {
@@ -284,7 +284,7 @@ func isWellFormedBounded(s storage.Value) bool {
 	if s.StringByteLength() > maxRegExpKernelBytes {
 		return false
 	}
-	return wtf8.IsWellFormedPoll(s.RawObject().String(), nil)
+	return wtf8.IsWellFormed(nil, s.RawObject().String())
 }
 
 // wellFormedReplace reports whether s and its replacement text are well formed and within
@@ -342,8 +342,8 @@ func literalReplaceCapacity(textLen, litLen, repLen int) int {
 func recordLiteralMatch(q Context, r *storage.Object, s storage.Value, text wtf8.String, byteStart, byteEnd int) {
 	start, end := byteStart, byteEnd
 	if !s.IsASCII() {
-		start = wtf8.Len(text[:byteStart])
-		end = start + wtf8.Len(text[byteStart:byteEnd])
+		start = wtf8.Len(q.realm, text[:byteStart])
+		end = start + wtf8.Len(q.realm, text[byteStart:byteEnd])
 	}
 	q.recordRegExpMatch2(r, s, start, end)
 }
@@ -419,7 +419,7 @@ func replaceRegExp(q Context, r *storage.Object, re *regexp.Regexp, s storage.Va
 	}
 	m := q.realm.RegExpMatcher()
 	m.SetASCII(text, true)
-	caps := re.Match(m, text, 0, q.realm)
+	caps := re.Match(q.realm, m, text, 0)
 	if caps == nil {
 		return s
 	}
@@ -441,7 +441,7 @@ func replaceRegExp(q Context, r *storage.Object, re *regexp.Regexp, s storage.Va
 	q.SetRegExpLastIndex(r, storage.Number(float64(pos)))
 	if q.discard {
 		for pos <= len(text) {
-			caps = re.Match(m, text, pos, q.realm)
+			caps = re.Match(q.realm, m, text, pos)
 			if caps == nil {
 				break
 			}
@@ -456,7 +456,7 @@ func replaceRegExp(q Context, r *storage.Object, re *regexp.Regexp, s storage.Va
 		return storage.Undefined
 	}
 	if pos <= len(text) {
-		caps = re.Match(m, text, pos, q.realm)
+		caps = re.Match(q.realm, m, text, pos)
 	} else {
 		caps = nil
 	}
@@ -482,7 +482,7 @@ func replaceRegExp(q Context, r *storage.Object, re *regexp.Regexp, s storage.Va
 		if pos > len(text) {
 			break
 		}
-		caps = re.Match(m, text, pos, q.realm)
+		caps = re.Match(q.realm, m, text, pos)
 		if caps == nil {
 			break
 		}
@@ -755,7 +755,7 @@ func replaceRegExpSubst(q Context, r *storage.Object, re *regexp.Regexp, s stora
 	}
 	m := q.realm.RegExpMatcher()
 	m.SetASCII(text, true)
-	caps := re.Match(m, text, 0, q.realm)
+	caps := re.Match(q.realm, m, text, 0)
 	if caps == nil {
 		return s, true
 	}
@@ -790,7 +790,7 @@ func replaceRegExpSubst(q Context, r *storage.Object, re *regexp.Regexp, s stora
 			if pos > len(text) {
 				break
 			}
-			caps = re.Match(m, text, pos, q.realm)
+			caps = re.Match(q.realm, m, text, pos)
 			if caps == nil {
 				break
 			}
@@ -828,7 +828,7 @@ func replaceRegExpSubst(q Context, r *storage.Object, re *regexp.Regexp, s stora
 		if pos > len(text) {
 			break
 		}
-		caps = re.Match(m, text, pos, q.realm)
+		caps = re.Match(q.realm, m, text, pos)
 		if caps == nil {
 			break
 		}
@@ -934,7 +934,7 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 	var out []storage.Value
 	matched := false
 	for pos := 0; pos <= size; {
-		caps := re.Match(m, text, pos, q.realm)
+		caps := re.Match(q.realm, m, text, pos)
 		if caps == nil {
 			break
 		}

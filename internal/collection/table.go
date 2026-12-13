@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -219,7 +220,7 @@ func (t *Table) resizeSmall(n int) {
 
 // resizeStorage replaces the entry storage without changing the entries. Only the
 // blocks themselves can be shared with the old table until a rebuild succeeds.
-func (t *Table) resizeStorage(n int, poll func()) {
+func (t *Table) resizeStorage(poller poll.Poller, n int) {
 	if n <= blockSize {
 		if t.blocks != nil {
 			t.small = t.blocks[0][:]
@@ -237,8 +238,8 @@ func (t *Table) resizeStorage(n int, poll func()) {
 	}
 	const blocksPerPoll = storage.PollInterval / blockSize
 	for i := first; i < len(blocks); i++ {
-		if poll != nil && i%blocksPerPoll == blocksPerPoll-1 {
-			poll()
+		if poller != nil && i%blocksPerPoll == blocksPerPoll-1 {
+			poller.Poll()
 		}
 		blocks[i] = new([blockSize]entry)
 	}
@@ -285,15 +286,15 @@ func numberKey(n float64) uint64 {
 }
 
 // hashBigInt returns the hash of x from its sign and canonical magnitude words without allocating.
-func hashBigInt(x *big.Int, poll func()) uint32 {
+func hashBigInt(poller poll.Poller, x *big.Int) uint32 {
 	var h maphash.Hash
 	h.SetSeed(seed)
 	h.WriteByte(byte(x.Sign() + 1))
 	var buf [8]byte
 	const words = storage.PollInterval / (bits.UintSize / 8)
 	for i, w := range x.Bits() {
-		if i > 0 && i%words == 0 && poll != nil {
-			poll()
+		if i > 0 && i%words == 0 && poller != nil {
+			poller.Poll()
 		}
 		binary.LittleEndian.PutUint64(buf[:], uint64(w))
 		h.Write(buf[:])
@@ -307,22 +308,22 @@ func (t *Table) Size() int {
 }
 
 // find returns the index of the live entry with the key k, or -1.
-func (t *Table) find(k storage.Value, poll func()) int {
+func (t *Table) find(poller poll.Poller, k storage.Value) int {
 	switch {
 	case !t.indexed:
-		return t.scan(k, poll)
+		return t.scan(poller, k)
 	case k.IsNumber():
 		n := numberKey(k.Number())
 		i, _ := t.probeNumber(n, hashNumber(n))
 		return i
 	case hashed(k):
-		_, i, _ := t.locate(k, poll)
+		_, i, _ := t.locate(poller, k)
 		return i
 	}
 	var i int32
 	var ok bool
 	if k.IsString() {
-		t.budget.Charge(k.StringByteLength(), poll)
+		t.budget.Charge(poller, k.StringByteLength())
 		i, ok = t.strs[k.String()]
 	} else {
 		i, ok = t.objs[objKey(k)]
@@ -334,7 +335,7 @@ func (t *Table) find(k storage.Value, poll func()) int {
 }
 
 // locate returns the hash of the key k, which the slots locate, and what a probe for k returns.
-func (t *Table) locate(k storage.Value, poll func()) (h uint32, i int, s uint32) {
+func (t *Table) locate(poller poll.Poller, k storage.Value) (h uint32, i int, s uint32) {
 	if k.IsNumber() {
 		n := numberKey(k.Number())
 		h = hashNumber(n)
@@ -352,14 +353,14 @@ func (t *Table) locate(k storage.Value, poll func()) (h uint32, i int, s uint32)
 		return h, i, s
 	}
 	if !k.IsString() || k.StringByteLength() > shortKeyBytes {
-		t.chargeKey(k, poll)
+		t.chargeKey(poller, k)
 	}
-	h = hashKey(k, poll)
-	i, s = t.probe(k, h, poll)
+	h = hashKey(poller, k)
+	i, s = t.probe(poller, k, h)
 	return h, i, s
 }
 
-func (t *Table) chargeKey(k storage.Value, poll func()) {
+func (t *Table) chargeKey(poller poll.Poller, k storage.Value) {
 	var n int
 	if k.IsString() {
 		n = k.StringByteLength()
@@ -370,7 +371,7 @@ func (t *Table) chargeKey(k storage.Value, poll func()) {
 	}
 	if n > 64 {
 		t.longKeys = true
-		t.budget.Charge(n, poll)
+		t.budget.Charge(poller, n)
 	}
 }
 
@@ -424,7 +425,7 @@ func hashBigInt64(n int64) uint32 {
 
 // hashKey returns the hash of the key k, which the slots locate. Keys that are the same for
 // SameValueZero have the same hash.
-func hashKey(k storage.Value, poll func()) uint32 {
+func hashKey(poller poll.Poller, k storage.Value) uint32 {
 	switch {
 	case k.IsNumber():
 		return hashNumber(numberKey(k.Number()))
@@ -440,8 +441,8 @@ func hashKey(k storage.Value, poll func()) uint32 {
 			for len(s) > storage.PollInterval {
 				h.WriteString(string(s[:storage.PollInterval]))
 				s = s[storage.PollInterval:]
-				if poll != nil {
-					poll()
+				if poller != nil {
+					poller.Poll()
 				}
 			}
 			h.WriteString(string(s))
@@ -457,7 +458,7 @@ func hashKey(k storage.Value, poll func()) uint32 {
 		if n, ok := k.BigInt64(); ok {
 			return hashBigInt64(n)
 		}
-		return hashBigInt(k.BigInt(), poll)
+		return hashBigInt(poller, k.BigInt())
 	}
 }
 
@@ -559,7 +560,7 @@ func (t *Table) probeBigInt64(x int64, h uint32) (int, uint32) {
 }
 
 // probe is probeNumber for the other strings and BigInts that the slots locate.
-func (t *Table) probe(k storage.Value, h uint32, poll func()) (int, uint32) {
+func (t *Table) probe(poller poll.Poller, k storage.Value, h uint32) (int, uint32) {
 	slots, small, blocks := t.slots, t.small, t.blocks
 	mask := uint32(len(slots) - 1)
 	var firstTomb uint32
@@ -590,14 +591,14 @@ func (t *Table) probe(k storage.Value, h uint32, poll func()) (int, uint32) {
 			}
 			continue
 		}
-		if t.budget.SameValueZero(key, k, poll) {
+		if t.budget.SameValueZero(poller, key, k) {
 			return idx, s
 		}
 	}
 }
 
 // scan is find for a table that is not indexed.
-func (t *Table) scan(k storage.Value, poll func()) int {
+func (t *Table) scan(poller poll.Poller, k storage.Value) int {
 	entries := t.small[:t.n]
 	switch {
 	case k.IsNumber():
@@ -610,7 +611,7 @@ func (t *Table) scan(k storage.Value, poll func()) int {
 		}
 	case k.IsString(), k.IsBigInt():
 		for i := range entries {
-			if t.budget.SameValueZero(entries[i].key, k, poll) {
+			if t.budget.SameValueZero(poller, entries[i].key, k) {
 				return i
 			}
 		}
@@ -638,22 +639,22 @@ func slotCount(n int) int {
 
 // reindex locates every live entry again, with as many slots as the storage of the entries calls
 // for.
-func (t *Table) reindex(poll func()) {
+func (t *Table) reindex(poller poll.Poller) {
 	clear(t.strs)
 	clear(t.objs)
 	t.slots = emptySlots(t.slots, slotCount(t.capacity()))
 	mask := uint32(len(t.slots) - 1)
 	for i := range t.n {
-		if poll != nil && i%storage.PollInterval == storage.PollInterval-1 {
-			poll()
+		if poller != nil && i%storage.PollInterval == storage.PollInterval-1 {
+			poller.Poll()
 		}
 		e := t.at(i)
 		if e.deleted() {
 			continue
 		}
-		t.chargeKey(e.key, poll)
+		t.chargeKey(poller, e.key)
 		if hashed(e.key) {
-			h := hashKey(e.key, poll)
+			h := hashKey(poller, e.key)
 			s := h & mask
 			for t.slots[s].index != 0 {
 				s = (s + 1) & mask
@@ -671,7 +672,7 @@ func (t *Table) reindex(poll func()) {
 
 // growSlots moves the slots of the live entries into as many slots as the storage of the entries
 // calls for.
-func (t *Table) growSlots(capacity int, poll func()) {
+func (t *Table) growSlots(poller poll.Poller, capacity int) {
 	old := t.slots
 	want := slotCount(capacity)
 	if len(old) > 0 && len(old) <= 256 && want < 4*len(old) {
@@ -680,8 +681,8 @@ func (t *Table) growSlots(capacity int, poll func()) {
 	slots := make([]slot, want)
 	mask := uint32(len(slots) - 1)
 	for i, sl := range old {
-		if poll != nil && i%storage.PollInterval == storage.PollInterval-1 {
-			poll()
+		if poller != nil && i%storage.PollInterval == storage.PollInterval-1 {
+			poller.Poll()
 		}
 		if sl.index <= 0 || t.at(int(sl.index-1)).deleted() {
 			continue
@@ -707,8 +708,8 @@ func emptySlots(slots []slot, n int) []slot {
 }
 
 // Get returns the value of the entry with the key k.
-func (t *Table) Get(k storage.Value, poll func()) (storage.Value, bool) {
-	i := t.find(k, poll)
+func (t *Table) Get(poller poll.Poller, k storage.Value) (storage.Value, bool) {
+	i := t.find(poller, k)
 	if i < 0 {
 		return storage.Undefined, false
 	}
@@ -716,53 +717,53 @@ func (t *Table) Get(k storage.Value, poll func()) (storage.Value, bool) {
 }
 
 // Has reports whether the table has an entry with the key k.
-func (t *Table) Has(k storage.Value, poll func()) bool {
-	return t.find(k, poll) >= 0
+func (t *Table) Has(poller poll.Poller, k storage.Value) bool {
+	return t.find(poller, k) >= 0
 }
 
 // Set sets the value of the entry with the key k, appending a new entry when there is none.
 // A key -0 is stored as +0. It returns false if the table would exceed [MaxEntries].
-func (t *Table) Set(k, v storage.Value, poll func()) bool {
+func (t *Table) Set(poller poll.Poller, k, v storage.Value) bool {
 	if !t.indexed || !hashed(k) {
-		if i := t.find(k, poll); i >= 0 {
+		if i := t.find(poller, k); i >= 0 {
 			t.at(i).value = v
 			return true
 		}
-		return t.Append(k, v, poll)
+		return t.Append(poller, k, v)
 	}
-	h, i, s := t.locate(k, poll)
+	h, i, s := t.locate(poller, k)
 	if i >= 0 {
 		t.at(i).value = v
 		return true
 	}
-	return t.appendHashed(k, v, h, s, poll)
+	return t.appendHashed(poller, k, v, h, s)
 }
 
 // Add appends an entry whose key and value are k when the table has no entry with the key k.
 // A key -0 is stored as +0. It returns false if the table would exceed [MaxEntries].
-func (t *Table) Add(k storage.Value, poll func()) bool {
+func (t *Table) Add(poller poll.Poller, k storage.Value) bool {
 	if k.IsNumber() && k.Number() == 0 {
 		k = storage.Number(0)
 	}
 	if !t.indexed || !hashed(k) {
-		if t.find(k, poll) >= 0 {
+		if t.find(poller, k) >= 0 {
 			return true
 		}
-		return t.Append(k, k, poll)
+		return t.Append(poller, k, k)
 	}
-	h, i, s := t.locate(k, poll)
+	h, i, s := t.locate(poller, k)
 	if i >= 0 {
 		return true
 	}
-	return t.appendHashed(k, k, h, s, poll)
+	return t.appendHashed(poller, k, k, h, s)
 }
 
 // Append appends an entry with the key k, which the table must not have yet.
 // A key -0 is stored as +0. It returns false if the table would exceed [MaxEntries].
-func (t *Table) Append(k, v storage.Value, poll func()) bool {
+func (t *Table) Append(poller poll.Poller, k, v storage.Value) bool {
 	if t.indexed && hashed(k) {
-		h, _, s := t.locate(k, poll)
-		return t.appendHashed(k, v, h, s, poll)
+		h, _, s := t.locate(poller, k)
+		return t.appendHashed(poller, k, v, h, s)
 	}
 	if k.IsNumber() {
 		k = storage.Number(math.Float64frombits(numberKey(k.Number())))
@@ -770,19 +771,19 @@ func (t *Table) Append(k, v storage.Value, poll func()) bool {
 	if t.live >= MaxEntries() {
 		return false
 	}
-	t.makeRoom(poll)
+	t.makeRoom(poller)
 	if !t.indexed && t.live == smallSize {
 		// Hashing one of the original keys can be interrupted.
 		next := *t
-		next.reindex(poll)
+		next.reindex(poller)
 		*t = next
 		if hashed(k) {
-			h, _, s := t.locate(k, poll)
-			return t.appendHashed(k, v, h, s, poll)
+			h, _, s := t.locate(poller, k)
+			return t.appendHashed(poller, k, v, h, s)
 		}
 	}
 	if t.indexed {
-		t.chargeKey(k, poll)
+		t.chargeKey(poller, k)
 	}
 	*t.at(t.n) = entry{
 		key:   k,
@@ -798,7 +799,7 @@ func (t *Table) Append(k, v storage.Value, poll func()) bool {
 
 // appendHashed appends an entry with the key k of the hash h, which the table must not have
 // yet and whose probe ended at the slot s.
-func (t *Table) appendHashed(k, v storage.Value, h, s uint32, poll func()) bool {
+func (t *Table) appendHashed(poller poll.Poller, k, v storage.Value, h, s uint32) bool {
 	if k.IsNumber() {
 		// probeNumber compares the stored bits.
 		k = storage.Number(math.Float64frombits(numberKey(k.Number())))
@@ -806,8 +807,8 @@ func (t *Table) appendHashed(k, v storage.Value, h, s uint32, poll func()) bool 
 	if t.live >= MaxEntries() {
 		return false
 	}
-	if t.n == t.capacity() && t.makeRoom(poll) {
-		_, _, s = t.locate(k, poll)
+	if t.n == t.capacity() && t.makeRoom(poller) {
+		_, _, s = t.locate(poller, k)
 	}
 	*t.at(t.n) = entry{
 		key:   k,
@@ -823,45 +824,45 @@ func (t *Table) appendHashed(k, v storage.Value, h, s uint32, poll func()) bool 
 }
 
 // makeRoom makes room for one more entry, and reports whether the slots were rebuilt.
-func (t *Table) makeRoom(poll func()) bool {
+func (t *Table) makeRoom(poller poll.Poller) bool {
 	if t.n < t.capacity() {
 		return false
 	}
 	if dead := t.n - t.live; t.n >= MaxEntries() || dead >= minDeleted && dead >= t.live {
 		// The storage of the deleted entries makes the room.
-		t.compact(poll)
+		t.compact(poller)
 		return t.indexed
 	}
 	// Grow the index before adding storage so an interruption leaves both unchanged.
 	next := t.nextCapacity()
 	rebuilt := t.indexed && next > len(t.slots)/2
 	if rebuilt {
-		t.growSlots(next, poll)
+		t.growSlots(poller, next)
 	}
 	t.grow(next)
 	return rebuilt
 }
 
 // Delete deletes the entry with the key k and reports whether there was one.
-func (t *Table) Delete(k storage.Value, poll func()) bool {
+func (t *Table) Delete(poller poll.Poller, k storage.Value) bool {
 	// Check for a pending interruption before committing a deletion that may compact the table.
-	if t.n >= storage.PollInterval && poll != nil {
-		poll()
+	if t.n >= storage.PollInterval && poller != nil {
+		poller.Poll()
 	}
 	if t.indexed && hashed(k) {
-		_, i, s := t.locate(k, poll)
+		_, i, s := t.locate(poller, k)
 		if i < 0 {
 			return false
 		}
 		t.deleteSlot(s)
-		t.deleteAt(i, poll)
+		t.deleteAt(poller, i)
 		return true
 	}
-	i := t.find(k, poll)
+	i := t.find(poller, k)
 	if i < 0 {
 		return false
 	}
-	t.deleteAt(i, poll)
+	t.deleteAt(poller, i)
 	return true
 }
 
@@ -878,7 +879,7 @@ func (t *Table) deleteSlot(s uint32) {
 }
 
 // deleteAt deletes the live entry at the index i.
-func (t *Table) deleteAt(i int, poll func()) {
+func (t *Table) deleteAt(poller poll.Poller, i int) {
 	e := t.at(i)
 	if t.indexed && !hashed(e.key) {
 		t.mapUnindex(e.key)
@@ -897,7 +898,7 @@ func (t *Table) deleteAt(i int, poll func()) {
 	// Iterations skip the deleted entries before head at once, so a table whose deleted entries
 	// are mostly before head is compacted only to give up storage.
 	if dead := t.n - t.live; dead >= minDeleted && dead >= t.live && ((dead-t.head > 0 && dead-t.head >= t.live) || t.oversized()) {
-		t.compact(poll)
+		t.compact(poller)
 	}
 }
 
@@ -908,7 +909,7 @@ func (t *Table) oversized() bool {
 }
 
 // compact removes the deleted entries.
-func (t *Table) compact(poll func()) {
+func (t *Table) compact(poller poll.Poller) {
 	var removed []int32
 	if t.gen != nil && t.live > 0 {
 		removed = make([]int32, 0, t.n-t.live)
@@ -921,7 +922,7 @@ func (t *Table) compact(poll func()) {
 			room = max(2*t.live, 1)
 		}
 		var dst Table
-		removed = dst.copyLive(t, room, removed, poll)
+		removed = dst.copyLive(poller, t, room, removed)
 		dst.gen, dst.prevGen = t.gen, t.prevGen
 		*t = dst
 		t.finishCompaction(removed)
@@ -949,7 +950,7 @@ func (t *Table) compact(poll func()) {
 	// The maps keep their room until they are rebuilt.
 	shrink := t.oversized()
 	if shrink {
-		t.shrink(poll)
+		t.shrink(poller)
 	}
 	t.finishCompaction(removed)
 	if t.indexed {
@@ -957,7 +958,7 @@ func (t *Table) compact(poll func()) {
 			t.strs = withRoom(t.strs, len(t.strs))
 			t.objs = withRoom(t.objs, len(t.objs))
 		}
-		t.reindex(poll)
+		t.reindex(poller)
 	}
 }
 
@@ -1031,9 +1032,9 @@ func (t *Table) advanceGenerationCleared() {
 }
 
 // shrink moves the entries to storage with room for twice as many.
-func (t *Table) shrink(poll func()) {
+func (t *Table) shrink(poller poll.Poller) {
 	if want := 2 * t.n; want <= blockSize {
-		t.resizeStorage(want, poll)
+		t.resizeStorage(poller, want)
 		return
 	}
 	t.trimBlocks(2 * t.n)
@@ -1068,14 +1069,14 @@ func (t *Table) Clear() {
 
 // Keys returns the live keys in insertion order. poll, which may be nil, is called now and then
 // over many entries.
-func (t *Table) Keys(poll func()) []storage.Value {
+func (t *Table) Keys(poller poll.Poller) []storage.Value {
 	if t.live == 0 {
 		return nil
 	}
 	keys := make([]storage.Value, 0, t.live)
 	for i := t.head; i < t.n; i++ {
-		if poll != nil && i&(storage.PollInterval-1) == storage.PollInterval-1 {
-			poll()
+		if poller != nil && i&(storage.PollInterval-1) == storage.PollInterval-1 {
+			poller.Poll()
 		}
 		if e := t.at(i); !e.deleted() {
 			keys = append(keys, e.key)
@@ -1085,17 +1086,17 @@ func (t *Table) Keys(poll func()) []storage.Value {
 }
 
 // Clone returns a new table with the same entries. poll is as for [Table.copyFrom].
-func (t *Table) Clone(poll func()) *Table {
+func (t *Table) Clone(poller poll.Poller) *Table {
 	c := &Table{}
-	c.copyFrom(t, poll)
+	c.copyFrom(poller, t)
 	return c
 }
 
 // copyFrom copies the entries of src into the empty table t in order.
 // If poll panics, t is unchanged.
-func (t *Table) copyFrom(src *Table, poll func()) {
+func (t *Table) copyFrom(poller poll.Poller, src *Table) {
 	var dst Table
-	dst.copyLive(src, src.live, nil, poll)
+	dst.copyLive(poller, src, src.live, nil)
 	// An empty table can still have deleted entries and cursors positioned after them.
 	if t.n != 0 {
 		t.Clear()
@@ -1104,11 +1105,11 @@ func (t *Table) copyFrom(src *Table, poll func()) {
 	*t = dst
 }
 
-func (t *Table) copyLive(src *Table, room int, removed []int32, poll func()) []int32 {
-	t.resizeStorage(room, poll)
+func (t *Table) copyLive(poller poll.Poller, src *Table, room int, removed []int32) []int32 {
+	t.resizeStorage(poller, room)
 	for i := range src.n {
-		if poll != nil && i%storage.PollInterval == storage.PollInterval-1 {
-			poll()
+		if poller != nil && i%storage.PollInterval == storage.PollInterval-1 {
+			poller.Poll()
 		}
 		if e := src.at(i); !e.deleted() {
 			*t.at(t.n) = *e
@@ -1121,34 +1122,34 @@ func (t *Table) copyLive(src *Table, room int, removed []int32, poll func()) []i
 	if src.indexed {
 		t.strs = withRoom(src.strs, len(src.strs))
 		t.objs = withRoom(src.objs, len(src.objs))
-		t.reindex(poll)
+		t.reindex(poller)
 	}
 	return removed
 }
 
 // Reserve makes room for n entries in all, returning false if n exceeds [MaxEntries].
-func (t *Table) Reserve(n int, poll func()) bool {
+func (t *Table) Reserve(poller poll.Poller, n int) bool {
 	if n < 0 || n > MaxEntries() {
 		return false
 	}
 	if n <= t.capacity() {
 		return true
 	}
-	t.resize(n, poll)
+	t.resize(poller, n)
 	return true
 }
 
 // Trim gives up the room for entries that is mostly unused.
-func (t *Table) Trim(poll func()) {
+func (t *Table) Trim(poller poll.Poller) {
 	if t.capacity() >= 2*t.n+minDeleted {
-		t.resize(t.n, poll)
+		t.resize(poller, t.n)
 	}
 }
 
 // resize publishes new storage and its index together so a poll can interrupt either step.
-func (t *Table) resize(n int, poll func()) {
+func (t *Table) resize(poller poll.Poller, n int) {
 	next := *t
-	next.resizeStorage(n, poll)
+	next.resizeStorage(poller, n)
 	if t.indexed || next.blocks != nil {
 		share := func(kind int) int {
 			return int(int64(n) * int64(kind) / int64(max(t.live, 1)))
@@ -1156,7 +1157,7 @@ func (t *Table) resize(n int, poll func()) {
 		next.strs = withRoom(t.strs, share(len(t.strs)))
 		next.objs = withRoom(t.objs, share(len(t.objs)))
 		next.slots = nil
-		next.reindex(poll)
+		next.reindex(poller)
 	}
 	*t = next
 }
@@ -1193,10 +1194,10 @@ func (t *Table) NextDirect(c *Cursor) (key, value storage.Value, ok, fast bool) 
 	return e.key, e.value, true, true
 }
 
-// NextPolled returns the entry at the cursor c, which must have been created by [Table.Start] of t,
+// Next returns the entry at the cursor c, which must have been created by [Table.Start] of t,
 // and moves c past it, calling poll periodically when traversing long generation chains or runs of
 // deleted entries. It reports false when there is no entry left.
-func (t *Table) NextPolled(c *Cursor, poll func()) (key, value storage.Value, ok bool) {
+func (t *Table) Next(poller poll.Poller, c *Cursor) (key, value storage.Value, ok bool) {
 	if c.gen == t.gen && t.n == t.live {
 		i := c.pos
 		if i >= t.n {
@@ -1206,16 +1207,16 @@ func (t *Table) NextPolled(c *Cursor, poll func()) (key, value storage.Value, ok
 		c.pos = i + 1
 		return e.key, e.value, true
 	}
-	return t.nextAfterDeletion(c, poll)
+	return t.nextAfterDeletion(poller, c)
 }
 
-func (t *Table) nextAfterDeletion(c *Cursor, poll func()) (key, value storage.Value, ok bool) {
+func (t *Table) nextAfterDeletion(poller poll.Poller, c *Cursor) (key, value storage.Value, ok bool) {
 	var steps int
 	for c.gen.next != nil {
-		if poll != nil {
+		if poller != nil {
 			steps++
 			if steps&(storage.PollInterval-1) == 0 {
-				poll()
+				poller.Poll()
 			}
 		}
 		g := c.gen
@@ -1232,10 +1233,10 @@ func (t *Table) nextAfterDeletion(c *Cursor, poll func()) (key, value storage.Va
 	// The entries before head are deleted.
 	c.pos = max(c.pos, t.head)
 	for c.pos < t.n {
-		if poll != nil {
+		if poller != nil {
 			steps++
 			if steps&(storage.PollInterval-1) == 0 {
-				poll()
+				poller.Poll()
 			}
 		}
 		e := t.at(c.pos)

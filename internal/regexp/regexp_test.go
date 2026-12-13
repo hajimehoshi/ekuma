@@ -21,7 +21,7 @@ func mustCompile(t *testing.T, pattern, flags wtf8.String) *regexp.Regexp {
 	if err != nil {
 		t.Fatalf("ParseFlags(%q): %v", flags, err)
 	}
-	re, err := regexp.Compile(pattern, f, nil)
+	re, err := regexp.Compile(nil, pattern, f)
 	if err != nil {
 		t.Fatalf("Compile(%q, %q): %v", pattern, flags, err)
 	}
@@ -134,7 +134,7 @@ func TestMatch(t *testing.T) {
 	var m regexp.Matcher
 	for _, tc := range tests {
 		re := mustCompile(t, tc.pattern, tc.flags)
-		got := re.Match(&m, tc.input, tc.start, nil)
+		got := re.Match(nil, &m, tc.input, tc.start)
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("/%s/%s on %q from %d: got %v, want %v", tc.pattern, tc.flags, tc.input, tc.start, got, tc.want)
 		}
@@ -190,7 +190,7 @@ func TestUTF16(t *testing.T) {
 	var m regexp.Matcher
 	for _, tc := range tests {
 		re := mustCompile(t, tc.pattern, tc.flags)
-		got := re.Match(&m, tc.input, tc.start, nil)
+		got := re.Match(nil, &m, tc.input, tc.start)
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("/%q/%s on %q from %d: got %v, want %v", tc.pattern, tc.flags, tc.input, tc.start, got, tc.want)
 		}
@@ -226,7 +226,7 @@ func TestSyntaxErrors(t *testing.T) {
 	for _, tc := range tests {
 		f, err := regexp.ParseFlags(tc.flags)
 		if err == nil {
-			_, err = regexp.Compile(tc.pattern, f, nil)
+			_, err = regexp.Compile(nil, tc.pattern, f)
 		}
 		if !errors.Is(err, regexp.ErrSyntax) {
 			t.Errorf("/%.40s/%s: got %v, want a syntax error", tc.pattern, tc.flags, err)
@@ -244,8 +244,8 @@ func TestManyDuplicateNames(t *testing.T) {
 		fmt.Fprintf(&b, "(?<g>a%d)", i)
 	}
 	alts := wtf8.String(b.String())
-	vErr := regexp.Validate(alts, "", nil)
-	_, cErr := regexp.Compile(alts, 0, nil)
+	vErr := regexp.Validate(nil, alts, "")
+	_, cErr := regexp.Compile(nil, alts, 0)
 	if vErr != nil {
 		t.Errorf("Validate(groups in different alternatives): got %v, want nil", vErr)
 	}
@@ -253,8 +253,8 @@ func TestManyDuplicateNames(t *testing.T) {
 		t.Errorf("groups in different alternatives: Validate=%v, Compile=%v", vErr, cErr)
 	}
 	dup := "(?:" + alts + ")(?<g>b)"
-	vErr = regexp.Validate(dup, "", nil)
-	_, cErr = regexp.Compile(dup, 0, nil)
+	vErr = regexp.Validate(nil, dup, "")
+	_, cErr = regexp.Compile(nil, dup, 0)
 	if !errors.Is(vErr, regexp.ErrSyntax) {
 		t.Errorf("Validate(group after alternatives): got %v, want a syntax error", vErr)
 	}
@@ -275,10 +275,10 @@ func TestManyAlternatives(t *testing.T) {
 	}
 	re := mustCompile(t, wtf8.String(b.String()), "")
 	var m regexp.Matcher
-	if got := re.Find(&m, "x\u4E022y", 0, nil); got != nil {
+	if got := re.Find(nil, &m, "x\u4E022y", 0); got != nil {
 		t.Errorf("got %v, want no match", got)
 	}
-	if got := re.Find(&m, "x\u4E021", 0, nil); !slices.Equal(got, []int{1, 3}) {
+	if got := re.Find(nil, &m, "x\u4E021", 0); !slices.Equal(got, []int{1, 3}) {
 		t.Errorf("got %v, want [1 3]", got)
 	}
 }
@@ -293,7 +293,7 @@ func TestManyClassStrings(t *testing.T) {
 	b.WriteString("a]")
 	re := mustCompile(t, wtf8.String(b.String()), "v")
 	var m regexp.Matcher
-	if got := re.Find(&m, "-x99999-", 0, nil); !slices.Equal(got, []int{1, 7}) {
+	if got := re.Find(nil, &m, "-x99999-", 0); !slices.Equal(got, []int{1, 7}) {
 		t.Errorf("got %v, want [1 7]", got)
 	}
 }
@@ -323,12 +323,12 @@ func FuzzValidate(f *testing.F) {
 	}
 	flagSets := []wtf8.String{"", "i", "m", "s", "u", "iu", "v", "iv", "uv"}
 	f.Fuzz(func(t *testing.T, pattern string) {
-		p := wtf8.FromValidUTF8(pattern)
+		p := wtf8.FromValidUTF8(nil, pattern)
 		for _, flags := range flagSets {
-			got := regexp.Validate(p, flags, nil)
+			got := regexp.Validate(nil, p, flags)
 			fl, want := regexp.ParseFlags(flags)
 			if want == nil {
-				_, want = regexp.Compile(p, fl, nil)
+				_, want = regexp.Compile(nil, p, fl)
 			}
 			if !sameError(got, want) {
 				t.Errorf("Validate(%.40q, %q): got %v, want %v", pattern, flags, got, want)
@@ -382,7 +382,7 @@ func TestCompilePoll(t *testing.T) {
 					}
 				}
 			}()
-			regexp.Compile(tc.pattern, tc.flags, p)
+			regexp.Compile(p, tc.pattern, tc.flags)
 		}()
 		if p.n != 1 {
 			t.Errorf("/%.24s.../: Poll was called %d times, want 1", tc.pattern, p.n)
@@ -397,7 +397,7 @@ func TestCompilePoll(t *testing.T) {
 				}
 			}
 		}()
-		regexp.Validate(wtf8.String(strings.Repeat("a", 1<<20)), "", p)
+		regexp.Validate(p, wtf8.String(strings.Repeat("a", 1<<20)), "")
 	}()
 	if p.n != 1 {
 		t.Errorf("Validate: Poll was called %d times, want 1", p.n)
@@ -418,7 +418,7 @@ func TestPoll(t *testing.T) {
 			}
 		}()
 		var m regexp.Matcher
-		re.Match(&m, input, 0, p)
+		re.Match(p, &m, input, 0)
 	}()
 	if p.n != 1 {
 		t.Errorf("Poll was called %d times, want 1", p.n)
@@ -449,10 +449,10 @@ func TestMatchAfterStop(t *testing.T) {
 			}
 		}()
 		// The first attempt of a Matcher polls before it sets any capture.
-		mustCompile(t, "^(a)(?:b+)+$", "").Match(&m, "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbc", 0, &stopAtPoller{n: 1})
+		mustCompile(t, "^(a)(?:b+)+$", "").Match(&stopAtPoller{n: 1}, &m, "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbc", 0)
 		t.Fatal("the match was not stopped")
 	}()
-	if got, want := mustCompile(t, "(x)?a", "").Match(&m, "a", 0, nil), []int{0, 1, -1, -1}; !slices.Equal(got, want) {
+	if got, want := mustCompile(t, "(x)?a", "").Match(nil, &m, "a", 0), []int{0, 1, -1, -1}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
@@ -537,10 +537,10 @@ func TestPollLongScans(t *testing.T) {
 			var m regexp.Matcher
 			var p tickPoller
 			// The first attempt of a Matcher polls.
-			mustCompile(t, ".", "").Match(&m, "x", 0, &p)
+			mustCompile(t, ".", "").Match(&p, &m, "x", 0)
 			p.n = 0
 			for pos := 0; ; {
-				match := re.Match(&m, s, pos, &p)
+				match := re.Match(&p, &m, s, pos)
 				if match == nil {
 					break
 				}
@@ -566,7 +566,7 @@ func TestPollASCIIBacktrackAccounting(t *testing.T) {
 		var m regexp.Matcher
 		var p tickPoller
 		for range 20 {
-			if got := re.Match(&m, input, 0, &p); got != nil {
+			if got := re.Match(&p, &m, input, 0); got != nil {
 				t.Fatalf("Match(%q) = %v, want nil", input, got)
 			}
 		}
@@ -592,7 +592,7 @@ func TestPollASCIIFoldRun(t *testing.T) {
 	var m regexp.Matcher
 	var p tickPoller
 	for range 64 {
-		if got := re.Match(&m, input, 0, &p); got != nil {
+		if got := re.Match(&p, &m, input, 0); got != nil {
 			t.Errorf("Match = %v, want nil", got)
 		}
 	}
@@ -654,10 +654,10 @@ func TestPollStarLongAccounting(t *testing.T) {
 				input := wtf8.String(strings.Repeat("a", tc.inputLen) + mode.suffix)
 				var m regexp.Matcher
 				var p tickPoller
-				warmup.Match(&m, "a", 0, &p)
+				warmup.Match(&p, &m, "a", 0)
 				p.n = 0
 
-				got := re.Match(&m, input, 0, &p)
+				got := re.Match(&p, &m, input, 0)
 				if got == nil {
 					t.Fatalf("Match failed, want match")
 				}
@@ -667,7 +667,7 @@ func TestPollStarLongAccounting(t *testing.T) {
 
 				before := p.n
 				for range 100 {
-					if warmup.Match(&m, "a", 0, &p) == nil {
+					if warmup.Match(&p, &m, "a", 0) == nil {
 						t.Fatalf("follow-up Match failed")
 					}
 				}
@@ -722,7 +722,7 @@ func TestLongScans(t *testing.T) {
 		} {
 			re := mustCompile(t, wtf8.String(strings.ReplaceAll(tc.pattern, "C", c)), "u")
 			var m regexp.Matcher
-			if re.Match(&m, wtf8.String(tc.input), 0, nil) == nil {
+			if re.Match(nil, &m, wtf8.String(tc.input), 0) == nil {
 				t.Errorf("/%s/ with %s: no match", tc.pattern, c)
 				continue
 			}
@@ -760,7 +760,7 @@ func FuzzRequiredLiteral(f *testing.F) {
 	f.Add(`(?<=b)(?:a|日本)x`, "b日本x")
 	flagSets := []wtf8.String{"", "g", "i", "m", "s", "u", "y", "iu", "uy", "v", "iv"}
 	f.Fuzz(func(t *testing.T, pattern, input string) {
-		p := wtf8.FromValidUTF8(pattern)
+		p := wtf8.FromValidUTF8(nil, pattern)
 		// \x01 and \x02 stand for lone surrogates.
 		var us []uint16
 		for _, r := range input {
@@ -796,22 +796,22 @@ func FuzzRequiredLiteral(f *testing.F) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			re, err := regexp.Compile(p, fl, nil)
+			re, err := regexp.Compile(nil, p, fl)
 			if err != nil {
 				continue
 			}
-			ref, err := regexp.Compile("(?:"+p+`)|[^\s\S]`, fl, nil)
+			ref, err := regexp.Compile(nil, "(?:"+p+`)|[^\s\S]`, fl)
 			if err != nil {
 				continue
 			}
 			for start := 0; start <= len(us); start++ {
-				got := slices.Clone(re.Match(&m, s, start, poller))
-				want := ref.Match(&m, s, start, poller)
+				got := slices.Clone(re.Match(poller, &m, s, start))
+				want := ref.Match(poller, &m, s, start)
 				if !slices.Equal(got, want) {
 					t.Errorf("Match /%s/%s on %q from %d: got %v, want %v", pattern, flags, input, start, got, want)
 				}
-				got = slices.Clone(re.Find(&m, s, start, poller))
-				want = ref.Find(&m, s, start, poller)
+				got = slices.Clone(re.Find(poller, &m, s, start))
+				want = ref.Find(poller, &m, s, start)
 				if !slices.Equal(got, want) {
 					t.Errorf("Find /%s/%s on %q from %d: got %v, want %v", pattern, flags, input, start, got, want)
 				}
@@ -848,7 +848,7 @@ func TestEmptyRepeatLargeMin(t *testing.T) {
 		{`(|a){2147483647}b`, "", "aab", []int{0, 3, 1, 2}},
 	} {
 		re := mustCompile(t, tc.pattern, tc.flags)
-		got := re.Match(&m, tc.input, 0, nil)
+		got := re.Match(nil, &m, tc.input, 0)
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("/%s/%s on %q: got %v, want %v", tc.pattern, tc.flags, tc.input, got, tc.want)
 		}
@@ -865,7 +865,7 @@ func TestEmptyRepeatLargeMin(t *testing.T) {
 				}
 			}
 		}()
-		re.Match(&m, "xb", 0, p)
+		re.Match(p, &m, "xb", 0)
 	}()
 	if p.n != 1 {
 		t.Errorf("failing huge-min repeat: Poll called %d times, want 1", p.n)
@@ -876,7 +876,7 @@ func TestResultsNonASCIIOrderAndPoll(t *testing.T) {
 	var m regexp.Matcher
 	// Nested, out-of-order (lookbehind), duplicate, and middle-of-surrogate-pair captures.
 	re := mustCompile(t, `((?:(?<=(α))(.)))`, "")
-	got := re.Match(&m, "α😀", 0, nil)
+	got := re.Match(nil, &m, "α😀", 0)
 	// "α" is 1 unit (0..1), "😀" without /u is 2 units; '.' matches high surrogate (1..2).
 	want := []int{1, 2, 1, 2, 0, 1, 1, 2}
 	if !slices.Equal(got, want) {
@@ -887,7 +887,7 @@ func TestResultsNonASCIIOrderAndPoll(t *testing.T) {
 	const depth = 300
 	nested := mustCompile(t, wtf8.String(strings.Repeat("(", depth)+".+"+strings.Repeat(")", depth)), "")
 	subj := wtf8.String("α" + strings.Repeat("a", 50000))
-	got = nested.Match(&m, subj, 0, nil)
+	got = nested.Match(nil, &m, subj, 0)
 	if len(got) != 2*(depth+1) || got[0] != 0 || got[1] != 50001 || got[2*depth] != 0 || got[2*depth+1] != 50001 {
 		t.Fatalf("nested non-ASCII match unexpected: len=%d first=%v last=%v", len(got), got[:2], got[len(got)-2:])
 	}
@@ -941,7 +941,7 @@ func TestIndexFoldASCIIFallback(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			re := mustCompile(t, tc.pattern, "i")
-			got := re.Match(&m, tc.input, 0, nil)
+			got := re.Match(nil, &m, tc.input, 0)
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("got %v, want %v", got, tc.want)
 			}
@@ -960,7 +960,7 @@ func TestIndexFoldASCIIFallback(t *testing.T) {
 				}
 			}
 		}()
-		re.Match(&m, longInput, 0, p)
+		re.Match(p, &m, longInput, 0)
 	}()
 	if p.n != 1 {
 		t.Errorf("KMP fallback: Poll called %d times, want 1", p.n)
@@ -1029,7 +1029,7 @@ func TestStringPropertyCache(t *testing.T) {
 			for range 3 {
 				for _, tc := range patterns {
 					re := mustCompile(t, tc.pattern, tc.flags)
-					got := re.Match(&m, tc.input, 0, nil)
+					got := re.Match(nil, &m, tc.input, 0)
 					if !slices.Equal(got, tc.want) {
 						t.Errorf("/%s/%s on %q: got %v, want %v", tc.pattern, tc.flags, tc.input, got, tc.want)
 					}
@@ -1044,12 +1044,12 @@ func TestMatchOutOfRangeStart(t *testing.T) {
 	re := mustCompile(t, "$", "")
 	var m regexp.Matcher
 	for _, input := range []wtf8.String{"abc", "α😀"} {
-		n := wtf8.Len(input)
+		n := wtf8.Len(nil, input)
 		for _, start := range []int{-10, -1, n + 1, n + 100} {
-			if got := re.Match(&m, input, start, nil); got != nil {
+			if got := re.Match(nil, &m, input, start); got != nil {
 				t.Errorf("Match(%q, %d) = %v, want nil", input, start, got)
 			}
-			if got := re.Find(&m, input, start, nil); got != nil {
+			if got := re.Find(nil, &m, input, start); got != nil {
 				t.Errorf("Find(%q, %d) = %v, want nil", input, start, got)
 			}
 		}
@@ -1072,12 +1072,12 @@ func TestNestedQuantifiersWidthMemoizedAndPolled(t *testing.T) {
 	for range depth {
 		b.WriteString(")+")
 	}
-	re, err := regexp.Compile(wtf8.String(b.String()), 0, nil)
+	re, err := regexp.Compile(nil, wtf8.String(b.String()), 0)
 	if err != nil {
 		t.Fatalf("Compile failed: %v", err)
 	}
 	var m regexp.Matcher
-	if got := re.Match(&m, "a", 0, nil); !slices.Equal(got, []int{0, 1}) {
+	if got := re.Match(nil, &m, "a", 0); !slices.Equal(got, []int{0, 1}) {
 		t.Errorf("Match(\"a\") = %v, want [0 1]", got)
 	}
 }
@@ -1086,18 +1086,18 @@ func TestFirstSetSkipsAfterAnyAndPolls(t *testing.T) {
 	// Many large Unicode classes after an "any" branch (lookahead) or in an optional sequence
 	// should compile cleanly and invoke poll proportionally.
 	pat := wtf8.String(`(?:(?=a)|` + strings.Repeat(`\p{L}|`, 40) + `z)`)
-	re, err := regexp.Compile(pat, regexp.FlagUnicode, nil)
+	re, err := regexp.Compile(nil, pat, regexp.FlagUnicode)
 	if err != nil {
 		t.Fatalf("Compile(alt) failed: %v", err)
 	}
 	var m regexp.Matcher
-	if got := re.Match(&m, "a", 0, nil); !slices.Equal(got, []int{0, 0}) {
+	if got := re.Match(nil, &m, "a", 0); !slices.Equal(got, []int{0, 0}) {
 		t.Errorf("Match(\"a\") = %v, want [0 0]", got)
 	}
 
 	seqPat := wtf8.String(strings.Repeat(`\p{L}?`, 200))
 	var p tickPoller
-	if _, err := regexp.Compile(seqPat, regexp.FlagUnicode, &p); err != nil {
+	if _, err := regexp.Compile(&p, seqPat, regexp.FlagUnicode); err != nil {
 		t.Fatalf("Compile(seq) failed: %v", err)
 	}
 	if p.n < 4 {
@@ -1166,7 +1166,7 @@ func TestClassEscapeCaseFold(t *testing.T) {
 	var m regexp.Matcher
 	for _, tc := range tests {
 		re := mustCompile(t, tc.pattern, tc.flags)
-		got := re.Match(&m, tc.input, 0, nil)
+		got := re.Match(nil, &m, tc.input, 0)
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("/%s/%s on %q: got %v, want %v", tc.pattern, tc.flags, tc.input, got, tc.want)
 		}
@@ -1178,7 +1178,7 @@ func TestDefaultMaxStackLargeMatch(t *testing.T) {
 	// 400,000 characters exceeds the former 1<<20 cap (~259k) and fits in 2<<20 (~518k).
 	input := wtf8.String(strings.Repeat("ab", 200000) + "x")
 	var m regexp.Matcher
-	got := re.Match(&m, input, 0, nil)
+	got := re.Match(nil, &m, input, 0)
 	if !slices.Equal(got, []int{0, 400001, 399999, 400000}) {
 		t.Errorf("got %v, want [0 400001 399999 400000]", got)
 	}
@@ -1190,14 +1190,14 @@ func TestDefaultMaxStackLargeMatch(t *testing.T) {
 		defer func() {
 			panicked = recover()
 		}()
-		re.Match(&m, wtf8.String(strings.Repeat("a", 500)+"x"), 0, nil)
+		re.Match(nil, &m, wtf8.String(strings.Repeat("a", 500)+"x"), 0)
 	}()
 	if panicked != regexp.ErrStackOverflow {
 		t.Errorf("reused Matcher with lowered MaxStack: panic = %v, want ErrStackOverflow", panicked)
 	}
 }
 
-func matchRecoverOverflow(re *regexp.Regexp, m *regexp.Matcher, s wtf8.String, start int, poller regexp.Poller) (got []int, overflow, stopped bool) {
+func matchRecoverOverflow(poller regexp.Poller, re *regexp.Regexp, m *regexp.Matcher, s wtf8.String, start int) (got []int, overflow, stopped bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			if err, ok := r.(error); ok && errors.Is(err, regexp.ErrStackOverflow) {
@@ -1211,7 +1211,7 @@ func matchRecoverOverflow(re *regexp.Regexp, m *regexp.Matcher, s wtf8.String, s
 			panic(r)
 		}
 	}()
-	return slices.Clone(re.Match(m, s, start, poller)), false, false
+	return slices.Clone(re.Match(poller, m, s, start)), false, false
 }
 
 func TestMaxStackGrowthAndOverflow(t *testing.T) {
@@ -1220,7 +1220,7 @@ func TestMaxStackGrowthAndOverflow(t *testing.T) {
 		// 19 chars need ~76 frames: initial 64 doubles to 128, clamped to MaxStack=100.
 		var m regexp.Matcher
 		m.MaxStack = 100
-		got, overflow, _ := matchRecoverOverflow(re, &m, wtf8.String(strings.Repeat("a", 19)+"x"), 0, nil)
+		got, overflow, _ := matchRecoverOverflow(nil, re, &m, wtf8.String(strings.Repeat("a", 19)+"x"), 0)
 		if overflow {
 			t.Errorf("unexpected ErrStackOverflow")
 		}
@@ -1237,7 +1237,7 @@ func TestMaxStackGrowthAndOverflow(t *testing.T) {
 
 		var m regexp.Matcher
 		m.MaxStack = 150
-		got, overflow, _ := matchRecoverOverflow(re, &m, "x", 0, nil)
+		got, overflow, _ := matchRecoverOverflow(nil, re, &m, "x", 0)
 		if overflow {
 			t.Errorf("repEnd growth with MaxStack=150: unexpected ErrStackOverflow")
 		}
@@ -1248,7 +1248,7 @@ func TestMaxStackGrowthAndOverflow(t *testing.T) {
 		// With MaxStack=64, len(stack) reaches 63 before repEnd needs 2 frames (65 > 64).
 		var mOver regexp.Matcher
 		mOver.MaxStack = 64
-		_, overflow, _ = matchRecoverOverflow(re, &mOver, "x", 0, nil)
+		_, overflow, _ = matchRecoverOverflow(nil, re, &mOver, "x", 0)
 		if !overflow {
 			t.Errorf("repEnd with MaxStack=64: did not panic with ErrStackOverflow")
 		}
@@ -1259,7 +1259,7 @@ func TestMaxStackGrowthAndOverflow(t *testing.T) {
 		re := mustCompile(t, pat, "")
 		var m regexp.Matcher
 		m.MaxStack = 64
-		_, overflow, _ := matchRecoverOverflow(re, &m, "a", 0, nil)
+		_, overflow, _ := matchRecoverOverflow(nil, re, &m, "a", 0)
 		if !overflow {
 			t.Errorf("setCap overflow: did not panic with ErrStackOverflow")
 		}
@@ -1270,7 +1270,7 @@ func TestMaxStackGrowthAndOverflow(t *testing.T) {
 		re := mustCompile(t, pat, "")
 		var m regexp.Matcher
 		m.MaxStack = 64
-		_, overflow, _ := matchRecoverOverflow(re, &m, "a", 0, nil)
+		_, overflow, _ := matchRecoverOverflow(nil, re, &m, "a", 0)
 		if !overflow {
 			t.Errorf("setReg overflow: did not panic with ErrStackOverflow")
 		}
@@ -1280,7 +1280,7 @@ func TestMaxStackGrowthAndOverflow(t *testing.T) {
 		re := mustCompile(t, `^(.|\n)*x`, "")
 		input := wtf8.String("é" + strings.Repeat("a", 200) + "x")
 		var m regexp.Matcher
-		got, overflow, _ := matchRecoverOverflow(re, &m, input, 0, nil)
+		got, overflow, _ := matchRecoverOverflow(nil, re, &m, input, 0)
 		if overflow {
 			t.Fatalf("initial non-ASCII match: unexpected ErrStackOverflow")
 		}
@@ -1289,7 +1289,7 @@ func TestMaxStackGrowthAndOverflow(t *testing.T) {
 		}
 
 		m.MaxStack = 100
-		_, overflow, _ = matchRecoverOverflow(re, &m, input, 0, nil)
+		_, overflow, _ = matchRecoverOverflow(nil, re, &m, input, 0)
 		if !overflow {
 			t.Errorf("reused Matcher non-ASCII match with MaxStack=100: did not panic with ErrStackOverflow")
 		}
@@ -1321,7 +1321,7 @@ func FuzzMaxStack(f *testing.F) {
 	f.Add(strings.Repeat("(", 20)+"a"+strings.Repeat(")", 20), "a", uint16(16))
 	flagSets := []wtf8.String{"", "i", "m", "s", "u", "v"}
 	f.Fuzz(func(t *testing.T, pattern, input string, smallLimit uint16) {
-		p := wtf8.FromValidUTF8(pattern)
+		p := wtf8.FromValidUTF8(nil, pattern)
 		var us []uint16
 		for _, r := range input {
 			switch r {
@@ -1347,13 +1347,13 @@ func FuzzMaxStack(f *testing.F) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			re, err := regexp.Compile(p, fl, nil)
+			re, err := regexp.Compile(nil, p, fl)
 			if err != nil {
 				continue
 			}
 			for start := 0; start <= len(us); start++ {
 				m.MaxStack = 0
-				first, overflow1, stopped1 := matchRecoverOverflow(re, &m, s, start, poller)
+				first, overflow1, stopped1 := matchRecoverOverflow(poller, re, &m, s, start)
 				if stopped1 {
 					t.Skip("too slow")
 				}
@@ -1362,7 +1362,7 @@ func FuzzMaxStack(f *testing.F) {
 				}
 
 				m.MaxStack = limit
-				second, overflow2, stopped2 := matchRecoverOverflow(re, &m, s, start, poller)
+				second, overflow2, stopped2 := matchRecoverOverflow(poller, re, &m, s, start)
 				if stopped2 {
 					t.Skip("too slow")
 				}
@@ -1371,7 +1371,7 @@ func FuzzMaxStack(f *testing.F) {
 				}
 
 				m.MaxStack = 0
-				third, overflow3, stopped3 := matchRecoverOverflow(re, &m, s, start, poller)
+				third, overflow3, stopped3 := matchRecoverOverflow(poller, re, &m, s, start)
 				if stopped3 {
 					t.Skip("too slow")
 				}
@@ -1407,7 +1407,7 @@ func TestStarMaxInt32Limit(t *testing.T) {
 		},
 	} {
 		re := mustCompile(t, tc.pattern, "")
-		got := re.Match(&m, tc.input, 0, nil)
+		got := re.Match(nil, &m, tc.input, 0)
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("/%s/ on %q: got %v, want %v", tc.pattern, tc.input, got, tc.want)
 		}
@@ -1420,11 +1420,11 @@ func TestFoldedLiteralRuns(t *testing.T) {
 	prefix := strings.Repeat("a", n-1)
 	re := mustCompile(t, wtf8.String("(?<="+prefix+"😀)bC"), "i")
 	var m regexp.Matcher
-	if got := re.Match(&m, wtf8.String(prefix+"😀Bc"), 0, nil); !slices.Equal(got, []int{n + 1, n + 3}) {
+	if got := re.Match(nil, &m, wtf8.String(prefix+"😀Bc"), 0); !slices.Equal(got, []int{n + 1, n + 3}) {
 		t.Errorf("lookbehind: %v", got)
 	}
 	re = mustCompile(t, "^(?:ks)+$", "iu")
-	if got := re.Match(&m, "KſKS", 0, nil); !slices.Equal(got, []int{0, 4}) {
+	if got := re.Match(nil, &m, "KſKS", 0); !slices.Equal(got, []int{0, 4}) {
 		t.Errorf("Unicode fold: %v", got)
 	}
 }
@@ -1433,14 +1433,14 @@ func TestUnicodeSetsStringPropertyLimit(t *testing.T) {
 	// A single \p{RGI_Emoji} compiles and matches multi-rune emoji sequences.
 	re := mustCompile(t, `\p{RGI_Emoji}`, "v")
 	var m regexp.Matcher
-	if got := re.Match(&m, "a\U0001F469\u200D\U0001F4BBb", 0, nil); !slices.Equal(got, []int{1, 6}) {
+	if got := re.Match(nil, &m, "a\U0001F469\u200D\U0001F4BBb", 0); !slices.Equal(got, []int{1, 6}) {
 		t.Errorf("Match(RGI_Emoji) = %v, want [1 6]", got)
 	}
 	// Repeating \p{RGI_Emoji} past the node/instruction limit fails cleanly with a syntax error
 	// in both Validate and Compile.
 	pat := wtf8.String(strings.Repeat(`\p{RGI_Emoji}`, 200))
-	vErr := regexp.Validate(pat, "v", nil)
-	_, cErr := regexp.Compile(pat, regexp.FlagUnicodeSets, nil)
+	vErr := regexp.Validate(nil, pat, "v")
+	_, cErr := regexp.Compile(nil, pat, regexp.FlagUnicodeSets)
 	if !errors.Is(cErr, regexp.ErrSyntax) {
 		t.Errorf("Compile(repeated RGI_Emoji) error = %v, want ErrSyntax", cErr)
 	}
@@ -1505,8 +1505,8 @@ func TestValidateCompileSizeParity(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ParseFlags(%q): %v", tc.flags, err)
 			}
-			vErr := regexp.Validate(tc.pattern, tc.flags, nil)
-			_, cErr := regexp.Compile(tc.pattern, f, nil)
+			vErr := regexp.Validate(nil, tc.pattern, tc.flags)
+			_, cErr := regexp.Compile(nil, tc.pattern, f)
 			if tc.wantErr {
 				if !errors.Is(cErr, regexp.ErrSyntax) {
 					t.Errorf("Compile error = %v, want ErrSyntax", cErr)
@@ -1525,7 +1525,7 @@ func TestRepeatedClassPropertyCompactionAndPoll(t *testing.T) {
 	for _, flags := range []regexp.Flags{regexp.FlagUnicode, regexp.FlagUnicodeSets} {
 		pat := wtf8.String("[" + strings.Repeat(`\p{CWCM}`, 2000) + "]")
 		var p tickPoller
-		re, err := regexp.Compile(pat, flags, &p)
+		re, err := regexp.Compile(&p, pat, flags)
 		if err != nil {
 			t.Fatalf("Compile(flags=%s) failed: %v", flags, err)
 		}
@@ -1533,10 +1533,10 @@ func TestRepeatedClassPropertyCompactionAndPoll(t *testing.T) {
 			t.Errorf("Compile(flags=%s) polls = 0, want > 0", flags)
 		}
 		var m regexp.Matcher
-		if got := re.Match(&m, "a", 0, nil); !slices.Equal(got, []int{0, 1}) {
+		if got := re.Match(nil, &m, "a", 0); !slices.Equal(got, []int{0, 1}) {
 			t.Errorf("Match(flags=%s, \"a\") = %v, want [0 1]", flags, got)
 		}
-		if got := re.Match(&m, "0", 0, nil); got != nil {
+		if got := re.Match(nil, &m, "0", 0); got != nil {
 			t.Errorf("Match(flags=%s, \"0\") = %v, want nil", flags, got)
 		}
 
@@ -1548,7 +1548,7 @@ func TestRepeatedClassPropertyCompactionAndPoll(t *testing.T) {
 		var got any
 		func() {
 			defer func() { got = recover() }()
-			_, _ = regexp.Compile(pat, flags, &cp)
+			_, _ = regexp.Compile(&cp, pat, flags)
 		}()
 		if got != stop {
 			t.Errorf("Compile(flags=%s) cancel recover = %v, want %v", flags, got, stop)

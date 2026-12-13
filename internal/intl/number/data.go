@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
 
@@ -249,22 +250,22 @@ type PluralIdentity struct {
 // rule selection, the compact exponent (0 for other notations), and an uncapped identity for
 // equality comparison in ResolvePluralRange.
 func (pf *PluralFormatter) formatWithIdentity(x Decimal) (string, int, PluralIdentity) {
-	return pf.FormatWithIdentityPolled(x, nil)
+	return pf.FormatWithIdentity(nil, x)
 }
 
-// FormatWithIdentityPolled is [PluralFormatter.formatWithIdentity] with periodic cancellation
+// FormatWithIdentity is [PluralFormatter.formatWithIdentity] with periodic cancellation
 // checks via poll.
-func (pf *PluralFormatter) FormatWithIdentityPolled(x Decimal, poll func()) (string, int, PluralIdentity) {
+func (pf *PluralFormatter) FormatWithIdentity(poller poll.Poller, x Decimal) (string, int, PluralIdentity) {
 	if pf.o.Notation == "" || pf.o.Notation == "standard" {
-		s, _ := pf.o.Digits.FormatToStringPolled(x, poll)
+		s, _ := pf.o.Digits.FormatToString(poller, x)
 		return s, 0, PluralIdentity{mantissa: s}
 	}
 	f := Formatter{
 		o:       &pf.o,
 		compact: pf.compact,
 	}
-	exp, _ := f.computeExponent(x, poll)
-	s, rounded := pf.o.Digits.FormatToStringPolled(x.scale(-exp), poll)
+	exp, _ := f.computeExponent(poller, x)
+	s, rounded := pf.o.Digits.FormatToString(poller, x.scale(-exp))
 	if rounded.isZero() {
 		return s, 0, PluralIdentity{mantissa: s}
 	}

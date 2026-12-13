@@ -489,7 +489,7 @@ func (r *RealmPart) densify(o *Object) {
 	var newElems []Value
 	if end > 0 {
 		newElems = make([]Value, int(end))
-		CopyPolled(&r.Poller, newElems, o.elems)
+		Copy(&r.Poller, newElems, o.elems)
 		for i := len(o.elems); i < int(end); i++ {
 			r.PollAtIndex(int64(i))
 			newElems[i] = Hole

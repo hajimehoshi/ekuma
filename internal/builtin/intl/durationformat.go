@@ -139,7 +139,7 @@ func toDurationRecord(cx *engine.ExecutionContext, v storage.Value) duration.Dur
 		if !v.IsString() {
 			cx.ThrowTypeError("a duration must be an object or a string")
 		}
-		d, err := temporal.ParseTemporalDurationString(wtf8.ToValidUTF8Poll(cx.ToString(v), cx.Poll), cx.Poll)
+		d, err := temporal.ParseTemporalDurationString(cx, wtf8.ToValidUTF8(cx, cx.ToString(v)))
 		if err != nil {
 			cx.ThrowRangeError("invalid duration: " + cx.DisplayString(v))
 		}

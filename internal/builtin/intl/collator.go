@@ -12,6 +12,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/intl/collate"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -33,16 +34,16 @@ type collatorData struct {
 
 // compare implements CompareStrings.
 func (cd *collatorData) compare(cx *engine.ExecutionContext, x, y wtf8.String) int {
-	return cd.c.ComparePolled(x, y, cx.Poll)
+	return cd.c.Compare(cx, x, y)
 }
 
 // sortCollationTypes returns the sort collations supported by l, with the default first.
 func sortCollationTypes(l string) []string {
-	t, ok := locale.ParsePolled(l, nil)
+	t, ok := locale.Parse(nil, l)
 	if !ok {
 		return []string{""}
 	}
-	return append([]string{""}, locale.CollationsOfPolled(t, nil)...)
+	return append([]string{""}, locale.CollationsOf(nil, t)...)
 }
 
 // createCollator implements the steps of the Intl.Collator constructor after the prototype.
@@ -116,19 +117,19 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value, sh
 		resolvedTyp = "search"
 		coValues = func(string) []string { return []string{""} }
 	} else {
-		coRes := locale.ResolveLocalePolled(requested, defLocale, bestFit, []locale.ExtensionKey{
+		coRes := locale.ResolveLocale(cx, requested, defLocale, bestFit, []locale.ExtensionKey{
 			{
 				Key:       "co",
 				Option:    co,
 				HasOption: hasCo,
 				Values:    coValues,
 			},
-		}, cx.Poll)
+		})
 		if coRes.Values[0] != "" {
 			resolvedTyp = coRes.Values[0]
 		}
 	}
-	res := locale.ResolveLocalePolled(requested, defLocale, bestFit, []locale.ExtensionKey{
+	res := locale.ResolveLocale(cx, requested, defLocale, bestFit, []locale.ExtensionKey{
 		{
 			Key:       "co",
 			Option:    co,
@@ -158,7 +159,7 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value, sh
 				return []string{"false", "true"}
 			},
 		},
-	}, cx.Poll)
+	})
 	cd := &collatorData{
 		locale:      res.Locale,
 		usage:       usage,
@@ -406,7 +407,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 				} else {
 					tag = defLoc
 				}
-				if t, ok := locale.ParsePolled(tag, cx.Poll); ok && slices.Contains(caseLocales, t.Language) {
+				if t, ok := locale.Parse(cx, tag); ok && slices.Contains(caseLocales, t.Language) {
 					lang = t.Language
 				}
 				if len(loc) <= maxCachedLocaleLen {
@@ -425,7 +426,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 			} else {
 				tag = defaultLocale(cx)
 			}
-			if t, ok := locale.ParsePolled(tag, cx.Poll); ok && slices.Contains(caseLocales, t.Language) {
+			if t, ok := locale.Parse(cx, tag); ok && slices.Contains(caseLocales, t.Language) {
 				lang = t.Language
 			}
 		}
@@ -440,27 +441,27 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 		switch {
 		case lang == "el" && upper:
 			var ok bool
-			s, ok = wtf8.MapWellFormedLimitedPoll(s, maxStringLength, func(s string, rem int) (string, bool) {
+			s, ok = wtf8.MapWellFormedLimited(cx, s, maxStringLength, func(_ poll.Poller, s string, rem int) (string, bool) {
 				mapped := greekUpper(cx, s, maxStringLength-rem)
 				if len(mapped) > rem {
 					return "", false
 				}
 				return mapped, true
-			}, cx.Poll)
+			})
 			if !ok {
 				cx.ThrowRangeError("invalid string length")
 			}
 		case lang == "hy" && upper:
-			s = mapAtStarters(cx, s, func(s string, poll func()) string {
-				return replaceAllPolled(s, "և", "ԵՎ", poll)
+			s = mapAtStarters(cx, s, func(poller poll.Poller, s string) string {
+				return replaceAllPolled(poller, s, "և", "ԵՎ")
 			})
 		case lang == "lt" && upper:
 			s = mapAtStarters(cx, s, lithuanianUndot)
 		case lang == "lt":
 			s = mapAtStarters(cx, s, lithuanianDots)
 		case (lang == "tr" || lang == "az") && upper:
-			s = mapAtStarters(cx, s, func(s string, poll func()) string {
-				return replaceAllPolled(s, "i", "\u0130", poll)
+			s = mapAtStarters(cx, s, func(poller poll.Poller, s string) string {
+				return replaceAllPolled(poller, s, "i", "\u0130")
 			})
 		case lang == "tr" || lang == "az":
 			s = mapAtStarters(cx, s, turkicLowerI)
@@ -483,10 +484,10 @@ const caseChunk = 1 << 16
 // character of the canonical combining class 0, checking for an interruption between the parts
 // of a long string. f looks at no character beyond such a part, and calls poll now and then
 // over a long part.
-func mapAtStarters(cx *engine.ExecutionContext, s wtf8.String, f func(s string, poll func()) string) wtf8.String {
-	out, ok := wtf8.MapWellFormedLimitedPoll(s, maxStringLength, func(s string, rem int) (string, bool) {
+func mapAtStarters(cx *engine.ExecutionContext, s wtf8.String, f func(poller poll.Poller, s string) string) wtf8.String {
+	out, ok := wtf8.MapWellFormedLimited(cx, s, maxStringLength, func(poller poll.Poller, s string, rem int) (string, bool) {
 		if len(s) <= caseChunk {
-			part := f(s, cx.Poll)
+			part := f(poller, s)
 			if len(part) > rem {
 				return "", false
 			}
@@ -497,9 +498,9 @@ func mapAtStarters(cx *engine.ExecutionContext, s wtf8.String, f func(s string, 
 		for len(s) > caseChunk {
 			i := lastStarter(s[:caseChunk])
 			if i <= 0 {
-				i = nextStarter(s, caseChunk, cx.Poll)
+				i = nextStarter(cx, s, caseChunk)
 			}
-			part := f(s[:i], cx.Poll)
+			part := f(cx, s[:i])
 			if len(part) > rem-b.Len() {
 				return "", false
 			}
@@ -507,13 +508,13 @@ func mapAtStarters(cx *engine.ExecutionContext, s wtf8.String, f func(s string, 
 			s = s[i:]
 			cx.Poll()
 		}
-		part := f(s, cx.Poll)
+		part := f(cx, s)
 		if len(part) > rem-b.Len() {
 			return "", false
 		}
 		b.WriteString(part)
 		return b.String(), true
-	}, cx.Poll)
+	})
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
@@ -536,10 +537,10 @@ func lastStarter(s string) int {
 
 // nextStarter returns the offset of the first character of the combining class 0 in s at or
 // after the offset i, or len(s). poll is called now and then.
-func nextStarter(s string, i int, poll func()) int {
+func nextStarter(poller poll.Poller, s string, i int) int {
 	for k := 0; i < len(s); k++ {
 		if k%pollRunes == 0 {
-			poll()
+			poller.Poll()
 		}
 		r, size := utf8.DecodeRuneInString(s[i:])
 		if utf8.RuneStart(s[i]) && unorm.CombiningClass(r) == 0 {
@@ -555,12 +556,12 @@ func nextStarter(s string, i int, poll func()) int {
 const pollRunes = 1 << 14
 
 // replaceAllPolled replaces all non-overlapping occurrences of old with repl in s, polling periodically.
-func replaceAllPolled(s, old, repl string, poll func()) string {
+func replaceAllPolled(poller poll.Poller, s, old, repl string) string {
 	var b strings.Builder
 	var start int
 	for i := 0; i < len(s); {
-		if poll != nil && i > 0 && i&(caseChunk-1) == 0 {
-			poll()
+		if poller != nil && i > 0 && i&(caseChunk-1) == 0 {
+			poller.Poll()
 		}
 		if strings.HasPrefix(s[i:], old) {
 			if b.Cap() == 0 {
@@ -583,18 +584,18 @@ func replaceAllPolled(s, old, repl string, poll func()) string {
 
 // lithuanianDots applies the Lithuanian rules of SpecialCasing.txt for lowercasing that add a
 // dot above to i and j, leaving the rest to the default lowercasing.
-func lithuanianDots(s string, poll func()) string {
+func lithuanianDots(poller poll.Poller, s string) string {
 	var b strings.Builder
 	b.Grow(min(len(s), caseChunk))
 	k := 0
 	for i, r := range s {
 		if k++; k%pollRunes == 0 {
-			poll()
+			poller.Poll()
 		}
 		switch r {
 		case 'I', 'J', '\u012E':
 			b.WriteRune(unicode.ToLower(r))
-			if moreAbove(s[i+utf8.RuneLen(r):], poll) {
+			if moreAbove(poller, s[i+utf8.RuneLen(r):]) {
 				b.WriteRune('\u0307')
 			}
 		case '\u00CC':
@@ -613,14 +614,14 @@ func lithuanianDots(s string, poll func()) string {
 // lithuanianUndot applies the Lithuanian rule of SpecialCasing.txt for uppercasing that
 // removes a dot above after a soft-dotted character, leaving the rest to the default
 // uppercasing.
-func lithuanianUndot(s string, poll func()) string {
+func lithuanianUndot(poller poll.Poller, s string) string {
 	var b strings.Builder
 	b.Grow(min(len(s), caseChunk))
 	afterSoftDotted := false
 	k := 0
 	for _, r := range s {
 		if k++; k%pollRunes == 0 {
-			poll()
+			poller.Poll()
 		}
 		c := unorm.CombiningClass(r)
 		if r == '\u0307' && afterSoftDotted {
@@ -640,20 +641,20 @@ func lithuanianUndot(s string, poll func()) string {
 
 // turkicLowerI applies the Turkish and Azerbaijani rules of SpecialCasing.txt for
 // lowercasing the dotted and dotless i, leaving the rest to the default lowercasing.
-func turkicLowerI(s string, poll func()) string {
+func turkicLowerI(poller poll.Poller, s string) string {
 	var b strings.Builder
 	b.Grow(min(len(s), caseChunk))
 	afterI := false
 	k := 0
 	for i, r := range s {
 		if k++; k%pollRunes == 0 {
-			poll()
+			poller.Poll()
 		}
 		c := unorm.CombiningClass(r)
 		switch {
 		case r == '\u0130':
 			b.WriteByte('i')
-		case r == 'I' && !beforeDot(s[i+1:], poll):
+		case r == 'I' && !beforeDot(poller, s[i+1:]):
 			b.WriteRune('\u0131')
 		case r == '\u0307' && afterI:
 			// The dot above of an I is removed.
@@ -672,11 +673,11 @@ func turkicLowerI(s string, poll func()) string {
 
 // moreAbove reports whether s starts with combining marks that include one of the combining
 // class Above (230).
-func moreAbove(s string, poll func()) bool {
+func moreAbove(poller poll.Poller, s string) bool {
 	var k int
 	for _, r := range s {
-		if k++; poll != nil && k%pollRunes == 0 {
-			poll()
+		if k++; poller != nil && k%pollRunes == 0 {
+			poller.Poll()
 		}
 		switch unorm.CombiningClass(r) {
 		case 0:
@@ -690,11 +691,11 @@ func moreAbove(s string, poll func()) bool {
 
 // beforeDot reports whether s starts with combining marks that include U+0307 COMBINING DOT
 // ABOVE before any other of the combining class Above (230).
-func beforeDot(s string, poll func()) bool {
+func beforeDot(poller poll.Poller, s string) bool {
 	var k int
 	for _, r := range s {
-		if k++; poll != nil && k%pollRunes == 0 {
-			poll()
+		if k++; poller != nil && k%pollRunes == 0 {
+			poller.Poll()
 		}
 		if r == '\u0307' {
 			return true
@@ -747,7 +748,7 @@ func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, length *
 					cx.ThrowRangeError("invalid string length")
 				}
 				*length++
-			} else if !b.TryWriteStringPoll(",", cx.Poll) {
+			} else if !b.TryWriteString(cx, ",") {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
@@ -761,7 +762,7 @@ func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, length *
 							cx.ThrowRangeError("invalid string length")
 						}
 						*length += count
-					} else if count > int64(b.Limit) || !b.TryWriteRepeated(",", int(count), cx.Poll) {
+					} else if count > int64(b.Limit) || !b.TryWriteRepeated(cx, ",", int(count)) {
 						cx.ThrowRangeError("invalid string length")
 					}
 				}
@@ -785,7 +786,7 @@ func joinLocaleRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, length *
 					cx.ThrowRangeError("invalid string length")
 				}
 				*length += int64(len(s))
-			} else if !b.TryWriteStringPoll(s, cx.Poll) {
+			} else if !b.TryWriteString(cx, s) {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}

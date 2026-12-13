@@ -39,7 +39,7 @@ func toTemporalInstant(cx *engine.ExecutionContext, item storage.Value) temporal
 		item = cx.ToPrimitive(item, engine.HintString)
 	}
 	str := requireString(cx, item, "instant")
-	p := must(temporal.ParseISODateTime(str, cx.Poll, temporal.GoalInstant))
+	p := must(temporal.ParseISODateTime(cx, str, temporal.GoalInstant))
 	var offsetNs int64
 	if !p.Z {
 		offsetNs = must(temporal.ParseDateTimeUTCOffset(p.Offset))

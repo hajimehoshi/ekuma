@@ -58,7 +58,7 @@ func (cx *ExecutionContext) EvalInRealm(target RealmRef, src wtf8.String) (stora
 	var ok bool
 	target.Enter(func(tcx *ExecutionContext) {
 		if p == nil {
-			p = tcx.link(bc, tcx.realm.referrer, tcx.Poll)
+			p = tcx.link(tcx, bc, tcx.realm.referrer)
 			if cacheable && !hasTemplates(bc) {
 				tcx.realm.evals.add(k, p)
 			}

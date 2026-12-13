@@ -72,7 +72,7 @@ func SystemTimeZone(tz datetime.TimeZone) (TimeZone, bool) {
 	if !ok {
 		id := datetime.ZoneName(tz)
 		if strings.HasPrefix(id, "+") || strings.HasPrefix(id, "-") {
-			if _, offset, isOffset, err := ParseTimeZoneIdentifier(id, nil); err == nil && isOffset {
+			if _, offset, isOffset, err := ParseTimeZoneIdentifier(nil, id); err == nil && isOffset {
 				if offset == 0 {
 					return UTC, true
 				}

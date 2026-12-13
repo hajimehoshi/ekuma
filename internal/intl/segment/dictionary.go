@@ -3,6 +3,8 @@
 
 package segment
 
+import "github.com/hajimehoshi/ekuma/internal/poll"
+
 import (
 	"compress/flate"
 	"encoding/binary"
@@ -74,14 +76,14 @@ const (
 )
 
 type dictionaryPoller struct {
-	poll  func()
+	poll  poll.Poller
 	steps int
 }
 
 func (p *dictionaryPoller) step() {
 	p.steps++
 	if p.steps%pollSteps == 0 && p.poll != nil {
-		p.poll()
+		p.poll.Poll()
 	}
 }
 

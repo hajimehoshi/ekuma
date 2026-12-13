@@ -224,7 +224,7 @@ func TestRegExpEscape(t *testing.T) {
 	})
 
 	t.Run("NonStringThrowsTypeError", func(t *testing.T) {
-		s, err := cx.ParseScript("regexp_escape_nonstring.js", wtf8.String(`
+		s, err := cx.ParseScript(nil, "regexp_escape_nonstring.js", wtf8.String(`
 			for (const bad of [undefined, null, 123, true, {}, /a/, Symbol()]) {
 				let ok = false;
 				try {
@@ -237,7 +237,7 @@ func TestRegExpEscape(t *testing.T) {
 				}
 			}
 			true;
-		`), nil)
+		`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -372,7 +372,7 @@ func TestRegExpStringIteratorReleasesInputAndMatcher(t *testing.T) {
 
 			eval := func(src string) storage.Value {
 				t.Helper()
-				s, err := cx.ParseScript("test.js", wtf8.String(src), nil)
+				s, err := cx.ParseScript(nil, "test.js", wtf8.String(src))
 				if err != nil {
 					t.Fatalf("ParseScript: %v", err)
 				}
@@ -467,7 +467,7 @@ func TestRegExpReplaceGetSubstitutionBeforeOverflow(t *testing.T) {
 	cx.Run(func() {
 		cx.Set(cx.Global(), cx.KeyOfString("half"), cx.NewString(half))
 	})
-	script, err := cx.ParseScript("regexp_replace_subst_order.js", wtf8.String(`
+	script, err := cx.ParseScript(nil, "regexp_replace_subst_order.js", wtf8.String(`
 		let step = 0;
 		const rx = {
 			flags: "g",
@@ -498,7 +498,7 @@ func TestRegExpReplaceGetSubstitutionBeforeOverflow(t *testing.T) {
 			errName = e.name;
 		}
 		errName;
-	`), nil)
+	`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +523,7 @@ func TestRegExpReplaceCustomMatchAfterFastPathOverflow(t *testing.T) {
 	cx.Run(func() {
 		cx.Set(cx.Global(), cx.KeyOfString("half"), cx.NewString(half))
 	})
-	script, err := cx.ParseScript("regexp_replace_custom_after_overflow.js", wtf8.String(`
+	script, err := cx.ParseScript(nil, "regexp_replace_custom_after_overflow.js", wtf8.String(`
 		let step = 0;
 		const rx = /a/g;
 		Object.defineProperty(rx, "exec", {
@@ -550,7 +550,7 @@ func TestRegExpReplaceCustomMatchAfterFastPathOverflow(t *testing.T) {
 			errName = e.name;
 		}
 		errName;
-	`), nil)
+	`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -575,7 +575,7 @@ func TestRegExpSplitFlagsLengthOverflow(t *testing.T) {
 	cx.Run(func() {
 		cx.Set(cx.Global(), cx.KeyOfString("maxFlags"), cx.NewString(maxFlags))
 	})
-	script, err := cx.ParseScript("regexp_split_flags.js", wtf8.String(`
+	script, err := cx.ParseScript(nil, "regexp_split_flags.js", wtf8.String(`
 		let errName = "";
 		try {
 			RegExp.prototype[Symbol.split].call({
@@ -585,7 +585,7 @@ func TestRegExpSplitFlagsLengthOverflow(t *testing.T) {
 			errName = e.name;
 		}
 		errName;
-	`), nil)
+	`))
 	if err != nil {
 		t.Fatal(err)
 	}

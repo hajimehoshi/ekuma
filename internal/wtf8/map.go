@@ -3,34 +3,38 @@
 
 package wtf8
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
+)
 
 const (
 	pollChunk = 1 << 16
 	pollHits  = 1 << 14
 )
 
-// MapWellFormedPoll applies f to each maximal run without lone surrogates, preserving the lone surrogates,
-// and calls poll periodically over long strings. f must return valid UTF-8.
-func MapWellFormedPoll(s String, f func(string) string, poll func()) String {
+// MapWellFormed applies f to each maximal run without lone surrogates, preserving the lone surrogates,
+// and calls p periodically over long strings. f must return valid UTF-8.
+func MapWellFormed(p poll.Poller, s String, f func(p poll.Poller, s string) string) String {
 	if len(s) == 0 {
 		return ""
 	}
-	i := loneSurrogateIndex(s, poll)
+	i := loneSurrogateIndex(p, s)
 	if i == len(s) {
-		return String(f(string(s)))
+		return String(f(p, string(s)))
 	}
 	var b Buffer
 	b.Grow(min(len(s), pollChunk))
 	if i > 0 {
-		b.WriteString(String(f(string(s[:i]))))
+		b.WriteString(String(f(p, string(s[:i]))))
 	}
 	s = s[i:]
 	var runs int
 	for len(s) > 0 {
 		runs++
-		if poll != nil && runs&(pollHits-1) == 0 {
-			poll()
+		if p != nil && runs&(pollHits-1) == 0 {
+			p.Poll()
 		}
 		r, size := DecodeRune(s)
 		b.WriteRune(r)
@@ -38,27 +42,27 @@ func MapWellFormedPoll(s String, f func(string) string, poll func()) String {
 		if len(s) == 0 {
 			break
 		}
-		i = loneSurrogateIndex(s, poll)
+		i = loneSurrogateIndex(p, s)
 		if i > 0 {
-			b.WriteString(String(f(string(s[:i]))))
+			b.WriteString(String(f(p, string(s[:i]))))
 		}
 		s = s[i:]
 	}
 	return b.String()
 }
 
-// MapWellFormedLimitedPoll is [MapWellFormedPoll] bounded to at most limit output bytes.
+// MapWellFormedLimited is [MapWellFormed] bounded to at most limit output bytes.
 // It reports false when the result would exceed limit.
-func MapWellFormedLimitedPoll(s String, limit int, f func(s string, remaining int) (string, bool), poll func()) (String, bool) {
+func MapWellFormedLimited(p poll.Poller, s String, limit int, f func(p poll.Poller, s string, remaining int) (string, bool)) (String, bool) {
 	if limit < 0 {
 		return "", false
 	}
 	if len(s) == 0 {
 		return "", true
 	}
-	i := loneSurrogateIndex(s, poll)
+	i := loneSurrogateIndex(p, s)
 	if i == len(s) {
-		out, ok := f(string(s), limit)
+		out, ok := f(p, string(s), limit)
 		if !ok || len(out) > limit {
 			return "", false
 		}
@@ -69,8 +73,8 @@ func MapWellFormedLimitedPoll(s String, limit int, f func(s string, remaining in
 	}
 	b := LimitedBuilder{Limit: limit}
 	if i > 0 {
-		out, ok := f(string(s[:i]), limit-b.Len())
-		if !ok || !b.TryWriteStringPoll(String(out), poll) {
+		out, ok := f(p, string(s[:i]), limit-b.Len())
+		if !ok || !b.TryWriteString(p, String(out)) {
 			return "", false
 		}
 	}
@@ -78,8 +82,8 @@ func MapWellFormedLimitedPoll(s String, limit int, f func(s string, remaining in
 	var runs int
 	for len(s) > 0 {
 		runs++
-		if poll != nil && runs&(pollHits-1) == 0 {
-			poll()
+		if p != nil && runs&(pollHits-1) == 0 {
+			p.Poll()
 		}
 		r, size := DecodeRune(s)
 		if !b.tryWriteRune(r) {
@@ -89,14 +93,14 @@ func MapWellFormedLimitedPoll(s String, limit int, f func(s string, remaining in
 		if len(s) == 0 {
 			break
 		}
-		i = loneSurrogateIndex(s, poll)
+		i = loneSurrogateIndex(p, s)
 		if i > 0 {
 			rem := limit - b.Len()
 			if rem <= 0 {
 				return "", false
 			}
-			out, ok := f(string(s[:i]), rem)
-			if !ok || !b.TryWriteStringPoll(String(out), poll) {
+			out, ok := f(p, string(s[:i]), rem)
+			if !ok || !b.TryWriteString(p, String(out)) {
 				return "", false
 			}
 		}
@@ -107,7 +111,7 @@ func MapWellFormedLimitedPoll(s String, limit int, f func(s string, remaining in
 }
 
 // loneSurrogateIndex returns the offset of the first lone surrogate in s, or len(s).
-func loneSurrogateIndex(s String, poll func()) int {
+func loneSurrogateIndex(p poll.Poller, s String) int {
 	// A surrogate is ED A0..BF xx, and a well-formed character never starts with ED followed by
 	// A0 or more.
 	var hits int
@@ -116,8 +120,8 @@ func loneSurrogateIndex(s String, poll func()) int {
 		j := strings.IndexByte(string(s[i:end]), 0xED)
 		if j < 0 {
 			i = end
-			if poll != nil && i < len(s) {
-				poll()
+			if p != nil && i < len(s) {
+				p.Poll()
 			}
 			continue
 		}
@@ -127,8 +131,8 @@ func loneSurrogateIndex(s String, poll func()) int {
 		}
 		i++
 		hits++
-		if poll != nil && hits&(pollHits-1) == 0 {
-			poll()
+		if p != nil && hits&(pollHits-1) == 0 {
+			p.Poll()
 		}
 	}
 	return len(s)

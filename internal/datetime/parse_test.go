@@ -32,7 +32,7 @@ func TestParseFormattedRoundTrip(t *testing.T) {
 				strs = append(strs, datetime.String(tv, offset, name))
 			}
 			for _, s := range strs {
-				if got := datetime.Parse(s, zone); got != tv {
+				if got := datetime.Parse(nil, s, zone); got != tv {
 					t.Errorf("%s: Parse(%q) = %v, want %v", loc, s, got, tv)
 				}
 			}
@@ -88,7 +88,7 @@ func TestParseFormattedFallback(t *testing.T) {
 			equivalent: "2020-03-03T00:00:00Z",
 		},
 	} {
-		if got, want := datetime.Parse(tc.input, zone), datetime.Parse(tc.equivalent, zone); got != want {
+		if got, want := datetime.Parse(nil, tc.input, zone), datetime.Parse(nil, tc.equivalent, zone); got != want {
 			t.Errorf("Parse(%q) = %v, want %v", tc.input, got, want)
 		}
 	}
@@ -111,7 +111,7 @@ func TestParseFormattedFallback(t *testing.T) {
 		"Thu, 02 Xxx 2020 03:04:05 GMT",
 		"Sat, 13 Sep 275760 00:00:01 GMT",
 	} {
-		if got := datetime.Parse(s, zone); !math.IsNaN(got) {
+		if got := datetime.Parse(nil, s, zone); !math.IsNaN(got) {
 			t.Errorf("Parse(%q) = %v, want NaN", s, got)
 		}
 	}
@@ -141,7 +141,7 @@ func TestParseSpaceSeparated(t *testing.T) {
 			equivalent: "1997-03-08T01:01:00Z",
 		},
 	} {
-		if got, want := datetime.Parse(tc.input, zone), datetime.Parse(tc.equivalent, zone); got != want {
+		if got, want := datetime.Parse(nil, tc.input, zone), datetime.Parse(nil, tc.equivalent, zone); got != want {
 			t.Errorf("Parse(%q) = %v, want %v", tc.input, got, want)
 		}
 	}
@@ -152,7 +152,7 @@ func TestParseSpaceSeparated(t *testing.T) {
 		"1997-3-8 1:001",
 		"1997-3-8 1:1+0160",
 	} {
-		if got := datetime.Parse(s, zone); !math.IsNaN(got) {
+		if got := datetime.Parse(nil, s, zone); !math.IsNaN(got) {
 			t.Errorf("Parse(%q) = %v, want NaN", s, got)
 		}
 	}
@@ -201,7 +201,7 @@ func TestParsePolled(t *testing.T) {
 		},
 	} {
 		var polls pollCounter
-		if got := datetime.ParsePolled(tc.input, zone, &polls); got != tc.want {
+		if got := datetime.Parse(&polls, tc.input, zone); got != tc.want {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
 		if polls < 8 {

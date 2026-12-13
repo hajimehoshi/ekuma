@@ -63,7 +63,7 @@ func toTemporalDuration(cx *engine.ExecutionContext, item storage.Value) tempora
 	}
 	if !item.IsObject() {
 		str := requireString(cx, item, "duration")
-		return makeDurationSlots(cx, must(temporal.ParseTemporalDurationString(str, cx.Poll))).d
+		return makeDurationSlots(cx, must(temporal.ParseTemporalDurationString(cx, str))).d
 	}
 	f, _ := toPartialDuration(cx, item)
 	return makeDurationSlots(cx, temporal.DurationFromFields(f)).d
@@ -117,7 +117,7 @@ func getRelativeToOption(cx *engine.ExecutionContext, opts *storage.Object) rela
 		}
 	} else {
 		str := requireString(cx, v, "relativeTo")
-		p := must(temporal.ParseISODateTime(str, cx.Poll, temporal.GoalZonedDateTime, temporal.GoalDateTime))
+		p := must(temporal.ParseISODateTime(cx, str, temporal.GoalZonedDateTime, temporal.GoalDateTime))
 		if p.TimeZoneAnnotation != "" {
 			tz = toTimeZone(cx, cx.NewString(wtf8.String(p.TimeZoneAnnotation)))
 			hasTZ = true

@@ -1380,7 +1380,7 @@ func (cx *ExecutionContext) reserveOwnKeys(keys []storage.PropKey, o *storage.Ob
 		return keys
 	}
 	grown := make([]storage.PropKey, len(keys), room)
-	CopyPolled(cx, grown, keys)
+	Copy(cx, grown, keys)
 	return grown
 }
 

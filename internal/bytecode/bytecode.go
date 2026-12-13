@@ -9,6 +9,7 @@ import (
 	"math/bits"
 	"sort"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/srcpos"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -764,14 +765,14 @@ type EvalVar struct {
 	Depth int32
 }
 
-// PositionPoll returns the 1-based source line and column of the instruction at pc,
+// Position returns the 1-based source line and column of the instruction at pc,
 // or zeros when it has none, calling a non-nil poll periodically during long scans.
-func (f *Func) PositionPoll(pc int, poll func()) (line, column int) {
+func (f *Func) Position(poller poll.Poller, pc int) (line, column int) {
 	offset := f.SourceOffset(pc)
 	if offset < 0 {
 		return 0, 0
 	}
-	return f.Lines.PositionPoll(offset, poll)
+	return f.Lines.Position(poller, offset)
 }
 
 // SourceOffset returns the byte offset in the source for the instruction at pc, or -1 if unknown.

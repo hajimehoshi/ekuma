@@ -11,6 +11,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/element"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/storage"
@@ -508,12 +509,12 @@ type throwSite struct {
 	pc   int
 }
 
-func (s throwSite) location(poll func()) ExceptionLocation {
+func (s throwSite) location(poller poll.Poller) ExceptionLocation {
 	var loc ExceptionLocation
 	if s.code != nil {
 		loc.File = s.code.File
 		if offset := s.code.SourceOffset(s.pc); offset >= 0 {
-			loc.SourceLine, loc.Line, loc.Column = s.code.Lines.SourceLinePoll(offset, poll)
+			loc.SourceLine, loc.Line, loc.Column = s.code.Lines.SourceLine(poller, offset)
 		}
 	}
 	return loc
@@ -555,11 +556,11 @@ func (cx *ExecutionContext) newError(kind ErrorKind, msg string) *storage.Object
 	e := cx.NewErrorObject(cx.Intrinsic(ErrorPrototypeIntrinsic(kind)))
 	// A message that quotes a value of the script can be longer than a string may be.
 	clipped := storage.Clip(msg, storage.MaxStringLength, "")
-	var poll func()
+	var poller poll.Poller
 	if cx.entered > 0 {
-		poll = cx.Poll
+		poller = cx
 	}
-	w := storage.Clip(wtf8.FromValidUTF8Poll(clipped, poll), storage.MaxStringLength, "")
+	w := storage.Clip(wtf8.FromValidUTF8(poller, clipped), storage.MaxStringLength, "")
 	cx.Define(e, cx.Key(storage.KeyMessage), cx.NewString(w), storage.FlagsHidden)
 	e.SetExtState(cx.newErrorData(e, w, len(cx.frames), len(cx.natives)))
 	return e

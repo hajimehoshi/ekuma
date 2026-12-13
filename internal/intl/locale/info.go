@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/localetag"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
 
@@ -61,7 +62,7 @@ func regionOfSubdivision(v string) (string, bool) {
 	if !isSubdivisionSuffix(suffix) {
 		return "", false
 	}
-	return canonicalizeLanguageID(LanguageID{Language: "und", Region: reg}, nil).Region, true
+	return canonicalizeLanguageID(nil, LanguageID{Language: "und", Region: reg}).Region, true
 }
 
 // regionPreference implements RegionPreference of ECMA-402 for t, which is in canonical form. It
@@ -155,14 +156,14 @@ func CalendarsOf(t Tag) []string {
 
 // collationsOf returns the collation types of the CLDR locale l and its parents, other
 // than "standard" and "search".
-func collationsOf(l CLDR, poll func()) []string {
+func collationsOf(poller poll.Poller, l CLDR) []string {
 	var types []string
 	var steps int
 	for {
-		if poll != nil {
+		if poller != nil {
 			steps++
 			if steps&(localePollInterval-1) == 0 {
-				poll()
+				poller.Poll()
 			}
 		}
 		if v, ok := cldr.Collations.Lookup(string(l)); ok {
@@ -196,9 +197,9 @@ var maxCollationParentKeyLen = sync.OnceValue(func() int {
 	return n
 })
 
-// CollationsOfPolled implements CollationsOfLocale of ECMA-402 for t, which is in canonical form,
+// CollationsOf implements CollationsOfLocale of ECMA-402 for t, which is in canonical form,
 // calling poll periodically for tags with many variants.
-func CollationsOfPolled(t Tag, poll func()) []string {
+func CollationsOf(poller poll.Poller, t Tag) []string {
 	if v, ok := t.Keyword("co"); ok {
 		return []string{v}
 	}
@@ -206,11 +207,11 @@ func CollationsOfPolled(t Tag, poll func()) []string {
 		maxLen := maxCollationParentKeyLen()
 		base := t.LanguageID
 		base.Variants = nil
-		n := len(base.StringPolled(poll))
+		n := len(base.String(poller))
 		keep := 0
 		for i, v := range t.Variants {
-			if poll != nil && i > 0 && i&(localePollInterval-1) == 0 {
-				poll()
+			if poller != nil && i > 0 && i&(localePollInterval-1) == 0 {
+				poller.Poll()
 			}
 			if n+1+len(v) > maxLen {
 				break
@@ -220,7 +221,7 @@ func CollationsOfPolled(t Tag, poll func()) []string {
 		}
 		t.Variants = t.Variants[:keep]
 	}
-	return collationsOf(DataLocale(t.BaseNamePolled(poll)), poll)
+	return collationsOf(poller, DataLocale(t.BaseName(poller)))
 }
 
 var allCollations = sync.OnceValue(func() []string {
@@ -285,13 +286,13 @@ func NumberingSystemOf(l CLDR) string {
 	return "latn"
 }
 
-// NumberingSystemsOfPolled implements NumberingSystemsOfLocale of ECMA-402 for t, which is in
+// NumberingSystemsOf implements NumberingSystemsOfLocale of ECMA-402 for t, which is in
 // canonical form, calling poll periodically for tags with many variants.
-func NumberingSystemsOfPolled(t Tag, poll func()) []string {
+func NumberingSystemsOf(poller poll.Poller, t Tag) []string {
 	if v, ok := t.Keyword("nu"); ok {
 		return []string{v}
 	}
-	if l, ok := BestAvailableLocalePolled(t.BaseNamePolled(poll), poll); ok {
+	if l, ok := BestAvailableLocale(poller, t.BaseName(poller)); ok {
 		return []string{NumberingSystemOf(DataLocale(l))}
 	}
 	return []string{"latn"}

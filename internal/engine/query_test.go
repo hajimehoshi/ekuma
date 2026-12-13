@@ -192,7 +192,7 @@ func TestReversedQuery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			key := cx.NewString(wtf8.FromValidUTF8(tc.key[4:]))
+			key := cx.NewString(wtf8.FromValidUTF8(nil, tc.key[4:]))
 			for i := 3; i >= 0; i-- {
 				key = cx.Prepend(key, storage.Character(tc.key[i]))
 			}

@@ -8,6 +8,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -27,12 +28,12 @@ type pluralRulesData struct {
 
 // resolvePlural implements ResolvePlural for n. It returns the plural category and the
 // uncapped formatted identity.
-func (pr *pluralRulesData) resolvePlural(n number.Decimal, poll func()) (string, number.PluralIdentity) {
+func (pr *pluralRulesData) resolvePlural(poller poll.Poller, n number.Decimal) (string, number.PluralIdentity) {
 	if n.IsNaN() || n.IsInf() {
 		return "other", number.PluralIdentity{}
 	}
-	s, e, id := pr.pf.FormatWithIdentityPolled(n, poll)
-	return plural.SelectPolled(pr.dataLocale, pr.ordinal, s, e, poll), id
+	s, e, id := pr.pf.FormatWithIdentity(poller, n)
+	return plural.Select(poller, pr.dataLocale, pr.ordinal, s, e), id
 }
 
 // newPluralRules implements the Intl.PluralRules constructor.
@@ -45,7 +46,7 @@ func newPluralRules(cx *engine.ExecutionContext, this storage.Value, args []stor
 	requested := canonicalizeLocaleList(cx, arg(args, 0))
 	options := optionsObject(cx, arg(args, 1))
 	bestFit := localeMatcher(cx, options)
-	res := locale.ResolveLocalePolled(requested, defaultLocale(cx), bestFit, nil, cx.Poll)
+	res := locale.ResolveLocale(cx, requested, defaultLocale(cx), bestFit, nil)
 	pr := &pluralRulesData{
 		locale:     res.Locale,
 		dataLocale: res.DataLocale,
@@ -132,7 +133,7 @@ func pluralRulesResolvedOptions(cx *engine.ExecutionContext, this storage.Value,
 func pluralRulesSelect(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	pr := thisPluralRules(cx, this, "select")
 	n := toIntlMathematicalValue(cx, arg(args, 0))
-	c, _ := pr.resolvePlural(n, cx.Poll)
+	c, _ := pr.resolvePlural(cx, n)
 	return cx.NewString(wtf8.String(c))
 }
 
@@ -147,8 +148,8 @@ func pluralRulesSelectRange(cx *engine.ExecutionContext, this storage.Value, arg
 	if x.IsNaN() || y.IsNaN() {
 		cx.ThrowRangeError("the start or the end of a range is NaN")
 	}
-	xc, xid := pr.resolvePlural(x, cx.Poll)
-	yc, yid := pr.resolvePlural(y, cx.Poll)
+	xc, xid := pr.resolvePlural(cx, x)
+	yc, yid := pr.resolvePlural(cx, y)
 	// Per ECMA-402 ResolvePluralRange step 8, xp.[[FormattedString]] and yp.[[FormattedString]]
 	// come from FormatNumericToString without a sign, so opposite-sign endpoints with the same
 	// magnitude (e.g. -1 and 1, or -0 and 0) compare equal. V8/ICU4X compares signed values

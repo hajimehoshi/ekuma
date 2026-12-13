@@ -15,7 +15,7 @@ import (
 
 // runScript parses src as a script of cx and evaluates it.
 func runScript(cx *engine.ExecutionContext, file, src string) (storage.Value, error) {
-	s, err := cx.ParseScript(file, wtf8.FromValidUTF8(src), nil)
+	s, err := cx.ParseScript(nil, file, wtf8.FromValidUTF8(nil, src))
 	if err != nil {
 		return storage.Undefined, err
 	}

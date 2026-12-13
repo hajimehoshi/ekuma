@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
@@ -64,13 +65,13 @@ func (d Decimal) isZero() bool {
 // newDecimal returns the value of the digits s, which may have leading and trailing zeros,
 // times ten to the power of exp.
 func newDecimal(neg bool, s string, exp int) Decimal {
-	return newDecimalPolled(neg, s, exp, nil)
+	return newDecimalPolled(nil, neg, s, exp)
 }
 
-func newDecimalPolled(neg bool, s string, exp int, poll func()) Decimal {
-	s = trimLeftZeros(s, poll)
+func newDecimalPolled(poller poll.Poller, neg bool, s string, exp int) Decimal {
+	s = trimLeftZeros(poller, s)
 	n := len(s)
-	s = trimRightZeros(s, poll)
+	s = trimRightZeros(poller, s)
 	exp += n - len(s)
 	if s == "" {
 		exp = 0
@@ -102,23 +103,23 @@ func FromFloat(f float64) Decimal {
 }
 
 // FromInteger returns the Intl mathematical value of the integer whose decimal digits are s,
-// FromIntegerPolled returns the decimal value of the base-10 integer string s, which may start
+// FromInteger returns the decimal value of the base-10 integer string s, which may start
 // with a minus sign, calling poll periodically for long inputs.
-func FromIntegerPolled(s string, poll func()) Decimal {
+func FromInteger(poller poll.Poller, s string) Decimal {
 	neg := strings.HasPrefix(s, "-")
-	return newDecimalPolled(neg, strings.TrimPrefix(s, "-"), 0, poll)
+	return newDecimalPolled(poller, neg, strings.TrimPrefix(s, "-"), 0)
 }
 
 // scanStep is the number of bytes scanned between two calls of a poll function.
 const scanStep = 1 << 16
 
-func callPoll(poll func()) {
-	if poll != nil {
-		poll()
+func callPoll(poller poll.Poller) {
+	if poller != nil {
+		poller.Poll()
 	}
 }
 
-func skipDecimalDigits(s string, i int, poll func()) int {
+func skipDecimalDigits(poller poll.Poller, s string, i int) int {
 	for {
 		end := min(len(s), i+scanStep)
 		for i < end && '0' <= s[i] && s[i] <= '9' {
@@ -127,11 +128,11 @@ func skipDecimalDigits(s string, i int, poll func()) int {
 		if i < end || i == len(s) {
 			return i
 		}
-		callPoll(poll)
+		callPoll(poller)
 	}
 }
 
-func skipRadixDigits(s string, i, radix int, poll func()) int {
+func skipRadixDigits(poller poll.Poller, s string, i, radix int) int {
 	for {
 		end := min(len(s), i+scanStep)
 		for i < end && numconv.DigitValue(s[i]) < radix {
@@ -140,11 +141,11 @@ func skipRadixDigits(s string, i, radix int, poll func()) int {
 		if i < end || i == len(s) {
 			return i
 		}
-		callPoll(poll)
+		callPoll(poller)
 	}
 }
 
-func trimLeftZeros(s string, poll func()) string {
+func trimLeftZeros(poller poll.Poller, s string) string {
 	i := 0
 	for {
 		end := min(len(s), i+scanStep)
@@ -154,11 +155,11 @@ func trimLeftZeros(s string, poll func()) string {
 		if i < end || i == len(s) {
 			return s[i:]
 		}
-		callPoll(poll)
+		callPoll(poller)
 	}
 }
 
-func trimRightZeros(s string, poll func()) string {
+func trimRightZeros(poller poll.Poller, s string) string {
 	i := len(s)
 	for {
 		start := max(0, i-scanStep)
@@ -168,20 +169,20 @@ func trimRightZeros(s string, poll func()) string {
 		if i > start || i == 0 {
 			return s[:i]
 		}
-		callPoll(poll)
+		callPoll(poller)
 	}
 }
 
-func trimWhiteSpace(s wtf8.String, start, end bool, poll func()) wtf8.String {
-	return xstrings.TrimWhiteSpacePoll(s, start, end, poll)
+func trimWhiteSpace(poller poll.Poller, s wtf8.String, start, end bool) wtf8.String {
+	return xstrings.TrimWhiteSpace(poller, s, start, end)
 }
 
 // Parse returns the Intl mathematical value of the String s as ToIntlMathematicalValue
 // converts it: the exact value of a StringNumericLiteral, not-a-number for any other string,
 // and an infinity or zero for a value that rounds to one as a Number. poll, which may be nil,
 // is called now and then during a long string, and may stop it by panicking.
-func Parse(s string, poll func()) Decimal {
-	t := string(trimWhiteSpace(wtf8.String(s), true, true, poll))
+func Parse(poller poll.Poller, s string) Decimal {
+	t := string(trimWhiteSpace(poller, wtf8.String(s), true, true))
 	if t == "" {
 		return Decimal{}
 	}
@@ -196,12 +197,12 @@ func Parse(s string, poll func()) Decimal {
 			radix = 2
 		}
 		if radix != 0 {
-			if skipRadixDigits(t, 2, radix, poll) != len(t) {
+			if skipRadixDigits(poller, t, 2, radix) != len(t) {
 				return nan()
 			}
 			// A value of more bits than this is beyond the largest finite Number.
 			const maxBits = 1100
-			digits := trimLeftZeros(t[2:], poll)
+			digits := trimLeftZeros(poller, t[2:])
 			if (len(digits)-1)*bits.Len(uint(radix-1)) > maxBits {
 				return inf(false)
 			}
@@ -209,7 +210,7 @@ func Parse(s string, poll func()) Decimal {
 			if !ok {
 				return nan()
 			}
-			return roundedToNumber(FromIntegerPolled(i.String(), poll), s, poll)
+			return roundedToNumber(poller, FromInteger(poller, i.String()), s)
 		}
 	}
 	neg := false
@@ -224,22 +225,22 @@ func Parse(s string, poll func()) Decimal {
 	if u == "Infinity" {
 		return inf(neg)
 	}
-	d, ok := parseDecimal(u, poll)
+	d, ok := parseDecimal(poller, u)
 	if !ok {
 		return nan()
 	}
 	d.neg = neg
-	return roundedToNumber(d, s, poll)
+	return roundedToNumber(poller, d, s)
 }
 
 // parseExponent parses an unsigned ASCII digit sequence s with sign neg into an int64
 // exponent, clamping magnitudes above 10^16.
-func parseExponent(s string, neg bool, poll func()) int64 {
+func parseExponent(poller poll.Poller, s string, neg bool) int64 {
 	const (
 		maxExpDigits = 16
 		maxExp       = int64(1e16)
 	)
-	e := trimLeftZeros(s, poll)
+	e := trimLeftZeros(poller, s)
 	var exp int64
 	if len(e) > maxExpDigits {
 		exp = maxExp
@@ -272,14 +273,14 @@ func decimalFromAdjusted(digits string, exp, adj int64) Decimal {
 }
 
 // parseDecimal parses s as StrUnsignedDecimalLiteral other than Infinity.
-func parseDecimal(s string, poll func()) (Decimal, bool) {
-	i := skipDecimalDigits(s, 0, poll)
+func parseDecimal(poller poll.Poller, s string) (Decimal, bool) {
+	i := skipDecimalDigits(poller, s, 0)
 	whole := s[:i]
 	var frac string
 	if i < len(s) && s[i] == '.' {
 		i++
 		start := i
-		i = skipDecimalDigits(s, i, poll)
+		i = skipDecimalDigits(poller, s, i)
 		frac = s[start:i]
 	}
 	if whole == "" && frac == "" {
@@ -294,28 +295,28 @@ func parseDecimal(s string, poll func()) (Decimal, bool) {
 			i++
 		}
 		start := i
-		i = skipDecimalDigits(s, i, poll)
+		i = skipDecimalDigits(poller, s, i)
 		if i == start {
 			return Decimal{}, false
 		}
-		exp = parseExponent(s[start:i], expNeg, poll)
+		exp = parseExponent(poller, s[start:i], expNeg)
 	}
 	if i != len(s) {
 		return Decimal{}, false
 	}
-	w := trimLeftZeros(whole, poll)
+	w := trimLeftZeros(poller, whole)
 	if w == "" {
-		f := trimLeftZeros(frac, poll)
+		f := trimLeftZeros(poller, frac)
 		if f == "" {
 			return Decimal{}, true
 		}
-		digits := trimRightZeros(f, poll)
+		digits := trimRightZeros(poller, f)
 		adj := int64(len(f)-len(digits)) - int64(len(frac))
 		return decimalFromAdjusted(digits, exp, adj), true
 	}
-	f := trimRightZeros(frac, poll)
+	f := trimRightZeros(poller, frac)
 	if f == "" {
-		digits := trimRightZeros(w, poll)
+		digits := trimRightZeros(poller, w)
 		adj := int64(len(w) - len(digits))
 		return decimalFromAdjusted(digits, exp, adj), true
 	}
@@ -332,7 +333,7 @@ func parseDecimal(s string, poll func()) (Decimal, bool) {
 
 // roundedToNumber returns d, or the infinity or zero that d rounds to as a Number. s is the
 // string that d was parsed from.
-func roundedToNumber(d Decimal, s string, poll func()) Decimal {
+func roundedToNumber(poller poll.Poller, d Decimal, s string) Decimal {
 	if d.digits == "" {
 		return d
 	}
@@ -345,7 +346,7 @@ func roundedToNumber(d Decimal, s string, poll func()) Decimal {
 			neg: d.neg,
 		}
 	}
-	f := numconv.StringToNumber(wtf8.String(s), poll)
+	f := numconv.StringToNumber(poller, wtf8.String(s))
 	switch {
 	case math.IsInf(f, 0):
 		return inf(d.neg)
@@ -448,11 +449,11 @@ func unsignedRoundingModeOf(mode string, neg bool) unsignedRoundingMode {
 	return roundHalfInfinity
 }
 
-func concatZeros(prefix string, zeros int, poll func()) string {
+func concatZeros(poller poll.Poller, prefix string, zeros int) string {
 	if zeros <= 0 {
 		return prefix
 	}
-	if poll == nil || len(prefix)+zeros <= scanStep {
+	if poller == nil || len(prefix)+zeros <= scanStep {
 		return prefix + strings.Repeat("0", zeros)
 	}
 	const zeroChunk = "0000000000000000000000000000000000000000000000000000000000000000"
@@ -460,7 +461,7 @@ func concatZeros(prefix string, zeros int, poll func()) string {
 	b.Grow(min(len(prefix)+zeros, scanStep))
 	for i := 0; i < len(prefix); i += scanStep {
 		if i > 0 {
-			poll()
+			poller.Poll()
 		}
 		b.WriteString(prefix[i:min(i+scanStep, len(prefix))])
 	}
@@ -468,7 +469,7 @@ func concatZeros(prefix string, zeros int, poll func()) string {
 	for zeros > 0 {
 		if written >= scanStep {
 			written = 0
-			poll()
+			poller.Poll()
 		}
 		k := min(zeros, len(zeroChunk))
 		b.WriteString(zeroChunk[:k])
@@ -481,7 +482,7 @@ func concatZeros(prefix string, zeros int, poll func()) string {
 // roundTo returns the non-negative finite x rounded to a multiple of inc times ten to the
 // power of mag with the mode m, as the decimal digits of the coefficient of that multiple
 // without leading zeros. inc is from 1 to 5000.
-func roundTo(x Decimal, mag int, inc int64, m unsignedRoundingMode, poll func()) string {
+func roundTo(poller poll.Poller, x Decimal, mag int, inc int64, m unsignedRoundingMode) string {
 	if x.digits == "" {
 		return "0"
 	}
@@ -491,7 +492,7 @@ func roundTo(x Decimal, mag int, inc int64, m unsignedRoundingMode, poll func())
 	var lead int
 	switch e := x.exp - mag; {
 	case e >= 0:
-		n = concatZeros(x.digits, e, poll)
+		n = concatZeros(poller, x.digits, e)
 	case len(x.digits)+e > 0:
 		k := len(x.digits) + e
 		n, f = x.digits[:k], x.digits[k:]
@@ -499,7 +500,7 @@ func roundTo(x Decimal, mag int, inc int64, m unsignedRoundingMode, poll func())
 		n, f = "0", x.digits
 		lead = -(len(x.digits) + e)
 	}
-	q, rem := divSmall(n, inc, poll)
+	q, rem := divSmall(poller, n, inc)
 	if rem == 0 && f == "" {
 		return q
 	}
@@ -538,7 +539,7 @@ func roundTo(x Decimal, mag int, inc int64, m unsignedRoundingMode, poll func())
 		}
 	}
 	if up {
-		q = addOne(q, poll)
+		q = addOne(poller, q)
 	}
 	return q
 }
@@ -555,15 +556,15 @@ func cmpInt(a, b int64) int {
 
 // divSmall returns the quotient and the remainder of the non-negative integer of the decimal
 // digits n divided by d, which is from 1 to 5000. The quotient has no leading zeros.
-func divSmall(n string, d int64, poll func()) (string, int64) {
+func divSmall(poller poll.Poller, n string, d int64) (string, int64) {
 	if d == 1 {
 		return n, 0
 	}
 	q := make([]byte, 0, len(n))
 	var r int64
 	for i := 0; i < len(n); i++ {
-		if poll != nil && i&(scanStep-1) == scanStep-1 {
-			poll()
+		if poller != nil && i&(scanStep-1) == scanStep-1 {
+			poller.Poll()
 		}
 		r = r*10 + int64(n[i]-'0')
 		if len(q) > 0 || r >= d {
@@ -579,15 +580,15 @@ func divSmall(n string, d int64, poll func()) (string, int64) {
 
 // mulSmall returns the decimal digits of the non-negative integer of the decimal digits n
 // without leading zeros times m, which is from 1 to 5000.
-func mulSmall(n string, m int64, poll func()) string {
+func mulSmall(poller poll.Poller, n string, m int64) string {
 	if m == 1 || n == "0" {
 		return n
 	}
 	out := make([]byte, len(n)+4)
 	var carry int64
 	for i := len(n) - 1; i >= 0; i-- {
-		if poll != nil && (len(n)-1-i)&(scanStep-1) == scanStep-1 {
-			poll()
+		if poller != nil && (len(n)-1-i)&(scanStep-1) == scanStep-1 {
+			poller.Poll()
 		}
 		p := int64(n[i]-'0')*m + carry
 		out[i+4] = byte('0' + p%10)
@@ -604,11 +605,11 @@ func mulSmall(n string, m int64, poll func()) string {
 
 // addOne returns the decimal digits of the non-negative integer of the decimal digits n plus
 // one.
-func addOne(n string, poll func()) string {
+func addOne(poller poll.Poller, n string) string {
 	b := []byte(n)
 	for i := len(b) - 1; i >= 0; i-- {
-		if poll != nil && (len(b)-1-i)&(scanStep-1) == scanStep-1 {
-			poll()
+		if poller != nil && (len(b)-1-i)&(scanStep-1) == scanStep-1 {
+			poller.Poll()
 		}
 		if b[i] != '9' {
 			b[i]++
@@ -628,7 +629,7 @@ type rawResult struct {
 }
 
 // toRawPrecision implements ToRawPrecision for the non-negative finite x.
-func toRawPrecision(x Decimal, minP, maxP int, m unsignedRoundingMode, poll func()) rawResult {
+func toRawPrecision(poller poll.Poller, x Decimal, minP, maxP int, m unsignedRoundingMode) rawResult {
 	p := maxP
 	var digits string
 	var e int
@@ -637,19 +638,19 @@ func toRawPrecision(x Decimal, minP, maxP int, m unsignedRoundingMode, poll func
 		digits = strings.Repeat("0", p)
 	} else {
 		e = x.magnitude()
-		digits = roundTo(x, e-p+1, 1, m, poll)
+		digits = roundTo(poller, x, e-p+1, 1, m)
 		if len(digits) > p {
 			// The value rounded up to the next power of ten.
 			e++
 			digits = digits[:p]
 		}
-		final = newDecimalPolled(false, digits, e-p+1, poll)
+		final = newDecimalPolled(poller, false, digits, e-p+1)
 	}
 	var s string
 	var intDigits int
 	switch {
 	case e >= p-1:
-		s = concatZeros(digits, e-p+1, poll)
+		s = concatZeros(poller, digits, e-p+1)
 		intDigits = e + 1
 	case e >= 0:
 		s = digits[:e+1] + "." + digits[e+1:]
@@ -675,10 +676,10 @@ func toRawPrecision(x Decimal, minP, maxP int, m unsignedRoundingMode, poll func
 }
 
 // toRawFixed implements ToRawFixed for the non-negative finite x.
-func toRawFixed(x Decimal, minF, maxF, inc int, m unsignedRoundingMode, poll func()) rawResult {
+func toRawFixed(poller poll.Poller, x Decimal, minF, maxF, inc int, m unsignedRoundingMode) rawResult {
 	f := maxF
-	s := mulSmall(roundTo(x, -f, int64(inc), m, poll), int64(inc), poll)
-	final := newDecimalPolled(false, s, -f, poll)
+	s := mulSmall(poller, roundTo(poller, x, -f, int64(inc), m), int64(inc))
+	final := newDecimalPolled(poller, false, s, -f)
 	var intDigits int
 	if f != 0 {
 		k := len(s)

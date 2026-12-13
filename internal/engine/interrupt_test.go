@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -209,7 +210,7 @@ func TestSearchPollsForLongPattern(t *testing.T) {
 	// The pattern starts with a lone low surrogate.
 	sub := cx.NewString(wtf8.String("\xed\xb0\x80" + strings.Repeat("x", parts*storage.PollInterval)))
 	var polls int
-	if got := text.UnitIndexOf(sub, 0, func() { polls++ }); got != -1 {
+	if got := text.UnitIndexOf(poll.Func(func() { polls++ }), sub, 0); got != -1 {
 		t.Errorf("UnitIndexOf = %d, want -1", got)
 	}
 	// Counting the code units must poll even when the pattern cannot fit.

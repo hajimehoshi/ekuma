@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -907,7 +908,7 @@ func HostStringText(s string) wtf8.String {
 	if len(s) > storage.MaxStringLength {
 		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(s), storage.MaxStringLength))
 	}
-	w := wtf8.FromValidUTF8(s)
+	w := wtf8.FromValidUTF8(nil, s)
 	if len(w) > storage.MaxStringLength {
 		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(w), storage.MaxStringLength))
 	}
@@ -941,12 +942,11 @@ func (cx *ExecutionContext) hostWTF8(s string, throwOnOverflow bool) wtf8.String
 		}
 		panic(fmt.Sprintf("ekuma: string of %d bytes, more than %d", len(s), storage.MaxStringLength))
 	}
-	var w wtf8.String
+	var poller poll.Poller
 	if cx.entered > 0 || cx.canPoll() {
-		w = wtf8.FromValidUTF8Poll(s, cx.Poll)
-	} else {
-		w = wtf8.FromValidUTF8(s)
+		poller = cx
 	}
+	w := wtf8.FromValidUTF8(poller, s)
 	if len(w) > storage.MaxStringLength {
 		if throwOnOverflow {
 			cx.ThrowRangeError("invalid string length")

@@ -167,7 +167,7 @@ func TestUpvalByValue(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f, err := compiler.CompileScript(prog, "test.js", nil)
+			f, err := compiler.CompileScript(nil, prog, "test.js")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -280,7 +280,7 @@ func (cx *ExecutionContext) mulBigInts(a, b storage.Value) storage.Value {
 	if len(x)+len(y) > bigIntInlineWords {
 		// The product has the sum of the bits of x and y, or one less.
 		cx.CheckBigIntBits(wordBitLen(x) + wordBitLen(y) - 1)
-		z := numconv.MulBigInt(a.BigInt(), b.BigInt(), cx.Poll)
+		z := numconv.MulBigInt(cx, a.BigInt(), b.BigInt())
 		cx.CheckBigIntBits(int64(z.BitLen()))
 		return storage.NewBigInt(z)
 	}
@@ -369,7 +369,7 @@ func (cx *ExecutionContext) BigIntToString(v storage.Value, radix int) wtf8.Stri
 	} else if float64(n-1)/math.Log2(float64(radix)) > storage.MaxStringLength {
 		cx.ThrowRangeError("invalid string length")
 	}
-	s := numconv.FormatBigInt(x, radix, cx.Poll)
+	s := numconv.FormatBigInt(cx, x, radix)
 	if len(s) > storage.MaxStringLength {
 		cx.ThrowRangeError("invalid string length")
 	}

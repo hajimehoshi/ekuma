@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -22,7 +23,7 @@ func FromHexCapForTest(cx *engine.ExecutionContext, sVal storage.Value) int {
 	return cap(fromHex(cx, sVal, math.MaxInt).bytes)
 }
 
-func MapInChunksLimitedForTest(cx *engine.ExecutionContext, s string, limit int, fLimited func(s string, start, end, rem int, poll func()) (string, bool)) (string, bool) {
+func MapInChunksLimitedForTest(cx *engine.ExecutionContext, s string, limit int, fLimited func(poller poll.Poller, s string, start, end, rem int) (string, bool)) (string, bool) {
 	return mapInChunksLimited(cx, s, limit, stringMapping{
 		fLimited: fLimited,
 		boundary: lastBoundary(unorm.NFD),

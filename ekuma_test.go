@@ -5006,7 +5006,7 @@ func TestCooperativeCancellationGaps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Non-ASCII UTF-8 string (> 64 KiB) forces wtf8.FromValidUTF8Poll scanning.
+		// Non-ASCII UTF-8 string (> 64 KiB) forces wtf8.FromValidUTF8 scanning.
 		largeKey := strings.Repeat("あ", 40000)
 		var setErr error
 		polls, _ := ekuma.MeasureVMPoll(&vm, 1, func() {

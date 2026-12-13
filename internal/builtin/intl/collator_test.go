@@ -21,7 +21,7 @@ func TestToLocaleLowerCaseCombiningMarkLookaheadInterrupt(t *testing.T) {
 		t.Run(loc, func(t *testing.T) {
 			cx, _ := engine.NewExecutionContext(nil)
 			builtin.Install(cx)
-			script, err := cx.ParseScript("get.js", `String.prototype.toLocaleLowerCase`, nil)
+			script, err := cx.ParseScript(nil, "get.js", `String.prototype.toLocaleLowerCase`)
 			if err != nil {
 				t.Fatalf("ParseScript: %v", err)
 			}
@@ -55,7 +55,7 @@ func TestLocaleVariantsLongSubtagRejected(t *testing.T) {
 	evalRangeError(t, cx, `new Intl.Locale("en", { variants: "a".repeat(1 << 20) })`)
 	evalRangeError(t, cx, `new Intl.Locale("en", { variants: "123456789" })`)
 
-	script, err := cx.ParseScript("variants.js", `new Intl.Locale("en", { variants: "12345678" }).variants`, nil)
+	script, err := cx.ParseScript(nil, "variants.js", `new Intl.Locale("en", { variants: "12345678" }).variants`)
 	if err != nil {
 		t.Fatalf("ParseScript: %v", err)
 	}

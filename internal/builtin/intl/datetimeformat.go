@@ -53,7 +53,7 @@ func DateTimeZoneName(cx *engine.ExecutionContext, tz datetime.TimeZone, t, offs
 // its default first.
 func calendarsOf(l string) []string {
 	def := "gregory"
-	if t, ok := locale.ParsePolled(l, nil); ok {
+	if t, ok := locale.Parse(nil, l); ok {
 		if cals := locale.CalendarsOf(t); len(cals) > 0 {
 			def = cals[0]
 		}
@@ -84,7 +84,7 @@ func typeOption(cx *engine.ExecutionContext, options *storage.Object, name strin
 		return "", false
 	}
 	c, okASCII := asciiLower(cx, s)
-	if !okASCII || !localetag.IsTypePolled(c, cx.Poll) {
+	if !okASCII || !localetag.IsType(cx, c) {
 		cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
 	}
 	return c, true
@@ -134,7 +134,7 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 		hcKey.HasOption = true
 		hcKey.OptionNull = true
 	}
-	res := locale.ResolveLocalePolled(requested, defaultLocale(cx), bestFit, []locale.ExtensionKey{{
+	res := locale.ResolveLocale(cx, requested, defaultLocale(cx), bestFit, []locale.ExtensionKey{{
 		Key:       "ca",
 		Option:    cal,
 		HasOption: hasCal,
@@ -144,7 +144,7 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 		Option:    nu,
 		HasOption: hasNu,
 		Values:    numberingSystemsOf,
-	}}, cx.Poll)
+	}})
 	dtf := &dateTimeFormatData{
 		locale:     res.Locale,
 		calendar:   resolvedCalendar(res.Values[0]),
@@ -174,8 +174,8 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 		if toLocaleStringTZ != nil {
 			cx.ThrowTypeError("the timeZone option is not allowed in Temporal.ZonedDateTime.prototype.toLocaleString")
 		}
-		name := wtf8.ToValidUTF8Poll(cx.ToString(tzv), cx.Poll)
-		id, offset, isOffset, err := temporal.ParseTimeZoneIdentifier(name, cx.Poll)
+		name := wtf8.ToValidUTF8(cx, cx.ToString(tzv))
+		id, offset, isOffset, err := temporal.ParseTimeZoneIdentifier(cx, name)
 		switch {
 		case err != nil:
 			cx.ThrowRangeError("invalid time zone: " + cx.DisplayString(cx.NewString(wtf8.String(name))))

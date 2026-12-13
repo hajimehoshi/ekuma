@@ -35,7 +35,7 @@ func BenchmarkParse(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				for _, s := range inputs {
-					datetime.Parse(s, zone)
+					datetime.Parse(nil, s, zone)
 				}
 			}
 		})

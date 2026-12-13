@@ -12,7 +12,7 @@ import (
 
 // parseLocale parses l as a BCP 47 locale tag, falling back to "und" if invalid.
 func parseLocale(l string) locale.Tag {
-	if t, ok := locale.ParsePolled(l, nil); ok {
+	if t, ok := locale.Parse(nil, l); ok {
 		return t
 	}
 	return locale.Tag{Language: "und"}

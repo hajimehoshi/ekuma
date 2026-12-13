@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -553,7 +554,7 @@ func (v Value) stringLengthSlow() int {
 	if v.IsShortString() {
 		// Interned objects own the text used by this cache.
 		if v.o.flags&(objInterned|objASCIIKnown) == objInterned {
-			v.o.CacheASCII(v.o.shape.space.Poll)
+			v.o.CacheASCII(v.o.shape.space)
 		}
 		return shortstrings.Len(math.Float64bits(v.n), len(v.o.RawString()))
 	}
@@ -817,32 +818,32 @@ func (v Value) StringByteLength() int {
 // UnitIndexOf returns the first UTF-16 index of sub at or after from, or -1.
 // Both values must be strings, and from must be nonnegative. poll, which may be nil, is called
 // now and then during a long search.
-func (v Value) UnitIndexOf(sub Value, from int, poll func()) int {
+func (v Value) UnitIndexOf(poller poll.Poller, sub Value, from int) int {
 	if len(v.o.RawString()) > shortstrings.MaxBytes && (len(sub.o.RawString()) > shortstrings.MaxBytes || sub.o.flags&objInterned != 0) {
-		return v.o.unitIndexOf(sub.o.String(), from, poll)
+		return v.o.unitIndexOf(poller, sub.o.String(), from)
 	}
-	return v.shortStringIndex(sub, from, false, poll)
+	return v.shortStringIndex(poller, sub, from, false)
 }
 
 // UnitLastIndexOf returns the last UTF-16 index of sub at or before from, or -1.
 // Both values must be strings, and from must be nonnegative. poll is as for [Value.UnitIndexOf].
-func (v Value) UnitLastIndexOf(sub Value, from int, poll func()) int {
+func (v Value) UnitLastIndexOf(poller poll.Poller, sub Value, from int) int {
 	if len(v.o.RawString()) > shortstrings.MaxBytes && (len(sub.o.RawString()) > shortstrings.MaxBytes || sub.o.flags&objInterned != 0) {
-		return v.o.unitLastIndexOf(sub.o.String(), from, poll)
+		return v.o.unitLastIndexOf(poller, sub.o.String(), from)
 	}
-	return v.shortStringIndex(sub, from, true, poll)
+	return v.shortStringIndex(poller, sub, from, true)
 }
 
-func (v Value) shortStringIndex(sub Value, from int, backward bool, poll func()) int {
+func (v Value) shortStringIndex(poller poll.Poller, sub Value, from int, backward bool) int {
 	n, subN := v.StringByteLength(), sub.StringByteLength()
 	if n > shortstrings.MaxBytes {
 		// The dispatch requires a packed operand, so sub is packed here.
 		data := shortstrings.Bytes(math.Float64bits(sub.n))
 		text := wtf8.String(data[:subN])
 		if backward {
-			return v.o.unitLastIndexOf(text, from, poll)
+			return v.o.unitLastIndexOf(poller, text, from)
 		}
-		return v.o.unitIndexOf(text, from, poll)
+		return v.o.unitIndexOf(poller, text, from)
 	}
 	if subN > shortstrings.MaxBytes {
 		return -1

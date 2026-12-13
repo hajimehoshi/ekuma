@@ -28,7 +28,7 @@ func BenchmarkConstantPoolZero(b *testing.B) {
 	b.ReportAllocs()
 	var consts int
 	for b.Loop() {
-		fn, err := compiler.CompileScript(prog, "bench.js", nil)
+		fn, err := compiler.CompileScript(nil, prog, "bench.js")
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -50,7 +50,7 @@ func BenchmarkAppendCapturedNested(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := compiler.CompileScript(prog, "bench.js", nil); err != nil {
+		if _, err := compiler.CompileScript(nil, prog, "bench.js"); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -69,7 +69,7 @@ export default add(a, b);
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, _, err := compiler.CompileModule(prog, "bench.mjs", nil); err != nil {
+		if _, _, err := compiler.CompileModule(nil, prog, "bench.mjs"); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -100,7 +100,7 @@ func BenchmarkCompileRedeclaresManyDecls(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := compiler.CompileScript(prog, "bench.js", nil); err != nil {
+		if _, err := compiler.CompileScript(nil, prog, "bench.js"); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -122,7 +122,7 @@ func BenchmarkCompileEvalAnnexB(b *testing.B) {
 	es := &bytecode.EvalScope{}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := compiler.CompileEval(prog, "eval.js", es, nil); err != nil {
+		if _, err := compiler.CompileEval(nil, prog, "eval.js", es); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -151,7 +151,7 @@ func BenchmarkCompileExclusiveReadsManyRegs(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := compiler.CompileScript(prog, "excl.js", nil); err != nil {
+		if _, err := compiler.CompileScript(nil, prog, "excl.js"); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -168,7 +168,7 @@ func BenchmarkCompilePlainKeysOnly(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		fn, err := compiler.CompileScript(prog, "keys.js", nil)
+		fn, err := compiler.CompileScript(nil, prog, "keys.js")
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -189,7 +189,7 @@ func BenchmarkCompileManyFunctionsAndBlocks(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := compiler.CompileScript(prog, "funcs.js", nil); err != nil {
+		if _, err := compiler.CompileScript(nil, prog, "funcs.js"); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -208,7 +208,7 @@ func BenchmarkCompileExclusiveReadsManyHandlers(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := compiler.CompileScript(prog, "excl_handlers.js", nil); err != nil {
+		if _, err := compiler.CompileScript(nil, prog, "excl_handlers.js"); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -227,7 +227,7 @@ func BenchmarkCompileCopySearchManyHandlers(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := compiler.CompileScript(prog, "copy_handlers.js", nil); err != nil {
+		if _, err := compiler.CompileScript(nil, prog, "copy_handlers.js"); err != nil {
 			b.Fatal(err)
 		}
 	}

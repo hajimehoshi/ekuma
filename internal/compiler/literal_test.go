@@ -48,7 +48,7 @@ func TestLiteralStores(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s, err := compiler.CompileScript(prog, "test.js", nil)
+			s, err := compiler.CompileScript(nil, prog, "test.js")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -122,7 +122,7 @@ func TestConstantArrayLiteral(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s, err := compiler.CompileScript(prog, "test.js", nil)
+			s, err := compiler.CompileScript(nil, prog, "test.js")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -156,7 +156,7 @@ func TestMixedArrayLiteral(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := compiler.CompileScript(prog, "test.js", nil)
+	s, err := compiler.CompileScript(nil, prog, "test.js")
 	if err != nil {
 		t.Fatal(err)
 	}

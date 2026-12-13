@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -67,11 +68,11 @@ func DigitValue(c byte) int {
 // ParseRadixDigits returns the value of s, which consists of digits of the given radix,
 // rounded to the nearest number. ok is false when s is empty or has another character. poll is
 // as for [StringToNumber].
-func ParseRadixDigits(s string, radix int, poll func()) (f float64, ok bool) {
+func ParseRadixDigits(poller poll.Poller, s string, radix int) (f float64, ok bool) {
 	if s == "" {
 		return 0, false
 	}
-	s = s[skipZeros(s, 0, poll):]
+	s = s[skipZeros(poller, s, 0):]
 	var n uint64
 	var i int
 	for ; i < len(s); i++ {
@@ -87,14 +88,14 @@ func ParseRadixDigits(s string, radix int, poll func()) (f float64, ok bool) {
 	if i == len(s) {
 		return float64(n), true
 	}
-	if skipRadixDigits(s, i, radix, poll) != len(s) {
+	if skipRadixDigits(poller, s, i, radix) != len(s) {
 		return 0, false
 	}
 	// A value of at least 2^1025 is beyond the numbers.
 	if float64(len(s)-1)*math.Log2(float64(radix)) > 1025 {
 		return math.Inf(1), true
 	}
-	b, ok := ParseBigInt(s, radix, poll)
+	b, ok := ParseBigInt(poller, s, radix)
 	if !ok {
 		return 0, false
 	}
@@ -104,11 +105,11 @@ func ParseRadixDigits(s string, radix int, poll func()) (f float64, ok bool) {
 
 // isDecimalLiteral reports whether s matches StrUnsignedDecimalLiteral, other than Infinity.
 // poll is called between the steps of a long s.
-func isDecimalLiteral(s string, poll func()) bool {
-	i := skipRadixDigits(s, 0, 10, poll)
+func isDecimalLiteral(poller poll.Poller, s string) bool {
+	i := skipRadixDigits(poller, s, 0, 10)
 	digits := i
 	if i < len(s) && s[i] == '.' {
-		j := skipRadixDigits(s, i+1, 10, poll)
+		j := skipRadixDigits(poller, s, i+1, 10)
 		digits += j - i - 1
 		i = j
 	}
@@ -121,7 +122,7 @@ func isDecimalLiteral(s string, poll func()) bool {
 			i++
 		}
 		start := i
-		i = skipRadixDigits(s, i, 10, poll)
+		i = skipRadixDigits(poller, s, i, 10)
 		if i == start {
 			return false
 		}
@@ -258,7 +259,7 @@ func parseClingerFast(str wtf8.String) (float64, bool) {
 
 // StringToNumber implements StringToNumber. poll, which may be nil, is called now and then during
 // the conversion of a long string, and may stop it by panicking.
-func StringToNumber(str wtf8.String, poll func()) float64 {
+func StringToNumber(poller poll.Poller, str wtf8.String) float64 {
 	if len(str) == 0 {
 		return 0
 	}
@@ -266,7 +267,7 @@ func StringToNumber(str wtf8.String, poll func()) float64 {
 		return f
 	}
 
-	s := string(trimWhiteSpace(str, true, true, poll))
+	s := string(trimWhiteSpace(poller, str, true, true))
 	if s == "" {
 		return 0
 	}
@@ -281,7 +282,7 @@ func StringToNumber(str wtf8.String, poll func()) float64 {
 			radix = 2
 		}
 		if radix != 0 {
-			f, ok := ParseRadixDigits(s[2:], radix, poll)
+			f, ok := ParseRadixDigits(poller, s[2:], radix)
 			if !ok {
 				return math.NaN()
 			}
@@ -298,10 +299,10 @@ func StringToNumber(str wtf8.String, poll func()) float64 {
 		}
 		return math.Inf(1)
 	}
-	if !isDecimalLiteral(u, poll) {
+	if !isDecimalLiteral(poller, u) {
 		return math.NaN()
 	}
-	return ParseDecimal(s, poll)
+	return ParseDecimal(poller, s)
 }
 
 // NumberToRadixString implements Number::toString for a radix other than 10.
@@ -748,8 +749,8 @@ func ParseSmallBigInt(str wtf8.String) (int64, bool) {
 	return int64(u), true
 }
 
-func bigIntDigits(str wtf8.String, poll func()) (digits string, radix int, neg bool) {
-	s := string(trimWhiteSpace(str, true, true, poll))
+func bigIntDigits(poller poll.Poller, str wtf8.String) (digits string, radix int, neg bool) {
+	s := string(trimWhiteSpace(poller, str, true, true))
 	if s == "" {
 		return "0", 10, false
 	}
@@ -775,7 +776,7 @@ func bigIntDigits(str wtf8.String, poll func()) (digits string, radix int, neg b
 	if s == "" {
 		return "", 10, false
 	}
-	s = s[skipZeros(s, 0, poll):]
+	s = s[skipZeros(poller, s, 0):]
 	if s == "" {
 		return "0", 10, false
 	}
@@ -783,8 +784,8 @@ func bigIntDigits(str wtf8.String, poll func()) (digits string, radix int, neg b
 }
 
 // CompareBigIntString compares x with the integer denoted by str and reports whether str is valid.
-func CompareBigIntString(x *big.Int, str wtf8.String, maxBits int, poll func()) (int, bool) {
-	y, err := StringToBigInt(str, maxBits, poll)
+func CompareBigIntString(poller poll.Poller, x *big.Int, str wtf8.String, maxBits int) (int, bool) {
+	y, err := StringToBigInt(poller, str, maxBits)
 	if err == nil {
 		return x.Cmp(y), true
 	}
@@ -796,8 +797,8 @@ func CompareBigIntString(x *big.Int, str wtf8.String, maxBits int, poll func()) 
 	}
 	// A literal or a value created before lowering the limit can itself be too
 	// large. Compare its digits without constructing another oversized integer.
-	s, radix, _ := bigIntDigits(str, poll)
-	d := FormatBigInt(x, radix, poll)
+	s, radix, _ := bigIntDigits(poller, str)
+	d := FormatBigInt(poller, x, radix)
 	if x.Sign() < 0 {
 		d = d[1:]
 	}
@@ -805,8 +806,8 @@ func CompareBigIntString(x *big.Int, str wtf8.String, maxBits int, poll func()) 
 		return x.Sign() * cmp.Compare(len(d), len(s)), true
 	}
 	for i := range len(d) {
-		if i&0xffff == 0 && poll != nil {
-			poll()
+		if i&0xffff == 0 && poller != nil {
+			poller.Poll()
 		}
 		if c := cmp.Compare(DigitValue(d[i]), DigitValue(s[i])); c != 0 {
 			return x.Sign() * c, true
@@ -819,14 +820,14 @@ func CompareBigIntString(x *big.Int, str wtf8.String, maxBits int, poll func()) 
 // literal, and -1 or 1, the sign of the value, with [ErrBigIntTooLarge] when the value has more
 // than maxBits bits. poll, which may be nil, is called between the steps of a long conversion
 // and may stop it by panicking.
-func StringToBigInt(str wtf8.String, maxBits int, poll func()) (*big.Int, error) {
-	s, radix, neg := bigIntDigits(str, poll)
+func StringToBigInt(poller poll.Poller, str wtf8.String, maxBits int) (*big.Int, error) {
+	s, radix, neg := bigIntDigits(poller, str)
 	if s == "" {
 		return nil, ErrNotBigInt
 	}
 	// A value of n digits has more than (n-1) log2(radix) bits.
 	if float64(len(s)-1)*math.Log2(float64(radix)) > float64(maxBits) {
-		if !validDigits(s, radix, poll) {
+		if !validDigits(poller, s, radix) {
 			return nil, ErrNotBigInt
 		}
 		if neg {
@@ -834,7 +835,7 @@ func StringToBigInt(str wtf8.String, maxBits int, poll func()) (*big.Int, error)
 		}
 		return big.NewInt(1), ErrBigIntTooLarge
 	}
-	i, ok := ParseBigInt(s, radix, poll)
+	i, ok := ParseBigInt(poller, s, radix)
 	if !ok {
 		return nil, ErrNotBigInt
 	}
@@ -849,8 +850,8 @@ func StringToBigInt(str wtf8.String, maxBits int, poll func()) (*big.Int, error)
 
 // ParseFloat implements parseFloat: the longest prefix of str that is a decimal literal. poll is
 // as for [StringToNumber].
-func ParseFloat(str wtf8.String, poll func()) float64 {
-	s := string(trimWhiteSpace(str, true, false, poll))
+func ParseFloat(poller poll.Poller, str wtf8.String) float64 {
+	s := string(trimWhiteSpace(poller, str, true, false))
 	i := 0
 	if i < len(s) && (s[i] == '+' || s[i] == '-') {
 		i++
@@ -862,10 +863,10 @@ func ParseFloat(str wtf8.String, poll func()) float64 {
 		return math.Inf(1)
 	}
 	start := i
-	i = skipRadixDigits(s, i, 10, poll)
+	i = skipRadixDigits(poller, s, i, 10)
 	digits := i - start
 	if i < len(s) && s[i] == '.' {
-		j := skipRadixDigits(s, i+1, 10, poll)
+		j := skipRadixDigits(poller, s, i+1, 10)
 		digits += j - i - 1
 		if digits > 0 {
 			i = j
@@ -879,26 +880,26 @@ func ParseFloat(str wtf8.String, poll func()) float64 {
 		if j < len(s) && (s[j] == '+' || s[j] == '-') {
 			j++
 		}
-		if k := skipRadixDigits(s, j, 10, poll); k > j {
+		if k := skipRadixDigits(poller, s, j, 10); k > j {
 			i = k
 		}
 	}
-	return ParseValidatedDecimal(s[:i], poll)
+	return ParseValidatedDecimal(poller, s[:i])
 }
 
 // ParseValidatedDecimal returns the value of s, a validated StrDecimalLiteral other than
 // Infinity, rounded to the nearest number. It tries the fast exact conversion before falling
 // back to [ParseDecimal]. poll is as for [StringToNumber].
-func ParseValidatedDecimal(s string, poll func()) float64 {
+func ParseValidatedDecimal(poller poll.Poller, s string) float64 {
 	if f, ok := parseClingerFast(wtf8.String(s)); ok {
 		return f
 	}
-	return ParseDecimal(s, poll)
+	return ParseDecimal(poller, s)
 }
 
 // ParseInt implements parseInt. poll is as for [StringToNumber].
-func ParseInt(str wtf8.String, radix int, poll func()) float64 {
-	s := string(trimWhiteSpace(str, true, false, poll))
+func ParseInt(poller poll.Poller, str wtf8.String, radix int) float64 {
+	s := string(trimWhiteSpace(poller, str, true, false))
 	neg := false
 	if len(s) > 0 && (s[0] == '+' || s[0] == '-') {
 		neg = s[0] == '-'
@@ -917,16 +918,16 @@ func ParseInt(str wtf8.String, radix int, poll func()) float64 {
 		s = s[2:]
 		radix = 16
 	}
-	end := skipRadixDigits(s, 0, radix, poll)
+	end := skipRadixDigits(poller, s, 0, radix)
 	if end == 0 {
 		return math.NaN()
 	}
 	var n float64
 	if radix == 10 {
 		// The decimal parser rounds correctly for any number of digits.
-		n = ParseValidatedDecimal(s[:end], poll)
+		n = ParseValidatedDecimal(poller, s[:end])
 	} else {
-		n, _ = ParseRadixDigits(s[:end], radix, poll)
+		n, _ = ParseRadixDigits(poller, s[:end], radix)
 	}
 	if neg {
 		return -n

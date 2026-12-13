@@ -16,6 +16,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/json"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -55,7 +56,7 @@ func TestScanString(t *testing.T) {
 	}
 	var b wtf8.Buffer
 	for _, tt := range tests {
-		got, end, _, ok := json.ScanString(tt.text, 0, &b, nil)
+		got, end, _, ok := json.ScanString(nil, tt.text, 0, &b)
 		if !ok || end != len(tt.text) || got != tt.want {
 			t.Errorf("%s: got %q, %d, %v, want %q, %d, true", tt.name, got, end, ok, tt.want, len(tt.text))
 		}
@@ -98,7 +99,7 @@ func TestValid(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		if pos, ok := json.Valid(tt.text, nil); pos != tt.pos || ok != tt.ok {
+		if pos, ok := json.Valid(nil, tt.text); pos != tt.pos || ok != tt.ok {
 			t.Errorf("Valid(%q): got %d, %v, want %d, %v", tt.text, pos, ok, tt.pos, tt.ok)
 		}
 	}
@@ -111,7 +112,7 @@ func TestScanNumberPolls(t *testing.T) {
 		"1e" + strings.Repeat("0", 1<<20) + "1",
 	} {
 		polls := 0
-		f, end, ok := json.ScanNumber(wtf8.String(s), 0, func() { polls++ })
+		f, end, ok := json.ScanNumber(poll.Func(func() { polls++ }), wtf8.String(s), 0)
 		if !ok || end != len(s) || f == 0 {
 			t.Errorf("ScanNumber(%.8q...) = %v, %d, %v", s, f, end, ok)
 		}
@@ -140,7 +141,7 @@ func TestValidNumbers(t *testing.T) {
 		{text: `1.2.3`, pos: 3, ok: false},
 	}
 	for _, tt := range tests {
-		if pos, ok := json.Valid(tt.text, nil); pos != tt.pos || ok != tt.ok {
+		if pos, ok := json.Valid(nil, tt.text); pos != tt.pos || ok != tt.ok {
 			t.Errorf("Valid(%q): got %d, %v, want %d, %v", tt.text, pos, ok, tt.pos, tt.ok)
 		}
 	}
@@ -156,7 +157,7 @@ func TestScanNumberHighPrecision(t *testing.T) {
 		{"5e-324", 5e-324},
 		{"0.0000000000000000000000001234567890123456789", 1.2345678901234568e-25},
 	} {
-		got, end, ok := json.ScanNumber(tc.s, 0, nil)
+		got, end, ok := json.ScanNumber(nil, tc.s, 0)
 		if !ok || end != len(tc.s) || got != tc.want {
 			t.Errorf("ScanNumber(%q) = (%v, %d, %v), want (%v, %d, true)", tc.s, got, end, ok, tc.want, len(tc.s))
 		}
@@ -175,7 +176,7 @@ func TestValidPolls(t *testing.T) {
 	}
 	for _, tc := range cases {
 		polls := 0
-		if _, ok := json.Valid(tc.text, func() { polls++ }); !ok {
+		if _, ok := json.Valid(poll.Func(func() { polls++ }), tc.text); !ok {
 			t.Errorf("%s: Valid returned false", tc.name)
 		}
 		if polls == 0 {
@@ -222,7 +223,7 @@ func BenchmarkValidNumbers(b *testing.B) {
 	text := wtf8.String("[" + strings.Repeat("3.14159265358979323846,-1.234567890123456789e+100,0.00000000000000000000000001,", 200) + "0]")
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, ok := json.Valid(text, nil); !ok {
+		if _, ok := json.Valid(nil, text); !ok {
 			b.Fatal("expected valid JSON")
 		}
 	}
@@ -232,7 +233,7 @@ func BenchmarkScanNumberHighPrecFloat(b *testing.B) {
 	s := wtf8.String("3.14159265358979323846e-100")
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, _, ok := json.ScanNumber(s, 0, nil); !ok {
+		if _, _, ok := json.ScanNumber(nil, s, 0); !ok {
 			b.Fatal("expected valid number")
 		}
 	}
@@ -776,7 +777,7 @@ func TestStringifyObjectValueBeforeKey(t *testing.T) {
 			cx.Run(func() {
 				cx.Set(cx.Global(), cx.KeyOfString("runStringify"), fn)
 			})
-			sc, err := cx.ParseScript("catch.js", wtf8.String(`
+			sc, err := cx.ParseScript(nil, "catch.js", wtf8.String(`
 				(() => {
 					try {
 						runStringify();
@@ -785,7 +786,7 @@ func TestStringifyObjectValueBeforeKey(t *testing.T) {
 						return e.name;
 					}
 				})();
-			`), nil)
+			`))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -834,7 +835,7 @@ func TestStringifyRotateTailLarge(t *testing.T) {
 
 	makeWrappedString := func(text string) storage.Value {
 		inner := cx.NewOrdinaryObject()
-		cx.Define(inner, cx.Intern("v"), cx.NewString(wtf8.FromValidUTF8(text)), storage.FlagsData)
+		cx.Define(inner, cx.Intern("v"), cx.NewString(wtf8.FromValidUTF8(nil, text)), storage.FlagsData)
 		return storage.ObjectValue(inner)
 	}
 
@@ -867,7 +868,7 @@ func TestStringifyRotateTailLarge(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			o := cx.NewOrdinaryObject()
-			cx.Define(o, cx.Intern(wtf8.FromValidUTF8(tc.key)), tc.val, storage.FlagsData)
+			cx.Define(o, cx.Intern(wtf8.FromValidUTF8(nil, tc.key)), tc.val, storage.FlagsData)
 			got := s.Stringify(cx, storage.ObjectValue(o), storage.Undefined, storage.Undefined)
 			if string(got.String()) != tc.want {
 				t.Errorf("len(got) = %d, len(want) = %d", len(got.String()), len(tc.want))
@@ -944,7 +945,7 @@ func TestStringifyProxyArrayReplacerLimit(t *testing.T) {
 
 	cx, _ := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
-	script, err := cx.ParseScript("proxy_replacer_limit.js", `
+	script, err := cx.ParseScript(nil, "proxy_replacer_limit.js", `
 		const replacer = new Proxy([], {
 			get(target, prop) {
 				if (prop === "length") return 1000;
@@ -958,7 +959,7 @@ func TestStringifyProxyArrayReplacerLimit(t *testing.T) {
 			threw = e instanceof RangeError;
 		}
 		threw;
-	`, nil)
+	`)
 	if err != nil {
 		t.Fatalf("ParseScript: %v", err)
 	}

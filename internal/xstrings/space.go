@@ -8,6 +8,7 @@ package xstrings
 import (
 	"unicode/utf8"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -22,15 +23,15 @@ func IsWhiteSpaceOrLineTerminator(r rune) bool {
 
 const trimPollInterval = 1 << 14
 
-// TrimWhiteSpacePoll implements TrimString, calling poll periodically over long runs of whitespace.
-func TrimWhiteSpacePoll(s wtf8.String, start, end bool, poll func()) wtf8.String {
+// TrimWhiteSpace implements TrimString, calling poll periodically over long runs of whitespace.
+func TrimWhiteSpace(poller poll.Poller, s wtf8.String, start, end bool) wtf8.String {
 	var steps int
 	if start {
 		for len(s) > 0 {
-			if poll != nil {
+			if poller != nil {
 				steps++
 				if steps&(trimPollInterval-1) == 0 {
-					poll()
+					poller.Poll()
 				}
 			}
 			if c := s[0]; c < utf8.RuneSelf {
@@ -49,10 +50,10 @@ func TrimWhiteSpacePoll(s wtf8.String, start, end bool, poll func()) wtf8.String
 	}
 	if end {
 		for len(s) > 0 {
-			if poll != nil {
+			if poller != nil {
 				steps++
 				if steps&(trimPollInterval-1) == 0 {
-					poll()
+					poller.Poll()
 				}
 			}
 			if c := s[len(s)-1]; c < utf8.RuneSelf {
