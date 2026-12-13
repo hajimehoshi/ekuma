@@ -568,13 +568,13 @@ func fillASCIIBytes(dst []byte, fill storage.Value) {
 	}
 }
 
-func writeStringChunks(b *strings.Builder, text wtf8.String, poll func()) {
+func writeStringChunks(b *strings.Builder, text string, poll func()) {
 	for len(text) > storage.PollInterval {
-		b.WriteString(string(text[:storage.PollInterval]))
+		b.WriteString(text[:storage.PollInterval])
 		text = text[storage.PollInterval:]
 		poll()
 	}
-	b.WriteString(string(text))
+	b.WriteString(text)
 }
 
 func writeRepeatedASCII(b *strings.Builder, fill storage.Value, need int, poll func()) {
@@ -595,7 +595,7 @@ func writeRepeatedASCII(b *strings.Builder, fill storage.Value, need int, poll f
 				poll()
 			}
 			take := min(fl, need-written)
-			writeStringChunks(b, text[:take], poll)
+			writeStringChunks(b, string(text[:take]), poll)
 			written += take
 		}
 		return
@@ -637,7 +637,7 @@ func padASCIIString(cx *engine.ExecutionContext, s, fill storage.Value, target, 
 			b.Write(buf[:n])
 			return
 		}
-		writeStringChunks(&b, v.String(), cx.Poll)
+		writeStringChunks(&b, string(v.String()), cx.Poll)
 	}
 	if !atStart {
 		writeASCII(s)
@@ -1396,8 +1396,7 @@ func mapLimited(cx *engine.ExecutionContext, s wtf8.String, m stringMapping) wtf
 	return mapped
 }
 
-// repeatChunk is the number of bytes of repeated copies of a string that repeatString writes
-// between two checks for an interruption.
+// repeatChunk is the largest result repeatString builds without polling.
 const repeatChunk = 1 << 20
 
 // repeatString returns count copies of s, which does not join a surrogate pair with itself,
@@ -1409,19 +1408,29 @@ func repeatString(cx *engine.ExecutionContext, s wtf8.String, count int) wtf8.St
 	}
 	var b strings.Builder
 	b.Grow(repeatChunk)
-	writeStringChunks(&b, s, cx.Poll)
-	// Copy a whole number of repetitions per step, or stream a long source directly.
-	if len(s) > repeatChunk {
-		for i := 1; i < count; i++ {
-			cx.Poll()
-			writeStringChunks(&b, s, cx.Poll)
-		}
-		return wtf8.String(b.String())
-	}
-	step := repeatChunk / len(s) * len(s)
 	for b.Len() < total {
-		cx.Poll()
-		b.WriteString(b.String()[:min(b.Len(), total-b.Len(), step)])
+		if b.Len() > 0 {
+			cx.Poll()
+		}
+		if b.Len() == b.Cap() {
+			// Double up to the exact result size so the discarded buffers
+			// and a maximum-length result fit together in wasm memory.
+			prefix := b.String()
+			b.Reset()
+			b.Grow(min(2*len(prefix), total))
+			writeStringChunks(&b, prefix, cx.Poll)
+			cx.Poll()
+		}
+
+		// Once a full copy is available, copy several repetitions at a time.
+		// A chunk can start partway through a repetition.
+		src := string(s)
+		if b.Len() >= len(s) {
+			src = b.String()
+		}
+		offset := b.Len() % len(s)
+		n := min(len(src)-offset, total-b.Len(), b.Cap()-b.Len(), storage.PollInterval)
+		b.WriteString(src[offset : offset+n])
 	}
 	return wtf8.String(b.String())
 }

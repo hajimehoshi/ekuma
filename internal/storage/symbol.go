@@ -9,7 +9,10 @@ import (
 
 // NewSymbol returns a new symbol. desc is its description when hasDesc is set.
 func (sp *Space) NewSymbol(desc wtf8.String, hasDesc bool) *Object {
-	desc = wtf8.Clone(desc)
+	// Only inline text can keep the string object's realm alive.
+	if len(desc) <= maxDetachBytes {
+		desc = wtf8.Clone(desc)
+	}
 	if hasDesc {
 		return (&textTailObject{
 			kind:  KindSymbol,

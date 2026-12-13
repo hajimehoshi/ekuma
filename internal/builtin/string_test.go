@@ -146,6 +146,16 @@ func TestStringPadAndCaseShortStrings(t *testing.T) {
 	}
 }
 
+func TestStringRepeatAcrossChunks(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	v := evalTestScript(t, cx, "repeat.js", `("あ".repeat(1 << 19) + "!").repeat(2)`)
+	want := strings.Repeat(strings.Repeat("あ", 1<<19)+"!", 2)
+	if string(v.String()) != want {
+		t.Error("repeat lost the position within a multibyte string across chunks")
+	}
+}
+
 func TestReplaceSurrogateMergeAtMaxStringLength(t *testing.T) {
 	if runtime.GOARCH == "wasm" {
 		t.Skip("strings at MaxStringLength take too much wasm memory")
