@@ -28,24 +28,25 @@ type moduleNamespace struct {
 	deferred bool
 }
 
-// moduleNamespace implements GetModuleNamespace for the evaluation phase.
-func (cx *ExecutionContext) moduleNamespace(m *Module) *storage.Object {
+// getNamespace implements GetModuleNamespace for the evaluation phase.
+func (m *Module) getNamespace() *storage.Object {
 	if m.namespace == nil {
-		m.namespace = cx.newModuleNamespace(m, false)
+		m.namespace = m.newNamespace(false)
 	}
 	return m.namespace
 }
 
-// deferredModuleNamespace implements GetModuleNamespace for the defer phase.
-func (cx *ExecutionContext) deferredModuleNamespace(m *Module) *storage.Object {
+// getDeferredNamespace implements GetModuleNamespace for the defer phase.
+func (m *Module) getDeferredNamespace() *storage.Object {
 	if m.deferredNamespace == nil {
-		m.deferredNamespace = cx.newModuleNamespace(m, true)
+		m.deferredNamespace = m.newNamespace(true)
 	}
 	return m.deferredNamespace
 }
 
-// newModuleNamespace collects the exports for the requested phase and implements ModuleNamespaceCreate.
-func (cx *ExecutionContext) newModuleNamespace(m *Module, deferred bool) *storage.Object {
+// newNamespace collects the exports for the requested phase and implements ModuleNamespaceCreate.
+func (m *Module) newNamespace(deferred bool) *storage.Object {
+	cx := &m.ref.realm.context
 	var pacer Pacer
 	step := func() {
 		pacer.Step(cx)
@@ -113,9 +114,9 @@ func (cx *ExecutionContext) namespaceGet(o *storage.Object, k storage.PropKey) s
 	r := ns.targets[i]
 	switch r.Binding {
 	case modulegraph.BindingNamespace:
-		return storage.RawObjectValue(cx.moduleNamespace(r.Module))
+		return storage.RawObjectValue(r.Module.getNamespace())
 	case modulegraph.BindingDeferredNamespace:
-		return storage.RawObjectValue(cx.deferredModuleNamespace(r.Module))
+		return storage.RawObjectValue(r.Module.getDeferredNamespace())
 	case modulegraph.BindingSource:
 		if r.Module.source == nil {
 			cx.ThrowReferenceError("the module source of '" + wtf8.DisplayUTF8(cx.KeyString(k)) + "' is not available")

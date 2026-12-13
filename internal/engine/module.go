@@ -394,7 +394,7 @@ func (m *Module) GetModuleNamespace() (storage.Value, error) {
 	cx := &m.ref.realm.context
 	return cx.enter(func() storage.Value {
 		cx.loadAndLink(m)
-		return storage.RawObjectValue(cx.moduleNamespace(m))
+		return storage.RawObjectValue(m.getNamespace())
 	})
 }
 
@@ -668,9 +668,9 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 		}
 		switch r.Binding {
 		case modulegraph.BindingNamespace:
-			m.env[ie.Binding] = newCell(storage.RawObjectValue(cx.moduleNamespace(r.Module)))
+			m.env[ie.Binding] = newCell(storage.RawObjectValue(r.Module.getNamespace()))
 		case modulegraph.BindingDeferredNamespace:
-			m.env[ie.Binding] = newCell(storage.RawObjectValue(cx.deferredModuleNamespace(r.Module)))
+			m.env[ie.Binding] = newCell(storage.RawObjectValue(r.Module.getDeferredNamespace()))
 		case modulegraph.BindingSource:
 			v, ok := cx.getModuleSource(r.Module)
 			if !ok {
@@ -684,10 +684,10 @@ func (m *Module) initializeEnvironment() (storage.Value, bool) {
 	for i, b := range code.Bindings {
 		switch b.Kind {
 		case bytecode.ModuleNamespace:
-			m.env[i] = newCell(storage.RawObjectValue(cx.moduleNamespace(m.node.Requested()[b.Request].Module())))
+			m.env[i] = newCell(storage.RawObjectValue(m.node.Requested()[b.Request].Module().getNamespace()))
 		case bytecode.ModuleDeferredNamespace:
 			// A circular importer may already refer to this cell.
-			m.env[i].Set(storage.RawObjectValue(cx.deferredModuleNamespace(m.node.Requested()[b.Request].Module())))
+			m.env[i].Set(storage.RawObjectValue(m.node.Requested()[b.Request].Module().getDeferredNamespace()))
 		case bytecode.ModuleSource:
 			v, ok := cx.getModuleSource(m.node.Requested()[b.Request].Module())
 			if !ok {
@@ -756,8 +756,8 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 	var stack []*Module
 	outermost := cx.moduleEvaluations.dfsIndex == 0
 	if outermost {
-		// Create the outer promise in the calling realm before any reentry.
-		m.topLevelCapability = cx.newIntrinsicCapability()
+		// Publish the module's promise before any reentry.
+		m.evaluationPromise()
 	}
 	defer func() {
 		if outermost {
@@ -1489,7 +1489,7 @@ func (cx *ExecutionContext) continueDynamicImport(c *PromiseCapability, m *Modul
 			if len(deps) == 0 {
 				var ns *storage.Object
 				if !cx.protect(func() {
-					ns = cx.deferredModuleNamespace(m)
+					ns = m.getDeferredNamespace()
 				}) {
 					cx.RejectCapability(c, cx.takeThrown())
 					return
@@ -1506,14 +1506,14 @@ func (cx *ExecutionContext) continueDynamicImport(c *PromiseCapability, m *Modul
 				cx.RejectCapability(c, v)
 				return
 			}
-			ns := cx.moduleNamespace(m)
+			ns := m.getNamespace()
 			if forShadowRealm {
 				// ExportGetter must receive the namespace even when it exports a callable then.
 				cx.fulfillPromise(c.promise, storage.RawObjectValue(ns))
 				return
 			}
 			if phase == bytecode.PhaseDefer {
-				ns = cx.deferredModuleNamespace(m)
+				ns = m.getDeferredNamespace()
 			}
 			cx.ResolveCapability(c, storage.RawObjectValue(ns))
 		})

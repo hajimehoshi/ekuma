@@ -4,6 +4,7 @@
 package ekuma_test
 
 import (
+	"context"
 	"runtime"
 	"strings"
 	"testing"
@@ -12,6 +13,50 @@ import (
 
 	"github.com/hajimehoshi/ekuma"
 )
+
+func TestModuleNamespaceRealm(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+	m, err := vm.ParseModule(ctx, "dep", `export const name = "length"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+		return m, nil
+	})
+	importer := func() weak.Pointer[ekuma.Realm] {
+		r := vm.NewRealm()
+		for _, src := range []string{`import.defer("dep")`, `import("dep")`} {
+			p, err := runScriptInRealm(ctx, r, "import", src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state, ns := p.PromiseState()
+			if state != ekuma.PromiseFulfilled {
+				t.Fatalf("%s: %v, %v", src, state, ns)
+			}
+			if ekuma.ObjectCreationRealm(ns) != vm.InitialRealm() {
+				t.Errorf("%s returned a namespace outside the module realm", src)
+			}
+		}
+		return weak.Make(r)
+	}()
+	runtime.GC()
+	if importer.Value() != nil {
+		t.Error("cached namespaces retained the importing realm")
+	}
+	ns, err := m.Namespace(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err := ns.Get(ctx, "name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ekuma.ObjectCreationRealm(name) != vm.InitialRealm() {
+		t.Error("namespace export was localized outside the module realm")
+	}
+}
 
 func TestShortIdentifierSourceLifetime(t *testing.T) {
 	var vm ekuma.VM
