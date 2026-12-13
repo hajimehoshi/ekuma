@@ -4205,4 +4205,149 @@ func TestReentrantEvaluateDuringAsyncFulfillment(t *testing.T) {
 			t.Errorf("logs = %v, want %v", logs, want)
 		}
 	})
+
+	t.Run("JoinedSyncCycleFulfillment", func(t *testing.T) {
+		var vm ekuma.VM
+		var logs []string
+		var m1Promise ekuma.Value
+		l := newMemoryModules(&vm, map[string]string{
+			"m0": `import "m2"; import "m1"; log("enter:0"); log("exit:0");`,
+			"m1": `import "m2"; import "m0"; log("enter:1"); log("exit:1");`,
+			"m2": `log("enter:2"); reenter("m1"); log("exit:2");`,
+		})
+		if err := vm.Global().Set(ctx, "log", vm.FuncOf("log", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+			logs = append(logs, args[0].String())
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(ctx, "reenter", vm.FuncOf("reenter", func(ctx context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+			m, err := l.load(ctx, ekuma.ModuleRequest{
+				Specifier: args[0].String(),
+			})
+			if err != nil {
+				return nil, err
+			}
+			p, err := m.Evaluate(ctx)
+			if err != nil {
+				return nil, err
+			}
+			m1Promise = p
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		p0 := l.evaluate(t, "m0")
+		if st, r := p0.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("m0 promise = %v (%v), want fulfilled", st, r)
+		}
+		if st, r := m1Promise.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("m1 promise = %v (%v), want fulfilled", st, r)
+		}
+		want := []string{"enter:2", "exit:2", "enter:1", "exit:1", "enter:0", "exit:0"}
+		if !slices.Equal(logs, want) {
+			t.Errorf("logs = %v, want %v", logs, want)
+		}
+	})
+
+	t.Run("ReentrantImporterWaitsOnOuterCycleAfterJoinedSyncExec", func(t *testing.T) {
+		var vm ekuma.VM
+		var logs []string
+		promises := map[string]ekuma.Value{}
+		l := newMemoryModules(&vm, map[string]string{
+			"m0": `import "m2"; import "m3"; import "m1"; log("enter:0"); log("exit:0");`,
+			"m1": `import "m2"; import "m0"; log("enter:1"); log("exit:1");`,
+			"m2": `log("enter:2"); reenter("m1"); log("exit:2");`,
+			"m3": `log("enter:3"); reenter("m4"); log("exit:3");`,
+			"m4": `import "m1"; log("enter:4"); log("exit:4");`,
+		})
+		if err := vm.Global().Set(ctx, "log", vm.FuncOf("log", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+			logs = append(logs, args[0].String())
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(ctx, "reenter", vm.FuncOf("reenter", func(ctx context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+			name := args[0].String()
+			m, err := l.load(ctx, ekuma.ModuleRequest{
+				Specifier: name,
+			})
+			if err != nil {
+				return nil, err
+			}
+			p, err := m.Evaluate(ctx)
+			if err != nil {
+				return nil, err
+			}
+			promises[name] = p
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		p0 := l.evaluate(t, "m0")
+		if st, r := p0.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("m0 promise = %v (%v), want fulfilled", st, r)
+		}
+		for _, name := range []string{"m1", "m4"} {
+			if st, r := promises[name].PromiseState(); st != ekuma.PromiseFulfilled {
+				t.Errorf("%s promise = %v (%v), want fulfilled", name, st, r)
+			}
+		}
+		want := []string{"enter:2", "exit:2", "enter:1", "exit:1", "enter:3", "exit:3", "enter:0", "exit:0", "enter:4", "exit:4"}
+		if !slices.Equal(logs, want) {
+			t.Errorf("logs = %v, want %v", logs, want)
+		}
+	})
+
+	t.Run("ReentrantImporterRejectsWhenOuterCycleThrowsAfterJoinedSyncExec", func(t *testing.T) {
+		var vm ekuma.VM
+		var logs []string
+		promises := map[string]ekuma.Value{}
+		l := newMemoryModules(&vm, map[string]string{
+			"m0": `import "m2"; import "m3"; import "m1"; log("enter:0"); throw "boom";`,
+			"m1": `import "m2"; import "m0"; log("enter:1"); log("exit:1");`,
+			"m2": `log("enter:2"); reenter("m1"); log("exit:2");`,
+			"m3": `log("enter:3"); reenter("m4"); log("exit:3");`,
+			"m4": `import "m1"; log("enter:4"); log("exit:4");`,
+		})
+		if err := vm.Global().Set(ctx, "log", vm.FuncOf("log", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+			logs = append(logs, args[0].String())
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(ctx, "reenter", vm.FuncOf("reenter", func(ctx context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+			name := args[0].String()
+			m, err := l.load(ctx, ekuma.ModuleRequest{
+				Specifier: name,
+			})
+			if err != nil {
+				return nil, err
+			}
+			p, err := m.Evaluate(ctx)
+			if err != nil {
+				return nil, err
+			}
+			promises[name] = p
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		p0 := l.evaluate(t, "m0")
+		if st, r := p0.PromiseState(); st != ekuma.PromiseRejected || r.String() != "boom" {
+			t.Errorf("m0 promise = %v (%v), want rejected with boom", st, r)
+		}
+		for _, name := range []string{"m1", "m4"} {
+			if st, r := promises[name].PromiseState(); st != ekuma.PromiseRejected || r.String() != "boom" {
+				t.Errorf("%s promise = %v (%v), want rejected with boom", name, st, r)
+			}
+		}
+		want := []string{"enter:2", "exit:2", "enter:1", "exit:1", "enter:3", "exit:3", "enter:0"}
+		if !slices.Equal(logs, want) {
+			t.Errorf("logs = %v, want %v", logs, want)
+		}
+	})
 }

@@ -652,6 +652,95 @@ func TestModuleModelDeterministic(t *testing.T) {
 				loaderReenterOn: -1,
 			},
 		},
+		{
+			name: "ReentrantJoinActiveCycleSyncFulfillment",
+			g: modelGraph{
+				nodes: []modelNode{
+					{
+						behavior: modSync,
+						edges: []modelEdge{
+							{
+								to:    2,
+								phase: edgeEager,
+							},
+							{
+								to:    1,
+								phase: edgeEager,
+							},
+						},
+					},
+					{
+						behavior: modSync,
+						edges: []modelEdge{
+							{
+								to:    2,
+								phase: edgeEager,
+							},
+							{
+								to:    0,
+								phase: edgeEager,
+							},
+						},
+					},
+					{
+						behavior:     modReentrantEval,
+						reenterIndex: 1,
+					},
+				},
+				entry:           0,
+				gateOrder:       []int{0, 1, 2},
+				loaderReenterOn: -1,
+			},
+		},
+		{
+			name: "ReentrantJoinActiveCycleWithTLASibling",
+			g: modelGraph{
+				nodes: []modelNode{
+					{
+						behavior: modSync,
+						edges: []modelEdge{
+							{
+								to:    2,
+								phase: edgeEager,
+							},
+							{
+								to:    3,
+								phase: edgeEager,
+							},
+						},
+					},
+					{
+						behavior: modSync,
+						edges: []modelEdge{
+							{
+								to:    2,
+								phase: edgeEager,
+							},
+							{
+								to:    0,
+								phase: edgeEager,
+							},
+						},
+					},
+					{
+						behavior:     modReentrantEval,
+						reenterIndex: 1,
+					},
+					{
+						behavior: modTLAMicrotask,
+						edges: []modelEdge{
+							{
+								to:    1,
+								phase: edgeEager,
+							},
+						},
+					},
+				},
+				entry:           0,
+				gateOrder:       []int{0, 1, 2, 3},
+				loaderReenterOn: -1,
+			},
+		},
 	}
 
 	for _, tc := range curated {

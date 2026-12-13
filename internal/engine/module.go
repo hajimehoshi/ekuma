@@ -1267,17 +1267,17 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 					s.evalStack = nil
 					s.evalList = nil
 					s.attachSCC(target)
-					if s.asyncOrder == asyncOrderUnset && len(s.asyncParents) > 0 {
+					if s.asyncOrder <= 0 && len(s.asyncParents) > 0 {
 						// A synchronous root can have importers on a reentrant stack.
 						cx.asyncModuleExecutionFulfilled(s)
-					} else if s.asyncOrder == asyncOrderUnset {
+					} else if s.asyncOrder <= 0 {
 						s.status = moduleEvaluated
 						s.evalEnv = jobEnvelope{}
 					} else {
 						s.status = moduleEvaluatingAsync
 					}
 					if s == m {
-						if m.asyncOrder == asyncOrderUnset && m != root {
+						if m.asyncOrder <= 0 && m != root {
 							target.resolve(cx)
 						}
 						break
@@ -1578,7 +1578,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 			work = work[:len(work)-1]
 			parents := mod.asyncParents
 			walkedParents[mod] = len(parents)
-			if mod.status == moduleEvaluated {
+			if mod.status == moduleEvaluated || mod.asyncOrder == asyncOrderDone {
 				mod.asyncParents = nil
 			}
 			for _, p := range parents {
@@ -1635,10 +1635,12 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 					continue
 				}
 				p.asyncOrder = asyncOrderDone
-				p.status = moduleEvaluated
 				p.evalEnv = jobEnvelope{}
-				if c := p.scc.find(); c != nil && c.root == p {
-					c.resolve(cx)
+				if p.evalStack == nil {
+					p.status = moduleEvaluated
+					if c := p.scc.find(); c != nil && c.root == p {
+						c.resolve(cx)
+					}
 				}
 				walked := walkedParents[p]
 				if len(p.asyncParents) > walked {
