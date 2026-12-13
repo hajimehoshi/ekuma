@@ -281,8 +281,13 @@ func (ag *agent) Discard() {
 	for w := range ag.asyncWaiters.all {
 		unlist(w)
 	}
-	for _, w := range ag.mailbox.close() {
-		forwardNotification(w)
+	for w := ag.mailbox.close(); w != nil; {
+		next := w.Data.mailboxNext
+		w.Data.mailboxPrev = nil
+		w.Data.mailboxNext = nil
+		w.Data.inMailbox = false
+		forwardNotification(nil, w)
+		w = next
 	}
 	ag.asyncWaiters = asyncWaiters{}
 	ag.jobs = jobQueue{}

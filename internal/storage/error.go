@@ -176,7 +176,9 @@ func formatStack(poller poll.Poller, name, msg wtf8.String, calls []StackCall, l
 		b.add(": ")
 		b.add(string(msg))
 	}
+	var pacer poll.Pacer
 	for i := range calls {
+		pacer.Step(poller)
 		if b.remaining == 0 {
 			break
 		}
@@ -184,11 +186,13 @@ func formatStack(poller poll.Poller, name, msg wtf8.String, calls []StackCall, l
 	}
 	var size int
 	for _, part := range b.parts {
+		pacer.Step(poller)
 		size += len(part)
 	}
 	var out strings.Builder
 	out.Grow(size)
 	for _, part := range b.parts {
+		pacer.Step(poller)
 		for poller != nil && len(part) > poll.Interval {
 			out.WriteString(part[:poll.Interval])
 			part = part[poll.Interval:]

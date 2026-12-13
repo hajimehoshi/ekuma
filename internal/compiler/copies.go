@@ -232,7 +232,7 @@ func (f *fn) promoteCands(cands []copyCandidate) {
 	}
 
 	s := &f.c.scratch.copies
-	s.setCands(cands, f.f.Protos)
+	s.setCands(f.c, cands, f.f.Protos)
 	// The runs refer to the code of the closures, which the scratch must not keep.
 	defer func() {
 		clear(s.runs)
@@ -252,8 +252,8 @@ func (f *fn) promoteCands(cands []copyCandidate) {
 		return
 	}
 	s.wanted = resize(s.wanted, int(s.top)+1)
-	clear(s.wanted)
-	s.innerHandlers, s.innerFinals, s.handlerNext = buildHandlerCovers(s.innerHandlers, s.innerFinals, s.handlerNext, f.f.Handlers, len(code))
+	poll.Clear(poller, s.wanted)
+	s.innerHandlers, s.innerFinals, s.handlerNext = buildHandlerCovers(f.c, s.innerHandlers, s.innerFinals, s.handlerNext, f.f.Handlers, len(code))
 	for _, pc := range s.sites {
 		s.search(poller, code, f.f.Handlers, cands, pc)
 	}
@@ -267,6 +267,7 @@ func (f *fn) promote(cands []copyCandidate, list []int32, state uint8) {
 	s.checked = resize(s.checked, int(s.top)+1)
 	s.nameOK = resize(s.nameOK, int(s.top)+1)
 	for _, i := range list {
+		f.c.step()
 		if s.states[i] != state {
 			continue
 		}
@@ -284,20 +285,22 @@ func (f *fn) promote(cands []copyCandidate, list []int32, state uint8) {
 		}
 	}
 	for _, i := range list {
+		f.c.step()
 		s.checked[cands[i].reg] = nil
 	}
 }
 
 // setCands sets s.runs and s.protoRuns to the runs of cands and the closures of protos, and
 // s.top to the highest register of cands.
-func (s *copyScratch) setCands(cands []copyCandidate, protos []*bytecode.Func) {
+func (s *copyScratch) setCands(c *compiler, cands []copyCandidate, protos []*bytecode.Func) {
 	runs := s.runs[:0]
 	lo := 0
 	top := int32(0)
 	for i := range cands {
-		c := &cands[i]
-		top = max(top, c.reg)
-		if c.fn != cands[lo].fn {
+		c.step()
+		cand := &cands[i]
+		top = max(top, cand.reg)
+		if cand.fn != cands[lo].fn {
 			runs = append(runs, copyRun{
 				fn:   cands[lo].fn,
 				lo:   lo,
@@ -317,11 +320,13 @@ func (s *copyScratch) setCands(cands []copyCandidate, protos []*bytecode.Func) {
 
 	s.protoRuns = resize(s.protoRuns, len(protos))
 	for k := range s.protoRuns {
+		c.step()
 		s.protoRuns[k] = -1
 	}
 	// The runs usually come in the order of protos.
 	j := 0
 	for k, p := range protos {
+		c.step()
 		if j < len(s.runs) && s.runs[j].fn == p {
 			s.runs[j].next = -1
 			s.protoRuns[k] = int32(j)
@@ -329,6 +334,7 @@ func (s *copyScratch) setCands(cands []copyCandidate, protos []*bytecode.Func) {
 		}
 	}
 	for j := range s.runs {
+		c.step()
 		r := &s.runs[j]
 		if r.next != -2 {
 			continue
@@ -346,9 +352,11 @@ func (s *copyScratch) setCands(cands []copyCandidate, protos []*bytecode.Func) {
 // leaves open the others whose closure is created. settle returns the number of open
 // candidates, or -1 when a dynamic scope can reach the variables by name.
 func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers []bytecode.Handler, cands []copyCandidate, first int) int {
+	var pacer poll.Pacer
 	writes := resize(s.writes, int(s.top)+1)
 	s.writes = writes
 	for r := range writes {
+		pacer.Step(poller)
 		writes[r] = copyWrites{
 			next: math.MaxInt32,
 			last: -1,
@@ -356,7 +364,7 @@ func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers
 	}
 	states := resize(s.states, len(cands))
 	s.states = states
-	clear(states)
+	poll.Clear(poller, states)
 	s.sites = s.sites[:0]
 	s.finals = s.finals[:0]
 	s.opens = s.opens[:0]
@@ -365,6 +373,7 @@ func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers
 	// backwards.
 	reach := int32(math.MaxInt32)
 	for _, h := range handlers {
+		pacer.Step(poller)
 		if h.End <= h.Start {
 			continue
 		}
@@ -409,11 +418,13 @@ func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers
 		in := &code[pc]
 		fl := &opFlows[in.Op]
 		for _, r := range fl.rest {
+			pacer.Step(poller)
 			if r.At <= bytecode.FieldC && operandOf(in, nil, r.At)+int32(r.Offset) > top {
 				continue
 			}
 			from, to := writtenRegs(code, pc, fl, r, top)
 			for k := from; k < to; k++ {
+				pacer.Step(poller)
 				w := &writes[k]
 				w.next = int32(pc)
 				w.last = max(w.last, int32(pc))
@@ -438,8 +449,10 @@ func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers
 		}
 		open := false
 		for j := s.protoRuns[in.B]; j >= 0; j = s.runs[j].next {
+			pacer.Step(poller)
 			r := &s.runs[j]
 			for i := r.lo; i < r.hi; i++ {
+				pacer.Step(poller)
 				st := states[i]
 				if st == copyShared {
 					continue
@@ -475,11 +488,14 @@ func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers
 // creates. A candidate is shared when an instruction that can run after the creation writes
 // its register. s.wanted must be zero, and search leaves it so.
 func (s *copyScratch) search(poller poll.Poller, code []bytecode.Instr, handlers []bytecode.Handler, cands []copyCandidate, site int32) {
+	var pacer poll.Pacer
 	wanted := s.wanted
 	n := 0
 	for j := s.protoRuns[code[site].B]; j >= 0; j = s.runs[j].next {
+		pacer.Step(poller)
 		r := &s.runs[j]
 		for i := r.lo; i < r.hi; i++ {
+			pacer.Step(poller)
 			if s.states[i] == copyOpen && wanted[cands[i].reg] == 0 {
 				wanted[cands[i].reg] = 1
 				n++
@@ -492,7 +508,7 @@ func (s *copyScratch) search(poller poll.Poller, code []bytecode.Instr, handlers
 
 	seen := resize(s.seen, (len(code)+63)/64)
 	s.seen = seen
-	clear(seen)
+	poll.Clear(poller, seen)
 	stack := s.stack[:0]
 	push := func(pc int32) {
 		if seen[pc>>6]&(1<<(pc&63)) == 0 {
@@ -515,8 +531,10 @@ func (s *copyScratch) search(poller poll.Poller, code []bytecode.Instr, handlers
 		}
 		fl := &opFlows[in.Op]
 		for _, r := range fl.writes {
+			pacer.Step(poller)
 			from, to := writtenRegs(code, pc, fl, r, s.top)
 			for k := from; k < to; k++ {
+				pacer.Step(poller)
 				if wanted[k] == 1 {
 					wanted[k] = 2
 					n--
@@ -565,16 +583,20 @@ func (s *copyScratch) search(poller poll.Poller, code []bytecode.Instr, handlers
 	s.stack = stack
 
 	for j := s.protoRuns[code[site].B]; j >= 0; j = s.runs[j].next {
+		pacer.Step(poller)
 		r := &s.runs[j]
 		for i := r.lo; i < r.hi; i++ {
+			pacer.Step(poller)
 			if s.states[i] == copyOpen && wanted[cands[i].reg] == 2 {
 				s.states[i] = copyShared
 			}
 		}
 	}
 	for j := s.protoRuns[code[site].B]; j >= 0; j = s.runs[j].next {
+		pacer.Step(poller)
 		r := &s.runs[j]
 		for i := r.lo; i < r.hi; i++ {
+			pacer.Step(poller)
 			wanted[cands[i].reg] = 0
 		}
 	}
@@ -651,12 +673,13 @@ func resize[T any](s []T, n int) []T {
 // buildHandlerCovers precomputes for each PC in [0, codeLen) the index of the innermost
 // covering handler in handlers (and, when both catch and finally handlers are present, the
 // innermost covering finally handler), or -1 if none.
-func buildHandlerCovers(inner, innerFin, next []int32, handlers []bytecode.Handler, codeLen int) (outInner, outInnerFin, outNext []int32) {
+func buildHandlerCovers(c *compiler, inner, innerFin, next []int32, handlers []bytecode.Handler, codeLen int) (outInner, outInnerFin, outNext []int32) {
 	if len(handlers) == 0 || codeLen == 0 {
 		return nil, nil, next
 	}
 	hasFin, hasNonFin := false, false
 	for _, h := range handlers {
+		c.step()
 		if h.Finally {
 			hasFin = true
 		} else {
@@ -665,29 +688,33 @@ func buildHandlerCovers(inner, innerFin, next []int32, handlers []bytecode.Handl
 	}
 	outInner = resize(inner, codeLen)
 	outNext = resize(next, codeLen+1)
-	paintHandlers(outInner, outNext, handlers, codeLen, false)
+	paintHandlers(c, outInner, outNext, handlers, codeLen, false)
 	if hasFin && hasNonFin {
 		outInnerFin = resize(innerFin, codeLen)
-		paintHandlers(outInnerFin, outNext, handlers, codeLen, true)
+		paintHandlers(c, outInnerFin, outNext, handlers, codeLen, true)
 	}
 	return outInner, outInnerFin, outNext
 }
 
 // paintHandlers assigns dst[pc] to the index of the first handler in handlers covering pc,
 // or -1 if none, in near-linear time using union-find path compression over next.
-func paintHandlers(dst, next []int32, handlers []bytecode.Handler, codeLen int, onlyFinally bool) {
+func paintHandlers(c *compiler, dst, next []int32, handlers []bytecode.Handler, codeLen int, onlyFinally bool) {
 	for i := range dst {
+		c.step()
 		dst[i] = -1
 	}
 	for i := range next {
+		c.step()
 		next[i] = int32(i)
 	}
 	find := func(x int32) int32 {
 		r := x
 		for next[r] != r {
+			c.step()
 			r = next[r]
 		}
 		for x != r {
+			c.step()
 			p := next[x]
 			next[x] = r
 			x = p
@@ -695,6 +722,7 @@ func paintHandlers(dst, next []int32, handlers []bytecode.Handler, codeLen int, 
 		return r
 	}
 	for i, h := range handlers {
+		c.step()
 		if onlyFinally && !h.Finally {
 			continue
 		}
@@ -709,6 +737,7 @@ func paintHandlers(dst, next []int32, handlers []bytecode.Handler, codeLen int, 
 			continue
 		}
 		for pc := find(start); pc < end; pc = find(pc + 1) {
+			c.step()
 			dst[pc] = int32(i)
 			next[pc] = pc + 1
 		}

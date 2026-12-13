@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
@@ -33,7 +34,7 @@ func (a *asyncState) enqueue(r asyncGeneratorRequest) {
 	a.queue = append(a.queue, r)
 }
 
-func (a *asyncState) dequeue() asyncGeneratorRequest {
+func (a *asyncState) dequeue(cx *ExecutionContext) asyncGeneratorRequest {
 	r := a.queue[a.head]
 	a.queue[a.head] = asyncGeneratorRequest{}
 	a.head++
@@ -48,13 +49,16 @@ func (a *asyncState) dequeue() asyncGeneratorRequest {
 		n := len(a.queue) - a.head
 		if n < cap(a.queue)/4 {
 			q := make([]asyncGeneratorRequest, n, 2*n)
-			copy(q, a.queue[a.head:])
+			Copy(cx, q, a.queue[a.head:])
 			a.queue = q
+			a.head = 0
 		} else {
-			copy(a.queue, a.queue[a.head:])
-			a.queue = storage.Truncated(a.queue, n)
+			Copy(cx, a.queue[:n], a.queue[a.head:])
+			old := a.queue[n:]
+			a.queue = a.queue[:n]
+			a.head = 0
+			Clear(cx, old)
 		}
-		a.head = 0
 	}
 	return r
 }
@@ -102,7 +106,7 @@ func asyncGeneratorStateOf(g *generator) asyncGeneratorState {
 
 // callAsync calls the async function f, which is not an async generator, from Go.
 func (cx *ExecutionContext) callAsync(f *storage.Object, this storage.Value, args []storage.Value) storage.Value {
-	g := newGenerator(f, this, args)
+	g := newGenerator(cx, f, this, args)
 	g.async = asyncFunction
 	body := g.bodyContext()
 	var promise *storage.Object
@@ -182,7 +186,9 @@ func (g *generator) underFrame(f func()) {
 // yields with no request left, or completes.
 func (g *generator) resumeAsync(caller *ExecutionContext, mode ResumeMode, v storage.Value) {
 	a := g.async
+	var pacer poll.Pacer
 	for {
+		pacer.Step(caller)
 		var stopped bool
 		a.front().env.withContext(caller).enter(func(cx *ExecutionContext) {
 			var r storage.Value
@@ -243,7 +249,7 @@ func (g *generator) resumeAsync(caller *ExecutionContext, mode ResumeMode, v sto
 // completeAsyncStep implements AsyncGeneratorCompleteStep for a completion with
 // the value v, which is a throw completion when thrown is set.
 func (g *generator) completeAsyncStep(stepRealm *ExecutionContext, v storage.Value, thrown, done bool) {
-	next := g.async.dequeue()
+	next := g.async.dequeue(stepRealm)
 	if thrown {
 		stepRealm.RejectCapability(next.capability, v)
 		return
@@ -254,7 +260,9 @@ func (g *generator) completeAsyncStep(stepRealm *ExecutionContext, v storage.Val
 // drainAsyncQueue implements AsyncGeneratorDrainQueue.
 func (g *generator) drainAsyncQueue(stepRealm *ExecutionContext) {
 	a := g.async
+	var pacer poll.Pacer
 	for !a.isEmpty() {
+		pacer.Step(stepRealm)
 		next := a.front()
 		var stopped bool
 		next.env.withContext(stepRealm).enter(func(cx *ExecutionContext) {

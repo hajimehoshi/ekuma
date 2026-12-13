@@ -130,8 +130,13 @@ func appendWTF8(buf []byte, r rune) []byte {
 }
 
 // hasLoneSurrogate reports whether the WTF-8 string s contains a surrogate.
-func hasLoneSurrogate(s string) bool {
+func (p *parser) hasLoneSurrogate(s string) bool {
+	lastPoll := 0
 	for i := 0; i+1 < len(s); i++ {
+		if i-lastPoll >= pollBytes {
+			p.poll()
+			lastPoll = i
+		}
 		if s[i] == 0xed && s[i+1] >= 0xa0 {
 			return true
 		}

@@ -81,7 +81,7 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, code string) storage
 			invalid()
 		}
 		ct := t.Canonicalize(cx)
-		checkStringLength(cx, ct.StringLen())
+		checkStringLength(cx, ct.StringLen(cx))
 		code = ct.String(cx)
 		name, ok = dn.names.Language(ct.LanguageID, dn.languageDisplay == "dialect")
 	case "region":

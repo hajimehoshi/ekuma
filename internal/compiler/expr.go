@@ -11,6 +11,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -274,6 +275,7 @@ func (f *fn) effect(e ast.Expr) {
 		f.newExpr(e, -1)
 	case *ast.SequenceExpr:
 		for _, x := range e.Exprs {
+			f.c.step()
 			f.effect(x)
 		}
 	case *ast.Identifier:
@@ -390,6 +392,7 @@ func (f *fn) exprInto(e ast.Expr, dst int32, fresh bool) {
 		f.optionalChain(e, dst)
 	case *ast.SequenceExpr:
 		for i, x := range e.Exprs {
+			f.c.step()
 			if i < len(e.Exprs)-1 {
 				f.effect(x)
 			} else {
@@ -488,7 +491,7 @@ func (f *fn) binaryChain(n *ast.BinaryExpr, dst int32) {
 		l = acc
 	}
 	for i, b := range slices.Backward(links) {
-
+		f.c.step()
 		out := acc
 		if i == 0 {
 			out = dst
@@ -625,6 +628,7 @@ func (f *fn) stringChain(n *ast.BinaryExpr, dst int32) bool {
 	parts := make([]ast.Expr, adds+1)
 	cur := ast.Expr(n)
 	for i := adds; i > 0; i-- {
+		f.c.step()
 		b := cur.(*ast.BinaryExpr)
 		parts[i] = b.Right
 		cur = b.Left
@@ -647,6 +651,7 @@ func (f *fn) stringChain(n *ast.BinaryExpr, dst int32) bool {
 		}
 	}
 	for _, p := range parts {
+		f.c.step()
 		if s, ok := p.(*ast.StringLit); ok {
 			if s.Value != "" {
 				flush()
@@ -1550,6 +1555,7 @@ func (f *fn) postfixChain(n ast.Expr, dst int32) {
 		f.taggedTemplateSingle(root, acc)
 	}
 	for i := len(links) - 2; i >= 0; i-- {
+		f.c.step()
 		out := acc
 		if i == 0 {
 			out = dst
@@ -1739,8 +1745,11 @@ func (f *fn) optionalChain(n *ast.OptionalChain, dst int32) {
 }
 
 // hasSpread reports whether one of the arguments is a spread element.
-func hasSpread(args []ast.Expr) bool {
+func hasSpread(c *compiler, args []ast.Expr) bool {
 	for _, a := range args {
+		if c != nil {
+			c.step()
+		}
 		if _, ok := a.(*ast.SpreadElement); ok {
 			return true
 		}
@@ -1761,6 +1770,7 @@ func (f *fn) spreadArgs(args []ast.Expr, dst int32) {
 	}
 	f.emit(bytecode.OpNewArray, dst, 0, int32(len(args)))
 	for _, a := range args {
+		f.c.step()
 		mark := f.top
 		if s, ok := a.(*ast.SpreadElement); ok {
 			v := f.immediateOperand(s.Arg)
@@ -1785,7 +1795,7 @@ func forwardedArgument(n *ast.CallExpr) *ast.Identifier {
 			arg = s.Arg
 		}
 	case 2:
-		if m, ok := n.Callee.(*ast.MemberExpr); ok && !m.Computed && !hasSpread(n.Args) {
+		if m, ok := n.Callee.(*ast.MemberExpr); ok && !m.Computed && !hasSpread(nil, n.Args) {
 			if p, ok := m.Property.(*ast.Identifier); ok && p.Name == "apply" {
 				arg = n.Args[1]
 			}
@@ -1940,7 +1950,7 @@ func (f *fn) callSingle(n *ast.CallExpr, dst int32) {
 		if _, super := c.Object.(*ast.SuperExpr); super {
 			pos = n.Start()
 		} else if p, ok := c.Property.(*ast.Identifier); ok && !c.Computed {
-			if lit, ok := c.Object.(*ast.RegExpLit); ok && !hasSpread(n.Args) && (p.Name == "exec" || p.Name == "test") {
+			if lit, ok := c.Object.(*ast.RegExpLit); ok && !hasSpread(f.c, n.Args) && (p.Name == "exec" || p.Name == "test") {
 				// The call decides whether the literal's object needs to be made.
 				receiver = f.regExpSite(lit)
 				f.setPos(pos)
@@ -1955,12 +1965,12 @@ func (f *fn) callSingle(n *ast.CallExpr, dst int32) {
 			}
 			switch p.Name {
 			case "call":
-				if !hasSpread(n.Args) {
+				if !hasSpread(f.c, n.Args) {
 					op = bytecode.OpCallCall
 				}
 			case "match", "replace", "replaceAll", "search", "split":
 				// The call decides whether its first argument's RegExp object can escape.
-				if len(n.Args) > 0 && !hasSpread(n.Args) {
+				if len(n.Args) > 0 && !hasSpread(f.c, n.Args) {
 					regExpArg, _ = n.Args[0].(*ast.RegExpLit)
 				}
 			}
@@ -1995,11 +2005,11 @@ func (f *fn) callStep(n *ast.CallExpr, base, dst int32) {
 		if p, ok := c.Property.(*ast.Identifier); ok && !c.Computed {
 			switch p.Name {
 			case "call":
-				if !hasSpread(n.Args) {
+				if !hasSpread(f.c, n.Args) {
 					op = bytecode.OpCallCall
 				}
 			case "match", "replace", "replaceAll", "search", "split":
-				if len(n.Args) > 0 && !hasSpread(n.Args) {
+				if len(n.Args) > 0 && !hasSpread(f.c, n.Args) {
 					regExpArg, _ = n.Args[0].(*ast.RegExpLit)
 				}
 			}
@@ -2039,7 +2049,7 @@ func (f *fn) finishCall(n *ast.CallExpr, dst, base int32, op bytecode.Opcode, po
 		f.emit(bytecode.OpExtra, args.reg, 0, 0)
 		return
 	}
-	if hasSpread(n.Args) {
+	if hasSpread(f.c, n.Args) {
 		f.spreadArgs(n.Args, f.newReg())
 		f.setPos(pos)
 		evalOp, spreadOp := bytecode.OpCallEvalSpread, bytecode.OpCallSpread
@@ -2103,6 +2113,7 @@ func (f *fn) earlyArgs(n *ast.CallExpr) bool {
 		return false
 	}
 	for _, a := range n.Args {
+		f.c.step()
 		switch a := a.(type) {
 		case *ast.NumberLit, *ast.StringLit, *ast.BoolLit, *ast.NullLit:
 		case *ast.ThisExpr:
@@ -2123,7 +2134,7 @@ func (f *fn) earlyArgs(n *ast.CallExpr) bool {
 // undefinedThis returns the opcode of a call with the arguments args and its window at base, whose
 // this value is undefined. It loads undefined into base+1 unless the opcode does so itself.
 func (f *fn) undefinedThis(args []ast.Expr, base int32) bytecode.Opcode {
-	if hasSpread(args) {
+	if hasSpread(f.c, args) {
 		f.emit(bytecode.OpLoadUndef, base+1, 0, 0)
 		return bytecode.OpCall
 	}
@@ -2162,7 +2173,7 @@ func (f *fn) superCall(n *ast.CallExpr, dst int32) {
 	// GetSuperConstructor comes before the arguments.
 	f.emit(bytecode.OpSuperBase, base, base, 0)
 	f.loadVar("new.target", base+1, false)
-	if hasSpread(n.Args) {
+	if hasSpread(f.c, n.Args) {
 		f.spreadArgs(n.Args, f.newReg())
 		f.setPos(n.Start())
 		f.emit(bytecode.OpSuperSpread, base, base, 0)
@@ -2203,7 +2214,7 @@ func (f *fn) newExpr(n *ast.NewExpr, dst int32) {
 	f.setPos(n.Start())
 	base := f.newRegs(2)
 	f.expr(n.Callee, base)
-	if hasSpread(n.Args) {
+	if hasSpread(f.c, n.Args) {
 		f.spreadArgs(n.Args, f.newReg())
 		f.setPos(n.Start())
 		f.emit(bytecode.OpNewSpread, callDst(dst, base), base, 0)
@@ -2299,6 +2310,7 @@ func (f *fn) taggedTemplateStep(n *ast.TaggedTemplate, base, dst int32) {
 func (f *fn) finishTaggedTemplate(n *ast.TaggedTemplate, dst, base int32, op, tailOp bytecode.Opcode) {
 	var site bytecode.Template
 	for _, q := range n.Quasi.Quasis {
+		f.c.step()
 		site.Cooked = append(site.Cooked, q.Cooked)
 		site.HasCooked = append(site.HasCooked, q.HasCooked)
 		site.Raw = append(site.Raw, q.Raw)
@@ -2306,6 +2318,7 @@ func (f *fn) finishTaggedTemplate(n *ast.TaggedTemplate, dst, base int32, op, ta
 	f.f.Templates = append(f.f.Templates, site)
 	f.emit(bytecode.OpTemplate, f.newReg(), int32(len(f.f.Templates)-1), 0)
 	for _, e := range n.Quasi.Exprs {
+		f.c.step()
 		f.expr(e, f.newReg())
 	}
 	if f.isTail(n) {
@@ -2333,6 +2346,7 @@ func (f *fn) arrayLit(n *ast.ArrayLit, dst int32, fresh bool) {
 	}
 	f.emit(bytecode.OpNewArray, arr, 0, room)
 	for _, e := range n.Elements {
+		f.c.step()
 		m := f.top
 		switch e := e.(type) {
 		case nil:
@@ -2361,7 +2375,7 @@ func (f *fn) constArray(n *ast.ArrayLit, dst int32) bool {
 		f.c.step()
 		c, ok := f.literalConst(e)
 		if !ok {
-			clear(f.f.Consts[start:])
+			poll.Clear(f.c.poll, f.f.Consts[start:])
 			f.f.Consts = f.f.Consts[:start]
 			return false
 		}
@@ -2524,12 +2538,13 @@ func (f *fn) objectLitIn(n *ast.ObjectLit, obj int32) {
 	}
 	mark := f.top
 	defer f.free(mark)
-	slots := int32(namedProperties(n))
+	slots := int32(namedProperties(f.c, n))
 	pc := f.emit(bytecode.OpNewObject, obj, 0, slots)
 	if slots == 0 && f.firstEmptyObject == 0 {
 		f.firstEmptyObject = int32(pc) + 1
 	}
 	for i := range n.Properties {
+		f.c.step()
 		p := &n.Properties[i]
 		m := f.top
 		switch p.Kind {
@@ -2565,18 +2580,19 @@ func (f *fn) objectLitIn(n *ast.ObjectLit, obj int32) {
 }
 
 // namedProperties returns the number of properties of n that have a name known at compile time.
-func namedProperties(n *ast.ObjectLit) int {
-	var c int
+func namedProperties(c *compiler, n *ast.ObjectLit) int {
+	var count int
 	for i := range n.Properties {
+		c.step()
 		p := &n.Properties[i]
 		if p.Kind == ast.PropertySpread {
 			continue
 		}
 		if name, static := keyName(p.Key, p.Computed); static && name != "__proto__" && !isIndexString(name) {
-			c++
+			count++
 		}
 	}
-	return c
+	return count
 }
 
 // objectLitFused compiles n into a single OpNewObjectLit when n has 1-4 distinct static data
@@ -2632,6 +2648,7 @@ func (f *fn) objectLitFused(n *ast.ObjectLit, dst int32) bool {
 func (f *fn) presizeNewObjects() {
 	code := f.f.Code
 	for pc := int(f.firstEmptyObject) - 1; pc < len(code); pc++ {
+		f.c.step()
 		in := &code[pc]
 		if in.Op != bytecode.OpNewObject || in.C != 0 {
 			continue
@@ -2648,6 +2665,7 @@ func (f *fn) presizeNewObjects() {
 		var count int
 	scan:
 		for ; next < len(code) && count < len(seen); next++ {
+			f.c.step()
 			store := code[next]
 			switch store.Op {
 			case bytecode.OpSetProp, bytecode.OpSetPropStrict:

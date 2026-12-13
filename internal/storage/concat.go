@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -412,15 +413,17 @@ func (r *RealmPart) ConcatASCIIStrings(first Value, rest []Value, length int) (V
 	if !flatASCIIString(first) {
 		return Value{}, false
 	}
-	for _, s := range rest {
+	for i, s := range rest {
+		r.PollAtIndex(int64(i))
 		if !flatASCIIString(s) {
 			return Value{}, false
 		}
 	}
 	var w joinWriter
-	w.sb.Grow(length)
+	w.sb.Grow(min(length, poll.Interval))
 	writeFlatString(&w, first)
-	for _, s := range rest {
+	for i, s := range rest {
+		r.PollAtIndex(int64(i))
 		writeFlatString(&w, s)
 	}
 	w.flush()
@@ -670,7 +673,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	out := make([]byte, total)
 	pos := copy(out, buf[:written])
 	if overflowIdx == -2 {
-		pos += copy(out[pos:], first.o.RawString())
+		pos += poll.CopyString(&r.Poller, out[pos:], first.o.RawString())
 	}
 	for i, e := range elems[startIdx:] {
 		r.PollAtIndex(int64(i))
@@ -682,7 +685,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 			b := shortstrings.Bytes(math.Float64bits(e.n))
 			pos += copy(out[pos:], b[:m])
 		} else {
-			pos += copy(out[pos:], e.o.RawString())
+			pos += poll.CopyString(&r.Poller, out[pos:], e.o.RawString())
 		}
 	}
 	return r.newLongASCIIString(wtf8.String(unsafe.String(&out[0], len(out)))), true

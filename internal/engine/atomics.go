@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/waiterlist"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -65,6 +66,12 @@ type waiterData struct {
 	// before registering it, so a concurrent post ignores it.
 	aborted bool
 
+	// mailboxPrev, mailboxNext, and inMailbox link the waiter into its agent's mailbox.
+	// They are guarded by the agent's mailbox mutex.
+	mailboxPrev *waiter
+	mailboxNext *waiter
+	inMailbox   bool
+
 	// seq orders the waiters with the same deadline by their creation.
 	seq uint64
 
@@ -113,10 +120,11 @@ type mailbox struct {
 	mu     sync.Mutex
 	closed bool
 
-	// notified are the queued waiters of Atomics.waitAsync, oldest first. It is guarded by mu.
-	notified []*waiter
+	// head and tail form a FIFO doubly-linked list of notified waiters, guarded by mu.
+	head *waiter
+	tail *waiter
 
-	// count is len(notified), for checking without mu.
+	// count is the number of queued waiters, for checking without mu.
 	count atomic.Int32
 
 	// wake holds a token when the agent may have something to do: a waiter was posted or an
@@ -160,21 +168,30 @@ func (m *mailbox) add(w *waiter) bool {
 	if m.closed || w.Data.aborted {
 		return false
 	}
-	m.notified = append(m.notified, w)
-	m.count.Store(int32(len(m.notified)))
+	w.Data.mailboxPrev = m.tail
+	w.Data.mailboxNext = nil
+	w.Data.inMailbox = true
+	if m.tail != nil {
+		m.tail.Data.mailboxNext = w
+	} else {
+		m.head = w
+	}
+	m.tail = w
+	m.count.Add(1)
 	return true
 }
 
-// close stops new posts and returns notifications still awaiting delivery.
-func (m *mailbox) close() []*waiter {
+// close stops new posts and returns the head of the list of notifications still awaiting delivery.
+func (m *mailbox) close() *waiter {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.closed = true
-	ws := m.notified
-	m.notified = nil
+	head := m.head
+	m.head = nil
+	m.tail = nil
 	m.count.Store(0)
 	m.poke()
-	return ws
+	return head
 }
 
 // abort refuses future posts of w and reports whether it removed a queued notification.
@@ -182,26 +199,57 @@ func (m *mailbox) abort(w *waiter) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	w.Data.aborted = true
-	for i, queued := range m.notified {
-		if queued == w {
-			copy(m.notified[i:], m.notified[i+1:])
-			m.notified[len(m.notified)-1] = nil
-			m.notified = m.notified[:len(m.notified)-1]
-			m.count.Store(int32(len(m.notified)))
-			return true
-		}
+	if !w.Data.inMailbox {
+		return false
 	}
-	return false
+	if w.Data.mailboxPrev != nil {
+		w.Data.mailboxPrev.Data.mailboxNext = w.Data.mailboxNext
+	} else {
+		m.head = w.Data.mailboxNext
+	}
+	if w.Data.mailboxNext != nil {
+		w.Data.mailboxNext.Data.mailboxPrev = w.Data.mailboxPrev
+	} else {
+		m.tail = w.Data.mailboxPrev
+	}
+	w.Data.mailboxPrev = nil
+	w.Data.mailboxNext = nil
+	w.Data.inMailbox = false
+	m.count.Add(-1)
+	return true
 }
 
-// take removes and returns the notified waiters.
-func (m *mailbox) take() []*waiter {
+// take removes and returns the linked list of notified waiters and its length.
+func (m *mailbox) take() (head, tail *waiter, n int32) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	ws := m.notified
-	m.notified = nil
+	head, tail = m.head, m.tail
+	n = m.count.Load()
+	m.head = nil
+	m.tail = nil
 	m.count.Store(0)
-	return ws
+	return head, tail, n
+}
+
+// requeue prepends a previously taken list of waiters back to the front of m.
+func (m *mailbox) requeue(head, tail *waiter, n int32) {
+	if head == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return
+	}
+	head.Data.mailboxPrev = nil
+	tail.Data.mailboxNext = m.head
+	if m.head != nil {
+		m.head.Data.mailboxPrev = tail
+	} else {
+		m.tail = tail
+	}
+	m.head = head
+	m.count.Add(n)
 }
 
 // SetAgentCanSuspend sets whether the agent can suspend, which Atomics.wait requires.
@@ -276,7 +324,7 @@ func (cx *ExecutionContext) Wait(t *storage.TypedArray, i int, v uint64, timeout
 				}
 				// A post still in flight forwards its own notification if abort wins.
 				if !unlist(w) && (!async || cx.mailbox.abort(w)) {
-					forwardNotification(w)
+					forwardNotification(nil, w)
 				}
 			}()
 			now = cx.Now()
@@ -351,7 +399,7 @@ func (cx *ExecutionContext) suspend(w *waiter, deadline time.Time, waitDuration 
 	// An interruption or panic leaves the list, forwarding any notification that already popped w.
 	defer func() {
 		if !consumed && !unlist(w) {
-			forwardNotification(w)
+			forwardNotification(nil, w)
 		}
 	}()
 	var timer *time.Timer
@@ -397,19 +445,43 @@ func (cx *ExecutionContext) suspend(w *waiter, deadline time.Time, waitDuration 
 // shared buffer b, which may belong to any agent: it notifies the first count waiters, and returns
 // how many it notified. count must not be negative and may be +Inf.
 func (cx *ExecutionContext) NotifyWaiters(b *storage.ArrayBuffer, byteIndex int, count float64) int {
-	return cx.notifyWaiters(removeWaiters(b.SharedDataBlock(), byteIndex, count))
+	blk := b.SharedDataBlock()
+	delivered := 0
+	remaining := count
+	first := true
+	const batchSize = poll.Interval - 1
+	for remaining > 0 {
+		if !first {
+			cx.Poll()
+		}
+		first = false
+		batch := min(remaining, float64(batchSize))
+		ws := removeWaiters(blk, byteIndex, batch)
+		if len(ws) == 0 {
+			break
+		}
+		delivered += cx.notifyWaiters(ws)
+		if !math.IsInf(remaining, 1) {
+			remaining -= float64(len(ws))
+		}
+		if len(ws) < int(batch) {
+			break
+		}
+	}
+	return delivered
 }
 
 func (cx *ExecutionContext) notifyWaiters(ws []*waiter) int {
 	delivered := len(ws)
-	for _, w := range ws {
+	for i, w := range ws {
+		cx.PollAt(int64(i))
 		switch {
 		case w.Data.done != nil:
 			close(w.Data.done)
 		case w.Data.agent == cx.agent:
 			cx.resolveWaiter(w, "ok")
 		case !w.Data.agent.post(w):
-			if !forwardNotification(w) {
+			if !forwardNotification(cx, w) {
 				delivered--
 			}
 		}
@@ -418,8 +490,10 @@ func (cx *ExecutionContext) notifyWaiters(ws []*waiter) int {
 }
 
 // forwardNotification reports whether another waiter accepted the notification.
-func forwardNotification(w *waiter) bool {
+func forwardNotification(poller poll.Poller, w *waiter) bool {
+	var pacer poll.Pacer
 	for {
+		pacer.Step(poller)
 		ws := removeWaiters(w.Data.block, w.Data.byteIndex, 1)
 		if len(ws) == 0 {
 			return false
@@ -465,7 +539,20 @@ func (ag *agent) receiveNotifications() {
 	if ag.mailbox.isEmpty() {
 		return
 	}
-	for _, w := range ag.mailbox.take() {
+	head, tail, n := ag.mailbox.take()
+	defer func() {
+		if head != nil {
+			ag.mailbox.requeue(head, tail, n)
+		}
+	}()
+	for i := int64(0); head != nil; i++ {
+		ag.PollAt(i)
+		w := head
+		head = w.Data.mailboxNext
+		w.Data.mailboxPrev = nil
+		w.Data.mailboxNext = nil
+		w.Data.inMailbox = false
+		n--
 		ag.resolveWaiter(w, "ok")
 	}
 }
@@ -621,6 +708,7 @@ func (cx *ExecutionContext) RunJobs() (ran bool, err error) {
 
 // expireWaiters queues timeout jobs for the waiters whose deadline has passed.
 func (cx *ExecutionContext) expireWaiters() {
+	var pacer poll.Pacer
 	for cx.asyncWaiters.hasDeadline() {
 		epoch := cx.clockEpoch.Load()
 		now := cx.Now()
@@ -631,6 +719,7 @@ func (cx *ExecutionContext) expireWaiters() {
 			continue
 		}
 		for {
+			pacer.Step(cx)
 			w, ok := cx.asyncWaiters.popExpired(now)
 			if !ok {
 				return

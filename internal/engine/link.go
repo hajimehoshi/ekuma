@@ -33,7 +33,7 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 	if poller != nil {
 		poller.Poll()
 	}
-	p := storage.NewFuncProto(f, cx.realmPart)
+	p := storage.NewFuncProto(poller, f, cx.realmPart)
 	p.SetScript(script)
 	p.SetNclear(bytecode.TrimClear(poller, f, p.ClearFrom()))
 	consts := p.Consts()
@@ -71,8 +71,10 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 	for i, q := range f.Protos {
 		protos[i] = cx.linkFunc(poller, q, script, consume)
 	}
+	var pacer poll.Pacer
 	regExps := p.RegExps()
 	for i, r := range f.RegExps {
+		pacer.Step(poller)
 		regExps[i].SetLiteral(r)
 	}
 	templates := p.Templates()
@@ -83,11 +85,13 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 		cooked := make([]storage.Value, len(t.Cooked))
 		raw := make([]storage.Value, len(t.Raw))
 		for j, s := range t.Cooked {
+			pacer.Step(poller)
 			if t.HasCooked[j] {
 				cooked[j] = cx.NewString(s)
 			}
 		}
 		for j, s := range t.Raw {
+			pacer.Step(poller)
 			raw[j] = cx.NewString(s)
 		}
 		templates[i] = storage.NewTemplateSite(cooked, raw)
@@ -100,6 +104,7 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 			}
 			s := cx.realmPart.ObjectShape()
 			for _, k := range litKeys {
+				pacer.Step(poller)
 				s = s.With(keys[k], storage.FlagsData)
 			}
 			shapes[i] = s

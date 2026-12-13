@@ -702,6 +702,7 @@ func parseProgram(src wtf8.String, opts *Options, module bool) (prog *ast.Progra
 	body = p.parseStatementList(body, tEOF)
 	if module {
 		for _, l := range p.exportLocals {
+			p.step()
 			if s.lookup(l.name) < 0 {
 				p.fail(int(l.pos), "export '"+l.name+"' is not defined in the module")
 			}
@@ -934,6 +935,7 @@ func (p *parser) popScope() {
 			if s.hasLex {
 				dst := s.hoistBase
 				for _, c := range p.hoist[s.hoistBase:] {
+					p.step()
 					if c.ownerSeq != s.seq {
 						if i := s.lookup(c.decl.Func.Name.Name); i >= 0 && s.names[i].flags&nLexical != 0 && s.names[i].flags&nSimpleCatch == 0 {
 							continue
@@ -942,11 +944,12 @@ func (p *parser) popScope() {
 					p.hoist[dst] = c
 					dst++
 				}
-				clear(p.hoist[dst:])
+				poll.Clear(p.opts.Poll, p.hoist[dst:])
 				p.hoist = p.hoist[:dst]
 			}
 		} else {
 			for _, c := range p.hoist[s.hoistBase:] {
+				p.step()
 				id := c.decl.Func.Name
 				i := s.lookup(id.Name)
 				if c.ownerSeq != s.seq && i >= 0 && s.names[i].flags&nLexical != 0 && s.names[i].flags&nSimpleCatch == 0 {
@@ -969,13 +972,13 @@ func (p *parser) popScope() {
 					Pos:  id.StartOff,
 				})
 			}
-			clear(p.hoist[s.hoistBase:])
+			poll.Clear(p.opts.Poll, p.hoist[s.hoistBase:])
 			p.hoist = p.hoist[:s.hoistBase]
 		}
 	}
 
 	p.scope = parent
-	clear(s.names)
+	poll.Clear(p.opts.Poll, s.names)
 	*s = scope{
 		names: s.names[:0],
 	}

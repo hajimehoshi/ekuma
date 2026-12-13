@@ -324,8 +324,11 @@ func indexByte2(s string, b0, b1 byte) int {
 	return i0
 }
 
-func equalFoldASCII(s, lower wtf8.String) bool {
+func equalFoldASCII(poller poll.Poller, s, lower wtf8.String) bool {
 	for i := range len(lower) {
+		if i > 0 && i&(scanChunk-1) == 0 && poller != nil {
+			poller.Poll()
+		}
 		c := lower[i]
 		b := s[i]
 		if b == c {
@@ -378,7 +381,7 @@ func indexFoldASCII(poller poll.Poller, s, lower wtf8.String, key int) int {
 		if start+n > len(s) {
 			return -1
 		}
-		if equalFoldASCII(s[start:start+n], lower) {
+		if equalFoldASCII(poller, s[start:start+n], lower) {
 			return start
 		}
 		// Each failed candidate counts as a comparison of all of lower, and once those exceed a
@@ -882,6 +885,9 @@ func (m *Matcher) run(prog *program, pos int) bool {
 	// the poller stops, leaves them set.
 	c := m.caps[:m.dirty]
 	for i := range c {
+		if i > 0 && i&(pollInterval-1) == 0 {
+			m.poll()
+		}
 		c[i] = -1
 	}
 	m.dirty = len(m.caps)
@@ -1018,7 +1024,10 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			}
 			// Keep the effects but drop the alternatives inside the lookaround.
 			out := mark
-			for _, f := range m.stack[mark+1:] {
+			for i, f := range m.stack[mark+1:] {
+				if i > 0 && i&(pollInterval-1) == 0 {
+					m.poll()
+				}
 				if f.kind == fCap || f.kind == fReg {
 					m.stack[out] = f
 					out++
@@ -1205,6 +1214,9 @@ func starASCIIScan(in *inst, s wtf8.String, pos, limit int) int {
 func (m *Matcher) runASCII(prog *program, pos int) bool {
 	c := m.caps[:m.dirty]
 	for i := range c {
+		if i > 0 && i&(pollInterval-1) == 0 {
+			m.poll()
+		}
 		c[i] = -1
 	}
 	m.dirty = len(m.caps)
@@ -1339,7 +1351,10 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				goto fail
 			}
 			out := mark
-			for _, f := range m.stack[mark+1:] {
+			for i, f := range m.stack[mark+1:] {
+				if i > 0 && i&(pollInterval-1) == 0 {
+					m.poll()
+				}
 				if f.kind == fCap || f.kind == fReg {
 					m.stack[out] = f
 					out++
@@ -1524,6 +1539,9 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 
 func (m *Matcher) markIteration(in *inst, pos int) {
 	for i := int(in.y); i < int(in.z); i++ {
+		if k := i - int(in.y); k > 0 && k&(pollInterval-1) == 0 {
+			m.poll()
+		}
 		if m.caps[i] >= 0 {
 			m.setCap(i, -1)
 		}
@@ -1558,7 +1576,11 @@ func (m *Matcher) repEnd(in *inst, pos int) bool {
 			// Scan back to markIteration's fReg(startReg) to see whether sub left any choices.
 			bodyMark := len(m.stack)
 			hasChoice := false
+			steps := 0
 			for i, f := range slices.Backward(m.stack) {
+				if steps++; steps&(pollInterval-1) == 0 {
+					m.poll()
+				}
 				if f.kind == fReg && f.n == startReg {
 					bodyMark = i + 1
 					break
@@ -1607,7 +1629,11 @@ func (m *Matcher) repSkipBacktrack(f frame) (pc, pos int, ok bool) {
 
 // unwind pops the frames down to and including the frame at mark, undoing their effects.
 func (m *Matcher) unwind(mark int) {
+	steps := 0
 	for len(m.stack) > mark {
+		if steps++; steps&(pollInterval-1) == 0 {
+			m.poll()
+		}
 		f := m.stack[len(m.stack)-1]
 		m.stack = m.stack[:len(m.stack)-1]
 		switch f.kind {
@@ -1818,7 +1844,10 @@ func (m *Matcher) foldRun(run []rune, pos int, back, uni bool) (int, bool) {
 
 func (m *Matcher) backref(prog *program, in *inst, pos int, uni bool) (int, bool) {
 	start, end := -1, -1
-	for _, g := range prog.refs[in.n] {
+	for i, g := range prog.refs[in.n] {
+		if i > 0 && i&(pollInterval-1) == 0 {
+			m.poll()
+		}
 		if a, b := m.caps[2*g], m.caps[2*g+1]; a >= 0 && b >= 0 {
 			start, end = a, b
 			break

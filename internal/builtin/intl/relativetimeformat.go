@@ -186,7 +186,7 @@ func unitPartsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ, v
 		storage.NamedKey(cx.Intern("value")),
 		storage.NamedKey(cx.Intern("unit")),
 	}
-	vals := make([]storage.Value, n)
+	vals := engine.MakeValues(cx, int64(n))
 	var p poll.Pacer
 	for i := range n {
 		p.Step(cx)

@@ -5,6 +5,7 @@ package storage
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -231,7 +232,7 @@ type FuncProto struct {
 }
 
 // NewFuncProto returns a linked function prototype initialized from f for realm.
-func NewFuncProto(f *bytecode.Func, realm *RealmPart) *FuncProto {
+func NewFuncProto(poller poll.Poller, f *bytecode.Func, realm *RealmPart) *FuncProto {
 	legacy := !f.Strict && !f.IsArrow && !f.IsMethod && !f.IsGenerator && !f.IsAsync && !f.IsClassConstructor
 	p := &FuncProto{
 		Func:                  f,
@@ -270,10 +271,12 @@ func NewFuncProto(f *bytecode.Func, realm *RealmPart) *FuncProto {
 		}
 	}
 	p.clearFrom = f.NumParams
-	for _, i := range f.Code {
-		switch i.Op {
+	var pacer poll.Pacer
+	for _, instr := range f.Code {
+		pacer.Step(poller)
+		switch instr.Op {
 		case bytecode.OpLoadThis, bytecode.OpLoadThisSloppy, bytecode.OpLoadNewTarget, bytecode.OpLoadHome, bytecode.OpLoadCallee, bytecode.OpLoadTDZ:
-			if int(i.A) == p.clearFrom {
+			if int(instr.A) == p.clearFrom {
 				p.clearFrom++
 				continue
 			}
@@ -281,6 +284,7 @@ func NewFuncProto(f *bytecode.Func, realm *RealmPart) *FuncProto {
 		break
 	}
 	for _, d := range f.Upvals {
+		pacer.Step(poller)
 		if d.ByValue {
 			p.ncopied++
 		}
@@ -863,6 +867,9 @@ func (p *FuncProto) detectSimpleNewWrapper() *simpleNewWrapper {
 	for pc+2 < len(p.code) && p.code[pc].Op == bytecode.OpMove {
 		mv := p.code[pc]
 		j := pc - 1
+		if p.realm != nil {
+			p.realm.PollAtIndex(int64(j))
+		}
 		if mv.A != base+2+int32(j) || uint(mv.B) >= uint(p.nparams) {
 			return nil
 		}

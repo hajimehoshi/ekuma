@@ -82,9 +82,13 @@ func RegExpExecKernel(q Context, this, s storage.Value) (storage.Value, bool) {
 	if q.discard {
 		return storage.Undefined, true
 	}
+	if int64(n+1) > storage.MaxValueSliceLen() {
+		return storage.Undefined, false
+	}
 	index := storage.Number(float64(caps[0]))
 	a, elems := q.realm.NewMatchResultStorage(n+1, index, s)
 	for i := 0; i <= n; i++ {
+		q.realm.PollAtIndex(int64(i))
 		elems[i] = q.LastMatchCapture(s, caps, i)
 	}
 	return storage.ObjectValue(a), true
@@ -983,8 +987,10 @@ func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage
 	}
 	if qx.discard {
 		var count uint32
+		var pacer poll.Pacer
 		p, q := 0, 0
 		for q < size {
+			pacer.Step(&qx.realm.Poller)
 			caps := qx.findRegExpBeforeEnd(re, s, q)
 			if caps == nil || caps[0] >= size {
 				break
@@ -1012,8 +1018,10 @@ func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage
 		return storage.Undefined, true
 	}
 	var out []storage.Value
+	var pacer poll.Pacer
 	p, q := 0, 0
 	for q < size {
+		pacer.Step(&qx.realm.Poller)
 		caps := qx.findRegExpBeforeEnd(re, s, q)
 		if caps == nil || caps[0] >= size {
 			break
@@ -1034,6 +1042,7 @@ func SplitUnmodified(qx Context, r *storage.Object, re *regexp.Regexp, s storage
 		}
 		p = end
 		for i := 1; i < len(caps)/2; i++ {
+			pacer.Step(&qx.realm.Poller)
 			if out, ok = storage.AppendValue(out, Capture(qx, s, caps, i)); !ok {
 				return storage.Undefined, false
 			}

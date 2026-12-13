@@ -224,7 +224,8 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 		return e.kind != bytecode.ElemField && e.kind != bytecode.ElemStaticBlock
 	}
 	for _, static := range []bool{true, false} {
-		for _, e := range st.elements {
+		for i, e := range st.elements {
+			cx.PollAt(int64(i))
 			if e.static != static || !isMethod(e) {
 				continue
 			}
@@ -240,7 +241,8 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 		}
 	}
 	for _, static := range []bool{true, false} {
-		for _, e := range st.elements {
+		for i, e := range st.elements {
+			cx.PollAt(int64(i))
 			if e.static == static && e.kind == bytecode.ElemField {
 				cx.applyDecoratorsToElementDefinition(e, &e.dec.Extra, st.metadata)
 			}
@@ -250,13 +252,15 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *storage
 	// The instance elements run in the order of InitializeInstanceElements: the private
 	// methods, the initializers of the methods and then the fields.
 	var fields []storage.ClassElement
-	for _, init := range instanceMethodInitializers {
+	for i, init := range instanceMethodInitializers {
+		cx.PollAt(int64(i))
 		fields = append(fields, storage.ClassElement{
 			Kind: elemInitializer,
 			Val:  init,
 		})
 	}
-	for _, e := range st.elements {
+	for i, e := range st.elements {
+		cx.PollAt(int64(i))
 		if !e.static {
 			fields = e.appendElements(fields)
 		}
@@ -434,11 +438,13 @@ func (cx *ExecutionContext) applyDecoratorsToClassDefinition(st *classDecoration
 // elements, and the initializers of the class.
 func (cx *ExecutionContext) finishClass(st *classDecoration, f storage.Value) {
 	checked := false
-	for _, e := range st.elements {
+	for i, e := range st.elements {
+		cx.PollAt(int64(i))
 		if !e.static {
 			continue
 		}
-		for _, c := range e.appendElements(nil) {
+		for j, c := range e.appendElements(nil) {
+			cx.PollAt(int64(j))
 			if c.Kind != bytecode.ElemField {
 				if !checked {
 					cx.ensureCanAddPrivate(f, c.Key.RawObject())
@@ -448,16 +454,19 @@ func (cx *ExecutionContext) finishClass(st *classDecoration, f storage.Value) {
 			}
 		}
 	}
-	for _, init := range st.staticMethodInitializers {
+	for i, init := range st.staticMethodInitializers {
+		cx.PollAt(int64(i))
 		cx.Call(init, f)
 	}
-	for _, e := range st.elements {
+	for i, e := range st.elements {
+		cx.PollAt(int64(i))
 		if !e.static {
 			continue
 		}
 		switch e.kind {
 		case bytecode.ElemField, bytecode.ElemAccessor:
-			for _, c := range e.appendElements(nil) {
+			for j, c := range e.appendElements(nil) {
+				cx.PollAt(int64(j))
 				if c.Kind == bytecode.ElemField {
 					cx.defineClassElement(f, &c)
 				}
@@ -466,7 +475,8 @@ func (cx *ExecutionContext) finishClass(st *classDecoration, f storage.Value) {
 			cx.Call(e.value, f)
 		}
 	}
-	for _, init := range st.classInitializers {
+	for i, init := range st.classInitializers {
+		cx.PollAt(int64(i))
 		cx.Call(init, f)
 	}
 }

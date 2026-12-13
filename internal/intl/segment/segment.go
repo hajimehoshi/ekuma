@@ -288,6 +288,7 @@ func appendWordBoundaries(poller poll.Poller, bs []Boundary, rs []rune, ps []pro
 		b |= wordLikeFlag
 		// Dictionary subdivisions inherit the status at the rule-based boundary.
 		for i := first; i < len(bs); i++ {
+			dp.Step(poller)
 			bs[i] |= wordLikeFlag
 		}
 	}

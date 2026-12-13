@@ -63,12 +63,44 @@ func CopyWithin[T any](cx *ExecutionContext, s []T, to, from, count int64) {
 
 // Clear is clear, checking for an interruption while it clears many elements.
 func Clear[T any](cx *ExecutionContext, s []T) {
-	for i := 0; i < len(s); i += storage.PollChunk {
-		if i > 0 {
-			cx.Poll()
-		}
-		clear(s[i:min(i+storage.PollChunk, len(s))])
+	storage.Clear(&cx.Poller, s)
+}
+
+// MakeValues allocates a []storage.Value of length n, throwing a RangeError when n exceeds
+// storage.MaxValueSliceLen.
+func MakeValues(cx *ExecutionContext, n int64) []storage.Value {
+	if n >= poll.Interval {
+		cx.Poll()
 	}
+	vals, ok := storage.MakeValues(n)
+	if !ok {
+		cx.ThrowRangeError("invalid array length")
+	}
+	return vals
+}
+
+// MakeValuesCap allocates a zero-length []storage.Value with capacity n, throwing a RangeError
+// when n exceeds storage.MaxValueSliceLen.
+func MakeValuesCap(cx *ExecutionContext, n int64) []storage.Value {
+	if n >= poll.Interval {
+		cx.Poll()
+	}
+	vals, ok := storage.MakeValuesCap(n)
+	if !ok {
+		cx.ThrowRangeError("invalid array length")
+	}
+	return vals
+}
+
+// MakeValuesInitialCap allocates a zero-length []storage.Value with a bounded initial capacity
+// for incremental filling, avoiding upfront allocations larger than InitialArrayLikeCap.
+func MakeValuesInitialCap(n int64) []storage.Value {
+	capHint := InitialArrayLikeCap(min(n, storage.MaxValueSliceLen()))
+	if capHint == 0 {
+		return nil
+	}
+	vals, _ := storage.MakeValuesCap(int64(capHint))
+	return vals
 }
 
 // GrowList gives a full list room for another item or throws if it has reached limit.

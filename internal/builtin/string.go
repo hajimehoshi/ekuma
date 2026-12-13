@@ -814,7 +814,7 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 			cx.ThrowRangeError("invalid array length")
 		}
 		n := int(n64)
-		out := make([]storage.Value, 0, min(n, poll.Interval))
+		out := engine.MakeValuesCap(cx, int64(min(n, poll.Interval)))
 		for len(out) < n {
 			i := len(out)
 			if i > 0 {
@@ -833,7 +833,7 @@ func stringSplit(cx *engine.ExecutionContext, this storage.Value, args []storage
 		sStr, sepStr := s.String(), sep.String()
 		sepBytes := len(sepStr)
 		initCap := min(int64(limit), 16, storage.MaxValueSliceLen())
-		out := make([]storage.Value, 0, int(initCap))
+		out := engine.MakeValuesCap(cx, initCap)
 		var start int
 		for uint32(len(out)) < limit {
 			idx := xstrings.Index(cx, sStr[start:], sepStr)

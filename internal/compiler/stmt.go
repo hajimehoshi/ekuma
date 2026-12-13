@@ -45,6 +45,7 @@ func (f *fn) declareLexical(s *ast.Scope, alwaysCheck bool) {
 	var funcs map[string]*ast.Function
 	var order []string
 	for _, d := range s.Decls {
+		f.c.step()
 		switch d.Kind {
 		case ast.DeclLet, ast.DeclConst, ast.DeclClass, ast.DeclUsing, ast.DeclAwaitUsing:
 			kind := bindLet
@@ -70,6 +71,7 @@ func (f *fn) declareLexical(s *ast.Scope, alwaysCheck bool) {
 		}
 	}
 	for _, name := range order {
+		f.c.step()
 		b, _ := f.lookupLocal(name)
 		f.closure(funcs[name], b.reg, wtf8.String(name))
 	}
@@ -349,11 +351,12 @@ func (f *fn) asyncIterClose(it int32) {
 
 // usingKinds reports whether the scope s, which may be nil, has using declarations, and
 // whether any of them is an await using declaration.
-func usingKinds(s *ast.Scope) (using, async bool) {
+func usingKinds(c *compiler, s *ast.Scope) (using, async bool) {
 	if s == nil {
 		return false, false
 	}
 	for _, d := range s.Decls {
+		c.step()
 		switch d.Kind {
 		case ast.DeclUsing:
 			using = true
@@ -647,7 +650,7 @@ func (f *fn) block(s *ast.BlockStmt, labels []string) {
 		f.control = append(f.control, c)
 	}
 	scoped := f.enterScope(s.Scope, false)
-	if using, async := usingKinds(s.Scope); using {
+	if using, async := usingKinds(f.c, s.Scope); using {
 		f.disposing(async, func() {
 			f.stmts(s.Body)
 		})
@@ -707,7 +710,7 @@ func (f *fn) setAnnexBGlobal(name string, src int32) {
 
 func (f *fn) forStmt(s *ast.ForStmt, labels []string) {
 	scoped := f.enterScope(s.Scope, false)
-	if using, async := usingKinds(s.Scope); using {
+	if using, async := usingKinds(f.c, s.Scope); using {
 		f.disposing(async, func() {
 			f.forLoop(s, labels, scoped)
 		})
@@ -848,6 +851,7 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 
 func (f *fn) unhoistLoopUpvals(mark int32, hoisted []string) {
 	for _, name := range hoisted {
+		f.c.step()
 		delete(f.hoistedUpvals, name)
 	}
 	f.free(mark)
@@ -1125,7 +1129,7 @@ func (f *fn) forOfValueReg(decl *ast.VarDecl, scratch int32) int32 {
 // loopBody compiles one iteration of the for-of or for-await statement s for the value v, and
 // returns where the body starts after the binding, or -1 when the iteration disposes resources.
 func (f *fn) loopBody(s *ast.ForOfStmt, v int32) int32 {
-	if using, async := usingKinds(s.Scope); using {
+	if using, async := usingKinds(f.c, s.Scope); using {
 		f.disposing(async, func() {
 			f.bindLoopVar(s.Decl, s.Target, v)
 			f.stmt(s.Body, nil)
@@ -1226,6 +1230,7 @@ func (f *fn) switchStmt(s *ast.SwitchStmt, labels []string) {
 	jumps := make([]int, len(s.Cases))
 	def := -1
 	for i := range s.Cases {
+		f.c.step()
 		cs := &s.Cases[i]
 		if cs.Test == nil {
 			def = i
@@ -1241,6 +1246,7 @@ func (f *fn) switchStmt(s *ast.SwitchStmt, labels []string) {
 	}
 	miss := f.jump()
 	for i := range s.Cases {
+		f.c.step()
 		if i == def {
 			f.patch(miss)
 			miss = -1
@@ -1292,6 +1298,7 @@ func (f *fn) try(s *ast.TryStmt) {
 			if s.CatchScope != nil {
 				_, simple := s.Param.(*ast.Identifier)
 				for _, d := range s.CatchScope.Decls {
+					f.c.step()
 					b := f.declare(d.Name, bindLet)
 					b.catch = simple
 					if !simple {

@@ -46,6 +46,7 @@ func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *storage.Object
 		}
 		shadowed := fr.fp.ShadowedParams
 		for i := range n {
+			cx.PollAt(int64(i))
 			if i < len(shadowed) && shadowed[i] {
 				continue
 			}

@@ -76,6 +76,7 @@ func stringListFromIterable(cx *engine.ExecutionContext, v storage.Value) []wtf8
 	it, next := cx.GetIterator(v)
 	var out []wtf8.String
 	for {
+		cx.PollAt(int64(len(out)))
 		e, ok := cx.IteratorStepValue(it, next)
 		if !ok {
 			return out

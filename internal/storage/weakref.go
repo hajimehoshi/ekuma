@@ -47,7 +47,7 @@ func (k *keptObjects) add(o *Object) {
 }
 
 func (k *keptObjects) clear() {
-	clear(k.objects)
+	k.objects = nil
 }
 
 // AddToKeptObjects implements AddToKeptObjects: o stays alive until the current job ends.

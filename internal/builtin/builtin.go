@@ -361,7 +361,7 @@ func enumerableOwn(cx *engine.ExecutionContext, o *storage.Object, entries bool)
 		return out
 	}
 	ks := cx.OwnKeys(o)
-	out := make([]storage.Value, 0, min(int64(len(ks)), storage.MaxValueSliceLen()))
+	out := engine.MakeValuesInitialCap(int64(len(ks)))
 	var pacer poll.Pacer
 	for _, k := range ks {
 		pacer.Step(cx)
@@ -734,7 +734,7 @@ func objectGetOwnPropertyDescriptors(cx *engine.ExecutionContext, this storage.V
 func objectGetOwnPropertyNames(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	o := cx.ToObject(arg(args, 0))
 	ks := cx.OwnKeys(o)
-	out := make([]storage.Value, 0, min(int64(len(ks)), storage.MaxValueSliceLen()))
+	out := engine.MakeValuesInitialCap(int64(len(ks)))
 	var pacer poll.Pacer
 	for _, k := range ks {
 		pacer.Step(cx)
@@ -763,10 +763,7 @@ func objectKeys(cx *engine.ExecutionContext, this storage.Value, args []storage.
 }
 
 func keyArray(cx *engine.ExecutionContext, ks []storage.PropKey) storage.Value {
-	if int64(len(ks)) > storage.MaxValueSliceLen() {
-		cx.ThrowRangeError("invalid array length")
-	}
-	out := make([]storage.Value, len(ks))
+	out := engine.MakeValues(cx, int64(len(ks)))
 	var pacer poll.Pacer
 	for i, k := range ks {
 		pacer.Step(cx)
@@ -896,13 +893,13 @@ func readArrayLike(cx *engine.ExecutionContext, v storage.Value) []storage.Value
 		cx.ThrowTypeError("CreateListFromArrayLike called on non-object")
 	}
 	n := numconv.ToLength(cx.ToNumber(cx.GetV(v, cx.Key(storage.KeyLength))))
-	if n > engine.MaxCallArgs {
+	if n > engine.MaxCallArgs || n > storage.MaxValueSliceLen() {
 		cx.ThrowRangeError("too many arguments")
 	}
-	list := make([]storage.Value, 0, engine.InitialArrayLikeCap(n))
+	list := engine.MakeValuesInitialCap(n)
 	for i := range n {
 		cx.PollStep()
-		list = append(list, cx.Index(v, uint32(i)))
+		list = cx.AppendListValue(list, cx.Index(v, uint32(i)))
 	}
 	return list
 }

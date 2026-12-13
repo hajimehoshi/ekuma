@@ -156,7 +156,7 @@ func builtinExec(cx *engine.ExecutionContext, r *storage.Object, s storage.Value
 	}
 	var pairs []storage.Value
 	if re.Flags()&regexp.FlagHasIndices != 0 {
-		pairs = make([]storage.Value, n+1)
+		pairs = engine.MakeValues(cx, int64(n+1))
 		for i := range pairs {
 			cx.PollAt(int64(i))
 			if caps[2*i] >= 0 {
@@ -671,6 +671,7 @@ func matchUnmodified(cx *engine.ExecutionContext, rx *storage.Object, re *regexp
 	size := s.StringLength()
 	var out []storage.Value
 	for pos := 0; pos <= size; {
+		cx.PollAt(int64(len(out)))
 		caps := cx.Quiet().MatchRegExp(re, s, pos)
 		if caps == nil {
 			break
@@ -1023,10 +1024,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 				matched = s.Substring(caps[0], caps[1])
 			}
 			n := len(caps)/2 - 1
-			if int64(n) > storage.MaxValueSliceLen() {
-				cx.ThrowRangeError("invalid array length")
-			}
-			captures = make([]storage.Value, n)
+			captures = engine.MakeValues(cx, int64(n))
 			for i := range captures {
 				cx.PollAt(int64(i))
 				captures[i] = quiet.Capture(cx.Quiet(), s, caps, i+1)
@@ -1044,7 +1042,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 			p := cx.ToIntegerOrInfinity(cx.Get(res, storage.NamedKey(cx.Key(storage.KeyIndex))))
 			position = int(math.Max(math.Min(p, float64(length)), 0))
 			// The length is not trusted to allocate: the values are read one by one, which may throw.
-			captures = make([]storage.Value, 0, engine.InitialArrayLikeCap(min(n, storage.MaxValueSliceLen())))
+			captures = engine.MakeValuesInitialCap(n)
 			for i := range n {
 				c := getAt(cx, res, i+1)
 				if !c.IsUndefined() {
@@ -1094,10 +1092,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *storage.Object, s storage.Va
 		if len(captures) > engine.MaxCallArgs-extra {
 			cx.ThrowRangeError("too many arguments")
 		}
-		if int64(len(captures))+int64(extra) > storage.MaxValueSliceLen() {
-			cx.ThrowRangeError("invalid array length")
-		}
-		callArgs := make([]storage.Value, 0, len(captures)+extra)
+		callArgs := engine.MakeValuesCap(cx, int64(len(captures))+int64(extra))
 		callArgs = append(callArgs, matchedVal)
 		callArgs = append(callArgs, captures...)
 		callArgs = append(callArgs, storage.Number(float64(position)), s)

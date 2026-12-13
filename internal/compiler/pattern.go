@@ -77,6 +77,7 @@ func (f *fn) objectPattern(p *ast.ObjectPattern, src int32, mode patMode) {
 		keys = f.newRegs(len(p.Properties))
 	}
 	for i := range p.Properties {
+		f.c.step()
 		prop := &p.Properties[i]
 		mark := f.top
 		name, static := keyName(prop.Key, prop.Computed)
@@ -168,6 +169,7 @@ func (f *fn) arrayPattern(p *ast.ArrayPattern, src int32, mode patMode) {
 	base := f.top
 	start := f.pc()
 	for _, e := range p.Elements {
+		f.c.step()
 		if e == nil {
 			f.emit(bytecode.OpIterElision, it, 0, 0)
 			continue

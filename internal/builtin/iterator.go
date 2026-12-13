@@ -383,7 +383,7 @@ func (h *zipHelper) step(cx *engine.ExecutionContext) (storage.Value, bool) {
 
 // nextRow returns the next row, or nil when iteration is done.
 func (h *zipHelper) nextRow(cx *engine.ExecutionContext) []storage.Value {
-	results := make([]storage.Value, len(h.open))
+	results := engine.MakeValues(cx, int64(len(h.open)))
 	var yielded bool
 	for i, it := range h.open {
 		cx.PollAt(int64(i))
@@ -441,14 +441,14 @@ func (h *zipHelper) close(cx *engine.ExecutionContext) {
 	cx.IteratorCloseAll(h.open)
 }
 
-func newZipHelper(open, next []storage.Value, mode zipMode) *zipHelper {
+func newZipHelper(cx *engine.ExecutionContext, open, next []storage.Value, mode zipMode) *zipHelper {
 	h := &zipHelper{
 		open: open,
 		next: next,
 		mode: mode,
 	}
 	if mode == zipLongest {
-		h.padding = make([]storage.Value, len(open))
+		h.padding = engine.MakeValues(cx, int64(len(open)))
 	}
 	return h
 }
@@ -528,7 +528,7 @@ func iteratorZip(cx *engine.ExecutionContext, this storage.Value, args []storage
 		})
 	}
 	open[0] = storage.Undefined
-	h := newZipHelper(open[1:], next, mode)
+	h := newZipHelper(cx, open[1:], next, mode)
 	if mode == zipLongest && !pad.IsUndefined() {
 		var padIt, padNext storage.Value
 		cx.IfAbruptCloseIterators(h.open, func() {
@@ -575,7 +575,7 @@ func iteratorZipKeyed(cx *engine.ExecutionContext, this storage.Value, args []st
 			keys = append(keys, key)
 		})
 	}
-	h := newZipHelper(open, next, mode)
+	h := newZipHelper(cx, open, next, mode)
 	h.keys = keys
 	if keys == nil {
 		h.keys = []storage.PropKey{}
@@ -794,19 +794,6 @@ type chunksHelper struct {
 	buf          []storage.Value
 }
 
-func copyValuesPolled(cx *engine.ExecutionContext, dst, src []storage.Value) {
-	n := min(len(dst), len(src))
-	if n >= poll.Interval {
-		cx.Poll()
-	}
-	for i := 0; i < n; i += storage.PollChunk {
-		if i > 0 {
-			cx.Poll()
-		}
-		copy(dst[i:n], src[i:min(i+storage.PollChunk, n)])
-	}
-}
-
 func (h *chunksHelper) step(cx *engine.ExecutionContext) (storage.Value, bool) {
 	if h.src.it.IsUndefined() {
 		return storage.Undefined, false
@@ -840,7 +827,7 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (storage.Value, bool) {
 		}
 		if uint32(len(h.buf)) == h.size {
 			if len(h.buf) > 1 {
-				copyValuesPolled(cx, h.buf, h.buf[1:])
+				engine.CopyWithin(cx, h.buf, 0, 1, int64(len(h.buf)-1))
 			}
 			h.buf[len(h.buf)-1] = v
 		} else {
@@ -854,8 +841,8 @@ func (h *chunksHelper) step(cx *engine.ExecutionContext) (storage.Value, bool) {
 			}
 		}
 		if uint32(len(h.buf)) == h.size {
-			clone := make([]storage.Value, len(h.buf))
-			copyValuesPolled(cx, clone, h.buf)
+			clone := engine.MakeValues(cx, int64(len(h.buf)))
+			engine.Copy(cx, clone, h.buf)
 			return cx.NewArrayOf(clone), true
 		}
 	}

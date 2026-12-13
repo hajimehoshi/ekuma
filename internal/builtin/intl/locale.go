@@ -24,7 +24,7 @@ type localeData struct {
 }
 
 func newLocaleData(cx *engine.ExecutionContext, t locale.Tag) *localeData {
-	checkStringLength(cx, t.StringLen())
+	checkStringLength(cx, t.StringLen(cx))
 	str := t.String(cx)
 	return &localeData{
 		tag: t,

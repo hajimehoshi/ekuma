@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // slab hands out values of T from shared chunks, so that the many small nodes of a syntax
@@ -100,10 +101,10 @@ func (s *listStack[T]) push(v T) {
 
 // take removes the items from mark on and returns them in a slice with no spare capacity, or
 // nil when there are none.
-func (s *listStack[T]) take(mark int) []T {
+func (s *listStack[T]) take(poller poll.Poller, mark int) []T {
 	items := s.items[mark:]
 	list := s.alloc(len(items))
-	copy(list, items)
+	poll.Copy(poller, list, items)
 	// The items from mark on stay in the storage, which goes away with the parser.
 	s.items = s.items[:mark]
 	return list

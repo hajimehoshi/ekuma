@@ -102,6 +102,7 @@ type finalizationQueue struct {
 	pending       atomic.Bool
 	tokensPending atomic.Bool
 	mailbox       weak.Pointer[mailbox]
+	poller        weak.Pointer[storage.Poller]
 
 	mu         sync.Mutex
 	dead       []deadCell
@@ -150,11 +151,31 @@ func (q *finalizationQueue) takeDeadTokens() []deadToken {
 	return tokens
 }
 
-func (q *finalizationQueue) drainDeadTokens() {
+func (q *finalizationQueue) requeueDeadTokens(tokens []deadToken) {
+	if len(tokens) == 0 {
+		return
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.deadTokens = append(tokens, q.deadTokens...)
+	q.tokensPending.Store(true)
+}
+
+func (q *finalizationQueue) drainDeadTokens(poller poll.Poller) {
 	if !q.tokensPending.Load() {
 		return
 	}
-	for _, dt := range q.takeDeadTokens() {
+	tokens := q.takeDeadTokens()
+	var i int
+	defer func() {
+		if i < len(tokens) {
+			q.requeueDeadTokens(tokens[i:])
+		}
+	}()
+	var pacer poll.Pacer
+	for ; i < len(tokens); i++ {
+		pacer.Step(poller)
+		dt := tokens[i]
 		if dt.token.Value() != nil {
 			continue
 		}
@@ -162,7 +183,7 @@ func (q *finalizationQueue) drainDeadTokens() {
 		if r == nil {
 			continue
 		}
-		r.removeDeadToken(dt.token)
+		r.removeDeadToken(poller, dt.token)
 	}
 }
 
@@ -184,17 +205,23 @@ func (q *finalizationQueue) pop() (deadCell, bool) {
 		}
 		q.head = 0
 	} else if q.head >= maxIdleDeadCells && q.head*2 >= len(q.dead) {
+		var poller poll.Poller
+		if p := q.poller.Value(); p != nil {
+			poller = p
+		}
 		n := len(q.dead) - q.head
 		if n < cap(q.dead)/4 {
 			dead := make([]deadCell, n, 2*n)
-			copy(dead, q.dead[q.head:])
+			poll.Copy(poller, dead, q.dead[q.head:])
 			q.dead = dead
+			q.head = 0
 		} else {
-			copy(q.dead, q.dead[q.head:])
-			clear(q.dead[n:])
+			poll.Copy(poller, q.dead[:n], q.dead[q.head:])
+			old := q.dead[n:]
 			q.dead = q.dead[:n]
+			q.head = 0
+			poll.Clear(poller, old)
 		}
-		q.head = 0
 	}
 	return d, true
 }
@@ -205,6 +232,7 @@ func (cx *ExecutionContext) NewFinalizationRegistryObject(proto *storage.Object,
 	if cx.finalization == nil {
 		cx.finalization = &finalizationQueue{
 			mailbox: weak.Make(&cx.mailbox),
+			poller:  weak.Make(&cx.Poller),
 		}
 	}
 	r := &FinalizationRegistry{
@@ -233,8 +261,8 @@ func FinalizationRegistryData(v storage.Value) *FinalizationRegistry {
 // Register adds a cell with the target target, the held value held and the unregister
 // token token. target, and token unless it is undefined, must be values for which
 // CanBeHeldWeakly holds.
-func (r *FinalizationRegistry) Register(target, held, token storage.Value) {
-	r.queue.drainDeadTokens()
+func (r *FinalizationRegistry) Register(poller poll.Poller, target, held, token storage.Value) {
+	r.queue.drainDeadTokens(poller)
 	r.lastID++
 	id := r.lastID
 	c := &finalizationCell{held: held}
@@ -279,7 +307,7 @@ func (r *FinalizationRegistry) Register(target, held, token storage.Value) {
 // and then over many cells and may stop the removal by panicking, leaving the cells that were
 // not removed yet.
 func (r *FinalizationRegistry) Unregister(poller poll.Poller, token storage.Value) bool {
-	r.queue.drainDeadTokens()
+	r.queue.drainDeadTokens(poller)
 	w := weak.Make(token.RawObject())
 	ids, ok := r.tokens[w]
 	if !ok {
@@ -305,17 +333,20 @@ func (r *FinalizationRegistry) Unregister(poller poll.Poller, token storage.Valu
 }
 
 // removeDeadToken detaches a collected unregister token from its live cells and drops its entry.
-func (r *FinalizationRegistry) removeDeadToken(w weak.Pointer[storage.Object]) {
+func (r *FinalizationRegistry) removeDeadToken(poller poll.Poller, w weak.Pointer[storage.Object]) {
 	ids, ok := r.tokens[w]
 	if !ok {
 		return
 	}
-	for _, id := range ids {
+	var pacer poll.Pacer
+	for i, id := range slices.Backward(ids) {
+		pacer.Step(poller)
 		if c, ok := r.cells[id]; ok {
 			c.hasToken = false
 			c.token = weak.Pointer[storage.Object]{}
 			c.tokenIndex = 0
 		}
+		r.tokens[w] = ids[:i]
 	}
 	delete(r.tokens, w)
 	delete(r.cleanups.tokens, w)
@@ -323,7 +354,7 @@ func (r *FinalizationRegistry) removeDeadToken(w weak.Pointer[storage.Object]) {
 }
 
 // remove removes the cell id, whose target was collected.
-func (r *FinalizationRegistry) remove(id uint64, c *finalizationCell) {
+func (r *FinalizationRegistry) remove(poller poll.Poller, id uint64, c *finalizationCell) {
 	delete(r.cells, id)
 	delete(r.cleanups.m, id)
 	if c.hasToken {
@@ -344,12 +375,12 @@ func (r *FinalizationRegistry) remove(id uint64, c *finalizationCell) {
 			r.shrinkTokens()
 		} else {
 			ids = ids[:last]
+			r.tokens[c.token] = ids
 			if cap(ids) >= minShrinkMapPeak && len(ids)*4 < cap(ids) {
 				shrunk := make([]uint64, len(ids))
-				copy(shrunk, ids)
-				ids = shrunk
+				poll.Copy(poller, shrunk, ids)
+				r.tokens[c.token] = shrunk
 			}
-			r.tokens[c.token] = ids
 		}
 	}
 	r.shrinkCells()
@@ -409,7 +440,7 @@ func (cx *ExecutionContext) runFinalizationCleanups() bool {
 		return false
 	}
 	q := cx.finalization
-	q.drainDeadTokens()
+	q.drainDeadTokens(cx)
 	ran := false
 	for {
 		if cx.Interrupted() {
@@ -427,7 +458,7 @@ func (cx *ExecutionContext) runFinalizationCleanups() bool {
 		if !ok {
 			continue
 		}
-		r.remove(d.id, c)
+		r.remove(cx, d.id, c)
 		cleanupEnv := r.env.forCallback(r.callback)
 		if !cleanupEnv.runIfAttached(func(jobCx *ExecutionContext) {
 			if !jobCx.protect(func() {

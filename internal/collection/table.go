@@ -640,9 +640,9 @@ func slotCount(n int) int {
 // reindex locates every live entry again, with as many slots as the storage of the entries calls
 // for.
 func (t *Table) reindex(poller poll.Poller) {
-	clear(t.strs)
-	clear(t.objs)
-	t.slots = emptySlots(t.slots, slotCount(t.capacity()))
+	t.strs = nil
+	t.objs = nil
+	t.slots = emptySlots(poller, t.slots, slotCount(t.capacity()))
 	mask := uint32(len(t.slots) - 1)
 	for i := range t.n {
 		if poller != nil && i%poll.Interval == poll.Interval-1 {
@@ -698,10 +698,10 @@ func (t *Table) growSlots(poller poll.Poller, capacity int) {
 
 // emptySlots returns n empty slots, in the storage of slots when it is large enough and not
 // much larger.
-func emptySlots(slots []slot, n int) []slot {
+func emptySlots(poller poll.Poller, slots []slot, n int) []slot {
 	if cap(slots) >= n && cap(slots) <= 2*n {
 		slots = slots[:n]
-		clear(slots)
+		poll.Clear(poller, slots)
 		return slots
 	}
 	return make([]slot, n)
@@ -891,7 +891,9 @@ func (t *Table) deleteAt(poller poll.Poller, i int) {
 		return
 	}
 	if i == t.head {
+		var pacer poll.Pacer
 		for t.head < t.n && t.at(t.head).deleted() {
+			pacer.Step(poller)
 			t.head++
 		}
 	}
@@ -925,7 +927,7 @@ func (t *Table) compact(poller poll.Poller) {
 		removed = dst.copyLive(poller, t, room, removed)
 		dst.gen, dst.prevGen = t.gen, t.prevGen
 		*t = dst
-		t.finishCompaction(removed)
+		t.finishCompaction(poller, removed)
 		return
 	}
 	var n int
@@ -952,7 +954,7 @@ func (t *Table) compact(poller poll.Poller) {
 	if shrink {
 		t.shrink(poller)
 	}
-	t.finishCompaction(removed)
+	t.finishCompaction(poller, removed)
 	if t.indexed {
 		if shrink {
 			t.strs = withRoom(t.strs, len(t.strs))
@@ -962,15 +964,15 @@ func (t *Table) compact(poller poll.Poller) {
 	}
 }
 
-func (t *Table) finishCompaction(removed []int32) {
+func (t *Table) finishCompaction(poller poll.Poller, removed []int32) {
 	if t.live == 0 {
 		t.advanceGenerationCleared()
 	} else {
-		t.advanceGenerationCompacted(removed, t.live)
+		t.advanceGenerationCompacted(poller, removed, t.live)
 	}
 }
 
-func (t *Table) advanceGenerationCompacted(removed []int32, n int) {
+func (t *Table) advanceGenerationCompacted(poller poll.Poller, removed []int32, n int) {
 	if t.gen == nil {
 		return
 	}
@@ -981,14 +983,16 @@ func (t *Table) advanceGenerationCompacted(removed []int32, n int) {
 		}
 		// Only deletions at positions below prev.live affect cursors that were positioned in prev.
 		var count int
+		var pacer poll.Pacer
 		for count < len(removed) && removed[count] < prev.live {
+			pacer.Step(poller)
 			count++
 		}
 		if count == 0 {
 			return
 		}
-		prev.live -= int32(count)
-		if prev.live == 0 {
+		if prev.live-int32(count) == 0 {
+			prev.live = 0
 			prev.cleared = true
 			prev.removed = nil
 			return
@@ -996,13 +1000,16 @@ func (t *Table) advanceGenerationCompacted(removed []int32, n int) {
 		merged := make([]int32, 0, len(prev.removed)+count)
 		var i int
 		for _, r2 := range removed[:count] {
+			pacer.Step(poller)
 			for i < len(prev.removed) && prev.removed[i] <= r2+int32(i) {
+				pacer.Step(poller)
 				merged = append(merged, prev.removed[i])
 				i++
 			}
 			merged = append(merged, r2+int32(i))
 		}
 		merged = append(merged, prev.removed[i:]...)
+		prev.live -= int32(count)
 		prev.removed = merged
 		return
 	}

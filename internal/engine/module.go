@@ -274,7 +274,9 @@ func (cx *ExecutionContext) newSourceTextModule(poller poll.Poller, u UnboundMod
 		realm:  cx.realm,
 	}
 	m.body = cx.linkFunc(poller, u.body, &m.ref, consume)
+	var pacer poll.Pacer
 	for i := range m.env {
+		pacer.Step(poller)
 		m.env[i] = newCell(tdz)
 	}
 	return m
@@ -626,6 +628,7 @@ func (cx *ExecutionContext) linkModule(root *Module) (storage.Value, bool) {
 		frames = frames[:len(frames)-1]
 		if e, ok := m.initializeEnvironment(); !ok {
 			for _, s := range stack {
+				pacer.Steps(cx, modulePollStep)
 				s.status = moduleUnlinked
 			}
 			return e, false
@@ -750,6 +753,7 @@ func (cx *ExecutionContext) newClosure(p *storage.FuncProto, upvals []*storage.U
 	if n := len(p.Upvals); n > 0 {
 		fnUpvals = make([]*storage.Upvalue, n)
 		for j, d := range p.Upvals {
+			cx.PollAt(int64(j))
 			fnUpvals[j] = upvals[d.Index]
 		}
 	}
@@ -904,7 +908,7 @@ func (e *moduleEvaluations) activeCycleRoot(cx *ExecutionContext, m, importer *M
 
 // joinActiveCycle moves a completed component of a reentrant evaluation
 // next to its outer root, below any unrelated frames still running there.
-func (e *moduleEvaluations) joinActiveCycle(m, root *Module) {
+func (e *moduleEvaluations) joinActiveCycle(cx *ExecutionContext, m, root *Module) {
 	stack := m.evalStack
 	start := slices.Index(*stack, m)
 	members := (*stack)[start:]
@@ -915,7 +919,9 @@ func (e *moduleEvaluations) joinActiveCycle(m, root *Module) {
 	if m.asyncOrder > 0 && e.joinedAsync == nil {
 		e.joinedAsync = make(map[*Module]*Module)
 	}
+	var pacer poll.Pacer
 	for _, s := range members {
+		pacer.Steps(cx, modulePollStep)
 		// A back edge to m can precede the assignment of its async order.
 		// Every subsequent importer enters the component through m.
 		if m.asyncOrder > 0 {
@@ -952,7 +958,8 @@ func (cx *ExecutionContext) resolveTopLevelCapabilities(m *Module) {
 	if len(m.extraCapabilities) > 0 {
 		extras := m.extraCapabilities
 		m.extraCapabilities = nil
-		for _, c := range extras {
+		for i, c := range extras {
+			cx.PollAt(int64(i))
 			cx.contextOf(c.resolvingRealm()).ResolveCapability(c, storage.Undefined)
 		}
 	}
@@ -965,7 +972,8 @@ func (cx *ExecutionContext) rejectTopLevelCapabilities(m *Module, e storage.Valu
 	if len(m.extraCapabilities) > 0 {
 		extras := m.extraCapabilities
 		m.extraCapabilities = nil
-		for _, c := range extras {
+		for i, c := range extras {
+			cx.PollAt(int64(i))
 			cx.contextOf(c.resolvingRealm()).RejectCapability(c, e)
 		}
 	}
@@ -1115,7 +1123,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			return e, false
 		}
 		if m.dfsAncestorIndex == m.dfsIndex && m.cycleRoot != nil && m.cycleRoot.evalStack != stack {
-			cx.moduleEvaluations.joinActiveCycle(m, m.cycleRoot)
+			cx.moduleEvaluations.joinActiveCycle(cx, m, m.cycleRoot)
 		} else if m.dfsAncestorIndex == m.dfsIndex {
 			for {
 				cx.PollStep()
@@ -1682,7 +1690,8 @@ func (cx *ExecutionContext) evaluateAll(modules []*Module) storage.Value {
 		promises[i] = cx.evaluateModule(m).RawObject()
 	}
 	remaining := len(promises)
-	for _, p := range promises {
+	for i, p := range promises {
+		cx.PollAt(int64(i))
 		cx.addNativeReaction(p, func(cx *ExecutionContext, v storage.Value, rejected bool) {
 			if rejected {
 				cx.RejectCapability(c, v)

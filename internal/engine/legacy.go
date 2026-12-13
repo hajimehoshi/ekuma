@@ -50,7 +50,8 @@ func (cx *ExecutionContext) callArguments(i int) *storage.Object {
 	fr := &cx.frames[i]
 	params := cx.frameRegs(fr)[:min(fr.argc, fr.fp.Nparams())]
 	// The parameters now share their values with the arguments object.
-	for _, v := range params {
+	for i, v := range params {
+		cx.PollAt(int64(i))
 		v.Seal()
 	}
 	cx.Intrinsic(storage.IntrinsicArrayPrototypeValues)

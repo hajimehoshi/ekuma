@@ -364,12 +364,12 @@ func (p *Parser) close(f *frame, withRecords bool) (storage.Value, *record) {
 				rec.entries = uentries
 			}
 		}
-		clear(rawRecs)
+		engine.Clear(p.cx, rawRecs)
 		p.recs = p.recs[:f.base]
 	}
-	clear(vals)
+	engine.Clear(p.cx, vals)
 	p.vals = p.vals[:f.base]
-	clear(p.keys[f.keyBase:])
+	engine.Clear(p.cx, p.keys[f.keyBase:])
 	p.keys = p.keys[:f.keyBase]
 	return v, rec
 }

@@ -546,7 +546,7 @@ func (c *compiler) newBinding() *binding {
 
 // trimChunks zeroes the first n elements of chunks, and drops the chunks beyond maxFreeChunks.
 func trimChunks[T any](chunks []*[chunkSize]T, n int) []*[chunkSize]T {
-	for _, ch := range chunks {
+	for _, ch := range chunks[:min(len(chunks), maxFreeChunks)] {
 		if n <= 0 {
 			break
 		}
@@ -622,22 +622,30 @@ func takeBuf[T any](bufs *[][]T) []T {
 
 // releaseBuf returns a copy of work with no spare capacity, or nil when work is empty, and
 // puts work back into bufs for reuse.
-func releaseBuf[T any](bufs *[][]T, work []T) []T {
-	out := releasePlainBuf(bufs, work)
-	// A free buffer must not keep what its elements point to alive.
-	clear(work)
-	return out
-}
-
-// releasePlainBuf is releaseBuf for elements that hold no pointers.
-func releasePlainBuf[T any](bufs *[][]T, work []T) []T {
+func releaseBuf[T any](poller poll.Poller, bufs *[][]T, work []T) []T {
 	if cap(work) == 0 {
 		return nil
 	}
 	var out []T
 	if len(work) > 0 {
 		out = make([]T, len(work))
-		copy(out, work)
+		poll.Copy(poller, out, work)
+		// A free buffer must not keep what its elements point to alive.
+		poll.Clear(poller, work)
+	}
+	*bufs = append(*bufs, work[:0])
+	return out
+}
+
+// releasePlainBuf is releaseBuf for elements that hold no pointers.
+func releasePlainBuf[T any](poller poll.Poller, bufs *[][]T, work []T) []T {
+	if cap(work) == 0 {
+		return nil
+	}
+	var out []T
+	if len(work) > 0 {
+		out = make([]T, len(work))
+		poll.Copy(poller, out, work)
 	}
 	*bufs = append(*bufs, work[:0])
 	return out
@@ -793,6 +801,7 @@ func (f *fn) finish() *bytecode.Func {
 			f.plainKeys = nil
 		} else {
 			for pc := range b.Code {
+				f.c.step()
 				in := &b.Code[pc]
 				mask := opFlows[in.Op].keys
 				if mask == 0 {
@@ -815,12 +824,14 @@ func (f *fn) finish() *bytecode.Func {
 				}
 			}
 			for i := range b.ObjectLits {
+				f.c.step()
 				for j := range b.ObjectLits[i] {
+					f.c.step()
 					b.ObjectLits[i][j] += numCaches
 				}
 			}
 			b.Keys = append(b.Keys, f.plainKeys...)
-			clear(f.plainKeys)
+			poll.Clear(f.c.poll, f.plainKeys)
 			sc.keyBufs = append(sc.keyBufs, f.plainKeys[:0])
 			f.plainKeys = nil
 		}
@@ -828,10 +839,10 @@ func (f *fn) finish() *bytecode.Func {
 		sc.keyBufs = append(sc.keyBufs, f.plainKeys[:0])
 		f.plainKeys = nil
 	}
-	b.Code = releasePlainBuf(&sc.codeBufs, b.Code)
-	b.Positions = releasePlainBuf(&sc.posBufs, b.Positions)
-	b.Keys = releaseBuf(&sc.keyBufs, b.Keys)
-	b.Consts = releaseBuf(&sc.constBufs, b.Consts)
+	b.Code = releasePlainBuf(f.c.poll, &sc.codeBufs, b.Code)
+	b.Positions = releasePlainBuf(f.c.poll, &sc.posBufs, b.Positions)
+	b.Keys = releaseBuf(f.c.poll, &sc.keyBufs, b.Keys)
+	b.Consts = releaseBuf(f.c.poll, &sc.constBufs, b.Consts)
 	f.promoteCopies()
 	if f.firstEmptyObject != 0 {
 		f.presizeNewObjects()
@@ -841,6 +852,7 @@ func (f *fn) finish() *bytecode.Func {
 	f.insertSeals(appendSeals, accumSeals)
 	f.pruneDeadOps()
 	for pc := 0; pc+2 < len(b.Code); pc++ {
+		f.c.step()
 		first, second, third := &b.Code[pc], b.Code[pc+1], b.Code[pc+2]
 		if first.Op == bytecode.OpGetProp &&
 			(pc == 0 || b.Code[pc-1].Op != bytecode.OpGetPropChain && b.Code[pc-1].Op != bytecode.OpCopyPropToGlobal) &&
@@ -856,6 +868,7 @@ func (f *fn) finish() *bytecode.Func {
 
 	// Give the upvalues of the bindings of outer functions back to those functions.
 	for i, u := range slices.Backward(f.upvals) {
+		f.c.step()
 		if u.capFn == f {
 			s := f.upvalSaves[i]
 			u.capFn = s.fn
@@ -873,15 +886,15 @@ func (f *fn) finish() *bytecode.Func {
 		}
 		root = root.parent
 	}
-	clear(f.copyCands)
-	n := max(len(root.binds), len(f.numConsts), len(f.strConsts), len(f.bigConsts), len(f.keys), len(f.mutated))
+	poll.Clear(f.c.poll, f.copyCands)
+	n := max(len(root.binds), len(f.numConsts), len(f.strConsts), len(f.bigConsts), len(f.keys), len(f.mutated), len(f.hoistedUpvals))
 	if !keepMaps(n, f.mapsPeak) {
 		if cap(f.copyCands) > 0 {
 			sc.candBufs = append(sc.candBufs, f.copyCands[:0])
 		}
 		return b
 	}
-	clear(root.binds)
+	poll.Clear(f.c.poll, root.binds)
 	*root = scope{
 		binds: root.binds[:0],
 	}
@@ -890,11 +903,11 @@ func (f *fn) finish() *bytecode.Func {
 	clear(f.bigConsts)
 	clear(f.keys)
 	clear(f.mutated)
-	clear(f.upvals)
-	clear(f.upvalSaves)
+	poll.Clear(f.c.poll, f.upvals)
+	poll.Clear(f.c.poll, f.upvalSaves)
 	clear(f.hoistedUpvals)
 	// The constructs that were popped off the control stack are still in its storage.
-	clear(f.control[:cap(f.control)])
+	poll.Clear(f.c.poll, f.control[:cap(f.control)])
 	*f = fn{
 		numConsts:     f.numConsts,
 		strConsts:     f.strConsts,
@@ -978,6 +991,7 @@ func (f *fn) patch(i int) {
 
 func (f *fn) patchAll(list []int) {
 	for _, i := range list {
+		f.c.step()
 		f.patch(i)
 	}
 }
@@ -1275,6 +1289,7 @@ func (s *scope) unbind(b *binding) {
 	b.unlink()
 	i := len(s.binds) - 1
 	for s.binds[i] != b {
+		s.fn.c.step()
 		i--
 	}
 	s.binds = slices.Delete(s.binds, i, i+1)
@@ -1297,6 +1312,7 @@ func (b *binding) unlink() {
 // close hides the bindings of s, whose code was compiled.
 func (s *scope) close() {
 	for _, b := range slices.Backward(s.binds) {
+		s.fn.c.step()
 		b.unlink()
 	}
 }
@@ -1305,6 +1321,7 @@ func (s *scope) close() {
 // open must not have a binding of a name of s.
 func (s *scope) reopen() {
 	for _, b := range s.binds {
+		s.fn.c.step()
 		b.shadowed = b.sym.top
 		b.sym.top = b
 	}
@@ -1522,6 +1539,7 @@ func (f *fn) redeclares(name string) bool {
 		if f.nonParamDecls == nil {
 			f.nonParamDecls = make(map[string]bool)
 			for _, d := range decls {
+				f.c.step()
 				if d.Kind != ast.DeclParam {
 					f.nonParamDecls[d.Name] = true
 				}
@@ -1530,6 +1548,7 @@ func (f *fn) redeclares(name string) bool {
 		return f.nonParamDecls[name]
 	}
 	for _, d := range decls {
+		f.c.step()
 		if d.Name == name && d.Kind != ast.DeclParam {
 			return true
 		}
@@ -1841,6 +1860,7 @@ func (c *compiler) globalLexical(name string) bool {
 		if c.topLexicals == nil {
 			c.topLexicals = make(map[string]bool)
 			for _, d := range decls {
+				c.step()
 				if lexical(d.Kind) {
 					c.topLexicals[d.Name] = true
 				}
@@ -1849,6 +1869,7 @@ func (c *compiler) globalLexical(name string) bool {
 		return c.topLexicals[name]
 	}
 	for _, d := range decls {
+		c.step()
 		if d.Name == name && lexical(d.Kind) {
 			return true
 		}
@@ -1899,10 +1920,11 @@ func (f *fn) declareAnnexBGlobal(name string, flags int32) {
 }
 
 // declaredFunctions returns the last function for each name in initialization order.
-func declaredFunctions(decls []ast.Decl) (map[string]*ast.Function, []string) {
+func declaredFunctions(c *compiler, decls []ast.Decl) (map[string]*ast.Function, []string) {
 	funcs := map[string]*ast.Function{}
 	var order []string
 	for _, d := range slices.Backward(decls) {
+		c.step()
 		if d.Kind == ast.DeclFunction && funcs[d.Name] == nil {
 			funcs[d.Name] = d.Func
 			order = append(order, d.Name)
@@ -1918,15 +1940,18 @@ func (f *fn) checkGlobalVars(decls []ast.Decl, funcs map[string]*ast.Function, f
 	// Lexical conflicts take precedence over all global property checks.
 	names := map[string]bool{}
 	for _, d := range decls {
+		f.c.step()
 		if (d.Kind == ast.DeclVar || d.Kind == ast.DeclFunction) && !names[d.Name] {
 			names[d.Name] = true
 			f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(d.Name)), bytecode.DeclVarName, 0)
 		}
 	}
 	for _, name := range slices.Backward(funcOrder) {
+		f.c.step()
 		f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(name)), bytecode.DeclFunction, 0)
 	}
 	for _, d := range decls {
+		f.c.step()
 		if d.Kind == ast.DeclVar && funcs[d.Name] == nil {
 			f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(d.Name)), bytecode.DeclVar, 0)
 		}
@@ -1951,14 +1976,16 @@ func (c *compiler) compileScript() *bytecode.Func {
 
 	// GlobalDeclarationInstantiation: check everything before declaring anything.
 	for _, d := range prog.Scope.Decls {
+		c.step()
 		switch d.Kind {
 		case ast.DeclLet, ast.DeclConst, ast.DeclClass:
 			f.emit(bytecode.OpCheckGlobalDecl, f.key(wtf8.String(d.Name)), bytecode.DeclLexical, 0)
 		}
 	}
-	funcs, funcOrder := declaredFunctions(prog.Scope.Decls)
+	funcs, funcOrder := declaredFunctions(c, prog.Scope.Decls)
 	varNames := f.checkGlobalVars(prog.Scope.Decls, funcs, funcOrder)
 	for _, d := range prog.Scope.Decls {
+		c.step()
 		switch d.Kind {
 		case ast.DeclLet, ast.DeclClass:
 			f.emit(bytecode.OpDeclareGlobalLex, f.key(wtf8.String(d.Name)), 0, 0)
@@ -1967,12 +1994,14 @@ func (c *compiler) compileScript() *bytecode.Func {
 		}
 	}
 	for _, name := range funcOrder {
+		c.step()
 		t := f.newReg()
 		f.closure(funcs[name], t, wtf8.String(name))
 		f.emit(bytecode.OpDeclareGlobalVar, f.key(wtf8.String(name)), bytecode.GlobalVarFunc, t)
 		f.free(t)
 	}
 	for _, d := range prog.Scope.Decls {
+		c.step()
 		if d.Kind == ast.DeclVar {
 			if _, ok := funcs[d.Name]; !ok {
 				f.emit(bytecode.OpDeclareGlobalVar, f.key(wtf8.String(d.Name)), 0, -1)
@@ -1980,6 +2009,7 @@ func (c *compiler) compileScript() *bytecode.Func {
 		}
 	}
 	for _, d := range prog.Scope.Decls {
+		c.step()
 		if d.Kind == ast.DeclAnnexBVar && !varNames[d.Name] {
 			f.declareAnnexBGlobal(d.Name, 0)
 		}

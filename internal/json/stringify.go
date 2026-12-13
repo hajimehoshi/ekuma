@@ -515,7 +515,7 @@ func (w *writer) serializeObject(o *storage.Object) {
 		empty = false
 	}
 	if !w.hasProps {
-		clear(w.keys[base : base+count])
+		engine.Clear(w.cx, w.keys[base:base+count])
 		w.keys = w.keys[:base]
 	}
 	if !empty && w.gap != "" {

@@ -230,12 +230,17 @@ func copyWithinPolled[T any](p *Poller, s []T, to, from, count int) {
 	}
 }
 
-// clearPolled is clear, checking for an interruption while it clears many elements.
-func clearPolled[T any](p *Poller, s []T) {
+// Clear is clear, checking for an interruption while it clears many elements.
+func Clear[T any](p *Poller, s []T) {
 	for i := 0; i < len(s); i += PollChunk {
 		if i > 0 {
 			p.Poll()
 		}
 		clear(s[i:min(i+PollChunk, len(s))])
 	}
+}
+
+// clearPolled is Clear.
+func clearPolled[T any](p *Poller, s []T) {
+	Clear(p, s)
 }

@@ -850,6 +850,7 @@ func (cx *ExecutionContext) initFields(ctor *storage.Object, this storage.Value)
 	// Private methods and accessors exist before any field initializer runs.
 	checked := false
 	for i := range fields {
+		cx.PollAt(int64(i))
 		if e := &fields[i]; e.Kind != bytecode.ElemField && e.Kind != elemInitializer {
 			if !checked {
 				cx.ensureCanAddPrivate(this, e.Key.RawObject())
@@ -859,6 +860,7 @@ func (cx *ExecutionContext) initFields(ctor *storage.Object, this storage.Value)
 		}
 	}
 	for i := range fields {
+		cx.PollAt(int64(i))
 		switch e := &fields[i]; e.Kind {
 		case bytecode.ElemField:
 			cx.defineClassElement(this, e)
@@ -1037,7 +1039,8 @@ func (cx *ExecutionContext) copyDataProperties(dst *storage.Object, src storage.
 		return
 	}
 	var skip []storage.PropKey
-	for _, e := range excluded {
+	for i, e := range excluded {
+		cx.PollAt(int64(i))
 		skip = append(skip, cx.ToPropertyKey(e))
 	}
 	ks := cx.OwnKeys(from)
@@ -1045,6 +1048,7 @@ func (cx *ExecutionContext) copyDataProperties(dst *storage.Object, src storage.
 		// The keys of the elements come first, and the other keys usually get slots.
 		elems := 0
 		for elems < len(ks) && ks[elems].IsIndex() {
+			cx.PollAt(int64(elems))
 			elems++
 		}
 		dst.ReserveSlots(len(ks) - elems)
@@ -1053,7 +1057,8 @@ func (cx *ExecutionContext) copyDataProperties(dst *storage.Object, src storage.
 keys:
 	for _, k := range ks {
 		pacer.Steps(cx, 1+len(skip))
-		for _, s := range skip {
+		for i, s := range skip {
+			cx.PollAt(int64(i))
 			if s == k {
 				continue keys
 			}
@@ -1206,14 +1211,14 @@ func (cx *ExecutionContext) callOnStack(f *storage.Object, this storage.Value, a
 		!fn.Code().IsGenerator() && !fn.Code().IsAsync() && !cx.Interrupted() && len(cx.frames) < maxFrames {
 		// A plain closure gets its arguments written once, where its frame starts.
 		cx.ensureStack(base + n + fn.Code().Nregs() + 1)
-		copy(cx.stack[base:], args)
+		Copy(cx, cx.stack[base:], args)
 		cx.pushFrame(f, this, base, n, 0, false, nil)
 		r := cx.run(len(cx.frames)-1, fn.Code().Realm())
 		cx.sp = base
 		return r
 	}
 	cx.ensureStack(base + n)
-	copy(cx.stack[base:], args)
+	Copy(cx, cx.stack[base:], args)
 	cx.sp = base + n
 	var r storage.Value
 	if fn := f.Fn(); fn != nil && fn.Info() != nil && !cx.Interrupted() {
@@ -1256,7 +1261,7 @@ func (cx *ExecutionContext) callSlow(f *storage.Object, this storage.Value, args
 	}
 	base := cx.sp
 	cx.ensureStack(base + len(args) + c.Nregs() + 1)
-	copy(cx.stack[base:], args)
+	Copy(cx, cx.stack[base:], args)
 	cx.pushFrame(f, this, base, len(args), 0, isNew, newTarget)
 	r := cx.run(len(cx.frames)-1, c.Realm())
 	cx.sp = base
@@ -1289,14 +1294,18 @@ func (cx *ExecutionContext) callBound(f *storage.Object, args []storage.Value) s
 	total := boundTotal + len(args)
 	cx.ensureStack(base + total)
 	s := cx.stack[base : base+total : base+total]
-	copy(s[boundTotal:], args)
+	if len(args) > 0 && &args[0] == &s[0] {
+		CopyWithin(cx, s, int64(boundTotal), 0, int64(len(args)))
+	} else {
+		Copy(cx, s[boundTotal:], args)
+	}
 	pos := boundTotal
 	for i, cur := int64(0), head; cur != f; i++ {
 		cx.PollAt(i)
 		b := cur.Fn().Bound()
 		if k := len(b.Args()); k > 0 {
 			pos -= k
-			copy(s[pos:], b.Args())
+			Copy(cx, s[pos:], b.Args())
 		}
 		cur = b.Target()
 	}
@@ -1337,18 +1346,18 @@ func (cx *ExecutionContext) Construct(f *storage.Object, args []storage.Value, n
 		fn = f.Fn()
 	}
 	if boundTotal > 0 {
-		if len(args) > MaxCallArgs-boundTotal {
+		if len(args) > MaxCallArgs-boundTotal || int64(boundTotal)+int64(len(args)) > storage.MaxValueSliceLen() {
 			cx.ThrowRangeError("too many arguments")
 		}
-		combined := make([]storage.Value, boundTotal+len(args))
-		copy(combined[boundTotal:], args)
+		combined := MakeValues(cx, int64(boundTotal)+int64(len(args)))
+		Copy(cx, combined[boundTotal:], args)
 		pos := boundTotal
 		for i, cur := int64(0), head; cur != f; i++ {
 			cx.PollAt(i)
 			b := cur.Fn().Bound()
 			if k := len(b.Args()); k > 0 {
 				pos -= k
-				copy(combined[pos:], b.Args())
+				Copy(cx, combined[pos:], b.Args())
 			}
 			cur = b.Target()
 		}

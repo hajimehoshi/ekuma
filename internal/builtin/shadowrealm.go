@@ -185,8 +185,12 @@ func wrappedFunction(cx *engine.ExecutionContext, this storage.Value, args []sto
 	target := cx.ActiveNativeState().(*storage.Object)
 	caller := cx.RealmRef()
 	targetRealm := cx.FunctionRealm(target)
-	wrappedArgs := make([]storage.Value, len(args))
+	if int64(len(args)) > storage.MaxValueSliceLen() {
+		cx.ThrowRangeError("too many arguments")
+	}
+	wrappedArgs := engine.MakeValues(cx, int64(len(args)))
 	for i, a := range args {
+		cx.PollAt(int64(i))
 		wrappedArgs[i] = getWrappedValue(cx, targetRealm, caller, a)
 	}
 	wrappedThis := getWrappedValue(cx, targetRealm, caller, this)

@@ -182,7 +182,7 @@ type Registers struct {
 
 // NewRegisters starts a frame of f and loads its registers.
 func NewRegisters(f *bytecode.Func) *Registers {
-	fp := storage.NewFuncProto(f, nil)
+	fp := storage.NewFuncProto(nil, f, nil)
 	ag := &agent{
 		frames: []frame{{
 			fp: fp,
@@ -224,7 +224,7 @@ func (r *Registers) Get(i int) storage.Value {
 
 // CheckDispatchSequence checks successive instruction offsets in a frame of f.
 func CheckDispatchSequence(f *bytecode.Func, pcs ...int) {
-	fp := storage.NewFuncProto(f, nil)
+	fp := storage.NewFuncProto(nil, f, nil)
 	ag := &agent{
 		frames: []frame{{
 			fp: fp,
@@ -588,7 +588,7 @@ func ArrayLiteralStep(cx *ExecutionContext, a storage.Value, kind string, v stor
 	ok := cx.protect(func() {
 		switch kind {
 		case "element":
-			cx.arrayAppend(a.RawObject(), v)
+			cx.arrayAppend(a.RawObject(), v, storage.Undefined)
 		case "hole":
 			cx.arrayHole(a.RawObject())
 		case "spread":

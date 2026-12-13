@@ -46,11 +46,13 @@ type moduleRequests struct {
 
 // add returns the index of the request of the source s with the attributes attrs in the phase.
 func (r *moduleRequests) add(poller poll.Poller, s *ast.StringLit, attrs []ast.ImportAttribute, phase ast.ImportPhase) int32 {
+	var pacer poll.Pacer
 	req := bytecode.ModuleRequest{
 		Specifier: s.Value,
 		Phase:     bytecode.Phase(phase),
 	}
 	for _, a := range attrs {
+		pacer.Step(poller)
 		req.Attributes = append(req.Attributes, bytecode.ImportAttribute{
 			Key:   a.Key,
 			Value: a.Value.Value,
@@ -61,6 +63,7 @@ func (r *moduleRequests) add(poller poll.Poller, s *ast.StringLit, attrs []ast.I
 	})
 	indices := r.bySpecifier[req.Specifier]
 	for _, i := range indices {
+		pacer.Step(poller)
 		if q := r.list[i]; slices.Equal(q.Attributes, req.Attributes) && q.Phase == req.Phase {
 			return i
 		}
@@ -122,6 +125,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 	}
 	var funcs []ast.Decl
 	for _, d := range prog.Scope.Decls {
+		c.step()
 		switch d.Kind {
 		case ast.DeclVar:
 			declare(d.Name, bindVar, bytecode.ModuleVar)
@@ -153,10 +157,12 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 	}
 	var locals []exportEntry
 	for _, s := range prog.Body {
+		c.step()
 		switch s := s.(type) {
 		case *ast.ImportDecl:
 			r := reqs.add(c.poll, s.Source, s.Attributes, s.Phase)
 			for _, sp := range s.Specifiers {
+				c.step()
 				b, _ := env.lookupLocal(sp.Local.Name)
 				switch sp.Kind {
 				case ast.ImportNamespace, ast.ImportSource:
@@ -206,6 +212,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 			switch {
 			case s.Decl != nil:
 				for _, name := range c.declaredNames(s.Decl) {
+					c.step()
 					locals = append(locals, exportEntry{
 						name:  name,
 						local: name,
@@ -214,6 +221,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 			case s.Source != nil:
 				r := reqs.add(c.poll, s.Source, s.Attributes, ast.PhaseEvaluation)
 				for _, sp := range s.Specifiers {
+					c.step()
 					m.IndirectExports = append(m.IndirectExports, bytecode.IndirectExport{
 						Name:       sp.Exported.Name,
 						Request:    r,
@@ -222,6 +230,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 				}
 			default:
 				for _, sp := range s.Specifiers {
+					c.step()
 					locals = append(locals, exportEntry{
 						name:  sp.Exported.Name,
 						local: sp.Local.Name,
@@ -247,6 +256,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 		}
 	}
 	for _, e := range locals {
+		c.step()
 		if ie, ok := imports[e.local]; ok {
 			m.IndirectExports = append(m.IndirectExports, bytecode.IndirectExport{
 				Name:       e.name,
@@ -309,12 +319,14 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 	f.f.NumClear = int(f.top)
 
 	for _, d := range funcs {
+		c.step()
 		name := wtf8.String(d.Name)
 		if name == defaultBinding {
 			name = "default"
 		}
 		p := c.compileFunction(f, d.Func, name)
 		for _, u := range p.Upvals {
+			c.step()
 			if u.Local {
 				c.fail(d.Func, "function declaration of the module refers to the module function")
 			}
@@ -327,7 +339,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 		})
 	}
 
-	if using, async := usingKinds(prog.Scope); using {
+	if using, async := usingKinds(c, prog.Scope); using {
 		f.disposing(async, func() {
 			f.stmts(prog.Body)
 		})

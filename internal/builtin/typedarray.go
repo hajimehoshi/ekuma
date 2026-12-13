@@ -501,7 +501,7 @@ func storePlainArrayElements(cx *engine.ExecutionContext, o *storage.Object, t *
 		return
 	}
 	// Snapshot the remaining elements before user-observable conversions can mutate src.
-	rem := make([]storage.Value, n-i)
+	rem := engine.MakeValues(cx, int64(n-i))
 	for j := i; j < n; j++ {
 		cx.PollAt(int64(j))
 		if e, ok := storage.Element(src, int64(j)); ok {

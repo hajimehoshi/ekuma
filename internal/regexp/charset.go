@@ -122,9 +122,16 @@ func (s charSet) union(t charSet) charSet {
 
 // complement returns the characters from 0 to top that are not in s.
 func (s charSet) complement(top rune) charSet {
+	return s.complementPoll(top, nil)
+}
+
+func (s charSet) complementPoll(top rune, poll func()) charSet {
 	var out charSet
 	next := rune(0)
 	for i := 0; i < len(s); i += 2 {
+		if poll != nil && i&(pollSteps-1) == 0 {
+			poll()
+		}
 		if s[i] > top {
 			break
 		}
@@ -140,9 +147,20 @@ func (s charSet) complement(top rune) charSet {
 }
 
 func (s charSet) intersect(t charSet) charSet {
+	return s.intersectPoll(t, nil)
+}
+
+func (s charSet) intersectPoll(t charSet, poll func()) charSet {
 	var out charSet
 	i, j := 0, 0
+	steps := 0
 	for i < len(s) && j < len(t) {
+		if poll != nil {
+			if steps++; steps >= pollSteps {
+				poll()
+				steps = 0
+			}
+		}
 		lo := max(s[i], t[j])
 		hi := min(s[i+1], t[j+1])
 		if lo <= hi {
@@ -159,6 +177,10 @@ func (s charSet) intersect(t charSet) charSet {
 
 func (s charSet) subtract(t charSet) charSet {
 	return s.intersect(t.complement(maxRune))
+}
+
+func (s charSet) subtractPoll(t charSet, poll func()) charSet {
+	return s.intersectPoll(t.complementPoll(maxRune, poll), poll)
 }
 
 func setOf(r ...rune) charSet {

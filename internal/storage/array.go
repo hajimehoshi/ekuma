@@ -152,6 +152,28 @@ func MaxValueSliceLen() int64 {
 	return maxDenseValueSliceLen
 }
 
+// MakeValues allocates a []Value slice of length n if 0 <= n <= MaxValueSliceLen.
+func MakeValues(n int64) ([]Value, bool) {
+	if n < 0 || n > maxDenseValueSliceLen {
+		return nil, false
+	}
+	if n == 0 {
+		return nil, true
+	}
+	return make([]Value, int(n)), true
+}
+
+// MakeValuesCap allocates a zero-length []Value slice with capacity n if 0 <= n <= MaxValueSliceLen.
+func MakeValuesCap(n int64) ([]Value, bool) {
+	if n < 0 || n > maxDenseValueSliceLen {
+		return nil, false
+	}
+	if n == 0 {
+		return nil, true
+	}
+	return make([]Value, 0, int(n)), true
+}
+
 // SetMaxValueSliceLen overrides the active maximum length for dense []Value slices and returns the
 // previous value. It is intended for testing 32-bit slice length limits on 64-bit platforms.
 func SetMaxValueSliceLen(n int64) int64 {
@@ -277,7 +299,7 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 			n := len(b.nums)
 			if !b.noPromote && n >= packedIntThreshold {
 				if iv, ok := isInt32Val(v.n); ok {
-					if ints, ok := intsOf(b.nums, growPackedCap(n)); ok {
+					if ints, ok := intsOf(p, b.nums, growPackedCap(n)); ok {
 						b.ints = append(ints, iv)
 						b.nums = nil
 						b.kind = itemsInts
@@ -767,7 +789,7 @@ func (b *ArrayBuilder) Array(n uint32) *Object {
 			return r.NewArrayOfLength(vals, n)
 		}
 		if !b.noPromote && len(nums) >= packedIntThreshold {
-			if ints, ok := intsOf(nums, len(nums)); ok {
+			if ints, ok := intsOf(p, nums, len(nums)); ok {
 				a := r.newPackedIntArray(ints)
 				a.length = n
 				return a
@@ -900,6 +922,7 @@ func (r *RealmPart) NewArrayPair(a, b Value) *Object {
 func (r *RealmPart) NewTemplateArray(vals []Value) *Object {
 	a := r.NewArray(nil)
 	for i, v := range vals {
+		r.PollAtIndex(int64(i))
 		r.Add(a, r.IndexName(uint32(i)), v, FlagEnumerable)
 	}
 	a.length = uint32(len(vals))
@@ -1011,6 +1034,9 @@ func (o *Object) elemsMovable() bool {
 
 // containsHole reports whether elems has a hole.
 func containsHole(elems []Value) bool {
+	if ValidateExec && len(elems) > poll.Interval {
+		panic("storage: containsHole on oversized slice")
+	}
 	for i := range elems {
 		if elems[i].IsHole() {
 			return true
@@ -1093,7 +1119,7 @@ func (r *RealmPart) SetDenseElements(o *Object, vals []Value, undefs int64) bool
 	}
 	o.ownElems()
 	Copy(p, o.elems, vals)
-	clear(o.elems[len(vals):])
+	Clear(p, o.elems[len(vals):])
 	return true
 }
 
@@ -1158,7 +1184,7 @@ func (r *RealmPart) CopyElementList(dst []Value, o *Object) ([]Value, bool) {
 		if n > len(ints) {
 			return nil, false
 		}
-		dst = growValues(dst[:0], n)[:n]
+		dst = growValues(&r.Poller, dst[:0], n)[:n]
 		boxInts(&r.Poller, dst, ints[:n])
 		return dst, true
 	}
@@ -1167,7 +1193,7 @@ func (r *RealmPart) CopyElementList(dst []Value, o *Object) ([]Value, bool) {
 		if n > len(nums) {
 			return nil, false
 		}
-		dst = growValues(dst[:0], n)[:n]
+		dst = growValues(&r.Poller, dst[:0], n)[:n]
 		boxNums(&r.Poller, dst, nums[:n])
 		return dst, true
 	}
@@ -1323,19 +1349,20 @@ func (r *RealmPart) PrependElements(o *Object, vals []Value) (uint32, bool) {
 		o.unpackNums(k)
 	}
 	n := len(o.elems)
-	if n > PollChunk {
-		r.Poll()
-	}
-	if cap(o.elems)-n >= k && o.pinned&sharedElems == 0 {
+	if cap(o.elems)-n >= k && o.pinned&sharedElems == 0 && n <= PollChunk && k <= PollChunk {
 		o.elems = o.elems[:n+k]
 		copy(o.elems[k:], o.elems[:n])
+		copy(o.elems, vals)
 	} else {
+		if n > PollChunk || k > PollChunk {
+			r.Poll()
+		}
 		elems := make([]Value, n+k, valueRoom(n+k, n+k+max((n+k)/2, MinElems)))
-		copy(elems[k:], o.elems)
+		Copy(&r.Poller, elems[k:], o.elems)
+		Copy(&r.Poller, elems, vals)
 		o.leaveElems(o.elems)
 		o.ownTail().elems = elems
 	}
-	copy(o.elems, vals)
 	o.length = uint32(len(o.elems))
 	return o.length, true
 }
@@ -2596,27 +2623,35 @@ func (r *RealmPart) spliceNums(o *Object, start, del int, items []Value) {
 func (r *RealmPart) spliceBoxed(o *Object, start, del int, items []Value) {
 	n, k := len(o.elems), len(items)
 	newLen := n - del + k
-	if n-start-del > PollChunk {
-		r.Poll()
-	}
 	o.ownElems()
 	elems := o.elems
-	if newLen > n {
-		elems = growValues(elems, newLen-n)
-		if cap(elems) != cap(o.elems) {
-			o.leaveElems(o.elems)
+	// Stage long edits in separate storage so a poll cannot interrupt an in-place move.
+	if newLen > cap(elems) || (del != k && n-start-del > PollChunk) || k > PollChunk {
+		room := cap(elems)
+		if newLen > room {
+			room += room / 4
 		}
-	}
-	elems = elems[:max(n, newLen)]
-	copy(elems[start+k:], elems[start+del:n])
-	copy(elems[start:], items)
-	// The storage that the elements keep still holds the values past the new length.
-	if tail := elems[newLen:]; len(tail) == 1 {
-		clearLeft(&tail[0])
+		if ElemsStorageOversized(newLen, room) {
+			room = max(2*newLen, MinElems)
+		}
+		grown := make([]Value, newLen, valueRoom(newLen, max(newLen, room)))
+		Copy(&r.Poller, grown[:start], elems[:start])
+		Copy(&r.Poller, grown[start+k:], elems[start+del:n])
+		Copy(&r.Poller, grown[start:start+k], items)
+		o.setElems(grown)
+		o.leaveElems(elems)
 	} else {
-		clear(tail)
+		elems = elems[:max(n, newLen)]
+		copy(elems[start+k:], elems[start+del:n])
+		copy(elems[start:], items)
+		// The storage that the elements keep still holds the values past the new length.
+		if tail := elems[newLen:]; len(tail) == 1 {
+			clearLeft(&tail[0])
+		} else {
+			clearPolled(&r.Poller, tail)
+		}
+		o.elems = elems[:newLen]
 	}
-	o.elems = elems[:newLen]
 	o.length = uint32(newLen)
 	if o.elemsOversized() {
 		r.reallocElems(o)
@@ -3258,7 +3293,7 @@ func (r *RealmPart) NewArrayOfConstants(run []Value) *Object {
 		}
 		t.clipElems()
 		run[0] = Value{o: t}
-		clear(run[1:])
+		Clear(&r.Poller, run[1:])
 	}
 	return &Object{
 		kind:       KindArray,
@@ -3314,6 +3349,7 @@ func (r *RealmPart) NewObjectFromProperties(keys []PropKey, vals []Value) *Objec
 	o.shape = r.shapes.object
 	o.initSlots(slots[:0])
 	for i, k := range keys {
+		r.PollAtIndex(int64(i))
 		v := vals[i]
 		if k.key == nil {
 			if o.HasElementAt(k.idx) {

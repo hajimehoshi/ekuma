@@ -60,6 +60,7 @@ func (c *compiler) walk(n ast.Node, visit func(ast.Node) bool) {
 		}
 		w(n.Super)
 		for i := range n.Members {
+			c.step()
 			m := &n.Members[i]
 			for _, d := range m.Decorators {
 				w(d)

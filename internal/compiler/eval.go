@@ -218,6 +218,7 @@ func (f *fn) evalSite() int32 {
 		Depth:  int32(f.withsAround()),
 	}
 	for g := f; g != nil; g = g.parent {
+		f.c.step()
 		if g.eval != nil {
 			es.NewTarget = g.eval.scope.NewTarget
 			es.SuperProperty = g.eval.scope.SuperProperty
@@ -261,6 +262,7 @@ func (f *fn) evalSite() int32 {
 		}
 		es.VarDepth = int32(f.withDepth - f.evalLevel + 1)
 		for s := f.scope; s != nil; s = s.parent {
+			f.c.step()
 			if s == f.varScope {
 				varEnv = s
 			}
@@ -312,6 +314,7 @@ func (f *fn) evalSite() int32 {
 				s.captured = true
 			}
 			for _, b := range s.sortedBinds() {
+				f.c.step()
 				inVarEnv := g == f && s == varEnv && b.kind == bindVar
 				blocksVar := g == f && inner && !inVarEnv && !b.catch && b.kind != bindFuncName
 				add(b.name, b.kind, inVarEnv, blocksVar, true, b.reg, b.tdz || b.alwaysCheck)
@@ -322,6 +325,7 @@ func (f *fn) evalSite() int32 {
 		}
 		if g.eval != nil {
 			for _, name := range slices.Sorted(maps.Keys(g.eval.vars)) {
+				f.c.step()
 				v := g.eval.vars[name]
 				inVarEnv := !es.Strict && g == f && v.InVarEnv
 				blocksVar := !es.Strict && g == f && v.BlocksVar
@@ -354,6 +358,7 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 		hoisted:  map[string]bool{},
 	}
 	for i := range es.Vars {
+		c.step()
 		ev.vars[es.Vars[i].Name] = &es.Vars[i]
 	}
 	f.eval = ev
@@ -381,6 +386,7 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 	// annexBOnly holds the hoisted names of block-level functions that are not also var names.
 	annexBOnly := map[string]bool{}
 	for _, d := range prog.Scope.Decls {
+		c.step()
 		switch d.Kind {
 		case ast.DeclVar:
 			varNames = append(varNames, d.Name)
@@ -419,9 +425,10 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 			lexicals = append(lexicals, lb)
 		}
 	}
-	funcs, funcOrder := declaredFunctions(prog.Scope.Decls)
+	funcs, funcOrder := declaredFunctions(c, prog.Scope.Decls)
 	if !strict {
 		for _, d := range prog.Scope.Decls {
+			c.step()
 			if d.Kind != ast.DeclVar && d.Kind != ast.DeclFunction {
 				continue
 			}
@@ -434,16 +441,20 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 	switch {
 	case strict:
 		for _, name := range funcOrder {
+			c.step()
 			f.declare(name, bindVar)
 		}
 		for _, name := range varNames {
+			c.step()
 			f.declare(name, bindVar)
 		}
 		f.f.NumClear = int(f.top)
 		for _, lb := range lexicals {
+			c.step()
 			f.emit(bytecode.OpLoadTDZ, lb.reg, 0, 0)
 		}
 		for _, name := range funcOrder {
+			c.step()
 			fb, _ := f.lookupLocal(name)
 			f.closure(funcs[name], fb.reg, wtf8.String(name))
 		}
@@ -451,20 +462,24 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 		f.f.NumClear = int(f.top)
 		f.checkGlobalVars(prog.Scope.Decls, funcs, funcOrder)
 		for _, lb := range lexicals {
+			c.step()
 			f.emit(bytecode.OpLoadTDZ, lb.reg, 0, 0)
 		}
 		for _, name := range funcOrder {
+			c.step()
 			t := f.newReg()
 			f.closure(funcs[name], t, wtf8.String(name))
 			f.emit(bytecode.OpDeclareGlobalVar, f.key(wtf8.String(name)), bytecode.GlobalVarFunc|bytecode.GlobalVarDeletable, t)
 			f.free(t)
 		}
 		for _, name := range varNames {
+			c.step()
 			if funcs[name] == nil && !annexBOnly[name] {
 				f.emit(bytecode.OpDeclareGlobalVar, f.key(wtf8.String(name)), bytecode.GlobalVarDeletable, -1)
 			}
 		}
 		for _, name := range varNames {
+			c.step()
 			if funcs[name] == nil && annexBOnly[name] {
 				f.declareAnnexBGlobal(name, bytecode.GlobalVarDeletable)
 			}
@@ -472,15 +487,18 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 	default:
 		f.f.NumClear = int(f.top)
 		for _, lb := range lexicals {
+			c.step()
 			f.emit(bytecode.OpLoadTDZ, lb.reg, 0, 0)
 		}
 		for _, name := range funcOrder {
+			c.step()
 			t := f.newReg()
 			f.closure(funcs[name], t, wtf8.String(name))
 			f.storeEvalVar(name, t)
 			f.free(t)
 		}
 		for _, name := range varNames {
+			c.step()
 			if funcs[name] != nil {
 				continue
 			}

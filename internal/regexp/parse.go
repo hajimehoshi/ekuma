@@ -336,6 +336,7 @@ func (p *parser) parsePattern() (t *tree, err error) {
 		p.step(len(list))
 		paths = paths[:0]
 		for _, g := range list {
+			p.step(1)
 			paths = append(paths, p.groupPaths[g])
 		}
 		slices.SortFunc(paths, comparePaths)
@@ -1345,7 +1346,7 @@ func (p *parser) parseClass() *node {
 			if p.validateOnly {
 				return nil
 			}
-			v.set = v.set.complement(maxRune)
+			v.set = v.set.complementPoll(maxRune, p.poll)
 			v.strs = nil
 			return p.classNode(v.set.normalizePoll(p.poll))
 		}
@@ -1416,7 +1417,7 @@ func (p *parser) parseClass() *node {
 		set = foldClosure(set, p.unicode)
 	}
 	if neg {
-		set = set.complement(p.top())
+		set = set.complementPoll(p.top(), p.poll)
 	}
 	return p.classNode(set)
 }
@@ -1506,15 +1507,22 @@ type classValue struct {
 	mayContainStrings bool
 }
 
-func strKey(s []rune) string {
+func strKey(s []rune, poll func()) string {
 	b := make([]byte, 0, 3*len(s))
-	for _, c := range s {
+	for i, c := range s {
+		if poll != nil && i > 0 && i&(pollSteps-1) == 0 {
+			poll()
+		}
 		b = append(b, byte(c>>16), byte(c>>8), byte(c))
 	}
 	return string(b)
 }
 
 func (v *classValue) addString(s []rune) {
+	v.addStringPoll(s, nil)
+}
+
+func (v *classValue) addStringPoll(s []rune, poll func()) {
 	if len(s) == 1 {
 		v.set = append(v.set, s[0], s[0])
 		return
@@ -1522,7 +1530,7 @@ func (v *classValue) addString(s []rune) {
 	if v.strs == nil {
 		v.strs = map[string][]rune{}
 	}
-	v.strs[strKey(s)] = s
+	v.strs[strKey(s, poll)] = s
 }
 
 func (p *parser) fold() bool {
@@ -1588,7 +1596,7 @@ func (p *parser) parseClassSetExpression() classValue {
 		}
 		for _, s := range b.strs {
 			p.step(1)
-			acc.addString(s)
+			acc.addStringPoll(s, p.poll)
 		}
 	}
 	p.pos++
@@ -1609,11 +1617,11 @@ func (p *parser) intersectValues(a, b classValue) classValue {
 		mayContainStrings: a.mayContainStrings && b.mayContainStrings,
 	}
 	p.step(len(a.set) + len(b.set) + 1)
-	out.set = a.set.normalize().intersect(b.set.normalize())
+	out.set = a.set.normalizePoll(p.poll).intersectPoll(b.set.normalizePoll(p.poll), p.poll)
 	for k, s := range a.strs {
 		p.step(1)
 		if _, ok := b.strs[k]; ok {
-			out.addString(s)
+			out.addStringPoll(s, p.poll)
 		}
 	}
 	return out
@@ -1624,11 +1632,11 @@ func (p *parser) subtractValues(a, b classValue) classValue {
 		mayContainStrings: a.mayContainStrings,
 	}
 	p.step(len(a.set) + len(b.set) + 1)
-	out.set = a.set.normalize().subtract(b.set.normalize())
+	out.set = a.set.normalizePoll(p.poll).subtractPoll(b.set.normalizePoll(p.poll), p.poll)
 	for k, s := range a.strs {
 		p.step(1)
 		if _, ok := b.strs[k]; !ok {
-			out.addString(s)
+			out.addStringPoll(s, p.poll)
 		}
 	}
 	return out
@@ -1679,9 +1687,10 @@ func (p *parser) foldValue(v classValue) classValue {
 			p.step(len(s) + 1)
 			f := make([]rune, len(s))
 			for i, c := range s {
+				p.step(1)
 				f[i] = canonUnicode(c)
 			}
-			v.addString(f)
+			v.addStringPoll(f, p.poll)
 		}
 	}
 	return v
@@ -1705,7 +1714,7 @@ func (p *parser) classSetOperand() classValue {
 			if v.mayContainStrings {
 				p.fail("negated character class may contain strings")
 			}
-			return classValue{set: v.set.normalize().complement(maxRune)}
+			return classValue{set: v.set.normalizePoll(p.poll).complementPoll(maxRune, p.poll)}
 		}
 		return v
 	case '\\':
@@ -1778,7 +1787,7 @@ func (p *parser) addClassString(v *classValue, s []rune) {
 	if len(s) != 1 {
 		v.mayContainStrings = true
 	}
-	v.addString(s)
+	v.addStringPoll(s, p.poll)
 }
 
 func isClassSetSyntaxChar(c rune) bool {
@@ -1850,6 +1859,7 @@ func (p *parser) litInsts(s []rune) int {
 	chunks := (len(s)-1)/sourcePage + 1
 	surrogates := 0
 	for _, r := range s {
+		p.step(1)
 		if r >= 0xD800 && r <= 0xDFFF {
 			surrogates++
 		}

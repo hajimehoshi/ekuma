@@ -202,7 +202,8 @@ func (r *RealmPart) sparsifyElems(o *Object) bool {
 	elems := o.elems
 	threshold := len(elems) / sparsifyFactor
 	live := 0
-	for _, e := range elems {
+	for i, e := range elems {
+		r.PollAtIndex(int64(i))
 		if !e.IsHole() {
 			live++
 			if live > threshold {
@@ -216,6 +217,7 @@ func (r *RealmPart) sparsifyElems(o *Object) bool {
 		o.MakePrivate()
 	}
 	for idx, e := range elems {
+		r.PollAtIndex(int64(idx))
 		if !e.IsHole() {
 			r.Add(o, r.IndexName(uint32(idx)), e, FlagsData)
 		}
@@ -273,7 +275,9 @@ func (r *RealmPart) AddIndex(o *Object, i uint32, val Value, flags uint8) bool {
 				// Dense elems were mostly holes and moved to sparse storage; fall through.
 			} else {
 				o.reserveElems(int(i) + 1 - n)
+				var pacer poll.Pacer
 				for uint32(len(o.elems)) < i {
+					pacer.Step(&r.Poller)
 					o.pushElem(Hole)
 				}
 				o.pushElem(val)
@@ -341,7 +345,9 @@ func (r *RealmPart) SetSparseIndex(o *Object, i uint32, val Value) (stored, hand
 		} else {
 			val.Seal()
 			o.reserveElems(int(i) + 1 - n)
+			var pacer poll.Pacer
 			for uint32(len(o.elems)) < i {
+				pacer.Step(&r.Poller)
 				o.pushElem(Hole)
 			}
 			o.pushElem(val)
@@ -421,7 +427,7 @@ func (r *RealmPart) ShiftSparseElements(o *Object) (Value, bool) {
 	o.ensureArraySlotMeta()
 	s := old.handOver()
 	o.shape = s
-	clear(s.table)
+	s.table = make(map[*Object]Prop)
 	first := Undefined
 	for slot, k := range s.order {
 		r.PollAtIndex(int64(slot))

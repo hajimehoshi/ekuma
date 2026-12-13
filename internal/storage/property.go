@@ -189,7 +189,10 @@ func (sp *Space) removeFromPrivate(o *Object, key *Object) {
 	// Trailing deleted slots go at once, and the others once they outnumber the keys, which
 	// bounds the cost of compacting by that of the deletions.
 	n := len(s.order)
+	var steps int64
 	for n > 0 && s.order[n-1] == nil {
+		sp.PollAtIndex(steps)
+		steps++
 		n--
 	}
 	s.order = s.order[:n]
@@ -473,7 +476,7 @@ func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
 		return o, true
 	}
 	ne := len(from.elems)
-	if ne > PollChunk || containsHole(from.elems) {
+	if ne > PollChunk || hasHolePolled(&r.Poller, from.elems) {
 		return nil, false
 	}
 	ns := int(s.count)

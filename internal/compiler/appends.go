@@ -9,6 +9,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // Appending or prepending to a variable can leave a string in its register that the next
@@ -25,6 +26,7 @@ func (f *fn) sealLoop(s ast.Stmt) int {
 	mark := len(f.loopSeals)
 	var candidates []*binding
 	for _, b := range f.appendBindings {
+		f.c.step()
 		if b.loopSealed || f.uncheckedLocal(b.name) != b {
 			continue
 		}
@@ -48,6 +50,7 @@ func (f *fn) sealLoop(s ast.Stmt) int {
 	}
 	byName := make(map[string]int, len(candidates))
 	for i, b := range candidates {
+		f.c.step()
 		byName[b.name] = i
 	}
 	mentioned := make([]bool, len(candidates))
@@ -90,6 +93,7 @@ func (f *fn) sealLoop(s ast.Stmt) int {
 		return mark
 	}
 	for i, b := range candidates {
+		f.c.step()
 		if mentioned[i] && !appended[i] {
 			f.emit(bytecode.OpSeal, b.reg, 0, 0)
 			b.loopSealed = true
@@ -102,9 +106,10 @@ func (f *fn) sealLoop(s ast.Stmt) int {
 // endLoop ends what sealLoop started for the loop that returned mark.
 func (f *fn) endLoop(mark int) {
 	for _, b := range f.loopSeals[mark:] {
+		f.c.step()
 		b.loopSealed = false
 	}
-	clear(f.loopSeals[mark:])
+	poll.Clear(f.c.poll, f.loopSeals[mark:])
 	f.loopSeals = f.loopSeals[:mark]
 }
 
@@ -395,6 +400,7 @@ func (f *fn) settleAppends() sealPlan {
 		refused = ^uint64(0)
 	} else {
 		for _, b := range f.appendBindings {
+			f.c.step()
 			if b.nonStringWrite && !b.stringAppended {
 				if k := slices.Index(regs, b.reg); k >= 0 {
 					refused |= uint64(1) << k
@@ -405,7 +411,7 @@ func (f *fn) settleAppends() sealPlan {
 		refused |= exRefused | f.hiddenReads(regs)
 		seals = exSeals
 	}
-	clear(f.appendBindings)
+	poll.Clear(f.c.poll, f.appendBindings)
 	f.appendBindings = f.appendBindings[:0]
 	if allRefused || refused != 0 {
 		isRefused := func(reg int32) bool {
@@ -413,6 +419,7 @@ func (f *fn) settleAppends() sealPlan {
 			return k >= 0 && (allRefused || k >= 64 || refused&(1<<k) != 0)
 		}
 		for pc := range code {
+			f.c.step()
 			in := &code[pc]
 			switch in.Op {
 			case bytecode.OpAppend, bytecode.OpAppendK, bytecode.OpPrepend, bytecode.OpPrependK:
@@ -476,6 +483,7 @@ func (f *fn) settleAccums() sealPlan {
 	}
 	if allRefused || refused != 0 {
 		for pc := range f.f.Code {
+			f.c.step()
 			in := &f.f.Code[pc]
 			if in.Accumulate() && (allRefused || refused&(1<<slices.Index(regs, in.A)) != 0) {
 				in.Flags &^= bytecode.FlagAccumulate
@@ -497,9 +505,11 @@ func (f *fn) settleAccums() sealPlan {
 func (f *fn) insertSeals(a, b sealPlan) {
 	var count int
 	for _, mask := range a.seals {
+		f.c.step()
 		count += bits.OnesCount64(mask &^ a.refused)
 	}
 	for _, mask := range b.seals {
+		f.c.step()
 		count += bits.OnesCount64(mask &^ b.refused)
 	}
 	if count == 0 {
@@ -510,10 +520,12 @@ func (f *fn) insertSeals(a, b sealPlan) {
 	// A jump to an instruction must run any seals immediately before it.
 	newPCs := make([]int32, len(fn.Code)+1)
 	for pc, in := range fn.Code {
+		f.c.step()
 		newPCs[pc] = int32(len(code))
 		firstSeal := len(code)
 		if len(a.seals) > 0 {
 			for mask := a.seals[pc] &^ a.refused; mask != 0; mask &= mask - 1 {
+				f.c.step()
 				code = append(code, bytecode.Instr{
 					Op: bytecode.OpSeal,
 					A:  a.regs[bits.TrailingZeros64(mask)],
@@ -522,9 +534,11 @@ func (f *fn) insertSeals(a, b sealPlan) {
 		}
 		if len(b.seals) > 0 {
 			for mask := b.seals[pc] &^ b.refused; mask != 0; mask &= mask - 1 {
+				f.c.step()
 				reg := b.regs[bits.TrailingZeros64(mask)]
 				dup := false
 				for _, prev := range code[firstSeal:] {
+					f.c.step()
 					if prev.A == reg {
 						dup = true
 						break
@@ -542,9 +556,11 @@ func (f *fn) insertSeals(a, b sealPlan) {
 	}
 	newPCs[len(fn.Code)] = int32(len(code))
 	for pc := range code {
+		f.c.step()
 		in := &code[pc]
 		mask := opFlows[in.Op].targets
 		for ; mask != 0; mask &= mask - 1 {
+			f.c.step()
 			switch flowFields[bits.TrailingZeros8(mask)] {
 			case bytecode.FieldA:
 				in.A = newPCs[in.A]
@@ -562,10 +578,12 @@ func (f *fn) insertSeals(a, b sealPlan) {
 		}
 	}
 	for i := range fn.Handlers {
+		f.c.step()
 		h := &fn.Handlers[i]
 		h.Start, h.End, h.Target = newPCs[h.Start], newPCs[h.End], newPCs[h.Target]
 	}
 	for i := range fn.Positions {
+		f.c.step()
 		fn.Positions[i].PC = newPCs[fn.Positions[i].PC]
 	}
 	fn.Code = code
@@ -582,6 +600,7 @@ func (f *fn) pruneDeadOps() {
 	hasSelfMove := false
 	hasSeal := false
 	for pc, in := range code {
+		f.c.step()
 		if in.Accumulate() || in.Op == bytecode.OpAppend || in.Op == bytecode.OpAppendK ||
 			in.Op == bytecode.OpPrepend || (in.Op == bytecode.OpPrependK && in.C == 0) {
 			if uint32(in.A) < 64 {
@@ -615,6 +634,7 @@ func (f *fn) pruneDeadOps() {
 		}
 		anyDeadSeal := false
 		for pc, in := range code {
+			f.c.step()
 			if in.Op == bytecode.OpSeal && !isExclusive(in.A) && !hasCoupledPredecessor(code, pc) {
 				anyDeadSeal = true
 				break
@@ -628,6 +648,7 @@ func (f *fn) pruneDeadOps() {
 	out := make([]bytecode.Instr, 0, len(code))
 	removed := 0
 	for pc, in := range code {
+		f.c.step()
 		newPCs[pc] = int32(len(out))
 		canDrop := !hasCoupledPredecessor(code, pc)
 		if canDrop && ((in.Op == bytecode.OpMove && in.A == in.B) || (in.Op == bytecode.OpSeal && !isExclusive(in.A))) {
@@ -641,9 +662,11 @@ func (f *fn) pruneDeadOps() {
 	}
 	newPCs[len(code)] = int32(len(out))
 	for pc := range out {
+		f.c.step()
 		in := &out[pc]
 		mask := opFlows[in.Op].targets
 		for ; mask != 0; mask &= mask - 1 {
+			f.c.step()
 			switch flowFields[bits.TrailingZeros8(mask)] {
 			case bytecode.FieldA:
 				in.A = newPCs[in.A]
@@ -661,12 +684,14 @@ func (f *fn) pruneDeadOps() {
 		}
 	}
 	for i := range b.Handlers {
+		f.c.step()
 		h := &b.Handlers[i]
 		h.Start, h.End, h.Target = newPCs[h.Start], newPCs[h.End], newPCs[h.Target]
 	}
 	if len(b.Positions) > 0 {
 		dst := b.Positions[:0]
 		for _, pos := range b.Positions {
+			f.c.step()
 			npc := newPCs[pos.PC]
 			if int(npc) >= len(out) {
 				continue
@@ -687,6 +712,7 @@ func (f *fn) pruneDeadOps() {
 // eval or a with statement.
 func (f *fn) readsByName() bool {
 	for _, in := range f.f.Code {
+		f.c.step()
 		switch in.Op {
 		case bytecode.OpCallEval, bytecode.OpCallEvalSpread, bytecode.OpTailCallEval, bytecode.OpTailCallEvalSpread,
 			bytecode.OpEvalScope, bytecode.OpWith, bytecode.OpResolveName:
@@ -702,11 +728,14 @@ func (f *fn) readsByName() bool {
 func (f *fn) hiddenReads(regs []int32) uint64 {
 	var refused uint64
 	for _, p := range f.f.Protos {
+		f.c.step()
 		for _, d := range p.Upvals {
+			f.c.step()
 			if !d.Local {
 				continue
 			}
 			for k, r := range regs {
+				f.c.step()
 				if d.Index == r {
 					refused |= 1 << k
 				}
@@ -717,6 +746,7 @@ func (f *fn) hiddenReads(regs []int32) uint64 {
 	// read the parameters whenever they are read.
 	argsRead := false
 	for _, in := range f.f.Code {
+		f.c.step()
 		switch in.Op {
 		case bytecode.OpArguments, bytecode.OpGetArgsLength, bytecode.OpGetArgsIndex, bytecode.OpGetArgsIndexInt,
 			bytecode.OpApplyFwd, bytecode.OpCallFwd, bytecode.OpTailApplyFwd, bytecode.OpTailCallFwd:
@@ -725,6 +755,7 @@ func (f *fn) hiddenReads(regs []int32) uint64 {
 	}
 	if argsRead {
 		for k, r := range regs {
+			f.c.step()
 			if int(r) < f.f.NumParams {
 				refused |= 1 << k
 			}
@@ -845,7 +876,7 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 		stack = append(stack, int32(pc))
 	}
 	s := &f.c.scratch.copies
-	s.innerHandlers, s.innerFinals, s.handlerNext = buildHandlerCovers(s.innerHandlers, s.innerFinals, s.handlerNext, handlers, len(code))
+	s.innerHandlers, s.innerFinals, s.handlerNext = buildHandlerCovers(f.c, s.innerHandlers, s.innerFinals, s.handlerNext, handlers, len(code))
 	poller := f.c.poll
 	var steps int
 	for len(stack) > 0 {

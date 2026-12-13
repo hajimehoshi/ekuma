@@ -627,7 +627,8 @@ func hostFunction(cx *engine.ExecutionContext, this storage.Value, args []storag
 	n := len(vm.args)
 	if len(args) > 0 {
 		defer vm.dropArgs(n)
-		for _, a := range args {
+		for i, a := range args {
+			cx.PollAt(int64(i))
 			vm.args = append(vm.args, fromEngineIn(cx, a))
 		}
 	}
@@ -663,7 +664,8 @@ func (vm *VM) withArgs(args []any, f func(args []storage.Value) (storage.Value, 
 		clear(vm.callArgs[n:])
 		vm.callArgs = vm.callArgs[:n]
 	}()
-	for _, a := range args {
+	for i, a := range args {
+		vm.initialRealm.cx.PollAt(int64(i))
 		vm.callArgs = append(vm.callArgs, vm.valueOf(vm.initialRealm.cx, a))
 	}
 	return f(vm.callArgs[n:len(vm.callArgs):len(vm.callArgs)])

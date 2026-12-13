@@ -24,6 +24,56 @@ func (f Func) Poll() {
 // Interval is the number of steps between two polls of a [Pacer].
 const Interval = 1 << 16
 
+// Chunk is the number of elements that a bulk copy or clear processes between two polls.
+const Chunk = 1 << 20
+
+// Copy is copy for non-overlapping slices, polling poller every [Chunk] elements.
+// A nil poller is ignored.
+func Copy[T any](poller Poller, dst, src []T) int {
+	n := min(len(dst), len(src))
+	if poller == nil || n <= Chunk {
+		return copy(dst, src)
+	}
+	for len(src) > Chunk && len(dst) > Chunk {
+		copy(dst, src[:Chunk])
+		dst, src = dst[Chunk:], src[Chunk:]
+		poller.Poll()
+	}
+	copy(dst, src)
+	return n
+}
+
+// CopyString copies bytes from src into dst, polling poller every [Chunk] bytes.
+// A nil poller is ignored.
+func CopyString[S ~string](poller Poller, dst []byte, src S) int {
+	n := min(len(dst), len(src))
+	if poller == nil || n <= Chunk {
+		return copy(dst, src)
+	}
+	for len(src) > Chunk && len(dst) > Chunk {
+		copy(dst, src[:Chunk])
+		dst, src = dst[Chunk:], src[Chunk:]
+		poller.Poll()
+	}
+	copy(dst, src)
+	return n
+}
+
+// Clear is clear, polling poller every [Chunk] elements.
+// A nil poller is ignored.
+func Clear[T any](poller Poller, s []T) {
+	if poller == nil || len(s) <= Chunk {
+		clear(s)
+		return
+	}
+	for i := 0; i < len(s); i += Chunk {
+		if i > 0 {
+			poller.Poll()
+		}
+		clear(s[i:min(i+Chunk, len(s))])
+	}
+}
+
 // Pacer counts steps of a loop and polls every [Interval] steps.
 // The zero value is ready to use.
 type Pacer struct {

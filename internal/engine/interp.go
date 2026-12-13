@@ -154,7 +154,7 @@ func (ag *agent) growStack(n int) {
 	}
 	if s == nil {
 		s = make([]storage.Value, max(n+stackHeadroom, len(ag.stack)*2, initialStackSize))
-		copy(s, ag.stack)
+		storage.Copy(&ag.Poller, s, ag.stack)
 	}
 	if validateExec {
 		ag.abandonStack()
@@ -305,7 +305,7 @@ func (ag *agent) placeCallArgs(firstReg, argc int) int {
 	}
 	base := fr.base
 	ag.ensureStack(base + argc)
-	copy(ag.stack[base:], slices.Clip(fr.gen.regs)[firstReg:firstReg+argc])
+	storage.Copy(&ag.Poller, ag.stack[base:], slices.Clip(fr.gen.regs)[firstReg:firstReg+argc])
 	return base
 }
 
@@ -377,6 +377,14 @@ func (ag *agent) findUpval(index int) *storage.Upvalue {
 		return ag.openUpvals[i-1]
 	}
 	u := storage.NewOpenUpvalue(&ag.stack[index], index)
+	if len(ag.openUpvals)-i > storage.PollChunk {
+		next := make([]*storage.Upvalue, len(ag.openUpvals)+1)
+		storage.Copy(&ag.Poller, next, ag.openUpvals[:i])
+		next[i] = u
+		storage.Copy(&ag.Poller, next[i+1:], ag.openUpvals[i:])
+		ag.openUpvals = next
+		return u
+	}
 	ag.openUpvals = append(ag.openUpvals, nil)
 	copy(ag.openUpvals[i+1:], ag.openUpvals[i:])
 	ag.openUpvals[i] = u
@@ -517,7 +525,7 @@ func (cx *ExecutionContext) restArray(fr *frame, start int) *storage.Object {
 	if start >= n {
 		return cx.NewArrayCopy(extra[start-n:])
 	}
-	args := make([]storage.Value, 0, fr.argc-start)
+	args := MakeValuesCap(cx, int64(fr.argc-start))
 	args = append(args, cx.frameRegs(fr)[start:n]...)
 	args = append(args, extra...)
 	return cx.NewArray(args)
@@ -5410,8 +5418,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 				ag.ensureStack(argBase + argc)
 				regs = ag.reload(regs, cur.base, fp)
 				n := min(argc, fp.Nparams())
-				copy(ag.stack[argBase:], slices.Clip(regs)[:n])
-				copy(ag.stack[argBase+n:], ag.extraArgs(cur))
+				storage.Copy(&ag.Poller, ag.stack[argBase:], slices.Clip(regs)[:n])
+				storage.Copy(&ag.Poller, ag.stack[argBase+n:], ag.extraArgs(cur))
 				goto superCall
 			}
 			f, callThis, ret, isNew, newTarget = regs[b].RawObject(), regs[b+1], i.A, false, nil
@@ -5871,7 +5879,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			regs[i.A] = storage.RawObjectValue(ag.active.NewArrayOfConstants(fp.Consts()[i.B : i.B+i.C]))
 		case bytecode.OpArrayPush:
 			ag.frames[len(ag.frames)-1].pc = pc
-			ag.active.arrayAppend(regs[i.A].RawObject(), regs[i.B])
+			ag.active.arrayAppend(regs[i.A].RawObject(), regs[i.B], storage.Undefined)
 		case bytecode.OpArrayHole:
 			ag.frames[len(ag.frames)-1].pc = pc
 			ag.active.arrayHole(regs[i.A].RawObject())
@@ -6457,8 +6465,8 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			ag.ensureStack(argBase + argc)
 			regs = ag.reload(regs, cur.base, fp)
 			n := min(argc, fp.Nparams())
-			copy(ag.stack[argBase:], slices.Clip(regs)[:n])
-			copy(ag.stack[argBase+n:], ag.extraArgs(cur))
+			storage.Copy(&ag.Poller, ag.stack[argBase:], slices.Clip(regs)[:n])
+			storage.Copy(&ag.Poller, ag.stack[argBase+n:], ag.extraArgs(cur))
 		}
 		if i.Op == bytecode.OpTailApplyFwd || i.Op == bytecode.OpTailCallFwd {
 			goto tailCall
@@ -6681,7 +6689,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			}
 			end := max(ag.sp, argBase+argc)
 			if argBase != start {
-				copy(ag.stack[start:], ag.stack[argBase:argBase+argc])
+				CopyWithin(ag.active, ag.stack, int64(start), int64(argBase), int64(argc))
 			}
 			*cur = frame{}
 			ag.frames = ag.frames[:n]
@@ -6691,7 +6699,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			argBase = start
 			ag.sp = start + argc
 			if ag.sp < end {
-				clear(ag.stack[ag.sp:end])
+				storage.Clear(&ag.Poller, ag.stack[ag.sp:end])
 			}
 			var ucx *ExecutionContext
 			ucx, f, callThis, argBase, argc = ag.active.unbind(f, callThis, argBase, argc)
@@ -6712,7 +6720,7 @@ func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 			ag.sp = argBase + argc
 			r := ag.active.callSlow(f, callThis, ag.stack[argBase:argBase+argc:argBase+argc], false, nil)
 			if end := ag.sp; start < end {
-				clear(ag.stack[start:end])
+				storage.Clear(&ag.Poller, ag.stack[start:end])
 			}
 			if n == stop {
 				ag.sp = start
@@ -6883,14 +6891,14 @@ func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBas
 				}
 				dst := max(argBase, cx.sp)
 				cx.ensureStack(dst + argc + boundTotal)
-				copy(cx.stack[dst+boundTotal:], cx.stack[argBase:argBase+argc])
+				CopyWithin(cx, cx.stack, int64(dst+boundTotal), int64(argBase), int64(argc))
 				pos := boundTotal
 				for i, cur := int64(0), head; cur != f; i++ {
 					cx.PollAt(i)
 					cb := cur.Fn().Bound()
 					if k := len(cb.Args()); k > 0 {
 						pos -= k
-						copy(cx.stack[dst+pos:], cb.Args())
+						Copy(cx, cx.stack[dst+pos:], cb.Args())
 					}
 					cur = cb.Target()
 				}
@@ -7147,12 +7155,12 @@ func (cx *ExecutionContext) replaceFrame(f *storage.Object, this storage.Value, 
 	}
 	end := max(cx.sp, argBase+argc)
 	if argBase != start {
-		copy(cx.stack[start:], cx.stack[argBase:argBase+argc])
+		CopyWithin(cx, cx.stack, int64(start), int64(argBase), int64(argc))
 	}
 	cx.pushFrame(f, this, start, argc, ret, false, nil)
 	// Nothing above the new frame is in use any more.
 	if cx.sp < end {
-		clear(cx.stack[cx.sp:end])
+		Clear(cx, cx.stack[cx.sp:end])
 	}
 	return true
 }

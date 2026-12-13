@@ -26,6 +26,7 @@ const (
 func (p *parser) parseStatementList(body []ast.Stmt, end tokKind) []ast.Stmt {
 	mark := p.stmts.mark()
 	for _, s := range body {
+		p.step()
 		p.stmts.push(s)
 	}
 	for p.t.kind != end {
@@ -34,7 +35,7 @@ func (p *parser) parseStatementList(body []ast.Stmt, end tokKind) []ast.Stmt {
 		}
 		p.stmts.push(p.parseStatement(ctxList))
 	}
-	return p.stmts.take(mark)
+	return p.stmts.take(p.opts.Poll, mark)
 }
 
 func (p *parser) atModuleTop() bool {
@@ -491,6 +492,7 @@ func (p *parser) parseFor() ast.Stmt {
 		}
 		exprs := []ast.Expr{init}
 		for p.eat(tComma) {
+			p.step()
 			exprs = append(exprs, p.parseAssign())
 		}
 		init = &ast.SequenceExpr{
@@ -570,6 +572,7 @@ func (p *parser) parseFor() ast.Stmt {
 	}
 	if decl != nil {
 		for i := range decl.Decls {
+			p.step()
 			if decl.Decls[i].Init == nil {
 				p.checkMissingInit(decl.Kind, decl.Decls[i].Target)
 			}

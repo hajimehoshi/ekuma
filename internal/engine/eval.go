@@ -186,6 +186,7 @@ func (cx *ExecutionContext) directEval(x storage.Value, site int) storage.Value 
 	if n := len(p.Upvals); n > 0 {
 		upvals = make([]*storage.Upvalue, n)
 		for j, d := range p.Upvals {
+			cx.PollAt(int64(j))
 			if d.Local {
 				upvals[j] = cx.captureRegister(fr, int(d.Index))
 			} else {
@@ -214,7 +215,8 @@ func (cx *ExecutionContext) createLazyArguments(fr *frame, es *bytecode.EvalScop
 		return
 	}
 	reg := es.Vars[i].Index
-	for _, d := range p.Upvals {
+	for i, d := range p.Upvals {
+		cx.PollAt(int64(i))
 		if !d.Local || d.Index != reg {
 			continue
 		}
@@ -281,7 +283,8 @@ func (cx *ExecutionContext) compileEval(fp *storage.FuncProto, site int, src wtf
 		InClassFieldInit:   es.InFieldInit,
 		Poll:               cx,
 	}
-	for _, v := range es.Vars {
+	for i, v := range es.Vars {
+		cx.PollAt(int64(i))
 		if name, ok := strings.CutPrefix(v.Name, "#"); ok {
 			opts.PrivateNames = append(opts.PrivateNames, name)
 		}

@@ -79,6 +79,7 @@ func (p *parser) hasArgumentsObject(fn *ast.Function) bool {
 	}
 	params := !fn.SimpleParams && slices.ContainsFunc(fn.Params, p.hasExpression)
 	for _, d := range fn.Scope.Decls {
+		p.step()
 		if d.Name != "arguments" {
 			continue
 		}
@@ -134,7 +135,7 @@ func (p *parser) parseFormalParams(fn *ast.Function, end tokKind) {
 		if p.t.kind != end {
 			p.failTok("setter must have exactly one parameter")
 		}
-		setParamInfo(fn)
+		p.setParamInfo(fn)
 		return
 	}
 	for p.t.kind != end {
@@ -156,14 +157,15 @@ func (p *parser) parseFormalParams(fn *ast.Function, end tokKind) {
 			p.expect(tComma)
 		}
 	}
-	setParamInfo(fn)
+	p.setParamInfo(fn)
 }
 
 // setParamInfo sets fn.SimpleParams and fn.Length from fn.Params.
-func setParamInfo(fn *ast.Function) {
+func (p *parser) setParamInfo(fn *ast.Function) {
 	fn.SimpleParams = true
 	fn.Length = -1
 	for i, prm := range fn.Params {
+		p.step()
 		switch prm.(type) {
 		case *ast.Identifier:
 		case *ast.AssignPattern, *ast.RestElement:
@@ -406,6 +408,7 @@ func (p *parser) parseClass(decl, anonymous bool) *ast.Class {
 	}
 	p.class = cs
 	for p.t.kind != tRBrace {
+		p.step()
 		if p.eat(tSemi) {
 			continue
 		}
@@ -414,6 +417,7 @@ func (p *parser) parseClass(decl, anonymous bool) *ast.Class {
 	}
 	p.class = cs.outer
 	for _, r := range cs.refs {
+		p.step()
 		if cs.declared(r.name) >= 0 {
 			continue
 		}

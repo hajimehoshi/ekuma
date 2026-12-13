@@ -444,6 +444,7 @@ func (o *Object) widenIntsToNums() {
 	ints := *o.ints()
 	nums := make([]float64, len(ints), min(cap(ints), denseSliceLimit()))
 	for i, v := range ints {
+		o.shape.space.PollAtIndex(int64(i))
 		nums[i] = float64(v)
 	}
 	o.clearShiftedElems()
@@ -475,7 +476,7 @@ func valueRoom(need, want int) int {
 
 // growValues is slices.Grow for values. The capacity of the result exceeds MaxValueSliceLen only
 // when len(s)+n does.
-func growValues(s []Value, n int) []Value {
+func growValues(p *Poller, s []Value, n int) []Value {
 	need := len(s) + n
 	if int64(need) <= maxDenseValueSliceLen/4 {
 		// The growth of append stays well below the limit.
@@ -485,7 +486,7 @@ func growValues(s []Value, n int) []Value {
 		return s
 	}
 	grown := make([]Value, len(s), valueRoom(need, cap(s)+cap(s)/4))
-	copy(grown, s)
+	Copy(p, grown, s)
 	return grown
 }
 
@@ -493,7 +494,7 @@ func growValues(s []Value, n int) []Value {
 func appendValuesPolled(p *Poller, dst, src []Value) []Value {
 	n := len(dst)
 	if n+len(src) <= PollChunk {
-		return append(growValues(dst, len(src)), src...)
+		return append(growValues(p, dst, len(src)), src...)
 	}
 	p.Poll()
 	if cap(dst)-n < len(src) {
@@ -556,7 +557,7 @@ func (o *Object) moveElems(n int) {
 		o.setElems(make([]Value, 0, valueRoom(n, MinElems)))
 		return
 	}
-	o.ownTail().elems = growValues(elems, n)
+	o.ownTail().elems = growValues(&o.shape.space.Poller, elems, n)
 	o.leaveElems(elems)
 }
 
@@ -599,7 +600,7 @@ func (o *Object) AppendElem(v Value) bool {
 	}
 	grown := elems
 	if len(grown) == cap(grown) {
-		grown = growValues(grown, 1)
+		grown = growValues(&o.shape.space.Poller, grown, 1)
 	}
 	o.ownTail().elems = append(grown, v)
 	if cap(o.elems) != cap(elems) {
@@ -634,7 +635,7 @@ func (o *Object) appendNum(v float64) {
 		old := *o.nums()
 		n := len(old)
 		grown := make([]float64, n+1, min(denseSliceLimit(), max(2*n, 2*packElemsThreshold)))
-		copy(grown, old)
+		Copy(&o.shape.space.Poller, grown, old)
 		grown[n] = v
 		*(*[]float64)(unsafe.Pointer(&o.ownTail().elems)) = grown
 		o.pinned &^= sharedElems
@@ -646,7 +647,7 @@ func (o *Object) appendNum(v float64) {
 	if n == cap(nums) {
 		if o.kind == KindArray && n == packedIntThreshold {
 			if iv, ok := isInt32Val(v); ok {
-				if ints, ok := intsOf(nums, 2*n); ok {
+				if ints, ok := intsOf(&o.shape.space.Poller, nums, 2*n); ok {
 					*o.ints() = append(ints, iv)
 					o.pinned = o.pinned&^packedNums | packedInts
 					return
@@ -974,7 +975,7 @@ func (o *Object) MoveElemsTo(room int) {
 		ip := o.ints()
 		old := *ip
 		ints := make([]int32, len(old), room)
-		copy(ints, old)
+		Copy(&o.shape.space.Poller, ints, old)
 		*ip = ints
 		o.clearShiftedElems()
 		return
@@ -984,7 +985,7 @@ func (o *Object) MoveElemsTo(room int) {
 		// The elements would compact to int32 values on growth past packedIntThreshold, which
 		// the room prevents.
 		if o.kind == KindArray && room >= packedIntThreshold {
-			if ints, ok := intsOf(old, room); ok {
+			if ints, ok := intsOf(&o.shape.space.Poller, old, room); ok {
 				*(*[]int32)(unsafe.Pointer(&o.ownTail().elems)) = ints
 				o.pinned = o.pinned&^(packedNums|sharedElems) | packedInts
 				o.clearShiftedElems()
@@ -992,14 +993,14 @@ func (o *Object) MoveElemsTo(room int) {
 			}
 		}
 		nums := make([]float64, len(old), room)
-		copy(nums, old)
+		Copy(&o.shape.space.Poller, nums, old)
 		*(*[]float64)(unsafe.Pointer(&o.ownTail().elems)) = nums
 		o.pinned &^= sharedElems
 		o.clearShiftedElems()
 		return
 	}
 	elems := make([]Value, len(o.elems), valueRoom(len(o.elems), room))
-	copy(elems, o.elems)
+	Copy(&o.shape.space.Poller, elems, o.elems)
 	o.replaceElems(elems)
 }
 
@@ -1041,14 +1042,16 @@ func (o *Object) packElemsTo(room int) bool {
 
 // intsOf returns nums as int32 values in storage with room for room values, and reports whether
 // they are all int32 values.
-func intsOf(nums []float64, room int) ([]int32, bool) {
-	for _, x := range nums {
+func intsOf(p *Poller, nums []float64, room int) ([]int32, bool) {
+	for i, x := range nums {
+		p.PollAtIndex(int64(i))
 		if _, ok := isInt32Val(x); !ok {
 			return nil, false
 		}
 	}
 	ints := make([]int32, len(nums), room)
 	for i, x := range nums {
+		p.PollAtIndex(int64(i))
 		ints[i] = int32(x)
 	}
 	return ints, true

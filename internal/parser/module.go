@@ -15,7 +15,7 @@ func (p *parser) parseModuleName() ast.ModuleName {
 	}
 	switch {
 	case p.t.kind == tString:
-		if hasLoneSurrogate(p.t.str) {
+		if p.hasLoneSurrogate(p.t.str) {
 			p.checkOctal()
 			p.failTok("module export name must not contain a lone surrogate")
 		}
@@ -381,6 +381,7 @@ func (p *parser) parseExport() ast.Stmt {
 			d.Attributes = p.parseImportAttributes()
 		} else {
 			for i := range d.Specifiers {
+				p.step()
 				local := &d.Specifiers[i].Local
 				if localKinds[i] != tIdent {
 					p.fail(int(local.StartOff), "export of '"+local.Name+"' requires a local binding")
@@ -393,6 +394,7 @@ func (p *parser) parseExport() ast.Stmt {
 			}
 		}
 		for i := range d.Specifiers {
+			p.step()
 			p.addExport(d.Specifiers[i].Exported.Name, d.Specifiers[i].Exported.StartOff)
 		}
 		p.consumeSemicolon()

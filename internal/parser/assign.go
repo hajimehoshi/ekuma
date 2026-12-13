@@ -77,6 +77,7 @@ func (p *parser) endAssigned(fn *ast.Function) {
 	fn.Nested = order - 1 - p.f.funcsBefore
 	base := p.f.assignedBase
 	for _, name := range p.assigned[base:] {
+		p.step()
 		orders := p.assignedIn[name]
 		if n := len(orders); n > 0 && orders[n-1] == order {
 			continue

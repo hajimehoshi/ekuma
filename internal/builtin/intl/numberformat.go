@@ -380,7 +380,7 @@ func partsArray[S ~string](cx *engine.ExecutionContext, n int, part func(i int) 
 		storage.NamedKey(cx.Intern("value")),
 		storage.NamedKey(cx.Intern("source")),
 	}
-	vals := make([]storage.Value, n)
+	vals := engine.MakeValues(cx, int64(n))
 	var p poll.Pacer
 	for i := range n {
 		p.Step(cx)

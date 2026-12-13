@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"weak"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // WeakTable is the [[WeakMapData]] of a WeakMap or the [[WeakSetData]] of a WeakSet.
@@ -110,7 +112,14 @@ func (u *weakUsage) recentInserts() (int, bool) {
 	return n, true
 }
 
-func (t *WeakTable) addKey(w weak.Pointer[weakEntries]) {
+func objectPoller(o *Object) *Poller {
+	if o != nil && o.shape != nil && o.shape.space != nil {
+		return &o.shape.space.Poller
+	}
+	return nil
+}
+
+func (t *WeakTable) addKey(p *Poller, w weak.Pointer[weakEntries]) {
 	if t.keys == nil {
 		t.keys = &weakTableKeys{
 			table:   t.self,
@@ -119,18 +128,18 @@ func (t *WeakTable) addKey(w weak.Pointer[weakEntries]) {
 		}
 		runtime.AddCleanup(t, (*weakTableKeys).clear, t.keys)
 	}
-	t.keys.add(w)
+	t.keys.add(p, w)
 }
 
-func (keys *weakTableKeys) add(w weak.Pointer[weakEntries]) {
+func (keys *weakTableKeys) add(p *Poller, w weak.Pointer[weakEntries]) {
 	keys.mu.Lock()
 	defer keys.mu.Unlock()
 	if len(keys.entries) >= keys.sweepAt {
-		keys.sweep()
+		keys.sweep(p)
 	}
 	keys.entries[w] = struct{}{}
 	if keys.usage.inserted() {
-		keys.check()
+		keys.check(p)
 	}
 }
 
@@ -141,8 +150,12 @@ func (keys *weakTableKeys) remove(w weak.Pointer[weakEntries]) {
 }
 
 // sweep drops the stores of collected keys. keys.mu must be held.
-func (keys *weakTableKeys) sweep() {
+func (keys *weakTableKeys) sweep(p *Poller) {
+	var pacer poll.Pacer
 	for key := range keys.entries {
+		if p != nil {
+			pacer.Step(p)
+		}
 		if key.Value() == nil {
 			delete(keys.entries, key)
 		}
@@ -152,7 +165,7 @@ func (keys *weakTableKeys) sweep() {
 
 // check moves the entries to a smaller map when neither they nor the recent insertions need
 // most of the room. keys.mu must be held.
-func (keys *weakTableKeys) check() {
+func (keys *weakTableKeys) check(p *Poller) {
 	keys.room = max(keys.room, len(keys.entries))
 	if keys.room <= minShrinkWeakMap {
 		return
@@ -164,7 +177,7 @@ func (keys *weakTableKeys) check() {
 	if !weakMapOversized(len(keys.entries)+recent, keys.room) && !weakMapOversized(keys.sampledLive()+recent, keys.room) {
 		return
 	}
-	keys.sweep()
+	keys.sweep(p)
 	if need := len(keys.entries) + recent; weakMapOversized(need, keys.room) {
 		keys.entries = shrunk(keys.entries, need)
 		keys.room = need
@@ -344,22 +357,27 @@ func (p *weakPrims) probe(key weak.Pointer[Object], hash uint32) (int, bool) {
 // rebuild drops the deleted entries and those of collected keys, and sizes the slots for the
 // entries that remain. When shrink is true, it also gives up the room beyond what the remaining
 // entries and recent insertions need.
-func (p *weakPrims) rebuild(recent int, shrink bool) {
-	var live int
+func (p *weakPrims) rebuild(poller *Poller, recent int, shrink bool) {
+	var pacer poll.Pacer
+	next := weakPrims{
+		usage: p.usage,
+	}
 	for index := range p.count {
-		entry := p.at(index)
+		if poller != nil {
+			pacer.Step(poller)
+		}
+		entry := *p.at(index)
 		if entry.key.Value() == nil {
-			*entry = weakPrimEntry{}
 			continue
 		}
-		if live != index {
-			*p.at(live) = *entry
-			*entry = weakPrimEntry{}
+		if bits.Len(uint(next.count>>weakPrimBlockShift)) == len(next.blocks) {
+			block := make([]weakPrimEntry, max(1<<weakPrimBlockShift, next.count))
+			next.blocks = append(next.blocks, block)
 		}
-		live++
+		*next.at(next.count) = entry
+		next.count++
 	}
-	p.count = live
-	p.deleted = 0
+	live := next.count
 
 	size := len(p.slots)
 	switch {
@@ -373,27 +391,16 @@ func (p *weakPrims) rebuild(recent int, shrink bool) {
 		// The smallest power of two above twice the entries and insertions.
 		size = max(minWeakPrimSlots, 1<<bits.Len(uint(2*(live+recent))))
 	}
-	if size != len(p.slots) {
-		p.slots = make([]int, size)
-	} else {
-		clear(p.slots)
-	}
-	// No entry is stored past the room of these slots until they grow or are rebuilt.
-	if n := weakPrimBlockCount(weakPrimRoom(size)); n < len(p.blocks) {
-		clear(p.blocks[n:])
-		p.blocks = p.blocks[:n]
-	}
+	next.slots = make([]int, size)
 	for index := range live {
-		entry := p.at(index)
-		slot, _ := p.probe(entry.key, entry.hash)
-		p.slots[slot] = index + 1
+		if poller != nil {
+			pacer.Step(poller)
+		}
+		entry := next.at(index)
+		slot, _ := next.probe(entry.key, entry.hash)
+		next.slots[slot] = index + 1
 	}
-}
-
-// weakPrimBlockCount returns the number of blocks that hold the first n entries. n must be
-// positive.
-func weakPrimBlockCount(n int) int {
-	return bits.Len(uint((n-1)>>weakPrimBlockShift)) + 1
+	*p = next
 }
 
 // sampledLive estimates the number of entries whose keys are alive from a few of them.
@@ -413,7 +420,7 @@ func (p *weakPrims) sampledLive() int {
 
 // check rebuilds the table into smaller storage when neither its entries nor the recent
 // insertions need most of the room.
-func (p *weakPrims) check() {
+func (p *weakPrims) check(poller *Poller) {
 	if len(p.slots) <= minShrinkWeakPrimSlots {
 		return
 	}
@@ -422,7 +429,7 @@ func (p *weakPrims) check() {
 		return
 	}
 	if p.oversized(p.count-p.deleted+recent) || p.oversized(p.sampledLive()+recent) {
-		p.rebuild(recent, true)
+		p.rebuild(poller, recent, true)
 	}
 }
 
@@ -445,9 +452,9 @@ func (p *weakPrims) grow() {
 	}
 }
 
-func (p *weakPrims) set(ex *weakExtra, v Value) {
+func (p *weakPrims) set(poller *Poller, ex *weakExtra, v Value) {
 	if len(p.slots) == 0 {
-		p.rebuild(0, false)
+		p.rebuild(poller, 0, false)
 	}
 	slot, found := p.probe(ex.key, ex.keyHash)
 	if !found && p.slots[slot] == 0 && p.count >= weakPrimRoom(len(p.slots)) {
@@ -459,7 +466,7 @@ func (p *weakPrims) set(ex *weakExtra, v Value) {
 			if len(p.slots) > minShrinkWeakPrimSlots {
 				recent, shrink = p.usage.recentInserts()
 			}
-			p.rebuild(recent, shrink)
+			p.rebuild(poller, recent, shrink)
 		}
 		slot, _ = p.probe(ex.key, ex.keyHash)
 	}
@@ -484,7 +491,7 @@ func (p *weakPrims) set(ex *weakExtra, v Value) {
 		p.appendEntry(slot, entry)
 	}
 	if p.usage.inserted() {
-		p.check()
+		p.check(poller)
 	}
 }
 
@@ -500,11 +507,11 @@ func (p *weakPrims) appendEntry(slot int, entry weakPrimEntry) {
 	p.slots[slot] = index + 1
 }
 
-func (t *WeakTable) setPrim(ex *weakExtra, v Value) {
+func (t *WeakTable) setPrim(poller *Poller, ex *weakExtra, v Value) {
 	if t.prims == nil {
 		t.prims = &weakPrims{}
 	}
-	t.prims.set(ex, v)
+	t.prims.set(poller, ex, v)
 }
 
 func (t *WeakTable) findPrim(ex *weakExtra) *weakPrimEntry {
@@ -587,9 +594,10 @@ func (t *WeakTable) Set(k, v Value) {
 		t.self = weak.Make(t)
 	}
 
+	poller := objectPoller(k.o)
 	w := k.o.ensureWeak()
 	primitive := isWeakPrimitive(v)
-	wasTracked := w.set(t, k.o, v, primitive)
+	wasTracked := w.set(poller, t, k.o, v, primitive)
 	if primitive {
 		if wasTracked {
 			t.keys.remove(w.extra.self)
@@ -599,12 +607,12 @@ func (t *WeakTable) Set(k, v Value) {
 		if ex.self == (weak.Pointer[weakEntries]{}) {
 			ex.self = weak.Make(w)
 		}
-		t.addKey(ex.self)
+		t.addKey(poller, ex.self)
 	}
 }
 
 // set reports whether the previous value needed table cleanup.
-func (w *weakEntries) set(t *WeakTable, k *Object, v Value, primitive bool) bool {
+func (w *weakEntries) set(poller *Poller, t *WeakTable, k *Object, v Value, primitive bool) bool {
 	ex := w.extra
 	if ex != nil && ex.self != (weak.Pointer[weakEntries]{}) {
 		ex.mu.Lock()
@@ -638,7 +646,7 @@ func (w *weakEntries) set(t *WeakTable, k *Object, v Value, primitive bool) bool
 		if ex.keyHash == 0 {
 			ex.initKey(k)
 		}
-		t.setPrim(ex, v)
+		t.setPrim(poller, ex, v)
 		return wasTracked
 	}
 	t.deletePrim(ex)

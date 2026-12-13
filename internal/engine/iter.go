@@ -369,7 +369,7 @@ func (cx *ExecutionContext) iteratorRest(it, next storage.Value) *storage.Object
 			if !ok {
 				v = cx.plainArrayIteratorIndex(o, j)
 			}
-			cx.arrayAppend(a, v)
+			cx.arrayAppend(a, v, storage.Undefined)
 			cx.PollStep()
 		}
 		return a
@@ -382,7 +382,7 @@ func (cx *ExecutionContext) iteratorRest(it, next storage.Value) *storage.Object
 			if !ok {
 				break
 			}
-			cx.arrayAppend(a, v)
+			cx.arrayAppend(a, v, it)
 			cx.PollStep()
 		}
 	}
@@ -608,21 +608,28 @@ func (cx *ExecutionContext) stringIterationPlain() bool {
 
 // arrayAppend defines v at the next index of the array o that an array literal, a spread or a
 // rest element builds, whose length is the number of its elements.
-func (cx *ExecutionContext) arrayAppend(o *storage.Object, v storage.Value) {
+func (cx *ExecutionContext) arrayAppend(o *storage.Object, v, closeIt storage.Value) {
 	if o.PushElement(v) {
 		return
 	}
-	if o.Length() <= storage.MaxArrayIndex {
-		// The elements do not fit in boxed storage.
-		cx.ThrowRangeError("invalid array length")
+	appendSlow := func() {
+		if o.Length() <= storage.MaxArrayIndex {
+			// The elements do not fit in boxed storage.
+			cx.ThrowRangeError("invalid array length")
+		}
+		// The length stays the largest array length, and the next indices become string keys. Only
+		// the earlier calls add properties to o, so their number counts the indices past the length.
+		next := int64(storage.MaxArrayIndex+1) + int64(o.Shape().Count())
+		if next >= 1<<53-1 {
+			cx.ThrowTypeError("too many array elements")
+		}
+		cx.CreateDataPropertyOrThrow(o, storage.NamedKey(cx.Intern(numconv.NumberToString(float64(next)))), v)
 	}
-	// The length stays the largest array length, and the next indices become string keys. Only
-	// the earlier calls add properties to o, so their number counts the indices past the length.
-	next := int64(storage.MaxArrayIndex+1) + int64(o.Shape().Count())
-	if next >= 1<<53-1 {
-		cx.ThrowTypeError("too many array elements")
+	if !closeIt.IsUndefined() {
+		cx.IfAbruptCloseIterator(closeIt, appendSlow)
+		return
 	}
-	cx.CreateDataPropertyOrThrow(o, storage.NamedKey(cx.Intern(numconv.NumberToString(float64(next)))), v)
+	appendSlow()
 }
 
 // arrayHole adds a hole at the next index of the array o that an array literal builds.
@@ -670,7 +677,7 @@ func (cx *ExecutionContext) appendIterable(o *storage.Object, v storage.Value, l
 		if limit >= 0 && o.ElemCount() >= limit {
 			cx.ThrowRangeError("too many arguments")
 		}
-		cx.arrayAppend(o, e)
+		cx.arrayAppend(o, e, storage.Undefined)
 		return true
 	})
 }
@@ -993,7 +1000,7 @@ func (cx *ExecutionContext) IteratorToList(v storage.Value, method *storage.Obje
 			return elems
 		}
 		// The length of a sparse array says nothing about the memory it holds.
-		vals := make([]storage.Value, 0, min(int64(v.RawObject().ElemCount()), storage.MaxValueSliceLen()))
+		vals := MakeValuesInitialCap(int64(v.RawObject().ElemCount()))
 		cx.iteratePlainArray(v.RawObject(), func(e storage.Value) bool {
 			vals = cx.AppendListValue(vals, e)
 			return true

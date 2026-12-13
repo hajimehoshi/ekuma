@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
@@ -447,6 +448,7 @@ func (cx *ExecutionContext) rejectPromise(p *storage.Object, reason storage.Valu
 // triggerPromiseReactions implements TriggerPromiseReactions.
 func (cx *ExecutionContext) triggerPromiseReactions(reactions []pendingReaction, arg storage.Value, rejected bool) {
 	for i := range reactions {
+		cx.PollAt(int64(i))
 		cx.enqueueReactionJob(&reactions[i], arg, rejected)
 	}
 }
@@ -656,7 +658,7 @@ func (ag *agent) hostPromiseRejectionTracker(p *storage.Object, handle bool) {
 		ag.rejections.add(p)
 		return
 	}
-	ag.rejections.remove(p)
+	ag.rejections.remove(ag, p)
 }
 
 // unhandledRejectionFunc is the type of the function that is told about a promise that was
@@ -677,7 +679,7 @@ func (ag *agent) DeferUnhandledRejections() {
 
 // TakeUnhandledRejection ends deferral, returning the first unhandled reason and clearing all reports.
 func (ag *agent) TakeUnhandledRejection() (storage.Value, bool) {
-	p := ag.rejections.endDeferral()
+	p := ag.rejections.endDeferral(ag)
 	if p == nil {
 		return storage.Undefined, false
 	}
@@ -740,7 +742,7 @@ func (t *rejectionTracker) add(p *storage.Object) {
 }
 
 // remove removes p, if it is there.
-func (t *rejectionTracker) remove(p *storage.Object) {
+func (t *rejectionTracker) remove(poller poll.Poller, p *storage.Object) {
 	if t.live == 0 {
 		return
 	}
@@ -766,7 +768,7 @@ func (t *rejectionTracker) remove(p *storage.Object) {
 		if t.live == 0 {
 			t.reset()
 		} else if len(t.promises) > smallRejections && t.live*4 <= len(t.promises) {
-			t.compact()
+			t.compact(poller)
 		}
 		return
 	}
@@ -782,18 +784,24 @@ func (t *rejectionTracker) remove(p *storage.Object) {
 	}
 }
 
-func (t *rejectionTracker) compact() {
-	n := 0
+func (t *rejectionTracker) compact(poller poll.Poller) {
+	compacted := make([]*storage.Object, 0, t.live)
+	var index map[*storage.Object]int
+	if t.index != nil {
+		index = make(map[*storage.Object]int, t.live)
+	}
+	var pacer poll.Pacer
 	for _, p := range t.promises {
+		pacer.Step(poller)
 		if p != nil {
-			t.promises[n] = p
-			if t.index != nil {
-				t.index[p] = n
+			if index != nil {
+				index[p] = len(compacted)
 			}
-			n++
+			compacted = append(compacted, p)
 		}
 	}
-	t.promises = storage.Truncated(t.promises, n)
+	t.promises = compacted
+	t.index = index
 }
 
 // reset removes all the promises.
@@ -813,19 +821,22 @@ func (t *rejectionTracker) deferReports() {
 
 // endDeferral ends the deferral of the reports and removes all the promises. It returns the first
 // one, or nil when there is none.
-func (t *rejectionTracker) endDeferral() *storage.Object {
-	t.deferred = false
+func (t *rejectionTracker) endDeferral(poller poll.Poller) *storage.Object {
 	if t.live == 0 {
+		t.deferred = false
 		t.reset()
 		return nil
 	}
 	var p *storage.Object
+	var pacer poll.Pacer
 	for _, q := range t.promises {
+		pacer.Step(poller)
 		if q != nil {
 			p = q
 			break
 		}
 	}
+	t.deferred = false
 	t.reset()
 	return p
 }
@@ -836,7 +847,7 @@ func (t *rejectionTracker) hasReportable() bool {
 
 // takeForReport removes and returns the promises to report, in the order of rejection. There is
 // none while the reports are deferred. Without a function to tell, the promises are discarded.
-func (t *rejectionTracker) takeForReport() []*storage.Object {
+func (t *rejectionTracker) takeForReport(poller poll.Poller) []*storage.Object {
 	if t.live == 0 || t.deferred {
 		return nil
 	}
@@ -845,7 +856,7 @@ func (t *rejectionTracker) takeForReport() []*storage.Object {
 		return nil
 	}
 	if t.live < len(t.promises) {
-		t.compact()
+		t.compact(poller)
 	}
 	promises := t.promises
 	t.promises = nil
@@ -874,7 +885,7 @@ func (q *jobQueue) enqueue(j job) {
 }
 
 // dequeue removes and returns the oldest job. The queue must not be empty.
-func (q *jobQueue) dequeue() job {
+func (q *jobQueue) dequeue(p *storage.Poller) job {
 	j := q.jobs[q.head]
 	q.jobs[q.head] = job{}
 	q.head++
@@ -890,14 +901,16 @@ func (q *jobQueue) dequeue() job {
 		n := len(q.jobs) - q.head
 		if n < cap(q.jobs)/4 {
 			jobs := make([]job, n, 2*n)
-			copy(jobs, q.jobs[q.head:])
+			storage.Copy(p, jobs, q.jobs[q.head:])
 			q.jobs = jobs
+			q.head = 0
 		} else {
-			copy(q.jobs, q.jobs[q.head:])
-			clear(q.jobs[n:])
+			storage.Copy(p, q.jobs[:n], q.jobs[q.head:])
+			old := q.jobs[n:]
 			q.jobs = q.jobs[:n]
+			q.head = 0
+			storage.Clear(p, old)
 		}
-		q.head = 0
 	}
 	return j
 }
@@ -1059,7 +1072,7 @@ func (cx *ExecutionContext) runJobs() {
 				if cx.Interrupted() {
 					cx.Poll()
 				}
-				j := cx.jobs.dequeue()
+				j := cx.jobs.dequeue(&cx.Poller)
 				cx.jobsRan = true
 				// Detachment drops microtasks even if they were already queued.
 				if j.kind == jobResolve {
@@ -1116,7 +1129,7 @@ func (cx *ExecutionContext) notifyRejectedPromises() bool {
 	}
 	// Promises rejected by the reports are added to a new list, and reported next.
 	gen := t.generation
-	promises := t.takeForReport()
+	promises := t.takeForReport(cx)
 	for _, p := range promises {
 		// An earlier report can handle p.
 		d := promiseOf(p)

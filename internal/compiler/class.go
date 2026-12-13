@@ -84,6 +84,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 			f.free(r)
 		}
 		for _, d := range n.Decorators {
+			f.c.step()
 			dm := f.top
 			f.decorator(state, d)
 			f.assertTop(dm, "after class decorator")
@@ -111,6 +112,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 
 	// Private names are variables of the class scope, so that closures find them.
 	for i := range n.Members {
+		f.c.step()
 		m := &n.Members[i]
 		p, ok := m.Key.(*ast.PrivateName)
 		if !ok || m.Computed {
@@ -129,6 +131,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 	// The key of a field whose name is known only at run time is a variable of the class
 	// scope, so that its initializer can name an anonymous function after it.
 	for i := range n.Members {
+		f.c.step()
 		m := &n.Members[i]
 		if m.Kind != ast.MemberField && m.Kind != ast.MemberAccessor || m.Value == nil || !isAnonymousFunction(m.Value.ExprBody) {
 			continue
@@ -190,6 +193,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 	var statics []static
 
 	for i := range n.Members {
+		f.c.step()
 		m := &n.Members[i]
 		elemMark := f.top
 		obj := proto
@@ -317,6 +321,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 		inner.initialized = true
 	}
 	for _, s := range statics {
+		f.c.step()
 		sm := f.top
 		if s.block {
 			base := f.newRegs(2)
@@ -402,9 +407,11 @@ func (f *fn) decorator(state int32, e ast.Expr) {
 func (f *fn) decoratedMembers(n *ast.Class, state, ctor int32) {
 	proto := ctor + 1
 	for i := range n.Members {
+		f.c.step()
 		m := &n.Members[i]
 		mark := f.top
 		for _, d := range m.Decorators {
+			f.c.step()
 			dm := f.top
 			f.decorator(state, d)
 			f.assertTop(dm, "after member decorator")

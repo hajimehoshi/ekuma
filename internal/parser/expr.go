@@ -554,7 +554,7 @@ func (p *parser) parseArguments() []ast.Expr {
 	}
 	p.next()
 	p.f.noIn = noIn
-	return p.exprs.take(mark)
+	return p.exprs.take(p.opts.Poll, mark)
 }
 
 // arrowHead is the state saved around a construct that can turn out to be an arrow function head.
@@ -831,7 +831,7 @@ func (p *parser) parseArrow(start int32, params []ast.Pattern, async bool, use u
 	fn.Arrow = true
 	fn.Async = async
 	fn.StartOff = start
-	setParamInfo(fn)
+	p.setParamInfo(fn)
 
 	outer := p.scope
 	noIn := p.f.noIn
@@ -843,6 +843,7 @@ func (p *parser) parseArrow(start int32, params []ast.Pattern, async bool, use u
 			n--
 		}
 		for _, s := range p.pending[h.mark:n] {
+			p.step()
 			s.Parent = fn.Scope
 			if s.ContainsDirectEval {
 				fn.Scope.ContainsDirectEval = true
@@ -1291,7 +1292,7 @@ func (p *parser) parseArray() ast.Expr {
 		}
 	}
 	p.next()
-	arr.Elements = p.exprs.take(mark)
+	arr.Elements = p.exprs.take(p.opts.Poll, mark)
 	p.f.noIn = noIn
 	arr.EndOff = p.prevEnd
 	if cover != 0 {
@@ -1323,7 +1324,7 @@ func (p *parser) parseObject() ast.Expr {
 	}
 	p.next()
 	p.f.noIn = noIn
-	obj.Properties = p.props.take(mark)
+	obj.Properties = p.props.take(p.opts.Poll, mark)
 	obj.EndOff = p.prevEnd
 	if cover != 0 {
 		p.cover, p.coverNode = cover, obj

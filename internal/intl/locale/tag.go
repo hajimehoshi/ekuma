@@ -30,8 +30,8 @@ func (t Tag) String(poller poll.Poller) string {
 }
 
 // StringLen returns the byte length of t.String() without allocating.
-func (t Tag) StringLen() int {
-	return localetag.Tag(t).StringLen()
+func (t Tag) StringLen(poller poll.Poller) int {
+	return localetag.Tag(t).StringLen(poller)
 }
 
 // Keyword returns the value of the Unicode extension key and whether it is present.

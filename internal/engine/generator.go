@@ -124,7 +124,7 @@ func (g *generator) closeUpvals(from int) {
 }
 
 // newGenerator creates the activation of the generator or async function f without an object.
-func newGenerator(f *storage.Object, this storage.Value, args []storage.Value) *generator {
+func newGenerator(cx *ExecutionContext, f *storage.Object, this storage.Value, args []storage.Value) *generator {
 	fp := f.Fn().Code()
 	fp.Prepare()
 	g := &generator{
@@ -134,7 +134,7 @@ func newGenerator(f *storage.Object, this storage.Value, args []storage.Value) *
 		argc: len(args),
 		regs: make([]storage.Value, fp.Nregs()+1),
 	}
-	copy(g.regs[:fp.Nparams()], args)
+	Copy(cx, g.regs[:fp.Nparams()], args)
 	if len(args) > fp.Nparams() && fp.NeedsExtra() {
 		g.extra = append(g.extra, args[fp.Nparams():]...)
 	}
@@ -148,7 +148,7 @@ func (cx *ExecutionContext) pushGenerator(f *storage.Object, this storage.Value,
 	if len(cx.frames) >= maxFrames {
 		cx.ThrowRangeError("maximum call stack size exceeded")
 	}
-	g := newGenerator(f, this, args)
+	g := newGenerator(cx, f, this, args)
 	if g.fp.IsAsync() {
 		g.async = &asyncState{}
 	}

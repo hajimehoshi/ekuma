@@ -21,7 +21,7 @@ type shortcutCode struct {
 
 // prepareShortcutCode returns a prepared FuncProto of c, linked as the engine links it.
 func prepareShortcutCode(c shortcutCode, keys []*storage.Object) *storage.FuncProto {
-	p := storage.NewFuncProto(&bytecode.Func{
+	p := storage.NewFuncProto(nil, &bytecode.Func{
 		Code:            c.code,
 		Keys:            make([]wtf8.String, len(keys)),
 		NumParams:       c.nparams,

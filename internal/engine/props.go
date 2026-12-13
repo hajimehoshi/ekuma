@@ -1458,7 +1458,7 @@ func (cx *ExecutionContext) EnumerableOwnKeys(o *storage.Object, keys []storage.
 			}
 		}
 		if reuse {
-			clear(own[len(keys):])
+			Clear(cx, own[len(keys):])
 		}
 		return keys
 	}

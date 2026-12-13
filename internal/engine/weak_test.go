@@ -28,7 +28,7 @@ func TestFinalizationRegistryDeadTokenCleanup(t *testing.T) {
 	func() {
 		for i := range count {
 			tok := cx.NewPlainObject()
-			fr.Register(target, storage.Number(float64(i)), tok)
+			fr.Register(nil, target, storage.Number(float64(i)), tok)
 		}
 	}()
 
@@ -54,11 +54,11 @@ func TestFinalizationRegistryDeadTokenCleanup(t *testing.T) {
 
 	// Re-registering the same live token after Unregister must remain active.
 	liveTok := cx.NewPlainObject()
-	fr.Register(target, storage.Number(1), liveTok)
+	fr.Register(nil, target, storage.Number(1), liveTok)
 	if !fr.Unregister(nil, liveTok) {
 		t.Errorf("first Unregister(liveTok) = false, want true")
 	}
-	fr.Register(target, storage.Number(2), liveTok)
+	fr.Register(nil, target, storage.Number(2), liveTok)
 	runtime.GC()
 	engine.RunFinalizationCleanups(cx)
 	if !fr.Unregister(nil, liveTok) {
@@ -85,7 +85,7 @@ func TestFinalizationRegistryMapShrinkAndQueueCap(t *testing.T) {
 	toks := make([]storage.Value, peak)
 	for i := range peak {
 		toks[i] = cx.NewPlainObject()
-		fr.Register(target, storage.Number(float64(i)), toks[i])
+		fr.Register(nil, target, storage.Number(float64(i)), toks[i])
 	}
 
 	// Unregister most tokens to trigger partial map compaction.

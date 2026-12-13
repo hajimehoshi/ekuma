@@ -108,16 +108,6 @@ const pollStep = 1 << 14
 // pollWeight advances a [poll.Pacer] so loops poll every [pollStep] items.
 const pollWeight = poll.Interval / pollStep
 
-// lower returns s in ASCII lower case.
-func lower(s string) string {
-	for i := range len(s) {
-		if c := s[i]; 'A' <= c && c <= 'Z' {
-			return strings.ToLower(s)
-		}
-	}
-	return s
-}
-
 // lowerPolled returns s in ASCII lower case, polling p periodically for long strings.
 func lowerPolled(poller poll.Poller, s string, p *poll.Pacer) string {
 	firstUpper := -1
@@ -475,7 +465,7 @@ func (id LanguageID) String(poller poll.Poller) string {
 	return b.String()
 }
 
-func (id LanguageID) stringLen() int {
+func (id LanguageID) stringLen(poller poll.Poller, p *poll.Pacer) int {
 	n := len(id.Language)
 	if id.Script != "" {
 		n += 1 + len(id.Script)
@@ -484,6 +474,9 @@ func (id LanguageID) stringLen() int {
 		n += 1 + len(id.Region)
 	}
 	for _, v := range id.Variants {
+		if p != nil {
+			p.Steps(poller, pollWeight)
+		}
 		n += 1 + len(v)
 	}
 	return n
@@ -509,26 +502,43 @@ func (id LanguageID) write(poller poll.Poller, b *strings.Builder, p *poll.Pacer
 }
 
 // StringLen returns the byte length of t.String() without allocating.
-func (t Tag) StringLen() int {
-	n := t.LanguageID.stringLen()
+func (t Tag) StringLen(poller poll.Poller) int {
+	var p poll.Pacer
+	return t.stringLen(poller, &p)
+}
+
+func (t Tag) stringLen(poller poll.Poller, p *poll.Pacer) int {
+	n := t.LanguageID.stringLen(poller, p)
 	for _, e := range t.Others {
+		if p != nil {
+			p.Steps(poller, pollWeight)
+		}
 		n += 1 + len(e)
 	}
 	if t.HasTransformed {
 		n += 2 // "-t"
 		if t.TLang.Language != "" {
-			n += 1 + t.TLang.stringLen()
+			n += 1 + t.TLang.stringLen(poller, p)
 		}
 		for _, k := range t.TFields {
+			if p != nil {
+				p.Steps(poller, pollWeight)
+			}
 			n += 1 + len(k.Key) + 1 + len(k.Value)
 		}
 	}
 	if t.HasUnicode {
 		n += 2 // "-u"
 		for _, a := range t.Attributes {
+			if p != nil {
+				p.Steps(poller, pollWeight)
+			}
 			n += 1 + len(a)
 		}
 		for _, k := range t.Keywords {
+			if p != nil {
+				p.Steps(poller, pollWeight)
+			}
 			n += 1 + len(k.Key)
 			if k.Value != "" {
 				n += 1 + len(k.Value)
@@ -546,7 +556,7 @@ func (t Tag) StringLen() int {
 func (t Tag) String(poller poll.Poller) string {
 	var p poll.Pacer
 	var b strings.Builder
-	b.Grow(min(t.StringLen(), 1<<16))
+	b.Grow(min(t.stringLen(poller, &p), 1<<16))
 	t.LanguageID.write(poller, &b, &p)
 	exts := slices.Clone(t.Others)
 	if t.HasTransformed {

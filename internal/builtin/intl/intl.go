@@ -182,11 +182,14 @@ func getter(cx *engine.ExecutionContext, o *storage.Object, name string, f stora
 
 // stringArray returns a new array of the strings ss.
 func stringArray(cx *engine.ExecutionContext, ss []string) storage.Value {
-	vals := make([]storage.Value, len(ss))
+	b := cx.Quiet().NewArrayBuilder(min(len(ss), 1024))
 	for i, s := range ss {
-		vals[i] = newString(cx, s)
+		cx.PollAt(int64(i))
+		if !b.Append(newString(cx, s)) {
+			cx.ThrowRangeError("invalid array length")
+		}
 	}
-	return cx.NewArrayOf(vals)
+	return storage.ObjectValue(b.Array(uint32(len(ss))))
 }
 
 // stringOrUndefined returns s as a String when ok is true, or undefined otherwise.

@@ -597,6 +597,7 @@ func (s *Shape) checkExtraSlots() bool {
 // refreshExtraSlots recomputes extraSlots by walking live transitions from s.
 func (s *Shape) refreshExtraSlots() {
 	var n uint8
+	var pacer poll.Pacer
 	for t := s; n < maxInstanceSlots; {
 		next := t.transitions.only.Value()
 		if next != nil {
@@ -607,6 +608,7 @@ func (s *Shape) refreshExtraSlots() {
 		if t.transitions.rest.entries != nil {
 			var best uint8
 			for _, ref := range t.transitions.rest.entries {
+				pacer.Step(&s.space.Poller)
 				c := ref.strong
 				if c == nil {
 					c = ref.weak.Value()

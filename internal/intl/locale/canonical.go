@@ -289,7 +289,7 @@ func compactPolled(poller poll.Poller, s []string) []string {
 			k++
 		}
 	}
-	clear(s[k:])
+	poll.Clear(poller, s[k:])
 	return s[:k]
 }
 
@@ -326,7 +326,7 @@ func sortKeywordsPolled(poller poll.Poller, s []Keyword) {
 		}
 		src, dst = dst, src
 	}
-	copy(s, src)
+	poll.Copy(poller, s, src)
 }
 
 // sortChunk is the number of strings that sortPolled sorts or merges between two calls of its
@@ -366,5 +366,5 @@ func sortPolled(poller poll.Poller, s []string) {
 		}
 		src, dst = dst, src
 	}
-	copy(s, src)
+	poll.Copy(poller, s, src)
 }

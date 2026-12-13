@@ -13,6 +13,9 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/storage"
 )
 
 // TestFrameInvariantBoundary checks that dynamic scopes and generator attachments go through
@@ -211,6 +214,9 @@ var nilPollAllowlist = map[string]string{
 	"engine.ExecutionContext.linkShared":               "context-free public Go API (BindScript) must run to completion without throwing InterruptSignal outside enter",
 	"engine.ExecutionContext.BindModule":               "context-free public Go API (BindModule) must run to completion without throwing InterruptSignal outside enter",
 	"engine.ExecutionContext.trimShortString":          "bounded to shortstrings.MaxBytes (8 bytes)",
+	"engine.ExecutionContext.Wait":                     "defer cleanup forwarding waiter notification during unwind",
+	"engine.ExecutionContext.suspend":                  "defer cleanup forwarding waiter notification during unwind",
+	"engine.agent.Discard":                             "host-side agent teardown with no execution context",
 	"temporal.SystemTimeZone":                          "bounded host time zone identifier",
 	"temporal.CanonicalizeCalendar":                    "bounded to maxCalendarIDLen (32 bytes)",
 	"ekuma.VM.SetLocale":                               "context-free public Go API (VM.SetLocale)",
@@ -808,6 +814,8 @@ var narrowingIntAllowlist = map[string]string{
 	"storage.RealmPart.FillElements":            "start bounded by o.ElemCount() and end by denseSliceLimit",
 	"storage.RealmPart.JoinStrings":             "checked est against MaxStringLength and poll.Interval",
 	"storage.RealmPart.JoinWouldOverflowFrom":   "checked start against int64(len(elems)) (an int)",
+	"storage.MakeValues":                        "guarded by 0 <= n <= maxDenseValueSliceLen (<= math.MaxInt)",
+	"storage.MakeValuesCap":                     "guarded by 0 <= n <= maxDenseValueSliceLen (<= math.MaxInt)",
 	"storage.RealmPart.NewArrayCopyOfLength":    "called only with n <= MaxInlineObjectValues (16)",
 	"storage.RealmPart.SetSparseIndex":          "growElems guards int64(i) < maxDenseElems (<= math.MaxInt32/16 on 32-bit)",
 	"storage.RealmPart.SpliceElements":          "checked int64(int(n)) == n and start+del <= length == o.ElemCount()",
@@ -3941,6 +3949,1544 @@ func TestHostCallbackTrampolineBoundary(t *testing.T) {
 	for _, name := range slices.Sorted(maps.Keys(nonCallbackSetters)) {
 		if !usedNonCallback[name] {
 			t.Errorf("%s needs no non-callback setter allowlist entry", name)
+		}
+	}
+}
+
+func isLoopPollingTargetPkg(path string) bool {
+	if path == modulePath {
+		return true
+	}
+	rel, ok := strings.CutPrefix(path, modulePath+"/internal/")
+	if !ok {
+		return false
+	}
+	switch rel {
+	case "storage", "collection", "quiet", "engine", "builtin", "builtin/intl",
+		"json", "regexp", "unorm", "numconv", "modulegraph",
+		"parser", "compiler", "srcpos", "localetag", "temporal", "intl":
+		return true
+	}
+	return strings.HasPrefix(rel, "intl/")
+}
+
+// unpolledLoopAllowlist lists non-test functions across JS-input-facing runtime packages whose
+// loops have been verified to be bounded by a constant or structural invariant without calling
+// a cancellation poller directly.
+var unpolledLoopAllowlist = map[string]string{
+	// ekuma
+	"ekuma.Realm.NewSyntheticModule": "context-free public Go API for host module setup",
+	"ekuma.Value.enter":              "pre-execution host Go API receiver and operand validation before vm.run",
+	"ekuma.VM.objectOfUnpolled":      "context-free public Go API (VM.ValueOf) bounded by maxValueElements",
+	"ekuma.VM.hasSliceCycle":         "iterates vm.valuePath bounded by container nesting depth limit",
+	"ekuma.VM.acceptValues":          "pre-execution host Go API argument validation outside vm.run",
+	"ekuma.VM.acceptDirectOperands":  "pre-execution host Go API argument validation outside vm.run",
+	"ekuma.VM.dropArgs":              "guarded by len(dropped) <= 4",
+	"ekuma.VM.AwaitJobs":             "event wait loop delegating interruption checks to vm.e.AwaitJobs and cx.RunJobs",
+
+	// internal/srcpos
+	"srcpos.NewTable":   "backs up over at most 3 UTF-8/WTF-8 continuation bytes",
+	"srcpos.lineStarts": "inner loop scans a chunk bounded by pollBytes (64 KiB); outer loop polls between chunks",
+
+	// internal/modulegraph
+	"modulegraph.Node.exportedNames": "all loops invoke local closure add which calls pacer.Steps(poller, pollStep) every iteration",
+
+	// internal/unorm
+	"unorm.BoundaryBefore":       "follows single-rune Unicode decomposition chain (fixed depth <= 4)",
+	"unorm.appendDecomposed":     "iterates single-rune Unicode decomposition mapping (<= maxDecompLen = 18)",
+	"unorm.normalizeRunsLimited": "inner loop iterates single-rune decomposition (<= maxDecompLen = 18); outer loop polls",
+	"unorm.countingSortBlock":    "called only with blocks bounded by orderSortBlock; caller polls between blocks",
+	"unorm.symMergePolled":       "unpolled inner loops are binary searches (<= 64 iterations); copy/rotate loops poll",
+	"unorm.LastBoundary":         "bounded by boundaryWindow (256 bytes)",
+
+	// internal/storage
+	"storage.containsHole":                              "helper always called on slices bounded by poll.Interval or MaxInlineObjectValues",
+	"storage.RealmPart.SearchElements":                  "inner loops are chunked to <= poll.Interval with r.Poll() in the outer loop",
+	"storage.RealmPart.CopyElementsReversed":            "all loops guarded by n <= MaxInlineObjectValues; larger arrays use reversedPolled",
+	"storage.RealmPart.SkipHoles":                       "bounded by poll.Interval per call; caller polls between calls",
+	"storage.RealmPart.SkipHolesBackward":               "bounded by poll.Interval per call; caller polls between calls",
+	"storage.RealmPart.NewObjectFromPropertiesUnpolled": "context-free unpolled variant used only by host Go API (VM.ValueOf)",
+	"storage.ArithBigInt64":                             "int64 exponentiation by squaring, at most 63 iterations",
+	"storage.writeReversed":                             "called from context-free Object.Unreverse (Value.String / ScriptError.Error)",
+	"storage.sweptTable.sweep":                          "reachable from context-free VM.ValueOf; sweeps weak entries on power-of-two table growth",
+	"storage.reverseBytes":                              "called only from writeReversed with a 256-byte scratch buffer",
+	"storage.newSimpleCtor":                             "guarded by len(fields) <= 4",
+	"storage.FuncProto.ClearShortcuts":                  "test-only helper called only from internal/engine/export_test.go",
+	"storage.FuncProto.detectSimpleCtor":                "bounded by MaxInlineObjectValues fields and MaxInlineObjectValues parameter defaults",
+	"storage.PropCache.Keep":                            "shifts entries in fixed-size cacheOverflow.entries array",
+	"storage.FuncProto.CorruptCaches":                   "test-only helper called only from internal/engine/export_test.go",
+	"storage.NewSimpleInstance":                         "iterates simpleCtor fields bounded by MaxInlineObjectValues",
+	"storage.RealmPart.mergePlainData":                  "operates only on shared shapes bounded by PrivateShapeThreshold (128)",
+	"storage.DiagnosticDataProperty":                    "bounded by maxDiagnosticProtoDepth (1024); runs outside script interrupt recovery",
+	"storage.ResolveSimpleCtor":                         "iterates simpleCtor fields bounded by MaxInlineObjectValues",
+	"storage.forwardCtor.Resolve":                       "scans fixed-size forwardCtor.entries array",
+	"storage.forwardCtor.resolveSlow":                   "scans fixed-size forwardCtor.entries array",
+	"storage.AppendIndexRun":                            "chunk helper called only with runs bounded by poll.Interval",
+	"storage.AppendElemRun":                             "chunk helper called only with runs bounded by poll.Interval",
+	"storage.appendEnumerableNames":                     "chunk helper called only with slices bounded by poll.Interval",
+	"storage.RealmPart.RecordRegExpOriginals":           "realm initialization over fixed set of RegExp intrinsic properties",
+	"storage.RealmPart.UnmodifiedRegExpMatcher":         "checks fixed set of RegExp intrinsic properties recorded at realm setup",
+	"storage.Shape.AppendEnumerableKeys":                "private shapes poll; unpolled loops run only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)",
+	"storage.Shape.Lookup":                              "walks shared shape chain (<= PrivateShapeThreshold) or small slice (<= smallShapeSize)",
+	"storage.Shape.sharedKeys":                          "shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)",
+	"storage.Shape.StringKeys":                          "private shapes poll; unpolled loops run only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)",
+	"storage.Shape.sharedHasEnumerableString":           "shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)",
+	"storage.Shape.With":                                "iterates s.small (<= smallShapeSize) and walks <= maxInstanceSlots ancestors",
+	"storage.Shape.recordSamplePeak":                    "walks <= maxInstanceSlots ancestor shapes",
+	"storage.Shape.without":                             "bounded by maxReadded (16)",
+	"storage.Shape.privateCopyBuilt":                    "shared shapes only (<= PrivateShapeThreshold or fixed built-in property count)",
+	"storage.Object.SealOrFreezePlain":                  "guarded by s.count <= poll.Interval",
+	"storage.Object.compactUnpolled":                    "called only from shareShape during FinishBuiltins realm initialization",
+	"storage.Space.rebuildShape":                        "unpolled loop runs only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)",
+	"storage.Space.FinishBuiltins":                      "realm initialization over fixed set of built-in objects",
+	"storage.Object.shareShape":                         "guarded by s.count <= smallShapeSize (8) during FinishBuiltins",
+	"storage.sparseIndexCache.list":                     "unpolled loop runs on addedKeys bounded by maxSparseIndexInserts (16); full rebuild polls",
+	"storage.SortUint32":                                "fixed 65536-entry radix-16 bucket prefix sum; data loops poll",
+	"storage.sparseIndexCache.addedKeys":                "guarded by s.count-n <= maxSparseIndexInserts (16)",
+	"storage.promoteReverseFill":                        "guarded at its only call site by o.length <= denseArrayIndices (1024)",
+	"storage.RealmPart.densify":                         "unpolled loop walks shared shape parent chain (<= PrivateShapeThreshold); key loop polls",
+	"storage.RealmPart.StringFromCodeUnits":             "unpolled loop guarded by len(units) <= shortstrings.MaxBytes (8)",
+	"storage.RealmPart.CodePointsToString":              "unpolled loop guarded by len(points) <= shortstrings.MaxBytes (8)",
+	"storage.RealmPart.NumberToString":                  "bounded to <= 8 decimal digits (integers in [-9_999_999, 99_999_999])",
+	"storage.storeTypedArrayNumberRun":                  "chunk helper called only from StoreTypedArrayNumbers with runs <= poll.Interval",
+	"storage.storeInt32SliceToTypedArray":               "chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval",
+	"storage.storeFloat64SliceToTypedArray":             "chunk helper called only from storeTypedArrayNumberRun with slices <= poll.Interval",
+	"storage.StringIndex":                               "guarded by len(s) <= 10",
+	"storage.Object.tryPackNums":                        "guarded by n == packElemsThreshold or n == packObjectElemsThreshold",
+	"storage.weakTableKeys.sampledLive":                 "bounded by const samples = 8",
+	"storage.weakTableKeys.clear":                       "Go runtime.AddCleanup GC callback running outside JS execution",
+	"storage.weakPrims.probe":                           "open-addressed hash probe over pointer-hashed weak keys at <= 50% load factor",
+	"storage.weakPrims.grow":                            "only called when len(p.slots) < 2048 and p.deleted == 0",
+
+	// internal/collection
+	"collection.Table.probeNumber":      "open-addressed hash probe with per-process random seed at <= 50% load factor",
+	"collection.Table.probeShortString": "open-addressed hash probe with per-process random seed at <= 50% load factor",
+	"collection.Table.probeBigInt64":    "open-addressed hash probe with per-process random seed at <= 50% load factor",
+	"collection.Table.scan":             "unindexed small table bounded by blockSize (128)",
+	"collection.Table.reindex":          "inner open-addressed placement probe at <= 50% load factor; outer loop polls every poll.Interval",
+	"collection.Table.growSlots":        "inner open-addressed placement probe at <= 50% load factor; outer loop polls every poll.Interval",
+	"collection.Table.deleteSlot":       "clears trailing tombstones in one open-addressed probe cluster (seeded hash, <= 50% load)",
+	"collection.Table.compact":          "guarded by t.n < poll.Interval; larger tables use copyLive which polls",
+
+	// internal/quiet
+	"quiet.replaceLiteralRegExp":      "bounded by maxRegExpKernelBytes (poll.Interval) subject and output length",
+	"quiet.replaceRegExp":             "bounded by maxRegExpKernelBytes (poll.Interval) subject and output length",
+	"quiet.appendSubstitutionASCII":   "bounded by maxRegExpKernelBytes (poll.Interval) template and output length",
+	"quiet.substLenASCII":             "bounded by maxRegExpKernelBytes (poll.Interval) template and output length",
+	"quiet.replaceLiteralRegExpSubst": "bounded by maxRegExpKernelBytes (poll.Interval) subject, template, and output length",
+	"quiet.replaceRegExpSubst":        "bounded by maxRegExpKernelBytes and len(text)*len(rep) <= 4*maxRegExpKernelBytes",
+	"quiet.StringMatchKernel":         "guarded by this.StringByteLength() <= maxRegExpKernelBytes (poll.Interval)",
+
+	// internal/engine
+	"engine.ExecutionContext.CreateSyntheticModule":              "host-supplied synthetic module export names (context-free API)",
+	"engine.agent.dropNatives":                                   "bounded by maxNatives call stack limit",
+	"engine.ExecutionContext.PutValueScratch":                    "bounded by maxValueScratchEntries (8)",
+	"engine.agent.RecordStack":                                   "bounded by maxFrames and maxNatives call stack limits",
+	"engine.agent.newErrorData":                                  "bounded by maxStackFrames (16), maxFrames, and maxNatives",
+	"engine.agent.unwindTo":                                      "bounded by maxFrames call stack limit",
+	"engine.generator.resumeAsyncFunction":                       "each iteration resumes bytecode in g.resume which polls on backedges",
+	"engine.addWords":                                            "word slices bounded by bigIntInlineWords (<= 16 words)",
+	"engine.compareWords":                                        "word slices bounded by bigIntInlineWords (<= 16 words)",
+	"engine.subWords":                                            "word slices bounded by bigIntInlineWords (<= 16 words)",
+	"engine.mulWords":                                            "word slices bounded by len(x)+len(y) <= bigIntInlineWords (<= 16 words)",
+	"engine.significantWords":                                    "word slice bounded by bigIntInlineWords+1 (<= 17 words)",
+	"engine.writeReversedASCIIBytes":                             "only called on formatted float bytes (<= 24) or short strings (<= shortstrings.MaxBytes)",
+	"engine.ExecutionContext.ConcatStrings":                      "len(parts) bounded by maxConcatParts (64) or stringPartsOnStack (16)",
+	"engine.ExecutionContext.checkConcatLength":                  "len(parts) bounded by maxConcatParts (64)",
+	"engine.ExecutionContext.checkConcatLengthSlow":              "len(parts) bounded by maxConcatParts (64)",
+	"engine.ExecutionContext.concatSmall":                        "len(parts) bounded by maxConcatParts (64) and total length <= MaxStackConcatBytes",
+	"engine.ExecutionContext.concatReversedStrings":              "len(parts) bounded by maxConcatParts (64)",
+	"engine.ExecutionContext.newBuffered":                        "len(parts) bounded by maxConcatParts (64)",
+	"engine.ExecutionContext.prependStrings":                     "len(parts) bounded by maxConcatParts (64)",
+	"engine.ExecutionContext.looseEquals":                        "at most 3 iterations before both operands have matching or terminal kinds",
+	"engine.ExecutionContext.applyDecoratorsToElementDefinition": "calls cx.CallValue on every iteration which polls when interrupted",
+	"engine.ExecutionContext.applyDecoratorsToClassDefinition":   "calls cx.CallValue on every iteration which polls when interrupted",
+	"engine.agent.Discard":                                       "host-side agent teardown with no execution context",
+	"engine.sizedCache.add":                                      "evicts FIFO cache bounded by maxEntries (256)",
+	"engine.generator.closeUpvals":                               "detaches generator open upvalues during completion or unwind; cannot interrupt mid-unwind",
+	"engine.diagnosticFunctionName":                              "prefix length capped by const limit = 1000 (at most 167 iterations)",
+	"engine.frame.leaveScopes":                                   "pops dynamic scopes of one frame during block or exception unwind",
+	"engine.agent.growStack":                                     "relocates active open upvalues after geometric stack growth; cannot interrupt mid-relocation",
+	"engine.agent.releaseStack":                                  "relocates active open upvalues on host exit; cannot interrupt mid-relocation",
+	"engine.agent.pushFrame":                                     "copies frame parameters during call frame setup; cannot interrupt mid-setup",
+	"engine.clearFrameRegs":                                      "clears frame registers during call frame setup; cannot interrupt mid-setup",
+	"engine.agent.findUpval":                                     "linear tail scan only runs for at most 2*tail (8) elements before binary search",
+	"engine.agent.closeUpvals":                                   "detaches stack open upvalues during frame exit or unwind; cannot interrupt mid-unwind",
+	"engine.agent.unwind":                                        "unwinds frames bounded by maxFrames during exception handling; cannot interrupt mid-unwind",
+	"engine.agent.execFast":                                      "bytecode dispatch loop polling on backedges; inner loops bounded by PollChunk, 16, or poll.Interval",
+	"engine.agent.exec":                                          "bytecode dispatch loop polling on backedges and calls; inner loops copy frame args or unwind <= maxFrames",
+	"engine.ExecutionContext.iterate":                            "calls cx.iteratorStep on every iteration which polls when interrupted",
+	"engine.ExecutionContext.innermostCall":                      "scans frames bounded by maxFrames",
+	"engine.agent.callerOf":                                      "scans frames, natives, and entryFrames bounded by maxFrames and maxNatives",
+	"engine.requestKey":                                          "only called after allImportAttributesSupported rejects non-type keys (<= 1 unique attribute)",
+	"engine.allImportAttributesSupported":                        "returns false on the first key != \"type\" (<= 2 iterations for unique keys)",
+	"engine.ExecutionContext.loadModuleGraph":                    "defer cleanup clearing loading flags on modules visited by the polled traversal",
+	"engine.ExecutionContext.evaluateModule":                     "defer cleanup clearing evalStack and evalList on modules visited by the polled evaluation",
+	"engine.Module.evaluationList":                               "copies at most minListedSet (16) elements when promoting slice to set",
+	"engine.Module.asyncTransitiveDependencies":                  "copies at most minListedSet (16) elements when promoting slice to set",
+	"engine.rejectionTracker.add":                                "only runs when promoting slice to map at len(promises) == smallRejections+1 (9)",
+	"engine.rejectionTracker.remove":                             "linear scan only runs when index == nil, where len(promises) <= smallRejections (8)",
+	"engine.ExecutionContext.sortIndexKeys":                      "fixed 1<<16 radix prefix-sum table; data-dependent loops already call cx.pollAt",
+	"engine.agent.execQuiet":                                     "OpCheckConcat operand count bounded by maxConcatParts (64)",
+	"engine.callAt":                                              "steps back over at most 2 OpExtra instructions attached to a call",
+	"engine.agent.calleeName":                                    "explicitly bounded to at most 64 preceding instructions (j >= pc-64)",
+	"engine.ExecutionContext.defineClassElement":                 "calls cx.Call on every iteration of Initializers and Extra which polls when interrupted",
+	"engine.cellCleanups.stopAll":                                "runs on Go runtime.Cleanup goroutine after GC with no execution context",
+
+	// internal/builtin
+	"builtin.moveSteps":               "exponential lookahead (run *= 8 from 256 up to MaxSafeInteger), at most 16 iterations",
+	"builtin.initArrayAdditions":      "fixed 16-element literal slice of @@unscopables names during realm init",
+	"builtin.mergeSortBuf":            "bounded by <= sortRunLength (65536) for Go comparators and polls via cx.Call for JS comparators",
+	"builtin.insertionSort":           "only called when len(s) <= insertionSortLength (12)",
+	"builtin.mergeSome":               "caller mergeRuns passes max = poll.Interval and calls cx.Poll() between chunks",
+	"builtin.skipASCIIWhitespace":     "callers chunk stop - i <= decodeRun and call cx.Poll() between chunks",
+	"builtin.fromBase64Run":           "caller fromBase64 chunks stop - i <= decodeRun and calls cx.Poll() between chunks",
+	"builtin.fromHexRun":              "caller fromHex chunks stop - r.read <= decodeRun and calls cx.Poll() between chunks",
+	"builtin.low64":                   "breaks once k*bits.UintSize >= 64 (at most 2 iterations)",
+	"builtin.Install":                 "one-time realm initialization over Go-registered extension installers",
+	"builtin.mapForEach":              "calls cx.Call on every iteration which polls when interrupted (t.Next also polls)",
+	"builtin.setForEach":              "calls cx.Call on every iteration which polls when interrupted (t.Next also polls)",
+	"builtin.dateSetNative":           "bounded by count <= 4 Date components",
+	"builtin.concatHelper.step":       "calls cx.IteratorStepValue or cx.GetIteratorFromMethod on every iteration which poll when interrupted",
+	"builtin.zipHelper.remainingDone": "calls cx.IteratorStep on every iteration which polls when interrupted",
+	"builtin.iteratorZip":             "both loops call cx.IteratorStepValue on every iteration which polls when interrupted",
+	"builtin.filterHelper.step":       "calls cx.IteratorStepValue and cx.Call on every iteration which poll when interrupted",
+	"builtin.flatMapHelper.step":      "calls cx.IteratorStepValue and cx.Call on every iteration which poll when interrupted",
+	"builtin.iteratorToArray":         "calls cx.IteratorStepValue on every iteration which polls when interrupted",
+	"builtin.initMathProperties":      "fixed 8-element literal slice of Math constants during lazy init",
+	"builtin.promiseCombinator":       "calls cx.IteratorStepValue and cx.CallValue on every iteration which poll when interrupted",
+	"builtin.initRegExp":              "fixed small slices flagProps (8) and legacyStatics (15) during realm init",
+	"builtin.regExpFlags":             "fixed 8-element flagProps slice",
+	"builtin.regExpEscapeMethod":      "short string byte check bounded by n <= shortstrings.MaxBytes (7)",
+	"builtin.fillASCIIBytes":          "doubling copy loop bounded by len(dst) <= 4096 (at most 12 iterations)",
+	"builtin.unitStrings":             "caller chunks len(out) <= poll.Interval and calls cx.Poll() between chunks",
+	"builtin.firstASCIICaseChange":    "outer loop polls every mapChunk (65536) bytes; inner loops bounded by mapChunk and tail <= 7",
+	"builtin.mapASCIICaseBytes":       "callers chunk len(src) <= 1024 and poll every mapChunk bytes",
+	"builtin.runeBoundary":            "backs up to UTF-8 rune start (at most utf8.UTFMax - 1 = 3 iterations)",
+	"builtin.nextBoundary":            "doubling loop from mapChunk (1<<16) to len(s) <= MaxStringLength (at most 16 iterations)",
+	"builtin.toTemporalTimeRecord":    "fixed 6-element literal slice of time fields",
+	"builtin.toPartialDuration":       "fixed 10-element literal slice of duration field indices",
+	"builtin.reverseFirst":            "runs inside lockedRuns which chunks to <= poll.Interval elements and polls between chunks",
+	"builtin.sortFirst":               "runs inside lockedRuns (<= poll.Interval per chunk with polling); bucket scan <= 256 byte values",
+	"builtin.loadElements":            "runs inside lockedRuns which chunks to <= poll.Interval elements and polls between chunks",
+	"builtin.storeElements":           "runs inside lockedRuns which chunks to <= poll.Interval elements and polls between chunks",
+	"builtin.copyBytesForwardRun":     "caller copyBytesForward chunks n <= poll.Interval and calls cx.Poll() between chunks",
+	"builtin.storeNumberRange":        "caller storeNumberValues chunks end - start <= poll.Interval and calls cx.Poll() between chunks",
+	"builtin.copyConverted":           "caller storeConverted runs inside lockedRuns (<= poll.Interval per chunk with polling)",
+	"builtin.searchElements":          "caller searchRange runs inside lockedRuns (<= poll.Interval per chunk with polling)",
+	"builtin.searchBits":              "caller searchElements is chunked by lockedRuns to <= poll.Interval elements",
+	"builtin.fillElements":            "doubling copy loop bounded by len(b) <= poll.Interval*8 (at most 16 iterations)",
+	"builtin.joinIntTypedArray":       "runs inside lockedRuns (<= poll.Interval per chunk with polling); post-live loop already calls cx.PollAt",
+	"builtin.joinIntTypedArrayShort":  "caller guards total output <= 256 bytes (live <= 85, and n <= 257 when len(sep) > 0) inside lockedRuns",
+	"builtin.byteSet":                 "package init helper over small ASCII constant strings (<= 80 bytes)",
+	"builtin.unescapedLen":            "caller uriEncode chunks len(s) <= uriRun and calls cx.Poll() between chunks",
+	"builtin.uriEncodeRun":            "caller uriEncode chunks len(s) <= uriRun with polling; inner loop bounded by utf8.UTFMax (4)",
+	"builtin.uriDecodeRun":            "caller uriDecode chunks stop - i <= uriRun with polling; inner loop bounded by utf8.UTFMax (4)",
+	"builtin.escapeUnits":             "caller escape chunks len(us) <= escapeRun and calls cx.Poll() between chunks",
+	"builtin.unescapeRun":             "caller unescape chunks stop - i <= uriRun with polling; inner loop bounded by utf8.UTFMax (4)",
+
+	// internal/compiler
+	"compiler.fn.inLoop":            "walks control stack bounded by parser maxDepth",
+	"compiler.fn.exclusiveReads":    "regs slice is capped at 64 entries and operand descriptors are fixed small per-opcode tables; CFG worklist loop polls",
+	"compiler.trimBufs":             "free buffer slice length is bounded by simultaneous function nesting depth (parser maxDepth) as sibling functions reuse buffers",
+	"compiler.fn.constant":          "linear scan only runs while unmapped with at most maxScanned (16) constants",
+	"compiler.fn.key":               "linear scan and map promotion only run while unmapped with at most maxScanned+1 (17) keys",
+	"compiler.binding.unlink":       "walks shadowed binding chain of one name with at most one entry per open enclosing scope (bounded by parser maxDepth)",
+	"compiler.scope.lookup":         "walks shadowed binding chain within current function (bounded by parser maxDepth)",
+	"compiler.fn.lookupLocal":       "walks shadowed binding chain within current function (bounded by parser maxDepth)",
+	"compiler.fn.upvalIndex":        "walks enclosing function upvalue chain bounded by function nesting depth (parser maxDepth)",
+	"compiler.fn.evalScopesAround":  "walks enclosing function parent chain bounded by parser maxDepth",
+	"compiler.fn.dynDepth":          "walks enclosing function parent chain bounded by parser maxDepth",
+	"compiler.fn.logical":           "every iteration calls f.expr which polls via f.c.step()",
+	"compiler.fn.callSingle":        "every iteration calls f.expr which polls via f.c.step()",
+	"compiler.fn.finishCall":        "register padding loop runs at most 4 iterations; argument loop calls f.exprNew (f.c.step()) on every iteration except at most one regExpArg",
+	"compiler.fn.superCall":         "every iteration calls f.exprNew which polls via f.c.step()",
+	"compiler.fn.newExpr":           "every iteration calls f.exprNew which polls via f.c.step()",
+	"compiler.fn.objectLitFused":    "guarded by len(n.Properties) <= 4",
+	"compiler.fn.unobserved":        "walks control stack bounded by parser maxDepth",
+	"compiler.fn.findTarget":        "walks control stack bounded by parser maxDepth",
+	"compiler.fn.exit":              "walks control stack bounded by parser maxDepth",
+	"compiler.ctl.addPendingExit":   "linear scan and map promotion only run while pendingIdx is nil with at most 8 entries",
+	"compiler.fn.canTailCall":       "walks control stack bounded by parser maxDepth",
+	"compiler.fn.presizeNewObjects": "inner loop scans seen[:count] where seen is a fixed MaxInlineObjectValues (16) array; outer loops call f.c.step()",
+	"compiler.compiler.walk":        "every AST child loop invokes local closure w(...) which calls c.walk and c.step()",
+
+	// internal/parser
+	"parser.parser.parseExpression":       "every iteration advances via p.eat which calls p.next() and polls every pollTokens",
+	"parser.parser.parseObject":           "every iteration parses a property and advances via p.next() which polls every pollTokens",
+	"parser.parser.parseDecorators":       "every iteration calls p.parseDecorator which advances via p.next() and polls every pollTokens",
+	"parser.parser.scanNumber":            "guarded by len(text) <= 15",
+	"parser.parser.scanRadix":             "guarded by len(digits)*bits <= 64",
+	"parser.parser.scanString":            "inner run loop is bounded by limit <= lastPoll+pollBytes and outer loop polls every pollBytes",
+	"parser.parser.parseImportAttributes": "linear duplicate check and map promotion only run while seen is nil with at most 16 attributes",
+	"parser.scope.lookup":                 "linear scan only runs while s.index is nil with at most 16 names",
+	"parser.scope.add":                    "map promotion only runs once at len(s.names) == 17",
+	"parser.parser.declareVar":            "walks enclosing lexical scope chain bounded by parser maxDepth",
+	"parser.classState.declared":          "linear scan only runs while c.index is nil with at most 16 private names",
+	"parser.parser.privateDecl":           "map promotion only runs once at len(c.names) == 17",
+	"parser.keptScopes":                   "slice is capped to maxFreeScopes before the loop",
+	"parser.parser.parseStatementInner":   "walks active label stack bounded by parser maxDepth",
+	"parser.parser.markLoopLabels":        "marks consecutive labels on one loop bounded by parser maxDepth",
+	"parser.parser.parseBreakContinue":    "walks active label stack bounded by parser maxDepth",
+
+	// internal/regexp
+	"regexp.charSet.find":             "linear scan guarded by len(s) <= 8; binary search over disjoint Unicode ranges takes at most 21 iterations",
+	"regexp.setOf":                    "internal helper only called on fixed small rune lists for static character sets",
+	"regexp.fromTable":                "converts fixed static Go unicode.RangeTable entries",
+	"regexp.buildFolds":               "one-time sync.Once initialization over fixed Unicode/UCS-2 case-folding tables",
+	"regexp.foldClosure":              "iterates intersection with static Unicode case-folding table (bounded constant number of folding code points and equivalence classes of size <= 4)",
+	"regexp.newClass":                 "breaks as soon as s[i+1] >= 0x80 so both loops visit at most 128 ASCII code points",
+	"regexp.compiler.literalRun":      "only called from seq with len(run) capped at sourcePage",
+	"regexp.markLeads":                "iterates 4 fixed UTF-8 byte-length segments and byte range lead(a)..lead(b) (<= 256)",
+	"regexp.Matcher.skip":             "guarded by len(s)-pos <= scanChunk (longer inputs delegate to polled skipLong)",
+	"regexp.Matcher.skipLong":         "inner loops are chunked to stop <= pos+scanChunk and outer loop calls m.poll()",
+	"regexp.countUnits":               "only called from countUnitsPolled on slices of length <= scanChunk",
+	"regexp.Matcher.results":          "guarded by n <= pollInterval (larger capture arrays delegate to polled resultsSlow)",
+	"regexp.Matcher.prev":             "steps backward over UTF-8 continuation bytes (at most 3 iterations)",
+	"regexp.starASCIIScan":            "only called when limit-pos <= scanChunk",
+	"regexp.Matcher.star":             "only called when len(s)-pos <= scanChunk and repetition bounds <= scanChunk",
+	"regexp.parser.lookingAt":         "only called with 2-byte operators (&& and --)",
+	"regexp.mightBothParticipate":     "compares disjunction paths whose length is bounded by regexp parser maxDepth",
+	"regexp.parser.parseModifiers":    "accepts only distinct flags from {i, m, s} (at most 3 iterations per loop)",
+	"regexp.parser.hex":               "only called with fixed digit count n <= 4",
+	"regexp.generalCategory":          "iterates fixed 5-element slice of Control subcategories",
+	"regexp.script":                   "iterates fixed static unicode.Scripts map",
+	"regexp.lookupStringPropertyData": "cached per (name, folded) over the fixed set of 7 Unicode properties of strings",
+	"regexp.computeStringProperty":    "cached over the fixed set of 7 Unicode properties of strings",
+	"regexp.ParseFlags":               "rejects invalid or duplicate flags from the 8-letter flag set (at most 8 iterations)",
+
+	// internal/numconv
+	"numconv.PowBitLen":           "reads at most the top 3 words (k := max(0, len(w)-3))",
+	"numconv.reciprocal":          "adjusts Newton approximation whose error is bounded by a small constant number of units",
+	"numconv.quoRemRecip":         "adjusts reciprocal quotient estimate whose error is at most 2 units",
+	"numconv.ParseBigInt":         "decimal loop is guarded by len(s) <= 18",
+	"numconv.parseBigDigits":      "finds power-of-two split shift k where parseLeafDigits<<(k+1) < len(s) (<= 63 iterations)",
+	"numconv.formatPow2Digits":    "zero-pads within one fixed-size chunk of at most width <= formatLeafBits; outer loop polls",
+	"numconv.formatBigDigits":     "grows recips table to length k+1 where k <= 63 (logarithmic in bit length)",
+	"numconv.appendHalfUp":        "carry propagation over formatted IEEE 754 float64 digits bounded by NumberFormatBufSize",
+	"numconv.precisionFixed":      "writes at most 6 leading zeros for fixed-notation exponent e >= -6",
+	"numconv.exponent":            "parses IEEE 754 float64 decimal exponent (at most 3 digits)",
+	"numconv.fixExponent":         "skips leading zeros in IEEE 754 float64 decimal exponent (at most 2 digits)",
+	"numconv.ParseRadixDigits":    "breaks once n > (1<<53)/radix (at most 54 iterations)",
+	"numconv.parseClingerFast":    "guarded by len(str) <= 32 and mantissa <= MaxSafeInteger",
+	"numconv.formatPow2Radix":     "formats IEEE 754 float64 mantissa (<= 53 bits) and exponent in [-1074, 1023]",
+	"numconv.formatSmallRadix":    "bounded by fixed fracBuf[96] and uint64 integer part < 2^53",
+	"numconv.shortestRadixDigits": "refines IEEE 754 float64 radix grid starting near ulpExponent (bounded small constant iterations)",
+	"numconv.ParseSmallBigInt":    "guarded by len(str) <= poll.Interval and digit count <= 18",
+	"numconv.stripTrailingZeros":  "divides uint64 by 10^8 per iteration (at most 2 iterations)",
+	"numconv.formatDigitsU64":     "divides uint64 by 10^8 per iteration (at most 2 iterations)",
+	"numconv.skipRadixDigits":     "inner loop is chunked to scanStep and outer loop polls",
+	"numconv.skipZeros":           "inner loop is chunked to scanStep and outer loop polls",
+	"numconv.ParseDecimal":        "significant digits loop is capped at maxDecimalDigits (780); exponent loop multiplies by 10 until limit (at most 19 int64 digits)",
+
+	// internal/json
+	"json.skipSpace":               "inner loop is chunked to scanStep and outer loop polls",
+	"json.scanLiteral":             "word is a JSON keyword literal (true, false, null; len <= 5)",
+	"json.scanNumber":              "inline integer digit loop is capped at digits < 15; longer runs delegate to polled skipDigits",
+	"json.skipDigits":              "inner loop is chunked to scanStep and outer loop polls",
+	"json.scanString":              "inner loop is chunked to scanStep and outer loop polls",
+	"json.appendEscaped":           "only called on chunks of length <= quoteChunk (storage.PollChunk/8)",
+	"json.record.entry":            "linear scan only runs when r.index is nil, which holds at most 16 keys",
+	"json.Parser.close":            "linear deduplication branch only runs when len(keys) <= 16",
+	"json.reviver.internalize":     "every iteration recurses into r.internalize which calls cx.PollStep() on entry",
+	"json.cacheAt":                 "index is bounded by nesting depth <= maxDepth or cacheIdx < maxRetainedScratch",
+	"json.writer.appendQuote":      "processes quoteChunk bytes per iteration and calls w.pollOutput() which polls every storage.PollChunk bytes",
+	"json.writer.serialize":        "raw JSON loop copies storage.PollChunk bytes per iteration and calls w.pollOutput()",
+	"json.writer.enter":            "linear cycle scan and stackSet migration only run while !useStackSet with len(w.stack) <= stackSetThreshold+1 (129)",
+	"json.writer.newline":          "indentation depth n is bounded by JSON nesting maxDepth",
+	"json.writer.reverseBytes":     "inner loop is chunked to storage.PollChunk/2 and outer loop calls w.cx.Poll()",
+	"json.writer.appendPrimitives": "inner byte scan only runs on packed strings of length <= shortstrings.MaxBytes (15)",
+
+	// internal/temporal
+	"temporal.CalendarDateUntil":                             "year adjustment runs at most 2 iterations from two.Year-one.Year-sign and month adjustment runs at most 12 iterations",
+	"temporal.differenceZonedDateTime":                       "correction runs from 0 or 1 up to maxCorrection <= 2 (at most 3 iterations)",
+	"temporal.bubbleRelativeDuration":                        "iterates over at most 4 calendar date units (Year, Month, Week, Day)",
+	"temporal.InterpretISODateTimeOffset":                    "possible instants for one local date-time has at most 2 entries",
+	"temporal.appendPad":                                     "only called with fixed small width (2 or 6)",
+	"temporal.appendFractionalSeconds":                       "strips trailing zeros from at most 9 fractional nanosecond digits",
+	"temporal.clipArgs":                                      "iterates fixed small format args and backs up at most 3 UTF-8 continuation bytes",
+	"temporal.pow10":                                         "only called with n = 9 - digits (0 <= n <= 9)",
+	"temporal.scanner.digits":                                "only called with fixed ISO field widths n in {2, 4, 6}",
+	"temporal.scanner.fraction":                              "capped at p.i-start < 9 fractional digits",
+	"temporal.ParseISODateTime":                              "iterates fixed small grammar goal list (at most 5 goals)",
+	"temporal.ParseTemporalDurationString":                   "iterates fixed dateDesignators (4) and timeDesignators (3) with strictly advancing index; digit scanning polls",
+	"temporal.TimeZone.possibleEpochNanoseconds":             "validates instants for one local date-time (bounded by transitions within +-24h in tzdb)",
+	"temporal.TimeZone.namedEpochNanoseconds":                "scans IANA tzdb transitions within a 48-hour window around one local date-time",
+	"temporal.TimeZone.disambiguatePossibleEpochNanoseconds": "shifts past consecutive DST gaps in IANA tzdb",
+	"temporal.TimeZone.gapTransition":                        "scans IANA tzdb transitions within a 48-hour window around one local date-time",
+
+	// internal/localetag
+	"localetag.isAlpha":               "unexported helper only called on validated subtags of length <= 8",
+	"localetag.isDigit":               "unexported helper only called on validated subtags of length <= 3",
+	"localetag.isAlphanum":            "unexported helper only called on validated subtags of length <= 8",
+	"localetag.lowerPolled":           "unpolled branch is guarded by len(s) <= pollStep (when poller != nil) and chunked loop processes <= pollStep bytes per outer poll",
+	"localetag.IsType":                "inner subtag scan is capped at end-start <= 8 and outer loop polls via p.Steps",
+	"localetag.subtagScanner.advance": "subtag scan fails once i-start >= 8 so both loops run at most 8 iterations",
+	"localetag.HasDuplicate":          "map initialization loop only runs once when len(list) reaches short (8)",
+	"localetag.Tag.Keyword":           "called only on canonicalized tags with unique 2-character ASCII keys (<= 1296 entries)",
+	"localetag.Tag.WithKeyword":       "called only on canonicalized tags with unique 2-character ASCII keys (<= 1296 entries)",
+	"localetag.Tag.WithoutKeyword":    "called only on canonicalized tags with unique 2-character ASCII keys (<= 1296 entries)",
+
+	// intl/locale
+	"intl/locale.applyAlias":                "iterates over variants of a fixed CLDR language alias replacement",
+	"intl/locale.localeFromConfig":          "parses host locale configuration file and checks 3 fixed env keys",
+	"intl/locale.hostLocale":                "checks 3 fixed locale environment variables",
+	"intl/locale.isSubdivisionSuffix":       "checks at most 4 bytes of a subdivision suffix",
+	"intl/locale.CalendarsOf":               "iterates over fixed CLDR calendar preference list for a region",
+	"intl/locale.collationsOf":              "inner loop iterates over fixed CLDR collation list for a locale; outer parent-chain loop polls",
+	"intl/locale.NumberingSystems":          "copies fixed CLDR numbering system table (~70 entries)",
+	"intl/locale.WeekInfoOf":                "at most 7 iterations for days of the week",
+	"intl/locale.AddLikelySubtags":          "checks at most 4 likely-subtag lookup keys",
+	"intl/locale.RemoveLikelySubtags":       "tests 3 fixed trial LanguageIDs",
+	"intl/locale.NewMatcher":                "test-only constructor indexing an ordered subset of available CLDR locale identifiers",
+	"intl/locale.languageLocales.exactForm": "scans supported CLDR spellings of a single (language, script, region) tuple",
+	"intl/locale.likelyIndex.matchLanguage": "scans fixed CLDR supported locales for a single language",
+	"intl/locale.matcher.matchingLocale":    "scans fixed CLDR related-languages distance list for one language",
+	"intl/locale.LookupField":               "walks resolved CLDR locale parent chain (at most ~4 steps)",
+	"intl/locale.ResolveLocale":             "iterates over fixed ECMA-402 relevant extension keys (<= 5 keys)",
+	"intl/locale.systemLocale":              "scans NUL-terminated macOS CoreFoundation current locale identifier",
+
+	// intl/collate
+	"intl/collate.appendValue":                     "appends CEs from fixed UCA root expansion table for a single code point (<= 255)",
+	"intl/collate.appendImplicit":                  "scans fixed UCA implicit-weight range table",
+	"intl/collate.decodeTailoring":                 "decodes embedded static CLDR collation tailoring table once per locale",
+	"intl/collate.find":                            "walks resolved CLDR collation parent chain (at most ~4 steps)",
+	"intl/collate.defaultType":                     "walks resolved CLDR collation parent chain (at most ~4 steps)",
+	"intl/collate.tailoring.reorderCE":             "scans fixed CLDR tailoring script-reordering ranges",
+	"intl/collate.Collator.generate":               "inner loop processes CEs emitted for a single rune or numeric segment (<= 255); outer loop polls",
+	"intl/collate.appendNumericSegment":            "emits at most 254 numeric segment digits; preceding scan loop polls",
+	"intl/collate.rootCandidates.longestPrefix":    "scans fixed UCA root contractions for a single starter rune",
+	"intl/collate.rootCandidates.find":             "scans fixed UCA root contractions for a single starter rune",
+	"intl/collate.complexCandidates.longestPrefix": "scans fixed CLDR tailoring contractions for a single starter rune",
+	"intl/collate.complexCandidates.find":          "scans fixed CLDR tailoring contractions for a single starter rune",
+	"intl/collate.matchComplex":                    "scans fixed CLDR tailoring prefixed contractions for a single starter rune",
+	"intl/collate.compareBackwardsSecondary":       "every iteration polls via segment and lastWeight closures on non-empty slices",
+
+	// intl/calendar
+	"intl/calendar.init":                       "initializes 15 fixed built-in calendars at package init",
+	"intl/calendar.Lookup":                     "linear scan of 15 fixed built-in calendars",
+	"intl/calendar.Calendar.Date":              "scans months in a calendar year (<= 13 months)",
+	"intl/calendar.Calendar.eastAsianDate":     "scans months in an East Asian calendar year (<= 13 months)",
+	"intl/calendar.Calendar.era":               "scans 5 fixed Japanese eras",
+	"intl/calendar.Calendar.epochDays":         "sums days of preceding months in a calendar year (<= 12 months)",
+	"intl/calendar.Calendar.yearOfEra":         "scans 5 fixed Japanese eras",
+	"intl/calendar.Calendar.maxDaysInMonth":    "fixed 60-year window around 1972",
+	"intl/calendar.simpleEastAsianYear":        "advances across at most 3 pre-new-year and 13 in-year lunar months",
+	"intl/calendar.hebrew.yearOf":              "adjusts linear Hebrew year estimate by at most 1-2 years",
+	"intl/calendar.persian.yearOf":             "adjusts linear Persian year estimate by at most 1-2 years",
+	"intl/calendar.tabularHijri.yearOf":        "adjusts linear Hijri year estimate by at most 1-2 years",
+	"intl/calendar.umalqura.yearOf":            "adjusts tabular Hijri year estimate by at most 1-2 years",
+	"intl/calendar.Calendar.latestInISOYear":   "scans calendar years overlapping a single ISO year (<= 3 years)",
+	"intl/calendar.Calendar.referenceDay":      "scans fixed 1900..1972 and 1973..2035 reference year ranges (<= 140 years)",
+	"intl/calendar.Calendar.balanceMonths":     "adjusts mean-months-per-year estimate by a few years",
+	"intl/calendar.temporalCalendar.DateUntil": "adjusts year/month difference from within 2 years/months or 1 year (<= 14 steps)",
+
+	// intl/plural
+	"intl/plural.lookup":           "walks resolved CLDR locale parent chain (at most ~4 steps)",
+	"intl/plural.rules":            "parses fixed CLDR plural rule string for a locale (<= 5 categories, cached)",
+	"intl/plural.parseCondition":   "parses fixed CLDR plural rule or/and clauses (cached)",
+	"intl/plural.parseRelation":    "parses fixed CLDR plural rule relation ranges (cached)",
+	"intl/plural.trimLeftZeros":    "inner loop scans at most pollStep bytes per poll in outer loop",
+	"intl/plural.trimRightZeros":   "inner loop scans at most pollStep bytes per poll in outer loop",
+	"intl/plural.relation.matches": "checks fixed CLDR plural relation ranges for a single rule",
+	"intl/plural.Select":           "evaluates <= 5 CLDR plural rules for a locale; operand loops poll",
+	"intl/plural.Categories":       "iterates over 6 fixed plural categories and <= 5 locale rules",
+	"intl/plural.rangeTable":       "parses fixed CLDR plural range table (<= 36 entries, cached)",
+
+	// intl/number
+	"intl/number.newLocaleData":                 "walks resolved CLDR locale parent chain (at most ~4 steps)",
+	"intl/number.localeData.lookup":             "walks resolved CLDR locale parent chain (at most ~4 steps)",
+	"intl/number.localeData.currencySymbol":     "checks 2 numbering systems (locale default and latn)",
+	"intl/number.compact.exponentForMagnitude":  "scans magnitudes from min(mag, 19) down to 3 (<= 17 iterations)",
+	"intl/number.positiveSubpattern":            "scans fixed CLDR number pattern string",
+	"intl/number.skipDecimalDigits":             "inner loop scans at most scanStep bytes per poll in outer loop",
+	"intl/number.skipRadixDigits":               "inner loop scans at most scanStep bytes per poll in outer loop",
+	"intl/number.trimLeftZeros":                 "inner loop scans at most scanStep bytes per poll in outer loop",
+	"intl/number.trimRightZeros":                "inner loop scans at most scanStep bytes per poll in outer loop",
+	"intl/number.parseExponent":                 "guarded by len(e) <= maxExpDigits (16)",
+	"intl/number.mulSmall":                      "drains carry from small rounding increment (<= 4 decimal digits)",
+	"intl/number.toRawPrecision":                "trims at most maxP - minP trailing zeros (<= 20 significant digits)",
+	"intl/number.toRawFixed":                    "trims at most maxF - minF trailing zeros (<= 100 fraction digits)",
+	"intl/number.isZeroDecimal":                 "scans formatted scientific/compact decimal; exits within minIntDigits (<= 21) + maxFracDigits (<= 100) bytes",
+	"intl/number.withAffixOf":                   "copies tokens from fixed CLDR number pattern prefix/suffix",
+	"intl/number.Formatter.affixParts":          "converts tokens of a fixed CLDR number pattern affix",
+	"intl/number.appendAffixParts":              "iterates over fixed 3-element Part slice",
+	"intl/number.DigitsOf":                      "extracts 10 digits of a CLDR numbering system",
+	"intl/number.Formatter.writeTransliterated": "transliterates a single CLDR digit group (<= 4 digits); outer group loop polls",
+	"intl/number.subpattern.has":                "scans tokens of a fixed CLDR number subpattern",
+	"intl/number.splitUnquoted":                 "splits a fixed CLDR number pattern string",
+	"intl/number.parseSubpattern":               "parses a fixed CLDR number subpattern string",
+	"intl/number.parseAffix":                    "parses a fixed CLDR number affix string",
+	"intl/number.pattern.affix":                 "processes tokens of a fixed CLDR number pattern affix",
+	"intl/number.codePoints":                    "counts runes in fixed CLDR middle/outer affix parts (not digit parts)",
+
+	// intl/date
+	"intl/date.newLocaleData":                      "walks resolved CLDR locale parent chain (at most ~4 steps)",
+	"intl/date.localeData.lookupStatus":            "walks resolved CLDR locale parent chain (at most ~4 steps)",
+	"intl/date.localeData.calendar":                "checks <= 2 fixed CLDR calendar tables",
+	"intl/date.localeData.calendarFields":          "reads fixed CLDR calendar fields across <= 2 tables and <= ~4 parent locales",
+	"intl/date.sortedKeys":                         "copies keys of fixed CLDR date/interval format map for one locale",
+	"intl/date.Formatter.FormatLocaleText":         "concatenates parts of a fixed CLDR date-time pattern",
+	"intl/date.Formatter.Format":                   "post-processes parts of a fixed CLDR date-time pattern",
+	"intl/date.Formatter.formatItems":              "formats items of a fixed CLDR date-time pattern",
+	"intl/date.Formatter.formatFieldParts":         "formats items of a fixed CLDR date-time pattern",
+	"intl/date.Formatter.field":                    "pads fractional seconds to pattern S width (<= 3 digits)",
+	"intl/date.dayPeriodRulesOf":                   "walks resolved available CLDR locale subtags and parses fixed CLDR day period rules",
+	"intl/date.periodOfHour":                       "scans fixed CLDR day period rules for one locale (<= 8 rules)",
+	"intl/date.hasRule":                            "scans fixed CLDR day period rules for one locale (<= 8 rules)",
+	"intl/date.newGenerator":                       "loads fixed CLDR available formats for a locale/calendar (cached)",
+	"intl/date.generator.add":                      "deduplicates against fixed CLDR pattern list for one locale (cached)",
+	"intl/date.generator.bestRaw":                  "scores fixed CLDR patterns for one locale",
+	"intl/date.generator.mapHourLetters":           "maps hour letters of a bounded ECMA-402/CLDR skeleton",
+	"intl/date.generator.bestAppending":            "clears at least one bit of the 16-bit missing-fields mask per iteration",
+	"intl/date.generator.adjust":                   "adjusts items of a fixed CLDR date-time pattern",
+	"intl/date.newIntervalInfo":                    "loads fixed CLDR interval formats for a locale/calendar (cached)",
+	"intl/date.skeletonWidths":                     "counts letters in a bounded ECMA-402/CLDR date skeleton",
+	"intl/date.intervalInfo.bestSkeleton":          "scores fixed CLDR interval skeletons for one locale",
+	"intl/date.rangeFormat.normalizeHours":         "scans a bounded ECMA-402/CLDR date skeleton",
+	"intl/date.splitSkeleton":                      "splits a bounded ECMA-402/CLDR date skeleton",
+	"intl/date.splitInterval":                      "splits a fixed CLDR interval pattern",
+	"intl/date.adjustWidths":                       "adjusts field widths of a fixed CLDR interval pattern",
+	"intl/date.replaceUnquotedFields":              "checks 4 fixed letter replacements and updates a fixed CLDR interval pattern",
+	"intl/date.newRangeFormat":                     "iterates over fixed 3- or 4-element calendar field lists",
+	"intl/date.isFieldIgnored":                     "scans items of a fixed CLDR date pattern",
+	"intl/date.Formatter.flexibleDayPeriodDiffers": "scans items of a fixed CLDR date pattern",
+	"intl/date.Formatter.timeZoneDiffers":          "scans items of a fixed CLDR date pattern",
+	"intl/date.fallbackReversed":                   "scans fixed CLDR interval fallback message pattern",
+	"intl/date.Formatter.FormatRange":              "wraps parts of a fixed CLDR date-time pattern with shared source",
+	"intl/date.Formatter.fallback":                 "substitutes {0}/{1} in fixed CLDR interval fallback/dateTime pattern",
+	"intl/date.splitMessage":                       "splits fixed CLDR date-time message pattern on {0}/{1}",
+	"intl/date.mergeLiterals":                      "merges adjacent literal parts of a formatted date range",
+	"intl/date.withSources":                        "assigns startRange/endRange/shared sources over bounded date range parts",
+	"intl/date.hourCycleOf":                        "scans items of a fixed CLDR date-time pattern",
+	"intl/date.replaceHourCycle":                   "replaces hour letters in a fixed CLDR date-time pattern",
+	"intl/date.skeletonFor":                        "emits FractionalSecondDigits 'S' letters (<= 3)",
+	"intl/date.generator.timeStylePattern":         "rewrites hour letters in a fixed CLDR time-style skeleton",
+	"intl/date.Format.Components":                  "extracts ECMA-402 components from a fixed CLDR date-time pattern",
+	"intl/date.parsePattern":                       "parses a fixed CLDR date-time pattern or bounded skeleton",
+	"intl/date.appendItems":                        "appends items of a fixed CLDR date-time pattern",
+	"intl/date.pattern.hasField":                   "scans items of a fixed CLDR date-time pattern",
+	"intl/date.pattern.hasLiteralRune":             "scans items of a fixed CLDR date-time pattern",
+	"intl/date.pattern.String":                     "serializes items of a fixed CLDR date-time pattern",
+	"intl/date.quoteLiteral":                       "quotes a literal segment of a fixed CLDR date-time pattern",
+	"intl/date.substituteMessage":                  "substitutes {0}/{1}/{2} in fixed CLDR date-time message pattern",
+	"intl/date.formatMessage":                      "substitutes {0}/{1}/{2} in fixed CLDR GMT message pattern",
+	"intl/date.HourCycles":                         "scans fixed CLDR allowed hour symbols for a region (<= 4 entries)",
+	"intl/date.TemporalComponents":                 "iterates over fixed ECMA-402 Temporal date-time component lists (<= 9 items)",
+	"intl/date.Format.Adjust":                      "iterates over 11 fixed ECMA-402 component names and allowed subset",
+	"intl/date.canonicalIndex":                     "scans fixed fieldTypes table (~50 entries)",
+	"intl/date.newSkeletonItems":                   "processes items of a fixed CLDR pattern or bounded skeleton",
+	"intl/date.skeleton.base":                      "emits base letters for fixed fieldCount (16) skeleton fields",
+	"intl/date.skeleton.String":                    "emits letters for fixed fieldCount (16) skeleton fields",
+	"intl/date.countryOf":                          "builds zone-to-country map once over fixed IANA primary zones via sync.Once",
+	"intl/date.metazoneOf":                         "scans fixed CLDR metazone usage intervals for a single time zone",
+	"intl/date.zoneFormatter.gmt":                  "formats fixed CLDR GMT offset pattern (+HH:mm)",
+	"intl/date.padUint":                            "pads formatted date/time uint to width w (<= 4)",
+
+	// intl/displaynames
+	"intl/displaynames.Names.Language": "canonical tags have unique variants and exit on first unknown variant, bounding iterations by fixed CLDR variant table",
+	"intl/displaynames.replacePair":    "substitutes {0}/{1} in fixed CLDR locale display pattern",
+
+	// intl/list
+	"intl/list.nextPlaceable":      "scans fixed CLDR list pattern string",
+	"intl/list.parseNestedPattern": "parses fixed CLDR list pattern string",
+	"intl/list.appendNestedPieces": "appends pieces of a fixed CLDR list pattern (<= 3 pieces)",
+	"intl/list.deconstruct":        "deconstructs fixed CLDR list pattern string",
+
+	// intl/duration
+	"intl/duration.Duration.sign":           "scans 10 fixed duration unit fields",
+	"intl/duration.withUnit":                "tags parts of a single formatted float64 duration unit",
+	"intl/duration.Formatter.formatNumeric": "tags parts of a single ungrouped numeric duration unit (<= 5 parts)",
+	"intl/duration.Formatter.listParts":     "formats list of at most 10 duration units",
+
+	// intl/segment
+	"intl/segment.appendCJBreaks":      "inner loops bounded by maxWord constant; outer loop polls",
+	"intl/segment.loadTrie":            "decompresses embedded static word-break dictionary once per process via sync.OnceValue",
+	"intl/segment.wordTrie.candidates": "walks fixed dictionary wordTrie; bounded by trie depth (max word length)",
+	"intl/segment.wordTrie.chooseWord": "iterates over dictionary word candidates at one position (bounded by trie depth)",
+
+	// builtin/intl
+	"builtin/intl.createCollator":                    "iterates over 3 fixed caseFirst values",
+	"builtin/intl.lastStarter":                       "scans backward within a single caseChunk (<= 65536 bytes); outer chunk loop polls",
+	"builtin/intl.createDateTimeFormat":              "iterates over 11 fixed ECMA-402 DateTimeFormat component options",
+	"builtin/intl.dateTimeFormatData.formatDateTime": "concatenates parts of a fixed CLDR date-time pattern",
+	"builtin/intl.dateTimeFormatFormatRange":         "concatenates parts of a fixed CLDR date-time range pattern",
+	"builtin/intl.isASCII":                           "only called on 2-, 3-, or 4-byte region/script codes",
+	"builtin/intl.toDurationRecord":                  "reads 10 fixed ECMA-402 duration fields",
+	"builtin/intl.durationFormatData.format":         "concatenates parts of a formatted duration (<= 10 units)",
+	"builtin/intl.greekUpper":                        "iterates over NFD combining marks of a single rune (<= 4 marks); outer loop polls",
+	"builtin/intl.intlSupportedValuesOf":             "copies fixed CLDR currency code table (~300 entries)",
+	"builtin/intl.listFormatFormat":                  "backs up at most 3 UTF-8/WTF-8 continuation bytes; outer chunk loop polls",
+	"builtin/intl.resolvedOptions":                   "populates fixed small list of resolvedOptions key-value pairs (<= 16 pairs)",
+	"builtin/intl.asciiLower":                        "chunked inner loops bounded by chunk (<= 65536 bytes); outer loop polls",
+	"builtin/intl.parseVariants":                     "inner loop scans at most 9 bytes per variant subtag; outer loop polls",
+	"builtin/intl.newLocale":                         "merges at most 7 Intl.Locale option keywords into tag",
+	"builtin/intl.localeGetWeekInfo":                 "copies at most 7 weekend day numbers",
+	"builtin/intl.relativeTimeFormatData.partition":  "substitutes formatted float64 parts into fixed CLDR relative-time pattern",
+	"builtin/intl.relativeTimeFormatFormat":          "concatenates parts of a single formatted relative time",
+	"builtin/intl.segmentsData.unitToByte":           "binary-searches checkpoint table then scans within one segmentBlockBytes (4096-byte) block",
+	"builtin/intl.segmentsData.byteToUnit":           "binary-searches checkpoint table then scans within one segmentBlockBytes (4096-byte) block",
+}
+
+// TestRuntimeLoopPolling enforces default-deny loop polling across JS-input-facing runtime
+// packages. Every ForStmt and RangeStmt must either call a recognized polling function/method
+// (or 1-hop polling helper), have a provably bounded iteration count in AST/types, or belong
+// to a function in unpolledLoopAllowlist with an explicit constant/structural bound.
+func TestRuntimeLoopPolling(t *testing.T) {
+	for name, reason := range unpolledLoopAllowlist {
+		lower := strings.ToLower(reason)
+		if strings.Contains(lower, "fast path") || strings.Contains(lower, "convenience") {
+			t.Errorf("unpolledLoopAllowlist[%q] uses forbidden justification %q", name, reason)
+		}
+	}
+
+	prog := checkProgram(t, "../../...")
+
+	// Core polling functions and methods.
+	corePollFuncs := map[types.Object]bool{}
+	for _, name := range []string{
+		"agent.Poll",
+		"agent.PollAt",
+		"agent.PollStep",
+		"Poller.Poll",
+		"Poller.PollAtIndex",
+		"ExecutionContext.proxyEnter",
+		"ExecutionContext.pushNative",
+		"agent.pushFrame",
+	} {
+		for _, obj := range prog.function(t, name) {
+			corePollFuncs[used(obj)] = true
+		}
+	}
+	for _, fn := range pollPacerMethods(t, prog) {
+		corePollFuncs[used(fn)] = true
+	}
+	for _, p := range prog.pkgs {
+		if p.path != modulePath+"/internal/poll" {
+			continue
+		}
+		if tn, ok := p.pkg.Scope().Lookup("Poller").(*types.TypeName); ok {
+			if iface, ok := tn.Type().Underlying().(*types.Interface); ok {
+				for m := range iface.Methods() {
+					if m.Name() == "Poll" {
+						corePollFuncs[used(m)] = true
+					}
+				}
+			}
+		}
+		if tn, ok := p.pkg.Scope().Lookup("Func").(*types.TypeName); ok {
+			if named, ok := tn.Type().(*types.Named); ok {
+				for m := range named.Methods() {
+					if m.Name() == "Poll" {
+						corePollFuncs[used(m)] = true
+					}
+				}
+			}
+		}
+		break
+	}
+
+	// Package-local step/enter pollers.
+	pollStepNames := map[string]bool{
+		"parser.parser.step":      true,
+		"parser.parser.enter":     true,
+		"compiler.compiler.step":  true,
+		"localetag.pacer.step":    true,
+		"intl/collate.pacer.step": true,
+		"intl/number.callPoll":    true,
+		"numconv.callPoll":        true,
+		"json.Parser.step":        true,
+		"json.writer.step":        true,
+		"regexp.compiler.step":    true,
+		"regexp.parser.step":      true,
+		"regexp.Matcher.poll":     true,
+		"regexp.Matcher.step":     true,
+		"ekuma.valueOfState.step": true,
+	}
+
+	calleeIdent := func(expr ast.Expr) *ast.Ident {
+		switch fun := ast.Unparen(expr).(type) {
+		case *ast.Ident:
+			return fun
+		case *ast.SelectorExpr:
+			return fun.Sel
+		case *ast.IndexExpr:
+			switch x := ast.Unparen(fun.X).(type) {
+			case *ast.Ident:
+				return x
+			case *ast.SelectorExpr:
+				return x.Sel
+			}
+		case *ast.IndexListExpr:
+			switch x := ast.Unparen(fun.X).(type) {
+			case *ast.Ident:
+				return x
+			case *ast.SelectorExpr:
+				return x.Sel
+			}
+		}
+		return nil
+	}
+
+	isDirectPollCall := func(p *checkedPackage, call *ast.CallExpr, pollSet map[types.Object]bool) bool {
+		id := calleeIdent(call.Fun)
+		if id == nil {
+			return false
+		}
+		obj := used(p.info.Uses[id])
+		if pollSet[obj] {
+			return true
+		}
+		// Calling a func() parameter, variable, or field named poll counts as polling.
+		if v, ok := obj.(*types.Var); ok && v.Name() == "poll" {
+			if sig, ok := v.Type().Underlying().(*types.Signature); ok && sig.Params().Len() == 0 && sig.Results().Len() == 0 {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Register package-local step/enter pollers into corePollFuncs.
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !strings.HasPrefix(p.path, modulePath) {
+			continue
+		}
+		for _, file := range p.files {
+			if p.isValidationFile(file) {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				fobj, ok := p.info.Defs[fn.Name].(*types.Func)
+				if !ok {
+					continue
+				}
+				if pollStepNames[shortOwner(p, fn)] {
+					corePollFuncs[used(fobj)] = true
+				}
+			}
+		}
+	}
+
+	// Build 1-hop polling helper set: functions whose body directly calls a core poller.
+	pollFuncs := maps.Clone(corePollFuncs)
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !strings.HasPrefix(p.path, modulePath) {
+			continue
+		}
+		for _, file := range p.files {
+			if p.isValidationFile(file) {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				fobj, ok := p.info.Defs[fn.Name].(*types.Func)
+				if !ok {
+					continue
+				}
+				hasCorePoll := false
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					if hasCorePoll {
+						return false
+					}
+					if _, isLit := n.(*ast.FuncLit); isLit {
+						return false
+					}
+					if call, ok := n.(*ast.CallExpr); ok && isDirectPollCall(p, call, corePollFuncs) {
+						hasCorePoll = true
+						return false
+					}
+					return true
+				})
+				if hasCorePoll {
+					pollFuncs[used(fobj)] = true
+				}
+			}
+		}
+	}
+
+	constIntVal := func(p *checkedPackage, expr ast.Expr) (int64, bool) {
+		if expr == nil {
+			return 0, false
+		}
+		tv, ok := p.info.Types[expr]
+		if !ok || tv.Value == nil || tv.Value.Kind() != constant.Int {
+			return 0, false
+		}
+		return constant.Int64Val(tv.Value)
+	}
+
+	fixedArrayBound := func(p *checkedPackage, expr ast.Expr) (int64, bool) {
+		if expr == nil {
+			return 0, false
+		}
+		t := p.info.TypeOf(expr)
+		if t == nil {
+			return 0, false
+		}
+		t = types.Unalias(t)
+		if ptr, ok := t.(*types.Pointer); ok {
+			t = types.Unalias(ptr.Elem())
+		}
+		if arr, ok := t.(*types.Array); ok {
+			return arr.Len(), true
+		}
+		// Constant string literal (e.g. for _, c := range "abc")
+		if tv, ok := p.info.Types[expr]; ok && tv.Value != nil && tv.Value.Kind() == constant.String {
+			return int64(len(constant.StringVal(tv.Value))), true
+		}
+		return 0, false
+	}
+
+	isSmallConstExpr := func(p *checkedPackage, expr ast.Expr, limit int64) bool {
+		if v, ok := constIntVal(p, expr); ok && v >= 0 && v <= limit {
+			return true
+		}
+		// len(fixedArray)
+		if call, ok := ast.Unparen(expr).(*ast.CallExpr); ok && len(call.Args) == 1 {
+			if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+				if bi, ok := p.info.Uses[id].(*types.Builtin); ok && bi.Name() == "len" {
+					if n, ok := fixedArrayBound(p, call.Args[0]); ok && n <= limit {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+
+	// Checks whether expr is bounded by <= limit (either constant, len(fixedArray), or min(..., <= limit)).
+	var isBoundedBy func(p *checkedPackage, expr ast.Expr, limit int64, blockVars map[*types.Var]ast.Expr, depth int) bool
+	isBoundedBy = func(p *checkedPackage, expr ast.Expr, limit int64, blockVars map[*types.Var]ast.Expr, depth int) bool {
+		if expr == nil || depth > 4 {
+			return false
+		}
+		expr = ast.Unparen(expr)
+		if isSmallConstExpr(p, expr, limit) {
+			return true
+		}
+		if id, ok := expr.(*ast.Ident); ok {
+			if v, ok := p.info.Uses[id].(*types.Var); ok && blockVars[v] != nil {
+				return isBoundedBy(p, blockVars[v], limit, blockVars, depth+1)
+			}
+			return false
+		}
+		if call, ok := expr.(*ast.CallExpr); ok {
+			if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+				if bi, ok := p.info.Uses[id].(*types.Builtin); ok {
+					switch bi.Name() {
+					case "min":
+						for _, arg := range call.Args {
+							if isBoundedBy(p, arg, limit, blockVars, depth+1) {
+								return true
+							}
+						}
+					case "len":
+						if len(call.Args) == 1 {
+							if n, ok := fixedArrayBound(p, call.Args[0]); ok && n <= limit {
+								return true
+							}
+						}
+					}
+				}
+			}
+		}
+		return false
+	}
+
+	// Checks whether expr is base + K (or min(base + K, ...)) where K <= limit.
+	isOffsetBounded := func(p *checkedPackage, base ast.Expr, bound ast.Expr, limit int64, blockVars map[*types.Var]ast.Expr) bool {
+		baseID, baseIsID := ast.Unparen(base).(*ast.Ident)
+		var baseVar *types.Var
+		if baseIsID {
+			baseVar, _ = p.info.Uses[baseID].(*types.Var)
+		}
+		var check func(e ast.Expr, depth int) bool
+		check = func(e ast.Expr, depth int) bool {
+			if e == nil || depth > 4 {
+				return false
+			}
+			e = ast.Unparen(e)
+			if id, ok := e.(*ast.Ident); ok {
+				if v, ok := p.info.Uses[id].(*types.Var); ok && blockVars[v] != nil {
+					return check(blockVars[v], depth+1)
+				}
+				return false
+			}
+			if call, ok := e.(*ast.CallExpr); ok {
+				if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+					if bi, ok := p.info.Uses[id].(*types.Builtin); ok && bi.Name() == "min" {
+						for _, arg := range call.Args {
+							if check(arg, depth+1) {
+								return true
+							}
+						}
+					}
+				}
+				return false
+			}
+			if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == token.ADD {
+				// base + delta or delta + base
+				matchesBase := func(side ast.Expr) bool {
+					if baseVar == nil {
+						return false
+					}
+					if sid, ok := ast.Unparen(side).(*ast.Ident); ok {
+						return p.info.Uses[sid] == baseVar
+					}
+					return false
+				}
+				if matchesBase(bin.X) && isBoundedBy(p, bin.Y, limit, blockVars, 0) {
+					return true
+				}
+				if matchesBase(bin.Y) && isBoundedBy(p, bin.X, limit, blockVars, 0) {
+					return true
+				}
+			}
+			return false
+		}
+		return check(bound, 0)
+	}
+
+	// Checks whether expr is a slice expression s[lo:hi] bounded to <= maxChunk in the same block.
+	isChunkReslice := func(p *checkedPackage, sliceExpr *ast.SliceExpr, blockVars map[*types.Var]ast.Expr) bool {
+		const maxChunk = int64(storage.PollChunk)
+		if sliceExpr.High == nil {
+			return false
+		}
+		if sliceExpr.Low == nil {
+			if isBoundedBy(p, sliceExpr.High, maxChunk, blockVars, 0) {
+				return true
+			}
+		} else if isOffsetBounded(p, sliceExpr.Low, sliceExpr.High, maxChunk, blockVars) {
+			return true
+		}
+		if hi, ok := constIntVal(p, sliceExpr.High); ok && hi <= maxChunk {
+			return true
+		}
+		return false
+	}
+
+	isChunkSliceExpr := func(p *checkedPackage, expr ast.Expr, blockVars map[*types.Var]ast.Expr) bool {
+		expr = ast.Unparen(expr)
+		if se, ok := expr.(*ast.SliceExpr); ok && isChunkReslice(p, se, blockVars) {
+			return true
+		}
+		if id, ok := expr.(*ast.Ident); ok {
+			if v, ok := p.info.Uses[id].(*types.Var); ok && blockVars[v] != nil {
+				if se, ok := ast.Unparen(blockVars[v]).(*ast.SliceExpr); ok && isChunkReslice(p, se, blockVars) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	// Flatten top-level && conjuncts in a condition expression.
+	var conjuncts func(e ast.Expr) []ast.Expr
+	conjuncts = func(e ast.Expr) []ast.Expr {
+		e = ast.Unparen(e)
+		if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == token.LAND {
+			return append(conjuncts(bin.X), conjuncts(bin.Y)...)
+		}
+		return []ast.Expr{e}
+	}
+
+	isProvablyBoundedLoop := func(p *checkedPackage, loop ast.Node, blockVars map[*types.Var]ast.Expr) bool {
+		const maxIter = int64(poll.Interval)
+		switch l := loop.(type) {
+		case *ast.RangeStmt:
+			if n, ok := fixedArrayBound(p, l.X); ok && n <= maxIter {
+				return true
+			}
+			if isBoundedBy(p, l.X, maxIter, blockVars, 0) {
+				return true
+			}
+			if isChunkSliceExpr(p, l.X, blockVars) {
+				return true
+			}
+			return false
+		case *ast.ForStmt:
+			if l.Init == nil || l.Cond == nil || l.Post == nil {
+				return false
+			}
+			initAssign, ok := l.Init.(*ast.AssignStmt)
+			if !ok || len(initAssign.Lhs) != 1 || len(initAssign.Rhs) != 1 {
+				return false
+			}
+			initID, ok := ast.Unparen(initAssign.Lhs[0]).(*ast.Ident)
+			if !ok {
+				return false
+			}
+			var loopVar *types.Var
+			if def, ok := p.info.Defs[initID].(*types.Var); ok {
+				loopVar = def
+			} else if use, ok := p.info.Uses[initID].(*types.Var); ok {
+				loopVar = use
+			}
+			if loopVar == nil {
+				return false
+			}
+			initVal, initIsConst := constIntVal(p, initAssign.Rhs[0])
+
+			incOK := false
+			decOK := false
+			switch post := l.Post.(type) {
+			case *ast.IncDecStmt:
+				if pid, ok := ast.Unparen(post.X).(*ast.Ident); ok && p.info.Uses[pid] == loopVar {
+					incOK = post.Tok == token.INC
+					decOK = post.Tok == token.DEC
+				}
+			case *ast.AssignStmt:
+				if len(post.Lhs) == 1 && len(post.Rhs) == 1 {
+					if pid, ok := ast.Unparen(post.Lhs[0]).(*ast.Ident); ok && p.info.Uses[pid] == loopVar {
+						if step, ok := constIntVal(p, post.Rhs[0]); ok && step > 0 {
+							incOK = post.Tok == token.ADD_ASSIGN
+							decOK = post.Tok == token.SUB_ASSIGN
+						}
+					}
+				}
+			}
+
+			for _, conj := range conjuncts(l.Cond) {
+				condBin, ok := ast.Unparen(conj).(*ast.BinaryExpr)
+				if !ok {
+					continue
+				}
+				lhsID, ok := ast.Unparen(condBin.X).(*ast.Ident)
+				if !ok || p.info.Uses[lhsID] != loopVar {
+					continue
+				}
+				switch condBin.Op {
+				case token.LSS, token.LEQ:
+					if !incOK {
+						continue
+					}
+					if initIsConst {
+						if bound, ok := constIntVal(p, condBin.Y); ok {
+							span := bound - initVal
+							if condBin.Op == token.LEQ {
+								span++
+							}
+							if span >= 0 && span <= maxIter {
+								return true
+							}
+						}
+						if initVal >= 0 && isBoundedBy(p, condBin.Y, maxIter, blockVars, 0) {
+							return true
+						}
+						if initVal >= 0 {
+							if call, ok := ast.Unparen(condBin.Y).(*ast.CallExpr); ok && len(call.Args) == 1 {
+								if cid, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+									if bi, ok := p.info.Uses[cid].(*types.Builtin); ok && bi.Name() == "len" && isChunkSliceExpr(p, call.Args[0], blockVars) {
+										return true
+									}
+								}
+							}
+						}
+					}
+					// for i := base; i < end; i++ where end = min(base+K, ...)
+					if isOffsetBounded(p, initAssign.Rhs[0], condBin.Y, maxIter, blockVars) {
+						return true
+					}
+				case token.GTR, token.GEQ:
+					if !decOK {
+						continue
+					}
+					if initIsConst {
+						if bound, ok := constIntVal(p, condBin.Y); ok {
+							span := initVal - bound
+							if condBin.Op == token.GEQ {
+								span++
+							}
+							if span >= 0 && span <= maxIter {
+								return true
+							}
+						}
+					}
+				}
+			}
+		}
+		return false
+	}
+
+	loopPolls := func(p *checkedPackage, loop ast.Node) bool {
+		var roots []ast.Node
+		switch l := loop.(type) {
+		case *ast.ForStmt:
+			roots = []ast.Node{l.Init, l.Cond, l.Post, l.Body}
+		case *ast.RangeStmt:
+			roots = []ast.Node{l.X, l.Body}
+		}
+		polled := false
+		for _, root := range roots {
+			if root == nil || polled {
+				continue
+			}
+			ast.Inspect(root, func(n ast.Node) bool {
+				if polled {
+					return false
+				}
+				if n != root {
+					switch n.(type) {
+					case *ast.FuncLit:
+						return false
+					}
+				}
+				if call, ok := n.(*ast.CallExpr); ok && isDirectPollCall(p, call, pollFuncs) {
+					polled = true
+					return false
+				}
+				return true
+			})
+		}
+		return polled
+	}
+
+	usedAllow := map[string]bool{}
+	var unpolledCount int
+
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !isLoopPollingTargetPkg(p.path) {
+			continue
+		}
+		for _, file := range p.files {
+			if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				owner := shortOwner(p, fn)
+
+				var walkBlock func(stmts []ast.Stmt, parentVars map[*types.Var]ast.Expr)
+				walkBlock = func(stmts []ast.Stmt, parentVars map[*types.Var]ast.Expr) {
+					blockVars := maps.Clone(parentVars)
+					if blockVars == nil {
+						blockVars = map[*types.Var]ast.Expr{}
+					}
+					for _, stmt := range stmts {
+						if as, ok := stmt.(*ast.AssignStmt); ok && len(as.Lhs) == len(as.Rhs) {
+							for j, lhs := range as.Lhs {
+								if id, ok := ast.Unparen(lhs).(*ast.Ident); ok {
+									if v, ok := p.info.Defs[id].(*types.Var); ok {
+										blockVars[v] = as.Rhs[j]
+									} else if v, ok := p.info.Uses[id].(*types.Var); ok {
+										blockVars[v] = as.Rhs[j]
+									}
+								}
+							}
+						}
+						switch s := stmt.(type) {
+						case *ast.ForStmt:
+							if !loopPolls(p, s) && !isProvablyBoundedLoop(p, s, blockVars) {
+								if unpolledLoopAllowlist[owner] != "" {
+									usedAllow[owner] = true
+								} else {
+									unpolledCount++
+									t.Errorf("%v: %s has unpolled for loop", p.fset.Position(s.Pos()), owner)
+								}
+							}
+							walkBlock(s.Body.List, blockVars)
+						case *ast.RangeStmt:
+							if !loopPolls(p, s) && !isProvablyBoundedLoop(p, s, blockVars) {
+								if unpolledLoopAllowlist[owner] != "" {
+									usedAllow[owner] = true
+								} else {
+									unpolledCount++
+									t.Errorf("%v: %s has unpolled range loop", p.fset.Position(s.Pos()), owner)
+								}
+							}
+							walkBlock(s.Body.List, blockVars)
+						case *ast.BlockStmt:
+							walkBlock(s.List, blockVars)
+						case *ast.IfStmt:
+							walkBlock(s.Body.List, blockVars)
+							if s.Else != nil {
+								walkBlock([]ast.Stmt{s.Else}, blockVars)
+							}
+						case *ast.SwitchStmt:
+							walkBlock(s.Body.List, blockVars)
+						case *ast.TypeSwitchStmt:
+							walkBlock(s.Body.List, blockVars)
+						case *ast.CaseClause:
+							walkBlock(s.Body, blockVars)
+						case *ast.SelectStmt:
+							walkBlock(s.Body.List, blockVars)
+						case *ast.CommClause:
+							walkBlock(s.Body, blockVars)
+						case *ast.LabeledStmt:
+							walkBlock([]ast.Stmt{s.Stmt}, blockVars)
+						default:
+							// Also inspect FuncLits inside statements.
+							ast.Inspect(stmt, func(n ast.Node) bool {
+								if lit, ok := n.(*ast.FuncLit); ok && lit.Body != nil {
+									walkBlock(lit.Body.List, nil)
+									return false
+								}
+								return true
+							})
+						}
+					}
+				}
+				walkBlock(fn.Body.List, nil)
+			}
+		}
+	}
+	if unpolledCount > 0 {
+		t.Logf("total unpolled loops flagged: %d", unpolledCount)
+	}
+	for _, name := range slices.Sorted(maps.Keys(unpolledLoopAllowlist)) {
+		if !usedAllow[name] {
+			t.Errorf("%s needs no unpolledLoopAllowlist entry", name)
+		}
+	}
+}
+
+// dynamicValueSliceAllowlist lists non-test functions outside internal/storage whose dynamic
+// make([]storage.Value, ...) calls have been audited for MaxValueSliceLen and upfront-alloc caps.
+var dynamicValueSliceAllowlist = map[string]string{
+	"ekuma.VM.objectOfUnpolled":                "context-free ValueOf bounded by maxValueElements",
+	"ekuma.VM.objectOfPolled":                  "bounded by maxValueElements",
+	"ekuma.VM.mapProperties":                   "bounded by maxValueElements",
+	"collection.Table.Keys":                    "bounded by collection.MaxEntries",
+	"engine.ExecutionContext.TakeValueScratch": "scratch pool bounded by caller <= MaxValueSliceLen",
+	"engine.newGenerator":                      "bounded by bytecode register count (fp.Nregs()+1 <= 65536)",
+	"engine.agent.growStack":                   "VM value stack growth bounded by maxStack",
+	"engine.agent.releaseStack":                "VM value stack shrink bounded by ag.sp+stackHeadroom",
+	"engine.agent.exec":                        "simple-new wrapper bounded by MaxInlineObjectValues",
+	"engine.ExecutionContext.linkFunc":         "template literal cooked/raw slices bounded by parser AST",
+	"engine.ExecutionContext.indexString":      "bounded by indexStringCount (1024)",
+	"builtin/intl.localeGetWeekInfo":           "bounded by <= 7 weekday entries",
+}
+
+// bulkBuiltinAllowlist lists non-test functions in JS-input-facing runtime packages whose direct
+// copy(...) or clear(...) calls outside chunked loops/fixed arrays have been audited.
+var bulkBuiltinAllowlist = map[string]string{
+	// ekuma
+	"ekuma.CopyBytesToGo":     "context-free Go host API without poller",
+	"ekuma.CopyBytesToJS":     "context-free Go host API without poller",
+	"ekuma.VM.leaveContainer": "defer cleanup; vm.valuePath bounded by container nesting depth",
+	"ekuma.VM.dropArgs":       "defer cleanup on host function return/unwind",
+	"ekuma.VM.withArgs":       "defer cleanup on Go-to-JS call return/unwind",
+
+	// internal/numconv
+	"numconv.quoRemAbs":       "copies at most one divisor-width word chunk per polled division iteration",
+	"numconv.appendHalfUp":    "shifts IEEE-754 float64 decimal digits (<= ~420 bytes)",
+	"numconv.precisionFixed":  "rewrites toPrecision float64 digits (p <= 100, -6 <= e < p, <= ~110 bytes)",
+	"numconv.formatPow2Radix": "copies from stack-allocated [64]byte mantissa digits (<= 64 bytes)",
+
+	// internal/regexp
+	"regexp.Matcher.growStack": "bounded by m.maxStack (defaultMaxStack = 2<<20 frames)",
+	"regexp.Matcher.repEnd":    "bounded by m.maxStack (defaultMaxStack = 2<<20 frames) after polled backward scan",
+
+	// internal/storage
+	"storage.ArrayBuilder.appendSlow":        "guarded by n < PollChunk and n < MaxPresizedElems",
+	"storage.RealmPart.PrependElements":      "guarded by n <= PollChunk && k <= PollChunk",
+	"storage.Object.removeFirstElement":      "guarded by n < shiftCopyElems",
+	"storage.RealmPart.CopyElementsSpliced":  "guarded by newLen <= MaxInlineObjectValues",
+	"storage.RealmPart.spliceInts":           "else branch guarded by len(tail) <= PollChunk",
+	"storage.RealmPart.spliceNums":           "else branch guarded by len(tail) <= PollChunk",
+	"storage.RealmPart.spliceBoxed":          "else branch guarded by n-start-del <= PollChunk and k <= PollChunk",
+	"storage.spareWrite.release":             "defer cleanup on interruption unwind",
+	"storage.RealmPart.NewArrayCopyOfLength": "called only with n <= MaxInlineObjectValues (16)",
+	"storage.Poller.CopyBufferBytes":         "guarded by n <= PollChunk or chunked loop at PollChunk with p.Poll()",
+	"storage.readBytes":                      "private chunk helper called only from CopyBufferBytes with len(dst) <= PollChunk",
+	"storage.copyWithOneShared":              "private chunk helper called only from CopyBufferBytes with n <= PollChunk",
+	"storage.writeBytes":                     "private chunk helper called only from CopyBufferBytes with len(src) <= PollChunk",
+	"storage.copyWithin":                     "private chunk helper called only from CopyBufferBytes with n <= PollChunk",
+	"storage.NewBigIntFromWords":             "copies inline BigInt magnitude of at most BigIntInlineWords+1 words",
+	"storage.Value.AccumulateBigInt":         "copies inline BigInt magnitude of at most BigIntInlineWords+1 words",
+	"storage.StringBuf.growDouble":           "called only when cap(b.buf) < maxDoubleCap (1<<20 == PollChunk)",
+	"storage.PropCache.RememberRead":         "clears fixed-size inline cache map (len < 64)",
+	"storage.NewObjectLit":                   "copies at most maxInstanceSlots (16) slots",
+	"storage.Copy":                           "polled bulk copy helper itself; final copy has len <= PollChunk",
+	"storage.copyWithinPolled":               "polled bulk copyWithin helper itself; each copy has len <= PollChunk",
+	"storage.Object.TakeDataProperties":      "guarded by ne <= PollChunk and non-private shared shape count (<= PrivateShapeThreshold)",
+	"storage.RealmPart.CloneOrdinaryObject":  "guarded by ne <= PollChunk and non-private shared shape count (<= PrivateShapeThreshold)",
+	"storage.RealmPart.PlainEnumerableOwn":   "non-private shared shape count (<= PrivateShapeThreshold)",
+	"storage.Shape.AppendEnumerableKeys":     "called only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)",
+	"storage.Object.compactUnpolled":         "called only from shareShape during FinishBuiltins realm initialization",
+	"storage.SortUint32":                     "clears fixed 1<<16 radix histogram slice",
+	"storage.Object.leaveElems":              "pinnedElems is set only on bounded inline/combined storage (<= PollChunk)",
+	"storage.Object.removeSlot":              "called only when deleting from non-private shared shapes (<= PrivateShapeThreshold)",
+	"storage.appendValueSlow":                "AppendValue slow growth bounded by maxDenseValueSliceLen without poller parameter",
+	"storage.resizeBytes":                    "ArrayBuffer.Resize/Grow bounded by MaxBufferLength without poller field",
+	"storage.dequeBuf.grow":                  "string concat deque buffer bounded by MaxStringLength without poller field",
+	"storage.dequeBuf.Prepend":               "string concat deque buffer bounded by MaxStringLength without poller field",
+	"storage.dequeBuf.Append":                "string concat deque buffer bounded by MaxStringLength without poller field",
+	"storage.dequeBuf.Wrap":                  "string concat deque buffer bounded by MaxStringLength without poller field",
+	"storage.Truncated":                      "generic slice tail-zeroing helper used across bounded callers",
+	"storage.Object.leaveSlots":              "reachable from context-free VM.ValueOf; clears detached slot storage",
+	"storage.Object.appendNum":               "guarded by n < PollChunk; larger growths use appendPolled and shared copies use Copy",
+
+	// internal/collection
+	"collection.Table.resizeSmall":   "bounded by blockSize (128)",
+	"collection.Table.resizeStorage": "block pointer slice bounded by maxEntries/blockSize (1<<17 << PollChunk); small bounded by blockSize (128)",
+	"collection.Table.trimBlocks":    "block pointer slice bounded by maxEntries/blockSize (1<<17 << PollChunk)",
+
+	// internal/compiler
+	"compiler.trimChunks":      "defer scratch cleanup in putScratch; chunk pointer slice has len <= maxFreeChunks",
+	"compiler.scratch.trim":    "defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting",
+	"compiler.trimBufs":        "defer scratch cleanup in putScratch; buffer list bounded by function nesting depth",
+	"compiler.fn.promoteCands": "defer cleanup clearing s.runs on unwind",
+	"compiler.fn.finish":       "map clears guarded by keepMaps(n, f.mapsPeak)",
+
+	// internal/parser
+	"parser.kept":       "guarded by cap(list) <= maxFreeList",
+	"parser.keptScopes": "scope pool bounded by parser nesting depth",
+
+	// internal/engine
+	"engine.ExecutionContext.PutValueScratch":     "guarded by cap(buf) <= maxValueScratchCap",
+	"engine.ExecutionContext.TransferArrayBuffer": "chunked loop at storage.PollChunk with cx.Poll()",
+	"engine.sizedCache.add":                       "bounded by fixed cache maxEntries",
+	"engine.generator.closeUpvals":                "unwind/close cleanup of a generator's open upvalues; cannot interrupt mid-close",
+	"engine.agent.releaseStack":                   "guarded by ag.sp+stackHeadroom <= maxIdleStack (1<<16 << PollChunk)",
+	"engine.agent.clearStale":                     "exit/unwind cleanup; ag.frames bounded by maxFrames (10000)",
+	"engine.agent.appendFrame":                    "bounded by maxFrames (10000)",
+	"engine.CopyWithin":                           "polled bulk CopyWithin helper itself; each copy has len <= storage.PollChunk",
+	"engine.ExecutionContext.sortIndexKeys":       "clears fixed 1<<16 radix histogram slice",
+	"engine.agent.findUpval":                      "in-place copy guarded by len(ag.openUpvals)-i <= storage.PollChunk; larger shifts stage with storage.Copy",
+
+	// internal/json
+	"json.releaseScratch":        "guarded by cap(s) <= maxRetainedScratch (1<<16 << PollChunk)",
+	"json.Stringifier.stringify": "defer cleanup when cap(w.stack) <= maxRetainedScratch (1<<16)",
+	"json.writer.rotateTail":     "guarded by <= storage.PollChunk or chunked at storage.PollChunk with w.cx.Poll()",
+
+	// internal/unorm
+	"unorm.growNormChars":     "chunked loop at pollRunes with poller.Poll()",
+	"unorm.countingSortBlock": "bounded by orderSortBlock (4096)",
+	"unorm.symMergePolled":    "chunked loops at pollRunes with poller.Poll()",
+
+	// internal/builtin
+	"builtin.insertionSort":          "called only on small merge-sort runs (<= mergeSortMinRun)",
+	"builtin.truncateBigIntBits":     "bounded by maxBigIntBits/bits.UintSize (16384 << PollChunk)",
+	"builtin.matchBatch.appendMatch": "tail copy after poll.Interval-chunked loop (len <= poll.Interval)",
+	"builtin.copyASCIIString":        "called only on stack buffers <= chunkSize (4096)",
+	"builtin.fillASCIIBytes":         "called only on stack buffers <= chunkSize (4096)",
+	"builtin.readElements":           "private chunk helper called only from snapshotElements with len(dst) <= storage.PollChunk",
+	"builtin.fillRange":              "inside lockedRuns callback; pattern length <= poll.Interval*8 (<= 128 KiB << PollChunk)",
+	"builtin.copyConverted":          "called only inside lockedRuns callback with n <= poll.Interval",
+	"builtin.fillElements":           "called only from fillRange with len(b) <= poll.Interval*8 (<= 128 KiB << PollChunk)",
+
+	// internal/localetag
+	"localetag.lowerPolled": "guarded by len(s) <= pollStep || poller == nil",
+
+	// internal/intl & internal/builtin/intl
+	"intl/locale.cloneStringsPolled":        "chunked loop at sortChunk (1<<14) with poller.Poll()",
+	"intl/number.storeNumberFormatterCache": "clears fixed-size cache map (maxNumberFormatterCache)",
+	"intl/date.storeGenerator":              "clears fixed-size cache map (maxGeneratorCache)",
+	"intl/date.storeFormatCache":            "clears fixed-size cache map (maxFormatCache)",
+	"intl/date.storeStyleFormatCache":       "clears fixed-size cache map (maxFormatCache)",
+	"intl/date.storeSpecificZoneCache":      "clears fixed-size cache map (maxSpecificZoneCache)",
+	"builtin/intl.createCollator":           "clears fixed-size realm cache map (maxCachedCollators)",
+	"builtin/intl.asciiLower":               "guarded by len(s) <= chunk",
+}
+
+// TestDynamicValueSliceAndBulkBuiltinBoundary enforces that:
+//  1. Dynamic make([]storage.Value, ...) allocations outside internal/storage go through checked
+//     helpers (storage.MakeValues/MakeValuesCap, engine.MakeValues/MakeValuesCap/MakeValuesInitialCap)
+//     or are explicitly audited in dynamicValueSliceAllowlist.
+//  2. Direct copy(...) and clear(...) calls in JS-input-facing runtime packages operate on fixed
+//     arrays, small constant slices, chunked slices (<= storage.PollChunk), or are explicitly
+//     audited in bulkBuiltinAllowlist.
+func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+
+	var storageValueObj types.Object
+	for _, p := range prog.pkgs {
+		if p.path == storagePath {
+			storageValueObj = p.pkg.Scope().Lookup("Value")
+			break
+		}
+	}
+	if storageValueObj == nil {
+		t.Fatal("storage.Value not found")
+	}
+
+	isValueSlice := func(typ types.Type) bool {
+		sl, ok := types.Unalias(typ).(*types.Slice)
+		if !ok {
+			return false
+		}
+		named, ok := types.Unalias(sl.Elem()).(*types.Named)
+		return ok && named.Obj() == storageValueObj
+	}
+
+	constInt := func(p *checkedPackage, expr ast.Expr) (int64, bool) {
+		if expr == nil {
+			return 0, false
+		}
+		tv, ok := p.info.Types[expr]
+		if !ok || tv.Value == nil || tv.Value.Kind() != constant.Int {
+			return 0, false
+		}
+		return constant.Int64Val(tv.Value)
+	}
+
+	isFixedSmallArg := func(p *checkedPackage, expr ast.Expr) bool {
+		const maxSmall = int64(storage.PollChunk)
+		expr = ast.Unparen(expr)
+		// Fixed-size array or slice of fixed-size array (e.g. buf[:], a.buf[:n]).
+		checkArr := func(e ast.Expr) bool {
+			t := p.info.TypeOf(e)
+			if t == nil {
+				return false
+			}
+			t = types.Unalias(t)
+			if ptr, ok := t.(*types.Pointer); ok {
+				t = types.Unalias(ptr.Elem())
+			}
+			if arr, ok := t.(*types.Array); ok && arr.Len() <= maxSmall {
+				return true
+			}
+			if tv, ok := p.info.Types[e]; ok && tv.Value != nil && tv.Value.Kind() == constant.String && int64(len(constant.StringVal(tv.Value))) <= maxSmall {
+				return true
+			}
+			return false
+		}
+		if checkArr(expr) {
+			return true
+		}
+		if se, ok := expr.(*ast.SliceExpr); ok {
+			if checkArr(se.X) {
+				return true
+			}
+			if se.High != nil {
+				if hi, ok := constInt(p, se.High); ok && hi <= maxSmall {
+					return true
+				}
+				// Check min(i+PollChunk, ...) or min(..., poll.Interval)
+				if call, ok := ast.Unparen(se.High).(*ast.CallExpr); ok {
+					if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+						if bi, ok := p.info.Uses[id].(*types.Builtin); ok && bi.Name() == "min" {
+							for _, arg := range call.Args {
+								if v, ok := constInt(p, arg); ok && v <= maxSmall {
+									return true
+								}
+								if bin, ok := ast.Unparen(arg).(*ast.BinaryExpr); ok && bin.Op == token.ADD {
+									if v, ok := constInt(p, bin.X); ok && v <= maxSmall {
+										return true
+									}
+									if v, ok := constInt(p, bin.Y); ok && v <= maxSmall {
+										return true
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		return false
+	}
+
+	usedMake := map[string]bool{}
+	usedBulk := map[string]bool{}
+	var makeCount, bulkCount int
+
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !isLoopPollingTargetPkg(p.path) {
+			continue
+		}
+		for _, file := range p.files {
+			if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				owner := shortOwner(p, fn)
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok || len(call.Args) == 0 {
+						return true
+					}
+					id, ok := ast.Unparen(call.Fun).(*ast.Ident)
+					if !ok {
+						return true
+					}
+					bi, ok := p.info.Uses[id].(*types.Builtin)
+					if !ok {
+						return true
+					}
+					switch bi.Name() {
+					case "make":
+						if p.path == storagePath {
+							return true
+						}
+						if !isValueSlice(p.info.TypeOf(call.Args[0])) {
+							return true
+						}
+						// Allow small constant length/capacity make([]storage.Value, K).
+						allConstSmall := true
+						for _, arg := range call.Args[1:] {
+							v, ok := constInt(p, arg)
+							if !ok || v > int64(poll.Interval) {
+								allConstSmall = false
+								break
+							}
+						}
+						if allConstSmall {
+							return true
+						}
+						if dynamicValueSliceAllowlist[owner] != "" {
+							usedMake[owner] = true
+						} else {
+							makeCount++
+							t.Errorf("%v: %s calls dynamic make([]storage.Value, ...); use engine.MakeValues*/storage.MakeValues* or allowlist", p.fset.Position(call.Pos()), owner)
+						}
+					case "copy":
+						if len(call.Args) == 2 && (isFixedSmallArg(p, call.Args[0]) || isFixedSmallArg(p, call.Args[1])) {
+							return true
+						}
+						if bulkBuiltinAllowlist[owner] != "" {
+							usedBulk[owner] = true
+						} else {
+							bulkCount++
+							t.Errorf("%v: %s calls copy(...) without chunked helper or allowlist", p.fset.Position(call.Pos()), owner)
+						}
+					case "clear":
+						if len(call.Args) == 1 && isFixedSmallArg(p, call.Args[0]) {
+							return true
+						}
+						if bulkBuiltinAllowlist[owner] != "" {
+							usedBulk[owner] = true
+						} else {
+							bulkCount++
+							t.Errorf("%v: %s calls clear(...) without chunked helper or allowlist", p.fset.Position(call.Pos()), owner)
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+	if makeCount > 0 || bulkCount > 0 {
+		t.Logf("flagged dynamic make([]storage.Value): %d, bulk copy/clear: %d", makeCount, bulkCount)
+	}
+	for _, name := range slices.Sorted(maps.Keys(dynamicValueSliceAllowlist)) {
+		if !usedMake[name] {
+			t.Errorf("%s needs no dynamicValueSliceAllowlist entry", name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(bulkBuiltinAllowlist)) {
+		if !usedBulk[name] {
+			t.Errorf("%s needs no bulkBuiltinAllowlist entry", name)
 		}
 	}
 }

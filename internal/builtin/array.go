@@ -623,6 +623,7 @@ func arrayOf(cx *engine.ExecutionContext, this storage.Value, args []storage.Val
 	if this.IsCallable() && cx.IsConstructor(this.Object()) && this.Object() != cx.Intrinsic(storage.IntrinsicArray) {
 		a := cx.Construct(this.Object(), []storage.Value{storage.Number(float64(len(args)))}, this.Object())
 		for i, v := range args {
+			cx.PollAt(int64(i))
 			cx.CreateDataPropertyOrThrow(a, storage.IndexKey(uint32(i)), v)
 		}
 		setLength(cx, a, int64(len(args)))
@@ -1495,7 +1496,7 @@ func arraySort(cx *engine.ExecutionContext, this storage.Value, args []storage.V
 			}
 		}
 		undefs = int64(len(vals) - w)
-		clear(vals[w:])
+		engine.Clear(cx, vals[w:])
 		vals = vals[:w]
 	} else {
 		for i := int64(0); i < n; i++ {
@@ -1605,7 +1606,7 @@ func newArrayOfLength(cx *engine.ExecutionContext, n int64) []storage.Value {
 		cx.ThrowRangeError("invalid array length")
 	}
 	// The length is not trusted to allocate: the values are read one by one, which may throw.
-	return make([]storage.Value, 0, engine.InitialArrayLikeCap(min(n, storage.MaxValueSliceLen())))
+	return engine.MakeValuesInitialCap(n)
 }
 
 var (
@@ -1750,7 +1751,7 @@ func arrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []stora
 				}
 			}
 			sortValues(cx, elems[:w], cmp)
-			clear(elems[w:])
+			engine.Clear(cx, elems[w:])
 			return storage.ObjectValue(cx.Quiet().NewArrayCopy(elems))
 		}
 		cx.PutValueScratch(elems)
@@ -1762,12 +1763,9 @@ func arrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []stora
 		}
 	}
 	sortValues(cx, vals, cmp)
-	if n > storage.MaxValueSliceLen() {
-		cx.ThrowRangeError("invalid array length")
-	}
 	// The remaining entries are undefined.
 	if int64(cap(vals)) < n {
-		grown := make([]storage.Value, n)
+		grown := engine.MakeValues(cx, n)
 		engine.Copy(cx, grown, vals)
 		vals = grown
 	} else {
@@ -1817,10 +1815,7 @@ func arrayToSpliced(cx *engine.ExecutionContext, this storage.Value, args []stor
 			engine.Clear(cx, elems[newLen:])
 			return cx.NewArrayOf(elems[:newLen])
 		}
-		if newLen > storage.MaxValueSliceLen() {
-			cx.ThrowRangeError("invalid array length")
-		}
-		vals := make([]storage.Value, newLen)
+		vals := engine.MakeValues(cx, newLen)
 		engine.Copy(cx, vals, elems[:start])
 		engine.Copy(cx, vals[start:], items)
 		engine.Copy(cx, vals[start+int64(len(items)):], elems[start+skip:])
@@ -2049,7 +2044,7 @@ func mergeSortBuf[E any](cx *engine.ExecutionContext, s, buf []E, compare func(a
 	// Every element of the left half is taken from the copy in buf, and the index i in s that it
 	// is written to never passes the index j of the next right element, so no right element is
 	// overwritten before it is taken.
-	left := buf[:copy(buf, s[:mid])]
+	left := buf[:engine.Copy(cx, buf, s[:mid])]
 	i, j := 0, mid
 	for len(left) > 0 && j < len(s) {
 		if compare(s[j], left[0]) < 0 {
@@ -2061,7 +2056,7 @@ func mergeSortBuf[E any](cx *engine.ExecutionContext, s, buf []E, compare func(a
 		}
 		i++
 	}
-	copy(s[i:], left)
+	engine.Copy(cx, s[i:], left)
 }
 
 // insertionSort sorts s stably in the order of compare by binary insertion.
@@ -2107,6 +2102,7 @@ func (v keyedValue) keyLength() int {
 func keyValues(cx *engine.ExecutionContext, keyed []keyedValue, vals []storage.Value) int {
 	lengths := 0
 	for i, v := range vals {
+		cx.PollAt(int64(i))
 		key := cx.ToString(v)
 		lengths |= len(key)
 		keyed[i] = keyedValue{

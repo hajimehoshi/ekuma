@@ -30,18 +30,20 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 		return "", false
 	}
 	for _, p := range node.Params {
+		f.c.step()
 		// A var or function declaration of a parameter's name assigns to the parameter.
 		if name := p.(*ast.Identifier).Name; f.assigns(name) || f.redeclares(name) {
 			return "", false
 		}
 	}
 	for _, d := range node.Scope.Decls {
+		f.c.step()
 		if d.Name == "arguments" {
 			return "", false
 		}
 	}
 
-	aliasVar, aliasInit := argumentsAlias(node)
+	aliasVar, aliasInit := argumentsAlias(f.c, node)
 	// allowed holds the identifiers that can stand for the arguments: references to arguments in
 	// a forwarding position, references to arguments or to the alias that are the object of a
 	// read of length or of a computed key, and the identifiers of the alias declaration.
@@ -118,10 +120,13 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 			markCallee(n.Tag)
 		case *ast.Class:
 			for _, d := range n.Decorators {
+				f.c.step()
 				markCallee(d)
 			}
 			for i := range n.Members {
+				f.c.step()
 				for _, d := range n.Members[i].Decorators {
+					f.c.step()
 					markCallee(d)
 				}
 			}
@@ -183,13 +188,15 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 // argumentsAlias finds the first declarator of a var, let or const declaration at the top level
 // of the body of node that initializes a variable with arguments. It returns the variable and the
 // initializer, or nils when there is none.
-func argumentsAlias(node *ast.Function) (variable, init *ast.Identifier) {
+func argumentsAlias(c *compiler, node *ast.Function) (variable, init *ast.Identifier) {
 	for _, s := range node.Body {
+		c.step()
 		d, ok := s.(*ast.VarDecl)
 		if !ok || d.Kind != ast.DeclVar && d.Kind != ast.DeclLet && d.Kind != ast.DeclConst {
 			continue
 		}
 		for i := range d.Decls {
+			c.step()
 			v, isID := d.Decls[i].Target.(*ast.Identifier)
 			if in, ok := d.Decls[i].Init.(*ast.Identifier); isID && ok && in.Name == "arguments" {
 				return v, in
@@ -233,10 +240,11 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	b.Source = c.prog.Text(node)
 	f.setPos(node.Start())
 
-	needsArgs := !node.SimpleParams && slices.ContainsFunc(node.Params, f.c.patternHasExpr) || !bodyDeclaresArguments(node)
+	needsArgs := !node.SimpleParams && slices.ContainsFunc(node.Params, f.c.patternHasExpr) || !bodyDeclaresArguments(c, node)
 	if needsArgs && node.UsesArguments && mappedArguments(node) != 0 {
 		// The arguments object can change the parameters.
 		for _, p := range node.Params {
+			c.step()
 			if id, ok := p.(*ast.Identifier); ok {
 				f.mutated[id.Name] = true
 			}
@@ -248,8 +256,8 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	// eval code declares. The calls in a parameter list that is not simple declare them in a
 	// scope of their own, outside the parameters.
 	sloppyEval := node.HasDirectEval && !node.Strict
-	evalInParams := sloppyEval && !node.SimpleParams && f.c.hasDirectEval(evalOwn, paramNodes(node.Params)...)
-	evalInBody := sloppyEval && f.c.hasDirectEval(evalOwn, bodyNodes(node)...)
+	evalInParams := sloppyEval && !node.SimpleParams && f.c.hasDirectEval(evalOwn, paramNodes(c, node.Params)...)
+	evalInBody := sloppyEval && f.c.hasDirectEval(evalOwn, bodyNodes(c, node)...)
 	if evalInParams || node.SimpleParams && evalInBody {
 		f.pushEvalScope()
 		f.scope.withs = f.withDepth
@@ -268,6 +276,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	slots := f.newRegs(nparams)
 	if node.SimpleParams {
 		for i, p := range node.Params[:nparams] {
+			c.step()
 			// With duplicate names, the last parameter wins.
 			name := p.(*ast.Identifier).Name
 			if prev := f.scope.lookup(name); prev != nil && prev.reg >= slots {
@@ -293,7 +302,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	}
 	if !node.SimpleParams {
 		early = f.c.earlyCaptures(node.Params)
-		if node.Scope.ContainsDirectEval && f.c.hasDirectEval(evalAll, paramNodes(node.Params)...) {
+		if node.Scope.ContainsDirectEval && f.c.hasDirectEval(evalAll, paramNodes(c, node.Params)...) {
 			// Eval code can see any parameter before it is bound.
 			for _, p := range node.Params {
 				f.c.patternNames(p, func(id *ast.Identifier) {
@@ -302,6 +311,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			}
 		}
 		for i, p := range node.Params[:nparams] {
+			c.step()
 			id, ok := p.(*ast.Identifier)
 			if !ok {
 				if a, isAssign := p.(*ast.AssignPattern); isAssign {
@@ -443,6 +453,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	var funcOrder []string
 	var lexicals []*binding
 	for _, d := range node.Scope.Decls {
+		c.step()
 		switch d.Kind {
 		case ast.DeclAnnexBVar:
 			// A block-level function is not hoisted over a parameter of the same name.
@@ -538,6 +549,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 		f.varScope.reopen()
 		var moved map[string]bool
 		for _, d := range node.Scope.Decls {
+			c.step()
 			if d.Kind != ast.DeclVar && d.Kind != ast.DeclAnnexBVar || funcs[d.Name] != nil || moved[d.Name] {
 				continue
 			}
@@ -579,9 +591,11 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	}
 	b.NumClear = int(f.top)
 	for _, lb := range lexicals {
+		c.step()
 		f.emit(bytecode.OpLoadTDZ, lb.reg, 0, 0)
 	}
 	for _, fname := range funcOrder {
+		c.step()
 		fb, _ := f.lookupLocal(fname)
 		f.closure(funcs[fname], fb.reg, wtf8.String(fname))
 	}
@@ -608,7 +622,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 		f.emit(bytecode.OpReturn, t, 0, 0)
 		f.free(mark)
 	} else {
-		if using, async := usingKinds(node.Scope); using {
+		if using, async := usingKinds(c, node.Scope); using {
 			f.disposing(async, func() {
 				f.stmts(node.Body)
 			})
@@ -629,18 +643,20 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 }
 
 // paramNodes returns the parameters params as nodes.
-func paramNodes(params []ast.Pattern) []ast.Node {
+func paramNodes(c *compiler, params []ast.Pattern) []ast.Node {
 	nodes := make([]ast.Node, len(params))
 	for i, p := range params {
+		c.step()
 		nodes[i] = p
 	}
 	return nodes
 }
 
 // bodyNodes returns the body of the function node as nodes.
-func bodyNodes(node *ast.Function) []ast.Node {
+func bodyNodes(c *compiler, node *ast.Function) []ast.Node {
 	nodes := make([]ast.Node, 0, len(node.Body)+1)
 	for _, s := range node.Body {
+		c.step()
 		nodes = append(nodes, s)
 	}
 	if node.ExprBody != nil {
@@ -679,11 +695,12 @@ func (c *compiler) patternHasExpr(p ast.Pattern) bool {
 // bodyDeclaresArguments reports whether the top-level body of node declares "arguments"
 // lexically or as a function declaration, which suppresses the implicit arguments object
 // in FunctionDeclarationInstantiation.
-func bodyDeclaresArguments(node *ast.Function) bool {
+func bodyDeclaresArguments(c *compiler, node *ast.Function) bool {
 	if node.Scope == nil {
 		return false
 	}
 	for _, d := range node.Scope.Decls {
+		c.step()
 		if d.Name != "arguments" {
 			continue
 		}

@@ -311,6 +311,7 @@ func (c *compiler) node(n *node, back bool) {
 			c.prog.insts[split].y = int32(c.pc())
 		}
 		for _, j := range jumps {
+			c.step(1)
 			c.prog.insts[j].x = int32(c.pc())
 		}
 	case opCapture:
@@ -634,6 +635,7 @@ func (c *compiler) analyze(root *node) {
 		t := new([256]bool)
 		set := f.set
 		for i := 0; i < len(set); i += 2 {
+			c.step(1)
 			lo, hi := set[i], set[i+1]
 			markLeads(t, lo, hi, c.unicode)
 		}
@@ -671,8 +673,8 @@ func (c *compiler) analyze(root *node) {
 		}
 		c.prog.need = ""
 	}
-	c.prog.prefixKey = rareByte(c.prog.prefix)
-	c.prog.needKey = rareByte(c.prog.need)
+	c.prog.prefixKey = c.rareByte(c.prog.prefix)
+	c.prog.needKey = c.rareByte(c.prog.need)
 	// A group in a repeat of no iterations has no instructions, so ncaps tells whether there are
 	// any groups.
 	if insts := c.prog.insts; c.prog.prefix != "" && len(insts) == 4 && c.prog.ncaps == 2 {
@@ -729,7 +731,7 @@ done:
 		return
 	}
 	c.prog.foldPrefix = wtf8.String(b)
-	c.prog.foldPrefixKey = rareByte(c.prog.foldPrefix)
+	c.prog.foldPrefixKey = c.rareByte(c.prog.foldPrefix)
 	if allConsumed && c.prog.ncaps == 2 {
 		c.prog.foldWhole = true
 	}
@@ -737,9 +739,10 @@ done:
 
 // rareByte returns the offset of the byte of lit that is the least frequent in text, the first
 // one of them on a tie, or 0 for an empty lit.
-func rareByte(lit wtf8.String) int {
+func (c *compiler) rareByte(lit wtf8.String) int {
 	k := 0
 	for i := 1; i < len(lit); i++ {
+		c.step(1)
 		if byteRarity[lit[i]] > byteRarity[lit[k]] {
 			k = i
 		}

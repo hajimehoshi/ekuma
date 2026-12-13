@@ -310,7 +310,7 @@ func finalizationRegistryRegister(cx *engine.ExecutionContext, this storage.Valu
 			cx.ThrowTypeError("invalid value used as unregister token: " + cx.DisplayString(token))
 		}
 	}
-	r.Register(target, held, token)
+	r.Register(cx, target, held, token)
 	return storage.Undefined
 }
 
