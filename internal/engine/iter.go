@@ -444,6 +444,7 @@ func (cx *ExecutionContext) IfAbruptCloseIterators(its []storage.Value, f func()
 
 func (cx *ExecutionContext) iteratorCloseAll(its []storage.Value, pending bool) {
 	for _, it := range slices.Backward(its) {
+		cx.PollStep()
 		if it.IsUndefined() {
 			continue
 		}

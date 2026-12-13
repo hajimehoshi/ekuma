@@ -213,6 +213,32 @@ func TestStringAndJoinInterrupt(t *testing.T) {
 				stack.disposeAsync();
 			`, n),
 		},
+		{
+			name: "Iterator.zip closeAll",
+			src: fmt.Sprintf(`
+				const iters = [];
+				for (let i = 0; i < %d; i++) {
+					iters.push({
+						[Symbol.iterator]() {
+							return { next() { return { done: false, value: 1 }; } };
+						}
+					});
+				}
+				iters.push({
+					[Symbol.iterator]() {
+						return {
+							next() { return { done: false, value: 1 }; },
+							return() {
+								stop();
+								return { done: true, value: undefined };
+							}
+						};
+					}
+				});
+				const z = Iterator.zip(iters);
+				z.return();
+			`, n),
+		},
 	}
 
 	for _, tc := range cases {
