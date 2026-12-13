@@ -574,14 +574,8 @@ func (cx *ExecutionContext) iterate(step func() (storage.Value, bool), closeIter
 // elements without running JavaScript.
 func (cx *ExecutionContext) spreadArgs(v storage.Value) *storage.Object {
 	if s := v.RawObject(); s != nil && s.Kind() == storage.KindArray && cx.ArrayIterationPlain(s) {
-		if s.ElementsPlain() {
-			if s.ElemCount() > MaxCallArgs {
-				cx.ThrowRangeError("too many arguments")
-			}
+		if s.ElementsPlain() && s.ElemCount() <= MaxCallArgs {
 			return s
-		}
-		if !s.IsSparse() && s.HolesAreAbsent() && s.Length() > MaxCallArgs {
-			cx.ThrowRangeError("too many arguments")
 		}
 	}
 	o := cx.NewArray(nil)
@@ -646,9 +640,10 @@ func (cx *ExecutionContext) appendIterable(o *storage.Object, v storage.Value, l
 		plain := cx.ArrayIterationPlain(s)
 		if limit >= 0 && plain && (s.ElementsPlain() || (!s.IsSparse() && s.HolesAreAbsent())) &&
 			int64(o.ElemCount())+int64(s.Length()) > int64(limit) {
-			cx.ThrowRangeError("too many arguments")
-		}
-		if limit < 0 || int64(o.ElemCount())+int64(s.ElemCount()) <= int64(limit) {
+			if cx.realm.ArrayIterFastNoReturn(cx.ProtoEpoch()) || cx.NoArrayIteratorReturn(cx.Intrinsic(storage.IntrinsicArrayIteratorPrototype)) {
+				cx.ThrowRangeError("too many arguments")
+			}
+		} else if limit < 0 || int64(o.ElemCount())+int64(s.ElemCount()) <= int64(limit) {
 			if plain && o.Kind() == storage.KindArray && o.AllowsDirectElementChanges() && cx.Quiet().AppendElementsOf(o, int64(o.Length()), s) {
 				return
 			}

@@ -132,6 +132,16 @@ func TestMaxCallArgsFastPaths(t *testing.T) {
 			throw new Error("generator state: yielded=" + yielded + " closed=" + closed);
 		}
 
+		const iteratorProto = Object.getPrototypeOf([][Symbol.iterator]());
+		let closes = 0;
+		iteratorProto.return = function() { closes++; return {}; };
+		assertTooMany("single spread with return", () => target(...big));
+		assertTooMany("multiple spreads with return", () => target(...atLimit, ...[1]));
+		delete iteratorProto.return;
+		if (closes !== 2) {
+			throw new Error("array iterator closes = " + closes);
+		}
+
 		// Array literal spreads are not restricted by MaxCallArgs.
 		const lit = [...big];
 		if (lit.length !== LIMIT + 1) {
