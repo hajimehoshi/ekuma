@@ -6,8 +6,21 @@ package xerrors
 
 // InternalError is a failure of an engine operation.
 type InternalError struct {
-	Op  string
-	Err error
+	Op    string
+	Err   error
+	owner any
+}
+
+// Claim assigns owner to e if it has no owner yet, and reports whether owner owns e.
+func (e *InternalError) Claim(owner any) bool {
+	if e == nil {
+		return false
+	}
+	if e.owner == nil {
+		e.owner = owner
+		return true
+	}
+	return e.owner == owner
 }
 
 func (e *InternalError) Error() string {

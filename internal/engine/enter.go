@@ -204,38 +204,26 @@ func (cx *ExecutionContext) canPoll() bool {
 	return cx.pollDepth > 0
 }
 
-// foreignPanic carries a failure of another VM across the receiving VM's entry.
-type foreignPanic struct {
-	value any
-}
-
-// PropagateForeignPanic is deferred around validation of a foreign host result.
-// The original panic resumes at the Go boundary.
-func PropagateForeignPanic() {
-	if r := recover(); r != nil {
-		panic(foreignPanic{
-			value: r,
-		})
-	}
-}
-
 // endFailure propagates nested failures and releases the abandoned interpreter stack
 // once the last call has unwound. A nil r here means runtime.Goexit.
 func (ag *agent) endFailure(r any) error {
-	switch r.(type) {
-	case foreignPanic:
-		ag.Discard()
-		panic(r)
-	case *storage.InterruptSignal, *xerrors.InternalError:
-		ag.discardStack()
-		return ag.RecoverInterrupt(r)
-	default:
-		ag.Discard()
-		if r != nil {
-			panic(r)
+	switch v := r.(type) {
+	case *storage.InterruptSignal:
+		if ag.OwnsInterrupt(v) {
+			ag.discardStack()
+			return ag.RecoverInterrupt(v)
 		}
-		return nil
+	case *xerrors.InternalError:
+		if v.Claim(ag) {
+			ag.discardStack()
+			return ag.RecoverInterrupt(v)
+		}
 	}
+	ag.Discard()
+	if r != nil {
+		panic(r)
+	}
+	return nil
 }
 
 // During a nested failure, the enclosing defers still refer to the stack.
@@ -256,23 +244,23 @@ func (ag *agent) discardStack() {
 // RecoverInterrupt returns the failure of an outermost call and propagates other panics.
 func (ag *agent) RecoverInterrupt(r any) error {
 	switch v := r.(type) {
-	case foreignPanic:
-		if !ag.Running() {
-			panic(v.value)
-		}
 	case *storage.InterruptSignal:
-		if !ag.Running() {
-			ag.ClearRaised()
-			return &InterruptedError{
-				Cause: v.Cause,
+		if ag.OwnsInterrupt(v) {
+			if !ag.Running() {
+				ag.ClearRaised()
+				return &InterruptedError{
+					Cause: v.Cause,
+				}
 			}
 		}
 	case *xerrors.InternalError:
-		if !ag.Running() {
-			ag.failure = nil
-			return v
+		if v.Claim(ag) {
+			if !ag.Running() {
+				ag.failure = nil
+				return v
+			}
+			ag.failure = v
 		}
-		ag.failure = v
 	}
 	panic(r)
 }

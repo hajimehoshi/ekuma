@@ -178,26 +178,55 @@ func TestNestedForeignPanicPropagation(t *testing.T) {
 }
 
 func TestForeignPanicPoisonsVM(t *testing.T) {
-	t.Run("RecoveredInOuterCallbackCannotResumeJS", func(t *testing.T) {
-		var vm, other ekuma.VM
-		foreign := other.Global()
-		inner := vm.FuncOf("inner", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
-			return foreign, nil
-		})
-		outer := vm.FuncOf("outer", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
-			// Recover the foreign panic from the nested Invoke and try to return normally to JS.
-			p := recoverHostPanic(func() { inner.Invoke(ctx) })
-			if p == nil {
-				t.Error("inner.Invoke did not panic on foreign value")
-			}
-			return 42, nil
-		})
-		if err := vm.Global().Set(t.Context(), "outer", outer); err != nil {
-			t.Fatal(err)
+	assertForeignValuePanic := func(t *testing.T, p any) {
+		t.Helper()
+		s, ok := p.(string)
+		if !ok || !strings.HasPrefix(s, "ekuma: value belongs to another VM") {
+			t.Errorf("recovered panic = %T(%v), want string with prefix %q", p, p, "ekuma: value belongs to another VM")
 		}
-		checkUnusable(t, func() { runScript(t.Context(), &vm, "resume.js", `outer() + 1`) })
-		checkUnusable(t, func() { vm.Global() })
-	})
+	}
+
+	for _, tc := range []struct {
+		name string
+		call func(ctx context.Context, vm *ekuma.VM, foreign ekuma.Value)
+	}{
+		{
+			name: "RecoveredInOuterCallbackCannotResumeJS",
+			call: func(ctx context.Context, vm *ekuma.VM, foreign ekuma.Value) {
+				inner := vm.FuncOf("inner", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					return foreign, nil
+				})
+				_, _ = inner.Invoke(ctx)
+			},
+		},
+		{
+			name: "ContainerConversionInOuterCallback",
+			call: func(ctx context.Context, vm *ekuma.VM, foreign ekuma.Value) {
+				_ = vm.Global().Set(ctx, "k", []any{foreign})
+			},
+		},
+		{
+			name: "DirectForeignSetInOuterCallback",
+			call: func(ctx context.Context, vm *ekuma.VM, foreign ekuma.Value) {
+				_ = vm.Global().Set(ctx, "k", foreign)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm, other ekuma.VM
+			foreign := other.Global()
+			outer := vm.FuncOf("outer", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				p := recoverHostPanic(func() { tc.call(ctx, &vm, foreign) })
+				assertForeignValuePanic(t, p)
+				return 42, nil
+			})
+			if err := vm.Global().Set(t.Context(), "outer", outer); err != nil {
+				t.Fatal(err)
+			}
+			checkUnusable(t, func() { runScript(t.Context(), &vm, "resume.js", `outer() + 1`) })
+			checkUnusable(t, func() { vm.Global() })
+		})
+	}
 
 	t.Run("ImportMetaForeignPanicPoisonsVM", func(t *testing.T) {
 		var vm, other ekuma.VM
@@ -209,11 +238,119 @@ func TestForeignPanicPoisonsVM(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if p := recoverHostPanic(func() { m.Evaluate(t.Context()) }); p == nil {
-			t.Fatal("Evaluate did not panic on foreign import.meta property")
-		}
+		p := recoverHostPanic(func() { m.Evaluate(t.Context()) })
+		assertForeignValuePanic(t, p)
 		checkUnusable(t, func() { vm.Global() })
 	})
+}
+
+func TestForeignPendingSignalDirectOperands(t *testing.T) {
+	type operandCase struct {
+		name string
+		call func(ctx context.Context, vm *ekuma.VM, foreign, foreignBuf ekuma.Value, noop ekuma.Value, resolver *ekuma.PromiseResolver)
+	}
+	cases := []operandCase{
+		{
+			name: "ValueSet",
+			call: func(ctx context.Context, vm *ekuma.VM, foreign, _ ekuma.Value, _ ekuma.Value, _ *ekuma.PromiseResolver) {
+				_ = vm.Global().Set(ctx, "x", foreign)
+			},
+		},
+		{
+			name: "ValueInvoke",
+			call: func(ctx context.Context, _ *ekuma.VM, foreign, _ ekuma.Value, noop ekuma.Value, _ *ekuma.PromiseResolver) {
+				_, _ = noop.Invoke(ctx, foreign)
+			},
+		},
+		{
+			name: "VMValueOf",
+			call: func(_ context.Context, vm *ekuma.VM, foreign, _ ekuma.Value, _ ekuma.Value, _ *ekuma.PromiseResolver) {
+				vm.ValueOf(foreign)
+			},
+		},
+		{
+			name: "VMDetachArrayBuffer",
+			call: func(_ context.Context, vm *ekuma.VM, _, foreignBuf ekuma.Value, _ ekuma.Value, _ *ekuma.PromiseResolver) {
+				vm.DetachArrayBuffer(foreignBuf)
+			},
+		},
+		{
+			name: "VMNewSyntheticModule",
+			call: func(_ context.Context, vm *ekuma.VM, foreign, _ ekuma.Value, _ ekuma.Value, _ *ekuma.PromiseResolver) {
+				vm.NewSyntheticModule("m", map[string]ekuma.Value{"x": foreign})
+			},
+		},
+		{
+			name: "PromiseResolverResolve",
+			call: func(ctx context.Context, _ *ekuma.VM, foreign, _ ekuma.Value, _ ekuma.Value, resolver *ekuma.PromiseResolver) {
+				_ = resolver.Resolve(ctx, foreign)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run("InterruptSignal/"+tc.name, func(t *testing.T) {
+			var vm, other ekuma.VM
+			r := other.InitialRealm()
+			foreign := r.Global()
+			foreignBuf := other.NewArrayBuffer(nil)
+			noop := vm.FuncOf("noop", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return nil, nil
+			})
+			_, resolver := vm.NewPromise()
+			vmFn := vm.FuncOf("run", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				tc.call(ctx, &vm, foreign, foreignBuf, noop, resolver)
+				return nil, nil
+			})
+			trigger := other.FuncOf("trigger", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				signal := recoverHostPanic(func() { ekuma.InterruptNow(r, context.Canceled) })
+				var gotErr error
+				gotPanic := recoverHostPanic(func() {
+					_, gotErr = vmFn.Invoke(context.Background())
+				})
+				if gotPanic != signal {
+					t.Errorf("vmFn.Invoke panicked with %v (err=%v), want foreign signal %v", gotPanic, gotErr, signal)
+				}
+				return nil, nil
+			})
+			if _, err := trigger.Invoke(t.Context()); !errors.Is(err, context.Canceled) {
+				t.Errorf("trigger.Invoke: got %v, want context.Canceled", err)
+			}
+			checkUnusable(t, func() { vm.Global() })
+		})
+
+		t.Run("InternalError/"+tc.name, func(t *testing.T) {
+			var vm, other ekuma.VM
+			sentinel := errors.New("boom")
+			fail := ekuma.InternalFailureFunc(&other, sentinel)
+			foreign := other.Global()
+			foreignBuf := other.NewArrayBuffer(nil)
+			noop := vm.FuncOf("noop", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return nil, nil
+			})
+			_, resolver := vm.NewPromise()
+			vmFn := vm.FuncOf("run", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				tc.call(ctx, &vm, foreign, foreignBuf, noop, resolver)
+				return nil, nil
+			})
+			trigger := other.FuncOf("trigger", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				signal := recoverHostPanic(func() { _, _ = fail.Invoke(ctx) })
+				var gotErr error
+				gotPanic := recoverHostPanic(func() {
+					_, gotErr = vmFn.Invoke(context.Background())
+				})
+				if gotPanic != signal {
+					t.Errorf("vmFn.Invoke panicked with %v (err=%v), want foreign signal %v", gotPanic, gotErr, signal)
+				}
+				return nil, nil
+			})
+			var ie *ekuma.InternalError
+			if _, err := trigger.Invoke(t.Context()); !errors.As(err, &ie) || !errors.Is(err, sentinel) {
+				t.Errorf("trigger.Invoke: got %T (%v), want *ekuma.InternalError wrapping sentinel", err, err)
+			}
+			checkUnusable(t, func() { vm.Global() })
+		})
+	}
 }
 
 func TestNewSyntheticModuleCheckPrecedence(t *testing.T) {

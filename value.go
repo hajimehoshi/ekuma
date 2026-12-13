@@ -259,22 +259,32 @@ func (v Value) owner() *VM {
 // Conversion of Go containers belongs to the interruptible operation.
 func (v Value) vm(method string, operand Value, args ...any) (*VM, error) {
 	host := v.owner()
-	operand.owner()
-	for _, arg := range args {
-		if a, ok := arg.(Value); ok {
-			a.owner()
-		}
-	}
-	if host != nil {
-		host.acceptValue(operand)
+	if host == nil {
+		operand.owner()
 		for _, arg := range args {
 			if a, ok := arg.(Value); ok {
-				host.acceptValue(a)
+				a.owner()
 			}
 		}
-		if !v.value.IsSymbol() {
-			return host, nil
+		return nil, &ValueError{
+			Method: method,
+			Type:   v.Type(),
 		}
+	}
+	host.checkValueOwner(operand)
+	for _, arg := range args {
+		if a, ok := arg.(Value); ok {
+			host.checkValueOwner(a)
+		}
+	}
+	host.acceptValue(operand)
+	for _, arg := range args {
+		if a, ok := arg.(Value); ok {
+			host.acceptValue(a)
+		}
+	}
+	if !v.value.IsSymbol() {
+		return host, nil
 	}
 	return nil, &ValueError{
 		Method: method,

@@ -123,7 +123,6 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 		if m == nil {
 			return nil, nil
 		}
-		defer engine.PropagateForeignPanic()
 		m.vm.initIfNeeded()
 		if m.vm != vm {
 			panic("ekuma: module loader returned a Module of another VM")

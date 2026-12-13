@@ -38,6 +38,11 @@ func (p *Poller) PendingInterruptCause() *error  { return p.interruptCause.Load(
 func (p *Poller) SetInterruptCause(cause *error) { p.interruptCause.Store(cause) }
 func (p *Poller) ClearRaised()                   { p.raised = nil }
 
+// OwnsInterrupt reports whether sig is the pending interruption raised by p.
+func (p *Poller) OwnsInterrupt(sig *InterruptSignal) bool {
+	return sig != nil && p.raised == sig
+}
+
 // RecordPollIfTracking records a poll when watchdog tracking is enabled.
 func (p *Poller) RecordPollIfTracking() {
 	if p.trackPolls {

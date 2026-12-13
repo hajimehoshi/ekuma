@@ -397,9 +397,22 @@ func (vm *VM) valueOfPolledRec(cx *engine.ExecutionContext, x any, throwRangeErr
 	panic(fmt.Sprintf("ekuma: ValueOf: invalid value of type %T", x))
 }
 
+// checkValueOwner checks the lifetime of v's owning VM, poisoning vm if vm is running
+// and v belongs to another VM.
+func (vm *VM) checkValueOwner(v Value) *VM {
+	owner, _ := v.value.HostDefined().(*VM)
+	if owner != nil {
+		if owner != vm && vm.e.Running() {
+			vm.e.Discard()
+		}
+		owner.e.ResumeInterruption()
+	}
+	return owner
+}
+
 // acceptValue checks ownership before passing v to the engine.
 func (vm *VM) acceptValue(v Value) storage.Value {
-	if owner := v.owner(); owner != nil && owner != vm {
+	if owner := vm.checkValueOwner(v); owner != nil && owner != vm {
 		panic("ekuma: value belongs to another VM: " + v.String())
 	}
 	return v.value
@@ -408,7 +421,6 @@ func (vm *VM) acceptValue(v Value) storage.Value {
 // acceptResult checks a host result inside an interrupt-protected call.
 func (vm *VM) acceptResult(v Value) storage.Value {
 	if !vm.e.OwnsValue(v.value) {
-		defer engine.PropagateForeignPanic()
 		return vm.acceptValue(v)
 	}
 	return v.value
