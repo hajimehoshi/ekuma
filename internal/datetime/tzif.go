@@ -44,6 +44,16 @@ type posixRuleDate struct {
 	time  int
 }
 
+type posixMode uint8
+
+const (
+	posixModeNear posixMode = iota
+	posixModeNorth
+	posixModeSouth
+)
+
+const gregorianCycleYears = 400
+
 type posixTZ struct {
 	stdName   string
 	stdOffset ExactOffsetSec
@@ -54,6 +64,7 @@ type posixTZ struct {
 	rawDstOff int
 	start     posixRuleDate
 	end       posixRuleDate
+	mode      posixMode
 }
 
 // tzifZone evaluates time zone rules directly from parsed RFC 9636 TZif data.
@@ -261,7 +272,7 @@ func parseTZifBlock(data []byte, is64 bool) (*tzifZone, error) {
 		tzStr := string(footer[1 : len(footer)-1])
 		if tzStr != "" {
 			var err error
-			extend, err = parsePOSIXTZ(tzStr)
+			extend, err = parsePOSIXTZ(tzStr, data[4])
 			if err != nil {
 				return nil, err
 			}
@@ -284,12 +295,13 @@ func readCString(b []byte) string {
 	return string(b)
 }
 
-func parsePOSIXTZ(s string) (*posixTZ, error) {
+func parsePOSIXTZ(s string, version byte) (*posixTZ, error) {
+	v3 := version >= '3'
 	stdName, rest, ok := parsePOSIXName(s)
 	if !ok {
 		return nil, ErrInvalidTZif
 	}
-	rawStdOff, rest, ok := parsePOSIXOffset(rest)
+	rawStdOff, rest, ok := parsePOSIXOffset(rest, v3)
 	if !ok {
 		return nil, ErrInvalidTZif
 	}
@@ -314,7 +326,7 @@ func parsePOSIXTZ(s string) (*posixTZ, error) {
 	}
 	rawDstOff := rawStdOff + 3600
 	if rest != "" && rest[0] != ',' {
-		rawDstOff, rest, ok = parsePOSIXOffset(rest)
+		rawDstOff, rest, ok = parsePOSIXOffset(rest, v3)
 		if !ok {
 			return nil, ErrInvalidTZif
 		}
@@ -345,6 +357,7 @@ func parsePOSIXTZ(s string) (*posixTZ, error) {
 			wday:  0,
 			time:  2 * 3600,
 		}
+		p.initMode()
 		return p, nil
 	}
 
@@ -361,6 +374,7 @@ func parsePOSIXTZ(s string) (*posixTZ, error) {
 	}
 	p.start = startRule
 	p.end = endRule
+	p.initMode()
 	return p, nil
 }
 
@@ -393,8 +407,9 @@ func parsePOSIXName(s string) (name, rest string, ok bool) {
 	return s[:i], s[i:], true
 }
 
-// parsePOSIXOffset parses a POSIX TZ offset [+-]hh[:mm[:ss]] and returns east-of-UTC seconds.
-func parsePOSIXOffset(s string) (eastSec int, rest string, ok bool) {
+// parsePOSIXOffset parses a POSIX TZ offset [+-]h[:mm[:ss]] and returns east-of-UTC seconds.
+// RFC 9636 v3+ allows 1-3 hour digits in 0..167; v2 allows 1-2 digits in 0..24.
+func parsePOSIXOffset(s string, v3 bool) (eastSec int, rest string, ok bool) {
 	// POSIX TZ sign is inverted: '+' is west of UTC (negative east-of-UTC), '-' is east.
 	sign := -1
 	if s != "" {
@@ -406,22 +421,28 @@ func parsePOSIXOffset(s string) (eastSec int, rest string, ok bool) {
 			s = s[1:]
 		}
 	}
-	h, rest, ok := parsePOSIXInt(s, 1, 2)
-	if !ok {
+	maxDigits := 2
+	maxHours := 24
+	if v3 {
+		maxDigits = 3
+		maxHours = 167
+	}
+	h, rest, ok := parsePOSIXInt(s, 1, maxDigits)
+	if !ok || h > maxHours || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
 		return 0, "", false
 	}
 	sec := h * 3600
 	if rest != "" && rest[0] == ':' {
 		var m int
 		m, rest, ok = parsePOSIXInt(rest[1:], 1, 2)
-		if !ok || m >= 60 {
+		if !ok || m >= 60 || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
 			return 0, "", false
 		}
 		sec += m * 60
 		if rest != "" && rest[0] == ':' {
 			var sc int
 			sc, rest, ok = parsePOSIXInt(rest[1:], 1, 2)
-			if !ok || sc >= 60 {
+			if !ok || sc >= 60 || (rest != "" && rest[0] >= '0' && rest[0] <= '9') {
 				return 0, "", false
 			}
 			sec += sc
@@ -610,102 +631,239 @@ func (p *posixTZ) yearBounds(year int64) (start, end int64) {
 	return p.start.utcSec(year, p.rawStdOff), p.end.utcSec(year, p.rawDstOff)
 }
 
-// lookup returns the offset, name, and DST status of p at sec, along with the half-open
-// interval [lo, hi) during which this state holds (hasLo/hasHi are false when unbounded).
-func (p *posixTZ) lookup(sec int64) (name string, offset ExactOffsetSec, isDST bool, lo, hi int64, hasLo, hasHi bool) {
+func (p *posixTZ) initMode() {
+	// Across all Gregorian years, (end(y) - start(y)) varies by at most 14 days
+	// (each rule date shifts by at most 7 days across weekday/leap patterns).
+	// A 20-day threshold guarantees start(y) < end(y) in every year for North,
+	// end(y) < start(y) in every year for South, and non-overlapping years for Near.
+	const modeThreshold = 20 * 86400
+	s, e := p.yearBounds(2000)
+	switch {
+	case e-s > modeThreshold:
+		p.mode = posixModeNorth
+	case s-e > modeThreshold:
+		p.mode = posixModeSouth
+	default:
+		p.mode = posixModeNear
+	}
+}
+
+type posixEvent struct {
+	when  int64
+	isDST bool
+}
+
+func (p *posixTZ) yearEvents(year int64) (ev [2]posixEvent, n int) {
+	s, e := p.yearBounds(year)
+	if s == e {
+		return [2]posixEvent{}, 0
+	}
+	if s < e {
+		return [2]posixEvent{
+			{
+				when:  s,
+				isDST: true,
+			},
+			{
+				when:  e,
+				isDST: false,
+			},
+		}, 2
+	}
+	return [2]posixEvent{
+		{
+			when:  e,
+			isDST: false,
+		},
+		{
+			when:  s,
+			isDST: true,
+		},
+	}, 2
+}
+
+// lookup returns the offset, name, and DST status of p at sec. When needBounds is true, it
+// also returns the half-open interval [lo, hi) during which this state holds (hasLo/hasHi are
+// false when unbounded).
+func (p *posixTZ) lookup(sec int64, needBounds bool) (name string, offset ExactOffsetSec, isDST bool, lo, hi int64, hasLo, hasHi bool) {
 	if !p.hasDST {
 		return p.stdName, p.stdOffset, false, 0, 0, false, false
 	}
 
 	year := gregorianYearFromUnixSec(sec)
-	s0, e0 := p.yearBounds(year)
-	if s0 == e0 {
-		return p.stdName, p.stdOffset, false, 0, 0, false, false
-	}
-
-	if s0 < e0 {
-		// Northern hemisphere: DST holds on each [start(y), end(y)), merged when adjacent/overlapping.
-		// Find the year y whose [start(y), end(y)) contains sec, or the gap between end(y-1) and start(y).
+	switch p.mode {
+	case posixModeNorth:
+		// Northern hemisphere: start(y) < end(y) in every year; DST holds on the union of [start(y), end(y)).
 		for y := year - 2; y <= year+2; y++ {
 			sy, ey := p.yearBounds(y)
 			if sec < sy {
-				// sec is in the STD gap before start(y), after end(y-1) (or earlier if empty).
 				prevEnd := p.end.utcSec(y-1, p.rawDstOff)
 				if prevEnd < sy {
-					return p.stdName, p.stdOffset, false, prevEnd, sy, true, true
+					return p.stdName, p.stdOffset, false, prevEnd, sy, prevEnd > -maxSeconds, sy <= maxSeconds
 				}
-				// prevEnd >= sy means y-1 merged into y; sec < sy should have been caught by y-1.
 				continue
 			}
 			if sec < ey {
-				// sec is in DST [sy, ey). Merge backwards and forwards across touching/overlapping years.
-				lo, hasLo = sy, true
-				for py := y - 1; py >= y-8; py-- {
-					psy, pey := p.yearBounds(py)
-					if pey < lo {
-						break
-					}
-					lo = min(lo, psy)
-					if py == y-8 {
-						hasLo = false
+				if !needBounds {
+					return p.dstName, p.dstOffset, true, 0, 0, false, false
+				}
+				lo, hasLo = sy, sy > -maxSeconds
+				if hasLo {
+					for py := y - 1; py >= y-gregorianCycleYears; py-- {
+						psy, pey := p.yearBounds(py)
+						if pey < lo {
+							break
+						}
+						lo = min(lo, psy)
+						if lo <= -maxSeconds || py == y-gregorianCycleYears {
+							hasLo = false
+							break
+						}
 					}
 				}
-				hi, hasHi = ey, true
-				for ny := y + 1; ny <= y+8; ny++ {
-					nsy, ney := p.yearBounds(ny)
-					if nsy > hi {
-						break
-					}
-					hi = max(hi, ney)
-					if ny == y+8 {
-						hasHi = false
+				hi, hasHi = ey, ey <= maxSeconds
+				if hasHi {
+					for ny := y + 1; ny <= y+gregorianCycleYears; ny++ {
+						nsy, ney := p.yearBounds(ny)
+						if nsy > hi {
+							break
+						}
+						hi = max(hi, ney)
+						if hi > maxSeconds || ny == y+gregorianCycleYears {
+							hasHi = false
+							break
+						}
 					}
 				}
 				return p.dstName, p.dstOffset, true, lo, hi, hasLo, hasHi
 			}
 		}
 		return p.stdName, p.stdOffset, false, 0, 0, false, false
-	}
 
-	// Southern hemisphere: STD holds on each [end(y), start(y)), merged when adjacent/overlapping.
-	for y := year - 2; y <= year+2; y++ {
-		sy, ey := p.yearBounds(y)
-		if sec < ey {
-			// sec is in the DST gap before end(y), after start(y-1).
-			prevStart := p.start.utcSec(y-1, p.rawStdOff)
-			if prevStart < ey {
-				return p.dstName, p.dstOffset, true, prevStart, ey, true, true
+	case posixModeSouth:
+		// Southern hemisphere: end(y) < start(y) in every year; STD holds on the union of [end(y), start(y)).
+		for y := year - 2; y <= year+2; y++ {
+			sy, ey := p.yearBounds(y)
+			if sec < ey {
+				prevStart := p.start.utcSec(y-1, p.rawStdOff)
+				if prevStart < ey {
+					return p.dstName, p.dstOffset, true, prevStart, ey, prevStart > -maxSeconds, ey <= maxSeconds
+				}
+				continue
 			}
-			continue
+			if sec < sy {
+				if !needBounds {
+					return p.stdName, p.stdOffset, false, 0, 0, false, false
+				}
+				lo, hasLo = ey, ey > -maxSeconds
+				if hasLo {
+					for py := y - 1; py >= y-gregorianCycleYears; py-- {
+						psy, pey := p.yearBounds(py)
+						if psy < lo {
+							break
+						}
+						lo = min(lo, pey)
+						if lo <= -maxSeconds || py == y-gregorianCycleYears {
+							hasLo = false
+							break
+						}
+					}
+				}
+				hi, hasHi = sy, sy <= maxSeconds
+				if hasHi {
+					for ny := y + 1; ny <= y+gregorianCycleYears; ny++ {
+						nsy, ney := p.yearBounds(ny)
+						if ney > hi {
+							break
+						}
+						hi = max(hi, nsy)
+						if hi > maxSeconds || ny == y+gregorianCycleYears {
+							hasHi = false
+							break
+						}
+					}
+				}
+				return p.stdName, p.stdOffset, false, lo, hi, hasLo, hasHi
+			}
 		}
-		if sec < sy {
-			// sec is in STD [ey, sy). Merge backwards and forwards across touching/overlapping years.
-			lo, hasLo = ey, true
-			for py := y - 1; py >= y-8; py-- {
-				psy, pey := p.yearBounds(py)
-				if psy < lo {
+		return p.dstName, p.dstOffset, true, 0, 0, false, false
+
+	default:
+		// Near rules: start(y) and end(y) are close enough that consecutive years never overlap,
+		// but individual years may have start == end or swap relative order.
+		var found bool
+		var curY int64
+		var curIdx int
+		var curEv posixEvent
+		var curYearEv [2]posixEvent
+		for y := year + 1; y >= year-gregorianCycleYears; y-- {
+			ev, n := p.yearEvents(y)
+			for i := n - 1; i >= 0; i-- {
+				if ev[i].when <= sec {
+					curY = y
+					curIdx = i
+					curEv = ev[i]
+					curYearEv = ev
+					found = true
 					break
 				}
-				lo = min(lo, pey)
-				if py == y-8 {
-					hasLo = false
-				}
 			}
-			hi, hasHi = sy, true
-			for ny := y + 1; ny <= y+8; ny++ {
-				nsy, ney := p.yearBounds(ny)
-				if ney > hi {
-					break
-				}
-				hi = max(hi, nsy)
-				if ny == y+8 {
-					hasHi = false
-				}
+			if found {
+				break
 			}
-			return p.stdName, p.stdOffset, false, lo, hi, hasLo, hasHi
 		}
+		if !found {
+			return p.stdName, p.stdOffset, false, 0, 0, false, false
+		}
+		if !needBounds {
+			if curEv.isDST {
+				return p.dstName, p.dstOffset, true, 0, 0, false, false
+			}
+			return p.stdName, p.stdOffset, false, 0, 0, false, false
+		}
+
+		lo = curEv.when
+		hasLo = lo > -maxSeconds
+		if hasLo && curIdx == 0 {
+			for py := curY - 1; py >= curY-gregorianCycleYears; py-- {
+				ev, n := p.yearEvents(py)
+				if n == 0 {
+					continue
+				}
+				if ev[1].isDST == curEv.isDST {
+					lo = ev[1].when
+					if lo <= -maxSeconds {
+						hasLo = false
+					}
+				}
+				break
+			}
+		}
+
+		if curIdx == 0 {
+			hi = curYearEv[1].when
+			hasHi = hi <= maxSeconds
+		} else {
+			for ny := curY + 1; ny <= curY+gregorianCycleYears; ny++ {
+				ev, n := p.yearEvents(ny)
+				if n == 0 {
+					continue
+				}
+				if ev[0].isDST != curEv.isDST {
+					hi = ev[0].when
+				} else {
+					hi = ev[1].when
+				}
+				hasHi = hi <= maxSeconds
+				break
+			}
+		}
+
+		if curEv.isDST {
+			return p.dstName, p.dstOffset, true, lo, hi, hasLo, hasHi
+		}
+		return p.stdName, p.stdOffset, false, lo, hi, hasLo, hasHi
 	}
-	return p.dstName, p.dstOffset, true, 0, 0, false, false
 }
 
 func (z *tzifZone) lookup(sec int64) (name string, offset ExactOffsetSec, isDST bool) {
@@ -713,7 +871,7 @@ func (z *tzifZone) lookup(sec int64) (name string, offset ExactOffsetSec, isDST 
 	n := len(z.transitions)
 	if n == 0 {
 		if z.extend != nil {
-			name, offset, isDST, _, _, _, _ = z.extend.lookup(sec)
+			name, offset, isDST, _, _, _, _ = z.extend.lookup(sec, false)
 			return name, offset, isDST
 		}
 		t := z.types[0]
@@ -724,7 +882,7 @@ func (z *tzifZone) lookup(sec int64) (name string, offset ExactOffsetSec, isDST 
 		return t.name, t.offset, t.isDST
 	}
 	if z.extend != nil && sec >= z.transitions[n-1].when {
-		name, offset, isDST, _, _, _, _ = z.extend.lookup(sec)
+		name, offset, isDST, _, _, _, _ = z.extend.lookup(sec, false)
 		return name, offset, isDST
 	}
 	// Binary search for the largest index i with transitions[i].when <= sec.
@@ -809,7 +967,7 @@ func (z *tzifZone) nextTransition(sec int64) (int64, bool) {
 	if z.extend == nil || !z.extend.hasDST || z.extend.stdOffset == z.extend.dstOffset {
 		return 0, false
 	}
-	_, _, _, _, hi, _, hasHi := z.extend.lookup(sec)
+	_, _, _, _, hi, _, hasHi := z.extend.lookup(sec, true)
 	if !hasHi || hi <= sec || hi > maxSeconds {
 		return 0, false
 	}
@@ -821,7 +979,7 @@ func (z *tzifZone) prevTransition(sec int64) (int64, bool) {
 	// Search the POSIX region first when sec is past the last explicit transition.
 	if z.extend != nil && (n == 0 || sec > z.transitions[n-1].when) {
 		if z.extend.hasDST && z.extend.stdOffset != z.extend.dstOffset {
-			_, _, _, lo, _, hasLo, _ := z.extend.lookup(sec - 1)
+			_, _, _, lo, _, hasLo, _ := z.extend.lookup(sec-1, true)
 			if hasLo && lo < sec && lo > -maxSeconds {
 				if n == 0 || lo > z.transitions[n-1].when {
 					return lo, true

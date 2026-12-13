@@ -7,6 +7,7 @@ package datetime_test
 
 import (
 	"encoding/binary"
+	"errors"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -31,6 +32,11 @@ type synthTransition struct {
 
 // buildTZif synthesizes a valid RFC 9636 TZif v3 binary payload.
 func buildTZif(types []synthType, transitions []synthTransition, footer string) []byte {
+	return buildTZifVersion('3', types, transitions, footer)
+}
+
+// buildTZifVersion synthesizes a valid RFC 9636 TZif binary payload with the given version ('2', '3', or '4').
+func buildTZifVersion(version byte, types []synthType, transitions []synthTransition, footer string) []byte {
 	be := binary.BigEndian
 	var abbrBuf []byte
 	abbrIdx := make([]byte, len(types))
@@ -41,8 +47,8 @@ func buildTZif(types []synthType, transitions []synthTransition, footer string) 
 	}
 
 	var data []byte
-	// Block 1: empty 32-bit v1 compatibility header/block with version '3'.
-	data = append(data, "TZif3"...)
+	// Block 1: empty 32-bit v1 compatibility header/block.
+	data = append(data, 'T', 'Z', 'i', 'f', version)
 	data = append(data, make([]byte, 15+3*4)...)
 	data = be.AppendUint32(data, 0)                  // timecnt
 	data = be.AppendUint32(data, uint32(len(types))) // typecnt
@@ -58,8 +64,8 @@ func buildTZif(types []synthType, transitions []synthTransition, footer string) 
 	}
 	data = append(data, abbrBuf...)
 
-	// Block 2: 64-bit v3 block.
-	data = append(data, "TZif3"...)
+	// Block 2: 64-bit block.
+	data = append(data, 'T', 'Z', 'i', 'f', version)
 	data = append(data, make([]byte, 15+3*4)...)
 	data = be.AppendUint32(data, uint32(len(transitions)))
 	data = be.AppendUint32(data, uint32(len(types)))
@@ -674,6 +680,282 @@ func FuzzTZifOracle(f *testing.F) {
 			_ = tzifZ.IsDST(sec)
 			_, _ = tzifZ.Transition(sec, true)
 			_, _ = tzifZ.Transition(sec, false)
+		}
+	})
+}
+
+func TestTZifPOSIXOffsetBounds(t *testing.T) {
+	baseTypes := []synthType{
+		{
+			offset: 0,
+			abbr:   "UTC",
+		},
+	}
+
+	for _, tc := range []struct {
+		name    string
+		version byte
+		footer  string
+		wantOK  bool
+		wantOff datetime.ExactOffsetSec
+	}{
+		{
+			name:    "v2 max 24h offset clamped to UTC",
+			version: '2',
+			footer:  "<+24>-24",
+			wantOK:  true,
+			wantOff: 0,
+		},
+		{
+			name:    "v2 rejects 25h offset",
+			version: '2',
+			footer:  "<+25>-25",
+			wantOK:  false,
+		},
+		{
+			name:    "v2 rejects 99h offset",
+			version: '2',
+			footer:  "<+99>-99",
+			wantOK:  false,
+		},
+		{
+			name:    "v2 rejects 3-digit 100h offset",
+			version: '2',
+			footer:  "<+100>-100",
+			wantOK:  false,
+		},
+		{
+			name:    "v2 rejects 3-digit dst offset",
+			version: '2',
+			footer:  "EST5EDT-100,M3.2.0,M11.1.0",
+			wantOK:  false,
+		},
+		{
+			name:    "v3 accepts 3-digit 100h offset",
+			version: '3',
+			footer:  "<+100>-100",
+			wantOK:  true,
+			wantOff: 0,
+		},
+		{
+			name:    "v3 accepts max 167h59m59s offset",
+			version: '3',
+			footer:  "<+167>-167:59:59",
+			wantOK:  true,
+			wantOff: 0,
+		},
+		{
+			name:    "v4 accepts negative 167h offset",
+			version: '4',
+			footer:  "<-167>+167",
+			wantOK:  true,
+			wantOff: 0,
+		},
+		{
+			name:    "v3 accepts 3-digit dst offset",
+			version: '3',
+			footer:  "EST5EDT-100,M3.2.0,M11.1.0",
+			wantOK:  true,
+			wantOff: -5 * 3600,
+		},
+		{
+			name:    "v3 rejects 168h offset",
+			version: '3',
+			footer:  "<+168>-168",
+			wantOK:  false,
+		},
+		{
+			name:    "v4 rejects 4-digit offset",
+			version: '4',
+			footer:  "<+1000>-1000",
+			wantOK:  false,
+		},
+		{
+			name:    "v3 rejects 168h dst offset",
+			version: '3',
+			footer:  "EST5EDT+168,M3.2.0,M11.1.0",
+			wantOK:  false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := buildTZifVersion(tc.version, baseTypes, nil, tc.footer)
+			z, err := datetime.ParseTZif(data)
+			if !tc.wantOK {
+				if !errors.Is(err, datetime.ErrInvalidTZif) {
+					t.Errorf("ParseTZif(v%c, %q): err = %v, want ErrInvalidTZif", tc.version, tc.footer, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseTZif(v%c, %q): unexpected error: %v", tc.version, tc.footer, err)
+			}
+			sec := time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC).Unix()
+			if got := z.OffsetSeconds(sec); got != tc.wantOff {
+				t.Errorf("OffsetSeconds = %d, want %d", got, tc.wantOff)
+			}
+		})
+	}
+}
+
+func TestTZifPOSIXLookupEdgeCases(t *testing.T) {
+	utc := func(year int, month time.Month, day, hour int) int64 {
+		return time.Date(year, month, day, hour, 0, 0, 0, time.UTC).Unix()
+	}
+	baseTypes := []synthType{
+		{
+			offset: -18000,
+			abbr:   "EST",
+		},
+	}
+	mustParse := func(t *testing.T, footer string) datetime.Zone {
+		t.Helper()
+		z, err := datetime.ParseTZif(buildTZif(baseTypes, nil, footer))
+		if err != nil {
+			t.Fatalf("ParseTZif(%q): %v", footer, err)
+		}
+		return z
+	}
+
+	t.Run("cross-year spillover when start(y)==end(y)", func(t *testing.T) {
+		z := mustParse(t, "EST5EDT,M1.1.0/-100,J3/-99")
+		q := utc(2027, 12, 29, 12)
+		if got := z.OffsetSeconds(q); got != -14400 {
+			t.Errorf("OffsetSeconds(2027-12-29T12:00Z) = %d, want -14400", got)
+		}
+		if !z.IsDST(q) {
+			t.Errorf("IsDST(2027-12-29T12:00Z) = false, want true")
+		}
+		verifyZoneSelfConsistency(t, "spillover", z, utc(2025, 1, 1, 0), utc(2030, 1, 1, 0))
+	})
+
+	t.Run("leap-year only DST with non-leap start==end", func(t *testing.T) {
+		z := mustParse(t, "EST5EDT,59/2,J60/3")
+		q := utc(2025, 6, 1, 0)
+		if got := z.OffsetSeconds(q); got != -18000 {
+			t.Errorf("OffsetSeconds(2025-06-01) = %d, want -18000", got)
+		}
+		if next, ok := z.Transition(q, true); !ok || next != utc(2028, 2, 29, 7) {
+			t.Errorf("Transition(2025-06-01, next) = (%d, %v), want (%d, true)", next, ok, utc(2028, 2, 29, 7))
+		}
+		if prev, ok := z.Transition(q, false); !ok || prev != utc(2024, 3, 1, 7) {
+			t.Errorf("Transition(2025-06-01, prev) = (%d, %v), want (%d, true)", prev, ok, utc(2024, 3, 1, 7))
+		}
+		// Across non-leap century year 2100 (8-year span).
+		q2097 := utc(2097, 6, 1, 0)
+		if next, ok := z.Transition(q2097, true); !ok || next != utc(2104, 2, 29, 7) {
+			t.Errorf("Transition(2097-06-01, next) = (%d, %v), want (%d, true)", next, ok, utc(2104, 2, 29, 7))
+		}
+		verifyZoneSelfConsistency(t, "leap-only", z, utc(2024, 1, 1, 0), utc(2029, 1, 1, 0))
+	})
+
+	t.Run("southern weekday rule with empty year 2026", func(t *testing.T) {
+		z := mustParse(t, "XXX0YYY,M3.1.0/2,J60/3")
+		q := utc(2026, 6, 1, 0)
+		if got := z.OffsetSeconds(q); got != 3600 {
+			t.Errorf("OffsetSeconds(2026-06-01) = %d, want 3600", got)
+		}
+		if prev, ok := z.Transition(q, false); !ok || prev != utc(2025, 3, 2, 2) {
+			t.Errorf("Transition(2026-06-01, prev) = (%d, %v), want (%d, true)", prev, ok, utc(2025, 3, 2, 2))
+		}
+		if next, ok := z.Transition(q, true); !ok || next != utc(2027, 3, 1, 2) {
+			t.Errorf("Transition(2026-06-01, next) = (%d, %v), want (%d, true)", next, ok, utc(2027, 3, 1, 2))
+		}
+		verifyZoneSelfConsistency(t, "southern-empty-year", z, utc(2025, 1, 1, 0), utc(2028, 1, 1, 0))
+	})
+
+	t.Run("rule-order flip across years without Jan 1 jump", func(t *testing.T) {
+		z := mustParse(t, "EST5EDT,M3.5.0/2,J87/3")
+		beforeJan1 := utc(2030, 1, 1, 0) - 1
+		atJan1 := utc(2030, 1, 1, 0)
+		if got := z.OffsetSeconds(beforeJan1); got != -18000 {
+			t.Errorf("OffsetSeconds(2029-12-31T23:59:59Z) = %d, want -18000", got)
+		}
+		if got := z.OffsetSeconds(atJan1); got != -18000 {
+			t.Errorf("OffsetSeconds(2030-01-01T00:00:00Z) = %d, want -18000", got)
+		}
+		if next, ok := z.Transition(atJan1, true); !ok || next != utc(2030, 3, 31, 7) {
+			t.Errorf("Transition(2030-01-01, next) = (%d, %v), want (%d, true)", next, ok, utc(2030, 3, 31, 7))
+		}
+		if prev, ok := z.Transition(atJan1, false); !ok || prev != utc(2029, 3, 28, 7) {
+			t.Errorf("Transition(2030-01-01, prev) = (%d, %v), want (%d, true)", prev, ok, utc(2029, 3, 28, 7))
+		}
+		verifyZoneSelfConsistency(t, "rule-order-flip", z, utc(2026, 1, 1, 0), utc(2032, 1, 1, 0))
+	})
+
+	t.Run("11-year merged DST interval", func(t *testing.T) {
+		z := mustParse(t, "XXX0YYY,M1.1.0/0,J365/145")
+		q2035 := utc(2035, 6, 1, 0)
+		if got := z.OffsetSeconds(q2035); got != 3600 {
+			t.Errorf("OffsetSeconds(2035-06-01) = %d, want 3600", got)
+		}
+		if next, ok := z.Transition(q2035, true); !ok || next != utc(2046, 1, 6, 0) {
+			t.Errorf("Transition(2035-06-01, next) = (%d, %v), want (%d, true)", next, ok, utc(2046, 1, 6, 0))
+		}
+		q2045 := utc(2045, 6, 1, 0)
+		if prev, ok := z.Transition(q2045, false); !ok || prev != utc(2035, 1, 7, 0) {
+			t.Errorf("Transition(2045-06-01, prev) = (%d, %v), want (%d, true)", prev, ok, utc(2035, 1, 7, 0))
+		}
+	})
+
+	t.Run("28-year and 40-year merged DST intervals", func(t *testing.T) {
+		// Gap occurs only after a leap year y when y+1 starts on Monday:
+		// 2029-01-06, 2057-01-06 (28y), 2085-01-06 (28y), 2125-01-06 (40y across 2100).
+		z := mustParse(t, "XXX0YYY,M1.1.0/0,365/145")
+		if next, ok := z.Transition(utc(2029, 6, 1, 0), true); !ok || next != utc(2057, 1, 6, 0) {
+			t.Errorf("28y Transition(2029-06-01, next) = (%d, %v), want (%d, true)", next, ok, utc(2057, 1, 6, 0))
+		}
+		if prev, ok := z.Transition(utc(2056, 6, 1, 0), false); !ok || prev != utc(2029, 1, 7, 0) {
+			t.Errorf("28y Transition(2056-06-01, prev) = (%d, %v), want (%d, true)", prev, ok, utc(2029, 1, 7, 0))
+		}
+		if next, ok := z.Transition(utc(2085, 6, 1, 0), true); !ok || next != utc(2125, 1, 6, 0) {
+			t.Errorf("40y Transition(2085-06-01, next) = (%d, %v), want (%d, true)", next, ok, utc(2125, 1, 6, 0))
+		}
+		if prev, ok := z.Transition(utc(2124, 6, 1, 0), false); !ok || prev != utc(2085, 1, 7, 0) {
+			t.Errorf("40y Transition(2124-06-01, prev) = (%d, %v), want (%d, true)", prev, ok, utc(2085, 1, 7, 0))
+		}
+	})
+
+	t.Run("permanent all-year DST and permanent all-year STD", func(t *testing.T) {
+		for _, tc := range []struct {
+			footer  string
+			wantOff datetime.ExactOffsetSec
+			wantDST bool
+		}{
+			{
+				footer:  "EST5EDT,0/0,J365/25",
+				wantOff: -14400,
+				wantDST: true,
+			},
+			{
+				footer:  "EST5EDT,0/0,J365/26",
+				wantOff: -14400,
+				wantDST: true,
+			},
+			{
+				footer:  "EST5EDT,J365/25,0/0",
+				wantOff: -18000,
+				wantDST: false,
+			},
+			{
+				footer:  "EST5EDT,J60/2,J60/3",
+				wantOff: -18000,
+				wantDST: false,
+			},
+		} {
+			z := mustParse(t, tc.footer)
+			q := utc(2026, 6, 1, 0)
+			if got := z.OffsetSeconds(q); got != tc.wantOff {
+				t.Errorf("%s: OffsetSeconds = %d, want %d", tc.footer, got, tc.wantOff)
+			}
+			if got := z.IsDST(q); got != tc.wantDST {
+				t.Errorf("%s: IsDST = %v, want %v", tc.footer, got, tc.wantDST)
+			}
+			if tr, ok := z.Transition(q, true); ok {
+				t.Errorf("%s: Transition(next) = (%d, true), want false", tc.footer, tr)
+			}
+			if tr, ok := z.Transition(q, false); ok {
+				t.Errorf("%s: Transition(prev) = (%d, true), want false", tc.footer, tr)
+			}
 		}
 	})
 }

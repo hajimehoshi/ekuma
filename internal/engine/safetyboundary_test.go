@@ -4575,7 +4575,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"datetime.parsePOSIXName":           "parses short POSIX TZ abbreviation in cached host TZif footer",
 	"datetime.parsePOSIXInt":            "parses at most maxDigits (<= 3) digits in cached host TZif footer",
 	"datetime.gregorianYearFromUnixSec": "adjusts floor year estimate by at most 1-2 years",
-	"datetime.posixTZ.lookup":           "scans fixed 5-year window and at most 8-year merge window",
+	"datetime.posixTZ.lookup":           "scans fixed 5-year window and at most one 400-year Gregorian cycle",
 	"datetime.tzifZone.nextTransition":  "scans explicit transitions of a cached host TZif file",
 	"datetime.tzifZone.prevTransition":  "scans explicit transitions of a cached host TZif file",
 	"datetime.UTC":                      "advances across transitions in a fixed 48-hour window",
