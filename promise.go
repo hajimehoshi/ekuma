@@ -46,7 +46,6 @@ func (r *PromiseResolver) settle(ctx context.Context, x any, reject bool) error 
 	vm := r.realm.vm
 	cx := r.realm.context()
 	if val, ok := x.(Value); ok {
-		val.owner()
 		vm.acceptValue(val)
 	}
 	_, err := vm.run(ctx, cx, func() (storage.Value, error) {

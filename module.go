@@ -122,6 +122,8 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 		if m == nil {
 			return nil, nil
 		}
+		defer engine.PropagateForeignPanic()
+		m.vm.initIfNeeded()
 		if m.vm != vm {
 			panic("ekuma: module loader returned a Module of another VM")
 		}
@@ -132,7 +134,7 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 // engineError converts an error of the host to the error types of the engine.
 func (vm *VM) engineError(err error) error {
 	if ex, ok := errors.AsType[*ScriptError](err); ok && ex != nil {
-		return &storage.Error{Value: vm.acceptValue(ex.Value)}
+		return &storage.Error{Value: vm.acceptResult(ex.Value)}
 	}
 	if se, ok := errors.AsType[*SyntaxError](err); ok && se != nil {
 		return &engine.SyntaxError{

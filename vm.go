@@ -332,7 +332,7 @@ func (vm *VM) valueOfPolled(cx *engine.ExecutionContext, x any, throwRangeError 
 func (vm *VM) valueOfPolledRec(cx *engine.ExecutionContext, x any, throwRangeError bool, state *valueOfState) storage.Value {
 	switch x := x.(type) {
 	case Value:
-		return vm.acceptValue(x)
+		return vm.acceptResult(x)
 	case nil:
 		return storage.Null
 	case bool:
@@ -380,8 +380,17 @@ func (vm *VM) valueOfPolledRec(cx *engine.ExecutionContext, x any, throwRangeErr
 
 // acceptValue checks ownership before passing v to the engine.
 func (vm *VM) acceptValue(v Value) storage.Value {
-	if !vm.e.OwnsValue(v.value) {
+	if owner := v.owner(); owner != nil && owner != vm {
 		panic("ekuma: value belongs to another VM: " + v.String())
+	}
+	return v.value
+}
+
+// acceptResult checks a host result inside an interrupt-protected call.
+func (vm *VM) acceptResult(v Value) storage.Value {
+	if !vm.e.OwnsValue(v.value) {
+		defer engine.PropagateForeignPanic()
+		return vm.acceptValue(v)
 	}
 	return v.value
 }

@@ -733,7 +733,8 @@ func (cx *ExecutionContext) protect(f func()) (ok bool) {
 				cx.thrown = storage.RawObjectValue(cx.active.newError(ErrorKindRange, "maximum call stack size exceeded"))
 				r = any(errThrow)
 			}
-			if r != any(errThrow) {
+			_, foreign := r.(foreignPanic)
+			if r != any(errThrow) && !foreign {
 				panic(r)
 			}
 			saved.activate()
@@ -741,6 +742,9 @@ func (cx *ExecutionContext) protect(f func()) (ok bool) {
 			cx.truncateNatives(natives)
 			cx.sp = sp
 			cx.depth = depth
+			if foreign {
+				panic(r)
+			}
 			ok = false
 		}
 	}()
