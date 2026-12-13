@@ -460,15 +460,14 @@ func (ag *agent) resolveWaiter(w *waiter, result wtf8.String) {
 	})
 }
 
-// receiveNotifications queues resolve jobs and reports whether any were queued.
-func (ag *agent) receiveNotifications() bool {
+// receiveNotifications queues resolve jobs for waiters posted to the mailbox.
+func (ag *agent) receiveNotifications() {
 	if ag.mailbox.isEmpty() {
-		return false
+		return
 	}
 	for _, w := range ag.mailbox.take() {
 		ag.resolveWaiter(w, "ok")
 	}
-	return true
 }
 
 // AwaitJobs waits for work and returns false if there are no jobs or waiters.
@@ -571,14 +570,12 @@ func (cx *ExecutionContext) RunJobs() (ran bool, err error) {
 	return cx.jobsRan, err
 }
 
-// expireWaiters runs the timeout jobs of the waiters whose deadline has passed, and reports
-// whether there were any.
-func (cx *ExecutionContext) expireWaiters() bool {
+// expireWaiters queues timeout jobs for the waiters whose deadline has passed.
+func (cx *ExecutionContext) expireWaiters() {
 	if !cx.asyncWaiters.hasDeadline() {
-		return false
+		return
 	}
 	now := cx.Now()
-	var expired bool
 	for {
 		w, ok := cx.asyncWaiters.popExpired(now)
 		if !ok {
@@ -587,10 +584,8 @@ func (cx *ExecutionContext) expireWaiters() bool {
 		// A waiter that another agent notified first is in the mailbox.
 		if unlist(w) {
 			cx.resolveWaiter(w, "timed-out")
-			expired = true
 		}
 	}
-	return expired
 }
 
 // asyncWaiters holds the waiters of Atomics.waitAsync of an agent until the job that resolves

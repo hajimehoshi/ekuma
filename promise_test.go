@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/hajimehoshi/ekuma"
 )
@@ -338,6 +339,150 @@ func TestUnhandledRejectionChangesByReports(t *testing.T) {
 	if want := []string{"e", "g"}; !slices.Equal(got, want) {
 		t.Errorf("after the removal: got %q, want %q", got, want)
 	}
+}
+
+func TestUnhandledRejectionClearAndReinstall(t *testing.T) {
+	t.Run("MidExecution", func(t *testing.T) {
+		var vm ekuma.VM
+		var got []string
+		if err := vm.Global().Set(t.Context(), "swap", vm.FuncOf("swap", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			vm.SetUnhandledRejection(nil)
+			vm.SetUnhandledRejection(func(_ context.Context, _, reason ekuma.Value) {
+				got = append(got, reason.String())
+			})
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+		vm.SetUnhandledRejection(func(_ context.Context, _, reason ekuma.Value) {
+			got = append(got, "old:"+reason.String())
+		})
+		run(t, &vm, `Promise.reject("before"); swap(); Promise.reject("after")`)
+		if want := []string{"after"}; !slices.Equal(got, want) {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("InsideCallback", func(t *testing.T) {
+		var vm ekuma.VM
+		var got []string
+		vm.SetUnhandledRejection(func(_ context.Context, _, reason ekuma.Value) {
+			got = append(got, "h1:"+reason.String())
+			vm.SetUnhandledRejection(nil)
+			vm.SetUnhandledRejection(func(_ context.Context, _, reason ekuma.Value) {
+				got = append(got, "h2:"+reason.String())
+			})
+			run(t, &vm, `Promise.reject("c")`)
+		})
+		run(t, &vm, `Promise.reject("a"); Promise.reject("b")`)
+		if want := []string{"h1:a", "h2:c"}; !slices.Equal(got, want) {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+}
+
+func TestRunJobsExpireWaitersNotificationAndSetClock(t *testing.T) {
+	t.Run("ConcurrentNotifyDuringExpireWaiters", func(t *testing.T) {
+		var vm1, vm2 ekuma.VM
+		ctx := t.Context()
+		sab, err := runScript(ctx, &vm1, "sab.js", `new SharedArrayBuffer(4)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := vm1.Global().Set(ctx, "sab", sab); err != nil {
+			t.Fatal(err)
+		}
+		if err := vm2.Global().Set(ctx, "sab", sab.SharedDataBlock()); err != nil {
+			t.Fatal(err)
+		}
+
+		base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		var clockCalls int
+		notifyCh := make(chan struct{})
+		doneCh := make(chan struct{})
+		go func() {
+			defer close(doneCh)
+			<-notifyCh
+			if _, err := runScript(ctx, &vm2, "notify.js", `Atomics.notify(new Int32Array(sab), 0, 1)`); err != nil {
+				t.Errorf("vm2 notify: %v", err)
+			}
+		}()
+
+		vm1.SetClock(func() time.Time {
+			clockCalls++
+			if clockCalls == 1 {
+				// Registration of Atomics.waitAsync deadline.
+				return base
+			}
+			if clockCalls == 2 {
+				// Called by expireWaiters: let vm2 notify before expireWaiters calls unlist(w),
+				// and return a time past the deadline so popExpired pops w.
+				close(notifyCh)
+				<-doneCh
+				return base.Add(10 * time.Second)
+			}
+			return base.Add(10 * time.Second)
+		})
+
+		if _, err := runScript(ctx, &vm1, "wait.js", `
+			var result = "pending";
+			const r = Atomics.waitAsync(new Int32Array(sab), 0, 0, 1000);
+			r.value.then(v => { result = v; });
+		`); err != nil {
+			t.Fatal(err)
+		}
+		got, err := vm1.Global().Get(ctx, "result")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != "ok" {
+			t.Errorf("result = %q, want %q", got.String(), "ok")
+		}
+	})
+
+	t.Run("ReentrantSetClockEnqueuesJob", func(t *testing.T) {
+		var vm ekuma.VM
+		ctx := t.Context()
+		sab, err := runScript(ctx, &vm, "sab.js", `new SharedArrayBuffer(4)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := vm.Global().Set(ctx, "sab", sab); err != nil {
+			t.Fatal(err)
+		}
+		p, resolver := vm.NewPromise()
+		if err := vm.Global().Set(ctx, "p", p); err != nil {
+			t.Fatal(err)
+		}
+
+		base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		var clockCalls int
+		vm.SetClock(func() time.Time {
+			clockCalls++
+			if clockCalls == 2 {
+				// Called from expireWaiters; enqueue a Promise job while returning before deadline.
+				if err := resolver.Resolve(ctx, "from-clock"); err != nil {
+					t.Errorf("resolver.Resolve: %v", err)
+				}
+			}
+			return base
+		})
+
+		if _, err := runScript(ctx, &vm, "wait.js", `
+			var got = "pending";
+			p.then(v => { got = v; });
+			Atomics.waitAsync(new Int32Array(sab), 0, 0, 10000);
+		`); err != nil {
+			t.Fatal(err)
+		}
+		got, err := vm.Global().Get(ctx, "got")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != "from-clock" {
+			t.Errorf("got = %q, want %q", got.String(), "from-clock")
+		}
+	})
 }
 
 func TestUnhandledRejectionDeferral(t *testing.T) {

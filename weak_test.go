@@ -798,3 +798,62 @@ func TestShortCircuitedDecoratorDropsReceiver(t *testing.T) {
 		t.Errorf("collected receiver: got %s, want %s", got, want)
 	}
 }
+
+func TestAwaitJobsWakesOnFinalizationRegistry(t *testing.T) {
+	var vm ekuma.VM
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	sab, err := runScript(ctx, &vm, "sab.js", `new SharedArrayBuffer(4)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vm.Global().Set(ctx, "sab", sab); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runScript(ctx, &vm, "setup.js", `
+		var cleaned = false;
+		const fr = new FinalizationRegistry(() => { cleaned = true; });
+		(() => {
+			fr.register({}, "held");
+		})();
+		Atomics.waitAsync(new Int32Array(sab), 0, 0);
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	stopGC := make(chan struct{})
+	gcDone := make(chan struct{})
+	go func() {
+		defer close(gcDone)
+		ticker := time.NewTicker(time.Millisecond)
+		defer ticker.Stop()
+		for {
+			runtime.GC()
+			select {
+			case <-stopGC:
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	defer func() {
+		close(stopGC)
+		<-gcDone
+	}()
+
+	ran, err := vm.AwaitJobs(ctx)
+	if err != nil {
+		t.Fatalf("AwaitJobs: %v", err)
+	}
+	if !ran {
+		t.Error("AwaitJobs reported no jobs ran")
+	}
+	cleaned, err := vm.Global().Get(ctx, "cleaned")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cleaned.Bool() {
+		t.Error("FinalizationRegistry cleanup did not run")
+	}
+}

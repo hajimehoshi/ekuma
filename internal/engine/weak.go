@@ -84,6 +84,7 @@ func (c *cellCleanups) stopAll() {
 // Go runtime adds to it, and the agent takes from it after draining pending jobs.
 type finalizationQueue struct {
 	pending atomic.Bool
+	mailbox weak.Pointer[mailbox]
 
 	mu   sync.Mutex
 	dead []deadCell
@@ -101,6 +102,9 @@ func (q *finalizationQueue) push(d deadCell) {
 	defer q.mu.Unlock()
 	q.dead = append(q.dead, d)
 	q.pending.Store(true)
+	if mb := q.mailbox.Value(); mb != nil {
+		mb.poke()
+	}
 }
 
 func (q *finalizationQueue) pop() (deadCell, bool) {
@@ -124,7 +128,9 @@ func (q *finalizationQueue) pop() (deadCell, bool) {
 // and the cleanup callback callback.
 func (cx *ExecutionContext) NewFinalizationRegistryObject(proto *storage.Object, callback *storage.Object) *storage.Object {
 	if cx.finalization == nil {
-		cx.finalization = &finalizationQueue{}
+		cx.finalization = &finalizationQueue{
+			mailbox: weak.Make(&cx.mailbox),
+		}
 	}
 	r := &FinalizationRegistry{
 		callback: callback,

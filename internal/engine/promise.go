@@ -706,12 +706,21 @@ type rejectionTracker struct {
 	// notify is the function that is told about the unhandled rejections, or nil.
 	notify unhandledRejectionFunc
 
+	// generation is incremented whenever notify is cleared to nil, invalidating in-flight batches.
+	generation uint64
+
 	// deferred keeps pending rejections across job checkpoints.
 	deferred bool
 }
 
 func (t *rejectionTracker) setNotify(f unhandledRejectionFunc) {
 	t.notify = f
+	if f == nil {
+		t.generation++
+		if !t.deferred {
+			t.reset()
+		}
+	}
 }
 
 func (t *rejectionTracker) add(p *storage.Object) {
@@ -1060,9 +1069,12 @@ func (cx *ExecutionContext) runJobs() {
 					cx.expireWaiters()
 				}
 			}
-			received := cx.receiveNotifications()
-			expired := cx.expireWaiters()
-			if !expired && !received {
+			cx.receiveNotifications()
+			if cx.asyncWaiters.hasDeadline() {
+				cx.expireWaiters()
+				cx.receiveNotifications()
+			}
+			if cx.jobs.isEmpty() {
 				break
 			}
 		}
@@ -1091,6 +1103,7 @@ func (cx *ExecutionContext) notifyRejectedPromises() bool {
 		return false
 	}
 	// Promises rejected by the reports are added to a new list, and reported next.
+	gen := t.generation
 	promises := t.takeForReport()
 	for _, p := range promises {
 		// An earlier report can handle p.
@@ -1099,7 +1112,7 @@ func (cx *ExecutionContext) notifyRejectedPromises() bool {
 			continue
 		}
 		// An earlier report can also remove the function.
-		if t.notify == nil {
+		if t.notify == nil || t.generation != gen {
 			break
 		}
 		if cx.Interrupted() {
