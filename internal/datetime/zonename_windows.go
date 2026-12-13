@@ -26,17 +26,18 @@ func systemZoneName() string {
 		return ""
 	}
 	// The value is a UTF-16 string in little-endian byte order.
-	buf := make([]byte, 512)
+	var buf [512]byte
 	n := uint32(len(buf))
 	var typ uint32
 	if err := syscall.RegQueryValueEx(key, value, nil, &typ, &buf[0], &n); err != nil || typ != syscall.REG_SZ {
 		return ""
 	}
-	units := make([]uint16, n/2)
-	for i := range units {
+	var units [256]uint16
+	count := min(int(n/2), len(units))
+	for i := range min(int(n/2), len(units)) {
 		units[i] = uint16(buf[2*i]) | uint16(buf[2*i+1])<<8
 	}
-	zone, _ := ianaZoneOfWindows(syscall.UTF16ToString(units))
+	zone, _ := ianaZoneOfWindows(syscall.UTF16ToString(units[:count]))
 	return zone
 }
 

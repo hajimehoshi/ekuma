@@ -17,7 +17,7 @@ import (
 )
 
 // zoneDirs are the directories of the time zone database that the time package reads too.
-var zoneDirs = []string{
+var zoneDirs = [...]string{
 	"/usr/share/zoneinfo/",
 	"/usr/share/lib/zoneinfo/",
 	"/usr/lib/locale/TZ/",

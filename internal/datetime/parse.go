@@ -191,7 +191,10 @@ func (sc *scanner) fraction() (float64, bool) {
 		n++
 		sc.pos++
 	}
-	for i := n; i < 3; i++ {
+	switch n {
+	case 1:
+		ms *= 100
+	case 2:
 		ms *= 10
 	}
 	return ms, n > 0
@@ -518,10 +521,10 @@ var legacyZoneHours = map[string]float64{
 	"pst": -8, "pdt": -7,
 }
 
-// matchName reports the index of the name in names that word is, either in full or
+// matchMonth reports the index of the month in fullMonthNames that word is, either in full or
 // abbreviated to its first three letters, or -1.
-func matchName(word string, names []string) int {
-	for i, n := range names {
+func matchMonth(word string) int {
+	for i, n := range fullMonthNames {
 		if word == n || len(word) == 3 && word == n[:3] {
 			return i
 		}
@@ -582,7 +585,14 @@ func (sc *scanner) legacyTime(f *fields) bool {
 		}
 	}
 	// Only a zone designator or a numeric offset may directly follow a whole time field.
-	return sc.done() || sc.skipLegacySpace() || strings.ContainsRune("Zz+-", rune(sc.peek()))
+	if sc.done() || sc.skipLegacySpace() {
+		return true
+	}
+	switch sc.peek() {
+	case 'Z', 'z', '+', '-':
+		return true
+	}
+	return false
 }
 
 // parseLegacy parses the formats of [String] and [UTCString] and some common legacy formats.
@@ -632,7 +642,7 @@ func parseLegacy(poll poll.Poller, s string, tz TimeZone) float64 {
 
 		case isLetter(c):
 			w := sc.legacyWord()
-			if month := matchName(w, fullMonthNames[:]); month >= 0 {
+			if month := matchMonth(w); month >= 0 {
 				if hasMonth || hasSlashDate {
 					return nan
 				}

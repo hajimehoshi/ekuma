@@ -1428,8 +1428,24 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	// internal/modulegraph
 	"modulegraph.Node.Exports": "sorts exports with polled comparator",
 
+	// internal/datetime
+	"datetime.dayFromYearBig":     "fixed-width big.Int arithmetic on finite float64 year (<= 1024 bits)",
+	"datetime.makeDayLarge":       "fixed-width big.Int arithmetic on finite float64 year (<= 1024 bits)",
+	"datetime.scanner.legacyWord": "guarded by sc.pos-start <= len(\"september\") (9 bytes)",
+	"datetime.zoneIDs":            "runs once via sync.Once over static IANA zone tables",
+	"datetime.LoadZone":           "guarded by isZoneName (<= maxZoneNameLength = 64 bytes)",
+	"datetime.primaryZoneID":      "guarded by isZoneName (<= maxZoneNameLength = 64 bytes)",
+
 	// internal/intl/segment
 	"intl/segment.Boundaries": "clones small stack buffer (len < 32)",
+}
+
+var boundedBulkStdlibAllowlistNotJS = map[string]string{
+	"datetime.zoneNameFromPath": "scans host TZ env var or time.Local zoneinfo path",
+}
+
+var boundedBulkStdlibAllowlistJS = map[string]string{
+	"datetime.addPlatformZoneIDs": "runs once via sync.Once over host Intl.supportedValuesOf(\"timeZone\")",
 }
 
 func isBulkStdlibTargetPkg(path string) bool {
@@ -1441,7 +1457,7 @@ func isBulkStdlibTargetPkg(path string) bool {
 		return false
 	}
 	switch rel {
-	case "engine", "quiet", "storage", "collection", "builtin", "builtin/intl", "json", "temporal", "intl", "modulegraph":
+	case "engine", "quiet", "storage", "collection", "builtin", "builtin/intl", "json", "temporal", "datetime", "intl", "modulegraph":
 		return true
 	}
 	return strings.HasPrefix(rel, "intl/")
@@ -1480,6 +1496,13 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 			"Div": true, "Mod": true, "Exp": true, "And": true, "Or": true, "Xor": true, "AndNot": true,
 			"Text": true, "SetString": true,
 		},
+	}
+
+	allowlist := maps.Clone(boundedBulkStdlibAllowlist)
+	if targetGOOS() == "js" {
+		maps.Copy(allowlist, boundedBulkStdlibAllowlistJS)
+	} else {
+		maps.Copy(allowlist, boundedBulkStdlibAllowlistNotJS)
 	}
 
 	usedAllow := map[string]bool{}
@@ -1539,7 +1562,7 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 					if matched == "" {
 						return true
 					}
-					if boundedBulkStdlibAllowlist[owner] != "" {
+					if allowlist[owner] != "" {
 						usedAllow[owner] = true
 					} else {
 						t.Errorf("%v: %s calls bulk stdlib %s without allowlist", p.fset.Position(call.Pos()), owner, matched)
@@ -1549,7 +1572,7 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(boundedBulkStdlibAllowlist)) {
+	for _, name := range slices.Sorted(maps.Keys(allowlist)) {
 		if !usedAllow[name] {
 			t.Errorf("%s needs no boundedBulkStdlibAllowlist entry", name)
 		}
@@ -1633,6 +1656,7 @@ func TestRecursiveFunctionPolling(t *testing.T) {
 		"regexp.parser.step":      true,
 		"regexp.Matcher.poll":     true,
 		"regexp.Matcher.step":     true,
+		"datetime.scanner.step":   true,
 		"ekuma.valueOfState.step": true,
 	}
 
@@ -3972,7 +3996,7 @@ func isLoopPollingTargetPkg(path string) bool {
 	switch rel {
 	case "storage", "collection", "quiet", "engine", "builtin", "builtin/intl",
 		"json", "regexp", "unorm", "numconv", "modulegraph",
-		"parser", "compiler", "srcpos", "localetag", "temporal", "intl":
+		"parser", "compiler", "srcpos", "localetag", "temporal", "datetime", "intl":
 		return true
 	}
 	return strings.HasPrefix(rel, "intl/")
@@ -4536,12 +4560,42 @@ var unpolledLoopAllowlist = map[string]string{
 	"builtin/intl.relativeTimeFormatFormat":          "concatenates parts of a single formatted relative time",
 	"builtin/intl.segmentsData.unitToByte":           "binary-searches checkpoint table then scans within one segmentBlockBytes (4096-byte) block",
 	"builtin/intl.segmentsData.byteToUnit":           "binary-searches checkpoint table then scans within one segmentBlockBytes (4096-byte) block",
+
+	// internal/datetime
+	"datetime.YearFromTime":             "adjusts floor year estimate by at most 1-2 years",
+	"datetime.monthFromTime":            "scans at most 11 months (month < 11)",
+	"datetime.pad":                      "zero-pads date/time fields to fixed width <= 6",
+	"datetime.scanner.fixed":            "reads fixed-width digit fields (n <= 6)",
+	"datetime.zoneIDs":                  "runs once via sync.Once over static IANA zone tables",
+	"datetime.isZoneName":               "guarded by len(name) <= maxZoneNameLength (64 bytes)",
+	"datetime.PrimaryZones":             "copies static IANA zoneTab table",
+	"datetime.ZonesOfCountry":           "scans static IANA zoneTab table",
+	"datetime.parseTZifBlock":           "parses cached host TZif database file (typecnt <= 256)",
+	"datetime.readCString":              "scans NUL-terminated abbreviation in cached host TZif file",
+	"datetime.parsePOSIXName":           "parses short POSIX TZ abbreviation in cached host TZif footer",
+	"datetime.parsePOSIXInt":            "parses at most maxDigits (<= 3) digits in cached host TZif footer",
+	"datetime.gregorianYearFromUnixSec": "adjusts floor year estimate by at most 1-2 years",
+	"datetime.posixTZ.lookup":           "scans fixed 5-year window and at most 8-year merge window",
+	"datetime.tzifZone.nextTransition":  "scans explicit transitions of a cached host TZif file",
+	"datetime.tzifZone.prevTransition":  "scans explicit transitions of a cached host TZif file",
+	"datetime.UTC":                      "advances across transitions in a fixed 48-hour window",
+	"datetime.nextOffsetChange":         "samples a fixed 48-hour window in 1-hour steps (<= 48 iterations)",
+	"datetime.offsetChange":             "binary-searches a 3600-second interval (<= 12 iterations)",
 }
 
 // unpolledLoopAllowlistDarwin lists darwin-only functions whose loops have been verified to be
 // bounded by a constant or structural invariant without calling a cancellation poller directly.
 var unpolledLoopAllowlistDarwin = map[string]string{
 	"intl/locale.systemLocale": "scans NUL-terminated macOS CoreFoundation current locale identifier",
+}
+
+var unpolledLoopAllowlistNotJS = map[string]string{
+	"datetime.findZoneInZip": "scans host ZONEINFO zip archive for an allowlisted IANA zone ID",
+	"datetime.findZoneInDir": "walks path components of an allowlisted IANA zone ID in host zoneinfo dirs",
+}
+
+var unpolledLoopAllowlistJS = map[string]string{
+	"datetime.addPlatformZoneIDs": "runs once via sync.Once over host Intl.supportedValuesOf(\"timeZone\")",
 }
 
 // TestRuntimeLoopPolling enforces default-deny loop polling across JS-input-facing runtime
@@ -4559,10 +4613,17 @@ func TestRuntimeLoopPolling(t *testing.T) {
 	}
 	checkJustification("unpolledLoopAllowlist", unpolledLoopAllowlist)
 	checkJustification("unpolledLoopAllowlistDarwin", unpolledLoopAllowlistDarwin)
+	checkJustification("unpolledLoopAllowlistNotJS", unpolledLoopAllowlistNotJS)
+	checkJustification("unpolledLoopAllowlistJS", unpolledLoopAllowlistJS)
 
 	allowlist := maps.Clone(unpolledLoopAllowlist)
 	if targetGOOS() == "darwin" {
 		maps.Copy(allowlist, unpolledLoopAllowlistDarwin)
+	}
+	if targetGOOS() == "js" {
+		maps.Copy(allowlist, unpolledLoopAllowlistJS)
+	} else {
+		maps.Copy(allowlist, unpolledLoopAllowlistNotJS)
 	}
 
 	prog := checkProgram(t, "../../...")
@@ -4626,6 +4687,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 		"regexp.parser.step":      true,
 		"regexp.Matcher.poll":     true,
 		"regexp.Matcher.step":     true,
+		"datetime.scanner.step":   true,
 		"ekuma.valueOfState.step": true,
 	}
 
