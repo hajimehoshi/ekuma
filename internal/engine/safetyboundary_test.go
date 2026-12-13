@@ -4,11 +4,13 @@
 package engine_test
 
 import (
+	"cmp"
 	"go/ast"
 	"go/constant"
 	"go/token"
 	"go/types"
 	"maps"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -18,6 +20,10 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
+
+func targetGOOS() string {
+	return cmp.Or(os.Getenv("GOOS"), runtime.GOOS)
+}
 
 // TestFrameInvariantBoundary checks that dynamic scopes and generator attachments go through
 // the frame methods that clear plainReturn, so fast returns never leave stale state on reused
@@ -4336,7 +4342,6 @@ var unpolledLoopAllowlist = map[string]string{
 	// intl/locale
 	"intl/locale.applyAlias":                "iterates over variants of a fixed CLDR language alias replacement",
 	"intl/locale.localeFromConfig":          "parses host locale configuration file and checks 3 fixed env keys",
-	"intl/locale.hostLocale":                "checks 3 fixed locale environment variables",
 	"intl/locale.isSubdivisionSuffix":       "checks at most 4 bytes of a subdivision suffix",
 	"intl/locale.CalendarsOf":               "iterates over fixed CLDR calendar preference list for a region",
 	"intl/locale.collationsOf":              "inner loop iterates over fixed CLDR collation list for a locale; outer parent-chain loop polls",
@@ -4556,7 +4561,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 	checkJustification("unpolledLoopAllowlistDarwin", unpolledLoopAllowlistDarwin)
 
 	allowlist := maps.Clone(unpolledLoopAllowlist)
-	if runtime.GOOS == "darwin" {
+	if targetGOOS() == "darwin" {
 		maps.Copy(allowlist, unpolledLoopAllowlistDarwin)
 	}
 

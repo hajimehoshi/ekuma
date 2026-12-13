@@ -11,7 +11,7 @@ import (
 
 // hostLocale returns the environment or system locale, which may be empty.
 func hostLocale() string {
-	for _, k := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+	for _, k := range [...]string{"LC_ALL", "LC_MESSAGES", "LANG"} {
 		if v := os.Getenv(k); v != "" {
 			return v
 		}
