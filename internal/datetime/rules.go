@@ -86,10 +86,18 @@ func (z locationZone) Transition(sec int64, next bool) (int64, bool) {
 }
 
 // transitionProbe returns a second beyond the current zone period.
-// Before 1970 Go can evaluate a POSIX rule a day ahead at UTC midnight,
-// then revert one second later. Probe that midnight on the way to a bound.
+// Go's time package evaluates a POSIX TZ rule in the UTC year of the queried
+// instant and, before 1970, can evaluate it a day ahead at UTC midnight before
+// reverting one second later. Clamp POSIX bounds to UTC year boundaries and
+// probe that midnight on the way to a bound.
 func (z locationZone) transitionProbe(sec int64, next bool, off int) (int64, bool) {
-	start, end := time.Unix(sec, 0).In(z.loc).ZoneBounds()
+	// A POSIX TZ rule with DST always produces bounds within ~395 days of sec.
+	// Skipping the year-boundary clamp for longer periods avoids walking year
+	// by year across multi-year fixed historical periods.
+	const maxExtendSpan = 400 * 86400
+
+	t := time.Unix(sec, 0)
+	start, end := t.In(z.loc).ZoneBounds()
 	if next {
 		if end.IsZero() {
 			return 0, false
@@ -98,6 +106,12 @@ func (z locationZone) transitionProbe(sec int64, next bool, off int) (int64, boo
 		if s <= sec {
 			// ZoneBounds can end a leap year at December 31 00:00 UTC.
 			s += 86400
+		}
+		if !start.IsZero() && s <= sec+maxExtendSpan && start.Unix() >= sec-maxExtendSpan {
+			nextYear := time.Date(t.UTC().Year()+1, time.January, 1, 0, 0, 0, 0, time.UTC).Unix()
+			if s > nextYear {
+				s = nextYear
+			}
 		}
 		if sec < 0 {
 			if sec%86400 == 0 {
@@ -117,6 +131,12 @@ func (z locationZone) transitionProbe(sec int64, next bool, off int) (int64, boo
 	if s > sec {
 		// Before 1970, ZoneBounds can start January 1 at January 2 00:00 UTC.
 		s -= 86400
+	}
+	if !end.IsZero() && s >= sec-maxExtendSpan && end.Unix() <= sec+maxExtendSpan {
+		curYear := time.Date(t.UTC().Year(), time.January, 1, 0, 0, 0, 0, time.UTC).Unix()
+		if s < curYear {
+			s = curYear
+		}
 	}
 	if sec < 0 {
 		if sec%86400 == 0 {

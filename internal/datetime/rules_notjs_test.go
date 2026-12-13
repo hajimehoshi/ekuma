@@ -140,20 +140,29 @@ func TestLocationZoneExtremeSeconds(t *testing.T) {
 	}
 }
 
-func TestLocationZoneFooterTransitions(t *testing.T) {
+func tzifWithFooter(t *testing.T, footer string, transitions []int64, offsets ...int32) datetime.Zone {
+	t.Helper()
 	be := binary.BigEndian
 	var data []byte
-	for range 2 {
+	for _, n := range []int{0, len(transitions)} {
 		data = append(data, "TZif2"...)
 		data = append(data, make([]byte, 15+3*4)...)
-		data = be.AppendUint32(data, 0)
-		data = be.AppendUint32(data, 1)
+		data = be.AppendUint32(data, uint32(n))
+		data = be.AppendUint32(data, uint32(n+1))
 		data = be.AppendUint32(data, 4)
-		data = be.AppendUint32(data, 0)
-		data = append(data, 0, 0)
+		for _, sec := range transitions[:n] {
+			data = be.AppendUint64(data, uint64(sec))
+		}
+		for i := range n {
+			data = append(data, byte(i+1))
+		}
+		for _, off := range offsets[:n+1] {
+			data = be.AppendUint32(data, uint32(off))
+			data = append(data, 0, 0)
+		}
 		data = append(data, "LMT\x00"...)
 	}
-	data = append(data, "\nEST5EDT,M3.2.0,M11.1.0\n"...)
+	data = append(data, "\n"+footer+"\n"...)
 	loc, err := time.LoadLocationFromTZData("America/New_York", data)
 	if err != nil {
 		t.Fatal(err)
@@ -162,24 +171,113 @@ func TestLocationZoneFooterTransitions(t *testing.T) {
 	if !ok {
 		t.Fatal("ZoneOf(LocationZone(loc)) failed")
 	}
+	return z
+}
 
+func scanOffsetTransitions(z datetime.Zone, from, to int64) []int64 {
+	var transitions []int64
+	prev := from
+	prevOff := z.OffsetSeconds(prev)
+	record := func(cur int64) {
+		if cur <= prev || cur >= to {
+			return
+		}
+		off := z.OffsetSeconds(cur)
+		if off != prevOff {
+			lo, hi := prev, cur
+			for hi-lo > 1 {
+				mid := lo + (hi-lo)/2
+				if z.OffsetSeconds(mid) == prevOff {
+					lo = mid
+				} else {
+					hi = mid
+				}
+			}
+			transitions = append(transitions, hi)
+			prevOff = off
+		}
+		prev = cur
+	}
+	for day := from; day < to; day += 86400 {
+		record(day)
+		record(day + 1)
+		for h := int64(3600); h < 86400; h += 3600 {
+			record(day + h)
+		}
+	}
+	record(to - 1)
+	return transitions
+}
+
+func TestLocationZoneFooterTransitions(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		from time.Time
-		to   time.Time
+		name   string
+		footer string
+		from   time.Time
+		to     time.Time
+		must   []time.Time
 	}{
 		{
-			name: "pre-1970 leap year 1968",
-			from: time.Date(1967, 1, 1, 0, 0, 0, 0, time.UTC),
-			to:   time.Date(1971, 1, 1, 0, 0, 0, 0, time.UTC),
+			name:   "standard pre-1970 leap year 1968",
+			footer: "EST5EDT,M3.2.0,M11.1.0",
+			from:   time.Date(1967, 1, 1, 0, 0, 0, 0, time.UTC),
+			to:     time.Date(1971, 1, 1, 0, 0, 0, 0, time.UTC),
 		},
 		{
-			name: "post-table leap year 2040",
-			from: time.Date(2039, 1, 1, 0, 0, 0, 0, time.UTC),
-			to:   time.Date(2043, 1, 1, 0, 0, 0, 0, time.UTC),
+			name:   "standard post-table leap year 2040",
+			footer: "EST5EDT,M3.2.0,M11.1.0",
+			from:   time.Date(2039, 1, 1, 0, 0, 0, 0, time.UTC),
+			to:     time.Date(2043, 1, 1, 0, 0, 0, 0, time.UTC),
+		},
+		{
+			name:   "year-spanning negative offset 1968-1972",
+			footer: "EST5EDT,0/0,J365/25",
+			from:   time.Date(1968, 1, 1, 0, 0, 0, 0, time.UTC),
+			to:     time.Date(1972, 1, 1, 0, 0, 0, 0, time.UTC),
+			must: []time.Time{
+				time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC),
+				time.Date(1970, 1, 1, 5, 0, 0, 0, time.UTC),
+			},
+		},
+		{
+			name:   "year-spanning negative offset 2023-2027",
+			footer: "EST5EDT,0/0,J365/25",
+			from:   time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC),
+			to:     time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+			must: []time.Time{
+				time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+				time.Date(2026, 1, 1, 5, 0, 0, 0, time.UTC),
+			},
+		},
+		{
+			name:   "year-spanning positive offset 1968-1972",
+			footer: "<+14>-14<+15>,0/0,J365/25",
+			from:   time.Date(1968, 1, 1, 0, 0, 0, 0, time.UTC),
+			to:     time.Date(1972, 1, 1, 0, 0, 0, 0, time.UTC),
+		},
+		{
+			name:   "year-spanning positive offset 2023-2027",
+			footer: "<+14>-14<+15>,0/0,J365/25",
+			from:   time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC),
+			to:     time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+			must: []time.Time{
+				time.Date(2024, 12, 31, 10, 0, 0, 0, time.UTC),
+				time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			z := tzifWithFooter(t, tc.footer, nil, 0)
+			want := scanOffsetTransitions(z, tc.from.Unix(), tc.to.Unix())
+			if len(want) == 0 {
+				t.Fatalf("no offset transitions found in [%s, %s)", tc.from.Format(time.RFC3339), tc.to.Format(time.RFC3339))
+			}
+			for _, m := range tc.must {
+				if !slices.Contains(want, m.Unix()) {
+					t.Errorf("expected transition %s missing from scanned transitions %v", m.Format(time.RFC3339), want)
+				}
+			}
+
 			var forward []int64
 			for cur := tc.from.Unix(); ; {
 				tr, ok := z.Transition(cur, true)
@@ -199,12 +297,24 @@ func TestLocationZoneFooterTransitions(t *testing.T) {
 				cur = tr
 			}
 			slices.Reverse(backward)
-			if len(forward) == 0 {
-				t.Fatalf("no forward transitions found in [%s, %s)", tc.from.Format(time.RFC3339), tc.to.Format(time.RFC3339))
+
+			if !slices.Equal(forward, want) {
+				t.Errorf("forward transitions (%d) != scanned (%d)\nforward: %v\nwant:    %v", len(forward), len(want), forward, want)
 			}
-			if !slices.Equal(forward, backward) {
-				t.Errorf("forward transitions (%d) != backward transitions (%d)\nforward:  %v\nbackward: %v", len(forward), len(backward), forward, backward)
+			if !slices.Equal(backward, want) {
+				t.Errorf("backward transitions (%d) != scanned (%d)\nbackward: %v\nwant:     %v", len(backward), len(want), backward, want)
 			}
 		})
+	}
+}
+
+func TestLocationZoneFixedFooterLongBackward(t *testing.T) {
+	z := tzifWithFooter(t, "EST5", []int64{0}, 0, -5*3600)
+	far := time.Date(3500, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	if tr, ok := z.Transition(far, false); !ok || tr != 0 {
+		t.Errorf("Transition(3500-01-01, false) = (%d, %v), want (0, true)", tr, ok)
+	}
+	if tr, ok := z.Transition(far, true); ok {
+		t.Errorf("Transition(3500-01-01, true) = (%d, true), want (_, false)", tr)
 	}
 }

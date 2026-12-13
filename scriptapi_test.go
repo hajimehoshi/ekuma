@@ -1454,6 +1454,79 @@ func TestFooterTimeZoneTransitionSymmetry(t *testing.T) {
 	}
 }
 
+func TestYearSpanningFooterTimeZone(t *testing.T) {
+	t.Run("negative offset EST5EDT", func(t *testing.T) {
+		var vm ekuma.VM
+		vm.SetTimeZone(locationWithFooter(t, "EST5EDT,0/0,J365/25", nil, 0))
+		vm.SetClock(func() time.Time { return time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC) })
+		got := run(t, &vm, `
+			const tz = Temporal.Now.zonedDateTimeISO();
+			const disambiguate = (fields) => ["compatible", "earlier", "later", "reject"].map(disambiguation => {
+				try {
+					return Temporal.ZonedDateTime.from({ timeZone: tz, ...fields }, { disambiguation }).toInstant().toString();
+				} catch (e) {
+					if (e instanceof RangeError) return "range";
+					throw e;
+				}
+			}).join(",");
+
+			const gap = disambiguate({ year: 2026, month: 1, day: 1, hour: 0, minute: 30 });
+			const fold = disambiguate({ year: 2025, month: 12, day: 31, hour: 19, minute: 30 });
+			const startOfDay = Temporal.ZonedDateTime.from({ timeZone: tz, year: 2026, month: 1, day: 1, hour: 12 })
+				.startOfDay().toInstant().toString();
+			const tr1 = tz.getTimeZoneTransition("next");
+			const tr2 = tr1.getTimeZoneTransition("next");
+			const prev = tr2.add({ hours: 1 }).getTimeZoneTransition("previous");
+			const pre1970 = Temporal.Instant.from("1969-12-31T12:00:00Z").toZonedDateTimeISO(tz);
+			const tr1970a = pre1970.getTimeZoneTransition("next");
+			const tr1970b = tr1970a.getTimeZoneTransition("next");
+			const legacyDate = new Date(2025, 11, 31, 19, 30).toISOString();
+
+			[
+				gap,
+				fold,
+				startOfDay,
+				tr1.toInstant().toString(),
+				tr2.toInstant().toString(),
+				prev.toInstant().toString(),
+				tr1970a.toInstant().toString(),
+				tr1970b.toInstant().toString(),
+				legacyDate,
+			].join("\n")
+		`)
+		want := strings.Join([]string{
+			"2026-01-01T05:30:00Z,2026-01-01T04:30:00Z,2026-01-01T05:30:00Z,range",
+			"2025-12-31T23:30:00Z,2025-12-31T23:30:00Z,2026-01-01T00:30:00Z,range",
+			"2026-01-01T05:00:00Z",
+			"2026-01-01T00:00:00Z",
+			"2026-01-01T05:00:00Z",
+			"2026-01-01T05:00:00Z",
+			"1970-01-01T00:00:00Z",
+			"1970-01-01T05:00:00Z",
+			"2025-12-31T23:30:00.000Z",
+		}, "\n")
+		if got != want {
+			t.Errorf("got:\n%s\nwant:\n%s", got, want)
+		}
+	})
+
+	t.Run("positive offset +14/+15", func(t *testing.T) {
+		var vm ekuma.VM
+		vm.SetTimeZone(locationWithFooter(t, "<+14>-14<+15>,0/0,J365/25", nil, 0))
+		vm.SetClock(func() time.Time { return time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC) })
+		got := run(t, &vm, `
+			const tz = Temporal.Now.zonedDateTimeISO();
+			const tr1 = tz.getTimeZoneTransition("previous");
+			const tr2 = tr1.getTimeZoneTransition("previous");
+			[tr1.toInstant().toString(), tr2.toInstant().toString()].join(",")
+		`)
+		const want = "2025-01-01T00:00:00Z,2024-12-31T10:00:00Z"
+		if got != want {
+			t.Errorf("previous transitions = %s, want %s", got, want)
+		}
+	})
+}
+
 func TestDateSubMinuteNegativeOffset(t *testing.T) {
 	at := time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
