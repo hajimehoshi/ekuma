@@ -6,6 +6,7 @@
 package regexp
 
 import (
+	"slices"
 	"sync"
 	"unicode"
 )
@@ -135,11 +136,25 @@ var rgiEmojiComponents = []string{
 	"RGI_Emoji_ZWJ_Sequence",
 }
 
+type stringPropKey struct {
+	name   string
+	folded bool
+}
+
+// stringPropData holds the precomputed characters and sorted multi-rune strings of a string
+// property, optionally closed under Unicode case folding.
+type stringPropData struct {
+	set    charSet
+	strs   map[string][]rune
+	sorted [][]rune
+}
+
 var (
-	propCache         = map[string]charSet{}
-	propCacheMu       sync.Mutex
-	stringPropCache   = map[string][][]rune{}
-	stringPropCacheMu sync.Mutex
+	propCache           = map[string]charSet{}
+	propCacheMu         sync.Mutex
+	stringPropCache     = map[string][][]rune{}
+	stringPropDataCache = map[stringPropKey]*stringPropData{}
+	stringPropCacheMu   sync.Mutex
 )
 
 // lookupProperty returns the characters of \p{name=value}, or of \p{name} when value is empty.
@@ -239,20 +254,62 @@ func script(value string, extensions bool) (charSet, bool) {
 	return s, true
 }
 
-// lookupStringProperty returns the strings of the property of strings name.
-// The caller must not modify the returned slice or its elements.
-func lookupStringProperty(name string) ([][]rune, bool) {
+// lookupStringPropertyData returns the precomputed characters and sorted multi-rune strings of
+// the property of strings name. The caller must not modify the returned data.
+func lookupStringPropertyData(name string, folded bool) (*stringPropData, bool) {
 	if !stringPropertyNames[name] {
 		return nil, false
 	}
+	key := stringPropKey{
+		name:   name,
+		folded: folded,
+	}
 	stringPropCacheMu.Lock()
 	defer stringPropCacheMu.Unlock()
-	if out, ok := stringPropCache[name]; ok {
-		return out, true
+	if data, ok := stringPropDataCache[key]; ok {
+		return data, true
 	}
-	out := computeStringProperty(name)
-	stringPropCache[name] = out
-	return out, true
+	raw, ok := stringPropCache[name]
+	if !ok {
+		raw = computeStringProperty(name)
+		stringPropCache[name] = raw
+	}
+	v := classValue{}
+	for _, s := range raw {
+		if folded && len(s) != 1 {
+			f := make([]rune, len(s))
+			for i, c := range s {
+				f[i] = canonUnicode(c)
+			}
+			v.addString(f)
+			continue
+		}
+		v.addString(s)
+	}
+	v.set = v.set.normalize()
+	if folded {
+		v.set = foldClosure(v.set, true)
+	}
+	var sorted [][]rune
+	if len(v.strs) > 0 {
+		sorted = make([][]rune, 0, len(v.strs))
+		for _, s := range v.strs {
+			sorted = append(sorted, s)
+		}
+		slices.SortStableFunc(sorted, func(a, b []rune) int {
+			if len(a) != len(b) {
+				return len(b) - len(a)
+			}
+			return slices.Compare(a, b)
+		})
+	}
+	data := &stringPropData{
+		set:    v.set,
+		strs:   v.strs,
+		sorted: sorted,
+	}
+	stringPropDataCache[key] = data
+	return data, true
 }
 
 func computeStringProperty(name string) [][]rune {

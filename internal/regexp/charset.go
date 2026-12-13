@@ -15,6 +15,10 @@ type charSet []rune
 
 const maxRune = 0x10FFFF
 
+// charSetCompactThreshold is the minimum length in runes at which accumulated unnormalized
+// character-set ranges are normalized incrementally.
+const charSetCompactThreshold = 4096
+
 func (s charSet) has(c rune) bool {
 	return s.find(c) >= 0
 }
@@ -50,13 +54,24 @@ func (s charSet) find(c rune) int {
 }
 
 // normalize returns s with its pairs sorted and merged. It does not modify s, which may be shared.
+// Used for static Unicode tables and small character sets; parser and compiler paths use normalizePoll.
 func (s charSet) normalize() charSet {
+	return s.normalizePoll(noopPoll)
+}
+
+func noopPoll() {}
+
+// normalizePoll is [charSet.normalize], calling poll periodically during large sorts and merges.
+func (s charSet) normalizePoll(poll func()) charSet {
 	n := len(s) / 2
 	if n <= 1 {
 		return s
 	}
 	ok := true
 	for i := 2; i < len(s); i += 2 {
+		if poll != nil && i&(pollSteps-1) == 0 {
+			poll()
+		}
 		if s[i] <= s[i-1]+1 {
 			ok = false
 			break
@@ -68,11 +83,27 @@ func (s charSet) normalize() charSet {
 	type pair struct{ lo, hi rune }
 	ps := make([]pair, n)
 	for i := range ps {
+		if poll != nil && i&(pollSteps-1) == 0 {
+			poll()
+		}
 		ps[i] = pair{s[2*i], s[2*i+1]}
 	}
-	slices.SortFunc(ps, func(a, b pair) int { return int(a.lo - b.lo) })
+	var cmpSteps int
+	slices.SortFunc(ps, func(a, b pair) int {
+		if poll != nil {
+			cmpSteps++
+			if cmpSteps >= pollSteps {
+				cmpSteps = 0
+				poll()
+			}
+		}
+		return int(a.lo - b.lo)
+	})
 	out := make(charSet, 0, len(s))
-	for _, p := range ps {
+	for i, p := range ps {
+		if poll != nil && i&(pollSteps-1) == 0 {
+			poll()
+		}
 		if k := len(out); k > 0 && p.lo <= out[k-1]+1 {
 			out[k-1] = max(out[k-1], p.hi)
 			continue

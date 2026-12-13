@@ -1417,3 +1417,65 @@ func TestFoldedLiteralRuns(t *testing.T) {
 		t.Errorf("Unicode fold: %v", got)
 	}
 }
+
+func TestUnicodeSetsStringPropertyLimit(t *testing.T) {
+	// A single \p{RGI_Emoji} compiles and matches multi-rune emoji sequences.
+	re := mustCompile(t, `\p{RGI_Emoji}`, "v")
+	var m regexp.Matcher
+	if got := re.Match(&m, "a\U0001F469\u200D\U0001F4BBb", 0, nil); !slices.Equal(got, []int{1, 6}) {
+		t.Errorf("Match(RGI_Emoji) = %v, want [1 6]", got)
+	}
+	// Repeating \p{RGI_Emoji} past the node/instruction limit fails cleanly with a syntax error.
+	pat := wtf8.String(strings.Repeat(`\p{RGI_Emoji}`, 200))
+	if _, err := regexp.Compile(pat, regexp.FlagUnicodeSets, nil); !errors.Is(err, regexp.ErrSyntax) {
+		t.Errorf("Compile(repeated RGI_Emoji) error = %v, want ErrSyntax", err)
+	}
+}
+
+func TestRepeatedClassPropertyCompactionAndPoll(t *testing.T) {
+	for _, flags := range []regexp.Flags{regexp.FlagUnicode, regexp.FlagUnicodeSets} {
+		pat := wtf8.String("[" + strings.Repeat(`\p{CWCM}`, 2000) + "]")
+		var p tickPoller
+		re, err := regexp.Compile(pat, flags, &p)
+		if err != nil {
+			t.Fatalf("Compile(flags=%s) failed: %v", flags, err)
+		}
+		if p.n == 0 {
+			t.Errorf("Compile(flags=%s) polls = 0, want > 0", flags)
+		}
+		var m regexp.Matcher
+		if got := re.Match(&m, "a", 0, nil); !slices.Equal(got, []int{0, 1}) {
+			t.Errorf("Match(flags=%s, \"a\") = %v, want [0 1]", flags, got)
+		}
+		if got := re.Match(&m, "0", 0, nil); got != nil {
+			t.Errorf("Match(flags=%s, \"0\") = %v, want nil", flags, got)
+		}
+
+		// Verify cancellation stops compilation promptly.
+		stop := errors.New("stop-class-compile")
+		var cp cancelPoller
+		cp.limit = 2
+		cp.err = stop
+		var got any
+		func() {
+			defer func() { got = recover() }()
+			_, _ = regexp.Compile(pat, flags, &cp)
+		}()
+		if got != stop {
+			t.Errorf("Compile(flags=%s) cancel recover = %v, want %v", flags, got, stop)
+		}
+	}
+}
+
+type cancelPoller struct {
+	n     int
+	limit int
+	err   error
+}
+
+func (p *cancelPoller) Poll() {
+	p.n++
+	if p.n >= p.limit {
+		panic(p.err)
+	}
+}

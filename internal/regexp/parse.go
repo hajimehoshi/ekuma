@@ -95,6 +95,7 @@ type parser struct {
 	disjCounter int
 	namedRefs   []namedRef
 	depth       int
+	nodes       int
 
 	// spare is a node of a character that a literal took over, for the next character.
 	spare *node
@@ -240,6 +241,12 @@ func (p *parser) step(n int) {
 	}
 }
 
+func (p *parser) poll() {
+	if p.poller != nil {
+		p.poller.Poll()
+	}
+}
+
 func (p *parser) eof() bool {
 	return p.pos >= p.length
 }
@@ -382,6 +389,10 @@ func comparePaths(a, b groupPath) int {
 }
 
 func (p *parser) newNode(op nodeOp) *node {
+	if p.nodes >= maxNodes {
+		p.fail("regular expression is too large")
+	}
+	p.nodes++
 	return &node{op: op, flags: p.flags}
 }
 
@@ -1048,11 +1059,11 @@ func (p *parser) parseAtomEscape() *node {
 	}
 	if p.unicodeSets && c == 'p' {
 		// A property of strings.
-		if strs, ok := p.stringProperty(); ok {
+		if data, ok := p.stringPropertyData(); ok {
 			if p.validateOnly {
 				return nil
 			}
-			return p.classNodeFromStrings(strs)
+			return p.stringsNodeSorted(data.sorted, data.set)
 		}
 	}
 	if c == 'c' && !p.unicode && !isASCIILetter(p.peekAt(1)) {
@@ -1160,10 +1171,10 @@ func (p *parser) propertyExpression() (string, string) {
 	return name, value
 }
 
-// stringProperty parses \p{Name} at the p for a property of strings and reports whether there is
-// one. It consumes nothing when there is none. The strings are nil when the parser only
-// validates.
-func (p *parser) stringProperty() ([][]rune, bool) {
+// stringPropertyData parses \p{...} for a property of strings, returning its precomputed data.
+// It consumes nothing and reports ok=false for other properties. The result is nil when the parser
+// only validates.
+func (p *parser) stringPropertyData() (*stringPropData, bool) {
 	save := p.pos
 	p.pos++
 	name, value := p.propertyExpression()
@@ -1171,7 +1182,7 @@ func (p *parser) stringProperty() ([][]rune, bool) {
 		if p.validateOnly {
 			return nil, true
 		}
-		return lookupStringProperty(name)
+		return lookupStringPropertyData(name, p.fold())
 	}
 	p.pos = save
 	return nil, false
@@ -1280,6 +1291,7 @@ func (p *parser) parseClass() *node {
 	}
 	var set charSet
 	allFolded := true
+	compactAt := charSetCompactThreshold
 	for {
 		p.step(1)
 		if p.eof() {
@@ -1301,6 +1313,10 @@ func (p *parser) parseClass() *node {
 				set = p.addClassAtom(set, a)
 				set = p.addClassAtom(set, classAtomValue{c: '-'})
 				set = p.addClassAtom(set, b)
+				if len(set) >= compactAt {
+					set = set.normalizePoll(p.poll)
+					compactAt = max(charSetCompactThreshold, len(set)*2)
+				}
 				continue
 			}
 			if a.c > b.c {
@@ -1308,18 +1324,26 @@ func (p *parser) parseClass() *node {
 			}
 			allFolded = false
 			set = p.addClassRange(set, a.c, b.c)
+			if len(set) >= compactAt {
+				set = set.normalizePoll(p.poll)
+				compactAt = max(charSetCompactThreshold, len(set)*2)
+			}
 			continue
 		}
 		if !a.isClass || !a.folded {
 			allFolded = false
 		}
 		set = p.addClassAtom(set, a)
+		if len(set) >= compactAt {
+			set = set.normalizePoll(p.poll)
+			compactAt = max(charSetCompactThreshold, len(set)*2)
+		}
 	}
 	if p.validateOnly {
 		return nil
 	}
 	p.step(len(set) + 1)
-	set = set.normalize()
+	set = set.normalizePoll(p.poll)
 	if !allFolded && p.flags&FlagIgnoreCase != 0 {
 		p.step(len(set) + 1)
 		set = foldClosure(set, p.unicode)
@@ -1481,6 +1505,7 @@ func (p *parser) parseClassSetExpression() classValue {
 		acc.set = slices.Clone(acc.set)
 		acc.strs = maps.Clone(acc.strs)
 	}
+	compactAt := max(charSetCompactThreshold, len(acc.set)*2)
 	for p.peek() != ']' {
 		p.step(1)
 		if p.eof() {
@@ -1494,6 +1519,10 @@ func (p *parser) parseClassSetExpression() classValue {
 		if !p.validateOnly {
 			p.step(len(b.set) + 1)
 			acc.set = append(acc.set, b.set...)
+			if len(acc.set) >= compactAt {
+				acc.set = acc.set.normalizePoll(p.poll)
+				compactAt = max(charSetCompactThreshold, len(acc.set)*2)
+			}
 			for _, s := range b.strs {
 				p.step(1)
 				acc.addString(s)
@@ -1502,7 +1531,7 @@ func (p *parser) parseClassSetExpression() classValue {
 	}
 	p.pos++
 	p.step(len(acc.set) + 1)
-	acc.set = acc.set.normalize()
+	acc.set = acc.set.normalizePoll(p.poll)
 	return acc
 }
 
@@ -1637,17 +1666,15 @@ func (p *parser) classSetOperand() classValue {
 		save := p.pos
 		p.pos++
 		if p.peek() == 'p' {
-			if strs, ok := p.stringProperty(); ok {
-				v := classValue{mayContainStrings: true}
+			if data, ok := p.stringPropertyData(); ok {
 				if p.validateOnly {
-					return v
+					return classValue{mayContainStrings: true}
 				}
-				for _, s := range strs {
-					p.step(1)
-					v.addString(s)
+				return classValue{
+					set:               data.set,
+					strs:              data.strs,
+					mayContainStrings: true,
 				}
-				v.set = v.set.normalize()
-				return p.foldValue(v)
 			}
 		}
 		if s, folded, ok := p.classEscape(); ok {
@@ -1776,39 +1803,44 @@ func (p *parser) tryClassSetCharacter() (rune, bool) {
 
 // classValueNode returns the node that matches a class with the v flag.
 func (p *parser) classValueNode(v classValue) *node {
-	set := v.set.normalize()
+	set := v.set.normalizePoll(p.poll)
 	if len(v.strs) == 0 {
 		return p.classNode(set)
 	}
-	var strs [][]rune
+	strs := make([][]rune, 0, len(v.strs))
 	for _, s := range v.strs {
+		p.step(1)
 		strs = append(strs, s)
 	}
 	return p.stringsNode(strs, set)
-}
-
-// classNodeFromStrings returns the node for a property of strings outside a class.
-func (p *parser) classNodeFromStrings(strs [][]rune) *node {
-	v := classValue{}
-	for _, s := range strs {
-		p.step(1)
-		v.addString(s)
-	}
-	v = p.foldValue(v)
-	return p.classValueNode(v)
 }
 
 // stringsNode returns an alternation of the strings, longest first, then of the characters of
 // set, then of the empty string when it is one of the strings.
 func (p *parser) stringsNode(strs [][]rune, set charSet) *node {
 	p.step(len(strs) + 1)
+	var cmpSteps int
 	slices.SortStableFunc(strs, func(a, b []rune) int {
+		cmpSteps++
+		if cmpSteps >= pollSteps {
+			cmpSteps = 0
+			p.poll()
+		}
 		if len(a) != len(b) {
 			return len(b) - len(a)
 		}
 		return slices.Compare(a, b)
 	})
+	return p.stringsNodeSorted(strs, set)
+}
+
+// stringsNodeSorted is [parser.stringsNode] for strings already sorted longest first.
+func (p *parser) stringsNodeSorted(strs [][]rune, set charSet) *node {
+	if len(strs) == 0 {
+		return p.classNode(set)
+	}
 	alt := p.newNode(opAlt)
+	alt.subs = make([]*node, 0, len(strs)+2)
 	hasEmpty := false
 	for _, s := range strs {
 		p.step(len(s) + 1)
@@ -1816,11 +1848,13 @@ func (p *parser) stringsNode(strs [][]rune, set charSet) *node {
 			hasEmpty = true
 			continue
 		}
-		seq := p.newNode(opSeq)
-		for _, c := range s {
-			seq.subs = append(seq.subs, p.charNode(c))
+		if len(s) == 1 {
+			alt.subs = append(alt.subs, p.charNode(s[0]))
+			continue
 		}
-		alt.subs = append(alt.subs, seq)
+		lit := p.newNode(opLit)
+		lit.set = s
+		alt.subs = append(alt.subs, lit)
 	}
 	if len(set) > 0 {
 		alt.subs = append(alt.subs, p.classNode(set))

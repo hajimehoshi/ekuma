@@ -155,9 +155,22 @@ type compiler struct {
 
 	// widths memoizes width results for compound AST nodes.
 	widths map[*node][2]int
+
+	err *syntaxError
 }
 
-func compile(t *tree, pattern wtf8.String, flags Flags, poller Poller) *program {
+func (c *compiler) fail(msg string) {
+	c.err = &syntaxError{msg: msg}
+	panic(syntaxPanic{})
+}
+
+func (c *compiler) poll() {
+	if c.poller != nil {
+		c.poller.Poll()
+	}
+}
+
+func compile(t *tree, pattern wtf8.String, flags Flags, poller Poller) (prog *program, err error) {
 	c := &compiler{
 		prog: &program{
 			ncaps:   2 * (t.groupCount + 1),
@@ -166,6 +179,14 @@ func compile(t *tree, pattern wtf8.String, flags Flags, poller Poller) *program 
 		unicode: flags&(FlagUnicode|FlagUnicodeSets) != 0,
 		poller:  poller,
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(syntaxPanic); !ok {
+				panic(r)
+			}
+			prog, err = nil, c.err
+		}
+	}()
 	c.emit(inst{op: iSave, n: 0})
 	c.node(t.root, false)
 	c.emit(inst{op: iSave, n: 1})
@@ -178,10 +199,10 @@ func compile(t *tree, pattern wtf8.String, flags Flags, poller Poller) *program 
 		} else {
 			c.prog.prefix, c.prog.whole = pattern, true
 		}
-		return c.prog
+		return c.prog, nil
 	}
 	c.analyze(t.root)
-	return c.prog
+	return c.prog, nil
 }
 
 func (c *compiler) plainASCII(s wtf8.String) bool {
@@ -206,6 +227,9 @@ func (c *compiler) step(n int) {
 }
 
 func (c *compiler) emit(i inst) int {
+	if len(c.prog.insts) >= maxInsts {
+		c.fail("regular expression is too large")
+	}
 	c.prog.insts = append(c.prog.insts, i)
 	return len(c.prog.insts) - 1
 }
@@ -527,9 +551,10 @@ func (c *compiler) first(n *node) firstInfo {
 	case opClass:
 		return firstInfo{set: n.set}
 	case opSeq:
-		// The ranges are collected first and normalized once.
+		// The ranges are collected first and normalized incrementally when large.
 		var acc firstInfo
 		acc.empty = true
+		compactAt := charSetCompactThreshold
 		for _, s := range n.subs {
 			c.step(1)
 			f := c.first(s)
@@ -539,6 +564,10 @@ func (c *compiler) first(n *node) firstInfo {
 			} else if !acc.any && len(f.set) > 0 {
 				c.step(len(f.set))
 				acc.set = append(acc.set, f.set...)
+				if len(acc.set) >= compactAt {
+					acc.set = acc.set.normalizePoll(c.poll)
+					compactAt = max(charSetCompactThreshold, len(acc.set)*2)
+				}
 			}
 			if !f.empty {
 				acc.empty = false
@@ -547,11 +576,12 @@ func (c *compiler) first(n *node) firstInfo {
 		}
 		if !acc.any && len(acc.set) > 0 {
 			c.step(len(acc.set))
-			acc.set = acc.set.normalize()
+			acc.set = acc.set.normalizePoll(c.poll)
 		}
 		return acc
 	case opAlt:
 		var acc firstInfo
+		compactAt := charSetCompactThreshold
 		for _, s := range n.subs {
 			c.step(1)
 			f := c.first(s)
@@ -561,6 +591,10 @@ func (c *compiler) first(n *node) firstInfo {
 			} else if !acc.any && len(f.set) > 0 {
 				c.step(len(f.set))
 				acc.set = append(acc.set, f.set...)
+				if len(acc.set) >= compactAt {
+					acc.set = acc.set.normalizePoll(c.poll)
+					compactAt = max(charSetCompactThreshold, len(acc.set)*2)
+				}
 			}
 			acc.empty = acc.empty || f.empty
 			if acc.any && acc.empty {
@@ -569,7 +603,7 @@ func (c *compiler) first(n *node) firstInfo {
 		}
 		if !acc.any && len(acc.set) > 0 {
 			c.step(len(acc.set))
-			acc.set = acc.set.normalize()
+			acc.set = acc.set.normalizePoll(c.poll)
 		}
 		return acc
 	case opCapture, opGroup:
