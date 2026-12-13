@@ -714,6 +714,9 @@ var (
 // whitespace and sign) directly into an int64 without heap allocation. It reports false for
 // strings that need the general [StringToBigInt] path.
 func ParseSmallBigInt(str wtf8.String) (int64, bool) {
+	if len(str) > poll.Interval {
+		return 0, false
+	}
 	i, j := 0, len(str)
 	for i < j && (str[i] == ' ' || str[i] == '\t' || str[i] == '\n' || str[i] == '\r') {
 		i++

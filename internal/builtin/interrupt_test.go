@@ -195,6 +195,13 @@ func TestStringAndJoinInterrupt(t *testing.T) {
 			`, n),
 		},
 		{
+			name: "BigInt long whitespace",
+			src: fmt.Sprintf(`
+				const spaces = " ".repeat(%d);
+				BigInt({ toString() { stop(); return spaces; } });
+			`, n),
+		},
+		{
 			name: "AsyncDisposableStack.prototype.disposeAsync",
 			src: fmt.Sprintf(`
 				const stack = new AsyncDisposableStack();
