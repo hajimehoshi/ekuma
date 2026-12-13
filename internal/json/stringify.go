@@ -6,6 +6,7 @@ package json
 import (
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/collection"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
@@ -140,6 +141,7 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 		w.hasProps = true
 		r := replacer.Object()
 		n := cx.LengthOfArrayLike(r)
+		limit := int64(collection.MaxEntries())
 		seen := map[storage.PropKey]bool{}
 		for i := range n {
 			cx.PollStep()
@@ -167,6 +169,9 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 				continue
 			}
 			if !seen[item] {
+				if len(w.props) == cap(w.props) || int64(len(w.props)) >= limit {
+					w.props = engine.GrowList(cx, w.props, limit)
+				}
 				seen[item] = true
 				w.props = append(w.props, item)
 			}
@@ -451,20 +456,34 @@ func (w *writer) serializeObject(o *storage.Object) {
 	cx := w.cx
 	depth := len(w.stack)
 	base := len(w.keys)
+	var count int
 	if w.hasProps {
-		w.keys = append(w.keys, w.props...)
+		count = len(w.props)
 	} else {
 		w.keysDirty = true
 		w.keys = cx.EnumerableOwnKeys(o, w.keys)
 		w.keysDirty = false
+		count = len(w.keys) - base
 	}
-	end := len(w.keys)
 	w.token("{")
 	empty := true
-	for i := base; i < end; i++ {
+	for j := range count {
 		cx.PollStep()
-		k := w.keys[i]
-		v := cx.GetVCached(storage.ObjectValue(o), k, cacheAt(&w.getCaches, i))
+		var k storage.PropKey
+		var cacheIdx int
+		if w.hasProps {
+			k = w.props[j]
+			cacheIdx = j
+		} else {
+			cacheIdx = base + j
+			k = w.keys[cacheIdx]
+		}
+		var v storage.Value
+		if cacheIdx < maxRetainedScratch {
+			v = cx.GetVCached(storage.ObjectValue(o), k, cacheAt(&w.getCaches, cacheIdx))
+		} else {
+			v = cx.Get(o, k)
+		}
 		if w.replacer == nil && !v.IsObject() && !v.IsBigInt() {
 			if v.IsUndefined() || v.IsSymbol() {
 				continue
@@ -496,8 +515,10 @@ func (w *writer) serializeObject(o *storage.Object) {
 		w.rotateTail(mark, valEnd)
 		empty = false
 	}
-	clear(w.keys[base:end])
-	w.keys = w.keys[:base]
+	if !w.hasProps {
+		clear(w.keys[base : base+count])
+		w.keys = w.keys[:base]
+	}
 	if !empty && w.gap != "" {
 		w.newline(depth - 1)
 	}

@@ -206,7 +206,7 @@ func appendMember[T any](cx *engine.ExecutionContext, s []T, v T) []T {
 	}
 	if len(s) == cap(s) && int64(cap(s))*2+8 > limit {
 		grown := make([]T, len(s), limit)
-		copy(grown, s)
+		engine.CopyPolled(cx, grown, s)
 		s = grown
 	}
 	return append(s, v)
@@ -241,7 +241,7 @@ func (p *Parser) parseText(withRecords bool) (storage.Value, *record) {
 				}
 				break
 			}
-			if withRecords && len(p.frames) >= maxDepth {
+			if len(p.frames) >= maxDepth {
 				cx.ThrowRangeError("maximum call stack size exceeded")
 			}
 			p.frames = append(p.frames, frame{

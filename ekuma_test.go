@@ -5142,13 +5142,17 @@ func TestJSONReviverDepth(t *testing.T) {
 	var vm ekuma.VM
 	_, err := runScript(t.Context(), &vm, "reviver", `
 		const deep = "[".repeat(10001);
-		// The depth check should precede scanning the missing value.
+		// The depth check should precede scanning the missing value, with or without a reviver.
 		try {
 			JSON.parse(deep, (k,v) => v);
 			throw new Error("reviver depth was not checked");
 		} catch(e) { if (!(e instanceof RangeError)) throw e; }
-		const a = JSON.parse(deep + "0" + "]".repeat(deep.length));
-		if (!Array.isArray(a)) throw new Error("iterative parse failed");
+		try {
+			JSON.parse(deep + "0" + "]".repeat(deep.length));
+			throw new Error("parse depth without reviver was not checked");
+		} catch(e) { if (!(e instanceof RangeError)) throw e; }
+		const ok = "[".repeat(1000) + "0" + "]".repeat(1000);
+		if (!Array.isArray(JSON.parse(ok))) throw new Error("nested parse within maxDepth failed");
 	`)
 	if err != nil {
 		t.Error(err)

@@ -21,6 +21,12 @@ var (
 	Valid       = valid
 )
 
+const MaxDepth = maxDepth
+
+func (s *Stringifier) ScratchCaps() (keysCap, getCachesCap int) {
+	return cap(s.keys), cap(s.getCaches)
+}
+
 // ParseWithRecord is like [Parser.Parse], and also returns the parse record of the value.
 func (p *Parser) ParseWithRecord(cx *engine.ExecutionContext, src wtf8.String) (storage.Value, *record) {
 	return p.parse(cx, src, storage.Value{}, true)

@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"unsafe"
@@ -896,5 +897,108 @@ func TestStringifyIndentLimit(t *testing.T) {
 		if e, ok := errors.AsType[*storage.Error](err); !ok || !e.Value.IsObject() || e.Value.Object().Shape().Proto() != cx.Intrinsic(storage.IntrinsicRangeErrorPrototype) {
 			t.Errorf("limit %d: got %v, want RangeError", limit, err)
 		}
+	}
+}
+
+func TestStringifyDeepObjectArrayReplacer(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	const (
+		depth       = 200
+		numReplacer = 2000
+	)
+	nextKey := cx.Intern("next")
+	cur := cx.NewOrdinaryObject()
+	for range depth {
+		outer := cx.NewOrdinaryObject()
+		cx.Define(outer, nextKey, storage.ObjectValue(cur), storage.FlagsData)
+		cur = outer
+	}
+
+	props := make([]storage.Value, numReplacer)
+	props[0] = cx.NewString("next")
+	for i := 1; i < numReplacer; i++ {
+		props[i] = cx.NewString(wtf8.String("k" + strconv.Itoa(i)))
+	}
+	replacer := storage.ObjectValue(cx.NewArray(props))
+
+	var s json.Stringifier
+	got := s.Stringify(cx, storage.ObjectValue(cur), replacer, storage.Undefined).String()
+	want := wtf8.String(strings.Repeat(`{"next":`, depth) + `{}` + strings.Repeat(`}`, depth))
+	if got != want {
+		t.Errorf("got len=%d, want len=%d", len(got), len(want))
+	}
+	keysCap, getCachesCap := s.ScratchCaps()
+	if keysCap != 0 {
+		t.Errorf("keysCap = %d, want 0 (w.props must not be copied into w.keys)", keysCap)
+	}
+	if getCachesCap > 2*numReplacer {
+		t.Errorf("getCachesCap = %d, want <= %d (must not scale with depth * len(replacer))", getCachesCap, 2*numReplacer)
+	}
+}
+
+func TestStringifyProxyArrayReplacerLimit(t *testing.T) {
+	prev := storage.SetMaxValueSliceLen(128)
+	defer storage.SetMaxValueSliceLen(prev)
+
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	script, err := cx.ParseScript("proxy_replacer_limit.js", `
+		const replacer = new Proxy([], {
+			get(target, prop) {
+				if (prop === "length") return 1000;
+				return "k" + String(prop);
+			}
+		});
+		let threw = false;
+		try {
+			JSON.stringify({ k0: 1 }, replacer);
+		} catch (e) {
+			threw = e instanceof RangeError;
+		}
+		threw;
+	`, nil)
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	v, _, err := script.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	if !v.IsBool() || !storage.ToBoolean(v) {
+		t.Errorf("Proxy Array replacer past limit: got %v, want RangeError", v)
+	}
+}
+
+func TestParseDeepNestingWithoutReviver(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	depth := json.MaxDepth + 1
+	cases := []struct {
+		name string
+		src  wtf8.String
+	}{
+		{
+			name: "array",
+			src:  wtf8.String(strings.Repeat("[", depth) + "0" + strings.Repeat("]", depth)),
+		},
+		{
+			name: "object",
+			src:  wtf8.String(strings.Repeat(`{"a":`, depth) + "0" + strings.Repeat("}", depth)),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var p json.Parser
+			fn := cx.NewFunction("parse", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+				return p.Parse(cx, tc.src)
+			})
+			_, err := cx.HostCall(fn, storage.Undefined, nil)
+			if e, ok := errors.AsType[*storage.Error](err); !ok || !e.Value.IsObject() || e.Value.Object().Shape().Proto() != cx.Intrinsic(storage.IntrinsicRangeErrorPrototype) {
+				t.Errorf("Parse(%s, depth=%d) = %v, want RangeError", tc.name, depth, err)
+			}
+		})
 	}
 }
