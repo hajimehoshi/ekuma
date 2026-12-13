@@ -4,10 +4,7 @@
 package quiet
 
 import (
-	"runtime"
 	"time"
-
-	"github.com/hajimehoshi/ekuma/internal/datetime"
 )
 
 var maxSystemTime = time.Unix(8.64e12, 0)
@@ -40,14 +37,6 @@ func (q Context) systemUTCEpochMilliseconds() (float64, bool) {
 		ms = -maxTimeMillis
 	}
 	return float64(ms), true
-}
-
-// defaultTimeZone returns the local time zone when it can be used without running host code.
-func (q Context) defaultTimeZone() (datetime.TimeZone, bool) {
-	if runtime.GOOS == "js" || q.realm.HasHostTimeZone() {
-		return nil, false
-	}
-	return datetime.Local(), true
 }
 
 func EpochMilliseconds(t time.Time) float64 {
