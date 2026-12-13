@@ -1366,6 +1366,52 @@ func TestFooterTimeZoneTransitions(t *testing.T) {
 	}
 }
 
+func TestDateSubMinuteNegativeOffset(t *testing.T) {
+	at := time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name       string
+		loc        *time.Location
+		wantOffset string
+	}{
+		{
+			name:       "Africa/Accra -52s",
+			loc:        time.FixedZone("Africa/Accra", -52),
+			wantOffset: "GMT+0000",
+		},
+		{
+			name:       "Africa/Accra -1s",
+			loc:        time.FixedZone("Africa/Accra", -1),
+			wantOffset: "GMT+0000",
+		},
+		{
+			name:       "Africa/Accra -59s",
+			loc:        time.FixedZone("Africa/Accra", -59),
+			wantOffset: "GMT+0000",
+		},
+		{
+			name:       "Africa/Accra -60s",
+			loc:        time.FixedZone("Africa/Accra", -60),
+			wantOffset: "GMT-0001",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			vm.SetTimeZone(tc.loc)
+			vm.SetClock(func() time.Time { return at })
+			got := run(t, &vm, `
+				const d = new Date(Date.UTC(1900, 0, 1));
+				[Date(), d.toString(), d.toTimeString()].join(" | ")
+			`)
+			for part := range strings.SplitSeq(got, " | ") {
+				if !strings.Contains(part, tc.wantOffset) || strings.Contains(part, "GMT-0000") {
+					t.Errorf("Date formatting = %q, want %s without GMT-0000", got, tc.wantOffset)
+					break
+				}
+			}
+		})
+	}
+}
+
 func TestSkippedMidnightAfterTransition(t *testing.T) {
 	const hour = 3600
 	var vm ekuma.VM

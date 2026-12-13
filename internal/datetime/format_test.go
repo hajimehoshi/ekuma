@@ -100,3 +100,52 @@ func TestFormatCalendar(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatSubMinuteNegativeOffset(t *testing.T) {
+	const epoch = 0.0
+	for _, tc := range []struct {
+		name     string
+		offset   float64
+		zone     string
+		wantStr  string
+		wantTime string
+	}{
+		{
+			name:     "minus 1ms",
+			offset:   -1,
+			zone:     "LMT",
+			wantStr:  "Wed Dec 31 1969 23:59:59 GMT+0000 (LMT)",
+			wantTime: "23:59:59 GMT+0000 (LMT)",
+		},
+		{
+			name:     "minus 52s",
+			offset:   -52000,
+			zone:     "LMT",
+			wantStr:  "Wed Dec 31 1969 23:59:08 GMT+0000 (LMT)",
+			wantTime: "23:59:08 GMT+0000 (LMT)",
+		},
+		{
+			name:     "minus 59999ms",
+			offset:   -59999,
+			zone:     "LMT",
+			wantStr:  "Wed Dec 31 1969 23:59:00 GMT+0000 (LMT)",
+			wantTime: "23:59:00 GMT+0000 (LMT)",
+		},
+		{
+			name:     "minus 60000ms",
+			offset:   -60000,
+			zone:     "LMT",
+			wantStr:  "Wed Dec 31 1969 23:59:00 GMT-0001 (LMT)",
+			wantTime: "23:59:00 GMT-0001 (LMT)",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := datetime.String(epoch, tc.offset, tc.zone); got != tc.wantStr {
+				t.Errorf("String(0, %v, %q) = %q, want %q", tc.offset, tc.zone, got, tc.wantStr)
+			}
+			if got := datetime.TimeString(epoch, tc.offset, tc.zone); got != tc.wantTime {
+				t.Errorf("TimeString(0, %v, %q) = %q, want %q", tc.offset, tc.zone, got, tc.wantTime)
+			}
+		})
+	}
+}
