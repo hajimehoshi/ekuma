@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -102,7 +103,7 @@ type parser struct {
 	// spare is a node of a character that a literal took over, for the next character.
 	spare *node
 
-	poller Poller
+	poller poll.Poller
 	steps  int
 
 	err *syntaxError
@@ -123,7 +124,7 @@ func (p *parser) fail(msg string) {
 
 // parse parses the pattern source with the flags. poller, which may be nil,
 // is called now and then during a long pattern.
-func parse(poller Poller, source wtf8.String, flags Flags) (*tree, error) {
+func parse(poller poll.Poller, source wtf8.String, flags Flags) (*tree, error) {
 	p := parser{
 		poller: poller,
 	}
@@ -133,7 +134,7 @@ func parse(poller Poller, source wtf8.String, flags Flags) (*tree, error) {
 
 // validate reports the error that parse reports for the pattern source with the flags, if any.
 // poller, which may be nil, is called now and then during a long pattern.
-func validate(poller Poller, source wtf8.String, flags Flags) error {
+func validate(poller poll.Poller, source wtf8.String, flags Flags) error {
 	p := parser{
 		validateOnly: true,
 		poller:       poller,

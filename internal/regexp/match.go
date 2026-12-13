@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
@@ -66,7 +67,7 @@ type Matcher struct {
 	s      wtf8.String
 	ascii  bool
 	asciiS wtf8.String // the subject ascii was computed for
-	poller Poller
+	poller poll.Poller
 	steps  int
 
 	// last is a known position of s, which speeds up the conversions of indices.
@@ -102,19 +103,19 @@ func (m *Matcher) SetPosition(s wtf8.String, p wtf8.Pos) {
 // It returns the start and end code unit indices of the whole match and of each capturing
 // group, -1 for the groups that did not participate, or nil when there is no match.
 // The result is valid until the next use of m. poller may be nil.
-func (re *Regexp) Match(poller Poller, m *Matcher, s wtf8.String, start int) []int {
+func (re *Regexp) Match(poller poll.Poller, m *Matcher, s wtf8.String, start int) []int {
 	return re.match(poller, m, s, start, len(s), re.flags&FlagSticky != 0)
 }
 
 // Find is like [Regexp.Match], but it finds the first match at start or after it even when re is
 // sticky.
-func (re *Regexp) Find(poller Poller, m *Matcher, s wtf8.String, start int) []int {
+func (re *Regexp) Find(poller poll.Poller, m *Matcher, s wtf8.String, start int) []int {
 	return re.match(poller, m, s, start, len(s), false)
 }
 
 // FindBeforeEnd is like [Regexp.Find], but when s is non-empty it only attempts matches starting
 // strictly before the end of s.
-func (re *Regexp) FindBeforeEnd(poller Poller, m *Matcher, s wtf8.String, start int) []int {
+func (re *Regexp) FindBeforeEnd(poller poll.Poller, m *Matcher, s wtf8.String, start int) []int {
 	maxStart := len(s)
 	if maxStart > 0 {
 		maxStart--
@@ -122,7 +123,7 @@ func (re *Regexp) FindBeforeEnd(poller Poller, m *Matcher, s wtf8.String, start 
 	return re.match(poller, m, s, start, maxStart, false)
 }
 
-func (re *Regexp) match(poller Poller, m *Matcher, s wtf8.String, start, maxStart int, sticky bool) []int {
+func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, maxStart int, sticky bool) []int {
 	prog := re.prog
 	m.s = s
 	if s != m.asciiS || len(s) == 0 {
@@ -338,7 +339,7 @@ func equalFoldASCII(s, lower wtf8.String) bool {
 	return true
 }
 
-func indexFoldASCII(poller Poller, s, lower wtf8.String, key int) int {
+func indexFoldASCII(poller poll.Poller, s, lower wtf8.String, key int) int {
 	n := len(lower)
 	if n > len(s) {
 		return -1
@@ -393,7 +394,7 @@ func indexFoldASCII(poller Poller, s, lower wtf8.String, key int) int {
 	return -1
 }
 
-func twoWayIndexFoldASCII(poller Poller, s, lower wtf8.String) int {
+func twoWayIndexFoldASCII(poller poll.Poller, s, lower wtf8.String) int {
 	return xstrings.TwoWayIndex(poller, len(s), len(lower), s, lower, func(s *wtf8.String, i int) uint16 {
 		c := (*s)[i]
 		if c >= 'A' && c <= 'Z' {
@@ -452,7 +453,7 @@ func (m *Matcher) skipLong(prog *program, pos int) int {
 // index returns the index of the first lit in s, or -1, in time linear in the lengths of s and lit.
 // key is the offset in lit of the byte that the search looks for first. poll is as for
 // [xstrings.Index].
-func index(poller Poller, s, lit wtf8.String, key int) int {
+func index(poller poll.Poller, s, lit wtf8.String, key int) int {
 	n := len(lit)
 	if key == 0 && len(s) <= scanChunk {
 		return strings.Index(string(s), string(lit))

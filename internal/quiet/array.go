@@ -170,19 +170,10 @@ func (q Context) SearchElements(o *storage.Object, i, end int64, target storage.
 	return q.realm.SearchElements(o, i, end, target, sameValueZero)
 }
 
-// fastResult is [storage.FastResult].
-type fastResult = storage.FastResult
-
-const (
-	fastDeclined = storage.FastDeclined
-	FastOK       = storage.FastOK
-	FastOverflow = storage.FastOverflow
-)
-
 // JoinStrings joins an array of the given length with sep when sep is ASCII, the elements are
 // ASCII strings or packed numbers, and the result fits in [storage.MaxStringLength] bytes. It
-// returns [FastOverflow] when the result exceeds [storage.MaxStringLength] bytes.
-func (q Context) JoinStrings(o *storage.Object, length int64, sep wtf8.String) (storage.Value, fastResult) {
+// returns [storage.FastOverflow] when the result exceeds [storage.MaxStringLength] bytes.
+func (q Context) JoinStrings(o *storage.Object, length int64, sep wtf8.String) (storage.Value, storage.FastResult) {
 	return q.realm.JoinStrings(o, length, sep)
 }
 
@@ -194,9 +185,9 @@ func (q Context) JoinWouldOverflowFrom(o *storage.Object, length, start, written
 }
 
 // AppendPackedJSONNumbers appends the comma-separated JSON number representations of o to dst when
-// o is a packed numeric array of length n. It returns [FastOverflow] when the result exceeds
+// o is a packed numeric array of length n. It returns [storage.FastOverflow] when the result exceeds
 // [storage.MaxStringLength] bytes.
-func (q Context) AppendPackedJSONNumbers(dst []byte, o *storage.Object, n int64) ([]byte, fastResult) {
+func (q Context) AppendPackedJSONNumbers(dst []byte, o *storage.Object, n int64) ([]byte, storage.FastResult) {
 	return q.realm.AppendPackedJSONNumbers(dst, o, n)
 }
 

@@ -108,7 +108,7 @@ const pollSteps = 1 << 16
 
 // Compile parses a pattern with flags and compiles it. poller, which may be nil, is called now
 // and then during a long pattern; it may stop the compilation by panicking.
-func Compile(poller Poller, pattern wtf8.String, flags Flags) (*Regexp, error) {
+func Compile(poller poll.Poller, pattern wtf8.String, flags Flags) (*Regexp, error) {
 	tree, err := parse(poller, pattern, flags)
 	if err != nil {
 		return nil, err
@@ -128,7 +128,7 @@ func Compile(poller Poller, pattern wtf8.String, flags Flags) (*Regexp, error) {
 // Validate reports the syntax error of pattern with the flags in flags, if any. poller, which
 // may be nil, is called now and then during a long pattern; it may stop the validation by
 // panicking.
-func Validate(poller Poller, pattern, flags wtf8.String) error {
+func Validate(poller poll.Poller, pattern, flags wtf8.String) error {
 	f, err := ParseFlags(flags)
 	if err != nil {
 		return err
@@ -177,7 +177,3 @@ func (re *Regexp) HasDuplicateNames() bool {
 func (re *Regexp) GroupIndices(name wtf8.String) []int {
 	return re.namedGroups[name]
 }
-
-// Poller is what a long match, compilation or validation calls now and then, so that it can
-// be stopped. [Poller.Poll] stops it by panicking.
-type Poller = poll.Poller

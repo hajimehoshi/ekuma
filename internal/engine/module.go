@@ -35,16 +35,10 @@ type scriptOrModule struct {
 	loaded map[string]*Module
 }
 
-// importAttribute is an importAttribute Record.
-type importAttribute struct {
-	Key   wtf8.String
-	Value wtf8.String
-}
-
 // ModuleRequest is a ModuleRequest Record. [ModuleRequest.Attributes] are sorted by key.
 type ModuleRequest struct {
 	Specifier  wtf8.String
-	Attributes []importAttribute
+	Attributes []bytecode.ImportAttribute
 }
 
 // requestKey returns the key of r in [[LoadedModules]]: requests are equal when their keys are.
@@ -463,7 +457,7 @@ func (cx *ExecutionContext) loadImportedModule(ref *scriptOrModule, req ModuleRe
 }
 
 // allImportAttributesSupported implements AllImportAttributesSupported.
-func allImportAttributesSupported(attrs []importAttribute) bool {
+func allImportAttributesSupported(attrs []bytecode.ImportAttribute) bool {
 	for _, a := range attrs {
 		if a.Key != "type" {
 			return false
@@ -474,13 +468,10 @@ func allImportAttributesSupported(attrs []importAttribute) bool {
 
 // moduleRequest converts the request of compiled code to a [ModuleRequest].
 func moduleRequest(r bytecode.ModuleRequest) ModuleRequest {
-	req := ModuleRequest{
-		Specifier: r.Specifier,
+	return ModuleRequest{
+		Specifier:  r.Specifier,
+		Attributes: r.Attributes,
 	}
-	for _, a := range r.Attributes {
-		req.Attributes = append(req.Attributes, importAttribute(a))
-	}
-	return req
 }
 
 // loadModuleGraph implements LoadRequestedModules and InnerModuleLoading for a host whose
@@ -1401,7 +1392,7 @@ func (cx *ExecutionContext) importCall(specifier, options storage.Value, phase b
 }
 
 // dynamicImportAttributes reads and validates the attributes of an import() call.
-func (cx *ExecutionContext) dynamicImportAttributes(o *storage.Object) []importAttribute {
+func (cx *ExecutionContext) dynamicImportAttributes(o *storage.Object) []bytecode.ImportAttribute {
 	type entry struct {
 		key   wtf8.String
 		value storage.Value
@@ -1422,13 +1413,13 @@ func (cx *ExecutionContext) dynamicImportAttributes(o *storage.Object) []importA
 		})
 	}
 	// All attribute getters run before their values are checked.
-	var attrs []importAttribute
+	var attrs []bytecode.ImportAttribute
 	for i, e := range entries {
 		cx.pollAt(i)
 		if !e.value.IsString() {
 			cx.ThrowTypeError("the value of the import attribute '" + wtf8.DisplayUTF8(e.key) + "' must be a string")
 		}
-		attrs = append(attrs, importAttribute{
+		attrs = append(attrs, bytecode.ImportAttribute{
 			Key:   e.key,
 			Value: e.value.String(),
 		})
@@ -1436,7 +1427,7 @@ func (cx *ExecutionContext) dynamicImportAttributes(o *storage.Object) []importA
 	if !allImportAttributesSupported(attrs) {
 		cx.ThrowTypeError("unsupported import attribute")
 	}
-	slices.SortFunc(attrs, func(a, b importAttribute) int {
+	slices.SortFunc(attrs, func(a, b bytecode.ImportAttribute) int {
 		return wtf8.Compare(cx, a.Key, b.Key)
 	})
 	return attrs

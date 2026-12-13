@@ -29,8 +29,6 @@ func (*utcOnlyZone) Offset(float64) (float64, string) {
 	return 0, ""
 }
 
-type poller = poll.Poller
-
 // Parse returns the time value that the string s represents, or NaN, checking p
 // (if non-nil) while parsing a long string. tz must be non-nil.
 func Parse(p poll.Poller, s string, tz TimeZone) float64 {
@@ -91,7 +89,7 @@ type scanner struct {
 	pos int
 
 	// poll, which may be nil, is called every pollSteps steps.
-	poll  poller
+	poll  poll.Poller
 	steps int
 }
 
@@ -243,7 +241,7 @@ func (sc *scanner) utcOffset(relaxed bool) (float64, bool) {
 }
 
 // parseDateTime parses ISO and space-separated date-time strings.
-func parseDateTime(poll poller, s string, tz TimeZone) (float64, bool) {
+func parseDateTime(poll poll.Poller, s string, tz TimeZone) (float64, bool) {
 	sc := scanner{
 		s:    s,
 		poll: poll,
@@ -341,7 +339,7 @@ func parseDateTime(poll poller, s string, tz TimeZone) (float64, bool) {
 }
 
 // parseFormatted parses the formats of String and UTCString.
-func parseFormatted(poll poller, s string, tz TimeZone) (float64, bool) {
+func parseFormatted(poll poll.Poller, s string, tz TimeZone) (float64, bool) {
 	if len(s) < 29 {
 		return 0, false
 	}
@@ -588,7 +586,7 @@ func (sc *scanner) legacyTime(f *fields) bool {
 }
 
 // parseLegacy parses the formats of [String] and [UTCString] and some common legacy formats.
-func parseLegacy(poll poller, s string, tz TimeZone) float64 {
+func parseLegacy(poll poll.Poller, s string, tz TimeZone) float64 {
 	nan := math.NaN()
 	sc := scanner{
 		s:    s,

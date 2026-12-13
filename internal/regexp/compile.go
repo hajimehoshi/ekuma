@@ -7,6 +7,7 @@ import (
 	"math/bits"
 	"slices"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -146,7 +147,7 @@ type program struct {
 type compiler struct {
 	prog    *program
 	unicode bool
-	poller  Poller
+	poller  poll.Poller
 	steps   int
 
 	// foldClasses are the classes of the characters that match their case variants, by the
@@ -163,7 +164,7 @@ func (c *compiler) poll() {
 	}
 }
 
-func compile(poller Poller, t *tree, pattern wtf8.String, flags Flags) *program {
+func compile(poller poll.Poller, t *tree, pattern wtf8.String, flags Flags) *program {
 	c := &compiler{
 		prog: &program{
 			ncaps:   2 * (t.groupCount + 1),

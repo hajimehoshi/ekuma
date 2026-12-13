@@ -182,7 +182,7 @@ func (cx *ExecutionContext) checkGlobalHit(fp *storage.FuncProto, pc int, key *s
 
 // peekGlobal looks the global variable key up in the lexical declarations and then in the own
 // properties of the global object.
-func (cx *ExecutionContext) peekGlobal(key *storage.Object) peeked {
+func (cx *ExecutionContext) peekGlobal(key *storage.Object) storage.Peeked {
 	r := cx.realm
 	if q, ok := r.GlobalLex().Shape().Lookup(key); ok {
 		return storage.NewPeekedData(r.GlobalLex(), q)
@@ -249,5 +249,3 @@ const peekMiss = storage.PeekMiss
 const peekNumericMiss = storage.PeekNumericMiss
 
 const peekOpaque = storage.PeekOpaque
-
-type peeked = storage.Peeked

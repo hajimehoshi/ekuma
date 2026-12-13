@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -1197,7 +1198,7 @@ func TestDefaultMaxStackLargeMatch(t *testing.T) {
 	}
 }
 
-func matchRecoverOverflow(poller regexp.Poller, re *regexp.Regexp, m *regexp.Matcher, s wtf8.String, start int) (got []int, overflow, stopped bool) {
+func matchRecoverOverflow(poller poll.Poller, re *regexp.Regexp, m *regexp.Matcher, s wtf8.String, start int) (got []int, overflow, stopped bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			if err, ok := r.(error); ok && errors.Is(err, regexp.ErrStackOverflow) {
