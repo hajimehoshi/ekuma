@@ -110,9 +110,8 @@ func (r *Realm) NewPromise() (Value, *PromiseResolver) {
 // The error is a [*SyntaxError] when src is not a valid script.
 // If ctx stops parsing or binding, the VM becomes unusable.
 func (r *Realm) ParseScript(ctx context.Context, name, src string) (*Script, error) {
-	cx := r.context()
 	es, err := pollContext(ctx, r.vm, func(poller poll.Poller) (*engine.Script, error) {
-		return cx.ParseUTF8Script(poller, name, src)
+		return r.cx.ParseUTF8Script(poller, name, src)
 	})
 	if err != nil {
 		return nil, err
@@ -125,9 +124,8 @@ func (r *Realm) ParseScript(ctx context.Context, name, src string) (*Script, err
 }
 
 func (r *Realm) parseScript(ctx context.Context, name string, src wtf8.String) (*Script, error) {
-	cx := r.context()
 	es, err := pollContext(ctx, r.vm, func(poller poll.Poller) (*engine.Script, error) {
-		return cx.ParseScript(poller, name, src)
+		return r.cx.ParseScript(poller, name, src)
 	})
 	if err != nil {
 		return nil, err
@@ -157,10 +155,9 @@ func (r *Realm) BindScript(u *UnboundScript) *Script {
 // The error is a [*SyntaxError] when src is not a valid module.
 // If ctx stops parsing, the VM becomes unusable.
 func (r *Realm) ParseModule(ctx context.Context, name, src string) (*Module, error) {
-	cx := r.context()
 	m := r.newModule(name)
 	em, err := pollContext(ctx, r.vm, func(poller poll.Poller) (*engine.Module, error) {
-		return cx.ParseModule(poller, name, src, m)
+		return r.cx.ParseModule(poller, name, src, m)
 	})
 	if err != nil {
 		return nil, err
@@ -183,12 +180,11 @@ func (r *Realm) BindModule(u *UnboundModule) *Module {
 // when src is not valid JSON, or a RangeError when src exceeds the maximum string length.
 // If ctx stops parsing or its jobs, the VM becomes unusable.
 func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module, error) {
-	cx := r.context()
 	m := r.newModule(name)
 	var em *engine.Module
-	_, err := r.vm.run(ctx, cx, func() (storage.Value, error) {
+	_, err := r.vm.enterRun(ctx, r.cx, Undefined, nil, func() (storage.Value, error) {
 		var err error
-		em, err = cx.ParseJSONModule(src, m)
+		em, err = r.cx.ParseJSONModule(src, m)
 		return storage.Undefined, err
 	})
 	if err != nil {
@@ -203,19 +199,16 @@ func (r *Realm) ParseJSONModule(ctx context.Context, name, src string) (*Module,
 // It panics if an export name is invalid UTF-8 or exceeds the maximum string length,
 // or if an exported value belongs to another VM.
 func (r *Realm) NewSyntheticModule(name string, exports map[string]Value) *Module {
-	cx := r.context()
 	names := make([]string, 0, len(exports))
 	for exportName := range exports {
 		names = append(names, exportName)
 	}
 	slices.Sort(names)
-	bindings := make([]engine.SyntheticExport, len(names))
+	vals := make([]Value, len(names))
 	for i, exportName := range names {
-		bindings[i] = engine.SyntheticExport{
-			Name:  exportName,
-			Value: r.vm.acceptValue(exports[exportName]),
-		}
+		vals[i] = exports[exportName]
 	}
+	r.vm.enterSync(vals...)
 	for _, exportName := range names {
 		if len(exportName) > storage.MaxStringLength {
 			panic("ekuma: NewSyntheticModule: export name too long")
@@ -224,17 +217,24 @@ func (r *Realm) NewSyntheticModule(name string, exports map[string]Value) *Modul
 			panic("ekuma: NewSyntheticModule: invalid UTF-8 export name")
 		}
 	}
+	bindings := make([]engine.SyntheticExport, len(names))
+	for i, exportName := range names {
+		bindings[i] = engine.SyntheticExport{
+			Name:  exportName,
+			Value: vals[i].value,
+		}
+	}
 	m := r.newModule(name)
-	m.m = cx.CreateSyntheticModule(bindings, m)
+	m.m = r.cx.CreateSyntheticModule(bindings, m)
 	return m
 }
 
 // NewDefaultExportSyntheticModule returns a module of r whose only export is default, with the value v.
 // It panics if v belongs to another VM.
 func (r *Realm) NewDefaultExportSyntheticModule(name string, v Value) *Module {
-	cx := r.context()
+	r.vm.enterSync(v)
 	m := r.newModule(name)
-	m.m = cx.CreateDefaultExportSyntheticModule(r.vm.acceptValue(v), m)
+	m.m = r.cx.CreateDefaultExportSyntheticModule(v.value, m)
 	return m
 }
 

@@ -113,9 +113,11 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 		for _, a := range req.Attributes {
 			r.Attributes[wtf8.ToValidUTF8(cx, a.Key)] = wtf8.ToValidUTF8(cx, a.Value)
 		}
-		ctx := vm.currentCtx()
-		m, err := f(ctx, r)
-		vm.checkInterrupt()
+		var m *Module
+		var err error
+		vm.callHost(func(ctx context.Context) {
+			m, err = f(ctx, r)
+		})
 		if err != nil {
 			return nil, vm.engineError(err)
 		}
@@ -165,9 +167,10 @@ func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]an
 	}
 	vm.e.SetHostGetImportMetaProperties(func(cx *engine.ExecutionContext, m *engine.Module) ([]storage.PropKey, []storage.Value) {
 		pm := m.HostDefined().(*Module)
-		ctx := vm.currentCtx()
-		props := f(ctx, pm)
-		vm.checkInterrupt()
+		var props map[string]any
+		vm.callHost(func(ctx context.Context) {
+			props = f(ctx, pm)
+		})
 		var state valueOfState
 		return vm.mapProperties(pm.realm.cx, props, false, &state)
 	})
@@ -214,8 +217,7 @@ func (m *Module) Name() string {
 // the value thrown as described by [VM.SetModuleLoader]. When the loader returns an ordinary
 // Go error, [errors.Is] matches that error through the returned [*ScriptError].
 func (m *Module) LoadRequestedModules(ctx context.Context) error {
-	m.vm.initIfNeeded()
-	_, err := m.vm.run(ctx, m.realm.cx, func() (storage.Value, error) {
+	_, err := m.vm.enterRun(ctx, m.realm.cx, Undefined, nil, func() (storage.Value, error) {
 		return storage.Undefined, m.m.LoadRequestedModules()
 	})
 	return err
@@ -227,8 +229,7 @@ func (m *Module) LoadRequestedModules(ctx context.Context) error {
 // [Module.LoadRequestedModules], or a [*ScriptError] holding a JavaScript SyntaxError for an import
 // that does not resolve. Link may be retried after a JavaScript exception.
 func (m *Module) Link(ctx context.Context) error {
-	m.vm.initIfNeeded()
-	_, err := m.vm.run(ctx, m.realm.cx, func() (storage.Value, error) {
+	_, err := m.vm.enterRun(ctx, m.realm.cx, Undefined, nil, func() (storage.Value, error) {
 		return storage.Undefined, m.m.Link()
 	})
 	return err
@@ -240,9 +241,7 @@ func (m *Module) Link(ctx context.Context) error {
 // module returns a new fulfilled promise each time.
 // The error is the error of [Module.Link].
 func (m *Module) Evaluate(ctx context.Context) (Value, error) {
-	vm := m.vm
-	vm.initIfNeeded()
-	return vm.run(ctx, m.realm.cx, func() (storage.Value, error) {
+	return m.vm.enterRun(ctx, m.realm.cx, Undefined, nil, func() (storage.Value, error) {
 		return m.m.Evaluate()
 	})
 }
@@ -251,8 +250,7 @@ func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 // error is the error of [Module.Link]. Before m is evaluated, reading an export that is not
 // initialized yet throws a ReferenceError.
 func (m *Module) Namespace(ctx context.Context) (Value, error) {
-	m.vm.initIfNeeded()
-	return m.vm.run(ctx, m.realm.cx, func() (storage.Value, error) {
+	return m.vm.enterRun(ctx, m.realm.cx, Undefined, nil, func() (storage.Value, error) {
 		return m.m.GetModuleNamespace()
 	})
 }

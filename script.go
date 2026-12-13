@@ -63,10 +63,8 @@ func (s *Script) Evaluate(ctx context.Context) (Value, error) {
 }
 
 func (s *Script) evaluate(ctx context.Context) (Value, bool, error) {
-	vm := s.vm
-	vm.initIfNeeded()
 	var completed bool
-	v, err := vm.run(ctx, s.realm.cx, func() (storage.Value, error) {
+	v, err := s.vm.enterRun(ctx, s.realm.cx, Undefined, nil, func() (storage.Value, error) {
 		value, done, err := s.s.ScriptEvaluation()
 		completed = done
 		return value, err

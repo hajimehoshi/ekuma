@@ -3745,3 +3745,202 @@ func pollPacerMethods(t *testing.T, prog *program) []*types.Func {
 	t.Fatal("internal/poll package not found")
 	return nil
 }
+
+func TestHostCallbackTrampolineBoundary(t *testing.T) {
+	prog := checkProgram(t, "../../...")
+
+	var ekumaPkg *checkedPackage
+	var enginePkg *checkedPackage
+	for i := range prog.pkgs {
+		switch prog.pkgs[i].path {
+		case modulePath:
+			ekumaPkg = &prog.pkgs[i]
+		case modulePath + "/internal/engine":
+			enginePkg = &prog.pkgs[i]
+		}
+	}
+	if ekumaPkg == nil || enginePkg == nil {
+		t.Fatalf("missing packages: ekuma=%v engine=%v", ekumaPkg != nil, enginePkg != nil)
+	}
+
+	exprObj := func(expr ast.Expr) types.Object {
+		switch e := ast.Unparen(expr).(type) {
+		case *ast.Ident:
+			return ekumaPkg.info.Uses[e]
+		case *ast.SelectorExpr:
+			return ekumaPkg.info.Uses[e.Sel]
+		}
+		return nil
+	}
+
+	vmTypeObj, ok := ekumaPkg.pkg.Scope().Lookup("VM").(*types.TypeName)
+	if !ok {
+		t.Fatal("ekuma.VM not found")
+	}
+	vmNamed, ok := vmTypeObj.Type().(*types.Named)
+	if !ok {
+		t.Fatal("ekuma.VM is not a named type")
+	}
+	var callHostFn *types.Func
+	for m := range vmNamed.Methods() {
+		if m.Name() == "callHost" {
+			callHostFn = m.Origin()
+			break
+		}
+	}
+	if callHostFn == nil {
+		t.Fatal("(*ekuma.VM).callHost not found")
+	}
+
+	registerNativeFn, ok := enginePkg.pkg.Scope().Lookup("RegisterNative").(*types.Func)
+	if !ok {
+		t.Fatal("engine.RegisterNative not found")
+	}
+	registerNativeFn = registerNativeFn.Origin()
+
+	funcDecls := map[*types.Func]*ast.FuncDecl{}
+	for _, file := range ekumaPkg.files {
+		if strings.HasSuffix(ekumaPkg.fset.Position(file.Pos()).Filename, "_test.go") {
+			continue
+		}
+		for _, decl := range file.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			if fn, ok := ekumaPkg.info.Defs[fd.Name].(*types.Func); ok {
+				funcDecls[fn.Origin()] = fd
+			}
+		}
+	}
+
+	bodyCallsCallHost := func(body *ast.BlockStmt) bool {
+		found := false
+		ast.Inspect(body, func(n ast.Node) bool {
+			if found {
+				return false
+			}
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if fn, ok := used(exprObj(call.Fun)).(*types.Func); ok && fn == callHostFn {
+				found = true
+				return false
+			}
+			return true
+		})
+		return found
+	}
+
+	nonCallbackSetters := map[string]bool{
+		"SetAgentCanSuspend":  true,
+		"SetContinuationData": true,
+		"SetDefaultLocale":    true,
+		"SetDefaultTimeZone":  true,
+	}
+	usedNonCallback := map[string]bool{}
+	var checkedSites int
+
+	for _, file := range ekumaPkg.files {
+		if strings.HasSuffix(ekumaPkg.fset.Position(file.Pos()).Filename, "_test.go") {
+			continue
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			fn, ok := used(exprObj(call.Fun)).(*types.Func)
+			if !ok || fn.Pkg() == nil || fn.Pkg().Path() != modulePath+"/internal/engine" {
+				return true
+			}
+
+			if fn == registerNativeFn {
+				if len(call.Args) != 1 {
+					return true
+				}
+				checkedSites++
+				argObj, ok := used(exprObj(call.Args[0])).(*types.Func)
+				if !ok {
+					t.Errorf("%v: engine.RegisterNative argument must reference a named function routing through (*VM).callHost", ekumaPkg.fset.Position(call.Pos()))
+					return true
+				}
+				fd := funcDecls[argObj]
+				if fd == nil || !bodyCallsCallHost(fd.Body) {
+					t.Errorf("%v: native callback %s must invoke (*VM).callHost", ekumaPkg.fset.Position(call.Pos()), argObj.Name())
+				}
+				return true
+			}
+
+			recv := fn.Signature().Recv()
+			if recv == nil || !strings.HasPrefix(fn.Name(), "Set") {
+				return true
+			}
+			recvNamed := namedType(recv.Type())
+			if recvNamed == nil || (recvNamed.Obj().Name() != "agent" && recvNamed.Obj().Name() != "Host") {
+				return true
+			}
+			if nonCallbackSetters[fn.Name()] {
+				usedNonCallback[fn.Name()] = true
+				return true
+			}
+			if len(call.Args) == 0 {
+				return true
+			}
+			arg := ast.Unparen(call.Args[0])
+			if id, ok := arg.(*ast.Ident); ok && id.Name == "nil" {
+				return true
+			}
+
+			checkedSites++
+			switch a := arg.(type) {
+			case *ast.FuncLit:
+				if !bodyCallsCallHost(a.Body) {
+					t.Errorf("%v: %s callback literal must invoke (*VM).callHost", ekumaPkg.fset.Position(call.Pos()), fn.Name())
+				}
+			default:
+				if argFn, ok := used(exprObj(a)).(*types.Func); ok {
+					fd := funcDecls[argFn]
+					if fd == nil || !bodyCallsCallHost(fd.Body) {
+						t.Errorf("%v: %s callback %s must invoke (*VM).callHost", ekumaPkg.fset.Position(call.Pos()), fn.Name(), argFn.Name())
+					}
+					return true
+				}
+				paramIface, ok := fn.Signature().Params().At(0).Type().Underlying().(*types.Interface)
+				if !ok || paramIface.NumMethods() == 0 {
+					t.Errorf("%v: %s callback registration must route through (*VM).callHost", ekumaPkg.fset.Position(call.Pos()), fn.Name())
+					return true
+				}
+				argType := ekumaPkg.info.TypeOf(a)
+				argNamed := namedType(argType)
+				if argNamed == nil {
+					t.Errorf("%v: %s interface callback must be a named wrapper type routing through (*VM).callHost", ekumaPkg.fset.Position(call.Pos()), fn.Name())
+					return true
+				}
+				for im := range paramIface.Methods() {
+					sel, _, _ := types.LookupFieldOrMethod(argType, true, ekumaPkg.pkg, im.Name())
+					implFn, ok := sel.(*types.Func)
+					if !ok {
+						t.Errorf("%v: %s wrapper %s missing method %s", ekumaPkg.fset.Position(call.Pos()), fn.Name(), argNamed.Obj().Name(), im.Name())
+						continue
+					}
+					fd := funcDecls[implFn.Origin()]
+					if fd == nil || !bodyCallsCallHost(fd.Body) {
+						t.Errorf("%v: %s wrapper method %s.%s must invoke (*VM).callHost", ekumaPkg.fset.Position(call.Pos()), fn.Name(), argNamed.Obj().Name(), im.Name())
+					}
+				}
+			}
+			return true
+		})
+	}
+
+	if checkedSites < 6 {
+		t.Errorf("checked %d host callback registration sites, want at least 6", checkedSites)
+	}
+	for _, name := range slices.Sorted(maps.Keys(nonCallbackSetters)) {
+		if !usedNonCallback[name] {
+			t.Errorf("%s needs no non-callback setter allowlist entry", name)
+		}
+	}
+}

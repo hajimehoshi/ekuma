@@ -1050,6 +1050,10 @@ func (cx *ExecutionContext) runJobs() {
 		return
 	}
 	for {
+		ready := cx.asyncWorkReadiness()
+		if !ready.hasImmediateWork() && !ready.hasDeadline {
+			return
+		}
 		for {
 			for !cx.jobs.isEmpty() {
 				if cx.Interrupted() {
@@ -1078,12 +1082,13 @@ func (cx *ExecutionContext) runJobs() {
 				cx.expireWaiters()
 				cx.receiveNotifications()
 			}
-			if cx.jobs.isEmpty() {
+			if cx.jobs.isEmpty() && cx.mailbox.isEmpty() {
 				break
 			}
 		}
+		ready = cx.asyncWorkReadiness()
 		// The reports can queue jobs and reject promises.
-		if cx.notifyRejectedPromises() {
+		if ready.hasRejections && cx.notifyRejectedPromises() {
 			cx.jobsRan = true
 			cx.ClearKeptObjects()
 			cx.clearStale()
@@ -1091,8 +1096,11 @@ func (cx *ExecutionContext) runJobs() {
 		}
 		cx.ClearKeptObjects()
 		cx.clearStale()
-		if !cx.runFinalizationCleanups() {
-			break
+		if !ready.hasFinalizations || !cx.runFinalizationCleanups() {
+			if !cx.asyncWorkReadiness().hasImmediateWork() {
+				return
+			}
+			continue
 		}
 		cx.jobsRan = true
 	}

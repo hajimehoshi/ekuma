@@ -44,11 +44,8 @@ func (r *PromiseResolver) Reject(ctx context.Context, v any) error {
 // settle implements [PromiseResolver.Resolve] and [PromiseResolver.Reject].
 func (r *PromiseResolver) settle(ctx context.Context, x any, reject bool) error {
 	vm := r.realm.vm
-	cx := r.realm.context()
-	if val, ok := x.(Value); ok {
-		vm.acceptValue(val)
-	}
-	_, err := vm.run(ctx, cx, func() (storage.Value, error) {
+	cx := r.realm.cx
+	_, err := vm.enterRun(ctx, cx, Undefined, []any{x}, func() (storage.Value, error) {
 		v := vm.valueOf(cx, x)
 		if reject {
 			return storage.Undefined, cx.HostReject(r.c, v)

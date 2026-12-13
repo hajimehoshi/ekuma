@@ -6,6 +6,7 @@ package engine
 import (
 	"math/rand/v2"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
@@ -379,6 +380,9 @@ type agent struct {
 
 	// clock gives the current time, or is nil for time.Now. SetClock keeps HasHostClock up with it.
 	clock func() time.Time
+
+	// clockEpoch increments whenever SetClock is called.
+	clockEpoch atomic.Uint64
 
 	// jsonParser caches the reusable JSON parser state for ParseJSONModule.
 	jsonParser any

@@ -37,6 +37,10 @@ func (ag *agent) DefaultTimeZoneGen() uint64 {
 func (ag *agent) SetClock(now func() time.Time) {
 	ag.clock = now
 	ag.SetHasHostClock(now != nil)
+	ag.clockEpoch.Add(1)
+	if ag.awaiting {
+		ag.mailbox.poke()
+	}
 }
 
 // Now returns the current time of the clock, clamped to the range of time values. It

@@ -398,6 +398,21 @@ func (vm *VM) valueOfPolledRec(cx *engine.ExecutionContext, x any, throwRangeErr
 	panic(fmt.Sprintf("ekuma: ValueOf: invalid value of type %T", x))
 }
 
+// enterSync checks receiver VM lifetime and validates direct Value operands in deterministic order
+// without polling.
+func (vm *VM) enterSync(vals ...Value) {
+	vm.initIfNeeded()
+	vm.acceptValues(vals...)
+}
+
+// enterRun checks receiver VM lifetime, validates direct Value operands, and runs f inside
+// an interrupt-protected execution boundary.
+func (vm *VM) enterRun(ctx context.Context, cx *engine.ExecutionContext, operand Value, args []any, f func() (storage.Value, error)) (Value, error) {
+	vm.initIfNeeded()
+	vm.acceptDirectOperands(operand, args...)
+	return vm.run(ctx, cx, f)
+}
+
 // checkValueOwner checks the lifetime of v's owning VM, poisoning vm if vm is running
 // and v belongs to another VM.
 func (vm *VM) checkValueOwner(v Value) *VM {
@@ -409,6 +424,39 @@ func (vm *VM) checkValueOwner(v Value) *VM {
 		owner.e.ResumeInterruption()
 	}
 	return owner
+}
+
+// acceptValues validates direct Value operands in deterministic two-pass order.
+func (vm *VM) acceptValues(vals ...Value) {
+	for _, v := range vals {
+		vm.checkValueOwner(v)
+	}
+	for _, v := range vals {
+		if owner, _ := v.value.HostDefined().(*VM); owner != nil && owner != vm {
+			panic("ekuma: value belongs to another VM: " + v.String())
+		}
+	}
+}
+
+// acceptDirectOperands validates operand and any direct Value elements of args in deterministic
+// two-pass order.
+func (vm *VM) acceptDirectOperands(operand Value, args ...any) {
+	vm.checkValueOwner(operand)
+	for _, arg := range args {
+		if a, ok := arg.(Value); ok {
+			vm.checkValueOwner(a)
+		}
+	}
+	if owner, _ := operand.value.HostDefined().(*VM); owner != nil && owner != vm {
+		panic("ekuma: value belongs to another VM: " + operand.String())
+	}
+	for _, arg := range args {
+		if a, ok := arg.(Value); ok {
+			if owner, _ := a.value.HostDefined().(*VM); owner != nil && owner != vm {
+				panic("ekuma: value belongs to another VM: " + a.String())
+			}
+		}
+	}
 }
 
 // acceptValue checks ownership before passing v to the engine.
@@ -583,9 +631,11 @@ func hostFunction(cx *engine.ExecutionContext, this storage.Value, args []storag
 			vm.args = append(vm.args, fromEngineIn(cx, a))
 		}
 	}
-	ctx := vm.currentCtx()
-	res, err := f(ctx, fromEngineIn(cx, this), vm.args[n:len(vm.args):len(vm.args)])
-	vm.checkInterrupt()
+	var res any
+	var err error
+	vm.callHost(func(ctx context.Context) {
+		res, err = f(ctx, fromEngineIn(cx, this), vm.args[n:len(vm.args):len(vm.args)])
+	})
 	if err != nil {
 		cx.Throw(vm.thrownValue(cx, err))
 	}
@@ -663,6 +713,17 @@ func (vm *VM) currentCtx() context.Context {
 		return nil
 	}
 	return vm.ctxs[len(vm.ctxs)-1]
+}
+
+// callHost invokes a host callback with the active context and enforces post-callback
+// interruption propagation.
+func (vm *VM) callHost(f func(ctx context.Context)) {
+	f(vm.currentCtx())
+	if vm.e.Running() {
+		vm.checkInterrupt()
+	} else {
+		vm.e.ResumeInterruption()
+	}
 }
 
 // resume propagates a stop across a reentrant call, before argument conversion or parsing.
@@ -793,12 +854,10 @@ func (vm *VM) SetClock(now func() time.Time) {
 		return
 	}
 	vm.e.SetClock(func() time.Time {
-		t := now()
-		if vm.e.Running() {
-			vm.checkInterrupt()
-		} else {
-			vm.e.ResumeInterruption()
-		}
+		var t time.Time
+		vm.callHost(func(context.Context) {
+			t = now()
+		})
 		return t
 	})
 }
@@ -809,12 +868,10 @@ type vmRandomSource struct {
 }
 
 func (s vmRandomSource) Uint64() uint64 {
-	v := s.src.Uint64()
-	if s.vm.e.Running() {
-		s.vm.checkInterrupt()
-	} else {
-		s.vm.e.ResumeInterruption()
-	}
+	var v uint64
+	s.vm.callHost(func(context.Context) {
+		v = s.src.Uint64()
+	})
 	return v
 }
 
@@ -862,9 +919,9 @@ func (vm *VM) SetUnhandledRejection(f func(ctx context.Context, promise, reason 
 	}
 	vm.e.SetHostUnhandledRejection(func(cx *engine.ExecutionContext, promise, reason storage.Value) {
 		// The reason is converted in the realm of the promise, as [Value.PromiseState] converts it.
-		ctx := vm.currentCtx()
-		f(ctx, fromEngine(promise), fromEngineIn(engine.CreationContext(promise.Object()), reason))
-		vm.checkInterrupt()
+		vm.callHost(func(ctx context.Context) {
+			f(ctx, fromEngine(promise), fromEngineIn(engine.CreationContext(promise.Object()), reason))
+		})
 	})
 }
 

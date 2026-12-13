@@ -171,6 +171,7 @@ type contextDone struct{}
 // pollContext parses source text for vm, or for no VM if vm is nil.
 func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) (T, error)) (result T, err error) {
 	if vm != nil {
+		vm.initIfNeeded()
 		vm.resume()
 	}
 	if ctx.Err() != nil {

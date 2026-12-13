@@ -485,14 +485,39 @@ func (ag *agent) AwaitJobs() (waited bool, err error) {
 	return waited, nil
 }
 
-func (ag *agent) hasPendingWork() bool {
-	if !ag.jobs.isEmpty() || ag.rejections.hasReportable() || ag.finalizationPending() || !ag.mailbox.isEmpty() {
-		return true
+// workReadiness describes the pending asynchronous work of an agent.
+type workReadiness struct {
+	hasJobs          bool
+	hasMailbox       bool
+	hasRejections    bool
+	hasFinalizations bool
+	hasAsyncWaiters  bool
+	hasDeadline      bool
+	earliestDeadline time.Time
+}
+
+func (r workReadiness) hasImmediateWork() bool {
+	return r.hasJobs || r.hasMailbox || r.hasRejections || r.hasFinalizations
+}
+
+// asyncWorkReadiness inspects all asynchronous work queues of ag.
+// When jobs and mailbox are empty and unhandled rejections are unreportable and not deferred,
+// it resets the rejection tracker so stale rejections neither leak nor spin.
+func (ag *agent) asyncWorkReadiness() workReadiness {
+	deadline, hasDeadline := ag.asyncWaiters.earliestDeadline()
+	r := workReadiness{
+		hasJobs:          !ag.jobs.isEmpty(),
+		hasMailbox:       !ag.mailbox.isEmpty(),
+		hasRejections:    ag.rejections.hasReportable(),
+		hasFinalizations: ag.finalizationPending(),
+		hasAsyncWaiters:  !ag.asyncWaiters.isEmpty(),
+		hasDeadline:      hasDeadline,
+		earliestDeadline: deadline,
 	}
-	if ag.rejections.live > 0 && !ag.rejections.deferred {
+	if !r.hasJobs && !r.hasMailbox && !r.hasRejections && ag.rejections.live > 0 && !ag.rejections.deferred {
 		ag.rejections.reset()
 	}
-	return false
+	return r
 }
 
 func (ag *agent) waitForJobs() bool {
@@ -503,10 +528,11 @@ func (ag *agent) waitForJobs() bool {
 		if ag.Interrupted() {
 			ag.Poll()
 		}
-		if ag.hasPendingWork() {
+		ready := ag.asyncWorkReadiness()
+		if ready.hasImmediateWork() {
 			return true
 		}
-		if ag.asyncWaiters.isEmpty() {
+		if !ready.hasAsyncWaiters {
 			return false
 		}
 		if wake == nil {
@@ -531,44 +557,45 @@ func (ag *agent) waitForJobs() bool {
 // reached the deadline.
 func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired, lagged bool) {
 	var timerCh <-chan time.Time
-	if _, ok := ag.asyncWaiters.earliestDeadline(); ok {
+	ready := ag.asyncWorkReadiness()
+	if ready.hasImmediateWork() || !ready.hasAsyncWaiters {
+		return false, false
+	}
+	if ready.hasDeadline {
+		epoch := ag.clockEpoch.Load()
 		now := ag.Now()
 		ag.ResumeInterruption()
-		if ag.PendingInterruptCause() != nil {
+		if ag.PendingInterruptCause() != nil || ag.clockEpoch.Load() != epoch {
 			return false, false
 		}
-		if ag.hasPendingWork() {
+		ready = ag.asyncWorkReadiness()
+		if ready.hasImmediateWork() || !ready.hasAsyncWaiters {
 			return false, false
 		}
-		deadline, ok := ag.asyncWaiters.earliestDeadline()
-		if ok {
-			d := deadline.Sub(now)
+		if ready.hasDeadline {
+			d := ready.earliestDeadline.Sub(now)
 			if d <= 0 {
 				return true, false
 			}
 			t := time.NewTimer(max(d, minWait))
 			defer t.Stop()
 			timerCh = t.C
-		} else if ag.asyncWaiters.isEmpty() {
-			return false, false
 		}
 	}
 	select {
 	case <-timerCh:
 		// The timer measures real time, which the clock may run behind.
+		epoch := ag.clockEpoch.Load()
 		now := ag.Now()
 		ag.ResumeInterruption()
-		if ag.PendingInterruptCause() != nil {
+		if ag.PendingInterruptCause() != nil || ag.clockEpoch.Load() != epoch {
 			return false, false
 		}
-		if ag.hasPendingWork() {
+		ready := ag.asyncWorkReadiness()
+		if ready.hasImmediateWork() || !ready.hasDeadline {
 			return false, false
 		}
-		deadline, ok := ag.asyncWaiters.earliestDeadline()
-		if !ok {
-			return false, false
-		}
-		if !deadline.After(now) {
+		if !ready.earliestDeadline.After(now) {
 			return true, false
 		}
 		return false, true
@@ -594,18 +621,24 @@ func (cx *ExecutionContext) RunJobs() (ran bool, err error) {
 
 // expireWaiters queues timeout jobs for the waiters whose deadline has passed.
 func (cx *ExecutionContext) expireWaiters() {
-	if !cx.asyncWaiters.hasDeadline() {
-		return
-	}
-	now := cx.Now()
-	for {
-		w, ok := cx.asyncWaiters.popExpired(now)
-		if !ok {
-			break
+	for cx.asyncWaiters.hasDeadline() {
+		epoch := cx.clockEpoch.Load()
+		now := cx.Now()
+		if cx.clockEpoch.Load() != epoch {
+			if cx.Interrupted() {
+				cx.Poll()
+			}
+			continue
 		}
-		// A waiter that another agent notified first is in the mailbox.
-		if unlist(w) {
-			cx.resolveWaiter(w, "timed-out")
+		for {
+			w, ok := cx.asyncWaiters.popExpired(now)
+			if !ok {
+				return
+			}
+			// A waiter that another agent notified first is in the mailbox.
+			if unlist(w) {
+				cx.resolveWaiter(w, "timed-out")
+			}
 		}
 	}
 }
