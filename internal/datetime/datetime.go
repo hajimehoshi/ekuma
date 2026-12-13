@@ -9,6 +9,8 @@ package datetime
 import (
 	"math"
 	"math/big"
+
+	"github.com/hajimehoshi/ekuma/internal/numconv"
 )
 
 const (
@@ -213,14 +215,24 @@ func MakeTime(hour, min, sec, ms float64) float64 {
 	return t + toInteger(ms)
 }
 
-// maxYear bounds the years that [MakeDay] accepts. A day in a year beyond it cannot
-// make a valid time value with any reasonable date argument.
-const maxYear = 1e6
+var (
+	bigInt1     = big.NewInt(1)
+	bigInt4     = big.NewInt(4)
+	bigInt12    = big.NewInt(12)
+	bigInt100   = big.NewInt(100)
+	bigInt365   = big.NewInt(365)
+	bigInt400   = big.NewInt(400)
+	bigInt1601  = big.NewInt(1601)
+	bigInt1901  = big.NewInt(1901)
+	bigInt1969  = big.NewInt(1969)
+	bigInt1970  = big.NewInt(1970)
+	bigMsPerDay = big.NewInt(msPerDay)
+)
 
 // MakeDay returns the day number for the given year, zero-based month, and one-based date.
 // It truncates the components toward zero and normalizes out-of-range months and dates.
-// It returns NaN for non-finite input or if the year after month normalization is outside
-// the range -1,000,000 to 1,000,000.
+// It returns NaN for non-finite input or if no finite time value represents the normalized
+// year and month.
 func MakeDay(year, month, date float64) float64 {
 	if !isFinite(year) || !isFinite(month) || !isFinite(date) {
 		return math.NaN()
@@ -233,41 +245,155 @@ func MakeDay(year, month, date float64) float64 {
 			return math.NaN()
 		}
 	}
-	if math.Abs(ym) > maxYear {
-		return math.NaN()
+	// For |ym| <= 1e12, the day number fits in an exact float64 (< 2^53) and the
+	// millisecond value has ULP <= 2^26 < msPerDay, so a finite integral time value
+	// always exists for the first of the month.
+	const fastMaxYear = 1e12
+	if math.Abs(ym) <= fastMaxYear {
+		yi, _ := numconv.ExactInt64(ym)
+		leap := yi%4 == 0 && (yi%100 != 0 || yi%400 == 0)
+		d := dayFromYearInt64(yi) + daysBeforeMonthInt64(mn, leap)
+		return float64(float64(d)+dt) - 1
 	}
-	day := dayFromYear(ym) + daysBeforeMonth(mn, daysInYear(ym) == 366)
-	return day + dt - 1
+	return makeDayLarge(ym, mn, dt)
 }
 
-// yearMonth returns the year and the month from 0 to 11 that the integral month m counted from
-// the start of the integral year y falls in. It reports false when the year is beyond maxYear.
+// daysBeforeMonthInt64 returns the number of days in a year before the month m (0 to 11).
+func daysBeforeMonthInt64(m int, leap bool) int64 {
+	var cumulativeDaysInt64 = [13]int64{0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365}
+	d := cumulativeDaysInt64[m]
+	if leap && m >= 2 {
+		d++
+	}
+	return d
+}
+
+func floorDivInt64(a, b int64) int64 {
+	q, r := a/b, a%b
+	if r < 0 {
+		q--
+	}
+	return q
+}
+
+func dayFromYearInt64(y int64) int64 {
+	return 365*(y-1970) + floorDivInt64(y-1969, 4) - floorDivInt64(y-1901, 100) + floorDivInt64(y-1601, 400)
+}
+
+func dayFromYearBig(y *big.Int) *big.Int {
+	var d, t big.Int
+	d.Sub(y, bigInt1970)
+	d.Mul(&d, bigInt365)
+
+	t.Sub(y, bigInt1969)
+	t.Div(&t, bigInt4)
+	d.Add(&d, &t)
+
+	t.Sub(y, bigInt1901)
+	t.Div(&t, bigInt100)
+	d.Sub(&d, &t)
+
+	t.Sub(y, bigInt1601)
+	t.Div(&t, bigInt400)
+	d.Add(&d, &t)
+	return &d
+}
+
+// ceilFloat64 returns the smallest finite float64 f such that f >= n,
+// or reports false if n exceeds math.MaxFloat64.
+func ceilFloat64(n *big.Int) (float64, bool) {
+	f, acc := new(big.Float).SetInt(n).Float64()
+	if math.IsInf(f, 1) {
+		return 0, false
+	}
+	if math.IsInf(f, -1) {
+		return -math.MaxFloat64, true
+	}
+	if acc == big.Below {
+		f = math.Nextafter(f, math.Inf(1))
+		if math.IsInf(f, 1) {
+			return 0, false
+		}
+	}
+	return f, true
+}
+
+func makeDayLarge(ym float64, mn int, dt float64) float64 {
+	var yBig, yNextBig big.Int
+	new(big.Float).SetFloat64(ym).Int(&yBig)
+	yNextBig.Add(&yBig, bigInt1)
+
+	dJan1 := dayFromYearBig(&yBig)
+	dJan1Next := dayFromYearBig(&yNextBig)
+
+	var tStartBig, tEndBig big.Int
+	tStartBig.Mul(dJan1, bigMsPerDay)
+	tEndBig.Mul(dJan1Next, bigMsPerDay)
+	tStart, _ := new(big.Float).SetInt(&tStartBig).Float64()
+	tEnd, _ := new(big.Float).SetInt(&tEndBig).Float64()
+	if math.IsInf(tStart, 1) || math.IsInf(tEnd, -1) || tStart >= tEnd {
+		return math.NaN()
+	}
+
+	var yearDays big.Int
+	yearDays.Sub(dJan1Next, dJan1)
+	leap := yearDays.Int64() == 366
+
+	var d, dNext, loBound, hiBound big.Int
+	d.Add(dJan1, big.NewInt(daysBeforeMonthInt64(mn, leap)))
+	dNext.Add(&d, bigInt1)
+	loBound.Mul(&d, bigMsPerDay)
+	hiBound.Mul(&dNext, bigMsPerDay)
+
+	tv, ok := ceilFloat64(&loBound)
+	if !ok {
+		return math.NaN()
+	}
+	if tv < tStart {
+		tv = tStart
+	}
+	if tv >= tEnd {
+		return math.NaN()
+	}
+	var tvBig big.Int
+	new(big.Float).SetFloat64(tv).Int(&tvBig)
+	if tvBig.Cmp(&hiBound) >= 0 {
+		return math.NaN()
+	}
+
+	day, _ := new(big.Float).SetInt(&d).Float64()
+	return float64(day+dt) - 1
+}
+
+// yearMonth returns the balanced year and the month from 0 to 11 for integral year y and month m.
+// It reports false when the balanced year is not finite.
 func yearMonth(y, m float64) (float64, int, bool) {
-	// The quotient of a division of a float64 can round up past an integer.
+	// The quotient of a division of a float64 can round up past an integer, so compute
+	// floor(m / 12) exactly before converting to float64 and adding to y.
 	const limit = 1 << 62
-	if math.Abs(y) < limit && math.Abs(m) < limit {
+	if math.Abs(m) < limit {
 		mi := int64(m)
 		q, r := mi/12, mi%12
 		if r < 0 {
 			q--
 			r += 12
 		}
-		ym := int64(y) + q
-		if ym < -maxYear || ym > maxYear {
+		ym := y + float64(q)
+		if !isFinite(ym) {
 			return 0, 0, false
 		}
-		return float64(ym), int(r), true
+		return ym, int(r), true
 	}
-	var bm, by, q, r big.Int
+	var bm, q, r big.Int
 	new(big.Float).SetFloat64(m).Int(&bm)
-	new(big.Float).SetFloat64(y).Int(&by)
 	// DivMod divides with a remainder from 0 to 11.
-	q.DivMod(&bm, big.NewInt(12), &r)
-	q.Add(&q, &by)
-	if !q.IsInt64() || q.Int64() < -maxYear || q.Int64() > maxYear {
+	q.DivMod(&bm, bigInt12, &r)
+	qf, _ := new(big.Float).SetInt(&q).Float64()
+	ym := y + qf
+	if !isFinite(ym) {
 		return 0, 0, false
 	}
-	return float64(q.Int64()), int(r.Int64()), true
+	return ym, int(r.Int64()), true
 }
 
 // MakeDate returns the time value for the given day number and millisecond offset from
