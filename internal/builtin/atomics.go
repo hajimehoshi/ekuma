@@ -219,10 +219,5 @@ func atomicsNotify(cx *engine.ExecutionContext, this storage.Value, args []stora
 }
 
 func atomicsPause(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-	if v := arg(args, 0); !v.IsUndefined() {
-		if !v.IsNumber() || v.Number() != math.Trunc(v.Number()) || math.IsInf(v.Number(), 0) {
-			cx.ThrowTypeError("Atomics.pause: the argument must be an integral number")
-		}
-	}
 	return storage.Undefined
 }
