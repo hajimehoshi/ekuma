@@ -36,7 +36,7 @@ func systemLocale() string {
 		return ""
 	}
 	properties := make(map[string]string)
-	for _, key := range []string{
+	for _, key := range [...]string{
 		"persist.sys.locale",
 		"persist.sys.language",
 		"persist.sys.country",

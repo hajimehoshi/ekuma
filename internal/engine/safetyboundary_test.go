@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -4346,7 +4347,6 @@ var unpolledLoopAllowlist = map[string]string{
 	"intl/locale.matcher.matchingLocale":    "scans fixed CLDR related-languages distance list for one language",
 	"intl/locale.LookupField":               "walks resolved CLDR locale parent chain (at most ~4 steps)",
 	"intl/locale.ResolveLocale":             "iterates over fixed ECMA-402 relevant extension keys (<= 5 keys)",
-	"intl/locale.systemLocale":              "scans NUL-terminated macOS CoreFoundation current locale identifier",
 
 	// intl/collate
 	"intl/collate.appendValue":                     "appends CEs from fixed UCA root expansion table for a single code point (<= 255)",
@@ -4530,16 +4530,31 @@ var unpolledLoopAllowlist = map[string]string{
 	"builtin/intl.segmentsData.byteToUnit":           "binary-searches checkpoint table then scans within one segmentBlockBytes (4096-byte) block",
 }
 
+// unpolledLoopAllowlistDarwin lists darwin-only functions whose loops have been verified to be
+// bounded by a constant or structural invariant without calling a cancellation poller directly.
+var unpolledLoopAllowlistDarwin = map[string]string{
+	"intl/locale.systemLocale": "scans NUL-terminated macOS CoreFoundation current locale identifier",
+}
+
 // TestRuntimeLoopPolling enforces default-deny loop polling across JS-input-facing runtime
 // packages. Every ForStmt and RangeStmt must either call a recognized polling function/method
 // (or 1-hop polling helper), have a provably bounded iteration count in AST/types, or belong
 // to a function in unpolledLoopAllowlist with an explicit constant/structural bound.
 func TestRuntimeLoopPolling(t *testing.T) {
-	for name, reason := range unpolledLoopAllowlist {
-		lower := strings.ToLower(reason)
-		if strings.Contains(lower, "fast path") || strings.Contains(lower, "convenience") {
-			t.Errorf("unpolledLoopAllowlist[%q] uses forbidden justification %q", name, reason)
+	checkJustification := func(listName string, list map[string]string) {
+		for name, reason := range list {
+			lower := strings.ToLower(reason)
+			if strings.Contains(lower, "fast path") || strings.Contains(lower, "convenience") {
+				t.Errorf("%s[%q] uses forbidden justification %q", listName, name, reason)
+			}
 		}
+	}
+	checkJustification("unpolledLoopAllowlist", unpolledLoopAllowlist)
+	checkJustification("unpolledLoopAllowlistDarwin", unpolledLoopAllowlistDarwin)
+
+	allowlist := maps.Clone(unpolledLoopAllowlist)
+	if runtime.GOOS == "darwin" {
+		maps.Copy(allowlist, unpolledLoopAllowlistDarwin)
 	}
 
 	prog := checkProgram(t, "../../...")
@@ -5093,7 +5108,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 						switch s := stmt.(type) {
 						case *ast.ForStmt:
 							if !loopPolls(p, s) && !isProvablyBoundedLoop(p, s, blockVars) {
-								if unpolledLoopAllowlist[owner] != "" {
+								if allowlist[owner] != "" {
 									usedAllow[owner] = true
 								} else {
 									unpolledCount++
@@ -5103,7 +5118,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 							walkBlock(s.Body.List, blockVars)
 						case *ast.RangeStmt:
 							if !loopPolls(p, s) && !isProvablyBoundedLoop(p, s, blockVars) {
-								if unpolledLoopAllowlist[owner] != "" {
+								if allowlist[owner] != "" {
 									usedAllow[owner] = true
 								} else {
 									unpolledCount++
@@ -5149,7 +5164,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 	if unpolledCount > 0 {
 		t.Logf("total unpolled loops flagged: %d", unpolledCount)
 	}
-	for _, name := range slices.Sorted(maps.Keys(unpolledLoopAllowlist)) {
+	for _, name := range slices.Sorted(maps.Keys(allowlist)) {
 		if !usedAllow[name] {
 			t.Errorf("%s needs no unpolledLoopAllowlist entry", name)
 		}
