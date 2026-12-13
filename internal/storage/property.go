@@ -709,7 +709,7 @@ func (r *RealmPart) InheritsHasInstance(c *Object) bool {
 	for i, h := int64(0), c; h != fp; i, h = i+1, h.shape.proto {
 		r.PollAtIndex(i)
 		// The properties that an unmaterialized function lacks have string keys.
-		if h == nil || h.class != ClassFunction && (h.class != ClassObject || h.flags&objExotic != 0) {
+		if h == nil || h.IsLazyPrototype() || h.class != ClassFunction && (h.class != ClassObject || h.flags&objExotic != 0) {
 			return false
 		}
 		if _, ok := h.shape.Lookup(key); ok {
