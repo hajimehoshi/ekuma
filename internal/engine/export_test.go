@@ -668,3 +668,40 @@ func BeginNotify(cx *ExecutionContext, b *storage.ArrayBuffer, count float64) fu
 	ws := removeWaiters(b.SharedDataBlock(), 0, count)
 	return func() int { return cx.notifyWaiters(ws) }
 }
+
+// RunFinalizationCleanups runs pending finalization cleanups and dead-token removals on cx.
+func RunFinalizationCleanups(cx *ExecutionContext) bool {
+	return cx.runFinalizationCleanups()
+}
+
+// FinalizationRegistryStats returns internal table counts and peak sizes of r.
+func FinalizationRegistryStats(r *FinalizationRegistry) (cells, tokens, tokenCleanups, peakCells, peakTokens int) {
+	return len(r.cells), len(r.tokens), len(r.cleanups.tokens), r.peakCells, r.peakTokens
+}
+
+// FinalizationQueueDeadCap returns the backing capacity of cx's dead-cell queue.
+func FinalizationQueueDeadCap(cx *ExecutionContext) int {
+	if cx.finalization == nil {
+		return 0
+	}
+	cx.finalization.mu.Lock()
+	defer cx.finalization.mu.Unlock()
+	return cap(cx.finalization.dead)
+}
+
+// PushPopFinalizationDeadBurst pushes n dummy dead cells into cx's finalizationQueue and drains them.
+func PushPopFinalizationDeadBurst(cx *ExecutionContext, n int) {
+	if cx.finalization == nil {
+		cx.finalization = &finalizationQueue{}
+	}
+	for i := range n {
+		cx.finalization.push(deadCell{
+			id: uint64(i + 1),
+		})
+	}
+	for {
+		if _, ok := cx.finalization.pop(); !ok {
+			return
+		}
+	}
+}

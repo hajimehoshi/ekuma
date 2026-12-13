@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"maps"
 	"runtime"
 	"slices"
 	"sync"
@@ -55,8 +56,18 @@ type FinalizationRegistry struct {
 	// tokens maps an unregister token to the identifiers of its cells.
 	tokens map[weak.Pointer[storage.Object]][]uint64
 
-	lastID uint64
+	peakCells  int
+	peakTokens int
+	lastID     uint64
 }
+
+const (
+	// minShrinkMapPeak is the peak entry count below which FinalizationRegistry maps are not reallocated to shrink.
+	minShrinkMapPeak = 64
+
+	// maxIdleDeadCells is the slice capacity up to which finalizationQueue keeps its dead-cell backing array.
+	maxIdleDeadCells = 1024
+)
 
 // finalizationCell is a record of the [[Cells]] of a FinalizationRegistry.
 type finalizationCell struct {
@@ -68,34 +79,46 @@ type finalizationCell struct {
 	tokenIndex int
 }
 
-// cellCleanups holds the cleanups of the targets of the cells of a FinalizationRegistry by the
-// identifiers of the cells. It refers to nothing else, so that it can outlive its registry.
+// cellCleanups holds the cleanups of the targets and unregister tokens of a FinalizationRegistry.
+// It refers to nothing else, so that it can outlive its registry.
 type cellCleanups struct {
-	m map[uint64]runtime.Cleanup
+	m      map[uint64]runtime.Cleanup
+	tokens map[weak.Pointer[storage.Object]]runtime.Cleanup
 }
 
-// stopAll stops the cleanups of the cells of a registry that was collected.
+// stopAll stops the cleanups of a registry that was collected.
 func (c *cellCleanups) stopAll() {
 	for _, cleanup := range c.m {
 		cleanup.Stop()
 	}
+	for _, cleanup := range c.tokens {
+		cleanup.Stop()
+	}
 }
 
-// finalizationQueue holds the cells whose target was collected. The cleanup goroutine of the
-// Go runtime adds to it, and the agent takes from it after draining pending jobs.
+// finalizationQueue holds the cells whose target was collected and tokens that were collected.
+// The cleanup goroutine of the Go runtime adds to it, and the agent takes from it.
 type finalizationQueue struct {
-	pending atomic.Bool
-	mailbox weak.Pointer[mailbox]
+	pending       atomic.Bool
+	tokensPending atomic.Bool
+	mailbox       weak.Pointer[mailbox]
 
-	mu   sync.Mutex
-	dead []deadCell
-	head int
+	mu         sync.Mutex
+	dead       []deadCell
+	head       int
+	deadTokens []deadToken
 }
 
 // deadCell identifies a cell without keeping its registry alive.
 type deadCell struct {
 	registry weak.Pointer[FinalizationRegistry]
 	id       uint64
+}
+
+// deadToken identifies a collected unregister token without keeping its registry or token alive.
+type deadToken struct {
+	registry weak.Pointer[FinalizationRegistry]
+	token    weak.Pointer[storage.Object]
 }
 
 func (q *finalizationQueue) push(d deadCell) {
@@ -105,6 +128,41 @@ func (q *finalizationQueue) push(d deadCell) {
 	q.pending.Store(true)
 	if mb := q.mailbox.Value(); mb != nil {
 		mb.poke()
+	}
+}
+
+func (q *finalizationQueue) pushToken(d deadToken) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.deadTokens = append(q.deadTokens, d)
+	q.tokensPending.Store(true)
+	if mb := q.mailbox.Value(); mb != nil {
+		mb.poke()
+	}
+}
+
+func (q *finalizationQueue) takeDeadTokens() []deadToken {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	tokens := q.deadTokens
+	q.deadTokens = nil
+	q.tokensPending.Store(false)
+	return tokens
+}
+
+func (q *finalizationQueue) drainDeadTokens() {
+	if !q.tokensPending.Load() {
+		return
+	}
+	for _, dt := range q.takeDeadTokens() {
+		if dt.token.Value() != nil {
+			continue
+		}
+		r := dt.registry.Value()
+		if r == nil {
+			continue
+		}
+		r.removeDeadToken(dt.token)
 	}
 }
 
@@ -119,7 +177,23 @@ func (q *finalizationQueue) pop() (deadCell, bool) {
 	q.dead[q.head] = deadCell{}
 	q.head++
 	if q.head == len(q.dead) {
-		q.dead = q.dead[:0]
+		if cap(q.dead) > maxIdleDeadCells {
+			q.dead = nil
+		} else {
+			q.dead = q.dead[:0]
+		}
+		q.head = 0
+	} else if q.head >= maxIdleDeadCells && q.head*2 >= len(q.dead) {
+		n := len(q.dead) - q.head
+		if n < cap(q.dead)/4 {
+			dead := make([]deadCell, n, 2*n)
+			copy(dead, q.dead[q.head:])
+			q.dead = dead
+		} else {
+			copy(q.dead, q.dead[q.head:])
+			clear(q.dead[n:])
+			q.dead = q.dead[:n]
+		}
 		q.head = 0
 	}
 	return d, true
@@ -160,19 +234,34 @@ func FinalizationRegistryData(v storage.Value) *FinalizationRegistry {
 // token token. target, and token unless it is undefined, must be values for which
 // CanBeHeldWeakly holds.
 func (r *FinalizationRegistry) Register(target, held, token storage.Value) {
+	r.queue.drainDeadTokens()
 	r.lastID++
 	id := r.lastID
 	c := &finalizationCell{held: held}
+	q := r.queue
 	if !token.IsUndefined() {
-		c.token = weak.Make(token.RawObject())
+		w := weak.Make(token.RawObject())
+		c.token = w
 		c.hasToken = true
 		if r.tokens == nil {
 			r.tokens = map[weak.Pointer[storage.Object]][]uint64{}
+			r.cleanups.tokens = map[weak.Pointer[storage.Object]]runtime.Cleanup{}
 		}
-		c.tokenIndex = len(r.tokens[c.token])
-		r.tokens[c.token] = append(r.tokens[c.token], id)
+		ids, exists := r.tokens[w]
+		c.tokenIndex = len(ids)
+		r.tokens[w] = append(ids, id)
+		if !exists {
+			r.cleanups.tokens[w] = runtime.AddCleanup(token.RawObject(), func(d deadToken) {
+				q.pushToken(d)
+			}, deadToken{
+				registry: r.self,
+				token:    w,
+			})
+			if len(r.tokens) > r.peakTokens {
+				r.peakTokens = len(r.tokens)
+			}
+		}
 	}
-	q := r.queue
 	r.cleanups.m[id] = runtime.AddCleanup(target.RawObject(), func(d deadCell) {
 		q.push(d)
 	}, deadCell{
@@ -180,6 +269,9 @@ func (r *FinalizationRegistry) Register(target, held, token storage.Value) {
 		id:       id,
 	})
 	r.cells[id] = c
+	if len(r.cells) > r.peakCells {
+		r.peakCells = len(r.cells)
+	}
 }
 
 // Unregister removes the cells whose unregister token is token and reports whether there was any.
@@ -187,6 +279,7 @@ func (r *FinalizationRegistry) Register(target, held, token storage.Value) {
 // and then over many cells and may stop the removal by panicking, leaving the cells that were
 // not removed yet.
 func (r *FinalizationRegistry) Unregister(poller poll.Poller, token storage.Value) bool {
+	r.queue.drainDeadTokens()
 	w := weak.Make(token.RawObject())
 	ids, ok := r.tokens[w]
 	if !ok {
@@ -202,36 +295,111 @@ func (r *FinalizationRegistry) Unregister(poller poll.Poller, token storage.Valu
 		r.tokens[w] = ids[:i]
 	}
 	delete(r.tokens, w)
+	if tc, ok := r.cleanups.tokens[w]; ok {
+		tc.Stop()
+		delete(r.cleanups.tokens, w)
+	}
+	r.shrinkCells()
+	r.shrinkTokens()
 	return true
+}
+
+// removeDeadToken detaches a collected unregister token from its live cells and drops its entry.
+func (r *FinalizationRegistry) removeDeadToken(w weak.Pointer[storage.Object]) {
+	ids, ok := r.tokens[w]
+	if !ok {
+		return
+	}
+	for _, id := range ids {
+		if c, ok := r.cells[id]; ok {
+			c.hasToken = false
+			c.token = weak.Pointer[storage.Object]{}
+			c.tokenIndex = 0
+		}
+	}
+	delete(r.tokens, w)
+	delete(r.cleanups.tokens, w)
+	r.shrinkTokens()
 }
 
 // remove removes the cell id, whose target was collected.
 func (r *FinalizationRegistry) remove(id uint64, c *finalizationCell) {
 	delete(r.cells, id)
 	delete(r.cleanups.m, id)
-	if !c.hasToken {
-		return
+	if c.hasToken {
+		// The last cell of the token takes the place of the removed one.
+		ids := r.tokens[c.token]
+		last := len(ids) - 1
+		if moved := ids[last]; moved != id {
+			ids[c.tokenIndex] = moved
+			r.cells[moved].tokenIndex = c.tokenIndex
+		}
+		ids[last] = 0
+		if last == 0 {
+			delete(r.tokens, c.token)
+			if tc, ok := r.cleanups.tokens[c.token]; ok {
+				tc.Stop()
+				delete(r.cleanups.tokens, c.token)
+			}
+			r.shrinkTokens()
+		} else {
+			ids = ids[:last]
+			if cap(ids) >= minShrinkMapPeak && len(ids)*4 < cap(ids) {
+				shrunk := make([]uint64, len(ids))
+				copy(shrunk, ids)
+				ids = shrunk
+			}
+			r.tokens[c.token] = ids
+		}
 	}
-	// The last cell of the token takes the place of the removed one.
-	ids := r.tokens[c.token]
-	last := len(ids) - 1
-	if moved := ids[last]; moved != id {
-		ids[c.tokenIndex] = moved
-		r.cells[moved].tokenIndex = c.tokenIndex
-	}
-	ids[last] = 0
-	if last == 0 {
-		delete(r.tokens, c.token)
-	} else {
-		r.tokens[c.token] = ids[:last]
-	}
+	r.shrinkCells()
 }
 
-// finalizationPending reports whether a target of a FinalizationRegistry may have been collected
-// without its cleanup callback having run yet.
+func (r *FinalizationRegistry) shrinkCells() {
+	n := len(r.cells)
+	if r.peakCells < minShrinkMapPeak || n*4 >= r.peakCells {
+		return
+	}
+	if n == 0 {
+		r.cells = map[uint64]*finalizationCell{}
+		r.cleanups.m = map[uint64]runtime.Cleanup{}
+		r.peakCells = 0
+		return
+	}
+	cells := make(map[uint64]*finalizationCell, n)
+	maps.Copy(cells, r.cells)
+	cleanups := make(map[uint64]runtime.Cleanup, n)
+	maps.Copy(cleanups, r.cleanups.m)
+	r.cells = cells
+	r.cleanups.m = cleanups
+	r.peakCells = n
+}
+
+func (r *FinalizationRegistry) shrinkTokens() {
+	n := len(r.tokens)
+	if r.peakTokens < minShrinkMapPeak || n*4 >= r.peakTokens {
+		return
+	}
+	if n == 0 {
+		r.tokens = nil
+		r.cleanups.tokens = nil
+		r.peakTokens = 0
+		return
+	}
+	tokens := make(map[weak.Pointer[storage.Object]][]uint64, n)
+	maps.Copy(tokens, r.tokens)
+	cleanups := make(map[weak.Pointer[storage.Object]]runtime.Cleanup, n)
+	maps.Copy(cleanups, r.cleanups.tokens)
+	r.tokens = tokens
+	r.cleanups.tokens = cleanups
+	r.peakTokens = n
+}
+
+// finalizationPending reports whether a target or unregister token of a FinalizationRegistry may
+// have been collected without being processed yet.
 func (ag *agent) finalizationPending() bool {
 	q := ag.finalization
-	return q != nil && q.pending.Load()
+	return q != nil && (q.pending.Load() || q.tokensPending.Load())
 }
 
 // runFinalizationCleanups calls the cleanup callbacks for the targets that were collected,
@@ -241,6 +409,7 @@ func (cx *ExecutionContext) runFinalizationCleanups() bool {
 		return false
 	}
 	q := cx.finalization
+	q.drainDeadTokens()
 	ran := false
 	for {
 		if cx.Interrupted() {
