@@ -1044,7 +1044,7 @@ func (p *parser) parseImportExpr(allowCall bool) ast.Expr {
 		case p.isWord("source"):
 			phase = ast.PhaseSource
 		case p.isWord("meta"):
-			if !p.module {
+			if !p.module || p.propertyNameOnly {
 				p.fail(int(start), "import.meta is only allowed in a module")
 			}
 			p.next()
