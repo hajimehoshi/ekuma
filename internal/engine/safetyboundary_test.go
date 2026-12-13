@@ -5323,7 +5323,6 @@ var bulkBuiltinAllowlist = map[string]string{
 	"storage.Object.leaveElems":              "pinnedElems is set only on bounded inline/combined storage (<= PollChunk)",
 	"storage.Object.removeSlot":              "called only when deleting from non-private shared shapes (<= PrivateShapeThreshold)",
 	"storage.appendValueSlow":                "AppendValue slow growth bounded by maxDenseValueSliceLen without poller parameter",
-	"storage.resizeBytes":                    "ArrayBuffer.Resize/Grow bounded by MaxBufferLength without poller field",
 	"storage.dequeBuf.grow":                  "string concat deque buffer bounded by MaxStringLength without poller field",
 	"storage.dequeBuf.Prepend":               "string concat deque buffer bounded by MaxStringLength without poller field",
 	"storage.dequeBuf.Append":                "string concat deque buffer bounded by MaxStringLength without poller field",

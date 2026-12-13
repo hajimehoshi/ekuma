@@ -145,42 +145,114 @@ func (b *ArrayBuffer) SharedDataBlock() *SharedDataBlock {
 	return b.block
 }
 
-// Resize changes the length of the resizable b, which is not shared, to n, which must not exceed
-// [ArrayBuffer.MaxByteLength]. New bytes are zero.
-func (b *ArrayBuffer) Resize(n int) {
-	b.data = resizeBytes(b.data, n, b.max)
-	b.backingCap = cap(b.data)
+// minShrinkBufferCap is the smallest backing capacity that [Poller.ResizeBuffer]
+// reallocates to reclaim unused space when shrinking.
+const minShrinkBufferCap = 4096
+
+// ResizeBuffer changes the length of the resizable b, which is not shared, to n, which must not
+// exceed [ArrayBuffer.MaxByteLength]. New bytes are zero.
+func (p *Poller) ResizeBuffer(b *ArrayBuffer, n int) {
+	data := b.data
+	old := len(data)
+	curCap := cap(data)
+	if n > curCap {
+		newCap := grownCap(n, curCap, b.max)
+		if newCap > PollChunk {
+			p.Poll()
+		}
+		d := make([]byte, n, newCap)
+		Copy(p, d, data)
+		b.data = d
+		b.backingCap = cap(d)
+		return
+	}
+	if curCap > minShrinkBufferCap && n <= curCap/4 {
+		if n == 0 {
+			b.data = []byte{}
+			b.backingCap = 0
+			return
+		}
+		newCap := 2 * n
+		if newCap > PollChunk {
+			p.Poll()
+		}
+		d := make([]byte, n, newCap)
+		Copy(p, d, data)
+		b.data = d
+		b.backingCap = cap(d)
+		return
+	}
+	if n > old {
+		extended := data[:n]
+		if n-old > PollChunk {
+			p.Poll()
+		}
+		Clear(p, extended[old:n])
+		b.data = extended
+		return
+	}
+	b.data = data[:n]
 }
 
-// Grow implements the growing of the growable SharedArrayBuffer b to n bytes, which must not exceed
+// GrowBuffer grows the growable SharedArrayBuffer b to n bytes, which must not exceed
 // [ArrayBuffer.MaxByteLength]. It reports false, without changing b, when n is smaller than the
 // length, which another agent may have grown.
-func (b *ArrayBuffer) Grow(n int) bool {
+func (p *Poller) GrowBuffer(b *ArrayBuffer, n int) bool {
 	blk := b.block
+	ok, newCap := blk.tryGrowInPlace(n, b.max)
+	if newCap == 0 {
+		return ok
+	}
+	if newCap > PollChunk {
+		p.Poll()
+	}
+	d := make([]byte, n, newCap)
+	if newCap > PollChunk {
+		p.Poll()
+	}
+	return blk.commitGrow(p, d, n)
+}
+
+func (blk *SharedDataBlock) tryGrowInPlace(n, maxLen int) (ok bool, newCap int) {
+	blk.mu.Lock()
+	defer blk.mu.Unlock()
+	if n < len(blk.data) {
+		return false, 0
+	}
+	if n <= cap(blk.data) {
+		// SharedDataBlock only grows and every backing slice starts zeroed,
+		// so bytes in [len(blk.data):cap(blk.data)] are already zero.
+		blk.data = blk.data[:n]
+		blk.length.Store(int64(n))
+		return true, 0
+	}
+	return false, grownCap(n, cap(blk.data), maxLen)
+}
+
+func (blk *SharedDataBlock) commitGrow(p *Poller, d []byte, n int) bool {
 	blk.mu.Lock()
 	defer blk.mu.Unlock()
 	if n < len(blk.data) {
 		return false
 	}
-	blk.data = resizeBytes(blk.data, n, b.max)
+	if n <= cap(blk.data) {
+		blk.data = blk.data[:n]
+		blk.length.Store(int64(n))
+		return true
+	}
+	Copy(p, d, blk.data)
+	blk.data = d
 	blk.length.Store(int64(n))
 	return true
 }
 
-// resizeBytes returns data resized to n bytes, which must not exceed maxLen. New bytes are zero.
-func resizeBytes(data []byte, n, maxLen int) []byte {
-	old := len(data)
-	if n <= cap(data) {
-		data = data[:n]
-		if n > old {
-			clear(data[old:n])
-		}
-		return data
+// grownCap returns the geometric growth capacity for a buffer growing to n bytes
+// from curCap, clamped to maxLen without overflowing int.
+func grownCap(n, curCap, maxLen int) int {
+	if curCap >= maxLen-curCap {
+		return maxLen
 	}
-	// The capacity grows geometrically, so that growing by small steps takes linear time.
-	d := make([]byte, n, min(max(n, 2*cap(data)), maxLen))
-	copy(d, data)
-	return d
+	return max(n, 2*curCap)
 }
 
 // CopyBufferBytes copies n bytes from src at srcOffset to dst at dstOffset, as copy does when the

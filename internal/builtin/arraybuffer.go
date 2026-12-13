@@ -224,7 +224,7 @@ func arrayBufferResize(cx *engine.ExecutionContext, this storage.Value, args []s
 	if n > int64(b.MaxByteLength()) {
 		cx.ThrowRangeError("new length exceeds maxByteLength")
 	}
-	b.Resize(int(n))
+	cx.ResizeBuffer(b, int(n))
 	return storage.Undefined
 }
 
@@ -324,7 +324,7 @@ func sharedArrayBufferGrow(cx *engine.ExecutionContext, this storage.Value, args
 	if n > int64(b.MaxByteLength()) {
 		cx.ThrowRangeError("new length exceeds maxByteLength")
 	}
-	if !b.Grow(int(n)) {
+	if !cx.GrowBuffer(b, int(n)) {
 		cx.ThrowRangeError("SharedArrayBuffer cannot shrink")
 	}
 	return storage.Undefined

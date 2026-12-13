@@ -2539,3 +2539,428 @@ func TestVMArgsIdleCapacityReclaimed(t *testing.T) {
 		t.Errorf("CallArgsCap after subsequent small Invoke = %d, want in [2, 1024]", got)
 	}
 }
+
+func TestArrayBufferResizeReclaimsBacking(t *testing.T) {
+	waitCollected := func(t *testing.T, collected <-chan struct{}, desc string) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			select {
+			case <-collected:
+				return
+			default:
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: old ArrayBuffer backing slice was not collected", desc)
+			}
+			runtime.GC()
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	t.Run("ShrinkToZero", func(t *testing.T) {
+		var vm ekuma.VM
+		collected := make(chan struct{})
+		func() {
+			ab, err := runScript(t.Context(), &vm, "setup.js", `(() => {
+				const n = 4 * 1024 * 1024;
+				const b = new ArrayBuffer(n, { maxByteLength: n });
+				new Uint8Array(b)[0] = 77;
+				globalThis.ab = b;
+				return b;
+			})()`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runtime.AddCleanup(&ekuma.ArrayBufferBytes(ab)[0], func(ch chan struct{}) {
+				close(ch)
+			}, collected)
+			if _, err := runScript(t.Context(), &vm, "shrink.js", `ab.resize(0);`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		waitCollected(t, collected, "ShrinkToZero")
+
+		ab, err := vm.Global().Get(t.Context(), "ab")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := ekuma.ArrayBufferBytes(ab); b == nil || len(b) != 0 {
+			t.Errorf("ArrayBufferBytes after resize(0): nil=%v len=%d, want non-nil len=0", b == nil, len(b))
+		}
+		if got, want := run(t, &vm, `(() => {
+			ab.resize(16);
+			const u = new Uint8Array(ab);
+			return [ab.byteLength, u[0], u[15]].join(",");
+		})()`), "16,0,0"; got != want {
+			t.Errorf("after regrow from 0 = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("ShrinkToSmall", func(t *testing.T) {
+		var vm ekuma.VM
+		collected := make(chan struct{})
+		func() {
+			ab, err := runScript(t.Context(), &vm, "setup.js", `(() => {
+				const n = 4 * 1024 * 1024;
+				const b = new ArrayBuffer(n, { maxByteLength: n });
+				const u = new Uint8Array(b);
+				u[0] = 11;
+				u[15] = 22;
+				u[16] = 33;
+				globalThis.ab = b;
+				return b;
+			})()`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runtime.AddCleanup(&ekuma.ArrayBufferBytes(ab)[0], func(ch chan struct{}) {
+				close(ch)
+			}, collected)
+			if _, err := runScript(t.Context(), &vm, "shrink.js", `ab.resize(16);`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+		waitCollected(t, collected, "ShrinkToSmall")
+
+		if got, want := run(t, &vm, `(() => {
+			const u = new Uint8Array(ab);
+			const before = [ab.byteLength, u[0], u[15]].join(",");
+			ab.resize(32);
+			const u2 = new Uint8Array(ab);
+			return before + "|" + [ab.byteLength, u2[0], u2[15], u2[16], u2[31]].join(",");
+		})()`), "16,11,22|32,11,22,0,0"; got != want {
+			t.Errorf("ShrinkToSmall result = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("ModerateShrinkKeepsBacking", func(t *testing.T) {
+		var vm ekuma.VM
+		ab, err := runScript(t.Context(), &vm, "setup.js", `(() => {
+			const n = 2 * 1024 * 1024;
+			const b = new ArrayBuffer(n, { maxByteLength: n });
+			const u = new Uint8Array(b);
+			u[0] = 55;
+			u[1024 * 1024] = 99;
+			globalThis.ab = b;
+			return b;
+		})()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		beforePtr := &ekuma.ArrayBufferBytes(ab)[0]
+		if _, err := runScript(t.Context(), &vm, "shrink.js", `ab.resize(1024 * 1024);`); err != nil {
+			t.Fatal(err)
+		}
+		midPtr := &ekuma.ArrayBufferBytes(ab)[0]
+		if midPtr != beforePtr {
+			t.Error("moderate shrink (2 MiB -> 1 MiB) reallocated backing slice unexpectedly")
+		}
+		if _, err := runScript(t.Context(), &vm, "grow.js", `ab.resize(2 * 1024 * 1024);`); err != nil {
+			t.Fatal(err)
+		}
+		afterPtr := &ekuma.ArrayBufferBytes(ab)[0]
+		if afterPtr != beforePtr {
+			t.Error("regrow within retained capacity reallocated backing slice unexpectedly")
+		}
+		if got, want := run(t, &vm, `(() => {
+			const u = new Uint8Array(ab);
+			return [u[0], u[1024 * 1024], u[2 * 1024 * 1024 - 1]].join(",");
+		})()`), "55,0,0"; got != want {
+			t.Errorf("bytes after moderate shrink and regrow = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestArrayBufferResizePollAndCancel(t *testing.T) {
+	t.Run("InPlaceClearPolledAndInterruptible", func(t *testing.T) {
+		var vmInt ekuma.VM
+		ab, err := runScript(t.Context(), &vmInt, "setup.js", `(() => {
+			const n = 8 * 1024 * 1024;
+			const b = new ArrayBuffer(n, { maxByteLength: n });
+			const u = new Uint8Array(b);
+			u[0] = 42;
+			u[4 * 1024 * 1024 - 1] = 84;
+			u[4 * 1024 * 1024] = 99;
+			b.resize(4 * 1024 * 1024);
+			globalThis.ab = b;
+			return b;
+		})()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Interrupt mid-clear (after 2 polls) and confirm state remains intact at 4 MiB.
+		var runErr error
+		ekuma.MeasureVMPoll(&vmInt, 2, func() {
+			_, runErr = runScript(t.Context(), &vmInt, "clear-int.js", `ab.resize(8 * 1024 * 1024);`)
+		})
+		if !errors.Is(runErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("interrupted clear err = %v, want ErrPollBudgetExceeded", runErr)
+		}
+		if b := ekuma.ArrayBufferBytes(ab); len(b) != 4*1024*1024 || b[0] != 42 || b[4*1024*1024-1] != 84 {
+			t.Errorf("state after interrupted clear: len=%d first=%d last=%d, want 4194304, 42, 84", len(b), b[0], b[len(b)-1])
+		}
+
+		// Completing the 4 MiB clear polls at least once per MiB chunk.
+		var vmOK ekuma.VM
+		if _, err := runScript(t.Context(), &vmOK, "setup.js", `
+			const n = 8 * 1024 * 1024;
+			globalThis.ab = new ArrayBuffer(n, { maxByteLength: n });
+			const u = new Uint8Array(ab);
+			u[0] = 42;
+			u[4 * 1024 * 1024 - 1] = 84;
+			u[4 * 1024 * 1024] = 99;
+			ab.resize(4 * 1024 * 1024);
+		`); err != nil {
+			t.Fatal(err)
+		}
+		polls, _ := ekuma.MeasureVMPoll(&vmOK, 0, func() {
+			_, runErr = runScript(t.Context(), &vmOK, "clear-ok.js", `ab.resize(8 * 1024 * 1024);`)
+		})
+		if runErr != nil {
+			t.Fatalf("clear failed: %v", runErr)
+		}
+		if polls < 4 {
+			t.Errorf("in-place 4 MiB clear poll count = %d, want >= 4", polls)
+		}
+		if got, want := run(t, &vmOK, `(() => {
+			const u = new Uint8Array(ab);
+			return [ab.byteLength, u[0], u[4 * 1024 * 1024 - 1], u[4 * 1024 * 1024]].join(",");
+		})()`), "8388608,42,84,0"; got != want {
+			t.Errorf("state after completed clear = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("GrowCopyPolledAndInterruptible", func(t *testing.T) {
+		var vmInt ekuma.VM
+		ab, err := runScript(t.Context(), &vmInt, "setup.js", `(() => {
+			const b = new ArrayBuffer(4 * 1024 * 1024, { maxByteLength: 16 * 1024 * 1024 });
+			const u = new Uint8Array(b);
+			u[0] = 17;
+			u[4 * 1024 * 1024 - 1] = 34;
+			globalThis.ab = b;
+			return b;
+		})()`)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var runErr error
+		ekuma.MeasureVMPoll(&vmInt, 2, func() {
+			_, runErr = runScript(t.Context(), &vmInt, "grow-int.js", `ab.resize(8 * 1024 * 1024);`)
+		})
+		if !errors.Is(runErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("interrupted grow err = %v, want ErrPollBudgetExceeded", runErr)
+		}
+		if b := ekuma.ArrayBufferBytes(ab); len(b) != 4*1024*1024 || b[0] != 17 || b[4*1024*1024-1] != 34 {
+			t.Errorf("state after interrupted grow: len=%d first=%d last=%d, want 4194304, 17, 34", len(b), b[0], b[len(b)-1])
+		}
+
+		var vmOK ekuma.VM
+		if _, err := runScript(t.Context(), &vmOK, "setup.js", `
+			globalThis.ab = new ArrayBuffer(4 * 1024 * 1024, { maxByteLength: 16 * 1024 * 1024 });
+			const u = new Uint8Array(ab);
+			u[0] = 17;
+			u[4 * 1024 * 1024 - 1] = 34;
+		`); err != nil {
+			t.Fatal(err)
+		}
+		polls, _ := ekuma.MeasureVMPoll(&vmOK, 0, func() {
+			_, runErr = runScript(t.Context(), &vmOK, "grow-ok.js", `ab.resize(8 * 1024 * 1024);`)
+		})
+		if runErr != nil {
+			t.Fatalf("grow failed: %v", runErr)
+		}
+		if polls < 4 {
+			t.Errorf("grow 4 MiB -> 8 MiB poll count = %d, want >= 4", polls)
+		}
+		if got, want := run(t, &vmOK, `(() => {
+			const u = new Uint8Array(ab);
+			return [ab.byteLength, u[0], u[4 * 1024 * 1024 - 1], u[8 * 1024 * 1024 - 1]].join(",");
+		})()`), "8388608,17,34,0"; got != want {
+			t.Errorf("state after completed grow = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("ContextCancel", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(t.Context(), &vm, "setup.js", `
+			const n = 8 * 1024 * 1024;
+			globalThis.ab = new ArrayBuffer(n, { maxByteLength: n });
+		`); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		_, err := runScript(ctx, &vm, "loop.js", `
+			for (let i = 0; i < 100000; i++) {
+				ab.resize(4 * 1024 * 1024);
+				ab.resize(8 * 1024 * 1024);
+			}
+		`)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("canceled resize loop err = %v, want context.DeadlineExceeded", err)
+		}
+	})
+}
+
+func TestSharedArrayBufferGrowPollCancelAndConcurrent(t *testing.T) {
+	t.Run("GrowPolledAndInterruptible", func(t *testing.T) {
+		var vm1, vm2 ekuma.VM
+		sabVal, err := runScript(t.Context(), &vm1, "setup.js", `
+			globalThis.sab = new SharedArrayBuffer(4 * 1024 * 1024, { maxByteLength: 16 * 1024 * 1024 });
+			const u = new Uint8Array(sab);
+			u[0] = 61;
+			u[4 * 1024 * 1024 - 1] = 73;
+			sab;
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := vm2.Global().Set(t.Context(), "sab", sabVal.SharedDataBlock()); err != nil {
+			t.Fatal(err)
+		}
+
+		// Limit 3 interrupts mid-Copy inside commitGrow (after pre/post-alloc polls).
+		var runErr error
+		ekuma.MeasureVMPoll(&vm1, 3, func() {
+			_, runErr = runScript(t.Context(), &vm1, "grow-int.js", `sab.grow(8 * 1024 * 1024);`)
+		})
+		if !errors.Is(runErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("interrupted grow err = %v, want ErrPollBudgetExceeded", runErr)
+		}
+
+		// Second VM must see the pre-grow SharedDataBlock unlocked, valid, and intact.
+		if got, want := run(t, &vm2, `(() => {
+			const u = new Uint8Array(sab);
+			return [sab.byteLength, u[0], u[4 * 1024 * 1024 - 1]].join(",");
+		})()`), "4194304,61,73"; got != want {
+			t.Errorf("peer state after interrupted grow = %q, want %q", got, want)
+		}
+
+		// Completing the grow polls across allocation and copy chunks.
+		polls, _ := ekuma.MeasureVMPoll(&vm2, 0, func() {
+			_, runErr = runScript(t.Context(), &vm2, "grow-ok.js", `sab.grow(8 * 1024 * 1024);`)
+		})
+		if runErr != nil {
+			t.Fatalf("peer grow failed: %v", runErr)
+		}
+		if polls < 4 {
+			t.Errorf("grow 4 MiB -> 8 MiB poll count = %d, want >= 4", polls)
+		}
+		if got, want := run(t, &vm2, `(() => {
+			const u = new Uint8Array(sab);
+			return [sab.byteLength, u[0], u[4 * 1024 * 1024 - 1], u[8 * 1024 * 1024 - 1]].join(",");
+		})()`), "8388608,61,73,0"; got != want {
+			t.Errorf("state after peer grow = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("ContextCancel", func(t *testing.T) {
+		var vm1, vm2 ekuma.VM
+		sabVal, err := runScript(t.Context(), &vm1, "setup.js", `
+			globalThis.sab = new SharedArrayBuffer(1024 * 1024, { maxByteLength: 128 * 1024 * 1024 });
+			sab;
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := vm2.Global().Set(t.Context(), "sab", sabVal.SharedDataBlock()); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, err = runScript(ctx, &vm1, "grow-cancel.js", `sab.grow(8 * 1024 * 1024);`)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("canceled grow err = %v, want context.Canceled", err)
+		}
+		if got, want := run(t, &vm2, `String(sab.byteLength)`), "1048576"; got != want {
+			t.Errorf("byteLength after canceled grow = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("ConcurrentGrowAndAtomics", func(t *testing.T) {
+		const (
+			initialBytes = 1024 * 1024
+			maxBytes     = 8 * 1024 * 1024
+			stepBytes    = 1024 * 1024
+			increments   = 2000
+		)
+		var growerVM, writerVM, readerVM ekuma.VM
+		sabVal, err := runScript(t.Context(), &growerVM, "setup.js", fmt.Sprintf(`
+			globalThis.sab = new SharedArrayBuffer(%d, { maxByteLength: %d });
+			sab;
+		`, initialBytes, maxBytes))
+		if err != nil {
+			t.Fatal(err)
+		}
+		blk := sabVal.SharedDataBlock()
+		if err := writerVM.Global().Set(t.Context(), "sab", blk); err != nil {
+			t.Fatal(err)
+		}
+		if err := readerVM.Global().Set(t.Context(), "sab", blk); err != nil {
+			t.Fatal(err)
+		}
+
+		growErr := make(chan error, 1)
+		writeErr := make(chan error, 1)
+		go func() {
+			_, err := runScript(t.Context(), &growerVM, "grow.js", fmt.Sprintf(`
+				for (let n = %d; n <= %d; n += %d) {
+					sab.grow(n);
+				}
+			`, initialBytes+stepBytes, maxBytes, stepBytes))
+			growErr <- err
+		}()
+		go func() {
+			_, err := runScript(t.Context(), &writerVM, "write.js", fmt.Sprintf(`
+				const ia = new Int32Array(sab);
+				for (let i = 0; i < %d; i++) {
+					Atomics.add(ia, 0, 1);
+					Atomics.add(ia, 1024, 1);
+				}
+			`, increments))
+			writeErr <- err
+		}()
+
+		res, err := runScript(t.Context(), &readerVM, "read.js", fmt.Sprintf(`
+			const ia = new Int32Array(sab);
+			let prevLen = sab.byteLength;
+			let ok = prevLen >= %d;
+			while (prevLen < %d) {
+				const cur = sab.byteLength;
+				if (cur < prevLen) {
+					ok = false;
+					break;
+				}
+				const a = Atomics.load(ia, 0);
+				const b = Atomics.load(ia, 1024);
+				if (a < 0 || b < 0 || a > %d || b > %d) {
+					ok = false;
+					break;
+				}
+				prevLen = cur;
+			}
+			ok;
+		`, initialBytes, maxBytes, increments, increments))
+		if err != nil {
+			t.Fatalf("reader failed: %v", err)
+		}
+		if err := <-growErr; err != nil {
+			t.Fatalf("grower failed: %v", err)
+		}
+		if err := <-writeErr; err != nil {
+			t.Fatalf("writer failed: %v", err)
+		}
+		if !res.Bool() {
+			t.Error("concurrent reader observed non-monotonic length or out-of-range atomic counter")
+		}
+		if got, want := run(t, &readerVM, `(() => {
+			const ia = new Int32Array(sab);
+			return [sab.byteLength, Atomics.load(ia, 0), Atomics.load(ia, 1024), Atomics.load(ia, ia.length - 1)].join(",");
+		})()`), fmt.Sprintf("%d,%d,%d,0", maxBytes, increments, increments); got != want {
+			t.Errorf("final shared buffer state = %q, want %q", got, want)
+		}
+	})
+}

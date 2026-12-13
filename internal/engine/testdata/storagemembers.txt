@@ -27,6 +27,8 @@ Null
 Number
 ObjectValue
 Poller.CopyBufferBytes
+Poller.GrowBuffer
+Poller.ResizeBuffer
 SameValue
 SameValueZero
 SetDateValue
@@ -47,7 +49,6 @@ ArrayBuffer.BackingCap
 ArrayBuffer.ByteLength
 ArrayBuffer.Bytes
 ArrayBuffer.Detach
-ArrayBuffer.Grow
 ArrayBuffer.HasDetachKey
 ArrayBuffer.IsDetached
 ArrayBuffer.IsImmutable
@@ -55,7 +56,6 @@ ArrayBuffer.IsResizable
 ArrayBuffer.IsShared
 ArrayBuffer.Lock
 ArrayBuffer.MaxByteLength
-ArrayBuffer.Resize
 ArrayBuffer.SameDataBlock
 ArrayBuffer.SharedDataBlock
 ArrayBuffer.Unlock
