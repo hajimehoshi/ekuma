@@ -8,12 +8,15 @@ package datetime_test
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/binary"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 )
@@ -134,5 +137,74 @@ func TestLocationZoneExtremeSeconds(t *testing.T) {
 	}
 	if got, want := z.IsDST(math.MaxInt64), z.IsDST(maxSec); got != want {
 		t.Errorf("IsDST(MaxInt64) = %v, want %v", got, want)
+	}
+}
+
+func TestLocationZoneFooterTransitions(t *testing.T) {
+	be := binary.BigEndian
+	var data []byte
+	for range 2 {
+		data = append(data, "TZif2"...)
+		data = append(data, make([]byte, 15+3*4)...)
+		data = be.AppendUint32(data, 0)
+		data = be.AppendUint32(data, 1)
+		data = be.AppendUint32(data, 4)
+		data = be.AppendUint32(data, 0)
+		data = append(data, 0, 0)
+		data = append(data, "LMT\x00"...)
+	}
+	data = append(data, "\nEST5EDT,M3.2.0,M11.1.0\n"...)
+	loc, err := time.LoadLocationFromTZData("America/New_York", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, z, ok := datetime.ZoneOf(datetime.LocationZone(loc))
+	if !ok {
+		t.Fatal("ZoneOf(LocationZone(loc)) failed")
+	}
+
+	for _, tc := range []struct {
+		name string
+		from time.Time
+		to   time.Time
+	}{
+		{
+			name: "pre-1970 leap year 1968",
+			from: time.Date(1967, 1, 1, 0, 0, 0, 0, time.UTC),
+			to:   time.Date(1971, 1, 1, 0, 0, 0, 0, time.UTC),
+		},
+		{
+			name: "post-table leap year 2040",
+			from: time.Date(2039, 1, 1, 0, 0, 0, 0, time.UTC),
+			to:   time.Date(2043, 1, 1, 0, 0, 0, 0, time.UTC),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var forward []int64
+			for cur := tc.from.Unix(); ; {
+				tr, ok := z.Transition(cur, true)
+				if !ok || tr >= tc.to.Unix() {
+					break
+				}
+				forward = append(forward, tr)
+				cur = tr
+			}
+			var backward []int64
+			for cur := tc.to.Unix(); ; {
+				tr, ok := z.Transition(cur, false)
+				if !ok || tr <= tc.from.Unix() {
+					break
+				}
+				backward = append(backward, tr)
+				cur = tr
+			}
+			slices.Reverse(backward)
+			if len(forward) == 0 {
+				t.Fatalf("no forward transitions found in [%s, %s)", tc.from.Format(time.RFC3339), tc.to.Format(time.RFC3339))
+			}
+			if !slices.Equal(forward, backward) {
+				t.Errorf("forward transitions (%d) != backward transitions (%d)\nforward:  %v\nbackward: %v", len(forward), len(backward), forward, backward)
+			}
+		})
 	}
 }

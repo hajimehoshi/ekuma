@@ -1366,6 +1366,52 @@ func TestFooterTimeZoneTransitions(t *testing.T) {
 	}
 }
 
+func TestFooterTimeZoneTransitionSymmetry(t *testing.T) {
+	loc := locationWithFooter(t, "EST5EDT,M3.2.0,M11.1.0", nil, 0)
+	for _, tc := range []struct {
+		name string
+		from time.Time
+	}{
+		{
+			name: "pre-1970 leap year 1968",
+			from: time.Date(1967, 1, 1, 0, 0, 0, 0, time.UTC),
+		},
+		{
+			name: "post-table leap year 2040",
+			from: time.Date(2039, 1, 1, 0, 0, 0, 0, time.UTC),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			vm.SetTimeZone(loc)
+			vm.SetClock(func() time.Time { return tc.from })
+			got := run(t, &vm, `
+				const from = Temporal.Now.zonedDateTimeISO();
+				const to = from.add({years: 4});
+				const fwd = [];
+				for (let cur = from; ;) {
+					const tr = cur.getTimeZoneTransition("next");
+					if (!tr || tr.epochNanoseconds >= to.epochNanoseconds) break;
+					fwd.push(tr.epochMilliseconds);
+					cur = tr;
+				}
+				const bwd = [];
+				for (let cur = to; ;) {
+					const tr = cur.getTimeZoneTransition("previous");
+					if (!tr || tr.epochNanoseconds <= from.epochNanoseconds) break;
+					bwd.push(tr.epochMilliseconds);
+					cur = tr;
+				}
+				bwd.reverse();
+				[fwd.length > 0, fwd.join(",") === bwd.join(",")].join()
+			`)
+			if got != "true,true" {
+				t.Errorf("forward/backward transition symmetry = %s, want true,true", got)
+			}
+		})
+	}
+}
+
 func TestDateSubMinuteNegativeOffset(t *testing.T) {
 	at := time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {

@@ -114,6 +114,10 @@ func (z locationZone) transitionProbe(sec int64, next bool, off int) (int64, boo
 		return 0, false
 	}
 	s := start.Unix()
+	if s > sec {
+		// Before 1970, ZoneBounds can start January 1 at January 2 00:00 UTC.
+		s -= 86400
+	}
 	if sec < 0 {
 		if sec%86400 == 0 {
 			return sec - 1, true
