@@ -607,6 +607,51 @@ func TestModuleModelDeterministic(t *testing.T) {
 				loaderReenterOn: -1,
 			},
 		},
+		{
+			name: "ReentrantWaitDuringAsyncFulfillmentExecList",
+			g: modelGraph{
+				nodes: []modelNode{
+					{
+						behavior: modSync,
+						edges: []modelEdge{
+							{
+								to:    1,
+								phase: edgeEager,
+							},
+						},
+					},
+					{
+						behavior:     modReentrantEval,
+						reenterIndex: 3,
+						edges: []modelEdge{
+							{
+								to:    0,
+								phase: edgeEager,
+							},
+							{
+								to:    2,
+								phase: edgeEager,
+							},
+						},
+					},
+					{
+						behavior: modTLAMicrotask,
+					},
+					{
+						behavior: modSync,
+						edges: []modelEdge{
+							{
+								to:    0,
+								phase: edgeEager,
+							},
+						},
+					},
+				},
+				entry:           0,
+				gateOrder:       []int{0, 1, 2, 3},
+				loaderReenterOn: -1,
+			},
+		},
 	}
 
 	for _, tc := range curated {

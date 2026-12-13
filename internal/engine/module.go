@@ -995,7 +995,9 @@ func (cx *ExecutionContext) evaluateModule(m *Module) storage.Value {
 		for _, s := range stack {
 			cx.PollStep()
 			pacer.Steps(cx, modulePollStep)
-			for _, parent := range s.asyncParents {
+			parents := s.asyncParents
+			s.asyncParents = nil
+			for _, parent := range parents {
 				cx.PollStep()
 				pacer.Steps(cx, modulePollStep)
 				cx.asyncModuleExecutionRejected(parent, e)
@@ -1566,6 +1568,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 		pacer.Steps(cx, modulePollStep)
 		var execList []*Module
 		inList := map[*Module]bool{}
+		walkedParents := map[*Module]int{}
 		work := wakeRoots
 		wakeRoots = nil
 		for len(work) > 0 {
@@ -1573,7 +1576,12 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 			pacer.Steps(cx, modulePollStep)
 			mod := work[len(work)-1]
 			work = work[:len(work)-1]
-			for _, p := range mod.asyncParents {
+			parents := mod.asyncParents
+			walkedParents[mod] = len(parents)
+			if mod.status == moduleEvaluated {
+				mod.asyncParents = nil
+			}
+			for _, p := range parents {
 				cx.PollStep()
 				pacer.Steps(cx, modulePollStep)
 				if inList[p] || p.hasError {
@@ -1614,7 +1622,6 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 					pcx.executeAsyncModule(p)
 				})
 			default:
-				origParents := len(p.asyncParents)
 				var e storage.Value
 				var ok bool
 				env := p.evalEnv
@@ -1633,9 +1640,12 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 				if c := p.scc.find(); c != nil && c.root == p {
 					c.resolve(cx)
 				}
-				if len(p.asyncParents) > origParents {
-					p.asyncParents = p.asyncParents[origParents:]
+				walked := walkedParents[p]
+				if len(p.asyncParents) > walked {
+					p.asyncParents = p.asyncParents[walked:]
 					wakeRoots = append(wakeRoots, p)
+				} else {
+					p.asyncParents = nil
 				}
 			}
 		}
@@ -1677,6 +1687,7 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Va
 			reject(p)
 			continue
 		}
+		top.m.asyncParents = nil
 		frames = frames[:len(frames)-1]
 	}
 }
