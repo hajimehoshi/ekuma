@@ -171,9 +171,6 @@ type Module struct {
 	// a deferred import would collect.
 	evalList []*Module
 
-	// cycleMembers holds non-root asynchronous members of this cycle root's SCC.
-	cycleMembers []*Module
-
 	// asyncOrder is the [[AsyncEvaluationOrder]]: asyncOrderUnset, asyncOrderDone or a positive order.
 	asyncOrder int
 
@@ -183,9 +180,6 @@ type Module struct {
 	extraCapabilities []*PromiseCapability
 	asyncParents      []*Module
 	pendingAsyncDeps  int
-
-	// asyncExecuting holds until the promise of the top-level body settles.
-	asyncExecuting bool
 
 	// evalEnv is the job envelope captured when evaluation begins.
 	evalEnv jobEnvelope
@@ -963,7 +957,8 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 		}
 		switch m.status {
 		case moduleEvaluatingAsync, moduleEvaluated:
-			if m.cycleRoot != nil && m.cycleRoot.hasError {
+			// A synchronous reentrant evaluation shares the outer cycle's error.
+			if m.asyncOrder == asyncOrderUnset && m.cycleRoot != nil && m.cycleRoot.hasError {
 				return m.cycleRoot.evalError, false, false
 			}
 			if m.hasError {
@@ -1079,9 +1074,6 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 					s.status = moduleEvaluatingAsync
 				}
 				if s != m {
-					if m.asyncOrder != asyncOrderUnset && s.asyncOrder != asyncOrderUnset {
-						m.cycleMembers = append(m.cycleMembers, s)
-					}
 					m.adoptTopLevelCapabilities(s)
 				} else if m.asyncOrder == asyncOrderUnset && m != root {
 					cx.resolveTopLevelCapabilities(m)
@@ -1249,7 +1241,6 @@ func (cx *ExecutionContext) executeAsyncModule(m *Module) {
 		cx.Poll()
 	}
 	mcx := &m.ref.realm.context
-	m.asyncExecuting = true
 	p := mcx.callAsync(m.fn, storage.Undefined, nil)
 	mcx.addReaction(p.RawObject(), &pendingReaction{
 		action: reactionAction{
@@ -1265,11 +1256,9 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	if m.status == moduleEvaluated {
 		return
 	}
-	m.asyncExecuting = false
 	m.asyncOrder = asyncOrderDone
 	m.status = moduleEvaluated
 	m.evalEnv = jobEnvelope{}
-	m.cycleMembers = nil
 	cx.resolveTopLevelCapabilities(m)
 
 	// GatherAvailableAncestors.
@@ -1326,12 +1315,11 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 			})
 			if !ok {
 				cx.asyncModuleExecutionRejected(p, e)
-				break
+				continue
 			}
 			p.asyncOrder = asyncOrderDone
 			p.status = moduleEvaluated
 			p.evalEnv = jobEnvelope{}
-			p.cycleMembers = nil
 			cx.resolveTopLevelCapabilities(p)
 		}
 	}
@@ -1344,11 +1332,10 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Va
 		i int
 	}
 	var frames []frame
-	reject := func(m *Module) bool {
+	reject := func(m *Module) {
 		if m.status == moduleEvaluated {
-			return false
+			return
 		}
-		m.asyncExecuting = false
 		m.evalError = e
 		m.hasError = true
 		m.status = moduleEvaluated
@@ -1357,7 +1344,6 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Va
 		// The promise of a module is rejected before those of the modules that wait for it.
 		cx.rejectTopLevelCapabilities(m, e)
 		frames = append(frames, frame{m: m})
-		return true
 	}
 	reject(m)
 	for len(frames) > 0 {
@@ -1366,16 +1352,6 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e storage.Va
 			p := top.m.asyncParents[top.i]
 			top.i++
 			reject(p)
-			continue
-		}
-		if len(top.m.cycleMembers) > 0 {
-			members := top.m.cycleMembers
-			top.m.cycleMembers = nil
-			for _, member := range members {
-				if !member.asyncExecuting {
-					reject(member)
-				}
-			}
 			continue
 		}
 		frames = frames[:len(frames)-1]

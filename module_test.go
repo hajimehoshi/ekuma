@@ -1673,6 +1673,30 @@ func TestImportDeferFailedAsyncDependency(t *testing.T) {
 	}
 }
 
+func TestAsyncModuleSiblingFailure(t *testing.T) {
+	var vm ekuma.VM
+	l := newMemoryModules(&vm, map[string]string{
+		"root":   `import "first"; import "second";`,
+		"first":  `import "root"; import "shared"; throw "first";`,
+		"second": `import "root"; import "shared"; globalThis.ran = true; await 0; throw "second";`,
+		"shared": `await 0;`,
+		"later":  `import "second";`,
+	})
+	if state, reason := l.evaluate(t, "root").PromiseState(); state != ekuma.PromiseRejected || !reason.Equal(vm.ValueOf("first")) {
+		t.Errorf("root = %v, %v, want rejection with first", state, reason)
+	}
+	ran, err := vm.Global().Get(t.Context(), "ran")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ran.Equal(vm.ValueOf(true)) {
+		t.Error("the second sibling did not run")
+	}
+	if state, reason := l.evaluate(t, "later").PromiseState(); state != ekuma.PromiseRejected || !reason.Equal(vm.ValueOf("second")) {
+		t.Errorf("later = %v, %v, want rejection with second", state, reason)
+	}
+}
+
 func TestImportDeferFailedAsyncDependencyGraphs(t *testing.T) {
 	ctx := t.Context()
 	cases := []struct {
