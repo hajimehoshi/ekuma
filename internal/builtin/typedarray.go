@@ -94,32 +94,61 @@ func lockedRun(t *storage.TypedArray, i, j int, f func(b []byte, i, j int) bool)
 	return f(b, i, j)
 }
 
+func cloneElementBytes(cx *engine.ExecutionContext, src []byte) []byte {
+	if len(src) > storage.PollChunk {
+		cx.Poll()
+	}
+	dst := make([]byte, len(src))
+	engine.CopyPolled(cx, dst, src)
+	return dst
+}
+
 // elementsOf returns the bytes of the elements of t, or nil when t is out of bounds. The bytes of
 // a shared buffer are a copy, as other agents may change them.
-func elementsOf(t *storage.TypedArray) []byte {
+func elementsOf(cx *engine.ExecutionContext, t *storage.TypedArray) []byte {
+	if !t.ArrayBuffer().IsShared() {
+		b := t.Lock()
+		defer t.Unlock()
+		return b
+	}
+	n, _ := t.Length()
+	size := n * t.ElementType().Size()
+	if size > storage.PollChunk {
+		cx.Poll()
+	}
+	out := make([]byte, size)
+	for i := 0; i < size; {
+		end := i + min(size-i, storage.PollChunk)
+		readElements(t, out[i:end], i)
+		i = end
+		if i < size {
+			cx.Poll()
+		}
+	}
+	return out
+}
+
+func readElements(t *storage.TypedArray, dst []byte, offset int) {
 	b := t.Lock()
 	defer t.Unlock()
-	if t.ArrayBuffer().IsShared() {
-		return slices.Clone(b)
-	}
-	return b
+	copy(dst, b[offset:])
 }
 
 // writeElements copies src to the bytes of the elements of t from the element offset on, as far as
 // they reach.
-func writeElements(t *storage.TypedArray, offset int, src []byte) {
+func writeElements(cx *engine.ExecutionContext, t *storage.TypedArray, offset int, src []byte) {
 	b := t.Lock()
 	defer t.Unlock()
 	if o := offset * t.ElementType().Size(); o < len(b) {
-		copy(b[o:], src)
+		engine.CopyPolled(cx, b[o:], src)
 	}
 }
 
 // copyElements copies the first n elements of src to the element offset in dst.
 // The element types must match and both ranges must be in bounds.
-func copyElements(dst *storage.TypedArray, offset int, src *storage.TypedArray, n int) {
+func copyElements(cx *engine.ExecutionContext, dst *storage.TypedArray, offset int, src *storage.TypedArray, n int) {
 	size := src.ElementType().Size()
-	storage.CopyBufferBytes(dst.ArrayBuffer(), dst.ByteOffset()+offset*size, src.ArrayBuffer(), src.ByteOffset(), n*size)
+	cx.CopyBufferBytes(dst.ArrayBuffer(), dst.ByteOffset()+offset*size, src.ArrayBuffer(), src.ByteOffset(), n*size)
 }
 
 // storeConverted stores the n elements of the type from in src as elements of t from the element
@@ -343,13 +372,6 @@ func searchRange(cx *engine.ExecutionContext, t *storage.TypedArray, x storage.V
 	return found
 }
 
-// copyBytesWithin copies c bytes of the elements of t from the byte offset from to the byte offset to.
-func copyBytesWithin(t *storage.TypedArray, to, from, c int) {
-	b := t.Lock()
-	defer t.Unlock()
-	copy(b[to:to+c], b[from:from+c])
-}
-
 // copyBytesForward copies n bytes from srcBuf at srcOff to dstBuf at dstOff one at a time from
 // the first on. dstBuf and srcBuf either share a data block or are both non-shared.
 func copyBytesForward(cx *engine.ExecutionContext, dstBuf *storage.ArrayBuffer, dstOff int, srcBuf *storage.ArrayBuffer, srcOff, n int) {
@@ -534,9 +556,9 @@ func constructTypedArray(cx *engine.ExecutionContext, typ element.Type, args []s
 		t := storage.TypedArrayData(storage.ObjectValue(o))
 		if src.ArrayBuffer().IsShared() && src.ElementType() == typ {
 			// The shared bytes are copied directly, without the copy that elementsOf makes.
-			copyElements(t, 0, src, n)
+			copyElements(cx, t, 0, src, n)
 		} else {
-			storeConverted(cx, t, 0, elementsOf(src), src.ElementType(), n)
+			storeConverted(cx, t, 0, elementsOf(cx, src), src.ElementType(), n)
 		}
 		return storage.ObjectValue(o)
 	}
@@ -1052,7 +1074,8 @@ func typedArrayCopyWithin(cx *engine.ExecutionContext, this storage.Value, args 
 		limit := n * size
 		from, to := start*size, target*size
 		if c := min(count*size, limit-from, limit-to); c > 0 {
-			copyBytesWithin(t, to, from, c)
+			buf := t.ArrayBuffer()
+			cx.CopyBufferBytes(buf, t.ByteOffset()+to, buf, t.ByteOffset()+from, c)
 		}
 	}
 	return storage.ObjectValue(o)
@@ -1670,7 +1693,7 @@ func typedArraySlice(cx *engine.ExecutionContext, this storage.Value, args []sto
 		// Host-backed buffers have a detach key and may alias the same Go slice.
 		copyBytesForward(cx, to, dst, from, src, count*size)
 	} else {
-		storage.CopyBufferBytes(to, dst, from, src, count*size)
+		cx.CopyBufferBytes(to, dst, from, src, count*size)
 	}
 	return storage.ObjectValue(a)
 }
@@ -1794,7 +1817,7 @@ func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, a
 func typedArrayToReversed(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	_, t, n := validateTypedArray(cx, this, "%TypedArray%.prototype.toReversed")
 	a, at := typedArrayCreateSameType(cx, t, n)
-	copyElements(at, 0, t, n)
+	copyElements(cx, at, 0, t, n)
 	reverseFirst(cx, at, n)
 	return storage.ObjectValue(a)
 }
@@ -1807,7 +1830,7 @@ func typedArrayToSorted(cx *engine.ExecutionContext, this storage.Value, args []
 	o, t, n := validateTypedArray(cx, this, "%TypedArray%.prototype.toSorted")
 	a, at := typedArrayCreateSameType(cx, t, n)
 	if cmp.IsUndefined() {
-		copyElements(at, 0, t, n)
+		copyElements(cx, at, 0, t, n)
 		sortFirst(cx, at, n)
 		return storage.ObjectValue(a)
 	}
@@ -1838,7 +1861,7 @@ func typedArrayWith(cx *engine.ExecutionContext, this storage.Value, args []stor
 	}
 	a, at := typedArrayCreateSameType(cx, t, n)
 	copied := min(n, cur)
-	copyElements(at, 0, t, copied)
+	copyElements(cx, at, 0, t, copied)
 	for i := copied; i < n; i++ {
 		storeAt(cx, a, at, i, getAt(cx, o, int64(i)))
 	}
@@ -1889,19 +1912,16 @@ func setTypedArrayFrom(cx *engine.ExecutionContext, target *storage.Object, t *s
 		if typ.IsBigInt() != srcType.IsBigInt() {
 			cx.ThrowTypeError("cannot mix BigInt and other types, use explicit conversions")
 		}
-		// Same-type copies run directly when the views may share bytes (including host-backed
-		// buffers with detach keys, which may alias the same Go slice) or when a shared source
-		// goes to an unshared target.
 		from, to := src.ArrayBuffer(), t.ArrayBuffer()
 		mayAlias := from.SameDataBlock(to) || from.HasDetachKey() && to.HasDetachKey()
-		if srcType == typ && (mayAlias || from.IsShared() && !to.IsShared()) {
-			copyElements(t, int(offset), src, srcLen)
+		if srcType == typ {
+			copyElements(cx, t, int(offset), src, srcLen)
 			return
 		}
-		sb := elementsOf(src)
+		sb := elementsOf(cx, src)
 		if mayAlias && !from.IsShared() {
 			// Conversion needs the original elements when the views overlap.
-			sb = slices.Clone(sb)
+			sb = cloneElementBytes(cx, sb)
 		}
 		storeConverted(cx, t, int(offset), sb, srcType, srcLen)
 		return

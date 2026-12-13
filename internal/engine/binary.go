@@ -161,6 +161,9 @@ func (cx *ExecutionContext) checkBufferLength(n int64) {
 func (cx *ExecutionContext) NewArrayBufferObject(proto *storage.Object, byteLength, maxByteLength int64, shared bool) *storage.Object {
 	cx.checkBufferLength(byteLength)
 	cx.checkBufferLength(maxByteLength)
+	if byteLength > storage.PollChunk {
+		cx.Poll()
+	}
 	if shared {
 		return cx.NewSharedArrayBufferObject(proto, storage.NewSharedDataBlock(byteLength, maxByteLength))
 	}
@@ -194,11 +197,21 @@ func (cx *ExecutionContext) TransferArrayBuffer(o *storage.Object, proto *storag
 		// The data block moves to the new buffer.
 		data = buf[:n]
 		if n > old {
-			clear(data[old:])
+			for old < n {
+				end := old + min(n-old, storage.PollChunk)
+				clear(data[old:end])
+				old = end
+				if old < n {
+					cx.Poll()
+				}
+			}
 		}
 	} else {
+		if n > storage.PollChunk {
+			cx.Poll()
+		}
 		data = make([]byte, n)
-		copy(data, buf)
+		CopyPolled(cx, data, buf)
 	}
 	b.Detach()
 	r := cx.NewArrayBufferFromBytes(proto, data, int(maxByteLength))

@@ -6,7 +6,6 @@ Bool
 CompareStrings
 ComparisonBudget.Charge
 ComparisonBudget.SameValueZero
-CopyBufferBytes
 DataViewData
 DisposableStackState
 Element
@@ -27,6 +26,7 @@ NewDeferredNativeAccessor
 Null
 Number
 ObjectValue
+Poller.CopyBufferBytes
 SameValue
 SameValueZero
 SetDateValue

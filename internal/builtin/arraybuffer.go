@@ -176,7 +176,7 @@ func arrayBufferSlice(cx *engine.ExecutionContext, this storage.Value, args []st
 			// Host-backed buffers have a detach key and may alias the same Go slice.
 			copyBytesForward(cx, nb, 0, b, first, count)
 		} else {
-			storage.CopyBufferBytes(nb, 0, b, first, count)
+			cx.CopyBufferBytes(nb, 0, b, first, count)
 		}
 	}
 	return storage.ObjectValue(r)
@@ -202,17 +202,7 @@ func arrayBufferSliceToImmutable(cx *engine.ExecutionContext, this storage.Value
 			// The bytes of an immutable buffer never change, so they can be shared.
 			data = b.Bytes()[first:final:final]
 		} else {
-			data = make([]byte, newLen)
-			src := b.Bytes()[first:final]
-			if newLen >= storage.PollInterval {
-				cx.Poll()
-			}
-			for i := 0; i < newLen; i += storage.PollChunk {
-				if i > 0 {
-					cx.Poll()
-				}
-				copy(data[i:], src[i:min(i+storage.PollChunk, newLen)])
-			}
+			data = cloneElementBytes(cx, b.Bytes()[first:final])
 		}
 	}
 	return storage.ObjectValue(cx.NewImmutableArrayBufferFromBytes(cx.Intrinsic(storage.IntrinsicArrayBufferPrototype), data))
@@ -353,7 +343,7 @@ func sharedArrayBufferSlice(cx *engine.ExecutionContext, this storage.Value, arg
 		cx.ThrowTypeError("species constructor returned a too small SharedArrayBuffer")
 	}
 	if cur := b.ByteLength(); first < cur {
-		storage.CopyBufferBytes(nb, 0, b, first, min(newLen, cur-first))
+		cx.CopyBufferBytes(nb, 0, b, first, min(newLen, cur-first))
 	}
 	return storage.ObjectValue(r)
 }

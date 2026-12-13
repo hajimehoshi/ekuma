@@ -360,7 +360,7 @@ func requireUint8ArrayInBounds(cx *engine.ExecutionContext, inBounds bool, what 
 func uint8ArrayBytes(cx *engine.ExecutionContext, t *storage.TypedArray, what string) []byte {
 	_, ok := t.Length()
 	requireUint8ArrayInBounds(cx, ok, what)
-	return elementsOf(t)
+	return elementsOf(cx, t)
 }
 
 func encodedStringValueArg(cx *engine.ExecutionContext, args []storage.Value) storage.Value {
@@ -387,7 +387,7 @@ func base64DecodeOptions(cx *engine.ExecutionContext, options storage.Value) (bo
 
 // storeDecodeResult implements the end of setFromBase64 and setFromHex.
 func storeDecodeResult(cx *engine.ExecutionContext, t *storage.TypedArray, r decodeResult) storage.Value {
-	writeElements(t, 0, r.bytes)
+	writeElements(cx, t, 0, r.bytes)
 	if r.err != "" {
 		cx.ThrowSyntaxError(r.err)
 	}

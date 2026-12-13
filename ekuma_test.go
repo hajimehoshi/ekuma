@@ -1382,7 +1382,7 @@ func TestNewArrayBufferAliasedSet(t *testing.T) {
 
 	t.Run("same-type", func(t *testing.T) {
 		var vm ekuma.VM
-		n := storage.PollInterval + 16
+		n := storage.PollChunk + 16
 		b := make([]byte, n+1)
 		for i := range b {
 			b[i] = byte(i%251 + 1)
@@ -1397,8 +1397,8 @@ func TestNewArrayBufferAliasedSet(t *testing.T) {
 		run(t, &vm, fmt.Sprintf(`new Uint8Array(y, 1, %d).set(new Uint8Array(x, 0, %d))`, n, n))
 		if !slices.Equal(b[1:], want) {
 			t.Errorf("same-type aliased set corrupted data at poll boundary: got %v, want %v",
-				b[storage.PollInterval:storage.PollInterval+8],
-				want[storage.PollInterval-1:storage.PollInterval+7])
+				b[storage.PollChunk:storage.PollChunk+8],
+				want[storage.PollChunk-1:storage.PollChunk+7])
 		}
 	})
 }

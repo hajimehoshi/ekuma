@@ -455,6 +455,10 @@ func TestFirstPollBudget(t *testing.T) {
 			setup: `const text = "x".repeat(1 << 20); text.length`,
 			code:  `text.replaceAll("", () => "")`,
 		},
+		{
+			setup: `const buf = new ArrayBuffer(32 << 20)`,
+			code:  `buf.slice()`,
+		},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			var vm ekuma.VM
@@ -471,6 +475,38 @@ func TestFirstPollBudget(t *testing.T) {
 			}
 			if gap > 4<<20 {
 				t.Errorf("allocated %d bytes before first poll, want <= 4 MiB", gap)
+			}
+		})
+	}
+}
+
+func TestBufferCopyPolls(t *testing.T) {
+	ctx := t.Context()
+	for _, code := range []string{
+		"buf.slice()", "shared.slice()", "a.slice()", "a.with(0, 42)", `a.copyWithin(1, 0); if (a[n - (1 << 20)] !== 7) throw new Error("overlap")`,
+		"buf.transfer(n+1)", "buf.transferToFixedLength(n+1)", "buf.transferToImmutable(n+1)",
+		"a.set(new Int8Array(buf))", "a.set(new Int8Array(shared))",
+	} {
+		t.Run(code, func(t *testing.T) {
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "setup", `
+				const n = 32 << 20;
+				const buf = new ArrayBuffer(n), a = new Uint8Array(buf);
+				const shared = new SharedArrayBuffer(n);
+				a[n - (1 << 20) - 1] = 7;
+			`); err != nil {
+				t.Fatal(err)
+			}
+			script, err := vm.ParseScript(ctx, "copy", code)
+			if err != nil {
+				t.Fatal(err)
+			}
+			polls, _ := ekuma.MeasureVMPoll(&vm, 0, func() { _, err = script.Evaluate(ctx) })
+			if err != nil {
+				t.Error(err)
+			}
+			if polls < 31 {
+				t.Errorf("polls = %d, want >= 31", polls)
 			}
 		})
 	}

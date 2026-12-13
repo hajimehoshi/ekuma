@@ -187,12 +187,12 @@ func appendPolled[T any](p *Poller, dst, src []T) []T {
 // copies many elements.
 func CopyPolled[T any](p *Poller, dst, src []T) int {
 	n := min(len(dst), len(src))
-	for i := 0; i < n; i += PollChunk {
-		if i > 0 {
-			p.Poll()
-		}
-		copy(dst[i:n], src[i:min(i+PollChunk, n)])
+	for len(src) > PollChunk && len(dst) > PollChunk {
+		copy(dst, src[:PollChunk])
+		dst, src = dst[PollChunk:], src[PollChunk:]
+		p.Poll()
 	}
+	copy(dst, src)
 	return n
 }
 

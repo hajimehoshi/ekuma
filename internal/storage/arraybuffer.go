@@ -3,10 +3,7 @@
 
 package storage
 
-import (
-	"slices"
-	"sync/atomic"
-)
+import "sync/atomic"
 
 // ArrayBuffer is the data block of an ArrayBuffer or SharedArrayBuffer object.
 type ArrayBuffer struct {
@@ -173,28 +170,64 @@ func resizeBytes(data []byte, n, maxLen int) []byte {
 
 // CopyBufferBytes copies n bytes from src at srcOffset to dst at dstOffset, as copy does when the
 // two have the same data block. Both ranges must be within the buffers, which are not detached.
-func CopyBufferBytes(dst *ArrayBuffer, dstOffset int, src *ArrayBuffer, srcOffset, n int) {
-	if dst.block == nil && src.block == nil {
+func (p *Poller) CopyBufferBytes(dst *ArrayBuffer, dstOffset int, src *ArrayBuffer, srcOffset, n int) {
+	if dst.block == nil && src.block == nil && n <= PollChunk {
 		copy(dst.data[dstOffset:dstOffset+n], src.data[srcOffset:srcOffset+n])
 		return
 	}
-	if dst.SameDataBlock(src) {
-		copyWithin(dst, dstOffset, srcOffset, n)
-		return
+	if n > PollChunk {
+		p.Poll()
 	}
-	if dst.block != nil && src.block != nil {
-		// The source is read before the destination is locked, as one agent locks one block at a time.
-		writeBytes(dst, dstOffset, cloneBytes(src, srcOffset, n))
-		return
+	same := dst.SameDataBlock(src)
+	backwards := same && srcOffset < dstOffset && dstOffset < srcOffset+n
+	if !same && dst.hasDetachKey && src.hasDetachKey {
+		// Distinct host buffers may overlap at an unknown offset. Copy backwards
+		// exactly when the destination starts inside the source range.
+		target := &dst.data[dstOffset]
+		for i := 1; i < n; i++ {
+			if i%PollInterval == 0 {
+				p.Poll()
+			}
+			if &src.data[srcOffset+i] == target {
+				backwards = true
+				break
+			}
+		}
 	}
-	copyWithOneShared(dst, dstOffset, src, srcOffset, n)
+	var scratch []byte
+	if !same && dst.block != nil && src.block != nil {
+		// Only one shared block may be locked at a time.
+		scratch = make([]byte, min(n, PollChunk))
+	}
+	for left := n; left > 0; {
+		size := min(left, PollChunk)
+		off := n - left
+		if backwards {
+			off = left - size
+		}
+		d, s := dstOffset+off, srcOffset+off
+		switch {
+		case dst.block == nil && src.block == nil:
+			copy(dst.data[d:d+size], src.data[s:s+size])
+		case same:
+			copyWithin(dst, d, s, size)
+		case scratch != nil:
+			readBytes(scratch[:size], src, s)
+			writeBytes(dst, d, scratch[:size])
+		default:
+			copyWithOneShared(dst, d, src, s, size)
+		}
+		left -= size
+		if left > 0 {
+			p.Poll()
+		}
+	}
 }
 
-// cloneBytes returns a copy of the n bytes of b at offset.
-func cloneBytes(b *ArrayBuffer, offset, n int) []byte {
-	d := b.Lock()
+func readBytes(dst []byte, b *ArrayBuffer, offset int) {
+	data := b.Lock()
 	defer b.Unlock()
-	return slices.Clone(d[offset : offset+n])
+	copy(dst, data[offset:])
 }
 
 // copyWithOneShared copies n bytes from src at srcOffset to dst at dstOffset, one of which is not shared.
