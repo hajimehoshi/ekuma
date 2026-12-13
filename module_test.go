@@ -1698,87 +1698,84 @@ func TestAsyncModuleSiblingFailure(t *testing.T) {
 }
 
 func TestImportDeferFailedAsyncDependencyGraphs(t *testing.T) {
-	ctx := t.Context()
-	cases := []struct {
-		name    string
-		modules map[string]string
-		first   string
-		target  string
+	for _, tc := range []struct {
+		name   string
+		root   string
+		member string
 	}{
 		{
-			name: "evaluated_sync_importing_rejected_tla",
-			modules: map[string]string{
-				"a": `await 0; throw new Error("a");`,
-				"d": `import "a";`,
-				"y": `import defer * as d from "d";`,
-				"z": `await import.defer("d");`,
-			},
-			first:  "d",
-			target: "d",
+			name:   "failed synchronous importer",
+			root:   `import "member";`,
+			member: `import "bad";`,
 		},
 		{
-			name: "cyclic_async_scc_nonroot_tla_member",
-			modules: map[string]string{
-				"a": `import "b"; await 0; throw new Error("a");`,
-				"b": `import "a"; await 0;`,
-				"y": `import defer * as b from "b";`,
-				"z": `await import.defer("b");`,
-			},
-			first:  "a",
-			target: "b",
+			name:   "successful async cycle member",
+			root:   `import "member"; await 0; throw "failed";`,
+			member: `import "root"; await 0;`,
 		},
 		{
-			name: "cyclic_async_scc_nonroot_sync_member",
-			modules: map[string]string{
-				"a": `import "b"; await 0; throw new Error("a");`,
-				"b": `import "a";`,
-				"y": `import defer * as b from "b";`,
-				"z": `await import.defer("b");`,
-			},
-			first:  "a",
-			target: "b",
+			name:   "synchronous cycle member",
+			root:   `import "member"; await 0; throw "failed";`,
+			member: `import "root";`,
 		},
-	}
-
-	for _, tc := range cases {
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var vm ekuma.VM
-			l := newMemoryModules(&vm, tc.modules)
-
-			// Evaluate the initial graph so the dependency or SCC is already evaluated with an error.
-			firstMod, err := l.load(ctx, ekuma.ModuleRequest{Specifier: tc.first})
-			if err != nil {
-				t.Fatal(err)
+			l := newMemoryModules(&vm, map[string]string{
+				"root":    tc.root,
+				"member":  tc.member,
+				"bad":     `await 0; throw "failed";`,
+				"static":  `import defer * as ns from "member"; export {ns};`,
+				"dynamic": `export const ns = await import.defer("member");`,
+				"read":    `import {ns} from "static"; ns.x;`,
+			})
+			state, reason := l.evaluate(t, "root").PromiseState()
+			if state != ekuma.PromiseRejected {
+				t.Fatalf("root = %v, want rejected", state)
 			}
-			firstP, err := firstMod.Evaluate(ctx)
-			if err != nil {
-				t.Fatalf("Evaluate %s: %v", tc.first, err)
+			for _, name := range []string{"static", "dynamic"} {
+				if state, v := l.evaluate(t, name).PromiseState(); state != ekuma.PromiseFulfilled {
+					t.Errorf("%s = %v, %v, want fulfilled", name, state, v)
+				}
 			}
-			st, wantReason := firstP.PromiseState()
-			if st != ekuma.PromiseRejected {
-				t.Fatalf("%s: got %v, want rejected", tc.first, st)
-			}
-
-			// Static import defer and dynamic import.defer() must both reject with the same error.
-			for _, name := range []string{"y", "z"} {
-				m, err := l.load(ctx, ekuma.ModuleRequest{Specifier: name})
-				if err != nil {
-					t.Fatal(err)
-				}
-				p, err := m.Evaluate(ctx)
-				if err != nil {
-					t.Fatalf("Evaluate %s: %v", name, err)
-				}
-				gotState, gotReason := p.PromiseState()
-				if gotState != ekuma.PromiseRejected {
-					t.Errorf("%s: got %v, want rejected", name, gotState)
-					continue
-				}
-				if !gotReason.Equal(wantReason) {
-					t.Errorf("%s: got reason %v, want %v", name, gotReason, wantReason)
-				}
+			if state, v := l.evaluate(t, "read").PromiseState(); state != ekuma.PromiseRejected || !v.Equal(reason) {
+				t.Errorf("namespace access = %v, %v, want rejection with %v", state, v, reason)
 			}
 		})
+	}
+}
+
+func TestImportDeferSyncReadiness(t *testing.T) {
+	var vm ekuma.VM
+	l := newMemoryModules(&vm, map[string]string{
+		"bad":     `throw "failed";`,
+		"pending": `await new Promise(() => {});`,
+		"failed":  `import "bad"; import "pending";`,
+		"wrapper": `import defer * as ns from "failed"; import source src from "src"; export const x = 42;`,
+		"main":    `import defer * as w from "wrapper"; globalThis.result = w.x;`,
+	})
+	l.modules["src"] = ekuma.NewSourceModule(vm.InitialRealm(), "src", "TestModuleSource")
+	if state, _ := l.evaluate(t, "failed").PromiseState(); state != ekuma.PromiseRejected {
+		t.Fatalf("failed = %v, want rejected", state)
+	}
+	if got := l.run(t, "main"); !got.Equal(vm.ValueOf(42)) {
+		t.Errorf("wrapper.x = %v, want 42", got)
+	}
+}
+
+func TestImportDeferReactionOrder(t *testing.T) {
+	var vm ekuma.VM
+	l := newMemoryModules(&vm, map[string]string{
+		"main": `globalThis.result = "";
+			try { await import.defer("wrapper"); } catch (e) { result += e; }`,
+		"wrapper": `import "first"; import "second";`,
+		"first":   `import "bad"; await 0;`,
+		"bad":     `throw "error";`,
+		"second": `Promise.resolve().then(() => {}).then(() => {}).then(() => { result += "job"; });
+			await 0;`,
+	})
+	if got := l.run(t, "main").String(); got != "joberror" {
+		t.Errorf("order = %q, want joberror", got)
 	}
 }
 

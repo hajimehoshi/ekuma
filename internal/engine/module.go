@@ -1143,11 +1143,6 @@ func (m *Module) isSCCEvaluated() bool {
 	return m.status == moduleEvaluated
 }
 
-// sccHasError reports whether m or its cycle root has recorded an evaluation error.
-func (m *Module) sccHasError() bool {
-	return m.hasError || (m.cycleRoot != nil && m.cycleRoot.hasError)
-}
-
 // asyncTransitiveDependencies implements GatherAsynchronousTransitiveDependencies as amended by
 // https://github.com/tc39/proposal-defer-import-eval/pull/97.
 func (m *Module) asyncTransitiveDependencies(nestedRoots map[*Module]int, rootIndex int) []*Module {
@@ -1166,13 +1161,16 @@ func (m *Module) asyncTransitiveDependencies(nestedRoots map[*Module]int, rootIn
 		if !m.isCyclic() {
 			return
 		}
-		if m.isSCCEvaluated() && !m.sccHasError() {
+		if m.isSCCEvaluated() {
+			if m.node.Code().HasTLA && m.hasError {
+				result = append(result, m)
+			}
 			return
 		}
 		// A nested traversal may itself be waiting for this traversal. Follow
 		// its synchronous modules as linked so reentry cannot create a new
 		// eager edge back to the importer. Still collect any transitive TLA.
-		active := !m.isSCCEvaluated() && m.status != moduleLinked && nestedRoots[m] <= rootIndex
+		active := m.status != moduleLinked && nestedRoots[m] <= rootIndex
 		if m.node.Code().HasTLA || active {
 			// seen keeps m from being added twice.
 			result = append(result, m)
@@ -1215,7 +1213,11 @@ func (m *Module) readyForSyncExecution() bool {
 		if mod.status != moduleLinked || mod.node.Code().HasTLA {
 			return false
 		}
-		work = append(work, mod.node.Requested()...)
+		for i, dep := range mod.node.Requested() {
+			if mod.node.Code().Requests[i].Phase != bytecode.PhaseSource {
+				work = append(work, dep)
+			}
+		}
 	}
 	return true
 }
@@ -1504,10 +1506,14 @@ func (cx *ExecutionContext) evaluateAll(modules []*Module) storage.Value {
 		cx.ResolveCapability(c, storage.Undefined)
 		return storage.RawObjectValue(c.promise)
 	}
-	remaining := len(modules)
-	for _, m := range modules {
-		p := cx.evaluateModule(m)
-		cx.addNativeReaction(p.RawObject(), func(cx *ExecutionContext, v storage.Value, rejected bool) {
+	// Evaluation can enqueue jobs that must precede even the first reaction.
+	promises := make([]*storage.Object, len(modules))
+	for i, m := range modules {
+		promises[i] = cx.evaluateModule(m).RawObject()
+	}
+	remaining := len(promises)
+	for _, p := range promises {
+		cx.addNativeReaction(p, func(cx *ExecutionContext, v storage.Value, rejected bool) {
 			if rejected {
 				cx.RejectCapability(c, v)
 				return
