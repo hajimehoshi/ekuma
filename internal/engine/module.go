@@ -1350,6 +1350,21 @@ func (m *Module) isSCCEvaluated() bool {
 	return m.status == moduleEvaluated
 }
 
+// isAsyncActive reports whether an unevaluated cyclic module m should be collected directly
+// as an asynchronous dependency during GatherAsynchronousTransitiveDependencies.
+func (m *Module) isAsyncActive(nestedRoots map[*Module]int, rootIndex int) bool {
+	if m.node.Code().HasTLA {
+		return true
+	}
+	// A nested traversal may itself be waiting for this traversal. Follow
+	// its synchronous modules as linked so reentry cannot create a new
+	// eager edge back to the importer. Still collect any transitive TLA.
+	if nestedRoots[m] > rootIndex {
+		return false
+	}
+	return m.status == moduleEvaluatingAsync || m.status == moduleEvaluated || m.asyncOrder > 0
+}
+
 // asyncTransitiveDependencies implements GatherAsynchronousTransitiveDependencies as amended by
 // https://github.com/tc39/proposal-defer-import-eval/pull/97.
 func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedRoots map[*Module]int, rootIndex int, cache *asyncDepsCache) []*Module {
@@ -1364,15 +1379,14 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedRoots m
 		}
 		return nil
 	}
-	// A nested traversal may itself be waiting for this traversal. Follow
-	// its synchronous modules as linked so reentry cannot create a new
-	// eager edge back to the importer. Still collect any transitive TLA.
-	if m.node.Code().HasTLA || (m.status != moduleLinked && nestedRoots[m] <= rootIndex) {
+	if m.isAsyncActive(nestedRoots, rootIndex) {
 		return []*Module{m}
 	}
 	if cache != nil && cache.rootIndex == rootIndex {
-		if cached, ok := cache.entries[m]; ok {
-			return cached
+		if m.status == moduleLinked {
+			if cached, ok := cache.entries[m]; ok {
+				return cached
+			}
 		}
 	} else {
 		cache = nil
@@ -1383,11 +1397,11 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedRoots m
 		stateDone     uint8 = 2
 	)
 	type frame struct {
-		m            *Module
-		i            int
-		reachesCycle bool
-		res          []*Module
-		resSet       map[*Module]bool
+		m       *Module
+		i       int
+		noCache bool
+		res     []*Module
+		resSet  map[*Module]bool
 	}
 	appendUnique := func(f *frame, dep *Module) {
 		if f.resSet == nil && len(f.res) < minListedSet {
@@ -1425,7 +1439,10 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedRoots m
 	}
 
 	state := map[*Module]uint8{m: stateVisiting}
-	frames := []frame{{m: m}}
+	frames := []frame{{
+		m:       m,
+		noCache: m.status != moduleLinked,
+	}}
 	for len(frames) > 0 {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
@@ -1446,11 +1463,11 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedRoots m
 				}
 				continue
 			}
-			if dep.node.Code().HasTLA || (dep.status != moduleLinked && nestedRoots[dep] <= rootIndex) {
+			if dep.isAsyncActive(nestedRoots, rootIndex) {
 				appendUnique(top, dep)
 				continue
 			}
-			if cache != nil {
+			if dep.status == moduleLinked && cache != nil {
 				if cached, ok := cache.entries[dep]; ok {
 					mergeRes(top, cached)
 					continue
@@ -1458,26 +1475,29 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, nestedRoots m
 			}
 			if st := state[dep]; st != 0 {
 				// dep is either on the current stack (a cycle) or already finished with
-				// reachesCycle set (not in cache). Either way, top reaches a cycle.
-				top.reachesCycle = true
+				// noCache set (not in cache). Either way, top's result cannot be cached.
+				top.noCache = true
 				continue
 			}
 			state[dep] = stateVisiting
-			frames = append(frames, frame{m: dep})
+			frames = append(frames, frame{
+				m:       dep,
+				noCache: dep.status != moduleLinked,
+			})
 			continue
 		}
 		finished := *top
 		frames = frames[:len(frames)-1]
 		state[finished.m] = stateDone
-		if !finished.reachesCycle && cache != nil {
+		if !finished.noCache && cache != nil {
 			cache.entries[finished.m] = finished.res
 		}
 		if len(frames) == 0 {
 			return finished.res
 		}
 		parent := &frames[len(frames)-1]
-		if finished.reachesCycle {
-			parent.reachesCycle = true
+		if finished.noCache {
+			parent.noCache = true
 		}
 		mergeRes(parent, finished.res)
 	}

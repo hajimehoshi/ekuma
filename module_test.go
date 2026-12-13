@@ -4351,3 +4351,63 @@ func TestReentrantEvaluateDuringAsyncFulfillment(t *testing.T) {
 		}
 	})
 }
+
+func TestImportDeferActiveSyncAncestor(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("SyncCycleNoTLA", func(t *testing.T) {
+		var vm ekuma.VM
+		var logs []string
+		l := newMemoryModules(&vm, map[string]string{
+			"./main.mjs": `import "./a.mjs"; log("main"); throw new Error("boom");`,
+			"./a.mjs":    `import defer * as b from "./b.mjs"; log("a"); export const v = 42;`,
+			"./b.mjs":    `import "./main.mjs"; log("b");`,
+		})
+		if err := vm.Global().Set(ctx, "log", vm.FuncOf("log", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+			logs = append(logs, args[0].String())
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		pMain := l.evaluate(t, "./main.mjs")
+		if st, _ := pMain.PromiseState(); st != ekuma.PromiseRejected {
+			t.Errorf("main.mjs promise = %v, want rejected", st)
+		}
+		wantLogs := []string{"a", "main"}
+		if !slices.Equal(logs, wantLogs) {
+			t.Errorf("logs = %v, want %v", logs, wantLogs)
+		}
+		// a.mjs had no eager path to main.mjs and must not be poisoned by main.mjs's error.
+		pA := l.evaluate(t, "./a.mjs")
+		if st, r := pA.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Errorf("a.mjs promise = %v (%v), want fulfilled", st, r)
+		}
+	})
+
+	t.Run("SyncCycleWithTransitiveTLA", func(t *testing.T) {
+		var vm ekuma.VM
+		var logs []string
+		l := newMemoryModules(&vm, map[string]string{
+			"./main.mjs": `import "./a.mjs"; import "./tla.mjs"; log("main");`,
+			"./a.mjs":    `import defer * as b from "./b.mjs"; log("a");`,
+			"./b.mjs":    `import "./main.mjs"; log("b");`,
+			"./tla.mjs":  `log("tla-start"); await 0; log("tla-end");`,
+		})
+		if err := vm.Global().Set(ctx, "log", vm.FuncOf("log", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+			logs = append(logs, args[0].String())
+			return nil, nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+
+		pMain := l.evaluate(t, "./main.mjs")
+		if st, r := pMain.PromiseState(); st != ekuma.PromiseFulfilled {
+			t.Fatalf("main.mjs promise = %v (%v), want fulfilled", st, r)
+		}
+		wantLogs := []string{"tla-start", "tla-end", "a", "main"}
+		if !slices.Equal(logs, wantLogs) {
+			t.Errorf("logs = %v, want %v", logs, wantLogs)
+		}
+	})
+}
