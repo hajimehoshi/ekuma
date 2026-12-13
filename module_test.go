@@ -3427,3 +3427,65 @@ func TestReentrantCyclePromiseRealm(t *testing.T) {
 		t.Errorf("cycle promise instanceof a's Promise = %v, %v, want true, nil", ok, err)
 	}
 }
+
+func TestDynamicImportDeferTLAAndNamespaceLimit(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("PhaseDeferDoesNotCreateNonDeferredNamespace", func(t *testing.T) {
+		var vm ekuma.VM
+		newMemoryModules(&vm, map[string]string{
+			"tla": `await Promise.resolve();`,
+			"dep": `import "tla"; export const a = 1; export const then = 2;`,
+		})
+		// Non-deferred namespace has 2 exports + @@toStringTag = 3 > 2,
+		// whereas deferred namespace excludes "then" so it has 1 export + @@toStringTag = 2 <= 2.
+		prev := ekuma.SetMaxValueSliceLenForTest(2)
+		defer ekuma.SetMaxValueSliceLenForTest(prev)
+
+		p, err := runScript(ctx, &vm, "import.js", `import.defer("dep")`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, ns := p.PromiseState()
+		if state != ekuma.PromiseFulfilled {
+			t.Fatalf("import.defer('dep') = %v, %v, want fulfilled", state, ns)
+		}
+		if err := vm.Global().Set(ctx, "ns", ns); err != nil {
+			t.Fatal(err)
+		}
+		if got := run(t, &vm, `ns[Symbol.toStringTag] + ":" + ns.a`); got != "Deferred Module:1" {
+			t.Errorf("deferred namespace = %q, want %q", got, "Deferred Module:1")
+		}
+	})
+
+	t.Run("NamespaceLimitRejectsDynamicImportPromise", func(t *testing.T) {
+		for _, expr := range []string{`import("dep")`, `import.defer("dep")`} {
+			t.Run(expr, func(t *testing.T) {
+				var vm ekuma.VM
+				newMemoryModules(&vm, map[string]string{
+					"tla": `await Promise.resolve();`,
+					"dep": `import "tla"; export const a = 1;`,
+				})
+				// 1 export + @@toStringTag = 2 > 1 -> newNamespace throws RangeError.
+				prev := ekuma.SetMaxValueSliceLenForTest(1)
+				defer ekuma.SetMaxValueSliceLenForTest(prev)
+
+				p, err := runScript(ctx, &vm, "import.js", expr)
+				if err != nil {
+					t.Fatal(err)
+				}
+				state, reason := p.PromiseState()
+				if state != ekuma.PromiseRejected {
+					t.Fatalf("%s = %v, %v, want rejected", expr, state, reason)
+				}
+				rangeErrorCtor, err := vm.Global().Get(ctx, "RangeError")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if ok, err := reason.InstanceOf(ctx, rangeErrorCtor); err != nil || !ok {
+					t.Errorf("%s rejection instanceof RangeError = %v, %v, want true, nil", expr, ok, err)
+				}
+			})
+		}
+	})
+}

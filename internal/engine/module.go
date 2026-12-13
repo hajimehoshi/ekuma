@@ -1484,14 +1484,21 @@ func (cx *ExecutionContext) continueDynamicImport(c *PromiseCapability, m *Modul
 				cx.RejectCapability(c, v)
 				return
 			}
-			ns := m.getNamespace()
+			var ns *storage.Object
+			if !cx.protect(func() {
+				if phase == bytecode.PhaseDefer {
+					ns = m.getDeferredNamespace()
+				} else {
+					ns = m.getNamespace()
+				}
+			}) {
+				cx.RejectCapability(c, cx.takeThrown())
+				return
+			}
 			if forShadowRealm {
 				// ExportGetter must receive the namespace even when it exports a callable then.
 				cx.fulfillPromise(c.promise, storage.RawObjectValue(ns))
 				return
-			}
-			if phase == bytecode.PhaseDefer {
-				ns = m.getDeferredNamespace()
 			}
 			cx.ResolveCapability(c, storage.RawObjectValue(ns))
 		})

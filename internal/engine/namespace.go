@@ -58,6 +58,9 @@ func (m *Module) newNamespace(deferred bool) *storage.Object {
 			return e.Name == "then"
 		})
 	}
+	if int64(len(exports))+1 > storage.MaxValueSliceLen() {
+		cx.ThrowRangeError("invalid array length")
+	}
 	ns := &moduleNamespace{
 		module:   m,
 		keys:     make([]storage.PropKey, len(exports)),
