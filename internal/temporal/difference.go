@@ -117,6 +117,10 @@ func differenceISODateTime(dt1, dt2 ISODateTime, cal string, largestUnit Unit) (
 
 // differenceZonedDateTime implements DifferenceZonedDateTime.
 func differenceZonedDateTime(ns1, ns2 Int128, tz TimeZone, cal string, largestUnit Unit) (InternalDuration, error) {
+	// Guards for fallback/repeated wall-clock transitions (tc39/proposal-temporal#3311, #3345, #3347):
+	// return directly when end.Date is not ordered in the same direction as ns2 - ns1, preserve ns1
+	// when intermediate.Date equals start.Date, allow maxCorrection = 2 in both directions, and skip
+	// disambiguated intermediates that overshoot past ns1.
 	diff := ns2.Sub(ns1)
 	if diff.IsZero() {
 		return InternalDuration{}, nil
@@ -127,13 +131,10 @@ func differenceZonedDateTime(ns1, ns2 Int128, tz TimeZone, cal string, largestUn
 	}
 	start := tz.ISODateTimeFor(ns1)
 	end := tz.ISODateTimeFor(ns2)
-	if CompareISODate(start.Date, end.Date) == 0 {
+	if CompareISODate(start.Date, end.Date) != sign {
 		return CombineDateAndTimeDuration(DateDuration{}, diff), nil
 	}
-	maxCorrection := 1
-	if sign == -1 {
-		maxCorrection = 2
-	}
+	const maxCorrection = 2
 	correction := 0
 	t := DifferenceTime(start.Time, end.Time)
 	if t.sign() == sign {
@@ -146,9 +147,18 @@ func differenceZonedDateTime(ns1, ns2 Int128, tz TimeZone, cal string, largestUn
 			Date: AddDaysToISODate(end.Date, int64(correction*sign)),
 			Time: start.Time,
 		}
-		ins, err := tz.EpochNanosecondsFor(intermediate, DisambiguationCompatible)
-		if err != nil {
-			return InternalDuration{}, err
+		var ins Int128
+		if CompareISODate(start.Date, intermediate.Date) == 0 {
+			ins = ns1
+		} else {
+			var err error
+			ins, err = tz.EpochNanosecondsFor(intermediate, DisambiguationCompatible)
+			if err != nil {
+				return InternalDuration{}, err
+			}
+			if ins.Sub(ns1).sign() == sign {
+				continue
+			}
 		}
 		t = ns2.Sub(ins)
 		if t.sign() != sign {

@@ -761,6 +761,145 @@ func TestNonISOWithNilCalendars(t *testing.T) {
 	}
 }
 
+func TestDifferenceZonedDateTimeFallbackTransitions(t *testing.T) {
+	const (
+		spring = 1616893200 // 2021-03-28T01:00:00Z
+		hour   = 3600
+	)
+
+	// 1. Midnight-crossing opposite-date fallback (+02:00 -> +00:00 at 2021-10-31T23:00:00Z).
+	// Local time falls back from 2021-11-01T01:00:00+02:00 to 2021-10-31T23:00:00+00:00.
+	midnightFallbackEnd := uint32(time.Date(2021, 10, 31, 23, 0, 0, 0, time.UTC).Unix())
+	midnightZone := daylightSavingZone(t, zoneType{
+		offset: 0,
+		abbr:   "STD",
+	}, zoneType{
+		offset: 2 * hour,
+		abbr:   "DST",
+	}, spring, midnightFallbackEnd)
+
+	// 2. Standard 1-hour fallback (-04:00 -> -05:00 at 2021-11-07T06:00:00Z).
+	// Local time repeats 2021-11-07T01:00:00..02:00:00.
+	dstFallbackEnd := uint32(time.Date(2021, 11, 7, 6, 0, 0, 0, time.UTC).Unix())
+	dstZone := daylightSavingZone(t, zoneType{
+		offset: -5 * hour,
+		abbr:   "EST",
+	}, zoneType{
+		offset: -4 * hour,
+		abbr:   "EDT",
+	}, spring, dstFallbackEnd)
+
+	// 3. Repeated-midnight fallback (-06:00 -> -07:00 at 2021-10-01T06:01:00Z).
+	// Local time falls back from 2021-10-01T00:01:00-06:00 to 2021-09-30T23:01:00-07:00.
+	phoenixLikeEnd := uint32(time.Date(2021, 10, 1, 6, 1, 0, 0, time.UTC).Unix())
+	phoenixLikeZone := daylightSavingZone(t, zoneType{
+		offset: -7 * hour,
+		abbr:   "MST",
+	}, zoneType{
+		offset: -6 * hour,
+		abbr:   "MDT",
+	}, spring, phoenixLikeEnd)
+
+	// 4. Synthetic >24h fallback (+14:00 -> -12:00, a 26-hour fallback at 2021-06-02T00:00:00Z).
+	// Local time falls back from 2021-06-02T14:00:00+14:00 to 2021-06-01T12:00:00-12:00,
+	// repeating 2021-06-01T12:00..2021-06-02T14:00 so 2021-06-02T13:00 disambiguates before
+	// 2021-06-01T13:00-12:00.
+	wideFallbackEnd := uint32(time.Date(2021, 6, 2, 0, 0, 0, 0, time.UTC).Unix())
+	wideZone := daylightSavingZone(t, zoneType{
+		offset: -12 * hour,
+		abbr:   "WST",
+	}, zoneType{
+		offset: 14 * hour,
+		abbr:   "WDT",
+	}, spring, wideFallbackEnd)
+
+	for _, tc := range []struct {
+		name      string
+		tz        temporal.TimeZone
+		ns1       temporal.Int128
+		ns2       temporal.Int128
+		wantDate  temporal.DateDuration
+		wantTime  temporal.Int128
+		wantTotal float64
+		hasTotal  bool
+	}{
+		{
+			name:      "opposite-date fallback forward +1ns",
+			tz:        midnightZone,
+			ns1:       epochNs(int64(midnightFallbackEnd)).Sub(temporal.I128(1)),
+			ns2:       epochNs(int64(midnightFallbackEnd)),
+			wantTime:  temporal.I128(1),
+			wantTotal: 1 / (26 * 3600 * 1e9),
+			hasTotal:  true,
+		},
+		{
+			name:     "opposite-date fallback backward -1ns",
+			tz:       midnightZone,
+			ns1:      epochNs(int64(midnightFallbackEnd)),
+			ns2:      epochNs(int64(midnightFallbackEnd)).Sub(temporal.I128(1)),
+			wantTime: temporal.I128(-1),
+		},
+		{
+			name:     "second pass forward +23h",
+			tz:       dstZone,
+			ns1:      epochNs(int64(dstFallbackEnd) + 1800),
+			ns2:      epochNs(int64(dstFallbackEnd) + 1800 + 23*hour),
+			wantTime: temporal.Mul64(23, temporal.NsPerHour),
+		},
+		{
+			name:     "second pass backward -24h",
+			tz:       dstZone,
+			ns1:      epochNs(int64(dstFallbackEnd)),
+			ns2:      epochNs(int64(dstFallbackEnd) - 24*hour),
+			wantTime: temporal.Mul64(-24, temporal.NsPerHour),
+		},
+		{
+			name:     "backward 2-day across repeated midnight",
+			tz:       phoenixLikeZone,
+			ns1:      epochNs(int64(phoenixLikeEnd) + 24*hour + 3599),
+			ns2:      epochNs(int64(phoenixLikeEnd) + 2699),
+			wantTime: temporal.Mul64(-24*60-15, temporal.NsPerMinute),
+		},
+		{
+			name:     "wide >24h fallback overshoot guard",
+			tz:       wideZone,
+			ns1:      epochNs(int64(wideFallbackEnd) + hour),
+			ns2:      epochNs(int64(wideFallbackEnd) + hour + 47*hour + 1800),
+			wantTime: temporal.Mul64(47*60+30, temporal.NsPerMinute),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, unit := range []temporal.Unit{temporal.UnitDay, temporal.UnitWeek, temporal.UnitMonth, temporal.UnitYear} {
+				got, err := temporal.DifferenceZonedDateTimeWithRounding(
+					tc.ns1, tc.ns2, tc.tz, "iso8601",
+					unit, 1, temporal.UnitNanosecond, temporal.RoundTrunc,
+				)
+				if err != nil {
+					t.Errorf("unit %v: DifferenceZonedDateTimeWithRounding error: %v", unit, err)
+					continue
+				}
+				if got.Date != tc.wantDate || got.Time.Cmp(tc.wantTime) != 0 {
+					t.Errorf("unit %v: got (%+v, %v), want (%+v, %v)", unit, got.Date, got.Time, tc.wantDate, tc.wantTime)
+				}
+				roundTrip, err := temporal.AddZonedDateTime(tc.ns1, tc.tz, "iso8601", got, temporal.OverflowConstrain)
+				if err != nil {
+					t.Errorf("unit %v: AddZonedDateTime error: %v", unit, err)
+				} else if roundTrip.Cmp(tc.ns2) != 0 {
+					t.Errorf("unit %v: round-trip got %v, want %v", unit, roundTrip, tc.ns2)
+				}
+			}
+			if tc.hasTotal {
+				gotTotal, err := temporal.DifferenceZonedDateTimeWithTotal(tc.ns1, tc.ns2, tc.tz, "iso8601", temporal.UnitDay)
+				if err != nil {
+					t.Errorf("DifferenceZonedDateTimeWithTotal error: %v", err)
+				} else if gotTotal != tc.wantTotal {
+					t.Errorf("DifferenceZonedDateTimeWithTotal = %g, want %g", gotTotal, tc.wantTotal)
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkUnitFromString(b *testing.B) {
 	for _, s := range []string{"nanosecond", "nanoseconds", "auto", "invalid"} {
 		b.Run(s, func(b *testing.B) {
