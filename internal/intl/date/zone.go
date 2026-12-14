@@ -135,7 +135,7 @@ func transitionAt(tz temporal.TimeZone, t int64, next bool) (int64, bool) {
 
 // isDST reports whether the daylight name of tz applies at t milliseconds since the epoch.
 func isDST(tz temporal.TimeZone, t int64) bool {
-	mz := metazoneOf(cldrZoneID(tz.ID()), floorDiv(t, 1000))
+	mz := metazoneOf(cldrZoneID(tz.ID()), temporal.FloorDiv(t, 1000))
 	return mz.isDST(tz, t)
 }
 
@@ -148,7 +148,7 @@ func (mz metazone) isDST(tz temporal.TimeZone, t int64) bool {
 			return true
 		}
 	}
-	return tz.IsDST(floorDiv(t, 1000))
+	return tz.IsDST(temporal.FloorDiv(t, 1000))
 }
 
 // dstCheckRange is the range around an instant in which a transition into or out of daylight
@@ -343,7 +343,7 @@ func (z *zoneFormatter) specific(tz temporal.TimeZone, t int64, long bool) strin
 		// The fixed offset +00:00 takes the localized name of Greenwich Mean Time.
 		id = "Etc/GMT"
 	}
-	mz := metazoneOf(id, floorDiv(t, 1000))
+	mz := metazoneOf(id, temporal.FloorDiv(t, 1000))
 	dst := mz.isDST(tz, t)
 	k := specificZoneKey{
 		locale: z.data.chain[0],
@@ -377,7 +377,7 @@ func DateTimeZoneName(l locale.CLDR, tz datetime.TimeZone, t int64, offset datet
 		return ""
 	}
 	id := cldrZoneID(z.ID())
-	mz := metazoneOf(id, floorDiv(t, 1000))
+	mz := metazoneOf(id, temporal.FloorDiv(t, 1000))
 	dst := mz.isDST(z, t)
 	k := specificZoneKey{
 		locale: l,
@@ -459,7 +459,7 @@ func (z *zoneFormatter) genericNonLocation(id string, za zoneAt, long bool) stri
 	if s := z.name("z" + id + "|" + key); s != "" {
 		return s
 	}
-	sec := floorDiv(za.t, 1000)
+	sec := temporal.FloorDiv(za.t, 1000)
 	mz := metazoneOf(id, sec)
 	if mz.name == "" {
 		return ""
@@ -531,17 +531,4 @@ func (z *zoneFormatter) format(c byte, n int, za zoneAt) string {
 		return z.gmt(za.offset, !long)
 	}
 	return s
-}
-
-// floorDiv returns x divided by y rounded toward negative infinity.
-func floorDiv(x, y int64) int64 {
-	q := x / y
-	if x%y != 0 && (x < 0) != (y < 0) {
-		q--
-	}
-	return q
-}
-
-func floorMod(x, y int64) int64 {
-	return x - floorDiv(x, y)*y
 }

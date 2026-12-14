@@ -32,13 +32,13 @@ type dateTimeFormatData struct {
 	timeStyle string
 
 	format *date.Format
-	// The formats of the Temporal types, nil for null.
-	plainDate      *date.Format
-	plainYearMonth *date.Format
-	plainMonthDay  *date.Format
-	plainTime      *date.Format
-	plainDateTime  *date.Format
-	instant        *date.Format
+	// Inputs retained to lazily compute the six Temporal *date.Format slots on first use.
+	hc                  string
+	comps               date.Components
+	hasStyle            bool
+	hasToLocaleStringTZ bool
+	temporalFormats     [6]*date.Format
+	temporalComputed    uint8
 
 	formatters  map[*date.Format]*date.Formatter
 	boundFormat *storage.Object
@@ -146,10 +146,9 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 		Values:    numberingSystemsOf,
 	}})
 	dtf := &dateTimeFormatData{
-		locale:     res.Locale,
-		calendar:   resolvedCalendar(res.Values[0]),
-		nu:         res.Values[2],
-		formatters: map[*date.Format]*date.Formatter{},
+		locale:   res.Locale,
+		calendar: resolvedCalendar(res.Values[0]),
+		nu:       res.Values[2],
 	}
 	def, hc12, hc24 := date.HourCycles(res.Locale)
 	hc := res.Values[1]
@@ -214,6 +213,9 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 	dtf.timeStyle, _ = getOption(cx, options, "timeStyle", "full", "long", "medium", "short")
 
 	l, c := dtf.locale, dtf.calendar
+	dtf.hc = hc
+	dtf.comps = comps
+	dtf.hasToLocaleStringTZ = toLocaleStringTZ != nil
 	if dtf.dateStyle != "" || dtf.timeStyle != "" {
 		if hasExplicit {
 			cx.ThrowTypeError("dateStyle and timeStyle cannot be used with date and time components")
@@ -224,36 +226,12 @@ func createDateTimeFormat(cx *engine.ExecutionContext, locales, opts storage.Val
 		if required == date.Time && dtf.dateStyle != "" {
 			cx.ThrowTypeError("dateStyle is not allowed for a time")
 		}
-		best := date.NewStyleFormat(l, c, hc, dtf.nu, dtf.dateStyle, dtf.timeStyle)
-		if dtf.dateStyle != "" {
-			dtf.plainDate = best.Adjust(hc, "weekday", "era", "year", "month", "day")
-			dtf.plainYearMonth = best.Adjust(hc, "era", "year", "month")
-			dtf.plainMonthDay = best.Adjust(hc, "month", "day")
-		}
-		if dtf.timeStyle != "" {
-			dtf.plainTime = best.Adjust(hc, "dayPeriod", "hour", "minute", "second", "fractionalSecondDigits")
-		}
-		dtf.plainDateTime = best.Adjust(hc, "weekday", "era", "year", "month", "day", "dayPeriod", "hour", "minute", "second", "fractionalSecondDigits")
-		dtf.instant = best
-		dtf.format = best
+		dtf.hasStyle = true
+		dtf.format = date.NewStyleFormat(l, c, hc, dtf.nu, dtf.dateStyle, dtf.timeStyle)
 	} else {
-		format := func(required, defaults, inherit string) *date.Format {
-			fc, ok := date.TemporalComponents(comps, required, defaults, inherit)
-			if !ok {
-				return nil
-			}
-			return date.NewFormat(l, c, hc, dtf.nu, fc)
-		}
-		dtf.format = format(required, defaults, date.InheritAll)
-		dtf.plainDate = format(date.Date, date.Date, date.InheritRelevant)
-		dtf.plainYearMonth = format(date.YearMonth, date.YearMonth, date.InheritRelevant)
-		dtf.plainMonthDay = format(date.MonthDay, date.MonthDay, date.InheritRelevant)
-		dtf.plainTime = format(date.Time, date.Time, date.InheritRelevant)
-		dtf.plainDateTime = format(date.Any, date.All, date.InheritRelevant)
-		if toLocaleStringTZ != nil {
-			dtf.instant = format(date.Any, date.ZonedDateTime, date.InheritAll)
-		} else {
-			dtf.instant = format(date.Any, date.All, date.InheritAll)
+		fc, ok := date.TemporalComponents(comps, required, defaults, date.InheritAll)
+		if ok {
+			dtf.format = date.NewFormat(l, c, hc, dtf.nu, fc)
 		}
 	}
 	if dtf.format.HasHour() {
@@ -290,12 +268,95 @@ func setComponent(c *date.Components, name, v string) {
 
 // formatter returns the formatter of the format f.
 func (dtf *dateTimeFormatData) formatter(f *date.Format) *date.Formatter {
+	if dtf.formatters == nil {
+		dtf.formatters = map[*date.Format]*date.Formatter{}
+	}
 	fm, ok := dtf.formatters[f]
 	if !ok {
 		fm = date.NewFormatter(f, dtf.nu, dtf.tz)
 		dtf.formatters[f] = fm
 	}
 	return fm
+}
+
+// temporalFormat lazily computes and caches the format for a Temporal kind.
+func (dtf *dateTimeFormatData) temporalFormat(kind temporalKind) *date.Format {
+	var idx int
+	switch kind {
+	case temporalPlainDate:
+		idx = 0
+	case temporalPlainYearMonth:
+		idx = 1
+	case temporalPlainMonthDay:
+		idx = 2
+	case temporalPlainTime:
+		idx = 3
+	case temporalPlainDateTime:
+		idx = 4
+	case temporalInstant:
+		idx = 5
+	default:
+		return nil
+	}
+	bit := uint8(1) << idx
+	if dtf.temporalComputed&bit != 0 {
+		return dtf.temporalFormats[idx]
+	}
+	var f *date.Format
+	if dtf.hasStyle {
+		best := dtf.format
+		switch kind {
+		case temporalPlainDate:
+			if dtf.dateStyle != "" {
+				f = best.Adjust(dtf.hc, "weekday", "era", "year", "month", "day")
+			}
+		case temporalPlainYearMonth:
+			if dtf.dateStyle != "" {
+				f = best.Adjust(dtf.hc, "era", "year", "month")
+			}
+		case temporalPlainMonthDay:
+			if dtf.dateStyle != "" {
+				f = best.Adjust(dtf.hc, "month", "day")
+			}
+		case temporalPlainTime:
+			if dtf.timeStyle != "" {
+				f = best.Adjust(dtf.hc, "dayPeriod", "hour", "minute", "second", "fractionalSecondDigits")
+			}
+		case temporalPlainDateTime:
+			f = best.Adjust(dtf.hc, "weekday", "era", "year", "month", "day", "dayPeriod", "hour", "minute", "second", "fractionalSecondDigits")
+		case temporalInstant:
+			f = best
+		}
+	} else {
+		format := func(required, defaults, inherit string) *date.Format {
+			fc, ok := date.TemporalComponents(dtf.comps, required, defaults, inherit)
+			if !ok {
+				return nil
+			}
+			return date.NewFormat(dtf.locale, dtf.calendar, dtf.hc, dtf.nu, fc)
+		}
+		switch kind {
+		case temporalPlainDate:
+			f = format(date.Date, date.Date, date.InheritRelevant)
+		case temporalPlainYearMonth:
+			f = format(date.YearMonth, date.YearMonth, date.InheritRelevant)
+		case temporalPlainMonthDay:
+			f = format(date.MonthDay, date.MonthDay, date.InheritRelevant)
+		case temporalPlainTime:
+			f = format(date.Time, date.Time, date.InheritRelevant)
+		case temporalPlainDateTime:
+			f = format(date.Any, date.All, date.InheritRelevant)
+		case temporalInstant:
+			if dtf.hasToLocaleStringTZ {
+				f = format(date.Any, date.ZonedDateTime, date.InheritAll)
+			} else {
+				f = format(date.Any, date.All, date.InheritAll)
+			}
+		}
+	}
+	dtf.temporalFormats[idx] = f
+	dtf.temporalComputed |= bit
+	return f
 }
 
 // temporalKind is a type of the Temporal objects that DateTimeFormat formats.
@@ -447,28 +508,28 @@ func (dtf *dateTimeFormatData) handleDateTimeValue(cx *engine.ExecutionContext, 
 			cx.ThrowRangeError("the calendar of the Temporal.PlainDate differs from that of the DateTimeFormat")
 		}
 		tv.dateTime.Time = temporal.Time{Hour: 12}
-		f = dtf.plainDate
+		f = dtf.temporalFormat(temporalPlainDate)
 	case temporalPlainYearMonth:
 		if tv.calendar != dtf.calendar {
 			cx.ThrowRangeError("the calendar of the Temporal.PlainYearMonth differs from that of the DateTimeFormat")
 		}
 		tv.dateTime.Time = temporal.Time{Hour: 12}
-		f = dtf.plainYearMonth
+		f = dtf.temporalFormat(temporalPlainYearMonth)
 	case temporalPlainMonthDay:
 		if tv.calendar != dtf.calendar {
 			cx.ThrowRangeError("the calendar of the Temporal.PlainMonthDay differs from that of the DateTimeFormat")
 		}
 		tv.dateTime.Time = temporal.Time{Hour: 12}
-		f = dtf.plainMonthDay
+		f = dtf.temporalFormat(temporalPlainMonthDay)
 	case temporalPlainTime:
-		f = dtf.plainTime
+		f = dtf.temporalFormat(temporalPlainTime)
 	case temporalPlainDateTime:
 		if tv.calendar != dtf.calendar && tv.calendar != temporal.ISO8601 {
 			cx.ThrowRangeError("the calendar of the Temporal.PlainDateTime differs from that of the DateTimeFormat")
 		}
-		f = dtf.plainDateTime
+		f = dtf.temporalFormat(temporalPlainDateTime)
 	case temporalInstant:
-		return dtf.instant, epochMilliseconds(tv.epochNs), false
+		return dtf.temporalFormat(temporalInstant), epochMilliseconds(tv.epochNs), false
 	default:
 		cx.ThrowTypeError("Intl.DateTimeFormat cannot format a Temporal.ZonedDateTime")
 	}

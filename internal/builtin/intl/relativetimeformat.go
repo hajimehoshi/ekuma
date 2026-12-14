@@ -11,9 +11,9 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
-	"github.com/hajimehoshi/ekuma/internal/intl/reltime"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/storage"
+	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -101,9 +101,9 @@ func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value 
 	default:
 		cx.ThrowRangeError("invalid unit of a relative time: " + cx.DisplayString(cx.NewString(wtf8.String(unit))))
 	}
-	patterns := reltime.PatternsOf(rtf.dataLocale, unit, rtf.style)
+	patterns := relTimePatternsOf(rtf.dataLocale, unit, rtf.style)
 	if rtf.numeric == "auto" {
-		if s, ok := patterns.Named(string(cx.ToString(storage.Number(value)))); ok {
+		if s, ok := patterns.named(string(cx.ToString(storage.Number(value)))); ok {
 			return []relativeTimePart{{typ: "literal", value: s}}
 		}
 	}
@@ -111,7 +111,7 @@ func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value 
 	x := number.FromFloat(math.Abs(value))
 	s, _ := rtf.pluralDigits.FormatToString(cx, x)
 	category := plural.Select(cx, rtf.dataLocale, false, s, 0)
-	pattern := patterns.Pattern(past, category)
+	pattern := patterns.pattern(past, category)
 	formatted := rtf.nf.Format(cx, x)
 	var out []relativeTimePart
 	for pattern != "" {
@@ -201,4 +201,50 @@ func unitPartsArray(cx *engine.ExecutionContext, n int, part func(i int) (typ, v
 		vals[i] = storage.ObjectValue(cx.NewObjectFromProperties(keys[:propertyCount], props[:propertyCount]))
 	}
 	return cx.NewArrayOf(vals)
+}
+
+// relTimePatterns holds the patterns of a unit in a width for a locale.
+type relTimePatterns struct {
+	locale locale.CLDR
+	// prefix is the prefix of the keys of the patterns in the records.
+	prefix string
+}
+
+// relTimePatternsOf returns the patterns of the CLDR locale l for the singular unit and the
+// style ("long", "short" or "narrow").
+func relTimePatternsOf(l locale.CLDR, unit, style string) relTimePatterns {
+	return relTimePatterns{
+		locale: l,
+		prefix: unit + style[:1] + "|",
+	}
+}
+
+// named returns the name of the relative time at offset, such as "-1" for "yesterday" with
+// the unit day, and reports whether there is one.
+func (p relTimePatterns) named(offset string) (string, bool) {
+	return locale.LookupField(cldr.RelativeTimeData, p.locale, p.prefix+offset)
+}
+
+// relTimePluralLetters maps the plural categories to the letters of the keys of the records.
+var relTimePluralLetters = map[string]string{
+	"zero":  "z",
+	"one":   "o",
+	"two":   "t",
+	"few":   "f",
+	"many":  "m",
+	"other": "x",
+}
+
+// pattern returns the pattern with the placeholder {0} for the future, or the past when past
+// is true, and the plural category, falling back to that of "other".
+func (p relTimePatterns) pattern(past bool, category string) string {
+	tense := "f"
+	if past {
+		tense = "p"
+	}
+	if v, ok := locale.LookupField(cldr.RelativeTimeData, p.locale, p.prefix+tense+relTimePluralLetters[category]); ok {
+		return v
+	}
+	v, _ := locale.LookupField(cldr.RelativeTimeData, p.locale, p.prefix+tense+"x")
+	return v
 }

@@ -558,29 +558,17 @@ func parsePOSIXInt(s string, minDigits, maxDigits int) (n int, rest string, ok b
 	return n, s[i:], true
 }
 
-func floorDiv64(a, b int64) int64 {
-	q := a / b
-	if a%b != 0 && (a < 0) != (b < 0) {
-		q--
-	}
-	return q
-}
-
 func isGregorianLeapYear(year int64) bool {
 	return year%4 == 0 && (year%100 != 0 || year%400 == 0)
 }
 
-func daysBeforeGregorianYear(year int64) int64 {
-	return 365*(year-1970) + floorDiv64(year-1969, 4) - floorDiv64(year-1901, 100) + floorDiv64(year-1601, 400)
-}
-
 func gregorianYearFromUnixSec(sec int64) int64 {
-	days := floorDiv64(sec, 86400)
-	year := 1970 + floorDiv64(days*400, 146097)
-	for daysBeforeGregorianYear(year) > days {
+	days := floorDivInt64(sec, 86400)
+	year := 1970 + floorDivInt64(days*400, 146097)
+	for dayFromYearInt64(year) > days {
 		year--
 	}
-	for daysBeforeGregorianYear(year+1) <= days {
+	for dayFromYearInt64(year+1) <= days {
 		year++
 	}
 	return year
@@ -598,9 +586,9 @@ func (r posixRuleDate) utcSec(year int64, offsetSec int) int64 {
 		if leap && r.day >= 60 {
 			d++
 		}
-		dayNum = daysBeforeGregorianYear(year) + int64(d)
+		dayNum = dayFromYearInt64(year) + int64(d)
 	case posixRuleZeroJulian:
-		dayNum = daysBeforeGregorianYear(year) + int64(r.day)
+		dayNum = dayFromYearInt64(year) + int64(r.day)
 	case posixRuleMonthWeek:
 		m := r.month - 1
 		before := gregorianDaysBeforeMonth[m]
@@ -611,7 +599,7 @@ func (r posixRuleDate) utcSec(year int64, offsetSec int) int64 {
 		if leap && m == 1 {
 			mlen = 29
 		}
-		monthStart := daysBeforeGregorianYear(year) + int64(before)
+		monthStart := dayFromYearInt64(year) + int64(before)
 		// 1970-01-01 (day 0) was Thursday (4).
 		firstWday := (monthStart + 4) % 7
 		if firstWday < 0 {

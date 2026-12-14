@@ -22,6 +22,9 @@ type ExtensionKey struct {
 	// Values returns the values that the available locale l supports for the key, the
 	// default first.
 	Values func(l string) []string
+	// ValuesWithResolved, when non-nil, is called instead of Values with the already-resolved
+	// values of earlier keys.
+	ValuesWithResolved func(l string, resolved []string) []string
 }
 
 // Resolution is the result of ResolveLocale.
@@ -49,7 +52,12 @@ func ResolveLocale(poller poll.Poller, requested []string, defaultLocale string,
 	}
 	var supported []Keyword
 	for _, k := range keys {
-		values := k.Values(found)
+		var values []string
+		if k.ValuesWithResolved != nil {
+			values = k.ValuesWithResolved(found, r.Values)
+		} else {
+			values = k.Values(found)
+		}
 		value := values[0]
 		var keyword *Keyword
 		if v, ok := request.Keyword(k.Key); ok {

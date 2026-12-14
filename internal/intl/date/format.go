@@ -88,7 +88,7 @@ func (fm *Formatter) localTime(t int64) localTime {
 	if fm.cal == nil {
 		return lt
 	}
-	d := fm.cal.Date(floorDiv(t, msPerDay))
+	d := fm.cal.Date(temporal.FloorDiv(t, msPerDay))
 	lt.year = int64(d.Year)
 	lt.eraYear = int64(d.EraYear)
 	lt.day = d.Day
@@ -97,7 +97,7 @@ func (fm *Formatter) localTime(t int64) localTime {
 	switch id := fm.cal.ID(); id {
 	case "chinese", "dangi":
 		lt.relatedYear = int64(d.Year)
-		lt.eraYear = floorMod(int64(d.Year)-4, 60) + 1
+		lt.eraYear = temporal.FloorMod(int64(d.Year)-4, 60) + 1
 		lt.leapMonth = d.MonthCode.Leap
 	case "hebrew":
 		// CLDR numbers the Hebrew months as in a leap year, with Adar II as Adar.
@@ -120,29 +120,14 @@ func (fm *Formatter) localTime(t int64) localTime {
 
 // civil returns the local time of t milliseconds since the epoch.
 func civil(t int64) localTime {
-	days := floorDiv(t, msPerDay)
+	days := temporal.FloorDiv(t, msPerDay)
 	ms := t - days*msPerDay
-	// The algorithm of civil_from_days by Howard Hinnant.
-	z := days + 719468
-	era := floorDiv(z, 146097)
-	doe := z - era*146097
-	yoe := (doe - doe/1460 + doe/36524 - doe/146096) / 365
-	y := yoe + era*400
-	doy := doe - (365*yoe + yoe/4 - yoe/100)
-	mp := (5*doy + 2) / 153
-	d := doy - (153*mp+2)/5 + 1
-	m := mp + 3
-	if m > 12 {
-		m -= 12
-	}
-	if m <= 2 {
-		y++
-	}
+	d := temporal.EpochDaysToISODate(days)
 	wd := int((days%7 + 11) % 7)
 	return localTime{
-		year:        y,
-		month:       int(m),
-		day:         int(d),
+		year:        int64(d.Year),
+		month:       d.Month,
+		day:         d.Day,
 		weekday:     wd,
 		hour:        int(ms / 3600000),
 		minute:      int(ms / 60000 % 60),
@@ -349,7 +334,7 @@ func (fm *Formatter) num(n int64, w int) string {
 
 // weekYear returns the year of the locale's week at local time t, with weekday 0 for Sunday.
 func (fm *Formatter) weekYear(t int64, weekday int) int64 {
-	day := floorDiv(t, msPerDay)
+	day := temporal.FloorDiv(t, msPerDay)
 	if fm.f.calendar == "iso8601" {
 		_, y := temporal.EpochDaysToISODate(day).WeekOfYear()
 		return int64(y)
@@ -404,7 +389,7 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 		switch fm.f.calendar {
 		case "chinese", "dangi":
 			// Lunar year 1984 starts the 78th sexagenary cycle.
-			cycle := 78 + floorDiv(lt.relatedYear-1984, 60)
+			cycle := 78 + temporal.FloorDiv(lt.relatedYear-1984, 60)
 			return "era", fm.num(cycle, 1)
 		}
 		w := "a"

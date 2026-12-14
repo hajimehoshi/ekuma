@@ -5,6 +5,8 @@ package calendar
 
 import (
 	"slices"
+
+	"github.com/hajimehoshi/ekuma/internal/temporal"
 )
 
 // A system is the arithmetic of a calendar. Years are arithmetic years, months are ordinal
@@ -36,65 +38,30 @@ type system interface {
 }
 
 func floorDiv(a, b int64) int64 {
-	q := a / b
-	if (a%b != 0) && ((a < 0) != (b < 0)) {
-		q--
-	}
-	return q
+	return temporal.FloorDiv(a, b)
 }
 
 func floorMod(a, b int64) int64 {
-	return a - floorDiv(a, b)*b
+	return temporal.FloorMod(a, b)
 }
 
 // isoEpochDays returns the days from 1970-01-01 to the proleptic Gregorian date y-m-d.
 func isoEpochDays(y, m, d int64) int64 {
-	if m <= 2 {
-		y--
-	}
-	era := floorDiv(y, 400)
-	yoe := y - era*400
-	mp := (m + 9) % 12
-	doy := (153*mp+2)/5 + d - 1
-	doe := yoe*365 + yoe/4 - yoe/100 + doy
-	return era*146097 + doe - 719468
+	return temporal.ISODateToEpochDays(y, m, d)
 }
 
 // isoDate returns the proleptic Gregorian date of day d.
 func isoDate(d int64) (y int64, m, day int) {
-	z := d + 719468
-	era := floorDiv(z, 146097)
-	doe := z - era*146097
-	yoe := (doe - doe/1460 + doe/36524 - doe/146096) / 365
-	y = yoe + era*400
-	doy := doe - (365*yoe + yoe/4 - yoe/100)
-	mp := (5*doy + 2) / 153
-	day = int(doy - (153*mp+2)/5 + 1)
-	m = int(mp + 3)
-	if m > 12 {
-		m -= 12
-	}
-	if m <= 2 {
-		y++
-	}
-	return y, m, day
+	iso := temporal.EpochDaysToISODate(d)
+	return int64(iso.Year), iso.Month, iso.Day
 }
 
 func isISOLeapYear(y int64) bool {
-	return y%4 == 0 && (y%100 != 0 || y%400 == 0)
+	return temporal.IsISOLeapYear(y)
 }
 
 func isoDaysInMonth(y int64, m int) int {
-	switch m {
-	case 2:
-		if isISOLeapYear(y) {
-			return 29
-		}
-		return 28
-	case 4, 6, 9, 11:
-		return 30
-	}
-	return 31
+	return temporal.ISODaysInMonth(y, m)
 }
 
 // commonMonths is the ordinal of a system whose months are the 12 common months.

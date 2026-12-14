@@ -60,8 +60,8 @@ type ISODateTime struct {
 // MidnightTime is the result of MidnightTimeRecord.
 var MidnightTime = Time{}
 
-// floorDiv returns floor(a / b) for b > 0.
-func floorDiv(a, b int64) int64 {
+// FloorDiv returns floor(a / b) for b > 0.
+func FloorDiv(a, b int64) int64 {
 	q := a / b
 	if a%b < 0 {
 		q--
@@ -69,8 +69,8 @@ func floorDiv(a, b int64) int64 {
 	return q
 }
 
-// floorMod returns a modulo b for b > 0.
-func floorMod(a, b int64) int64 {
+// FloorMod returns a modulo b for b > 0.
+func FloorMod(a, b int64) int64 {
 	m := a % b
 	if m < 0 {
 		m += b
@@ -78,9 +78,24 @@ func floorMod(a, b int64) int64 {
 	return m
 }
 
+// floorDiv returns floor(a / b) for b > 0.
+func floorDiv(a, b int64) int64 {
+	return FloorDiv(a, b)
+}
+
+// floorMod returns a modulo b for b > 0.
+func floorMod(a, b int64) int64 {
+	return FloorMod(a, b)
+}
+
+// IsISOLeapYear reports whether year is a leap year in the ISO 8601 calendar.
+func IsISOLeapYear(year int64) bool {
+	return year%4 == 0 && (year%100 != 0 || year%400 == 0)
+}
+
 // isLeapYear reports whether year is a leap year in the ISO 8601 calendar.
 func isLeapYear(year int) bool {
-	return year%4 == 0 && (year%100 != 0 || year%400 == 0)
+	return IsISOLeapYear(int64(year))
 }
 
 // daysInYear returns the number of days in year.
@@ -91,11 +106,11 @@ func daysInYear(year int) int {
 	return 365
 }
 
-// isoDaysInMonth implements ISODaysInMonth.
-func isoDaysInMonth(year, month int) int {
+// ISODaysInMonth implements ISODaysInMonth.
+func ISODaysInMonth(year int64, month int) int {
 	switch month {
 	case 2:
-		if isLeapYear(year) {
+		if IsISOLeapYear(year) {
 			return 29
 		}
 		return 28
@@ -103,6 +118,11 @@ func isoDaysInMonth(year, month int) int {
 		return 30
 	}
 	return 31
+}
+
+// isoDaysInMonth implements ISODaysInMonth.
+func isoDaysInMonth(year, month int) int {
+	return ISODaysInMonth(int64(year), month)
 }
 
 // isValidISODate implements IsValidISODate.
@@ -126,20 +146,26 @@ func balanceISOYearMonth(year, month int64) (int64, int) {
 	return year + floorDiv(m, 12), int(floorMod(m, 12)) + 1
 }
 
-// isoDateToEpochDays implements ISODateToEpochDays for a month in any range and a day of
+// ISODateToEpochDays implements ISODateToEpochDays for a month in any range and a day of
 // any value.
-func isoDateToEpochDays(year, month, day int64) int64 {
+func ISODateToEpochDays(year, month, day int64) int64 {
 	y, m := balanceISOYearMonth(year, month)
 	// Days from 0000-03-01, with years starting in March so that the leap day is last.
 	if m <= 2 {
 		y--
 	}
-	era := floorDiv(y, 400)
+	era := FloorDiv(y, 400)
 	yoe := y - era*400
 	mp := (int64(m) + 9) % 12
 	doy := (153*mp+2)/5 + day - 1
 	doe := yoe*365 + yoe/4 - yoe/100 + doy
 	return era*146097 + doe - 719468
+}
+
+// isoDateToEpochDays implements ISODateToEpochDays for a month in any range and a day of
+// any value.
+func isoDateToEpochDays(year, month, day int64) int64 {
+	return ISODateToEpochDays(year, month, day)
 }
 
 // EpochDaysToISODate returns the ISO date of the day days after the epoch.

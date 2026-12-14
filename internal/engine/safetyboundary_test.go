@@ -895,7 +895,6 @@ var narrowingIntAllowlist = map[string]string{
 	"intl/calendar.gregorian.yearOf":            "bounded calendar year range",
 	"intl/calendar.hebrew.yearOf":               "bounded calendar year range",
 	"intl/calendar.indian.yearOf":               "bounded calendar year range",
-	"intl/calendar.isoDate":                     "bounded ISO date year/month/day range",
 	"intl/calendar.persian.yearOf":              "bounded calendar year range",
 	"intl/calendar.tabularHijri.yearOf":         "bounded calendar year range",
 	"intl/calendar.temporalCalendar.DateAdd":    "bounded Temporal calendar date range",

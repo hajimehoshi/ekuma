@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
-package reltime_test
+package intl_test
 
 import (
 	"strings"
 	"testing"
 
+	intlbuiltin "github.com/hajimehoshi/ekuma/internal/builtin/intl"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
-	"github.com/hajimehoshi/ekuma/internal/intl/reltime"
 )
 
-func TestReltimeBoundaryInvariants(t *testing.T) {
+func TestReltimePatternsInvariants(t *testing.T) {
 	locales := []locale.CLDR{
 		"en-US", "fr-FR", "es-ES", "ar-EG", "de-DE", "ja-JP",
 		"pl-PL", "ru-RU", "sl-SI", "sr-Cyrl-RS", "hi-IN", "zh-Hans-CN", "he-IL",
@@ -38,7 +38,7 @@ func TestReltimeBoundaryInvariants(t *testing.T) {
 	for _, loc := range locales {
 		for _, unit := range units {
 			for _, style := range styles {
-				ps := reltime.PatternsOf(loc, unit, style)
+				ps := intlbuiltin.RelTimePatternsOf(loc, unit, style)
 				for _, past := range []bool{false, true} {
 					for _, cat := range cats {
 						p := ps.Pattern(past, cat)
@@ -55,7 +55,6 @@ func TestReltimeBoundaryInvariants(t *testing.T) {
 						t.Errorf("%s/%s/%s Named(%q): ok=true with empty string", loc, unit, style, off)
 					}
 				}
-				// Verify end-to-end plural category -> pattern selection on boundary numbers.
 				for _, raw := range numericValues {
 					x := number.Parse(nil, raw)
 					s, e := number.FormatForPlural(loc, "standard", false, digits, x)
@@ -67,5 +66,8 @@ func TestReltimeBoundaryInvariants(t *testing.T) {
 				}
 			}
 		}
+	}
+	if got, ok := intlbuiltin.RelTimePatternsOf("en-US", "day", "long").Named("-1"); !ok || got != "yesterday" {
+		t.Errorf("en-US day -1: got (%q, %v), want (\"yesterday\", true)", got, ok)
 	}
 }

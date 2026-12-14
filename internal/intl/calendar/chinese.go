@@ -5,7 +5,6 @@ package calendar
 
 import (
 	_ "embed"
-	"encoding/binary"
 )
 
 // eastAsianYear is a year of the Chinese or Korean calendar, as ICU4X encodes it: bits 0 to 12
@@ -161,7 +160,7 @@ func simpleEastAsianYear(offset int64, relatedISO int) eastAsianYear {
 type eastAsian struct {
 	modern          []uint32
 	modernStart     int
-	projected       []byte
+	projected       string
 	historical      []uint32
 	historicalStart int
 	offset          int64
@@ -179,7 +178,7 @@ func initEastAsian(c eastAsian) eastAsian {
 //
 //go:generate go -C genprojection run .
 //go:embed chinaprojection.bin
-var chinaProjection []byte
+var chinaProjection string
 
 var (
 	chinese = initEastAsian(eastAsian{
@@ -206,7 +205,9 @@ func (c eastAsian) year(y int) eastAsianYear {
 		}
 		i -= len(c.modern)
 		if i < len(c.projected)/4 {
-			return eastAsianYear(binary.LittleEndian.Uint32(c.projected[4*i:]))
+			p := c.projected[4*i:]
+			v := uint32(p[0]) | uint32(p[1])<<8 | uint32(p[2])<<16 | uint32(p[3])<<24
+			return eastAsianYear(v)
 		}
 		return simpleEastAsianYear(c.offset, y)
 	}

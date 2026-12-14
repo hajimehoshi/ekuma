@@ -258,6 +258,9 @@ func decodeTailoring(data []byte) (t *tailoring, err error) {
 		t.reorder = append(t.reorder, uint32(u()))
 	}
 	count := int(u())
+	t.singles = make([]rune, 0, count)
+	t.singleEnds = make([]uint32, 0, count)
+	t.ces = make([]ce, 0, count)
 	runes := func() []rune {
 		n := int(u())
 		if n == 0 {

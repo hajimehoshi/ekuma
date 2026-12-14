@@ -116,18 +116,6 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value, sh
 	if usage == "search" {
 		resolvedTyp = "search"
 		coValues = func(string) []string { return []string{""} }
-	} else {
-		coRes := locale.ResolveLocale(cx, requested, defLocale, bestFit, []locale.ExtensionKey{
-			{
-				Key:       "co",
-				Option:    co,
-				HasOption: hasCo,
-				Values:    coValues,
-			},
-		})
-		if coRes.Values[0] != "" {
-			resolvedTyp = coRes.Values[0]
-		}
 	}
 	res := locale.ResolveLocale(cx, requested, defLocale, bestFit, []locale.ExtensionKey{
 		{
@@ -140,7 +128,10 @@ func createCollator(cx *engine.ExecutionContext, locales, opts storage.Value, sh
 			Key:       "kf",
 			Option:    kf,
 			HasOption: hasKf,
-			Values: func(l string) []string {
+			ValuesWithResolved: func(l string, resolved []string) []string {
+				if usage != "search" && resolved[0] != "" {
+					resolvedTyp = resolved[0]
+				}
 				d, _ := collate.Defaults(locale.DataLocale(l), resolvedTyp)
 				vs := []string{d}
 				for _, v := range []string{"false", "lower", "upper"} {
