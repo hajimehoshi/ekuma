@@ -181,7 +181,9 @@ func (cx *ExecutionContext) namespaceOwnKeys(o *storage.Object) []storage.PropKe
 	keys := make([]storage.PropKey, len(exports), n)
 	Copy(cx, keys, exports)
 	for _, k := range o.Shape().Keys() {
-		keys = append(keys, storage.NamedKey(k))
+		if k.Kind() == storage.KindSymbol && k.Class() != storage.ClassPrivateName {
+			keys = append(keys, storage.NamedKey(k))
+		}
 	}
 	return keys
 }

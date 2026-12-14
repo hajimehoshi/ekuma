@@ -268,14 +268,16 @@ func (p *parser) addPatternExports(pat ast.Pattern) {
 
 // parseDecoratedExport parses an export declaration that the decorators of its class precede.
 // The current token is the export keyword.
-func (p *parser) parseDecoratedExport(decorators []ast.Expr) ast.Stmt {
+func (p *parser) parseDecoratedExport(start int32, decorators []ast.Expr) ast.Stmt {
 	pos := p.t.start
 	s := p.parseExport()
 	var decl ast.Stmt
 	switch s := s.(type) {
 	case *ast.ExportNamedDecl:
+		s.StartOff = start
 		decl = s.Decl
 	case *ast.ExportDefaultDecl:
+		s.StartOff = start
 		decl = s.Decl
 	}
 	d, ok := decl.(*ast.ClassDecl)

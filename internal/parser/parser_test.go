@@ -3201,3 +3201,47 @@ func TestParsePollLargeTokensAndErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestDecoratedExportSpan(t *testing.T) {
+	tests := []struct {
+		name string
+		src  wtf8.String
+	}{
+		{
+			name: "named",
+			src:  "  @dec export class C {}",
+		},
+		{
+			name: "default",
+			src:  "  @dec export default class {}",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			prog := mustParse(t, tc.src, module)
+			if len(prog.Body) != 1 {
+				t.Fatalf("got %d statements, want 1", len(prog.Body))
+			}
+			stmt := prog.Body[0]
+			var cls *ast.Class
+			switch s := stmt.(type) {
+			case *ast.ExportNamedDecl:
+				cls = s.Decl.(*ast.ClassDecl).Class
+			case *ast.ExportDefaultDecl:
+				cls = s.Decl.(*ast.ClassDecl).Class
+			default:
+				t.Fatalf("unexpected statement %T", stmt)
+			}
+			if stmt.Start() != 2 {
+				t.Errorf("export Start() = %d, want 2", stmt.Start())
+			}
+			if len(cls.Decorators) != 1 {
+				t.Fatalf("got %d decorators, want 1", len(cls.Decorators))
+			}
+			if stmt.Start() > cls.Decorators[0].Start() {
+				t.Errorf("export Start() %d > decorator Start() %d", stmt.Start(), cls.Decorators[0].Start())
+			}
+		})
+	}
+}
+

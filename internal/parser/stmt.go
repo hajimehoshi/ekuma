@@ -105,7 +105,7 @@ func (p *parser) parseStatementInner(ctx stmtCtx) ast.Stmt {
 		}
 		decorators := p.parseDecorators()
 		if p.t.kind == tExport && p.atModuleTop() {
-			return p.parseDecoratedExport(decorators)
+			return p.parseDecoratedExport(start, decorators)
 		}
 		if p.t.kind != tClass {
 			p.unexpected()
