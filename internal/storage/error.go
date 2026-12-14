@@ -18,32 +18,36 @@ type Error struct {
 	// Value is the thrown value.
 	Value Value
 
-	msg string
+	sp   *Space
+	once sync.Once
+	msg  string
 }
 
 func (e *Error) Error() string {
+	e.once.Do(func() {
+		v := e.Value
+		if v.IsObject() {
+			if s, ok := DiagnosticDataProperty(v.o, e.sp.Key(KeyStack)); ok && s.IsString() {
+				e.msg = wtf8.ToValidUTF8(nil, s.ReadString())
+			} else if s, ok := errorStack(v); ok {
+				e.msg = wtf8.ToValidUTF8(nil, s)
+			} else if s, ok := DiagnosticDataProperty(v.o, e.sp.Key(KeyMessage)); ok && s.IsString() {
+				e.msg = wtf8.ToValidUTF8(nil, s.ReadString())
+			} else {
+				e.msg = "uncaught exception"
+			}
+		} else {
+			e.msg = "uncaught " + DisplayString(v)
+		}
+	})
 	return e.msg
 }
 
 // ErrorOf returns the Go error for the thrown value v.
 func (sp *Space) ErrorOf(v Value) *Error {
-	var msg string
-	if v.IsObject() {
-		if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyStack)); ok && s.IsString() {
-			msg = wtf8.ToValidUTF8(nil, s.ReadString())
-		} else if s, ok := errorStack(v); ok {
-			msg = wtf8.ToValidUTF8(nil, s)
-		} else if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyMessage)); ok && s.IsString() {
-			msg = wtf8.ToValidUTF8(nil, s.ReadString())
-		} else {
-			msg = "uncaught exception"
-		}
-	} else {
-		msg = "uncaught " + DisplayString(v)
-	}
 	return &Error{
 		Value: v,
-		msg:   msg,
+		sp:    sp,
 	}
 }
 

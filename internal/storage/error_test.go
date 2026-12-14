@@ -5,6 +5,7 @@ package storage_test
 
 import (
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -24,5 +25,37 @@ func TestStackClipping(t *testing.T) {
 	}
 	if got := storage.FormatStack(nil, "abc😀", "message", 5); got != "abc" {
 		t.Errorf("clipped name = %q", got)
+	}
+}
+
+func TestErrorOfLazy(t *testing.T) {
+	r := storage.NewTestArrayRealm()
+	d := storage.NewErrorData("Error", "boom")
+	v := storage.NewErrorObjectForTest(r, d)
+
+	err := r.Space.ErrorOf(v)
+	if !d.Pending() {
+		t.Error("ErrorOf eagerly materialized ErrorData")
+	}
+
+	const goroutines = 8
+	results := make([]string, goroutines)
+	var wg sync.WaitGroup
+	wg.Add(goroutines)
+	for i := range goroutines {
+		go func(i int) {
+			defer wg.Done()
+			results[i] = err.Error()
+		}(i)
+	}
+	wg.Wait()
+
+	if d.Pending() {
+		t.Error("ErrorData still pending after Error()")
+	}
+	for i, got := range results {
+		if got != "Error: boom" {
+			t.Errorf("goroutine %d: got %q, want %q", i, got, "Error: boom")
+		}
 	}
 }

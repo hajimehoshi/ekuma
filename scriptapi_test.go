@@ -3152,3 +3152,35 @@ func TestShadowRealmStringOwnership(t *testing.T) {
 		}
 	}
 }
+
+func TestScriptErrorConcurrentError(t *testing.T) {
+	var vm ekuma.VM
+	_, err := runScript(t.Context(), &vm, "throw.js", `function boom() { throw new Error("kaboom"); } boom();`)
+	se, ok := errors.AsType[*ekuma.ScriptError](err)
+	if !ok {
+		t.Fatalf("got %v, want *ScriptError", err)
+	}
+
+	const goroutines = 8
+	results := make([]string, goroutines)
+	var wg sync.WaitGroup
+	wg.Add(goroutines)
+	for i := range goroutines {
+		go func(i int) {
+			defer wg.Done()
+			results[i] = se.Error()
+		}(i)
+	}
+	wg.Wait()
+
+	stackVal, err := se.Value.Get(t.Context(), "stack")
+	if err != nil {
+		t.Fatalf("Get(stack): %v", err)
+	}
+	want := stackVal.String()
+	for i, got := range results {
+		if got != want {
+			t.Errorf("goroutine %d: got %q, want %q", i, got, want)
+		}
+	}
+}

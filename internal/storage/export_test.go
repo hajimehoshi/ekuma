@@ -150,3 +150,13 @@ const (
 	PinnedSlots         = pinnedSlots
 	PrimitiveStringRoot = primitiveStringRoot
 )
+
+func (d *ErrorData) Pending() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.pending
+}
+
+func NewErrorObjectForTest(r *RealmPart, d *ErrorData) Value {
+	return ObjectValue(NewObjectWithState(r.shapes.object, ClassError, d))
+}

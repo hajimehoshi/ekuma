@@ -23,7 +23,7 @@ import (
 var nilPollAllowlist = map[string]string{
 	"wtf8.DisplayUTF8":                               "bounded to maxDisplayBytes (1 KiB)",
 	"bytecode.disassembler.position":                 "debug bytecode disassembler",
-	"storage.Space.ErrorOf":                          "context-free public Go API (ScriptError.Error)",
+	"storage.Error.Error":                            "context-free public Go API (ScriptError.Error)",
 	"storage.displayBigInt":                          "bounded to maxDisplayBigIntBits",
 	"storage.IsCanonicalNumericString":               "bounded numeric property key string",
 	"quiet.isWellFormedBounded":                      "bounded to maxRegExpKernelBytes (64 KiB)",
