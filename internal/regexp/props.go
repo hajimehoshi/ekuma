@@ -153,25 +153,40 @@ type stringPropData struct {
 
 var (
 	propCache           = map[string]charSet{}
-	propCacheMu         sync.Mutex
+	propCacheMu         sync.RWMutex
 	stringPropCache     = map[string][][]rune{}
 	stringPropDataCache = map[stringPropKey]*stringPropData{}
-	stringPropCacheMu   sync.Mutex
+	stringPropCacheMu   sync.RWMutex
 )
+
+func getCachedProperty(key string) (charSet, bool) {
+	propCacheMu.RLock()
+	defer propCacheMu.RUnlock()
+	s, ok := propCache[key]
+	return s, ok
+}
+
+func putCachedProperty(key string, s charSet) charSet {
+	propCacheMu.Lock()
+	defer propCacheMu.Unlock()
+	if existing, ok := propCache[key]; ok {
+		return existing
+	}
+	propCache[key] = s
+	return s
+}
 
 // lookupProperty returns the characters of \p{name=value}, or of \p{name} when value is empty.
 func lookupProperty(name, value string) (charSet, bool) {
 	key := name + "=" + value
-	propCacheMu.Lock()
-	defer propCacheMu.Unlock()
-	if s, ok := propCache[key]; ok {
+	if s, ok := getCachedProperty(key); ok {
 		return s, true
 	}
 	s, ok := computeProperty(name, value)
-	if ok {
-		propCache[key] = s
+	if !ok {
+		return nil, false
 	}
-	return s, ok
+	return putCachedProperty(key, s), true
 }
 
 func computeProperty(name, value string) (charSet, bool) {
@@ -256,6 +271,40 @@ func script(value string, extensions bool) (charSet, bool) {
 	return s, true
 }
 
+func getCachedStringPropertyData(key stringPropKey) (*stringPropData, bool) {
+	stringPropCacheMu.RLock()
+	defer stringPropCacheMu.RUnlock()
+	data, ok := stringPropDataCache[key]
+	return data, ok
+}
+
+func getCachedRawStringProperty(name string) ([][]rune, bool) {
+	stringPropCacheMu.RLock()
+	defer stringPropCacheMu.RUnlock()
+	raw, ok := stringPropCache[name]
+	return raw, ok
+}
+
+func putCachedRawStringProperty(name string, raw [][]rune) [][]rune {
+	stringPropCacheMu.Lock()
+	defer stringPropCacheMu.Unlock()
+	if existing, ok := stringPropCache[name]; ok {
+		return existing
+	}
+	stringPropCache[name] = raw
+	return raw
+}
+
+func putCachedStringPropertyData(key stringPropKey, data *stringPropData) *stringPropData {
+	stringPropCacheMu.Lock()
+	defer stringPropCacheMu.Unlock()
+	if existing, ok := stringPropDataCache[key]; ok {
+		return existing
+	}
+	stringPropDataCache[key] = data
+	return data
+}
+
 // lookupStringPropertyData returns the precomputed characters and sorted multi-rune strings of
 // the property of strings name. The caller must not modify the returned data.
 func lookupStringPropertyData(name string, folded bool) (*stringPropData, bool) {
@@ -266,15 +315,12 @@ func lookupStringPropertyData(name string, folded bool) (*stringPropData, bool) 
 		name:   name,
 		folded: folded,
 	}
-	stringPropCacheMu.Lock()
-	defer stringPropCacheMu.Unlock()
-	if data, ok := stringPropDataCache[key]; ok {
+	if data, ok := getCachedStringPropertyData(key); ok {
 		return data, true
 	}
-	raw, ok := stringPropCache[name]
+	raw, ok := getCachedRawStringProperty(name)
 	if !ok {
-		raw = computeStringProperty(name)
-		stringPropCache[name] = raw
+		raw = putCachedRawStringProperty(name, computeStringProperty(name))
 	}
 	v := classValue{}
 	for _, s := range raw {
@@ -319,8 +365,7 @@ func lookupStringPropertyData(name string, folded bool) (*stringPropData, bool) 
 		totalRunes: totalRunes,
 		hasEmpty:   hasEmpty,
 	}
-	stringPropDataCache[key] = data
-	return data, true
+	return putCachedStringPropertyData(key, data), true
 }
 
 func computeStringProperty(name string) [][]rune {

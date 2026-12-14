@@ -460,6 +460,7 @@ func replaceRegExp(q Context, r *storage.Object, re *regexp.Regexp, s storage.Va
 	}
 	if q.discard {
 		for pos <= len(text) {
+			m.SetASCII(text, true)
 			caps, err = re.Match(q.realm, m, text, pos)
 			if err != nil {
 				return storage.Undefined, false
@@ -478,6 +479,7 @@ func replaceRegExp(q Context, r *storage.Object, re *regexp.Regexp, s storage.Va
 		return storage.Undefined, true
 	}
 	if pos <= len(text) {
+		m.SetASCII(text, true)
 		caps, err = re.Match(q.realm, m, text, pos)
 		if err != nil {
 			return storage.Undefined, false
@@ -507,6 +509,7 @@ func replaceRegExp(q Context, r *storage.Object, re *regexp.Regexp, s storage.Va
 		if pos > len(text) {
 			break
 		}
+		m.SetASCII(text, true)
 		caps, err = re.Match(q.realm, m, text, pos)
 		if err != nil {
 			return storage.Undefined, false
@@ -822,6 +825,7 @@ func replaceRegExpSubst(q Context, r *storage.Object, re *regexp.Regexp, s stora
 			if pos > len(text) {
 				break
 			}
+			m.SetASCII(text, true)
 			caps, err = re.Match(q.realm, m, text, pos)
 			if err != nil {
 				return storage.Undefined, false
@@ -862,6 +866,7 @@ func replaceRegExpSubst(q Context, r *storage.Object, re *regexp.Regexp, s stora
 		if pos > len(text) {
 			break
 		}
+		m.SetASCII(text, true)
 		caps, err = re.Match(q.realm, m, text, pos)
 		if err != nil {
 			return storage.Undefined, false
@@ -971,6 +976,7 @@ func StringMatchKernel(q Context, this, pat storage.Value) (storage.Value, bool)
 	var out []storage.Value
 	var lastMatch storage.LegacyRegExpMatch
 	for pos := 0; pos <= size; {
+		m.SetASCII(text, ascii)
 		caps, err := re.Match(q.realm, m, text, pos)
 		if err != nil {
 			return storage.Undefined, false

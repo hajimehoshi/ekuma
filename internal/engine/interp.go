@@ -216,6 +216,9 @@ func putIdleStack(s []storage.Value) {
 // maxIdleStack is the number of stack slots that the stack keeps between calls into the engine.
 const maxIdleStack = 1 << 16
 
+// maxIdleFrames is the largest capacity of ag.frames and ag.natives kept when idle.
+const maxIdleFrames = 256
+
 // releaseStack gives up the stack when nothing uses it and it has initialStackSize slots.
 // Otherwise, it moves the values in use to a smaller stack, of at least initialStackSize slots,
 // when the stack is larger than maxIdleStack.
@@ -263,8 +266,16 @@ func (ag *agent) clearStale() {
 		ag.stackHigh = ag.sp
 	}
 	n := len(ag.frames)
-	clear(ag.frames[n:min(ag.framesHigh, cap(ag.frames))])
-	ag.framesHigh = n
+	if n == 0 && cap(ag.frames) > maxIdleFrames {
+		ag.frames = nil
+		ag.framesHigh = 0
+	} else {
+		clear(ag.frames[n:min(ag.framesHigh, cap(ag.frames))])
+		ag.framesHigh = n
+	}
+	if len(ag.natives) == 0 && cap(ag.natives) > maxIdleFrames {
+		ag.natives = nil
+	}
 }
 
 // appendFrame appends a frame whose fields the caller must initialize. The frames have room for

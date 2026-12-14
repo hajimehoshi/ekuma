@@ -231,3 +231,34 @@ func TestPrivateShapeShrinksOnDelete(t *testing.T) {
 		t.Errorf("private shape Order cap = %d after deleting all keys, want < 100", got)
 	}
 }
+
+// TestIdleFramesAndNativesShrink tests that oversized JS frame and native call stacks are
+// released once execution unwinds back to idle.
+func TestIdleFramesAndNativesShrink(t *testing.T) {
+	cx := newTestContext(t)
+	if _, err := runScript(cx, "deep-js", `
+		function rec(n) { return n <= 0 ? 0 : 1 + rec(n - 1); }
+		rec(600);
+	`); err != nil {
+		t.Fatalf("runScript(deep-js): %v", err)
+	}
+	if fc, _ := engine.FrameCaps(cx); fc > 256 {
+		t.Errorf("idle frames cap = %d after deep recursion, want <= 256", fc)
+	}
+
+	var self *storage.Object
+	fn := cx.NewFunction("deepNative", func(cx *engine.ExecutionContext, _ storage.Value, args []storage.Value) storage.Value {
+		n := int(args[0].Number())
+		if n <= 0 {
+			return storage.Number(0)
+		}
+		return cx.Call(self, storage.Undefined, storage.Number(float64(n-1)))
+	})
+	self = fn.Object()
+	if _, err := cx.HostCall(fn, storage.Undefined, []storage.Value{storage.Number(400)}); err != nil {
+		t.Fatalf("HostCall(deepNative): %v", err)
+	}
+	if _, nc := engine.FrameCaps(cx); nc > 256 {
+		t.Errorf("idle natives cap = %d after deep native recursion, want <= 256", nc)
+	}
+}

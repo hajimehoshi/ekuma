@@ -21,6 +21,9 @@ var ErrStackOverflow = errors.New("regexp: backtrack stack overflow")
 // defaultMaxStack is the maximum number of backtracking stack frames.
 const defaultMaxStack = 2 << 20
 
+// maxIdleStack is the largest backtracking stack capacity retained between matches.
+const maxIdleStack = 4096
+
 // Positions.
 //
 // The matcher works on the bytes of the WTF-8 subject. A position is a byte offset, except
@@ -77,6 +80,15 @@ type Matcher struct {
 
 	// order is scratch space for sorting capture endpoints on non-ASCII subjects with multiple captures.
 	order []int
+
+	// capsLow records which capture endpoints in caps sit on the low surrogate of a 4-byte
+	// sequence, so [Matcher.Span] needs no reference to the subject string after match returns.
+	capsLow []bool
+
+	// lastSubject fingerprint used by [Matcher.HasLastSubject] without pinning the subject string.
+	lastLen   int
+	lastFirst byte
+	lastLast  byte
 }
 
 const pollInterval = 1 << 14
@@ -125,7 +137,28 @@ func (re *Regexp) FindBeforeEnd(poller poll.Poller, m *Matcher, s wtf8.String, s
 	return re.match(poller, m, s, start, maxStart, false)
 }
 
+func (m *Matcher) release() {
+	m.s = ""
+	m.asciiS = ""
+	m.lastS = ""
+	if cap(m.stack) > maxIdleStack {
+		m.stack = nil
+	}
+}
+
+func (m *Matcher) recordLastSubject(s wtf8.String) {
+	m.lastLen = len(s)
+	if len(s) > 0 {
+		m.lastFirst = s[0]
+		m.lastLast = s[len(s)-1]
+	} else {
+		m.lastFirst = 0
+		m.lastLast = 0
+	}
+}
+
 func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, maxStart int, sticky bool) ([]int, error) {
+	defer m.release()
 	prog := re.prog
 	m.s = s
 	m.overflow = false
@@ -633,6 +666,7 @@ func countUnits(s wtf8.String) int {
 }
 
 func (m *Matcher) results() []int {
+	m.recordLastSubject(m.s)
 	n := len(m.caps)
 	if !m.ascii || cap(m.out) < n || n > pollInterval {
 		return m.resultsSlow()
@@ -669,11 +703,18 @@ func (m *Matcher) resultsSlow() []int {
 		}
 		return m.out
 	}
+	if cap(m.capsLow) < n {
+		m.capsLow = make([]bool, n)
+	}
+	m.capsLow = m.capsLow[:n]
 	if n == 2 {
 		if m.caps[0] < 0 || m.caps[1] < 0 {
 			m.out[0], m.out[1] = -1, -1
+			m.capsLow[0], m.capsLow[1] = false, false
 			return m.out
 		}
+		m.capsLow[0] = m.isMiddle(m.caps[0])
+		m.capsLow[1] = m.isMiddle(m.caps[1])
 		m.out[0] = m.unitIndex(m.caps[0])
 		m.out[1] = m.unitIndex(m.caps[1])
 		return m.out
@@ -693,6 +734,7 @@ func (m *Matcher) resultsNonASCIIMany() []int {
 		}
 		if m.caps[i] < 0 || m.caps[i+1] < 0 {
 			m.out[i], m.out[i+1] = -1, -1
+			m.capsLow[i], m.capsLow[i+1] = false, false
 			continue
 		}
 		m.order = append(m.order, i, i+1)
@@ -705,9 +747,10 @@ func (m *Matcher) resultsNonASCIIMany() []int {
 	})
 	idx0 := m.order[0]
 	p0 := m.caps[idx0]
+	m.capsLow[idx0] = m.isMiddle(p0)
 	u0 := m.unitIndex(p0)
 	m.out[idx0] = u0
-	prevP, prevOut := p0, u0
+	prevP, prevOut, prevLow := p0, u0, m.capsLow[idx0]
 	curByte, curUnit := m.last.Byte, m.last.Unit
 	s := m.s
 	for k := 1; k < len(m.order); k++ {
@@ -718,6 +761,7 @@ func (m *Matcher) resultsNonASCIIMany() []int {
 		p := m.caps[idx]
 		if p == prevP {
 			m.out[idx] = prevOut
+			m.capsLow[idx] = prevLow
 			continue
 		}
 		q, middle := p, m.isMiddle(p)
@@ -733,15 +777,19 @@ func (m *Matcher) resultsNonASCIIMany() []int {
 			out++
 		}
 		m.out[idx] = out
-		prevP, prevOut = p, out
+		m.capsLow[idx] = middle
+		prevP, prevOut, prevLow = p, out, middle
 	}
 	m.lastS, m.last = s, wtf8.Pos{Unit: curUnit, Byte: curByte}
 	return m.out
 }
 
-// HasLastSubject reports whether s is the subject of the last match held by m.
+// HasLastSubject reports whether s matches the subject of the last match held by m.
 func (m *Matcher) HasLastSubject(s wtf8.String) bool {
-	return m.s == s
+	if len(s) != m.lastLen {
+		return false
+	}
+	return len(s) == 0 || s[0] == m.lastFirst && s[len(s)-1] == m.lastLast
 }
 
 // Span returns the positions in the subject of the start and the end of the capture i of the last
@@ -754,7 +802,7 @@ func (m *Matcher) Span(i int) (start, end wtf8.Pos) {
 // the middle of a four-byte sequence is its low surrogate.
 func (m *Matcher) position(k int) wtf8.Pos {
 	pos, unit := m.caps[k], m.out[k]
-	if m.isMiddle(pos) {
+	if !m.ascii && k < len(m.capsLow) && m.capsLow[k] {
 		return wtf8.Pos{Unit: unit, Byte: pos - 2, Low: true}
 	}
 	return wtf8.Pos{Unit: unit, Byte: pos}
@@ -1134,12 +1182,7 @@ func (m *Matcher) run(prog *program, pos int) bool {
 				pc, pos = int(start.x), f.pos
 			case fStar:
 				// Give back one character.
-				var p int
-				if m.ascii {
-					p = f.pos - 1
-				} else {
-					_, p = m.prev(f.pos, uni)
-				}
+				_, p := m.prev(f.pos, uni)
 				if p > f.n {
 					if !m.push(frame{kind: fStar, pc: f.pc, pos: p, n: f.n}) {
 						continue
@@ -1324,12 +1367,14 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			pc = int(in.x)
 		case iSplit:
 			if !m.push(frame{kind: fChoice, pc: in.y, pos: pos}) {
+				m.steps = steps
 				return false
 			}
 			pc = int(in.x)
 		case iSave:
 			if old := m.caps[in.n]; old != pos {
 				if !m.push(frame{kind: fCap, n: int(in.n), pos: old}) {
+					m.steps = steps
 					return false
 				}
 				m.caps[in.n] = pos
@@ -1376,6 +1421,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 		case iLookStart:
 			m.looks = append(m.looks, len(m.stack))
 			if !m.push(frame{kind: fLook, pc: int32(pc), pos: pos}) {
+				m.steps = steps
 				return false
 			}
 			pc++
@@ -1385,13 +1431,16 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			start := &insts[in.x]
 			pos = m.stack[mark].pos
 			if start.neg {
+				m.steps = steps
 				m.unwind(mark)
+				steps = m.steps
 				goto fail
 			}
 			out := mark
 			for i, f := range m.stack[mark+1:] {
 				if i > 0 && i&(pollInterval-1) == 0 {
 					m.poll()
+					steps = m.steps
 				}
 				if f.kind == fCap || f.kind == fReg {
 					m.stack[out] = f
@@ -1402,6 +1451,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			pc = int(start.x)
 		case iRepStart:
 			if !m.setReg(int(in.n), 0) {
+				m.steps = steps
 				return false
 			}
 			pc++
@@ -1414,22 +1464,30 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				pc++
 			case in.greedy:
 				if !m.push(frame{kind: fChoice, pc: in.x, pos: pos}) {
+					m.steps = steps
 					return false
 				}
 				pc++
 			default:
 				if !m.push(frame{kind: fChoice, pc: int32(pc + 1), pos: pos}) {
+					m.steps = steps
 					return false
 				}
 				pc = int(in.x)
 			}
 		case iRepBody:
-			if !m.markIteration(in, pos) {
+			m.steps = steps
+			ok := m.markIteration(in, pos)
+			steps = m.steps
+			if !ok {
 				return false
 			}
 			pc++
 		case iRepEnd:
-			if !m.repEnd(in, pos) {
+			m.steps = steps
+			ok := m.repEnd(in, pos)
+			steps = m.steps
+			if !ok {
 				goto fail
 			}
 			pc = int(in.x)
@@ -1931,11 +1989,29 @@ func (m *Matcher) backref(prog *program, in *inst, pos int, uni bool) (int, bool
 	if !in.fold && !in.back && !m.isMiddle(start) && !m.isMiddle(end) && !m.isMiddle(pos) &&
 		!endsWithHighSurrogate(s[start:end]) && !startsWithLowSurrogate(s[start:end]) {
 		// Whole characters compare equal exactly when their bytes do.
-		m.steps -= end - start
-		if strings.HasPrefix(string(s[pos:]), string(s[start:end])) {
-			return pos + end - start, true
+		n := end - start
+		if pos+n > len(s) {
+			return 0, false
 		}
-		return 0, false
+		if n <= scanChunk {
+			if m.steps -= n; m.steps <= 0 {
+				m.poll()
+			}
+			if s[pos:pos+n] == s[start:end] {
+				return pos + n, true
+			}
+			return 0, false
+		}
+		for off := 0; off < n; off += scanChunk {
+			chunk := min(n-off, scanChunk)
+			if m.steps -= chunk; m.steps <= 0 {
+				m.poll()
+			}
+			if s[pos+off:pos+off+chunk] != s[start+off:start+off+chunk] {
+				return 0, false
+			}
+		}
+		return pos + n, true
 	}
 	canon := canonUCS2
 	if uni {

@@ -805,3 +805,8 @@ func SetMaxStackSlots(cx *ExecutionContext, n int) {
 func StackState(cx *ExecutionContext) (stackLen, stackHigh int) {
 	return len(cx.stack), cx.stackHigh
 }
+
+// FrameCaps returns the backing capacities of cx's JS frame and native call stacks.
+func FrameCaps(cx *ExecutionContext) (framesCap, nativesCap int) {
+	return cap(cx.frames), cap(cx.natives)
+}
