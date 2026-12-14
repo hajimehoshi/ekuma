@@ -23,7 +23,6 @@ import (
 	"go/format"
 	"io"
 	"log"
-	"net/http"
 	"os"
 	"path"
 	"regexp"
@@ -38,9 +37,11 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 )
 
-const xmlVersion = "48.2"
-
-const xmlURL = "https://unicode.org/Public/cldr/" + xmlVersion + "/cldr-common-" + xmlVersion + ".zip"
+const (
+	xmlVersion = "48.2"
+	xmlURL     = "https://unicode.org/Public/cldr/" + xmlVersion + "/cldr-common-" + xmlVersion + ".zip"
+	xmlSHA256  = "d2844f9dbf6124d11a7b047f5381a467902d82a673be3d658f4c0791ffa0b83b"
+)
 
 var zipFile = flag.String("zip", "", "read the XML release of CLDR from this file instead of downloading it")
 
@@ -54,22 +55,6 @@ const lastRegularPrimary = 0xFB10
 // trailing weights follow it.
 const hanEnd = 0xFBBF
 
-func get(url string) []byte {
-	resp, err := http.Get(url)
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		log.Fatalf("%s: %s", url, resp.Status)
-	}
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		log.Fatal(err)
-	}
-	return b
-}
-
 // release holds the files of the XML release that the program reads.
 type release struct {
 	allkeys    []byte
@@ -80,13 +65,14 @@ type release struct {
 
 func readRelease() *release {
 	var b []byte
+	var err error
 	if *zipFile != "" {
-		var err error
-		if b, err = os.ReadFile(*zipFile); err != nil {
-			log.Fatal(err)
-		}
+		b, err = os.ReadFile(*zipFile)
 	} else {
-		b = get(xmlURL)
+		b, err = datafile.ReadURL(xmlURL, xmlSHA256)
+	}
+	if err != nil {
+		log.Fatal(err)
 	}
 	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
 	if err != nil {
@@ -1174,7 +1160,7 @@ func parseSet(s string) []rune {
 }
 
 func nfd(s string) []rune {
-	return []rune(unorm.String(unorm.NFD, s, nil))
+	return []rune(unorm.String(nil, unorm.NFD, s))
 }
 
 // tailoringSource is the rules of a tailoring by its locale file and type.

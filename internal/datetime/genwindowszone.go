@@ -10,18 +10,16 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/xml"
 	"fmt"
 	"go/format"
-	"io"
 	"log"
 	"maps"
-	"net/http"
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/hajimehoshi/ekuma/internal/unicode/datafile"
 )
 
 const release = "release-49"
@@ -32,20 +30,9 @@ const url = "https://raw.githubusercontent.com/unicode-org/cldr/" + release + "/
 const sum = "5f902f94106a396cb7774f0b0e1ca4dfecb686494045350c0b4935d378e3913b"
 
 func main() {
-	resp, err := http.Get(url)
+	b, err := datafile.ReadURL(url, sum)
 	if err != nil {
 		log.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		log.Fatalf("%s: %s", url, resp.Status)
-	}
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		log.Fatal(err)
-	}
-	if s := sha256.Sum256(b); hex.EncodeToString(s[:]) != sum {
-		log.Fatalf("%s: unexpected SHA-256 %x", url, s)
 	}
 
 	var doc struct {

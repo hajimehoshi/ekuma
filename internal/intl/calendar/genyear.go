@@ -11,18 +11,17 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"go/format"
 	"io"
 	"log"
 	"math/bits"
-	"net/http"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/hajimehoshi/ekuma/internal/unicode/datafile"
 )
 
 const (
@@ -35,21 +34,9 @@ const (
 )
 
 func get(url, wantSHA256 string) []byte {
-	resp, err := http.Get(url)
+	b, err := datafile.ReadURL(url, wantSHA256)
 	if err != nil {
 		log.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		log.Fatalf("%s: %s", url, resp.Status)
-	}
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		log.Fatal(err)
-	}
-	sum := sha256.Sum256(b)
-	if hex.EncodeToString(sum[:]) != wantSHA256 {
-		log.Fatalf("%s: unexpected SHA-256 %x", url, sum)
 	}
 	return b
 }

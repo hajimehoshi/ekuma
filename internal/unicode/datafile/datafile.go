@@ -7,10 +7,20 @@ package datafile
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"unicode"
+)
+
+var (
+	// ErrInvalidSHA256 reports a malformed or empty expected SHA-256 digest.
+	ErrInvalidSHA256 = errors.New("datafile: invalid SHA-256 digest")
+	// ErrHTTPStatus reports a non-200 HTTP response status.
+	ErrHTTPStatus = errors.New("datafile: unexpected HTTP status")
+	// ErrChecksumMismatch reports a response body whose SHA-256 digest does not match.
+	ErrChecksumMismatch = errors.New("datafile: SHA-256 mismatch")
 )
 
 // UnicodeVersion is the Unicode version shipped by the Go release in go.mod.
@@ -34,7 +44,7 @@ func ReadICU(path string) ([]byte, error) {
 		return nil, fmt.Errorf("no ICU checksum for %s", path)
 	}
 	url := "https://raw.githubusercontent.com/unicode-org/icu/release-" + ICUVersion + "/" + path
-	return read(url, want)
+	return ReadURL(url, want)
 }
 
 var unicodeChecksums = map[string]string{
@@ -66,25 +76,43 @@ func ReadUnicode(path string) ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("no Unicode checksum for %s", path)
 	}
-	return read("https://www.unicode.org/Public/"+UnicodeVersion+"/"+path, want)
+	return ReadURL("https://www.unicode.org/Public/"+UnicodeVersion+"/"+path, want)
 }
 
-func read(url, want string) ([]byte, error) {
+func validSHA256(s string) bool {
+	if len(s) != sha256.Size*2 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// ReadURL fetches url over HTTP and verifies its body against wantSHA256.
+func ReadURL(url, wantSHA256 string) ([]byte, error) {
+	if !validSHA256(wantSHA256) {
+		return nil, fmt.Errorf("%s: %w %q", url, ErrInvalidSHA256, wantSHA256)
+	}
 	resp, err := http.Get(url)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: %s", url, resp.Status)
+		return nil, fmt.Errorf("%s: %w: %s", url, ErrHTTPStatus, resp.Status)
 	}
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
 	}
 	sum := sha256.Sum256(b)
-	if hex.EncodeToString(sum[:]) != want {
-		return nil, fmt.Errorf("%s: unexpected SHA-256 %x", url, sum)
+	got := hex.EncodeToString(sum[:])
+	if got != wantSHA256 {
+		return nil, fmt.Errorf("%s: %w: got %s, want %s", url, ErrChecksumMismatch, got, wantSHA256)
 	}
 	return b, nil
 }

@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: 0BSD
+// SPDX-FileCopyrightText: 2026 Hajime Hoshi
+
+package datafile_test
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/hajimehoshi/ekuma/internal/unicode/datafile"
+)
+
+func TestReadURL(t *testing.T) {
+	body := []byte("unicode data payload")
+	sum := sha256.Sum256(body)
+	validHash := hex.EncodeToString(sum[:])
+	wrongHash := strings.Repeat("0", 64)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/notfound" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+
+	got, err := datafile.ReadURL(srv.URL+"/ok", validHash)
+	if err != nil {
+		t.Fatalf("ReadURL valid: %v", err)
+	}
+	if !bytes.Equal(got, body) {
+		t.Errorf("ReadURL valid = %q, want %q", got, body)
+	}
+
+	for _, tc := range []struct {
+		name string
+		path string
+		hash string
+		want error
+	}{
+		{
+			name: "mismatched sha256",
+			path: "/ok",
+			hash: wrongHash,
+			want: datafile.ErrChecksumMismatch,
+		},
+		{
+			name: "empty sha256",
+			path: "/ok",
+			hash: "",
+			want: datafile.ErrInvalidSHA256,
+		},
+		{
+			name: "short sha256",
+			path: "/ok",
+			hash: "deadbeef",
+			want: datafile.ErrInvalidSHA256,
+		},
+		{
+			name: "uppercase sha256",
+			path: "/ok",
+			hash: strings.ToUpper(validHash),
+			want: datafile.ErrInvalidSHA256,
+		},
+		{
+			name: "non-hex sha256",
+			path: "/ok",
+			hash: strings.Repeat("g", 64),
+			want: datafile.ErrInvalidSHA256,
+		},
+		{
+			name: "non-200 status",
+			path: "/notfound",
+			hash: validHash,
+			want: datafile.ErrHTTPStatus,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := datafile.ReadURL(srv.URL+tc.path, tc.hash)
+			if !errors.Is(err, tc.want) {
+				t.Errorf("ReadURL(%s, %q) err = %v, want %v", tc.path, tc.hash, err, tc.want)
+			}
+		})
+	}
+}

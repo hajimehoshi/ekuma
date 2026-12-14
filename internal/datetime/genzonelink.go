@@ -27,15 +27,18 @@ import (
 	"io"
 	"log"
 	"maps"
-	"net/http"
 	"os"
 	"slices"
 	"strings"
+
+	"github.com/hajimehoshi/ekuma/internal/unicode/datafile"
 )
 
-const version = "2026f"
-
-const url = "https://data.iana.org/time-zones/releases/tzdata" + version + ".tar.gz"
+const (
+	version = "2026f"
+	url     = "https://data.iana.org/time-zones/releases/tzdata" + version + ".tar.gz"
+	sum     = "01b4a91cec5167ed48c11e8ab78f2048cead78ce94b0cafcad0ae8c5a3044d3d"
+)
 
 // mainFiles are the files of the main data, whose links backzone overrides.
 var mainFiles = []string{
@@ -52,15 +55,11 @@ var mainFiles = []string{
 }
 
 func fetch() map[string][]byte {
-	resp, err := http.Get(url)
+	b, err := datafile.ReadURL(url, sum)
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		log.Fatalf("%s: %s", url, resp.Status)
-	}
-	gz, err := gzip.NewReader(resp.Body)
+	gz, err := gzip.NewReader(bytes.NewReader(b))
 	if err != nil {
 		log.Fatal(err)
 	}

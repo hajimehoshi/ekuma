@@ -23,7 +23,6 @@ import (
 	"io"
 	"log"
 	"maps"
-	"net/http"
 	"os"
 	"path"
 	"slices"
@@ -32,25 +31,39 @@ import (
 	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldrgen"
+	"github.com/hajimehoshi/ekuma/internal/unicode/datafile"
 )
 
 const (
 	jsonVersion = "49.0.0"
 	xmlVersion  = "49"
+	xmlURL      = "https://unicode.org/Public/cldr/" + xmlVersion + "/cldr-common-" + xmlVersion + ".zip"
+	xmlSHA256   = "78403d8d6fb1fed6e208bf9001bf5be00bb5abfd9f8110dae062bf49309d6a89"
 )
 
-const xmlURL = "https://unicode.org/Public/cldr/" + xmlVersion + "/cldr-common-" + xmlVersion + ".zip"
+var npmChecksums = map[string]string{
+	"cldr-core":              "085b1c7d83f00692505c79d575c21eea89534466eb3e70b455688851a45c87bc",
+	"cldr-bcp47":             "604927d276394a03d9907709bfd454460e270ba297e4b3d35939726e60ec80ab",
+	"cldr-numbers-full":      "753da9481ac5c0d0566a23ab89c3945d7e4cb1dae6f6d5a87c0329a8640e7593",
+	"cldr-units-full":        "682630b8d892ed5d7aacc072d56b4f7828a6ed919741f4d0bbac2396c39eef07",
+	"cldr-dates-full":        "3e194fae3317cfceb1548a223f849407d4f97c827015c1280ddd981eca4214a6",
+	"cldr-localenames-full":  "d00bafb534848f142b3645d6046be81a1094fb00e809cd2c519f5e031198ba11",
+	"cldr-misc-full":         "d0129e972402b1d6b32ab44c82c5a058c3f721bf61bf07b2b652c9444eba8821",
+	"cldr-cal-buddhist-full": "73afac1433ceeb40de6b6163ad69c08de0c9a0c95c9bcd2f8ccbdc9ad455bfe5",
+	"cldr-cal-chinese-full":  "6456fd29b64d12087bfcffc7aa5d7620f27f8b994e4fd9d4e7ad416ee70667bb",
+	"cldr-cal-coptic-full":   "78ae07ddbdde3a7bf74dce9732239aa5d22db5181bf64716e31bf758d2f8753e",
+	"cldr-cal-dangi-full":    "ca71dbc99d6c4f8e31917f5c5304bb7cb58d617f1eaccc4ebac755e1989d9af3",
+	"cldr-cal-ethiopic-full": "60666db38b168d5a413bf7f9ebc2e5e156ad5d867dd773e358a6427c0ebfac6c",
+	"cldr-cal-hebrew-full":   "32bbfceff4427d73fe680f1c298aa6594dfa93eb111546390ec2588d10488f8f",
+	"cldr-cal-indian-full":   "0ba0bdbbbe4c51a699386774e650f06d2ca088218a3e0fdff453637c30e0d3c6",
+	"cldr-cal-islamic-full":  "bcbf62dd904cfbd361924dd81de69a1a9aa39a7ac16a9eee3c3160ec5ad46aa2",
+	"cldr-cal-japanese-full": "13170348d29f14056c50734500a63147aa8c3b6fd5cc37d1138f819f5a064f9a",
+	"cldr-cal-persian-full":  "b4720cd56dda4a6891c167a3ffefd4a8450610389dea714f6583d73ab7c7f890",
+	"cldr-cal-roc-full":      "21615a5aa7175f4b9bcbf7e92df70a02bc68c75d78602419ddb693452c900a7e",
+}
 
-func get(url string) []byte {
-	resp, err := http.Get(url)
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		log.Fatalf("%s: %s", url, resp.Status)
-	}
-	b, err := io.ReadAll(resp.Body)
+func get(url, wantSHA256 string) []byte {
+	b, err := datafile.ReadURL(url, wantSHA256)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -59,8 +72,12 @@ func get(url string) []byte {
 
 // npmPackage returns the files of the cldr-json package name by their paths in the package.
 func npmPackage(name string) map[string][]byte {
+	want, ok := npmChecksums[name]
+	if !ok {
+		log.Fatalf("no SHA-256 checksum for %s", name)
+	}
 	url := "https://registry.npmjs.org/" + name + "/-/" + name + "-" + jsonVersion + ".tgz"
-	gz, err := gzip.NewReader(bytes.NewReader(get(url)))
+	gz, err := gzip.NewReader(bytes.NewReader(get(url, want)))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -92,7 +109,7 @@ var xmlZip []byte
 // xmlFiles returns the files of the XML release under the directory dir by their base names.
 func xmlFiles(dir string) map[string][]byte {
 	if xmlZip == nil {
-		xmlZip = get(xmlURL)
+		xmlZip = get(xmlURL, xmlSHA256)
 	}
 	b := xmlZip
 	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
