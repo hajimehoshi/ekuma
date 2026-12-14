@@ -155,6 +155,12 @@ func MaxValueSliceLen() int64 {
 	return maxDenseValueSliceLen
 }
 
+// MaxCollectionEntries returns the maximum number of live entries in a keyed collection.
+func MaxCollectionEntries() int {
+	const maxEntries = 1 << 24
+	return int(min(int64(maxEntries), MaxValueSliceLen()))
+}
+
 // MakeValues allocates a []Value slice of length n if 0 <= n <= MaxValueSliceLen.
 func MakeValues(n int64) ([]Value, bool) {
 	if n < 0 || n > maxDenseValueSliceLen {

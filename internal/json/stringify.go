@@ -6,7 +6,6 @@ package json
 import (
 	"strings"
 
-	"github.com/hajimehoshi/ekuma/internal/collection"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
@@ -140,7 +139,7 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 		w.hasProps = true
 		r := replacer.Object()
 		n := cx.LengthOfArrayLike(r)
-		limit := int64(collection.MaxEntries())
+		limit := int64(storage.MaxCollectionEntries())
 		seen := map[storage.PropKey]bool{}
 		for i := range n {
 			cx.PollStep()
@@ -305,6 +304,18 @@ func (w *writer) appendString(value storage.Value) {
 // serialize implements SerializeJSONProperty for the value of the property key of holder,
 // which is value. It reports false, having written nothing, when the result is undefined.
 func (w *writer) serialize(holder *storage.Object, key storage.PropKey, value storage.Value) bool {
+	resolved, raw, isRaw, ok := w.resolveValue(holder, key, value)
+	if !ok {
+		return false
+	}
+	w.writeResolved(resolved, raw, isRaw)
+	return true
+}
+
+// resolveValue resolves a property value per SerializeJSONProperty before any output bytes are
+// written: it runs toJSON, replacer, rawJSON extraction, wrapper unboxing, and the BigInt check.
+// It reports ok=false when the property is omitted (undefined, Symbol, or callable).
+func (w *writer) resolveValue(holder *storage.Object, key storage.PropKey, value storage.Value) (resolved storage.Value, raw wtf8.String, isRaw bool, ok bool) {
 	cx := w.cx
 	if value.IsObject() || value.IsBigInt() {
 		cx.PollStep()
@@ -324,15 +335,7 @@ func (w *writer) serialize(holder *storage.Object, key storage.PropKey, value st
 				w.hasKeyRawJSON = true
 			}
 			raw := cx.ToString(cx.Get(o, w.keyRawJSON))
-			w.reserve(len(raw))
-			for len(raw) > storage.PollChunk {
-				w.buf = append(w.buf, raw[:storage.PollChunk]...)
-				raw = raw[storage.PollChunk:]
-				w.pollOutput()
-			}
-			w.buf = append(w.buf, raw...)
-			w.pollOutput()
-			return true
+			return storage.Value{}, raw, true, true
 		case isClass(storage.ThisNumberValue(value)):
 			value = storage.Number(cx.ToNumber(value))
 		case isClass(storage.ThisStringValue(value)):
@@ -343,6 +346,32 @@ func (w *writer) serialize(holder *storage.Object, key storage.PropKey, value st
 		case isClass(storage.ThisBigIntValue(value)):
 			value, _ = storage.ThisBigIntValue(value)
 		}
+	}
+	switch {
+	case value.IsNull(), value.IsBool(), value.IsString(), value.IsNumber():
+		return value, "", false, true
+	case value.IsBigInt():
+		cx.ThrowTypeError("do not know how to serialize a BigInt")
+		return storage.Value{}, "", false, false
+	case value.IsObject() && !value.IsCallable():
+		return value, "", false, true
+	default:
+		return storage.Value{}, "", false, false
+	}
+}
+
+// writeResolved appends a value returned by [writer.resolveValue] to w.buf.
+func (w *writer) writeResolved(value storage.Value, raw wtf8.String, isRaw bool) {
+	if isRaw {
+		w.reserve(len(raw))
+		for len(raw) > storage.PollChunk {
+			w.buf = append(w.buf, raw[:storage.PollChunk]...)
+			raw = raw[storage.PollChunk:]
+			w.pollOutput()
+		}
+		w.buf = append(w.buf, raw...)
+		w.pollOutput()
+		return
 	}
 	switch {
 	case value.IsNull():
@@ -357,21 +386,16 @@ func (w *writer) serialize(holder *storage.Object, key storage.PropKey, value st
 		w.appendString(value)
 	case value.IsNumber():
 		w.appendNumber(value.Number())
-	case value.IsBigInt():
-		cx.ThrowTypeError("do not know how to serialize a BigInt")
-	case value.IsObject() && !value.IsCallable():
+	default:
 		o := value.Object()
 		w.enter(o)
-		if cx.IsArray(value) {
+		if w.cx.IsArray(value) {
 			w.serializeArray(o)
 		} else {
 			w.serializeObject(o)
 		}
 		w.leave()
-	default:
-		return false
 	}
-	return true
 }
 
 func isClass[T any](_ T, ok bool) bool {
@@ -505,13 +529,12 @@ func (w *writer) serializeObject(o *storage.Object) {
 			empty = false
 			continue
 		}
-		mark := len(w.buf)
-		if !w.serialize(o, k, v) {
+		resolved, raw, isRaw, ok := w.resolveValue(o, k, v)
+		if !ok {
 			continue
 		}
-		valEnd := len(w.buf)
 		w.appendObjectKey(k, depth, empty)
-		w.rotateTail(mark, valEnd)
+		w.writeResolved(resolved, raw, isRaw)
 		empty = false
 	}
 	if !w.hasProps {
@@ -536,74 +559,6 @@ func (w *writer) appendObjectKey(k storage.PropKey, depth int, first bool) {
 	w.token(":")
 	if w.gap != "" {
 		w.token(" ")
-	}
-}
-
-// rotateTail moves w.buf[valEnd:] before w.buf[mark:valEnd] in place.
-func (w *writer) rotateTail(mark, valEnd int) {
-	b := w.buf[mark:]
-	k := valEnd - mark
-	if k <= 0 || k >= len(b) {
-		return
-	}
-	tail := len(b) - k
-	var tmp [256]byte
-	switch {
-	case tail <= len(tmp):
-		copy(tmp[:tail], b[k:])
-		if k <= storage.PollChunk {
-			copy(b[tail:], b[:k])
-		} else {
-			for rem := k; rem > 0; {
-				if rem < k {
-					w.cx.Poll()
-				}
-				chunk := min(rem, storage.PollChunk)
-				off := rem - chunk
-				copy(b[tail+off:tail+rem], b[off:rem])
-				rem = off
-			}
-		}
-		copy(b[:tail], tmp[:tail])
-	case k <= len(tmp):
-		copy(tmp[:k], b[:k])
-		if tail <= storage.PollChunk {
-			copy(b, b[k:])
-		} else {
-			for off := 0; off < tail; off += storage.PollChunk {
-				if off > 0 {
-					w.cx.Poll()
-				}
-				end := min(off+storage.PollChunk, tail)
-				copy(b[off:end], b[k+off:k+end])
-			}
-		}
-		copy(b[tail:], tmp[:k])
-	default:
-		w.reverseBytes(b[:k])
-		if len(b) > storage.PollChunk {
-			w.cx.Poll()
-		}
-		w.reverseBytes(b[k:])
-		if len(b) > storage.PollChunk {
-			w.cx.Poll()
-		}
-		w.reverseBytes(b)
-	}
-}
-
-// reverseBytes reverses b in place, polling on large slices.
-func (w *writer) reverseBytes(b []byte) {
-	const chunk = storage.PollChunk / 2
-	half := len(b) / 2
-	for i, j := 0, len(b)-1; i < half; {
-		if i > 0 {
-			w.cx.Poll()
-		}
-		end := min(i+chunk, half)
-		for ; i < end; i, j = i+1, j-1 {
-			b[i], b[j] = b[j], b[i]
-		}
 	}
 }
 

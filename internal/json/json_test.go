@@ -77,25 +77,57 @@ func TestValid(t *testing.T) {
 		ok   bool
 	}{
 		{
-			text: ` [1, {"a": [true, null], "b": {}}, [], "x"] `,
-			pos:  44,
+			text: `true`,
+			pos:  4,
 			ok:   true,
 		},
 		{
-			text: `[1, 2}`,
+			text: `false`,
 			pos:  5,
+			ok:   true,
 		},
 		{
-			text: `{"a": 1,}`,
-			pos:  8,
+			text: `null`,
+			pos:  4,
+			ok:   true,
 		},
 		{
-			text: `[[]`,
-			pos:  3,
+			text: `"x\n\u0041"`,
+			pos:  11,
+			ok:   true,
 		},
 		{
-			text: `[] []`,
-			pos:  3,
+			text: `{}`,
+			pos:  0,
+		},
+		{
+			text: `[]`,
+			pos:  0,
+		},
+		{
+			text: ` 1`,
+			pos:  0,
+		},
+		{
+			text: `1 2`,
+			pos:  1,
+		},
+		{
+			text: `truefalse`,
+			pos:  4,
+		},
+		{
+			text: `""`,
+			pos:  2,
+			ok:   true,
+		},
+		{
+			text: `"unterminated`,
+			pos:  13,
+		},
+		{
+			text: ``,
+			pos:  0,
 		},
 	}
 	for _, tt := range tests {
@@ -132,7 +164,6 @@ func TestValidNumbers(t *testing.T) {
 		{text: `-0`, pos: 2, ok: true},
 		{text: `12345678901234567890`, pos: 20, ok: true},
 		{text: `-3.14159265358979323846e-10`, pos: 27, ok: true},
-		{text: `[0, -1, 1.5, 2e+3, 3E-4]`, pos: 24, ok: true},
 		{text: `-`, pos: 1, ok: false},
 		{text: `01`, pos: 1, ok: false},
 		{text: `1.`, pos: 2, ok: false},
@@ -169,10 +200,9 @@ func TestValidPolls(t *testing.T) {
 		name string
 		text wtf8.String
 	}{
-		{"whitespace", wtf8.String(strings.Repeat(" ", 1<<17) + "0")},
-		{"string", wtf8.String(`"` + strings.Repeat("a", 1<<17) + `"`)},
-		{"escaped_string", wtf8.String(`"` + strings.Repeat(`\u0041`, 1<<15) + `"`)},
-		{"nesting", wtf8.String(strings.Repeat("[", 2048) + "0" + strings.Repeat("]", 2048))},
+		{name: "string", text: wtf8.String(`"` + strings.Repeat("a", 1<<17) + `"`)},
+		{name: "escaped_string", text: wtf8.String(`"` + strings.Repeat(`\u0041`, 1<<15) + `"`)},
+		{name: "number", text: wtf8.String(strings.Repeat("9", 1<<17))},
 	}
 	for _, tc := range cases {
 		polls := 0
@@ -1090,5 +1120,52 @@ func TestParseReviverInterrupt(t *testing.T) {
 	_, err := cx.HostCall(fn, storage.Undefined, nil)
 	if !errors.Is(err, cause) {
 		t.Errorf("ParseValueWithRecord error = %v, want %v", err, cause)
+	}
+}
+
+func TestRawJSON(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	validInputs := []wtf8.String{
+		`0`,
+		`-1.5e+2`,
+		`true`,
+		`false`,
+		`null`,
+		`"hello\n\u0041"`,
+	}
+	for _, input := range validInputs {
+		fn := cx.NewFunction("rawJSON", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+			return json.RawJSON(cx, cx.NewString(input))
+		})
+		v, err := cx.HostCall(fn, storage.Undefined, nil)
+		if err != nil {
+			t.Errorf("RawJSON(%q): unexpected error: %v", input, err)
+			continue
+		}
+		if !json.IsRawJSON(v) {
+			t.Errorf("RawJSON(%q): IsRawJSON = false, want true", input)
+		}
+	}
+
+	invalidInputs := []wtf8.String{
+		``,
+		` 1`,
+		`1 `,
+		`{}`,
+		`[]`,
+		`1 2`,
+		`truefalse`,
+		`01`,
+		`"unterminated`,
+	}
+	for _, input := range invalidInputs {
+		fn := cx.NewFunction("rawJSON", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+			return json.RawJSON(cx, cx.NewString(input))
+		})
+		if _, err := cx.HostCall(fn, storage.Undefined, nil); err == nil {
+			t.Errorf("RawJSON(%q): expected SyntaxError, got nil", input)
+		}
 	}
 }

@@ -13,7 +13,7 @@ import (
 )
 
 // maxRetainedBuffer is the largest capacity, in bytes, of a buffer that a [Parser] or [Stringifier] keeps between calls.
-const maxRetainedBuffer = 1 << 23
+const maxRetainedBuffer = 1 << 18
 
 // record is a JSON Parse record: what a part of the text produced, for [Revive].
 type record struct {

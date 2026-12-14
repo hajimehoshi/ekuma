@@ -298,106 +298,31 @@ func skipString(poller poll.Poller, s wtf8.String, i int) (int, bool) {
 	return i, false
 }
 
-// valid reports whether s is a JSON text. When it is not, it also returns the index at which
-// the grammar fails. poll, which may be nil, is called now and then during a long scan and may
-// stop it by panicking.
+// valid reports whether s is a single JSON primitive value. When it is not, it also returns the
+// index at which the grammar fails. poll, which may be nil, is called now and then during a long
+// scan and may stop it by panicking.
 func valid(poller poll.Poller, s wtf8.String) (int, bool) {
-	// closers holds the closing bracket of every array and object that is open.
-	var closers []byte
-	i := 0
-	ticks := 0
-	for {
-		// A value starts here.
-		i = skipSpace(poller, s, i)
-		if i >= len(s) {
-			return i, false
-		}
-		ticks++
-		if poller != nil && ticks&0x3ff == 0 {
-			poller.Poll()
-		}
-		ok := true
-		switch s[i] {
-		case '[':
-			i = skipSpace(poller, s, i+1)
-			if i < len(s) && s[i] == ']' {
-				i++
-				break
-			}
-			closers = append(closers, ']')
-			continue
-		case '{':
-			i = skipSpace(poller, s, i+1)
-			if i < len(s) && s[i] == '}' {
-				i++
-				break
-			}
-			closers = append(closers, '}')
-			if i, ok = validKey(poller, s, i); !ok {
-				return i, false
-			}
-			continue
-		case '"':
-			i, ok = skipString(poller, s, i)
-		case 't':
-			i, ok = scanLiteral(s, i, "true")
-		case 'f':
-			i, ok = scanLiteral(s, i, "false")
-		case 'n':
-			i, ok = scanLiteral(s, i, "null")
-		default:
-			i, ok = skipNumber(poller, s, i)
-		}
-		if !ok {
-			return i, false
-		}
-
-		// A value is complete. Close the arrays and objects that it completes.
-		for {
-			i = skipSpace(poller, s, i)
-			if len(closers) == 0 {
-				return i, i == len(s)
-			}
-			if i >= len(s) {
-				return i, false
-			}
-			ticks++
-			if poller != nil && ticks&0x3ff == 0 {
-				poller.Poll()
-			}
-			c := s[i]
-			if c == ',' {
-				i++
-				if closers[len(closers)-1] == '}' {
-					if i, ok = validKey(poller, s, skipSpace(poller, s, i)); !ok {
-						return i, false
-					}
-				}
-				break
-			}
-			if c != closers[len(closers)-1] {
-				return i, false
-			}
-			i++
-			closers = closers[:len(closers)-1]
-		}
+	if len(s) == 0 {
+		return 0, false
 	}
-}
-
-// validKey scans the key of an object member at i and the colon after it.
-func validKey(poller poll.Poller, s wtf8.String, i int) (int, bool) {
-	if i >= len(s) || s[i] != '"' {
-		return i, false
+	var i int
+	var ok bool
+	switch s[0] {
+	case '"':
+		i, ok = skipString(poller, s, 0)
+	case 't':
+		i, ok = scanLiteral(s, 0, "true")
+	case 'f':
+		i, ok = scanLiteral(s, 0, "false")
+	case 'n':
+		i, ok = scanLiteral(s, 0, "null")
+	default:
+		i, ok = skipNumber(poller, s, 0)
 	}
-	i, ok := skipString(poller, s, i)
 	if !ok {
 		return i, false
 	}
-	i = skipSpace(poller, s, i)
-	if i >= len(s) || s[i] != ':' {
-		return i, false
-	}
-	return i + 1, true
+	return i, i == len(s)
 }
 
 const hexDigits = "0123456789abcdef"

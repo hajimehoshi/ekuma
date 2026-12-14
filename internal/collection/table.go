@@ -45,7 +45,7 @@ const maxEntries = 1 << 24
 
 // MaxEntries returns the maximum number of live entries in a Map or Set.
 func MaxEntries() int {
-	return int(min(int64(maxEntries), storage.MaxValueSliceLen()))
+	return storage.MaxCollectionEntries()
 }
 
 const (

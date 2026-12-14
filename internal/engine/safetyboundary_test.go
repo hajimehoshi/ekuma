@@ -841,8 +841,8 @@ var narrowingIntAllowlist = map[string]string{
 	"storage.weakPrims.probe":                   "masked by uint32(len(slots)-1) where len(slots) is an int",
 
 	// internal/collection
-	"collection.MaxEntries":   "bounded by the fixed table capacity of 1 << 24",
-	"collection.Table.resize": "proportional share n * kind / live where kind <= live and n is an int",
+	"storage.MaxCollectionEntries": "bounded by the fixed table capacity of 1 << 24",
+	"collection.Table.resize":      "proportional share n * kind / live where kind <= live and n is an int",
 
 	// internal/quiet
 	"quiet.AdvanceStringIndex":       "checked i < int64(s.StringLength()) (<= MaxStringLength)",
@@ -4334,10 +4334,9 @@ var unpolledLoopAllowlist = map[string]string{
 	"json.reviver.internalize":     "every iteration recurses into r.internalize which calls cx.PollStep() on entry",
 	"json.cacheAt":                 "index is bounded by nesting depth <= maxDepth or cacheIdx < maxRetainedScratch",
 	"json.writer.appendQuote":      "processes quoteChunk bytes per iteration and calls w.pollOutput() which polls every storage.PollChunk bytes",
-	"json.writer.serialize":        "raw JSON loop copies storage.PollChunk bytes per iteration and calls w.pollOutput()",
+	"json.writer.writeResolved":    "raw JSON loop copies storage.PollChunk bytes per iteration and calls w.pollOutput()",
 	"json.writer.enter":            "linear cycle scan and stackSet migration only run while !useStackSet with len(w.stack) <= stackSetThreshold+1 (129)",
 	"json.writer.newline":          "indentation depth n is bounded by JSON nesting maxDepth",
-	"json.writer.reverseBytes":     "inner loop is chunked to storage.PollChunk/2 and outer loop calls w.cx.Poll()",
 	"json.writer.appendPrimitives": "inner byte scan only runs on packed strings of length <= shortstrings.MaxBytes (15)",
 
 	// internal/temporal
@@ -5351,7 +5350,6 @@ var bulkBuiltinAllowlist = map[string]string{
 	// internal/json
 	"json.releaseScratch":        "guarded by cap(s) <= maxRetainedScratch (1<<16 << PollChunk)",
 	"json.Stringifier.stringify": "defer cleanup when cap(w.stack) <= maxRetainedScratch (1<<16)",
-	"json.writer.rotateTail":     "guarded by <= storage.PollChunk or chunked at storage.PollChunk with w.cx.Poll()",
 
 	// internal/unorm
 	"unorm.growNormChars":     "chunked loop at pollRunes with poller.Poll()",
