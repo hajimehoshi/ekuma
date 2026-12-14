@@ -46,7 +46,10 @@ func (r *RealmPart) NewArray(elems []Value) *Object {
 }
 
 // NewArrayUnpolled returns a new array with the given elements without polling for interruptions.
+// It is intended for host APIs that do not take a context.Context and must remain statically
+// poll-free.
 func (r *RealmPart) NewArrayUnpolled(elems []Value) *Object {
+	// Separate from NewArray so unpolled host APIs do not reach r.Poller or the packed-array scan.
 	return newArray(r.shapes.array, elems)
 }
 
@@ -3384,8 +3387,10 @@ func (r *RealmPart) NewObjectFromProperties(keys []PropKey, vals []Value) *Objec
 }
 
 // NewObjectFromPropertiesUnpolled is [RealmPart.NewObjectFromProperties] without polling for
-// interruptions.
+// interruptions. It is intended for host APIs that do not take a context.Context and must remain
+// statically poll-free.
 func (r *RealmPart) NewObjectFromPropertiesUnpolled(keys []PropKey, vals []Value) *Object {
+	// Separate from NewObjectFromProperties so unpolled host APIs cannot statically reach r.Poller.
 	o, slots := newObjectWithStorage(len(vals))
 	o.kind = KindObject
 	o.shape = r.shapes.object

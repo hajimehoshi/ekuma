@@ -168,6 +168,8 @@ func (cx *ExecutionContext) NewArrayOf(elems []storage.Value) storage.Value {
 }
 
 // NewArrayOfUnpolled returns a new array with the given elements without polling for interruptions.
+// It is intended for host APIs that do not take a context.Context and must remain statically
+// poll-free.
 func (cx *ExecutionContext) NewArrayOfUnpolled(elems []storage.Value) storage.Value {
 	return storage.RawObjectValue(cx.NewArrayUnpolled(elems))
 }

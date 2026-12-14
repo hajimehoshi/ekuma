@@ -179,7 +179,9 @@ type valueOfState struct {
 // maxValueElements bounds the total number of elements materialized by a single ValueOf call.
 const maxValueElements = 1 << 24
 
-func stepValueOfUnpolled(steps *int64, n int64) {
+// stepValueOf advances the element counter for ValueOf calls that do not take a context.Context,
+// without polling or throwing JavaScript exceptions.
+func stepValueOf(steps *int64, n int64) {
 	*steps += n
 	if *steps > maxValueElements {
 		panic("ekuma: ValueOf: maximum value size exceeded")
@@ -200,7 +202,9 @@ func (s *valueOfState) step(cx *engine.ExecutionContext, n int64) {
 	}
 }
 
-// valueOfUnpolled converts x into a JavaScript value in cx without polling or throwing JavaScript exceptions.
+// valueOfUnpolled converts x into a JavaScript value in cx without polling or throwing JavaScript
+// exceptions. It is kept separate from valueOfWith so APIs without a context.Context (VM.ValueOf
+// and Realm.ValueOf) remain statically isolated from polling paths.
 func (vm *VM) valueOfUnpolled(cx *engine.ExecutionContext, x any) storage.Value {
 	var steps int64
 	return vm.valueOfUnpolledRec(cx, x, &steps)
@@ -255,7 +259,9 @@ func (vm *VM) valueOfUnpolledRec(cx *engine.ExecutionContext, x any, steps *int6
 	panic(fmt.Sprintf("ekuma: ValueOf: invalid value of type %T", x))
 }
 
-// objectOfUnpolled converts a host value into an object of the execution realm without polling or throwing.
+// objectOfUnpolled converts a host value into an object of the execution realm without polling or
+// throwing. It is kept separate from objectOf so APIs without a context.Context (VM.ValueOf and
+// Realm.ValueOf) remain statically isolated from polling paths.
 func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64) storage.Value {
 	switch x := x.(type) {
 	case Func:
@@ -270,7 +276,7 @@ func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64)
 		proto := cx.Intrinsic(storage.IntrinsicSharedArrayBufferPrototype)
 		return storage.ObjectValue(cx.NewSharedArrayBufferObject(proto, x.b))
 	case []any:
-		stepValueOfUnpolled(steps, 1)
+		stepValueOf(steps, 1)
 		if int64(len(x)) > maxValueElements-*steps {
 			panic("ekuma: ValueOf: maximum value size exceeded")
 		}
@@ -284,13 +290,13 @@ func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64)
 		defer vm.leaveContainer(pathIdx)
 		elems := make([]storage.Value, len(x))
 		for i := range x {
-			stepValueOfUnpolled(steps, 1)
+			stepValueOf(steps, 1)
 			vm.valuePath[pathIdx].elem = &x[i]
 			elems[i] = vm.valueOfUnpolledRec(cx, x[i], steps)
 		}
 		return cx.NewArrayOfUnpolled(elems)
 	case map[string]any:
-		stepValueOfUnpolled(steps, 1)
+		stepValueOf(steps, 1)
 		if int64(len(x)) > maxValueElements-*steps {
 			panic("ekuma: ValueOf: maximum value size exceeded")
 		}
@@ -307,7 +313,7 @@ func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64)
 		propKeys := make([]storage.PropKey, len(keys))
 		propVals := make([]storage.Value, len(keys))
 		for i, k := range keys {
-			stepValueOfUnpolled(steps, 1)
+			stepValueOf(steps, 1)
 			propKeys[i] = cx.HostPropKeyValue(k)
 			propVals[i] = vm.valueOfUnpolledRec(cx, x[k], steps)
 		}
@@ -333,7 +339,9 @@ func (vm *VM) hasSliceCycle(x []any) bool {
 }
 
 // enterContainerUnpolled adds id to vm.valuePath and returns its index there. It panics when id is
-// already on the path or when the nesting depth limit is exceeded.
+// already on the path or when the nesting depth limit is exceeded. It is kept separate from
+// enterContainer so APIs without a context.Context remain statically isolated from
+// cx.ThrowRangeError.
 func (vm *VM) enterContainerUnpolled(id containerID) int {
 	if id.mapPtr != 0 && slices.Contains(vm.valuePath, id) {
 		panic("ekuma: ValueOf: cyclic value")
