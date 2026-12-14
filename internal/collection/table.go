@@ -639,9 +639,15 @@ func slotCount(n int) int {
 
 // reindex locates every live entry again, with as many slots as the storage of the entries calls
 // for.
-func (t *Table) reindex(poller poll.Poller) {
+func (t *Table) reindex(poller poll.Poller, strRoom, objRoom int) {
 	t.strs = nil
+	if strRoom > 0 {
+		t.strs = make(map[wtf8.String]int32, strRoom)
+	}
 	t.objs = nil
+	if objRoom > 0 {
+		t.objs = make(map[*storage.Object]int32, objRoom)
+	}
 	t.slots = emptySlots(poller, t.slots, slotCount(t.capacity()))
 	mask := uint32(len(t.slots) - 1)
 	for i := range t.n {
@@ -775,7 +781,7 @@ func (t *Table) Append(poller poll.Poller, k, v storage.Value) bool {
 	if !t.indexed && t.live == smallSize {
 		// Hashing one of the original keys can be interrupted.
 		next := *t
-		next.reindex(poller)
+		next.reindex(poller, 0, 0)
 		*t = next
 		if hashed(k) {
 			h, _, s := t.locate(poller, k)
@@ -956,11 +962,7 @@ func (t *Table) compact(poller poll.Poller) {
 	}
 	t.finishCompaction(poller, removed)
 	if t.indexed {
-		if shrink {
-			t.strs = withRoom(t.strs, len(t.strs))
-			t.objs = withRoom(t.objs, len(t.objs))
-		}
-		t.reindex(poller)
+		t.reindex(poller, len(t.strs), len(t.objs))
 	}
 }
 
@@ -1127,9 +1129,7 @@ func (t *Table) copyLive(poller poll.Poller, src *Table, room int, removed []int
 	}
 	t.live = t.n
 	if src.indexed {
-		t.strs = withRoom(src.strs, len(src.strs))
-		t.objs = withRoom(src.objs, len(src.objs))
-		t.reindex(poller)
+		t.reindex(poller, len(src.strs), len(src.objs))
 	}
 	return removed
 }
@@ -1161,20 +1161,10 @@ func (t *Table) resize(poller poll.Poller, n int) {
 		share := func(kind int) int {
 			return int(int64(n) * int64(kind) / int64(max(t.live, 1)))
 		}
-		next.strs = withRoom(t.strs, share(len(t.strs)))
-		next.objs = withRoom(t.objs, share(len(t.objs)))
 		next.slots = nil
-		next.reindex(poller)
+		next.reindex(poller, share(len(t.strs)), share(len(t.objs)))
 	}
 	*t = next
-}
-
-// withRoom returns a new empty map with room for n keys when m has keys, and nil otherwise.
-func withRoom[K comparable](m map[K]int32, n int) map[K]int32 {
-	if len(m) == 0 {
-		return nil
-	}
-	return make(map[K]int32, n)
 }
 
 // Start returns a cursor at the first entry.

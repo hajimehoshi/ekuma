@@ -57,9 +57,6 @@ func (it *setIterator) Release() {
 // MapData returns the [[MapData]] of this, or nil when this is not a Map object.
 func MapData(this storage.Value) *collection.Table {
 	if o := this.Object(); o != nil && o.Class() == storage.ClassMap {
-		if t, ok := o.ExtState().(*collection.Table); ok {
-			return t
-		}
 		t, _ := o.ExtState().(*collection.Table)
 		return t
 	}
@@ -69,9 +66,6 @@ func MapData(this storage.Value) *collection.Table {
 // SetData returns the [[SetData]] of this, or nil when this is not a Set object.
 func SetData(this storage.Value) *collection.Table {
 	if o := this.Object(); o != nil && o.Class() == storage.ClassSet {
-		if t, ok := o.ExtState().(*collection.Table); ok {
-			return t
-		}
 		t, _ := o.ExtState().(*collection.Table)
 		return t
 	}
@@ -267,10 +261,8 @@ func SetIteratorPairStep(state any) (storage.Value, storage.Value, PairStep) {
 // WeakMapData returns the [[WeakMapData]] of this, or nil when this is not a WeakMap object.
 func WeakMapData(this storage.Value) *storage.WeakTable {
 	if o := this.Object(); o != nil && o.Class() == storage.ClassWeakMap {
-		if t, ok := o.ExtState().(*storage.WeakTable); ok {
-			return t
-		}
-		return o.ExtState().(*storage.WeakTable)
+		t, _ := o.ExtState().(*storage.WeakTable)
+		return t
 	}
 	return nil
 }
@@ -278,10 +270,8 @@ func WeakMapData(this storage.Value) *storage.WeakTable {
 // WeakSetData returns the [[WeakSetData]] of this, or nil when this is not a WeakSet object.
 func WeakSetData(this storage.Value) *storage.WeakTable {
 	if o := this.Object(); o != nil && o.Class() == storage.ClassWeakSet {
-		if t, ok := o.ExtState().(*storage.WeakTable); ok {
-			return t
-		}
-		return o.ExtState().(*storage.WeakTable)
+		t, _ := o.ExtState().(*storage.WeakTable)
+		return t
 	}
 	return nil
 }
