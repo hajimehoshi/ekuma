@@ -1932,7 +1932,7 @@ func sortValues(cx *engine.ExecutionContext, vals []storage.Value, cmp storage.V
 			if v.IsObject() || v.IsSymbol() {
 				// Object conversion can run code and symbol conversion throws.
 				var pacer poll.Pacer
-				mergeSortPolled(cx, vals, func(a, b storage.Value) int {
+				mergeSort(cx, vals, func(a, b storage.Value) int {
 					x, y := cx.ToString(a), cx.ToString(b)
 					pacer.Steps(cx, min(len(x), len(y)))
 					return wtf8.Compare(cx, x, y)
@@ -1946,7 +1946,7 @@ func sortValues(cx *engine.ExecutionContext, vals []storage.Value, cmp storage.V
 		}
 		if allStrings {
 			if lengths < longSortKey {
-				mergeSortPolled(cx, vals, compareStringValues)
+				mergeSort(cx, vals, compareStringValues)
 			} else {
 				mergeSortLong(cx, vals, storage.Value.StringByteLength, compareStringValues)
 			}
@@ -1967,7 +1967,7 @@ func sortValues(cx *engine.ExecutionContext, vals []storage.Value, cmp storage.V
 			return wtf8.Compare(poll, a.key, b.key)
 		}
 		if lengths < longSortKey {
-			mergeSortPolled(cx, keyed, compareKeyed)
+			mergeSort(cx, keyed, compareKeyed)
 		} else {
 			mergeSortLong(cx, keyed, keyedValue.keyLength, compareKeyed)
 		}
@@ -1995,9 +1995,9 @@ func mergeSortValues(cx *engine.ExecutionContext, s []storage.Value, compare fun
 	mergeSortBuf(cx, s, buf, compare)
 }
 
-func mergeSortPolled[E any](cx *engine.ExecutionContext, s []E, compare func(a, b E) int) {
-	sortPolled(cx, s, sortRunLength, func(run []E) {
-		mergeSort(cx, run, compare)
+func mergeSort[E any](cx *engine.ExecutionContext, s []E, compare func(a, b E) int) {
+	sortSlice(cx, s, sortRunLength, func(run []E) {
+		mergeSortRun(cx, run, compare)
 	}, compare)
 }
 
@@ -2005,11 +2005,11 @@ func mergeSortPolled[E any](cx *engine.ExecutionContext, s []E, compare func(a, 
 // step. It is a power of two.
 const longSortKey = 1 << 8
 
-// mergeSortLong is mergeSortPolled for elements with long keys, whose lengths in bytes length
+// mergeSortLong is mergeSort for elements with long keys, whose lengths in bytes length
 // returns.
 func mergeSortLong[E any](cx *engine.ExecutionContext, s []E, length func(e E) int, compare func(a, b E) int) {
 	var pacer poll.Pacer
-	mergeSortPolled(cx, s, func(a, b E) int {
+	mergeSort(cx, s, func(a, b E) int {
 		pacer.Steps(cx, min(length(a), length(b)))
 		return compare(a, b)
 	})
@@ -2018,9 +2018,9 @@ func mergeSortLong[E any](cx *engine.ExecutionContext, s []E, length func(e E) i
 // insertionSortLength is the length up to which mergeSort sorts by insertion.
 const insertionSortLength = 12
 
-// mergeSort sorts s stably in the order of compare, which only needs to tell whether its first
-// argument goes before its second. An inconsistent compare leaves s in some order of its elements.
-func mergeSort[E any](cx *engine.ExecutionContext, s []E, compare func(a, b E) int) {
+// mergeSortRun sorts a run s stably in the order of compare, which only needs to tell whether its
+// first argument goes before its second. An inconsistent compare leaves s in some order of its elements.
+func mergeSortRun[E any](cx *engine.ExecutionContext, s []E, compare func(a, b E) int) {
 	if len(s) <= insertionSortLength {
 		insertionSort(s, compare)
 		return
@@ -2113,7 +2113,7 @@ func keyValues(cx *engine.ExecutionContext, keyed []keyedValue, vals []storage.V
 	return lengths
 }
 
-// Run lengths of sortPolled.
+// Run lengths of sortSlice.
 const (
 	// sortRunLength is the run length for elements that are slow to compare, such as strings.
 	sortRunLength = 1 << 16
@@ -2122,9 +2122,9 @@ const (
 	numberSortRunLength = 1 << 18
 )
 
-// sortPolled sorts s, stably when sortRun is stable, checking for an interruption now and then.
+// sortSlice sorts s, stably when sortRun is stable, checking for an interruption now and then.
 // sortRun sorts a slice of up to run elements in the order of compare.
-func sortPolled[E any](cx *engine.ExecutionContext, s []E, run int, sortRun func(s []E), compare func(a, b E) int) {
+func sortSlice[E any](cx *engine.ExecutionContext, s []E, run int, sortRun func(s []E), compare func(a, b E) int) {
 	n := len(s)
 	if n <= run {
 		sortRun(s)

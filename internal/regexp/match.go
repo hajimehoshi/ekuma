@@ -571,11 +571,11 @@ func (m *Matcher) unitIndex(pos int) int {
 	var u int
 	switch {
 	case q >= p.Byte:
-		u = p.Unit + m.countUnitsPolled(s[p.Byte:q])
+		u = p.Unit + m.countUnits(s[p.Byte:q])
 	case q < p.Byte/2:
-		u = m.countUnitsPolled(s[:q])
+		u = m.countUnits(s[:q])
 	default:
-		u = p.Unit - m.countUnitsPolled(s[q:p.Byte])
+		u = p.Unit - m.countUnits(s[q:p.Byte])
 	}
 	m.lastS, m.last = s, wtf8.Pos{Unit: u, Byte: q}
 	if middle {
@@ -584,8 +584,8 @@ func (m *Matcher) unitIndex(pos int) int {
 	return u
 }
 
-// countUnitsPolled returns the number of UTF-16 code units of s, polling periodically on long slices.
-func (m *Matcher) countUnitsPolled(s wtf8.String) int {
+// countUnits returns the number of UTF-16 code units of s, polling periodically on long slices.
+func (m *Matcher) countUnits(s wtf8.String) int {
 	if len(s) <= scanChunk {
 		if len(s) > quickScan {
 			m.steps -= len(s)
@@ -725,7 +725,7 @@ func (m *Matcher) resultsNonASCIIMany() []int {
 			q -= 2
 		}
 		if q > curByte {
-			curUnit += m.countUnitsPolled(s[curByte:q])
+			curUnit += m.countUnits(s[curByte:q])
 			curByte = q
 		}
 		out := curUnit

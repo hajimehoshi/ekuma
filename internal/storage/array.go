@@ -61,7 +61,7 @@ func (r *RealmPart) newPackedFromValues(elems []Value) *Object {
 			iv, ok := isInt32Val(v.n)
 			if !ok {
 				nums := make([]float64, len(elems))
-				widenIntsPolled(p, nums[:i], ints[:i])
+				widenInts(p, nums[:i], ints[:i])
 				writeNums(p, nums[i:], elems[i:])
 				return r.newPackedNumArray(nums)
 			}
@@ -264,7 +264,7 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 				if cap(b.ints) == 0 {
 					b.ints = make([]int32, 0, b.room)
 				} else if n := len(b.ints); n >= PollChunk {
-					b.ints = appendPolled(p, b.ints, []int32{iv})
+					b.ints = appendSlice(p, b.ints, []int32{iv})
 					return true
 				} else if n >= packedGrowthThreshold && n < MaxPresizedElems {
 					grown := make([]int32, n, min(2*n, MaxPresizedElems))
@@ -275,7 +275,7 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 				return true
 			}
 			nums := make([]float64, len(b.ints), b.growCap(cap(b.ints), len(b.ints)+1))
-			widenIntsPolled(p, nums, b.ints)
+			widenInts(p, nums, b.ints)
 			b.nums = append(nums, v.n)
 			b.ints = nil
 			b.kind = itemsNums
@@ -309,7 +309,7 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 				b.noPromote = true
 			}
 			if n >= PollChunk {
-				b.nums = appendPolled(p, b.nums, []float64{v.n})
+				b.nums = appendSlice(p, b.nums, []float64{v.n})
 				return true
 			}
 			if n >= packedGrowthThreshold && n < MaxPresizedElems {
@@ -441,7 +441,7 @@ func (b *ArrayBuilder) AppendElementsOf(src *Object) bool {
 		return b.appendNums(nums)
 	}
 	elems := src.elems
-	if hasHolePolled(p, elems) {
+	if hasHole(p, elems) {
 		return false
 	}
 	if len(elems) == 0 {
@@ -471,10 +471,10 @@ func (b *ArrayBuilder) appendInts(src []int32) bool {
 	case itemsNums:
 		if cap(b.nums) == 0 {
 			b.nums = make([]float64, len(src), max(len(src), b.room))
-			widenIntsPolled(p, b.nums, src)
+			widenInts(p, b.nums, src)
 			return true
 		}
-		b.nums = appendIntsToNumsPolled(p, b.nums, src)
+		b.nums = appendIntsToNums(p, b.nums, src)
 		return true
 	}
 	if !b.noPromote && len(b.vals)+len(src) > packElemsThreshold {
@@ -494,7 +494,7 @@ func (b *ArrayBuilder) appendInts(src []int32) bool {
 			}
 			nums := make([]float64, total, b.growCap(cap(b.vals), total))
 			writeNums(p, nums, b.vals)
-			widenIntsPolled(p, nums[len(b.vals):], src)
+			widenInts(p, nums[len(b.vals):], src)
 			b.nums = nums
 			b.vals = nil
 			b.kind = itemsNums
@@ -502,7 +502,7 @@ func (b *ArrayBuilder) appendInts(src []int32) bool {
 		case itemsNums:
 			nums := make([]float64, total, b.growCap(cap(b.vals), total))
 			writeNums(p, nums, b.vals)
-			widenIntsPolled(p, nums[len(b.vals):], src)
+			widenInts(p, nums[len(b.vals):], src)
 			b.nums = nums
 			b.vals = nil
 			b.kind = itemsNums
@@ -537,7 +537,7 @@ func (b *ArrayBuilder) appendNums(src []float64) bool {
 		n := len(b.ints)
 		newLen := n + len(src)
 		nums := make([]float64, newLen, b.growCap(cap(b.ints), newLen))
-		widenIntsPolled(p, nums, b.ints)
+		widenInts(p, nums, b.ints)
 		Copy(p, nums[n:], src)
 		b.nums = nums
 		b.ints = nil
@@ -620,7 +620,7 @@ func (b *ArrayBuilder) appendValues(src []Value) bool {
 			writeInts(p, b.ints[n:], src)
 		case itemsNums:
 			nums := make([]float64, newLen, b.growCap(cap(b.ints), newLen))
-			widenIntsPolled(p, nums, b.ints)
+			widenInts(p, nums, b.ints)
 			writeNums(p, nums[n:], src)
 			b.nums = nums
 			b.ints = nil
@@ -771,7 +771,7 @@ func (b *ArrayBuilder) Array(n uint32) *Object {
 			return r.NewArrayOfLength(vals, n)
 		}
 		if keptRoom(len(ints), cap(ints)) < cap(ints) {
-			ints = appendPolled(p, nil, ints)
+			ints = appendSlice(p, nil, ints)
 		}
 		a := r.newPackedIntArray(ints)
 		a.length = n
@@ -796,7 +796,7 @@ func (b *ArrayBuilder) Array(n uint32) *Object {
 			}
 		}
 		if keptRoom(len(nums), cap(nums)) < cap(nums) {
-			nums = appendPolled(p, nil, nums)
+			nums = appendSlice(p, nil, nums)
 		}
 		a := r.newPackedNumArray(nums)
 		a.length = n
@@ -1197,10 +1197,10 @@ func (r *RealmPart) CopyElementList(dst []Value, o *Object) ([]Value, bool) {
 		boxNums(&r.Poller, dst, nums[:n])
 		return dst, true
 	}
-	if hasHolePolled(&r.Poller, o.elems) {
+	if hasHole(&r.Poller, o.elems) {
 		return nil, false
 	}
-	return appendPolled(&r.Poller, dst[:0], o.elems), true
+	return appendSlice(&r.Poller, dst[:0], o.elems), true
 }
 
 // ElementList returns a copy of the elements of the array o
@@ -1216,10 +1216,10 @@ func (o *Object) ElementList() ([]Value, bool) {
 		return nil, false
 	}
 	p := &o.shape.space.Poller
-	if hasHolePolled(p, o.elems) {
+	if hasHole(p, o.elems) {
 		return nil, false
 	}
-	return appendPolled(p, nil, o.elems), true
+	return appendSlice(p, nil, o.elems), true
 }
 
 type arrayCtorCache struct {
@@ -1300,10 +1300,10 @@ func (r *RealmPart) AppendElements(o *Object, vals []Value) (uint32, bool) {
 		old := o.elems
 		if len(vals) > PollChunk {
 			// A poll during the copy may leave references beyond the visible length.
-			o.setElems(appendValuesPolled(&r.Poller, old[:len(old):len(old)], vals))
+			o.setElems(appendValues(&r.Poller, old[:len(old):len(old)], vals))
 			o.leaveElems(old)
 		} else {
-			o.setElems(appendValuesPolled(&r.Poller, old, vals))
+			o.setElems(appendValues(&r.Poller, old, vals))
 			if cap(o.elems) != cap(old) {
 				o.leaveElems(old)
 			}
@@ -1418,7 +1418,7 @@ func (o *Object) removeLastElement(resize bool) (Value, bool) {
 		}
 		v := Number(nums[n])
 		if shared {
-			o.setSharedNums(appendPolled(&o.shape.space.Poller, nil, nums[:n]))
+			o.setSharedNums(appendSlice(&o.shape.space.Poller, nil, nums[:n]))
 		} else {
 			*np = nums[:n]
 		}
@@ -1444,7 +1444,7 @@ func (o *Object) removeLastElement(resize bool) (Value, bool) {
 		return Value{}, false
 	}
 	if shared {
-		o.replaceElems(appendPolled(&o.shape.space.Poller, nil, elems[:n]))
+		o.replaceElems(appendSlice(&o.shape.space.Poller, nil, elems[:n]))
 	} else {
 		o.removeLastElem(elems)
 	}
@@ -1709,7 +1709,7 @@ func (r *RealmPart) fillBoxed(o *Object, start, end int, v Value) {
 	}
 }
 
-func hasHolePolled(p *Poller, s []Value) bool {
+func hasHole(p *Poller, s []Value) bool {
 	if len(s) <= poll.Interval {
 		return containsHole(s)
 	}
@@ -1740,7 +1740,7 @@ func (r *RealmPart) CopyElementsWithin(o *Object, n, to, from, count int64) bool
 	t, f, c := int(to), int(from), int(count)
 	if o.isPackedInts() {
 		if t != f {
-			copyWithinPolled(&r.Poller, *o.ints(), t, f, c)
+			copySliceWithin(&r.Poller, *o.ints(), t, f, c)
 		} else if c >= poll.Interval {
 			r.Poll()
 		}
@@ -1749,24 +1749,24 @@ func (r *RealmPart) CopyElementsWithin(o *Object, n, to, from, count int64) bool
 	if o.isPackedNums() {
 		if t != f {
 			o.ownNums()
-			copyWithinPolled(&r.Poller, *o.nums(), t, f, c)
+			copySliceWithin(&r.Poller, *o.nums(), t, f, c)
 		} else if c >= poll.Interval {
 			r.Poll()
 		}
 		return true
 	}
 	if t < f+c && f < t+c {
-		if hasHolePolled(&r.Poller, o.elems[min(t, f):max(t, f)+c]) {
+		if hasHole(&r.Poller, o.elems[min(t, f):max(t, f)+c]) {
 			return false
 		}
 	} else {
-		if hasHolePolled(&r.Poller, o.elems[f:f+c]) || hasHolePolled(&r.Poller, o.elems[t:t+c]) {
+		if hasHole(&r.Poller, o.elems[f:f+c]) || hasHole(&r.Poller, o.elems[t:t+c]) {
 			return false
 		}
 	}
 	if t != f {
 		o.ownElems()
-		copyWithinPolled(&r.Poller, o.elems, t, f, c)
+		copySliceWithin(&r.Poller, o.elems, t, f, c)
 	} else if c >= poll.Interval {
 		r.Poll()
 	}
@@ -2309,7 +2309,7 @@ func (r *RealmPart) CopyElementRange(o *Object, start, end int64) (*Object, bool
 			boxInts(&r.Poller, a.elems, src)
 			return a, true
 		}
-		return r.newPackedIntArray(appendPolled(&r.Poller, nil, src)), true
+		return r.newPackedIntArray(appendSlice(&r.Poller, nil, src)), true
 	}
 	if o.isPackedNums() {
 		src := (*o.nums())[start:end]
@@ -2318,16 +2318,16 @@ func (r *RealmPart) CopyElementRange(o *Object, start, end int64) (*Object, bool
 			boxNums(&r.Poller, a.elems, src)
 			return a, true
 		}
-		return r.newPackedNumArray(appendPolled(&r.Poller, nil, src)), true
+		return r.newPackedNumArray(appendSlice(&r.Poller, nil, src)), true
 	}
 	elems := o.elems[start:end]
-	if hasHolePolled(&r.Poller, elems) {
+	if hasHole(&r.Poller, elems) {
 		return nil, false
 	}
 	if len(elems) <= MaxInlineObjectValues {
 		return r.NewArrayCopy(elems), true
 	}
-	return r.NewArray(appendPolled(&r.Poller, nil, elems)), true
+	return r.NewArray(appendSlice(&r.Poller, nil, elems)), true
 }
 
 // CopyElementsReversed is quiet.Context.CopyElementsReversed.
@@ -2349,7 +2349,7 @@ func (r *RealmPart) CopyElementsReversed(o *Object) (*Object, bool) {
 			}
 			return a, true
 		}
-		return r.newPackedIntArray(reversedPolled(&r.Poller, ints)), true
+		return r.newPackedIntArray(reversed(&r.Poller, ints)), true
 	}
 	if o.isPackedNums() {
 		nums := *o.nums()
@@ -2361,7 +2361,7 @@ func (r *RealmPart) CopyElementsReversed(o *Object) (*Object, bool) {
 			}
 			return a, true
 		}
-		return r.newPackedNumArray(reversedPolled(&r.Poller, nums)), true
+		return r.newPackedNumArray(reversed(&r.Poller, nums)), true
 	}
 	if n <= MaxInlineObjectValues {
 		elems := o.elems
@@ -2380,7 +2380,7 @@ func (r *RealmPart) CopyElementsReversed(o *Object) (*Object, bool) {
 
 // reversedPolled returns a copy of s in reverse order, checking for an interruption while it
 // copies many elements.
-func reversedPolled[T int32 | float64](p *Poller, s []T) []T {
+func reversed[T int32 | float64](p *Poller, s []T) []T {
 	n := len(s)
 	dst := make([]T, n)
 	for base := 0; base < n; base += poll.Interval {
@@ -2460,9 +2460,9 @@ func (r *RealmPart) CopyElementsSpliced(o *Object, n, start, skip int64, items [
 			return r.newPackedIntArray(ints), true
 		}
 		nums := make([]float64, newLen)
-		widenIntsPolled(p, nums, src[:s])
+		widenInts(p, nums, src[:s])
 		writeNums(p, nums[s:], items)
-		widenIntsPolled(p, nums[s+len(items):], src[rest:])
+		widenInts(p, nums[s+len(items):], src[rest:])
 		return r.newPackedNumArray(nums), true
 	}
 	src := *o.nums()
@@ -2502,7 +2502,7 @@ func (r *RealmPart) SpliceElements(o *Object, length, start, del int64, items []
 			removed = r.NewArrayWithRoom(int(del), 0)
 			boxInts(&r.Poller, removed.elems, (*o.ints())[start:start+del])
 		default:
-			removed = r.newPackedIntArray(appendPolled(&r.Poller, nil, (*o.ints())[start:start+del]))
+			removed = r.newPackedIntArray(appendSlice(&r.Poller, nil, (*o.ints())[start:start+del]))
 		}
 		switch kind {
 		case itemsInts:
@@ -2526,7 +2526,7 @@ func (r *RealmPart) SpliceElements(o *Object, length, start, del int64, items []
 			removed = r.NewArrayWithRoom(int(del), 0)
 			boxNums(&r.Poller, removed.elems, (*o.nums())[start:start+del])
 		default:
-			removed = r.newPackedNumArray(appendPolled(&r.Poller, nil, (*o.nums())[start:start+del]))
+			removed = r.newPackedNumArray(appendSlice(&r.Poller, nil, (*o.nums())[start:start+del]))
 		}
 		if numeric {
 			r.spliceNums(o, int(start), int(del), items)
@@ -2543,7 +2543,7 @@ func (r *RealmPart) SpliceElements(o *Object, length, start, del int64, items []
 	case del <= MaxInlineObjectValues:
 		removed = r.NewArrayCopy(o.elems[start : start+del])
 	default:
-		removed = r.NewArray(appendPolled(&r.Poller, nil, o.elems[start:start+del]))
+		removed = r.NewArray(appendSlice(&r.Poller, nil, o.elems[start:start+del]))
 	}
 	r.spliceBoxed(o, int(start), int(del), items)
 	return removed, true
@@ -2648,7 +2648,7 @@ func (r *RealmPart) spliceBoxed(o *Object, start, del int, items []Value) {
 		if tail := elems[newLen:]; len(tail) == 1 {
 			clearLeft(&tail[0])
 		} else {
-			clearPolled(&r.Poller, tail)
+			Clear(&r.Poller, tail)
 		}
 		o.elems = elems[:newLen]
 	}
@@ -2688,20 +2688,20 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 		dst.touchProtoElems()
 		if dst.isPackedInts() {
 			dp := dst.ints()
-			*dp = appendPolled(&r.Poller, *dp, ints)
+			*dp = appendSlice(&r.Poller, *dp, ints)
 			dst.length = total
 			return true
 		}
 		if dst.isPackedNums() {
 			dst.ownNums()
 			dp := dst.nums()
-			*dp = appendIntsToNumsPolled(&r.Poller, *dp, ints)
+			*dp = appendIntsToNums(&r.Poller, *dp, ints)
 			dst.length = total
 			return true
 		}
 		if dst.flags == 0 && dst.pinned&sharedElems == 0 {
 			if n == 0 {
-				dst.packInts(appendPolled(&r.Poller, nil, ints))
+				dst.packInts(appendSlice(&r.Poller, nil, ints))
 				dst.length = total
 				return true
 			}
@@ -2718,14 +2718,14 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 				}
 				packed := newPackedNums(int(total))
 				writeNums(&r.Poller, packed, elems)
-				widenIntsPolled(&r.Poller, packed[len(elems):], ints)
+				widenInts(&r.Poller, packed[len(elems):], ints)
 				dst.packNums(packed)
 				dst.length = total
 				return true
 			case itemsNums:
 				packed := newPackedNums(int(total))
 				writeNums(&r.Poller, packed, elems)
-				widenIntsPolled(&r.Poller, packed[len(elems):], ints)
+				widenInts(&r.Poller, packed[len(elems):], ints)
 				dst.packNums(packed)
 				dst.length = total
 				return true
@@ -2775,13 +2775,13 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 		if dst.isPackedNums() {
 			dst.ownNums()
 			dp := dst.nums()
-			*dp = appendPolled(&r.Poller, *dp, nums)
+			*dp = appendSlice(&r.Poller, *dp, nums)
 			dst.length = total
 			return true
 		}
 		if dst.flags == 0 && dst.pinned&sharedElems == 0 {
 			if n == 0 {
-				dst.packNums(appendPolled(&r.Poller, nil, nums))
+				dst.packNums(appendSlice(&r.Poller, nil, nums))
 				dst.length = total
 				return true
 			}
@@ -2827,7 +2827,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 		return false
 	}
 	elems := src.elems
-	if hasHolePolled(&r.Poller, elems) {
+	if hasHole(&r.Poller, elems) {
 		return false
 	}
 	total, ok := checkedArrayLength(n, len(elems))
@@ -2851,7 +2851,7 @@ func (r *RealmPart) AppendElementsOf(dst *Object, n int64, src *Object) bool {
 		elems: old,
 	}
 	defer spare.release()
-	dst.ownTail().elems = appendValuesPolled(&r.Poller, old, elems)
+	dst.ownTail().elems = appendValues(&r.Poller, old, elems)
 	spare.done = true
 	if cap(dst.elems) != cap(old) {
 		dst.leaveElems(old)
@@ -3060,7 +3060,7 @@ func (o *Object) hasHole() bool {
 	if len(o.elems) <= poll.Interval {
 		return containsHole(o.elems)
 	}
-	return hasHolePolled(&o.shape.space.Poller, o.elems)
+	return hasHole(&o.shape.space.Poller, o.elems)
 }
 
 // PushElement appends v to the elements of the array o, whose length must be the number of its
@@ -3098,8 +3098,8 @@ func (p *Poller) CopyDenseElements(o *Object) ([]Value, bool) {
 		}
 		return nil, false
 	}
-	if n := o.length; uint64(n) <= uint64(len(o.elems)) && !hasHolePolled(p, o.elems[:n]) {
-		return appendPolled(p, nil, o.elems[:n]), true
+	if n := o.length; uint64(n) <= uint64(len(o.elems)) && !hasHole(p, o.elems[:n]) {
+		return appendSlice(p, nil, o.elems[:n]), true
 	}
 	return nil, false
 }
@@ -3145,7 +3145,7 @@ func (p *Poller) TruncateElements(o *Object, n uint32) {
 				p.Poll()
 			}
 			if o.pinned&sharedElems != 0 {
-				o.setSharedNums(appendPolled(p, nil, nums[:n]))
+				o.setSharedNums(appendSlice(p, nil, nums[:n]))
 				o.length = n
 				return
 			}
@@ -3176,7 +3176,7 @@ func (p *Poller) TruncateElements(o *Object, n uint32) {
 		} else if len(tail) == 1 {
 			clearLeft(&tail[0])
 		} else {
-			clearPolled(p, tail)
+			Clear(p, tail)
 		}
 	}
 	o.length = n
@@ -3199,7 +3199,7 @@ func (r *RealmPart) NewArrayCopy(elems []Value) *Object {
 	if len(elems) > packElemsThreshold && elems[0].o == numberObject && allNumeric(&r.Poller, elems) {
 		return r.newPackedFromValues(elems)
 	}
-	return newArray(r.shapes.array, appendPolled(&r.Poller, nil, elems))
+	return newArray(r.shapes.array, appendSlice(&r.Poller, nil, elems))
 }
 
 // NewArrayCopyOfLength returns a new array of the length n whose first elements are a copy of elems.
@@ -3237,7 +3237,7 @@ func (r *RealmPart) NewArraySlice(o *Object, from uint32) (*Object, bool) {
 		if len(suffix) >= poll.Interval {
 			r.Poll()
 		}
-		return r.newPackedIntArray(appendPolled(&r.Poller, nil, suffix)), true
+		return r.newPackedIntArray(appendSlice(&r.Poller, nil, suffix)), true
 	}
 	if o.isPackedNums() {
 		nums := *o.nums()
@@ -3253,7 +3253,7 @@ func (r *RealmPart) NewArraySlice(o *Object, from uint32) (*Object, bool) {
 		if len(suffix) >= poll.Interval {
 			r.Poll()
 		}
-		return r.newPackedNumArray(appendPolled(&r.Poller, nil, suffix)), true
+		return r.newPackedNumArray(appendSlice(&r.Poller, nil, suffix)), true
 	}
 	if uint64(end) > uint64(len(o.elems)) {
 		return nil, false
@@ -3272,7 +3272,7 @@ func (r *RealmPart) NewArraySlice(o *Object, from uint32) (*Object, bool) {
 	if len(suffix) <= MaxInlineObjectValues {
 		return r.NewArrayCopy(suffix), true
 	}
-	return r.NewArray(appendPolled(&r.Poller, nil, suffix)), true
+	return r.NewArray(appendSlice(&r.Poller, nil, suffix)), true
 }
 
 // NewArrayOfConstants returns a new array of the constants in run, the linked constants of an

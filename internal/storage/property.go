@@ -198,7 +198,7 @@ func (sp *Space) removeFromPrivate(o *Object, key *Object) {
 	s.order = s.order[:n]
 	o.truncateSlots(n)
 	if n-int(s.count) > int(s.count) {
-		o.compact()
+		o.compact(&o.shape.space.Poller)
 	}
 	o.shrinkPrivate()
 	sp.sparseIndices.remove(old, s, key)
@@ -412,13 +412,13 @@ func (dst *Object) TakeDataProperties(from *Object) bool {
 		ns := int(s.count)
 		fromSlots := from.slotsSlice()[:ns]
 		if len(nums) > 0 {
-			dst.packNums(appendPolled(&s.space.Poller, nil, nums))
+			dst.packNums(appendSlice(&s.space.Poller, nil, nums))
 		}
 		dst.shape = s
 		dst.fillSlots(fromSlots)
 		return true
 	}
-	if hasHolePolled(&s.space.Poller, from.elems) {
+	if hasHole(&s.space.Poller, from.elems) {
 		return false
 	}
 	// The keys of the elements come first, in index order, so the elements of dst are those of
@@ -436,7 +436,7 @@ func (dst *Object) TakeDataProperties(from *Object) bool {
 	}
 	switch {
 	case ne > PollChunk:
-		dst.initElems(appendPolled(&s.space.Poller, nil, from.elems))
+		dst.initElems(appendSlice(&s.space.Poller, nil, from.elems))
 	case ne > 0:
 		dst.initElems(slices.Clone(from.elems))
 	}
@@ -476,7 +476,7 @@ func (r *RealmPart) CloneOrdinaryObject(from *Object) (*Object, bool) {
 		return o, true
 	}
 	ne := len(from.elems)
-	if ne > PollChunk || hasHolePolled(&r.Poller, from.elems) {
+	if ne > PollChunk || hasHole(&r.Poller, from.elems) {
 		return nil, false
 	}
 	ns := int(s.count)

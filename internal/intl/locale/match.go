@@ -81,7 +81,7 @@ func CollationParent(l CLDR) (CLDR, bool) {
 // BestAvailableLocale implements BestAvailableLocale of ECMA-402 for the canonical language
 // tag s and the available locales, calling poll periodically for long tags.
 func BestAvailableLocale(poller poll.Poller, s string) (string, bool) {
-	return allLocales.bestAvailableLocalePolled(poller, s)
+	return allLocales.bestAvailableLocale(poller, s)
 }
 
 // matcher selects from an ordered set of available locales. Its zero value uses all available locales.
@@ -114,7 +114,7 @@ func (m matcher) contains(s string) bool {
 
 const localePollInterval = 1 << 10
 
-func (m matcher) bestAvailableLocalePolled(poller poll.Poller, s string) (string, bool) {
+func (m matcher) bestAvailableLocale(poller poll.Poller, s string) (string, bool) {
 	var steps int
 	for {
 		if poller != nil {
@@ -336,7 +336,7 @@ func (index likelyIndex) matchLanguage(want LanguageID, explicit subtagMask, lan
 // matchingLocale returns the closest available locale and its distance, or an empty name if none matches.
 func (m matcher) matchingLocale(poller poll.Poller, t Tag, bestFit bool) (string, int) {
 	name := t.BaseName(poller)
-	prefix, _ := m.bestAvailableLocalePolled(poller, name)
+	prefix, _ := m.bestAvailableLocale(poller, name)
 	if !bestFit || prefix == name {
 		return prefix, 0
 	}

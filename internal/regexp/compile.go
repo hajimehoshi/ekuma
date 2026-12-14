@@ -549,7 +549,7 @@ func (c *compiler) first(n *node) firstInfo {
 				c.step(len(f.set))
 				acc.set = append(acc.set, f.set...)
 				if len(acc.set) >= compactAt {
-					acc.set = acc.set.normalizePoll(c.poll)
+					acc.set = acc.set.normalize(c.poll)
 					compactAt = max(charSetCompactThreshold, len(acc.set)*2)
 				}
 			}
@@ -560,7 +560,7 @@ func (c *compiler) first(n *node) firstInfo {
 		}
 		if !acc.any && len(acc.set) > 0 {
 			c.step(len(acc.set))
-			acc.set = acc.set.normalizePoll(c.poll)
+			acc.set = acc.set.normalize(c.poll)
 		}
 		return acc
 	case opAlt:
@@ -576,7 +576,7 @@ func (c *compiler) first(n *node) firstInfo {
 				c.step(len(f.set))
 				acc.set = append(acc.set, f.set...)
 				if len(acc.set) >= compactAt {
-					acc.set = acc.set.normalizePoll(c.poll)
+					acc.set = acc.set.normalize(c.poll)
 					compactAt = max(charSetCompactThreshold, len(acc.set)*2)
 				}
 			}
@@ -587,7 +587,7 @@ func (c *compiler) first(n *node) firstInfo {
 		}
 		if !acc.any && len(acc.set) > 0 {
 			c.step(len(acc.set))
-			acc.set = acc.set.normalizePoll(c.poll)
+			acc.set = acc.set.normalize(c.poll)
 		}
 		return acc
 	case opCapture, opGroup:

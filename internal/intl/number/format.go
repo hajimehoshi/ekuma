@@ -1026,9 +1026,9 @@ func (f *Formatter) FormatToStringLimited(poller poll.Poller, x Decimal, maxByte
 	return stringLimited(poller, f.parts(poller, r), maxBytes)
 }
 
-// stringPolled returns the concatenation of the values of parts, calling poll periodically over
+// partsString returns the concatenation of the values of parts, calling poll periodically over
 // long part slices.
-func stringPolled(poller poll.Poller, parts []Part) string {
+func partsString(poller poll.Poller, parts []Part) string {
 	s, _ := stringLimited(poller, parts, math.MaxInt)
 	return s
 }

@@ -407,24 +407,21 @@ func localeVariants(cx *engine.ExecutionContext, this storage.Value, args []stor
 }
 
 var (
-	nativeLocaleGetCalendars        = engine.RegisterNative(localeListNative("getCalendars", locale.CalendarsOf))
-	nativeLocaleGetCollations       = engine.RegisterNative(localeListPolledNative("getCollations", locale.CollationsOf))
-	nativeLocaleGetHourCycles       = engine.RegisterNative(localeListNative("getHourCycles", locale.HourCyclesOf))
-	nativeLocaleGetNumberingSystems = engine.RegisterNative(localeListPolledNative("getNumberingSystems", locale.NumberingSystemsOf))
+	nativeLocaleGetCalendars = engine.RegisterNative(localeListNative("getCalendars", func(_ poll.Poller, t locale.Tag) []string {
+		return locale.CalendarsOf(t)
+	}))
+	nativeLocaleGetCollations = engine.RegisterNative(localeListNative("getCollations", locale.CollationsOf))
+	nativeLocaleGetHourCycles = engine.RegisterNative(localeListNative("getHourCycles", func(_ poll.Poller, t locale.Tag) []string {
+		return locale.HourCyclesOf(t)
+	}))
+	nativeLocaleGetNumberingSystems = engine.RegisterNative(localeListNative("getNumberingSystems", locale.NumberingSystemsOf))
 )
 
 // localeListNative returns the method name of Intl.Locale.prototype, which returns the array of the
 // strings that f returns for a locale.
 //
 //go:noinline
-func localeListNative(name string, f func(locale.Tag) []string) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		return stringArray(cx, f(thisLocale(cx, this, name).tag))
-	}
-}
-
-//go:noinline
-func localeListPolledNative(name string, f func(poll.Poller, locale.Tag) []string) engine.NativeFunc {
+func localeListNative(name string, f func(poll.Poller, locale.Tag) []string) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		return stringArray(cx, f(cx, thisLocale(cx, this, name).tag))
 	}

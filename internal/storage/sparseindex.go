@@ -457,7 +457,7 @@ func (r *RealmPart) ShiftSparseElements(o *Object) (Value, bool) {
 	s.order = s.order[:n]
 	o.truncateSlots(n)
 	if n-int(s.count) > int(s.count) {
-		o.compact()
+		o.compact(&o.shape.space.Poller)
 	}
 	o.shrinkPrivate()
 	if s.count == 0 {

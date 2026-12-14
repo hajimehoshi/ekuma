@@ -221,7 +221,7 @@ func (p *parser) scanBlockComment(start int, nl bool) (int, bool) {
 	return 0, false
 }
 
-func (p *parser) appendPolled(buf []byte, s string) []byte {
+func (p *parser) appendString(buf []byte, s string) []byte {
 	if p.opts.Poll == nil || len(s) <= pollBytes {
 		return append(buf, s...)
 	}
@@ -634,7 +634,7 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 				if pos-start <= pollBytes {
 					buf = append(make([]byte, 0, pos-start+16), src[start:pos]...)
 				} else {
-					buf = p.appendPolled(nil, src[start:pos])
+					buf = p.appendString(nil, src[start:pos])
 				}
 			}
 			escStart := pos
@@ -957,7 +957,7 @@ func (p *parser) scanString(start int, quote byte) {
 		pos++
 	}
 
-	buf := p.appendPolled(p.stringBuf[:0], src[start+1:pos])
+	buf := p.appendString(p.stringBuf[:0], src[start+1:pos])
 	lastPoll = pos
 	for {
 		if pos >= len(src) {
@@ -1162,7 +1162,7 @@ func (p *parser) scanTemplate(tokStart int) {
 			if pos-contentStart <= pollBytes {
 				buf = append(make([]byte, 0, pos-contentStart+16), src[contentStart:pos]...)
 			} else {
-				buf = p.appendPolled(nil, src[contentStart:pos])
+				buf = p.appendString(nil, src[contentStart:pos])
 			}
 		}
 		if c == '\r' {

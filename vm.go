@@ -167,12 +167,13 @@ func (vm *VM) ValueOf(x any) Value {
 
 // valueOf converts x into a JavaScript value in cx inside an interrupt-protected execution boundary.
 func (vm *VM) valueOf(cx *engine.ExecutionContext, x any) storage.Value {
-	return vm.valueOfPolled(cx, x, false)
+	return vm.valueOfWith(cx, x, false)
 }
 
-// valueOfState tracks total converted elements across a single polled ValueOf traversal.
+// valueOfState tracks total converted elements across a single ValueOf traversal.
 type valueOfState struct {
-	steps int64
+	steps           int64
+	throwRangeError bool
 }
 
 // maxValueElements bounds the total number of elements materialized by a single ValueOf call.
@@ -185,10 +186,10 @@ func stepValueOfUnpolled(steps *int64, n int64) {
 	}
 }
 
-func (s *valueOfState) step(cx *engine.ExecutionContext, n int64, throwRangeError bool) {
+func (s *valueOfState) step(cx *engine.ExecutionContext, n int64) {
 	s.steps += n
 	if s.steps > maxValueElements {
-		if throwRangeError {
+		if s.throwRangeError {
 			cx.ThrowRangeError("maximum value size exceeded")
 		}
 		panic("ekuma: ValueOf: maximum value size exceeded")
@@ -344,15 +345,17 @@ func (vm *VM) enterContainerUnpolled(id containerID) int {
 	return len(vm.valuePath) - 1
 }
 
-// valueOfPolled converts x into a JavaScript value in cx inside an interrupt-protected execution
+// valueOfWith converts x into a JavaScript value in cx inside an interrupt-protected execution
 // boundary. When throwRangeError is true, an oversized *big.Int, string, or excessive container
 // size/nesting anywhere in x throws a JavaScript RangeError on cx instead of panicking.
-func (vm *VM) valueOfPolled(cx *engine.ExecutionContext, x any, throwRangeError bool) storage.Value {
-	var state valueOfState
-	return vm.valueOfPolledRec(cx, x, throwRangeError, &state)
+func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwRangeError bool) storage.Value {
+	state := valueOfState{
+		throwRangeError: throwRangeError,
+	}
+	return vm.valueOfRec(cx, x, &state)
 }
 
-func (vm *VM) valueOfPolledRec(cx *engine.ExecutionContext, x any, throwRangeError bool, state *valueOfState) storage.Value {
+func (vm *VM) valueOfRec(cx *engine.ExecutionContext, x any, state *valueOfState) storage.Value {
 	switch x := x.(type) {
 	case Value:
 		return vm.acceptResult(x)
@@ -390,13 +393,13 @@ func (vm *VM) valueOfPolledRec(cx *engine.ExecutionContext, x any, throwRangeErr
 		if x == nil {
 			panic("ekuma: ValueOf: nil *big.Int")
 		}
-		return cx.HostBigInt(x, throwRangeError)
+		return cx.HostBigInt(x, state.throwRangeError)
 	case string:
-		return cx.HostString(x, throwRangeError)
+		return cx.HostString(x, state.throwRangeError)
 	case func(context.Context, Value, []Value) (any, error):
-		return vm.objectOfPolled(cx, Func(x), throwRangeError, state)
+		return vm.objectOf(cx, Func(x), state)
 	case Func, *SharedDataBlock, []any, map[string]any:
-		return vm.objectOfPolled(cx, x, throwRangeError, state)
+		return vm.objectOf(cx, x, state)
 	}
 	panic(fmt.Sprintf("ekuma: ValueOf: invalid value of type %T", x))
 }
@@ -592,9 +595,9 @@ func (vm *VM) acceptResult(v Value) storage.Value {
 	return v.value
 }
 
-// objectOfPolled converts a host value into an object of the execution realm inside an
+// objectOf converts a host value into an object of the execution realm inside an
 // interrupt-protected execution boundary.
-func (vm *VM) objectOfPolled(cx *engine.ExecutionContext, x any, throwRangeError bool, state *valueOfState) storage.Value {
+func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, state *valueOfState) storage.Value {
 	switch x := x.(type) {
 	case Func:
 		if x == nil {
@@ -608,9 +611,9 @@ func (vm *VM) objectOfPolled(cx *engine.ExecutionContext, x any, throwRangeError
 		proto := cx.Intrinsic(storage.IntrinsicSharedArrayBufferPrototype)
 		return storage.ObjectValue(cx.NewSharedArrayBufferObject(proto, x.b))
 	case []any:
-		state.step(cx, 1, throwRangeError)
+		state.step(cx, 1)
 		if int64(len(x)) > maxValueElements-state.steps {
-			if throwRangeError {
+			if state.throwRangeError {
 				cx.ThrowRangeError("maximum value size exceeded")
 			}
 			panic("ekuma: ValueOf: maximum value size exceeded")
@@ -621,26 +624,26 @@ func (vm *VM) objectOfPolled(cx *engine.ExecutionContext, x any, throwRangeError
 		if vm.hasSliceCycle(x) {
 			panic("ekuma: ValueOf: cyclic value")
 		}
-		pathIdx := vm.enterContainer(cx, containerID{}, throwRangeError)
+		pathIdx := vm.enterContainer(cx, containerID{}, state.throwRangeError)
 		defer vm.leaveContainer(pathIdx)
 		elems := make([]storage.Value, 0, min(len(x), poll.Interval))
 		for i := range x {
-			state.step(cx, 1, throwRangeError)
+			state.step(cx, 1)
 			vm.valuePath[pathIdx].elem = &x[i]
-			elems = append(elems, vm.valueOfPolledRec(cx, x[i], throwRangeError, state))
+			elems = append(elems, vm.valueOfRec(cx, x[i], state))
 		}
 		return cx.NewArrayOf(elems)
 	case map[string]any:
-		propKeys, propVals := vm.mapProperties(cx, x, throwRangeError, state)
+		propKeys, propVals := vm.mapProperties(cx, x, state)
 		return storage.ObjectValue(cx.NewObjectFromProperties(propKeys, propVals))
 	}
 	panic("not reached")
 }
 
-func (vm *VM) mapProperties(cx *engine.ExecutionContext, x map[string]any, throwRangeError bool, state *valueOfState) ([]storage.PropKey, []storage.Value) {
-	state.step(cx, 1, throwRangeError)
+func (vm *VM) mapProperties(cx *engine.ExecutionContext, x map[string]any, state *valueOfState) ([]storage.PropKey, []storage.Value) {
+	state.step(cx, 1)
 	if int64(len(x)) > maxValueElements-state.steps {
-		if throwRangeError {
+		if state.throwRangeError {
 			cx.ThrowRangeError("maximum value size exceeded")
 		}
 		panic("ekuma: ValueOf: maximum value size exceeded")
@@ -648,7 +651,7 @@ func (vm *VM) mapProperties(cx *engine.ExecutionContext, x map[string]any, throw
 	if len(x) > 0 {
 		defer vm.leaveContainer(vm.enterContainer(cx, containerID{
 			mapPtr: reflect.ValueOf(x).Pointer(),
-		}, throwRangeError))
+		}, state.throwRangeError))
 	}
 	keys := make([]string, 0, min(len(x), poll.Interval))
 	var idx int64
@@ -671,9 +674,9 @@ func (vm *VM) mapProperties(cx *engine.ExecutionContext, x map[string]any, throw
 	propKeys := make([]storage.PropKey, 0, initCap)
 	propVals := make([]storage.Value, 0, initCap)
 	for _, k := range keys {
-		state.step(cx, 1, throwRangeError)
-		propKeys = append(propKeys, cx.HostPropKey(k, throwRangeError))
-		propVals = append(propVals, vm.valueOfPolledRec(cx, x[k], throwRangeError, state))
+		state.step(cx, 1)
+		propKeys = append(propKeys, cx.HostPropKey(k, state.throwRangeError))
+		propVals = append(propVals, vm.valueOfRec(cx, x[k], state))
 	}
 	return propKeys, propVals
 }
@@ -758,7 +761,7 @@ func hostFunction(cx *engine.ExecutionContext, this storage.Value, args []storag
 	if err != nil {
 		cx.Throw(vm.thrownValue(cx, err))
 	}
-	return vm.valueOfPolled(cx, res, true)
+	return vm.valueOfWith(cx, res, true)
 }
 
 // maxIdleArgs is the maximum capacity retained by VM.args and VM.callArgs when idle at top level.

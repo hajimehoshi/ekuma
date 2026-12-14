@@ -185,7 +185,7 @@ func (vm *VM) SetImportMeta(f func(ctx context.Context, m *Module) map[string]an
 			props = f(ctx, pm)
 		})
 		var state valueOfState
-		return vm.mapProperties(pm.realm.cx, props, false, &state)
+		return vm.mapProperties(pm.realm.cx, props, &state)
 	})
 }
 

@@ -158,7 +158,7 @@ func (b *StringBuf) WriteString(p *Poller, s string) {
 	}
 	oldLen := len(b.buf)
 	b.buf = b.buf[:oldLen+len(s)]
-	copyStringPolled(p, b.buf[oldLen:], s)
+	copyString(p, b.buf[oldLen:], s)
 }
 
 func (b *StringBuf) Write(poller *Poller, p []byte) {
@@ -392,29 +392,26 @@ func (o *Object) extendExclusive(s wtf8.String, ascii bool) {
 	}
 }
 
-// Unreverse makes the reversed string o hold its contents in order.
-func (o *Object) Unreverse() {
+// Unreverse makes the reversed string o hold its contents in order, polling poller on large strings.
+func (o *Object) Unreverse(poller poll.Poller) {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: Unreverse on non-string or short-string placeholder")
 	}
-	o.setRawString(o.readReversedString())
-	o.flags &^= objReversed
-	o.ClearBuilder()
-}
-
-// UnreversePolled makes the reversed string o hold its contents in order, polling p on large strings.
-func (o *Object) UnreversePolled(p *Poller) {
-	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
-		panic("storage: UnreversePolled on non-string or short-string placeholder")
-	}
 	raw := o.RawString()
-	if p != nil && len(raw) > PollChunk {
-		p.Poll()
+	if poller == nil || len(raw) <= PollChunk {
+		o.setRawString(o.readReversedString())
+	} else {
+		poller.Poll()
+		buf := make([]byte, len(raw))
+		for off := 0; off < len(raw); off += PollChunk {
+			if off > 0 {
+				poller.Poll()
+			}
+			n := min(PollChunk, len(raw)-off)
+			reverseBytes(buf[off:off+n], raw[len(raw)-off-n:len(raw)-off])
+		}
+		o.setRawString(wtf8.String(unsafe.String(unsafe.SliceData(buf), len(buf))))
 	}
-	var sb StringBuf
-	sb.Grow(p, len(raw))
-	writeReversed(p, &sb, raw)
-	o.setRawString(wtf8.String(sb.String()))
 	o.flags &^= objReversed
 	o.ClearBuilder()
 }
@@ -476,7 +473,7 @@ func writeReversed(p *Poller, sb *StringBuf, s wtf8.String) {
 	}
 }
 
-func copyStringPolled[S ~string](p *Poller, dst []byte, src S) {
+func copyString[S ~string](p *Poller, dst []byte, src S) {
 	for len(src) > PollChunk && len(dst) > PollChunk {
 		copy(dst, src[:PollChunk])
 		dst, src = dst[PollChunk:], src[PollChunk:]
@@ -895,7 +892,7 @@ func (d *dequeBuf) Prepend(p *Poller, s wtf8.String) {
 		d.grow(p, len(s), 0)
 	}
 	d.start -= len(s)
-	copyStringPolled(p, d.buf[d.start:], s)
+	copyString(p, d.buf[d.start:], s)
 }
 
 func (d *dequeBuf) Append(p *Poller, s wtf8.String) {
@@ -905,7 +902,7 @@ func (d *dequeBuf) Append(p *Poller, s wtf8.String) {
 	if d.end+len(s) > len(d.buf) {
 		d.grow(p, 0, len(s))
 	}
-	copyStringPolled(p, d.buf[d.end:], s)
+	copyString(p, d.buf[d.end:], s)
 	d.end += len(s)
 }
 
@@ -915,10 +912,10 @@ func (d *dequeBuf) Wrap(p *Poller, pre, suf wtf8.String) {
 	}
 	if len(pre) > 0 {
 		d.start -= len(pre)
-		copyStringPolled(p, d.buf[d.start:], pre)
+		copyString(p, d.buf[d.start:], pre)
 	}
 	if len(suf) > 0 {
-		copyStringPolled(p, d.buf[d.end:], suf)
+		copyString(p, d.buf[d.end:], suf)
 		d.end += len(suf)
 	}
 }

@@ -27,6 +27,8 @@ var callableExceptions = map[string]string{
 	"(*storage.Object).unitIndexOf.poller":      "called during the call",
 	"(*storage.Object).unitLastIndexOf.poller":  "called during the call",
 	"(*storage.Object).CacheASCII.poller":       "the linker or string operation passes its synchronous interruption check",
+	"(*storage.Object).Unreverse.poller":        "the string operation passes its synchronous interruption check, or nil for context-free materialization",
+	"(*storage.Object).compact.poller":          "the shape operation passes its synchronous interruption check, or nil during FinishBuiltins",
 	"storage.searchLength.poller":               "the search passes its synchronous interruption check",
 	"storage.formatStack.poller":                "the realm passes Poll, or nil for context-free errors",
 	"storage.NewFuncProto.poller":               "the linker passes its synchronous interruption check, or nil for context-free binding",

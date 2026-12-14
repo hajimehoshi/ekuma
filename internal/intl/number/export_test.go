@@ -27,4 +27,4 @@ func (f *Formatter) FormatRange(poller poll.Poller, x, y Decimal) []rangePart {
 	return f.formatRange(poller, x, y)
 }
 
-var String = stringPolled
+var String = partsString

@@ -514,8 +514,8 @@ func growValues(p *Poller, s []Value, n int) []Value {
 	return grown
 }
 
-// appendValuesPolled is appendPolled for values, growing dst as growValues does.
-func appendValuesPolled(p *Poller, dst, src []Value) []Value {
+// appendValues is appendSlice for values, growing dst as growValues does.
+func appendValues(p *Poller, dst, src []Value) []Value {
 	n := len(dst)
 	if n+len(src) <= PollChunk {
 		return append(growValues(p, dst, len(src)), src...)
@@ -642,7 +642,7 @@ func (o *Object) appendNum(v float64) {
 			if n == cap(ints) {
 				switch {
 				case n >= PollChunk:
-					*p = appendPolled(&o.shape.space.Poller, ints, []int32{iv})
+					*p = appendSlice(&o.shape.space.Poller, ints, []int32{iv})
 					return
 				case n >= packedGrowthThreshold && n < MaxPresizedElems:
 					grown := make([]int32, n, min(2*n, MaxPresizedElems))
@@ -680,7 +680,7 @@ func (o *Object) appendNum(v float64) {
 		}
 		switch {
 		case n >= PollChunk:
-			*p = appendPolled(&o.shape.space.Poller, nums, []float64{v})
+			*p = appendSlice(&o.shape.space.Poller, nums, []float64{v})
 			return
 		case n >= packedGrowthThreshold && n < MaxPresizedElems:
 			grown := make([]float64, n, min(2*n, MaxPresizedElems))
@@ -787,7 +787,7 @@ func writeInts(p *Poller, dst []int32, vals []Value) {
 	}
 }
 
-func widenIntsPolled(p *Poller, dst []float64, src []int32) {
+func widenInts(p *Poller, dst []float64, src []int32) {
 	for i, v := range src {
 		if i > 0 && i&(poll.Interval-1) == 0 {
 			p.Poll()
@@ -796,7 +796,7 @@ func widenIntsPolled(p *Poller, dst []float64, src []int32) {
 	}
 }
 
-func appendIntsToNumsPolled(p *Poller, dst []float64, src []int32) []float64 {
+func appendIntsToNums(p *Poller, dst []float64, src []int32) []float64 {
 	oldLen := len(dst)
 	newLen := oldLen + len(src)
 	if newLen > cap(dst) {
@@ -810,7 +810,7 @@ func appendIntsToNumsPolled(p *Poller, dst []float64, src []int32) []float64 {
 	} else {
 		dst = dst[:newLen]
 	}
-	widenIntsPolled(p, dst[oldLen:], src)
+	widenInts(p, dst[oldLen:], src)
 	return dst
 }
 

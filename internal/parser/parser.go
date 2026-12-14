@@ -186,9 +186,9 @@ func ParseFunction(params, body wtf8.String, kind FunctionKind, opts Options) (*
 		var b strings.Builder
 		b.Grow(pollBytes)
 		b.WriteString(prefix)
-		writeStringPolled(opts.Poll, &b, string(params))
+		writeString(opts.Poll, &b, string(params))
 		b.WriteString(mid)
-		writeStringPolled(opts.Poll, &b, string(body))
+		writeString(opts.Poll, &b, string(body))
 		b.WriteString(suffix)
 		src = wtf8.String(b.String())
 	}
@@ -605,7 +605,7 @@ func (p *parser) init(src string, opts *Options, module bool) {
 	p.takeScratch(getScratch())
 }
 
-func writeStringPolled(poller poll.Poller, b *strings.Builder, s string) {
+func writeString(poller poll.Poller, b *strings.Builder, s string) {
 	for i := 0; i < len(s); {
 		if poller != nil {
 			poller.Poll()

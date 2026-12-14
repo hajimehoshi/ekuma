@@ -453,7 +453,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 			}
 		case lang == "hy" && upper:
 			s = mapAtStarters(cx, s, func(poller poll.Poller, s string) string {
-				return replaceAllPolled(poller, s, "և", "ԵՎ")
+				return replaceAll(poller, s, "և", "ԵՎ")
 			})
 		case lang == "lt" && upper:
 			s = mapAtStarters(cx, s, lithuanianUndot)
@@ -461,7 +461,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 			s = mapAtStarters(cx, s, lithuanianDots)
 		case (lang == "tr" || lang == "az") && upper:
 			s = mapAtStarters(cx, s, func(poller poll.Poller, s string) string {
-				return replaceAllPolled(poller, s, "i", "\u0130")
+				return replaceAll(poller, s, "i", "\u0130")
 			})
 		case lang == "tr" || lang == "az":
 			s = mapAtStarters(cx, s, turkicLowerI)
@@ -555,8 +555,8 @@ func nextStarter(poller poll.Poller, s string, i int) int {
 // two calls of its poll function.
 const pollRunes = 1 << 14
 
-// replaceAllPolled replaces all non-overlapping occurrences of old with repl in s, polling periodically.
-func replaceAllPolled(poller poll.Poller, s, old, repl string) string {
+// replaceAll replaces all non-overlapping occurrences of old with repl in s, polling periodically.
+func replaceAll(poller poll.Poller, s, old, repl string) string {
 	var b strings.Builder
 	var start int
 	for i := 0; i < len(s); {

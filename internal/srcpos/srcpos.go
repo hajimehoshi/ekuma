@@ -174,10 +174,10 @@ func Position(poller poll.Poller, src wtf8.String, offset int) (line, column int
 			lineStart = i + 1
 		}
 	}
-	return line, countCodePointsPoll(poller, src[lineStart:offset]) + 1
+	return line, countCodePoints(poller, src[lineStart:offset]) + 1
 }
 
-func countCodePointsPoll(poller poll.Poller, s wtf8.String) int {
+func countCodePoints(poller poll.Poller, s wtf8.String) int {
 	if poller == nil || len(s) <= pollBytes {
 		return wtf8.CountCodePoints(s)
 	}

@@ -634,7 +634,7 @@ func (p *parser) dotNode() *node {
 	if p.flags&FlagDotAll != 0 {
 		return p.classNode(charSet{0, p.top()})
 	}
-	return p.classNode(lineTerminators.complement(p.top()))
+	return p.classNode(lineTerminators.complement(p.top(), nil))
 }
 
 // charNode returns the node of c, or nil when the parser only validates.
@@ -1211,9 +1211,9 @@ func (p *parser) classEscape(needSet bool) (set charSet, folded, ok bool) {
 			if p.unicodeSets && p.flags&FlagIgnoreCase != 0 {
 				p.step(len(set) + 1)
 				set = foldClosure(set, true)
-				return set.complement(maxRune), true, true
+				return set.complement(maxRune, nil), true, true
 			}
-			set = set.complement(maxRune)
+			set = set.complement(maxRune, nil)
 		}
 		return set, false, true
 	default:
@@ -1227,7 +1227,7 @@ func (p *parser) classEscape(needSet bool) (set charSet, folded, ok bool) {
 		s = wordSetUnicodeFold
 	}
 	if c >= 'A' && c <= 'Z' {
-		s = s.complement(p.top())
+		s = s.complement(p.top(), nil)
 	}
 	return s, true, true
 }
@@ -1380,9 +1380,9 @@ func (p *parser) parseClass() *node {
 			if p.validateOnly {
 				return nil
 			}
-			v.set = v.set.complementPoll(maxRune, p.poll)
+			v.set = v.set.complement(maxRune, p.poll)
 			v.strs = nil
-			return p.classNode(v.set.normalizePoll(p.poll))
+			return p.classNode(v.set.normalize(p.poll))
 		}
 		p.chargeClassValue(v)
 		if p.validateOnly {
@@ -1415,7 +1415,7 @@ func (p *parser) parseClass() *node {
 				set = p.addClassAtom(set, classAtomValue{c: '-'})
 				set = p.addClassAtom(set, b)
 				if len(set) >= compactAt {
-					set = set.normalizePoll(p.poll)
+					set = set.normalize(p.poll)
 					compactAt = max(charSetCompactThreshold, len(set)*2)
 				}
 				continue
@@ -1426,7 +1426,7 @@ func (p *parser) parseClass() *node {
 			allFolded = false
 			set = p.addClassRange(set, a.c, b.c)
 			if len(set) >= compactAt {
-				set = set.normalizePoll(p.poll)
+				set = set.normalize(p.poll)
 				compactAt = max(charSetCompactThreshold, len(set)*2)
 			}
 			continue
@@ -1436,7 +1436,7 @@ func (p *parser) parseClass() *node {
 		}
 		set = p.addClassAtom(set, a)
 		if len(set) >= compactAt {
-			set = set.normalizePoll(p.poll)
+			set = set.normalize(p.poll)
 			compactAt = max(charSetCompactThreshold, len(set)*2)
 		}
 	}
@@ -1445,13 +1445,13 @@ func (p *parser) parseClass() *node {
 		return nil
 	}
 	p.step(len(set) + 1)
-	set = set.normalizePoll(p.poll)
+	set = set.normalize(p.poll)
 	if !allFolded && p.flags&FlagIgnoreCase != 0 {
 		p.step(len(set) + 1)
 		set = foldClosure(set, p.unicode)
 	}
 	if neg {
-		set = set.complementPoll(p.top(), p.poll)
+		set = set.complement(p.top(), p.poll)
 	}
 	return p.classNode(set)
 }
@@ -1552,11 +1552,7 @@ func strKey(s []rune, poll func()) string {
 	return string(b)
 }
 
-func (v *classValue) addString(s []rune) {
-	v.addStringPoll(s, nil)
-}
-
-func (v *classValue) addStringPoll(s []rune, poll func()) {
+func (v *classValue) addString(s []rune, poll func()) {
 	if len(s) == 1 {
 		v.set = append(v.set, s[0], s[0])
 		return
@@ -1625,17 +1621,17 @@ func (p *parser) parseClassSetExpression() classValue {
 		p.step(len(b.set) + 1)
 		acc.set = append(acc.set, b.set...)
 		if len(acc.set) >= compactAt {
-			acc.set = acc.set.normalizePoll(p.poll)
+			acc.set = acc.set.normalize(p.poll)
 			compactAt = max(charSetCompactThreshold, len(acc.set)*2)
 		}
 		for _, s := range b.strs {
 			p.step(1)
-			acc.addStringPoll(s, p.poll)
+			acc.addString(s, p.poll)
 		}
 	}
 	p.pos++
 	p.step(len(acc.set) + 1)
-	acc.set = acc.set.normalizePoll(p.poll)
+	acc.set = acc.set.normalize(p.poll)
 	return acc
 }
 
@@ -1651,11 +1647,11 @@ func (p *parser) intersectValues(a, b classValue) classValue {
 		mayContainStrings: a.mayContainStrings && b.mayContainStrings,
 	}
 	p.step(len(a.set) + len(b.set) + 1)
-	out.set = a.set.normalizePoll(p.poll).intersectPoll(b.set.normalizePoll(p.poll), p.poll)
+	out.set = a.set.normalize(p.poll).intersect(b.set.normalize(p.poll), p.poll)
 	for k, s := range a.strs {
 		p.step(1)
 		if _, ok := b.strs[k]; ok {
-			out.addStringPoll(s, p.poll)
+			out.addString(s, p.poll)
 		}
 	}
 	return out
@@ -1666,11 +1662,11 @@ func (p *parser) subtractValues(a, b classValue) classValue {
 		mayContainStrings: a.mayContainStrings,
 	}
 	p.step(len(a.set) + len(b.set) + 1)
-	out.set = a.set.normalizePoll(p.poll).subtractPoll(b.set.normalizePoll(p.poll), p.poll)
+	out.set = a.set.normalize(p.poll).subtract(b.set.normalize(p.poll), p.poll)
 	for k, s := range a.strs {
 		p.step(1)
 		if _, ok := b.strs[k]; !ok {
-			out.addStringPoll(s, p.poll)
+			out.addString(s, p.poll)
 		}
 	}
 	return out
@@ -1713,7 +1709,7 @@ func (p *parser) foldValue(v classValue) classValue {
 		return v
 	}
 	p.step(len(v.set) + 1)
-	v.set = foldClosure(v.set.normalize(), true)
+	v.set = foldClosure(v.set.normalize(p.poll), true)
 	if len(v.strs) > 0 {
 		strs := v.strs
 		v.strs = nil
@@ -1724,7 +1720,7 @@ func (p *parser) foldValue(v classValue) classValue {
 				p.step(1)
 				f[i] = canonUnicode(c)
 			}
-			v.addStringPoll(f, p.poll)
+			v.addString(f, p.poll)
 		}
 	}
 	return v
@@ -1748,7 +1744,7 @@ func (p *parser) classSetOperand() classValue {
 			if v.mayContainStrings {
 				p.fail("negated character class may contain strings")
 			}
-			return classValue{set: v.set.normalizePoll(p.poll).complementPoll(maxRune, p.poll)}
+			return classValue{set: v.set.normalize(p.poll).complement(maxRune, p.poll)}
 		}
 		return v
 	case '\\':
@@ -1800,7 +1796,7 @@ func (p *parser) classStringDisjunction() classValue {
 		case '}':
 			p.pos++
 			p.addClassString(&v, cur)
-			v.set = v.set.normalize()
+			v.set = v.set.normalize(p.poll)
 			return v
 		case '|':
 			p.pos++
@@ -1821,7 +1817,7 @@ func (p *parser) addClassString(v *classValue, s []rune) {
 	if len(s) != 1 {
 		v.mayContainStrings = true
 	}
-	v.addStringPoll(s, p.poll)
+	v.addString(s, p.poll)
 }
 
 func isClassSetSyntaxChar(c rune) bool {
@@ -1970,7 +1966,7 @@ func (p *parser) chargeClassValue(v classValue) {
 
 // classValueNode returns the node that matches a class with the v flag.
 func (p *parser) classValueNode(v classValue) *node {
-	set := v.set.normalizePoll(p.poll)
+	set := v.set.normalize(p.poll)
 	if len(v.strs) == 0 {
 		return p.classNode(set)
 	}

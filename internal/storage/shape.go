@@ -935,7 +935,7 @@ func (o *Object) RenewShape() {
 }
 
 // compact removes the deleted slots of the private shape of o.
-func (o *Object) compact() {
+func (o *Object) compact(poller poll.Poller) {
 	s := o.shape
 	if !s.private || len(s.order) == int(s.count) {
 		return
@@ -944,7 +944,9 @@ func (o *Object) compact() {
 	slots := o.slotsSlice()
 	n := 0
 	for i, k := range s.order {
-		s.space.PollAtIndex(int64(i))
+		if poller != nil && i > 0 && i&(poll.Interval-1) == 0 {
+			poller.Poll()
+		}
 		if k == nil {
 			continue
 		}
@@ -955,32 +957,7 @@ func (o *Object) compact() {
 		slots[n] = slots[i]
 		n++
 	}
-	clearPolled(&s.space.Poller, s.order[n:])
-	s.order = s.order[:n]
-	o.truncateSlots(n)
-}
-
-// compactUnpolled removes the deleted slots of a built-in object's private shape without polling.
-func (o *Object) compactUnpolled() {
-	s := o.shape
-	if !s.private || len(s.order) == int(s.count) {
-		return
-	}
-	o.ensureArraySlotMeta()
-	slots := o.slotsSlice()
-	n := 0
-	for i, k := range s.order {
-		if k == nil {
-			continue
-		}
-		p := s.table[k]
-		p.slot = int32(n)
-		s.table[k] = p
-		s.order[n] = k
-		slots[n] = slots[i]
-		n++
-	}
-	clear(s.order[n:])
+	poll.Clear(poller, s.order[n:])
 	s.order = s.order[:n]
 	o.truncateSlots(n)
 }
@@ -1087,7 +1064,7 @@ func (o *Object) shareShape() {
 	if !s.private || o.flags&objNotExtensible != 0 {
 		return
 	}
-	o.compactUnpolled()
+	o.compact(nil)
 	s = o.shape
 	// The keys of a private shape are in the order of their slots.
 	s.private = false

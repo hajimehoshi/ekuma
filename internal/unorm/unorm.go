@@ -295,7 +295,7 @@ func orderCanonically(poller poll.Poller, chars []normChar) {
 				}
 				m := a + width
 				b := min(a+2*width, len(run))
-				symMergePolled(poller, run, a, m, b)
+				symMerge(poller, run, a, m, b)
 			}
 		}
 	}
@@ -333,7 +333,7 @@ func countingSortBlock(run, scratch []normChar) {
 	copy(run, scratch)
 }
 
-func reversePolled(poller poll.Poller, s []normChar) {
+func reverse(poller poll.Poller, s []normChar) {
 	for i, j := 0, len(s)-1; i < j; i, j = i+1, j-1 {
 		if poller != nil && i%pollRunes == 0 {
 			poller.Poll()
@@ -342,14 +342,14 @@ func reversePolled(poller poll.Poller, s []normChar) {
 	}
 }
 
-func rotatePolled(poller poll.Poller, data []normChar, a, m, b int) {
-	reversePolled(poller, data[a:m])
-	reversePolled(poller, data[m:b])
-	reversePolled(poller, data[a:b])
+func rotate(poller poll.Poller, data []normChar, a, m, b int) {
+	reverse(poller, data[a:m])
+	reverse(poller, data[m:b])
+	reverse(poller, data[a:b])
 }
 
-// symMergePolled merges the two sorted slices data[a:m] and data[m:b] stably in place.
-func symMergePolled(poller poll.Poller, data []normChar, a, m, b int) {
+// symMerge merges the two sorted slices data[a:m] and data[m:b] stably in place.
+func symMerge(poller poll.Poller, data []normChar, a, m, b int) {
 	type mergeTask struct {
 		a, m, b int
 	}
@@ -441,7 +441,7 @@ func symMergePolled(poller poll.Poller, data []normChar, a, m, b int) {
 		}
 		end := n - start
 		if start < m && m < end {
-			rotatePolled(poller, data, start, m, end)
+			rotate(poller, data, start, m, end)
 		}
 		left := a < start && start < mid
 		right := mid < end && end < b

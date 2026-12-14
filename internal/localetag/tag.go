@@ -109,7 +109,7 @@ const pollStep = 1 << 14
 const pollWeight = poll.Interval / pollStep
 
 // lowerPolled returns s in ASCII lower case, polling p periodically for long strings.
-func lowerPolled(poller poll.Poller, s string, p *poll.Pacer) string {
+func lower(poller poll.Poller, s string, p *poll.Pacer) string {
 	firstUpper := -1
 	for i := 0; i < len(s); {
 		end := min(i+pollStep, len(s))
@@ -367,7 +367,7 @@ func Parse(poller poll.Poller, s string) (Tag, bool) {
 			if sc.bad || !hasAny || !sc.done {
 				return t, false
 			}
-			t.PrivateUse = lowerPolled(sc.poller, s[extStart:end], &sc.p)
+			t.PrivateUse = lower(sc.poller, s[extStart:end], &sc.p)
 		case 'u':
 			t.HasUnicode = true
 			hasAny := false
@@ -395,7 +395,7 @@ func Parse(poller poll.Poller, s string) (Tag, bool) {
 					sc.advance()
 				}
 				if valStart >= 0 {
-					k.Value = lowerPolled(sc.poller, s[valStart:valEnd], &sc.p)
+					k.Value = lower(sc.poller, s[valStart:valEnd], &sc.p)
 				}
 				t.Keywords = append(t.Keywords, k)
 			}
@@ -431,7 +431,7 @@ func Parse(poller poll.Poller, s string) (Tag, bool) {
 				if sc.bad || valStart < 0 {
 					return t, false
 				}
-				k.Value = lowerPolled(sc.poller, s[valStart:valEnd], &sc.p)
+				k.Value = lower(sc.poller, s[valStart:valEnd], &sc.p)
 				t.TFields = append(t.TFields, k)
 			}
 			if sc.bad || !hasAny {
@@ -448,7 +448,7 @@ func Parse(poller poll.Poller, s string) (Tag, bool) {
 			if sc.bad || !hasAny {
 				return t, false
 			}
-			t.Others = append(t.Others, lowerPolled(sc.poller, s[extStart:end], &sc.p))
+			t.Others = append(t.Others, lower(sc.poller, s[extStart:end], &sc.p))
 		}
 	}
 	if sc.bad {
@@ -607,7 +607,7 @@ func (t Tag) transformed(poller poll.Poller, p *poll.Pacer) string {
 		b.WriteByte('-')
 		var tb strings.Builder
 		t.TLang.write(poller, &tb, p)
-		b.WriteString(lowerPolled(poller, tb.String(), p))
+		b.WriteString(lower(poller, tb.String(), p))
 	}
 	for _, k := range t.TFields {
 		p.Steps(poller, pollWeight)

@@ -263,7 +263,7 @@ func (d *segmentsData) byteToUnit(cx *engine.ExecutionContext, byteOff int) int 
 	return u
 }
 
-func asciiRunesPolled(cx *engine.ExecutionContext, s wtf8.String) []rune {
+func asciiRunes(cx *engine.ExecutionContext, s wtf8.String) []rune {
 	const smallWindow = 1 << 17
 	if len(s) <= smallWindow {
 		runes := make([]rune, len(s))
@@ -290,7 +290,7 @@ func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endBy
 	s := d.str.String()[startByte:endByte]
 	startUnit := d.byteToUnit(cx, startByte)
 	if d.ascii {
-		runes := asciiRunesPolled(cx, s)
+		runes := asciiRunes(cx, s)
 		return segmentWindow{
 			startByte: startByte,
 			endByte:   endByte,
@@ -426,7 +426,7 @@ func (d *segmentsData) boundaries(cx *engine.ExecutionContext) []segment.Boundar
 			if len(s) == 0 {
 				return nil
 			}
-			runes = asciiRunesPolled(cx, s)
+			runes = asciiRunes(cx, s)
 		}
 		d.bounds = segment.Boundaries(cx, d.segmenter.kind(), runes, d.segmenter.locale)
 		d.runes = nil

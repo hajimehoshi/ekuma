@@ -251,7 +251,7 @@ func sortFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
 		vals := loadElements(cx, t, n, func(x uint64) int16 {
 			return int16(x)
 		})
-		sortPolled(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
+		sortSlice(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
 		storeElements(cx, t, vals, func(v int16) uint64 {
 			return uint64(uint16(v))
 		})
@@ -259,7 +259,7 @@ func sortFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
 		vals := loadElements(cx, t, n, func(x uint64) uint16 {
 			return uint16(x)
 		})
-		sortPolled(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
+		sortSlice(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
 		storeElements(cx, t, vals, func(v uint16) uint64 {
 			return uint64(v)
 		})
@@ -267,7 +267,7 @@ func sortFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
 		vals := loadElements(cx, t, n, func(x uint64) int32 {
 			return int32(x)
 		})
-		sortPolled(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
+		sortSlice(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
 		storeElements(cx, t, vals, func(v int32) uint64 {
 			return uint64(uint32(v))
 		})
@@ -275,7 +275,7 @@ func sortFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
 		vals := loadElements(cx, t, n, func(x uint64) uint32 {
 			return uint32(x)
 		})
-		sortPolled(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
+		sortSlice(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
 		storeElements(cx, t, vals, func(v uint32) uint64 {
 			return uint64(v)
 		})
@@ -283,7 +283,7 @@ func sortFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
 		vals := loadElements(cx, t, n, func(x uint64) int64 {
 			return int64(x)
 		})
-		sortPolled(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
+		sortSlice(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
 		storeElements(cx, t, vals, func(v int64) uint64 {
 			return uint64(v)
 		})
@@ -291,7 +291,7 @@ func sortFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
 		vals := loadElements(cx, t, n, func(x uint64) uint64 {
 			return x
 		})
-		sortPolled(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
+		sortSlice(cx, vals, numberSortRunLength, slices.Sort, cmp.Compare)
 		storeElements(cx, t, vals, func(v uint64) uint64 {
 			return v
 		})
@@ -299,7 +299,7 @@ func sortFirst(cx *engine.ExecutionContext, t *storage.TypedArray, n int) {
 		vals := loadElements(cx, t, n, func(x uint64) float64 {
 			return element.DecodeNumber(typ, x)
 		})
-		sortPolled(cx, vals, numberSortRunLength, func(s []float64) {
+		sortSlice(cx, vals, numberSortRunLength, func(s []float64) {
 			slices.SortFunc(s, compareNumbers)
 		}, compareNumbers)
 		storeElements(cx, t, vals, func(v float64) uint64 {

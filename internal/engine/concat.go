@@ -262,7 +262,7 @@ func (cx *ExecutionContext) concatStringASCIIBytes(a storage.Value, y []byte) st
 	}
 	if a.RawObject().IsReversed() {
 		// Only a prepend keeps the result reversed.
-		a.RawObject().UnreversePolled(&cx.Poller)
+		a.RawObject().Unreverse(&cx.Poller)
 	}
 	ca := a.RawObject().ExtConcatCount()
 	if n >= storage.MinBufferedLength && ca.Appends() >= storage.BufferAfter {
@@ -420,7 +420,7 @@ func (cx *ExecutionContext) concatReversed(a storage.Value, x wtf8.String, b sto
 	if !br {
 		// Only a prepend keeps the result reversed.
 		if ar {
-			a.RawObject().UnreversePolled(&cx.Poller)
+			a.RawObject().Unreverse(&cx.Poller)
 			x = a.RawObject().RawString()
 		}
 		return cx.concat(a, x, b, y)
@@ -693,7 +693,7 @@ func (cx *ExecutionContext) concatSmall(parts []storage.Value, n int, count stor
 func (cx *ExecutionContext) concatReversedStrings(parts []storage.Value) storage.Value {
 	for _, p := range parts[:len(parts)-1] {
 		if p.RawObject().IsReversed() {
-			p.RawObject().UnreversePolled(&cx.Poller)
+			p.RawObject().Unreverse(&cx.Poller)
 		}
 	}
 	// Every part before the last one is in order now, so a reversed last part is not also one of
@@ -704,7 +704,7 @@ func (cx *ExecutionContext) concatReversedStrings(parts []storage.Value) storage
 				return v
 			}
 		}
-		end.UnreversePolled(&cx.Poller)
+		end.Unreverse(&cx.Poller)
 	}
 	return cx.ConcatStrings(parts)
 }

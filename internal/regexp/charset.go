@@ -54,15 +54,7 @@ func (s charSet) find(c rune) int {
 }
 
 // normalize returns s with its pairs sorted and merged. It does not modify s, which may be shared.
-// Used for static Unicode tables and small character sets; parser and compiler paths use normalizePoll.
-func (s charSet) normalize() charSet {
-	return s.normalizePoll(noopPoll)
-}
-
-func noopPoll() {}
-
-// normalizePoll is [charSet.normalize], calling poll periodically during large sorts and merges.
-func (s charSet) normalizePoll(poll func()) charSet {
+func (s charSet) normalize(poll func()) charSet {
 	n := len(s) / 2
 	if n <= 1 {
 		return s
@@ -117,15 +109,11 @@ func (s charSet) union(t charSet) charSet {
 	out := make(charSet, 0, len(s)+len(t))
 	out = append(out, s...)
 	out = append(out, t...)
-	return out.normalize()
+	return out.normalize(nil)
 }
 
 // complement returns the characters from 0 to top that are not in s.
-func (s charSet) complement(top rune) charSet {
-	return s.complementPoll(top, nil)
-}
-
-func (s charSet) complementPoll(top rune, poll func()) charSet {
+func (s charSet) complement(top rune, poll func()) charSet {
 	var out charSet
 	next := rune(0)
 	for i := 0; i < len(s); i += 2 {
@@ -146,11 +134,7 @@ func (s charSet) complementPoll(top rune, poll func()) charSet {
 	return out
 }
 
-func (s charSet) intersect(t charSet) charSet {
-	return s.intersectPoll(t, nil)
-}
-
-func (s charSet) intersectPoll(t charSet, poll func()) charSet {
+func (s charSet) intersect(t charSet, poll func()) charSet {
 	var out charSet
 	i, j := 0, 0
 	steps := 0
@@ -175,12 +159,8 @@ func (s charSet) intersectPoll(t charSet, poll func()) charSet {
 	return out
 }
 
-func (s charSet) subtract(t charSet) charSet {
-	return s.intersect(t.complement(maxRune))
-}
-
-func (s charSet) subtractPoll(t charSet, poll func()) charSet {
-	return s.intersectPoll(t.complementPoll(maxRune, poll), poll)
+func (s charSet) subtract(t charSet, poll func()) charSet {
+	return s.intersect(t.complement(maxRune, poll), poll)
 }
 
 func setOf(r ...rune) charSet {
@@ -188,7 +168,7 @@ func setOf(r ...rune) charSet {
 	for _, c := range r {
 		s = append(s, c, c)
 	}
-	return s.normalize()
+	return s.normalize(nil)
 }
 
 func fromTable(t *unicode.RangeTable) charSet {
@@ -211,7 +191,7 @@ func fromTable(t *unicode.RangeTable) charSet {
 			s = append(s, c, c)
 		}
 	}
-	return s.normalize()
+	return s.normalize(nil)
 }
 
 var (
@@ -331,7 +311,7 @@ func buildFolds(unicodeMode bool) foldClasses {
 			f.members = append(f.members, c, c)
 		}
 	}
-	f.members = f.members.normalize()
+	f.members = f.members.normalize(nil)
 	return f
 }
 
@@ -351,7 +331,7 @@ func folds(unicodeMode bool) *foldClasses {
 // foldClosure returns s with every character that is case-equivalent to a member added.
 func foldClosure(s charSet, unicodeMode bool) charSet {
 	f := folds(unicodeMode)
-	common := s.intersect(f.members)
+	common := s.intersect(f.members, nil)
 	if len(common) == 0 {
 		return s
 	}
@@ -363,7 +343,7 @@ func foldClosure(s charSet, unicodeMode bool) charSet {
 			}
 		}
 	}
-	return out.normalize()
+	return out.normalize(nil)
 }
 
 // foldEquivalents returns the characters that are case-equivalent to c, including c.

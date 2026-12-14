@@ -40,7 +40,7 @@ func applyAlias(poller poll.Poller, id *LanguageID, rule, repl LanguageID) {
 	if rule.Region != "" || id.Region == "" {
 		id.Region = repl.Region
 	}
-	vs := filterVariantsPolled(poller, id.Variants, rule.Variants)
+	vs := filterVariants(poller, id.Variants, rule.Variants)
 	origLen := len(vs)
 	for _, v := range repl.Variants {
 		if _, found := slices.BinarySearch(vs[:origLen], v); !found && !slices.Contains(vs[origLen:], v) {
@@ -48,7 +48,7 @@ func applyAlias(poller poll.Poller, id *LanguageID, rule, repl LanguageID) {
 		}
 	}
 	if len(vs) != origLen {
-		sortPolled(poller, vs)
+		sortStrings(poller, vs)
 	}
 	id.Variants = vs
 }
@@ -151,7 +151,7 @@ func replaceAliases(poller poll.Poller, id *LanguageID) {
 				vs := id.Variants[:len(id.Variants)-1]
 				if _, found := slices.BinarySearch(vs, r); !found {
 					vs = append(vs, r)
-					sortPolled(poller, vs)
+					sortStrings(poller, vs)
 				}
 				id.Variants = vs
 				changed = true
@@ -181,8 +181,8 @@ func replacementRegion(id LanguageID, regions []string) string {
 
 // canonicalizeLanguageID returns id in canonical form, with sorted variants and the aliases replaced.
 func canonicalizeLanguageID(poller poll.Poller, id LanguageID) LanguageID {
-	id.Variants = cloneStringsPolled(poller, id.Variants)
-	sortPolled(poller, id.Variants)
+	id.Variants = cloneStrings(poller, id.Variants)
+	sortStrings(poller, id.Variants)
 	replaceAliases(poller, &id)
 	return id
 }
@@ -209,9 +209,9 @@ func canonicalValue(key, v string) string {
 func (t Tag) Canonicalize(poller poll.Poller) Tag {
 	t.LanguageID = canonicalizeLanguageID(poller, t.LanguageID)
 
-	attrs := cloneStringsPolled(poller, t.Attributes)
-	sortPolled(poller, attrs)
-	t.Attributes = compactPolled(poller, attrs)
+	attrs := cloneStrings(poller, t.Attributes)
+	sortStrings(poller, attrs)
+	t.Attributes = compactStrings(poller, attrs)
 	var kws []Keyword
 	var keys []string
 	var seen map[string]struct{}
@@ -229,7 +229,7 @@ func (t Tag) Canonicalize(poller poll.Poller) Tag {
 		}
 		kws = append(kws, k)
 	}
-	sortKeywordsPolled(poller, kws)
+	sortKeywords(poller, kws)
 	t.Keywords = kws
 
 	if t.TLang.Language != "" {
@@ -248,11 +248,11 @@ func (t Tag) Canonicalize(poller poll.Poller) Tag {
 		k.Value = canonicalValue(k.Key, k.Value)
 		tfs = append(tfs, k)
 	}
-	sortKeywordsPolled(poller, tfs)
+	sortKeywords(poller, tfs)
 	t.TFields = tfs
 
 	t.Others = slices.Clone(t.Others)
-	sortPolled(poller, t.Others)
+	sortStrings(poller, t.Others)
 	return t
 }
 
@@ -267,9 +267,9 @@ func Canonicalize(poller poll.Poller, s string) (string, bool) {
 	return t.Canonicalize(poller).String(poller), true
 }
 
-// filterVariantsPolled returns a slice containing the elements of vs not in remove, preserving
+// filterVariants returns a slice containing the elements of vs not in remove, preserving
 // order and polling periodically on long slices.
-func filterVariantsPolled(poller poll.Poller, vs, remove []string) []string {
+func filterVariants(poller poll.Poller, vs, remove []string) []string {
 	if len(remove) == 0 {
 		return vs
 	}
@@ -286,8 +286,8 @@ func filterVariantsPolled(poller poll.Poller, vs, remove []string) []string {
 	return vs[:out]
 }
 
-// cloneStringsPolled copies s while polling periodically on long slices.
-func cloneStringsPolled(poller poll.Poller, s []string) []string {
+// cloneStrings copies s while polling periodically on long slices.
+func cloneStrings(poller poll.Poller, s []string) []string {
 	if len(s) == 0 {
 		return nil
 	}
@@ -305,8 +305,8 @@ func cloneStringsPolled(poller poll.Poller, s []string) []string {
 	return out
 }
 
-// compactPolled is slices.Compact with periodic polling for long slices.
-func compactPolled(poller poll.Poller, s []string) []string {
+// compactStrings is slices.Compact with periodic polling for long slices.
+func compactStrings(poller poll.Poller, s []string) []string {
 	if poller == nil || len(s) <= sortChunk {
 		return slices.Compact(s)
 	}
@@ -324,8 +324,8 @@ func compactPolled(poller poll.Poller, s []string) []string {
 	return s[:k]
 }
 
-// sortKeywordsPolled sorts s by Key, calling poll periodically for long slices.
-func sortKeywordsPolled(poller poll.Poller, s []Keyword) {
+// sortKeywords sorts s by Key, calling poll periodically for long slices.
+func sortKeywords(poller poll.Poller, s []Keyword) {
 	cmpKey := func(a, b Keyword) int { return cmp.Compare(a.Key, b.Key) }
 	if poller == nil || len(s) <= sortChunk {
 		slices.SortFunc(s, cmpKey)
@@ -360,12 +360,12 @@ func sortKeywordsPolled(poller poll.Poller, s []Keyword) {
 	poll.Copy(poller, s, src)
 }
 
-// sortChunk is the number of strings that sortPolled sorts or merges between two calls of its
+// sortChunk is the number of strings that sortStrings sorts or merges between two calls of its
 // poll function.
 const sortChunk = 1 << 14
 
-// sortPolled sorts s, calling poll, which may be nil, now and then for a long s.
-func sortPolled(poller poll.Poller, s []string) {
+// sortStrings sorts s, calling poll, which may be nil, now and then for a long s.
+func sortStrings(poller poll.Poller, s []string) {
 	if poller == nil || len(s) <= sortChunk {
 		slices.Sort(s)
 		return

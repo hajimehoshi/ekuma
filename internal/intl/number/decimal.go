@@ -64,11 +64,7 @@ func (d Decimal) isZero() bool {
 
 // newDecimal returns the value of the digits s, which may have leading and trailing zeros,
 // times ten to the power of exp.
-func newDecimal(neg bool, s string, exp int) Decimal {
-	return newDecimalPolled(nil, neg, s, exp)
-}
-
-func newDecimalPolled(poller poll.Poller, neg bool, s string, exp int) Decimal {
+func newDecimal(poller poll.Poller, neg bool, s string, exp int) Decimal {
 	s = trimLeftZeros(poller, s)
 	n := len(s)
 	s = trimRightZeros(poller, s)
@@ -99,7 +95,7 @@ func FromFloat(f float64) Decimal {
 	mant, e, _ := strings.Cut(s, "e")
 	exp, _ := strconv.Atoi(e)
 	whole, frac, _ := strings.Cut(mant, ".")
-	return newDecimal(f < 0, whole+frac, exp-len(frac))
+	return newDecimal(nil, f < 0, whole+frac, exp-len(frac))
 }
 
 // FromInteger returns the Intl mathematical value of the integer whose decimal digits are s,
@@ -107,7 +103,7 @@ func FromFloat(f float64) Decimal {
 // with a minus sign, calling poll periodically for long inputs.
 func FromInteger(poller poll.Poller, s string) Decimal {
 	neg := strings.HasPrefix(s, "-")
-	return newDecimalPolled(poller, neg, strings.TrimPrefix(s, "-"), 0)
+	return newDecimal(poller, neg, strings.TrimPrefix(s, "-"), 0)
 }
 
 // scanStep is the number of bytes scanned between two calls of a poll function.
@@ -644,7 +640,7 @@ func toRawPrecision(poller poll.Poller, x Decimal, minP, maxP int, m unsignedRou
 			e++
 			digits = digits[:p]
 		}
-		final = newDecimalPolled(poller, false, digits, e-p+1)
+		final = newDecimal(poller, false, digits, e-p+1)
 	}
 	var s string
 	var intDigits int
@@ -679,7 +675,7 @@ func toRawPrecision(poller poll.Poller, x Decimal, minP, maxP int, m unsignedRou
 func toRawFixed(poller poll.Poller, x Decimal, minF, maxF, inc int, m unsignedRoundingMode) rawResult {
 	f := maxF
 	s := mulSmall(poller, roundTo(poller, x, -f, int64(inc), m), int64(inc))
-	final := newDecimalPolled(poller, false, s, -f)
+	final := newDecimal(poller, false, s, -f)
 	var intDigits int
 	if f != 0 {
 		k := len(s)

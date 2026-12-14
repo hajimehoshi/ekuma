@@ -99,7 +99,7 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 	if yf.tooLarge {
 		return nil, false
 	}
-	if stringPolled(poller, f.parts(poller, xf)) == stringPolled(poller, f.parts(poller, yf)) {
+	if partsString(poller, f.parts(poller, xf)) == partsString(poller, f.parts(poller, yf)) {
 		af := f.format(poller, x, true, joined, maxBytes, maxParts)
 		if af.tooLarge {
 			return nil, false
@@ -118,10 +118,10 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 	collapseOuter := true
 	// A compact literal that supplies the entire number belongs to its endpoint.
 	collapseMiddle := len(xf.number) > 0 && len(yf.number) > 0 && xf.middleKey == yf.middleKey &&
-		stringPolled(poller, xf.middlePrefix)+stringPolled(poller, xf.middleSuffix) != "" &&
+		partsString(poller, xf.middlePrefix)+partsString(poller, xf.middleSuffix) != "" &&
 		codePoints(xf.middlePrefix, xf.middleSuffix) > 1 &&
-		stringPolled(poller, xf.middlePrefix) == stringPolled(poller, yf.middlePrefix) &&
-		stringPolled(poller, xf.middleSuffix) == stringPolled(poller, yf.middleSuffix)
+		partsString(poller, xf.middlePrefix) == partsString(poller, yf.middlePrefix) &&
+		partsString(poller, xf.middleSuffix) == partsString(poller, yf.middleSuffix)
 
 	rangePattern := f.d.number("R")
 	if !strings.Contains(rangePattern, "{0}") {

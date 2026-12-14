@@ -168,10 +168,10 @@ func comparedBytes(v Value) int {
 	return 0
 }
 
-// appendPolled returns append(dst, src...), checking for an interruption while it copies many
+// appendSlice returns append(dst, src...), checking for an interruption while it copies many
 // elements. src must not overlap the storage of dst past its length. When the call stops, dst is
 // unchanged except there.
-func appendPolled[T any](p *Poller, dst, src []T) []T {
+func appendSlice[T any](p *Poller, dst, src []T) []T {
 	if len(dst)+len(src) <= PollChunk {
 		return append(dst, src...)
 	}
@@ -200,9 +200,9 @@ func Copy[T any](p *Poller, dst, src []T) int {
 	return n
 }
 
-// copyWithinPolled copies count elements within s from from to to, handling overlap and
+// copySliceWithin copies count elements within s from from to to, handling overlap and
 // checking for an interruption while it copies many elements.
-func copyWithinPolled[T any](p *Poller, s []T, to, from, count int) {
+func copySliceWithin[T any](p *Poller, s []T, to, from, count int) {
 	if count >= poll.Interval {
 		p.Poll()
 	}
@@ -239,9 +239,4 @@ func Clear[T any](p *Poller, s []T) {
 		}
 		clear(s[i:min(i+PollChunk, len(s))])
 	}
-}
-
-// clearPolled is Clear.
-func clearPolled[T any](p *Poller, s []T) {
-	Clear(p, s)
 }

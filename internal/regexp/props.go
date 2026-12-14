@@ -199,7 +199,7 @@ func computeProperty(name, value string) (charSet, bool) {
 	case "Any":
 		return charSet{0, maxRune}, true
 	case "Assigned":
-		return fromTable(unicode.Cn).complement(maxRune), true
+		return fromTable(unicode.Cn).complement(maxRune, nil), true
 	}
 	if t, ok := unicode.Properties[long]; ok {
 		return fromTable(t), true
@@ -241,7 +241,7 @@ func script(value string, extensions bool) (charSet, bool) {
 		for _, t := range unicode.Scripts {
 			all = append(all, fromTable(t)...)
 		}
-		s = all.normalize().complement(maxRune)
+		s = all.normalize(nil).complement(maxRune, nil)
 	case "Katakana_Or_Hiragana":
 	default:
 		t, ok := unicode.Scripts[long]
@@ -251,7 +251,7 @@ func script(value string, extensions bool) (charSet, bool) {
 		s = fromTable(t)
 	}
 	if extensions {
-		s = s.subtract(scriptExtensionsListed).union(scriptExtensions[long])
+		s = s.subtract(scriptExtensionsListed, nil).union(scriptExtensions[long])
 	}
 	return s, true
 }
@@ -283,12 +283,12 @@ func lookupStringPropertyData(name string, folded bool) (*stringPropData, bool) 
 			for i, c := range s {
 				f[i] = canonUnicode(c)
 			}
-			v.addString(f)
+			v.addString(f, nil)
 			continue
 		}
-		v.addString(s)
+		v.addString(s, nil)
 	}
-	v.set = v.set.normalize()
+	v.set = v.set.normalize(nil)
 	if folded {
 		v.set = foldClosure(v.set, true)
 	}

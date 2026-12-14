@@ -74,8 +74,8 @@ var hexValues = func() [256]int8 {
 	return t
 }()
 
-// skipASCIIWhitespace implements SkipAsciiWhitespace up to stop.
-func skipASCIIWhitespace(s wtf8.String, i, stop int) int {
+// skipASCIIWhitespaceBounded implements SkipAsciiWhitespace up to stop.
+func skipASCIIWhitespaceBounded(s wtf8.String, i, stop int) int {
 	limit := min(len(s), stop)
 	for i < limit {
 		switch s[i] {
@@ -88,11 +88,11 @@ func skipASCIIWhitespace(s wtf8.String, i, stop int) int {
 	return i
 }
 
-// skipASCIIWhitespacePolled skips ASCII whitespace from i to the end of s, polling cx periodically.
-func skipASCIIWhitespacePolled(cx *engine.ExecutionContext, s wtf8.String, i int) int {
+// skipASCIIWhitespace skips ASCII whitespace from i to the end of s, polling cx periodically.
+func skipASCIIWhitespace(cx *engine.ExecutionContext, s wtf8.String, i int) int {
 	for i < len(s) {
 		stop := min(len(s), i+decodeRun)
-		next := skipASCIIWhitespace(s, i, stop)
+		next := skipASCIIWhitespaceBounded(s, i, stop)
 		if next < stop || next == len(s) {
 			return next
 		}
@@ -176,7 +176,7 @@ func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, valu
 				return i, chunk, true
 			}
 		}
-		i = skipASCIIWhitespace(s, i, stop)
+		i = skipASCIIWhitespaceBounded(s, i, stop)
 		if i >= stop && i < len(s) {
 			return i, chunk, false
 		}
@@ -206,7 +206,7 @@ func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, valu
 				r.err = "unexpected padding in the base64 string"
 				return i, chunk, true
 			}
-			i = skipASCIIWhitespacePolled(cx, s, i)
+			i = skipASCIIWhitespace(cx, s, i)
 			if len(chunk) == 2 {
 				if i == len(s) {
 					if lastChunkHandling == "stop-before-partial" {
@@ -216,7 +216,7 @@ func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, valu
 					return i, chunk, true
 				}
 				if s[i] == '=' {
-					i = skipASCIIWhitespacePolled(cx, s, i+1)
+					i = skipASCIIWhitespace(cx, s, i+1)
 				}
 			}
 			if i < len(s) {
@@ -253,9 +253,9 @@ func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, valu
 	}
 }
 
-// stringUTF16LenPolled returns the UTF-16 code unit length of sVal, polling cx periodically for
+// stringUTF16Len returns the UTF-16 code unit length of sVal, polling cx periodically for
 // long strings whose ASCII status is not yet cached.
-func stringUTF16LenPolled(cx *engine.ExecutionContext, sVal storage.Value) int {
+func stringUTF16Len(cx *engine.ExecutionContext, sVal storage.Value) int {
 	s := sVal.String()
 	if len(s) <= decodeRun {
 		return sVal.StringLength()
@@ -280,7 +280,7 @@ func stringUTF16LenPolled(cx *engine.ExecutionContext, sVal storage.Value) int {
 // fromHex implements FromHex for the string value sVal.
 func fromHex(cx *engine.ExecutionContext, sVal storage.Value, maxLength int) decodeResult {
 	var r decodeResult
-	if stringUTF16LenPolled(cx, sVal)%2 != 0 {
+	if stringUTF16Len(cx, sVal)%2 != 0 {
 		r.err = "the hex string has an odd length"
 		return r
 	}
