@@ -17,7 +17,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
-	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -4235,10 +4234,6 @@ func (ag *agent) execFast(stop int, fp *storage.FuncProto, pc int, regs []storag
 func (ag *agent) exec(stop int) (result storage.Value, status execStatus) {
 	defer func() {
 		if r := recover(); r != nil {
-			if r == any(regexp.ErrStackOverflow) {
-				ag.thrown = storage.RawObjectValue(ag.active.newError(ErrorKindRange, "maximum call stack size exceeded"))
-				r = any(errThrow)
-			}
 			if r != any(errThrow) {
 				panic(r)
 			}

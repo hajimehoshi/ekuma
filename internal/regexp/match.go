@@ -15,7 +15,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
 
-// ErrStackOverflow is panicked by [Matcher] when its backtracking stack exceeds the limit.
+// ErrStackOverflow is returned when a [Matcher]'s backtracking stack exceeds its limit.
 var ErrStackOverflow = errors.New("regexp: backtrack stack overflow")
 
 // defaultMaxStack is the maximum number of backtracking stack frames.
@@ -59,6 +59,7 @@ type Matcher struct {
 	// MaxStack is the backtracking stack frame limit. A non-positive value uses the default.
 	MaxStack int
 	maxStack int
+	overflow bool
 
 	// dirty is the number of the first captures in the capacity of caps that may hold anything but
 	// -1. The others hold -1, but for the start of the match.
@@ -102,20 +103,21 @@ func (m *Matcher) SetPosition(s wtf8.String, p wtf8.Pos) {
 // Match matches re against s at the code unit index start, or after it unless re is sticky.
 // It returns the start and end code unit indices of the whole match and of each capturing
 // group, -1 for the groups that did not participate, or nil when there is no match.
+// It returns [ErrStackOverflow] when the backtracking stack exceeds its limit.
 // The result is valid until the next use of m. poller may be nil.
-func (re *Regexp) Match(poller poll.Poller, m *Matcher, s wtf8.String, start int) []int {
+func (re *Regexp) Match(poller poll.Poller, m *Matcher, s wtf8.String, start int) ([]int, error) {
 	return re.match(poller, m, s, start, len(s), re.flags&FlagSticky != 0)
 }
 
 // Find is like [Regexp.Match], but it finds the first match at start or after it even when re is
 // sticky.
-func (re *Regexp) Find(poller poll.Poller, m *Matcher, s wtf8.String, start int) []int {
+func (re *Regexp) Find(poller poll.Poller, m *Matcher, s wtf8.String, start int) ([]int, error) {
 	return re.match(poller, m, s, start, len(s), false)
 }
 
 // FindBeforeEnd is like [Regexp.Find], but when s is non-empty it only attempts matches starting
 // strictly before the end of s.
-func (re *Regexp) FindBeforeEnd(poller poll.Poller, m *Matcher, s wtf8.String, start int) []int {
+func (re *Regexp) FindBeforeEnd(poller poll.Poller, m *Matcher, s wtf8.String, start int) ([]int, error) {
 	maxStart := len(s)
 	if maxStart > 0 {
 		maxStart--
@@ -123,9 +125,10 @@ func (re *Regexp) FindBeforeEnd(poller poll.Poller, m *Matcher, s wtf8.String, s
 	return re.match(poller, m, s, start, maxStart, false)
 }
 
-func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, maxStart int, sticky bool) []int {
+func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, maxStart int, sticky bool) ([]int, error) {
 	prog := re.prog
 	m.s = s
+	m.overflow = false
 	if s != m.asciiS || len(s) == 0 {
 		m.asciiS, m.ascii = s, len(s) == 0 || wtf8.IsASCII(s)
 	}
@@ -151,7 +154,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 	}
 	pos := m.bytePos(start)
 	if pos < 0 || pos > maxStart {
-		return nil
+		return nil, nil
 	}
 	if prog.unicode && m.isMiddle(pos) {
 		pos -= 2
@@ -159,7 +162,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 	if prog.anchored {
 		// Every match starts at the start of the subject, with the prefix.
 		if pos != 0 || !strings.HasPrefix(string(s), string(prog.prefix)) {
-			return nil
+			return nil, nil
 		}
 		sticky = true
 	}
@@ -172,11 +175,11 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 			// A character spans at least one byte.
 			from := pos + prog.needMin
 			if from > len(s) {
-				return nil
+				return nil, nil
 			}
 			i := index(m.poller, s[from:], prog.need, prog.needKey)
 			if i < 0 {
-				return nil
+				return nil, nil
 			}
 			// The search can go on for long without an attempt to match, which checks the steps.
 			if m.steps -= i; m.steps <= 0 {
@@ -187,14 +190,14 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 			if !sticky && m.ascii && prog.needMax != unbounded && need-prog.needMax > pos {
 				pos = need - prog.needMax
 				if pos > maxStart {
-					return nil
+					return nil, nil
 				}
 			}
 		}
 		if !sticky {
 			p := m.skip(prog, pos)
 			if p < 0 || p > maxStart {
-				return nil
+				return nil, nil
 			}
 			if p != pos {
 				pos = p
@@ -211,7 +214,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 				}
 				m.dirty = max(m.dirty, 2)
 				m.caps[0], m.caps[1] = pos, pos+len(prog.prefix)
-				return m.results()
+				return m.results(), nil
 			}
 			if m.ascii && prog.foldWhole {
 				if m.steps--; m.steps <= 0 {
@@ -219,25 +222,28 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 				}
 				m.dirty = max(m.dirty, 2)
 				m.caps[0], m.caps[1] = pos, pos+len(prog.foldPrefix)
-				return m.results()
+				return m.results(), nil
 			}
 		}
 		if m.ascii {
 			if m.runASCII(prog, pos) {
-				return m.results()
+				return m.results(), nil
 			}
 		} else if m.run(prog, pos) {
-			return m.results()
+			return m.results(), nil
+		}
+		if m.overflow {
+			return nil, ErrStackOverflow
 		}
 		if sticky || pos >= maxStart {
-			return nil
+			return nil, nil
 		}
 		if m.ascii {
 			pos++
 		} else {
 			pos = m.advance(pos, prog.unicode)
 			if pos > maxStart {
-				return nil
+				return nil, nil
 			}
 		}
 	}
@@ -828,48 +834,54 @@ func (m *Matcher) isWordAt(r rune, extended bool) bool {
 var wordASCII = newClass(wordSet).ascii
 
 //go:noinline
-func (m *Matcher) stackOverflow() {
-	m.stack = nil
-	panic(ErrStackOverflow)
-}
-
-//go:noinline
-func (m *Matcher) growStack(need int) {
+func (m *Matcher) growStack(need int) bool {
 	if need > m.maxStack {
-		m.stackOverflow()
+		m.stack = nil
+		m.overflow = true
+		return false
 	}
 	c := max(min(max(cap(m.stack)*2, 64), m.maxStack), need)
 	ns := make([]frame, len(m.stack), c)
 	copy(ns, m.stack)
 	m.stack = ns
+	return true
 }
 
 //go:noinline
-func (m *Matcher) growStackOne() {
-	m.growStack(len(m.stack) + 1)
+func (m *Matcher) growStackOne() bool {
+	return m.growStack(len(m.stack) + 1)
 }
 
-func (m *Matcher) push(f frame) {
+func (m *Matcher) push(f frame) bool {
 	if len(m.stack) == cap(m.stack) {
-		m.growStackOne()
+		if !m.growStackOne() {
+			return false
+		}
 	}
 	m.stack = append(m.stack, f)
+	return true
 }
 
-func (m *Matcher) setCap(i, pos int) {
+func (m *Matcher) setCap(i, pos int) bool {
 	if len(m.stack) == cap(m.stack) {
-		m.growStackOne()
+		if !m.growStackOne() {
+			return false
+		}
 	}
 	m.stack = append(m.stack, frame{kind: fCap, n: i, pos: m.caps[i]})
 	m.caps[i] = pos
+	return true
 }
 
-func (m *Matcher) setReg(i, v int) {
+func (m *Matcher) setReg(i, v int) bool {
 	if len(m.stack) == cap(m.stack) {
-		m.growStackOne()
+		if !m.growStackOne() {
+			return false
+		}
 	}
 	m.stack = append(m.stack, frame{kind: fReg, n: i, pos: m.regs[i]})
 	m.regs[i] = v
+	return true
 }
 
 func (m *Matcher) poll() {
@@ -961,11 +973,15 @@ func (m *Matcher) run(prog *program, pos int) bool {
 		case iJmp:
 			pc = int(in.x)
 		case iSplit:
-			m.push(frame{kind: fChoice, pc: in.y, pos: pos})
+			if !m.push(frame{kind: fChoice, pc: in.y, pos: pos}) {
+				return false
+			}
 			pc = int(in.x)
 		case iSave:
 			if old := m.caps[in.n]; old != pos {
-				m.push(frame{kind: fCap, n: int(in.n), pos: old})
+				if !m.push(frame{kind: fCap, n: int(in.n), pos: old}) {
+					return false
+				}
 				m.caps[in.n] = pos
 			}
 			pc++
@@ -1010,7 +1026,9 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			pc++
 		case iLookStart:
 			m.looks = append(m.looks, len(m.stack))
-			m.push(frame{kind: fLook, pc: int32(pc), pos: pos})
+			if !m.push(frame{kind: fLook, pc: int32(pc), pos: pos}) {
+				return false
+			}
 			pc++
 		case iLookEnd:
 			mark := m.looks[len(m.looks)-1]
@@ -1036,7 +1054,9 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			m.stack = m.stack[:out]
 			pc = int(start.x)
 		case iRepStart:
-			m.setReg(int(in.n), 0)
+			if !m.setReg(int(in.n), 0) {
+				return false
+			}
 			pc++
 		case iRepCheck:
 			c := m.regs[in.n]
@@ -1046,14 +1066,20 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			case c < int(in.y):
 				pc++
 			case in.greedy:
-				m.push(frame{kind: fChoice, pc: in.x, pos: pos})
+				if !m.push(frame{kind: fChoice, pc: in.x, pos: pos}) {
+					return false
+				}
 				pc++
 			default:
-				m.push(frame{kind: fChoice, pc: int32(pc + 1), pos: pos})
+				if !m.push(frame{kind: fChoice, pc: int32(pc + 1), pos: pos}) {
+					return false
+				}
 				pc = int(in.x)
 			}
 		case iRepBody:
-			m.markIteration(in, pos)
+			if !m.markIteration(in, pos) {
+				return false
+			}
 			pc++
 		case iRepEnd:
 			if !m.repEnd(in, pos) {
@@ -1082,7 +1108,9 @@ func (m *Matcher) run(prog *program, pos int) bool {
 	fail:
 		for {
 			if len(m.stack) == 0 {
-				m.dirty = 0
+				if !m.overflow {
+					m.dirty = 0
+				}
 				return false
 			}
 			f := m.stack[len(m.stack)-1]
@@ -1113,7 +1141,9 @@ func (m *Matcher) run(prog *program, pos int) bool {
 					_, p = m.prev(f.pos, uni)
 				}
 				if p > f.n {
-					m.push(frame{kind: fStar, pc: f.pc, pos: p, n: f.n})
+					if !m.push(frame{kind: fStar, pc: f.pc, pos: p, n: f.n}) {
+						continue
+					}
 				}
 				pc, pos = int(f.pc)+1, p
 			case fLazyStar:
@@ -1124,7 +1154,9 @@ func (m *Matcher) run(prog *program, pos int) bool {
 					continue
 				}
 				if in.y == unbounded || f.n+1 < int(in.y) {
-					m.push(frame{kind: fLazyStar, pc: f.pc, pos: p, n: f.n + 1})
+					if !m.push(frame{kind: fLazyStar, pc: f.pc, pos: p, n: f.n + 1}) {
+						continue
+					}
 				}
 				pc, pos = int(f.pc)+1, p
 			case fRepSkip:
@@ -1291,11 +1323,15 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 		case iJmp:
 			pc = int(in.x)
 		case iSplit:
-			m.push(frame{kind: fChoice, pc: in.y, pos: pos})
+			if !m.push(frame{kind: fChoice, pc: in.y, pos: pos}) {
+				return false
+			}
 			pc = int(in.x)
 		case iSave:
 			if old := m.caps[in.n]; old != pos {
-				m.push(frame{kind: fCap, n: int(in.n), pos: old})
+				if !m.push(frame{kind: fCap, n: int(in.n), pos: old}) {
+					return false
+				}
 				m.caps[in.n] = pos
 			}
 			pc++
@@ -1339,7 +1375,9 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			pc++
 		case iLookStart:
 			m.looks = append(m.looks, len(m.stack))
-			m.push(frame{kind: fLook, pc: int32(pc), pos: pos})
+			if !m.push(frame{kind: fLook, pc: int32(pc), pos: pos}) {
+				return false
+			}
 			pc++
 		case iLookEnd:
 			mark := m.looks[len(m.looks)-1]
@@ -1363,7 +1401,9 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			m.stack = m.stack[:out]
 			pc = int(start.x)
 		case iRepStart:
-			m.setReg(int(in.n), 0)
+			if !m.setReg(int(in.n), 0) {
+				return false
+			}
 			pc++
 		case iRepCheck:
 			c := m.regs[in.n]
@@ -1373,14 +1413,20 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 			case c < int(in.y):
 				pc++
 			case in.greedy:
-				m.push(frame{kind: fChoice, pc: in.x, pos: pos})
+				if !m.push(frame{kind: fChoice, pc: in.x, pos: pos}) {
+					return false
+				}
 				pc++
 			default:
-				m.push(frame{kind: fChoice, pc: int32(pc + 1), pos: pos})
+				if !m.push(frame{kind: fChoice, pc: int32(pc + 1), pos: pos}) {
+					return false
+				}
 				pc = int(in.x)
 			}
 		case iRepBody:
-			m.markIteration(in, pos)
+			if !m.markIteration(in, pos) {
+				return false
+			}
 			pc++
 		case iRepEnd:
 			if !m.repEnd(in, pos) {
@@ -1437,14 +1483,20 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				}
 				p := minPos + idx
 				if p > minPos {
-					m.push(frame{kind: fStar, pc: int32(pc), pos: p, n: minPos})
+					if !m.push(frame{kind: fStar, pc: int32(pc), pos: p, n: minPos}) {
+						m.steps = steps
+						return false
+					}
 				}
 				pos = p
 				pc++
 				continue
 			}
 			if hi > minPos {
-				m.push(frame{kind: fStar, pc: int32(pc), pos: hi, n: minPos})
+				if !m.push(frame{kind: fStar, pc: int32(pc), pos: hi, n: minPos}) {
+					m.steps = steps
+					return false
+				}
 			}
 			pos = hi
 			pc++
@@ -1455,7 +1507,9 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 		for {
 			if len(m.stack) == 0 {
 				m.steps = steps
-				m.dirty = 0
+				if !m.overflow {
+					m.dirty = 0
+				}
 				return false
 			}
 			f := m.stack[len(m.stack)-1]
@@ -1487,13 +1541,17 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 					}
 					p := f.n + idx
 					if p > f.n {
-						m.push(frame{kind: fStar, pc: f.pc, pos: p, n: f.n})
+						if !m.push(frame{kind: fStar, pc: f.pc, pos: p, n: f.n}) {
+							continue
+						}
 					}
 					pc, pos = int(f.pc)+1, p
 				} else {
 					p := f.pos - 1
 					if p > f.n {
-						m.push(frame{kind: fStar, pc: f.pc, pos: p, n: f.n})
+						if !m.push(frame{kind: fStar, pc: f.pc, pos: p, n: f.n}) {
+							continue
+						}
 					}
 					pc, pos = int(f.pc)+1, p
 				}
@@ -1512,7 +1570,9 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				}
 				p := f.pos + 1
 				if in.y == unbounded || f.n+1 < int(in.y) {
-					m.push(frame{kind: fLazyStar, pc: f.pc, pos: p, n: f.n + 1})
+					if !m.push(frame{kind: fLazyStar, pc: f.pc, pos: p, n: f.n + 1}) {
+						continue
+					}
 				}
 				pc, pos = int(f.pc)+1, p
 			case fRepSkip:
@@ -1537,16 +1597,18 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 //   - ^(pos << 1) (< 0, bit 0 of ^raw == 0): O_1 has already reached iRepEnd;
 //   - ^((pos << 1) | 1) (< 0, bit 0 of ^raw == 1): skip O_1 once during fRepSkip replay.
 
-func (m *Matcher) markIteration(in *inst, pos int) {
+func (m *Matcher) markIteration(in *inst, pos int) bool {
 	for i := int(in.y); i < int(in.z); i++ {
 		if k := i - int(in.y); k > 0 && k&(pollInterval-1) == 0 {
 			m.poll()
 		}
 		if m.caps[i] >= 0 {
-			m.setCap(i, -1)
+			if !m.setCap(i, -1) {
+				return false
+			}
 		}
 	}
-	m.setReg(len(m.regs)/2+int(in.n), pos<<1)
+	return m.setReg(len(m.regs)/2+int(in.n), pos<<1)
 }
 
 func (m *Matcher) repEnd(in *inst, pos int) bool {
@@ -1591,27 +1653,26 @@ func (m *Matcher) repEnd(in *inst, pos int) bool {
 			}
 			if !hasChoice {
 				// sub has only this single zero-width outcome; remaining mandatory iterations repeat it identically.
-				m.setReg(r, int(in.y))
-				return true
+				return m.setReg(r, int(in.y))
 			}
 			// sub has backtracking choices: fast-forward the mandatory count to min and splice a
 			// compact fRepSkip frame below sub's own frames so backtracking replays iterations
 			// min-1..c+1 (skipping O_1) before unwinding iteration c.
 			tailLen := len(m.stack) - bodyMark
 			if len(m.stack)+2 > cap(m.stack) {
-				m.growStack(len(m.stack) + 2)
+				if !m.growStack(len(m.stack) + 2) {
+					return false
+				}
 			}
 			m.stack = m.stack[:len(m.stack)+2]
 			copy(m.stack[bodyMark+2:], m.stack[bodyMark:bodyMark+tailLen])
 			m.stack[bodyMark] = frame{kind: fReg, n: r, pos: c}
 			m.stack[bodyMark+1] = frame{kind: fRepSkip, pc: in.x, pos: startPos, n: int(in.y) - 1}
 			m.regs[r] = int(in.y) - 1
-			m.setReg(r, int(in.y))
-			return true
+			return m.setReg(r, int(in.y))
 		}
 	}
-	m.setReg(r, c+1)
-	return true
+	return m.setReg(r, c+1)
 }
 
 func (m *Matcher) repSkipBacktrack(f frame) (pc, pos int, ok bool) {
@@ -1621,7 +1682,9 @@ func (m *Matcher) repSkipBacktrack(f frame) (pc, pos int, ok bool) {
 		return 0, 0, false
 	}
 	nextN := f.n - 1
-	m.push(frame{kind: fRepSkip, pc: f.pc, pos: f.pos, n: nextN})
+	if !m.push(frame{kind: fRepSkip, pc: f.pc, pos: f.pos, n: nextN}) {
+		return 0, 0, false
+	}
 	m.regs[r] = nextN
 	m.regs[len(m.regs)/2+r] = ^((f.pos << 1) | 1)
 	return int(f.pc) + 2, f.pos, true
@@ -1689,7 +1752,9 @@ func (m *Matcher) star(in *inst, pc int, s wtf8.String, pos int, uni bool) (int,
 	}
 	if !in.greedy {
 		if pos < len(s) {
-			m.push(frame{kind: fLazyStar, pc: int32(pc), pos: pos, n: minCount})
+			if !m.push(frame{kind: fLazyStar, pc: int32(pc), pos: pos, n: minCount}) {
+				return pos, false
+			}
 		}
 		return pos, true
 	}
@@ -1750,7 +1815,9 @@ func (m *Matcher) star(in *inst, pc int, s wtf8.String, pos int, uni bool) (int,
 		}
 	}
 	if pos > minPos {
-		m.push(frame{kind: fStar, pc: int32(pc), pos: pos, n: minPos})
+		if !m.push(frame{kind: fStar, pc: int32(pc), pos: pos, n: minPos}) {
+			return pos, false
+		}
 	}
 	return pos, true
 }
@@ -1795,7 +1862,9 @@ func (m *Matcher) starCounted(in *inst, pc, pos int, uni bool) (int, bool) {
 			minPos = pos
 			if !in.greedy {
 				if pos < len(m.s) {
-					m.push(frame{kind: fLazyStar, pc: int32(pc), pos: pos, n: n})
+					if !m.push(frame{kind: fLazyStar, pc: int32(pc), pos: pos, n: n}) {
+						return pos, false
+					}
 				}
 				return pos, true
 			}
@@ -1813,7 +1882,9 @@ func (m *Matcher) starCounted(in *inst, pc, pos int, uni bool) (int, bool) {
 		pos = p
 	}
 	if maxCount != minCount && pos > minPos {
-		m.push(frame{kind: fStar, pc: int32(pc), pos: pos, n: minPos})
+		if !m.push(frame{kind: fStar, pc: int32(pc), pos: pos, n: minPos}) {
+			return pos, false
+		}
 	}
 	return pos, true
 }

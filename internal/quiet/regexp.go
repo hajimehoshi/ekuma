@@ -12,7 +12,7 @@ import (
 // MatchRegExp matches re against the string s at the code unit index start, or after it unless re
 // is sticky. It returns the code unit indices of the captures, or nil when there is no match. They
 // are valid until the next match.
-func (q Context) MatchRegExp(re *regexp.Regexp, s storage.Value, start int) []int {
+func (q Context) MatchRegExp(re *regexp.Regexp, s storage.Value, start int) ([]int, error) {
 	m := q.realm.RegExpMatcher()
 	str := s.String()
 	ascii := s.IsASCII()
@@ -25,7 +25,7 @@ func (q Context) MatchRegExp(re *regexp.Regexp, s storage.Value, start int) []in
 
 // findRegExp is like [Context.MatchRegExp], but it finds the first match at start or after it
 // even when re is sticky.
-func (q Context) findRegExp(re *regexp.Regexp, s storage.Value, start int) []int {
+func (q Context) findRegExp(re *regexp.Regexp, s storage.Value, start int) ([]int, error) {
 	m := q.realm.RegExpMatcher()
 	str := s.String()
 	ascii := s.IsASCII()
@@ -38,7 +38,7 @@ func (q Context) findRegExp(re *regexp.Regexp, s storage.Value, start int) []int
 
 // findRegExpBeforeEnd is like [Context.findRegExp], but when s is non-empty it only attempts
 // matches starting strictly before the end of s.
-func (q Context) findRegExpBeforeEnd(re *regexp.Regexp, s storage.Value, start int) []int {
+func (q Context) findRegExpBeforeEnd(re *regexp.Regexp, s storage.Value, start int) ([]int, error) {
 	m := q.realm.RegExpMatcher()
 	str := s.String()
 	ascii := s.IsASCII()
@@ -103,6 +103,19 @@ func (q Context) recordRegExpMatch2(r *storage.Object, s storage.Value, start, e
 	}
 	if st.Legacy() {
 		q.realm.UpdateLegacyRegExpStaticProperties2(s, start, end)
+		return
+	}
+	q.realm.InvalidateLegacyRegExpStaticProperties()
+}
+
+// recordRegExpMatchSnapshot is like [Context.RecordRegExpMatch] using a pre-extracted legacy match.
+func (q Context) recordRegExpMatchSnapshot(r *storage.Object, s storage.Value, m *storage.LegacyRegExpMatch) {
+	st, ok := r.RegExpState()
+	if !ok || st.Realm() != q.realm {
+		return
+	}
+	if st.Legacy() {
+		q.realm.UpdateLegacyRegExpStaticPropertiesMatch(s, m)
 		return
 	}
 	q.realm.InvalidateLegacyRegExpStaticProperties()

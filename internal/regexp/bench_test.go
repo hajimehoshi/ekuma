@@ -41,7 +41,10 @@ func BenchmarkMatch(b *testing.B) {
 			for b.Loop() {
 				// Find every match, as a global replace does.
 				for start := 0; start <= len(c.input); {
-					caps := re.Match(nil, &m, c.input, start)
+					caps, err := re.Match(nil, &m, c.input, start)
+					if err != nil {
+						b.Fatal(err)
+					}
 					if caps == nil {
 						break
 					}
@@ -64,7 +67,9 @@ func BenchmarkIndexFoldASCIIAdversarial(b *testing.B) {
 	var m regexp.Matcher
 	b.ReportAllocs()
 	for b.Loop() {
-		if caps := re.Match(nil, &m, input, 0); caps != nil {
+		if caps, err := re.Match(nil, &m, input, 0); err != nil {
+			b.Fatal(err)
+		} else if caps != nil {
 			b.Fatalf("unexpected match: %v", caps)
 		}
 	}
@@ -140,7 +145,10 @@ func TestSkipLongAndNoASCIIStart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := re.Match(nil, &m, tc.input, 0)
+			got, err := re.Match(nil, &m, tc.input, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if len(got) != len(tc.want) {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
@@ -171,7 +179,9 @@ func BenchmarkSkipLongASCII(b *testing.B) {
 			var m regexp.Matcher
 			b.ReportAllocs()
 			for b.Loop() {
-				if caps := re.Match(nil, &m, input, 0); caps != nil {
+				if caps, err := re.Match(nil, &m, input, 0); err != nil {
+					b.Fatal(err)
+				} else if caps != nil {
 					b.Fatalf("unexpected match: %v", caps)
 				}
 			}

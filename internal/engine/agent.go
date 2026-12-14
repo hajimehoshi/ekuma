@@ -14,7 +14,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
-	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 	"github.com/hajimehoshi/ekuma/internal/xerrors"
@@ -754,10 +753,6 @@ func (cx *ExecutionContext) protect(f func()) (ok bool) {
 	saved := cx.active
 	defer func() {
 		if r := recover(); r != nil {
-			if r == any(regexp.ErrStackOverflow) {
-				cx.thrown = storage.RawObjectValue(cx.active.newError(ErrorKindRange, "maximum call stack size exceeded"))
-				r = any(errThrow)
-			}
 			if r != any(errThrow) {
 				panic(r)
 			}
