@@ -336,6 +336,9 @@ func runModelGraph(t testing.TB, g modelGraph) (logs []string, entryOutcome stri
 		}
 	}
 
+	// Disable loader-time reentrancy so post-evaluation probes cannot start new evaluations after gate settlement.
+	loaderReentered = true
+
 	// Invariant 1: No hung pending evaluation promises.
 	for i, p := range tracked {
 		state, _ := engine.PromiseStateOf(p)
@@ -877,6 +880,7 @@ func FuzzModuleModel(f *testing.F) {
 	f.Add([]byte{0, 0, 1, 1, 0, 2, 1, 0, 1, 0, 0, 0})
 	f.Add([]byte{1, 5, 1, 1, 2, 0, 2, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0})
 	f.Add([]byte{2, 2, 0, 2, 1, 2, 2, 3, 4, 1, 1, 0, 0, 0, 1, 2, 5, 0})
+	f.Add([]byte("1A02002010000200000020000100001"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		g := decodeModelGraph(data)
 		runModelGraph(t, g)
