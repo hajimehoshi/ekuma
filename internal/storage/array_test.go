@@ -255,6 +255,26 @@ func TestPrependElementsPacked(t *testing.T) {
 			t.Fatalf("a2[0] = %v, want 1", v0.Number())
 		}
 	})
+
+	t.Run("shared_packedNums_newTail_preserves_elements", func(t *testing.T) {
+		run := []Value{Number(1.5), Number(2.5), Number(3.5)}
+		a := r.NewArrayOfConstants(run)
+		if a.pinned&sharedTail == 0 || !a.isPackedNums() {
+			t.Fatalf("expected sharedTail and packedNums, pinned=%v", a.pinned)
+		}
+		a.SetHostData("tag")
+		if a.pinned&sharedTail != 0 {
+			t.Errorf("sharedTail still set after SetHostData")
+		}
+		if !a.isPackedNums() {
+			t.Errorf("packedNums cleared after SetHostData")
+		}
+		for i, want := range []float64{1.5, 2.5, 3.5} {
+			if got, ok := Element(a, int64(i)); !ok || got.Number() != want {
+				t.Errorf("a[%d] = (%v, %v), want (%v, true)", i, got, ok, want)
+			}
+		}
+	})
 }
 
 func TestAppendElementsOfPackedPreservation(t *testing.T) {

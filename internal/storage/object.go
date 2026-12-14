@@ -327,12 +327,12 @@ func (o *Object) ownTail() *objectTail {
 //
 //go:noinline
 func (o *Object) newTail() {
-	var elems []Value
+	t := &objectTail{}
 	if o.pinned&sharedTail != 0 {
-		elems = o.elems
+		copyTailElems(t, o.objectTail, o.pinned)
 		o.pinned &^= sharedTail
 	}
-	o.objectTail = &objectTail{elems: elems}
+	o.objectTail = t
 }
 
 // PropertyObject keeps an object's header and its tail in one allocation, for the objects that

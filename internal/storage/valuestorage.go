@@ -396,6 +396,18 @@ func (o *Object) ints() *[]int32 {
 	return (*[]int32)(unsafe.Pointer(&o.elems))
 }
 
+// copyTailElems copies the element slice header from src to dst according to the packed flags in pinned.
+func copyTailElems(dst, src *objectTail, pinned uint8) {
+	switch {
+	case pinned&packedNums != 0:
+		*(*[]float64)(unsafe.Pointer(&dst.elems)) = *(*[]float64)(unsafe.Pointer(&src.elems))
+	case pinned&packedInts != 0:
+		*(*[]int32)(unsafe.Pointer(&dst.elems)) = *(*[]int32)(unsafe.Pointer(&src.elems))
+	default:
+		dst.elems = src.elems
+	}
+}
+
 // checkedArrayLength reports whether base+add is a valid dense array length and returns that length.
 func checkedArrayLength(base int64, add int) (uint32, bool) {
 	total := base + int64(add)
