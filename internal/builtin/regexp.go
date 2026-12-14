@@ -77,7 +77,10 @@ func builtinExecRaw(cx *engine.ExecutionContext, r *storage.Object, s storage.Va
 		}
 		return nil
 	}
-	caps := cx.Quiet().MatchRegExp(re, s, int(lastIndex))
+	caps, err := cx.Quiet().MatchRegExp(re, s, int(lastIndex))
+	if err != nil {
+		cx.ThrowRangeError("maximum call stack size exceeded")
+	}
 	if caps == nil {
 		if global || sticky {
 			setLastIndex(cx, r, 0)
@@ -672,7 +675,10 @@ func matchUnmodified(cx *engine.ExecutionContext, rx *storage.Object, re *regexp
 	var out []storage.Value
 	for pos := 0; pos <= size; {
 		cx.PollAt(int64(len(out)))
-		caps := cx.Quiet().MatchRegExp(re, s, pos)
+		caps, err := cx.Quiet().MatchRegExp(re, s, pos)
+		if err != nil {
+			cx.ThrowRangeError("maximum call stack size exceeded")
+		}
 		if caps == nil {
 			break
 		}
@@ -1152,7 +1158,10 @@ func replaceUnmodified(cx *engine.ExecutionContext, rx *storage.Object, s storag
 	next := 0
 	found := false
 	for pos := 0; pos <= length; {
-		caps := cx.Quiet().MatchRegExp(re, s, pos)
+		caps, err := cx.Quiet().MatchRegExp(re, s, pos)
+		if err != nil {
+			cx.ThrowRangeError("maximum call stack size exceeded")
+		}
 		if caps == nil {
 			break
 		}
@@ -1671,9 +1680,9 @@ func regExpEscape(cx *engine.ExecutionContext, s wtf8.String) (wtf8.String, bool
 type legacyStatic struct {
 	name wtf8.String
 
-	// span returns the range of the value in the subject s of the last match, whose capture
-	// indices are caps. The start is -1 for an empty value. span is nil for input and $_.
-	span func(s storage.Value, caps []int, group int) (start, end int)
+	// span returns the range of the value in the subject s of the last match.
+	// The start is -1 for an empty value. span is nil for input and $_.
+	span func(s storage.Value, match storage.LegacyRegExpMatch, group int) (start, end int)
 
 	// group is the capturing group that span gets.
 	group int
@@ -1681,27 +1690,26 @@ type legacyStatic struct {
 	accessor storage.Value
 }
 
-func lastMatchSpan(s storage.Value, caps []int, group int) (start, end int) {
-	return caps[0], caps[1]
+func lastMatchSpan(s storage.Value, match storage.LegacyRegExpMatch, group int) (start, end int) {
+	return match.LastMatch()
 }
 
-func lastParenSpan(s storage.Value, caps []int, group int) (start, end int) {
-	return groupSpan(s, caps, len(caps)/2-1)
+func lastParenSpan(s storage.Value, match storage.LegacyRegExpMatch, group int) (start, end int) {
+	return match.LastParen()
 }
 
-func leftContextSpan(s storage.Value, caps []int, group int) (start, end int) {
-	return 0, caps[0]
+func leftContextSpan(s storage.Value, match storage.LegacyRegExpMatch, group int) (start, end int) {
+	start, _ = match.LastMatch()
+	return 0, start
 }
 
-func rightContextSpan(s storage.Value, caps []int, group int) (start, end int) {
-	return caps[1], s.StringLength()
+func rightContextSpan(s storage.Value, match storage.LegacyRegExpMatch, group int) (start, end int) {
+	_, end = match.LastMatch()
+	return end, s.StringLength()
 }
 
-func groupSpan(s storage.Value, caps []int, group int) (start, end int) {
-	if group < 1 || 2*group+1 >= len(caps) {
-		return -1, -1
-	}
-	return caps[2*group], caps[2*group+1]
+func groupSpan(s storage.Value, match storage.LegacyRegExpMatch, group int) (start, end int) {
+	return match.Group(group)
 }
 
 func throwIncompatibleLegacyStatic(cx *engine.ExecutionContext, p *legacyStatic, what string) {
@@ -1739,14 +1747,14 @@ func legacyMatchGetter(cx *engine.ExecutionContext, this storage.Value, args []s
 	if !this.IsObject() || this.Object() != cx.Intrinsic(storage.IntrinsicRegExp) {
 		throwIncompatibleLegacyStatic(cx, p, "getter")
 	}
-	s, caps := cx.LegacyRegExpMatch()
+	s, match := cx.LegacyRegExpMatch()
 	if s.IsUndefined() {
 		throwUnavailableLegacyStatic(cx, p)
 	}
-	if len(caps) == 0 {
+	if !match.HasMatch() {
 		return s
 	}
-	start, end := p.span(s, caps, p.group)
+	start, end := p.span(s, match, p.group)
 	if start < 0 {
 		return cx.NewString("")
 	}

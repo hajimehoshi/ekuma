@@ -117,19 +117,87 @@ func (o *Object) RegExpLegacyFeaturesEnabled() bool {
 	return st.legacy
 }
 
+// LegacyRegExpMatch holds the bounded capture spans used by %RegExp%'s legacy static properties.
+type LegacyRegExpMatch struct {
+	spans          [20]int
+	lastParenStart int
+	lastParenEnd   int
+	groups         uint8
+	hasMatch       bool
+}
+
+// Set populates m from caps without zeroing unused group slots.
+func (m *LegacyRegExpMatch) Set(caps []int) {
+	if len(caps) < 2 {
+		m.hasMatch = false
+		return
+	}
+	groups := min(len(caps)/2-1, 9)
+	copy(m.spans[:2*(groups+1)], caps)
+	if len(caps) >= 4 {
+		m.lastParenStart = caps[len(caps)-2]
+		m.lastParenEnd = caps[len(caps)-1]
+	} else {
+		m.lastParenStart = -1
+		m.lastParenEnd = -1
+	}
+	m.groups = uint8(groups)
+	m.hasMatch = true
+}
+
+// Set2 populates m with a single whole-match span and no capturing groups.
+func (m *LegacyRegExpMatch) Set2(start, end int) {
+	m.spans[0] = start
+	m.spans[1] = end
+	m.lastParenStart = -1
+	m.lastParenEnd = -1
+	m.groups = 0
+	m.hasMatch = true
+}
+
+// CopyFrom copies the active spans of src into m.
+func (m *LegacyRegExpMatch) CopyFrom(src *LegacyRegExpMatch) {
+	if !src.hasMatch {
+		m.hasMatch = false
+		return
+	}
+	copy(m.spans[:2*(int(src.groups)+1)], src.spans[:])
+	m.lastParenStart = src.lastParenStart
+	m.lastParenEnd = src.lastParenEnd
+	m.groups = src.groups
+	m.hasMatch = true
+}
+
+func (m LegacyRegExpMatch) HasMatch() bool { return m.hasMatch }
+
+func (m LegacyRegExpMatch) LastMatch() (start, end int) {
+	return m.spans[0], m.spans[1]
+}
+
+func (m LegacyRegExpMatch) LastParen() (start, end int) {
+	return m.lastParenStart, m.lastParenEnd
+}
+
+func (m LegacyRegExpMatch) Group(n int) (start, end int) {
+	if n < 1 || n > int(m.groups) {
+		return -1, -1
+	}
+	return m.spans[2*n], m.spans[2*n+1]
+}
+
 // legacyRegExpStatics holds the internal slots of %RegExp% for its legacy static properties.
 type legacyRegExpStatics struct {
 	// input and str are undefined when their respective properties are unavailable.
 	input Value
-	// str and caps are the subject and the capture indices of the last match, if any.
-	str  Value
-	caps []int
+	// str and match are the subject and capture spans of the last match, if any.
+	str   Value
+	match LegacyRegExpMatch
 }
 
 func (r *RealmPart) LegacyRegExpInput() Value     { return r.legacyRegExp.input }
 func (r *RealmPart) SetLegacyRegExpInput(s Value) { r.legacyRegExp.input = s }
-func (r *RealmPart) LegacyRegExpMatch() (Value, []int) {
-	return r.legacyRegExp.str, r.legacyRegExp.caps
+func (r *RealmPart) LegacyRegExpMatch() (Value, LegacyRegExpMatch) {
+	return r.legacyRegExp.str, r.legacyRegExp.match
 }
 
 func (r *RealmPart) setLegacyRegExpSubject(s Value) {
@@ -145,13 +213,19 @@ func (r *RealmPart) setLegacyRegExpSubject(s Value) {
 // UpdateLegacyRegExpStaticProperties records the subject and capture indices of a RegExp match.
 func (r *RealmPart) UpdateLegacyRegExpStaticProperties(s Value, caps []int) {
 	r.setLegacyRegExpSubject(s)
-	r.legacyRegExp.caps = append(r.legacyRegExp.caps[:0], caps...)
+	r.legacyRegExp.match.Set(caps)
 }
 
 // UpdateLegacyRegExpStaticProperties2 records a match with a single span from start to end.
 func (r *RealmPart) UpdateLegacyRegExpStaticProperties2(s Value, start, end int) {
 	r.setLegacyRegExpSubject(s)
-	r.legacyRegExp.caps = append(r.legacyRegExp.caps[:0], start, end)
+	r.legacyRegExp.match.Set2(start, end)
+}
+
+// UpdateLegacyRegExpStaticPropertiesMatch records the subject and a pre-extracted legacy match.
+func (r *RealmPart) UpdateLegacyRegExpStaticPropertiesMatch(s Value, m *LegacyRegExpMatch) {
+	r.setLegacyRegExpSubject(s)
+	r.legacyRegExp.match.CopyFrom(m)
 }
 
 // InvalidateLegacyRegExpStaticProperties clears the legacy RegExp static properties of r.
@@ -159,5 +233,5 @@ func (r *RealmPart) InvalidateLegacyRegExpStaticProperties() {
 	l := &r.legacyRegExp
 	l.input = Undefined
 	l.str = Undefined
-	l.caps = l.caps[:0]
+	l.match.hasMatch = false
 }

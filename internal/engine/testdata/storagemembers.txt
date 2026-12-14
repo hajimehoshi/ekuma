@@ -69,6 +69,10 @@ DataView.ByteOffset
 DataView.Lock
 DataView.Unlock
 Error.Value
+LegacyRegExpMatch.Group
+LegacyRegExpMatch.HasMatch
+LegacyRegExpMatch.LastMatch
+LegacyRegExpMatch.LastParen
 Object.ElementList
 Object.HostData
 Object.IsRawJSON

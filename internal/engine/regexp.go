@@ -240,9 +240,8 @@ func (cx *ExecutionContext) SetLegacyRegExpInput(s storage.Value) {
 	cx.realm.SetLegacyRegExpInput(s)
 }
 
-// LegacyRegExpMatch returns the subject and the capture indices of the last match that the legacy
-// static properties of %RegExp% show. s is undefined when they are unavailable. Before the first
-// match, s is the empty string and caps is empty. caps is valid until the next match.
-func (cx *ExecutionContext) LegacyRegExpMatch() (s storage.Value, caps []int) {
+// LegacyRegExpMatch returns the subject and capture spans of the last match that the legacy
+// static properties of %RegExp% show. s is undefined when they are unavailable.
+func (cx *ExecutionContext) LegacyRegExpMatch() (s storage.Value, match storage.LegacyRegExpMatch) {
 	return cx.realm.LegacyRegExpMatch()
 }
