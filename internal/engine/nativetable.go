@@ -10,7 +10,7 @@ import (
 
 // nativeTableSize is the number of entries of the table of the native functions. It is a power of
 // two, so that masking an index keeps it in range.
-const nativeTableSize = 1 << 10
+const nativeTableSize = 1 << 11
 
 // maxNativeFasts is the number of entries of the table of the fast forms. Every uint8 is in range.
 const maxNativeFasts = 1 << 8
@@ -25,18 +25,23 @@ var nativeTable struct {
 	// [storage.Native]. The entry at index 0 is nil.
 	fasts [maxNativeFasts]*nativeFast
 
-	// count is the number of registered functions. The entry at index 0 is that of the
-	// zero Native, whose calls panic.
-	count int
-
 	// fastCount is the number of registered functions with fast forms.
 	fastCount int
 }
+
+// nativeTableCount is the number of registered functions. The entry at index 0 is that of the
+// zero Native, whose calls panic.
+var nativeTableCount int
 
 func init() {
 	nativeTable.codes[0] = func(*ExecutionContext, storage.Value, []storage.Value) storage.Value {
 		panic("engine: call of no native function")
 	}
+}
+
+// NativeTableUsage returns the number of registered native functions and the table capacity.
+func NativeTableUsage() (count, size int) {
+	return nativeTableCount, nativeTableSize
 }
 
 // RegisterNative registers the native function with the code f. It must be called only in the
@@ -49,12 +54,12 @@ func registerNative(f NativeFunc, fast *nativeFast) storage.Native {
 	if f == nil {
 		panic("engine: registration of a nil native function")
 	}
-	i := nativeTable.count + 1
+	i := nativeTableCount + 1
 	if i >= nativeTableSize {
 		panic("engine: too many native functions")
 	}
 	nativeTable.codes[i] = f
-	nativeTable.count = i
+	nativeTableCount = i
 	return storage.NewNative(uint16(i), addNativeFast(fast))
 }
 
