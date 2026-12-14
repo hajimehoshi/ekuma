@@ -246,6 +246,9 @@ func operandLists(operands []string, argc int, usesThis bool) [][]string {
 // TestKernels tests the contracts of the shortcuts of the built-in functions, and compares what
 // they do with what the calls of the functions do.
 func TestKernels(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping combinatorial kernel tests in short mode")
+	}
 	k := newKernelTest(t)
 	for _, s := range k.shortcuts {
 		t.Run(s.Name, func(t *testing.T) {

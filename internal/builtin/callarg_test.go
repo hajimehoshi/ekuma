@@ -27,6 +27,9 @@ func evalTestScript(t *testing.T, cx *engine.ExecutionContext, name, src string)
 }
 
 func TestMaxCallArgsFastPaths(t *testing.T) {
+	if testing.Short() {
+		t.Skip("allocates 1<<24-element arrays")
+	}
 	cx, host := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
 
@@ -155,6 +158,9 @@ func TestMaxCallArgsFastPaths(t *testing.T) {
 }
 
 func TestRegExpReplaceMaxCallArgs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("allocates 1<<24-element capture lists")
+	}
 	cx, host := engine.NewExecutionContext(nil)
 	builtin.Install(cx)
 

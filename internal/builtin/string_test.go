@@ -158,8 +158,8 @@ func TestStringRepeatAcrossChunks(t *testing.T) {
 }
 
 func TestReplaceSurrogateMergeAtMaxStringLength(t *testing.T) {
-	if runtime.GOARCH == "wasm" {
-		t.Skip("strings at MaxStringLength take too much wasm memory")
+	if testing.Short() || runtime.GOARCH == "wasm" {
+		t.Skip("allocates strings at MaxStringLength")
 	}
 	t.Cleanup(runtime.GC)
 
@@ -231,8 +231,8 @@ func TestReplaceSurrogateMergeAtMaxStringLength(t *testing.T) {
 }
 
 func TestStringConcatObjectOverflowNoBufferDoubling(t *testing.T) {
-	if runtime.GOARCH == "wasm" {
-		t.Skip("strings at MaxStringLength take too much wasm memory")
+	if testing.Short() || runtime.GOARCH == "wasm" {
+		t.Skip("allocates strings at MaxStringLength")
 	}
 	t.Cleanup(runtime.GC)
 

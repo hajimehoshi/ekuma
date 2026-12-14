@@ -3281,6 +3281,9 @@ func TestFillInterrupt(t *testing.T) {
 
 // TestBigIntInterrupt checks that a context stops long operations on huge BigInts promptly.
 func TestBigIntInterrupt(t *testing.T) {
+	if testing.Short() {
+		t.Skip("huge BigInt arithmetic is slow in short mode")
+	}
 	// Each of these takes seconds in one step of math/big. On wasm, the steps between
 	// polls take several times longer.
 	limit := 500 * time.Millisecond

@@ -142,6 +142,9 @@ var (
 // a registered shortcut with the same operations where every function that they stand for is a
 // proxy of itself, so that it is called.
 func TestUnregisteredShortcuts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping combinatorial shortcut tests in short mode")
+	}
 	shortcut, generic := newProbeRealm(t, false), newProbeRealm(t, true)
 	// Some operands leave a realm whose arrays take fewer shortcuts, and run in such a realm.
 	var spoiled *probeRealm

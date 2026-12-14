@@ -1904,6 +1904,9 @@ func runScriptInRealm(ctx context.Context, realm *ekuma.Realm, name, src string)
 }
 
 func TestStringLengthLimits(t *testing.T) {
+	if testing.Short() {
+		t.Skip("allocates strings near MaxStringLength")
+	}
 	tests := []struct {
 		name string
 		src  string
