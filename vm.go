@@ -210,40 +210,84 @@ func (vm *VM) valueOfUnpolled(cx *engine.ExecutionContext, x any) storage.Value 
 	return vm.valueOfUnpolledRec(cx, x, &steps)
 }
 
+// valueOfPrimitive converts a Go nil, bool, or numeric value into a storage.Value without
+// polling or throwing.
+func valueOfPrimitive(x any) (storage.Value, bool) {
+	switch x := x.(type) {
+	case nil:
+		return storage.Null, true
+	case bool:
+		return storage.Bool(x), true
+	case int:
+		return storage.Number(float64(x)), true
+	case int8:
+		return storage.Number(float64(x)), true
+	case int16:
+		return storage.Number(float64(x)), true
+	case int32:
+		return storage.Number(float64(x)), true
+	case int64:
+		return storage.Number(float64(x)), true
+	case uint:
+		return storage.Number(float64(x)), true
+	case uint8:
+		return storage.Number(float64(x)), true
+	case uint16:
+		return storage.Number(float64(x)), true
+	case uint32:
+		return storage.Number(float64(x)), true
+	case uint64:
+		return storage.Number(float64(x)), true
+	case uintptr:
+		return storage.Number(float64(x)), true
+	case float32:
+		return storage.Number(float64(x)), true
+	case float64:
+		return storage.Number(x), true
+	}
+	return storage.Value{}, false
+}
+
+// objectOfLeaf converts a non-container host object value (Func or *SharedDataBlock) into a
+// storage.Value without polling or throwing.
+func objectOfLeaf(cx *engine.ExecutionContext, x any) (storage.Value, bool) {
+	switch x := x.(type) {
+	case func(context.Context, Value, []Value) (any, error):
+		if x == nil {
+			panic("ekuma: ValueOf: nil Func")
+		}
+		return funcOf(cx, "", Func(x)), true
+	case Func:
+		if x == nil {
+			panic("ekuma: ValueOf: nil Func")
+		}
+		return funcOf(cx, "", x), true
+	case *SharedDataBlock:
+		if x == nil || x.b == nil {
+			panic("ekuma: ValueOf: invalid *SharedDataBlock")
+		}
+		proto := cx.Intrinsic(storage.IntrinsicSharedArrayBufferPrototype)
+		return storage.ObjectValue(cx.NewSharedArrayBufferObject(proto, x.b)), true
+	}
+	return storage.Value{}, false
+}
+
+func mapContainerID(x map[string]any) containerID {
+	return containerID{
+		mapPtr: reflect.ValueOf(x).Pointer(),
+	}
+}
+
 func (vm *VM) valueOfUnpolledRec(cx *engine.ExecutionContext, x any, steps *int64) storage.Value {
+	if v, ok := valueOfPrimitive(x); ok {
+		return v
+	}
+	if v, ok := objectOfLeaf(cx, x); ok {
+		return v
+	}
 	switch x := x.(type) {
 	case Value:
 		return vm.acceptValue(x)
-	case nil:
-		return storage.Null
-	case bool:
-		return storage.Bool(x)
-	case int:
-		return storage.Number(float64(x))
-	case int8:
-		return storage.Number(float64(x))
-	case int16:
-		return storage.Number(float64(x))
-	case int32:
-		return storage.Number(float64(x))
-	case int64:
-		return storage.Number(float64(x))
-	case uint:
-		return storage.Number(float64(x))
-	case uint8:
-		return storage.Number(float64(x))
-	case uint16:
-		return storage.Number(float64(x))
-	case uint32:
-		return storage.Number(float64(x))
-	case uint64:
-		return storage.Number(float64(x))
-	case uintptr:
-		return storage.Number(float64(x))
-	case float32:
-		return storage.Number(float64(x))
-	case float64:
-		return storage.Number(x)
 	case *big.Int:
 		if x == nil {
 			panic("ekuma: ValueOf: nil *big.Int")
@@ -251,30 +295,17 @@ func (vm *VM) valueOfUnpolledRec(cx *engine.ExecutionContext, x any, steps *int6
 		return engine.HostBigIntValue(x)
 	case string:
 		return cx.HostStringValue(x)
-	case func(context.Context, Value, []Value) (any, error):
-		return vm.objectOfUnpolled(cx, Func(x), steps)
-	case Func, *SharedDataBlock, []any, map[string]any:
+	case []any, map[string]any:
 		return vm.objectOfUnpolled(cx, x, steps)
 	}
 	panic(fmt.Sprintf("ekuma: ValueOf: invalid value of type %T", x))
 }
 
-// objectOfUnpolled converts a host value into an object of the execution realm without polling or
-// throwing. It is kept separate from objectOf so APIs without a context.Context (VM.ValueOf and
-// Realm.ValueOf) remain statically isolated from polling paths.
+// objectOfUnpolled converts a host container value into an object of the execution realm without
+// polling or throwing. It is kept separate from objectOf so APIs without a context.Context
+// (VM.ValueOf and Realm.ValueOf) remain statically isolated from polling paths.
 func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64) storage.Value {
 	switch x := x.(type) {
-	case Func:
-		if x == nil {
-			panic("ekuma: ValueOf: nil Func")
-		}
-		return funcOf(cx, "", x)
-	case *SharedDataBlock:
-		if x == nil || x.b == nil {
-			panic("ekuma: ValueOf: invalid *SharedDataBlock")
-		}
-		proto := cx.Intrinsic(storage.IntrinsicSharedArrayBufferPrototype)
-		return storage.ObjectValue(cx.NewSharedArrayBufferObject(proto, x.b))
 	case []any:
 		stepValueOf(steps, 1)
 		if int64(len(x)) > maxValueElements-*steps {
@@ -301,9 +332,7 @@ func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64)
 			panic("ekuma: ValueOf: maximum value size exceeded")
 		}
 		if len(x) > 0 {
-			defer vm.leaveContainer(vm.enterContainerUnpolled(containerID{
-				mapPtr: reflect.ValueOf(x).Pointer(),
-			}))
+			defer vm.leaveContainer(vm.enterContainerUnpolled(mapContainerID(x)))
 		}
 		keys := make([]string, 0, len(x))
 		for k := range x {
@@ -322,12 +351,12 @@ func (vm *VM) objectOfUnpolled(cx *engine.ExecutionContext, x any, steps *int64)
 	panic("not reached")
 }
 
-// hasSliceCycle reports whether any active ancestor slice element slot on vm.valuePath
-// lies within x's element address range.
-func (vm *VM) hasSliceCycle(x []any) bool {
+// hasSliceCycleInPath reports whether any active ancestor slice element slot on path lies within
+// x's element address range.
+func hasSliceCycleInPath(path []containerID, x []any) bool {
 	start := uintptr(unsafe.Pointer(&x[0]))
 	end := start + uintptr(len(x))*unsafe.Sizeof(x[0])
-	for _, c := range vm.valuePath {
+	for _, c := range path {
 		if c.elem != nil {
 			p := uintptr(unsafe.Pointer(c.elem))
 			if p >= start && p < end {
@@ -338,19 +367,33 @@ func (vm *VM) hasSliceCycle(x []any) bool {
 	return false
 }
 
+// hasSliceCycle reports whether any active ancestor slice element slot on vm.valuePath
+// lies within x's element address range.
+func (vm *VM) hasSliceCycle(x []any) bool {
+	return hasSliceCycleInPath(vm.valuePath, x)
+}
+
+func (vm *VM) checkContainerCycle(id containerID) {
+	if id.mapPtr != 0 && slices.Contains(vm.valuePath, id) {
+		panic("ekuma: ValueOf: cyclic value")
+	}
+}
+
+func (vm *VM) pushContainer(id containerID) int {
+	vm.valuePath = append(vm.valuePath, id)
+	return len(vm.valuePath) - 1
+}
+
 // enterContainerUnpolled adds id to vm.valuePath and returns its index there. It panics when id is
 // already on the path or when the nesting depth limit is exceeded. It is kept separate from
 // enterContainer so APIs without a context.Context remain statically isolated from
 // cx.ThrowRangeError.
 func (vm *VM) enterContainerUnpolled(id containerID) int {
-	if id.mapPtr != 0 && slices.Contains(vm.valuePath, id) {
-		panic("ekuma: ValueOf: cyclic value")
-	}
+	vm.checkContainerCycle(id)
 	if len(vm.valuePath) >= maxValueDepth {
 		panic("ekuma: ValueOf: nesting depth exceeded")
 	}
-	vm.valuePath = append(vm.valuePath, id)
-	return len(vm.valuePath) - 1
+	return vm.pushContainer(id)
 }
 
 // valueOfWith converts x into a JavaScript value in cx inside an interrupt-protected execution
@@ -364,39 +407,15 @@ func (vm *VM) valueOfWith(cx *engine.ExecutionContext, x any, throwRangeError bo
 }
 
 func (vm *VM) valueOfRec(cx *engine.ExecutionContext, x any, state *valueOfState) storage.Value {
+	if v, ok := valueOfPrimitive(x); ok {
+		return v
+	}
+	if v, ok := objectOfLeaf(cx, x); ok {
+		return v
+	}
 	switch x := x.(type) {
 	case Value:
 		return vm.acceptResult(x)
-	case nil:
-		return storage.Null
-	case bool:
-		return storage.Bool(x)
-	case int:
-		return storage.Number(float64(x))
-	case int8:
-		return storage.Number(float64(x))
-	case int16:
-		return storage.Number(float64(x))
-	case int32:
-		return storage.Number(float64(x))
-	case int64:
-		return storage.Number(float64(x))
-	case uint:
-		return storage.Number(float64(x))
-	case uint8:
-		return storage.Number(float64(x))
-	case uint16:
-		return storage.Number(float64(x))
-	case uint32:
-		return storage.Number(float64(x))
-	case uint64:
-		return storage.Number(float64(x))
-	case uintptr:
-		return storage.Number(float64(x))
-	case float32:
-		return storage.Number(float64(x))
-	case float64:
-		return storage.Number(x)
 	case *big.Int:
 		if x == nil {
 			panic("ekuma: ValueOf: nil *big.Int")
@@ -404,9 +423,7 @@ func (vm *VM) valueOfRec(cx *engine.ExecutionContext, x any, state *valueOfState
 		return cx.HostBigInt(x, state.throwRangeError)
 	case string:
 		return cx.HostString(x, state.throwRangeError)
-	case func(context.Context, Value, []Value) (any, error):
-		return vm.objectOf(cx, Func(x), state)
-	case Func, *SharedDataBlock, []any, map[string]any:
+	case []any, map[string]any:
 		return vm.objectOf(cx, x, state)
 	}
 	panic(fmt.Sprintf("ekuma: ValueOf: invalid value of type %T", x))
@@ -459,15 +476,8 @@ func (vm *VM) poisonRunningForeignAnyRec(x any, path *[]containerID, steps *int6
 		if *steps > maxValueElements || len(x) == 0 {
 			return
 		}
-		start := uintptr(unsafe.Pointer(&x[0]))
-		end := start + uintptr(len(x))*unsafe.Sizeof(x[0])
-		for _, c := range *path {
-			if c.elem != nil {
-				p := uintptr(unsafe.Pointer(c.elem))
-				if p >= start && p < end {
-					return
-				}
-			}
+		if hasSliceCycleInPath(*path, x) {
+			return
 		}
 		idx := len(*path)
 		*path = append(*path, containerID{})
@@ -488,9 +498,7 @@ func (vm *VM) poisonRunningForeignAnyRec(x any, path *[]containerID, steps *int6
 		if *steps > maxValueElements || len(x) == 0 {
 			return
 		}
-		id := containerID{
-			mapPtr: reflect.ValueOf(x).Pointer(),
-		}
+		id := mapContainerID(x)
 		if slices.Contains(*path, id) {
 			return
 		}
@@ -603,21 +611,10 @@ func (vm *VM) acceptResult(v Value) storage.Value {
 	return v.value
 }
 
-// objectOf converts a host value into an object of the execution realm inside an
+// objectOf converts a host container value into an object of the execution realm inside an
 // interrupt-protected execution boundary.
 func (vm *VM) objectOf(cx *engine.ExecutionContext, x any, state *valueOfState) storage.Value {
 	switch x := x.(type) {
-	case Func:
-		if x == nil {
-			panic("ekuma: ValueOf: nil Func")
-		}
-		return funcOf(cx, "", x)
-	case *SharedDataBlock:
-		if x == nil || x.b == nil {
-			panic("ekuma: ValueOf: invalid *SharedDataBlock")
-		}
-		proto := cx.Intrinsic(storage.IntrinsicSharedArrayBufferPrototype)
-		return storage.ObjectValue(cx.NewSharedArrayBufferObject(proto, x.b))
 	case []any:
 		state.step(cx, 1)
 		if int64(len(x)) > maxValueElements-state.steps {
@@ -657,9 +654,7 @@ func (vm *VM) mapProperties(cx *engine.ExecutionContext, x map[string]any, state
 		panic("ekuma: ValueOf: maximum value size exceeded")
 	}
 	if len(x) > 0 {
-		defer vm.leaveContainer(vm.enterContainer(cx, containerID{
-			mapPtr: reflect.ValueOf(x).Pointer(),
-		}, state.throwRangeError))
+		defer vm.leaveContainer(vm.enterContainer(cx, mapContainerID(x), state.throwRangeError))
 	}
 	keys := make([]string, 0, min(len(x), poll.Interval))
 	var idx int64
@@ -692,17 +687,14 @@ func (vm *VM) mapProperties(cx *engine.ExecutionContext, x map[string]any, state
 // enterContainer adds id to vm.valuePath and returns its index there. It panics when id is
 // already on the path, and panics or throws a RangeError when the nesting depth limit is exceeded.
 func (vm *VM) enterContainer(cx *engine.ExecutionContext, id containerID, throwRangeError bool) int {
-	if id.mapPtr != 0 && slices.Contains(vm.valuePath, id) {
-		panic("ekuma: ValueOf: cyclic value")
-	}
+	vm.checkContainerCycle(id)
 	if len(vm.valuePath) >= maxValueDepth {
 		if throwRangeError {
 			cx.ThrowRangeError("maximum nesting depth exceeded")
 		}
 		panic("ekuma: ValueOf: nesting depth exceeded")
 	}
-	vm.valuePath = append(vm.valuePath, id)
-	return len(vm.valuePath) - 1
+	return vm.pushContainer(id)
 }
 
 // leaveContainer removes the entries of vm.valuePath from the index i.

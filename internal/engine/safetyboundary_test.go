@@ -1238,9 +1238,8 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"ekuma.Realm.NewSyntheticModule":      "host-supplied synthetic module export names",
 	"ekuma.VM.objectOfUnpolled":           "sorts Go map keys bounded by maxValueElements",
 	"ekuma.VM.mapProperties":              "sorts Go map keys bounded by maxValueElements",
-	"ekuma.VM.enterContainerUnpolled":     "bounded by maxValueDepth container nesting stack",
+	"ekuma.VM.checkContainerCycle":        "bounded by maxValueDepth container nesting stack",
 	"ekuma.VM.poisonRunningForeignAnyRec": "bounded by maxValueDepth container nesting stack",
-	"ekuma.VM.enterContainer":             "bounded by maxValueDepth container nesting stack",
 
 	// internal/storage
 	"storage.ComparisonBudget.SameValueZero":         "compares at most poll.Interval bytes per call to slices.Equal",
@@ -4019,7 +4018,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"ekuma.Value.enter":                     "pre-execution host Go API receiver and operand validation before vm.run",
 	"ekuma.VM.objectOfUnpolled":             "context-free public Go API (VM.ValueOf) bounded by maxValueElements",
 	"ekuma.VM.poisonRunningForeignAnyRec":   "context-free unusable-VM foreign poisoning bounded by maxValueDepth and maxValueElements",
-	"ekuma.VM.hasSliceCycle":                "iterates vm.valuePath bounded by container nesting depth limit",
+	"ekuma.hasSliceCycleInPath":             "iterates container path bounded by container nesting depth limit",
 	"ekuma.VM.enterSync":                    "pre-execution host Go API argument validation outside vm.run",
 	"ekuma.VM.poisonRunningForeignOperands": "pre-execution host Go API argument validation outside vm.run",
 	"ekuma.VM.acceptValues":                 "pre-execution host Go API argument validation outside vm.run",
