@@ -29,6 +29,12 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/engine"
 )
 
+//go:embed execfast.go
+var execFastSource string
+
+//go:embed frame.go
+var frameSource string
+
 //go:embed interp.go
 var interpSource string
 
@@ -249,7 +255,7 @@ var fastPathMethods = map[string]bool{
 // TestExecFastPathsCallNothing tests that the fast interpreter calls no function and allocates nothing.
 func TestExecFastPathsCallNothing(t *testing.T) {
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "interp.go", interpSource, 0)
+	f, err := parser.ParseFile(fset, "execfast.go", execFastSource, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,8 +389,8 @@ func testFastPathCode(t *testing.T) {
 			continue
 		}
 		line := execLine(inlined, in)
-		msg := fmt.Sprintf("interp.go:%d: call of %s", line, in.args)
-		if in.pos != "interp.go:"+strconv.Itoa(line) {
+		msg := fmt.Sprintf("execfast.go:%d: call of %s", line, in.args)
+		if in.pos != "execfast.go:"+strconv.Itoa(line) {
 			msg += " at " + in.pos
 		}
 		if !reported[msg] {
@@ -525,7 +531,7 @@ func inlinedCalls(d *dwarf.Data, fn string) ([]inlinedCall, uint64, error) {
 	}
 }
 
-// execLine returns the line of interp.go that the instruction in belongs to, outside every
+// execLine returns the line of execfast.go that the instruction in belongs to, outside every
 // function inlined into its function, or 0. inlined is the result of inlinedCalls for its
 // function.
 func execLine(inlined []inlinedCall, in objdumpInstruction) int {
@@ -536,7 +542,7 @@ func execLine(inlined []inlinedCall, in objdumpInstruction) int {
 		return inlined[i-1].line
 	}
 	file, line, ok := strings.Cut(in.pos, ":")
-	if !ok || file != "interp.go" {
+	if !ok || file != "execfast.go" {
 		return 0
 	}
 	n, _ := strconv.Atoi(line)
@@ -560,6 +566,14 @@ func TestNoUnallowlistedNegatedValidateExec(t *testing.T) {
 		name string
 		src  string
 	}{
+		{
+			name: "execfast.go",
+			src:  execFastSource,
+		},
+		{
+			name: "frame.go",
+			src:  frameSource,
+		},
 		{
 			name: "interp.go",
 			src:  interpSource,

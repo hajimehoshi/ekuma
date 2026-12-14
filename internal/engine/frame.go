@@ -1,0 +1,989 @@
+// SPDX-License-Identifier: 0BSD
+// SPDX-FileCopyrightText: 2026 Hajime Hoshi
+
+package engine
+
+import (
+	"slices"
+	"sort"
+	"strconv"
+	"sync"
+	"unsafe"
+
+	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/storage"
+)
+
+// frame is the activation of a function written in JavaScript.
+// Unused frames have zero values for newTarget, gen, scopes, and isNew. The ordinary call path
+// leaves those fields alone. It may leave the other fields behind when popping a frame.
+type frame struct {
+	fp *storage.FuncProto
+	cl *storage.Object
+	pc int
+
+	// base is the stack index of register 0. For a generator, whose registers are not on the stack,
+	// it is the stack index from which the frame may place the arguments of its calls.
+	base int
+
+	this storage.Value
+
+	// ret is the register of the calling frame that receives the result.
+	ret int32
+
+	// isNew is set when the function was called as a constructor that creates its own this.
+	isNew bool
+
+	// plainReturn permits a fast pop in the caller's realm. The frame has no generator state,
+	// has opened no dynamic scopes, creates its own this if it constructs, and has code shorter
+	// than storage.PollReturnCodeLen.
+	plainReturn bool
+
+	argc int
+
+	// extraBase is the stack index of the arguments beyond the parameters, which stay below
+	// the registers when the function needs them, and -1 otherwise.
+	extraBase int
+
+	newTarget *storage.Object
+
+	// gen is the generator that the frame is an activation of.
+	gen *generator
+
+	_ framePad
+
+	// scopes are the dynamic scopes that with statements open and those that hold the variables
+	// of non-strict direct evals, innermost last.
+	scopes []*storage.Object
+}
+
+// framePad pads frame to 128 bytes on 64-bit builds so frame indexing compiles to a shift.
+type framePad [16 * (strconv.IntSize / 64)]byte
+
+// frame must stay a power of two in size: 128 bytes on 64-bit builds and 64 bytes on 32-bit builds.
+const (
+	expectedFrameSize = 64 * (strconv.IntSize / 32)
+	_                 = uint(int(unsafe.Sizeof(frame{})) - expectedFrameSize)
+	_                 = uint(expectedFrameSize - int(unsafe.Sizeof(frame{})))
+)
+
+// pushScope pushes a dynamic scope onto fr and disables plain returns so frame cleanup
+// always clears the scope before reuse.
+func (fr *frame) pushScope(o *storage.Object) {
+	fr.scopes = append(fr.scopes, o)
+	fr.plainReturn = false
+}
+
+// attachGenerator binds a generator activation to fr and disables plain returns.
+func (fr *frame) attachGenerator(g *generator) {
+	fr.gen = g
+	fr.scopes = g.scopes
+	fr.plainReturn = false
+}
+
+// leaveScopes leaves the dynamic scopes of fr beyond the first n. It stays out of line to keep
+// exec small.
+//
+//go:noinline
+func (fr *frame) leaveScopes(n int) {
+	for len(fr.scopes) > n {
+		fr.scopes = storage.WithoutLast(fr.scopes)
+	}
+}
+
+// thrownErrorKinds maps the error kinds of OpThrowError to [ErrorKind] values.
+var thrownErrorKinds = [...]ErrorKind{
+	bytecode.ThrowTypeError:      ErrorKindType,
+	bytecode.ThrowReferenceError: ErrorKindReference,
+}
+
+// primObjects maps the values that OpJumpNotSEqP compares with to their o.
+var primObjects = [...]*storage.Object{
+	bytecode.PrimUndefined: nil,
+	bytecode.PrimNull:      storage.Null.RawObject(),
+	bytecode.PrimFalse:     storage.False.RawObject(),
+	bytecode.PrimTrue:      storage.True.RawObject(),
+}
+
+// maxFrames is the call depth at which a RangeError is thrown.
+const maxFrames = 10000
+
+// MaxCallArgs is the maximum number of arguments passed to a call before a RangeError is thrown.
+const MaxCallArgs = 1 << 24
+
+var tdzObject = storage.NewMarker(nil)
+
+// tdz is the content of a binding that is not initialized yet.
+var tdz = storage.RawObjectValue(tdzObject)
+
+type execStatus uint8
+
+const (
+	// execReturn: the frame the loop was started for returned.
+	execReturn execStatus = iota
+
+	// execThrow: an exception left the frame the loop was started for.
+	execThrow
+
+	// execPanic: Go code called by the loop threw. The frames are still in place.
+	execPanic
+
+	// execYield: the generator the loop was started for suspended.
+	execYield
+
+	// execCatch: unwind found a handler and execution can continue there.
+	execCatch
+)
+
+// stackHeadroom is the number of values that [agent.ensureStack] keeps free above what it is asked for.
+const stackHeadroom = 64
+
+func (ag *agent) ensureStack(n int) {
+	if n >= 0 && n <= len(ag.stack)-stackHeadroom {
+		ag.stackHigh = max(ag.stackHigh, n)
+		if validateExec {
+			ag.moveStack()
+		}
+		return
+	}
+	ag.growStack(n)
+	ag.stackHigh = max(ag.stackHigh, n)
+}
+
+// growStack replaces the stack with a larger one that has room for n values and the headroom.
+func (ag *agent) growStack(n int) {
+	limit := ag.maxStackSlots
+	if limit <= 0 {
+		limit = defaultMaxStackSlots
+	}
+	if n < 0 || n > limit-stackHeadroom {
+		ag.active.ThrowRangeError("maximum call stack size exceeded")
+	}
+	var s []storage.Value
+	if len(ag.stack) == 0 && n+stackHeadroom <= initialStackSize {
+		s = takeIdleStack()
+	}
+	if s == nil {
+		size := min(max(n+stackHeadroom, len(ag.stack)*2, initialStackSize), limit)
+		if size > poll.Interval/16 {
+			ag.Poll()
+		}
+		s = make([]storage.Value, size)
+		storage.Copy(&ag.Poller, s, ag.stack)
+	}
+	if validateExec {
+		ag.abandonStack()
+	}
+	ag.stack = s
+	// The open upvalues point into the old stack.
+	for _, u := range ag.openUpvals {
+		u.Relocate(&s[u.Index()])
+	}
+}
+
+// idleStacks holds the stacks of initialStackSize slots that agents have given up, all cleared.
+var idleStacks sync.Pool
+
+// takeIdleStack returns a stack of initialStackSize cleared slots that an agent has given up, or
+// nil if there is none.
+func takeIdleStack() []storage.Value {
+	s, ok := idleStacks.Get().(*[initialStackSize]storage.Value)
+	if !ok {
+		return nil
+	}
+	if validateExec {
+		checkClearedStack(s[:])
+	}
+	return s[:]
+}
+
+// putIdleStack gives up the stack s of initialStackSize cleared slots for any agent to take.
+func putIdleStack(s []storage.Value) {
+	if validateExec {
+		checkClearedStack(s)
+	}
+	idleStacks.Put((*[initialStackSize]storage.Value)(s))
+}
+
+// maxIdleStack is the number of stack slots that the stack keeps between calls into the engine.
+const maxIdleStack = 1 << 16
+
+// maxIdleFrames is the largest capacity of ag.frames and ag.natives kept when idle.
+const maxIdleFrames = 256
+
+// releaseStack gives up the stack when nothing uses it and it has initialStackSize slots.
+// Otherwise, it moves the values in use to a smaller stack, of at least initialStackSize slots,
+// when the stack is larger than maxIdleStack.
+func (ag *agent) releaseStack() {
+	if ag.sp == 0 && len(ag.openUpvals) == 0 && len(ag.stack) == initialStackSize {
+		// clearStale has cleared the stack.
+		putIdleStack(ag.stack)
+		ag.stack = nil
+		ag.stackHigh = 0
+	}
+	if validateExec {
+		ag.checkIdleStack()
+	}
+	if len(ag.stack) <= maxIdleStack || ag.sp+stackHeadroom > maxIdleStack {
+		return
+	}
+	if ag.sp == 0 && len(ag.openUpvals) == 0 {
+		if validateExec {
+			ag.abandonStack()
+		}
+		ag.stack = nil
+		ag.stackHigh = 0
+		return
+	}
+	s := make([]storage.Value, max(ag.sp+stackHeadroom, initialStackSize))
+	copy(s, ag.stack[:ag.sp])
+	if validateExec {
+		ag.abandonStack()
+	}
+	ag.stack = s
+	ag.stackHigh = ag.sp
+	// The open upvalues point into the old stack.
+	for _, u := range ag.openUpvals {
+		u.Relocate(&s[u.Index()])
+	}
+}
+
+// clearStale clears the stack slots and frames above the ones in use, which the calls since the
+// outermost call into the engine started may have left values in.
+func (ag *agent) clearStale() {
+	if len(ag.stack) > maxIdleStack && ag.sp+stackHeadroom <= maxIdleStack {
+		ag.releaseStack()
+	} else {
+		clear(ag.stack[ag.sp:min(ag.stackHigh+stackHeadroom, len(ag.stack))])
+		ag.stackHigh = ag.sp
+	}
+	n := len(ag.frames)
+	if n == 0 && cap(ag.frames) > maxIdleFrames {
+		ag.frames = nil
+		ag.framesHigh = 0
+	} else {
+		clear(ag.frames[n:min(ag.framesHigh, cap(ag.frames))])
+		ag.framesHigh = n
+	}
+	if len(ag.natives) == 0 && cap(ag.natives) > maxIdleFrames {
+		ag.natives = nil
+	}
+}
+
+// appendFrame appends a frame whose fields the caller must initialize. The frames have room for
+// at most maxFrames, which the caller does not exceed.
+func (ag *agent) appendFrame() *frame {
+	n := len(ag.frames)
+	if n == cap(ag.frames) {
+		frames := make([]frame, n+1, max(min(2*n, maxFrames), n+1))
+		copy(frames, ag.frames)
+		ag.frames = frames
+	} else {
+		ag.frames = ag.frames[:n+1]
+	}
+	ag.framesHigh = max(ag.framesHigh, len(ag.frames))
+	return &ag.frames[n]
+}
+
+// pushFrame starts the activation of the closure f, whose argc arguments are already at base.
+// It returns the stack index of register 0 of the new frame.
+func (ag *agent) pushFrame(f *storage.Object, this storage.Value, base, argc int, ret int32, isNew bool, newTarget *storage.Object) int {
+	// execFast builds the same frame inline. So do two cases in exec: OpApplyFwd, when the
+	// callee needs no surplus arguments, and OpNew, for a constructor and for the constructor
+	// that it forwards its arguments to.
+	fp := f.Fn().Code()
+	fp.Prepare()
+	extraBase := -1
+	if argc > fp.Nparams() && fp.NeedsExtra() {
+		// The surplus arguments stay where they are, and the registers start above them.
+		extraBase = base + fp.Nparams()
+		newBase := base + argc
+		ag.ensureStack(newBase + fp.Nregs() + 1)
+		// The parameters move above the surplus arguments, so the two places do not overlap.
+		stack := ag.stack
+		for i := range fp.Nparams() {
+			stack[newBase+i] = stack[base+i]
+		}
+		base = newBase
+	} else {
+		ag.ensureStack(base + fp.Nregs() + 1)
+	}
+	if from, to := fp.FirstCleared(argc), fp.Nclear(); from < to {
+		clearFrameRegs(ag.stack[base:], from, to)
+	}
+	fr := ag.appendFrame()
+	fr.fp, fr.cl, fr.this, fr.newTarget, fr.gen, fr.scopes = fp, f, this, newTarget, nil, nil
+	fr.pc, fr.base, fr.ret, fr.isNew, fr.argc, fr.extraBase = 0, base, ret, isNew, argc, extraBase
+	n := len(ag.frames) - 1
+	fr.plainReturn = n > 0 && (isNew || newTarget == nil) && ag.frames[n-1].fp.Realm() == fp.Realm() && fp.PlainReturn()
+	ag.sp = base + fp.Nregs() + 1
+	return base
+}
+
+func clearFrameRegs(regs []storage.Value, first, end int) {
+	for j := first; j < end; j++ {
+		if !regs[j].IsUndefined() {
+			regs[j] = storage.Value{}
+		}
+	}
+}
+
+// frameRegs returns fr's registers, including the slot for discarded results.
+// The slice is only valid until stack growth or reentry.
+func (ag *agent) frameRegs(fr *frame) []storage.Value {
+	return slices.Clip(fr.registers(ag.stack))
+}
+
+// placeCallArgs returns the stack index of the argc outgoing arguments starting at firstReg.
+// The caller's register slice stays valid.
+func (ag *agent) placeCallArgs(firstReg, argc int) int {
+	fr := &ag.frames[len(ag.frames)-1]
+	if fr.gen == nil {
+		return fr.base + firstReg
+	}
+	base := fr.base
+	ag.ensureStack(base + argc)
+	storage.Copy(&ag.Poller, ag.stack[base:], slices.Clip(fr.gen.regs)[firstReg:firstReg+argc])
+	return base
+}
+
+// placeSpreadArgs copies the arguments in o onto the stack.
+func (ag *agent) placeSpreadArgs(cx *ExecutionContext, o *storage.Object, base, pc int) int {
+	ag.frames[len(ag.frames)-1].pc = pc
+	argc := o.ElemCount()
+	if argc > MaxCallArgs {
+		cx.ThrowRangeError("too many arguments")
+	}
+	ag.ensureStack(base + argc)
+	ag.CopyElementsTo(ag.stack[base:base+argc], o)
+	return argc
+}
+
+// registers returns the registers of fr given its agent's stack.
+func (fr *frame) registers(stack []storage.Value) []storage.Value {
+	// Keep the storage selection small enough to inline in exec.
+	if fr.gen != nil {
+		return fr.gen.regs
+	}
+	return stack[fr.base:][:fr.fp.Nregs()+1]
+}
+
+// captureRegister returns the shared upvalue for a register of fr.
+func (ag *agent) captureRegister(fr *frame, index int) *storage.Upvalue {
+	if fr.gen != nil {
+		return fr.gen.findUpval(index)
+	}
+	return ag.findUpval(fr.base + index)
+}
+
+// closeFrameUpvals detaches captured registers of fr starting at from.
+func (ag *agent) closeFrameUpvals(fr *frame, from int) {
+	if fr.gen != nil {
+		fr.gen.closeUpvals(from)
+	} else if len(ag.openUpvals) > 0 {
+		ag.closeUpvals(fr.base + from)
+	}
+}
+
+// extraArgs returns the arguments of the frame fr beyond its parameters.
+// The result is only valid until the stack grows.
+func (ag *agent) extraArgs(fr *frame) []storage.Value {
+	if fr.gen != nil {
+		return fr.gen.extra
+	}
+	if fr.extraBase < 0 {
+		return nil
+	}
+	return ag.stack[fr.extraBase : fr.extraBase+fr.argc-fr.fp.Nparams()]
+}
+
+// findUpval returns the upvalue for the stack slot index.
+func (ag *agent) findUpval(index int) *storage.Upvalue {
+	i := len(ag.openUpvals)
+	const tail = 4
+	if i > 2*tail && ag.openUpvals[i-tail].Index() > index {
+		// Every slot in the tail is above index.
+		i = sort.Search(i-tail, func(j int) bool {
+			return ag.openUpvals[j].Index() > index
+		})
+	} else {
+		for i > 0 && ag.openUpvals[i-1].Index() > index {
+			i--
+		}
+	}
+	if i > 0 && ag.openUpvals[i-1].Index() == index {
+		return ag.openUpvals[i-1]
+	}
+	u := storage.NewOpenUpvalue(&ag.stack[index], index)
+	if len(ag.openUpvals)-i > storage.PollChunk {
+		next := make([]*storage.Upvalue, len(ag.openUpvals)+1)
+		storage.Copy(&ag.Poller, next, ag.openUpvals[:i])
+		next[i] = u
+		storage.Copy(&ag.Poller, next[i+1:], ag.openUpvals[i:])
+		ag.openUpvals = next
+		return u
+	}
+	ag.openUpvals = append(ag.openUpvals, nil)
+	copy(ag.openUpvals[i+1:], ag.openUpvals[i:])
+	ag.openUpvals[i] = u
+	return u
+}
+
+// closeUpvals detaches the upvalues that refer to the stack from index from on.
+func (ag *agent) closeUpvals(from int) {
+	n := len(ag.openUpvals)
+	for n > 0 && ag.openUpvals[n-1].Index() >= from {
+		ag.openUpvals[n-1].Close()
+		ag.openUpvals[n-1] = nil
+		n--
+	}
+	ag.openUpvals = ag.openUpvals[:n]
+}
+
+// unwind finds the handler for the pending exception, dropping the frames that have none.
+// It returns execCatch at a handler, or the completion that left the frame at stop.
+func (ag *agent) unwind(stop int) (storage.Value, execStatus) {
+	if len(ag.frames) <= stop {
+		return storage.Undefined, execThrow
+	}
+	for {
+		n := len(ag.frames) - 1
+		fr := &ag.frames[n]
+		pc := int32(fr.pc - 1)
+		closing := ag.thrown.RawObject() == closeSignal
+		for _, h := range fr.fp.Handlers {
+			if pc < h.Start || pc >= h.End || (closing && !h.Finally) {
+				continue
+			}
+			// The registers from h.Reg on belong to the scopes the handler leaves,
+			// so their captured variables are detached before h.Reg is overwritten.
+			ag.closeFrameUpvals(fr, int(h.Reg))
+			regs := ag.frameRegs(fr)
+			regs[h.Reg] = ag.thrown
+			if h.Finally && !closing && ag.captureThrowSites {
+				regs[h.Reg] = ag.saveException()
+			}
+			ag.thrown = storage.Undefined
+			ag.dropNatives(n)
+			fr.pc = int(h.Target)
+			if n := int(h.Scopes); n < len(fr.scopes) {
+				fr.leaveScopes(n)
+			}
+			ag.sp = fr.top()
+			return storage.Undefined, execCatch
+		}
+		var closeValue storage.Value
+		if fr.gen != nil {
+			closeValue = fr.gen.complete()
+		} else if len(ag.openUpvals) > 0 {
+			ag.closeUpvals(fr.base)
+		}
+		*fr = frame{}
+		ag.frames = ag.frames[:n]
+		if n == stop {
+			if closing {
+				ag.thrown = storage.Undefined
+				ag.dropNatives(n)
+				return closeValue, execReturn
+			}
+			return storage.Undefined, execThrow
+		}
+	}
+}
+
+// top returns the first stack index above the registers of the frame.
+func (fr *frame) top() int {
+	if fr.gen != nil {
+		return fr.base
+	}
+	return fr.base + fr.fp.Nregs() + 1
+}
+
+// run executes the top frame until the frame at index stop returns, and returns its value.
+// An exception that leaves that frame is thrown to the Go caller. r is the realm of the frame.
+func (cx *ExecutionContext) run(stop int, r *storage.RealmPart) storage.Value {
+	v, ok := cx.runFrame(stop, r)
+	if !ok {
+		panic(errThrow)
+	}
+	return v
+}
+
+// runFrame executes the frame at stop, whose realm is r, until it returns, yields, or unwinds with an
+// exception. An unwound frame leaves the exception pending and returns false.
+// At the depth limit, the frames from stop are dropped and a RangeError is thrown.
+func (cx *ExecutionContext) runFrame(stop int, r *storage.RealmPart) (storage.Value, bool) {
+	if cx.depth >= maxDepth {
+		cx.unwindTo(stop)
+		cx.ThrowRangeError("maximum call stack size exceeded")
+	}
+	cx.depth++
+	// The frames may belong to other realms than the code that started the loop.
+	saved, outer := cx.active, cx.callerRealm
+	cx.callerRealm = cx.realmPart
+	for {
+		if r != cx.active.realmPart {
+			executionContextOf(r).activate()
+		}
+		v, st := cx.exec(stop)
+		if validateExec {
+			cx.leaveChecks()
+		}
+		if st == execPanic {
+			v, st = cx.unwind(stop)
+			if st == execCatch {
+				r = cx.frames[len(cx.frames)-1].fp.Realm()
+				continue
+			}
+		}
+		cx.depth--
+		cx.callerRealm = outer
+		saved.activate()
+		return v, st != execThrow
+	}
+}
+
+// throwReturnError throws in the caller's realm after the constructor at frame n returns.
+func (cx *ExecutionContext) throwReturnError(stop, n, pc int, kind ErrorKind, msg string) {
+	r := cx.callerRealm
+	if n > stop {
+		r = cx.frames[n-1].fp.Realm()
+	}
+	cx.frames[n].pc = pc
+	cx.recordThrow(executionContextOf(r).NewError(kind, msg))
+	// The constructor has returned. Unwind from before its handlers.
+	cx.frames[n].pc = 0
+	panic(errThrow)
+}
+
+// restArray returns the arguments of fr starting at index start as a fresh array.
+func (cx *ExecutionContext) restArray(fr *frame, start int) *storage.Object {
+	n := min(fr.argc, fr.fp.Nparams())
+	extra := cx.extraArgs(fr)
+	if start >= n {
+		return cx.NewArrayCopy(extra[start-n:])
+	}
+	args := MakeValuesCap(cx, int64(fr.argc-start))
+	args = append(args, cx.frameRegs(fr)[start:n]...)
+	args = append(args, extra...)
+	return cx.NewArray(args)
+}
+
+// unbindPlain returns the target and the this value that a call of the bound function f
+// passes its arguments to, following bound functions without bound arguments.
+func (ag *agent) unbindPlain(f *storage.Object) (*storage.Object, storage.Value) {
+	var this storage.Value
+	for i, b := int64(0), f.Fn().Bound(); b != nil && len(b.Args()) == 0; i, b = i+1, f.Fn().Bound() {
+		ag.PollAt(i)
+		f, this = b.Target(), b.This()
+	}
+	return f, this
+}
+
+// unbind returns the function that a tail call of f ends up calling, with its this value and
+// the stack index and count of its arguments, for the argc arguments at argBase on the stack.
+// It unwraps bound functions, callable proxies (with or without an apply trap), and
+// Function.prototype.call, Function.prototype.apply, and Reflect.apply from any realm.
+func (cx *ExecutionContext) unbind(f *storage.Object, this storage.Value, argBase, argc int) (*ExecutionContext, *storage.Object, storage.Value, int, int) {
+	hops := 0
+	var steps int64
+	for f != nil && f.Fn() != nil {
+		if steps&15 == 15 {
+			cx.PollStep()
+			if steps&(poll.Interval-1) == poll.Interval-1 {
+				cx.Poll()
+			}
+		}
+		steps++
+		if b := f.Fn().Bound(); b != nil {
+			head := f
+			boundTotal := 0
+			for {
+				if k := len(b.Args()); k > MaxCallArgs-boundTotal {
+					cx.Run(func() {
+						cx.ThrowRangeError("too many arguments")
+					})
+				} else {
+					boundTotal += k
+				}
+				f, this = b.Target(), b.This()
+				if f == nil || f.Fn() == nil {
+					break
+				}
+				b = f.Fn().Bound()
+				if b == nil {
+					break
+				}
+				if steps&15 == 15 {
+					cx.PollStep()
+					if steps&(poll.Interval-1) == poll.Interval-1 {
+						cx.Poll()
+					}
+				}
+				steps++
+			}
+			if boundTotal > 0 {
+				if argc > MaxCallArgs-boundTotal {
+					cx.Run(func() {
+						cx.ThrowRangeError("too many arguments")
+					})
+				}
+				dst := max(argBase, cx.sp)
+				cx.ensureStack(dst + argc + boundTotal)
+				CopyWithin(cx, cx.stack, int64(dst+boundTotal), int64(argBase), int64(argc))
+				pos := boundTotal
+				for i, cur := int64(0), head; cur != f; i++ {
+					cx.PollAt(i)
+					cb := cur.Fn().Bound()
+					if k := len(cb.Args()); k > 0 {
+						pos -= k
+						Copy(cx, cx.stack[dst+pos:], cb.Args())
+					}
+					cur = cb.Target()
+				}
+				argBase = dst
+				argc += boundTotal
+			}
+			continue
+		}
+		if f.Class() == storage.ClassProxy {
+			st := f.ExtState().(*storage.ProxyState)
+			if st.Handler() == nil {
+				cx.Run(func() {
+					cx.throwRevoked("apply")
+				})
+			}
+			if cx.Interrupted() {
+				cx.Poll()
+			}
+			if hops >= maxDepth {
+				cx.Run(func() {
+					cx.ThrowRangeError("maximum call stack size exceeded")
+				})
+			}
+			hops++
+			target, handler := st.Target(), st.Handler()
+			prevSP := cx.sp
+			if argBase+argc > cx.sp {
+				cx.ensureStack(argBase + argc)
+				cx.sp = argBase + argc
+			}
+			var trap *storage.Object
+			cx.Run(func() {
+				trap = cx.proxyTrap(handler, storage.KeyApply)
+			})
+			cx.sp = prevSP
+			if trap == nil {
+				f = target
+				continue
+			}
+			var argArray *storage.Object
+			cx.Run(func() {
+				argArray = cx.NewArray(append([]storage.Value(nil), cx.stack[argBase:argBase+argc]...))
+			})
+			argBase = cx.sp
+			cx.ensureStack(argBase + 3)
+			cx.stack[argBase] = storage.RawObjectValue(target)
+			cx.stack[argBase+1] = this
+			cx.stack[argBase+2] = storage.RawObjectValue(argArray)
+			argc = 3
+			f, this = trap, storage.RawObjectValue(handler)
+			continue
+		}
+		info := f.Fn().Info()
+		if info == nil || info.Realm() == nil {
+			break
+		}
+		r := info.Realm()
+		switch f {
+		case r.Intrinsic(storage.IntrinsicFunctionPrototypeCall):
+			if !this.IsCallable() {
+				return cx, f, this, argBase, argc
+			}
+			if r != cx.realmPart {
+				cx = cx.contextOf(r)
+			}
+			f, this = this.RawObject(), storage.Undefined
+			if argc > 0 {
+				this = cx.stack[argBase]
+				argBase++
+				argc--
+			}
+			continue
+		case r.Intrinsic(storage.IntrinsicFunctionPrototypeApply):
+			if !this.IsCallable() {
+				return cx, f, this, argBase, argc
+			}
+			thisArg := storage.Undefined
+			if argc > 0 {
+				thisArg = cx.stack[argBase]
+			}
+			var a storage.Value
+			hasList := false
+			if argc > 1 {
+				if a = cx.stack[argBase+1]; !a.IsNullish() {
+					if !a.IsObject() {
+						return cx, f, this, argBase, argc
+					}
+					if a.RawObject().Kind() == storage.KindArray && a.RawObject().Length() > MaxCallArgs {
+						rcx := cx.contextOf(r)
+						rcx.Run(func() {
+							rcx.ThrowRangeError("too many arguments")
+						})
+					}
+					hasList = true
+				}
+			}
+			if r != cx.realmPart {
+				cx = cx.contextOf(r)
+			}
+			f, this = this.RawObject(), thisArg
+			argBase = cx.sp
+			extra := tailCalleeRegs(f)
+			if !hasList {
+				argc = 0
+			} else if a.RawObject().ElementsPlain() {
+				argc = a.RawObject().ElemCount()
+				cx.ensureStack(argBase + argc + extra)
+				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], a.RawObject())
+			} else if ta, n, ok := cx.tailTypedArray(r, a); ok {
+				argc = n
+				cx.ensureStack(argBase + argc + extra)
+				cx.CopyTypedArrayTo(cx.stack[argBase:argBase+argc], ta)
+			} else {
+				argc = cx.tailArrayLike(r, a, argBase, extra)
+			}
+			continue
+		case r.Intrinsic(storage.IntrinsicReflectApply):
+			if argc < 3 {
+				return cx, f, this, argBase, argc
+			}
+			target := cx.stack[argBase]
+			thisArg := cx.stack[argBase+1]
+			a := cx.stack[argBase+2]
+			if !target.IsCallable() || !a.IsObject() {
+				return cx, f, this, argBase, argc
+			}
+			if a.RawObject().Kind() == storage.KindArray && a.RawObject().Length() > MaxCallArgs {
+				rcx := cx.contextOf(r)
+				rcx.Run(func() {
+					rcx.ThrowRangeError("too many arguments")
+				})
+			}
+			if r != cx.realmPart {
+				cx = cx.contextOf(r)
+			}
+			f, this = target.RawObject(), thisArg
+			argBase = cx.sp
+			extra := tailCalleeRegs(f)
+			if a.RawObject().ElementsPlain() {
+				argc = a.RawObject().ElemCount()
+				cx.ensureStack(argBase + argc + extra)
+				cx.CopyElementsTo(cx.stack[argBase:argBase+argc], a.RawObject())
+			} else if ta, n, ok := cx.tailTypedArray(r, a); ok {
+				argc = n
+				cx.ensureStack(argBase + argc + extra)
+				cx.CopyTypedArrayTo(cx.stack[argBase:argBase+argc], ta)
+			} else {
+				argc = cx.tailArrayLike(r, a, argBase, extra)
+			}
+			continue
+		}
+		break
+	}
+	return cx, f, this, argBase, argc
+}
+
+// tailCalleeRegs returns the stack slots that replaceFrame needs above the arguments of f.
+func tailCalleeRegs(f *storage.Object) int {
+	if f == nil || f.Fn() == nil {
+		return 0
+	}
+	c := f.Fn().Code()
+	if c == nil || c.IsGenerator() || c.IsAsync() || f.Fn().IsClassConstructor() {
+		return 0
+	}
+	c.Prepare()
+	return c.Nregs() + 1
+}
+
+// tailTypedArray returns the TypedArray state and length of a in realm r when its elements can
+// be copied directly during tail call unwrapping.
+func (cx *ExecutionContext) tailTypedArray(r *storage.RealmPart, a storage.Value) (*storage.TypedArray, int, bool) {
+	if a.RawObject().Class() != storage.ClassTypedArray {
+		return nil, 0, false
+	}
+	rcx := cx.contextOf(r)
+	lr := rcx.Lookup(a.RawObject(), rcx.Key(storage.KeyLength))
+	if lr.Kind() != storage.LookupSlot {
+		return nil, 0, false
+	}
+	_, getter, _ := rcx.space.ReadNamedSlot(a.RawObject(), lr.Holder(), lr.Prop(), nil)
+	if getter != rcx.Intrinsic(storage.IntrinsicTypedArrayPrototypeLengthGetter) {
+		return nil, 0, false
+	}
+	ta := a.RawObject().ExtState().(*storage.TypedArray)
+	if ta.ElementType().IsBigInt() {
+		return nil, 0, false
+	}
+	n, _ := ta.Length()
+	if n > MaxCallArgs {
+		rcx.Run(func() {
+			rcx.ThrowRangeError("too many arguments")
+		})
+	}
+	if rcx.Interrupted() {
+		rcx.Poll()
+	}
+	return ta, n, true
+}
+
+// tailArrayLike implements CreateListFromArrayLike for an object v in the realm r during
+// tail call unwrapping, writing the elements directly into the stack starting at dstBase.
+// extra reserves stack space above the arguments for the callee's frame.
+func (cx *ExecutionContext) tailArrayLike(r *storage.RealmPart, v storage.Value, dstBase, extra int) int {
+	rcx := cx.contextOf(r)
+	if prev := rcx.activate(); prev != rcx {
+		defer prev.activate()
+	}
+	n := numconv.ToLength(rcx.ToNumber(rcx.GetV(v, rcx.Key(storage.KeyLength))))
+	if n > MaxCallArgs {
+		rcx.ThrowRangeError("too many arguments")
+	}
+	if n == 0 {
+		return 0
+	}
+	total := int(n)
+	prevSP := cx.sp
+	defer func() {
+		cx.sp = prevSP
+	}()
+	reserved := InitialArrayLikeCap(n)
+	if ta, ok := v.RawObject().TypedArrayState(); ok {
+		if taLen, ok := ta.Length(); ok && total <= taLen {
+			reserved = total
+		}
+	}
+	cx.ensureStack(dstBase + reserved + extra)
+	cx.sp = dstBase + reserved
+	for i := range total {
+		rcx.PollStep()
+		if i == reserved {
+			reserved = min(reserved*2, total)
+			cx.ensureStack(dstBase + reserved + extra)
+			cx.sp = dstBase + reserved
+		}
+		val := rcx.Index(v, uint32(i))
+		cx.stack[dstBase+i] = val
+	}
+	return total
+}
+
+// replaceFrame pushes a frame of f at start for the argc arguments at argBase on the stack,
+// taking the place of a retired tail-calling frame whose result goes to ret. It reports false,
+// changing nothing, when f is not an ordinary function written in JavaScript.
+func (cx *ExecutionContext) replaceFrame(f *storage.Object, this storage.Value, start, argBase, argc int, ret int32) bool {
+	if f == nil || f.Fn() == nil {
+		return false
+	}
+	if c := f.Fn().Code(); c == nil || c.IsGenerator() || c.IsAsync() || f.Fn().IsClassConstructor() {
+		return false
+	}
+	if cx.Interrupted() {
+		cx.Poll()
+	}
+	end := max(cx.sp, argBase+argc)
+	if argBase != start {
+		CopyWithin(cx, cx.stack, int64(start), int64(argBase), int64(argc))
+	}
+	cx.pushFrame(f, this, start, argc, ret, false, nil)
+	// Nothing above the new frame is in use any more.
+	if cx.sp < end {
+		Clear(cx, cx.stack[cx.sp:end])
+	}
+	return true
+}
+
+// frameBase returns the stack index of the registers of the running frame.
+func (ag *agent) frameBase() int {
+	return ag.frames[len(ag.frames)-1].base
+}
+
+// reload returns the registers of the running frame after a call that may have moved the stack.
+func (ag *agent) reload(regs []storage.Value, base int, fp *storage.FuncProto) []storage.Value {
+	if validateExec {
+		ag.checkActive(fp)
+	}
+	if fp.HeapRegs() {
+		return regs
+	}
+	if validateExec {
+		ag.holdStack()
+	}
+	return ag.stack[base : base+len(regs)]
+}
+
+// loopHolds reports whether the comparison of the loop jump op, one of [bytecode.OpLoopLt]
+// through [bytecode.OpLoopGe], holds for x and y.
+func (cx *ExecutionContext) loopHolds(op bytecode.Opcode, x, y storage.Value) bool {
+	switch op {
+	case bytecode.OpLoopLt:
+		return cx.compare(x, y, true) == storage.CmpLess
+	case bytecode.OpLoopLe:
+		c := cx.compare(y, x, false)
+		return c == storage.CmpGreater || c == storage.CmpEqual
+	case bytecode.OpLoopGt:
+		return cx.compare(y, x, false) == storage.CmpLess
+	default:
+		c := cx.compare(x, y, true)
+		return c == storage.CmpGreater || c == storage.CmpEqual
+	}
+}
+
+// loopHoldsK reports whether the comparison of the loop jump op, one of [bytecode.OpLoopLtK]
+// through [bytecode.OpLoopGeK], holds for x and the number k.
+func (cx *ExecutionContext) loopHoldsK(op bytecode.Opcode, x, k storage.Value) bool {
+	if !x.IsNumber() {
+		x = cx.ToNumeric(cx.ToPrimitive(x, HintNumber))
+		if !x.IsNumber() {
+			c := cx.compareBigIntMixed(x, k)
+			switch op {
+			case bytecode.OpLoopLtK:
+				return c == storage.CmpLess
+			case bytecode.OpLoopLeK:
+				return c == storage.CmpLess || c == storage.CmpEqual
+			case bytecode.OpLoopGtK:
+				return c == storage.CmpGreater
+			default:
+				return c == storage.CmpGreater || c == storage.CmpEqual
+			}
+		}
+	}
+	switch op {
+	case bytecode.OpLoopLtK:
+		return x.Number() < k.Number()
+	case bytecode.OpLoopLeK:
+		return x.Number() <= k.Number()
+	case bytecode.OpLoopGtK:
+		return x.Number() > k.Number()
+	default:
+		return x.Number() >= k.Number()
+	}
+}
+
+// loopHoldsP reports whether the comparison of the loop jump op, one of [bytecode.OpLoopSEqP]
+// through [bytecode.OpLoopNotNullish], holds for x and the operand c.
+func (ag *agent) loopHoldsP(op bytecode.Opcode, x storage.Value, c int32) bool {
+	switch op {
+	case bytecode.OpLoopSEqP:
+		return x.RawObject() == primObjects[c]
+	case bytecode.OpLoopSNeP:
+		return x.RawObject() != primObjects[c]
+	case bytecode.OpLoopNullish:
+		return x.IsNullish() || c != 0 && x.IsHTMLDDA()
+	default:
+		return !x.IsNullish() && (c == 0 || !x.IsHTMLDDA())
+	}
+}

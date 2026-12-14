@@ -112,20 +112,22 @@ Source text flows through `srcpos` -> `parser` -> `ast` -> `compiler` -> `byteco
 
 ## Three-tier interpreter execution
 
-`internal/engine` runs bytecode across three tiers in `interp.go` and `quietexec.go`:
+`internal/engine` manages call frames and stack storage in `frame.go` and runs bytecode across three
+tiers in `execfast.go`, `quietexec.go`, and `interp.go`:
 
-1. **Fast tier (`execFast`)**: A strictly call-free hot loop handling arithmetic, comparisons,
-   branches, local register moves, cached property accesses, and packed array accesses. Keeping
-   `execFast` completely free of Go function calls prevents the Go compiler from spilling hot
+1. **Fast tier (`execFast` in `execfast.go`)**: A strictly call-free hot loop handling arithmetic,
+   comparisons, branches, local register moves, cached property accesses, and packed array accesses.
+   Keeping `execFast` completely free of Go function calls prevents the Go compiler from spilling hot
    interpreter state (`fp`, `pc`, `regs`, `code`) to the stack. When an instruction needs a helper
    call, allocation, or slow path, `execFast` returns the current frame state to `exec`.
-2. **Quiet tier (`execQuiet`)**: Handles instructions and built-in method kernels that may allocate
-   or invoke Go helpers in `internal/quiet` and `internal/storage`, but are guaranteed never to
-   reenter JavaScript or host callbacks. Because the call stack and register backing slice cannot
-   grow or move during a quiet step, `execQuiet` executes multiple instructions in sequence without
-   reloading frame slices on every step.
-3. **General tier (`exec`)**: Handles calls, returns, closures, exception unwinding, dynamic scopes,
-   generators, async functions, proper tail calls, and slow-path abstract operations.
+2. **Quiet tier (`execQuiet` in `quietexec.go`)**: Handles instructions and built-in method kernels
+   that may allocate or invoke Go helpers in `internal/quiet` and `internal/storage`, but are
+   guaranteed never to reenter JavaScript or host callbacks. Because the call stack and register
+   backing slice cannot grow or move during a quiet step, `execQuiet` executes multiple instructions
+   in sequence without reloading frame slices on every step.
+3. **General tier (`exec` in `interp.go`)**: Handles calls, returns, closures, exception unwinding,
+   dynamic scopes, generators, async functions, proper tail calls, and slow-path abstract
+   operations.
 
 ### Module loading, linking, and evaluation
 
