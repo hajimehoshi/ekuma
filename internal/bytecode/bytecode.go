@@ -900,6 +900,9 @@ type IndirectExport struct {
 	Source     bool
 }
 
+// MaxInlineObjectValues is the maximum number of inline property values an object allocation can hold.
+const MaxInlineObjectValues = 16
+
 // ModuleFunc says that the closure of Protos[Proto] of the module function initializes Bindings[Binding].
 type ModuleFunc struct {
 	Proto   int32

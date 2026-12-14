@@ -7,6 +7,7 @@ import (
 	"unsafe"
 	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -909,7 +910,7 @@ func (r *RealmPart) NewOrdinaryObjectWithTailRoom(n int) *Object {
 	return o
 }
 
-const MaxInlineObjectValues = 16
+const MaxInlineObjectValues = bytecode.MaxInlineObjectValues
 
 // newObjectWithStorage returns an object without a tail of its own and storage for n values. The
 // object is zero but for its pinned bits. For a small n, both are a single allocation, and the

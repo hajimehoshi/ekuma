@@ -5796,3 +5796,40 @@ func TestModuleRealmOwnershipBoundary(t *testing.T) {
 		}
 	})
 }
+
+// TestCompilerImportBoundary enforces that internal/compiler does not depend (directly or
+// transitively) on internal/storage or internal/engine.
+func TestCompilerImportBoundary(t *testing.T) {
+	const compilerPath = modulePath + "/internal/compiler"
+	forbidden := map[string]bool{
+		storagePath: true,
+		enginePath:  true,
+	}
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		var compilerPkg *types.Package
+		for i := range prog.pkgs {
+			if prog.pkgs[i].path == compilerPath {
+				compilerPkg = prog.pkgs[i].pkg
+				break
+			}
+		}
+		if compilerPkg == nil {
+			t.Fatalf("package %s not found", compilerPath)
+		}
+		visited := map[*types.Package]bool{}
+		var walk func(pkg *types.Package)
+		walk = func(pkg *types.Package) {
+			for _, imp := range pkg.Imports() {
+				if visited[imp] {
+					continue
+				}
+				visited[imp] = true
+				if forbidden[imp.Path()] {
+					t.Errorf("%s imports forbidden package %s (via %s)", compilerPath, imp.Path(), pkg.Path())
+				}
+				walk(imp)
+			}
+		}
+		walk(compilerPkg)
+	})
+}

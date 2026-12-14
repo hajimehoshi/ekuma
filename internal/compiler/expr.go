@@ -12,7 +12,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
-	"github.com/hajimehoshi/ekuma/internal/storage"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -2661,7 +2660,7 @@ func (f *fn) presizeNewObjects() {
 
 		// The operand is only a capacity hint. Each store has its own cache site, so compare
 		// the names at those sites to count repeated stores to the same property once.
-		var seen [storage.MaxInlineObjectValues]int32
+		var seen [bytecode.MaxInlineObjectValues]int32
 		var count int
 	scan:
 		for ; next < len(code) && count < len(seen); next++ {
