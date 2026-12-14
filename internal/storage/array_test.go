@@ -616,3 +616,103 @@ func TestCopyElementsReversedAndSplicedShort(t *testing.T) {
 		t.Error("expected holey CopyElementsSpliced to return false")
 	}
 }
+
+func TestCopyElementsReversedBoxedLarge(t *testing.T) {
+	t.Run("dense_above_inline_cutoff", func(t *testing.T) {
+		r := newTestArrayRealm()
+		n := MaxInlineObjectValues + 8
+		elems := make([]Value, n)
+		for i := range elems {
+			if i%2 == 0 {
+				elems[i] = r.NewString(wtf8.String("element-0" + strings.Repeat("x", i)))
+			} else {
+				elems[i] = ObjectValue(NewObject(r.shapes.object))
+			}
+		}
+		src := r.NewArray(elems)
+		if src.isPacked() {
+			t.Fatalf("expected boxed array")
+		}
+		rev, ok := r.CopyElementsReversed(src)
+		if !ok || rev == nil {
+			t.Fatalf("CopyElementsReversed returned ok=%t, want true", ok)
+		}
+		if rev.ElemCount() != n {
+			t.Fatalf("ElemCount = %d, want %d", rev.ElemCount(), n)
+		}
+		for i := range n {
+			got, ok := Element(rev, int64(i))
+			want := elems[n-1-i]
+			if !ok || !IsStrictlyEqual(got, want) {
+				t.Errorf("rev[%d] = %v (ok=%t), want %v", i, got, ok, want)
+				break
+			}
+		}
+	})
+
+	t.Run("holey_above_inline_cutoff_declined", func(t *testing.T) {
+		r := newTestArrayRealm()
+		n := MaxInlineObjectValues + 8
+		elems := make([]Value, n)
+		for i := range elems {
+			elems[i] = Undefined
+		}
+		elems[n-2] = Hole
+		src := NewArray(r.shapes.array, elems)
+		if rev, ok := r.CopyElementsReversed(src); ok || rev != nil {
+			t.Errorf("CopyElementsReversed(holey) = (%v, %t), want (nil, false)", rev, ok)
+		}
+	})
+
+	t.Run("exceeds_max_value_slice_len_declined", func(t *testing.T) {
+		r := newTestArrayRealm()
+		n := MaxInlineObjectValues + 4
+		elems := make([]Value, n)
+		for i := range elems {
+			elems[i] = Undefined
+		}
+		src := NewArray(r.shapes.array, elems)
+		prev := SetMaxValueSliceLen(int64(n - 1))
+		defer SetMaxValueSliceLen(prev)
+		if rev, ok := r.CopyElementsReversed(src); ok || rev != nil {
+			t.Errorf("CopyElementsReversed above limit = (%v, %t), want (nil, false)", rev, ok)
+		}
+	})
+
+	t.Run("above_poll_interval_and_interruption", func(t *testing.T) {
+		r := newTestArrayRealm()
+		n := poll.Interval + 7
+		elems := make([]Value, n)
+		for i := range elems {
+			if i%2 == 0 {
+				elems[i] = Bool(true)
+			} else {
+				elems[i] = Number(float64(i))
+			}
+		}
+		src := NewArray(r.shapes.array, elems)
+		rev, ok := r.CopyElementsReversed(src)
+		if !ok || rev == nil {
+			t.Fatalf("CopyElementsReversed(>poll.Interval) returned ok=%t, want true", ok)
+		}
+		for _, idx := range []int{0, 1, poll.Interval - 1, poll.Interval, n - 1} {
+			got, ok := Element(rev, int64(idx))
+			want := elems[n-1-idx]
+			if !ok || !IsStrictlyEqual(got, want) {
+				t.Errorf("rev[%d] = %v (ok=%t), want %v", idx, got, ok, want)
+			}
+		}
+
+		cause := errors.New("cancelled")
+		r.Poller.SetInterruptCause(&cause)
+		r.Poller.SetInterrupted(true)
+		func() {
+			defer func() {
+				if _, ok := recover().(*InterruptSignal); !ok {
+					t.Error("CopyElementsReversed was not interrupted")
+				}
+			}()
+			r.CopyElementsReversed(src)
+		}()
+	})
+}

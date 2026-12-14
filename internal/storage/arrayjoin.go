@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: 0BSD
+// SPDX-FileCopyrightText: 2026 Hajime Hoshi
+
+package storage
+
+import (
+	"encoding/binary"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/shortstrings"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
+
+// FastResult reports the outcome of a fast-path array join or serialization.
+type FastResult uint8
+
+const (
+	// FastDeclined reports that the fast path does not apply and the caller must fall back.
+	FastDeclined FastResult = iota
+	// FastOK reports that the fast path succeeded.
+	FastOK
+	// FastOverflow reports that the result would exceed [MaxStringLength] bytes.
+	FastOverflow
+)
+
+// JoinStrings is quiet.Context.JoinStrings.
+func (r *RealmPart) JoinStrings(o *Object, length int64, sep wtf8.String) (Value, FastResult) {
+	if o.kind != KindArray || o.flags&objSparse != 0 || int64(o.length) != length || int64(o.ElemCount()) != length {
+		return Value{}, FastDeclined
+	}
+	if !wtf8.IsASCII(sep) {
+		if o.isPacked() && o.ElemCount() > 0 {
+			sepMin := int64(minJoinedBytes(sep))
+			count := int64(o.ElemCount())
+			if sepMin*(count-1)+count > MaxStringLength {
+				return Value{}, FastOverflow
+			}
+		}
+		return Value{}, FastDeclined
+	}
+	if o.isPacked() {
+		return r.joinPackedNumbers(o, sep)
+	}
+	if sep == "" && length <= poll.Interval {
+		if v, ok := r.concatASCIIParts(Value{}, false, o.elems); ok {
+			return v, FastOK
+		}
+	}
+	elems := o.elems
+	var n int64
+	var short bool
+	for i, e := range elems {
+		if i > 0 {
+			if n += int64(len(sep)); n > MaxStringLength {
+				return Value{}, FastOverflow
+			}
+		}
+		if e.o == nil || e.o.kind != KindString {
+			return Value{}, FastDeclined
+		}
+		// The bits of a short string tell whether it is ASCII.
+		m := len(e.o.RawString())
+		short = short || m <= shortstrings.MaxBytes
+		if m <= shortstrings.MaxBytes {
+			if !shortstrings.IsASCII(math.Float64bits(e.n)) {
+				return Value{}, FastDeclined
+			}
+		} else if !e.IsASCII() {
+			return Value{}, FastDeclined
+		}
+		if n += int64(m); n > MaxStringLength {
+			return Value{}, FastOverflow
+		}
+		if i&(poll.Interval-1) == poll.Interval-1 {
+			r.Poll()
+		}
+	}
+	if short {
+		return r.joinShort(elems, sep, n), FastOK
+	}
+	var b strings.Builder
+	b.Grow(int(min(n, poll.Interval)))
+	for i, e := range elems {
+		if i > 0 {
+			b.WriteString(string(sep))
+		}
+		b.WriteString(string(e.o.String()))
+		if i&(poll.Interval-1) == poll.Interval-1 {
+			r.Poll()
+		}
+	}
+	return r.NewASCIIBuilderString(&b), FastOK
+}
+
+// minJoinedBytes returns a lower bound on the WTF-8 bytes added when appending s to a non-empty
+// prefix, accounting for a possible surrogate pair merge at the start of s.
+func minJoinedBytes(s wtf8.String) int {
+	m := len(s)
+	if m >= 3 && s[0] == 0xED && s[1] >= 0xB0 {
+		m -= 2
+	}
+	return m
+}
+
+// minJoinedStringBytes returns a lower bound on the WTF-8 bytes added when appending the string
+// value v to a non-empty prefix, accounting for a possible surrogate pair merge at the start of v.
+func minJoinedStringBytes(v Value) int {
+	text := v.o.RawString()
+	m := len(text)
+	if m < 3 {
+		return m
+	}
+	var b0, b1 byte
+	switch {
+	case m <= shortstrings.MaxBytes:
+		data := math.Float64bits(v.n)
+		b0, b1 = byte(data), byte(data>>8)
+	case v.o.flags&objReversed != 0:
+		b0, b1 = text[m-1], text[m-2]
+	default:
+		b0, b1 = text[0], text[1]
+	}
+	if b0 == 0xED && b1 >= 0xB0 {
+		m -= 2
+	}
+	return m
+}
+
+// JoinWouldOverflowFrom is quiet.Context.JoinWouldOverflowFrom.
+func (r *RealmPart) JoinWouldOverflowFrom(o *Object, length, start, written int64, sep wtf8.String) bool {
+	if o.kind != KindArray || o.flags&objSparse != 0 || int64(o.length) != length || int64(o.ElemCount()) != length || o.isPacked() || start < 0 || start >= length {
+		return false
+	}
+	return r.joinWouldOverflowFrom(o, int(start), written, sep)
+}
+
+// joinWouldOverflowFrom continues checking whether joining o.elems from index start with running
+// lower-bound byte total n (covering elements and separators before start) is guaranteed to exceed
+// MaxStringLength without observable side effects.
+func (r *RealmPart) joinWouldOverflowFrom(o *Object, start int, n int64, sep wtf8.String) bool {
+	elems := o.elems
+	sepMin := int64(minJoinedBytes(sep))
+	noInherited := o.InheritsNoIndex()
+	for i := start; i < len(elems); i++ {
+		if i > 0 {
+			n += sepMin
+			if n > MaxStringLength {
+				return true
+			}
+		}
+		e := elems[i]
+		switch {
+		case e.IsHole():
+			if !noInherited {
+				return false
+			}
+		case e.IsNullish():
+		case e.IsNumber():
+			n++
+		case e.o.kind == KindString:
+			n += int64(minJoinedStringBytes(e))
+		case e.IsBool():
+			if e.o == trueObject {
+				n += 4
+			} else {
+				n += 5
+			}
+		case e.o.kind == KindBigInt:
+			n++
+		default:
+			// Objects may run user code via ToString and Symbols throw TypeError.
+			return false
+		}
+		if n > MaxStringLength {
+			return true
+		}
+		if i&(poll.Interval-1) == poll.Interval-1 {
+			r.Poll()
+		}
+	}
+	return false
+}
+
+// joinPackedNumbers joins a packed numeric array with the ASCII separator sep when the result
+// fits in MaxStringLength bytes.
+func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastResult) {
+	n := o.ElemCount()
+	if n == 0 {
+		return r.NewString(""), FastOK
+	}
+	sepLen := len(sep)
+	sepBytes := int64(sepLen) * int64(n-1)
+	if sepBytes+int64(n) > MaxStringLength {
+		return Value{}, FastOverflow
+	}
+	var b strings.Builder
+	est := int64(n)*4 + sepBytes
+	b.Grow(int(min(est, poll.Interval)))
+	var buf [32]byte
+	if o.isPackedInts() {
+		ints := *o.ints()
+		for i, v := range ints {
+			if i > 0 {
+				if int64(b.Len())+int64(sepLen) > MaxStringLength {
+					return Value{}, FastOverflow
+				}
+				b.WriteString(string(sep))
+			}
+			s := strconv.AppendInt(buf[:0], int64(v), 10)
+			if int64(b.Len())+int64(len(s)) > MaxStringLength {
+				return Value{}, FastOverflow
+			}
+			b.Write(s)
+			if i&(poll.Interval-1) == poll.Interval-1 {
+				r.Poll()
+			}
+		}
+		return r.NewASCIIBuilderString(&b), FastOK
+	}
+	nums := *o.nums()
+	for i, v := range nums {
+		if i > 0 {
+			if int64(b.Len())+int64(sepLen) > MaxStringLength {
+				return Value{}, FastOverflow
+			}
+			b.WriteString(string(sep))
+		}
+		s := numconv.AppendNumber(buf[:0], v)
+		if int64(b.Len())+int64(len(s)) > MaxStringLength {
+			return Value{}, FastOverflow
+		}
+		b.Write(s)
+		if i&(poll.Interval-1) == poll.Interval-1 {
+			r.Poll()
+		}
+	}
+	return r.NewASCIIBuilderString(&b), FastOK
+}
+
+// AppendPackedJSONNumbers is quiet.Context.AppendPackedJSONNumbers.
+func (r *RealmPart) AppendPackedJSONNumbers(dst []byte, o *Object, n int64) ([]byte, FastResult) {
+	return r.appendPackedJSONNumbers(dst, o, n, MaxStringLength)
+}
+
+func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxLen int) ([]byte, FastResult) {
+	if !o.isPacked() || int64(o.ElemCount()) != n {
+		return dst, FastDeclined
+	}
+	if n == 0 {
+		return dst, FastOK
+	}
+	if int64(len(dst))+2*n-1 > int64(maxLen) {
+		return dst, FastOverflow
+	}
+	est := n * 4
+	if n > PollChunk {
+		est = min(est, 65536)
+	}
+	est = min(est, int64(maxLen)-int64(len(dst))+1)
+	if int64(cap(dst)-len(dst)) < est {
+		dst = slices.Grow(dst, int(est))
+	}
+	if o.isPackedInts() {
+		ints := *o.ints()
+		for i, v := range ints {
+			if i > 0 {
+				dst = append(dst, ',')
+			}
+			dst = strconv.AppendInt(dst, int64(v), 10)
+			if len(dst) > maxLen {
+				return dst, FastOverflow
+			}
+			if i&(poll.Interval-1) == poll.Interval-1 {
+				r.Poll()
+			}
+		}
+		return dst, FastOK
+	}
+	nums := *o.nums()
+	for i, v := range nums {
+		if i > 0 {
+			dst = append(dst, ',')
+		}
+		if v-v != 0 { // NaN or ±Inf
+			dst = append(dst, "null"...)
+		} else {
+			dst = numconv.AppendNumber(dst, v)
+		}
+		if len(dst) > maxLen {
+			return dst, FastOverflow
+		}
+		if i&(poll.Interval-1) == poll.Interval-1 {
+			r.Poll()
+		}
+	}
+	return dst, FastOK
+}
+
+// joinShort is JoinStrings for elements some of which are short strings. n is the byte length
+// of the result.
+func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
+	var w joinWriter
+	w.sb.Grow(int(n))
+	var sepData uint64
+	if len(sep) <= shortstrings.MaxBytes {
+		sepData = shortstrings.Pack(sep)
+	}
+	for i, e := range elems {
+		if i > 0 && len(sep) > 0 {
+			if len(sep) <= shortstrings.MaxBytes {
+				w.writePacked(sepData, len(sep))
+			} else {
+				if w.k > 0 {
+					w.flush()
+				}
+				w.sb.WriteString(string(sep))
+			}
+		}
+		if m := len(e.o.RawString()); m <= shortstrings.MaxBytes {
+			w.writePacked(math.Float64bits(e.n), m)
+		} else {
+			if w.k > 0 {
+				w.flush()
+			}
+			w.sb.WriteString(string(e.o.String()))
+		}
+		if i&(poll.Interval-1) == poll.Interval-1 {
+			r.Poll()
+		}
+	}
+	w.flush()
+	return r.NewASCIIBuilderString(&w.sb)
+}
+
+// joinChunk is the number of bytes of packed strings that a joinWriter collects before it
+// writes them to its builder.
+const joinChunk = 128
+
+// joinWriter writes the parts of a join to sb, collecting packed strings in chunk. A longer part
+// goes to sb after a flush of chunk.
+type joinWriter struct {
+	sb strings.Builder
+
+	// k is the number of bytes in chunk. It stays below joinChunk between writes, so that a
+	// packed string's eight bytes always fit.
+	k     int
+	chunk [joinChunk + shortstrings.MaxBytes]byte
+}
+
+// writePacked writes the packed string data whose byte length is n.
+func (w *joinWriter) writePacked(data uint64, n int) {
+	binary.LittleEndian.PutUint64(w.chunk[w.k:], data)
+	w.k += n
+	if w.k >= joinChunk {
+		w.flush()
+	}
+}
+
+// flush writes the collected bytes to sb.
+func (w *joinWriter) flush() {
+	w.sb.Write(w.chunk[:w.k])
+	w.k = 0
+}

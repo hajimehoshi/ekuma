@@ -146,3 +146,98 @@ type argumentsObject struct {
 	PropertyObject
 	storage [3]Value
 }
+
+// NewObjectFromProperties returns a new ordinary object whose prototype is Object.prototype,
+// with the data properties keys[i]: vals[i] created in order as CreateDataProperty creates them.
+// A repeated key keeps its first position and takes the last value. It does not keep the slices.
+func (r *RealmPart) NewObjectFromProperties(keys []PropKey, vals []Value) *Object {
+	o, slots := newObjectWithStorage(len(vals))
+	o.kind = KindObject
+	o.shape = r.shapes.object
+	o.initSlots(slots[:0])
+	for i, k := range keys {
+		r.PollAtIndex(int64(i))
+		v := vals[i]
+		if k.key == nil {
+			if o.HasElementAt(k.idx) {
+				o.storeElem(k.idx, v)
+				continue
+			}
+			if o.flags&objSparse != 0 {
+				if key := r.IndexKey(k.idx); key != nil {
+					if _, ok := o.shape.Lookup(key); ok {
+						r.Define(o, key, v, FlagsData)
+						continue
+					}
+				}
+			}
+			r.AddIndex(o, k.idx, v, FlagsData)
+			continue
+		}
+		// A transition exists only for a key that the shape does not have.
+		if s := o.shape; !s.private {
+			if t := s.transitions.get(shapeKey{
+				key:   k.key,
+				flags: FlagsData,
+			}); t != nil {
+				o.shape = t
+				o.appendSlot(v)
+				continue
+			}
+		}
+		r.Define(o, k.key, v, FlagsData)
+	}
+	return o
+}
+
+// NewObjectFromPropertiesUnpolled is [RealmPart.NewObjectFromProperties] without polling for
+// interruptions. It is intended for host APIs that do not take a context.Context and must remain
+// statically poll-free.
+func (r *RealmPart) NewObjectFromPropertiesUnpolled(keys []PropKey, vals []Value) *Object {
+	// Separate from NewObjectFromProperties so unpolled host APIs cannot statically reach r.Poller.
+	o, slots := newObjectWithStorage(len(vals))
+	o.kind = KindObject
+	o.shape = r.shapes.object
+	o.initSlots(slots[:0])
+	for i, k := range keys {
+		v := vals[i]
+		if k.key == nil {
+			if o.flags&objSparse != 0 {
+				if key := r.IndexKey(k.idx); key != nil {
+					if _, ok := o.shape.Lookup(key); ok {
+						r.Define(o, key, v, FlagsData)
+						continue
+					}
+				}
+			}
+			if uint(k.idx) < uint(len(o.elems)) {
+				o.elems[k.idx] = v
+				continue
+			}
+			if growElems(o.elems, k.idx) {
+				elems := o.elems
+				for uint32(len(elems)) < k.idx {
+					elems = append(elems, Hole)
+				}
+				elems = append(elems, v)
+				o.setElems(elems)
+				continue
+			}
+			o.flags |= objSparse
+			r.Define(o, r.IndexName(k.idx), v, FlagsData)
+			continue
+		}
+		if s := o.shape; !s.private {
+			if t := s.transitions.get(shapeKey{
+				key:   k.key,
+				flags: FlagsData,
+			}); t != nil {
+				o.shape = t
+				o.appendSlot(v)
+				continue
+			}
+		}
+		r.Define(o, k.key, v, FlagsData)
+	}
+	return o
+}
