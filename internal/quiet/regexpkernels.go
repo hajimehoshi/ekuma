@@ -269,7 +269,7 @@ func StringReplaceKernel(q Context, this, pattern, replacement storage.Value) (s
 		return storage.Undefined, false
 	}
 	if hasDollar {
-		if global && len(text)*len(rep) > maxRegExpKernelBytes*4 {
+		if global && int64(len(text))*int64(len(rep)) > maxRegExpKernelBytes*4 {
 			return storage.Undefined, false
 		}
 		return replaceRegExpSubst(q, r, re, this, text, rep, global)
