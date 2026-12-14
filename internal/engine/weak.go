@@ -80,20 +80,23 @@ type finalizationCell struct {
 }
 
 // cellCleanups holds the cleanups of the targets and unregister tokens of a FinalizationRegistry.
-// It refers to nothing else, so that it can outlive its registry.
+// It refers to no registry, so that it can outlive its registry.
 type cellCleanups struct {
-	m      map[uint64]runtime.Cleanup
-	tokens map[weak.Pointer[storage.Object]]runtime.Cleanup
+	regCleanup runtime.Cleanup
+	m          map[uint64]runtime.Cleanup
+	tokens     map[weak.Pointer[storage.Object]]runtime.Cleanup
 }
 
-// stopAll stops the cleanups of a registry that was collected.
+// stopAll stops the cleanups of a registry that was collected or discarded.
 func (c *cellCleanups) stopAll() {
 	for _, cleanup := range c.m {
 		cleanup.Stop()
 	}
+	c.m = nil
 	for _, cleanup := range c.tokens {
 		cleanup.Stop()
 	}
+	c.tokens = nil
 }
 
 // finalizationQueue holds the cells whose target was collected and tokens that were collected.
@@ -105,6 +108,8 @@ type finalizationQueue struct {
 	poller        weak.Pointer[storage.Poller]
 
 	mu         sync.Mutex
+	discarded  bool
+	registries map[*cellCleanups]struct{}
 	dead       []deadCell
 	head       int
 	deadTokens []deadToken
@@ -122,9 +127,48 @@ type deadToken struct {
 	token    weak.Pointer[storage.Object]
 }
 
+func (q *finalizationQueue) register(c *cellCleanups, regCleanup runtime.Cleanup) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	c.regCleanup = regCleanup
+	if q.registries == nil {
+		q.registries = map[*cellCleanups]struct{}{}
+	}
+	q.registries[c] = struct{}{}
+}
+
+func (q *finalizationQueue) collectRegistry(c *cellCleanups) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if _, ok := q.registries[c]; !ok {
+		return
+	}
+	delete(q.registries, c)
+	c.stopAll()
+}
+
+func (q *finalizationQueue) discard() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.discarded = true
+	for c := range q.registries {
+		c.regCleanup.Stop()
+		c.stopAll()
+	}
+	q.registries = nil
+	q.dead = nil
+	q.head = 0
+	q.deadTokens = nil
+	q.pending.Store(false)
+	q.tokensPending.Store(false)
+}
+
 func (q *finalizationQueue) push(d deadCell) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.discarded {
+		return
+	}
 	q.dead = append(q.dead, d)
 	q.pending.Store(true)
 	if mb := q.mailbox.Value(); mb != nil {
@@ -135,6 +179,9 @@ func (q *finalizationQueue) push(d deadCell) {
 func (q *finalizationQueue) pushToken(d deadToken) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.discarded {
+		return
+	}
 	q.deadTokens = append(q.deadTokens, d)
 	q.tokensPending.Store(true)
 	if mb := q.mailbox.Value(); mb != nil {
@@ -231,21 +278,26 @@ func (q *finalizationQueue) pop() (deadCell, bool) {
 func (cx *ExecutionContext) NewFinalizationRegistryObject(proto *storage.Object, callback *storage.Object) *storage.Object {
 	if cx.finalization == nil {
 		cx.finalization = &finalizationQueue{
-			mailbox: weak.Make(&cx.mailbox),
-			poller:  weak.Make(&cx.Poller),
+			mailbox:    weak.Make(&cx.mailbox),
+			poller:     weak.Make(&cx.Poller),
+			registries: map[*cellCleanups]struct{}{},
 		}
+	}
+	cleanups := &cellCleanups{
+		m: map[uint64]runtime.Cleanup{},
 	}
 	r := &FinalizationRegistry{
 		callback: callback,
 		env:      cx.currentJobEnvelope(),
 		queue:    cx.finalization,
 		cells:    map[uint64]*finalizationCell{},
-		cleanups: &cellCleanups{
-			m: map[uint64]runtime.Cleanup{},
-		},
+		cleanups: cleanups,
 	}
 	r.self = weak.Make(r)
-	runtime.AddCleanup(r, (*cellCleanups).stopAll, r.cleanups)
+	q := cx.finalization
+	q.register(cleanups, runtime.AddCleanup(r, func(c *cellCleanups) {
+		q.collectRegistry(c)
+	}, cleanups))
 	return storage.NewObjectWithState(cx.ShapeFor(proto), storage.ClassFinalizationRegistry, r)
 }
 

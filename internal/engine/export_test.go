@@ -696,6 +696,21 @@ func FinalizationQueueDeadCap(cx *ExecutionContext) int {
 	return cap(cx.finalization.dead)
 }
 
+// FinalizationQueueActiveRegistries returns the number of active registries tracked on cx's queue.
+func FinalizationQueueActiveRegistries(cx *ExecutionContext) int {
+	if cx.finalization == nil {
+		return 0
+	}
+	cx.finalization.mu.Lock()
+	defer cx.finalization.mu.Unlock()
+	return len(cx.finalization.registries)
+}
+
+// DiscardAgent discards cx's agent.
+func DiscardAgent(cx *ExecutionContext) {
+	cx.Discard()
+}
+
 // PushPopFinalizationDeadBurst pushes n dummy dead cells into cx's finalizationQueue and drains them.
 func PushPopFinalizationDeadBurst(cx *ExecutionContext, n int) {
 	if cx.finalization == nil {

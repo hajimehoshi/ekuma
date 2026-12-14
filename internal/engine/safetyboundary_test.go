@@ -4181,6 +4181,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"engine.agent.calleeName":                                    "explicitly bounded to at most 64 preceding instructions (j >= pc-64)",
 	"engine.ExecutionContext.defineClassElement":                 "calls cx.Call on every iteration of Initializers and Extra which polls when interrupted",
 	"engine.cellCleanups.stopAll":                                "runs on Go runtime.Cleanup goroutine after GC with no execution context",
+	"engine.finalizationQueue.discard":                           "runs during agent.Discard when the VM is already unusable",
 
 	// internal/builtin
 	"builtin.moveSteps":               "exponential lookahead (run *= 8 from 256 up to MaxSafeInteger), at most 16 iterations",

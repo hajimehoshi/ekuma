@@ -127,3 +127,45 @@ func TestFinalizationRegistryMapShrinkAndQueueCap(t *testing.T) {
 	runtime.KeepAlive(toks)
 	runtime.KeepAlive(frObj)
 }
+
+func TestFinalizationRegistryDiscardStopsCleanups(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	cb := cx.NewFunction("cb", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+		return storage.Undefined
+	})
+	frObj := cx.NewFinalizationRegistryObject(cx.Intrinsic(storage.IntrinsicObjectPrototype), cb.Object())
+	fr := engine.FinalizationRegistryData(storage.ObjectValue(frObj))
+	if fr == nil {
+		t.Fatal("FinalizationRegistryData returned nil")
+	}
+
+	target := cx.NewPlainObject()
+	tok := cx.NewPlainObject()
+	fr.Register(nil, target, storage.Number(1), tok)
+
+	if got := engine.FinalizationQueueActiveRegistries(cx); got != 1 {
+		t.Fatalf("active registries before discard = %d, want 1", got)
+	}
+
+	engine.DiscardAgent(cx)
+
+	if got := engine.FinalizationQueueActiveRegistries(cx); got != 0 {
+		t.Errorf("active registries after discard = %d, want 0", got)
+	}
+	_, _, tokenCleanups, _, _ := engine.FinalizationRegistryStats(fr)
+	if tokenCleanups != 0 {
+		t.Errorf("tokenCleanups after discard = %d, want 0", tokenCleanups)
+	}
+
+	// Dropping target and token after discard must not re-populate the queue or panic.
+	target = storage.Undefined
+	tok = storage.Undefined
+	for range 5 {
+		runtime.GC()
+		time.Sleep(time.Millisecond)
+	}
+	if got := engine.FinalizationQueueDeadCap(cx); got != 0 {
+		t.Errorf("FinalizationQueueDeadCap after discard and GC = %d, want 0", got)
+	}
+	runtime.KeepAlive(frObj)
+}

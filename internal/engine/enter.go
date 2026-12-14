@@ -295,7 +295,10 @@ func (ag *agent) Discard() {
 	ag.asyncWaiters = asyncWaiters{}
 	ag.jobs = jobQueue{}
 	ag.rejections = rejectionTracker{}
-	ag.finalization = nil
+	if ag.finalization != nil {
+		ag.finalization.discard()
+		ag.finalization = nil
+	}
 }
 
 func (cx *ExecutionContext) reportUncaughtException(thrown storage.Value, site throwSite) {
