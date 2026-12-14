@@ -58,7 +58,8 @@ func toTemporalZonedDateTime(cx *engine.ExecutionContext, item, options storage.
 		date, t = dt.Date, dt.Time
 	} else {
 		str := requireString(cx, item, "zoned date-time")
-		p := must(temporal.ParseISODateTime(cx, str, temporal.GoalZonedDateTime))
+		p, err := temporal.ParseISODateTime(cx, str, temporal.GoalZonedDateTime)
+		check(cx, err)
 		tz = toTimeZone(cx, cx.NewString(wtf8.String(p.TimeZoneAnnotation)))
 		offset, hasOffset = p.Offset, p.Offset != ""
 		z = p.Z
@@ -84,9 +85,14 @@ func toTemporalZonedDateTime(cx *engine.ExecutionContext, item, options storage.
 	}
 	var offsetNs int64
 	if behaviour == temporal.OffsetBehaviourOption {
-		offsetNs = must(temporal.ParseDateTimeUTCOffset(offset))
+		{
+			var err error
+			offsetNs, err = temporal.ParseDateTimeUTCOffset(offset)
+			check(cx, err)
+		}
 	}
-	ns := must(temporal.InterpretISODateTimeOffset(date, t, startOfDay, behaviour, offsetNs, tz, disambiguation, offsetOption, match))
+	ns, err := temporal.InterpretISODateTimeOffset(date, t, startOfDay, behaviour, offsetNs, tz, disambiguation, offsetOption, match)
+	check(cx, err)
 	return makeZonedDateTimeSlots(cx, ns, tz, cal)
 }
 
@@ -152,9 +158,9 @@ func initTemporalZonedDateTime(cx *engine.ExecutionContext, ns *storage.Object) 
 
 // The native functions of Temporal.ZonedDateTime.
 var (
-	nativeZonedDateTimeConstructor           = engine.RegisterNative(temporalNative(zonedDateTimeConstructor))
-	nativeZonedDateTimeFrom                  = engine.RegisterNative(temporalNative(zonedDateTimeFrom))
-	nativeZonedDateTimeCompare               = engine.RegisterNative(temporalNative(zonedDateTimeCompare))
+	nativeZonedDateTimeConstructor           = engine.RegisterNative(zonedDateTimeConstructor)
+	nativeZonedDateTimeFrom                  = engine.RegisterNative(zonedDateTimeFrom)
+	nativeZonedDateTimeCompare               = engine.RegisterNative(zonedDateTimeCompare)
 	nativeZonedDateTimeCalendarId            = engine.RegisterNative(calendarFieldNative("calendarId", zonedDateTimeCalendarDate))
 	nativeZonedDateTimeEra                   = engine.RegisterNative(calendarFieldNative("era", zonedDateTimeCalendarDate))
 	nativeZonedDateTimeEraYear               = engine.RegisterNative(calendarFieldNative("eraYear", zonedDateTimeCalendarDate))
@@ -177,32 +183,32 @@ var (
 	nativeZonedDateTimeMillisecond           = engine.RegisterNative(zonedDateTimeTimeNative("millisecond"))
 	nativeZonedDateTimeMicrosecond           = engine.RegisterNative(zonedDateTimeTimeNative("microsecond"))
 	nativeZonedDateTimeNanosecond            = engine.RegisterNative(zonedDateTimeTimeNative("nanosecond"))
-	nativeZonedDateTimeTimeZoneId            = engine.RegisterNative(temporalNative(zonedDateTimeTimeZoneId))
-	nativeZonedDateTimeEpochMilliseconds     = engine.RegisterNative(temporalNative(zonedDateTimeEpochMilliseconds))
-	nativeZonedDateTimeEpochNanoseconds      = engine.RegisterNative(temporalNative(zonedDateTimeEpochNanoseconds))
-	nativeZonedDateTimeHoursInDay            = engine.RegisterNative(temporalNative(zonedDateTimeHoursInDay))
-	nativeZonedDateTimeOffsetNanoseconds     = engine.RegisterNative(temporalNative(zonedDateTimeOffsetNanoseconds))
-	nativeZonedDateTimeOffset                = engine.RegisterNative(temporalNative(zonedDateTimeOffset))
-	nativeZonedDateTimeWith                  = engine.RegisterNative(temporalNative(zonedDateTimeWith))
-	nativeZonedDateTimeWithPlainTime         = engine.RegisterNative(temporalNative(zonedDateTimeWithPlainTime))
-	nativeZonedDateTimeWithTimeZone          = engine.RegisterNative(temporalNative(zonedDateTimeWithTimeZone))
-	nativeZonedDateTimeWithCalendar          = engine.RegisterNative(temporalNative(zonedDateTimeWithCalendar))
+	nativeZonedDateTimeTimeZoneId            = engine.RegisterNative(zonedDateTimeTimeZoneId)
+	nativeZonedDateTimeEpochMilliseconds     = engine.RegisterNative(zonedDateTimeEpochMilliseconds)
+	nativeZonedDateTimeEpochNanoseconds      = engine.RegisterNative(zonedDateTimeEpochNanoseconds)
+	nativeZonedDateTimeHoursInDay            = engine.RegisterNative(zonedDateTimeHoursInDay)
+	nativeZonedDateTimeOffsetNanoseconds     = engine.RegisterNative(zonedDateTimeOffsetNanoseconds)
+	nativeZonedDateTimeOffset                = engine.RegisterNative(zonedDateTimeOffset)
+	nativeZonedDateTimeWith                  = engine.RegisterNative(zonedDateTimeWith)
+	nativeZonedDateTimeWithPlainTime         = engine.RegisterNative(zonedDateTimeWithPlainTime)
+	nativeZonedDateTimeWithTimeZone          = engine.RegisterNative(zonedDateTimeWithTimeZone)
+	nativeZonedDateTimeWithCalendar          = engine.RegisterNative(zonedDateTimeWithCalendar)
 	nativeZonedDateTimeAdd                   = engine.RegisterNative(zonedDateTimeAddNative("add"))
 	nativeZonedDateTimeSubtract              = engine.RegisterNative(zonedDateTimeAddNative("subtract"))
 	nativeZonedDateTimeUntil                 = engine.RegisterNative(zonedDateTimeUntilNative("until"))
 	nativeZonedDateTimeSince                 = engine.RegisterNative(zonedDateTimeUntilNative("since"))
-	nativeZonedDateTimeRound                 = engine.RegisterNative(temporalNative(zonedDateTimeRound))
-	nativeZonedDateTimeEquals                = engine.RegisterNative(temporalNative(zonedDateTimeEquals))
-	nativeZonedDateTimeToString              = engine.RegisterNative(temporalNative(zonedDateTimeToString))
+	nativeZonedDateTimeRound                 = engine.RegisterNative(zonedDateTimeRound)
+	nativeZonedDateTimeEquals                = engine.RegisterNative(zonedDateTimeEquals)
+	nativeZonedDateTimeToString              = engine.RegisterNative(zonedDateTimeToString)
 	nativeZonedDateTimeToJSON                = engine.RegisterNative(zonedDateTimeToJSONNative("toJSON"))
 	nativeZonedDateTimeToLocaleString        = engine.RegisterNative(zonedDateTimeToJSONNative("toLocaleString"))
 	nativeZonedDateTimeValueOf               = engine.RegisterNative(temporalValueOfNative("ZonedDateTime"))
-	nativeZonedDateTimeStartOfDay            = engine.RegisterNative(temporalNative(zonedDateTimeStartOfDay))
-	nativeZonedDateTimeGetTimeZoneTransition = engine.RegisterNative(temporalNative(zonedDateTimeGetTimeZoneTransition))
-	nativeZonedDateTimeToInstant             = engine.RegisterNative(temporalNative(zonedDateTimeToInstant))
-	nativeZonedDateTimeToPlainDate           = engine.RegisterNative(temporalNative(zonedDateTimeToPlainDate))
-	nativeZonedDateTimeToPlainTime           = engine.RegisterNative(temporalNative(zonedDateTimeToPlainTime))
-	nativeZonedDateTimeToPlainDateTime       = engine.RegisterNative(temporalNative(zonedDateTimeToPlainDateTime))
+	nativeZonedDateTimeStartOfDay            = engine.RegisterNative(zonedDateTimeStartOfDay)
+	nativeZonedDateTimeGetTimeZoneTransition = engine.RegisterNative(zonedDateTimeGetTimeZoneTransition)
+	nativeZonedDateTimeToInstant             = engine.RegisterNative(zonedDateTimeToInstant)
+	nativeZonedDateTimeToPlainDate           = engine.RegisterNative(zonedDateTimeToPlainDate)
+	nativeZonedDateTimeToPlainTime           = engine.RegisterNative(zonedDateTimeToPlainTime)
+	nativeZonedDateTimeToPlainDateTime       = engine.RegisterNative(zonedDateTimeToPlainDateTime)
 )
 
 // zonedDateTimeCalendarDate returns the ISO date and the calendar of this for the getter name.
@@ -217,10 +223,10 @@ func zonedDateTimeCalendarDate(cx *engine.ExecutionContext, this storage.Value, 
 //
 //go:noinline
 func zonedDateTimeTimeNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		dt := thisZonedDateTime(cx, this, name).localDateTime()
 		return storage.Number(float64(timeField(dt.Time, name)))
-	})
+	}
 }
 
 // zonedDateTimeAddNative returns the method name of Temporal.ZonedDateTime.prototype, which is add
@@ -228,7 +234,7 @@ func zonedDateTimeTimeNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func zonedDateTimeAddNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisZonedDateTime(cx, this, name)
 		d := toTemporalDuration(cx, arg(args, 0))
 		if name == "subtract" {
@@ -236,9 +242,10 @@ func zonedDateTimeAddNative(name string) engine.NativeFunc {
 		}
 		overflow := getOverflowOption(cx, getOptionsObject(cx, arg(args, 1)))
 		id := temporal.ToInternalDurationRecord(&d)
-		epochNs := must(temporal.AddZonedDateTime(s.ns, s.tz, s.cal, id, overflow))
+		epochNs, err := temporal.AddZonedDateTime(s.ns, s.tz, s.cal, id, overflow)
+		check(cx, err)
 		return newZonedDateTime(cx, epochNs, s.tz, s.cal, nil)
-	})
+	}
 }
 
 // zonedDateTimeUntilNative returns the method name of Temporal.ZonedDateTime.prototype, which is
@@ -246,7 +253,7 @@ func zonedDateTimeAddNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func zonedDateTimeUntilNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisZonedDateTime(cx, this, name)
 		other := toTemporalZonedDateTime(cx, arg(args, 0), storage.Undefined)
 		checkSameCalendar(cx, s.cal, other.cal)
@@ -254,8 +261,13 @@ func zonedDateTimeUntilNative(name string) engine.NativeFunc {
 		settings := getDifferenceSettings(cx, name == "since", opts, unitGroupDateTime, nil, temporal.UnitNanosecond, temporal.UnitHour)
 		var d temporal.Duration
 		if settings.largestUnit.IsTimeUnit() {
-			id := must(temporal.DifferenceEpochNanoseconds(s.ns, other.ns, settings.increment, settings.smallestUnit, settings.mode))
-			d = must(temporal.TemporalDurationFromInternal(id, settings.largestUnit))
+			id, err := temporal.DifferenceEpochNanoseconds(s.ns, other.ns, settings.increment, settings.smallestUnit, settings.mode)
+			check(cx, err)
+			{
+				var err error
+				d, err = temporal.TemporalDurationFromInternal(id, settings.largestUnit)
+				check(cx, err)
+			}
 		} else {
 			if !temporal.TimeZoneEquals(s.tz, other.tz) {
 				cx.ThrowRangeError("the time zones differ, so the largestUnit must be hours or smaller")
@@ -263,14 +275,19 @@ func zonedDateTimeUntilNative(name string) engine.NativeFunc {
 			if s.ns.Cmp(other.ns) == 0 {
 				return newDuration(cx, temporal.Duration{}, nil)
 			}
-			id := must(temporal.DifferenceZonedDateTimeWithRounding(s.ns, other.ns, s.tz, s.cal, settings.largestUnit, settings.increment, settings.smallestUnit, settings.mode))
-			d = must(temporal.TemporalDurationFromInternal(id, temporal.UnitHour))
+			id, err := temporal.DifferenceZonedDateTimeWithRounding(s.ns, other.ns, s.tz, s.cal, settings.largestUnit, settings.increment, settings.smallestUnit, settings.mode)
+			check(cx, err)
+			{
+				var err error
+				d, err = temporal.TemporalDurationFromInternal(id, temporal.UnitHour)
+				check(cx, err)
+			}
 		}
 		if name == "since" {
 			d = d.Negated()
 		}
 		return newDuration(cx, d, nil)
-	})
+	}
 }
 
 // zonedDateTimeToJSONNative returns the method name of Temporal.ZonedDateTime.prototype, which is
@@ -278,10 +295,10 @@ func zonedDateTimeUntilNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func zonedDateTimeToJSONNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisZonedDateTime(cx, this, name)
 		return cx.NewString(wtf8.String(temporal.TemporalZonedDateTimeToString(s.ns, s.tz, s.cal, temporal.PrecisionAuto, temporal.ShowCalendarAuto, temporal.ShowTimeZoneAuto, true)))
-	})
+	}
 }
 
 func zonedDateTimeConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -289,11 +306,16 @@ func zonedDateTimeConstructor(cx *engine.ExecutionContext, this storage.Value, a
 	epochNs := bigIntToEpochNs(cx, arg(args, 0))
 	id := requireString(cx, arg(args, 1), "time zone")
 	name, off, isOff, err := temporal.ParseTimeZoneIdentifier(cx, id)
-	check(err)
-	tz := must(temporal.TimeZoneFromIdentifier(name, off, isOff))
+	check(cx, err)
+	tz, err := temporal.TimeZoneFromIdentifier(name, off, isOff)
+	check(cx, err)
 	cal := temporal.ISO8601
 	if c := arg(args, 2); !c.IsUndefined() {
-		cal = must(temporal.CanonicalizeCalendar(requireString(cx, c, "calendar")))
+		{
+			var err error
+			cal, err = temporal.CanonicalizeCalendar(requireString(cx, c, "calendar"))
+			check(cx, err)
+		}
 	}
 	return newZonedDateTime(cx, epochNs, tz, cal, nt)
 }
@@ -326,8 +348,10 @@ func zonedDateTimeHoursInDay(cx *engine.ExecutionContext, this storage.Value, ar
 	dt := s.localDateTime()
 	today := dt.Date
 	tomorrow := temporal.AddDaysToISODate(today, 1)
-	start := must(s.tz.StartOfDay(today))
-	end := must(s.tz.StartOfDay(tomorrow))
+	start, err := s.tz.StartOfDay(today)
+	check(cx, err)
+	end, err := s.tz.StartOfDay(tomorrow)
+	check(cx, err)
 	return storage.Number(temporal.TotalTimeDuration(end.Sub(start), temporal.UnitHour))
 }
 
@@ -356,8 +380,10 @@ func zonedDateTimeWith(cx *engine.ExecutionContext, this storage.Value, args []s
 	offsetOption := getOffsetOption(cx, opts, temporal.OffsetPrefer)
 	overflow := getOverflowOption(cx, opts)
 	ndt := interpretDateTimeFields(cx, s.cal, f, overflow)
-	newOffsetNs := must(temporal.ParseDateTimeUTCOffset(f.Offset))
-	epochNs := must(temporal.InterpretISODateTimeOffset(ndt.Date, ndt.Time, false, temporal.OffsetBehaviourOption, newOffsetNs, s.tz, disambiguation, offsetOption, temporal.MatchExactly))
+	newOffsetNs, err := temporal.ParseDateTimeUTCOffset(f.Offset)
+	check(cx, err)
+	epochNs, err := temporal.InterpretISODateTimeOffset(ndt.Date, ndt.Time, false, temporal.OffsetBehaviourOption, newOffsetNs, s.tz, disambiguation, offsetOption, temporal.MatchExactly)
+	check(cx, err)
 	return newZonedDateTime(cx, epochNs, s.tz, s.cal, nil)
 }
 
@@ -366,13 +392,19 @@ func zonedDateTimeWithPlainTime(cx *engine.ExecutionContext, this storage.Value,
 	dt := s.localDateTime()
 	var epochNs temporal.Int128
 	if t := arg(args, 0); t.IsUndefined() {
-		epochNs = must(s.tz.StartOfDay(dt.Date))
+		{
+			var err error
+			epochNs, err = s.tz.StartOfDay(dt.Date)
+			check(cx, err)
+		}
 	} else {
 		tt := toTemporalTime(cx, t, storage.Undefined)
-		epochNs = must(s.tz.EpochNanosecondsFor(temporal.ISODateTime{
+		var err error
+		epochNs, err = s.tz.EpochNanosecondsFor(temporal.ISODateTime{
 			Date: dt.Date,
 			Time: tt,
-		}, temporal.DisambiguationCompatible))
+		}, temporal.DisambiguationCompatible)
+		check(cx, err)
 	}
 	return newZonedDateTime(cx, epochNs, s.tz, s.cal, nil)
 }
@@ -398,8 +430,10 @@ func zonedDateTimeRound(cx *engine.ExecutionContext, this storage.Value, args []
 	}
 	var epochNs temporal.Int128
 	if unit == temporal.UnitDay {
-		start := must(s.tz.StartOfDay(dt.Date))
-		end := must(s.tz.StartOfDay(temporal.AddDaysToISODate(dt.Date, 1)))
+		start, err := s.tz.StartOfDay(dt.Date)
+		check(cx, err)
+		end, err := s.tz.StartOfDay(temporal.AddDaysToISODate(dt.Date, 1))
+		check(cx, err)
 		thisNs := s.ns
 		if thisNs.Cmp(end) >= 0 {
 			thisNs = end.Sub(temporal.I128(1))
@@ -410,7 +444,11 @@ func zonedDateTimeRound(cx *engine.ExecutionContext, this storage.Value, args []
 	} else {
 		rdt := temporal.RoundISODateTime(dt, increment, unit, mode)
 		offsetNs := s.tz.OffsetNanosecondsFor(s.ns)
-		epochNs = must(temporal.InterpretISODateTimeOffset(rdt.Date, rdt.Time, false, temporal.OffsetBehaviourOption, offsetNs, s.tz, temporal.DisambiguationCompatible, temporal.OffsetPrefer, temporal.MatchExactly))
+		{
+			var err error
+			epochNs, err = temporal.InterpretISODateTimeOffset(rdt.Date, rdt.Time, false, temporal.OffsetBehaviourOption, offsetNs, s.tz, temporal.DisambiguationCompatible, temporal.OffsetPrefer, temporal.MatchExactly)
+			check(cx, err)
+		}
 	}
 	return newZonedDateTime(cx, epochNs, s.tz, s.cal, nil)
 }
@@ -439,7 +477,9 @@ func zonedDateTimeToString(cx *engine.ExecutionContext, this storage.Value, args
 func zonedDateTimeStartOfDay(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	s := thisZonedDateTime(cx, this, "startOfDay")
 	dt := s.localDateTime()
-	return newZonedDateTime(cx, must(s.tz.StartOfDay(dt.Date)), s.tz, s.cal, nil)
+	v, err := s.tz.StartOfDay(dt.Date)
+	check(cx, err)
+	return newZonedDateTime(cx, v, s.tz, s.cal, nil)
 }
 
 func zonedDateTimeGetTimeZoneTransition(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -502,12 +542,12 @@ func initTemporalNow(cx *engine.ExecutionContext, ns *storage.Object) {
 
 // The native functions of Temporal.Now.
 var (
-	nativeTemporalNowTimeZoneId       = engine.RegisterNative(temporalNative(temporalNowTimeZoneId))
-	nativeTemporalNowInstant          = engine.RegisterNative(temporalNative(temporalNowInstant))
-	nativeTemporalNowPlainDateTimeISO = engine.RegisterNative(temporalNative(temporalNowPlainDateTimeISO))
-	nativeTemporalNowZonedDateTimeISO = engine.RegisterNative(temporalNative(temporalNowZonedDateTimeISO))
-	nativeTemporalNowPlainDateISO     = engine.RegisterNative(temporalNative(temporalNowPlainDateISO))
-	nativeTemporalNowPlainTimeISO     = engine.RegisterNative(temporalNative(temporalNowPlainTimeISO))
+	nativeTemporalNowTimeZoneId       = engine.RegisterNative(temporalNowTimeZoneId)
+	nativeTemporalNowInstant          = engine.RegisterNative(temporalNowInstant)
+	nativeTemporalNowPlainDateTimeISO = engine.RegisterNative(temporalNowPlainDateTimeISO)
+	nativeTemporalNowZonedDateTimeISO = engine.RegisterNative(temporalNowZonedDateTimeISO)
+	nativeTemporalNowPlainDateISO     = engine.RegisterNative(temporalNowPlainDateISO)
+	nativeTemporalNowPlainTimeISO     = engine.RegisterNative(temporalNowPlainTimeISO)
 )
 
 func temporalNowTimeZoneId(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {

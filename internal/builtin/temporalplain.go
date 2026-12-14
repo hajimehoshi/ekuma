@@ -74,11 +74,13 @@ func toTemporalDate(cx *engine.ExecutionContext, item, options storage.Value) pl
 		cal := calendarWithISODefault(cx, o)
 		f := prepareCalendarFields(cx, cal, o, dateFieldNames, fieldsNoneRequired)
 		overflow := getOverflowOption(cx, getOptionsObject(cx, options))
-		d := must(temporal.CalendarDateFromFields(cal, f, overflow))
+		d, err := temporal.CalendarDateFromFields(cal, f, overflow)
+		check(cx, err)
 		return makePlainDateSlots(cx, d, cal)
 	}
 	str := requireString(cx, item, "date")
-	p := must(temporal.ParseISODateTime(cx, str, temporal.GoalDateTime))
+	p, err := temporal.ParseISODateTime(cx, str, temporal.GoalDateTime)
+	check(cx, err)
 	cal := canonicalizeParsedCalendar(cx, p.Calendar)
 	getOverflowOption(cx, getOptionsObject(cx, options))
 	return makePlainDateSlots(cx, temporal.ISODate{Year: p.Year, Month: p.Month, Day: p.Day}, cal)
@@ -107,7 +109,8 @@ func toTemporalDateTime(cx *engine.ExecutionContext, item, options storage.Value
 		return makePlainDateTimeSlots(cx, dt, cal)
 	}
 	str := requireString(cx, item, "date-time")
-	p := must(temporal.ParseISODateTime(cx, str, temporal.GoalDateTime))
+	p, err := temporal.ParseISODateTime(cx, str, temporal.GoalDateTime)
+	check(cx, err)
 	cal := canonicalizeParsedCalendar(cx, p.Calendar)
 	getOverflowOption(cx, getOptionsObject(cx, options))
 	return makePlainDateTimeSlots(cx, temporal.ISODateTime{
@@ -134,10 +137,13 @@ func toTemporalTime(cx *engine.ExecutionContext, item, options storage.Value) te
 		tr := toTemporalTimeRecord(cx, item.Object(), false)
 		overflow := getOverflowOption(cx, getOptionsObject(cx, options))
 		v := tr.values
-		return must(temporal.RegulateTime(v[0], v[1], v[2], v[3], v[4], v[5], overflow))
+		res, err := temporal.RegulateTime(v[0], v[1], v[2], v[3], v[4], v[5], overflow)
+		check(cx, err)
+		return res
 	}
 	str := requireString(cx, item, "time")
-	p := must(temporal.ParseISODateTime(cx, str, temporal.GoalTime))
+	p, err := temporal.ParseISODateTime(cx, str, temporal.GoalTime)
+	check(cx, err)
 	getOverflowOption(cx, getOptionsObject(cx, options))
 	return p.Time
 }
@@ -155,7 +161,7 @@ func toTimeRecordOrMidnight(cx *engine.ExecutionContext, item storage.Value) tem
 //
 //go:noinline
 func calendarFieldNative(name string, dateOf func(cx *engine.ExecutionContext, this storage.Value, name string) (temporal.ISODate, string)) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		d, cal := dateOf(cx, this, name)
 		if name == "calendarId" {
 			return cx.NewString(wtf8.String(cal))
@@ -206,7 +212,7 @@ func calendarFieldNative(name string, dateOf func(cx *engine.ExecutionContext, t
 			return storage.Bool(c.InLeapYear)
 		}
 		return storage.Undefined
-	})
+	}
 }
 
 // timeGetterNames are the names of the time getters.
@@ -295,9 +301,9 @@ func initTemporalPlainDate(cx *engine.ExecutionContext, ns *storage.Object) {
 
 // The native functions of Temporal.PlainDate.
 var (
-	nativePlainDateConstructor      = engine.RegisterNative(temporalNative(plainDateConstructor))
-	nativePlainDateFrom             = engine.RegisterNative(temporalNative(plainDateFrom))
-	nativePlainDateCompare          = engine.RegisterNative(temporalNative(plainDateCompare))
+	nativePlainDateConstructor      = engine.RegisterNative(plainDateConstructor)
+	nativePlainDateFrom             = engine.RegisterNative(plainDateFrom)
+	nativePlainDateCompare          = engine.RegisterNative(plainDateCompare)
 	nativePlainDateCalendarId       = engine.RegisterNative(calendarFieldNative("calendarId", plainDateCalendarDate))
 	nativePlainDateEra              = engine.RegisterNative(calendarFieldNative("era", plainDateCalendarDate))
 	nativePlainDateEraYear          = engine.RegisterNative(calendarFieldNative("eraYear", plainDateCalendarDate))
@@ -314,18 +320,18 @@ var (
 	nativePlainDateDaysInYear       = engine.RegisterNative(calendarFieldNative("daysInYear", plainDateCalendarDate))
 	nativePlainDateMonthsInYear     = engine.RegisterNative(calendarFieldNative("monthsInYear", plainDateCalendarDate))
 	nativePlainDateInLeapYear       = engine.RegisterNative(calendarFieldNative("inLeapYear", plainDateCalendarDate))
-	nativePlainDateToPlainYearMonth = engine.RegisterNative(temporalNative(plainDateToPlainYearMonth))
-	nativePlainDateToPlainMonthDay  = engine.RegisterNative(temporalNative(plainDateToPlainMonthDay))
-	nativePlainDateToPlainDateTime  = engine.RegisterNative(temporalNative(plainDateToPlainDateTime))
-	nativePlainDateToZonedDateTime  = engine.RegisterNative(temporalNative(plainDateToZonedDateTime))
-	nativePlainDateWith             = engine.RegisterNative(temporalNative(plainDateWith))
-	nativePlainDateWithCalendar     = engine.RegisterNative(temporalNative(plainDateWithCalendar))
+	nativePlainDateToPlainYearMonth = engine.RegisterNative(plainDateToPlainYearMonth)
+	nativePlainDateToPlainMonthDay  = engine.RegisterNative(plainDateToPlainMonthDay)
+	nativePlainDateToPlainDateTime  = engine.RegisterNative(plainDateToPlainDateTime)
+	nativePlainDateToZonedDateTime  = engine.RegisterNative(plainDateToZonedDateTime)
+	nativePlainDateWith             = engine.RegisterNative(plainDateWith)
+	nativePlainDateWithCalendar     = engine.RegisterNative(plainDateWithCalendar)
 	nativePlainDateAdd              = engine.RegisterNative(plainDateAddNative("add"))
 	nativePlainDateSubtract         = engine.RegisterNative(plainDateAddNative("subtract"))
 	nativePlainDateUntil            = engine.RegisterNative(plainDateUntilNative("until"))
 	nativePlainDateSince            = engine.RegisterNative(plainDateUntilNative("since"))
-	nativePlainDateEquals           = engine.RegisterNative(temporalNative(plainDateEquals))
-	nativePlainDateToString         = engine.RegisterNative(temporalNative(plainDateToString))
+	nativePlainDateEquals           = engine.RegisterNative(plainDateEquals)
+	nativePlainDateToString         = engine.RegisterNative(plainDateToString)
 	nativePlainDateToJSON           = engine.RegisterNative(plainDateToJSONNative("toJSON"))
 	nativePlainDateToLocaleString   = engine.RegisterNative(plainDateToJSONNative("toLocaleString"))
 	nativePlainDateValueOf          = engine.RegisterNative(temporalValueOfNative("PlainDate"))
@@ -342,16 +348,19 @@ func plainDateCalendarDate(cx *engine.ExecutionContext, this storage.Value, name
 //
 //go:noinline
 func plainDateAddNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisPlainDate(cx, this, name)
 		d := toTemporalDuration(cx, arg(args, 0))
 		if name == "subtract" {
 			d = d.Negated()
 		}
-		dd := must(temporal.ToDateDurationRecordWithoutTime(&d))
+		dd, err := temporal.ToDateDurationRecordWithoutTime(&d)
+		check(cx, err)
 		overflow := getOverflowOption(cx, getOptionsObject(cx, arg(args, 1)))
-		return createPlainDate(cx, must(temporal.CalendarDateAdd(s.cal, s.date, dd, overflow)), s.cal, nil)
-	})
+		v, err := temporal.CalendarDateAdd(s.cal, s.date, dd, overflow)
+		check(cx, err)
+		return createPlainDate(cx, v, s.cal, nil)
+	}
 }
 
 // plainDateUntilNative returns the method name of Temporal.PlainDate.prototype, which is until or
@@ -359,7 +368,7 @@ func plainDateAddNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func plainDateUntilNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisPlainDate(cx, this, name)
 		other := toTemporalDate(cx, arg(args, 0), storage.Undefined)
 		checkSameCalendar(cx, s.cal, other.cal)
@@ -379,15 +388,18 @@ func plainDateUntilNative(name string) engine.NativeFunc {
 			to := temporal.ISODateTime{
 				Date: other.date,
 			}
-			id = must(temporal.RoundRelativeDuration(id, from.UTCEpochNanoseconds(), to.UTCEpochNanoseconds(), from, s.cal, nil,
-				settings.largestUnit, settings.increment, settings.smallestUnit, settings.mode))
+			var err error
+			id, err = temporal.RoundRelativeDuration(id, from.UTCEpochNanoseconds(), to.UTCEpochNanoseconds(), from, s.cal, nil,
+				settings.largestUnit, settings.increment, settings.smallestUnit, settings.mode)
+			check(cx, err)
 		}
-		d := must(temporal.TemporalDurationFromInternal(id, temporal.UnitDay))
+		d, err := temporal.TemporalDurationFromInternal(id, temporal.UnitDay)
+		check(cx, err)
 		if name == "since" {
 			d = d.Negated()
 		}
 		return newDuration(cx, d, nil)
-	})
+	}
 }
 
 // plainDateToJSONNative returns the method name of Temporal.PlainDate.prototype, which is toJSON or
@@ -395,10 +407,10 @@ func plainDateUntilNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func plainDateToJSONNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisPlainDate(cx, this, name)
 		return cx.NewString(wtf8.String(temporal.TemporalDateToString(s.date, s.cal, temporal.ShowCalendarAuto)))
-	})
+	}
 }
 
 func plainDateConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -408,9 +420,14 @@ func plainDateConstructor(cx *engine.ExecutionContext, this storage.Value, args 
 	d := toIntegerWithTruncation(cx, arg(args, 2), "day")
 	cal := temporal.ISO8601
 	if c := arg(args, 3); !c.IsUndefined() {
-		cal = must(temporal.CanonicalizeCalendar(requireString(cx, c, "calendar")))
+		{
+			var err error
+			cal, err = temporal.CanonicalizeCalendar(requireString(cx, c, "calendar"))
+			check(cx, err)
+		}
 	}
-	date := must(temporal.CreateISODateRecord(y, m, d))
+	date, err := temporal.CreateISODateRecord(y, m, d)
+	check(cx, err)
 	return createPlainDate(cx, date, cal, nt)
 }
 
@@ -428,13 +445,17 @@ func plainDateCompare(cx *engine.ExecutionContext, this storage.Value, args []st
 func plainDateToPlainYearMonth(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	s := thisPlainDate(cx, this, "toPlainYearMonth")
 	f := temporal.ISODateToFields(s.cal, s.date, temporal.FieldsDate)
-	return createPlainYearMonth(cx, must(temporal.CalendarYearMonthFromFields(s.cal, f, temporal.OverflowConstrain)), s.cal, nil)
+	v, err := temporal.CalendarYearMonthFromFields(s.cal, f, temporal.OverflowConstrain)
+	check(cx, err)
+	return createPlainYearMonth(cx, v, s.cal, nil)
 }
 
 func plainDateToPlainMonthDay(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	s := thisPlainDate(cx, this, "toPlainMonthDay")
 	f := temporal.ISODateToFields(s.cal, s.date, temporal.FieldsDate)
-	return createPlainMonthDay(cx, must(temporal.CalendarMonthDayFromFields(s.cal, f, temporal.OverflowConstrain)), s.cal, nil)
+	v, err := temporal.CalendarMonthDayFromFields(s.cal, f, temporal.OverflowConstrain)
+	check(cx, err)
+	return createPlainMonthDay(cx, v, s.cal, nil)
 }
 
 func plainDateToPlainDateTime(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -451,13 +472,19 @@ func plainDateToZonedDateTime(cx *engine.ExecutionContext, this storage.Value, a
 	tz, plainTime := toZonedDateTimeArgs(cx, arg(args, 0))
 	var epochNs temporal.Int128
 	if plainTime.IsUndefined() {
-		epochNs = must(tz.StartOfDay(s.date))
+		{
+			var err error
+			epochNs, err = tz.StartOfDay(s.date)
+			check(cx, err)
+		}
 	} else {
 		t := toTemporalTime(cx, plainTime, storage.Undefined)
-		epochNs = must(tz.EpochNanosecondsFor(temporal.ISODateTime{
+		var err error
+		epochNs, err = tz.EpochNanosecondsFor(temporal.ISODateTime{
 			Date: s.date,
 			Time: t,
-		}, temporal.DisambiguationCompatible))
+		}, temporal.DisambiguationCompatible)
+		check(cx, err)
 	}
 	return newZonedDateTime(cx, epochNs, tz, s.cal, nil)
 }
@@ -469,7 +496,9 @@ func plainDateWith(cx *engine.ExecutionContext, this storage.Value, args []stora
 	partial := prepareCalendarFields(cx, s.cal, bag, dateFieldNames, fieldsPartial)
 	f = temporal.CalendarMergeFields(s.cal, f, partial)
 	overflow := getOverflowOption(cx, getOptionsObject(cx, arg(args, 1)))
-	return createPlainDate(cx, must(temporal.CalendarDateFromFields(s.cal, f, overflow)), s.cal, nil)
+	v, err := temporal.CalendarDateFromFields(s.cal, f, overflow)
+	check(cx, err)
+	return createPlainDate(cx, v, s.cal, nil)
 }
 
 func plainDateWithCalendar(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -531,7 +560,7 @@ func roundOptions(cx *engine.ExecutionContext, roundTo storage.Value, withDay bo
 		validateUnit(cx, unit, unitGroupTime)
 	}
 	maximum := maximumTimeIncrements[unit]
-	check(temporal.ValidateTemporalRoundingIncrement(increment, maximum, maximum == 1))
+	check(cx, temporal.ValidateTemporalRoundingIncrement(increment, maximum, maximum == 1))
 	return increment, mode, unit
 }
 
@@ -560,23 +589,23 @@ func initTemporalPlainTime(cx *engine.ExecutionContext, ns *storage.Object) {
 
 // The native functions of Temporal.PlainTime.
 var (
-	nativePlainTimeConstructor    = engine.RegisterNative(temporalNative(plainTimeConstructor))
-	nativePlainTimeFrom           = engine.RegisterNative(temporalNative(plainTimeFrom))
-	nativePlainTimeCompare        = engine.RegisterNative(temporalNative(plainTimeCompare))
+	nativePlainTimeConstructor    = engine.RegisterNative(plainTimeConstructor)
+	nativePlainTimeFrom           = engine.RegisterNative(plainTimeFrom)
+	nativePlainTimeCompare        = engine.RegisterNative(plainTimeCompare)
 	nativePlainTimeHour           = engine.RegisterNative(plainTimeTimeNative("hour"))
 	nativePlainTimeMinute         = engine.RegisterNative(plainTimeTimeNative("minute"))
 	nativePlainTimeSecond         = engine.RegisterNative(plainTimeTimeNative("second"))
 	nativePlainTimeMillisecond    = engine.RegisterNative(plainTimeTimeNative("millisecond"))
 	nativePlainTimeMicrosecond    = engine.RegisterNative(plainTimeTimeNative("microsecond"))
 	nativePlainTimeNanosecond     = engine.RegisterNative(plainTimeTimeNative("nanosecond"))
-	nativePlainTimeWith           = engine.RegisterNative(temporalNative(plainTimeWith))
+	nativePlainTimeWith           = engine.RegisterNative(plainTimeWith)
 	nativePlainTimeAdd            = engine.RegisterNative(plainTimeAddNative("add"))
 	nativePlainTimeSubtract       = engine.RegisterNative(plainTimeAddNative("subtract"))
 	nativePlainTimeUntil          = engine.RegisterNative(plainTimeUntilNative("until"))
 	nativePlainTimeSince          = engine.RegisterNative(plainTimeUntilNative("since"))
-	nativePlainTimeRound          = engine.RegisterNative(temporalNative(plainTimeRound))
-	nativePlainTimeEquals         = engine.RegisterNative(temporalNative(plainTimeEquals))
-	nativePlainTimeToString       = engine.RegisterNative(temporalNative(plainTimeToString))
+	nativePlainTimeRound          = engine.RegisterNative(plainTimeRound)
+	nativePlainTimeEquals         = engine.RegisterNative(plainTimeEquals)
+	nativePlainTimeToString       = engine.RegisterNative(plainTimeToString)
 	nativePlainTimeToJSON         = engine.RegisterNative(plainTimeToJSONNative("toJSON"))
 	nativePlainTimeToLocaleString = engine.RegisterNative(plainTimeToJSONNative("toLocaleString"))
 	nativePlainTimeValueOf        = engine.RegisterNative(temporalValueOfNative("PlainTime"))
@@ -586,9 +615,9 @@ var (
 //
 //go:noinline
 func plainTimeTimeNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		return storage.Number(float64(timeField(thisPlainTime(cx, this, name).t, name)))
-	})
+	}
 }
 
 // plainTimeAddNative returns the method name of Temporal.PlainTime.prototype, which is add or
@@ -596,7 +625,7 @@ func plainTimeTimeNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func plainTimeAddNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisPlainTime(cx, this, name)
 		d := toTemporalDuration(cx, arg(args, 0))
 		if name == "subtract" {
@@ -605,7 +634,7 @@ func plainTimeAddNative(name string) engine.NativeFunc {
 		id := temporal.ToInternalDurationRecordWith24HourDays(&d)
 		t, _ := temporal.AddTime(s.t, id.Time)
 		return newPlainTime(cx, t, nil)
-	})
+	}
 }
 
 // plainTimeUntilNative returns the method name of Temporal.PlainTime.prototype, which is until or
@@ -613,18 +642,20 @@ func plainTimeAddNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func plainTimeUntilNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisPlainTime(cx, this, name)
 		other := toTemporalTime(cx, arg(args, 0), storage.Undefined)
 		opts := getOptionsObject(cx, arg(args, 1))
 		settings := getDifferenceSettings(cx, name == "since", opts, unitGroupTime, nil, temporal.UnitNanosecond, temporal.UnitHour)
-		t := must(temporal.RoundTimeDuration(temporal.DifferenceTime(s.t, other), settings.increment, settings.smallestUnit, settings.mode))
-		d := must(temporal.TemporalDurationFromInternal(temporal.CombineDateAndTimeDuration(temporal.DateDuration{}, t), settings.largestUnit))
+		t, err := temporal.RoundTimeDuration(temporal.DifferenceTime(s.t, other), settings.increment, settings.smallestUnit, settings.mode)
+		check(cx, err)
+		d, err := temporal.TemporalDurationFromInternal(temporal.CombineDateAndTimeDuration(temporal.DateDuration{}, t), settings.largestUnit)
+		check(cx, err)
 		if name == "since" {
 			d = d.Negated()
 		}
 		return newDuration(cx, d, nil)
-	})
+	}
 }
 
 // plainTimeToJSONNative returns the method name of Temporal.PlainTime.prototype, which is toJSON or
@@ -632,9 +663,9 @@ func plainTimeUntilNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func plainTimeToJSONNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		return cx.NewString(wtf8.String(temporal.TimeRecordToString(thisPlainTime(cx, this, name).t, temporal.PrecisionAuto)))
-	})
+	}
 }
 
 func plainTimeConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -645,7 +676,8 @@ func plainTimeConstructor(cx *engine.ExecutionContext, this storage.Value, args 
 			v[i] = toIntegerWithTruncation(cx, a, timeGetterNames[i])
 		}
 	}
-	t := must(temporal.CreateTimeRecord(v[0], v[1], v[2], v[3], v[4], v[5]))
+	t, err := temporal.CreateTimeRecord(v[0], v[1], v[2], v[3], v[4], v[5])
+	check(cx, err)
 	return newPlainTime(cx, t, nt)
 }
 
@@ -671,7 +703,9 @@ func plainTimeWith(cx *engine.ExecutionContext, this storage.Value, args []stora
 		}
 	}
 	overflow := getOverflowOption(cx, getOptionsObject(cx, arg(args, 1)))
-	return newPlainTime(cx, must(temporal.RegulateTime(v[0], v[1], v[2], v[3], v[4], v[5], overflow)), nil)
+	res, err := temporal.RegulateTime(v[0], v[1], v[2], v[3], v[4], v[5], overflow)
+	check(cx, err)
+	return newPlainTime(cx, res, nil)
 }
 
 func plainTimeRound(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -742,9 +776,9 @@ func initTemporalPlainDateTime(cx *engine.ExecutionContext, ns *storage.Object) 
 
 // The native functions of Temporal.PlainDateTime.
 var (
-	nativePlainDateTimeConstructor     = engine.RegisterNative(temporalNative(plainDateTimeConstructor))
-	nativePlainDateTimeFrom            = engine.RegisterNative(temporalNative(plainDateTimeFrom))
-	nativePlainDateTimeCompare         = engine.RegisterNative(temporalNative(plainDateTimeCompare))
+	nativePlainDateTimeConstructor     = engine.RegisterNative(plainDateTimeConstructor)
+	nativePlainDateTimeFrom            = engine.RegisterNative(plainDateTimeFrom)
+	nativePlainDateTimeCompare         = engine.RegisterNative(plainDateTimeCompare)
 	nativePlainDateTimeCalendarId      = engine.RegisterNative(calendarFieldNative("calendarId", plainDateTimeCalendarDate))
 	nativePlainDateTimeEra             = engine.RegisterNative(calendarFieldNative("era", plainDateTimeCalendarDate))
 	nativePlainDateTimeEraYear         = engine.RegisterNative(calendarFieldNative("eraYear", plainDateTimeCalendarDate))
@@ -767,22 +801,22 @@ var (
 	nativePlainDateTimeMillisecond     = engine.RegisterNative(plainDateTimeTimeNative("millisecond"))
 	nativePlainDateTimeMicrosecond     = engine.RegisterNative(plainDateTimeTimeNative("microsecond"))
 	nativePlainDateTimeNanosecond      = engine.RegisterNative(plainDateTimeTimeNative("nanosecond"))
-	nativePlainDateTimeWith            = engine.RegisterNative(temporalNative(plainDateTimeWith))
-	nativePlainDateTimeWithPlainTime   = engine.RegisterNative(temporalNative(plainDateTimeWithPlainTime))
-	nativePlainDateTimeWithCalendar    = engine.RegisterNative(temporalNative(plainDateTimeWithCalendar))
+	nativePlainDateTimeWith            = engine.RegisterNative(plainDateTimeWith)
+	nativePlainDateTimeWithPlainTime   = engine.RegisterNative(plainDateTimeWithPlainTime)
+	nativePlainDateTimeWithCalendar    = engine.RegisterNative(plainDateTimeWithCalendar)
 	nativePlainDateTimeAdd             = engine.RegisterNative(plainDateTimeAddNative("add"))
 	nativePlainDateTimeSubtract        = engine.RegisterNative(plainDateTimeAddNative("subtract"))
 	nativePlainDateTimeUntil           = engine.RegisterNative(plainDateTimeUntilNative("until"))
 	nativePlainDateTimeSince           = engine.RegisterNative(plainDateTimeUntilNative("since"))
-	nativePlainDateTimeRound           = engine.RegisterNative(temporalNative(plainDateTimeRound))
-	nativePlainDateTimeEquals          = engine.RegisterNative(temporalNative(plainDateTimeEquals))
-	nativePlainDateTimeToString        = engine.RegisterNative(temporalNative(plainDateTimeToString))
+	nativePlainDateTimeRound           = engine.RegisterNative(plainDateTimeRound)
+	nativePlainDateTimeEquals          = engine.RegisterNative(plainDateTimeEquals)
+	nativePlainDateTimeToString        = engine.RegisterNative(plainDateTimeToString)
 	nativePlainDateTimeToJSON          = engine.RegisterNative(plainDateTimeToJSONNative("toJSON"))
 	nativePlainDateTimeToLocaleString  = engine.RegisterNative(plainDateTimeToJSONNative("toLocaleString"))
 	nativePlainDateTimeValueOf         = engine.RegisterNative(temporalValueOfNative("PlainDateTime"))
-	nativePlainDateTimeToZonedDateTime = engine.RegisterNative(temporalNative(plainDateTimeToZonedDateTime))
-	nativePlainDateTimeToPlainDate     = engine.RegisterNative(temporalNative(plainDateTimeToPlainDate))
-	nativePlainDateTimeToPlainTime     = engine.RegisterNative(temporalNative(plainDateTimeToPlainTime))
+	nativePlainDateTimeToZonedDateTime = engine.RegisterNative(plainDateTimeToZonedDateTime)
+	nativePlainDateTimeToPlainDate     = engine.RegisterNative(plainDateTimeToPlainDate)
+	nativePlainDateTimeToPlainTime     = engine.RegisterNative(plainDateTimeToPlainTime)
 )
 
 // plainDateTimeCalendarDate returns the ISO date and the calendar of this for the getter name.
@@ -796,9 +830,9 @@ func plainDateTimeCalendarDate(cx *engine.ExecutionContext, this storage.Value, 
 //
 //go:noinline
 func plainDateTimeTimeNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		return storage.Number(float64(timeField(thisPlainDateTime(cx, this, name).dt.Time, name)))
-	})
+	}
 }
 
 // plainDateTimeAddNative returns the method name of Temporal.PlainDateTime.prototype, which is add
@@ -806,7 +840,7 @@ func plainDateTimeTimeNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func plainDateTimeAddNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisPlainDateTime(cx, this, name)
 		d := toTemporalDuration(cx, arg(args, 0))
 		if name == "subtract" {
@@ -815,13 +849,15 @@ func plainDateTimeAddNative(name string) engine.NativeFunc {
 		overflow := getOverflowOption(cx, getOptionsObject(cx, arg(args, 1)))
 		id := temporal.ToInternalDurationRecordWith24HourDays(&d)
 		t, days := temporal.AddTime(s.dt.Time, id.Time)
-		dd := must(temporal.AdjustDateDurationRecord(id.Date, days, -1<<63, -1<<63))
-		date := must(temporal.CalendarDateAdd(s.cal, s.dt.Date, dd, overflow))
+		dd, err := temporal.AdjustDateDurationRecord(id.Date, days, -1<<63, -1<<63)
+		check(cx, err)
+		date, err := temporal.CalendarDateAdd(s.cal, s.dt.Date, dd, overflow)
+		check(cx, err)
 		return createPlainDateTime(cx, temporal.ISODateTime{
 			Date: date,
 			Time: t,
 		}, s.cal, nil)
-	})
+	}
 }
 
 // plainDateTimeUntilNative returns the method name of Temporal.PlainDateTime.prototype, which is
@@ -829,7 +865,7 @@ func plainDateTimeAddNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func plainDateTimeUntilNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisPlainDateTime(cx, this, name)
 		other := toTemporalDateTime(cx, arg(args, 0), storage.Undefined)
 		checkSameCalendar(cx, s.cal, other.cal)
@@ -838,13 +874,15 @@ func plainDateTimeUntilNative(name string) engine.NativeFunc {
 		if temporal.CompareISODateTime(s.dt, other.dt) == 0 {
 			return newDuration(cx, temporal.Duration{}, nil)
 		}
-		id := must(temporal.DifferencePlainDateTimeWithRounding(s.dt, other.dt, s.cal, settings.largestUnit, settings.increment, settings.smallestUnit, settings.mode))
-		d := must(temporal.TemporalDurationFromInternal(id, settings.largestUnit))
+		id, err := temporal.DifferencePlainDateTimeWithRounding(s.dt, other.dt, s.cal, settings.largestUnit, settings.increment, settings.smallestUnit, settings.mode)
+		check(cx, err)
+		d, err := temporal.TemporalDurationFromInternal(id, settings.largestUnit)
+		check(cx, err)
 		if name == "since" {
 			d = d.Negated()
 		}
 		return newDuration(cx, d, nil)
-	})
+	}
 }
 
 // plainDateTimeToJSONNative returns the method name of Temporal.PlainDateTime.prototype, which is
@@ -852,10 +890,10 @@ func plainDateTimeUntilNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func plainDateTimeToJSONNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisPlainDateTime(cx, this, name)
 		return cx.NewString(wtf8.String(temporal.ISODateTimeToString(s.dt, s.cal, temporal.PrecisionAuto, temporal.ShowCalendarAuto)))
-	})
+	}
 }
 
 func plainDateTimeConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -871,10 +909,16 @@ func plainDateTimeConstructor(cx *engine.ExecutionContext, this storage.Value, a
 	}
 	cal := temporal.ISO8601
 	if c := arg(args, 9); !c.IsUndefined() {
-		cal = must(temporal.CanonicalizeCalendar(requireString(cx, c, "calendar")))
+		{
+			var err error
+			cal, err = temporal.CanonicalizeCalendar(requireString(cx, c, "calendar"))
+			check(cx, err)
+		}
 	}
-	date := must(temporal.CreateISODateRecord(y, m, d))
-	t := must(temporal.CreateTimeRecord(v[0], v[1], v[2], v[3], v[4], v[5]))
+	date, err := temporal.CreateISODateRecord(y, m, d)
+	check(cx, err)
+	t, err := temporal.CreateTimeRecord(v[0], v[1], v[2], v[3], v[4], v[5])
+	check(cx, err)
 	return createPlainDateTime(cx, temporal.ISODateTime{
 		Date: date,
 		Time: t,
@@ -951,7 +995,8 @@ func plainDateTimeToZonedDateTime(cx *engine.ExecutionContext, this storage.Valu
 	s := thisPlainDateTime(cx, this, "toZonedDateTime")
 	tz := toTimeZone(cx, arg(args, 0))
 	d := getDisambiguationOption(cx, getOptionsObject(cx, arg(args, 1)))
-	epochNs := must(tz.EpochNanosecondsFor(s.dt, d))
+	epochNs, err := tz.EpochNanosecondsFor(s.dt, d)
+	check(cx, err)
 	return newZonedDateTime(cx, epochNs, tz, s.cal, nil)
 }
 

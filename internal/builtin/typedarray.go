@@ -629,7 +629,7 @@ func constructTypedArray(cx *engine.ExecutionContext, typ element.Type, args []s
 }
 
 func itoa(n int64) string {
-	return string(numconv.NumberToString(float64(n)))
+	return strconv.FormatInt(n, 10)
 }
 
 // compareNumbers orders numbers as the default comparison of typed arrays does: -0 before +0 and NaN last.
@@ -1339,6 +1339,35 @@ func typedArrayJoinOverflows(n, live int, sep wtf8.String) bool {
 	return int64(n-2) > (rem-int64(len(sep)))/int64(step)
 }
 
+func appendUint8Digits(dst []byte, v byte) []byte {
+	if v >= 100 {
+		return append(dst, '0'+v/100, '0'+(v/10)%10, '0'+v%10)
+	}
+	if v >= 10 {
+		return append(dst, '0'+v/10, '0'+v%10)
+	}
+	return append(dst, '0'+v)
+}
+
+func appendIntElem(dst, b []byte, typ element.Type, k int) []byte {
+	switch typ {
+	case element.Uint8, element.Uint8Clamped:
+		return appendUint8Digits(dst, b[k])
+	case element.Int8:
+		return strconv.AppendInt(dst, int64(int8(b[k])), 10)
+	case element.Uint16:
+		return strconv.AppendUint(dst, uint64(binary.LittleEndian.Uint16(b[k*2:])), 10)
+	case element.Int16:
+		return strconv.AppendInt(dst, int64(int16(binary.LittleEndian.Uint16(b[k*2:]))), 10)
+	case element.Uint32:
+		return strconv.AppendUint(dst, uint64(binary.LittleEndian.Uint32(b[k*4:])), 10)
+	case element.Int32:
+		return strconv.AppendInt(dst, int64(int32(binary.LittleEndian.Uint32(b[k*4:]))), 10)
+	default:
+		panic("unexpected typed array element type")
+	}
+}
+
 // joinIntTypedArray joins the first n elements of a non-BigInt integer typed array with an ASCII separator.
 func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, live int, sep string) storage.Value {
 	sepTotal := (n - 1) * len(sep)
@@ -1385,110 +1414,38 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *storage.TypedArray, n, li
 		lockedRuns(cx, t, 0, live, false, func(b []byte, i, j int) bool {
 			end := min(j, len(b)/size)
 			if i < end && int64(sb.Len())+int64(end-i)*(sepLen+11) <= storage.MaxStringLength {
-				switch typ {
-				case element.Uint8, element.Uint8Clamped:
+				if (typ == element.Uint8 || typ == element.Uint8Clamped) && len(sep) <= 1 {
 					var chunk [256]byte
 					buf := chunk[:0]
-					if len(sep) <= 1 {
-						hasSep := len(sep) == 1
-						var sepByte byte
-						if hasSep {
-							sepByte = sep[0]
+					hasSep := len(sep) == 1
+					var sepByte byte
+					if hasSep {
+						sepByte = sep[0]
+					}
+					for k := i; k < end; k++ {
+						if len(buf) > len(chunk)-5 {
+							sb.Write(buf)
+							buf = chunk[:0]
 						}
-						for k := i; k < end; k++ {
-							if len(buf) > len(chunk)-5 {
-								sb.Write(buf)
-								buf = chunk[:0]
-							}
-							if k > 0 && hasSep {
-								buf = append(buf, sepByte)
-							}
-							v := b[k]
-							if v >= 100 {
-								buf = append(buf, '0'+v/100, '0'+(v/10)%10, '0'+v%10)
-							} else if v >= 10 {
-								buf = append(buf, '0'+v/10, '0'+v%10)
-							} else {
-								buf = append(buf, '0'+v)
-							}
+						if k > 0 && hasSep {
+							buf = append(buf, sepByte)
 						}
-					} else {
-						for k := i; k < end; k++ {
-							if k > 0 {
-								if len(buf) > 0 {
-									sb.Write(buf)
-									buf = chunk[:0]
-								}
-								sb.WriteString(sep)
-							}
-							buf = strconv.AppendUint(buf, uint64(b[k]), 10)
-						}
+						buf = appendUint8Digits(buf, b[k])
 					}
 					if len(buf) > 0 {
 						sb.Write(buf)
 					}
-				case element.Int8:
+				} else {
 					for k := i; k < end; k++ {
 						if k > 0 {
 							sb.WriteString(sep)
 						}
-						sb.Write(strconv.AppendInt(numBuf[:0], int64(int8(b[k])), 10))
-					}
-				case element.Uint16:
-					for k := i; k < end; k++ {
-						if k > 0 {
-							sb.WriteString(sep)
-						}
-						sb.Write(strconv.AppendUint(numBuf[:0], uint64(binary.LittleEndian.Uint16(b[k*2:])), 10))
-					}
-				case element.Int16:
-					for k := i; k < end; k++ {
-						if k > 0 {
-							sb.WriteString(sep)
-						}
-						sb.Write(strconv.AppendInt(numBuf[:0], int64(int16(binary.LittleEndian.Uint16(b[k*2:]))), 10))
-					}
-				case element.Uint32:
-					for k := i; k < end; k++ {
-						if k > 0 {
-							sb.WriteString(sep)
-						}
-						sb.Write(strconv.AppendUint(numBuf[:0], uint64(binary.LittleEndian.Uint32(b[k*4:])), 10))
-					}
-				case element.Int32:
-					for k := i; k < end; k++ {
-						if k > 0 {
-							sb.WriteString(sep)
-						}
-						sb.Write(strconv.AppendInt(numBuf[:0], int64(int32(binary.LittleEndian.Uint32(b[k*4:]))), 10))
+						sb.Write(appendIntElem(numBuf[:0], b, typ, k))
 					}
 				}
 			} else {
-				switch typ {
-				case element.Uint8, element.Uint8Clamped:
-					for k := i; k < end; k++ {
-						appendNum(k, strconv.AppendUint(numBuf[:0], uint64(b[k]), 10))
-					}
-				case element.Int8:
-					for k := i; k < end; k++ {
-						appendNum(k, strconv.AppendInt(numBuf[:0], int64(int8(b[k])), 10))
-					}
-				case element.Uint16:
-					for k := i; k < end; k++ {
-						appendNum(k, strconv.AppendUint(numBuf[:0], uint64(binary.LittleEndian.Uint16(b[k*2:])), 10))
-					}
-				case element.Int16:
-					for k := i; k < end; k++ {
-						appendNum(k, strconv.AppendInt(numBuf[:0], int64(int16(binary.LittleEndian.Uint16(b[k*2:]))), 10))
-					}
-				case element.Uint32:
-					for k := i; k < end; k++ {
-						appendNum(k, strconv.AppendUint(numBuf[:0], uint64(binary.LittleEndian.Uint32(b[k*4:])), 10))
-					}
-				case element.Int32:
-					for k := i; k < end; k++ {
-						appendNum(k, strconv.AppendInt(numBuf[:0], int64(int32(binary.LittleEndian.Uint32(b[k*4:]))), 10))
-					}
+				for k := i; k < end; k++ {
+					appendNum(k, appendIntElem(numBuf[:0], b, typ, k))
 				}
 			}
 			for k := max(i, end); k < j; k++ {
@@ -1522,58 +1479,11 @@ func joinIntTypedArrayShort(cx *engine.ExecutionContext, t *storage.TypedArray, 
 	if live > 0 {
 		lockedRuns(cx, t, 0, live, false, func(b []byte, i, j int) bool {
 			end := min(j, len(b)/size)
-			if i < end {
-				switch typ {
-				case element.Uint8, element.Uint8Clamped:
-					for k := i; k < end; k++ {
-						if k > 0 {
-							buf = append(buf, sep...)
-						}
-						v := b[k]
-						if v >= 100 {
-							buf = append(buf, '0'+v/100, '0'+(v/10)%10, '0'+v%10)
-						} else if v >= 10 {
-							buf = append(buf, '0'+v/10, '0'+v%10)
-						} else {
-							buf = append(buf, '0'+v)
-						}
-					}
-				case element.Int8:
-					for k := i; k < end; k++ {
-						if k > 0 {
-							buf = append(buf, sep...)
-						}
-						buf = strconv.AppendInt(buf, int64(int8(b[k])), 10)
-					}
-				case element.Uint16:
-					for k := i; k < end; k++ {
-						if k > 0 {
-							buf = append(buf, sep...)
-						}
-						buf = strconv.AppendUint(buf, uint64(binary.LittleEndian.Uint16(b[k*2:])), 10)
-					}
-				case element.Int16:
-					for k := i; k < end; k++ {
-						if k > 0 {
-							buf = append(buf, sep...)
-						}
-						buf = strconv.AppendInt(buf, int64(int16(binary.LittleEndian.Uint16(b[k*2:]))), 10)
-					}
-				case element.Uint32:
-					for k := i; k < end; k++ {
-						if k > 0 {
-							buf = append(buf, sep...)
-						}
-						buf = strconv.AppendUint(buf, uint64(binary.LittleEndian.Uint32(b[k*4:])), 10)
-					}
-				case element.Int32:
-					for k := i; k < end; k++ {
-						if k > 0 {
-							buf = append(buf, sep...)
-						}
-						buf = strconv.AppendInt(buf, int64(int32(binary.LittleEndian.Uint32(b[k*4:]))), 10)
-					}
+			for k := i; k < end; k++ {
+				if k > 0 {
+					buf = append(buf, sep...)
 				}
+				buf = appendIntElem(buf, b, typ, k)
 			}
 			for k := max(i, end); k < j; k++ {
 				if k > 0 {

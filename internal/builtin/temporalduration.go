@@ -63,7 +63,9 @@ func toTemporalDuration(cx *engine.ExecutionContext, item storage.Value) tempora
 	}
 	if !item.IsObject() {
 		str := requireString(cx, item, "duration")
-		return makeDurationSlots(cx, must(temporal.ParseTemporalDurationString(cx, str))).d
+		v, err := temporal.ParseTemporalDurationString(cx, str)
+		check(cx, err)
+		return makeDurationSlots(cx, v).d
 	}
 	f, _ := toPartialDuration(cx, item)
 	return makeDurationSlots(cx, temporal.DurationFromFields(f)).d
@@ -117,7 +119,8 @@ func getRelativeToOption(cx *engine.ExecutionContext, opts *storage.Object) rela
 		}
 	} else {
 		str := requireString(cx, v, "relativeTo")
-		p := must(temporal.ParseISODateTime(cx, str, temporal.GoalZonedDateTime, temporal.GoalDateTime))
+		p, err := temporal.ParseISODateTime(cx, str, temporal.GoalZonedDateTime, temporal.GoalDateTime)
+		check(cx, err)
 		if p.TimeZoneAnnotation != "" {
 			tz = toTimeZone(cx, cx.NewString(wtf8.String(p.TimeZoneAnnotation)))
 			hasTZ = true
@@ -148,9 +151,14 @@ func getRelativeToOption(cx *engine.ExecutionContext, opts *storage.Object) rela
 	}
 	var offsetNs int64
 	if behaviour == temporal.OffsetBehaviourOption {
-		offsetNs = must(temporal.ParseDateTimeUTCOffset(offset))
+		{
+			var err error
+			offsetNs, err = temporal.ParseDateTimeUTCOffset(offset)
+			check(cx, err)
+		}
 	}
-	ns := must(temporal.InterpretISODateTimeOffset(date, t, startOfDay, behaviour, offsetNs, tz, temporal.DisambiguationCompatible, temporal.OffsetReject, match))
+	ns, err := temporal.InterpretISODateTimeOffset(date, t, startOfDay, behaviour, offsetNs, tz, temporal.DisambiguationCompatible, temporal.OffsetReject, match)
+	check(cx, err)
 	slots := makeZonedDateTimeSlots(cx, ns, tz, cal)
 	return relativeTo{
 		zoned: &slots,
@@ -169,8 +177,11 @@ func addDurations(cx *engine.ExecutionContext, d temporal.Duration, otherV stora
 	}
 	d1 := temporal.ToInternalDurationRecordWith24HourDays(&d)
 	d2 := temporal.ToInternalDurationRecordWith24HourDays(&other)
-	sum := must(temporal.AddTimeDuration(d1.Time, d2.Time))
-	return must(temporal.TemporalDurationFromInternal(temporal.CombineDateAndTimeDuration(temporal.DateDuration{}, sum), largest))
+	sum, err := temporal.AddTimeDuration(d1.Time, d2.Time)
+	check(cx, err)
+	v, err := temporal.TemporalDurationFromInternal(temporal.CombineDateAndTimeDuration(temporal.DateDuration{}, sum), largest)
+	check(cx, err)
+	return v
 }
 
 // plainRelativeEnd returns the date-times of a duration added to a plain relativeTo, as
@@ -178,8 +189,10 @@ func addDurations(cx *engine.ExecutionContext, d temporal.Duration, otherV stora
 func plainRelativeEnd(cx *engine.ExecutionContext, d *temporal.Duration, rel *plainDateSlots) (temporal.InternalDuration, temporal.ISODateTime, temporal.ISODateTime) {
 	id := temporal.ToInternalDurationRecordWith24HourDays(d)
 	targetTime, days := temporal.AddTime(temporal.MidnightTime, id.Time)
-	dd := must(temporal.AdjustDateDurationRecord(id.Date, days, -1<<63, -1<<63))
-	targetDate := must(temporal.CalendarDateAdd(rel.cal, rel.date, dd, temporal.OverflowConstrain))
+	dd, err := temporal.AdjustDateDurationRecord(id.Date, days, -1<<63, -1<<63)
+	check(cx, err)
+	targetDate, err := temporal.CalendarDateAdd(rel.cal, rel.date, dd, temporal.OverflowConstrain)
+	check(cx, err)
 	return id, temporal.ISODateTime{
 		Date: rel.date,
 	}, temporal.ISODateTime{
@@ -191,7 +204,7 @@ func plainRelativeEnd(cx *engine.ExecutionContext, d *temporal.Duration, rel *pl
 // validateDifferenceIncrement throws a RangeError when increment is not a valid rounding increment for unit.
 func validateDifferenceIncrement(cx *engine.ExecutionContext, unit temporal.Unit, increment int64) {
 	if maximum, ok := temporal.MaximumTemporalDurationRoundingIncrement(unit); ok {
-		check(temporal.ValidateTemporalRoundingIncrement(increment, maximum, false))
+		check(cx, temporal.ValidateTemporalRoundingIncrement(increment, maximum, false))
 	}
 }
 
@@ -227,9 +240,9 @@ func initTemporalDuration(cx *engine.ExecutionContext, ns *storage.Object) {
 
 // The native functions of Temporal.Duration.
 var (
-	nativeDurationConstructor    = engine.RegisterNative(temporalNative(durationConstructor))
-	nativeDurationFrom           = engine.RegisterNative(temporalNative(durationFrom))
-	nativeDurationCompare        = engine.RegisterNative(temporalNative(durationCompare))
+	nativeDurationConstructor    = engine.RegisterNative(durationConstructor)
+	nativeDurationFrom           = engine.RegisterNative(durationFrom)
+	nativeDurationCompare        = engine.RegisterNative(durationCompare)
 	nativeDurationYears          = engine.RegisterNative(durationFieldNative(0, "years"))
 	nativeDurationMonths         = engine.RegisterNative(durationFieldNative(1, "months"))
 	nativeDurationWeeks          = engine.RegisterNative(durationFieldNative(2, "weeks"))
@@ -240,16 +253,16 @@ var (
 	nativeDurationMilliseconds   = engine.RegisterNative(durationFieldNative(7, "milliseconds"))
 	nativeDurationMicroseconds   = engine.RegisterNative(durationFieldNative(8, "microseconds"))
 	nativeDurationNanoseconds    = engine.RegisterNative(durationFieldNative(9, "nanoseconds"))
-	nativeDurationSign           = engine.RegisterNative(temporalNative(durationSign))
-	nativeDurationBlank          = engine.RegisterNative(temporalNative(durationBlank))
-	nativeDurationWith           = engine.RegisterNative(temporalNative(durationWith))
-	nativeDurationNegated        = engine.RegisterNative(temporalNative(durationNegated))
-	nativeDurationAbs            = engine.RegisterNative(temporalNative(durationAbs))
+	nativeDurationSign           = engine.RegisterNative(durationSign)
+	nativeDurationBlank          = engine.RegisterNative(durationBlank)
+	nativeDurationWith           = engine.RegisterNative(durationWith)
+	nativeDurationNegated        = engine.RegisterNative(durationNegated)
+	nativeDurationAbs            = engine.RegisterNative(durationAbs)
 	nativeDurationAdd            = engine.RegisterNative(durationAddNative("add"))
 	nativeDurationSubtract       = engine.RegisterNative(durationAddNative("subtract"))
-	nativeDurationRound          = engine.RegisterNative(temporalNative(durationRound))
-	nativeDurationTotal          = engine.RegisterNative(temporalNative(durationTotal))
-	nativeDurationToString       = engine.RegisterNative(temporalNative(durationToString))
+	nativeDurationRound          = engine.RegisterNative(durationRound)
+	nativeDurationTotal          = engine.RegisterNative(durationTotal)
+	nativeDurationToString       = engine.RegisterNative(durationToString)
 	nativeDurationToJSON         = engine.RegisterNative(durationToJSONNative("toJSON"))
 	nativeDurationToLocaleString = engine.RegisterNative(durationToJSONNative("toLocaleString"))
 	nativeDurationValueOf        = engine.RegisterNative(temporalValueOfNative("Duration"))
@@ -260,10 +273,10 @@ var (
 //
 //go:noinline
 func durationFieldNative(i int, name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		f := thisDuration(cx, this, name).d.Fields()
 		return storage.Number(f[i])
-	})
+	}
 }
 
 // durationAddNative returns the method name of Temporal.Duration.prototype, which is add or
@@ -271,10 +284,10 @@ func durationFieldNative(i int, name string) engine.NativeFunc {
 //
 //go:noinline
 func durationAddNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisDuration(cx, this, name)
 		return newDuration(cx, addDurations(cx, s.d, arg(args, 0), name == "subtract"), nil)
-	})
+	}
 }
 
 // durationToJSONNative returns the method name of Temporal.Duration.prototype, which is toJSON or
@@ -282,9 +295,9 @@ func durationAddNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func durationToJSONNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		return cx.NewString(wtf8.String(temporal.TemporalDurationToString(&thisDuration(cx, this, name).d, temporal.PrecisionAuto)))
-	})
+	}
 }
 
 func durationConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -316,8 +329,10 @@ func durationCompare(cx *engine.ExecutionContext, this storage.Value, args []sto
 	d2 := temporal.ToInternalDurationRecord(&two)
 	if rel.zoned != nil && (lu1.IsDateUnit() || lu2.IsDateUnit()) {
 		z := rel.zoned
-		after1 := must(temporal.AddZonedDateTime(z.ns, z.tz, z.cal, d1, temporal.OverflowConstrain))
-		after2 := must(temporal.AddZonedDateTime(z.ns, z.tz, z.cal, d2, temporal.OverflowConstrain))
+		after1, err := temporal.AddZonedDateTime(z.ns, z.tz, z.cal, d1, temporal.OverflowConstrain)
+		check(cx, err)
+		after2, err := temporal.AddZonedDateTime(z.ns, z.tz, z.cal, d2, temporal.OverflowConstrain)
+		check(cx, err)
 		return compareResult(after1.Cmp(after2))
 	}
 	days1, days2 := d1.Date.Days, d2.Date.Days
@@ -325,11 +340,21 @@ func durationCompare(cx *engine.ExecutionContext, this storage.Value, args []sto
 		if rel.plain == nil {
 			cx.ThrowRangeError("durations with years, months or weeks need a relativeTo to be compared")
 		}
-		days1 = must(temporal.DateDurationDays(d1.Date, rel.plain.date, rel.plain.cal))
-		days2 = must(temporal.DateDurationDays(d2.Date, rel.plain.date, rel.plain.cal))
+		{
+			var err error
+			days1, err = temporal.DateDurationDays(d1.Date, rel.plain.date, rel.plain.cal)
+			check(cx, err)
+		}
+		{
+			var err error
+			days2, err = temporal.DateDurationDays(d2.Date, rel.plain.date, rel.plain.cal)
+			check(cx, err)
+		}
 	}
-	t1 := must(temporal.Add24HourDaysToTimeDuration(d1.Time, days1))
-	t2 := must(temporal.Add24HourDaysToTimeDuration(d2.Time, days2))
+	t1, err := temporal.Add24HourDaysToTimeDuration(d1.Time, days1)
+	check(cx, err)
+	t2, err := temporal.Add24HourDaysToTimeDuration(d2.Time, days2)
+	check(cx, err)
 	return compareResult(t1.Cmp(t2))
 }
 
@@ -398,34 +423,48 @@ func durationRound(cx *engine.ExecutionContext, this storage.Value, args []stora
 	}
 	if z := rel.zoned; z != nil {
 		id := temporal.ToInternalDurationRecord(&d)
-		target := must(temporal.AddZonedDateTime(z.ns, z.tz, z.cal, id, temporal.OverflowConstrain))
-		id = must(temporal.DifferenceZonedDateTimeWithRounding(z.ns, target, z.tz, z.cal, largest, increment, smallest, mode))
+		target, err := temporal.AddZonedDateTime(z.ns, z.tz, z.cal, id, temporal.OverflowConstrain)
+		check(cx, err)
+		{
+			var err error
+			id, err = temporal.DifferenceZonedDateTimeWithRounding(z.ns, target, z.tz, z.cal, largest, increment, smallest, mode)
+			check(cx, err)
+		}
 		if largest.IsDateUnit() {
 			largest = temporal.UnitHour
 		}
-		return newDuration(cx, must(temporal.TemporalDurationFromInternal(id, largest)), nil)
+		v, err := temporal.TemporalDurationFromInternal(id, largest)
+		check(cx, err)
+		return newDuration(cx, v, nil)
 	}
 	if p := rel.plain; p != nil {
 		_, from, to := plainRelativeEnd(cx, &d, p)
-		id := must(temporal.DifferencePlainDateTimeWithRounding(from, to, p.cal, largest, increment, smallest, mode))
-		return newDuration(cx, must(temporal.TemporalDurationFromInternal(id, largest)), nil)
+		id, err := temporal.DifferencePlainDateTimeWithRounding(from, to, p.cal, largest, increment, smallest, mode)
+		check(cx, err)
+		v, err := temporal.TemporalDurationFromInternal(id, largest)
+		check(cx, err)
+		return newDuration(cx, v, nil)
 	}
 	if existingLargest.IsCalendarUnit() || largest.IsCalendarUnit() {
 		cx.ThrowRangeError("durations with years, months or weeks need a relativeTo to be rounded")
 	}
 	id := temporal.ToInternalDurationRecordWith24HourDays(&d)
 	if smallest == temporal.UnitDay {
-		rounded := must(temporal.RoundTimeDuration(id.Time, increment, temporal.UnitDay, mode))
+		rounded, err := temporal.RoundTimeDuration(id.Time, increment, temporal.UnitDay, mode)
+		check(cx, err)
 		days, _ := rounded.QuoRemInt64(temporal.NsPerDay)
 		dd, _ := days.Int64()
 		id = temporal.CombineDateAndTimeDuration(temporal.DateDuration{
 			Days: dd,
 		}, temporal.Int128{})
 	} else {
-		t := must(temporal.RoundTimeDuration(id.Time, increment, smallest, mode))
+		t, err := temporal.RoundTimeDuration(id.Time, increment, smallest, mode)
+		check(cx, err)
 		id = temporal.CombineDateAndTimeDuration(temporal.DateDuration{}, t)
 	}
-	return newDuration(cx, must(temporal.TemporalDurationFromInternal(id, largest)), nil)
+	v, err := temporal.TemporalDurationFromInternal(id, largest)
+	check(cx, err)
+	return newDuration(cx, v, nil)
 }
 
 func durationTotal(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -437,12 +476,17 @@ func durationTotal(cx *engine.ExecutionContext, this storage.Value, args []stora
 	validateUnit(cx, unit, unitGroupDateTime)
 	if z := rel.zoned; z != nil {
 		id := temporal.ToInternalDurationRecord(&d)
-		target := must(temporal.AddZonedDateTime(z.ns, z.tz, z.cal, id, temporal.OverflowConstrain))
-		return storage.Number(must(temporal.DifferenceZonedDateTimeWithTotal(z.ns, target, z.tz, z.cal, unit)))
+		target, err := temporal.AddZonedDateTime(z.ns, z.tz, z.cal, id, temporal.OverflowConstrain)
+		check(cx, err)
+		v, err := temporal.DifferenceZonedDateTimeWithTotal(z.ns, target, z.tz, z.cal, unit)
+		check(cx, err)
+		return storage.Number(v)
 	}
 	if p := rel.plain; p != nil {
 		_, from, to := plainRelativeEnd(cx, &d, p)
-		return storage.Number(must(temporal.DifferencePlainDateTimeWithTotal(from, to, p.cal, unit)))
+		v, err := temporal.DifferencePlainDateTimeWithTotal(from, to, p.cal, unit)
+		check(cx, err)
+		return storage.Number(v)
 	}
 	largest := temporal.DefaultTemporalLargestUnit(&d)
 	if largest.IsCalendarUnit() || unit.IsCalendarUnit() {
@@ -469,8 +513,10 @@ func durationToString(cx *engine.ExecutionContext, this storage.Value, args []st
 	}
 	largest := temporal.DefaultTemporalLargestUnit(&d)
 	id := temporal.ToInternalDurationRecord(&d)
-	t := must(temporal.RoundTimeDuration(id.Time, p.Increment, p.Unit, mode))
+	t, err := temporal.RoundTimeDuration(id.Time, p.Increment, p.Unit, mode)
+	check(cx, err)
 	id = temporal.CombineDateAndTimeDuration(id.Date, t)
-	rd := must(temporal.TemporalDurationFromInternal(id, temporal.LargerOfTwoTemporalUnits(largest, temporal.UnitSecond)))
+	rd, err := temporal.TemporalDurationFromInternal(id, temporal.LargerOfTwoTemporalUnits(largest, temporal.UnitSecond))
+	check(cx, err)
 	return cx.NewString(wtf8.String(temporal.TemporalDurationToString(&rd, p.Precision)))
 }

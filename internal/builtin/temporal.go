@@ -134,55 +134,10 @@ func throwTemporal(cx *engine.ExecutionContext, err error) {
 	cx.ThrowRangeError(err.Error())
 }
 
-// temporalFailure carries an error of the temporal package out of a Temporal function to
-// the wrapper of [temporalNative], which throws it.
-type temporalFailure struct {
-	err error
-}
-
-// must returns v, or makes the running Temporal function throw err when it is not nil.
-func must[T any](v T, err error) T {
+// check throws err on cx when it is not nil.
+func check(cx *engine.ExecutionContext, err error) {
 	if err != nil {
-		panic(temporalFailure{
-			err: err,
-		})
-	}
-	return v
-}
-
-// must2 is must for functions with two results.
-func must2[T, U any](t T, u U, err error) (T, U) {
-	if err != nil {
-		panic(temporalFailure{
-			err: err,
-		})
-	}
-	return t, u
-}
-
-// check makes the running Temporal function throw err when it is not nil.
-func check(err error) {
-	if err != nil {
-		panic(temporalFailure{
-			err: err,
-		})
-	}
-}
-
-// temporalNative returns f as a function that throws the errors that must and check report.
-//
-//go:noinline
-func temporalNative(f engine.NativeFunc) engine.NativeFunc {
-	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
-		defer func() {
-			if e := recover(); e != nil {
-				if tf, ok := e.(temporalFailure); ok {
-					throwTemporal(cx, tf.err)
-				}
-				panic(e)
-			}
-		}()
-		return f(cx, this, args)
+		throwTemporal(cx, err)
 	}
 }
 
@@ -413,7 +368,7 @@ func getDifferenceSettings(cx *engine.ExecutionContext, since bool, opts *storag
 		cx.ThrowRangeError("largestUnit must not be smaller than smallestUnit")
 	}
 	if maximum, ok := temporal.MaximumTemporalDurationRoundingIncrement(smallest); ok {
-		check(temporal.ValidateTemporalRoundingIncrement(increment, maximum, false))
+		check(cx, temporal.ValidateTemporalRoundingIncrement(increment, maximum, false))
 	}
 	if since {
 		mode = mode.Negate()
@@ -459,8 +414,10 @@ func toTimeZone(cx *engine.ExecutionContext, v storage.Value) temporal.TimeZone 
 		return temporal.UTC
 	}
 	name, off, isOff, err := temporal.ParseTemporalTimeZoneString(cx, str)
-	check(err)
-	return must(temporal.TimeZoneFromIdentifier(name, off, isOff))
+	check(cx, err)
+	tz, err := temporal.TimeZoneFromIdentifier(name, off, isOff)
+	check(cx, err)
+	return tz
 }
 
 // calendarOf returns the calendar of v when it is an object with a [[Calendar]] slot.
@@ -486,7 +443,9 @@ func toCalendar(cx *engine.ExecutionContext, v storage.Value) string {
 		return c
 	}
 	s := requireString(cx, v, "calendar")
-	return must(temporal.CanonicalizeCalendar(parseCalendarString(cx, s)))
+	cal, err := temporal.CanonicalizeCalendar(parseCalendarString(cx, s))
+	check(cx, err)
+	return cal
 }
 
 // parseCalendarString implements ParseTemporalCalendarString.
@@ -520,7 +479,9 @@ func canonicalizeParsedCalendar(cx *engine.ExecutionContext, c string) string {
 	if c == "" {
 		return temporal.ISO8601
 	}
-	return must(temporal.CanonicalizeCalendar(c))
+	v, err := temporal.CanonicalizeCalendar(c)
+	check(cx, err)
+	return v
 }
 
 // The pre-sorted field name tables of PrepareCalendarFields: index 0 omits era fields and
@@ -604,7 +565,8 @@ func prepareCalendarFields(cx *engine.ExecutionContext, cal string, bag *storage
 				cx.ThrowTypeError("monthCode must be a string")
 			}
 			s := wtf8.ToValidUTF8(cx, cx.ToString(p))
-			n, leap := must2(temporal.ParseMonthCode(s))
+			n, leap, err := temporal.ParseMonthCode(s)
+			check(cx, err)
 			f.MonthCode, f.HasMonthCode = temporal.CreateMonthCode(n, leap), true
 		case "hour":
 			f.Hour, f.HasHour = toIntegerWithTruncation(cx, v, name), true
@@ -624,7 +586,8 @@ func prepareCalendarFields(cx *engine.ExecutionContext, cal string, bag *storage
 				cx.ThrowTypeError("offset must be a string")
 			}
 			s := wtf8.ToValidUTF8(cx, cx.ToString(p))
-			must(temporal.ParseDateTimeUTCOffset(s))
+			_, err := temporal.ParseDateTimeUTCOffset(s)
+			check(cx, err)
 			f.Offset, f.HasOffset = s, true
 		case "timeZone":
 			f.TimeZone, f.HasTimeZone = toTimeZone(cx, v), true
@@ -670,8 +633,10 @@ func toTemporalTimeRecord(cx *engine.ExecutionContext, bag *storage.Object, part
 
 // interpretDateTimeFields implements InterpretTemporalDateTimeFields.
 func interpretDateTimeFields(cx *engine.ExecutionContext, cal string, f temporal.CalendarFields, overflow temporal.Overflow) temporal.ISODateTime {
-	d := must(temporal.CalendarDateFromFields(cal, f, overflow))
-	t := must(temporal.RegulateTime(f.Hour, f.Minute, f.Second, f.Millisecond, f.Microsecond, f.Nanosecond, overflow))
+	d, err := temporal.CalendarDateFromFields(cal, f, overflow)
+	check(cx, err)
+	t, err := temporal.RegulateTime(f.Hour, f.Minute, f.Second, f.Millisecond, f.Microsecond, f.Nanosecond, overflow)
+	check(cx, err)
 	return temporal.ISODateTime{
 		Date: d,
 		Time: t,
@@ -722,10 +687,10 @@ func temporalConstructor(cx *engine.ExecutionContext, ns *storage.Object, name w
 //
 //go:noinline
 func temporalValueOfNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		cx.ThrowTypeError("use Temporal." + name + ".compare or equals to compare Temporal." + name + " values, and toString to convert them")
 		return storage.Undefined
-	})
+	}
 }
 
 // incompatible throws the TypeError of a method called on a receiver of a wrong type.
@@ -788,7 +753,7 @@ func initTemporal(cx *engine.ExecutionContext) {
 	cx.FillBuiltinGlobal("Temporal", storage.ObjectValue(ns))
 }
 
-var nativeDateToTemporalInstant = engine.RegisterNative(temporalNative(dateToTemporalInstant))
+var nativeDateToTemporalInstant = engine.RegisterNative(dateToTemporalInstant)
 
 func dateToTemporalInstant(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	tv := thisDate(cx, this, "toTemporalInstant")

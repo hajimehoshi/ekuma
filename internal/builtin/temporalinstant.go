@@ -39,15 +39,20 @@ func toTemporalInstant(cx *engine.ExecutionContext, item storage.Value) temporal
 		item = cx.ToPrimitive(item, engine.HintString)
 	}
 	str := requireString(cx, item, "instant")
-	p := must(temporal.ParseISODateTime(cx, str, temporal.GoalInstant))
+	p, err := temporal.ParseISODateTime(cx, str, temporal.GoalInstant)
+	check(cx, err)
 	var offsetNs int64
 	if !p.Z {
-		offsetNs = must(temporal.ParseDateTimeUTCOffset(p.Offset))
+		{
+			var err error
+			offsetNs, err = temporal.ParseDateTimeUTCOffset(p.Offset)
+			check(cx, err)
+		}
 	}
 	t := p.Time
 	balanced := temporal.BalanceISODateTime(temporal.ISODate{Year: p.Year, Month: p.Month, Day: p.Day},
 		int64(t.Hour), int64(t.Minute), int64(t.Second), int64(t.Millisecond), int64(t.Microsecond), int64(t.Nanosecond)-offsetNs)
-	check(temporal.CheckISODaysRange(balanced.Date))
+	check(cx, temporal.CheckISODaysRange(balanced.Date))
 	ns := balanced.UTCEpochNanoseconds()
 	return makeInstantSlots(cx, ns).ns
 }
@@ -86,31 +91,31 @@ func initTemporalInstant(cx *engine.ExecutionContext, ns *storage.Object) {
 
 // The native functions of Temporal.Instant.
 var (
-	nativeInstantConstructor           = engine.RegisterNative(temporalNative(instantConstructor))
-	nativeInstantFrom                  = engine.RegisterNative(temporalNative(instantFrom))
-	nativeInstantFromEpochMilliseconds = engine.RegisterNative(temporalNative(instantFromEpochMilliseconds))
-	nativeInstantFromEpochNanoseconds  = engine.RegisterNative(temporalNative(instantFromEpochNanoseconds))
-	nativeInstantCompare               = engine.RegisterNative(temporalNative(instantCompare))
-	nativeInstantEpochMilliseconds     = engine.RegisterNative(temporalNative(instantEpochMilliseconds))
-	nativeInstantEpochNanoseconds      = engine.RegisterNative(temporalNative(instantEpochNanoseconds))
+	nativeInstantConstructor           = engine.RegisterNative(instantConstructor)
+	nativeInstantFrom                  = engine.RegisterNative(instantFrom)
+	nativeInstantFromEpochMilliseconds = engine.RegisterNative(instantFromEpochMilliseconds)
+	nativeInstantFromEpochNanoseconds  = engine.RegisterNative(instantFromEpochNanoseconds)
+	nativeInstantCompare               = engine.RegisterNative(instantCompare)
+	nativeInstantEpochMilliseconds     = engine.RegisterNative(instantEpochMilliseconds)
+	nativeInstantEpochNanoseconds      = engine.RegisterNative(instantEpochNanoseconds)
 	nativeInstantAdd                   = engine.RegisterNative(instantAddNative("add"))
 	nativeInstantSubtract              = engine.RegisterNative(instantAddNative("subtract"))
 	nativeInstantUntil                 = engine.RegisterNative(instantUntilNative("until"))
 	nativeInstantSince                 = engine.RegisterNative(instantUntilNative("since"))
-	nativeInstantRound                 = engine.RegisterNative(temporalNative(instantRound))
-	nativeInstantEquals                = engine.RegisterNative(temporalNative(instantEquals))
-	nativeInstantToString              = engine.RegisterNative(temporalNative(instantToString))
+	nativeInstantRound                 = engine.RegisterNative(instantRound)
+	nativeInstantEquals                = engine.RegisterNative(instantEquals)
+	nativeInstantToString              = engine.RegisterNative(instantToString)
 	nativeInstantToJSON                = engine.RegisterNative(instantToJSONNative("toJSON"))
 	nativeInstantToLocaleString        = engine.RegisterNative(instantToJSONNative("toLocaleString"))
 	nativeInstantValueOf               = engine.RegisterNative(temporalValueOfNative("Instant"))
-	nativeInstantToZonedDateTimeISO    = engine.RegisterNative(temporalNative(instantToZonedDateTimeISO))
+	nativeInstantToZonedDateTimeISO    = engine.RegisterNative(instantToZonedDateTimeISO)
 )
 
 // instantAddNative returns the method name of Temporal.Instant.prototype, which is add or subtract.
 //
 //go:noinline
 func instantAddNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisInstant(cx, this, name)
 		d := toTemporalDuration(cx, arg(args, 0))
 		if name == "subtract" {
@@ -120,8 +125,10 @@ func instantAddNative(name string) engine.NativeFunc {
 			cx.ThrowRangeError("years, months, weeks and days cannot be added to an instant")
 		}
 		id := temporal.ToInternalDurationRecordWith24HourDays(&d)
-		return newInstant(cx, must(temporal.AddInstant(s.ns, id.Time)), nil)
-	})
+		v, err := temporal.AddInstant(s.ns, id.Time)
+		check(cx, err)
+		return newInstant(cx, v, nil)
+	}
 }
 
 // instantUntilNative returns the method name of Temporal.Instant.prototype, which is until or
@@ -129,18 +136,20 @@ func instantAddNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func instantUntilNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisInstant(cx, this, name)
 		other := toTemporalInstant(cx, arg(args, 0))
 		opts := getOptionsObject(cx, arg(args, 1))
 		settings := getDifferenceSettings(cx, name == "since", opts, unitGroupTime, nil, temporal.UnitNanosecond, temporal.UnitSecond)
-		id := must(temporal.DifferenceEpochNanoseconds(s.ns, other, settings.increment, settings.smallestUnit, settings.mode))
-		d := must(temporal.TemporalDurationFromInternal(id, settings.largestUnit))
+		id, err := temporal.DifferenceEpochNanoseconds(s.ns, other, settings.increment, settings.smallestUnit, settings.mode)
+		check(cx, err)
+		d, err := temporal.TemporalDurationFromInternal(id, settings.largestUnit)
+		check(cx, err)
 		if name == "since" {
 			d = d.Negated()
 		}
 		return newDuration(cx, d, nil)
-	})
+	}
 }
 
 // instantToJSONNative returns the method name of Temporal.Instant.prototype, which is toJSON or
@@ -148,10 +157,10 @@ func instantUntilNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func instantToJSONNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisInstant(cx, this, name)
 		return cx.NewString(wtf8.String(temporal.TemporalInstantToString(s.ns, nil, temporal.PrecisionAuto)))
-	})
+	}
 }
 
 func instantConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -199,7 +208,7 @@ func instantRound(cx *engine.ExecutionContext, this storage.Value, args []storag
 	mode := getRoundingModeOption(cx, opts, temporal.RoundHalfExpand)
 	unit := getUnitOption(cx, opts, "smallestUnit", true)
 	validateUnit(cx, unit, unitGroupTime)
-	check(temporal.ValidateTemporalRoundingIncrement(increment, maximumInstantIncrements[unit], true))
+	check(cx, temporal.ValidateTemporalRoundingIncrement(increment, maximumInstantIncrements[unit], true))
 	return newInstant(cx, temporal.RoundTemporalInstant(s.ns, increment, unit, mode), nil)
 }
 

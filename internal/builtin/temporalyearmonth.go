@@ -51,16 +51,22 @@ func toTemporalYearMonth(cx *engine.ExecutionContext, item, options storage.Valu
 		cal := calendarWithISODefault(cx, o)
 		f := prepareCalendarFields(cx, cal, o, yearMonthFieldNames, fieldsNoneRequired)
 		overflow := getOverflowOption(cx, getOptionsObject(cx, options))
-		d := must(temporal.CalendarYearMonthFromFields(cal, f, overflow))
+		d, err := temporal.CalendarYearMonthFromFields(cal, f, overflow)
+		check(cx, err)
 		return makePlainYearMonthSlots(cx, d, cal)
 	}
 	str := requireString(cx, item, "year-month")
-	p := must(temporal.ParseISODateTime(cx, str, temporal.GoalYearMonth))
+	p, err := temporal.ParseISODateTime(cx, str, temporal.GoalYearMonth)
+	check(cx, err)
 	cal := canonicalizeParsedCalendar(cx, p.Calendar)
 	getOverflowOption(cx, getOptionsObject(cx, options))
 	d := makePlainYearMonthSlots(cx, temporal.ISODate{Year: p.Year, Month: p.Month, Day: p.Day}, cal).date
 	f := temporal.ISODateToFields(cal, d, temporal.FieldsYearMonth)
-	d = must(temporal.CalendarYearMonthFromFields(cal, f, temporal.OverflowConstrain))
+	{
+		var err error
+		d, err = temporal.CalendarYearMonthFromFields(cal, f, temporal.OverflowConstrain)
+		check(cx, err)
+	}
 	return makePlainYearMonthSlots(cx, d, cal)
 }
 
@@ -75,11 +81,13 @@ func toTemporalMonthDay(cx *engine.ExecutionContext, item, options storage.Value
 		cal := calendarWithISODefault(cx, o)
 		f := prepareCalendarFields(cx, cal, o, dateFieldNames, fieldsNoneRequired)
 		overflow := getOverflowOption(cx, getOptionsObject(cx, options))
-		d := must(temporal.CalendarMonthDayFromFields(cal, f, overflow))
+		d, err := temporal.CalendarMonthDayFromFields(cal, f, overflow)
+		check(cx, err)
 		return makePlainMonthDaySlots(cx, d, cal)
 	}
 	str := requireString(cx, item, "month-day")
-	p := must(temporal.ParseISODateTime(cx, str, temporal.GoalMonthDay))
+	p, err := temporal.ParseISODateTime(cx, str, temporal.GoalMonthDay)
+	check(cx, err)
 	cal := canonicalizeParsedCalendar(cx, p.Calendar)
 	getOverflowOption(cx, getOptionsObject(cx, options))
 	if cal == temporal.ISO8601 {
@@ -87,7 +95,9 @@ func toTemporalMonthDay(cx *engine.ExecutionContext, item, options storage.Value
 	}
 	d := makePlainMonthDaySlots(cx, temporal.ISODate{Year: p.Year, Month: p.Month, Day: p.Day}, cal).date
 	f := temporal.ISODateToFields(cal, d, temporal.FieldsMonthDay)
-	return makePlainMonthDaySlots(cx, must(temporal.CalendarMonthDayFromFields(cal, f, temporal.OverflowConstrain)), cal)
+	v, err := temporal.CalendarMonthDayFromFields(cal, f, temporal.OverflowConstrain)
+	check(cx, err)
+	return makePlainMonthDaySlots(cx, v, cal)
 }
 
 func initTemporalPlainYearMonth(cx *engine.ExecutionContext, ns *storage.Object) {
@@ -119,9 +129,9 @@ func initTemporalPlainYearMonth(cx *engine.ExecutionContext, ns *storage.Object)
 
 // The native functions of Temporal.PlainYearMonth.
 var (
-	nativePlainYearMonthConstructor    = engine.RegisterNative(temporalNative(plainYearMonthConstructor))
-	nativePlainYearMonthFrom           = engine.RegisterNative(temporalNative(plainYearMonthFrom))
-	nativePlainYearMonthCompare        = engine.RegisterNative(temporalNative(plainYearMonthCompare))
+	nativePlainYearMonthConstructor    = engine.RegisterNative(plainYearMonthConstructor)
+	nativePlainYearMonthFrom           = engine.RegisterNative(plainYearMonthFrom)
+	nativePlainYearMonthCompare        = engine.RegisterNative(plainYearMonthCompare)
 	nativePlainYearMonthCalendarId     = engine.RegisterNative(calendarFieldNative("calendarId", plainYearMonthCalendarDate))
 	nativePlainYearMonthEra            = engine.RegisterNative(calendarFieldNative("era", plainYearMonthCalendarDate))
 	nativePlainYearMonthEraYear        = engine.RegisterNative(calendarFieldNative("eraYear", plainYearMonthCalendarDate))
@@ -132,17 +142,17 @@ var (
 	nativePlainYearMonthDaysInYear     = engine.RegisterNative(calendarFieldNative("daysInYear", plainYearMonthCalendarDate))
 	nativePlainYearMonthMonthsInYear   = engine.RegisterNative(calendarFieldNative("monthsInYear", plainYearMonthCalendarDate))
 	nativePlainYearMonthInLeapYear     = engine.RegisterNative(calendarFieldNative("inLeapYear", plainYearMonthCalendarDate))
-	nativePlainYearMonthWith           = engine.RegisterNative(temporalNative(plainYearMonthWith))
+	nativePlainYearMonthWith           = engine.RegisterNative(plainYearMonthWith)
 	nativePlainYearMonthAdd            = engine.RegisterNative(plainYearMonthAddNative("add"))
 	nativePlainYearMonthSubtract       = engine.RegisterNative(plainYearMonthAddNative("subtract"))
 	nativePlainYearMonthUntil          = engine.RegisterNative(plainYearMonthUntilNative("until"))
 	nativePlainYearMonthSince          = engine.RegisterNative(plainYearMonthUntilNative("since"))
-	nativePlainYearMonthEquals         = engine.RegisterNative(temporalNative(plainYearMonthEquals))
-	nativePlainYearMonthToString       = engine.RegisterNative(temporalNative(plainYearMonthToString))
+	nativePlainYearMonthEquals         = engine.RegisterNative(plainYearMonthEquals)
+	nativePlainYearMonthToString       = engine.RegisterNative(plainYearMonthToString)
 	nativePlainYearMonthToJSON         = engine.RegisterNative(plainYearMonthToJSONNative("toJSON"))
 	nativePlainYearMonthToLocaleString = engine.RegisterNative(plainYearMonthToJSONNative("toLocaleString"))
 	nativePlainYearMonthValueOf        = engine.RegisterNative(temporalValueOfNative("PlainYearMonth"))
-	nativePlainYearMonthToPlainDate    = engine.RegisterNative(temporalNative(plainYearMonthToPlainDate))
+	nativePlainYearMonthToPlainDate    = engine.RegisterNative(plainYearMonthToPlainDate)
 )
 
 // plainYearMonthCalendarDate returns the ISO date and the calendar of this for the getter name.
@@ -156,7 +166,7 @@ func plainYearMonthCalendarDate(cx *engine.ExecutionContext, this storage.Value,
 //
 //go:noinline
 func plainYearMonthAddNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisPlainYearMonth(cx, this, name)
 		d := toTemporalDuration(cx, arg(args, 0))
 		if name == "subtract" {
@@ -169,11 +179,15 @@ func plainYearMonthAddNative(name string) engine.NativeFunc {
 		}
 		f := temporal.ISODateToFields(s.cal, s.date, temporal.FieldsYearMonth)
 		f.Day, f.HasDay = 1, true
-		date := must(temporal.CalendarDateFromFields(s.cal, f, temporal.OverflowConstrain))
-		added := must(temporal.CalendarDateAdd(s.cal, date, id.Date, overflow))
+		date, err := temporal.CalendarDateFromFields(s.cal, f, temporal.OverflowConstrain)
+		check(cx, err)
+		added, err := temporal.CalendarDateAdd(s.cal, date, id.Date, overflow)
+		check(cx, err)
 		af := temporal.ISODateToFields(s.cal, added, temporal.FieldsYearMonth)
-		return createPlainYearMonth(cx, must(temporal.CalendarYearMonthFromFields(s.cal, af, overflow)), s.cal, nil)
-	})
+		v, err := temporal.CalendarYearMonthFromFields(s.cal, af, overflow)
+		check(cx, err)
+		return createPlainYearMonth(cx, v, s.cal, nil)
+	}
 }
 
 // plainYearMonthUntilNative returns the method name of Temporal.PlainYearMonth.prototype, which is
@@ -181,7 +195,7 @@ func plainYearMonthAddNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func plainYearMonthUntilNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisPlainYearMonth(cx, this, name)
 		other := toTemporalYearMonth(cx, arg(args, 0), storage.Undefined)
 		checkSameCalendar(cx, s.cal, other.cal)
@@ -192,12 +206,18 @@ func plainYearMonthUntilNative(name string) engine.NativeFunc {
 		}
 		tf := temporal.ISODateToFields(s.cal, s.date, temporal.FieldsYearMonth)
 		tf.Day, tf.HasDay = 1, true
-		thisDate := must(temporal.CalendarDateFromFields(s.cal, tf, temporal.OverflowConstrain))
+		thisDate, err := temporal.CalendarDateFromFields(s.cal, tf, temporal.OverflowConstrain)
+		check(cx, err)
 		of := temporal.ISODateToFields(s.cal, other.date, temporal.FieldsYearMonth)
 		of.Day, of.HasDay = 1, true
-		otherDate := must(temporal.CalendarDateFromFields(s.cal, of, temporal.OverflowConstrain))
+		otherDate, err := temporal.CalendarDateFromFields(s.cal, of, temporal.OverflowConstrain)
+		check(cx, err)
 		dd := temporal.CalendarDateUntil(s.cal, thisDate, otherDate, settings.largestUnit)
-		dd = must(temporal.AdjustDateDurationRecord(dd, 0, 0, -1<<63))
+		{
+			var err error
+			dd, err = temporal.AdjustDateDurationRecord(dd, 0, 0, -1<<63)
+			check(cx, err)
+		}
 		id := temporal.InternalDuration{
 			Date: dd,
 		}
@@ -208,15 +228,18 @@ func plainYearMonthUntilNative(name string) engine.NativeFunc {
 			to := temporal.ISODateTime{
 				Date: otherDate,
 			}
-			id = must(temporal.RoundRelativeDuration(id, from.UTCEpochNanoseconds(), to.UTCEpochNanoseconds(), from, s.cal, nil,
-				settings.largestUnit, settings.increment, settings.smallestUnit, settings.mode))
+			var err error
+			id, err = temporal.RoundRelativeDuration(id, from.UTCEpochNanoseconds(), to.UTCEpochNanoseconds(), from, s.cal, nil,
+				settings.largestUnit, settings.increment, settings.smallestUnit, settings.mode)
+			check(cx, err)
 		}
-		d := must(temporal.TemporalDurationFromInternal(id, temporal.UnitDay))
+		d, err := temporal.TemporalDurationFromInternal(id, temporal.UnitDay)
+		check(cx, err)
 		if name == "since" {
 			d = d.Negated()
 		}
 		return newDuration(cx, d, nil)
-	})
+	}
 }
 
 // plainYearMonthToJSONNative returns the method name of Temporal.PlainYearMonth.prototype, which is
@@ -224,10 +247,10 @@ func plainYearMonthUntilNative(name string) engine.NativeFunc {
 //
 //go:noinline
 func plainYearMonthToJSONNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisPlainYearMonth(cx, this, name)
 		return cx.NewString(wtf8.String(temporal.TemporalYearMonthToString(s.date, s.cal, temporal.ShowCalendarAuto)))
-	})
+	}
 }
 
 func plainYearMonthConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -236,13 +259,18 @@ func plainYearMonthConstructor(cx *engine.ExecutionContext, this storage.Value, 
 	m := toIntegerWithTruncation(cx, arg(args, 1), "month")
 	cal := temporal.ISO8601
 	if c := arg(args, 2); !c.IsUndefined() {
-		cal = must(temporal.CanonicalizeCalendar(requireString(cx, c, "calendar")))
+		{
+			var err error
+			cal, err = temporal.CanonicalizeCalendar(requireString(cx, c, "calendar"))
+			check(cx, err)
+		}
 	}
 	day := 1.0
 	if d := arg(args, 3); !d.IsUndefined() {
 		day = toIntegerWithTruncation(cx, d, "referenceISODay")
 	}
-	date := must(temporal.CreateISODateRecord(y, m, day))
+	date, err := temporal.CreateISODateRecord(y, m, day)
+	check(cx, err)
 	return createPlainYearMonth(cx, date, cal, nt)
 }
 
@@ -264,7 +292,9 @@ func plainYearMonthWith(cx *engine.ExecutionContext, this storage.Value, args []
 	partial := prepareCalendarFields(cx, s.cal, bag, yearMonthFieldNames, fieldsPartial)
 	f = temporal.CalendarMergeFields(s.cal, f, partial)
 	overflow := getOverflowOption(cx, getOptionsObject(cx, arg(args, 1)))
-	return createPlainYearMonth(cx, must(temporal.CalendarYearMonthFromFields(s.cal, f, overflow)), s.cal, nil)
+	v, err := temporal.CalendarYearMonthFromFields(s.cal, f, overflow)
+	check(cx, err)
+	return createPlainYearMonth(cx, v, s.cal, nil)
 }
 
 func plainYearMonthEquals(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -288,7 +318,9 @@ func plainYearMonthToPlainDate(cx *engine.ExecutionContext, this storage.Value, 
 	f := temporal.ISODateToFields(s.cal, s.date, temporal.FieldsYearMonth)
 	in := prepareCalendarFields(cx, s.cal, item.Object(), dayFieldNames, fieldsNoneRequired)
 	f = temporal.CalendarMergeFields(s.cal, f, in)
-	return createPlainDate(cx, must(temporal.CalendarDateFromFields(s.cal, f, temporal.OverflowConstrain)), s.cal, nil)
+	v, err := temporal.CalendarDateFromFields(s.cal, f, temporal.OverflowConstrain)
+	check(cx, err)
+	return createPlainDate(cx, v, s.cal, nil)
 }
 
 func initTemporalPlainMonthDay(cx *engine.ExecutionContext, ns *storage.Object) {
@@ -308,18 +340,18 @@ func initTemporalPlainMonthDay(cx *engine.ExecutionContext, ns *storage.Object) 
 
 // The native functions of Temporal.PlainMonthDay.
 var (
-	nativePlainMonthDayConstructor    = engine.RegisterNative(temporalNative(plainMonthDayConstructor))
-	nativePlainMonthDayFrom           = engine.RegisterNative(temporalNative(plainMonthDayFrom))
+	nativePlainMonthDayConstructor    = engine.RegisterNative(plainMonthDayConstructor)
+	nativePlainMonthDayFrom           = engine.RegisterNative(plainMonthDayFrom)
 	nativePlainMonthDayCalendarId     = engine.RegisterNative(calendarFieldNative("calendarId", plainMonthDayCalendarDate))
 	nativePlainMonthDayMonthCode      = engine.RegisterNative(calendarFieldNative("monthCode", plainMonthDayCalendarDate))
 	nativePlainMonthDayDay            = engine.RegisterNative(calendarFieldNative("day", plainMonthDayCalendarDate))
-	nativePlainMonthDayWith           = engine.RegisterNative(temporalNative(plainMonthDayWith))
-	nativePlainMonthDayEquals         = engine.RegisterNative(temporalNative(plainMonthDayEquals))
-	nativePlainMonthDayToString       = engine.RegisterNative(temporalNative(plainMonthDayToString))
+	nativePlainMonthDayWith           = engine.RegisterNative(plainMonthDayWith)
+	nativePlainMonthDayEquals         = engine.RegisterNative(plainMonthDayEquals)
+	nativePlainMonthDayToString       = engine.RegisterNative(plainMonthDayToString)
 	nativePlainMonthDayToJSON         = engine.RegisterNative(plainMonthDayToJSONNative("toJSON"))
 	nativePlainMonthDayToLocaleString = engine.RegisterNative(plainMonthDayToJSONNative("toLocaleString"))
 	nativePlainMonthDayValueOf        = engine.RegisterNative(temporalValueOfNative("PlainMonthDay"))
-	nativePlainMonthDayToPlainDate    = engine.RegisterNative(temporalNative(plainMonthDayToPlainDate))
+	nativePlainMonthDayToPlainDate    = engine.RegisterNative(plainMonthDayToPlainDate)
 )
 
 // plainMonthDayCalendarDate returns the ISO date and the calendar of this for the getter name.
@@ -333,10 +365,10 @@ func plainMonthDayCalendarDate(cx *engine.ExecutionContext, this storage.Value, 
 //
 //go:noinline
 func plainMonthDayToJSONNative(name string) engine.NativeFunc {
-	return temporalNative(func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+	return func(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 		s := thisPlainMonthDay(cx, this, name)
 		return cx.NewString(wtf8.String(temporal.TemporalMonthDayToString(s.date, s.cal, temporal.ShowCalendarAuto)))
-	})
+	}
 }
 
 func plainMonthDayConstructor(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -345,13 +377,18 @@ func plainMonthDayConstructor(cx *engine.ExecutionContext, this storage.Value, a
 	d := toIntegerWithTruncation(cx, arg(args, 1), "day")
 	cal := temporal.ISO8601
 	if c := arg(args, 2); !c.IsUndefined() {
-		cal = must(temporal.CanonicalizeCalendar(requireString(cx, c, "calendar")))
+		{
+			var err error
+			cal, err = temporal.CanonicalizeCalendar(requireString(cx, c, "calendar"))
+			check(cx, err)
+		}
 	}
 	year := 1972.0
 	if y := arg(args, 3); !y.IsUndefined() {
 		year = toIntegerWithTruncation(cx, y, "referenceISOYear")
 	}
-	date := must(temporal.CreateISODateRecord(year, m, d))
+	date, err := temporal.CreateISODateRecord(year, m, d)
+	check(cx, err)
 	return createPlainMonthDay(cx, date, cal, nt)
 }
 
@@ -367,7 +404,9 @@ func plainMonthDayWith(cx *engine.ExecutionContext, this storage.Value, args []s
 	partial := prepareCalendarFields(cx, s.cal, bag, dateFieldNames, fieldsPartial)
 	f = temporal.CalendarMergeFields(s.cal, f, partial)
 	overflow := getOverflowOption(cx, getOptionsObject(cx, arg(args, 1)))
-	return createPlainMonthDay(cx, must(temporal.CalendarMonthDayFromFields(s.cal, f, overflow)), s.cal, nil)
+	v, err := temporal.CalendarMonthDayFromFields(s.cal, f, overflow)
+	check(cx, err)
+	return createPlainMonthDay(cx, v, s.cal, nil)
 }
 
 func plainMonthDayEquals(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
@@ -391,5 +430,7 @@ func plainMonthDayToPlainDate(cx *engine.ExecutionContext, this storage.Value, a
 	f := temporal.ISODateToFields(s.cal, s.date, temporal.FieldsMonthDay)
 	in := prepareCalendarFields(cx, s.cal, item.Object(), yearFieldNames, fieldsNoneRequired)
 	f = temporal.CalendarMergeFields(s.cal, f, in)
-	return createPlainDate(cx, must(temporal.CalendarDateFromFields(s.cal, f, temporal.OverflowConstrain)), s.cal, nil)
+	v, err := temporal.CalendarDateFromFields(s.cal, f, temporal.OverflowConstrain)
+	check(cx, err)
+	return createPlainDate(cx, v, s.cal, nil)
 }
