@@ -4636,7 +4636,7 @@ func TestRuntimeLoopPolling(t *testing.T) {
 
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
 		allowlist := maps.Clone(unpolledLoopAllowlist)
-		if prog.goos == "darwin" {
+		if prog.goos == "darwin" || prog.goos == "ios" {
 			maps.Copy(allowlist, unpolledLoopAllowlistDarwin)
 		}
 		if prog.goos == "js" {

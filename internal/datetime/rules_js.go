@@ -8,7 +8,6 @@ import (
 	"strings"
 	"syscall/js"
 	"time"
-	_ "time/tzdata" // Supply zone rules on hosts without a zoneinfo filesystem.
 )
 
 // intlZone holds the rules of a zone identified by the JavaScript host.
