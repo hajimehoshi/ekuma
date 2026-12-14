@@ -427,3 +427,171 @@ func TestNewSyntheticModuleCheckPrecedence(t *testing.T) {
 		}
 	}
 }
+
+func TestContainerForeignPoisoningWhenReceiverUnusable(t *testing.T) {
+	cases := []struct {
+		name string
+		call func(ctx context.Context, unusableVM *ekuma.VM, unusableRealm *ekuma.Realm, unusableObj, unusableFn ekuma.Value, unusableRes *ekuma.PromiseResolver, foreign ekuma.Value)
+	}{
+		{
+			name: "VMValueOfSlice",
+			call: func(_ context.Context, vm *ekuma.VM, _ *ekuma.Realm, _, _ ekuma.Value, _ *ekuma.PromiseResolver, foreign ekuma.Value) {
+				vm.ValueOf([]any{foreign})
+			},
+		},
+		{
+			name: "RealmValueOfMap",
+			call: func(_ context.Context, _ *ekuma.VM, r *ekuma.Realm, _, _ ekuma.Value, _ *ekuma.PromiseResolver, foreign ekuma.Value) {
+				r.ValueOf(map[string]any{"nested": []any{foreign}})
+			},
+		},
+		{
+			name: "ValueSetSlice",
+			call: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, obj, _ ekuma.Value, _ *ekuma.PromiseResolver, foreign ekuma.Value) {
+				_ = obj.Set(ctx, "k", []any{foreign})
+			},
+		},
+		{
+			name: "ValueInvokeMap",
+			call: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, _, fn ekuma.Value, _ *ekuma.PromiseResolver, foreign ekuma.Value) {
+				_, _ = fn.Invoke(ctx, map[string]any{"k": foreign})
+			},
+		},
+		{
+			name: "PromiseResolverResolveSlice",
+			call: func(ctx context.Context, _ *ekuma.VM, _ *ekuma.Realm, _, _ ekuma.Value, res *ekuma.PromiseResolver, foreign ekuma.Value) {
+				_ = res.Resolve(ctx, []any{foreign})
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var unusable, running ekuma.VM
+			r := unusable.InitialRealm()
+			obj := unusable.Global()
+			fn := unusable.FuncOf("noop", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				return nil, nil
+			})
+			_, res := unusable.NewPromise()
+
+			canceled, cancel := context.WithCancel(t.Context())
+			cancel()
+			if _, err := unusable.AwaitJobs(canceled); !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+
+			foreign := running.Global()
+			cb := running.FuncOf("cb", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				checkUnusable(t, func() {
+					tc.call(ctx, &unusable, r, obj, fn, res, foreign)
+				})
+				return nil, nil
+			})
+			// Because cb recovered the panic, running must still be poisoned when cb returns.
+			checkUnusable(t, func() { _, _ = cb.Invoke(t.Context()) })
+			checkUnusable(t, func() { running.Global() })
+		})
+	}
+}
+
+func TestModuleLoaderForeignAndZeroGuards(t *testing.T) {
+	t.Run("CrossVMModulePoisonsBothRunningVMs", func(t *testing.T) {
+		var vm, other ekuma.VM
+		ctx := t.Context()
+		dep := other.NewDefaultExportSyntheticModule("dep", other.ValueOf(1))
+		vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+			return dep, nil
+		})
+		mainMod, err := vm.ParseModule(ctx, "main", `import "dep"`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cb := other.FuncOf("cb", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			p := recoverHostPanic(func() { _ = mainMod.LoadRequestedModules(ctx) })
+			s, ok := p.(string)
+			if !ok || !strings.HasPrefix(s, "ekuma:") {
+				t.Errorf("panic = %T(%v), want ekuma: string", p, p)
+			}
+			return nil, nil
+		})
+		checkUnusable(t, func() { _, _ = cb.Invoke(ctx) })
+		checkUnusable(t, func() { vm.Global() })
+		checkUnusable(t, func() { other.Global() })
+	})
+
+	t.Run("LoaderReturnsZeroModule", func(t *testing.T) {
+		var vm ekuma.VM
+		ctx := t.Context()
+		vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+			return &ekuma.Module{}, nil
+		})
+		mainMod, err := vm.ParseModule(ctx, "main", `import "dep"`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := recoverHostPanic(func() { _ = mainMod.LoadRequestedModules(ctx) })
+		s, ok := p.(string)
+		if !ok || !strings.HasPrefix(s, "ekuma:") {
+			t.Errorf("panic = %T(%v), want ekuma: string", p, p)
+		}
+		checkUnusable(t, func() { vm.Global() })
+	})
+
+	t.Run("ZeroModuleMethods", func(t *testing.T) {
+		var zero ekuma.Module
+		ctx := t.Context()
+		for _, tc := range []struct {
+			name string
+			fn   func()
+		}{
+			{name: "Name", fn: func() { _ = zero.Name() }},
+			{name: "LoadRequestedModules", fn: func() { _ = zero.LoadRequestedModules(ctx) }},
+			{name: "Link", fn: func() { _ = zero.Link(ctx) }},
+			{name: "Evaluate", fn: func() { _, _ = zero.Evaluate(ctx) }},
+			{name: "Namespace", fn: func() { _, _ = zero.Namespace(ctx) }},
+		} {
+			p := recoverHostPanic(tc.fn)
+			s, ok := p.(string)
+			if !ok || !strings.HasPrefix(s, "ekuma:") {
+				t.Errorf("(&Module{}).%s panicked with %T(%v), want ekuma: string", tc.name, p, p)
+			}
+		}
+	})
+}
+
+func TestNilUnboundProgramGuards(t *testing.T) {
+	t.Run("UsableVM", func(t *testing.T) {
+		var vm ekuma.VM
+		r := vm.InitialRealm()
+		for _, tc := range []struct {
+			name string
+			fn   func()
+		}{
+			{name: "VM.BindScript", fn: func() { vm.BindScript(nil) }},
+			{name: "Realm.BindScript", fn: func() { r.BindScript(nil) }},
+			{name: "VM.BindModule", fn: func() { vm.BindModule(nil) }},
+			{name: "Realm.BindModule", fn: func() { r.BindModule(nil) }},
+		} {
+			p := recoverHostPanic(tc.fn)
+			s, ok := p.(string)
+			if !ok || !strings.HasPrefix(s, "ekuma:") {
+				t.Errorf("%s(nil) panicked with %T(%v), want ekuma: string", tc.name, p, p)
+			}
+		}
+	})
+
+	t.Run("UnusableVM", func(t *testing.T) {
+		var vm ekuma.VM
+		r := vm.InitialRealm()
+		canceled, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := vm.AwaitJobs(canceled); !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		checkUnusable(t, func() { vm.BindScript(nil) })
+		checkUnusable(t, func() { r.BindScript(nil) })
+		checkUnusable(t, func() { vm.BindModule(nil) })
+		checkUnusable(t, func() { r.BindModule(nil) })
+	})
+}

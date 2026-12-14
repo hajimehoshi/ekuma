@@ -74,9 +74,7 @@ func (r *Realm) Global() Value {
 // ValueOf is like [VM.ValueOf], but the objects that it creates belong to r.
 func (r *Realm) ValueOf(x any) Value {
 	if r.vm.e != nil && r.vm.e.Unusable() {
-		if v, ok := x.(Value); ok {
-			r.vm.poisonRunningForeign(v)
-		}
+		r.vm.poisonRunningForeignAny(x)
 	}
 	cx := r.context()
 	return fromEngineIn(cx, r.vm.valueOfUnpolled(cx, x))
@@ -147,6 +145,9 @@ func (r *Realm) parseScript(ctx context.Context, name string, src wtf8.String) (
 // the context of [ParseUnboundScript] covers only the parse of u.
 func (r *Realm) BindScript(u *UnboundScript) *Script {
 	cx := r.context()
+	if u == nil || u.s == nil {
+		panic("ekuma: BindScript: nil UnboundScript")
+	}
 	es := cx.BindScript(u.s)
 	return &Script{
 		vm:    r.vm,
@@ -174,6 +175,9 @@ func (r *Realm) ParseModule(ctx context.Context, name, src string) (*Module, err
 // BindModule creates a fresh module record of u in r.
 func (r *Realm) BindModule(u *UnboundModule) *Module {
 	cx := r.context()
+	if u == nil || u.m == nil {
+		panic("ekuma: BindModule: nil UnboundModule")
+	}
 	m := r.newModule(u.name)
 	m.m = cx.BindModule(u.m, m)
 	return m

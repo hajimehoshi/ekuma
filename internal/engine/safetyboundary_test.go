@@ -1234,11 +1234,12 @@ func TestBigIntConstructorBoundary(t *testing.T) {
 // or capped chunks.
 var boundedBulkStdlibAllowlist = map[string]string{
 	// ekuma
-	"ekuma.Realm.NewSyntheticModule":  "host-supplied synthetic module export names",
-	"ekuma.VM.objectOfUnpolled":       "sorts Go map keys bounded by maxValueElements",
-	"ekuma.VM.mapProperties":          "sorts Go map keys bounded by maxValueElements",
-	"ekuma.VM.enterContainerUnpolled": "bounded by maxValueDepth container nesting stack",
-	"ekuma.VM.enterContainer":         "bounded by maxValueDepth container nesting stack",
+	"ekuma.Realm.NewSyntheticModule":      "host-supplied synthetic module export names",
+	"ekuma.VM.objectOfUnpolled":           "sorts Go map keys bounded by maxValueElements",
+	"ekuma.VM.mapProperties":              "sorts Go map keys bounded by maxValueElements",
+	"ekuma.VM.enterContainerUnpolled":     "bounded by maxValueDepth container nesting stack",
+	"ekuma.VM.poisonRunningForeignAnyRec": "bounded by maxValueDepth container nesting stack",
+	"ekuma.VM.enterContainer":             "bounded by maxValueDepth container nesting stack",
 
 	// internal/storage
 	"storage.ComparisonBudget.SameValueZero":         "compares at most poll.Interval bytes per call to slices.Equal",
@@ -1587,6 +1588,7 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 var recursivePollAllowlist = map[string]string{
 	"ekuma.VM.valueOfUnpolledRec":                   "context-free ValueOf bounded by maxValueDepth and maxValueElements",
 	"ekuma.VM.objectOfUnpolled":                     "context-free ValueOf bounded by maxValueDepth and maxValueElements",
+	"ekuma.VM.poisonRunningForeignAnyRec":           "context-free unusable-VM foreign poisoning bounded by maxValueDepth and maxValueElements",
 	"numconv.NumberToRadixString":                   "recurses at most once for negative numbers (depth <= 2)",
 	"bytecode.disassemble":                          "debug bytecode disassembler",
 	"bytecode.validate":                             "internal bytecode validator bounded by function nesting depth",
@@ -2095,6 +2097,7 @@ func TestRecursiveFunctionDepthBound(t *testing.T) {
 			"engine.ExecutionContext.runFrame":     true,
 			"engine.ExecutionContext.invokeNative": true,
 			"json.reviver.internalize":             true,
+			"ekuma.VM.poisonRunningForeignAnyRec":  true,
 		}
 		// Leaf depth-guard helpers whose direct callers enforce the counter before recursing.
 		depthGuardHelpers := map[string]bool{
@@ -4023,6 +4026,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"ekuma.Realm.NewSyntheticModule":        "context-free public Go API for host module setup",
 	"ekuma.Value.enter":                     "pre-execution host Go API receiver and operand validation before vm.run",
 	"ekuma.VM.objectOfUnpolled":             "context-free public Go API (VM.ValueOf) bounded by maxValueElements",
+	"ekuma.VM.poisonRunningForeignAnyRec":   "context-free unusable-VM foreign poisoning bounded by maxValueDepth and maxValueElements",
 	"ekuma.VM.hasSliceCycle":                "iterates vm.valuePath bounded by container nesting depth limit",
 	"ekuma.VM.enterSync":                    "pre-execution host Go API argument validation outside vm.run",
 	"ekuma.VM.poisonRunningForeignOperands": "pre-execution host Go API argument validation outside vm.run",

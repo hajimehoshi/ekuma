@@ -124,10 +124,23 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 		if m == nil {
 			return nil, nil
 		}
-		m.vm.initIfNeeded()
+		if m.vm == nil || m.m == nil {
+			if vm.e.Running() {
+				vm.e.Discard()
+			}
+			panic("ekuma: module loader returned an uninitialized Module")
+		}
 		if m.vm != vm {
+			if vm.e.Running() {
+				vm.e.Discard()
+			}
+			m.vm.initIfNeeded()
+			if m.vm.e.Running() {
+				m.vm.e.Discard()
+			}
 			panic("ekuma: module loader returned a Module of another VM")
 		}
+		m.vm.initIfNeeded()
 		return m.m, nil
 	})
 }
@@ -206,8 +219,15 @@ func (vm *VM) NewDefaultExportSyntheticModule(name string, v Value) *Module {
 	return vm.initialRealm.NewDefaultExportSyntheticModule(name, v)
 }
 
+func (m *Module) checkInit() {
+	if m == nil || m.vm == nil || m.realm == nil || m.m == nil {
+		panic("ekuma: uninitialized Module")
+	}
+}
+
 // Name returns the name that m was created with.
 func (m *Module) Name() string {
+	m.checkInit()
 	return m.name
 }
 
@@ -217,6 +237,7 @@ func (m *Module) Name() string {
 // the value thrown as described by [VM.SetModuleLoader]. When the loader returns an ordinary
 // Go error, [errors.Is] matches that error through the returned [*ScriptError].
 func (m *Module) LoadRequestedModules(ctx context.Context) error {
+	m.checkInit()
 	_, err := m.vm.enterRun(ctx, m.realm.cx, Undefined, nil, func() (storage.Value, error) {
 		return storage.Undefined, m.m.LoadRequestedModules()
 	})
@@ -229,6 +250,7 @@ func (m *Module) LoadRequestedModules(ctx context.Context) error {
 // [Module.LoadRequestedModules], or a [*ScriptError] holding a JavaScript SyntaxError for an import
 // that does not resolve. Link may be retried after a JavaScript exception.
 func (m *Module) Link(ctx context.Context) error {
+	m.checkInit()
 	_, err := m.vm.enterRun(ctx, m.realm.cx, Undefined, nil, func() (storage.Value, error) {
 		return storage.Undefined, m.m.Link()
 	})
@@ -241,6 +263,7 @@ func (m *Module) Link(ctx context.Context) error {
 // module returns a new fulfilled promise each time.
 // The error is the error of [Module.Link].
 func (m *Module) Evaluate(ctx context.Context) (Value, error) {
+	m.checkInit()
 	return m.vm.enterRun(ctx, m.realm.cx, Undefined, nil, func() (storage.Value, error) {
 		return m.m.Evaluate()
 	})
@@ -250,6 +273,7 @@ func (m *Module) Evaluate(ctx context.Context) (Value, error) {
 // error is the error of [Module.Link]. Before m is evaluated, reading an export that is not
 // initialized yet throws a ReferenceError.
 func (m *Module) Namespace(ctx context.Context) (Value, error) {
+	m.checkInit()
 	return m.vm.enterRun(ctx, m.realm.cx, Undefined, nil, func() (storage.Value, error) {
 		return m.m.GetModuleNamespace()
 	})

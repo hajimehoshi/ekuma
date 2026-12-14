@@ -159,9 +159,7 @@ func (vm *VM) initIfNeeded() {
 // The objects that ValueOf creates belong to the initial realm.
 func (vm *VM) ValueOf(x any) Value {
 	if vm.e != nil && vm.e.Unusable() {
-		if v, ok := x.(Value); ok {
-			vm.poisonRunningForeign(v)
-		}
+		vm.poisonRunningForeignAny(x)
 	}
 	vm.initIfNeeded()
 	return fromEngineIn(vm.initialRealm.cx, vm.valueOfUnpolled(vm.initialRealm.cx, x))
@@ -432,12 +430,79 @@ func (vm *VM) poisonRunningForeign(v Value) {
 	}
 }
 
+func (vm *VM) poisonRunningForeignAny(x any) {
+	var path []containerID
+	var steps int64
+	vm.poisonRunningForeignAnyRec(x, &path, &steps, 0)
+}
+
+func (vm *VM) poisonRunningForeignAnyRec(x any, path *[]containerID, steps *int64, depth int) {
+	if depth >= maxValueDepth {
+		return
+	}
+	switch x := x.(type) {
+	case Value:
+		vm.poisonRunningForeign(x)
+	case []any:
+		*steps++
+		if *steps > maxValueElements || len(x) == 0 {
+			return
+		}
+		start := uintptr(unsafe.Pointer(&x[0]))
+		end := start + uintptr(len(x))*unsafe.Sizeof(x[0])
+		for _, c := range *path {
+			if c.elem != nil {
+				p := uintptr(unsafe.Pointer(c.elem))
+				if p >= start && p < end {
+					return
+				}
+			}
+		}
+		idx := len(*path)
+		*path = append(*path, containerID{})
+		defer func() {
+			(*path)[idx] = containerID{}
+			*path = (*path)[:idx]
+		}()
+		for i := range x {
+			*steps++
+			if *steps > maxValueElements {
+				return
+			}
+			(*path)[idx].elem = &x[i]
+			vm.poisonRunningForeignAnyRec(x[i], path, steps, depth+1)
+		}
+	case map[string]any:
+		*steps++
+		if *steps > maxValueElements || len(x) == 0 {
+			return
+		}
+		id := containerID{
+			mapPtr: reflect.ValueOf(x).Pointer(),
+		}
+		if slices.Contains(*path, id) {
+			return
+		}
+		idx := len(*path)
+		*path = append(*path, id)
+		defer func() {
+			(*path)[idx] = containerID{}
+			*path = (*path)[:idx]
+		}()
+		for _, v := range x {
+			*steps++
+			if *steps > maxValueElements {
+				return
+			}
+			vm.poisonRunningForeignAnyRec(v, path, steps, depth+1)
+		}
+	}
+}
+
 func (vm *VM) poisonRunningForeignOperands(operand Value, args ...any) {
 	vm.poisonRunningForeign(operand)
 	for _, arg := range args {
-		if a, ok := arg.(Value); ok {
-			vm.poisonRunningForeign(a)
-		}
+		vm.poisonRunningForeignAny(arg)
 	}
 }
 
