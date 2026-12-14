@@ -6,11 +6,11 @@ package parser
 import (
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -63,10 +63,7 @@ func isIDStartRune(r rune) bool {
 	if r < utf8.RuneSelf {
 		return charClass[r]&charIDStart != 0
 	}
-	if r == 0x2e2f {
-		return false
-	}
-	return unicode.IsLetter(r) || unicode.Is(unicode.Nl, r) || unicode.Is(unicode.Other_ID_Start, r)
+	return regexp.IsIDStart(r)
 }
 
 func isIDPartRune(r rune) bool {
@@ -76,7 +73,7 @@ func isIDPartRune(r rune) bool {
 	if r == 0x200c || r == 0x200d {
 		return true
 	}
-	return isIDStartRune(r) || unicode.In(r, unicode.Mn, unicode.Mc, unicode.Nd, unicode.Pc, unicode.Other_ID_Continue)
+	return regexp.IsIDContinue(r)
 }
 
 func isIdentifierName(s string, opts *Options) bool {
@@ -101,7 +98,7 @@ func isIdentifierName(s string, opts *Options) bool {
 }
 
 func isSpaceRune(r rune) bool {
-	return r == 0xa0 || r == 0xfeff || unicode.Is(unicode.Zs, r)
+	return r == 0xa0 || r == 0x1680 || r >= 0x2000 && r <= 0x200a || r == 0x202f || r == 0x205f || r == 0x3000 || r == 0xfeff
 }
 
 func hexValue(c byte) int {

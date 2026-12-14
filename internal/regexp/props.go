@@ -347,6 +347,16 @@ func computeStringProperty(name string) [][]rune {
 
 var idStart, idContinue = derivedProperties["ID_Start"], derivedProperties["ID_Continue"]
 
+// IsIDStart reports whether r has the Unicode ID_Start property.
+func IsIDStart(r rune) bool {
+	return idStart.has(r)
+}
+
+// IsIDContinue reports whether r has the Unicode ID_Continue property.
+func IsIDContinue(r rune) bool {
+	return idContinue.has(r)
+}
+
 // isStringProperty reports whether name is a property of strings.
 func isStringProperty(name string) bool {
 	return stringPropertyNames[name]

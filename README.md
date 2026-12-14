@@ -240,9 +240,9 @@ no unexpected failures. See the [ICU coverage inventory](internal/icutest/upstre
 - `Date`, `Temporal`, and `Intl.DateTimeFormat` use the rules of `time.Local` or the location
   passed to `VM.SetTimeZone` when it has an IANA identifier. Otherwise, `Date` truncates offsets
   to whole minutes and `Temporal` and `Intl` use the current offset as the default time zone.
-- Ekuma's generated Unicode tables follow the Go release in `go.mod` (Unicode 17.0.0 for
-  Go 1.27). The parser uses the build toolchain's Unicode tables for JavaScript identifiers
-  and may reject letters added in later Unicode versions.
+- Ekuma's generated Unicode tables (including JavaScript identifier tables) follow Unicode 17.0.0
+  consistently regardless of the Go build toolchain's standard library `unicode` version, and are
+  updated when a new Go release adopts a newer Unicode version.
 - Native builds load named time zones from system zoneinfo and Go's `time.LoadLocation` sources.
   With `GOOS=js`, the host's `Intl.DateTimeFormat` must also recognize the zone. Local `Date`
   operations use the JavaScript host's `Date` by default.
