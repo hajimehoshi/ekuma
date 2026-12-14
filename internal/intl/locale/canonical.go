@@ -48,7 +48,7 @@ func applyAlias(poller poll.Poller, id *LanguageID, rule, repl LanguageID) {
 		}
 	}
 	if len(vs) != origLen {
-		sortStrings(poller, vs)
+		poll.Sort(poller, vs, sortChunk)
 	}
 	id.Variants = vs
 }
@@ -151,7 +151,7 @@ func replaceAliases(poller poll.Poller, id *LanguageID) {
 				vs := id.Variants[:len(id.Variants)-1]
 				if _, found := slices.BinarySearch(vs, r); !found {
 					vs = append(vs, r)
-					sortStrings(poller, vs)
+					poll.Sort(poller, vs, sortChunk)
 				}
 				id.Variants = vs
 				changed = true
@@ -182,7 +182,7 @@ func replacementRegion(id LanguageID, regions []string) string {
 // canonicalizeLanguageID returns id in canonical form, with sorted variants and the aliases replaced.
 func canonicalizeLanguageID(poller poll.Poller, id LanguageID) LanguageID {
 	id.Variants = cloneStrings(poller, id.Variants)
-	sortStrings(poller, id.Variants)
+	poll.Sort(poller, id.Variants, sortChunk)
 	replaceAliases(poller, &id)
 	return id
 }
@@ -205,12 +205,12 @@ func canonicalValue(key, v string) string {
 }
 
 // Canonicalize returns t in the canonical form of ECMA-402's CanonicalizeUnicodeLocaleId,
-// calling poll periodically for a tag of many subtags.
+// calling poller periodically for a tag of many subtags.
 func (t Tag) Canonicalize(poller poll.Poller) Tag {
 	t.LanguageID = canonicalizeLanguageID(poller, t.LanguageID)
 
 	attrs := cloneStrings(poller, t.Attributes)
-	sortStrings(poller, attrs)
+	poll.Sort(poller, attrs, sortChunk)
 	t.Attributes = compactStrings(poller, attrs)
 	var kws []Keyword
 	var keys []string
@@ -229,7 +229,7 @@ func (t Tag) Canonicalize(poller poll.Poller) Tag {
 		}
 		kws = append(kws, k)
 	}
-	sortKeywords(poller, kws)
+	poll.SortFunc(poller, kws, sortChunk, compareKeyword)
 	t.Keywords = kws
 
 	if t.TLang.Language != "" {
@@ -248,16 +248,16 @@ func (t Tag) Canonicalize(poller poll.Poller) Tag {
 		k.Value = canonicalValue(k.Key, k.Value)
 		tfs = append(tfs, k)
 	}
-	sortKeywords(poller, tfs)
+	poll.SortFunc(poller, tfs, sortChunk, compareKeyword)
 	t.TFields = tfs
 
 	t.Others = slices.Clone(t.Others)
-	sortStrings(poller, t.Others)
+	poll.Sort(poller, t.Others, sortChunk)
 	return t
 }
 
 // Canonicalize returns the canonical form of the language tag s, and reports whether s is a
-// structurally valid language tag. poll, which may be nil, is called now and then for a tag
+// structurally valid language tag. poller, which may be nil, is called now and then for a tag
 // of many subtags, and may stop the canonicalization by panicking.
 func Canonicalize(poller poll.Poller, s string) (string, bool) {
 	t, ok := Parse(poller, s)
@@ -324,78 +324,10 @@ func compactStrings(poller poll.Poller, s []string) []string {
 	return s[:k]
 }
 
-// sortKeywords sorts s by Key, calling poll periodically for long slices.
-func sortKeywords(poller poll.Poller, s []Keyword) {
-	cmpKey := func(a, b Keyword) int { return cmp.Compare(a.Key, b.Key) }
-	if poller == nil || len(s) <= sortChunk {
-		slices.SortFunc(s, cmpKey)
-		return
-	}
-	for i := 0; i < len(s); i += sortChunk {
-		poller.Poll()
-		slices.SortFunc(s[i:min(i+sortChunk, len(s))], cmpKey)
-	}
-	src, dst := s, make([]Keyword, len(s))
-	var steps int
-	for w := sortChunk; w < len(s); w *= 2 {
-		for lo := 0; lo < len(s); lo += 2 * w {
-			mid, hi := min(lo+w, len(s)), min(lo+2*w, len(s))
-			i, j := lo, mid
-			for k := lo; k < hi; k++ {
-				if steps++; steps == sortChunk {
-					steps = 0
-					poller.Poll()
-				}
-				if j >= hi || i < mid && src[i].Key <= src[j].Key {
-					dst[k] = src[i]
-					i++
-				} else {
-					dst[k] = src[j]
-					j++
-				}
-			}
-		}
-		src, dst = dst, src
-	}
-	poll.Copy(poller, s, src)
+// compareKeyword compares two keywords by Key.
+func compareKeyword(a, b Keyword) int {
+	return cmp.Compare(a.Key, b.Key)
 }
 
-// sortChunk is the number of strings that sortStrings sorts or merges between two calls of its
-// poll function.
+// sortChunk is the number of elements processed between two polls.
 const sortChunk = 1 << 14
-
-// sortStrings sorts s, calling poll, which may be nil, now and then for a long s.
-func sortStrings(poller poll.Poller, s []string) {
-	if poller == nil || len(s) <= sortChunk {
-		slices.Sort(s)
-		return
-	}
-	for i := 0; i < len(s); i += sortChunk {
-		poller.Poll()
-		slices.Sort(s[i:min(i+sortChunk, len(s))])
-	}
-	// The sorted runs of width w are merged in pairs from src into dst.
-	src, dst := s, make([]string, len(s))
-	var steps int
-	for w := sortChunk; w < len(s); w *= 2 {
-		for lo := 0; lo < len(s); lo += 2 * w {
-			mid, hi := min(lo+w, len(s)), min(lo+2*w, len(s))
-			i, j := lo, mid
-			for k := lo; k < hi; k++ {
-				if steps++; steps == sortChunk {
-					steps = 0
-					poller.Poll()
-				}
-				if j >= hi || i < mid && src[i] <= src[j] {
-					dst[k] = src[i]
-					i++
-				} else {
-					dst[k] = src[j]
-					j++
-				}
-			}
-		}
-		src, dst = dst, src
-	}
-	poll.Copy(poller, s, src)
-}

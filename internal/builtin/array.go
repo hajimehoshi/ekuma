@@ -1996,7 +1996,7 @@ func mergeSortValues(cx *engine.ExecutionContext, s []storage.Value, compare fun
 }
 
 func mergeSort[E any](cx *engine.ExecutionContext, s []E, compare func(a, b E) int) {
-	sortSlice(cx, s, sortRunLength, func(run []E) {
+	poll.SortRuns(cx, s, sortRunLength, func(run []E) {
 		mergeSortRun(cx, run, compare)
 	}, compare)
 }
@@ -2113,7 +2113,7 @@ func keyValues(cx *engine.ExecutionContext, keyed []keyedValue, vals []storage.V
 	return lengths
 }
 
-// Run lengths of sortSlice.
+// Run lengths for polled sorting.
 const (
 	// sortRunLength is the run length for elements that are slow to compare, such as strings.
 	sortRunLength = 1 << 16
@@ -2121,61 +2121,6 @@ const (
 	// numberSortRunLength is the run length for numbers.
 	numberSortRunLength = 1 << 18
 )
-
-// sortSlice sorts s, stably when sortRun is stable, checking for an interruption now and then.
-// sortRun sorts a slice of up to run elements in the order of compare.
-func sortSlice[E any](cx *engine.ExecutionContext, s []E, run int, sortRun func(s []E), compare func(a, b E) int) {
-	n := len(s)
-	if n <= run {
-		sortRun(s)
-		return
-	}
-	for i := 0; i < n; i += run {
-		cx.Poll()
-		sortRun(s[i:min(i+run, n)])
-	}
-	src, dst := s, make([]E, n)
-	var inBuf bool
-	for w := run; w < n; w *= 2 {
-		for i := 0; i < n; i += 2 * w {
-			mergeRuns(cx, dst[i:min(i+2*w, n)], src[i:min(i+w, n)], src[min(i+w, n):min(i+2*w, n)], compare)
-		}
-		src, dst = dst, src
-		inBuf = !inBuf
-	}
-	if inBuf {
-		engine.Copy(cx, s, src)
-	}
-}
-
-// mergeRuns merges the sorted a and b into dst, which has room for both, taking the elements of a
-// first among equal ones. It checks for an interruption now and then.
-func mergeRuns[E any](cx *engine.ExecutionContext, dst, a, b []E, compare func(a, b E) int) {
-	for len(a) > 0 && len(b) > 0 {
-		var k int
-		k, a, b = mergeSome(dst, a, b, poll.Interval, compare)
-		dst = dst[k:]
-		cx.Poll()
-	}
-	k := engine.Copy(cx, dst, a)
-	engine.Copy(cx, dst[k:], b)
-}
-
-// mergeSome merges up to max elements of the sorted a and b into dst as mergeRuns does, and
-// returns how many it merged and what is left of a and b.
-func mergeSome[E any](dst, a, b []E, max int, compare func(a, b E) int) (int, []E, []E) {
-	k := 0
-	for ; k < max && len(a) > 0 && len(b) > 0; k++ {
-		if compare(b[0], a[0]) < 0 {
-			dst[k] = b[0]
-			b = b[1:]
-		} else {
-			dst[k] = a[0]
-			a = a[1:]
-		}
-	}
-	return k, a, b
-}
 
 // eachLoop is the loop of an iteration method such as forEach, which calls a callback with
 // each element, its index and the object.
