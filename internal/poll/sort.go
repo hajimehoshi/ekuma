@@ -34,22 +34,39 @@ func SortRuns[E any](poller Poller, s []E, run int, sortRun func(s []E), compare
 		sortRun(s)
 		return
 	}
-	for i := 0; i < n; i += run {
+	for i := 0; i < n; {
 		poller.Poll()
-		sortRun(s[i:min(i+run, n)])
+		end := i + min(run, n-i)
+		sortRun(s[i:end])
+		i = end
 	}
 	src, dst := s, make([]E, n)
 	var inBuf bool
-	for w := run; w < n; w *= 2 {
-		for i := 0; i < n; i += 2 * w {
-			mergeRuns(poller, dst[i:min(i+2*w, n)], src[i:min(i+w, n)], src[min(i+w, n):min(i+2*w, n)], compare)
+	for w := run; w < n; {
+		for i := 0; i < n; {
+			mid, end := mergeChunkBounds(i, w, n)
+			mergeRuns(poller, dst[i:end], src[i:mid], src[mid:end], compare)
+			if end == n {
+				break
+			}
+			i = end
 		}
 		src, dst = dst, src
 		inBuf = !inBuf
+		if w >= n-w {
+			break
+		}
+		w *= 2
 	}
 	if inBuf {
 		Copy(poller, s, src)
 	}
+}
+
+func mergeChunkBounds(i, w, n int) (mid, end int) {
+	mid = i + min(w, n-i)
+	end = mid + min(w, n-mid)
+	return mid, end
 }
 
 // mergeRuns merges the sorted a and b into dst, taking elements of a first among equal ones,

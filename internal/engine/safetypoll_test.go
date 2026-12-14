@@ -1673,7 +1673,7 @@ var unpolledLoopAllowlist = map[string]string{
 	"parser.parser.parseObject":           "every iteration parses a property and advances via p.next() which polls every pollTokens",
 	"parser.parser.parseDecorators":       "every iteration calls p.parseDecorator which advances via p.next() and polls every pollTokens",
 	"parser.parser.scanNumber":            "guarded by len(text) <= 15",
-	"parser.parser.scanRadix":             "guarded by len(digits)*bits <= 64",
+	"parser.parser.scanRadix":             "guarded by len(digits) <= 64/bits",
 	"parser.parser.scanString":            "inner run loop is bounded by limit <= lastPoll+pollBytes and outer loop polls every pollBytes",
 	"parser.parser.parseImportAttributes": "linear duplicate check and map promotion only run while seen is nil with at most 16 attributes",
 	"parser.scope.lookup":                 "linear scan only runs while s.index is nil with at most 16 names",

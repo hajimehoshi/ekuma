@@ -86,6 +86,18 @@ func TestParse(t *testing.T) {
 			in:   "1e9999999999999999999x",
 			want: "NaN",
 		},
+		{
+			in:   "0x1" + strings.Repeat("0", 276),
+			want: "Infinity",
+		},
+		{
+			in:   "0o1" + strings.Repeat("0", 367),
+			want: "Infinity",
+		},
+		{
+			in:   "0b1" + strings.Repeat("0", 1101),
+			want: "Infinity",
+		},
 	} {
 		d := number.Parse(nil, tc.in)
 		var got string

@@ -199,7 +199,7 @@ func Parse(poller poll.Poller, s string) Decimal {
 			// A value of more bits than this is beyond the largest finite Number.
 			const maxBits = 1100
 			digits := trimLeftZeros(poller, t[2:])
-			if (len(digits)-1)*bits.Len(uint(radix-1)) > maxBits {
+			if len(digits)-1 > maxBits/bits.Len(uint(radix-1)) {
 				return inf(false)
 			}
 			i, ok := new(big.Int).SetString("0"+digits, radix)

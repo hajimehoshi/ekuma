@@ -3245,3 +3245,55 @@ func TestDecoratedExportSpan(t *testing.T) {
 	}
 }
 
+func TestScanRadixBoundary(t *testing.T) {
+	tests := []struct {
+		name string
+		src  wtf8.String
+		want float64
+	}{
+		{
+			name: "hex 16 digits",
+			src:  "0x" + wtf8.String(strings.Repeat("f", 16)),
+			want: float64(math.MaxUint64),
+		},
+		{
+			name: "hex 17 digits",
+			src:  "0x1" + wtf8.String(strings.Repeat("0", 16)),
+			want: math.Ldexp(1, 64),
+		},
+		{
+			name: "octal 21 digits",
+			src:  "0o" + wtf8.String(strings.Repeat("7", 21)),
+			want: float64((uint64(1) << 63) - 1),
+		},
+		{
+			name: "octal 22 digits",
+			src:  "0o1" + wtf8.String(strings.Repeat("0", 21)),
+			want: math.Ldexp(1, 63),
+		},
+		{
+			name: "binary 64 digits",
+			src:  "0b" + wtf8.String(strings.Repeat("1", 64)),
+			want: float64(math.MaxUint64),
+		},
+		{
+			name: "binary 65 digits",
+			src:  "0b1" + wtf8.String(strings.Repeat("0", 64)),
+			want: math.Ldexp(1, 64),
+		},
+		{
+			name: "hex overflow to Inf",
+			src:  "0x1" + wtf8.String(strings.Repeat("0", 300)),
+			want: math.Inf(1),
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			prog := mustParse(t, tc.src, script)
+			expr := prog.Body[0].(*ast.ExprStmt).Expr.(*ast.NumberLit)
+			if expr.Value != tc.want {
+				t.Errorf("got %v, want %v", expr.Value, tc.want)
+			}
+		})
+	}
+}

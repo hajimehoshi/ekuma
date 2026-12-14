@@ -914,7 +914,7 @@ func (p *parser) scanRadix(start int, base int) {
 	case 2:
 		bits = 1
 	}
-	if len(digits)*bits <= 64 {
+	if len(digits) <= 64/bits {
 		var v uint64
 		for i := 0; i < len(digits); i++ {
 			v = v<<bits | uint64(hexValue(digits[i]))

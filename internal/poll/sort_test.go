@@ -5,6 +5,7 @@ package poll_test
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"testing"
 
@@ -132,5 +133,18 @@ func TestSortFuncInterrupt(t *testing.T) {
 	}()
 	if !caught {
 		t.Error("expected poller panic to interrupt SortFunc")
+	}
+}
+
+func TestMergeChunkBoundsNoOverflow(t *testing.T) {
+	n := math.MaxInt
+	w := math.MaxInt/2 + 1
+	mid, end := poll.MergeChunkBounds(0, w, n)
+	if mid != w || end != n {
+		t.Errorf("MergeChunkBounds(0, %d, %d) = (%d, %d), want (%d, %d)", w, n, mid, end, w, n)
+	}
+	mid, end = poll.MergeChunkBounds(n-3, 10, n)
+	if mid != n || end != n {
+		t.Errorf("MergeChunkBounds(%d, 10, %d) = (%d, %d), want (%d, %d)", n-3, n, mid, end, n, n)
 	}
 }
