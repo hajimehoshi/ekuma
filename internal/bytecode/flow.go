@@ -493,7 +493,23 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 			}
 			in, x, ops := instrAt(code, pc)
 			var out uint64
-			if flow := opcodes[in.Op].flow; flow == flowNext || flow == FlowNextOrSkip {
+			if in.Op == OpMulAdd || in.Op == OpMulSub {
+				// OpMulAdd and OpMulSub either write in.A and run next (unfused), or skip
+				// writing in.A and execute next directly (fused).
+				if next := NextPC(code, pc); next < len(code) {
+					var defA uint64
+					if in.A >= 0 && int(in.A) < nclear {
+						defA = 1 << uint(in.A)
+					}
+					out |= live[next] &^ defA
+					nin, nx, nops := instrAt(code, next)
+					var fused uint64
+					if skip := NextPC(code, next); skip < len(code) {
+						fused = live[skip] &^ clearedDef(nin, nclear)
+					}
+					out |= fused | (nops.readMask(nin, nx, nclear) &^ defA)
+				}
+			} else if flow := opcodes[in.Op].flow; flow == flowNext || flow == FlowNextOrSkip {
 				if next := NextPC(code, pc); next < len(code) {
 					out |= live[next]
 					if flow == FlowNextOrSkip {

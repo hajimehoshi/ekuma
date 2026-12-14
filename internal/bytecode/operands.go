@@ -2160,7 +2160,6 @@ func init() {
 		OpAddK, OpSubK, OpMulK, OpDivK, OpModK,
 		OpBitAnd, OpBitOr, OpBitXor, OpShl, OpShr, OpUShr,
 		OpBitAndK, OpBitOrK, OpShlK, OpShrK, OpUShrK,
-		OpMulAdd, OpMulSub,
 		OpNeg, OpNot, OpBitNot, OpPlus, OpTypeof,
 		OpInc, OpDec, OpToNumeric, OpPostInc, OpPostDec, OpIncGetIndex, OpPostIncGetIndex,
 		OpConcat, OpConcatK, OpToString, OpToAddString,

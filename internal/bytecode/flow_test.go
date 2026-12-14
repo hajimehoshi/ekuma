@@ -528,3 +528,61 @@ func TestMarkFusionsStripsInvalidFlagsAndValidates(t *testing.T) {
 		})
 	}
 }
+
+func TestTrimClearMulAddMulSub(t *testing.T) {
+	tests := []struct {
+		name      string
+		code      []bytecode.Instr
+		wantClear int
+	}{
+		{
+			name: "OpMulAdd dead temp is trimmed",
+			code: []bytecode.Instr{
+				{Op: bytecode.OpMulAdd, A: 3, B: 0, C: 1},
+				{Op: bytecode.OpAdd, A: 2, B: 3, C: 0},
+				{Op: bytecode.OpReturn, A: 2},
+			},
+			wantClear: 2,
+		},
+		{
+			name: "OpMulAdd live temp after OpAdd is preserved",
+			code: []bytecode.Instr{
+				{Op: bytecode.OpMulAdd, A: 3, B: 0, C: 1},
+				{Op: bytecode.OpAdd, A: 2, B: 3, C: 0},
+				{Op: bytecode.OpReturn, A: 3},
+			},
+			wantClear: 4,
+		},
+		{
+			name: "OpMulSub dead temp is trimmed",
+			code: []bytecode.Instr{
+				{Op: bytecode.OpMulSub, A: 3, B: 0, C: 1},
+				{Op: bytecode.OpSub, A: 2, B: 0, C: 3},
+				{Op: bytecode.OpReturn, A: 2},
+			},
+			wantClear: 2,
+		},
+		{
+			name: "OpMulSub live temp after OpSub is preserved",
+			code: []bytecode.Instr{
+				{Op: bytecode.OpMulSub, A: 3, B: 0, C: 1},
+				{Op: bytecode.OpSub, A: 2, B: 0, C: 3},
+				{Op: bytecode.OpReturn, A: 3},
+			},
+			wantClear: 4,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &bytecode.Func{
+				NumParams: 2,
+				NumClear:  4,
+				NumRegs:   4,
+				Code:      tc.code,
+			}
+			if got := bytecode.TrimClear(nil, f, 2); got != tc.wantClear {
+				t.Errorf("TrimClear = %d, want %d", got, tc.wantClear)
+			}
+		})
+	}
+}

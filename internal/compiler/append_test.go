@@ -1129,3 +1129,53 @@ func TestAppendLoopScanLimitMultiCandidate(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestExclusiveReadsPreservedAcrossFusedSkip(t *testing.T) {
+	tests := []struct {
+		name string
+		code []bytecode.Instr
+	}{
+		{
+			name: "OpMulAdd temp reuses exclusive register",
+			code: []bytecode.Instr{
+				{Op: bytecode.OpAppendK, A: 3, B: 0, C: 0},
+				{Op: bytecode.OpMulAdd, A: 3, B: 0, C: 1},
+				{Op: bytecode.OpAdd, A: 2, B: 3, C: 0},
+				{Op: bytecode.OpReturn, A: 3},
+			},
+		},
+		{
+			name: "OpMulSub temp reuses exclusive register",
+			code: []bytecode.Instr{
+				{Op: bytecode.OpAppendK, A: 3, B: 0, C: 0},
+				{Op: bytecode.OpMulSub, A: 3, B: 0, C: 1},
+				{Op: bytecode.OpSub, A: 2, B: 0, C: 3},
+				{Op: bytecode.OpReturn, A: 3},
+			},
+		},
+		{
+			name: "FlagDiscard OpGetIndex reuses exclusive register",
+			code: []bytecode.Instr{
+				{Op: bytecode.OpAppendK, A: 3, B: 0, C: 0},
+				{Op: bytecode.OpGetIndex, A: 3, B: 0, C: 1, Flags: bytecode.FlagDiscard},
+				{Op: bytecode.OpAdd, A: 2, B: 3, C: 0},
+				{Op: bytecode.OpReturn, A: 3},
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			refused, seals := compiler.ExclusiveReadsForTest(tc.code, []int32{3}, false)
+			var sealed bool
+			for _, m := range seals {
+				if m&1 != 0 {
+					sealed = true
+					break
+				}
+			}
+			if refused&1 == 0 && !sealed {
+				t.Errorf("exclusiveReads dropped exclusive tracking for r3 (refused=%#x, seals=%v)", refused, seals)
+			}
+		})
+	}
+}

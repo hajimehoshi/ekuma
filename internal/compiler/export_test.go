@@ -5,6 +5,7 @@ package compiler
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/ast"
+	"github.com/hajimehoshi/ekuma/internal/bytecode"
 )
 
 const (
@@ -62,4 +63,18 @@ func KeptModuleScratch(progs ...*ast.Program) (codeBufs, code, fns, symChunks, b
 		}
 	}
 	return len(s.codeBufs), code, len(s.fns), len(s.symChunks), len(s.bindChunks), copyFuncs
+}
+
+// ExclusiveReadsForTest runs exclusiveReads on synthetic bytecode for regs.
+func ExclusiveReadsForTest(code []bytecode.Instr, regs []int32, bigint bool) (refused uint64, seals []uint64) {
+	c := &compiler{
+		scratch: &scratch{},
+	}
+	f := &fn{
+		c: c,
+		f: &bytecode.Func{
+			Code: code,
+		},
+	}
+	return f.exclusiveReads(regs, bigint)
 }

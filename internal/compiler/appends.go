@@ -846,11 +846,18 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 			return 0
 		}
 		if fl.headA && len(fl.rest) == 0 {
+			if code[pc].Discard() || !code[pc].Op.UnconditionalDefA() {
+				return 0
+			}
 			return bitOf(code[pc].A)
 		}
 		var m uint64
 		for _, w := range fl.writes {
 			if w.Len == bytecode.RegsToEnd {
+				continue
+			}
+			if w.At == bytecode.FieldA && w.Offset == 0 && w.Len == 1 && !w.Counted &&
+				(code[pc].Discard() || !code[pc].Op.UnconditionalDefA()) {
 				continue
 			}
 			m |= runMask(pc, fl, w)
