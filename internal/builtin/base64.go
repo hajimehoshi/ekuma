@@ -520,7 +520,7 @@ func encodeInChunks(cx *engine.ExecutionContext, b []byte, enc *base64.Encoding)
 		cx.Poll()
 	}
 	var sb strings.Builder
-	sb.Grow(size)
+	sb.Grow(min(size, encodeChunk))
 	const outChunk = 64 << 10
 	tmp := make([]byte, min(size, outChunk))
 	if enc != nil {

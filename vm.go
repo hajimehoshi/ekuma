@@ -623,11 +623,11 @@ func (vm *VM) objectOfPolled(cx *engine.ExecutionContext, x any, throwRangeError
 		}
 		pathIdx := vm.enterContainer(cx, containerID{}, throwRangeError)
 		defer vm.leaveContainer(pathIdx)
-		elems := make([]storage.Value, len(x))
+		elems := make([]storage.Value, 0, min(len(x), poll.Interval))
 		for i := range x {
 			state.step(cx, 1, throwRangeError)
 			vm.valuePath[pathIdx].elem = &x[i]
-			elems[i] = vm.valueOfPolledRec(cx, x[i], throwRangeError, state)
+			elems = append(elems, vm.valueOfPolledRec(cx, x[i], throwRangeError, state))
 		}
 		return cx.NewArrayOf(elems)
 	case map[string]any:
@@ -650,7 +650,7 @@ func (vm *VM) mapProperties(cx *engine.ExecutionContext, x map[string]any, throw
 			mapPtr: reflect.ValueOf(x).Pointer(),
 		}, throwRangeError))
 	}
-	keys := make([]string, 0, len(x))
+	keys := make([]string, 0, min(len(x), poll.Interval))
 	var idx int64
 	for k := range x {
 		cx.PollAt(idx)
@@ -667,12 +667,13 @@ func (vm *VM) mapProperties(cx *engine.ExecutionContext, x map[string]any, throw
 	} else {
 		slices.Sort(keys)
 	}
-	propKeys := make([]storage.PropKey, len(keys))
-	propVals := make([]storage.Value, len(keys))
-	for i, k := range keys {
+	initCap := min(len(keys), poll.Interval)
+	propKeys := make([]storage.PropKey, 0, initCap)
+	propVals := make([]storage.Value, 0, initCap)
+	for _, k := range keys {
 		state.step(cx, 1, throwRangeError)
-		propKeys[i] = cx.HostPropKey(k, throwRangeError)
-		propVals[i] = vm.valueOfPolledRec(cx, x[k], throwRangeError, state)
+		propKeys = append(propKeys, cx.HostPropKey(k, throwRangeError))
+		propVals = append(propVals, vm.valueOfPolledRec(cx, x[k], throwRangeError, state))
 	}
 	return propKeys, propVals
 }

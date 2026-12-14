@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
@@ -156,6 +157,9 @@ func truncateBigIntBits(cx *engine.ExecutionContext, i *big.Int, width int64, si
 	var out []big.Word
 	if i.Sign() >= 0 {
 		low := min(len(src), nWords)
+		if low >= poll.Interval/8 {
+			cx.Poll()
+		}
 		out = make([]big.Word, low)
 		for k := range low {
 			cx.PollAt(int64(k))
@@ -165,6 +169,9 @@ func truncateBigIntBits(cx *engine.ExecutionContext, i *big.Int, width int64, si
 			out[nWords-1] &= topMask
 		}
 	} else {
+		if nWords >= poll.Interval/8 {
+			cx.Poll()
+		}
 		out = make([]big.Word, nWords)
 		carry := uint(1)
 		for k := range nWords {
