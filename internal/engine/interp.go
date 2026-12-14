@@ -147,24 +147,36 @@ const (
 const stackHeadroom = 64
 
 func (ag *agent) ensureStack(n int) {
-	ag.stackHigh = max(ag.stackHigh, n)
-	if n+stackHeadroom <= len(ag.stack) {
+	if n >= 0 && n <= len(ag.stack)-stackHeadroom {
+		ag.stackHigh = max(ag.stackHigh, n)
 		if validateExec {
 			ag.moveStack()
 		}
 		return
 	}
 	ag.growStack(n)
+	ag.stackHigh = max(ag.stackHigh, n)
 }
 
 // growStack replaces the stack with a larger one that has room for n values and the headroom.
 func (ag *agent) growStack(n int) {
+	limit := ag.maxStackSlots
+	if limit <= 0 {
+		limit = defaultMaxStackSlots
+	}
+	if n < 0 || n > limit-stackHeadroom {
+		ag.active.ThrowRangeError("maximum call stack size exceeded")
+	}
 	var s []storage.Value
 	if len(ag.stack) == 0 && n+stackHeadroom <= initialStackSize {
 		s = takeIdleStack()
 	}
 	if s == nil {
-		s = make([]storage.Value, max(n+stackHeadroom, len(ag.stack)*2, initialStackSize))
+		size := min(max(n+stackHeadroom, len(ag.stack)*2, initialStackSize), limit)
+		if size > poll.Interval/16 {
+			ag.Poll()
+		}
+		s = make([]storage.Value, size)
 		storage.Copy(&ag.Poller, s, ag.stack)
 	}
 	if validateExec {
@@ -220,6 +232,14 @@ func (ag *agent) releaseStack() {
 	if len(ag.stack) <= maxIdleStack || ag.sp+stackHeadroom > maxIdleStack {
 		return
 	}
+	if ag.sp == 0 && len(ag.openUpvals) == 0 {
+		if validateExec {
+			ag.abandonStack()
+		}
+		ag.stack = nil
+		ag.stackHigh = 0
+		return
+	}
 	s := make([]storage.Value, max(ag.sp+stackHeadroom, initialStackSize))
 	copy(s, ag.stack[:ag.sp])
 	if validateExec {
@@ -236,8 +256,12 @@ func (ag *agent) releaseStack() {
 // clearStale clears the stack slots and frames above the ones in use, which the calls since the
 // outermost call into the engine started may have left values in.
 func (ag *agent) clearStale() {
-	clear(ag.stack[ag.sp:min(ag.stackHigh+stackHeadroom, len(ag.stack))])
-	ag.stackHigh = ag.sp
+	if len(ag.stack) > maxIdleStack && ag.sp+stackHeadroom <= maxIdleStack {
+		ag.releaseStack()
+	} else {
+		clear(ag.stack[ag.sp:min(ag.stackHigh+stackHeadroom, len(ag.stack))])
+		ag.stackHigh = ag.sp
+	}
 	n := len(ag.frames)
 	clear(ag.frames[n:min(ag.framesHigh, cap(ag.frames))])
 	ag.framesHigh = n

@@ -86,7 +86,15 @@ func TestStackReleased(t *testing.T) {
 	if engine.ValidateExec {
 		return
 	}
-	// A new stack is given up when the call returns, so its size is read during the call.
+	// An idle stack is given up when the call returns, so the next call's size is read during the call.
+	var next int
+	readNext := cx.NewFunction("size", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
+		next = engine.StackSize(cx)
+		return storage.Undefined
+	})
+	if _, err := cx.HostCall(readNext, storage.Undefined, nil); err != nil {
+		t.Fatalf("HostCall: %v", err)
+	}
 	fresh, _ := engine.NewExecutionContext(nil)
 	var want int
 	size := fresh.NewFunction("size", func(cx *engine.ExecutionContext, _ storage.Value, _ []storage.Value) storage.Value {
@@ -96,8 +104,8 @@ func TestStackReleased(t *testing.T) {
 	if _, err := fresh.HostCall(size, storage.Undefined, nil); err != nil {
 		t.Fatalf("HostCall: %v", err)
 	}
-	if got < want {
-		t.Errorf("got %d stack slots, want at least %d as a new stack has", got, want)
+	if next < want {
+		t.Errorf("got %d stack slots on next call, want at least %d as a new stack has", next, want)
 	}
 }
 

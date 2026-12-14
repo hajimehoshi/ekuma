@@ -213,6 +213,13 @@ func (f *fn) pushEvalScope() {
 // evalSite records what a direct eval at the code being compiled sees, and returns the
 // index of the record.
 func (f *fn) evalSite() int32 {
+	if s := f.scope; s.evalSiteValid &&
+		s.evalSiteWith == f.withDepth &&
+		s.evalSiteLevel == f.evalLevel &&
+		s.evalSiteStrict == f.strict() &&
+		s.evalSiteBindsLen == len(s.binds) {
+		return s.evalSiteIdx
+	}
 	es := bytecode.EvalScope{
 		Strict: f.strict(),
 		Depth:  int32(f.withsAround()),
@@ -344,7 +351,16 @@ func (f *fn) evalSite() int32 {
 		return strings.Compare(a.Name, b.Name)
 	})
 	f.f.EvalScopes = append(f.f.EvalScopes, es)
-	return int32(len(f.f.EvalScopes) - 1)
+	idx := int32(len(f.f.EvalScopes) - 1)
+	if s := f.scope; s != nil {
+		s.evalSiteIdx = idx
+		s.evalSiteWith = f.withDepth
+		s.evalSiteLevel = f.evalLevel
+		s.evalSiteStrict = es.Strict
+		s.evalSiteBindsLen = len(s.binds)
+		s.evalSiteValid = true
+	}
+	return idx
 }
 
 func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {

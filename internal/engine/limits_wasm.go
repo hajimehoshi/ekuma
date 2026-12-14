@@ -11,6 +11,10 @@ const maxDepth = 300
 // The host WebAssembly call stack limits recursion.
 const maxNatives = 1000
 
+// defaultMaxStackSlots is the default ceiling on the VM value stack in slots.
+// The memory of WebAssembly is limited to 4 GiB.
+const defaultMaxStackSlots = 1 << 23
+
 // MaxBufferLength is the largest length of an ArrayBuffer in bytes.
 // The memory of WebAssembly is limited to 4 GiB.
 const MaxBufferLength = 1 << 30

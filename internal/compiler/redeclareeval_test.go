@@ -154,3 +154,20 @@ func TestCompileEvalAnnexB(t *testing.T) {
 		}
 	})
 }
+
+func TestDirectEvalScopeSharing(t *testing.T) {
+	var src strings.Builder
+	src.WriteString("function f() {\n")
+	for i := range 32 {
+		fmt.Fprintf(&src, "  let v%d = %d;\n", i, i)
+	}
+	for i := range 20 {
+		fmt.Fprintf(&src, "  eval('v%d');\n", i%32)
+	}
+	src.WriteString("  { let inner = 1; eval('inner'); eval('v0'); }\n")
+	src.WriteString("}\n")
+	f := compileF(t, src.String())
+	if got := len(f.EvalScopes); got != 2 {
+		t.Errorf("len(EvalScopes) = %d, want 2 (one per distinct lexical scope)", got)
+	}
+}

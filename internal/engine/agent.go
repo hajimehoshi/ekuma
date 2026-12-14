@@ -297,6 +297,9 @@ type agent struct {
 	// outermost call into the engine started, apart from the headroom of [agent.ensureStack].
 	stackHigh int
 
+	// maxStackSlots is the ceiling on len(stack) in value slots.
+	maxStackSlots int
+
 	// framesHigh is the number of elements of the array of frames that may remain from the
 	// calls since the outermost call into the engine started.
 	framesHigh int
@@ -455,7 +458,8 @@ const initialStackSize = 1 << 11 // On 64-bit Go, the 32 KiB backing array gets 
 // The realm starts without the standard built-ins.
 func NewExecutionContext(hostDefined any) (*ExecutionContext, *Host) {
 	host := &Host{
-		thrown: storage.Undefined,
+		thrown:        storage.Undefined,
+		maxStackSlots: defaultMaxStackSlots,
 	}
 	host.SetHostDefined(hostDefined)
 	host.SetMaxBigIntResultBits(maxBigIntBits)

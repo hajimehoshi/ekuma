@@ -30,7 +30,7 @@ func TestExecutionContextBoundary(t *testing.T) {
 				objs: []types.Object{prog.field(t, "agent", "active")},
 				owners: []string{
 					"ExecutionContext.activate", "Host.ActiveContext", "ExecutionContext.runFrame", "ExecutionContext.protect",
-					"agent.exec", "agent.execFast", "agent.checkActive", "agent.install",
+					"agent.exec", "agent.execFast", "agent.growStack", "agent.checkActive", "agent.install",
 				},
 			},
 			useRule{

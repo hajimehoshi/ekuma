@@ -187,7 +187,8 @@ func NewRegisters(f *bytecode.Func) *Registers {
 		frames: []frame{{
 			fp: fp,
 		}},
-		active: &ExecutionContext{},
+		active:        &ExecutionContext{},
+		maxStackSlots: defaultMaxStackSlots,
 	}
 	ag.ensureStack(fp.Nregs() + 1)
 	return &Registers{
@@ -229,8 +230,9 @@ func CheckDispatchSequence(f *bytecode.Func, pcs ...int) {
 		frames: []frame{{
 			fp: fp,
 		}},
-		active: &ExecutionContext{},
-		stack:  make([]storage.Value, fp.Nregs()+1),
+		active:        &ExecutionContext{},
+		stack:         make([]storage.Value, fp.Nregs()+1),
+		maxStackSlots: defaultMaxStackSlots,
 	}
 	for _, pc := range pcs {
 		ag.checkStep(fp, pc, ag.stack)
@@ -792,4 +794,14 @@ func ModuleCycleRoot(m *Module) *Module {
 // AsyncWaitersStats returns internal sizing metrics of cx's asyncWaiters.
 func AsyncWaitersStats(cx *ExecutionContext) (allLen, allPeak, timedLen, timedCap int, hasAllMap bool) {
 	return len(cx.asyncWaiters.all), cx.asyncWaiters.allPeak, len(cx.asyncWaiters.timed), cap(cx.asyncWaiters.timed), cx.asyncWaiters.all != nil
+}
+
+// SetMaxStackSlots sets the value-stack slot ceiling for cx's agent.
+func SetMaxStackSlots(cx *ExecutionContext, n int) {
+	cx.maxStackSlots = n
+}
+
+// StackState returns the current length and stackHigh watermark of cx's value stack.
+func StackState(cx *ExecutionContext) (stackLen, stackHigh int) {
+	return len(cx.stack), cx.stackHigh
 }

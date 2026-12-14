@@ -392,12 +392,16 @@ test/mjsunit/array-isarray.js
 # counts. Ekuma accepts the generated function and arrow parameter lists,
 # spread arguments to bind and ordinary calls, and the captures passed to a
 # RegExp replacement function.
-test/mjsunit/regress/regress-1122.js
 test/mjsunit/regress/regress-344664770.js
 test/mjsunit/regress/regress-689016.js
 test/mjsunit/regress/regress-786573.js
 test/mjsunit/regress/regress-crbug-902610-2.js
 test/mjsunit/regress/regress-crbug-902610.js
+
+# This test declares 65535 var bindings in strict eval, which needs 65536
+# registers including the eval completion slot and exceeds Ekuma's per-function
+# register ceiling (65535).
+test/mjsunit/compiler/regress-625966.js
 
 # V8 expects its regexp compiler to reject these large lookbehinds,
 # lookaheads and case-insensitive alternatives during exec or replace.

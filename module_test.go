@@ -1508,10 +1508,21 @@ func TestLargeModuleGraphs(t *testing.T) {
 			n:    80000,
 			src: func(n, i int) string {
 				var b strings.Builder
-				for j := range n {
-					if i == 1 {
+				half := n / 2
+				switch i {
+				case 1:
+					for j := range half {
 						fmt.Fprintf(&b, "export {e%d as f%d} from 'm2';\n", j, j)
-					} else {
+					}
+					for j := half; j < n; j++ {
+						fmt.Fprintf(&b, "export {e%d as f%d} from 'm3';\n", j, j)
+					}
+				case 2:
+					for j := range half {
+						fmt.Fprintf(&b, "export const e%d = %d;\n", j, j)
+					}
+				case 3:
+					for j := half; j < n; j++ {
 						fmt.Fprintf(&b, "export const e%d = %d;\n", j, j)
 					}
 				}

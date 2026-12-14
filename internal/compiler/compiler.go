@@ -141,6 +141,17 @@ type scope struct {
 
 	// used is set once a using declaration of the scope was compiled.
 	used bool
+
+	// sortedBindsCache caches binds sorted by name while len(sortedBindsCache) == len(binds).
+	sortedBindsCache []*binding
+
+	// evalSiteIdx caches the EvalScopes index for sibling direct eval calls in this scope.
+	evalSiteIdx      int32
+	evalSiteWith     int
+	evalSiteLevel    int
+	evalSiteBindsLen int
+	evalSiteStrict   bool
+	evalSiteValid    bool
 }
 
 type refKind uint8
@@ -1080,8 +1091,25 @@ func (f *fn) setRefPos(n ast.Node, name string, r ref) {
 	}
 }
 
+// maxRegs is the maximum number of registers a single function may use.
+const maxRegs = 65535
+
+func (f *fn) failRegs() {
+	offset := f.currentPos()
+	if offset < 0 && f.node != nil {
+		offset = f.node.Start()
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	f.c.failAt(offset, "too many registers in function")
+}
+
 // newReg reserves the next register.
 func (f *fn) newReg() int32 {
+	if f.top >= maxRegs {
+		f.failRegs()
+	}
 	r := f.top
 	f.top++
 	if int(f.top) > f.f.NumRegs {
@@ -1092,6 +1120,9 @@ func (f *fn) newReg() int32 {
 
 // newRegs reserves n consecutive registers and returns the first.
 func (f *fn) newRegs(n int) int32 {
+	if n < 0 || n > maxRegs-int(f.top) {
+		f.failRegs()
+	}
 	r := f.top
 	f.top += int32(n)
 	if int(f.top) > f.f.NumRegs {
@@ -1342,10 +1373,14 @@ func (s *scope) lookup(name string) *binding {
 
 // sortedBinds returns the bindings of s sorted by name.
 func (s *scope) sortedBinds() []*binding {
+	if len(s.sortedBindsCache) == len(s.binds) {
+		return s.sortedBindsCache
+	}
 	bs := slices.Clone(s.binds)
 	slices.SortFunc(bs, func(a, b *binding) int {
 		return strings.Compare(a.name, b.name)
 	})
+	s.sortedBindsCache = bs
 	return bs
 }
 

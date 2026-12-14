@@ -4,6 +4,7 @@
 package compiler_test
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -219,5 +220,25 @@ func TestNumRegsBounded(t *testing.T) {
 				t.Errorf("NumRegs grew with element count: n=5 got %d, n=50 got %d", small, large)
 			}
 		})
+	}
+}
+
+func TestMaxRegsLimit(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("function f() {\n")
+	for i := range 65536 {
+		fmt.Fprintf(&b, "let v%d;\n", i)
+	}
+	b.WriteString("}\n")
+	prog, err := parser.ParseScript(wtf8.String(b.String()), parser.Options{})
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	_, err = compiler.CompileScript(nil, prog, "test.js")
+	if err == nil {
+		t.Fatal("CompileScript succeeded, want error for >65535 registers")
+	}
+	if _, ok := errors.AsType[*compiler.Error](err); !ok {
+		t.Errorf("error = %T (%v), want *compiler.Error", err, err)
 	}
 }
