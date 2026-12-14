@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -29,11 +30,11 @@ func (sp *Space) ErrorOf(v Value) *Error {
 	var msg string
 	if v.IsObject() {
 		if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyStack)); ok && s.IsString() {
-			msg = wtf8.ToValidUTF8(nil, s.String())
+			msg = wtf8.ToValidUTF8(nil, s.ReadString())
 		} else if s, ok := errorStack(v); ok {
 			msg = wtf8.ToValidUTF8(nil, s)
 		} else if s, ok := DiagnosticDataProperty(v.o, sp.Key(KeyMessage)); ok && s.IsString() {
-			msg = wtf8.ToValidUTF8(nil, s.String())
+			msg = wtf8.ToValidUTF8(nil, s.ReadString())
 		} else {
 			msg = "uncaught exception"
 		}
@@ -48,6 +49,7 @@ func (sp *Space) ErrorOf(v Value) *Error {
 
 // ErrorData is the internal state of an error object that has a recorded stack trace.
 type ErrorData struct {
+	mu    sync.Mutex
 	stack wtf8.String
 
 	// pending is set until stack is formatted from name, msg and calls.
@@ -79,6 +81,21 @@ func IsError(v Value) bool {
 	return v.IsObject() && v.o.class == ClassError
 }
 
+func (d *ErrorData) stackString(r *RealmPart) wtf8.String {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.pending {
+		var poller poll.Poller
+		if r != nil {
+			poller = r
+		}
+		d.stack = formatStack(poller, d.name, d.msg, d.calls, MaxStringLength)
+		d.pending = false
+		d.name, d.msg, d.calls = "", "", nil
+	}
+	return d.stack
+}
+
 // errorStack returns the stack trace that agent.RecordStack recorded for the error object v.
 // It reports false when v has no [[ErrorData]] internal slot or no recorded stack trace.
 func errorStack(v Value) (wtf8.String, bool) {
@@ -89,12 +106,7 @@ func errorStack(v Value) (wtf8.String, bool) {
 	if !ok {
 		return "", false
 	}
-	if d.pending {
-		d.stack = formatStack(nil, d.name, d.msg, d.calls, MaxStringLength)
-		d.pending = false
-		d.name, d.msg, d.calls = "", "", nil
-	}
-	return d.stack, true
+	return d.stackString(nil), true
 }
 
 // ErrorStack returns the stack trace that agent.RecordStack recorded for the error object v,
@@ -107,12 +119,7 @@ func (r *RealmPart) ErrorStack(v Value) (wtf8.String, bool) {
 	if !ok {
 		return "", false
 	}
-	if d.pending {
-		d.stack = formatStack(r, d.name, d.msg, d.calls, MaxStringLength)
-		d.pending = false
-		d.name, d.msg, d.calls = "", "", nil
-	}
-	return d.stack, true
+	return d.stackString(r), true
 }
 
 // GoError returns the Go error that v was made from by ExecutionContext.NewGoError, or nil when it was not.

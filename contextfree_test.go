@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -364,5 +365,98 @@ func TestUnusableVMInspection(t *testing.T) {
 	_ = ex.Error()
 	if !errors.Is(ex.Unwrap(), cause) {
 		t.Errorf("script error lost its cause: %v", ex)
+	}
+}
+
+func TestConcurrentValueStringAndScriptError(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+
+	// Build a reversed string via repeated prepends so objReversed is set.
+	revVal, err := runScript(ctx, &vm, "rev.js", `
+		let s = "tail";
+		for (let i = 0; i < 40; i++) {
+			s = "p" + s;
+		}
+		s;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRev := strings.Repeat("p", 40) + "tail"
+
+	// Build an Error whose lazy stack has not been materialized yet.
+	errVal, err := runScript(ctx, &vm, "err.js", `
+		function makeErr() { return new Error("boom"); }
+		makeErr();
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Build an object whose .message is a reversed string.
+	revMsgObj, err := runScript(ctx, &vm, "revmsg.js", `
+		(() => {
+			let s = "end";
+			for (let i = 0; i < 40; i++) {
+				s = "m" + s;
+			}
+			return { message: s };
+		})();
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRevMsg := strings.Repeat("m", 40) + "end"
+
+	// Engine-returned ScriptError from throwing an Error.
+	_, thrownErr := runScript(ctx, &vm, "throw.js", `
+		function boom() { throw new TypeError("kaboom"); }
+		boom();
+	`)
+	thrownSE, ok := errors.AsType[*ekuma.ScriptError](thrownErr)
+	if !ok {
+		t.Fatalf("got %T (%v), want *ekuma.ScriptError", thrownErr, thrownErr)
+	}
+
+	userSE := &ekuma.ScriptError{
+		Value: errVal,
+	}
+	revMsgSE := &ekuma.ScriptError{
+		Value: revMsgObj,
+	}
+
+	const goroutines = 8
+	var userMsgs [goroutines]string
+	var thrownMsgs [goroutines]string
+	var wg sync.WaitGroup
+	wg.Add(goroutines)
+	for i := range goroutines {
+		go func(idx int) {
+			defer wg.Done()
+			if got := revVal.String(); got != wantRev {
+				t.Errorf("revVal.String() = %q, want %q", got, wantRev)
+			}
+			userMsgs[idx] = userSE.Error()
+			if got := revMsgSE.Error(); got != wantRevMsg {
+				t.Errorf("revMsgSE.Error() = %q, want %q", got, wantRevMsg)
+			}
+			thrownMsgs[idx] = thrownSE.Error()
+		}(i)
+	}
+	wg.Wait()
+	if userMsgs[0] == "" {
+		t.Error("userSE.Error() returned empty string")
+	}
+	if thrownMsgs[0] == "" {
+		t.Error("thrownSE.Error() returned empty string")
+	}
+	for i := 1; i < goroutines; i++ {
+		if userMsgs[i] != userMsgs[0] {
+			t.Errorf("userSE.Error() goroutine %d = %q, want %q", i, userMsgs[i], userMsgs[0])
+		}
+		if thrownMsgs[i] != thrownMsgs[0] {
+			t.Errorf("thrownSE.Error() goroutine %d = %q, want %q", i, thrownMsgs[i], thrownMsgs[0])
+		}
 	}
 }

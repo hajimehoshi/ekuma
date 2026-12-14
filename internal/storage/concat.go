@@ -344,12 +344,17 @@ func (o *Object) Unreverse() {
 	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
 		panic("storage: Unreverse on non-string or short-string placeholder")
 	}
+	o.setRawString(o.readReversedString())
+	o.flags &^= objReversed
+	o.ClearBuilder()
+}
+
+// readReversedString returns the contents of the reversed string o in order without mutating o.
+func (o *Object) readReversedString() wtf8.String {
 	var sb StringBuf
 	sb.Grow(len(o.RawString()))
 	writeReversed(&sb, o.RawString())
-	o.setRawString(wtf8.String(sb.String()))
-	o.flags &^= objReversed
-	o.ClearBuilder()
+	return wtf8.String(sb.String())
 }
 
 // sameStrings reports whether the strings a and b have the same contents.

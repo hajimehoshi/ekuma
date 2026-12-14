@@ -533,6 +533,20 @@ func (v Value) stringSlow() wtf8.String {
 	return v.o.String()
 }
 
+// ReadString returns the content of the string value without mutating its object.
+func (v Value) ReadString() wtf8.String {
+	if v.o.flags&objInterned != 0 {
+		return v.o.RawString()
+	}
+	if v.IsShortString() {
+		return v.ShortText()
+	}
+	if v.o.flags&objReversed != 0 {
+		return v.o.readReversedString()
+	}
+	return v.o.RawString()
+}
+
 // RawString returns the WTF-8 bytes of the string v, in reverse order when [objReversed] is set.
 // v must be a string.
 func (v Value) RawString() wtf8.String {
