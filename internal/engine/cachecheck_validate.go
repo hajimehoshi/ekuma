@@ -246,6 +246,155 @@ func (cx *ExecutionContext) checkReturnedProperty(c *storage.FuncProto, this sto
 	cx.contextOf(c.Realm()).checkEntryRead(c, 1, this, this.RawObject(), c.Keys()[get.C], e)
 }
 
+func (cx *ExecutionContext) checkLeafBasic(c *storage.FuncProto, f *storage.Object) {
+	if !c.InlineFrames() || c.IsGenerator() || c.IsAsync() || f.Fn() == nil || f.Fn().IsClassConstructor() || c.Realm() != cx.realmPart {
+		panic(validationFailure(c, 0, "leaf shortcut called on ineligible function"))
+	}
+}
+
+func (cx *ExecutionContext) checkLeafParamProp(c *storage.FuncProto, f *storage.Object, pv storage.Value, po *storage.Object, e *storage.CacheEntry) {
+	cx.checkLeafBasic(c, f)
+	get := c.Code()[0]
+	if get.Op != bytecode.OpGetProp {
+		panic(validationFailure(c, 0, "leaf param prop does not start with OpGetProp"))
+	}
+	cx.contextOf(c.Realm()).checkEntryRead(c, 0, pv, po, c.Keys()[get.C], e)
+}
+
+func (cx *ExecutionContext) checkLeafParamInstanceof(c *storage.FuncProto, f *storage.Object, arg storage.Value, co *storage.Object, r bool) {
+	cx.checkLeafBasic(c, f)
+	rcx := cx.contextOf(c.Realm())
+	rcx.checkGlobalHit(c, 0, c.Keys()[c.Code()[0].B], c.LeafGlobal(), false)
+	rcx.checkInstanceofHit(c, 1, arg, co, c.LeafCache().Slot(), r)
+}
+
+func (cx *ExecutionContext) checkLeafThisPropLength(c *storage.FuncProto, f *storage.Object, tv storage.Value, to *storage.Object, e *storage.CacheEntry, ao *storage.Object) {
+	cx.checkLeafBasic(c, f)
+	rcx := cx.contextOf(c.Realm())
+	rcx.checkEntryRead(c, 1, tv, to, c.Keys()[c.Code()[1].C], e)
+	rcx.checkLengthHit(c, 2, storage.RawObjectValue(ao), float64(ao.Length()))
+}
+
+func (cx *ExecutionContext) checkLeafThisPropIndex(c *storage.FuncProto, f *storage.Object, tv storage.Value, to *storage.Object, e *storage.CacheEntry) {
+	cx.checkLeafBasic(c, f)
+	cx.contextOf(c.Realm()).checkEntryRead(c, 1, tv, to, c.Keys()[c.Code()[1].C], e)
+}
+
+func (cx *ExecutionContext) checkLeafThisPropSetGlobal(c *storage.FuncProto, f *storage.Object, tv storage.Value, to *storage.Object, e *storage.CacheEntry) {
+	cx.checkLeafBasic(c, f)
+	rcx := cx.contextOf(c.Realm())
+	rcx.checkGlobalHit(c, 1, c.Keys()[c.Code()[1].B], c.LeafGlobal(), false)
+	rcx.checkStoreHit(c, 2, tv, c.Keys()[c.Code()[2].B], to, e.Slot())
+}
+
+func (cx *ExecutionContext) checkLeafThisPropBitGlobal(c *storage.FuncProto, f *storage.Object, tv storage.Value, to *storage.Object, e, e2 *storage.CacheEntry) {
+	cx.checkLeafBasic(c, f)
+	rcx := cx.contextOf(c.Realm())
+	rcx.checkEntryRead(c, 1, tv, to, c.Keys()[c.Code()[1].C], e)
+	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.LeafGlobal(), false)
+	rcx.checkStoreHit(c, 4, tv, c.Keys()[c.Code()[4].B], to, e2.Slot())
+}
+
+func (cx *ExecutionContext) checkLeafThisPropSetConst(c *storage.FuncProto, f *storage.Object, tv storage.Value, to *storage.Object, e *storage.CacheEntry) {
+	cx.checkLeafBasic(c, f)
+	cx.contextOf(c.Realm()).checkStoreHit(c, 2, tv, c.Keys()[c.Code()[2].B], to, e.Slot())
+}
+
+func (cx *ExecutionContext) checkLeafThisPropBitOrEqGlobal(c *storage.FuncProto, f *storage.Object, tv storage.Value, to *storage.Object, e *storage.CacheEntry) {
+	cx.checkLeafBasic(c, f)
+	rcx := cx.contextOf(c.Realm())
+	rcx.checkEntryRead(c, 1, tv, to, c.Keys()[c.Code()[1].C], e)
+	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.LeafGlobal(), false)
+	rcx.checkGlobalHit(c, 8, c.Keys()[c.Code()[8].B], c.LeafGlobal2(), false)
+}
+
+func (cx *ExecutionContext) checkLeafThisPropCmpGlobalProp(c *storage.FuncProto, f *storage.Object, tv storage.Value, to *storage.Object, e1 *storage.CacheEntry, gv storage.Value, goObj *storage.Object, e2 *storage.CacheEntry) {
+	cx.checkLeafBasic(c, f)
+	rcx := cx.contextOf(c.Realm())
+	rcx.checkEntryRead(c, 1, tv, to, c.Keys()[c.Code()[1].C], e1)
+	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.LeafGlobal(), false)
+	rcx.checkEntryRead(c, 3, gv, goObj, c.Keys()[c.Code()[3].C], e2)
+}
+
+func (cx *ExecutionContext) checkLeafThisPropSelect(c *storage.FuncProto, f *storage.Object, tv storage.Value, to *storage.Object, e1 *storage.CacheEntry, gv storage.Value, goObj *storage.Object, e2 *storage.CacheEntry, eq bool, e3 *storage.CacheEntry) {
+	cx.checkLeafBasic(c, f)
+	rcx := cx.contextOf(c.Realm())
+	rcx.checkEntryRead(c, 1, tv, to, c.Keys()[c.Code()[1].C], e1)
+	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.LeafGlobal(), false)
+	rcx.checkEntryRead(c, 3, gv, goObj, c.Keys()[c.Code()[3].C], e2)
+	selPC := 7
+	if eq {
+		selPC = 5
+	}
+	rcx.checkEntryRead(c, selPC, tv, to, c.Keys()[c.Code()[selPC].C], e3)
+}
+
+// checkSimpleCtorInstance validates that constructing inst via the SimpleCtor shortcut on fnCode
+// matches creating an empty ordinary instance with root/proto and assigning each field in order.
+func (cx *ExecutionContext) checkSimpleCtorInstance(fp *storage.FuncProto, pc int, fnCode *storage.FuncProto, f *storage.Object, root *storage.Shape, proto *storage.Object, finalShape *storage.Shape, inst *storage.Object) {
+	if f.Fn() == nil || f.Fn().HasFields() {
+		panic(validationFailure(fp, pc, "SimpleCtor shortcut used on constructor with class fields"))
+	}
+	cx.checkInstanceShape(fp, pc, proto, fnCode.Realm(), root)
+	sc := fnCode.SimpleCtor()
+	if sc == nil {
+		panic(validationFailure(fp, pc, "SimpleCtor shortcut used without SimpleCtor metadata"))
+	}
+	s := root
+	for i := range sc.FieldCount() {
+		k := sc.FieldKey(i)
+		p := cx.PeekFrom(proto, k)
+		inherited := p.Kind() == peekData && p.Prop().Flags()&storage.FlagWritable != 0
+		if p.Kind() != peekMiss && !inherited {
+			panic(cx.cacheFailure(fp, pc, "the SimpleCtor prototype check", k, "writable or absent on prototype", p.String()))
+		}
+		next := s.With(k, storage.FlagsData)
+		if next.Private() || !s.IsAddedDataShape(k, next) {
+			panic(cx.cacheFailure(fp, pc, "the SimpleCtor shape chain", k, "added data shape", "mismatch"))
+		}
+		s = next
+	}
+	if s != finalShape || inst.Shape() != finalShape {
+		panic(validationFailure(fp, pc, "SimpleCtor final shape mismatch"))
+	}
+	if inst.SlotCount() != sc.FieldCount() {
+		panic(validationFailure(fp, pc, fmt.Sprintf("SimpleCtor instance has %d slots, want %d", inst.SlotCount(), sc.FieldCount())))
+	}
+}
+
+// checkForwardCtor validates the prototype method and Function.prototype.apply resolution of fc,
+// and when inst is non-nil validates the constructed SimpleCtor instance.
+func (cx *ExecutionContext) checkForwardCtor(fp *storage.FuncProto, pc int, fnCode *storage.FuncProto, root *storage.Shape, proto, applyFn, target *storage.Object, finalShape *storage.Shape, inst *storage.Object) {
+	fc := fnCode.ForwardCtor()
+	if fc == nil {
+		panic(validationFailure(fp, pc, "ForwardCtor shortcut used without ForwardCtor metadata"))
+	}
+	cx.checkInstanceShape(fp, pc, proto, fnCode.Realm(), root)
+	if pm := cx.PeekFrom(proto, fc.MethodKey()); pm.Kind() != peekData || pm.Slot().RawObject() != target {
+		panic(cx.cacheFailure(fp, pc, "the ForwardCtor method cache", fc.MethodKey(), fmt.Sprintf("target %p", target), pm.String()))
+	}
+	if pa := cx.PeekFrom(target, fc.ApplyKey()); pa.Kind() != peekData || pa.Slot().RawObject() != applyFn {
+		panic(cx.cacheFailure(fp, pc, "the ForwardCtor apply cache", fc.ApplyKey(), fmt.Sprintf("apply %p", applyFn), pa.String()))
+	}
+	if inst != nil {
+		cx.checkSimpleCtorInstance(fp, pc, target.Fn().Code(), target, root, proto, finalShape, inst)
+	}
+}
+
+// checkSimpleNewWrapper validates the global lookup, constructor prototype lookup, instance root
+// shape, and SimpleCtor instance construction performed by the SimpleNewWrapper shortcut.
+func (cx *ExecutionContext) checkSimpleNewWrapper(c *storage.FuncProto, ctor, proto *storage.Object, fnCode *storage.FuncProto, root, finalShape *storage.Shape, inst *storage.Object) {
+	nw := c.SimpleNewWrapper()
+	if nw == nil {
+		panic(validationFailure(c, 0, "SimpleNewWrapper shortcut used without metadata"))
+	}
+	rcx := cx.contextOf(c.Realm())
+	rcx.checkGlobalHit(c, 0, c.Keys()[c.Code()[0].B], nw.Global(), false)
+	newPC := 1 + len(nw.Params())
+	rcx.checkReadHit(c, newPC, storage.RawObjectValue(ctor), cx.Key(storage.KeyPrototype), ctor.Raw().SlotRef(int(nw.Site().Slot())))
+	rcx.checkSimpleCtorInstance(c, newPC, fnCode, ctor, root, proto, finalShape, inst)
+}
+
 const peekAccessor = storage.PeekAccessor
 
 const peekData = storage.PeekData

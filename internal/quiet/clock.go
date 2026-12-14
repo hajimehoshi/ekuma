@@ -24,19 +24,26 @@ func ClampSystemTime(t time.Time) time.Time {
 
 const maxTimeMillis = 8.64e15
 
+// NowEpochMilliseconds returns the current system time clamped to the range of time values,
+// in milliseconds since the Unix epoch.
+func NowEpochMilliseconds() float64 {
+	ms := time.Now().UnixMilli()
+	if ms > maxTimeMillis {
+		return maxTimeMillis
+	}
+	if ms < -maxTimeMillis {
+		return -maxTimeMillis
+	}
+	return float64(ms)
+}
+
 // systemUTCEpochMilliseconds is agent.SystemUTCEpochMilliseconds without a host clock. It
 // reports false with one.
 func (q Context) systemUTCEpochMilliseconds() (float64, bool) {
 	if q.realm.HasHostClock() {
 		return 0, false
 	}
-	ms := time.Now().UnixMilli()
-	if ms > maxTimeMillis {
-		ms = maxTimeMillis
-	} else if ms < -maxTimeMillis {
-		ms = -maxTimeMillis
-	}
-	return float64(ms), true
+	return NowEpochMilliseconds(), true
 }
 
 func EpochMilliseconds(t time.Time) float64 {

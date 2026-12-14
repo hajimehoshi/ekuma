@@ -62,9 +62,11 @@ type simpleCtor struct {
 	cachedEpoch uint32
 }
 
-func (sc *simpleCtor) CachedRoot() *Shape  { return sc.cachedRoot }
-func (sc *simpleCtor) CachedOut() *Shape   { return sc.cachedOut }
-func (sc *simpleCtor) CachedEpoch() uint32 { return sc.cachedEpoch }
+func (sc *simpleCtor) CachedRoot() *Shape     { return sc.cachedRoot }
+func (sc *simpleCtor) CachedOut() *Shape      { return sc.cachedOut }
+func (sc *simpleCtor) CachedEpoch() uint32    { return sc.cachedEpoch }
+func (sc *simpleCtor) FieldCount() int        { return len(sc.fields) }
+func (sc *simpleCtor) FieldKey(i int) *Object { return sc.fields[i].key }
 
 func newSimpleCtor(fields []ctorField) *simpleCtor {
 	sc := &simpleCtor{fields: fields}
@@ -126,6 +128,9 @@ type forwardCtor struct {
 	entryCount int
 	nextSlot   int
 }
+
+func (fc *forwardCtor) MethodKey() *Object { return fc.methodKey }
+func (fc *forwardCtor) ApplyKey() *Object  { return fc.applyKey }
 
 // FuncProto is the compiled code of a function in the form the interpreter runs,
 // shared by all closures made from it.

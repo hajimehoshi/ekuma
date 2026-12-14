@@ -6,11 +6,11 @@ package engine
 import (
 	"math"
 	"slices"
-	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/quiet"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/storage"
 )
@@ -27,6 +27,9 @@ func stringToNumberFast(poller poll.Poller, v storage.Value) float64 {
 // execQuiet continues an eligible frame after a non-reentering operation succeeds.
 // It returns the PC of the first instruction it leaves to regular dispatch.
 func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, regs []storage.Value) int {
+	if ag.execTier == execTierSlow {
+		return pc
+	}
 	curFr := &ag.frames[len(ag.frames)-1]
 	code := fp.Code()
 	for {
@@ -149,14 +152,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					f := value.RawObject()
 					argc := int(n.C)
 					if argc == 0 && f != nil && !ag.Interrupted() && f == cx.realm.Intrinsic(storage.IntrinsicDateNow) && !cx.realmPart.HasHostClock() {
-						const maxTimeMillis = 8.64e15
-						ms := time.Now().UnixMilli()
-						if ms > maxTimeMillis {
-							ms = maxTimeMillis
-						} else if ms < -maxTimeMillis {
-							ms = -maxTimeMillis
-						}
-						storage.SetNumber(&regs[n.A], float64(ms))
+						storage.SetNumber(&regs[n.A], quiet.NowEpochMilliseconds())
 						pc++
 						continue
 					}
@@ -319,13 +315,11 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 				n := &code[pc]
 				if n.B == i.A {
 					if z := regs[n.C]; z.IsNumber() {
-						storage.SetNumber(&regs[i.A], prod)
 						storage.SetNumber(&regs[n.A], prod+z.Number())
 						pc++
 						continue
 					}
 				} else if z := regs[n.B]; z.IsNumber() {
-					storage.SetNumber(&regs[i.A], prod)
 					storage.SetNumber(&regs[n.A], z.Number()+prod)
 					pc++
 					continue
@@ -348,7 +342,6 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 					prod := float64(x.Number() * y.Number())
 					n := &code[pc]
 					if z := regs[n.B]; z.IsNumber() {
-						storage.SetNumber(&regs[i.A], prod)
 						storage.SetNumber(&regs[n.A], z.Number()-prod)
 						pc++
 						continue
@@ -361,7 +354,6 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *storage.FuncProto, pc int, 
 						n := &code[pc]
 						if z := regs[n.B]; z.IsBigInt64() {
 							if diff, ok := storage.Sub64(z.BigInt64Value(), prod.BigInt64Value()); ok {
-								regs[i.A] = prod
 								storage.SetBigInt64(&regs[n.A], diff)
 								pc++
 								continue

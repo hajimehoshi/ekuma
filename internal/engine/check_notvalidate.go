@@ -86,6 +86,47 @@ func (cx *ExecutionContext) checkInstanceShape(*storage.FuncProto, int, *storage
 func (cx *ExecutionContext) checkReturnedProperty(*storage.FuncProto, storage.Value, *storage.CacheEntry) {
 }
 
+func (cx *ExecutionContext) checkLeafBasic(*storage.FuncProto, *storage.Object) {}
+
+func (cx *ExecutionContext) checkLeafParamProp(*storage.FuncProto, *storage.Object, storage.Value, *storage.Object, *storage.CacheEntry) {
+}
+
+func (cx *ExecutionContext) checkLeafParamInstanceof(*storage.FuncProto, *storage.Object, storage.Value, *storage.Object, bool) {
+}
+
+func (cx *ExecutionContext) checkLeafThisPropLength(*storage.FuncProto, *storage.Object, storage.Value, *storage.Object, *storage.CacheEntry, *storage.Object) {
+}
+
+func (cx *ExecutionContext) checkLeafThisPropIndex(*storage.FuncProto, *storage.Object, storage.Value, *storage.Object, *storage.CacheEntry) {
+}
+
+func (cx *ExecutionContext) checkLeafThisPropSetGlobal(*storage.FuncProto, *storage.Object, storage.Value, *storage.Object, *storage.CacheEntry) {
+}
+
+func (cx *ExecutionContext) checkLeafThisPropBitGlobal(*storage.FuncProto, *storage.Object, storage.Value, *storage.Object, *storage.CacheEntry, *storage.CacheEntry) {
+}
+
+func (cx *ExecutionContext) checkLeafThisPropSetConst(*storage.FuncProto, *storage.Object, storage.Value, *storage.Object, *storage.CacheEntry) {
+}
+
+func (cx *ExecutionContext) checkLeafThisPropBitOrEqGlobal(*storage.FuncProto, *storage.Object, storage.Value, *storage.Object, *storage.CacheEntry) {
+}
+
+func (cx *ExecutionContext) checkLeafThisPropCmpGlobalProp(*storage.FuncProto, *storage.Object, storage.Value, *storage.Object, *storage.CacheEntry, storage.Value, *storage.Object, *storage.CacheEntry) {
+}
+
+func (cx *ExecutionContext) checkLeafThisPropSelect(*storage.FuncProto, *storage.Object, storage.Value, *storage.Object, *storage.CacheEntry, storage.Value, *storage.Object, *storage.CacheEntry, bool, *storage.CacheEntry) {
+}
+
+func (cx *ExecutionContext) checkSimpleCtorInstance(*storage.FuncProto, int, *storage.FuncProto, *storage.Object, *storage.Shape, *storage.Object, *storage.Shape, *storage.Object) {
+}
+
+func (cx *ExecutionContext) checkForwardCtor(*storage.FuncProto, int, *storage.FuncProto, *storage.Shape, *storage.Object, *storage.Object, *storage.Object, *storage.Shape, *storage.Object) {
+}
+
+func (cx *ExecutionContext) checkSimpleNewWrapper(*storage.FuncProto, *storage.Object, *storage.Object, *storage.FuncProto, *storage.Shape, *storage.Shape, *storage.Object) {
+}
+
 func (cx *ExecutionContext) checkAppend(*storage.Object) {}
 
 func (cx *ExecutionContext) checkObjectAppend(*storage.Object) {}

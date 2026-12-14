@@ -25,6 +25,13 @@ func newDiffContext(tb testing.TB) *engine.ExecutionContext {
 	return cx
 }
 
+func newDiffContextTier(tb testing.TB, tier uint8) *engine.ExecutionContext {
+	tb.Helper()
+	cx := newDiffContext(tb)
+	engine.SetExecTier(cx, tier)
+	return cx
+}
+
 // snapshotOutcome converts the result or error of evaluating a script in cx into a canonical
 // string comparing primitive types, -0 vs +0, NaN, array holes, TypedArray elements, plain object
 // properties, and thrown JS error types.
@@ -169,24 +176,30 @@ func snapshotValue(cx *engine.ExecutionContext, v storage.Value, seen map[*stora
 	return b.String()
 }
 
-func assertFusionDiff(tb testing.TB, cxFast, cxRef *engine.ExecutionContext, src string) {
+func assertFusionDiff(tb testing.TB, cxFast, cxQuiet, cxRef *engine.ExecutionContext, src string) {
 	tb.Helper()
 	u, err := engine.ParseUnboundScript(nil, "fusion_diff.js", src)
 	if err != nil {
 		tb.Fatalf("ParseUnboundScript failed: %v\nsource:\n%s", err, src)
 	}
 	fastScript := cxFast.BindScript(u)
+	quietScript := cxQuiet.BindScript(u)
 	refScript, err := engine.BindUnfusedScript(cxRef, u)
 	if err != nil {
 		tb.Fatalf("BindUnfusedScript failed: %v\nsource:\n%s", err, src)
 	}
 	fastVal, _, fastErr := fastScript.ScriptEvaluation()
+	quietVal, _, quietErr := quietScript.ScriptEvaluation()
 	refVal, _, refErr := refScript.ScriptEvaluation()
 
 	gotFast := snapshotOutcome(cxFast, fastVal, fastErr)
+	gotQuiet := snapshotOutcome(cxQuiet, quietVal, quietErr)
 	gotRef := snapshotOutcome(cxRef, refVal, refErr)
 	if gotFast != gotRef {
-		tb.Fatalf("fast vs unfused mismatch:\n  fast: %s\n  ref:  %s\nsource:\n%s", gotFast, gotRef, src)
+		tb.Errorf("fast vs slow-unfused mismatch:\n  fast: %s\n  ref:  %s\nsource:\n%s", gotFast, gotRef, src)
+	}
+	if gotQuiet != gotRef {
+		tb.Errorf("quiet vs slow-unfused mismatch:\n  quiet: %s\n  ref:   %s\nsource:\n%s", gotQuiet, gotRef, src)
 	}
 }
 
@@ -611,13 +624,264 @@ func TestFusionDifferential(t *testing.T) {
 				return out;
 			})()`,
 		},
+		{
+			name: "OpGetLength_AllKinds_And_ICs",
+			src: `(function() {
+				function getLen(x) { return x.length; }
+				const arr = [1, 2, 3, 4];
+				const ascii = "hello";
+				const nonAscii = "héllo\u{1F600}";
+				const i32 = new Int32Array(7);
+				const u8 = new Uint8Array(11);
+				const shapes = [
+					{ length: 10 },
+					{ a: 1, length: 20 },
+					{ b: 1, length: 30 },
+					{ c: 1, length: 40 },
+					{ d: 1, length: 50 },
+					{ e: 1, length: 60 },
+					{ f: 1, length: 70 },
+					{ g: 1, length: 80 },
+					{ h: 1, length: 90 },
+					{ i: 1, length: 100 },
+				];
+				const withGetter = { get length() { return 777; } };
+				const out = [];
+				for (let iter = 0; iter < 3; iter++) {
+					out.push(getLen(arr), getLen(ascii), getLen(nonAscii), getLen(i32), getLen(u8), getLen(withGetter));
+					for (const s of shapes) {
+						out.push(getLen(s));
+					}
+				}
+				return out;
+			})()`,
+		},
+		{
+			name: "OpMulAdd_OpMulSub_Coercion_SideEffects",
+			src: `(function() {
+				function mulAdd(a, b, c) { return a * b + c; }
+				function mulAddRight(a, b, c) { return c + a * b; }
+				function mulSub(a, b, c) { return c - a * b; }
+				const log = [];
+				const mk = (tag, val) => ({ valueOf() { log.push(tag); return val; } });
+				const out = [];
+				for (let i = 0; i < 3; i++) {
+					out.push(mulAdd(mk("a", 2), mk("b", 3), mk("c", 4)));
+					out.push(mulAddRight(mk("d", 5), mk("e", 6), mk("f", 7)));
+					out.push(mulSub(mk("g", 2), mk("h", 4), mk("i", 20)));
+					out.push(mulAdd(2, 3, "x"));
+					out.push(mulAdd(100000000000000000000n, 3n, 5n));
+					out.push(mulSub(100000000000000000000n, 2n, 500000000000000000000n));
+				}
+				return [out, log];
+			})()`,
+		},
+		{
+			name: "ReturnedProperty_Own_Proto_Overflow",
+			src: `(function() {
+				function getX() { return this.x; }
+				const proto = { x: 42 };
+				const inherited = Object.create(proto);
+				const ownObjs = [
+					{ x: 1 },
+					{ a: 0, x: 2 },
+					{ b: 0, x: 3 },
+					{ c: 0, x: 4 },
+					{ d: 0, x: 5 },
+					{ e: 0, x: 6 },
+					{ f: 0, x: 7 },
+					{ g: 0, x: 8 },
+					{ h: 0, x: 9 },
+					{ i: 0, x: 10 },
+				];
+				const out = [];
+				for (let iter = 0; iter < 3; iter++) {
+					out.push(getX.call(inherited));
+					for (const o of ownObjs) {
+						out.push(getX.call(o));
+					}
+				}
+				// Mutate prototype to invalidate ProtoEpoch.
+				proto.x = 99;
+				out.push(getX.call(inherited));
+				Object.defineProperty(proto, "x", { get() { return 123; } });
+				out.push(getX.call(inherited));
+				return out;
+			})()`,
+		},
+		{
+			name: "LeafKind_AllVariants",
+			src: `(function() {
+				let counter = 10;
+				globalThis.__leafG1 = 3;
+				globalThis.__leafG2 = 16;
+				globalThis.__leafObj = { limit: 7 };
+				function retConst() { return 42; }
+				function retParam(a, b) { return b; }
+				function stepUp() { counter += 2; }
+				function addNum(a, b) { return a + b; }
+				function subNum(a, b) { return a - b; }
+				function mulNum(a, b) { return a * b; }
+				function paramProp(o) { return o.v; }
+				function isArr(x) { return x instanceof Array; }
+				function thisPropLen() { return this.items.length; }
+				function thisPropIdx(i) { return this.items[i]; }
+				function thisPropSetG() { this.flag = __leafG1; }
+				function thisPropBitG() { this.bits = this.bits | __leafG1; }
+				function thisPropSetC() { this.tag = 55; }
+				function thisPropBitOrEq() { return (this.bits & __leafG1) !== 0 || this.bits === __leafG2; }
+				function thisPropCmpG() { return this.val === __leafObj.limit; }
+				function thisPropSel() { return this.val === __leafObj.limit ? this.left : this.right; }
+
+				const proto = { v: 99 };
+				const inh = Object.create(proto);
+				const recv = {
+					items: [10, "twenty", 30],
+					flag: 0,
+					bits: 4,
+					tag: 0,
+					val: 7,
+					left: "L",
+					right: "R",
+				};
+				const out = [];
+				for (let iter = 0; iter < 4; iter++) {
+					stepUp();
+					thisPropSetG.call(recv);
+					thisPropBitG.call(recv);
+					thisPropSetC.call(recv);
+					out.push(
+						retConst(),
+						retParam(1, 2),
+						retParam(1),
+						counter,
+						addNum(3, 4),
+						subNum(10, 3),
+						mulNum(6, 7),
+						paramProp({ v: iter }),
+						paramProp(inh),
+						isArr([1]),
+						isArr({}),
+						thisPropLen.call(recv),
+						thisPropIdx.call(recv, 1),
+						recv.flag,
+						recv.bits,
+						recv.tag,
+						thisPropBitOrEq.call(recv),
+						thisPropCmpG.call(recv),
+						thisPropSel.call(recv)
+					);
+					recv.val = iter;
+				}
+				return out;
+			})()`,
+		},
+		{
+			name: "SimpleCtor_ForwardCtor_SimpleNewWrapper_AfterSimpleNew",
+			src: `(function() {
+				function Vec(x, y) { this.x = x; this.y = y; }
+				globalThis.__DiffVec = Vec;
+				function makeVec(a, b) { return new __DiffVec(a, b); }
+				function makeVecSwap(a, b) { return new __DiffVec(b, a); }
+				function Box(a, b) { this.a = a; this.b = b; }
+				function Fwd() { this.init.apply(this, arguments); }
+				Fwd.prototype.init = function(x, y) { this.x = x; this.y = y; };
+				function chainNew(x, y) {
+					return new Box(new Vec(x, y), new Fwd(y, x));
+				}
+				const out = [];
+				for (let i = 0; i < 4; i++) {
+					out.push(makeVec(i, i + 1), makeVec(i), makeVecSwap(i, i + 2), chainNew(i, i * 2));
+				}
+				// Prototype setter invalidates SimpleCtor fast path.
+				let setCalls = 0;
+				Object.defineProperty(Vec.prototype, "x", {
+					set(v) { setCalls += v; },
+					configurable: true,
+				});
+				out.push(makeVec(5, 6), chainNew(3, 4), setCalls);
+				delete Vec.prototype.x;
+				out.push(makeVec(7, 8));
+				return out;
+			})()`,
+		},
+		{
+			name: "DateNow_QuietFastPath",
+			src: `(function() {
+				const out = [];
+				let prev = Date.now();
+				for (let i = 0; i < 4; i++) {
+					const t = Date.now();
+					out.push(typeof t === "number", Number.isInteger(t), t > 0, t <= 8.64e15, t >= prev);
+					prev = t;
+				}
+				return out;
+			})()`,
+		},
+		{
+			name: "Closures_TryCatchFinally_Generators_TailCalls_Jumps",
+			src: `(function() {
+				"use strict";
+				function makeCounter(start) {
+					let n = start;
+					return {
+						inc(d) { n += d; return n; },
+						get() { return n; },
+					};
+				}
+				function* gen(limit) {
+					for (let i = 0; i < limit; i++) {
+						yield i * 2;
+					}
+					return limit;
+				}
+				function tailSum(n, acc) {
+					if (n === 0) return acc;
+					return tailSum(n - 1, acc + n);
+				}
+				function jumps(v) {
+					const a = v ?? "nullish";
+					const b = v === undefined ? "undef" : "def";
+					const c = v === null ? "null" : (v === true ? "true" : (v === false ? "false" : "other"));
+					const d = v === 3 ? "three" : (v !== 2.5 ? "not2.5" : "2.5");
+					return [a, b, c, d];
+				}
+				function withFinally(throwIt) {
+					const log = [];
+					try {
+						log.push("try");
+						if (throwIt) throw new RangeError("boom");
+						return ["ok", log];
+					} catch (e) {
+						log.push(e.name);
+						return ["caught", log];
+					} finally {
+						log.push("finally");
+					}
+				}
+				const c = makeCounter(5);
+				const g = gen(3);
+				const gOut = [];
+				for (let step = g.next(); !step.done; step = g.next()) {
+					gOut.push(step.value);
+				}
+				return [
+					c.inc(3), c.inc(4), c.get(),
+					gOut,
+					tailSum(20, 0),
+					jumps(undefined), jumps(null), jumps(true), jumps(false), jumps(3), jumps(2.5), jumps(0),
+					withFinally(false), withFinally(true),
+				];
+			})()`,
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cxFast := newDiffContext(t)
-			cxRef := newDiffContext(t)
-			assertFusionDiff(t, cxFast, cxRef, tc.src)
+			cxFast := newDiffContextTier(t, engine.ExecTierDefault)
+			cxQuiet := newDiffContextTier(t, engine.ExecTierQuiet)
+			cxRef := newDiffContextTier(t, engine.ExecTierSlow)
+			assertFusionDiff(t, cxFast, cxQuiet, cxRef, tc.src)
 		})
 	}
 }
@@ -865,9 +1129,10 @@ func buildFuzzedFusionProgram(data []byte) string {
 }
 
 func TestOpIncUpvalLoopDstWrite(t *testing.T) {
-	cxFast := newDiffContext(t)
-	cxRef := newDiffContext(t)
-	assertFusionDiff(t, cxFast, cxRef, `(function() {
+	cxFast := newDiffContextTier(t, engine.ExecTierDefault)
+	cxQuiet := newDiffContextTier(t, engine.ExecTierQuiet)
+	cxRef := newDiffContextTier(t, engine.ExecTierSlow)
+	assertFusionDiff(t, cxFast, cxQuiet, cxRef, `(function() {
 		let limit = 5;
 		function runLt() {
 			let i = 0;
@@ -911,14 +1176,15 @@ func FuzzFusionDifferential(f *testing.F) {
 		f.Add(s)
 	}
 
-	cxFast := newDiffContext(f)
-	cxRef := newDiffContext(f)
+	cxFast := newDiffContextTier(f, engine.ExecTierDefault)
+	cxQuiet := newDiffContextTier(f, engine.ExecTierQuiet)
+	cxRef := newDiffContextTier(f, engine.ExecTierSlow)
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if len(data) > 64 {
 			data = data[:64]
 		}
 		src := buildFuzzedFusionProgram(data)
-		assertFusionDiff(t, cxFast, cxRef, src)
+		assertFusionDiff(t, cxFast, cxQuiet, cxRef, src)
 	})
 }

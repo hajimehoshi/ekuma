@@ -810,3 +810,15 @@ func StackState(cx *ExecutionContext) (stackLen, stackHigh int) {
 func FrameCaps(cx *ExecutionContext) (framesCap, nativesCap int) {
 	return cap(cx.frames), cap(cx.natives)
 }
+
+// Execution tier constants for differential testing.
+const (
+	ExecTierDefault = execTierDefault
+	ExecTierQuiet   = execTierQuiet
+	ExecTierSlow    = execTierSlow
+)
+
+// SetExecTier sets the interpreter dispatch tier of cx's agent.
+func SetExecTier(cx *ExecutionContext, tier uint8) {
+	cx.execTier = tier
+}

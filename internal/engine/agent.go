@@ -347,6 +347,9 @@ type agent struct {
 	// waiter expiration, rejection report, or finalization cleanup.
 	jobsRan bool
 
+	// execTier selects the interpreter dispatch tier for testing.
+	execTier uint8
+
 	// awaiting reports whether AwaitJobs is active.
 	awaiting bool
 
