@@ -1,7 +1,18 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
-// Package bytecode defines the instructions that the compiler emits and the interpreter executes.
+// Package bytecode defines the register-based instruction set that internal/compiler emits and
+// internal/engine executes, along with function, module, exception handler, and liveness metadata.
+//
+// Key invariants:
+//   - Each [Instr] is a fixed 16-byte word carrying an [Opcode], fusion hints ([Instr.FuseNext],
+//     [Instr.FuseCompound]), per-instruction [InstrFlags] (such as [FlagStrict]), and three int32
+//     operands (A, B, C). Instructions needing additional operands are followed by an [OpExtra] word.
+//   - [Opcode.Operands] describes register reads, writes, and operand kinds as data for analysis,
+//     disassembly, and validation.
+//   - [TrimClear] computes the minimal register prefix that must be cleared on frame entry to
+//     prevent observing stale registers from reused call windows.
+//   - Static bytecode verification ([Validate]) is exercised under the ekumavalidate build tag.
 package bytecode
 
 import (
@@ -162,8 +173,8 @@ const (
 	OpPostDec         // a = b converted to a number or BigInt, then b = a - 1
 	OpIncGetIndex     // like [OpInc], followed by an [OpGetIndex] with the key a, which it may run too
 	OpPostIncGetIndex // like [OpPostInc], followed by an [OpGetIndex] with the key a, which it may run too
-	OpToString        // a = b converted to a string; when c > 0 and b is not a string, first check the c strings before a against MaxStringLength, which [Operands.Reads] leaves out
-	OpToAddString     // a = "" + b; when c > 0 and b is not a string, first check the c strings before a against MaxStringLength, which [Operands.Reads] leaves out
+	OpToString        // a = b converted to a string; when c > 0 and b is not a string, first check the c strings before a against MaxStringLength, which [operands.Reads] leaves out
+	OpToAddString     // a = "" + b; when c > 0 and b is not a string, first check the c strings before a against MaxStringLength, which [operands.Reads] leaves out
 	OpConcat          // a = the concatenation of the c strings from b on
 	OpCheckConcat     // throw a RangeError when the concatenation of the c strings from b on exceeds MaxStringLength
 	OpAppend          // a = a + b. The next OpAppend to a may extend the string that it leaves there in place, so any other read of a must follow an [OpSeal] of a
@@ -227,7 +238,7 @@ const (
 
 	// Calls. The callee is in b and the this value in b+1. The result goes to a, which may be b,
 	// once the call returns: a call that throws leaves a as it is. The frame of the callee can
-	// start at b+2, so a call can overwrite every register from there on; [Operands.Writes]
+	// start at b+2, so a call can overwrite every register from there on; [operands.Writes]
 	// says which calls can.
 	OpCall           // a = b(this b+1, args b+2...), c arguments
 	OpCallUndef      // like [OpCall], with the this value undefined instead of b+1
@@ -328,7 +339,7 @@ const (
 	OpIterReturn      // a, a+1 = the result of calling the return method of the iterator b without arguments and true, or undefined and false when there is none; b becomes undefined
 	OpIterCheckResult // throw a TypeError when the iterator result a is not an object
 	OpIterResultValue // a = the value of the iterator result b; jump to c when it is done
-	OpIterNextPair    // step b, b+1 when it yields a pair, writing its elements to a, x.a and jumping to c when destructuring is plain; otherwise write the pair as the value of the following OpIterNext, a write that [Operands.Writes] leaves out, and skip it, or leave it to step the iterator; b becomes undefined when the iterator is done
+	OpIterNextPair    // step b, b+1 when it yields a pair, writing its elements to a, x.a and jumping to c when destructuring is plain; otherwise write the pair as the value of the following OpIterNext, a write that [operands.Writes] leaves out, and skip it, or leave it to step the iterator; b becomes undefined when the iterator is done
 
 	// Disposal of resources.
 	OpUsing        // add the resource b with the Dispose hint c to the dispose capability a, which is created when a is undefined
@@ -748,7 +759,7 @@ type EvalVar struct {
 }
 
 // Position returns the 1-based source line and column of the instruction at pc,
-// or zeros when it has none, calling a non-nil poll periodically during long scans.
+// or zeros when it has none, calling a non-nil poller periodically during long scans.
 func (f *Func) Position(poller poll.Poller, pc int) (line, column int) {
 	offset := f.SourceOffset(pc)
 	if offset < 0 {

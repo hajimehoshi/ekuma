@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
-// Package compiler translates a syntax tree to bytecode.
+// Package compiler translates an ECMAScript syntax tree from internal/ast into [bytecode.Func]
+// and [bytecode.Module] units for scripts, modules, eval code, and function bodies.
+//
+// Key invariants:
+//   - Compilation resolves lexical and var scopes, captures upvalues, lowers destructuring,
+//     classes, generators, async functions, and explicit resource management, and emits inline
+//     cache sites and pair/triple fusion hints.
+//   - Before returning a compiled function, the compiler runs [bytecode.TrimClear] so frame entry
+//     clears only registers that may be read before being defined.
+//   - Long compilation passes accept a [poll.Poller] for cooperative cancellation.
+//   - Compilation produces immutable bytecode that can be bound and reused across agents.
 package compiler
 
 import (
@@ -663,7 +673,7 @@ func releasePlainBuf[T any](poller poll.Poller, bufs *[][]T, work []T) []T {
 	return out
 }
 
-// CompileScript compiles the script prog. file names the source in stack traces. poll, when not
+// CompileScript compiles the script prog. file names the source in stack traces. poller, when not
 // nil, is called now and then during a long compilation, and may stop it by panicking.
 func CompileScript(poller poll.Poller, prog *ast.Program, file string) (*bytecode.Func, error) {
 	return newCompiler(prog, file).compile(poller, nil)
@@ -679,7 +689,7 @@ func CompileConservativeScript(poller poll.Poller, prog *ast.Program, file strin
 
 // CompileFunction compiles the program prog from parser.ParseFunction. The returned script
 // evaluates to the function, which runs in the global scope and does not see its own name.
-// poll, when not nil, is called now and then during a long compilation, and may stop it by
+// poller, when not nil, is called now and then during a long compilation, and may stop it by
 // panicking.
 func CompileFunction(poller poll.Poller, prog *ast.Program, file string) (*bytecode.Func, error) {
 	return newCompiler(prog, file).compile(poller, prog.Body[0].(*ast.ExprStmt).Expr.(*ast.Function))

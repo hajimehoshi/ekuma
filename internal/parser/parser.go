@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
-// Package parser parses ECMAScript source text into the syntax tree of package ast.
+// Package parser lexes and parses ECMAScript source text into the syntax tree of package ast.
+//
+// Key invariants:
+//   - Supports scripts, ES modules, direct and indirect eval, and dynamic function bodies,
+//     including strict-mode validation, cover-grammar reinterpretation, Annex B extensions, and
+//     UTF-16 source position tracking via internal/srcpos.
+//   - Enforces early errors specified by ECMAScript during parsing so invalid programs fail
+//     before compilation.
+//   - Long parses accept a [poll.Poller] for cooperative cancellation and bound recursion depth
+//     to prevent Go stack overflow on deeply nested inputs.
 package parser
 
 import (
@@ -88,7 +97,7 @@ func ParseModule(src wtf8.String, opts Options) (*ast.Program, error) {
 }
 
 // IsPropertyName reports whether src is an exact, trivia-free PropertyName[~Yield, ~Await],
-// calling poll periodically for cancellation checks.
+// calling poller periodically for cancellation checks.
 func IsPropertyName(poller poll.Poller, src wtf8.String) bool {
 	return isPropertyName(src, &Options{
 		Poll: poller,

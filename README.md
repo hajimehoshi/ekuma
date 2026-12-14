@@ -114,6 +114,8 @@ array storage. JavaScript calls reuse interpreter stack space, including proper 
 On 64-bit platforms, a value occupies two words and can hold a number, a signed 64-bit BigInt,
 or a short string inline. Strings use [WTF-8](https://simonsapin.github.io/wtf-8/), preserving
 UTF-16 semantics and allowing well-formed strings to cross the Go boundary without transcoding.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for an overview of the package layering, runtime
+representations, interpreter tiers, and static invariant tests.
 
 ## Host API
 

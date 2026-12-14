@@ -1,8 +1,20 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
-// Package storage holds the values, the objects and the shapes of JavaScript, and the operations on
-// them that run no code.
+// Package storage holds the values, objects, shapes, inline caches, and strings of JavaScript,
+// along with operations on them that run no script or host code.
+//
+// Key invariants:
+//   - [Value] is a two-word uncomparable struct on 64-bit platforms. Its zero value is undefined;
+//     numbers, signed 64-bit BigInts, and packed short strings are stored inline without extra
+//     per-value allocations.
+//   - [Object] keeps a compact header with a hidden class ([Shape]), a non-nil tail pointer
+//     (sharing a read-only zero or template tail until mutated), and dense packed int32, packed
+//     float64, or general element storage.
+//   - Strings use WTF-8 and support exclusive append, reversed prepend, and deque builders that
+//     freeze on aliasing or sealing.
+//   - Packages above internal/engine may access only the exported members listed in
+//     internal/engine/testdata/storagemembers.txt (enforced by TestStorageBorder).
 package storage
 
 import (
