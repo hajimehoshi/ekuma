@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/wordbreak"
@@ -46,10 +47,89 @@ func loadTrie(data string) wordTrie {
 	return nodes
 }
 
-var thaiTrie = sync.OnceValue(func() wordTrie { return loadTrie(wordbreak.Thai) })
-var cjTrie = sync.OnceValue(func() wordTrie { return loadTrie(wordbreak.CJ) })
-var khmerTrie = sync.OnceValue(func() wordTrie { return loadTrie(wordbreak.Khmer) })
-var burmeseTrie = sync.OnceValue(func() wordTrie { return loadTrie(wordbreak.Burmese) })
+const trieMRUSize = 2
+
+var (
+	trieMRUMu sync.Mutex
+	trieMRU   [trieMRUSize]*wordTrie
+)
+
+func pinTrie(t *wordTrie) {
+	trieMRUMu.Lock()
+	defer trieMRUMu.Unlock()
+	if trieMRU[0] == t {
+		return
+	}
+	for i := 1; i < len(trieMRU); i++ {
+		if trieMRU[i] == t {
+			copy(trieMRU[1:i+1], trieMRU[0:i])
+			trieMRU[0] = t
+			return
+		}
+	}
+	copy(trieMRU[1:], trieMRU[:len(trieMRU)-1])
+	trieMRU[0] = t
+}
+
+func clearTrieMRU() {
+	trieMRUMu.Lock()
+	defer trieMRUMu.Unlock()
+	clear(trieMRU[:])
+}
+
+type trieCache struct {
+	data string
+	mu   sync.RWMutex
+	wp   weak.Pointer[wordTrie]
+}
+
+func (c *trieCache) peek() *wordTrie {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.wp.Value()
+}
+
+func (c *trieCache) get() wordTrie {
+	if t := c.peek(); t != nil {
+		pinTrie(t)
+		return *t
+	}
+	return *c.load()
+}
+
+func (c *trieCache) load() *wordTrie {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if t := c.wp.Value(); t != nil {
+		pinTrie(t)
+		return t
+	}
+	t := new(wordTrie)
+	*t = loadTrie(c.data)
+	c.wp = weak.Make(t)
+	pinTrie(t)
+	return t
+}
+
+var (
+	thaiTrieCache = trieCache{
+		data: wordbreak.Thai,
+	}
+	cjTrieCache = trieCache{
+		data: wordbreak.CJ,
+	}
+	khmerTrieCache = trieCache{
+		data: wordbreak.Khmer,
+	}
+	burmeseTrieCache = trieCache{
+		data: wordbreak.Burmese,
+	}
+)
+
+func thaiTrie() wordTrie    { return thaiTrieCache.get() }
+func cjTrie() wordTrie      { return cjTrieCache.get() }
+func khmerTrie() wordTrie   { return khmerTrieCache.get() }
+func burmeseTrie() wordTrie { return burmeseTrieCache.get() }
 
 func (t wordTrie) child(parent int, r rune) int {
 	if r > 0xffff {

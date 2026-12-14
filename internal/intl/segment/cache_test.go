@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: 0BSD
+// SPDX-FileCopyrightText: 2026 Hajime Hoshi
+
+package segment_test
+
+import (
+	"runtime"
+	"slices"
+	"sync"
+	"testing"
+
+	"github.com/hajimehoshi/ekuma/internal/intl/segment"
+)
+
+func wordOffsets(s string) []int32 {
+	var out []int32
+	for _, b := range segment.Boundaries(nil, segment.Word, []rune(s), "") {
+		out = append(out, b.Index())
+	}
+	return out
+}
+
+func TestDictionaryCacheConcurrent(t *testing.T) {
+	samples := []string{
+		"ภาษาไทยทดสอบการตัดคำ",
+		"日本語の形態素解析テスト",
+		"ភាសាខ្មែរសម្រាប់ការសាកល្បង",
+		"မြန်မာဘာသာစကားစမ်းသပ်ခြင်း",
+	}
+	want := make([][]int32, len(samples))
+	for i, s := range samples {
+		want[i] = wordOffsets(s)
+	}
+
+	segment.ClearTrieMRU()
+	runtime.GC()
+	runtime.GC()
+
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 16 {
+				idx := (id + i) % len(samples)
+				got := wordOffsets(samples[idx])
+				if !slices.Equal(got, want[idx]) {
+					t.Errorf("Words(%q) = %v, want %v", samples[idx], got, want[idx])
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
+func TestDictionaryCacheGCReclaim(t *testing.T) {
+	const sample = "ภาษาไทยทดสอบการตัดคำ"
+	want := wordOffsets(sample)
+
+	if !segment.TrieCached("thai") {
+		t.Error("thai trie not cached after segmentation")
+	}
+
+	// While pinned in the MRU ring, GC must not reclaim the trie.
+	runtime.GC()
+	runtime.GC()
+	if !segment.TrieCached("thai") {
+		t.Error("thai trie reclaimed while pinned in MRU")
+	}
+
+	segment.ClearTrieMRU()
+	runtime.GC()
+	runtime.GC()
+	if segment.TrieCached("thai") {
+		t.Error("thai trie still cached after clearing MRU and running GC")
+	}
+
+	got := wordOffsets(sample)
+	if !slices.Equal(got, want) {
+		t.Errorf("Words(%q) after reclaim = %v, want %v", sample, got, want)
+	}
+	if !segment.TrieCached("thai") {
+		t.Error("thai trie not re-cached after re-inflation")
+	}
+}

@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: 0BSD
+// SPDX-FileCopyrightText: 2026 Hajime Hoshi
+
+package segment
+
+func ClearTrieMRU() {
+	clearTrieMRU()
+}
+
+func TrieCached(name string) bool {
+	switch name {
+	case "thai":
+		return thaiTrieCache.peek() != nil
+	case "cj":
+		return cjTrieCache.peek() != nil
+	case "khmer":
+		return khmerTrieCache.peek() != nil
+	case "burmese":
+		return burmeseTrieCache.peek() != nil
+	default:
+		panic("unknown dictionary: " + name)
+	}
+}

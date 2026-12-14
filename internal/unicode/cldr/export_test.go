@@ -3,6 +3,8 @@
 
 package cldr
 
+import "slices"
+
 // BrokenMap returns a map with a truncated compressed block.
 func BrokenMap() Map {
 	return Map{
@@ -20,6 +22,26 @@ func BrokenMap() Map {
 			inflated:  make([]inflatedBlock, 1),
 		},
 	}
+}
+
+func ClearBlockMRU() {
+	clearBlockMRU()
+}
+
+func BlockCached(m Map, key string) bool {
+	if m.blocks == nil {
+		return false
+	}
+	i := m.keys.index(key)
+	if i < 0 {
+		return false
+	}
+	j, ok := slices.BinarySearch(m.blocks.firstKeys, uint32(i))
+	if !ok {
+		j--
+	}
+	s, _ := m.blocks.peekBlock(j)
+	return s != nil
 }
 
 const Absent = absent

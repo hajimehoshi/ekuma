@@ -16,6 +16,7 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf8"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -173,22 +174,71 @@ type complexEntry struct {
 	ces  []ce
 }
 
+const tailoringMRUSize = 8
+
+var (
+	tailoringMRUMu sync.Mutex
+	tailoringMRU   [tailoringMRUSize]*tailoring
+)
+
+func pinTailoring(t *tailoring) {
+	tailoringMRUMu.Lock()
+	defer tailoringMRUMu.Unlock()
+	if tailoringMRU[0] == t {
+		return
+	}
+	for i := 1; i < len(tailoringMRU); i++ {
+		if tailoringMRU[i] == t {
+			copy(tailoringMRU[1:i+1], tailoringMRU[0:i])
+			tailoringMRU[0] = t
+			return
+		}
+	}
+	copy(tailoringMRU[1:], tailoringMRU[:len(tailoringMRU)-1])
+	tailoringMRU[0] = t
+}
+
+func clearTailoringMRU() {
+	tailoringMRUMu.Lock()
+	defer tailoringMRUMu.Unlock()
+	clear(tailoringMRU[:])
+}
+
 type tailoringEntry struct {
-	once sync.Once
-	t    *tailoring
-	err  error
+	mu sync.RWMutex
+	wp weak.Pointer[tailoring]
 }
 
 var tailorings = make([]tailoringEntry, len(collation.TailoringKeys))
 
+func (e *tailoringEntry) peek() *tailoring {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.wp.Value()
+}
+
 func (e *tailoringEntry) get(compressed string) *tailoring {
-	e.once.Do(func() {
-		e.t, e.err = loadTailoring(compressed)
-	})
-	if e.err != nil {
-		panic(e.err)
+	if t := e.peek(); t != nil {
+		pinTailoring(t)
+		return t
 	}
-	return e.t
+	return e.load(compressed)
+}
+
+func (e *tailoringEntry) load(compressed string) *tailoring {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if t := e.wp.Value(); t != nil {
+		pinTailoring(t)
+		return t
+	}
+	t, err := loadTailoring(compressed)
+	if err != nil {
+		panic(err)
+	}
+	e.wp = weak.Make(t)
+	pinTailoring(t)
+	return t
 }
 
 // lookupTailoring returns the tailoring of key, or nil.
