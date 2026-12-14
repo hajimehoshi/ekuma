@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -287,11 +288,13 @@ func checkProgramForTarget(t *testing.T, bt buildTarget, patterns ...string) *pr
 }
 
 // checkPrograms runs fn on the type-checked packages matching patterns for the active target, and
-// when not in short mode, across all representative OS and architecture targets.
+// across all representative OS and architecture targets when not in short mode on 64-bit platforms.
 func checkPrograms(t *testing.T, patterns []string, fn func(t *testing.T, prog *program)) {
 	t.Helper()
 	active := activeTarget()
-	if testing.Short() {
+	if testing.Short() || strconv.IntSize == 32 {
+		// Caching every representative target's AST and type information exceeds a 32-bit
+		// process's address space once later tests allocate.
 		fn(t, checkProgramForTarget(t, active, patterns...))
 		return
 	}
