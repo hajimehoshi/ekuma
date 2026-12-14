@@ -16,22 +16,35 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/unicode/datafile"
 )
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
 func TestReadURL(t *testing.T) {
 	body := []byte("unicode data payload")
 	sum := sha256.Sum256(body)
 	validHash := hex.EncodeToString(sum[:])
 	wrongHash := strings.Repeat("0", 64)
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	prevTransport := http.DefaultClient.Transport
+	t.Cleanup(func() {
+		http.DefaultClient.Transport = prevTransport
+	})
+	http.DefaultClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
 		if r.URL.Path == "/notfound" {
-			http.NotFound(w, r)
-			return
+			http.NotFound(rec, r)
+		} else {
+			_, _ = rec.Write(body)
 		}
-		_, _ = w.Write(body)
-	}))
-	defer srv.Close()
+		return rec.Result(), nil
+	})
 
-	got, err := datafile.ReadURL(srv.URL+"/ok", validHash)
+	const baseURL = "https://example.test"
+
+	got, err := datafile.ReadURL(baseURL+"/ok", validHash)
 	if err != nil {
 		t.Fatalf("ReadURL valid: %v", err)
 	}
@@ -83,7 +96,7 @@ func TestReadURL(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := datafile.ReadURL(srv.URL+tc.path, tc.hash)
+			_, err := datafile.ReadURL(baseURL+tc.path, tc.hash)
 			if !errors.Is(err, tc.want) {
 				t.Errorf("ReadURL(%s, %q) err = %v, want %v", tc.path, tc.hash, err, tc.want)
 			}

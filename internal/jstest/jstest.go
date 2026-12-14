@@ -121,7 +121,6 @@ type suiteFailure struct {
 	reason string
 }
 
-const testTimeout = 5 * time.Second
 const retryTimeout = 4 * testTimeout
 
 type suiteOutcome int
