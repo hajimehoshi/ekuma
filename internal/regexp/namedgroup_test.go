@@ -15,7 +15,7 @@ import (
 
 func TestDeepNestedNamedCaptureGroups(t *testing.T) {
 	const (
-		depth  = 1500
+		depth  = regexp.MaxDepth / 2
 		groups = 4000
 	)
 	buildDeep := func(inner string) wtf8.String {

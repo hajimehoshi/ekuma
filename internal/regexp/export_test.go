@@ -6,3 +6,5 @@ package regexp
 var ErrSyntax = errSyntax
 
 type Error = syntaxError
+
+const MaxDepth = maxDepth
