@@ -746,6 +746,21 @@ func TestParseTimeZoneIdentifierPollsSingleCharComponents(t *testing.T) {
 	}
 }
 
+func TestNonISOWithNilCalendars(t *testing.T) {
+	d := temporal.ISODate{
+		Year:  2026,
+		Month: 12,
+		Day:   14,
+	}
+	got := temporal.CalendarISOToDate("gregory", d)
+	if got.Year != 2026 || got.Month != 12 || got.Day != 14 {
+		t.Errorf("CalendarISOToDate(gregory) = %+v, want 2026-12-14", got)
+	}
+	if temporal.CalendarSupportsEra("japanese") {
+		t.Error("CalendarSupportsEra(japanese) = true without registered calendars, want false")
+	}
+}
+
 func BenchmarkUnitFromString(b *testing.B) {
 	for _, s := range []string{"nanosecond", "nanoseconds", "auto", "invalid"} {
 		b.Run(s, func(b *testing.B) {

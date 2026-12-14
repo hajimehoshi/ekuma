@@ -65,7 +65,7 @@ func CanonicalizeCalendar(id string) (string, error) {
 
 // nonISO returns the calendar cal, or nil when cal is the ISO 8601 calendar.
 func nonISO(cal string) Calendar {
-	if cal == ISO8601 {
+	if cal == ISO8601 || calendars == nil {
 		return nil
 	}
 	return calendars.Lookup(cal)
