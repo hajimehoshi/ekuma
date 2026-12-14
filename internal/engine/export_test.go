@@ -822,3 +822,8 @@ const (
 func SetExecTier(cx *ExecutionContext, tier uint8) {
 	cx.execTier = tier
 }
+
+// CheckConcatLengthSlow calls checkConcatLengthSlow on parts.
+func CheckConcatLengthSlow(cx *ExecutionContext, parts []storage.Value) {
+	cx.checkConcatLengthSlow(parts)
+}

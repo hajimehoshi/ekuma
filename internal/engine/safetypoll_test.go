@@ -50,7 +50,6 @@ var nilPollAllowlist = map[string]string{
 	"intl/locale.regionOfSubdivision":                "bounded subdivision identifier",
 	"intl/number.FromFloat":                          "bounded float decimal value",
 	"storage.Object.shareShape":                      "FinishBuiltins realm initialization on bounded built-in shapes",
-	"storage.Object.unreverseIfNeeded":               "context-free Object.String materialization",
 	"intl/number.PluralFormatter.formatWithIdentity": "bounded plural number format",
 	"intl/number.Formatter.exponentParts":            "bounded int exponent string",
 	"intl/date.NewFormatter":                         "bounded resolved CLDR locale tag",

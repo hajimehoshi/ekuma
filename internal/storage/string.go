@@ -50,7 +50,11 @@ func (o *Object) unreverseIfNeeded() {
 		panic("storage: unreverseIfNeeded on non-string or short-string placeholder")
 	}
 	if o.flags&objReversed != 0 {
-		o.Unreverse(nil)
+		var poller poll.Poller
+		if o.shape != nil && o.shape.space != nil {
+			poller = &o.shape.space.Poller
+		}
+		o.Unreverse(poller)
 		if ValidateExec && !wtf8.IsCanonical(o.RawString()) {
 			panic("storage: non-canonical WTF-8 after Unreverse")
 		}

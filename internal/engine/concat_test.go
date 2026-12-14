@@ -4,6 +4,7 @@
 package engine_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"runtime"
@@ -373,5 +374,66 @@ func TestConcatStringsReversedSurrogatePair(t *testing.T) {
 	}
 	if !cx.IsWellFormed(got3) {
 		t.Error("revHigh + revLow is not well-formed")
+	}
+}
+
+func TestUnreverseIfNeededPolls(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	chunk := cx.NewString(wtf8.String(strings.Repeat("a", 65536)))
+	acc := cx.NewString("x")
+	for range 20 {
+		acc = cx.Concat(chunk, acc)
+	}
+	if !acc.RawObject().IsReversed() {
+		t.Fatalf("prepends did not build a reversed string")
+	}
+
+	cause := context.Canceled
+	cx.Poller.SetInterruptCause(&cause)
+	cx.Poller.SetInterrupted(true)
+
+	var interrupted bool
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(*storage.InterruptSignal); ok {
+					interrupted = true
+					return
+				}
+				panic(r)
+			}
+		}()
+		_ = acc.String()
+	}()
+	if !interrupted {
+		t.Error("Object.String() did not poll during Unreverse")
+	}
+}
+
+func TestCheckConcatLengthSlowKeepsReversed(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+
+	const hi = "\xed\xa0\x80" // U+D800
+	const lo = "\xed\xb0\x80" // U+DC00
+
+	revHigh := cx.NewString(hi)
+	for range 40 {
+		revHigh = cx.Concat(cx.NewString("aaaa"), revHigh)
+	}
+	revLow := cx.NewString("aaaa")
+	for range 40 {
+		revLow = cx.Concat(cx.NewString("aaaa"), revLow)
+	}
+	revLow = cx.Concat(cx.NewString(lo), revLow)
+	if !revHigh.RawObject().IsReversed() || !revLow.RawObject().IsReversed() {
+		t.Fatalf("operands are not reversed")
+	}
+
+	engine.CheckConcatLengthSlow(cx, []storage.Value{revHigh, revLow})
+	if !revHigh.RawObject().IsReversed() {
+		t.Error("checkConcatLengthSlow unreversed revHigh")
+	}
+	if !revLow.RawObject().IsReversed() {
+		t.Error("checkConcatLengthSlow unreversed revLow")
 	}
 }

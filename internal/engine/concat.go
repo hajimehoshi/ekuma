@@ -644,7 +644,10 @@ func (cx *ExecutionContext) checkConcatLengthSlow(parts []storage.Value) {
 		}
 		// Joining a trailing high surrogate with a leading low surrogate shrinks the
 		// WTF-8 byte length by 2 bytes (3 + 3 -> 4).
-		if previousBytes >= 3 && nbytes >= 3 && wtf8.JoinsPair(parts[last].String(), p.String()) {
+		if previousBytes >= 3 && nbytes >= 3 && storage.JoinsPair(
+			parts[last].RawString(), parts[last].RawObject().IsReversed(),
+			p.RawString(), p.RawObject().IsReversed(),
+		) {
 			n -= 2
 		}
 		n += nbytes
