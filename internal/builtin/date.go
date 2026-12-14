@@ -54,23 +54,12 @@ func makeDate(c *[dateComponentCount]float64) float64 {
 	return datetime.MakeDate(day, datetime.MakeTime(c[dateHours], c[dateMinutes], c[dateSeconds], c[dateMilliseconds]))
 }
 
-// dateTimeZoneName is the function that [SetDateTimeZoneName] sets, or nil.
-var dateTimeZoneName func(cx *engine.ExecutionContext, tz datetime.TimeZone, t int64, offset datetime.MinuteOffset) string
-
-// SetDateTimeZoneName sets the function that returns the name of the time zone tz in Date
-// strings for the time value t with the truncated UTC offset, or empty for the default name. It
-// must be called before any VM is created, typically from an init function.
-func SetDateTimeZoneName(name func(cx *engine.ExecutionContext, tz datetime.TimeZone, t int64, offset datetime.MinuteOffset) string) {
-	dateTimeZoneName = name
-	quiet.SetDateTimeZoneNameHook(name != nil)
-}
-
 // dateStringOffset returns the local UTC offset and the display name for Date strings.
 func dateStringOffset(cx *engine.ExecutionContext, tz datetime.TimeZone, tv float64) (float64, string) {
 	offset, name := tz.Offset(tv)
-	if dateTimeZoneName != nil {
+	if intlHooks.DateTimeZoneName != nil {
 		if tzOff, ok := datetime.MinuteOffsetFromMilliseconds(offset); ok {
-			if s := dateTimeZoneName(cx, tz, int64(tv), tzOff); s != "" {
+			if s := intlHooks.DateTimeZoneName(cx, tz, int64(tv), tzOff); s != "" {
 				name = s
 			}
 		}

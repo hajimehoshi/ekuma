@@ -8,6 +8,7 @@ import (
 	"math"
 	"unsafe"
 
+	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/engine"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -128,15 +129,17 @@ func setterThatIgnoresPrototypeProperties(cx *engine.ExecutionContext, this stor
 
 // IntlHooks provides the ECMA-402 built-in methods and namespace initializer.
 type IntlHooks struct {
-	InitNamespace          func(*engine.ExecutionContext)
-	NumberToLocaleString   storage.Native
-	BigIntToLocaleString   storage.Native
-	ArrayToLocaleString    storage.Native
-	DateToLocaleString     storage.Native
-	DateToLocaleDateString storage.Native
-	DateToLocaleTimeString storage.Native
-	InitStringLocale       func(*engine.ExecutionContext, *storage.Object, *storage.Object, *storage.Object)
-	InitTemporalLocale     func(*engine.ExecutionContext, *storage.Object)
+	InitNamespace            func(*engine.ExecutionContext)
+	NumberToLocaleString     storage.Native
+	BigIntToLocaleString     storage.Native
+	ArrayToLocaleString      storage.Native
+	TypedArrayToLocaleString storage.Native
+	DateToLocaleString       storage.Native
+	DateToLocaleDateString   storage.Native
+	DateToLocaleTimeString   storage.Native
+	DateTimeZoneName         func(cx *engine.ExecutionContext, tz datetime.TimeZone, t int64, offset datetime.MinuteOffset) string
+	InitStringLocale         func(*engine.ExecutionContext, *storage.Object, *storage.Object, *storage.Object)
+	InitTemporalLocale       func(*engine.ExecutionContext, *storage.Object)
 }
 
 var intlHooks IntlHooks
@@ -145,6 +148,7 @@ var intlHooks IntlHooks
 // It must be called before any VM is created, typically from an init function.
 func SetIntlHooks(h IntlHooks) {
 	intlHooks = h
+	quiet.SetDateTimeZoneNameHook(h.DateTimeZoneName != nil)
 }
 
 // extensions are the functions that [RegisterExtension] registers.

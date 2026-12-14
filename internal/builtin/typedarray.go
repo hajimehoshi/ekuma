@@ -875,12 +875,6 @@ var (
 	nativeTypedArrayWith           = engine.RegisterNative(typedArrayWith)
 )
 
-// SetTypedArrayToLocaleString sets the native implementation installed in each realm.
-// It must be called before any VM is created.
-func SetTypedArrayToLocaleString(native storage.Native) {
-	nativeTypedArrayToLocaleString = native
-}
-
 func initTypedArrays(cx *engine.ExecutionContext) {
 	proto := cx.NewOrdinaryObject()
 	ctor := cx.NewNativeConstructor("TypedArray", 0, nativeTypedArrayConstructor)
@@ -927,7 +921,11 @@ func initTypedArrays(cx *engine.ExecutionContext) {
 	method(cx, proto, "slice", 2, nativeTypedArraySlice)
 	method(cx, proto, "sort", 1, nativeTypedArraySort)
 	method(cx, proto, "subarray", 2, nativeTypedArraySubarray)
-	method(cx, proto, "toLocaleString", 0, nativeTypedArrayToLocaleString)
+	toLocaleString := nativeTypedArrayToLocaleString
+	if intlHooks.TypedArrayToLocaleString != (storage.Native{}) {
+		toLocaleString = intlHooks.TypedArrayToLocaleString
+	}
+	method(cx, proto, "toLocaleString", 0, toLocaleString)
 	method(cx, proto, "toReversed", 0, nativeTypedArrayToReversed)
 	method(cx, proto, "toSorted", 1, nativeTypedArrayToSorted)
 	method(cx, proto, "with", 2, nativeTypedArrayWith)

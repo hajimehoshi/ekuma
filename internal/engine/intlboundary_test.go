@@ -80,10 +80,19 @@ func TestIntlBoundary(t *testing.T) {
 		}
 
 		usedRegionAllow := map[string]bool{}
+		foundIntlPkg := false
 
 		for _, p := range prog.pkgs {
 			if !strings.HasPrefix(p.path, modulePath) {
 				continue
+			}
+			if p.path == modulePath+"/intl" {
+				foundIntlPkg = true
+				for _, imp := range p.pkg.Imports() {
+					if imp.Path() == modulePath+"/internal/engine" {
+						t.Errorf("package %s must not directly import %s", p.path, imp.Path())
+					}
+				}
 			}
 			isIntl := strings.HasPrefix(p.path, modulePath+"/internal/intl/") || p.path == modulePath+"/internal/builtin/intl"
 			isDate := p.path == modulePath+"/internal/intl/date"
@@ -149,6 +158,9 @@ func TestIntlBoundary(t *testing.T) {
 			}
 		}
 
+		if !foundIntlPkg {
+			t.Errorf("package %s/intl not found in analyzed program", modulePath)
+		}
 		for _, name := range slices.Sorted(maps.Keys(directRegionReads)) {
 			if !usedRegionAllow[name] {
 				t.Errorf("%s needs no directRegionReads entry", name)

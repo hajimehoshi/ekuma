@@ -804,8 +804,12 @@ func arrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, args [
 	return joinLocaleStrings(cx, o, cx.LengthOfArrayLike(o), args)
 }
 
+var nativeTypedArrayToLocaleString = engine.RegisterNative(typedArrayToLocaleString)
+
 // TypedArrayToLocaleString implements the ECMA-402 typed array locale method.
-func TypedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
+var TypedArrayToLocaleString = nativeTypedArrayToLocaleString
+
+func typedArrayToLocaleString(cx *engine.ExecutionContext, this storage.Value, args []storage.Value) storage.Value {
 	// ValidateTypedArray.
 	t := storage.TypedArrayData(this)
 	if t == nil {
