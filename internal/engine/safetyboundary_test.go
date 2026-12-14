@@ -1249,7 +1249,6 @@ var boundedBulkStdlibAllowlist = map[string]string{
 	"storage.RealmPart.NewStringBuilder":             "shrink-clones oversized strings.Builder output bounded by MaxStringLength",
 	"storage.RealmPart.NewConcatenatedBuilderString": "shrink-clones oversized strings.Builder output bounded by MaxStringLength",
 	"storage.NewBigInt":                              "clones shrunk BigInt words bounded by MaxBigIntBits",
-	"storage.RealmPart.ConcatASCIIStrings":           "exact checked output length for ASCII string concat",
 	"storage.displayBigInt":                          "Rsh/Text bounded to 64 leading bits for display",
 	"storage.formatStack":                            "exact sum of clipped fields bounded by MaxStringLength",
 	"storage.Object.TakeDataProperties":              "clones object property slot slice",
@@ -5375,7 +5374,6 @@ var bulkBuiltinAllowlist = map[string]string{
 
 	// internal/builtin
 	"builtin.insertionSort":          "called only on small merge-sort runs (<= mergeSortMinRun)",
-	"builtin.truncateBigIntBits":     "bounded by maxBigIntBits/bits.UintSize (16384 << PollChunk)",
 	"builtin.matchBatch.appendMatch": "tail copy after poll.Interval-chunked loop (len <= poll.Interval)",
 	"builtin.copyASCIIString":        "called only on stack buffers <= chunkSize (4096)",
 	"builtin.fillASCIIBytes":         "called only on stack buffers <= chunkSize (4096)",

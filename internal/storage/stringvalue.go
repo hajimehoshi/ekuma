@@ -589,15 +589,6 @@ func (v Value) MaterializeString() *Object {
 	})
 }
 
-// TryWriteStringTo appends the string value to b when it fits within b.Limit.
-func (v Value) TryWriteStringTo(b *wtf8.LimitedBuffer) bool {
-	if v.IsShortString() {
-		data := shortstrings.Bytes(math.Float64bits(v.n))
-		return b.TryWriteStringBytes(data[:len(v.o.RawString())])
-	}
-	return b.TryWriteString(v.o.String())
-}
-
 // UnitAt returns the code unit at i in the string value. i must be in range.
 func (v Value) UnitAt(i int) uint16 {
 	if !v.IsShortString() {

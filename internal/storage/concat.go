@@ -412,29 +412,6 @@ func reverseBytes(dst []byte, src wtf8.String) {
 	}
 }
 
-// ConcatASCIIStrings joins first and rest if they are unreversed ASCII strings.
-// length is their combined byte length and must fit within [MaxStringLength].
-func (r *RealmPart) ConcatASCIIStrings(first Value, rest []Value, length int) (Value, bool) {
-	if !flatASCIIString(first) {
-		return Value{}, false
-	}
-	for i, s := range rest {
-		r.PollAtIndex(int64(i))
-		if !flatASCIIString(s) {
-			return Value{}, false
-		}
-	}
-	var w joinWriter
-	w.sb.Grow(min(length, poll.Interval))
-	writeFlatString(&w, first)
-	for i, s := range rest {
-		r.PollAtIndex(int64(i))
-		writeFlatString(&w, s)
-	}
-	w.flush()
-	return r.NewASCIIBuilderString(&w.sb), true
-}
-
 func flatASCIIString(v Value) bool {
 	if !v.IsString() || v.o.flags&objReversed != 0 {
 		return false
@@ -443,18 +420,6 @@ func flatASCIIString(v Value) bool {
 		return shortstrings.IsASCII(math.Float64bits(v.n))
 	}
 	return v.o.flags&(objASCIIKnown|objASCII) == objASCIIKnown|objASCII
-}
-
-func writeFlatString(w *joinWriter, v Value) {
-	text := v.o.RawString()
-	if len(text) <= shortstrings.MaxBytes {
-		w.writePacked(math.Float64bits(v.n), len(text))
-		return
-	}
-	if w.k != 0 {
-		w.flush()
-	}
-	w.sb.WriteString(string(text))
 }
 
 // NewConcatenatedString returns the string s, which is longer than a short string, with the

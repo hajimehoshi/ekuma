@@ -1478,12 +1478,7 @@ func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBu
 				i += 2
 				continue
 			}
-			var gt int
-			if len(template)-i <= poll.Interval {
-				gt = wtf8.IndexByte(cx, template[i:], '>')
-			} else {
-				gt = wtf8.IndexByte(cx, template[i:], '>')
-			}
+			gt := wtf8.IndexByte(cx, template[i:], '>')
 			if gt < 0 {
 				pacer.Steps(cx, len(template)-i)
 				noGT = true

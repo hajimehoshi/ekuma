@@ -189,12 +189,7 @@ func truncateBigIntBits(cx *engine.ExecutionContext, i *big.Int, width int64, si
 	if len(out) <= signWord || out[signWord]&signBit == 0 {
 		return new(big.Int).SetBits(out)
 	}
-	// Negative result: -(2^width - out).
-	if len(out) < nWords {
-		grown := make([]big.Word, nWords)
-		copy(grown, out)
-		out = grown
-	}
+	// Negative result: -(2^width - out). Passing len(out) <= signWord guarantees len(out) == nWords.
 	carry := uint(1)
 	for k := range nWords {
 		cx.PollAt(int64(k))
