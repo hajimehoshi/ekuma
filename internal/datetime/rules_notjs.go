@@ -6,8 +6,7 @@
 package datetime
 
 import (
-	"archive/zip"
-	"io"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -75,32 +74,202 @@ func findZoneInSources(name string) (Zone, bool) {
 	return nil, false
 }
 
-// findZoneInZip loads rules for name from a zoneinfo zip archive at zipPath.
+const (
+	zipEOCDSignature  = 0x06054b50
+	zipCDSignature    = 0x02014b50
+	zipLocalSignature = 0x04034b50
+	zipMaxEOCDWindow  = 65535 + 22
+	zipMaxCDSize      = 16 << 20
+	zipMaxEntrySize   = 1 << 20
+)
+
+type zipEntry struct {
+	localHeaderOffset int64
+	size              uint32
+}
+
+type zipIndex struct {
+	fileSize int64
+	entries  map[string]zipEntry
+}
+
+var (
+	zoneZipMu    sync.Mutex
+	zoneZipCache = map[string]*zipIndex{}
+)
+
+func lookupZipIndex(zipPath string) (*zipIndex, bool) {
+	zoneZipMu.Lock()
+	defer zoneZipMu.Unlock()
+	idx, ok := zoneZipCache[zipPath]
+	return idx, ok
+}
+
+func storeZipIndex(zipPath string, idx *zipIndex) {
+	zoneZipMu.Lock()
+	defer zoneZipMu.Unlock()
+	zoneZipCache[zipPath] = idx
+}
+
+func parseZipIndex(f *os.File, fileSize int64) (*zipIndex, bool) {
+	if fileSize < 22 {
+		return nil, false
+	}
+	winSize := min(fileSize, int64(zipMaxEOCDWindow))
+	tailStart := fileSize - winSize
+	tail := make([]byte, winSize)
+	if _, err := f.ReadAt(tail, tailStart); err != nil {
+		return nil, false
+	}
+	eocdIdx := -1
+	for i := len(tail) - 22; i >= 0; i-- {
+		if binary.LittleEndian.Uint32(tail[i:i+4]) != zipEOCDSignature {
+			continue
+		}
+		commentLen := int(binary.LittleEndian.Uint16(tail[i+20 : i+22]))
+		if i+22+commentLen == len(tail) {
+			eocdIdx = i
+			break
+		}
+	}
+	if eocdIdx < 0 {
+		return nil, false
+	}
+	eocd := tail[eocdIdx : eocdIdx+22]
+	diskNum := binary.LittleEndian.Uint16(eocd[4:6])
+	cdDisk := binary.LittleEndian.Uint16(eocd[6:8])
+	diskEntries := binary.LittleEndian.Uint16(eocd[8:10])
+	totalEntries := binary.LittleEndian.Uint16(eocd[10:12])
+	cdSize := uint64(binary.LittleEndian.Uint32(eocd[12:16]))
+	cdOffset := uint64(binary.LittleEndian.Uint32(eocd[16:20]))
+	if diskNum != 0 || cdDisk != 0 || diskEntries != totalEntries ||
+		totalEntries == 0xffff || cdSize == 0xffffffff || cdOffset == 0xffffffff {
+		return nil, false
+	}
+	eocdPos := uint64(tailStart) + uint64(eocdIdx)
+	if cdSize > zipMaxCDSize || cdOffset > eocdPos || cdSize > eocdPos-cdOffset {
+		return nil, false
+	}
+	cd := make([]byte, cdSize)
+	if _, err := f.ReadAt(cd, int64(cdOffset)); err != nil {
+		return nil, false
+	}
+	entries := make(map[string]zipEntry, totalEntries)
+	pos := 0
+	for range totalEntries {
+		if pos+46 > len(cd) {
+			return nil, false
+		}
+		if binary.LittleEndian.Uint32(cd[pos:pos+4]) != zipCDSignature {
+			return nil, false
+		}
+		flags := binary.LittleEndian.Uint16(cd[pos+8 : pos+10])
+		method := binary.LittleEndian.Uint16(cd[pos+10 : pos+12])
+		compSize := binary.LittleEndian.Uint32(cd[pos+20 : pos+24])
+		uncompSize := binary.LittleEndian.Uint32(cd[pos+24 : pos+28])
+		nameLen := int(binary.LittleEndian.Uint16(cd[pos+28 : pos+30]))
+		extraLen := int(binary.LittleEndian.Uint16(cd[pos+30 : pos+32]))
+		commentLen := int(binary.LittleEndian.Uint16(cd[pos+32 : pos+34]))
+		localOffset := binary.LittleEndian.Uint32(cd[pos+42 : pos+46])
+		next := pos + 46 + nameLen + extraLen + commentLen
+		if next > len(cd) {
+			return nil, false
+		}
+		if flags&1 == 0 && method == 0 && compSize == uncompSize &&
+			uncompSize != 0xffffffff && localOffset != 0xffffffff && uncompSize <= zipMaxEntrySize {
+			name := string(cd[pos+46 : pos+46+nameLen])
+			entries[name] = zipEntry{
+				localHeaderOffset: int64(localOffset),
+				size:              uncompSize,
+			}
+		}
+		pos = next
+	}
+	return &zipIndex{
+		fileSize: fileSize,
+		entries:  entries,
+	}, true
+}
+
+func readZipEntry(f *os.File, fileSize int64, entry zipEntry) ([]byte, bool) {
+	if entry.localHeaderOffset < 0 || entry.localHeaderOffset+30 > fileSize {
+		return nil, false
+	}
+	var hdr [30]byte
+	if _, err := f.ReadAt(hdr[:], entry.localHeaderOffset); err != nil {
+		return nil, false
+	}
+	if binary.LittleEndian.Uint32(hdr[0:4]) != zipLocalSignature {
+		return nil, false
+	}
+	if binary.LittleEndian.Uint16(hdr[6:8])&1 != 0 {
+		return nil, false
+	}
+	if binary.LittleEndian.Uint16(hdr[8:10]) != 0 {
+		return nil, false
+	}
+	nameLen := int64(binary.LittleEndian.Uint16(hdr[26:28]))
+	extraLen := int64(binary.LittleEndian.Uint16(hdr[28:30]))
+	dataOffset := entry.localHeaderOffset + 30 + nameLen + extraLen
+	if dataOffset < 0 || dataOffset > fileSize || int64(entry.size) > fileSize-dataOffset {
+		return nil, false
+	}
+	data := make([]byte, entry.size)
+	if _, err := f.ReadAt(data, dataOffset); err != nil {
+		return nil, false
+	}
+	return data, true
+}
+
+// findZoneInZip loads rules for name from a Store-only zoneinfo zip archive at zipPath.
 func findZoneInZip(zipPath, name string) (Zone, bool) {
-	r, err := zip.OpenReader(zipPath)
+	idx, cached := lookupZipIndex(zipPath)
+	var f *os.File
+	if !cached {
+		var err error
+		f, err = os.Open(zipPath)
+		if err != nil {
+			storeZipIndex(zipPath, nil)
+			return nil, false
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || info.IsDir() {
+			storeZipIndex(zipPath, nil)
+			return nil, false
+		}
+		parsed, ok := parseZipIndex(f, info.Size())
+		if !ok {
+			storeZipIndex(zipPath, nil)
+			return nil, false
+		}
+		storeZipIndex(zipPath, parsed)
+		idx = parsed
+	}
+	if idx == nil {
+		return nil, false
+	}
+	entry, ok := idx.entries[name]
+	if !ok {
+		return nil, false
+	}
+	if f == nil {
+		var err error
+		f, err = os.Open(zipPath)
+		if err != nil {
+			return nil, false
+		}
+		defer f.Close()
+	}
+	data, ok := readZipEntry(f, idx.fileSize, entry)
+	if !ok {
+		return nil, false
+	}
+	z, err := parseTZif(name, data)
 	if err != nil {
 		return nil, false
 	}
-	defer r.Close()
-	for _, f := range r.File {
-		if f.Name == name {
-			rc, err := f.Open()
-			if err != nil {
-				return nil, false
-			}
-			defer rc.Close()
-			data, err := io.ReadAll(rc)
-			if err != nil {
-				return nil, false
-			}
-			z, err := parseTZif(name, data)
-			if err != nil {
-				return nil, false
-			}
-			return z, true
-		}
-	}
-	return nil, false
+	return z, true
 }
 
 // findZoneInDir loads rules from dir, matching path components without regard to ASCII case.

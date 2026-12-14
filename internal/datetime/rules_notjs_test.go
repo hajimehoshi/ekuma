@@ -71,6 +71,122 @@ func TestLoadZoneFromZip(t *testing.T) {
 	}
 }
 
+func makeFixedTZif(offsetSec int32) []byte {
+	data := make([]byte, 50)
+	copy(data, "TZif")
+	data[39] = 1 // Number of local time types.
+	data[43] = 4 // Number of bytes in the abbreviation table.
+	binary.BigEndian.PutUint32(data[44:48], uint32(offsetSec))
+	return append(data, "UTC\x00"...)
+}
+
+func TestFindZoneInZip(t *testing.T) {
+	dir := t.TempDir()
+
+	// Multi-entry archive with Store and Deflate entries plus an archive comment.
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	if err := w.SetComment("synthetic zoneinfo archive"); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []struct {
+		name   string
+		method uint16
+		offset int32
+	}{
+		{
+			name:   "Asia/Tokyo",
+			method: zip.Store,
+			offset: 9 * 3600,
+		},
+		{
+			name:   "Europe/London",
+			method: zip.Store,
+			offset: 0,
+		},
+		{
+			name:   "America/Chicago",
+			method: zip.Deflate,
+			offset: -6 * 3600,
+		},
+	} {
+		f, err := w.CreateHeader(&zip.FileHeader{
+			Name:   e.name,
+			Method: e.method,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write(makeFixedTZif(e.offset)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	multiPath := filepath.Join(dir, "multi.zip")
+	if err := os.WriteFile(multiPath, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if z, ok := datetime.FindZoneInZip(multiPath, "Asia/Tokyo"); !ok || z.OffsetSeconds(0) != 9*3600 {
+		t.Errorf("FindZoneInZip(Asia/Tokyo) = (%v, %v), want offset %d", z, ok, 9*3600)
+	}
+	// Second lookup exercises the cached Central Directory index.
+	if z, ok := datetime.FindZoneInZip(multiPath, "Europe/London"); !ok || z.OffsetSeconds(0) != 0 {
+		t.Errorf("FindZoneInZip(Europe/London) = (%v, %v), want offset 0", z, ok)
+	}
+	if _, ok := datetime.FindZoneInZip(multiPath, "America/Chicago"); ok {
+		t.Errorf("FindZoneInZip(America/Chicago, deflated) = true, want false")
+	}
+	if _, ok := datetime.FindZoneInZip(multiPath, "Pacific/Honolulu"); ok {
+		t.Errorf("FindZoneInZip(missing) = true, want false")
+	}
+
+	// Corrupt, truncated, and ZIP64-sentinel archives must safely return false.
+	raw := buf.Bytes()
+	eocdPos := bytes.LastIndex(raw, []byte{0x50, 0x4b, 0x05, 0x06})
+	zip64 := slices.Clone(raw)
+	binary.LittleEndian.PutUint16(zip64[eocdPos+10:eocdPos+12], 0xffff)
+
+	badLocal := slices.Clone(raw)
+	badLocal[8] = 8 // Change first local header method from Store (0) to Deflate (8).
+
+	for _, tc := range []struct {
+		file string
+		data []byte
+	}{
+		{
+			file: "empty.zip",
+			data: nil,
+		},
+		{
+			file: "truncated.zip",
+			data: raw[:len(raw)/2],
+		},
+		{
+			file: "garbage.zip",
+			data: bytes.Repeat([]byte{0xde, 0xad, 0xbe, 0xef}, 16),
+		},
+		{
+			file: "zip64.zip",
+			data: zip64,
+		},
+		{
+			file: "badlocal.zip",
+			data: badLocal,
+		},
+	} {
+		p := filepath.Join(dir, tc.file)
+		if err := os.WriteFile(p, tc.data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := datetime.FindZoneInZip(p, "Asia/Tokyo"); ok {
+			t.Errorf("FindZoneInZip(%s) = true, want false", tc.file)
+		}
+	}
+}
+
 // TestLoadZone checks the identifiers of the time zones of the system's time zone database:
 // a name in any case finds the zone in the case of the database, a link has the zone it
 // resolves to as its primary identifier, and an identifier in zone.tab is primary.
